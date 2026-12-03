@@ -6,8 +6,15 @@ import {
   shouldScheduleContinuation,
   consumeSuppressNext,
   createContinuationScheduler,
+  goalContinuationActivity,
+  settleGoalContinuationProgress,
+  INITIAL_GOAL_CONTINUATION_PROGRESS,
+  GoalContinuationProgressRegistry,
 } from '../goalContinuation';
-import { GoalModeState } from '../goalModeCore';
+import type {
+  GoalContinuationActivityMessage,
+  GoalModeState,
+} from '../goalModeCore';
 
 /** 构造 active 状态基线 */
 function makeState(status: GoalModeState['goal']['status']): GoalModeState {
@@ -66,6 +73,12 @@ describe('shouldScheduleContinuation 守卫链', () => {
 
   it('suppressNext 置位 → false', () => {
     expect(shouldScheduleContinuation({ ...baseCtx(), suppressNext: true })).toBe(false);
+  });
+
+  it('等待后台子代理/异步任务 → false（不派发也不误停）', () => {
+    expect(
+      shouldScheduleContinuation({ ...baseCtx(), waitingForBackgroundWork: true }),
+    ).toBe(false);
   });
 });
 
@@ -126,5 +139,137 @@ describe('createContinuationScheduler 单次派发', () => {
     scheduler.schedule('t1');
     timers[1]();
     expect(dispatched).toEqual(['t1']);
+  });
+});
+
+/** 构造带一次工具调用与结果的活动消息 */
+function activityWithCall(name: string, args: unknown, result: string): GoalContinuationActivityMessage[] {
+  return [
+    { role: 'assistant', content: [{ type: 'toolCall', name, arguments: args }] },
+    { role: 'toolResult', toolName: name, content: result, isError: false },
+  ];
+}
+
+describe('goalContinuationActivity 活动指纹', () => {
+  it('空轮返回空串', () => {
+    expect(goalContinuationActivity([])).toBe('');
+  });
+
+  it('相同工具调用与结果 → 指纹相同', () => {
+    const a = goalContinuationActivity(activityWithCall('read_file', { path: 'a.ts' }, 'ok'));
+    const b = goalContinuationActivity(activityWithCall('read_file', { path: 'a.ts' }, 'ok'));
+    expect(a).not.toBe('');
+    expect(a).toBe(b);
+  });
+
+  it('参数键序不同 → 指纹仍相同（稳定序列化）', () => {
+    const a = goalContinuationActivity(activityWithCall('read_file', { a: 1, b: 2 }, 'ok'));
+    const b = goalContinuationActivity(activityWithCall('read_file', { b: 2, a: 1 }, 'ok'));
+    expect(a).toBe(b);
+  });
+
+  it('不同工具调用/结果 → 指纹不同', () => {
+    const a = goalContinuationActivity(activityWithCall('read_file', { path: 'a.ts' }, 'ok'));
+    const b = goalContinuationActivity(activityWithCall('read_file', { path: 'b.ts' }, 'ok'));
+    const c = goalContinuationActivity(activityWithCall('read_file', { path: 'a.ts' }, 'changed'));
+    expect(a).not.toBe(b);
+    expect(a).not.toBe(c);
+  });
+
+  it('非 toolCall 文本块不参与指纹', () => {
+    const message: GoalContinuationActivityMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text: '一段叙述' }],
+    };
+    expect(goalContinuationActivity([message])).toBe('');
+  });
+});
+
+describe('settleGoalContinuationProgress 无进展抑制', () => {
+  it('首个续跑轮有进展 → 不抑制', () => {
+    const next = settleGoalContinuationProgress(INITIAL_GOAL_CONTINUATION_PROGRESS, {
+      isContinuationTurn: true,
+      activity: 'a',
+    });
+    expect(next.suppressNext).toBe(false);
+    expect(next.previousActivity).toBe('a');
+  });
+
+  it('续跑轮与上轮相同 → 抑制下一轮', () => {
+    const first = settleGoalContinuationProgress(INITIAL_GOAL_CONTINUATION_PROGRESS, {
+      isContinuationTurn: true,
+      activity: 'a',
+    });
+    const second = settleGoalContinuationProgress(first, {
+      isContinuationTurn: true,
+      activity: 'a',
+    });
+    expect(second.suppressNext).toBe(true);
+  });
+
+  it('续跑轮活动与上轮不同 → 不抑制', () => {
+    const first = settleGoalContinuationProgress(INITIAL_GOAL_CONTINUATION_PROGRESS, {
+      isContinuationTurn: true,
+      activity: 'a',
+    });
+    const second = settleGoalContinuationProgress(first, {
+      isContinuationTurn: true,
+      activity: 'b',
+    });
+    expect(second.suppressNext).toBe(false);
+    expect(second.previousActivity).toBe('b');
+  });
+
+  it('空续跑轮 → 抑制下一轮', () => {
+    const next = settleGoalContinuationProgress(INITIAL_GOAL_CONTINUATION_PROGRESS, {
+      isContinuationTurn: true,
+      activity: '',
+    });
+    expect(next.suppressNext).toBe(true);
+  });
+
+  it('非续跑轮（host prompt/后台投递）重新武装', () => {
+    const suppressed = settleGoalContinuationProgress(INITIAL_GOAL_CONTINUATION_PROGRESS, {
+      isContinuationTurn: true,
+      activity: 'a',
+    });
+    const rearmed = settleGoalContinuationProgress(suppressed, {
+      isContinuationTurn: false,
+    });
+    expect(rearmed.suppressNext).toBe(false);
+    expect(rearmed.previousActivity).toBeUndefined();
+  });
+
+  it('等待后台子代理/长任务时不抑制且保留上轮指纹', () => {
+    const first = settleGoalContinuationProgress(INITIAL_GOAL_CONTINUATION_PROGRESS, {
+      isContinuationTurn: true,
+      activity: 'a',
+    });
+    const waiting = settleGoalContinuationProgress(first, {
+      isContinuationTurn: true,
+      activity: '',
+      waitingForBackgroundWork: true,
+    });
+    expect(waiting.suppressNext).toBe(false);
+    expect(waiting.previousActivity).toBe('a');
+  });
+});
+
+describe('GoalContinuationProgressRegistry 线程登记', () => {
+  it('登记后读取抑制；reset 重新武装', () => {
+    const registry = new GoalContinuationProgressRegistry();
+    expect(registry.isSuppressed('t1')).toBe(false);
+    registry.settle('t1', { isContinuationTurn: true, activity: '' });
+    expect(registry.isSuppressed('t1')).toBe(true);
+    registry.reset('t1');
+    expect(registry.isSuppressed('t1')).toBe(false);
+  });
+
+  it('不同线程互不影响', () => {
+    const registry = new GoalContinuationProgressRegistry();
+    registry.settle('t1', { isContinuationTurn: true, activity: '' });
+    registry.settle('t2', { isContinuationTurn: true, activity: 'a' });
+    expect(registry.isSuppressed('t1')).toBe(true);
+    expect(registry.isSuppressed('t2')).toBe(false);
   });
 });

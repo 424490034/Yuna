@@ -59,6 +59,28 @@ export interface GoalTokenUsage {
 /** 预算 steer 许可（allowed 可发 steer；suppressed 仅记账） */
 export type GoalBudgetSteering = 'allowed' | 'suppressed';
 
+/** 续跑轮活动指纹的 assistant 工具调用块（稳定序列化输入） */
+export interface GoalContinuationToolCallBlock {
+  /** 块类型固定为工具调用 */
+  type: 'toolCall';
+  /** 工具名 */
+  name: string;
+  /** 工具入参 */
+  arguments: unknown;
+}
+
+/** 续跑轮活动指纹消息（assistant 工具调用 / toolResult 两类稳定摘要面） */
+export interface GoalContinuationActivityMessage {
+  /** 消息角色：assistant 承载工具调用；toolResult 承载工具结果 */
+  role: 'assistant' | 'toolResult';
+  /** assistant 内容块（数组内仅 toolCall 计入指纹） */
+  content?: unknown;
+  /** toolResult 工具名 */
+  toolName?: string;
+  /** toolResult 是否错误 */
+  isError?: boolean;
+}
+
 /** 模板种类 */
 export type GoalPromptKind = 'active' | 'continuation' | 'budget-limit';
 

@@ -1,7 +1,7 @@
 /**
  * goalModeRuntime — Goal 模式运行时
  * 迁移矩阵/记账/超限翻转/steer 防重发/恢复语义；
- * 设计注记：串行化记账队列省略（主进程单线程顺序调用，无并发写窗口）
+ * 记账变更经 #accountingTail 串行化，避免并发 flush/预算变更/中断交错覆盖
  */
 
 import {
@@ -55,6 +55,8 @@ export class GoalModeRuntime {
   #turnSnapshot: GoalTurnSnapshot | undefined;
   #wallClock: GoalWallClock;
   #budgetReportedFor: string | undefined;
+  /** 记账串行队列尾：所有记账变更排队执行，防止并发交错覆盖 token/预算 */
+  #accountingTail: Promise<void> = Promise.resolve();
 
   constructor(host: GoalModeHost) {
     this.#host = host;
@@ -64,6 +66,28 @@ export class GoalModeRuntime {
   /** 当前时间（宿主可注入时钟） */
   #now(): number {
     return this.#host.now?.() ?? Date.now();
+  }
+
+  /**
+   * 记账串行执行（前序完成后才进入本次；异常不阻断后续排队）
+   * @param fn 记账操作
+   */
+  async #withAccounting<T>(fn: () => Promise<T> | T): Promise<T> {
+    const previous = this.#accountingTail;
+    let release: () => void = () => undefined;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#accountingTail = previous.then(
+      () => current,
+      () => current,
+    );
+    await previous.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   /** 是否处于记账态（enabled + active/budget-limited） */
@@ -157,12 +181,14 @@ export class GoalModeRuntime {
 
   /** 轮正常结束：收账清快照（IDE onAgentEnd） */
   async onAgentEnd(): Promise<void> {
-    if (!this.#hasAccountingState()) {
+    await this.#withAccounting(async () => {
+      if (!this.#hasAccountingState()) {
+        this.#turnSnapshot = undefined;
+        return;
+      }
+      await this.#flushUsageLocked('suppressed');
       this.#turnSnapshot = undefined;
-      return;
-    }
-    await this.flushUsage('suppressed');
-    this.#turnSnapshot = undefined;
+    });
   }
 
   /** 任务中断：收账 + interrupted 时 active 转 paused（IDE onTaskAborted） */
@@ -177,21 +203,23 @@ export class GoalModeRuntime {
       this.#turnSnapshot = undefined;
       return;
     }
-    await this.flushUsage('suppressed');
-    this.#turnSnapshot = undefined;
-    if (reason !== 'interrupted') {
-      return;
-    }
-    const cloned = this.#getStateClone();
-    if (!cloned?.enabled || cloned.goal.status !== 'active') {
-      return;
-    }
-    cloned.enabled = false;
-    cloned.goal.status = 'paused';
-    cloned.goal.updatedAt = this.#now();
-    this.#clearActiveAccounting();
-    this.#budgetReportedFor = undefined;
-    await this.#commitState(cloned, { persist: 'goal_paused' });
+    await this.#withAccounting(async () => {
+      await this.#flushUsageLocked('suppressed');
+      this.#turnSnapshot = undefined;
+      if (reason !== 'interrupted') {
+        return;
+      }
+      const cloned = this.#getStateClone();
+      if (!cloned?.enabled || cloned.goal.status !== 'active') {
+        return;
+      }
+      cloned.enabled = false;
+      cloned.goal.status = 'paused';
+      cloned.goal.updatedAt = this.#now();
+      this.#clearActiveAccounting();
+      this.#budgetReportedFor = undefined;
+      await this.#commitState(cloned, { persist: 'goal_paused' });
+    });
   }
 
   /** 线程恢复：preserveActiveGoal 保 active 重挂；缺省 active→paused（IDE onThreadResumed） */
@@ -230,14 +258,28 @@ export class GoalModeRuntime {
   }
 
   /**
-   * usage 增量入账（IDE #flushUsageLocked 语义）：
+   * usage 增量入账（排队后执行 #flushUsageLocked）
+   * @param steering allowed 时超限首次翻转发 steer
+   * @param currentUsage 当前 usage（缺省在锁内读宿主最新值）
+   */
+  async flushUsage(
+    steering: GoalBudgetSteering,
+    currentUsage?: GoalTokenUsage,
+  ): Promise<void> {
+    await this.#withAccounting(() =>
+      this.#flushUsageLocked(steering, currentUsage),
+    );
+  }
+
+  /**
+   * usage 增量入账（须在记账串行队列内调用）：
    * 双归属校验 → token/墙钟增量 → 超限翻转 → baseline 前移 → 条件落库 → steer
    * @param steering allowed 时超限首次翻转发 steer
    * @param currentUsage 当前 usage（缺省读宿主）
    */
-  async flushUsage(
+  async #flushUsageLocked(
     steering: GoalBudgetSteering,
-    currentUsage: GoalTokenUsage = this.#host.getCurrentUsage(),
+    currentUsage?: GoalTokenUsage,
   ): Promise<void> {
     const state = this.#getStateClone();
     if (!state?.enabled || !isAccountingStatus(state.goal)) {
@@ -250,10 +292,13 @@ export class GoalModeRuntime {
       return;
     }
 
-    const tokenDelta =
-      this.#turnSnapshot?.activeGoalId === state.goal.id
-        ? goalTokenDelta(currentUsage, this.#turnSnapshot.baselineUsage)
-        : 0;
+    // info 仅在需要 token 增量时读取 usage（排队期间宿主可能继续累加）
+    let usage: GoalTokenUsage | undefined;
+    let tokenDelta = 0;
+    if (this.#turnSnapshot?.activeGoalId === state.goal.id) {
+      usage = currentUsage ?? this.#host.getCurrentUsage();
+      tokenDelta = goalTokenDelta(usage, this.#turnSnapshot.baselineUsage);
+    }
     const wallSeconds =
       this.#wallClock.activeGoalId === state.goal.id
         ? Math.max(
@@ -276,8 +321,8 @@ export class GoalModeRuntime {
       state.goal.status = 'budget-limited';
     }
 
-    if (this.#turnSnapshot?.activeGoalId === state.goal.id) {
-      this.#turnSnapshot.baselineUsage = { ...currentUsage };
+    if (usage && this.#turnSnapshot?.activeGoalId === state.goal.id) {
+      this.#turnSnapshot.baselineUsage = { ...usage };
     }
     if (this.#wallClock.activeGoalId === state.goal.id && wallSeconds > 0) {
       this.#wallClock.lastAccountedAt += wallSeconds * 1000;
@@ -309,54 +354,58 @@ export class GoalModeRuntime {
       throw new Error('objective is required when op=create');
     }
     validateTokenBudget(input.tokenBudget);
-    const existing = this.#host.getState();
-    if (
-      existing?.goal &&
-      existing.goal.status !== 'dropped' &&
-      existing.goal.status !== 'complete'
-    ) {
-      throw new Error(
-        'cannot create a new goal because this session already has a goal',
-      );
-    }
-    const now = this.#now();
-    const goal: Goal = {
-      id: makeGoalId(now, defaultRand),
-      objective,
-      status: 'active',
-      tokenBudget: input.tokenBudget,
-      tokensUsed: 0,
-      timeUsedSeconds: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const state: GoalModeState = { enabled: true, mode: 'active', goal };
-    this.#budgetReportedFor = undefined;
-    this.#markActiveAccounting(goal);
-    await this.#commitState(state, { persist: 'goal' });
-    return cloneState(state);
+    return await this.#withAccounting(async () => {
+      const existing = this.#host.getState();
+      if (
+        existing?.goal &&
+        existing.goal.status !== 'dropped' &&
+        existing.goal.status !== 'complete'
+      ) {
+        throw new Error(
+          'cannot create a new goal because this session already has a goal',
+        );
+      }
+      const now = this.#now();
+      const goal: Goal = {
+        id: makeGoalId(now, defaultRand),
+        objective,
+        status: 'active',
+        tokenBudget: input.tokenBudget,
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const state: GoalModeState = { enabled: true, mode: 'active', goal };
+      this.#budgetReportedFor = undefined;
+      this.#markActiveAccounting(goal);
+      await this.#commitState(state, { persist: 'goal' });
+      return cloneState(state);
+    });
   }
 
   /** 恢复 paused goal（IDE resumeGoal 1:1；已耗尽预算保持 budget-limited，待改预算后复活） */
   async resumeGoal(): Promise<GoalModeState> {
-    const state = this.#getStateClone();
-    if (!state?.goal) {
-      throw new Error('No paused goal.');
-    }
-    if (state.goal.status === 'complete') {
-      throw new Error('Goal is already complete.');
-    }
-    assertGoalTransition(state.goal.status, 'active');
-    state.enabled = true;
-    state.mode = 'active';
-    state.reason = undefined;
-    // info 已耗尽预算跨暂停/恢复保持耗尽：只有提高预算（onBudgetMutated）才重新激活
-    state.goal.status = isBudgetExhausted(state.goal) ? 'budget-limited' : 'active';
-    state.goal.updatedAt = this.#now();
-    this.#budgetReportedFor = undefined;
-    this.#markActiveAccounting(state.goal);
-    await this.#commitState(state, { persist: 'goal' });
-    return cloneState(state);
+    return await this.#withAccounting(async () => {
+      const state = this.#getStateClone();
+      if (!state?.goal) {
+        throw new Error('No paused goal.');
+      }
+      if (state.goal.status === 'complete') {
+        throw new Error('Goal is already complete.');
+      }
+      assertGoalTransition(state.goal.status, 'active');
+      state.enabled = true;
+      state.mode = 'active';
+      state.reason = undefined;
+      // info 已耗尽预算跨暂停/恢复保持耗尽：只有提高预算（onBudgetMutated）才重新激活
+      state.goal.status = isBudgetExhausted(state.goal) ? 'budget-limited' : 'active';
+      state.goal.updatedAt = this.#now();
+      this.#budgetReportedFor = undefined;
+      this.#markActiveAccounting(state.goal);
+      await this.#commitState(state, { persist: 'goal' });
+      return cloneState(state);
+    });
   }
 
   /**
@@ -367,101 +416,109 @@ export class GoalModeRuntime {
    */
   async onBudgetMutated(newBudget: number | undefined): Promise<GoalModeState | undefined> {
     validateTokenBudget(newBudget);
-    this.#budgetReportedFor = undefined;
-    await this.flushUsage('suppressed');
-    const state = this.#getStateClone();
-    if (!state?.goal) {
-      return undefined;
-    }
-    state.goal.tokenBudget = newBudget;
-    state.goal.updatedAt = this.#now();
-    let shouldSteer = false;
-    if (newBudget !== undefined && isBudgetExhausted(state.goal)) {
-      if (state.goal.status === 'active') {
-        state.goal.status = 'budget-limited';
-        shouldSteer = true;
+    return await this.#withAccounting(async () => {
+      this.#budgetReportedFor = undefined;
+      await this.#flushUsageLocked('suppressed');
+      const state = this.#getStateClone();
+      if (!state?.goal) {
+        return undefined;
       }
-    } else if (state.goal.status === 'budget-limited') {
-      state.goal.status = 'active';
-      state.enabled = true;
-      this.#markActiveAccounting(state.goal);
-    }
-    await this.#commitState(state, { persist: state.enabled ? 'goal' : 'goal_paused' });
-    if (shouldSteer) {
-      await this.#sendBudgetLimitSteer(state.goal);
-    }
-    return cloneState(state);
+      state.goal.tokenBudget = newBudget;
+      state.goal.updatedAt = this.#now();
+      let shouldSteer = false;
+      if (newBudget !== undefined && isBudgetExhausted(state.goal)) {
+        if (state.goal.status === 'active') {
+          state.goal.status = 'budget-limited';
+          shouldSteer = true;
+        }
+      } else if (state.goal.status === 'budget-limited') {
+        state.goal.status = 'active';
+        state.enabled = true;
+        this.#markActiveAccounting(state.goal);
+      }
+      await this.#commitState(state, { persist: state.enabled ? 'goal' : 'goal_paused' });
+      if (shouldSteer) {
+        await this.#sendBudgetLimitSteer(state.goal);
+      }
+      return cloneState(state);
+    });
   }
 
   /** 暂停 goal（IDE pauseGoal 1:1） */
   async pauseGoal(): Promise<GoalModeState | undefined> {
-    await this.flushUsage('suppressed');
-    const state = this.#getStateClone();
-    if (!state?.goal) {
-      return undefined;
-    }
-    if (state.goal.status !== 'paused') {
-      assertGoalTransition(state.goal.status, 'paused');
-    }
-    state.enabled = false;
-    state.mode = 'active';
-    state.reason = undefined;
-    if (
-      state.goal.status === 'active' ||
-      state.goal.status === 'budget-limited'
-    ) {
-      state.goal.status = 'paused';
-    }
-    state.goal.updatedAt = this.#now();
-    this.#clearActiveAccounting();
-    this.#budgetReportedFor = undefined;
-    await this.#commitState(state, { persist: 'goal_paused' });
-    return cloneState(state);
+    return await this.#withAccounting(async () => {
+      await this.#flushUsageLocked('suppressed');
+      const state = this.#getStateClone();
+      if (!state?.goal) {
+        return undefined;
+      }
+      if (state.goal.status !== 'paused') {
+        assertGoalTransition(state.goal.status, 'paused');
+      }
+      state.enabled = false;
+      state.mode = 'active';
+      state.reason = undefined;
+      if (
+        state.goal.status === 'active' ||
+        state.goal.status === 'budget-limited'
+      ) {
+        state.goal.status = 'paused';
+      }
+      state.goal.updatedAt = this.#now();
+      this.#clearActiveAccounting();
+      this.#budgetReportedFor = undefined;
+      await this.#commitState(state, { persist: 'goal_paused' });
+      return cloneState(state);
+    });
   }
 
   /** 丢弃 goal（IDE dropGoal 1:1：emit dropped → 清 state，不落库档案态） */
   async dropGoal(): Promise<Goal | undefined> {
-    await this.flushUsage('suppressed');
-    const state = this.#getStateClone();
-    if (!state?.goal) {
-      return undefined;
-    }
-    assertGoalTransition(state.goal.status, 'dropped');
-    const dropped: Goal = { ...state.goal, status: 'dropped', updatedAt: this.#now() };
-    this.#clearActiveAccounting();
-    this.#budgetReportedFor = undefined;
-    await this.#host.emit({
-      type: 'goal_updated',
-      goal: dropped,
-      state: { ...state, enabled: false, goal: dropped },
+    return await this.#withAccounting(async () => {
+      await this.#flushUsageLocked('suppressed');
+      const state = this.#getStateClone();
+      if (!state?.goal) {
+        return undefined;
+      }
+      assertGoalTransition(state.goal.status, 'dropped');
+      const dropped: Goal = { ...state.goal, status: 'dropped', updatedAt: this.#now() };
+      this.#clearActiveAccounting();
+      this.#budgetReportedFor = undefined;
+      await this.#host.emit({
+        type: 'goal_updated',
+        goal: dropped,
+        state: { ...state, enabled: false, goal: dropped },
+      });
+      await this.#commitState(undefined, { persist: 'none', emit: false });
+      return dropped;
     });
-    await this.#commitState(undefined, { persist: 'none', emit: false });
-    return dropped;
   }
 
   /** 模型通道完成 goal（IDE completeGoalFromTool 1:1） */
   async completeGoalFromTool(): Promise<Goal> {
-    await this.flushUsage('suppressed');
-    const state = this.#getStateClone();
-    if (!state?.goal) {
-      throw new Error('cannot complete goal because no goal is active');
-    }
-    if (state.goal.status === 'complete') {
-      throw new Error('goal is already complete');
-    }
-    if (state.goal.status === 'dropped') {
-      throw new Error('cannot complete a dropped goal');
-    }
-    assertGoalTransition(state.goal.status, 'complete');
-    state.enabled = false;
-    state.goal.status = 'complete';
-    state.goal.updatedAt = this.#now();
-    state.mode = 'exiting';
-    state.reason = 'completed';
-    this.#clearActiveAccounting();
-    this.#budgetReportedFor = undefined;
-    await this.#commitState(state, { persist: 'goal' });
-    return cloneGoal(state.goal);
+    return await this.#withAccounting(async () => {
+      await this.#flushUsageLocked('suppressed');
+      const state = this.#getStateClone();
+      if (!state?.goal) {
+        throw new Error('cannot complete goal because no goal is active');
+      }
+      if (state.goal.status === 'complete') {
+        throw new Error('goal is already complete');
+      }
+      if (state.goal.status === 'dropped') {
+        throw new Error('cannot complete a dropped goal');
+      }
+      assertGoalTransition(state.goal.status, 'complete');
+      state.enabled = false;
+      state.goal.status = 'complete';
+      state.goal.updatedAt = this.#now();
+      state.mode = 'exiting';
+      state.reason = 'completed';
+      this.#clearActiveAccounting();
+      this.#budgetReportedFor = undefined;
+      await this.#commitState(state, { persist: 'goal' });
+      return cloneGoal(state.goal);
+    });
   }
 
   /** active 提示词（enabled+active 才渲染） */
