@@ -14,21 +14,32 @@ import http from 'node:http';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
 import { getCordisWebServerOrigin } from './cordisWebServerOrigin';
+import { listCordisWebServerRoutePrefixes } from './services/cordisWebServerRoutes';
 
-/** 反代命中的路径前缀（dsh 生态插件客户端的固定请求段；匹配时统一补 `/`） */
-const PROXIED_PREFIXES: readonly string[] = ['/dsh-pet-7340', '/plugins'];
+/** 标准反代前缀（dsh 生态插件客户端的固定请求段） */
+const STANDARD_PROXIED_PREFIX = '/plugins';
 
 /** 上游故障统一状态码 */
 const BAD_GATEWAY = 502;
 
+/** 是否带路由前缀（匹配时统一补 `/`） */
+function hasRoutePrefix(reqPath: string, prefix: string): boolean {
+  return reqPath === prefix || reqPath.startsWith(`${prefix}/`);
+}
+
 /**
- * 判断请求是否命中插件路由前缀
+ * 判断请求是否命中插件路由（动态数据源）
  *
  * @param reqPath 请求路径（不含查询串）
  * @returns 是否需要反代
  */
 function isProxiedRoute(reqPath: string): boolean {
-  return PROXIED_PREFIXES.some((prefix) => reqPath === prefix || reqPath.startsWith(`${prefix}/`));
+  // info 标准段 /plugins 恒定命中；其余前缀来自 webServer 运行时注册的路由表
+  //      （如 dsh-pet 客户端把路由算死在 /dsh-pet-7340，由其注册路由自动覆盖）
+  if (hasRoutePrefix(reqPath, STANDARD_PROXIED_PREFIX)) {
+    return true;
+  }
+  return listCordisWebServerRoutePrefixes().some((prefix) => hasRoutePrefix(reqPath, prefix));
 }
 
 /**

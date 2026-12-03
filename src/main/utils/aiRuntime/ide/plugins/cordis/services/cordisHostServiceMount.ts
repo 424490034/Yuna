@@ -38,6 +38,7 @@ import { settleCordisWebServerOrigin } from '../cordisWebServerOrigin';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
 import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
+import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
 const HOST_SERVICE_PACKAGES = [
@@ -389,7 +390,12 @@ export async function mountDshHostServices(
   // info 插件 Web 服务器：host 必须为本机具体 IP，port 0 交由系统分配
   if (modules.webServer) {
     const ctor = asServiceConstructor(modules.webServer.default);
-    new ctor(ctx, resolveServiceConfig(ctor, { host: '127.0.0.1', port: 0 }) as never);
+    const webServer = new ctor(ctx, resolveServiceConfig(ctor, { host: '127.0.0.1', port: 0 }) as never) as unknown as {
+      exact?: Map<string, unknown>;
+      prefixes?: Map<string, unknown>;
+    };
+    // info 路由表读取面：反代前缀动态化数据源（插件运行时注册即覆盖）
+    setCordisWebServerRoutes(webServer);
     // info 端口就绪后记录 origin：nodeServer 反代把页面 origin 的插件路由转到 webServer
     void settleCordisWebServerOrigin(ctx);
   }
@@ -577,6 +583,7 @@ export function resetDshHostServices(): void {
   mountedProjectionRegistry = undefined;
   mountedSystemPrompt = undefined;
   mountedWorkingDirectory = undefined;
+  resetCordisWebServerRoutes();
   resetCordisSkillsWorkspaceDirectory();
   resetCordisApprovalResolver();
   resetCordisUserQuestionAnswerer();

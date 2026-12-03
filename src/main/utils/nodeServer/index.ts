@@ -30,6 +30,7 @@ import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
 import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
+import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
 
@@ -176,7 +177,7 @@ export async function openServe(mainWindow: BrowserWindow) {
     app.use(express.static(path.join(appPath, 'dist-electron', 'renderer')));
   }
 
-  // info 插件路由反代：把页面 origin 的 /dsh-pet-7340 与 /plugins/... 转发到 cordis webServer
+  // info 插件路由反代：把页面 origin 的插件路由（/plugins/... 与插件运行时注册前缀）转发到 cordis webServer
   //      （必须在 dev 的 vite 反代之前注册，避免被当回页面路由打回 vite 造成回环）
   app.use(createCordisPluginRouteProxy());
 
@@ -195,8 +196,9 @@ export async function openServe(mainWindow: BrowserWindow) {
           ) ||
           isSharedFolderRoute(req.path) ||
           // info 插件路由已由上游反代中间件处理（未命中 origin 时也应留在本服务，不回打 vite）
-          req.path.startsWith('/dsh-pet-7340') ||
-          req.path.startsWith('/plugins/');
+          // info 前缀与反代同源：标准段 + webServer 运行时注册的路由首段
+          req.path === '/plugins' || req.path.startsWith('/plugins/') ||
+          listCordisWebServerRoutePrefixes().some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`));
 
         if (isApiRoute) {
           return next();

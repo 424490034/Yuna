@@ -12,6 +12,10 @@ import {
   getCordisWebServerOrigin,
   setCordisWebServerOrigin,
 } from '../cordisWebServerOrigin';
+import {
+  resetCordisWebServerRoutes,
+  setCordisWebServerRoutes,
+} from '../services/cordisWebServerRoutes';
 import type { Request, Response } from 'express';
 
 jest.mock('node:http');
@@ -46,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setCordisWebServerOrigin(null);
+  resetCordisWebServerRoutes();
   (http.request as jest.Mock).mockReset();
 });
 
@@ -98,6 +103,8 @@ describe('createCordisPluginRouteProxy', () => {
   it('origin 未就绪时插件路径也放行', () => {
     expect(getCordisWebServerOrigin()).toBeNull();
     const middleware = createCordisPluginRouteProxy();
+    // info 插件自定义前缀来自 webServer 运行时注册（本用例登记 dsh-pet 的路由首段）
+    setCordisWebServerRoutes({ exact: new Map([['/dsh-pet-7340/state', {}]]), prefixes: new Map() });
     const pair = makePair('/dsh-pet-7340/state');
     middleware(pair.req, pair.res, pair.next);
     expect(pair.nextCalled()).toBe(true);
@@ -106,6 +113,8 @@ describe('createCordisPluginRouteProxy', () => {
   it('命中前缀的请求反代到 webServer origin（path 带查询串）', () => {
     const middleware = createCordisPluginRouteProxy();
     setCordisWebServerOrigin('http://127.0.0.1:40001');
+    // info 插件自定义前缀由 webServer 路由表驱动（消除插件名单：dsh-pet 注册即覆盖）
+    setCordisWebServerRoutes({ exact: new Map([['/dsh-pet-7340/state', {}]]), prefixes: new Map([['/other-plugin', {}]]) });
     const pair = makePair('/dsh-pet-7340/state');
     middleware(pair.req, pair.res, pair.next);
     expect(pair.nextCalled()).toBe(false);
@@ -115,6 +124,15 @@ describe('createCordisPluginRouteProxy', () => {
     expect(Number(options?.port)).toBe(40001);
     expect(options?.path).toBe('/dsh-pet-7340/state?q=1');
     expect(options?.method).toBe('GET');
+  });
+
+  it('webServer 未登记前缀的路径直接放行', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    const pair = makePair('/dsh-pet-7340/state');
+    middleware(pair.req, pair.res, pair.next);
+    expect(pair.nextCalled()).toBe(true);
+    expect(requestCalls).toHaveLength(0);
   });
 
   it('/plugins 前缀同样命中且 JSON 请求体重新序列化转发', () => {
