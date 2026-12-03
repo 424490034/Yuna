@@ -292,7 +292,7 @@ describe('MagnetMetadataManager', () => {
     await context.cleanup();
   });
 
-  it('目标已有同名文件时拒绝并释放预留', async () => {
+  it('目标已有同名文件时自动改名为 (1) 并继续下载', async () => {
     const context = await createContext();
     await context.manager.submit({
       magnetUri: `magnet:?xt=urn:btih:${multiTorrent.infoHash}`,
@@ -301,11 +301,19 @@ describe('MagnetMetadataManager', () => {
     context.manager.observe([{ gid: 'meta-gid', status: 'complete' }]);
     await flush();
     await writeFile(path.join(context.saveDir, 'root'), 'occupied');
-    await expect(
-      context.manager.finalize({ gid: 'meta-gid', selectedFiles: [1] }),
-    ).rejects.toThrow('同名文件');
-    expect(getBtOutputReservations()).toHaveLength(0);
-    expect(context.manager.getSession('meta-gid')?.phase).toBe('ready');
+
+    const result = await context.manager.finalize({
+      gid: 'meta-gid',
+      selectedFiles: [1],
+    });
+
+    expect(result).toEqual({ gid: 'new-gid' });
+    expect(context.engine.addTorrentCalls[0].options).toMatchObject({
+      dir: context.saveDir,
+      'index-out': ['1=root (1)/a.txt', '2=root (1)/b.txt'],
+    });
+    expect(getBtOutputReservations()).toHaveLength(1);
+    expect(getBtOutputReservations()[0].gid).toBe('new-gid');
     await context.cleanup();
   });
 

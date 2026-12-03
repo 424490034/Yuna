@@ -103,7 +103,6 @@ const Wrapper = styled.div<WrapperProps>`
   display: flex;
   flex-direction: row;
   background: var(--dl-background);
-  overflow: hidden;
   border-radius: ${(props) => (props.$full ? 0 : 12)}px;
   z-index: ${(props) => props.$z};
 
@@ -126,6 +125,8 @@ const WindowBody = styled.div`
   height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  border-radius: inherit;
   background: var(--dl-background);
   color: var(--dl-foreground);
   font-family: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI',

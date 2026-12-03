@@ -3,6 +3,7 @@
  *
  * 目录约定：<用户主目录>/yuna-ai/<入口名>
  * - edge / terminal / terminal-integration / wallpaper 一一对应四个 AI 抽屉
+ * - pet 对应桌宠独立对话工作区（不属于普通工作区任务）
  * - legacy 收纳无法归属到具体抽屉的历史会话（统一保留，不丢失）
  * 所有目录在首次使用时自动创建，路径固定不可切换。
  */
@@ -15,7 +16,13 @@ import path from 'node:path';
 export const YUNA_AI_DIR_NAME = 'yuna-ai';
 
 /** 抽屉入口固定工作区名（与渲染层 feature 标识一一对应） */
-export const YUNA_AI_FEATURES = ['edge', 'terminal', 'terminal-integration', 'wallpaper'] as const;
+export const YUNA_AI_FEATURES = [
+  'edge',
+  'terminal',
+  'terminal-integration',
+  'wallpaper',
+  'pet',
+] as const;
 
 /** 抽屉入口类型 */
 export type YunaAiFeature = (typeof YUNA_AI_FEATURES)[number];

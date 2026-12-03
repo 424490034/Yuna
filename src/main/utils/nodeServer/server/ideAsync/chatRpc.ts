@@ -566,6 +566,8 @@ import { readUsageStatsVersion } from '../../../aiRuntime/ide/stats/usageStatsPu
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
 import { buildPetTaskGroups } from '../../../petDesktop/petTaskGroups';
+// info 桌宠专属线程识别（内部对话不进普通任务列表）
+import { isPetChatThreadId } from '../../../petDesktop/petThreadConstants';
 // info cfg:// 写审批回执（三态：once/session/deny）+ 待审批查询（E2E/外部回执）
 import { listPendingCfgApprovals, resolveCfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalHostCore';
 import type { CfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalCore';
@@ -1456,6 +1458,41 @@ function sessionStoreRoot(): string | null {
     return path.join(app.getPath('userData'), 'yuna-sessions');
   } catch {
     return null;
+  }
+}
+
+/**
+ * 把线程会话文件迁移到目标工作区键（桌宠线程自愈迁移用）
+ * @param threadId 线程 id
+ * @param fromWorkspaceKey 原工作区键（null 视为 untitled）
+ * @param toWorkspaceKey 目标工作区键
+ * @returns 是否成功移动（源文件不存在返回 false）
+ */
+export async function relocateThreadSessionFile(
+  threadId: string,
+  fromWorkspaceKey: string | null,
+  toWorkspaceKey: string,
+): Promise<boolean> {
+  const root = sessionStoreRoot();
+  if (!root || !threadId || !toWorkspaceKey || fromWorkspaceKey === toWorkspaceKey) {
+    return false;
+  }
+  const from = sessionFilePath({
+    root,
+    workspaceKey: fromWorkspaceKey ?? 'untitled',
+    threadId,
+  });
+  const to = sessionFilePath({ root, workspaceKey: toWorkspaceKey, threadId });
+  try {
+    const source = await fs.stat(from).catch(() => null);
+    if (!source) {
+      return false;
+    }
+    await fs.mkdir(path.dirname(to), { recursive: true });
+    await fs.rename(from, to);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -9883,7 +9920,10 @@ function threadsForWorkspaceRoot(
 ): IdeChatThread[] {
   if (!root) {
     // info 侧边对话线程带 parentThreadId，不属于任何主会话列表归属
-    return snapshot.threads.filter((t) => !t.workspaceRoot && !t.parentThreadId);
+    // info 桌宠专属线程归独立工作区，不进入普通无根会话列表
+    return snapshot.threads.filter(
+      (t) => !t.workspaceRoot && !t.parentThreadId && !isPetChatThreadId(t.id)
+    );
   }
   return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root) && !t.parentThreadId);
 }
@@ -10464,12 +10504,15 @@ async function dispatchChatRpcAction(
     case 'threads:listAllGrouped': {
       const snapshot = readSnapshot();
       const groups = buildPetTaskGroups(
-        snapshot.threads.map((t) => ({
-          id: t.id,
-          title: t.title,
-          workspaceRoot: t.workspaceRoot ?? null,
-          updatedAt: t.updatedAt,
-        })),
+        // info 桌宠专属线程不进入任务面板（独立工作区）
+        snapshot.threads
+          .filter((t) => !isPetChatThreadId(t.id))
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            workspaceRoot: t.workspaceRoot ?? null,
+            updatedAt: t.updatedAt,
+          })),
         getIdeRunningTurnSummaries(),
       );
       let runningCount = 0;

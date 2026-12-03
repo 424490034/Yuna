@@ -101,7 +101,7 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
     macOSKKOrbFixedPositionEnabled,
   } = useContextMenu();
   const [, fetchCodeCliConfigsLite] = useGetCodeCliConfigsLite();
-  const [codeCliList, fetchProjectList] = useProjectList(500);
+  const [codeCliList] = useProjectList(500);
   // info null 表示编码 CLI 数据尚未就绪，空数组表示已加载但没有已安装工具
   const [installedCodeCliItems, setInstalledCodeCliItems] =
     React.useState<MacMenuItem[] | null>(null);
@@ -323,28 +323,11 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
         menuItems,
         MacContextMenuConfigs[menuKey],
       );
-
-      // info 后台刷新编码 CLI 与项目列表：先更新缓存，只在同一菜单仍打开时同步当前菜单
-      const refreshSeq = ++codeCliFetchSeqRef.current;
-      void Promise.all([fetchCodeCliConfigsLite(), fetchProjectList()])
-        .then(([cliRes, projRes]) => {
-          if (refreshSeq !== codeCliFetchSeqRef.current) return;
-          const configs = cliRes.data?.data;
-          const list = projRes.data?.list;
-          if (!configs || !Array.isArray(list)) return;
-
-          const next = buildCodeCliMenuItems(configs, list);
-          setInstalledCodeCliItems(next);
-          syncOpenCodeCliMenu(next);
-        })
-        .catch(() => undefined);
+      // info 右键只读取编码 CLI 缓存，避免同步触发项目全量扫描阻塞菜单交互
     },
     [
       showAt,
-      syncOpenCodeCliMenu,
       installedCodeCliItems,
-      fetchCodeCliConfigsLite,
-      fetchProjectList,
       isPureWallpaperMode,
       showDesktopIcons,
       iconSize,

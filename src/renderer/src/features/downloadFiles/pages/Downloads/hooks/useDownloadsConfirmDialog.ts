@@ -4,7 +4,6 @@ import type {
   BatchReAddTaskResponse,
   BatchStopSeedingResponse,
 } from '../../../../../apis/aria2/task';
-import type { CheckTaskFileExistsResponse } from '../../../../../apis/aria2/query';
 import type { DownloadTaskView } from '../types';
 import {
   buildConfirmContent,
@@ -14,7 +13,6 @@ import {
 import {
   buildBatchReAddItems,
   buildBatchStopSeedingItems,
-  resolveRedownloadGuard,
   summarizeBatchReAdd,
   summarizeBatchStopSeeding,
 } from '../utils/taskActionFeedback';
@@ -47,8 +45,6 @@ export interface UseDownloadsConfirmDialogOptions {
   ) => Promise<BatchReAddTaskResponse>;
   /** 批量停止做种 */
   stopSeedingTasks: (gids: string[]) => Promise<BatchStopSeedingResponse>;
-  /** 检查重新下载目标 */
-  checkRedownloadTarget: (gid: string) => Promise<CheckTaskFileExistsResponse>;
   /** 清理已完成记录 */
   purge: (options: { data: null }) => Promise<unknown>;
   /** 清空选择 */
@@ -78,7 +74,6 @@ export const useDownloadsConfirmDialog = ({
   redownloadTask,
   redownloadTasks,
   stopSeedingTasks,
-  checkRedownloadTarget,
   purge,
   clearSelection,
   presentActionResult,
@@ -92,27 +87,17 @@ export const useDownloadsConfirmDialog = ({
   // 确认操作同步锁，防止快速重复提交
   const confirmLoadingRef = useRef(false);
 
-  // 重新下载前检查目标文件并按需确认覆盖
+  // 重新下载：同名文件由服务端自动改名，不再弹覆盖确认
   const requestRedownload = useCallback(
     async (task: DownloadTaskView) => {
       try {
-        const target = await checkRedownloadTarget(task.id);
-        const guard = resolveRedownloadGuard(target);
-        if (guard.requiresConfirm) {
-          setConfirmRequest({
-            kind: 'redownload',
-            task,
-            existingPaths: guard.existingPaths,
-          });
-          return;
-        }
         await redownloadTask(task.id, false);
         message.success(t("Re-download started"));
       } catch (err) {
         message.error((err as Error).message || t("Re-download failed"));
       }
     },
-    [checkRedownloadTarget, message, redownloadTask],
+    [message, redownloadTask],
   );
 
   // 打开移除任务确认

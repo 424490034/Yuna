@@ -18,6 +18,8 @@ const METADATA_OPTION_KEYS = [
   'bt-load-saved-metadata',
   'follow-torrent',
   'max-file-not-found',
+  'index-out',
+  'indexOut',
 ];
 
 /**

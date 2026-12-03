@@ -43,7 +43,6 @@ export const DownloadsPageContent: React.FC = () => {
     redownloadTask: page.taskActions.redownloadTask,
     redownloadTasks: page.taskActions.redownloadTasks,
     stopSeedingTasks: page.taskActions.stopSeedingTasks,
-    checkRedownloadTarget: page.taskActions.checkRedownloadTarget,
     purge: page.purge,
     clearSelection: page.clearSelection,
     refreshTasks: page.retry,

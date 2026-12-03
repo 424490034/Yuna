@@ -1,6 +1,7 @@
 import addUriTask from '../addUriTask';
 import { Aria2Application } from '../../../../../aria2/Aria2Application';
 import { applyBeforeCreatePluginHooks } from '../../../../../downloadPlugins';
+import { findBtOutputConflict } from '../../../../../aria2/task/btOutputConflict';
 
 jest.mock('../../../../../downloadPlugins', () => ({
   applyBeforeCreatePluginHooks: jest.fn(),
@@ -108,6 +109,44 @@ describe('addUriTask plugin integration', () => {
       uris: ['https://mirror.example.com/file.bin'],
       outs: ['mirror-file.bin'],
       options: { dir: 'D:/mirror' },
+    });
+    expect(result).toEqual(['g1']);
+  });
+
+  it('同名文件冲突时自动改名为 Chrome 风格 (1)', async () => {
+    applyHooks.mockResolvedValue({
+      request: {
+        taskType: 'uri',
+        uris: ['https://example.com/file.bin'],
+        outs: ['file.bin'],
+        saveDir: 'D:/dl',
+        options: { dir: 'D:/dl' },
+      },
+      appliedPlugins: [],
+      errors: [],
+    });
+    (findBtOutputConflict as jest.Mock).mockImplementation(
+      async (_dir: string, name: string) =>
+        name === 'file.bin'
+          ? { reason: 'existing-files', existingPath: 'D:/dl/file.bin' }
+          : null,
+    );
+
+    const result = await addUriTask({
+      requestBody: {
+        body: {
+          uris: ['https://example.com/file.bin'],
+          outs: ['file.bin'],
+          options: { dir: 'D:/dl' },
+        },
+      },
+    } as unknown as Parameters<typeof addUriTask>[0]);
+
+    // info 提交给引擎的是改名后的文件名，不再抛冲突错误
+    expect(engineClient.addUri).toHaveBeenCalledWith({
+      uris: ['https://example.com/file.bin'],
+      outs: ['file (1).bin'],
+      options: { dir: 'D:/dl' },
     });
     expect(result).toEqual(['g1']);
   });
