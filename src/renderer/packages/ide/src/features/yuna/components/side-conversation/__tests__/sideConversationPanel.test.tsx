@@ -77,6 +77,8 @@ function makeChatApi(overrides: Partial<SideConversationChatApi> = {}): SideConv
 		},
 		isStreaming: false,
 		send: send as unknown as SideConversationChatApi['send'],
+		continueTurn: jest.fn(() => Promise.resolve()),
+		reload: jest.fn(() => Promise.resolve()),
 		stop: stop as unknown as SideConversationChatApi['stop'],
 		...overrides,
 	};

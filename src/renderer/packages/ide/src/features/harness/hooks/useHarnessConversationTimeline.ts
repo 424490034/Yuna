@@ -3,15 +3,36 @@
  * 机器轮次（评估任务提示）折叠为摘要行；用户消息、决策/工单/结果卡完整呈现
  */
 import type { ChatMessage } from '../../yuna/types/threadTypes';
+import type { UserMessagePart } from '../../yuna/utils/messageParts';
 import type { EngineEventDto } from '../../../../../../../shared/ide/superagent/dto';
 
 /** 时间线条目（kind 决定渲染形态） */
-
-/** 时间线条目（kind 决定渲染形态） */
 export type HarnessTimelineItem =
-	| { kind: 'user'; at: number; key: string; text: string; triggerId?: string }
-	| { kind: 'assistant'; at: number; key: string; message: ChatMessage }
-	| { kind: 'automation'; at: number; key: string; text: string }
+	| {
+			kind: 'user';
+			at: number;
+			key: string;
+			text: string;
+			triggerId?: string;
+			/** 结构化 parts（线程落库消息携带；气泡 chip 渲染数据源） */
+			parts?: UserMessagePart[];
+			/** 对应 chat.messages 下标（操作栏寻址用；trigger/本地乐观条目无） */
+			chatIndex?: number;
+	  }
+	| {
+			kind: 'assistant';
+			at: number;
+			key: string;
+			message: ChatMessage;
+			/** 对应 chat.messages 下标 */ chatIndex: number;
+	  }
+	| {
+			kind: 'automation';
+			at: number;
+			key: string;
+			text: string;
+			/** 对应 chat.messages 下标 */ chatIndex: number;
+	  }
 	| { kind: 'event'; at: number; key: string; event: EngineEventDto };
 
 /** 本地乐观发送记录（composer 上抛） */
@@ -53,8 +74,10 @@ export function buildConversationTimeline(input: {
 	for (const event of events) {
 		if (event.kind === 'trigger-received') {
 			seenTriggers.add(event.subject);
-			const text = typeof event.payload.text === 'string' ? event.payload.text : '';
-			const preview = typeof event.payload.preview === 'string' ? event.payload.preview : '';
+			const text =
+				typeof event.payload.text === 'string' ? event.payload.text : '';
+			const preview =
+				typeof event.payload.preview === 'string' ? event.payload.preview : '';
 			eventItems.push({
 				kind: 'user',
 				at: event.at,
@@ -65,19 +88,46 @@ export function buildConversationTimeline(input: {
 			continue;
 		}
 		// info 决策/工单/结束事件按事件卡渲染（P3 细化投影）
-		eventItems.push({ kind: 'event', at: event.at, key: `evt-${event.seq}`, event });
+		eventItems.push({
+			kind: 'event',
+			at: event.at,
+			key: `evt-${event.seq}`,
+			event,
+		});
 	}
 	/** 线程消息条目（评估任务提示折叠为自动化行；key 取落库消息 id 保证折叠态跨会话稳定） */
 	const messageItems: HarnessTimelineItem[] = messages.map((message, index) => {
 		const at = messageAt(message);
-		if (message.role === 'user' && message.content.startsWith(AUTOMATION_PROMPT_PREFIX)) {
-			return { kind: 'automation', at, key: `auto-${message.id ?? index}`, text: message.content };
+		if (
+			message.role === 'user' &&
+			message.content.startsWith(AUTOMATION_PROMPT_PREFIX)
+		) {
+			return {
+				kind: 'automation',
+				at,
+				key: `auto-${message.id ?? index}`,
+				text: message.content,
+				chatIndex: index,
+			};
 		}
 		if (message.role === 'assistant') {
-			return { kind: 'assistant', at, key: `ast-${index}`, message };
+			return {
+				kind: 'assistant',
+				at,
+				key: `ast-${index}`,
+				message,
+				chatIndex: index,
+			};
 		}
 		// info 线程里非任务提示的用户消息（旧注入等）按用户气泡呈现
-		return { kind: 'user', at, key: `um-${index}`, text: message.content };
+		return {
+			kind: 'user',
+			at,
+			key: `um-${index}`,
+			text: message.content,
+			parts: message.parts,
+			chatIndex: index,
+		};
 	});
 	/** 本地乐观发送（未见事件前兜底；事件到达后由 trigger 条目替代） */
 	const localItems: HarnessTimelineItem[] = localSent
@@ -89,5 +139,7 @@ export function buildConversationTimeline(input: {
 			text: entry.text,
 			triggerId: entry.triggerId,
 		}));
-	return [...localItems, ...messageItems, ...eventItems].sort((a, b) => a.at - b.at);
+	return [...localItems, ...messageItems, ...eventItems].sort(
+		(a, b) => a.at - b.at,
+	);
 }

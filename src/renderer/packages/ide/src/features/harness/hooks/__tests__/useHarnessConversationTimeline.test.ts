@@ -67,6 +67,27 @@ describe('buildConversationTimeline', () => {
 		expect(timeline[0]?.kind).toBe('automation');
 	});
 
+	it('消息条目携带 chatIndex 与结构化 parts（操作栏/气泡 chip 寻址）', () => {
+		const userMsg = messageOf('user', 100, '你好');
+		userMsg.parts = [{ kind: 'text', text: '你好' }];
+		const timeline = buildConversationTimeline({
+			messages: [userMsg, messageOf('assistant', 200, '回复')],
+			events: [],
+			localSent: [],
+		});
+		const user = timeline[0];
+		const assistant = timeline[1];
+		expect(user?.kind).toBe('user');
+		if (user?.kind === 'user') {
+			expect(user.chatIndex).toBe(0);
+			expect(user.parts).toEqual([{ kind: 'text', text: '你好' }]);
+		}
+		expect(assistant?.kind).toBe('assistant');
+		if (assistant?.kind === 'assistant') {
+			expect(assistant.chatIndex).toBe(1);
+		}
+	});
+
 	it('事件窗口裁剪：超过保留上限丢最旧', () => {
 		const many = Array.from({ length: 600 }, (_, index) => eventOf(index + 1, 'ticket-updated', index + 1, {}));
 		const timeline = buildConversationTimeline({ messages: [], events: many, localSent: [] });

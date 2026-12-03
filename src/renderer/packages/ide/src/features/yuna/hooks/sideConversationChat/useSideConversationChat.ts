@@ -53,6 +53,10 @@ export interface SideConversationChatApi {
 	isStreaming: boolean;
 	/** 发送一条用户消息 */
 	send: (text: string, opts?: { segments?: ComposerSegment[] }) => Promise<void>;
+	/** 续跑最近一轮（不追加用户消息；chat:continue + nonce 登记） */
+	continueTurn: () => Promise<void>;
+	/** 重新拉取本线程落库消息（回退/撤销后刷新） */
+	reload: () => Promise<void>;
 	/** 中止当前线程流 */
 	stop: () => Promise<void>;
 }
@@ -139,6 +143,8 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 
 	/**
 	 * 流式事件处理器：线程过滤 + nonce 核对后写本地槽（绝不触全局 streamingStore）
+	 * info 外部发起的轮次（宿主/其他进程直发线程）没有本 hook 的 send 前置：
+	 * info 首个内容事件到达时自动进入等待态，done/error 统一收敛
 	 */
 	const handleChatEvent = useCallback(
 		(raw: unknown): void => {
@@ -148,9 +154,22 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 			if (!threadId || evThreadId !== threadId) {
 				return;
 			}
-			// info 携带 nonce 的事件必须与本地 nonce 一致，丢弃过期/他线程序列
-			if (ev.streamNonce != null && nonceRef.current.get(evThreadId) !== Number(ev.streamNonce)) {
-				return;
+			// info nonce 核对：在途回合丢弃过期/他线程序列；
+			// info 外部轮（宿主/其他进程直发）未在本 hook 登记 nonce，非在途时采纳其序列后接受
+			if (ev.streamNonce != null) {
+				const local = nonceRef.current.get(evThreadId);
+				if (local !== Number(ev.streamNonce)) {
+					if (awaitingRef.current) {
+						return;
+					}
+					nonceRef.current.set(evThreadId, Number(ev.streamNonce));
+				}
+			}
+
+			// info 外部轮自动进入等待态（本 hook 未发起 send/continue 时）
+			if (!awaitingRef.current && type !== 'done' && type !== 'error') {
+				awaitingRef.current = true;
+				setIsStreaming(true);
 			}
 
 			if (type === 'delta') {
@@ -290,14 +309,45 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 		finalizeTurn(id);
 	}, [shell, finalizeTurn]);
 
+	/**
+	 * 续跑最近一轮：不追加用户消息（chat:continue + 本地 nonce 登记）
+	 * info 与主对话 continueTurn 同语义；在途时由调用方禁用，此处 nonce 兜底防串
+	 */
+	const continueTurn = useCallback(async (): Promise<void> => {
+		const id = activeRef.current;
+		if (!shell || !id || awaitingRef.current) {
+			return;
+		}
+		const nonce = (nonceRef.current.get(id) ?? 0) + 1;
+		nonceRef.current.set(id, nonce);
+		inFlightRef.current.add(id);
+		awaitingRef.current = true;
+		setIsStreaming(true);
+		liveStore.reset();
+		await shell.invoke('chat:continue', {
+			threadId: id,
+			streamNonce: nonce,
+		});
+	}, [shell, liveStore]);
+
+	/** 重新拉取落库消息（回退/撤销后由宿主调用；仅当前线程） */
+	const reload = useCallback(async (): Promise<void> => {
+		const id = activeRef.current;
+		if (id) {
+			await loadMessages(id);
+		}
+	}, [loadMessages]);
+
 	return useMemo(
 		() => ({
 			messages,
 			liveStream,
 			isStreaming,
 			send,
+			continueTurn,
+			reload,
 			stop,
 		}),
-		[messages, liveStream, isStreaming, send, stop]
+		[messages, liveStream, isStreaming, send, continueTurn, reload, stop]
 	);
 }
