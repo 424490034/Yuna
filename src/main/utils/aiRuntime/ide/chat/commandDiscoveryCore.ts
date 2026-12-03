@@ -31,6 +31,8 @@ export interface DiscoveredCommandEntry {
   invocation?: 'prompt';
   /** 侧路问答命令（frontmatter side: true；侧问不写入主会话） */
   side?: boolean;
+  /** 是否启用位置参数替换（frontmatter positionalArgs: true 或 args: positional） */
+  positionalArgs?: boolean;
   /** 说明 */
   description?: string;
   /** 命令所在目录绝对路径（prompt 模式目录宏替换） */
@@ -51,14 +53,21 @@ export function parseCommandFrontmatter(content: string): {
   description?: string;
   invocation?: string;
   side?: boolean;
+  positionalArgs?: boolean;
 } {
   const { meta } = parseMarkdownFrontmatter(content);
+  /** 是否声明位置参数（兼容 positionalArgs / positional-args / args: positional） */
+  const positionalArgs =
+    meta.positionalargs === 'true' ||
+    meta['positional-args'] === 'true' ||
+    meta.args === 'positional';
   return {
     ...(meta.name ? { name: meta.name } : {}),
     ...(meta.description ? { description: meta.description } : {}),
     ...(meta.invocation ? { invocation: meta.invocation } : {}),
     // info YAML 布尔值在统一元数据层转字符串，`side: true` 归一为布尔标记
     ...(meta.side === 'true' ? { side: true } : {}),
+    ...(positionalArgs ? { positionalArgs: true } : {}),
   };
 }
 
@@ -97,6 +106,7 @@ export async function scanCommandDirectory(params: {
         body,
         ...(meta.invocation === 'prompt' ? { invocation: 'prompt' as const } : {}),
         ...(meta.side ? { side: true } : {}),
+        ...(meta.positionalArgs ? { positionalArgs: true } : {}),
         ...(meta.description ? { description: meta.description } : {}),
         commandDir: params.dirAbs,
       });

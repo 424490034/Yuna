@@ -19,6 +19,10 @@ export interface SlashCommandDefinition {
   inlineHint?: string;
   /** 子命令清单（补全与帮助展示） */
   subcommands?: readonly YunaBuiltinSlashCommandSubcommand[];
+  /** 是否接受参数；显式 false 时带参调用被拒绝 */
+  allowArgs?: boolean;
+  /** 裸命令是否可直接提交；为 true 时空前缀不自动弹出子命令补全 */
+  subcommandOptional?: boolean;
   /** 来源（内置 / 插件 / 用户等） */
   source?: string;
   /** 处理器（不参与比较） */

@@ -64,6 +64,10 @@ export function resolveSubcommandCompletion(
   if (!entry?.subcommands?.length) {
     return null;
   }
+  // info 裸命令可直接提交时，空前缀不自动弹出子命令补全
+  if (entry.subcommandOptional === true && query.trim().length === 0) {
+    return null;
+  }
   const start = match.index + match[0].indexOf(commandToken);
   const tokenStart = start + commandToken.length + whitespace.length;
   const rest = /^[^\s]*/u.exec(fullText.slice(caret))?.[0] ?? '';

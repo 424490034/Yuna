@@ -175,7 +175,7 @@ export function resolveSpawnDecision(input: SpawnPolicyInput): SpawnDecision {
   if (input.enabled === false) {
     return build('disabled', 0);
   }
-  if (depth >= maxDepth) {
+  if (!canSpawnAtDepth(maxDepth, depth)) {
     return build('depth-exceeded', 0);
   }
   const granted = Math.min(requested, capacity, affordable);
@@ -302,4 +302,72 @@ export function isScoutSpawnable(
     return false;
   }
   return policy.allowedAgents === null || policy.allowedAgents.includes('scout');
+}
+
+// ─── 递归深度与自递归防护 ───
+
+/** 递归派生拒绝输入 */
+export interface SpawnDenialInput {
+  /** 请求派生的子代理名 */
+  agent: string;
+  /** 当前父代理名（用于自递归阻断；缺省不阻断） */
+  parentAgent?: string;
+  /** 当前派生深度 */
+  depth: number;
+  /** 最大递归深度（小于 0 表示不限） */
+  maxRecursionDepth: number;
+  /** 父代理的派生声明（缺省视为不限制） */
+  spawns: string | boolean | null | undefined;
+}
+
+/** 子代理名归一化：去首尾空白、转小写、空白与下划线统一为连字符 */
+function normalizeAgentKey(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s_]+/g, '-');
+}
+
+/**
+ * 判定给定深度是否仍可继续派生。
+ * @param maxRecursionDepth 最大递归深度（小于 0 表示不限）
+ * @param taskDepth 当前派生深度
+ * @returns 是否可继续派生
+ */
+export function canSpawnAtDepth(maxRecursionDepth: number, taskDepth: number): boolean {
+  return maxRecursionDepth < 0 || taskDepth < maxRecursionDepth;
+}
+
+/**
+ * 计算一次派生被拒绝的原因；允许派生时返回 undefined。
+ * 依次判定深度上限、自递归阻断与允许名单。
+ * @param input 递归派生拒绝输入
+ * @returns 拒绝说明；允许派生时 undefined
+ */
+export function spawnDenial(input: SpawnDenialInput): string | undefined {
+  /** 归一化后的当前深度 */
+  const depth =
+    Number.isFinite(input.depth) && input.depth > 0 ? Math.trunc(input.depth) : 0;
+  /** 归一化后的最大递归深度 */
+  const maxRecursionDepth = Number.isFinite(input.maxRecursionDepth)
+    ? Math.trunc(input.maxRecursionDepth)
+    : 0;
+  if (!canSpawnAtDepth(maxRecursionDepth, depth)) {
+    return `无法在深度 ${depth} 继续派生子代理；最大递归深度为 ${maxRecursionDepth}。`;
+  }
+  /** 用于自递归比对的父代理名 */
+  const blockedAgent = input.parentAgent?.trim();
+  if (
+    blockedAgent &&
+    normalizeAgentKey(blockedAgent) === normalizeAgentKey(input.agent)
+  ) {
+    return `无法从 ${blockedAgent} 自身派生同类型子代理（递归防护）；请改用其他子代理类型。`;
+  }
+  const policy = resolveSpawnPolicy(input.spawns);
+  const allowed =
+    policy.allowedAgents === null ||
+    policy.allowedAgents.some(
+      (allowedAgent) => normalizeAgentKey(allowedAgent) === normalizeAgentKey(input.agent),
+    );
+  if (!policy.enabled || !allowed) {
+    return `无法派生 '${input.agent}'；允许范围：${policy.allowedErrorText}。`;
+  }
+  return undefined;
 }

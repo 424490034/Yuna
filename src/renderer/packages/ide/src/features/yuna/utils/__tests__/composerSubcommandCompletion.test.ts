@@ -66,6 +66,16 @@ describe('resolveSubcommandCompletion', () => {
     expect(resolveSubcommandCompletion('/loop', 5, entries)).toBeNull();
   });
 
+  it('subcommandOptional 空前缀不触发，输入前缀后恢复', () => {
+    const optionalEntry: SlashMenuEntry = { ...loopEntry(), subcommandOptional: true };
+    const optionalEntries = [optionalEntry];
+    expect(resolveSubcommandCompletion('/loop ', 6, optionalEntries)).toBeNull();
+    expect(resolveSubcommandCompletion('/loop st', 8, optionalEntries)).toMatchObject({
+      commandName: 'loop',
+      query: 'st',
+    });
+  });
+
   it('隔行/句中命令同样可补全，替换范围只覆盖子命令 token', () => {
     const text = '第一行\n/loop st 说明';
     const caret = text.indexOf('/loop st') + '/loop st'.length;

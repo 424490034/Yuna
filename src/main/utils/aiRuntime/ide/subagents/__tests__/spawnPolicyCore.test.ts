@@ -5,9 +5,11 @@
  * 部分放行数量计算、判定优先级与决策说明的关键数字。
  */
 import {
+  canSpawnAtDepth,
   createSpawnPolicyCore,
   resolveSpawnDecision,
   resolveSubagentMaxConcurrency,
+  spawnDenial,
   type SpawnPolicyInput,
 } from '../spawnPolicyCore';
 
@@ -179,5 +181,114 @@ describe('resolveSubagentMaxConcurrency', () => {
     expect(resolveSubagentMaxConcurrency(Number.NaN)).toBe(3);
     expect(resolveSubagentMaxConcurrency(0)).toBe(3);
     expect(resolveSubagentMaxConcurrency(-2)).toBe(3);
+  });
+});
+
+describe('canSpawnAtDepth', () => {
+  it('上限为 0 时任何深度都不可派生', () => {
+    expect(canSpawnAtDepth(0, 0)).toBe(false);
+  });
+
+  it('单层上限下仅深度 0 可派生', () => {
+    expect(canSpawnAtDepth(1, 0)).toBe(true);
+    expect(canSpawnAtDepth(1, 1)).toBe(false);
+  });
+
+  it('负值上限表示不限深度', () => {
+    expect(canSpawnAtDepth(-1, 0)).toBe(true);
+    expect(canSpawnAtDepth(-1, 99)).toBe(true);
+  });
+
+  it('常规上限按当前深度严格比较', () => {
+    expect(canSpawnAtDepth(3, 2)).toBe(true);
+    expect(canSpawnAtDepth(3, 3)).toBe(false);
+  });
+});
+
+describe('spawnDenial · 深度闸', () => {
+  it('达到最大递归深度时拒绝并给出深度说明', () => {
+    const denial = spawnDenial({
+      agent: 'task',
+      depth: 1,
+      maxRecursionDepth: 1,
+      spawns: '*',
+    });
+    expect(denial).toContain('深度');
+    expect(denial).toContain('1');
+  });
+
+  it('深度上限内且允许名单放行时不拒绝', () => {
+    expect(
+      spawnDenial({ agent: 'scout', depth: 0, maxRecursionDepth: 1, spawns: '*' }),
+    ).toBeUndefined();
+  });
+
+  it('负值深度上限不阻断', () => {
+    expect(
+      spawnDenial({ agent: 'scout', depth: 9, maxRecursionDepth: -1, spawns: '*' }),
+    ).toBeUndefined();
+  });
+});
+
+describe('spawnDenial · 自递归阻断', () => {
+  it('同类型自我派生被阻断', () => {
+    const denial = spawnDenial({
+      agent: 'reviewer',
+      parentAgent: 'reviewer',
+      depth: 0,
+      maxRecursionDepth: -1,
+      spawns: '*',
+    });
+    expect(denial).toContain('递归');
+    expect(denial).toContain('reviewer');
+  });
+
+  it('大小写与分隔符归一后仍识别为同类型', () => {
+    expect(
+      spawnDenial({
+        agent: 'Security Reviewer',
+        parentAgent: 'security-reviewer',
+        depth: 0,
+        maxRecursionDepth: -1,
+        spawns: '*',
+      }),
+    ).toContain('递归');
+  });
+
+  it('不同类型不受自递归阻断', () => {
+    expect(
+      spawnDenial({
+        agent: 'scout',
+        parentAgent: 'reviewer',
+        depth: 0,
+        maxRecursionDepth: -1,
+        spawns: '*',
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe('spawnDenial · 允许名单', () => {
+  it('不在允许名单内时拒绝并展示允许范围', () => {
+    const denial = spawnDenial({
+      agent: 'reviewer',
+      depth: 0,
+      maxRecursionDepth: -1,
+      spawns: 'scout',
+    });
+    expect(denial).toContain('reviewer');
+    expect(denial).toContain('scout');
+  });
+
+  it('spawns 为 false 时拒绝', () => {
+    expect(
+      spawnDenial({ agent: 'scout', depth: 0, maxRecursionDepth: -1, spawns: false }),
+    ).toBeDefined();
+  });
+
+  it('允许名单命中时放行', () => {
+    expect(
+      spawnDenial({ agent: 'scout', depth: 0, maxRecursionDepth: -1, spawns: 'scout,reviewer' }),
+    ).toBeUndefined();
   });
 });

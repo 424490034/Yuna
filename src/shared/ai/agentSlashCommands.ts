@@ -42,6 +42,10 @@ export interface YunaBuiltinSlashCommandDefinition {
   inlineHint?: string;
   /** 子命令清单（补全与帮助展示） */
   subcommands?: readonly YunaBuiltinSlashCommandSubcommand[];
+  /** 是否接受参数；显式 false 时带参调用被拒绝 */
+  allowArgs?: boolean;
+  /** 裸命令是否可直接提交；为 true 时空前缀不自动弹出子命令补全 */
+  subcommandOptional?: boolean;
 }
 
 /** 平台内置命令清单 */
@@ -51,7 +55,7 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
     description: '压缩当前对话上下文（可指定 soft/remote/snapcompact 与 focus）',
     inlineHint: '[soft|remote|snapcompact] [focus]',
   },
-  { name: 'context', aliases: ['上下文'], description: '查看上下文来源占用' },
+  { name: 'context', aliases: ['上下文'], description: '查看上下文来源占用', allowArgs: false },
   {
     name: 'export',
     aliases: ['导出'],
@@ -64,16 +68,16 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
     description: '生成脱敏会话片段并复制路径，/share <定位地址> 可读回',
     inlineHint: '[seal [口令] | session-clip://<id>]',
   },
-  { name: 'speak', aliases: ['朗读'], description: '朗读最近一条助手回复' },
+  { name: 'speak', aliases: ['朗读'], description: '朗读最近一条助手回复', allowArgs: false },
   {
     name: 'transcribe',
     aliases: ['转写'],
     description: '转写工作区内音频文件为文本',
     inlineHint: '<audio-file>',
   },
-  { name: 'debugbundle', aliases: ['调试包'], description: '生成运行时调试包（事件/耗时/用量）' },
-  { name: 'pause', aliases: ['暂停'], description: '暂停全部模型与工具调用' },
-  { name: 'resume', aliases: ['恢复'], description: '恢复被暂停的模型与工具调用' },
+  { name: 'debugbundle', aliases: ['调试包'], description: '生成运行时调试包（事件/耗时/用量）', allowArgs: false },
+  { name: 'pause', aliases: ['暂停'], description: '暂停全部模型与工具调用', allowArgs: false },
+  { name: 'resume', aliases: ['恢复'], description: '恢复被暂停的模型与工具调用', allowArgs: false },
   {
     name: 'rewind',
     aliases: ['回退'],
@@ -96,6 +100,7 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
     name: 'loop',
     description: '按固定提示词循环执行（/loop stop 停止）',
     inlineHint: '[stop|status|count|duration] [prompt]',
+    subcommandOptional: true,
     subcommands: [
       { name: 'stop', description: '停止当前循环' },
       { name: 'status', description: '查看循环运行状态' },
