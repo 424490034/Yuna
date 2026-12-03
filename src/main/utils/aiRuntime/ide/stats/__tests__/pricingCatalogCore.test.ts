@@ -10,6 +10,7 @@ import {
   parsePricingCard,
   parsePricingCatalogEntry,
   resolveEffectivePricingCard,
+  selectDiscoveredPricingForInput,
 } from '../pricingCatalogCore';
 
 describe('parsePricingCard', () => {
@@ -194,5 +195,56 @@ describe('computeCatalogCost', () => {
       { inputPerMillion: 1, outputPerMillion: 2 },
     );
     expect(cost).toBeCloseTo(1);
+  });
+});
+
+describe('selectDiscoveredPricingForInput', () => {
+  const base = {
+    inputPerMillion: 1,
+    outputPerMillion: 2,
+    cacheReadPerMillion: 0.1,
+  };
+  const longContext = {
+    inputThreshold: 100_000,
+    inputPerMillion: 3,
+    outputPerMillion: 6,
+  };
+
+  it('未达阈值沿用基础发现单价', () => {
+    expect(
+      selectDiscoveredPricingForInput({ discovered: base, longContext, inputTokens: 99_999 }),
+    ).toBe(base);
+  });
+
+  it('超过阈值切换长上下文卡并沿用缺失缓存腿', () => {
+    expect(
+      selectDiscoveredPricingForInput({ discovered: base, longContext, inputTokens: 100_001 }),
+    ).toEqual({
+      inputPerMillion: 3,
+      outputPerMillion: 6,
+      cacheReadPerMillion: 0.1,
+    });
+  });
+
+  it('含边界标记时阈值处切换', () => {
+    expect(
+      selectDiscoveredPricingForInput({
+        discovered: base,
+        longContext: { ...longContext, inputThresholdInclusive: true },
+        inputTokens: 100_000,
+      }),
+    ).toMatchObject({ inputPerMillion: 3 });
+    expect(
+      selectDiscoveredPricingForInput({
+        discovered: base,
+        longContext: { ...longContext, inputThresholdInclusive: false },
+        inputTokens: 100_000,
+      }),
+    ).toBe(base);
+  });
+
+  it('无发现单价返回 undefined，无长上下文分档原样返回', () => {
+    expect(selectDiscoveredPricingForInput({ longContext, inputTokens: 1 })).toBeUndefined();
+    expect(selectDiscoveredPricingForInput({ discovered: base, inputTokens: 10_000_000 })).toBe(base);
   });
 });

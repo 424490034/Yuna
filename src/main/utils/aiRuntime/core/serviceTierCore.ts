@@ -39,12 +39,14 @@ export {
 // info 请求级决策与成本提示门面：保持单一导入路径
 export type {
   ServiceTierCostHint,
+  ServiceTierCostSource,
   ServiceTierOmitReason,
   ServiceTierRequestDecision,
   ServiceTierRequestInput,
 } from './serviceTierRequestCore';
 export {
   serviceTierCostMultiplier,
+  serviceTierCostMultiplierWithSource,
   countPremiumServiceTierRequests,
   serviceTierCostHint,
   resolveServiceTierForRequest,
