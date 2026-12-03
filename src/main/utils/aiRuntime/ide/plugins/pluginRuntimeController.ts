@@ -340,8 +340,13 @@ export function reloadPlugin(target: PluginActivationTarget): PluginActivationRe
  * @returns 同步结果
  */
 export function syncPluginActivations(targets: readonly PluginActivationTarget[]): PluginActivationSyncResult {
+  // info 激活边界守卫：空 installDir 不是激活对象（cordis 聚合视图无安装目录，
+  //      误入会让相对路径解析落到进程 cwd 触发大目录扫描）
   const desired = new Map<string, PluginRuntimeScope>();
   for (const target of targets) {
+    if (typeof target.installDir !== 'string' || target.installDir.trim() === '') {
+      continue;
+    }
     desired.set(activationKey(target.installDir), target.scope);
   }
   const deactivated: string[] = [];

@@ -137,4 +137,16 @@ describe('syncPluginActivations 失败隔离', () => {
     expect(synced.deactivated).toEqual([path.resolve(pluginDir)]);
     expect(lookupSetting('plugin.demo.mode')).toBeUndefined();
   });
+
+  it('空 installDir 目标被跳过（cordis 聚合视图无安装目录，非激活对象）', () => {
+    writeManifest();
+    const result = syncPluginActivations([
+      { installDir: pluginDir, scope: 'user' },
+      { installDir: '', scope: 'user' },
+      { installDir: '   ', scope: 'user' },
+    ] as Parameters<typeof syncPluginActivations>[0]);
+    // info 只有真实安装目录参与激活：空目录目标静默跳过（不进 failures、不触发相对路径扫描）
+    expect(result.activated).toEqual([path.resolve(pluginDir)]);
+    expect(result.failures).toHaveLength(0);
+  });
 });
