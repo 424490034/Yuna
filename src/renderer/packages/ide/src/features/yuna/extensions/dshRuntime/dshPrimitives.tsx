@@ -5,7 +5,7 @@
  * UI 原语，此处用宿主组件与 --void-* 主题令牌等价实现，明暗主题自动跟随。
  *
  * 口径：
- *   - Modal：全屏遮罩 + 居中卡片，Esc/遮罩点击关闭（对齐宿主弹窗交互惯例）
+ *   - Modal：全屏遮罩 + 居中卡片，Esc/遮罩点击关闭（沿用宿主弹窗交互惯例）
  *   - Button：primary/secondary 两档 + 禁用态
  *   - ImageLightbox：全屏看图，Esc/遮罩点击关闭
  */
@@ -118,7 +118,7 @@ export const DshModal = (props: DshModalProps): ReactElement | null => {
     if (!open) {
       return;
     }
-    // info Esc 关闭对齐宿主弹窗交互惯例
+    // info Esc 关闭沿用宿主弹窗交互惯例
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         onClose?.();
