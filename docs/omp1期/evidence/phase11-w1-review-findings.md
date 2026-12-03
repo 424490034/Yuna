@@ -21,7 +21,7 @@
 
 | # | 问题 | 位置 | 影响 | 建议 |
 |---|---|---|---|---|
-| P0-A | OAuth 后端登录/登出与渲染入口已接；**运行时 token 消费未接** | `ff9bbda28`、`6a682fb5d`；blocker：`core/types.ts:151-155` 无 `devin-agent` 协议，`core/modelFactory.ts:198` 只读 apiKey，`resolveAIAssistantRuntimeConfig` 未纳入 OMP Provider | 登录后 list/discover 显示已登录，但模型请求仍无 OAuth token | 后续按 `registry` 登记 OMP Provider → 扩展 `apiProtocol`/独立 token 字段 → `modelFactory` 原生适配 → 运行时注入 store |
+| P0-A | **不纳入本期**：Sir 决定只搬运 IDE 内核功能，OAuth 登录接线已从集成分支回退 | 回退提交 `03f2e906c`、`71bd4d849`；分支 `p14/wiring-oauth` 保留备查 | Devin OAuth 需要完整原生 `devin-agent` Provider（Connect/protobuf/AssignModel），不属于本期 IDE 内核范围 | 后续如确需 Devin，再单独立项移植或子进程桥接 |
 | P0-B | **已闭环**：摘要分窗折叠接入 `generateHistorySummary`/`extendHistorySummary`/`compactHistoryForModelSend`；OMP reserve/output 公式与摘要模型窗口已对齐 | `55e8c80ba`、`3221ce6bc` | 长会话摘要走分窗、取消、overflow 半窗、configured=0 | 保留 kill switch `YUAN_SUMMARY_FOLD=0` 回滚旧路径 |
 
 ## 3. P1 接线缺口
@@ -58,11 +58,10 @@ W1 的“纯核心 + 测试”已合并；P0-B 已闭环，P0-A 的后端/UI 链
 3. 01 恢复通知、08 aiu ingest、03 MRTR/媒体、04 设置消费。
 4. 其余 P1 按 PR 依赖顺序接线；孤儿模块若无接线计划则删除或标注“预留”。
 
-### 4.1 OAuth 本轮已完成
+### 4.1 OAuth 处置
 
-- 浏览器 PKCE + `127.0.0.1` 随机端口回调 + 单次有效 + 伪造 state 继续等待 + 超时/取消。
-- safeStorage 强制加密；不可用拒绝落盘；logout 失败仍移除本地凭据。
-- 渲染层登录超时 330s、登录后刷新列表、登出 API + 图标按钮（loading/防重复）。
-- 未做真实 Devin 联调（无凭据）；随机端口是否被授权端接受待验证。
+- 本期只搬运 IDE 内核功能，不在集成分支保留 OAuth 登录/登出 UI 与运行时接线。
+- 已回退集成合并 `03f2e906c`、`71bd4d849`；`p14/wiring-oauth` 分支保留完整实现备查。
+- Devin OAuth 若后续需要，先单独立项：原生 `devin-agent` Provider（Connect/protobuf/AssignModel）或 OMP 子进程桥接；不属于当前内核搬运范围。
 
 > 子代理仍禁止运行代码检查；主控统一运行 typecheck / rules / wiring / jest / check:fast。
