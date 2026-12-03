@@ -351,6 +351,7 @@
     "@deepseek-ai/dsh-attachment": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-attachment-local": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-authorization": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-base": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-bash-local": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-brand": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-cli-account": "0.2.3-alpha.3",
