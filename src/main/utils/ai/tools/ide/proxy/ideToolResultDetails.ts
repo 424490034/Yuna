@@ -6,6 +6,8 @@
  * 转成明确尾注，避免静默丢失元数据。
  */
 
+import { withToolRenderDetails } from '../../../../../../shared/ide/toolRenderDetails';
+
 /** details 宽泛记录 */
 type DetailsRecord = Record<string, unknown>;
 
@@ -179,12 +181,13 @@ export function appendIdeToolDetailsSuffix(
 ): string {
   const suffix = buildIdeToolDetailsSuffix(tool, details);
   if (!suffix) {
-    return text;
+    // info 无模型尾注时仍透传可渲染细节（缺失字段不产生尾注）
+    return withToolRenderDetails(text, details);
   }
   // info 防重：worker 文本已含同段标记时不重复追加
   const marker = suffix.slice(0, Math.min(12, suffix.length));
   if (text.includes(marker)) {
-    return text;
+    return withToolRenderDetails(text, details);
   }
-  return text ? `${text}\n${suffix}` : suffix;
+  return withToolRenderDetails(text ? `${text}\n${suffix}` : suffix, details);
 }

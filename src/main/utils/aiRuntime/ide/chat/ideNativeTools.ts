@@ -75,6 +75,7 @@ import {
 import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLocalUrlCore';
 // info 原生检索截断说明：grep 总量上限 / glob 结果数上限的文本补注核心
 import { appendNativeGlobLimitNote, appendNativeGrepTruncationNote } from './tools/nativeSearchNotesCore';
+import { withToolRenderDetails } from '../../../../../shared/ide/toolRenderDetails';
 import { buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
 import { splitGrepTargetList } from './tools/grepTargetListCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
@@ -1613,7 +1614,17 @@ function buildIdeNativeTool(
         readInFlightHandle.resolve(text);
         nativeReadInFlight.delete(readCacheKey);
       }
-      return withUrlSection(withConflictPrefixNote(text));
+      // info 可渲染细节（edit notice/checkoutNotice、bash access/changes）编码为结果尾注；
+      // info 19.4.0 worker 不产出这些字段时不生成任何尾注，渲染层不补造
+      const renderable =
+        proxyTool.name === 'edit' ||
+        proxyTool.name === 'write' ||
+        proxyTool.name === 'ast_edit' ||
+        proxyTool.name === 'bash';
+      const withRenderDetails = renderable
+        ? withToolRenderDetails(text, (result as { details?: unknown } | null)?.details)
+        : text;
+      return withUrlSection(withConflictPrefixNote(withRenderDetails));
     },
     // info aiTool 产物类型面过宽（execute 双参签名），使用面收敛为 IdeNativeToolEntry
   }) as unknown as IdeNativeToolEntry;

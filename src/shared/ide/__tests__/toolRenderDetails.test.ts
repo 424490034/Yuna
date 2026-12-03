@@ -1,0 +1,105 @@
+/** 工具结果渲染细节标记的编解码与归一化测试。 */
+
+import {
+  encodeToolRenderDetailsMarker,
+  normalizeToolRenderDetails,
+  readToolRenderDetails,
+  stripToolRenderDetailsMarker,
+  withToolRenderDetails,
+  type ToolRenderDetails,
+} from '../toolRenderDetails';
+
+/** 编辑类渲染细节样例 */
+const EDIT_DETAILS: ToolRenderDetails = {
+  notice: 'Preview deferred: 远程文件在编辑执行时拉取',
+  checkoutNotice: 'Edited worktree: feature (session: main)',
+};
+
+describe('工具渲染细节尾注编解码', () => {
+  it('编码后可完整解码（含中文）', () => {
+    const marker = encodeToolRenderDetailsMarker(EDIT_DETAILS);
+    expect(marker).toContain('<!--yuna-tool-details:');
+    const decoded = readToolRenderDetails(`Updated a.ts${marker}`);
+    expect(decoded).toEqual(EDIT_DETAILS);
+  });
+
+  it('去除尾注后保留原始文本', () => {
+    const marker = encodeToolRenderDetailsMarker(EDIT_DETAILS);
+    expect(stripToolRenderDetailsMarker(`Updated a.ts${marker}`)).toBe('Updated a.ts');
+  });
+
+  it('无尾注或损坏尾注返回 null', () => {
+    expect(readToolRenderDetails('Updated a.ts')).toBeNull();
+    expect(readToolRenderDetails('<!--yuna-tool-details:@@@@-->')).toBeNull();
+  });
+
+  it('无字段时不产生尾注', () => {
+    expect(withToolRenderDetails('done', {})).toBe('done');
+    expect(withToolRenderDetails('done', null)).toBe('done');
+  });
+});
+
+describe('内核 details 归一化', () => {
+  it('提取 edit 的 notice 与 perFileResults checkoutNotice', () => {
+    const details = normalizeToolRenderDetails({
+      notice: 'Preview deferred',
+      perFileResults: [
+        { checkoutNotice: 'Edited worktree: feature' },
+        { checkoutNotice: 'Edited worktree: feature' },
+      ],
+    });
+    expect(details).toEqual({
+      notice: 'Preview deferred',
+      checkoutNotice: 'Edited worktree: feature',
+    });
+  });
+
+  it('提取 bash access 与改动文件（edit diff / write content）', () => {
+    const details = normalizeToolRenderDetails({
+      access: 'write',
+      changes: [
+        {
+          tool: 'edit',
+          mode: 'execute',
+          exitCode: 0,
+          args: { path: 'src/a.ts' },
+          inner: {
+            path: 'src/a.ts',
+            firstChangedLine: 12,
+            diff: '@@ -1,1 +12,2 @@\n-old\n+new\n+line',
+          },
+        },
+        {
+          tool: 'write',
+          mode: 'execute',
+          exitCode: 0,
+          args: { path: 'src/b.ts', content: 'a\nb' },
+          inner: { resolvedPath: 'src/b.ts' },
+        },
+      ],
+    });
+    expect(details?.access).toBe('write');
+    expect(details?.changes).toEqual([
+      {
+        path: 'src/a.ts',
+        additions: 2,
+        deletions: 1,
+        diff: '@@ -1,1 +12,2 @@\n-old\n+new\n+line',
+        startLine: 12,
+      },
+      {
+        path: 'src/b.ts',
+        additions: 2,
+        deletions: 0,
+        newStr: 'a\nb',
+        isNew: true,
+      },
+    ]);
+  });
+
+  it('无任何可渲染字段返回 null（不补造能力）', () => {
+    expect(normalizeToolRenderDetails({ exitCode: 0 })).toBeNull();
+    expect(normalizeToolRenderDetails({ access: 'invalid' })).toBeNull();
+    expect(normalizeToolRenderDetails({ changes: [] })).toBeNull();
+  });
+});
