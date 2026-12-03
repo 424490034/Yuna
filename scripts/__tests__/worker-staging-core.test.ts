@@ -1,19 +1,22 @@
 // worker staging 纯逻辑测试：参数、帧、断点与证据渲染
+import { EXPECTED_ENGINE_VERSION } from '../../src/main/utils/ai/tools/ide/engineVersion.generated';
 import {
   classifyFirstBreakpoint,
   collectHandshake,
+  expectedLeafAddonFileName,
   firstErrorLine,
   parseVerifyArgs,
   parseWorkerFrames,
   renderEvidence,
+  validateLeafAddonMain,
   type VerificationReport,
 } from '../lib/worker-staging-core';
 
 describe('worker-staging-core', () => {
   describe('parseVerifyArgs', () => {
-    it('使用默认版本矩阵', () => {
+    it('使用派生默认版本矩阵', () => {
       const options = parseVerifyArgs([]);
-      expect(options.targetVersion).toBe('19.4.0');
+      expect(options.targetVersion).toBe(EXPECTED_ENGINE_VERSION);
       expect(options.probeVersion).toBeNull();
       expect(options.fallbackVersion).toBe('18.20.2');
     });
@@ -77,6 +80,42 @@ describe('worker-staging-core', () => {
         parseWorkerFrames('{"type":"ready","ideToolVersion":"19.4.0","tools":[]}'),
       );
       expect(handshake?.pingOk).toBe(false);
+    });
+  });
+
+  describe('validateLeafAddonMain', () => {
+    it('接受单一 addon 主文件', () => {
+      expect(expectedLeafAddonFileName('win32-x64')).toBe('pi_natives.win32-x64.node');
+      expect(
+        validateLeafAddonMain({ platform: 'win32-x64', main: './pi_natives.win32-x64.node' }),
+      ).toMatchObject({ ok: true, actual: 'pi_natives.win32-x64.node' });
+    });
+
+    it('拒绝 -baseline 与 -modern 旧变体残留', () => {
+      const baseline = validateLeafAddonMain({
+        platform: 'win32-x64',
+        main: './pi_natives.win32-x64-baseline.node',
+      });
+      expect(baseline.ok).toBe(false);
+      expect(baseline.message).toContain('旧变体残留');
+      expect(baseline.message).toContain('单一 addon');
+      const modern = validateLeafAddonMain({
+        platform: 'linux-x64',
+        main: 'pi_natives.linux-x64-modern.node',
+      });
+      expect(modern.ok).toBe(false);
+      expect(modern.message).toContain('旧变体残留');
+    });
+
+    it('拒绝缺失或不符合约定的主文件名', () => {
+      const missing = validateLeafAddonMain({ platform: 'win32-arm64', main: '' });
+      expect(missing.ok).toBe(false);
+      expect(missing.message).toContain('不符合单一 addon 约定');
+      const wrong = validateLeafAddonMain({
+        platform: 'win32-arm64',
+        main: './pi_natives.win32-x64.node',
+      });
+      expect(wrong.ok).toBe(false);
     });
   });
 

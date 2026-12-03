@@ -6,6 +6,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   rmSync,
   statSync,
@@ -16,12 +17,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  DEFAULT_TARGET_VERSION,
   classifyFirstBreakpoint,
   collectHandshake,
   firstErrorLine,
   parseVerifyArgs,
   parseWorkerFrames,
   renderEvidence,
+  validateLeafAddonMain,
   type NativeSummary,
   type ProbeSummary,
   type StageResult,
@@ -96,7 +99,7 @@ function printHelp(): void {
     [
       '用法: pnpm verify:worker-staging -- [选项]',
       '',
-      '  --version <x.y.z>   主验证版本（默认 19.4.0）',
+      `  --version <x.y.z>   主验证版本（默认 ${DEFAULT_TARGET_VERSION}）`,
       '  --probe <x.y.z>     阻断探测版本（默认关闭，--probe 指定启用）',
       '  --fallback <x.y.z>  回退验证版本（默认 18.20.2，--no-fallback 关闭）',
       '  --staging <dir>     staging 根目录（默认系统临时目录）',
@@ -232,6 +235,33 @@ function listNativePackages(stagingDir: string): string[] {
   return readdirSync(scopeDir)
     .filter((name) => name === 'pi-natives' || name.startsWith('pi-natives-'))
     .sort();
+}
+
+/** 读取平台 leaf 清单中的主文件字段（缺失或损坏返回空串） */
+function readLeafAddonMain(stagingDir: string, packageName: string): string {
+  try {
+    const manifestPath = path.join(
+      stagingDir,
+      'node_modules',
+      '@oh-my-pi',
+      packageName,
+      'package.json',
+    );
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { main?: unknown };
+    return typeof manifest.main === 'string' ? manifest.main : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 列出平台 leaf 目录中残留的旧变体 addon 文件 */
+function listLeafResidue(stagingDir: string, packageName: string): string[] {
+  try {
+    const leafDir = path.join(stagingDir, 'node_modules', '@oh-my-pi', packageName);
+    return readdirSync(leafDir).filter((name) => /-(baseline|modern)\.node$/.test(name));
+  } catch {
+    return [];
+  }
 }
 
 /** 构建 worker，返回产物信息 */
@@ -409,6 +439,30 @@ async function verifyVersion(options: {
     detail: packages.join(',') || '未检测到 pi-natives',
   });
   if (!hasPlatformPackage) return { stages, handshake: null, native: null };
+
+  // info 单一 addon 校验：leaf 主文件必须是 pi_natives.<tag>.node，拒绝旧变体残留
+  const leafPackages = packages.filter((name) => name.startsWith('pi-natives-'));
+  const addonProblems: string[] = [];
+  for (const packageName of leafPackages) {
+    const platform = packageName.slice('pi-natives-'.length);
+    const check = validateLeafAddonMain({
+      platform,
+      main: readLeafAddonMain(stagingDir, packageName),
+    });
+    if (!check.ok) addonProblems.push(`${packageName}: ${check.message}`);
+    const residue = listLeafResidue(stagingDir, packageName);
+    if (residue.length > 0) {
+      addonProblems.push(
+        `${packageName}: 检测到旧变体残留文件 ${residue.join(', ')}（请移除 -baseline/-modern 产物）`,
+      );
+    }
+  }
+  stages.push({
+    name: 'natives-addon',
+    status: addonProblems.length > 0 ? 'fail' : 'pass',
+    detail: addonProblems.join(' | ') || leafPackages.join(',') || '未检测到平台 leaf',
+  });
+  if (addonProblems.length > 0) return { stages, handshake: null, native: null };
 
   try {
     const artifact = buildWorker(bunPath, stagingDir, packages);

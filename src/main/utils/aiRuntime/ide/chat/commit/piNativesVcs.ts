@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app } from 'electron';
+import { EXPECTED_ENGINE_VERSION } from '../../../../ai/tools/ide/engineVersion.generated';
 /** 进行中的 Git 操作类型 */
 export type PiVcsOperation = 'merge' | 'cherry-pick' | 'revert' | 'rebase' | 'am' | 'unmerged-index';
 /** 原生提交选项 */
@@ -41,8 +42,8 @@ export interface PiNativesEntry { root: string; entry: string; }
 interface NativeVcsErrorShape { name?: unknown; code?: unknown; message?: unknown; stdout?: unknown; stderr?: unknown; }
 type DynamicImporter = (specifier: string) => Promise<unknown>;
 const ENTRY_SUFFIX = path.join('@oh-my-pi', 'pi-natives', 'native', 'index.js');
-/** 原生引擎能力缺失时统一给出的修复提示 */
-const REPAIR_HINT = '请运行 node scripts/bundle-ide-tool.mjs，并检查 worker 引擎版本是否为 19.4.0';
+/** 原生引擎能力缺失时统一给出的修复提示（版本派生自单一来源） */
+const REPAIR_HINT = `请运行 node scripts/bundle-ide-tool.mjs，并检查 worker 引擎版本是否为 ${EXPECTED_ENGINE_VERSION}`;
 /** 动态导入执行器：绕过打包器/测试转译，确保加载真实 ESM */
 const dynamicImport = new Function('specifier', 'return import(specifier)') as DynamicImporter;
 let cachedModule: Promise<PiNativesModule> | null = null;

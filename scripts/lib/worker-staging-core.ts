@@ -1,8 +1,10 @@
 // worker staging 验证的纯逻辑：参数解析、帧解析、断点归类与证据渲染
 // 只承载无副作用逻辑，进程、网络与文件操作全部留在 verify-worker-staging.ts
 
-/** 默认验证目标版本（当前生产升级基线） */
-export const DEFAULT_TARGET_VERSION = '19.4.0';
+import { EXPECTED_ENGINE_VERSION } from '../../src/main/utils/ai/tools/ide/engineVersion.generated';
+
+/** 默认验证目标版本（派生自唯一版本来源，避免多点硬编码漂移） */
+export const DEFAULT_TARGET_VERSION = EXPECTED_ENGINE_VERSION;
 
 /** 默认阻断探测版本（null 表示跳过；19.1.0 发布缺陷已由后续稳定版覆盖） */
 export const DEFAULT_PROBE_VERSION: string | null = null;
@@ -15,6 +17,58 @@ export type StageStatus = 'pass' | 'fail' | 'blocked' | 'skipped';
 
 /** 版本号校验：只接受 x.y.z */
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
+
+/** 单一 addon 主文件校验结果 */
+export interface LeafAddonCheck {
+  /** 是否符合约定 */
+  ok: boolean;
+  /** 期望文件名 */
+  expected: string;
+  /** 实际文件名 */
+  actual: string;
+  /** 失败说明 */
+  message: string;
+}
+
+/**
+ * 生成平台 leaf 的单一 addon 主文件名
+ * @param platform 平台标签（如 win32-x64）
+ * @returns 主文件名 pi_natives.<tag>.node
+ */
+export function expectedLeafAddonFileName(platform: string): string {
+  return `pi_natives.${platform}.node`;
+}
+
+/**
+ * 校验 leaf 主文件符合单一 addon 约定，拒绝 -baseline/-modern 旧变体残留
+ * @param params 平台与清单 main 字段
+ * @returns 校验结果
+ */
+export function validateLeafAddonMain(params: { platform: string; main: string }): LeafAddonCheck {
+  const expected = expectedLeafAddonFileName(params.platform);
+  const normalized = typeof params.main === 'string' ? params.main.replace(/\\/g, '/') : '';
+  const actual = normalized.split('/').pop() ?? '';
+  if (actual === expected) {
+    return { ok: true, expected, actual, message: '' };
+  }
+  if (
+    actual === `pi_natives.${params.platform}-baseline.node` ||
+    actual === `pi_natives.${params.platform}-modern.node`
+  ) {
+    return {
+      ok: false,
+      expected,
+      actual,
+      message: `检测到旧变体残留（${actual}），请改用单一 addon ${expected} 并移除 -baseline/-modern 产物`,
+    };
+  }
+  return {
+    ok: false,
+    expected,
+    actual,
+    message: `leaf 主文件 ${actual || '（缺失）'} 不符合单一 addon 约定 ${expected}`,
+  };
+}
 
 /** 需要取值的参数集合 */
 const VALUE_FLAGS = new Set([

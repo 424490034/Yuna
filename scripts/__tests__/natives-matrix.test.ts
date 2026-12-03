@@ -73,6 +73,21 @@ const leafFiles = (platform: string, version: string): Record<string, string> =>
   };
 };
 
+/** 生成指定 main 与文件名的平台 leaf 夹具（用于旧变体残留场景） */
+const leafFilesWithMain = (params: {
+  platform: string;
+  version: string;
+  main: string;
+  fileName: string;
+}): Record<string, string> => ({
+  [`@oh-my-pi/pi-natives-${params.platform}/package.json`]: JSON.stringify({
+    name: `@oh-my-pi/pi-natives-${params.platform}`,
+    version: params.version,
+    main: params.main,
+  }),
+  [`@oh-my-pi/pi-natives-${params.platform}/${params.fileName}`]: '',
+});
+
 /** 生成引擎包夹具（期望版本来源） */
 const enginePackageFiles = (version: string): Record<string, string> => ({
   '@oh-my-pi/pi-coding-agent/package.json': JSON.stringify({
@@ -161,6 +176,70 @@ describe('natives-matrix', () => {
     expect(run.report?.ok).toBe(false);
     expect(run.report?.platforms[0]?.status).toBe('fail');
     expect(run.report?.failures.join(' ')).toContain('不一致');
+  });
+
+  it('leaf 主文件为 -baseline 旧变体时返回非零', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
+      ...leafFilesWithMain({
+        platform: 'win32-x64',
+        version: '19.4.0',
+        main: './pi_natives.win32-x64-baseline.node',
+        fileName: 'pi_natives.win32-x64-baseline.node',
+      }),
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('旧变体残留');
+    expect(run.report?.failures.join(' ')).toContain('单一 addon');
+  });
+
+  it('leaf 主文件为 -modern 旧变体时返回非零', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
+      ...leafFilesWithMain({
+        platform: 'linux-x64',
+        version: '19.4.0',
+        main: './pi_natives.linux-x64-modern.node',
+        fileName: 'pi_natives.linux-x64-modern.node',
+      }),
+    });
+    const run = runMatrix(['--root', root, '--platform', 'linux-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('旧变体残留');
+  });
+
+  it('leaf 主文件正确但残留旧变体文件时返回非零', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
+      ...leafFiles('win32-x64', '19.4.0'),
+      '@oh-my-pi/pi-natives-win32-x64/pi_natives.win32-x64-baseline.node': '',
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('旧变体残留文件');
+  });
+
+  it('arm64 平台 leaf 缺失时 fail-loud（无回退）', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-arm64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('win32-arm64');
+    expect(run.report?.failures.join(' ')).toContain('平台 leaf 缺失');
   });
 
   it('--check 未指定平台时校验全部六个平台', () => {

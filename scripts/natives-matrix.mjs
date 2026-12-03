@@ -3,9 +3,10 @@
 // info 用法：node scripts/natives-matrix.mjs [--root <dir>] [--platform <tag|all|current>] [--check] [--json]
 // info 退出码：0 通过 / 1 校验失败 / 2 参数错误
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ENGINE_VERSION_MANIFEST, readPocEngineVersion } from './lib/engine-version.mjs';
 
 /** 脚本所在目录 */
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -168,12 +169,60 @@ function resolveExpectedVersion(scopeDir, layoutRoot) {
     const relativePath = path.relative(APP_ROOT, nearest.dir) || '.';
     return { version: declared, source: `${relativePath.split(path.sep).join('/')}/package.json` };
   }
-  const canonicalManifest = readJsonFile(path.join(APP_ROOT, 'build', 'ide-tool-poc', 'package.json'));
-  const canonicalDeclared = canonicalManifest?.dependencies?.[`${SCOPE}/${ENGINE_NAME}`];
-  if (isExactVersion(canonicalDeclared)) {
-    return { version: canonicalDeclared, source: 'build/ide-tool-poc/package.json' };
+  const canonicalVersion = readPocEngineVersion(APP_ROOT);
+  if (canonicalVersion) {
+    return { version: canonicalVersion, source: ENGINE_VERSION_MANIFEST.split(path.sep).join('/') };
   }
   return null;
+}
+
+/**
+ * 解析 leaf 主文件名（去掉目录前缀）
+ * @param {string} main leaf 清单中的 main 字段
+ * @returns {string} 主文件名
+ */
+function leafAddonBasename(main) {
+  return main.split(/[\\/]/).pop() ?? '';
+}
+
+/**
+ * 校验 leaf 主文件符合单一 addon 约定 pi_natives.<tag>.node，拒绝旧变体残留
+ * @param {{ platform: string, main: string }} params 平台与 main 字段
+ * @returns {{ ok: boolean, expected: string, actual: string, message: string }} 校验结果
+ */
+export function validateLeafAddonMain({ platform, main }) {
+  const expected = `pi_natives.${platform}.node`;
+  const actual = typeof main === 'string' ? leafAddonBasename(main) : '';
+  if (actual === expected) {
+    return { ok: true, expected, actual, message: '' };
+  }
+  if (actual === `pi_natives.${platform}-baseline.node` || actual === `pi_natives.${platform}-modern.node`) {
+    return {
+      ok: false,
+      expected,
+      actual,
+      message: `检测到旧变体残留（${actual}），请改用单一 addon ${expected} 并移除 -baseline/-modern 产物`,
+    };
+  }
+  return {
+    ok: false,
+    expected,
+    actual,
+    message: `leaf 主文件 ${actual || '（缺失）'} 不符合单一 addon 约定 ${expected}`,
+  };
+}
+
+/**
+ * 列出 leaf 目录中残留的旧变体 addon 文件
+ * @param {string} leafDir 平台 leaf 目录
+ * @returns {string[]} 残留文件名
+ */
+function listVariantResidue(leafDir) {
+  try {
+    return readdirSync(leafDir).filter((name) => /-(baseline|modern)\.node$/.test(name));
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -256,8 +305,17 @@ function validatePlatform({ scopeDir, platform, jsVersion, expectedVersion }) {
     if (!existsSync(path.resolve(leafDir, leafManifest.main))) {
       fail(`leaf 入口不存在: ${leafManifest.main}`);
     }
+    const addonCheck = validateLeafAddonMain({ platform, main: leafManifest.main });
+    if (!addonCheck.ok) fail(addonCheck.message);
   } else if (leafManifest) {
     fail(`${leafName}/package.json 缺少 main`);
+  }
+
+  if (leafManifest) {
+    const residue = listVariantResidue(leafDir);
+    if (residue.length > 0) {
+      fail(`检测到旧变体残留文件: ${residue.join(', ')}（请移除 -baseline/-modern 产物）`);
+    }
   }
 
   return {
