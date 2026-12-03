@@ -3,6 +3,7 @@
  */
 import type { TFunction } from '../i18n';
 import {
+	buildRenderDetailSegments,
 	buildStreamingToolSegments,
 	classifyToolRenderClass,
 	finalizeAssistantSegmentsForRender,
@@ -11,6 +12,7 @@ import {
 	type AssistantSegment,
 	type StreamingToolPreview,
 } from '../utils/agentChatSegments';
+import type { ToolRenderDetails } from '../../../../../../../shared/ide/toolRenderDetails';
 
 let blockSeq = 0;
 function nextId(prefix: string): string {
@@ -36,6 +38,8 @@ export type LiveToolBlock = {
 	mediaPath?: string;
 	/** 媒体应展示的目标列表（工具结果显式提供时透传展示） */
 	displayTargets?: string[];
+	/** 工具渲染细节（独立事件按 toolCallId 关联） */
+	renderDetails?: ToolRenderDetails;
 };
 
 export type LiveAgentBlock =
@@ -310,6 +314,31 @@ function applyToolResultRoot(
 	];
 }
 
+/** 把独立事件带来的渲染细节挂到对应工具块（事件可先于/晚于 tool_result 到达） */
+function applyToolRenderDetailsRoot(
+	blocks: LiveAgentBlock[],
+	toolUseId: string,
+	name: string | undefined,
+	details: ToolRenderDetails
+): LiveAgentBlock[] {
+	let index = findToolBlockIndexByUseId(blocks, toolUseId);
+	if (index < 0 && name) {
+		for (let i = blocks.length - 1; i >= 0; i -= 1) {
+			const block = blocks[i];
+			if (block?.type === 'tool' && block.name === name) {
+				index = i;
+				break;
+			}
+		}
+	}
+	if (index < 0) {
+		return blocks;
+	}
+	const copy = blocks.slice();
+	copy[index] = { ...(copy[index] as LiveToolBlock), renderDetails: details };
+	return copy;
+}
+
 export type LiveAgentChatPayload =
 	| { type: 'delta'; text: string; parentToolCallId?: string; nestingDepth?: number }
 	| { type: 'thinking_delta'; text: string; parentToolCallId?: string; nestingDepth?: number }
@@ -324,6 +353,13 @@ export type LiveAgentChatPayload =
 			parentToolCallId?: string;
 			mediaPath?: string;
 			displayTargets?: string[];
+	  }
+	| {
+			type: 'tool_render_details';
+			toolCallId: string;
+			name?: string;
+			details: ToolRenderDetails;
+			parentToolCallId?: string;
 	  }
 	| { type: 'tool_progress'; name: string; phase: string; detail?: string; parentToolCallId?: string };
 
@@ -368,6 +404,12 @@ export function applyLiveAgentChatPayload(
 	if (payload.type === 'tool_result') {
 		if (payload.parentToolCallId) return state;
 		blocks = applyToolResultRoot(blocks, payload.toolCallId, payload.name, payload.result, payload.success, { ...(payload.mediaPath ? { mediaPath: payload.mediaPath } : {}), ...(payload.displayTargets ? { displayTargets: payload.displayTargets } : {}) });
+		return { blocks };
+	}
+
+	if (payload.type === 'tool_render_details') {
+		if (payload.parentToolCallId) return state;
+		blocks = applyToolRenderDetailsRoot(blocks, payload.toolCallId, payload.name, payload.details);
 		return { blocks };
 	}
 
@@ -530,6 +572,9 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 					...(b.mediaPath ? { mediaPath: b.mediaPath } : {}),
 					...(b.displayTargets ? { displayTargets: b.displayTargets } : {}),
 				});
+				if (b.phase === 'done' && b.renderDetails) {
+					out.push(...buildRenderDetailSegments(b.renderDetails, t));
+				}
 				continue;
 			}
 			if (b.phase === 'streaming_args') {
@@ -551,6 +596,9 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 						t
 					)
 				);
+				if (b.renderDetails) {
+					out.push(...buildRenderDetailSegments(b.renderDetails, t));
+				}
 			}
 		}
 	}

@@ -1821,6 +1821,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					success: payload.success,
 					toolCallId: payload.toolCallId,
 				});
+			} else if (payload.type === 'tool_render_details') {
+				if (!payload.parentToolCallId) {
+					upsertLiveBlocks({
+						type: 'tool_render_details',
+						toolCallId: payload.toolCallId,
+						...(payload.name ? { name: payload.name } : {}),
+						details: payload.details,
+					});
+				}
 			} else if (payload.type === 'tool_progress') {
 				if (!payload.parentToolCallId) {
 					upsertLiveBlocks({

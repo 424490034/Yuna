@@ -7,6 +7,7 @@ import type {
 	CleanseReportView,
 	CleanseSkippedCheckerView,
 } from '../types/cleanseTypes';
+import type { ToolRenderDetails } from '../../../../../../../shared/ide/toolRenderDetails';
 
 /** 与 main-src/llm/types.ts TurnTokenUsage 保持一致（渲染端独立定义，避免跨进程 import） */
 export type TurnTokenUsage = {
@@ -207,6 +208,14 @@ type ChatStreamPayloadCore =
 			mediaPath?: string;
 			/** 媒体应展示的目标列表（工具结果显式提供时透传展示） */
 			displayTargets?: string[];
+			teamRoleScope?: TeamRoleScope;
+	  } & ChatStreamNest)
+	| ({
+			threadId: string;
+			type: 'tool_render_details';
+			toolCallId: string;
+			name?: string;
+			details: ToolRenderDetails;
 			teamRoleScope?: TeamRoleScope;
 	  } & ChatStreamNest)
 	| ({

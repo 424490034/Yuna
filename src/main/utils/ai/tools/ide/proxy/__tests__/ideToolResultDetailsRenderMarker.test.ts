@@ -1,19 +1,18 @@
-/** IDE 代理结果的可渲染细节尾注透传测试。 */
+/** IDE 代理结果的模型文本不含渲染尾注（新旁路通道契约）。 */
 
 import { readToolRenderDetails } from '../../../../../../../shared/ide/toolRenderDetails';
 import { appendIdeToolDetailsSuffix } from '../ideToolResultDetails';
 
-describe('appendIdeToolDetailsSuffix 渲染细节', () => {
-  it('edit 的 checkoutNotice 编码为可解码尾注', () => {
+describe('appendIdeToolDetailsSuffix 模型文本', () => {
+  it('edit 的 checkoutNotice 不进入模型文本，也不生成尾注', () => {
     const text = appendIdeToolDetailsSuffix('Updated src/a.ts', 'edit', {
       checkoutNotice: 'Edited worktree: feature (session: main)',
     });
-    expect(readToolRenderDetails(text)).toEqual({
-      checkoutNotice: 'Edited worktree: feature (session: main)',
-    });
+    expect(text).toBe('Updated src/a.ts');
+    expect(readToolRenderDetails(text)).toBeNull();
   });
 
-  it('bash 的 access/changes 编码为可解码尾注', () => {
+  it('bash 的 access/changes 不进入模型文本，也不生成尾注', () => {
     const text = appendIdeToolDetailsSuffix('ran build', 'bash', {
       access: 'execute',
       changes: [
@@ -24,11 +23,16 @@ describe('appendIdeToolDetailsSuffix 渲染细节', () => {
         },
       ],
     });
-    const details = readToolRenderDetails(text);
-    expect(details?.access).toBe('execute');
-    expect(details?.changes).toEqual([
-      { path: 'src/a.ts', additions: 2, deletions: 0, newStr: 'a\nb', isNew: true },
-    ]);
+    expect(text).toBe('ran build');
+    expect(readToolRenderDetails(text)).toBeNull();
+  });
+
+  it('模型可读的截断提示仍保留', () => {
+    const text = appendIdeToolDetailsSuffix('body', 'read', {
+      truncation: { truncated: true, totalLines: 120, outputLines: 100 },
+    });
+    expect(text).toContain('[read truncated');
+    expect(readToolRenderDetails(text)).toBeNull();
   });
 
   it('details 无相关字段时原样返回', () => {
