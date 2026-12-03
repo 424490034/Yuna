@@ -3,8 +3,10 @@
 
 import { discoverOmpProviderModels } from '../../../aiHelper/ai/provider/omp/discovery';
 import { evaluateOmpProviderCredential } from '../../../aiHelper/ai/provider/omp/credentialGate';
+import type { OmpOAuthCredential } from '../../../aiHelper/ai/provider/omp/credentialGate';
+import { ompOAuthCredentialStore } from '../../../aiHelper/ai/provider/omp/credentialStore';
+import type { OmpOAuthCredentialStore } from '../../../aiHelper/ai/provider/omp/credentialStore';
 import { getOmpProviderDefinition } from '../../../aiHelper/ai/provider/omp/registry';
-import type { OmpEnv } from '../../../aiHelper/ai/provider/omp/registry';
 import {
   buildOmpProviderViews,
   describeOmpReason,
@@ -12,17 +14,24 @@ import {
 import type { OmpProviderView } from '../../../aiHelper/ai/provider/omp/uiView';
 import type { OmpProviderDefinition } from '../../../aiHelper/ai/provider/omp/types';
 import type { OmpDiscoveryFetch } from '../../../aiHelper/ai/provider/omp/discovery';
+import {
+  handleOmpProviderLogin,
+  handleOmpProviderLogout,
+} from './ompProviderOAuth';
+import type {
+  OmpProviderLoginResult,
+  OmpProviderLogoutResult,
+  OmpProviderOAuthDeps,
+} from './ompProviderOAuth';
 import type { LogicFuncProps } from '../../router';
 
-// info 支持的 RPC 动作
-export type OmpProviderAction = 'list' | 'discover' | 'login';
+export type { OmpProviderLoginResult, OmpProviderLogoutResult };
 
-// info 依赖注入（测试可替换环境变量与 fetch）
-export interface OmpProviderDeps {
-  // info 环境变量快照
-  env?: OmpEnv;
-  // info 当前时间
-  now?: number;
+// info 支持的 RPC 动作
+export type OmpProviderAction = 'list' | 'discover' | 'login' | 'logout';
+
+// info 依赖注入（测试可替换环境变量、fetch、浏览器与凭据存储）
+export interface OmpProviderDeps extends OmpProviderOAuthDeps {
   // info 模型发现 fetch
   fetchImpl?: OmpDiscoveryFetch;
 }
@@ -55,27 +64,12 @@ export interface OmpProviderDiscoverResult {
   error?: string;
 }
 
-// info 登录入口响应
-export interface OmpProviderLoginResult {
-  // info 是否成功
-  success: boolean;
-  // info 凭据已存在，无需登录
-  alreadyConfigured?: boolean;
-  // info 直接跳过（无真实 OAuth 凭据）
-  skipped?: boolean;
-  // info 原因码
-  reason?: string;
-  // info 面向用户的中文说明
-  message?: string;
-  // info 错误信息
-  error?: string;
-}
-
 // info 单个 Provider 动作结果联合
 export type OmpProviderActionResult =
   | OmpProviderListResult
   | OmpProviderDiscoverResult
-  | OmpProviderLoginResult;
+  | OmpProviderLoginResult
+  | OmpProviderLogoutResult;
 
 // info 读取字符串字段（去空白，空值视为未设置）
 function readString(value: unknown): string | undefined {
@@ -111,6 +105,18 @@ function buildDiscoverResult(
   };
 }
 
+// info 读取已存 OAuth 凭据（存储异常时视为无凭据）
+function readStoredOauth(
+  store: OmpOAuthCredentialStore,
+  providerId: string,
+): OmpOAuthCredential | undefined {
+  try {
+    return store.load(providerId);
+  } catch {
+    return undefined;
+  }
+}
+
 // info 处理模型发现动作
 async function handleDiscover(
   body: Record<string, unknown>,
@@ -123,9 +129,18 @@ async function handleDiscover(
   const env = deps.env ?? process.env;
   const now = deps.now ?? Date.now();
   const apiKey = readString(body.apiKey);
+  const store = deps.credentialStore ?? ompOAuthCredentialStore;
+  const storedOauth = readStoredOauth(store, definition.id);
   const credential = evaluateOmpProviderCredential({
     definition,
-    ...(apiKey ? { source: { apiKey } } : {}),
+    ...(apiKey || storedOauth
+      ? {
+          source: {
+            ...(apiKey ? { apiKey } : {}),
+            ...(storedOauth ? { oauth: storedOauth } : {}),
+          },
+        }
+      : {}),
     env,
     now,
   });
@@ -155,43 +170,6 @@ async function handleDiscover(
   }
 }
 
-// info 处理登录入口动作（无真实 OAuth 应用凭据时明确 skipped）
-function handleLogin(
-  body: Record<string, unknown>,
-  deps: OmpProviderDeps,
-): OmpProviderLoginResult {
-  const definition = resolveDefinition(readString(body.providerId));
-  if (!definition) {
-    return {
-      success: false,
-      reason: 'unknown_provider',
-      message: describeOmpReason('unknown_provider'),
-    };
-  }
-  const credential = evaluateOmpProviderCredential({
-    definition,
-    env: deps.env ?? process.env,
-    now: deps.now ?? Date.now(),
-  });
-  if (credential.status === 'ready') {
-    return { success: true, alreadyConfigured: true, message: '凭据已就绪' };
-  }
-  const hasOAuth = definition.authModes.some((mode) => mode.startsWith('oauth'));
-  if (!hasOAuth) {
-    return {
-      success: false,
-      reason: 'api_key_required',
-      message: describeOmpReason('api_key_required'),
-    };
-  }
-  return {
-    success: true,
-    skipped: true,
-    reason: 'oauth_not_configured',
-    message: describeOmpReason('oauth_not_configured'),
-  };
-}
-
 // info 处理单个 RPC 动作（可分派测试）
 export async function handleOmpProviderRequest(
   body: Record<string, unknown>,
@@ -202,14 +180,19 @@ export async function handleOmpProviderRequest(
     return handleDiscover(body, deps);
   }
   if (action === 'login') {
-    return handleLogin(body, deps);
+    return handleOmpProviderLogin(body, deps);
+  }
+  if (action === 'logout') {
+    return handleOmpProviderLogout(body, deps);
   }
   if (action === 'list') {
+    const store = deps.credentialStore ?? ompOAuthCredentialStore;
     return {
       success: true,
       providers: buildOmpProviderViews({
         env: deps.env ?? process.env,
         now: deps.now ?? Date.now(),
+        oauth: (providerId) => readStoredOauth(store, providerId),
       }),
     };
   }

@@ -76,6 +76,10 @@ export interface OmpOAuthTokenExchangeInput {
   extraParams?: Readonly<Record<string, string>>;
   // info 额外请求头
   headers?: Readonly<Record<string, string>>;
+  // info 是否携带标准令牌字段（缺省 true）；false 时仅发 code/code_verifier 与额外字段
+  includeStandardParams?: boolean;
+  // info 令牌缺少 expires_in/jwt exp 时的过期兜底毫秒数
+  expiresFallbackMs?: number;
   // info 取消信号
   signal?: AbortSignal;
   // info fetch 注入
@@ -112,19 +116,38 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+// info 从 JWT 载荷读取 exp（非 JWT 或非法载荷返回 undefined）
+function decodeJwtExpiryMs(token: string): number | undefined {
+  const parts = token.split('.');
+  if (parts.length < 2) {
+    return undefined;
+  }
+  try {
+    const payload = JSON.parse(
+      Buffer.from(parts[1], 'base64url').toString('utf8'),
+    ) as unknown;
+    const claims = asRecord(payload);
+    const exp = claims?.exp;
+    return typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // info 用授权码交换 token（非 2xx 或缺少 access token 直接抛错）
 export async function exchangeOmpOAuthCode(
   input: OmpOAuthTokenExchangeInput,
 ): Promise<OmpOAuthTokenResult> {
   const fetchImpl = input.fetchImpl ?? fetch;
+  const includeStandard = input.includeStandardParams ?? true;
   const body: Record<string, string> = {
-    grant_type: 'authorization_code',
+    ...(includeStandard ? { grant_type: 'authorization_code' } : {}),
     code: input.code,
     code_verifier: input.codeVerifier,
     ...input.extraParams,
   };
-  if (input.redirectUri) body.redirect_uri = input.redirectUri;
-  if (input.clientId) body.client_id = input.clientId;
+  if (includeStandard && input.redirectUri) body.redirect_uri = input.redirectUri;
+  if (includeStandard && input.clientId) body.client_id = input.clientId;
 
   const response = await fetchImpl(input.tokenUrl, {
     method: 'POST',
@@ -162,12 +185,18 @@ export async function exchangeOmpOAuthCode(
     typeof payload?.expires_in === 'number' ? payload.expires_in : undefined;
   const tokenType =
     typeof payload?.token_type === 'string' ? payload.token_type : undefined;
+  // info 过期来源：expires_in 优先，其次 JWT exp，最后按配置兜底
+  const expiresAt =
+    expiresIn !== undefined
+      ? Date.now() + expiresIn * 1000
+      : (decodeJwtExpiryMs(accessToken) ??
+        (input.expiresFallbackMs !== undefined
+          ? Date.now() + input.expiresFallbackMs
+          : undefined));
   return {
     accessToken,
     ...(refreshToken ? { refreshToken } : {}),
-    ...(expiresIn !== undefined
-      ? { expiresAt: Date.now() + expiresIn * 1000 }
-      : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
     ...(tokenType ? { tokenType } : {}),
   };
 }
