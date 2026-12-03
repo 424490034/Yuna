@@ -178,6 +178,15 @@ export function listDeclaredProvidedServiceKeys(): string[] {
 }
 
 /**
+ * 读取完整目录的服务键词表（bundle 行驱动模式下的动态探测用）
+ *
+ * @returns 服务键数组
+ */
+export function listCatalogServiceKeys(): string[] {
+  return MERGED_SERVICE_CATALOG.map((entry) => entry.key);
+}
+
+/**
  * 客户端 UI 服务键（宿主进程不提供，命中时不计为「缺失」）。
  *
  * 口径：这些键由渲染层模块注册（槽位/主题/多语言/客户端会话视图等），

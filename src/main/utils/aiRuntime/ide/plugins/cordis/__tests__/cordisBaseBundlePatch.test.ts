@@ -2,13 +2,16 @@
  * @jest-environment node
  */
 /**
- * cordisBaseBundlePatch 用例：patch 行解析（insert/id/name/config/disabled 求值）。
+ * cordisBaseBundlePatch 用例：patch 行解析（insert/id/name/config/disabled 透传）。
+ *
+ * `!!js` 表达式不在此求值：标记对象原样保留，求值归 Loader 官方语义
+ * （条目 fiber 的 cordis ctx 上 `with (ctx) eval`）。
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { readBundlePatchRowsFromDir } from '../cordisBaseBundlePatch';
+import { isCordisJsExprMarker, readBundlePatchRowsFromDir } from '../cordisBaseBundlePatch';
 
 /** 写临时 patch 数据源（官方 bundle 包形态：根 cordis.patch.yml） */
 function makePackageDir(yml: string): string {
@@ -31,11 +34,11 @@ describe('cordisBaseBundlePatch', () => {
     ].join('\n'));
     const rows = readBundlePatchRowsFromDir(dir);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toEqual({ id: 'llm', name: '@deepseek-ai/dsh-llm', disabled: false });
+    expect(rows[0]).toEqual({ id: 'llm', name: '@deepseek-ai/dsh-llm' });
     expect(rows[1]?.config).toEqual({ provider: 'deepseek-official', model: 'deepseek-flash' });
   });
 
-  it('disabled: !!js 表达式按受限 ctx 求值', () => {
+  it('disabled: !!js 保留为表达式标记（求值归 Loader）', () => {
     const dir = makePackageDir([
       '- insert:',
       '    - id: plugin-manager',
@@ -46,9 +49,21 @@ describe('cordisBaseBundlePatch', () => {
       '      disabled: true',
     ].join('\n'));
     const rows = readBundlePatchRowsFromDir(dir);
-    // info 本宿主已提供 profileContext（settings 桥依赖）：表达式求值为启用
-    expect(rows[0]?.disabled).toBe(false);
+    expect(isCordisJsExprMarker(rows[0]?.disabled)).toBe(true);
+    expect(rows[0]?.disabled).toEqual({ __jsExpr: "!ctx.get('profileContext')" });
     expect(rows[1]?.disabled).toBe(true);
+  });
+
+  it('config 内 !!js 表达式同样保留为标记（如 dshHomePath 调用）', () => {
+    const dir = makePackageDir([
+      '- insert:',
+      '    - id: session-persistence-jsonl',
+      "      name: '@deepseek-ai/dsh-session-persistence-jsonl'",
+      '      config:',
+      '        root: !!js dshHomePath(\'sessions\')',
+    ].join('\n'));
+    const rows = readBundlePatchRowsFromDir(dir);
+    expect(rows[0]?.config).toEqual({ root: { __jsExpr: "dshHomePath('sessions')" } });
   });
 
   it('包目录缺失 patch 文件或 id/name 缺行时安全跳过', () => {

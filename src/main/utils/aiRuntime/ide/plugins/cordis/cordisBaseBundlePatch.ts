@@ -3,10 +3,12 @@
  *
  * 对齐官方组合模型：官方宿主的服务清单不是宿主代码，而是 bundle patch 数据
  * （dsh-base 的 cordis.patch.yml：`- insert: [{id, name, config?, disabled?}]`）。
- * 本模块把该数据读入并解析为可挂载行：disabled 支持 `!!js` 表达式（官方语义为
- * 在 loader ctx 上求值，本宿主以受限 get 白名单求值）。
+ * 本模块把该数据读入并解析为组合行。
  *
- * 后续接线（Include 服务）消费本模块输出，服务面即随官方包升级自动演进。
+ * `!!js` 表达式语义与官方 loader 一致：保留为 `{ __jsExpr }` 标记原样透传，
+ * 由 Loader 在条目 fiber 的 cordis ctx 上求值（`with (ctx) eval`）——
+ * `ctx.get(...)`、服务键标识符、`process` 等均按官方语义可用。
+ * 本模块不做任何受限求值。
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -18,38 +20,32 @@ import { aiLogger } from '../../../../logger';
 /** 本模块文件的 require 构造器（按包名定位官方数据源） */
 const requireFromHere = createRequire(__filename);
 
-/** `!!js` 表达式节点包装（YAML 自定义 tag 的解析产物） */
-class CordisJsExpr {
-  /** 表达式源码（对 loader ctx 求值） */
-  constructor(public readonly source: string) {}
+/** `!!js` 表达式标记（与官方 Loader/Include 的序列化形态同形） */
+export interface CordisJsExprMarker {
+  /** 表达式源码（Loader 在条目 ctx 上求值） */
+  __jsExpr: string;
 }
 
-/** 行内 disabled 求值可用的服务键白名单（宿主已提供的能力键） */
-const EVALUABLE_SERVICE_KEYS = new Set(['profileContext']);
-
-/**
- * 求值 `!!js` disabled 表达式（官方语义：对 loader ctx 求值）
- *
- * @param source 表达式源码
- * @returns 求值结果（布尔语义）
- */
-function evaluateCordisJsExpr(source: string): boolean {
-  // info 数据源为官方 npm 包内受信清单；受限 ctx 仅暴露 get 白名单
-  const ctx = { get: (key: string) => EVALUABLE_SERVICE_KEYS.has(key) };
-  const fn = new Function('ctx', `"use strict"; return (${source});`);
-  return Boolean(fn(ctx));
-}
-
-/** 单个组合行（已解析） */
+/** 单个组合行（已解析；`!!js` 节点保留为标记对象） */
 export interface CordisBundlePatchRow {
   /** 行 id（用户层 patch 按 id 寻址；settings ns = entry id） */
   id: string;
   /** 模块地址（裸包名，可带子路径） */
   name: string;
-  /** 配置（官方默认值随数据给出） */
+  /** 配置（官方默认值随数据给出；`!!js` 为标记对象） */
   config?: Record<string, unknown>;
-  /** 是否禁用（`!!js` 已求值） */
-  disabled: boolean;
+  /** 是否禁用（布尔或 `!!js` 标记，求值归 Loader） */
+  disabled?: boolean | CordisJsExprMarker;
+}
+
+/**
+ * 判断值是否为 `!!js` 表达式标记（与官方 loader isJsExpr 同形）
+ *
+ * @param value 待判定的值
+ * @returns 是否为表达式标记
+ */
+export function isCordisJsExprMarker(value: unknown): value is CordisJsExprMarker {
+  return Boolean(value) && typeof value === 'object' && typeof (value as { __jsExpr?: unknown }).__jsExpr === 'string';
 }
 
 /**
@@ -67,13 +63,14 @@ export function readBundlePatchRowsFromDir(packageDir: string): CordisBundlePatc
   const raw = fs.readFileSync(patchPath, 'utf8');
   // info parseDocument：解析告警收集在 doc 内（不外刷 console），仅消费 toJS 结果
   const doc = parseDocument(raw, {
-    // info 自定义 `!!js` tag：保留表达式源码，供 disabled 求值
-    tags: [
+    // info 与官方 Include 同参：core schema + customTags（yaml v2 的自定义 tag 选项名）
+    // info 注意：ScalarTag 不带 collection —— yaml 2.9 按名匹配标量 tag 的条件是 !tag.collection
+    schema: 'core',
+    customTags: [
       {
         tag: 'tag:yaml.org,2002:js',
-        collection: 'scalar',
         default: false,
-        resolve: (value: string) => new CordisJsExpr(value),
+        resolve: (value: string) => ({ __jsExpr: value }),
       },
     ],
   });
@@ -87,15 +84,16 @@ export function readBundlePatchRowsFromDir(packageDir: string): CordisBundlePatc
         continue;
       }
       const disabledRaw = entry.disabled;
-      const disabled = disabledRaw === true
-        || (disabledRaw instanceof CordisJsExpr && evaluateCordisJsExpr(disabledRaw.source));
+      const disabled = typeof disabledRaw === 'boolean' || isCordisJsExprMarker(disabledRaw)
+        ? (disabledRaw as boolean | CordisJsExprMarker)
+        : undefined;
       rows.push({
         id,
         name,
         ...(entry.config !== undefined && entry.config !== null && typeof entry.config === 'object'
           ? { config: structuredClone(entry.config) as Record<string, unknown> }
           : {}),
-        disabled,
+        ...(disabled !== undefined ? { disabled } : {}),
       });
     }
   }

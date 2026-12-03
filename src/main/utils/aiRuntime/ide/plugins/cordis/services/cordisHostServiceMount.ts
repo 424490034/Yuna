@@ -15,6 +15,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { aiLogger } from '../../../../../logger';
 import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
 import { asPluginFunctionModule, asServiceConstructor } from '../cordisRuntime.types';
+import type { CordisBundlePatchRow } from '../cordisBaseBundlePatch';
 import { createCordisJobsRegistry } from './cordisJobsService';
 import {
   createCordisApprovalService,
@@ -36,9 +37,25 @@ import { createCordisConnectionService, resetCordisConnection } from './cordisCo
 import { resetCordisSkillsWorkspaceDirectory, configureCordisSkillsWorkspaceDirectory } from './cordisSkillsAdapter';
 import { settleCordisWebServerOrigin } from '../cordisWebServerOrigin';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
+import { listCatalogServiceKeys } from '../cordisServiceCatalog';
 import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
 import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
 import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
+import { composeBundleRows } from './cordisBundleOverlay';
+import { mountBundleRows } from './cordisBundleMount';
+
+/** 宿主服务挂载选项 */
+export interface MountDshHostServicesOptions {
+  /**
+   * bundle 行驱动挂载（官方组合数据面）
+   *
+   * 启用后：官方行经 `loader.create` 挂载（dsh-base patch + 宿主 overlay），
+   * 行覆盖的官方包不再走硬编码直挂清单；仅官方行未覆盖的包（fs/shell
+   * 本地后端、webServer、agentDefaultModel 等）与宿主自研适配器保留直挂。
+   * 缺省关闭（旧直挂路径，供灰度对照）。
+   */
+  bundleRows?: boolean;
+}
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
 const HOST_SERVICE_PACKAGES = [
@@ -242,15 +259,38 @@ function resolveServiceConfig(
 }
 
 /**
+ * 在根 Context 上提供官方宿主级服务 dshHomePath
+ *
+ * 官方 boot 的宿主级服务之一：行内 `!!js` 表达式（如
+ * `dshHomePath('sessions')`）经 `with (ctx) eval` 求值时按服务键标识符
+ * 解析到本实现，路径全部落在宿主数据目录下。
+ *
+ * @param ctx cordis 根 Context
+ */
+function provideDshHomePath(ctx: Context): void {
+  reflectProvide(ctx, 'dshHomePath', (...segments: string[]) => path.join(resolveDataHome(), ...segments));
+}
+
+/**
  * 挂载官方能力服务（invariants / sessionProjections / systemPrompt）
  *
  * @param ctx cordis 根 Context
  * @param importer 服务导入器（缺省原生动态 import）
+ * @param options 挂载选项（bundleRows 启用官方组合行驱动挂载）
  */
 export async function mountDshHostServices(
   ctx: Context,
   importer: DshHostServiceImporter = defaultImporter,
+  options: MountDshHostServicesOptions = {},
 ): Promise<void> {
+  // info 官方 settings/行表达式依赖 profileContext：两种模式都先挂等价桥
+  mountCordisProfileBridge(ctx);
+  // info 官方宿主级服务 dshHomePath：行内 !!js 表达式依赖（求值在 Loader 侧）
+  provideDshHomePath(ctx);
+  if (options.bundleRows) {
+    await mountDshHostServicesFromBundleRows(ctx);
+    return;
+  }
   const modules: DshHostServiceModules = await importer();
   // info Service 子类在构造时自行 ctx.provide，无需额外交付注册
   // info invariants 仅旧版本线提供：新版线已移除该服务，缺失时不挂载
@@ -343,8 +383,7 @@ export async function mountDshHostServices(
   }
   // info 官方能力服务统一挂载：抽象接缝在类型层不可 `new`，运行时构造函数会注册服务键，
   // info 故统一走 asServiceConstructor 断言（各包实测可挂结论见 scripts/cordis-mount-probe.ts）
-  // info 官方 settings 服务依赖 configEditor/profileContext：先挂等价桥再挂可选服务族
-  mountCordisProfileBridge(ctx);
+  // info profileContext/configEditor 等价桥已在函数入口统一挂载（settings 依赖它）
   // info 凭据本地文件实现优先（显式 path/dshHome）；未装 local 时回落抽象接缝
   if (modules.credentialsLocal) {
     const dataHome = resolveDataHome();
@@ -429,6 +468,107 @@ export async function mountDshHostServices(
   // info 登记实际提供的服务键：插件面板与诊断据此判断「缺哪个服务」
   setProvidedServiceKeys(collectProvidedServiceKeys(modules, isWindows));
   aiLogger.info(`[cordis] host services mounted (${HOST_SERVICE_PACKAGES.join(', ')})`);
+}
+
+/**
+ * bundle 行驱动模式：官方组合行 + 组合外行挂载（官方 boot 语义的宿主等价）
+ *
+ * 顺序对齐官方依赖面：
+ *   1. 组合外前置行（fs/shell 本地后端）——官方 base 行（如 shell-env）依赖 shell 能力
+ *   2. 官方组合行（dsh-base patch + 宿主 overlay）
+ *   3. 组合外后置行（webserver / agent-default-model / mcp-manager——官方 web 层才有的行）
+ *   4. 宿主自研适配器（官方行 overlay 禁用的服务键由宿主实现提供）
+ *
+ * @param ctx cordis 根 Context（须已挂 Loader；profileContext/dshHomePath 已由入口提供）
+ */
+async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
+  const isWindows = process.platform === 'win32';
+  const preRows: CordisBundlePatchRow[] = [
+    // info 本地文件系统后端：官方 base 行未覆盖（官方用 fs-sandbox，宿主保留 fs-local 选择）
+    { id: 'fs-local', name: '@deepseek-ai/dsh-fs-local', config: {} },
+    // info shell 执行后端按平台选型（Windows 用 pwsh）：官方 base 行未覆盖
+    isWindows
+      ? { id: 'shell-local', name: '@deepseek-ai/dsh-pwsh-local', config: { cwd: process.cwd(), pwshPath: 'powershell.exe' } }
+      : { id: 'shell-local', name: '@deepseek-ai/dsh-bash-local', config: {} },
+  ];
+  await mountBundleRows(ctx, preRows);
+  // info 官方组合行：dsh-base patch 数据 + 宿主 overlay 差异集
+  const baseResult = await mountBundleRows(ctx, composeBundleRows());
+  const postRows: CordisBundlePatchRow[] = [
+    // info 插件 Web 服务器：官方 web bundle 层的行；host 127.0.0.1 / port 0 系统分配
+    { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
+    // info 代理默认模型：宿主中性默认值（宿主模型体系深度接线为后续技术债）
+    { id: 'agent-default-model', name: '@deepseek-ai/dsh-agent-default-model', config: { provider: 'deepseek', model: 'deepseek-chat' } },
+    // info MCP 服务器管理器：官方 web 层带 inject [credentials]；依赖缺席时行保持等待（不挂住装载队列）
+    { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
+  ];
+  await mountBundleRows(ctx, postRows);
+
+  // info 宿主自研适配器：官方行 overlay 禁用，服务键由宿主实现提供（tools/commands/skills
+  // info 已由 cordisRuntime.attachCordisServices 在入口前挂载）
+  reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
+  reflectProvide(ctx, 'approval', createCordisApprovalService(ctx as unknown as CordisEventsContext));
+  reflectProvide(
+    ctx,
+    'userQuestions',
+    createCordisUserQuestionService(ctx as unknown as CordisQuestionsContext),
+  );
+  mountedWorkingDirectory = createCordisWorkingDirectoryService(
+    ctx as unknown as CordisWorkingDirectoryContext,
+  );
+  reflectProvide(ctx, 'workingDirectory', mountedWorkingDirectory);
+  // info 技能发现需要工作目录：新版 filesystem 提供者按 cwd 扫描项目技能根
+  configureCordisSkillsWorkspaceDirectory(() => mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
+  reflectProvide(ctx, 'connection', createCordisConnectionService());
+
+  // info 键级接线：官方行挂载完成后按服务键取实例（不再依赖包名硬编码）
+  if (baseResult.created.includes('llm')) {
+    // info 模型目录实时权威读：注入读源 + 事件仅作聚合缓存失效信号（官方语义，无快照副本）
+    setCordisLlmRuntimeSource(ctx);
+    attachCordisLlmModelsWatcher(ctx);
+  }
+  const webServer = (ctx as unknown as { webServer?: { exact?: Map<string, unknown>; prefixes?: Map<string, unknown> } }).webServer;
+  if (webServer) {
+    // info 路由表读取面：反代前缀动态化数据源（插件运行时注册即覆盖）
+    setCordisWebServerRoutes(webServer);
+    // info 端口就绪后记录 origin：nodeServer 反代把页面 origin 的插件路由转到 webServer
+    void settleCordisWebServerOrigin(ctx);
+  }
+  // info 插件注册的系统提示词段与会话投影：行驱动后从 ctx 取官方服务实例
+  mountedSystemPrompt = (ctx as unknown as { systemPrompt?: { assemble?: (context?: unknown) => Promise<unknown> } }).systemPrompt;
+  mountedProjectionRegistry = (ctx as unknown as { sessionProjections?: { registrations?: Map<string, unknown> } }).sessionProjections;
+
+  // info 服务键登记：bundle 模式下按目录词表对 ctx 动态探测（不再依赖 import 清单）
+  setProvidedServiceKeys(collectBundleProvidedServiceKeys(ctx));
+  aiLogger.info(
+    `[cordis] host services mounted from bundle rows (${baseResult.created.length} base rows, ${baseResult.failed.length} failed)`,
+  );
+}
+
+/**
+ * bundle 模式下汇总实际提供的服务键（目录词表 + 宿主适配器键，按 ctx 动态探测）
+ *
+ * @param ctx cordis 根 Context
+ * @returns 服务键集合
+ */
+function collectBundleProvidedServiceKeys(ctx: Context): string[] {
+  const fixedKeys = [
+    'tools',
+    'commands',
+    'skills',
+    'jobs',
+    'approval',
+    'userQuestions',
+    'workingDirectory',
+    'connection',
+    'logger',
+    'loader',
+    'timer',
+    'dshHomePath',
+  ];
+  const probeTarget = ctx as unknown as Record<string, unknown>;
+  const probed = listCatalogServiceKeys().filter((key) => probeTarget[key] !== undefined);
+  return [...new Set([...fixedKeys, ...probed])];
 }
 
 /**

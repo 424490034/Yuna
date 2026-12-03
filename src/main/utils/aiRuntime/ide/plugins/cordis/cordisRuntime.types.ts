@@ -239,6 +239,13 @@ export interface CordisRuntimeOptions {
   moduleLoader?: CordisModuleLoader;
   /** 官方能力服务导入器（缺省用原生动态 import；jest 沙箱必须注入） */
   hostServiceImporter?: DshHostServiceImporter;
+  /**
+   * bundle 行驱动挂载官方能力服务（缺省关闭走旧直挂路径）
+   *
+   * 启用后服务面随官方组合数据（dsh-base patch + 宿主 overlay）演进，
+   * 官方新增行零宿主代码改动；灰度期开关，行为对齐验证后转默认。
+   */
+  bundleRowMount?: boolean;
 }
 
 /** 插件加载结果 */

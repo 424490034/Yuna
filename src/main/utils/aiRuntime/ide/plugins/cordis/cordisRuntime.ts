@@ -188,7 +188,8 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
     attachCordisServices(ctx);
     // info 官方能力服务（invariants/sessionProjections/systemPrompt）：生态插件高频 inject 依赖
-    await mountDshHostServices(ctx, options.hostServiceImporter);
+    // info bundleRowMount 启用时走官方组合行驱动挂载（灰度开关，见 MountDshHostServicesOptions）
+    await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows: options.bundleRowMount === true });
     // info 宿主可替换模块加载器（测试沙箱无原生动态 import 时必须注入）
     if (options.moduleLoader) {
       attachModuleLoader(ctx, options.moduleLoader);
