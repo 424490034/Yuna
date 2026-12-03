@@ -165,6 +165,40 @@ export interface IdeAsyncJob {
   streams?: IdeJobPipeStreams;
 }
 
+/**
+ * 被驱逐任务的墓碑：任务行回收后按 id 仍可查到的结果去向。
+ * 仅记录回收瞬间的真实字段，不补造运行态信息。
+ */
+export interface IdeEvictedJob {
+  /** 任务 id */
+  id: string;
+  /** 任务类型 */
+  type: IdeAsyncJobType;
+  /** 任务标签 */
+  label: string;
+  /** 归属 owner（跨 owner 查询的隔离键） */
+  ownerId?: string;
+  /** 回收前的结算状态 */
+  status: IdeAsyncJob['status'];
+  /** 结算时刻（未落行时缺省） */
+  endTime?: number;
+  /** 回收瞬间结果是否已投递或已被前台消费 */
+  delivered: boolean;
+  /** 回收原因：expired=保留窗口到期 / cleared=owner 主动清理 */
+  reason: 'expired' | 'cleared';
+  /** 回收时刻 */
+  evictedAt: number;
+}
+
+/** 墓碑类型的简写别名（对外查询/展示使用） */
+export type EvictedJob = IdeEvictedJob;
+
+/** 任务查询/清理过滤条件（按 owner 隔离，省略则查看全部） */
+export interface IdeAsyncJobFilter {
+  /** 归属 owner */
+  ownerId?: string;
+}
+
 /** 任务工作体：接收任务自己的中止信号，resolve 为最终结果文本 */
 export type IdeAsyncJobRunner = (signal: AbortSignal) => Promise<string>;
 
@@ -279,9 +313,13 @@ const MAX_RUNNING_JOBS = 15;
 const RETENTION_MS = 5 * 60 * 1000;
 /** 已投递行默认宽限回收窗口 */
 const CONSUMED_EVICTION_MS = 30_000;
+/** 墓碑保留上限（超出后按回收顺序淘汰最旧记录） */
+const EVICTED_JOB_LIMIT = 256;
 
 export class IdeAsyncJobManagerCore {
   private readonly jobs = new Map<string, IdeAsyncJob>();
+  /** 已驱逐任务墓碑（按回收顺序插入，超出上限淘汰最旧） */
+  private readonly evicted = new Map<string, IdeEvictedJob>();
   /** 按线程分组的待投递队列：线程内 FIFO，线程间并行，避免单个长线程阻塞其他线程 */
   private readonly pendingDeliveries = new Map<string, PendingDelivery[]>();
   private readonly evictionTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -408,6 +446,8 @@ export class IdeAsyncJobManagerCore {
       ...(input.modelId ? { modelId: input.modelId } : {}),
       ...(input.streams ? { streams: input.streams } : {}),
     };
+    // info 同 id 新行覆盖旧墓碑，避免已复活任务仍被当作已驱逐
+    this.evicted.delete(job.id);
     this.jobs.set(job.id, job);
     // info 起跑也是一次状态迁移：宿主据此把新任务加入运行中列表
     this.notifyJobTransition(job);
@@ -665,14 +705,106 @@ export class IdeAsyncJobManagerCore {
     }
     const timer = setTimeout(() => {
       this.evictionTimers.delete(jobId);
-      this.jobs.delete(jobId);
-      this.jobPromises.delete(jobId);
-      this.notifiedStatuses.delete(jobId);
-      this.acknowledgedJobs.delete(jobId);
-      this.supersededDeliveries.delete(jobId);
-      this.unwatchJob(jobId);
+      this.evictJob(jobId, 'expired');
     }, delayMs);
     this.evictionTimers.set(jobId, timer);
+  }
+
+  /**
+   * 回收单条任务行；reason 缺省时不留墓碑（仅供内部清理使用）。
+   * 墓碑记录回收瞬间的 owner/状态/投递标记，供按 id 查询结果去向。
+   */
+  private evictJob(jobId: string, reason?: IdeEvictedJob['reason']): boolean {
+    const timer = this.evictionTimers.get(jobId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.evictionTimers.delete(jobId);
+    }
+    this.acknowledgedJobs.delete(jobId);
+    this.supersededDeliveries.delete(jobId);
+    this.unwatchJob(jobId);
+    const job = this.jobs.get(jobId);
+    if (job && reason) {
+      // info 同 id 重新入表时移到队尾，保证上限淘汰顺序按最近一次回收时间
+      this.evicted.delete(jobId);
+      this.evicted.set(jobId, {
+        id: job.id,
+        type: job.type,
+        label: job.label,
+        threadId: job.threadId,
+        ownerId: job.ownerId,
+        status: job.status,
+        ...(job.endTime !== undefined ? { endTime: job.endTime } : {}),
+        delivered: job.delivered === true,
+        reason,
+        evictedAt: Date.now(),
+      });
+      while (this.evicted.size > EVICTED_JOB_LIMIT) {
+        const oldest = this.evicted.keys().next().value;
+        if (oldest === undefined) {
+          break;
+        }
+        this.evicted.delete(oldest);
+      }
+    }
+    this.jobs.delete(jobId);
+    this.jobPromises.delete(jobId);
+    this.notifiedStatuses.delete(jobId);
+    return job !== undefined;
+  }
+
+  /**
+   * 立即回收匹配的已结算任务（completed/failed），并清空其待投递条目，
+   * 避免旧会话结果被注入后续对话；返回实际回收条数。
+   * @param filter 归属过滤（省略时清理全部 owner）
+   */
+  evictCompletedJobs(filter?: IdeAsyncJobFilter): number {
+    let evicted = 0;
+    for (const job of [...this.jobs.values()]) {
+      if (job.status !== 'completed' && job.status !== 'failed') {
+        continue;
+      }
+      if (filter && job.ownerId !== filter.ownerId) {
+        continue;
+      }
+      // info 先抑制并移除排队投递，再落墓碑（在途 sink 无法撤回，仅清队列）
+      this.acknowledgeDeliveries([job.id]);
+      if (this.evictJob(job.id, 'cleared')) {
+        evicted += 1;
+      }
+    }
+    return evicted;
+  }
+
+  /**
+   * 按 id 查询已驱逐任务墓碑。
+   * @param jobId 任务 id
+   * @param filter 归属过滤；与墓碑 owner 不一致时视为不存在
+   */
+  getEvictedJob(
+    jobId: string,
+    filter?: IdeAsyncJobFilter,
+  ): IdeEvictedJob | undefined {
+    const record = this.evicted.get(jobId);
+    if (!record) {
+      return undefined;
+    }
+    if (filter && record.ownerId !== filter.ownerId) {
+      return undefined;
+    }
+    return { ...record };
+  }
+
+  /**
+   * 列出已驱逐任务墓碑（最近回收的靠前）。
+   * @param filter 归属过滤；省略时返回全部 owner
+   */
+  getEvictedJobs(filter?: IdeAsyncJobFilter): IdeEvictedJob[] {
+    const records = [...this.evicted.values()].reverse();
+    return (filter
+      ? records.filter((record) => record.ownerId === filter.ownerId)
+      : records
+    ).map((record) => ({ ...record }));
   }
 
   /**
@@ -1029,6 +1161,8 @@ export class IdeAsyncJobManagerCore {
     if (this.jobs.has(input.id)) {
       return false;
     }
+    // info 恢复行优先于同 id 旧墓碑（重启对账后以真实记录为准）
+    this.evicted.delete(input.id);
     const job: IdeAsyncJob = {
       id: input.id,
       threadId: input.threadId,
@@ -1212,6 +1346,7 @@ export class IdeAsyncJobManagerCore {
     this.pendingDeliveries.clear();
     this.deliveringThreads.clear();
     this.threadJobListeners.clear();
+    this.evicted.clear();
     return jobsSettled;
   }
 }
