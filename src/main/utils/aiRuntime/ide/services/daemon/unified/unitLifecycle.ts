@@ -45,6 +45,7 @@ export interface LifecycleHost {
 	readonly store: DaemonStore;
 	changed(entry: UnitEntry): void;
 	onOutput(entry: UnitEntry, text: string): void;
+	flushNotify(entry: UnitEntry): void;
 	install(entry: UnitEntry): void;
 	removeEntry(entry: UnitEntry): void;
 	forgetIdentity(entry: UnitEntry): void;
@@ -343,6 +344,7 @@ function settleProcUnit(
 	exitCode: number | undefined,
 	reason: string | undefined,
 ): void {
+	host.flushNotify(entry);
 	const intentional = reason !== undefined && INTENTIONAL_STOP.has(reason);
 	if (isTerminalState(entry.snapshot.state)) {
 		host.forgetIdentity(entry);

@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import type { NotifyBatch, NotifyScheduler } from '../../../chat/asyncNotifyCore';
 import { errorMessage } from '../errorMessageCore';
 import {
 	addLease as addLeaseCore,
@@ -56,6 +57,7 @@ import {
 	restartUnit,
 	stopUnit,
 } from './unitLifecycle';
+import { UnitNotifyChannel } from './unitNotify';
 
 /** 单作用域保留的终态单位数 */
 const MAX_TERMINAL_UNITS = 10;
@@ -68,12 +70,22 @@ export interface UnitTableOptions {
 	resumed: boolean;
 	onLivenessChange(): void;
 	log?(message: string): void;
+	/** notify 批窗定时器注入（测试用） */
+	notifyScheduler?: NotifyScheduler;
+	/** notify 时钟注入（测试用） */
+	notifyNow?: () => number;
 }
 
 /** 订阅记录 */
 interface SubscriptionRecord {
 	connection: UnitConnection;
 	subscriptionId: string;
+}
+
+/** 单位通知通道记录 */
+interface NotifyChannelRecord {
+	channel: UnitNotifyChannel;
+	generation: string;
 }
 
 /** 按操作取类型 */
@@ -91,6 +103,9 @@ export class UnitTable implements LifecycleHost {
 	readonly watchers = new Set<UnitConnection>();
 	readonly subscriptions = new Map<string, SubscriptionRecord>();
 	readonly #starting = new Map<string, Promise<UnitEntry>>();
+	readonly #notifyChannels = new Map<string, NotifyChannelRecord>();
+	readonly #notifyScheduler: NotifyScheduler | undefined;
+	readonly #notifyNow: (() => number) | undefined;
 	readonly #onLivenessChange: () => void;
 	readonly #log: (message: string) => void;
 	readonly #resumed: boolean;
@@ -101,6 +116,8 @@ export class UnitTable implements LifecycleHost {
 		this.dir = options.dir;
 		this.store = options.store;
 		this.#resumed = options.resumed;
+		this.#notifyScheduler = options.notifyScheduler;
+		this.#notifyNow = options.notifyNow;
 		this.#onLivenessChange = options.onLivenessChange;
 		this.#log = options.log ?? (() => undefined);
 		for (const module of options.modules) this.modules.set(module.kind, module);
@@ -563,6 +580,7 @@ export class UnitTable implements LifecycleHost {
 	removeEntry(entry: UnitEntry): void {
 		if (entry.idleTimer) clearTimeout(entry.idleTimer);
 		if (entry.restartTimer) clearTimeout(entry.restartTimer);
+		this.#disposeNotify(entry);
 		this.units.delete(entry.snapshot.id);
 		this.forgetIdentity(entry);
 		this.dropLeasesOf(entry);
@@ -622,17 +640,53 @@ export class UnitTable implements LifecycleHost {
 		notifyWaiters(entry);
 		const pattern = entry.proc?.notify;
 		if (!pattern || !entry.owner) return;
-		let matcher: RegExp;
-		try {
-			matcher = new RegExp(pattern, 'u');
-		} catch {
-			return;
+		let record = this.#notifyChannels.get(entry.snapshot.id);
+		if (!record || record.generation !== entry.snapshot.generation) {
+			record?.channel.dispose();
+			let channel: UnitNotifyChannel;
+			try {
+				channel = new UnitNotifyChannel({
+					pattern,
+					emit: (batch) => this.#emitNotify(entry, pattern, batch),
+					scheduler: this.#notifyScheduler,
+					now: this.#notifyNow,
+				});
+			} catch {
+				// 表达式非法时放弃通知通道，普通输出与等待者不受影响。
+				return;
+			}
+			record = { channel, generation: entry.snapshot.generation };
+			this.#notifyChannels.set(entry.snapshot.id, record);
 		}
-		const lines = text.split('\n').filter((line) => line !== '' && matcher.test(line));
-		if (lines.length === 0) return;
-		const subscription = this.subscriptions.get(entry.owner);
-		const event = notifyOf(entry, pattern, lines.slice(0, 100), Math.max(0, lines.length - 100));
-		if (event) subscription?.connection.send(event);
+		record.channel.push(text);
+	}
+
+	/** 投递一批通知给订阅方 */
+	#emitNotify(entry: UnitEntry, pattern: string, batch: NotifyBatch): void {
+		const event = notifyOf(entry, pattern, batch.lines, batch.omitted, batch.stopped);
+		if (!event) return;
+		const subscription = this.subscriptions.get(event.owner);
+		subscription?.connection.send(event);
+	}
+
+	/** 结算并补发单位未满批窗的通知 */
+	flushNotify(entry: UnitEntry): void {
+		const record = this.#notifyChannels.get(entry.snapshot.id);
+		if (!record) return;
+		this.#notifyChannels.delete(entry.snapshot.id);
+		try {
+			record.channel.finish();
+		} catch (error) {
+			this.#log(`unit notify flush failed: ${errorMessage(error)}`);
+		}
+	}
+
+	/** 丢弃单位通知通道 */
+	#disposeNotify(entry: UnitEntry): void {
+		const record = this.#notifyChannels.get(entry.snapshot.id);
+		if (!record) return;
+		this.#notifyChannels.delete(entry.snapshot.id);
+		record.channel.dispose();
 	}
 
 	/** 安装模块（供扩展与测试） */
