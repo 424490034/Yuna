@@ -610,9 +610,14 @@ import { parseWorkspaceFileContent, WORKSPACE_FILE_EXT } from './workspaceFileCo
 import { pruneStaleThreadModelOverrides } from './threadModelOverridePrune';
 import { handleGoalCommand, isGoalCommandText } from '../../../aiRuntime/ide/goals/goalRpcHost';
 import { ensureGoalRuntimeForThread, peekGoalModeStateForThread } from '../../../aiRuntime/ide/goals/goalModeHost';
-import type { GoalModeState } from '../../../aiRuntime/ide/goals/goalModeCore';
+import type {
+  GoalContinuationActivityMessage,
+  GoalModeState,
+} from '../../../aiRuntime/ide/goals/goalModeCore';
 import {
   createContinuationScheduler,
+  goalContinuationActivity,
+  GoalContinuationProgressRegistry,
   shouldScheduleContinuation,
 } from '../../../aiRuntime/ide/goals/goalContinuation';
 // info 通用续跑：结束边界富信号 / 守卫链 / 原因类型 / 设置解析 / judge 执行体 / 未完成 todo 读取
@@ -6164,12 +6169,66 @@ const GOAL_CONTINUATION_RETRY_MS = 50;
 /** 线程级 goal 续跑待派发重试定时器（中止/新消息时清除） */
 const goalContinuationRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-/** 读取 goal 续跑守卫上下文（goal 态 + 运行态 + pending 用户输入/队列） */
+/** goal 续跑无进展抑制登记表（仅续跑轮比较活动指纹） */
+const goalContinuationProgress = new GoalContinuationProgressRegistry();
+
+/** goal 续跑派发前的线程消息数基线（轮末切片取本轮活动） */
+const goalContinuationMessageBaselines = new Map<string, number>();
+
+/** 判断线程是否有后台子代理/异步任务在跑（等待中不派发也不判无进展） */
+function hasGoalBackgroundWork(threadId: string): boolean {
+  return (
+    hasActiveSubAgentTaskForThread(threadId) ||
+    hasRunningAsyncJobsForThread(threadId)
+  );
+}
+
+/**
+ * 把本轮落库消息折算为续跑活动指纹输入（assistant 工具块 → toolCall + toolResult 稳定摘要）
+ * @param messages 本轮新追加的消息
+ */
+function toGoalContinuationActivityMessages(
+  messages: readonly IdeChatMessage[],
+): GoalContinuationActivityMessage[] {
+  const out: GoalContinuationActivityMessage[] = [];
+  for (const message of messages) {
+    if (message.role !== 'assistant') {
+      continue;
+    }
+    const parsed =
+      parseAgentAssistantPayload(message.content) ??
+      parseAgentAssistantPayloadRepaired(message.content);
+    if (!parsed) {
+      continue;
+    }
+    for (const part of parsed.parts) {
+      if (part.type !== 'tool') {
+        continue;
+      }
+      out.push({
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', name: part.name, arguments: part.args },
+        ],
+      });
+      out.push({
+        role: 'toolResult',
+        toolName: part.name,
+        content: part.result,
+        isError: part.success === false,
+      });
+    }
+  }
+  return out;
+}
+
+/** 读取 goal 续跑守卫上下文（goal 态 + 运行态 + pending 用户输入/队列 + 无进展抑制） */
 function readGoalContinuationContext(threadId: string): {
   state: ReturnType<typeof peekGoalModeStateForThread>;
   isRunning: boolean;
   hasPendingUserInput: boolean;
   suppressNext: boolean;
+  waitingForBackgroundWork: boolean;
 } {
   const snap = readSnapshot();
   const msgs = snap.messages[threadId] ?? [];
@@ -6180,7 +6239,8 @@ function readGoalContinuationContext(threadId: string): {
     state: peekGoalModeStateForThread(threadId),
     isRunning: isIdeChatRunning(threadId),
     hasPendingUserInput: hasQueuedUserInput || (!!last && last.role === 'user'),
-    suppressNext: false,
+    suppressNext: goalContinuationProgress.isSuppressed(threadId),
+    waitingForBackgroundWork: hasGoalBackgroundWork(threadId),
   };
 }
 
@@ -6205,11 +6265,44 @@ function clearGoalContinuationRetry(threadId: string): void {
 const goalContinuationScheduler = createContinuationScheduler({
   evaluate: evaluateGoalContinuation,
   dispatch: (threadId) => {
+    // info 记录本轮起点消息数，轮末据此切片计算活动指纹
+    goalContinuationMessageBaselines.set(
+      threadId,
+      readSnapshot().messages[threadId]?.length ?? 0,
+    );
     // info continuation 轮派发：不追加用户消息，注入段经 goalContinuation 标记生效
     const winId = readThreadWin(threadId);
     dispatchTurn(winId, threadId, '', { goalContinuation: true });
   },
 });
+
+/**
+ * 轮末结算 goal 续跑活动指纹：
+ * 续跑轮空或与上轮相同 → 抑制下一轮；非续跑轮（用户消息/后台投递/任务唤醒）重新武装；
+ * 等待后台子代理/长任务时保留上轮指纹不抑制
+ * @param threadId 线程 id
+ * @param isGoalContinuation 本轮是否 goal 续跑
+ */
+function settleGoalContinuationActivity(
+  threadId: string,
+  isGoalContinuation: boolean,
+): void {
+  if (!isGoalContinuation) {
+    goalContinuationProgress.reset(threadId);
+    return;
+  }
+  const baseline = goalContinuationMessageBaselines.get(threadId) ?? 0;
+  goalContinuationMessageBaselines.delete(threadId);
+  const messages = readSnapshot().messages[threadId] ?? [];
+  const activity = goalContinuationActivity(
+    toGoalContinuationActivityMessages(messages.slice(baseline)),
+  );
+  goalContinuationProgress.settle(threadId, {
+    isContinuationTurn: true,
+    activity,
+    waitingForBackgroundWork: hasGoalBackgroundWork(threadId),
+  });
+}
 
 /**
  * 请求一次 goal 续跑调度（onSettled completed 后调用）：
@@ -6253,8 +6346,11 @@ function scheduleGoalContinuationDispatch(
 }
 
 /** 导出面：goalBoot 装配命令通道 onGoalStarted 首轮派发（/goal start 立即续跑语义） */
-export const requestGoalContinuation = (threadId: string): void =>
+export const requestGoalContinuation = (threadId: string): void => {
+  // info 宿主显式动作（新建/恢复目标、预算 steer）清除无进展抑制并重新武装
+  goalContinuationProgress.reset(threadId);
   goalContinuationScheduler.schedule(threadId);
+};
 
 /**
  * 通用续跑已用轮数（用户消息之间；用户发新消息 / 中止即重置）。
@@ -7499,6 +7595,8 @@ function dispatchTurn(
         lastUserText: text,
         lastAssistantText: flattenedText,
       });
+      // info 轮末结算 goal 续跑活动指纹（仅续跑轮比较；非续跑轮重新武装抑制）
+      settleGoalContinuationActivity(threadId, payload.goalContinuation === true);
       // info 无论终态先取出并清除本线程中止策略，避免残留策略影响后续回合；
       // info 缺省不预设 flush：仅用户显式中止才回填，普通失败保留队列
       const abortPolicy = queueAbortPolicyByThread.get(threadId);
@@ -11032,6 +11130,9 @@ async function dispatchChatRpcAction(
       queueAbortPolicyByThread.delete(threadId);
       // info 线程删除联动：取消 goal 续跑待派发重试与队列 chat-in-flight 重试计数
       clearGoalContinuationRetry(threadId);
+      // info 线程删除联动：清除续跑无进展抑制与活动切片基线（防同 id 线程复用串用）
+      goalContinuationProgress.reset(threadId);
+      goalContinuationMessageBaselines.delete(threadId);
       queueInflightRetriesByThread.delete(threadId);
       clearSubAgentLiveTexts(threadId);
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
