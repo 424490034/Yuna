@@ -23,6 +23,11 @@ import {
   abortMcpToolCall,
   reauthorizeMcpServer,
   unauthorizeMcpServer,
+  mountMcpServer,
+  unmountMcpServer,
+  listMountedMcpServers,
+  describeMcpServer,
+  type MountMcpServerInput,
 } from '../../../aiRuntime/mcp/McpService';
 import {
   getBuiltinMcpSettings,
@@ -249,10 +254,46 @@ export async function mcpAbortToolHandler({
 export async function mcpReauthorizeHandler({
   requestBody,
 }: {
+  requestBody: { body: { serverId: string; scope?: string } };
+}): Promise<{ data: unknown }> {
+  const { serverId, scope } = requestBody.body;
+  const result = await reauthorizeMcpServer(serverId, scope ? { scope } : {});
+  return { data: result };
+}
+
+// info 运行时挂载 server
+export async function mcpMountHandler({
+  requestBody,
+}: {
+  requestBody: { body: MountMcpServerInput };
+}): Promise<{ data: unknown }> {
+  const summary = await mountMcpServer(requestBody.body);
+  return { data: summary };
+}
+
+// info 卸载运行时挂载 server
+export async function mcpUnmountHandler({
+  requestBody,
+}: {
   requestBody: { body: { serverId: string } };
 }): Promise<{ data: unknown }> {
-  const result = await reauthorizeMcpServer(requestBody.body.serverId);
-  return { data: result };
+  await unmountMcpServer(requestBody.body.serverId);
+  return { data: { ok: true } };
+}
+
+// info 列出运行时挂载 server
+export async function mcpMountListHandler(): Promise<{ data: unknown }> {
+  return { data: { servers: listMountedMcpServers() } };
+}
+
+// info 描述单个 server
+export async function mcpDescribeHandler({
+  requestBody,
+}: {
+  requestBody: { body: { serverId: string } };
+}): Promise<{ data: unknown }> {
+  const summary = await describeMcpServer(requestBody.body.serverId);
+  return { data: { server: summary ?? null } };
 }
 
 // info 取消授权（清空凭据并断开连接）

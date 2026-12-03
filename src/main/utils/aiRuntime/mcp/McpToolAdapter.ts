@@ -10,6 +10,7 @@ import { isCapabilitySourceEnabledNow } from '../ide/ecosystem/capabilitySources
 import { decideMcpCapabilityConsumption } from './mcpCapabilityProbeCore';
 import { sanitizeMcpToolResult } from './mcpResultSanitizer';
 import { mcpResultToTextSummary } from './mcpResultSummaryCore';
+import { resolveMcpToolSessionRuntime } from './mcpToolSessionRuntime';
 import { createMcpToolName, sortMcpToolsByName } from '../core/tools/mcp/mcpToolsCore';
 import {
   ensureBuiltinServerReadyWithin,
@@ -123,11 +124,18 @@ function buildMcpToolEntry(
           }
         }
         // info 统一经数据面调用：auto 模式对合格 server 走 host，失败按 server 回退 legacy
+        // info 注入会话运行时：roots/elicitation 表单队列与媒体落盘目录（无解析器时保持缺省）
+        const runtime = await resolveMcpToolSessionRuntime(server);
         const result = await mcpDataPlane.callTool(
           server,
           mcpTool.name,
           normalizeToolArgs(input),
-          { ...(options?.abortSignal ? { signal: options.abortSignal } : {}), toolCallId: callId },
+          {
+            ...(options?.abortSignal ? { signal: options.abortSignal } : {}),
+            toolCallId: callId,
+            ...runtime.options,
+          },
+          runtime.context,
         );
         // info P0: MCP 工具返回 isError 时显式抛出错误
         // info 避免错误被静默吞掉导致模型反复调用失败工具或返回空内容

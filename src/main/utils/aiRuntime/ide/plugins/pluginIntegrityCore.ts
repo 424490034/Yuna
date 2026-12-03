@@ -32,7 +32,8 @@ function listDigestFiles(root: string): string[] {
       const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
       const childPath = path.join(current, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name === '.git') {
+        // info .git 与安装期生成的 node_modules 不参与摘要
+        if (entry.name === '.git' || entry.name === 'node_modules') {
           continue;
         }
         walk(childPath, childRelative);

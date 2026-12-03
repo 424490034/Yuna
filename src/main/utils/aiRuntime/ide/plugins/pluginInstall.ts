@@ -45,6 +45,7 @@ import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSo
 import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './pluginCatalog';
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
+import { installDeclaredDependencies } from './pluginDependencyInstall';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -366,7 +367,19 @@ async function materializePluginSourceToTemp(params: MaterializePluginSourcePara
     const resolved = resolvePluginStringSource(source, { contentRoot, pluginRoot });
     if (resolved.kind === 'directory') {
       assertInstallablePluginDir(resolved.dir, params, 'Plugin source');
-      return { stageDir: resolved.dir, cleanup: () => undefined };
+      // info 本地源也复制到临时暂存：依赖安装与摘要计算不污染市场源目录
+      const tempRoot = makeTempDir('yuna-plugin');
+      const cleanup = (): void => safeRemove(tempRoot);
+      try {
+        throwIfAborted(params.signal);
+        const stageDir = path.join(tempRoot, 'plugin');
+        fs.cpSync(resolved.dir, stageDir, { recursive: true });
+        throwIfAborted(params.signal);
+        return { stageDir, cleanup };
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
     }
     return materializeRemotePluginSource(resolved, params);
   }
@@ -650,6 +663,13 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
     ...(params.signal ? { signal: params.signal } : {}),
   });
   try {
+    // info 暂存目录内安装声明依赖：固定生产依赖且禁用生命周期脚本；
+    // info 失败时只丢弃暂存副本，旧安装保持原样（回滚由 finally 清理保障）
+    await installDeclaredDependencies({
+      dir: staged.stageDir,
+      pluginName: params.pluginName,
+      ...(params.signal ? { signal: params.signal } : {}),
+    });
     // info 暂存目录缺清单时才需要安装期合成元数据（合成会新增文件，摘要不能复用）
     const metadataSynthesized = !isRecognizedPluginDirectorySync(staged.stageDir);
     if (metadataSynthesized && !canSynthesizePluginMetadata(pluginEntry)) {

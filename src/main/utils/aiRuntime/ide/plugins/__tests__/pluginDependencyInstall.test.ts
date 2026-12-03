@@ -24,13 +24,13 @@ function pluginDir(manifest: Record<string, unknown> | undefined): string {
 
 describe('依赖安装参数', () => {
   it('固定生产依赖且禁止生命周期脚本', () => {
-    expect([...DEPENDENCY_INSTALL_ARGS]).toEqual(['install', '--prod', '--ignore-scripts']);
+    expect([...DEPENDENCY_INSTALL_ARGS]).toEqual(['install', '--production', '--ignore-scripts']);
   });
 
   it('使用 execFile 参数数组而非 shell 字符串', () => {
     const command = buildDependencyInstallCommand('C:/pnpm/pnpm.cmd');
     expect(command.command).toBe('C:/pnpm/pnpm.cmd');
-    expect(command.args).toEqual(['install', '--prod', '--ignore-scripts']);
+    expect(command.args).toEqual(['install', '--production', '--ignore-scripts']);
   });
 });
 

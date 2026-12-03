@@ -98,7 +98,9 @@ async function answerInputRequest(input: {
 }): Promise<unknown> {
   const { entry, resolver } = input;
   if (entry.method === 'roots/list') {
-    return { roots: resolver?.roots?.() ?? [] };
+    // info 没有 roots 解析器时显式拒绝，避免静默返回空 roots 让 server 误以为无工作区
+    if (!resolver?.roots) throw new McpUnsupportedInputError(entry.key, entry.method);
+    return { roots: resolver.roots() };
   }
   if (entry.method === 'elicitation/create') {
     if (!resolver?.elicit) throw new McpUnsupportedInputError(entry.key, entry.method);

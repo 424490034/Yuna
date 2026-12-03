@@ -144,6 +144,26 @@ describe('requestWithInputs', () => {
     ).rejects.toBeInstanceOf(McpUnsupportedInputError);
   });
 
+  it('无 roots 解析器时遇到 roots/list 抛不支持错误，不静默返回空 roots', async () => {
+    const { requester, calls } = makeRequester([
+      {
+        resultType: 'input_required',
+        inputRequests: { roots: { method: 'roots/list', params: {} } },
+      },
+    ]);
+    await expect(
+      requestWithInputs({
+        requester,
+        method: 'tools/call',
+        baseParams: { name: 'echo', arguments: {} },
+        serverName: 'demo',
+        serverId: 'demo-1',
+      }),
+    ).rejects.toBeInstanceOf(McpUnsupportedInputError);
+    // info 未补答即失败，只发起一次请求
+    expect(calls).toHaveLength(1);
+  });
+
   it('input_required 既无输入请求也无请求状态时抛格式错误', async () => {
     const { requester } = makeRequester([{ resultType: 'input_required' }]);
     await expect(

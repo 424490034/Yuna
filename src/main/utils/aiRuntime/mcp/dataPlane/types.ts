@@ -65,6 +65,8 @@ export type McpElicitResult =
 export interface McpElicitInput {
   serverName: string;
   serverId: string;
+  // info 会话标识：统一表单队列按会话串行，省略时归入默认会话
+  sessionId?: string;
   request: McpElicitRequest;
   signal?: AbortSignal;
 }
