@@ -137,10 +137,19 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
 
   const ctx: Record<string, unknown> = {
     slots: {
-      // info DSH inject 语义为「宿主声明该槽位后回调」，宿主侧无声明步骤，声明即回调
-      inject: (name: string, callback: () => void): void => {
-        if (typeof callback === 'function') {
-          callback();
+      // info DSH inject 语义为「宿主声明该槽位后回调」；回调可为 generator（yield 逐条注册），
+      //      宿主侧无声明步骤：普通回调直接执行，generator 驱动到完成
+      inject: (name: string, callback: unknown): void => {
+        if (typeof callback !== 'function') {
+          return;
+        }
+        const started = (callback as () => unknown)();
+        if (started && typeof (started as { next?: unknown }).next === 'function') {
+          const iterator = started as { next: () => { done?: boolean } };
+          let step = iterator.next();
+          while (!step.done) {
+            step = iterator.next();
+          }
         }
       },
       register: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {

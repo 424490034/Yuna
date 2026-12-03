@@ -41,8 +41,21 @@ describe('ctx.slots 桥', () => {
     expect(bundle.registeredSlots).toEqual([]);
   });
 
-  it('渲染器注入 dsh props 与宿主上下文', () => {
+  it('inject 支持 generator 回调（yield 逐条注册驱动到完成）', () => {
     const bundle = createDshPluginContext('user:p1');
+    const registered: string[] = [];
+    (bundle.ctx.slots as { inject: (name: string, cb: unknown) => void }).inject(
+      'sidebar.right.pane.tab',
+      function* (): Generator<void> {
+        registered.push('a');
+        yield;
+        registered.push('b');
+      },
+    );
+    expect(registered).toEqual(['a', 'b']);
+  });
+
+  it('渲染器注入 dsh props 与宿主上下文', () => {    const bundle = createDshPluginContext('user:p1');
     const renderer = pluginSlotRegistry.list(
       (() => {
         (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
