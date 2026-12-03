@@ -19,6 +19,7 @@ import {
 import { mapPluginSlotId } from './pluginSlotAliasMap';
 import { loadPluginClientModule, type PluginClientModule } from './pluginClientLoader';
 import { activateDshClientModule, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
+import { installDshModuleLoader } from './dshRuntime/dshModuleRegistry';
 
 /** 单插件客户端清单（宿主侧读取后下发） */
 export interface PluginClientDescriptor {
@@ -86,6 +87,9 @@ export async function activatePluginClientSlots(
   }
   // info 重复激活先回收旧贡献，保证幂等（插件热更新场景）
   deactivatePluginClientSlots(pluginId);
+
+  // info dsh bundle 在求值期自注册（window.__ModuleLoader__.load），模块壳必须在求值前就绪
+  installDshModuleLoader();
 
   const loaded = await loadPluginClientModule(descriptor.entryUrl);
   if (!loaded.ok || !loaded.module) {
