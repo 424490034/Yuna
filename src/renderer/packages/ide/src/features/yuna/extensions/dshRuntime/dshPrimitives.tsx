@@ -1,0 +1,240 @@
+/**
+ * dshPrimitives — @deepseek-ai/dsh-client-ui-primitives 的宿主等价实现（渲染层）。
+ *
+ * dsh 插件客户端经 require('@deepseek-ai/dsh-client-ui-primitives') 取用的
+ * UI 原语，此处用宿主组件与 --void-* 主题令牌等价实现，明暗主题自动跟随。
+ *
+ * 口径：
+ *   - Modal：全屏遮罩 + 居中卡片，Esc/遮罩点击关闭（对齐宿主弹窗交互惯例）
+ *   - Button：primary/secondary 两档 + 禁用态
+ *   - ImageLightbox：全屏看图，Esc/遮罩点击关闭
+ */
+import { useEffect, type ReactNode, type ReactElement } from 'react';
+import styled from 'styled-components';
+
+import {
+  DshIconQueueOutlineRegular,
+  DshIconUsersOutlineRegular,
+  DshIconGaugeOutlineRegular,
+  DshIconSlidersTwoOutlineMedium,
+  type DshIconProps,
+} from './dshPrimitivesIcons';
+
+/** 遮罩层（全屏固定，继承 dsw 别名遮罩令牌） */
+const Overlay = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 1080;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--void-overlay-scrim);
+`;
+
+/** 弹窗卡片 */
+const Card = styled.div`
+  min-width: 280px;
+  max-width: min(560px, 86vw);
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--void-bg-1);
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  box-shadow: var(--void-shadow-card);
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-md);
+`;
+
+/** 弹窗标题行 */
+const CardTitle = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--void-font-size-lg);
+  font-weight: var(--void-font-weight-semibold);
+`;
+
+/** 关闭按钮 */
+const CloseButton = styled.button`
+  border: none;
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: var(--void-radius-sm);
+  &:hover {
+    background: var(--void-bg-3);
+    color: var(--void-fg-0);
+  }
+`;
+
+/** 按钮（secondary 透明底 + 描边；primary 实底强调色） */
+const StyledButton = styled.button<{ $variant: 'primary' | 'secondary'; $disabled: boolean }>`
+  padding: 6px 14px;
+  border-radius: var(--void-radius-sm);
+  font-size: var(--void-font-size-sm);
+  cursor: ${(p) => (p.$disabled ? 'not-allowed' : 'pointer')};
+  opacity: ${(p) => (p.$disabled ? 0.55 : 1)};
+  ${(p) =>
+    p.$variant === 'primary'
+      ? `background: var(--void-accent); border: 1px solid transparent; color: var(--void-accent-contrast);`
+      : `background: transparent; border: 1px solid var(--void-border); color: var(--void-fg-1);`};
+  ${(p) =>
+    p.$disabled
+      ? ''
+      : p.$variant === 'primary'
+        ? `&:hover { filter: brightness(1.08); }`
+        : `&:hover { background: var(--void-bg-3); border-color: var(--void-accent); color: var(--void-fg-0); }`};
+`;
+
+/** 灯箱图片 */
+const LightboxImage = styled.img`
+  max-width: 92vw;
+  max-height: 88vh;
+  object-fit: contain;
+  border-radius: var(--void-radius-md);
+`;
+
+/** 弹窗 props（DSH 原语口径的最小公共集） */
+export interface DshModalProps {
+  /** 是否打开 */
+  open?: boolean;
+  /** 标题 */
+  title?: string;
+  /** 关闭回调（Esc/遮罩/关闭按钮） */
+  onClose?: () => void;
+  /** 内容 */
+  children?: ReactNode;
+}
+
+/** 全屏遮罩弹窗 */
+export const DshModal = (props: DshModalProps): ReactElement | null => {
+  const { open, onClose } = props;
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    // info Esc 关闭对齐宿主弹窗交互惯例
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
+  if (!open) {
+    return null;
+  }
+  return (
+    <Overlay
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose?.();
+        }
+      }}
+    >
+      <Card>
+        {props.title ? (
+          <CardTitle>
+            <span>{props.title}</span>
+            <CloseButton onClick={() => onClose?.()}>✕</CloseButton>
+          </CardTitle>
+        ) : null}
+        <div>{props.children}</div>
+      </Card>
+    </Overlay>
+  );
+};
+
+/** 按钮 props */
+export interface DshButtonProps {
+  /** 视觉档位（缺省 secondary） */
+  variant?: 'primary' | 'secondary';
+  /** 禁用 */
+  disabled?: boolean;
+  /** 点击回调 */
+  onClick?: () => void;
+  /** 内容 */
+  children?: ReactNode;
+}
+
+/** 主题化按钮 */
+export const DshButton = (props: DshButtonProps): ReactElement => (
+  <StyledButton
+    type="button"
+    $variant={props.variant ?? 'secondary'}
+    $disabled={Boolean(props.disabled)}
+    disabled={props.disabled}
+    onClick={() => props.onClick?.()}
+  >
+    {props.children}
+  </StyledButton>
+);
+
+/** 看图灯箱 props（PET chat 口径：src/alt/labels/onClose） */
+export interface DshImageLightboxProps {
+  /** 图片地址 */
+  src?: string;
+  /** 替代文本 */
+  alt?: string;
+  /** 无障碍标签 */
+  labels?: { dialog?: string; close?: string };
+  /** 关闭回调 */
+  onClose?: () => void;
+}
+
+/** 全屏看图灯箱（Esc/遮罩点击关闭） */
+export const DshImageLightbox = (props: DshImageLightboxProps): ReactElement | null => {
+  const { src, onClose } = props;
+  useEffect(() => {
+    if (!src) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [src, onClose]);
+  if (!src) {
+    return null;
+  }
+  return (
+    <Overlay
+      role="dialog"
+      aria-label={props.labels?.dialog}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          props.onClose?.();
+        }
+      }}
+    >
+      <LightboxImage src={props.src} alt={props.alt} />
+    </Overlay>
+  );
+};
+
+/** primitives 模块导出（require 表注册用） */
+export const dshPrimitivesModule: Record<string, unknown> = {
+  Modal: DshModal,
+  Button: DshButton,
+  ImageLightbox: DshImageLightbox,
+  IconQueueOutlineRegular: DshIconQueueOutlineRegular,
+  IconUsersOutlineRegular: DshIconUsersOutlineRegular,
+  IconGaugeOutlineRegular: DshIconGaugeOutlineRegular,
+  IconSlidersTwoOutlineMedium: DshIconSlidersTwoOutlineMedium,
+};
+
+/** 图标 props 类型再导出（类型面完整性） */
+export type { DshIconProps };

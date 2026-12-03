@@ -1,0 +1,113 @@
+/**
+ * dshClientActivator — DSH 生态插件客户端 bundle 的激活（渲染层）。
+ *
+ * 链路：安装模块壳 → 拉取 bundle 源码求值（经 pluginClientLoader 缓存）→
+ * 差集定位 bundle 自注册的模块 → 调用其 apply(ctx)（ctx 由 dshContextShim 提供）→
+ * 槽位贡献经映射落入宿主注册表。
+ *
+ * 口径：
+ *   - 仅对「无 slots 导出」的 bundle 走本路径（yuna 原生 slots 形态优先）
+ *   - 重复激活先由调用方（pluginSlotActivator）回收旧贡献，本模块 apply 幂等重建
+ *   - bundle 缓存命中时无新注册差集，回落首次激活记录的模块 id
+ */
+import {
+  getDshPluginModule,
+  installDshModuleLoader,
+  listDshPluginModuleIds,
+} from './dshModuleRegistry';
+import { createDshPluginContext } from './dshContextShim';
+import { loadPluginClientModule } from '../pluginClientLoader';
+
+/** 激活结果 */
+export interface DshActivationResult {
+  /** 是否激活成功 */
+  ok: boolean;
+  /** 已登记的宿主槽位名 */
+  registeredSlots: string[];
+  /** 映射不到被丢弃的 dsh 槽位名 */
+  unsupportedSlots: string[];
+  /** 全部资源回收函数（槽位注册 + effect；调用方并入插件级注销） */
+  disposers: Array<() => void>;
+  /** 失败原因 */
+  error?: string;
+}
+
+/** 插件 id → 首次激活定位到的 bundle 模块 id（缓存命中重复激活用） */
+const dshModuleIdByPluginId = new Map<string, string>();
+
+/**
+ * 激活 DSH 插件客户端 bundle
+ *
+ * @param pluginId 插件 id（槽位归属）
+ * @param entryUrl bundle 源码地址（宿主端点）
+ * @returns 激活结果
+ */
+export async function activateDshClientModule(
+  pluginId: string,
+  entryUrl: string,
+): Promise<DshActivationResult> {
+  installDshModuleLoader();
+  const knownBefore = new Set(listDshPluginModuleIds());
+  const loaded = await loadPluginClientModule(entryUrl);
+  if (!loaded.ok) {
+    return {
+      ok: false,
+      registeredSlots: [],
+      unsupportedSlots: [],
+      disposers: [],
+      error: loaded.error ?? 'dsh-client-load-failed',
+    };
+  }
+  // info 差集定位本次求值自注册的模块 id；缓存命中时回落首次记录
+  const freshModuleId = listDshPluginModuleIds().find((id) => !knownBefore.has(id));
+  const moduleId = freshModuleId ?? dshModuleIdByPluginId.get(pluginId);
+  if (!moduleId) {
+    return {
+      ok: false,
+      registeredSlots: [],
+      unsupportedSlots: [],
+      disposers: [],
+      error: 'dsh-module-not-registered',
+    };
+  }
+  dshModuleIdByPluginId.set(pluginId, moduleId);
+  const exports = getDshPluginModule(moduleId) as { apply?: unknown } | undefined;
+  if (typeof exports?.apply !== 'function') {
+    return {
+      ok: false,
+      registeredSlots: [],
+      unsupportedSlots: [],
+      disposers: [],
+      error: 'dsh-apply-missing',
+    };
+  }
+  const bundle = createDshPluginContext(pluginId);
+  try {
+    (exports.apply as (context: unknown) => void)(bundle.ctx);
+  } catch (error) {
+    // info apply 抛错按激活失败处理：已注册的槽位贡献一并回收
+    for (const dispose of bundle.disposers) {
+      dispose();
+    }
+    return {
+      ok: false,
+      registeredSlots: [],
+      unsupportedSlots: bundle.unsupportedSlots,
+      disposers: [],
+      error: `dsh-apply-threw: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  return {
+    ok: true,
+    registeredSlots: bundle.registeredSlots,
+    unsupportedSlots: bundle.unsupportedSlots,
+    disposers: bundle.disposers,
+  };
+}
+
+/**
+ * 清空激活记录（测试用；不回收贡献——由调用方 deactivate 负责）
+ */
+export function resetDshClientActivationsForTest(): void {
+  dshModuleIdByPluginId.clear();
+}

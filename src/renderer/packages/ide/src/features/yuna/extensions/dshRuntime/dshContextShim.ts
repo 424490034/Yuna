@@ -1,0 +1,259 @@
+/**
+ * dshContextShim — DSH 客户端 ctx 服务的宿主桥（渲染层）。
+ *
+ * DSH 插件 client bundle 导出 {apply, inject, name}，宿主调用 apply(ctx) 注入
+ * cordis 风格服务。inject 清单是硬门禁（缺失则 apply 不执行），本模块为 bundle
+ * 消费面提供全套 ctx：slots / locale / remote / commandUi / effect / provide / get。
+ *
+ * 桥接口径：
+ *   - ctx.slots.register 的 dsh 槽位名经 pluginSlotAliasMap 映射进宿主注册表
+ *   - ctx.slots.inject 简化为「声明即回调」（DSH 原语义是等待宿主声明该槽位）
+ *   - ctx.remote.commands.execute 经窗口自定义事件桥接到宿主输入框（见 usePluginSlashCommandBridge）
+ *   - 软依赖服务（sessions/sidebarRight/shortcuts/configForms 等）缺省不提供，插件自行降级
+ */
+import { createElement, type ComponentType } from 'react';
+
+import { mapPluginSlotId } from '../pluginSlotAliasMap';
+import {
+  pluginSlotRegistry,
+  type PluginSlotContext,
+  type PluginSlotRegistration,
+} from '../pluginSlotsCore';
+
+/** DSH 槽位描述符（ctx.slots.register 第一参） */
+interface DshSlotDescriptor {
+  /** DSH 槽位名 */
+  name: string;
+  /** 实例 id */
+  id?: string;
+  /** keyed 槽位键 */
+  key?: string;
+  /** 排序（order 与 priority 同义取其一） */
+  order?: number;
+  /** 排序优先级 */
+  priority?: number;
+  /** 展示名（宿主装饰位标题） */
+  label?: string;
+  /** 语言包（键 → 文案） */
+  locale?: unknown;
+  /** props 工厂（会话槽首参为 sessionId） */
+  inject?: (arg?: unknown) => Record<string, unknown> | undefined;
+  /** 认领选择器（本桥不消费） */
+  select?: unknown;
+}
+
+/** DSH 语言包（语言键 → 条目） */
+type DshLocaleDicts = Record<string, Record<string, string>>;
+
+/** 插件斜杠命令执行事件名（remote.commands.execute 桥接） */
+export const PLUGIN_SLASH_COMMAND_EVENT = 'yuna:plugin-slash-command';
+
+/** 插件斜杠命令执行事件负载 */
+export interface PluginSlashCommandDetail {
+  /** 会话 id（未关联会话为 null） */
+  sessionId: string | null;
+  /** 命令文本（含斜杠与参数，如 `/pet <id>`） */
+  text: string;
+  /** 参数数组 */
+  args: string[];
+}
+
+/** dsh ctx 装配结果 */
+export interface DshPluginContextBundle {
+  /** 可调用 apply 的 ctx 对象 */
+  ctx: Record<string, unknown>;
+  /** 全部资源回收函数（槽位注册 + effect） */
+  disposers: Array<() => void>;
+  /** 已登记的宿主槽位名（去重） */
+  registeredSlots: string[];
+  /** 映射不到被丢弃的 dsh 槽位名 */
+  unsupportedSlots: string[];
+}
+
+/** 语言偏好：中文优先，回落英文 */
+const LOCALE_FALLBACK_ORDER = ['zh', 'en'] as const;
+
+/**
+ * 创建 dsh 插件 ctx（一次激活一个实例）
+ *
+ * @param pluginId 插件 id（注册表归属键）
+ * @returns ctx 与资源清单
+ */
+export function createDshPluginContext(pluginId: string): DshPluginContextBundle {
+  const disposers: Array<() => void> = [];
+  const registered = new Set<string>();
+  const unsupported: string[] = [];
+  /** 语言包仓库（命名空间 → 语言包） */
+  const locales = new Map<string, DshLocaleDicts>();
+  /** commandUi 装饰登记（宿主命令面未来消费） */
+  const commandDecorations: Array<Record<string, unknown>> = [];
+
+  /** 资源回收（幂等包装） */
+  const track = (dispose: () => void): (() => void) => {
+    let done = false;
+    const wrapped = (): void => {
+      if (done) {
+        return;
+      }
+      done = true;
+      dispose();
+    };
+    disposers.push(wrapped);
+    return wrapped;
+  };
+
+  /** DSH 槽位描述 → 宿主渲染器（插件组件 + 注入 props；具名函数满足 react/display-name） */
+  const toRenderer = (
+    descriptor: DshSlotDescriptor,
+    component: ComponentType<Record<string, unknown>>,
+  ) => {
+    const renderDshSlot = (slotContext: PluginSlotContext): unknown => {
+      const injected = descriptor.inject?.(slotContext.threadId ?? undefined) ?? {};
+      return createElement(component, {
+        ...injected,
+        t: slotContext.t,
+        threadId: slotContext.threadId,
+        workspaceRoot: slotContext.workspaceRoot,
+        activeWorkflowId: slotContext.activeWorkflowId,
+      });
+    };
+    renderDshSlot.displayName = `dsh-slot(${descriptor.name ?? 'unknown'})`;
+    return renderDshSlot;
+  };
+
+  /** 命令界面服务（可写属性：dsh 插件会包装 candidates 补命令行外观） */
+  const commandUi: Record<string, unknown> = {
+    decorate: (spec: Record<string, unknown>): (() => void) => {
+      commandDecorations.push(spec);
+      return () => {
+        const index = commandDecorations.indexOf(spec);
+        if (index >= 0) {
+          commandDecorations.splice(index, 1);
+        }
+      };
+    },
+    candidates: async (): Promise<Array<Record<string, unknown>>> => [],
+  };
+
+  const ctx: Record<string, unknown> = {
+    slots: {
+      // info DSH inject 语义为「宿主声明该槽位后回调」，宿主侧无声明步骤，声明即回调
+      inject: (name: string, callback: () => void): void => {
+        if (typeof callback === 'function') {
+          callback();
+        }
+      },
+      register: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
+        const mapped = mapPluginSlotId(typeof descriptor?.name === 'string' ? descriptor.name : '');
+        if (!mapped) {
+          unsupported.push(String(descriptor?.name ?? ''));
+          return () => undefined;
+        }
+        if (typeof component !== 'function') {
+          unsupported.push(descriptor?.name ?? '');
+          return () => undefined;
+        }
+        const registration: PluginSlotRegistration = {
+          slotId: mapped,
+          pluginId,
+          ...(typeof (descriptor.priority ?? descriptor.order) === 'number'
+            ? { priority: (descriptor.priority ?? descriptor.order) as number }
+            : {}),
+          ...(typeof descriptor.label === 'string' && descriptor.label.trim()
+            ? { meta: { title: descriptor.label } }
+            : {}),
+          renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
+        };
+        const dispose = pluginSlotRegistry.register(registration);
+        registered.add(mapped);
+        return track(dispose);
+      },
+      spec: (): { kind: string } => ({ kind: 'list' }),
+    },
+    locale: {
+      register: (namespace: string, dicts: DshLocaleDicts): void => {
+        if (typeof namespace === 'string' && namespace.trim() && dicts && typeof dicts === 'object') {
+          locales.set(namespace, dicts);
+        }
+      },
+      bind: (namespace: string) => {
+        const dicts = locales.get(namespace);
+        return (key: string, params?: Record<string, string | number>): string => {
+          if (!dicts) {
+            return key;
+          }
+          let text: string | undefined;
+          for (const lang of LOCALE_FALLBACK_ORDER) {
+            const value = dicts[lang]?.[key];
+            if (typeof value === 'string') {
+              text = value;
+              break;
+            }
+          }
+          const template = text ?? key;
+          if (!params) {
+            return template;
+          }
+          return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+            name in params ? String(params[name]) : match,
+          );
+        };
+      },
+    },
+    effect: (effect: () => unknown): (() => void) => {
+      const dispose = effect();
+      return track(typeof dispose === 'function' ? (dispose as () => void) : () => undefined);
+    },
+    provide: (name: string, value: unknown): void => {
+      // info 宿主不消费插件 provide 的服务；登记仅为兼容 cordis 语义
+      providedServices.set(name, value);
+    },
+    get: (name: string): unknown => {
+      if (name === 'commandUi') {
+        return commandUi;
+      }
+      // info 其余软依赖（sessions/sidebarRight/shortcuts/configForms 等）缺省不提供
+      return undefined;
+    },
+    remote: {
+      commands: {
+        execute: (sessionId: string | null, text: string, args: string[]): null => {
+          // info 桥接：经窗口事件转交宿主输入框执行斜杠命令（usePluginSlashCommandBridge 消费）
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent(PLUGIN_SLASH_COMMAND_EVENT, {
+                detail: { sessionId: sessionId ?? null, text, args: args ?? [] } satisfies PluginSlashCommandDetail,
+              }),
+            );
+          }
+          return null;
+        },
+      },
+    },
+    commandUi,
+    connection: {},
+    logger: {
+      warn: (...parts: unknown[]): void => console.warn(...parts),
+      info: (...parts: unknown[]): void => console.info(...parts),
+      error: (...parts: unknown[]): void => console.error(...parts),
+    },
+  };
+
+  return {
+    ctx,
+    disposers,
+    // info 动态视图：apply 执行后注册的槽位实时可见（勿在返回时快照）
+    get registeredSlots(): string[] {
+      return [...registered];
+    },
+    unsupportedSlots: unsupported,
+  };
+}
+
+/** 插件 provide 登记表（进程级，调试可见） */
+const providedServices = new Map<string, unknown>();
+
+/** 读取插件 provide 登记表（宿主排查用） */
+export function listProvidedServices(): ReadonlyMap<string, unknown> {
+  return providedServices;
+}

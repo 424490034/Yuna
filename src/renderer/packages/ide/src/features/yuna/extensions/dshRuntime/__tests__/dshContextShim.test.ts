@@ -1,0 +1,130 @@
+/**
+ * @jest-environment jsdom
+ */
+/**
+ * dshContextShim 用例：槽位映射注册/回收、语言包绑定、effect 生命周期、命令执行事件桥。
+ */
+import { createDshPluginContext } from '../dshContextShim';
+import { pluginSlotRegistry } from '../../pluginSlotsCore';
+
+afterEach(() => {
+  pluginSlotRegistry.dispose('user:p1');
+});
+
+describe('ctx.slots 桥', () => {
+  it('dsh 槽位名映射注册进宿主注册表并携带 meta 标题', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const dispose = (
+      bundle.ctx.slots as {
+        register: (d: unknown, c: unknown) => () => void;
+      }
+    ).register(
+      { name: 'settings.section', label: 'WorkBuddy 设置' },
+      () => null,
+    );
+    expect(bundle.registeredSlots).toEqual(['settings.plugins.detail']);
+    const list = pluginSlotRegistry.list('settings.plugins.detail');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.pluginId).toBe('user:p1');
+    expect(list[0]?.meta?.title).toBe('WorkBuddy 设置');
+    dispose();
+    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(0);
+  });
+
+  it('映射不到的槽位丢弃并记录', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'shell.overlay' },
+      () => null,
+    );
+    expect(bundle.unsupportedSlots).toEqual(['shell.overlay']);
+    expect(bundle.registeredSlots).toEqual([]);
+  });
+
+  it('渲染器注入 dsh props 与宿主上下文', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const renderer = pluginSlotRegistry.list(
+      (() => {
+        (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+          {
+            name: 'conversation.composer.dock',
+            inject: (sessionId: unknown) => ({ sessionId, surface: 'stats' }),
+          },
+          () => null,
+        );
+        return 'chat.composer.above';
+      })(),
+    )[0]?.renderer;
+    const element = renderer?.({
+      threadId: 'thread-9',
+      workspaceRoot: '/ws',
+      activeWorkflowId: null,
+      t: (key) => key,
+    }) as { props: Record<string, unknown> } | undefined;
+    expect(element?.props?.sessionId).toBe('thread-9');
+    expect(element?.props?.surface).toBe('stats');
+    expect(element?.props?.threadId).toBe('thread-9');
+    expect(typeof element?.props?.t).toBe('function');
+  });
+});
+
+describe('ctx.locale 桥', () => {
+  it('register + bind 支持中文优先与参数插值', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const locale = bundle.ctx.locale as {
+      register: (ns: string, dicts: Record<string, Record<string, string>>) => void;
+      bind: (ns: string) => (key: string, params?: Record<string, string | number>) => string;
+    };
+    locale.register('demo', {
+      zh: { greeting: '你好，{name}' },
+      en: { greeting: 'Hi, {name}' },
+    });
+    const t = locale.bind('demo');
+    expect(t('greeting', { name: 'Sir' })).toBe('你好，Sir');
+    expect(t('missing')).toBe('missing');
+    // info 未注册命名空间回落键名
+    expect(locale.bind('none')('k')).toBe('k');
+  });
+});
+
+describe('ctx.effect / provide / get 桥', () => {
+  it('effect 注册的资源随 disposer 回收且幂等', () => {
+    const bundle = createDshPluginContext('user:p1');
+    let cleaned = 0;
+    (bundle.ctx.effect as (fn: () => () => void) => () => void)(() => () => {
+      cleaned += 1;
+    });
+    expect(cleaned).toBe(0);
+    for (const dispose of bundle.disposers) {
+      dispose();
+    }
+    expect(cleaned).toBe(1);
+  });
+
+  it('get 命中 commandUi、其余软依赖返回 undefined；provide 仅登记', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    expect(get('commandUi')).toBeTruthy();
+    expect(get('sessions')).toBeUndefined();
+    (bundle.ctx.provide as (name: string, value: unknown) => void)('petApi', { v: 1 });
+    expect(get('petApi')).toBeUndefined();
+  });
+});
+
+describe('ctx.remote.commands.execute 桥', () => {
+  it('经窗口事件派发命令文本', () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const listener = (event: Event): void => {
+      seen.push((event as CustomEvent<Record<string, unknown>>).detail);
+    };
+    window.addEventListener('yuna:plugin-slash-command', listener);
+    const bundle = createDshPluginContext('user:p1');
+    const remote = bundle.ctx.remote as {
+      commands: { execute: (s: string | null, t: string, a: string[]) => unknown };
+    };
+    const result = remote.commands.execute('thread-1', '/pet cat-1', ['cat-1']);
+    window.removeEventListener('yuna:plugin-slash-command', listener);
+    expect(result).toBeNull();
+    expect(seen).toEqual([{ sessionId: 'thread-1', text: '/pet cat-1', args: ['cat-1'] }]);
+  });
+});

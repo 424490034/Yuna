@@ -18,6 +18,7 @@ import {
 } from './pluginSlotsCore';
 import { mapPluginSlotId } from './pluginSlotAliasMap';
 import { loadPluginClientModule, type PluginClientModule } from './pluginClientLoader';
+import { activateDshClientModule, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
 
 /** 单插件客户端清单（宿主侧读取后下发） */
 export interface PluginClientDescriptor {
@@ -90,10 +91,23 @@ export async function activatePluginClientSlots(
   if (!loaded.ok || !loaded.module) {
     return { ok: false, registeredSlots: [], error: loaded.error ?? 'plugin-client-load-failed' };
   }
+  const pluginDisposers: Array<() => void> = [];
 
   const renderers = readSlotRenderers(loaded.module);
   if (renderers.size === 0) {
-    return { ok: false, registeredSlots: [], error: 'plugin-client-no-slots' };
+    // info 非 slots 导出形态：尝试 DSH 生态 bundle（apply(ctx) 自注册，槽名经映射入表）
+    const dsh = await activateDshClientModule(pluginId, descriptor.entryUrl);
+    if (dsh.ok) {
+      // info dsh 激活的槽位贡献与 effect 资源并入本插件注销清单，统一回收
+      pluginDisposers.push(...dsh.disposers);
+      disposers.set(pluginId, pluginDisposers);
+      return { ok: true, registeredSlots: dsh.registeredSlots, unsupportedSlots: dsh.unsupportedSlots };
+    }
+    return {
+      ok: false,
+      registeredSlots: [],
+      error: dsh.error ?? 'plugin-client-no-slots',
+    };
   }
 
   const declared = new Set(
@@ -104,7 +118,6 @@ export async function activatePluginClientSlots(
   );
   const registeredSlots: string[] = [];
   const unsupportedSlots: string[] = [];
-  const pluginDisposers: Array<() => void> = [];
   for (const [slotId, renderer] of renderers) {
     // info 插件侧槽位名统一过映射层：同名放行、dsh 名转宿主名、未知名丢弃
     const mapped = mapPluginSlotId(slotId);
@@ -168,4 +181,5 @@ export function resetPluginClientSlotActivationsForTest(): void {
     deactivatePluginClientSlots(pluginId);
   }
   disposers.clear();
+  resetDshClientActivationsForTest();
 }
