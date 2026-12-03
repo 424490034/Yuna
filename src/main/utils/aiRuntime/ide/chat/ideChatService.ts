@@ -198,6 +198,7 @@ function buildImageSpillHandler(threadId: string, workspaceRoot?: string): Struc
 import {
 	clampIdeMaxOutputTokens,
 	DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
+	DEFAULT_RESERVE_TOKENS,
 } from '../../../../../shared/ai/ideContextWindow';
 import { preprocessImageForSend } from './imagePreprocessCore';
 import {
@@ -1054,6 +1055,12 @@ import {
 import { reviewSummaryDraft } from './summaryQualityCore';
 // info 摘要完成度守卫：长度上限截断（finishReason=length）的摘要/交接产物一律不可用
 import { preserveSummaryAnchors, resolveSummaryText } from './summaryCompletenessCore';
+// info 摘要分窗折叠主链：按消息边界逐窗摘要，上一窗真实产出作为下一窗输入
+import { foldSummaryWindows } from './summaryFoldCore';
+// info 超大单条按 token 预算裁剪（折叠窗口溢出时的单条兜底）
+import { clampSummaryTextToTokenBudget } from './summaryWindowBudgetCore';
+// info 摘要输出预算设置读取（兼容正式 id / agent 嵌套 / 旧扁平键）
+import { resolveSummaryMaxTokensSetting } from './summarySettingsResolveCore';
 // info 阈值压缩统一预闸：固定上下文超恢复带与上轮未降两条抑制路径（后者命中即一次性消费）
 import { evaluateThresholdCompactionGateAndConsume } from './thresholdCompactionGateCore';
 // info 线程级容量受限注册表：压缩残余与死路告警去重共用 FIFO 上限，线程删除时回收
@@ -2503,8 +2510,11 @@ const DEFAULT_WORKPOOL_MAX_CONCURRENCY = 4;
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
 
-/** L2 摘要生成输入总量字符上限（超限保留头部截断尾部，防摘要请求自身超窗） */
+/** L2 摘要生成输入单窗字符硬上限（超大单条粘贴兜底，不再做总量截断） */
 const HISTORY_SUMMARY_INPUT_MAX_CHARS = 60_000;
+
+/** L2 摘要分窗折叠开关环境变量（仅回滚用；缺省启用） */
+const SUMMARY_FOLD_ENV = 'YUAN_SUMMARY_FOLD';
 
 /** L2 摘要请求超时（毫秒，60s：防慢链路阻塞首轮发送） */
 const HISTORY_SUMMARY_TIMEOUT_MS = 60_000;
@@ -3164,12 +3174,190 @@ async function classifyAutoThinkingLevelViaLlm(
   return level;
 }
 
+/** 摘要分窗折叠预算（主链透传；缺省 reserve 为 16384） */
+interface SummaryFoldBudget {
+  /** 摘要模型上下文窗口（非正由预算核心按 200k 兜底） */
+  contextWindowTokens: number;
+  /** 有效预留（推导默认输出预算） */
+  reserveTokens: number;
+  /** 显式 summaryMaxTokens（0/缺省视为未设置） */
+  configuredSummaryMaxTokens?: number;
+  /** 摘要模型输出硬上限 */
+  modelMaxOutputTokens?: number;
+}
+
+/** 单窗摘要请求模型输入 */
+interface SummaryWindowModelInput {
+  /** 系统提示 */
+  system: string;
+  /** 首窗侧请求消息（与主链路缓存前缀一致） */
+  messages?: ModelMessage[];
+  /** 续窗直 prompt（既有摘要 + 新增对话） */
+  prompt?: string;
+}
+
+/**
+ * 摘要分窗折叠是否启用（YUAN_SUMMARY_FOLD=0/false/off/no 时回滚旧整段摘要）
+ *
+ * @returns 是否启用折叠（缺省启用）
+ */
+function isSummaryFoldEnabled(): boolean {
+  const raw = (process.env[SUMMARY_FOLD_ENV] ?? '').trim().toLowerCase();
+  return !(raw === '0' || raw === 'false' || raw === 'off' || raw === 'no');
+}
+
+/**
+ * 解析摘要折叠预算：显式 summaryMaxTokens 优先，缺省 reserve 按 16384。
+ *
+ * @param params 窗口与输出上限
+ * @returns 折叠预算
+ */
+function resolveSummaryFoldBudget(params: {
+  contextWindowTokens: number;
+  maxOutputTokens?: number;
+}): SummaryFoldBudget {
+  const configured = resolveSummaryMaxTokensSetting(readIdeSettingsRootSnapshot());
+  return {
+    contextWindowTokens: params.contextWindowTokens,
+    reserveTokens: DEFAULT_RESERVE_TOKENS,
+    ...(configured !== undefined
+      ? { configuredSummaryMaxTokens: configured }
+      : {}),
+    ...(typeof params.maxOutputTokens === 'number' && params.maxOutputTokens > 0
+      ? { modelMaxOutputTokens: Math.floor(params.maxOutputTokens) }
+      : {}),
+  };
+}
+
+/**
+ * 构造单窗摘要请求模型输入：首窗沿用侧请求口径并携带记忆上下文/focus，
+ * 续窗按增量合并语义携带上一窗摘要。
+ *
+ * @param params 请求构造入参
+ * @returns 模型输入
+ */
+function buildSummaryWindowModelInput(params: {
+  config: AIAssistantRuntimeConfig;
+  windowText: string;
+  carriedSummary: string;
+  extraContext?: string;
+  customInstructions?: string;
+}): SummaryWindowModelInput {
+  // info 续窗：上一窗真实摘要作为既有摘要，新增对话按增量合并继续压缩
+  if (params.carriedSummary.trim().length > 0) {
+    return {
+      system: catalogPromptText(
+        'runtime.historySummary.merge',
+        HISTORY_SUMMARY_MERGE_SYSTEM_PROMPT,
+      ),
+      prompt:
+        wrapPreviousSummaryForSummary(params.carriedSummary) +
+        '\n\n' +
+        wrapConversationForSummary(params.windowText),
+    };
+  }
+  // info 首窗：记忆上下文与手动 focus 拼入摘要指令（无则不注入）
+  const instructionText = buildHistorySummaryInstruction({
+    conversation: wrapConversationForSummary(params.windowText),
+    ...(params.extraContext ? { memoryContext: params.extraContext } : {}),
+    ...(params.customInstructions ? { focus: params.customInstructions } : {}),
+  });
+  // info 交接侧请求：系统提示与 prompt 缓存键沿用主链路口径，正文作为尾部 user 消息
+  const sideRequest = buildHandoffSideRequest({
+    systemPrompt: catalogPromptText(
+      'runtime.historySummary.system',
+      HISTORY_SUMMARY_SYSTEM_PROMPT,
+    ),
+    tools: [],
+    messages: [],
+    instruction: instructionText,
+    promptCacheKey: `history-summary:${params.config.modelId}`,
+  });
+  return {
+    system: sideRequest.systemPrompt,
+    messages: sideRequest.messages as ModelMessage[],
+  };
+}
+
+/**
+ * 单次摘要模型请求：暂停守卫 + 传输重试 + 超时 + 完成度守卫。
+ *
+ * @param params 请求入参
+ * @returns 通过完成度守卫的摘要正文
+ */
+async function runSummaryModelRequest(params: {
+  config: AIAssistantRuntimeConfig;
+  modelInput: SummaryWindowModelInput;
+  maxOutputTokens: number;
+  label: string;
+  signal?: AbortSignal;
+}): Promise<string> {
+  // info 暂停期间不发起后台摘要调用
+  await waitBeforeModelCall({ ...(params.signal ? { signal: params.signal } : {}) });
+  // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出 + 60s 超时防挂起
+  const abortSignal = params.signal
+    ? AbortSignal.any([
+        params.signal,
+        AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
+      ])
+    : AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS);
+  const model = createLanguageModel(params.config);
+  const res = await withLlmTransportRetry(
+    async () =>
+      params.modelInput.prompt !== undefined
+        ? generateText({
+            model,
+            system: params.modelInput.system,
+            prompt: params.modelInput.prompt,
+            maxOutputTokens: params.maxOutputTokens,
+            temperature: 0,
+            abortSignal,
+          })
+        : generateText({
+            model,
+            system: params.modelInput.system,
+            messages: params.modelInput.messages ?? [],
+            maxOutputTokens: params.maxOutputTokens,
+            temperature: 0,
+            abortSignal,
+          }),
+    { signal: params.signal },
+  );
+  // info 交接产物只取文本块（工具调用块忽略）
+  const handoffBlocks: HandoffContentBlock[] = res.content.map((part) => ({
+    type: part.type,
+    ...(part.type === 'text' ? { text: part.text } : {}),
+  }));
+  // info 完成度守卫：长度上限截断的半截摘要不可用，按失败处理
+  const summaryOutcome = resolveSummaryText({
+    finishReason: res.finishReason,
+    text: extractHandoffText(handoffBlocks),
+    label: params.label,
+  });
+  if (!summaryOutcome.ok) {
+    throw new Error(summaryOutcome.message);
+  }
+  return summaryOutcome.text;
+}
+
+/** 摘要渲染序列化（语义行 + 边界转义；首次/增量/折叠共用同一口径） */
+function serializeSummaryWindow(items: readonly CompactHistoryItem[]): string {
+  return escapeSummaryBoundaryTags(
+    items
+      .map((item) =>
+        formatMessageForSummary(item.role, item.content, {
+          maxChars: HISTORY_SUMMARY_MESSAGE_MAX_CHARS,
+        }),
+      )
+      .join('\n\n'),
+  );
+}
+
 /**
  * 用当前会话模型对压缩区间的历史生成摘要（L2）：
- * 输入渲染后按总量预算截断；传输层瞬时错误自动重试，非瞬时错误直接失败；
- * 空历史短路返回 null（无内容可摘要，禁止对空区间空跑 LLM 生成空摘要）；
- * 连续失败达熔断阈值后跳过 LLM 调用（半开恢复）；全部失败路径回落 extractive 原文摘录，
- * 兜底文本以 isFallback 标记（调用方不持久化为跨轮摘要——：失败不产出正式摘要）
+ * 按消息边界分窗折叠，上一窗真实产出作为下一窗输入；输出预算按 OMP 公式；
+ * 空历史短路返回 null；连续失败达熔断阈值后跳过 LLM 调用（半开恢复）；
+ * 全部失败路径回落 extractive 原文摘录，兜底文本以 isFallback 标记。
  */
 async function generateHistorySummary(
   config: AIAssistantRuntimeConfig,
@@ -3180,14 +3368,14 @@ async function generateHistorySummary(
   extraContext?: string,
   /** 手动 /compact focus 指令（拼入摘要 prompt；无则不注入） */
   customInstructions?: string,
+  /** 折叠预算（主链透传；缺省按默认窗口与 reserve 推导） */
+  budget?: SummaryFoldBudget,
 ): Promise<{ text: string; isFallback: boolean } | null> {
-  // info 空历史短路：摘要区间为空（保留窗口覆盖全部消息/历史被截断）时无内容可摘要，
-  // info 禁止对空区间发起 LLM 调用生成"无任务记录"式空摘要并污染跨轮缓存
+  // info 空历史短路：摘要区间为空时无内容可摘要，禁止空跑 LLM 生成空摘要
   if (history.length === 0) {
     return null;
   }
-  // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）；
-  // info 半开恢复：熔断 5 分钟后放行一次探活请求（瞬时故障不再永久降级至重启）
+  // info 熔断短路：连续失败达阈值后不再发起请求；半开恢复放行一次探活请求
   if (historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT) {
     const halfOpen =
       Date.now() - historySummaryLastTripAt >=
@@ -3197,95 +3385,104 @@ async function generateHistorySummary(
       return fallback ? { text: fallback, isFallback: true } : null;
     }
   }
-  // info 历史渲染为语义行（结构化工具标记折叠），避免原始传输格式污染摘要输入；
-  // info 正文转义边界标签后包进 <conversation>：历史是不可信数据，
-  // info 不转义则其中的伪造标签可能被当成真实边界，把用户内容抬成系统指令
-  const rendered = escapeSummaryBoundaryTags(
-    history
-      .map((h) =>
-        formatMessageForSummary(h.role, h.content, {
-          maxChars: HISTORY_SUMMARY_MESSAGE_MAX_CHARS,
-        }),
-      )
-      .join('\n\n'),
-  );
-  // info 摘要输入总量预算：超限保留头部（旧消息优先）截断尾部并附提示行
-  const budgeted = wrapConversationForSummary(
-    rendered.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
-      ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
-      : rendered,
-  );
-  // info 记忆上下文与手动 focus 指令拼接进摘要指令（无则不注入）
-  const instructionText = buildHistorySummaryInstruction({
-    conversation: budgeted,
-    ...(extraContext ? { memoryContext: extraContext } : {}),
-    ...(customInstructions ? { focus: customInstructions } : {}),
-  });
-  // info 交接侧请求（原地交接）：系统提示与 prompt 缓存键沿用主链路口径，对话正文作为尾部 user
-  // info 消息（唯一分歧点，缓存前缀与上一轮一致）；摘要侧请求不携带工具，工具选择语义为 none
-  const sideRequest = buildHandoffSideRequest({
-    systemPrompt: catalogPromptText(
-      'runtime.historySummary.system',
-      HISTORY_SUMMARY_SYSTEM_PROMPT,
-    ),
-    tools: [],
-    messages: [],
-    instruction: instructionText,
-    promptCacheKey: `history-summary:${config.modelId}`,
-  });
-  try {
-    // info 暂停期间不发起后台摘要调用
-    await waitBeforeModelCall({ ...(signal ? { signal } : {}) });
-    // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出（temp 0）+ 60s 超时防挂起；
-    // info 轮次中止信号联动：用户中止后摘要立即取消，不再空跑满 60s + 重试
-    const res = await withLlmTransportRetry(
-      async () =>
-        generateText({
-          model: createLanguageModel(config),
-          system: sideRequest.systemPrompt,
-          messages: sideRequest.messages as ModelMessage[],
-          // info 输出预算（4000 tokens）：摘要过短会丢失技术细节，压缩后任务恢复质量下降
-          maxOutputTokens: 4000,
-          temperature: 0,
-          abortSignal: signal
-            ? AbortSignal.any([
-                signal,
-                AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
-              ])
-            : AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
-        }),
-      { signal },
-    );
-    // info 交接产物只取文本块（工具调用块忽略），空产物判失败走兜底路径
-    const handoffBlocks: HandoffContentBlock[] = res.content.map((part) => ({
-      type: part.type,
-      ...(part.type === 'text' ? { text: part.text } : {}),
-    }));
-    // info 完成度守卫：长度上限截断的半截摘要不可用，按失败处理并回落摘录兜底
-    const summaryOutcome = resolveSummaryText({
-      finishReason: res.finishReason,
-      text: extractHandoffText(handoffBlocks),
-      label: '历史摘要',
+  // info 折叠预算：显式 summaryMaxTokens 优先，缺省按 OMP 默认 reserve 推导
+  const effectiveBudget =
+    budget ??
+    resolveSummaryFoldBudget({
+      contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     });
-    if (summaryOutcome.ok) {
-      // info 成功清零熔断计数
-      historySummaryConsecutiveFailures = 0;
-      historySummaryLastTripAt = 0;
-      return {
-        text: preserveSummaryAnchors(summaryOutcome.text, history),
-        isFallback: false,
-      };
+  // info 计量口径与摘要模型同源（CJK 加权近似）
+  const tokenContext: TokenEstimateContext = {
+    modelId: config.modelId,
+    ...(config.vendorId ? { vendorId: config.vendorId } : {}),
+  };
+  const countTokens = (text: string): number =>
+    estimateTextTokens(text, tokenContext);
+  try {
+    let summaryText: string;
+    if (!isSummaryFoldEnabled()) {
+      // info 回滚路径：整段渲染 + 单窗字符上限截断 + 固定 4000 输出
+      const rendered = serializeSummaryWindow(history);
+      const budgeted =
+        rendered.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
+          ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
+          : rendered;
+      const modelInput = buildSummaryWindowModelInput({
+        config,
+        windowText: budgeted,
+        carriedSummary: '',
+        ...(extraContext ? { extraContext } : {}),
+        ...(customInstructions ? { customInstructions } : {}),
+      });
+      summaryText = await runSummaryModelRequest({
+        config,
+        modelInput,
+        maxOutputTokens: 4000,
+        label: '历史摘要',
+        ...(signal ? { signal } : {}),
+      });
+    } else {
+      // info 主链：逐窗折叠，上一窗真实摘要作为下一窗输入；溢出按半窗重试
+      const folded = await foldSummaryWindows<CompactHistoryItem>({
+        items: history,
+        contextWindowTokens: effectiveBudget.contextWindowTokens,
+        reserveTokens: effectiveBudget.reserveTokens,
+        ...(effectiveBudget.configuredSummaryMaxTokens !== undefined
+          ? {
+              configuredSummaryMaxTokens:
+                effectiveBudget.configuredSummaryMaxTokens,
+            }
+          : {}),
+        ...(effectiveBudget.modelMaxOutputTokens !== undefined
+          ? { modelMaxOutputTokens: effectiveBudget.modelMaxOutputTokens }
+          : {}),
+        serialize: serializeSummaryWindow,
+        countTokens,
+        // info 超大单条按 token 预算裁剪，叠加字符硬上限作为粘贴兜底
+        clampOversized: ({ text, budgetTokens }) => {
+          const clamped = clampSummaryTextToTokenBudget({
+            text,
+            budgetTokens,
+            countTokens,
+          });
+          return clamped.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
+            ? clamped.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)
+            : clamped;
+        },
+        summarize: async ({ windowText, carriedSummary, maxOutputTokens }) => {
+          const modelInput = buildSummaryWindowModelInput({
+            config,
+            windowText,
+            carriedSummary,
+            ...(extraContext ? { extraContext } : {}),
+            ...(customInstructions ? { customInstructions } : {}),
+          });
+          return runSummaryModelRequest({
+            config,
+            modelInput,
+            maxOutputTokens,
+            label: carriedSummary.trim().length > 0 ? '增量摘要合并' : '历史摘要',
+            ...(signal ? { signal } : {}),
+          });
+        },
+        isContextOverflow: (error) => isContextOverflowError(error),
+        ...(signal ? { signal } : {}),
+      });
+      summaryText = folded.summary;
     }
-    aiLogger.warn(`[ide-agent] ${summaryOutcome.message}`);
-    historySummaryConsecutiveFailures += 1;
-    if (
-      historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT
-    ) {
-      historySummaryLastTripAt = Date.now();
-    }
-    const fallback = buildExtractiveHistoryFallback(history);
-    return fallback ? { text: fallback, isFallback: true } : null;
+    // info 成功清零熔断计数
+    historySummaryConsecutiveFailures = 0;
+    historySummaryLastTripAt = 0;
+    return {
+      text: preserveSummaryAnchors(summaryText, history),
+      isFallback: false,
+    };
   } catch (err) {
+    // info 用户取消优先上抛，不按失败计数、不产出兜底摘要
+    if (isCompactionAbort(err) || signal?.aborted) {
+      if (isCompactionAbort(err)) throw err;
+      throw new CompactionAbortError();
+    }
     historySummaryConsecutiveFailures += 1;
     if (
       historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT
@@ -3303,66 +3500,106 @@ async function generateHistorySummary(
 
 /**
  * 增量摘要合并（conversationCompress delta 摘要）：
- * 缓存摘要未覆盖的增量区间与既有摘要合并为新摘要——任何情况下不丢未摘要区间
+ * 缓存摘要未覆盖的增量区间与既有摘要合并为新摘要——任何情况下不丢未摘要区间；
+ * 以既有摘要为 initialSummary 走同一折叠主链（增量跨窗时保持合并语义）。
  */
 async function extendHistorySummary(
   config: AIAssistantRuntimeConfig,
   prevSummary: string,
   increment: CompactHistoryItem[],
   signal?: AbortSignal,
+  /** 折叠预算（主链透传；缺省按默认窗口与 reserve 推导） */
+  budget?: SummaryFoldBudget,
 ): Promise<string | null> {
-  // info 增量正文同样转义边界标签：新增对话里可能含伪造的 <previous-summary> 标签，
-  // info 会被摘要模型误认作真实既有摘要，导致旧摘要被静默替换
-  const rendered = escapeSummaryBoundaryTags(
-    increment
-      .map((h) =>
-        formatMessageForSummary(h.role, h.content, {
-          maxChars: HISTORY_SUMMARY_MESSAGE_MAX_CHARS,
-        }),
-      )
-      .join('\n\n'),
-  );
-  const budgeted =
-    rendered.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
-      ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
-      : rendered;
-  try {
-    await waitBeforeModelCall({ ...(signal ? { signal } : {}) });
-    const res = await withLlmTransportRetry(
-      async () =>
-        generateText({
-          model: createLanguageModel(config),
-          system: catalogPromptText(
-            'runtime.historySummary.merge',
-            HISTORY_SUMMARY_MERGE_SYSTEM_PROMPT,
-          ),
-          prompt:
-            wrapPreviousSummaryForSummary(prevSummary) +
-            '\n\n' +
-            wrapConversationForSummary(budgeted),
-          maxOutputTokens: 4000,
-          temperature: 0,
-          abortSignal: signal
-            ? AbortSignal.any([
-                signal,
-                AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
-              ])
-            : AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
-        }),
-      { signal },
-    );
-    // info 完成度守卫：截断或空产物不推进合并，保留旧摘要与增量原文等待下轮重试
-    const summaryOutcome = resolveSummaryText({
-      finishReason: res.finishReason,
-      text: res.text,
-      label: '增量摘要合并',
+  // info 折叠预算：显式 summaryMaxTokens 优先，缺省按 OMP 默认 reserve 推导
+  const effectiveBudget =
+    budget ??
+    resolveSummaryFoldBudget({
+      contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     });
-    if (!summaryOutcome.ok) {
-      aiLogger.warn(`[ide-agent] ${summaryOutcome.message}`);
-      return null;
+  // info 计量口径与摘要模型同源（CJK 加权近似）
+  const tokenContext: TokenEstimateContext = {
+    modelId: config.modelId,
+    ...(config.vendorId ? { vendorId: config.vendorId } : {}),
+  };
+  const countTokens = (text: string): number =>
+    estimateTextTokens(text, tokenContext);
+  try {
+    let summaryText: string;
+    if (!isSummaryFoldEnabled()) {
+      // info 回滚路径：整段增量渲染 + 单窗字符上限截断 + 固定 4000 输出
+      const rendered = serializeSummaryWindow(increment);
+      const budgeted =
+        rendered.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
+          ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
+          : rendered;
+      const modelInput = buildSummaryWindowModelInput({
+        config,
+        windowText: budgeted,
+        carriedSummary: prevSummary,
+      });
+      summaryText = await runSummaryModelRequest({
+        config,
+        modelInput,
+        maxOutputTokens: 4000,
+        label: '增量摘要合并',
+        ...(signal ? { signal } : {}),
+      });
+    } else {
+      // info 主链：既有摘要作为初值，新增对话逐窗折叠合并
+      const folded = await foldSummaryWindows<CompactHistoryItem>({
+        items: increment,
+        initialSummary: prevSummary,
+        contextWindowTokens: effectiveBudget.contextWindowTokens,
+        reserveTokens: effectiveBudget.reserveTokens,
+        ...(effectiveBudget.configuredSummaryMaxTokens !== undefined
+          ? {
+              configuredSummaryMaxTokens:
+                effectiveBudget.configuredSummaryMaxTokens,
+            }
+          : {}),
+        ...(effectiveBudget.modelMaxOutputTokens !== undefined
+          ? { modelMaxOutputTokens: effectiveBudget.modelMaxOutputTokens }
+          : {}),
+        serialize: serializeSummaryWindow,
+        countTokens,
+        // info 超大单条按 token 预算裁剪，叠加字符硬上限作为粘贴兜底
+        clampOversized: ({ text, budgetTokens }) => {
+          const clamped = clampSummaryTextToTokenBudget({
+            text,
+            budgetTokens,
+            countTokens,
+          });
+          return clamped.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
+            ? clamped.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)
+            : clamped;
+        },
+        summarize: async ({ windowText, carriedSummary, maxOutputTokens }) => {
+          const modelInput = buildSummaryWindowModelInput({
+            config,
+            windowText,
+            carriedSummary,
+          });
+          return runSummaryModelRequest({
+            config,
+            modelInput,
+            maxOutputTokens,
+            label: '增量摘要合并',
+            ...(signal ? { signal } : {}),
+          });
+        },
+        isContextOverflow: (error) => isContextOverflowError(error),
+        ...(signal ? { signal } : {}),
+      });
+      summaryText = folded.summary;
     }
-    return preserveSummaryAnchors(summaryOutcome.text, increment);
+    return preserveSummaryAnchors(summaryText, increment);
   } catch (err) {
+    // info 用户取消优先上抛，不按失败吞掉
+    if (isCompactionAbort(err) || signal?.aborted) {
+      if (isCompactionAbort(err)) throw err;
+      throw new CompactionAbortError();
+    }
     aiLogger.warn(
       `[ide-agent] 增量摘要合并失败: ${err instanceof Error ? err.message : String(err)}`,
     );
@@ -4182,6 +4419,11 @@ export async function compactHistoryForModelSend(
     modelId: config.modelId,
     ...(config.vendorId ? { vendorId: config.vendorId } : {}),
   };
+  // info 摘要分窗折叠预算：显式 summaryMaxTokens 优先，缺省按 OMP 默认 reserve 推导
+  const summaryFoldBudget = resolveSummaryFoldBudget({
+    contextWindowTokens,
+    ...(typeof maxOutputTokens === 'number' ? { maxOutputTokens } : {}),
+  });
   // info 进程内归档与当前摘要不一致时先失效（摘要重建/回退/budget 裁剪后不得复用旧归档）
   if (threadId) {
     const existingSnapcompact = snapcompactStateByThread.get(threadId);
@@ -4610,6 +4852,7 @@ export async function compactHistoryForModelSend(
         cachedSummary.lastSummary,
         increment,
         signal,
+        summaryFoldBudget,
       );
       // info 合并结果过质量评审（0 阈值仅拒「越合越长」的膨胀；旧摘要已压缩过不适用压缩比门），
       // info 评审基准源 = 旧摘要 + 增量原文（合并本应覆盖的全部内容）
@@ -4644,6 +4887,7 @@ export async function compactHistoryForModelSend(
       signal,
       compactionExtraContext,
       focusInstructions,
+      summaryFoldBudget,
     );
     if (generated) {
       summaryText = generated.text;
@@ -27339,7 +27583,17 @@ export async function runIdeChatTurn(
       ) {
         // info 摘要区间与轮内压缩 L2 同口径：保留最近 N 条不摘要（摘要基线即 summarizedUpTo）
         const recentKeepStart = Math.max(0, history.length - COMPACT_RECENT_KEEP);
-        void generateHistorySummary(summaryConfig, history.slice(0, recentKeepStart))
+        void generateHistorySummary(
+          summaryConfig,
+          history.slice(0, recentKeepStart),
+          undefined,
+          undefined,
+          undefined,
+          resolveSummaryFoldBudget({
+            contextWindowTokens,
+            ...(typeof maxOutputTokens === 'number' ? { maxOutputTokens } : {}),
+          }),
+        )
           .then((generated) => {
             // info 失败兜底文本不持久化为跨轮摘要（与轮内压缩同语义）
             if (!generated || generated.isFallback) return;

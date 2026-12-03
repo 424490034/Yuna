@@ -12,6 +12,8 @@ export const DEFAULT_SUMMARY_INPUT_WINDOW_TOKENS = 200_000;
 export const MIN_SUMMARY_INPUT_TOKENS = 16_384;
 /** 摘要输出硬上限（token） */
 export const MAX_SUMMARY_TOKENS = 16_384;
+/** 摘要输出预算缺省预留（reserve 非正或缺失时按此推导，与压缩预留缺省同源） */
+export const DEFAULT_SUMMARY_RESERVE_TOKENS = 16_384;
 
 /** 摘要预算设置 */
 export interface SummaryBudgetSettings {
@@ -96,7 +98,10 @@ export function resolveSummaryOutputBudget(settings: SummaryBudgetSettings): Sum
       source: 'configured',
     };
   }
-  const reserve = isPositiveFinite(settings.reserveTokens) ? settings.reserveTokens : 0;
+  // info reserve 非正或缺失时按缺省预留推导，避免退化为 1 token
+  const reserve = isPositiveFinite(settings.reserveTokens)
+    ? settings.reserveTokens
+    : DEFAULT_SUMMARY_RESERVE_TOKENS;
   return {
     maxTokens: Math.max(1, Math.min(Math.floor(reserve * 0.8), MAX_SUMMARY_TOKENS)),
     source: 'default',
@@ -219,4 +224,86 @@ export function packSummaryWindow<T>(input: PackSummaryWindowInput<T>): PackedSu
     fits: tokens <= budget,
     itemTokens,
   };
+}
+
+/** 超大单条按 token 预算截断入参 */
+export interface ClampSummaryTextInput {
+  /** 原始文本 */
+  text: string;
+  /** 可用 token 预算 */
+  budgetTokens: number;
+  /** token 计量函数 */
+  countTokens: (text: string) => number;
+  /** 截断尾部提示（缺省省略号式说明） */
+  marker?: string;
+}
+
+/** UTF-16 代理对高位区间（避免在代理对中间切断） */
+function isHighSurrogate(codeUnit: number): boolean {
+  return codeUnit >= 0xd800 && codeUnit <= 0xdbff;
+}
+
+/**
+ * 超大单条文本按 token 预算截断（码点安全，附截断提示）
+ *
+ * 口径：文本不超预算时原样返回；超预算时二分最大可容纳前缀，
+ * 优先保留截断提示；连提示都放不下时退化为纯前缀。
+ *
+ * @param input 截断入参
+ * @returns 不超过预算的文本
+ */
+export function clampSummaryTextToTokenBudget(input: ClampSummaryTextInput): string {
+  // info 非正预算直接返回空串
+  const budget = Math.max(0, Math.floor(input.budgetTokens));
+  if (budget <= 0 || input.text.length === 0) {
+    return '';
+  }
+  // info 原文已在预算内无需截断
+  if (input.countTokens(input.text) <= budget) {
+    return input.text;
+  }
+  const marker = input.marker ?? '\n\n…（超长部分已省略）';
+  // info 截断到码点安全位置（避免产生半个代理对）
+  const safeSlice = (length: number): string => {
+    if (length >= input.text.length) {
+      return input.text;
+    }
+    const cut = Math.max(0, length);
+    // info 若切点落在代理对高位之后，回退一位避免产生半个代理对
+    return isHighSurrogate(input.text.charCodeAt(cut - 1))
+      ? input.text.slice(0, cut - 1)
+      : input.text.slice(0, cut);
+  };
+  // info 二分最大可容纳前缀（优先保留截断提示）
+  let low = 0;
+  let high = input.text.length;
+  let best = '';
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = `${safeSlice(mid)}${marker}`;
+    if (input.countTokens(candidate) <= budget) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  if (best.length > 0) {
+    return best;
+  }
+  // info 连截断提示都放不下：退化为纯前缀
+  low = 0;
+  high = input.text.length;
+  let prefix = '';
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = safeSlice(mid);
+    if (input.countTokens(candidate) <= budget) {
+      prefix = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return prefix;
 }
