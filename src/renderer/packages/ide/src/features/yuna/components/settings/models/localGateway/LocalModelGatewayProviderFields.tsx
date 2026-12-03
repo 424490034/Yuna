@@ -21,6 +21,8 @@ export interface LocalModelGatewayProviderFieldsProps {
   selectedProviderIds: Set<string>;
   // info 是否允许移除本行
   canRemove: boolean;
+  // info 是否展示优先级（仅多供应商模式有意义）
+  showPriority: boolean;
   // info 移除本行
   onRemove: (index: number) => void;
 }
@@ -29,7 +31,8 @@ export interface LocalModelGatewayProviderFieldsProps {
 export function LocalModelGatewayProviderFields(
   props: LocalModelGatewayProviderFieldsProps,
 ) {
-  const { field, form, accounts, selectedProviderIds, canRemove, onRemove } = props;
+  const { field, form, accounts, selectedProviderIds, canRemove, showPriority, onRemove } =
+    props;
   const { t } = useI18n();
   // info 当前行选中的供应商 id
   const providerId = Form.useWatch(
@@ -79,29 +82,32 @@ export function LocalModelGatewayProviderFields(
         />
       </Form.Item>
 
-      <div className="ref-local-gateway-provider-editor-row">
-        <Form.Item
-          name={[field.name, 'priority']}
-          label={t('settings.localModelGateway.priorityLabel')}
-          rules={[
-            {
-              required: true,
-              message: t('settings.localModelGateway.priorityRequired'),
-            },
-          ]}
-        >
-          <InputNumber min={1} max={99} precision={0} />
-        </Form.Item>
-        <Button
-          type="text"
-          danger
-          icon={<DeleteOutlined />}
-          title={t('settings.localModelGateway.removeProvider')}
-          aria-label={t('settings.localModelGateway.removeProvider')}
-          disabled={!canRemove}
-          onClick={() => onRemove(field.name)}
-        />
-      </div>
+      {/* info 优先级与移除仅多供应商模式展示：单供应商无可排序/可移除对象 */}
+      {showPriority ? (
+        <div className="ref-local-gateway-provider-editor-row">
+          <Form.Item
+            name={[field.name, 'priority']}
+            label={t('settings.localModelGateway.priorityLabel')}
+            rules={[
+              {
+                required: true,
+                message: t('settings.localModelGateway.priorityRequired'),
+              },
+            ]}
+          >
+            <InputNumber min={1} max={99} precision={0} />
+          </Form.Item>
+          <Button
+            type="text"
+            danger
+            icon={<DeleteOutlined />}
+            title={t('settings.localModelGateway.removeProvider')}
+            aria-label={t('settings.localModelGateway.removeProvider')}
+            disabled={!canRemove}
+            onClick={() => onRemove(field.name)}
+          />
+        </div>
+      ) : null}
 
       <Form.Item
         name={[field.name, 'modelIds']}

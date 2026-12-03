@@ -167,10 +167,15 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
       setSubmitError(t('settings.localModelGateway.providersRequired'));
       return;
     }
+    // info 生效模式：多供应商优先；单供应商模式优先级固定为 1（界面不展示优先级）
+    const effectiveMode: LocalModelGatewayMode = providers.length > 1 ? 'multi' : values.mode;
+    if (effectiveMode === 'single' && providers.length === 1) {
+      providers[0] = { ...providers[0], priority: 1 };
+    }
     const success = await onSubmit(
       {
         name: values.name?.trim() ?? '',
-        mode: providers.length > 1 ? 'multi' : values.mode,
+        mode: effectiveMode,
         providers,
         failover: {
           errorThreshold: values.errorThreshold ?? 3,
@@ -247,7 +252,8 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
           <Switch />
         </Form.Item>
 
-        <LocalModelGatewayFailoverFields />
+        {/* info 降级策略仅在多供应商模式展示：单供应商无可降级目标 */}
+        {mode === 'multi' ? <LocalModelGatewayFailoverFields /> : null}
 
         {submitError ? <Alert type="error" showIcon message={submitError} /> : null}
       </Form>

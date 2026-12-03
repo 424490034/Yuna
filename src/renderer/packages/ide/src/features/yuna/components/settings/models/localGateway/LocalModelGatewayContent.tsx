@@ -115,22 +115,25 @@ export function LocalModelGatewayContent() {
         <span className="ref-local-gateway-count">
           {t('settings.localModelGateway.count', { count: gateways.gateways.length })}
         </span>
-        <Button
-          type="text"
-          icon={<ReloadOutlined />}
-          title={t('common.refresh')}
-          aria-label={t('common.refresh')}
-          loading={gateways.refreshing}
-          onClick={() => void gateways.manualRefresh()}
-        />
-        <Button
-          type="primary"
-          shape="circle"
-          icon={<PlusOutlined />}
-          title={t('settings.localModelGateway.addBtn')}
-          aria-label={t('settings.localModelGateway.addBtn')}
-          onClick={openCreate}
-        />
+        {/* info 操作区统一靠右：刷新 + 新增 */}
+        <div className="ref-local-gateway-actions">
+          <Button
+            type="text"
+            icon={<ReloadOutlined />}
+            title={t('common.refresh')}
+            aria-label={t('common.refresh')}
+            loading={gateways.refreshing}
+            onClick={() => void gateways.manualRefresh()}
+          />
+          <Button
+            type="primary"
+            shape="circle"
+            icon={<PlusOutlined />}
+            title={t('settings.localModelGateway.addBtn')}
+            aria-label={t('settings.localModelGateway.addBtn')}
+            onClick={openCreate}
+          />
+        </div>
       </div>
 
       {gateways.error ? (

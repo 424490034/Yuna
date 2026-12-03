@@ -45908,6 +45908,14 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-3);
 }
 
+/* 本地模型网关：操作区统一靠右（刷新 + 新增） */
+.ref-local-gateway-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .ref-local-gateway-loading {
   display: flex;
   justify-content: center;

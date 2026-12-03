@@ -84,6 +84,7 @@ export function LocalModelGatewayProvidersFormList(
                 accounts={accounts}
                 selectedProviderIds={selectedProviderIds}
                 canRemove={fields.length > 1}
+                showPriority={mode === 'multi'}
                 onRemove={remove}
               />
             ))}
