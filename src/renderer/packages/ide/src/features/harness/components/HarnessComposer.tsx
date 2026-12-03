@@ -20,6 +20,8 @@ import { IpcMainKey } from '../../../../../../../main/consts';
 import { useSuperAgentAction } from '../hooks/useSuperAgentAction';
 import { useHarnessComposerEnv } from '../hooks/useHarnessComposerEnv';
 import { useHarnessDefaultModel } from '../hooks/useHarnessDefaultModel';
+import { useHarnessModelOptions } from '../hooks/useHarnessModelOptions';
+import { openWorkspaceFileRel } from '../utils/openWorkspaceFile';
 import { HarnessAgentStatusBar } from './HarnessAgentStatusBar';
 
 /** 输入片段作用域（与 IDE 主输入框隔离） */
@@ -29,19 +31,23 @@ const HARNESS_SCOPE: ComposerScope = 'harness:home';
 export interface HarnessComposerProps {
 	/** 发送受理回执（threadKey/triggerId/fanout） */
 	onSent: (receipt: { threadKey: string; triggerId: string; fanout: string[] }) => void;
+	/** 发送原文（对话视图乐观渲染用户气泡用） */
+	onSentText?: (triggerId: string, text: string) => void;
 	/** 打开控制台执行页（透传给状态条） */
 	onOpenExecution?: () => void;
 }
 
 /** Harness composer 宿主组件 */
-export function HarnessComposer({ onSent, onOpenExecution }: HarnessComposerProps) {
+export function HarnessComposer({ onSent, onSentText, onOpenExecution }: HarnessComposerProps) {
 	const { t } = useI18n();
 	/** 输入片段作用域动作集（发送读取 + 浮层写回） */
 	const scopedSegments = useMemo(() => composerSegmentsStore.forScope(HARNESS_SCOPE), []);
-	/** 环境装配（agentCustomization / capabilitySettings / 模型多模态开关） */
+	/** 环境装配（agentCustomization / capabilitySettings / 模型多模态/思考/上下文开关） */
 	const env = useHarnessComposerEnv();
-	/** 默认模型（superagent 目录 + 设置读写） */
+	/** 默认模型（superagent 目录 + IDE 设置合并，选中态继承 IDE 全局） */
 	const modelState = useHarnessDefaultModel();
+	/** 模型编辑能力（思考档位 / 更大上下文 / 多模态，与 IDE 设置同源） */
+	const modelOptions = useHarnessModelOptions(env);
 	/** shell 引用（IPC 通道与 IDE 同源） */
 	const shell = typeof window === 'undefined' ? undefined : window.yunaShell;
 	/** 工作区管理器（folders / searchFiles；挂载自动兜底全局根） */
@@ -75,6 +81,8 @@ export function HarnessComposer({ onSent, onOpenExecution }: HarnessComposerProp
 	const [attachError, setAttachError] = useState<string | null>(null);
 	/** 发送动作（busy + error） */
 	const [sendState, send] = useSuperAgentAction('POST triggers/human');
+	/** 在途发送中止控制器（停止按钮取消当前 triggers/human 请求） */
+	const sendAbortRef = useRef<AbortController | null>(null);
 
 	/** 附件错误提示（3s 自动清除） */
 	const flashAttachError = useCallback((msg: string) => {
@@ -112,42 +120,78 @@ export function HarnessComposer({ onSent, onOpenExecution }: HarnessComposerProp
 		selectedEntry?.supportsVision === true ||
 		env.multimodalByModelId[modelState.defaultModel] === true;
 
-	/** 发送：读取主槽片段 → wire 文本 → triggers/human → 回执上抛 */
+	/** 纯文本直发（共用中止控制器；成功返回 true 供调用方清空草稿） */
+	const runSendText = useCallback(
+		async (text: string): Promise<boolean> => {
+			const trimmed = text.trim();
+			if (!trimmed) {
+				return false;
+			}
+			const controller = new AbortController();
+			sendAbortRef.current = controller;
+			try {
+				const result = await send({ body: { text: trimmed }, signal: controller.signal });
+				if (!result) {
+					return false;
+				}
+				onSent({
+					threadKey: result.threadKey,
+					triggerId: result.triggerId,
+					fanout: result.fanout ?? [],
+				});
+				onSentText?.(result.triggerId, trimmed);
+				return true;
+			} finally {
+				// info 请求收尾（含取消）后清空控制器引用，避免陈旧引用误取消下一次发送
+				if (sendAbortRef.current === controller) {
+					sendAbortRef.current = null;
+				}
+			}
+		},
+		[send, onSent, onSentText],
+	);
+
+	/** 发送：读取主槽片段 → wire 文本 → triggers/human → 成功后清空草稿并上抛回执 */
 	const handleSend = useCallback(async () => {
 		const segments = scopedSegments.getMain();
 		if (segmentsTrimmedEmpty(segments)) {
 			return;
 		}
 		const text = segmentsToWireText(segments);
-		const result = await send({ body: { text } });
-		if (result) {
+		const ok = await runSendText(text);
+		if (ok) {
 			scopedSegments.setMain([]);
-			onSent({
-				threadKey: result.threadKey,
-				triggerId: result.triggerId,
-				fanout: result.fanout ?? [],
-			});
 		}
-	}, [scopedSegments, send, onSent]);
+	}, [scopedSegments, runSendText]);
 
 	/** 纯文本直发（语音转写 / Brief 注入入口） */
 	const handleSendText = useCallback(
 		async (text: string) => {
-			const trimmed = text.trim();
-			if (!trimmed) {
-				return;
-			}
-			const result = await send({ body: { text: trimmed } });
-			if (result) {
-				onSent({
-					threadKey: result.threadKey,
-					triggerId: result.triggerId,
-					fanout: result.fanout ?? [],
-				});
+			await runSendText(text);
+		},
+		[runSendText],
+	);
+
+	/** 停止发送：取消在途 triggers/human 请求（草稿保留，取消不报错） */
+	const handleAbortSend = useCallback(() => {
+		sendAbortRef.current?.abort();
+	}, []);
+
+	/** 文件/目录 chip 点击：探测根归属后用系统默认应用打开（探测逻辑见 openWorkspaceFile 工具） */
+	const handleOpenComposerFile = useCallback(
+		async (rel: string) => {
+			const openError = await openWorkspaceFileRel(shell, workspaceManager.folders, rel);
+			if (openError) {
+				flashAttachError(openError);
 			}
 		},
-		[send, onSent],
+		[shell, workspaceManager.folders, flashAttachError],
 	);
+
+	/** 新建会话（Shift+Tab）：harness 无会话列表，语义为清空当前草稿重新起草 */
+	const handleNewThread = useCallback(() => {
+		scopedSegments.setMain([]);
+	}, [scopedSegments]);
 
 	/** 图片选择入口（对话框 → 落盘 → 插入 file segment） */
 	const handlePickImages = useCallback(async () => {
@@ -169,11 +213,16 @@ export function HarnessComposer({ onSent, onOpenExecution }: HarnessComposerProp
 				void handleSend();
 			},
 			onSendText: handleSendText,
-			onAbort: () => undefined,
-			onNewThread: () => undefined,
-			onExplorerOpenFile: () => undefined,
+			// info 停止：取消在途 triggers/human 请求（草稿保留）
+			onAbort: handleAbortSend,
+			// info 新建会话：清空当前草稿重新起草
+			onNewThread: handleNewThread,
+			// info 文件 chip 点击：探测根归属后用系统默认应用打开
+			onExplorerOpenFile: (rel) => {
+				void handleOpenComposerFile(rel);
+			},
 		}),
-		[handleSend, handleSendText],
+		[handleSend, handleSendText, handleAbortSend, handleNewThread, handleOpenComposerFile],
 	);
 
 	/** @ 菜单文件树：按根读目录（fs:listDir） */
@@ -329,17 +378,19 @@ export function HarnessComposer({ onSent, onOpenExecution }: HarnessComposerProp
 						listDir={listDir}
 						searchFilesInRoot={searchFilesInRoot}
 					/>
-					{/* info 面板内模型浮层：保存到 superagent 执行组 defaultModel */}
+					{/* info 面板内模型浮层：目录与 IDE 设置同源；编辑能力走 models 域同源设置 */}
 					<ModelPickerPopover
 						open={modelPickerOpen}
 						anchorRef={modelPillBottomRef}
 						items={modelState.items.map((item) => ({
 							id: item.id,
 							label: item.label,
-							description: item.id,
+							description: item.requestName || (item.contextWindow > 0 ? `${item.contextWindow} tokens` : ''),
+							providerLabel: item.providerLabel,
 						}))}
 						selectedId={modelState.defaultModel}
 						emptyHint="暂无可用模型（请在 IDE 设置中添加）"
+						modelOptions={modelOptions}
 						onSelectModel={(modelId) => {
 							void modelState.selectModel(modelId);
 						}}

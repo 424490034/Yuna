@@ -41,6 +41,8 @@ export interface RouteCallOptions<K extends SuperAgentRouteKey> {
 	body?: SuperAgentRouteBody<K>;
 	/** 单次请求超时（毫秒）；不传走实例默认（30s）。轮询类调用应传短超时，保证断连在相邻周期内暴露 */
 	timeout?: number;
+	/** 中止信号（发送中点「停止」时取消在途请求） */
+	signal?: AbortSignal;
 }
 
 /**
@@ -153,9 +155,15 @@ export async function callSuperAgent<K extends SuperAgentRouteKey>(
 			...(options.body !== undefined ? { data: options.body } : {}),
 			// info 轮询传短超时：断连必须在相邻轮询周期内暴露，否则过期 seq 会吞掉错误
 			...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+			// info 中止信号透传（发送中「停止」入口）
+			...(options.signal ? { signal: options.signal } : {}),
 		});
 		return response.data;
 	} catch (error) {
+		// info 主动中止原样上抛（保留 ERR_CANCELED 标记），调用方按静默收尾处理
+		if ((error as { code?: unknown })?.code === 'ERR_CANCELED') {
+			throw error;
+		}
 		throw toSuperAgentError(error);
 	}
 }
