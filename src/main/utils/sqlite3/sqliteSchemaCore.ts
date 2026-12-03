@@ -238,12 +238,53 @@ function normalizePolicy(policy?: SqliteBusyRetryPolicy): Required<SqliteBusyRet
   };
 }
 
-/** 判断文件是否已被替换（任一侧未知时不判定） */
-function isFileReplaced(expected: SqliteFileIdentity, current: SqliteFileIdentity): boolean {
+/**
+ * 判断文件是否已被替换（任一侧未知时不判定）
+ *
+ * @param expected 调用方持有身份
+ * @param current 当前读取身份
+ * @returns 是否已替换
+ */
+export function isSqliteFileReplaced(
+  expected: SqliteFileIdentity,
+  current: SqliteFileIdentity,
+): boolean {
   if (expected === undefined || current === undefined) {
     return false;
   }
+  // info 起始不存在视为新建库（首次打开即创建），不判定为替换
+  if (expected === null) {
+    return false;
+  }
   return expected !== current;
+}
+
+/**
+ * 按 BUSY 家族错误做有界指数退避执行（非 BUSY 立即抛出）
+ *
+ * @param task 待执行任务
+ * @param policy 重试策略
+ * @returns 任务结果
+ */
+export async function runWithSqliteBusyRetry<T>(
+  task: () => T | Promise<T>,
+  policy?: SqliteBusyRetryPolicy,
+): Promise<T> {
+  const normalized = normalizePolicy(policy);
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await task();
+    } catch (error) {
+      // info 非 BUSY 或已达上限立即抛出，避免无界等待
+      if (!isSqliteBusyError(error) || attempt + 1 >= normalized.maxAttempts) {
+        throw error;
+      }
+      const delay = normalized.baseDelayMs * 2 ** attempt;
+      attempt += 1;
+      await normalized.sleep(delay);
+    }
+  }
 }
 
 /**
@@ -255,24 +296,10 @@ function isFileReplaced(expected: SqliteFileIdentity, current: SqliteFileIdentit
 export async function initializeSqliteConnection<T>(
   input: InitializeSqliteConnectionInput<T>,
 ): Promise<T | undefined> {
-  const policy = normalizePolicy(input.policy);
   const connection = input.getConnection();
   const currentIdentity = sqliteFileIdentity(input.dbPath, input.stat);
-  if (isFileReplaced(input.identity, currentIdentity)) {
+  if (isSqliteFileReplaced(input.identity, currentIdentity)) {
     return undefined;
   }
-  let attempt = 0;
-  for (;;) {
-    try {
-      return await input.initialize(connection);
-    } catch (error) {
-      // info 非 BUSY 或已达上限立即抛出，避免无界等待
-      if (!isSqliteBusyError(error) || attempt + 1 >= policy.maxAttempts) {
-        throw error;
-      }
-      const delay = policy.baseDelayMs * 2 ** attempt;
-      attempt += 1;
-      await policy.sleep(delay);
-    }
-  }
+  return runWithSqliteBusyRetry(() => input.initialize(connection), input.policy);
 }

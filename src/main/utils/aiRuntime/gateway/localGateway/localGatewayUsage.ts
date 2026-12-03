@@ -28,11 +28,12 @@ export interface LocalGatewayUsageInput {
 export function buildLocalGatewayUsageEvent(
   input: LocalGatewayUsageInput,
 ): IdeUsageEvent | null {
-  const { inputTokens, outputTokens, cachedTokens, cachedWriteTokens } =
+  const { inputTokens, outputTokens, cachedTokens, cachedWriteTokens, aiuNano } =
     input.usage;
   const billable =
     inputTokens + outputTokens + cachedTokens + cachedWriteTokens;
-  if (billable <= 0) return null;
+  // info 有 token 或明确上报 AI credits 才落账（显式 0 也算已上报）
+  if (billable <= 0 && aiuNano === undefined) return null;
   return {
     at: input.at ?? Date.now(),
     modelId: input.modelId,
@@ -45,6 +46,7 @@ export function buildLocalGatewayUsageEvent(
     output: outputTokens,
     cacheRead: cachedTokens,
     cacheWrite: cachedWriteTokens,
+    ...(aiuNano !== undefined ? { aiuNano } : {}),
     usageKey: `lgw:${input.gatewayId}:${randomUUID()}`,
   };
 }
