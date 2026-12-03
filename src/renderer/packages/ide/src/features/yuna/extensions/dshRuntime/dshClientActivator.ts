@@ -35,21 +35,42 @@ export interface DshActivationResult {
 /** 插件 id → 首次激活定位到的 bundle 模块 id（缓存命中重复激活用） */
 const dshModuleIdByPluginId = new Map<string, string>();
 
+/** 激活记录（插件 id → 最近一次结果；诊断全局读取） */
+const activationLog = new Map<string, { ok: boolean; error?: string; registeredSlots: string[] }>();
+
+/** 把激活记录挂到诊断全局（实机 CDP 排查用） */
+const recordActivation = (
+  pluginId: string,
+  result: { ok: boolean; error?: string; registeredSlots: string[] },
+): void => {
+  activationLog.set(pluginId, { ...result });
+  if (typeof window !== 'undefined' && window.__yunaPluginClientDebug) {
+    window.__yunaPluginClientDebug.activations = activationLog;
+  }
+};
+
 /**
  * 激活 DSH 插件客户端 bundle
  *
  * @param pluginId 插件 id（槽位归属）
  * @param entryUrl bundle 源码地址（宿主端点）
+ * @param knownBefore 求值前的模块 id 快照（调用方已先行求值时必须透传，否则差集失效）
  * @returns 激活结果
  */
 export async function activateDshClientModule(
   pluginId: string,
   entryUrl: string,
+  knownBefore?: ReadonlySet<string>,
 ): Promise<DshActivationResult> {
   installDshModuleLoader();
-  const knownBefore = new Set(listDshPluginModuleIds());
+  const before = knownBefore ?? new Set(listDshPluginModuleIds());
   const loaded = await loadPluginClientModule(entryUrl);
   if (!loaded.ok) {
+    recordActivation(pluginId, {
+      ok: false,
+      error: loaded.error ?? 'dsh-client-load-failed',
+      registeredSlots: [],
+    });
     return {
       ok: false,
       registeredSlots: [],
@@ -59,9 +80,10 @@ export async function activateDshClientModule(
     };
   }
   // info 差集定位本次求值自注册的模块 id；缓存命中时回落首次记录
-  const freshModuleId = listDshPluginModuleIds().find((id) => !knownBefore.has(id));
+  const freshModuleId = listDshPluginModuleIds().find((id) => !before.has(id));
   const moduleId = freshModuleId ?? dshModuleIdByPluginId.get(pluginId);
   if (!moduleId) {
+    recordActivation(pluginId, { ok: false, error: 'dsh-module-not-registered', registeredSlots: [] });
     return {
       ok: false,
       registeredSlots: [],
@@ -73,6 +95,7 @@ export async function activateDshClientModule(
   dshModuleIdByPluginId.set(pluginId, moduleId);
   const exports = getDshPluginModule(moduleId) as { apply?: unknown } | undefined;
   if (typeof exports?.apply !== 'function') {
+    recordActivation(pluginId, { ok: false, error: 'dsh-apply-missing', registeredSlots: [] });
     return {
       ok: false,
       registeredSlots: [],
@@ -89,14 +112,20 @@ export async function activateDshClientModule(
     for (const dispose of bundle.disposers) {
       dispose();
     }
+    const message = `dsh-apply-threw: ${error instanceof Error ? error.message : String(error)}`;
+    recordActivation(pluginId, { ok: false, error: message, registeredSlots: [] });
     return {
       ok: false,
       registeredSlots: [],
       unsupportedSlots: bundle.unsupportedSlots,
       disposers: [],
-      error: `dsh-apply-threw: ${error instanceof Error ? error.message : String(error)}`,
+      error: message,
     };
   }
+  recordActivation(pluginId, {
+    ok: true,
+    registeredSlots: bundle.registeredSlots,
+  });
   return {
     ok: true,
     registeredSlots: bundle.registeredSlots,

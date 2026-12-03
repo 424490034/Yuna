@@ -19,7 +19,7 @@ import {
 import { mapPluginSlotId } from './pluginSlotAliasMap';
 import { loadPluginClientModule, type PluginClientModule } from './pluginClientLoader';
 import { activateDshClientModule, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
-import { installDshModuleLoader } from './dshRuntime/dshModuleRegistry';
+import { installDshModuleLoader, listDshPluginModuleIds } from './dshRuntime/dshModuleRegistry';
 
 /** 单插件客户端清单（宿主侧读取后下发） */
 export interface PluginClientDescriptor {
@@ -88,8 +88,10 @@ export async function activatePluginClientSlots(
   // info 重复激活先回收旧贡献，保证幂等（插件热更新场景）
   deactivatePluginClientSlots(pluginId);
 
-  // info dsh bundle 在求值期自注册（window.__ModuleLoader__.load），模块壳必须在求值前就绪
+  // info dsh bundle 在求值期自注册（window.__ModuleLoader__.load），模块壳必须在求值前就绪；
+  //      同时快照求值前模块 id：activateDshClientModule 依赖该差集定位 bundle 模块
   installDshModuleLoader();
+  const dshKnownBefore = new Set(listDshPluginModuleIds());
 
   const loaded = await loadPluginClientModule(descriptor.entryUrl);
   if (!loaded.ok || !loaded.module) {
@@ -100,7 +102,7 @@ export async function activatePluginClientSlots(
   const renderers = readSlotRenderers(loaded.module);
   if (renderers.size === 0) {
     // info 非 slots 导出形态：尝试 DSH 生态 bundle（apply(ctx) 自注册，槽名经映射入表）
-    const dsh = await activateDshClientModule(pluginId, descriptor.entryUrl);
+    const dsh = await activateDshClientModule(pluginId, descriptor.entryUrl, dshKnownBefore);
     if (dsh.ok) {
       // info dsh 激活的槽位贡献与 effect 资源并入本插件注销清单，统一回收
       pluginDisposers.push(...dsh.disposers);

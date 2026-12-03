@@ -37,6 +37,13 @@ declare global {
   interface Window {
     /** DSH 客户端模块壳（bundle 求值前必须存在） */
     __ModuleLoader__?: DshModuleLoader;
+    /** 渲染层诊断全局（dsh bundle 注册状态实机排查用） */
+    __yunaPluginClientDebug?: {
+      /** dsh 模块注册表（id → 导出） */
+      dshModules: Map<string, unknown>;
+      /** dsh 激活记录（插件 id → 最近一次激活结果） */
+      activations?: Map<string, { ok: boolean; error?: string; registeredSlots: string[] }>;
+    };
   }
 }
 
@@ -77,6 +84,8 @@ export function installDshModuleLoader(): void {
   if (window.__ModuleLoader__) {
     return;
   }
+  // info 诊断全局：实机 CDP 排查 dsh bundle 注册状态用（不影响业务逻辑）
+  window.__yunaPluginClientDebug = { dshModules };
   window.__ModuleLoader__ = {
     load: (spec) => {
       const id = typeof spec?.id === 'string' ? spec.id.trim() : '';
