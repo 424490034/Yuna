@@ -27779,7 +27779,10 @@ export async function runIdeChatTurn(
     // info 溢出统一尝试链：当前轮失败（记录原因）→ 压缩后重试当前模型 → 按统一候选顺序逐个降级；
     // info 每次失败都把模型与原因写入尝试链，候选耗尽后带完整链条收尾（不再用旧模型错误重复降级）
     let overflowExhaustedWarning: string | undefined;
-    if (isContextOverflowError(err) && !payloadRejection.blockAutoContinue) {
+    // info 签名拒绝优先级高于溢出恢复：Anthropic 400 夹带 prompt is too long 时不得压缩/降级
+    const overflowSignedRejection =
+      describeStreamError(err, resolution.config.apiProtocol).flags?.signedContentRejection === true;
+    if (isContextOverflowError(err) && !overflowSignedRejection && !payloadRejection.blockAutoContinue) {
       const currentModelId = resolution.config.modelId;
       const triedModelIds = options.overflowTriedModelIds ?? [currentModelId];
       const plan =
