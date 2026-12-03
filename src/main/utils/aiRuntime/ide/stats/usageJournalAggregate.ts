@@ -35,6 +35,8 @@ export interface UsageJournalTotals {
   totalTokens: number;
   /** 总成本 */
   costTotal: number;
+  /** AI credits 纳额度（NULL=未知，不等同于 0） */
+  aiuNano: number | null;
 }
 
 /** 分模型行 */
@@ -100,6 +102,7 @@ export function emptyUsageJournalTotals(): UsageJournalTotals {
     cacheWriteTokens: 0,
     totalTokens: 0,
     costTotal: 0,
+    aiuNano: null,
   };
 }
 
@@ -123,6 +126,34 @@ function totalTokensOf(record: UsageJournalRecord): number {
   return input + output + (input >= cached ? 0 : cached);
 }
 
+/** 出现畸形 aiuNano 的行（该行合计固定为 null，不被后续有效值污染） */
+const poisonedAiuTotals = new WeakSet<UsageJournalTotals>();
+
+/** aiuNano 是否为有效上报值 */
+function isValidAiuNano(value: number): boolean {
+  return Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * 累加一条记录的 AI credits
+ *
+ * 缺失保持 null（未知）；有效值参与求和；畸形值使该行合计变为 null。
+ */
+function accumulateAiuNano(totals: UsageJournalTotals, value: number | undefined): void {
+  if (value === undefined) {
+    return;
+  }
+  if (!isValidAiuNano(value)) {
+    poisonedAiuTotals.add(totals);
+    totals.aiuNano = null;
+    return;
+  }
+  if (poisonedAiuTotals.has(totals)) {
+    return;
+  }
+  totals.aiuNano = totals.aiuNano === null ? value : totals.aiuNano + value;
+}
+
 /** 累计一条记录到合计 */
 function accumulate(totals: UsageJournalTotals, record: UsageJournalRecord): void {
   totals.requests += 1;
@@ -133,6 +164,7 @@ function accumulate(totals: UsageJournalTotals, record: UsageJournalRecord): voi
   totals.cacheWriteTokens += Math.max(0, record.cacheWrite ?? 0);
   totals.totalTokens += totalTokensOf(record);
   totals.costTotal += Math.max(0, record.costTotal ?? 0);
+  accumulateAiuNano(totals, record.aiuNano);
 }
 
 /** 取分组行，不存在则创建 */

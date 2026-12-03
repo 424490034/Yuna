@@ -41,6 +41,12 @@ export interface CostMoneyBuckets {
   total: number;
 }
 
+/** 看板输入事件（在用量事件上可选携带 AI credits） */
+export interface CostDashboardEvent extends IdeUsageEvent {
+  /** AI credits 纳额度（缺失=未知，显式 0 有效） */
+  aiuNano?: number;
+}
+
 /** 汇总行（总量 / 按天 / 按模型 / 按提供商共用） */
 export interface CostDashboardRow extends CostMoneyBuckets {
   /** 汇总币种（全局统计币种） */
@@ -49,6 +55,8 @@ export interface CostDashboardRow extends CostMoneyBuckets {
   tokens: CostTokenBuckets;
   /** 计费事件数 */
   turnCount: number;
+  /** AI credits 合计（NULL=未知，不得降级为 0） */
+  aiuNano: number | null;
 }
 
 /** 按天行 */
@@ -135,12 +143,14 @@ export interface CostDashboardDetailRow extends CostMoneyBuckets {
   gatewayName?: string;
   /** token 明细 */
   tokens: CostTokenBuckets;
+  /** AI credits 纳额度（NULL=未知，不得降级为 0） */
+  aiuNano: number | null;
 }
 
 /** 消耗统计输入 */
 export interface CostDashboardInput {
-  /** 用量事件（可为只读） */
-  events: readonly IdeUsageEvent[];
+  /** 用量事件（可为只读；可携带 AI credits） */
+  events: readonly CostDashboardEvent[];
   /** 区间起点（含） */
   fromMs: number;
   /** 区间终点（含） */

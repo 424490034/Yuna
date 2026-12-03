@@ -10,7 +10,7 @@
 import * as path from 'node:path';
 
 import {
-  getUsageJournalStore,
+  getUsageJournalStoreAsync,
   type UsageJournalReadResult,
 } from './usageJournalStore';
 import type { UsageJournalRecord } from './usageJournalCore';
@@ -39,8 +39,8 @@ export function usageJournalFileOf(usageStatsFile: string): string {
  * @param record 用量记录
  */
 export function appendUsageJournalRecord(file: string, record: UsageJournalRecord): void {
-  void getUsageJournalStore(file)
-    .append(record)
+  void getUsageJournalStoreAsync(file)
+    .then((store) => store.append(record))
     .catch(() => undefined);
 }
 
@@ -50,8 +50,9 @@ export function appendUsageJournalRecord(file: string, record: UsageJournalRecor
  * @param file 账本文件路径
  * @returns 记录与损坏行统计
  */
-export function readUsageJournal(file: string): Promise<UsageJournalReadResult> {
-  return getUsageJournalStore(file).read();
+export async function readUsageJournal(file: string): Promise<UsageJournalReadResult> {
+  const store = await getUsageJournalStoreAsync(file);
+  return store.read();
 }
 
 /**
@@ -61,7 +62,8 @@ export function readUsageJournal(file: string): Promise<UsageJournalReadResult> 
  * @returns 聚合结果
  */
 export async function readUsageJournalAggregate(file: string): Promise<UsageJournalAggregate> {
-  const result = await getUsageJournalStore(file).read();
+  const store = await getUsageJournalStoreAsync(file);
+  const result = await store.read();
   return aggregateUsageJournal(result.records);
 }
 
@@ -78,7 +80,8 @@ export async function readUsageJournalAggregateRange(
   fromMs: number,
   toMs: number,
 ): Promise<UsageJournalAggregate> {
-  const result = await getUsageJournalStore(file).read();
+  const store = await getUsageJournalStoreAsync(file);
+  const result = await store.read();
   // info 仅保留闭区间内的调用记录，聚合口径与全量一致
   const records = result.records.filter((record) => record.at >= fromMs && record.at <= toMs);
   return aggregateUsageJournal(records);
@@ -89,8 +92,9 @@ export async function readUsageJournalAggregateRange(
  *
  * @param file 账本文件路径
  */
-export function flushUsageJournal(file: string): Promise<void> {
-  return getUsageJournalStore(file).flush();
+export async function flushUsageJournal(file: string): Promise<void> {
+  const store = await getUsageJournalStoreAsync(file);
+  return store.flush();
 }
 
 /**
@@ -98,6 +102,7 @@ export function flushUsageJournal(file: string): Promise<void> {
  *
  * @param file 账本文件路径
  */
-export function clearUsageJournal(file: string): Promise<void> {
-  return getUsageJournalStore(file).clear();
+export async function clearUsageJournal(file: string): Promise<void> {
+  const store = await getUsageJournalStoreAsync(file);
+  return store.clear();
 }

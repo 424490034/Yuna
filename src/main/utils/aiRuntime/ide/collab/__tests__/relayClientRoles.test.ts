@@ -3,7 +3,7 @@
  */
 import { createRoomSecrets, sealJson } from '../cryptoCore';
 import {
-  RELAY_RECONNECT_BASE_MS,
+  RELAY_RECONNECT_MAX_MS,
   CollabRelayClient,
   type RelaySocketLike,
 } from '../relayClientCore';
@@ -160,7 +160,8 @@ describe('collab relay client roles', () => {
     expect(client.status).toBe('connected');
     sockets[0].socket.onclose?.();
     expect(client.status).toBe('reconnecting');
-    jest.advanceTimersByTime(RELAY_RECONNECT_BASE_MS);
+    // info 退避含 ±25% 抖动，推进到封顶值保证定时器必然触发
+    jest.advanceTimersByTime(RELAY_RECONNECT_MAX_MS);
     expect(factoryCalls).toBe(2);
     sockets[1].socket.onopen?.();
     expect(client.status).toBe('connected');

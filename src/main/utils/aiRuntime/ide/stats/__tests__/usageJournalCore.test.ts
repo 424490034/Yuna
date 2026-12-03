@@ -104,4 +104,54 @@ describe('usageJournalCore', () => {
     expect(parseUsageJournalText('')).toEqual({ records: [], corruptLines: 0 });
     expect(parseUsageJournalLine('   ')).toBeNull();
   });
+
+  it('保留 aiuNano=0 并丢弃非法值', () => {
+    expect(normalizeUsageJournalRecord({ at: 1, modelId: 'm', aiuNano: 0 })).toEqual({
+      at: 1,
+      modelId: 'm',
+      aiuNano: 0,
+    });
+    for (const invalid of [-1, Number.NaN, '12', Number.POSITIVE_INFINITY]) {
+      expect(normalizeUsageJournalRecord({ at: 1, modelId: 'm', aiuNano: invalid })).toEqual({
+        at: 1,
+        modelId: 'm',
+      });
+    }
+  });
+
+  it('规范化工具审批片段并按主键去重合并', () => {
+    const record = normalizeUsageJournalRecord({
+      at: 1,
+      modelId: 'm',
+      toolApprovals: [
+        {
+          toolCallId: 'call-1',
+          sessionFile: '/s/a.jsonl',
+          folder: '/s',
+          toolName: 'shell',
+          requestedAt: 10,
+        },
+        {
+          toolCallId: 'call-1',
+          sessionFile: '/s/a.jsonl',
+          folder: '/s',
+          toolName: 'shell',
+          approved: false,
+          resolvedAt: 20,
+        },
+        { toolCallId: 'bad' },
+      ],
+    });
+    expect(record?.toolApprovals).toEqual([
+      {
+        toolCallId: 'call-1',
+        sessionFile: '/s/a.jsonl',
+        folder: '/s',
+        toolName: 'shell',
+        requestedAt: 10,
+        approved: false,
+        resolvedAt: 20,
+      },
+    ]);
+  });
 });

@@ -4,8 +4,14 @@
  * 口径：
  * - 每行一条模型调用记录，按模型/调用携带用量与耗时；
  * - 空行忽略；损坏行解析返回 null，由读取侧累计跳过数量；
- * - 记录缺 at 视为损坏；缺 modelId 归入 unknown，避免丢失计费。
+ * - 记录缺 at 视为损坏；缺 modelId 归入 unknown，避免丢失计费；
+ * - aiuNano 缺省表示未知（NULL≠0），显式 0 是有效值；工具审批记录按主键去重合并。
  */
+
+import {
+  normalizeToolApprovalRecords,
+  type ToolApprovalRecord,
+} from './toolApprovalMergeCore';
 
 /** 账本记录（一次模型调用；字段缺失表示未知） */
 export interface UsageJournalRecord {
@@ -45,6 +51,10 @@ export interface UsageJournalRecord {
   failed?: boolean;
   /** 失败错误消息 */
   errorMessage?: string;
+  /** AI credits 纳额度（缺失=未知，显式 0 有效） */
+  aiuNano?: number;
+  /** 工具审批记录（同一记录携带的增量片段） */
+  toolApprovals?: readonly ToolApprovalRecord[];
 }
 
 /** 解析结果 */
@@ -127,6 +137,12 @@ export function normalizeUsageJournalRecord(value: unknown): UsageJournalRecord 
   if (failed !== undefined) record.failed = failed;
   const errorMessage = readText(raw.errorMessage);
   if (errorMessage) record.errorMessage = errorMessage;
+  // info aiuNano 显式 0 为有效值，缺省/非法不产生键
+  const aiuNano = readNonNegative(raw.aiuNano);
+  if (aiuNano !== undefined) record.aiuNano = aiuNano;
+  // info 审批片段按主键去重合并，空数组不产生键
+  const toolApprovals = normalizeToolApprovalRecords(raw.toolApprovals);
+  if (toolApprovals.length > 0) record.toolApprovals = toolApprovals;
   return record;
 }
 
