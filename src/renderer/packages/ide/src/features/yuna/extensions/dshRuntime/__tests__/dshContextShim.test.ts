@@ -79,9 +79,9 @@ describe('ctx.slots 桥', () => {
     slots.register({ name: 'main', key: 'dsh-connect-workbuddy' }, () => null);
     expect(bundle.registeredSlots).toEqual(['sidebar.right.tab']);
     expect(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta).toBeUndefined();
-    // info panellist 后到：不作面板注册，补挂标题与图标
+    // info panellist 后到：不作面板注册，补挂标题（label 为函数口径，与 dsh 生态一致）与图标
     slots.register(
-      { name: 'sidebar.panellist', id: 'dsh-connect-workbuddy', label: 'WorkBuddy' },
+      { name: 'sidebar.panellist', id: 'dsh-connect-workbuddy', label: () => 'WorkBuddy' },
       () => null,
     );
     const patched = pluginSlotRegistry.list('sidebar.right.tab')[0];

@@ -92,7 +92,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
   /** DSH 侧栏导航行装饰（id → 图标组件与标题；main 面板 rail 入口消费） */
   const sidebarEntryDecorations = new Map<
     string,
-    { component: ComponentType<Record<string, unknown>>; label?: string }
+    { component: ComponentType<Record<string, unknown>>; label?: unknown }
   >();
   /** 已注册的 main 面板（key → 注册项与重挂闭包；panellist 后到时补挂 meta） */
   const mainRegistrations = new Map<
@@ -114,10 +114,21 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     return wrapped;
   };
 
+  /** 求 label 值：dsh 生态 label 可为字符串或 () => string（locale 绑定），取值失败回落 undefined */
+  const resolveLabelValue = (label: unknown): string | undefined => {
+    try {
+      const value = typeof label === 'function' ? (label as () => unknown)() : label;
+      return typeof value === 'string' && value.trim() ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   /** 从槽位描述取宿主装饰标题（label 优先；右侧栏 tab 用 sidebarRightTabs 登记的标题） */
   const resolveMetaTitle = (descriptor: DshSlotDescriptor): string | undefined => {
-    if (typeof descriptor.label === 'string' && descriptor.label.trim()) {
-      return descriptor.label;
+    const fromLabel = resolveLabelValue(descriptor.label);
+    if (fromLabel) {
+      return fromLabel;
     }
     if (
       descriptor.name === 'sidebar.right.pane.tab' &&
@@ -159,7 +170,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     if (!stored || !decoration) {
       return null;
     }
-    const title = typeof decoration.label === 'string' && decoration.label.trim() ? decoration.label : undefined;
+    const title = resolveLabelValue(decoration.label);
     const next: PluginSlotRegistration = {
       ...stored.registration,
       meta: {
@@ -229,7 +240,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           if (panellistId && typeof component === 'function') {
             sidebarEntryDecorations.set(panellistId, {
               component: component as ComponentType<Record<string, unknown>>,
-              label: typeof descriptor?.label === 'string' ? descriptor.label : undefined,
+              label: descriptor?.label,
             });
             const patched = patchMainRegistration(panellistId);
             if (patched) {
