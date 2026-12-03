@@ -132,4 +132,6 @@
 
 ## 6. 提交
 
-- 提交 sha：待提交后回填（本文件随代码提交一同入库）。
+- 代码/测试/证据主提交：`6d386ad65cc1c8aa6a9e2e18c60332f84055eb0a`
+  - message：`feat(omp): 补齐 04-provider OAuth 与阈值设置`
+- 本行 sha 回填为紧随其后的 docs 提交，HEAD 以 `git log` 为准。
