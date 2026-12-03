@@ -1,0 +1,74 @@
+{
+  "ok": true,
+  "root": "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules",
+  "rootSource": "explicit",
+  "scopeDir": "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules\\@oh-my-pi",
+  "checkedRoots": [
+    "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc",
+    "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules",
+    "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\build\\ide\\vendor",
+    "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\build\\ide\\dist\\node_modules",
+    "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\build\\ide-tool-poc\\node_modules"
+  ],
+  "jsVersion": "19.4.0",
+  "expectedVersion": "19.4.0",
+  "expectedVersionSource": "installed:@oh-my-pi/pi-coding-agent",
+  "platforms": [
+    {
+      "platform": "win32-x64",
+      "status": "pass",
+      "jsVersion": "19.4.0",
+      "expectedVersion": "19.4.0",
+      "leafVersion": "19.4.0",
+      "leafDir": "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules\\@oh-my-pi\\pi-natives-win32-x64",
+      "messages": []
+    },
+    {
+      "platform": "win32-arm64",
+      "status": "pass",
+      "jsVersion": "19.4.0",
+      "expectedVersion": "19.4.0",
+      "leafVersion": "19.4.0",
+      "leafDir": "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules\\@oh-my-pi\\pi-natives-win32-arm64",
+      "messages": []
+    },
+    {
+      "platform": "darwin-x64",
+      "status": "pass",
+      "jsVersion": "19.4.0",
+      "expectedVersion": "19.4.0",
+      "leafVersion": "19.4.0",
+      "leafDir": "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules\\@oh-my-pi\\pi-natives-darwin-x64",
+      "messages": []
+    },
+    {
+      "platform": "darwin-arm64",
+      "status": "pass",
+      "jsVersion": "19.4.0",
+      "expectedVersion": "19.4.0",
+      "leafVersion": "19.4.0",
+      "leafDir": "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules\\@oh-my-pi\\pi-natives-darwin-arm64",
+      "messages": []
+    },
+    {
+      "platform": "linux-x64",
+      "status": "pass",
+      "jsVersion": "19.4.0",
+      "expectedVersion": "19.4.0",
+      "leafVersion": "19.4.0",
+      "leafDir": "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules\\@oh-my-pi\\pi-natives-linux-x64",
+      "messages": []
+    },
+    {
+      "platform": "linux-arm64",
+      "status": "pass",
+      "jsVersion": "19.4.0",
+      "expectedVersion": "19.4.0",
+      "leafVersion": "19.4.0",
+      "leafDir": "D:\\code\\me\\yuan-platform-wt11\\00-integration\\build\\ide-tool-poc\\node_modules\\@oh-my-pi\\pi-natives-linux-arm64",
+      "messages": []
+    }
+  ],
+  "warnings": [],
+  "failures": []
+}
