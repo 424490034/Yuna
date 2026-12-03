@@ -25,6 +25,7 @@ import { parseSkillInvocation, renderSkillPromptMessage } from '../../prompt/ski
 import { resolveSkillVisibilityFlags } from '../../prompt/skills';
 import { renderMemoryDeveloperBlock } from '../../memory/memoryDeveloperInjectCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
+import { parseCommandArgs, substituteArgs } from './commandArgsCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
@@ -257,6 +258,8 @@ export type AgentPrepCommand = {
   description?: string;
   /** 命令目录绝对路径（prompt 模式目录宏替换） */
   commandDir?: string;
+  /** 是否启用位置参数（$1/$2/$@/$@[n:m]）替换；缺省仅整串宏替换 */
+  positionalArgs?: boolean;
   /** 能力源（用于整源启停过滤；缺省视为始终注入） */
   source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
@@ -547,12 +550,29 @@ export function normalizeUserSkillsRaw(raw: unknown): AgentPrepSkill[] {
   return out;
 }
 
-/** 宏替换（$ARGUMENTS / {{args}} / {{input}} 统一填充） */
-export function renderCommandBody(body: string, args: string): string {
-  return body
-    .replace(/\$ARGUMENTS/g, args)
-    .replace(/\{\{args\}\}/gi, args)
-    .replace(/\{\{input\}\}/gi, args);
+/**
+ * 宏替换（$ARGUMENTS / {{args}} / {{input}} 统一填充）
+ *
+ * 未声明位置参数时只做整串替换，正文中的字面 `$1` 等保持原样；
+ * 声明位置参数时先按引号感知分词，再替换 $1/$2/$@/$@[n:m]，最后填充模板变量。
+ * @param body 命令正文模板
+ * @param args 命令参数原文
+ * @param options positional=启用位置占位；strict=严格引号解析
+ * @returns 展开后的命令正文
+ */
+export function renderCommandBody(
+  body: string,
+  args: string,
+  options?: { positional?: boolean; strict?: boolean },
+): string {
+  let rendered = body;
+  if (options?.positional) {
+    const tokens = parseCommandArgs(args, { strict: options.strict });
+    rendered = substituteArgs(rendered, tokens);
+  } else {
+    rendered = rendered.replace(/\$ARGUMENTS/g, args);
+  }
+  return rendered.replace(/\{\{args\}\}/gi, args).replace(/\{\{input\}\}/gi, args);
 }
 
 /** side:true 文件命令解析结果 */
@@ -579,7 +599,9 @@ export function resolveSideCommandQuestion(
     return null;
   }
   const body = stripFrontmatter(hit.command.body);
-  let rendered = renderCommandBody(body, hit.rest);
+  let rendered = renderCommandBody(body, hit.rest, {
+    positional: hit.command.positionalArgs === true,
+  });
   if (hit.command.commandDir) {
     rendered = rendered.replace(
       /\$\{CLAUDE_SKILL_DIR\}/g,
@@ -1109,6 +1131,7 @@ export function prepareAgentUserTurn(args: {
         let rendered = renderCommandBody(
           body,
           slashHit.rest.length > 0 ? slashHit.rest : '(none)',
+          { positional: slashHit.command.positionalArgs === true },
         );
         if (slashHit.command.commandDir) {
           rendered = rendered.replace(
@@ -1128,7 +1151,9 @@ export function prepareAgentUserTurn(args: {
             : `Execute the /${slashHit.command.slash} workflow.`;
       } else {
         // info template 模式：宏展开整段替换用户文本（$ARGUMENTS/{{args}}/{{input}} 填充）
-        userText = renderCommandBody(body, slashHit.rest);
+        userText = renderCommandBody(body, slashHit.rest, {
+          positional: slashHit.command.positionalArgs === true,
+        });
         slashSystemBlock = null;
       }
       // info 命令目录纳入本轮可读资源根

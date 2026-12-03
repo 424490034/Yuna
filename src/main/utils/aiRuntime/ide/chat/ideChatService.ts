@@ -1542,6 +1542,7 @@ import {
   createSpawnPolicyCore,
   resolveSpawnPolicy,
   resolveSubagentMaxConcurrency,
+  spawnDenial,
 } from '../subagents/spawnPolicyCore';
 // info 失败归因：工具/模型/环境三维（主轮失败事件附带建议）
 import { attributeFailure } from './failureAttributionCore';
@@ -6666,6 +6667,8 @@ function loadUserCommands(): AgentPrepCommand[] {
         invocation,
         // info 设置域命令同样可声明 side: true（与磁盘文件命令同一执行语义）
         ...(rec.side === true || rec.side === 'true' ? { side: true } : {}),
+        // info 声明位置参数后启用 $1/$2/$@ 替换，缺省保留字面占位
+        ...(rec.positionalArgs === true ? { positionalArgs: true } : {}),
         ...(description ? { description } : {}),
         source: 'user' as const,
       };
@@ -13936,6 +13939,20 @@ export async function buildIdeToolSet(
             : null;
           const matchedDef = matched?.def ?? null;
           const matchedMemoryBlock = matched?.memoryBlock ?? '';
+          // info 递归防护：子代理不得从自身类型继续派生；深度/并发/允许名单仍由既有派生闸裁决
+          const parentSubagentType = interaction?.agentId
+            ? subAgentRegistry.get(interaction.agentId)?.subagentType
+            : undefined;
+          const recursionDenial = spawnDenial({
+            agent: (matchedDef?.name ?? input.subagentType ?? 'task').trim(),
+            parentAgent: parentSubagentType,
+            depth: interaction?.agentDepth ?? 0,
+            maxRecursionDepth: -1,
+            spawns: true,
+          });
+          if (recursionDenial) {
+            return `error: ${recursionDenial}`;
+          }
           // info 只读聚焦会话：裸别名（无匹配定义）激活只读策略；派发契约校验先行（不产生孤儿任务）
           const seanceActive = resolveSeanceProfile({
             hasMatchedDefinition: matchedDef !== null,

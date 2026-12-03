@@ -38,6 +38,8 @@ export type SlashMenuEntry = {
 	inlineHint?: string;
 	/** 子命令清单（补全与帮助展示） */
 	subcommands?: readonly YunaBuiltinSlashCommandSubcommand[];
+	/** 裸命令是否可直接提交；为 true 时空前缀不自动弹出子命令补全 */
+	subcommandOptional?: boolean;
 	insert: SlashMenuInsert;
 	source: 'builtin' | 'user' | 'plugin' | 'prompt';
 };
@@ -159,6 +161,7 @@ export function mergeSlashMenuEntries(userCommands: AgentCommand[] | undefined):
 		descriptionLiteral: command.description,
 		...(command.inlineHint ? { inlineHint: command.inlineHint } : {}),
 		...(command.subcommands ? { subcommands: command.subcommands } : {}),
+		...(command.subcommandOptional === true ? { subcommandOptional: true } : {}),
 		insert: { type: 'chip', chip: command.name },
 		source: 'builtin' as const,
 	}));

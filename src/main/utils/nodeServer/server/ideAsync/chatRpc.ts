@@ -8022,8 +8022,8 @@ function interceptLoopCommand(
       pushEvent: (payload) => pushIdeChatEvent(yunaWinId, payload),
     },
     threadId,
-    // info 条件命令可含空格（引号包裹），参数按原文口径传给桥接层解析
-    text.replace(/^\/loop\b/i, '').trim(),
+    // info 条件命令可含空格（引号包裹），参数按原文口径传给桥接层解析；兼容冒号分隔
+    text.replace(/^\/loop\b:?/i, '').trim(),
   );
 }
 
@@ -8079,7 +8079,7 @@ function interceptCleanseCommand(
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
   // info /cleanse stop：取消线程当前运行（未运行时明确回执，不误启动新运行）
-  const argsText = text.replace(/^\/cleanse\b/i, '').trim().toLowerCase();
+  const argsText = text.replace(/^\/cleanse\b:?/i, '').trim().toLowerCase();
   if (argsText === 'stop') {
     const runId = getActiveCleanseRunId(threadId);
     if (!runId) {
@@ -9634,6 +9634,16 @@ function startChatSendCore(
   }
   // info 内置斜杠命令统一走注册表解析：compact 支持 mode/focus，context 不接受参数，export 允许格式参数
   const builtinCommand = resolveBuiltinSlashCommand(text);
+  // info 参数策略拒绝：声明不接受参数的命令带参时回执用法并终止本轮回执
+  if (builtinCommand?.rejection) {
+    pushIdeChatEvent(yunaWinId, {
+      type: 'agent_ui_hint',
+      threadId,
+      ok: false,
+      message: builtinCommand.rejection.message,
+    });
+    return { ok: false, error: builtinCommand.rejection.code };
+  }
   // info /review：主进程采集 diff 并并行审查（各模式统一，不进团队编排）
   if (builtinCommand?.name === 'review') {
     return interceptReviewCommand(yunaWinId, threadId, builtinCommand.args);
@@ -11411,6 +11421,16 @@ async function dispatchChatRpcAction(
       }
       // info /review 在各模式下统一走主进程审查（含 team 模式），不进入团队编排
       const builtinCommand = resolveBuiltinSlashCommand(asString(payload.text));
+      // info 参数策略拒绝：声明不接受参数的命令带参时先回执用法，避免进入团队/自动升级分流
+      if (builtinCommand?.rejection) {
+        pushIdeChatEvent(yunaWinId, {
+          type: 'agent_ui_hint',
+          threadId: asString(payload.threadId),
+          ok: false,
+          message: builtinCommand.rejection.message,
+        });
+        return { ok: false, error: builtinCommand.rejection.code };
+      }
       if (builtinCommand?.name === 'review') {
         return startChatSend(yunaWinId, payload);
       }
