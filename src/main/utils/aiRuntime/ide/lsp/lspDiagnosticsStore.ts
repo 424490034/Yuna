@@ -5,8 +5,8 @@
  * 去重合并，避免后到的推送覆盖先到的服务器结论。拉取结果只覆盖对应 serverId
  * 的槽位，失败时保留既有推送内容。
  */
-import path from 'node:path';
 import type { Diagnostic } from 'vscode-languageserver-protocol';
+import { canonicalLspPath } from './lspPathUtils';
 import { mergeDiagnosticSources } from './lspPullDiagnostics';
 
 /** 单文件诊断缓存（推送与拉取分源） */
@@ -17,9 +17,9 @@ interface FileDiagnosticsEntry {
 	pull: Map<string, Diagnostic[]>;
 }
 
-/** 规范化缓存键（绝对路径 → 小写正斜杠） */
+/** 规范化缓存键（realpath + 平台大小写，避免跨 checkout 出现两个键） */
 function normalizeKey(filePath: string): string {
-	return path.resolve(filePath).replace(/\\/g, '/').toLowerCase();
+	return canonicalLspPath(filePath);
 }
 
 /** 多服务器诊断缓存 */

@@ -5,8 +5,8 @@
  * 并裁掉行号列号前缀，位置变化但根因相同的诊断仍视为同一条。文件诊断
  * 清空时移除记录，后续同文本重新出现时仍会再次报告。
  */
-import path from 'node:path';
 import type { Diagnostic } from 'vscode-languageserver-protocol';
+import { canonicalLspPath } from './lspPathUtils';
 
 /** 诊断文本开头的行号列号前缀（如 `src/a.ts:1:2 `） */
 const LOCATION_PREFIX_RE = /^.*?:\d+:\d+\s+/;
@@ -28,9 +28,9 @@ export function diagnosticIdentity(diagnostic: Diagnostic): string {
 	return diagnosticMessageText(diagnostic.message).replace(LOCATION_PREFIX_RE, '');
 }
 
-/** 规范化文件缓存键（绝对路径、正斜杠、小写） */
+/** 规范化文件缓存键（realpath + 平台大小写，保证同一物理文件共用账本） */
 function fileKey(filePath: string): string {
-	return path.resolve(filePath).replace(/\\/g, '/').toLowerCase();
+	return canonicalLspPath(filePath);
 }
 
 /** 跨轮诊断增量账本 */

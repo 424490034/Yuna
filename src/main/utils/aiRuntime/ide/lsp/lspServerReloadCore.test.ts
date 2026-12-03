@@ -9,8 +9,12 @@ describe('lspServerFamilyOf', () => {
 		expect(lspServerFamilyOf('clangd.exe')).toBe('clang');
 	});
 
+	it('TypeScript 语言服务器单独成族（tsserver 子进程可能先于 wrapper 退出）', () => {
+		expect(lspServerFamilyOf('typescript-language-server')).toBe('typescript');
+		expect(lspServerFamilyOf('C:\\tools\\typescript-language-server.cmd')).toBe('typescript');
+	});
+
 	it('其他服务器归为通用家族', () => {
-		expect(lspServerFamilyOf('typescript-language-server')).toBe('generic');
 		expect(lspServerFamilyOf('gopls')).toBe('generic');
 	});
 });
@@ -44,6 +48,16 @@ describe('planLspServerReload', () => {
 				currentCargoManifests: [],
 			})
 		).toEqual({ kind: 'configure' });
+	});
+
+	it('TypeScript 服务器 reload 时重启以重建 tsserver 子进程', () => {
+		expect(
+			planLspServerReload({
+				command: 'typescript-language-server',
+				initialCargoManifests: [],
+				currentCargoManifests: [],
+			})
+		).toEqual({ kind: 'restart', reason: 'language-server-exit' });
 	});
 });
 

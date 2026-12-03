@@ -46,6 +46,8 @@ export interface LspSessionHandle {
 	disposeSync?: () => void;
 	/** 服务器是否支持拉取诊断（diagnosticProvider 能力） */
 	supportsPullDiagnostics?: () => boolean;
+	/** 会话失败原因（未失败返回 null；用于重建时给出明确失败态） */
+	failureReason?: () => Error | null;
 	/** 订阅服务器动态注册能力；返回解绑函数 */
 	onRegistration?: (listener: LspRegistrationListener) => () => void;
 	/** 订阅服务器动态注销能力；返回解绑函数 */
