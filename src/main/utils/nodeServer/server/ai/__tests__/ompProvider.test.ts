@@ -3,6 +3,22 @@
  *
  * @jest-environment node
  */
+jest.mock('../../../store/basicsModel', () => {
+  const data = new Map<string, unknown>();
+  return {
+    store: {
+      get: (key: string) => data.get(key),
+      set: (key: string, value: unknown) => {
+        data.set(key, value);
+      },
+      delete: (key: string) => {
+        data.delete(key);
+      },
+      has: (key: string) => data.has(key),
+    },
+  };
+});
+
 import {
   handleOmpProviderRequest,
   type OmpProviderDiscoverResult,
@@ -94,13 +110,13 @@ describe('handleOmpProviderRequest - discover', () => {
 });
 
 describe('handleOmpProviderRequest - login', () => {
-  it('OAuth Provider 无真实应用凭据时明确 skipped', async () => {
+  it('设备码 OAuth 未接线时明确 skipped', async () => {
     const result = (await handleOmpProviderRequest(
-      { action: 'login', providerId: 'devin' },
+      { action: 'login', providerId: 'kiro' },
       { env: {}, now: 1000 },
     )) as OmpProviderLoginResult;
     expect(result).toMatchObject({
-      success: true,
+      success: false,
       skipped: true,
       reason: 'oauth_not_configured',
     });
