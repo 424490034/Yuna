@@ -21,7 +21,11 @@ import { PersistCadence } from './persistCadenceCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import { createUsageLedger } from './usageLedgerCore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
-import { classifyUsageEventKind } from '../stats/usageEventClassCore';
+import {
+  classifyUsageEventKind,
+  resolveAgentType,
+  type AgentType,
+} from '../stats/usageEventClassCore';
 import { purgeSessionStats } from '../stats/sessionStatsPurgeCore';
 import type { UsageEventFacts } from '../stats/usageRollupCore';
 import { buildUsageErrorFields } from './usageErrorCore';
@@ -115,6 +119,8 @@ export interface IdeUsageEvent {
   gatewayName?: string;
   /** AI credits 纳额度（缺失=未知，显式 0 有效；NULL≠0） */
   aiuNano?: number;
+  /** 代理来源维度（main/subagent/advisor；旧事件缺省，按用途映射） */
+  agentType?: AgentType;
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
@@ -198,6 +204,8 @@ function toRollupEvent(event: IdeUsageEvent): UsageEventFacts {
     cacheWrite: event.cacheWrite,
     // info 带错误信息的事件计入 rollup 失败数（成功事件无该字段，口径与既有保持一致）
     failed: Boolean(event.errorMessage),
+    aiuNano: event.aiuNano,
+    agentType: resolveAgentType(event),
   };
 }
 
@@ -223,6 +231,11 @@ function toUsageJournalRecord(event: IdeUsageEvent): UsageJournalRecord {
   if (event.errorMessage) {
     record.failed = true;
     record.errorMessage = event.errorMessage;
+  }
+  // info 代理来源按现有事件来源映射，主代理缺省不写以保持旧记录字节形状
+  const agentType = resolveAgentType(event);
+  if (agentType !== 'main') {
+    record.agentType = agentType;
   }
   return record;
 }

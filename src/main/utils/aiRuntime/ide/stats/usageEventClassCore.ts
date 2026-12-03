@@ -13,6 +13,19 @@ import type { UsageEventKind } from '../../../../../shared/ide/usageEventKind';
 
 export type { UsageEventKind } from '../../../../../shared/ide/usageEventKind';
 
+/** 代理来源维度：主代理 / 子代理 / 顾问 */
+export type AgentType = 'main' | 'subagent' | 'advisor';
+
+/**
+ * 校验代理来源取值
+ *
+ * @param value 外部读取的未知值
+ * @returns 合法代理来源；非法或缺省返回 undefined
+ */
+export function normalizeAgentType(value: unknown): AgentType | undefined {
+  return value === 'main' || value === 'subagent' || value === 'advisor' ? value : undefined;
+}
+
 /** 分类输入所需的最小事件字段 */
 export interface UsageEventClassInput {
   /** 事件时刻（epoch ms） */
@@ -96,6 +109,28 @@ function emptyClassTotals(): UsageEventClassTotals {
 export function normalizeUsagePurpose(purpose?: string): string {
   const normalized = typeof purpose === 'string' ? purpose.trim().toLowerCase() : '';
   return normalized || 'turn';
+}
+
+/**
+ * 按既有事件来源解析代理来源维度（显式字段优先，其次按用途归类）
+ *
+ * @param event 含显式代理来源、用途与后台标记的事件
+ * @returns 代理来源（缺省 main）
+ */
+export function resolveAgentType(event: {
+  agentType?: AgentType;
+  purpose?: string;
+  background?: boolean;
+}): AgentType {
+  if (event.agentType) {
+    return event.agentType;
+  }
+  const purpose = normalizeUsagePurpose(event.purpose);
+  // info 子代理与团队轮按现有用途归入子代理来源
+  if (purpose === 'subagent' || purpose === 'team') {
+    return 'subagent';
+  }
+  return 'main';
 }
 
 /**

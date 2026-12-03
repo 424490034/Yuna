@@ -13,6 +13,7 @@ import {
   normalizeToolApprovalRecords,
   type ToolApprovalRecord,
 } from './toolApprovalMergeCore';
+import { normalizeAgentType, type AgentType } from './usageEventClassCore';
 
 /** 账本记录类别：用量调用 / 审批审计（审批记录不计入用量合计） */
 export type UsageJournalEntryKind = 'usage' | 'approval';
@@ -59,6 +60,8 @@ export interface UsageJournalRecord {
   errorMessage?: string;
   /** AI credits 纳额度（缺失=未知，显式 0 有效） */
   aiuNano?: number;
+  /** 代理来源维度（main/subagent/advisor；旧记录缺省） */
+  agentType?: AgentType;
   /** 工具审批记录（同一记录携带的增量片段） */
   toolApprovals?: readonly ToolApprovalRecord[];
 }
@@ -151,6 +154,9 @@ export function normalizeUsageJournalRecord(value: unknown): UsageJournalRecord 
   // info aiuNano 显式 0 为有效值，缺省/非法不产生键
   const aiuNano = readNonNegative(raw.aiuNano);
   if (aiuNano !== undefined) record.aiuNano = aiuNano;
+  // info 代理来源仅接受枚举值，缺省/非法不产生键
+  const agentType = normalizeAgentType(raw.agentType);
+  if (agentType) record.agentType = agentType;
   // info 审批片段按主键去重合并，空数组不产生键
   const toolApprovals = normalizeToolApprovalRecords(raw.toolApprovals);
   if (toolApprovals.length > 0) record.toolApprovals = toolApprovals;

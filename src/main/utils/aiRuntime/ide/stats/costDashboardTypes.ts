@@ -11,7 +11,7 @@ import type { IdeUsageEvent } from '../chat/usageStatsService';
 import type { PeakPricingContext } from '../../../petDesktop/petUsageCost';
 import type { PetModelPrice } from '../../../petDesktop/petSettings';
 import type { PriceCurrency } from '../../../../../shared/ide/petPricing';
-import type { UsageEventKind } from './usageEventClassCore';
+import type { AgentType, UsageEventKind } from './usageEventClassCore';
 
 /** token 明细 */
 export interface CostTokenBuckets {
@@ -55,6 +55,10 @@ export interface CostDashboardRow extends CostMoneyBuckets {
   tokens: CostTokenBuckets;
   /** 计费事件数 */
   turnCount: number;
+  /** 已定价事件数（命中设置价目或内建目录） */
+  pricedTurnCount: number;
+  /** 缺价事件数（未知价，不得按 0 混入已定价合计） */
+  unpricedTurnCount: number;
   /** AI credits 合计（NULL=未知，不得降级为 0） */
   aiuNano: number | null;
 }
@@ -103,6 +107,12 @@ export interface CostDashboardKindRow extends CostDashboardRow {
   kind: UsageEventKind;
 }
 
+/** 按代理来源行 */
+export interface CostDashboardAgentTypeRow extends CostDashboardRow {
+  /** 代理来源 */
+  agentType: AgentType;
+}
+
 /** 模型单价行（每百万 token，已折算全局币种） */
 export interface CostDashboardPricingRow {
   /** 运行时 provider key */
@@ -143,6 +153,10 @@ export interface CostDashboardDetailRow extends CostMoneyBuckets {
   gatewayName?: string;
   /** token 明细 */
   tokens: CostTokenBuckets;
+  /** 该事件是否缺价（未知价；显式 0 仍为已定价） */
+  unpriced: boolean;
+  /** 代理来源 */
+  agentType: AgentType;
   /** AI credits 纳额度（NULL=未知，不得降级为 0） */
   aiuNano: number | null;
 }
@@ -185,6 +199,8 @@ export interface CostDashboardResult {
   byPurpose: CostDashboardPurposeRow[];
   /** 按归类聚合 */
   byKind: CostDashboardKindRow[];
+  /** 按代理来源聚合 */
+  byAgentType: CostDashboardAgentTypeRow[];
   /** 区间内命中的模型单价 */
   pricing: CostDashboardPricingRow[];
   /** 逐事件明细（按时间倒序） */

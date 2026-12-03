@@ -22,15 +22,19 @@ import {
   classifyUsageEventKind,
   dedupeUsageEvents,
   normalizeUsagePurpose,
+  resolveAgentType,
+  type AgentType,
   type UsageEventKind,
 } from './usageEventClassCore';
 import {
   accumulateCostRow,
   costTokensOf,
   emptyCostRow,
+  isEventPriced,
   resolveEventUnitPrice,
 } from './costDashboardRows';
 import type {
+  CostDashboardAgentTypeRow,
   CostDashboardBucketRow,
   CostDashboardDay,
   CostDashboardDetailRow,
@@ -130,6 +134,20 @@ function ensureKindRow(
   return row;
 }
 
+/** 确保按代理来源行存在 */
+function ensureAgentTypeRow(
+  map: Map<AgentType, CostDashboardAgentTypeRow>,
+  agentType: AgentType,
+  currency: PriceCurrency,
+): CostDashboardAgentTypeRow {
+  let row = map.get(agentType);
+  if (!row) {
+    row = { ...emptyCostRow(currency), agentType };
+    map.set(agentType, row);
+  }
+  return row;
+}
+
 /**
  * 构建消耗统计
  * @param input 事件 / 区间 / 价目 / 全局币种上下文
@@ -157,6 +175,8 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
   const purposeMap = new Map<string, CostDashboardPurposeRow>();
   /** 归类桶 */
   const kindMap = new Map<UsageEventKind, CostDashboardKindRow>();
+  /** 代理来源桶 */
+  const agentTypeMap = new Map<AgentType, CostDashboardAgentTypeRow>();
   /** 单价桶（provider + 模型首次命中为准） */
   const pricingMap = new Map<string, CostDashboardPricingRow>();
   /** 逐事件明细 */
@@ -176,7 +196,11 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
     const purpose = normalizeUsagePurpose(event.purpose);
     /** provider key 归一 */
     const providerId = event.providerId?.trim() ?? '';
-    accumulateCostRow({ row: totals, cost, tokens, aiuNano: event.aiuNano });
+    /** 事件是否缺价（未知价；显式 0 免费仍算已定价） */
+    const unpriced = !isEventPriced({ event, pricing });
+    /** 代理来源维度（缺省按主代理） */
+    const agentType = resolveAgentType(event);
+    accumulateCostRow({ row: totals, cost, tokens, unpriced, aiuNano: event.aiuNano });
 
     /** 日桶 */
     const dayKey = formatLocalDayKey(new Date(event.at));
@@ -185,42 +209,55 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
       day = { ...emptyCostRow(ctx.currency), dayKey };
       dayMap.set(dayKey, day);
     }
-    accumulateCostRow({ row: day, cost, tokens, aiuNano: event.aiuNano });
+    accumulateCostRow({ row: day, cost, tokens, unpriced, aiuNano: event.aiuNano });
 
     accumulateCostRow({
       row: ensureBucketRow(weekMap, event.at, 'week', ctx.currency),
       cost,
       tokens,
+      unpriced,
       aiuNano: event.aiuNano,
     });
     accumulateCostRow({
       row: ensureBucketRow(monthMap, event.at, 'month', ctx.currency),
       cost,
       tokens,
+      unpriced,
       aiuNano: event.aiuNano,
     });
     accumulateCostRow({
       row: ensureModelRow(modelMap, event, ctx.currency),
       cost,
       tokens,
+      unpriced,
       aiuNano: event.aiuNano,
     });
     accumulateCostRow({
       row: ensureProviderRow(providerMap, providerId, ctx.currency),
       cost,
       tokens,
+      unpriced,
       aiuNano: event.aiuNano,
     });
     accumulateCostRow({
       row: ensurePurposeRow(purposeMap, purpose, kind, ctx.currency),
       cost,
       tokens,
+      unpriced,
       aiuNano: event.aiuNano,
     });
     accumulateCostRow({
       row: ensureKindRow(kindMap, kind, ctx.currency),
       cost,
       tokens,
+      unpriced,
+      aiuNano: event.aiuNano,
+    });
+    accumulateCostRow({
+      row: ensureAgentTypeRow(agentTypeMap, agentType, ctx.currency),
+      cost,
+      tokens,
+      unpriced,
       aiuNano: event.aiuNano,
     });
 
@@ -253,6 +290,8 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
       cacheWrite: cost.cacheWrite,
       total: cost.total,
       tokens,
+      unpriced,
+      agentType,
       // info 缺失或畸形均按未知（null），不得降级为 0
       aiuNano:
         event.aiuNano !== undefined && Number.isFinite(event.aiuNano) && event.aiuNano >= 0
@@ -273,6 +312,7 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
     byProvider: [...providerMap.values()].sort((a, b) => b.total - a.total),
     byPurpose: [...purposeMap.values()].sort((a, b) => b.total - a.total),
     byKind: [...kindMap.values()].sort((a, b) => b.total - a.total),
+    byAgentType: [...agentTypeMap.values()].sort((a, b) => b.total - a.total),
     pricing: [...pricingMap.values()].sort((a, b) =>
       `${a.providerId}:${a.modelId}`.localeCompare(`${b.providerId}:${b.modelId}`),
     ),

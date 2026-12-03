@@ -15,6 +15,7 @@ import {
   type UsageFacts,
 } from './usageRollupCore';
 import { isDecisionModelApi, sideChannelCategory } from './sideChannelsCore';
+import { resolveAgentType, type AgentType } from './usageEventClassCore';
 import type { UsageJournalRecord } from './usageJournalCore';
 import {
   mergeToolApprovalRecords,
@@ -71,6 +72,12 @@ export interface UsageJournalDayRow extends UsageJournalTotals {
   day: string;
 }
 
+/** 分代理来源行 */
+export interface UsageJournalAgentTypeRow extends UsageJournalTotals {
+  /** 代理来源 */
+  agentType: AgentType;
+}
+
 /** 分小时 rollup 行 */
 export interface UsageJournalHourRow {
   /** 小时桶起点（epoch ms） */
@@ -91,6 +98,8 @@ export interface UsageJournalAggregate {
   bySideChannel: UsageJournalSideChannelRow[];
   /** 分本地日（日期升序） */
   byDay: UsageJournalDayRow[];
+  /** 分代理来源（请求数降序） */
+  byAgentType: UsageJournalAgentTypeRow[];
   /** 分小时 rollup（起点升序；复用通用 rollup 聚合口径） */
   hourly: UsageJournalHourRow[];
   /** 审批记录（跨增量按 (sessionFile, toolCallId) 合并） */
@@ -174,9 +183,9 @@ function accumulate(totals: UsageJournalTotals, record: UsageJournalRecord): voi
 }
 
 /** 取分组行，不存在则创建 */
-function ensureRow<T extends UsageJournalTotals>(
-  map: Map<string, T>,
-  key: string,
+function ensureRow<K extends string, T extends UsageJournalTotals>(
+  map: Map<K, T>,
+  key: K,
   create: () => T,
 ): T {
   const existing = map.get(key);
@@ -239,6 +248,7 @@ export function aggregateUsageJournal(
   const models = new Map<string, UsageJournalModelRow>();
   const purposes = new Map<string, UsageJournalPurposeRow>();
   const days = new Map<string, UsageJournalDayRow>();
+  const agentTypes = new Map<AgentType, UsageJournalAgentTypeRow>();
   /** 跨增量审批片段（含普通用量记录携带的审批增量） */
   const approvalFragments: ToolApprovalRecord[] = [];
   for (const record of records) {
@@ -266,6 +276,11 @@ export function aggregateUsageJournal(
     );
     const day = formatLocalDayKey(new Date(record.at));
     accumulate(ensureRow(days, day, () => ({ day, ...emptyUsageJournalTotals() })), record);
+    const agentType = resolveAgentType({ agentType: record.agentType, purpose: record.purpose });
+    accumulate(
+      ensureRow(agentTypes, agentType, () => ({ agentType, ...emptyUsageJournalTotals() })),
+      record,
+    );
   }
   return {
     total,
@@ -281,6 +296,10 @@ export function aggregateUsageJournal(
     ),
     bySideChannel: aggregateSideChannels(records),
     byDay: [...days.values()].sort((left, right) => left.day.localeCompare(right.day)),
+    byAgentType: [...agentTypes.values()].sort(
+      (left, right) =>
+        right.requests - left.requests || left.agentType.localeCompare(right.agentType),
+    ),
     hourly: [...buildUsageRollupFromJournal(records).entries()]
       .map(([hour, facts]) => ({ hour, facts }))
       .sort((left, right) => left.hour - right.hour),
@@ -306,6 +325,8 @@ export function journalRecordToUsageEventFacts(record: UsageJournalRecord): Usag
     ttftMs: record.ttftMs,
     durationMs: record.durationMs,
     costTotal: record.costTotal,
+    aiuNano: record.aiuNano,
+    agentType: record.agentType,
   };
 }
 

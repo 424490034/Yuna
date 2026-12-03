@@ -58,8 +58,12 @@ export interface CostAttributionEntry {
   cacheReadTokens: number;
   /** 缓存写入 token */
   cacheWriteTokens: number;
-  /** 金额 */
+  /** 金额（缺价样本按 0 计，不混入已知价合计） */
   cost: number;
+  /** 已定价请求数（命中单价表或解析器；显式 0 价仍计入） */
+  pricedRequests: number;
+  /** 缺价请求数（未知价，不得当作免费） */
+  unpricedRequests: number;
 }
 
 /** 归因结论 */
@@ -119,7 +123,16 @@ export interface CostAttributionOptions {
 
 /** 桶初始化字段 */
 function emptyEntry(key: string): CostAttributionEntry {
-  return { key, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 0 };
+  return {
+    key,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cost: 0,
+    pricedRequests: 0,
+    unpricedRequests: 0,
+  };
 }
 
 /** 累加到桶 */
@@ -128,6 +141,7 @@ function accumulate(
   key: string,
   sample: CostUsageSample,
   cost: number,
+  priced: boolean,
 ): void {
   const entry = buckets.get(key) ?? emptyEntry(key);
   entry.inputTokens += Math.max(0, sample.inputTokens ?? 0);
@@ -135,6 +149,12 @@ function accumulate(
   entry.cacheReadTokens += Math.max(0, sample.cacheReadTokens ?? 0);
   entry.cacheWriteTokens += Math.max(0, sample.cacheWriteTokens ?? 0);
   entry.cost += cost;
+  // info 缺价与已定价分开计数，聚合时不知道价当作免费
+  if (priced) {
+    entry.pricedRequests += 1;
+  } else {
+    entry.unpricedRequests += 1;
+  }
   buckets.set(key, entry);
 }
 
@@ -162,20 +182,26 @@ export function attributeCosts(
   const byPurpose = new Map<string, CostAttributionEntry>();
 
   for (const sample of samples) {
-    // info 解析器优先（目录口径），未给出时按单价表内置算法
+    // info 解析器优先（目录口径），未给出时按单价表内置算法；两者皆无则视为缺价
     const resolved = options?.costResolver?.(sample);
-    const cost =
-      typeof resolved === 'number' && Number.isFinite(resolved)
-        ? resolved
-        : costOf(sample, prices[sample.modelId]);
+    const resolvedCost =
+      typeof resolved === 'number' && Number.isFinite(resolved) ? resolved : undefined;
+    const price = prices[sample.modelId];
+    const priced = resolvedCost !== undefined || price !== undefined;
+    const cost = resolvedCost !== undefined ? resolvedCost : costOf(sample, price);
     total.inputTokens += Math.max(0, sample.inputTokens ?? 0);
     total.outputTokens += Math.max(0, sample.outputTokens ?? 0);
     total.cacheReadTokens += Math.max(0, sample.cacheReadTokens ?? 0);
     total.cacheWriteTokens += Math.max(0, sample.cacheWriteTokens ?? 0);
     total.cost += cost;
-    accumulate(byModel, sample.modelId, sample, cost);
-    accumulate(byThread, sample.threadId ?? '(unknown)', sample, cost);
-    accumulate(byPurpose, sample.purpose ?? '(unspecified)', sample, cost);
+    if (priced) {
+      total.pricedRequests += 1;
+    } else {
+      total.unpricedRequests += 1;
+    }
+    accumulate(byModel, sample.modelId, sample, cost, priced);
+    accumulate(byThread, sample.threadId ?? '(unknown)', sample, cost, priced);
+    accumulate(byPurpose, sample.purpose ?? '(unspecified)', sample, cost, priced);
   }
 
   const models = toSorted(byModel);

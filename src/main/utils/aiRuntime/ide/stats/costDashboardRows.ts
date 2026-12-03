@@ -28,6 +28,8 @@ export function emptyCostRow(currency: PriceCurrency): CostDashboardRow {
     total: 0,
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     turnCount: 0,
+    pricedTurnCount: 0,
+    unpricedTurnCount: 0,
     aiuNano: null,
   };
 }
@@ -40,6 +42,8 @@ export interface AccumulateCostRowInput {
   cost: EventCost;
   /** 事件 token 分项 */
   tokens: CostTokenBuckets;
+  /** 事件是否缺价（未知价） */
+  unpriced: boolean;
   /** 事件 AI credits（缺失=未知） */
   aiuNano?: number;
 }
@@ -77,6 +81,12 @@ export function accumulateCostRow(input: AccumulateCostRowInput): void {
   row.tokens.cacheWrite += tokens.cacheWrite;
   row.tokens.total += tokens.total;
   row.turnCount += 1;
+  // info 缺价与已定价分开计数，避免未知价被当作免费混入合计
+  if (input.unpriced) {
+    row.unpricedTurnCount += 1;
+  } else {
+    row.pricedTurnCount += 1;
+  }
   accumulateAiuNano(row, input.aiuNano);
 }
 
@@ -108,6 +118,23 @@ function toTarget(
   usdToCny: number,
 ): number {
   return convertPriceAmount(amount, from, to, usdToCny);
+}
+
+/**
+ * 判定事件是否可定价（命中设置价目或内建目录）
+ *
+ * @param input 事件与设置价目表
+ * @returns true=已定价（含显式 0 免费）；false=缺价（未知价）
+ */
+export function isEventPriced(input: {
+  event: IdeUsageEvent;
+  pricing: readonly PetModelPrice[];
+}): boolean {
+  const { event } = input;
+  if (findModelPrice(event.modelId, [...input.pricing], event.providerId)) {
+    return true;
+  }
+  return queryModelPricingCard(event.modelId, event.input ?? 0) !== null;
 }
 
 /**
