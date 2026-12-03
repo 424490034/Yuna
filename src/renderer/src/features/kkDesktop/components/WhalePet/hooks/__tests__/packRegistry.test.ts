@@ -76,10 +76,10 @@ describe('packRegistry 注册表与 URL 解析', () => {
     expect(resolveInstanceAnimUrl('gemini', '招手')).toBe('/pet-asset/gemini/%E6%8B%9B%E6%89%8B.webm');
   });
 
-  it('resolveInstanceAnimUrl 清单不含该名或未登记时回落内置表', () => {
+  it('resolveInstanceAnimUrl 已登记 pack 缺该名返回 null，未登记 root 才回落内置表', () => {
     syncPetPacks([makePack('gemini', true)]);
-    // info 清单不含该名回落内置表（mock 返回 blob 地址）
-    expect(resolveInstanceAnimUrl('gemini', '不存在的动画')).toBe('blob:mock-url');
+    // info 已登记包缺该名时保持当前画面，禁止借用内置皮肤造成初始皮回退
+    expect(resolveInstanceAnimUrl('gemini', '不存在的动画')).toBeNull();
     // info 未登记 root 全部走内置表
     expect(resolveInstanceAnimUrl('main', '不存在的动画')).toBe('blob:mock-url');
   });

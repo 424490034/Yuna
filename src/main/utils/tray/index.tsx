@@ -78,7 +78,7 @@ const applyTraySpeedText = (text: string) => {
   if (!tray || tray.isDestroyed()) {
     return;
   }
-  tray.setToolTip(text ? `下载速度 ${text}` : '乐享下载');
+  tray.setToolTip(text ? `下载速度 ${text}` : 'Yuna');
   if (process.platform === 'darwin') {
     tray.setTitle(text ? ` ${text}` : '');
   }

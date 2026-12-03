@@ -215,6 +215,8 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
       threadId: event.threadId ?? '',
       mode: event.mode ?? '',
       purpose,
+      ...(event.gatewayId ? { gatewayId: event.gatewayId } : {}),
+      ...(event.gatewayName ? { gatewayName: event.gatewayName } : {}),
       input: cost.input,
       output: cost.output,
       cacheRead: cost.cacheRead,

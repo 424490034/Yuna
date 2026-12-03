@@ -5,7 +5,6 @@ import { filterRetryParamTasks } from '../utils/retryParams';
 import {
   buildBatchReAddItems,
   buildMoveResultItems,
-  collectExistingRedownloadPaths,
   summarizeBatchReAdd,
   summarizeMoveResult,
 } from '../utils/taskActionFeedback';
@@ -44,7 +43,6 @@ export const useDownloadsQueueActions = ({
     retryTasks,
     reseedTasks,
     redownloadTasks,
-    checkRedownloadTarget,
   } = page.taskActions;
 
   // 执行队列移动
@@ -71,7 +69,7 @@ export const useDownloadsQueueActions = ({
     [dialogs, moveTasks, page],
   );
 
-  // 批量重新下载前检查目标文件并按需确认覆盖
+  // 批量重新下载：同名文件由服务端自动改名，不再弹覆盖确认
   const handleRedownloadSelected = useCallback(async () => {
     const gids = [...page.selectedIds];
     if (gids.length === 0) {
@@ -79,17 +77,6 @@ export const useDownloadsQueueActions = ({
     }
     page.setBulkBusy(true);
     try {
-      const targets = await Promise.all(
-        gids.map(async (gid) => ({
-          gid,
-          target: await checkRedownloadTarget(gid).catch(() => null),
-        })),
-      );
-      const existingPaths = collectExistingRedownloadPaths(targets);
-      if (existingPaths.length > 0) {
-        dialogs.openBatchRedownload(gids, existingPaths);
-        return;
-      }
       const response = await redownloadTasks(gids, false);
       const items = buildBatchReAddItems(
         response,
@@ -106,7 +93,7 @@ export const useDownloadsQueueActions = ({
     } finally {
       page.setBulkBusy(false);
     }
-  }, [checkRedownloadTarget, dialogs, page, redownloadTasks]);
+  }, [dialogs, page, redownloadTasks]);
 
   // 批量重试或重新做种
   const handleBatchReAdd = useCallback(

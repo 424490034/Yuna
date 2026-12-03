@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ToolCallSegment } from '../../utils/agentChatSegments';
 import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
+import { resolveToolMediaPath } from '../../utils/toolMediaPreviewCore';
 import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
@@ -170,6 +171,13 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 	const label = translated !== toolKey ? translated : segment.name;
 	const summary = summarizeArgs(segment.name, segment.args);
 	const resultTruncated = resultText.length > RESULT_PREVIEW_CHARS;
+	// info 音视频预览路径：显式 mediaPath 优先，其次音视频入参，最后 speak.filePath
+	const derivedMediaPath = resolveToolMediaPath({
+		...(segment.mediaPath ? { mediaPath: segment.mediaPath } : {}),
+		name: segment.name,
+		args: segment.args,
+		...(segment.result !== undefined ? { result: resultText } : {}),
+	});
 
 	/** 错误预览：失败结果首行单行展示，完整错误仍在结果区 */
 	const errorPreview = useMemo(() => {
@@ -216,7 +224,7 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 			</button>
 			{/* info 媒体产物（图片/视频/文件）：字段存在时展示，缺失时不渲染 */}
 			<AgentMediaAttachments
-				mediaPath={segment.mediaPath}
+				mediaPath={derivedMediaPath}
 				displayTargets={segment.displayTargets}
 				onOpenFile={onOpenFile}
 			/>

@@ -1,5 +1,7 @@
 // info 本地模型网关跨进程契约：配置结构、入站协议映射与地址拼装纯函数
 
+import { stripGeminiGatewayModelSuffix } from '../utils/apiGateway';
+
 // info 网关入站协议枚举（决定暴露的协议路径）
 export const LOCAL_MODEL_GATEWAY_PROTOCOLS = [
   'anthropic-messages',
@@ -19,6 +21,9 @@ export type LocalModelGatewayProviderProtocol =
   | 'anthropic-messages'
   | 'google-gemini';
 
+// info 网关配置模式：单供应商 / 多供应商
+export type LocalModelGatewayMode = 'single' | 'multi';
+
 // info 网关监听默认起始端口（避让主流网关默认端口）
 export const LOCAL_MODEL_GATEWAY_BASE_PORT = 23400;
 
@@ -31,20 +36,71 @@ export const LOCAL_MODEL_GATEWAY_LOOPBACK_HOST = '127.0.0.1';
 // info 网关自动生成的 API Key 前缀
 export const LOCAL_MODEL_GATEWAY_API_KEY_PREFIX = 'sk-yuna-lgw-';
 
+// info 默认连续错误阈值
+export const LOCAL_MODEL_GATEWAY_DEFAULT_ERROR_THRESHOLD = 3;
+
+// info 默认冷却时间（毫秒）
+export const LOCAL_MODEL_GATEWAY_DEFAULT_COOLDOWN_MS = 60_000;
+
+// info 连续错误阈值上限
+export const LOCAL_MODEL_GATEWAY_MAX_ERROR_THRESHOLD = 10;
+
+// info 冷却时间下限（毫秒）
+export const LOCAL_MODEL_GATEWAY_MIN_COOLDOWN_MS = 1_000;
+
+// info 冷却时间上限（毫秒，24 小时）
+export const LOCAL_MODEL_GATEWAY_MAX_COOLDOWN_MS = 24 * 60 * 60 * 1_000;
+
+// info 单个供应商下的模型绑定
+export interface LocalModelGatewayModelBinding {
+  // info 底层模型 id（上游真实模型名）
+  modelId: string;
+  // info 底层模型展示名（缓存用于列表展示）
+  modelLabel: string;
+}
+
+// info 供应商绑定（优先级 + 多模型）
+export interface LocalModelGatewayProviderBinding {
+  // info 底层供应商账户 id
+  providerId: string;
+  // info 底层供应商展示名
+  providerLabel: string;
+  // info 优先级（数字越小越优先，按供应商分组）
+  priority: number;
+  // info 该供应商下允许使用的模型（至少一个）
+  models: LocalModelGatewayModelBinding[];
+}
+
+// info 网关级降级参数
+export interface LocalModelGatewayFailoverConfig {
+  // info 连续错误阈值（达到后触发降级）
+  errorThreshold: number;
+  // info 降级冷却时间（毫秒）
+  cooldownMs: number;
+  // info 降级时是否禁用整个供应商（false 时仅当前请求切换）
+  disableProviderOnFailover: boolean;
+}
+
+// info 单个供应商运行时状态
+export interface LocalModelGatewayProviderRuntimeStatus {
+  // info 当前连续错误次数
+  consecutiveErrors: number;
+  // info 冷却截止时间戳（0 表示未冷却）
+  cooldownUntil: number;
+}
+
 // info 单个网关持久化配置
 export interface LocalModelGatewayConfig {
   // info 网关唯一 id
   id: string;
   // info 网关展示名称
   name: string;
-  // info 底层供应商账户 id（OpenClaw provider account）
-  providerId: string;
-  // info 底层供应商展示名（缓存用于列表展示）
-  providerLabel: string;
-  // info 底层模型 id（上游真实模型名）
-  modelId: string;
-  // info 底层模型展示名（缓存用于列表展示）
-  modelLabel: string;
+  // info 配置模式
+  mode: LocalModelGatewayMode;
+  // info 供应商绑定列表（至少一个）
+  providers: LocalModelGatewayProviderBinding[];
+  // info 降级参数
+  failover: LocalModelGatewayFailoverConfig;
   // info 入站协议
   protocol: LocalModelGatewayProtocol;
   // info 是否允许局域网访问
@@ -71,6 +127,8 @@ export interface LocalModelGatewayRuntimeStatus {
   starting: boolean;
   // info 最近一次启动失败信息
   error?: string;
+  // info 各供应商连续错误与冷却状态
+  providers: Record<string, LocalModelGatewayProviderRuntimeStatus>;
 }
 
 // info 列表项：配置 + 实时状态 + 全量可用网卡
@@ -81,18 +139,14 @@ export interface LocalModelGatewayView extends LocalModelGatewayConfig {
   availableHosts: string[];
 }
 
-// info 列表响应载荷
-export interface LocalModelGatewayListPayload {
-  // info 网关视图列表
-  gateways: LocalModelGatewayView[];
-  // info 当前可用网卡地址
-  availableHosts: string[];
-}
-
-// info 创建入参
-export interface LocalModelGatewayCreateInput {
-  // info 网关展示名称
-  name: string;
+// info 编码 CLI 本地 API 网关只读条目
+export interface LocalModelGatewayReadonlyView {
+  // info 只读条目 id（工具维度唯一）
+  id: string;
+  // info 工具 id
+  toolId: string;
+  // info 工具展示名
+  toolLabel: string;
   // info 底层供应商账户 id
   providerId: string;
   // info 底层供应商展示名
@@ -101,6 +155,34 @@ export interface LocalModelGatewayCreateInput {
   modelId: string;
   // info 底层模型展示名
   modelLabel: string;
+  // info 全局网关基地址
+  baseUrl: string;
+  // info 全局网关 API Key
+  apiKey: string;
+  // info 全局网关是否运行中
+  running: boolean;
+}
+
+// info 列表响应载荷
+export interface LocalModelGatewayListPayload {
+  // info 网关视图列表
+  gateways: LocalModelGatewayView[];
+  // info 当前可用网卡地址
+  availableHosts: string[];
+  // info 编码 CLI 只读条目
+  readonlyGateways: LocalModelGatewayReadonlyView[];
+}
+
+// info 创建入参
+export interface LocalModelGatewayCreateInput {
+  // info 网关展示名称
+  name: string;
+  // info 配置模式
+  mode: LocalModelGatewayMode;
+  // info 供应商绑定列表
+  providers: LocalModelGatewayProviderBinding[];
+  // info 降级参数
+  failover: LocalModelGatewayFailoverConfig;
   // info 入站协议
   protocol: LocalModelGatewayProtocol;
   // info 是否允许局域网访问
@@ -114,6 +196,14 @@ export interface LocalModelGatewayUpdateInput
   extends Partial<LocalModelGatewayCreateInput> {
   // info 目标网关 id
   id: string;
+}
+
+// info 手动恢复供应商入参
+export interface LocalModelGatewayResetProviderInput {
+  // info 目标网关 id
+  id: string;
+  // info 目标供应商 id
+  providerId: string;
 }
 
 // info 协议展示文案 key（交由渲染层 i18n 翻译）
@@ -211,4 +301,148 @@ export function pickLocalModelGatewayPort(
     }
   }
   return basePort;
+}
+
+// info 归一化正整数（非法值回退默认值）
+function normalizePositiveInt(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const int = Math.floor(value);
+  return int > 0 ? int : fallback;
+}
+
+// info 归一化模型绑定列表（去空、按 modelId 去重）
+export function normalizeLocalModelGatewayModels(
+  value: unknown,
+): LocalModelGatewayModelBinding[] {
+  if (!Array.isArray(value)) return [];
+  // info 有序集合保持用户选择顺序
+  const seen = new Set<string>();
+  const models: LocalModelGatewayModelBinding[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const source = item as Record<string, unknown>;
+    const modelId =
+      typeof source.modelId === 'string' ? source.modelId.trim() : '';
+    if (!modelId || seen.has(modelId)) continue;
+    seen.add(modelId);
+    models.push({
+      modelId,
+      modelLabel:
+        typeof source.modelLabel === 'string' && source.modelLabel.trim()
+          ? source.modelLabel.trim()
+          : modelId,
+    });
+  }
+  return models;
+}
+
+// info 归一化供应商绑定列表（去空、按 providerId 去重、丢弃无模型的供应商）
+export function normalizeLocalModelGatewayProviders(
+  value: unknown,
+): LocalModelGatewayProviderBinding[] {
+  if (!Array.isArray(value)) return [];
+  // info 有序集合保持用户添加顺序
+  const seen = new Set<string>();
+  const providers: LocalModelGatewayProviderBinding[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const source = item as Record<string, unknown>;
+    const providerId =
+      typeof source.providerId === 'string' ? source.providerId.trim() : '';
+    if (!providerId || seen.has(providerId)) continue;
+    const models = normalizeLocalModelGatewayModels(source.models);
+    if (models.length === 0) continue;
+    seen.add(providerId);
+    providers.push({
+      providerId,
+      providerLabel:
+        typeof source.providerLabel === 'string' && source.providerLabel.trim()
+          ? source.providerLabel.trim()
+          : providerId,
+      priority: normalizePositiveInt(source.priority, providers.length + 1),
+      models,
+    });
+  }
+  return providers;
+}
+
+// info 归一化降级参数（越界值夹取到合法区间）
+export function normalizeLocalModelGatewayFailover(
+  value: unknown,
+): LocalModelGatewayFailoverConfig {
+  const source =
+    value && typeof value === 'object'
+      ? (value as Record<string, unknown>)
+      : {};
+  const threshold = normalizePositiveInt(
+    source.errorThreshold,
+    LOCAL_MODEL_GATEWAY_DEFAULT_ERROR_THRESHOLD,
+  );
+  const cooldown = normalizePositiveInt(
+    source.cooldownMs,
+    LOCAL_MODEL_GATEWAY_DEFAULT_COOLDOWN_MS,
+  );
+  return {
+    errorThreshold: Math.min(threshold, LOCAL_MODEL_GATEWAY_MAX_ERROR_THRESHOLD),
+    cooldownMs: Math.min(
+      Math.max(cooldown, LOCAL_MODEL_GATEWAY_MIN_COOLDOWN_MS),
+      LOCAL_MODEL_GATEWAY_MAX_COOLDOWN_MS,
+    ),
+    disableProviderOnFailover: source.disableProviderOnFailover !== false,
+  };
+}
+
+// info 归一化配置模式（供应商多于一个时强制多供应商）
+export function normalizeLocalModelGatewayMode(
+  value: unknown,
+  providerCount: number,
+): LocalModelGatewayMode {
+  if (providerCount > 1) return 'multi';
+  return value === 'multi' ? 'multi' : 'single';
+}
+
+// info 收集网关允许的模型名（去重、保持顺序）
+export function collectLocalModelGatewayModelIds(
+  providers: readonly LocalModelGatewayProviderBinding[],
+): string[] {
+  // info 有序集合保持供应商与模型声明顺序
+  const seen = new Set<string>();
+  const modelIds: string[] = [];
+  for (const provider of providers) {
+    for (const model of provider.models) {
+      if (seen.has(model.modelId)) continue;
+      seen.add(model.modelId);
+      modelIds.push(model.modelId);
+    }
+  }
+  return modelIds;
+}
+
+// info 按模型名挑选候选供应商（优先级升序，同优先级保持声明顺序）
+export function sortLocalModelGatewayProvidersForModel(
+  providers: readonly LocalModelGatewayProviderBinding[],
+  modelId: string,
+): LocalModelGatewayProviderBinding[] {
+  return providers
+    .map((provider, index) => ({ provider, index }))
+    .filter(({ provider }) =>
+      provider.models.some((model) => model.modelId === modelId),
+    )
+    .sort((left, right) => {
+      if (left.provider.priority !== right.provider.priority) {
+        return left.provider.priority - right.provider.priority;
+      }
+      return left.index - right.index;
+    })
+    .map(({ provider }) => provider);
+}
+
+// info 判断上游状态是否计入连续错误（429 / 5xx）
+export function isLocalModelGatewayFailoverStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+// info 归一化客户端请求的模型名（剥离 Gemini 哨兵后缀）
+export function normalizeLocalModelGatewayRequestedModel(model: string): string {
+  return stripGeminiGatewayModelSuffix(model.trim());
 }

@@ -97,7 +97,7 @@ export const ToggleRow = styled.div`
 export const ToggleTextCol = styled.div`
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: 6px;
 	min-width: 0;
 `;
 

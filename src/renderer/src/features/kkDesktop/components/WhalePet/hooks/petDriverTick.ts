@@ -31,6 +31,8 @@ export interface PetDriverTickInstance {
   apiTarget?: { x: number; y: number; mode: 'spring' | 'line' } | null;
   /** 暂停（睡觉/贴边/面板模式；完全冻结） */
   paused: boolean;
+  /** 固定位置（不重力下落/不产生自由位移） */
+  fixed?: boolean;
 }
 
 /** 单帧选项 */
@@ -125,6 +127,12 @@ const tickSingle = (
       }
     }
     return { ...inst, body: clampBody(body, options.bounds) };
+  }
+
+  // 固定位置：拖拽/API 之外的自由运动全部冻结，保持落点不重力下坠
+  if (inst.fixed) {
+    const body = clampBody(inst.body, options.bounds);
+    return { ...inst, body: { ...body, vx: 0, vy: 0, resting: true } };
   }
 
   // 自由运动：重力积分 + 边界接触（resting 由 stepBody 判定）

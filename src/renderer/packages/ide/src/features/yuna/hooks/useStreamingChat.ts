@@ -669,11 +669,18 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				}
 				return;
 			}
-			// info 首批 text-only：携带图片/文件/知识库引用等非文本 parts 时显式拒绝（与主进程约束同源）
-			if (partsPayload && partsPayload.some((p) => p.kind !== 'text')) {
+			// info text + 图片可用；文件/知识库等其余结构化引用显式拒绝（与主进程约束同源）
+			if (
+				partsPayload &&
+				partsPayload.some((p) => p.kind !== 'text' && p.kind !== 'image_ref')
+			) {
 				(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('app.codeCliAcpTextOnly'));
 				return;
 			}
+			// info 图片以工作区相对路径传给主进程读取并转 base64（避免渲染层大块 IPC）
+			const acpImageBlocks = (partsPayload ?? [])
+				.filter((p): p is Extract<UserMessagePart, { kind: 'image_ref' }> => p.kind === 'image_ref')
+				.map((p) => ({ type: 'image' as const, path: p.relPath, mimeType: p.mimeType }));
 			// info 1:1 参考语义（sendMessage 即返 turnId/msgId）：用户消息由主进程先行落库，
 			// info 此处只收敛输入框/等待态；prompt 即返后 loadMessages 拉取落库消息上屏（单一来源不重复）
 			rt.setComposerSegments([]);
@@ -684,7 +691,13 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			try {
 				const res = await axiosInstance.post(
 					NodeIPCServerUrl.CodeCliAcpPrompt,
-					{ threadId: targetThreadId, blocks: [{ type: 'text', text }] },
+					{
+						threadId: targetThreadId,
+						blocks: [
+							...(text.trim() ? [{ type: 'text' as const, text }] : []),
+							...acpImageBlocks,
+						],
+					},
 					// info 主进程即返 turnId/msgId（回合后台执行），无需长超时
 					{ timeout: 30_000 },
 				);

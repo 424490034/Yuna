@@ -185,6 +185,33 @@ describe('createDiscussionSseClient', () => {
     expect(FakeEventSource.instances).toHaveLength(1);
   });
 
+  it('切换会话：已有连接时关闭旧连接并立即建立新会话连接', () => {
+    const { client } = makeClient();
+    client.connect('sess-a');
+    const first = FakeEventSource.instances[0];
+    client.connect('sess-b');
+    expect(first.close).toHaveBeenCalled();
+    expect(FakeEventSource.instances).toHaveLength(2);
+    expect(FakeEventSource.instances[1].url).toBe(
+      'http://127.0.0.1:14520/api/ai/discussion/events?sessionId=sess-b',
+    );
+  });
+
+  it('待重连期间切换会话：清掉旧会话定时器并立即建立新连接', () => {
+    const { client } = makeClient();
+    client.connect('sess-a');
+    FakeEventSource.instances[0].error();
+    expect(FakeEventSource.instances).toHaveLength(1);
+    client.connect('sess-b');
+    expect(FakeEventSource.instances).toHaveLength(2);
+    expect(FakeEventSource.instances[1].url).toBe(
+      'http://127.0.0.1:14520/api/ai/discussion/events?sessionId=sess-b',
+    );
+    // info 旧会话的待重连定时器已清，推进时间不再建第三个连接
+    jest.advanceTimersByTime(60000);
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
+
   it('connect 幂等：已连接或待重连期间重复调用不再建连', () => {
     const { client } = makeClient();
     client.connect();

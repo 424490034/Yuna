@@ -71,14 +71,27 @@ export function createDiscussionSseClient(handlers: {
     retryDelay = Math.min(retryDelay * 2, RETRY_CAP_MS);
   };
 
-  /** 建立连接（幂等：已有连接或已调度重连时忽略；带 sessionId 时记录供断线重连沿用） */
+  /** 建立连接（同会话幂等；切换会话时关闭旧连接/清重连后重建） */
   const connect = (sessionId?: string): void => {
+    const nextSessionId = sessionId !== undefined ? sessionId : activeSessionId;
     if (source || retryTimer) {
-      return;
+      // info 同会话幂等：已连接或已调度重连时不再重复建连
+      if (nextSessionId === activeSessionId) {
+        return;
+      }
+      // info 会话已切换：关闭旧连接并清掉旧会话的待重连定时器
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (source) {
+        const previous = source;
+        source = null;
+        previous.close();
+      }
+      setStatus(false);
     }
-    if (sessionId !== undefined && sessionId !== '') {
-      activeSessionId = sessionId;
-    }
+    activeSessionId = nextSessionId;
     manualClose = false;
     const es = new EventSource(buildEventsUrl(activeSessionId));
     source = es;

@@ -5,9 +5,10 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import { Checkbox } from 'antd';
+import { Checkbox, Modal } from 'antd';
 import type { DesignBrief } from '../../../../../../../../shared/ide/discussionSettings';
 import { useI18n } from '../../i18n';
+import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import {
   extractDurationFromMeta,
   isCheckboxLine,
@@ -25,6 +26,8 @@ export interface BriefCardProps {
   onSendText?: (text: string) => void | Promise<void>;
   /** 继续讨论（重开 VoiceDiscussionModal） */
   onContinue: () => void;
+  /** 移除讨论（删除卡片/会话/检查点，返回是否成功） */
+  onRemove?: () => void | Promise<boolean>;
 }
 
 /** 节正文行渲染模型（checkbox 条目 / 普通行） */
@@ -46,8 +49,17 @@ function parseBodyLines(body: string): BodyLine[] {
     });
 }
 
+/** 确认框挂载容器：优先 IDE #root，测试环境回退 body */
+function resolveConfirmContainer(): HTMLElement {
+  try {
+    return getYunaRootPopupContainer();
+  } catch {
+    return document.body;
+  }
+}
+
 /** Brief 卡组件 */
-export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
+export function BriefCard({ brief, onSendText, onContinue, onRemove }: BriefCardProps) {
   const { t } = useI18n();
   /** 分节展开键表（初始仅「下一步行动」展开） */
   const [expandedMap, setExpandedMap] = useState<Record<number, boolean>>({});
@@ -59,6 +71,10 @@ export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
   const [injected, setInjected] = useState(brief.injected);
   /** 注入失败提示 */
   const [injectError, setInjectError] = useState<string | null>(null);
+  /** 移除请求进行中 */
+  const [removing, setRemoving] = useState(false);
+  /** 移除失败提示 */
+  const [removeError, setRemoveError] = useState<string | null>(null);
   /** 会议记录 Modal 开合 */
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   /** 会议记录全文（读取中为 null） */
@@ -121,6 +137,38 @@ export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
       .catch(() => setInjectError(t('vc.briefInjectFailed')))
       .finally(() => setInjecting(false));
   }, [brief.markdown, injected, injecting, onSendText, t]);
+
+  /** 移除讨论：二次确认后删除卡片/会话/检查点，失败保留卡片并提示 */
+  const handleRemove = useCallback((): void => {
+    if (!onRemove || removing) {
+      return;
+    }
+    setRemoveError(null);
+    Modal.confirm({
+      title: t('vc.briefRemoveTitle'),
+      content: t('vc.briefRemoveContent'),
+      okText: t('vc.briefRemoveOk'),
+      cancelText: t('vc.briefRemoveCancel'),
+      okButtonProps: { danger: true },
+      centered: true,
+      getContainer: resolveConfirmContainer,
+      onOk: async () => {
+        setRemoving(true);
+        let ok = false;
+        try {
+          ok = (await onRemove()) === true;
+        } catch {
+          ok = false;
+        }
+        setRemoving(false);
+        if (!ok) {
+          setRemoveError(t('vc.briefRemoveFailed'));
+          // info 失败时保持确认框，便于用户直接重试或取消
+          throw new Error('remove-discussion-failed');
+        }
+      },
+    });
+  }, [onRemove, removing, t]);
 
   /** 节正文渲染（下一步行动渲染 checkbox，其余按行渲染文本） */
   const renderSectionBody = useCallback(
@@ -221,12 +269,14 @@ export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
           ))}
         </div>
       ) : null}
-      {!injected ? (
+      {!injected || onRemove ? (
         <div className="ref-vb-actions">
-          <button type="button" className="ref-vb-action" title={t('vc.briefOpenTranscript')} onClick={handleOpenTranscript}>
-            📄 {t('vc.briefOpenTranscript')}
-          </button>
-          {onSendText ? (
+          {!injected ? (
+            <button type="button" className="ref-vb-action" title={t('vc.briefOpenTranscript')} onClick={handleOpenTranscript}>
+              📄 {t('vc.briefOpenTranscript')}
+            </button>
+          ) : null}
+          {!injected && onSendText ? (
             <button
               type="button"
               className="ref-vb-action ref-vb-action--primary"
@@ -237,9 +287,28 @@ export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
               {injecting && <span className="ref-inline-spinner" aria-hidden="true" />}✓ {t('vc.briefConfirmInject')}
             </button>
           ) : null}
-          <button type="button" className="ref-vb-link" onClick={onContinue}>
-            {t('vc.briefContinue')}
-          </button>
+          {onRemove ? (
+            <button
+              type="button"
+              className="ref-vb-link ref-vb-link--remove"
+              disabled={removing}
+              aria-busy={removing}
+              onClick={handleRemove}
+            >
+              {removing && <span className="ref-inline-spinner" aria-hidden="true" />}
+              {t('vc.briefRemove')}
+            </button>
+          ) : null}
+          {!injected ? (
+            <button type="button" className="ref-vb-link ref-vb-link--continue" onClick={onContinue}>
+              {t('vc.briefContinue')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {removeError ? (
+        <div className="ref-vb-error" role="alert">
+          {removeError}
         </div>
       ) : null}
       {injectError ? (

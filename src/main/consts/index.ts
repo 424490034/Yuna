@@ -4,7 +4,9 @@ export enum IpcMainKey {
   MaxMainWindow = 'max-main-window',
   RestoreWindow = 'restore-window',
   ExitMainWindow = 'exit-main-window',
-  // info 桌宠拖动位移（渲染层 -> 主进程；按屏幕坐标增量移动窗口）
+  // info 桌宠拖动开始（渲染层 -> 主进程；记录光标与窗口起点）
+  PetDragStart = 'pet:drag-start',
+  // info 桌宠拖动位移（渲染层 -> 主进程；按光标位移移动实体小窗并跨屏夹取）
   PetMoveWindow = 'pet:move-window',
   // info 桌宠拖动落定（渲染层 invoke -> 主进程贴边判定并返回宠物位置）
   PetFinishDrag = 'pet:finish-drag',

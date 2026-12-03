@@ -4,6 +4,7 @@
  * 引擎/档位/语言落在 voice 域；开关与语言同步写 stt 域，保持既有语音输入链路兼容。
  */
 import { useCallback, useEffect, useState } from 'react';
+import { Button } from 'antd';
 import {
   DEFAULT_STT_SETTINGS,
   normalizeSttSettings,
@@ -11,12 +12,12 @@ import {
 } from '../../../../../../../../../shared/ide/sttSettings';
 import {
   DEFAULT_VOICE_STT_SETTINGS,
-  normalizeLocalSttTier,
   normalizeVoiceSttLanguage,
   normalizeVoiceSttSettings,
   type VoiceSttEngine,
   type VoiceSttSettings,
 } from '../../../../../../../../../shared/ide/voiceSttSettings';
+import { LOCAL_STT_MODELS } from '../../../../../../../../../shared/ide/localVoiceModels';
 import { useI18n } from '../../../i18n';
 import { VoidSelect } from '../../common/VoidSelect';
 import {
@@ -134,13 +135,12 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
     [voice, persistVoice],
   );
 
-  /** 切换本地模型档位 */
-  const handleModelChange = useCallback(
-    (value: string) => {
-      persistVoice({ ...voice, sttLocalModel: normalizeLocalSttTier(value) });
-    },
-    [voice, persistVoice],
-  );
+  /** 跳转本地模型管理页 */
+  const openLocalModels = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent('yuna-shell:openSettings', { detail: { nav: 'localModels' } }),
+    );
+  }, []);
 
   /** 切换识别语言（同步 voice 与 stt 域） */
   const handleLanguageChange = useCallback(
@@ -205,23 +205,20 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
       </FieldRow>
 
       <FieldRow>
-        <FieldLabel htmlFor="ref-settings-stt-model">
-          {t('settings.general.voiceInputModel')}
-        </FieldLabel>
-        <VoidSelect
-          id="ref-settings-stt-model"
-          ariaLabel={t('settings.general.voiceInputModel')}
-          value={voice.sttLocalModel}
-          onChange={handleModelChange}
-          options={[
-            { value: 'tiny', label: t('settings.general.voiceInputModelTiny') },
-            { value: 'base', label: t('settings.general.voiceInputModelBase') },
-            { value: 'small', label: t('settings.general.voiceInputModelSmall') },
-          ]}
-        />
+        <FieldLabel>{t('settings.general.voiceInputModel')}</FieldLabel>
+        <FieldHint>
+          {t('settings.general.voiceInputModelCurrent', {
+            model: LOCAL_STT_MODELS[voice.sttLocalModel].label,
+          })}
+        </FieldHint>
         {voice.sttEngine === 'local' ? (
-          <FieldHint>{t('settings.general.voiceInputModelHint')}</FieldHint>
+          <FieldHint>{t('settings.general.voiceInputModelManageHint')}</FieldHint>
         ) : null}
+        <ActionsRow>
+          <Button size="small" className="ref-settings-inline-btn" onClick={openLocalModels}>
+            {t('settings.localModels.manageButton')}
+          </Button>
+        </ActionsRow>
       </FieldRow>
 
       <FieldRow>

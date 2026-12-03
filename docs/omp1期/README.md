@@ -380,3 +380,33 @@
 
 > 第十期结论（十轮共 100 路只读调研收口）：npm `19.2.1` 已发布，worker 升级路径 A（npm 直装）恢复且成为首选，升级必改仅 3 处 + bun 1.4.5 一处环境阻断；第九期 P0 五项全部完成实施设计并修正波次（W1 升级先行→W2 并行四路→W3 根修）；性能回灌三大项全部有落点+设计+基线方案；交付体系（任务分解/验收 6 层/回滚/风险 15 条/债务 17 条）齐备。当前状态为探索与登记，不表示已实现。
 
+## 12. 第十一期（OMP `2c974c4c` 同步，19.2.1 → 19.4.0；分析 HEAD 19.4.1）
+
+| 文档 | 说明 |
+|---|---|
+| [66-第十一期OMP同步清单](./66-第十一期OMP同步清单.md) | 以 `0ba99d7b35` → `2c974c4c`（3560 commits / 6446 files）为基线，汇总 10 路功能面 + 1 路 Rust 专轨的 P0/P1/P2、破坏性变更、下游现状与待决门槛 |
+| [67-第十一期并行搬运计划](./67-第十一期并行搬运计划.md) | 10 路功能 + 1 路 Rust 的 worktree 布局、W0/W1/W2 波次、任务卡、合并顺序与门禁 |
+| [68-第十一期剩余可搬运功能清单](./68-第十一期剩余可搬运功能清单.md) | R7 剩余可搬运功能：11 轨约 95 项候选、建议立即约 29 项；含“模型自主安装 MCP”专项（方案 B / PR-16）与 N/A 复核 |
+| [69-第十一期排版与UI搬运设计](./69-第十一期排版与UI搬运设计.md) | R8 排版/UI 搬运：164 项映射、114 项新候选（去重 111）、46 项立即、Top20；OMP 结构 + yuna 令牌强制规则、T1–T10 令牌整改、PR 映射 |
+| [phase11-01-agent-core.md](./evidence/phase11-01-agent-core.md) | agent 主循环/恢复/重试/压缩编排/空闲投递 |
+| [phase11-02-tools-edit.md](./evidence/phase11-02-tools-edit.md) | 工具/编辑/执行面、catalog、job slug |
+| [phase11-03-ext-mcp-skills.md](./evidence/phase11-03-ext-mcp-skills.md) | 扩展/MCP/Skills/插件/Hooks |
+| [phase11-04-provider-auth.md](./evidence/phase11-04-provider-auth.md) | provider/model/auth/原生压缩/tokenizer |
+| [phase11-05-ai-package.md](./evidence/phase11-05-ai-package.md) | packages/ai 传输/流式/错误/类型 |
+| [phase11-06-catalog-omptype.md](./evidence/phase11-06-catalog-omptype.md) | catalog/omptype 身份键/thinking/价格 |
+| [phase11-07-agent-memory-compact.md](./evidence/phase11-07-agent-memory-compact.md) | agent/mnemopi/snapcompact 压缩与记忆 |
+| [phase11-08-infra-collab.md](./evidence/phase11-08-infra-collab.md) | utils/stats/wire/metaharness/collab-web |
+| [phase11-09-peripheral-sdk.md](./evidence/phase11-09-peripheral-sdk.md) | robomp/browser-relay/natives/sdk-rust/bazel |
+| [phase11-10-tui-delivery.md](./evidence/phase11-10-tui-delivery.md) | tui/docs/版本/打包/交付面 |
+| [phase11-11-rust-integration.md](./evidence/phase11-11-rust-integration.md) | Rust 环境安装实测、crates 工具面、下游 Rust 化候选与 diff PoC |
+
+> 第十一期结论：上游进入 19.4.x 且 Rust 面显著扩张，native 单 x64 addon 属未发版的 19.4.1（本轮保留双变体）；下游 worker 仍锁 19.2.1，升级为首要前置。Rust 工具链已在本机就绪（stable 1.100.1 + nightly-2026-11-08），推荐以 diff 作为首个 Rust 化 PoC。
+> **状态（2026-12-03）**：分析完成、决策已登记（D1 并行工作区升级 / D2 diff+tokenizer+grep+glob / D3 P0+P1 全量 / D4 12 worktree：00 集成 + 01..11），**本轮不执行搬运**，不创建 worktree、不改业务代码，待 Sir 下达启动指令后按 67 号执行。
+> **第二轮深挖（D01-D11）**：已在 `evidence/phase11-deep-*.md` 落档，覆盖 W0 跑批手册、Rust diff/tokenizer/grep/glob 设计、agent/压缩/MCP/provider/catalog/infra/RPC-UI 实施设计、未覆盖域与 Rust 构建验证。关键修正：npm 最新为 **19.4.0**（19.4.1 未发布），W0 目标改为 19.4.0；R1-R4 用现有 19.2.1 natives 即可（`omp-xfs` 184 passed、`omp-diff` 12 passed）。
+> **第三轮深挖（R3-01~R3-11）**：已在 `evidence/phase11-r3-*.md` 落档，覆盖上游测试参照、下游 Jest 基线（157 套件/1584 用例，1 个既有失败）、跨轨冲突矩阵与 13 个 PR 合并计划、W0 19.4.0 实证、Rust 适配设计与性能基线（R3 初测 diff 3.2–10x、token 1.5–3.4x、grep 4.8–5x、glob 9–17x；R4 复测 diff 3.2–12x、token 2.4x、grep 2.3x、glob 2.8x，以 R4-02 为准）。关键修正：**19.4.0 无 job slug、无 retainedPrompts，单 addon 仅在未发版的 19.4.1**；P0-02/P0-11 降级延后，retainedPrompts 转下游自研可选。
+> **第四轮深挖（R4-01~R4-11）**：已在 `evidence/phase11-r4-*.md` 落档。W0 19.4.0 在临时目录真跑成功（bun install + dump-tools + catalog 核对）；Rust 原型 diff/token/grep/glob 对拍全一致；净新增测试约 197 条；CHANGELOG 补录 7 项 P1；影响面约 220 文件；16 个灰度开关；安全门禁、六平台 CI、回滚与可观测清单已列。
+> **第五轮深挖（R5-01~R5-11）**：已在 `evidence/phase11-r5-*.md` 落档，聚焦实现前最后一公里：工具 schema 唯一破坏为 bash 删 `cwd`；提示模板引擎迁移（下游文案自持，不直接吸收）；目录 84→86 provider / 6236→6304 model 与凭据 schema v8→v9；依赖 zod 3→4、otel 2.9→3.1 等主版本跃迁；上游 17 项 BREAKING 但下游 45 个引用符号签名不变；会话 JSONL v3 双向兼容；MCP 5 处传输/OAuth 差异；循环/重试 12 条语义差异；25 条 adapter 契约（14 条新路由 / 30 个测试文件）；5 个测试夹具。Go/No-Go 判定 **Go（有条件启动 W0）**，P0-02/P0-11/retainedPrompts 仍 No-Go（R6-11 复核：web reader 在 19.4.0 已可用，非 No-Go）；风险 29 条（P0×5/P1×18）。本轮已修正 66/67 的版本、worktree、60K、`notify`、单 addon 归属等口径。
+> **第六轮深挖（R6-01~R6-11）**：已在 `evidence/phase11-r6-*.md` 落档，推进到可执行编排：PR 由 13 扩为 **16**（新增 LSP / MCP 媒体 / native 能力）；Wave1 P0 **81 用例**、Wave2 P1 **86 用例**；33 个类型项 + 8 个类型先行 PR；19 个错误 kind / 28 行重试矩阵；15 个崩溃场景 / 14 条不变量；addon 为 napi10 且仅 Bun 子进程加载；Rust 构建须 nightly-2026-11-08；20 个开关 / 31 组组合；25 个包体启动指标（addon +8.4MB）；符合性矩阵 86 行、缺口 12、就绪度 **80/100（Go 有条件）**。已修正 web reader 口径（19.4.0 可用）、基线 tag 与 CT-15 上界。
+> **第七轮再发现（R7-01~R7-11）**：已在 `evidence/phase11-r7-*.md` 落档，汇总见 [68-剩余可搬运功能清单](./68-第十一期剩余可搬运功能清单.md)。11 轨约 **95 项候选**、建议立即 **约 29 项**；专项确认上游无“模型自主安装并持久化 MCP”的现成工具（仅 `o2ctl mcp mount` 运行时段可经 bash 调用），推荐 **builtin MCP server 方案 + PR-16**，首版审批档、后续灰度全自主。其余高价值项：技能脚本审批门禁、目标续跑抑制、Fork 计费基线、AIU NULL≠0、fork 成本去重、commit 归一化/校验、跨 checkout 解析、relay 退避抖动。N/A 复核修正 6 处过时结论（web reader、collab、desktop、voice、shell/edit/AST、Bazel）。
+> **第八轮排版搬运（R8-01~R8-11）**：已在 `evidence/phase11-r8-*.md` 落档，汇总见 [69-排版与UI搬运设计](./69-第十一期排版与UI搬运设计.md)。共 **164 项排版映射**、**114 项新候选（去重 111）**、**46 项立即**、Top20；覆盖工具卡/Markdown/计划待办/审批错误/设置/MCP市场/会话压缩/状态主题。规则：**结构按 OMP、视觉按 yuna**（`--void-*` + 共享类，禁内联/硬编码），并列出 **T1–T10 令牌整改**（状态色重复、开关/徽标/toast 硬编码、完成态语义错位、diff 卡私色、token 双实现等）。另再扫描出 packages 13 项、crates 16 项，Top3 为 PTY 能力应答、容错 JSON、进程树终止。
+

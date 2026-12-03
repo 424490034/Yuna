@@ -1,12 +1,7 @@
 // info 知识库卡片列表（含右键移动分组与行内操作）
 import { useCallback } from 'react';
 import { Button, Dropdown, Empty, Spin, Tag } from 'antd';
-import {
-  DeleteOutlined,
-  EditOutlined,
-  FolderOutlined,
-  PlusOutlined,
-} from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, FolderOutlined } from '@ant-design/icons';
 import type { KnowledgeBaseModel, KnowledgeGroup } from '../../../apis/knowledgeTypes';
 import { SEARCH_MODE_LABEL } from './knowledgeUi';
 
@@ -26,13 +21,11 @@ interface KnowledgeListProps {
   onDelete: (base: KnowledgeBaseModel) => void;
   /** 移动到分组 */
   onMoveToGroup: (baseId: number, groupId?: string) => void;
-  /** 新建 */
-  onCreate: () => void;
 }
 
 /** 知识库卡片列表 */
 export function KnowledgeList(props: KnowledgeListProps) {
-  const { list, loading, groups, onOpenDetail, onEdit, onDelete, onMoveToGroup, onCreate } = props;
+  const { list, loading, groups, onOpenDetail, onEdit, onDelete, onMoveToGroup } = props;
 
   /** 构建移动分组菜单 */
   const buildMenu = useCallback(
@@ -58,11 +51,7 @@ export function KnowledgeList(props: KnowledgeListProps) {
   if (!loading && list.length === 0) {
     return (
       <div className="ref-kb-empty">
-        <Empty description="暂无知识库" image={Empty.PRESENTED_IMAGE_SIMPLE}>
-          <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>
-            新建知识库
-          </Button>
-        </Empty>
+        <Empty description="暂无知识库" image={Empty.PRESENTED_IMAGE_SIMPLE} />
       </div>
     );
   }

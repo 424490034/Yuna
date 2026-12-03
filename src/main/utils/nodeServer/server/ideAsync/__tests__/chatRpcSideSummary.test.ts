@@ -92,6 +92,34 @@ describe('chat:sideSummary 侧边对话摘要', () => {
     );
   });
 
+  it('多轮快照消息可直接生成摘要（不依赖 JSONL 回读）', async () => {
+    const parentId = await createMainThread();
+    await seedSession(parentId);
+    const side = (await chatRpc(
+      makeChatProps('threads:createSide', [{ parentThreadId: parentId }]),
+    )) as unknown as { ok: boolean; id?: string };
+    const sideId = side.id as string;
+    // info 直接向快照追加多轮（模拟已进行多轮、UI 已展示但会话文件可能滞后）
+    const snapshot = readSnapshot();
+    snapshot.messages[sideId] = [
+      ...(snapshot.messages[sideId] ?? []),
+      { id: 'm-u1', role: 'user', content: '侧栏第一问' },
+      { id: 'm-a1', role: 'assistant', content: '侧栏第一答' },
+      { id: 'm-u2', role: 'user', content: '侧栏第二问' },
+      { id: 'm-a2', role: 'assistant', content: '侧栏第二答' },
+    ];
+    mockedSummary.mockResolvedValue('侧栏摘要');
+
+    const result = (await chatRpc(
+      makeChatProps('chat:sideSummary', [{ threadId: sideId }]),
+    )) as unknown as { ok: boolean; summary?: string; error?: string };
+
+    expect(result.ok).toBe(true);
+    const call = mockedSummary.mock.calls[0]?.[0] as { transcriptText?: string };
+    expect(call.transcriptText).toContain('侧栏第二问');
+    expect(call.transcriptText).toContain('侧栏第二答');
+  });
+
   it('线程不存在返回 thread-not-found', async () => {
     const result = (await chatRpc(
       makeChatProps('chat:sideSummary', [{ threadId: 'no-such-thread' }]),

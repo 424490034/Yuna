@@ -163,6 +163,10 @@ export function ComposerRichInput({
 		if (!el) {
 			return;
 		}
+		// info 组合输入期间不写回受控内容，避免打断输入法候选与光标
+		if (focusedRef.current && composingRef.current) {
+			return;
+		}
 		const wire = segmentsToWireText(segments);
 		if (wire === '') {
 			if (el.innerHTML !== '') {
@@ -212,7 +216,23 @@ export function ComposerRichInput({
 		'PageDown',
 	]);
 
+	/** 组合结束：回读最终文本并恢复浮层与高度同步 */
+	const finalizeComposition = useCallback(() => {
+		emitFromDom();
+		const el = innerRef.current;
+		if (el) {
+			onRichInput(el);
+		}
+		if (el && onInputHeight) {
+			onInputHeight(el);
+		}
+	}, [emitFromDom, innerRef, onRichInput, onInputHeight]);
+
 	const handleInput = () => {
+		// info 组合输入期间只让输入法维护 DOM，提交组合后再统一回读/同步
+		if (composingRef.current) {
+			return;
+		}
 		emitFromDom();
 		const el = innerRef.current;
 		if (el) {
@@ -369,6 +389,8 @@ export function ComposerRichInput({
 				}}
 				onCompositionEnd={() => {
 					composingRef.current = false;
+					// info 等浏览器提交最终组合文本后再回读，避免读到候选态中间文本
+					queueMicrotask(finalizeComposition);
 				}}
 				onInput={handleInput}
 				onPaste={onPaste}

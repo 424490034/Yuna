@@ -65,6 +65,10 @@ export const AgentChatAcpStatusCard = memo(function AgentChatAcpStatusCard() {
   // info error 态：红卡 + 原因 + 重试（auth_required 附带打开编码 CLI 设置引导）
   if (state === 'error') {
     const isAuth = draft?.stateMessage ? /auth/i.test(draft.stateMessage) : false;
+    // info 未安装/适配器缺失同样给设置入口（重试会尝试自动补装）
+    const isNotInstalled = draft?.stateMessage
+      ? /未安装|not installed|ENOENT|not recognized|command not found/i.test(draft.stateMessage)
+      : false;
     return (
       <ConnectCard data-tone="error">
         <ConnectBadge data-tone="error" aria-hidden />
@@ -77,7 +81,7 @@ export const AgentChatAcpStatusCard = memo(function AgentChatAcpStatusCard() {
         >
           {t('agent.acp.status.retry')}
         </RetryButton>
-        {isAuth ? (
+        {isAuth || isNotInstalled ? (
           <RetryButton onClick={() => window.dispatchEvent(new CustomEvent('yuna-shell:openSettings', { detail: { nav: 'codeCli' } }))}>
             {t('agent.acp.status.openSettings')}
           </RetryButton>

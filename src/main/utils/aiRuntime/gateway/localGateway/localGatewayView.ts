@@ -13,7 +13,7 @@ export function buildGatewayView(
   status: LocalModelGatewayRuntimeStatus | undefined,
   availableHosts: string[],
 ): LocalModelGatewayView {
-  const resolved = status ?? { running, starting: false };
+  const resolved = status ?? { running, starting: false, providers: {} };
   return {
     ...config,
     status: { ...resolved, running },

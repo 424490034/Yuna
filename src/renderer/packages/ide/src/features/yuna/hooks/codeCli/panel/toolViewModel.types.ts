@@ -1,16 +1,16 @@
 // info 编码 CLI 每工具视图模型类型定义（从 hook 本体拆出保证单文件行数达标）
 import type {
   CliProviderConfig,
+  TerminalInfo,
 } from '../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../types/codeCli';
 import type { buildVersionCard } from './versionCard';
-import type { CodeCliCore } from '../useCodeCliCore';
+import type { ProviderMetaResolver } from './useCliPanelPure';
+import type { CodeCliModelMeta } from '../useConfigMetadata';
 import type { CodeToolMeta, VersionStatus } from '../types';
 
 // info 视图模型入参
 export interface ToolPanelViewModelOptions {
-  // info 目标工具 id（每个展开面板各持一份）
-  toolId: string;
   // info 弹窗挂载容器获取函数（Task 9/10 弹窗 getContainer 预留）
   getContainer?: () => HTMLElement | null;
 }
@@ -84,6 +84,14 @@ export interface ToolViewModel {
   versionStatus: VersionStatus;
   // info 版本卡行为开关
   versionCard: ReturnType<typeof buildVersionCard>;
+  // info 是否安装中
+  isInstalling: boolean;
+  // info 是否升级中
+  isUpgrading: boolean;
+  // info ACP 开关是否开启
+  acpEnabled: boolean;
+  // info 切换 ACP 开关
+  onToggleAcp: (next: boolean) => Promise<void>;
   // info 是否 provider-less 工具
   isProviderless: boolean;
   // info 当前启用模型展示名
@@ -95,7 +103,7 @@ export interface ToolViewModel {
   // info 当前启用 provider id
   currentProviderId: string | null;
   // info 解析供应商/模型展示名称
-  resolveProviderMeta: CodeCliCore['resolveProviderMeta'];
+  resolveProviderMeta: ProviderMetaResolver;
   // info 启用/停用操作中的 provider id
   togglingProviderId: string | null;
   // info 配置编辑面板编辑中的供应商
@@ -121,13 +129,13 @@ export interface ToolViewModel {
   // info 归属当前工具的安装/升级错误
   currentInstallError?: string;
   // info 模型目录
-  models: CodeCliCore['models'];
+  models: CodeCliModelMeta[];
   // info 生成按供应商过滤模型的函数
-  makeModelFilter: CodeCliCore['makeModelFilter'];
+  makeModelFilter: (providerId: string) => (model: CodeCliModelMeta) => boolean;
   // info 模型目录加载中
   modelsLoading: boolean;
   // info 可用终端列表
-  terminals: CodeCliCore['terminals'];
+  terminals: TerminalInfo[];
   // info 工作目录
   directory?: string;
   // info 所选终端
@@ -135,3 +143,4 @@ export interface ToolViewModel {
   // info 操作句柄全集
   handlers: ToolPanelHandlers;
 }
+

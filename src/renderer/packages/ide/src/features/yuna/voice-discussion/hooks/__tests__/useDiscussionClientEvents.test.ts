@@ -35,6 +35,31 @@ function makeStateEvent(sessionId?: string): DiscussionEvent {
 }
 
 describe('reduceDiscussionEvent 归属过滤（I2 多窗口）', () => {
+  it('旧会话快照（state.sessionId 不同）不覆盖当前会话历史', () => {
+    const state = buildCoreFromSnapshot(makeSnapshot('disc-a'));
+    // info 旧连接首帧可能无顶层 sessionId，必须按 state.sessionId 判归属
+    const foreignSnapshot = { type: 'snapshot', state: makeSnapshot('disc-b') } as DiscussionEvent;
+    expect(reduceDiscussionEvent(state, foreignSnapshot)).toBe(state);
+  });
+
+  it('当前会话快照（state.sessionId 相同）正常全量替换', () => {
+    const state = buildCoreFromSnapshot(makeSnapshot('disc-a'));
+    const sameSnapshot = { type: 'snapshot', state: makeSnapshot('disc-a') } as DiscussionEvent;
+    const next = reduceDiscussionEvent(state, sameSnapshot);
+    expect(next).not.toBe(state);
+    expect(next.snapshot?.sessionId).toBe('disc-a');
+  });
+
+  it('骨架期首帧快照允许建立基准（不被归属过滤丢弃）', () => {
+    const next = reduceDiscussionEvent(INITIAL_CORE_STATE, {
+      type: 'snapshot',
+      state: makeSnapshot('disc-a'),
+      sessionId: 'disc-a',
+    } as DiscussionEvent);
+    expect(next.snapshot?.sessionId).toBe('disc-a');
+    expect(next.phase).toBe('listening');
+  });
+
   it('快照会话 A 收到会话 B 归属事件不更新状态', () => {
     const state = buildCoreFromSnapshot(makeSnapshot('disc-a'));
 

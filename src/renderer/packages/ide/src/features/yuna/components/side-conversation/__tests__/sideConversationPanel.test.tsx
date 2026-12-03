@@ -67,6 +67,9 @@ const modelEntries: UserModelEntry[] = [
 function makeChatApi(overrides: Partial<SideConversationChatApi> = {}): SideConversationChatApi {
 	const send = jest.fn(() => Promise.resolve());
 	const stop = jest.fn(() => Promise.resolve());
+	const editResend = jest.fn(() => Promise.resolve());
+	const continueTurn = jest.fn(() => Promise.resolve());
+	const reload = jest.fn(() => Promise.resolve());
 	return {
 		messages: [],
 		liveStream: {
@@ -76,9 +79,11 @@ function makeChatApi(overrides: Partial<SideConversationChatApi> = {}): SideConv
 			blocks: { blocks: [] },
 		},
 		isStreaming: false,
+		streamStartedAt: null,
 		send: send as unknown as SideConversationChatApi['send'],
-		continueTurn: jest.fn(() => Promise.resolve()),
-		reload: jest.fn(() => Promise.resolve()),
+		editResend: editResend as unknown as SideConversationChatApi['editResend'],
+		continueTurn: continueTurn as unknown as SideConversationChatApi['continueTurn'],
+		reload: reload as unknown as SideConversationChatApi['reload'],
 		stop: stop as unknown as SideConversationChatApi['stop'],
 		...overrides,
 	};
@@ -116,6 +121,7 @@ function mountPanel(props: {
 				onClose={onCloseMock}
 				onSummaryInsert={props.onSummaryInsert ?? onSummaryInsertMock}
 				onNewThread={onNewThreadMock}
+				shell={undefined}
 			/>
 		</I18nProvider>,
 	);
@@ -146,6 +152,37 @@ it('渲染标题、上下文标签与消息列表（用户气泡 / 助手 ChatMa
 	expect(markdowns[0]?.dataset.thinking).toBe('先梳理上下文');
 	// info assistant 正文外壳与主对话同源：conversation-shared AssistantMessageBody
 	expect(markdowns[0]?.closest('.ref-msg-assistant-body')).not.toBeNull();
+});
+
+it('用户消息带 parts 时按技能标签渲染，不展示裸 ./slug 文本', () => {
+	const chat = makeChatApi({
+		messages: [
+			{
+				id: 'm-u1',
+				role: 'user',
+				content: './dynamic-ui 帮我看下',
+				parts: [
+					{ kind: 'skill_invoke', slug: 'dynamic-ui', name: '动态可视化' },
+					{ kind: 'text', text: ' 帮我看下' },
+				],
+			},
+		],
+	});
+	mountPanel({ chat });
+	expect(screen.getByText('动态可视化')).toBeInTheDocument();
+	expect(screen.queryByText('./dynamic-ui 帮我看下')).toBeNull();
+});
+
+it('持久化消息渲染操作栏（复制/重试本轮可用）', () => {
+	const chat = makeChatApi({
+		messages: [
+			{ id: 'm-u1', role: 'user', content: '问题' },
+			{ id: 'm-a1', role: 'assistant', content: '回答' },
+		],
+	});
+	mountPanel({ chat });
+	expect(screen.getAllByRole('button', { name: '复制' }).length).toBeGreaterThan(0);
+	expect(screen.getAllByRole('button', { name: '重试本轮' }).length).toBeGreaterThan(0);
 });
 
 it('空会话渲染空态文案', () => {

@@ -2,7 +2,6 @@ import path from 'node:path';
 import type { TorrentFileEntry } from '../utils/torrent';
 import {
   acquireBtInfoHashAdmission,
-  existingFilesConflict,
   inspectBtDuplicate,
   TorrentDuplicateConflictError,
   type BtDuplicatePolicy,
@@ -22,7 +21,7 @@ import {
   emitBtDuplicateConflict,
   loadBtDuplicateCandidates,
 } from './magnetMetadataRuntime';
-import { pickCopyDirectory } from './magnetMetadataOptions';
+import { buildBtIndexOut, pickAvailableOutputName } from './outputNaming';
 import { outputPathIdentity } from './outputPathIdentity';
 
 /** 种子添加引擎接口 */
@@ -81,44 +80,45 @@ export const resolveTorrentSelectedFiles = (
     : files.map((file) => file.index);
 };
 
+/** 种子输出命名方案 */
+interface BtOutputPlan {
+  /** 最终保存目录 */
+  targetDir: string;
+  /** 唯一根名称（单文件=文件名，多文件=根目录名） */
+  uniqueRoot: string;
+  /** index-out 条目（无冲突时为空） */
+  indexOut: string[];
+}
+
 /**
- * 解析最终保存目录
+ * 解析最终输出命名：同名时按 Chrome 风格自动加 (N)，避免直接报错
  * @param saveDir 基础目录
  * @param name 任务名称
  * @param multiFile 是否多文件任务
- * @param policy 去重策略
- * @param infoHash info hash
- * @returns 目标目录
+ * @param files 种子文件列表
+ * @returns 输出命名方案
  */
-const resolveTargetDir = async (
+const resolveOutputPlan = async (
   saveDir: string,
   name: string,
   multiFile: boolean,
-  policy: BtDuplicatePolicy,
-  infoHash: string,
-): Promise<string> => {
+  files: readonly TorrentFileEntry[],
+): Promise<BtOutputPlan> => {
   const conflict = await findBtOutputConflict(saveDir, name, multiFile);
   if (!conflict) {
-    return saveDir;
+    return { targetDir: saveDir, uniqueRoot: name, indexOut: [] };
   }
-  if (policy === 'create-copy') {
-    return pickCopyDirectory(
-      saveDir,
-      name,
-      async (directory) =>
-        (await findBtOutputConflict(directory, name, multiFile)) !== null,
-    );
-  }
-  emitBtDuplicateConflict({
-    reason: 'existing-files',
-    infoHash,
-    targetDir: outputPathIdentity(saveDir),
-    existingTaskId: null,
-    existingTaskName: conflict.existingPath,
-    existingTaskStatus: null,
-    canCreateCopy: true,
-  });
-  throw existingFilesConflict(infoHash, saveDir, conflict.existingPath);
+  const uniqueRoot = await pickAvailableOutputName(
+    name,
+    async (candidate) =>
+      (await findBtOutputConflict(saveDir, candidate, multiFile)) !== null,
+    multiFile ? 'folder' : 'file',
+  );
+  return {
+    targetDir: saveDir,
+    uniqueRoot,
+    indexOut: buildBtIndexOut(uniqueRoot, files, multiFile, name),
+  };
 };
 
 /**
@@ -181,15 +181,14 @@ export const addParsedBtTask = async (
     return withBtOutputAdmission([input.saveDir], async () => {
       await assertNoBtStorageOperationOverlap([input.saveDir]);
       // 在目录准入内重新解析，避免并发添加看到过期的冲突结果
-      const targetDir = await resolveTargetDir(
+      const plan = await resolveOutputPlan(
         input.saveDir,
         input.name,
         input.multiFile,
-        input.duplicatePolicy,
-        input.infoHash,
+        input.files,
       );
-      await assertNoBtStorageOperationOverlap([targetDir]);
-      const finalPath = path.join(targetDir, input.name);
+      await assertNoBtStorageOperationOverlap([plan.targetDir]);
+      const finalPath = path.join(plan.targetDir, plan.uniqueRoot);
       const reservationId = reserveBtOutput({
         gid: `pending:${input.infoHash}`,
         finalPath,
@@ -199,8 +198,15 @@ export const addParsedBtTask = async (
       try {
         const options: Record<string, unknown> = {
           ...(input.options ?? {}),
-          dir: targetDir,
+          dir: plan.targetDir,
         };
+        // info 冲突时用 index-out 重命名种子根，单文件改名、多文件换根目录
+        delete options.out;
+        delete options['index-out'];
+        delete options.indexOut;
+        if (plan.indexOut.length > 0) {
+          options['index-out'] = plan.indexOut;
+        }
         if (input.selectedFiles.length > 0) {
           options['select-file'] = input.selectedFiles.join(',');
         }

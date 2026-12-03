@@ -23,11 +23,15 @@
  * - 线程桥模式：回合经主对话 agent 线程（chat:send + 线程事件订阅）；delta 切句入 TTS、tool_call 广播 agent-working、done 入字幕流
  */
 
+import { mkdir, rm, stat } from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import type { DiscussionEvent } from '../../../../../../../shared/ide/discussionSettings';
 import type { DiscussionSessionState } from '../discussionSessionHost';
 import { discussionEventBus } from '../discussionEventBus';
 import { DiscussionSessionCore } from '../discussionSessionCore';
 import type { DiscussionThreadBridge, DiscussionThreadBridgeDeps } from '../discussionThreadBridge';
+import * as checkpointMod from '../checkpoint';
 
 /** mock STT 转写 */
 const mockTranscribe = jest.fn();
@@ -657,6 +661,100 @@ describe('DiscussionSessionCore', () => {
     expect(core.handleAction('setMuted', { sessionId, muted: true })).toEqual({ sessionId, phase: 'listening' });
     expect(core.getSnapshot(sessionId).muted).toBe(true);
     expect(core.getSnapshot(sessionId).depth).toBe(1);
+  });
+
+  it('removeSession → 会话移出表且不可恢复（移除讨论卡片）', async () => {
+    stubBridgeDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    await core.removeSession(sessionId);
+
+    expect(core.isActive(sessionId)).toBe(false);
+    expect(() => core.getSnapshot(sessionId)).toThrow('会话不存在');
+  });
+
+  it('handleAction cancel → 返回 closed + 会话移出表（X 关闭 = 取消讨论，不收敛不落盘）', async () => {
+    stubBridgeDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    const res = core.handleAction('cancel', { sessionId });
+    expect(res).toEqual({ sessionId, phase: 'closed' });
+    // info 会话已移出表：快照/isActive 均不可达
+    expect(core.isActive(sessionId)).toBe(false);
+    expect(() => core.getSnapshot(sessionId)).toThrow('会话不存在');
+    // info closed 态广播先于删除可达渲染层
+    const lastState = events.filter((e) => e.type === 'state').pop();
+    expect(lastState && 'phase' in lastState ? lastState.phase : undefined).toBe('closed');
+    // info 无收敛产物：无 brief-ready 事件、无 checkpoint error
+    expect(events.some((e) => e.type === 'brief-ready')).toBe(false);
+  });
+
+  it('cancel 在收敛在途时介入：收敛完成后不落盘不广播 brief-ready（竞态守卫）', async () => {
+    stubBridgeDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    // info 进入收敛（end 置 converging）
+    core.handleAction('end', { sessionId });
+    expect(core.getSnapshot(sessionId).phase).toBe('converging');
+
+    // info 收敛在途时取消：会话移出表
+    const res = core.handleAction('cancel', { sessionId });
+    expect(res).toEqual({ sessionId, phase: 'closed' });
+    expect(() => core.getSnapshot(sessionId)).toThrow('会话不存在');
+
+    // info 收敛 promise resolve 后：不落盘不产卡（会话已不在表，守卫直接放弃）
+    await flushMicro(30);
+    expect(events.some((e) => e.type === 'brief-ready')).toBe(false);
+  });
+
+  it('cancel 落在写盘窗口：检查点文件被撤销且不广播 brief-ready（落盘后二次守卫）', async () => {
+    stubBridgeDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    // info 检查点临时目录（守卫撤销目标，绝对路径避免误删）
+    const tmpDir = path.join(os.tmpdir(), 'disc-cancel-race-test', sessionId);
+    await mkdir(tmpDir, { recursive: true });
+
+    // info 劫持 writeCheckpoint：挂起不写盘，释放时机由测试控制
+    const spy = jest.spyOn(checkpointMod, 'writeCheckpoint');
+    let releaseWrite!: () => void;
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    spy.mockImplementation(async (input) => {
+      await writeGate;
+      void input;
+      return {
+        dir: ['.yuna', 'discussions', sessionId].join('/'),
+        briefPath: path.join(tmpDir, 'brief.md'),
+        discussionPath: path.join(tmpDir, 'discussion.md'),
+        metaPath: path.join(tmpDir, 'meta.json'),
+      };
+    });
+
+    try {
+      // info 收敛推进至写盘挂起（generateBrief 静态回退已 resolve）
+      core.handleAction('end', { sessionId });
+      await flushMicro(10);
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      // info 写盘挂起期间取消：会话移出表
+      core.handleAction('cancel', { sessionId });
+      expect(() => core.getSnapshot(sessionId)).toThrow('会话不存在');
+
+      // info 写盘完成：落盘后二次守卫撤销检查点目录并放弃 brief-ready
+      releaseWrite();
+      await flushMicro(30);
+      await expect(stat(tmpDir)).rejects.toThrow();
+      expect(events.some((e) => e.type === 'brief-ready')).toBe(false);
+    } finally {
+      spy.mockRestore();
+      await rm(path.dirname(tmpDir), { recursive: true, force: true });
+    }
   });
 
   it('多会话隔离（两个 sessionId 互不干扰）', async () => {

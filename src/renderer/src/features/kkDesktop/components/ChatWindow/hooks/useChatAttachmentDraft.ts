@@ -4,7 +4,7 @@
  * 落盘成功后记录 { attachmentId, relPath, sha256 }，发送时由调用方随本轮派发；
  * 失败原因由附件控制器回显，不静默。
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   usePetAttachment,
   type PetAttachmentRef,
@@ -17,6 +17,8 @@ export interface PendingChatAttachment {
   name: string;
   /** 落盘引用 */
   ref: PetAttachmentRef;
+  /** 本地缩略图预览地址 */
+  previewUrl: string;
 }
 
 /** hook 返回值 */
@@ -52,25 +54,52 @@ export const useChatAttachmentDraft = (): ChatAttachmentDraftController => {
   const attachment = usePetAttachment();
   /** 待发送附件 */
   const [pending, setPending] = useState<PendingChatAttachment | null>(null);
+  /** 当前预览 URL（替换时释放上一张） */
+  const previewRef = useRef('');
+  /** 附件选择代数（清空/换图后忽略旧落盘响应） */
+  const acceptSeqRef = useRef(0);
 
-  /** 落盘图片（失败原因留在控制器） */
+  /** 释放预览 URL */
+  const revokePreview = useCallback(() => {
+    if (previewRef.current) {
+      URL.revokeObjectURL(previewRef.current);
+      previewRef.current = '';
+    }
+  }, []);
+
+  /** 卸载时释放预览 URL */
+  useEffect(() => revokePreview, [revokePreview]);
+
+  /** 落盘图片（失败原因留在控制器；成功前先出本地缩略图） */
   const accept = useCallback(
     (file: File) => {
+      setPending(null);
+      revokePreview();
+      acceptSeqRef.current += 1;
+      const seq = acceptSeqRef.current;
+      const previewUrl = URL.createObjectURL(file);
+      previewRef.current = previewUrl;
       void attachment.saveFromFile(file).then((ref) => {
-        if (!ref) {
+        if (seq !== acceptSeqRef.current) {
           return;
         }
-        setPending({ name: file.name, ref });
+        if (!ref) {
+          revokePreview();
+          return;
+        }
+        setPending({ name: file.name, ref, previewUrl });
       });
     },
-    [attachment],
+    [attachment, revokePreview],
   );
 
   /** 取消待发送附件 */
   const clear = useCallback(() => {
+    acceptSeqRef.current += 1;
     setPending(null);
+    revokePreview();
     attachment.clearError();
-  }, [attachment]);
+  }, [attachment, revokePreview]);
 
   /** 本轮派发参数（图片引用；sha256 供主进程指纹校验） */
   const buildPayload = useCallback((): PetChatAttachment | undefined => {

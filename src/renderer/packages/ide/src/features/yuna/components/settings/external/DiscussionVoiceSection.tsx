@@ -195,6 +195,13 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
     (kind === 'stt' ? stt.baseUrl : tts.baseUrl) || '-'
   }`;
 
+  /** 跳转本地模型管理页 */
+  const openLocalModels = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent('yuna-shell:openSettings', { detail: { nav: 'localModels' } }),
+    );
+  }, []);
+
   return (
     <section className="ref-discussion-voice-block" ref={attachRoot}>
       <h3 className="ref-discussion-voice-title">{blockTitle}</h3>
@@ -231,7 +238,20 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
           </button>
         </div>
       ) : (
-        <p className="ref-discussion-voice-hint">{idleHint}</p>
+        <>
+          <p className="ref-discussion-voice-hint">{idleHint}</p>
+          {activeMode === 'local' ? (
+            <div className="ref-discussion-voice-actions">
+              <button
+                type="button"
+                className="ref-discussion-voice-test-btn"
+                onClick={openLocalModels}
+              >
+                {t('settings.localModels.manageButton')}
+              </button>
+            </div>
+          ) : null}
+        </>
       )}
       {/* info 在线配置抽屉：沿用同一 onChange，保持即时落盘语义 */}
       <SettingsOverlayDrawer

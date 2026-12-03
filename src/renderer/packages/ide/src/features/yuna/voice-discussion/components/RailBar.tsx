@@ -33,7 +33,7 @@ interface RailBarProps {
   /** Pending 变更（pending 态显示呼吸点 + 第五行确认卡） */
   pending: PendingFrameChange | null;
   /** 确认根问题变更 */
-  onConfirmPending: (changeId: string, accept: boolean) => void;
+  onConfirmPending: (changeId: string, accept: boolean) => void | Promise<void>;
 }
 
 /** RailBar 组件 */
@@ -77,17 +77,18 @@ export function RailBar({ rail, depth, modelLabel, pending, onConfirmPending }: 
         </span>
         <span className="ref-vc-rail-chip">{t('vc.depthChip', { depth })}</span>
         {modelLabel.length > 0 && <span className="ref-vc-rail-chip ref-vc-rail-chip--model">{modelLabel}</span>}
-        <span
-          className={`ref-vc-rail-chip ref-vc-rail-chip--persist${rail?.persisted ? '' : ' is-warn'}`}
-          title={rail?.persisted ? t('vc.persisted') : t('vc.persistFailed')}
-        >
-          {rail?.persisted ? '✓' : '⚠'}
-        </span>
+        {rail?.persisted ? (
+          <span className="ref-vc-rail-chip ref-vc-rail-chip--persist" title={t('vc.persisted')}>
+            ✓
+          </span>
+        ) : null}
         <span className="ref-vc-rail-chev" aria-hidden="true">▾</span>
       </button>
       {expanded && (
         <div className="ref-vc-rail-rows">
-          {hasPending && pending && <PendingCard pending={pending} onConfirm={onConfirmPending} compact />}
+          {hasPending && pending && (
+            <PendingCard key={pending.id} pending={pending} onConfirm={onConfirmPending} compact />
+          )}
           {rows.map((row) => (
             <button
               key={row.key}

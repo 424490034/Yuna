@@ -370,8 +370,8 @@ function estimateMessageImageTokens(
 }
 
 /**
- * 组合器草稿片段 token 估算（不含历史正文）：
- * 主进程权威用量只覆盖已落库历史，草稿尚未发送，需渲染层本地补齐后再叠加到权威值上。
+ * 计算输入区草稿片段的 token 估算（不含历史消息）
+ * 仅在权威用量只覆盖历史、输入区草稿尚未发送时用于渲染层本地补齐。
  */
 export function computeComposerDraftEstimate(
   segments: ReadonlyArray<ComposerSegment>,
@@ -380,6 +380,29 @@ export function computeComposerDraftEstimate(
   return {
     tokens: textTokensFromStats(estimateComposerSegmentsTextStats(segments)) + imageEst.tokens,
     confidence: imageEst.confidence,
+  };
+}
+
+/**
+ * 仅估算历史消息 token（不含输入草稿）。
+ * 供输入区按「消息引用变化」缓存，避免每次按键/输入法合成更新都重扫整段历史。
+ */
+export function computeMessageContextUsedEstimate(
+  messages: ReadonlyArray<{ role?: 'user' | 'assistant'; content: string; parts?: UserMessagePart[] }>,
+): ContextEstimate {
+  const textTokens = textTokensFromStats(estimateMessagesTextStats(messages));
+  const imageEst = estimateMessageImageTokens(messages);
+  return {
+    tokens: textTokens + imageEst.tokens,
+    confidence: imageEst.tokens > 0 ? imageEst.confidence : 'high',
+  };
+}
+
+/** 合并历史消息与输入草稿估算（token 相加，置信度取较低档） */
+export function mergeContextEstimates(a: ContextEstimate, b: ContextEstimate): ContextEstimate {
+  return {
+    tokens: a.tokens + b.tokens,
+    confidence: downgradeConfidence(a.confidence, b.confidence),
   };
 }
 
@@ -396,21 +419,13 @@ export function computeComposerContextUsedEstimate(args: {
 	/** 已知非消息前缀（system prompt + 工具定义）估算：回退时补齐，避免与主进程权威口径数量级跳变 */
 	nonMessagePrefixTokens?: number;
 }): ContextEstimate {
-	const messageTextTokens = textTokensFromStats(estimateMessagesTextStats(args.messages));
-	const messageImageEst = estimateMessageImageTokens(args.messages);
-	const composerTextTokens = textTokensFromStats(estimateComposerSegmentsTextStats(args.composerSegments));
-	const composerImageEst = estimateComposerSegmentsImageTokens(args.composerSegments);
-	const hasImages = messageImageEst.tokens > 0 || composerImageEst.tokens > 0;
 	const prefixTokens = Math.max(0, args.nonMessagePrefixTokens ?? 0);
+	const merged = mergeContextEstimates(
+		computeMessageContextUsedEstimate(args.messages),
+		computeComposerDraftEstimate(args.composerSegments),
+	);
 	return {
-		tokens:
-			messageTextTokens +
-			messageImageEst.tokens +
-			composerTextTokens +
-			composerImageEst.tokens +
-			prefixTokens,
-		confidence: hasImages
-			? downgradeConfidence(messageImageEst.confidence, composerImageEst.confidence)
-			: 'high',
+		tokens: merged.tokens + prefixTokens,
+		confidence: merged.confidence,
 	};
 }

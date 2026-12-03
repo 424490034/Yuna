@@ -24,6 +24,9 @@ jest.mock('../../../apis/sideConversationApi', () => ({
 jest.mock('../../../utils/sideConversationStorage', () => ({
 	shouldSkipDeleteConfirm: jest.fn(() => false),
 	setSkipDeleteConfirm: jest.fn(),
+	loadSidePanelWidth: jest.fn(() => 420),
+	saveSidePanelWidth: jest.fn(),
+	DEFAULT_SIDE_PANEL_WIDTH: 420,
 }));
 
 // info i18n 打桩：直接回显键名
@@ -67,6 +70,7 @@ jest.mock('../SideConversationTabs', () => ({
 
 // info Host 打桩：透传 open 标记与子内容
 jest.mock('../SideConversationHost', () => ({
+	SIDE_HOST_MIN_WIDTH: 380,
 	SideConversationHost: (props: { open: boolean; children: ReactNode }) => (
 		<div data-testid="side-host" data-open={String(props.open)}>
 			{props.children}

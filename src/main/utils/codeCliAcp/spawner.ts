@@ -50,6 +50,11 @@ export interface AcpProcessHandle {
 
 // info spawn ACP 子进程（windowsHide 隐藏控制台窗口）
 export function spawnAcpProcess(spec: CliSpawnSpec, platform: NodeJS.Platform): AcpProcessHandle {
+  // info [acp-timing] spawn 命令与 PATH 诊断（仅 YUNA_ACP_TIMING=1 时输出）
+  if (process.env.YUNA_ACP_TIMING === '1') {
+    // eslint-disable-next-line no-console
+    console.warn(`[acp-timing] spawn ${spec.command} ${spec.args.join(' ')} cwd=${spec.cwd} path=${String(spec.env.PATH ?? '').slice(0, 300)}`);
+  }
   const child = cpSpawn(spec.command, spec.args, {
     cwd: spec.cwd,
     // info 非 Windows：detached 建立独立进程组（kill 用 -pid 组发信号）
@@ -73,6 +78,12 @@ export function spawnAcpProcess(spec: CliSpawnSpec, platform: NodeJS.Platform): 
   child.once('exit', () => {
     exited = true;
     exitSignal?.();
+  });
+  // info [acp-timing] spawn 失败诊断（仅 YUNA_ACP_TIMING=1 时输出）
+  child.once('error', (error: Error) => {
+    if (process.env.YUNA_ACP_TIMING !== '1') return;
+    // eslint-disable-next-line no-console
+    console.warn(`[acp-timing] spawn:error ${spec.command}: ${error.message}`);
   });
 
   const kill = async (): Promise<void> => {

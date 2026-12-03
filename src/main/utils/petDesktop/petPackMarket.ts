@@ -19,6 +19,7 @@ import { promisify } from 'node:util';
 import { app } from 'electron';
 
 import { aria2DownloadToFile, type Aria2DownloadProgress } from '../aiRuntime/downloadCenter/aria2Download';
+import { resolvePetMarketAssetsRoot } from './petAssetPaths';
 
 /** gunzip 异步化 */
 const gunzipAsync = promisify(gunzip);
@@ -179,11 +180,6 @@ function userPetRoot(): string {
 /** 分包 tgz 缓存目录（userData/pet-packs-cache） */
 function packCacheRoot(): string {
   return path.join(app.getPath('userData'), 'pet-packs-cache');
-}
-
-/** 内置 config/avatar 资源目录（app.getAppPath()/assets/pet-packs/ai-sisters） */
-function builtinMarketAssetsRoot(): string {
-  return path.join(app.getAppPath(), 'assets', 'pet-packs', 'ai-sisters');
 }
 
 /** tar 头部单条目解析结果 */
@@ -368,8 +364,8 @@ export async function installPack(
 
 /** 写入 config（社区形状适配为我们契约 + 保留用户偏好）与 avatar 到 userData/pet */
 function writePackConfigAndAvatar(petRoot: string, petId: string): void {
-  /** 内置资源目录 */
-  const assetsRoot = builtinMarketAssetsRoot();
+  /** 内置资源目录（打包态 resources/assets，开发态 appPath/assets） */
+  const assetsRoot = resolvePetMarketAssetsRoot();
   /** 内置 config 原文 */
   const srcConfigPath = path.join(assetsRoot, `${petId}-config.json`);
   /** 头像源 */

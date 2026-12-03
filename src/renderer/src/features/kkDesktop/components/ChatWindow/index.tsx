@@ -1,209 +1,96 @@
 /**
- * ChatWindow — 桌宠对话窗（桌宠窗内浮层：历史列表 + 输入区 + 记忆清理）。
+ * ChatWindow — 桌宠快速对话弹框外壳（定位避让 + 外部关闭）。
  *
- * 发送只派发 PET_CHAT_SEND_EVENT，由既有事件监听方统一执行一轮对话（气泡/动作/念出），
- * 本组件经 PET_CHAT_REPLY_EVENT 与 memory:list 刷新自己的列表，因此不会双份发送。
+ * 输入/附件/发送状态在 useQuickChatComposer，界面在 QuickChatBody；回复统一走桌宠气泡。
  */
-import React, { useCallback, useMemo, useState } from 'react';
-import { ChatMessageList } from './components/ChatMessageList';
-import { ChatComposer } from './components/ChatComposer';
-import { useChatMemoryWindow } from './hooks/useChatMemoryWindow';
-import { useChatSendState } from './hooks/useChatSendState';
-import { useChatAttachmentDraft, pickFirstImage } from './hooks/useChatAttachmentDraft';
-import {
-  ChatHeader,
-  ChatHint,
-  ChatHintDanger,
-  ChatShell,
-  ChatTitle,
-  HeaderButton,
-} from './chatWindow.styles';
-
-/** 浮层坐标兜底（主进程铺放槽为空时贴左上角留白） */
-const FALLBACK_POSITION = { x: 40, y: 48 };
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { computePetPopupPosition } from '../WhalePet/utils/popupPlacement';
+import { useQuickChatComposer } from './hooks/useQuickChatComposer';
+import { QuickChatBody } from './components/QuickChatBody';
+import { QuickChatShell } from './quickChat.styles';
 
 /** 组件入参 */
 export interface ChatWindowProps {
-  /** 实例 id（记忆与对话归属） */
+  /** 实例 id（对话归属） */
   petId: string;
   /** 是否打开 */
   open: boolean;
   /** 关闭回调 */
   onClose: () => void;
-  /** 浮层左上角窗口内坐标（主进程铺放槽；缺省兜底） */
-  position?: { x: number; y: number };
-  /** 记忆轮数（画线阈值；缺省取 10） */
-  memoryRounds?: number;
-  /** 存活实例 id 清单（残留记忆判定） */
-  alivePetIds?: string[];
+  /** 宠物窗口内矩形（弹框按该位置自动选边） */
+  pet: { x: number; y: number; size: number };
 }
 
-/** 桌宠对话窗 */
-export const ChatWindow: React.FC<ChatWindowProps> = ({
-  petId,
-  open,
-  onClose,
-  position,
-  memoryRounds = 10,
-  alivePetIds = ['main'],
-}) => {
-  /** 二次确认删除的轮次 ts（null=未进入确认） */
-  const [confirmTs, setConfirmTs] = useState<number | null>(null);
-  /** 记忆操作进行中（清空/清理残留防重复） */
-  const [busy, setBusy] = useState(false);
+/** 桌宠快速对话弹框 */
+export const ChatWindow: React.FC<ChatWindowProps> = ({ petId, open, onClose, pet }) => {
+  /** 弹框引用 */
+  const shellRef = useRef<HTMLDivElement>(null);
+  /** 弹框落点 */
+  const [position, setPosition] = useState({ left: pet.x, top: pet.y });
+  /** 输入控制器 */
+  const composer = useQuickChatComposer({ petId, open, onClose });
 
-  /** 记忆控制器（列表/删除/清空/残留） */
-  const memory = useChatMemoryWindow({ petId, alivePetIds, active: open });
-  /** 发送态（派发总线 + 本轮收尾回显） */
-  const sendState = useChatSendState({ petId, active: open });
-  /** 待发送图片（选文件/拖拽/粘贴） */
-  const attachmentDraft = useChatAttachmentDraft();
-
-  /** 发送：附件随本轮派发，成功后清空附件标记 */
-  const handleSend = useCallback(
-    (text: string) => {
-      sendState.send(text, attachmentDraft.buildPayload());
-      attachmentDraft.clear();
-    },
-    [sendState, attachmentDraft],
-  );
-
-  /** 选中图片落盘 */
-  const handlePickFile = useCallback(
-    (file: File) => {
-      attachmentDraft.accept(file);
-    },
-    [attachmentDraft],
-  );
-
-  /** 粘贴图片（仅取剪贴板首个图片） */
-  const handlePaste = useCallback(
-    (event: React.ClipboardEvent<HTMLDivElement>) => {
-      /** 剪贴板图片文件 */
-      const file = pickFirstImage(event.clipboardData?.files);
-      if (!file) {
-        return;
-      }
-      event.preventDefault();
-      handlePickFile(file);
-    },
-    [handlePickFile],
-  );
-
-  /** 拖拽图片到窗内（仅取首个图片） */
-  const handleDrop = useCallback(
-    (event: React.DragEvent<HTMLDivElement>) => {
-      /** 拖入图片文件 */
-      const file = pickFirstImage(event.dataTransfer?.files);
-      if (!file) {
-        return;
-      }
-      event.preventDefault();
-      handlePickFile(file);
-    },
-    [handlePickFile],
-  );
-
-  /** 删除一轮（首次点进入确认态，二次点才执行） */
-  const handleDeleteRound = useCallback(
-    (ts: number) => {
-      if (confirmTs !== ts) {
-        setConfirmTs(ts);
-        return;
-      }
-      setConfirmTs(null);
-      void memory.deleteRound(ts);
-    },
-    [confirmTs, memory],
-  );
-
-  /** 删除按钮文案（确认态显示「确认删除？」） */
-  const deleteLabel = useCallback(
-    (ts: number) => (confirmTs === ts ? '确认删除？' : '删除'),
-    [confirmTs],
-  );
-
-  /** 清空当前实例记忆 */
-  const handleClearAll = useCallback(() => {
-    if (busy) {
+  /** 实测尺寸后按宠物位置选边避让 */
+  useLayoutEffect(() => {
+    if (!open) {
       return;
     }
-    setBusy(true);
-    void memory.clearAll().finally(() => setBusy(false));
-  }, [busy, memory]);
-
-  /** 清理已删宠物残留记忆 */
-  const handleClearResidual = useCallback(() => {
-    if (busy) {
+    const shell = shellRef.current;
+    if (!shell) {
       return;
     }
-    setBusy(true);
-    void memory.clearResidual().finally(() => setBusy(false));
-  }, [busy, memory]);
+    const rect = shell.getBoundingClientRect();
+    const next = computePetPopupPosition({
+      pet,
+      size: { width: rect.width, height: rect.height },
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    });
+    setPosition((prev) =>
+      prev.left === next.left && prev.top === next.top ? prev : { left: next.left, top: next.top },
+    );
+  }, [open, pet, composer.width, composer.inputHeight, composer.hint, composer.error, composer.pendingAttachment]);
 
-  /** 浮层坐标（主进程铺放槽缺省兜底） */
-  const layout = position ?? FALLBACK_POSITION;
-
-  /** 头部提示与危险态 */
-  const hintText = sendState.sendError || attachmentDraft.error || memory.error;
-  /** 常规提示文案 */
-  const normalHint = useMemo(
-    () => `记忆最近 ${memoryRounds} 轮 · 共 ${memory.history.length} 条`,
-    [memoryRounds, memory.history.length],
-  );
+  /** 点击外部 / Escape 关闭 */
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handlePointerDown = (event: MouseEvent): void => {
+      if (shellRef.current?.contains(event.target as Node)) {
+        return;
+      }
+      onClose();
+    };
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [open, onClose]);
 
   if (!open) {
     return null;
   }
 
   return (
-    <ChatShell
-      $x={layout.x}
-      $y={layout.y}
+    <QuickChatShell
+      ref={shellRef}
+      $left={position.left}
+      $top={position.top}
+      $width={composer.width}
       data-pet-hit
       data-chat-window
-      onPaste={handlePaste}
-      onDrop={handleDrop}
+      onPaste={composer.handlePaste}
+      onDrop={composer.handleDrop}
       onDragOver={(event) => event.preventDefault()}
     >
-      <ChatHeader>
-        <ChatTitle>和桌宠聊聊</ChatTitle>
-        {hintText ? (
-          <ChatHintDanger data-chat-hint>{hintText}</ChatHintDanger>
-        ) : (
-          <ChatHint data-chat-hint>{normalHint}</ChatHint>
-        )}
-        {memory.residualIds.length > 0 && (
-          <HeaderButton type="button" disabled={busy} onClick={handleClearResidual}>
-            清理残留({memory.residualIds.length})
-          </HeaderButton>
-        )}
-        <HeaderButton
-          type="button"
-          disabled={busy || memory.history.length === 0}
-          onClick={handleClearAll}
-        >
-          清空
-        </HeaderButton>
-        <HeaderButton type="button" onClick={onClose}>
-          关闭
-        </HeaderButton>
-      </ChatHeader>
-      <ChatMessageList
-        history={memory.history}
-        memoryRounds={memoryRounds}
-        sending={sendState.sending}
-        onDeleteRound={handleDeleteRound}
-        deleteLabel={deleteLabel}
-      />
-      <ChatComposer
-        sending={sendState.sending}
-        pendingAttachmentName={attachmentDraft.pending?.name ?? null}
-        attachmentError={attachmentDraft.error}
-        onPickFile={handlePickFile}
-        onClearAttachment={attachmentDraft.clear}
-        onSend={handleSend}
-      />
-    </ChatShell>
+      <QuickChatBody composer={composer} />
+    </QuickChatShell>
   );
 };

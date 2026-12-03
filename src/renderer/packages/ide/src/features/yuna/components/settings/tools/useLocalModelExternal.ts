@@ -4,9 +4,9 @@
 import { useCallback } from 'react';
 import { message } from 'antd';
 import type { TFunction } from '../../../i18n/types';
-import {
-  DEFAULT_LOCAL_TTS_MODEL,
-  type LocalSttTier,
+import type {
+  LocalSttTier,
+  LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
 import { useYunaWindowPick } from '../../../apis/filee';
 import { buildQuery } from './localModelsModel';
@@ -14,7 +14,6 @@ import {
   useLocalModelClearExternal,
   useLocalModelImport,
 } from './localModelsApi';
-import type { TtsModelChoice } from '../../../utils/ttsEngineSettings';
 import type {
   LocalModelKind,
   LocalModelQuery,
@@ -27,8 +26,8 @@ export interface LocalModelExternalInput {
   t: TFunction;
   /** 当前 STT 档位 */
   sttTier: LocalSttTier;
-  /** 当前 TTS 模型 */
-  ttsModel: TtsModelChoice;
+  /** 当前 TTS 本地模型 */
+  ttsModel: LocalTtsModelId;
   /** 应用状态快照 */
   applySnapshot: (kind: LocalModelKind, payload: LocalModelStatusPayload) => void;
   /** 刷新单个模型状态 */
@@ -43,16 +42,13 @@ export interface LocalModelExternalActions {
   clearExternal: (kind: LocalModelKind) => Promise<void>;
 }
 
-/** 解析查询参数（Edge 选择不影响其他类型） */
+/** 解析查询参数 */
 function resolveQuery(
   kind: LocalModelKind,
   sttTier: LocalSttTier,
-  ttsModel: TtsModelChoice,
+  ttsModel: LocalTtsModelId,
 ): LocalModelQuery {
-  if (kind === 'tts' && ttsModel === 'edge') {
-    return { kind, modelId: DEFAULT_LOCAL_TTS_MODEL };
-  }
-  return buildQuery(kind, sttTier, ttsModel === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : ttsModel);
+  return buildQuery(kind, sttTier, ttsModel);
 }
 
 /** 本地模型外部目录操作 Hook */
@@ -65,9 +61,6 @@ export function useLocalModelExternal(input: LocalModelExternalInput): LocalMode
   /** 选择并登记外部目录 */
   const importExternal = useCallback(
     async (kind: LocalModelKind): Promise<void> => {
-      if (kind === 'tts' && ttsModel === 'edge') {
-        return;
-      }
       const picked = await pickDirectory({
         data: { mode: 'open', kind: 'directory', title: t('settings.localModels.externalPickTitle') },
       });

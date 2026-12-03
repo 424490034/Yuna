@@ -123,6 +123,7 @@ describe('discussionEventsHandler SSE 行为', () => {
     expect(events).toHaveLength(1);
     expect(events[0].type).toBe('snapshot');
     expect(events[0].state).toBeNull();
+    expect(events[0].sessionId).toBe('');
     expect(getSnapshotMock).not.toHaveBeenCalled();
   });
 
@@ -138,6 +139,7 @@ describe('discussionEventsHandler SSE 行为', () => {
     expect(events).toHaveLength(1);
     expect(events[0].type).toBe('snapshot');
     expect(events[0].state).toEqual(snapshot);
+    expect(events[0].sessionId).toBe('disc-42');
   });
 
   it('sessionId 对应会话不存在回 state null（不抛错）', async () => {
@@ -153,6 +155,7 @@ describe('discussionEventsHandler SSE 行为', () => {
     expect(events).toHaveLength(1);
     expect(events[0].type).toBe('snapshot');
     expect(events[0].state).toBeNull();
+    expect(events[0].sessionId).toBe('disc-gone');
   });
 
   it('publish 后收到对应 data 行', async () => {

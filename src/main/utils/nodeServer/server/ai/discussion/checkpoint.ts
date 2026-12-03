@@ -1,6 +1,6 @@
 // info 语音讨论检查点落盘：<工作区根>/.yuna/discussions/<sessionId>/（brief.md + discussion.md + meta.json）
 // info 工作区根解析走 workspaceSnapshotStore 全局快照（与 workspaceRpc 同源）；测试可注入 workspaceRoot
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   DesignBrief,
@@ -90,6 +90,28 @@ function buildMeta(input: WriteCheckpointInput): string {
 /** 计算会话目录相对路径（统一正斜杠便于跨端展示） */
 function relativeDir(sessionId: string): string {
   return ['.yuna', 'discussions', sessionId].join('/');
+}
+
+/** 会话 id 是否可安全用作目录名（限定服务端生成的 disc-* 形态，阻断路径穿越） */
+function isSafeSessionId(sessionId: string): boolean {
+  return /^disc-[A-Za-z0-9-]+$/.test(sessionId) && path.basename(sessionId) === sessionId;
+}
+
+/**
+ * 删除会话检查点目录（不存在按已删除处理；工作区根缺失时跳过）。
+ * 非法 sessionId 直接忽略，避免误删工作区其他目录。
+ */
+export async function removeCheckpoint(sessionId: string, workspaceRoot?: string): Promise<void> {
+  if (!isSafeSessionId(sessionId)) {
+    return;
+  }
+  let root: string;
+  try {
+    root = resolveWorkspaceRoot(workspaceRoot);
+  } catch {
+    return;
+  }
+  await rm(path.join(root, '.yuna', 'discussions', sessionId), { recursive: true, force: true });
 }
 
 /**

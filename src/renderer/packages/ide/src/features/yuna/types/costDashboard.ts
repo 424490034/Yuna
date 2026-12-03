@@ -72,6 +72,8 @@ export type CostDashboardDetailRow = CostMoneyBuckets & {
 	threadId: string;
 	mode: string;
 	purpose: string;
+	gatewayId?: string;
+	gatewayName?: string;
 	tokens: CostTokenBuckets;
 };
 

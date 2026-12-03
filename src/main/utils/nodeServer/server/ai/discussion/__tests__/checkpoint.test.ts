@@ -11,11 +11,11 @@
  * - 根缺省时走默认解析（无根抛错）
  */
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { DesignBrief, DiscussionMessage, DiscussionRail } from '../../../../../../../shared/ide/discussionSettings';
-import { writeCheckpoint } from '../checkpoint';
+import { removeCheckpoint, writeCheckpoint } from '../checkpoint';
 
 /** 构造 rail */
 function makeRail(): DiscussionRail {
@@ -159,5 +159,21 @@ describe('writeCheckpoint', () => {
         elapsedSec: 0,
       }),
     ).rejects.toThrow();
+  });
+
+  it('removeCheckpoint 删除会话目录，非法 id 不误删', async () => {
+    await writeCheckpoint({
+      sessionId: 'disc-ck',
+      brief: makeBrief(),
+      messages: [],
+      rail: makeRail(),
+      depth: 1,
+      elapsedSec: 0,
+      workspaceRoot: root,
+    });
+    await removeCheckpoint('disc-ck', root);
+    await expect(stat(path.join(root, '.yuna', 'discussions', 'disc-ck'))).rejects.toThrow();
+    // info 非法 id（路径穿越）静默忽略，不触碰其他目录
+    await expect(removeCheckpoint('../evil', root)).resolves.toBeUndefined();
   });
 });

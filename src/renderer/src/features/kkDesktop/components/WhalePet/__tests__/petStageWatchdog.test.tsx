@@ -152,7 +152,7 @@ it('播放停滞 3s 后触发 onEnded 恰一次', () => {
   expect(onEnded).toHaveBeenCalledTimes(1);
 });
 
-it('canplay 5s 未就绪触发兜底淡入', () => {
+it('canplay 5s 未就绪回退旧画面并结束播放', () => {
   const onEnded = jest.fn();
   const { controller } = renderStage();
   const incoming = getVideoB();
@@ -169,10 +169,10 @@ it('canplay 5s 未就绪触发兜底淡入', () => {
   act(() => {
     jest.advanceTimersByTime(5000);
   });
-  // info 兜底触发：播入视频强制淡入并压暗旧画面
-  expect(incoming.style.opacity).toBe('1');
-  expect(outgoing.style.opacity).toBe('0');
-  expect(onEnded).not.toHaveBeenCalled();
+  // info 兜底触发：播入失败保持旧画面，并结束本次播放
+  expect(incoming.style.opacity).toBe('0');
+  expect(outgoing.style.opacity).not.toBe('0');
+  expect(onEnded).toHaveBeenCalledTimes(1);
 });
 
 it('已就绪但仍暂停时重试 play 并在停滞阈值后兜底续播', () => {

@@ -146,6 +146,26 @@ describe('threads:createSide / threads:listSide 侧边对话', () => {
     expect(emptyList.threads).toEqual([]);
   });
 
+  it('新建侧边对话读取消息不补中断失败占位', async () => {
+    const parentId = await createMainThread();
+    await seedSession(parentId, 1);
+    const created = (await chatRpc(
+      makeChatProps('threads:createSide', [{ parentThreadId: parentId }]),
+    )) as unknown as { ok: boolean; id?: string };
+    const sideId = created.id as string;
+
+    const result = (await chatRpc(makeChatProps('threads:messages', [sideId]))) as unknown as {
+      ok: boolean;
+      messages?: Array<{ role: string; content: string }>;
+    };
+
+    expect(result.ok).toBe(true);
+    const messages = result.messages ?? [];
+    // info 注入的上下文用户消息不应被误判为中断轮，不应出现失败助手占位
+    expect(messages.some((m) => m.role === 'assistant')).toBe(false);
+    expect(messages.every((m) => !m.content.includes('中断轮未产出可读文本'))).toBe(true);
+  });
+
   it('父线程不存在时明确报错', async () => {
     const result = (await chatRpc(
       makeChatProps('threads:createSide', [{ parentThreadId: 'no-such-parent' }]),

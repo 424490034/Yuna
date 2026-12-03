@@ -2,9 +2,15 @@
 
 import fs from 'node:fs';
 import ffmpeg from 'fluent-ffmpeg';
+import { getFfmpegPath } from '../../../node/ffmpeg';
 
 /** 解码输入为 16kHz 单声道 f32le PCM 临时文件 */
 export function decodeToPcm(inputPath: string, outputPath: string): Promise<void> {
+  // info 优先使用本地模型包 ffmpeg，未命中时保持 fluent-ffmpeg 默认解析
+  const { ffmpegPath } = getFfmpegPath();
+  if (ffmpegPath) {
+    ffmpeg.setFfmpegPath(ffmpegPath);
+  }
   return new Promise((resolve, reject) => {
     ffmpeg(inputPath)
       .audioChannels(1)

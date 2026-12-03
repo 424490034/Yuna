@@ -3,7 +3,6 @@ import { parseTorrentMetadata, type TorrentFileEntry } from '../utils/torrent';
 import { extractMagnetInfoHash } from './btInfoHash';
 import {
   acquireBtInfoHashAdmission,
-  existingFilesConflict,
   inspectBtDuplicate,
   TorrentDuplicateConflictError,
   type BtDuplicatePolicy,
@@ -21,9 +20,9 @@ import {
 import {
   buildFinalAddOptions,
   buildMetadataAddOptions,
-  pickCopyDirectory,
   resolveSelectedFiles,
 } from './magnetMetadataOptions';
+import { buildBtIndexOut, pickAvailableOutputName } from './outputNaming';
 import {
   type FinalizeMagnetMetadataInput,
   type MagnetMetadataDeps,
@@ -430,13 +429,9 @@ export class MagnetMetadataManager {
         async () => {
           await assertNoBtStorageOperationOverlap([saveDir]);
           // 在目录准入内重新解析，避免并发确认看到过期的冲突结果
-          const targetDir = await this.resolveTargetDir(
-            session,
-            saveDir,
-            policy,
-          );
-          await assertNoBtStorageOperationOverlap([targetDir]);
-          const finalPath = path.join(targetDir, session.name);
+          const plan = await this.resolveOutputPlan(session, saveDir);
+          await assertNoBtStorageOperationOverlap([plan.targetDir]);
+          const finalPath = path.join(plan.targetDir, plan.uniqueRoot);
           reservationId = reserveBtOutput({
             gid: `pending:${session.gid}`,
             finalPath,
@@ -449,9 +444,13 @@ export class MagnetMetadataManager {
           }
           const options = buildFinalAddOptions(
             session.options,
-            targetDir,
+            plan.targetDir,
             selectedFiles,
           );
+          // info 冲突时用 index-out 重命名种子根，单文件改名、多文件换根目录
+          if (plan.indexOut.length > 0) {
+            options['index-out'] = plan.indexOut;
+          }
           // 尽量复用元数据任务 GID，使下载列表中的任务身份保持稳定
           options.gid = session.gid;
           return engine.addTorrent({
@@ -491,52 +490,43 @@ export class MagnetMetadataManager {
   }
 
   /**
-   * 解析最终目标目录
+   * 解析最终输出命名：同名时按 Chrome 风格自动加 (N)
    * @param session 元数据会话
    * @param saveDir 保存目录
-   * @param policy 去重策略
-   * @returns 目标目录
+   * @returns 输出命名方案
    */
-  private async resolveTargetDir(
+  private async resolveOutputPlan(
     session: MetadataSession,
     saveDir: string,
-    policy: BtDuplicatePolicy,
-  ): Promise<string> {
-    if (policy === 'create-copy') {
-      const conflict = await findBtOutputConflict(
-        saveDir,
-        session.name,
-        session.multiFile,
-      );
-      if (!conflict) {
-        return saveDir;
-      }
-      return pickCopyDirectory(
-        saveDir,
-        session.name,
-        async (directory) =>
-          (await findBtOutputConflict(
-            directory,
-            session.name,
-            session.multiFile,
-          )) !== null,
-      );
-    }
+  ): Promise<{ targetDir: string; uniqueRoot: string; indexOut: string[] }> {
     const conflict = await findBtOutputConflict(
       saveDir,
       session.name,
       session.multiFile,
     );
-    if (conflict) {
-      const error = existingFilesConflict(
-        session.infoHash,
-        saveDir,
-        conflict.existingPath,
-      );
-      this.deps.emit('bt-duplicate-conflict', error.conflict);
-      throw error;
+    if (!conflict) {
+      return { targetDir: saveDir, uniqueRoot: session.name, indexOut: [] };
     }
-    return saveDir;
+    const uniqueRoot = await pickAvailableOutputName(
+      session.name,
+      async (candidate) =>
+        (await findBtOutputConflict(
+          saveDir,
+          candidate,
+          session.multiFile,
+        )) !== null,
+      session.multiFile ? 'folder' : 'file',
+    );
+    return {
+      targetDir: saveDir,
+      uniqueRoot,
+      indexOut: buildBtIndexOut(
+        uniqueRoot,
+        session.files,
+        session.multiFile,
+        session.name,
+      ),
+    };
   }
 
   /**

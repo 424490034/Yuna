@@ -10,6 +10,7 @@ import {
 import type { CodeCliConfigs, CodeCliToolState } from '../../../../../../../../shared/types/codeCli';
 import { IpcMainKey } from '../../../../../../../../main/consts';
 import { useEventDrivenRefresh } from '../useEventDrivenRefresh';
+import { deepEqualJson } from './store/codeCliStable';
 
 // info 兜底轮询间隔：安装/升级事件到达即时刷新，轮询仅兜底丢事件
 const CONFIG_FALLBACK_MS = 30000;
@@ -76,9 +77,11 @@ export function useCodeCliSettings() {
     await writeQueueRef.current;
     try {
       const res = await fetchConfigsLite();
-      if (res.data?.data) {
-        setConfigs(res.data.data);
-        configsRef.current = res.data.data;
+      const loaded = res.data?.data;
+      // info 同值跳过：轮询快照与本地一致时不触发重渲染
+      if (loaded && !deepEqualJson(loaded, configsRef.current)) {
+        setConfigs(loaded);
+        configsRef.current = loaded;
       }
     } catch {
       // info 拉取失败静默，等待下一次事件或兜底轮询
@@ -100,7 +103,8 @@ export function useCodeCliSettings() {
     await writeQueueRef.current;
     const res = await fetchConfigs();
     const loaded = res.data?.data;
-    if (loaded) {
+    // info 同值跳过：全量配置与本地一致时不触发重渲染
+    if (loaded && !deepEqualJson(loaded, configsRef.current)) {
       setConfigs(loaded);
       configsRef.current = loaded;
     }
@@ -109,7 +113,8 @@ export function useCodeCliSettings() {
   // info 后端配置加载完成后同步到本地状态
   useEffect(() => {
     const loaded = configsRes.data?.data;
-    if (loaded) {
+    // info 同值跳过：首查/重查结果与本地一致时不触发重渲染
+    if (loaded && !deepEqualJson(loaded, configsRef.current)) {
       setConfigs(loaded);
       configsRef.current = loaded;
     }

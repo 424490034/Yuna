@@ -9,12 +9,13 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
 import { useIdeVoiceSpeak } from '../../../../../apis/ai/ideVoice';
-import { DEFAULT_ANIMATIONS } from '../consts/animationConfig';
+import type { PetAnimations } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { PET_MENU_ACTION_EVENT, type PetMenuActionDetail } from '../petMenuModel';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { playVoiceCue } from '../utils/voiceCue';
 import { announceWhisperVoice, type PetVoiceSpeakOptions } from '../utils/voiceAnnounce';
+import { selectWhisperPool } from '../utils/packAnimationPools';
 import { PET_DEFAULT_PERSONA, resolvePetPersona } from './petChatModel';
 import { usePetChat } from './usePetChat';
 
@@ -61,6 +62,8 @@ export interface UsePetWhisperOptions {
   enabled?: boolean;
   /** 周期秒（缺省读 eventsRefreshSec.whisper） */
   intervalSec?: number;
+  /** 当前素材包动画清单（碎碎念演出池按包选择） */
+  animations?: PetAnimations | null;
   /** pack 级人设（实例级 whisperPrompt 优先） */
   persona?: string;
   /** 当下环境行（城市/天气；可空） */
@@ -219,7 +222,7 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
           return;
         }
         /** 演出动画（events.whisper 池随机一段） */
-        const nextAnim = pickRandomAvoidRepeat(DEFAULT_ANIMATIONS.events.whisper, lastAnimRef.current);
+        const nextAnim = pickRandomAvoidRepeat(selectWhisperPool(optionsRef.current.animations), lastAnimRef.current);
         if (nextAnim) {
           lastAnimRef.current = nextAnim;
           optionsRef.current.playAnimation(nextAnim);

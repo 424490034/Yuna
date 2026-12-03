@@ -16,6 +16,8 @@ import { OPENCLAW_PROVIDER_ID_PREFIX, resolvePlatformAccountKey, providerOAuthUs
 import { ModelsProviderEditDrawer } from './ModelsProviderEditDrawer';
 import { ModelsProviderManageActions } from './ModelsProviderManageActions';
 import { ModelsProviderSummary } from './ModelsProviderSummary';
+import { ModelsProviderInfo } from './ModelsProviderInfo';
+import type { OpenClawAccountItem } from '../../../hooks/useOpenClawAccounts';
 import type { ProviderDiscoverState } from './useProviderDiscover';
 import { ModelsProviderModelsList } from './ModelsProviderModelsList';
 
@@ -43,6 +45,8 @@ export interface ModelsProviderCardProps {
 	openclawDefaultAccountId: string;
 	/** 平台账户 id → 厂商类型映射（图标解析用） */
 	openclawAccountTypes: Map<string, string>;
+	/** 平台账户列表（只读信息区凭证/多模态/协议展示用） */
+	openclawAccounts?: OpenClawAccountItem[];
 	/** 模型发现状态 */
 	discoverState?: ProviderDiscoverState;
 	/** 渲染进程 shell */
@@ -94,6 +98,7 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 		globalProviderIdentity,
 		openclawDefaultAccountId,
 		openclawAccountTypes,
+		openclawAccounts,
 		discoverState,
 		shell,
 		locale,
@@ -111,6 +116,11 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 		? props.providerIdentityOverrides?.[provider.id]
 		: provider.providerIdentity;
 	const platformAccountKey = useMemo(() => resolvePlatformAccountKey(provider), [provider]);
+	// info 平台账户原始数据（只读信息区展示凭证掩码 / 多模态 / 协议用）
+	const platformAccount = useMemo(
+		() => openclawAccounts?.find((account) => account.id === platformAccountKey),
+		[openclawAccounts, platformAccountKey],
+	);
 	const oauthUsage = providerOAuthUsageDisplay(provider, locale, t);
 	// info 策略键：平台提供商按账户 id、本地提供商按 provider id（与主进程断言候选一致）
 	const policyKey = platformAccountKey ?? provider.id;
@@ -171,16 +181,28 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 									onDelete={confirmDeletePlatformProvider}
 								/>
 							) : null}
-							{/* info 身份/代理/策略编辑统一收敛到抽屉，页面不再内联铺开可编辑字段 */}
-							<div className="ref-settings-ocp-actions ref-settings-ocp-row-manage">
-								<button
-									type="button"
-									className="ref-settings-add-model ref-settings-add-model--small"
-									onClick={() => setProviderEditOpen(true)}
-								>
-									{t('settings.openclawEditBtn')}
-								</button>
-							</div>
+							{/* info 平台提供商编辑统一走平台账户表单（ManageActions），本地提供商编辑走配置抽屉 */}
+							{!isPlatformManaged ? (
+								<div className="ref-settings-ocp-actions ref-settings-ocp-row-manage">
+									<button
+										type="button"
+										className="ref-settings-add-model ref-settings-add-model--small"
+										onClick={() => setProviderEditOpen(true)}
+									>
+										{t('settings.openclawEditBtn')}
+									</button>
+								</div>
+							) : null}
+							{/* info 只读配置信息区：以纯文字展示当前配置，编辑统一收敛到弹层 */}
+							<ModelsProviderInfo
+								provider={provider}
+								isPlatformManaged={isPlatformManaged}
+								platformAccount={platformAccount}
+								proxyMode={proxyMode}
+								proxyUrl={props.providerProxyOverrideUrl(provider)}
+								identityPreset={identityPreset}
+								policy={providerPolicy}
+							/>
 						</div>
 						{oauthUsage ? (
 							<div className={`ref-settings-oauth-usage ref-settings-oauth-usage--${oauthUsage.tone}`}>
@@ -210,23 +232,25 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 					</div>
 				</div>
 			</div>
-			{/* info 提供商身份/代理/策略编辑抽屉（本地与平台共用；平台凭证只读） */}
-			<ModelsProviderEditDrawer
-				open={providerEditOpen}
-				provider={provider}
-				isPlatformManaged={isPlatformManaged}
-				identityPreset={identityPreset}
-				globalProviderIdentity={globalProviderIdentity}
-				identityOverrideSource={identityOverrideSource}
-				policy={providerPolicy}
-				proxyMode={proxyMode}
-				providerProxyOverrideUrl={props.providerProxyOverrideUrl}
-				onPatchProvider={props.onPatchProvider}
-				onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
-				onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
-				onPolicyChange={handlePolicyChange}
-				onClose={() => setProviderEditOpen(false)}
-			/>
+			{/* info 本地提供商身份/代理/策略编辑抽屉（平台提供商编辑走平台账户表单，不再渲染本抽屉） */}
+			{!isPlatformManaged ? (
+				<ModelsProviderEditDrawer
+					open={providerEditOpen}
+					provider={provider}
+					isPlatformManaged={isPlatformManaged}
+					identityPreset={identityPreset}
+					globalProviderIdentity={globalProviderIdentity}
+					identityOverrideSource={identityOverrideSource}
+					policy={providerPolicy}
+					proxyMode={proxyMode}
+					providerProxyOverrideUrl={props.providerProxyOverrideUrl}
+					onPatchProvider={props.onPatchProvider}
+					onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
+					onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
+					onPolicyChange={handlePolicyChange}
+					onClose={() => setProviderEditOpen(false)}
+				/>
+			) : null}
 		</li>
 	);
 }

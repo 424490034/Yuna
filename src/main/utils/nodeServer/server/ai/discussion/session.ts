@@ -7,7 +7,7 @@ import { discussionSessionCore } from './discussionSessionCore';
 /** 会话指令请求 */
 export interface DiscussionSessionRequest {
   /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 / setModerator 主持人模式开关 / confirmPending 确认根问题变更 / resume 恢复活跃会话 / attach 上行文本附件 */
-  action: 'start' | 'end' | 'depth' | 'setMuted' | 'setModerator' | 'confirmPending' | 'resume' | 'attach';
+  action: 'start' | 'end' | 'cancel' | 'remove' | 'depth' | 'setMuted' | 'setModerator' | 'confirmPending' | 'resume' | 'attach';
   /** 发起窗口 id（start 必填：主进程据此派发主对话线程 chat:send） */
   yunaWinId?: string;
   /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */
@@ -76,6 +76,20 @@ async function discussionSessionHandler(
       requireParam(sessionId, 'sessionId');
       const { phase } = discussionSessionCore.handleAction('end', { sessionId });
       return { ok: true, sessionId, snapshot: { ...discussionSessionCore.getSnapshot(sessionId!), phase } };
+    }
+
+    // info 取消讨论（X 右上角关闭）：中止会话不收敛不落盘（逻辑在动作层 cancelSession）；会话已移出表故无快照
+    case 'cancel': {
+      requireParam(sessionId, 'sessionId');
+      discussionSessionCore.handleAction('cancel', { sessionId });
+      return { ok: true, sessionId, snapshot: null };
+    }
+
+    // info 彻底移除讨论：删除会话 + 检查点文件（卡片移除入口；失败抛错供渲染层保留卡片重试）
+    case 'remove': {
+      requireParam(sessionId, 'sessionId');
+      await discussionSessionCore.removeSession(sessionId!);
+      return { ok: true, sessionId, snapshot: null };
     }
 
     // info 切讨论深度

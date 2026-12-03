@@ -100,6 +100,33 @@ function sessionNotFound(base: { code?: number; data?: unknown }, message: strin
   return { ...base, kind: 'session_not_found', retryable: false, message: message || 'CLI 会话已失效' };
 }
 
+// info 启动阶段失败分类：spawn ENOENT/命令不存在归 not_installed，认证归 auth_required，超时归 timeout
+// info 启动错误常为 Node spawn 文本（无 JSON-RPC code），需在进入会话前给出可操作分类
+export function classifyAcpStartFailure(
+  error: unknown,
+  context?: { cliId?: string; adapterBin?: string },
+): AcpErrorInfo {
+  const message = error instanceof Error ? error.message : String(error);
+  const target = context?.adapterBin || context?.cliId || 'CLI';
+  // info 可执行文件缺失（Windows 的 not recognized 与 POSIX 的 command not found 同归）
+  if (/ENOENT|not recognized|command not found|no such file/i.test(message)) {
+    return {
+      kind: 'not_installed',
+      retryable: true,
+      message: `${target} 未安装或安装不完整：${message}`,
+    };
+  }
+  // info 认证失败（部分 CLI 直接在 spawn/握手阶段返回）
+  if (/auth|authentication|unauthorized|401/i.test(message)) {
+    return { kind: 'auth_required', retryable: false, message };
+  }
+  // info 超时（握手/启动窗口）
+  if (/timeout|timed out/i.test(message)) {
+    return { kind: 'timeout', retryable: true, message };
+  }
+  return classifyAcpError({ message });
+}
+
 // info 归一分类底层错误
 export function classifyAcpError(input: AcpErrorInput): AcpErrorInfo {
   const code = input.code;

@@ -15,6 +15,21 @@ export const MESSAGES_SCROLL_TO_BOTTOM_BUTTON_DISTANCE_PX = 180;
 const MESSAGES_THREAD_OPEN_SETTLE_DELAY_MS = 420;
 const MESSAGES_THREAD_OPEN_SETTLE_MID_DELAY_MS = 180;
 
+/** 内容塌缩后恢复贴底的观察窗口：塌缩后高度回升（如 Brief 卡延迟挂载）时在此窗口内自动拉回 */
+const SCROLL_SHRINK_RECOVERY_WINDOW_MS = 2000;
+/** 塌缩钳制伪影保护窗口：窗口内停在原始 max 的滚动事件视为浏览器钳制，不改贴底意图 */
+const SCROLL_SHRINK_ARTIFACT_WINDOW_MS = 500;
+
+/** 内容塌缩恢复凭据：记录塌缩量、时刻与当时的贴底意图 */
+type ScrollShrinkRecovery = {
+	/** 塌缩掉的像素数 */
+	deltaPx: number;
+	/** 塌缩被观测到的时刻（performance.now） */
+	at: number;
+	/** 塌缩发生时是否处于贴底跟随意图 */
+	pinned: boolean;
+};
+
 /** 平滑贴底收敛的最大帧数（约 1.5s，兜底裁剪/惰性布局持续增长） */
 export const MESSAGES_SMOOTH_CONVERGE_MAX_FRAMES = 90;
 
@@ -130,7 +145,8 @@ export function measureContentBottomGeometry(
 		[
 			'.ref-msg-row-measure[data-msg-index]',
 			'.ref-msg-row-measure[data-preflight-for]',
-			'.ref-msg-row-measure[data-content-bottom]',
+			// info 尾部非消息内容（语音讨论 Brief 卡等）单独标记：纳入内容底，否则贴底目标偏低会与用户拖拽打架
+			'[data-content-bottom]',
 		].join(', ')
 	);
 	if (contentBottomRows.length === 0) {
@@ -305,6 +321,12 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	const programmaticBottomScrollTimerRef = useRef<number | null>(null);
 	const messagesTrackScrollHeightRef = useRef(0);
 	const messagesViewportClientHeightRef = useRef(0);
+	/** 视口 scrollHeight 跟踪（ResizeObserver 内更新，用于内容塌缩检测） */
+	const messagesViewportScrollHeightRef = useRef(0);
+	/** 最近一次内容塌缩记录：null 表示无未决塌缩 */
+	const scrollShrinkRecoveryRef = useRef<ScrollShrinkRecovery | null>(null);
+	/** 最近一次用户真实输入时刻（wheel/touch/pointer），塌缩恢复期间有输入则不自动拉底 */
+	const lastUserInputAtRef = useRef(0);
 	/** 内容底几何缓存：布局签名不变时复用，滚动过程不再 querySelectorAll/测 rect */
 	const contentBottomGeometryCacheRef = useRef<{
 		key: string;
@@ -378,9 +400,23 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			if (!el) {
 				return;
 			}
-			const effectiveSource =
-				source === 'user' && programmaticBottomScrollRef.current ? 'programmatic' : source;
 			const rawMetrics = measureMessagesScroll(el);
+			// 浏览器钳制伪影保护：内容塌缩（如回合结束补高移除、卡片收起）导致 scrollHeight
+			// 缩水时，浏览器会把 scrollTop 钳到新 max 并派发 isTrusted 滚动事件。这不是用户
+			// 滚动，不能据此把贴底意图打死——塌缩之后 Brief 卡等内容会把高度补回来，届时
+			// 需要保持跟随。判定条件：存在未决塌缩记录 + 处于保护窗口 + 当前停在原始 max。
+			const pendingRecovery = scrollShrinkRecoveryRef.current;
+			const isClampArtifact =
+				source === 'user' &&
+				pendingRecovery != null &&
+				performance.now() - pendingRecovery.at <= SCROLL_SHRINK_ARTIFACT_WINDOW_MS &&
+				rawMetrics.clampedTop >= rawMetrics.maxScroll - 1;
+			const effectiveSource =
+				source === 'user' && programmaticBottomScrollRef.current
+					? 'programmatic'
+					: isClampArtifact
+						? 'layout'
+						: source;
 			const track = messagesTrackRef.current;
 			const contentMaxScroll = resolveContentBottomFromGeometry(
 				el,
@@ -453,6 +489,12 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				getContentBottomGeometry(el, track),
 				{ protectActivePreflight: options.protectActivePreflight ?? awaitingReplyRef.current }
 			);
+			// info 防回拉保险：视口已在内容底之下（尾部存在 Brief 卡等非消息高度）时不再向上拉回，
+			// 否则程序化贴底会与用户拖拽到底的操作反复打架，表现为拖到底就上跳、按住不停闪烁
+			if (el.scrollTop > targetScroll) {
+				syncMessagesScrollState('programmatic');
+				return true;
+			}
 			if (behavior === 'auto') {
 				el.scrollTop = targetScroll;
 			} else {
@@ -595,6 +637,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		setShowScrollToBottomButton(false);
 		messagesTrackScrollHeightRef.current = 0;
 		messagesViewportClientHeightRef.current = 0;
+		messagesViewportScrollHeightRef.current = 0;
+		scrollShrinkRecoveryRef.current = null;
 		// info 切换会话：清空内容底几何缓存，下一帧按新布局重测
 		contentBottomGeometryCacheRef.current = null;
 		if (messagesScrollToBottomRafRef.current !== null) {
@@ -753,6 +797,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		}
 		messagesTrackScrollHeightRef.current = track.scrollHeight;
 		messagesViewportClientHeightRef.current = outer.clientHeight;
+		messagesViewportScrollHeightRef.current = outer.scrollHeight;
 		if (pinMessagesToBottomRef.current) {
 			scheduleMessagesScrollToBottom();
 		}
@@ -760,12 +805,37 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		const ro = new ResizeObserver(() => {
 			const nextTrackHeight = track.scrollHeight;
 			const nextViewportHeight = outer.clientHeight;
+			const nextViewportScrollHeight = outer.scrollHeight;
+			const prevViewportScrollHeight = messagesViewportScrollHeightRef.current;
 			const trackChanged =
 				Math.abs(nextTrackHeight - messagesTrackScrollHeightRef.current) > 1;
 			const viewportChanged =
 				Math.abs(nextViewportHeight - messagesViewportClientHeightRef.current) > 1;
+			const scrollDelta = nextViewportScrollHeight - prevViewportScrollHeight;
 			messagesTrackScrollHeightRef.current = nextTrackHeight;
 			messagesViewportClientHeightRef.current = nextViewportHeight;
+			messagesViewportScrollHeightRef.current = nextViewportScrollHeight;
+			if (scrollDelta <= -1) {
+				// 内容塌缩：记录恢复凭据。塌缩会把 scrollTop 钳到新 max（视口上移、贴底意图
+				// 可能被打死），之后 Brief 卡等延迟挂载会把高度补回来，届时按凭据恢复跟随。
+				scrollShrinkRecoveryRef.current = {
+					deltaPx: -scrollDelta,
+					at: performance.now(),
+					pinned: pinMessagesToBottomRef.current,
+				};
+			} else if (scrollDelta >= 1 && scrollShrinkRecoveryRef.current != null) {
+				const recovery = scrollShrinkRecoveryRef.current;
+				scrollShrinkRecoveryRef.current = null;
+				const now = performance.now();
+				if (
+					recovery.pinned &&
+					now - recovery.at <= SCROLL_SHRINK_RECOVERY_WINDOW_MS &&
+					lastUserInputAtRef.current < recovery.at
+				) {
+					// 塌缩后高度回升且期间无用户真实输入：恢复贴底跟随
+					scrollMessagesToBottom('auto');
+				}
+			}
 			if ((trackChanged || viewportChanged) && pinMessagesToBottomRef.current) {
 				scheduleMessagesScrollToBottom();
 			}
@@ -790,6 +860,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		hasConversation,
 		currentId,
 		messagesThreadId,
+		scrollMessagesToBottom,
 		scheduleMessagesScrollToBottom,
 		syncMessagesScrollState,
 		clearScrollToBottomButtonSuppression,
@@ -805,6 +876,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			return;
 		}
 		const cancelProgrammaticGuard = () => {
+			// 记录真实用户输入时刻：塌缩恢复期间有输入则不自动拉回底部
+			lastUserInputAtRef.current = performance.now();
 			clearProgrammaticBottomScrollGuard();
 		};
 		outer.addEventListener('wheel', cancelProgrammaticGuard, { passive: true });

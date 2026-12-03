@@ -566,6 +566,8 @@ import { readUsageStatsVersion } from '../../../aiRuntime/ide/stats/usageStatsPu
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
 import { buildPetTaskGroups } from '../../../petDesktop/petTaskGroups';
+// info 桌宠专属线程识别（内部对话不进普通任务列表）
+import { isPetChatThreadId } from '../../../petDesktop/petThreadConstants';
 // info cfg:// 写审批回执（三态：once/session/deny）+ 待审批查询（E2E/外部回执）
 import { listPendingCfgApprovals, resolveCfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalHostCore';
 import type { CfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalCore';
@@ -980,6 +982,8 @@ interface IdeChatMessage {
     };
     /** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
     systemEvent?: boolean;
+    /** 侧栏对话起始上下文注入消息（仅首轮供给模型参考，不计为用户待答轮次） */
+    sideContext?: boolean;
   };
   /** 轮次 usage 锚（最后一条 assistant 消息挂载；锚定历史计量数据源） */
   usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
@@ -1456,6 +1460,41 @@ function sessionStoreRoot(): string | null {
     return path.join(app.getPath('userData'), 'yuna-sessions');
   } catch {
     return null;
+  }
+}
+
+/**
+ * 把线程会话文件迁移到目标工作区键（桌宠线程自愈迁移用）
+ * @param threadId 线程 id
+ * @param fromWorkspaceKey 原工作区键（null 视为 untitled）
+ * @param toWorkspaceKey 目标工作区键
+ * @returns 是否成功移动（源文件不存在返回 false）
+ */
+export async function relocateThreadSessionFile(
+  threadId: string,
+  fromWorkspaceKey: string | null,
+  toWorkspaceKey: string,
+): Promise<boolean> {
+  const root = sessionStoreRoot();
+  if (!root || !threadId || !toWorkspaceKey || fromWorkspaceKey === toWorkspaceKey) {
+    return false;
+  }
+  const from = sessionFilePath({
+    root,
+    workspaceKey: fromWorkspaceKey ?? 'untitled',
+    threadId,
+  });
+  const to = sessionFilePath({ root, workspaceKey: toWorkspaceKey, threadId });
+  try {
+    const source = await fs.stat(from).catch(() => null);
+    if (!source) {
+      return false;
+    }
+    await fs.mkdir(path.dirname(to), { recursive: true });
+    await fs.rename(from, to);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -9883,7 +9922,10 @@ function threadsForWorkspaceRoot(
 ): IdeChatThread[] {
   if (!root) {
     // info 侧边对话线程带 parentThreadId，不属于任何主会话列表归属
-    return snapshot.threads.filter((t) => !t.workspaceRoot && !t.parentThreadId);
+    // info 桌宠专属线程归独立工作区，不进入普通无根会话列表
+    return snapshot.threads.filter(
+      (t) => !t.workspaceRoot && !t.parentThreadId && !isPetChatThreadId(t.id)
+    );
   }
   return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root) && !t.parentThreadId);
 }
@@ -9893,15 +9935,58 @@ function flattenAssistantEntryText(raw: string): string {
   return flattenStructuredAssistantText(raw) || raw;
 }
 
+/** 对话行（角色 + 已拍平文本） */
+interface DigestDialogLine {
+  /** 消息角色 */
+  role: 'user' | 'assistant';
+  /** 已拍平正文 */
+  text: string;
+}
+
+/** 取最近 maxTurns 轮对话行并截断到 8k 字符（从尾部回退累积，超长丢弃更早轮次） */
+function buildDigestLines(dialog: readonly DigestDialogLine[], maxTurns: number): string[] {
+  const recent = dialog.slice(-maxTurns * 2);
+  const MAX_CHARS = 8000;
+  const lines: string[] = [];
+  let used = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const item = recent[i]!;
+    const line = `${item.role === 'user' ? '用户' : '助手'}：${item.text}`;
+    if (used + line.length > MAX_CHARS) {
+      break;
+    }
+    lines.unshift(line);
+    used += line.length;
+  }
+  return lines;
+}
+
 /** 采集父线程最近 N 轮（默认 6 轮）用户/助手消息文本，作为侧边对话起始上下文摘要 */
 async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {
-  // info 先同步快照中未落盘消息，再从会话文件读历史（与 fork 同款通路）
+  // info 摘要优先取当前快照消息（与 UI 展示同源），避免多轮后 JSONL 读盘/缓存滞后导致误判无内容
+  const snapshot = readSnapshot();
+  const snapshotDialog: DigestDialogLine[] = (snapshot.messages[threadId] ?? [])
+    .filter(
+      (message): message is IdeChatMessage =>
+        (message.role === 'user' || message.role === 'assistant') &&
+        typeof message.content === 'string' &&
+        message.content.trim() !== '',
+    )
+    .map((message) => ({
+      role: message.role,
+      // info assistant 结构化 payload 拍平为纯文本，避免摘要泄漏传输层 JSON
+      text: message.role === 'assistant' ? flattenAssistantEntryText(message.content) : message.content,
+    }));
+  if (snapshotDialog.length > 0) {
+    return buildDigestLines(snapshotDialog, maxTurns).join('\n');
+  }
+
   const ctx = sessionStoreContext(threadId);
   if (!ctx) {
     return '';
   }
   const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
-  const snapshot = readSnapshot();
+  // info 快照无消息时回退会话文件：先同步未落盘消息，再从 JSONL 读历史（与 fork 同款通路）
   try {
     await syncSnapshotToJsonl({
       root: ctx.root,
@@ -9914,33 +9999,31 @@ async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise
   }
   const entries = await readSessionEntries(file);
   // info 取最近 2*maxTurns 条 user/assistant 文本（其余事件类型忽略；窄化到 MessageEntry 再取角色与正文）
-  const dialog = entries.filter(
-    (e): e is MessageEntry =>
-      e.kind === 'message' &&
-      (e.role === 'user' || e.role === 'assistant') &&
-      typeof e.content === 'string' &&
-      e.content.trim() !== '',
-  );
-  const recent = dialog.slice(-maxTurns * 2);
-  if (!recent.length) {
-    return '';
+  const dialog: DigestDialogLine[] = entries
+    .filter(
+      (e): e is MessageEntry =>
+        e.kind === 'message' &&
+        (e.role === 'user' || e.role === 'assistant') &&
+        typeof e.content === 'string' &&
+        e.content.trim() !== '',
+    )
+    .map((entry) => ({
+      role: entry.role as 'user' | 'assistant',
+      text: entry.role === 'assistant' ? flattenAssistantEntryText(entry.content) : entry.content,
+    }));
+  return buildDigestLines(dialog, maxTurns).join('\n');
+}
+
+/** 组装侧边对话首条上下文正文（最近进展摘要 + 选中内容；两者皆空返回空串） */
+function buildSideContextContent(digest: string, selectedText: string): string {
+  const sections: string[] = [];
+  if (digest.trim()) {
+    sections.push(`以下是主对话最近进展，供参考：\n${digest}`);
   }
-  // info 摘要截断到 8k 字符量级，超长丢弃更早轮次
-  const MAX_CHARS = 8000;
-  const lines: string[] = [];
-  let used = 0;
-  for (let i = recent.length - 1; i >= 0; i -= 1) {
-    const entry = recent[i];
-    // info assistant 结构化 payload 拍平为纯文本，避免摘要泄漏传输层 JSON
-    const entryText = entry.role === 'assistant' ? flattenAssistantEntryText(entry.content) : entry.content;
-    const line = `${entry.role === 'user' ? '用户' : '助手'}：${entryText}`;
-    if (used + line.length > MAX_CHARS) {
-      break;
-    }
-    lines.unshift(line);
-    used += line.length;
+  if (selectedText.trim()) {
+    sections.push(`主对话选中内容：\n${selectedText}`);
   }
-  return lines.join('\n');
+  return sections.join('\n\n');
 }
 
 /** 计算线程删除后的焦点回退目标（同归属工作区首个其它线程；无可回退线程时为 null） */
@@ -10453,12 +10536,15 @@ async function dispatchChatRpcAction(
     case 'threads:listAllGrouped': {
       const snapshot = readSnapshot();
       const groups = buildPetTaskGroups(
-        snapshot.threads.map((t) => ({
-          id: t.id,
-          title: t.title,
-          workspaceRoot: t.workspaceRoot ?? null,
-          updatedAt: t.updatedAt,
-        })),
+        // info 桌宠专属线程不进入任务面板（独立工作区）
+        snapshot.threads
+          .filter((t) => !isPetChatThreadId(t.id))
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            workspaceRoot: t.workspaceRoot ?? null,
+            updatedAt: t.updatedAt,
+          })),
         getIdeRunningTurnSummaries(),
       );
       let runningCount = 0;
@@ -10559,19 +10645,11 @@ async function dispatchChatRpcAction(
       if (!parent) {
         return { ok: false, error: 'parent-thread-not-found' };
       }
-      // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符
+      // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符；
+      // info 仅做本地文件读取，模型压缩改到后台执行，创建接口立即返回
       const rawDigest = await collectRecentTurnsDigest(parentThreadId);
-      // info compact 压缩：最近进展先经 aux 模型压成精要（≤400 字）再带入，失败回退原文截断
-      let digest = rawDigest;
-      if (rawDigest.trim()) {
-        try {
-          digest = await generateIdeSideContextDigest({ digestText: rawDigest, threadId: parentThreadId });
-        } catch (error) {
-          aiLogger.warn(
-            `[ide-chat] 侧边对话上下文压缩失败（回退原文截断）: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
+      const selectedText =
+        typeof initialContext?.selectedText === 'string' ? initialContext.selectedText.trim() : '';
       const now = Date.now();
       const thread: IdeChatThread = {
         id: `thread-${now}-${randomUUID().slice(0, 6)}`,
@@ -10586,20 +10664,18 @@ async function dispatchChatRpcAction(
       };
       snapshot.threads.unshift(thread);
       writeSnapshot(snapshot);
-      // info 起始上下文注入：最近进展摘要 + 选区引用块，作为子线程首条 user 消息（内存 + 会话文件）
-      const sections: string[] = [];
-      if (digest) {
-        sections.push(`以下是主对话最近进展，供参考：\n${digest}`);
-      }
-      if (typeof initialContext?.selectedText === 'string' && initialContext.selectedText.trim()) {
-        sections.push(`主对话选中内容：\n${initialContext.selectedText}`);
-      }
-      if (sections.length) {
+      // info 起始上下文先用原文摘要即时写入：保证创建秒回，且用户首轮发送不会缺失上下文
+      const rawContent = buildSideContextContent(rawDigest, selectedText);
+      let contextMessageId: string | null = null;
+      if (rawContent) {
         const contextMessage: IdeChatMessage = {
           id: createIdeChatMessageId('user'),
           role: 'user',
-          content: sections.join('\n\n'),
+          content: rawContent,
+          // info 标记为侧栏上下文注入：不参与中断轮兜底与用户轮次语义
+          meta: { sideContext: true },
         };
+        contextMessageId = contextMessage.id;
         const snapshotAfter = readSnapshot();
         snapshotAfter.messages[thread.id] = [contextMessage];
         writeSnapshot(snapshotAfter);
@@ -10617,7 +10693,52 @@ async function dispatchChatRpcAction(
           });
         }
       }
-      return { ok: true, id: thread.id, title: thread.title };
+      // info 后台压缩：原文摘要经 aux 模型压成精要后替换首条上下文（≤400 字），
+      // info 完成后推送 side_context 事件让面板刷新；失败保留原文，不阻塞创建与首轮发送
+      const contextPending = rawDigest.trim().length > 0;
+      if (contextPending) {
+        void (async () => {
+          try {
+            const compressed = (
+              await generateIdeSideContextDigest({ digestText: rawDigest, threadId: parentThreadId })
+            ).trim();
+            if (compressed && contextMessageId) {
+              const latest = readSnapshot();
+              const ctx = sessionStoreContext(thread.id);
+              // info 线程可能已在中途被删除：仅在仍存在时回写压缩摘要
+              if (ctx && latest.threads.some((t) => t.id === thread.id)) {
+                const nextMessages = (latest.messages[thread.id] ?? []).map((message) =>
+                  message.id === contextMessageId
+                    ? { ...message, content: buildSideContextContent(compressed, selectedText) }
+                    : message,
+                );
+                latest.messages[thread.id] = nextMessages;
+                writeSnapshot(latest);
+                await enqueueJsonlWrite(thread.id, async () => {
+                  await syncSnapshotToJsonl({
+                    root: ctx.root,
+                    meta: ctx.meta,
+                    threadId: thread.id,
+                    messages: nextMessages as readonly SessionStoreMessage[],
+                  });
+                });
+              }
+            }
+          } catch (error) {
+            aiLogger.warn(
+              `[ide-chat] 侧边对话上下文压缩失败（保留原文）: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          } finally {
+            pushIdeChatEvent(yunaWinId, { type: 'side_context', threadId: thread.id, ready: true });
+          }
+        })();
+      }
+      return {
+        ok: true,
+        id: thread.id,
+        title: thread.title,
+        ...(contextPending ? { contextPending: true } : {}),
+      };
     }
     // info 按 parentThreadId 查询侧边对话线程（冷恢复用；updatedAt 降序）
     case 'threads:listSide': {
@@ -11659,6 +11780,13 @@ async function dispatchChatRpcAction(
       abortTeamSessionIfRunning(threadId);
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
       stopTerminalAcpChat(threadId);
+      // info 用户中止即「停下并把待发消息还给我」：立即回填队列，不等 onSettled。
+      // info 仅剩后台任务的等待态没有在途回合、onSettled 不会再触发；在途回合时出队看门狗
+      // info 也可能先于终态把队首当空闲派发出去，故统一在 abort 当下回填并清除中止策略。
+      if (threadId) {
+        queueAbortPolicyByThread.delete(threadId);
+        flushQueueToComposer(threadId);
+      }
       return { ok: true };
     }
     // info 侧路问答结果回填：按侧路轮读取一次性上下文（不写主会话历史）

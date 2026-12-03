@@ -202,10 +202,13 @@ export function injectBrowserMock(): void {
       syncWorkState: () => {
         warn('pet.syncWorkState');
       },
-      moveWindow: (_delta: { dx: number; dy: number }) => {
+      beginDrag: (_point: { x: number; y: number }) => {
+        warn('pet.beginDrag');
+      },
+      moveWindow: (_point: { x: number; y: number }) => {
         warn('pet.moveWindow');
       },
-      finishDrag: async () => {
+      finishDrag: async (_finalPoint?: { x: number; y: number }) => {
         warn('pet.finishDrag');
         return { side: null, petX: null, petY: null };
       },

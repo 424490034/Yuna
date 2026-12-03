@@ -2,13 +2,12 @@
 // info 与本地模型状态 Hook 拆开维护，避免状态文件持续膨胀
 
 import { useEffect, useRef } from 'react';
-import {
-  DEFAULT_LOCAL_TTS_MODEL,
-  type LocalSttTier,
+import type {
+  LocalSttTier,
+  LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
 import { IpcMainKey } from '../../../../../../../../../main/consts';
 import { createFrameCoalescer } from '../../../utils/frameCoalescer';
-import type { TtsModelChoice } from '../../../utils/ttsEngineSettings';
 import { DOWNLOAD_FALLBACK_MS, buildQuery } from './localModelsModel';
 import type {
   LocalModelKind,
@@ -116,8 +115,8 @@ export interface LocalModelDownloadFallbackOptions {
   downloadingKinds: Set<LocalModelKind>;
   /** 语音识别档位 */
   sttTier: LocalSttTier;
-  /** 语音合成模型选择 */
-  ttsModel: TtsModelChoice;
+  /** 本地语音合成模型 */
+  ttsModel: LocalTtsModelId;
   /** 单模型状态刷新器 */
   refresh: (query: LocalModelQuery) => Promise<void>;
 }
@@ -145,12 +144,10 @@ export function useLocalModelDownloadFallback(options: LocalModelDownloadFallbac
       }
       polling = true;
       try {
-        /** Edge 在线模型不参与本地状态查询 */
-        const localModel = ttsModel === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : ttsModel;
         for (const kind of downloadingKinds) {
           try {
             // eslint-disable-next-line no-await-in-loop
-            await refreshRef.current(buildQuery(kind, sttTier, localModel));
+            await refreshRef.current(buildQuery(kind, sttTier, ttsModel));
           } catch {
             // info 单个模型轮询失败不影响其余模型
           }

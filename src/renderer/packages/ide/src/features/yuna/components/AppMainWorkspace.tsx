@@ -157,8 +157,9 @@ import { composerSegmentsActions } from '../utils/composerStore';
 import { isImagePath, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import { buildRetryResendSegments, resolveRetryUserMessage, shouldResetInlineResendOnThreadChange } from '../utils/retryResend';
 import {
-  computeComposerContextUsedEstimate,
   computeComposerDraftEstimate,
+  computeMessageContextUsedEstimate,
+  mergeContextEstimates,
   resolveContextWindowForMeter,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange } from '../utils/composerAtMention';
@@ -3897,7 +3898,20 @@ function AppMainWorkspaceInner() {
         showTransientToast(false, t('app.codeCliAcpModelRequired'));
         return;
       }
-      // info 确保目标会话：仅新会话可选 CLI（入口已按 hasConversation 锁定），无 currentId 时自动创建
+      // info 已有会话切换智能体需确认：换绑会结束旧 ACP 会话并开启新会话
+      const existingBinding = currentId ? codeCliAcpBindingsRef.current[currentId] : null;
+      if (hasConversation && existingBinding?.cliId !== cliId) {
+        const confirmed = window.confirm(
+          t('app.codeCliAcpSwitchConfirm', {
+            from: existingBinding?.cliId ?? t('app.codeCliAcpBuiltinAgent'),
+            to: cliId,
+          }),
+        );
+        if (!confirmed) {
+          return;
+        }
+      }
+      // info 确保目标会话：无 currentId 时自动创建（已有会话按 T46 换绑语义重建）
       let targetThreadId = currentId;
       if (!targetThreadId) {
         try {
@@ -4026,7 +4040,7 @@ function AppMainWorkspaceInner() {
         }
       }
     },
-    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t, workspace, currentThreadModelId, defaultModel],
+    [shell, currentId, hasConversation, refreshThreads, setCurrentId, showTransientToast, t, workspace, currentThreadModelId, defaultModel],
   );
 
   /** 模式行点击（+ 菜单）：新线程阶段存在 ACP 绑定时先解绑并终止后端会话，恢复内置模式选中态 */
@@ -7243,6 +7257,12 @@ function AppMainWorkspaceInner() {
    * 3) 已用优先取主进程下发的权威值（usage 锚定估算），未下发时才回退本地字符级估算
    */
 
+  /** 历史消息 token 估算：仅在消息变化时重算，输入区每次按键只叠加当前草稿 */
+  const messagesContextEstimate = useMemo(
+    () => computeMessageContextUsedEstimate(messages),
+    [messages],
+  );
+
   const computeComposerContextMeter = useCallback(
     (segments: ComposerSegment[]) => {
       const effectiveModelId = currentThreadModelId || defaultModel;
@@ -7255,12 +7275,10 @@ function AppMainWorkspaceInner() {
       if (!resolved) {
         return null;
       }
-      const localEstimate = computeComposerContextUsedEstimate({
-        messages,
-        composerSegments: segments,
-      });
-      // info 草稿片段恒由本地估算（主进程权威值只覆盖已落库历史，草稿尚未发送）
-      const draftTokens = computeComposerDraftEstimate(segments).tokens;
+      // info 历史估算按消息缓存，每次输入只重算当前草稿并叠加
+      const draftEstimate = computeComposerDraftEstimate(segments);
+      const localEstimate = mergeContextEstimates(messagesContextEstimate, draftEstimate);
+      const draftTokens = draftEstimate.tokens;
       const authoritative = currentId ? contextUsageByThread[currentId] : undefined;
       // info 权威值必须与当前会话模型一致才可采信：会话内切换模型后旧阈值作废，回退本地解析
       const usableAuthoritative =
@@ -7292,7 +7310,7 @@ function AppMainWorkspaceInner() {
       modelEntries,
       maxContextByModelId,
       contextUsageByThread,
-      messages,
+      messagesContextEstimate,
     ],
   );
 
@@ -7872,6 +7890,14 @@ function AppMainWorkspaceInner() {
     [hasConversation, setComposerSegments],
   );
 
+  /** 侧边对话助手正文内命令点击执行：复用终端执行通道 */
+  const handleSideRunCommand = useCallback(
+    (cmd: string) => {
+      shell?.invoke('terminal:execLine', cmd).catch(console.error);
+    },
+    [shell],
+  );
+
   /** 摘要回传：纯文本填入主对话输入框并提示 */
   const handleSideSummaryInsert = useCallback(
     (summary: string) => {
@@ -7921,9 +7947,24 @@ function AppMainWorkspaceInner() {
         onSummaryInsert={handleSideSummaryInsert}
         // info 侧边对话消息内文件 chip 点击打开工作区文件（与主对话同一宿主回调）
         onFileClick={composerExplorerOpenRel}
+        // info 助手正文内文件 chip / 命令点击：与主对话同一宿主回调
+        onOpenAgentFile={onAgentConversationOpenFile}
+        onRunCommand={handleSideRunCommand}
+        // info 分叉成功后切换到新会话（与主对话分叉行为一致）
+        onOpenThread={onSelectThread}
       />
     ),
-    [shell, currentId, layoutMode, sideConversationDeps, handleSideSummaryInsert, composerExplorerOpenRel],
+    [
+      shell,
+      currentId,
+      layoutMode,
+      sideConversationDeps,
+      handleSideSummaryInsert,
+      composerExplorerOpenRel,
+      onAgentConversationOpenFile,
+      handleSideRunCommand,
+      onSelectThread,
+    ],
   );
 
   const agentChatPanelProps = useAgentChatPanelProps({
@@ -10816,7 +10857,7 @@ function AppMainWorkspaceInner() {
             composerKnowledgeBases={composerKnowledgeBases.bases}
             selectedKnowledgeBaseIds={composerKnowledgeBases.selectedIds}
             onToggleKnowledgeBase={handleToggleKnowledgeBase}
-            // info 编码 CLI ACP 选择器（T20：仅新会话渲染入口，hasConversation 锁定；菜单项引用稳定随依赖重算）
+            // info 编码 CLI ACP 选择器（新会话直接进入；已有会话切换时由 handleSelectCodeCli 二次确认）
             codeCliItems={codeCliMenuItems}
             onSelectCodeCli={handleSelectCodeCli}
             onOpenCodeCliSettings={handleOpenCodeCliSettings}

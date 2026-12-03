@@ -15,6 +15,9 @@ import {
 /** 忙态提示（与对话入口同文案） */
 const BUSY_HINT = '还在说上一句呢～';
 
+/** 本轮回复超时（ms；监听方丢事件时解除 loading，避免输入框永久禁用） */
+const REPLY_TIMEOUT_MS = 60_000;
+
 /** hook 入参 */
 export interface ChatSendStateOptions {
   /** 实例 id */
@@ -29,8 +32,8 @@ export interface ChatSendStateController {
   sending: boolean;
   /** 本轮失败原因（空串=无；忙态给轻提示） */
   sendError: string;
-  /** 派发一轮发送（附件可选） */
-  send: (text: string, attachment?: PetChatAttachment) => void;
+  /** 派发一轮发送（附件可选；返回是否真正派发，忙态返回 false） */
+  send: (text: string, attachment?: PetChatAttachment) => boolean;
 }
 
 /** 对话窗发送态 */
@@ -42,6 +45,16 @@ export const useChatSendState = (options: ChatSendStateOptions): ChatSendStateCo
   const [sendError, setSendError] = useState('');
   /** 发送中引用（防重复派发与收尾判定） */
   const sendingRef = useRef(false);
+  /** 回复超时定时器 */
+  const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /** 清理回复超时定时器 */
+  const clearReplyTimer = useCallback(() => {
+    if (replyTimerRef.current !== null) {
+      clearTimeout(replyTimerRef.current);
+      replyTimerRef.current = null;
+    }
+  }, []);
 
   /** 本轮收尾：解除发送中并回显失败原因 */
   useEffect(() => {
@@ -54,6 +67,7 @@ export const useChatSendState = (options: ChatSendStateOptions): ChatSendStateCo
       if (detail?.petId && detail.petId !== petId) {
         return;
       }
+      clearReplyTimer();
       sendingRef.current = false;
       setSending(false);
       if (detail?.ok) {
@@ -66,32 +80,44 @@ export const useChatSendState = (options: ChatSendStateOptions): ChatSendStateCo
     return () => {
       window.removeEventListener(PET_CHAT_REPLY_EVENT, handleReply);
     };
-  }, [active, petId]);
+  }, [active, petId, clearReplyTimer]);
 
   /** 关闭窗口时复位发送态（下次打开不残留 loading） */
   useEffect(() => {
     if (active) {
       return;
     }
+    clearReplyTimer();
     sendingRef.current = false;
     setSending(false);
     setSendError('');
-  }, [active]);
+  }, [active, clearReplyTimer]);
+
+  /** 卸载清理超时定时器 */
+  useEffect(() => clearReplyTimer, [clearReplyTimer]);
 
   /** 派发一轮发送（失败回显走收尾事件） */
   const send = useCallback(
     (text: string, attachment?: PetChatAttachment) => {
       if (sendingRef.current) {
-        return;
+        return false;
       }
       sendingRef.current = true;
       setSending(true);
       setSendError('');
+      clearReplyTimer();
+      replyTimerRef.current = setTimeout(() => {
+        replyTimerRef.current = null;
+        sendingRef.current = false;
+        setSending(false);
+        setSendError('回复超时，请重试');
+      }, REPLY_TIMEOUT_MS);
       /** 发送负载 */
       const detail: PetChatSendDetail = { petId, text, ...(attachment ? { attachment } : {}) };
       window.dispatchEvent(new CustomEvent<PetChatSendDetail>(PET_CHAT_SEND_EVENT, { detail }));
+      return true;
     },
-    [petId],
+    [petId, clearReplyTimer],
   );
 
   return { sending, sendError, send };

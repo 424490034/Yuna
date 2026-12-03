@@ -4,7 +4,8 @@
  * 回调 ref 镜像避免 effect 重启；卸载自动 stop 并释放资源；
  * start 等待期间卸载时由 abort 守卫回收采集器，防止麦克风泄漏；
  * muted 时仍采音但 VAD 不产段且 onLevel 不上行；
- * AI 播报中（interruptMode）且有参考帧时先过 NLMS 消回声再喂 VAD（ref null 直通零破坏）。
+ * AI 播报中（interruptMode）按延迟候选选参考帧，先过 NLMS 消回声再喂 VAD；
+ * 回声占主导时压制打断能量上行，疑似双讲才放行并冻结自适应。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,6 +17,13 @@ import {
 import { createVadDetector, type VadDetector } from '../utils/vadDetector';
 import { encodePcmToWavBase64 } from '../utils/wavEncoder';
 import { DiscussionEchoCanceller, DISCUSSION_NLMS_MU } from '../../../../../../../../shared/ide/discussionEcho';
+import {
+  ECHO_DELAY_CANDIDATES_MS,
+  ECHO_GATE_BALANCED,
+  decideEchoGate,
+  pickBestReferenceFrame,
+  type EchoReferenceCandidate,
+} from '../utils/echoGate';
 
 /** 录制 hook 返回 */
 export interface DiscussionRecorderState {
@@ -45,8 +53,12 @@ export interface UseDiscussionRecorderParams {
   onLevel: (rms: number) => void;
   /** 麦克风音量回调（每帧 64ms 粒度；muted 时回调 0，供 UI 音量感应条） */
   onVolume?: (rms: number) => void;
-  /** 扬声器参考帧来源（AI 播报时的当前输出帧；无播放回 null，缺省直通不过 NLMS） */
-  getRefFrame?: () => Float32Array | null;
+  /** 扬声器参考帧来源（按延迟取 AI 播报输出帧；无播放回 null，缺省直通不过 NLMS） */
+  getRefFrame?: (delayMs?: number) => Float32Array | null;
+  /** 播放链路是否活跃（含解码/排队/降级） */
+  getPlaybackActive?: () => boolean;
+  /** 当前是否真的在出声（优先用它判断回声门控，缺省回落到播放链路） */
+  getPlaybackAudible?: () => boolean;
 }
 
 /** 麦克风权限等媒体错误 → 提示键（与 voiceConversationSupport 映射一致的最小子集） */
@@ -62,7 +74,7 @@ function mapRecorderError(error: unknown): string {
 }
 
 /** 语音讨论录制 hook */
-export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFrame }: UseDiscussionRecorderParams): DiscussionRecorderState {
+export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFrame, getPlaybackActive, getPlaybackAudible }: UseDiscussionRecorderParams): DiscussionRecorderState {
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [muted, setMutedState] = useState(false);
@@ -86,7 +98,15 @@ export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFram
   /** 最新参考帧来源 */
   const getRefFrameRef = useRef(getRefFrame);
   getRefFrameRef.current = getRefFrame;
-  /** NLMS 回声消除器（μ=0.2；VAD 判 hot 冻结、冷解冻，防双讲带偏权重） */
+  /** 最新播放链路状态来源 */
+  const getPlaybackActiveRef = useRef(getPlaybackActive);
+  getPlaybackActiveRef.current = getPlaybackActive;
+  /** 最新出声状态来源 */
+  const getPlaybackAudibleRef = useRef(getPlaybackAudible);
+  getPlaybackAudibleRef.current = getPlaybackAudible;
+  /** 回声门控压制标记（抑制打断能量上行，音量条仍更新） */
+  const suppressLevelRef = useRef(false);
+  /** NLMS 回声消除器（μ=0.2；疑似双讲冻结，纯回声期间持续自适应） */
   const echoRef = useRef<DiscussionEchoCanceller | null>(null);
   /** 停止流程重入保护 */
   const stoppingRef = useRef(false);
@@ -138,6 +158,11 @@ export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFram
           onVolumeRef.current?.(0);
           return;
         }
+        // info 回声门控压制：不上行打断能量（压制期间 VAD 只收到静音帧）
+        if (suppressLevelRef.current) {
+          onVolumeRef.current?.(0);
+          return;
+        }
         onLevelRef.current(rms);
         onVolumeRef.current?.(rms);
       },
@@ -145,23 +170,54 @@ export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFram
     try {
       await capture.start({
         onFrame: (pcm) => {
-          // info AI 播报中且有同时刻参考帧：先过 NLMS 消回声再喂 VAD（参考帧缺失直通零破坏）
-          const refFrame = interruptModeRef.current ? getRefFrameRef.current?.() ?? null : null;
-          if (refFrame) {
-            if (!echoRef.current) {
-              echoRef.current = new DiscussionEchoCanceller(256, DISCUSSION_NLMS_MU);
-            }
-            const cancelled = echoRef.current.process(pcm, refFrame);
-            vad.feed(cancelled);
-            // info 双讲保护：VAD 段打开（近端语音）冻结权重防带偏，段关（冷）解冻恢复自适应
-            if (vad.isSpeaking()) {
-              echoRef.current.freeze();
-            } else {
-              echoRef.current.unfreeze();
-            }
+          // info 非播报/尚未出声：不做回声门控，保持正常打断语义
+          const audible = getPlaybackAudibleRef.current?.() ?? getPlaybackActiveRef.current?.() ?? false;
+          const playbackActive = interruptModeRef.current && audible;
+          if (!playbackActive) {
+            suppressLevelRef.current = false;
+            vad.feed(pcm);
             return;
           }
-          vad.feed(pcm);
+          // info 多延迟候选取参考帧：互相关自动选择系统输出与声学路径延迟
+          const candidates: EchoReferenceCandidate[] = ECHO_DELAY_CANDIDATES_MS.map((delayMs) => ({
+            delayMs,
+            frame: getRefFrameRef.current?.(delayMs) ?? null,
+          }));
+          const best = pickBestReferenceFrame(pcm, candidates);
+          if (!best.frame) {
+            // info 无参考帧（解码中/降级）：保守门控，仅明显高于兜底阈值才放行
+            const decision = decideEchoGate({
+              mic: pcm,
+              ref: null,
+              residual: pcm,
+              playbackActive: true,
+              profile: ECHO_GATE_BALANCED,
+            });
+            suppressLevelRef.current = !decision.emitLevel;
+            // info 压制期间喂静音，避免回声残差进入 VAD 段缓冲污染打断语
+            vad.feed(decision.emitLevel ? pcm : new Float32Array(pcm.length));
+            return;
+          }
+          if (!echoRef.current) {
+            echoRef.current = new DiscussionEchoCanceller(256, DISCUSSION_NLMS_MU);
+          }
+          const residual = echoRef.current.process(pcm, best.frame);
+          const decision = decideEchoGate({
+            mic: pcm,
+            ref: best.frame,
+            residual,
+            playbackActive: true,
+            profile: ECHO_GATE_BALANCED,
+          });
+          suppressLevelRef.current = !decision.emitLevel;
+          // info 只在疑似双讲时冻结权重；纯回声期间继续自适应收敛
+          if (decision.freeze) {
+            echoRef.current.freeze();
+          } else {
+            echoRef.current.unfreeze();
+          }
+          // info 压制期间喂静音，避免回声残差进入 VAD 段缓冲污染打断语
+          vad.feed(decision.emitLevel ? residual : new Float32Array(residual.length));
         },
       });
     } catch (err) {
@@ -193,9 +249,10 @@ export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFram
   /** 打断模式切换 */
   const setInterruptMode = useCallback((on: boolean): void => {
     interruptModeRef.current = on;
-    // info 离开播报态清除 NLMS 状态（回声路径随播放会话变化，残留权重失真）
+    // info 离开播报态清除 NLMS 状态与压制标记（回声路径随播放会话变化，残留权重失真）
     if (!on) {
       echoRef.current = null;
+      suppressLevelRef.current = false;
     }
     vadRef.current?.setInterruptMode(on);
   }, []);
@@ -214,6 +271,7 @@ export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFram
       captureRef.current = null;
       vadRef.current = null;
       echoRef.current = null;
+      suppressLevelRef.current = false;
       try {
         vad?.flush();
       } catch {

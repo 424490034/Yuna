@@ -38,6 +38,16 @@ export const SwitchRow = styled.label`
 	font-size: 13px;
 	font-weight: 500;
 	cursor: pointer;
+	/* 窄容器时说明文字换行到下一行，标题不被挤压竖排 */
+	flex-wrap: wrap;
+`;
+
+/** 总开关标题文字 */
+export const SwitchTitle = styled.span`
+	/* 标题文字不折行且占据剩余空间 */
+	white-space: nowrap;
+	flex: 1 1 auto;
+	min-width: 0;
 `;
 
 /** 开关补充说明 */

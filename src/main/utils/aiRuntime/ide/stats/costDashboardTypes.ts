@@ -129,6 +129,10 @@ export interface CostDashboardDetailRow extends CostMoneyBuckets {
   mode: string;
   /** 事件用途 */
   purpose: string;
+  /** 本地模型网关 id（本地网关调用事件） */
+  gatewayId?: string;
+  /** 本地模型网关展示名（本地网关调用事件） */
+  gatewayName?: string;
   /** token 明细 */
   tokens: CostTokenBuckets;
 }

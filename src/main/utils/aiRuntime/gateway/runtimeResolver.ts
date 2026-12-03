@@ -41,3 +41,22 @@ export async function resolveApiGatewayRuntime(): Promise<{
     apiKey,
   };
 }
+
+// info 只读获取网关运行时信息（不主动启动服务，供列表展示）
+export async function peekApiGatewayRuntime(): Promise<{
+  baseUrl: string;
+  apiKey: string;
+  running: boolean;
+}> {
+  if (!apiGatewayServiceInstance) {
+    const { ApiGatewayService } = await import('./ApiGatewayService');
+    apiGatewayServiceInstance = new ApiGatewayService();
+  }
+  const host = apiGatewayServiceInstance.getHost();
+  const port = apiGatewayServiceInstance.getPort();
+  return {
+    baseUrl: `http://${host}:${port}`,
+    apiKey: ensureGatewayApiKey(),
+    running: apiGatewayServiceInstance.isRunning(),
+  };
+}

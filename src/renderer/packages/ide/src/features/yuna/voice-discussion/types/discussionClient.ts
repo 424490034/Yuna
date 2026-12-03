@@ -64,6 +64,8 @@ export interface DiscussionClientActions {
   resume: (targetSessionId?: string) => Promise<boolean>;
   /** 结束讨论并收敛：停采音，保留窗口等 brief-ready */
   end: () => Promise<void>;
+  /** 取消讨论（X 右上角关闭）：fire-and-forget 通知主进程中止会话（不收敛不落盘不产卡） */
+  cancel: () => void;
   /** 关闭窗口：断开 SSE + 停采音 + 停播放 + 状态全量清空（brief-ready 后关闭窗口时用） */
   close: () => void;
   /** 切讨论深度 */
@@ -94,7 +96,17 @@ export type DiscussionClientApi = DiscussionClientState & DiscussionClientAction
 /** 会话指令请求体（与主进程 session 端点契约一致） */
 export interface DiscussionSessionBody {
   /** 指令 */
-  action: 'start' | 'end' | 'depth' | 'setMuted' | 'setModerator' | 'confirmPending' | 'resume' | 'attach';
+  action:
+    | 'start'
+    | 'end'
+    | 'cancel'
+    | 'remove'
+    | 'depth'
+    | 'setMuted'
+    | 'setModerator'
+    | 'confirmPending'
+    | 'resume'
+    | 'attach';
   /** 发起窗口 id（start/resume 必填：主进程据此派发主对话线程 chat:send 与事件归属） */
   yunaWinId?: string;
   /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */

@@ -26,6 +26,7 @@ import { planReconcile } from './reconcile';
 import { repairNpxCache } from './npx-repair';
 import { SessionResumeError } from './resume';
 import { planEviction } from './error-eviction';
+import { classifyAcpStartFailure } from './acp-error';
 import { projectUpdateToHandshake, snapshotFromSessionInit, type AcpHandshakeSnapshot } from './catalog';
 import {
   combineAcpSessionTreeCost,
@@ -42,8 +43,9 @@ import {
 const HANDOFF_SUMMARY_MAX_CHARS = 8_000;
 // info Q10：选中「智能体+」不改变 Composer 模式语义归属（模式仍由用户选择驱动，ACP 仅附加会话绑定）
 
-// info [acp-timing] 临时插桩：prompt 阶段耗时日志（归因首字延迟用，验证完成后整体移除）
+// info [acp-timing] prompt 阶段耗时日志（仅 YUNA_ACP_TIMING=1 时输出）
 const acpServiceTimingLog = (stage: string, extra?: string): void => {
+  if (process.env.YUNA_ACP_TIMING !== '1') return;
   // eslint-disable-next-line no-console
   console.warn(`[acp-timing] ${new Date().toISOString()} ${stage}${extra ? ` ${extra}` : ''}`);
 };
@@ -84,7 +86,7 @@ export interface CodeCliAcpServiceDeps {
   // info 可注入时钟
   now?: () => number;
   // info 创建连接（含 spawn+握手+session 恢复；实现封装于 createAcpConnection，测试 mock）
-  createConnection: (threadId: string, cliId: CodeCli, preset: CodeCliAcpPreset, mode?: string | null) => Promise<{
+  createConnection: (threadId: string, cliId: CodeCli, preset: CodeCliAcpPreset, mode?: string | null, model?: string | null) => Promise<{
     initialize: () => Promise<{ protocolVersion: number; authMethods: AcpSessionInit['authMethods'] }>;
     newSession: (cwd: string, resumeMeta?: unknown) => Promise<AcpSessionInit>;
     loadSession: (sid: string, cwd: string, mode: 'meta' | 'load') => Promise<AcpSessionInit | null>;
@@ -479,8 +481,11 @@ export class CodeCliAcpService {
         throw new AcpServiceError('concurrency_limit', `最多同时运行 ${this.maxActive} 个编码 CLI 会话`);
       }
     }
+    acpServiceTimingLog(`start:getPreset ${threadId} ${cliId}`);
     const preset = this.deps.getPreset(cliId);
+    acpServiceTimingLog(`start:getSpawnSpec ${threadId} ${cliId}`);
     const spec = await this.deps.getSpawnSpec(cliId);
+    acpServiceTimingLog(`start:getSpawnSpec:done ${threadId} ${cliId}`);
     // info cwd 解析：显式 cwd（IDE 工作区）优先；spec.cwd 为主进程缺省（Electron 安装目录，仅兜底）
     const resolvedCwd = cwd || spec.cwd;
     const binding: CodeCliAcpBinding = {
@@ -590,19 +595,27 @@ export class CodeCliAcpService {
     if (failure instanceof AcpServiceError) {
       throw failure;
     }
-    // info 认证错误分类（T30 实测：qwen 等无凭证时 session/new 返回 -32000 Authentication required）
-    const msg = String(failure);
-    if (/auth/i.test(msg)) {
-      throw new AcpServiceError('auth_required', `CLI 未认证或凭证失效: ${msg}`);
-    }
-    throw new AcpServiceError('timeout', `start session failed: ${msg}`);
+    // info 启动失败统一分类：ENOENT→not_installed、认证→auth_required、超时→timeout
+    const classified = classifyAcpStartFailure(failure, {
+      cliId,
+      ...(preset.kind === 'adapter' && preset.acpBinName ? { adapterBin: preset.acpBinName } : {}),
+    });
+    throw new AcpServiceError(classified.kind, classified.message);
   }
 
   // info 组装连接并接线事件（update/exit/权限）
   private async buildConnection(runtime: SessionRuntime): Promise<
     Awaited<ReturnType<CodeCliAcpServiceDeps['createConnection']>>
   > {
-    const conn = await this.deps.createConnection(runtime.binding.threadId, runtime.binding.cliId, runtime.preset, runtime.binding.mode);
+    acpServiceTimingLog(`buildConnection:create ${runtime.binding.threadId} ${runtime.binding.cliId}`);
+    const conn = await this.deps.createConnection(
+      runtime.binding.threadId,
+      runtime.binding.cliId,
+      runtime.preset,
+      runtime.binding.mode,
+      runtime.binding.model,
+    );
+    acpServiceTimingLog(`buildConnection:done ${runtime.binding.threadId} ${runtime.binding.cliId}`);
     // info update 接线：规范化事件 → emit；正文增量同步累积（turnEnd 落库数据源）
     conn.onUpdate = (update) => {
       if (update.kind === 'message_delta') {
@@ -925,7 +938,10 @@ export class CodeCliAcpService {
     // info 回合中：入队（turnEnd 自动续发）
     if (runtime.turnActive) {
       this.queueSeq += 1;
-      runtime.queue.push({ id: `q${this.queueSeq}`, text: blocks.map((b) => b.text).join('\n') });
+      runtime.queue.push({
+        id: `q${this.queueSeq}`,
+        text: blocks.map((b) => (b.type === 'text' ? b.text : '[图片]')).join('\n'),
+      });
       // info [acp-timing] 临时插桩：回合中入队（用户侧表现为发送后无反应）
       acpServiceTimingLog(`prompt:queued ${threadId}`, `queueDepth=${runtime.queue.length}`);
       this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });

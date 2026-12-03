@@ -138,6 +138,8 @@ export function GptSovitsVoiceDrawer(props: GptSovitsVoiceDrawerProps) {
     const file = picked.data?.path;
     if (picked.data?.ok && file) {
       setRefAudio(file);
+      // info 选择参考音频后默认用文件名（去扩展名）覆盖参考台词
+      setPromptText(baseName(file).replace(/\.[^.]+$/, ''));
     }
   }, [pick, t]);
 
@@ -227,6 +229,8 @@ export function GptSovitsVoiceDrawer(props: GptSovitsVoiceDrawerProps) {
           <label className="ref-gptsovits-field">
             <span className="ref-settings-git-label">{t('settings.gptsovits.gptWeight')}</span>
             <Select
+              showSearch
+              optionFilterProp="label"
               value={gpt || undefined}
               options={gptOptions}
               placeholder={t('settings.gptsovits.gptWeightPlaceholder')}
@@ -237,6 +241,8 @@ export function GptSovitsVoiceDrawer(props: GptSovitsVoiceDrawerProps) {
           <label className="ref-gptsovits-field">
             <span className="ref-settings-git-label">{t('settings.gptsovits.sovitsWeight')}</span>
             <Select
+              showSearch
+              optionFilterProp="label"
               value={sovits || undefined}
               options={sovitsOptions}
               placeholder={t('settings.gptsovits.sovitsWeightPlaceholder')}

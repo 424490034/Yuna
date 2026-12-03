@@ -16,6 +16,8 @@ export type PetDriverSnapshot = {
   x: number;
   /** 中心 y（窗口内） */
   y: number;
+  /** 实例边长（px） */
+  size: number;
   /** 朝向 */
   facing: 'left' | 'right';
   /** 挤压 scaleY（1=无挤压） */
@@ -81,6 +83,7 @@ export function writebackAndSnapshot(input: FrameWritebackInput): PetDriverSnaps
       id: inst.id,
       x: next.x,
       y: next.y,
+      size: next.size,
       facing: inst.facing,
       scaleY,
       peeked: inst.peekSide !== null,

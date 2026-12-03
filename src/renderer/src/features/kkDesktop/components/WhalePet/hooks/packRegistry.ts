@@ -83,14 +83,16 @@ export const packAnimExists = (config: PetAnimations, name: string): boolean => 
 };
 
 /**
- * 解析实例动画素材：pack 实例且清单含该动画名时返回 /pet-asset 相对地址，
- * 清单不含该名（防 404 空播）或未登记 pack 时回落内置资源表。
+ * 解析实例动画素材：pack 实例且清单含该动画名时返回 /pet-asset 相对地址；
+ * 已登记 pack 缺该动画时返回 null（保持当前画面，禁止借用内置皮肤），未登记 root 才回落内置表。
  */
 export const resolveInstanceAnimUrl = (packRoot: string, name: AnimationName): string | null => {
-  /** 实例所属 pack（未登记或清单不含该名回落内置表） */
+  /** 实例所属 pack（已登记但缺该名时不回退内置皮肤） */
   const pack = packTable.get(packRoot);
-  if (pack && packAnimExists(pack.config, name)) {
-    return `${pack.animUrlBase}/${encodeURIComponent(name)}.webm`;
+  if (pack) {
+    return packAnimExists(pack.config, name)
+      ? `${pack.animUrlBase}/${encodeURIComponent(name)}.webm`
+      : null;
   }
   return getAnimationUrl(name);
 };

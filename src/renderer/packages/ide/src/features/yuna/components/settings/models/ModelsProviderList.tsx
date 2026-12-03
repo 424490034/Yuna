@@ -4,6 +4,7 @@
 
 import { useMemo } from 'react';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
+import type { OpenClawAccountItem } from '../../../hooks/useOpenClawAccounts';
 import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
 import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
@@ -39,6 +40,8 @@ interface ModelsProviderListProps {
 	openclawDefaultAccountId: string;
 	/** 平台账户 id → 厂商类型映射 */
 	openclawAccountTypes: Map<string, string>;
+	/** 平台账户列表（只读信息区展示用） */
+	openclawAccounts?: OpenClawAccountItem[];
 	/** 各提供商发现状态表 */
 	providerDiscoverStateById: Record<string, ProviderDiscoverState>;
 	/** 渲染进程 shell */
@@ -78,6 +81,7 @@ export function ModelsProviderList(props: ModelsProviderListProps) {
 		defaultModel,
 		openclawDefaultAccountId,
 		openclawAccountTypes,
+		openclawAccounts,
 		providerDiscoverStateById,
 		shell,
 		locale,
@@ -138,6 +142,7 @@ export function ModelsProviderList(props: ModelsProviderListProps) {
 							onChangeProviderPolicies={props.onChangeProviderPolicies}
 							openclawDefaultAccountId={openclawDefaultAccountId}
 							openclawAccountTypes={openclawAccountTypes}
+							openclawAccounts={openclawAccounts}
 							discoverState={providerDiscoverStateById[prov.id]}
 							shell={shell}
 							locale={locale}

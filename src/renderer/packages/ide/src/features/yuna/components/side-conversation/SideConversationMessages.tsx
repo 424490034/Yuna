@@ -2,15 +2,35 @@
 // 滚动合帧且仅接近底部时跟随，避免逐帧强制布局
 import { memo, useEffect, useRef } from 'react';
 import { ChatMarkdown } from '../panel/ChatMarkdown';
+import { TurnActionsBar } from '../panel/TurnActionsBar';
 import { AssistantMessageBody } from '../conversation-shared/AssistantMessageBody';
 import { UserMessageBubble } from '../conversation-shared/UserMessageBubble';
 import type { ComposerLineRange } from '../../utils/composerSegments';
-import type { ChatMessage } from '../../types/threadTypes';
+import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
 import type { SideLiveState } from '../../hooks/sideConversationChat/sideLiveStreamStore';
+import type { TurnActionId, TurnActionMenuItem } from '../../utils/turnActionsCore';
 import type { TFunction } from '../../i18n';
 
 /** onFileClick 未注入时的占位回调（保持 UserMessageBubble 契约必填） */
 const noopFileClick = () => undefined;
+
+/** 助手正文内文件 chip 打开回调（与主对话同源签名；未注入时不做交互） */
+export type SideOpenAgentFile = (
+	relPath: string,
+	line?: number,
+	end?: number,
+	options?: { diff?: string | null; allowReviewActions?: boolean }
+) => void;
+
+/** 实时思考/分析元信息（与主对话 ChatMarkdown 同源结构） */
+export interface SideLiveThoughtMeta {
+	/** 当前阶段 */
+	phase: 'thinking' | 'streaming' | 'done';
+	/** 已耗时（秒，量化后） */
+	elapsedSeconds: number;
+	/** 实时思考正文 */
+	streamingThinking?: string;
+}
 
 /** 历史消息列表属性 */
 interface SideHistoryMessagesProps {
@@ -18,29 +38,66 @@ interface SideHistoryMessagesProps {
 	messages: ChatMessage[];
 	/** 点击文件 chip 打开工作区文件（宿主穿透，选填） */
 	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 助手正文内文件 chip 打开（宿主穿透，选填） */
+	onAgentFileClick?: SideOpenAgentFile;
+	/** 助手正文内命令点击执行（宿主穿透，选填） */
+	onRunCommand?: (cmd: string) => void;
+	/** 取指定消息的操作栏动作清单（缺省不渲染操作栏） */
+	actionsFor?: (index: number) => TurnActionMenuItem[];
+	/** 执行操作栏动作 */
+	onRunAction?: (index: number, action: TurnActionId) => void;
+	/** 操作栏无障碍名称 */
+	actionsLabel: string;
 }
 
 /** 历史消息列表：仅 messages 变化时重建，流式更新不连带重建 */
 const SideHistoryMessages = memo(function SideHistoryMessages({
 	messages,
 	onFileClick,
+	onAgentFileClick,
+	onRunCommand,
+	actionsFor,
+	onRunAction,
+	actionsLabel,
 }: SideHistoryMessagesProps) {
 	return (
 		<>
-			{messages.map((message, index) => (
-				<div
-					key={message.id ?? `side-msg-${index}`}
-					className={`ref-side-conversation-msg ref-side-conversation-msg--${message.role}`}
-				>
-					{message.role === 'user' ? (
-						<UserMessageBubble content={message.content} onFileClick={onFileClick ?? noopFileClick} />
-					) : (
-						<AssistantMessageBody>
-							<ChatMarkdown content={message.content} thinking={message.thinking} agentUi />
-						</AssistantMessageBody>
-					)}
-				</div>
-			))}
+			{messages.map((message, index) => {
+				// info 旁注消息（如侧栏起始上下文注入）不参与用户轮次，不渲染操作栏
+				const actions = actionsFor && !isAsideChatMessage(message) ? actionsFor(index) : [];
+				return (
+					<div
+						key={message.id ?? `side-msg-${index}`}
+						className={`ref-side-conversation-msg ref-side-conversation-msg--${message.role}`}
+					>
+						{message.role === 'user' ? (
+							<UserMessageBubble
+								content={message.content}
+								parts={message.parts}
+								onFileClick={onFileClick ?? noopFileClick}
+							/>
+						) : (
+							<AssistantMessageBody>
+								<ChatMarkdown
+									content={message.content}
+									thinking={message.thinking}
+									agentUi
+									onOpenAgentFile={onAgentFileClick}
+									onRunCommand={onRunCommand}
+								/>
+							</AssistantMessageBody>
+						)}
+						{actions.length > 0 && onRunAction ? (
+							<TurnActionsBar
+								items={actions}
+								ariaLabel={actionsLabel}
+								className={message.role === 'assistant' ? 'ref-side-conversation-actions' : undefined}
+								onRun={(action) => onRunAction(index, action)}
+							/>
+						) : null}
+					</div>
+				);
+			})}
 		</>
 	);
 });
@@ -55,10 +112,16 @@ interface SideLiveTailProps {
 	toolPreview: SideLiveState['toolPreview'];
 	/** 是否正在流式回复 */
 	isStreaming: boolean;
+	/** 实时思考/分析元信息（思考文本 + 耗时） */
+	liveThoughtMeta: SideLiveThoughtMeta | null;
+	/** 助手正文内文件 chip 打开（宿主穿透，选填） */
+	onAgentFileClick?: SideOpenAgentFile;
+	/** 助手正文内命令点击执行（宿主穿透，选填） */
+	onRunCommand?: (cmd: string) => void;
 }
 
 /**
- * 流式尾部：仅在正文/块/预览变化时重建。
+ * 流式尾部：仅在正文/块/预览/思考变化时重建。
  * 不启用逐帧打字机：写入已按 rAF 合帧，块渲染本身随帧推进即可平滑，
  * 去掉独立 60fps 循环可避免多会话并行时的渲染放大。
  */
@@ -67,10 +130,17 @@ const SideLiveTail = memo(function SideLiveTail({
 	blocks,
 	toolPreview,
 	isStreaming,
+	liveThoughtMeta,
+	onAgentFileClick,
+	onRunCommand,
 }: SideLiveTailProps) {
-	// info 等待首 token：无正文/无工具预览/无块时展示 pending 点
+	// info 等待首 token：无正文/无工具预览/无块/无分析输出时展示 pending 点
 	const pendingEmpty =
-		isStreaming && text.trim() === '' && toolPreview == null && blocks.blocks.length === 0;
+		isStreaming &&
+		text.trim() === '' &&
+		toolPreview == null &&
+		blocks.blocks.length === 0 &&
+		liveThoughtMeta == null;
 	if (!isStreaming) {
 		return null;
 	}
@@ -91,8 +161,12 @@ const SideLiveTail = memo(function SideLiveTail({
 						showAgentWorking
 						hidePendingActivityTextCluster
 						liveAgentBlocksState={blocks}
+						liveThoughtMeta={liveThoughtMeta}
+						onOpenAgentFile={onAgentFileClick}
+						onRunCommand={onRunCommand}
 						skipPlanTodo
-						renderMode="outcome"
+						// info 侧栏无独立过程行：单尾部内联展示分析/工具过程，避免分析期空白假死
+						renderMode="all"
 					/>
 				)}
 			</AssistantMessageBody>
@@ -108,10 +182,22 @@ export interface SideConversationMessagesProps {
 	liveStream: SideLiveState;
 	/** 是否正在流式回复 */
 	isStreaming: boolean;
+	/** 实时思考/分析元信息 */
+	liveThoughtMeta: SideLiveThoughtMeta | null;
 	/** 翻译函数 */
 	t: TFunction;
 	/** 点击文件 chip 打开工作区文件（宿主穿透，选填） */
 	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 助手正文内文件 chip 打开（宿主穿透，选填） */
+	onAgentFileClick?: SideOpenAgentFile;
+	/** 助手正文内命令点击执行（宿主穿透，选填） */
+	onRunCommand?: (cmd: string) => void;
+	/** 取指定消息的操作栏动作清单（缺省不渲染操作栏） */
+	actionsFor?: (index: number) => TurnActionMenuItem[];
+	/** 执行操作栏动作 */
+	onRunAction?: (index: number, action: TurnActionId) => void;
+	/** 操作栏无障碍名称 */
+	actionsLabel: string;
 }
 
 /** 距底部阈值（px）：小于该值视为贴底，自动跟滚 */
@@ -122,8 +208,14 @@ export const SideConversationMessages = memo(function SideConversationMessages({
 	messages,
 	liveStream,
 	isStreaming,
+	liveThoughtMeta,
 	t,
 	onFileClick,
+	onAgentFileClick,
+	onRunCommand,
+	actionsFor,
+	onRunAction,
+	actionsLabel,
 }: SideConversationMessagesProps) {
 	/** 滚动容器引用 */
 	const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -196,12 +288,23 @@ export const SideConversationMessages = memo(function SideConversationMessages({
 					<p className="ref-side-conversation-empty-hint">{t('sideConversation.emptyHint')}</p>
 				</div>
 			) : null}
-			<SideHistoryMessages messages={messages} onFileClick={onFileClick} />
+			<SideHistoryMessages
+				messages={messages}
+				onFileClick={onFileClick}
+				onAgentFileClick={onAgentFileClick}
+				onRunCommand={onRunCommand}
+				actionsFor={actionsFor}
+				onRunAction={onRunAction}
+				actionsLabel={actionsLabel}
+			/>
 			<SideLiveTail
 				text={liveText}
 				blocks={liveStream.blocks}
 				toolPreview={liveStream.toolPreview}
 				isStreaming={isStreaming}
+				liveThoughtMeta={liveThoughtMeta}
+				onAgentFileClick={onAgentFileClick}
+				onRunCommand={onRunCommand}
 			/>
 		</div>
 	);

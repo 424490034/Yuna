@@ -19,8 +19,9 @@ import {
 } from './petUsageCost';
 import { getPetSettingsStore } from './petSettingsStore';
 import { scanPetPacks } from './petPackScanner';
+import { resolvePetBuiltinAssetsRoot } from './petAssetPaths';
 import { initPetDeepBridge } from './petDeepBridge';
-import { notifyPetWaitingInput, notifyPetWorkEnd } from './petNotify';
+import { isPetChatThreadId, notifyPetWaitingInput, notifyPetWorkEnd } from './petNotify';
 import type { PetSettingsSnapshot, PriceCurrency } from './petSettings';
 
 /** 桌宠事件 IPC 频道名（preload 侧同名常量白名单校验） */
@@ -531,11 +532,13 @@ const pollOnce = (): void => {
         usage: threadUsage,
       });
       // info 系统通知（总开关/前台免打扰门禁在通知服务内判定）
-      notifyPetWorkEnd({
-        title: workEndTitle,
-        body: workEndSummary,
-        threadId: lastThreadId,
-      });
+      if (!isPetChatThreadId(lastThreadId)) {
+        notifyPetWorkEnd({
+          title: workEndTitle,
+          body: workEndSummary,
+          threadId: lastThreadId,
+        });
+      }
       // info 用量统计启用时随收工推送报表（看板数据源）
       if (readIdeUsageStatsSetting().enabled) {
         pushEvent(buildUsageReport());
@@ -579,11 +582,13 @@ const pollOnce = (): void => {
           inputSummary: waitingSummary,
         });
         // info 系统通知（总开关/前台免打扰门禁在通知服务内判定）
-        notifyPetWaitingInput({
-          title: waitingTitle,
-          body: waitingSummary,
-          threadId,
-        });
+        if (!isPetChatThreadId(threadId)) {
+          notifyPetWaitingInput({
+            title: waitingTitle,
+            body: waitingSummary,
+            threadId,
+          });
+        }
       }
     }
 
@@ -693,7 +698,7 @@ export function pushPetSettingsSnapshot(): void {
       // info 双轨扫描（内置 + userData）；失败仅降级为不携带 packs，不阻断设置推送
       snapshot.packs = scanPetPacks(
         `${app.getPath('userData')}/pet`,
-        `${app.getAppPath()}/assets/pet`,
+        resolvePetBuiltinAssetsRoot(),
       ).packs;
     } catch {
       // 扫描失败时快照缺省 packs 字段，渲染层回落内置动画表

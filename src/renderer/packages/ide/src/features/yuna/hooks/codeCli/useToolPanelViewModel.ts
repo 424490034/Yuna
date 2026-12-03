@@ -1,6 +1,5 @@
-// info 编码 CLI 每工具视图模型（每个展开面板一份；数据读自核心层自动最新）
-// info 平移改点：zustand → core.accounts；useCodeCli → core.writeConfig；message → useAntdStatic；删 selectTool
-// info 拆分：版本状态派生 useToolVersionStatus；副作用编排 useToolPanelRuntime；本文件做派生与组装
+// info 编码 CLI 每工具视图模型（每个展开面板一份；只订阅本工具切片）
+// info 数据来自按域 store：全局网关/配置刷新不会带动其他工具面板重渲染
 import { useCallback, useMemo } from 'react';
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
@@ -9,7 +8,6 @@ import {
 } from '../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../types/codeCli';
 import { useI18n } from '../../i18n';
-import type { CodeCliCore } from './useCodeCliCore';
 import { deriveToolFlags, readToolState, resolveActiveMeta } from './panel/useCliPanelPure';
 import { buildVersionCard } from './panel/versionCard';
 import { useToolVersionStatus } from './panel/useToolVersionStatus';
@@ -17,73 +15,102 @@ import { useToolPanelRuntime } from './panel/useToolPanelRuntime';
 import type { ToolPanelViewModelOptions, ToolViewModel } from './panel/toolViewModel.types';
 import { useCliConnectionAudit } from './useCliConnectionAudit';
 import { useCheckClaudeLogin } from './useCheckClaudeLogin';
+import {
+  useCodeCliAccounts,
+  useCodeCliActions,
+  useCodeCliDsh,
+  useCodeCliGateway,
+  useCodeCliHermes,
+  useCodeCliMeta,
+  useCodeCliToolBusy,
+  useCodeCliToolConfig,
+  useCodeCliToolInstallError,
+  useCodeCliToolStatus,
+} from './store/codeCliStoreHooks';
 
-/** 编码 CLI 每工具视图模型（入参核心层 + 工具 id） */
+/** 编码 CLI 每工具视图模型 */
 export function useToolPanelViewModel(
-  core: CodeCliCore,
-  { toolId, getContainer }: ToolPanelViewModelOptions,
+  toolId: string,
+  { getContainer }: ToolPanelViewModelOptions,
 ): ToolViewModel {
-  // info i18n 翻译函数（卸载阻断等可见文案）
+  // info i18n 翻译函数
   const { t } = useI18n();
-  // info 核心层稳定成员解构（useCallback/useMemo 产物，引用稳定，供派生依赖使用）
-  const { configs, accounts, statuses, installError, getDependents, resolveProviderMeta } = core;
-
-  // info 工具状态（legacy '' sentinel 归一化后读取）
-  const toolState = useMemo(() => readToolState(toolId, configs), [toolId, configs]);
-  // info 当前启用 provider id
+  // info store 稳定操作集
+  const actions = useCodeCliActions();
+  // info 本工具原始配置（legacy 空串 modelId 归一化后使用）
+  const rawToolState = useCodeCliToolConfig(toolId);
+  const toolState = useMemo(
+    () => readToolState(toolId, { [toolId]: rawToolState }),
+    [toolId, rawToolState],
+  );
+  // info 本工具版本状态 / 安装错误 / 忙态
+  const status = useCodeCliToolStatus(toolId);
+  const installError = useCodeCliToolInstallError(toolId);
+  const busy = useCodeCliToolBusy(toolId);
+  // info 全局切片（账户 / 元信息）
+  const accounts = useCodeCliAccounts();
+  const meta = useCodeCliMeta();
+  // info 当前启用 provider
   const currentProviderId = toolState.current;
-  // info 当前启用 provider 配置
   const currentProviderConfig = useMemo(
     () => (currentProviderId ? toolState.providers[currentProviderId] ?? null : null),
     [toolState, currentProviderId],
   );
-  // info 工具分类标记（一次性派生全部布尔标记）
+  // info 工具分类标记 / 元信息
   const flags = useMemo(() => deriveToolFlags(toolId), [toolId]);
-  // info 工具元信息（内置查表 / 自定义通用 meta）
   const activeMeta = useMemo(() => resolveActiveMeta(toolId), [toolId]);
+  // info 仅订阅本工具相关控制器切片（其余返回恒定空切片）
+  const gateway = useCodeCliGateway(flags.isOpenClawTool);
+  const dsh = useCodeCliDsh(flags.isDeepSeekHarnessTool);
+  const hermes = useCodeCliHermes(flags.isHermesTool);
 
-  // info 版本状态（核心层基线 + 依赖者卸载阻断合并）与归属本工具的安装/升级错误
+  // info 版本状态（含依赖者卸载阻断）
   const { versionStatus, currentInstallError } = useToolVersionStatus({
     toolId,
-    statuses,
+    status,
     installError,
-    getDependents,
+    getDependents: actions.getDependents,
     t,
   });
   // info 当前启用模型展示名
   const currentProviderModelName = useMemo(() => {
     if (!currentProviderId || !currentProviderConfig?.modelId) return undefined;
     const provider = accounts.find((account) => account.id === currentProviderId);
-    return provider ? resolveProviderMeta(provider, currentProviderConfig).modelName : undefined;
-  }, [currentProviderId, currentProviderConfig, accounts, resolveProviderMeta]);
-
-  // info 连接对账（磁盘配置 vs 面板所选）
+    return provider
+      ? meta.resolveProviderMeta(provider, currentProviderConfig).modelName
+      : undefined;
+  }, [currentProviderId, currentProviderConfig, accounts, meta]);
+  // info 连接对账
   const { mismatch: connectionMismatch, refresh: mismatchRefresh } = useCliConnectionAudit(
     toolId,
     currentProviderId,
   );
-
-  // info 副作用编排（供应商列表/弹窗态/操作 kit）
+  // info 副作用编排
   const runtime = useToolPanelRuntime({
     toolId,
     flags,
-    core,
     toolState,
     activeMeta,
     getContainer,
+    accounts,
+    filterProviders: meta.filterProviders,
+    writeConfig: actions.writeConfig,
+    refreshConfigs: actions.refreshConfigs,
+    install: actions.install,
+    upgrade: actions.upgrade,
+    remove: actions.remove,
+    deepSeekHarnessStop: actions.dshStop,
+    hermesDashboardStop: actions.hermesStop,
   });
-
-  // info 列表是否含 own-login 虚拟条目（Claude 登录探测启用条件）
+  // info own-login 登录探测
   const hasOwnLoginEntry = useMemo(
     () => runtime.supportedProviders.some((provider) => provider.id === CLI_OWN_LOGIN_PROVIDER_ID),
     [runtime.supportedProviders],
   );
-  // info Claude own-login 登录探测（仅 claude-code 且列表含 own-login 条目时启用）
   const { loggedIn: claudeLoginStatus } = useCheckClaudeLogin(
     toolId === CodeCli.CLAUDE_CODE && hasOwnLoginEntry,
   );
-
-  // info 版本卡行为开关（按工具分类派生；DSH/Hermes 托管服务与 OpenClaw 网关分支在卡内处理）
+  // info 版本卡行为开关
   const versionCard = useMemo(
     () =>
       buildVersionCard({
@@ -95,13 +122,26 @@ export function useToolPanelViewModel(
         currentProviderConfig,
         installed: versionStatus.installed,
         launchLoading: runtime.launchRes?.loading ?? false,
-        openclawGateway: core.gateway,
-        deepSeekHarness: flags.isDeepSeekHarnessTool ? core.deepSeekHarness : undefined,
-        hermesDashboard: flags.isHermesTool ? core.hermesDashboard : undefined,
+        openclawGateway: {
+          isRunning: gateway.isRunning,
+          busy: gateway.busy,
+          openDashboard: gateway.openDashboard,
+        },
+        deepSeekHarness: flags.isDeepSeekHarnessTool ? dsh : undefined,
+        hermesDashboard: flags.isHermesTool ? hermes : undefined,
       }),
-    [flags, currentProviderId, currentProviderConfig, versionStatus, runtime.launchRes, core],
+    [
+      flags,
+      currentProviderId,
+      currentProviderConfig,
+      versionStatus,
+      runtime.launchRes,
+      gateway,
+      dsh,
+      hermes,
+    ],
   );
-  // info 配置入口：网关条目打开网关配置面板，其余打开参数配置面板
+  // info 配置入口
   const { setEditingProvider, setGatewayConfigOpen } = runtime;
   const handleConfigure = useCallback(
     (provider: ProviderAccount) => {
@@ -113,41 +153,53 @@ export function useToolPanelViewModel(
     },
     [setEditingProvider, setGatewayConfigOpen],
   );
-  // info 启动/停止按工具类型分发到对应控制器或常规逻辑
+  // info 启停分发
   const startHandler = flags.isOpenClawTool
-    ? core.gateway.start
+    ? actions.gatewayStart
     : flags.isDeepSeekHarnessTool
-      ? core.deepSeekHarness.onLaunch
+      ? actions.dshLaunch
       : flags.isHermesTool
-        ? core.hermesDashboard.onLaunch
+        ? actions.hermesLaunch
         : runtime.startFallback;
   const stopHandler = flags.isOpenClawTool
-    ? core.gateway.stop
+    ? actions.gatewayStop
     : flags.isDeepSeekHarnessTool
-      ? core.deepSeekHarness.onStop
+      ? actions.dshStop
       : flags.isHermesTool
-        ? core.hermesDashboard.onStop
+        ? actions.hermesStop
         : async () => undefined;
-  // info 打开 Web UI 按工具类型分发（DSH/Hermes 托管服务；其余无入口）
+  // info Web UI 入口
   const openWebUiHandler = flags.isDeepSeekHarnessTool
-    ? core.deepSeekHarness.onOpenWebUi
+    ? actions.dshOpenWebUi
     : flags.isHermesTool
-      ? core.hermesDashboard.onOpenWebUi
+      ? actions.hermesOpenWebUi
       : undefined;
+  // info ACP 开关切换
+  const onToggleAcp = useCallback(
+    (next: boolean) =>
+      actions.writeConfig(toolId, (prev) => ({ ...prev, acpEnabled: next })),
+    [actions, toolId],
+  );
 
   return {
     activeMeta,
     versionStatus,
     versionCard,
+    isInstalling: busy.installing,
+    isUpgrading: busy.upgrading,
+    acpEnabled: toolState.acpEnabled === true,
+    onToggleAcp,
     isProviderless: flags.isProviderless,
     currentProviderModelName,
     supportedProviders: runtime.supportedProviders,
     providerConfigs: toolState.providers,
     currentProviderId,
-    resolveProviderMeta,
+    resolveProviderMeta: meta.resolveProviderMeta,
     togglingProviderId: runtime.togglingProviderId,
     editingProvider: runtime.editingProvider,
-    editingProviderConfig: runtime.editingProviderConfig,
+    editingProviderConfig: runtime.editingProvider
+      ? toolState.providers[runtime.editingProvider.id]
+      : undefined,
     gatewayConfigOpen: runtime.gatewayConfigOpen,
     launchOpen: runtime.launchOpen,
     launchModelId: runtime.launchModelId,
@@ -157,10 +209,10 @@ export function useToolPanelViewModel(
     mismatchRefresh,
     claudeLoginStatus,
     currentInstallError,
-    models: core.models,
-    makeModelFilter: core.makeModelFilter,
-    modelsLoading: core.modelsLoading,
-    terminals: core.terminals,
+    models: meta.models,
+    makeModelFilter: meta.makeModelFilter,
+    modelsLoading: meta.modelsLoading,
+    terminals: meta.terminals,
     directory: toolState.directory,
     selectedTerminal: toolState.terminal,
     handlers: {
