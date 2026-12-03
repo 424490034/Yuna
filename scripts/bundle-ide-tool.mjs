@@ -16,6 +16,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NATIVE_PLATFORMS, formatMatrixReport, validateNativesMatrix } from './natives-matrix.mjs';
+import { resolveEngineVersion } from './lib/engine-version.mjs';
 
 // info 仓库根目录（脚本位于 scripts/ 下）
 const appRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -47,7 +48,6 @@ const stagingRelayV2Dir = path.join(
 );
 const stagingWorkerEntry = 'src/main/utils/ai/tools/ide/worker/ideToolWorker.ts';
 const stagingTabWorkerEntry = 'src/main/utils/ai/tools/ide/worker/ideTabWorkerEntry.ts';
-const ideToolPocPackageJson = path.join(appRoot, 'build', 'ide-tool-poc', 'package.json');
 
 // info 捆绑 Bun（binaryResolver 同款平台目录命名：win32-x64 / darwin-arm64 ...）
 const bunExe = path.join(
@@ -149,12 +149,13 @@ cpSync(
 });
 console.log('[bundle-ide-tool] staging 源码镜像已同步');
 
-// info 2. package.json 引擎版本与 poc 清单对齐（缺失时生成；已存在但版本漂移时重写，防 staging 锁死旧版本）
+// info 2. package.json 引擎版本与唯一版本来源对齐（缺失时生成；已存在但版本漂移时重写，防 staging 锁死旧版本）
 const stagingPackageJson = path.join(staging, 'package.json');
-const pocManifest = JSON.parse(readFileSync(ideToolPocPackageJson, 'utf-8'));
-const engineVersion = pocManifest.dependencies?.['@oh-my-pi/pi-coding-agent'];
-if (!engineVersion) {
-  console.error('[bundle-ide-tool] 无法从 ide-tool-poc 解析 引擎版本，请先执行 build/ide-tool-poc 的安装');
+let engineVersion;
+try {
+  engineVersion = resolveEngineVersion(appRoot);
+} catch (error) {
+  console.error(`[bundle-ide-tool] ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
 let packageJsonChanged = false;
