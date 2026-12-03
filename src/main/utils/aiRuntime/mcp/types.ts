@@ -93,7 +93,7 @@ export interface McpServerRuntimeInfo {
   tools?: McpTool[];
 }
 
-// info 连接状态变更事件（SSE /mcp/status/events 增量推送体）
+// info 连接状态变更事件（IPC 广播增量推送体）
 export interface McpStatusEvent {
   // info server ID
   serverId: string;

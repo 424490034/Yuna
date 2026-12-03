@@ -28,7 +28,6 @@ import {
   mcpReauthorizeHandler,
   mcpUnauthorizeHandler,
 } from '../../server/ai/mcp';
-import mcpStatusEventsHandler from '../../server/ai/mcpStatusEvents';
 
 export default {
   [NodeIPCServerUrl.McpListServers]: mcpListServersHandler,
@@ -57,5 +56,4 @@ export default {
   [NodeIPCServerUrl.McpReorderServers]: mcpReorderServersHandler,
   [NodeIPCServerUrl.McpReauthorize]: mcpReauthorizeHandler,
   [NodeIPCServerUrl.McpUnauthorize]: mcpUnauthorizeHandler,
-  [NodeIPCServerUrl.McpStatusEvents]: mcpStatusEventsHandler,
 };

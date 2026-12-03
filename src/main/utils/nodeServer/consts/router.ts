@@ -1034,8 +1034,6 @@ export enum NodeIPCServerUrl {
   // info 远程 server 授权治理（重新授权 / 取消授权）
   McpReauthorize = '/mcp/reauthorize',
   McpUnauthorize = '/mcp/unauthorize',
-  // info MCP 连接状态 SSE 事件流（首帧全量快照 + 后续增量推送）
-  McpStatusEvents = '/mcp/status/events',
 
   // info Feature 设置
   FeatureListSettings = '/ai/feature/list-settings',
@@ -1503,8 +1501,6 @@ export enum NodeIPCServerUrl {
   IdeVoiceDuck = '/ide/voice/duck',
   // info IDE 语音避让恢复（恢复当前播放增益）
   IdeVoiceUnduck = '/ide/voice/unduck',
-  // info IDE 本地 TTS 连续 PCM 流（GET SSE）
-  IdeVoicePcmStream = '/ide/voice/pcm-stream',
   // info IDE 语音合成缓存占用统计与清理
   IdeVoiceCacheStats = '/ide/voice/cache/stats',
   IdeVoiceCacheClear = '/ide/voice/cache/clear',

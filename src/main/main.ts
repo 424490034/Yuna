@@ -1045,6 +1045,20 @@ const createWindow = async () => {
       },
     },
     {
+      name: 'register-live-stream-ipc',
+      phase: 'critical',
+      run: async () => {
+        // info PCM 流与 MCP 状态改走 IPC 推送，替代每窗口常驻 SSE 长连接
+        const [{ registerPcmStreamIpc }, mcpStatus] = await Promise.all([
+          import('./utils/aiRuntime/ide/voice/pcmStreamIpc'),
+          import('./utils/nodeServer/server/ai/mcpStatusEvents'),
+        ]);
+        registerPcmStreamIpc();
+        mcpStatus.registerMcpStatusIpc();
+        mcpStatus.initMcpStatusBroadcast();
+      },
+    },
+    {
       name: 'register-ipc-handlers',
       phase: 'critical',
       run: () => registerIpcRendererEvent(win),

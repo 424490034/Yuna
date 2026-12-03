@@ -204,7 +204,7 @@ class McpClientRuntimeClass {
   // info 工具缓存内容变更监听器（与 toolListChanged 不同:缓存写入完成后触发,消费者只读不写）
   private toolsCacheUpdatedListeners: Array<(serverId: string) => void> = [];
 
-  // info 连接状态变更监听器（SSE /mcp/status/events 订阅；状态收敛到 setStatus 后统一触发）
+  // info 连接状态变更监听器（IPC 广播消费方；状态收敛到 setStatus 后统一触发）
   private statusChangedListeners: Array<(event: McpStatusEvent) => void> = [];
 
   // info 预热去重:同一 server 的并发预热只执行一次
@@ -271,7 +271,7 @@ class McpClientRuntimeClass {
     }
   }
 
-  // info 订阅连接状态变更事件（SSE /mcp/status/events 等消费方用）
+  // info 订阅连接状态变更事件（IPC 广播等消费方用）
   // info 返回取消订阅函数
   onStatusChanged(listener: (event: McpStatusEvent) => void): () => void {
     this.statusChangedListeners.push(listener);

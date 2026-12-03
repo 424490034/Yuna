@@ -463,16 +463,11 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   // info 桌宠表情贴纸静态路由（GET，png 贴纸直接取）
   [NodeIPCServerUrl.PetMemeFile]: RequestRequestEnum.Get,
 
-  // info MCP 连接状态 SSE 事件流：仅 GET（EventSource 只支持 GET），首帧全量快照 + 后续增量
-  [NodeIPCServerUrl.McpStatusEvents]: RequestRequestEnum.Get,
-
   // info 语音讨论 SSE 事件流：仅 GET（EventSource 只支持 GET），首帧快照 + 经事件总线推增量
   [NodeIPCServerUrl.AiDiscussionEvents]: RequestRequestEnum.Get,
 
   // info 协作 guest 事件流：仅 GET（EventSource 只支持 GET），首帧补发 + 后续增量
   [NodeIPCServerUrl.IdeCollabEvents]: RequestRequestEnum.Get,
-  // info 本地 TTS 连续 PCM 流（渲染层 EventSource 订阅）
-  [NodeIPCServerUrl.IdeVoicePcmStream]: RequestRequestEnum.Get,
 
   // info Super-agent 管理面板读取类：契约声明为 GET，同时兼容 POST
   [NodeIPCServerUrl.SuperAgentState]: [

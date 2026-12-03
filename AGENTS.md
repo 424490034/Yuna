@@ -113,6 +113,21 @@ src/
 - 除指定外，nodeServe 下的接口统一采用 post 通信
 - 适合 IPC 的场景（nodeServer 不适用）：需要长期响应的流式推送、WebSocket、Electron 原生对话框（dialog.showMessageBox 等需要 BrowserWindow 句柄的操作）
 
+**长连接与连接池（强制，历史事故）**
+
+- **禁止渲染层对 nodeServer 建立按窗口常驻的 HTTP 长连接**：包括 `EventSource` / SSE / 长轮询 / `fetch` 流式响应
+- **原因**：Chromium 对同一源（协议 + 主机 + 端口）的 HTTP/1.1 并发连接上限为 **6 条**，且该上限在**同一 Session 内的全部窗口之间共享**。每窗口 2 条常驻流时，开第 3 个窗口即达 6 条上限，此后所有 `POST /api/**` 都排在连接池外拿不到连接，30 秒后被 axios 超时中断，DevTools 表现为整片接口 `canceled`，且**服务端访问日志完全没有这些请求记录**（请求从未到达 Express）
+- **正确做法**：流式/推送类数据一律走 IPC
+  - 主进程 → 渲染层：`webContents.send` 推送单帧或事件
+  - 渲染层 → 主进程：`ipcRenderer.invokeMessage` 声明订阅 / 退订（按需 attach、卸载 detach），主进程按 `webContents` 登记订阅者，窗口 `destroyed` 时自动清理
+  - 订阅建立后用 invoke 主动拉取一次全量快照，消除「订阅前已发生的变更」首帧竞态
+- **主进程广播通道选型**
+  - 发往 IDE 独立窗口（含 agent / editor / browser / terminal 等 surface）：`broadcastToYunaWindows`（src/main/utils/routerWin/ide/yunaAppWindow.ts）
+  - 发往主窗口与壁纸窗口：`broadcastToAllWindows`（src/main/utils/nodeServer/utils/ipcBroadcast.ts）
+  - 禁止直接用 `BrowserWindow.getAllWindows()` 自行遍历（会漏掉窗口身份与主题订阅裁剪语义）
+- **例外**：仅当能证明任一时刻全应用只存在一条该连接（如会话级单例 WebSocket）时，才可使用 HTTP 长连接；新增前必须在 PR 说明中写明连接数上界
+- **排查特征**：出现「接口全部 canceled / 长时间 pending / 前端无响应但 UI 可点 / 服务端日志无对应请求」时，优先怀疑连接池耗尽——用 CDP `Network.enable` 抓 in-flight 请求，并在主进程侧检查目标端口上 `_getActiveHandles()` 的长连接及其 `parser.incoming.url`
+
 **代码组织**
 
 - 页面生成代码应尽可能组件化，避免臃肿组件，每个文件最大不超过 250 行代码
@@ -146,6 +161,7 @@ src/
 - Never 硬编码敏感信息
 - Never 在 renderer 源码或用户界面中出现 OMP / Oh My Pi 等内部引擎标识；统一使用业务名称，由 `pnpm run rules:check` 强制拦截
 - Never 使用 `localhost` 域名访问本机服务：一律写 `127.0.0.1`（含 axios 基址、socket.io、SSE、媒体/文件 URL）。部分环境（DoH + IPv6 优先解析）下 `localhost` 主机名解析会挂起，导致全部 HTTP RPC 空等超时；由 `pnpm run rules:check`（`scripts/check-localhost-banned.mjs`）强制拦截，第三方约定地址须在脚本豁免名单登记理由
+- Never 在渲染层对 nodeServer 建立按窗口常驻的 HTTP 长连接（`EventSource` / SSE / 长轮询流）：Chromium 同源 HTTP/1.1 连接上限 6 条且全窗口共享，多窗口场景会占满连接池导致全部接口 30s 后 canceled；流式推送一律改走 IPC（详见「进程通信」长连接与连接池条目）。由 `pnpm run rules:check`（`scripts/check-renderer-sse-banned.mjs`）强制拦截，会话期单例连接须在脚本豁免名单登记理由
 - Never 修改 lock 文件
 - Never force-push（严禁 `--force` / `-f` / `--force-with-lease`；远端历史只进不改，落后时 fetch + merge 后重推）
 
