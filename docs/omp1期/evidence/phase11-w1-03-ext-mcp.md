@@ -8,7 +8,7 @@
 
 ## 1. 提交
 
-- 提交 sha：本分支本次提交（见 `git log -1 --format=%H`，最终回执同值）。
+- 实现提交 sha：`ce75abfcddf47abbd799f1e3d2061a34180f55aa`（`p14/03-ext-mcp`，未 push）。
 - 提交信息：`feat(omp): 补齐 03-ext-mcp 传输与授权核心`
 
 ---
