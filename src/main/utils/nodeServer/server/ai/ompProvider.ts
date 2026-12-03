@@ -12,6 +12,7 @@ import {
 import type { OmpProviderView } from '../../../aiHelper/ai/provider/omp/uiView';
 import type { OmpProviderDefinition } from '../../../aiHelper/ai/provider/omp/types';
 import type { OmpDiscoveryFetch } from '../../../aiHelper/ai/provider/omp/discovery';
+import type { DiscoveredReasoningLadder } from '../../../aiHelper/ai/provider/reasoningLadderCore';
 import type { LogicFuncProps } from '../../router';
 
 // info 支持的 RPC 动作
@@ -43,8 +44,8 @@ export interface OmpProviderDiscoverResult {
   success: boolean;
   // info 结论
   status: 'ok' | 'skipped' | 'failed';
-  // info 发现的模型
-  models?: Array<{ id: string; name: string }>;
+  // info 发现的模型（携带 reasoning 梯度，缺失时不产生该键）
+  models?: Array<{ id: string; name: string; reasoningLadder?: DiscoveredReasoningLadder }>;
   // info 实际端点
   baseUrl?: string;
   // info 跳过原因
@@ -94,7 +95,7 @@ function resolveDefinition(
 function buildDiscoverResult(
   status: 'ok' | 'skipped' | 'failed',
   payload: {
-    models?: Array<{ id: string; name: string }>;
+    models?: Array<{ id: string; name: string; reasoningLadder?: DiscoveredReasoningLadder }>;
     baseUrl?: string;
     reason?: string;
     error?: string;
@@ -143,6 +144,9 @@ async function handleDiscover(
       models: result.models.map((model) => ({
         id: model.id,
         name: model.name ?? model.id,
+        ...(model.reasoningLadder !== undefined
+          ? { reasoningLadder: model.reasoningLadder }
+          : {}),
       })),
       ...(result.baseUrl ? { baseUrl: result.baseUrl } : {}),
       ...(result.reason ? { reason: result.reason } : {}),
