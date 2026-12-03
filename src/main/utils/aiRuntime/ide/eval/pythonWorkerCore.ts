@@ -6,6 +6,10 @@ import {
   applyEngineProcessEnv,
 } from '../../securityCore/processEnvContract';
 import { EVAL_PRELUDE_BRIDGE_NAME } from './evalPreludeHostCore';
+import { probeCandidates, runBoundedProbe } from './evalProbeCore';
+import type { ProbeSpawn } from './evalProbeCore';
+import { killProcessTree } from './processTreeKillCore';
+import type { ProcessTreeKillDeps, ProcessTreeTarget } from './processTreeKillCore';
 import type { PythonCellFrame } from './pythonResultCore';
 import { createPythonPreludeFrameHandler, createPythonToolFrameHandler } from './pythonToolBridgeCore';
 import type {
@@ -25,11 +29,39 @@ export interface PythonKernelOptions extends EvalKernelOptions {
   env?: NodeJS.ProcessEnv;
   pythonPath?: string;
   interpreterCandidates?: string[];
+  // 解释器探针单次上限
+  probeTimeoutMs?: number;
+  // 全部候选共享的探针总预算
+  probeDeadlineMs?: number;
+  // 真实工作进程首个就绪帧超时
+  readyTimeoutMs?: number;
+  // 注入探针启动实现
+  probeSpawn?: ProbeSpawn;
+  // 注入工作进程启动实现
+  spawnProcess?: PythonSpawn;
+  // 注入进程树终止依赖
+  killDeps?: ProcessTreeKillDeps;
+  // 启动取消信号
+  signal?: AbortSignal;
   // 宿主工具处理函数
   toolHandler?: PythonToolHandler;
   // 宿主 prelude 处理函数
   preludeHandler?: PythonPreludeHandler;
 }
+
+// 工作进程启动函数
+export type PythonSpawn = (
+  command: string,
+  args: readonly string[],
+  options: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    shell: false;
+    windowsHide: boolean;
+    detached: boolean;
+    stdio: ['pipe', 'pipe', 'pipe'];
+  },
+) => PythonChild;
 
 // 工作进程发送结果
 export type PythonWorkerReply =
@@ -46,6 +78,22 @@ export interface PythonWorkerConnection {
 // 默认解释器候选顺序
 const DEFAULT_INTERPRETER_CANDIDATES = ['python3', 'python'];
 
+// 解释器可用性探针参数
+const PYTHON_PROBE_ARGS = ['-c', 'import sys; sys.exit(0)'];
+
+// 单次探针默认上限
+const DEFAULT_PROBE_TIMEOUT_MS = 5000;
+
+// 全部候选默认探针总预算
+const DEFAULT_PROBE_DEADLINE_MS = 10000;
+
+// 工作进程默认就绪超时
+const DEFAULT_READY_TIMEOUT_MS = 10000;
+
+// 默认工作进程启动实现
+const defaultPythonSpawn: PythonSpawn = (command, args, options) =>
+  spawn(command, [...args], options) as unknown as PythonChild;
+
 // 子进程对象类型
 type PythonChild = ChildProcessWithoutNullStreams;
 
@@ -55,18 +103,29 @@ interface PendingRequest {
   resolve: (reply: PythonWorkerReply) => void;
 }
 
+// 组装 Python 子进程环境
+function buildPythonEnv(options: PythonKernelOptions): NodeJS.ProcessEnv {
+  return applyEngineProcessEnv(
+    { ...process.env, ...options.env, PYTHONIOENCODING: 'utf-8' },
+    { runtime: ENGINE_RUNTIME_PYTHON },
+  );
+}
+
 // 启动单个解释器并等待 spawn 成功
-function spawnInterpreter(command: string, options: PythonKernelOptions): Promise<PythonChild> {
+function spawnInterpreter(
+  command: string,
+  options: PythonKernelOptions,
+  spawnProcess: PythonSpawn,
+): Promise<PythonChild> {
   return new Promise<PythonChild>((resolve, reject) => {
     // 以无 shell 的方式启动解释器，避免命令注入；环境补写引擎进程标记
-    const child = spawn(command, ['-u', '-c', PYTHON_WORKER_SOURCE], {
+    const child = spawnProcess(command, ['-u', '-c', PYTHON_WORKER_SOURCE], {
       cwd: options.cwd,
-      env: applyEngineProcessEnv(
-        { ...process.env, ...options.env, PYTHONIOENCODING: 'utf-8' },
-        { runtime: ENGINE_RUNTIME_PYTHON },
-      ),
+      env: buildPythonEnv(options),
       shell: false,
       windowsHide: true,
+      // POSIX 下新建进程组，便于整棵进程树终止
+      detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     // spawn 成功后移除错误监听并返回子进程
@@ -84,21 +143,54 @@ function spawnInterpreter(command: string, options: PythonKernelOptions): Promis
   });
 }
 
+// 探测单个指定解释器是否可用
+async function probeSingleInterpreter(
+  command: string,
+  options: PythonKernelOptions,
+): Promise<void> {
+  const outcome = await runBoundedProbe({
+    command,
+    args: PYTHON_PROBE_ARGS,
+    timeoutMs: options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
+    signal: options.signal,
+    cwd: options.cwd,
+    env: buildPythonEnv(options),
+    spawn: options.probeSpawn,
+    killDeps: options.killDeps,
+  });
+  if (outcome.status !== 'ok') {
+    throw new Error(`Python 解释器探针失败：${command}（${outcome.status}）`);
+  }
+}
+
 // 依次尝试候选解释器直到成功
 async function spawnWorker(options: PythonKernelOptions): Promise<PythonChild> {
+  const spawnProcess = options.spawnProcess ?? defaultPythonSpawn;
   if (options.pythonPath) {
-    return spawnInterpreter(options.pythonPath, options);
+    await probeSingleInterpreter(options.pythonPath, options);
+    return spawnInterpreter(options.pythonPath, options, spawnProcess);
   }
   const candidates = options.interpreterCandidates ?? DEFAULT_INTERPRETER_CANDIDATES;
-  let lastError: unknown = null;
-  for (const candidate of candidates) {
-    try {
-      return await spawnInterpreter(candidate, options);
-    } catch (error) {
-      lastError = error;
-    }
+  const spawnedList: PythonChild[] = [];
+  const result = await probeCandidates({
+    candidates: candidates.map((command) => ({ command, args: PYTHON_PROBE_ARGS })),
+    timeoutMs: options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
+    deadlineMs: options.probeDeadlineMs ?? DEFAULT_PROBE_DEADLINE_MS,
+    signal: options.signal,
+    cwd: options.cwd,
+    env: buildPythonEnv(options),
+    spawn: options.probeSpawn,
+    killDeps: options.killDeps,
+    confirm: async (candidate) => {
+      spawnedList.push(await spawnInterpreter(candidate.command, options, spawnProcess));
+      return true;
+    },
+  });
+  const spawned = spawnedList[0];
+  if (!spawned) {
+    throw new Error(`未找到可用的 Python 解释器（探针：${result.outcome.status}）`);
   }
-  throw lastError instanceof Error ? lastError : new Error('未找到可用的 Python 解释器');
+  return spawned;
 }
 
 // 创建持久 Python 工作进程连接
@@ -112,6 +204,63 @@ export async function createPythonWorker(
   let buffer = '';
   // 工具调用取消控制器
   const toolController = new AbortController();
+
+  // 工作进程首个就绪帧
+  let readySettled = false;
+  let readyTimer: NodeJS.Timeout | null = null;
+  let resolveReady: (() => void) | null = null;
+  let rejectReady: ((error: Error) => void) | null = null;
+  const readyPromise = new Promise<void>((resolve, reject) => {
+    resolveReady = () => resolve();
+    rejectReady = (error) => reject(error);
+  });
+
+  // 工作进程树终止目标
+  const killTarget: ProcessTreeTarget = {
+    pid: child.pid,
+    isExited: () => child.exitCode !== null || child.signalCode !== null,
+  };
+
+  // 终止工作进程树
+  const killChildTree = (): Promise<void> =>
+    killProcessTree(killTarget, options.killDeps)
+      .then(() => undefined)
+      .catch(() => undefined);
+
+  // 标记就绪并清理定时器
+  const settleReady = (): void => {
+    if (readySettled) {
+      return;
+    }
+    readySettled = true;
+    if (readyTimer) {
+      clearTimeout(readyTimer);
+      readyTimer = null;
+    }
+    resolveReady?.();
+  };
+
+  // 就绪失败并清理定时器
+  const failReady = (error: Error): void => {
+    if (readySettled) {
+      return;
+    }
+    readySettled = true;
+    if (readyTimer) {
+      clearTimeout(readyTimer);
+      readyTimer = null;
+    }
+    rejectReady?.(error);
+  };
+
+  // 首个就绪帧独立超时，超时终止进程树
+  readyTimer = setTimeout(() => {
+    const error = new Error(
+      `Python 工作进程就绪超时（${options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS}ms）`,
+    );
+    error.name = 'PythonReadyTimeoutError';
+    void killChildTree().finally(() => failReady(error));
+  }, options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
 
   // 写入一行协议数据
   const writeLine = (payload: unknown): void => {
@@ -151,6 +300,7 @@ export async function createPythonWorker(
     const tail = stderrTail.length > 0 ? `: ${stderrTail}` : '';
     const error = new Error(`Python 进程已退出 (code=${code ?? 'null'})${tail}`);
     error.name = 'PythonProcessError';
+    failReady(error);
     failPending(error);
   };
 
@@ -169,6 +319,10 @@ export async function createPythonWorker(
       try {
         frame = JSON.parse(line) as PythonCellFrame & PythonToolFrame;
       } catch {
+        continue;
+      }
+      if (frame.type === 'ready') {
+        settleReady();
         continue;
       }
       if (frame.type === 'tool-call') {
@@ -199,6 +353,7 @@ export async function createPythonWorker(
   child.on('error', (error: Error) => {
     dead = true;
     toolController.abort();
+    failReady(error);
     failPending(error);
   });
   child.on('exit', handleExit);
@@ -230,12 +385,15 @@ export async function createPythonWorker(
     dead = true;
     toolController.abort();
     child.stdin.end();
-    child.kill();
+    void killChildTree();
     failPending(new Error('Python 进程已终止'));
   };
 
   // 报告连接是否可用
   const isAlive = (): boolean => !dead;
+
+  // 等待首个就绪帧，超时或退出时抛错
+  await readyPromise;
 
   return { send, terminate, isAlive };
 }
