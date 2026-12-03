@@ -157,8 +157,9 @@ import { composerSegmentsActions } from '../utils/composerStore';
 import { isImagePath, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import { buildRetryResendSegments, resolveRetryUserMessage, shouldResetInlineResendOnThreadChange } from '../utils/retryResend';
 import {
-  computeComposerContextUsedEstimate,
   computeComposerDraftEstimate,
+  computeMessageContextUsedEstimate,
+  mergeContextEstimates,
   resolveContextWindowForMeter,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange } from '../utils/composerAtMention';
@@ -7256,6 +7257,12 @@ function AppMainWorkspaceInner() {
    * 3) 已用优先取主进程下发的权威值（usage 锚定估算），未下发时才回退本地字符级估算
    */
 
+  /** 历史消息 token 估算：仅在消息变化时重算，输入区每次按键只叠加当前草稿 */
+  const messagesContextEstimate = useMemo(
+    () => computeMessageContextUsedEstimate(messages),
+    [messages],
+  );
+
   const computeComposerContextMeter = useCallback(
     (segments: ComposerSegment[]) => {
       const effectiveModelId = currentThreadModelId || defaultModel;
@@ -7268,12 +7275,10 @@ function AppMainWorkspaceInner() {
       if (!resolved) {
         return null;
       }
-      const localEstimate = computeComposerContextUsedEstimate({
-        messages,
-        composerSegments: segments,
-      });
-      // info 草稿片段恒由本地估算（主进程权威值只覆盖已落库历史，草稿尚未发送）
-      const draftTokens = computeComposerDraftEstimate(segments).tokens;
+      // info 历史估算按消息缓存，每次输入只重算当前草稿并叠加
+      const draftEstimate = computeComposerDraftEstimate(segments);
+      const localEstimate = mergeContextEstimates(messagesContextEstimate, draftEstimate);
+      const draftTokens = draftEstimate.tokens;
       const authoritative = currentId ? contextUsageByThread[currentId] : undefined;
       // info 权威值必须与当前会话模型一致才可采信：会话内切换模型后旧阈值作废，回退本地解析
       const usableAuthoritative =
@@ -7305,7 +7310,7 @@ function AppMainWorkspaceInner() {
       modelEntries,
       maxContextByModelId,
       contextUsageByThread,
-      messages,
+      messagesContextEstimate,
     ],
   );
 
