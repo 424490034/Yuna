@@ -32,6 +32,7 @@ import { defaultCollabSettings, type CollabSettings } from './settingsCore';
 import { CollabRelayClient, normalizeRelayConfig, type RelaySocketFactory } from './relayClientCore';
 import { handleRelayGuestFrame, publishRelaySnapshot } from './relayHostCore';
 import { CollabRelayGuestSession } from './relayGuestSession';
+import type { RelayRejoinState } from './relayRejoinCore';
 import { buildByeFrame, buildOpFrame, buildScopeOp } from './frameBuilders';
 import {
   buildInitialFrames,
@@ -106,6 +107,12 @@ export interface CollabStatusResult {
   resync: boolean;
   /** 下一次确认游标 */
   nextCursor: number;
+  /** 自动重加入状态（relay guest） */
+  rejoinState?: RelayRejoinState;
+  /** 当前窗口已用自动重加入次数（relay guest） */
+  rejoinAttempts?: number;
+  /** 当前窗口剩余自动重加入次数（relay guest） */
+  rejoinRemaining?: number;
 }
 
 /** relay guest 加入入参 */
@@ -380,6 +387,9 @@ export class CollabRegistry {
         frames: polled.frames,
         resync: polled.resync,
         nextCursor: polled.nextCursor,
+        rejoinState: polled.rejoinState,
+        rejoinAttempts: polled.rejoinAttempts,
+        rejoinRemaining: polled.rejoinRemaining,
       });
     }
     const room = this.rooms.get(roomId);
@@ -430,6 +440,9 @@ export class CollabRegistry {
         frames: polled.frames,
         resync: polled.resync,
         nextCursor: polled.nextCursor,
+        rejoinState: polled.rejoinState,
+        rejoinAttempts: polled.rejoinAttempts,
+        rejoinRemaining: polled.rejoinRemaining,
       });
     }
     const room = this.rooms.get(roomId);
@@ -508,13 +521,17 @@ export class CollabRegistry {
     const relayGuest = this.relayGuests.get(guestId);
     if (relayGuest && relayGuest.roomId === roomId) {
       relayGuest.requestResync();
+      const polled = relayGuest.poll(0);
       return collabOk({
         room: relayGuest.roomView(),
         role: 'guest',
         guest: relayGuest.guestView(),
         frames: [],
         resync: true,
-        nextCursor: relayGuest.poll(0).nextCursor,
+        nextCursor: polled.nextCursor,
+        rejoinState: polled.rejoinState,
+        rejoinAttempts: polled.rejoinAttempts,
+        rejoinRemaining: polled.rejoinRemaining,
       });
     }
     return this.pollGuest(roomId, guestId, 0, { forceSnapshot: true });
