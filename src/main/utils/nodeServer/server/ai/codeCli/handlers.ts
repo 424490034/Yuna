@@ -153,8 +153,8 @@ export async function installToolHandler({
     const result = await runPackageInstall(toolId, 'installing');
     return { data: result };
   }
-  // info 系统已有安装时跳过重复安装（保留）：安装前刷新系统探测缓存，命中则标记 installed-system 并返回
-  await refreshSystemProbe();
+  // info 系统已有安装时跳过重复安装（保留）：安装前强制刷新系统探测缓存，命中则标记 installed-system 并返回
+  await refreshSystemProbe({ force: true });
   const sysPath = await probeSystemExecutable(preset.executable);
   if (sysPath) {
     await saveInstallStatus(preset.id, 'installed-system');
@@ -177,9 +177,9 @@ export async function installToolHandler({
   }
   // info 实际安装委托 runPackageInstall（互斥锁 + installing/installed/error 状态机 + installed 复验 + own latest 缓存失效内建）
   const result = await runPackageInstall(preset.id, 'installing');
-  // info 安装成功后刷新系统探测缓存，避免会话内按 stale PATH 判定未装
+  // info 安装成功后强制刷新系统探测缓存，避免会话内按 stale PATH 判定未装
   if (result.ok) {
-    await refreshSystemProbe();
+    await refreshSystemProbe({ force: true });
     // info 技能随安装同步（失败不阻断安装结果）
     await installCliSkill(preset).catch(() => undefined);
     // info adapter 型 CLI 随安装补齐 ACP adapter（失败仅记录，状态行承载重试）
@@ -210,7 +210,7 @@ export async function upgradeToolHandler({
   if (!preset) {
     const result = await runPackageInstall(toolId, 'updating', targetVersion);
     if (result.ok) {
-      await refreshSystemProbe();
+      await refreshSystemProbe({ force: true });
     }
     return { data: result };
   }
@@ -227,7 +227,7 @@ export async function upgradeToolHandler({
   // info 升级委托 runPackageInstall（互斥锁 + updating/installed/error 状态机；显式 target 时 upgradeTool 内建 mise prune 清理旧版本；含 installed 复验 + own latest 缓存失效）
   const result = await runPackageInstall(preset.id, 'updating', targetVersion);
   if (result.ok) {
-    await refreshSystemProbe();
+    await refreshSystemProbe({ force: true });
     // info 升级后按 preset pin 重新确保 ACP adapter（adapter 版本独立于 CLI 版本）
     if (hasAcpAdapter(preset.id)) {
       const adapter = await ensureAcpAdapter(preset.id);
@@ -291,7 +291,7 @@ export async function removeToolHandler({
   });
   // info 技能随卸载移除（归属校验不通过则保持不动）
   await uninstallCliSkill(preset).catch(() => undefined);
-  await refreshSystemProbe();
+  await refreshSystemProbe({ force: true });
   return { data: { ok: true } };
 }
 

@@ -3,7 +3,7 @@
 // info 工具选中态/派生视图由上层业务 hook 自行组合
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  useGetCodeCliConfigs,
+  useGetCodeCliConfigsFull,
   useGetCodeCliConfigsLite,
   useSaveCodeCliConfigs,
 } from '../../apis/codeCli';
@@ -14,6 +14,9 @@ import { deepEqualJson } from './store/codeCliStable';
 
 // info 兜底轮询间隔：安装/升级事件到达即时刷新，轮询仅兜底丢事件
 const CONFIG_FALLBACK_MS = 30000;
+
+// info 进入面板后延迟全量刷新的窗口（先出轻量数据，再后台补系统安装探测，避免首屏阻塞）
+const INITIAL_FULL_REFRESH_DELAY_MS = 1000;
 
 // info 订阅二进制工具变更与窗口聚焦（配置可能被安装器或其它窗口改写）
 const subscribeConfigSources = (onChange: () => void): (() => void) => {
@@ -56,8 +59,8 @@ function getToolState(
 
 /** 编码 CLI 配置存储 hook（写队列串行化 + 事件驱动 lite 刷新 + 30s 兜底轮询） */
 export function useCodeCliSettings() {
-  // info 从后端加载配置（per-tool map）
-  const [configsRes, fetchConfigs] = useGetCodeCliConfigs();
+  // info 全量配置获取（手动：含系统探测/回填，供进入面板后延迟刷新，避免首屏阻塞）
+  const [, fetchConfigs] = useGetCodeCliConfigsFull();
   // info 本地配置状态
   const [configs, setConfigs] = useState<CodeCliConfigs>({});
 
@@ -110,15 +113,16 @@ export function useCodeCliSettings() {
     }
   }, [fetchConfigs]);
 
-  // info 后端配置加载完成后同步到本地状态
+  // info 首次挂载延迟触发一次全量刷新：后台补系统安装探测，不阻塞首屏
+  const refreshConfigsRef = useRef(refreshConfigs);
+  refreshConfigsRef.current = refreshConfigs;
   useEffect(() => {
-    const loaded = configsRes.data?.data;
-    // info 同值跳过：首查/重查结果与本地一致时不触发重渲染
-    if (loaded && !deepEqualJson(loaded, configsRef.current)) {
-      setConfigs(loaded);
-      configsRef.current = loaded;
-    }
-  }, [configsRes.data]);
+    // info 仅执行一次；卸载时清理定时器
+    const timer = window.setTimeout(() => {
+      void refreshConfigsRef.current().catch(() => undefined);
+    }, INITIAL_FULL_REFRESH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   /** 写入单工具配置（函数式 patch 入队串行保存，返回任务 Promise 供调用方等待/兜错） */
   const writeConfig = useCallback(

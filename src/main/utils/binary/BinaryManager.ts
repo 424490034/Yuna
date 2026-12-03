@@ -144,6 +144,45 @@ export interface RegistryEntry {
   tool: string;
 }
 
+// info 工具事实快照映射（工具名 → 应用事实 + 版本信息）
+export type ToolSnapshotMap = Record<
+  string,
+  { fact: BinaryApplication; version?: string; latestVersion?: string }
+>;
+
+// info 快照缓存 TTL（避免进入面板/多入口并发时重复 spawn mise 查询）
+const SNAPSHOT_TTL_MS = 30_000;
+
+// info 快照查询并发上限（避免一次并发起过多 mise 子进程打满主进程）
+const SNAPSHOT_QUERY_CONCURRENCY = 4;
+
+/** 受控并发映射：保持输入顺序，最多 limit 个任务并行 */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  // info 结果按输入下标回填，保证顺序稳定
+  const results: R[] = new Array(items.length);
+  // info 下一个待领取的任务下标（worker 间共享）
+  let next = 0;
+  // info worker：循环领取任务直到取尽
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await fn(items[index] as T, index);
+    }
+  };
+  // info 启动 min(limit, 任务数) 个 worker 并等待全部完成
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    () => worker(),
+  );
+  await Promise.all(workers);
+  return results;
+}
+
 class BinaryManagerClass {
   // info 操作互斥链：串行化 install/upgrade/remove 等破坏性操作
   private opQueue: Promise<unknown> = Promise.resolve();
@@ -174,6 +213,15 @@ class BinaryManagerClass {
     expiresAt: number;
   } | null = null;
 
+  // info 工具快照结果缓存（TTL 内复用，安装/升级/卸载后失效）
+  private snapshotCache: { result: ToolSnapshotMap; expiresAt: number } | null = null;
+
+  // info 快照查询在途 Promise（并发去重，避免多入口同时 spawn mise）
+  private snapshotInflight: Promise<ToolSnapshotMap> | null = null;
+
+  // info 快照代数（失效时递增，阻止旧的在途查询回写过期缓存）
+  private snapshotGeneration = 0;
+
   // info 互斥执行：同一时刻仅一个破坏性操作运行
   runExclusive<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.opQueue.then(fn, fn);
@@ -194,13 +242,24 @@ class BinaryManagerClass {
 
   // info 广播工具变更事件（仅成功路径触发；nodeServer 层订阅后转发渲染进程）
   private emitChange(event: BinaryToolChangeEvent): void {
+    // info 安装/升级/卸载成功后失效快照缓存，保证后续读取到最新事实
+    this.invalidateSnapshotCache();
     this.changeEmitter.emit(BinaryManagerClass.CHANGE_EVENT, event);
+  }
+
+  // info 失效工具快照缓存（安装/升级/卸载后调用，下次读取重新构建）
+  invalidateSnapshotCache(): void {
+    this.snapshotCache = null;
+    this.snapshotInflight = null;
+    // info 递增代数：让失效前发起、失效后才完成的在途查询不再回写缓存
+    this.snapshotGeneration += 1;
   }
 
   // info 测试隔离：清空内部 TTL 缓存（仅测试引用，业务代码不消费）
   resetCachesForTests(): void {
     this.latestCache.clear();
     this.registryCache = null;
+    this.invalidateSnapshotCache();
   }
 
   // info 工具定义并集：固定 preset（miseTool + requestedVersion 缺省） + 自定义工具
@@ -1254,32 +1313,65 @@ class BinaryManagerClass {
     return findDependents(def.tool);
   }
 
-  // info 全量工具应用事实快照（渲染层轮询用）
+  // info 全量工具应用事实快照（渲染层轮询用；TTL 缓存 + 在途去重）
   async getToolSnapshots(opts?: {
     inject?: {
       getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
       getLatest?: (tool: string) => Promise<string | null>;
     };
-  }): Promise<
-    Record<
-      string,
-      { fact: BinaryApplication; version?: string; latestVersion?: string }
-    >
-  > {
+  }): Promise<ToolSnapshotMap> {
+    // info 注入分支（测试）绕过缓存，避免跨用例污染
+    if (opts?.inject) {
+      return this.buildToolSnapshots(opts.inject);
+    }
+    // info 命中未过期缓存直接返回（进入面板 / 多入口并发读取不重复 spawn）
+    if (this.snapshotCache && this.snapshotCache.expiresAt > Date.now()) {
+      return this.snapshotCache.result;
+    }
+    // info 已有在途查询则复用同一 Promise（并发去重）
+    if (this.snapshotInflight) {
+      return this.snapshotInflight;
+    }
+    // info 记录本次查询代数：失效后的旧结果不回写缓存
+    const generation = this.snapshotGeneration;
+    // info 构建快照并在完成后写入 TTL 缓存
+    const task = this.buildToolSnapshots().then((result) => {
+      if (this.snapshotGeneration === generation) {
+        this.snapshotCache = { result, expiresAt: Date.now() + SNAPSHOT_TTL_MS };
+      }
+      return result;
+    });
+    this.snapshotInflight = task;
+    // info 结算后清理在途标记（成功/失败都清，失败不缓存）
+    task.then(
+      () => {
+        if (this.snapshotInflight === task) this.snapshotInflight = null;
+      },
+      () => {
+        if (this.snapshotInflight === task) this.snapshotInflight = null;
+      },
+    );
+    return task;
+  }
+
+  // info 构建全量快照（先受控并发取安装事实，再对已应用工具补最新版本）
+  private async buildToolSnapshots(inject?: {
+    getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+    getLatest?: (tool: string) => Promise<string | null>;
+  }): Promise<ToolSnapshotMap> {
     const defs = await this.getToolDefinitions();
-    const result: Record<
-      string,
-      { fact: BinaryApplication; version?: string; latestVersion?: string }
-    > = {};
+    const result: ToolSnapshotMap = {};
     const getInstalled =
-      opts?.inject?.getInstalled ??
+      inject?.getInstalled ??
       ((tool: string) => this.queryInstalled(tool));
     const getLatest =
-      opts?.inject?.getLatest ??
+      inject?.getLatest ??
       ((name: string) => this.getLatestVersion(name));
-    // info 先并行取安装事实，再对已安装工具并行补最新版本（latestVersion 走 TTL 缓存，失败留空）
-    const snapshots = await Promise.all(
-      defs.map(async (def) => {
+    // info 受控并发取安装事实：避免一次性并发起 10+ 个 mise 子进程打满主进程
+    const snapshots = await mapWithConcurrency(
+      defs,
+      SNAPSHOT_QUERY_CONCURRENCY,
+      async (def) => {
         const snapshot = await getInstalled(def.tool);
         const fact = computeApplicationFact({
           requestedVersion: def.requestedVersion,
@@ -1291,10 +1383,13 @@ class BinaryManagerClass {
           fact,
           version: this.pickReportedVersion(snapshot.entries),
         };
-      }),
+      },
     );
-    const latestVersions = await Promise.all(
-      snapshots.map(async (item) => {
+    // info 已安装工具补最新版本（latestVersion 走 TTL 缓存，受控并发，失败留空）
+    const latestVersions = await mapWithConcurrency(
+      snapshots,
+      SNAPSHOT_QUERY_CONCURRENCY,
+      async (item) => {
         if (item.fact.status !== 'applied') return undefined;
         try {
           return (await getLatest(item.name)) ?? undefined;
@@ -1302,7 +1397,7 @@ class BinaryManagerClass {
           // info 最新版本查询失败不影响安装事实
           return undefined;
         }
-      }),
+      },
     );
     snapshots.forEach((item, index) => {
       const latestVersion = latestVersions[index];

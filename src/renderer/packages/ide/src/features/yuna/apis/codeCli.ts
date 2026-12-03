@@ -47,14 +47,14 @@ export interface CliConfigFileEntry {
 // info 此处按后端上限放宽，保证请求能等到安装真实完成/失败后再结算
 const CODE_CLI_INSTALL_TIMEOUT_MS = 960_000;
 
-/** 获取编码 CLI 配置（per-tool map；挂载自动首查） */
-export const useGetCodeCliConfigs = () =>
+/** 获取编码 CLI 配置（手动全量：含系统探测/回填，供进入面板后延迟刷新，避免首屏阻塞） */
+export const useGetCodeCliConfigsFull = () =>
   useRequest<{ data: CodeCliConfigs }>(
     {
       url: NodeIPCServerUrl.CodeCliGetConfig,
       method: 'post',
     },
-    { manual: false },
+    { manual: true },
   );
 
 /** 轻量获取编码 CLI 配置（仅 store 快照，无系统探测；供面板活跃期轮询） */

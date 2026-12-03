@@ -285,6 +285,66 @@ describe('BinaryManager', () => {
     expect(snapshots['claude-code'].latestVersion).toBeUndefined();
   });
 
+  it('getToolSnapshots 短时间重复调用命中缓存只构建一次', async () => {
+    BinaryManager.invalidateSnapshotCache();
+    const spy = jest.spyOn(BinaryManager, 'getToolDefinitions');
+    await BinaryManager.getToolSnapshots();
+    await BinaryManager.getToolSnapshots();
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it('invalidateSnapshotCache 后重新构建快照', async () => {
+    BinaryManager.invalidateSnapshotCache();
+    const spy = jest.spyOn(BinaryManager, 'getToolDefinitions');
+    await BinaryManager.getToolSnapshots();
+    BinaryManager.invalidateSnapshotCache();
+    await BinaryManager.getToolSnapshots();
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
+  it('getToolSnapshots 并发在途调用复用同一轮查询', async () => {
+    BinaryManager.invalidateSnapshotCache();
+    let releaseDefs: (() => void) | null = null;
+    const spy = jest
+      .spyOn(BinaryManager, 'getToolDefinitions')
+      .mockImplementation(async () => {
+        await new Promise<void>((resolve) => {
+          releaseDefs = resolve;
+        });
+        return [];
+      });
+    const first = BinaryManager.getToolSnapshots();
+    const second = BinaryManager.getToolSnapshots();
+    // info 等待首个查询进入构建阶段
+    while (!releaseDefs) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    (releaseDefs as () => void)();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toBe(b);
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+    BinaryManager.invalidateSnapshotCache();
+  });
+
+  it('getToolSnapshots 安装事实查询受并发上限约束', async () => {
+    BinaryManager.invalidateSnapshotCache();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const getInstalled = async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return { entries: [], runnable: false };
+    };
+    await BinaryManager.getToolSnapshots({ inject: { getInstalled } });
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+  });
+
   it('upgradeTool 显式 target 时执行 prune（清理旧版本）', async () => {
     const calls: string[][] = [];
     const inject = {
