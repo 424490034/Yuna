@@ -14,7 +14,7 @@ import { buildDiscussionContextPrefix } from './discussionThreadBridge';
 import { SentenceSegmenter } from './sentenceSplitter';
 import { runModeratedTurn } from './moderatorOrchestrator';
 import { generateBrief } from './brief';
-import { writeCheckpoint } from './checkpoint';
+import { removeCheckpoint, writeCheckpoint } from './checkpoint';
 import { YIELD_MS } from './discussionSessionVad';
 import { rm } from 'node:fs/promises';
 import * as path from 'node:path';
@@ -149,6 +149,25 @@ export function cancelSession(ctx: SessionActionContext, sessionId: string): voi
   ctx.broadcastState(state);
   // info 移出会话表：取消不可恢复、不占容量；广播先于删除保证 closed 态可达渲染层
   ctx.sessions.delete(sessionId);
+}
+
+/**
+ * 彻底移除讨论（移除卡片）：中止在途回合、删除检查点目录并移出会话表，不可恢复。
+ * 先删文件再移出会话表：删除失败时会话保持 closed，渲染层保留卡片供用户重试。
+ */
+export async function removeDiscussion(ctx: SessionActionContext, sessionId: string): Promise<void> {
+  const state = ctx.sessions.get(sessionId);
+  if (state) {
+    state.abortController?.abort();
+    await state.bridge?.abort().catch(() => undefined);
+    state.ttsQueue.dispose();
+    state.phase = 'closed';
+    ctx.onSessionClosed?.(sessionId);
+  }
+  await removeCheckpoint(sessionId);
+  if (state) {
+    ctx.sessions.delete(sessionId);
+  }
 }
 
 /** 收敛主流程：置 converging → abort 在途回合 → 收敛生成（Brief prompt 独立 LLM 调用，不入线程）→ 检查点落盘 → brief-ready */

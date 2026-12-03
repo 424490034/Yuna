@@ -44996,6 +44996,26 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-accent);
 }
 
+/* 移除讨论：与继续讨论同排，靠右展示并采用危险色 */
+.ref-vb-link--remove {
+  margin-left: auto;
+  color: var(--void-status-danger-text);
+}
+
+.ref-vb-link--remove:hover {
+  color: var(--void-status-danger);
+}
+
+.ref-vb-link--remove:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 继续讨论：紧跟移除按钮左侧留白由移除按钮承担 */
+.ref-vb-link--continue {
+  margin-left: 0;
+}
+
 /* 注入失败红条 */
 .ref-vb-error {
   padding: 6px 10px;

@@ -96,7 +96,17 @@ export type DiscussionClientApi = DiscussionClientState & DiscussionClientAction
 /** 会话指令请求体（与主进程 session 端点契约一致） */
 export interface DiscussionSessionBody {
   /** 指令 */
-  action: 'start' | 'end' | 'cancel' | 'depth' | 'setMuted' | 'setModerator' | 'confirmPending' | 'resume' | 'attach';
+  action:
+    | 'start'
+    | 'end'
+    | 'cancel'
+    | 'remove'
+    | 'depth'
+    | 'setMuted'
+    | 'setModerator'
+    | 'confirmPending'
+    | 'resume'
+    | 'attach';
   /** 发起窗口 id（start/resume 必填：主进程据此派发主对话线程 chat:send 与事件归属） */
   yunaWinId?: string;
   /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */

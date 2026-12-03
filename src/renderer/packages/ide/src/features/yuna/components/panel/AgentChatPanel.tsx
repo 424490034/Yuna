@@ -51,6 +51,7 @@ import { useSideSelectionPopover } from '../side-conversation/useSideSelectionPo
 // info 语音讨论模态与 Brief 卡（ChatComposer 波形入口 + 消息流尾部 Brief 注入闭环）
 import { VoiceDiscussionModal } from '../../voice-discussion/components/VoiceDiscussionModal';
 import { BriefCard } from '../../voice-discussion/components/BriefCard';
+import { useDiscussionRemove } from '../../voice-discussion/hooks/useDiscussionRemove';
 import type { DesignBrief } from '../../../../../../../../shared/ide/discussionSettings';
 // info 面板内 Composer 浮层（+/@/斜杠/URL）：仅在嵌入宿主开启时挂载，IDE 仍由 AppShellOverlays 承载
 import { ComposerOverlaysMount, type ComposerOverlaysApi } from './ComposerOverlaysMount';
@@ -576,6 +577,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const [voiceBriefs, setVoiceBriefs] = useState<Map<string, DesignBrief>>(new Map());
 	/** Brief 卡归属线程 ref：brief.sessionId 是讨论会话 id（disc-*），与聊天线程 id 不同源，按发起讨论时的线程 id 存取 */
 	const voiceDiscussionThreadRef = useRef<string | null>(null);
+	/** 移除讨论 API（删除会话 + 检查点文件） */
+	const removeDiscussion = useDiscussionRemove();
 	/** 当前会话可见的 Brief 卡：仅命中发起讨论的线程，避免一张卡串到所有历史会话 */
 	const currentVoiceBrief = useMemo(
 		() => (currentId != null ? voiceBriefs.get(currentId) ?? null : null),
@@ -605,6 +608,35 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		},
 		[currentId]
 	);
+	/** 按线程 id 清除 Brief 卡 */
+	const removeVoiceBriefForThread = useCallback((ownerId: string | null): void => {
+		if (ownerId == null) {
+			return;
+		}
+		setVoiceBriefs((prev) => {
+			if (!prev.has(ownerId)) {
+				return prev;
+			}
+			const next = new Map(prev);
+			next.delete(ownerId);
+			return next;
+		});
+	}, []);
+	/** 清除当前讨论归属线程的 Brief 卡（模态内移除后同步） */
+	const handleVoiceBriefRemoved = useCallback(() => {
+		removeVoiceBriefForThread(voiceDiscussionThreadRef.current ?? currentId);
+	}, [currentId, removeVoiceBriefForThread]);
+	/** 移除当前讨论：删除会话 + 检查点文件，成功后移除 Brief 卡 */
+	const handleRemoveVoiceBrief = useCallback(async (): Promise<boolean> => {
+		if (currentId == null || !currentVoiceBrief) {
+			return false;
+		}
+		const ok = await removeDiscussion(currentVoiceBrief.sessionId);
+		if (ok) {
+			removeVoiceBriefForThread(currentId);
+		}
+		return ok;
+	}, [currentId, currentVoiceBrief, removeDiscussion, removeVoiceBriefForThread]);
 	/** 关闭语音讨论模态 */
 	const closeVoiceDiscussion = useCallback(() => {
 		setVoiceDiscussionOpen(false);
@@ -3341,6 +3373,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							brief={currentVoiceBrief}
 							onSendText={sendTextToModel}
 							onContinue={continueVoiceDiscussion}
+							onRemove={handleRemoveVoiceBrief}
 						/>
 					</div>
 				) : null}
@@ -3402,6 +3435,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			onBriefReady={handleVoiceBriefReady}
 			initialResume={voiceDiscussionResume}
 			onSendText={sendTextToModel}
+			onDiscussionRemoved={handleVoiceBriefRemoved}
 		/>
 	);
 

@@ -9,6 +9,7 @@ import type { DesignBrief, DiscussionDepth } from '../../../../../../../../share
 import { EditorThemeModal } from '../../components/common/editorThemeModal.styles';
 import { useDiscussionClient } from '../hooks/useDiscussionClient';
 import { useDiscussionFiles } from '../hooks/useDiscussionFiles';
+import { useDiscussionRemove } from '../hooks/useDiscussionRemove';
 import { BriefCard } from './BriefCard';
 import { DepthMenu } from './DepthMenu';
 import { GuideScreen } from './GuideScreen';
@@ -35,6 +36,8 @@ export interface VoiceDiscussionModalProps {
   initialResume?: boolean;
   /** Brief 卡确认注入入口（父级对话流发送；缺省时内嵌 Brief 卡不渲染注入按钮） */
   onSendText?: (text: string) => void | Promise<void>;
+  /** 讨论被移除后的通知（父级清除对应线程的历史 Brief 卡） */
+  onDiscussionRemoved?: () => void;
 }
 
 /** 语音讨论模态组件 */
@@ -44,8 +47,11 @@ export function VoiceDiscussionModal({
   onBriefReady,
   initialResume = false,
   onSendText,
+  onDiscussionRemoved,
 }: VoiceDiscussionModalProps) {
   const client = useDiscussionClient();
+  /** 移除讨论 API（删除会话 + 检查点文件） */
+  const removeDiscussion = useDiscussionRemove();
   /** 引导已读（null=读取中） */
   const [guideSeen, setGuideSeen] = useState<boolean | null>(null);
   /** 字幕开关（默认关，与顶栏 icon 态联动） */
@@ -204,6 +210,22 @@ export function VoiceDiscussionModal({
     });
   }, [client]);
 
+  /** 内嵌 Brief 卡移除讨论：删除会话+检查点，成功后清父级卡片并关闭模态 */
+  const handleRemoveBrief = useCallback(async (): Promise<boolean> => {
+    const brief = client.brief;
+    if (!brief) {
+      return false;
+    }
+    const ok = await removeDiscussion(brief.sessionId);
+    if (ok) {
+      onDiscussionRemoved?.();
+      setBriefResumeView(false);
+      client.close();
+      onClose();
+    }
+    return ok;
+  }, [client, onClose, onDiscussionRemoved, removeDiscussion]);
+
   // info 卸载清理附件错误定时器
   useEffect(() => {
     return () => {
@@ -325,6 +347,7 @@ export function VoiceDiscussionModal({
               brief={client.brief}
               onSendText={onSendText}
               onContinue={handleBriefResumeContinue}
+              onRemove={handleRemoveBrief}
             />
           </div>
         </div>

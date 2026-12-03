@@ -663,6 +663,17 @@ describe('DiscussionSessionCore', () => {
     expect(core.getSnapshot(sessionId).depth).toBe(1);
   });
 
+  it('removeSession → 会话移出表且不可恢复（移除讨论卡片）', async () => {
+    stubBridgeDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    await core.removeSession(sessionId);
+
+    expect(core.isActive(sessionId)).toBe(false);
+    expect(() => core.getSnapshot(sessionId)).toThrow('会话不存在');
+  });
+
   it('handleAction cancel → 返回 closed + 会话移出表（X 关闭 = 取消讨论，不收敛不落盘）', async () => {
     stubBridgeDone();
     const { core, events } = makeCore();
