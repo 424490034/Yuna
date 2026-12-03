@@ -15,6 +15,37 @@ export interface AcpHandlerError {
   message: string;
 }
 
+// info ACP adapter 状态（与共享类型同形，渲染层只读展示）
+export interface AcpAdapterState {
+  status: 'not-installed' | 'installing' | 'installed' | 'updating' | 'error';
+  version?: string;
+  error?: string;
+}
+
+/** 查询 ACP adapter 状态（设置卡初始化） */
+export const useCodeCliAcpAdapterStatus = () =>
+  useRequest<{ state?: AcpAdapterState; error?: AcpHandlerError }, { cliId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpAdapterStatus,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 安装/修复 ACP adapter（设置卡重试；安装期覆盖默认 30s） */
+export const useCodeCliAcpAdapterInstall = () =>
+  useRequest<
+    { ok?: boolean; state?: AcpAdapterState; message?: string; error?: AcpHandlerError },
+    { cliId: string }
+  >(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpAdapterInstall,
+      method: 'post',
+      timeout: 900_000,
+    },
+    { manual: true },
+  );
+
 // info 状态快照形状（与主进程 acpStateHandler 返回一致）
 export interface AcpStateSnapshot {
   state: string;

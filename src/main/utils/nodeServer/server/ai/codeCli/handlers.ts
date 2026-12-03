@@ -24,6 +24,7 @@ import {
   maskApiKey,
   runPackageInstall,
 } from './runtime';
+import { ensureAcpAdapter, hasAcpAdapter } from './acpAdapter';
 
 // info 启动 CLI 工具（拆分至 launch.ts 保持文件行数合规）
 export { launchToolHandler } from './launch';
@@ -181,6 +182,18 @@ export async function installToolHandler({
     await refreshSystemProbe();
     // info 技能随安装同步（失败不阻断安装结果）
     await installCliSkill(preset).catch(() => undefined);
+    // info adapter 型 CLI 随安装补齐 ACP adapter（失败仅记录，状态行承载重试）
+    if (hasAcpAdapter(preset.id)) {
+      const adapter = await ensureAcpAdapter(preset.id);
+      if (!adapter.ok) {
+        return {
+          data: {
+            ...result,
+            message: `${result.message ? `${result.message}；` : ''}${adapter.message ?? 'ACP adapter 安装失败'}`,
+          },
+        };
+      }
+    }
   }
   return { data: result };
 }
@@ -215,6 +228,18 @@ export async function upgradeToolHandler({
   const result = await runPackageInstall(preset.id, 'updating', targetVersion);
   if (result.ok) {
     await refreshSystemProbe();
+    // info 升级后按 preset pin 重新确保 ACP adapter（adapter 版本独立于 CLI 版本）
+    if (hasAcpAdapter(preset.id)) {
+      const adapter = await ensureAcpAdapter(preset.id);
+      if (!adapter.ok) {
+        return {
+          data: {
+            ...result,
+            message: `${result.message ? `${result.message}；` : ''}${adapter.message ?? 'ACP adapter 安装失败'}`,
+          },
+        };
+      }
+    }
   }
   return { data: result };
 }
@@ -254,6 +279,10 @@ export async function removeToolHandler({
   const result = await BinaryManager.removeTool(preset.id);
   if (!result.ok) {
     return { data: result };
+  }
+  // info adapter 型 CLI 卸载时同步移除 ACP adapter（失败不阻断 CLI 卸载，避免残留进程锁）
+  if (hasAcpAdapter(preset.id)) {
+    await BinaryManager.removeAcpAdapter(preset.id).catch(() => undefined);
   }
   // info 重置状态（保留）：卸载后置 not-installed（setToolState 内部写队列串行化，与安装状态写天然互斥）
   await BinaryPreferenceStore.setToolState(preset.id, {

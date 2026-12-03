@@ -285,6 +285,17 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   }),
 ];
 
+// info ACP 首批开放 CLI（其余 preset 保留数据但不对外暴露，后续按批放开）
+export const ACP_FIRST_BATCH_CLI_IDS = [
+  CodeCli.CLAUDE_CODE,
+  CodeCli.OPEN_CODE,
+] as const;
+
+// info 判断 CLI 是否属于 ACP 首批开放范围
+export function isAcpFirstBatchCli(cliId: string): boolean {
+  return (ACP_FIRST_BATCH_CLI_IDS as readonly string[]).includes(cliId);
+}
+
 // info 按工具 id 索引的 preset 映射（OpenClaw 无 preset，走网关快捷卡片链路，故为 Partial）
 // info 采用无原型对象：Object.fromEntries 产出的对象继承 Object.prototype，
 // info 自定义工具名（constructor/toString 等继承属性名）会被误判为内置预设

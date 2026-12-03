@@ -290,6 +290,24 @@ export type InstallStatus =
   | 'updating'
   | 'error';
 
+// info ACP adapter 安装状态（adapter 型 CLI 单独托管，如 Claude 的 claude-agent-acp）
+export type CodeCliAcpAdapterStatus =
+  | 'not-installed'
+  | 'installing'
+  | 'installed'
+  | 'updating'
+  | 'error';
+
+// info ACP adapter 状态快照
+export interface CodeCliAcpAdapterState {
+  // info 安装状态
+  status: CodeCliAcpAdapterStatus;
+  // info 已安装版本（mise active 槽）
+  version?: string;
+  // info 最近一次失败原因
+  error?: string;
+}
+
 // info per-tool 状态
 export interface CodeCliToolState {
   providers: Record<string, CliProviderConfig>;
@@ -307,6 +325,8 @@ export interface CodeCliToolState {
   installError?: string;
   // info ACP 对话接入开关（默认关闭，用户在工具设置卡自主开启）
   acpEnabled?: boolean;
+  // info ACP adapter 托管状态（native 型 CLI 不写；adapter 型由平台安装链路维护）
+  acpAdapter?: CodeCliAcpAdapterState;
 }
 
 // info 连接对账结果（matches 为 null 表示无对账意义：无当前供应商 / own-login / 非文件配置工具）

@@ -1,6 +1,6 @@
 // info acp-error 测试：结构化错误分类（会话未找到从 data 提取/资源/认证/参数/方法/内部/超时/未知）与 retryable
 
-import { classifyAcpError } from '../acp-error';
+import { classifyAcpError, classifyAcpStartFailure } from '../acp-error';
 
 describe('classifyAcpError', () => {
   it('data 值命中会话未找到前缀时分类为 session_not_found 且不可重试', () => {
@@ -59,3 +59,23 @@ describe('classifyAcpError', () => {
     expect(info.retryable).toBe(true);
   });
 });
+
+describe('classifyAcpStartFailure', () => {
+  it('ENOENT / command not found 分类为 not_installed', () => {
+    expect(classifyAcpStartFailure(new Error('spawn claude-agent-acp ENOENT')).kind).toBe('not_installed');
+    expect(classifyAcpStartFailure(new Error('command not found: kimi')).kind).toBe('not_installed');
+  });
+
+  it('认证文本分类为 auth_required', () => {
+    expect(classifyAcpStartFailure(new Error('Authentication required')).kind).toBe('auth_required');
+  });
+
+  it('超时文本分类为 timeout', () => {
+    expect(classifyAcpStartFailure(new Error('initialize timeout after 150000ms')).kind).toBe('timeout');
+  });
+
+  it('未知文本回退 unknown', () => {
+    expect(classifyAcpStartFailure(new Error('weird failure')).kind).toBe('unknown');
+  });
+});
+

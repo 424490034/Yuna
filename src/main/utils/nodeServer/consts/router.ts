@@ -1317,6 +1317,8 @@ export enum NodeIPCServerUrl {
   CodeCliAcpClose = '/ai/code-cli/acp/close',
   CodeCliAcpDeleteSession = '/ai/code-cli/acp/session/delete',
   CodeCliAcpSetEnabled = '/ai/code-cli/acp/set-enabled',
+  CodeCliAcpAdapterStatus = '/ai/code-cli/acp/adapter/status',
+  CodeCliAcpAdapterInstall = '/ai/code-cli/acp/adapter/install',
   CodeCliAcpHandshake = '/ai/code-cli/acp/handshake',
   // info 状态快照（T24：渲染层重载重建 state-snapshot）
   CodeCliAcpState = '/ai/code-cli/acp/state',

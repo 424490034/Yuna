@@ -124,7 +124,7 @@ function pipIndexEnv(index: string): Record<string, string> {
 const INSTALL_TIMEOUT_MS = 900_000;
 
 // info 内部结构：安装查询结果
-interface InstalledSnapshot {
+export interface InstalledSnapshot {
   entries: { version: string; active?: boolean; installPath?: string }[];
   runnable: boolean;
 }
@@ -552,6 +552,179 @@ class BinaryManagerClass {
       }
     }
     return { ok: true };
+  }
+
+  // info 解析 ACP adapter 安装配方（仅 adapter 型且声明 npm 包时返回）
+  private resolveAcpAdapterRecipe(cliId: string): {
+    tool: string;
+    requestedVersion: string;
+    binName: string;
+  } | null {
+    const preset = CODE_CLI_TOOL_PRESETS.find((item) => item.id === cliId);
+    const acp = preset?.acp;
+    if (!acp || acp.kind !== 'adapter' || !acp.acpPackageName || !acp.acpBinName) {
+      return null;
+    }
+    // info adapter 使用精确版本 pin，禁止 range 漂移
+    if (!acp.acpVersionPin) {
+      return null;
+    }
+    return {
+      tool: `npm:${acp.acpPackageName}`,
+      requestedVersion: acp.acpVersionPin,
+      binName: acp.acpBinName,
+    };
+  }
+
+  // info 查询 ACP adapter 已安装版本（无 adapter 配方或未安装返回 null）
+  async getAcpAdapterVersion(
+    cliId: string,
+    opts?: { inject?: { getInstalled?: (tool: string) => Promise<InstalledSnapshot> } },
+  ): Promise<string | null> {
+    const recipe = this.resolveAcpAdapterRecipe(cliId);
+    if (!recipe) {
+      return null;
+    }
+    const getInstalled =
+      opts?.inject?.getInstalled ??
+      ((tool: string) => this.queryInstalled(tool));
+    const snapshot = await getInstalled(recipe.tool);
+    return this.pickReportedVersion(snapshot.entries) ?? null;
+  }
+
+  // info 安装/修复 ACP adapter（精确版本；复用 mise 锁、node runtime 与 reshim）
+  async installAcpAdapter(
+    cliId: string,
+    opts?: {
+      inject?: {
+        runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
+        getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+        findRunningPids?: (executableName: string) => Promise<number[]>;
+      };
+    },
+  ): Promise<BinaryToolActionResult> {
+    return this.runExclusive(async () => {
+      const recipe = this.resolveAcpAdapterRecipe(cliId);
+      // info native 型（OpenCode）无 adapter：直接成功
+      if (!recipe) {
+        return { ok: true };
+      }
+      const runMise =
+        opts?.inject?.runMise ??
+        ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
+      const getInstalled =
+        opts?.inject?.getInstalled ??
+        ((tool: string) => this.queryInstalled(tool));
+      const findPids = opts?.inject?.findRunningPids ?? findRunningPids;
+      const snapshot = await getInstalled(recipe.tool);
+      const fact = computeApplicationFact({
+        requestedVersion: recipe.requestedVersion,
+        installedEntries: snapshot.entries,
+        runnable: snapshot.runnable,
+      });
+      // info 已安装目标版本：no-op
+      if (fact.status === 'applied') {
+        return { ok: true, version: fact.version };
+      }
+      // info 运行中禁止替换（Windows 文件锁）
+      const runningPids = await findPids(recipe.binName);
+      if (runningPids.length > 0) {
+        return {
+          ok: false,
+          message: `${recipe.binName} 正在运行（PID: ${runningPids.join(', ')}），请先关闭运行中的 ACP 会话后重试`,
+        };
+      }
+      try {
+        // info npm adapter 需要 node runtime；缺失时先就绪
+        if (!existsSync(getMiseNodeExecutablePath())) {
+          await runMise(
+            ['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`],
+            { timeoutMs: INSTALL_TIMEOUT_MS },
+          );
+        }
+        await runMise(
+          [
+            'use',
+            '-g',
+            `node@${MISE_NODE_VERSION}`,
+            `${recipe.tool}@${recipe.requestedVersion}`,
+          ],
+          { timeoutMs: INSTALL_TIMEOUT_MS },
+        );
+        await runMise(['reshim']);
+        ensureMiseShimHost();
+      } catch (error) {
+        return {
+          ok: false,
+          message: `ACP adapter 安装失败：${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      const after = await getInstalled(recipe.tool);
+      const afterFact = computeApplicationFact({
+        requestedVersion: recipe.requestedVersion,
+        installedEntries: after.entries,
+        runnable: after.runnable,
+      });
+      if (afterFact.status !== 'applied') {
+        return { ok: false, message: `ACP adapter 安装复验失败：${cliId}` };
+      }
+      this.emitChange({ toolId: `${cliId}:acp`, action: 'install', version: afterFact.version });
+      return { ok: true, version: afterFact.version };
+    });
+  }
+
+  // info 卸载 ACP adapter（native 型 no-op；缺失视为成功）
+  async removeAcpAdapter(
+    cliId: string,
+    opts?: {
+      inject?: {
+        runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
+        getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+        findRunningPids?: (executableName: string) => Promise<number[]>;
+      };
+    },
+  ): Promise<{ ok: boolean; message?: string }> {
+    return this.runExclusive(async () => {
+      const recipe = this.resolveAcpAdapterRecipe(cliId);
+      if (!recipe) {
+        return { ok: true };
+      }
+      const runMise =
+        opts?.inject?.runMise ??
+        ((args: string[]) => this.execMise(args));
+      const getInstalled =
+        opts?.inject?.getInstalled ??
+        ((tool: string) => this.queryInstalled(tool));
+      const findPids = opts?.inject?.findRunningPids ?? findRunningPids;
+      const snapshot = await getInstalled(recipe.tool);
+      const fact = computeApplicationFact({
+        installedEntries: snapshot.entries,
+        runnable: snapshot.runnable,
+      });
+      if (fact.status === 'absent') {
+        return { ok: true };
+      }
+      const runningPids = await findPids(recipe.binName);
+      if (runningPids.length > 0) {
+        return {
+          ok: false,
+          message: `${recipe.binName} 正在运行（PID: ${runningPids.join(', ')}），请先关闭运行中的 ACP 会话后重试`,
+        };
+      }
+      try {
+        await runMise(['unuse', '-g', recipe.tool]);
+        await runMise(['uninstall', '--all', recipe.tool]);
+        await runMise(['reshim']);
+        ensureMiseShimHost();
+      } catch (error) {
+        return {
+          ok: false,
+          message: `ACP adapter 卸载失败：${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      this.emitChange({ toolId: `${cliId}:acp`, action: 'remove' });
+      return { ok: true };
+    });
   }
 
   // info 安装工具（applied 且无 target → no-op；applied 但 target 不同 → 定向安装）
