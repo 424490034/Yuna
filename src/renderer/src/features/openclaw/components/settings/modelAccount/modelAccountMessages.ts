@@ -24,6 +24,11 @@ type ModelAccountTextKey =
   | 'loginFor'
   | 'loginIncomplete'
   | 'loginFailed'
+  | 'logout'
+  | 'logoutFor'
+  | 'logoutSuccess'
+  | 'logoutIncomplete'
+  | 'logoutFailed'
   | 'refreshModels'
   | 'refreshModelsFor'
   | 'discoverUnavailable'
@@ -53,6 +58,11 @@ const ZH_MESSAGES: ModelAccountMessages = {
   loginFor: '登录 {{name}}',
   loginIncomplete: '登录未完成',
   loginFailed: '登录失败：{{error}}',
+  logout: '退出登录',
+  logoutFor: '退出 {{name}} 的登录',
+  logoutSuccess: '已退出登录',
+  logoutIncomplete: '没有可移除的登录凭据',
+  logoutFailed: '退出登录失败：{{error}}',
   refreshModels: '刷新模型',
   refreshModelsFor: '刷新 {{name}} 的模型',
   discoverUnavailable: '模型发现不可用：{{reason}}',
@@ -80,6 +90,11 @@ const EN_MESSAGES: ModelAccountMessages = {
   loginFor: 'Log in to {{name}}',
   loginIncomplete: 'Login incomplete',
   loginFailed: 'Login failed: {{error}}',
+  logout: 'Log out',
+  logoutFor: 'Log out of {{name}}',
+  logoutSuccess: 'Logged out',
+  logoutIncomplete: 'No login credential to remove',
+  logoutFailed: 'Logout failed: {{error}}',
   refreshModels: 'Refresh models',
   refreshModelsFor: 'Refresh models for {{name}}',
   discoverUnavailable: 'Model discovery unavailable: {{reason}}',

@@ -93,11 +93,29 @@
 - `src/main/consts/index.ts`
   - 新增 `OmpOAuthCredentialsStore`。
 
+### 渲染层（复核补充）
+
+- `src/renderer/src/features/openclaw/apis/modelAccount.ts`
+  - `useModelAccountLogin` 请求超时设为 `330000ms`，覆盖浏览器回调最长 5 分钟；
+  - `ModelAccountParams.action` 增加 `logout`；新增 `ModelAccountLogoutResponse` 与 `useModelAccountLogout`。
+- `src/renderer/src/features/openclaw/components/settings/modelAccount/ModelAccountPanel.tsx`
+  - 登录成功后触发列表刷新；新增登出动作并刷新列表；
+  - 执行态区分 `login` / `discover` / `logout`，互斥防重复。
+- `src/renderer/src/features/openclaw/components/settings/modelAccount/ModelAccountPanelView.tsx`
+  - 纯展示容器；透传登出入口与操作类型。
+- `src/renderer/src/features/openclaw/components/settings/modelAccount/ModelAccountProviderCard.tsx`（新增）
+  - 单卡片组件化；OAuth 已就绪时展示图标登出按钮（`title` + `aria-label` + loading + disabled）。
+- `src/renderer/src/features/openclaw/components/settings/modelAccount/modelAccountMessages.ts`
+  - 补充登出中英文文案。
+- `src/renderer/src/features/openclaw/components/settings/modelAccount/__tests__/ModelAccountPanelView.test.tsx`
+  - 新增登出入口与执行中禁用的视图测试。
+
 ### 测试（仅编写，未运行）
 
 - `src/main/utils/nodeServer/server/ai/__tests__/oauthWiring.test.ts`（新增）
 - `src/main/utils/aiHelper/ai/provider/omp/__tests__/credentialStore.test.ts`（新增）
 - `src/main/utils/nodeServer/server/ai/__tests__/ompProvider.test.ts`（调整设备码登录 blocker 断言，补 basicsModel mock）
+- `src/renderer/src/features/openclaw/components/settings/modelAccount/__tests__/ModelAccountPanelView.test.tsx`（追加登出按钮用例）
 
 ---
 
@@ -108,30 +126,56 @@
 | `oauthWiring.test.ts` | PKCE 成功保存、伪造 state 继续等待、access_denied 取消、超时、安全存储不可用拒绝保存、登出失败仍移除、无凭据登出 |
 | `credentialStore.test.ts` | safeStorage 加密往返、落盘无明文、不可用拒绝保存、移除清理 |
 | `ompProvider.test.ts` | 设备码 OAuth 未接线 blocker、API Key 已配置、API Key 专用 Provider、未知 Provider |
+| `ModelAccountPanelView.test.tsx` | OAuth 已就绪登出按钮、执行中 disabled/loading |
 
-均使用本地真实回调服务 + 注入 `fetch` / `openExternal` / 内存凭据存储，不访问外部网络。
+后端用例均使用本地真实回调服务 + 注入 `fetch` / `openExternal` / 内存凭据存储，不访问外部网络。
 
 ---
 
 ## 5. 真实阻塞 / 未完成项
 
-1. **运行期请求消费未接**：`modelFactory` / `resolveAIAssistantRuntimeConfig` 仍按账户密钥解析，不读取本轨 OMP OAuth 凭据；聊天请求真正携带该令牌需在账户/运行时解析层接线（超出本次 P0-A 登录/登出范围）。
-2. **随机端口与上游固定端口差异**：上游 Devin CLI 固定回调端口 `59653`；按任务要求本轨缺省使用随机端口。若授权服务严格校验 `redirect_uri` 端口，真实登录可能被拒；`OmpOAuthBrowserConfig.callbackPort` 已预留，可改为 `59653`。需真实账号联调确认。
-3. **上游无撤销端点**：Devin 配置 `refresh=none`，没有 sign-out/revoke 端点；`signOutError` 仅在注入上游 hook 失败时出现，默认登出只移除本地凭据。
-4. **设备码 OAuth 未接**：Kiro `oauth_device` 仍返回明确 `oauth_not_configured` blocker，不 mock。
-5. **登录 RPC 为长等待**：单次登录请求需覆盖回调最长 5 分钟；主控若走 renderer axios 调用需确认客户端超时，避免请求先被中断。
-6. **未运行任何检查**：typecheck / lint / jest / rules:check 由主控统一执行。
+### 5.1 运行时消费 OAuth 凭据：BLOCKER（本轮不改 modelFactory）
+
+只读确认结论：当前仓库没有可承载 Devin OAuth token 的运行时链路，**不能在不编造协议的前提下把 token 注入请求**。
+
+1. **运行时协议不支持 `devin-agent`**
+   - `src/main/utils/aiRuntime/core/types.ts:151-155`：`AIAssistantRuntimeConfig.apiProtocol` 仅含 `openai-completions` / `openai-responses` / `anthropic-messages` / `google-gemini`。
+   - `src/main/utils/aiRuntime/core/modelFactory.ts:213`：`createLanguageModel` 的 switch 没有 `devin-agent` 分支，无法构造 Devin 原生流式模型。
+2. **OMP Provider 没有账户/定义**
+   - `src/main/utils/aiRuntime/core/resolveAIAssistantRuntimeConfig.ts:184/261/366` 只从 OpenClaw Provider 账户解析；
+   - `src/main/utils/openclaw/shared/providers/registry.ts` 未注册 `devin` / `kiro` / `modal` / `bifrost`；
+   - 登录流程也未创建 OpenClaw 账户，`findProviderAccount('devin')` 返回 null，无法得到 `AIAssistantRuntimeConfig`。
+3. **modelFactory 门控只有 `apiKey`**
+   - `src/main/utils/aiRuntime/core/modelFactory.ts:198-203`：OMP 凭据门控仅传 `{ apiKey }`；把 OAuth token 塞进 `apiKey` 会让 Devin 被当成 OpenAI/Anthropic 协议发送，属于协议错配。
+4. **精确接线点（后续实现顺序）**
+   - `src/main/utils/openclaw/shared/providers/registry.ts`：登记 OMP Provider 定义，或在 `resolveAIAssistantRuntimeConfig` 增加 OMP 虚拟账户分支；
+   - `src/main/utils/aiRuntime/core/types.ts`：扩展 `apiProtocol` 与专用 OAuth token 字段（不要把 token 复用为 `apiKey`）；
+   - `src/main/utils/aiRuntime/core/modelFactory.ts`：新增 `devin-agent` 模型适配分支（原生 Devin 流式协议），并使用独立 token 字段；
+   - `src/main/utils/aiRuntime/core/resolveAIAssistantRuntimeConfig.ts`（或新 OMP 解析器）：调用 `ompOAuthCredentialStore.load(providerId)` 注入专用 OAuth 凭据；
+   - 账户创建/模型目录：让 `devin` 账户与 `devin` 模型进入 `modelRef` 可解析范围。
+
+> 本轮未改 `modelFactory`，避免产生“门控通过但请求无 token / 协议错配”的假可用状态。
+
+### 5.2 其他
+
+- **随机端口与上游固定端口差异**：上游 Devin CLI 固定回调端口 `59653`；按任务要求本轨缺省使用随机端口。若授权服务严格校验 `redirect_uri` 端口，真实登录可能被拒；`OmpOAuthBrowserConfig.callbackPort` 已预留，可改为 `59653`。需真实账号联调确认。
+- **上游无撤销端点**：Devin 配置 `refresh=none`，没有 sign-out/revoke 端点；`signOutError` 仅在注入上游 hook 失败时出现，默认登出只移除本地凭据。
+- **设备码 OAuth 未接**：Kiro `oauth_device` 仍返回明确 `oauth_not_configured` blocker，不 mock。
+- **登录 RPC 为长等待**：renderer 已把登录请求超时设为 `330000ms`；后续若改走 IPC/异步任务需同步调整。
+- **未运行任何检查**：typecheck / lint / jest / rules:check 由主控统一执行。
 
 ---
 
 ## 6. 主控需知
 
-- 重点门禁：`typecheck`、`lint`、`rules:check`、相关 Jest 套件（`oauthWiring`、`credentialStore`、`ompProvider`、`oauthFlow`、`oauthCallbackSecurity`）。
+- 重点门禁：`typecheck`、`lint`、`rules:check`、相关 Jest 套件（`oauthWiring`、`credentialStore`、`ompProvider`、`oauthFlow`、`oauthCallbackSecurity`、`ModelAccountPanelView`）。
 - 本轨未改 lock、未触碰 66/67/69 计划文档、未推送、未 force。
 - 若真实联调发现 Devin 校验固定回调端口，仅需在 `DEVIN_DEFINITION.oauthBrowser` 增加 `callbackPort: 59653`，无需改回调服务实现。
+- 运行时消费 OAuth 凭据仍为 BLOCKER（见 §5.1），需先补 `devin-agent` 运行时协议与 OMP 账户/解析链路。
 
 ---
 
 ## 7. 提交
 
-- 提交 sha 以 `git log` 为准；提交信息：`feat(omp): 接入 OMP 浏览器 PKCE 登录与登出`。
+- 首个提交：`ff9bbda280b2f4fa5dbea206ca0ff23e1268dc3f`（登录/登出 + 凭据存储）。
+- 复核补充提交：`feat(renderer): 补齐登录超时、列表刷新与登出入口`（sha 以 `git log` 为准）。

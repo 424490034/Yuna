@@ -107,10 +107,26 @@ export interface ModelAccountLoginResponse {
   error?: string;
 }
 
+/* 登出响应 */
+export interface ModelAccountLogoutResponse {
+  /* 是否成功 */
+  success: boolean;
+  /* 本地凭据是否已移除 */
+  removed?: boolean;
+  /* 上游撤销失败信息（失败不阻止本地移除） */
+  signOutError?: string;
+  /* 原因码 */
+  reason?: string;
+  /* 面向用户的说明 */
+  message?: string;
+  /* 错误信息 */
+  error?: string;
+}
+
 /* 请求参数 */
 export interface ModelAccountParams {
   /* 动作 */
-  action: 'list' | 'discover' | 'login';
+  action: 'list' | 'discover' | 'login' | 'logout';
   /* Provider 标识 */
   providerId?: string;
   /* 显式 API Key（不持久化） */
@@ -134,9 +150,20 @@ export const useModelAccountDiscover = () =>
     { manual: true },
   );
 
-/* 登录入口（手动触发） */
+/* 登录入口（手动触发；浏览器回调最长 5 分钟，超时不低于 330s 防止请求被提前掐断） */
 export const useModelAccountLogin = () =>
   useRequest<ModelAccountLoginResponse, ModelAccountParams>(
+    {
+      url: NodeIPCServerUrl.AiModelAccount,
+      method: 'post',
+      timeout: 330_000,
+    },
+    { manual: true },
+  );
+
+/* 登出入口（手动触发） */
+export const useModelAccountLogout = () =>
+  useRequest<ModelAccountLogoutResponse, ModelAccountParams>(
     { url: NodeIPCServerUrl.AiModelAccount, method: 'post' },
     { manual: true },
   );
