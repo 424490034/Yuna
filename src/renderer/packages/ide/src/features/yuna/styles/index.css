@@ -37825,6 +37825,22 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   white-space: normal;
 }
 
+.ref-cost-gateway-row td {
+  background: var(--void-bg-2);
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-cost-gateway-label {
+  padding-left: 12px;
+}
+
+.ref-cost-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+
 .ref-price-currency-bar {
   display: flex;
   flex-direction: column;

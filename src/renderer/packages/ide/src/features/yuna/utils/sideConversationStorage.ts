@@ -8,6 +8,12 @@ export const SIDE_TABS_STORAGE_KEY = 'yuna:side-conversations-v1';
 /** 关闭确认「不再提示」存储键 */
 export const SIDE_SKIP_DELETE_CONFIRM_KEY = 'yuna:side-conversation:skip-delete-confirm';
 
+/** 侧栏分栏宽度存储键（记住用户拖拽结果） */
+export const SIDE_PANEL_WIDTH_STORAGE_KEY = 'yuna:side-conversation:panel-width';
+
+/** 侧栏分栏默认宽度（无持久化记录时使用） */
+export const DEFAULT_SIDE_PANEL_WIDTH = 420;
+
 /** 单个主会话允许的最大侧边 Tab 数 */
 export const MAX_SIDE_TABS_PER_PARENT = 5;
 
@@ -86,4 +92,24 @@ export function shouldSkipDeleteConfirm(): boolean {
  */
 export function setSkipDeleteConfirm(value: boolean): void {
 	writeLocal(SIDE_SKIP_DELETE_CONFIRM_KEY, value === true);
+}
+
+/**
+ * 读取侧栏分栏宽度（坏值/缺失回落默认值）。
+ * @returns 持久化宽度（可能小于最小宽度，调用方负责夹取）
+ */
+export function loadSidePanelWidth(): number {
+	const raw = readLocal<unknown>(SIDE_PANEL_WIDTH_STORAGE_KEY);
+	return typeof raw === 'number' && Number.isFinite(raw) ? raw : DEFAULT_SIDE_PANEL_WIDTH;
+}
+
+/**
+ * 持久化侧栏分栏宽度。
+ * @param width 当前宽度（px）
+ */
+export function saveSidePanelWidth(width: number): void {
+	if (!Number.isFinite(width) || width <= 0) {
+		return;
+	}
+	writeLocal(SIDE_PANEL_WIDTH_STORAGE_KEY, Math.round(width));
 }

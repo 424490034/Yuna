@@ -11,9 +11,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 /** 展示形态：agent 分栏 / editor 覆盖层 */
 export type SideConversationVariant = 'agent' | 'editor';
 
-/** agent 分栏宽度边界（设计规格 380–480px） */
+/** agent 分栏最小宽度（防挤压主区；不设上限，可自由拉宽） */
 export const SIDE_HOST_MIN_WIDTH = 380;
-export const SIDE_HOST_MAX_WIDTH = 480;
 
 /** agent 分栏进入/退出时长（与 index.css 动效一致） */
 const AGENT_ENTER_MS = 180;
@@ -94,7 +93,7 @@ export function SideConversationHost(props: SideConversationHostProps): ReactNod
 	const draggingRef = useRef(false);
 
 	/**
-	 * 拖拽调宽：左缘向左拖拽增大宽度，夹取到 380–480
+	 * 拖拽调宽：左缘向左拖拽增大宽度，仅保底最小宽度（不设上限）
 	 * @param event 指针按下事件
 	 */
 	const handleResizeStart = useCallback(
@@ -116,7 +115,8 @@ export function SideConversationHost(props: SideConversationHostProps): ReactNod
 					return;
 				}
 				const next = startWidth + (startX - moveEvent.clientX);
-				const clamped = Math.min(SIDE_HOST_MAX_WIDTH, Math.max(SIDE_HOST_MIN_WIDTH, next));
+				// info 仅保底最小宽度，取消原 480px 上限，允许按需拉宽
+				const clamped = Math.max(SIDE_HOST_MIN_WIDTH, next);
 				onWidthResize?.(clamped);
 			};
 			const onUp = (): void => {

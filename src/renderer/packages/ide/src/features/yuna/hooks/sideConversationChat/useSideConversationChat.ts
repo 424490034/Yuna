@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import type { ComposerSegment } from '../../utils/composerSegments';
 import { userMessageToSegments } from '../../utils/composerSegments';
-import { segmentsToParts } from '../../utils/messageParts';
+import { segmentsToParts, type UserMessagePart } from '../../utils/messageParts';
 import {
 	applyLiveAgentChatPayload,
 	type LiveAgentChatPayload,
@@ -43,6 +43,18 @@ export interface UseSideConversationChatInput {
 	active?: boolean;
 }
 
+/** 编辑重发入参（以某条用户消息为起点截断后重发） */
+export interface SideEditResendInput {
+	/** 重发正文 */
+	text: string;
+	/** 用户消息在会话消息中的下标（messageId 缺失时兜底定位） */
+	visibleIndex: number;
+	/** 用户消息稳定 id（优先定位锚点） */
+	messageId?: string;
+	/** 结构化消息 parts（随重发原样透传） */
+	parts?: UserMessagePart[];
+}
+
 /** 对外暴露的会话控制面 */
 export interface SideConversationChatApi {
 	/** 本线程消息列表（挂载加载 + done 后刷新 + 乐观追加） */
@@ -51,8 +63,16 @@ export interface SideConversationChatApi {
 	liveStream: SideLiveState;
 	/** 是否正在等待/流式回复 */
 	isStreaming: boolean;
+	/** 当前回复开始时间（毫秒；null=未在生成，实时分析耗时的计时基准） */
+	streamStartedAt: number | null;
 	/** 发送一条用户消息 */
 	send: (text: string, opts?: { segments?: ComposerSegment[] }) => Promise<void>;
+	/** 编辑重发：截断到指定用户消息之前并重发（重试/编辑重发共用） */
+	editResend: (input: SideEditResendInput) => Promise<void>;
+	/** 继续执行：让模型接着最近一轮产出继续 */
+	continueTurn: () => Promise<void>;
+	/** 重新拉取本线程消息（回退/撤销后刷新） */
+	reload: () => Promise<void>;
 	/** 中止当前线程流 */
 	stop: () => Promise<void>;
 }
@@ -84,6 +104,8 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 	const nonceRef = useRef<Map<string, number>>(new Map());
 	/** 等待回复标记 */
 	const [isStreaming, setIsStreaming] = useState(false);
+	/** 当前回复开始时间（实时分析耗时计时基准；null=未在生成） */
+	const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
 	/** 等待标记镜像（send 守卫用，避免闭包过期） */
 	const awaitingRef = useRef(false);
 
@@ -131,6 +153,7 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 			inFlightRef.current.delete(id);
 			awaitingRef.current = false;
 			setIsStreaming(false);
+			setStreamStartedAt(null);
 			liveStore.reset();
 			void loadMessages(id);
 		},
@@ -251,6 +274,7 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 		liveStore.reset();
 		awaitingRef.current = false;
 		setIsStreaming(false);
+		setStreamStartedAt(null);
 		void loadMessages(threadId);
 	}, [threadId, liveStore, loadMessages]);
 
@@ -268,14 +292,17 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 			inFlightRef.current.add(id);
 			awaitingRef.current = true;
 			setIsStreaming(true);
+			setStreamStartedAt(Date.now());
 			liveStore.reset();
-			setMessages((prev) => [...prev, { role: 'user', content: text }]);
-			msgThreadIdRef.current = id;
 			const segments = opts?.segments ?? userMessageToSegments(text);
+			const parts = segmentsToParts(segments);
+			// info 乐观气泡随行 parts：技能/命令 chip 立即按标签渲染，不必等落库回读
+			setMessages((prev) => [...prev, { role: 'user', content: text, parts }]);
+			msgThreadIdRef.current = id;
 			await shell.invoke('chat:send', {
 				threadId: id,
 				text,
-				parts: segmentsToParts(segments),
+				parts,
 				mode: 'agent',
 				modelId: deps.currentThreadModelId || deps.defaultModel,
 				streamNonce: nonce,
@@ -283,6 +310,86 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 		},
 		[shell, liveStore, deps.defaultModel, deps.currentThreadModelId]
 	);
+
+	/**
+	 * 编辑重发：截断目标用户消息之前的历史并重发（重试本轮 / 编辑重发共用）
+	 * @param input 重发入参
+	 */
+	const editResend = useCallback(
+		async (input: SideEditResendInput): Promise<void> => {
+			const id = activeRef.current;
+			if (!shell || !id || !input.text.trim() || awaitingRef.current) {
+				return;
+			}
+			const nonce = (nonceRef.current.get(id) ?? 0) + 1;
+			nonceRef.current.set(id, nonce);
+			inFlightRef.current.add(id);
+			awaitingRef.current = true;
+			setIsStreaming(true);
+			setStreamStartedAt(Date.now());
+			liveStore.reset();
+			// info 乐观截断：目标用户消息及其之后全部移除，再追加本次重发消息
+			setMessages((prev) => {
+				const start = Math.max(0, Math.min(input.visibleIndex, prev.length));
+				const nextUser: ChatMessage = {
+					role: 'user',
+					content: input.text,
+					...(input.parts ? { parts: input.parts } : {}),
+				};
+				return [...prev.slice(0, start), nextUser];
+			});
+			msgThreadIdRef.current = id;
+			const result = (await shell.invoke('chat:editResend', {
+				threadId: id,
+				visibleIndex: input.visibleIndex,
+				messageId: input.messageId,
+				text: input.text,
+				...(input.parts ? { parts: input.parts } : {}),
+				mode: 'agent',
+				modelId: deps.currentThreadModelId || deps.defaultModel,
+				streamNonce: nonce,
+			})) as { ok?: boolean; error?: string } | null;
+			// info 失败（含会话占用/锚点失效）收敛本地回合并回读权威历史
+			if (!result?.ok) {
+				finalizeTurn(id);
+			}
+		},
+		[shell, liveStore, deps.defaultModel, deps.currentThreadModelId, finalizeTurn]
+	);
+
+	/**
+	 * 继续执行：chat:continue（让模型接着最近一轮产出继续）
+	 */
+	const continueTurn = useCallback(async (): Promise<void> => {
+		const id = activeRef.current;
+		if (!shell || !id || awaitingRef.current) {
+			return;
+		}
+		const nonce = (nonceRef.current.get(id) ?? 0) + 1;
+		nonceRef.current.set(id, nonce);
+		inFlightRef.current.add(id);
+		awaitingRef.current = true;
+		setIsStreaming(true);
+		setStreamStartedAt(Date.now());
+		liveStore.reset();
+		const result = (await shell.invoke('chat:continue', {
+			threadId: id,
+			streamNonce: nonce,
+		})) as { ok?: boolean; error?: string } | null;
+		if (!result?.ok) {
+			finalizeTurn(id);
+		}
+	}, [shell, liveStore, finalizeTurn]);
+
+	/**
+	 * 重新拉取本线程消息（回退/撤销后刷新）
+	 */
+	const reload = useCallback(async (): Promise<void> => {
+		const id = activeRef.current;
+		if (id) {
+			await loadMessages(id);
+		}
+	}, [loadMessages]);
 
 	/**
 	 * 中止当前线程流：chat:abort + 本地回合收敛
@@ -301,9 +408,13 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 			messages,
 			liveStream,
 			isStreaming,
+			streamStartedAt,
 			send,
+			editResend,
+			continueTurn,
+			reload,
 			stop,
 		}),
-		[messages, liveStream, isStreaming, send, stop]
+		[messages, liveStream, isStreaming, streamStartedAt, send, editResend, continueTurn, reload, stop]
 	);
 }

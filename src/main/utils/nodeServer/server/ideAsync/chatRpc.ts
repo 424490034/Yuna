@@ -982,6 +982,8 @@ interface IdeChatMessage {
     };
     /** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
     systemEvent?: boolean;
+    /** 侧栏对话起始上下文注入消息（仅首轮供给模型参考，不计为用户待答轮次） */
+    sideContext?: boolean;
   };
   /** 轮次 usage 锚（最后一条 assistant 消息挂载；锚定历史计量数据源） */
   usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
@@ -9933,14 +9935,58 @@ function flattenAssistantEntryText(raw: string): string {
   return flattenStructuredAssistantText(raw) || raw;
 }
 
+/** 对话行（角色 + 已拍平文本） */
+interface DigestDialogLine {
+  /** 消息角色 */
+  role: 'user' | 'assistant';
+  /** 已拍平正文 */
+  text: string;
+}
+
+/** 取最近 maxTurns 轮对话行并截断到 8k 字符（从尾部回退累积，超长丢弃更早轮次） */
+function buildDigestLines(dialog: readonly DigestDialogLine[], maxTurns: number): string[] {
+  const recent = dialog.slice(-maxTurns * 2);
+  const MAX_CHARS = 8000;
+  const lines: string[] = [];
+  let used = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const item = recent[i]!;
+    const line = `${item.role === 'user' ? '用户' : '助手'}：${item.text}`;
+    if (used + line.length > MAX_CHARS) {
+      break;
+    }
+    lines.unshift(line);
+    used += line.length;
+  }
+  return lines;
+}
+
 /** 采集父线程最近 N 轮（默认 6 轮）用户/助手消息文本，作为侧边对话起始上下文摘要 */
-async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {  // info 先同步快照中未落盘消息，再从会话文件读历史（与 fork 同款通路）
+async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {
+  // info 摘要优先取当前快照消息（与 UI 展示同源），避免多轮后 JSONL 读盘/缓存滞后导致误判无内容
+  const snapshot = readSnapshot();
+  const snapshotDialog: DigestDialogLine[] = (snapshot.messages[threadId] ?? [])
+    .filter(
+      (message): message is IdeChatMessage =>
+        (message.role === 'user' || message.role === 'assistant') &&
+        typeof message.content === 'string' &&
+        message.content.trim() !== '',
+    )
+    .map((message) => ({
+      role: message.role,
+      // info assistant 结构化 payload 拍平为纯文本，避免摘要泄漏传输层 JSON
+      text: message.role === 'assistant' ? flattenAssistantEntryText(message.content) : message.content,
+    }));
+  if (snapshotDialog.length > 0) {
+    return buildDigestLines(snapshotDialog, maxTurns).join('\n');
+  }
+
   const ctx = sessionStoreContext(threadId);
   if (!ctx) {
     return '';
   }
   const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
-  const snapshot = readSnapshot();
+  // info 快照无消息时回退会话文件：先同步未落盘消息，再从 JSONL 读历史（与 fork 同款通路）
   try {
     await syncSnapshotToJsonl({
       root: ctx.root,
@@ -9953,33 +9999,19 @@ async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise
   }
   const entries = await readSessionEntries(file);
   // info 取最近 2*maxTurns 条 user/assistant 文本（其余事件类型忽略；窄化到 MessageEntry 再取角色与正文）
-  const dialog = entries.filter(
-    (e): e is MessageEntry =>
-      e.kind === 'message' &&
-      (e.role === 'user' || e.role === 'assistant') &&
-      typeof e.content === 'string' &&
-      e.content.trim() !== '',
-  );
-  const recent = dialog.slice(-maxTurns * 2);
-  if (!recent.length) {
-    return '';
-  }
-  // info 摘要截断到 8k 字符量级，超长丢弃更早轮次
-  const MAX_CHARS = 8000;
-  const lines: string[] = [];
-  let used = 0;
-  for (let i = recent.length - 1; i >= 0; i -= 1) {
-    const entry = recent[i];
-    // info assistant 结构化 payload 拍平为纯文本，避免摘要泄漏传输层 JSON
-    const entryText = entry.role === 'assistant' ? flattenAssistantEntryText(entry.content) : entry.content;
-    const line = `${entry.role === 'user' ? '用户' : '助手'}：${entryText}`;
-    if (used + line.length > MAX_CHARS) {
-      break;
-    }
-    lines.unshift(line);
-    used += line.length;
-  }
-  return lines.join('\n');
+  const dialog: DigestDialogLine[] = entries
+    .filter(
+      (e): e is MessageEntry =>
+        e.kind === 'message' &&
+        (e.role === 'user' || e.role === 'assistant') &&
+        typeof e.content === 'string' &&
+        e.content.trim() !== '',
+    )
+    .map((entry) => ({
+      role: entry.role as 'user' | 'assistant',
+      text: entry.role === 'assistant' ? flattenAssistantEntryText(entry.content) : entry.content,
+    }));
+  return buildDigestLines(dialog, maxTurns).join('\n');
 }
 
 /** 组装侧边对话首条上下文正文（最近进展摘要 + 选中内容；两者皆空返回空串） */
@@ -10640,6 +10672,8 @@ async function dispatchChatRpcAction(
           id: createIdeChatMessageId('user'),
           role: 'user',
           content: rawContent,
+          // info 标记为侧栏上下文注入：不参与中断轮兜底与用户轮次语义
+          meta: { sideContext: true },
         };
         contextMessageId = contextMessage.id;
         const snapshotAfter = readSnapshot();

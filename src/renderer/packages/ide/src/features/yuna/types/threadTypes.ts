@@ -178,6 +178,8 @@ export type ChatMessage = {
 		advisor?: ChatAdvisorMeta;
 		/** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
 		systemEvent?: boolean;
+		/** 侧栏对话起始上下文注入消息（仅首轮供给模型参考，不计为用户待答轮次） */
+		sideContext?: boolean;
 	};
 };
 
@@ -200,7 +202,8 @@ export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>):
 		(message.meta?.asyncJob != null ||
 			message.meta?.compaction != null ||
 			message.meta?.compactionDivider != null ||
-			message.meta?.advisor != null)
+			message.meta?.advisor != null ||
+			message.meta?.sideContext === true)
 	);
 }
 

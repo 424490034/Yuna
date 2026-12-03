@@ -68,6 +68,7 @@ jest.mock('../../../../../aiRuntime/ide/chat/ideChatService', () => ({
 
 jest.mock('../../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
   getIdeTeamSessionSnapshot: jest.fn(() => null),
+  getIdeTeamTurnSnapshots: jest.fn(() => []),
   startTeamTurn: jest.fn(),
   respondTeamPlanApproval: jest.fn(),
   abortTeamSessionIfRunning: jest.fn(),

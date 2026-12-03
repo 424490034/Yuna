@@ -6779,6 +6779,8 @@ export const messagesEn: Record<string, string> = {
   'sideConversation.summaryFailed': 'Summary failed, please retry',
   'sideConversation.summaryInserted': 'Summary inserted into the main composer',
   'sideConversation.summaryNoContent': 'Nothing to summarize yet in this conversation',
+  'sideConversation.editResendHint': 'Edit & resend: sending will replace this turn and everything after it',
+  'sideConversation.editResendCancel': 'Cancel edit',
   'sideConversation.sideSendFailed': 'Send failed, please retry',
   'sideConversation.unnamedTab': 'Side conversation',
 };

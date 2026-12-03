@@ -6682,6 +6682,8 @@ export const messagesZhCN: Record<string, string> = {
   'sideConversation.summaryFailed': '摘要生成失败，请重试',
   'sideConversation.summaryInserted': '摘要已填入主对话输入框',
   'sideConversation.summaryNoContent': '当前对话还没有可总结的内容',
+  'sideConversation.editResendHint': '编辑重发：发送后将替换该轮及之后内容',
+  'sideConversation.editResendCancel': '取消编辑',
   'sideConversation.sideSendFailed': '发送失败，请重试',
   'sideConversation.unnamedTab': '侧边对话',
 };

@@ -7890,6 +7890,14 @@ function AppMainWorkspaceInner() {
     [hasConversation, setComposerSegments],
   );
 
+  /** 侧边对话助手正文内命令点击执行：复用终端执行通道 */
+  const handleSideRunCommand = useCallback(
+    (cmd: string) => {
+      shell?.invoke('terminal:execLine', cmd).catch(console.error);
+    },
+    [shell],
+  );
+
   /** 摘要回传：纯文本填入主对话输入框并提示 */
   const handleSideSummaryInsert = useCallback(
     (summary: string) => {
@@ -7939,9 +7947,24 @@ function AppMainWorkspaceInner() {
         onSummaryInsert={handleSideSummaryInsert}
         // info 侧边对话消息内文件 chip 点击打开工作区文件（与主对话同一宿主回调）
         onFileClick={composerExplorerOpenRel}
+        // info 助手正文内文件 chip / 命令点击：与主对话同一宿主回调
+        onOpenAgentFile={onAgentConversationOpenFile}
+        onRunCommand={handleSideRunCommand}
+        // info 分叉成功后切换到新会话（与主对话分叉行为一致）
+        onOpenThread={onSelectThread}
       />
     ),
-    [shell, currentId, layoutMode, sideConversationDeps, handleSideSummaryInsert, composerExplorerOpenRel],
+    [
+      shell,
+      currentId,
+      layoutMode,
+      sideConversationDeps,
+      handleSideSummaryInsert,
+      composerExplorerOpenRel,
+      onAgentConversationOpenFile,
+      handleSideRunCommand,
+      onSelectThread,
+    ],
   );
 
   const agentChatPanelProps = useAgentChatPanelProps({

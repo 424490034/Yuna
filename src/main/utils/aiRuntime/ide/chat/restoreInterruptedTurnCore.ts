@@ -107,8 +107,8 @@ export interface RestorableTailMessage {
   role: string;
   /** 消息文本 */
   content: string;
-  /** 消息元数据（压缩卡等系统消息不参与尾部恢复） */
-  meta?: { compaction?: unknown };
+  /** 消息元数据（压缩卡/侧栏上下文等系统消息不参与尾部恢复） */
+  meta?: { compaction?: unknown; sideContext?: unknown };
 }
 
 /**
@@ -124,7 +124,8 @@ export function buildUnfinishedTailMessage(
   messages: readonly RestorableTailMessage[],
 ): { role: 'assistant'; content: string; status: 'failed' } | null {
   const last = messages[messages.length - 1];
-  if (!last || last.role !== 'user' || last.meta?.compaction) {
+  // info 侧栏上下文注入消息只是首轮参考，不代表用户待答轮次，不补中断占位
+  if (!last || last.role !== 'user' || last.meta?.compaction || last.meta?.sideContext) {
     return null;
   }
   const body = String(last.content ?? '').trim();

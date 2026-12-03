@@ -237,4 +237,12 @@ describe('buildUnfinishedTailMessage', () => {
       ]),
     ).toBeNull();
   });
+
+  it('侧栏起始上下文注入消息不算未完成轮', () => {
+    expect(
+      buildUnfinishedTailMessage([
+        { role: 'user', content: '以下是主对话最近进展，供参考：…', meta: { sideContext: true } },
+      ]),
+    ).toBeNull();
+  });
 });

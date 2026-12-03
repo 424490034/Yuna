@@ -31,6 +31,17 @@ export interface SideConversationTabInstanceProps {
 	onCreateSide: () => void;
 	/** 点击消息内文件 chip 打开工作区文件（宿主穿透，选填） */
 	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 助手正文内文件 chip 打开（宿主穿透，选填） */
+	onOpenAgentFile?: (
+		relPath: string,
+		line?: number,
+		end?: number,
+		options?: { diff?: string | null; allowReviewActions?: boolean }
+	) => void;
+	/** 助手正文内命令点击执行（宿主穿透，选填） */
+	onRunCommand?: (cmd: string) => void;
+	/** 分叉/回退成功后切换主会话（宿主穿透，选填） */
+	onOpenThread?: (threadId: string) => void;
 }
 
 /** 单个侧边 Tab 的常驻会话实例 */
@@ -45,6 +56,9 @@ export function SideConversationTabInstance({
 	onCloseRequest,
 	onCreateSide,
 	onFileClick,
+	onOpenAgentFile,
+	onRunCommand,
+	onOpenThread,
 }: SideConversationTabInstanceProps) {
 	/** 本 Tab 模型覆盖态（内存级，Tab 关闭即失效） */
 	const [modelOverride, setModelOverride] = useState<string | undefined>(undefined);
@@ -94,6 +108,10 @@ export function SideConversationTabInstance({
 				onSummaryInsert={handleSummaryInsert}
 				onNewThread={onCreateSide}
 				onFileClick={onFileClick}
+				onOpenAgentFile={onOpenAgentFile}
+				onRunCommand={onRunCommand}
+				onOpenThread={onOpenThread}
+				shell={shell}
 			/>
 		</div>
 	);
