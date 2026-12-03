@@ -6,6 +6,8 @@
  *
  * 用途：`plugins:getClientEntries` RPC 供渲染层启动时批量拉取并激活槽位。
  */
+import path from 'node:path';
+
 import {
   readJsonFile,
   resolveClaudePluginManifestPathSync,
@@ -72,7 +74,26 @@ export function readPluginClientDeclaration(
     const claudePath = resolveClaudePluginManifestPathSync(installDir);
     if (claudePath && claudePath !== manifestPath) {
       const raw = readJsonFile<Record<string, unknown>>(claudePath);
-      return parsePluginClientDeclaration(raw?.client);
+      const legacy = parsePluginClientDeclaration(raw?.client);
+      if (legacy) {
+        return legacy;
+      }
+    }
+  }
+  // info dsh 生态插件仅携带 package.json（无自有/双生态清单）：从 dsh.client 段兜底合成声明
+  const packageJsonPath = path.join(installDir, 'package.json');
+  const packageJson = readJsonFile<Record<string, unknown>>(packageJsonPath);
+  if (packageJson) {
+    const dshRoot = packageJson.dsh as Record<string, unknown> | undefined;
+    const dshClient = dshRoot?.client;
+    if (dshClient && typeof dshClient === 'object' && !Array.isArray(dshClient)) {
+      const dshRecord = dshClient as Record<string, unknown>;
+      if (dshRecord.platform === 'web') {
+        return parsePluginClientDeclaration({
+          entry: typeof dshRecord.entry === 'string' ? dshRecord.entry : 'lib/client.js',
+          slots: [],
+        });
+      }
     }
   }
   return null;
