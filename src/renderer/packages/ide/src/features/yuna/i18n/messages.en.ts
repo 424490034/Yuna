@@ -3221,6 +3221,7 @@ export const messagesEn: Record<string, string> = {
   'settings.general.petInstanceSize': 'Size',
   'settings.general.petInstanceDisplay': 'Surface',
   'settings.general.petInstanceCorner': 'Corner',
+  'settings.general.petInstanceCornerCustom': 'Custom position',
   'settings.general.petInstancePack': 'Asset pack',
   'settings.general.petInstanceBalance': 'Show balance',
   'settings.general.petInstanceWhisper': 'Whisper',

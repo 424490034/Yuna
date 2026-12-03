@@ -4,7 +4,7 @@ import type { PetStageController } from '../PetStage';
 import { BUILTIN_PACKS, mergeAnimations, type PetAnimations } from '../consts/animationConfig';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
 import { usePetLocomotion } from './usePetLocomotion';
-import { resolveInstanceAnimations } from './packRegistry';
+import { resolveInstanceAnimations, type PetPackView } from './packRegistry';
 
 /** 桌宠阶段 */
 export type PetPhase =
@@ -68,13 +68,16 @@ export type PetAnimationController = {
   syncWorkStatusTexts: (tiers: string[][]) => void;
 };
 
+/** 空 packs 常量（默认入参稳定引用，避免每次渲染重建动画清单） */
+const EMPTY_PACKS: PetPackView[] = [];
+
 /** 按分类 key 从动画清单取语义池（无该分类时给空数组） */
 const pickCategoryItems = (animations: PetAnimations, key: string): string[] => {
   return animations.categories.find((category) => category.key === key)?.items ?? [];
 };
 
 /** 桌宠动画编排（待机轮播/单次插播/工作轮播） */
-export const usePetAnimation = (): PetAnimationController => {
+export const usePetAnimation = (packs: PetPackView[] = EMPTY_PACKS): PetAnimationController => {
   /** 舞台控制器引用 */
   const stageRef = useRef<PetStageController>(null);
   /** 当前阶段 */
@@ -109,10 +112,10 @@ export const usePetAnimation = (): PetAnimationController => {
     workStatusTextsRef.current = tiers;
   }, []);
 
-  /** 当前生效动画清单：主实例已登记 pack 时用包清单，否则内置 main 清单 */
+  /** 当前生效动画清单：显式消费快照 packs，避免注册表晚到导致停留在内置清单 */
   const animations = useMemo<PetAnimations>(
-    () => resolveInstanceAnimations(primaryPackRoot, mergeAnimations(BUILTIN_PACKS.main)),
-    [primaryPackRoot],
+    () => resolveInstanceAnimations(primaryPackRoot, mergeAnimations(BUILTIN_PACKS.main), packs),
+    [primaryPackRoot, packs],
   );
 
   /** 外部写入主实例 packRoot（同值幂等；切换后编排池整表换包） */
@@ -156,6 +159,10 @@ export const usePetAnimation = (): PetAnimationController => {
     phaseRef.current = 'idle';
     clearIdleTimer();
     const next = pickRandomAvoidRepeat(idleWeightedPool, lastIdleRef.current);
+    // info 空待机池（包清单缺 idle）不发起空播，避免 onEnded 立即递归空转
+    if (!next) {
+      return;
+    }
     lastIdleRef.current = next;
     stageRef.current?.play(next, {
       onEnded: () => {
@@ -166,6 +173,18 @@ export const usePetAnimation = (): PetAnimationController => {
       },
     });
   }, [clearIdleTimer, idleWeightedPool]);
+
+  /** 动画清单变化（换包/快照晚到）时若处于待机，立即按新清单重播，避免停留在上一套皮肤 */
+  const previousAnimationsRef = useRef(animations);
+  useEffect(() => {
+    if (previousAnimationsRef.current === animations) {
+      return;
+    }
+    previousAnimationsRef.current = animations;
+    if (phaseRef.current === 'idle') {
+      playIdleCycle();
+    }
+  }, [animations, playIdleCycle]);
 
   /** 播放一段单次动画后回待机 */
   const playSpecial = useCallback(

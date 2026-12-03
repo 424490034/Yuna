@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import styled from 'styled-components';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   isPetMenuActionId,
   mergePetMenuItems,
@@ -11,18 +10,14 @@ import {
   type PetMenuItem,
   type PetThirdMenuItem,
 } from './petMenuModel';
-import { PetThirdMenuGroup } from './components/PetThirdMenuGroup';
+import { PetSubmenuLayer, type PetPackOption } from './components/PetSubmenuLayer';
+import { PetRootMenuItems } from './components/PetRootMenuItems';
+import { computeRootMenuPosition, type MenuAnchorRect } from './utils/menuPlacement';
+import { MenuOverlay, MenuPanel } from './PetContextMenu.styles';
 
 // info 菜单项类型自契约模型再导出（既有消费方从本文件导入不受影响）
 export type { PetMenuItem, PetMenuItemId };
-
-/** 素材包切换选项（「切换皮肤」子菜单数据源） */
-export type PetPackOption = {
-  /** 包根目录名（实例 packRoot 写入值） */
-  root: string;
-  /** 展示名 */
-  label: string;
-};
+export type { PetPackOption };
 
 /** 组件入参 */
 export type PetContextMenuProps = {
@@ -49,60 +44,24 @@ export type PetContextMenuProps = {
   onSelectPack?: (packRoot: string) => void;
 };
 
-/** 菜单浮层（覆盖窗口接收外部点击关闭；no-drag 覆盖根容器 drag 继承） */
-const MenuOverlay = styled.div`
-  position: fixed;
-  inset: 0;
-  z-index: 900;
-  -webkit-app-region: no-drag;
-`;
+/** 子菜单类型 */
+type SubmenuKind = 'more' | 'pack';
 
-/** 菜单面板 */
-const MenuPanel = styled.div<{ $x: number; $y: number }>`
-  position: fixed;
-  left: ${({ $x }) => $x}px;
-  top: ${({ $y }) => $y}px;
-  min-width: 148px;
-  padding: 6px;
-  border-radius: 12px;
-  background: rgba(24, 26, 32, 0.96);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
-  z-index: 901;
-  -webkit-app-region: no-drag;
-`;
+/** 当前展开的子菜单 */
+type SubmenuState = {
+  /** 子菜单种类 */
+  kind: SubmenuKind;
+  /** 触发项实测矩形 */
+  anchor: MenuAnchorRect;
+};
 
-/** 菜单项行 */
-const MenuItemRow = styled.button<{ $danger?: boolean }>`
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: #e8eaf0;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
+/** 获取元素实测矩形（子菜单锚点） */
+const readAnchor = (element: HTMLElement): MenuAnchorRect => {
+  const rect = element.getBoundingClientRect();
+  return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+};
 
-  &:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  &:disabled {
-    color: #7a7f8a;
-    cursor: not-allowed;
-  }
-`;
-
-/** 分隔线 */
-const MenuDivider = styled.div`
-  height: 1px;
-  margin: 5px 8px;
-  background: rgba(255, 255, 255, 0.1);
-`;
-
-/** 桌宠右键菜单（固定定位浮层；外部点击/Escape 关闭；第三方项收「更多」子菜单） */
+/** 桌宠右键菜单（主菜单有界 + 飞出子菜单避让；外部点击/Escape 关闭） */
 export const PetContextMenu: React.FC<PetContextMenuProps> = ({
   x,
   y,
@@ -116,12 +75,18 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
   activePackRoot = '',
   onSelectPack,
 }) => {
-  /** 面板引用（视口越界翻转） */
+  /** 主面板引用（实测尺寸后避让） */
   const panelRef = useRef<HTMLDivElement>(null);
-  /** 「更多」子菜单展开态（菜单关闭由父级卸载复位） */
-  const [moreOpen, setMoreOpen] = useState(false);
-  /** 「切换皮肤」子菜单展开态 */
-  const [packOpen, setPackOpen] = useState(false);
+  /** 子菜单延迟关闭定时器 */
+  const closeTimerRef = useRef<number | null>(null);
+  /** 当前展开的子菜单 */
+  const [submenu, setSubmenu] = useState<SubmenuState | null>(null);
+  /** 主菜单避让落点 */
+  const [rootPosition, setRootPosition] = useState(() => ({
+    left: x,
+    top: y,
+    maxHeight: window.innerHeight - 16,
+  }));
 
   /** 菜单合并视图（占位天气/余额解除置灰 + 扩展区块注入 + 更多占位，纯函数输出） */
   const mergedItems = useMemo(
@@ -129,45 +94,65 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     [items, sleeping, thirdPartyItems],
   );
 
-  /** 外部点击/Escape 关闭 */
-  useEffect(() => {
-    const handlePointerDown = (event: PointerEvent): void => {
-      if (panelRef.current?.contains(event.target as Node)) {
-        return;
-      }
-      onClose();
-    };
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('pointerdown', handlePointerDown, true);
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown, true);
-      window.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [onClose]);
-
-  /** 视口越界时向内翻转（菜单整体尺寸测量一次即可） */
-  useEffect(() => {
+  /** 主菜单实测后按视口避让（点击点越界向内翻转/限高） */
+  useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) {
       return;
     }
     const rect = panel.getBoundingClientRect();
-    const overflowX = x + rect.width - window.innerWidth;
-    const overflowY = y + rect.height - window.innerHeight;
-    if (overflowX > 0) {
-      panel.style.left = `${Math.max(0, x - rect.width)}px`;
-    }
-    if (overflowY > 0) {
-      panel.style.top = `${Math.max(0, y - rect.height)}px`;
-    }
-  }, [x, y]);
+    setRootPosition(
+      computeRootMenuPosition({
+        x,
+        y,
+        width: rect.width,
+        height: rect.height,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      }),
+    );
+  }, [x, y, mergedItems]);
 
-  /** 菜单项点击（冒泡自 overlay；扩展动作附带 pet-menu:action 事件供消费路由分发） */
+  /** 取消子菜单延迟关闭 */
+  const cancelSubmenuClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  /** 安排子菜单延迟关闭（给鼠标移入飞出层留出时间） */
+  const scheduleSubmenuClose = useCallback(() => {
+    cancelSubmenuClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setSubmenu(null);
+    }, 140);
+  }, [cancelSubmenuClose]);
+
+  /** 打开子菜单（记录触发项锚点） */
+  const openSubmenu = useCallback(
+    (kind: SubmenuKind, element: HTMLElement) => {
+      cancelSubmenuClose();
+      setSubmenu({ kind, anchor: readAnchor(element) });
+    },
+    [cancelSubmenuClose],
+  );
+
+  /** Escape 关闭（外部点击由遮罩接管） */
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      cancelSubmenuClose();
+    };
+  }, [onClose, cancelSubmenuClose]);
+
+  /** 菜单项点击（扩展动作附带 pet-menu:action 事件供消费路由分发） */
   const handleClick = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>, id: PetMenuItemId) => {
       event.preventDefault();
@@ -183,7 +168,7 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     [onSelect, onClose, petId],
   );
 
-  /** 第三方项点击上报（pet:menu-click 负载 owner/label/petId；主进程 Task 17 消费） */
+  /** 第三方项点击上报（pet:menu-click 负载 owner/label/petId） */
   const handleThirdClick = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>, item: PetThirdMenuItem) => {
       event.preventDefault();
@@ -196,21 +181,6 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     [onClose, petId],
   );
 
-  /** 「更多」入口点击（展开子菜单；stopPropagation 防触发外部点击关闭） */
-  const handleMoreClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setMoreOpen(true);
-  }, []);
-
-  /** 「切换皮肤」入口点击（展开素材包子菜单；互斥收起「更多」） */
-  const handlePackClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setPackOpen((prev) => !prev);
-    setMoreOpen(false);
-  }, []);
-
   /** 素材包选项点击（写入实例 packRoot 后关闭菜单） */
   const handlePackSelect = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>, packRoot: string) => {
@@ -222,65 +192,39 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     [onSelectPack, onClose],
   );
 
-  /** 素材包子菜单视图（非空才渲染入口；主菜单行内插入） */
-  const packBlock = packOptions.length > 0 && onSelectPack ? (
-    <>
-      <MenuItemRow type="button" onClick={handlePackClick}>
-        切换皮肤{packOpen ? ' ▾' : ' ▸'}
-      </MenuItemRow>
-      {packOpen && (
-        <>
-          {packOptions.map((option) => (
-            <MenuItemRow
-              key={option.root}
-              type="button"
-              onClick={(e) => handlePackSelect(e, option.root)}
-              style={{ paddingLeft: 22, opacity: option.root === activePackRoot ? 1 : 0.72 }}
-            >
-              {option.root === activePackRoot ? `✓ ${option.label}` : option.label}
-            </MenuItemRow>
-          ))}
-        </>
-      )}
-    </>
-  ) : null;
-
   return (
     <MenuOverlay onPointerDown={onClose}>
       <MenuPanel
         ref={panelRef}
-        $x={x}
-        $y={y}
-        onPointerDown={(e) => e.stopPropagation()}
+        $left={rootPosition.left}
+        $top={rootPosition.top}
+        $maxHeight={rootPosition.maxHeight}
         data-pet-hit
+        onPointerDown={(event) => event.stopPropagation()}
+        onMouseEnter={cancelSubmenuClose}
+        onMouseLeave={scheduleSubmenuClose}
       >
-        {mergedItems.map((item) => (
-          <React.Fragment key={item.id}>
-            {item.separatedBefore && <MenuDivider />}
-            {item.id === 'more' ? (
-              // 「更多」入口：默认收起，展开后原位渲染第三方子菜单
-              moreOpen ? (
-                <PetThirdMenuGroup items={thirdPartyItems} onItemSelect={handleThirdClick} />
-              ) : (
-                <MenuItemRow type="button" onClick={handleMoreClick}>
-                  更多
-                </MenuItemRow>
-              )
-            ) : (
-              <MenuItemRow
-                type="button"
-                disabled={item.disabled}
-                $danger={item.id === 'quit'}
-                onClick={(e) => handleClick(e, item.id)}
-              >
-                {item.label}
-              </MenuItemRow>
-            )}
-            {/* 「切换皮肤」子菜单：紧跟形态切换项之后原位插入 */}
-            {item.id === 'skin' && packBlock}
-          </React.Fragment>
-        ))}
+        <PetRootMenuItems
+          items={mergedItems}
+          packOptions={packOptions}
+          packSelectable={Boolean(onSelectPack)}
+          onOpenSubmenu={openSubmenu}
+          onSelectItem={handleClick}
+        />
       </MenuPanel>
+      {submenu && (
+        <PetSubmenuLayer
+          kind={submenu.kind}
+          anchor={submenu.anchor}
+          thirdPartyItems={thirdPartyItems}
+          packOptions={packOptions}
+          activePackRoot={activePackRoot}
+          onThirdClick={handleThirdClick}
+          onPackSelect={handlePackSelect}
+          onMouseEnter={cancelSubmenuClose}
+          onMouseLeave={scheduleSubmenuClose}
+        />
+      )}
     </MenuOverlay>
   );
 };

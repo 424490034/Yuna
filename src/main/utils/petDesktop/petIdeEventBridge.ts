@@ -21,7 +21,7 @@ import { getPetSettingsStore } from './petSettingsStore';
 import { scanPetPacks } from './petPackScanner';
 import { resolvePetBuiltinAssetsRoot } from './petAssetPaths';
 import { initPetDeepBridge } from './petDeepBridge';
-import { notifyPetWaitingInput, notifyPetWorkEnd } from './petNotify';
+import { isPetChatThreadId, notifyPetWaitingInput, notifyPetWorkEnd } from './petNotify';
 import type { PetSettingsSnapshot, PriceCurrency } from './petSettings';
 
 /** 桌宠事件 IPC 频道名（preload 侧同名常量白名单校验） */
@@ -532,11 +532,13 @@ const pollOnce = (): void => {
         usage: threadUsage,
       });
       // info 系统通知（总开关/前台免打扰门禁在通知服务内判定）
-      notifyPetWorkEnd({
-        title: workEndTitle,
-        body: workEndSummary,
-        threadId: lastThreadId,
-      });
+      if (!isPetChatThreadId(lastThreadId)) {
+        notifyPetWorkEnd({
+          title: workEndTitle,
+          body: workEndSummary,
+          threadId: lastThreadId,
+        });
+      }
       // info 用量统计启用时随收工推送报表（看板数据源）
       if (readIdeUsageStatsSetting().enabled) {
         pushEvent(buildUsageReport());
@@ -580,11 +582,13 @@ const pollOnce = (): void => {
           inputSummary: waitingSummary,
         });
         // info 系统通知（总开关/前台免打扰门禁在通知服务内判定）
-        notifyPetWaitingInput({
-          title: waitingTitle,
-          body: waitingSummary,
-          threadId,
-        });
+        if (!isPetChatThreadId(threadId)) {
+          notifyPetWaitingInput({
+            title: waitingTitle,
+            body: waitingSummary,
+            threadId,
+          });
+        }
       }
     }
 

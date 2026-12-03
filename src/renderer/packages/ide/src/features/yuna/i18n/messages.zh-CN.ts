@@ -3176,6 +3176,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.petInstanceSize': '尺寸',
   'settings.general.petInstanceDisplay': '展示面',
   'settings.general.petInstanceCorner': '贴角',
+  'settings.general.petInstanceCornerCustom': '自定义位置',
   'settings.general.petInstancePack': '素材包',
   'settings.general.petInstanceBalance': '展示余额',
   'settings.general.petInstanceWhisper': '碎碎念',

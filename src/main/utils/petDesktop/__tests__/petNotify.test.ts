@@ -34,6 +34,7 @@ import { getPetSettingsStore } from '../petSettingsStore';
 import { focusIdeThread } from '../petFocusThread';
 import {
   buildPetNotifyPayload,
+  isPetChatThreadId,
   notifyPetWaitingInput,
   notifyPetWorkEnd,
   shouldNotifyPet,
@@ -237,5 +238,17 @@ describe('notifyPetWorkEnd / notifyPetWaitingInput 展示门禁', () => {
       notifyPetWorkEnd({ title: '任务A', body: '已完成', threadId: 't1' }),
     ).not.toThrow();
     expect(winNotificationMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('petNotify 桌宠内部对话线程判定', () => {
+  it('pet-desktop- 前缀判定为桌宠线程', () => {
+    expect(isPetChatThreadId('pet-desktop-main')).toBe(true);
+    expect(isPetChatThreadId('pet-desktop-gemini#whisper')).toBe(true);
+  });
+
+  it('普通 ide 线程不判定为桌宠线程', () => {
+    expect(isPetChatThreadId('thread-123')).toBe(false);
+    expect(isPetChatThreadId('pet-desktop')).toBe(false);
   });
 });

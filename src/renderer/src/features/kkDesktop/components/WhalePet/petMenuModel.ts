@@ -23,6 +23,7 @@ export type PetMenuItemId =
   | 'home'
   | 'manage'
   | 'settings'
+  | 'pack'
   | 'skin'
   | 'hide'
   | 'quit'

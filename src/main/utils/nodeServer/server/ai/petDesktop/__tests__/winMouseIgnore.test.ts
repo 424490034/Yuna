@@ -1,8 +1,12 @@
-﻿// info 桌宠窗口控制单测：全屏覆盖工作区创建、鼠标穿透切换、状态快照
+﻿// info 桌宠窗口控制单测：实体小窗创建、鼠标穿透切换、状态快照
 // info electron 窗口与屏幕全部 mock（含 ipcMain 供鼠标守卫注册通道）
 jest.mock('electron', () => ({
   BrowserWindow: jest.fn(),
-  screen: { getPrimaryDisplay: jest.fn(), getCursorScreenPoint: jest.fn(() => ({ x: 0, y: 0 })) },
+  screen: {
+    getPrimaryDisplay: jest.fn(),
+    getDisplayNearestPoint: jest.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } })),
+    getCursorScreenPoint: jest.fn(() => ({ x: 0, y: 0 })),
+  },
   ipcMain: {
     on: jest.fn(),
     handle: jest.fn(),
@@ -86,7 +90,16 @@ let electronMock: {
   /** 窗口构造器 mock */
   BrowserWindow: jest.Mock;
   /** 屏幕 mock */
-  screen: { getPrimaryDisplay: jest.Mock };
+  screen: {
+    getPrimaryDisplay: jest.Mock;
+    getDisplayNearestPoint: jest.Mock;
+    getCursorScreenPoint: jest.Mock;
+  };
+  /** 主进程 IPC mock */
+  ipcMain: {
+    on: jest.Mock;
+    handle: jest.Mock;
+  };
 };
 
 /** 假窗口引用 */
@@ -100,7 +113,19 @@ beforeEach(async () => {
   electronMock = jest.requireMock('electron');
   electronMock.screen.getPrimaryDisplay.mockReturnValue({ workArea: WORK_AREA });
   electronMock.BrowserWindow.mockClear();
-  electronMock.BrowserWindow.mockImplementation(() => fakeWin);
+  // info IPC 监听/处理器 mock 调用记录必须清空，避免 find 命中上一用例模块实例的闭包
+  electronMock.ipcMain.on.mockClear();
+  electronMock.ipcMain.handle.mockClear();
+  electronMock.BrowserWindow.mockImplementation((options: { x: number; y: number; width: number; height: number }) => {
+    // info 窗口创建后 getBounds 返回构造时的实体小窗边界，供状态/拖动用例断言
+    fakeWin.getBounds.mockReturnValue({
+      x: options.x,
+      y: options.y,
+      width: options.width,
+      height: options.height,
+    });
+    return fakeWin;
+  });
   // info 隔离模块注册表动态加载被测模块，保证每个用例拿到全新单例
   await jest.isolateModulesAsync(async () => {
     winModule = await import('../../../../../routerWin/kkDesktop/win');
@@ -135,7 +160,7 @@ describe('createKKDesktopWin（经 openKKDesktopWin 触发）', () => {
     expect(options.movable).toBe(true);
   });
 
-  it('就绪后开启全屏鼠标穿透（forward 模式保留页面命中检测）', () => {
+  it('就绪后重申初始鼠标穿透（小窗空白区不拦截点击）', () => {
     winModule.openKKDesktopWin();
     // info 触发 ready-to-show
     const readyCall = fakeWin.once.mock.calls.find(
@@ -144,6 +169,35 @@ describe('createKKDesktopWin（经 openKKDesktopWin 触发）', () => {
     expect(readyCall).toBeDefined();
     (readyCall as unknown as [string, () => void])[1]();
     expect(fakeWin.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+  });
+
+  it('拖动按光标位移移动实体小窗并夹取到工作区', () => {
+    winModule.openKKDesktopWin();
+    /** 初始窗口边界（构造参数回填） */
+    const initial = fakeWin.getBounds();
+    /** 拖动开始监听器 */
+    const startCall = electronMock.ipcMain.on.mock.calls.find(([channel]) => channel === 'pet:drag-start');
+    /** 拖动位移监听器 */
+    const moveCall = electronMock.ipcMain.on.mock.calls.find(([channel]) => channel === 'pet:move-window');
+    /** 拖动落定处理器 */
+    const finishCall = electronMock.ipcMain.handle.mock.calls.find(([channel]) => channel === 'pet:finish-drag');
+    expect(startCall).toBeDefined();
+    expect(moveCall).toBeDefined();
+    expect(finishCall).toBeDefined();
+
+    electronMock.screen.getCursorScreenPoint.mockReturnValue({ x: 1000, y: 500 });
+    (startCall as unknown as [string, () => void])[1]();
+    electronMock.screen.getCursorScreenPoint.mockReturnValue({ x: 940, y: 520 });
+    (moveCall as unknown as [string, () => void])[1]();
+    expect(fakeWin.setBounds).toHaveBeenLastCalledWith({
+      ...initial,
+      x: initial.x - 60,
+      y: initial.y + 20,
+    });
+    (finishCall as unknown as [string, (_event: unknown, finalPoint?: unknown) => unknown])[1](
+      null,
+      undefined,
+    );
   });
 
   it('显示后重申任务栏隐藏（覆盖 hide→show 后任务栏条目复现）', () => {
@@ -166,11 +220,15 @@ describe('createKKDesktopWin（经 openKKDesktopWin 触发）', () => {
 });
 
 describe('getKKDesktopStatus', () => {
-  it('窗口创建后返回实际 bounds（全屏工作区）', () => {
+  it('窗口创建后返回实体小窗 bounds（不覆盖整个工作区）', () => {
     winModule.openKKDesktopWin();
     const status = winModule.getKKDesktopStatus();
     expect(status.exists).toBe(true);
-    expect(status.bounds).toEqual(WORK_AREA);
+    expect(status.bounds).not.toBeNull();
+    expect(status.bounds!.width).toBeLessThan(WORK_AREA.width);
+    expect(status.bounds!.height).toBeLessThan(WORK_AREA.height);
+    expect(status.bounds!.width).toBeGreaterThan(0);
+    expect(status.bounds!.height).toBeGreaterThan(0);
   });
 
   it('窗口未创建时 exists=false', () => {

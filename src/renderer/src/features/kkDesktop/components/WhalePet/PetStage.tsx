@@ -6,7 +6,7 @@ import React, {
 } from 'react';
 import type { AnimationName } from './consts/animations';
 import { getAnimationUrl, shouldMirror } from './consts/animations';
-import { resolveInstanceAnimUrl } from './hooks/packRegistry';
+import { lookupPetPack, resolveInstanceAnimUrl } from './hooks/packRegistry';
 import { resolvePetAssetUrl } from './utils/assetUrl';
 import { PetStageGroup, type PetStageGroupHandle, type PetStageGroupProps } from './components/PetStageGroup';
 
@@ -233,11 +233,23 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         if (!state) {
           return;
         }
-        // info 外部资源地址优先（对外 API 可指定任意地址播放）；
-        // info 其次按实例 packRoot 解析 /pet-asset 静态路由（市场素材包热切换，清单不含该名自动回落内置表）；
-        // info 均无则按名称查内置表；素材相对路径统一改写为 nodeServer 绝对地址
-        const packUrl = packRootRef.current ? resolveInstanceAnimUrl(packRootRef.current, name) : null;
-        const url = resolvePetAssetUrl(options?.url ?? packUrl ?? getAnimationUrl(name) ?? '');
+        // info 外部资源地址优先（对外 API 可指定任意地址播放）
+        const root = packRootRef.current;
+        /** 动画源地址（已登记 pack 缺该动画时保持当前画面，不借用内置皮肤） */
+        let source = options?.url ?? '';
+        if (!source) {
+          if (root && lookupPetPack(root)) {
+            source = resolveInstanceAnimUrl(root, name) ?? '';
+            if (!source) {
+              options?.onEnded?.();
+              return;
+            }
+          } else {
+            source = getAnimationUrl(name) ?? '';
+          }
+        }
+        // info 素材相对路径统一改写为 nodeServer 绝对地址
+        const url = resolvePetAssetUrl(source);
         if (!url) {
           options?.onEnded?.();
           return;
@@ -267,8 +279,30 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         incoming.style.opacity = '0';
         incoming.src = url;
         incoming.load();
-        const reveal = () => {
+        /** 加载失败标记（兜底与 error 事件只回退一次） */
+        let failed = false;
+        /** 加载失败回退：保持旧画面并结束本次播放，避免淡入空白视频 */
+        const fallback = () => {
+          if (failed) {
+            return;
+          }
+          failed = true;
+          clearBufferWatchdogs(state);
           incoming.removeEventListener('canplay', reveal);
+          incoming.removeEventListener('error', handleError);
+          incoming.style.opacity = '0';
+          incoming.removeAttribute('src');
+          incoming.load();
+          options?.onEnded?.();
+        };
+        /** 视频源错误（404/解码失败）直接回退旧画面 */
+        const handleError = () => fallback();
+        const reveal = () => {
+          if (failed) {
+            return;
+          }
+          incoming.removeEventListener('canplay', reveal);
+          incoming.removeEventListener('error', handleError);
           incoming.style.opacity = '1';
           outgoing.style.opacity = '0';
           outgoing.onended = null;
@@ -283,12 +317,18 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
           }, 400);
         };
         incoming.addEventListener('canplay', reveal, { once: true });
-        // info canplay 兜底：首帧迟迟不就绪时强制淡入，避免画面停在旧动画或黑屏
+        incoming.addEventListener('error', handleError, { once: true });
+        // info canplay 兜底：到点仍无首帧或已报错时保留旧画面，禁止淡入空白
         state.revealFallback = setTimeout(() => {
           state.revealFallback = null;
-          if (incoming.style.opacity !== '1') {
-            reveal();
+          if (incoming.style.opacity === '1') {
+            return;
           }
+          if (incoming.error || incoming.readyState < 2) {
+            fallback();
+            return;
+          }
+          reveal();
         }, CANPLAY_TIMEOUT_MS);
         // info 停滞看门狗：每 500ms 对比 currentTime，连续无进度且在播即视为卡死；
         // info 已就绪但仍 paused（起播被拒）时按间隔重试 play()，避免必须点击一次才动

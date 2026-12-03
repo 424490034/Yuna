@@ -8,16 +8,20 @@ const DOUBLE_CLICK_INTERVAL_MS = 320;
 
 /** 交互回调集合 */
 export type PetInteractionCallbacks = {
+  /** 指针按下（携带屏幕坐标；用于立即锁定拖动守卫） */
+  onPointerDown?: (screen: { x: number; y: number }) => void;
   /** 单击 */
   onSingleClick: () => void;
   /** 双击 */
   onDoubleClick: () => void;
-  /** 拖动开始 */
-  onDragStart: () => void;
-  /** 拖动位移（rAF 内触发，携带窗口内指针坐标） */
-  onDragMove: (point: { x: number; y: number }) => void;
-  /** 拖动结束 */
-  onDragEnd: () => void;
+  /** 拖动开始（携带屏幕光标坐标） */
+  onDragStart: (screen: { x: number; y: number }) => void;
+  /** 拖动位移（rAF 内触发，携带窗口内坐标与屏幕光标坐标） */
+  onDragMove: (point: { x: number; y: number }, screen: { x: number; y: number }) => void;
+  /** 拖动结束（携带最后屏幕光标坐标） */
+  onDragEnd: (screen: { x: number; y: number }) => void;
+  /** 未进入拖动的指针抬起（释放按下时锁定的守卫） */
+  onDragAbort?: (screen: { x: number; y: number }) => void;
 };
 
 /** 交互处理器集合 */
@@ -39,6 +43,8 @@ type DragSession = {
   delta: { x: number; y: number };
   /** 最近指针窗口内坐标（视口坐标） */
   point: { x: number; y: number };
+  /** 最近指针屏幕坐标（跨显示器拖动换算） */
+  screen: { x: number; y: number };
 };
 
 /** 桌宠指针交互（单击/双击/拖动判定） */
@@ -55,6 +61,10 @@ export const usePetInteraction = (
   /** 指针按下 */
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
+      // info 仅左键进入拖动会话，右键留给上下文菜单
+      if (event.button !== 0) {
+        return;
+      }
       dragRef.current = {
         startX: event.screenX,
         startY: event.screenY,
@@ -62,9 +72,12 @@ export const usePetInteraction = (
         frameId: null,
         delta: { x: 0, y: 0 },
         point: { x: event.clientX, y: event.clientY },
+        screen: { x: event.screenX, y: event.screenY },
       };
       // info 捕获指针：快速拖出舞台区域时不丢 move/up 事件（防拖拽会话悬挂）
       event.currentTarget.setPointerCapture(event.pointerId);
+      // info 按下即锁定主进程拖动守卫，避免首段快速移动被穿透轮询抢先吞掉
+      callbacksRef.current.onPointerDown?.({ x: event.screenX, y: event.screenY });
     },
     [],
   );
@@ -73,7 +86,7 @@ export const usePetInteraction = (
   const onPointerMove = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       const session = dragRef.current;
-      if (!session) {
+      if (!session || event.buttons !== 1) {
         return;
       }
       const deltaX = event.screenX - session.startX;
@@ -86,11 +99,12 @@ export const usePetInteraction = (
           return;
         }
         session.moved = true;
-        callbacksRef.current.onDragStart();
+        callbacksRef.current.onDragStart({ x: event.screenX, y: event.screenY });
       }
       session.delta = { x: deltaX, y: deltaY };
-      // 记录最近指针窗口内坐标（rAF 回调喂弹簧目标与轨迹采样）
+      // 记录最近指针窗口内坐标与屏幕坐标（rAF 回调喂弹簧目标/轨迹与跨屏迁移）
       session.point = { x: event.clientX, y: event.clientY };
+      session.screen = { x: event.screenX, y: event.screenY };
       if (session.frameId !== null) {
         return;
       }
@@ -100,7 +114,7 @@ export const usePetInteraction = (
           return;
         }
         current.frameId = null;
-        callbacksRef.current.onDragMove(current.point);
+        callbacksRef.current.onDragMove(current.point, current.screen);
       });
     },
     [],
@@ -117,7 +131,9 @@ export const usePetInteraction = (
       cancelAnimationFrame(session.frameId);
     }
     if (session.moved) {
-      callbacksRef.current.onDragEnd();
+      callbacksRef.current.onDragEnd(session.screen);
+    } else {
+      callbacksRef.current.onDragAbort?.(session.screen);
     }
   }, []);
 

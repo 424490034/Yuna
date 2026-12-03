@@ -28,12 +28,12 @@ export type PetWindowOptions = {
 
 /** 窗口位置代理控制器 */
 export type PetWindowController = {
-  /** 拖动开始（记录拖拽会话） */
-  dragStart: () => void;
-  /** 拖动位移（累计位移透传主进程） */
-  dragMove: (delta: { x: number; y: number }) => void;
-  /** 拖动结束（贴边判定） */
-  dragEnd: () => void;
+  /** 拖动开始（屏幕光标坐标；登记抓取偏移） */
+  dragStart: (point: { x: number; y: number }) => void;
+  /** 拖动位移（屏幕光标坐标；主进程负责跨显示器迁移） */
+  dragMove: (point: { x: number; y: number }) => void;
+  /** 拖动结束（可回传物理甩抛后的宠物屏幕坐标） */
+  dragEnd: (finalPoint?: { x: number; y: number }) => void;
   /** 贴边唤出（窗口回贴边前位置） */
   wake: () => void;
   /** 同步宠物尺寸到窗口边界 */
@@ -54,25 +54,26 @@ export const usePetWindow = (options: PetWindowOptions): PetWindowController => 
   /** 拖动落定防抖标记（同会话仅结算一次） */
   const settlingRef = useRef(false);
 
-  /** 拖动开始（通知状态机） */
-  const dragStart = useCallback(() => {
+  /** 拖动开始（通知状态机并登记主进程抓取偏移） */
+  const dragStart = useCallback((point: { x: number; y: number }) => {
     settlingRef.current = false;
     optionsRef.current.onDragStart();
+    window.electron?.pet.beginDrag(point);
   }, []);
 
-  /** 拖动位移（累计位移透传，主进程以首个 move 为基点） */
-  const dragMove = useCallback((delta: { x: number; y: number }) => {
-    window.electron?.pet.moveWindow({ dx: delta.x, dy: delta.y });
+  /** 拖动位移（屏幕光标坐标透传，主进程按目标显示器换算） */
+  const dragMove = useCallback((point: { x: number; y: number }) => {
+    window.electron?.pet.moveWindow(point);
   }, []);
 
-  /** 拖动结束（贴边判定并回调落点） */
-  const dragEnd = useCallback(() => {
+  /** 拖动结束（回传最终位置并回调落点） */
+  const dragEnd = useCallback((finalPoint?: { x: number; y: number }) => {
     if (settlingRef.current) {
       return;
     }
     settlingRef.current = true;
     window.electron?.pet
-      .finishDrag()
+      .finishDrag(finalPoint)
       .then((settle) => {
         optionsRef.current.onDragSettle(settle);
       })

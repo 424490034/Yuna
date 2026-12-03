@@ -13,11 +13,16 @@ import {
 import { usePetInteraction } from './usePetInteraction';
 import type { PetDriverInteractionSlice } from './usePetPhysicsDriver';
 import { ANIMATION_GROUPS } from '../consts/animations';
-import { BUILTIN_PACKS } from '../consts/animationConfig';
+import { BUILTIN_PACKS, type PetAnimations } from '../consts/animationConfig';
 import type { SleepAnimationSet, SleepPhrasePools } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { createThrottledCallback } from '../utils/throttle';
+import {
+  selectClickPool,
+  selectDragAnimation,
+  selectFeedPool,
+} from '../utils/packAnimationPools';
 
 /** 喂食冷却（毫秒） */
 const FEED_COOLDOWN_MS = 30 * 1000;
@@ -71,12 +76,26 @@ export type PetInteractionBinder = {
   setActivePet: (petId: string | null) => void;
 };
 
+/** 主进程窗口拖动切片（跨显示器迁移与拖动期穿透锁定） */
+export type PetWindowDragSlice = {
+  /** 拖动开始（屏幕光标坐标） */
+  begin: (screen: { x: number; y: number }) => void;
+  /** 拖动位移（屏幕光标坐标） */
+  move: (screen: { x: number; y: number }) => void;
+  /** 拖动结束（可选最终宠物左上角屏幕坐标，供主进程持久化） */
+  end: (finalPoint?: { x: number; y: number }) => void;
+};
+
 /** usePetInteractions 入参 */
 export type PetInteractionsOptions = {
   /** 动画能力切片 */
   animation: AnimationSlice;
   /** 物理驱动器切片（拖拽喂目标/轨迹，松手甩抛；双击弹弓） */
   driver: PetDriverInteractionSlice;
+  /** 当前素材包动画清单（点击/喂食/摸头/拖拽按包选择，缺项回落内置池） */
+  animations?: PetAnimations | null;
+  /** 主进程窗口拖动切片（渲染层物理拖拽同时驱动跨屏迁移） */
+  windowDrag?: PetWindowDragSlice;
   /** 交互语音播报（气泡原文；播报门禁由上层统一处理） */
   speakInteraction?: (text: string) => void;
   /** 睡姿套数组（多套随机挑整套；缺省用内置 main 包清单） */
@@ -95,6 +114,8 @@ export type PetInteractionsOptions = {
 export const usePetInteractions = ({
   animation,
   driver,
+  animations,
+  windowDrag,
   speakInteraction,
   sleepSets,
   packSleepPhrases,
@@ -127,6 +148,13 @@ export const usePetInteractions = ({
       ),
     [],
   );
+
+  /** 点击回应池（包清单优先，缺项回落内置池） */
+  const clickPool = useMemo(() => selectClickPool(animations), [animations]);
+  /** 喂食池 */
+  const feedPool = useMemo(() => selectFeedPool(animations), [animations]);
+  /** 拖拽悬空动画 */
+  const dragAnimation = useMemo(() => selectDragAnimation(animations), [animations]);
 
   /** 合并三层睡觉台词（默认层 → pack 条目级 → 实例级；未注入 pack 时读内置 main 包同名条目） */
   const sleepPhrasePools = useMemo(
@@ -262,10 +290,10 @@ export const usePetInteractions = ({
     const clickText = pickPhrase(PET_PHRASES.click);
     speakThrottled(clickText);
     animation.playSpecial(
-      pickRandomAvoidRepeat(ANIMATION_GROUPS.clickPool, null),
+      pickRandomAvoidRepeat(clickPool, null),
       clickText,
     );
-  }, [animation, handleInteraction, disturbInSleep, speakThrottled]);
+  }, [animation, handleInteraction, disturbInSleep, speakThrottled, clickPool]);
 
   /** 喂食（双击与菜单共用；菜单显式喂食跳过冷却，双击保留 30s 冷却防连点） */
   const feed = useCallback(
@@ -288,11 +316,11 @@ export const usePetInteractions = ({
       const feedText = pickPhrase(PET_PHRASES.feed);
       speakThrottled(feedText);
       animation.playSpecial(
-        pickRandomAvoidRepeat(ANIMATION_GROUPS.feedPool, null),
+        pickRandomAvoidRepeat(feedPool, null),
         feedText,
       );
     },
-    [animation, handleInteraction, handleSingleClick, speakThrottled],
+    [animation, handleInteraction, handleSingleClick, speakThrottled, feedPool],
   );
 
   /** 睡觉切换（快捷键 S：睡中唤醒，醒着立即入睡） */
@@ -313,41 +341,70 @@ export const usePetInteractions = ({
     activePetRef.current = petId;
   }, []);
 
-  /** 拖动开始（选中实例进入拖拽态 + 悬空动画；按激活实例路由驱动器） */
-  const handleDragStart = useCallback(() => {
-    handleInteraction();
-    animation.phaseRef.current = 'drag';
-    animation.clearIdleTimer();
-    animation.stageRef.current?.play(ANIMATION_GROUPS.drag, { loop: true });
-    driver.beginDrag(activePetRef.current ?? undefined);
-  }, [animation, handleInteraction, driver]);
-
-  /** 拖动位移（窗口内指针坐标喂驱动器弹簧目标与甩抛轨迹） */
-  const handleDragMove = useCallback(
-    (point: { x: number; y: number }) => {
-      driver.moveDrag(point);
+  /** 指针按下（立即锁定主进程拖动守卫，登记抓取偏移） */
+  const handlePointerDown = useCallback(
+    (screen: { x: number; y: number }) => {
+      windowDrag?.begin(screen);
     },
-    [driver],
+    [windowDrag],
   );
 
-  /** 拖动结束（甩抛结算 + 贴边判定；工作中回到工作轮播） */
+  /** 未进入拖动的抬起（释放守卫） */
+  const handleDragAbort = useCallback(() => {
+    windowDrag?.end();
+  }, [windowDrag]);
+
+  /** 拖动开始（选中实例进入拖拽态 + 悬空动画） */
+  const handleDragStart = useCallback(
+    (screen: { x: number; y: number }) => {
+      handleInteraction();
+      animation.phaseRef.current = 'drag';
+      animation.clearIdleTimer();
+      animation.stageRef.current?.play(dragAnimation, { loop: true });
+      driver.beginDrag(activePetRef.current ?? undefined);
+      windowDrag?.move(screen);
+    },
+    [animation, handleInteraction, driver, windowDrag, dragAnimation],
+  );
+
+  /** 拖动位移（实体小窗跟随光标移动，宠物保持窗口内原位不二次位移） */
+  const handleDragMove = useCallback(
+    (_point: { x: number; y: number }, screen: { x: number; y: number }) => {
+      windowDrag?.move(screen);
+    },
+    [windowDrag],
+  );
+
+  /** 拖动结束（甩抛结算；结束主进程拖动会话并回到工作/待机轮播） */
   const handleDragEnd = useCallback(() => {
     driver.endDrag();
+    /** 当前拖动实例快照（中心坐标 + 边长） */
+    const snapshot = driver.getSnapshot?.(activePetRef.current ?? undefined);
+    /** 最终宠物左上角屏幕坐标，主进程据此保存自定义位置 */
+    const finalPoint = snapshot
+      ? {
+          x: Math.round(window.screenX + snapshot.x - snapshot.size / 2),
+          y: Math.round(window.screenY + snapshot.y - snapshot.size / 2),
+        }
+      : undefined;
+    windowDrag?.end(finalPoint);
     if (animation.isWorkingRef.current) {
       animation.startWorkLoop();
     } else {
       animation.playIdleCycle();
     }
-  }, [animation, driver]);
+  }, [animation, driver, windowDrag]);
 
   /** 指针交互处理器集合（feed 显式暴露供右键菜单复用双击喂食路径；toggleSleep 供快捷键 S） */
   return {
     ...usePetInteraction({
+      onPointerDown: handlePointerDown,
       onSingleClick: handleSingleClick,
       onDoubleClick: handleDoubleClick,
       onDragStart: handleDragStart,
       onDragMove: handleDragMove,
       onDragEnd: handleDragEnd,
+      onDragAbort: handleDragAbort,
     }),
     feed,
     toggleSleep,

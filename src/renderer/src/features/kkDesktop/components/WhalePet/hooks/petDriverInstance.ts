@@ -40,6 +40,8 @@ export interface DriverInstance {
   squash: { landSpeed: number; startAt: number } | null;
   /** 贴边收起方向（非 null 时实例冻结于贴边位置） */
   peekSide: PeekSide | null;
+  /** 固定位置（不重力下落/不产生自由位移） */
+  fixed: boolean;
 }
 
 /** 创建驱动器实例（初始中心为窗口内坐标） */
@@ -47,6 +49,7 @@ export const createDriverInstance = (
   id: string,
   size: number,
   center: { x: number; y: number },
+  fixed = false,
 ): DriverInstance => ({
   id,
   body: {
@@ -64,6 +67,7 @@ export const createDriverInstance = (
   track: [],
   squash: null,
   peekSide: null,
+  fixed,
 });
 
 /** 进入贴边收起：实例冻结于边缘可见条位置（本体大部移出窗口缘被裁切，露条即热区） */
@@ -99,10 +103,23 @@ export const wakeInstance = (inst: DriverInstance, windowWidth: number): void =>
   inst.body.x = side === 'left' ? PEEK_VISIBLE_PX + half : windowWidth - PEEK_VISIBLE_PX - half;
 };
 
+/** 写入固定位置开关；从固定切回自由时解除 resting，让重力重新接管 */
+const applyFixedFlag = (inst: DriverInstance, next: boolean): void => {
+  if (inst.fixed === next) {
+    return;
+  }
+  inst.fixed = next;
+  if (!next) {
+    inst.body.resting = false;
+    inst.body.vx = 0;
+    inst.body.vy = 0;
+  }
+};
+
 /** 同步实例注册表：id 变化重建（回初始位置）、size 变化仅更新边长；null 全部注销 */
 export const syncInstancesTo = (
   list: DriverInstance[],
-  wanted: { id: string; size: number } | null,
+  wanted: { id: string; size: number; fixed?: boolean } | null,
   initialCenter: { x: number; y: number },
 ): DriverInstance[] => {
   if (!wanted) {
@@ -112,10 +129,11 @@ export const syncInstancesTo = (
   const existing = list.find((inst) => inst.id === wanted.id);
   if (existing) {
     existing.body.size = wanted.size;
+    applyFixedFlag(existing, wanted.fixed === true);
     return list;
   }
   list.length = 0;
-  list.push(createDriverInstance(wanted.id, wanted.size, initialCenter));
+  list.push(createDriverInstance(wanted.id, wanted.size, initialCenter, wanted.fixed === true));
   return list;
 };
 
@@ -126,7 +144,7 @@ export const syncInstancesTo = (
  */
 export const syncInstancesToMulti = (
   list: DriverInstance[],
-  wanted: readonly { id: string; size: number }[] | null,
+  wanted: readonly { id: string; size: number; fixed?: boolean }[] | null,
   initialCenter: { x: number; y: number },
 ): DriverInstance[] => {
   if (!wanted || wanted.length === 0) {
@@ -146,9 +164,10 @@ export const syncInstancesToMulti = (
     const existing = list.find((inst) => inst.id === item.id);
     if (existing) {
       existing.body.size = item.size;
+      applyFixedFlag(existing, item.fixed === true);
       rebuilt.push(existing);
     } else {
-      rebuilt.push(createDriverInstance(item.id, item.size, initialCenter));
+      rebuilt.push(createDriverInstance(item.id, item.size, initialCenter, item.fixed === true));
     }
   }
   list.length = 0;

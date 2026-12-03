@@ -1695,6 +1695,7 @@ import {
 } from '../../../routerWin/ide/yunaAppWindow';
 // info 交互门事件系统通知拦截（失焦/最小化时提醒用户）
 import { notifyInteractionGateIfNeeded } from './ideChatNotifyCore';
+import { isPetChatThreadId } from '../../../petDesktop/petThreadConstants';
 import {
   awaitBrowserCommandResult,
   dispatchBrowserControl,
@@ -20456,7 +20457,9 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   if (direct && !direct.isDestroyed()) {
     direct.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
     // info 交互门事件在窗口失焦/最小化时触发系统通知（基于实际投递窗口状态判定）
-    notifyInteractionGateIfNeeded(yunaWinId, payload, direct);
+    if (!eventThreadId || !isPetChatThreadId(eventThreadId)) {
+      notifyInteractionGateIfNeeded(yunaWinId, payload, direct);
+    }
     return;
   }
   // info 发起窗口已关闭时回退宿主窗口（会话事件不因窗口关闭而丢失）
@@ -20464,7 +20467,9 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   const win = getYunaWindowById(hostKey);
   if (win && !win.isDestroyed()) {
     win.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
-    notifyInteractionGateIfNeeded(yunaWinId, payload, win);
+    if (!eventThreadId || !isPetChatThreadId(eventThreadId)) {
+      notifyInteractionGateIfNeeded(yunaWinId, payload, win);
+    }
   }
 }
 

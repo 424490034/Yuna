@@ -279,3 +279,58 @@ describe('PetContextMenu 既有行为零回退', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('PetContextMenu 切换皮肤子菜单', () => {
+  it('点击「切换皮肤」展开素材包飞出层并回传选中 root', () => {
+    /** 素材包选择回调 */
+    const onSelectPack = jest.fn();
+    render(
+      <PetContextMenu
+        {...makeProps()}
+        items={[
+          { id: 'pack', label: '切换皮肤' },
+          { id: 'skin', label: '切换为鲸鱼娘' },
+          { id: 'quit', label: '退出桌宠' },
+        ]}
+        packOptions={[
+          { root: 'main', label: '默认鲸鱼娘' },
+          { root: 'gemini', label: 'gemini' },
+        ]}
+        activePackRoot="main"
+        onSelectPack={onSelectPack}
+      />,
+    );
+    act(() => {
+      fireEvent.click(screen.getByText('切换皮肤'));
+    });
+    expect(screen.getByText('gemini')).toBeInTheDocument();
+    act(() => {
+      fireEvent.click(screen.getByText('gemini'));
+    });
+    expect(onSelectPack).toHaveBeenCalledWith('gemini');
+  });
+
+  it('形态切换项仍走普通菜单选择，不被素材包子菜单接管', () => {
+    /** 菜单选择回调 */
+    const onSelect = jest.fn();
+    /** 素材包选择回调 */
+    const onSelectPack = jest.fn();
+    render(
+      <PetContextMenu
+        {...makeProps({ onSelect })}
+        items={[
+          { id: 'pack', label: '切换皮肤' },
+          { id: 'skin', label: '切换为精灵球' },
+        ]}
+        packOptions={[{ root: 'main', label: '默认鲸鱼娘' }]}
+        activePackRoot="main"
+        onSelectPack={onSelectPack}
+      />,
+    );
+    act(() => {
+      fireEvent.click(screen.getByText('切换为精灵球'));
+    });
+    expect(onSelect).toHaveBeenCalledWith('skin');
+    expect(onSelectPack).not.toHaveBeenCalled();
+  });
+});

@@ -361,13 +361,19 @@ contextBridge.exposeInMainWorld('electron', {
     syncWorkState: () => {
       ipcRenderer.send(IpcMainKey.PetWorkStateSync);
     },
-    // info 拖动位移：按拖动会话累计位移移动窗口（主进程以首个 move 为基点）
-    moveWindow: (delta: { dx: number; dy: number }) => {
-      ipcRenderer.send(IpcMainKey.PetMoveWindow, delta);
+    // info 拖动开始：记录光标与窗口起点并锁定穿透守卫
+    beginDrag: (point: { x: number; y: number }) => {
+      ipcRenderer.send(IpcMainKey.PetDragStart, point);
     },
-    // info 拖动落定：贴边判定并返回宠物屏幕坐标（null=贴边态）
-    finishDrag: (): Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }> =>
-      ipcRenderer.invoke(IpcMainKey.PetFinishDrag),
+    // info 拖动位移：按光标累计位移移动实体小窗
+    moveWindow: (point: { x: number; y: number }) => {
+      ipcRenderer.send(IpcMainKey.PetMoveWindow, point);
+    },
+    // info 拖动落定：返回宠物屏幕坐标（可回传物理甩抛后的最终位置）
+    finishDrag: (
+      finalPoint?: { x: number; y: number },
+    ): Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }> =>
+      ipcRenderer.invoke(IpcMainKey.PetFinishDrag, finalPoint),
     // info 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标
     wakeWindow: (): Promise<{ petX: number | null; petY: number | null }> =>
       ipcRenderer.invoke(IpcMainKey.PetWakeWindow),

@@ -77,6 +77,19 @@ export const normalizePetInstance = (raw: unknown): PetInstanceConfig => {
       ),
     },
   };
+  // info 用户拖拽保存的绝对屏幕坐标（有限数值才保留；缺失时回退贴角）
+  const rawPosition = rec.position as Record<string, unknown> | undefined;
+  const rawScreenX = rawPosition?.screenX;
+  const rawScreenY = rawPosition?.screenY;
+  if (
+    typeof rawScreenX === 'number' &&
+    Number.isFinite(rawScreenX) &&
+    typeof rawScreenY === 'number' &&
+    Number.isFinite(rawScreenY)
+  ) {
+    instance.position.screenX = Math.round(rawScreenX);
+    instance.position.screenY = Math.round(rawScreenY);
+  }
   // info 轻语自定义提示词（非空字符串才写入）
   if (typeof rec.whisperPrompt === 'string' && rec.whisperPrompt.trim()) {
     instance.whisperPrompt = rec.whisperPrompt;

@@ -23,9 +23,10 @@ import {
 } from '../../../../petDesktop/petChatMemory';
 import { readSnapshot, writeSnapshot } from '../../ideAsync/chatRpc';
 import { clearHeadlessTurnPolicy, setHeadlessTurnPolicy } from '../../ideAsync/headlessTurnPolicy';
+import { PET_CHAT_THREAD_PREFIX } from '../../../../petDesktop/petThreadConstants';
 
 /** 专属线程 id 前缀（实例级固定，重启后仍指向同一会话） */
-const PET_THREAD_ID_PREFIX = 'pet-desktop-';
+const PET_THREAD_ID_PREFIX = PET_CHAT_THREAD_PREFIX;
 
 /** 专属线程标题（侧栏可见，用户可辨识来源） */
 const PET_THREAD_TITLE = '桌宠对话';
