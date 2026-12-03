@@ -6,6 +6,10 @@ import {
   normalizeDiscoveredModelMetadata,
   type DiscoveredModelMetadata,
 } from './discoveredModelMetadataCore';
+import {
+  normalizeDiscoveredReasoningLadder,
+  type DiscoveredReasoningLadder,
+} from './reasoningLadderCore';
 
 /** 目录内单个模型条目 */
 export interface CatalogModelEntry {
@@ -15,6 +19,8 @@ export interface CatalogModelEntry {
   name?: string;
   /** 发现到的元数据（可选；旧缓存无此字段照常工作） */
   metadata?: DiscoveredModelMetadata;
+  /** 发现的 reasoning 梯度（可选；本次优先，缺失沿用历史） */
+  reasoningLadder?: DiscoveredReasoningLadder;
   /** 上次在上游列表中出现的时间戳 */
   lastSeenAt: number;
   /** 连续未在上游列表出现的次数（出现即清零） */
@@ -114,10 +120,12 @@ function normalizeEntry(value: unknown): CatalogModelEntry | undefined {
     return undefined;
   }
   const metadata = normalizeDiscoveredModelMetadata(record.metadata);
+  const reasoningLadder = normalizeDiscoveredReasoningLadder(record.reasoningLadder);
   return {
     id: record.id,
     ...(typeof record.name === 'string' && record.name ? { name: record.name } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
+    ...(reasoningLadder !== undefined ? { reasoningLadder } : {}),
     lastSeenAt: record.lastSeenAt,
     missCount: record.missCount,
   };
@@ -176,10 +184,13 @@ export function mergeProviderModelCatalog(input: MergeCatalogInput): MergeCatalo
         : previousEntry?.name;
     // info 元数据逐字段合并：本次提供优先，本次缺省沿用上次缓存
     const metadata = mergeDiscoveredModelMetadata(previousEntry?.metadata, item.metadata);
+    // info reasoning 梯度：本次提供优先，本次缺省沿用上次缓存
+    const reasoningLadder = item.reasoningLadder ?? previousEntry?.reasoningLadder;
     models.push({
       id: item.id,
       ...(name !== undefined ? { name } : {}),
       ...(metadata !== undefined ? { metadata } : {}),
+      ...(reasoningLadder !== undefined ? { reasoningLadder } : {}),
       lastSeenAt: input.now,
       missCount: 0,
     });

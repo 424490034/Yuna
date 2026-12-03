@@ -11,9 +11,9 @@ import {
   type RetainedPromptCandidate,
 } from '../retainedPromptsCore';
 
-/** 构造用户手写候选 */
+/** 构造显式来源为用户手写的候选 */
 function userCandidate(content: string): RetainedPromptCandidate {
-  return { role: 'user', content };
+  return { role: 'user', content, attribution: 'user' };
 }
 
 describe('resolveRetainedPromptBudget', () => {
@@ -35,9 +35,13 @@ describe('resolveRetainedPromptBudget', () => {
 });
 
 describe('isUserWrittenPrompt', () => {
-  it('仅保留用户手写（缺省来源按用户处理）', () => {
+  it('仅保留显式来源为用户的条目', () => {
     expect(isUserWrittenPrompt(userCandidate('hello'))).toBe(true);
     expect(isUserWrittenPrompt({ role: 'user', content: 'hi', attribution: 'user' })).toBe(true);
+  });
+
+  it('来源位缺失时保守不保留', () => {
+    expect(isUserWrittenPrompt({ role: 'user', content: 'legacy' })).toBe(false);
   });
 
   it('排除代理 / 合成 / 摘要 / 非用户角色 / 空正文', () => {

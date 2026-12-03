@@ -83,6 +83,39 @@ describe('handleOmpProviderRequest - discover', () => {
     expect(result.models).toEqual([{ id: 'modal-model-a', name: 'Modal A' }]);
   });
 
+  it('发现结果携带 reasoning 梯度而非丢弃', async () => {
+    const result = (await handleOmpProviderRequest(
+      {
+        action: 'discover',
+        providerId: 'modal',
+        apiKey: 'modal-token-123',
+        baseUrl: 'https://inference.example.modal.direct/v1',
+      },
+      {
+        env: {},
+        now: 2000,
+        fetchImpl: jsonFetch({
+          data: [
+            {
+              id: 'modal-reasoning',
+              name: 'Modal Reasoning',
+              reasoning: { supported_efforts: ['low', 'high'], default_effort: 'high' },
+            },
+          ],
+        }),
+      },
+    )) as OmpProviderDiscoverResult;
+    expect(result.success).toBe(true);
+    expect(result.models?.[0]).toMatchObject({
+      id: 'modal-reasoning',
+      reasoningLadder: {
+        efforts: ['low', 'high'],
+        defaultEffort: 'high',
+        source: 'object',
+      },
+    });
+  });
+
   it('上游失败返回 failed 与错误信息', async () => {
     const result = (await handleOmpProviderRequest(
       { action: 'discover', providerId: 'bifrost', apiKey: 'sk-bf' },

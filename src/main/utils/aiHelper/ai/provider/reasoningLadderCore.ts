@@ -1,6 +1,16 @@
 // info 模型发现 reasoning 梯度解析：兼容扁平方言（supported_reasoning_levels）与
 // info OpenRouter 风格对象形态（reasoning.supported_efforts / default_effort），纯函数无副作用
 
+import type { ThinkingLadderConfig } from '../../../aiRuntime/core/thinkingLadderCore';
+
+// info 合法梯度来源集合（持久化读回时校验）
+const REASONING_LADDER_SOURCES: ReadonlySet<string> = new Set([
+  'flat',
+  'object',
+  'native',
+  'none',
+]);
+
 // info reasoning 梯度来源：flat=扁平方言；object=对象形态；native=仅声明原生推理
 export type DiscoveredReasoningLadderSource = 'flat' | 'object' | 'native' | 'none';
 
@@ -129,6 +139,57 @@ export function extractDiscoveredReasoningLadder(
     return { efforts: [], requiresEffort, source: 'native' };
   }
   return undefined;
+}
+
+/**
+ * 归一持久化读回的 reasoning 梯度（磁盘数据可能残缺；非法整体返回 undefined）。
+ * efforts 缺失但有 source 时保留空梯度（native 只声明原生推理）。
+ * @param value 原始值
+ * @returns 归一梯度；非对象/来源非法返回 undefined
+ */
+export function normalizeDiscoveredReasoningLadder(
+  value: unknown,
+): DiscoveredReasoningLadder | undefined {
+  // info 仅接受普通对象，其余（数组/原始值/null）整体丢弃
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const efforts = normalizeEffortLevels(record.efforts) ?? [];
+  const defaultEffort = normalizeEffort(record.defaultEffort);
+  // info 来源非法时按是否有梯度回退，避免旧缓存缺字段导致整条丢弃
+  const rawSource = typeof record.source === 'string' ? record.source : '';
+  const source = REASONING_LADDER_SOURCES.has(rawSource)
+    ? (rawSource as DiscoveredReasoningLadderSource)
+    : efforts.length > 0
+      ? 'flat'
+      : 'native';
+  return {
+    efforts,
+    ...(defaultEffort !== undefined ? { defaultEffort } : {}),
+    requiresEffort: record.requiresEffort === true,
+    source,
+  };
+}
+
+/**
+ * 将发现梯度适配为思考阶梯配置（不改 06 元数据核心，作为可选适配层供能力消费）。
+ * native 无梯度时仍声明 effort 模式（可用档位为空，由消费方降级）。
+ * @param ladder 发现梯度
+ * @returns 思考阶梯配置；未声明推理返回 undefined
+ */
+export function toThinkingLadderConfig(
+  ladder: DiscoveredReasoningLadder | undefined,
+): ThinkingLadderConfig | undefined {
+  if (!ladder || ladder.source === 'none') {
+    return undefined;
+  }
+  return {
+    mode: 'effort',
+    efforts: [...ladder.efforts],
+    ...(ladder.defaultEffort !== undefined ? { defaultLevel: ladder.defaultEffort } : {}),
+    ...(ladder.requiresEffort ? { requiresEffort: true } : {}),
+  };
 }
 
 /**

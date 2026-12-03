@@ -1,7 +1,8 @@
 /**
  * retainedPromptsCore — 压缩文本回退时保留最近用户原文的纯核心（无 IO）
  *
- * 口径：只从被摘要区间倒序收集用户手写正文（排除代理发送、系统合成、摘要回注与非用户角色）；
+ * 口径：只从被摘要区间倒序收集显式来源为 user 的用户手写正文（排除代理发送、系统合成、
+ * 摘要回注与非用户角色；来源位缺失时保守不保留，避免把合成文本误当用户原文）；
  * 预算缺省 64K，超出时丢弃最旧并截短首个保留项，截断不切断 UTF-16 代理对；
  * 提供摘要 → 保留提示 → 归档文本 的固定拼接顺序与 token 账目，供文本线读取方复用。
  */
@@ -15,7 +16,7 @@ export interface RetainedPromptCandidate {
   role: 'user' | 'assistant' | 'tool' | 'system';
   /** 正文 */
   content: string;
-  /** 来源：user=用户手写；agent=代理发送；synthetic=系统合成；缺省按 user（旧数据） */
+  /** 来源：user=用户手写；agent=代理发送；synthetic=系统合成；缺失时保守不保留 */
   attribution?: 'user' | 'agent' | 'synthetic';
   /** 系统合成标记 */
   synthetic?: boolean;
@@ -90,7 +91,7 @@ export function resolveRetainedPromptBudget(budgetTokens?: number): number {
   return Math.min(DEFAULT_RETAINED_PROMPT_TOKEN_BUDGET, Math.max(1, Math.floor(budgetTokens)));
 }
 
-/** 判定是否用户手写提示（旧数据缺省来源按用户处理） */
+/** 判定是否用户手写提示（来源位缺失时保守不保留） */
 export function isUserWrittenPrompt(item: RetainedPromptCandidate): boolean {
   if (item.role !== 'user') {
     return false;
@@ -98,7 +99,8 @@ export function isUserWrittenPrompt(item: RetainedPromptCandidate): boolean {
   if (item.synthetic === true || item.isSummary === true) {
     return false;
   }
-  if (item.attribution !== undefined && item.attribution !== 'user') {
+  // info 仅显式标记为用户手写的条目参与保留；缺失来源位一律排除
+  if (item.attribution !== 'user') {
     return false;
   }
   return item.content.trim().length > 0;

@@ -4,7 +4,11 @@ import { PROTOCOL_CAPABILITY_MATRIX, resolveProtocolCapabilities } from './proto
 import type { WireCompatAxes } from '../compat/requestCompatPolicyCore';
 import { applyWireCompatAxesToCapabilities } from '../compat/requestCompatPolicyCore';
 import { ensureProviderModelCatalogHydrated } from '../../aiHelper/ai/provider/providerModelCatalogStore';
-import { lookupDiscoveredModelMetadata } from '../../aiHelper/ai/provider/discoveredModelRegistry';
+import {
+  lookupDiscoveredModelMetadata,
+  lookupDiscoveredReasoningLadder,
+} from '../../aiHelper/ai/provider/discoveredModelRegistry';
+import { toThinkingLadderConfig } from '../../aiHelper/ai/provider/reasoningLadderCore';
 import type { ThinkingLadderConfig } from './thinkingLadderCore';
 
 // info 思考占位回传能力扩展：部分严格 Anthropic 兼容端点（如 DeepSeek 官方 Anthropic 端点）在思考模式下
@@ -188,68 +192,82 @@ function inferDiscoveredCapabilities(
 ): Partial<ThinkingPresenceCapabilities> {
   ensureProviderModelCatalogHydrated();
   const metadata = lookupDiscoveredModelMetadata(modelId);
-  if (!metadata) {
-    return {};
-  }
   const caps: Partial<ThinkingPresenceCapabilities> = {};
-  if (metadata.contextWindow !== undefined) {
-    caps.contextWindow = metadata.contextWindow;
-  }
-  if (metadata.maxOutputTokens !== undefined) {
-    caps.maxOutputTokens = metadata.maxOutputTokens;
-  }
-  if (metadata.supportsVision !== undefined) {
-    caps.supportsVision = metadata.supportsVision;
-  }
-  if (metadata.supportsReasoning !== undefined) {
-    caps.supportsReasoning = metadata.supportsReasoning;
-  }
-  if (metadata.supportsTools !== undefined) {
-    caps.supportsTools = metadata.supportsTools;
-  }
-  if (metadata.maxContextWindow !== undefined) {
-    caps.maxContextWindow = metadata.maxContextWindow;
-  }
-  if (metadata.contextWindowAuthoritative !== undefined) {
-    caps.contextWindowAuthoritative = metadata.contextWindowAuthoritative;
-  }
-  if (metadata.longContextWindowUncapped !== undefined) {
-    caps.longContextWindowUncapped = metadata.longContextWindowUncapped;
-  }
-  const flags = metadata.flags;
-  if (flags) {
-    if (flags.supportsComputerUse !== undefined) {
-      caps.supportsComputerUse = flags.supportsComputerUse;
+  if (metadata) {
+    if (metadata.contextWindow !== undefined) {
+      caps.contextWindow = metadata.contextWindow;
     }
-    if (flags.hostedImage !== undefined) {
-      caps.hostedImage = flags.hostedImage;
+    if (metadata.maxOutputTokens !== undefined) {
+      caps.maxOutputTokens = metadata.maxOutputTokens;
     }
-    if (flags.imageModel !== undefined) {
-      caps.imageModel = flags.imageModel;
+    if (metadata.supportsVision !== undefined) {
+      caps.supportsVision = metadata.supportsVision;
     }
-    if (flags.webSearchModel !== undefined) {
-      caps.webSearchModel = flags.webSearchModel;
+    if (metadata.supportsReasoning !== undefined) {
+      caps.supportsReasoning = metadata.supportsReasoning;
     }
-    if (flags.omitMaxOutputTokens !== undefined) {
-      caps.omitMaxOutputTokens = flags.omitMaxOutputTokens;
+    if (metadata.supportsTools !== undefined) {
+      caps.supportsTools = metadata.supportsTools;
     }
-    if (flags.requiresGlyphTokenization !== undefined) {
-      caps.requiresGlyphTokenization = flags.requiresGlyphTokenization;
+    if (metadata.maxContextWindow !== undefined) {
+      caps.maxContextWindow = metadata.maxContextWindow;
     }
-    if (flags.toolSchemasInContext !== undefined) {
-      caps.toolSchemasInContext = flags.toolSchemasInContext;
+    if (metadata.contextWindowAuthoritative !== undefined) {
+      caps.contextWindowAuthoritative = metadata.contextWindowAuthoritative;
     }
-    if (flags.requiresToolResultImageHoisting !== undefined) {
-      caps.requiresToolResultImageHoisting = flags.requiresToolResultImageHoisting;
+    if (metadata.longContextWindowUncapped !== undefined) {
+      caps.longContextWindowUncapped = metadata.longContextWindowUncapped;
     }
-    if (flags.supportsAssistantPrefill !== undefined) {
-      caps.supportsAssistantPrefill = flags.supportsAssistantPrefill;
+    const flags = metadata.flags;
+    if (flags) {
+      if (flags.supportsComputerUse !== undefined) {
+        caps.supportsComputerUse = flags.supportsComputerUse;
+      }
+      if (flags.hostedImage !== undefined) {
+        caps.hostedImage = flags.hostedImage;
+      }
+      if (flags.imageModel !== undefined) {
+        caps.imageModel = flags.imageModel;
+      }
+      if (flags.webSearchModel !== undefined) {
+        caps.webSearchModel = flags.webSearchModel;
+      }
+      if (flags.omitMaxOutputTokens !== undefined) {
+        caps.omitMaxOutputTokens = flags.omitMaxOutputTokens;
+      }
+      if (flags.requiresGlyphTokenization !== undefined) {
+        caps.requiresGlyphTokenization = flags.requiresGlyphTokenization;
+      }
+      if (flags.toolSchemasInContext !== undefined) {
+        caps.toolSchemasInContext = flags.toolSchemasInContext;
+      }
+      if (flags.requiresToolResultImageHoisting !== undefined) {
+        caps.requiresToolResultImageHoisting = flags.requiresToolResultImageHoisting;
+      }
+      if (flags.supportsAssistantPrefill !== undefined) {
+        caps.supportsAssistantPrefill = flags.supportsAssistantPrefill;
+      }
+    }
+    if (metadata.thinking !== undefined) {
+      caps.thinkingLadder = metadata.thinking;
+      caps.supportedEfforts = metadata.thinking.efforts;
+      caps.reasoningRequired = metadata.thinking.requiresEffort;
     }
   }
-  if (metadata.thinking !== undefined) {
-    caps.thinkingLadder = metadata.thinking;
-    caps.supportedEfforts = metadata.thinking.efforts;
-    caps.reasoningRequired = metadata.thinking.requiresEffort;
+  // info 元数据未给思考阶梯时，用发现到的 reasoning 梯度适配（可选适配层，不改元数据核心）
+  if (caps.thinkingLadder === undefined) {
+    const ladderConfig = toThinkingLadderConfig(lookupDiscoveredReasoningLadder(modelId));
+    if (ladderConfig !== undefined) {
+      caps.thinkingLadder = ladderConfig;
+      caps.supportedEfforts = ladderConfig.efforts;
+      if (ladderConfig.requiresEffort) {
+        caps.reasoningRequired = true;
+      }
+      // info 发现元数据未显式声明 supportsReasoning 时，按梯度补推理能力
+      if (caps.supportsReasoning === undefined) {
+        caps.supportsReasoning = true;
+      }
+    }
   }
   return caps;
 }
