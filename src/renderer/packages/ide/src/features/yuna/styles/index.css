@@ -21919,6 +21919,20 @@ button.ref-scm-section-head--toggle:hover {
   white-space: nowrap;
 }
 
+/* info 模型选择器「插件模型」分组标题行（插件 llm 注册表来源条目） */
+.ref-model-dd-group {
+  padding: 8px 12px 4px;
+  font-size: 11px;
+  font-weight: var(--void-font-weight-medium);
+  color: var(--void-fg-3);
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* info 插件模型行：仅展示态弱化（不可选中/编辑，等待调用侧接线） */
+.ref-model-dd-row.is-plugin {
+  opacity: 0.72;
+}
+
 .ref-model-dd-label {
   font-size: 12px;
   font-weight: 500;

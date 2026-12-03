@@ -1667,6 +1667,7 @@ export const messagesEn: Record<string, string> = {
   'modelPicker.requestNameMissing': 'Request name empty',
   'modelPicker.selectAria': 'Select model',
   'modelPicker.edit': 'Edit',
+  'modelPicker.groupPlugin': 'Plugin models',
   'modelPicker.addModels': 'Add models',
   'modelPicker.manageInSettings': 'Manage models & API keys in Settings…',
   'modelPicker.multimodalTitle': 'Multimodal',

@@ -19,6 +19,7 @@ import {
 	buildModelPickerItems,
 	buildModelSelectorIndex,
 	isModelVisionEnabledByIndex,
+	PLUGIN_RUNTIME_REFRESH_EVENT,
 	resolveModelPillLabel,
 } from '../utils/modelSelectorIndex';
 import {
@@ -66,6 +67,7 @@ import {
 import { coerceOnOffByModelId, coerceThinkingByModelId, type ThinkingLevel } from '../types/ipcTypes';
 import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
+import { buildPluginModelPickerItems } from '../utils/modelSelectorIndex';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import {
@@ -76,7 +78,11 @@ import {
 	normalizeSubagentWorkerSettings,
 } from '../utils/agentRuntimeSettings';
 import type { PromptTemplateMenuItem } from '../utils/composerSlashCommands';
-import { EMPTY_PLUGIN_RUNTIME_STATE, type PluginRuntimeState } from '../types/pluginRuntimeTypes';
+import {
+	EMPTY_PLUGIN_RUNTIME_STATE,
+	type PluginModelEntryView,
+	type PluginRuntimeState,
+} from '../types/pluginRuntimeTypes';
 import {
 	normalizeStartupWindowPreference,
 	writeStartupWindowPreference,
@@ -229,6 +235,29 @@ function sanitizeCompactionModelThresholds(raw: unknown): AgentCompactionModelTh
 }
 
 /**
+ * 插件模型条目宽进窄出（字段类型校验，非法条目丢弃；description 仅合法字符串保留）
+ */
+function coercePluginModelEntry(raw: unknown): PluginModelEntryView | null {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return null;
+	}
+	const r = raw as Partial<PluginModelEntryView>;
+	if (typeof r.id !== 'string' || r.id.length === 0) {
+		return null;
+	}
+	if (typeof r.provider !== 'string' || typeof r.providerName !== 'string' || typeof r.modelName !== 'string') {
+		return null;
+	}
+	return {
+		id: r.id,
+		provider: r.provider,
+		providerName: r.providerName,
+		modelName: r.modelName,
+		...(typeof r.description === 'string' ? { description: r.description } : {}),
+	};
+}
+
+/**
  * 归一化插件运行态 RPC 响应：错误对象（{ok:false,error}）或缺字段的降级响应
  * 一律回落空态，防止下游 mergeSkillsBySlug 对非数组迭代抛错导致整树崩溃
  */
@@ -245,6 +274,12 @@ function coercePluginRuntimeState(next: unknown): PluginRuntimeState {
 		skills: Array.isArray(r.skills) ? r.skills : [],
 		commands: Array.isArray(r.commands) ? r.commands : [],
 		mcpServers: Array.isArray(r.mcpServers) ? r.mcpServers : [],
+		// info 插件模型逐条目宽进窄出（非法条目丢弃），数组缺省 []
+		models: Array.isArray(r.models)
+			? r.models
+					.map(coercePluginModelEntry)
+					.filter((entry): entry is PluginModelEntryView => entry !== null)
+			: [],
 	};
 }
 
@@ -570,8 +605,12 @@ export function useSettings(
 	);
 
 	const modelPickerItems = useMemo(
-		(): ModelPickerItem[] => buildModelPickerItems(modelSelectorIndex, t),
-		[modelSelectorIndex, t]
+		(): ModelPickerItem[] => [
+			// info 用户模型在前，插件模型以「插件模型」分组追加在后（本阶段仅展示不可选）
+			...buildModelPickerItems(modelSelectorIndex, t),
+			...buildPluginModelPickerItems(pluginRuntimeState.models),
+		],
+		[modelSelectorIndex, t, pluginRuntimeState.models]
 	);
 
 	const modelPillLabel = useMemo(
@@ -1206,6 +1245,15 @@ export function useSettings(
 			refreshPluginRuntime();
 		});
 	}, [shell, refreshPluginRuntime]);
+
+	useEffect(() => {
+		// info 模型选择器打开时请求刷新插件运行态：llm 目录变化不经过插件启停事件
+		const listener = () => refreshPluginRuntime();
+		window.addEventListener(PLUGIN_RUNTIME_REFRESH_EVENT, listener);
+		return () => {
+			window.removeEventListener(PLUGIN_RUNTIME_REFRESH_EVENT, listener);
+		};
+	}, [refreshPluginRuntime]);
 
 	useEffect(() => {
 		// info 空闲期拉取宿主平台全局启用的 Skills（洋葱圈内圈只读引用，失败静默保持空态）

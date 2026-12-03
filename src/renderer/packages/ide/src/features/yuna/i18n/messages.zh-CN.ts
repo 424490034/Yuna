@@ -1634,6 +1634,7 @@ export const messagesZhCN: Record<string, string> = {
   'modelPicker.requestNameMissing': '未填写请求名',
   'modelPicker.selectAria': '选择模型',
   'modelPicker.edit': '编辑',
+  'modelPicker.groupPlugin': '插件模型',
   'modelPicker.addModels': '添加模型',
   'modelPicker.manageInSettings': '在设置中管理模型与密钥…',
   'modelPicker.multimodalTitle': '多模态模型',

@@ -49,6 +49,11 @@ import { buildPluginRuntimeCacheKey } from './pluginProjectScopeCore';
 import { pluginContentRootFromManifestPath } from './pluginFs';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import { getCordisContributionVersion } from './cordis/cordisContributionRegistry';
+import {
+  cordisLlmModelEntryId,
+  getCordisLlmModelsVersion,
+  listCordisLlmModels,
+} from './cordis/cordisLlmModelsRegistry';
 import { cordisPluginIdFor } from './cordis/cordisPluginId';
 import {
   projectCordisContributions,
@@ -59,6 +64,7 @@ import {
 import { filterByGate } from './cordis/cordisContributionTypes';
 import { readActivatedWorkflow } from './workflow/workflowActivationRegistry';
 import type { McpServerConfig } from '../../mcp/types';
+import type { PluginModelEntryView } from '../../../../../renderer/packages/ide/src/features/yuna/types/pluginRuntimeTypes';
 import { aiLogger } from '../../../logger';
 import { parseWorkflowContribution } from './workflow/workflowContributionCore';
 
@@ -93,6 +99,8 @@ export interface PluginRuntimeState {
   hooks: PluginHookItem[];
   /** 全部设置贡献 */
   settings: PluginSettingItem[];
+  /** 插件注册的 LLM 模型（cordis 注册表快照投影，本阶段仅展示） */
+  models: PluginModelEntryView[];
 }
 
 /** claude/codex 生态插件清单（宽松解析） */
@@ -487,6 +495,8 @@ function aggregatePluginState(plugins: PluginContributionView[]): PluginRuntimeS
     tools: pickContributionType<PluginToolItem>(items, (item) => 'inputSchema' in item),
     hooks: pickContributionType<PluginHookItem>(items, (item) => 'kind' in item && 'timeoutMs' in item),
     settings: pickContributionType<PluginSettingItem>(items, (item) => 'defaultValue' in item),
+    // info 插件模型不在插件视图裁决链内：磁盘插件不产模型条目，初始为空由 cordis 合并层填充
+    models: [],
   };
 }
 
@@ -509,6 +519,21 @@ function collectCordisRuntimeContributions(): {
 }
 
 /**
+ * cordis 注册表模型条目 → 宿主聚合口模型视图
+ *
+ * @returns 插件模型条目视图数组
+ */
+function toPluginModelEntryViews(): PluginModelEntryView[] {
+  return listCordisLlmModels().map((entry) => ({
+    id: cordisLlmModelEntryId(entry.provider, entry.modelId),
+    provider: entry.provider,
+    providerName: entry.providerName,
+    modelName: entry.modelName,
+    ...(entry.description !== undefined ? { description: entry.description } : {}),
+  }));
+}
+
+/**
  * 合并 cordis 贡献进磁盘扫描结果（同名以磁盘插件优先，cordis 条目去重后追加）
  *
  * @param base 磁盘扫描聚合结果
@@ -516,7 +541,14 @@ function collectCordisRuntimeContributions(): {
  */
 function mergeCordisContributions(base: PluginRuntimeState): PluginRuntimeState {
   const cordis = collectCordisRuntimeContributions();
-  if (cordis.tools.length === 0 && cordis.commands.length === 0 && cordis.skills.length === 0) {
+  const pluginModels = toPluginModelEntryViews();
+  // info 早退判定纳入 models：仅模型变化时也要合并，避免空工具/命令/技能提前返回丢模型
+  if (
+    cordis.tools.length === 0 &&
+    cordis.commands.length === 0 &&
+    cordis.skills.length === 0 &&
+    pluginModels.length === 0
+  ) {
     return base;
   }
   const takenSkillSlugs = new Set(base.skills.map((skill) => skill.slug));
@@ -525,9 +557,12 @@ function mergeCordisContributions(base: PluginRuntimeState): PluginRuntimeState 
   const skills = [...base.skills, ...cordis.skills.filter((skill) => !takenSkillSlugs.has(skill.slug))];
   const commands = [...base.commands, ...cordis.commands.filter((command) => !takenCommandSlashes.has(command.slash))];
   const tools = [...base.tools, ...cordis.tools.filter((tool) => !takenToolNames.has(tool.name))];
+  // info 插件模型按条目 id 去重（磁盘域不产模型条目，此处防御性兜底）
+  const takenModelIds = new Set(base.models.map((model) => model.id));
+  const models = [...base.models, ...pluginModels.filter((model) => !takenModelIds.has(model.id))];
   // info 面板按 plugins[] 展示各插件贡献数：cordis 来源需以插件粒度补齐视图
   const plugins = mergeCordisPluginViews(base.plugins, commands, skills, tools);
-  return { ...base, plugins, tools, commands, skills };
+  return { ...base, plugins, tools, commands, skills, models };
 }
 
 /**
@@ -662,7 +697,7 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
     userPluginsRoot: userRoot,
     // info 聚合口为全量投影（含 gate 标记透传），per-thread 门控过滤由消费点执行，
     // info 因此缓存键不包含激活工作流状态（激活变化无需重扫盘）
-    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}`,
+    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}#l${getCordisLlmModelsVersion()}`,
   });
   if (runtimeCache && runtimeCache.key === cacheKey) {
     return runtimeCache.state;

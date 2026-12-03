@@ -34,6 +34,7 @@ import {
 import { createCordisConnectionService, resetCordisConnection } from './cordisConnectionService';
 import { resetCordisSkillsWorkspaceDirectory, configureCordisSkillsWorkspaceDirectory } from './cordisSkillsAdapter';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
+import { attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
 const HOST_SERVICE_PACKAGES = [
@@ -316,6 +317,8 @@ export async function mountDshHostServices(
   // info 模型适配器注册表：插件可 registerAdapter 挂自定义 provider 路由
   if (modules.llm) {
     new modules.llm.default(ctx, undefined as never);
+    // info 插件模型注册表：订阅 llm/adapters-updated 与 llm/models-updated 刷新快照
+    attachCordisLlmModelsWatcher(ctx);
   }
   // info 以下按实测依赖顺序挂载（探测结论见 scripts/cordis-mount-probe.ts）：
   // info 附件后端 → 凭据 → 设置 → 会话持久化 → 会话查询 → 用量计量
