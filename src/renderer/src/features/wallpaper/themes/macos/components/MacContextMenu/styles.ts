@@ -26,10 +26,10 @@ export const MenuContent = styled.div<{ $left: number; $top: number; $width: num
   border: 1px solid var(--theme-glass-border);
   border-radius: 8px;
   color: var(--theme-text-primary);
-  background: var(--theme-glass-bg);
+  /* info 不用 backdrop-filter：菜单每次新建都会采样壁纸视频做模糊，低配 GPU 会整窗假死 1-3s */
+  background: var(--theme-window-surface-strong);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
-  backdrop-filter: var(--theme-glass-backdrop) saturate(1.2);
-  -webkit-backdrop-filter: var(--theme-glass-backdrop) saturate(1.2);
+  -webkit-app-region: no-drag;
   user-select: none;
 
   .menuopt {
@@ -101,10 +101,10 @@ export const MenuSubContent = styled(ContextMenu.SubContent)<{ $width: number; $
   border: 1px solid var(--theme-glass-border);
   border-radius: 8px;
   color: var(--theme-text-primary);
-  background: var(--theme-glass-bg);
+  /* info 同上：避免模糊采样壁纸导致菜单打开时卡顿 */
+  background: var(--theme-window-surface-strong);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
-  backdrop-filter: var(--theme-glass-backdrop) saturate(1.2);
-  -webkit-backdrop-filter: var(--theme-glass-backdrop) saturate(1.2);
+  -webkit-app-region: no-drag;
 `;
 
 // info 菜单项基础样式
@@ -217,8 +217,8 @@ export const ComponentPanelWrap = styled.div<{ $left?: number; $right?: number; 
   border: 1px solid var(--theme-glass-border);
   border-radius: 8px;
   padding: 6px;
-  background: var(--theme-glass-bg);
+  /* info 同上：避免模糊采样壁纸导致菜单打开时卡顿 */
+  background: var(--theme-window-surface-strong);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
-  backdrop-filter: var(--theme-glass-backdrop) saturate(1.2);
-  -webkit-backdrop-filter: var(--theme-glass-backdrop) saturate(1.2);
+  -webkit-app-region: no-drag;
 `;
