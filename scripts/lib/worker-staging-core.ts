@@ -18,6 +18,9 @@ export type StageStatus = 'pass' | 'fail' | 'blocked' | 'skipped';
 /** 版本号校验：只接受 x.y.z */
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
+/** 单一 addon 交付约定的起始版本（此版本起仅允许 pi_natives.<tag>.node） */
+const SINGLE_ADDON_MIN_VERSION = '19.4.1';
+
 /** 单一 addon 主文件校验结果 */
 export interface LeafAddonCheck {
   /** 是否符合约定 */
@@ -31,6 +34,33 @@ export interface LeafAddonCheck {
 }
 
 /**
+ * 解析三段版本号
+ * @param version 版本值
+ * @returns 版本数字段；非法时返回 null
+ */
+function parseVersionParts(version: unknown): number[] | null {
+  if (typeof version !== 'string') return null;
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/**
+ * 判断目标版本是否必须使用单一 addon 约定（>= 19.4.1；未知版本按新契约 fail-loud）
+ * @param version 版本值
+ * @returns 是否要求单一 addon
+ */
+export function requiresSingleAddon(version: unknown): boolean {
+  const parts = parseVersionParts(version);
+  if (!parts) return true;
+  const minimum = [19, 4, 1];
+  for (let index = 0; index < minimum.length; index += 1) {
+    if (parts[index] !== minimum[index]) return parts[index] > minimum[index];
+  }
+  return true;
+}
+
+/**
  * 生成平台 leaf 的单一 addon 主文件名
  * @param platform 平台标签（如 win32-x64）
  * @returns 主文件名 pi_natives.<tag>.node
@@ -40,33 +70,47 @@ export function expectedLeafAddonFileName(platform: string): string {
 }
 
 /**
- * 校验 leaf 主文件符合单一 addon 约定，拒绝 -baseline/-modern 旧变体残留
- * @param params 平台与清单 main 字段
+ * 校验 leaf 主文件命名符合目标版本的 addon 交付约定
+ * @param params 平台、清单 main 字段与目标版本
  * @returns 校验结果
  */
-export function validateLeafAddonMain(params: { platform: string; main: string }): LeafAddonCheck {
+export function validateLeafAddonMain(params: {
+  platform: string;
+  main: string;
+  version: string | null;
+}): LeafAddonCheck {
   const expected = expectedLeafAddonFileName(params.platform);
+  const baseline = `pi_natives.${params.platform}-baseline.node`;
+  const modern = `pi_natives.${params.platform}-modern.node`;
   const normalized = typeof params.main === 'string' ? params.main.replace(/\\/g, '/') : '';
   const actual = normalized.split('/').pop() ?? '';
-  if (actual === expected) {
-    return { ok: true, expected, actual, message: '' };
-  }
-  if (
-    actual === `pi_natives.${params.platform}-baseline.node` ||
-    actual === `pi_natives.${params.platform}-modern.node`
-  ) {
+  if (requiresSingleAddon(params.version)) {
+    if (actual === expected) {
+      return { ok: true, expected, actual, message: '' };
+    }
+    if (actual === baseline || actual === modern) {
+      return {
+        ok: false,
+        expected,
+        actual,
+        message: `检测到旧变体残留（${actual}），${SINGLE_ADDON_MIN_VERSION} 起仅允许单一 addon ${expected} 并移除 -baseline/-modern 产物`,
+      };
+    }
     return {
       ok: false,
       expected,
       actual,
-      message: `检测到旧变体残留（${actual}），请改用单一 addon ${expected} 并移除 -baseline/-modern 产物`,
+      message: `leaf 主文件 ${actual || '（缺失）'} 不符合单一 addon 约定 ${expected}`,
     };
+  }
+  if (actual === expected || actual === baseline || actual === modern) {
+    return { ok: true, expected, actual, message: '' };
   }
   return {
     ok: false,
     expected,
     actual,
-    message: `leaf 主文件 ${actual || '（缺失）'} 不符合单一 addon 约定 ${expected}`,
+    message: `leaf 主文件 ${actual || '（缺失）'} 不符合 ${SINGLE_ADDON_MIN_VERSION} 前的双变体命名约定（允许 ${expected} / ${baseline} / ${modern}）`,
   };
 }
 

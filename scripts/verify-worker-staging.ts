@@ -24,6 +24,7 @@ import {
   parseVerifyArgs,
   parseWorkerFrames,
   renderEvidence,
+  requiresSingleAddon,
   validateLeafAddonMain,
   type NativeSummary,
   type ProbeSummary,
@@ -254,8 +255,9 @@ function readLeafAddonMain(stagingDir: string, packageName: string): string {
   }
 }
 
-/** 列出平台 leaf 目录中残留的旧变体 addon 文件 */
-function listLeafResidue(stagingDir: string, packageName: string): string[] {
+/** 列出平台 leaf 目录中残留的旧变体 addon 文件（仅 >= 19.4.1 视为残留） */
+function listLeafResidue(stagingDir: string, packageName: string, version: string): string[] {
+  if (!requiresSingleAddon(version)) return [];
   try {
     const leafDir = path.join(stagingDir, 'node_modules', '@oh-my-pi', packageName);
     return readdirSync(leafDir).filter((name) => /-(baseline|modern)\.node$/.test(name));
@@ -448,9 +450,10 @@ async function verifyVersion(options: {
     const check = validateLeafAddonMain({
       platform,
       main: readLeafAddonMain(stagingDir, packageName),
+      version,
     });
     if (!check.ok) addonProblems.push(`${packageName}: ${check.message}`);
-    const residue = listLeafResidue(stagingDir, packageName);
+    const residue = listLeafResidue(stagingDir, packageName, version);
     if (residue.length > 0) {
       addonProblems.push(
         `${packageName}: 检测到旧变体残留文件 ${residue.join(', ')}（请移除 -baseline/-modern 产物）`,

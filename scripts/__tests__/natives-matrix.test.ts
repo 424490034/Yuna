@@ -178,13 +178,32 @@ describe('natives-matrix', () => {
     expect(run.report?.failures.join(' ')).toContain('不一致');
   });
 
-  it('leaf 主文件为 -baseline 旧变体时返回非零', () => {
+  it('19.4.0 允许 -baseline 主文件与残留（保留双变体）', () => {
     const root = createFixture({
       ...nativesPackageFiles('19.4.0'),
       ...enginePackageFiles('19.4.0'),
       ...leafFilesWithMain({
         platform: 'win32-x64',
         version: '19.4.0',
+        main: './pi_natives.win32-x64-baseline.node',
+        fileName: 'pi_natives.win32-x64-baseline.node',
+      }),
+      '@oh-my-pi/pi-natives-win32-x64/pi_natives.win32-x64-modern.node': '',
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
+
+    expect(run.status).toBe(0);
+    expect(run.report?.ok).toBe(true);
+    expect(run.report?.failures).toEqual([]);
+  });
+
+  it('19.4.1 起 leaf 主文件为 -baseline 时返回非零', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.1'),
+      ...enginePackageFiles('19.4.1'),
+      ...leafFilesWithMain({
+        platform: 'win32-x64',
+        version: '19.4.1',
         main: './pi_natives.win32-x64-baseline.node',
         fileName: 'pi_natives.win32-x64-baseline.node',
       }),
@@ -197,13 +216,13 @@ describe('natives-matrix', () => {
     expect(run.report?.failures.join(' ')).toContain('单一 addon');
   });
 
-  it('leaf 主文件为 -modern 旧变体时返回非零', () => {
+  it('19.4.1 起 leaf 主文件为 -modern 时返回非零', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
+      ...enginePackageFiles('19.4.1'),
       ...leafFilesWithMain({
         platform: 'linux-x64',
-        version: '19.4.0',
+        version: '19.4.1',
         main: './pi_natives.linux-x64-modern.node',
         fileName: 'pi_natives.linux-x64-modern.node',
       }),
@@ -215,11 +234,11 @@ describe('natives-matrix', () => {
     expect(run.report?.failures.join(' ')).toContain('旧变体残留');
   });
 
-  it('leaf 主文件正确但残留旧变体文件时返回非零', () => {
+  it('19.4.1 起 leaf 主文件正确但残留旧变体文件时返回非零', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
-      ...leafFiles('win32-x64', '19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
+      ...enginePackageFiles('19.4.1'),
+      ...leafFiles('win32-x64', '19.4.1'),
       '@oh-my-pi/pi-natives-win32-x64/pi_natives.win32-x64-baseline.node': '',
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
@@ -227,6 +246,24 @@ describe('natives-matrix', () => {
     expect(run.status).toBe(1);
     expect(run.report?.ok).toBe(false);
     expect(run.report?.failures.join(' ')).toContain('旧变体残留文件');
+  });
+
+  it('未知 addon 主文件名在双变体阶段也被拒绝', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
+      ...leafFilesWithMain({
+        platform: 'win32-x64',
+        version: '19.4.0',
+        main: './pi_natives.win32-x64-sse42.node',
+        fileName: 'pi_natives.win32-x64-sse42.node',
+      }),
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('双变体命名约定');
   });
 
   it('arm64 平台 leaf 缺失时 fail-loud（无回退）', () => {

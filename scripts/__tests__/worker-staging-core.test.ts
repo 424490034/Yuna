@@ -84,17 +84,45 @@ describe('worker-staging-core', () => {
   });
 
   describe('validateLeafAddonMain', () => {
-    it('接受单一 addon 主文件', () => {
+    it('生成约定的单一 addon 主文件名', () => {
       expect(expectedLeafAddonFileName('win32-x64')).toBe('pi_natives.win32-x64.node');
-      expect(
-        validateLeafAddonMain({ platform: 'win32-x64', main: './pi_natives.win32-x64.node' }),
-      ).toMatchObject({ ok: true, actual: 'pi_natives.win32-x64.node' });
     });
 
-    it('拒绝 -baseline 与 -modern 旧变体残留', () => {
+    it('19.4.0 允许单 addon、-baseline 与 -modern 三种主文件', () => {
+      const single = validateLeafAddonMain({
+        platform: 'win32-x64',
+        main: './pi_natives.win32-x64.node',
+        version: '19.4.0',
+      });
+      expect(single).toMatchObject({ ok: true, actual: 'pi_natives.win32-x64.node' });
+      expect(
+        validateLeafAddonMain({
+          platform: 'win32-x64',
+          main: './pi_natives.win32-x64-baseline.node',
+          version: '19.4.0',
+        }).ok,
+      ).toBe(true);
+      expect(
+        validateLeafAddonMain({
+          platform: 'win32-x64',
+          main: './pi_natives.win32-x64-modern.node',
+          version: '19.4.0',
+        }).ok,
+      ).toBe(true);
+    });
+
+    it('19.4.1 起只允许单一 addon，拒绝 -baseline 与 -modern', () => {
+      expect(
+        validateLeafAddonMain({
+          platform: 'win32-x64',
+          main: './pi_natives.win32-x64.node',
+          version: '19.4.1',
+        }).ok,
+      ).toBe(true);
       const baseline = validateLeafAddonMain({
         platform: 'win32-x64',
         main: './pi_natives.win32-x64-baseline.node',
+        version: '19.4.1',
       });
       expect(baseline.ok).toBe(false);
       expect(baseline.message).toContain('旧变体残留');
@@ -102,20 +130,28 @@ describe('worker-staging-core', () => {
       const modern = validateLeafAddonMain({
         platform: 'linux-x64',
         main: 'pi_natives.linux-x64-modern.node',
+        version: '19.4.1',
       });
       expect(modern.ok).toBe(false);
       expect(modern.message).toContain('旧变体残留');
     });
 
-    it('拒绝缺失或不符合约定的主文件名', () => {
-      const missing = validateLeafAddonMain({ platform: 'win32-arm64', main: '' });
+    it('未知或不符合约定的主文件名一律拒绝', () => {
+      const missing = validateLeafAddonMain({ platform: 'win32-arm64', main: '', version: '19.4.0' });
       expect(missing.ok).toBe(false);
-      expect(missing.message).toContain('不符合单一 addon 约定');
-      const wrong = validateLeafAddonMain({
+      expect(missing.message).toContain('双变体命名约定');
+      const unknown = validateLeafAddonMain({
+        platform: 'win32-x64',
+        main: './pi_natives.win32-x64-sse42.node',
+        version: '19.4.0',
+      });
+      expect(unknown.ok).toBe(false);
+      const wrongAtSingle = validateLeafAddonMain({
         platform: 'win32-arm64',
         main: './pi_natives.win32-x64.node',
+        version: '19.4.1',
       });
-      expect(wrong.ok).toBe(false);
+      expect(wrongAtSingle.ok).toBe(false);
     });
   });
 
