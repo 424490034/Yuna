@@ -51,8 +51,8 @@ import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import { getCordisContributionVersion } from './cordis/cordisContributionRegistry';
 import {
   cordisLlmModelEntryId,
-  getCordisLlmModelsVersion,
   listCordisLlmModels,
+  setCordisLlmModelsInvalidator,
 } from './cordis/cordisLlmModelsRegistry';
 import { cordisPluginIdFor } from './cordis/cordisPluginId';
 import {
@@ -519,12 +519,13 @@ function collectCordisRuntimeContributions(): {
 }
 
 /**
- * cordis 注册表模型条目 → 宿主聚合口模型视图
+ * cordis 注册表模型条目 → 宿主聚合口模型视图（实时权威读，官方语义）
  *
  * @returns 插件模型条目视图数组
  */
-function toPluginModelEntryViews(): PluginModelEntryView[] {
-  return listCordisLlmModels().map((entry) => ({
+async function toPluginModelEntryViews(): Promise<PluginModelEntryView[]> {
+  const entries = await listCordisLlmModels();
+  return entries.map((entry) => ({
     id: cordisLlmModelEntryId(entry.provider, entry.modelId),
     provider: entry.provider,
     providerName: entry.providerName,
@@ -539,9 +540,9 @@ function toPluginModelEntryViews(): PluginModelEntryView[] {
  * @param base 磁盘扫描聚合结果
  * @returns 合并后的运行态
  */
-function mergeCordisContributions(base: PluginRuntimeState): PluginRuntimeState {
+async function mergeCordisContributions(base: PluginRuntimeState): Promise<PluginRuntimeState> {
   const cordis = collectCordisRuntimeContributions();
-  const pluginModels = toPluginModelEntryViews();
+  const pluginModels = await toPluginModelEntryViews();
   // info 早退判定纳入 models：仅模型变化时也要合并，避免空工具/命令/技能提前返回丢模型
   if (
     cordis.tools.length === 0 &&
@@ -697,7 +698,7 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
     userPluginsRoot: userRoot,
     // info 聚合口为全量投影（含 gate 标记透传），per-thread 门控过滤由消费点执行，
     // info 因此缓存键不包含激活工作流状态（激活变化无需重扫盘）
-    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}#l${getCordisLlmModelsVersion()}`,
+    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}`,
   });
   if (runtimeCache && runtimeCache.key === cacheKey) {
     return runtimeCache.state;
@@ -706,7 +707,7 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   // info LSP 贡献与生效链路共用加载器，确保运行态可见五类贡献
   await attachLspContributions(plugins);
   const baseState = aggregatePluginState(plugins);
-  const state: PluginRuntimeState = mergeCordisContributions({
+  const state: PluginRuntimeState = await mergeCordisContributions({
     ...baseState,
     mcpServers: applyPluginMcpOverrides(baseState.mcpServers, overrides),
   });
@@ -735,6 +736,10 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
 export function invalidatePluginRuntimeCache(): void {
   runtimeCache = null;
 }
+
+// info llm 拓扑事件（适配器/模型目录变化）触发聚合缓存失效：模型目录为实时权威读，
+// 事件只负责让缓存的下一次读取重新拉取（官方语义：无副本，读取即真值）
+setCordisLlmModelsInvalidator(invalidatePluginRuntimeCache);
 
 /**
  * 将插件运行态合并进宿主轮次定制（skills 按 slug 合并：宿主项覆盖插件项；commands 追加在宿主命令之后）

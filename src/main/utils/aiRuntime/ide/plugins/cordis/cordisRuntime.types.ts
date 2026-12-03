@@ -87,6 +87,8 @@ export interface DshHostServiceModules {
    * 故统一按 `unknown` 接收，挂载处用 `asServiceConstructor` 断言（见探测脚本结论）。
    */
   credentials?: { default: unknown };
+  /** 凭据本地文件实现（提供 ctx.credentials 的落地读写；显式 path/dshHome 配置） */
+  credentialsLocal?: { default: DshServiceConstructor };
   settings?: { default: unknown };
   sessionPersistence?: { default: unknown };
   sessionQuery?: { default: unknown };

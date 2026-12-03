@@ -12,6 +12,8 @@
  */
 import path from 'node:path';
 
+import { readCordisPackageMetaSync } from '../pluginFs';
+
 import { aiLogger } from '../../../../logger';
 import {
   getRootCtx,
@@ -22,19 +24,13 @@ import {
 } from './cordisRuntime';
 import { cordisPluginIdFor } from './cordisPluginId';
 import { registerPluginConfigSchema } from './pluginConfigStore';
-
-/** cordis 已激活插件记录（安装目录 → 插件 id 与模块路径） */
-interface CordisActivationRecord {
-  /** 运行时插件 id */
-  pluginId: string;
-  /** 模块地址（file URL） */
-  modulePath: string;
-  /** 传入配置 */
-  config: unknown;
-}
-
-/** 模块级激活记录 */
-const activations = new Map<string, CordisActivationRecord>();
+import {
+  clearActivationRecords,
+  deleteActivationRecord,
+  getActivationRecord,
+  listActivationEntries,
+  setActivationRecord,
+} from './cordisActivationRegistry';
 
 /**
  * 读取运行时真实运行状态（rootCtx 存在即已就绪）
@@ -43,11 +39,6 @@ const activations = new Map<string, CordisActivationRecord>();
  */
 function isCordisRuntimeRunning(): boolean {
   return Boolean(getRootCtx());
-}
-
-/** 规范化安装目录键 */
-function activationKey(installDir: string): string {
-  return path.resolve(installDir);
 }
 
 /**
@@ -72,6 +63,8 @@ export interface CordisActivationInput {
   baseDir: string;
   /** 诊断文件名（cordis.yml 路径，可不存在） */
   configFileName: string;
+  /** 插件作用域（entry id 域后缀判定用） */
+  scope?: 'user' | 'project';
 }
 
 /**
@@ -102,7 +95,12 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
       return { ok: false, active: false, reason };
     }
   }
-  const pluginId = cordisPluginIdFor(input.installDir);
+  // info entry id 对齐官方口径（settings ns = entry id = 包名；project 域加后缀）
+  const packageName = readCordisPackageMetaSync(input.installDir)?.name ?? undefined;
+  const pluginId = cordisPluginIdFor(input.installDir, {
+    ...(packageName !== undefined ? { packageName } : {}),
+    ...(input.scope !== undefined ? { scope: input.scope } : {}),
+  });
   const modulePath = toFileUrl(input.entryModulePath);
   try {
     const result = await insertPlugin({
@@ -112,7 +110,7 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
       enabled: true,
     });
     if (result.active) {
-      activations.set(activationKey(input.installDir), {
+      setActivationRecord(input.installDir, {
         pluginId,
         modulePath,
         config: input.config,
@@ -136,12 +134,11 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
  * @returns 是否存在可停用的激活记录
  */
 export async function deactivateCordisPlugin(installDir: string): Promise<boolean> {
-  const key = activationKey(installDir);
-  const record = activations.get(key);
+  const record = getActivationRecord(installDir);
   if (!record) {
     return false;
   }
-  activations.delete(key);
+  deleteActivationRecord(installDir);
   try {
     await removePlugin(record.pluginId);
   } catch (error) {
@@ -161,13 +158,13 @@ export async function deactivateCordisPlugin(installDir: string): Promise<boolea
  *
  * @returns 激活记录数组
  */
-export function listCordisActivations(): Array<{ installDir: string } & CordisActivationRecord> {
-  return [...activations.entries()].map(([installDir, record]) => ({ installDir, ...record }));
+export function listCordisActivations(): Array<{ installDir: string } & { pluginId: string; modulePath: string; config: unknown }> {
+  return listActivationEntries();
 }
 
 /**
  * 清空激活记录（运行时整体关闭或测试用）
  */
 export function clearCordisActivations(): void {
-  activations.clear();
+  clearActivationRecords();
 }

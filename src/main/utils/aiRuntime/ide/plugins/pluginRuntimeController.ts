@@ -127,8 +127,9 @@ function enqueueCordisSync<T>(task: () => Promise<T>): Promise<T> {
  * 尝试把插件接入 cordis 运行时（仅 dsh-bundle 形态有代码入口）
  *
  * @param installDir 插件安装目录
+ * @param scope 插件作用域（entry id 域后缀判定用）
  */
-async function activateCordisIfBundle(installDir: string): Promise<void> {
+async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeScope): Promise<void> {
   let converted: ReturnType<typeof convertPluginManifest>;
   try {
     converted = convertPluginManifest(installDir);
@@ -169,6 +170,7 @@ async function activateCordisIfBundle(installDir: string): Promise<void> {
     config: readPluginConfig(installDir),
     baseDir: installDir,
     configFileName: path.join(installDir, 'cordis.yml'),
+    scope,
   });
   if (!result.ok) {
     // info 运行时接入失败不阻断插件激活（磁盘贡献仍可用），仅记录原因
@@ -265,7 +267,7 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     failures.delete(key);
     // info bundle 形态插件接入 cordis 运行时（串行排队，启用与停用不会交错）
     // info 激活任务异常只告警不外抛：串行链已消费 rejection，需在此兜底可见
-    void enqueueCordisSync(() => activateCordisIfBundle(key)).catch((error: unknown) => {
+    void enqueueCordisSync(() => activateCordisIfBundle(key, target.scope)).catch((error: unknown) => {
       aiLogger.warn(
         `[ide-plugin] cordis 接入任务异常 ${key}: ${
           error instanceof Error ? error.message : String(error)

@@ -17,7 +17,7 @@ import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../../consts';
 import { aiLogger } from '../../../../logger';
 import { updatePluginConfig } from './cordisRuntime';
-import { cordisPluginIdFor } from './cordisPluginId';
+import { listActivationEntries } from './cordisActivationRegistry';
 import { convertPluginManifest } from './pluginManifestConvert';
 import { isEntryInsidePluginRoot, resolvePluginEntryModulePath } from '../pluginEntryResolve';
 
@@ -206,7 +206,15 @@ export async function savePluginConfig(
     return { ok: true, errors: [], config: resolution.config };
   }
   try {
-    await updatePluginConfig(cordisPluginIdFor(installDir), resolution.config);
+    // info 热更对象 id 以激活记录为准（entry id 由激活链路按包名/作用域派生；未激活时无热更对象）
+    const activeId = listActivationEntries().find(
+      (record) => path.resolve(record.installDir) === path.resolve(installDir),
+    )?.pluginId;
+    if (activeId) {
+      await updatePluginConfig(activeId, resolution.config);
+    } else {
+      aiLogger.info(`[ide-plugin] 配置保存后无激活记录，跳过热更 ${installDir}`);
+    }
   } catch (error) {
     // info 热更失败不回收已保存配置：下次激活按新配置加载
     aiLogger.warn(
@@ -214,6 +222,19 @@ export async function savePluginConfig(
     );
   }
   return { ok: true, errors: [], config: resolution.config };
+}
+
+/**
+ * 直接持久化插件配置（不经 schema 校验与热更；settings 桥的热更由 loader 完成）
+ *
+ * @param installDir 插件安装目录
+ * @param config 配置对象
+ */
+export function persistPluginConfig(installDir: string, config: Record<string, unknown>): void {
+  const key = configKey(installDir);
+  const map = readConfigMap();
+  map[key] = config;
+  writeConfigMap(map);
 }
 
 /**

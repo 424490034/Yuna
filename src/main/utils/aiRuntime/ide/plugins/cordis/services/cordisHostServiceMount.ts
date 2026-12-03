@@ -9,6 +9,7 @@
  *   - 服务实现来自官方公开包，本仓不复制其内部逻辑
  *   - 官方包为纯 ESM，缺省用动态 import 加载；jest 沙箱由调用方注入导入器
  */
+import path from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 
 import { aiLogger } from '../../../../../logger';
@@ -35,7 +36,8 @@ import { createCordisConnectionService, resetCordisConnection } from './cordisCo
 import { resetCordisSkillsWorkspaceDirectory, configureCordisSkillsWorkspaceDirectory } from './cordisSkillsAdapter';
 import { settleCordisWebServerOrigin } from '../cordisWebServerOrigin';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
-import { attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
+import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
+import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
 const HOST_SERVICE_PACKAGES = [
@@ -110,6 +112,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     subagentFork,
     attachmentLocal,
     credentials,
+    credentialsLocal,
     settings,
     sessionPersistence,
     sessionQuery,
@@ -143,6 +146,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     requiredImport('@deepseek-ai/dsh-subagent-fork-in-process'),
     requiredImport('@deepseek-ai/dsh-attachment-local'),
     requiredImport('@deepseek-ai/dsh-credentials'),
+    optionalImport('@deepseek-ai/dsh-credentials-local'),
     requiredImport('@deepseek-ai/dsh-settings'),
     requiredImport('@deepseek-ai/dsh-session-persistence'),
     requiredImport('@deepseek-ai/dsh-session-query'),
@@ -203,6 +207,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
         : { codeRuntime: codeModule.module }
       : {}),
     deepseekLlmApiExtensions,
+    ...(credentialsLocal ? { credentialsLocal } : {}),
     ...(cliAccounts ? { cliAccounts } : {}),
     ...(upstreamSkills ? { upstreamSkills } : {}),
     ...(mcpManager ? { mcpManager } : {}),
@@ -318,7 +323,8 @@ export async function mountDshHostServices(
   // info 模型适配器注册表：插件可 registerAdapter 挂自定义 provider 路由
   if (modules.llm) {
     new modules.llm.default(ctx, undefined as never);
-    // info 插件模型注册表：订阅 llm/adapters-updated 与 llm/models-updated 刷新快照
+    // info 模型目录实时权威读：注入读源 + 事件仅作聚合缓存失效信号（官方语义，无快照副本）
+    setCordisLlmRuntimeSource(ctx);
     attachCordisLlmModelsWatcher(ctx);
   }
   // info 以下按实测依赖顺序挂载（探测结论见 scripts/cordis-mount-probe.ts）：
@@ -336,8 +342,23 @@ export async function mountDshHostServices(
   }
   // info 官方能力服务统一挂载：抽象接缝在类型层不可 `new`，运行时构造函数会注册服务键，
   // info 故统一走 asServiceConstructor 断言（各包实测可挂结论见 scripts/cordis-mount-probe.ts）
+  // info 官方 settings 服务依赖 configEditor/profileContext：先挂等价桥再挂可选服务族
+  mountCordisProfileBridge(ctx);
+  // info 凭据本地文件实现优先（显式 path/dshHome）；未装 local 时回落抽象接缝
+  if (modules.credentialsLocal) {
+    const dataHome = resolveDataHome();
+    new modules.credentialsLocal.default(
+      ctx,
+      resolveServiceConfig(modules.credentialsLocal.default, {
+        path: path.join(dataHome, 'dsh-credentials', '.credentials.yaml'),
+        dshHome: dataHome,
+        watch: true,
+      }) as never,
+    );
+  } else if (modules.credentials) {
+    new (asServiceConstructor(modules.credentials.default))(ctx, undefined as never);
+  }
   const optionalMounts = [
-    modules.credentials,
     modules.settings,
     modules.sessionPersistence,
     modules.sessionQuery,
