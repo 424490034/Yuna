@@ -98,6 +98,34 @@ export interface ModelCapabilities {
   supportsReasoningParams?: boolean;
   // info 字段兼容轴：声明后整体省略 reasoning_effort
   omitReasoningEffort?: boolean;
+  // info 目录能力标志：支持计算机使用原生工具
+  supportsComputerUse?: boolean;
+  // info 目录能力标志：自身可承载 Responses 图片生成工具
+  hostedImage?: boolean;
+  // info 目录能力标志：代生成图片的同供应商模型 id
+  imageModel?: string;
+  // info 目录能力标志：代执行网页搜索的同供应商模型 id
+  webSearchModel?: string;
+  // info 目录能力标志：省略 max_output_tokens 字段
+  omitMaxOutputTokens?: boolean;
+  // info 目录能力标志：请求文本需要可逆字形分词
+  requiresGlyphTokenization?: boolean;
+  // info 目录能力标志：工具 schema 需并入上下文
+  toolSchemasInContext?: boolean;
+  // info 目录能力标志：工具结果图片需提升为同级用户内容块
+  requiresToolResultImageHoisting?: boolean;
+  // info 目录能力标志：支持 assistant 预填充
+  supportsAssistantPrefill?: boolean;
+  // info 目录元数据：上下文窗口为权威值，不再扩展/参考价封顶
+  contextWindowAuthoritative?: boolean;
+  // info 目录元数据：长上下文价档不封顶运行时窗口
+  longContextWindowUncapped?: boolean;
+  // info 目录元数据：启用扩展上下文时的更大提示窗口
+  maxContextWindow?: number;
+  // info 目录元数据：模型可用思考档位（开放字符串）
+  supportedEfforts?: readonly string[];
+  // info 目录元数据：思考档位是否强制（不可关闭）
+  reasoningRequired?: boolean;
 }
 
 // info AI 运行时配置（从 OpenClaw Provider 配置层解析）

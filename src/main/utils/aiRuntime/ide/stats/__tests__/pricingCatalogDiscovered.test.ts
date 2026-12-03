@@ -13,6 +13,10 @@ import {
   registerDiscoveredPricing,
 } from '../discoveredPricingRegistry';
 import {
+  clearDiscoveredModelRegistry,
+  registerDiscoveredModelMetadata,
+} from '../../../../aiHelper/ai/provider/discoveredModelRegistry';
+import {
   ensureProviderModelCatalogHydrated,
   resetProviderModelCatalogHydrationForTest,
 } from '../../../../aiHelper/ai/provider/providerModelCatalogStore';
@@ -22,6 +26,7 @@ beforeEach(() => {
   resetProviderModelCatalogHydrationForTest();
   ensureProviderModelCatalogHydrated();
   clearDiscoveredPricingRegistry();
+  clearDiscoveredModelRegistry();
   resetPricingCatalogLookupStatsForTest();
 });
 
@@ -98,5 +103,36 @@ describe('queryModelPricingCard 发现单价接入', () => {
 
   it('既无发现值也无内置条目返回 null', () => {
     expect(queryModelPricingCard('unknown-model', 0)).toBeNull();
+  });
+
+  it('发现长上下文分档按输入 token 切换', () => {
+    registerDiscoveredPricing('glm-5', { inputPerMillion: 1, outputPerMillion: 3.2 });
+    registerDiscoveredModelMetadata('glm-5', {
+      longContext: { inputThreshold: 128_000, inputPerMillion: 2, outputPerMillion: 6.4 },
+    });
+    expect(queryModelPricingCard('glm-5', 200_000)).toMatchObject({
+      inputPerMillion: 2,
+      outputPerMillion: 6.4,
+    });
+    expect(queryModelPricingCard('glm-5', 100_000)).toMatchObject({
+      inputPerMillion: 1,
+      outputPerMillion: 3.2,
+    });
+  });
+
+  it('长上下文分档含边界标记时阈值处切换', () => {
+    registerDiscoveredPricing('glm-4.7', { inputPerMillion: 0.6, outputPerMillion: 2.2 });
+    registerDiscoveredModelMetadata('glm-4.7', {
+      longContext: {
+        inputThreshold: 128_000,
+        inputThresholdInclusive: true,
+        inputPerMillion: 1.2,
+        outputPerMillion: 4.4,
+      },
+    });
+    expect(queryModelPricingCard('glm-4.7', 128_000)).toMatchObject({
+      inputPerMillion: 1.2,
+      outputPerMillion: 4.4,
+    });
   });
 });

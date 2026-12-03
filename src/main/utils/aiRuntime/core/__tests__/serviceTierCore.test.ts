@@ -15,6 +15,7 @@ import {
   resolveSubagentServiceTier,
   serviceTierCostHint,
   serviceTierCostMultiplier,
+  serviceTierCostMultiplierWithSource,
   serviceTierForAllFamilies,
   serviceTierSettingToTier,
 } from '../serviceTierCore';
@@ -231,5 +232,37 @@ describe('resolveServiceTierForRequest', () => {
         advertisedTiers: [],
       }),
     ).toMatchObject({ tier: 'ultrafast' });
+  });
+});
+
+/** 目录成本倍率覆盖 */
+describe('service tier cost overrides', () => {
+  it('目录覆盖优先于 API 默认倍率', () => {
+    expect(serviceTierCostMultiplierWithSource('flex', { overrides: { flex: 0.4 } })).toBe(0.4);
+    expect(serviceTierCostMultiplierWithSource('priority', { overrides: { priority: 1.5 } })).toBe(1.5);
+    expect(serviceTierCostMultiplierWithSource('ultrafast', { overrides: { ultrafast: 4 } })).toBe(4);
+  });
+
+  it('缺失或非法覆盖回退 API 默认倍率', () => {
+    expect(serviceTierCostMultiplierWithSource('priority')).toBe(2);
+    expect(serviceTierCostMultiplierWithSource('priority', { overrides: {} })).toBe(2);
+    expect(serviceTierCostMultiplierWithSource('priority', { overrides: { priority: -1 } })).toBe(2);
+    expect(
+      serviceTierCostMultiplierWithSource('priority', { overrides: { priority: Number.NaN } }),
+    ).toBe(2);
+    expect(serviceTierCostMultiplierWithSource('default', { overrides: { priority: 5 } })).toBe(1);
+  });
+
+  it('请求决策与提示读取目录覆盖', () => {
+    expect(
+      resolveServiceTierForRequest({
+        family: 'openai',
+        requested: 'flex',
+        serviceTierCost: { flex: 0.4 },
+      }),
+    ).toMatchObject({ tier: 'flex', costMultiplier: 0.4 });
+    expect(serviceTierCostHint('priority', { overrides: { priority: 1.5 } })).toMatchObject({
+      multiplier: 1.5,
+    });
   });
 });
