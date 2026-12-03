@@ -12,12 +12,20 @@ import {
   inferCommitTypeFromDiff,
   parseCommitMessageResponse,
 } from './conventionalCommitCore';
+import { normalizeParsedCommit } from './conventionalNormalizeCore';
+import {
+  validateCommitMessage,
+  type CommitChangedFile,
+  type CommitValidationResult,
+} from './conventionalValidationCore';
 
 /** 生成结果（source 标注来源供调用方提示） */
 export interface CommitMessageGeneration {
   message: string;
   /** llm=模型生成；heuristic=启发式兜底 */
   source: 'llm' | 'heuristic';
+  /** 提交信息校验摘要（无改动文件信息时仍给出结构与格式校验） */
+  validation?: CommitValidationResult;
 }
 
 /** LLM 输出预算（单行提交信息，500 token 富余） */
@@ -44,6 +52,10 @@ export async function generateCommitMessage(args: {
   model: unknown;
   systemText?: string;
   diffText: string;
+  /** 本次改动文件（供类型一致性校验） */
+  changedFiles?: ReadonlyArray<string | CommitChangedFile>;
+  /** 项目名（用于拒绝同名 scope） */
+  projectName?: string;
 }): Promise<CommitMessageGeneration> {
   const { model, diffText } = args;
   const system = args.systemText?.trim() || COMMIT_MESSAGE_SYSTEM_FALLBACK;
@@ -58,12 +70,40 @@ export async function generateCommitMessage(args: {
     });
     const parsed = parseCommitMessageResponse(res.text);
     if (parsed) {
-      return { message: formatParsed(parsed), source: 'llm' };
+      const normalized = normalizeParsedCommit(parsed);
+      return {
+        message: formatParsed(normalized),
+        source: 'llm',
+        validation: buildValidation(normalized, args),
+      };
     }
   } catch {
     /* LLM 失败静默降级启发式 */
   }
-  return { message: buildHeuristicMessage(diffText), source: 'heuristic' };
+  const message = buildHeuristicMessage(diffText);
+  const parsedHeuristic = parseCommitMessageResponse(message);
+  return {
+    message,
+    source: 'heuristic',
+    ...(parsedHeuristic ? { validation: buildValidation(parsedHeuristic, args) } : {}),
+  };
+}
+
+/** 用解析结果与改动文件组装校验输入 */
+function buildValidation(
+  parsed: { type: string; scope?: string; description: string },
+  args: {
+    changedFiles?: ReadonlyArray<string | CommitChangedFile>;
+    projectName?: string;
+  },
+): CommitValidationResult {
+  return validateCommitMessage({
+    type: parsed.type,
+    ...(parsed.scope ? { scope: parsed.scope } : {}),
+    subject: parsed.description,
+    ...(args.changedFiles ? { changedFiles: args.changedFiles } : {}),
+    ...(args.projectName ? { projectName: args.projectName } : {}),
+  });
 }
 
 /** 类型化提交信息格式化（scope 缺省省略括号；解析结果的稳定出口） */
