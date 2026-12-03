@@ -310,8 +310,10 @@ import {
 import { tool as aiTool } from 'ai';
 import {
   IdeToolCallLoopGuard,
+  isUnresolvedToolResult,
   renderLoopRedirect,
   type IdeToolCallLoopGuardOptions,
+  type IdeToolCallLoopTurnOptions,
   type IdeTurnToolCall,
 } from './ideToolCallLoopGuard';
 import {
@@ -829,8 +831,11 @@ import {
 } from './contextOverflowFallbackCore';
 // info 重启续跑转录注入：与子代理冷恢复共用同一整理逻辑（去孤立 result / 标注未完成调用）
 import { buildTranscriptResumeContext } from './transcriptResumeCore';
-// info 用量上限类错误细分（回退触发策略 usage-limit 判据）
-import { isUsageLimitOutcome } from '../../core/llmErrorClassifyCore';
+// info 用量上限类错误细分（回退触发策略 usage-limit 判据）与签名内容拒绝判定
+import {
+  isSignedContentRejection,
+  isUsageLimitOutcome,
+} from '../../core/llmErrorClassifyCore';
 // info 思考环护栏按模型分档（Claude 关闭、DeepSeek/Gemini/Grok 语义档）
 import { resolveThinkingLoopGuardLevel } from '../../core/thinkingLoopGuardLevelCore';
 // info 媒体型载荷拒绝死路识别（图片数量/尺寸超限类错误压缩无法恢复，跳过溢出恢复链直接终态）
@@ -1523,6 +1528,7 @@ import {
 import { attributeFailure } from './failureAttributionCore';
 // info 轮检查点：每 step 落盘 partial，异常退出后恢复
 import { clearTurnCheckpoint, writeTurnCheckpoint } from './turnCheckpointStore';
+import { collectStartedToolCallIds } from './restoreInterruptedTurnCore';
 // info 轮次代次：每次轮次启动递增，迟到结算按代次丢弃
 import {
   beginRun,
@@ -17768,7 +17774,8 @@ function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   const parsed = raw ? Number(raw) : NaN;
   const threshold =
     Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 5;
-  return { threshold };
+  // info wait / vibe_wait 属合法轮询，默认豁免；unresolved 轮仍优先按未解析计
+  return { threshold, exemptTools: ['wait', 'vibe_wait'] };
 }
 
 /** 线程级跨轮循环防护实例（轮末记录；线程维度隔离） */
@@ -17780,7 +17787,11 @@ const pendingLoopRedirectByThread = new Map<string, string>();
  * 轮末记录本轮工具调用集合（跨轮循环防护）：
  * 达阈值时缓存重定向文本，供下一轮 prepareStep 注入（只重定向、不中止轮次）。
  */
-function recordTurnToolLoop(threadId: string, toolCalls: readonly IdeTurnToolCall[]): void {
+function recordTurnToolLoop(
+  threadId: string,
+  toolCalls: readonly IdeTurnToolCall[],
+  turnOptions?: IdeToolCallLoopTurnOptions,
+): void {
   const options = resolveToolLoopGuardOptions();
   if (!options) {
     return;
@@ -17790,7 +17801,7 @@ function recordTurnToolLoop(threadId: string, toolCalls: readonly IdeTurnToolCal
     guard = new IdeToolCallLoopGuard(options);
     toolLoopGuardByThread.set(threadId, guard);
   }
-  const detection = guard.recordTurn(toolCalls);
+  const detection = guard.recordTurn(toolCalls, turnOptions);
   if (detection) {
     pendingLoopRedirectByThread.set(threadId, renderLoopRedirect(detection));
   }
@@ -21190,7 +21201,10 @@ async function tryInlineTurnAutoRetry(params: {
     errorStatus?: string;
     rpcDetails?: unknown[];
     headers?: Headers;
+    detail?: string;
   };
+  /** 当前协议（签名内容拒绝判定；缺省不判定） */
+  apiProtocol?: string;
   /** 本轮完整选项（重跑透传；autoRetryAttempt 驱动预算计数） */
   options: IdeChatTurnOptions;
   /** 同轮 system 前缀锚点（重跑透传；不重写静态前缀） */
@@ -21212,6 +21226,7 @@ async function tryInlineTurnAutoRetry(params: {
     hasNonce,
     onSettled,
     systemPrefixAnchor,
+    apiProtocol,
   } = params;
   const autoRetryAttempt = options.autoRetryAttempt ?? 0;
   // info 重建错误对象：RPC details/响应头随事件保留，统一分类才能看到结构化信号
@@ -21228,6 +21243,14 @@ async function tryInlineTurnAutoRetry(params: {
       classified.statusCode ?? evt.statusCode,
       rpcEnvelope ? `${evt.message}\n${rpcEnvelope}` : `${evt.code ?? ''} ${evt.message}`,
     ) !== undefined;
+  // info 签名拒绝短路同模型重试；传输耗尽只禁止同模型重放（回退链在上层）
+  const signedContentRejection = isSignedContentRejection(apiProtocol, {
+    status: classified.statusCode ?? evt.statusCode,
+    message: `${evt.code ?? ''} ${evt.message} ${evt.detail ?? ''}`,
+  });
+  const transportRetriesExhausted = `${evt.detail ?? ''} ${evt.message}`.includes(
+    'transport_retry_exhausted',
+  );
   if (
     !shouldAutoRetryTurn({
       aborted: controller.signal.aborted,
@@ -21235,6 +21258,8 @@ async function tryInlineTurnAutoRetry(params: {
       retryable: classified.retryable === true,
       usageLimit: usageLimitFailure,
       attempt: autoRetryAttempt,
+      ...(signedContentRejection ? { signedContentRejection: true } : {}),
+      ...(transportRetriesExhausted ? { transportRetriesExhausted: true } : {}),
     })
   ) {
     // info 门拒绝留痕：中止/已有可见产出/不可重试/用量上限/预算耗尽——
@@ -21739,13 +21764,15 @@ export async function runIdeChatTurn(
       return;
     }
     lastTurnCheckpointAt = now;
+    const serialized = turnBuilder.serialize();
     void writeTurnCheckpoint({
       threadId,
       updatedAt: now,
       text: turnBuilder.flattenText(),
-      structured: turnBuilder.serialize(),
+      structured: serialized,
       epoch: runEpoch,
       started: true,
+      startedToolCallIds: collectStartedToolCallIds(serialized),
     });
   };
   // info consecutiveToolFailures 读取器（变量声明于 try 内工具循环段；getter 读取当前值规避 TDZ）
@@ -24631,14 +24658,16 @@ export async function runIdeChatTurn(
             );
           }
         }
-        // info 中断恢复：每 step 落盘 partial（结构化 + 文本 + 代次）
+        // info 中断恢复：每 step 落盘 partial（结构化 + 文本 + 代次 + 已启动工具调用）
+        const stepSerialized = turnBuilder.serialize();
         void writeTurnCheckpoint({
           threadId,
           updatedAt: Date.now(),
           text: turnBuilder.flattenText(),
-          structured: turnBuilder.serialize(),
+          structured: stepSerialized,
           epoch: runEpoch,
           started: true,
+          startedToolCallIds: collectStartedToolCallIds(stepSerialized),
         });
       },
     };
@@ -25358,6 +25387,7 @@ export async function runIdeChatTurn(
             openToolCalls,
             evt,
             options,
+            ...(resolution.config.apiProtocol ? { apiProtocol: resolution.config.apiProtocol } : {}),
             hasNonce,
             onSettled,
             ...(systemPrefixAnchor ? { systemPrefixAnchor } : {}),
@@ -25764,6 +25794,7 @@ export async function runIdeChatTurn(
             openToolCalls,
             evt,
             options,
+            ...(resolution.config.apiProtocol ? { apiProtocol: resolution.config.apiProtocol } : {}),
             hasNonce,
             onSettled,
             ...(systemPrefixAnchor ? { systemPrefixAnchor } : {}),
@@ -26670,16 +26701,21 @@ export async function runIdeChatTurn(
         .freezeSession(resolveCapabilitySessionKey(threadId, interaction))
         .catch(() => undefined);
     }
-    // info 跨轮循环防护：记录本轮工具调用集合，达阈值缓存重定向供下一轮注入（只重定向、不中止）
-    recordTurnToolLoop(
-      threadId,
-      summary.toolCalls.map((call) => ({
-        name: call.toolName,
-        args: call.args,
-        toolCallId: call.toolCallId,
-        result: call.result,
-      })),
-    );
+    // info 跨轮循环防护：记录本轮工具调用集合与未解析/文本指纹，达阈值缓存重定向供下一轮注入（只重定向、不中止）
+    const loopToolCalls: IdeTurnToolCall[] = summary.toolCalls.map((call) => ({
+      name: call.toolName,
+      args: call.args,
+      toolCallId: call.toolCallId,
+      result: call.result,
+    }));
+    const unresolvedToolCallIds = summary.toolCalls
+      .filter((call) => isUnresolvedToolResult(call.result))
+      .map((call) => call.toolCallId)
+      .filter((id): id is string => typeof id === 'string');
+    recordTurnToolLoop(threadId, loopToolCalls, {
+      ...(unresolvedToolCallIds.length > 0 ? { unresolvedToolCallIds } : {}),
+      ...(summary.text ? { assistantText: summary.text } : {}),
+    });
     // info 网关健康：正常完成（含有产出的中止轮）清零该网关连续零字节计数，自动解除冷却
     recordGatewayHealthy(resolution.config.baseUrl);
     // info 轮终态清残留主轮门（终态语义）：正常完成时审批/提问/输入/错误上限
@@ -27600,12 +27636,16 @@ export async function runIdeChatTurn(
     // info 已有可见文本/工具产出绝不重放（防重复内容）——保留 partial 落库 + 手动「重试本轮」；
     // info 用量上限类不重跑（同模型必复现，交给后续回退链切换模型）
     {
-      const autoRetryDesc = describeStreamError(err);
+      const autoRetryDesc = describeStreamError(err, resolution.config.apiProtocol);
       const autoRetryAttempt = options.autoRetryAttempt ?? 0;
       const usageLimitFailure = isUsageLimitOutcome(
         autoRetryDesc.statusCode,
         `${autoRetryDesc.code ?? ''} ${autoRetryDesc.message}`,
       );
+      const signedContentRejection =
+        autoRetryDesc.flags?.signedContentRejection === true;
+      const transportRetriesExhausted =
+        autoRetryDesc.flags?.transportRetriesExhausted === true;
       if (
         shouldAutoRetryTurn({
           aborted: controller.signal.aborted,
@@ -27613,6 +27653,8 @@ export async function runIdeChatTurn(
           retryable: autoRetryDesc.retryable === true,
           usageLimit: usageLimitFailure,
           attempt: autoRetryAttempt,
+          ...(signedContentRejection ? { signedContentRejection: true } : {}),
+          ...(transportRetriesExhausted ? { transportRetriesExhausted: true } : {}),
         })
       ) {
         const autoRetryDelayMs = computeTurnAutoRetryDelayMs(autoRetryAttempt);
@@ -27852,11 +27894,15 @@ export async function runIdeChatTurn(
     // info 模型回退链：错误可切换（限流/容量/服务端/用量上限）且配置了回退链时，
     // info 切到链中下一个未尝试模型重跑当前轮（与溢出恢复同款重入；runningTurns 由 finally 已摘除，
     // info 失败轮 assistant 产出未落库，历史即干净重试基线）。预算耗尽/无候选/策略不放行时原样上抛。
-    const fallbackErrorDesc = describeStreamError(err);
+    const fallbackErrorDesc = describeStreamError(err, resolution.config.apiProtocol);
     const fallbackUsageLimit = isUsageLimitOutcome(
       fallbackErrorDesc.statusCode,
       `${fallbackErrorDesc.code ?? ''} ${fallbackErrorDesc.message}`,
     );
+    const fallbackSignedContentRejection =
+      fallbackErrorDesc.flags?.signedContentRejection === true;
+    const fallbackRetriesExhausted =
+      fallbackErrorDesc.flags?.transportRetriesExhausted === true;
     const fallbackSettings = readIdeRetryFallbackSettings();
     const fallbackAttempt = options.fallbackAttempt ?? 0;
     const fallbackTriedModelIds =
@@ -27869,6 +27915,8 @@ export async function runIdeChatTurn(
         fallbackOn: fallbackSettings.fallbackOn,
         retryable: fallbackErrorDesc.retryable === true,
         usageLimit: fallbackUsageLimit,
+        ...(fallbackSignedContentRejection ? { signedContentRejection: true } : {}),
+        ...(fallbackRetriesExhausted ? { retriesExhausted: true } : {}),
       })
     ) {
       const fallbackChain = resolveFallbackChain({

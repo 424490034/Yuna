@@ -164,4 +164,168 @@ describe('renderLoopRedirect', () => {
     });
     expect(withoutResult).toContain('Last result (truncated): `(no text result)`');
   });
+
+  it('unresolved 检测使用专门文案（含不存在工具语义）', () => {
+    const text = renderLoopRedirect({
+      kind: 'unresolved_tool_call',
+      toolName: 'wri',
+      count: 3,
+      argumentsSummary: '{"path":"a.txt"}',
+      resultSummary: 'Tool wri not found',
+    });
+    expect(text).toContain('<system-interrupt reason="tool_call_loop_detected">');
+    expect(text).toContain('tools that do not exist');
+    expect(text).toContain('只调用已定义工具');
+  });
+});
+
+describe('未解析工具连击（unresolved_tool_call）', () => {
+  it('变名变参的三轮未解析调用触发 unresolved', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 3 });
+    expect(
+      guard.recordTurn([{ name: 'wri', args: { path: 'a.txt' }, toolCallId: 'c1', unresolved: true }]),
+    ).toBeNull();
+    expect(
+      guard.recordTurn([{ name: 'wri', args: { path: 'b.txt' }, toolCallId: 'c2', unresolved: true }]),
+    ).toBeNull();
+    const detection = guard.recordTurn([
+      { name: 'ed', args: { path: 'c.txt' }, toolCallId: 'c3', unresolved: true, result: 'Tool ed not found' },
+    ]);
+    expect(detection).toMatchObject({
+      kind: 'unresolved_tool_call',
+      toolName: 'ed',
+      count: 3,
+    });
+  });
+
+  it('相同未解析调用优先报 unresolved 而非 repeated', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 2 });
+    guard.recordTurn([
+      { name: 'wri', args: { path: 'a' }, toolCallId: 'c1', unresolved: true },
+    ]);
+    const detection = guard.recordTurn([
+      { name: 'wri', args: { path: 'a' }, toolCallId: 'c2', unresolved: true },
+    ]);
+    expect(detection?.kind).toBe('unresolved_tool_call');
+  });
+
+  it('成功调用打断未解析连击', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 2 });
+    expect(
+      guard.recordTurn([{ name: 'wri', args: {}, toolCallId: 'c1', unresolved: true }]),
+    ).toBeNull();
+    expect(
+      guard.recordTurn([{ name: 'write', args: { path: 'a' }, toolCallId: 'c2' }]),
+    ).toBeNull();
+    expect(
+      guard.recordTurn([{ name: 'ed', args: {}, toolCallId: 'c3', unresolved: true }]),
+    ).toBeNull();
+    expect(
+      guard.recordTurn([{ name: 'edit', args: { path: 'a' }, toolCallId: 'c4' }]),
+    ).toBeNull();
+  });
+
+  it('混合轮（部分解析成功）打断连击', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 2 });
+    expect(
+      guard.recordTurn([{ name: 'wri', args: {}, toolCallId: 'c1', unresolved: true }]),
+    ).toBeNull();
+    expect(
+      guard.recordTurn([
+        { name: 'read', args: { path: 'a' }, toolCallId: 'c2' },
+        { name: 'ed', args: {}, toolCallId: 'c3', unresolved: true },
+      ]),
+    ).toBeNull();
+    expect(
+      guard.recordTurn([{ name: 'ba', args: {}, toolCallId: 'c4', unresolved: true }]),
+    ).toBeNull();
+  });
+});
+
+describe('参数漂移指纹（数字折叠）', () => {
+  it('数字漂移 + assistant 文本重复触发 repeated', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 5 });
+    for (let i = 1; i <= 5; i += 1) {
+      const detection = guard.recordTurn(
+        [{ name: 'bash', args: { command: `echo merge-live-${i}` } }],
+        { assistantText: '继续执行' },
+      );
+      if (i < 5) {
+        expect(detection).toBeNull();
+      } else {
+        expect(detection).toMatchObject({ kind: 'repeated_tool_call', count: 5 });
+      }
+    }
+  });
+
+  it('路径参数变化不误判', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 5 });
+    for (let i = 1; i <= 8; i += 1) {
+      expect(
+        guard.recordTurn([{ name: 'read', args: { path: `src/file-${i}.ts` } }], {
+          assistantText: '继续读取',
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it('分页参数变化不误判', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 5 });
+    for (let i = 1; i <= 8; i += 1) {
+      expect(
+        guard.recordTurn([{ name: 'grep', args: { pattern: 'x', skip: i * 100 } }], {
+          assistantText: '继续检索',
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it('assistant 文本变化不误判', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 5 });
+    for (let i = 1; i <= 8; i += 1) {
+      expect(
+        guard.recordTurn([{ name: 'bash', args: { command: `echo merge-live-${i}` } }], {
+          assistantText: `Iteration ${i}.`,
+        }),
+      ).toBeNull();
+    }
+  });
+});
+
+describe('wait / vibe_wait 豁免与 idle/noop 轮', () => {
+  it('wait 与 vibe_wait 默认不触发', () => {
+    const guard = new IdeToolCallLoopGuard({
+      threshold: 2,
+      exemptTools: ['wait', 'vibe_wait'],
+    });
+    expect(guard.recordTurn([{ name: 'wait', args: { ms: 100 } }])).toBeNull();
+    expect(guard.recordTurn([{ name: 'vibe_wait', args: { ms: 100 } }])).toBeNull();
+  });
+
+  it('idle 豁免轮不打断续序列', () => {
+    const guard = new IdeToolCallLoopGuard({
+      threshold: 2,
+      exemptTools: ['wait'],
+    });
+    guard.recordTurn([{ name: 'pytest', args: { suite: 'unit' } }]);
+    expect(
+      guard.recordTurn([{ name: 'wait', args: { ms: 1 }, result: { useless: true } }]),
+    ).toBeNull();
+    const detection = guard.recordTurn([{ name: 'pytest', args: { suite: 'unit' } }]);
+    expect(detection).toMatchObject({ kind: 'repeated_tool_call', count: 2 });
+  });
+
+  it('noop 豁免轮即便工具被豁免也计入', () => {
+    const guard = new IdeToolCallLoopGuard({
+      threshold: 2,
+      exemptTools: ['vibe_wait'],
+    });
+    expect(
+      guard.recordTurn([{ name: 'vibe_wait', args: { ms: 1 }, result: { noop: true } }]),
+    ).toBeNull();
+    const detection = guard.recordTurn([
+      { name: 'vibe_wait', args: { ms: 1 }, result: { noop: true } },
+    ]);
+    expect(detection).toMatchObject({ kind: 'repeated_tool_call', count: 2 });
+  });
 });

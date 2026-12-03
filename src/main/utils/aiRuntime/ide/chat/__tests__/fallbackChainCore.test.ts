@@ -119,6 +119,28 @@ describe('retryFallbackAdmits / shouldTriggerFallback', () => {
       shouldTriggerFallback({ fallbackOn: 'usage-limit', retryable: false, usageLimit: true }),
     ).toBe(true);
   });
+
+  it('签名内容拒绝禁止回退（即使带 usageLimit）', () => {
+    expect(
+      shouldTriggerFallback({
+        fallbackOn: 'any',
+        retryable: true,
+        usageLimit: true,
+        signedContentRejection: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('传输重试耗尽允许回退链（即使 retryable=false）', () => {
+    expect(
+      shouldTriggerFallback({
+        fallbackOn: 'any',
+        retryable: false,
+        usageLimit: false,
+        retriesExhausted: true,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe('pickFallbackModel', () => {

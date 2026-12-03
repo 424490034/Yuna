@@ -16,6 +16,7 @@
 import {
   classifyUsageLimitKind,
   isBillingCapText,
+  isSignedContentRejection,
   parseRateLimitReason,
 } from '../../core/llmErrorClassifyCore';
 
@@ -23,6 +24,7 @@ import {
 export type ProviderFailureKind =
   | 'rate_limit'
   | 'content_refusal'
+  | 'signed_content_rejection'
   | 'auth_failure'
   | 'insufficient_balance'
   | 'unknown';
@@ -43,6 +45,8 @@ export interface ProviderFailureInput {
   category?: string;
   /** 显式额度不足标志 */
   quotaExceeded?: boolean;
+  /** 当前协议（签名内容拒绝判定用；缺省不判定） */
+  api?: string;
 }
 
 /** 分类结果 */
@@ -132,6 +136,23 @@ function authFailure(): ProviderFailureClassification {
   };
 }
 
+/** 构造签名内容拒绝结论（同请求/同模型必然复现，禁止重试与回退） */
+function signedContentRejection(): ProviderFailureClassification {
+  return {
+    kind: 'signed_content_rejection',
+    isRefusal: false,
+    retryable: false,
+    usageLimit: false,
+    label: 'provider.signed-content-rejection',
+    message: '请求携带的思考/压缩内容签名与历史不匹配，服务端拒绝了本次请求',
+    suggestions: [
+      '不要用相同请求重试：同凭据/同模型/更短上下文都会再次被拒',
+      '移除失效的思考签名或重新生成压缩摘要后再试',
+    ],
+    confidence: 0.99,
+  };
+}
+
 /** 构造余额/额度不足结论 */
 function insufficientBalance(): ProviderFailureClassification {
   return {
@@ -175,6 +196,13 @@ export function classifyProviderFailure(
   if (REFUSAL_STOP_TYPES.has(stopType)) {
     return contentRefusal(category);
   }
+  // 签名内容拒绝先于账单/额度：夹带 quota 措辞也必须判签名拒绝，避免误触发回退/轮换
+  if (
+    input.api &&
+    isSignedContentRejection(input.api, { status: input.status, message: text })
+  ) {
+    return signedContentRejection();
+  }
   // 账单与额度上限优先于限流：同模型重试无法解决；裸 429 仍按瞬时限流处理
   const usageKind = classifyUsageLimitKind(input.status, text);
   const quotaReason = text ? parseRateLimitReason(text) : 'UNKNOWN';
@@ -215,6 +243,7 @@ export function shouldBlockSameModelRetry(
   return (
     classification.isRefusal ||
     classification.kind === 'auth_failure' ||
-    classification.kind === 'insufficient_balance'
+    classification.kind === 'insufficient_balance' ||
+    classification.kind === 'signed_content_rejection'
   );
 }

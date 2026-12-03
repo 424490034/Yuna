@@ -8,7 +8,10 @@ import {
 import { buildRpcEnvelopeText } from './inBandStreamErrorCore';
 import { classifyUsageLimitKind } from './usageLimitKindCore';
 import { extractQuotaResetMs, getZeroRateLimitHeader } from './fetchRetryQuotaCore';
-import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
+import {
+  formatZeroAllowanceNotice,
+  isSignedContentRejection,
+} from './llmErrorClassifyCore';
 import { buildStreamErrorFlags, type StreamErrorFlags } from './streamErrorFlags';
 import {
   isAccountPolicyText,
@@ -675,7 +678,10 @@ export function classifyStreamError(
  * flags 为结构化处置标志（usageLimit/authError/rateLimited/validation），
  * 与中文分类互补：分类回答"用户看到什么"，flags 回答"系统如何处置"。
  */
-export function describeStreamError(error: unknown): {
+export function describeStreamError(
+  error: unknown,
+  api?: string,
+): {
   message: string;
   code: string;
   retryable?: boolean;
@@ -686,12 +692,23 @@ export function describeStreamError(error: unknown): {
   flags?: StreamErrorFlags;
 } {
   const classified = buildClassifiedError(error);
+  const flags = buildStreamErrorFlags(classified.detail ?? classified.message);
+  // info 签名内容拒绝需要协议上下文：传入 api 时以协议判定覆盖文本级启发式，避免非 Anthropic 误吞
+  const signedRejection = isSignedContentRejection(api, {
+    status: classified.statusCode,
+    message: `${classified.code} ${classified.detail ?? classified.message}`,
+  });
+  if (api !== undefined) {
+    flags.signedContentRejection = signedRejection;
+  } else if (signedRejection) {
+    flags.signedContentRejection = true;
+  }
   return {
     message: classified.message,
-    code: classified.code,
+    code: signedRejection ? 'AIRUNTIME_SIGNED_CONTENT_REJECTED' : classified.code,
     retryable: classified.retryable,
     statusCode: classified.statusCode,
     detail: classified.detail,
-    flags: buildStreamErrorFlags(classified.detail ?? classified.message),
+    flags,
   };
 }

@@ -338,11 +338,53 @@ export interface TransportRetryDecision {
   /** 建议退避毫秒数 */
   delayMs: number;
   /** 细分原因（日志观测用） */
-  reason: RateLimitReason | 'transport' | 'auth' | 'abort';
+  reason: RateLimitReason | 'transport' | 'auth' | 'abort' | 'signed-content';
 }
 
 /** 认证失败文案（重试无意义；状态码 401/403 由字段判定，文案不匹配裸数字避免误伤） */
 const AUTH_ERROR_PATTERN = /unauthorized|invalid api key|invalid_api_key|authentication|invalid oauth token/i;
+
+/** Anthropic 签名内容拒绝文案：不可变 latest thinking 被修改 / 压缩内容签名不匹配 */
+const IMMUTABLE_LATEST_THINKING_PATTERN =
+  /(?:immutable|latest)[^\n]{0,60}(?:thinking|assistant message)[^\n]{0,60}(?:modified|changed|cannot|can't|must not)/i;
+const COMPACTION_CONTENT_MISMATCH_PATTERN = /compaction_content_mismatch/i;
+/** 文本内显式 400 状态（无结构化状态码时的兜底判定） */
+const SIGNED_REJECTION_STATUS_TEXT_PATTERN = /\b400\b/;
+
+/** 签名内容拒绝判定输入 */
+export interface SignedContentRejectionInput {
+  /** HTTP 状态码（仅 400 才算） */
+  status?: number;
+  /** 原始错误文案 */
+  message?: string;
+}
+
+/**
+ * 判定是否为 Anthropic 400 签名内容拒绝：
+ * 同请求/换凭据/换模型/更短上下文都会复现，必须短路所有重试、回退与压缩。
+ *
+ * @param api 当前协议（仅 anthropic-messages 生效）
+ * @param input 状态码与错误文案
+ */
+export function isSignedContentRejection(
+  api: string | undefined,
+  input: SignedContentRejectionInput,
+): boolean {
+  if (api !== 'anthropic-messages') {
+    return false;
+  }
+  if (input.status !== undefined && input.status !== 400) {
+    return false;
+  }
+  const text = input.message ?? '';
+  if (input.status === undefined && !SIGNED_REJECTION_STATUS_TEXT_PATTERN.test(text)) {
+    return false;
+  }
+  return (
+    IMMUTABLE_LATEST_THINKING_PATTERN.test(text) ||
+    COMPACTION_CONTENT_MISMATCH_PATTERN.test(text)
+  );
+}
 
 /**
  * 传输层重试统一决策：把「是否重试 + 等多久」收口到单一纯函数
@@ -350,8 +392,13 @@ const AUTH_ERROR_PATTERN = /unauthorized|invalid api key|invalid_api_key|authent
  * 传输类错误（沿用指数退避）> 限流细分（按原因差异化退避，受上限收敛）> 其余（不重试）
  * @param e 捕获到的错误
  * @param attempt 当前已失败次数（0 起）
+ * @param api 当前协议（签名内容拒绝判定用；缺省不判定）
  */
-export function decideTransportRetry(e: unknown, attempt: number): TransportRetryDecision {
+export function decideTransportRetry(
+  e: unknown,
+  attempt: number,
+  api?: string,
+): TransportRetryDecision {
   // info 鸭子类型识别中止错误（Node 下 DOMException 不保证是 Error 子类）
   const abortName = (e as { name?: unknown } | null | undefined)?.name;
   if (abortName === 'AbortError') {
@@ -359,6 +406,10 @@ export function decideTransportRetry(e: unknown, attempt: number): TransportRetr
   }
   const message = extractErrorMessage(e);
   const status = extractErrorStatus(e);
+  // info Anthropic 400 签名内容拒绝：任何重试/回退/压缩都会复现，必须最先短路
+  if (isSignedContentRejection(api, { status, message })) {
+    return { retryable: false, delayMs: 0, reason: 'signed-content' };
+  }
   // info 零额度响应头是套餐级额度墙：不等待窗口、不重放（header 未必进入持久化消息）
   if (status === 429 && getZeroRateLimitHeader(getHeadersFromError(e)) !== undefined) {
     return { retryable: false, delayMs: 0, reason: 'QUOTA_EXHAUSTED' };

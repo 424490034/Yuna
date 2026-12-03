@@ -41,6 +41,10 @@ export interface AutoRetryGateInput {
   maxAttempts?: number;
   /** provider 统一分类（内容拒绝/鉴权/余额会额外否决同模型重跑） */
   providerFailure?: ProviderFailureClassification;
+  /** Anthropic 签名内容拒绝：同请求/同模型必然复现 */
+  signedContentRejection?: boolean;
+  /** 传输层重试已耗尽：禁止同模型重放，但允许回退链 */
+  transportRetriesExhausted?: boolean;
 }
 
 /** 重放安全门结论：是否执行同模型自动重跑 */
@@ -49,6 +53,10 @@ export function shouldAutoRetryTurn(input: AutoRetryGateInput): boolean {
     return false;
   }
   if (input.hasVisibleOutput) {
+    return false;
+  }
+  // info 签名拒绝与传输耗尽均禁止同模型重放（耗尽后交给回退链）
+  if (input.signedContentRejection || input.transportRetriesExhausted) {
     return false;
   }
   // provider 分类独立否决：即便上游误标 retryable，内容拒绝等也不得重放

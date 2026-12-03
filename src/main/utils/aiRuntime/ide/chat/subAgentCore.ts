@@ -769,6 +769,48 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
   return registry;
 }
 
+/** 续跑子代理分组：父 task 工具调用 id → 活跃/被中断子代理 id 列表 */
+export type ContinuingSubagents = Readonly<Record<string, readonly string[]>>;
+
+/**
+ * 从持久化快照收集仍活跃（running / waiting_input）且挂指定父调用的子代理。
+ * 仅用于恢复期生成「已中断、勿重复派发」通知；不承诺任务真正复活。
+ *
+ * @param raw 持久化快照（threadId → 任务列表）
+ * @param threadId 线程 id
+ * @param callIds 需匹配的父 task 工具调用 id（缺省返回全部活跃任务分组）
+ */
+export function collectContinuingSubagents(
+  raw: Record<string, readonly SubAgentTask[]> | undefined,
+  threadId: string,
+  callIds?: readonly string[],
+): ContinuingSubagents {
+  const tasks = raw?.[threadId] ?? [];
+  const callIdFilter = callIds ? new Set(callIds) : undefined;
+  const grouped: Record<string, string[]> = {};
+  for (const task of tasks) {
+    if (task.status !== 'running' && task.status !== 'waiting_input') {
+      continue;
+    }
+    const parent = task.parentToolCallId?.trim();
+    if (!parent) {
+      continue;
+    }
+    if (callIdFilter && !callIdFilter.has(parent)) {
+      continue;
+    }
+    const bucket = grouped[parent];
+    if (bucket) {
+      if (!bucket.includes(task.id)) {
+        bucket.push(task.id);
+      }
+    } else {
+      grouped[parent] = [task.id];
+    }
+  }
+  return grouped;
+}
+
 /**
  * 提取子代理全部 assistant 轮产出（跨轮/跨 yield 产出统一口径的唯一出口）
  * @param messages 子代理对话骨架
