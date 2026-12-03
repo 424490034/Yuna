@@ -5,6 +5,7 @@
 // info 阈值公式：与渲染层计量条同源（shared computeCompactTokenLimit：有效窗口−预留，≈85% 窗口触发）
 
 import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
+import { isContextOverflowByCode } from '../../core/llmErrorTaxonomyCore';
 import type { DshCompactionRuntimeEvent } from './dshStreamAdapter';
 
 // ─── 上下文溢出错误归类 ───
@@ -60,7 +61,29 @@ export function isContextOverflowErrorText(text: string): boolean {
   );
 }
 
-// info 沿 cause 链逐层检查溢出证据（检查每层 message 字段与裸字符串，Set 防环）
+// info 从错误对象读取结构化状态码（status / statusCode）
+function readStatusCode(record: {
+  status?: unknown;
+  statusCode?: unknown;
+}): number | undefined {
+  if (typeof record.status === 'number' && Number.isFinite(record.status)) {
+    return record.status;
+  }
+  if (
+    typeof record.statusCode === 'number' &&
+    Number.isFinite(record.statusCode)
+  ) {
+    return record.statusCode;
+  }
+  return undefined;
+}
+
+// info 读取有限数字（上下文 token 证据）
+function readFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+// info 沿 cause 链逐层检查溢出证据（结构化 code 优先，429/402 否决文本误判，Set 防环）
 export function isContextOverflowError(error: unknown): boolean {
   const seen = new Set<object>();
   let link: unknown = error;
@@ -72,8 +95,36 @@ export function isContextOverflowError(error: unknown): boolean {
     }
     if (seen.has(link)) break;
     seen.add(link);
-    const candidate = link as { message?: unknown; cause?: unknown };
-    if (typeof candidate.message === 'string' && isContextOverflowErrorText(candidate.message)) return true;
+    const candidate = link as {
+      message?: unknown;
+      cause?: unknown;
+      status?: unknown;
+      statusCode?: unknown;
+      code?: unknown;
+      contextTokens?: unknown;
+      contextWindow?: unknown;
+    };
+    const status = readStatusCode(candidate);
+    // info 结构化错误码优先：命中 context_length_exceeded 等直接判溢出（429/402 内部否决）
+    if (
+      isContextOverflowByCode({
+        status,
+        code: typeof candidate.code === 'string' ? candidate.code : undefined,
+        contextTokens: readFiniteNumber(candidate.contextTokens),
+        contextWindow: readFiniteNumber(candidate.contextWindow),
+      })
+    ) {
+      return true;
+    }
+    // info 429/402 是限流/账单语义，跳过本层文本判定，避免 prompt is too long 等误判
+    if (status !== 429 && status !== 402) {
+      if (
+        typeof candidate.message === 'string' &&
+        isContextOverflowErrorText(candidate.message)
+      ) {
+        return true;
+      }
+    }
     link = candidate.cause;
   }
   return false;

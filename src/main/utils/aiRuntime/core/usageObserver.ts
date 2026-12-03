@@ -100,9 +100,13 @@ export function extractStepUsage(step: {
 export class UsageAccumulator {
   private current: AccumulatedUsage = { ...ZERO_USAGE };
 
-  // info 重置累加器
+  // info 被丢弃尝试的累计用量（安全重试实际产生、已计费的 token）
+  private discarded: AccumulatedUsage = { ...ZERO_USAGE };
+
+  // info 重置累加器（含丢弃尝试累计）
   reset(): void {
     this.current = { ...ZERO_USAGE };
+    this.discarded = { ...ZERO_USAGE };
   }
 
   // info 累加一步的 usage — 返回累加后的快照（可推送给回调）
@@ -122,5 +126,11 @@ export class UsageAccumulator {
   // info 回滚到指定快照（重试失败尝试后丢弃其残留 usage，避免双重累计）
   restoreTo(snapshot: AccumulatedUsage): void {
     this.current = { ...snapshot };
+  }
+
+  // info 累加一次被丢弃尝试的实际用量（计费/观测，不回填当前快照）
+  accumulateDiscarded(usage: AccumulatedUsage): AccumulatedUsage {
+    this.discarded = mergeUsage(this.discarded, usage);
+    return { ...this.discarded };
   }
 }
