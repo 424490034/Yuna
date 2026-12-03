@@ -188,4 +188,33 @@ describe('pruneTerminalFailure / buildRetryPlan 失败尾裁剪', () => {
     expect(plan.replayToolCallIds).toEqual(['call_1']);
     expect(plan.pruned).toBe(false);
   });
+
+  it('多调用失败尾连同全部合成结果整体删除且清空重放集合', () => {
+    const multi: RetryTurnEntry[] = [
+      { role: 'user', content: '并行修改两个文件' },
+      {
+        role: 'assistant',
+        status: 'failed',
+        toolCalls: [{ toolCallId: 'call_a' }, { toolCallId: 'call_b' }],
+      },
+      { role: 'tool', toolCallId: 'call_a', status: 'error' },
+      { role: 'tool', toolCallId: 'call_b', status: 'error' },
+    ];
+    const plan = buildRetryPlan(multi, { replayTools: false });
+    expect(plan.pruned).toBe(true);
+    expect(plan.requestContext).toEqual([multi[0]]);
+    expect(plan.replayToolCallIds).toEqual([]);
+    expect(plan.replayToolsAllowed).toBe(false);
+  });
+
+  it('尾部健康完成轮不受失败尾裁剪影响', () => {
+    const healthy: RetryTurnEntry[] = [
+      { role: 'user', content: '读一下文件' },
+      { role: 'assistant', status: 'completed', toolCalls: [{ toolCallId: 'call_ok' }] },
+      { role: 'tool', toolCallId: 'call_ok', status: 'completed' },
+    ];
+    const plan = buildRetryPlan(healthy, { replayTools: false });
+    expect(plan.pruned).toBe(false);
+    expect(plan.requestContext).toEqual(healthy);
+  });
 });

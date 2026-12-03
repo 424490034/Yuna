@@ -6,6 +6,7 @@
 
 import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
 import { isContextOverflowByCode } from '../../core/llmErrorTaxonomyCore';
+import { isSignedContentRejection } from '../../core/llmErrorClassifyCore';
 import type { DshCompactionRuntimeEvent } from './dshStreamAdapter';
 
 // ─── 上下文溢出错误归类 ───
@@ -81,6 +82,23 @@ function readStatusCode(record: {
 // info 读取有限数字（上下文 token 证据）
 function readFiniteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+// info 读取错误文案：兼容 Error / 带 message 的对象 / 字符串（签名拒绝文本判定输入）
+function readErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (typeof error === 'string') {
+    return error;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string') {
+      return message;
+    }
+  }
+  return String(error);
 }
 
 // info 沿 cause 链逐层检查溢出证据（结构化 code 优先，429/402 否决文本误判，Set 防环）
@@ -196,8 +214,22 @@ export class DshAutoCompaction {
     this.enqueue(() => this.checkAfterTurnOnce());
   }
 
-  // info 轮次错误处理：归类为上下文溢出时触发恢复压缩（已放弃时静默，错误本身已对用户可见）
-  handleTurnError(error: unknown): void {
+  // info 轮次错误处理：签名内容拒绝优先于溢出归类（签名 400 会复现，压缩无意义）；
+  // info 归类为上下文溢出时触发恢复压缩（已放弃时静默，错误本身已对用户可见）
+  handleTurnError(error: unknown, api?: string): void {
+    // info 与 IDE 主链同口径：先判签名内容拒绝，命中即短路，绝不触发溢出压缩
+    const status =
+      typeof error === 'object' && error !== null
+        ? readStatusCode(error as { status?: unknown; statusCode?: unknown })
+        : undefined;
+    if (
+      isSignedContentRejection(api, {
+        status,
+        message: readErrorMessage(error),
+      })
+    ) {
+      return;
+    }
     if (!isContextOverflowError(error)) return;
     this.enqueue(() => this.recoverFromOverflow());
   }

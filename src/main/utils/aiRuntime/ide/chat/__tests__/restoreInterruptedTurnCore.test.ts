@@ -4,8 +4,10 @@
 import {
   buildInterruptedTurnCheckpointKey,
   buildInterruptedTurnMessage,
+  buildInterruptedTurnRestoreEmissions,
   buildInterruptedTurnRestorePlan,
   buildInterruptedTurnTranscript,
+  buildReplayGuardNotice,
   buildRestoredSubagentsNotice,
   buildUnfinishedTailMessage,
   collectStartedToolCallIds,
@@ -387,5 +389,106 @@ describe('中断恢复重放语义（P0-03）', () => {
     expect(collectStartedToolCallIds(structured)).toEqual(['c1']);
     expect(collectStartedToolCallIds(undefined)).toEqual([]);
     expect(collectStartedToolCallIds('{ broken')).toEqual([]);
+  });
+});
+
+describe('恢复产出装配（P1-01 接线）', () => {
+  /** 构造含最后一批工具调用的检查点 */
+  function checkpointWithTool(result: string) {
+    return {
+      threadId: 't1',
+      updatedAt: 1,
+      text: '执行中',
+      structured: JSON.stringify({
+        _asyncAssistant: 1,
+        v: 1,
+        parts: [
+          { type: 'text', text: '执行中' },
+          {
+            type: 'tool',
+            toolUseId: 'call_1',
+            name: 'write',
+            args: { path: 'a.ts' },
+            result,
+            success: result !== '',
+          },
+        ],
+      }),
+    };
+  }
+
+  it('未完成批次产出失败记录 + 隐藏子代理通知 + 隐藏重放抑制通知', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: checkpointWithTool(''),
+      messages: [],
+      now: 2,
+      continuingSubagents: { call_1: ['Cut'] },
+    });
+    const emissions = buildInterruptedTurnRestoreEmissions(plan);
+
+    const record = emissions.find((item) => item.kind === 'record');
+    expect(record?.role).toBe('assistant');
+    expect(record?.status).toBe('failed');
+    expect(record?.display).toBeUndefined();
+
+    const subagentNotice = emissions.find((item) => item.kind === 'restored-subagents');
+    expect(subagentNotice?.role).toBe('user');
+    expect(subagentNotice?.display).toBe(false);
+    expect(subagentNotice?.content).toContain('Cut');
+    expect(subagentNotice?.content).toContain('请勿重新派发');
+
+    const replayGuard = emissions.find((item) => item.kind === 'replay-guard');
+    expect(replayGuard?.role).toBe('user');
+    expect(replayGuard?.display).toBe(false);
+    expect(replayGuard?.content).toContain('call_1');
+    expect(replayGuard?.content).toContain('请勿重新发起或重放');
+  });
+
+  it('全部完成的最后一批不产出重放抑制通知', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: checkpointWithTool('写入完成'),
+      messages: [],
+      now: 2,
+    });
+    const emissions = buildInterruptedTurnRestoreEmissions(plan);
+    expect(plan.replayToolsAllowed).toBe(true);
+    expect(emissions.some((item) => item.kind === 'replay-guard')).toBe(false);
+  });
+
+  it('过期检查点不产出任何消息', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: { ...checkpointWithTool(''), updatedAt: 1 },
+      messages: [],
+      now: INTERRUPTED_TURN_RESTORE_WINDOW_MS + 10,
+    });
+    expect(plan.actions).toEqual([]);
+    expect(plan.duplicate).toBe(false);
+    expect(buildInterruptedTurnRestoreEmissions(plan)).toEqual([]);
+  });
+
+  it('二次恢复不重复落记录但仍补齐隐藏通知', () => {
+    const checkpoint = checkpointWithTool('');
+    const restoredKeys = new Set<string>([buildInterruptedTurnCheckpointKey(checkpoint)]);
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint,
+      messages: [],
+      restoredKeys,
+      now: 2,
+      continuingSubagents: { call_1: ['Cut'] },
+    });
+    const emissions = buildInterruptedTurnRestoreEmissions(plan);
+    expect(emissions.some((item) => item.kind === 'record')).toBe(false);
+    expect(emissions.some((item) => item.kind === 'restored-subagents')).toBe(true);
+    expect(emissions.some((item) => item.kind === 'replay-guard')).toBe(true);
+  });
+
+  it('重放抑制通知去重、空集返回 null 且不声称仍在运行', () => {
+    expect(buildReplayGuardNotice([])).toBeNull();
+    expect(buildReplayGuardNotice(['  ', ''])).toBeNull();
+    const notice = buildReplayGuardNotice(['call_1', 'call_1', 'call_2']);
+    expect(notice).toContain('call_1');
+    expect(notice).toContain('call_2');
+    expect(notice?.match(/call_1/g)).toHaveLength(1);
+    expect(notice).not.toContain('仍在运行');
   });
 });

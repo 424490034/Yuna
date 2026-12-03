@@ -56,6 +56,8 @@ export interface SessionStoreMessage {
   meta?: unknown;
   // info 轮次用量锚
   usage?: unknown;
+  // info 是否在渲染层展示（false=仅注入模型上下文的隐藏通知；缺省展示）
+  display?: boolean;
 }
 
 // info 线程元数据（header 与目录归属数据源）
@@ -78,6 +80,8 @@ export interface StoredMessageEntry extends MessageEntry {
   meta?: unknown;
   // info 轮次用量锚
   usage?: unknown;
+  // info 是否在渲染层展示（false=仅注入模型上下文的隐藏通知；缺省展示）
+  display?: boolean;
   // info 旧会话完整消息原文（仅历史数据携带；新写入不再双写）
   raw?: unknown;
 }
@@ -167,6 +171,7 @@ export function storedEntryFromMessage(input: {
     ...(blocks ? { blocks } : {}),
     ...(message.meta !== undefined ? { meta: message.meta } : {}),
     ...(message.usage !== undefined ? { usage: message.usage } : {}),
+    ...(message.display === false ? { display: false } : {}),
   };
 }
 
@@ -207,6 +212,7 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
     ...(stored.blocks ? { blocks: stored.blocks } : {}),
     ...(stored.meta !== undefined ? { meta: stored.meta } : {}),
     ...(stored.usage ? { usage: stored.usage } : {}),
+    ...(stored.display === false ? { display: false } : {}),
   };
 }
 

@@ -207,9 +207,20 @@ import {
 } from '../../../aiRuntime/ide/session/contextNotesCore';
 // info 中断轮恢复：启动时读取轮检查点并补写 failed 消息
 import {
+  buildInterruptedTurnRestoreEmissions,
   buildInterruptedTurnRestorePlan,
   buildUnfinishedTailMessage,
 } from '../../../aiRuntime/ide/chat/restoreInterruptedTurnCore';
+// info 续跑子代理收集：从持久化快照装配恢复期「已中断、禁止重派」映射
+import {
+  collectContinuingSubagents,
+  type SubAgentTask,
+} from '../../../aiRuntime/ide/chat/subAgentCore';
+// info 失败尾裁剪：重试/失败收尾前剔除尾部失败助手与合成结果，防脏上下文重放
+import {
+  buildRetryPlan,
+  type RetryTurnEntry,
+} from '../../../aiRuntime/ide/chat/retryRecoveryCore';
 import {
   clearTurnCheckpoint,
   readTurnCheckpoints,
@@ -762,6 +773,7 @@ import {
   parseAgentAssistantPayload,
   parseAgentAssistantPayloadRepaired,
   stringifyAgentAssistantPayload,
+  type AgentAssistantToolPart,
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 快照持久化核心（防抖 + 原子写入 + 崩溃恢复；旧路径开关保留）
 import {
@@ -987,6 +999,8 @@ interface IdeChatMessage {
   };
   /** 轮次 usage 锚（最后一条 assistant 消息挂载；锚定历史计量数据源） */
   usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+  /** 是否在渲染层展示（false=仅注入模型上下文的隐藏通知；缺省 true） */
+  display?: boolean;
 }
 
 /** 判定落库消息是否为压缩提示卡（budget 卡替换不堆叠用；与渲染层/纯核判定同构） */
@@ -2490,26 +2504,35 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
         messages = [];
         snapshot.messages[checkpoint.threadId] = messages;
       }
-      // info 恢复计划：动作固定先恢复记录、再 salvage 续跑；重复检查点不重复插入
+      // info 续跑子代理：从持久化快照收集仍活跃且命中最后一批父调用的子代理
+      const continuingSubagents = collectContinuingSubagents(
+        snapshot.subAgentTasks as unknown as Record<string, readonly SubAgentTask[]>,
+        checkpoint.threadId,
+      );
+      // info 恢复计划：动作固定先恢复记录、再声明子代理；重复检查点不重复插入
       const plan = buildInterruptedTurnRestorePlan({
         checkpoint,
         messages,
         restoredKeys: restoredInterruptedTurnKeys,
+        ...(Object.keys(continuingSubagents).length > 0 ? { continuingSubagents } : {}),
       });
-      for (const action of plan.actions) {
-        if (action === 'restore-record') {
-          if (!plan.record) {
-            continue;
-          }
-          messages.push({
-            id: createIdeChatMessageId('assistant'),
-            role: 'assistant',
-            content: plan.record.content,
-            status: plan.record.status,
-          } as IdeChatMessage);
-          changed = true;
+      // info 展开恢复产出：失败记录 + 隐藏子代理通知 + 隐藏重放抑制通知（同内容幂等去重）
+      for (const emission of buildInterruptedTurnRestoreEmissions(plan)) {
+        // info 隐藏通知按内容去重，重复恢复不重复注入；失败记录由计划幂等保证唯一
+        if (
+          emission.kind !== 'record' &&
+          messages.some((message) => message.content === emission.content)
+        ) {
           continue;
         }
+        messages.push({
+          id: createIdeChatMessageId(emission.role),
+          role: emission.role,
+          content: emission.content,
+          ...(emission.status ? { status: emission.status } : {}),
+          ...(emission.display === false ? { display: false } : {}),
+        } as IdeChatMessage);
+        changed = true;
       }
       if (plan.record) {
         restoredInterruptedTurnKeys.add(plan.key);
@@ -6973,6 +6996,49 @@ function projectResumeTurnMessages(
 }
 
 /**
+ * 把落库消息折算为失败尾裁剪条目：解析结构化助手载荷取得工具调用 id 与终态。
+ * @param message 会话消息
+ * @returns 失败尾裁剪条目
+ */
+function toRetryTurnEntry(message: IdeChatMessage): RetryTurnEntry {
+  const parsed =
+    message.role === 'assistant'
+      ? (parseAgentAssistantPayload(message.content) ??
+        parseAgentAssistantPayloadRepaired(message.content))
+      : null;
+  const toolCalls =
+    parsed?.parts
+      .filter((part): part is AgentAssistantToolPart => part.type === 'tool')
+      .map((part) => ({ toolCallId: part.toolUseId })) ?? [];
+  return {
+    role: message.role,
+    content: message.content,
+    ...(message.status ? { status: message.status } : {}),
+    ...(message.status ? { stopReason: message.status } : {}),
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
+  };
+}
+
+/**
+ * 裁剪模型上下文中的尾部失败轮：失败 assistant 及其合成工具结果不进入 provider 请求，
+ * 避免重试/续跑时把中断尾巴当正常历史重放（展示与落库不受影响）。
+ * @param messages 待送入模型的历史消息
+ * @returns 裁剪后的历史（无失败尾时原样返回）
+ */
+function pruneTrailingTerminalFailure(
+  messages: readonly IdeChatMessage[],
+): readonly IdeChatMessage[] {
+  // info 快照消息只含 user/assistant，工具结果内嵌于助手结构化载荷：只需判定末条
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== 'assistant') {
+    return messages;
+  }
+  // info replayTools=false：失败尾连同合成结果删除、清空重放集合（已启动批次不机械重放）
+  const plan = buildRetryPlan([toRetryTurnEntry(last)], { replayTools: false });
+  return plan.pruned ? messages.slice(0, messages.length - 1) : messages;
+}
+
+/**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
@@ -7097,10 +7163,12 @@ function dispatchTurn(
     (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m),
   );
   // info 无头渠道历史窗口：仅裁剪本轮送入模型的历史轮次，线程快照落库不变
-  const modelHistory =
+  const windowedHistory =
     headlessPolicy?.historyRounds === undefined
       ? modelHistoryFull
       : trimHistoryByRounds(modelHistoryFull, headlessPolicy.historyRounds);
+  // info 失败尾裁剪：重试/续跑前剔除尾部失败助手与合成结果，仅作用于模型上下文（落库/展示不变）
+  const modelHistory = [...pruneTrailingTerminalFailure(windowedHistory)];
   // info 末条 user 消息下标（modelText 只作用于本轮发起消息）
   let lastUserHistoryIndex = -1;
   for (let i = modelHistory.length - 1; i >= 0; i -= 1) {
