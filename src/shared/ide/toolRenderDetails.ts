@@ -1,0 +1,308 @@
+/**
+ * 工具结果渲染细节跨进程契约。
+ *
+ * 主进程把 edit/bash 结果 details 中「可渲染」的字段编码为结果文本尾注，
+ * 渲染层解码后生成文件卡与提示行。字段缺失表示内核未提供该能力，
+ * 渲染层不得补造（例如 19.4.0 worker 不产出 access/changes）。
+ */
+
+/** bash 运行对文件系统的影响等级 */
+export type ToolAccessLevel = 'read' | 'write' | 'execute';
+
+/** 单个文件改动的渲染描述（复用 edit/write 卡） */
+export interface ToolRenderChange {
+  /** 文件路径 */
+  path: string;
+  /** 新增行数 */
+  additions: number;
+  /** 删除行数 */
+  deletions: number;
+  /** 真实 unified diff（edit 形态） */
+  diff?: string;
+  /** 新内容（write / 新建形态） */
+  newStr?: string;
+  /** 是否新建文件 */
+  isNew?: boolean;
+  /** 首个变更行 */
+  startLine?: number;
+}
+
+/** 工具结果渲染细节 */
+export interface ToolRenderDetails {
+  /** 编辑预览提示（远程延迟预览等，非失败） */
+  notice?: string;
+  /** 跨 worktree 编辑提示 */
+  checkoutNotice?: string;
+  /** bash 运行影响等级 */
+  access?: ToolAccessLevel;
+  /** bash 运行改动的文件 */
+  changes?: ToolRenderChange[];
+}
+
+/** 结果文本尾注标记前缀（HTML 注释，正文不可见） */
+export const TOOL_RENDER_DETAILS_MARKER_PREFIX = '<!--yuna-tool-details:';
+
+/** 结果文本尾注标记后缀 */
+export const TOOL_RENDER_DETAILS_MARKER_SUFFIX = '-->';
+
+/** 结果文本尾注标记匹配（前缀 + base64 载荷 + 后缀） */
+const TOOL_RENDER_DETAILS_MARKER_RE =
+  /<!--yuna-tool-details:([A-Za-z0-9+/=]+)-->/g;
+
+/** 读取非空字符串（去首尾空白） */
+function readTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/** 读取允许为空串的字符串 */
+function readRawString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** 读取有限数值 */
+function readFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** 读取普通对象记录 */
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** 判定是否合法影响等级 */
+function isAccessLevel(value: unknown): value is ToolAccessLevel {
+  return value === 'read' || value === 'write' || value === 'execute';
+}
+
+/** 统计文本行数（空串计 0 行） */
+export function countRenderTextLines(text: string | undefined): number {
+  if (!text) {
+    return 0;
+  }
+  return text.split('\n').length;
+}
+
+/** 统计 unified diff 的增删行数（忽略文件头 ---/+++） */
+function countDiffLines(diff: string | undefined): {
+  additions: number;
+  deletions: number;
+} {
+  let additions = 0;
+  let deletions = 0;
+  for (const line of diff ? diff.split('\n') : []) {
+    if (line.startsWith('+') && !line.startsWith('+++')) {
+      additions += 1;
+    } else if (line.startsWith('-') && !line.startsWith('---')) {
+      deletions += 1;
+    }
+  }
+  return { additions, deletions };
+}
+
+/** UTF-8 字符串转 base64（浏览器与 Node 通用，避免依赖 Buffer） */
+function encodeBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
+/** base64 转 UTF-8 字符串（损坏返回 null） */
+function decodeBase64(value: string): string | null {
+  try {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** 从 details.changes 的单项归一化为渲染描述（无法解析返回 null） */
+function toRenderChange(item: unknown): ToolRenderChange | null {
+  const record = asRecord(item);
+  if (!record) {
+    return null;
+  }
+  // 已是渲染描述（编码后再解码的载荷）：直接按已有字段回落
+  const directPath = readTrimmedString(record.path);
+  if (directPath && record.args === undefined && record.inner === undefined) {
+    const diff = readRawString(record.diff);
+    const newStr = readRawString(record.newStr);
+    const startLine = readFiniteNumber(record.startLine);
+    return {
+      path: directPath,
+      additions: Math.max(0, Math.floor(readFiniteNumber(record.additions) ?? 0)),
+      deletions: Math.max(0, Math.floor(readFiniteNumber(record.deletions) ?? 0)),
+      ...(diff !== undefined ? { diff } : {}),
+      ...(newStr !== undefined ? { newStr } : {}),
+      ...(record.isNew === true ? { isNew: true } : {}),
+      ...(startLine !== undefined && startLine > 0
+        ? { startLine: Math.floor(startLine) }
+        : {}),
+    };
+  }
+  const args = asRecord(record.args);
+  const inner = asRecord(record.inner);
+  const path =
+    readTrimmedString(args?.path) ??
+    readTrimmedString(inner?.path) ??
+    readTrimmedString(inner?.resolvedPath);
+  if (!path) {
+    return null;
+  }
+  const diff = readTrimmedString(inner?.diff);
+  // write 形态：有 content 且无 diff（新建文件）
+  if (record.tool === 'write' || (diff === undefined && args?.content !== undefined)) {
+    const content = readRawString(args?.content) ?? '';
+    return {
+      path,
+      additions: countRenderTextLines(content),
+      deletions: 0,
+      newStr: content,
+      isNew: true,
+    };
+  }
+  if (diff === undefined) {
+    return null;
+  }
+  const stats = countDiffLines(diff);
+  const firstChangedLine = readFiniteNumber(inner?.firstChangedLine);
+  return {
+    path,
+    additions: stats.additions,
+    deletions: stats.deletions,
+    diff,
+    ...(firstChangedLine !== undefined && firstChangedLine > 0
+      ? { startLine: Math.floor(firstChangedLine) }
+      : {}),
+  };
+}
+
+/** 汇总 perFileResults 中的跨 worktree 提示（去重保序） */
+function collectCheckoutNotices(perFileResults: unknown): string[] {
+  if (!Array.isArray(perFileResults)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const item of perFileResults) {
+    const record = asRecord(item);
+    const notice = readTrimmedString(record?.checkoutNotice);
+    if (notice && !out.includes(notice)) {
+      out.push(notice);
+    }
+  }
+  return out;
+}
+
+/**
+ * 归一化内核 details 为渲染细节。
+ * @param details 内核 details 原始记录
+ * @returns 渲染细节；无任何可渲染字段时返回 null
+ */
+export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails | null {
+  const record = asRecord(details);
+  if (!record) {
+    return null;
+  }
+  const notice = readTrimmedString(record.notice);
+  const directCheckout = readTrimmedString(record.checkoutNotice);
+  const perFileCheckout = collectCheckoutNotices(record.perFileResults);
+  const checkoutNotices = [
+    ...(directCheckout ? [directCheckout] : []),
+    ...perFileCheckout.filter((item) => item !== directCheckout),
+  ];
+  const access = isAccessLevel(record.access) ? record.access : undefined;
+  const changes = Array.isArray(record.changes)
+    ? record.changes
+        .map((item) => toRenderChange(item))
+        .filter((item): item is ToolRenderChange => item !== null)
+    : [];
+  const normalized: ToolRenderDetails = {
+    ...(notice ? { notice } : {}),
+    ...(checkoutNotices.length > 0
+      ? { checkoutNotice: checkoutNotices.join('\n') }
+      : {}),
+    ...(access ? { access } : {}),
+    ...(changes.length > 0 ? { changes } : {}),
+  };
+  return Object.keys(normalized).length > 0 ? normalized : null;
+}
+
+/**
+ * 编码渲染细节为结果文本尾注；无字段返回空串。
+ * @param details 渲染细节
+ * @returns 尾注文本（含前后换行）
+ */
+export function encodeToolRenderDetailsMarker(details: ToolRenderDetails): string {
+  if (Object.keys(details).length === 0) {
+    return '';
+  }
+  const payload = encodeBase64(JSON.stringify(details));
+  return `\n${TOOL_RENDER_DETAILS_MARKER_PREFIX}${payload}${TOOL_RENDER_DETAILS_MARKER_SUFFIX}`;
+}
+
+/**
+ * 把内核 details 归一化并追加为结果文本尾注。
+ * @param text 结果文本
+ * @param rawDetails 内核 details 原始记录
+ * @returns 追加尾注后的文本；无字段时原样返回
+ */
+export function withToolRenderDetails(text: string, rawDetails: unknown): string {
+  const details = normalizeToolRenderDetails(rawDetails);
+  if (!details) {
+    return text;
+  }
+  return `${text}${encodeToolRenderDetailsMarker(details)}`;
+}
+
+/**
+ * 去除结果文本中的渲染细节尾注。
+ * @param text 结果文本
+ * @returns 去除尾注后的文本
+ */
+export function stripToolRenderDetailsMarker(text: string): string {
+  if (!text.includes(TOOL_RENDER_DETAILS_MARKER_PREFIX)) {
+    return text;
+  }
+  return text.replace(TOOL_RENDER_DETAILS_MARKER_RE, '');
+}
+
+/**
+ * 从结果文本解码渲染细节。
+ * @param text 结果文本
+ * @returns 渲染细节；无尾注或损坏返回 null
+ */
+export function readToolRenderDetails(
+  text: string | null | undefined,
+): ToolRenderDetails | null {
+  if (!text || !text.includes(TOOL_RENDER_DETAILS_MARKER_PREFIX)) {
+    return null;
+  }
+  TOOL_RENDER_DETAILS_MARKER_RE.lastIndex = 0;
+  const match = TOOL_RENDER_DETAILS_MARKER_RE.exec(text);
+  if (!match || !match[1]) {
+    return null;
+  }
+  const json = decodeBase64(match[1]);
+  if (!json) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return normalizeToolRenderDetails(parsed);
+  } catch {
+    return null;
+  }
+}
