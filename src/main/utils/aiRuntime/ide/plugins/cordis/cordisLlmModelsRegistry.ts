@@ -81,6 +81,38 @@ export function setCordisLlmModelsInvalidator(callback: () => void): void {
   invalidator = callback;
 }
 
+/** 单 provider 目录读取超时（毫秒）：网络型 discovery 可能长时间挂起，不得拖住聚合口关键路径 */
+const PROVIDER_LIST_TIMEOUT_MS = 8000;
+
+/**
+ * 带超时的单 provider 目录读取（超时按无目录处理，不让单个 provider 拖垮实时读）
+ *
+ * @param llm llm 服务窄接口
+ * @param provider provider id
+ * @returns 模型行数组；超时/失败时空数组
+ */
+async function listModelsWithTimeout(
+  llm: CordisLlmRuntimeSource,
+  provider: string,
+): Promise<Array<{ id?: unknown; name?: unknown; description?: unknown }>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      llm.listModels(provider),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`listModels timeout: ${provider}`)), PROVIDER_LIST_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    // info 单 provider 目录读取失败/超时只影响该 provider：跳过并继续，不拖垮整个目录
+    return [];
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /**
  * 实时读取插件模型目录（官方语义：权威在 llm 服务，读取即真值）
  *
@@ -97,14 +129,11 @@ export async function listCordisLlmModels(): Promise<CordisLlmModelEntry[]> {
   } catch {
     return [];
   }
-  for (const provider of providers) {
-    let models: Awaited<ReturnType<CordisLlmRuntimeSource['listModels']>>;
-    try {
-      models = await llmSource.listModels(provider.id);
-    } catch {
-      // info 单 provider 目录读取失败（如凭据/路由异常）只影响该 provider：跳过并继续，不拖垮整个目录
-      continue;
-    }
+  // info 各 provider 并行读取（带超时）：最坏耗时 = 单 provider 超时上限，而非累加
+  const perProvider = await Promise.all(
+    providers.map(async (provider) => ({ provider, models: await listModelsWithTimeout(llmSource, provider.id) })),
+  );
+  for (const { provider, models } of perProvider) {
     for (const model of models) {
       // info 宽进窄出：id/name 非合法字符串的条目直接丢弃
       if (typeof model?.id !== 'string' || model.id.length === 0) {
