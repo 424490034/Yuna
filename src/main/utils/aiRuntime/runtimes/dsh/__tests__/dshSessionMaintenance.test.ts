@@ -108,6 +108,33 @@ describe('isContextOverflowError', () => {
     expect(isContextOverflowError('exceeds the context window')).toBe(true);
     expect(isContextOverflowError(null)).toBe(false);
   });
+
+  // info 测试用例: 结构化错误码命中溢出
+  it('结构化错误码命中溢出', () => {
+    expect(
+      isContextOverflowError({
+        status: 400,
+        code: 'context_length_exceeded',
+        message: 'bad request',
+      }),
+    ).toBe(true);
+    expect(
+      isContextOverflowError({
+        status: 400,
+        code: 'model_context_window_exceeded',
+      }),
+    ).toBe(true);
+  });
+
+  // info 测试用例: 429/402 否决文本误判
+  it('429/402 否决文本误判', () => {
+    expect(
+      isContextOverflowError({ status: 429, message: 'prompt is too long' }),
+    ).toBe(false);
+    expect(
+      isContextOverflowError({ status: 402, message: 'prompt is too long' }),
+    ).toBe(false);
+  });
 });
 
 // info 自动压缩阈值解析

@@ -286,6 +286,10 @@ export interface AiRuntimeStreamParams {
   // info 注：未提供回调时 AiRuntimeCore 内部仅做累加日志，不推送
   onTokenUsage?: (usage: AccumulatedUsage) => void;
 
+  // info 安全重试中被丢弃尝试的计费/观测回调（无 token 且无费用时省略，不回调）
+  // info 语义：失败尝试相对其基线的实际用量增量，供上层记账与日志
+  onDiscardedAttempt?: (usage: AccumulatedUsage) => void;
+
   // info P0-I: 模型 API 调用失败时的最大重试次数
   // info 利用 AI SDK v6 内置的 maxRetries 机制（HTTP 429/5xx 自动指数退避重试）
   // info 未设置时默认 10 次（由 buildAgentSettings 接管默认值）

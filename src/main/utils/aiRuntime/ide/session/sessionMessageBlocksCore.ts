@@ -17,6 +17,8 @@ export interface SessionThinkingBlock {
   text: string;
   // info 厂商签名（Anthropic 等需要原样回传）
   signature?: string;
+  // info 思考块持续毫秒数（逐块计时，非消息级总时长；旧数据缺省）
+  durationMs?: number;
 }
 
 /** 工具调用块 */
@@ -177,10 +179,17 @@ function parseBlock(value: unknown): MessageContentBlock | null {
     return { type: 'text', text: value.text };
   }
   if (value.type === 'thinking' && typeof value.text === 'string') {
+    const durationMs =
+      typeof value.durationMs === 'number' &&
+      Number.isFinite(value.durationMs) &&
+      value.durationMs >= 0
+        ? value.durationMs
+        : undefined;
     return {
       type: 'thinking',
       text: value.text,
       ...(typeof value.signature === 'string' ? { signature: value.signature } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
     };
   }
   if (value.type === 'tool-call' && typeof value.toolCallId === 'string' && typeof value.toolName === 'string') {
