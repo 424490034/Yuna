@@ -222,6 +222,9 @@ import { notifyIdeDocumentDirtyChanged, installIdeDocumentSaveWriter } from '../
 import { installIdeEditorOpener } from '../extensions/extEditorServiceBridge';
 import { installWorkspaceEditFsBridge } from '../extensions/extWorkspaceEditBridge';
 import { installExtSyncDebugHooks } from '../extensions/extSyncDebugHooks';
+// info 插件槽位出口与斜杠命令桥：输入框上方插件条 + 插件命令写入 composer
+import { PluginSlotOutlet } from '../extensions/PluginSlotOutlet';
+import { usePluginSlashCommandBridge } from '../extensions/usePluginSlashCommandBridge';
 // info 视图宿主桥：扩展视图服务与 IDE 面板/侧栏的显隐、聚焦联动
 import {
   IDE_VIEW_ID_PROBLEMS,
@@ -437,7 +440,7 @@ import '../styles/editor-layout.css';
 type LayoutMode = ShellLayoutMode;
 /** 右侧栏视图类型 */
 type AgentRightSidebarView =
-  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes' | 'jobs';
+  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes' | 'jobs' | 'plugin-tab';
 /** 编辑器左侧栏视图类型 */
 type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions' | 'problems';
 
@@ -2841,6 +2844,7 @@ function AppMainWorkspaceInner() {
     pickComposerImagesFromDialog,
     insertComposerSkillInvocation,
     toggleComposerMcpServerEnabled,
+    focusPreferredComposerInput,
   } = useComposerAttachments({
     shell,
     workspace,
@@ -2853,6 +2857,19 @@ function AppMainWorkspaceInner() {
     setMcpServers,
     setMcpStatuses,
     plusMenuOpen,
+  });
+
+  // info 插件斜杠命令桥：插件执行斜杠命令时把命令文本以文本片段追加进当前输入框并聚焦
+  usePluginSlashCommandBridge((detail) => {
+    setComposerSegments((prev) => [
+      ...prev,
+      {
+        id: newSegmentId(),
+        kind: 'text',
+        text: detail.text.endsWith(' ') ? detail.text : `${detail.text} `,
+      },
+    ]);
+    focusPreferredComposerInput();
   });
 
   // info 对话输入历史（↑/↓ 切换最近输入；发送成功时 push；keydown 时空态门控 + 浏览态切换）
@@ -7926,6 +7943,17 @@ function AppMainWorkspaceInner() {
     [shell, currentId, layoutMode, sideConversationDeps, handleSideSummaryInsert, composerExplorerOpenRel],
   );
 
+  // info 插件槽位上下文：当前线程 id / 工作区根目录 / 工作流 id（缺省 null）/ 文案函数
+  const pluginSlotContext = useMemo(
+    () => ({ threadId: currentId, workspaceRoot: workspace, activeWorkflowId: null, t }),
+    [currentId, workspace, t],
+  );
+  // info 输入框上方插件出口（chat.composer.above）：无贡献时 Outlet 渲染 null，不占布局
+  const composerTopSlotOutlet = useMemo(
+    () => <PluginSlotOutlet slotId="chat.composer.above" context={pluginSlotContext} />,
+    [pluginSlotContext],
+  );
+
   const agentChatPanelProps = useAgentChatPanelProps({
     t,
     hasConversation,
@@ -7958,6 +7986,8 @@ function AppMainWorkspaceInner() {
     // info 输入片段改由 store 订阅：面板只接收「已选模型」门控，不再随打字重渲染
     composerSendReady: hasSelectedModel,
     sharedComposerProps,
+    // info 输入框上方插件条（chat.composer.above）：经面板 topSlot 透传到 bottom 输入实例
+    composerTopSlot: composerTopSlotOutlet,
     onChatPanelDropFiles,
     onStartInlineResend,
     onRetryFailedAssistant,

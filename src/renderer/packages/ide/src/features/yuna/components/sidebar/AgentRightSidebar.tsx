@@ -1,6 +1,7 @@
 import {
 	memo,
 	useCallback,
+	useMemo,
 	useState,
 	type Dispatch,
 	type ReactNode,
@@ -27,6 +28,10 @@ import { EditorLeftSidebarGitPane, type EditorGitPaneProps } from './EditorLeftS
 import { AgentAiChangesPanel } from './AgentAiChangesPanel';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
 import type { AgentRightSidebarView } from '../../hooks/useTeamSessionActions';
+// info 插件槽位：右侧栏插件 tab 面板（sidebar.right.tab 槽位的标题与贡献渲染）
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';
+import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 
 export type AgentRightSidebarProps = {
 	open: boolean;
@@ -646,6 +651,14 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 }: AgentRightSidebarProps) {
 	const { t } = useAppShellChromeCore();
 
+	// info 插件 tab 面板数据源：无条件调用（hook 不能进分支），仅 view==='plugin-tab' 分支消费
+	const pluginTabRegistrations = usePluginSlotRegistrations('sidebar.right.tab');
+	// info 插件 tab 槽位上下文：当前线程 id / 工作区根目录由既有 props 组装，工作流 id 缺省 null
+	const pluginTabContext = useMemo<PluginSlotContext>(
+		() => ({ threadId: currentThreadId, workspaceRoot, activeWorkflowId: null, t }),
+		[currentThreadId, workspaceRoot, t]
+	);
+
 	let content: ReactNode;
 
 	if (view === 'ai-changes') {
@@ -798,6 +811,29 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				)}
 			</div>
 		);
+	} else if (view === 'plugin-tab') {
+		// info 插件 tab 面板：头部提示取首个 sidebar.right.tab 贡献的 title，正文渲染插件贡献（收起时卸载）
+		const pluginTabRegistration = pluginTabRegistrations[0] ?? null;
+		const pluginTabTitle = pluginTabRegistration?.meta?.title?.trim() || '插件';
+		content = open ? (
+			<div className="ref-plugin-tab-shell">
+				{hasAgentPlanSidebarContent ? (
+					<RightSidebarTabs
+						t={t}
+						hasPlan
+						openView={openView}
+						closeSidebar={closeSidebar}
+						hideClose
+					/>
+				) : null}
+				<div className="ref-plugin-tab-head" title={pluginTabTitle}>
+					{pluginTabTitle}
+				</div>
+				<div className="ref-plugin-tab-body">
+					<PluginSlotOutlet slotId="sidebar.right.tab" context={pluginTabContext} />
+				</div>
+			</div>
+		) : null;
 	} else {
 		// info 源代码管理复用 editor 的 GitPane（同一份 scmPaneBridge 桥接 props，避免重复实现）；
 		// open && view==='git' 条件渲染保持卸载语义（右栏收起时不空转订阅）

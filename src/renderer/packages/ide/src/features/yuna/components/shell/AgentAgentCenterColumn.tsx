@@ -1,4 +1,4 @@
-import { memo, type KeyboardEvent } from 'react';
+import { isValidElement, memo, useMemo, type KeyboardEvent, type ReactNode } from 'react';
 import { AgentChatPanel, type AgentChatPanelProps } from '../panel/AgentChatPanel';
 import { IconDoc, IconGitSCM, IconGlobe, IconHistory, IconTeam } from '../common/icons';
 import type { TFunction } from '../../i18n';
@@ -8,6 +8,10 @@ import { AgentChatAcpBadge } from '../panel/AgentChatAcpBadge';
 import type { WorkspaceLauncherTool } from './workspaceLaunchers';
 import { DevProfiler } from '../common/devProfiler';
 import { isDevEnv } from '../panel/devEnv';
+// info 插件槽位：会话头部右侧出口（chat.header.right）与右侧栏动态插件 tab（sidebar.right.tab）
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';
+import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 
 export type AgentRightSidebarView =
 	| 'git'
@@ -17,7 +21,9 @@ export type AgentRightSidebarView =
 	| 'browser'
 	| 'agents'
 	| 'ai-changes'
-	| 'jobs';
+	| 'jobs'
+	/** 插件右侧栏 tab（sidebar.right.tab 槽位贡献） */
+	| 'plugin-tab';
 
 export type AgentAgentCenterColumnProps = {
 	t: TFunction;
@@ -71,6 +77,27 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 		chatPanelProps.messagesThreadId !== chatPanelProps.currentId;
 	const headerTitle = truncateHeaderTitle(currentThreadTitle);
 
+	// info 插件槽位上下文：由本列现有 props 组装（threadId 取当前会话，工作流 id 缺省 null）
+	const headerSlotContext = useMemo<PluginSlotContext>(
+		() => ({
+			threadId: chatPanelProps.currentId ?? null,
+			workspaceRoot: workspace,
+			activeWorkflowId: null,
+			t,
+		}),
+		[chatPanelProps.currentId, workspace, t]
+	);
+	// info 右侧栏动态插件 tab（sidebar.right.tab）：按注册表响应式读取，取首个贡献展示
+	const pluginTabRegistration = usePluginSlotRegistrations('sidebar.right.tab')[0] ?? null;
+	/** 注册项原始图标（unknown：由插件提供，合法性在渲染前校验） */
+	const pluginTabRawIcon = pluginTabRegistration?.meta?.icon;
+	/** rail 插件 tab 图标：仅当注册 meta.icon 为合法 React 元素时直接渲染，否则用默认方块字符 */
+	const pluginTabIcon: ReactNode = isValidElement(pluginTabRawIcon as object)
+		? (pluginTabRawIcon as ReactNode)
+		: '⬡';
+	/** rail 插件 tab 提示文案：取注册 meta.title，缺省「插件」 */
+	const pluginTabTitle = pluginTabRegistration?.meta?.title?.trim() || '插件';
+
 	if (isDevEnv) {
 		console.log(
 			`[perf] AgentAgentCenterColumn render: currentId=${chatPanelProps.currentId ?? 'null'} msgsThread=${chatPanelProps.messagesThreadId ?? 'null'}, hasConv=${hasConversation}`
@@ -107,6 +134,10 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 						</button>
 						{/* info 编码 CLI ACP 会话徽标（T23：内部订阅 store，无绑定会话不渲染） */}
 						<AgentChatAcpBadge />
+					</div>
+					{/* info 插件槽位出口：会话头部右侧（chat.header.right），无贡献时内部渲染 null */}
+					<div className="ref-context-line-extra">
+						<PluginSlotOutlet slotId="chat.header.right" context={headerSlotContext} />
 					</div>
 				</div>
 			</div>
@@ -176,6 +207,20 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 					>
 						<IconHistory />
 					</button>
+					{/* info 动态插件 tab：有 sidebar.right.tab 贡献时追加，激活态与既有 rail 按钮一致 */}
+					{pluginTabRegistration ? (
+						<button
+							type="button"
+							className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'plugin-tab' ? 'is-open' : ''}`}
+							onClick={() => toggleAgentRightSidebarView('plugin-tab')}
+							title={pluginTabTitle}
+							aria-label={pluginTabTitle}
+							aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'plugin-tab'}
+							aria-controls="agent-right-sidebar"
+						>
+							{pluginTabIcon}
+						</button>
+					) : null}
 				</div>
 			) : null}
 
