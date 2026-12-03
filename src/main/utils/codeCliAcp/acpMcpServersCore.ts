@@ -7,8 +7,16 @@
  * - 缺关键字段的配置直接跳过，避免生成无效声明。
  */
 
-import type { AcpMcpServer } from '../../../shared/types/codeCliAcp';
+import type { AcpMcpNameValue, AcpMcpServer } from '../../../shared/types/codeCliAcp';
 import type { McpServerConfig } from '../aiRuntime/mcp/types';
+
+// info 对象键值转 ACP wire 数组（schema 必填，空对象输出空数组）
+function toNameValueList(input: Record<string, string> | undefined): AcpMcpNameValue[] {
+  if (!input) {
+    return [];
+  }
+  return Object.entries(input).map(([name, value]) => ({ name, value }));
+}
 
 /**
  * 判断 MCP server 是否随 ACP 会话下发（会话声明与启动窗口共用唯一规则）
@@ -42,12 +50,12 @@ export function buildAcpMcpServers(configs: readonly McpServerConfig[]): AcpMcpS
       if (!command) {
         continue;
       }
+      const env = toNameValueList(config.env);
       servers.push({
         name: config.name,
-        type: 'stdio',
         command,
         args: config.args ?? [],
-        ...(config.env && Object.keys(config.env).length > 0 ? { env: config.env } : {}),
+        env,
       });
       continue;
     }
@@ -55,13 +63,12 @@ export function buildAcpMcpServers(configs: readonly McpServerConfig[]): AcpMcpS
     if (!url) {
       continue;
     }
+    const headers = toNameValueList(config.headers);
     servers.push({
       name: config.name,
       type: config.transport === 'sse' ? 'sse' : 'http',
       url,
-      ...(config.headers && Object.keys(config.headers).length > 0
-        ? { headers: config.headers }
-        : {}),
+      headers,
     });
   }
   return servers;

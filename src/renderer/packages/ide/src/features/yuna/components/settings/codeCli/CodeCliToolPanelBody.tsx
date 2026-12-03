@@ -1,10 +1,15 @@
 // info 编码 CLI 面板展开体组件（版本状态卡 + 连接对账警示条 + 供应商配置区 + 弹窗簇）
 // info 差异：下载源条与 CustomToolManager 全局块移至设置页全局区（Task 11 接线）
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Popover } from 'antd';
 import { PlusOutlined, QuestionCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
 import type { ToolViewModel } from '../../../hooks/codeCli/panel/toolViewModel.types';
+import {
+  useCodeCliAcpAdapterInstall,
+  useCodeCliAcpAdapterStatus,
+  type AcpAdapterState,
+} from '../../../apis/codeCliAcp';
 import { CLI_TOOL_PROTOCOL_REQUIREMENT } from './cliTools';
 import { CodeCliPanelDialogs } from './CodeCliPanelDialogs';
 import { ConfigList } from './ConfigList';
@@ -12,7 +17,7 @@ import { VersionStatusCard } from './VersionStatusCard';
 import { CodeCliAcpSwitch } from './CodeCliAcpSwitch';
 import { useAntdStatic } from './useAntdStatic';
 import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
-import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../shared/data/presets/codeCliTools';
+import { CODE_CLI_TOOL_PRESET_MAP, isAcpFirstBatchCli } from '../../../../../../../../../shared/data/presets/codeCliTools';
 
 import {
   AddProviderButton,
@@ -70,8 +75,52 @@ export function CodeCliToolPanelBody({ vm, containerEl }: CodeCliToolPanelBodyPr
       return false;
     }
     const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as keyof typeof CODE_CLI_TOOL_PRESET_MAP];
-    return Boolean(preset?.acp);
+    return Boolean(preset?.acp) && isAcpFirstBatchCli(toolId);
   }, []);
+  // info 是否 adapter 型且属于首批开放范围
+  const hasAcpAdapter = useMemo(() => {
+    const preset = CODE_CLI_TOOL_PRESET_MAP[vm.activeMeta.id as keyof typeof CODE_CLI_TOOL_PRESET_MAP];
+    return Boolean(
+      preset?.acp?.kind === 'adapter' && isAcpFirstBatchCli(vm.activeMeta.id),
+    );
+  }, [vm.activeMeta.id]);
+  // info adapter 状态（设置卡展示/重试）
+  const [adapterState, setAdapterState] = useState<AcpAdapterState | undefined>(undefined);
+  const [, fetchAdapterStatus] = useCodeCliAcpAdapterStatus();
+  const [, fetchAdapterInstall] = useCodeCliAcpAdapterInstall();
+  // info 面板打开时拉取 adapter 实际安装状态
+  useEffect(() => {
+    if (!hasAcpAdapter) {
+      setAdapterState(undefined);
+      return;
+    }
+    let cancelled = false;
+    void fetchAdapterStatus({ data: { cliId: vm.activeMeta.id } })
+      .then((res) => {
+        if (!cancelled) {
+          setAdapterState(res.data?.state);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAdapterState({ status: 'not-installed' });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchAdapterStatus, hasAcpAdapter, vm.activeMeta.id]);
+  // info 手动安装/修复 adapter
+  const handleInstallAdapter = useCallback(async () => {
+    const res = await fetchAdapterInstall({ data: { cliId: vm.activeMeta.id } });
+    const payload = res.data;
+    if (payload?.state) {
+      setAdapterState(payload.state);
+    }
+    if (payload?.error) {
+      message.error(payload.error.message);
+    }
+  }, [fetchAdapterInstall, message, vm.activeMeta.id]);
   // info 模型供应商功能说明内容（hover 展示，数字排列功能点与优缺点）
   const providerIntroContent = (
     <ProviderPopover>
@@ -146,6 +195,8 @@ export function CodeCliToolPanelBody({ vm, containerEl }: CodeCliToolPanelBodyPr
           enabled={vm.acpEnabled}
           acpAvailable={isAcpCapableTool(vm.activeMeta.id)}
           onToggle={vm.onToggleAcp}
+          adapter={hasAcpAdapter ? adapterState : undefined}
+          onInstallAdapter={hasAcpAdapter ? handleInstallAdapter : undefined}
         />
 
         {vm.connectionMismatch && (

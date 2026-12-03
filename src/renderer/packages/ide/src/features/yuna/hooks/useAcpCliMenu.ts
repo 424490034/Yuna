@@ -2,7 +2,7 @@
 // info 输出 Composer 二级选择器的菜单项（禁用原因引导文案直达对应设置）
 
 import { useMemo } from 'react';
-import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../shared/data/presets/codeCliTools';
+import { CODE_CLI_TOOL_PRESET_MAP, isAcpFirstBatchCli } from '../../../../../../../shared/data/presets/codeCliTools';
 import type { CodeCli, CodeCliConfigs, CodeCliToolState } from '../../../../../../../shared/types/codeCli';
 import { readToolState } from './codeCli/panel/useCliPanelPure';
 
@@ -51,6 +51,8 @@ export function useAcpCliMenu(input: {
       if (!preset) continue;
       const acp = preset.acp;
       if (!acp) continue;
+      // info 首批仅开放 Claude/OpenCode，其余 ACP preset 保留但不进菜单
+      if (!isAcpFirstBatchCli(preset.id)) continue;
       const toolId = preset.id;
       const state = configs[toolId] ?? EMPTY_STATE;
       const installed = isInstalled(readToolState(toolId, configs));

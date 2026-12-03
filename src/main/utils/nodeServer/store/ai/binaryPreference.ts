@@ -5,7 +5,7 @@ import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';
 import { CodeCliStore } from './codeCli';
 import type { CustomToolDefinition } from '../../../../../shared/types/binary';
-import type { CodeCliToolState } from '../../../../../shared/types/codeCli';
+import type { CodeCliAcpAdapterState, CodeCliToolState } from '../../../../../shared/types/codeCli';
 
 // info 数据库行结构（单行 id=1 存 JSON）
 interface BinaryPreferenceRow {
@@ -40,6 +40,21 @@ export function mergeAcpEnabled(
     installStatus: 'not-installed',
   };
   return { ...toolStates, [name]: { ...base, acpEnabled: enabled } };
+}
+
+// info 合并 per-tool ACP adapter 状态（纯函数，避免与 acpEnabled 写交叉覆盖）
+export function mergeAcpAdapterState(
+  toolStates: Record<string, CodeCliToolState>,
+  name: string,
+  adapter: CodeCliAcpAdapterState,
+): Record<string, CodeCliToolState> {
+  const existing = toolStates[name];
+  const base: CodeCliToolState = existing ?? {
+    providers: {},
+    current: null,
+    installStatus: 'not-installed',
+  };
+  return { ...toolStates, [name]: { ...base, acpAdapter: adapter } };
 }
 
 // info 校验 parse 结果（顶层对象 + 字段类型），非法返回 null
@@ -161,6 +176,18 @@ class BinaryPreferenceStoreClass extends ListModel {
   async getAcpEnabled(name: string): Promise<boolean> {
     const states = await this.getToolStates();
     return states[name]?.acpEnabled === true;
+  }
+
+  // info 写单工具 ACP adapter 状态（与 acpEnabled 同走写队列，字段级合并）
+  async setAcpAdapterState(
+    name: string,
+    adapter: CodeCliAcpAdapterState,
+  ): Promise<void> {
+    await this.enqueueWrite(async () => {
+      const data = await this.query();
+      const toolStates = mergeAcpAdapterState(data.toolStates, name, adapter);
+      await this.save({ ...data, toolStates });
+    });
   }
 
   // info patch 编辑（只更新传入字段）

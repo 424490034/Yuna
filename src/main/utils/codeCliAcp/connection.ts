@@ -40,12 +40,13 @@ const TERMINAL_WAIT_TIMEOUT_MS = 30 * 60_000;
 // info 单行缓冲硬上限（字节）：超长未换行数据按连接失效收敛，防内存无界增长
 const MAX_LINE_BUFFER_BYTES = 64 * 1024 * 1024;
 
-// info [acp-timing] 临时插桩：阶段耗时日志（归因首字延迟用，验证完成后整体移除）
+// info [acp-timing] 阶段耗时日志（仅 YUNA_ACP_TIMING=1 时输出）
 const acpTimingLog = (stage: string, extra?: string): void => {
+  if (process.env.YUNA_ACP_TIMING !== '1') return;
   // eslint-disable-next-line no-console
   console.warn(`[acp-timing] ${new Date().toISOString()} ${stage}${extra ? ` ${extra}` : ''}`);
 };
-// info [acp-timing] 临时插桩：阶段起止耗时测量（返回结束打点函数）
+// info [acp-timing] 阶段起止耗时测量（返回结束打点函数）
 const acpTimingStart = (stage: string): (() => void) => {
   const startedAt = Date.now();
   return () => acpTimingLog(stage, `+${Date.now() - startedAt}ms`);
@@ -206,7 +207,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
   // info 请求表：id → resolver（initialize/newSession/loadSession 共用）
   const pendingRequests = new Map<
     number | string,
-    { resolve: (v: unknown) => void; reject: (e: Error) => void }
+    { method: string; resolve: (v: unknown) => void; reject: (e: Error) => void }
   >();
   // info 回合表：请求 id → resolve（stopReason 即终止）
   const pendingPrompts = new Map<number | string, { resolve: (r: { stopReason: string }) => void; reject: (e: Error) => void }>();
@@ -283,6 +284,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         }, timeoutMs);
       }
       pendingRequests.set(id, {
+        method,
         resolve: (v) => {
           if (timer) clearTimeout(timer);
           resolve(v as T);
@@ -515,6 +517,11 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         pendingPrompts.delete(msg.id);
         inFlightPrompt = false;
         if (msg.error) {
+          // info [acp-timing] 保留 JSON-RPC 错误详情（仅 YUNA_ACP_TIMING=1 时输出）
+          if (process.env.YUNA_ACP_TIMING === '1') {
+            // eslint-disable-next-line no-console
+            console.warn('[acp-timing] prompt:error', JSON.stringify(msg.error));
+          }
           prompt.reject(new Error(msg.error.message));
         } else {
           const r = (msg.result ?? {}) as { stopReason?: string };
@@ -526,6 +533,11 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       if (pending) {
         pendingRequests.delete(msg.id);
         if (msg.error) {
+          // info [acp-timing] 保留 JSON-RPC 错误详情（仅 YUNA_ACP_TIMING=1 时输出）
+          if (process.env.YUNA_ACP_TIMING === '1') {
+            // eslint-disable-next-line no-console
+            console.warn(`[acp-timing] request:error ${pending.method}`, JSON.stringify(msg.error));
+          }
           pending.reject(new Error(msg.error.message));
         } else {
           pending.resolve(msg.result);

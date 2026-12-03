@@ -271,7 +271,11 @@ export function buildLaunchEnv(
       // info 与配置写入一致：Claude 二进制自行追加 /v1/messages，启动 env 同样去掉末尾 /v1
       if (resolved.baseUrl)
         env.ANTHROPIC_BASE_URL = withoutTrailingApiVersion(resolved.baseUrl);
-      if (model) env.ANTHROPIC_MODEL = model;
+      if (model) {
+        env.ANTHROPIC_MODEL = model;
+        // info 自定义模型加入 SDK 可选模型列表，避免 adapter 对未知模型发起 5s 探针校验导致启动超时
+        env.ANTHROPIC_CUSTOM_MODEL_OPTION = model;
+      }
       break;
     case CodeCli.OPENAI_CODEX:
       if (resolved.apiKey) env.OPENAI_API_KEY = resolved.apiKey;

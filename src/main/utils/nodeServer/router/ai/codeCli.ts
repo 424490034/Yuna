@@ -42,6 +42,8 @@ import {
   acpCloseHandler,
   acpDeleteSessionHandler,
   acpSetEnabledHandler,
+  acpAdapterStatusHandler,
+  acpAdapterInstallHandler,
   acpStateHandler,
   acpHandshakeCatalogHandler,
 } from '../../server/ai/codeCli';
@@ -89,6 +91,8 @@ export default {
   [NodeIPCServerUrl.CodeCliAcpClose]: acpCloseHandler,
   [NodeIPCServerUrl.CodeCliAcpDeleteSession]: acpDeleteSessionHandler,
   [NodeIPCServerUrl.CodeCliAcpSetEnabled]: acpSetEnabledHandler,
+  [NodeIPCServerUrl.CodeCliAcpAdapterStatus]: acpAdapterStatusHandler,
+  [NodeIPCServerUrl.CodeCliAcpAdapterInstall]: acpAdapterInstallHandler,
   [NodeIPCServerUrl.CodeCliAcpState]: acpStateHandler,
   [NodeIPCServerUrl.CodeCliAcpHandshake]: acpHandshakeCatalogHandler,
 };
