@@ -11,6 +11,7 @@
  *   - bundle 缓存命中时无新注册差集，回落首次激活记录的模块 id
  */
 import {
+  evaluateDshModuleGraph,
   getDshPluginModule,
   installDshModuleLoader,
   listDshPluginModuleIds,
@@ -79,17 +80,23 @@ export async function activateDshClientModule(
       error: loaded.error ?? 'dsh-client-load-failed',
     };
   }
+  // info 官方 __DSH_BOOT__ 图语义：bundle 源码求值只完成 factory 注册，图在此统一求值
+  //      （require 可跨模块懒解析，求值顺序不再约束插件 bundle 的模块引用关系）
+  const graphFailures = evaluateDshModuleGraph();
   // info 差集定位本次求值自注册的模块 id；缓存命中时回落首次记录
   const freshModuleId = listDshPluginModuleIds().find((id) => !before.has(id));
   const moduleId = freshModuleId ?? dshModuleIdByPluginId.get(pluginId);
   if (!moduleId) {
-    recordActivation(pluginId, { ok: false, error: 'dsh-module-not-registered', registeredSlots: [] });
+    // info 图求值失败时把原因并入错误（插件 bundle 的 require 缺失等可见可查）
+    const graphReason = graphFailures.map((item) => `${item.id}: ${item.reason}`).join('；');
+    const message = graphReason ? `dsh-module-not-registered (${graphReason})` : 'dsh-module-not-registered';
+    recordActivation(pluginId, { ok: false, error: message, registeredSlots: [] });
     return {
       ok: false,
       registeredSlots: [],
       unsupportedSlots: [],
       disposers: [],
-      error: 'dsh-module-not-registered',
+      error: message,
     };
   }
   dshModuleIdByPluginId.set(pluginId, moduleId);

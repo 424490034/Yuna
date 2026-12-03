@@ -1,10 +1,12 @@
 /**
  * dshModuleRegistry — DSH 客户端 bundle 的模块壳（渲染层）。
  *
- * DSH 生态插件 client bundle 以 `window.__ModuleLoader__.load({id, factory})` 自注册，
- * factory(require) 以 CJS 风格按模块 id 取宿主共享依赖。本模块在 bundle 求值前
- * 安装模块壳与 require 表，使插件 bundle 与宿主共享同一份 React / react-dom /
- * primitives 实现（无重复打包、无多实例 React）。
+ * 对齐官方 __DSH_BOOT__ 模块图语义（块2）：宿主先收全模块图，再统一求值——
+ * `window.__ModuleLoader__.load({id, factory})` 仅注册 factory（不立即求值），
+ * 调用方在 bundle 源码求值完毕后调用 `evaluateDshModuleGraph()` 统一求值。
+ * 图内 require 解析顺序：宿主共享依赖 → 图内已求值模块 → 图内待求值模块
+ * （按需递归求值，循环依赖按 CJS 语义返回未完成引用）。这使插件 bundle
+ * 可以 require 其他模块（官方 client 模块、其他插件模块）而不受注册顺序约束。
  *
  * 口径：
  *   - 安装幂等：已有 __ModuleLoader__ 时不覆盖
@@ -28,7 +30,7 @@ interface DshModuleLoadSpec {
 
 /** DSH 模块壳形态（window.__ModuleLoader__） */
 interface DshModuleLoader {
-  /** 注册并立即求值一个插件客户端模块 */
+  /** 注册一个插件客户端模块（官方图语义：仅注册不立即求值） */
   load: (spec: DshModuleLoadSpec) => void;
 }
 
@@ -47,8 +49,11 @@ declare global {
   }
 }
 
-/** 已注册的插件客户端模块（id → 导出） */
+/** 已求值的插件客户端模块（id → 导出；求值期间预置部分导出 holder 作循环依赖引用） */
 const dshModules = new Map<string, unknown>();
+
+/** 待求值的模块图（id → factory，注册顺序保持） */
+const pendingFactories = new Map<string, DshModuleLoadSpec['factory']>();
 
 /** 宿主共享依赖 require 表 */
 const sharedModules: Readonly<Record<string, unknown>> = {
@@ -66,13 +71,43 @@ const sharedModules: Readonly<Record<string, unknown>> = {
   '@deepseek-ai/dsh-client-connection': {},
 };
 
-/** CJS 风格 require：按模块 id 取宿主共享依赖 */
+/** CJS 风格 require：共享依赖 → 图内模块（按需递归求值，循环依赖返回未完成引用） */
 const dshRequire = (moduleId: string): unknown => {
   if (Object.prototype.hasOwnProperty.call(sharedModules, moduleId)) {
     return sharedModules[moduleId];
   }
+  if (dshModules.has(moduleId)) {
+    return dshModules.get(moduleId);
+  }
+  const factory = pendingFactories.get(moduleId);
+  if (factory) {
+    evaluateModule(moduleId, factory);
+    return dshModules.get(moduleId);
+  }
   throw new Error(`dsh-module-not-found: ${moduleId}`);
 };
+
+/** 求值单个模块（CJS 循环依赖语义：求值前预置部分导出 holder，进行中的 require 返回同一引用） */
+function evaluateModule(id: string, factory: DshModuleLoadSpec['factory']): void {
+  if (dshModules.has(id)) {
+    return;
+  }
+  // info 预置部分导出 holder：循环依赖时对端 require 拿到同一引用（求值完成后填充）
+  const holder: Record<string, unknown> = {};
+  dshModules.set(id, holder);
+  try {
+    const exports = factory(dshRequire);
+    if (exports !== null && typeof exports === 'object') {
+      Object.assign(holder, exports);
+    } else if (exports !== undefined) {
+      holder.default = exports;
+    }
+  } catch (error) {
+    // info 求值失败：撤回 holder（激活层差集自然跳过该模块），错误上抛给图求值统计
+    dshModules.delete(id);
+    throw error;
+  }
+}
 
 /**
  * 安装 DSH 模块壳（幂等；bundle 求值前调用）
@@ -93,32 +128,62 @@ export function installDshModuleLoader(): void {
         // info 非法 load 调用直接抛错：插件缺陷应显式暴露而非静默吞掉
         throw new Error('dsh-module-load-invalid');
       }
-      const exports = spec.factory(dshRequire);
-      dshModules.set(id, exports);
+      pendingFactories.set(id, spec.factory);
     },
   };
 }
 
 /**
- * 读取已注册的 dsh 插件模块导出
+ * 统一求值当前模块图（官方 __DSH_BOOT__ 语义：图收齐后按注册序求值）
+ *
+ * 幂等：已求值模块不重跑；求值失败的模块不登记导出（激活层差集判定自然跳过）。
+ *
+ * @returns 求值失败的模块（id + 原因），失败不阻断其余模块
+ */
+export function evaluateDshModuleGraph(): Array<{ id: string; reason: string }> {
+  const failures: Array<{ id: string; reason: string }> = [];
+  for (const [id, factory] of [...pendingFactories.entries()]) {
+    pendingFactories.delete(id);
+    try {
+      evaluateModule(id, factory);
+    } catch (error) {
+      // info 单模块失败不阻断其余模块（缺依赖等插件缺陷，激活层按差集跳过）
+      failures.push({ id, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return failures;
+}
+
+/**
+ * 读取已求值的 dsh 插件模块导出
  *
  * @param id bundle 自报的模块 id
- * @returns 模块导出；未注册为 undefined
+ * @returns 模块导出；未求值为 undefined
  */
 export function getDshPluginModule(id: string): unknown {
   return dshModules.get(id.trim());
 }
 
 /**
- * 列出全部已注册的 dsh 插件模块 id（激活差集判定用）
+ * 列出全部已求值的 dsh 插件模块 id（激活差集判定用）
  *
- * @returns 模块 id 列表（注册顺序）
+ * @returns 模块 id 列表（求值顺序）
  */
 export function listDshPluginModuleIds(): string[] {
   return [...dshModules.keys()];
 }
 
-/** 测试用：清空已注册模块（window 壳保留，重装幂等） */
+/**
+ * 列出待求值的模块 id（注册顺序；诊断用）
+ *
+ * @returns 模块 id 列表
+ */
+export function listPendingDshModuleIds(): string[] {
+  return [...pendingFactories.keys()];
+}
+
+/** 测试用：清空全部模块状态（window 壳保留，重装幂等） */
 export function resetDshModulesForTest(): void {
   dshModules.clear();
+  pendingFactories.clear();
 }
