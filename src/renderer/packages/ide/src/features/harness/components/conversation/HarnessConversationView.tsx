@@ -14,6 +14,8 @@ import {
 	type LocalSentEntry,
 } from '../../hooks/useHarnessConversationTimeline';
 import { readConvState, writeConvState } from '../../hooks/useHarnessViewState';
+import { useHarnessGates } from '../../hooks/useHarnessGates';
+import { HarnessGateCards } from './HarnessGateCards';
 import { TimelineRow } from './HarnessTimelineRow';
 import { openWorkspaceFileRel } from '../../utils/openWorkspaceFile';
 
@@ -52,6 +54,40 @@ export function HarnessConversationView({
 			),
 		[sessions.data?.workers],
 	);
+	/** 工单 → 标题映射（门来源标注用） */
+	const ticketTitleById = useMemo(
+		() =>
+			new Map(
+				(sessions.data?.workers ?? []).flatMap((worker) =>
+					worker.ticketId && worker.ticketTitle
+						? [[worker.ticketId, worker.ticketTitle] as const]
+						: [],
+				),
+			),
+		[sessions.data?.workers],
+	);
+	/** 线程 → 显示名（门来源标注：调度助理 / 工单标题） */
+	const threadLabelOf = useCallback(
+		(threadId: string) => {
+			for (const [ticketId, workerThreadId] of workerThreadById) {
+				if (workerThreadId === threadId) {
+					return ticketTitleById.get(ticketId) ?? threadId;
+				}
+			}
+			return '调度助理';
+		},
+		[workerThreadById, ticketTitleById],
+	);
+	/** 门轮询线程集合（orchestrator + 全部 worker 真实线程） */
+	const gateThreadIds = useMemo(() => {
+		const ids = orchestratorThreadId ? [orchestratorThreadId] : [];
+		for (const threadId of workerThreadById.values()) {
+			ids.push(threadId);
+		}
+		return ids;
+	}, [orchestratorThreadId, workerThreadById]);
+	/** 挂起交互门（审批/提问/错误上限等；复用 IDE 门快照通道） */
+	const { gates, refresh: refreshGates } = useHarnessGates(shell, gateThreadIds);
 	/** orchestrator 会话（复用侧边会话栈：消息 + 流式，不经全局 store） */
 	const chat = useSideConversationChat({
 		shell,
@@ -164,6 +200,11 @@ export function HarnessConversationView({
 						/>
 					))
 				)}
+				<HarnessGateCards
+					gates={gates}
+					threadLabelOf={threadLabelOf}
+					onRefresh={refreshGates}
+				/>
 				{chat.isStreaming ? (
 					<div className="harness-conv-streaming" role="status">
 						{chat.liveStream.text ? (

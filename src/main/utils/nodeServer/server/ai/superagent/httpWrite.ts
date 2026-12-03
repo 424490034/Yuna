@@ -374,47 +374,6 @@ function intakeHumanTrigger(
 }
 
 /**
- * POST /ai/superagent/tickets/:id/answer
- * 回答工单澄清问题：把回答作为人工 Trigger 投回提问 Thread，经订阅扇出直投该工单并唤醒 worker
- * （worker 下一轮 report 记录 answers 后清除 attention 语义不变）。
- * @param props 请求
- * @returns 回答结果
- */
-export async function answerTicketAction(
-  props: LogicFuncProps<unknown, unknown>,
-): Promise<{ answered: true; triggerId: string }> {
-  const runtime = getSuperAgentRuntime();
-  const id = param(props, 'id');
-  const payload = body<{ text?: string }>(props);
-  const text = typeof payload?.text === 'string' ? payload.text.trim() : '';
-  if (!id) {
-    throw createNotFound('unknownTicket');
-  }
-  if (!text) {
-    throw createSuperAgentError('emptyRequest', 'Answer text is required');
-  }
-  const ticket = runtime.domain.getTicket(id);
-  if (!ticket) {
-    throw createNotFound('unknownTicket');
-  }
-  if (ticket.ended) {
-    throw createSuperAgentError('ticketEnded', 'Ticket has ended');
-  }
-  if (!ticket.attention) {
-    throw createSuperAgentError('noQuestion', 'Ticket has no question waiting for a person');
-  }
-  // info 回答投回提问所在的 Thread：提问未指定来源时回落 harness 主会话 Thread
-  const question = ticket.attention;
-  const askerTrigger = question.triggerId ? runtime.store.getTrigger(question.triggerId) : undefined;
-  const threadKey = askerTrigger?.threadKey ?? 'ide:thread:harness-console';
-  const outcome = intakeHumanTrigger(runtime, threadKey, text, {
-    answersAttention: question.id,
-    surface: 'harness',
-  });
-  return { answered: true, triggerId: outcome.triggerId };
-}
-
-/**
  * POST /ai/superagent/policy-sync/:id
  * @param props 请求
  * @returns 策略分片

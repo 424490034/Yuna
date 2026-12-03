@@ -1525,8 +1525,6 @@ export enum NodeIPCServerUrl {
   // info Super-agent 管理面板：工单动作
   SuperAgentTicketRetry = '/ai/superagent/tickets/:id/retry',
   SuperAgentTicketStop = '/ai/superagent/tickets/:id/stop',
-  // info 回答工单澄清问题（经摄入扇出回提问 Thread 唤醒 worker）
-  SuperAgentTicketAnswer = '/ai/superagent/tickets/:id/answer',
   SuperAgentExecutorPause = '/ai/superagent/executor/pause',
   // info Super-agent 管理面板：Trigger / Thread 动作
   SuperAgentTriggerHuman = '/ai/superagent/triggers/human',

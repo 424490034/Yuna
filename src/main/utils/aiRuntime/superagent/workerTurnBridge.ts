@@ -35,7 +35,8 @@ function workerSystemPrompt(ticketId: string, directory: string): string {
     '你可以使用常规工作工具读取、检索、编辑文件并执行命令完成这个工单。',
     '另有六个工单工具：orchestrator_read / orchestrator_ack / orchestrator_report /',
     'orchestrator_trigger_handback / orchestrator_thread_follow / orchestrator_thread_unrelated。',
-    '不要向人提问表单，也不要做界面呈现：需要人决定时用 orchestrator_report 的 human_action 提问。',
+    '不要用 orchestrator_report 的 human_action 代替提问：需要用户决策或补充输入时，用 ask 工具发起简短表单（本轮会挂起等待用户在 Harness 窗口答复，答复后继续执行）。',
+    'human_action 仅用于报告「正在等待外部因素」等非交互状态说明。',
     '开始实质性工作前先用 orchestrator_ack 确认原始请求；完成后用 orchestrator_report 报 ready。',
     '若请求超出本工单范围，用 orchestrator_trigger_handback 交回，并报 dropped。',
   ].join('\n');
@@ -89,8 +90,11 @@ export const dispatchHeadlessWorkerTurn: DispatchWorkerTurn = async (input) => {
     }
 
     // info 工具集以渠道专属工具集注入，无头策略保证只有这六个工具可用
+    // info 适用范围勾选 Harness 时在静态提示后追加当前生效人设（工作目录为 worker 工作区键）
     setHeadlessTurnPolicy(sendThreadId, {
-      systemPromptOverride: workerSystemPrompt(ticketId, directory),
+      systemPromptOverride:
+        workerSystemPrompt(ticketId, directory) +
+        (await (await import('./personaSection')).buildHarnessPersonaSection(directory || undefined)),
       channelTools: toAiToolSet(tools),
       suppressAutoContinuation: true,
     });
@@ -134,6 +138,8 @@ export const dispatchHeadlessWorkerTurn: DispatchWorkerTurn = async (input) => {
         },
       } as never,
       timeoutMs: 30 * 60_000,
+      // info 门策略 hold：审批/提问不再自动拒绝，挂起等待 harness 窗口按 threadId 快照呈现并提交
+      gatePolicy: 'hold',
     });
 
     // info 标记外部宿主线程：worker 的后台结果暂存到下一轮，不自动开轮

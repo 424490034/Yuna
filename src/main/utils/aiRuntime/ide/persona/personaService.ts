@@ -19,6 +19,7 @@ import { ensureLibraryPersonas } from './personaLibrarySeed';
 import { defaultPersonaStore, type PersonaStore } from './personaStore';
 import type {
   EffectivePersona,
+  PersonaApplyScopes,
   PersonaLibraryId,
   PersonaConfig,
   PersonaFileName,
@@ -449,29 +450,33 @@ export async function writePersonaFile(
 }
 
 /**
- * 读取非 IDE 运行时跟随开关
+ * 读取人设适用范围
  * @param deps 服务依赖
- * @returns 是否跟随
+ * @returns 适用范围
  */
-export async function isFollowOtherRuntimesEnabled(
+export async function getPersonaApplyScopes(
   deps: PersonaServiceDeps = defaultDeps(),
-): Promise<boolean> {
+): Promise<PersonaApplyScopes> {
   const registry = await ensureReady(deps);
-  return registry.followOtherRuntimes;
+  return registry.applyScopes;
 }
 
 /**
- * 设置非 IDE 运行时跟随开关
- * @param enabled 是否跟随
+ * 设置人设适用范围
+ * @param scopes 适用范围
  * @param deps 服务依赖
  */
-export async function setFollowOtherRuntimes(
-  enabled: boolean,
+export async function setPersonaApplyScopes(
+  scopes: PersonaApplyScopes,
   deps: PersonaServiceDeps = defaultDeps(),
 ): Promise<void> {
   const registry = await ensureReady(deps);
   const next = cloneRegistry(registry);
-  next.followOtherRuntimes = enabled;
+  next.applyScopes = {
+    ide: scopes.ide === true,
+    harness: scopes.harness === true,
+    runtimes: scopes.runtimes === true,
+  };
   await persistRegistry(deps, next);
 }
 

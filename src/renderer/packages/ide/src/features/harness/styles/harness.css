@@ -1531,78 +1531,19 @@
   display: block;
 }
 
-/* 澄清互动卡：提问正文 + 输入 + 发送（对话流内可回答） */
-.harness-clarify {
+/* 挂起交互门行：来源标注 + IDE 复用卡片 */
+.harness-conv-row.is-gate {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 4px;
   padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--void-accent) 35%, transparent);
-  border-radius: var(--void-radius-sm);
-  background: color-mix(in srgb, var(--void-accent) 6%, var(--void-bg-1));
-}
-
-.harness-clarify-tag {
-  font-size: var(--void-font-size-xs);
-  font-weight: var(--void-font-weight-semibold);
-  color: var(--void-accent);
-}
-
-.harness-clarify.is-answered {
-  border-color: color-mix(in srgb, var(--void-status-success) 35%, transparent);
-}
-
-.harness-clarify.is-answered .harness-clarify-tag {
-  color: var(--void-status-success);
-}
-
-.harness-clarify-q {
-  color: var(--void-fg-0);
-  font-size: var(--void-font-size-sm);
-  line-height: 1.5;
-  word-break: break-word;
-}
-
-.harness-clarify-form {
-  display: flex;
-  gap: 6px;
-}
-
-.harness-clarify-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 4px 8px;
-  border: 1px solid var(--void-border-soft);
-  border-radius: var(--void-radius-sm);
-  background: var(--void-bg-0);
-  color: var(--void-fg-0);
-  font-size: var(--void-font-size-sm);
-}
-
-.harness-clarify-input:focus {
-  outline: none;
-  border-color: var(--void-accent);
-}
-
-.harness-clarify-send {
-  flex: 0 0 auto;
-  padding: 4px 12px;
-  border: 1px solid var(--void-border-soft);
+  border: 1px solid color-mix(in srgb, var(--void-accent) 30%, transparent);
   border-radius: var(--void-radius-sm);
   background: var(--void-bg-1);
-  color: var(--void-fg-0);
-  font-size: var(--void-font-size-xs);
-  cursor: pointer;
 }
 
-.harness-clarify-send:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.harness-clarify-error {
-  color: var(--void-status-danger);
+.harness-gate-source {
+  color: var(--void-fg-3);
   font-size: var(--void-font-size-xs);
 }
 

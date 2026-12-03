@@ -1,7 +1,7 @@
 /**
  * Harness 对话视图事件卡：引擎事件 → 时间线窄条卡片
  * 决策卡（开工单/未开工单 + 理由）、工单进度卡（阶段徽标 + 执行会话展开）、
- * 澄清互动卡（human_action 提问 → 对话流回答）、结果卡、健康/错误行
+ * 提问历史行（等待回答非交互展示；真正交互载体是 ask 表单门卡）、结果卡、健康/错误行
  */
 import type { EngineEventDto } from '../../../../../../../../shared/ide/superagent/dto';
 import {
@@ -9,7 +9,6 @@ import {
 	type SaReason,
 } from '../../../../../../../../shared/ide/superagent/codes';
 import type { YunaShellAPI } from '../../../yuna/types/yunaShell';
-import { HarnessClarifyCard } from './HarnessClarifyCard';
 import { HarnessWorkerSessionPanel } from './HarnessWorkerSessionPanel';
 
 /** 事件卡属性 */
@@ -160,7 +159,7 @@ export function HarnessEventCard({
 			</div>
 		);
 	}
-	// info 工单进度卡：报告状态徽标 + 摘要 + 提问（澄清互动卡）+ 执行会话展开
+	// info 工单进度卡：报告状态徽标 + 摘要 + 提问历史行 + 执行会话展开
 	if (event.kind === 'ticket-updated') {
 		const state = asString(payload, 'state');
 		const question = asString(payload, 'question');
@@ -177,7 +176,7 @@ export function HarnessEventCard({
 					expanded={expanded}
 					onToggle={onToggle ?? (() => undefined)}
 				/>
-				{question ? <HarnessClarifyCard ticketId={event.subject} question={question} /> : null}
+				{question ? <span className="harness-evcard-sub">提问：{question}</span> : null}
 			</div>
 		);
 	}

@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
+  PersonaApplyScopes,
   PersonaConfigShape,
   PersonaEffectiveState,
   PersonaFileSet,
@@ -86,8 +87,8 @@ export interface UseAgentPersonasResult {
   } | null>;
   /** 写入人设文件 */
   writeFile: (id: string, file: keyof PersonaFileSet, content: string) => Promise<boolean>;
-  /** 设置非 IDE 跟随开关 */
-  setFollowOtherRuntimes: (enabled: boolean) => Promise<boolean>;
+  /** 设置人设适用范围 */
+  setApplyScopes: (scopes: PersonaApplyScopes) => Promise<boolean>;
   /** 设置 ST 总开关 */
   setStCompat: (enabled: boolean) => Promise<boolean>;
   /** 读取当前工作区生效人设 */
@@ -296,10 +297,10 @@ export function useAgentPersonas(
     [mutate],
   );
 
-  /** 设置非 IDE 跟随开关 */
-  const setFollowOtherRuntimes = useCallback(
-    async (enabled: boolean): Promise<boolean> => {
-      const result = await mutate('settings:agentPersonaSetFollowOtherRuntimes', { enabled });
+  /** 设置人设适用范围 */
+  const setApplyScopes = useCallback(
+    async (scopes: PersonaApplyScopes): Promise<boolean> => {
+      const result = await mutate('settings:agentPersonaSetApplyScopes', { ...scopes });
       return result.ok === true;
     },
     [mutate],
@@ -360,7 +361,7 @@ export function useAgentPersonas(
       clearThreadOverride,
       getPersona,
       writeFile,
-      setFollowOtherRuntimes,
+      setApplyScopes,
       setStCompat,
       getEffective,
     }),
@@ -381,7 +382,7 @@ export function useAgentPersonas(
       clearThreadOverride,
       getPersona,
       writeFile,
-      setFollowOtherRuntimes,
+      setApplyScopes,
       setStCompat,
       getEffective,
     ],

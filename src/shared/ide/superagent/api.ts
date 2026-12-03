@@ -74,11 +74,6 @@ export interface SuperAgentApi {
   'POST tickets/:id/retry': { response: { retried: true } };
   /** 停止工单（撤回授权） */
   'POST tickets/:id/stop': { body?: { reason?: string }; response: { stopped: true } };
-  /** 回答工单澄清问题（经摄入路径投回提问 Thread，由订阅扇出唤醒 worker） */
-  'POST tickets/:id/answer': {
-    body: { text: string };
-    response: { answered: true; triggerId: string };
-  };
   /** 暂停 / 恢复处理 */
   'POST executor/pause': { body: { paused: boolean }; response: { paused: boolean } };
 
