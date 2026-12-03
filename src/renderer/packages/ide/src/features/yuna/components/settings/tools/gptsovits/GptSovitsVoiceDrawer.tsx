@@ -138,6 +138,8 @@ export function GptSovitsVoiceDrawer(props: GptSovitsVoiceDrawerProps) {
     const file = picked.data?.path;
     if (picked.data?.ok && file) {
       setRefAudio(file);
+      // info 选择参考音频后默认用文件名（去扩展名）覆盖参考台词
+      setPromptText(baseName(file).replace(/\.[^.]+$/, ''));
     }
   }, [pick, t]);
 
