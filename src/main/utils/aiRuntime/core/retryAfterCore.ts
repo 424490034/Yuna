@@ -33,6 +33,12 @@ const WILL_RESET_AT_PATTERN =
 // info 中文 "将在 2026-09-01 09:44:51 重置"
 const CN_RESET_AT_PATTERN = /将在\s*([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})\s*重置/;
 const RESET_AT_PATTERNS: readonly RegExp[] = [WILL_RESET_AT_PATTERN, CN_RESET_AT_PATTERN];
+// info 标签化 body 值："retry-after": "5" / "retry-after": "2030-..."
+const TAGGED_RETRY_AFTER_PATTERN = /"?retry-after"?\s*:\s*"?([^"\s,}]+)"?/i;
+// info "rests until 2030-..." / "resets until ..."（含 ISO-8601）
+const RESTS_UNTIL_PATTERN = /(?:rests|resets?)\s+until\s+"?([^"\s,}]+)"?/i;
+// info body 中独立出现的 ISO-8601 时间戳
+const ISO_STAMP_PATTERN = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g;
 
 /** 返回 provider 声明的无时区重置戳偏移（无声明返回 undefined，交由默认 UTC 解析） */
 export function resolveNaiveResetTimezoneOffset(provider: string | undefined): string | undefined {
@@ -63,21 +69,86 @@ function parseRetryAfterMsHeader(value: string | undefined): number | undefined 
   return Math.ceil(ms);
 }
 
-// info Retry-After：数值秒（×1000）或 HTTP 日期（到点之差）
-function parseRetryAfterHeader(value: string | undefined): number | undefined {
-  if (!value) return undefined;
+// info 月份名 → 两位月份（RFC 850 归一用）
+const HTTP_MONTHS: Readonly<Record<string, string>> = {
+  jan: '01',
+  feb: '02',
+  mar: '03',
+  apr: '04',
+  may: '05',
+  jun: '06',
+  jul: '07',
+  aug: '08',
+  sep: '09',
+  oct: '10',
+  nov: '11',
+  dec: '12',
+};
+
+// info RFC 850：Sunday, 06-Nov-94 08:49:37 GMT
+const RFC850_PATTERN =
+  /^[A-Za-z]+,\s+(\d{2})-([A-Za-z]{3})-(\d{2})\s+(\d{2}:\d{2}:\d{2})\s+GMT$/i;
+// info asctime：Sun Nov  6 08:49:37 1994（无时区，RFC 9110 视为 GMT）
+const ASCTIME_PATTERN =
+  /^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}:\d{2}:\d{2})\s+(\d{4})$/;
+
+/** 将 2 位年份归一为 4 位（>=70 视为 19xx，否则 20xx） */
+function expandTwoDigitYear(value: string): number {
+  const year = Number.parseInt(value, 10);
+  return year >= 70 ? 1900 + year : 2000 + year;
+}
+
+/**
+ * 解析 RFC 9110 三种 HTTP-date 为 epoch 毫秒（asctime 无时区按 GMT）
+ *
+ * @param value 日期文本
+ * @returns epoch 毫秒；无法解析返回 undefined
+ */
+export function parseHttpDateMs(value: string): number | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const rfc850 = RFC850_PATTERN.exec(trimmed);
+  if (rfc850) {
+    const month = HTTP_MONTHS[rfc850[2].toLowerCase()];
+    if (month) {
+      const normalized = `${expandTwoDigitYear(rfc850[3])}-${month}-${rfc850[1]}T${rfc850[4]}Z`;
+      const parsed = Date.parse(normalized);
+      return Number.isNaN(parsed) ? undefined : parsed;
+    }
+  }
+  const asctime = ASCTIME_PATTERN.exec(trimmed);
+  if (asctime) {
+    const month = HTTP_MONTHS[asctime[1].toLowerCase()];
+    if (month) {
+      const day = asctime[2].padStart(2, '0');
+      const normalized = `${asctime[4]}-${month}-${day}T${asctime[3]}Z`;
+      const parsed = Date.parse(normalized);
+      return Number.isNaN(parsed) ? undefined : parsed;
+    }
+  }
+  // info IMF-fixdate 与 ISO-8601 交给引擎解析
+  const parsed = Date.parse(trimmed);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+/** 解析 Retry-After 值（数值秒或 HTTP-date）为相对毫秒 */
+function parseRetryAfterValueMs(value: string): number | undefined {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
   const numeric = Number(trimmed);
   if (Number.isFinite(numeric)) {
     return numeric <= 0 ? undefined : Math.ceil(numeric * 1000);
   }
-  const dateMs = Date.parse(trimmed);
-  if (!Number.isNaN(dateMs)) {
-    const delay = dateMs - Date.now();
-    return delay > 0 ? Math.ceil(delay) : undefined;
-  }
-  return undefined;
+  const dateMs = parseHttpDateMs(trimmed);
+  if (dateMs === undefined) return undefined;
+  const delay = dateMs - Date.now();
+  return delay > 0 ? Math.ceil(delay) : undefined;
+}
+
+// info Retry-After：数值秒（×1000）或 HTTP 日期（到点之差）
+function parseRetryAfterHeader(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  return parseRetryAfterValueMs(value);
 }
 
 // info x-ratelimit-reset[-ms]：小值为增量，大值按纪元 ms/s 换算为到点之差
@@ -167,6 +238,11 @@ export interface ResetHintOptions {
 export function extractResetStampMs(body: string | undefined, options?: ResetHintOptions): number | undefined {
   if (!body) return undefined;
   let longest: number | undefined;
+  /** 正值参与最长竞争 */
+  const consider = (delta: number | undefined): void => {
+    if (delta === undefined || delta <= 0) return;
+    if (longest === undefined || delta > longest) longest = delta;
+  };
   for (const pattern of RESET_AT_PATTERNS) {
     const match = pattern.exec(body);
     if (!match?.[1]) continue;
@@ -175,9 +251,30 @@ export function extractResetStampMs(body: string | undefined, options?: ResetHin
     const configuredOffset = options?.naiveResetTimezoneOffset;
     const suffix = hasOffset ? '' : (configuredOffset ?? DEFAULT_NAIVE_RESET_OFFSET);
     const parsed = Date.parse(`${normalized}${suffix}`);
-    if (Number.isNaN(parsed) || parsed <= Date.now()) continue;
-    const delta = parsed - Date.now();
-    if (longest === undefined || delta > longest) longest = delta;
+    if (Number.isNaN(parsed)) continue;
+    consider(parsed - Date.now());
+  }
+  // info 标签化 retry-after body 值（秒数或日期）
+  const tagged = TAGGED_RETRY_AFTER_PATTERN.exec(body);
+  if (tagged?.[1]) {
+    consider(parseRetryAfterValueMs(tagged[1]));
+  }
+  // info "rests until <ISO>" 语义
+  const restsUntil = RESTS_UNTIL_PATTERN.exec(body);
+  if (restsUntil?.[1]) {
+    consider(relativeFromDate(restsUntil[1]));
+  }
+  // info body 中独立 ISO-8601 时间戳
+  for (const match of body.matchAll(ISO_STAMP_PATTERN)) {
+    consider(relativeFromDate(match[0]));
   }
   return longest;
+}
+
+/** 日期文本 → 相对现在的毫秒数（已过期返回 undefined） */
+function relativeFromDate(value: string): number | undefined {
+  const parsed = parseHttpDateMs(value);
+  if (parsed === undefined) return undefined;
+  const delta = parsed - Date.now();
+  return delta > 0 ? Math.ceil(delta) : undefined;
 }

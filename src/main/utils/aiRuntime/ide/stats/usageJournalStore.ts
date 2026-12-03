@@ -23,6 +23,7 @@ import {
   withStatsStoreLock,
   type StatsStoreLockOptions,
 } from './statsStoreLock';
+import { createAsyncSingleton, type AsyncSingleton } from './statsSingletonCore';
 
 /** 存储选项 */
 export interface UsageJournalStoreOptions {
@@ -181,6 +182,9 @@ export function createUsageJournalStore(options: UsageJournalStoreOptions): Usag
 /** 同路径存储实例表 */
 const storeRegistry = new Map<string, UsageJournalStore>();
 
+/** 同路径异步单例表（并发初始化只触发一次） */
+const asyncStoreRegistry = new Map<string, AsyncSingleton<UsageJournalStore>>();
+
 /**
  * 获取（或创建）指定文件的账本存储
  *
@@ -198,7 +202,26 @@ export function getUsageJournalStore(file: string): UsageJournalStore {
   return created;
 }
 
+/**
+ * 异步获取（或创建）指定文件的账本存储
+ *
+ * 并发调用共享同一个初始化 Promise，避免重复建实例。
+ *
+ * @param file 账本文件路径
+ * @returns 共享存储实例
+ */
+export function getUsageJournalStoreAsync(file: string): Promise<UsageJournalStore> {
+  const key = path.resolve(file);
+  let singleton = asyncStoreRegistry.get(key);
+  if (!singleton) {
+    singleton = createAsyncSingleton(async () => getUsageJournalStore(key));
+    asyncStoreRegistry.set(key, singleton);
+  }
+  return singleton.get();
+}
+
 /** 重置存储实例表（测试用） */
 export function resetUsageJournalStoresForTest(): void {
   storeRegistry.clear();
+  asyncStoreRegistry.clear();
 }

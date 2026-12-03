@@ -28,15 +28,44 @@ export function emptyCostRow(currency: PriceCurrency): CostDashboardRow {
     total: 0,
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     turnCount: 0,
+    aiuNano: null,
   };
 }
 
+/** 累加事件到行的入参 */
+export interface AccumulateCostRowInput {
+  /** 目标行 */
+  row: CostDashboardRow;
+  /** 事件费用 */
+  cost: EventCost;
+  /** 事件 token 分项 */
+  tokens: CostTokenBuckets;
+  /** 事件 AI credits（缺失=未知） */
+  aiuNano?: number;
+}
+
+/** 出现畸形 aiuNano 的行（该行合计固定为 null） */
+const poisonedAiuRows = new WeakSet<CostDashboardRow>();
+
+/** 累加一行 AI credits（NULL=未知，不被 0 覆盖） */
+function accumulateAiuNano(row: CostDashboardRow, value: number | undefined): void {
+  if (value === undefined) {
+    return;
+  }
+  if (!Number.isFinite(value) || value < 0) {
+    poisonedAiuRows.add(row);
+    row.aiuNano = null;
+    return;
+  }
+  if (poisonedAiuRows.has(row)) {
+    return;
+  }
+  row.aiuNano = row.aiuNano === null ? value : row.aiuNano + value;
+}
+
 /** 累加事件费用与 token 到行 */
-export function accumulateCostRow(
-  row: CostDashboardRow,
-  cost: EventCost,
-  tokens: CostTokenBuckets,
-): void {
+export function accumulateCostRow(input: AccumulateCostRowInput): void {
+  const { row, cost, tokens } = input;
   row.input += cost.input;
   row.output += cost.output;
   row.cacheRead += cost.cacheRead;
@@ -48,6 +77,7 @@ export function accumulateCostRow(
   row.tokens.cacheWrite += tokens.cacheWrite;
   row.tokens.total += tokens.total;
   row.turnCount += 1;
+  accumulateAiuNano(row, input.aiuNano);
 }
 
 /** 提取事件的 token 明细（输入按未缓存口径） */

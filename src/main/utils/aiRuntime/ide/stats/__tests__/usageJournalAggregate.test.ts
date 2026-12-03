@@ -39,6 +39,7 @@ describe('usageJournalAggregate', () => {
       cacheWriteTokens: 0,
       totalTokens: 0,
       costTotal: 0,
+      aiuNano: null,
     });
     expect(result.byModel).toEqual([]);
     expect(result.byPurpose).toEqual([]);
@@ -110,6 +111,31 @@ describe('usageJournalAggregate', () => {
     expect(result.byDay.map((row) => row.day)).toEqual(['2026-01-01', '2026-01-02']);
     expect(result.byDay[0]).toMatchObject({ requests: 2, inputTokens: 11, outputTokens: 3 });
     expect(result.byDay[1]).toMatchObject({ requests: 1, inputTokens: 20 });
+  });
+
+  it('aiuNano 缺省为 null（未知），显式 0 为有效 0', () => {
+    const unknown = aggregateUsageJournal([{ at: 1, modelId: 'm', input: 1 }]);
+    expect(unknown.total.aiuNano).toBeNull();
+    const zero = aggregateUsageJournal([{ at: 1, modelId: 'm', aiuNano: 0 }]);
+    expect(zero.total.aiuNano).toBe(0);
+    expect(zero.byModel[0]?.aiuNano).toBe(0);
+  });
+
+  it('多记录 aiuNano 求和，畸形值使合计为 null 但保留请求数', () => {
+    const valid = aggregateUsageJournal([
+      { at: 1, modelId: 'a', aiuNano: 436_590_000 },
+      { at: 2, modelId: 'b', aiuNano: 6_790_000 },
+    ]);
+    expect(valid.total.aiuNano).toBe(443_380_000);
+    expect(valid.total.requests).toBe(2);
+
+    const malformed = aggregateUsageJournal([
+      { at: 1, modelId: 'a', aiuNano: 436_590_000 },
+      { at: 2, modelId: 'b', aiuNano: Number.NaN },
+      { at: 3, modelId: 'c', aiuNano: -1 },
+    ]);
+    expect(malformed.total.aiuNano).toBeNull();
+    expect(malformed.total.requests).toBe(3);
   });
 
   it('记录可转 rollup 事实并按小时聚合', () => {

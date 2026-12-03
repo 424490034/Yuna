@@ -176,7 +176,7 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
     const purpose = normalizeUsagePurpose(event.purpose);
     /** provider key 归一 */
     const providerId = event.providerId?.trim() ?? '';
-    accumulateCostRow(totals, cost, tokens);
+    accumulateCostRow({ row: totals, cost, tokens, aiuNano: event.aiuNano });
 
     /** 日桶 */
     const dayKey = formatLocalDayKey(new Date(event.at));
@@ -185,14 +185,44 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
       day = { ...emptyCostRow(ctx.currency), dayKey };
       dayMap.set(dayKey, day);
     }
-    accumulateCostRow(day, cost, tokens);
+    accumulateCostRow({ row: day, cost, tokens, aiuNano: event.aiuNano });
 
-    accumulateCostRow(ensureBucketRow(weekMap, event.at, 'week', ctx.currency), cost, tokens);
-    accumulateCostRow(ensureBucketRow(monthMap, event.at, 'month', ctx.currency), cost, tokens);
-    accumulateCostRow(ensureModelRow(modelMap, event, ctx.currency), cost, tokens);
-    accumulateCostRow(ensureProviderRow(providerMap, providerId, ctx.currency), cost, tokens);
-    accumulateCostRow(ensurePurposeRow(purposeMap, purpose, kind, ctx.currency), cost, tokens);
-    accumulateCostRow(ensureKindRow(kindMap, kind, ctx.currency), cost, tokens);
+    accumulateCostRow({
+      row: ensureBucketRow(weekMap, event.at, 'week', ctx.currency),
+      cost,
+      tokens,
+      aiuNano: event.aiuNano,
+    });
+    accumulateCostRow({
+      row: ensureBucketRow(monthMap, event.at, 'month', ctx.currency),
+      cost,
+      tokens,
+      aiuNano: event.aiuNano,
+    });
+    accumulateCostRow({
+      row: ensureModelRow(modelMap, event, ctx.currency),
+      cost,
+      tokens,
+      aiuNano: event.aiuNano,
+    });
+    accumulateCostRow({
+      row: ensureProviderRow(providerMap, providerId, ctx.currency),
+      cost,
+      tokens,
+      aiuNano: event.aiuNano,
+    });
+    accumulateCostRow({
+      row: ensurePurposeRow(purposeMap, purpose, kind, ctx.currency),
+      cost,
+      tokens,
+      aiuNano: event.aiuNano,
+    });
+    accumulateCostRow({
+      row: ensureKindRow(kindMap, kind, ctx.currency),
+      cost,
+      tokens,
+      aiuNano: event.aiuNano,
+    });
 
     /** 单价按 provider + 模型首次命中记录（避免逐事件重复解析目录） */
     const priceKey = `${providerId}\u0000${event.modelId}`;
@@ -223,6 +253,11 @@ export function buildCostDashboard(input: CostDashboardInput): CostDashboardResu
       cacheWrite: cost.cacheWrite,
       total: cost.total,
       tokens,
+      // info 缺失或畸形均按未知（null），不得降级为 0
+      aiuNano:
+        event.aiuNano !== undefined && Number.isFinite(event.aiuNano) && event.aiuNano >= 0
+          ? event.aiuNano
+          : null,
     });
   }
 

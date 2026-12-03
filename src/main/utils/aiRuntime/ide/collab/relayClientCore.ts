@@ -19,6 +19,11 @@ import {
   type CollabRelayOutbound,
   type CollabRelayRole,
 } from './relayProtocolCore';
+import {
+  RELAY_RETRY_BASE_MS,
+  RELAY_RETRY_MAX_MS,
+  RelayRetry,
+} from './relayRetryCore';
 
 /** relay 配置 */
 export interface CollabRelayConfig {
@@ -114,11 +119,11 @@ export interface CollabRelayClientEvents {
   onOpen?: (isReconnect: boolean) => void;
 }
 
-/** 重连基础退避毫秒 */
-export const RELAY_RECONNECT_BASE_MS = 500;
+/** 重连基础退避毫秒（1s 起） */
+export const RELAY_RECONNECT_BASE_MS = RELAY_RETRY_BASE_MS;
 
-/** 重连最大退避毫秒 */
-export const RELAY_RECONNECT_MAX_MS = 15_000;
+/** 重连最大退避毫秒（30s 封顶） */
+export const RELAY_RECONNECT_MAX_MS = RELAY_RETRY_MAX_MS;
 
 /** 校验 relay 配置；空 URL 表示未启用 */
 export function normalizeRelayConfig(input: { url?: unknown; token?: unknown }): CollabResult<CollabRelayConfig | undefined> {
@@ -173,7 +178,7 @@ export class CollabRelayClient {
   private closed = false;
   private binding: CollabRelayRoomBinding | null = null;
   private events: CollabRelayClientEvents = {};
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly reconnectRetry = new RelayRetry();
   private reconnectAttempts = 0;
   private hasConnectedOnce = false;
   private hostId: string | null = null;
@@ -234,7 +239,7 @@ export class CollabRelayClient {
 
   /** 本轮是否处于重连计时中 */
   get reconnecting(): boolean {
-    return this.reconnectTimer !== null;
+    return this.reconnectRetry.pending;
   }
 
   /** 转发协作帧；有房间密钥时 AES-GCM 密封，relay 只看到密文 */
@@ -596,32 +601,24 @@ export class CollabRelayClient {
     }
   }
 
-  /** 安排有界退避重连 */
+  /** 安排有界退避重连（共享 RelayRetry：1s 起、30s 封顶、±25% 抖动） */
   private scheduleReconnect(): void {
-    if (this.closed || this.reconnectTimer) {
+    if (this.closed || this.reconnectRetry.pending) {
       return;
     }
     this.setStatus('reconnecting');
-    const delay = Math.min(RELAY_RECONNECT_BASE_MS * 2 ** this.reconnectAttempts, RELAY_RECONNECT_MAX_MS);
+    const attempt = this.reconnectAttempts;
     this.reconnectAttempts += 1;
-    const timer = setTimeout(() => {
-      this.reconnectTimer = null;
+    this.reconnectRetry.schedule(attempt, () => {
       if (!this.closed) {
         this.openSocket(true);
       }
-    }, delay);
-    if (typeof timer.unref === 'function') {
-      timer.unref();
-    }
-    this.reconnectTimer = timer;
+    });
   }
 
   /** 清除重连计时器 */
   private clearReconnectTimer(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.reconnectRetry.clear();
   }
 
   /** 更新状态并通知 */
