@@ -1,0 +1,222 @@
+/**
+ * summaryWindowBudgetCore — 摘要分窗折叠的预算与装箱纯核心（无 IO、无 SDK 依赖）
+ *
+ * 口径：输出预算未配置时取 reserve 的 0.8 且封顶 MAX_SUMMARY_TOKENS；显式配置受模型输出上限钳制。
+ * 输入预算为窗口 0.8 减输出预算；溢出新预算 = 携带摘要 token + max(最小输入窗口, 已发送一半)。
+ * 装箱按消息边界切窗；单窗快路径整段只计量一次；单条超大不丢条；分隔符膨胀回退到真正 fit 的结尾。
+ */
+
+/** 摘要输入窗口缺失时的兜底窗口（token） */
+export const DEFAULT_SUMMARY_INPUT_WINDOW_TOKENS = 200_000;
+/** 溢出重试的最小输入窗口上限（token） */
+export const MIN_SUMMARY_INPUT_TOKENS = 16_384;
+/** 摘要输出硬上限（token） */
+export const MAX_SUMMARY_TOKENS = 16_384;
+
+/** 摘要预算设置 */
+export interface SummaryBudgetSettings {
+  /** 摘要模型上下文窗口（非正数按默认窗口兜底） */
+  contextWindowTokens: number;
+  /** 有效预留（用于推导默认输出预算） */
+  reserveTokens: number;
+  /** 设置/调用显式 summaryMaxTokens（未设置传 undefined） */
+  configuredSummaryMaxTokens?: number;
+  /** 摘要模型输出硬上限 */
+  modelMaxOutputTokens?: number;
+}
+
+/** 摘要输出预算结论 */
+export interface SummaryOutputBudget {
+  /** 本摘要请求输出 token 预算 */
+  maxTokens: number;
+  /** 预算来源：default=按 reserve 推导；configured=显式配置 */
+  source: 'default' | 'configured';
+}
+
+/** 溢出重试预算入参 */
+export interface OverflowInputBudgetInput {
+  /** 已携带的摘要 token */
+  carriedTokens: number;
+  /** 本窗已发送 token */
+  sentTokens: number;
+  /** 最小输入窗口 */
+  minInputTokens: number;
+}
+
+/** 分窗装箱入参 */
+export interface PackSummaryWindowInput<T> {
+  /** 全量消息（不被修改） */
+  items: readonly T[];
+  /** 本窗起点（已消费条数） */
+  start: number;
+  /** 本窗预算（已扣除携带摘要） */
+  budgetTokens: number;
+  /** 序列化函数（调用方注入，保持摘要渲染口径唯一） */
+  serialize: (items: readonly T[]) => string;
+  /** token 计量函数（摘要模型口径） */
+  countTokens: (text: string) => number;
+  /** 逐条 token 缓存（跨窗复用；长度须与 items 一致） */
+  itemTokens?: readonly number[];
+  /** 单窗快路径：首窗且预算充足时先整段序列化一次 */
+  fastPath?: boolean;
+}
+
+/** 分窗装箱结论 */
+export interface PackedSummaryWindow<T> {
+  /** 本窗消息 */
+  items: T[];
+  /** 本窗起点 */
+  start: number;
+  /** 本窗终点（下一条未消费下标） */
+  end: number;
+  /** 本窗序列化文本 */
+  text: string;
+  /** 本窗 token */
+  tokens: number;
+  /** 是否在预算内 */
+  fits: boolean;
+  /** 回传更新后的逐条 token 缓存 */
+  itemTokens: number[];
+}
+
+/** 正数有限数值守卫 */
+function isPositiveFinite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/** 解析摘要输出预算：显式配置优先且只受模型输出上限钳制；缺省取 reserve 的 0.8 并封顶 */
+export function resolveSummaryOutputBudget(settings: SummaryBudgetSettings): SummaryOutputBudget {
+  const configured = settings.configuredSummaryMaxTokens;
+  if (isPositiveFinite(configured)) {
+    const modelCap = isPositiveFinite(settings.modelMaxOutputTokens)
+      ? settings.modelMaxOutputTokens
+      : configured;
+    return {
+      maxTokens: Math.max(1, Math.min(Math.floor(configured), Math.floor(modelCap))),
+      source: 'configured',
+    };
+  }
+  const reserve = isPositiveFinite(settings.reserveTokens) ? settings.reserveTokens : 0;
+  return {
+    maxTokens: Math.max(1, Math.min(Math.floor(reserve * 0.8), MAX_SUMMARY_TOKENS)),
+    source: 'default',
+  };
+}
+
+/** 解析摘要输入总预算（对话 + 携带摘要合计，下限 1） */
+export function resolveSummaryInputBudget(
+  contextWindowTokens: number,
+  outputTokens: number,
+): number {
+  const window =
+    contextWindowTokens > 0 ? contextWindowTokens : DEFAULT_SUMMARY_INPUT_WINDOW_TOKENS;
+  const output = outputTokens > 0 ? Math.floor(outputTokens) : 0;
+  return Math.max(1, Math.floor(window * 0.8) - output);
+}
+
+/** 解析溢出重试的最小输入窗口（不超过 MIN_SUMMARY_INPUT_TOKENS） */
+export function resolveMinSummaryInputBudget(contextWindowTokens: number): number {
+  const window =
+    contextWindowTokens > 0 ? contextWindowTokens : DEFAULT_SUMMARY_INPUT_WINDOW_TOKENS;
+  return Math.min(MIN_SUMMARY_INPUT_TOKENS, Math.max(1_024, Math.floor(window / 8)));
+}
+
+/** 解析溢出后的新输入预算：携带摘要 + max(最小窗口, 已发送一半) */
+export function resolveOverflowInputBudget(input: OverflowInputBudgetInput): number {
+  const carried = Math.max(0, Math.floor(input.carriedTokens));
+  const sent = Math.max(0, Math.floor(input.sentTokens));
+  const minInput = Math.max(0, Math.floor(input.minInputTokens));
+  return carried + Math.max(minInput, Math.floor(sent / 2));
+}
+
+/** 解析逐条 token 缓存（缺省或长度不符时逐条计算） */
+function resolveItemTokens<T>(input: PackSummaryWindowInput<T>, total: number): number[] {
+  const provided = input.itemTokens;
+  if (provided && provided.length === total) {
+    return provided.map((value) => Math.max(0, Math.floor(value)));
+  }
+  const tokens = new Array<number>(total);
+  for (let index = 0; index < total; index += 1) {
+    const text = input.serialize([input.items[index]!]);
+    tokens[index] = Math.max(0, input.countTokens(text));
+  }
+  return tokens;
+}
+
+/** 规划下一个摘要窗口（按消息边界切分，单条超大不丢条） */
+export function packSummaryWindow<T>(input: PackSummaryWindowInput<T>): PackedSummaryWindow<T> {
+  const total = input.items.length;
+  const start = Math.max(0, Math.min(Math.floor(input.start), total));
+  const budget = Math.max(0, Math.floor(input.budgetTokens));
+  // info 已消费完：返回空窗口
+  if (start >= total) {
+    return {
+      items: [],
+      start,
+      end: start,
+      text: '',
+      tokens: 0,
+      fits: true,
+      itemTokens: input.itemTokens ? [...input.itemTokens] : [],
+    };
+  }
+  // info 单窗快路径：整段只序列化并计量一次，fit 即返回
+  if (input.fastPath === true && start === 0) {
+    const fastText = input.serialize(input.items);
+    const fastTokens = Math.max(0, input.countTokens(fastText));
+    if (fastTokens <= budget) {
+      return {
+        items: [...input.items],
+        start,
+        end: total,
+        text: fastText,
+        tokens: fastTokens,
+        fits: true,
+        itemTokens: input.itemTokens ? [...input.itemTokens] : [],
+      };
+    }
+  }
+  const itemTokens = resolveItemTokens(input, total);
+  // info 逐条累加候选结尾
+  let end = start;
+  let sum = 0;
+  while (end < total) {
+    const tokens = itemTokens[end]!;
+    if (sum + tokens > budget) {
+      break;
+    }
+    sum += tokens;
+    end += 1;
+  }
+  // info 单条即超预算：不丢条，返回 not fits 交由上层截断
+  if (end === start) {
+    const single = input.items[start]!;
+    const singleText = input.serialize([single]);
+    return {
+      items: [single],
+      start,
+      end: start + 1,
+      text: singleText,
+      tokens: Math.max(0, input.countTokens(singleText)),
+      fits: false,
+      itemTokens,
+    };
+  }
+  let text = input.serialize(input.items.slice(start, end));
+  let tokens = Math.max(0, input.countTokens(text));
+  // info 分隔符膨胀：回退到真正 fit 的消息边界（至少保留一条）
+  while (tokens > budget && end > start + 1) {
+    end -= 1;
+    text = input.serialize(input.items.slice(start, end));
+    tokens = Math.max(0, input.countTokens(text));
+  }
+  return {
+    items: input.items.slice(start, end),
+    start,
+    end,
+    text,
+    tokens,
+    fits: tokens <= budget,
+    itemTokens,
+  };
+}
