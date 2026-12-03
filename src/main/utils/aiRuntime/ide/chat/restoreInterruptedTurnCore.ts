@@ -273,6 +273,25 @@ export function buildRestoredSubagentsNotice(ids: readonly string[]): string | n
 }
 
 /**
+ * 构造隐藏重放抑制通知：声明这些工具调用已在上一轮启动、结果未知，禁止重新发起。
+ * @param ids 已启动且禁止重放的调用 id
+ * @returns 通知文本；无 id 返回 null
+ */
+export function buildReplayGuardNotice(ids: readonly string[]): string | null {
+  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) {
+    return null;
+  }
+  return [
+    '<system-notice>',
+    '应用在上一轮工具调用执行期间退出。以下工具调用已启动但结果未知：',
+    ...uniqueIds.map((id) => `- ${id}`),
+    '请勿重新发起或重放这些调用；如需结果，先依据现有状态判断，不要重复执行可能产生副作用的操作。',
+    '</system-notice>',
+  ].join('\n');
+}
+
+/**
  * 从结构化载荷提取「已启动但结果未知」的工具调用 id（检查点写入侧使用）。
  * 已回填结果的调用无需重放，只有 result 为空的调用属于必须禁止重放的批次。
  * @param structured 结构化载荷
@@ -497,4 +516,71 @@ export function buildInterruptedTurnRestorePlan(
     restoredSubagentIds,
     restoredSubagentsNotice,
   };
+}
+
+/** 恢复期待追加消息的产出原因（观测/测试用） */
+export type RestoredTurnEmissionKind = 'record' | 'restored-subagents' | 'replay-guard';
+
+/** 恢复期待追加消息（display=false 表示仅模型可见、渲染层隐藏） */
+export interface RestoredTurnEmission {
+  /** 角色 */
+  role: 'user' | 'assistant';
+  /** 正文 */
+  content: string;
+  /** assistant 失败状态（仅 record） */
+  status?: 'failed';
+  /** 是否在渲染层展示：false 仅注入模型上下文 */
+  display?: boolean;
+  /** 产出原因 */
+  kind: RestoredTurnEmissionKind;
+}
+
+/**
+ * 把恢复计划展开为待追加消息：失败记录 + 隐藏子代理通知 + 隐藏重放抑制通知。
+ * 重放抑制使用 suppressedToolCallIds，确保该集合在真实恢复路径生效（不依赖未被消费的 salvage 动作）。
+ *
+ * @param plan 恢复计划
+ * @returns 待追加消息序列（无动作/过期计划返回空）
+ */
+export function buildInterruptedTurnRestoreEmissions(
+  plan: InterruptedTurnRestorePlan,
+): RestoredTurnEmission[] {
+  // info 仅有效恢复或二次恢复产出消息；过期检查点（无动作且非重复）不注入任何内容
+  if (plan.actions.length === 0 && !plan.duplicate) {
+    return [];
+  }
+  const emissions: RestoredTurnEmission[] = [];
+  // info 失败记录只落一次（plan.record 在重复计划中为 null，隐式对应 restore-record 动作）
+  if (plan.actions.includes('restore-record') && plan.record) {
+    emissions.push({
+      role: 'assistant',
+      content: plan.record.content,
+      status: 'failed',
+      kind: 'record',
+    });
+  }
+  // info 消费 restored-subagents 动作：二次恢复（动作已清空）按 duplicate 补齐隐藏通知
+  const emitSubagents =
+    plan.actions.includes('restored-subagents') || plan.duplicate;
+  if (emitSubagents && plan.restoredSubagentsNotice) {
+    emissions.push({
+      role: 'user',
+      content: plan.restoredSubagentsNotice,
+      display: false,
+      kind: 'restored-subagents',
+    });
+  }
+  // info 已启动批次禁止重放：把抑制集合显式注入模型上下文，避免机械重发
+  if (!plan.replayToolsAllowed) {
+    const guard = buildReplayGuardNotice(plan.suppressedToolCallIds);
+    if (guard) {
+      emissions.push({
+        role: 'user',
+        content: guard,
+        display: false,
+        kind: 'replay-guard',
+      });
+    }
+  }
+  return emissions;
 }

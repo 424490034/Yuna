@@ -345,6 +345,39 @@ describe('DshAutoCompaction', () => {
     expect(deps.onNotice).not.toHaveBeenCalled();
   });
 
+  // info 测试用例: 签名内容拒绝优先于溢出归类（同文案本应命中溢出）
+  it('签名内容拒绝不触发 dsh 溢出压缩', async () => {
+    const deps = createDeps();
+    const compaction = new DshAutoCompaction(deps);
+
+    compaction.handleTurnError(
+      new Error(
+        '400 immutable latest thinking content was modified; input is too long for requested model',
+      ),
+      'anthropic-messages',
+    );
+    await flushAsync();
+
+    expect(deps.runCompact).not.toHaveBeenCalled();
+    expect(deps.onNotice).not.toHaveBeenCalled();
+  });
+
+  // info 测试用例: 非 anthropic 协议不套用签名拒绝，同文案仍按溢出恢复
+  it('非 anthropic 协议不套用签名拒绝', async () => {
+    const deps = createDeps();
+    const compaction = new DshAutoCompaction(deps);
+
+    compaction.handleTurnError(
+      new Error(
+        '400 immutable latest thinking content was modified; input is too long for requested model',
+      ),
+      'openai-responses',
+    );
+    await flushAsync();
+
+    expect(deps.runCompact).toHaveBeenCalledTimes(1);
+  });
+
   // info 测试用例: dispose 后不再派发
   it('dispose 后不再派发', async () => {
     const deps = createDeps({

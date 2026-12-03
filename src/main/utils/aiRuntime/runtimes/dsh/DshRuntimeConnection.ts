@@ -722,8 +722,9 @@ export class DshRuntimeConnection {
       case 'error': {
         const message = reason.error.message.trim() || 'dsh agent turn failed';
         this.input.emit.emitError(new Error(message));
-        // info 错误归类为上下文溢出时触发恢复压缩（backstop）
-        this.maintenance.handleTurnError(new Error(message));
+        // info 错误归类：签名内容拒绝短路，其余按上下文溢出触发恢复压缩（backstop）；
+        // info 透传原始错误与协议，与 IDE 主链同口径判定签名拒绝
+        this.maintenance.handleTurnError(reason.error, this.input.injection.api);
         return;
       }
       default:

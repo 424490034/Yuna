@@ -141,6 +141,8 @@ export type ChatMessage = {
 	status?: 'failed' | 'aborted';
 	/** 本轮思考纯文本（历史折叠块数据源；缺省=该轮无思考或旧数据） */
 	thinking?: string;
+	/** 是否在渲染层展示（false=仅注入模型上下文的隐藏通知；缺省 true） */
+	display?: boolean;
 	/** 失败轮结构化错误信息（实时事件携带；界面据此渲染状态码/可重试元信息） */
 	error?: ChatMessageErrorInfo;
 	/** Present on v2 user messages. When set, `parts` is the source of truth for

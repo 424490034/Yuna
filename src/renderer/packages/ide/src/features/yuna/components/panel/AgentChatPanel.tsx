@@ -655,7 +655,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		onFeedback: onQueueActionFeedback,
 	});
 	const chatVisiblePersistedMessages = useMemo(
-		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
+		() =>
+			filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById).filter(
+				(message) => message.display !== false
+			),
 		[persistedMessages, agentSession?.agentsById]
 	);
 	// info 可参与复述折叠的子代理回复（失败/中止不参与，异常说明必须保持可见）
