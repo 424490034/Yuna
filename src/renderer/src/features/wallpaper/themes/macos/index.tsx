@@ -33,13 +33,13 @@ import { InternalAppWindow } from './components/InternalAppWindow';
 import { useRouteData } from '../../../../hooks/useRouteData';
 import { useGetCodeCliConfigsLite } from '../../../../apis/aiRuntime/codeCli';
 import { useProjectList } from '../../../../features/project/apis/project';
-import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
-import type {
-  CodeCli,
-  CodeCliConfigs,
-} from '../../../../../../shared/types/codeCli';
-import type { ProjectModel } from '../../../../../../main/utils/nodeServer/types/project/basicsTypes';
 import type { MacMenuItem } from './providers';
+import {
+  buildCodeCliMenuItems,
+  hasCodeCliMenuItem,
+  resolveCodeCliMenuChildren,
+  withCodeCliMenuChildren,
+} from './utils/codeCliMenu';
 
 function AppWindows() {
   const { apps } = useDesktop();
@@ -57,43 +57,6 @@ function AppWindows() {
 type MacOSThemeProps = {
   bottom: number;
 };
-
-// info 编码 CLI 二级/三级子菜单的最大滚动高度（项目多时菜单过长滚动展示）
-const CODE_CLI_SUB_MENU_MAX_HEIGHT = 450;
-
-// info 从编码 CLI 配置快照与项目列表构建已安装工具三级菜单：
-// info 每个工具下第一项为「直接打开」，其余为项目列表（在对应项目目录打开）
-function buildCodeCliMenuItems(
-  configs: CodeCliConfigs,
-  projects: ProjectModel[],
-): MacMenuItem[] {
-  return Object.entries(configs)
-    .filter(
-      ([, state]) =>
-        state &&
-        (state.installStatus === 'installed' ||
-          state.installStatus === 'installed-system'),
-    )
-    .map(([toolId]) => {
-      const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
-      return {
-        label: preset?.name ?? toolId,
-        maxHeight: CODE_CLI_SUB_MENU_MAX_HEIGHT,
-        children: [
-          {
-            label: '直接打开',
-            action: MacContextActionKeys.OpenCodeCli,
-            params: { toolId },
-          },
-          ...projects.map((project) => ({
-            label: project.projectName,
-            action: MacContextActionKeys.OpenCodeCli,
-            params: { toolId, projectId: project.id },
-          })),
-        ],
-      };
-    });
-}
 
 const MACOS_DESKTOP_SHELL_DELAY_MS = 600;
 const MACOS_DESKTOP_DOCK_DELAY_MS = 1200;
@@ -128,6 +91,7 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
   const {
     showAt,
     setItems,
+    items: currentMenuItems,
     showDesktopIcons,
     iconSize,
     macOSPerformanceMonitorEnabled,
@@ -138,8 +102,23 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
   } = useContextMenu();
   const [, fetchCodeCliConfigsLite] = useGetCodeCliConfigsLite();
   const [codeCliList, fetchProjectList] = useProjectList(500);
+  // info null 表示编码 CLI 数据尚未就绪，空数组表示已加载但没有已安装工具
   const [installedCodeCliItems, setInstalledCodeCliItems] =
-    React.useState<MacMenuItem[]>([]);
+    React.useState<MacMenuItem[] | null>(null);
+  // info 编码 CLI 请求序号：只接受最后一次请求结果，避免慢请求覆盖新数据
+  const codeCliFetchSeqRef = React.useRef(0);
+  // info 当前菜单项镜像：异步刷新完成后判断是否仍需同步编码 CLI 子菜单
+  const currentMenuItemsRef = React.useRef(currentMenuItems);
+  currentMenuItemsRef.current = currentMenuItems;
+  // info 同步当前菜单的编码 CLI 子菜单：数据刷新后避免停留在占位内容
+  const syncOpenCodeCliMenu = useCallback(
+    (children: MacMenuItem[]) => {
+      const menuItems = currentMenuItemsRef.current;
+      if (!hasCodeCliMenuItem(menuItems)) return;
+      setItems(withCodeCliMenuChildren(menuItems, children));
+    },
+    [setItems],
+  );
   const { isPureWallpaperMode } = useDesktop();
   const { brightness } = useTheme();
   const { setDockVisible, setDockMetrics } = useDockMetrics();
@@ -150,14 +129,24 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
   } = useMacOSSettings();
 
   React.useEffect(() => {
-    // info 壁纸挂载时拉取一次已安装编码 CLI，项目列表加载完成后构建完整三级子菜单
-    void fetchCodeCliConfigsLite().then((res) => {
-      const configs = res.data?.data;
-      const projects = codeCliList.data?.list ?? [];
-      if (configs) {
-        setInstalledCodeCliItems(buildCodeCliMenuItems(configs, projects));
-      }
-    });
+    // info 壁纸挂载时预加载编码 CLI，项目列表就绪后再次补全三级项目菜单
+    const seq = ++codeCliFetchSeqRef.current;
+    void fetchCodeCliConfigsLite()
+      .then((res) => {
+        if (seq !== codeCliFetchSeqRef.current) return;
+        const configs = res.data?.data;
+        if (!configs) return;
+
+        const next = buildCodeCliMenuItems(
+          configs,
+          codeCliList.data?.list ?? [],
+        );
+        setInstalledCodeCliItems(next);
+        syncOpenCodeCliMenu(next);
+      })
+      .catch(() => {
+        // info 预加载失败保留已有缓存，下次右键刷新继续重试
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchCodeCliConfigsLite, codeCliList.data]);
 
@@ -256,13 +245,12 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
         : undefined;
 
       const rawItems = MacContextMenuData[menuKey];
-      // info 桌面右键时注入已安装编码 CLI 子菜单（children 动态生成）
+      // info 桌面右键时注入编码 CLI 子菜单：缓存优先，未就绪时给加载占位
       const srcItems =
         menuKey === MacContextMenuKeys.Desktop
-          ? rawItems.map((it) =>
-              it.label === '编码 CLI'
-                ? { ...it, children: installedCodeCliItems }
-                : it,
+          ? withCodeCliMenuChildren(
+              rawItems,
+              resolveCodeCliMenuChildren(installedCodeCliItems),
             )
           : rawItems;
       const processItems = (data: typeof srcItems): typeof srcItems => {
@@ -329,33 +317,31 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
           });
         return mapItems(data);
       };
-      const items = processItems(srcItems);
+      const menuItems = processItems(srcItems);
       showAt(
         { x: e.clientX, y: e.clientY, button: 'right', dataset },
-        items,
+        menuItems,
         MacContextMenuConfigs[menuKey],
       );
 
-      // info 后台刷新已安装编码 CLI 列表与项目列表，菜单打开时同步更新「编码 CLI」子菜单
-      void Promise.all([fetchCodeCliConfigsLite(), fetchProjectList()]).then(
-        ([cliRes, projRes]) => {
+      // info 后台刷新编码 CLI 与项目列表：先更新缓存，只在同一菜单仍打开时同步当前菜单
+      const refreshSeq = ++codeCliFetchSeqRef.current;
+      void Promise.all([fetchCodeCliConfigsLite(), fetchProjectList()])
+        .then(([cliRes, projRes]) => {
+          if (refreshSeq !== codeCliFetchSeqRef.current) return;
           const configs = cliRes.data?.data;
           const list = projRes.data?.list;
-          if (configs && Array.isArray(list)) {
-            const next = buildCodeCliMenuItems(configs, list);
-            setInstalledCodeCliItems(next);
-            setItems(
-              items.map((it) =>
-                it.label === '编码 CLI' ? { ...it, children: next } : it,
-              ),
-            );
-          }
-        },
-      );
+          if (!configs || !Array.isArray(list)) return;
+
+          const next = buildCodeCliMenuItems(configs, list);
+          setInstalledCodeCliItems(next);
+          syncOpenCodeCliMenu(next);
+        })
+        .catch(() => undefined);
     },
     [
       showAt,
-      setItems,
+      syncOpenCodeCliMenu,
       installedCodeCliItems,
       fetchCodeCliConfigsLite,
       fetchProjectList,
