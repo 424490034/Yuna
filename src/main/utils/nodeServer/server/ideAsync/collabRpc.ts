@@ -91,6 +91,12 @@ export interface IdeCollabRpcResp {
   resync?: boolean;
   /** 下一次确认游标 */
   nextCursor?: number;
+  /** 自动重加入状态（relay guest） */
+  rejoinState?: 'active' | 'exhausted';
+  /** 当前窗口已用自动重加入次数（relay guest） */
+  rejoinAttempts?: number;
+  /** 当前窗口剩余自动重加入次数（relay guest） */
+  rejoinRemaining?: number;
   /** relay 视图 */
   relay?: IdeCollabRelayView;
   /** 错误码 */
@@ -263,6 +269,9 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           frames: result.value.frames,
           resync: result.value.resync,
           nextCursor: result.value.nextCursor,
+          ...(result.value.rejoinState ? { rejoinState: result.value.rejoinState } : {}),
+          ...(result.value.rejoinAttempts !== undefined ? { rejoinAttempts: result.value.rejoinAttempts } : {}),
+          ...(result.value.rejoinRemaining !== undefined ? { rejoinRemaining: result.value.rejoinRemaining } : {}),
         };
       }
       case 'poll': {
@@ -291,6 +300,9 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           frames: result.value.frames,
           resync: result.value.resync,
           nextCursor: result.value.nextCursor,
+          ...(result.value.rejoinState ? { rejoinState: result.value.rejoinState } : {}),
+          ...(result.value.rejoinAttempts !== undefined ? { rejoinAttempts: result.value.rejoinAttempts } : {}),
+          ...(result.value.rejoinRemaining !== undefined ? { rejoinRemaining: result.value.rejoinRemaining } : {}),
         };
       }
       case 'resync': {
@@ -314,6 +326,9 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           frames: result.value.frames,
           resync: result.value.resync,
           nextCursor: result.value.nextCursor,
+          ...(result.value.rejoinState ? { rejoinState: result.value.rejoinState } : {}),
+          ...(result.value.rejoinAttempts !== undefined ? { rejoinAttempts: result.value.rejoinAttempts } : {}),
+          ...(result.value.rejoinRemaining !== undefined ? { rejoinRemaining: result.value.rejoinRemaining } : {}),
         };
       }
       case 'sweep': {

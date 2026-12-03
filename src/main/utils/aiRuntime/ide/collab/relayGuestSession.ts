@@ -17,6 +17,27 @@ import { enqueueGuestFrame } from './roomCore';
 import { CollabFrameQueue, estimateJsonBytes, type CollabQueueLimits } from './queueCore';
 import type { CollabGuestRecord } from './roomTypes';
 import { normalizeDisplayName } from './cryptoCore';
+import {
+  RELAY_SNAPSHOT_PROGRESS_TIMEOUT_MS,
+  RELAY_WELCOME_TIMEOUT_MS,
+  RelayRejoinBudget,
+  type RelayRejoinState,
+  type RelayRejoinTimers,
+} from './relayRejoinCore';
+
+/** 默认计时器（定时器不阻止进程退出） */
+const DEFAULT_REJOIN_TIMERS: RelayRejoinTimers = {
+  setTimeout: (callback, delayMs) => {
+    const timer = setTimeout(callback, delayMs);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    return timer;
+  },
+  clearTimeout: handle => {
+    clearTimeout(handle);
+  },
+};
 
 /** relay guest 加入入参 */
 export interface RelayGuestJoinInput {
@@ -38,6 +59,8 @@ export interface RelayGuestJoinInput {
   queueLimits?: CollabQueueLimits;
   /** 时间基准 */
   now?: () => number;
+  /** 计时器依赖（测试注入） */
+  timers?: RelayRejoinTimers;
 }
 
 /** relay guest 轮询结果 */
@@ -52,6 +75,12 @@ export interface RelayGuestPollResult {
   resync: boolean;
   /** 下一次确认游标 */
   nextCursor: number;
+  /** 自动重加入状态 */
+  rejoinState: RelayRejoinState;
+  /** 当前窗口已用自动重加入次数 */
+  rejoinAttempts: number;
+  /** 当前窗口剩余自动重加入次数（耗尽后为 0） */
+  rejoinRemaining: number;
 }
 
 /** relay guest 会话 */
@@ -71,12 +100,18 @@ export class CollabRelayGuestSession {
   private hostId: string | null = null;
   private droppedHostFrames = 0;
   private endedReason: string | null = null;
+  private readonly rejoinBudget = new RelayRejoinBudget();
+  private readonly timers: RelayRejoinTimers;
+  private rejoinState: RelayRejoinState = 'active';
+  private welcomeTimer: ReturnType<typeof setTimeout> | null = null;
+  private snapshotProgressTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(input: RelayGuestJoinInput) {
     this.guestId = input.guestId;
     this.roomId = input.roomId;
     this.events = input.events;
     this.now = input.now ?? (() => Date.now());
+    this.timers = input.timers ?? DEFAULT_REJOIN_TIMERS;
     this.guest = {
       guestId: input.guestId,
       displayName: normalizeDisplayName(input.displayName),
@@ -102,10 +137,7 @@ export class CollabRelayGuestSession {
     });
     this.client.setEvents({
       onOpen: isReconnect => {
-        this.sendHello();
-        if (isReconnect) {
-          this.client.requestResync(this.guest.lastSeq);
-        }
+        this.handleOpen(isReconnect);
       },
       onFrame: (frame, meta) => this.handleFrame(frame, meta),
     });
@@ -120,6 +152,16 @@ export class CollabRelayGuestSession {
   /** relay 连接状态 */
   get relayStatus(): string {
     return this.client.status;
+  }
+
+  /** 自动重加入是否已耗尽 */
+  get rejoinExhausted(): boolean {
+    return this.rejoinState === 'exhausted';
+  }
+
+  /** 当前窗口已用自动重加入次数 */
+  get rejoinAttempts(): number {
+    return this.rejoinBudget.used(this.now());
   }
 
   /** 构造房间公共视图 */
@@ -158,17 +200,22 @@ export class CollabRelayGuestSession {
     if (forceSnapshot) {
       this.chunks.clear();
       this.expectedChunkCount = null;
+      this.clearSnapshotProgressTimeout();
       this.guest.resyncRequired = true;
       this.client.requestResync(afterSeq > 0 ? afterSeq : this.guest.lastSeq);
     }
     const frames = this.guest.queue.poll().map(item => item.frame as CollabHostFrame);
     this.guest.deliveredCursor = this.guest.queue.nextCursor;
+    const rejoinAttempts = this.rejoinBudget.used(this.now());
     return {
       room: this.roomView(),
       guest: this.guest,
       frames,
       resync: this.guest.resyncRequired || this.endedReason !== null,
       nextCursor: this.guest.deliveredCursor,
+      rejoinState: this.rejoinState,
+      rejoinAttempts,
+      rejoinRemaining: this.rejoinState === 'exhausted' ? 0 : this.rejoinBudget.remaining(this.now()),
     };
   }
 
@@ -184,8 +231,9 @@ export class CollabRelayGuestSession {
     };
   }
 
-  /** 主动请求重发快照 */
+  /** 主动请求重发快照：重置自动重加入预算并恢复连接 */
   requestResync(): void {
+    this.resetRejoin();
     this.client.requestResync(this.guest.lastSeq);
   }
 
@@ -194,9 +242,137 @@ export class CollabRelayGuestSession {
     this.markAcked(this.guest.queue.ack(Math.min(cursor, this.guest.deliveredCursor)));
   }
 
-  /** 结束 guest 会话 */
+  /** 结束 guest 会话并清理全部计时器 */
   dispose(): void {
+    this.clearWelcomeTimeout();
+    this.clearSnapshotProgressTimeout();
     this.client.close();
+  }
+
+  /** 连接建立：按预算发起一次重加入，传输层重连不额外计数 */
+  private handleOpen(isReconnect: boolean): void {
+    if (this.rejoinState === 'exhausted') {
+      return;
+    }
+    if (!this.consumeRejoin()) {
+      return;
+    }
+    this.sendHello();
+    if (isReconnect) {
+      this.client.requestResync(this.guest.lastSeq);
+    }
+    this.armWelcomeTimeout();
+  }
+
+  /** 消费一次自动重加入预算；耗尽时立即停止自动重试 */
+  private consumeRejoin(): boolean {
+    if (this.rejoinBudget.tryConsume(this.now())) {
+      return true;
+    }
+    this.exhaustRejoin();
+    return false;
+  }
+
+  /** 重置自动重加入预算并恢复自动重连（用户手动重试） */
+  private resetRejoin(): void {
+    this.rejoinBudget.reset();
+    this.rejoinState = 'active';
+    this.client.resumeReconnect();
+  }
+
+  /** 预算耗尽：停止自动重试、保留重同步标记并通知订阅者 */
+  private exhaustRejoin(): void {
+    if (this.rejoinState === 'exhausted') {
+      return;
+    }
+    this.rejoinState = 'exhausted';
+    this.clearWelcomeTimeout();
+    this.clearSnapshotProgressTimeout();
+    this.chunks.clear();
+    this.expectedChunkCount = null;
+    this.guest.resyncRequired = true;
+    this.client.pauseReconnect();
+    this.deliver({
+      v: COLLAB_PROTOCOL_VERSION,
+      sessionId: this.sessionId ?? this.roomId,
+      seq: this.guest.lastSeq,
+      t: 'error',
+      code: 'rejoin-exhausted',
+      message: '自动重加入次数已达上限，请手动重新加入',
+      resync: true,
+    });
+  }
+
+  /** 启动 welcome 等待计时器 */
+  private armWelcomeTimeout(): void {
+    this.clearWelcomeTimeout();
+    this.welcomeTimer = this.timers.setTimeout(() => {
+      this.welcomeTimer = null;
+      this.handleWelcomeTimeout();
+    }, RELAY_WELCOME_TIMEOUT_MS);
+  }
+
+  /** 清除 welcome 等待计时器 */
+  private clearWelcomeTimeout(): void {
+    if (this.welcomeTimer === null) {
+      return;
+    }
+    this.timers.clearTimeout(this.welcomeTimer);
+    this.welcomeTimer = null;
+  }
+
+  /** welcome 超时：在预算内再次发起重加入 */
+  private handleWelcomeTimeout(): void {
+    if (this.rejoinState === 'exhausted' || this.client.status !== 'connected') {
+      return;
+    }
+    if (!this.consumeRejoin()) {
+      return;
+    }
+    this.sendHello();
+    this.armWelcomeTimeout();
+  }
+
+  /** 启动快照分块进度计时器 */
+  private armSnapshotProgressTimeout(): void {
+    this.clearSnapshotProgressTimeout();
+    this.snapshotProgressTimer = this.timers.setTimeout(() => {
+      this.snapshotProgressTimer = null;
+      this.handleSnapshotProgressTimeout();
+    }, RELAY_SNAPSHOT_PROGRESS_TIMEOUT_MS);
+  }
+
+  /** 清除快照分块进度计时器 */
+  private clearSnapshotProgressTimeout(): void {
+    if (this.snapshotProgressTimer === null) {
+      return;
+    }
+    this.timers.clearTimeout(this.snapshotProgressTimer);
+    this.snapshotProgressTimer = null;
+  }
+
+  /** 快照分块进度超时：丢弃半成品并在预算内请求重发 */
+  private handleSnapshotProgressTimeout(): void {
+    if (this.rejoinState === 'exhausted' || this.client.status !== 'connected') {
+      return;
+    }
+    this.chunks.clear();
+    this.expectedChunkCount = null;
+    this.guest.resyncRequired = true;
+    this.deliver({
+      v: COLLAB_PROTOCOL_VERSION,
+      sessionId: this.sessionId ?? this.roomId,
+      seq: this.guest.lastSeq,
+      t: 'error',
+      code: 'snapshot-timeout',
+      message: '快照分块进度超时，已请求重新同步',
+      resync: true,
+    });
+    if (!this.consumeRejoin()) {
+      return;
+    }
+    this.client.requestResync(this.guest.lastSeq);
+    this.armWelcomeTimeout();
   }
 
   /** 发送 hello 帧（连接建立后触发，用于 host 回发快照） */
@@ -255,11 +431,17 @@ export class CollabRelayGuestSession {
   /** 更新 guest 视图副本（仅用于元信息展示）；返回是否允许继续投递 */
   private updateReplica(frame: CollabHostFrame): boolean {
     if (frame.t === 'welcome') {
+      this.clearWelcomeTimeout();
       this.sessionId = frame.sessionId;
       this.chunks.clear();
       this.expectedChunkCount = null;
       this.expectedDigest = frame.snapshotDigest;
       this.guest.lastSeq = frame.seq;
+      if (frame.entryCount > 0) {
+        this.armSnapshotProgressTimeout();
+      } else {
+        this.clearSnapshotProgressTimeout();
+      }
       return true;
     }
     if (frame.t === 'snapshot-chunk') {
@@ -270,12 +452,16 @@ export class CollabRelayGuestSession {
       return true;
     }
     if (frame.t === 'error' && frame.resync) {
+      this.clearWelcomeTimeout();
+      this.clearSnapshotProgressTimeout();
       this.guest.resyncRequired = true;
       this.chunks.clear();
       this.expectedChunkCount = null;
       return true;
     }
     if (frame.t === 'bye') {
+      this.clearWelcomeTimeout();
+      this.clearSnapshotProgressTimeout();
       this.endedReason = frame.reason;
     }
     return true;
@@ -283,6 +469,7 @@ export class CollabRelayGuestSession {
 
   /** 收集快照块并在收齐后重建副本 */
   private acceptChunk(frame: CollabHostFrame & { t: 'snapshot-chunk' }): boolean {
+    this.clearWelcomeTimeout();
     if (this.expectedChunkCount !== null && this.expectedChunkCount !== frame.chunkCount) {
       this.chunks.clear();
       this.expectedChunkCount = null;
@@ -290,8 +477,10 @@ export class CollabRelayGuestSession {
     this.expectedChunkCount = frame.chunkCount;
     this.chunks.set(frame.chunkIndex, frame);
     if (this.chunks.size < frame.chunkCount) {
+      this.armSnapshotProgressTimeout();
       return true;
     }
+    this.clearSnapshotProgressTimeout();
     const chunks = [...this.chunks.values()].map(chunk => ({
       chunkIndex: chunk.chunkIndex,
       chunkCount: chunk.chunkCount,

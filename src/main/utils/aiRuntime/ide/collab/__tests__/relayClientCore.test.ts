@@ -3,6 +3,7 @@
  */
 import {
   CollabRelayClient,
+  RelayBackoff,
   normalizeRelayConfig,
   relayDisabledStatus,
   type RelaySocketLike,
@@ -74,5 +75,52 @@ describe('collab relay client', () => {
       throw new Error('no websocket');
     });
     expect(client.connect()).toBe('unsupported');
+  });
+});
+
+describe('RelayBackoff', () => {
+  /** 采集调度延迟的假定时器 */
+  function createDelayHarness(random: () => number): {
+    delays: number[];
+    deps: {
+      setTimeout: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+      clearTimeout: (handle: ReturnType<typeof setTimeout>) => void;
+      random: () => number;
+    };
+  } {
+    const delays: number[] = [];
+    return {
+      delays,
+      deps: {
+        setTimeout: (_callback: () => void, delayMs: number) => {
+          delays.push(delayMs);
+          return delays.length as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimeout: (_handle: ReturnType<typeof setTimeout>) => undefined,
+        random,
+      },
+    };
+  }
+
+  it('attempt 递增且抖动落在 ±25% 区间', () => {
+    const low = createDelayHarness(() => 0);
+    const lowBackoff = new RelayBackoff(low.deps);
+    lowBackoff.schedule(0, () => undefined);
+    lowBackoff.schedule(1, () => undefined);
+    lowBackoff.schedule(2, () => undefined);
+    expect(low.delays).toEqual([750, 1_500, 3_000]);
+
+    const high = createDelayHarness(() => 1);
+    const highBackoff = new RelayBackoff(high.deps);
+    highBackoff.schedule(0, () => undefined);
+    highBackoff.schedule(1, () => undefined);
+    expect(high.delays).toEqual([1_250, 2_500]);
+  });
+
+  it('maxMs 覆盖本次退避上限', () => {
+    const harness = createDelayHarness(() => 0.5);
+    const backoff = new RelayBackoff(harness.deps);
+    backoff.schedule(10, () => undefined, 2_000);
+    expect(harness.delays).toEqual([2_000]);
   });
 });

@@ -179,6 +179,12 @@ export interface CollabRpcResponse {
 	resync?: boolean;
 	/** 下一次确认游标 */
 	nextCursor?: number;
+	/** 自动重加入状态（relay guest） */
+	rejoinState?: 'active' | 'exhausted';
+	/** 当前窗口已用自动重加入次数（relay guest） */
+	rejoinAttempts?: number;
+	/** 当前窗口剩余自动重加入次数（relay guest） */
+	rejoinRemaining?: number;
 	/** 错误码 */
 	code?: string;
 	/** 错误描述 */

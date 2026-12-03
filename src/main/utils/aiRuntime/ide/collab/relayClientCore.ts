@@ -22,8 +22,11 @@ import {
 import {
   RELAY_RETRY_BASE_MS,
   RELAY_RETRY_MAX_MS,
-  RelayRetry,
+  RelayRetry as RelayBackoff,
 } from './relayRetryCore';
+
+/** relay 重连退避器（host/guest 共用的指数退避 ±25% 抖动） */
+export { RelayBackoff };
 
 /** relay 配置 */
 export interface CollabRelayConfig {
@@ -178,8 +181,9 @@ export class CollabRelayClient {
   private closed = false;
   private binding: CollabRelayRoomBinding | null = null;
   private events: CollabRelayClientEvents = {};
-  private readonly reconnectRetry = new RelayRetry();
+  private readonly reconnectRetry = new RelayBackoff();
   private reconnectAttempts = 0;
+  private autoReconnectPaused = false;
   private hasConnectedOnce = false;
   private hostId: string | null = null;
   private sessionId: string | null = null;
@@ -240,6 +244,35 @@ export class CollabRelayClient {
   /** 本轮是否处于重连计时中 */
   get reconnecting(): boolean {
     return this.reconnectRetry.pending;
+  }
+
+  /** 自动重连是否已被暂停 */
+  get reconnectPaused(): boolean {
+    return this.autoReconnectPaused;
+  }
+
+  /** 暂停自动重连并断开当前 socket（预算耗尽时使用，后续仍可手动恢复） */
+  pauseReconnect(): void {
+    if (this.closed) {
+      return;
+    }
+    this.autoReconnectPaused = true;
+    this.clearReconnectTimer();
+    this.detachSocket();
+    this.setStatus('error');
+  }
+
+  /** 恢复自动重连并重新建立连接（用户手动重试时使用） */
+  resumeReconnect(): CollabRelayStatus {
+    if (this.closed) {
+      return this.currentStatus;
+    }
+    this.autoReconnectPaused = false;
+    this.reconnectAttempts = 0;
+    if (this.socket) {
+      return this.currentStatus;
+    }
+    return this.openSocket(true);
   }
 
   /** 转发协作帧；有房间密钥时 AES-GCM 密封，relay 只看到密文 */
@@ -325,19 +358,7 @@ export class CollabRelayClient {
     this.closed = true;
     this.currentStatus = 'disabled';
     this.clearReconnectTimer();
-    const socket = this.socket;
-    this.socket = null;
-    if (socket) {
-      socket.onopen = null;
-      socket.onclose = null;
-      socket.onerror = null;
-      socket.onmessage = null;
-      try {
-        socket.close();
-      } catch {
-        // 关闭失败不影响本地功能
-      }
-    }
+    this.detachSocket();
     this.emitStatus();
   }
 
@@ -601,9 +622,27 @@ export class CollabRelayClient {
     }
   }
 
-  /** 安排有界退避重连（共享 RelayRetry：1s 起、30s 封顶、±25% 抖动） */
+  /** 解绑并关闭当前 socket（不改变生命周期与自动重连开关） */
+  private detachSocket(): void {
+    const socket = this.socket;
+    this.socket = null;
+    if (!socket) {
+      return;
+    }
+    socket.onopen = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    socket.onmessage = null;
+    try {
+      socket.close();
+    } catch {
+      // 关闭失败不影响本地功能
+    }
+  }
+
+  /** 安排有界退避重连（共享 RelayBackoff：1s 起、30s 封顶、±25% 抖动） */
   private scheduleReconnect(): void {
-    if (this.closed || this.reconnectRetry.pending) {
+    if (this.closed || this.autoReconnectPaused || this.reconnectRetry.pending) {
       return;
     }
     this.setStatus('reconnecting');
