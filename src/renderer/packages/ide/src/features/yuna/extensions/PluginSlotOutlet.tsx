@@ -6,10 +6,12 @@
  *
  * 口径：
  *   - 注册表为空时不渲染任何包裹元素（不产生空占位，避免布局抖动）
+ *   - 有贡献时包一层 .ref-plugin-slot-scope 容器：dsh 主题令牌别名（--dsw-alias-*）在此作用域生效
  *   - 单个插件组件渲染抛错时只跳过它，带 error boundary 语义，不拖垮宿主页面
  *   - 组件由插件 bundle 导出（React 从宿主模块表共享，此处仅消费其返回值）
+ *   - 注册表变更经 useSyncExternalStore 响应式刷新（异步激活后无需宿主主动重渲染）
  */
-import { Component, type ReactNode } from 'react';
+import { Component, useSyncExternalStore, type ReactNode } from 'react';
 
 import {
   pluginSlotRegistry,
@@ -108,12 +110,19 @@ export interface PluginSlotOutletProps {
  */
 export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
   const { slotId, context } = props;
+  // info 订阅注册表版本号：插件异步激活/注销后本出口自动刷新
+  const version = useSyncExternalStore(
+    pluginSlotRegistry.subscribe,
+    pluginSlotRegistry.getVersion,
+    pluginSlotRegistry.getVersion,
+  );
   const registrations = pluginSlotRegistry.list(slotId);
   if (registrations.length === 0) {
     return null;
   }
   return (
-    <>
+    // info 作用域容器：dsh 令牌别名映射（--dsw-alias-*）只在该子树生效，见 styles/index.css
+    <div className="ref-plugin-slot-scope" data-plugin-slot={slotId} data-slot-version={version}>
       {registrations.map((registration: PluginSlotRegistration) => (
         <PluginSlotBoundary
           key={registration.pluginId}
@@ -122,6 +131,6 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
           context={context}
         />
       ))}
-    </>
+    </div>
   );
 }

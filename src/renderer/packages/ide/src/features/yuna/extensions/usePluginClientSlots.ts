@@ -1,16 +1,18 @@
 /**
- * usePluginClientSlots — 启动时装配插件 UI 槽位（渲染层）。
+ * usePluginClientSlots — 装配插件 UI 槽位（渲染层）。
  *
  * 链路：调用 plugins:getClientEntries 取已启用插件的客户端入口 →
  * 逐个激活槽位贡献 → 组件卸载时按插件回收。
  *
  * 口径：
  *   - 只有平台环境（有 yunaShell 且能取到 nodeServer 基址）才执行
+ *   - 基址取 nodeServer API 前缀（getServePort + /api）：源码端点 /ide/plugin/file
+ *     挂在 nodeServer 的 /api 下，与页面自身 origin 无关（dev 下页面在 vite 源）
  *   - 单个插件激活失败只告警，不影响其他插件与宿主
- *   - 基址取 window.location.origin（nodeServer 同源）
  */
 import { useEffect, useMemo } from 'react';
 
+import { getServePort } from '../../../config/setupAxios';
 import {
   activatePluginClientSlots,
   deactivatePluginClientSlots,
@@ -48,9 +50,9 @@ export interface UsePluginClientSlotsOptions {
  */
 export function usePluginClientSlots(options: UsePluginClientSlotsOptions): void {
   const { shell, revision } = options;
-  // info 基址只在运行时读取一次（同源 nodeServer）
+  // info 基址只在运行时读取一次：nodeServer API 前缀（源码分发端点所在源）
   const baseUrl = useMemo(
-    () => (typeof window !== 'undefined' ? window.location.origin : ''),
+    () => (typeof window !== 'undefined' ? `http://127.0.0.1:${getServePort()}/api` : ''),
     [],
   );
 

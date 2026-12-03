@@ -45817,3 +45817,85 @@ button.ref-settings-inline-btn:not(:disabled):hover {
     transform: rotate(360deg);
   }
 }
+
+/* info 槽位贡献容器：布局透明（display:contents 不产生额外盒子），仅承载令牌别名作用域与调试标记 */
+.ref-plugin-slot-scope {
+  display: contents;
+}
+
+/* info DSH 生态插件主题令牌别名层：dsh 插件按 --dsw-alias-*/--dsw-radius-* 等令牌取色，
+   本层把别名映射到 --void-* 令牌，插件 UI 无需改造即可随明暗主题自适应。
+   作用域：.ref-plugin-slot-scope（Outlet 贡献子树）与 .yuna-scope（宿主共享弹层容器，
+   插件经 portal 挂回该容器时同样命中）。仅追加映射规则，不新增字面色。 */
+.ref-plugin-slot-scope,
+.yuna-scope {
+  --dsw-alias-bg-base: var(--void-bg-0);
+  --dsw-alias-bg-l1: var(--void-bg-1);
+  --dsw-alias-bg-layer-1: var(--void-bg-1);
+  --dsw-alias-bg-layer-2: var(--void-bg-2);
+  --dsw-alias-bg-layer-3: var(--void-bg-3);
+  --dsw-alias-bg-secondary: var(--void-bg-2);
+  --dsw-alias-bg-mask: var(--void-overlay-scrim);
+  --dsw-alias-bg-mask-1: var(--void-overlay-scrim);
+  --dsw-alias-bg-module-platform: var(--void-bg-1);
+  --dsw-alias-bg-multi-select: var(--void-accent-soft);
+  --dsw-alias-border-l1: var(--void-border-soft);
+  --dsw-alias-border-l2: var(--void-border);
+  --dsw-alias-border-l3: var(--void-border);
+  --dsw-alias-brand-primary: var(--void-accent);
+  --dsw-alias-button-info-fill: var(--void-accent-soft);
+  --dsw-alias-button-info-hover: var(--void-accent-glow);
+  --dsw-alias-interactive-bg-hover: var(--void-bg-2);
+  --dsw-alias-interactive-bg-active: var(--void-bg-3);
+  --dsw-alias-interactive-bg-hover-danger: color-mix(
+    in srgb,
+    var(--void-status-danger) 12%,
+    transparent
+  );
+  --dsw-alias-label-primary: var(--void-fg-0);
+  --dsw-alias-label-primary-foreground: var(--void-accent-contrast);
+  --dsw-alias-label-secondary: var(--void-fg-1);
+  --dsw-alias-label-tertiary: var(--void-fg-2);
+  --dsw-alias-label-quaternary: var(--void-fg-3);
+  --dsw-alias-label-dimmed: var(--void-fg-3);
+  --dsw-alias-label-caption: var(--void-fg-3);
+  --dsw-alias-label-error: var(--void-status-danger-text);
+  --dsw-alias-label-success: var(--void-status-success);
+  --dsw-alias-label-warning: var(--void-status-warning);
+  --dsw-alias-label-caution: var(--void-status-warning);
+  --dsw-alias-label-caution-background: var(--void-bg-2);
+  --dsw-alias-state-business-primary: var(--void-accent);
+  --dsw-alias-state-success-primary: var(--void-status-success);
+  --dsw-alias-state-error-primary: var(--void-status-danger);
+  --dsw-alias-state-error-secondary: var(--void-status-danger);
+  --dsw-alias-state-warn-primary: var(--void-status-warning);
+  --dsw-alias-tooltip-bg: var(--void-bg-2);
+  --dsw-focus-ring-color: var(--void-ring);
+  --dsw-elevation-prominent: var(--void-shadow-card);
+  --dsw-specific-bubble: var(--void-bg-1);
+  --dsw-specific-input-major: var(--void-bg-1);
+  --dsw-specific-menu: var(--void-bg-1);
+  --dsw-static-neutral-00: var(--void-bg-3);
+  --dsw-radius-xs: var(--void-radius-xs);
+  --dsw-radius-sm: var(--void-radius-sm);
+  --dsw-radius-md: var(--void-radius-md);
+  --dsw-radius-lg: var(--void-radius-lg);
+  --dsw-radius-xl: var(--void-radius-xl);
+  --dsw-font-xxxs-11: var(--void-font-size-xs);
+  --dsw-font-xxs-12: var(--void-font-size-sm);
+  --dsw-font-s-14: var(--void-font-size-lg);
+  --ds-ease-in-out: var(--void-ease-out-expo);
+  --ds-transition-duration-fast: 0.12s;
+  --dsw-mask-blur: 8px;
+  --dsw-menu-backdrop-filter: blur(8px);
+  /* info dsh 插件自有的语义色（工作负载档位/推广位）映射到主题状态色与强调色 */
+  --dsm-workbuddy-surface: var(--void-bg-1);
+  --dsm-workbuddy-busy-color: var(--void-accent);
+  --dsm-workbuddy-promo-color: var(--void-accent);
+  --dsm-workbuddy-busy-idle: var(--void-status-success);
+  --dsm-workbuddy-busy-normal: var(--void-status-success);
+  --dsm-workbuddy-busy-busy: var(--void-status-warning);
+  --dsm-workbuddy-busy-congested: var(--void-status-danger);
+  --dsm-workbuddy-busy-unavailable: var(--void-fg-3);
+  --dsm-series-sticky-top: var(--void-bg-1);
+}

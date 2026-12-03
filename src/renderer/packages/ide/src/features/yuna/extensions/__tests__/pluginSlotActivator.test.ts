@@ -120,4 +120,44 @@ describe('activatePluginClientSlots', () => {
     expect(deactivatePluginClientSlots('user:demo')).toBe(true);
     expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
   });
+
+  it('dsh 槽位名经映射落到宿主槽位', async () => {
+    configurePluginClientSourceFetcher(
+      async () => moduleSource(['settings.section', 'conversation.composer.dock']),
+    );
+    const result = await activatePluginClientSlots({
+      pluginId: 'user:dsh',
+      entryUrl: 'http://127.0.0.1:7/client.js',
+    });
+    expect(result.ok).toBe(true);
+    expect(result.registeredSlots).toEqual(['settings.plugins.detail', 'chat.composer.above']);
+    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(1);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+
+  it('映射不到的 dsh 槽位被丢弃并记录（其余槽位仍注册）', async () => {
+    configurePluginClientSourceFetcher(
+      async () => moduleSource(['shell.overlay', 'chat.composer.above']),
+    );
+    const result = await activatePluginClientSlots({
+      pluginId: 'user:dsh',
+      entryUrl: 'http://127.0.0.1:8/client.js',
+    });
+    expect(result.ok).toBe(true);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+    expect(result.unsupportedSlots).toEqual(['shell.overlay']);
+  });
+
+  it('声明内未映射的槽位不参与白名单放行', async () => {
+    configurePluginClientSourceFetcher(
+      async () => moduleSource(['settings.section', 'conversation.input.right']),
+    );
+    const result = await activatePluginClientSlots({
+      pluginId: 'user:dsh',
+      entryUrl: 'http://127.0.0.1:9/client.js',
+      declaredSlots: ['settings.section'],
+    });
+    // info 声明白名单按映射后宿主槽位名判定：settings.section 放行，input.right 越界过滤
+    expect(result.registeredSlots).toEqual(['settings.plugins.detail']);
+  });
 });

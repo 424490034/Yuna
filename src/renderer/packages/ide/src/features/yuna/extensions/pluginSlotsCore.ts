@@ -33,6 +33,16 @@ export interface PluginSlotRegistration {
   priority?: number;
   /** 插件提供的渲染组件（由插件客户端模块导出） */
   renderer: (context: PluginSlotContext) => unknown;
+  /** 槽位附加元数据（sidebar.right.tab 的标签标题/图标等宿主装饰用） */
+  meta?: PluginSlotMeta;
+}
+
+/** 槽位贡献元数据（宿主装饰位消费，渲染器本体不依赖） */
+export interface PluginSlotMeta {
+  /** 标签标题（sidebar.right.tab 的 tab 提示文案） */
+  title?: string;
+  /** 标签图标（渲染层节点，sidebar.right.tab 的 rail 按钮用） */
+  icon?: unknown;
 }
 
 /** 槽位注册表对外口径 */
@@ -58,6 +68,19 @@ export interface PluginSlotRegistry {
    * @returns 回收条数
    */
   dispose: (pluginId: string) => number;
+  /**
+   * 当前注册表版本号（每次注册/注销单调递增）
+   *
+   * @returns 版本号
+   */
+  getVersion: () => number;
+  /**
+   * 订阅注册表变更（渲染层响应式刷新用）
+   *
+   * @param listener 变更回调
+   * @returns 取消订阅函数
+   */
+  subscribe: (listener: () => void) => () => void;
 }
 
 /** 缺省优先级 */
@@ -79,6 +102,18 @@ interface SlotEntry {
 export function createPluginSlotRegistry(): PluginSlotRegistry {
   const bySlot = new Map<string, SlotEntry[]>();
   let seq = 0;
+  /** 注册表版本号（注册/注销时递增） */
+  let version = 0;
+  /** 变更订阅者 */
+  const listeners = new Set<() => void>();
+
+  /** 版本递增并广播 */
+  const notify = (): void => {
+    version += 1;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
 
   /** 按优先级与注册序排序 */
   const sortEntries = (entries: readonly SlotEntry[]): SlotEntry[] =>
@@ -103,6 +138,7 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
       const list = bySlot.get(slotId) ?? [];
       list.push(entry);
       bySlot.set(slotId, list);
+      notify();
       let disposed = false;
       return () => {
         if (disposed) {
@@ -119,6 +155,7 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
         } else {
           bySlot.set(slotId, next);
         }
+        notify();
       };
     },
     list: (slotId) => {
@@ -137,7 +174,17 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
           bySlot.set(slotId, kept);
         }
       }
+      if (removed > 0) {
+        notify();
+      }
       return removed;
+    },
+    getVersion: () => version,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }

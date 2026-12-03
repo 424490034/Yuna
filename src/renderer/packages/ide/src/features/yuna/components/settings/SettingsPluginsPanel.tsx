@@ -10,7 +10,6 @@ import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
 import { PluginConfigModal } from './plugins/PluginConfigModal';
 import { PluginDoctorModal } from './plugins/PluginDoctorModal';
 import { usePluginInstallJob } from './plugins/usePluginInstallJob';
-import { usePluginClientSlots } from '../../extensions/usePluginClientSlots';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -129,9 +128,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	const toastTimerRef = useRef<number | null>(null);
 	const toastExitTimerRef = useRef<number | null>(null);
 
-	// info 装配已启用插件的客户端槽位贡献（安装/启停后按面板数据版本重新装配）
-	const pluginRevision = state?.installed?.length ?? 0;
-	usePluginClientSlots({ shell, revision: pluginRevision });
+	// info 插件客户端槽位装配已移交全局挂载点 PluginSlotActivatorMount（避免双挂载互踩回收）
 
 	useEffect(() => {
 		if (!workspaceOpen && installScope === 'project') {

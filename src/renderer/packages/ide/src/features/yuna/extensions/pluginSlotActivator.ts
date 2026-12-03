@@ -11,10 +11,12 @@
  */
 
 import {
+  HOST_SLOT_IDS,
   pluginSlotRegistry,
   type PluginSlotContext,
   type PluginSlotRegistration,
 } from './pluginSlotsCore';
+import { mapPluginSlotId } from './pluginSlotAliasMap';
 import { loadPluginClientModule, type PluginClientModule } from './pluginClientLoader';
 
 /** 单插件客户端清单（宿主侧读取后下发） */
@@ -33,8 +35,10 @@ export interface PluginClientDescriptor {
 export interface PluginSlotActivationResult {
   /** 是否激活成功 */
   ok: boolean;
-  /** 已登记的槽位 id */
+  /** 已登记的槽位 id（映射后的宿主槽位名） */
   registeredSlots: string[];
+  /** 映射/校验后不支持的槽位名（记录原因用） */
+  unsupportedSlots?: string[];
   /** 失败原因 */
   error?: string;
 }
@@ -92,28 +96,51 @@ export async function activatePluginClientSlots(
     return { ok: false, registeredSlots: [], error: 'plugin-client-no-slots' };
   }
 
-  const declared = new Set((descriptor.declaredSlots ?? []).map((item) => item.trim()));
+  const declared = new Set(
+    (descriptor.declaredSlots ?? [])
+      // info dsh 生态槽位名先映射到宿主槽位名（无法映射的丢弃并记录）
+      .map((item) => mapPluginSlotId(item))
+      .filter((item): item is string => typeof item === 'string'),
+  );
   const registeredSlots: string[] = [];
+  const unsupportedSlots: string[] = [];
   const pluginDisposers: Array<() => void> = [];
   for (const [slotId, renderer] of renderers) {
+    // info 插件侧槽位名统一过映射层：同名放行、dsh 名转宿主名、未知名丢弃
+    const mapped = mapPluginSlotId(slotId);
+    if (!mapped) {
+      unsupportedSlots.push(slotId);
+      continue;
+    }
     // info 声明了槽位集时只放行声明内的槽位，防止插件越界挂载到未声明的扩展点
-    if (declared.size > 0 && !declared.has(slotId)) {
+    if (declared.size > 0 && !declared.has(mapped)) {
+      unsupportedSlots.push(slotId);
+      continue;
+    }
+    // info 双保险：映射结果必须在宿主词表内（HOST_SLOT_IDS）
+    if (!HOST_SLOT_IDS.includes(mapped)) {
+      unsupportedSlots.push(slotId);
       continue;
     }
     const registration: PluginSlotRegistration = {
-      slotId,
+      slotId: mapped,
       pluginId,
       ...(typeof descriptor.priority === 'number' ? { priority: descriptor.priority } : {}),
       renderer,
     };
     pluginDisposers.push(pluginSlotRegistry.register(registration));
-    registeredSlots.push(slotId);
+    registeredSlots.push(mapped);
   }
   if (registeredSlots.length === 0) {
-    return { ok: false, registeredSlots: [], error: 'plugin-client-slots-not-declared' };
+    return {
+      ok: false,
+      registeredSlots: [],
+      unsupportedSlots,
+      error: 'plugin-client-slots-not-declared',
+    };
   }
   disposers.set(pluginId, pluginDisposers);
-  return { ok: true, registeredSlots };
+  return { ok: true, registeredSlots, unsupportedSlots };
 }
 
 /**

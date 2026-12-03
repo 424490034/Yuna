@@ -1,7 +1,7 @@
 /**
  * PluginSlotOutlet 用例：无贡献不渲染、贡献渲染、单插件抛错隔离。
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { createElement } from 'react';
 
@@ -20,6 +20,7 @@ afterEach(() => {
   // info 清理本次用例写入进程级注册表的贡献
   pluginSlotRegistry.dispose('user:ok');
   pluginSlotRegistry.dispose('user:boom');
+  pluginSlotRegistry.dispose('user:late');
 });
 
 describe('PluginSlotOutlet', () => {
@@ -68,5 +69,37 @@ describe('PluginSlotOutlet', () => {
     registry.register({ slotId: 's', pluginId: 'a', priority: 10, renderer: () => null });
     expect(registry.list('s').map((item) => item.pluginId)).toEqual(['a', 'b']);
     expect(pluginSlotRegistry.list('s')).toHaveLength(0);
+  });
+
+  it('贡献渲染在令牌作用域容器内（ref-plugin-slot-scope）', () => {
+    pluginSlotRegistry.register({
+      slotId: 'chat.composer.above',
+      pluginId: 'user:ok',
+      renderer: () => createElement('span', null, 'scoped'),
+    });
+    const { container } = render(
+      createElement(PluginSlotOutlet, { slotId: 'chat.composer.above', context }),
+    );
+    expect(container.querySelector('.ref-plugin-slot-scope')).toBeInTheDocument();
+    expect(screen.getByText('scoped')).toBeInTheDocument();
+  });
+
+  it('激活后注册的贡献被响应式渲染（无需重新挂载出口）', async () => {
+    const { container } = render(
+      createElement(PluginSlotOutlet, { slotId: 'chat.header.right', context }),
+    );
+    expect(container).toBeEmptyDOMElement();
+    // info 模拟插件 bundle 异步激活完成（注册须在 act 内触发响应式刷新）
+    act(() => {
+      pluginSlotRegistry.register({
+        slotId: 'chat.header.right',
+        pluginId: 'user:late',
+        renderer: () => createElement('span', null, 'late arrival'),
+      });
+    });
+    expect(screen.getByText('late arrival')).toBeInTheDocument();
+    act(() => {
+      pluginSlotRegistry.dispose('user:late');
+    });
   });
 });

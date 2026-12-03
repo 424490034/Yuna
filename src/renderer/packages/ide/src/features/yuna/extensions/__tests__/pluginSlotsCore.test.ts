@@ -76,6 +76,34 @@ describe('createPluginSlotRegistry', () => {
     registry.register(makeRegistration({ slotId: ' chat.composer.above ' }));
     expect(registry.list('chat.composer.above')).toHaveLength(1);
   });
+
+  it('版本号随注册/注销单调递增且订阅被通知', () => {
+    const registry = createPluginSlotRegistry();
+    const versions: number[] = [];
+    const unsubscribe = registry.subscribe(() => {
+      versions.push(registry.getVersion());
+    });
+    const initial = registry.getVersion();
+    const dispose = registry.register(makeRegistration());
+    expect(registry.getVersion()).toBeGreaterThan(initial);
+    dispose();
+    expect(registry.getVersion()).toBeGreaterThan(initial + 1);
+    expect(versions).toHaveLength(2);
+    unsubscribe();
+    // info 取消订阅后不再收到通知
+    registry.register(makeRegistration());
+    expect(versions).toHaveLength(2);
+  });
+
+  it('按插件回收递增版本号，空回收不递增', () => {
+    const registry = createPluginSlotRegistry();
+    registry.register(makeRegistration({ pluginId: 'p1' }));
+    const before = registry.getVersion();
+    expect(registry.dispose('missing')).toBe(0);
+    expect(registry.getVersion()).toBe(before);
+    expect(registry.dispose('p1')).toBe(1);
+    expect(registry.getVersion()).toBeGreaterThan(before);
+  });
 });
 
 describe('resolveDeclaredSlots', () => {
