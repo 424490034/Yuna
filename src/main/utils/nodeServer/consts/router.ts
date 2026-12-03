@@ -1080,6 +1080,7 @@ export enum NodeIPCServerUrl {
   LocalModelGatewayRemove = '/ai/local-model-gateway/remove',
   LocalModelGatewayStart = '/ai/local-model-gateway/start',
   LocalModelGatewayStop = '/ai/local-model-gateway/stop',
+  LocalModelGatewayResetProvider = '/ai/local-model-gateway/reset-provider',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

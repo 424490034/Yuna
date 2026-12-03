@@ -4,6 +4,7 @@ import {
   pickLocalModelGatewayPort,
   type LocalModelGatewayConfig,
 } from '../../../../../shared/ide/localModelGateway';
+import type { LocalGatewayFailoverState } from './localGatewayFailover';
 import { LocalGatewayServer } from './LocalGatewayServer';
 
 // info 端口冲突重试次数
@@ -27,6 +28,7 @@ export interface StartedGatewayServer {
 export async function startGatewayServerWithRetry(
   config: LocalModelGatewayConfig,
   usedPorts: Set<number>,
+  failoverState: LocalGatewayFailoverState,
 ): Promise<StartedGatewayServer> {
   // info 起始端口：优先已有端口
   let port = config.port || pickLocalModelGatewayPort(usedPorts);
@@ -34,11 +36,11 @@ export async function startGatewayServerWithRetry(
     const server = new LocalGatewayServer();
     try {
       await server.start({
-        providerId: config.providerId,
-        modelId: config.modelId,
+        providers: config.providers,
         protocol: config.protocol,
         apiKey: config.apiKey,
         lanEnabled: config.lanEnabled,
+        failoverState,
         port,
       });
       return { server, port };

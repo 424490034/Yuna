@@ -1,16 +1,18 @@
-// info 本地模型网关面板内容：网关列表、创建入口与编辑抽屉
+// info 本地模型网关面板内容：网关列表、创建入口、编辑抽屉与只读条目
 
 import { useCallback, useMemo, useState } from 'react';
 import { Alert, Button, Empty, Spin } from 'antd';
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 
 import type { LocalModelGatewayView } from '../../../../../../../../../../shared/ide/localModelGateway';
 import type { ProviderAccount } from '../../../../types/codeCli';
 import { useOpenClawProviderAccounts } from '../../../../hooks/codeCli/useOpenClawProviderAccounts';
 import { useI18n } from '../../../../i18n';
 import { LocalModelGatewayCard } from './LocalModelGatewayCard';
+import { LocalModelGatewayReadonlyCard } from './LocalModelGatewayReadonlyCard';
 import {
   LocalModelGatewayEditDrawer,
-  type LocalModelGatewayFormValues,
+  type LocalModelGatewaySubmitValues,
 } from './LocalModelGatewayEditDrawer';
 import { useLocalModelGateways } from './useLocalModelGateways';
 
@@ -67,40 +69,42 @@ export function LocalModelGatewayContent() {
     [gateways],
   );
 
+  // info 手动恢复供应商
+  const handleResetProvider = useCallback(
+    (id: string, providerId: string) => {
+      void gateways.resetProvider(id, providerId);
+    },
+    [gateways],
+  );
+
   // info 提交抽屉表单
   const handleSubmit = useCallback(
-    async (values: LocalModelGatewayFormValues, id?: string): Promise<boolean> => {
+    async (values: LocalModelGatewaySubmitValues, id?: string): Promise<boolean> => {
       if (id) {
         // info 取列表最新快照，避免抽屉打开期间卡片改动被旧值覆盖
         const latest = gateways.gateways.find((item) => item.id === id);
         return gateways.updateGateway({
           id,
           name: values.name,
-          providerId: values.providerId,
-          providerLabel:
-            enabledAccounts.find((account) => account.id === values.providerId)?.label ??
-            values.providerId,
-          modelId: values.modelId,
-          modelLabel: values.modelId,
+          mode: values.mode,
+          providers: values.providers,
+          failover: values.failover,
           protocol: values.protocol,
           lanEnabled: values.lanEnabled,
           visibleHosts: latest?.visibleHosts ?? editing?.visibleHosts ?? [],
         });
       }
       return gateways.createGateway({
-        name: values.name?.trim() ?? '',
-        providerId: values.providerId,
-        providerLabel:
-          enabledAccounts.find((account) => account.id === values.providerId)?.label ??
-          values.providerId,
-        modelId: values.modelId,
-        modelLabel: values.modelId,
+        name: values.name,
+        mode: values.mode,
+        providers: values.providers,
+        failover: values.failover,
         protocol: values.protocol,
         lanEnabled: values.lanEnabled,
         visibleHosts: [],
       });
     },
-    [enabledAccounts, editing, gateways],
+    [editing, gateways],
   );
 
   return (
@@ -111,27 +115,26 @@ export function LocalModelGatewayContent() {
         <span className="ref-local-gateway-count">
           {t('settings.localModelGateway.count', { count: gateways.gateways.length })}
         </span>
-        <Button type="primary" onClick={openCreate}>
-          {t('settings.localModelGateway.addBtn')}
-        </Button>
+        <Button
+          type="text"
+          icon={<ReloadOutlined />}
+          title={t('common.refresh')}
+          aria-label={t('common.refresh')}
+          loading={gateways.refreshing}
+          onClick={() => void gateways.manualRefresh()}
+        />
+        <Button
+          type="primary"
+          shape="circle"
+          icon={<PlusOutlined />}
+          title={t('settings.localModelGateway.addBtn')}
+          aria-label={t('settings.localModelGateway.addBtn')}
+          onClick={openCreate}
+        />
       </div>
 
       {gateways.error ? (
-        <Alert
-          type="error"
-          showIcon
-          closable
-          message={gateways.error}
-          action={
-            <Button
-              size="small"
-              loading={gateways.refreshing}
-              onClick={() => void gateways.manualRefresh()}
-            >
-              {t('common.refresh')}
-            </Button>
-          }
-        />
+        <Alert type="error" showIcon closable message={gateways.error} />
       ) : null}
 
       {gateways.loading ? (
@@ -154,10 +157,24 @@ export function LocalModelGatewayContent() {
               onEdit={openEdit}
               onRemove={(id) => gateways.removeGateway(id)}
               onChangeVisibleHosts={handleChangeVisibleHosts}
+              onResetProvider={handleResetProvider}
             />
           ))}
         </div>
       )}
+
+      {gateways.readonlyGateways.length > 0 ? (
+        <div className="ref-local-gateway-readonly">
+          <div className="ref-local-gateway-section-title">
+            {t('settings.localModelGateway.readonlyTitle')}
+          </div>
+          <div className="ref-local-gateway-list">
+            {gateways.readonlyGateways.map((entry) => (
+              <LocalModelGatewayReadonlyCard key={entry.id} entry={entry} />
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <LocalModelGatewayEditDrawer
         open={drawerOpen}

@@ -17,6 +17,7 @@ import {
   saveLocalModelGatewayConfigs,
 } from './localGatewayConfigStore';
 import { listLocalIPv4Hosts } from './localGatewaySourceGuard';
+import { LocalGatewayFailoverState } from './localGatewayFailover';
 import { startGatewayServerWithRetry } from './localGatewayRuntime';
 import type { LocalGatewayServer } from './LocalGatewayServer';
 import {
@@ -33,6 +34,8 @@ export class LocalModelGatewayRegistry {
   private readonly statuses = new Map<string, LocalModelGatewayRuntimeStatus>();
   // info 单网关启停串行队列
   private readonly pending = new Map<string, Promise<void>>();
+  // info 单网关降级状态机（运行期间存在）
+  private readonly failoverStates = new Map<string, LocalGatewayFailoverState>();
 
   // info 读取持久化配置
   private readConfigs(): LocalModelGatewayConfig[] {
@@ -50,10 +53,18 @@ export class LocalModelGatewayRegistry {
     availableHosts: string[],
   ): LocalModelGatewayView {
     const running = this.servers.get(config.id)?.isRunning() ?? false;
+    const providerStates =
+      this.failoverStates.get(config.id)?.snapshot() ?? {};
+    const status = this.statuses.get(config.id);
     return buildGatewayView(
       config,
       running,
-      this.statuses.get(config.id),
+      {
+        running,
+        starting: status?.starting ?? false,
+        error: status?.error,
+        providers: providerStates,
+      },
       availableHosts,
     );
   }
@@ -65,6 +76,7 @@ export class LocalModelGatewayRegistry {
     return {
       gateways: configs.map((config) => this.toView(config, availableHosts)),
       availableHosts,
+      readonlyGateways: [],
     };
   }
 
@@ -78,6 +90,16 @@ export class LocalModelGatewayRegistry {
     const configs = this.readConfigs();
     const used = collectUsedPorts(configs);
     const now = Date.now();
+    // info 至少需要一个供应商，且每个供应商至少一个模型
+    if (
+      input.providers.length === 0 ||
+      input.providers.some(
+        (provider) => !provider.providerId || provider.models.length === 0,
+      )
+    ) {
+      throw new Error('At least one provider model is required');
+    }
+    const primary = input.providers[0];
     // info 默认展示全部网卡（入参为空时回退全量）
     const visibleHosts = resolveInitialVisibleHosts(
       input.visibleHosts,
@@ -86,11 +108,12 @@ export class LocalModelGatewayRegistry {
 
     const config: LocalModelGatewayConfig = {
       id: createLocalModelGatewayId(),
-      name: input.name.trim() || `${input.providerLabel}/${input.modelLabel}`,
-      providerId: input.providerId,
-      providerLabel: input.providerLabel,
-      modelId: input.modelId,
-      modelLabel: input.modelLabel,
+      name:
+        input.name.trim() ||
+        `${primary.providerLabel}/${primary.models[0].modelLabel}`,
+      mode: input.mode,
+      providers: input.providers,
+      failover: input.failover,
       protocol: input.protocol,
       lanEnabled: input.lanEnabled,
       apiKey: generateLocalModelGatewayApiKey(),
@@ -116,16 +139,22 @@ export class LocalModelGatewayRegistry {
 
     // info 现有配置
     const current = configs[index];
+    const providers = input.providers ?? current.providers;
+    if (providers.length === 0) {
+      throw new Error('At least one provider model is required');
+    }
+    // info 供应商多于一个时强制多供应商模式
+    const mode = providers.length > 1 ? 'multi' : (input.mode ?? current.mode);
+    const failover = input.failover ?? current.failover;
     const next: LocalModelGatewayConfig = {
       ...current,
       name:
         input.name !== undefined
           ? input.name.trim() || current.name
           : current.name,
-      providerId: input.providerId ?? current.providerId,
-      providerLabel: input.providerLabel ?? current.providerLabel,
-      modelId: input.modelId ?? current.modelId,
-      modelLabel: input.modelLabel ?? current.modelLabel,
+      mode,
+      providers,
+      failover,
       protocol: input.protocol ?? current.protocol,
       lanEnabled: input.lanEnabled ?? current.lanEnabled,
       visibleHosts:
@@ -133,10 +162,11 @@ export class LocalModelGatewayRegistry {
       updatedAt: Date.now(),
     };
 
-    // info 连接参数是否变化（决定是否需要重启）
+    // info 路由或降级参数变化（决定是否需要重启）
     const needsRestart =
-      next.providerId !== current.providerId ||
-      next.modelId !== current.modelId ||
+      JSON.stringify(next.providers) !== JSON.stringify(current.providers) ||
+      next.mode !== current.mode ||
+      JSON.stringify(next.failover) !== JSON.stringify(current.failover) ||
       next.protocol !== current.protocol ||
       next.lanEnabled !== current.lanEnabled;
 
@@ -212,20 +242,29 @@ export class LocalModelGatewayRegistry {
       // info 已运行则忽略
       if (this.servers.get(id)?.isRunning()) return;
 
-      this.statuses.set(id, { running: false, starting: true });
+      this.statuses.set(id, { running: false, starting: true, providers: {} });
       try {
         const used = collectUsedPorts(this.readConfigs(), config.id);
-        const started = await startGatewayServerWithRetry(config, used);
+        // info 每次启动重建降级状态机（冷却与计数不跨重启保留）
+        const failoverState = new LocalGatewayFailoverState(config.failover);
+        this.failoverStates.set(id, failoverState);
+        const started = await startGatewayServerWithRetry(
+          config,
+          used,
+          failoverState,
+        );
         this.servers.set(id, started.server);
         // info 端口变化时回写配置
         if (started.port !== config.port) {
           this.patchPort(id, started.port);
         }
-        this.statuses.set(id, { running: true, starting: false });
+        this.statuses.set(id, { running: true, starting: false, providers: {} });
       } catch (error) {
+        this.failoverStates.delete(id);
         this.statuses.set(id, {
           running: false,
           starting: false,
+          providers: {},
           error: error instanceof Error ? error.message : String(error),
         });
         throw error;
@@ -237,14 +276,21 @@ export class LocalModelGatewayRegistry {
   private stopById(id: string): Promise<void> {
     return this.enqueue(id, async () => {
       const server = this.servers.get(id);
-      this.statuses.set(id, { running: false, starting: true });
+      this.statuses.set(id, { running: false, starting: true, providers: {} });
       try {
         await server?.stop();
       } finally {
         this.servers.delete(id);
-        this.statuses.set(id, { running: false, starting: false });
+        this.failoverStates.delete(id);
+        this.statuses.set(id, { running: false, starting: false, providers: {} });
       }
     });
+  }
+
+  // info 手动恢复供应商：清零连续错误并解除冷却
+  resetProvider(id: string, providerId: string): LocalModelGatewayListPayload {
+    this.failoverStates.get(id)?.reset(providerId);
+    return this.list();
   }
 
   // info 重启网关内部实现

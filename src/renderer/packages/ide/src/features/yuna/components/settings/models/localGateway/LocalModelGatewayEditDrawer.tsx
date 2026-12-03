@@ -1,33 +1,34 @@
-// info 本地模型网关新增/编辑抽屉：供应商 + 模型 + 入站协议 + 局域网开关
+// info 本地模型网关新增/编辑抽屉：模式、供应商分组、协议与降级参数
 
-import { useEffect, useMemo, useRef } from 'react';
-import { Alert, Button, Form, Input, Select, Switch } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Form, Select, Switch } from 'antd';
 
 import {
   LOCAL_MODEL_GATEWAY_PROTOCOL_LABEL_KEYS,
   LOCAL_MODEL_GATEWAY_PROTOCOLS,
   resolveDefaultGatewayProtocol,
-  type LocalModelGatewayCreateInput,
-  type LocalModelGatewayProtocol,
+  type LocalModelGatewayMode,
+  type LocalModelGatewayProviderBinding,
   type LocalModelGatewayView,
 } from '../../../../../../../../../../shared/ide/localModelGateway';
 import type { ProviderAccount } from '../../../../types/codeCli';
 import { useI18n } from '../../../../i18n';
 import { SettingsOverlayDrawer } from '../../SettingsOverlayShells';
+import { resolveGatewayAccountModels } from './localModelGatewayAccountModels';
+import { LocalModelGatewayBasicFields } from './LocalModelGatewayBasicFields';
+import { LocalModelGatewayFailoverFields } from './LocalModelGatewayFailoverFields';
+import type {
+  LocalModelGatewayFormValues,
+  LocalModelGatewayProviderFormValue,
+  LocalModelGatewaySubmitValues,
+} from './localModelGatewayFormTypes';
+import { LocalModelGatewayProvidersFormList } from './LocalModelGatewayProvidersFormList';
 
-// info 表单值
-export interface LocalModelGatewayFormValues {
-  // info 网关名称
-  name?: string;
-  // info 底层供应商账户 id
-  providerId: string;
-  // info 底层模型 id
-  modelId: string;
-  // info 入站协议
-  protocol: LocalModelGatewayProtocol;
-  // info 是否允许局域网访问
-  lanEnabled: boolean;
-}
+export type {
+  LocalModelGatewayFormValues,
+  LocalModelGatewayProviderFormValue,
+  LocalModelGatewaySubmitValues,
+} from './localModelGatewayFormTypes';
 
 // info 抽屉入参
 export interface LocalModelGatewayEditDrawerProps {
@@ -42,18 +43,7 @@ export interface LocalModelGatewayEditDrawerProps {
   // info 关闭抽屉
   onClose: () => void;
   // info 提交（返回是否成功，成功后关闭）
-  onSubmit: (values: LocalModelGatewayFormValues, id?: string) => Promise<boolean>;
-}
-
-// info 提取账户可选模型（主模型 + 备用模型 + 自定义模型）
-function resolveAccountModels(account: ProviderAccount | undefined): string[] {
-  if (!account) return [];
-  // info 有序集合去重
-  const models = new Set<string>();
-  if (account.model) models.add(account.model);
-  for (const model of account.fallbackModels ?? []) models.add(model);
-  for (const model of account.metadata?.customModels ?? []) models.add(model);
-  return [...models];
+  onSubmit: (values: LocalModelGatewaySubmitValues, id?: string) => Promise<boolean>;
 }
 
 // info 本地模型网关新增/编辑抽屉
@@ -62,32 +52,29 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
   const { t } = useI18n();
   // info 表单实例
   const [form] = Form.useForm<LocalModelGatewayFormValues>();
-  // info 当前选中的供应商 id
-  const providerId = Form.useWatch('providerId', form);
+  // info 当前模式
+  const mode = (Form.useWatch('mode', form) ?? 'single') as LocalModelGatewayMode;
+  // info 当前供应商分组（useWatch 返回值可能为 undefined，稳定为空数组）
+  const watchedProviders = Form.useWatch('providers', form) as
+    | LocalModelGatewayProviderFormValue[]
+    | undefined;
+  const providerForms = useMemo(() => watchedProviders ?? [], [watchedProviders]);
+  // info 提交失败提示
+  const [submitError, setSubmitError] = useState('');
   // info 最新账户列表引用（打开时读取，避免账户刷新重置表单）
   const accountsRef = useRef(accounts);
   accountsRef.current = accounts;
 
-  // info 当前选中的供应商账户
-  const selectedAccount = useMemo(
-    () => accounts.find((account) => account.id === providerId),
-    [accounts, providerId],
+  // info 已被占用的供应商 id
+  const selectedProviderIds = useMemo(
+    () =>
+      new Set(
+        providerForms
+          .map((item) => item.providerId)
+          .filter((id): id is string => typeof id === 'string' && !!id),
+      ),
+    [providerForms],
   );
-
-  // info 供应商下拉选项
-  const providerOptions = useMemo(
-    () => accounts.map((account) => ({ label: account.label, value: account.id })),
-    [accounts],
-  );
-
-  // info 模型下拉选项（编辑态回填当前模型，避免不在账户清单时丢失）
-  const modelOptions = useMemo(() => {
-    const models = resolveAccountModels(selectedAccount);
-    if (gateway && gateway.providerId === providerId && !models.includes(gateway.modelId)) {
-      models.unshift(gateway.modelId);
-    }
-    return models.map((model) => ({ label: model, value: model }));
-  }, [selectedAccount, gateway, providerId]);
 
   // info 协议下拉选项
   const protocolOptions = useMemo(
@@ -102,11 +89,19 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
   // info 打开时初始化表单
   useEffect(() => {
     if (!open) return;
+    setSubmitError('');
     if (gateway) {
       form.setFieldsValue({
         name: gateway.name,
-        providerId: gateway.providerId,
-        modelId: gateway.modelId,
+        mode: gateway.mode,
+        providers: gateway.providers.map((provider) => ({
+          providerId: provider.providerId,
+          priority: provider.priority,
+          modelIds: provider.models.map((model) => model.modelId),
+        })),
+        errorThreshold: gateway.failover.errorThreshold,
+        cooldownSeconds: Math.round(gateway.failover.cooldownMs / 1000),
+        disableProviderOnFailover: gateway.failover.disableProviderOnFailover,
         protocol: gateway.protocol,
         lanEnabled: gateway.lanEnabled,
       });
@@ -114,35 +109,74 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
     }
     // info 新增：默认第一个可用账户及其首个模型
     const account = accountsRef.current[0];
-    const models = resolveAccountModels(account);
+    const models = resolveGatewayAccountModels(account);
     form.setFieldsValue({
       name: '',
-      providerId: account?.id,
-      modelId: models[0],
+      mode: 'single',
+      providers: [
+        {
+          providerId: account?.id,
+          priority: 1,
+          modelIds: models[0] ? [models[0]] : [],
+        },
+      ],
+      errorThreshold: 3,
+      cooldownSeconds: 60,
+      disableProviderOnFailover: true,
       protocol: resolveDefaultGatewayProtocol(account?.apiProtocol),
       lanEnabled: false,
     });
   }, [open, gateway, form]);
 
-  // info 切换供应商时重置模型与默认协议
+  // info 切换模式时收敛供应商分组
   const handleValuesChange = (changed: Partial<LocalModelGatewayFormValues>) => {
-    if (!('providerId' in changed)) return;
-    // info 新供应商账户
-    const account = accounts.find((item) => item.id === changed.providerId);
-    const models = resolveAccountModels(account);
-    form.setFieldsValue({
-      modelId: models[0],
-      protocol: resolveDefaultGatewayProtocol(account?.apiProtocol),
-    });
+    setSubmitError('');
+    if (changed.mode === 'single') {
+      const list = (form.getFieldValue('providers') ??
+        []) as LocalModelGatewayProviderFormValue[];
+      if (list.length > 1) {
+        form.setFieldValue('providers', list.slice(0, 1));
+      }
+    }
   };
 
   // info 提交表单
   const handleFinish = async (values: LocalModelGatewayFormValues) => {
+    const providers: LocalModelGatewayProviderBinding[] = [];
+    for (const item of values.providers ?? []) {
+      const modelIds = item.modelIds ?? [];
+      if (!item.providerId || modelIds.length === 0) continue;
+      const account = accounts.find((entry) => entry.id === item.providerId);
+      // info 保留已有模型展示名，避免编辑时被模型 id 覆盖
+      const existingProvider = gateway?.providers.find(
+        (entry) => entry.providerId === item.providerId,
+      );
+      providers.push({
+        providerId: item.providerId,
+        providerLabel: account?.label ?? item.providerId,
+        priority: item.priority ?? 1,
+        models: modelIds.map((modelId) => ({
+          modelId,
+          modelLabel:
+            existingProvider?.models.find((model) => model.modelId === modelId)
+              ?.modelLabel ?? modelId,
+        })),
+      });
+    }
+    if (providers.length === 0) {
+      setSubmitError(t('settings.localModelGateway.providersRequired'));
+      return;
+    }
     const success = await onSubmit(
       {
         name: values.name?.trim() ?? '',
-        providerId: values.providerId,
-        modelId: values.modelId,
+        mode: providers.length > 1 ? 'multi' : values.mode,
+        providers,
+        failover: {
+          errorThreshold: values.errorThreshold ?? 3,
+          cooldownMs: Math.max(1, values.cooldownSeconds ?? 60) * 1000,
+          disableProviderOnFailover: values.disableProviderOnFailover !== false,
+        },
         protocol: values.protocol,
         lanEnabled: values.lanEnabled === true,
       },
@@ -159,7 +193,7 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
       open={open}
       onClose={onClose}
       title={gateway ? t('settings.localModelGateway.editTitle') : t('settings.localModelGateway.addTitle')}
-      width={520}
+      width={560}
       footer={
         <div className="ref-local-gateway-drawer-actions">
           <Button onClick={onClose} disabled={submitting}>
@@ -182,44 +216,21 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
       <Form<LocalModelGatewayFormValues>
         form={form}
         layout="vertical"
+        initialValues={{ mode: 'single', errorThreshold: 3, cooldownSeconds: 60, disableProviderOnFailover: true }}
         onFinish={handleFinish}
         onValuesChange={handleValuesChange}
         disabled={noProviders}
       >
-        <Form.Item
-          name="name"
-          label={t('settings.localModelGateway.nameLabel')}
-        >
-          <Input placeholder={t('settings.localModelGateway.namePlaceholder')} />
-        </Form.Item>
-        <Form.Item
-          name="providerId"
-          label={t('settings.localModelGateway.providerLabel')}
-          rules={[{ required: true, message: t('settings.localModelGateway.providerRequired') }]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            options={providerOptions}
-            placeholder={t('settings.localModelGateway.providerPlaceholder')}
-          />
-        </Form.Item>
-        <Form.Item
-          name="modelId"
-          label={t('settings.localModelGateway.modelLabel')}
-          rules={[{ required: true, message: t('settings.localModelGateway.modelRequired') }]}
-        >
-          {modelOptions.length > 0 ? (
-            <Select
-              showSearch
-              optionFilterProp="label"
-              options={modelOptions}
-              placeholder={t('settings.localModelGateway.modelPlaceholder')}
-            />
-          ) : (
-            <Input placeholder={t('settings.localModelGateway.modelManualPlaceholder')} />
-          )}
-        </Form.Item>
+        <LocalModelGatewayBasicFields />
+
+        <LocalModelGatewayProvidersFormList
+          form={form}
+          accounts={accounts}
+          mode={mode}
+          providerForms={providerForms}
+          selectedProviderIds={selectedProviderIds}
+        />
+
         <Form.Item
           name="protocol"
           label={t('settings.localModelGateway.protocolLabel')}
@@ -235,10 +246,11 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
         >
           <Switch />
         </Form.Item>
+
+        <LocalModelGatewayFailoverFields />
+
+        {submitError ? <Alert type="error" showIcon message={submitError} /> : null}
       </Form>
     </SettingsOverlayDrawer>
   );
 }
-
-// info 提交输入联合类型
-export type LocalModelGatewaySubmitInput = LocalModelGatewayCreateInput;

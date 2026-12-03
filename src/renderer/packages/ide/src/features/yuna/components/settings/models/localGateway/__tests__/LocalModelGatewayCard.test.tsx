@@ -17,10 +17,20 @@ function makeGateway(): LocalModelGatewayView {
   return {
     id: 'gateway-1',
     name: '测试网关',
-    providerId: 'provider-1',
-    providerLabel: '测试供应商',
-    modelId: 'model-1',
-    modelLabel: '测试模型',
+    mode: 'single',
+    providers: [
+      {
+        providerId: 'provider-1',
+        providerLabel: '测试供应商',
+        priority: 1,
+        models: [{ modelId: 'model-1', modelLabel: '测试模型' }],
+      },
+    ],
+    failover: {
+      errorThreshold: 3,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    },
     protocol: 'openai-chat',
     lanEnabled: false,
     apiKey: FULL_KEY,
@@ -29,7 +39,7 @@ function makeGateway(): LocalModelGatewayView {
     visibleHosts: ['127.0.0.1'],
     createdAt: 0,
     updatedAt: 0,
-    status: { running: true, starting: false },
+    status: { running: true, starting: false, providers: {} },
     availableHosts: ['127.0.0.1'],
   };
 }
@@ -45,6 +55,7 @@ function renderCard(): void {
         onEdit={jest.fn()}
         onRemove={jest.fn().mockResolvedValue(undefined)}
         onChangeVisibleHosts={jest.fn()}
+        onResetProvider={jest.fn()}
       />
     </I18nProvider>,
   );
@@ -57,10 +68,10 @@ describe('LocalModelGatewayCard API Key', () => {
     expect(screen.getByText(MASKED_KEY)).toBeInTheDocument();
     expect(screen.queryByText(FULL_KEY)).toBeNull();
 
-    fireEvent.click(screen.getByText('显示'));
+    fireEvent.click(screen.getByLabelText('显示'));
     expect(screen.getByText(FULL_KEY)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('隐藏'));
+    fireEvent.click(screen.getByLabelText('隐藏'));
     expect(screen.getByText(MASKED_KEY)).toBeInTheDocument();
     expect(screen.queryByText(FULL_KEY)).toBeNull();
   });

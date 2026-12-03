@@ -39731,6 +39731,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 /* 消息行容器：user 行靠右、assistant 行贴左（行级布局） */
 .ref-side-conversation-msg {
+	position: relative;
 	max-width: 100%;
 	min-width: 0;
 }
@@ -39743,10 +39744,72 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	align-self: flex-start;
 }
 
+/* 消息操作栏：hover/focus 显示（与主对话同款动作条，侧栏复用定位规则） */
+.ref-side-conversation-msg:hover .ref-turn-actions,
+.ref-side-conversation-msg:focus-within .ref-turn-actions {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+/* 用户消息：操作栏固定在气泡右下角 */
+.ref-side-conversation-msg--user .ref-turn-actions {
+	top: auto;
+	bottom: 6px;
+	right: 8px;
+}
+
+/* 助手消息：操作栏作为正文下方右侧静态排布，避免遮挡正文 */
+.ref-side-conversation-actions {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 2px;
+}
+
+.ref-side-conversation-actions .ref-turn-actions {
+	position: static;
+	top: auto;
+	right: auto;
+	margin-left: auto;
+}
+
 .ref-side-conversation-panel-composer {
 	flex-shrink: 0;
 	padding: 8px 12px 12px;
 	border-top: 1px solid var(--void-border-soft);
+}
+
+/* 编辑重发提示行：说明当前发送将替换该轮，并提供取消入口 */
+.ref-side-conversation-edit-hint {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 2px 2px 6px;
+	font-size: 12px;
+	color: var(--void-fg-3);
+}
+
+.ref-side-conversation-edit-hint-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-side-conversation-edit-hint-cancel {
+	padding: 2px 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: 12px;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.ref-side-conversation-edit-hint-cancel:hover {
+	background: var(--void-accent-soft);
+	color: var(--void-fg-0);
 }
 
 /* 摘要回传行：按钮 + 结果状态文案（topSlot，位于输入区上方） */
@@ -45846,6 +45909,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-local-gateway-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: 14px;
   font-weight: 600;
   color: var(--void-fg-0);
@@ -45979,6 +46046,102 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* 本地模型网关：供应商分组与只读条目 */
+.ref-local-gateway-card--readonly {
+  border-style: dashed;
+}
+
+.ref-local-gateway-tool-tag {
+  margin-left: 4px;
+}
+
+.ref-local-gateway-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ref-local-gateway-provider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-0);
+}
+
+.ref-local-gateway-provider-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ref-local-gateway-provider-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+}
+
+.ref-local-gateway-provider-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ref-local-gateway-provider-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-0);
+}
+
+.ref-local-gateway-provider-editor-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.ref-local-gateway-provider-editor-row .ant-form-item:first-child {
+  flex: 1;
+}
+
+.ref-local-gateway-failover-row {
+  display: flex;
+  gap: 12px;
+}
+
+.ref-local-gateway-failover-row .ant-form-item {
+  flex: 1;
+}
+
+.ref-local-gateway-copied {
+  font-size: 12px;
+  color: var(--void-accent);
+}
+
+.ref-local-gateway-readonly {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.ref-local-gateway-card-tags .is-running {
+  color: var(--void-accent);
+  border-color: color-mix(in srgb, var(--void-accent) 35%, var(--void-border-soft));
+  background: var(--void-accent-soft);
+}
+
+.ref-local-gateway-card-tags .is-stopped {
+  color: var(--void-fg-2);
 }
 /* 消息音视频内联预览 */
 .ref-msg-media-audio audio {

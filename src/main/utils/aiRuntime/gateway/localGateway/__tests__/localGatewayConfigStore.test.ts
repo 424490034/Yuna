@@ -14,10 +14,20 @@ function makeConfig(
   return {
     id: 'lmg-1',
     name: 'gateway',
-    providerId: 'acc-1',
-    providerLabel: 'Account',
-    modelId: 'model-1',
-    modelLabel: 'Model',
+    mode: 'single',
+    providers: [
+      {
+        providerId: 'acc-1',
+        providerLabel: 'Account',
+        priority: 1,
+        models: [{ modelId: 'model-1', modelLabel: 'Model' }],
+      },
+    ],
+    failover: {
+      errorThreshold: 3,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    },
     protocol: 'openai-chat',
     lanEnabled: false,
     apiKey: 'sk-yuna-lgw-test',
@@ -35,24 +45,75 @@ describe('normalizeStoredGatewayConfig', () => {
   it('rejects malformed entries', () => {
     expect(normalizeStoredGatewayConfig(null)).toBeNull();
     expect(normalizeStoredGatewayConfig({ providerId: 'a', modelId: 'b' })).toBeNull();
-    expect(normalizeStoredGatewayConfig({ id: 'x', modelId: 'b' })).toBeNull();
-    expect(normalizeStoredGatewayConfig({ id: 'x', providerId: 'a' })).toBeNull();
+    expect(normalizeStoredGatewayConfig({ id: 'x' })).toBeNull();
+    expect(normalizeStoredGatewayConfig({ id: 'x', providers: [] })).toBeNull();
   });
 
-  it('fills defaults and generates an api key', () => {
+  it('migrates legacy single provider/model fields', () => {
     const config = normalizeStoredGatewayConfig({
       id: 'lmg-1',
       providerId: 'acc-1',
+      providerLabel: 'Account',
       modelId: 'model-1',
+      modelLabel: 'Model',
       protocol: 'nope',
       visibleHosts: ['127.0.0.1', '', '127.0.0.1', '192.168.1.8'],
     });
     expect(config).not.toBeNull();
     expect(config?.protocol).toBe('openai-chat');
-    expect(config?.name).toBe('acc-1/model-1');
+    expect(config?.name).toBe('Account/Model');
+    expect(config?.mode).toBe('single');
+    expect(config?.providers).toEqual([
+      {
+        providerId: 'acc-1',
+        providerLabel: 'Account',
+        priority: 1,
+        models: [{ modelId: 'model-1', modelLabel: 'Model' }],
+      },
+    ]);
+    expect(config?.failover).toEqual({
+      errorThreshold: 3,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
     expect(config?.apiKey.startsWith('sk-yuna-lgw-')).toBe(true);
     expect(config?.visibleHosts).toEqual(['127.0.0.1', '192.168.1.8']);
     expect(config?.enabled).toBe(false);
+  });
+
+  it('normalizes multi provider configs and forces multi mode', () => {
+    const config = normalizeStoredGatewayConfig({
+      id: 'lmg-2',
+      mode: 'single',
+      providers: [
+        {
+          providerId: 'acc-1',
+          providerLabel: 'Account',
+          priority: 2,
+          models: [{ modelId: 'model-1' }],
+        },
+        {
+          providerId: 'acc-2',
+          providerLabel: 'Second',
+          priority: 1,
+          models: [{ modelId: 'model-1' }, { modelId: 'model-2' }],
+        },
+      ],
+      failover: { errorThreshold: 9, cooldownMs: 500, disableProviderOnFailover: false },
+    });
+    expect(config?.mode).toBe('multi');
+    expect(config?.providers).toHaveLength(2);
+    expect(config?.providers[0]).toEqual({
+      providerId: 'acc-1',
+      providerLabel: 'Account',
+      priority: 2,
+      models: [{ modelId: 'model-1', modelLabel: 'model-1' }],
+    });
+    expect(config?.failover).toEqual({
+      errorThreshold: 9,
+      cooldownMs: 1_000,
+      disableProviderOnFailover: false,
+    });
   });
 
   it('keeps valid ports and zeroes invalid ports for later allocation', () => {

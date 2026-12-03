@@ -16,6 +16,7 @@ import {
   localModelGatewayRemoveHandler,
   localModelGatewayStartHandler,
   localModelGatewayStopHandler,
+  localModelGatewayResetProviderHandler,
 } from '../../server/ai/localModelGateway';
 
 export default {
@@ -33,4 +34,6 @@ export default {
   [NodeIPCServerUrl.LocalModelGatewayRemove]: localModelGatewayRemoveHandler,
   [NodeIPCServerUrl.LocalModelGatewayStart]: localModelGatewayStartHandler,
   [NodeIPCServerUrl.LocalModelGatewayStop]: localModelGatewayStopHandler,
+  [NodeIPCServerUrl.LocalModelGatewayResetProvider]:
+    localModelGatewayResetProviderHandler,
 };

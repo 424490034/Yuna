@@ -5,6 +5,7 @@ import { useRequest } from '../../../../../../hooks/useRequest';
 import type {
   LocalModelGatewayCreateInput,
   LocalModelGatewayListPayload,
+  LocalModelGatewayResetProviderInput,
   LocalModelGatewayUpdateInput,
   LocalModelGatewayView,
 } from '../../../../../../../../../../shared/ide/localModelGateway';
@@ -21,12 +22,12 @@ export interface LocalModelGatewayIdInput {
   id: string;
 }
 
-// info 列表请求
+// info 列表请求（includeReadonly 控制是否扫描编码 CLI 只读条目）
 export const useLocalModelGatewayList = () =>
-  useRequest<LocalModelGatewayEnvelope<LocalModelGatewayListPayload>, Record<string, never>>(
-    { url: NodeIPCServerUrl.LocalModelGatewayList, method: 'post' },
-    { manual: true },
-  );
+  useRequest<
+    LocalModelGatewayEnvelope<LocalModelGatewayListPayload>,
+    { includeReadonly?: boolean }
+  >({ url: NodeIPCServerUrl.LocalModelGatewayList, method: 'post' }, { manual: true });
 
 // info 创建请求
 export const useLocalModelGatewayCreate = () =>
@@ -60,5 +61,15 @@ export const useLocalModelGatewayStart = () =>
 export const useLocalModelGatewayStop = () =>
   useRequest<LocalModelGatewayEnvelope<LocalModelGatewayListPayload>, LocalModelGatewayIdInput>(
     { url: NodeIPCServerUrl.LocalModelGatewayStop, method: 'post' },
+    { manual: true },
+  );
+
+// info 手动恢复供应商请求
+export const useLocalModelGatewayResetProvider = () =>
+  useRequest<
+    LocalModelGatewayEnvelope<LocalModelGatewayListPayload>,
+    LocalModelGatewayResetProviderInput
+  >(
+    { url: NodeIPCServerUrl.LocalModelGatewayResetProvider, method: 'post' },
     { manual: true },
   );

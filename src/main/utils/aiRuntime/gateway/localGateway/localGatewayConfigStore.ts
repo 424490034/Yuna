@@ -4,9 +4,13 @@ import { randomUUID } from 'crypto';
 
 import {
   LOCAL_MODEL_GATEWAY_API_KEY_PREFIX,
+  normalizeLocalModelGatewayFailover,
+  normalizeLocalModelGatewayMode,
   normalizeLocalModelGatewayProtocol,
+  normalizeLocalModelGatewayProviders,
   pickLocalModelGatewayPort,
   type LocalModelGatewayConfig,
+  type LocalModelGatewayProviderBinding,
 } from '../../../../../shared/ide/localModelGateway';
 import { StoreStorageKey } from '../../../../consts';
 import { store } from '../../../nodeServer/store/basicsModel';
@@ -54,12 +58,16 @@ export function normalizeStoredGatewayConfig(
   // info id 缺失则无法管理
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   if (!id) return null;
-  // info 供应商与模型为必需字段
-  const providerId =
-    typeof source.providerId === 'string' ? source.providerId.trim() : '';
-  const modelId =
-    typeof source.modelId === 'string' ? source.modelId.trim() : '';
-  if (!providerId || !modelId) return null;
+
+  // info 新结构：供应商绑定列表
+  const providers = normalizeLocalModelGatewayProviders(source.providers);
+  // info 旧结构迁移：providerId/modelId 转单供应商单模型
+  if (providers.length === 0) {
+    const legacy = migrateLegacyProvider(source);
+    if (legacy) providers.push(legacy);
+  }
+  // info 无任何有效模型绑定则丢弃
+  if (providers.length === 0) return null;
 
   // info 时间戳归一化
   const now = Date.now();
@@ -67,23 +75,19 @@ export function normalizeStoredGatewayConfig(
     typeof source.createdAt === 'number' ? source.createdAt : now;
   const updatedAt =
     typeof source.updatedAt === 'number' ? source.updatedAt : createdAt;
+  // info 首个供应商首个模型用于默认名称
+  const primary = providers[0];
+  const primaryModel = primary.models[0];
 
   return {
     id,
     name:
       typeof source.name === 'string' && source.name.trim()
         ? source.name.trim()
-        : `${providerId}/${modelId}`,
-    providerId,
-    providerLabel:
-      typeof source.providerLabel === 'string' && source.providerLabel.trim()
-        ? source.providerLabel.trim()
-        : providerId,
-    modelId,
-    modelLabel:
-      typeof source.modelLabel === 'string' && source.modelLabel.trim()
-        ? source.modelLabel.trim()
-        : modelId,
+        : `${primary.providerLabel}/${primaryModel.modelLabel}`,
+    mode: normalizeLocalModelGatewayMode(source.mode, providers.length),
+    providers,
+    failover: normalizeLocalModelGatewayFailover(source.failover),
     protocol: normalizeLocalModelGatewayProtocol(source.protocol),
     lanEnabled: source.lanEnabled === true,
     apiKey:
@@ -95,6 +99,34 @@ export function normalizeStoredGatewayConfig(
     visibleHosts: normalizeVisibleHosts(source.visibleHosts),
     createdAt,
     updatedAt,
+  };
+}
+
+// info 旧结构单供应商单模型迁移为供应商绑定
+function migrateLegacyProvider(
+  source: Record<string, unknown>,
+): LocalModelGatewayProviderBinding | null {
+  const providerId =
+    typeof source.providerId === 'string' ? source.providerId.trim() : '';
+  const modelId =
+    typeof source.modelId === 'string' ? source.modelId.trim() : '';
+  if (!providerId || !modelId) return null;
+  return {
+    providerId,
+    providerLabel:
+      typeof source.providerLabel === 'string' && source.providerLabel.trim()
+        ? source.providerLabel.trim()
+        : providerId,
+    priority: 1,
+    models: [
+      {
+        modelId,
+        modelLabel:
+          typeof source.modelLabel === 'string' && source.modelLabel.trim()
+            ? source.modelLabel.trim()
+            : modelId,
+      },
+    ],
   };
 }
 

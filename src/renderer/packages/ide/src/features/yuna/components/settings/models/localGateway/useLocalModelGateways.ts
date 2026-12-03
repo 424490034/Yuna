@@ -1,10 +1,11 @@
-// info 本地模型网关状态与操作 hook：列表轮询、增删改、启停
+// info 本地模型网关状态与操作 hook：列表轮询、增删改、启停、恢复供应商
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type {
   LocalModelGatewayCreateInput,
   LocalModelGatewayListPayload,
+  LocalModelGatewayReadonlyView,
   LocalModelGatewayUpdateInput,
   LocalModelGatewayView,
 } from '../../../../../../../../../../shared/ide/localModelGateway';
@@ -12,27 +13,15 @@ import {
   useLocalModelGatewayCreate,
   useLocalModelGatewayList,
   useLocalModelGatewayRemove,
+  useLocalModelGatewayResetProvider,
   useLocalModelGatewayStart,
   useLocalModelGatewayStop,
   useLocalModelGatewayUpdate,
-  type LocalModelGatewayEnvelope,
 } from './localGatewayApi';
+import { toErrorMessage, unwrapEnvelope } from './localGatewayRequest';
 
 // info 列表轮询间隔（状态同步）
 const POLL_INTERVAL_MS = 3000;
-
-// info 错误文本提取
-function toErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-// info 校验响应信封
-function unwrapEnvelope<T>(envelope: LocalModelGatewayEnvelope<T> | undefined): T {
-  if (!envelope?.success || envelope.data === undefined) {
-    throw new Error(envelope?.error || 'Local gateway request failed');
-  }
-  return envelope.data;
-}
 
 // info 本地模型网关操作 hook
 export function useLocalModelGateways() {
@@ -42,11 +31,13 @@ export function useLocalModelGateways() {
   const [, fetchRemove] = useLocalModelGatewayRemove();
   const [, fetchStart] = useLocalModelGatewayStart();
   const [, fetchStop] = useLocalModelGatewayStop();
+  const [, fetchReset] = useLocalModelGatewayResetProvider();
 
   // info 当前列表快照
   const [snapshot, setSnapshot] = useState<LocalModelGatewayListPayload>({
     gateways: [],
     availableHosts: [],
+    readonlyGateways: [],
   });
   // info 首次加载标记
   const [loading, setLoading] = useState(true);
@@ -59,38 +50,49 @@ export function useLocalModelGateways() {
   // info 手动刷新中
   const [refreshing, setRefreshing] = useState(false);
 
-  // info 拉取列表
-  const refresh = useCallback(async () => {
-    try {
-      const response = await fetchList({ data: {} });
-      const payload = unwrapEnvelope(response.data);
-      setSnapshot(payload);
-      setError(undefined);
-    } catch (refreshError) {
-      setError(toErrorMessage(refreshError));
-    } finally {
-      setLoading(false);
-    }
-  }, [fetchList]);
+  // info 拉取列表（只读条目按需更新）
+  const refresh = useCallback(
+    async (includeReadonly = false) => {
+      try {
+        const response = await fetchList({ data: { includeReadonly } });
+        const payload = unwrapEnvelope(response.data);
+        const updateReadonly = includeReadonly;
+
+        setSnapshot((prev) => ({
+          gateways: payload.gateways,
+          availableHosts: payload.availableHosts,
+          readonlyGateways: updateReadonly
+            ? payload.readonlyGateways
+            : prev.readonlyGateways,
+        }));
+        setError(undefined);
+      } catch (refreshError) {
+        setError(toErrorMessage(refreshError));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [fetchList],
+  );
 
   // info 稳定引用，供轮询与操作复用
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
 
-  // info 首次加载 + 周期轮询
+  // info 首次加载（含只读条目）+ 周期轮询（仅可编辑网关）
   useEffect(() => {
-    void refreshRef.current();
+    void refreshRef.current(true);
     const timer = window.setInterval(() => {
-      void refreshRef.current();
+      void refreshRef.current(false);
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, []);
 
-  // info 手动刷新（带加载反馈）
+  // info 手动刷新（含只读条目，带加载反馈）
   const manualRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await refreshRef.current();
+      await refreshRef.current(true);
     } finally {
       setRefreshing(false);
     }
@@ -197,9 +199,27 @@ export function useLocalModelGateways() {
     [fetchStop, markPending],
   );
 
+  // info 手动恢复供应商
+  const resetProvider = useCallback(
+    async (id: string, providerId: string) => {
+      markPending(id, true);
+      try {
+        const response = await fetchReset({ data: { id, providerId } });
+        unwrapEnvelope(response.data);
+        await refreshRef.current(true);
+      } catch (resetError) {
+        setError(toErrorMessage(resetError));
+      } finally {
+        markPending(id, false);
+      }
+    },
+    [fetchReset, markPending],
+  );
+
   return {
     gateways: snapshot.gateways,
     availableHosts: snapshot.availableHosts,
+    readonlyGateways: snapshot.readonlyGateways as LocalModelGatewayReadonlyView[],
     loading,
     saving,
     pendingIds,
@@ -212,6 +232,7 @@ export function useLocalModelGateways() {
     removeGateway,
     startGateway,
     stopGateway,
+    resetProvider,
   };
 }
 
