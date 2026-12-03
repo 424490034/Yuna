@@ -1,14 +1,18 @@
 /**
- * summarySettingsResolveCore — 常规历史摘要输出预算设置读取（纯函数）
+ * summarySettingsResolveCore — 常规历史摘要预算设置读取（纯函数）
  *
  * 口径：
- * - 正式设置 id 为 `compaction.summaryMaxTokens`（根级 compaction 对象）；
- * - 兼容 `agent.compaction.summaryMaxTokens`（agent 子域嵌套）与旧扁平键 `agent.summaryMaxTokens`；
- * - 0 / 缺省 / 非法值一律视为「自动」，返回 undefined，由预算核心按 OMP 公式推导。
+ * - 摘要输出预算正式 id 为 `compaction.summaryMaxTokens`（根级 compaction 对象）；
+ * - 摘要预留正式 id 为 `compaction.reserveTokens`（可选，缺省按有效窗口 15% 推导）；
+ * - 兼容 `agent.compaction.*`（agent 子域嵌套）与旧扁平键 `agent.*`；
+ * - 0 / 缺省 / 非法值一律视为「自动」，返回 undefined，由预算核心按设计公式推导。
  */
 
 /** 摘要输出预算正式设置 id（与设置目录注册项一致） */
 export const SUMMARY_MAX_TOKENS_SETTING_ID = 'compaction.summaryMaxTokens';
+
+/** 摘要预留正式设置 id（可选；未注册 UI，手改设置可配） */
+export const SUMMARY_RESERVE_TOKENS_SETTING_ID = 'compaction.reserveTokens';
 
 /** 按点分路径取嵌套值（任一层缺失或非对象返回 undefined） */
 function nestedGet(root: Record<string, unknown>, path: readonly string[]): unknown {
@@ -37,6 +41,27 @@ const SUMMARY_MAX_TOKENS_PATHS: readonly (readonly string[])[] = [
   ['agent', 'summaryMaxTokens'],
 ];
 
+/** 摘要预留设置候选路径（按优先级：正式 > agent 嵌套 > 旧扁平） */
+const SUMMARY_RESERVE_TOKENS_PATHS: readonly (readonly string[])[] = [
+  ['compaction', 'reserveTokens'],
+  ['agent', 'compaction', 'reserveTokens'],
+  ['agent', 'reserveTokens'],
+];
+
+/** 按候选路径依次解析正有限整数设置值 */
+function resolvePositiveSetting(
+  root: Record<string, unknown>,
+  paths: readonly (readonly string[])[],
+): number | undefined {
+  for (const path of paths) {
+    const normalized = normalizeConfigured(nestedGet(root, path));
+    if (normalized !== undefined) {
+      return normalized;
+    }
+  }
+  return undefined;
+}
+
 /**
  * 从设置根快照解析显式摘要输出预算。
  *
@@ -46,11 +71,17 @@ const SUMMARY_MAX_TOKENS_PATHS: readonly (readonly string[])[] = [
 export function resolveSummaryMaxTokensSetting(
   root: Record<string, unknown>,
 ): number | undefined {
-  for (const path of SUMMARY_MAX_TOKENS_PATHS) {
-    const normalized = normalizeConfigured(nestedGet(root, path));
-    if (normalized !== undefined) {
-      return normalized;
-    }
-  }
-  return undefined;
+  return resolvePositiveSetting(root, SUMMARY_MAX_TOKENS_PATHS);
+}
+
+/**
+ * 从设置根快照解析显式压缩预留；缺省返回 undefined（按有效窗口 15% 推导）。
+ *
+ * @param root 设置根快照（IdeYunaSettingsStore 值）
+ * @returns 正整数值；0 / 缺省 / 非法返回 undefined（自动）
+ */
+export function resolveCompactionReserveTokensSetting(
+  root: Record<string, unknown>,
+): number | undefined {
+  return resolvePositiveSetting(root, SUMMARY_RESERVE_TOKENS_PATHS);
 }

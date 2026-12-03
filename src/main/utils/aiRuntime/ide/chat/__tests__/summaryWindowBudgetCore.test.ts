@@ -13,7 +13,67 @@ import {
   resolveOverflowInputBudget,
   resolveSummaryInputBudget,
   resolveSummaryOutputBudget,
+  resolveSummaryReserveTokens,
 } from '../summaryWindowBudgetCore';
+
+describe('resolveSummaryReserveTokens — 摘要有效预留', () => {
+  it('200K 窗口按有效窗口 15% 推导（maxOutput 参与有效窗口折算）', () => {
+    expect(
+      resolveSummaryReserveTokens({ contextWindowTokens: 200_000, maxOutputTokens: 16_384 }),
+    ).toBe(27_542);
+    expect(
+      resolveSummaryReserveTokens({ contextWindowTokens: 200_000, maxOutputTokens: 4_000 }),
+    ).toBe(29_400);
+  });
+
+  it('1M 窗口按有效窗口 15% 推导且不额外封顶', () => {
+    expect(
+      resolveSummaryReserveTokens({ contextWindowTokens: 1_000_000, maxOutputTokens: 16_384 }),
+    ).toBe(147_542);
+  });
+
+  it('configuredReserve 取与比例预留的较大值', () => {
+    expect(
+      resolveSummaryReserveTokens({
+        contextWindowTokens: 200_000,
+        maxOutputTokens: 16_384,
+        configuredReserveTokens: 40_000,
+      }),
+    ).toBe(40_000);
+    expect(
+      resolveSummaryReserveTokens({
+        contextWindowTokens: 200_000,
+        maxOutputTokens: 16_384,
+        configuredReserveTokens: 10_000,
+      }),
+    ).toBe(27_542);
+  });
+
+  it('窗口未知时按默认 200K 推导', () => {
+    expect(resolveSummaryReserveTokens({ contextWindowTokens: 0, maxOutputTokens: 16_384 })).toBe(
+      27_542,
+    );
+  });
+
+  it('200K/1M 窗口配合比例预留后输出预算封顶 16384', () => {
+    const reserve200k = resolveSummaryReserveTokens({
+      contextWindowTokens: 200_000,
+      maxOutputTokens: 16_384,
+    });
+    const reserve1m = resolveSummaryReserveTokens({
+      contextWindowTokens: 1_000_000,
+      maxOutputTokens: 16_384,
+    });
+    expect(
+      resolveSummaryOutputBudget({ contextWindowTokens: 200_000, reserveTokens: reserve200k })
+        .maxTokens,
+    ).toBe(MAX_SUMMARY_TOKENS);
+    expect(
+      resolveSummaryOutputBudget({ contextWindowTokens: 1_000_000, reserveTokens: reserve1m })
+        .maxTokens,
+    ).toBe(MAX_SUMMARY_TOKENS);
+  });
+});
 
 describe('resolveSummaryOutputBudget — 摘要输出预算', () => {
   it('未配置时按 reserve 的 0.8 且受 MAX 上限约束', () => {
@@ -71,6 +131,20 @@ describe('resolveSummaryOutputBudget — 摘要输出预算', () => {
       expect(result.maxTokens).toBe(13_107);
       expect(result.source).toBe('default');
     }
+  });
+
+  it('configured=0 走自动公式，并随有效预留推导（200K → 16384）', () => {
+    const reserveTokens = resolveSummaryReserveTokens({
+      contextWindowTokens: 200_000,
+      maxOutputTokens: 16_384,
+    });
+    const result = resolveSummaryOutputBudget({
+      contextWindowTokens: 200_000,
+      reserveTokens,
+      configuredSummaryMaxTokens: 0,
+    });
+    expect(result.source).toBe('default');
+    expect(result.maxTokens).toBe(MAX_SUMMARY_TOKENS);
   });
 });
 

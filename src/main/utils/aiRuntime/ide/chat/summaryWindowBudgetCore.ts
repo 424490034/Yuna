@@ -1,19 +1,31 @@
 /**
  * summaryWindowBudgetCore — 摘要分窗折叠的预算与装箱纯核心（无 IO、无 SDK 依赖）
  *
- * 口径：输出预算未配置时取 reserve 的 0.8 且封顶 MAX_SUMMARY_TOKENS；显式配置受模型输出上限钳制。
+ * 口径：摘要有效预留 = max(15% 有效窗口, configuredReserve ?? 16384)（委托共享压缩预算核心）；
+ * 输出预算未配置时取 reserve 的 0.8 且封顶 MAX_SUMMARY_TOKENS，显式配置受模型输出上限钳制
+ * （公式唯一来源为 prompt/compactionSettings.resolveSummaryMaxTokens）。
  * 输入预算为窗口 0.8 减输出预算；溢出新预算 = 携带摘要 token + max(最小输入窗口, 已发送一半)。
  * 装箱按消息边界切窗；单窗快路径整段只计量一次；单条超大不丢条；分隔符膨胀回退到真正 fit 的结尾。
  */
+
+import {
+  computeEffectiveWindowTokens,
+  computeReserveTokens,
+} from '../../../../../shared/ai/ideContextWindow';
+import {
+  DEFAULT_RESERVE_TOKENS as COMPACTION_DEFAULT_RESERVE_TOKENS,
+  MAX_SUMMARY_TOKENS as COMPACTION_MAX_SUMMARY_TOKENS,
+  resolveSummaryMaxTokens,
+} from '../../prompt/compactionSettings';
 
 /** 摘要输入窗口缺失时的兜底窗口（token） */
 export const DEFAULT_SUMMARY_INPUT_WINDOW_TOKENS = 200_000;
 /** 溢出重试的最小输入窗口上限（token） */
 export const MIN_SUMMARY_INPUT_TOKENS = 16_384;
-/** 摘要输出硬上限（token） */
-export const MAX_SUMMARY_TOKENS = 16_384;
-/** 摘要输出预算缺省预留（reserve 非正或缺失时按此推导，与压缩预留缺省同源） */
-export const DEFAULT_SUMMARY_RESERVE_TOKENS = 16_384;
+/** 摘要输出硬上限（token；与压缩设置同源） */
+export const MAX_SUMMARY_TOKENS = COMPACTION_MAX_SUMMARY_TOKENS;
+/** 摘要输出预算缺省预留（与压缩设置同源） */
+export const DEFAULT_SUMMARY_RESERVE_TOKENS = COMPACTION_DEFAULT_RESERVE_TOKENS;
 
 /** 摘要预算设置 */
 export interface SummaryBudgetSettings {
@@ -86,25 +98,49 @@ function isPositiveFinite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
-/** 解析摘要输出预算：显式配置优先且只受模型输出上限钳制；缺省取 reserve 的 0.8 并封顶 */
+/** 摘要有效预留解析入参 */
+export interface SummaryReserveInput {
+  /** 摘要模型上下文窗口（非正数按默认窗口兜底） */
+  contextWindowTokens: number;
+  /** 摘要模型输出上限（参与有效窗口折算） */
+  maxOutputTokens?: number;
+  /** 显式预留 token（<=0 / 缺省按缺省预留 16384） */
+  configuredReserveTokens?: number;
+}
+
+/**
+ * 解析摘要有效预留：max(15% 有效窗口, configuredReserve ?? 16384)。
+ *
+ * 有效窗口 = 上下文窗口 − min(输出上限, 20k)，与压缩阈值同源。
+ *
+ * @param input 窗口/输出/显式预留
+ * @returns 有效预留 token
+ */
+export function resolveSummaryReserveTokens(input: SummaryReserveInput): number {
+  const window =
+    input.contextWindowTokens > 0
+      ? input.contextWindowTokens
+      : DEFAULT_SUMMARY_INPUT_WINDOW_TOKENS;
+  const effectiveWindow = computeEffectiveWindowTokens(window, input.maxOutputTokens);
+  return computeReserveTokens(effectiveWindow, input.configuredReserveTokens);
+}
+
+/** 解析摘要输出预算：公式唯一来源为 compactionSettings.resolveSummaryMaxTokens */
 export function resolveSummaryOutputBudget(settings: SummaryBudgetSettings): SummaryOutputBudget {
-  const configured = settings.configuredSummaryMaxTokens;
-  if (isPositiveFinite(configured)) {
-    const modelCap = isPositiveFinite(settings.modelMaxOutputTokens)
-      ? settings.modelMaxOutputTokens
-      : configured;
-    return {
-      maxTokens: Math.max(1, Math.min(Math.floor(configured), Math.floor(modelCap))),
-      source: 'configured',
-    };
-  }
-  // info reserve 非正或缺失时按缺省预留推导，避免退化为 1 token
-  const reserve = isPositiveFinite(settings.reserveTokens)
-    ? settings.reserveTokens
-    : DEFAULT_SUMMARY_RESERVE_TOKENS;
+  const configured = isPositiveFinite(settings.configuredSummaryMaxTokens)
+    ? settings.configuredSummaryMaxTokens
+    : undefined;
+  const modelMax = isPositiveFinite(settings.modelMaxOutputTokens)
+    ? settings.modelMaxOutputTokens
+    : undefined;
+  const maxTokens = resolveSummaryMaxTokens({
+    reserveTokens: settings.reserveTokens,
+    ...(configured !== undefined ? { configured } : {}),
+    ...(modelMax !== undefined ? { modelMaxTokens: modelMax } : {}),
+  });
   return {
-    maxTokens: Math.max(1, Math.min(Math.floor(reserve * 0.8), MAX_SUMMARY_TOKENS)),
-    source: 'default',
+    maxTokens,
+    source: configured !== undefined ? 'configured' : 'default',
   };
 }
 
