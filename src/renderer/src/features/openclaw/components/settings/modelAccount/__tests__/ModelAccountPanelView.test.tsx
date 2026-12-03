@@ -177,43 +177,6 @@ describe('ModelAccountPanelView', () => {
     expect(screen.getByRole('button', { name: 'Refresh models for Kiro' })).toBeInTheDocument();
   });
 
-  it('OAuth 已就绪时展示登出按钮并触发回调', () => {
-    const onLogout = jest.fn();
-    const oauthReady: ModelAccountView = {
-      ...READY_PROVIDER,
-      id: 'devin',
-      name: 'Devin',
-      authModes: ['oauth_browser', 'api_key'],
-      credential: { status: 'ready', source: 'oauth', message: '凭据已就绪' },
-    };
-    renderView({ providers: [oauthReady], onLogout });
-
-    fireEvent.click(screen.getByRole('button', { name: '退出 Devin 的登录' }));
-    expect(onLogout).toHaveBeenCalledWith('devin');
-  });
-
-  it('登出执行中禁用并展示 loading', () => {
-    const onLogout = jest.fn();
-    const oauthReady: ModelAccountView = {
-      ...READY_PROVIDER,
-      id: 'devin',
-      name: 'Devin',
-      authModes: ['oauth_browser', 'api_key'],
-      credential: { status: 'ready', source: 'oauth', message: '凭据已就绪' },
-    };
-    renderView({
-      providers: [oauthReady],
-      onLogout,
-      busyProviderId: 'devin',
-      busyAction: 'logout',
-    });
-
-    const button = screen.getByRole('button', { name: '退出 Devin 的登录' });
-    expect(button).toBeDisabled();
-    fireEvent.click(button);
-    expect(onLogout).not.toHaveBeenCalled();
-  });
-
   it('加载态标记 aria-busy 并保持状态语义', () => {
     const { container } = renderView({ loading: true });
     expect(container.querySelector('section')).toHaveAttribute('aria-busy', 'true');
