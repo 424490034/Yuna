@@ -332,6 +332,22 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     default: { enabled: false, entries: [] },
     description: '按模型压缩触发阈值覆盖（match 支持 id/provider/id 精确与 * 前缀）',
   },
+  // info 常规历史摘要输出预算（0=未设置，沿用 min(0.8×reserve, 16384)）
+  {
+    id: 'compaction.summaryMaxTokens',
+    type: 'number',
+    default: 0,
+    description: '常规历史摘要输出 token 预算（0=按预留自动派生）',
+    normalize: normalizeNonNegativeInt,
+  },
+  // info handoff 生成墙钟超时（秒；0=关闭，超时按失败回落下一压缩方法）
+  {
+    id: 'compaction.handoffTimeoutSeconds',
+    type: 'number',
+    default: 0,
+    description: 'handoff 生成超时（秒；0=关闭）',
+    normalize: normalizeNonNegativeInt,
+  },
   // info 每模型提示模板（模型子串 → 提示词目录 key；缺省空映射 = 不覆盖默认提示）
   {
     id: 'agent.modelPromptTemplates',

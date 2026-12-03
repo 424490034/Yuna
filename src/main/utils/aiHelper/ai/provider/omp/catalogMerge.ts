@@ -5,6 +5,7 @@ import {
   mergeDiscoveredModelMetadata,
   type DiscoveredModelMetadata,
 } from '../discoveredModelMetadataCore';
+import type { DiscoveredReasoningLadder } from '../reasoningLadderCore';
 import type { ModelListItem } from '../listModelsTypes';
 import type { OmpProviderDefinition } from './types';
 
@@ -26,6 +27,8 @@ export interface OmpCatalogModelEntry {
   name?: string;
   // info 发现元数据（上下文/能力/单价）
   metadata?: DiscoveredModelMetadata;
+  // info reasoning 梯度（本次优先，缺失沿用历史）
+  reasoningLadder?: DiscoveredReasoningLadder;
   // info 用量可选字段
   usage?: OmpModelUsage;
   // info 上次在上游出现的时间戳
@@ -113,11 +116,13 @@ export function mergeOmpProviderCatalog(
       previousEntry?.metadata,
       item.metadata,
     );
+    const reasoningLadder = item.reasoningLadder ?? previousEntry?.reasoningLadder;
     const usage = mergeUsage(previousEntry?.usage, item.usage);
     models.push({
       id,
       ...(name !== undefined ? { name } : {}),
       ...(metadata !== undefined ? { metadata } : {}),
+      ...(reasoningLadder !== undefined ? { reasoningLadder } : {}),
       ...(usage !== undefined ? { usage } : {}),
       lastSeenAt: input.now,
       missCount: 0,
