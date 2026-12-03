@@ -16,6 +16,10 @@ import {
 } from './usageRollupCore';
 import { isDecisionModelApi, sideChannelCategory } from './sideChannelsCore';
 import type { UsageJournalRecord } from './usageJournalCore';
+import {
+  mergeToolApprovalRecords,
+  type ToolApprovalRecord,
+} from './toolApprovalMergeCore';
 
 /** 可加和账本合计 */
 export interface UsageJournalTotals {
@@ -89,6 +93,8 @@ export interface UsageJournalAggregate {
   byDay: UsageJournalDayRow[];
   /** 分小时 rollup（起点升序；复用通用 rollup 聚合口径） */
   hourly: UsageJournalHourRow[];
+  /** 审批记录（跨增量按 (sessionFile, toolCallId) 合并） */
+  approvals: ToolApprovalRecord[];
 }
 
 /** 空合计 */
@@ -193,6 +199,10 @@ export function aggregateSideChannels(
 ): UsageJournalSideChannelRow[] {
   const sideChannels = new Map<string, UsageJournalSideChannelRow>();
   for (const record of records) {
+    // info 审批审计记录不属于任何 side channel
+    if (record.entryKind === 'approval') {
+      continue;
+    }
     const category = sideChannelCategory(record.purpose);
     if (category === null) {
       continue;
@@ -229,7 +239,16 @@ export function aggregateUsageJournal(
   const models = new Map<string, UsageJournalModelRow>();
   const purposes = new Map<string, UsageJournalPurposeRow>();
   const days = new Map<string, UsageJournalDayRow>();
+  /** 跨增量审批片段（含普通用量记录携带的审批增量） */
+  const approvalFragments: ToolApprovalRecord[] = [];
   for (const record of records) {
+    if (record.toolApprovals && record.toolApprovals.length > 0) {
+      approvalFragments.push(...record.toolApprovals);
+    }
+    // info 审批审计记录只进入审批视图，不参与用量/成本/请求数口径
+    if (record.entryKind === 'approval') {
+      continue;
+    }
     accumulate(total, record);
     const modelKey = `${record.modelId}\u0000${record.providerId ?? ''}`;
     accumulate(
@@ -265,6 +284,7 @@ export function aggregateUsageJournal(
     hourly: [...buildUsageRollupFromJournal(records).entries()]
       .map(([hour, facts]) => ({ hour, facts }))
       .sort((left, right) => left.hour - right.hour),
+    approvals: mergeToolApprovalRecords([], approvalFragments),
   };
 }
 
@@ -300,5 +320,7 @@ export function buildUsageRollupFromJournal(
   records: readonly UsageJournalRecord[],
   hourMs: number = HOUR_MS,
 ): Map<number, UsageFacts> {
-  return buildUsageRollup(records.map(journalRecordToUsageEventFacts), hourMs);
+  // info 审批审计记录无 token 用量，不得进入 rollup 请求数
+  const usageRecords = records.filter((record) => record.entryKind !== 'approval');
+  return buildUsageRollup(usageRecords.map(journalRecordToUsageEventFacts), hourMs);
 }

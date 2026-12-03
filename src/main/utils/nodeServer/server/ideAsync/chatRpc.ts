@@ -740,6 +740,7 @@ import {
   readThreadTurnContextMetrics,
   readUsageStatsRange,
   recordAgentLineDelta,
+  recordToolApprovalUsageFragment,
   recordUsageEvent,
 } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
@@ -3731,6 +3732,8 @@ function installChatRpcRegistrationSinks(): void {
   installToolApprovalRecordHost({
     resolveContext: (threadId) => sessionStoreContext(threadId),
     enqueue: (threadId, task) => enqueueJsonlWrite(threadId, task),
+    // info 审批增量同步写入用量账本 toolApprovals，供审批数据面跨批次合并读取
+    audit: (input) => recordToolApprovalUsageFragment({ at: input.at, record: input.record }),
   });
 
   // info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）

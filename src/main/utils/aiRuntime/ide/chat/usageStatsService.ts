@@ -44,6 +44,7 @@ import {
   usageJournalFileOf,
 } from '../stats/usageJournalService';
 import type { UsageJournalRecord } from '../stats/usageJournalCore';
+import type { ToolApprovalRecord } from '../stats/toolApprovalMergeCore';
 import {
   aggregateSideChannels,
   type UsageJournalAggregate,
@@ -112,6 +113,8 @@ export interface IdeUsageEvent {
   gatewayId?: string;
   /** 本地模型网关展示名（本地网关调用事件） */
   gatewayName?: string;
+  /** AI credits 纳额度（缺失=未知，显式 0 有效；NULL≠0） */
+  aiuNano?: number;
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
@@ -213,6 +216,10 @@ function toUsageJournalRecord(event: IdeUsageEvent): UsageJournalRecord {
   if (event.output !== undefined) record.output = event.output;
   if (event.cacheRead !== undefined) record.cacheRead = event.cacheRead;
   if (event.cacheWrite !== undefined) record.cacheWrite = event.cacheWrite;
+  // info aiuNano 显式 0 为有效值，缺失/非法不产生键（NULL≠0）
+  if (event.aiuNano !== undefined && Number.isFinite(event.aiuNano) && event.aiuNano >= 0) {
+    record.aiuNano = event.aiuNano;
+  }
   if (event.errorMessage) {
     record.failed = true;
     record.errorMessage = event.errorMessage;
@@ -636,6 +643,35 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
   }
   // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
   notifyUsageStatsChanged();
+}
+
+/**
+ * 记录一条工具审批审计片段（写入持久账本 toolApprovals，按主键跨批次合并）。
+ *
+ * 仅文件存储模式落账本；审批记录不参与用量合计（entryKind=approval），
+ * 读取侧由账本聚合合并为审批视图，不污染 token/成本口径。
+ *
+ * @param input 片段时刻与审批记录
+ */
+export function recordToolApprovalUsageFragment(input: {
+  /** 审批事件时刻（epoch ms） */
+  at: number;
+  /** 审批增量片段 */
+  record: ToolApprovalRecord;
+}): void {
+  const target = resolveStorageTarget();
+  if (target.mode !== 'file') {
+    return;
+  }
+  if (!Number.isFinite(input.at)) {
+    return;
+  }
+  appendUsageJournalRecord(usageJournalFileOf(target.file), {
+    at: input.at,
+    modelId: 'tool-approval',
+    entryKind: 'approval',
+    toolApprovals: [input.record],
+  });
 }
 
 /**
