@@ -12,7 +12,6 @@ export type { OmpEnv, OmpEnvApiKey } from './registry';
 
 export { OMP_PROVIDER_DEFINITIONS } from './definitions';
 export type {
-  OmpOAuthBrowserConfig,
   OmpProviderApi,
   OmpProviderAuthMode,
   OmpProviderDefinition,
@@ -55,25 +54,6 @@ export type {
 
 export { generateOmpPkce, createOmpOAuthState } from './oauthPkce';
 export type { OmpPkcePair } from './oauthPkce';
-
-export { startOmpOAuthCallbackServer } from './oauthCallbackServer';
-export type {
-  OmpOAuthCallbackServer,
-  StartOmpOAuthCallbackServerInput,
-} from './oauthCallbackServer';
-
-export { runOmpBrowserOAuthLogin } from './oauthBrowserLogin';
-export type {
-  OmpBrowserLoginInput,
-  OmpBrowserLoginOutcome,
-} from './oauthBrowserLogin';
-
-export { ompOAuthCredentialStore } from './credentialStore';
-export type {
-  OmpOAuthCredentialSaveResult,
-  OmpOAuthCredentialStore,
-  OmpOAuthCredentialStoreError,
-} from './credentialStore';
 
 export { timingSafeEqualBytes, timingSafeEqualString } from './secureCompare';
 

@@ -3,7 +3,6 @@
 import {
   evaluateOmpProviderCredential,
   type OmpCredentialSkipReason,
-  type OmpOAuthCredential,
 } from './credentialGate';
 import { buildOmpSeedCatalog } from './catalogMerge';
 import {
@@ -84,8 +83,6 @@ export interface BuildOmpProviderViewsInput {
   env?: OmpEnv;
   // info 当前时间戳
   now?: number;
-  // info 按 Provider id 读取已存 OAuth 凭据（缺省无）
-  oauth?: (providerId: string) => OmpOAuthCredential | undefined;
 }
 
 // info 跳过原因 → 中文说明
@@ -94,13 +91,6 @@ const REASON_MESSAGES: Readonly<Record<string, string>> = {
   oauth_token_expired: 'OAuth 令牌已过期，请重新登录',
   oauth_token_expired_requires_refresh: 'OAuth 令牌已过期，需要刷新',
   oauth_not_configured: '未配置真实 OAuth 应用凭据，登录暂不可用',
-  oauth_canceled: '已取消登录',
-  oauth_timeout: '登录超时，请重试',
-  browser_open_failed: '无法打开浏览器完成登录',
-  oauth_login_failed: '登录流程启动失败',
-  logout_failed: '退出登录失败',
-  token_exchange_failed: '授权码换取令牌失败',
-  credential_storage_unavailable: '安全存储不可用，已拒绝保存凭据',
   api_key_required: '该 Provider 需要配置 API Key',
   provider_specific_discovery_requires_real_account:
     '该 Provider 需要真实账号上下文，通用模型发现不可用',
@@ -146,15 +136,8 @@ function buildProviderView(
   definition: OmpProviderDefinition,
   env: OmpEnv,
   now: number,
-  oauth?: (providerId: string) => OmpOAuthCredential | undefined,
 ): OmpProviderView {
-  const storedOauth = oauth?.(definition.id);
-  const credential = evaluateOmpProviderCredential({
-    definition,
-    ...(storedOauth ? { source: { oauth: storedOauth } } : {}),
-    env,
-    now,
-  });
+  const credential = evaluateOmpProviderCredential({ definition, env, now });
   const catalog = buildOmpSeedCatalog(definition, now);
   const baseUrl = resolveOmpProviderBaseUrl(definition, env);
   const discovery = resolveDiscovery(
@@ -205,6 +188,6 @@ export function buildOmpProviderViews(
   const env = input.env ?? process.env;
   const now = input.now ?? Date.now();
   return listOmpProviderDefinitions().map((definition) =>
-    buildProviderView(definition, env, now, input.oauth),
+    buildProviderView(definition, env, now),
   );
 }

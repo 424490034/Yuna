@@ -32,16 +32,6 @@ const DEVIN_DEFINITION: OmpProviderDefinition = {
   envKeys: ['DEVIN_API_KEY'],
   authModes: ['oauth_browser', 'api_key'],
   defaultAuthMode: 'oauth_browser',
-  // info Devin CLI 浏览器授权：PKCE + 本机 127.0.0.1 回调，令牌端点仅收 code/verifier
-  oauthBrowser: {
-    authorizeUrl: 'https://app.devin.ai/auth/cli/continue',
-    tokenUrl: 'https://api.devin.ai/auth/cli/token',
-    authorizeParams: { prompt: 'select_account' },
-    callbackPath: '/callback',
-    includeStandardTokenParams: false,
-    tokenHeaders: { Accept: 'application/json' },
-    expiresFallbackMs: 31_536_000_000,
-  },
   defaultModelId: 'swe-1-6',
   supportsDynamicModels: true,
   supportsConnectionPrewarm: true,

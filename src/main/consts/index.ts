@@ -539,8 +539,6 @@ export enum StoreStorageKey {
   GatewayApiKeysStore = 'GATEWAY_API_KEYS_STORE',
   // info 网关自动生成 API Key 存储（明文，供中间件与 CLI env 同源校验）
   GatewayAutoApiKeyStore = 'GATEWAY_AUTO_API_KEY_STORE',
-  // info OMP Provider OAuth 凭据存储（safeStorage 加密后落盘）
-  OmpOAuthCredentialsStore = 'OMP_OAUTH_CREDENTIALS_STORE',
   // info API 网关模型别名存储
   GatewayModelAliasesStore = 'GATEWAY_MODEL_ALIASES_STORE',
   // info API 网关用量存储

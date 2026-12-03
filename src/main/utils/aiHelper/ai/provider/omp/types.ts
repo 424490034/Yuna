@@ -1,27 +1,3 @@
-// info 浏览器 OAuth（PKCE）端点与回调配置；仅声明真实存在的授权/令牌端点
-export interface OmpOAuthBrowserConfig {
-  // info 浏览器授权端点
-  authorizeUrl: string;
-  // info 令牌交换端点
-  tokenUrl: string;
-  // info 公开客户端 id（服务端不要求时省略）
-  clientId?: string;
-  // info 申请的 scope（服务端不要求时省略）
-  scopes?: readonly string[];
-  // info 授权请求额外固定参数（如 prompt）
-  authorizeParams?: Readonly<Record<string, string>>;
-  // info 本地回调路径（缺省 /callback）
-  callbackPath?: string;
-  // info 本地回调端口（缺省 0，即随机端口）
-  callbackPort?: number;
-  // info 是否携带标准令牌字段（grant_type/redirect_uri/client_id）；缺省 true
-  includeStandardTokenParams?: boolean;
-  // info 令牌请求额外请求头
-  tokenHeaders?: Readonly<Record<string, string>>;
-  // info 令牌缺少 expires_in/jwt exp 时的过期兜底毫秒数
-  expiresFallbackMs?: number;
-}
-
 // info 登出凭据形状（与 OAuth 凭据结构一致，独立声明避免模块环依赖）
 export interface OmpSignOutCredential {
   // info 访问令牌
@@ -113,8 +89,6 @@ export interface OmpProviderDefinition {
   loginHint?: string;
   // info 静态种子模型
   seedModels?: readonly OmpSeedModel[];
-  // info 浏览器 OAuth（PKCE）配置（仅 oauth_browser 使用）
-  oauthBrowser?: OmpOAuthBrowserConfig;
   // info 是否仅本机密钥绑定（凭证不进入任何共享/代理存储）
   deviceBound?: boolean;
   // info 登出时上游撤销 + 本机额外清理（失败不得阻止移除）
