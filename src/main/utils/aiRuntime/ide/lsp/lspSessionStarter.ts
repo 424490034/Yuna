@@ -125,6 +125,7 @@ export function createLspSessionStarter(options: LspSessionStarterOptions = {}):
 			keepAlive: () => client.keepAlive(),
 			disposeSync: () => client.disposeSync(),
 			supportsPullDiagnostics: () => client.supportsDocumentDiagnostics,
+			failureReason: () => client.failureReason,
 			onRegistration: (listener) => client.onRegistration(listener),
 			onUnregistration: (listener) => client.onUnregistration(listener),
 			notifyWatchedFiles: (changes) => client.notifyWatchedFiles(changes),

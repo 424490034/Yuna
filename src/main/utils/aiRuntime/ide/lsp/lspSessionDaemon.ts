@@ -241,6 +241,9 @@ function createActivityAwareHandle(handle: LspSessionHandle, onActivity: () => v
 	if (handle.supportsPullDiagnostics) {
 		wrapped.supportsPullDiagnostics = () => handle.supportsPullDiagnostics?.() ?? false;
 	}
+	if (handle.failureReason) {
+		wrapped.failureReason = () => handle.failureReason?.() ?? null;
+	}
 	if (handle.onRegistration) {
 		wrapped.onRegistration = (listener) => handle.onRegistration?.(listener) ?? (() => undefined);
 	}

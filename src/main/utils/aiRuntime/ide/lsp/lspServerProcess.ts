@@ -80,6 +80,8 @@ export interface LspServerProcessHandlers {
 	onExit?: (info: LspServerExitInfo) => void;
 	/** stderr 输出回调（逐块，用于错误诊断） */
 	onStderr?: (text: string) => void;
+	/** stdout 提前关闭回调（end 正常关闭 / error 读取失败；主动终止时不触发） */
+	onStdoutClosed?: (reason: 'end' | 'error') => void;
 }
 
 /** 单个语言服务器子进程（一次性生命周期：启动 → 运行 → 终止） */
@@ -210,8 +212,24 @@ export class LspServerProcess {
 		child.stderr?.on('data', (chunk: Buffer) => {
 			this.handlers.onStderr?.(chunk.toString());
 		});
+		// info stdout 关闭意味着协议读取端已失效；进程可能仍存活，需由上层按失败处理
+		child.stdout?.on('end', () => {
+			this.handleStdoutClosed('end');
+		});
+		child.stdout?.on('error', (err: Error) => {
+			this.logger.error(`[ide-lsp] ${this.spec.serverId} stdout 读取失败: ${err.message}`);
+			this.handleStdoutClosed('error');
+		});
 		this.logger.info(`[ide-lsp] ${this.spec.serverId} 进程已启动: pid=${child.pid ?? 'unknown'}`);
 		return child;
+	}
+
+	/** stdout 提前关闭处理（主动终止或已退出时忽略） */
+	private handleStdoutClosed(reason: 'end' | 'error'): void {
+		if (this.exited || this.expectedExit) {
+			return;
+		}
+		this.handlers.onStdoutClosed?.(reason);
 	}
 
 	/** 退出处理（首个退出事件生效，后续忽略） */
