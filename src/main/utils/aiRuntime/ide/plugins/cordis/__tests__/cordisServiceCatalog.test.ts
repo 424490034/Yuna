@@ -6,6 +6,7 @@ import {
   diagnosePluginServiceGaps,
   diagnosePluginServices,
   isServiceProvided,
+  listDeclaredProvidedServiceKeys,
   listServiceCatalog,
   resetServiceCatalog,
   setProvidedServiceKeys,
@@ -19,6 +20,14 @@ describe('cordisServiceCatalog', () => {
   it('未登记时任何服务都视为未提供', () => {
     expect(isServiceProvided('tools')).toBe(false);
     expect(listServiceCatalog().every((entry) => entry.provided === false)).toBe(true);
+  });
+
+  it('宿主无条件挂载的服务键必须进入声明集（冷启动 preflight 兜底依据）', () => {
+    // info 回归：webServer / agentDefaultModel 已随官方包无条件挂载，
+    // 冷启动时 preflight 以声明集兜底判定，漏登记会误判「未提供」阻断插件激活
+    const declared = listDeclaredProvidedServiceKeys();
+    expect(declared).toContain('webServer');
+    expect(declared).toContain('agentDefaultModel');
   });
 
   it('登记后目录正确反映已提供状态', () => {

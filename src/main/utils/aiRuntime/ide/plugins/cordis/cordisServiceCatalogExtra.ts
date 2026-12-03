@@ -36,7 +36,8 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'directoryPickerController', level: 'L3', providedBy: 'api/workspace-controller', summary: '目录选择控制面' },
   // info 工具与执行扩展
   { key: 'agentLoop', level: 'L2', providedBy: 'core/agent-loop', summary: 'agent 轮次循环（宿主自有轮次体系）' },
-  { key: 'agentDefaultModel', level: 'L2', providedBy: 'core/agent-default-model', summary: '默认模型查询（宿主模型面可桥接）' },
+  // info 官方包已随宿主无条件挂载（dsh-host-webserver / dsh-agent-default-model），升级 L1
+  { key: 'agentDefaultModel', level: 'L1', providedBy: '@deepseek-ai/dsh-agent-default-model', summary: '代理默认模型服务（会话默认模型选择）' },
   { key: 'agentPresets', level: 'L3', providedBy: 'preset/agent-preset-registry', summary: 'agent 预设（宿主 agent 体系自有）' },
   { key: 'agentTeams', level: 'L3', providedBy: 'team/agent-team', summary: 'agent 团队编排' },
   { key: 'subagentModelSelection', level: 'L2', providedBy: 'subagent/tool-subagent', summary: '子代理模型选择策略' },
@@ -51,7 +52,7 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'workflowEngine', level: 'L2', providedBy: 'workflow/workflow', summary: '工作流引擎（M4 工作流激活对接）' },
   // info 网络与连接
   { key: 'web', level: 'L2', providedBy: 'web/web', summary: '网络请求能力（宿主网络栈可桥接）' },
-  { key: 'webServer', level: 'L2', providedBy: 'host/webserver', summary: 'HTTP 服务端（宿主 Express 已承载 connection）' },
+  { key: 'webServer', level: 'L1', providedBy: '@deepseek-ai/dsh-host-webserver', summary: '插件 Web 服务器（官方包承载插件 HTTP 面板与静态资源）' },
   { key: 'webApp', level: 'L3', providedBy: 'bundle/web-app', summary: 'Web 应用装配' },
   { key: 'webhookRuntime', level: 'L2', providedBy: 'experimental/webhook', summary: 'Webhook 运行时' },
   { key: 'remoteAccess', level: 'L3', providedBy: 'api/remote-access', summary: '远程访问（需跨设备连接面）' },
