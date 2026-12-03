@@ -316,14 +316,17 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 				}
 			}}
 		>
-			{errors.length > 0 ? (
-				<div className="ref-settings-plugins-inline-error" role="alert">
-					{errors.join('；')}
-				</div>
-			) : null}
-			{body}
-			{/* info 插件详情槽位：插件可在此渲染自身补充面板（诊断结果/使用说明等） */}
-			<PluginSlotOutlet slotId="settings.plugins.detail" context={slotContext} />
+			{/* info 限高滚动容器：字段多的插件（十几个配置项）不再撑爆视口，错误区与详情槽位一并纳入 */}
+			<div className="ref-settings-plugins-config-scroll">
+				{errors.length > 0 ? (
+					<div className="ref-settings-plugins-inline-error" role="alert">
+						{errors.join('；')}
+					</div>
+				) : null}
+				{body}
+				{/* info 插件详情槽位：插件可在此渲染自身补充面板（诊断结果/使用说明等） */}
+				<PluginSlotOutlet slotId="settings.plugins.detail" context={slotContext} />
+			</div>
 		</EditorThemeModal>
 	);
 }

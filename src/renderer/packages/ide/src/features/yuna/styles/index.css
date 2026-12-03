@@ -23424,6 +23424,16 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-1);
 }
 
+/* info 插件配置弹窗滚动容器：字段多的插件不再撑爆视口（沿用本仓钳制范式），滚动含错误区与详情槽位 */
+.ref-settings-plugins-config-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(60vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* info 插件配置表单：字段纵向排列，标签与控件分离，避免字间粘连 */
 .ref-settings-plugins-config-form {
   display: flex;

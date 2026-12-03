@@ -667,6 +667,8 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:setAutoUpdate',
   'plugins:checkUpdates',
   'plugins:upgradeAll',
+  'plugins:getConfig',
+  'plugins:saveConfig',
 ]);
 
 /** IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload） */
