@@ -28,6 +28,9 @@ interface SideOpenInput {
 	initialContext?: { selectedText?: string; recentProgressDigest?: string };
 }
 
+/** 空的生成态集合（hook 缺省兜底，避免测试桩未提供时读取 undefined） */
+const EMPTY_CONTEXT_PENDING: ReadonlySet<string> = new Set();
+
 export interface SideConversationAreaProps {
 	/** 窗口 shell（invoke / subscribeChat） */
 	shell: NonNullable<Window['yunaShell']> | undefined;
@@ -76,9 +79,11 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 		}, []);
 
 		/** Tab 状态 hook（分组/持久化/跟随主会话切换/快捷键监听） */
-		const side = useSideConversations(currentThreadId, { onToggleFocus: handleToggleFocus });
+		const side = useSideConversations(currentThreadId, { onToggleFocus: handleToggleFocus, shell });
 		// info 解构后引用：回调 deps 只挂各自用到的稳定项，避免整对象引用触发重建
 		const { tabs, activeId, canOpenMore, openSide, closeSide, setActive } = side;
+		/** 上下文摘要生成态集合（桩/旧版 hook 缺省时回落空集） */
+		const contextPendingIds = side.contextPendingIds ?? EMPTY_CONTEXT_PENDING;
 
 		/** tabs 镜像 ref：关闭处理器保持稳定引用，读最新列表 */
 		const tabsRef = useRef<SideConversationTab[]>([]);
@@ -170,6 +175,7 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 						onSelect={setActive}
 						onClose={handleTabCloseRequest}
 						onCreate={handleCreate}
+						onClosePanel={() => setOpen(false)}
 					/>
 					{tabs.length === 0 ? (
 						<div className="ref-side-conversation-empty">
@@ -218,6 +224,7 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 								tab={tab}
 								variant={variant}
 								isActive={tab.threadId === activeId}
+								contextPending={contextPendingIds.has(tab.threadId)}
 								deps={deps}
 								onSummaryInsert={onSummaryInsert}
 								onCloseRequest={() => handleTabCloseRequest(tab.threadId)}

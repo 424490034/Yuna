@@ -213,6 +213,12 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 				return;
 			}
 
+			// info 父线程上下文摘要压缩完成：重拉消息以展示压缩后的上下文
+			if (type === 'side_context') {
+				void loadMessages(evThreadId);
+				return;
+			}
+
 			// info 终态：done/error 均收敛本地回合（done 无 nonce 也接受，与主链路语义一致）
 			if (type === 'done' || type === 'error') {
 				if (type === 'error') {
@@ -225,7 +231,7 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 				finalizeTurn(evThreadId);
 			}
 		},
-		[threadId, liveStore, finalizeTurn]
+		[threadId, liveStore, finalizeTurn, loadMessages]
 	);
 
 	// info 订阅 shell 流式事件（卸载退订）

@@ -31,12 +31,23 @@ async function invokeChatRpc<T>(action: string, args: unknown[], timeoutMs?: num
 	return (response.data ?? null) as T;
 }
 
-/** 创建侧边对话（threads:createSide，主进程快照继承父线程最近 6 轮） */
-export async function createSideConversation(input: SideConversationCreateRequest): Promise<ThreadInfo> {
-	const result = await invokeChatRpc<{ ok: boolean; error?: string; id?: string; title?: string }>(
-		'threads:createSide',
-		[input],
-	);
+/** 创建侧边对话返回（thread 基本信息 + 上下文摘要是否仍在后台生成） */
+export type SideConversationCreateResult = ThreadInfo & {
+	/** true=父线程上下文摘要正在后台压缩，面板展示生成状态 */
+	contextPending: boolean;
+};
+
+/** 创建侧边对话（threads:createSide，主进程快照继承父线程最近 6 轮；压缩摘要后台生成） */
+export async function createSideConversation(
+	input: SideConversationCreateRequest,
+): Promise<SideConversationCreateResult> {
+	const result = await invokeChatRpc<{
+		ok: boolean;
+		error?: string;
+		id?: string;
+		title?: string;
+		contextPending?: boolean;
+	}>('threads:createSide', [input]);
 	if (!result.ok || !result.id) {
 		throw new Error(result.error ?? 'create-side-failed');
 	}
@@ -44,7 +55,8 @@ export async function createSideConversation(input: SideConversationCreateReques
 	return {
 		id: result.id,
 		title: result.title ?? '',
-	} as ThreadInfo;
+		contextPending: result.contextPending === true,
+	} as SideConversationCreateResult;
 }
 
 /** 按 parentThreadId 查询侧边对话线程（threads:listSide，冷恢复用） */

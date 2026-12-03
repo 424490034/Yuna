@@ -9894,8 +9894,7 @@ function flattenAssistantEntryText(raw: string): string {
 }
 
 /** 采集父线程最近 N 轮（默认 6 轮）用户/助手消息文本，作为侧边对话起始上下文摘要 */
-async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {
-  // info 先同步快照中未落盘消息，再从会话文件读历史（与 fork 同款通路）
+async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {  // info 先同步快照中未落盘消息，再从会话文件读历史（与 fork 同款通路）
   const ctx = sessionStoreContext(threadId);
   if (!ctx) {
     return '';
@@ -9941,6 +9940,18 @@ async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise
     used += line.length;
   }
   return lines.join('\n');
+}
+
+/** 组装侧边对话首条上下文正文（最近进展摘要 + 选中内容；两者皆空返回空串） */
+function buildSideContextContent(digest: string, selectedText: string): string {
+  const sections: string[] = [];
+  if (digest.trim()) {
+    sections.push(`以下是主对话最近进展，供参考：\n${digest}`);
+  }
+  if (selectedText.trim()) {
+    sections.push(`主对话选中内容：\n${selectedText}`);
+  }
+  return sections.join('\n\n');
 }
 
 /** 计算线程删除后的焦点回退目标（同归属工作区首个其它线程；无可回退线程时为 null） */
@@ -10559,19 +10570,11 @@ async function dispatchChatRpcAction(
       if (!parent) {
         return { ok: false, error: 'parent-thread-not-found' };
       }
-      // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符
+      // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符；
+      // info 仅做本地文件读取，模型压缩改到后台执行，创建接口立即返回
       const rawDigest = await collectRecentTurnsDigest(parentThreadId);
-      // info compact 压缩：最近进展先经 aux 模型压成精要（≤400 字）再带入，失败回退原文截断
-      let digest = rawDigest;
-      if (rawDigest.trim()) {
-        try {
-          digest = await generateIdeSideContextDigest({ digestText: rawDigest, threadId: parentThreadId });
-        } catch (error) {
-          aiLogger.warn(
-            `[ide-chat] 侧边对话上下文压缩失败（回退原文截断）: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
+      const selectedText =
+        typeof initialContext?.selectedText === 'string' ? initialContext.selectedText.trim() : '';
       const now = Date.now();
       const thread: IdeChatThread = {
         id: `thread-${now}-${randomUUID().slice(0, 6)}`,
@@ -10586,20 +10589,16 @@ async function dispatchChatRpcAction(
       };
       snapshot.threads.unshift(thread);
       writeSnapshot(snapshot);
-      // info 起始上下文注入：最近进展摘要 + 选区引用块，作为子线程首条 user 消息（内存 + 会话文件）
-      const sections: string[] = [];
-      if (digest) {
-        sections.push(`以下是主对话最近进展，供参考：\n${digest}`);
-      }
-      if (typeof initialContext?.selectedText === 'string' && initialContext.selectedText.trim()) {
-        sections.push(`主对话选中内容：\n${initialContext.selectedText}`);
-      }
-      if (sections.length) {
+      // info 起始上下文先用原文摘要即时写入：保证创建秒回，且用户首轮发送不会缺失上下文
+      const rawContent = buildSideContextContent(rawDigest, selectedText);
+      let contextMessageId: string | null = null;
+      if (rawContent) {
         const contextMessage: IdeChatMessage = {
           id: createIdeChatMessageId('user'),
           role: 'user',
-          content: sections.join('\n\n'),
+          content: rawContent,
         };
+        contextMessageId = contextMessage.id;
         const snapshotAfter = readSnapshot();
         snapshotAfter.messages[thread.id] = [contextMessage];
         writeSnapshot(snapshotAfter);
@@ -10617,7 +10616,52 @@ async function dispatchChatRpcAction(
           });
         }
       }
-      return { ok: true, id: thread.id, title: thread.title };
+      // info 后台压缩：原文摘要经 aux 模型压成精要后替换首条上下文（≤400 字），
+      // info 完成后推送 side_context 事件让面板刷新；失败保留原文，不阻塞创建与首轮发送
+      const contextPending = rawDigest.trim().length > 0;
+      if (contextPending) {
+        void (async () => {
+          try {
+            const compressed = (
+              await generateIdeSideContextDigest({ digestText: rawDigest, threadId: parentThreadId })
+            ).trim();
+            if (compressed && contextMessageId) {
+              const latest = readSnapshot();
+              const ctx = sessionStoreContext(thread.id);
+              // info 线程可能已在中途被删除：仅在仍存在时回写压缩摘要
+              if (ctx && latest.threads.some((t) => t.id === thread.id)) {
+                const nextMessages = (latest.messages[thread.id] ?? []).map((message) =>
+                  message.id === contextMessageId
+                    ? { ...message, content: buildSideContextContent(compressed, selectedText) }
+                    : message,
+                );
+                latest.messages[thread.id] = nextMessages;
+                writeSnapshot(latest);
+                await enqueueJsonlWrite(thread.id, async () => {
+                  await syncSnapshotToJsonl({
+                    root: ctx.root,
+                    meta: ctx.meta,
+                    threadId: thread.id,
+                    messages: nextMessages as readonly SessionStoreMessage[],
+                  });
+                });
+              }
+            }
+          } catch (error) {
+            aiLogger.warn(
+              `[ide-chat] 侧边对话上下文压缩失败（保留原文）: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          } finally {
+            pushIdeChatEvent(yunaWinId, { type: 'side_context', threadId: thread.id, ready: true });
+          }
+        })();
+      }
+      return {
+        ok: true,
+        id: thread.id,
+        title: thread.title,
+        ...(contextPending ? { contextPending: true } : {}),
+      };
     }
     // info 按 parentThreadId 查询侧边对话线程（冷恢复用；updatedAt 降序）
     case 'threads:listSide': {
@@ -11659,6 +11703,13 @@ async function dispatchChatRpcAction(
       abortTeamSessionIfRunning(threadId);
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
       stopTerminalAcpChat(threadId);
+      // info 仅剩驻留后台任务的「等待态」没有在途回合，onSettled 不会再触发：
+      // info 此处立即回填队列，避免用户中止后更正消息永久卡在消息队列；并清除未被消费的中止策略，
+      // info 防其残留污染下一次真实回合的终态处理
+      if (threadId && !isIdeChatRunning(threadId)) {
+        queueAbortPolicyByThread.delete(threadId);
+        flushQueueToComposer(threadId);
+      }
       return { ok: true };
     }
     // info 侧路问答结果回填：按侧路轮读取一次性上下文（不写主会话历史）

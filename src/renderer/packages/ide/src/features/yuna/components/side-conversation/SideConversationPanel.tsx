@@ -23,6 +23,8 @@ export interface SideConversationPanelProps {
 	tab: SideConversationTab;
 	/** 流式会话控制面（上层 useSideConversationChat 注入） */
 	chat: SideConversationChatApi;
+	/** 父线程上下文摘要是否仍在后台生成 */
+	contextPending?: boolean;
 	/** 输入片段作用域（side:<threadId>，与主输入框隔离） */
 	composerScope: ComposerScope;
 	/** 可选模型目录（模型胶囊选择器数据源） */
@@ -48,6 +50,7 @@ type SummaryState = 'idle' | 'loading' | 'done' | 'failed' | 'empty';
 export function SideConversationPanel({
 	tab,
 	chat,
+	contextPending = false,
 	composerScope,
 	modelEntries,
 	selectedModelId,
@@ -171,6 +174,14 @@ export function SideConversationPanel({
 					</svg>
 				</button>
 			</header>
+			{contextPending ? (
+				<div className="ref-side-conversation-context-status" role="status" aria-live="polite">
+					<span className="ref-side-conversation-context-spinner" aria-hidden />
+					<span className="ref-side-conversation-context-status-text">
+						{t('sideConversation.contextGenerating')}
+					</span>
+				</div>
+			) : null}
 			{/* info 带入的上下文只注入首条 user 消息供模型参考，不再默认展示 */}
 			<SideConversationMessages
 				messages={chat.messages}

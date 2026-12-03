@@ -39318,6 +39318,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	flex-direction: column;
 	min-width: 0;
 	overflow: hidden;
+	/* info 未展开/退场期间不拦截指针：避免透明覆盖层挡住编辑器与左侧源代码管理 */
+	pointer-events: none;
 	background: var(--void-bg-1);
 	border-right: 1px solid var(--void-border-soft);
 	box-shadow: var(--void-shadow-card);
@@ -39331,6 +39333,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-side-conversation-overlay.is-open {
 	opacity: 1;
 	transform: translateX(0);
+	/* info 仅展开态拦截指针，关闭态与退场态一律放行下层交互 */
+	pointer-events: auto;
 	transition:
 		opacity 300ms ease,
 		transform 300ms ease;
@@ -39480,6 +39484,26 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	cursor: not-allowed;
 }
 
+/* 收起整个侧边对话面板（与新建按钮同规格，实线边框区分动作语义） */
+.ref-side-conversation-tab-close-panel {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 26px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-side-conversation-tab-close-panel:hover {
+	border-color: var(--void-border);
+	color: var(--void-fg-1);
+	background: var(--void-bg-2);
+}
+
 /* 面板主体：标题区 + 上下文引用块 + 消息流 + 输入区纵向排布 */
 .ref-side-conversation-panel {
 	display: flex;
@@ -39540,6 +39564,44 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-side-conversation-panel-close:hover {
 	background: var(--void-accent-soft);
 	color: var(--void-fg-0);
+}
+
+/* 上下文摘要生成状态条：图标 + 短文案，仅生成期间显示 */
+.ref-side-conversation-context-status {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 12px;
+	border-bottom: 1px solid var(--void-border-soft);
+	background: var(--void-bg-2);
+	font-size: 12px;
+	color: var(--void-fg-3);
+	flex-shrink: 0;
+}
+
+.ref-side-conversation-context-spinner {
+	width: 12px;
+	height: 12px;
+	border: 1.5px solid var(--void-border-soft);
+	border-top-color: var(--void-accent);
+	border-radius: 50%;
+	animation: ref-side-context-spin 0.8s linear infinite;
+}
+
+.ref-side-conversation-context-status-text {
+	line-height: 1.4;
+}
+
+@keyframes ref-side-context-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ref-side-conversation-context-spinner {
+		animation: none;
+	}
 }
 
 /* 主会话引文块（来源锚点卡）：首条消息前展示继承的选区/进展上下文，左竖线 + 纯文本规格 */
@@ -39660,6 +39722,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	top: 0;
 	bottom: 0;
 	left: 0;
+	/* info 停靠容器常驻但不拦截指针：面板未打开时不能挡住编辑器/源代码管理 */
+	pointer-events: none;
 }
 
 /* 用户气泡：靠右的浅底圆角块 */

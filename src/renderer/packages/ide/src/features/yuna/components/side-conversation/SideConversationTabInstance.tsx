@@ -19,6 +19,8 @@ export interface SideConversationTabInstanceProps {
 	variant: SideConversationVariant;
 	/** 是否为当前激活 Tab（非激活保活不渲染交互） */
 	isActive: boolean;
+	/** 父线程上下文摘要是否仍在后台生成 */
+	contextPending?: boolean;
 	/** 宿主注入依赖 */
 	deps: SideConversationChatDeps;
 	/** 摘要回传：填入主对话输入框 */
@@ -37,6 +39,7 @@ export function SideConversationTabInstance({
 	tab,
 	variant,
 	isActive,
+	contextPending = false,
 	deps,
 	onSummaryInsert,
 	onCloseRequest,
@@ -82,6 +85,7 @@ export function SideConversationTabInstance({
 			<SideConversationPanel
 				tab={tab}
 				chat={chat}
+				contextPending={contextPending}
 				composerScope={composerScope}
 				modelEntries={deps.modelEntries}
 				selectedModelId={selectedModelId}

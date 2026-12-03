@@ -17,6 +17,8 @@ import {
 export interface UseSideConversationsOptions {
 	/** 快捷键切换侧边对话面板（Host 层注入） */
 	onToggleFocus?: () => void;
+	/** 窗口 shell（订阅侧边上下文摘要完成事件；缺省不订阅） */
+	shell?: NonNullable<Window['yunaShell']>;
 }
 
 /** hook 返回值 */
@@ -27,6 +29,8 @@ export interface UseSideConversationsState {
 	activeId: string | null;
 	/** 当前激活 tab */
 	activeTab: SideConversationTab | null;
+	/** 上下文摘要仍在后台生成的侧边线程 id 集合 */
+	contextPendingIds: ReadonlySet<string>;
 	/** 是否还能继续新增 tab */
 	canOpenMore: boolean;
 	/** 创建侧边对话并新增 tab（超限或创建失败返回 false） */
@@ -63,6 +67,8 @@ export function useSideConversations(
 ): UseSideConversationsState {
 	/** 全量分组状态（含其他主会话的 tab） */
 	const [state, setState] = useState<SideTabStateByParent>(() => loadSideTabs());
+	/** 上下文摘要仍在后台生成的侧边线程 id（不落库：摘要完成后由主进程事件清除） */
+	const [contextPendingIds, setContextPendingIds] = useState<ReadonlySet<string>>(() => new Set());
 	/** 状态镜像 ref（异步回调内取最新值） */
 	const stateRef = useRef<SideTabStateByParent>(state);
 	// info 初始化后同步镜像；后续变更统一经 commitState 双写
@@ -88,6 +94,29 @@ export function useSideConversations(
 		window.addEventListener('keydown', handler);
 		return () => window.removeEventListener('keydown', handler);
 	}, []);
+
+	// info 订阅侧边上下文摘要完成事件：从生成态集合移除，面板状态条随之消失
+	useEffect(() => {
+		const subscribe = options.shell?.subscribeChat;
+		if (!subscribe) {
+			return undefined;
+		}
+		return subscribe((raw: unknown) => {
+			const event = (raw ?? {}) as { type?: unknown; threadId?: unknown };
+			if (event.type !== 'side_context' || typeof event.threadId !== 'string') {
+				return;
+			}
+			const threadId = event.threadId;
+			setContextPendingIds((prev) => {
+				if (!prev.has(threadId)) {
+					return prev;
+				}
+				const next = new Set(prev);
+				next.delete(threadId);
+				return next;
+			});
+		});
+	}, [options.shell]);
 
 	// info 当前主会话的 tab 列表（无绑定为空数组）
 	const tabs = useMemo(() => state.tabsByParent[currentThreadId] ?? [], [state, currentThreadId]);
@@ -156,6 +185,14 @@ export function useSideConversations(
 				}),
 				setState,
 			);
+			// info 摘要后台生成中：登记生成态，主进程 side_context 事件到达后清除
+			if (info.contextPending) {
+				setContextPendingIds((prev) => {
+					const next = new Set(prev);
+					next.add(info.id);
+					return next;
+				});
+			}
 			return true;
 		},
 		[currentThreadId],
@@ -210,5 +247,5 @@ export function useSideConversations(
 		[currentThreadId],
 	);
 
-	return { tabs, activeId, activeTab, canOpenMore, openSide, closeSide, setActive };
+	return { tabs, activeId, activeTab, contextPendingIds, canOpenMore, openSide, closeSide, setActive };
 }

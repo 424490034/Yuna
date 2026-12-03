@@ -6631,6 +6631,8 @@ export const messagesZhCN: Record<string, string> = {
   'sideConversation.title': '侧边对话',
   'sideConversation.newTab': '新建侧边对话',
   'sideConversation.closeTab': '关闭并删除',
+  'sideConversation.closePanel': '收起侧边对话',
+  'sideConversation.contextGenerating': '正在生成摘要',
   'sideConversation.tabLimit': '最多同时保留 5 个侧边对话',
   'sideConversation.empty': '侧边对话',
   'sideConversation.emptyHint': '围绕主对话开辟一条支线：不影响主对话上下文，讨论完可把结论带回。',

@@ -6725,6 +6725,8 @@ export const messagesEn: Record<string, string> = {
   'sideConversation.title': 'Side conversation',
   'sideConversation.newTab': 'New side conversation',
   'sideConversation.closeTab': 'Close and delete',
+  'sideConversation.closePanel': 'Collapse side conversation',
+  'sideConversation.contextGenerating': 'Generating summary',
   'sideConversation.tabLimit': 'Up to 5 side conversations at a time',
   'sideConversation.empty': 'Side conversation',
   'sideConversation.emptyHint':

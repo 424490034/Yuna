@@ -26,11 +26,6 @@ import {
   type PetInstanceSnapshot,
 } from '../../petDesktop/petDesktopStateCache';
 import {
-  createPetTray,
-  destroyPetTray,
-  refreshPetTrayMenu,
-} from '../../tray/petTray';
-import {
   handlePetApiReply,
   PET_API_REPLY_CHANNEL,
   resolvePetApiChannel,
@@ -82,38 +77,6 @@ function closeKKDesktopWin(): void {
     kkDesktopWin.close();
   }
   kkDesktopWin = null;
-}
-
-/** 主实例是否睡觉中（读渲染层上报的状态缓存；无上报时视为未睡） */
-function isPetSleeping(): boolean {
-  const { instances } = getPetDesktopStateSnapshot();
-  const main = instances.find((item) => item.id === 'main') ?? instances[0];
-  return main?.sleeping === true;
-}
-
-/** 注册桌宠独立托盘（窗口创建时调用；宿主端口收敛窗口控制与动作下发入口） */
-function registerPetTray(): void {
-  createPetTray({
-    getVisible: () => buildStatus().visible,
-    getSleeping: isPetSleeping,
-    getPetId: () => 'main',
-    show: () => {
-      showKKDesktopWin();
-    },
-    hide: () => {
-      hideKKDesktopWin();
-    },
-    close: () => {
-      closeKKDesktopWin();
-    },
-    // 负载与渲染层 pet-menu:action 同形，由渲染层转既有动作总线消费
-    sendAction: (payload) => {
-      if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
-        return;
-      }
-      void kkDesktopWin.webContents.send(IpcMainKey.PetTrayAction, payload);
-    },
-  });
 }
 
 /** 初始布局构建结果 */
@@ -245,8 +208,6 @@ function registerPetWindowIpc(): void {
       // info preload reportState 传单对象；通用 sendMessage 传数组参数，取首元素兜底
       const payload = Array.isArray(payloadArg) ? payloadArg[0] : payloadArg;
       pushPetDesktopInstances(Array.isArray(payload?.instances) ? payload.instances : []);
-      // info 睡觉状态随上报变化：刷新托盘「睡觉/起来」文案
-      refreshPetTrayMenu();
     },
   );
 
@@ -460,8 +421,6 @@ function createKKDesktopWin(): BrowserWindow {
   registerPetWindow(kkDesktopWin);
   initPetIdeEventBridge();
   registerPetWindowIpc();
-  // info 创建桌宠独立托盘（与主托盘分离，便于隐藏/遮挡后唤回）
-  registerPetTray();
   // info 初始全穿透（守卫按渲染层上报的交互矩形动态切换；窗口空白区点击落到桌面）
   kkDesktopWin.setIgnoreMouseEvents(true);
   initPetMouseGuard();
@@ -497,12 +456,6 @@ function createKKDesktopWin(): BrowserWindow {
     if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {
       kkDesktopWin.setSkipTaskbar(true);
     }
-    // info 显示状态变化后同步托盘「显示/隐藏桌宠」文案
-    refreshPetTrayMenu();
-  });
-  kkDesktopWin.on('hide', () => {
-    // info 隐藏状态变化后同步托盘「显示/隐藏桌宠」文案
-    refreshPetTrayMenu();
   });
   kkDesktopWin.on('closed', () => {
     registerPetWindow(null);
@@ -514,8 +467,6 @@ function createKKDesktopWin(): BrowserWindow {
     dragBaseBounds = null;
     currentPetBoard = null;
     currentPetPanelKind = null;
-    // info 窗口销毁时一并回收桌宠托盘；再次打开窗口会在创建流程中重新注册托盘
-    destroyPetTray();
   });
 
   return kkDesktopWin;
