@@ -75,10 +75,13 @@ describe('ctx.slots 桥', () => {
   it('main/panellist 收编：panellist 不作面板注册，后到时补挂 rail 入口 meta', () => {
     const bundle = createDshPluginContext('user:p1');
     const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    // info settings.section 先注册（main 标题回落来源）
+    slots.register({ name: 'settings.section', label: () => 'WorkBuddy 设置' }, () => null);
     // info main 先注册（无 meta）
     slots.register({ name: 'main', key: 'dsh-connect-workbuddy' }, () => null);
-    expect(bundle.registeredSlots).toEqual(['sidebar.right.tab']);
-    expect(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta).toBeUndefined();
+    expect(bundle.registeredSlots).toEqual(['settings.plugins.detail', 'sidebar.right.tab']);
+    // info 无 panellist 时 main 标题回落 settings.section 的 label
+    expect(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta?.title).toBe('WorkBuddy 设置');
     // info panellist 后到：不作面板注册，补挂标题（label 为函数口径，与 dsh 生态一致）与图标
     slots.register(
       { name: 'sidebar.panellist', id: 'dsh-connect-workbuddy', label: () => 'WorkBuddy' },

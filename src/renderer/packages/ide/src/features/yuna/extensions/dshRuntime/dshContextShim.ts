@@ -99,6 +99,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     string,
     { registration: PluginSlotRegistration; rerender: (next: PluginSlotRegistration) => () => void }
   >();
+  /** 设置分区标题登记（插件 id → label；main 面板 rail 入口标题回落用） */
+  const settingsSectionLabels = new Map<string, unknown>();
 
   /** 资源回收（幂等包装） */
   const track = (dispose: () => void): (() => void) => {
@@ -124,11 +126,14 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     }
   };
 
-  /** 从槽位描述取宿主装饰标题（label 优先；右侧栏 tab 用 sidebarRightTabs 登记的标题） */
+  /** 从槽位描述取宿主装饰标题（label 优先；main 面板回落同插件 settings.section 的 label） */
   const resolveMetaTitle = (descriptor: DshSlotDescriptor): string | undefined => {
     const fromLabel = resolveLabelValue(descriptor.label);
     if (fromLabel) {
       return fromLabel;
+    }
+    if (descriptor.name === 'main') {
+      return resolveLabelValue(settingsSectionLabels.get(pluginId));
     }
     if (
       descriptor.name === 'sidebar.right.pane.tab' &&
@@ -233,6 +238,10 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       },
       register: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
         const slotName = typeof descriptor?.name === 'string' ? descriptor.name : '';
+        // info 设置分区标题登记：main 面板 rail 入口标题的回落来源（panellist 是 opt-in 可能不注册）
+        if (slotName === 'settings.section') {
+          settingsSectionLabels.set(pluginId, descriptor?.label);
+        }
         // info DSH 侧栏导航行（sidebar.panellist）是 main 面板的入口装饰：不作为面板正文注册，
         //      记录图标与标题，补挂到同 key 的 main 注册项 meta 上（rail 按钮消费）
         if (slotName === 'sidebar.panellist') {
