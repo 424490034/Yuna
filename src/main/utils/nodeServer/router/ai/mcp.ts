@@ -27,6 +27,10 @@ import {
   mcpReorderServersHandler,
   mcpReauthorizeHandler,
   mcpUnauthorizeHandler,
+  mcpMountHandler,
+  mcpUnmountHandler,
+  mcpMountListHandler,
+  mcpDescribeHandler,
 } from '../../server/ai/mcp';
 import mcpStatusEventsHandler from '../../server/ai/mcpStatusEvents';
 
@@ -57,5 +61,9 @@ export default {
   [NodeIPCServerUrl.McpReorderServers]: mcpReorderServersHandler,
   [NodeIPCServerUrl.McpReauthorize]: mcpReauthorizeHandler,
   [NodeIPCServerUrl.McpUnauthorize]: mcpUnauthorizeHandler,
+  [NodeIPCServerUrl.McpMount]: mcpMountHandler,
+  [NodeIPCServerUrl.McpUnmount]: mcpUnmountHandler,
+  [NodeIPCServerUrl.McpMountList]: mcpMountListHandler,
+  [NodeIPCServerUrl.McpDescribe]: mcpDescribeHandler,
   [NodeIPCServerUrl.McpStatusEvents]: mcpStatusEventsHandler,
 };

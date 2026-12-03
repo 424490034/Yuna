@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // info 固定安装参数：生产依赖、忽略安装脚本
-export const DEPENDENCY_INSTALL_ARGS = ['install', '--prod', '--ignore-scripts'] as const;
+export const DEPENDENCY_INSTALL_ARGS = ['install', '--production', '--ignore-scripts'] as const;
 
 // info 依赖安装入参
 export interface PluginDependencyInstallInput {

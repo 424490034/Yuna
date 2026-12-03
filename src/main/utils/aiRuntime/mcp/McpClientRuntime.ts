@@ -79,6 +79,16 @@ import {
   serializeToolsCachePayload,
   type ToolsCacheConfigInput,
 } from './toolDefsCacheCore';
+import {
+  createMcpMountStore,
+  type McpMountedServer,
+  type McpMountResult,
+  type McpServerOrigin,
+} from './mcpMountStoreCore';
+import {
+  resolveInitialOAuthScope,
+  shouldPersistOAuthToConfig,
+} from './mcpOAuthScopeCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { resolvePromptArguments } from './promptArgumentsCore';
 import { createMcpToolRefreshBarrier } from './mcpToolRefreshBarrier';
@@ -186,6 +196,10 @@ class McpClientRuntimeClass {
   private pendingConnects = new Map<string, Promise<McpServerRuntimeInfo>>();
   // info IDE 专属临时 server 配置（内存注册，不写 SQLite，id 强制 ide. 前缀）
   private ephemeralConfigs = new Map<string, McpServerConfig>();
+  // info 运行时挂载登记表（内存，跨 reload 保留；同名配置胜出）
+  private mountedServers = createMcpMountStore();
+  // info 挂载/显式授权的 OAuth scope（会话拥有来源不写回用户配置）
+  private explicitOAuthScopes = new Map<string, string>();
   // info 活跃的工具调用 (callId → AbortController)
   private activeToolCalls = new Map<string, AbortController>();
 
@@ -457,8 +471,7 @@ class McpClientRuntimeClass {
 
   // info 预热建连：内置 server 需先按需创建 inMemory 实例，再走一次性 transport 建连
   private async connectForWarmup(serverId: string): Promise<McpServerRuntimeInfo> {
-    const config =
-      this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
+    const config = await this.resolveServerConfig(serverId);
     if (config?.isBuiltin && config.builtinId) {
       if (!BuiltinMcpRegistry.has(config.builtinId)) {
         const created = await BuiltinMcpRegistry.getOrCreate(config.builtinId);
@@ -594,6 +607,78 @@ class McpClientRuntimeClass {
     return this.ephemeralConfigs.get(serverId);
   }
 
+  // info 挂载 runtime server（已有配置 id 胜出；replace 覆盖同名挂载）
+  mountServer(
+    config: McpServerConfig,
+    options: { existingConfigIds: ReadonlySet<string>; replace?: boolean; oauthScope?: string },
+  ): McpMountResult {
+    const result = this.mountedServers.mount(
+      { config, ...(options.replace ? { replace: true } : {}) },
+      options.existingConfigIds,
+    );
+    if (result.ok && options.oauthScope?.trim()) {
+      this.explicitOAuthScopes.set(config.id, options.oauthScope.trim());
+    }
+    return result;
+  }
+
+  // info 卸载挂载 runtime server（仅移出登记表，连接清理由服务层完成）
+  unmountServer(serverId: string): McpMountedServer | undefined {
+    const record = this.mountedServers.get(serverId);
+    if (!record) return undefined;
+    this.mountedServers.unmount(serverId);
+    this.explicitOAuthScopes.delete(serverId);
+    return record;
+  }
+
+  // info 读取挂载配置
+  getMountedConfig(serverId: string): McpServerConfig | undefined {
+    return this.mountedServers.get(serverId)?.config;
+  }
+
+  // info 列出挂载记录
+  listMountedServers(): McpMountedServer[] {
+    return this.mountedServers.list();
+  }
+
+  // info 判断是否挂载来源
+  hasMountedServer(serverId: string): boolean {
+    return this.mountedServers.get(serverId) !== undefined;
+  }
+
+  // info reload 后丢弃与配置同名的挂载（配置胜出）
+  reconcileMountedServers(existingConfigIds: ReadonlySet<string>): McpMountedServer[] {
+    return this.mountedServers.reconcile(existingConfigIds);
+  }
+
+  // info 记录显式 OAuth scope（会话拥有来源只保留在内存）
+  setExplicitOAuthScope(serverId: string, scope: string): void {
+    const trimmed = scope.trim();
+    if (trimmed) this.explicitOAuthScopes.set(serverId, trimmed);
+    else this.explicitOAuthScopes.delete(serverId);
+  }
+
+  // info 读取显式 OAuth scope
+  getExplicitOAuthScope(serverId: string): string | undefined {
+    return this.explicitOAuthScopes.get(serverId);
+  }
+
+  // info 解析 server 来源（挂载 > IDE 临时 > 持久配置）
+  getServerOrigin(serverId: string): McpServerOrigin {
+    if (this.mountedServers.get(serverId)) return 'mounted';
+    if (this.ephemeralConfigs.has(serverId)) return 'ephemeral';
+    return 'config';
+  }
+
+  // info 统一配置解析：挂载优先，其次 IDE 临时，最后持久配置
+  async resolveServerConfig(serverId: string): Promise<McpServerConfig | null> {
+    return (
+      this.mountedServers.get(serverId)?.config ??
+      this.ephemeralConfigs.get(serverId) ??
+      (await McpServerStore.getById(serverId))
+    );
+  }
+
   async connect(serverId: string): Promise<McpServerRuntimeInfo> {
     // info 并发去重
     const pending = this.pendingConnects.get(serverId);
@@ -627,8 +712,8 @@ class McpClientRuntimeClass {
     serverId: string,
     skipHealthCheck: boolean,
   ): Promise<McpServerRuntimeInfo> {
-    // info 配置解析:IDE 临时 server 优先(内存),其余回落 SQLite store
-    const config = this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
+    // info 配置解析:挂载/IDE 临时 server 优先(内存),其余回落 SQLite store
+    const config = await this.resolveServerConfig(serverId);
     if (!config) return { serverId, status: 'error', error: '配置不存在' };
 
     let managed = this.servers.get(serverId);
@@ -692,10 +777,9 @@ class McpClientRuntimeClass {
     transport: SSEClientTransport | StreamableHTTPClientTransport,
     managed: ManagedServer,
   ): Promise<void> {
-    // info 配置解析:IDE 临时(ephemeral)server 优先(内存)，与 _connect 同语义
-    // info （临时 server 不落库，只读 SQLite store 会让其触发 OAuth 时必抛"OAuth 获取配置失败"）
-    const config =
-      this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
+    // info 配置解析:挂载/IDE 临时 server 优先(内存)，与 _connect 同语义
+    // info （临时/挂载 server 不落库，只读 SQLite store 会让其触发 OAuth 时必抛"OAuth 获取配置失败"）
+    const config = await this.resolveServerConfig(serverId);
     if (!config) throw new Error('OAuth 获取配置失败');
 
     // info 1. 启动本地回调服务器
@@ -712,11 +796,23 @@ class McpClientRuntimeClass {
 
     try {
       // info 2. 创建 OAuthClientProvider 指向回调服务器
+      // info 显式 oauth.scope 优先；会话拥有来源（mount/ephemeral）不写回用户配置
+      const origin = this.getServerOrigin(serverId);
+      const scopeDecision = resolveInitialOAuthScope({
+        explicitScope: this.explicitOAuthScopes.get(serverId),
+      });
+      const persistScope = shouldPersistOAuthToConfig(origin);
       const { McpOAuthClientProvider } = await import('./oauth/provider');
       const provider = new McpOAuthClientProvider({
         serverUrlHash: config.baseUrl ? crypto.createHash('md5').update(config.baseUrl).digest('hex') : config.id,
         callbackUrl,
+        ...(scopeDecision.scope ? { scopes: scopeDecision.scope } : {}),
       });
+      if (persistScope && scopeDecision.scope && scopeDecision.source === 'explicit') {
+        aiLogger.info(
+          `[McpRuntime] ${config.name} 使用显式 OAuth scope（可写回配置）: ${scopeDecision.scope}`,
+        );
+      }
       // info state 防伪：SDK 经 provider.state() 把 state 携带到授权 URL，回调侧据此强校验（防 CSRF）
       callbackServer.setExpectedStateProvider(() => provider.getAuthorizationState());
 
@@ -943,11 +1039,15 @@ class McpClientRuntimeClass {
             ? { resourceMetadataUrl: challenge.resourceMetadataUrl }
             : {}),
         });
-        const scope = mergeStepUpScopes({
-          granted: typeof tokens?.scope === 'string' ? tokens.scope : '',
-          advertised,
-          challenged: challenge.scope ?? '',
-        });
+        // info 显式 oauth.scope 优先，不做 granted/advertised/challenged 并集
+        const explicitScope = this.explicitOAuthScopes.get(serverId)?.trim();
+        const scope = explicitScope
+          ? resolveInitialOAuthScope({ explicitScope }).scope
+          : mergeStepUpScopes({
+              granted: typeof tokens?.scope === 'string' ? tokens.scope : '',
+              advertised,
+              challenged: challenge.scope ?? '',
+            });
         const resourceMetadataUrl = resolveProtectedResourceMetadataUrl({
           serverUrl: baseUrl,
           ...(challenge.resourceMetadataUrl
@@ -957,9 +1057,11 @@ class McpClientRuntimeClass {
               : {}),
         });
         // info 授权线索只含地址与 scope，不含任何凭据原文
+        // info 会话拥有来源（mount/ephemeral）不把 scope 写回配置
+        const persistScope = shouldPersistOAuthToConfig(this.getServerOrigin(serverId));
         await storage.saveAuthResourceHint({
           ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
-          ...(scope ? { scope } : {}),
+          ...(persistScope && scope ? { scope } : {}),
         });
         const events = new EventEmitter();
         const { OAuthCallbackServer } = await import('./oauth/callback');

@@ -128,6 +128,25 @@ export interface McpListResponse {
   builtinConnections?: Record<string, McpBuiltinLazyStateInfo>;
 }
 
+// info server 来源（配置持久化 / IDE 临时 / 运行时挂载）
+export type McpServerSummaryOrigin = 'config' | 'ephemeral' | 'mounted';
+
+// info server 摘要（mount/describe/list 统一返回）
+export interface McpServerSummary {
+  // info server ID
+  serverId: string;
+  // info 用户可读名称
+  name: string;
+  // info 来源
+  origin: McpServerSummaryOrigin;
+  // info 运行时状态
+  status: McpServerRuntimeState;
+  // info 工具数量
+  toolCount?: number;
+  // info 错误信息
+  error?: string;
+}
+
 // info 通用操作响应
 export interface McpActionResponse {
   // info 操作结果

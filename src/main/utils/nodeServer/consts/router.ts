@@ -1034,6 +1034,10 @@ export enum NodeIPCServerUrl {
   // info 远程 server 授权治理（重新授权 / 取消授权）
   McpReauthorize = '/mcp/reauthorize',
   McpUnauthorize = '/mcp/unauthorize',
+  McpMount = '/mcp/mount',
+  McpUnmount = '/mcp/unmount',
+  McpMountList = '/mcp/mount-list',
+  McpDescribe = '/mcp/describe',
   // info MCP 连接状态 SSE 事件流（首帧全量快照 + 后续增量推送）
   McpStatusEvents = '/mcp/status/events',
 
