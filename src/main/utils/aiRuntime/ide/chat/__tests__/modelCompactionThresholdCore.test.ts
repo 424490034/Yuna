@@ -6,6 +6,7 @@ import { computeCompactTokenLimit } from '../../../../../../shared/ai/ideContext
 import {
   MODEL_WINDOW_TIERS,
   MIN_MODEL_COMPACT_THRESHOLD_TOKENS,
+  DEFAULT_THRESHOLD_CEILING_TOKENS,
   parseModelCompactionThresholdConfig,
   resolveModelCompactionThreshold,
 } from '../modelCompactionThresholdCore';
@@ -67,7 +68,20 @@ describe('阈值解析', () => {
     const result = resolveModelCompactionThreshold(1_000_000, 16_384);
     expect(result.source).toBe('tier');
     expect(result.tierKey).toBe('standard');
-    expect(result.thresholdTokens).toBe(836_073);
+    expect(result.thresholdTokens).toBe(DEFAULT_THRESHOLD_CEILING_TOKENS);
+    expect(result.ceilingApplied).toBe(true);
+  });
+
+  it('宽窗口默认阈值封顶 690K（1M 窗口不再按 85% 触发）', () => {
+    const result = resolveModelCompactionThreshold(1_000_000, 16_384);
+    expect(result.thresholdTokens).toBe(690_000);
+    expect(result.thresholdTokens).toBeLessThan(836_073);
+  });
+
+  it('未触及封顶的窗口保持原比例（200K 标准档 85% 不变）', () => {
+    const result = resolveModelCompactionThreshold(200_000, 16_384);
+    expect(result.thresholdTokens).toBe(156_073);
+    expect(result.ceilingApplied).toBeUndefined();
   });
 });
 
@@ -170,6 +184,16 @@ describe('可配覆盖接入（resolveModelCompactionThreshold 第三参）', ()
       model: { id: 'deepseek-v4.1-flash' },
     });
     expect(result.thresholdTokens).toBe(120_000);
+  });
+
+  it('显式 fixedTokens 高于 690K 不受默认封顶（显式配置优先）', () => {
+    const result = resolveModelCompactionThreshold(1_000_000, 16_384, {
+      config: config([{ match: '*', fixedTokens: 800_000 }]),
+      model: { id: 'wide-context-model' },
+    });
+    expect(result.source).toBe('config');
+    expect(result.thresholdTokens).toBe(800_000);
+    expect(result.ceilingApplied).toBeUndefined();
   });
 
   it('threshold 基础窗口超过模型窗口时按模型窗口钳制', () => {

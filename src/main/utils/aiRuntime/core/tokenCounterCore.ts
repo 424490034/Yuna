@@ -28,6 +28,13 @@ export const TOKENIZER_FAMILY_ENCODINGS: Record<string, string> = {
   glm5: 'glm5',
   cl100k: 'cl100k',
   o200k: 'o200k',
+  // info 新族在本仓无 native rank 表：显式登记并降级 o200k（近似），避免落入「未知族」而不可观测
+  gemini4: 'o200k',
+  gemma3: 'o200k',
+  gemma4: 'o200k',
+  llama4: 'o200k',
+  minimax: 'o200k',
+  muse: 'o200k',
 };
 
 /** 未知族兜底编码（蓝本：未知族一律 o200k_base） */

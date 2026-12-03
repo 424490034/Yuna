@@ -4,7 +4,19 @@ import {
   hasDiscoveredModelMetadata,
   parseDiscoveredModelMetadata,
 } from './discoveredModelMetadataCore';
+import {
+  extractDiscoveredReasoningLadder,
+  type DiscoveredReasoningLadder,
+} from './reasoningLadderCore';
 import type { ApiProtocol, ModelListItem } from './listModelsTypes';
+
+// info 解析单条模型的 reasoning 梯度（无梯度时不产生键）
+function parseReasoningLadder(record: Record<string, unknown>): {
+  reasoningLadder?: DiscoveredReasoningLadder;
+} {
+  const ladder = extractDiscoveredReasoningLadder({ record });
+  return ladder !== undefined ? { reasoningLadder: ladder } : {};
+}
 
 // info 解析不同协议的原始响应，统一为 ModelListItem[]
 // info rawResponse 为已解析的 JSON 对象
@@ -51,6 +63,7 @@ export function parseModelList(
             id,
             name: displayName || id,
             ...(hasDiscoveredModelMetadata(metadata) ? { metadata } : {}),
+            ...parseReasoningLadder(model),
           };
         })
         .filter((m): m is ModelListItem => m !== null);
@@ -85,6 +98,7 @@ export function parseModelList(
             id,
             name: displayName || id,
             ...(hasDiscoveredModelMetadata(metadata) ? { metadata } : {}),
+            ...parseReasoningLadder(model),
           };
         })
         .filter((m): m is ModelListItem => m !== null);
@@ -119,6 +133,7 @@ export function parseModelList(
             id,
             name,
             ...(hasDiscoveredModelMetadata(metadata) ? { metadata } : {}),
+            ...parseReasoningLadder(model),
           };
         })
         .filter((m): m is ModelListItem => m !== null);

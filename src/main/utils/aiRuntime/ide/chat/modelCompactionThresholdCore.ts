@@ -10,6 +10,9 @@
  * 与未接入前 bit-identical）——条目按 match（模型 id / provider/id 精确值或
  * `*` 结尾前缀）命中当前模型时覆盖档位表：fixedTokens 直用为触发阈值，
  * threshold 作为基础窗口按档位表口径折算。
+ *
+ * 默认封顶：仅默认档位表路径在宽窗口上受 DEFAULT_THRESHOLD_CEILING_TOKENS（690K）
+ * 约束，显式配置与窗口替身路径保持原值，避免改变用户已调优的触发点。
  */
 
 import {
@@ -19,6 +22,13 @@ import {
 
 /** 压缩触发最小下限（token）：极小窗口兜底（与共享模块最小压缩预算同值） */
 export const MIN_MODEL_COMPACT_THRESHOLD_TOKENS = 2_048;
+
+/**
+ * 默认压缩触发绝对封顶（token）：仅在「走默认窗口档位表」时生效。
+ * 宽上下文窗口（约 > 812K）按 85% 折算会远超该值，封顶后改为固定 690K 触发；
+ * 显式配置（fixedTokens / threshold）与窗口替身路径不受影响。
+ */
+export const DEFAULT_THRESHOLD_CEILING_TOKENS = 690_000;
 
 /** 窗口档位条目：窗口 ≤ maxWindowTokens 时按 ratio 比例触发 */
 export interface ModelWindowTier {
@@ -47,6 +57,8 @@ export interface ModelCompactionThreshold {
   tierKey: string | null;
   /** 配置命中键（config 来源携带；其余来源无此字段） */
   configKey?: string;
+  /** 是否触发默认 690K 绝对封顶（仅 tier 来源且宽窗口时为 true） */
+  ceilingApplied?: boolean;
 }
 
 /** 可配条目（设置域 agent.compactionModelThresholds.entries 单条） */
@@ -130,13 +142,17 @@ export function resolveModelCompactionThreshold(
   }
   const tier = matchWindowTier(contextWindowTokens);
   const effectiveWindow = computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens);
+  // info 默认档位阈值先按比例折算，再套默认绝对封顶：宽窗口不再随 85% 无限放大
+  const ratioThreshold = Math.max(
+    MIN_MODEL_COMPACT_THRESHOLD_TOKENS,
+    Math.floor(effectiveWindow * tier.ratio),
+  );
+  const ceilingApplied = ratioThreshold > DEFAULT_THRESHOLD_CEILING_TOKENS;
   return {
-    thresholdTokens: Math.max(
-      MIN_MODEL_COMPACT_THRESHOLD_TOKENS,
-      Math.floor(effectiveWindow * tier.ratio),
-    ),
+    thresholdTokens: ceilingApplied ? DEFAULT_THRESHOLD_CEILING_TOKENS : ratioThreshold,
     source: 'tier',
     tierKey: tier.key,
+    ...(ceilingApplied ? { ceilingApplied: true } : {}),
   };
 }
 

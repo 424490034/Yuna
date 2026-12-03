@@ -210,4 +210,18 @@ describe('defaultSettingsCatalogCore', () => {
     expect(tokenLimit?.definition.normalize?.(0)).toBe(0);
     expect(tokenLimit?.definition.normalize?.(100.9)).toBe(100);
   });
+
+  it('压缩摘要预算与 handoff 超时设置默认 0 并归一为非负整数', () => {
+    registerCoreSettings();
+    const summary = lookupSetting('compaction.summaryMaxTokens');
+    const handoff = lookupSetting('compaction.handoffTimeoutSeconds');
+    expect(summary?.type).toBe('number');
+    expect(summary?.default).toBe(0);
+    expect(handoff?.type).toBe('number');
+    expect(handoff?.default).toBe(0);
+    expect(summary?.definition.normalize?.(123.9)).toBe(123);
+    expect(summary?.definition.normalize?.(-1)).toBe(0);
+    expect(handoff?.definition.normalize?.(300)).toBe(300);
+    expect(handoff?.definition.normalize?.(-5)).toBe(0);
+  });
 });

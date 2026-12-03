@@ -1,6 +1,7 @@
 // info Provider 模型列表类型定义
 
 import type { DiscoveredModelMetadata } from './discoveredModelMetadataCore';
+import type { DiscoveredReasoningLadder } from './reasoningLadderCore';
 
 // info 支持的 API 协议类型
 export type ApiProtocol =
@@ -17,6 +18,8 @@ export interface ModelListItem {
   name?: string;
   // info 发现到的元数据（可选；无可用字段时不产生该键）
   metadata?: DiscoveredModelMetadata;
+  // info 发现的 reasoning 梯度（对象形态/扁平方言；无梯度时不产生该键）
+  reasoningLadder?: DiscoveredReasoningLadder;
 }
 
 // info listModels 输入配置
