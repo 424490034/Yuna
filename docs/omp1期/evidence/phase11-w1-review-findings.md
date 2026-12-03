@@ -21,8 +21,8 @@
 
 | # | 问题 | 位置 | 影响 | 建议 |
 |---|---|---|---|---|
-| P0-A | OAuth 安全纯函数未接登录 | `nodeServer/server/ai/ompProvider.ts:187` 仍返回 `oauth_not_configured` | 恒定时间 state、取消、超时、signOut 对产品零生效 | 接 `resolveOmpOAuthCallback`/`awaitOmpOAuthCallback`/`runOmpSignOut` + 本地回调服务器 + 凭据移除；或显式降级登记 |
-| P0-B | 摘要分窗折叠未接主链 | `summaryFoldCore.ts:95` 无生产调用；`ideChatService.ts:3174/3308` 仍旧整段摘要、固定 4000 | P0 长会话压缩未交付 | 按 `generateHistorySummary`/`extendHistorySummary`/`compactHistoryForModelSend` 接线并补集成用例 |
+| P0-A | OAuth 后端登录/登出与渲染入口已接；**运行时 token 消费未接** | `ff9bbda28`、`6a682fb5d`；blocker：`core/types.ts:151-155` 无 `devin-agent` 协议，`core/modelFactory.ts:198` 只读 apiKey，`resolveAIAssistantRuntimeConfig` 未纳入 OMP Provider | 登录后 list/discover 显示已登录，但模型请求仍无 OAuth token | 后续按 `registry` 登记 OMP Provider → 扩展 `apiProtocol`/独立 token 字段 → `modelFactory` 原生适配 → 运行时注入 store |
+| P0-B | **已闭环**：摘要分窗折叠接入 `generateHistorySummary`/`extendHistorySummary`/`compactHistoryForModelSend`；OMP reserve/output 公式与摘要模型窗口已对齐 | `55e8c80ba`、`3221ce6bc` | 长会话摘要走分窗、取消、overflow 半窗、configured=0 | 保留 kill switch `YUAN_SUMMARY_FOLD=0` 回滚旧路径 |
 
 ## 3. P1 接线缺口
 
@@ -49,11 +49,20 @@
 
 ## 4. 结论
 
-W1 的“纯核心 + 测试”已合并，但多数能力**尚未接入生产路径**，不能按已完成交付。下一轮优先顺序：
+W1 的“纯核心 + 测试”已合并；P0-B 已闭环，P0-A 的后端/UI 链路已闭环，但**运行时 token 消费仍受协议/账户体系阻塞**。当前不能把 OAuth 登录宣传为端到端可用。
 
-1. P0-A / P0-B 接线。
+下一轮优先顺序：
+
+1. P0-A 运行时：登记 OMP Provider、扩展 `apiProtocol`/独立 OAuth token 字段、`modelFactory` 原生适配、运行时注入 store。
 2. P1-02 尾注污染模型上下文（真实编辑会触发）。
 3. 01 恢复通知、08 aiu ingest、03 MRTR/媒体、04 设置消费。
 4. 其余 P1 按 PR 依赖顺序接线；孤儿模块若无接线计划则删除或标注“预留”。
+
+### 4.1 OAuth 本轮已完成
+
+- 浏览器 PKCE + `127.0.0.1` 随机端口回调 + 单次有效 + 伪造 state 继续等待 + 超时/取消。
+- safeStorage 强制加密；不可用拒绝落盘；logout 失败仍移除本地凭据。
+- 渲染层登录超时 330s、登录后刷新列表、登出 API + 图标按钮（loading/防重复）。
+- 未做真实 Devin 联调（无凭据）；随机端口是否被授权端接受待验证。
 
 > 子代理仍禁止运行代码检查；主控统一运行 typecheck / rules / wiring / jest / check:fast。
