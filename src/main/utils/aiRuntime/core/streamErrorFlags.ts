@@ -35,6 +35,10 @@ export interface StreamErrorFlags {
 	emptyResponse?: boolean;
 	/** Responses 过期 item 引用（previous response 已失效，重放需刷新引用） */
 	staleResponsesItem?: boolean;
+	/** Anthropic 400 签名内容拒绝（同请求/同模型必然复现，禁止重试与回退） */
+	signedContentRejection?: boolean;
+	/** 传输层重试已耗尽（禁止同模型重放，允许回退链） */
+	transportRetriesExhausted?: boolean;
 }
 
 /** 判定文本含任一关键词（大小写不敏感） */
@@ -166,6 +170,19 @@ export function buildStreamErrorFlags(errorText: unknown): StreamErrorFlags {
 	}
 	if (STALE_RESPONSE_ITEM_PATTERN.test(text)) {
 		flags.staleResponsesItem = true;
+	}
+	// info 传输耗尽 token 由 nativeLanguageModel 写入 detail，跨错误边界仍可识别
+	if (text.includes('transport_retry_exhausted')) {
+		flags.transportRetriesExhausted = true;
+	}
+	// info 签名内容拒绝要求显式 400，避免 429 等状态误吞
+	if (
+		/\b400\b/.test(text) &&
+		(text.includes('compaction_content_mismatch') ||
+			/immutable[^\n]{0,40}thinking/.test(text) ||
+			/latest[^\n]{0,40}(?:message|thinking)[^\n]{0,40}cannot be modified/.test(text))
+	) {
+		flags.signedContentRejection = true;
 	}
 	return flags;
 }

@@ -14,7 +14,12 @@ jest.mock('../../../logger', () => ({
 }));
 
 import type { FetchFunction } from '@ai-sdk/provider-utils';
-import { fetchWithTransportRetry } from '../nativeLanguageModel';
+import {
+  buildModelHttpError,
+  fetchWithTransportRetry,
+  isTransportRetryExhaustedResponse,
+  type NativeLanguageModelConfig,
+} from '../nativeLanguageModel';
 
 // info 构造指定状态的 Response 替身
 const makeResponse = (status: number): Response => new Response('body', { status });
@@ -140,5 +145,48 @@ describe('fetchWithTransportRetry 建连阶段重试（反转语义）', () => {
     expect(impl.mock.calls[1]?.[0]).toBe('https://example.test/v1/chat');
     expect((impl.mock.calls[1]?.[1] as RequestInit | undefined)?.method).toBe('POST');
     expect((impl.mock.calls[1]?.[1] as RequestInit | undefined)?.body).toBeDefined();
+  });
+
+  it('最后一次可重试响应耗尽 → 打标并在 buildModelHttpError detail 写入 token', async () => {
+    const previous = process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS;
+    process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS = '2';
+    try {
+      const impl = jest.fn().mockResolvedValue(makeResponse(503));
+      const response = await fetchWithTransportRetry(
+        'Test',
+        'https://example.test/v1/chat',
+        { body: '{"a":1}' },
+        impl as unknown as FetchFunction,
+      );
+      expect(impl).toHaveBeenCalledTimes(2);
+      expect(isTransportRetryExhaustedResponse(response)).toBe(true);
+      const config: NativeLanguageModelConfig = {
+        modelId: 'test-model',
+        apiKey: 'k',
+        baseUrl: 'https://example.test',
+        provider: 'anthropic',
+      };
+      const error = buildModelHttpError('Test', config, 'doStream', response, 'overloaded');
+      expect(error.detail).toContain('transport_retry_exhausted');
+      expect(error.retryable).toBe(true);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS;
+      } else {
+        process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS = previous;
+      }
+    }
+  });
+
+  it('非重试 400 单次返回不打耗尽标记', async () => {
+    const impl = jest.fn().mockResolvedValue(makeResponse(400));
+    const response = await fetchWithTransportRetry(
+      'Test',
+      'https://example.test/v1/chat',
+      { body: '{"a":1}' },
+      impl as unknown as FetchFunction,
+    );
+    expect(impl).toHaveBeenCalledTimes(1);
+    expect(isTransportRetryExhaustedResponse(response)).toBe(false);
   });
 });

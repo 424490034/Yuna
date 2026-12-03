@@ -39,4 +39,24 @@ describe('buildStreamErrorFlags（结构化分类标志）', () => {
 		expect(buildStreamErrorFlags('')).toEqual({});
 		expect(buildStreamErrorFlags(undefined)).toEqual({});
 	});
+
+	it('transport_retry_exhausted token → transportRetriesExhausted', () => {
+		expect(buildStreamErrorFlags('NativeModel: transport_retry_exhausted')).toEqual({
+			transportRetriesExhausted: true,
+		});
+	});
+
+	it('Anthropic 400 签名文本 → signedContentRejection', () => {
+		expect(
+			buildStreamErrorFlags(
+				'400 compaction_content_mismatch: signed compaction content was modified',
+			),
+		).toEqual({ signedContentRejection: true });
+	});
+
+	it('429 签名文本不置 signedContentRejection', () => {
+		expect(buildStreamErrorFlags('429 compaction_content_mismatch')).not.toHaveProperty(
+			'signedContentRejection',
+		);
+	});
 });

@@ -10,6 +10,7 @@ import {
   extractErrorStatus,
   extractErrorMessage,
   isOpaqueStatusBody,
+  isSignedContentRejection,
   isUsageLimitOutcome,
   parseRateLimitReason,
 } from '../llmErrorClassifyCore';
@@ -336,5 +337,96 @@ describe('buildNetworkFailureMessage 网络失败用户文案（单一出口）'
 
   it('不可判定 → undefined（由调用方回落通用文案）', () => {
     expect(buildNetworkFailureMessage(new TypeError('fetch failed'))).toBeUndefined();
+  });
+});
+
+describe('isSignedContentRejection 签名内容拒绝', () => {
+  it('Anthropic 400 + compaction_content_mismatch 判为签名拒绝', () => {
+    expect(
+      isSignedContentRejection('anthropic-messages', {
+        status: 400,
+        message: '400 invalid_request_error: compaction_content_mismatch: unexpected EOF',
+      }),
+    ).toBe(true);
+  });
+
+  it('夹带 quota exceeded 仍优先判为签名拒绝', () => {
+    expect(
+      isSignedContentRejection('anthropic-messages', {
+        status: 400,
+        message: '400 compaction_content_mismatch; quota exceeded',
+      }),
+    ).toBe(true);
+  });
+
+  it('紧邻 prompt is too long 仍判为签名拒绝', () => {
+    expect(
+      isSignedContentRejection('anthropic-messages', {
+        status: 400,
+        message: '400 compaction_content_mismatch: prompt is too long',
+      }),
+    ).toBe(true);
+  });
+
+  it('不可变 latest thinking 被修改判为签名拒绝', () => {
+    expect(
+      isSignedContentRejection('anthropic-messages', {
+        status: 400,
+        message: '400 immutable latest thinking cannot be modified',
+      }),
+    ).toBe(true);
+  });
+
+  it('非 Anthropic 协议不判为签名拒绝', () => {
+    expect(
+      isSignedContentRejection('openai-responses', {
+        status: 400,
+        message: '400 compaction_content_mismatch',
+      }),
+    ).toBe(false);
+    expect(isSignedContentRejection(undefined, { message: '400 compaction_content_mismatch' })).toBe(
+      false,
+    );
+  });
+
+  it('429 / 非 400 状态不算签名拒绝', () => {
+    expect(
+      isSignedContentRejection('anthropic-messages', {
+        status: 429,
+        message: '429 compaction_content_mismatch',
+      }),
+    ).toBe(false);
+    expect(
+      isSignedContentRejection('anthropic-messages', {
+        message: '429 compaction_content_mismatch',
+      }),
+    ).toBe(false);
+  });
+
+  it('普通 400 参数错误不算签名拒绝', () => {
+    expect(
+      isSignedContentRejection('anthropic-messages', {
+        status: 400,
+        message: '400 invalid_request_error: bad parameter',
+      }),
+    ).toBe(false);
+  });
+
+  it('decideTransportRetry 命中签名拒绝时短路为不可重试', () => {
+    const error = errWithStatus(400, '400 invalid_request_error: compaction_content_mismatch');
+    (error as Error & { headers?: Headers }).headers = new Headers({ 'x-should-retry': 'true' });
+    expect(decideTransportRetry(error, 0, 'anthropic-messages')).toMatchObject({
+      retryable: false,
+      reason: 'signed-content',
+    });
+  });
+
+  it('普通 400 与 429 的重试决策不受签名判定影响', () => {
+    expect(
+      decideTransportRetry(errWithStatus(400, 'invalid request payload'), 0, 'anthropic-messages'),
+    ).toMatchObject({ retryable: false, reason: 'UNKNOWN' });
+    expect(
+      decideTransportRetry(errWithStatus(429, 'Too many requests'), 0, 'anthropic-messages'),
+    ).toMatchObject({ retryable: true });
   });
 });

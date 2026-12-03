@@ -79,6 +79,21 @@ describe('shouldAutoRetryTurn provider 分类门控', () => {
     const providerFailure = classifyProviderFailure({ message: 'unexpected failure' });
     expect(shouldAutoRetryTurn({ ...base, providerFailure })).toBe(true);
   });
+
+  it('签名内容拒绝即使可重试也不重跑', () => {
+    expect(
+      shouldAutoRetryTurn({ ...base, signedContentRejection: true }),
+    ).toBe(false);
+  });
+
+  it('传输重试耗尽禁止同模型重放', () => {
+    expect(
+      shouldAutoRetryTurn({ ...base, transportRetriesExhausted: true }),
+    ).toBe(false);
+    expect(
+      shouldAutoRetryTurn({ ...base, transportRetriesExhausted: false }),
+    ).toBe(true);
+  });
 });
 
 describe('computeTurnAutoRetryDelayMs 退避', () => {
