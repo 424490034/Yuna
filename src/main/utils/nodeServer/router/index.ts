@@ -519,6 +519,15 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
     RequestRequestEnum.Get,
     RequestRequestEnum.Post,
   ],
+  // info 引擎事件流与会话绑定：契约声明为 GET，同时兼容 POST（轮询走 GET）
+  [NodeIPCServerUrl.SuperAgentEvents]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentSessions]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
   [NodeIPCServerUrl.SuperAgentPrompts]: [
     RequestRequestEnum.Get,
     RequestRequestEnum.Post,

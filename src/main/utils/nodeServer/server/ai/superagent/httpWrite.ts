@@ -234,12 +234,46 @@ export async function createHumanTrigger(
   if (!text) {
     throw createSuperAgentError('emptyRequest', 'Request text is required');
   }
-  const runtime = getSuperAgentRuntime();
   // info 用户自选 Thread（追问既有工单）时沿用其键；新请求按 ide 线程推导
   const threadKey =
     typeof payload?.threadId === 'string' && payload.threadId
       ? payload.threadId
       : `ide:thread:harness-console`;
+  const runtime = getSuperAgentRuntime();
+  return intakeHumanTrigger(runtime, threadKey, text, {
+    replyToAgent: true,
+    surface: 'harness',
+    // info 用户原话随 Trigger 落库（对话视图用全文渲染，preview 仅评估快照）
+    text,
+  });
+}
+
+/** 人工 Trigger 摄入共享入参（来源固定本机用户，面板与回答共用同一链路） */
+interface IntakeOutcome {
+  /** 是否落库（false=被过滤） */
+  stored: boolean;
+  /** Thread 键 */
+  threadKey: string;
+  /** Trigger id */
+  triggerId: string;
+  /** 扇出到的工单 id */
+  fanout: string[];
+}
+
+/**
+ * 人工 Trigger 摄入共享实现：落库 → 摄入扇出（既有工单直投/无主入评估）→ 唤醒 → 事件外发。
+ * @param runtime 运行时
+ * @param threadKey 目标 Thread 键
+ * @param text 请求文本
+ * @param payloadExtra 落库载荷附加字段
+ * @returns 受理结果
+ */
+function intakeHumanTrigger(
+  runtime: ReturnType<typeof getSuperAgentRuntime>,
+  threadKey: string,
+  text: string,
+  payloadExtra: Record<string, unknown>,
+): IntakeOutcome {
   /** 消息 id：毫秒级时间戳保证同文本多次发送各自成条 */
   const objectId = `human-${Date.now()}`;
   const at = new Date().toISOString();
@@ -270,7 +304,7 @@ export async function createHumanTrigger(
         threadKey: trigger.threadKey,
         preview: text.slice(0, 500),
         at: trigger.at,
-        payload: JSON.stringify({ replyToAgent: true, surface: 'harness' }),
+        payload: JSON.stringify(payloadExtra),
         disposition: trigger.listened ? 'pending' : 'filtered',
         nodeId: 'local',
       });
@@ -325,7 +359,59 @@ export async function createHumanTrigger(
   });
   // info 落库成功立即请跑一轮评估驱动（不等 2s 心跳）
   runtime.effects.kick();
-  return { stored: outcome.result === 'stored', threadKey, triggerId, fanout: outcome.fanout };
+  // info 收到请求是领域事实：事件外发供对话视图呈现（携带全文，前端渲染用户气泡）
+  runtime.events.publish({
+    kind: 'trigger-received',
+    subject: triggerId,
+    payload: { threadKey, human: true, preview: text.slice(0, 200), stored: outcome.result === 'stored', text },
+  });
+  return {
+    stored: outcome.result === 'stored',
+    threadKey,
+    triggerId,
+    fanout: outcome.fanout,
+  };
+}
+
+/**
+ * POST /ai/superagent/tickets/:id/answer
+ * 回答工单澄清问题：把回答作为人工 Trigger 投回提问 Thread，经订阅扇出直投该工单并唤醒 worker
+ * （worker 下一轮 report 记录 answers 后清除 attention 语义不变）。
+ * @param props 请求
+ * @returns 回答结果
+ */
+export async function answerTicketAction(
+  props: LogicFuncProps<unknown, unknown>,
+): Promise<{ answered: true; triggerId: string }> {
+  const runtime = getSuperAgentRuntime();
+  const id = param(props, 'id');
+  const payload = body<{ text?: string }>(props);
+  const text = typeof payload?.text === 'string' ? payload.text.trim() : '';
+  if (!id) {
+    throw createNotFound('unknownTicket');
+  }
+  if (!text) {
+    throw createSuperAgentError('emptyRequest', 'Answer text is required');
+  }
+  const ticket = runtime.domain.getTicket(id);
+  if (!ticket) {
+    throw createNotFound('unknownTicket');
+  }
+  if (ticket.ended) {
+    throw createSuperAgentError('ticketEnded', 'Ticket has ended');
+  }
+  if (!ticket.attention) {
+    throw createSuperAgentError('noQuestion', 'Ticket has no question waiting for a person');
+  }
+  // info 回答投回提问所在的 Thread：提问未指定来源时回落 harness 主会话 Thread
+  const question = ticket.attention;
+  const askerTrigger = question.triggerId ? runtime.store.getTrigger(question.triggerId) : undefined;
+  const threadKey = askerTrigger?.threadKey ?? 'ide:thread:harness-console';
+  const outcome = intakeHumanTrigger(runtime, threadKey, text, {
+    answersAttention: question.id,
+    surface: 'harness',
+  });
+  return { answered: true, triggerId: outcome.triggerId };
 }
 
 /**

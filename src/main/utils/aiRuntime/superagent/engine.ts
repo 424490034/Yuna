@@ -166,6 +166,8 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
     now,
     reaches,
     isHumanTrigger,
+    // info 报告事件外发下沉到 part（覆盖 executor 工具等全部报告路径），engine 门面不再重复发出
+    emit: deps.emit,
   });
 
   /** 找出包含某 Trigger 的活跃评估 */
@@ -269,7 +271,7 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
       const outcome = assessmentOutcome(assessment, deps.settings(), evaluation.strength);
       const at = now();
       if (outcome.kind !== 'accept') {
-        return recordDecision(domain, {
+        const decision = recordDecision(domain, {
           evaluation,
           kind: outcome.kind,
           reason: outcome.reason ? [outcome.reason].flat() : [],
@@ -277,6 +279,13 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
           dispose: disposeTriggers,
           now: at,
         });
+        // info 判定是领域事实：先落事件，对话视图据此呈现决策卡（不静默）
+        deps.emit?.({
+          kind: 'decision-recorded',
+          subject: decision.id,
+          payload: { kind: decision.kind, triggerId, threadKey: evaluation.threadKey, reason: decision.reason },
+        });
+        return decision;
       }
       const ticket = acceptOf(evaluation, {
         evaluation,
@@ -288,7 +297,7 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
         policyVersion: readPolicyVersionOf(domain),
         now: at,
       });
-      return recordDecision(domain, {
+      const decision = recordDecision(domain, {
         evaluation,
         kind: 'accept',
         reason: outcome.reason ? [outcome.reason].flat() : [],
@@ -297,6 +306,21 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
         dispose: disposeTriggers,
         now: at,
       });
+      // info 判定是领域事实：事件载荷带工单与范围（决策卡据此展示开工单与目标工作区）
+      deps.emit?.({
+        kind: 'decision-recorded',
+        subject: decision.id,
+        payload: {
+          kind: 'accept',
+          ticketId: ticket.id,
+          triggerId,
+          threadKey: evaluation.threadKey,
+          title: ticket.title,
+          scope: ticket.mandate.scope,
+          reason: decision.reason,
+        },
+      });
+      return decision;
     },
 
     acceptExplicit(input): Ticket {
@@ -319,13 +343,27 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
         policyVersion: readPolicyVersionOf(domain),
         now: at,
       });
-      recordDecision(domain, {
+      const decision = recordDecision(domain, {
         evaluation,
         kind: 'accept',
         reason: [{ code: 'explicitRouted' }],
         ticketId: ticket.id,
         dispose: disposeTriggers,
         now: at,
+      });
+      // info 判定是领域事实：事件载荷带工单与范围（决策卡据此展示开工单与目标工作区）
+      deps.emit?.({
+        kind: 'decision-recorded',
+        subject: decision.id,
+        payload: {
+          kind: 'accept',
+          ticketId: ticket.id,
+          triggerId: input.triggerId,
+          threadKey: evaluation.threadKey,
+          title: ticket.title,
+          scope: ticket.mandate.scope,
+          reason: decision.reason,
+        },
       });
       if (input.note) {
         addTicketInput(domain, ticket, input.triggerId, at, false);
@@ -450,18 +488,8 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
     },
 
     report(ticketId: string, report: WorkerReport): Ticket {
-      const ticket = assignments.report(ticketId, report);
-      // info 报告改变工单阶段：事件外发让界面无需轮询也能感知
-      deps.emit?.({
-        kind: ticket.ended ? 'ticket-ended' : 'ticket-updated',
-        subject: ticketId,
-        payload: {
-          state: report.state,
-          summary: report.summary.slice(0, 200),
-          ...(ticket.ended ? { outcome: ticket.ended.outcome } : {}),
-        },
-      });
-      return ticket;
+      // info 事件外发由 assignments part 统一承担（见 createAssignmentsPart 的 emit）
+      return assignments.report(ticketId, report);
     },
 
     policyVersion(): string {

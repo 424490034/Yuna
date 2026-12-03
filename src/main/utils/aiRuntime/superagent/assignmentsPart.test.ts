@@ -77,6 +77,34 @@ describe('Assignments part', () => {
     expect(updated.ended?.outcome).toBe('completed');
   });
 
+  it('报告落库即外发工单事件（waiting 带提问，ready 转结束事件）', () => {
+    const events: Array<{ kind: string; subject: string; payload?: Record<string, unknown> }> = [];
+    const emitting = createAssignmentsPart({
+      store: store.domain,
+      replies: createReplyPort(store.domain),
+      now: () => '2026-11-29T10:00:00.000Z',
+      reaches: () => true,
+      isHumanTrigger: () => true,
+      emit: (event) => events.push(event),
+    });
+    emitting.started(ticket.id, ticket.assignments[0].id);
+    // waiting + 提问：ticket-updated 载荷带问题
+    emitting.report(ticket.id, {
+      state: 'waiting',
+      summary: '需要确认样式',
+      question: '按钮间距用 8px 还是 12px',
+    });
+    const first = events.find((event) => event.kind === 'ticket-updated');
+    expect(first?.subject).toBe(ticket.id);
+    expect(first?.payload?.state).toBe('waiting');
+    expect(first?.payload?.question).toBe('按钮间距用 8px 还是 12px');
+    // ready：无跟随直接结束 → ticket-ended 载荷带结局
+    emitting.report(ticket.id, { state: 'ready', summary: '改好了' });
+    const ended = events.find((event) => event.kind === 'ticket-ended');
+    expect(ended?.subject).toBe(ticket.id);
+    expect(ended?.payload?.outcome).toBe('completed');
+  });
+
   it('有跟随 Thread 时 ready 报告不结束工单，保持等人审阅', () => {
     part.follow(ticket.id, 'github:pr:acme/web:300', true);
     part.started(ticket.id, ticket.assignments[0].id);

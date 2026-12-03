@@ -402,6 +402,60 @@ export interface PromptConfigDto {
   skills: string[];
 }
 
+/** 引擎事件种类（对话视图增量驱动源；与主进程事件总线 kind 一致） */
+export type EngineEventKind =
+  | 'trigger-received'
+  | 'ticket-created'
+  | 'ticket-updated'
+  | 'ticket-ended'
+  | 'decision-recorded'
+  | 'source-health'
+  | 'runtime-error';
+
+/** 引擎事件 */
+export interface EngineEventDto {
+  /** 单调递增序号（轮询游标） */
+  seq: number;
+  /** 事件种类 */
+  kind: EngineEventKind;
+  /** 事件主体（triggerId / ticketId / 决定 id / 健康项名） */
+  subject: string;
+  /** 结构化载荷（kind 决定形状） */
+  payload: Record<string, unknown>;
+  /** 时刻（毫秒） */
+  at: number;
+}
+
+/** 引擎事件批量（游标式增量） */
+export interface EngineEventsDto {
+  /** 读完后总线最新游标（下一轮 after 用） */
+  seq: number;
+  /** 本次增量事件（按 seq 升序） */
+  events: EngineEventDto[];
+}
+
+/** 会话绑定（逻辑键 → 真实会话线程） */
+export interface SessionBindingDto {
+  /** 逻辑线程键 */
+  logicalKey: string;
+  /** 真实会话线程 id（该会话尚未派发过轮次时缺省） */
+  threadId?: string;
+  /** 关联工单 id（orchestrator 绑定无此字段） */
+  ticketId?: string;
+  /** 关联工单标题 */
+  ticketTitle?: string;
+  /** 工单工作目录 */
+  directory?: string;
+}
+
+/** 会话绑定清单 */
+export interface SessionsDto {
+  /** 调度助理（Main Session）会话 */
+  orchestrator: SessionBindingDto;
+  /** 工单 worker 会话（开启工单，按创建时间升序） */
+  workers: SessionBindingDto[];
+}
+
 /** 全局状态摘要（顶栏/侧栏用） */
 export interface StateDto {
   /** 处理是否暂停 */

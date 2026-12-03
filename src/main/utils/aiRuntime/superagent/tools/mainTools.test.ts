@@ -1,5 +1,13 @@
 // info Main Session 工具集单测：结构性断言（无执行类工具）+ 逐项校验 + 配置保存守卫
 
+// info 断开 modelCatalogSource → settingsRpc → yunaAppWindow → main.ts 的导入链：
+// info jest 环境无 Electron screen，链路加载即崩溃；本测试只关心工具结构，目录数据可空
+import { jest } from '@jest/globals';
+
+jest.mock('../modelCatalogSource', () => ({
+  readIdeModelCatalogItems: () => [],
+}));
+
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

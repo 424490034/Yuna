@@ -41,6 +41,15 @@ export async function ensureHeadlessThread(
 }
 
 /**
+ * 查询某逻辑线程键当前登记的真实会话线程 id（只读，不创建）。
+ * @param logicalKey 逻辑线程键
+ * @returns 真实线程 id；未登记过返回 undefined
+ */
+export function peekHeadlessThread(logicalKey: string): string | undefined {
+  return threadIds.get(logicalKey);
+}
+
+/**
  * 丢弃某逻辑线程键的映射（线程被删除或需重建时）。
  * @param logicalKey 逻辑线程键
  */
