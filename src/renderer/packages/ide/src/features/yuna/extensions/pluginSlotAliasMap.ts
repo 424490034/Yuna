@@ -10,16 +10,10 @@
  *   - 映射不到的槽位丢弃（返回 null），由激活层记录原因，不注册不渲染
  *   - 同名槽位（已在宿主词表内）原样放行
  */
+import { HOST_SLOT_IDS } from './pluginSlotsCore';
 
-/** 宿主内置槽位 id 集合（与 pluginSlotsCore.HOST_SLOT_IDS 一致的快速判定） */
-const HOST_SLOT_IDS = new Set([
-  'chat.composer.above',
-  'chat.composer.actions',
-  'chat.message.after',
-  'chat.header.right',
-  'sidebar.right.tab',
-  'settings.plugins.detail',
-]);
+/** 宿主内置槽位 id 集合（单一来源：pluginSlotsCore.HOST_SLOT_IDS） */
+const hostSlotIds = new Set<string>(HOST_SLOT_IDS);
 
 /** DSH 槽位名 → 宿主槽位名映射表 */
 const DSH_SLOT_TO_HOST: Readonly<Record<string, string>> = {
@@ -31,6 +25,9 @@ const DSH_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   'conversation.composer.dock': 'chat.composer.above',
   // info DSH 右侧栏会话面板 tab → 本项目右侧栏插件 tab
   'sidebar.right.pane.tab': 'sidebar.right.tab',
+  // info DSH 插件整页面板 → 本项目右侧栏插件 tab（入口与面板同体系）
+  main: 'sidebar.right.tab',
+  // info DSH 全屏浮层（桌宠 overlay 等）已由宿主原生收编：shell.overlay 同名直达，无需映射
 };
 
 /**
@@ -44,7 +41,7 @@ export function mapPluginSlotId(slotId: string): string | null {
   if (!trimmed) {
     return null;
   }
-  if (HOST_SLOT_IDS.has(trimmed)) {
+  if (hostSlotIds.has(trimmed)) {
     return trimmed;
   }
   return DSH_SLOT_TO_HOST[trimmed] ?? null;

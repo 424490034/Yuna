@@ -196,7 +196,7 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
 /** 进程级槽位注册表（渲染层单例） */
 export const pluginSlotRegistry = createPluginSlotRegistry();
 
-/** 宿主内置槽位 id（插件清单声明 client.slots 时按此校验） */
+/** 宿主内置槽位 id（插件清单声明 client.slots 时按此校验；shell.overlay 沿用 dsh 命名收编） */
 export const HOST_SLOT_IDS: readonly string[] = [
   'chat.composer.above',
   'chat.composer.actions',
@@ -204,6 +204,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'chat.header.right',
   'sidebar.right.tab',
   'settings.plugins.detail',
+  'shell.overlay',
 ];
 
 /**

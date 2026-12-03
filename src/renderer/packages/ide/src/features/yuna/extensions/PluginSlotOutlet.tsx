@@ -100,16 +100,18 @@ export interface PluginSlotOutletProps {
   slotId: string;
   /** 槽位上下文（由宿主页面注入） */
   context: PluginSlotContext;
+  /** 按插件 id 过滤：仅渲染该插件的贡献（缺省渲染全部贡献） */
+  pluginId?: string;
 }
 
 /**
  * 槽位渲染出口
  *
- * @param props 槽位 id 与上下文
- * @returns 槽位内全部插件贡献；无贡献时为 null
+ * @param props 槽位 id、上下文与可选插件过滤
+ * @returns 槽位内（命中过滤的）插件贡献；无贡献时为 null
  */
 export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
-  const { slotId, context } = props;
+  const { slotId, context, pluginId } = props;
   // info 订阅注册表版本号：插件异步激活/注销后本出口自动刷新
   const version = useSyncExternalStore(
     pluginSlotRegistry.subscribe,
@@ -117,13 +119,18 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
     pluginSlotRegistry.getVersion,
   );
   const registrations = pluginSlotRegistry.list(slotId);
-  if (registrations.length === 0) {
+  // info 按插件 id 过滤：宿主仅需展示某一插件贡献时使用（如选中插件 tab 面板）
+  const matchedRegistrations =
+    pluginId === undefined
+      ? registrations
+      : registrations.filter((registration: PluginSlotRegistration) => registration.pluginId === pluginId);
+  if (matchedRegistrations.length === 0) {
     return null;
   }
   return (
     // info 作用域容器：dsh 令牌别名映射（--dsw-alias-*）只在该子树生效，见 styles/index.css
     <div className="ref-plugin-slot-scope" data-plugin-slot={slotId} data-slot-version={version}>
-      {registrations.map((registration: PluginSlotRegistration) => (
+      {matchedRegistrations.map((registration: PluginSlotRegistration) => (
         <PluginSlotBoundary
           key={registration.pluginId}
           pluginId={registration.pluginId}

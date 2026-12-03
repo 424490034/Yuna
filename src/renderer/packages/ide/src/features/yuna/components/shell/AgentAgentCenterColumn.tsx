@@ -44,6 +44,10 @@ export type AgentAgentCenterColumnProps = {
 	showRailToggleGroup?: boolean;
 	/** info 是否渲染工作区启动器按钮（缺省渲染，仅在按钮组可见时生效） */
 	showWorkspaceLauncher?: boolean;
+	/** info 当前选中的插件 tab 插件 id（null 表示未选中；仅 plugin-tab 视图下非空） */
+	activePluginTabId?: string | null;
+	/** info 点击 rail 插件 tab 回调（携带插件 id；缺省回落为切换到 plugin-tab 视图） */
+	onSelectPluginTab?: (pluginId: string) => void;
 };
 
 function truncateHeaderTitle(input: string, maxCodePoints = 18): string {
@@ -71,6 +75,8 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 	chatPanelProps,
 	showRailToggleGroup = true,
 	showWorkspaceLauncher = true,
+	activePluginTabId = null,
+	onSelectPluginTab,
 }: AgentAgentCenterColumnProps) {
 	const threadMessagesPending =
 		chatPanelProps.currentId != null &&
@@ -87,16 +93,8 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 		}),
 		[chatPanelProps.currentId, workspace, t]
 	);
-	// info 右侧栏动态插件 tab（sidebar.right.tab）：按注册表响应式读取，取首个贡献展示
-	const pluginTabRegistration = usePluginSlotRegistrations('sidebar.right.tab')[0] ?? null;
-	/** 注册项原始图标（unknown：由插件提供，合法性在渲染前校验） */
-	const pluginTabRawIcon = pluginTabRegistration?.meta?.icon;
-	/** rail 插件 tab 图标：仅当注册 meta.icon 为合法 React 元素时直接渲染，否则用默认方块字符 */
-	const pluginTabIcon: ReactNode = isValidElement(pluginTabRawIcon as object)
-		? (pluginTabRawIcon as ReactNode)
-		: '⬡';
-	/** rail 插件 tab 提示文案：取注册 meta.title，缺省「插件」 */
-	const pluginTabTitle = pluginTabRegistration?.meta?.title?.trim() || '插件';
+	// info 右侧栏动态插件 tab（sidebar.right.tab）：按注册表响应式读取全部贡献，每个插件一个 rail 按钮
+	const pluginTabRegistrations = usePluginSlotRegistrations('sidebar.right.tab');
 
 	if (isDevEnv) {
 		console.log(
@@ -207,20 +205,42 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 					>
 						<IconHistory />
 					</button>
-					{/* info 动态插件 tab：有 sidebar.right.tab 贡献时追加，激活态与既有 rail 按钮一致 */}
-					{pluginTabRegistration ? (
-						<button
-							type="button"
-							className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'plugin-tab' ? 'is-open' : ''}`}
-							onClick={() => toggleAgentRightSidebarView('plugin-tab')}
-							title={pluginTabTitle}
-							aria-label={pluginTabTitle}
-							aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'plugin-tab'}
-							aria-controls="agent-right-sidebar"
-						>
-							{pluginTabIcon}
-						</button>
-					) : null}
+					{/* info 动态插件 tab：sidebar.right.tab 每个注册项一个按钮，激活态与选中插件 id 绑定 */}
+					{pluginTabRegistrations.map((pluginTabRegistration) => {
+						/** 注册项原始图标（unknown：由插件提供，合法性在渲染前校验） */
+						const rawIcon = pluginTabRegistration.meta?.icon;
+						/** rail 插件 tab 图标：仅当注册 meta.icon 为合法 React 元素时直接渲染，否则用默认方块字符 */
+						const icon: ReactNode = isValidElement(rawIcon as object)
+							? (rawIcon as ReactNode)
+							: '⬡';
+						/** rail 插件 tab 提示文案：取注册 meta.title，缺省「插件」 */
+						const title = pluginTabRegistration.meta?.title?.trim() || '插件';
+						/** 激活判定：右栏展开、处于 plugin-tab 视图且选中 id 为本注册项 */
+						const isActive =
+							agentRightSidebarOpen &&
+							agentRightSidebarView === 'plugin-tab' &&
+							activePluginTabId === pluginTabRegistration.pluginId;
+						return (
+							<button
+								key={pluginTabRegistration.pluginId}
+								type="button"
+								className={`ref-agent-rail-toggle ${isActive ? 'is-open' : ''}`}
+								onClick={() => {
+									if (onSelectPluginTab) {
+										onSelectPluginTab(pluginTabRegistration.pluginId);
+									} else {
+										toggleAgentRightSidebarView('plugin-tab');
+									}
+								}}
+								title={title}
+								aria-label={title}
+								aria-pressed={isActive}
+								aria-controls="agent-right-sidebar"
+							>
+								{icon}
+							</button>
+						);
+					})}
 				</div>
 			) : null}
 
@@ -241,6 +261,8 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 		prev.agentRightSidebarView === next.agentRightSidebarView &&
 		(prev.showRailToggleGroup ?? true) === (next.showRailToggleGroup ?? true) &&
 		(prev.showWorkspaceLauncher ?? true) === (next.showWorkspaceLauncher ?? true) &&
+		prev.activePluginTabId === next.activePluginTabId &&
+		prev.onSelectPluginTab === next.onSelectPluginTab &&
 		prev.onOpenWorkspaceFolder === next.onOpenWorkspaceFolder &&
 		prev.chatPanelProps === next.chatPanelProps // 引用比较，由 useAgentChatPanelProps 的 useMemo 保证
 	);

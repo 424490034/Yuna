@@ -8,6 +8,7 @@ import { I18nProvider } from './i18n';
 import { AppMainWorkspace } from './components/AppMainWorkspace';
 import { usePcmVoiceStream } from './hooks/usePcmVoiceStream';
 import { PluginSlotActivatorMount } from './extensions/PluginSlotActivatorMount';
+import { AppOverlayOutlet } from './extensions/AppOverlayOutlet';
 
 // info Electron 环境注入平台真壳（窗口类 channel 经 nodeServer 打开真实独立窗口），浏览器环境回落 mock
 installPlatformYunaShell();
@@ -25,6 +26,8 @@ export const YunaWorkspace = (): React.ReactElement => {
       <PcmVoiceBridge />
       {/* info 插件客户端槽位全局装配（唯一挂载点，设置面板不再重复装配） */}
       <PluginSlotActivatorMount />
+      {/* info 插件全屏浮层出口（shell.overlay：dsh 桌宠 overlay 等，窗口根层固定定位） */}
+      <AppOverlayOutlet />
       <AppMainWorkspace />
     </I18nProvider>
   );

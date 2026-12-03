@@ -1246,6 +1246,8 @@ function AppMainWorkspaceInner() {
   /** 右侧栏当前视图 */
   const [agentRightSidebarView, setAgentRightSidebarView] =
     useState<AgentRightSidebarView>('git');
+  /** 右栏选中插件 tab 的插件 id（null 表示未选中，面板回落首个注册项） */
+  const [pluginTabPluginId, setPluginTabPluginId] = useState<string | null>(null);
   // ai-changes 面板定位状态：从折叠条点击进入时写入（轮 id / 文件路径 / 重新定位序号）
   const [aiChangesActiveTurnId, setAiChangesActiveTurnId] = useState<string | null>(null);
   const [aiChangesFocusPath, setAiChangesFocusPath] = useState<string | null>(null);
@@ -4125,6 +4127,17 @@ function AppMainWorkspaceInner() {
       setAgentRightSidebarOpen(true);
     },
     [agentRightSidebarOpen, agentRightSidebarView],
+  );
+
+  /** 选择右栏插件 tab（记录选中插件 id；右栏未处于 plugin-tab 视图时切过去） */
+  const onSelectPluginTab = useCallback(
+    (pluginId: string) => {
+      setPluginTabPluginId(pluginId);
+      if (!(agentRightSidebarOpen && agentRightSidebarView === 'plugin-tab')) {
+        toggleAgentRightSidebarView('plugin-tab');
+      }
+    },
+    [agentRightSidebarOpen, agentRightSidebarView, toggleAgentRightSidebarView],
   );
 
   /** 切换 diff 面板（agent 布局的右侧栏 git 视图） */
@@ -8162,6 +8175,7 @@ function AppMainWorkspaceInner() {
     hasAgentPlanSidebarContent,
     setAgentRightSidebarOpen,
     openAgentRightSidebarView,
+    pluginTabPluginId,
     onOpenBrowserSettings: openBrowserSettingsPage,
     onExplorerOpenFile,
     planPreviewTitle: agentPlanPreviewTitle ?? '',
@@ -10130,6 +10144,8 @@ function AppMainWorkspaceInner() {
           agentRightSidebarOpen={agentRightSidebarOpen}
           agentRightSidebarView={agentRightSidebarView}
           toggleAgentRightSidebarView={toggleAgentRightSidebarView}
+          activePluginTabId={agentRightSidebarView === 'plugin-tab' ? pluginTabPluginId : null}
+          onSelectPluginTab={onSelectPluginTab}
           onOpenWorkspaceFolder={revealWorkspaceInOs}
           onOpenBrowserWindow={() => {
             void shell?.invoke('browser:openWindow').catch(() => {
@@ -10173,6 +10189,8 @@ function AppMainWorkspaceInner() {
     agentRightSidebarOpen,
     agentRightSidebarView,
     toggleAgentRightSidebarView,
+    pluginTabPluginId,
+    onSelectPluginTab,
     shell,
     launchWorkspaceWithTool,
     agentChatPanelProps,

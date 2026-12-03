@@ -45837,6 +45837,18 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   display: contents;
 }
 
+/* info 插件全屏浮层根容器（shell.overlay）：固定铺满窗口、容器不拦截鼠标，插件子元素自开命中区 */
+.ref-app-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  pointer-events: none;
+}
+
+.ref-app-overlay-root > * {
+  pointer-events: auto;
+}
+
 /* info DSH 生态插件主题令牌别名层：dsh 插件按 --dsw-alias-*/--dsw-radius-* 等令牌取色，
    本层把别名映射到 --void-* 令牌，插件 UI 无需改造即可随明暗主题自适应。
    作用域：.ref-plugin-slot-scope（Outlet 贡献子树）与 .yuna-scope（宿主共享弹层容器，

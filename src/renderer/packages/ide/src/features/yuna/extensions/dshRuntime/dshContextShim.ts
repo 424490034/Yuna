@@ -89,6 +89,16 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
   const commandDecorations: Array<Record<string, unknown>> = [];
   /** DSH 右侧栏 tab 标题登记（key → title()；sidebar.right.pane.tab 注册 meta 消费） */
   const sidebarTabTitles = new Map<string, () => string>();
+  /** DSH 侧栏导航行装饰（id → 图标组件与标题；main 面板 rail 入口消费） */
+  const sidebarEntryDecorations = new Map<
+    string,
+    { component: ComponentType<Record<string, unknown>>; label?: string }
+  >();
+  /** 已注册的 main 面板（key → 注册项与重挂闭包；panellist 后到时补挂 meta） */
+  const mainRegistrations = new Map<
+    string,
+    { registration: PluginSlotRegistration; rerender: (next: PluginSlotRegistration) => () => void }
+  >();
 
   /** 资源回收（幂等包装） */
   const track = (dispose: () => void): (() => void) => {
@@ -124,6 +134,40 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       }
     }
     return undefined;
+  };
+
+  /** main 面板的 rail 入口图标：用 panellist 登记的图标组件现渲染一个 16px 元素 */
+  const resolveMetaIcon = (descriptor: DshSlotDescriptor): unknown => {
+    if (descriptor.name !== 'main') {
+      return undefined;
+    }
+    const iconKey = typeof descriptor.key === 'string' && descriptor.key ? descriptor.key : descriptor.id;
+    if (typeof iconKey !== 'string') {
+      return undefined;
+    }
+    const decoration = sidebarEntryDecorations.get(iconKey);
+    if (!decoration) {
+      return undefined;
+    }
+    return createElement(decoration.component, { size: 16 });
+  };
+
+  /** panellist 后到时补挂 main 注册项 meta（dispose 旧注册并带 meta 重挂） */
+  const patchMainRegistration = (key: string): (() => void) | null => {
+    const stored = mainRegistrations.get(key);
+    const decoration = sidebarEntryDecorations.get(key);
+    if (!stored || !decoration) {
+      return null;
+    }
+    const title = typeof decoration.label === 'string' && decoration.label.trim() ? decoration.label : undefined;
+    const next: PluginSlotRegistration = {
+      ...stored.registration,
+      meta: {
+        ...(title ? { title } : {}),
+        icon: createElement(decoration.component, { size: 16 }),
+      },
+    };
+    return stored.rerender(next);
   };
 
   /** DSH 槽位描述 → 宿主渲染器（插件组件 + 注入 props；具名函数满足 react/display-name） */
@@ -177,27 +221,60 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         }
       },
       register: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
-        const mapped = mapPluginSlotId(typeof descriptor?.name === 'string' ? descriptor.name : '');
+        const slotName = typeof descriptor?.name === 'string' ? descriptor.name : '';
+        // info DSH 侧栏导航行（sidebar.panellist）是 main 面板的入口装饰：不作为面板正文注册，
+        //      记录图标与标题，补挂到同 key 的 main 注册项 meta 上（rail 按钮消费）
+        if (slotName === 'sidebar.panellist') {
+          const panellistId = typeof descriptor?.id === 'string' ? descriptor.id : '';
+          if (panellistId && typeof component === 'function') {
+            sidebarEntryDecorations.set(panellistId, {
+              component: component as ComponentType<Record<string, unknown>>,
+              label: typeof descriptor?.label === 'string' ? descriptor.label : undefined,
+            });
+            const patched = patchMainRegistration(panellistId);
+            if (patched) {
+              return track(patched);
+            }
+          }
+          return () => undefined;
+        }
+        const mapped = mapPluginSlotId(slotName);
         if (!mapped) {
-          unsupported.push(String(descriptor?.name ?? ''));
+          unsupported.push(slotName);
           return () => undefined;
         }
         if (typeof component !== 'function') {
-          unsupported.push(descriptor?.name ?? '');
+          unsupported.push(slotName);
           return () => undefined;
         }
         const metaTitle = resolveMetaTitle(descriptor);
+        const metaIcon = resolveMetaIcon(descriptor);
         const registration: PluginSlotRegistration = {
           slotId: mapped,
           pluginId,
           ...(typeof (descriptor.priority ?? descriptor.order) === 'number'
             ? { priority: (descriptor.priority ?? descriptor.order) as number }
             : {}),
-          ...(metaTitle ? { meta: { title: metaTitle } } : {}),
+          ...(metaTitle || metaIcon ? { meta: { ...(metaTitle ? { title: metaTitle } : {}), ...(metaIcon ? { icon: metaIcon } : {}) } } : {}),
           renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
         };
         const dispose = pluginSlotRegistry.register(registration);
         registered.add(mapped);
+        // info main 面板可能先于 panellist 注册：记录重挂入口，panellist 后到时补挂 meta
+        if (slotName === 'main') {
+          const panelKey = typeof descriptor?.key === 'string' && descriptor.key ? descriptor.key : descriptor?.id;
+          if (typeof panelKey === 'string' && panelKey) {
+            mainRegistrations.set(panelKey, {
+              registration,
+              rerender: (next: PluginSlotRegistration): (() => void) => {
+                dispose();
+                const replaced = pluginSlotRegistry.register(next);
+                registered.add(next.slotId);
+                return track(replaced);
+              },
+            });
+          }
+        }
         return track(dispose);
       },
       spec: (): { kind: string } => ({ kind: 'list' }),

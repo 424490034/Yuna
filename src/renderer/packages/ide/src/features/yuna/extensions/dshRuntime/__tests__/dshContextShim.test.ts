@@ -34,10 +34,10 @@ describe('ctx.slots 桥', () => {
   it('映射不到的槽位丢弃并记录', () => {
     const bundle = createDshPluginContext('user:p1');
     (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
-      { name: 'shell.overlay' },
+      { name: 'conversation.input.model.label' },
       () => null,
     );
-    expect(bundle.unsupportedSlots).toEqual(['shell.overlay']);
+    expect(bundle.unsupportedSlots).toEqual(['conversation.input.model.label']);
     expect(bundle.registeredSlots).toEqual([]);
   });
 
@@ -70,6 +70,25 @@ describe('ctx.slots 桥', () => {
     expect(list).toHaveLength(1);
     expect(list[0]?.meta?.title).toBe('桌宠对话');
     expect(get('sidebarRight')).toBeTruthy();
+  });
+
+  it('main/panellist 收编：panellist 不作面板注册，后到时补挂 rail 入口 meta', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    // info main 先注册（无 meta）
+    slots.register({ name: 'main', key: 'dsh-connect-workbuddy' }, () => null);
+    expect(bundle.registeredSlots).toEqual(['sidebar.right.tab']);
+    expect(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta).toBeUndefined();
+    // info panellist 后到：不作面板注册，补挂标题与图标
+    slots.register(
+      { name: 'sidebar.panellist', id: 'dsh-connect-workbuddy', label: 'WorkBuddy' },
+      () => null,
+    );
+    const patched = pluginSlotRegistry.list('sidebar.right.tab')[0];
+    expect(patched?.meta?.title).toBe('WorkBuddy');
+    expect(patched?.meta?.icon).toBeTruthy();
+    // info panellist 自身不计入面板注册
+    expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(1);
   });
 
   it('渲染器注入 dsh props 与宿主上下文', () => {    const bundle = createDshPluginContext('user:p1');

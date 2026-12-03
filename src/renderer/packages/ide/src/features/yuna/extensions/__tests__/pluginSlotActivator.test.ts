@@ -138,7 +138,7 @@ describe('activatePluginClientSlots', () => {
 
   it('映射不到的 dsh 槽位被丢弃并记录（其余槽位仍注册）', async () => {
     configurePluginClientSourceFetcher(
-      async () => moduleSource(['shell.overlay', 'chat.composer.above']),
+      async () => moduleSource(['conversation.input.model.label', 'chat.composer.above']),
     );
     const result = await activatePluginClientSlots({
       pluginId: 'user:dsh',
@@ -146,7 +146,7 @@ describe('activatePluginClientSlots', () => {
     });
     expect(result.ok).toBe(true);
     expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
-    expect(result.unsupportedSlots).toEqual(['shell.overlay']);
+    expect(result.unsupportedSlots).toEqual(['conversation.input.model.label']);
   });
 
   it('声明内未映射的槽位不参与白名单放行', async () => {

@@ -19,6 +19,9 @@ describe('mapPluginSlotId', () => {
     expect(mapPluginSlotId('conversation.input.right')).toBe('chat.composer.actions');
     expect(mapPluginSlotId('conversation.composer.dock')).toBe('chat.composer.above');
     expect(mapPluginSlotId('sidebar.right.pane.tab')).toBe('sidebar.right.tab');
+    expect(mapPluginSlotId('main')).toBe('sidebar.right.tab');
+    // info shell.overlay 已由宿主原生收编（同名直达）
+    expect(mapPluginSlotId('shell.overlay')).toBe('shell.overlay');
   });
 
   it('映射结果必须落在宿主词表内', () => {
@@ -27,15 +30,17 @@ describe('mapPluginSlotId', () => {
       'conversation.input.right',
       'conversation.composer.dock',
       'sidebar.right.pane.tab',
+      'main',
+      'shell.overlay',
     ]) {
       expect(HOST_SLOT_IDS).toContain(mapPluginSlotId(dshName));
     }
   });
 
   it('未知名与空白名返回 null（丢弃）', () => {
-    expect(mapPluginSlotId('shell.overlay')).toBeNull();
-    expect(mapPluginSlotId('main')).toBeNull();
+    expect(mapPluginSlotId('conversation.input.model.label')).toBeNull();
     expect(mapPluginSlotId('settings.section.icon')).toBeNull();
+    expect(mapPluginSlotId('conversation.model.label')).toBeNull();
     expect(mapPluginSlotId('  ')).toBeNull();
     expect(mapPluginSlotId('')).toBeNull();
   });
