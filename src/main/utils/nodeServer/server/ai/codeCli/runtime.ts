@@ -71,6 +71,11 @@ async function withInstallLock<T>(
   }
 }
 
+// info 是否处于安装/升级进行中（安装锁持有期间视为真实执行中，状态不可被判为中断残留）
+export function isToolInstallInFlight(toolId: string): boolean {
+  return installLocks.has(toolId);
+}
+
 // info 工具语义 provider 名（写入配置文件 provider key 段，与部署域无关；OpenClaw 不走配置写盘链路）
 export const PROVIDER_NAME_BY_TOOL: Record<
   Exclude<CodeCli, CodeCli.OPENCLAW>,

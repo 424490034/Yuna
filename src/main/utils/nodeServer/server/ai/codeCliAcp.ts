@@ -17,6 +17,7 @@ import type { CodeCli, CodeCliAcpPreset, CliProviderConfig, ResolvedProviderConf
 import { CODE_CLI_TOOL_PRESET_MAP, isAcpFirstBatchCli } from '../../../../../shared/data/presets/codeCliTools';
 import { isFileConfiguredCli } from '../../../../../shared/types/codeCli';
 import { ensureAcpAdapter, getAcpAdapterState, hasAcpAdapter } from './codeCli/acpAdapter';
+import { probeSystemExecutable } from '../../../aiRuntime/codeCli/systemProbe';
 import { buildAcpSkillIndex } from '../../../codeCliAcp/acpPreludeCore';
 import { CodeCliAcpService, AcpServiceError } from '../../../codeCliAcp/service';
 import { mergeAcpDeferredPromptBlocks } from '../../../codeCliAcp/acpDeferredPromptCore';
@@ -659,6 +660,17 @@ async function getSpawnSpecInternal(
   }
   // info 安装态分支：系统安装保留用户 mise 环境（shims/隔离目录不注入），托管安装走隔离合成
   const isSystemInstall = await isSystemInstallInternal(cliId);
+  // info 系统安装解析为绝对路径：Windows 上 npm 全局产物是 .cmd/.bat shim，
+  // info 裸名 spawn 只按 .exe 解析会 ENOENT；解析后由 spawner 按批处理包装执行
+  let resolvedCommand = command;
+  if (isSystemInstall) {
+    try {
+      const systemPath = await probeSystemExecutable(command);
+      if (systemPath) resolvedCommand = systemPath;
+    } catch {
+      // info 探测失败保留裸名（spawn 失败由启动错误分类兜底提示）
+    }
+  }
   // info [acp-timing] 临时插桩：YUNA_ACP_TIMING=1 时向 omp 子进程注入调试 env
   // info - PI_DEBUG_STARTUP=1：logger.time 各 op（prompt:usagePreflight/prepareAgentStart 等）以 [startup] 标记流式写 stderr
   // info - OMP_LOG_LEVEL=debug：omp 文件日志（~/.omp/logs）记录 debug 级事件
@@ -666,7 +678,7 @@ async function getSpawnSpecInternal(
     ? { PI_DEBUG_STARTUP: '1', OMP_LOG_LEVEL: 'debug' }
     : {};
   const spec: CliSpawnSpec = {
-    command,
+    command: resolvedCommand,
     args,
     env: {
       ...buildAcpSpawnEnv(credentialEnv, { isSystemInstall }),

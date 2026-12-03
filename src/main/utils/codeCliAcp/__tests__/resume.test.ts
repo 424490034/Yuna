@@ -104,4 +104,37 @@ describe('resumeSession', () => {
       resumeSession(conn as never, makeBinding('sid-1'), makePreset('load')),
     ).rejects.toThrow('network refused');
   });
+
+  // info claude 适配器实际文案：Resource not found: <sid> 需识别为会话失效并重建
+  it('load 分支 Resource not found（含本次 sid）抛结构化错误', async () => {
+    const conn = makeConn({
+      errorOnLoad: new Error('Resource not found: 3f318bc9-3d00-4ab8-9e3d-b62db7105e1c'),
+    });
+    await expect(
+      resumeSession(
+        conn as never,
+        makeBinding('3f318bc9-3d00-4ab8-9e3d-b62db7105e1c'),
+        makePreset('load'),
+      ),
+    ).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+  });
+
+  // info 通用资源缺失文案但与本会话无关：不得误判为会话失效（避免丢弃历史会话）
+  it('Resource not found 与本会话无关时原样上抛', async () => {
+    const conn = makeConn({
+      errorOnLoad: new Error('Resource not found: other-resource-id'),
+    });
+    await expect(
+      resumeSession(conn as never, makeBinding('sid-mine'), makePreset('load')),
+    ).rejects.toThrow('Resource not found: other-resource-id');
+  });
+
+  // info 结构化错误码 -32002 优先于文案
+  it('错误码 -32002 直接判定为会话失效', async () => {
+    const err = Object.assign(new Error('whatever'), { code: -32002 });
+    const conn = makeConn({ errorOnLoad: err });
+    await expect(
+      resumeSession(conn as never, makeBinding('sid-1'), makePreset('load')),
+    ).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+  });
 });

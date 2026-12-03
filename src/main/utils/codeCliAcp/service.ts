@@ -24,7 +24,7 @@ import { createPermissionRouter } from './permission-router';
 import { createSuspendController } from './suspend';
 import { planReconcile } from './reconcile';
 import { repairNpxCache } from './npx-repair';
-import { SessionResumeError } from './resume';
+import { SessionResumeError, isSessionNotFoundError } from './resume';
 import { planEviction } from './error-eviction';
 import { classifyAcpStartFailure } from './acp-error';
 import { projectUpdateToHandshake, snapshotFromSessionInit, type AcpHandshakeSnapshot } from './catalog';
@@ -846,8 +846,10 @@ export class CodeCliAcpService {
       }
       // info legacy：不发恢复 RPC
     } catch (error) {
-      if (error instanceof SessionResumeError) {
-        // info sid 失效：清除并重建（禁止静默吞错）
+      // info sid 失效：清除并重建（禁止静默吞错）
+      // info 生产恢复路径直连 conn.loadSession，错误为裸 Error（非 SessionResumeError），
+      // info 故用统一判定兜住两种形态，否则会话失效会一路抛到前端导致启动无反应
+      if (error instanceof SessionResumeError || isSessionNotFoundError(error, binding.acpSessionId)) {
         binding.acpSessionId = null;
         const init = await runtime.conn.newSession(binding.cwd);
         binding.acpSessionId = init.acpSessionId;

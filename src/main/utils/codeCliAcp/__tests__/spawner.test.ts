@@ -107,6 +107,28 @@ describe('spawnAcpProcess', () => {
     expect(processKillSpy).not.toHaveBeenCalled();
   });
 
+  // info Windows 批处理 shim（npm 全局 .cmd）：必须经 cmd.exe 包装并启用 verbatimArguments，
+  // info 否则 Node 二次加引号会产出畸形命令行（含空格路径 ENOENT / 带引号参数被破坏）
+  it('win32 .cmd shim 经 cmd.exe 包装并启用 verbatimArguments', () => {
+    spawnAcpProcess(
+      { command: 'C:\\Program Files\\nodejs\\opencode.cmd', args: ['acp'], env: {}, cwd: 'D:\\ws' },
+      'win32',
+    );
+    const [command, args, opts] = spawnMock.mock.calls[0] as [string, string[], Record<string, unknown>];
+    expect(command.toLowerCase()).toContain('cmd.exe');
+    expect(args.slice(0, 3)).toEqual(['/d', '/s', '/c']);
+    expect(String(args[3])).toContain('opencode.cmd');
+    expect(opts.windowsVerbatimArguments).toBe(true);
+  });
+
+  // info 非批处理（.exe / 裸名）不包装：保持直接 spawn，不启用 verbatimArguments
+  it('win32 非批处理命令不包装', () => {
+    spawnAcpProcess({ ...makeSpec(), command: 'C:\\bin\\claude-agent-acp.exe' }, 'win32');
+    const [command, , opts] = spawnMock.mock.calls[0] as [string, string[], Record<string, unknown>];
+    expect(command).toBe('C:\\bin\\claude-agent-acp.exe');
+    expect(opts.windowsVerbatimArguments).toBeUndefined();
+  });
+
   // info 以下为最终 env 组装用例（ambient 基底剔除 + spec.env 注入层生效）
   describe('最终 env 组装', () => {
     // info 环境快照保存/恢复（防跨用例污染）

@@ -394,6 +394,9 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     }
     let modes = modesRaw?.availableModes ?? [];
     let currentModeId = modesRaw?.currentModeId;
+    // info 部分 adapter（claude-agent-acp）上报模式时不带 available 字段，
+    // info 前端按 available 过滤会把这些模式全部丢弃导致模式选择器不渲染；此处补齐为可用
+    modes = modes.map((mode) => ({ ...mode, available: mode.available !== false }));
     if (modes.length === 0) {
       const derived = deriveModesFromConfigOptions(normalizedOptions);
       modes = derived.modes;
@@ -522,7 +525,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
             // eslint-disable-next-line no-console
             console.warn('[acp-timing] prompt:error', JSON.stringify(msg.error));
           }
-          prompt.reject(new Error(msg.error.message));
+          prompt.reject(toJsonRpcError(msg.error));
         } else {
           const r = (msg.result ?? {}) as { stopReason?: string };
           prompt.resolve({ stopReason: r.stopReason ?? 'end_turn' });
@@ -538,7 +541,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
             // eslint-disable-next-line no-console
             console.warn(`[acp-timing] request:error ${pending.method}`, JSON.stringify(msg.error));
           }
-          pending.reject(new Error(msg.error.message));
+          pending.reject(toJsonRpcError(msg.error));
         } else {
           pending.resolve(msg.result);
         }
@@ -618,7 +621,20 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     // info 其他通知：忽略
   }
 
-  // info 连接对象（可写事件回调属性由 service 层接线覆盖）
+  // info 构造带 JSON-RPC 错误码的 Error：code/data 必须保留，
+// info 否则上层只能靠文案匹配判定错误类型（会话失效/鉴权等无法结构化区分）
+function toJsonRpcError(error: { code?: number; message: string; data?: unknown }): Error {
+  const err = new Error(error.message);
+  if (typeof error.code === 'number') {
+    (err as Error & { code?: number }).code = error.code;
+  }
+  if (error.data !== undefined) {
+    (err as Error & { data?: unknown }).data = error.data;
+  }
+  return err;
+}
+
+// info 连接对象（可写事件回调属性由 service 层接线覆盖）
   const conn: AcpConnection = {
     // info 握手：失败自动重试一次（两次失败上抛）
     initialize: async () => {
