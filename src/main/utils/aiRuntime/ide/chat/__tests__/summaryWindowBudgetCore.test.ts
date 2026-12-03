@@ -3,7 +3,9 @@
  * 分窗装箱（快路径 / 单条超大 / 分隔符膨胀回退 / 跨窗缓存）
  */
 import {
+  clampSummaryTextToTokenBudget,
   DEFAULT_SUMMARY_INPUT_WINDOW_TOKENS,
+  DEFAULT_SUMMARY_RESERVE_TOKENS,
   MAX_SUMMARY_TOKENS,
   MIN_SUMMARY_INPUT_TOKENS,
   packSummaryWindow,
@@ -53,6 +55,18 @@ describe('resolveSummaryOutputBudget — 摘要输出预算', () => {
         contextWindowTokens: 200_000,
         reserveTokens: 16_384,
         configuredSummaryMaxTokens: configured,
+      });
+      expect(result.maxTokens).toBe(13_107);
+      expect(result.source).toBe('default');
+    }
+  });
+
+  it('reserve 非正或缺失时按缺省 16384 推导 13107，不退化为 1 token', () => {
+    expect(DEFAULT_SUMMARY_RESERVE_TOKENS).toBe(16_384);
+    for (const reserveTokens of [0, -1, Number.NaN, Number.NEGATIVE_INFINITY]) {
+      const result = resolveSummaryOutputBudget({
+        contextWindowTokens: 200_000,
+        reserveTokens,
       });
       expect(result.maxTokens).toBe(13_107);
       expect(result.source).toBe('default');
@@ -233,5 +247,67 @@ describe('packSummaryWindow — 分窗装箱', () => {
     expect(window.fits).toBe(true);
     expect(window.end).toBe(0);
     expect(window.items).toEqual([]);
+  });
+});
+
+describe('clampSummaryTextToTokenBudget — 超大单条截断', () => {
+  const countTokens = (text: string): number => text.length;
+
+  it('未超预算时原样返回', () => {
+    expect(
+      clampSummaryTextToTokenBudget({ text: 'short', budgetTokens: 10, countTokens }),
+    ).toBe('short');
+  });
+
+  it('超预算时截断到预算内并附省略提示', () => {
+    const text = 'x'.repeat(100);
+    const clamped = clampSummaryTextToTokenBudget({
+      text,
+      budgetTokens: 20,
+      countTokens,
+    });
+    expect(clamped.length).toBeLessThanOrEqual(20);
+    expect(clamped).toContain('超长部分已省略');
+  });
+
+  it('预算过小放不下提示时退化为纯前缀', () => {
+    const clamped = clampSummaryTextToTokenBudget({
+      text: 'x'.repeat(100),
+      budgetTokens: 5,
+      countTokens,
+    });
+    expect(clamped.length).toBeLessThanOrEqual(5);
+    expect(clamped).toBe('xxxxx');
+  });
+
+  it('截断不切代理对', () => {
+    const text = `${'a'.repeat(4)}😀${'b'.repeat(20)}`;
+    const clamped = clampSummaryTextToTokenBudget({
+      text,
+      budgetTokens: 6,
+      countTokens,
+      marker: '',
+    });
+    expect(clamped.length).toBeLessThanOrEqual(6);
+    expect(clamped.includes('\uFFFD')).toBe(false);
+    // info 截断落在完整代理对之后，保留完整 emoji
+    expect(clamped).toBe('aaaa\u{1F600}');
+  });
+
+  it('截断落在代理对中间时回退一位', () => {
+    const text = `${'a'.repeat(4)}\u{1F600}${'b'.repeat(20)}`;
+    const clamped = clampSummaryTextToTokenBudget({
+      text,
+      budgetTokens: 5,
+      countTokens,
+      marker: '',
+    });
+    expect(clamped).toBe('aaaa');
+  });
+
+  it('非正预算返回空串', () => {
+    expect(
+      clampSummaryTextToTokenBudget({ text: 'abc', budgetTokens: 0, countTokens }),
+    ).toBe('');
   });
 });

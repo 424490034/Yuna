@@ -11,6 +11,49 @@ function makeItems(count: number): string[] {
 }
 
 describe('foldSummaryWindows', () => {
+  it('小历史单窗一次摘要覆盖全部消息', async () => {
+    const items = ['alpha', 'beta'];
+    const prompts: string[] = [];
+
+    const result = await foldSummaryWindows({
+      items,
+      contextWindowTokens: 200_000,
+      reserveTokens: 16_384,
+      serialize: (list) => list.join('\n'),
+      countTokens: (text) => text.length,
+      summarize: async ({ windowText, maxOutputTokens }) => {
+        prompts.push(windowText);
+        expect(maxOutputTokens).toBe(13_107);
+        return 'SINGLE';
+      },
+    });
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('alpha');
+    expect(prompts[0]).toContain('beta');
+    expect(result.windowCount).toBe(1);
+    expect(result.summary).toBe('SINGLE');
+  });
+
+  it('configured=0 视为自动，按缺省 reserve 推导输出预算', async () => {
+    let observed = 0;
+
+    await foldSummaryWindows({
+      items: ['a'],
+      contextWindowTokens: 200_000,
+      reserveTokens: 16_384,
+      configuredSummaryMaxTokens: 0,
+      serialize: (list) => list.join('\n'),
+      countTokens: (text) => text.length,
+      summarize: async ({ maxOutputTokens }) => {
+        observed = maxOutputTokens;
+        return 'S';
+      },
+    });
+
+    expect(observed).toBe(13_107);
+  });
+
   it('大历史分多窗全量折叠，首窗含最早轮、末窗含最晚轮', async () => {
     const items = makeItems(12);
     const prompts: string[] = [];
