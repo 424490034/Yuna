@@ -160,6 +160,7 @@ export function notifyOf(
 	pattern: string,
 	lines: string[],
 	omitted: number,
+	stopped: boolean,
 ): DaemonNotifyEvent | undefined {
 	if (!entry.owner) return undefined;
 	return {
@@ -169,7 +170,7 @@ export function notifyOf(
 		pattern,
 		lines,
 		omitted,
-		stopped: false,
+		stopped,
 	};
 }
 
