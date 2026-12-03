@@ -54,7 +54,11 @@ describe('planCrossProviderHandoff 跨 provider 切换判定', () => {
 
   it('同 provider 无需 handoff', () => {
     expect(
-      planCrossProviderHandoff({ ...baseInput, nextProvider: 'anthropic' }),
+      planCrossProviderHandoff({
+        ...baseInput,
+        nextProvider: 'anthropic',
+        nextApiProtocol: 'anthropic-messages',
+      }),
     ).toMatchObject({ handoffRequired: false, reason: 'same-provider' });
   });
 

@@ -333,7 +333,7 @@ describe('中断恢复重放语义（P0-03）', () => {
   it('通知文案声明已中断且禁止重复派发，不声称仍在运行', () => {
     const notice = buildRestoredSubagentsNotice(['Cut', 'Cut', 'Kid']);
     expect(notice).not.toBeNull();
-    expect(notice).toContain('已中断');
+    expect(notice).toContain('已被中断');
     expect(notice).toContain('请勿重新派发');
     expect(notice).toContain('Cut');
     expect(notice).toContain('Kid');

@@ -276,7 +276,7 @@ export function stripToolRenderDetailsMarker(text: string): string {
   if (!text.includes(TOOL_RENDER_DETAILS_MARKER_PREFIX)) {
     return text;
   }
-  return text.replace(TOOL_RENDER_DETAILS_MARKER_RE, '');
+  return text.replace(new RegExp(`\\n?${TOOL_RENDER_DETAILS_MARKER_RE.source}`, 'g'), '');
 }
 
 /**

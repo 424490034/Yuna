@@ -83,7 +83,12 @@ describe('requestWithInputs', () => {
     const { requester, calls } = makeRequester([
       {
         resultType: 'input_required',
-        inputRequests: { form: { method: 'elicitation/create', params: { message: '请输入' } } },
+        inputRequests: {
+          form: {
+            method: 'elicitation/create',
+            params: { message: '请输入', requestedSchema: { type: 'object', properties: {} } },
+          },
+        },
       },
       { resultType: 'complete', content: [] },
     ]);
