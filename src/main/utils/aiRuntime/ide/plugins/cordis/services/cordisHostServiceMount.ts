@@ -33,6 +33,7 @@ import {
 } from './cordisWorkingDirectoryService';
 import { createCordisConnectionService, resetCordisConnection } from './cordisConnectionService';
 import { resetCordisSkillsWorkspaceDirectory, configureCordisSkillsWorkspaceDirectory } from './cordisSkillsAdapter';
+import { settleCordisWebServerOrigin } from '../cordisWebServerOrigin';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 import { attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
 
@@ -368,6 +369,8 @@ export async function mountDshHostServices(
   if (modules.webServer) {
     const ctor = asServiceConstructor(modules.webServer.default);
     new ctor(ctx, resolveServiceConfig(ctor, { host: '127.0.0.1', port: 0 }) as never);
+    // info 端口就绪后记录 origin：nodeServer 反代把页面 origin 的插件路由转到 webServer
+    void settleCordisWebServerOrigin(ctx);
   }
   // info 代理默认模型：必填项暂给中性默认值（宿主模型体系深度接线为后续技术债）
   if (modules.agentDefaultModel) {

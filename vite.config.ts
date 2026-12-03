@@ -918,6 +918,12 @@ export default defineConfig({
     host: '0.0.0.0',
     // info 自举调试：YUNA_DEV_NO_HMR=1 时关闭渲染层热更新，避免编辑源码触发页面热更/重载打断当前会话
     ...(process.env.YUNA_DEV_NO_HMR === '1' ? { hmr: false as const } : {}),
+    // info 插件路由反代（dev）：dsh 插件客户端按页面 origin 相对请求 /dsh-pet-7340 与 /plugins，
+    //      vite 转发到主进程 nodeServer（端口固定 13114），再由 nodeServer 反代到 cordis webServer
+    proxy: {
+      '/dsh-pet-7340': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '/plugins': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+    },
   },
 
   build: {

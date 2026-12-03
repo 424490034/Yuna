@@ -29,6 +29,7 @@ import { installCordisConnectionRoutes } from './utils/cordisConnectionRoutes';
 import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
+import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
 
@@ -175,6 +176,10 @@ export async function openServe(mainWindow: BrowserWindow) {
     app.use(express.static(path.join(appPath, 'dist-electron', 'renderer')));
   }
 
+  // info 插件路由反代：把页面 origin 的 /dsh-pet-7340 与 /plugins/... 转发到 cordis webServer
+  //      （必须在 dev 的 vite 反代之前注册，避免被当回页面路由打回 vite 造成回环）
+  app.use(createCordisPluginRouteProxy());
+
   // 开发环境：将非 API 请求代理到 Vite Dev Server（零依赖）
   if (isDevelopment) {
     app.use(
@@ -187,7 +192,11 @@ export async function openServe(mainWindow: BrowserWindow) {
         const isApiRoute =
           /^\/(api|public-api|dlna-remote|manage-api|page|auth\/totp|totp-login)/.test(
             req.path,
-          ) || isSharedFolderRoute(req.path);
+          ) ||
+          isSharedFolderRoute(req.path) ||
+          // info 插件路由已由上游反代中间件处理（未命中 origin 时也应留在本服务，不回打 vite）
+          req.path.startsWith('/dsh-pet-7340') ||
+          req.path.startsWith('/plugins/');
 
         if (isApiRoute) {
           return next();
