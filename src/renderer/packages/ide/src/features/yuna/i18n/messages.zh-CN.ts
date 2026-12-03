@@ -5870,6 +5870,15 @@ export const messagesZhCN: Record<string, string> = {
   'settings.costStats.kindLabel.step': '副调用',
   'settings.costStats.kindLabel.subagent': '子代理',
   'settings.costStats.kindLabel.background': '后台任务',
+  'settings.costStats.kindLabel.local-gateway': '本地网关',
+  'settings.costStats.purposeLabel.local-gateway': '本地模型网关',
+  'settings.costStats.localGateway.title': '本地模型网关用量',
+  'settings.costStats.localGateway.subtitle':
+    '外部客户端经本地模型网关调用产生的用量，按网关与底层模型分组；已计入上方总花费与总 token。',
+  'settings.costStats.localGateway.gateway': '网关',
+  'settings.costStats.localGateway.unknownGateway': '未命名网关',
+  'settings.costStats.localGateway.pricingNote':
+    '费用复用底层供应商 + 模型的现有价目计算；未匹配价目时按 0 计费。',
   'settings.costStats.cost': '费用',
   'settings.costStats.exportCsv': '导出 CSV',
   'settings.costStats.empty': '当前区间暂无用量',

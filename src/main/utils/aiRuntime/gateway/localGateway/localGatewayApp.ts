@@ -26,11 +26,17 @@ import {
 } from '../routes/schemas';
 import type { LocalGatewayFailoverState } from './localGatewayFailover';
 import { routeWithFailover } from './localGatewayRouter';
+import { recordLocalGatewayUsage } from './localGatewayUsage';
 import { screenLanRequestSource } from './localGatewaySourceGuard';
 import { estimateGeminiTokenCount, isSameSecret } from './localGatewayUtils';
+import type { AccumulatedUsage } from '../../core/usageObserver';
 
 // info 固定网关应用入参
 export interface PinnedGatewayAppOptions {
+  // info 网关 id
+  gatewayId: string;
+  // info 网关展示名
+  gatewayName: string;
   // info 供应商绑定列表
   providers: LocalModelGatewayProviderBinding[];
   // info 入站协议
@@ -46,6 +52,23 @@ export interface PinnedGatewayAppOptions {
 // info 模型地址（providerId:modelId）
 function buildModelAddress(providerId: string, modelId: string): string {
   return formatGatewayModelId(providerId, modelId);
+}
+
+// info 构造成功用量落账回调
+function buildUsageRecorder(
+  options: PinnedGatewayAppOptions,
+  providerId: string,
+  modelId: string,
+) {
+  return (usage: AccumulatedUsage): void => {
+    recordLocalGatewayUsage({
+      gatewayId: options.gatewayId,
+      gatewayName: options.gatewayName,
+      providerId,
+      modelId,
+      usage,
+    });
+  };
 }
 
 // info 判断响应是否计入连续错误（429/5xx/网络错误）
@@ -201,6 +224,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                 inputFormat: 'anthropic',
                 outputFormat: 'anthropic',
                 signal: request.signal,
+                onUsage: buildUsageRecorder(options, providerId, modelId),
                 headers: {},
               }),
             ),
@@ -241,6 +265,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                 inputFormat: 'openai-responses',
                 outputFormat: 'openai-responses',
                 signal: request.signal,
+                onUsage: buildUsageRecorder(options, providerId, modelId),
                 headers: {},
               }),
             ),
@@ -283,6 +308,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                 inputFormat: 'gemini',
                 outputFormat: 'gemini',
                 signal: request.signal,
+                onUsage: buildUsageRecorder(options, providerId, modelId),
                 headers: {},
               }),
             );
@@ -303,6 +329,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                 inputFormat: 'openai',
                 outputFormat: 'openai',
                 signal: request.signal,
+                onUsage: buildUsageRecorder(options, providerId, modelId),
                 headers: {},
               }),
             ),

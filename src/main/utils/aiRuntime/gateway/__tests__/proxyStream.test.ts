@@ -201,6 +201,7 @@ describe('processMessage 系统轮次接入', () => {
 
   // info 流式成功路径：至少一个 chunk 与完成标记
   it('流式成功路径输出 chunk 与完成标记', async () => {
+    const onUsage = jest.fn();
     mockStreamSystemTurn.mockResolvedValue(
       createFakeTurn([
         { type: 'text-start', id: 't1' },
@@ -219,6 +220,7 @@ describe('processMessage 系统轮次接入', () => {
       inputFormat: 'openai',
       outputFormat: 'openai',
       streaming: true,
+      onUsage,
     });
     const body = await response.text();
 
@@ -227,6 +229,10 @@ describe('processMessage 系统轮次接入', () => {
     expect(body).toContain('"delta":"Hi"');
     expect(body).toContain('"type":"finalize"');
     expect(body).toContain('[DONE]');
+    // info 成功轮次用量回调
+    expect(onUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ inputTokens: 1, outputTokens: 1 }),
+    );
     // info 系统轮次收到旧 Agent 的等价入参
     expect(mockStreamSystemTurn).toHaveBeenCalledWith(
       expect.objectContaining({

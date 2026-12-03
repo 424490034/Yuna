@@ -5988,6 +5988,15 @@ export const messagesEn: Record<string, string> = {
   'settings.costStats.kindLabel.step': 'Side call',
   'settings.costStats.kindLabel.subagent': 'Subagent',
   'settings.costStats.kindLabel.background': 'Background',
+  'settings.costStats.kindLabel.local-gateway': 'Local gateway',
+  'settings.costStats.purposeLabel.local-gateway': 'Local model gateway',
+  'settings.costStats.localGateway.title': 'Local model gateway usage',
+  'settings.costStats.localGateway.subtitle':
+    'Usage from external clients through the local model gateway, grouped by gateway and underlying model; already included in the total cost and tokens above.',
+  'settings.costStats.localGateway.gateway': 'Gateway',
+  'settings.costStats.localGateway.unknownGateway': 'Unnamed gateway',
+  'settings.costStats.localGateway.pricingNote':
+    'Cost reuses the existing pricing for the underlying provider + model; unmatched models are billed at 0.',
   'settings.costStats.cost': 'Cost',
   'settings.costStats.exportCsv': 'Export CSV',
   'settings.costStats.empty': 'No usage in this range',

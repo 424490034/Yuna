@@ -66,7 +66,8 @@ export type IdeUsagePurpose =
   | 'team'
   | 'title'
   | 'step'
-  | 'background';
+  | 'background'
+  | 'local-gateway';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {
@@ -107,6 +108,10 @@ export interface IdeUsageEvent {
   errorStatus?: number;
   /** 失败时的 provider 错误码（有则记录） */
   errorCode?: string;
+  /** 本地模型网关 id（本地网关调用事件） */
+  gatewayId?: string;
+  /** 本地模型网关展示名（本地网关调用事件） */
+  gatewayName?: string;
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */

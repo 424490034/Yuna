@@ -36,6 +36,8 @@ export async function startGatewayServerWithRetry(
     const server = new LocalGatewayServer();
     try {
       await server.start({
+        gatewayId: config.id,
+        gatewayName: config.name,
         providers: config.providers,
         protocol: config.protocol,
         apiKey: config.apiKey,

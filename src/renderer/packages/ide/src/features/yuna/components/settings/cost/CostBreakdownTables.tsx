@@ -60,6 +60,12 @@ export function CostBreakdownTables({ data, modelLabel, providerLabel }: Props) 
 			tokens.cacheRead
 		)} · ${t('settings.costStats.tokenCacheWrite')} ${formatCostTokens(tokens.cacheWrite)}`;
 
+	/** 用途展示名（本地网关用友好文案） */
+	const purposeLabel = (purpose: string): string =>
+		purpose === 'local-gateway'
+			? t('settings.costStats.purposeLabel.local-gateway')
+			: purpose;
+
 	return (
 		<div className="ref-cost-tables">
 			<section className="ref-cost-table-section">
@@ -145,7 +151,7 @@ export function CostBreakdownTables({ data, modelLabel, providerLabel }: Props) 
 							{purposeRows.map((row) => (
 								<tr key={`${row.kind}:${row.purpose}`}>
 									<td>{t(`settings.costStats.kindLabel.${row.kind}`)}</td>
-									<td title={row.purpose}>{row.purpose}</td>
+									<td title={row.purpose}>{purposeLabel(row.purpose)}</td>
 									<td title={tokenBreakdown(row.tokens)}>
 										<div title={row.tokens.total.toLocaleString()}>
 											{formatCostTokens(row.tokens.total)}

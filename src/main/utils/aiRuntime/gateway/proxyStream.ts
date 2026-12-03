@@ -35,6 +35,7 @@ import { shouldReplayGoogleNativeContent } from '../compat/googleRequestShapingC
 
 // info gemini 哨兵后缀剥离（网关入口统一防线）
 import { stripGeminiGatewayModelSuffix } from '../../../../shared/utils/apiGateway';
+import { extractStepUsage, type AccumulatedUsage } from '../core/usageObserver';
 
 const logger = aiLogger;
 
@@ -105,6 +106,8 @@ export interface MessageConfig {
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
   onComplete?: () => void;
+  // info 上游用量回调（成功轮次完成时触发；本地模型网关用于落账）
+  onUsage?: (usage: AccumulatedUsage) => void;
   // info HTTP 请求头（用于从自定义 header 提取 providerKey 等信息）
   headers?: Record<string, string | string[] | undefined>;
 }
@@ -252,6 +255,7 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     outputFormat = 'anthropic',
     onError,
     onComplete,
+    onUsage,
     signal,
   } = config;
   const params = config.params as InputParams;
@@ -736,6 +740,9 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
                   },
                 } as unknown as UIMessageChunk;
                 adapter.transformChunk(metadataChunk);
+                // info 成功轮次用量回调（本地模型网关落账）
+                const accumulatedUsage = extractStepUsage({ usage: part.totalUsage });
+                if (accumulatedUsage) onUsage?.(accumulatedUsage);
               }
             } else if (part.type === 'error') {
               onError?.(part.error);
@@ -862,6 +869,9 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
                 : {}),
             },
           } as unknown as UIMessageChunk);
+          // info 成功轮次用量回调（本地模型网关落账）
+          const accumulatedUsage = extractStepUsage({ usage: part.totalUsage });
+          if (accumulatedUsage) onUsage?.(accumulatedUsage);
         }
       } else if (part.type === 'error') {
         onError?.(part.error);

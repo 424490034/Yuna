@@ -113,6 +113,10 @@ export function classifyUsageEventKind(event: {
   if (event.background === true || purpose === 'background') {
     return 'background';
   }
+  // info 本地模型网关调用单独归类，避免混入主轮口径
+  if (purpose === 'local-gateway') {
+    return 'local-gateway';
+  }
   if (purpose === 'subagent' || purpose === 'team') {
     return 'subagent';
   }

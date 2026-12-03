@@ -163,7 +163,7 @@ describe('CostDashboardPanel', () => {
 		expect(screen.getByText('导出 CSV')).toBeInTheDocument();
 	});
 
-	it('统计关闭（data 为空）时不渲染区块', () => {
+  it('统计关闭（data 为空）时不渲染区块', () => {
 		mockDashboard.current = null;
 		const { container } = render(
 			<I18nProvider>
@@ -171,5 +171,36 @@ describe('CostDashboardPanel', () => {
 			</I18nProvider>
 		);
 		expect(container.querySelectorAll('.ref-cost-panel')).toHaveLength(0);
+	});
+
+	it('渲染本地模型网关用量分区', () => {
+		mockDashboard.current = {
+			...data,
+			details: [
+				{
+					at: 1,
+					modelId: 'glm-5',
+					providerId: 'prov-a',
+					threadId: '',
+					mode: 'local-gateway',
+					purpose: 'local-gateway',
+					gatewayId: 'lmg-1',
+					gatewayName: '测试网关',
+					input: 1,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 1,
+					tokens: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, total: 1_000_000 },
+				},
+			],
+		};
+		render(
+			<I18nProvider>
+				<CostDashboardPanel period="month" onPeriodChange={jest.fn()} />
+			</I18nProvider>
+		);
+		expect(screen.getByText('本地模型网关用量')).toBeInTheDocument();
+		expect(screen.getByText('测试网关')).toBeInTheDocument();
 	});
 });
