@@ -36,7 +36,8 @@ export interface PluginClientEntryView {
 /**
  * 读取插件清单中的客户端声明
  *
- * 自有格式取顶层 client 字段；双生态清单取根清单 client 字段。
+ * 自有格式取顶层 client 字段；双生态清单取根清单 client 字段；
+ * dsh 生态清单取 dsh.client 段（platform web，入口缺省 lib/client.js，槽位不限）。
  *
  * @param installDir 插件安装目录
  * @returns 客户端声明；无声明或非法为 null
@@ -50,6 +51,20 @@ export function readPluginClientDeclaration(
     const declaration = parsePluginClientDeclaration(raw?.client);
     if (declaration) {
       return declaration;
+    }
+    // info dsh 生态 client 段声明在 dsh.client 下（无 entry/slots 字段），按缺省入口合成
+    const dshClient = (raw?.dsh as Record<string, unknown> | undefined)?.client;
+    if (dshClient && typeof dshClient === 'object' && !Array.isArray(dshClient)) {
+      const dshRecord = dshClient as Record<string, unknown>;
+      if (dshRecord.platform === 'web') {
+        const dshDeclaration = parsePluginClientDeclaration({
+          entry: typeof dshRecord.entry === 'string' ? dshRecord.entry : 'lib/client.js',
+          slots: [],
+        });
+        if (dshDeclaration) {
+          return dshDeclaration;
+        }
+      }
     }
   }
   // info 自有格式清单缺失 client 时再尝试双生态根清单（部分插件只在根 plugin.json 声明）

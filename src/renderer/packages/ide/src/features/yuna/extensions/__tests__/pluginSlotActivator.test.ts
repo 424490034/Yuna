@@ -84,13 +84,14 @@ describe('activatePluginClientSlots', () => {
     expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
   });
 
-  it('模块未导出 slots 时失败且不注册', async () => {
+  it('模块未导出 slots 且非 dsh 形态时失败且不注册', async () => {
     configurePluginClientSourceFetcher(async () => 'export const other = 1;');
     const result = await activatePluginClientSlots({
       pluginId: 'user:demo',
       entryUrl: 'http://127.0.0.1:4/client.js',
     });
-    expect(result).toMatchObject({ ok: false, error: 'plugin-client-no-slots' });
+    // info 无 slots 导出时走 dsh bundle 路径：bundle 未自注册模块壳则返回 dsh-module-not-registered
+    expect(result).toMatchObject({ ok: false, error: 'dsh-module-not-registered' });
   });
 
   it('声明槽位与导出槽位不匹配时失败', async () => {
