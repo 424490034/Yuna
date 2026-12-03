@@ -4,6 +4,7 @@ import { tryNativeGrep } from '../grep/nativeRunner';
 import { tryNativeGlob } from '../glob/nativeRunner';
 import type { GrepToolParams } from '../grep/tool';
 import type { GlobToolParams } from '../glob/tool';
+import type { NativeGlobOptions, NativeGlobResult } from '../../../../aiRuntime/native/nativeTypes';
 import {
   resetNativeAddonForTests,
   setNativeAddonForTests,
@@ -131,5 +132,18 @@ describe('tryNativeGlob', () => {
 
   it('extglob 方言回退旧实现', async () => {
     expect(await tryNativeGlob(globParams({ pattern: '**/*.@(ts|js)' }), workingDir)).toBeNull();
+  });
+
+  it('recursive 仅由 ** 决定，根目录 glob 不递归', async () => {
+    const glob = jest.fn(
+      async (_options: NativeGlobOptions): Promise<NativeGlobResult> => ({ matches: [], totalMatches: 0 }),
+    );
+    setNativeAddonForTests(makeLoadedNative(makeNativeApi({ glob })));
+
+    await tryNativeGlob(globParams({ pattern: '*.ts' }), workingDir);
+    await tryNativeGlob(globParams({ pattern: '**/*.ts' }), workingDir);
+
+    expect(glob.mock.calls[0]?.[0]).toMatchObject({ recursive: false });
+    expect(glob.mock.calls[1]?.[0]).toMatchObject({ recursive: true });
   });
 });

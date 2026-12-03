@@ -287,6 +287,10 @@ import {
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import { createMcpSessionToolViewStore } from '../../mcp/mcpSessionToolViewCore';
 import {
+  openAndRestoreMcpSessionGrants,
+  parkMcpSessionGrants,
+} from '../../mcp/mcpSessionGrantParkingCore';
+import {
   resolveMcpSessionViewKey,
   resolveMcpSessionViewScope,
   type McpServerToolCatalogEntry,
@@ -1064,8 +1068,11 @@ import {
 // info 摘要预算设置读取（兼容正式 id / agent 嵌套 / 旧扁平键）
 import {
   resolveCompactionReserveTokensSetting,
+  resolveHandoffTimeoutSecondsSetting,
   resolveSummaryMaxTokensSetting,
 } from './summarySettingsResolveCore';
+// info handoff 墙钟超时：设置优先，超时按 failed 回落
+import { runHandoffWithTimeout } from './handoffTimeoutCore';
 // info 阈值压缩统一预闸：固定上下文超恢复带与上轮未降两条抑制路径（后者命中即一次性消费）
 import { evaluateThresholdCompactionGateAndConsume } from './thresholdCompactionGateCore';
 // info 线程级容量受限注册表：压缩残余与死路告警去重共用 FIFO 上限，线程删除时回收
@@ -3376,35 +3383,35 @@ async function runSummaryModelRequest(params: {
 }): Promise<string> {
   // info 暂停期间不发起后台摘要调用
   await waitBeforeModelCall({ ...(params.signal ? { signal: params.signal } : {}) });
-  // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出 + 60s 超时防挂起
-  const abortSignal = params.signal
-    ? AbortSignal.any([
-        params.signal,
-        AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
-      ])
-    : AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS);
+  // info 传输重试与主循环同源；handoff 超时设置优先，超时按 failed 回落
   const model = createLanguageModel(params.config);
-  const res = await withLlmTransportRetry(
-    async () =>
-      params.modelInput.prompt !== undefined
-        ? generateText({
-            model,
-            system: params.modelInput.system,
-            prompt: params.modelInput.prompt,
-            maxOutputTokens: params.maxOutputTokens,
-            temperature: 0,
-            abortSignal,
-          })
-        : generateText({
-            model,
-            system: params.modelInput.system,
-            messages: params.modelInput.messages ?? [],
-            maxOutputTokens: params.maxOutputTokens,
-            temperature: 0,
-            abortSignal,
-          }),
-    { signal: params.signal },
-  );
+  const res = await runHandoffWithTimeout({
+    configuredSeconds: resolveHandoffTimeoutSecondsSetting(readAgentSettingsSnapshot()),
+    fallbackTimeoutMs: HISTORY_SUMMARY_TIMEOUT_MS,
+    ...(params.signal ? { signal: params.signal } : {}),
+    run: (abortSignal) =>
+      withLlmTransportRetry(
+        async () =>
+          params.modelInput.prompt !== undefined
+            ? generateText({
+                model,
+                system: params.modelInput.system,
+                prompt: params.modelInput.prompt,
+                maxOutputTokens: params.maxOutputTokens,
+                temperature: 0,
+                abortSignal,
+              })
+            : generateText({
+                model,
+                system: params.modelInput.system,
+                messages: params.modelInput.messages ?? [],
+                maxOutputTokens: params.maxOutputTokens,
+                temperature: 0,
+                abortSignal,
+              }),
+        { signal: params.signal },
+      ),
+  });
   // info 交接产物只取文本块（工具调用块忽略）
   const handoffBlocks: HandoffContentBlock[] = res.content.map((part) => ({
     type: part.type,
@@ -8526,11 +8533,12 @@ function resolveMcpToolViewScope(
  * @param threadId 线程 id
  */
 function closeMcpToolViewSessionsForThread(threadId: string): void {
-  // info 主会话视图
-  mcpSessionToolViewStore.closeSession(resolveMcpSessionViewKey({ threadId }));
-  // info 子代理视图按任务 id 释放，需在注册表移除前读取
+  // info 主会话视图：关闭前停放授权，便于恢复时按 issuer/entry 重放
+  parkMcpSessionGrants(mcpSessionToolViewStore, resolveMcpSessionViewKey({ threadId }));
+  // info 子代理视图按任务 id 释放，避免注册表移除前仍可读取
   for (const task of subAgentRegistry.snapshot()[threadId] ?? []) {
-    mcpSessionToolViewStore.closeSession(
+    parkMcpSessionGrants(
+      mcpSessionToolViewStore,
       resolveMcpSessionViewKey({ threadId, agentId: task.id }),
     );
   }
@@ -17168,7 +17176,7 @@ export async function buildIdeToolSet(
     const viewScope = resolveMcpToolViewScope(threadId, interaction);
     let visibleMcpTools = tools;
     if (viewScope) {
-      mcpSessionToolViewStore.openSession({
+      openAndRestoreMcpSessionGrants(mcpSessionToolViewStore, {
         sessionId: viewScope.viewKey,
         seedSessionId: viewScope.seedKey,
       });
@@ -22283,6 +22291,7 @@ export async function runIdeChatTurn(
       output: turnErrorUsage.outputTokens,
       cacheRead: turnErrorUsage.cachedTokens,
       cacheWrite: turnErrorUsage.cachedWriteTokens,
+      ...(turnErrorUsage.aiuNano !== undefined ? { aiuNano: turnErrorUsage.aiuNano } : {}),
       mode: options.mode ?? 'agent',
     });
     // info 成本闸失败/中止轮补账：预算启用且本轮有实效用量时并入累计器（与成功收口同计价链）
@@ -27117,6 +27126,8 @@ export async function runIdeChatTurn(
     let outputTokens = 0;
     let cacheReadTokens = 0;
     let cacheWriteTokens = 0;
+    // info AI credits 同口径累加；任一步缺失保持未知（NULL≠0）
+    let aiuNano: number | undefined;
     // info 最近一次请求（最后一个 step）的用量：上下文口径专用。
     // info 工具循环中每个 step 都是一次携带全量历史前缀的完整请求，跨 step 累加值
     // info 是计费口径（同一份前缀被重复计费 N 次），不能当作当前上下文规模使用
@@ -27132,6 +27143,9 @@ export async function runIdeChatTurn(
           outputTokens += u.outputTokens;
           cacheReadTokens += u.cachedTokens;
           cacheWriteTokens += u.cachedWriteTokens;
+          if (u.aiuNano !== undefined) {
+            aiuNano = (aiuNano ?? 0) + u.aiuNano;
+          }
           lastStepUsage = u;
         }
       }
@@ -27140,7 +27154,13 @@ export async function runIdeChatTurn(
     }
     const usage =
       inputTokens > 0 || outputTokens > 0
-        ? { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
+        ? {
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            ...(aiuNano !== undefined ? { aiuNano } : {}),
+          }
         : undefined;
     // info 轮次耗时汇总：成功路径收口（finish 幂等，失败/中止分支各自补一次）
     latency?.finish({
@@ -27274,7 +27294,8 @@ export async function runIdeChatTurn(
         output: usage.outputTokens,
         cacheRead: usage.cacheReadTokens,
         cacheWrite: usage.cacheWriteTokens,
-        // info 逐轮上下文指标：占用 / 窗口 / 压缩动作与压缩前后（数值字段，可回读）
+        ...(usage.aiuNano !== undefined ? { aiuNano: usage.aiuNano } : {}),
+        // info 上下文指标：占用 / 窗口 / 压缩级别（压缩前后数值字段，可回读）
         contextTokens: turnContextMetrics.contextUsedTokens,
         contextWindow: turnContextMetrics.contextWindowTokens,
         compactLevel: turnContextMetrics.compactionLevel,

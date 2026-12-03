@@ -67,7 +67,7 @@ function buildOptions(params: GlobToolParams, workingDir: string): NativeGlobOpt
   const options: NativeGlobOptions = {
     pattern: params.pattern,
     path: workingDir,
-    recursive: !params.pattern.includes('**'),
+    recursive: params.pattern.includes('**'),
     hidden: params.dot === true,
     followLinks: params.follow === true,
     maxResults: globCandidateCap(limit),
