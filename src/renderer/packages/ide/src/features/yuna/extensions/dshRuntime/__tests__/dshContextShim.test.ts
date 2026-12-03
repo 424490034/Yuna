@@ -55,6 +55,23 @@ describe('ctx.slots 桥', () => {
     expect(registered).toEqual(['a', 'b']);
   });
 
+  it('sidebarRightTabs 登记标题接入右侧栏槽位 meta', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    const tabs = get('sidebarRightTabs') as {
+      register: (d: Record<string, unknown>) => () => void;
+    };
+    tabs.register({ id: 'dsh-pet-chat', title: () => '桌宠对话' });
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'sidebar.right.pane.tab', key: 'dsh-pet-chat', order: 100 },
+      () => null,
+    );
+    const list = pluginSlotRegistry.list('sidebar.right.tab');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.meta?.title).toBe('桌宠对话');
+    expect(get('sidebarRight')).toBeTruthy();
+  });
+
   it('渲染器注入 dsh props 与宿主上下文', () => {    const bundle = createDshPluginContext('user:p1');
     const renderer = pluginSlotRegistry.list(
       (() => {

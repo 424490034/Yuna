@@ -87,6 +87,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
   const locales = new Map<string, DshLocaleDicts>();
   /** commandUi 装饰登记（宿主命令面未来消费） */
   const commandDecorations: Array<Record<string, unknown>> = [];
+  /** DSH 右侧栏 tab 标题登记（key → title()；sidebar.right.pane.tab 注册 meta 消费） */
+  const sidebarTabTitles = new Map<string, () => string>();
 
   /** 资源回收（幂等包装） */
   const track = (dispose: () => void): (() => void) => {
@@ -100,6 +102,28 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     };
     disposers.push(wrapped);
     return wrapped;
+  };
+
+  /** 从槽位描述取宿主装饰标题（label 优先；右侧栏 tab 用 sidebarRightTabs 登记的标题） */
+  const resolveMetaTitle = (descriptor: DshSlotDescriptor): string | undefined => {
+    if (typeof descriptor.label === 'string' && descriptor.label.trim()) {
+      return descriptor.label;
+    }
+    if (
+      descriptor.name === 'sidebar.right.pane.tab' &&
+      typeof descriptor.key === 'string' &&
+      sidebarTabTitles.has(descriptor.key)
+    ) {
+      try {
+        const title = sidebarTabTitles.get(descriptor.key)?.();
+        if (typeof title === 'string' && title.trim()) {
+          return title;
+        }
+      } catch {
+        // info title() 抛错时回落缺省「插件」，不阻断注册
+      }
+    }
+    return undefined;
   };
 
   /** DSH 槽位描述 → 宿主渲染器（插件组件 + 注入 props；具名函数满足 react/display-name） */
@@ -162,15 +186,14 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           unsupported.push(descriptor?.name ?? '');
           return () => undefined;
         }
+        const metaTitle = resolveMetaTitle(descriptor);
         const registration: PluginSlotRegistration = {
           slotId: mapped,
           pluginId,
           ...(typeof (descriptor.priority ?? descriptor.order) === 'number'
             ? { priority: (descriptor.priority ?? descriptor.order) as number }
             : {}),
-          ...(typeof descriptor.label === 'string' && descriptor.label.trim()
-            ? { meta: { title: descriptor.label } }
-            : {}),
+          ...(metaTitle ? { meta: { title: metaTitle } } : {}),
           renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
         };
         const dispose = pluginSlotRegistry.register(registration);
@@ -221,7 +244,26 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (name === 'commandUi') {
         return commandUi;
       }
-      // info 其余软依赖（sessions/sidebarRight/shortcuts/configForms 等）缺省不提供
+      if (name === 'sidebarRightTabs') {
+        // info DSH 右侧栏 tab 注册表最小实现：登记标题供槽位 meta 消费，面板渲染走宿主 Outlet
+        return {
+          register: (definition: Record<string, unknown>): (() => void) => {
+            const id = typeof definition?.id === 'string' ? definition.id : '';
+            const title = definition?.title;
+            if (id && typeof title === 'function') {
+              sidebarTabTitles.set(id, title as () => string);
+            }
+            return () => {
+              sidebarTabTitles.delete(id);
+            };
+          },
+        };
+      }
+      if (name === 'sidebarRight') {
+        // info 打开 tab 的宿主动作暂为降级空实现（快捷键触发无跳转，tab 手动切换可用）
+        return { openTab: (): void => undefined };
+      }
+      // info 其余软依赖（sessions/uiWorkspace/shortcuts/configForms 等）缺省不提供
       return undefined;
     },
     remote: {
