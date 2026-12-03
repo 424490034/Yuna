@@ -211,9 +211,8 @@ describe('结构化 renderDetails 字段（新通道）', () => {
 			{ t: defaultT },
 		);
 		expect(segments.some((segment) => segment.type === 'file_edit')).toBe(false);
-		const texts = activityTexts(segments);
-		expect(texts).toHaveLength(1);
-		expect(texts[0]).not.toContain('影响范围');
+		expect(segments.some((segment) => segment.type === 'tool_call')).toBe(true);
+		expect(activityTexts(segments)).toHaveLength(0);
 	});
 
 	it('历史消息旧尾注仍可解码展示', () => {

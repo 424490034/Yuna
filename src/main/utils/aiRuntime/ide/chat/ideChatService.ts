@@ -3222,7 +3222,7 @@ function isSummaryFoldEnabled(): boolean {
 /**
  * 解析摘要模型窗口与输出上限：摘要模型与主模型相同则复用主模型预算（零漂移）。
  *
- * @param params 摘要配置与主模型参照
+ * @param params 摘要配置与主模型预算
  * @returns 摘要模型预算
  */
 function resolveSummaryModelBudget(params: {

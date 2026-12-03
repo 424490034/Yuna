@@ -18,9 +18,7 @@ describe('MCP 会话授权停放', () => {
     const store = createMcpSessionToolViewStore({ issuer: 'issuer-a' });
     const parking = createMcpSessionGrantParking();
     store.openSession({ sessionId: MAIN });
-    store.syncCatalog([{ serverName: 'alpha', toolNames: ['load'] }]);
     store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: [] });
-    store.syncCatalog([{ serverName: 'alpha', toolNames: ['load'] }]);
     store.endCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
 
     const grants = parkMcpSessionGrants(store, MAIN, parking);
@@ -41,9 +39,7 @@ describe('MCP 会话授权停放', () => {
     const source = createMcpSessionToolViewStore({ issuer: 'issuer-a' });
     const parking = createMcpSessionGrantParking();
     source.openSession({ sessionId: MAIN });
-    source.syncCatalog([{ serverName: 'alpha', toolNames: ['load'] }]);
     source.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: [] });
-    source.syncCatalog([{ serverName: 'alpha', toolNames: ['load'] }]);
     source.endCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
     const grants = parkMcpSessionGrants(source, MAIN, parking);
 

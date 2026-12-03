@@ -37,6 +37,14 @@ jest.mock('../McpClientRuntime', () => ({
   },
 }));
 
+jest.mock('../dataPlane', () => ({
+  mcpDataPlane: {
+    listTools: (...args: unknown[]) => mockGetTools(...args),
+    callTool: (...args: unknown[]) => mockCallTool(...args),
+    resolve: () => ({ target: 'legacy' }),
+  },
+}));
+
 jest.mock('../../../nodeServer/store/ai/mcp', () => ({
   McpServerStore: {
     getById: (...args: unknown[]) => mockGetById(...args),
@@ -153,8 +161,8 @@ describe('McpToolAdapter 会话运行时注入', () => {
     }));
 
     const { registerMcpTools } = await import('../McpToolAdapter');
-    await registerMcpTools('user.one');
-    const entry = mockRegistry.getByName('mcp__one__echo');
+    const reg = await registerMcpTools('user.one');
+    const entry = mockRegistry.getByName(reg[0]!);
     expect(entry).toBeTruthy();
 
     await executeOf(entry!)({}, { toolCallId: 'call-1' });
@@ -178,8 +186,8 @@ describe('McpToolAdapter 会话运行时注入', () => {
     configureMcpToolRuntimeProvider(() => ({ sessionId: 'sess-2' }));
 
     const { registerMcpTools } = await import('../McpToolAdapter');
-    await registerMcpTools('user.one');
-    const entry = mockRegistry.getByName('mcp__one__echo');
+    const reg = await registerMcpTools('user.one');
+    const entry = mockRegistry.getByName(reg[0]!);
     await executeOf(entry!)({}, { toolCallId: 'call-2' });
 
     const options = mockCallTool.mock.calls[0][3] as Record<string, unknown>;
