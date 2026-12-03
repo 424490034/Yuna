@@ -53,12 +53,15 @@ function writePluginModule(fileName: string, source: string): string {
 
 // info 测试沙箱内的官方能力服务桩（jest 无 ESM 支持，真实服务由 Electron 验收覆盖）
 // info 启动运行时（注入测试加载器）
-async function startForTest(): Promise<void> {
+// info bundleRowMount: false —— 本用例族验证的是旧直挂路径与测试夹具导入器；
+// info 官方组合行驱动挂载另见 bundle 默认路径用例（真实官方包在 jest 沙箱不可导入）
+async function startForTest(options?: { bundleRowMount?: boolean }): Promise<void> {
   await startCordisRuntime({
     filename: path.join(tempDir, 'cordis.yml'),
     baseDir: tempDir,
     moduleLoader: testModuleLoader,
     hostServiceImporter: testHostServiceImporter,
+    bundleRowMount: options?.bundleRowMount ?? false,
   });
 }
 
@@ -88,6 +91,15 @@ describe('cordisRuntime 生命周期', () => {
     expect(ctx.invariants).toBeDefined();
     expect(ctx.sessionProjections).toBeDefined();
     expect(ctx.systemPrompt).toBeDefined();
+  });
+
+  it('默认走 bundle 行驱动路径：启动不崩溃且提供官方宿主级服务 dshHomePath', async () => {
+    // info 真实官方包为纯 ESM（jest 沙箱导入失败，行挂载失败入统计），崩溃隔离保证启动可用
+    await startForTest({ bundleRowMount: true });
+    const ctx = getRootCtx() as unknown as Record<string, unknown>;
+    expect(ctx.dshHomePath).toBeDefined();
+    expect(typeof ctx.dshHomePath).toBe('function');
+    expect((ctx.dshHomePath as (...segments: string[]) => string)('sessions')).toContain('sessions');
   });
 
   it('插入插件后 apply 被执行（ctx 可见其副作用）', async () => {

@@ -47,12 +47,12 @@ import { mountBundleRows } from './cordisBundleMount';
 /** 宿主服务挂载选项 */
 export interface MountDshHostServicesOptions {
   /**
-   * bundle 行驱动挂载（官方组合数据面）
+   * bundle 行驱动挂载（官方组合数据面；缺省启用）
    *
    * 启用后：官方行经 `loader.create` 挂载（dsh-base patch + 宿主 overlay），
    * 行覆盖的官方包不再走硬编码直挂清单；仅官方行未覆盖的包（fs/shell
    * 本地后端、webServer、agentDefaultModel 等）与宿主自研适配器保留直挂。
-   * 缺省关闭（旧直挂路径，供灰度对照）。
+   * 置 false 回落旧直挂路径（回滚口）。
    */
   bundleRows?: boolean;
 }

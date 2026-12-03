@@ -88,8 +88,8 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
       await startCordisRuntime({
         filename: input.configFileName,
         baseDir: input.baseDir,
-        // info 灰度开关：官方组合行驱动挂载（YUNA_CORDIS_BUNDLE_ROWS=1 启用）
-        bundleRowMount: process.env.YUNA_CORDIS_BUNDLE_ROWS === '1',
+        // info 回滚口：YUNA_CORDIS_BUNDLE_ROWS=0 回落旧直挂路径（缺省走官方组合行驱动）
+        bundleRowMount: process.env.YUNA_CORDIS_BUNDLE_ROWS !== '0',
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);

@@ -187,9 +187,9 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     await ctx.plugin(Loader, { baseUrl: options.baseDir });
     // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
     attachCordisServices(ctx);
-    // info 官方能力服务（invariants/sessionProjections/systemPrompt）：生态插件高频 inject 依赖
-    // info bundleRowMount 启用时走官方组合行驱动挂载（灰度开关，见 MountDshHostServicesOptions）
-    await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows: options.bundleRowMount === true });
+    // info 官方能力服务：bundle 行驱动挂载为缺省主路径（官方组合数据面，真机验证与直挂等价）；
+    // info YUNA_CORDIS_BUNDLE_ROWS=0 可回落旧直挂路径（回滚口）
+    await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows: options.bundleRowMount !== false });
     // info 宿主可替换模块加载器（测试沙箱无原生动态 import 时必须注入）
     if (options.moduleLoader) {
       attachModuleLoader(ctx, options.moduleLoader);
