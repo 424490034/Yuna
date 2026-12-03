@@ -24,3 +24,19 @@ export function isCompactionAbort(error: unknown): boolean {
     (error instanceof Error && error.name === 'CompactionAbortError')
   );
 }
+
+/**
+ * 折叠每窗口前的取消守卫：已取消则抛出压缩取消错误
+ *
+ * @param signal 调用方取消信号（可选）
+ */
+export function throwIfCompactionAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) {
+    return;
+  }
+  // info 已携带专用取消错误时原样抛出，否则归一为压缩取消错误
+  if (signal.reason instanceof CompactionAbortError) {
+    throw signal.reason;
+  }
+  throw new CompactionAbortError();
+}
