@@ -1,28 +1,54 @@
 /**
- * pluginSlotAliasMap — DSH 生态插件槽位名 → 宿主槽位名映射（渲染层）。
+ * pluginSlotAliasMap — DSH 官方槽位词汇 → 宿主槽位名对齐层（渲染层）。
  *
- * 背景：dsh 生态插件（如 dsh-connect-workbuddy、dsh-pet）按 DSH 宿主的槽位词表
- * 注册 UI（settings.section、conversation.composer.dock 等），与本项目槽位命名
- * 体系（chat.composer.above、settings.plugins.detail 等）不同。本模块提供一层
- * 纯函数映射，让插件贡献落到语义对应的宿主槽位上。
+ * 对齐官方语义（块3）：dsh 客户端插件的槽位词汇是官方 SlotMap 声明面
+ * （ui-layout/ui-conversation/ui-chat/ui-sidebar-* 等 shell 包 declaration-merge），
+ * 插件按官方名注册（`ctx.slots.register({name}, component)`）。本模块把官方名
+ * 映射到宿主语义对应的表面——映射表随官方词汇演进（一次对齐），不随单个插件改动。
  *
  * 口径：
- *   - 映射不到的槽位丢弃（返回 null），由激活层记录原因，不注册不渲染
+ *   - 官方名映射不到宿主表面时丢弃（返回 null），由激活层记录原因；宿主后续
+ *     增补表面时只需在映射表加一行，插件零改动
  *   - 同名槽位（已在宿主词表内）原样放行
+ *   - `listUnmappedOfficialSlotIds` 暴露宿主未对齐的官方词汇（诊断与表面规划用）
  */
 import { HOST_SLOT_IDS } from './pluginSlotsCore';
 
 /** 宿主内置槽位 id 集合（单一来源：pluginSlotsCore.HOST_SLOT_IDS） */
 const hostSlotIds = new Set<string>(HOST_SLOT_IDS);
 
-/** DSH 槽位名 → 宿主槽位名映射表 */
-const DSH_SLOT_TO_HOST: Readonly<Record<string, string>> = {
+/**
+ * 官方 SlotMap 词汇 → 宿主槽位名映射表
+ *
+ * 数据源：官方 SlotMap 声明面盘点（harness packages/client 各 shell 包
+ * declaration-merge；`ctx.slots.register` 形状 `{name, ...kindOptions}`）。
+ * 每行是一条「官方词汇语义 = 宿主表面」的对齐声明，属于宿主表面能力
+ * 而非插件适配。
+ */
+const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
+  // ── 设置分区 ──
   // info DSH 设置页插件分区 → 本项目插件详情补充面板
   'settings.section': 'settings.plugins.detail',
+  // ── 输入框区（ui-conversation composer 面） ──
   // info DSH 输入框行内右侧胶囊 → 本项目输入框操作行
   'conversation.input.right': 'chat.composer.actions',
-  // info DSH 输入框下方 ambient 行 → 本项目输入框上方扩展条
+  // info DSH 输入框行内左侧胶囊 → 本项目输入框操作行（同表面，行内两侧同语义）
+  'conversation.input.left': 'chat.composer.actions',
+  // info DSH 输入框上方扩展区（官方 conversation.input.dock）→ 本项目输入框上方扩展条
+  'conversation.input.dock': 'chat.composer.above',
+  // info DSH 输入框下方 ambient 行 → 本项目输入框上方扩展条（宿主无输入框下方带，就近收编）
   'conversation.composer.dock': 'chat.composer.above',
+  // ── 会话头部（conversation.session.header.*） ──
+  // info DSH 头部右侧角位（single）→ 本项目头部右侧区
+  'conversation.session.header.corner': 'chat.header.right',
+  // info DSH 头部右侧工具列表（list）→ 本项目头部右侧区
+  'conversation.session.header.utilities': 'chat.header.right',
+  // ── 消息附加区（ui-chat turn 尾面） ──
+  // info DSH 回合尾部附加区 → 本项目消息底部附加区（回合级与消息级在宿主同为消息出口）
+  'conversation.chat.turnTail': 'chat.message.after',
+  // info DSH 助手消息操作条 → 本项目消息底部附加区
+  'conversation.chat.assistant-actions': 'chat.message.after',
+  // ── 右侧栏与整页面板 ──
   // info DSH 右侧栏会话面板 tab → 本项目右侧栏插件 tab
   'sidebar.right.pane.tab': 'sidebar.right.tab',
   // info DSH 插件整页面板 → 本项目右侧栏插件 tab（入口与面板同体系）
@@ -30,10 +56,109 @@ const DSH_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // info DSH 全屏浮层（桌宠 overlay 等）已由宿主原生收编：shell.overlay 同名直达，无需映射
 };
 
+/** 官方词汇表全集（盘点自官方 SlotMap 声明面；宿主未对齐的子集即表面缺口） */
+const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
+  // shell 框架面（ui-layout）
+  'sidebar',
+  'main',
+  'rightbar',
+  'shell.bottom',
+  'shell.overlay',
+  'shell.leading',
+  // ui-conversation 会话面
+  'conversation.session',
+  'conversation.view',
+  'conversation.composer',
+  'conversation.composer.bar',
+  'conversation.composer.dock',
+  'conversation.input.dock',
+  'conversation.input.overlay',
+  'conversation.input.left',
+  'conversation.input.right',
+  'conversation.input.attachments',
+  'conversation.input.plan',
+  'conversation.input.permission',
+  'conversation.input.model',
+  'conversation.input.activity',
+  'conversation.input.placeholder',
+  'conversation.session.header',
+  'conversation.session.header.leading',
+  'conversation.session.header.actions',
+  'conversation.session.header.utilities',
+  'conversation.session.header.corner',
+  'conversation.session.header.lineage',
+  'conversation.session.header.views.actions',
+  'conversation.hero.workspace',
+  'conversation.hero.frame',
+  'conversation.hero.brand.mark',
+  'conversation.hero.agentPreset',
+  'conversation.hero.options',
+  // ui-chat 内容面
+  'conversation.chat.flow',
+  'conversation.chat.node',
+  'conversation.chat.user.before',
+  'conversation.chat.aside',
+  'conversation.chat.text-interaction',
+  'conversation.chat.commandview',
+  'conversation.chat.turnTail',
+  'conversation.chat.assistant-actions',
+  'conversation.chat.message.images',
+  'conversation.chat.user.images',
+  'shell.quota-notice',
+  // 右侧栏面（ui-sidebar / ui-sidebar-right）
+  'rightbar.session',
+  'sidebar.right.pane.tab',
+  'sidebar.right.pane.tab.title',
+  'sidebar.right.tab.guide',
+  'sidebar.right.tab.guide.actions',
+  'sidebar.right.tab.guide.entry',
+  'sidebar.right.tab.menu.item',
+  'sidebar.workspaces',
+  'sidebar.settings',
+  'sidebar.footer.action',
+  'sidebar.brand.*',
+  'sidebar.panel.*',
+  // 设置面
+  'settings.section',
+  'settings.section.icon',
+  'settings.general.group',
+  'settings.launcher',
+  'settings.launcher.notice',
+  'settings.launcher.trigger',
+  'settings.launcher.header',
+  'settings.launcher.action',
+  'settings.launcher.close',
+  'settings.launcher.onboarding',
+  'settings.launcher.notifications',
+  'settings.models.*',
+  'settings.remoteConnection.*',
+  // 插件管理面
+  'plugins.tab',
+  'plugins.add.actions',
+  'plugins.item',
+  'plugins.bundle.config',
+  'plugins.row.config',
+  'plugins.bundle.activation',
+  // 其他面
+  'tool.call.toolview',
+  'tool.call.images',
+  'tool.view.cordis',
+  'contextMenu.icon',
+  'contextMenu.content',
+  'conversation.approval.card',
+  'conversation.approval.detail',
+  'conversation.plan-review.actions',
+  'conversation.session.panel.section',
+  'conversation.session.panel.indicator',
+  'deliverables.file.actions',
+  'conversation.trajectory.images',
+  'sidebar.chat.conversation',
+];
+
 /**
  * 映射插件声明的槽位名到宿主槽位名
  *
- * @param slotId 插件侧槽位名
+ * @param slotId 插件侧槽位名（官方 dsh 词汇或宿主同名）
  * @returns 宿主槽位名；无法映射时为 null
  */
 export function mapPluginSlotId(slotId: string): string | null {
@@ -44,5 +169,15 @@ export function mapPluginSlotId(slotId: string): string | null {
   if (hostSlotIds.has(trimmed)) {
     return trimmed;
   }
-  return DSH_SLOT_TO_HOST[trimmed] ?? null;
+  return OFFICIAL_SLOT_TO_HOST[trimmed] ?? null;
+}
+
+/**
+ * 读取宿主未对齐的官方槽位词汇（官方词表 − 已映射集）
+ *
+ * @returns 未对齐官方名数组（词表口径稳定，不随单个插件变化）
+ */
+export function listUnmappedOfficialSlotIds(): string[] {
+  const mapped = new Set(Object.keys(OFFICIAL_SLOT_TO_HOST));
+  return OFFICIAL_SLOT_VOCABULARY.filter((name) => !hostSlotIds.has(name) && !mapped.has(name));
 }
