@@ -470,6 +470,16 @@ function mutateRoleWorkflowPayload(
 			workflow.awaitingReply = true;
 			workflow.lastUpdatedAt = Date.now();
 			return true;
+		case 'tool_render_details':
+			workflow.liveBlocks = applyLiveAgentChatPayload(workflow.liveBlocks, {
+				type: 'tool_render_details',
+				toolCallId: payload.toolCallId,
+				...(payload.name ? { name: payload.name } : {}),
+				details: payload.details,
+			});
+			workflow.awaitingReply = true;
+			workflow.lastUpdatedAt = Date.now();
+			return true;
 		case 'done': {
 			const leaderNarrative = isLead ? extractTeamLeadNarrative(payload.text) : '';
 			const leaderFallback = isLead ? String(payload.text ?? '').trim() : '';

@@ -8,6 +8,7 @@ import os from 'node:os';
 import type { IdeToolCallInput } from '../../../../ai/tools/ide/clientTypes';
 import type { IdeToolWorkerClient } from '../../../../ai/tools/ide/IdeToolWorkerClient';
 import { getRequestContextValue } from '../../../core/requestContext';
+import { takeToolRenderDetails } from '../../../../../../shared/ide/toolRenderDetailsChannel';
 import * as catalogToolDescModule from '../../../core/tools/builtins/catalogToolDesc';
 import { approvalKeyForFilePath } from '../../../core/tools/approvalTargets';
 import * as forgeInvalidationModule from '../ideForgeCacheInvalidationCore';
@@ -287,6 +288,24 @@ describe('ideNativeTools', () => {
     });
     expect(String(output)).toContain('error: path is outside the workspace');
     expect(mock.calls).toHaveLength(0);
+  });
+
+  it('edit 渲染细节走旁路通道：模型文本无尾注，细节可按 toolCallId 取回', async () => {
+    const mock = createMockClient({
+      content: [{ type: 'text', text: 'Updated a.txt' }],
+      details: { checkoutNotice: 'Edited worktree: feature (session: main)' },
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.edit.execute(
+      { input: '[a.txt#AB12]\nPUT 1.=1:\n+new' },
+      { toolCallId: 'tc-native-details-1' },
+    );
+    expect(String(output)).not.toContain('yuna-tool-details');
+    expect(String(output)).toContain('Updated a.txt');
+    expect(takeToolRenderDetails('tc-native-details-1')).toEqual({
+      checkoutNotice: 'Edited worktree: feature (session: main)',
+    });
   });
 
   it('read file:// URI 工作区外路径被拦截（file:// 不属于内部资源放行）', async () => {

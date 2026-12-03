@@ -154,7 +154,7 @@ function buildChangeFileEditSegments(changes: readonly ToolRenderChange[]): File
  * @param t 翻译函数
  * @returns 提示行与文件修改卡段
  */
-function buildRenderDetailSegments(
+export function buildRenderDetailSegments(
 	details: ToolRenderDetails,
 	t: TFunction,
 ): AssistantSegment[] {
@@ -2341,8 +2341,8 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				merged.push({ type: 'outcome_marker' });
 				continue;
 			}
-			// info 可渲染细节从原始结果解码：legacy 转换会截断结果文本，尾注可能落在截断点之后
-			const renderDetails = readToolRenderDetails(part.result);
+			// info 可渲染细节优先取结构化字段（新消息）；缺失时回退旧尾注解码（历史兼容）
+			const renderDetails = part.renderDetails ?? readToolRenderDetails(part.result);
 			const renderPart =
 				renderDetails === null
 					? part

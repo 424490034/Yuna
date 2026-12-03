@@ -3,6 +3,10 @@
  */
 
 import type { AnthropicToolResultContent } from '../types/anthropicBeta';
+import {
+	normalizeToolRenderDetails,
+	type ToolRenderDetails,
+} from '../../../../../../../shared/ide/toolRenderDetails';
 
 export type AgentAssistantTextPart = { type: 'text'; text: string };
 
@@ -13,6 +17,8 @@ export type AgentAssistantToolPart = {
 	args: Record<string, unknown>;
 	result: string;
 	resultStructured?: AnthropicToolResultContent;
+	/** 工具渲染细节（notice/checkoutNotice/access/changes；不进入模型文本） */
+	renderDetails?: ToolRenderDetails;
 	success: boolean;
 	subParent?: string;
 	subDepth?: number;
@@ -106,6 +112,14 @@ export function parseAgentAssistantPayload(raw: string): AgentAssistantPayload |
 				}
 				if (pt.subParent !== undefined && typeof pt.subParent !== 'string') return null;
 				if (pt.subDepth !== undefined && typeof pt.subDepth !== 'number') return null;
+				if (pt.renderDetails !== undefined) {
+					const normalized = normalizeToolRenderDetails(pt.renderDetails);
+					if (normalized) {
+						pt.renderDetails = normalized;
+					} else {
+						delete pt.renderDetails;
+					}
+				}
 			} else {
 				return null;
 			}

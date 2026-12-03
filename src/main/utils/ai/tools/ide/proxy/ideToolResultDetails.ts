@@ -1,12 +1,11 @@
 /**
- * ideToolResultDetails — IDE 代理结果的 details 结构化读取与模型可见尾注。
+ * ideToolResultDetails — IDE 代理结果的 details 结构化读取与模型可见提示。
  *
  * 代理层此前只消费 glob.fileCount，read/grep/batch 的截断与分页元数据全部丢失，
  * 模型只能靠正则猜 worker 文本。本模块把 details 中的截断/翻页/二进制命中/缺失路径
- * 转成明确尾注，避免静默丢失元数据。
+ * 转成明确提示，避免静默丢失元数据。渲染细节（notice/checkoutNotice/access/changes）
+ * 不放这里：由执行层登记旁路通道，模型文本保持干净。
  */
-
-import { withToolRenderDetails } from '../../../../../../shared/ide/toolRenderDetails';
 
 /** details 宽泛记录 */
 type DetailsRecord = Record<string, unknown>;
@@ -168,11 +167,12 @@ export function buildIdeToolDetailsSuffix(tool: string, details: unknown): strin
 }
 
 /**
- * 把 details 尾注追加到模型可见文本（已含同段尾注时不重复追加）。
+ * 把 details 提示追加到模型可见文本（已含同段提示时不重复追加）。
+ * 渲染细节不在此处编码，模型文本只保留截断/翻页等模型可读信息。
  * @param text 原始文本
  * @param tool 工具名
  * @param details 原始 details
- * @returns 追加尾注后的文本
+ * @returns 追加提示后的文本
  */
 export function appendIdeToolDetailsSuffix(
   text: string,
@@ -181,13 +181,12 @@ export function appendIdeToolDetailsSuffix(
 ): string {
   const suffix = buildIdeToolDetailsSuffix(tool, details);
   if (!suffix) {
-    // info 无模型尾注时仍透传可渲染细节（缺失字段不产生尾注）
-    return withToolRenderDetails(text, details);
+    return text;
   }
   // info 防重：worker 文本已含同段标记时不重复追加
   const marker = suffix.slice(0, Math.min(12, suffix.length));
   if (text.includes(marker)) {
-    return withToolRenderDetails(text, details);
+    return text;
   }
-  return withToolRenderDetails(text ? `${text}\n${suffix}` : suffix, details);
+  return text ? `${text}\n${suffix}` : suffix;
 }

@@ -75,7 +75,12 @@ import {
 import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLocalUrlCore';
 // info 原生检索截断说明：grep 总量上限 / glob 结果数上限的文本补注核心
 import { appendNativeGlobLimitNote, appendNativeGrepTruncationNote } from './tools/nativeSearchNotesCore';
-import { withToolRenderDetails } from '../../../../../shared/ide/toolRenderDetails';
+import { normalizeToolRenderDetails } from '../../../../../shared/ide/toolRenderDetails';
+import {
+	registerToolRenderDetails,
+	resolveToolCallIdForDetails,
+} from '../../../../../shared/ide/toolRenderDetailsChannel';
+import { pushToolRenderDetailsEvent } from '../../../ai/tools/ide/proxy/toolRenderDetailsPush';
 import { buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
 import { splitGrepTargetList } from './tools/grepTargetListCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
@@ -173,14 +178,16 @@ export interface IdeNativeToolInteraction {
   threadId?: string;
   /** 子任务 id */
   agentId?: string;
+  /** 目标 IDE 窗口 id（渲染细节事件投递用） */
+  yunaWinId?: string;
 }
 
 /** IDE IDE 工具条目（aiTool 产物的最小使用面） */
 export interface IdeNativeToolEntry {
   /** 工具描述（aiTool 声明为可选，构建时恒传入） */
   description?: unknown;
-  /** 工具执行（模型入参 → 模型可见文本） */
-  execute: (input: unknown) => Promise<unknown>;
+  /** 工具执行（模型入参 → 模型可见文本；options 携带 SDK 工具调用 id） */
+  execute: (input: unknown, options?: { toolCallId?: string }) => Promise<unknown>;
   /** 显式分层档位（装配侧 declaredModes 收集源；缺省按名单兜底） */
   loadMode?: ToolLoadMode;
   /** 按需文档主题（xd://<tool>/<topic> 路由；read 暴露 sources/urls） */
@@ -690,7 +697,10 @@ function buildIdeNativeTool(
     inputSchema: resolveToolInputSchema(parameters) as Parameters<
       typeof aiTool
     >[0]['inputSchema'],
-    execute: async (rawParams: Record<string, unknown>) => {
+    execute: async (
+      rawParams: Record<string, unknown>,
+      sdkOptions?: { toolCallId?: string },
+    ) => {
       // info 编辑日志身份：主代理统一 main，子代理使用任务 id 且父代理为 main
       const journalAgent = options.interaction?.agentId ?? 'main';
       const journalParent = options.interaction?.agentId ? 'main' : undefined;
@@ -1614,17 +1624,30 @@ function buildIdeNativeTool(
         readInFlightHandle.resolve(text);
         nativeReadInFlight.delete(readCacheKey);
       }
-      // info 可渲染细节（edit notice/checkoutNotice、bash access/changes）编码为结果尾注；
-      // info 19.4.0 worker 不产出这些字段时不生成任何尾注，渲染层不补造
+      // info 可渲染细节（edit notice/checkoutNotice、bash access/changes）走旁路通道；
+      // info 模型文本不携带标记，19.4.0 worker 不产出这些字段时不生成任何细节
       const renderable =
         proxyTool.name === 'edit' ||
         proxyTool.name === 'write' ||
         proxyTool.name === 'ast_edit' ||
         proxyTool.name === 'bash';
-      const withRenderDetails = renderable
-        ? withToolRenderDetails(text, (result as { details?: unknown } | null)?.details)
-        : text;
-      return withUrlSection(withConflictPrefixNote(withRenderDetails));
+      const renderDetails = renderable
+        ? normalizeToolRenderDetails((result as { details?: unknown } | null)?.details)
+        : null;
+      if (renderDetails) {
+        const key = resolveToolCallIdForDetails(sdkOptions?.toolCallId ?? '', proxyTool.name);
+        if (key) {
+          registerToolRenderDetails(key, renderDetails);
+          pushToolRenderDetailsEvent({
+            toolCallId: key,
+            toolName: proxyTool.name,
+            details: renderDetails,
+            yunaWinId: options.interaction?.yunaWinId,
+            threadId: options.interaction?.threadId ?? options.threadId,
+          });
+        }
+      }
+      return withUrlSection(withConflictPrefixNote(text));
     },
     // info aiTool 产物类型面过宽（execute 双参签名），使用面收敛为 IdeNativeToolEntry
   }) as unknown as IdeNativeToolEntry;

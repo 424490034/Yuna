@@ -18,6 +18,7 @@ import {
   type AgentAssistantToolPart,
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
+import { stripToolRenderDetailsMarker } from '../../../../../shared/ide/toolRenderDetails';
 
 /** 中断工具调用的合成结果文案 */
 export const INTERRUPTED_TOOL_RESULT = '工具调用被中断，未获得执行结果';
@@ -30,7 +31,7 @@ type AiSdkContentBlock =
 /** 结构化结果块 → AI SDK content 输出块（text 直转；image → media；tool_reference 降级文本占位） */
 function contentBlockFromStructured(block: AgentToolResultContentBlock): AiSdkContentBlock {
   if (block.type === 'text') {
-    return { type: 'text', text: block.text };
+    return { type: 'text', text: stripToolRenderDetailsMarker(block.text) };
   }
   if (block.type === 'image') {
     // info Anthropic base64 source → AI SDK media 块（多模态结果发回 provider）
@@ -83,7 +84,7 @@ export function stripEditDiffFenceFromModelMessages(messages: ModelMessage[]): M
       if (output?.type !== 'text' || typeof output.value !== 'string') {
         return part;
       }
-      const stripped = stripEditResultDiffFence(output.value);
+      const stripped = stripToolRenderDetailsMarker(stripEditResultDiffFence(output.value));
       if (stripped === output.value) {
         return part;
       }
@@ -106,7 +107,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   }
   // info 失败工具回放 error-text：让模型把历史失败识别为错误结果而非成功文本
   if (part.success === false) {
-    return { type: 'error-text', value: part.result };
+    return { type: 'error-text', value: stripToolRenderDetailsMarker(part.result) };
   }
   // info 多模态结构化结果：展开为 AI SDK content 输出（Anthropic 循环 structuredContent 优先发回语义）
   if (Array.isArray(part.resultStructured) && part.resultStructured.length > 0) {
@@ -115,8 +116,11 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
       value: part.resultStructured.map(contentBlockFromStructured),
     };
   }
-  // info edit 回执剥离展示用 diff 围栏（渲染层从落库全文提取，LLM 回放不携带）
-  return { type: 'text', value: stripEditResultDiffFence(part.result) };
+  // info edit 回执剥离展示用 diff 围栏与历史渲染尾注（渲染层从落库全文提取，LLM 回放不携带）
+  return {
+    type: 'text',
+    value: stripToolRenderDetailsMarker(stripEditResultDiffFence(part.result)),
+  };
 }
 
 /** 结构化（或纯文本）助手内容 → ModelMessage 数组 */export function buildAssistantModelMessages(

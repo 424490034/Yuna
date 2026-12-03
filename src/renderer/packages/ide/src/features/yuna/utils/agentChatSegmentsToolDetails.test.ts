@@ -151,3 +151,85 @@ describe('结构化消息路径', () => {
 		expectNoMarker(segments);
 	});
 });
+
+describe('结构化 renderDetails 字段（新通道）', () => {
+	/** 构造带 renderDetails 字段的结构化助手载荷 */
+	function structuredPayloadWithDetails(part: Record<string, unknown>): string {
+		return JSON.stringify({
+			_asyncAssistant: 1,
+			v: 1,
+			parts: [{ type: 'tool', toolUseId: 't1', ...part }],
+		});
+	}
+
+	it('edit checkoutNotice 从 renderDetails 渲染且结果文本保持干净', () => {
+		const segments = segmentAssistantContentUnified(
+			structuredPayloadWithDetails({
+				name: 'edit',
+				args: { path: 'src/a.ts' },
+				result: 'Updated src/a.ts',
+				success: true,
+				renderDetails: { checkoutNotice: 'Edited worktree: feature (session: main)' },
+			}),
+			{ t: defaultT },
+		);
+		expect(activityTexts(segments).some((text) => text.includes('Edited worktree: feature'))).toBe(true);
+		expectNoMarker(segments);
+	});
+
+	it('bash access/changes 从 renderDetails 渲染影响行与文件卡', () => {
+		const segments = segmentAssistantContentUnified(
+			structuredPayloadWithDetails({
+				name: 'bash',
+				args: { command: 'cargo build' },
+				result: 'ran cargo build',
+				success: true,
+				renderDetails: {
+					access: 'execute',
+					changes: [{ path: 'src/a.ts', additions: 1, deletions: 0, diff: '@@ -1 +1,2 @@\n+a' }],
+				},
+			}),
+			{ t: defaultT },
+		);
+		expect(activityTexts(segments).some((text) => text.includes('执行'))).toBe(true);
+		expect(
+			segments.some(
+				(segment) => segment.type === 'file_edit' && segment.path === 'src/a.ts',
+			),
+		).toBe(true);
+		expectNoMarker(segments);
+	});
+
+	it('无 renderDetails 且无旧尾注时零变化', () => {
+		const segments = segmentAssistantContentUnified(
+			structuredPayloadWithDetails({
+				name: 'bash',
+				args: { command: 'ls' },
+				result: 'ok',
+				success: true,
+			}),
+			{ t: defaultT },
+		);
+		expect(segments.some((segment) => segment.type === 'file_edit')).toBe(false);
+		const texts = activityTexts(segments);
+		expect(texts).toHaveLength(1);
+		expect(texts[0]).not.toContain('影响范围');
+	});
+
+	it('历史消息旧尾注仍可解码展示', () => {
+		const result = withToolRenderDetails('Updated src/a.ts', {
+			checkoutNotice: 'Legacy checkout notice',
+		});
+		const segments = segmentAssistantContentUnified(
+			structuredPayloadWithDetails({
+				name: 'edit',
+				args: { path: 'src/a.ts' },
+				result,
+				success: true,
+			}),
+			{ t: defaultT },
+		);
+		expect(activityTexts(segments).some((text) => text.includes('Legacy checkout notice'))).toBe(true);
+		expectNoMarker(segments);
+	});
+});

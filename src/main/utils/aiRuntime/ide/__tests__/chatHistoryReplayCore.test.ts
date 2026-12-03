@@ -5,6 +5,7 @@ import {
   INTERRUPTED_TOOL_RESULT,
 } from '../chat/chatHistoryReplayCore';
 import { stringifyAgentAssistantPayload } from '../chat/structuredAssistantCore';
+import { encodeToolRenderDetailsMarker } from '../../../../../shared/ide/toolRenderDetails';
 import type { ModelMessage } from 'ai';
 
 describe('chatHistoryReplayCore', () => {
@@ -48,6 +49,29 @@ describe('chatHistoryReplayCore', () => {
     const msgs = buildAssistantModelMessages(raw);
     const results = msgs[1].content as Array<Record<string, unknown>>;
     expect(results[0].output).toEqual({ type: 'error-text', value: 'permission denied' });
+  });
+
+  it('历史渲染尾注在模型回放前剥离', () => {
+    const marker = encodeToolRenderDetailsMarker({
+      checkoutNotice: 'Edited worktree: feature (session: main)',
+    });
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        {
+          type: 'tool',
+          toolUseId: 'c5',
+          name: 'edit',
+          args: {},
+          result: `Updated a.ts${marker}`,
+          success: true,
+        },
+      ],
+    });
+    const msgs = buildAssistantModelMessages(raw);
+    const results = msgs[1].content as Array<Record<string, unknown>>;
+    expect(results[0].output).toEqual({ type: 'text', value: 'Updated a.ts' });
   });
 
   it('成功工具（success true）回放为 text 输出', () => {
