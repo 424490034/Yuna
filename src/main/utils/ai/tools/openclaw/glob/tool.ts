@@ -7,6 +7,10 @@ import { aiLogger } from '../../../../logger';
 import { resolvePath } from '../utils/workspace';
 import { toFileRefText } from '../utils/fileRef';
 import { assertSafeGlobPattern } from './patternGuard';
+import { globCandidateCap } from './candidateCap';
+import { tryNativeGlob } from './nativeRunner';
+
+export { globCandidateCap };
 
 /**
  * Glob 工具参数 Schema
@@ -41,16 +45,6 @@ interface FileInfo {
 
 /** 单次 stat 并发批大小（防句柄风暴，保持 IO 吞吐） */
 const STAT_BATCH_SIZE = 32;
-
-/**
- * glob 候选硬上限：全量 stat/排序前先截候选（防万级候选的全量 stat 卡顿）。
- * 未超上限时保持全量排序语义；total/truncated 仍按 globby 全量数计算。
- * @param limit 模型请求的返回上限
- * @returns 候选硬上限（至少 2000）
- */
-export function globCandidateCap(limit: number): number {
-  return Math.max(limit * 10, 2000);
-}
 
 /**
  * OpenClaw Glob 工具
@@ -101,6 +95,12 @@ export const openclawGlobTool: AnyAgentTool<GlobToolParams> = {
       assertSafeGlobPattern(pattern);
       for (const item of ignore ?? []) {
         assertSafeGlobPattern(item);
+      }
+
+      // info 原生优先：不适用（extglob/开关关闭/失败）时回退 globby
+      const nativeResult = await tryNativeGlob(params, workingDir);
+      if (nativeResult) {
+        return nativeResult;
       }
 
       // 执行 glob 搜索

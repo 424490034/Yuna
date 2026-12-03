@@ -6,7 +6,7 @@
  * selectiveAttributionClassifyCore。
  */
 
-import { diffArrays } from 'diff';
+import { computeLineRuns } from '../../../native/nativeDiffBridge';
 import { cancelReinsertions, type Item } from './selectiveAttributionItemsCore';
 
 /** 文件首条记录前已存在的行 */
@@ -100,8 +100,8 @@ export function changedRegions(a: readonly string[], b: readonly string[]): Regi
 	let i = 0;
 	let j = 0;
 	let open: Region | undefined;
-	for (const run of diffArrays([...a], [...b])) {
-		const count = run.value.length;
+	for (const run of computeLineRuns(a, b)) {
+		const count = run.count;
 		if (!run.added && !run.removed) {
 			if (open) {
 				regions.push(open);

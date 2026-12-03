@@ -6,6 +6,7 @@ import { aiLogger } from '../../../../logger';
 import { resolvePath } from '../utils/workspace';
 import { toFileRefText } from '../utils/fileRef';
 import { createGitignoreCascade, fsGitignoreIo } from '../../../../gitignoreCascadeCore';
+import { tryNativeGrep } from './nativeRunner';
 
 /**
  * 输出模式列表
@@ -177,6 +178,12 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
     );
 
     try {
+      // info 原生优先：invertMatch/开关关闭/失败时回退旧递归实现
+      const nativeResult = await tryNativeGrep(params, workingPath);
+      if (nativeResult) {
+        return nativeResult;
+      }
+
       // 构建正则表达式
       const flags: string[] = [];
       if (ignoreCase) {

@@ -122,6 +122,15 @@ const loadAsyncWindowGroup = async () => {
   };
 };
 
+// info 加载 pi-natives 原生 diff/token 组处理器
+const loadPiNativesGroup = async () => {
+  const module = await import('./ai/piNatives');
+
+  return {
+    ...module.default,
+  };
+};
+
 // info 重路由组定义
 export const lazyRouterGroups: LazyRouterGroup[] = [
   {
@@ -157,5 +166,10 @@ export const lazyRouterGroups: LazyRouterGroup[] = [
     name: 'asyncWindow',
     matchKey: (key) => key.startsWith('YunaWindow'),
     load: loadAsyncWindowGroup,
+  },
+  {
+    name: 'piNatives',
+    matchKey: (key) => key.startsWith('PiNatives'),
+    load: loadPiNativesGroup,
   },
 ];
