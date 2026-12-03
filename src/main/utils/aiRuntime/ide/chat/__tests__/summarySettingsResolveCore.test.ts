@@ -2,7 +2,10 @@
  * summarySettingsResolveCore 测试 —— 显式摘要输出预算读取
  * 覆盖正式根级键、agent 嵌套键、旧扁平键与 0/非法值自动语义
  */
-import { resolveSummaryMaxTokensSetting } from '../summarySettingsResolveCore';
+import {
+  resolveCompactionReserveTokensSetting,
+  resolveSummaryMaxTokensSetting,
+} from '../summarySettingsResolveCore';
 
 describe('resolveSummaryMaxTokensSetting', () => {
   it('优先读取正式根级 compaction.summaryMaxTokens', () => {
@@ -56,5 +59,39 @@ describe('resolveSummaryMaxTokensSetting', () => {
         compaction: { summaryMaxTokens: 8_192.9 },
       }),
     ).toBe(8_192);
+  });
+});
+
+describe('resolveCompactionReserveTokensSetting', () => {
+  it('优先读取正式根级 compaction.reserveTokens', () => {
+    expect(
+      resolveCompactionReserveTokensSetting({
+        compaction: { reserveTokens: 40_000 },
+        agent: { compaction: { reserveTokens: 30_000 }, reserveTokens: 20_000 },
+      }),
+    ).toBe(40_000);
+  });
+
+  it('兼容 agent.compaction.reserveTokens 与旧扁平键 agent.reserveTokens', () => {
+    expect(
+      resolveCompactionReserveTokensSetting({
+        agent: { compaction: { reserveTokens: 30_000 } },
+      }),
+    ).toBe(30_000);
+    expect(
+      resolveCompactionReserveTokensSetting({ agent: { reserveTokens: 20_000 } }),
+    ).toBe(20_000);
+  });
+
+  it('0 / 缺省 / 非法值视为自动（undefined）', () => {
+    expect(resolveCompactionReserveTokensSetting({})).toBeUndefined();
+    expect(
+      resolveCompactionReserveTokensSetting({ compaction: { reserveTokens: 0 } }),
+    ).toBeUndefined();
+    expect(
+      resolveCompactionReserveTokensSetting({
+        compaction: { reserveTokens: Number.NaN },
+      }),
+    ).toBeUndefined();
   });
 });

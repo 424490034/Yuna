@@ -198,7 +198,6 @@ function buildImageSpillHandler(threadId: string, workspaceRoot?: string): Struc
 import {
 	clampIdeMaxOutputTokens,
 	DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
-	DEFAULT_RESERVE_TOKENS,
 } from '../../../../../shared/ai/ideContextWindow';
 import { preprocessImageForSend } from './imagePreprocessCore';
 import {
@@ -1058,9 +1057,15 @@ import { preserveSummaryAnchors, resolveSummaryText } from './summaryCompletenes
 // info 摘要分窗折叠主链：按消息边界逐窗摘要，上一窗真实产出作为下一窗输入
 import { foldSummaryWindows } from './summaryFoldCore';
 // info 超大单条按 token 预算裁剪（折叠窗口溢出时的单条兜底）
-import { clampSummaryTextToTokenBudget } from './summaryWindowBudgetCore';
-// info 摘要输出预算设置读取（兼容正式 id / agent 嵌套 / 旧扁平键）
-import { resolveSummaryMaxTokensSetting } from './summarySettingsResolveCore';
+import {
+  clampSummaryTextToTokenBudget,
+  resolveSummaryReserveTokens,
+} from './summaryWindowBudgetCore';
+// info 摘要预算设置读取（兼容正式 id / agent 嵌套 / 旧扁平键）
+import {
+  resolveCompactionReserveTokensSetting,
+  resolveSummaryMaxTokensSetting,
+} from './summarySettingsResolveCore';
 // info 阈值压缩统一预闸：固定上下文超恢复带与上轮未降两条抑制路径（后者命中即一次性消费）
 import { evaluateThresholdCompactionGateAndConsume } from './thresholdCompactionGateCore';
 // info 线程级容量受限注册表：压缩残余与死路告警去重共用 FIFO 上限，线程删除时回收
@@ -3174,7 +3179,7 @@ async function classifyAutoThinkingLevelViaLlm(
   return level;
 }
 
-/** 摘要分窗折叠预算（主链透传；缺省 reserve 为 16384） */
+/** 摘要分窗折叠预算（主链透传） */
 interface SummaryFoldBudget {
   /** 摘要模型上下文窗口（非正由预算核心按 200k 兜底） */
   contextWindowTokens: number;
@@ -3184,6 +3189,14 @@ interface SummaryFoldBudget {
   configuredSummaryMaxTokens?: number;
   /** 摘要模型输出硬上限 */
   modelMaxOutputTokens?: number;
+}
+
+/** 摘要模型窗口/输出预算（与主模型区分） */
+export interface SummaryModelBudget {
+  /** 摘要模型上下文窗口 */
+  contextWindowTokens: number;
+  /** 摘要模型输出上限 */
+  maxOutputTokens?: number;
 }
 
 /** 单窗摘要请求模型输入 */
@@ -3207,19 +3220,88 @@ function isSummaryFoldEnabled(): boolean {
 }
 
 /**
- * 解析摘要折叠预算：显式 summaryMaxTokens 优先，缺省 reserve 按 16384。
+ * 解析摘要模型窗口与输出上限：摘要模型与主模型相同则复用主模型预算（零漂移）。
  *
- * @param params 窗口与输出上限
+ * @param params 摘要配置与主模型参照
+ * @returns 摘要模型预算
+ */
+function resolveSummaryModelBudget(params: {
+  summaryConfig: AIAssistantRuntimeConfig;
+  threadId?: string;
+  mainModelId?: string;
+  mainContextWindowTokens?: number;
+  mainMaxOutputTokens?: number;
+}): SummaryModelBudget {
+  const mainWindow =
+    typeof params.mainContextWindowTokens === 'number' &&
+    params.mainContextWindowTokens > 0
+      ? params.mainContextWindowTokens
+      : undefined;
+  // info 摘要模型与主模型相同：直接复用主模型窗口/输出，保证零漂移
+  if (
+    params.mainModelId !== undefined &&
+    params.summaryConfig.modelId === params.mainModelId &&
+    mainWindow !== undefined
+  ) {
+    return {
+      contextWindowTokens: mainWindow,
+      ...(typeof params.mainMaxOutputTokens === 'number' &&
+      params.mainMaxOutputTokens > 0
+        ? { maxOutputTokens: Math.floor(params.mainMaxOutputTokens) }
+        : {}),
+    };
+  }
+  const resolution = resolveIdeModelRuntimeConfig(
+    params.summaryConfig.modelId,
+    params.threadId,
+    undefined,
+    'summary',
+  );
+  if (resolution.ok) {
+    const window =
+      typeof resolution.contextWindowTokens === 'number' &&
+      resolution.contextWindowTokens > 0
+        ? resolution.contextWindowTokens
+        : (resolveModelContextWindow(params.summaryConfig.modelId, undefined) ??
+          DEFAULT_CONTEXT_WINDOW_TOKENS);
+    return {
+      contextWindowTokens: window,
+      ...(typeof resolution.maxOutputTokens === 'number' &&
+      resolution.maxOutputTokens > 0
+        ? { maxOutputTokens: Math.floor(resolution.maxOutputTokens) }
+        : {}),
+    };
+  }
+  return {
+    contextWindowTokens:
+      resolveModelContextWindow(params.summaryConfig.modelId, undefined) ??
+      DEFAULT_CONTEXT_WINDOW_TOKENS,
+  };
+}
+
+/**
+ * 解析摘要折叠预算：有效预留 = max(15% 有效窗口, configuredReserve ?? 16384)，
+ * 显式 summaryMaxTokens 优先。
+ *
+ * @param params 摘要模型窗口与输出上限
  * @returns 折叠预算
  */
-function resolveSummaryFoldBudget(params: {
-  contextWindowTokens: number;
-  maxOutputTokens?: number;
-}): SummaryFoldBudget {
-  const configured = resolveSummaryMaxTokensSetting(readIdeSettingsRootSnapshot());
+function resolveSummaryFoldBudget(params: SummaryModelBudget): SummaryFoldBudget {
+  const root = readIdeSettingsRootSnapshot();
+  const configured = resolveSummaryMaxTokensSetting(root);
+  const configuredReserve = resolveCompactionReserveTokensSetting(root);
+  const reserveTokens = resolveSummaryReserveTokens({
+    contextWindowTokens: params.contextWindowTokens,
+    ...(typeof params.maxOutputTokens === 'number'
+      ? { maxOutputTokens: params.maxOutputTokens }
+      : {}),
+    ...(configuredReserve !== undefined
+      ? { configuredReserveTokens: configuredReserve }
+      : {}),
+  });
   return {
     contextWindowTokens: params.contextWindowTokens,
-    reserveTokens: DEFAULT_RESERVE_TOKENS,
+    reserveTokens,
     ...(configured !== undefined
       ? { configuredSummaryMaxTokens: configured }
       : {}),
@@ -4349,6 +4431,8 @@ export async function compactHistoryForModelSend(
   methodOrderOverride?: readonly IdeCompactionMethod[],
   /** 手动 /compact focus 指令（注入摘要 prompt，并跳过缓存摘要复用） */
   summaryInstructions?: string,
+  /** 摘要模型预算覆盖（摘要模型窗口/输出；缺省按摘要配置内部解析） */
+  summaryModelBudgetOverride?: SummaryModelBudget,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
@@ -4420,10 +4504,18 @@ export async function compactHistoryForModelSend(
     ...(config.vendorId ? { vendorId: config.vendorId } : {}),
   };
   // info 摘要分窗折叠预算：显式 summaryMaxTokens 优先，缺省按 OMP 默认 reserve 推导
-  const summaryFoldBudget = resolveSummaryFoldBudget({
-    contextWindowTokens,
-    ...(typeof maxOutputTokens === 'number' ? { maxOutputTokens } : {}),
-  });
+  const summaryModelBudget =
+    summaryModelBudgetOverride ??
+    resolveSummaryModelBudget({
+      summaryConfig: config,
+      ...(threadId ? { threadId } : {}),
+      ...(readerModelId ? { mainModelId: readerModelId } : {}),
+      mainContextWindowTokens: contextWindowTokens,
+      ...(typeof maxOutputTokens === 'number'
+        ? { mainMaxOutputTokens: maxOutputTokens }
+        : {}),
+    });
+  const summaryFoldBudget = resolveSummaryFoldBudget(summaryModelBudget);
   // info 进程内归档与当前摘要不一致时先失效（摘要重建/回退/budget 裁剪后不得复用旧归档）
   if (threadId) {
     const existingSnapcompact = snapcompactStateByThread.get(threadId);
@@ -19918,15 +20010,19 @@ function resolveIdeEntryRuntimeConfig(
 export interface IdeThreadModelRuntime {
   /** 摘要角色模型配置（设置页 roleModels.summary 未配置时回退主模型 config） */
   summaryConfig: AIAssistantRuntimeConfig;
-  /** 上下文窗口（token；含 env/[1m]/用户手填/家族启发式/缺省 200k 全链路解析） */
+  /** 主模型上下文窗口（token） */
   contextWindowTokens: number;
-  /** 输出上限（token；未配置时服务层缺省） */
+  /** 主模型输出上限（token；未配置时服务层缺省） */
   maxOutputTokens?: number;
+  /** 摘要模型上下文窗口（token；与主模型相同或解析失败时回退主模型窗口） */
+  summaryContextWindowTokens: number;
+  /** 摘要模型输出上限（token；与主模型相同或解析失败时回退主模型输出） */
+  summaryMaxOutputTokens?: number;
 }
 
 /**
  * 解析线程模型运行参数（/compact 命令复用同一解析链）：
- * 摘要 config + 上下文窗口 + 输出上限；解析失败返回错误文案（调用方按失败通知处理）
+ * 主模型 + 摘要模型 config/窗口/输出上限；解析失败返回错误文案（调用方按失败通知处理）
  */
 export function resolveIdeThreadModelRuntime(
   threadId: string,
@@ -19943,13 +20039,28 @@ export function resolveIdeThreadModelRuntime(
       ? resolution.contextWindowTokens
       : (resolveModelContextWindow(resolution.config.modelId, undefined) ??
         DEFAULT_CONTEXT_WINDOW_TOKENS);
+  const summaryConfig =
+    resolveIdeAuxiliaryModelConfig('summary', threadId) ?? resolution.config;
+  // info 摘要模型预算与主模型区分：同模型直接复用主模型，保证零漂移
+  const summaryModelBudget = resolveSummaryModelBudget({
+    summaryConfig,
+    threadId,
+    mainModelId: resolution.config.modelId,
+    mainContextWindowTokens: contextWindowTokens,
+    ...(typeof resolution.maxOutputTokens === 'number'
+      ? { mainMaxOutputTokens: resolution.maxOutputTokens }
+      : {}),
+  });
   return {
     ok: true,
     runtime: {
-      summaryConfig:
-        resolveIdeAuxiliaryModelConfig('summary', threadId) ?? resolution.config,
+      summaryConfig,
       contextWindowTokens,
       maxOutputTokens: resolution.maxOutputTokens,
+      summaryContextWindowTokens: summaryModelBudget.contextWindowTokens,
+      ...(summaryModelBudget.maxOutputTokens !== undefined
+        ? { summaryMaxOutputTokens: summaryModelBudget.maxOutputTokens }
+        : {}),
     },
   };
 }
@@ -22249,6 +22360,18 @@ export async function runIdeChatTurn(
     const maxOutputTokens = threadRuntime.ok
       ? threadRuntime.runtime.maxOutputTokens
       : resolution.maxOutputTokens;
+    // info 摘要模型窗口/输出与主模型区分；摘要模型与主模型相同则直接复用主模型预算
+    const summaryModelBudget: SummaryModelBudget = threadRuntime.ok
+      ? {
+          contextWindowTokens: threadRuntime.runtime.summaryContextWindowTokens,
+          ...(threadRuntime.runtime.summaryMaxOutputTokens !== undefined
+            ? { maxOutputTokens: threadRuntime.runtime.summaryMaxOutputTokens }
+            : {}),
+        }
+      : {
+          contextWindowTokens,
+          ...(typeof maxOutputTokens === 'number' ? { maxOutputTokens } : {}),
+        };
     // info 轮次预处理：技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文（基于末条用户文本）
     const lastUserText =
       [...history].reverse().find((h) => h.role === 'user')?.content ??
@@ -23097,6 +23220,10 @@ export async function runIdeChatTurn(
       effectiveThresholdTokens,
       threadId,
       resolution.config.modelId,
+      // info 摘要模型预算：已解析的摘要窗口/输出优先，内部缺省再按摘要配置解析
+      undefined,
+      undefined,
+      summaryModelBudget,
     );
     const compactedHistory = compacted.items;
     // info 人设世界书：按 ST 语义扫描最近消息，命中内容并入轮次上下文；atDepth 条目插入历史
@@ -27589,10 +27716,17 @@ export async function runIdeChatTurn(
           undefined,
           undefined,
           undefined,
-          resolveSummaryFoldBudget({
-            contextWindowTokens,
-            ...(typeof maxOutputTokens === 'number' ? { maxOutputTokens } : {}),
-          }),
+          resolveSummaryFoldBudget(
+            resolveSummaryModelBudget({
+              summaryConfig,
+              ...(threadId ? { threadId } : {}),
+              mainModelId: resolution.config.modelId,
+              mainContextWindowTokens: contextWindowTokens,
+              ...(typeof maxOutputTokens === 'number'
+                ? { mainMaxOutputTokens: maxOutputTokens }
+                : {}),
+            }),
+          ),
         )
           .then((generated) => {
             // info 失败兜底文本不持久化为跨轮摘要（与轮内压缩同语义）
