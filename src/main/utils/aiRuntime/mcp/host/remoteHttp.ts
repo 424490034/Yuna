@@ -36,6 +36,22 @@ const SESSION_DELETE_TIMEOUT_MS = 5000;
 // info Streamable HTTP 的两种代际
 export type HttpUpstreamMode = 'modern' | 'legacy';
 
+// info GET 监听响应判定入参
+export interface SseListenerResponseShape {
+  ok: boolean;
+  hasBody: boolean;
+  contentType: string;
+}
+
+// info GET 监听响应判定结果：listen 建立监听，drop 仅丢弃监听器
+export type SseListenerOutcome = 'listen' | 'drop';
+
+// info 只有成功、有 body 且为事件流的 GET 才建立监听；会话可用性不由此决定
+export function resolveSseListenerOutcome(input: SseListenerResponseShape): SseListenerOutcome {
+  if (!input.ok || !input.hasBody) return 'drop';
+  return input.contentType.includes('text/event-stream') ? 'listen' : 'drop';
+}
+
 // info 一个可用 fetch 的 POST/GET/DELETE 形状
 interface HttpInit {
   method: 'GET' | 'POST' | 'DELETE';
@@ -57,7 +73,6 @@ export class HttpUpstream implements McpUpstream {
   #protocolVersion: string | undefined;
   #lastId = 0;
   #connected = false;
-  #closing = false;
   #exitSettled = false;
   readonly #exitPromise: Promise<McpUpstreamExit>;
   #resolveExit: (exit: McpUpstreamExit) => void = () => undefined;
@@ -97,7 +112,6 @@ export class HttpUpstream implements McpUpstream {
     if (this.#closePromise) await this.#closePromise;
     if (this.#lifecycle.signal.aborted) this.#lifecycle = new AbortController();
     this.#closePromise = undefined;
-    this.#closing = false;
     this.#connected = true;
   }
 
@@ -308,19 +322,22 @@ export class HttpUpstream implements McpUpstream {
     this.#readListener(response, connection);
   }
 
-  // info 后台读取 GET 监听；结束视为会话消失
+  // info 后台读取 GET 监听；监听建立失败或流自然结束都只丢弃监听器
+  // info 会话丢失以上一次携带 session id 的 POST 收到 404 为准，避免服务端滚动重启误判断线
   #readListener(response: Response, connection: AbortController): void {
-    if (!response.ok || !response.body) {
-      void response.body?.cancel().catch(() => undefined);
+    const body = response.body;
+    const outcome = resolveSseListenerOutcome({
+      ok: response.ok,
+      hasBody: body !== null,
+      contentType: response.headers.get('Content-Type') ?? '',
+    });
+    if (outcome === 'drop' || !body) {
+      void body?.cancel().catch(() => undefined);
       if (this.#sseConnection === connection) this.#sseConnection = undefined;
       return;
     }
-    const task = this.#listenLoop(response.body, connection).finally(() => {
+    const task = this.#listenLoop(body, connection).finally(() => {
       if (this.#sseConnection === connection) this.#sseConnection = undefined;
-      if (this.#connected && !this.#closing) {
-        this.#connected = false;
-        this.#settleExit();
-      }
     });
     this.#trackDrain(task);
   }
@@ -413,7 +430,6 @@ export class HttpUpstream implements McpUpstream {
 
   // info 中止在途请求、结束 legacy 会话并结算退出
   async #closeTransport(): Promise<void> {
-    this.#closing = true;
     this.#connected = false;
     const reason = new Error('MCP HTTP transport closed');
     this.#lifecycle.abort(reason);

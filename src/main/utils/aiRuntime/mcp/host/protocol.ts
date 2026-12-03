@@ -53,7 +53,13 @@ export const MCPMeta = {
 export const MCP_CLIENT_INFO = { name: 'yuna-mcp-host', version: '1.0.0' };
 
 // info 客户端能力：只回答 roots/list
-export const MCP_CLIENT_CAPABILITIES = { roots: {} };
+export const MCP_CLIENT_CAPABILITIES: Record<string, unknown> = { roots: {} };
+
+// info 客户端能力：在 roots 基础上声明 form 模式的 elicitation/create
+export const MCP_ELICITING_CLIENT_CAPABILITIES: Record<string, unknown> = {
+  roots: {},
+  elicitation: { form: {} },
+};
 
 // info 可缓存方法集合
 const CACHEABLE_METHODS: Record<string, true> = {
@@ -70,19 +76,41 @@ export function isCacheableMethod(method: string): boolean {
   return Object.hasOwn(CACHEABLE_METHODS, method);
 }
 
-// info 每次请求必须携带的 `_meta`
-export function requestMeta(): Record<string, unknown> {
+// info 每次请求必须携带的 `_meta`；能力默认沿用只回答 roots 的旧行为
+export function requestMeta(
+  capabilities: Record<string, unknown> = MCP_CLIENT_CAPABILITIES,
+): Record<string, unknown> {
   return {
     [MCPMeta.protocolVersion]: MCP_PROTOCOL_VERSION,
-    [MCPMeta.clientCapabilities]: MCP_CLIENT_CAPABILITIES,
+    [MCPMeta.clientCapabilities]: capabilities,
     [MCPMeta.clientInfo]: MCP_CLIENT_INFO,
   };
 }
 
 // info 合并调用方 `_meta` 与必带请求元数据（不修改入参）
-export function withRequestMeta(params: Record<string, unknown> | undefined): Record<string, unknown> {
+export function withRequestMeta(
+  params: Record<string, unknown> | undefined,
+  capabilities: Record<string, unknown> = MCP_CLIENT_CAPABILITIES,
+): Record<string, unknown> {
   const callerMeta = isRecord(params?._meta) ? params._meta : undefined;
-  return { ...params, _meta: { ...callerMeta, ...requestMeta() } };
+  return { ...params, _meta: { ...callerMeta, ...requestMeta(capabilities) } };
+}
+
+// info 读取请求 `_meta` 中声明的客户端能力
+function clientCapabilitiesOf(meta: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(meta)) return undefined;
+  const capabilities = meta[MCPMeta.clientCapabilities];
+  return isRecord(capabilities) ? capabilities : undefined;
+}
+
+// info 请求是否声明了 elicitation 能力
+export function hasElicitationCapability(meta: unknown): boolean {
+  return clientCapabilitiesOf(meta)?.elicitation !== undefined;
+}
+
+// info 能力摘要：用于把能力维度加入缓存键
+export function clientCapabilitiesKeyOf(meta: unknown): 'roots' | 'roots+elicitation' {
+  return hasElicitationCapability(meta) ? 'roots+elicitation' : 'roots';
 }
 
 // info 结果类型

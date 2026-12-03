@@ -6,6 +6,9 @@
 
 import {
   activeCalls,
+  assignEntryId,
+  deleteEntryId,
+  deleteServerEntryIds,
   ensureOwners,
   ensureScoped,
   pickOwner,
@@ -63,6 +66,7 @@ export function removeServer(
   state.scoped.delete(serverName);
   state.calls.delete(serverName);
   state.owners.delete(serverName);
+  deleteServerEntryIds(state, serverName);
   // 标记删除，阻止迟到的调用结束把服务器写回目录
   state.removedServers.add(serverName);
   changes.push(
@@ -118,11 +122,13 @@ export function updateServer(
     }
     // 窗口内新增只归属最早开始的调用，避免重叠窗口互相可见
     table.set(toolName, new Set());
+    assignEntryId(state, serverName, toolName);
     owners.set(toolName, (pickOwner(calls, toolName) ?? calls[0]).id);
   }
   for (const toolName of removed) {
     table.delete(toolName);
     owners.delete(toolName);
+    deleteEntryId(state, serverName, toolName);
   }
   if (table.size === 0) state.scoped.delete(serverName);
   pruneOwners(state, serverName);
@@ -169,6 +175,7 @@ export function finishCall(
     }
     if (previous.has(toolName)) continue;
     table.set(toolName, new Set());
+    assignEntryId(state, serverName, toolName);
     owners.set(toolName, (pickOwner(calls, toolName) ?? call).id);
   }
   const granted: string[] = [];
@@ -177,6 +184,7 @@ export function finishCall(
     if (!nextTools.has(toolName)) {
       table.delete(toolName);
       owners.delete(toolName);
+      deleteEntryId(state, serverName, toolName);
       continue;
     }
     if (!canGrant) continue;

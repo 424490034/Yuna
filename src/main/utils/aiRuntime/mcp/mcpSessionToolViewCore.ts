@@ -16,6 +16,7 @@ import { sweepExpiredCalls } from './mcpSessionToolViewLease';
 import {
   closeSessionState,
   createViewState,
+  grantSessionState,
   openSessionState,
   touchSession,
   type McpViewState,
@@ -27,6 +28,7 @@ import {
   type McpSessionToolViewStore,
   type McpToolCallBeginInput,
   type McpToolCallEndInput,
+  type McpToolGrant,
   type McpToolViewChangeRecord,
   type McpVisibleToolRef,
 } from './mcpSessionToolViewTypes';
@@ -49,8 +51,16 @@ export function createMcpSessionToolViewStore(
       seedSession(state, input.sessionId, input.seedSessionId);
     },
 
-    closeSession(sessionKey: string): void {
-      closeSessionState(state, sessionKey);
+    closeSession(sessionKey: string): McpToolGrant[] {
+      return closeSessionState(state, sessionKey);
+    },
+
+    grantSession(sessionKey: string, grants: readonly McpToolGrant[]): McpToolGrant[] {
+      return grantSessionState(state, sessionKey, grants);
+    },
+
+    getIssuer(): string {
+      return state.issuer;
     },
 
     syncCatalog(entries: readonly McpServerToolCatalogEntry[]): McpToolViewChangeRecord[] {
