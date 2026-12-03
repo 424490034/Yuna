@@ -66,10 +66,19 @@ export function isFresh(entry: McpCacheEntry, now = Date.now()): boolean {
 }
 
 // info 请求参数缓存键：只保留影响结果的字段（`_meta` 按调用方隔离，不参与）
-export function cacheParamsKey(params: Record<string, unknown> | undefined): string {
-  if (!params) return '{}';
+// info capabilitiesKey 非默认时追加到键尾，避免不同能力声明的请求共享缓存
+export function cacheParamsKey(
+  params: Record<string, unknown> | undefined,
+  capabilitiesKey?: string,
+): string {
+  const base = params ? stableStringify(stripMeta(params)) : '{}';
+  return capabilitiesKey && capabilitiesKey !== 'roots' ? `${base}\u0000${capabilitiesKey}` : base;
+}
+
+// info 去掉 `_meta`（缓存键只关心影响结果的业务参数）
+function stripMeta(params: Record<string, unknown>): Record<string, unknown> {
   const { _meta: _ignored, ...rest } = params;
-  return stableStringify(rest);
+  return rest;
 }
 
 // info 校验落盘结果

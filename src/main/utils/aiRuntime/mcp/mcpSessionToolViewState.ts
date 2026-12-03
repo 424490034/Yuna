@@ -9,6 +9,7 @@ import {
   DEFAULT_MCP_VIEW_CHANGE_LIMIT,
   DEFAULT_MCP_VIEW_SESSION_LIMIT,
   type McpSessionToolViewOptions,
+  type McpToolGrant,
   type McpToolViewChangeRecord,
   type McpToolViewChangeSource,
 } from './mcpSessionToolViewTypes';
@@ -37,6 +38,8 @@ export interface McpViewState {
   readonly calls: Map<string, McpCallRecord[]>;
   /** 服务器 → 工具名 → 归属调用标识 */
   readonly owners: Map<string, Map<string, number>>;
+  /** 服务器 → 工具名 → 作用域 entry 标识（用于授权重放校验） */
+  readonly entryIds: Map<string, Map<string, number>>;
   /** 已删除服务器标记，阻止迟到的调用结束复活 */
   readonly removedServers: Set<string>;
   /** 变更记录 */
@@ -51,6 +54,15 @@ export interface McpViewState {
   readonly callLeaseMs: number;
   /** 下一个调用标识 */
   nextCallId: number;
+  /** 下一个作用域 entry 标识 */
+  nextEntryId: number;
+  /** 视图 issuer：跨 store/进程区分授权来源 */
+  readonly issuer: string;
+}
+
+/** 生成默认 issuer */
+function createIssuer(): string {
+  return `mcp-view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /** 追加变更记录的参数 */
@@ -75,6 +87,7 @@ export function createViewState(options: McpSessionToolViewOptions = {}): McpVie
     sessions: new Map(),
     calls: new Map(),
     owners: new Map(),
+    entryIds: new Map(),
     removedServers: new Set(),
     records: [],
     now: options.now ?? Date.now,
@@ -82,6 +95,8 @@ export function createViewState(options: McpSessionToolViewOptions = {}): McpVie
     maxSessions: Math.max(1, options.maxSessions ?? DEFAULT_MCP_VIEW_SESSION_LIMIT),
     callLeaseMs: Math.max(1, options.callLeaseMs ?? DEFAULT_MCP_VIEW_CALL_LEASE_MS),
     nextCallId: 1,
+    nextEntryId: 1,
+    issuer: options.issuer ?? createIssuer(),
   };
 }
 
@@ -127,6 +142,38 @@ export function ensureOwners(
   const created = new Map<string, number>();
   state.owners.set(serverName, created);
   return created;
+}
+
+/** 读取或分配工具作用域 entry 标识 */
+export function assignEntryId(state: McpViewState, serverName: string, toolName: string): number {
+  let table = state.entryIds.get(serverName);
+  if (!table) {
+    table = new Map();
+    state.entryIds.set(serverName, table);
+  }
+  const existing = table.get(toolName);
+  if (existing !== undefined) return existing;
+  const id = state.nextEntryId++;
+  table.set(toolName, id);
+  return id;
+}
+
+/** 读取工具作用域 entry 标识 */
+export function entryIdOf(state: McpViewState, serverName: string, toolName: string): number | undefined {
+  return state.entryIds.get(serverName)?.get(toolName);
+}
+
+/** 删除工具作用域 entry 标识（工具被移除或提升为全局后失效） */
+export function deleteEntryId(state: McpViewState, serverName: string, toolName: string): void {
+  const table = state.entryIds.get(serverName);
+  if (!table) return;
+  table.delete(toolName);
+  if (table.size === 0) state.entryIds.delete(serverName);
+}
+
+/** 删除服务器全部工具作用域 entry 标识 */
+export function deleteServerEntryIds(state: McpViewState, serverName: string): void {
+  state.entryIds.delete(serverName);
 }
 
 /** 清理空归属表 */
@@ -196,6 +243,7 @@ export function releaseOwners(
     owners?.delete(toolName);
     if (sessionIds.size === 0) {
       table.delete(toolName);
+      deleteEntryId(state, serverName, toolName);
       promoted.push(toolName);
     }
   }
@@ -203,9 +251,10 @@ export function releaseOwners(
   pruneOwners(state, serverName);
 }
 
-/** 释放会话视图：移除授予、调用记录与失效归属 */
-export function closeSessionState(state: McpViewState, sessionId: string): void {
+/** 释放会话视图：移除授予、调用记录与失效归属，并返回可重放的授权 */
+export function closeSessionState(state: McpViewState, sessionId: string): McpToolGrant[] {
   state.sessions.delete(sessionId);
+  const grants: McpToolGrant[] = [];
   const deadCallIds = new Set<number>();
   for (const [serverName, list] of [...state.calls]) {
     const removed = list.filter((call) => call.sessionId === sessionId);
@@ -216,12 +265,44 @@ export function closeSessionState(state: McpViewState, sessionId: string): void 
     else state.calls.delete(serverName);
   }
   for (const [serverName, table] of [...state.scoped]) {
-    for (const [_toolName, sessionIds] of [...table]) sessionIds.delete(sessionId);
+    for (const [toolName, sessionIds] of [...table]) {
+      if (sessionIds.has(sessionId)) {
+        grants.push({
+          serverName,
+          toolName,
+          entry: assignEntryId(state, serverName, toolName),
+          issuer: state.issuer,
+        });
+      }
+      sessionIds.delete(sessionId);
+    }
     const remaining = state.calls.get(serverName) ?? [];
     const promoted: string[] = [];
     releaseOwners(state, serverName, deadCallIds, remaining, promoted);
     if (table.size === 0) state.scoped.delete(serverName);
   }
+  return grants;
+}
+
+/** 恢复会话授权：只重放 issuer 相同、entry 存在且仍挂作用域的工具 */
+export function grantSessionState(
+  state: McpViewState,
+  sessionId: string,
+  grants: readonly McpToolGrant[],
+): McpToolGrant[] {
+  if (!state.sessions.has(sessionId)) return [];
+  const applied: McpToolGrant[] = [];
+  for (const grant of grants) {
+    if (grant.issuer !== state.issuer) continue;
+    const table = state.scoped.get(grant.serverName);
+    if (!table) continue;
+    const sessionIds = table.get(grant.toolName);
+    if (!sessionIds) continue;
+    if (entryIdOf(state, grant.serverName, grant.toolName) !== grant.entry) continue;
+    sessionIds.add(sessionId);
+    applied.push(grant);
+  }
+  return applied;
 }
 
 /** 淘汰最久未使用的会话直到满足容量上限 */

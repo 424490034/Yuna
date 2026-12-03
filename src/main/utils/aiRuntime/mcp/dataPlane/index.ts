@@ -41,6 +41,11 @@ import {
   legacyListTools,
   legacyReadResource,
 } from './legacyDataPlane';
+import {
+  McpInputRoundLimitError,
+  McpMalformedInputRequiredError,
+  McpUnsupportedInputError,
+} from './mcpMrtrCore';
 import { McpInputRequiredError, type McpDataPlaneCallOptions, type McpSessionContext } from './types';
 
 export { getMcpDataPlaneMode, setMcpDataPlaneMode, resolveDataPlaneDecision, clearDataPlaneDecision };
@@ -63,7 +68,15 @@ export class McpDataPlane {
 
   // info host 失败后回退；MRTR 错误原样上抛，不回退
   #fallback(config: McpServerConfig, error: unknown): void {
-    if (error instanceof McpInputRequiredError) throw error;
+    // info MRTR 相关错误来自 host 协议闭环，不能退回 legacy 重放
+    if (
+      error instanceof McpInputRequiredError ||
+      error instanceof McpUnsupportedInputError ||
+      error instanceof McpMalformedInputRequiredError ||
+      error instanceof McpInputRoundLimitError
+    ) {
+      throw error;
+    }
     const reason = reasonOf(error);
     markHostFailure(config.id, reason);
     aiLogger.warn(`[McpDataPlane] server "${config.name}" host 失败，回退 legacy：${reason}`);

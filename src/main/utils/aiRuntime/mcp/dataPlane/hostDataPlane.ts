@@ -5,7 +5,6 @@ import { isRecord, mcpIdentity, type McpServerSpec } from '../host/contract';
 import { mcpSpecFromConfig } from '../host/bridge';
 import { resolveMcpHostAccess } from '../host/daemon';
 import { McpLink } from '../host/link';
-import { isInputRequiredResult, requestStateOf } from '../host/protocol';
 import type {
   McpCallToolResponse,
   McpContentPart,
@@ -13,8 +12,8 @@ import type {
   McpTool,
   McpToolAnnotations,
 } from '../types';
-import type { McpDataPlaneCallOptions, McpSessionContext } from './types';
-import { McpInputRequiredError } from './types';
+import { requestWithInputs, type McpMrtrRequester } from './mcpMrtrCore';
+import type { McpDataPlaneCallOptions, McpMediaSink, McpSessionContext } from './types';
 
 // info 未被租用的 modern unit 保留时长
 const HOST_IDLE_MS = 60_000;
@@ -143,8 +142,18 @@ export async function hostListTools(
     .filter((tool): tool is McpTool => tool !== undefined);
 }
 
-// info 映射调用内容
-function mapContent(value: unknown): McpContentPart[] {
+// info 可直接内联给模型的图片 mime
+const INLINE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+// info 把一条 Link 请求包装为 MRTR requester
+export function toMrtrRequester(link: McpLink): McpMrtrRequester {
+  return {
+    request: (method, params, options) => link.request(method, params, options),
+  };
+}
+
+// info 映射调用内容；媒体经注入的 sink 落盘，其余保持结构化
+async function mapContent(value: unknown, sink?: McpMediaSink): Promise<McpContentPart[]> {
   if (!Array.isArray(value)) return [];
   const parts: McpContentPart[] = [];
   for (const item of value) {
@@ -154,11 +163,61 @@ function mapContent(value: unknown): McpContentPart[] {
       continue;
     }
     if (item.type === 'image' && typeof item.data === 'string' && typeof item.mimeType === 'string') {
-      parts.push({ type: 'image', data: item.data, mimeType: item.mimeType });
+      if (INLINE_IMAGE_MIMES.has(item.mimeType) || !sink) {
+        parts.push({ type: 'image', data: item.data, mimeType: item.mimeType });
+      } else {
+        const saved = await sink.saveMedia({ data: item.data, mimeType: item.mimeType });
+        parts.push({
+          type: 'text',
+          text: saved.savedPath
+            ? `[Image: ${item.mimeType}, ${saved.bytes} bytes saved to ${saved.savedPath}]`
+            : `[Image: ${item.mimeType}, ${saved.bytes} bytes, delivered to user]`,
+        });
+      }
+      continue;
+    }
+    if (item.type === 'audio' && typeof item.data === 'string' && typeof item.mimeType === 'string') {
+      if (!sink) {
+        parts.push({ type: 'audio', data: item.data, mimeType: item.mimeType });
+        continue;
+      }
+      const saved = await sink.saveMedia({ data: item.data, mimeType: item.mimeType });
+      parts.push({
+        type: 'text',
+        text: saved.savedPath
+          ? `[Audio: ${item.mimeType}, ${saved.bytes} bytes saved to ${saved.savedPath}]`
+          : `[Audio: ${item.mimeType}, ${saved.bytes} bytes, delivered to user]`,
+      });
+      continue;
+    }
+    if (item.type === 'resource_link' && typeof item.uri === 'string') {
+      parts.push({
+        type: 'resource_link',
+        uri: item.uri,
+        ...(typeof item.name === 'string' ? { name: item.name } : {}),
+        ...(typeof item.title === 'string' ? { title: item.title } : {}),
+        ...(typeof item.description === 'string' ? { description: item.description } : {}),
+        ...(typeof item.mimeType === 'string' ? { mimeType: item.mimeType } : {}),
+      });
       continue;
     }
     const resource = item.resource;
     if (item.type === 'resource' && isRecord(resource) && typeof resource.uri === 'string') {
+      // info 二进制 blob 在有 sink 时落盘，文本资源保持内联
+      if (typeof resource.blob === 'string' && typeof resource.text !== 'string' && sink) {
+        const saved = await sink.saveMedia({
+          data: resource.blob,
+          ...(typeof resource.mimeType === 'string' ? { mimeType: resource.mimeType } : {}),
+          uri: resource.uri,
+        });
+        parts.push({
+          type: 'text',
+          text: saved.savedPath
+            ? `[Resource: ${resource.mimeType ?? 'application/octet-stream'}, uri=${resource.uri}, ${saved.bytes} bytes saved to ${saved.savedPath}]`
+            : `[Resource: ${resource.mimeType ?? 'application/octet-stream'}, uri=${resource.uri}, ${saved.bytes} bytes, delivered to user]`,
+        });
+        continue;
+      }
       parts.push({
         type: 'resource',
         resource: {
@@ -173,7 +232,7 @@ function mapContent(value: unknown): McpContentPart[] {
   return parts;
 }
 
-// info 调用工具；MRTR 结果转为显式错误，交由上层补输入
+// info 调用工具：MRTR 输入请求由 resolveInput 闭环，媒体交给 mediaSink
 export async function hostCallTool(
   config: McpServerConfig,
   context: McpSessionContext,
@@ -182,15 +241,20 @@ export async function hostCallTool(
   options?: McpDataPlaneCallOptions,
 ): Promise<McpCallToolResponse> {
   const link = await openHostLink(config, context, options);
-  const raw = await link.callTool(toolName, args, {
-    signal: options?.signal,
-    onProgress: options?.onProgress,
+  const raw = await requestWithInputs({
+    requester: toMrtrRequester(link),
+    method: 'tools/call',
+    baseParams: { name: toolName, arguments: args },
+    options: {
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
+    },
+    resolveInput: options?.resolveInput,
+    serverName: config.name,
+    serverId: config.id,
   });
-  if (isInputRequiredResult(raw)) {
-    throw new McpInputRequiredError(requestStateOf(raw), raw.inputRequests);
-  }
   return {
-    content: mapContent(raw.content),
+    content: await mapContent(raw.content, options?.mediaSink),
     isError: raw.isError === true,
     ...(raw.structuredContent !== undefined ? { structuredContent: raw.structuredContent } : {}),
   };

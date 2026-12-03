@@ -34,6 +34,8 @@ import {
   type McpStore,
 } from './store';
 import {
+  clientCapabilitiesKeyOf,
+  hasElicitationCapability,
   isCacheableMethod,
   LIST_CHANGES,
   MCP_NOTIFICATION,
@@ -288,8 +290,11 @@ export class McpEndpoint {
       const cacheHint = meta[OmpMeta.cache];
       const clean = stripHostMeta(params);
       const onProgress = makeProgressSender(link, id);
-      if (isCacheableMethod(method) && cacheHint !== MCP_NO_STORE) {
-        const key = cacheParamsKey(params);
+      // info 声明 elicitation 的请求可能产生用户交互，不缓存也不共享 in-flight
+      const capabilitiesKey = clientCapabilitiesKeyOf(params._meta);
+      const eliciting = hasElicitationCapability(params._meta);
+      if (isCacheableMethod(method) && cacheHint !== MCP_NO_STORE && !eliciting) {
+        const key = cacheParamsKey(params, capabilitiesKey);
         const entry = this.#options.store.get(this.#identity, method, key);
         if (entry !== undefined && (isFresh(entry) || cacheHint === MCP_STALE_OK)) {
           const stale = !isFresh(entry);
@@ -297,7 +302,7 @@ export class McpEndpoint {
           if (stale) void this.#revalidate(method, clean, key);
           return;
         }
-        const result = await this.#sharedFetch(method, clean, controller.signal, onProgress);
+        const result = await this.#sharedFetch(method, clean, controller.signal, onProgress, capabilitiesKey);
         if (!controller.signal.aborted) this.#respond(link, id, result);
         return;
       }
@@ -316,12 +321,13 @@ export class McpEndpoint {
     params: Record<string, unknown>,
     signal: AbortSignal,
     onProgress?: (progress: Record<string, unknown>) => void,
+    capabilitiesKey?: string,
   ): Promise<Record<string, unknown>> {
-    const key = `${method}\u0000${cacheParamsKey(params)}`;
+    const key = `${method}\u0000${cacheParamsKey(params, capabilitiesKey)}`;
     let flight = this.#flights.get(key);
     if (!flight) {
       const controller = new AbortController();
-      const promise = this.#fetchAndStore(method, params, controller.signal, onProgress).finally(() => {
+      const promise = this.#fetchAndStore(method, params, controller.signal, onProgress, capabilitiesKey).finally(() => {
         this.#flights.delete(key);
       });
       flight = { promise, controller };
@@ -336,10 +342,11 @@ export class McpEndpoint {
     params: Record<string, unknown>,
     signal: AbortSignal,
     onProgress?: (progress: Record<string, unknown>) => void,
+    capabilitiesKey?: string,
   ): Promise<Record<string, unknown>> {
     const result = await this.#requestUpstream(method, params, signal, onProgress);
     const ttl = typeof result.ttlMs === 'number' ? result.ttlMs : 0;
-    this.#options.store.put(this.#identity, method, cacheParamsKey(params), result, ttl);
+    this.#options.store.put(this.#identity, method, cacheParamsKey(params, capabilitiesKey), result, ttl);
     return result;
   }
 
