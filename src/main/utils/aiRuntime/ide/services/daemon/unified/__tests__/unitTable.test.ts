@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { DaemonEvent } from '../protocol';
+import { type DaemonEvent, scopeKey, type UnitScope } from '../protocol';
 import { openDaemonStore } from '../store';
-import type { UnitConnection } from '../unitEntry';
+import { createUnitEntry, type UnitConnection, type UnitEntry } from '../unitEntry';
 import { UnitTable } from '../unitTable';
 
 /** 构造完整环境变量 */
@@ -51,6 +51,43 @@ function isAlive(pid: number | undefined): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/** 终态单位构造参数 */
+interface TerminalEntryInit {
+	scope: UnitScope;
+	key: string;
+	exitedAt: number;
+	/** 是否挂有待确认完成事件 */
+	pending?: boolean;
+}
+
+/** 构造一个终态单位条目 */
+function makeTerminalEntry(init: TerminalEntryInit): UnitEntry {
+	const id = `${scopeKey(init.scope)}:${init.key}`;
+	const entry = createUnitEntry({
+		id,
+		kind: 'proc',
+		scope: init.scope,
+		key: init.key,
+		label: init.key,
+		policy: { hold: 'persist', idleMs: 0, onIdle: 'stop', restart: 'no', survive: 'none' },
+		now: init.exitedAt,
+		supervised: true,
+	});
+	entry.snapshot.state = 'exited';
+	entry.snapshot.exitedAt = init.exitedAt;
+	if (init.pending) {
+		entry.pendingCompletions = [
+			{
+				ev: 'completed',
+				completionId: `${id}:generation`,
+				owner: `owner-${id}`,
+				unit: { ...entry.snapshot, pids: [...entry.snapshot.pids] },
+			},
+		];
+	}
+	return entry;
 }
 
 /** 测试上下文 */
@@ -250,5 +287,62 @@ describe('统一单位表', () => {
 
 		await harness.table.shutdown(true);
 		await waitFor(() => !isAlive(detachedPid));
+	});
+
+	it('终态历史超过 10 时仅保留最新 10 个', () => {
+		const scope: UnitScope = { kind: 'global' };
+		for (let index = 0; index < 12; index += 1) {
+			harness.table.install(makeTerminalEntry({ scope, key: `u${index}`, exitedAt: index + 1 }));
+		}
+		harness.table.pruneHistory(scope);
+		const remaining = [...harness.table.units.keys()].sort();
+		expect(remaining).toHaveLength(10);
+		// 最早的两个终态被裁剪，最新的保留。
+		expect(remaining).not.toContain('global:u0');
+		expect(remaining).not.toContain('global:u1');
+		expect(remaining).toContain('global:u11');
+	});
+
+	it('仍有待确认完成事件的终态不被裁剪', () => {
+		const scope: UnitScope = { kind: 'global' };
+		for (let index = 0; index < 12; index += 1) {
+			harness.table.install(
+				makeTerminalEntry({ scope, key: `u${index}`, exitedAt: index + 1, pending: index === 0 }),
+			);
+		}
+		harness.table.pruneHistory(scope);
+		const remaining = [...harness.table.units.keys()];
+		// 最老的待确认单位保留，同时移除最老的已确认单位。
+		expect(remaining).toHaveLength(11);
+		expect(remaining).toContain('global:u0');
+		expect(remaining).not.toContain('global:u1');
+	});
+
+	it('裁剪按作用域隔离互不影响', () => {
+		const scopeA: UnitScope = { kind: 'project', dir: '/tmp/prune-a' };
+		const scopeB: UnitScope = { kind: 'project', dir: '/tmp/prune-b' };
+		for (let index = 0; index < 12; index += 1) {
+			harness.table.install(makeTerminalEntry({ scope: scopeA, key: `a${index}`, exitedAt: index + 1 }));
+			harness.table.install(makeTerminalEntry({ scope: scopeB, key: `b${index}`, exitedAt: index + 1 }));
+		}
+		harness.table.pruneHistory(scopeA);
+		const units = [...harness.table.units.values()];
+		const countOf = (scope: UnitScope): number =>
+			units.filter((entry) => scopeKey(entry.snapshot.scope) === scopeKey(scope)).length;
+		expect(countOf(scopeA)).toBe(10);
+		expect(countOf(scopeB)).toBe(12);
+	});
+
+	it('重复裁剪幂等', () => {
+		const scope: UnitScope = { kind: 'global' };
+		for (let index = 0; index < 12; index += 1) {
+			harness.table.install(makeTerminalEntry({ scope, key: `u${index}`, exitedAt: index + 1 }));
+		}
+		harness.table.pruneHistory(scope);
+		const first = [...harness.table.units.keys()].sort();
+		harness.table.pruneHistory(scope);
+		const second = [...harness.table.units.keys()].sort();
+		expect(second).toEqual(first);
+		expect(second).toHaveLength(10);
 	});
 });
