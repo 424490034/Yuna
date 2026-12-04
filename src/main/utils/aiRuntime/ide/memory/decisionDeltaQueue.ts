@@ -27,6 +27,11 @@ import {
   scanDecisionQueueFiles,
 } from './decisionOutboxMaintenance';
 import {
+  allocateDecisionSequences,
+  nextDecisionSequence,
+  sortDecisionByPublication,
+} from './decisionOutboxSequence';
+import {
   consumeDecisionOutboxFiles,
   listDecisionOutbox,
   recordDecisionOutboxFailure,
@@ -92,26 +97,41 @@ export async function appendDecisionDeltas(
   try {
     result = await withDecisionOutboxLock(root, async () => {
       const existingPaths = await scanDecisionQueueFiles(root);
+      const existingDeltas: DecisionDelta[] = [];
       const known = new Set<string>();
       for (const entry of existingPaths) {
         try {
           const parsed = parseDecisionQueuePayload(await fs.readFile(entry.file, 'utf-8'));
-          parsed?.forEach((delta) => known.add(decisionDeltaIdentity(delta)));
+          if (parsed) {
+            existingDeltas.push(...parsed);
+            parsed.forEach((delta) => known.add(decisionDeltaIdentity(delta)));
+          }
         } catch {
           // info 损坏文件由列举侧隔离，不阻塞新入队
         }
       }
-      const bySession = new Map<string, DecisionDelta[]>();
+      const fresh: DecisionDelta[] = [];
       for (const delta of deltas) {
         const identity = decisionDeltaIdentity(delta);
         if (known.has(identity)) {
           continue;
         }
         known.add(identity);
-        const batch = bySession.get(delta.sessionId) ?? [];
-        batch.push(delta);
-        bySession.set(delta.sessionId, batch);
+        fresh.push(delta);
       }
+      // info 队列锁内分配发布序：接续现有最大发布序，越界则拒绝写入
+      const sequences = allocateDecisionSequences(nextDecisionSequence(existingDeltas), fresh.length);
+      if (!sequences) {
+        aiLogger.warn('[decision-delta] 发布序已达上界，拒绝新入队');
+        return [];
+      }
+      const bySession = new Map<string, DecisionDelta[]>();
+      fresh.forEach((delta, index) => {
+        const sequenced: DecisionDelta = { ...delta, sequence: sequences[index] };
+        const batch = bySession.get(sequenced.sessionId) ?? [];
+        batch.push(sequenced);
+        bySession.set(sequenced.sessionId, batch);
+      });
       if (existingPaths.length + bySession.size > DECISION_OUTBOX_MAX_FILES) {
         aiLogger.warn('[decision-delta] 队列容量已满，拒绝新入队');
         return [];
@@ -197,11 +217,11 @@ export async function listDecisionDeltas(
   if (!listed.locked) {
     return [];
   }
+  // info 文件已按发布序排序，分组顺序沿用，避免同 ts/同 mtime 时抖动
   const groups = listed.value.files.map((entry) => ({
     sessionId: entry.sessionId,
     deltas: entry.deltas.map((delta) => ({ delta, file: entry.file })),
   }));
-  groups.sort((a, b) => (a.deltas[0]?.delta.ts ?? 0) - (b.deltas[0]?.delta.ts ?? 0));
   return groups;
 }
 
@@ -234,7 +254,12 @@ export async function drainDecisionQueue(
     if (files.length === 0) {
       return { merged: 0, refusedAllEmpty: false, quarantined, skipped, deferred: 0 };
     }
-    const deltas = files.flatMap((entry) => entry.deltas);
+    // info 全局按发布序排序：旧文件优先，同 ts/同 mtime 时按发布序稳定定序
+    const deltas = sortDecisionByPublication(
+      files.flatMap((entry) =>
+        entry.deltas.map((delta) => ({ delta, file: entry.file, published: entry.published })),
+      ),
+    ).map((entry) => entry.delta);
     const docPath = decisionDocPath(memoryDir);
     const current = await readDecisionDoc(docPath);
     const merged = mergeDecisionDocument({ current, deltas });

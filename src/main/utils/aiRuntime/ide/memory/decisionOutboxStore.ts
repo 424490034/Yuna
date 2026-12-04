@@ -21,6 +21,7 @@ import {
   scanDecisionQueueFiles,
   writeDecisionOutboxState,
 } from './decisionOutboxMaintenance';
+import { compareDecisionPublication } from './decisionOutboxSequence';
 
 /** 队列文件（一批决策） */
 export interface DecisionQueueFile {
@@ -30,6 +31,8 @@ export interface DecisionQueueFile {
   sessionId: string;
   /** 本批决策 */
   deltas: DecisionDelta[];
+  /** 文件 mtime（旧文件无发布序时按mtime/文件名兜底） */
+  published: number;
 }
 
 /** 列举结果 */
@@ -85,8 +88,25 @@ export async function listDecisionOutbox(
       invalid.push(entry.file);
       continue;
     }
-    files.push({ file: entry.file, sessionId: entry.sessionId, deltas });
+    files.push({ file: entry.file, sessionId: entry.sessionId, deltas, published: stat.mtimeMs });
   }
+  // info 按首条决策的发布序稳定排序，同 ts/同 mtime 时保持确定顺序
+  files.sort((a, b) =>
+    compareDecisionPublication(
+      {
+        sequence: a.deltas[0]?.sequence,
+        ts: a.deltas[0]?.ts ?? 0,
+        published: a.published,
+        file: a.file,
+      },
+      {
+        sequence: b.deltas[0]?.sequence,
+        ts: b.deltas[0]?.ts ?? 0,
+        published: b.published,
+        file: b.file,
+      },
+    ),
+  );
   const quarantined = await quarantineDecisionFiles(root, invalid, nowMs);
   return { files, quarantined, skipped };
 }
