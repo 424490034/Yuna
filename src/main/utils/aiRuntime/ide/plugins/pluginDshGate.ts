@@ -29,13 +29,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * 读取宿主 dsh 版本线（锚点包缺失或不可读返回 null）
+ * 读取宿主 dsh 版本线（锚点包缺失或不可读返回 null；豁免登记与 RPC 消费）
  *
  * @param hostBase 宿主基准目录
  * @returns 宿主 dsh 版本；不可用 null
  */
-function readHostDshLine(hostBase: string): string | null {
-  const dir = findHostPackageDirSync(DSH_HOST_LINE_PACKAGE, hostBase);
+export function readHostDshVersionLine(hostBase?: string): string | null {
+  const base = hostBase ?? resolveHostBase();
+  const dir = findHostPackageDirSync(DSH_HOST_LINE_PACKAGE, base);
   if (!dir) {
     return null;
   }
@@ -65,12 +66,13 @@ function buildGateError(message: string, dshField: Record<string, unknown> | nul
  * 计算 dsh 插件安装闸门结果。
  *
  * @param pluginDir 待安装插件目录（stage 或目标目录，须含 package.json）
- * @param params 宿主基准目录（缺省取应用根）
+ * @param params 宿主基准目录（缺省取应用根）；exemptedVersions 为 `pkg@version`
+ *   （全小写）豁免键集合，命中时放行 engines.dsh 判定（peer 解析仍强制）
  * @returns 拒绝错误消息；放行 null
  */
 export function resolveDshInstallGateError(
   pluginDir: string,
-  params: { hostBase?: string } = {},
+  params: { hostBase?: string; exemptedVersions?: ReadonlySet<string> } = {},
 ): string | null {
   let pkg: unknown;
   try {
@@ -95,8 +97,11 @@ export function resolveDshInstallGateError(
   // info 闸门 1：engines.dsh 与宿主版本线（includePrerelease 对齐 dsh 全 alpha 发布线）
   const enginesDsh = typeof engines?.dsh === 'string' ? engines.dsh.trim() : '';
   if (enginesDsh) {
-    const hostLine = readHostDshLine(hostBase);
-    if (hostLine && !semver.satisfies(hostLine, enginesDsh, { includePrerelease: true })) {
+    const hostLine = readHostDshVersionLine(hostBase);
+    // info 版本豁免（官方 compatibility.json 语义）：显式 acceptRisk 的 pkg@version 放行 engines 判定
+    const identity = `${String(pkgRecord.name ?? '').trim().toLowerCase()}@${String(pkgRecord.version ?? '').trim().toLowerCase()}`;
+    const exempted = params.exemptedVersions?.has(identity) === true;
+    if (hostLine && !exempted && !semver.satisfies(hostLine, enginesDsh, { includePrerelease: true })) {
       return buildGateError(
         `Plugin requires dsh ${enginesDsh}, but the host provides dsh ${hostLine}.`,
         dshField,

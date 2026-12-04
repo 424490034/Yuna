@@ -34,6 +34,8 @@ import {
   syncPluginActivations,
 } from './pluginRuntimeController';
 import { clearPluginConfig } from './cordis/pluginConfigStore';
+import { evictPluginDependencies } from './pluginDependencyEvict';
+import { removeDshVersionExemptionsByPackage } from './pluginDshExemptionStore';
 import {
   configurePluginInstallProviders,
   installMarketplacePlugin,
@@ -1084,10 +1086,23 @@ export async function uninstallPlugin(
   }
   // info 记录先解除；物理删除失败只告警，不把已完成的卸载回退成失败
   writeSnapshot(snapshot);
+  const targetRecord = snapshot.installed.find((record) => path.resolve(record.installDir) === resolved);
   // info 删除前先注销运行时贡献，避免残留设置/命令指向已删除目录
   deactivatePlugin(resolved);
   // info 真正卸载时清理该插件持久化配置与 schema 登记（停用/启用不影响配置）
   clearPluginConfig(resolved);
+  // info 依赖残留回收（官方语义：逐步停止、失败不阻断）：先摘依赖键并 reconcile 根，再删目录
+  const siblingDirs = snapshot.installed
+    .map((record) => record.installDir)
+    .filter((dir) => path.resolve(dir) !== resolved && path.dirname(path.resolve(dir)) === path.dirname(resolved));
+  try {
+    await evictPluginDependencies(resolved, siblingDirs);
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-plugin] 依赖残留回收失败（不阻断卸载）: ${err instanceof Error ? err.message : String(err)}`,
+      { path: resolved },
+    );
+  }
   try {
     await fs.rm(resolved, { recursive: true, force: true });
   } catch (err) {
@@ -1095,6 +1110,10 @@ export async function uninstallPlugin(
       `[ide-plugin] 插件目录删除失败，已解除安装记录: ${err instanceof Error ? err.message : String(err)}`,
       { path: resolved },
     );
+  }
+  // info 版本豁免随卸载显式撤销（官方 compatibility.json 语义；重装同版本需重新确认）
+  if (targetRecord?.pluginName) {
+    removeDshVersionExemptionsByPackage(targetRecord.pluginName);
   }
   bumpPluginDiscoveryVersion();
   return { ok: true };

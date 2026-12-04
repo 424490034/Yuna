@@ -204,6 +204,18 @@ export function resetDependencyMaterializeMemoForTest(): void {
 }
 
 /**
+ * 卸载面：失效指定插件根的依赖物化记忆与在途任务
+ * （卸载后清单变化，旧失败记忆不可复用；并发在途任务一并丢弃）
+ *
+ * @param root 插件根目录
+ */
+export function evictDependencyMemoByRoot(root: string): void {
+  const resolved = path.resolve(root);
+  failedMemoByRoot.delete(resolved);
+  inflightByRoot.delete(resolved);
+}
+
+/**
  * 物化串行实现（外部请走 ensurePluginDependenciesMaterializedAsync）
  *
  * @param installDir 插件安装目录

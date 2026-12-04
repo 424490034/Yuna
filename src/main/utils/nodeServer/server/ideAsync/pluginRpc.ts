@@ -4,7 +4,7 @@
  * 通道与渲染层 SettingsPluginsPanel 消费契约一致：
  * getState/getRuntimeState/addMarketplace/refreshMarketplace/removeMarketplace/
  * install/previewUpgrade/upgrade/setEnabled/uninstall/pickUserDirectory/setUserDirectory/
- * listBundleRows/setBundleRowDisabled
+ * listBundleRows/setBundleRowDisabled/setDshVersionExemption
  * 扩展通道：getLspServers（插件 LSP 汇总）/ setMcpOverride（插件 MCP 启停门控）
  */
 import { dialog } from 'electron';
@@ -69,7 +69,9 @@ import {
   deactivateWorkflow,
   updateWorkflowState,
 } from '../../../aiRuntime/ide/plugins/workflow/workflowActivationRegistry';
-import { resolvePluginManifestPathSync } from '../../../aiRuntime/ide/plugins/pluginFs';
+import { resolvePluginManifestPathSync, readJsonFile } from '../../../aiRuntime/ide/plugins/pluginFs';
+import { setDshVersionExemption, removeDshVersionExemption } from '../../../aiRuntime/ide/plugins/pluginDshExemptionStore';
+import { readHostDshVersionLine } from '../../../aiRuntime/ide/plugins/pluginDshGate';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
 import { isLoopbackHost } from './loopbackHost';
@@ -523,6 +525,36 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true, rows: listPluginBundleRowViews(resolved.dir) };
+    }
+
+    // info dsh 版本豁免（官方 set_version_exemption 语义）：acceptRisk 登记/撤销 pkg@version
+    case 'plugins:setDshVersionExemption': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const manifest = readJsonFile<{ name?: unknown; version?: unknown }>(path.join(resolved.dir, 'package.json'));
+      const pkg = typeof manifest?.name === 'string' ? manifest.name.trim() : '';
+      const version = typeof manifest?.version === 'string' ? manifest.version.trim() : '';
+      if (!pkg || !version) {
+        return { ok: false, error: 'dsh-package-identity-unreadable' };
+      }
+      const accepted = payloadField(payload, 'accepted') === true;
+      if (accepted) {
+        const hostLine = readHostDshVersionLine();
+        if (!hostLine) {
+          return { ok: false, error: 'dsh-host-line-unreadable' };
+        }
+        setDshVersionExemption(pkg, version, hostLine);
+      } else {
+        removeDshVersionExemption(pkg, version);
+      }
+      broadcastPluginsChanged();
+      return { ok: true, pkg, version, accepted };
     }
 
     // info 读取插件配置面板数据（字段元数据 + 已保存值 + 默认值合并结果）

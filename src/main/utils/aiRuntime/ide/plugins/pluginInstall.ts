@@ -51,6 +51,7 @@ import { runPluginBuildGate, type PluginBuildApprovalAsker } from './pluginBuild
 import { buildPluginOriginMetadata } from './pluginBuildApprovalCore';
 import { materializeNpmPackageToTemp, parseNpmSpec } from './pluginNpmSource';
 import { resolveDshInstallGateError } from './pluginDshGate';
+import { currentDshVersionExemptionKeys } from './pluginDshExemptionStore';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -606,8 +607,8 @@ export async function validateMarketplacePluginInstall(params: InstallMarketplac
         },
         'Plugin source',
       );
-      // info dry-run 同步 dsh 闸门预览：与真实安装共用判定，拒绝原因提前可见
-      const dshGateError = resolveDshInstallGateError(resolved.dir);
+      // info dry-run 同步 dsh 闸门预览：与真实安装共用判定（含版本豁免），拒绝原因提前可见
+      const dshGateError = resolveDshInstallGateError(resolved.dir, { exemptedVersions: currentDshVersionExemptionKeys() });
       if (dshGateError) {
         throw new Error(dshGateError);
       }
@@ -718,8 +719,9 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
         throw new Error(result.errorCode ?? 'plugin-integrity-failed');
       }
       // info dsh 安装闸门排在完整性校验之后：只读 package.json（数据不执行代码），
-      // info engines.dsh 与 peerDependencies 不满足则拒绝落位且旧安装保持原样
-      const dshGateError = resolveDshInstallGateError(dir);
+      // info engines.dsh 与 peerDependencies 不满足则拒绝落位且旧安装保持原样；
+      // info 版本豁免（官方 acceptRisk）命中 pkg@version 时放行 engines 判定
+      const dshGateError = resolveDshInstallGateError(dir, { exemptedVersions: currentDshVersionExemptionKeys() });
       if (dshGateError) {
         throw new Error(dshGateError);
       }
