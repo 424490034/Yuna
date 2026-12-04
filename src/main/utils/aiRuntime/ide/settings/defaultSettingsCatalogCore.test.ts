@@ -22,6 +22,28 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('task.crossInstance')?.default).toBe(true);
   });
 
+  it('行为设置并发与超时数值字段注册默认值', () => {
+    registerCoreSettings();
+    expect(lookupSetting('agent.workpoolMaxConcurrency')?.default).toBe(4);
+    expect(lookupSetting('agent.providerMaxConcurrency')?.default).toBe(4);
+    expect(lookupSetting('agent.maxToolRounds')?.default).toBe(50);
+    expect(lookupSetting('agent.roundHardTimeoutMs')?.default).toBe(3_600_000);
+    expect(lookupSetting('agent.toolApprovalIdleTimeoutMs')?.default).toBe(0);
+    expect(lookupSetting('agent.askTimeoutSeconds')?.default).toBe(0);
+  });
+
+  it('行为设置数值字段归一：下限钳制且保留 0 语义', () => {
+    registerCoreSettings();
+    // info provider 并发 0=不限，负数钳制为 0
+    expect(lookupSetting('agent.providerMaxConcurrency')?.definition.normalize?.(0)).toBe(0);
+    expect(lookupSetting('agent.providerMaxConcurrency')?.definition.normalize?.(-2)).toBe(0);
+    // info workpool 至少 1，0/负数钳制为 1
+    expect(lookupSetting('agent.workpoolMaxConcurrency')?.definition.normalize?.(0)).toBe(1);
+    // info 步数与超时 0 为合法「不限制」，负数钳制为 0，小数向下取整
+    expect(lookupSetting('agent.maxToolRounds')?.definition.normalize?.(-5)).toBe(0);
+    expect(lookupSetting('agent.roundHardTimeoutMs')?.definition.normalize?.(1234.9)).toBe(1234);
+  });
+
   it('重复注册幂等（不抛错）', () => {
     registerCoreSettings();
     expect(() => registerCoreSettings()).not.toThrow();

@@ -16,7 +16,7 @@ import {
 } from '../../utils/maxToolRoundsSetting';
 import {
 	AGENT_NUMERIC_FIELD_SPECS,
-	sanitizeAgentNumericFieldValue,
+	sanitizeAgentNumericFields,
 } from '../../utils/agentNumericFieldValidation';
 import { AgentNumericInputField } from './AgentNumericSettingField';
 import { AgentNumericSelectField } from './AgentNumericSelectField';
@@ -84,37 +84,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 	/** 写入前清洗数值字段：非法值回退未设置态，禁止污染保存链路 */
 	const patch = (p: Partial<AgentCustomization>) => {
 		const next = { ...v, ...p };
-		onChange({
-			...next,
-			maxToolRounds: sanitizeAgentNumericFieldValue(
-				next.maxToolRounds,
-				AGENT_NUMERIC_FIELD_SPECS.maxToolRounds,
-			),
-			serviceRegistryLimit: sanitizeAgentNumericFieldValue(
-				next.serviceRegistryLimit,
-				AGENT_NUMERIC_FIELD_SPECS.serviceRegistryLimit,
-			),
-			roundHardTimeoutMs: sanitizeAgentNumericFieldValue(
-				next.roundHardTimeoutMs,
-				AGENT_NUMERIC_FIELD_SPECS.roundHardTimeoutMs,
-			),
-			toolApprovalIdleTimeoutMs: sanitizeAgentNumericFieldValue(
-				next.toolApprovalIdleTimeoutMs,
-				AGENT_NUMERIC_FIELD_SPECS.toolApprovalIdleTimeoutMs,
-			),
-			askTimeoutSeconds: sanitizeAgentNumericFieldValue(
-				next.askTimeoutSeconds,
-				AGENT_NUMERIC_FIELD_SPECS.askTimeoutSeconds,
-			),
-			workpoolMaxConcurrency: sanitizeAgentNumericFieldValue(
-				next.workpoolMaxConcurrency,
-				AGENT_NUMERIC_FIELD_SPECS.workpoolMaxConcurrency,
-			),
-			providerMaxConcurrency: sanitizeAgentNumericFieldValue(
-				next.providerMaxConcurrency,
-				AGENT_NUMERIC_FIELD_SPECS.providerMaxConcurrency,
-			),
-		});
+		onChange(sanitizeAgentNumericFields(next));
 	};
 
 	const toolRuleBehaviorOptions = useMemo(

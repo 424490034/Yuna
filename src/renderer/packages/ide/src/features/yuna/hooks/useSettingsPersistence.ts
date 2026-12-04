@@ -23,6 +23,7 @@ import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings
 import type { ThinkingLevel } from '../types/ipcTypes';
 import type { StartupWindowPreference } from '../utils/preferencesSettings';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
+import { sanitizeAgentNumericFields } from '../utils/agentNumericFieldValidation';
 
 export type LayoutWindowAvailability = Record<ShellLayoutMode, boolean>;
 
@@ -221,6 +222,8 @@ export function useSettingsPersistence(
 		persistingRef.current = true;
 		setIsPersistingSettings(true);
 		try {
+			// info 全量保存前整包清洗行为设置数值字段，非法值不落盘
+			const sanitizedAgent = sanitizeAgentNumericFields(agentCustomization);
 			await shell.invoke('settings:set', {
 				language: locale,
 				openAI: { apiKey: undefined, baseURL: undefined, proxyUrl: undefined },
@@ -254,13 +257,13 @@ export function useSettingsPersistence(
 					ptyChannelEnabled: agentCustomization.ptyChannelEnabled,
 					backgroundCommandEnabled: agentCustomization.backgroundCommandEnabled,
 					serviceChannelEnabled: agentCustomization.serviceChannelEnabled,
-					serviceRegistryLimit: agentCustomization.serviceRegistryLimit,
+					serviceRegistryLimit: sanitizedAgent.serviceRegistryLimit,
 					// info xd:// 工具设备面设置（主进程 readIdeXdevSettings 消费）
 					xdevTools: agentCustomization.xdevTools,
 					xdevDocs: agentCustomization.xdevDocs,
 					xdevInlineDevices: agentCustomization.xdevInlineDevices,
-					maxToolRounds: agentCustomization.maxToolRounds,
-					roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
+					maxToolRounds: sanitizedAgent.maxToolRounds,
+					roundHardTimeoutMs: sanitizedAgent.roundHardTimeoutMs,
 					cacheWarmingMode: agentCustomization.cacheWarmingMode,
 					// info 提示词缓存 TTL 档位（short=5m / long=1h；主进程 readAgentSettingsSnapshot 消费）
 					promptCacheTtl: agentCustomization.promptCacheTtl,
@@ -286,7 +289,12 @@ export function useSettingsPersistence(
 					// info 压缩展示开关（AC5）：主进程压缩落库臂经 agent 域快照读取（缺省=展示）
 					compactionDisplay: agentCustomization.compactionDisplay,
 					// info 工具审批空闲超时（0=关闭；渲染层审批卡消费）
-					toolApprovalIdleTimeoutMs: agentCustomization.toolApprovalIdleTimeoutMs,
+					toolApprovalIdleTimeoutMs: sanitizedAgent.toolApprovalIdleTimeoutMs,
+					// info ask 表单超时（秒，0=关闭；非计划模式超时按预选值提交）
+					askTimeoutSeconds: sanitizedAgent.askTimeoutSeconds,
+					// info 并发上限数值字段随全量保存落盘，主进程每轮读取即时生效
+					workpoolMaxConcurrency: sanitizedAgent.workpoolMaxConcurrency,
+					providerMaxConcurrency: sanitizedAgent.providerMaxConcurrency,
 					// info 每模型提示模板与委派档位（缺省空映射 = 不改变默认提示与全局档位）
 					modelPromptTemplates: agentCustomization.modelPromptTemplates,
 					modelDelegationTiers: agentCustomization.modelDelegationTiers,
