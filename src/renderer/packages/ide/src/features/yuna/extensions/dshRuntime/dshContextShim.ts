@@ -19,6 +19,7 @@ import {
   type PluginSlotContext,
   type PluginSlotRegistration,
 } from '../pluginSlotsCore';
+import { followDshPluginEvents } from './dshPluginEvents';
 
 /** DSH 槽位描述符（ctx.slots.register 第一参） */
 interface DshSlotDescriptor {
@@ -58,6 +59,66 @@ export interface PluginSlashCommandDetail {
   args: string[];
 }
 
+/** 官方 contribution 描述符（InvocationDescriptor 消费面子集） */
+interface DshRemoteDescriptor {
+  /** 命名空间（remote.<namespace> 服务键） */
+  namespace: string;
+  /** 方法名 */
+  method: string;
+  /** 调用模式：stream 为流式方法，缺省为直接调用 */
+  mode?: string;
+}
+
+/** 官方 TypertRemoteContribution 消费面（$mount 第一参） */
+interface DshRemoteContribution {
+  /** 包名（官方生成 remote 的归属包） */
+  package: string;
+  /** 描述符数组（gateway client 面形态） */
+  descriptors?: Array<{
+    namespace?: unknown;
+    method?: unknown;
+    mode?: unknown;
+  }>;
+  /** 端点方法表（生成 remote stub 形态，键为 `<namespace>/<method>`） */
+  methods?: Record<string, { service?: unknown; mode?: unknown } | undefined>;
+}
+
+/** RemoteStreamOptions 消费面（官方 dsh-api-gateway/client） */
+interface DshRemoteStreamOptions<Item> {
+  /** 诊断名 */
+  name: string;
+  /** 打开一代帧流 */
+  open: (signal: AbortSignal) => AsyncIterable<Item>;
+  /** 代终局分类（返回错误决定终局/重连） */
+  ended: (accepted: boolean) => Error;
+  /** 载体失败观察（宿主无载体代际，仅保面） */
+  carrierFailed?: (error: unknown) => void;
+}
+
+/** RemoteStreamItem 消费面（官方流项：帧包裹 + 代际标注） */
+interface DshRemoteStreamItem<Item> {
+  /** 物理代序号 */
+  generation: number;
+  /** 业务帧 */
+  value: Item;
+  /** 该代的取消信号 */
+  signal: AbortSignal;
+  /** 接受本代开帧 */
+  accept(): void;
+}
+
+/** RemoteStream 消费面（官方 reconnecting logical stream） */
+interface DshRemoteStream<Item> {
+  /** 流生命周期信号 */
+  readonly signal: AbortSignal;
+  /** 重启当前代（宿主单代实现，保留方法面） */
+  restart(): void;
+  /** 永久停止 */
+  dispose(): Promise<void>;
+  /** 单消费者迭代（逐帧 RemoteStreamItem 包裹） */
+  [Symbol.asyncIterator](): AsyncIterator<DshRemoteStreamItem<Item>>;
+}
+
 /** dsh ctx 装配结果 */
 export interface DshPluginContextBundle {
   /** 可调用 apply 的 ctx 对象 */
@@ -72,6 +133,60 @@ export interface DshPluginContextBundle {
 
 /** 语言偏好：中文优先，回落英文 */
 const LOCALE_FALLBACK_ORDER = ['zh', 'en'] as const;
+
+/**
+ * 宿主侧 Remote 流实现表（`<namespace>/<method>` → (args, signal) => 帧流）
+ *
+ * 官方 pluginEvents 的宿主服务由本表提供（模块图 baseline 流）；
+ * 其余端点缺省不可用（命名空间方法调用即报 dsh-remote-unavailable）。
+ */
+const hostRemoteStreams = new Map<
+  string,
+  (args: unknown[], signal: AbortSignal) => AsyncIterable<unknown>
+>();
+
+hostRemoteStreams.set('pluginEvents/follow', (_args, signal) => followDshPluginEvents(signal));
+
+/**
+ * 归一官方 contribution 的描述符面（兼容 descriptors 数组与生成 remote 的 methods 表两种形态）
+ *
+ * @param contribution $mount 传入的 remote 贡献
+ * @returns 可用描述符（缺字段/坏形态的条目剔除）
+ */
+function normalizeRemoteDescriptors(contribution: DshRemoteContribution): DshRemoteDescriptor[] {
+  const descriptors: DshRemoteDescriptor[] = [];
+  if (Array.isArray(contribution.descriptors)) {
+    for (const descriptor of contribution.descriptors) {
+      if (
+        typeof descriptor?.namespace === 'string'
+        && typeof descriptor?.method === 'string'
+        && descriptor.namespace
+        && descriptor.method
+      ) {
+        descriptors.push({
+          namespace: descriptor.namespace,
+          method: descriptor.method,
+          mode: typeof descriptor.mode === 'string' ? descriptor.mode : undefined,
+        });
+      }
+    }
+  }
+  if (contribution.methods && typeof contribution.methods === 'object') {
+    for (const [endpoint, definition] of Object.entries(contribution.methods)) {
+      const separator = endpoint.indexOf('/');
+      if (separator <= 0 || separator === endpoint.length - 1) {
+        continue;
+      }
+      const namespace = endpoint.slice(0, separator);
+      const method = endpoint.slice(separator + 1);
+      const mode = typeof definition?.mode === 'string' ? definition.mode : undefined;
+      if (!descriptors.some((item) => item.namespace === namespace && item.method === method)) {
+        descriptors.push({ namespace, method, mode });
+      }
+    }
+  }
+  return descriptors;
+}
 
 /**
  * 执行访问回调（普通函数直调；generator 逐条驱动到完成）
@@ -120,6 +235,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
   >();
   /** 设置分区标题登记（插件 id → label；main 面板 rail 入口标题回落用） */
   const settingsSectionLabels = new Map<string, unknown>();
+  /** $mount 命名空间登记（namespace → 服务对象；ctx.get('remote.<ns>') 回查用） */
+  const remoteNamespaces = new Map<string, Record<string, unknown>>();
 
   /** 资源回收（幂等包装） */
   const track = (dispose: () => void): (() => void) => {
@@ -406,6 +523,13 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         // info 打开 tab 的宿主动作暂为降级空实现（快捷键触发无跳转，tab 手动切换可用）
         return { openTab: (): void => undefined };
       }
+      // info $mount 命名空间回查（官方 remote.<namespace> 服务键；ctx.get('remote.pluginEvents')）
+      if (name.startsWith('remote.')) {
+        const namespace = remoteNamespaces.get(name.slice(7));
+        if (namespace) {
+          return namespace;
+        }
+      }
       // info 其余软依赖（sessions/uiWorkspace/shortcuts/configForms 等）缺省不提供
       return undefined;
     },
@@ -422,6 +546,96 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           }
           return null;
         },
+      },
+      // info $mount（官方 api-gateway client 面）：注册插件的 Remote 命名空间方法。
+      //      宿主无网关：stream 方法回落宿主流实现表（pluginEvents 内置），直接方法统一回
+      //      gateway/not-found 失败结果（官方调用失败语义，插件自行降级不崩激活）
+      $mount: async (
+        contribution: DshRemoteContribution,
+      ): Promise<() => Promise<void>> => {
+        const descriptors = normalizeRemoteDescriptors(contribution ?? {});
+        /** 本次贡献注册的命名空间（卸载时成组回收） */
+        const mounted = new Map<string, Record<string, unknown>>();
+        for (const descriptor of descriptors) {
+          let service = mounted.get(descriptor.namespace);
+          if (service === undefined) {
+            service = {};
+            mounted.set(descriptor.namespace, service);
+            remoteNamespaces.set(descriptor.namespace, service);
+          }
+          const endpoint = `${descriptor.namespace}/${descriptor.method}`;
+          if (descriptor.mode === 'stream') {
+            service[descriptor.method] = (...args: unknown[]): AsyncIterable<unknown> => {
+              const last = args[args.length - 1];
+              const signal = last instanceof AbortSignal ? (args.pop() as AbortSignal) : new AbortController().signal;
+              const impl = hostRemoteStreams.get(endpoint);
+              if (impl === undefined) {
+                throw new Error(`dsh-remote-unavailable: ${endpoint} 宿主未提供该流实现`);
+              }
+              return impl(args, signal);
+            };
+          } else {
+            service[descriptor.method] = async (): Promise<unknown> => ({
+              ok: false,
+              error: {
+                code: 'gateway/not-found',
+                message: `dsh-remote-unavailable: ${endpoint} 宿主未实现该 Remote 方法`,
+              },
+            });
+          }
+        }
+        return async (): Promise<void> => {
+          for (const [namespace, service] of [...mounted]) {
+            if (remoteNamespaces.get(namespace) === service) {
+              remoteNamespaces.delete(namespace);
+            }
+          }
+          mounted.clear();
+        };
+      },
+      // info $stream（官方 RemoteStream 单代实现）：逐帧包裹 RemoteStreamItem 转发 open(signal)
+      //      的帧；官方多代重连由 gateway 载体驱动，宿主无载体代际，open 结束即按 ended 终局
+      $stream: <Item>(
+        options: DshRemoteStreamOptions<Item>,
+      ): DshRemoteStream<Item> => {
+        const lifetime = new AbortController();
+        let generation = 0;
+        return {
+          get signal(): AbortSignal {
+            return lifetime.signal;
+          },
+          restart: (): void => {
+            // info 单代实现无重连：保留方法面兼容官方 restart() 调用方
+          },
+          dispose: (): Promise<void> => {
+            if (!lifetime.signal.aborted) {
+              lifetime.abort(new Error(`${options.name} disposed`));
+            }
+            return Promise.resolve();
+          },
+          [Symbol.asyncIterator]: async function * (): AsyncIterator<DshRemoteStreamItem<Item>> {
+            let accepted = false;
+            const generationId = generation + 1;
+            generation = generationId;
+            const signal = lifetime.signal;
+            for await (const value of options.open(signal)) {
+              if (signal.aborted) {
+                return;
+              }
+              yield {
+                generation: generationId,
+                value,
+                signal,
+                accept: (): void => {
+                  accepted = true;
+                },
+              };
+            }
+            if (!signal.aborted) {
+              throw options.ended(accepted);
+            }
+          },
+        };
       },
     },
     commandUi,

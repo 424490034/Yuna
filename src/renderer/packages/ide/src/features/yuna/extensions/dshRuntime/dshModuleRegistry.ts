@@ -109,6 +109,36 @@ function evaluateModule(id: string, factory: DshModuleLoadSpec['factory']): void
   }
 }
 
+/** 图变化监听（pluginEvents 流等宿主观察者） */
+type DshModuleGraphListener = () => void;
+
+/** 图变化监听表 */
+const graphListeners = new Set<DshModuleGraphListener>();
+
+/**
+ * 订阅模块图变化（注册新 factory、统一求值结束、测试重置时触发）
+ *
+ * @param listener 监听回调
+ * @returns 退订函数
+ */
+export function onDshModuleGraphChanged(listener: DshModuleGraphListener): () => void {
+  graphListeners.add(listener);
+  return () => {
+    graphListeners.delete(listener);
+  };
+}
+
+/** 通知一次图变化（同步扇出；观察者抛错不阻断其余监听） */
+function notifyGraphChanged(): void {
+  for (const listener of [...graphListeners]) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[dsh-modules] 图变化监听抛错', error);
+    }
+  }
+}
+
 /**
  * 安装 DSH 模块壳（幂等；bundle 求值前调用）
  */
@@ -129,6 +159,7 @@ export function installDshModuleLoader(): void {
         throw new Error('dsh-module-load-invalid');
       }
       pendingFactories.set(id, spec.factory);
+      notifyGraphChanged();
     },
   };
 }
@@ -151,6 +182,7 @@ export function evaluateDshModuleGraph(): Array<{ id: string; reason: string }> 
       failures.push({ id, reason: error instanceof Error ? error.message : String(error) });
     }
   }
+  notifyGraphChanged();
   return failures;
 }
 
@@ -186,4 +218,5 @@ export function listPendingDshModuleIds(): string[] {
 export function resetDshModulesForTest(): void {
   dshModules.clear();
   pendingFactories.clear();
+  notifyGraphChanged();
 }
