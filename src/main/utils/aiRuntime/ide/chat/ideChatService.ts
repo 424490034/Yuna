@@ -18642,6 +18642,8 @@ async function buildIdeSystemPrompt(
   toolNames?: readonly string[],
   /** 每模型提示规划（模板覆盖与委派档位；缺省回退默认提示/全局档位） */
   modelPromptPlan?: ResolvedModelPromptPlan,
+  /** 任务深度（子代理为 1，用于记忆指令区分） */
+  taskDepth?: number,
 ): Promise<{ staticText: string; projectText: string; blocks: IdePromptBlock[] }> {
   // info 显式分块：static 跨线程稳定，project 随工作区/会话变化，各自独立缓存断点
   const blocks: IdePromptBlock[] = [];
@@ -18676,6 +18678,7 @@ async function buildIdeSystemPrompt(
           const instructions = await buildMemoryPromptSection({
             agentDir: memoryAgentDir,
             cwd: workspaceRoot,
+            taskDepth: taskDepth ?? 0,
             settings: readIdeSettingsRootSnapshot(),
           });
           if (!instructions) {
@@ -22825,6 +22828,7 @@ export async function runIdeChatTurn(
       // info GAP-5：窗口参与 system 缓存指纹——换模型窗口变化时按新窗口预算重派生
       String(contextWindowTokens),
       String(maxOutputTokens),
+      interaction?.subagent === true ? 'subagent' : 'main',
       // info 工具集变更即重建提示词：工具门控与实际可用面保持一致
       turnToolNames.join(','),
       // info 模型轴提示规则：只包含实际命中的模板/档位，默认模型与无关配置不破坏前缀
@@ -22854,6 +22858,7 @@ export async function runIdeChatTurn(
                 maxOutputTokens,
                 turnToolNames,
                 modelPromptPlan,
+                interaction?.subagent === true ? 1 : 0,
               );
           const identityPrefix = resolveProviderIdentitySettings(
             resolution.providerIdentity,
@@ -28631,3 +28636,4 @@ export function cancelBtwQuestion(threadId: string): boolean {
 export function readBtwBackfill(threadId: string, turnId: string): string | null {
   return btwRunner.backfill(threadId, turnId);
 }
+

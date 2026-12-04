@@ -16,10 +16,12 @@ let currentCaller: MemoryCallerContext | undefined;
 
 // info 记忆轮次运行参数快照（cwd/agentDir/settings；创建加载器时固化，避免并发会话覆写）
 interface MemoryTurnSnapshot {
-	// info 工作区目录
+	// info 工作目录
 	cwd: string;
 	// info 代理目录
 	agentDir: string;
+	// info 任务深度
+	taskDepth: number;
 	// info 设置快照
 	settings?: Record<string, unknown>;
 }
@@ -57,15 +59,26 @@ export function resolveCurrentMemoryCaller(): MemoryCallerResolution {
 export async function buildMemoryPromptSection(input: {
 	agentDir: string;
 	cwd: string;
+	taskDepth?: number;
 	settings?: Record<string, unknown>;
 }): Promise<string | undefined> {
-	// info 轮首清账：崩溃遗留的决策 outbox 在提示构建前异步合并，空队列零等待
+	// info 先触发待处理记忆 outbox 的异步合并，避免读取到旧视图
 	void drainPendingDecisionDeltas(path.join(input.cwd, MEMORY_DIR)).catch(() => undefined);
-	// info 记录本轮记忆运行参数（压缩前钩子复用同一 cwd/agentDir/settings）
-	currentTurnMemory = { cwd: input.cwd, agentDir: input.agentDir, settings: input.settings };
+	// info 记录本轮记忆上下文，供压缩前按同一 cwd/agentDir/taskDepth 快照复用
+	currentTurnMemory = {
+		cwd: input.cwd,
+		agentDir: input.agentDir,
+		taskDepth: input.taskDepth ?? 0,
+		settings: input.settings,
+	};
 	const runtime = new MemoryRuntimeCore(input.settings);
-	// info 有状态生命周期：注入 cwd/设置，供轮首/压缩钩子读取
-	await runtime.start({ cwd: input.cwd, agentDir: input.agentDir, taskDepth: 0, settings: input.settings });
+	// info 按状态启动，注入 cwd/配置/taskDepth，供子代理读取自身层级
+	await runtime.start({
+		cwd: input.cwd,
+		agentDir: input.agentDir,
+		taskDepth: input.taskDepth ?? 0,
+		settings: input.settings,
+	});
 	// info 调用者三态：bound 用真实 id、stale-named 保留具名（绝不回退 legacy）、legacy 无 id
 	const caller = resolveCurrentMemoryCaller();
 	const key = `memory:${runtime.id}:${input.cwd}:${caller.agentId ?? 'legacy'}`;
@@ -105,6 +118,7 @@ function captureMemoryTurnSnapshot(): MemoryTurnSnapshot | undefined {
 	return {
 		cwd: current.cwd,
 		agentDir: current.agentDir,
+		taskDepth: current.taskDepth,
 		...(current.settings ? { settings: { ...current.settings } } : {}),
 	};
 }
@@ -127,7 +141,7 @@ async function recallPreCompactionMemory(
 	await runtime.start({
 		cwd: snapshot.cwd,
 		agentDir: snapshot.agentDir,
-		taskDepth: 0,
+		taskDepth: snapshot.taskDepth,
 		settings: snapshot.settings,
 	});
 	// info 启动期间可能已取消：不再发起召回
