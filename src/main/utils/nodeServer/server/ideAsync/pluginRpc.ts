@@ -114,7 +114,7 @@ function broadcastPluginsChanged(): void {
   void getGenericLspService().reload().catch(() => undefined);
 }
 
-/** 添加市场（五种源统一入口：directory/file/url/github/git） */
+/** 添加市场（五种源统一入口：directory/file/url/github/git；直链与 git+ 地址兼容官方 dsh format:1 市场 index） */
 async function addMarketplaceByInput(input: string): Promise<{ ok: boolean; error?: string; name?: string; replaced?: boolean }> {
   // info 本地目录沿用旧错误码语义（面板兼容）；其余源走 addMarketplaceFromInput
   const isLocalPath = !/^https?:\/\//i.test(input) && !input.includes('@') && (path.isAbsolute(input) || input.startsWith('./') || input.startsWith('../') || input.startsWith('~'));

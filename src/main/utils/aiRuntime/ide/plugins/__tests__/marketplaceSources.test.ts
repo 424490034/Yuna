@@ -10,6 +10,7 @@ import {
   cloneRepo,
   copyPathReplacing,
   downloadFile,
+  materializeMarketplaceSourceToTemp,
   parseMarketplaceInput,
 } from '../marketplaceSources';
 
@@ -84,6 +85,18 @@ describe('parseMarketplaceInput 五种源解析', () => {
     expect(src).toMatchObject({ kind: 'url', url: 'https://example.com/marketplace.json' });
   });
 
+  test('git+https 官方 index 地址 → git 源（path/ref 拆解）', async () => {
+    const src = await parseMarketplaceInput('git+https://example.com/repo.git?path=index.json&ref=main');
+    expect(src).toMatchObject({ kind: 'git', url: 'https://example.com/repo.git', path: 'index.json', ref: 'main' });
+    const plain = await parseMarketplaceInput('git+https://example.com/repo.git');
+    expect(plain).toMatchObject({ kind: 'git', url: 'https://example.com/repo.git' });
+    expect(plain.kind === 'git' && plain.path).toBeFalsy();
+  });
+
+  test('git+https index path 越界拒绝', async () => {
+    await expect(parseMarketplaceInput('git+https://example.com/repo.git?path=../escape.json')).rejects.toThrow(/escapes/);
+  });
+
   test('本地目录 → directory 源（绝对路径解析）', async () => {
     const src = await parseMarketplaceInput(path.join(tmpDir, 'local-market'));
     expect(src).toMatchObject({ kind: 'directory', path: path.join(tmpDir, 'local-market') });
@@ -134,6 +147,60 @@ describe('cloneRepo / downloadFile（副作用 mock）', () => {
   test('downloadFile 非 2xx 报错', async () => {
     (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({ ok: false, status: 404, statusText: 'Not Found' });
     await expect(downloadFile('https://example.com/none.json', path.join(tmpDir, 'x.json'))).rejects.toThrow(/404/);
+  });
+});
+
+describe('materializeMarketplaceSourceToTemp 市场 index 转换', () => {
+  test('直链下载到 format:1 index 就地转换为 marketplace.json', async () => {
+    const indexJson = JSON.stringify({
+      format: 1,
+      title: { 'zh-CN': '演示市场' },
+      plugins: [
+        {
+          name: 'pkg-a',
+          versions: [{ version: '1.0.0', source: { type: 'npm' } }],
+        },
+      ],
+    });
+    (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(indexJson).buffer),
+    });
+
+    const materialized = await materializeMarketplaceSourceToTemp({ kind: 'url', url: 'https://example.com/index.json', raw: 'https://example.com/index.json' });
+    try {
+      expect(fs.existsSync(materialized.manifestPath)).toBe(true);
+      const manifest = JSON.parse(fs.readFileSync(materialized.manifestPath, 'utf8'));
+      expect(manifest.name).toBe('演示市场');
+      expect(manifest.plugins[0]).toMatchObject({ name: 'pkg-a', version: '1.0.0', source: { source: 'npm', spec: 'pkg-a@1.0.0' } });
+    } finally {
+      materialized.cleanup();
+    }
+  });
+
+  test('非法 index 在物化阶段报错（携带 JSON path）', async () => {
+    (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode('{"format":1,"plugins":[{"name":"x","versions":[{"version":"bad","source":{"type":"npm"}}]}]}').buffer),
+    });
+    await expect(
+      materializeMarketplaceSourceToTemp({ kind: 'url', url: 'https://example.com/index.json', raw: 'https://example.com/index.json' }),
+    ).rejects.toThrow(/must be an exact SemVer version/);
+  });
+
+  test('普通 marketplace.json 直链不触发转换', async () => {
+    (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode('{"name":"plain","plugins":[{"name":"demo","source":"./a"}]}').buffer),
+    });
+    const materialized = await materializeMarketplaceSourceToTemp({ kind: 'url', url: 'https://example.com/marketplace.json', raw: 'x' });
+    try {
+      const manifest = JSON.parse(fs.readFileSync(materialized.manifestPath, 'utf8'));
+      expect(manifest.name).toBe('plain');
+      expect(manifest.plugins[0].source).toBe('./a');
+    } finally {
+      materialized.cleanup();
+    }
   });
 });
 
