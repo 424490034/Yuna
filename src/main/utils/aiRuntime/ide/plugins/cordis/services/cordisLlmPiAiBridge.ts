@@ -15,6 +15,8 @@
  */
 import { aiLogger } from '../../../../../logger';
 import { getProviderService } from '../../../../../openclaw/services/providers/provider-service';
+import { getProviderApiKeyFromOpenClaw } from '../../../../../openclaw/utils/openclaw-auth';
+import { getOpenClawProviderKeyForType } from '../../../../../openclaw/utils/provider-keys';
 import { getApiKey } from '../../../../../openclaw/utils/secure-storage';
 import type { ProviderAccount } from '../../../../../openclaw/shared/providers/types';
 
@@ -22,6 +24,8 @@ import type { ProviderAccount } from '../../../../../openclaw/shared/providers/t
 export interface ProviderAccountProjection {
   /** 账号 id（同时作为 pi-ai 路由键） */
   id: string;
+  /** 厂商类型（key fallback 链的 runtime key 推导用；缺省 custom） */
+  vendorId?: string;
   /** 展示名 */
   label?: string;
   /** 端点（缺省跳过：无法直连） */
@@ -82,6 +86,24 @@ function credentialRefOf(id: string): string {
 }
 
 /**
+ * 读取账号 API key（对齐 provider-service 的 fallback 链：openclaw 运行时 key → accountId → vendor 前缀 key）
+ *
+ * @param account 账号投影
+ * @returns key；未配置为 null
+ */
+async function readAccountApiKey(account: ProviderAccountProjection): Promise<string | null> {
+  const runtimeProviderKey = getOpenClawProviderKeyForType(
+    account.vendorId ?? 'custom',
+    account.id,
+  );
+  return (
+    (await getProviderApiKeyFromOpenClaw(runtimeProviderKey))
+    ?? (await getApiKey(account.id))
+    ?? (runtimeProviderKey !== account.id ? await getApiKey(runtimeProviderKey) : null)
+  );
+}
+
+/**
  * 投影 IDE 账号进官方 llm-pi-ai 路由
  *
  * @param ctx cordis 根 Context（credentials/settings/agentDefaultModel 服务面按需提供）
@@ -105,16 +127,21 @@ export async function projectIdeProvidersToCordis(
     }
     // info pi-ai 直连需要端点与线协议；凭据缺失/端点缺失/协议词表外的账号跳过
     if (!account.baseUrl || !account.apiProtocol || !PI_AI_PROTOCOLS.has(account.apiProtocol)) {
+      aiLogger.info(
+        `[cordis] IDE provider 账号 "${account.id}" 投影跳过：baseUrl=${account.baseUrl ?? '(无)'} apiProtocol=${account.apiProtocol ?? '(无)'} enabled=${account.enabled}`,
+      );
       continue;
     }
     const models = (account.customModels ?? []).filter((id) => id.trim().length > 0);
     // info 无模型目录的自定义路由在 pi-ai resolution 必然拒绝（resolves no models），跳过
     if (models.length === 0) {
+      aiLogger.info(`[cordis] IDE provider 账号 "${account.id}" 投影跳过：无模型目录`);
       continue;
     }
     try {
-      const apiKey = await getApiKey(account.id);
+      const apiKey = await readAccountApiKey(account);
       if (!apiKey) {
+        aiLogger.info(`[cordis] IDE provider 账号 "${account.id}" 投影跳过：无 API key`);
         continue;
       }
       const ref = credentialRefOf(account.id);
@@ -142,6 +169,13 @@ export async function projectIdeProvidersToCordis(
   // info 全量替换 section：路由集合跟随 IDE 账号集（移除的账号不留旧 profile）
   await settings.replace(PI_AI_NAMESPACE, { providers });
   await projectDefaultModelSelection(cordisCtx, input);
+  // info 投影诊断：确认 pi-ai entry config 已带新路由（实机排查 adapter 注册链用）
+  const editor = (ctx as { configEditor?: { entries?: () => Array<{ options?: { id?: unknown; config?: { providers?: Record<string, unknown> } } }> } }).configEditor;
+  const piAiEntry = editor?.entries?.().find((entry) => entry.options?.id === PI_AI_NAMESPACE);
+  const piAiRoutes = Object.keys(piAiEntry?.options?.config?.providers ?? {});
+  aiLogger.info(
+    `[cordis] IDE provider 投影完成：routes=${Object.keys(providers).join(',') || '(空)'} piAiEntryProviders=${piAiEntry ? (piAiRoutes.join(',') || '(空)') : 'entry-missing'}`,
+  );
 }
 
 /**
@@ -192,6 +226,7 @@ export async function syncIdeProvidersToCordis(ctx: unknown): Promise<void> {
   await projectIdeProvidersToCordis(ctx, {
     accounts: accounts.map((account) => ({
       id: account.id,
+      vendorId: account.vendorId,
       label: account.label,
       baseUrl: account.baseUrl,
       apiProtocol: account.apiProtocol,

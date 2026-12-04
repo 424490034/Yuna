@@ -48,6 +48,7 @@ function makeCtxStub() {
 /** 有效账号模板 */
 const VALID_ACCOUNT: ProviderAccountProjection = {
   id: 'custom-e2emock',
+  vendorId: 'custom',
   label: 'E2E Mock',
   baseUrl: 'https://api.example.com/v1',
   apiProtocol: 'openai-completions',
@@ -61,6 +62,14 @@ let keyStore: Map<string, string | undefined>;
 
 jest.mock('../../../../../openclaw/utils/secure-storage', () => ({
   getApiKey: jest.fn(async (accountId: string) => keyStore.get(accountId)),
+}));
+jest.mock('../../../../../openclaw/utils/openclaw-auth', () => ({
+  getProviderApiKeyFromOpenClaw: jest.fn(async () => keyStore.get('__openclaw__') ?? null),
+}));
+jest.mock('../../../../../openclaw/utils/provider-keys', () => ({
+  getOpenClawProviderKeyForType: jest.fn(
+    (type: string, id: string) => `__openclaw__:${type}:${id}`,
+  ),
 }));
 
 beforeEach(() => {
