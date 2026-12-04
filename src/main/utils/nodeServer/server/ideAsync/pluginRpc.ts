@@ -528,18 +528,20 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     }
 
     // info dsh 版本豁免（官方 set_version_exemption 语义）：acceptRisk 登记/撤销 pkg@version
+    // info 身份两种入参：marketplace 场景直接传 pkg/version（插件未安装也可登记）；已安装场景传 installDir
     case 'plugins:setDshVersionExemption': {
+      let pkg = String(payloadField(payload, 'pkg') ?? '').trim();
+      let version = String(payloadField(payload, 'version') ?? '').trim();
       const installDir = String(payloadField(payload, 'installDir') ?? '');
-      if (!installDir) {
-        return { ok: false, error: 'invalid-install-dir' };
+      if ((!pkg || !version) && installDir) {
+        const resolved = await resolveUninstallDir(installDir, yunaWinId);
+        if (!resolved.ok) {
+          return { ok: false, error: resolved.error };
+        }
+        const manifest = readJsonFile<{ name?: unknown; version?: unknown }>(path.join(resolved.dir, 'package.json'));
+        pkg = typeof manifest?.name === 'string' ? manifest.name.trim() : '';
+        version = typeof manifest?.version === 'string' ? manifest.version.trim() : '';
       }
-      const resolved = await resolveUninstallDir(installDir, yunaWinId);
-      if (!resolved.ok) {
-        return { ok: false, error: resolved.error };
-      }
-      const manifest = readJsonFile<{ name?: unknown; version?: unknown }>(path.join(resolved.dir, 'package.json'));
-      const pkg = typeof manifest?.name === 'string' ? manifest.name.trim() : '';
-      const version = typeof manifest?.version === 'string' ? manifest.version.trim() : '';
       if (!pkg || !version) {
         return { ok: false, error: 'dsh-package-identity-unreadable' };
       }

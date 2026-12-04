@@ -1078,6 +1078,16 @@ export async function uninstallPlugin(
   if (indexChanged) {
     snapshot.projectRoots = liveRoots;
   }
+  // info 先取目标记录（pluginName 供豁免撤销），再从快照摘除本域记录
+  // info 快照 installed 仅存启停偏好记录：新装插件（未启停过）无记录，回退目录扫描取身份
+  let targetRecord = snapshot.installed.find((record) => path.resolve(record.installDir) === resolved);
+  if (!targetRecord) {
+    try {
+      targetRecord = ((await scanPluginAt(resolved, 'user')) ?? (await scanPluginAt(resolved, 'project'))) ?? undefined;
+    } catch {
+      // info 目录扫描失败不阻断卸载；豁免撤销留待手动清理
+    }
+  }
   snapshot.installed = snapshot.installed.filter((record) => path.resolve(record.installDir) !== resolved);
   if (!decision.delete) {
     writeSnapshot(snapshot);
@@ -1086,7 +1096,6 @@ export async function uninstallPlugin(
   }
   // info 记录先解除；物理删除失败只告警，不把已完成的卸载回退成失败
   writeSnapshot(snapshot);
-  const targetRecord = snapshot.installed.find((record) => path.resolve(record.installDir) === resolved);
   // info 删除前先注销运行时贡献，避免残留设置/命令指向已删除目录
   deactivatePlugin(resolved);
   // info 真正卸载时清理该插件持久化配置与 schema 登记（停用/启用不影响配置）

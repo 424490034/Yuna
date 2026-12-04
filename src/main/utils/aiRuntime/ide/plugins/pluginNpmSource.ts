@@ -195,8 +195,8 @@ export async function materializeNpmPackageToTemp(
     }
 
     throwIfAborted(params.signal);
-    // info strip:1 去掉 npm tarball 的 `package/` 根，pkgDir 即插件根
-    const stageDir = path.join(pkgDir, 'package');
+    // info strip:1 去掉 npm tarball 的 `package/` 根，解包内容即直接落在 pkgDir（stageDir = pkgDir）
+    const stageDir = pkgDir;
     await extract({ file: tarballName ? path.join(tempRoot, 'pack', tarballName) : path.join(pkgDir, 'download.tgz'), cwd: pkgDir, strip: 1 });
     if (!fs.existsSync(path.join(stageDir, 'package.json')) && !fs.existsSync(path.join(stageDir, '.claude-plugin')) && !fs.existsSync(path.join(stageDir, '.codex-plugin'))) {
       // info 完整可安装性校验交给调用方管线；此处仅防御空解包
