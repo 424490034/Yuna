@@ -129,6 +129,42 @@ it('showDivider 关闭时不渲染分隔线', () => {
 	expect(container.querySelector('[data-role="compaction-divider"]')).toBeNull();
 });
 
+/** 保留原文条数：附属说明行展示 keptCount */
+it('附属说明行展示保留原文条数', () => {
+	const meta = makeDivider();
+	const { container } = render(
+		<I18nProvider>
+			<CompactionDividerCard meta={meta} />
+		</I18nProvider>,
+	);
+	const metaRow = container.querySelector('[data-role="compaction-divider-meta"]');
+	expect(metaRow?.textContent).toContain('保留原文 4 条');
+});
+
+/** snapcompact 帧数：快照压缩且帧数为正时展示 */
+it('snapcompact 展示快照帧数', () => {
+	const meta = makeDivider({ method: 'snapcompact', snapcompactFrames: 5 });
+	const { container } = render(
+		<I18nProvider>
+			<CompactionDividerCard meta={meta} />
+		</I18nProvider>,
+	);
+	const metaRow = container.querySelector('[data-role="compaction-divider-meta"]');
+	expect(metaRow?.textContent).toContain('快照帧 5 张');
+});
+
+/** 非 snapcompact 方法即使携带帧数也不展示帧数说明 */
+it('非 snapcompact 方法不展示帧数说明', () => {
+	const meta = makeDivider({ method: 'soft', snapcompactFrames: 5 });
+	const { container } = render(
+		<I18nProvider>
+			<CompactionDividerCard meta={meta} />
+		</I18nProvider>,
+	);
+	const metaRow = container.querySelector('[data-role="compaction-divider-meta"]');
+	expect(metaRow?.textContent).not.toContain('快照帧');
+});
+
 /** 识别函数：分隔线 meta 判定为真 */
 it('识别函数对分隔线 meta 返回真', () => {
 	const meta = makeDivider();

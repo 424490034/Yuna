@@ -7632,6 +7632,34 @@ function AppMainWorkspaceInner() {
         ? modelPillBottomRef
         : modelPillInlineRef;
 
+  /** 会话标题按 id 索引（Fork 徽标父标题 tooltip 数据源，覆盖当前工作区与侧栏各分组） */
+  const threadTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of threads) {
+      map.set(row.id, row.title);
+    }
+    for (const ws of agentSidebarWorkspaces) {
+      for (const row of [...ws.todayThreads, ...ws.archivedThreads]) {
+        if (!map.has(row.id)) {
+          map.set(row.id, row.title);
+        }
+      }
+    }
+    return map;
+  }, [threads, agentSidebarWorkspaces]);
+
+  /** 解析会话 Fork 父标题（非 fork 或父标题缺失时返回 undefined） */
+  const resolveForkParentTitle = useCallback(
+    (th: ThreadInfo): string | undefined => {
+      if (!th.forkedFromThreadId) {
+        return undefined;
+      }
+      const title = threadTitleById.get(th.forkedFromThreadId)?.trim();
+      return title ? title : undefined;
+    },
+    [threadTitleById],
+  );
+
   /** 会话列表行渲染器 */
   const renderThreadItem = useCallback(
     (th: ThreadInfo, threadListWorkspace?: string | null) => (
@@ -7654,6 +7682,7 @@ function AppMainWorkspaceInner() {
         onDeleteThread={onDeleteThread}
         onToggleThreadPin={onToggleThreadPin}
         t={t}
+        forkParentTitle={resolveForkParentTitle(th)}
       />
     ),
     [
@@ -7672,6 +7701,7 @@ function AppMainWorkspaceInner() {
       onDeleteThread,
       onToggleThreadPin,
       workspace,
+      resolveForkParentTitle,
     ],
   );
 
@@ -7703,6 +7733,7 @@ function AppMainWorkspaceInner() {
         onDeleteThread={onDeleteThread}
         onToggleThreadPin={onToggleThreadPin}
         t={t}
+        forkParentTitle={resolveForkParentTitle(th)}
       />
     ),
     [
@@ -7725,6 +7756,7 @@ function AppMainWorkspaceInner() {
       onDeleteThread,
       onToggleThreadPin,
       workspace,
+      resolveForkParentTitle,
     ],
   );
 
