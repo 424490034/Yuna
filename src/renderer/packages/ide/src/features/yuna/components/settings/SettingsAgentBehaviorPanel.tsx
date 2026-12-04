@@ -27,6 +27,8 @@ import { SettingsAgentSubagentExecutionCard } from './SettingsAgentSubagentExecu
 import { SettingsAccountPoolCard } from './SettingsAccountPoolCard';
 import { SettingsAuxiliaryModelPolicyCard } from './SettingsAuxiliaryModelPolicyCard';
 import { SettingsWaitWindowCard } from './SettingsWaitWindowCard';
+import { SettingsProvenanceCard } from './SettingsProvenanceCard';
+import { AGENT_BEHAVIOR_PROVENANCE_KEYS } from './agentBehaviorProvenanceKeys';
 import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
 /** 单轮硬超时未设置时的展示缺省（1 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
@@ -259,6 +261,8 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 
 	return (
 		<div className="ref-settings-panel ref-settings-panel--agent">
+			{/* 设置来源：展示行为分组各设置项的生效来源层与已改计数 */}
+			<SettingsProvenanceCard keys={AGENT_BEHAVIOR_PROVENANCE_KEYS} revision={value} />
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">
 				<div className="ref-settings-agent-card-title">
 					{t('agentBehavior.executionTitle')}

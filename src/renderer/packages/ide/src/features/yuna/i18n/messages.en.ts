@@ -1,8 +1,10 @@
 /** English UI copy */
 import { scmMessagesEn } from './scmMessages';
+import { settingsProvenanceMessagesEn } from './settingsProvenanceMessages';
 
 export const messagesEn: Record<string, string> = {
   ...scmMessagesEn,
+  ...settingsProvenanceMessagesEn,
   'common.truncatedSuffix': '\n… (truncated)',
   'common.soon': 'Soon',
   'common.always': 'Always',

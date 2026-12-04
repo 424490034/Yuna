@@ -24,6 +24,20 @@ import {
 import { normalizeWaitWindowMs } from '../../../../../shared/ide/waitWindowSetting';
 import { normalizeIdeAuxiliaryModelPolicy } from '../../../../../shared/ide/auxiliaryModelPolicy';
 import { normalizeMcpStartupTimeoutSettings } from '../../../aiRuntime/mcp/mcpStartupSettings';
+import { readScopedSettingsLayers } from '../../../aiRuntime/ide/settings/settingsScopedBackend';
+import { registerCoreSettings } from '../../../aiRuntime/ide/settings/defaultSettingsCatalogCore';
+import {
+  flattenSettingsSnapshot,
+  resolveSettingsProvenance,
+  type SettingsProvenanceEntry,
+  type SettingsProvenanceEnv,
+} from '../../../aiRuntime/ide/settings/settingsProvenanceCore';
+import { allSettings, lookupSetting } from '../../../aiRuntime/ide/settings/settingsRegistryCore';
+import {
+  readSettingEnvValue,
+  settingEnvYieldsToConfigured,
+} from '../../../aiRuntime/ide/settings/settingsValueGuardCore';
+import type { SettingsFileLayers } from '../../../aiRuntime/ide/settings/settingsScopeTypes';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -40,14 +54,18 @@ const triggerWorkspaceMcpDiscovery = (winId: string): void => {
 };
 
 export type IdeSettingsRpcReq = {
-  /** get=读取设置快照 / set=写入设置快照 */
-  action?: 'get' | 'set';
+  /** get=读取设置快照 / set=写入设置快照 / provenance=只读来源解析 */
+  action?: 'get' | 'set' | 'provenance';
   /** set 动作的设置快照（全量覆盖） */
   settings?: Record<string, unknown>;
   /** set 动作写入层级：global=全局（缺省）/ workspace=当前工作区覆盖层 */
   scope?: 'global' | 'workspace';
   /** workspace 层写入路径作用域时的命中路径（为空则写项目层） */
   paths?: string[];
+  /** provenance 动作待解析的点分设置键（省略时返回全部已注册设置项） */
+  keys?: string[];
+  /** provenance 动作解析工作目录（缺省取当前窗口工作区根目录） */
+  cwd?: string;
 };
 
 export type IdeSettingsRpcResp = {
@@ -60,6 +78,10 @@ export type IdeSettingsRpcResp = {
   version?: number;
   /** set 动作返回本次写入后规范化生效的默认模型（空串表示无可用默认模型，避免调用方误判） */
   defaultModel?: string;
+  /** provenance 动作返回：点分键 → 生效值与来源层（凭证值已脱敏为 null） */
+  provenance?: Record<string, SettingsProvenanceEntry>;
+  /** provenance 动作返回来源非 default 的设置项数量 */
+  modifiedCount?: number;
   error?: string;
 };
 
@@ -649,10 +671,96 @@ function getSettingsSnapshot(winId: string): Promise<Record<string, unknown> | n
   return promise;
 }
 
+// info 收集 provenance 请求键：去重、去空白、忽略非字符串
+function normalizeProvenanceKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const keys = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      continue;
+    }
+    const key = item.trim();
+    if (key) {
+      keys.add(key);
+    }
+  }
+  return [...keys];
+}
+
+// info 构造环境变量适配器：按已注册设置定义读取 env 声明
+function createProvenanceEnv(): SettingsProvenanceEnv {
+  return {
+    read(key) {
+      const handle = lookupSetting(key);
+      return handle ? readSettingEnvValue(handle.definition) : { hit: false };
+    },
+    yieldsToConfigured(key, configured) {
+      const handle = lookupSetting(key);
+      return handle ? settingEnvYieldsToConfigured(handle.definition, configured) : false;
+    },
+  };
+}
+
+// info 读取来源解析所需分层：用户层取全局设置快照，项目层与路径作用域读磁盘
+async function readProvenanceLayers(workspaceRoot: string | null): Promise<SettingsFileLayers> {
+  const globalRoot = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore);
+  const user = flattenSettingsSnapshot(isPlainRecord(globalRoot) ? globalRoot : {});
+  if (!workspaceRoot) {
+    return { user, project: {}, scopes: [] };
+  }
+  try {
+    const disk = await readScopedSettingsLayers({ workspaceRoot, platform: process.platform });
+    return { user, project: disk.project, scopes: disk.scopes };
+  } catch {
+    // info 项目层读取失败时仅按用户层解析，不阻断只读来源展示
+    return { user, project: {}, scopes: [] };
+  }
+}
+
+// info 凭证类设置来源仍保留，但值不下发明文
+function redactCredentialProvenance(
+  entries: Record<string, SettingsProvenanceEntry>,
+): Record<string, SettingsProvenanceEntry> {
+  const redacted: Record<string, SettingsProvenanceEntry> = {};
+  for (const [key, entry] of Object.entries(entries)) {
+    const handle = lookupSetting(key);
+    redacted[key] =
+      handle?.isCredential && entry.provenance !== 'default'
+        ? { value: null, provenance: entry.provenance }
+        : entry;
+  }
+  return redacted;
+}
+
 /** /ide/settings/rpc 入口：IDE Yuna 应用设置读取/写入 */
 export default async function (props: Props): Promise<IdeSettingsRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = typeof body.action === 'string' ? body.action : '';
+  if (action === 'provenance') {
+    // info 注册内置设置项：来源解析需要 env 声明与默认值（重复注册幂等）
+    registerCoreSettings();
+    const requested = normalizeProvenanceKeys(body.keys);
+    const keys = requested.length > 0 ? requested : allSettings().map((handle) => handle.id);
+    const workspaceRoot = readIdeRootForWindow(asWinId(body.yunaWinId));
+    const cwd =
+      typeof body.cwd === 'string' && body.cwd.trim() !== '' ? body.cwd : workspaceRoot ?? '';
+    const layers = await readProvenanceLayers(workspaceRoot);
+    const resolved = resolveSettingsProvenance({
+      keys,
+      layers,
+      cwd,
+      platform: process.platform,
+      env: createProvenanceEnv(),
+      defaultFor: (key) => lookupSetting(key)?.default,
+    });
+    const provenance = redactCredentialProvenance(resolved);
+    const modifiedCount = Object.values(provenance).filter(
+      (entry) => entry.provenance !== 'default',
+    ).length;
+    return { ok: true, provenance, modifiedCount };
+  }
   if (action === 'get') {
     // info 触发存量本地模型配置迁移（幂等，fire-and-forget；本次返回迁移前快照）
     void runYunaProviderMigrationOnce();
