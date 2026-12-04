@@ -28,7 +28,7 @@ export interface AgentNumericFieldSpec {
 	readonly integer: boolean;
 }
 
-/** 各字段约束（与主进程读取与设置目录的语义对齐） */
+/** 各字段约束（与主进程读取与设置目录的语义一致） */
 export const AGENT_NUMERIC_FIELD_SPECS: Readonly<Record<AgentNumericFieldKey, AgentNumericFieldSpec>> = {
 	/** 单轮最大工具步数：0=不限制，未设置由后端按 50 处理 */
 	maxToolRounds: { min: 0, max: 10000, defaultValue: 50, integer: true },

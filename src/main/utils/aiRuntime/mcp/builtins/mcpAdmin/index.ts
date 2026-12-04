@@ -90,6 +90,8 @@ const uninstallInputSchema = z
 
 // info 工具统一返回体
 interface McpAdminToolResult {
+  // info 兼容 MCP 工具返回的扩展字段
+  [key: string]: unknown;
   // info 文本内容
   content: Array<{ type: 'text'; text: string }>;
   // info 失败标记

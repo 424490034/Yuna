@@ -46681,7 +46681,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   border-bottom-left-radius: 0;
 }
 
-/* 行号列：与代码行高对齐，不参与横向滚动，不进入复制内容 */
+/* 行号列：与代码行高一致，不参与横向滚动，不进入复制内容 */
 .ref-md-code-gutter {
   flex: none;
   display: flex;
