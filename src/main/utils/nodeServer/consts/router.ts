@@ -1068,6 +1068,11 @@ export enum NodeIPCServerUrl {
   SchedulerTaskRunNow = '/ai/scheduler/tasks/run-now',
   SchedulerTargetsList = '/ai/scheduler/targets/list',
 
+  // info 通用定时提示
+  SchedulerPromptsList = '/ai/scheduler/prompts/list',
+  SchedulerPromptAdd = '/ai/scheduler/prompts/add',
+  SchedulerPromptCancel = '/ai/scheduler/prompts/cancel',
+
   // info API 网关管理
   GatewayApiKeyList = '/ai/gateway/api-key/list',
   GatewayApiKeyCreate = '/ai/gateway/api-key/create',
