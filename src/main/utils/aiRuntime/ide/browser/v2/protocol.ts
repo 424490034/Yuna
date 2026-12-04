@@ -24,6 +24,12 @@ export const SIDE_PANEL_PROTOCOL_VERSION = 2;
 /** 原生消息主机名（Chrome/Edge/Firefox 注册使用） */
 export const BROWSER_RELAY_NATIVE_HOST_NAME = 'com.yuna.browser_relay';
 
+/** 历史浏览器会话列表协议版本 */
+export const PAST_SESSIONS_PROTOCOL_VERSION = 1;
+
+/** 历史会话恢复协议版本 */
+export const SESSION_RESUME_PROTOCOL_VERSION = 1;
+
 /** 原生消息主机能力协议版本 */
 export const NATIVE_HOST_PROTOCOL_VERSION = 1;
 
@@ -56,6 +62,22 @@ export interface TabSnapshot {
   groupId: number;
 }
 
+/** 一个可恢复的历史浏览器会话 */
+export interface PanelPastSession {
+  /** 会话文件路径，也是 resume 传递值 */
+  path: string;
+  /** 会话标识，运行中会话回填同一值 */
+  id: string;
+  /** 会话启动目录 */
+  cwd: string;
+  /** 会话标题，未命名为 null */
+  title: string | null;
+  /** 首条提示词，无内容为空串 */
+  prompt: string;
+  /** 最后写入时间（epoch ms） */
+  modified: number;
+}
+
 /** relay 可下发给扩展的 RPC 请求 */
 export type RelayRpcRequest =
   | { op: 'attach'; tabId: number; clearForeignFrames?: boolean }
@@ -85,7 +107,8 @@ export type OverlayAction = 'mount' | 'unmount' | 'hide' | 'show';
 export type PanelCall =
   | { op: 'collabHosts' }
   | { op: 'collabLink'; instanceId: string }
-  | { op: 'installs' };
+  | { op: 'installs' }
+  | { op: 'pastSessions'; cwds: string[] };
 
 /** 一个已登记的扩展安装目录 */
 export interface PanelInstall {
@@ -142,6 +165,8 @@ export type ExtensionToRelayMessage =
       overlayProtocol?: number;
       panelProtocol?: number;
       teachProtocol?: number;
+      pastSessionsProtocol?: number;
+      sessionResumeProtocol?: number;
     }
   | { t: 'call'; id: number; call: PanelCall }
   | { t: 'busy'; busy: boolean }
@@ -160,7 +185,7 @@ export type ExtensionToRelayMessage =
 
 /** 扩展发给原生消息主机的消息 */
 export type ToNativeHostMessage =
-  | { t: 'open'; cwd: string; extensionId: string }
+  | { t: 'open'; cwd: string; extensionId: string; resume?: string }
   | { t: 'link'; extensionId: string }
   | { t: 'rpc'; line: string }
   | { t: 'relay'; line: string };
@@ -229,6 +254,49 @@ function readRecord(value: unknown): Record<string, unknown> | null {
 /** 判断是否为正整数 */
 function isPositiveInteger(value: unknown): boolean {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+/** 判断是否为非空字符串 */
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/** 判断是否为可用的历史会话条目 */
+export function isPanelPastSession(value: unknown): value is PanelPastSession {
+  const record = readRecord(value);
+  if (!record) {
+    return false;
+  }
+  return (
+    isNonEmptyString(record.path) &&
+    isNonEmptyString(record.id) &&
+    isNonEmptyString(record.cwd) &&
+    (record.title === null || typeof record.title === 'string') &&
+    typeof record.prompt === 'string' &&
+    typeof record.modified === 'number' &&
+    Number.isFinite(record.modified)
+  );
+}
+
+/** 判断是否为合法的 side panel 请求 */
+export function isPanelCall(value: unknown): value is PanelCall {
+  const record = readRecord(value);
+  if (!record || typeof record.op !== 'string') {
+    return false;
+  }
+  switch (record.op) {
+    case 'collabHosts':
+    case 'installs':
+      return true;
+    case 'collabLink':
+      return isNonEmptyString(record.instanceId);
+    case 'pastSessions': {
+      const cwds: unknown = record.cwds;
+      return Array.isArray(cwds) && cwds.every((item) => isNonEmptyString(item));
+    }
+    default:
+      return false;
+  }
 }
 
 /** 判断是否为合法 relay RPC 请求 */
@@ -305,12 +373,22 @@ export function isExtensionHello(value: unknown): value is Extract<ExtensionToRe
   if (!record || record.t !== 'hello') {
     return false;
   }
-  return (
-    typeof record.userAgent === 'string' &&
-    typeof record.browserVersion === 'string' &&
-    Array.isArray(record.tabs) &&
-    Array.isArray(record.attachedTabIds)
-  );
+  if (
+    typeof record.userAgent !== 'string' ||
+    typeof record.browserVersion !== 'string' ||
+    !Array.isArray(record.tabs) ||
+    !Array.isArray(record.attachedTabIds)
+  ) {
+    return false;
+  }
+  // info 新增能力字段均为可选，旧扩展缺省或非法时不宣称具备该能力
+  for (const key of ['pastSessionsProtocol', 'sessionResumeProtocol'] as const) {
+    const version = record[key];
+    if (version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 0)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** 判断是否为原生消息主机协议消息 */
@@ -320,7 +398,12 @@ export function isToNativeHostMessage(value: unknown): value is ToNativeHostMess
     return false;
   }
   if (record.t === 'open') {
-    return typeof record.cwd === 'string' && typeof record.extensionId === 'string';
+    // info resume 为可选字段，存在时必须是会话路径字符串；旧消息缺省保持兼容
+    return (
+      typeof record.cwd === 'string' &&
+      typeof record.extensionId === 'string' &&
+      (record.resume === undefined || isNonEmptyString(record.resume))
+    );
   }
   if (record.t === 'link') {
     return typeof record.extensionId === 'string' && record.extensionId.length > 0;

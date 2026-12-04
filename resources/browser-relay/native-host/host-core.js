@@ -151,7 +151,13 @@ function isToHostMessage(value) {
     return typeof value.extensionId === 'string' && value.extensionId.length > 0;
   }
   if (value.t === 'open') {
-    return typeof value.cwd === 'string' && typeof value.extensionId === 'string';
+    // info resume 为可选会话路径；旧消息不带该字段时保持兼容
+    return (
+      typeof value.cwd === 'string' &&
+      typeof value.extensionId === 'string' &&
+      (value.resume === undefined ||
+        (typeof value.resume === 'string' && value.resume.length > 0))
+    );
   }
   if (value.t === 'relay') {
     return typeof value.line === 'string';
