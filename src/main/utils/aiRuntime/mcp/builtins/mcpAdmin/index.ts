@@ -15,6 +15,7 @@ import {
   removeMcpServer,
 } from '../../McpService';
 import { createMcpAdminRuntimeState, runMcpInstall, runMcpUninstall } from './core';
+import { isPlanAutonomousAllowed } from './autonomy';
 import {
   MCP_INSTALL_TOOL_NAME,
   MCP_UNINSTALL_TOOL_NAME,
@@ -109,6 +110,7 @@ function writeAudit(entry: McpAdminAuditEntry): void {
     url: entry.url,
     scope: entry.scope,
     riskLevel: entry.riskLevel,
+    approvalMode: entry.approvalMode,
     outcome: entry.outcome,
     errorCode: entry.errorCode,
     serverId: entry.serverId,
@@ -131,6 +133,8 @@ const adminDeps: McpAdminDeps = {
   listTools: (serverId) => listMcpTools(serverId),
   getRuntimeInfo: (serverId) => getMcpRuntimeInfo(serverId),
   audit: writeAudit,
+  // info 全自主白名单判定：默认关闭，命中白名单才免审批，未命中仍走审批
+  isAutonomousAllowed: (plan) => isPlanAutonomousAllowed(plan),
 };
 
 // info 将核心结果包装为 MCP 工具返回体
@@ -153,7 +157,8 @@ export async function createMcpAdminServer(): Promise<McpServer> {
     MCP_INSTALL_TOOL_NAME,
     {
       description:
-        '安装 MCP server 到应用托管库。安装前需要用户审批；' +
+        '安装 MCP server 到应用托管库。默认安装前需要用户审批；' +
+        '开启全自主档后，仅命中的白名单包名/URL/命令可免审批，未命中仍需审批；' +
         '禁止使用 -y/--yes 等静默确认参数与 -e/--eval 等脚本执行参数；' +
         'stdio 命令必须在白名单内，远程地址必须 https 或本机 127.0.0.1；' +
         '写入配置后会启动握手并刷新工具，任一步失败将回滚配置。',

@@ -3,6 +3,7 @@
 
 import type {
   McpAdminAction,
+  McpAdminApprovalMode,
   McpAdminAuditEntry,
   McpAdminDeps,
   McpAdminErrorCode,
@@ -24,6 +25,7 @@ export function finalizeFailure(params: {
   startedAt: number;
   now: number;
   outcome?: 'failure' | 'rejected' | 'throttled';
+  approvalMode?: McpAdminApprovalMode;
 }): McpAdminResult {
   const auditId = createAuditId();
   const durationMs = Math.max(0, params.now - params.startedAt);
@@ -33,6 +35,7 @@ export function finalizeFailure(params: {
     name: params.name ?? '',
     outcome: params.outcome ?? 'failure',
     errorCode: params.errorCode,
+    ...(params.approvalMode ? { approvalMode: params.approvalMode } : {}),
     durationMs,
     timestamp: params.now,
     ...(params.plan
@@ -54,6 +57,7 @@ export function finalizeFailure(params: {
     durationMs,
     errorCode: params.errorCode,
     error: params.error,
+    ...(params.approvalMode ? { approvalMode: params.approvalMode } : {}),
     ...(params.name ? { name: params.name } : {}),
     ...(params.serverId ? { serverId: params.serverId } : {}),
     ...(params.plan ? { risk: params.plan.risk } : {}),
@@ -73,6 +77,7 @@ export function finalizeSuccess(params: {
   startedAt: number;
   now: number;
   outcome: 'success' | 'idempotent';
+  approvalMode?: McpAdminApprovalMode;
 }): McpAdminResult {
   const auditId = createAuditId();
   const durationMs = Math.max(0, params.now - params.startedAt);
@@ -81,6 +86,7 @@ export function finalizeSuccess(params: {
     action: params.action,
     name: params.name,
     transport: params.plan.transport,
+    ...(params.approvalMode ? { approvalMode: params.approvalMode } : {}),
     ...(params.plan.command ? { command: params.plan.command } : {}),
     ...(params.plan.url ? { url: redactUrlForAudit(params.plan.url) } : {}),
     scope: params.plan.scope,
@@ -100,6 +106,7 @@ export function finalizeSuccess(params: {
     status: params.status,
     toolCount: params.toolCount,
     risk: params.plan.risk,
+    ...(params.approvalMode ? { approvalMode: params.approvalMode } : {}),
     auditId,
     durationMs,
   };

@@ -27,6 +27,9 @@ export type McpAdminRiskLevel = 'low' | 'medium' | 'high';
 // info 安装动作
 export type McpAdminAction = 'install' | 'uninstall';
 
+// info 审批方式：用户审批 或 全自主白名单免审
+export type McpAdminApprovalMode = 'user' | 'autonomous';
+
 // info 审计结果分类
 export type McpAdminAuditOutcome =
   | 'success'
@@ -138,6 +141,8 @@ export interface McpAdminResult {
   name?: string;
   // info serverId
   serverId?: string;
+  // info 审批方式
+  approvalMode?: McpAdminApprovalMode;
   // info 握手后状态
   status?: McpServerRuntimeState;
   // info 工具数量
@@ -174,7 +179,9 @@ export interface McpAdminAuditEntry {
   scope?: string;
   // info 风险等级
   riskLevel?: McpAdminRiskLevel;
-  // info 结果分类
+  // info 审批方式（用户审批 / 全自主免审）
+  approvalMode?: McpAdminApprovalMode;
+  // info 审计结果
   outcome: McpAdminAuditOutcome;
   // info 错误码
   errorCode?: McpAdminErrorCode;
@@ -208,8 +215,10 @@ export interface McpAdminDeps {
   audit: (entry: McpAdminAuditEntry) => void;
   // info 当前时间（测试可注入）
   now?: () => number;
-  // info 审批结果提供者（生产缺省视为既有审批链路已放行，测试注入拒绝以验证不写库）
+  // info 审批确认提供者（若注入则为审批档链路已放行，否则注入拒绝或验证写库）
   confirm?: (plan: McpAdminInstallPlan) => Promise<boolean>;
+  // info 全自主白名单判定（缺省或返回 false 时仍需用户审批）
+  isAutonomousAllowed?: (plan: McpAdminInstallPlan) => boolean;
 }
 
 // info 运行时状态（并发去重与安装节流共享）
