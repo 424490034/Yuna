@@ -35901,6 +35901,63 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	margin-bottom: 4px;
 }
 
+/* info 数值字段控件行：输入/下拉占满剩余宽度，恢复默认按钮等高贴右 */
+.ref-settings-a-numeric-control {
+	display: flex;
+	align-items: stretch;
+	gap: 8px;
+	min-width: 0;
+}
+
+.ref-settings-a-numeric-control > input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.ref-settings-a-numeric-control > .ref-void-select {
+	flex: 1 1 auto;
+	width: auto;
+	min-width: 0;
+}
+
+.ref-settings-a-numeric-reset {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 36px;
+	min-height: 34px;
+	padding: 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-2);
+	color: var(--void-fg-2);
+	cursor: pointer;
+}
+
+.ref-settings-a-numeric-reset:hover {
+	color: var(--void-fg-0);
+	border-color: var(--void-border-strong, var(--void-border-soft));
+	background: var(--void-bg-3, var(--void-bg-2));
+}
+
+.ref-settings-a-numeric-reset:focus-visible {
+	outline: none;
+	border-color: var(--void-fg-3);
+}
+
+.ref-settings-a-numeric-reset-ico {
+	flex-shrink: 0;
+	opacity: 0.9;
+}
+
+.ref-settings-a-numeric-error {
+	margin: 0;
+	color: var(--void-status-error);
+	font-size: var(--void-font-size-sm, 12px);
+	line-height: 1.45;
+}
+
 .ref-settings-a-field-top8 {
 	margin-top: 8px;
 }

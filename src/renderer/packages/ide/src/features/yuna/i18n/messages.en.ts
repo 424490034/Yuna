@@ -6938,4 +6938,10 @@ export const messagesEn: Record<string, string> = {
   'agent.codeBlock.languageLabel': 'Code language',
   'agent.codeBlock.genericLanguage': 'Code',
   'agent.codeBlock.tableScrollHint': 'Table can scroll horizontally',
+
+  // 行为设置数值字段校验与恢复默认
+  'agentSettings.numericFieldInvalid': 'Enter a valid number',
+  'agentSettings.numericFieldInteger': 'Enter an integer between {{min}} and {{max}}',
+  'agentSettings.numericFieldRange': 'Out of allowed range ({{min}}–{{max}})',
+  'agentSettings.numericFieldResetDefaultOf': 'Restore default: {{field}}',
 };
