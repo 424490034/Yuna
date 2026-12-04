@@ -3,6 +3,7 @@
 // info 依赖通过 McpAdminDeps 注入，便于复用真实 McpService 并在单测中替换替身
 
 import type {
+  McpAdminApprovalMode,
   McpAdminDeps,
   McpAdminInstallInput,
   McpAdminResult,
@@ -45,8 +46,12 @@ export async function runMcpInstall(
 
   const plan = validation.plan;
 
-  // info 审批确认：生产缺省放行（既有 ToolRegistry.needsApproval 已完成审批），测试注入拒绝
-  if (deps.confirm) {
+  // info 审批方式：开启全自主档且命中白名单时免审批，其余保持逐次审批
+  const approvalMode: McpAdminApprovalMode =
+    deps.isAutonomousAllowed?.(plan) === true ? 'autonomous' : 'user';
+
+  // info 审批确认：全自主免审跳过；生产缺省放行（既有 ToolRegistry.needsApproval 已完成审批），测试注入拒绝
+  if (approvalMode !== 'autonomous' && deps.confirm) {
     let approved = false;
     try {
       approved = await deps.confirm(plan);
@@ -58,6 +63,7 @@ export async function runMcpInstall(
         action: 'install',
         name: plan.name,
         plan,
+        approvalMode,
         errorCode: 'approval_denied',
         error: '安装未获用户批准，未写入任何配置',
         deps,
@@ -83,6 +89,7 @@ export async function runMcpInstall(
       action: 'install',
       name: plan.name,
       plan,
+      approvalMode,
       errorCode: 'rate_limited',
       error: `安装节流中，请在 ${remainSeconds} 秒后重试`,
       deps,
@@ -93,7 +100,7 @@ export async function runMcpInstall(
   }
   state.lastAttemptAt.set(key, now());
 
-  const task = executeInstall(plan, deps, startedAt);
+  const task = executeInstall({ plan, deps, startedAt, approvalMode });
   state.inflight.set(key, task);
   try {
     return await task;

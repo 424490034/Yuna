@@ -13,6 +13,10 @@ import { mcpResultToTextSummary } from './mcpResultSummaryCore';
 import { resolveMcpToolSessionRuntime } from './mcpToolSessionRuntime';
 import { createMcpToolName, sortMcpToolsByName } from '../core/tools/mcp/mcpToolsCore';
 import {
+  MCP_INSTALL_TOOL_NAME,
+  type McpAdminInstallInput,
+} from './builtins/mcpAdmin/types';
+import {
   ensureBuiltinServerReadyWithin,
   ensureEnabledBuiltinServers,
   MCP_BUILTIN_TOOL_READY_TIMEOUT_MS,
@@ -56,6 +60,27 @@ function normalizeToolArgs(input: unknown): Record<string, unknown> {
   return {};
 }
 
+// info 内置 MCP 自主安装工具的按入参审批判定
+// info 命中全自主白名单返回免审批；懒加载设置模块，避免适配器静态依赖持久化存储
+function resolveMcpAdminInputApproval(
+  server: McpServerConfig,
+  mcpTool: McpTool,
+): ((input: unknown) => Promise<boolean>) | undefined {
+  if (server.builtinId !== 'builtin.mcp-admin' || mcpTool.name !== MCP_INSTALL_TOOL_NAME) {
+    return undefined;
+  }
+  return async (input) => {
+    try {
+      const { isAutonomousInstallRequest } = await import('./builtins/mcpAdmin/autonomy');
+      // info 命中白名单免审批（false），未命中需审批（true）
+      return !isAutonomousInstallRequest(input as unknown as McpAdminInstallInput);
+    } catch {
+      // info 判定异常按需审批处理，绝不静默放行
+      return true;
+    }
+  };
+}
+
 // info 构建单个 MCP 工具的 ToolEntry
 // info registerMcpTools 与 syncMcpToolsToRegistry 共用，避免重复构造逻辑
 // info @param server MCP server 配置（提供 name / id / autoApproveTools）
@@ -69,6 +94,14 @@ function buildMcpToolEntry(
   const isAutoApprove = (server.autoApproveTools || []).includes(mcpTool.name);
   // info 源级强制审批：disabledAutoApproveTools 精确匹配的工具即使列在 autoApproveTools 也必须审批
   const isForcePrompt = isMcpToolForcePromptBySource(server, mcpTool);
+  // info 自主安装按入参判定：命中白名单免审批，未命中保持审批
+  // info 优先级：源级强制审批 > 显式自动批准 > 自主白名单按入参判定 > 默认审批
+  const inputApproval = resolveMcpAdminInputApproval(server, mcpTool);
+  const needsApproval = isForcePrompt
+    ? async (): Promise<boolean> => true
+    : isAutoApprove
+      ? undefined
+      : inputApproval ?? (async (): Promise<boolean> => true);
 
   return {
     name: toolName,
@@ -167,9 +200,8 @@ function buildMcpToolEntry(
         value: sanitizeMcpToolResult(() => mcpResultToTextSummary(output)),
       }),
       // info 审批门控：非 autoApprove 或源级强制审批的 MCP 工具触发审批弹窗
-      // info 恢复完整审批后,敏感 MCP 工具（读写文件/执行命令等）需用户确认后才执行
-      needsApproval:
-        isForcePrompt || !isAutoApprove ? async () => true : undefined,
+      // info 自主安装工具按入参判定，命中白名单才免审批，其余仍需用户确认
+      needsApproval,
     }),
   };
 }

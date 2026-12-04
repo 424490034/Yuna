@@ -3,6 +3,7 @@
 
 import type { CreateMcpServerParams } from '../../types';
 import type {
+  McpAdminApprovalMode,
   McpAdminDeps,
   McpAdminErrorCode,
   McpAdminInstallPlan,
@@ -43,12 +44,21 @@ async function safeListTools(deps: McpAdminDeps, serverId: string): Promise<numb
   }
 }
 
+// info 执行安装主流程入参
+export interface ExecuteInstallParams {
+  // info 已校验安装计划
+  plan: McpAdminInstallPlan;
+  // info 依赖注入
+  deps: McpAdminDeps;
+  // info 开始时间
+  startedAt: number;
+  // info 审批方式（用于审计）
+  approvalMode: McpAdminApprovalMode;
+}
+
 // info 执行安装主流程
-export async function executeInstall(
-  plan: McpAdminInstallPlan,
-  deps: McpAdminDeps,
-  startedAt: number,
-): Promise<McpAdminResult> {
+export async function executeInstall(params: ExecuteInstallParams): Promise<McpAdminResult> {
+  const { plan, deps, startedAt, approvalMode } = params;
   const now = resolveNow(deps);
   let serverId: string | undefined;
 
@@ -68,6 +78,7 @@ export async function executeInstall(
           action: 'install',
           name: plan.name,
           plan,
+          approvalMode,
           errorCode: 'protected_server',
           error: `"${plan.name}" 属于内置或插件托管 server，禁止覆盖安装`,
           deps,
@@ -86,6 +97,7 @@ export async function executeInstall(
           status: info.status,
           toolCount,
           plan,
+          approvalMode,
           deps,
           startedAt,
           now: now(),
@@ -96,6 +108,7 @@ export async function executeInstall(
         action: 'install',
         name: plan.name,
         plan,
+        approvalMode,
         errorCode: 'name_conflict',
         error: `名称 "${plan.name}" 已存在且配置不同，请更换名称或先卸载`,
         deps,
@@ -116,6 +129,7 @@ export async function executeInstall(
         status: 'disconnected',
         toolCount: 0,
         plan,
+        approvalMode,
         deps,
         startedAt,
         now: now(),
@@ -137,6 +151,7 @@ export async function executeInstall(
         status: 'pending-trust',
         toolCount: 0,
         plan,
+        approvalMode,
         deps,
         startedAt,
         now: now(),
@@ -167,6 +182,7 @@ export async function executeInstall(
       status: 'connected',
       toolCount: tools.length,
       plan,
+      approvalMode,
       deps,
       startedAt,
       now: now(),
@@ -193,6 +209,7 @@ export async function executeInstall(
       action: 'install',
       name: plan.name,
       plan,
+      approvalMode,
       errorCode,
       error: message,
       deps,

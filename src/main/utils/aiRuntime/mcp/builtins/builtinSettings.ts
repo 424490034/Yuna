@@ -30,6 +30,24 @@ export interface MemoryBuiltinSettings {
   graphFilePath: string;
 }
 
+// info MCP 自主安装白名单（包名/URL/命令，命中可免审批安装）
+export interface McpAdminAutonomyWhitelist {
+  // info 允许免审批安装的包名（npx/uvx 等包管理器参数，支持带版本后缀）
+  packages: string[];
+  // info 允许免审批接入的远程地址（精确匹配或以 / 结尾的路径前缀）
+  urls: string[];
+  // info 允许免审批执行的 stdio 命令（仅包管理器命令生效）
+  commands: string[];
+}
+
+// info MCP 自主安装设置（默认关闭，开启后仅白名单命中免审批）
+export interface McpAdminBuiltinSettings {
+  // info 是否开启全自主安装档
+  enabled: boolean;
+  // info 免审批白名单
+  whitelist: McpAdminAutonomyWhitelist;
+}
+
 // info 内置 server 全局设置
 export interface BuiltinMcpSettings {
   // info 文件系统设置
@@ -38,8 +56,29 @@ export interface BuiltinMcpSettings {
   fetch: FetchBuiltinSettings;
   // info 记忆设置
   memory: MemoryBuiltinSettings;
+  // info MCP 自主安装设置
+  mcpAdmin: McpAdminBuiltinSettings;
   // info 按需启用的内置 server builtinId 列表（autoStart=false 的 server 由用户显式启用）
   onDemandEnabled: string[];
+}
+
+// info 内置设置 patch 结构（字段全部可选，用于部分更新）
+interface BuiltinMcpSettingsPatch {
+  // info 文件系统设置 patch
+  filesystem?: Partial<FilesystemBuiltinSettings>;
+  // info 网页抓取设置 patch
+  fetch?: Partial<FetchBuiltinSettings>;
+  // info 记忆设置 patch
+  memory?: Partial<MemoryBuiltinSettings>;
+  // info MCP 自主安装设置 patch
+  mcpAdmin?: {
+    // info 是否开启
+    enabled?: boolean;
+    // info 白名单 patch
+    whitelist?: Partial<McpAdminAutonomyWhitelist>;
+  };
+  // info 按需启用列表
+  onDemandEnabled?: string[];
 }
 
 /**
@@ -94,6 +133,15 @@ export function defaultBuiltinMcpSettings(): BuiltinMcpSettings {
     memory: {
       graphFilePath: '',
     },
+    mcpAdmin: {
+      // info 默认关闭全自主档，保持每次写配置前审批
+      enabled: false,
+      whitelist: {
+        packages: [],
+        urls: [],
+        commands: [],
+      },
+    },
     onDemandEnabled: [],
   };
 }
@@ -111,6 +159,21 @@ const builtinSettingsPatchSchema = z
       })
       .optional(),
     memory: z.object({ graphFilePath: z.string() }).optional(),
+    // info MCP 自主安装设置：默认关闭，白名单子字段全部可选以支持部分更新
+    mcpAdmin: z
+      .object({
+        enabled: z.boolean().optional(),
+        whitelist: z
+          .object({
+            packages: z.array(z.string()).optional(),
+            urls: z.array(z.string()).optional(),
+            commands: z.array(z.string()).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
     // info 按需启用列表：仅接受字符串数组，非数组时整份 patch 校验失败
     onDemandEnabled: z.array(z.string()).optional(),
   })
@@ -119,7 +182,7 @@ const builtinSettingsPatchSchema = z
 // info 深度合并部分 patch 到当前设置(structuredClone 保证深拷贝)
 function mergeSettings(
   current: BuiltinMcpSettings,
-  patch: Partial<BuiltinMcpSettings>,
+  patch: BuiltinMcpSettingsPatch,
 ): BuiltinMcpSettings {
   const merged: BuiltinMcpSettings = structuredClone(current);
   if (patch.filesystem) {
@@ -130,6 +193,18 @@ function mergeSettings(
   }
   if (patch.memory) {
     Object.assign(merged.memory, patch.memory);
+  }
+  if (patch.mcpAdmin) {
+    // info 白名单按字段合并，未提交字段保留当前值，避免部分更新丢配置
+    const whitelist = patch.mcpAdmin.whitelist;
+    merged.mcpAdmin = {
+      enabled: patch.mcpAdmin.enabled ?? merged.mcpAdmin.enabled,
+      whitelist: {
+        packages: whitelist?.packages ?? merged.mcpAdmin.whitelist.packages,
+        urls: whitelist?.urls ?? merged.mcpAdmin.whitelist.urls,
+        commands: whitelist?.commands ?? merged.mcpAdmin.whitelist.commands,
+      },
+    };
   }
   if (patch.onDemandEnabled) {
     // info 数组整体替换并去重，保持启用顺序稳定
@@ -145,7 +220,7 @@ export function getBuiltinMcpSettings(): BuiltinMcpSettings {
     if (saved && typeof saved === 'object') {
       // info 校验持久化数据结构,非法字段被丢弃
       const parsed = builtinSettingsPatchSchema.safeParse(saved);
-      const validPatch = parsed.success ? (parsed.data as Partial<BuiltinMcpSettings>) : {};
+      const validPatch = parsed.success ? (parsed.data as BuiltinMcpSettingsPatch) : {};
       const defaults = defaultBuiltinMcpSettings();
       return mergeSettings(defaults, validPatch);
     }
@@ -168,7 +243,7 @@ export function updateBuiltinMcpSettings(patch: Record<string, unknown>): Builti
     throw new Error(`内置设置参数非法: ${message}`);
   }
   const current = getBuiltinMcpSettings();
-  const merged = mergeSettings(current, parsed.data as Partial<BuiltinMcpSettings>);
+  const merged = mergeSettings(current, parsed.data as BuiltinMcpSettingsPatch);
   saveBuiltinMcpSettings(merged);
   return merged;
 }
