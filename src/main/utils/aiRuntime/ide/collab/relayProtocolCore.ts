@@ -13,6 +13,10 @@ import {
 import { ROOM_ID_PATTERN, isRecord, readInteger, readString } from './protocolFieldCore';
 import { openJson } from './cryptoCore';
 import { decodeFrame } from './protocolCore';
+import {
+  parseOptionalProtocolDescriptor,
+  type CollabProtocolCapability,
+} from './protocolVersionCore';
 
 /** relay 协议版本 */
 export const COLLAB_RELAY_PROTOCOL_VERSION = 1;
@@ -56,6 +60,10 @@ export interface CollabRelayJoinMessage {
   role: CollabRelayRole;
   /** 显示名 */
   displayName?: string;
+  /** 协作协议版本（缺省视为 v1 基线） */
+  protocolVersion?: number;
+  /** 声明的协作能力列表（未知能力将被裁剪） */
+  capabilities?: CollabProtocolCapability[];
 }
 
 /** relay 离开消息 */
@@ -120,6 +128,10 @@ export interface CollabRelayPeerJoinedMessage {
   role: CollabRelayRole;
   /** 对端显示名 */
   displayName?: string;
+  /** 对端协作协议版本 */
+  protocolVersion?: number;
+  /** 对端声明的协作能力 */
+  capabilities?: CollabProtocolCapability[];
 }
 
 /** relay 对端离开消息 */
@@ -146,6 +158,10 @@ export interface CollabRelayWelcomeMessage {
   senderId?: string;
   /** 当前角色 */
   role?: CollabRelayRole;
+  /** 服务端协作协议版本 */
+  protocolVersion?: number;
+  /** 服务端声明的协作能力 */
+  capabilities?: CollabProtocolCapability[];
 }
 
 /** relay 错误消息 */
@@ -248,6 +264,23 @@ function readOptionalText(
   return collabOk(value);
 }
 
+/** 读取可选的协作协议协商描述（版本/能力缺省时保持未声明） */
+function readProtocolDescriptor(
+  source: Record<string, unknown>,
+): CollabResult<{ protocolVersion?: number; capabilities?: CollabProtocolCapability[] }> {
+  const descriptor = parseOptionalProtocolDescriptor(source);
+  if (!descriptor.ok) {
+    return descriptor;
+  }
+  if (!descriptor.value) {
+    return collabOk({});
+  }
+  return collabOk({
+    protocolVersion: descriptor.value.protocolVersion,
+    capabilities: descriptor.value.capabilities,
+  });
+}
+
 /** 校验帧消息 */
 function readFrameMessage(source: Record<string, unknown>): CollabResult<CollabRelayFrameMessage> {
   const roomId = readRoomId(source);
@@ -328,6 +361,10 @@ function readPeerMessage(
   if (!displayName.ok) {
     return displayName;
   }
+  const protocol = readProtocolDescriptor(source);
+  if (!protocol.ok) {
+    return protocol;
+  }
   return collabOk({
     v: COLLAB_RELAY_PROTOCOL_VERSION,
     type,
@@ -335,6 +372,10 @@ function readPeerMessage(
     senderId: senderId.value,
     role: role.value,
     ...(displayName.value ? { displayName: displayName.value } : {}),
+    ...(protocol.value.protocolVersion !== undefined
+      ? { protocolVersion: protocol.value.protocolVersion }
+      : {}),
+    ...(protocol.value.capabilities !== undefined ? { capabilities: protocol.value.capabilities } : {}),
   });
 }
 
@@ -375,12 +416,20 @@ function readWelcomeMessage(source: Record<string, unknown>): CollabResult<Colla
   if (!senderId.ok) {
     return senderId;
   }
+  const protocol = readProtocolDescriptor(source);
+  if (!protocol.ok) {
+    return protocol;
+  }
   return collabOk({
     v: COLLAB_RELAY_PROTOCOL_VERSION,
     type: 'welcome',
     roomId: roomId.value,
     ...(senderId.value ? { senderId: senderId.value } : {}),
     ...(role.value ? { role: role.value } : {}),
+    ...(protocol.value.protocolVersion !== undefined
+      ? { protocolVersion: protocol.value.protocolVersion }
+      : {}),
+    ...(protocol.value.capabilities !== undefined ? { capabilities: protocol.value.capabilities } : {}),
   });
 }
 
