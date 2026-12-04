@@ -82,7 +82,8 @@ describe('ToolApprovalInlineCard interrupted', () => {
 		);
 		const btn = container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow-always');
 		expect(btn).not.toBeNull();
-		expect(btn?.textContent).toBe('始终允许');
+		expect(btn?.textContent).toContain('始终允许');
+		expect(btn?.textContent).toContain('始终');
 		expect(btn?.disabled).toBe(false);
 		// info 点击经异步回写门闩复位，需在 act 内等待微任务收敛
 		await act(async () => {

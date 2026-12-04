@@ -4,6 +4,10 @@ import type { ReactNode, RefObject } from 'react';
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';
 import { Spacing } from '../../../../styles/Spacing';
+import { useI18n } from '../../i18n/I18nContext';
+
+/** 审批作用域徽标共享类（样式见 features/yuna/styles/index.css） */
+const SCOPE_CHIP_CLASS = 'ref-approval-scope-chip';
 
 /** 会话范围勾选行：勾选后点「允许」携带 scope=session */
 const ScopeRow = styled.label<{ $degraded: boolean }>`
@@ -157,16 +161,37 @@ export function ToolApprovalActions({
   sessionScope,
   runAction,
 }: ActionsProps) {
+  const { t } = useI18n();
   return (
     <div className="ref-tool-approval-inline-actions" aria-busy={submitting}>
+      <button
+        type="button"
+        className="ref-tool-approval-btn ref-tool-approval-btn--allow"
+        title={
+          sessionScope
+            ? t('agent.toolApproval.allowSessionScope')
+            : t('agent.toolApproval.allowOnce')
+        }
+        disabled={actionsDisabled}
+        onClick={() => runAction(() => onAllow(sessionScope ? 'session' : undefined))}
+      >
+        {allowLabel}
+        <span className={SCOPE_CHIP_CLASS}>
+          {sessionScope
+            ? t('agent.toolApproval.scopeSession')
+            : t('agent.toolApproval.scopeOnce')}
+        </span>
+      </button>
       {allowAlwaysLabel && onAllowAlways ? (
         <button
           type="button"
           className="ref-tool-approval-btn ref-tool-approval-btn--allow-always"
+          title={t('agent.toolApproval.allowAlwaysHint')}
           disabled={actionsDisabled}
           onClick={() => runAction(onAllowAlways)}
         >
           {allowAlwaysLabel}
+          <span className={SCOPE_CHIP_CLASS}>{t('agent.toolApproval.scopeAlways')}</span>
         </button>
       ) : null}
       <button
@@ -185,14 +210,6 @@ export function ToolApprovalActions({
         }}
       >
         {denyAndSend ? denyAndSendLabel : denyLabel}
-      </button>
-      <button
-        type="button"
-        className="ref-tool-approval-btn ref-tool-approval-btn--allow"
-        disabled={actionsDisabled}
-        onClick={() => runAction(() => onAllow(sessionScope ? 'session' : undefined))}
-      >
-        {allowLabel}
       </button>
     </div>
   );

@@ -46182,3 +46182,20 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* R8-04 审批作用域徽标（单次 / 本会话 / 始终）：仅用 --void-* 结构令牌与 currentColor */
+.ref-approval-scope-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: var(--void-pill);
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-medium);
+  line-height: 1.5;
+  vertical-align: middle;
+  white-space: nowrap;
+  opacity: 0.72;
+}

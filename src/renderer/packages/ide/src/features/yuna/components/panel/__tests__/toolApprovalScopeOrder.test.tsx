@@ -1,0 +1,139 @@
+/**
+ * ToolApprovalInlineCard 审批作用域与操作顺序测试：
+ * 按钮顺序为「允许 → 始终允许 → 拒绝」；允许作用域随会话勾选在「单次/本会话」间切换；
+ * 始终允许不携带会话作用域，二者互不混用。
+ */
+import { act, fireEvent, render } from '@testing-library/react';
+import React from 'react';
+import { I18nProvider } from '../../../i18n/I18nContext';
+import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../ToolApprovalCard';
+
+// info jsdom 未实现 scrollIntoView，审批卡挂载 effect 需 stub
+Element.prototype.scrollIntoView = () => {};
+
+/** 构造工具审批 payload 基线 */
+function makeApproval(overrides: Partial<ToolApprovalPayload> = {}): ToolApprovalPayload {
+	return {
+		approvalId: 'ta:t1:1:0',
+		toolName: 'run_command',
+		command: 'pnpm test',
+		...overrides,
+	};
+}
+
+/** 审批卡文案（始终允许由用例按需注入回调） */
+const labels = {
+	title: '允许执行此操作？',
+	allowLabel: '允许',
+	denyLabel: '拒绝',
+	allowAlwaysLabel: '始终允许',
+};
+
+/** 判断元素是否含指定 class 令牌（避免 --allow 命中 --allow-always） */
+function hasClassToken(className: string, token: string): boolean {
+	return className.split(/\s+/).includes(token);
+}
+
+describe('ToolApprovalInlineCard 作用域与顺序', () => {
+	it('按钮顺序为「允许 → 始终允许 → 拒绝」', () => {
+		const { container } = render(
+			<I18nProvider>
+				<ToolApprovalInlineCard
+					{...labels}
+					payload={makeApproval()}
+					onAllow={() => undefined}
+					onDeny={() => undefined}
+					onAllowAlways={() => undefined}
+				/>
+			</I18nProvider>,
+		);
+		const buttons = Array.from(
+			container.querySelectorAll<HTMLButtonElement>('.ref-tool-approval-inline-actions .ref-tool-approval-btn'),
+		);
+		const classNames = buttons.map((button) => button.className);
+		const allowIndex = classNames.findIndex((name) =>
+			hasClassToken(name, 'ref-tool-approval-btn--allow'),
+		);
+		const alwaysIndex = classNames.findIndex((name) =>
+			hasClassToken(name, 'ref-tool-approval-btn--allow-always'),
+		);
+		const denyIndex = classNames.findIndex((name) =>
+			hasClassToken(name, 'ref-tool-approval-btn--deny'),
+		);
+		expect(allowIndex).toBeGreaterThanOrEqual(0);
+		expect(alwaysIndex).toBeGreaterThan(allowIndex);
+		expect(denyIndex).toBeGreaterThan(alwaysIndex);
+	});
+
+	it('允许按钮作用域徽标随会话勾选在「单次 → 本会话」间切换', () => {
+		const { container, getByText } = render(
+			<I18nProvider>
+				<ToolApprovalInlineCard
+					{...labels}
+					payload={makeApproval()}
+					onAllow={() => undefined}
+					onDeny={() => undefined}
+					onAllowAlways={() => undefined}
+				/>
+			</I18nProvider>,
+		);
+		const allowButton = container.querySelector<HTMLButtonElement>(
+			'.ref-tool-approval-btn--allow',
+		);
+		expect(allowButton?.textContent).toContain('单次');
+		fireEvent.click(getByText('本会话内同类操作不再询问'));
+		expect(container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow')?.textContent).toContain(
+			'本会话',
+		);
+		expect(container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow')?.textContent).not.toContain(
+			'单次',
+		);
+	});
+
+	it('始终允许不携带会话作用域：勾选会话后点击不变更允许回调', async () => {
+		const onAllow = jest.fn();
+		const onAllowAlways = jest.fn();
+		const { getByText } = render(
+			<I18nProvider>
+				<ToolApprovalInlineCard
+					{...labels}
+					payload={makeApproval()}
+					onAllow={onAllow}
+					onDeny={() => undefined}
+					onAllowAlways={onAllowAlways}
+				/>
+			</I18nProvider>,
+		);
+		fireEvent.click(getByText('本会话内同类操作不再询问'));
+		await act(async () => {
+			fireEvent.click(getByText('始终允许'));
+		});
+		expect(onAllowAlways).toHaveBeenCalledTimes(1);
+		expect(onAllow).not.toHaveBeenCalled();
+	});
+
+	it('勾选会话后点击允许携带 session，且不触发始终允许', async () => {
+		const onAllow = jest.fn();
+		const onAllowAlways = jest.fn();
+		const { container, getByText } = render(
+			<I18nProvider>
+				<ToolApprovalInlineCard
+					{...labels}
+					payload={makeApproval()}
+					onAllow={onAllow}
+					onDeny={() => undefined}
+					onAllowAlways={onAllowAlways}
+				/>
+			</I18nProvider>,
+		);
+		fireEvent.click(getByText('本会话内同类操作不再询问'));
+		const allowButton = container.querySelector<HTMLButtonElement>(
+			'.ref-tool-approval-btn--allow',
+		);
+		await act(async () => {
+			fireEvent.click(allowButton as HTMLButtonElement);
+		});
+		expect(onAllow).toHaveBeenCalledWith('session');
+		expect(onAllowAlways).not.toHaveBeenCalled();
+	});
+});
