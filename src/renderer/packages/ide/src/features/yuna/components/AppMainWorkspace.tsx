@@ -4574,6 +4574,7 @@ function AppMainWorkspaceInner() {
     refreshLayoutWindowAvailability,
     onChangeBotIntegrations,
     closeSettingsPage,
+    isPersistingSettings,
   } = useSettingsPersistence({
     shell,
     setTransitionOrigin,
@@ -4603,6 +4604,9 @@ function AppMainWorkspaceInner() {
     layoutMode,
     layoutPinnedBySurface,
     startupWindowPreference,
+    showTransientToast,
+    saveSuccessMessage: t('settings.persistence.saveSuccess'),
+    saveFailureMessage: t('settings.persistence.saveFailure'),
   });
 
   const {
@@ -10394,6 +10398,7 @@ function AppMainWorkspaceInner() {
       threadTitle: currentThreadTitle,
       workspaceRoot: workspace,
       onClose: () => void closeSettingsPage(),
+      isPersistingSettings,
       defaultModel,
       modelProviders,
       modelEntries,
@@ -10462,6 +10467,7 @@ function AppMainWorkspaceInner() {
       currentId,
       currentThreadTitle,
       closeSettingsPage,
+      isPersistingSettings,
       defaultModel,
       modelProviders,
       modelEntries,
