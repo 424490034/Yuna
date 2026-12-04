@@ -61,7 +61,7 @@ export function ChatCodeFence({ lang, code, children }: ChatCodeFenceProps) {
 	const { t } = useI18n();
 	const [copyState, dispatch] = useReducer(copyReducer, 'idle');
 	const resetTimerRef = useRef<number | null>(null);
-	// 代码滚动区与行号容器：折行后按逻辑行实测高度对齐行号
+	// 代码滚动区与行号容器：折行后按逻辑行实测高度匹配行号
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const gutterRef = useRef<HTMLDivElement>(null);
 	// 行号默认关闭，按代码块本地保存
@@ -96,7 +96,7 @@ export function ChatCodeFence({ lang, code, children }: ChatCodeFenceProps) {
 	// 卸载时清理定时器，避免异步回调更新已卸载组件
 	useEffect(() => clearResetTimer, [clearResetTimer]);
 
-	// 折行后按逻辑行实测高度对齐行号，折行片段共享同一行号
+	// 折行后按逻辑行实测高度匹配行号，折行片段共享同一行号
 	useCodeGutterAlignment({
 		scrollRef,
 		gutterRef,

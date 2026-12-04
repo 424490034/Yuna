@@ -1,5 +1,5 @@
 /**
- * 会话代码块行号对齐：视觉行矩形聚类。
+ * 会话代码块行号匹配：视觉行矩形聚类。
  */
 import { countVisualLineRects } from '../chatCodeGutter';
 

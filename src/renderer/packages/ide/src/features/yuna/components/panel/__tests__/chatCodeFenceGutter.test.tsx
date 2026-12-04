@@ -1,5 +1,5 @@
 /**
- * 围栏代码块行号：折行后按逻辑行实测高度对齐。
+ * 围栏代码块行号：折行后按逻辑行实测高度匹配。
  */
 import { fireEvent, render } from '@testing-library/react';
 import { ChatCodeFence } from '../ChatCodeFence';
@@ -78,7 +78,7 @@ afterEach(() => {
 	jest.restoreAllMocks();
 });
 
-describe('ChatCodeFence 折行行号对齐', () => {
+describe('ChatCodeFence 折行行号匹配', () => {
 	it('单行代码测量后行号高度等于行高', () => {
 		stubRangeRects({ a: [{ top: 0, height: 18 }] });
 		stubCodeLineHeight(18);

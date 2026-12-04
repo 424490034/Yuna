@@ -1,10 +1,10 @@
 /**
- * 围栏代码块行号对齐：折行后按逻辑行实测高度撑开行号单元格。
+ * 围栏代码块行号匹配：折行后按逻辑行实测高度撑开行号单元格。
  */
 import { useLayoutEffect, type RefObject } from 'react';
 import { applyGutterLineHeights, measureCodeLogicalLineHeights } from '../../../utils/chatCodeGutter';
 
-/** 行号对齐所需参数 */
+/** 行号匹配所需参数 */
 interface UseCodeGutterAlignmentParams {
 	/** 代码滚动区引用 */
 	scrollRef: RefObject<HTMLDivElement | null>;
@@ -21,9 +21,9 @@ interface UseCodeGutterAlignmentParams {
 }
 
 /**
- * 在行号开启且自动换行时，按逻辑行实际渲染高度对齐行号；
+ * 在行号开启且自动换行时，按逻辑行实际渲染高度匹配行号；
  * 宽度变化经 ResizeObserver 在下一帧重测，卸载时清理观察器与待执行帧。
- * @param params 行号对齐参数
+ * @param params 行号匹配参数
  */
 export function useCodeGutterAlignment({
 	scrollRef,
