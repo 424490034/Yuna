@@ -18,11 +18,17 @@ import {
 	useCallback,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 	type KeyboardEvent,
 } from 'react';
-import type { ActivityGroupSegment, ActivitySegment } from '../../utils/agentChatSegments';
+import { defaultT, useI18nOptional } from '../../i18n';
+import {
+	truncateActivityResultLines,
+	type ActivityGroupSegment,
+	type ActivitySegment,
+} from '../../utils/agentChatSegments';
 import { AnimatedHeightReveal } from '../common/AnimatedHeightReveal';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 // info 工具结果卡懒加载（与 ChatMarkdown 同因）：静态导入会把 agentResultMonaco →
@@ -30,6 +36,9 @@ import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 const AgentResultCard = lazy(() =>
 	import('./AgentResultCard').then((mod) => ({ default: mod.AgentResultCard })),
 );
+
+/** 活动结果卡默认可见行数，超出部分折叠到展开入口 */
+const ACTIVITY_RESULT_MAX_VISIBLE_LINES = 8;
 
 type DisplayState = 'collapsed' | 'preview' | 'expanded';
 
@@ -183,12 +192,23 @@ function ActivityRow({
 	onOpenFile?: (relPath: string, revealLine?: number, revealEndLine?: number) => void;
 	animateLineReveal: boolean;
 }) {
+	const t = useI18nOptional()?.t ?? defaultT;
 	const readLink = item.agentReadLink;
 	const hasResultCard = Boolean(item.resultLines && item.resultLines.length > 0 && item.resultKind);
 	const hasExpandableBody = Boolean(item.detail || hasResultCard);
 	const resultLines = item.resultLines ?? [];
 	const resultKind = item.resultKind ?? 'plain';
+	/** 结果行溢出预览：默认只保留前 8 行 */
+	const resultOverflow = useMemo(
+		() => truncateActivityResultLines(resultLines, ACTIVITY_RESULT_MAX_VISIBLE_LINES),
+		[resultLines],
+	);
+	/** 结果行展开状态：独立于行详情展开，避免与结果卡内置展开重复 */
+	const [resultExpanded, setResultExpanded] = useState(false);
 	const [expandedBody, setExpandedBody] = useState(false);
+	const onToggleResultOverflow = useCallback(() => {
+		setResultExpanded((v) => !v);
+	}, []);
 	const onToggleBody = useCallback(() => {
 		setExpandedBody((v) => !v);
 	}, []);
@@ -198,6 +218,18 @@ function ActivityRow({
 			onToggleBody();
 		}
 	}, [onToggleBody]);
+	/** 结果卡实际渲染行：溢出展开时显示全部，否则仅显示前 8 行 */
+	const visibleResultLines = resultExpanded ? resultLines : resultOverflow.visibleLines;
+	/** 存在隐藏行或已展开时才展示溢出提示 */
+	const shouldShowResultOverflow = resultOverflow.hiddenLineCount > 0 || resultExpanded;
+	/** 溢出提示文案：折叠时显示剩余行数，展开时显示总行数 */
+	const resultOverflowText = resultExpanded
+		? t('agent.activity.resultTotalLines', { count: resultOverflow.totalLineCount })
+		: t('agent.activity.resultHiddenLines', { count: resultOverflow.hiddenLineCount });
+	/** 溢出展开按钮文案 */
+	const resultOverflowToggleLabel = resultExpanded
+		? t('agent.activity.resultCollapse')
+		: t('agent.activity.resultExpand', { count: resultOverflow.hiddenLineCount });
 	return (
 		<div className={`ref-activity-group-row ref-activity-group-row--${item.status}`}>
 			<div
@@ -279,17 +311,34 @@ function ActivityRow({
 						<pre className="ref-agent-activity-detail">{item.detail}</pre>
 					) : null}
 						{hasResultCard ? (
-						<Suspense fallback={null}>
-							<AgentResultCard
-								lines={resultLines}
-								kind={resultKind}
-								readSourcePath={item.agentReadLink?.path}
-								onOpenFile={onOpenFile}
-								animateLineReveal={animateLineReveal}
-								forceExpanded
-								hideToggleChrome
-							/>
-						</Suspense>
+						<>
+							<Suspense fallback={null}>
+								<AgentResultCard
+									lines={visibleResultLines}
+									kind={resultKind}
+									readSourcePath={item.agentReadLink?.path}
+									onOpenFile={onOpenFile}
+									animateLineReveal={animateLineReveal}
+									forceExpanded
+									hideToggleChrome
+								/>
+							</Suspense>
+							{shouldShowResultOverflow ? (
+								<div className="ref-activity-result-overflow">
+									<span className="ref-activity-result-overflow-text">{resultOverflowText}</span>
+									<button
+										type="button"
+										className="ref-activity-result-overflow-toggle"
+										aria-expanded={resultExpanded}
+										aria-label={resultOverflowToggleLabel}
+										title={resultOverflowToggleLabel}
+										onClick={onToggleResultOverflow}
+									>
+										<InlineChevron open={resultExpanded} />
+									</button>
+								</div>
+							) : null}
+						</>
 					) : null}
 					</div>
 				</AnimatedHeightReveal>

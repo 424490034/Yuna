@@ -7275,6 +7275,52 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   min-width: 0;
 }
 
+/* 活动结果卡溢出提示：默认仅展示前 N 行，底部提供展开/收起入口 */
+.ref-activity-result-overflow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0 16px;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  line-height: 1.5;
+}
+
+.ref-activity-result-overflow-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-activity-result-overflow-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--void-radius-xs);
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+  transition:
+    color 0.18s ease,
+    background 0.18s ease;
+}
+
+.ref-activity-result-overflow-toggle:hover {
+  color: var(--void-fg-1);
+  background: color-mix(in srgb, var(--void-bg-3) 60%, transparent);
+}
+
+.ref-activity-result-overflow-toggle:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 1px;
+}
+
 /* AgentResultCard: Read / Glob / Grep result bodies */
 .ref-result-card {
   margin: 4px 0 2px 16px;
