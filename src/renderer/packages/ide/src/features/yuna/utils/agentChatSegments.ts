@@ -76,6 +76,38 @@ export type ActivityResultLine = {
 	matchText?: string;
 };
 
+/** 活动结果行截断结果：可见行、隐藏行数与总行数 */
+export type ActivityResultOverflow = {
+	/** 截断后需要渲染的可见行 */
+	visibleLines: ActivityResultLine[];
+	/** 被折叠隐藏的行数 */
+	hiddenLineCount: number;
+	/** 原始总行数（含空行） */
+	totalLineCount: number;
+};
+
+/**
+ * 按最大可见行数截断活动结果行，保留空行语义（空行同样计入行数与截断位置）。
+ * @param lines 原始结果行
+ * @param maxVisible 最大可见行数，默认 8
+ * @returns 可见行、隐藏行数与总行数
+ */
+export function truncateActivityResultLines(
+	lines: readonly ActivityResultLine[],
+	maxVisible = 8,
+): ActivityResultOverflow {
+	const totalLineCount = lines.length;
+	const limit = Number.isFinite(maxVisible) ? Math.max(0, Math.floor(maxVisible)) : 0;
+	if (totalLineCount <= limit) {
+		return { visibleLines: lines.slice(), hiddenLineCount: 0, totalLineCount };
+	}
+	return {
+		visibleLines: lines.slice(0, limit),
+		hiddenLineCount: totalLineCount - limit,
+		totalLineCount,
+	};
+}
+
 export type ActivitySegment = {
 	type: 'activity';
 	text: string;
