@@ -46,7 +46,20 @@ describe('resolveSiteReader', () => {
   });
 
   it('暴露可枚举的规则 ID', () => {
-    expect(listSiteReaderIds()).toEqual(['reddit', 'readthedocs', 'sec-edgar']);
+    expect(listSiteReaderIds()).toEqual([
+      'reddit',
+      'readthedocs',
+      'sec-edgar',
+      'github',
+      'arxiv',
+      'hacker-news',
+      'wikipedia',
+      'npm',
+      'pypi',
+      'mdn',
+      'stack-overflow',
+      'youtube',
+    ]);
   });
 });
 
