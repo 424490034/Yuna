@@ -35390,6 +35390,60 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   border-bottom: 1px solid color-mix(in srgb, var(--void-border) 70%, transparent);
 }
 
+/* info 会话列表行摘要：标题下方单行展示状态 / 最近更新 / 用量，超宽省略 */
+.ref-agent-session-agent-list .ref-agent-session-agent-row {
+  align-items: flex-start;
+  max-width: 280px;
+}
+
+/* info 行内主列：标题与摘要行纵向排列 */
+.ref-agent-session-agent-row-main {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* info 摘要行：状态、相对时间与用量单行排列，数字等宽 */
+.ref-agent-session-agent-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--void-fg-3);
+  font-size: 10.5px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+/* info 摘要状态文案：字号弱化，颜色沿用既有状态修饰类 */
+.ref-agent-session-agent-row-status {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* info 摘要时间与用量：空间不足时省略，不挤压状态字 */
+.ref-agent-session-agent-row-time,
+.ref-agent-session-agent-row-usage {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* info 无用量占位：弱化提示，不伪造数值 */
+.ref-agent-session-agent-row-usage-empty {
+  flex: 0 0 auto;
+  color: var(--void-fg-3);
+  opacity: 0.75;
+}
+
 .ref-agent-session-action-btn {
   padding: 4px 10px;
   border: 1px solid color-mix(in srgb, var(--void-border) 82%, transparent);

@@ -1,6 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../../types/agentSessionTypes';
 import type { TFunction } from '../../i18n';
+import { useI18nOptional } from '../../i18n';
+import {
+	formatSessionAbsoluteTime,
+	formatSessionRelativeTime,
+	formatSessionUsageSummary,
+} from '../../utils/agentSessionRowSummary';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
 import { AgentStructuredResultCard } from './AgentStructuredResultCard';
@@ -133,6 +139,8 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 	}, [threadId, onRefreshAgentSession]);
 
 	const selectedAgent = latestAgent(session);
+	// info 当前界面语言：缺少 I18nProvider 时回落简体中文，用于日期格式
+	const locale = useI18nOptional()?.locale ?? 'zh-CN';
 	// info 子任务导航 chips：多个子任务时顶部横向切换（数据源与卡片投影同源，过滤宿主条目）
 	const navAgents = useMemo(() => {
 		const candidates = Object.values(session?.agentsById ?? {})
@@ -151,6 +159,20 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 		}
 		return scoped;
 	}, [session, selectedAgent]);
+
+	// info 会话列表行摘要：相对更新时间与用量一次性计算，避免渲染路径重复格式化
+	const rowSummaries = useMemo(() => {
+		const now = Date.now();
+		const summaries = new Map<string, { timeLabel: string; timeTitle: string; usageLabel: string }>();
+		for (const agent of navAgents) {
+			summaries.set(agent.id, {
+				timeLabel: formatSessionRelativeTime({ updatedAt: agent.updatedAt, now, t, locale }),
+				timeTitle: formatSessionAbsoluteTime(agent.updatedAt, locale),
+				usageLabel: formatSessionUsageSummary(agent.usage, t),
+			});
+		}
+		return summaries;
+	}, [navAgents, t, locale]);
 
 	const isWorking = selectedAgent?.status === 'running' || selectedAgent?.status === 'waiting_input';
 	const liveThinking = selectedAgent?.liveThinking?.trim() ?? '';
@@ -394,6 +416,8 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 					{navAgents.map((agent) => {
 						const rowSelected = agent.id === selectedAgent?.id;
 						const canPick = Boolean(onSelectAgent);
+						// info 当前行的摘要数据（时间 / 用量）
+						const summary = rowSummaries.get(agent.id);
 						return (
 							<button
 								key={agent.id}
@@ -411,7 +435,43 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 								>
 									{agentStatusIcon(agent.status)}
 								</span>
-								<span className="ref-agent-session-agent-row-title">{agent.title}</span>
+								<span className="ref-agent-session-agent-row-main">
+									<span className="ref-agent-session-agent-row-title">{agent.title}</span>
+									{/* 摘要行：状态复用现有文案，时间/用量无数据时展示占位 */}
+									<span className="ref-agent-session-agent-row-meta">
+										<span className={`ref-agent-session-agent-row-status ref-agent-session-status--${agent.status}`}>
+											{statusLabel(t, agent.status)}
+										</span>
+										{summary?.timeLabel ? (
+											<span
+												className="ref-agent-session-agent-row-time"
+												title={
+													summary.timeTitle
+														? t('agent.session.updatedAtTitle', { time: summary.timeTitle })
+														: undefined
+												}
+											>
+												{summary.timeLabel}
+											</span>
+										) : (
+											<span className="ref-agent-session-agent-row-time">
+												{t('agent.session.rowTimeEmpty')}
+											</span>
+										)}
+										{summary?.usageLabel ? (
+											<span
+												className="ref-agent-session-agent-row-usage"
+												title={t('agent.session.usageTitle')}
+											>
+												{summary.usageLabel}
+											</span>
+										) : (
+											<span className="ref-agent-session-agent-row-usage-empty">
+												{t('agent.session.rowUsageEmpty')}
+											</span>
+										)}
+									</span>
+								</span>
 								{agent.status === 'running' && agent.completionPercent !== undefined ? (
 									<span className="ref-agent-session-agent-row-pct">
 										{t('agent.session.progressLabel', { percent: agent.completionPercent })}
