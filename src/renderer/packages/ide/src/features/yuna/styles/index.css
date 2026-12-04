@@ -46182,3 +46182,91 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ===== R8-02 会话代码块复制与表格横向滚动 ===== */
+.ref-md-code-block {
+  margin: 0.65em 0;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ref-md-code-block > pre:not(.ref-agent-streaming-fence-pre) {
+  margin: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.ref-md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--void-border-soft);
+  border-bottom: 0;
+  border-top-left-radius: var(--void-radius-md);
+  border-top-right-radius: var(--void-radius-md);
+  background: var(--void-bg-2);
+}
+
+.ref-md-code-lang {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-md-code-copy {
+  flex: none;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-3);
+  font-family: inherit;
+  font-size: var(--void-font-size-xs);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.ref-md-code-copy:hover:not(:disabled) {
+  background: var(--void-bg-3);
+  color: var(--void-fg-1);
+}
+
+.ref-md-code-copy:focus-visible {
+  outline: 1px solid var(--void-ring);
+  outline-offset: 1px;
+}
+
+.ref-md-code-copy:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.ref-md-table-scroll {
+  max-width: 100%;
+  margin: 0.75em 0;
+  overflow-x: auto;
+  border-radius: var(--void-radius-sm);
+}
+
+.ref-md-table-scroll:focus-visible {
+  outline: 1px solid var(--void-ring);
+  outline-offset: 2px;
+}
+
+.ref-md-table-scroll > table {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+}
+
+.ref-md-table-scroll th,
+.ref-md-table-scroll td {
+  overflow-wrap: normal;
+  word-break: normal;
+}
