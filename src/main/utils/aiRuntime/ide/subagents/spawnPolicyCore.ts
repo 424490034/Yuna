@@ -306,12 +306,47 @@ export function isScoutSpawnable(
 
 // ─── 递归深度与自递归防护 ───
 
+/** 派生拒绝原因码 */
+export type SpawnDenialReason = 'depth-exceeded' | 'self-recursion' | 'allowlist-denied';
+
+/** 派生血缘条目（祖先代理 id 与类型/名称） */
+export interface SpawnLineageEntry {
+  /** 祖先代理任务 id（同 agent 递归判定） */
+  agentId?: string;
+  /** 祖先代理类型/名称（同类型递归判定） */
+  agentType?: string;
+}
+
+/** 递归派生拒绝决策 */
+export interface SpawnDenialDecision {
+  /** 是否拒绝派生 */
+  denied: boolean;
+  /** 拒绝原因码（允许派生时为 undefined） */
+  reason?: SpawnDenialReason;
+  /** 人类可读说明（允许派生时为 undefined） */
+  explanation?: string;
+}
+
+/** 血缘回溯节点最小形状 */
+export interface SpawnLineageNode {
+  /** 代理任务 id */
+  id: string;
+  /** 代理类型/名称 */
+  subagentType?: string;
+  /** 派发该任务的父代理 id（顶层会话缺省） */
+  spawnerAgentId?: string;
+}
+
 /** 递归派生拒绝输入 */
 export interface SpawnDenialInput {
   /** 请求派生的子代理名 */
   agent: string;
+  /** 请求派生的代理任务 id（用于同 agent 递归判定；缺省不判定） */
+  agentId?: string;
   /** 当前父代理名（用于自递归阻断；缺省不阻断） */
   parentAgent?: string;
+  /** 祖先代理链（父代理自身在首位，由近及远；用于跨层同类型递归判定） */
+  ancestorLineage?: readonly SpawnLineageEntry[];
   /** 当前派生深度 */
   depth: number;
   /** 最大递归深度（小于 0 表示不限） */
@@ -326,6 +361,62 @@ function normalizeAgentKey(value: string): string {
 }
 
 /**
+ * 从父代理任务沿 spawnerAgentId 向上回溯祖先链（父代理自身在首位，由近及远）。
+ * 复用任务数据模型已有字段，无需额外持久化；遇到环路时提前终止。
+ * @param parent 当前父代理任务
+ * @param resolve 按任务 id 读取任务
+ * @returns 祖先链（同类型/同 agent 递归判定数据源）
+ */
+export function collectSpawnLineage(
+  parent: SpawnLineageNode | undefined,
+  resolve: (agentId: string) => SpawnLineageNode | undefined,
+): SpawnLineageEntry[] {
+  /** 祖先链结果 */
+  const lineage: SpawnLineageEntry[] = [];
+  /** 已访问任务 id（环路防护） */
+  const visited = new Set<string>();
+  /** 当前回溯节点 */
+  let current: SpawnLineageNode | undefined = parent;
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id);
+    /** 当前节点类型/名称 */
+    const agentType = current.subagentType?.trim();
+    lineage.push({
+      agentId: current.id,
+      ...(agentType ? { agentType } : {}),
+    });
+    /** 上一层父代理 id */
+    const nextId = current.spawnerAgentId?.trim();
+    current = nextId ? resolve(nextId) : undefined;
+  }
+  return lineage;
+}
+
+/**
+ * 从祖先链中查找与请求代理冲突的条目（同类型或同 agent id）。
+ * @param input 递归派生拒绝输入
+ * @param requestedKey 已归一化的请求代理名
+ * @returns 命中的祖先条目；未命中时 undefined
+ */
+function findRecursiveLineageEntry(
+  input: SpawnDenialInput,
+  requestedKey: string,
+): SpawnLineageEntry | undefined {
+  /** 请求代理任务 id（缺省不参与同 agent 判定） */
+  const requestedId = input.agentId?.trim();
+  return input.ancestorLineage?.find((entry) => {
+    /** 祖先代理类型/名称 */
+    const ancestorType = entry.agentType?.trim();
+    if (ancestorType && normalizeAgentKey(ancestorType) === requestedKey) {
+      return true;
+    }
+    /** 祖先代理任务 id */
+    const ancestorId = entry.agentId?.trim();
+    return Boolean(requestedId && ancestorId && ancestorId === requestedId);
+  });
+}
+
+/**
  * 判定给定深度是否仍可继续派生。
  * @param maxRecursionDepth 最大递归深度（小于 0 表示不限）
  * @param taskDepth 当前派生深度
@@ -336,12 +427,12 @@ export function canSpawnAtDepth(maxRecursionDepth: number, taskDepth: number): b
 }
 
 /**
- * 计算一次派生被拒绝的原因；允许派生时返回 undefined。
- * 依次判定深度上限、自递归阻断与允许名单。
+ * 计算一次派生被拒绝的决策；允许派生时 denied 为 false。
+ * 依次判定深度上限、父代理/祖先链自递归阻断与允许名单。
  * @param input 递归派生拒绝输入
- * @returns 拒绝说明；允许派生时 undefined
+ * @returns 拒绝决策（含原因码与说明）
  */
-export function spawnDenial(input: SpawnDenialInput): string | undefined {
+export function resolveSpawnDenial(input: SpawnDenialInput): SpawnDenialDecision {
   /** 归一化后的当前深度 */
   const depth =
     Number.isFinite(input.depth) && input.depth > 0 ? Math.trunc(input.depth) : 0;
@@ -350,24 +441,57 @@ export function spawnDenial(input: SpawnDenialInput): string | undefined {
     ? Math.trunc(input.maxRecursionDepth)
     : 0;
   if (!canSpawnAtDepth(maxRecursionDepth, depth)) {
-    return `无法在深度 ${depth} 继续派生子代理；最大递归深度为 ${maxRecursionDepth}。`;
+    return {
+      denied: true,
+      reason: 'depth-exceeded',
+      explanation: `无法在深度 ${depth} 继续派生子代理；最大递归深度为 ${maxRecursionDepth}。`,
+    };
   }
+  /** 已归一化的请求代理名 */
+  const requestedKey = normalizeAgentKey(input.agent);
   /** 用于自递归比对的父代理名 */
   const blockedAgent = input.parentAgent?.trim();
-  if (
-    blockedAgent &&
-    normalizeAgentKey(blockedAgent) === normalizeAgentKey(input.agent)
-  ) {
-    return `无法从 ${blockedAgent} 自身派生同类型子代理（递归防护）；请改用其他子代理类型。`;
+  if (blockedAgent && normalizeAgentKey(blockedAgent) === requestedKey) {
+    return {
+      denied: true,
+      reason: 'self-recursion',
+      explanation: `无法从 ${blockedAgent} 自身派生同类型子代理（递归防护，self-recursion）；请改用其他子代理类型。`,
+    };
+  }
+  /** 祖先链中命中的同类型/同 agent 条目 */
+  const recursiveAncestor = findRecursiveLineageEntry(input, requestedKey);
+  if (recursiveAncestor) {
+    /** 冲突祖先展示名（优先类型，回退任务 id） */
+    const ancestorLabel =
+      recursiveAncestor.agentType?.trim() || recursiveAncestor.agentId?.trim() || '祖先代理';
+    return {
+      denied: true,
+      reason: 'self-recursion',
+      explanation: `无法派生子代理 '${input.agent}'（self-recursion）：祖先链中已存在同类型/同 agent 的 ${ancestorLabel}，禁止自递归；请改用其他子代理类型。`,
+    };
   }
   const policy = resolveSpawnPolicy(input.spawns);
   const allowed =
     policy.allowedAgents === null ||
     policy.allowedAgents.some(
-      (allowedAgent) => normalizeAgentKey(allowedAgent) === normalizeAgentKey(input.agent),
+      (allowedAgent) => normalizeAgentKey(allowedAgent) === requestedKey,
     );
   if (!policy.enabled || !allowed) {
-    return `无法派生 '${input.agent}'；允许范围：${policy.allowedErrorText}。`;
+    return {
+      denied: true,
+      reason: 'allowlist-denied',
+      explanation: `无法派生 '${input.agent}'；允许范围：${policy.allowedErrorText}。`,
+    };
   }
-  return undefined;
+  return { denied: false };
+}
+
+/**
+ * 计算一次派生被拒绝的原因；允许派生时返回 undefined。
+ * 依次判定深度上限、父代理/祖先链自递归阻断与允许名单。
+ * @param input 递归派生拒绝输入
+ * @returns 拒绝说明；允许派生时 undefined
+ */
+export function spawnDenial(input: SpawnDenialInput): string | undefined {
+  return resolveSpawnDenial(input).explanation;
 }

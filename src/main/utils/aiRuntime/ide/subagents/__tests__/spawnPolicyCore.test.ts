@@ -6,8 +6,10 @@
  */
 import {
   canSpawnAtDepth,
+  collectSpawnLineage,
   createSpawnPolicyCore,
   resolveSpawnDecision,
+  resolveSpawnDenial,
   resolveSubagentMaxConcurrency,
   spawnDenial,
   type SpawnPolicyInput,
@@ -290,5 +292,156 @@ describe('spawnDenial · 允许名单', () => {
     expect(
       spawnDenial({ agent: 'scout', depth: 0, maxRecursionDepth: -1, spawns: 'scout,reviewer' }),
     ).toBeUndefined();
+  });
+});
+
+describe('collectSpawnLineage · 委托血缘链', () => {
+  it('沿 spawnerAgentId 由近及远回溯父代理与祖先代理', () => {
+    const root = { id: 'ta-1', subagentType: 'task' };
+    const reviewer = { id: 'ta-2', subagentType: 'reviewer', spawnerAgentId: 'ta-1' };
+    const scout = { id: 'ta-3', subagentType: 'scout', spawnerAgentId: 'ta-2' };
+    const byId: Record<string, { id: string; subagentType: string; spawnerAgentId?: string }> = {
+      [root.id]: root,
+      [reviewer.id]: reviewer,
+      [scout.id]: scout,
+    };
+    expect(collectSpawnLineage(scout, (id) => byId[id])).toEqual([
+      { agentId: 'ta-3', agentType: 'scout' },
+      { agentId: 'ta-2', agentType: 'reviewer' },
+      { agentId: 'ta-1', agentType: 'task' },
+    ]);
+  });
+
+  it('无父代理时返回空链', () => {
+    expect(collectSpawnLineage(undefined, () => undefined)).toEqual([]);
+  });
+
+  it('血缘出现环路时提前终止且不重复', () => {
+    const first = { id: 'ta-1', subagentType: 'task', spawnerAgentId: 'ta-2' };
+    const second = { id: 'ta-2', subagentType: 'reviewer', spawnerAgentId: 'ta-1' };
+    const byId: Record<string, { id: string; subagentType: string; spawnerAgentId?: string }> = {
+      [first.id]: first,
+      [second.id]: second,
+    };
+    expect(collectSpawnLineage(first, (id) => byId[id])).toEqual([
+      { agentId: 'ta-1', agentType: 'task' },
+      { agentId: 'ta-2', agentType: 'reviewer' },
+    ]);
+  });
+});
+
+describe('resolveSpawnDenial · 祖先链自递归防护', () => {
+  it('正常链：父代理派生不同类型子代理放行', () => {
+    const decision = resolveSpawnDenial({
+      agent: 'scout',
+      parentAgent: 'reviewer',
+      ancestorLineage: [
+        { agentId: 'ta-2', agentType: 'reviewer' },
+        { agentId: 'ta-1', agentType: 'task' },
+      ],
+      depth: 0,
+      maxRecursionDepth: -1,
+      spawns: '*',
+    });
+    expect(decision.denied).toBe(false);
+    expect(decision.reason).toBeUndefined();
+    expect(decision.explanation).toBeUndefined();
+  });
+
+  it('祖先链命中同类型时拒绝并给出 self-recursion 原因', () => {
+    const decision = resolveSpawnDenial({
+      agent: 'reviewer',
+      parentAgent: 'scout',
+      ancestorLineage: [
+        { agentId: 'ta-2', agentType: 'scout' },
+        { agentId: 'ta-1', agentType: 'reviewer' },
+      ],
+      depth: 0,
+      maxRecursionDepth: -1,
+      spawns: '*',
+    });
+    expect(decision.denied).toBe(true);
+    expect(decision.reason).toBe('self-recursion');
+    expect(decision.explanation).toContain('self-recursion');
+    expect(decision.explanation).toContain('reviewer');
+    expect(decision.explanation).toContain('祖先链');
+  });
+
+  it('祖先链命名归一后同类型仍拒绝', () => {
+    const decision = resolveSpawnDenial({
+      agent: 'Security Reviewer',
+      parentAgent: 'scout',
+      ancestorLineage: [{ agentId: 'ta-1', agentType: 'security_reviewer' }],
+      depth: 0,
+      maxRecursionDepth: -1,
+      spawns: '*',
+    });
+    expect(decision.reason).toBe('self-recursion');
+  });
+
+  it('请求同 agent id 时拒绝', () => {
+    const decision = resolveSpawnDenial({
+      agent: 'scout',
+      agentId: 'ta-2',
+      parentAgent: 'reviewer',
+      ancestorLineage: [{ agentId: 'ta-2', agentType: 'reviewer' }],
+      depth: 0,
+      maxRecursionDepth: -1,
+      spawns: '*',
+    });
+    expect(decision.denied).toBe(true);
+    expect(decision.reason).toBe('self-recursion');
+  });
+
+  it('父代理同类型仍按 self-recursion 拒绝', () => {
+    const decision = resolveSpawnDenial({
+      agent: 'reviewer',
+      parentAgent: 'reviewer',
+      depth: 0,
+      maxRecursionDepth: -1,
+      spawns: '*',
+    });
+    expect(decision.reason).toBe('self-recursion');
+    expect(decision.explanation).toContain('self-recursion');
+  });
+
+  it('深度超限优先给出 depth-exceeded 原因', () => {
+    const decision = resolveSpawnDenial({
+      agent: 'reviewer',
+      parentAgent: 'reviewer',
+      depth: 1,
+      maxRecursionDepth: 1,
+      spawns: '*',
+    });
+    expect(decision.reason).toBe('depth-exceeded');
+    expect(decision.explanation).toContain('深度');
+  });
+
+  it('允许名单拒绝归因 allowlist-denied', () => {
+    const decision = resolveSpawnDenial({
+      agent: 'reviewer',
+      depth: 0,
+      maxRecursionDepth: -1,
+      spawns: 'scout',
+    });
+    expect(decision.reason).toBe('allowlist-denied');
+  });
+});
+
+describe('resolveSpawnDecision · 预算与并发回归', () => {
+  it('预算不足仍回压且不改变既有原因', () => {
+    const decision = resolveSpawnDecision(
+      makeInput({ requested: 1, remainingBudget: 50, perTaskBudget: 100 }),
+    );
+    expect(decision.reason).toBe('budget-exceeded');
+    expect(decision.backpressure).toBe(true);
+  });
+
+  it('并发满仍回压且不改变既有原因', () => {
+    const decision = resolveSpawnDecision(
+      makeInput({ requested: 1, activeCount: 3, maxConcurrency: 3 }),
+    );
+    expect(decision.reason).toBe('concurrency-exceeded');
+    expect(decision.backpressure).toBe(true);
   });
 });
