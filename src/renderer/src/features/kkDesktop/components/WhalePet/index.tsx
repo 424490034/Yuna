@@ -64,6 +64,9 @@ import {
   resolvePackWorkStatusTexts,
 } from './hooks/packRegistry';
 import { DEFAULT_ANIMATIONS, type SleepPhrasePools } from './consts/animationConfig';
+import { Color } from '../../../../styles/Color';
+import { FontSize } from '../../../../styles/FontSize';
+import { Radius } from '../../../../styles/Radius';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
 const PET_SIZE_MIN = 40;
@@ -159,17 +162,19 @@ const MicToggle = styled.button`
   position: absolute;
   top: -6px;
   left: -6px;
-  border: none;
-  border-radius: 999px;
+  border: 1px solid ${Color.BorderPrimary};
+  border-radius: ${Radius.Full};
   width: 26px;
   height: 26px;
-  font-size: 13px;
+  font-size: ${FontSize.Menu};
+  color: ${Color.TextPrimary};
   cursor: pointer;
-  background: rgba(20, 22, 28, 0.85);
+  background: ${Color.BackgroundPrimary};
+  box-shadow: 0 2px 8px ${Color.CardHoverShadow};
   z-index: 15;
 
   &:hover {
-    background: rgba(40, 44, 54, 0.95);
+    background: ${Color.BackgroundSecondary};
   }
 `;
 
@@ -877,10 +882,28 @@ export const WhalePet: React.FC = () => {
     ),
   });
 
-  /** 全实例舞台挂载（主实例桥接编排 stageRef，次实例进注册表） */  const handleAllStages = useCallback(
+  /** 待机循环最新引用（保持舞台挂载回调稳定，避免动画池变化引发 ref 抖动） */
+  const playIdleCycleRef = useRef(playIdleCycle);
+  playIdleCycleRef.current = playIdleCycle;
+
+  /** 全实例舞台挂载（主实例桥接编排 stageRef，次实例进注册表） */
+  const handleAllStages = useCallback(
     (id: string, controller: PetStageController | null) => {
       if (id === primaryPetId) {
         stageRef.current = controller;
+        // info 舞台重挂后补一次待机：旧循环可能因 stageRef/host 短暂为空而断掉
+        if (controller && phaseRef.current === 'idle' && !controller.getAnim()) {
+          window.setTimeout(() => {
+            if (
+              stageRef.current === controller &&
+              phaseRef.current === 'idle' &&
+              !controller.getAnim() &&
+              !controller.hasPending()
+            ) {
+              playIdleCycleRef.current();
+            }
+          }, 0);
+        }
         return;
       }
       if (controller) {
@@ -889,7 +912,7 @@ export const WhalePet: React.FC = () => {
         localStageRegistry.delete(id);
       }
     },
-    [primaryPetId, stageRef],
+    [primaryPetId, stageRef, phaseRef],
   );
 
   /** 主实例梦话出口（与次实例 LocalLoopBinder 同语义：睡中冒泡进编排气泡） */

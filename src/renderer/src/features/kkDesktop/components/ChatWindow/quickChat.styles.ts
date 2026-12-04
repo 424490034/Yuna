@@ -32,11 +32,11 @@ export const QuickChatShell = styled.div<{ $left: number; $top: number; $width: 
   width: ${({ $width }) => $width}px;
   max-width: 80vw;
   box-sizing: border-box;
-  border: 1px solid ${Color.BorderColor};
+  border: 1px solid ${Color.BorderPrimary};
   border-radius: ${Radius.Large};
-  background: ${Color.White};
+  background: ${Color.BackgroundPrimary};
   box-shadow: 0 10px 32px ${Color.CardHoverShadow};
-  color: ${Color.TextColor};
+  color: ${Color.TextPrimary};
   font-family: ${FontFamily.system};
   font-size: ${FontSize.Medium};
   line-height: 1.5;
@@ -55,7 +55,7 @@ export const QuickChatInput = styled.textarea<{ $height: number }>`
   outline: none;
   padding: 8px 11px 9px;
   background: transparent;
-  color: ${Color.TextColor};
+  color: ${Color.TextPrimary};
   font-family: inherit;
   font-size: ${FontSize.Medium};
   line-height: 1.45;
@@ -98,8 +98,8 @@ export const QuickChatIconButton = styled.button<{ $recording?: boolean }>`
   transition: background 150ms ease, color 150ms ease;
 
   &:hover:not(:disabled) {
-    background: ${Color.DisableBackground};
-    color: ${Color.TextColor};
+    background: ${Color.BackgroundSecondary};
+    color: ${Color.TextPrimary};
   }
 
   &:disabled {
@@ -137,9 +137,9 @@ export const QuickChatThumb = styled.img`
   height: 24px;
   flex: 0 0 auto;
   object-fit: cover;
-  border: 1px solid ${Color.BorderColor};
+  border: 1px solid ${Color.BorderPrimary};
   border-radius: ${Radius.Small};
-  background: ${Color.DisableBackground};
+  background: ${Color.BackgroundSecondary};
 `;
 
 /** 移除图片 */
@@ -154,7 +154,7 @@ export const QuickChatAttachRemove = styled.button`
   cursor: pointer;
 
   &:hover {
-    background: ${Color.DisableBackground};
+    background: ${Color.BackgroundSecondary};
     color: ${Color.TextPrimary};
   }
 `;

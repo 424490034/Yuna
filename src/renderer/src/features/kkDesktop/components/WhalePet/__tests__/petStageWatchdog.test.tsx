@@ -15,7 +15,10 @@ const playingSet = new WeakSet<HTMLMediaElement>();
 let capturedVideos: HTMLVideoElement[] = [];
 
 /** video 元素到 canplay 监听器的捕获表（closed shadow 不可达，经 spy 捕获） */
-const canplayListeners = new Map<HTMLVideoElement, () => void>();
+const canplayListeners = new Map<HTMLVideoElement, Array<() => void>>();
+
+/** video 元素到 error 监听器的捕获表（用于验证旧代次回调被丢弃） */
+const errorListeners = new Map<HTMLVideoElement, Array<() => void>>();
 
 /** play 原型桩（保留引用供调用次数断言） */
 const playStub = jest.fn(function mockPlay(this: HTMLMediaElement) {
@@ -52,6 +55,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   capturedVideos = [];
   canplayListeners.clear();
+  errorListeners.clear();
   // info 捕获组件内创建的 video 元素（closed shadow 拿不到）
   const originalCreateElement = document.createElement.bind(document);
   jest
@@ -63,17 +67,28 @@ beforeEach(() => {
       }
       return element;
     }) as typeof document.createElement);
-  // info 捕获 canplay 监听器（reveal 回调），供测试手动触发首帧就绪
+  // info 捕获 canplay/error 监听器，供测试手动触发首帧就绪或模拟旧代次错误
   jest
     .spyOn(HTMLVideoElement.prototype, 'addEventListener')
     .mockImplementation(
-      function captureCanplay(
+      function captureMediaListeners(
         this: HTMLVideoElement,
         type: string,
         listener: EventListenerOrEventListenerObject | null,
       ) {
-        if (type === 'canplay' && typeof listener === 'function') {
-          canplayListeners.set(this, listener as () => void);
+        if (typeof listener !== 'function') {
+          return;
+        }
+        if (type === 'canplay') {
+          const list = canplayListeners.get(this) ?? [];
+          list.push(listener as () => void);
+          canplayListeners.set(this, list);
+          return;
+        }
+        if (type === 'error') {
+          const list = errorListeners.get(this) ?? [];
+          list.push(listener as () => void);
+          errorListeners.set(this, list);
         }
       } as typeof HTMLVideoElement.prototype.addEventListener,
     );
@@ -98,9 +113,19 @@ const getVideoA = (): HTMLVideoElement => capturedVideos[0];
 /** 取播入 video（双缓冲的另一路 videoB，play 目标） */
 const getVideoB = (): HTMLVideoElement => capturedVideos[1];
 
-/** 手动触发指定 video 的 canplay 回调（模拟首帧就绪） */
-const fireCanplay = (video: HTMLVideoElement): void => {
-  const listener = canplayListeners.get(video);
+/** 手动触发指定 video 的 canplay 回调（默认最新一次监听） */
+const fireCanplay = (video: HTMLVideoElement, index = -1): void => {
+  const list = canplayListeners.get(video) ?? [];
+  const listener = index >= 0 ? list[index] : list[list.length - 1];
+  act(() => {
+    listener?.();
+  });
+};
+
+/** 手动触发指定 video 的 error 回调（index 指定旧代次监听） */
+const fireError = (video: HTMLVideoElement, index = -1): void => {
+  const list = errorListeners.get(video) ?? [];
+  const listener = index >= 0 ? list[index] : list[list.length - 1];
   act(() => {
     listener?.();
   });
@@ -173,6 +198,80 @@ it('canplay 5s 未就绪回退旧画面并结束播放', () => {
   expect(incoming.style.opacity).toBe('0');
   expect(outgoing.style.opacity).not.toBe('0');
   expect(onEnded).toHaveBeenCalledTimes(1);
+});
+
+it('加载失败后再次切换不隐藏旧画面（active 只在 reveal 后更新）', () => {
+  const { controller } = renderStage();
+  const visible = getVideoB();
+  act(() => {
+    controller.play('idle');
+  });
+  fireCanplay(visible);
+  expect(visible.style.opacity).toBe('1');
+
+  const failed = getVideoA();
+  // info 模拟新视频起播挂起：canplay 不触发，到点回退旧画面
+  Object.defineProperty(failed, 'paused', { configurable: true, get: () => true });
+  act(() => {
+    controller.play('walk');
+  });
+  act(() => {
+    jest.advanceTimersByTime(5000);
+  });
+  expect(failed.style.opacity).toBe('0');
+  expect(visible.style.opacity).toBe('1');
+
+  // info 再次切换：active 仍指向可见视频，新播入不得先把可见视频压暗
+  act(() => {
+    controller.play('idle');
+  });
+  expect(visible.style.opacity).toBe('1');
+  expect(failed.style.opacity).toBe('0');
+});
+
+it('旧 reveal 的 400ms 清理不得清掉新一轮 incoming 片源', () => {
+  const { controller } = renderStage();
+  const first = getVideoB();
+  act(() => {
+    controller.play('idle');
+  });
+  fireCanplay(first);
+  const reused = getVideoA();
+  // info 首次 reveal 已安排 400ms 后清理 videoA；此时 videoA 又被新一轮复用为 incoming
+  act(() => {
+    controller.play('walk');
+  });
+  expect(reused.hasAttribute('src')).toBe(true);
+  act(() => {
+    jest.advanceTimersByTime(400);
+  });
+  expect(reused.hasAttribute('src')).toBe(true);
+});
+
+it('旧代次 error 回调不得压暗新画面（监听按代次失效）', () => {
+  const { controller } = renderStage();
+  const first = getVideoB();
+  act(() => {
+    controller.play('idle');
+  });
+  fireCanplay(first);
+  expect(first.style.opacity).toBe('1');
+
+  const reused = getVideoA();
+  // info play2 挂起（不触发 canplay），随后 play3 复用同一 video 作为新 incoming
+  act(() => {
+    controller.play('walk');
+  });
+  act(() => {
+    controller.play('run');
+  });
+  fireCanplay(reused);
+  expect(reused.style.opacity).toBe('1');
+  expect(first.style.opacity).toBe('0');
+
+  // info 手动触发 play2 遗留的 error：旧代次必须被丢弃，不能把新画面压暗
+  fireError(reused, 0);
+  expect(reused.style.opacity).toBe('1');
 });
 
 it('已就绪但仍暂停时重试 play 并在停滞阈值后兜底续播', () => {

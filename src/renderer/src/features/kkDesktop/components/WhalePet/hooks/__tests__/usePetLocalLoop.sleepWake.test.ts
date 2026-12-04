@@ -25,6 +25,7 @@ const createStage = () => {
       },
       stop: () => undefined,
       getAnim: () => plays[plays.length - 1]?.name ?? '',
+      hasPending: () => false,
       getFacing: (): 'left' | 'right' => 'left',
       getPlayback: () => null,
     },

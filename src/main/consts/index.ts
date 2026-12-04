@@ -26,6 +26,10 @@ export enum IpcMainKey {
   PetStateReport = 'pet:state-report',
   // info 桌宠托盘动作下发（主进程 -> 渲染层；渲染层转 pet-menu:action 总线消费）
   PetTrayAction = 'pet:tray-action',
+  // info 主窗口主题变化上报（渲染层 -> 主进程；主进程缓存并转发给桌宠窗口）
+  PetDesktopTheme = 'pet:desktop-theme',
+  // info 桌宠窗口主题补拉（渲染层 -> 主进程；订阅就绪后请求补发当前主题）
+  PetDesktopThemeSync = 'pet:desktop-theme-sync',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）

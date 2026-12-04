@@ -38,6 +38,7 @@ import {
   setPetApiEventSender,
 } from '../../petDesktop/petApiEventBridge';
 import { pushPetApiMenuClick } from '../../petDesktop/petApiMenu';
+import { setPetThemeWindowGetter } from '../../petDesktop/petThemeBridge';
 
 /** 桌宠窗口实例 */
 let kkDesktopWin: BrowserWindow | null = null;
@@ -61,6 +62,25 @@ let currentPetBoard: { x: number; y: number } | null = null;
 
 /** 当前面板种类（board=用量看板 / tasks=任务列表；null=宠物模式） */
 let currentPetPanelKind: 'board' | 'tasks' | null = null;
+
+/** 主实例上次睡眠态（托盘「睡觉/起来」文案刷新判定） */
+let lastPetSleeping = false;
+
+/** 托盘刷新防抖定时器 */
+let trayRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 通知主托盘刷新桌宠菜单（防抖；避免状态上报高频重建托盘） */
+const notifyTrayPetStateChanged = (): void => {
+  if (trayRefreshTimer) {
+    return;
+  }
+  trayRefreshTimer = setTimeout(() => {
+    trayRefreshTimer = null;
+    void import('../../tray')
+      .then(({ refreshTrayRegister }) => refreshTrayRegister())
+      .catch(() => undefined);
+  }, 300);
+};
 
 /** 取屏幕坐标点所在显示器的工作区 */
 const workAreaForPoint = (point: { x: number; y: number }): WorkAreaRect =>
@@ -267,9 +287,16 @@ function registerPetWindowIpc(): void {
       const payload = Array.isArray(payloadArg) ? payloadArg[0] : payloadArg;
       const instances = Array.isArray(payload?.instances) ? payload.instances : [];
       pushPetDesktopInstances(instances);
+      /** 主实例状态快照（坐标与睡眠态共用） */
+      const mainSnapshot = instances.find((item) => item.id === 'main') ?? instances[0];
+      /** 当前是否睡眠中 */
+      const sleeping = mainSnapshot?.sleeping === true;
+      if (sleeping !== lastPetSleeping) {
+        lastPetSleeping = sleeping;
+        notifyTrayPetStateChanged();
+      }
       // info 面板规划/拖动落定以宠物实时坐标为准；拖动中由拖动会话接管，避免旧上报回跳
       if (!dragSession) {
-        const mainSnapshot = instances.find((item) => item.id === 'main') ?? instances[0];
         if (
           mainSnapshot &&
           Number.isFinite(mainSnapshot.x) &&
@@ -487,6 +514,10 @@ function createKKDesktopWin(): BrowserWindow {
     },
   });
 
+  // info 主题桥按窗口读取器下发：窗口销毁后读取器返回 null
+  setPetThemeWindowGetter(() =>
+    kkDesktopWin && !kkDesktopWin.isDestroyed() ? kkDesktopWin : null,
+  );
   kkDesktopWin.loadURL(KKDesktopPath);
   // info 注册窗口引用、启动 ide 内核事件桥、窗口控制 IPC 与穿透守卫（幂等）
   registerPetWindow(kkDesktopWin);
@@ -529,8 +560,15 @@ function createKKDesktopWin(): BrowserWindow {
       kkDesktopWin.setSkipTaskbar(true);
       resetPetMouseGuardIgnore();
     }
+    notifyTrayPetStateChanged();
+  });
+  kkDesktopWin.on('hide', () => {
+    notifyTrayPetStateChanged();
   });
   kkDesktopWin.on('closed', () => {
+    setPetThemeWindowGetter(null);
+    lastPetSleeping = false;
+    notifyTrayPetStateChanged();
     registerPetWindow(null);
     // info 窗口销毁后事件桥不再有接收方，摘除发送器避免请求空等超时
     setPetApiEventSender(null);
@@ -568,6 +606,15 @@ function hideKKDesktopWin(): PetDesktopStatus {
   return buildStatus();
 }
 
+/** 下发桌宠托盘动作（睡觉/回到原位；无窗口时静默） */
+function sendPetTrayAction(action: 'sleep' | 'home'): void {
+  const win = getKKDesktopWin();
+  if (!win) {
+    return;
+  }
+  win.webContents.send(IpcMainKey.PetTrayAction, { action, petId: 'main' });
+}
+
 /** 获取桌宠窗口状态 */
 function getKKDesktopStatus(): PetDesktopStatus {
   return buildStatus();
@@ -587,5 +634,6 @@ export {
   getKKDesktopWin,
   hideKKDesktopWin,
   openKKDesktopWin,
+  sendPetTrayAction,
   showKKDesktopWin,
 };

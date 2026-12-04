@@ -105,11 +105,15 @@ import {
 } from './utils/startup/startupCoordinator';
 import { createStartupIdleGate } from './utils/startup/startupIdle';
 import { waitForWindowVisible } from './utils/startup/windowVisibleGate';
+import { registerPetThemeIpc } from './utils/petDesktop/petThemeBridge';
 
 /** 就绪阶段延迟模块加载失败日志（失败不阻断主窗口创建） */
 const logReadyStageModuleFailure = (failure: MainLazyModuleFailure): void => {
   log.warn(`[startup] 就绪阶段延迟模块加载失败: ${failure.id}`, failure.error);
 };
+
+// info 桌宠主题 IPC 早注册：主窗口先于桌宠窗口上报主题时也能缓存
+registerPetThemeIpc();
 
 // info 就绪阶段须在页面加载前完成注册的延迟模块：模块求值期即并行预载，失败降级为 null
 const readyStageLazyModulesPromise = Promise.all([

@@ -1,5 +1,9 @@
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
+import { Color } from '../../../../../styles/Color';
+import { FontSize } from '../../../../../styles/FontSize';
+import { FontWeight } from '../../../../../styles/FontWeight';
+import { MenuItemRow } from '../PetContextMenu.styles';
 import { groupThirdMenuItems, type PetThirdMenuItem } from '../petMenuModel';
 
 /** 「更多」子菜单入参 */
@@ -10,35 +14,12 @@ export type PetThirdMenuGroupProps = {
   onItemSelect: (event: React.MouseEvent<HTMLButtonElement>, item: PetThirdMenuItem) => void;
 };
 
-/** 菜单项行（与主菜单行视觉一致） */
-const MenuItemRow = styled.button`
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: #e8eaf0;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-
-  &:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  &:disabled {
-    color: #7a7f8a;
-    cursor: not-allowed;
-  }
-`;
-
-/** 分组标题行（owner 分组标题，非交互标签；弱化前景走主题令牌） */
+/** 分组标题行（owner 分组标题，非交互标签） */
 const MenuGroupLabel = styled.div`
-  padding: 7px 10px 3px;
-  color: var(--void-fg-3);
-  font-size: 12px;
+  padding: 8px 10px 4px;
+  color: ${Color.TextSecondary};
+  font-size: ${FontSize.XSmall};
+  font-weight: ${FontWeight.SemiBold};
   cursor: default;
 `;
 

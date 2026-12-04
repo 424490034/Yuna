@@ -5,6 +5,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { Radius } from '../../../../../styles/Radius';
+import { menuScrollbarCss } from '../PetContextMenu.styles';
 import { computeSubMenuPosition, type MenuAnchorRect, type SubMenuPosition } from '../utils/menuPlacement';
 
 /** 子菜单默认宽度 */
@@ -19,12 +20,14 @@ const SubMenuPanel = styled.div<{ $left: number; $top: number; $maxHeight: numbe
   width: ${SUBMENU_WIDTH}px;
   overflow-y: auto;
   padding: 6px;
-  border: 1px solid ${Color.EdgeWhiteAlpha12};
+  border: 1px solid ${Color.BorderPrimary};
   border-radius: ${Radius.Large};
-  background: ${Color.EdgeMenuBackground};
-  box-shadow: 0 8px 28px ${Color.EdgeShadow};
+  background: ${Color.BackgroundPrimary};
+  color: ${Color.TextPrimary};
+  box-shadow: 0 12px 32px ${Color.CardHoverShadow};
   z-index: 902;
   -webkit-app-region: no-drag;
+  ${menuScrollbarCss}
 `;
 
 /** 组件入参 */

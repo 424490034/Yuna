@@ -30,6 +30,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
@@ -64,6 +65,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
@@ -83,6 +85,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
@@ -103,6 +106,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
@@ -152,6 +156,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
