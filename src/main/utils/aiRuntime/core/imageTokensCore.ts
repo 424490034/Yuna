@@ -280,7 +280,7 @@ function openAiPatches(size: ImageSize, sizing: OpenAiPatchSizing): number {
   return Math.min(budget, openAiPatchCount(resized));
 }
 
-/** 四舍五入到偶数（对齐 Anthropic 缩放语义与 Python round） */
+/** 四舍五入到偶数（半数向偶数舍入） */
 function roundTiesToEven(value: number): number {
   const floor = Math.floor(value);
   if (value - floor !== 0.5) {
