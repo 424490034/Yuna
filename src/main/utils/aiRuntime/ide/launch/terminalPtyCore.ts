@@ -2,6 +2,7 @@
 
 export { nodePtyBackend } from './terminalPtyBackend'
 export { TerminalPtySession, createTerminalPtySession } from './terminalPtySessionCore'
+export { respondToTerminalQueries, TerminalQueryResponder } from './terminalQueryResponder'
 export {
   DEFAULT_TERMINAL_PTY_COLS,
   DEFAULT_TERMINAL_PTY_OUTPUT_CHARS,
