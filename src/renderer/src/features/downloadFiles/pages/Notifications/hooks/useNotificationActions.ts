@@ -166,6 +166,10 @@ export const useNotificationActions = (
           await markRead({ data: { id: item.id } });
         }
         if (!item.gid) {
+          // 无任务标识的媒体/原生下载通知直接回到下载列表
+          if (item.category.startsWith('task-')) {
+            navigate('downloads');
+          }
           await reload();
           return;
         }

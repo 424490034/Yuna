@@ -19,6 +19,12 @@ import {
   createAria2SystemNotificationBridge,
   type Aria2SystemNotificationBridge,
 } from '../notice/aria2SystemNotificationBridge';
+import { Aria2SystemNotificationAggregator } from '../notice/aria2SystemNotificationAggregator';
+import {
+  mapAria2State,
+  setDownloadCenterTaskStateResolver,
+  setTaskNoticeSink,
+} from '../notice/aria2TaskNoticeSink';
 import {
   DEFAULT_QUIET_HOURS,
   isWithinQuietHours,
@@ -139,6 +145,8 @@ class Aria2MonitorClass {
   private client: EngineClient | undefined;
   /** 上一次任务快照映射 */
   private previousTasks = new Map<string, Aria2MonitorTask>();
+  /** 已发送过开始通知的任务标识（终态或移除时移除，防止集合无限增长） */
+  private startedTaskIds = new Set<string>();
   /** 是否已完成首轮任务快照 */
   private bootstrapped = false;
   /** 首轮快照稳定计数 */
@@ -173,6 +181,9 @@ class Aria2MonitorClass {
   };
   /** 单一系统通知桥 */
   private systemBridge: Aria2SystemNotificationBridge | null = null;
+  /** 任务阶段系统通知聚合器 */
+  private systemNotificationAggregator: Aria2SystemNotificationAggregator | null =
+    null;
   /** 桌面通知静默时段 */
   private quietHours: Aria2QuietHoursSettings = { ...DEFAULT_QUIET_HOURS };
   /** 系统通知投递状态记录器 */
@@ -320,6 +331,19 @@ class Aria2MonitorClass {
   }
 
   /**
+   * 获取任务阶段系统通知聚合器（懒加载）
+   * @returns 系统通知聚合器
+   */
+  private getSystemNotificationAggregator(): Aria2SystemNotificationAggregator {
+    if (!this.systemNotificationAggregator) {
+      this.systemNotificationAggregator = new Aria2SystemNotificationAggregator(
+        (records) => this.getSystemBridge().handleBatch(records),
+      );
+    }
+    return this.systemNotificationAggregator;
+  }
+
+  /**
    * 设置 RPC 端口
    * @param port 端口号
    */
@@ -413,6 +437,7 @@ class Aria2MonitorClass {
       return;
     }
 
+    this.startedTaskIds.clear();
     this.timer = setInterval(() => {
       void this.tick();
     }, MONITOR_INTERVAL);
@@ -446,6 +471,8 @@ class Aria2MonitorClass {
     this.flushTransferDelta();
     this.activityThrottle?.flush();
     this.transferThrottle?.flush();
+    this.systemNotificationAggregator?.flush();
+    this.systemNotificationAggregator?.stop();
     this.activityThrottle?.dispose();
     this.transferThrottle?.dispose();
     this.activityThrottle = null;
@@ -457,6 +484,7 @@ class Aria2MonitorClass {
     this.coverageGapActive = false;
     this.client = undefined;
     this.previousTasks.clear();
+    this.startedTaskIds.clear();
     this.bootstrapped = false;
     this.bootstrapTicks = 0;
     this.tasks = [];
@@ -817,6 +845,9 @@ class Aria2MonitorClass {
           });
         } else if (task.status !== 'removed') {
           this.commitTaskOccurrence({ action: 'add', task });
+          if (task.status === 'active') {
+            this.commitTaskStart(task);
+          }
         }
         return;
       }
@@ -838,6 +869,8 @@ class Aria2MonitorClass {
               (err as Error).message,
             );
           }
+        } else if (task.status === 'active') {
+          this.commitTaskStart(task);
         } else if (task.status === 'removed') {
           this.recordTaskRemoval(task);
         }
@@ -856,6 +889,13 @@ class Aria2MonitorClass {
       this.bootstrapTicks += 1;
       if (this.bootstrapTicks >= 3) {
         this.bootstrapped = true;
+        // 首轮快照只标记已活动任务，避免升级或重启后补发历史开始通知
+        this.startedTaskIds.clear();
+        tasks.forEach((task) => {
+          if (task.gid && task.status === 'active') {
+            this.startedTaskIds.add(task.gid);
+          }
+        });
       }
     }
   }
@@ -905,6 +945,11 @@ class Aria2MonitorClass {
     accuracy?: 'exact' | 'recovered';
     detail?: string;
   }) {
+    // 终态任务从开始通知集合移除，避免集合随任务数无限增长；
+    // 同 gid 若再次活跃，重复通知由幂等键与去重台账兜底
+    if (input.action !== 'add') {
+      this.startedTaskIds.delete(input.task.gid);
+    }
     const notification = this.buildTaskOccurrenceNotification(
       input.action,
       input.task,
@@ -955,6 +1000,24 @@ class Aria2MonitorClass {
       );
       this.markActivityGapAt(occurrenceInput.occurredAt);
     }
+  }
+
+  /**
+   * 首次进入活动状态时写入开始通知
+   * @param task 任务快照
+   */
+  private commitTaskStart(task: Aria2MonitorTask) {
+    if (!task.gid || this.startedTaskIds.has(task.gid)) {
+      return;
+    }
+    this.startedTaskIds.add(task.gid);
+    this.addNotification(
+      'task-start',
+      'info',
+      `开始下载：${task.name}`,
+      '',
+      task.gid,
+    );
   }
 
   /**
@@ -1048,11 +1111,25 @@ class Aria2MonitorClass {
         return;
       }
 
-      this.emit('notification-added', record);
+      const hiddenKinds = this.getHiddenNotificationKinds();
+      // 站内隐藏分类（偏好里关闭站内通知）不广播 notification-added 即时提示，
+      // 列表与角标由下方 notifications-changed 独立刷新，系统通知通道仍按偏好投递
+      if (!hiddenKinds.includes(record.category)) {
+        this.emit('notification-added', record);
+      }
       this.emit('notifications-changed', {
-        unread: store.countUnread(this.getHiddenNotificationKinds()),
+        unread: store.countUnread(hiddenKinds),
       });
-      // 系统通知统一经单一桥投递
+      // 任务阶段系统弹窗按短窗口聚合，其他通知仍即时投递
+      if (
+        record.category === 'task-add' ||
+        record.category === 'task-start' ||
+        record.category === 'task-complete' ||
+        record.category === 'task-error'
+      ) {
+        this.getSystemNotificationAggregator().push(record);
+        return;
+      }
       this.getSystemBridge().handle(record);
     } catch (error) {
       // 通知写入或广播失败只记录日志，不阻断下载主流程
@@ -1065,6 +1142,7 @@ class Aria2MonitorClass {
    * @param task 任务
    */
   private recordTaskRemoval(task: Aria2MonitorTask) {
+    this.startedTaskIds.delete(task.gid);
     const occurredAt = Date.now();
     try {
       getAria2HistoryStore().insertActivity({
@@ -1271,6 +1349,7 @@ class Aria2MonitorClass {
   ): string {
     if (
       category === 'task-add' ||
+      category === 'task-start' ||
       category === 'task-complete' ||
       category === 'task-error'
     ) {
@@ -1298,13 +1377,14 @@ class Aria2MonitorClass {
     gid: string,
   ) {
     const now = Date.now();
+    const sourceKey = this.buildNotificationSourceKey(
+      category,
+      gid,
+      body || title,
+      now,
+    );
     this.publishNotification({
-      sourceKey: this.buildNotificationSourceKey(
-        category,
-        gid,
-        body || title,
-        now,
-      ),
+      ...(sourceKey ? { sourceKey } : {}),
       category,
       severity,
       title,
@@ -1359,3 +1439,26 @@ class Aria2MonitorClass {
 
 /** 监控服务单例 */
 export const Aria2Monitor = new Aria2MonitorClass();
+
+// 注册轻量通知入口，供媒体下载与浏览器桥接复用，避免反向加载主进程入口
+// 模块加载即注册，随 Aria2Application 导入链在应用启动早期完成，注册前的通知会由 sink 输出降级告警
+setTaskNoticeSink((input) => {
+  Aria2Monitor.addNotification(
+    input.category,
+    input.severity,
+    input.title,
+    input.body,
+    input.gid,
+  );
+});
+
+setDownloadCenterTaskStateResolver((taskId) => {
+  const task = Aria2Monitor.getNotificationTask(taskId);
+  if (!task) {
+    return null;
+  }
+  return {
+    state: mapAria2State(task.status),
+    savePath: task.filePath || task.dir,
+  };
+});

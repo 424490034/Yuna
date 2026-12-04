@@ -232,6 +232,10 @@ export type UserConfig = {
   'notify-in-app-on-complete': boolean;
   /** 站内失败通知 */
   'notify-in-app-on-error': boolean;
+  /** 系统接收通知 */
+  'notify-on-add': boolean;
+  /** 系统开始通知 */
+  'notify-on-start': boolean;
   /** 系统完成通知 */
   'notify-on-complete': boolean;
   /** 系统失败通知 */
@@ -409,6 +413,8 @@ export default class ConfigManager {
       'task-notification': true, // 启用任务通知
       'notify-in-app-on-complete': true, // 站内完成通知
       'notify-in-app-on-error': true, // 站内失败通知
+      'notify-on-add': true, // 系统接收通知
+      'notify-on-start': true, // 系统开始通知
       'notify-on-complete': true, // 系统完成通知
       'notify-on-error': true, // 系统失败通知
       'notification-quiet-hours-enabled': false, // 默认不启用桌面静默时段

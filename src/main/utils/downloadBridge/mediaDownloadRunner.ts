@@ -123,6 +123,7 @@ export const createMediaDownloader = (
     spawnProcess,
     children,
     releaseReservation,
+    onStarted: (task) => options.onStarted?.(snapshotTask(task)),
     onFinished: (task) => options.onFinished?.(snapshotTask(task)),
     persist,
     drainQueue,
@@ -306,6 +307,7 @@ export const createMediaDownloader = (
       };
       tasks.set(task.id, task);
       persist();
+      options.onCreated?.(snapshotTask(task));
       if (activeCount() >= limits.maxActiveTasks) {
         queue.push(task.id);
         return snapshotTask(task);

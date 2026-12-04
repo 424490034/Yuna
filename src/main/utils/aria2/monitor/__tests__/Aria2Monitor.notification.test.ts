@@ -87,6 +87,10 @@ jest.mock('../../utils/taskSamples', () => ({
 import { winNotification } from '../../../ElectronNotification';
 import { aria2Logger } from '../../../logger';
 import { broadcastToAllWindows } from '../../../nodeServer/utils/ipcBroadcast';
+import {
+  setDownloadCenterTaskStateResolver,
+  setTaskNoticeSink,
+} from '../../notice/aria2TaskNoticeSink';
 import { Aria2Monitor } from '../Aria2Monitor';
 
 /** 系统通知桩 */
@@ -98,6 +102,7 @@ const warnMock = aria2Logger.warn as jest.Mock;
 
 describe('Aria2Monitor 通知去重与双通道', () => {
   beforeEach(() => {
+    jest.useFakeTimers();
     mockLedger.clear();
     mockInsertNotification.mockClear();
     winNotificationMock.mockClear();
@@ -107,11 +112,24 @@ describe('Aria2Monitor 通知去重与双通道', () => {
     });
   });
 
+  afterEach(() => {
+    // 重置模块加载即注册的全局 sink 与解析器，避免跨用例污染
+    setTaskNoticeSink(null);
+    setDownloadCenterTaskStateResolver(null);
+    jest.useRealTimers();
+  });
+
+  /** 触发系统通知聚合窗口 */
+  const flushSystemNotifications = () => {
+    jest.advanceTimersByTime(2000);
+  };
+
   it('相同任务完成事件只写入并弹窗一次', () => {
     Aria2Monitor.addNotification('task-complete', 'info', '下载完成', '', 'g1');
     Aria2Monitor.addNotification('task-complete', 'info', '下载完成', '', 'g1');
 
     expect(mockInsertNotification).toHaveBeenCalledTimes(2);
+    flushSystemNotifications();
     expect(winNotificationMock).toHaveBeenCalledTimes(1);
     expect(mockInsertNotification.mock.calls[0][0].sourceKey).toBe(
       'task:g1:task-complete',
@@ -127,6 +145,7 @@ describe('Aria2Monitor 通知去重与双通道', () => {
     Aria2Monitor.addNotification('task-complete', 'info', '下载完成', '', 'g2');
 
     expect(mockInsertNotification).toHaveBeenCalledTimes(1);
+    flushSystemNotifications();
     expect(winNotificationMock).not.toHaveBeenCalled();
   });
 
@@ -142,6 +161,7 @@ describe('Aria2Monitor 通知去重与双通道', () => {
     ]);
 
     Aria2Monitor.addNotification('task-complete', 'info', '下载完成', '', 'g3');
+    flushSystemNotifications();
     expect(winNotificationMock).toHaveBeenCalledTimes(1);
   });
 
@@ -150,17 +170,16 @@ describe('Aria2Monitor 通知去重与双通道', () => {
       throw new Error('toast failed');
     });
 
-    expect(() =>
-      Aria2Monitor.addNotification(
-        'task-complete',
-        'info',
-        '下载完成',
-        '',
-        'g-toast-error',
-      ),
-    ).not.toThrow();
+    Aria2Monitor.addNotification(
+      'task-complete',
+      'info',
+      '下载完成',
+      '',
+      'g-toast-error',
+    );
 
     expect(mockInsertNotification).toHaveBeenCalledTimes(1);
+    expect(() => flushSystemNotifications()).not.toThrow();
     const types = broadcastMock.mock.calls.map(
       (call) => (call[2] as { type?: string } | undefined)?.type,
     );
@@ -192,20 +211,85 @@ describe('Aria2Monitor 通知去重与双通道', () => {
     );
   });
 
-  it('读取任务添加分类时只写站内记录不弹系统通知', () => {
+  it('任务接收分类写入站内并聚合后弹系统通知', () => {
     Aria2Monitor.addNotification(
       'task-add',
       'info',
-      '已添加任务',
+      '已接收下载：demo.bin',
       '',
       'g-task-add',
     );
 
     expect(mockInsertNotification).toHaveBeenCalledTimes(1);
-    expect(winNotificationMock).not.toHaveBeenCalled();
+    flushSystemNotifications();
+    expect(winNotificationMock).toHaveBeenCalledTimes(1);
   });
 
-  it('插件通知写入站内记录并广播通知事件', () => {    Aria2Monitor.addPluginNotification('demo.plugin', {
+  it('批量接收任务只弹一条聚合系统通知', () => {
+    Aria2Monitor.addNotification(
+      'task-add',
+      'info',
+      '已接收下载：a.bin',
+      '',
+      'g-add-a',
+    );
+    Aria2Monitor.addNotification(
+      'task-add',
+      'info',
+      '已接收下载：b.bin',
+      '',
+      'g-add-b',
+    );
+
+    flushSystemNotifications();
+    expect(winNotificationMock).toHaveBeenCalledTimes(1);
+    expect(winNotificationMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '接收 2 个下载任务' }),
+    );
+  });
+
+  it('无 gid 的媒体任务通知不写空幂等键', () => {
+    Aria2Monitor.addNotification(
+      'task-add',
+      'info',
+      '已接收下载：媒体文件',
+      '',
+      '',
+    );
+    Aria2Monitor.addNotification(
+      'task-start',
+      'info',
+      '开始下载：媒体文件',
+      '',
+      '',
+    );
+
+    expect(mockInsertNotification.mock.calls[0][0].sourceKey).toBeUndefined();
+    expect(mockInsertNotification.mock.calls[1][0].sourceKey).toBeUndefined();
+    flushSystemNotifications();
+  });
+
+  it('任务开始时写入开始通知', () => {
+    Aria2Monitor.addNotification(
+      'task-start',
+      'info',
+      '开始下载：demo.bin',
+      '',
+      'g-task-start',
+    );
+
+    flushSystemNotifications();
+    expect(mockInsertNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceKey: 'task:g-task-start:task-start',
+        category: 'task-start',
+      }),
+    );
+    expect(winNotificationMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('插件通知写入站内记录并广播通知事件', () => {
+    Aria2Monitor.addPluginNotification('demo.plugin', {
       title: '插件提示',
       body: '插件处理完成',
       level: 'warning',
@@ -226,6 +310,33 @@ describe('Aria2Monitor 通知去重与双通道', () => {
     expect(types).toContain('notification-added');
     expect(types).toContain('notifications-changed');
     expect(winNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it('站内隐藏分类不广播 notification-added 但系统通知通道仍投递', () => {
+    Aria2Monitor.setNotificationPreferences({
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      notifyInAppOnComplete: false,
+      notifyOnComplete: true,
+    });
+
+    Aria2Monitor.addNotification(
+      'task-complete',
+      'info',
+      '下载完成',
+      '',
+      'g-hidden-no-broadcast',
+    );
+    flushSystemNotifications();
+
+    const types = broadcastMock.mock.calls.map(
+      (call) => (call[2] as { type?: string } | undefined)?.type,
+    );
+    // 隐藏分类跳过即时提示事件，仅广播未读计数变更
+    expect(types).not.toContain('notification-added');
+    expect(types).toContain('notifications-changed');
+    // 站内记录照常写入，系统通知通道按偏好独立投递
+    expect(mockInsertNotification).toHaveBeenCalledTimes(1);
+    expect(winNotificationMock).toHaveBeenCalledTimes(1);
   });
 
   it.each(['info', 'warning', 'error'] as const)(

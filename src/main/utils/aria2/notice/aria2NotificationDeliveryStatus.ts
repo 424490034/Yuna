@@ -4,9 +4,10 @@ export type Aria2NotificationDeliveryOutcome =
   | 'suppressed'
   | 'failed';
 
-/** 系统通知投递原因码 */
+/** 系统通知投递原因码（批量成功时用 batch:N 携带批内条数） */
 export type Aria2NotificationDeliveryReasonCode =
   | 'delivered'
+  | `batch:${number}`
   | 'preference-disabled'
   | 'quiet-hours'
   | 'show-failed';

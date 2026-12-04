@@ -214,6 +214,7 @@ export const isNoticeCategoryEnabled = (
   }
   if (
     category === 'task-add' ||
+    category === 'task-start' ||
     category === 'engine' ||
     category === 'tracker'
   ) {

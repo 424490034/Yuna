@@ -14,10 +14,8 @@ import {
   buildPdfPrintOptions,
   resolvePdfOutputPath,
 } from './browserPdfExport';
-import {
-  installBrowserDownloadTracker,
-  resolveBrowserDownloadDir,
-} from './browserDownloadTracker';
+import { resolveBrowserDownloadDir } from './browserDownloadTracker';
+import { installYunaBrowserDownloadTracking } from './browserDownloadBridge';
 import {
   BrowserReadTimeoutError,
   remainingBrowserReadMs,
@@ -287,7 +285,7 @@ function ensureTracker(
   target: BrowserSurfaceTarget,
   workspaceRoot: string | null,
 ) {
-  return installBrowserDownloadTracker(target.webContents.session, {
+  return installYunaBrowserDownloadTracking(target.webContents.session, {
     downloadDir: resolveBrowserDownloadDir(workspaceRoot),
   });
 }

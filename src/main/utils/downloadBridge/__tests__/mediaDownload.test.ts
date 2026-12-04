@@ -102,11 +102,17 @@ const createHarness = (
   spawned: FakeChild[];
   /** 子进程参数 */
   spawnArgs: string[][];
+  /** 创建任务 */
+  created: MediaDownloadTask[];
+  /** 开始任务 */
+  started: MediaDownloadTask[];
   /** 结束任务 */
   finished: MediaDownloadTask[];
 } => {
   const spawned: FakeChild[] = [];
   const spawnArgs: string[][] = [];
+  const created: MediaDownloadTask[] = [];
+  const started: MediaDownloadTask[] = [];
   const finished: MediaDownloadTask[] = [];
   const { spawnProcess, ...rest } = overrides;
   const baseSpawn = (_command: string, args: string[]): ChildProcess => {
@@ -120,10 +126,12 @@ const createHarness = (
     resolveFfmpeg: () => ({ ffmpegPath: 'ffmpeg', ffmpegEnv: process.env }),
     resolveHost: async () => ['93.184.216.34'],
     probeManifest: createProbe(),
+    onCreated: (task) => created.push(task),
+    onStarted: (task) => started.push(task),
     onFinished: (task) => finished.push(task),
     ...rest,
   });
-  return { downloader, spawned, spawnArgs, finished };
+  return { downloader, spawned, spawnArgs, created, started, finished };
 };
 
 /** 创建下载请求 */
@@ -235,6 +243,22 @@ describe('媒体下载参数', () => {
 });
 
 describe('媒体下载器生命周期', () => {
+  it('启动时依次触发创建与开始回调', async () => {
+    const harness = createHarness();
+    const task = await harness.downloader.start(createRequest());
+
+    expect(harness.created).toHaveLength(1);
+    expect(harness.created[0]).toMatchObject({
+      id: task.id,
+      status: 'queued',
+    });
+    expect(harness.started).toHaveLength(1);
+    expect(harness.started[0]).toMatchObject({
+      id: task.id,
+      status: 'downloading',
+    });
+  });
+
   it('完成后重命名临时文件并回调通知', async () => {
     const harness = createHarness();
     const started = await harness.downloader.start(createRequest());
@@ -327,6 +351,43 @@ describe('媒体下载器生命周期', () => {
     expect(harness.downloader.get(second.id)?.status).toBe('downloading');
     expect(harness.downloader.get(first.id)?.status).toBe('completed');
     harness.downloader.dispose();
+  });
+
+  it('排队任务在队首释放后才触发开始回调', async () => {
+    const harness = createHarness({ limits: { maxActiveTasks: 1 } });
+    const first = await harness.downloader.start(createRequest());
+    const second = await harness.downloader.start(createRequest());
+    expect(harness.started).toHaveLength(1);
+    expect(harness.started[0].id).toBe(first.id);
+
+    harness.spawned[0].emit('close', 0);
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1].id).toBe(second.id);
+    harness.downloader.dispose();
+  });
+
+  it('重试任务不会重复触发开始回调', async () => {
+    const harness = createHarness();
+    const started = await harness.downloader.start(createRequest());
+    harness.downloader.cancel(started.id);
+
+    const retried = harness.downloader.retry(started.id);
+    expect(retried?.status).toBe('downloading');
+    expect(harness.started).toHaveLength(1);
+    expect(harness.started[0].id).toBe(started.id);
+  });
+
+  it('启动同步异常时任务置为失败且不向外冒泡', async () => {
+    const harness = createHarness({
+      spawnProcess: () => {
+        throw new Error('spawn failed');
+      },
+    });
+    const task = await harness.downloader.start(createRequest());
+    expect(task.status).toBe('failed');
+    expect(task.error).toContain('spawn failed');
+    expect(harness.started).toHaveLength(0);
+    expect(harness.finished).toHaveLength(1);
   });
 
   it('完成后按 TTL 清理任务', async () => {

@@ -1048,6 +1048,12 @@ class Aria2ApplicationClass {
       notifyInAppOnError: Boolean(
         configManager.getUserConfig('notify-in-app-on-error', true),
       ),
+      notifyOnAdd: Boolean(
+        configManager.getUserConfig('notify-on-add', true),
+      ),
+      notifyOnStart: Boolean(
+        configManager.getUserConfig('notify-on-start', true),
+      ),
       notifyOnComplete: Boolean(
         configManager.getUserConfig('notify-on-complete', true),
       ),

@@ -115,6 +115,8 @@ export const SETTING_CARDS: SettingCardDef[] = localized([
           { key: 'task-notification', readKey: 'task-notification', label: "Task notification master switch", desc: "Disables both in-app and system task notifications", type: 'switch', source: 'user' },
           { key: 'notify-in-app-on-complete', readKey: 'notify-in-app-on-complete', label: "In-app completion notification", desc: "Record task completions in the notification center", type: 'switch', source: 'user' },
           { key: 'notify-in-app-on-error', readKey: 'notify-in-app-on-error', label: "In-app failure notification", desc: "Record task failures in the notification center", type: 'switch', source: 'user' },
+          { key: 'notify-on-add', readKey: 'notify-on-add', label: "System received notification", desc: "Show a system notification when a download task is received", type: 'switch', source: 'user' },
+          { key: 'notify-on-start', readKey: 'notify-on-start', label: "System start notification", desc: "Show a system notification when a download task starts", type: 'switch', source: 'user' },
           { key: 'notify-on-complete', readKey: 'notify-on-complete', label: "System completion notification", desc: "Show a system notification when a task completes", type: 'switch', source: 'user' },
           { key: 'notify-on-error', readKey: 'notify-on-error', label: "System failure notification", desc: "Show a system notification when a task fails or the engine errors", type: 'switch', source: 'user' },
           { key: 'notification-quiet-hours-enabled', readKey: 'notification-quiet-hours-enabled', label: "Enable quiet hours", desc: "Skip system popups during the range below; in-app notifications are still recorded", type: 'switch', source: 'user' },

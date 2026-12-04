@@ -20,6 +20,7 @@ const NOTIFICATION_CATEGORY: Aria2NotificationCategory[] = [
   'task-complete',
   'task-error',
   'task-add',
+  'task-start',
   'engine',
   'tracker',
   'plugin',

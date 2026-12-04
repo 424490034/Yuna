@@ -23,11 +23,13 @@ describe('aria2NotificationPolicy', () => {
     expect(getHiddenNotificationKinds(preferences)).toEqual(['task-complete']);
   });
 
-  it('任务通知总开关关闭时同时隐藏完成与失败', () => {
+  it('任务通知总开关关闭时隐藏全部任务阶段', () => {
     const preferences = normalizeNotificationPreferences({
       taskNotification: false,
     });
     expect(getHiddenNotificationKinds(preferences)).toEqual([
+      'task-add',
+      'task-start',
       'task-complete',
       'task-error',
     ]);
@@ -44,21 +46,42 @@ describe('aria2NotificationPolicy', () => {
     expect(isSystemNotificationEnabled('task-error', preferences)).toBe(true);
   });
 
-  it('系统完成/失败独立开关生效，引擎故障跟随失败开关', () => {
+  it('系统接收/开始/完成/失败独立开关生效，引擎故障跟随失败开关', () => {
     const preferences = normalizeNotificationPreferences({
+      notifyOnAdd: true,
+      notifyOnStart: false,
       notifyOnComplete: false,
       notifyOnError: true,
     });
+    expect(isSystemNotificationEnabled('task-add', preferences)).toBe(true);
+    expect(isSystemNotificationEnabled('task-start', preferences)).toBe(false);
     expect(isSystemNotificationEnabled('task-complete', preferences)).toBe(false);
     expect(isSystemNotificationEnabled('task-error', preferences)).toBe(true);
     expect(isSystemNotificationEnabled('engine', preferences)).toBe(true);
     expect(isSystemNotificationEnabled('tracker', preferences)).toBe(true);
-    expect(isSystemNotificationEnabled('task-add', preferences)).toBe(false);
+  });
+
+  it('系统接收与开始通知默认开启', () => {
+    expect(
+      isSystemNotificationEnabled(
+        'task-add',
+        DEFAULT_NOTIFICATION_PREFERENCES,
+      ),
+    ).toBe(true);
+    expect(
+      isSystemNotificationEnabled(
+        'task-start',
+        DEFAULT_NOTIFICATION_PREFERENCES,
+      ),
+    ).toBe(true);
   });
 
   it('任务幂等键按分类与任务生成', () => {
     expect(buildTaskNotificationSourceKey('task-complete', 'g1')).toBe(
       'task:g1:task-complete',
+    );
+    expect(buildTaskNotificationSourceKey('task-start', 'g1')).toBe(
+      'task:g1:task-start',
     );
     expect(buildTaskNotificationSourceKey('task-complete', '')).toBe('');
   });

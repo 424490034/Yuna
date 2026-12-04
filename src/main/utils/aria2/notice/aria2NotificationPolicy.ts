@@ -8,6 +8,10 @@ export interface Aria2NotificationPreferences {
   notifyInAppOnComplete: boolean;
   /** 站内失败通知 */
   notifyInAppOnError: boolean;
+  /** 系统接收通知 */
+  notifyOnAdd: boolean;
+  /** 系统开始通知 */
+  notifyOnStart: boolean;
   /** 系统完成通知 */
   notifyOnComplete: boolean;
   /** 系统失败通知 */
@@ -19,6 +23,8 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: Aria2NotificationPreferences = {
   taskNotification: true,
   notifyInAppOnComplete: true,
   notifyInAppOnError: true,
+  notifyOnAdd: true,
+  notifyOnStart: true,
   notifyOnComplete: true,
   notifyOnError: true,
 };
@@ -47,6 +53,14 @@ export const normalizeNotificationPreferences = (
     raw?.notifyInAppOnError,
     DEFAULT_NOTIFICATION_PREFERENCES.notifyInAppOnError,
   ),
+  notifyOnAdd: readBoolean(
+    raw?.notifyOnAdd,
+    DEFAULT_NOTIFICATION_PREFERENCES.notifyOnAdd,
+  ),
+  notifyOnStart: readBoolean(
+    raw?.notifyOnStart,
+    DEFAULT_NOTIFICATION_PREFERENCES.notifyOnStart,
+  ),
   notifyOnComplete: readBoolean(
     raw?.notifyOnComplete,
     DEFAULT_NOTIFICATION_PREFERENCES.notifyOnComplete,
@@ -59,21 +73,22 @@ export const normalizeNotificationPreferences = (
 
 /**
  * 计算站内通知需要隐藏的分类
- * 仅任务完成/失败可隐藏，引擎与 Tracker 故障始终保留
+ * 任务通知总开关关闭时隐藏全部任务阶段，否则仅按完成/失败细分开关隐藏
+ * 引擎与 Tracker 故障始终保留
  * @param preferences 通知偏好
  * @returns 隐藏分类列表
  */
 export const getHiddenNotificationKinds = (
   preferences: Aria2NotificationPreferences,
 ): Aria2NotificationCategory[] => {
+  if (!preferences.taskNotification) {
+    return ['task-add', 'task-start', 'task-complete', 'task-error'];
+  }
   const hidden: Aria2NotificationCategory[] = [];
-  if (
-    !preferences.taskNotification ||
-    !preferences.notifyInAppOnComplete
-  ) {
+  if (!preferences.notifyInAppOnComplete) {
     hidden.push('task-complete');
   }
-  if (!preferences.taskNotification || !preferences.notifyInAppOnError) {
+  if (!preferences.notifyInAppOnError) {
     hidden.push('task-error');
   }
   return hidden;
@@ -89,6 +104,12 @@ export const isSystemNotificationEnabled = (
   category: Aria2NotificationCategory,
   preferences: Aria2NotificationPreferences,
 ): boolean => {
+  if (category === 'task-add') {
+    return preferences.taskNotification && preferences.notifyOnAdd;
+  }
+  if (category === 'task-start') {
+    return preferences.taskNotification && preferences.notifyOnStart;
+  }
   if (category === 'task-complete') {
     return preferences.taskNotification && preferences.notifyOnComplete;
   }

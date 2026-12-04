@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { LIMITS } from './constants';
 import { BridgeError } from './errors';
 import {
@@ -22,6 +23,21 @@ import { Aria2Application } from '../aria2/Aria2Application';
 import { getAria2HistoryStore } from '../aria2/storage/Aria2HistoryStore';
 import { isSameDownloadUri } from '../aria2/task/uriDuplicate';
 import { getSharedMediaDownloader } from './mediaDownload';
+import { publishTaskNotice } from '../aria2/notice/aria2TaskNoticeSink';
+
+/** 写入浏览器任务接收通知 */
+const publishReceivedNotification = (
+  taskId: string,
+  filename: string | undefined,
+): void => {
+  publishTaskNotice({
+    category: 'task-add',
+    severity: 'info',
+    title: `已接收下载：${filename ?? '下载任务'}`,
+    body: '',
+    gid: taskId,
+  });
+};
 
 /** 构建结果 */
 export interface BuiltDownloadRequest {
@@ -210,6 +226,37 @@ const findExistingTaskIdByUri = (uri: string): string | null => {
   }
 };
 
+/** 引擎文件项 */
+interface EngineFileEntry {
+  /** 文件完整路径 */
+  path?: string;
+}
+
+/**
+ * 查询既有任务的真实保存路径
+ * @param gid 既有任务标识
+ * @returns 真实保存路径；查询不到时返回空字符串
+ */
+const resolveExistingTaskSavePath = async (gid: string): Promise<string> => {
+  try {
+    const engine = Aria2Application.engineClient;
+    if (!engine?.getTaskFiles) {
+      return '';
+    }
+    const files: unknown = await engine.getTaskFiles({ gid });
+    const first = Array.isArray(files)
+      ? (files[0] as EngineFileEntry | undefined)
+      : undefined;
+    if (first && typeof first.path === 'string' && first.path) {
+      return first.path;
+    }
+    return '';
+  } catch {
+    // 引擎查询失败时退回调用方拼接路径
+    return '';
+  }
+};
+
 /**
  * 创建基于 aria2 引擎的提交器
  * @param deps 依赖
@@ -237,7 +284,24 @@ export const createAria2Submitter = (
         // 同一地址已有任务（含已完成）时复用，避免浏览器重复触发造成重下
         const existingTaskId = findExistingTaskIdByUri(built.url);
         if (existingTaskId) {
-          return { taskId: existingTaskId, duplicate: true };
+          // 优先返回既有任务的真实保存路径，避免拼接路径与实际输出不一致导致前端等待挂起
+          const realPath = await resolveExistingTaskSavePath(existingTaskId);
+          if (realPath) {
+            return {
+              taskId: existingTaskId,
+              duplicate: true,
+              savePath: realPath,
+              filename: path.basename(realPath),
+            };
+          }
+          const filename = built.outs?.[0];
+          const dir = readOptionString(built.options.dir) ?? getDefaultDir();
+          return {
+            taskId: existingTaskId,
+            duplicate: true,
+            ...(filename ? { filename } : {}),
+            ...(dir && filename ? { savePath: path.join(dir, filename) } : {}),
+          };
         }
       }
       if (built.media) {
@@ -250,7 +314,12 @@ export const createAria2Submitter = (
               isSameDownloadUri(task.url, built.url),
           );
         if (existingMedia) {
-          return { taskId: existingMedia.id, duplicate: true };
+          return {
+            taskId: existingMedia.id,
+            duplicate: true,
+            savePath: existingMedia.outputPath,
+            filename: existingMedia.filename,
+          };
         }
         const dir = readOptionString(built.options.dir) ?? getDefaultDir();
         if (!dir) {
@@ -265,7 +334,12 @@ export const createAria2Submitter = (
           headers: parseHeaderLines(built.options.header),
           media: built.media,
         });
-        return { taskId: task.id, duplicate: false };
+        return {
+          taskId: task.id,
+          duplicate: false,
+          savePath: task.outputPath,
+          filename: task.filename,
+        };
       }
       const engine = Aria2Application.engineClient;
       if (!engine) {
@@ -285,7 +359,16 @@ export const createAria2Submitter = (
       } catch {
         // 历史记录失败不影响任务创建
       }
-      return { taskId, duplicate: false };
+      const filename = built.outs?.[0];
+      const dir = readOptionString(built.options.dir) ?? getDefaultDir();
+      // 浏览器提交成功即写入接收通知，后续监控轮询会按 sourceKey 去重
+      publishReceivedNotification(taskId, filename);
+      return {
+        taskId,
+        duplicate: false,
+        ...(filename ? { filename } : {}),
+        ...(dir && filename ? { savePath: path.join(dir, filename) } : {}),
+      };
     },
   };
 };

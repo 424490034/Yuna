@@ -23,4 +23,6 @@ export interface RuntimeTask extends MediaDownloadTask {
   segmentDownloaders?: SegmentDownloader[];
   /** 分段阶段 */
   segmentPhase?: 'downloading' | 'assembling' | 'muxing';
+  /** 是否已触发过开始通知（防止重试重复通知） */
+  startedNotified?: boolean;
 }

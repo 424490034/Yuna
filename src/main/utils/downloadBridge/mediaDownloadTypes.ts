@@ -124,6 +124,10 @@ export interface MediaDownloaderOptions {
   resolveFfmpeg?: () => { ffmpegPath: string; ffmpegEnv: NodeJS.ProcessEnv };
   /** 时间源 */
   now?: () => number;
+  /** 任务创建回调 */
+  onCreated?: (task: MediaDownloadTask) => void;
+  /** 任务首次进入下载回调 */
+  onStarted?: (task: MediaDownloadTask) => void;
   /** 任务结束回调 */
   onFinished?: (task: MediaDownloadTask) => void;
   /** 主机解析函数 */

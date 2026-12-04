@@ -208,6 +208,10 @@ export interface DownloadSubmitResult {
   taskId: string;
   /** 是否为重复提交 */
   duplicate: boolean;
+  /** 目标文件路径（可用于浏览器等待下载完成） */
+  savePath?: string;
+  /** 目标文件名 */
+  filename?: string;
 }
 
 /** 桥接健康状态 */
