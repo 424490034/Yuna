@@ -1462,7 +1462,7 @@ type UnzipEntry = import('node:stream').Readable & {
 };
 type UnzipParser = NodeJS.ReadWriteStream & {
   on: (event: string, listener: (...args: unknown[]) => void) => UnzipParser;
-  destroy: () => void;
+  destroy?: () => void;
 };
 
 // info 导出供单元测试
@@ -1481,7 +1481,7 @@ export async function extractZipWithUnzip(zipPath: string, destDir: string): Pro
       if (aborted) return;
       aborted = true;
       readStream.destroy();
-      parser.destroy();
+      parser.destroy?.();
       reject(err);
     };
 

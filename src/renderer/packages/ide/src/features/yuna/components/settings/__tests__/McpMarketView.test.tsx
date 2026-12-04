@@ -115,7 +115,7 @@ describe('McpMarketView', () => {
 		fireEvent.click(installButton);
 
 		const dialog = await screen.findByRole('dialog');
-		fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+		fireEvent.click(within(dialog).getByRole('button', { name: /取\s*消/ }));
 
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(countChannel(invoke, 'mcp:marketInstall')).toBe(0);
