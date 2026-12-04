@@ -18,8 +18,6 @@
 	--void-accent-glow: color-mix(in srgb, var(--void-accent-cool) 18%, transparent);
 	--void-accent-soft: color-mix(in srgb, var(--void-accent-cool) 10%, transparent);
 	/** 状态语义色（深色适配：运行/警告/错误） */
-	--void-status-success: #34d399;
-	--void-status-warning: #fbbf24;
 	--void-status-danger: #f87171;
 	--void-thought-meta: #8a98a4;
 	--void-thought-body: #d2dbe0;

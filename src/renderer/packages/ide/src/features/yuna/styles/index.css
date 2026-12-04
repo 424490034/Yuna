@@ -8143,7 +8143,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 }
 
 .ref-bottom-todo-item.is-done .ref-bottom-todo-check {
-  color: var(--void-accent, #818cf8);
+  color: var(--void-status-success);
 }
 
 .ref-bottom-todo-item.is-active .ref-bottom-todo-check {
@@ -23186,13 +23186,13 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-settings-plugins-toast--success {
-  border-color: color-mix(in srgb, #22c55e 34%, var(--void-border-soft));
-  background: color-mix(in srgb, #22c55e 10%, var(--void-bg-1));
+  border-color: color-mix(in srgb, var(--void-status-success) 34%, var(--void-border-soft));
+  background: color-mix(in srgb, var(--void-status-success) 10%, var(--void-bg-1));
 }
 
 .ref-settings-plugins-toast--error {
-  border-color: color-mix(in srgb, #ef4444 38%, var(--void-border-soft));
-  background: color-mix(in srgb, #ef4444 10%, var(--void-bg-1));
+  border-color: color-mix(in srgb, var(--void-status-danger) 38%, var(--void-border-soft));
+  background: color-mix(in srgb, var(--void-status-danger) 10%, var(--void-bg-1));
 }
 
 .ref-settings-plugins-toast--info {
@@ -23403,14 +23403,14 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-settings-plugins-badge--success {
-  border-color: color-mix(in srgb, #22c55e 34%, var(--void-border-soft));
-  background: color-mix(in srgb, #22c55e 12%, var(--void-bg-2));
+  border-color: color-mix(in srgb, var(--void-status-success) 34%, var(--void-border-soft));
+  background: color-mix(in srgb, var(--void-status-success) 12%, var(--void-bg-2));
   color: var(--void-fg-1);
 }
 
 .ref-settings-plugins-badge--warn {
-  border-color: color-mix(in srgb, #f59e0b 34%, var(--void-border-soft));
-  background: color-mix(in srgb, #f59e0b 12%, var(--void-bg-2));
+  border-color: color-mix(in srgb, var(--void-status-warning) 34%, var(--void-border-soft));
+  background: color-mix(in srgb, var(--void-status-warning) 12%, var(--void-bg-2));
   color: var(--void-fg-1);
 }
 
@@ -26413,7 +26413,7 @@ select.ref-settings-native-select:focus {
 }
 
 .ref-settings-toggle.is-on {
-  background: #22c55e;
+  background: var(--void-accent);
 }
 
 .ref-settings-toggle:disabled {
@@ -26426,7 +26426,7 @@ select.ref-settings-native-select:focus {
   width: 20px;
   height: 20px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--void-bg-0);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   transform: translateX(0);
   transition: transform 0.15s ease;
@@ -28592,14 +28592,14 @@ select.ref-settings-native-select:focus {
   min-width: 0;
 }
 
-/* 待办勾选框：未完成用弱前景，完成后用状态警示色（对话区与计划卡共用） */
+/* 待办勾选框：未完成用弱前景，完成后用成功色（对话区与计划卡共用） */
 .ref-plan-todo .ref-plan-todo-check {
   color: var(--void-fg-3);
   flex-shrink: 0;
 }
 
 .ref-plan-todo.is-done .ref-plan-todo-check {
-  color: var(--void-status-warning);
+  color: var(--void-status-success);
 }
 
 .ref-plan-todo.is-active {
@@ -28632,7 +28632,7 @@ select.ref-settings-native-select:focus {
 }
 
 .ref-agent-todo-panel .ref-plan-todo.is-done .ref-plan-todo-check {
-  color: var(--void-accent, #818cf8);
+  color: var(--void-status-success);
 }
 
 .ref-agent-todo-panel .ref-plan-todo.is-active .ref-plan-todo-check {
@@ -30741,8 +30741,8 @@ select.ref-settings-native-select:focus {
 }
 
 .ref-mcp-server-action--delete:hover {
-  background: rgba(248, 113, 113, 0.12);
-  color: #f87171;
+  background: color-mix(in srgb, var(--void-status-danger) 12%, transparent);
+  color: var(--void-status-danger);
 }
 
 /* MCP 授权治理按钮（文本型，跟随 --void 令牌） */
@@ -32445,15 +32445,15 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-sub-agent-bg-toast.is-ok {
-  background: rgba(34, 197, 94, 0.12);
-  border: 1px solid rgba(34, 197, 94, 0.35);
-  color: #86efac;
+  background: var(--void-status-success-soft);
+  border: 1px solid color-mix(in srgb, var(--void-status-success) 35%, transparent);
+  color: var(--void-status-success);
 }
 
 .ref-sub-agent-bg-toast.is-err {
-  background: rgba(248, 113, 113, 0.12);
-  border: 1px solid rgba(248, 113, 113, 0.4);
-  color: #fca5a5;
+  background: color-mix(in srgb, var(--void-status-danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--void-status-danger) 40%, transparent);
+  color: var(--void-status-danger);
 }
 
 /* ── Update ready toast (window bottom-left) ──────────────────────────── */
