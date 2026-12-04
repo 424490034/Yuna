@@ -2,7 +2,7 @@
  * pluginInstall — 插件安装管线（市场清单驱动 + 元数据自动合成 + 卸载/启停）
  *
  * 职责：
- *   1. 市场清单条目安装：relative/github/git/git-subdir/url 源物化 → 复制到目标域 → 写安装元数据
+ *   1. 市场清单条目安装：relative/github/git/git-subdir/url/npm 源物化 → 复制到目标域 → 写安装元数据
  *   2. ensurePluginMetadataForInstall：清单缺元数据时按市场条目自动合成 claude/codex 清单
  *   3. 卸载（域内路径校验）与启停（写 .yuna-plugin.json）
  *   4. installs 关联（已安装记录按 marketplaceName + pluginName 归属）
@@ -49,6 +49,8 @@ import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
 import { resolveInstallCompatibilityError } from './pluginCompatibilityRuntime';
 import { runPluginBuildGate, type PluginBuildApprovalAsker } from './pluginBuildApprovalRuntime';
 import { buildPluginOriginMetadata } from './pluginBuildApprovalCore';
+import { materializeNpmPackageToTemp, parseNpmSpec } from './pluginNpmSource';
+import { resolveDshInstallGateError } from './pluginDshGate';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -116,6 +118,8 @@ interface PluginRemoteSource {
   url?: unknown;
   path?: unknown;
   ref?: unknown;
+  /** npm 源的包 spec（name@version / tgz 直链） */
+  spec?: unknown;
 }
 
 /** 合成清单文件（claude/codex 双生态共用形态） */
@@ -374,6 +378,12 @@ async function materializePluginSourceToTemp(params: MaterializePluginSourcePara
       assertInstallablePluginDir(resolved.dir, params, 'Plugin source');
       return { stageDir: resolved.dir, cleanup: () => undefined };
     }
+    if (resolved.kind === 'npm') {
+      // info npm 源：pack/下载并解包到临时目录；可安装性判定与 dsh 闸门在落盘校验管线统一执行
+      const stagedNpm = await materializeNpmPackageToTemp(resolved.spec, { ...(params.signal ? { signal: params.signal } : {}) });
+      assertInstallablePluginDir(stagedNpm.stageDir, params, `Plugin npm package "${resolved.spec}"`);
+      return { stageDir: stagedNpm.stageDir, cleanup: stagedNpm.cleanup };
+    }
     return materializeRemotePluginSource(resolved, params);
   }
 
@@ -426,7 +436,15 @@ async function materializePluginSourceToTemp(params: MaterializePluginSourcePara
         throw error;
       }
     }
-    case 'npm':
+    case 'npm': {
+      const spec = typeof sourceObj.spec === 'string' ? sourceObj.spec.trim() : '';
+      if (!spec) {
+        throw new Error(`Plugin "${String(params.entry.name ?? '')}" is missing a valid npm spec.`);
+      }
+      const stagedNpm = await materializeNpmPackageToTemp(spec, { ...(params.signal ? { signal: params.signal } : {}) });
+      assertInstallablePluginDir(stagedNpm.stageDir, params, `Plugin npm package "${spec}"`);
+      return { stageDir: stagedNpm.stageDir, cleanup: stagedNpm.cleanup };
+    }
     case 'pip':
       throw new Error(`Plugin source "${String(sourceObj.source)}" is not supported yet.`);
     default:
@@ -550,6 +568,10 @@ function assertRemotePluginSourceDeclaration(sourceObj: PluginRemoteSource, plug
       }
       return;
     case 'npm':
+      if (!hasText(sourceObj.spec)) {
+        throw new Error(`Plugin "${pluginName}" is missing a valid npm spec.`);
+      }
+      return;
     case 'pip':
       throw new Error(`Plugin source "${String(sourceObj.source)}" is not supported yet.`);
     default:
@@ -584,6 +606,11 @@ export async function validateMarketplacePluginInstall(params: InstallMarketplac
         },
         'Plugin source',
       );
+      // info dry-run 同步 dsh 闸门预览：与真实安装共用判定，拒绝原因提前可见
+      const dshGateError = resolveDshInstallGateError(resolved.dir);
+      if (dshGateError) {
+        throw new Error(dshGateError);
+      }
     }
     return;
   }
@@ -690,6 +717,12 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       if (!result.ok) {
         throw new Error(result.errorCode ?? 'plugin-integrity-failed');
       }
+      // info dsh 安装闸门排在完整性校验之后：只读 package.json（数据不执行代码），
+      // info engines.dsh 与 peerDependencies 不满足则拒绝落位且旧安装保持原样
+      const dshGateError = resolveDshInstallGateError(dir);
+      if (dshGateError) {
+        throw new Error(dshGateError);
+      }
       // info 添加期兼容性校验排在完整性校验之后：读取插件入口会执行其模块代码，
       // info 必须先确认包内容可信再求值；不兼容则拒绝落位且旧安装保持原样
       const incompatible = resolveInstallCompatibilityError(dir);
@@ -748,15 +781,23 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
   }
 }
 
-/** 清单 source 字段 → 来源类型枚举（字符串按相对 / git: / URL 区分） */
+/** 清单 source 字段 → 来源类型枚举（字符串按 npm / 相对 / git: / URL 区分） */
 export function normalizePluginSourceKind(source: unknown): string {
   if (typeof source === 'string') {
     const trimmed = source.trim();
+    if (/^npm:/i.test(trimmed)) {
+      return 'npm';
+    }
     if (/^https?:\/\//i.test(trimmed)) {
-      return 'url';
+      // info tgz 直链归为 npm 源（与字符串源解析语义一致）
+      return /\.tgz(?:$|[?#])/i.test(trimmed) ? 'npm' : 'url';
     }
     if (/^git:(?!\/\/)/i.test(trimmed)) {
       return 'git';
+    }
+    // info name@version 形态归为 npm 源（与字符串源解析语义一致；裸名不匹配仍为 relative）
+    if (parseNpmSpec(trimmed)) {
+      return 'npm';
     }
     return 'relative';
   }

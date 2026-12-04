@@ -1,0 +1,128 @@
+/**
+ * pluginDshGate — dsh 插件安装闸门（对齐官方 dsh 安装语义）。
+ *
+ * 校验项（不满足直接拒绝，不执行包内脚本、不落位；旧安装保持原样）：
+ *   1. engines.dsh：semver 满足宿主 dsh 版本线
+ *      （锚点 = 宿主 node_modules/@deepseek-ai/dsh-llm 的版本）；
+ *   2. peerDependencies：`@deepseek-ai/*` 必须可在宿主树解析（不下载不物化）；
+ *   3. `dsh.compatibility.dshReleases` 声明并入拒绝错误消息。
+ *
+ * 非 dsh 插件（无 engines/peerDependencies/dsh 字段）直接放行；
+ * 宿主版本线不可读时跳过 engines 校验（无锚点不误伤），peer 解析仍强制。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+import * as semver from 'semver';
+
+import { findHostPackageDirSync } from './pluginDependencyMaterializeCore';
+import { resolveHostBase } from './pluginDependencyMaterialize';
+
+/** 宿主 dsh 版本线锚点包 */
+const DSH_HOST_LINE_PACKAGE = '@deepseek-ai/dsh-llm';
+
+/** 宽松对象守卫 */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * 读取宿主 dsh 版本线（锚点包缺失或不可读返回 null）
+ *
+ * @param hostBase 宿主基准目录
+ * @returns 宿主 dsh 版本；不可用 null
+ */
+function readHostDshLine(hostBase: string): string | null {
+  const dir = findHostPackageDirSync(DSH_HOST_LINE_PACKAGE, hostBase);
+  if (!dir) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const version = asRecord(parsed)?.version;
+    return typeof version === 'string' && version.trim() ? version.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 构造闸门拒绝错误消息（dsh.compatibility.dshReleases 声明并入）
+ *
+ * @param message 基础消息
+ * @param dshField 插件 package.json 的 dsh 字段
+ * @returns 完整错误消息
+ */
+function buildGateError(message: string, dshField: Record<string, unknown> | null): string {
+  const compatibility = asRecord(dshField?.compatibility);
+  const releases = typeof compatibility?.dshReleases === 'string' ? compatibility.dshReleases.trim() : '';
+  return releases ? `${message} (dsh.compatibility.dshReleases: ${releases})` : message;
+}
+
+/**
+ * 计算 dsh 插件安装闸门结果。
+ *
+ * @param pluginDir 待安装插件目录（stage 或目标目录，须含 package.json）
+ * @param params 宿主基准目录（缺省取应用根）
+ * @returns 拒绝错误消息；放行 null
+ */
+export function resolveDshInstallGateError(
+  pluginDir: string,
+  params: { hostBase?: string } = {},
+): string | null {
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'));
+  } catch {
+    // info 非 npm 形态插件（无 package.json 或不可解析）不适用闸门
+    return null;
+  }
+  const pkgRecord = asRecord(pkg);
+  if (!pkgRecord) {
+    return null;
+  }
+  const engines = asRecord(pkgRecord.engines);
+  const peers = asRecord(pkgRecord.peerDependencies);
+  const dshField = asRecord(pkgRecord.dsh);
+  if (!engines && !peers && !dshField) {
+    return null;
+  }
+
+  const hostBase = params.hostBase ?? resolveHostBase();
+
+  // info 闸门 1：engines.dsh 与宿主版本线（includePrerelease 对齐 dsh 全 alpha 发布线）
+  const enginesDsh = typeof engines?.dsh === 'string' ? engines.dsh.trim() : '';
+  if (enginesDsh) {
+    const hostLine = readHostDshLine(hostBase);
+    if (hostLine && !semver.satisfies(hostLine, enginesDsh, { includePrerelease: true })) {
+      return buildGateError(
+        `Plugin requires dsh ${enginesDsh}, but the host provides dsh ${hostLine}.`,
+        dshField,
+      );
+    }
+    // info 宿主版本线不可读：无锚点，跳过 engines 校验（不误伤），peer 解析仍强制
+  }
+
+  // info 闸门 2：peerDependencies 的 @deepseek-ai/* 必须在宿主树可解析
+  if (peers) {
+    const missing: string[] = [];
+    for (const name of Object.keys(peers)) {
+      if (!name.startsWith('@deepseek-ai/')) {
+        continue;
+      }
+      if (!findHostPackageDirSync(name, hostBase)) {
+        missing.push(name);
+      }
+    }
+    if (missing.length > 0) {
+      return buildGateError(
+        `Plugin requires unresolvable dsh peer dependencies: ${missing.join(', ')}.`,
+        dshField,
+      );
+    }
+  }
+
+  return null;
+}

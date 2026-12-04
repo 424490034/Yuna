@@ -122,16 +122,18 @@ export async function listCordisLlmModels(): Promise<CordisLlmModelEntry[]> {
   if (!llmSource) {
     return [];
   }
+  // info 模块级 let 的收窄不会传入异步回调：先固化到局部常量
+  const source = llmSource;
   const collected = new Map<string, CordisLlmModelEntry>();
   let providers: Array<{ id: string; name: string }>;
   try {
-    providers = llmSource.listProviders();
+    providers = source.listProviders();
   } catch {
     return [];
   }
   // info 各 provider 并行读取（带超时）：最坏耗时 = 单 provider 超时上限，而非累加
   const perProvider = await Promise.all(
-    providers.map(async (provider) => ({ provider, models: await listModelsWithTimeout(llmSource, provider.id) })),
+    providers.map(async (provider) => ({ provider, models: await listModelsWithTimeout(source, provider.id) })),
   );
   for (const { provider, models } of perProvider) {
     for (const model of models) {

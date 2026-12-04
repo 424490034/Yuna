@@ -90,7 +90,7 @@ function readDepsKey(installDir: string): string | undefined {
  *
  * @returns 应用根绝对路径
  */
-function resolveHostBase(): string {
+export function resolveHostBase(): string {
   try {
     return app?.getAppPath?.() ?? process.cwd();
   } catch {
