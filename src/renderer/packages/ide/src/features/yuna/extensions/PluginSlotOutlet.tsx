@@ -130,9 +130,11 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
   return (
     // info 作用域容器：dsh 令牌别名映射（--dsw-alias-*）只在该子树生效，见 styles/index.css
     <div className="ref-plugin-slot-scope" data-plugin-slot={slotId} data-slot-version={version}>
-      {matchedRegistrations.map((registration: PluginSlotRegistration) => (
+      {matchedRegistrations.map((registration: PluginSlotRegistration, index: number) => (
+        // info 同一插件可对同一槽位注册多条贡献（如 dsh-pet 的 baifan+pet 两个 overlay），
+        //      key 须带序位防 React 重复 key 丢弃后续贡献
         <PluginSlotBoundary
-          key={registration.pluginId}
+          key={`${registration.pluginId}#${index}`}
           pluginId={registration.pluginId}
           renderer={registration.renderer}
           context={context}
