@@ -24,6 +24,7 @@ import {
 import { parseSkillInvocation, renderSkillPromptMessage } from '../../prompt/skillRender';
 import { resolveSkillVisibilityFlags } from '../../prompt/skills';
 import { renderMemoryDeveloperBlock } from '../../memory/memoryDeveloperInjectCore';
+import { renderContextNotesInjectionBlock } from '../session/contextNotesInjectCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
 import { parseCommandArgs, substituteArgs } from './commandArgsCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
@@ -428,6 +429,8 @@ export type AgentMessagePrepResult = {
   addedModelMentions: ModelMention[];
   /** 记忆 developer 块（摘要+教训共享预算渲染；未提供记忆输入或零内容为 null） */
   memoryDeveloperBlock: string | null;
+  /** 当前上下文段笔记自动注入块（无笔记/空/已被既有前缀包含时 null） */
+  contextNotesBlock: string | null;
 };
 
 /** 任意 token 边界的用户斜杠命令扫描（内置会话命令仍只认开头） */
@@ -981,6 +984,13 @@ export function prepareAgentUserTurn(args: {
     /** 注入共享 token 预算（缺省取注入面默认预算） */
     tokenLimit?: number;
   };
+  /** 当前上下文段笔记自动注入输入（缺省不注入，输出零变化） */
+  contextNotes?: {
+    /** 当前段笔记正文（空/空白视为无笔记） */
+    text?: string;
+    /** 注入正文 UTF-8 字节上限（缺省 8 KiB） */
+    maxBytes?: number;
+  };
   /** 模型提及消费（缺省不解析提及，输出零变化） */
   modelMentions?: {
     /** 可提及模型条目清单（真实设置快照注入） */
@@ -1277,6 +1287,25 @@ export function prepareAgentUserTurn(args: {
     );
   }
 
+  // info 9. 当前上下文段笔记自动注入块：仅非空且未被既有前缀包含时渲染；
+  // info 与稳定段同源去重（规则/技能索引/记忆块），避免同一正文重复占前缀
+  const contextNotesBlock = args.contextNotes
+    ? renderContextNotesInjectionBlock({
+        text: args.contextNotes.text,
+        existingPrefixSources: [
+          rulesSystemBlock,
+          rulesIndexBlock,
+          skillsIndexRender.block,
+          memoryDeveloperBlock,
+          ...configuredRuleBlocks,
+          ...diskGlobRuleBlocks,
+        ],
+        ...(args.contextNotes.maxBytes !== undefined
+          ? { maxBytes: args.contextNotes.maxBytes }
+          : {}),
+      })
+    : null;
+
   return {
     skillSystemBlock,
     skillPromptMessage,
@@ -1302,6 +1331,7 @@ export function prepareAgentUserTurn(args: {
     modelMentions: mentionPass.mentions,
     addedModelMentions: mentionPass.addedMentions,
     memoryDeveloperBlock,
+    contextNotesBlock,
   };
 }
 
