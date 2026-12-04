@@ -4,10 +4,23 @@
  * Manages interactions with the ClawHub CLI for skills management
  */
 import { spawn } from 'child_process';
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { app, shell } from 'electron';
 import { getOpenClawConfigDir, ensureDir, getClawHubCliBinPath, getClawHubCliEntryPath, quoteForCmd } from '../utils/paths';
+import { scanDirectoryArtifacts } from '../../aiRuntime/ide/skills/skillScriptGate';
+import { isSafePackageEntryPath } from '../../aiRuntime/ide/skills/skillScriptGateCore';
+import {
+    diffClawhubDigests,
+    isSafeClawhubSlug,
+    parseClawhubFileContent,
+    parseClawhubInspectSnapshot,
+    runClawhubInstallGate,
+    type ClawhubDigestEntry,
+    type ClawhubInspectEntry,
+    type ClawhubInspectSnapshot,
+} from './clawhubScriptGate';
 
 export interface ClawHubSearchParams {
     query: string;
@@ -18,6 +31,8 @@ export interface ClawHubInstallParams {
     slug: string;
     version?: string;
     force?: boolean;
+    /** 用户已显式批准安装包内脚本/命令/安装钩子 */
+    approveScripts?: boolean;
 }
 
 export interface ClawHubUninstallParams {
@@ -464,20 +479,141 @@ export class ClawHubService {
     }
 
     /**
+     * 预检远端技能文件清单（不落盘）
+     */
+    private async inspectSkillFiles(slug: string, version?: string): Promise<ClawhubInspectSnapshot> {
+        const args = ['inspect', slug];
+        if (version) {
+            args.push('--version', version);
+        }
+        args.push('--files', '--json');
+        const output = await this.runCommand(args);
+        const snapshot = parseClawhubInspectSnapshot(output);
+        if (!snapshot) {
+            throw new Error('ClawHub inspect 未返回可解析的文件清单');
+        }
+        return snapshot;
+    }
+
+    /**
+     * 读取远端技能包内的文本文件（用于安装钩子预检）
+     */
+    private async readRemoteFile(
+        slug: string,
+        snapshot: ClawhubInspectSnapshot,
+        filePath: string,
+    ): Promise<string | null> {
+        const args = ['inspect', slug];
+        if (snapshot.version) {
+            args.push('--version', snapshot.version);
+        }
+        args.push('--file', filePath, '--json');
+        try {
+            const output = await this.runCommand(args);
+            return parseClawhubFileContent(output);
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * 计算单个落盘文件 sha256（读取失败返回空串）
+     */
+    private async hashInstalledFile(skillDir: string, file: ClawhubInspectEntry): Promise<string> {
+        if (!isSafePackageEntryPath(file.path)) {
+            return '';
+        }
+        const segments = file.path.replace(/\\/g, '/').split('/');
+        try {
+            const buffer = await fs.promises.readFile(path.join(skillDir, ...segments));
+            return createHash('sha256').update(buffer).digest('hex');
+        } catch {
+            return '';
+        }
+    }
+
+    /**
+     * 安装后完整性比对：按 registry 提供的 sha256 校验落盘文件
+     */
+    private async verifyInstalledIntegrity(
+        skillDir: string,
+        snapshot: ClawhubInspectSnapshot,
+    ): Promise<string[]> {
+        const actual: ClawhubDigestEntry[] = [];
+        for (const file of snapshot.files) {
+            if (!file.sha256) {
+                continue;
+            }
+            const actualSha = await this.hashInstalledFile(skillDir, file);
+            actual.push({ path: file.path, sha256: actualSha });
+        }
+        return diffClawhubDigests(snapshot.files, actual);
+    }
+
+    /**
      * Install a skill
      */
     async install(params: ClawHubInstallParams): Promise<void> {
-        const args = ['install', params.slug];
-
-        if (params.version) {
-            args.push('--version', params.version);
+        const slug = params.slug?.trim();
+        if (!slug || !isSafeClawhubSlug(slug)) {
+            throw new Error(`非法技能标识，已拒绝安装：${params.slug ?? ''}`);
         }
 
-        if (params.force) {
-            args.push('--force');
+        const approveScripts = params.approveScripts === true;
+        const skillDir = path.join(this.workDir, 'skills', slug);
+        // info 未强制覆盖时保持既有语义：已安装直接拒绝，避免误删旧目录
+        if (fs.existsSync(skillDir) && params.force !== true) {
+            throw new Error(`Skill already installed: ${slug}`);
         }
+        let backupDir: string | null = null;
+        let targetTouched = false;
 
-        await this.runCommand(args);
+        await runClawhubInstallGate(
+            {
+                inspect: () => this.inspectSkillFiles(slug, params.version),
+                readTextFile: ({ snapshot, filePath }) => this.readRemoteFile(slug, snapshot, filePath),
+                install: async (snapshot) => {
+                    // info 锁定预检到的版本，避免安装阶段拉到不同版本导致完整性不一致
+                    const args = ['install', slug];
+                    const targetVersion = params.version ?? snapshot.version;
+                    if (targetVersion) {
+                        args.push('--version', targetVersion);
+                    }
+                    if (params.force) {
+                        args.push('--force');
+                    }
+                    // info 覆盖安装前先备份旧目录，失败时回滚恢复
+                    if (fs.existsSync(skillDir)) {
+                        const backupPath = `${skillDir}.bak-${Date.now()}`;
+                        await fs.promises.rename(skillDir, backupPath);
+                        backupDir = backupPath;
+                    }
+                    targetTouched = true;
+                    await this.runCommand(args);
+                },
+                scanInstalled: () => scanDirectoryArtifacts(skillDir),
+                verifyIntegrity: (snapshot) => this.verifyInstalledIntegrity(skillDir, snapshot),
+                finalize: async () => {
+                    if (backupDir) {
+                        await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => undefined);
+                        backupDir = null;
+                    }
+                    targetTouched = false;
+                },
+                rollback: async () => {
+                    // info 仅在安装动作已开始后清理目标，避免误删未被触碰的旧目录
+                    if (targetTouched) {
+                        await fs.promises.rm(skillDir, { recursive: true, force: true }).catch(() => undefined);
+                    }
+                    if (backupDir) {
+                        await fs.promises.rename(backupDir, skillDir).catch(() => undefined);
+                        backupDir = null;
+                    }
+                    targetTouched = false;
+                },
+            },
+            approveScripts,
+        );
     }
 
     /**

@@ -1290,7 +1290,7 @@ const invokeIdeSkillsMarketInstall = async (args: unknown[]): Promise<Record<str
     return { ok: false, error: 'invalid-input' };
   }
   if (source === 'clawhub') {
-    const clawhubResp = await postNodeServer('/openclaw/skills/install', { slug: identifier }, 300_000);
+    const clawhubResp = await postNodeServer('/openclaw/skills/install', { slug: identifier, approveScripts }, 300_000);
     if (!clawhubResp) {
       return null;
     }
