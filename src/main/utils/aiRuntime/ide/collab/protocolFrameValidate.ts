@@ -102,6 +102,15 @@ function readWelcome(source: Record<string, unknown>): CollabResult<true> {
   if (!displayName.ok) {
     return displayName;
   }
+  // info v3 写权限入口标记为可选字段，缺失时按旧版欢迎帧处理
+  const protocolVersion = source.protocolVersion;
+  if (protocolVersion !== undefined && typeof protocolVersion !== 'number') {
+    return collabFail('invalid-field', 'protocolVersion 必须是数字');
+  }
+  const writeTokenRequired = source.writeTokenRequired;
+  if (writeTokenRequired !== undefined && typeof writeTokenRequired !== 'boolean') {
+    return collabFail('invalid-field', 'writeTokenRequired 必须是布尔值');
+  }
   return collabOk(true);
 }
 

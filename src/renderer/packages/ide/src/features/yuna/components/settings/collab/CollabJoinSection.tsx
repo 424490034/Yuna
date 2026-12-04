@@ -31,6 +31,22 @@ interface CollabJoinSectionProps {
 	onChangeRelayUrl: (value: string) => void;
 	/** relay 令牌变更 */
 	onChangeRelayToken: (value: string) => void;
+	/** 写令牌输入 */
+	writeToken: string;
+	/** 是否展示写权限入口（v3 且宿主需要写权限） */
+	writeTokenVisible: boolean;
+	/** 写令牌是否提交中 */
+	writeTokenLoading: boolean;
+	/** 是否已获得写权限 */
+	writeTokenGranted: boolean;
+	/** 是否已提交等待宿主校验 */
+	writeTokenSubmitted: boolean;
+	/** 写令牌安全错误文案 */
+	writeTokenError: string | null;
+	/** 写令牌变更 */
+	onChangeWriteToken: (value: string) => void;
+	/** 提交写令牌 */
+	onSubmitWriteToken: () => void;
 	/** 加入 */
 	onJoin: () => void;
 	/** 离开 */
@@ -53,11 +69,28 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 		onChangePassphrase,
 		onChangeRelayUrl,
 		onChangeRelayToken,
+		writeToken,
+		writeTokenVisible,
+		writeTokenLoading,
+		writeTokenGranted,
+		writeTokenSubmitted,
+		writeTokenError,
+		onChangeWriteToken,
+		onSubmitWriteToken,
 		onJoin,
 		onLeave,
 	} = props;
 	const { t } = useI18n();
 	const joined = Boolean(guest);
+
+	/** 写权限状态文案 */
+	const writeTokenStatus = writeTokenGranted
+		? t('settings.collab.writeToken.statusGranted')
+		: writeTokenLoading
+			? t('settings.collab.writeToken.statusSubmitting')
+			: writeTokenSubmitted
+				? t('settings.collab.writeToken.statusPending')
+				: t('settings.collab.writeToken.statusIdle');
 
 	return (
 		<>
@@ -145,6 +178,56 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 					<button type="button" className="ref-settings-remove-model" onClick={onLeave} disabled={loading}>
 						{t('settings.collab.join.leave')}
 					</button>
+				</div>
+			) : null}
+
+			{joined && writeTokenVisible ? (
+				<div className="ref-settings-collab-write-token">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">
+								{t('settings.collab.writeToken.title')}
+							</div>
+							<p className="ref-settings-agent-card-desc">
+								{t('settings.collab.writeToken.desc')}
+							</p>
+						</div>
+						<span className="ref-settings-collab-badge">{writeTokenStatus}</span>
+					</div>
+
+					{writeTokenGranted ? null : (
+						<div className="ref-settings-collab-grid">
+							<label className="ref-settings-field ref-settings-field--compact">
+								<span>{t('settings.collab.writeToken.label')}</span>
+								<input
+									type="password"
+									value={writeToken}
+									onChange={(event) => onChangeWriteToken(event.target.value)}
+									placeholder={t('settings.collab.writeToken.placeholder')}
+									disabled={writeTokenLoading}
+									autoComplete="off"
+									maxLength={512}
+								/>
+							</label>
+							<button
+								type="button"
+								className="ref-settings-add-model"
+								onClick={onSubmitWriteToken}
+								disabled={writeTokenLoading || !writeToken.trim()}
+								aria-busy={writeTokenLoading}
+								title={t('settings.collab.writeToken.submit')}
+								aria-label={t('settings.collab.writeToken.submit')}
+							>
+								{writeTokenLoading
+									? t('settings.collab.writeToken.submitting')
+									: t('settings.collab.writeToken.submit')}
+							</button>
+						</div>
+					)}
+
+					{writeTokenError ? (
+						<p className="ref-settings-collab-error">{writeTokenError}</p>
+					) : null}
 				</div>
 			) : null}
 		</>

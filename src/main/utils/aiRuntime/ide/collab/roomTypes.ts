@@ -115,4 +115,6 @@ export interface CollabGuestView {
   entryCount: number;
   /** 已收到最大序号 */
   lastSeq: number;
+  /** 是否为经 relay 加入的远端访客（仅此类 guest 需要写令牌） */
+  relayGuest?: boolean;
 }

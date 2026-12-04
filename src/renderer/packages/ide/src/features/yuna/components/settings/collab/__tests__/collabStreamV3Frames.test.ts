@@ -9,6 +9,23 @@ function writeTokenFrame(token: string): CollabHostFrame {
 	return { v: 3, sessionId: 'thread-1', seq: 1, t: 'write-token', token };
 }
 
+/** 构造 v3 欢迎帧 */
+function welcomeFrame(options?: { protocolVersion?: number; writeTokenRequired?: boolean }): CollabHostFrame {
+	return {
+		v: 1,
+		sessionId: 'thread-1',
+		seq: 0,
+		t: 'welcome',
+		roomId: 'room_1',
+		entryCount: 0,
+		snapshotDigest: '0'.repeat(64),
+		readOnly: true,
+		displayName: 'guest',
+		baseSeq: 1,
+		...(options ?? {}),
+	};
+}
+
 /** 构造 v3 追问帧 */
 function followUpFrame(followUpId: string, seq: number): CollabFollowUpFrame {
 	return {
@@ -28,6 +45,22 @@ describe('collabStreamModel v3 frames', () => {
 		const state = applyCollabFrame(createCollabStreamState(), writeTokenFrame('secret-token'));
 		expect(state.writeAccessGranted).toBe(true);
 		expect(JSON.stringify(state)).not.toContain('secret-token');
+	});
+
+	it('欢迎帧记录 v3 协商结果与宿主写权限要求', () => {
+		const state = applyCollabFrame(
+			createCollabStreamState(),
+			welcomeFrame({ protocolVersion: 3, writeTokenRequired: true }),
+		);
+		expect(state.protocolVersion).toBe(3);
+		expect(state.writeTokenRequired).toBe(true);
+		expect(state.writeAccessGranted).toBe(false);
+	});
+
+	it('v1 欢迎帧不开启写权限入口', () => {
+		const state = applyCollabFrame(createCollabStreamState(), welcomeFrame({ protocolVersion: 1 }));
+		expect(state.protocolVersion).toBe(1);
+		expect(state.writeTokenRequired).toBe(false);
 	});
 
 	it('追问帧按到达顺序缓存并按标识去重', () => {

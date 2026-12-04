@@ -112,6 +112,10 @@ export type CollabHostFrame =
       displayName: string;
       /** 当前日志起点序号 */
       baseSeq: number;
+      /** 该 guest 协商出的协议版本（v3 写权限入口判定用） */
+      protocolVersion?: number;
+      /** 宿主是否要求 guest 出示写令牌 */
+      writeTokenRequired?: boolean;
     })
   | (CollabFrameBase & {
       /** 快照分块 */

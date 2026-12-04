@@ -194,14 +194,22 @@ export class CollabRelayGuestSession {
     };
   }
 
-  /** guest 公共视图 */
-  guestView(): { guestId: string; displayName: string; readOnly: boolean; entryCount: number; lastSeq: number } {
+  /** guest 公共视图（relayGuest 标记远端访客写权限入口） */
+  guestView(): {
+    guestId: string;
+    displayName: string;
+    readOnly: boolean;
+    entryCount: number;
+    lastSeq: number;
+    relayGuest: true;
+  } {
     return {
       guestId: this.guest.guestId,
       displayName: this.guest.displayName,
       readOnly: true,
       entryCount: this.guest.entries.length,
       lastSeq: this.guest.lastSeq,
+      relayGuest: true,
     };
   }
 

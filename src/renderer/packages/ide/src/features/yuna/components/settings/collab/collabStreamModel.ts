@@ -49,6 +49,10 @@ export interface CollabStreamState {
 	error: { code: string; message: string } | null;
 	/** 是否已收到 v3 写权限确认（不保存令牌本身） */
 	writeAccessGranted: boolean;
+	/** guest 协商出的协议版本（0 表示尚未收到协商结果） */
+	protocolVersion: number;
+	/** 宿主是否要求 guest 出示写令牌 */
+	writeTokenRequired: boolean;
 	/** 已收到的 v3 追问（按到达顺序，不含令牌） */
 	followUps: CollabFollowUpFrame[];
 }
@@ -99,6 +103,8 @@ export function createCollabStreamState(): CollabStreamState {
 		endedReason: null,
 		error: null,
 		writeAccessGranted: false,
+		protocolVersion: 0,
+		writeTokenRequired: false,
 		followUps: [],
 	};
 }
@@ -276,6 +282,8 @@ export function applyCollabFrame(current: CollabStreamState, frame: CollabHostFr
 		state.snapshotPending = true;
 		state.endedReason = null;
 		state.error = null;
+		state.protocolVersion = typeof frame.protocolVersion === 'number' ? frame.protocolVersion : 0;
+		state.writeTokenRequired = frame.writeTokenRequired === true;
 		return state;
 	}
 	if (frame.t === 'snapshot-chunk') {

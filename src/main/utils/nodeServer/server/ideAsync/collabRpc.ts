@@ -25,6 +25,7 @@ export type IdeCollabAction =
   | 'resync'
   | 'sweep'
   | 'update-scope'
+  | 'write-token'
   | 'relay';
 
 /** 协作 RPC 请求体 */
@@ -356,6 +357,26 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           return { ok: false, code: 'invalid-field', error: 'scope is required' };
         }
         const result = registry.updateScope(auth.connection.roomId, auth.connection.principalId, scope);
+        return result.ok ? { ok: true } : { ok: false, code: result.code, error: result.message };
+      }
+      case 'write-token': {
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
+        const role = requireConnectionRole(auth.connection, 'guest');
+        if (!role.ok) {
+          return { ok: false, code: role.code, error: role.message };
+        }
+        const writeToken = readText(body, 'writeToken');
+        if (!writeToken) {
+          return { ok: false, code: 'invalid-field', error: 'writeToken is required' };
+        }
+        const result = registry.submitWriteToken(
+          auth.connection.roomId,
+          auth.connection.principalId,
+          writeToken,
+        );
         return result.ok ? { ok: true } : { ok: false, code: result.code, error: result.message };
       }
       case 'relay': {

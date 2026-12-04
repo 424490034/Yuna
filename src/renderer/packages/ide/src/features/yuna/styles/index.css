@@ -43282,6 +43282,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-fg-2);
 }
 
+.ref-settings-collab-write-token {
+	margin-top: 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--void-border-soft);
+}
+
 .ref-settings-collab-divider {
 	margin: 16px 0;
 	border-top: 1px solid var(--void-border-soft);
