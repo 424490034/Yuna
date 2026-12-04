@@ -191,6 +191,23 @@ it('空会话渲染空态文案', () => {
 	expect(screen.getByText('围绕主对话开辟一条支线：不影响主对话上下文，讨论完可把结论带回。')).toBeInTheDocument();
 });
 
+it('起始上下文注入消息不渲染为用户气泡，仍保持空态', () => {
+	const chat = makeChatApi({
+		messages: [
+			{
+				id: 'ctx-1',
+				role: 'user',
+				content: '注入的父线程上下文摘要',
+				meta: { sideContext: true },
+			},
+		],
+	});
+	mountPanel({ chat });
+	expect(screen.queryByText('注入的父线程上下文摘要')).toBeNull();
+	expect(document.querySelector('.ref-msg-user')).toBeNull();
+	expect(screen.getByText('侧边对话')).toBeInTheDocument();
+});
+
 it('摘要按钮成功：结果回传主输入框并展示成功状态', async () => {
 	generateSideSummaryMock.mockResolvedValue('进展摘要');
 	mountPanel();

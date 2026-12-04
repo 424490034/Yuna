@@ -1,6 +1,6 @@
 // 侧边对话消息列表：历史列表与流式尾部拆分渲染；user 气泡与 assistant 正文外壳复用 conversation-shared 同源组件；
 // 滚动合帧且仅接近底部时跟随，避免逐帧强制布局
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { ChatMarkdown } from '../panel/ChatMarkdown';
 import { TurnActionsBar } from '../panel/TurnActionsBar';
 import { AssistantMessageBody } from '../conversation-shared/AssistantMessageBody';
@@ -63,8 +63,12 @@ const SideHistoryMessages = memo(function SideHistoryMessages({
 	return (
 		<>
 			{messages.map((message, index) => {
-				// info 旁注消息（如侧栏起始上下文注入）不参与用户轮次，不渲染操作栏
-				const actions = actionsFor && !isAsideChatMessage(message) ? actionsFor(index) : [];
+				// info 旁注消息（起始上下文注入/后台任务等）不对应真实用户轮次，不渲染气泡
+				if (isAsideChatMessage(message)) {
+					return null;
+				}
+				// info 保留原始下标：操作栏按完整消息数组定位用户轮次
+				const actions = actionsFor ? actionsFor(index) : [];
 				return (
 					<div
 						key={message.id ?? `side-msg-${index}`}
@@ -223,14 +227,19 @@ export const SideConversationMessages = memo(function SideConversationMessages({
 	const stickRef = useRef(true);
 	/** 待触发的滚动帧句柄 */
 	const frameRef = useRef<number | null>(null);
-	/** 上一条消息数快照（判定是否新增消息） */
-	const prevCountRef = useRef(messages.length);
 	/** 流式正文快照（effect 依赖用） */
 	const liveText = liveStream.text;
-	/** 消息条数快照（effect 依赖用） */
-	const count = messages.length;
-	/** 末条消息角色（用户上滚时仅自己发送才强制跟滚） */
-	const lastMessageRole = messages[messages.length - 1]?.role ?? null;
+	/** 可见消息（剔除旁注消息：避免起始上下文注入被当作已有对话展示） */
+	const visibleMessages = useMemo(
+		() => messages.filter((message) => !isAsideChatMessage(message)),
+		[messages]
+	);
+	/** 上一条可见消息数快照（判定是否新增消息） */
+	const prevCountRef = useRef(visibleMessages.length);
+	/** 可见消息条数快照（effect 依赖用） */
+	const count = visibleMessages.length;
+	/** 末条可见消息角色（用户上滚时仅自己发送才强制跟滚） */
+	const lastMessageRole = visibleMessages[visibleMessages.length - 1]?.role ?? null;
 
 	// info 监听用户滚动：仅接近底部时开启自动跟滚
 	useEffect(() => {

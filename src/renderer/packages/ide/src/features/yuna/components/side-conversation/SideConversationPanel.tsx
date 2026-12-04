@@ -20,7 +20,7 @@ import { useTurnActions } from '../../hooks/useTurnActions';
 import { useRewindSession } from '../../hooks/useRewindSession';
 import { generateSideSummary } from '../../apis/sideConversationApi';
 import type { UserModelEntry } from '../../utils/modelCatalog';
-import type { SideConversationTab } from '../../types/threadTypes';
+import { isAsideChatMessage, type SideConversationTab } from '../../types/threadTypes';
 import type { SideConversationChatApi } from '../../hooks/sideConversationChat/useSideConversationChat';
 import type { ComposerAnchorSlot } from '../panel/ChatComposer';
 import { useI18n } from '../../i18n';
@@ -120,6 +120,11 @@ export function SideConversationPanel({
 		const entry = modelEntries.find((item) => item.id === selectedModelId);
 		return entry ? entry.displayName || entry.requestName || entry.id : selectedModelId;
 	}, [modelEntries, selectedModelId]);
+	/** 是否存在真实对话轮次（旁注注入不计入，避免未发送就进入追问态布局） */
+	const hasVisibleConversation = useMemo(
+		() => chat.messages.some((message) => !isAsideChatMessage(message)),
+		[chat.messages],
+	);
 
 	/** 待编辑重发的用户消息目标（null=普通发送） */
 	const pendingEditRef = useRef<{ visibleIndex: number; messageId?: string } | null>(null);
@@ -390,7 +395,7 @@ export function SideConversationPanel({
 						modelPillBottomRef={modelPillBottomRef}
 						modelPillInlineRef={modelPillInlineRef}
 						composerMode="agent"
-						hasConversation={chat.messages.length > 0}
+						hasConversation={hasVisibleConversation}
 						composerPlaceholder={t('composer.placeholder.agent')}
 						followUpComposerPlaceholder={t('composer.followup.default')}
 						plusMenuOpen={plusMenuOpen}

@@ -41,7 +41,13 @@ const baseDeps: SideConversationChatDeps = {
 };
 
 /** 挂载实例 */
-function mountInstance(props: { isActive?: boolean; variant?: 'agent' | 'editor' } = {}) {
+function mountInstance(
+	props: {
+		isActive?: boolean;
+		variant?: 'agent' | 'editor';
+		deps?: SideConversationChatDeps;
+	} = {}
+) {
 	return render(
 		<I18nProvider>
 			<SideConversationTabInstance
@@ -49,7 +55,7 @@ function mountInstance(props: { isActive?: boolean; variant?: 'agent' | 'editor'
 				tab={baseTab}
 				variant={props.variant ?? 'agent'}
 				isActive={props.isActive ?? true}
-				deps={baseDeps}
+				deps={props.deps ?? baseDeps}
 				onSummaryInsert={onSummaryInsertMock}
 				onCloseRequest={onCloseRequestMock}
 				onCreateSide={onCreateSideMock}
@@ -109,6 +115,18 @@ it('编辑器变体追加 is-editor 类名', () => {
 	const view = mountInstance({ variant: 'editor' });
 	const slot = view.container.firstElementChild as HTMLElement;
 	expect(slot.className).toContain('is-editor');
+});
+
+it('主对话模型覆盖时默认选中该模型', () => {
+	mountInstance({ deps: { ...baseDeps, currentThreadModelId: 'model-b' } });
+	const panelProps = PanelMock.mock.calls.at(-1)?.[0] as { selectedModelId?: string };
+	expect(panelProps.selectedModelId).toBe('model-b');
+});
+
+it('主对话模型覆盖为空串时回落到全局默认模型', () => {
+	mountInstance({ deps: { ...baseDeps, currentThreadModelId: '' } });
+	const panelProps = PanelMock.mock.calls.at(-1)?.[0] as { selectedModelId?: string };
+	expect(panelProps.selectedModelId).toBe('model-a');
 });
 
 it('选择模型后写入覆盖态并透传给 hook 与 Panel', () => {
