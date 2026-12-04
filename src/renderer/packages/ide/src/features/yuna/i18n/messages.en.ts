@@ -5313,6 +5313,8 @@ export const messagesEn: Record<string, string> = {
 
   'thought.thinking': 'Thinking…',
   'thought.for': 'Thought for {{sec}}s',
+  'thought.proseOnly.showFull': 'Show full thinking',
+  'thought.proseOnly.showProse': 'Show prose only',
   'thought.mode.ask': 'Ask mode: explanations and read-only analysis.',
   'thought.mode.plan': 'Plan mode: structured plans and risks.',
   'thought.mode.debug': 'Debug mode: root cause and minimal fixes.',

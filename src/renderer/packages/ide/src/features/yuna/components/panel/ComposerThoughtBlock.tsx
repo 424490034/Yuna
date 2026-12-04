@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { useI18n } from '../../i18n';
 import { stripDynamicUiFences } from './widgetBlockUtils';
+import { ThinkingProseToggle } from './ThinkingProseToggle';
+import { useThinkingProseView } from './useThinkingProseView';
 
 type Phase = 'thinking' | 'streaming' | 'done';
 
@@ -55,10 +57,13 @@ export function ComposerThoughtBlock({
 		return [{ id: 'fallback-thinking', text: streamingThinking }];
 	}, [chunks, streamingThinking]);
 	// info 剥离思考流中的 dynamic-ui 围栏草稿：避免大段 HTML 文本全量 markdown 重渲染卡顿，可视化组件只在正文展示
-	const reasoningBody = useMemo(
+	const fullReasoningBody = useMemo(
 		() => stripDynamicUiFences(renderChunks.map((chunk) => chunk.text).join('\n\n')),
 		[renderChunks]
 	);
+	// info 完成态默认仅渲染 prose，流式阶段仍展示完整思考
+	const { body: reasoningBody, proseOnly, canToggle, toggleProseOnly } =
+		useThinkingProseView({ phase, fullText: fullReasoningBody });
 	const hasBody = reasoningBody.trim().length > 0;
 
 	const [displayState, setDisplayState] = useState<DisplayState>(() => {
@@ -149,33 +154,38 @@ export function ComposerThoughtBlock({
 
 	return (
 		<div className="ref-thought-block" data-state={displayState}>
-			<button
-				type="button"
-				id={headId}
-				className="ref-thought-head"
-				aria-expanded={ariaExpanded}
-				aria-controls={panelId}
-				onClick={onToggle}
-			>
-				<span className={`ref-thought-head-indicator ref-thought-head-indicator--${phase}`} aria-hidden />
-				<span className="ref-thought-head-copy">
-					<span className="ref-thought-head-label">{headline}</span>
-				</span>
-				<span className={`ref-thought-chev ${displayState === 'expanded' ? 'is-open' : ''}`} aria-hidden>
-					<svg
-						className="ref-thought-chev-svg"
-						width="12"
-						height="12"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="2"
-						strokeLinecap="round"
-					>
-						<path d="M6 9l6 6 6-6" />
-					</svg>
-				</span>
-			</button>
+			<div className="ref-thought-headbar">
+				<button
+					type="button"
+					id={headId}
+					className="ref-thought-head"
+					aria-expanded={ariaExpanded}
+					aria-controls={panelId}
+					onClick={onToggle}
+				>
+					<span className={`ref-thought-head-indicator ref-thought-head-indicator--${phase}`} aria-hidden />
+					<span className="ref-thought-head-copy">
+						<span className="ref-thought-head-label">{headline}</span>
+					</span>
+					<span className={`ref-thought-chev ${displayState === 'expanded' ? 'is-open' : ''}`} aria-hidden>
+						<svg
+							className="ref-thought-chev-svg"
+							width="12"
+							height="12"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="2"
+							strokeLinecap="round"
+						>
+							<path d="M6 9l6 6 6-6" />
+						</svg>
+					</span>
+				</button>
+				{canToggle ? (
+					<ThinkingProseToggle proseOnly={proseOnly} onToggle={toggleProseOnly} />
+				) : null}
+			</div>
 			<div className={`ref-collapse-grid ${isOpen ? 'is-open' : ''}`}>
 				<div className="ref-collapse-inner">
 					<div id={panelId} role="region" aria-labelledby={headId} className="ref-thought-panel">

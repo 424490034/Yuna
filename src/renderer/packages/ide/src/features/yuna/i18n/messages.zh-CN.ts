@@ -5201,6 +5201,8 @@ export const messagesZhCN: Record<string, string> = {
   // thought block
   'thought.thinking': '思考中…',
   'thought.for': '思考用时 {{sec}}s',
+  'thought.proseOnly.showFull': '显示完整思考',
+  'thought.proseOnly.showProse': '仅显示 prose',
   'thought.mode.ask': '当前为问答模式：侧重解释与只读分析。',
   'thought.mode.plan': '当前为规划模式：侧重结构化计划与风险说明。',
   'thought.mode.debug': '当前为调试模式：侧重根因与最小修复。',
