@@ -46,6 +46,7 @@ import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './plugin
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
 import { installDeclaredDependencies } from './pluginDependencyInstall';
+import { assertSafePluginName } from './pluginInstallGuardCore';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -500,6 +501,8 @@ interface MarketplaceInstallContext {
 async function loadMarketplaceInstallContext(
   params: InstallMarketplacePluginParams,
 ): Promise<MarketplaceInstallContext> {
+  // info 插件名先做穿越/绝对路径校验，非法值在读取清单与解析目录前即拒绝
+  const safePluginName = assertSafePluginName(params.pluginName);
   const { loadKnownMarketplaces } = await import('./marketplaceStore');
   const marketplaceEntry = loadKnownMarketplaces()[params.marketplaceName];
   if (!marketplaceEntry) {
@@ -510,7 +513,7 @@ async function loadMarketplaceInstallContext(
     throw new Error(`Marketplace manifest unreadable: ${marketplaceEntry.manifestPath}`);
   }
   const entry = loaded.plugins.find(
-    (item) => typeof item?.name === 'string' && String(item.name).trim() === params.pluginName,
+    (item) => typeof item?.name === 'string' && String(item.name).trim() === safePluginName,
   );
   if (!entry) {
     throw new Error(`Plugin "${params.pluginName}" was not found in marketplace "${params.marketplaceName}".`);
@@ -521,7 +524,7 @@ async function loadMarketplaceInstallContext(
     entry,
     manifestPath: marketplaceEntry.manifestPath,
     targetRoot,
-    targetDir: path.join(targetRoot, sanitizeSlug(params.pluginName)),
+    targetDir: path.join(targetRoot, sanitizeSlug(safePluginName)),
   };
 }
 

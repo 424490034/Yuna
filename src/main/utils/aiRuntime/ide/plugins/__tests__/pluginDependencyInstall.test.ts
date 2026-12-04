@@ -8,8 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   DEPENDENCY_INSTALL_ARGS,
+  assertScriptsDisabledArgs,
   buildDependencyInstallCommand,
   readDeclaredDependencies,
+  resolveDependencyInstallArgs,
   resolvePluginInstallScope,
 } from '../pluginDependencyInstall';
 
@@ -31,6 +33,36 @@ describe('依赖安装参数', () => {
     const command = buildDependencyInstallCommand('C:/pnpm/pnpm.cmd');
     expect(command.command).toBe('C:/pnpm/pnpm.cmd');
     expect(command.args).toEqual(['install', '--production', '--ignore-scripts']);
+  });
+
+  it('额外参数无法启用安装脚本', () => {
+    const command = buildDependencyInstallCommand('pnpm', [
+      '--ignore-scripts=false',
+      '--foreground-scripts',
+      '--no-ignore-scripts',
+      '--loglevel=error',
+      'false',
+    ]);
+    expect(command.args).toEqual(['install', '--production', '--ignore-scripts', '--loglevel=error']);
+  });
+
+  it('参数守卫剔除冲突项后仍保持禁用脚本', () => {
+    expect(resolveDependencyInstallArgs(['--ignore-scripts=0', '--run-scripts', '--silent'])).toEqual([
+      'install',
+      '--production',
+      '--ignore-scripts',
+      '--silent',
+    ]);
+  });
+
+  it('缺失禁用脚本或显式开启时直接拒绝', () => {
+    expect(() => assertScriptsDisabledArgs(['install', '--production'])).toThrow(
+      'plugin-dependency-install-scripts-enabled',
+    );
+    expect(() =>
+      assertScriptsDisabledArgs(['install', '--production', '--ignore-scripts', '--ignore-scripts=false']),
+    ).toThrow('plugin-dependency-install-scripts-enabled');
+    expect(() => assertScriptsDisabledArgs([...DEPENDENCY_INSTALL_ARGS])).not.toThrow();
   });
 });
 

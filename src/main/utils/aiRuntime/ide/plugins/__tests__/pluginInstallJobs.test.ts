@@ -82,6 +82,23 @@ describe('pluginInstallJobs', () => {
     });
   });
 
+  test('已知失败返回可读原因并保留旧版本', async () => {
+    configurePluginInstallJobProviders({
+      hasPreviousInstall: jest.fn().mockResolvedValue(true),
+      runner: async () => {
+        throw new Error('plugin-integrity-failed');
+      },
+    });
+    const job = startPluginInstallJob(makeParams());
+    await settleJob(job.id);
+    expect(getPluginInstallJob(job.id)).toMatchObject({
+      status: 'failed',
+      error: 'plugin-integrity-failed',
+      errorReason: '插件完整性校验失败，旧版本已保留',
+      rollback: 'old-version-kept',
+    });
+  });
+
   test('首次安装失败不产生回滚提示', async () => {
     configurePluginInstallJobProviders({
       hasPreviousInstall: jest.fn().mockResolvedValue(false),
