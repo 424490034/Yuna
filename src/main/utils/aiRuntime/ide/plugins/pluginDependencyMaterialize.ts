@@ -64,6 +64,28 @@ export interface DependencyMaterializeResult {
 const inflightByRoot = new Map<string, Promise<DependencyMaterializeResult>>();
 
 /**
+ * 同依赖指纹的失败记忆（根目录 → 失败结果）
+ *
+ * 依赖清单未变化的失败安装不再逐次重跑：每次激活触发的 pnpm install
+ * 在缺依赖无法解析的包时必然重复失败（如插件引用未发布包），一次运行
+ * 数十秒拖住激活串行链。清单变化（升级/重装）即失效重算。
+ */
+const failedMemoByRoot = new Map<string, { depsKey: string; result: DependencyMaterializeResult }>();
+
+/** 读取插件依赖清单指纹（依赖与 peer 依赖的稳定序列化；清单不可读时 undefined） */
+function readDepsKey(installDir: string): string | undefined {
+  try {
+    const manifest = readPluginDependencyManifestSync(installDir);
+    if (!manifest) {
+      return undefined;
+    }
+    return JSON.stringify(manifest.dependencies) + '\u0000' + JSON.stringify(manifest.peerDependencies);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * 读取宿主基准目录（peer 解析锚点；非 Electron 环境回落进程工作目录）
  *
  * @returns 应用根绝对路径
@@ -137,7 +159,7 @@ function linkHostPeersSync(root: string, hostBase: string, peers: Record<string,
 }
 
 /**
- * 确保插件依赖已物化到插件根（激活前调用；幂等 + 单飞）
+ * 确保插件依赖已物化到插件根（激活前调用；幂等 + 单飞 + 同指纹失败记忆）
  *
  * @param installDir 插件安装目录
  * @param options 物化选项
@@ -152,11 +174,33 @@ export function ensurePluginDependenciesMaterializedAsync(
   if (inflight) {
     return inflight;
   }
-  const task = materializeUnsafe(installDir, root, options).finally(() => {
-    inflightByRoot.delete(root);
-  });
+  // info 同依赖指纹的失败直接复用上次结果：清单未变时重复安装必然重复失败
+  //      （不可解析依赖），重跑只会拖住激活串行链
+  const depsKey = readDepsKey(installDir);
+  const memo = depsKey !== undefined ? failedMemoByRoot.get(root) : undefined;
+  if (memo && memo.depsKey === depsKey) {
+    aiLogger.info(`[ide-plugin] 依赖物化复用失败记忆 ${installDir}: ${memo.result.installError ?? 'unknown'}`);
+    return Promise.resolve(memo.result);
+  }
+  const task = materializeUnsafe(installDir, root, options)
+    .then((result) => {
+      if (result.installError && depsKey !== undefined) {
+        failedMemoByRoot.set(root, { depsKey, result });
+      } else {
+        failedMemoByRoot.delete(root);
+      }
+      return result;
+    })
+    .finally(() => {
+      inflightByRoot.delete(root);
+    });
   inflightByRoot.set(root, task);
   return task;
+}
+
+/** 测试用：清空失败记忆（用例间互不污染） */
+export function resetDependencyMaterializeMemoForTest(): void {
+  failedMemoByRoot.clear();
 }
 
 /**

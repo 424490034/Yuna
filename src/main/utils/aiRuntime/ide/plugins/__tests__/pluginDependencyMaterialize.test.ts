@@ -14,6 +14,7 @@ import {
 } from '../pluginDependencyMaterializeCore';
 import {
   ensurePluginDependenciesMaterializedAsync,
+  resetDependencyMaterializeMemoForTest,
   type PackageManagerRunner,
 } from '../pluginDependencyMaterialize';
 
@@ -22,6 +23,7 @@ let tmpRoot: string;
 
 beforeEach(() => {
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-dep-mat-'));
+  resetDependencyMaterializeMemoForTest();
 });
 
 afterEach(() => {
@@ -226,5 +228,46 @@ describe('ensurePluginDependenciesMaterializedAsync', () => {
     expect(result.installRan).toBe(true);
     expect(result.installError).toContain('registry unreachable');
     expect(result.linkedPeers).toEqual(['@deepseek-ai/dsh-llm']);
+  });
+
+  test('同依赖指纹的失败复用记忆（不重跑包管理器）', async () => {
+    const root = path.join(tmpRoot, 'plugins-memo');
+    const pluginDir = path.join(root, 'plugin-a');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginDir, 'package.json'),
+      JSON.stringify({ name: 'plugin-a', dependencies: { 'some-missing-dep': '^1.0.0' } }),
+      'utf8',
+    );
+    const runner = jest.fn<ReturnType<PackageManagerRunner>, Parameters<PackageManagerRunner>>(() =>
+      Promise.resolve({ exitCode: 1, stderr: 'registry unreachable' }),
+    );
+    const options = {
+      hostBase: tmpRoot,
+      packageManager: 'pnpm' as const,
+      runPackageManager: runner as PackageManagerRunner,
+    };
+    const first = await ensurePluginDependenciesMaterializedAsync(pluginDir, options);
+    expect(first.installError).toContain('registry unreachable');
+    // info 清单未变：第二次调用直接复用失败结果（不重跑安装）
+    const second = await ensurePluginDependenciesMaterializedAsync(pluginDir, options);
+    expect(second.installError).toContain('registry unreachable');
+    expect(runner).toHaveBeenCalledTimes(1);
+    // info 清单变化：记忆失效，重新物化
+    fs.writeFileSync(
+      path.join(pluginDir, 'package.json'),
+      JSON.stringify({ name: 'plugin-a', dependencies: { zod: '^4.0.0' } }),
+      'utf8',
+    );
+    const runner2 = jest.fn<ReturnType<PackageManagerRunner>, Parameters<PackageManagerRunner>>(() =>
+      Promise.resolve({ exitCode: 0 }),
+    );
+    const third = await ensurePluginDependenciesMaterializedAsync(pluginDir, {
+      hostBase: tmpRoot,
+      packageManager: 'pnpm',
+      runPackageManager: runner2 as PackageManagerRunner,
+    });
+    expect(third.installError).toBeUndefined();
+    expect(runner2).toHaveBeenCalledTimes(1);
   });
 });
