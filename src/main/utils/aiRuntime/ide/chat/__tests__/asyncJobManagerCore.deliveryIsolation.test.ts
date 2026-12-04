@@ -84,4 +84,50 @@ describe('IdeAsyncJobManagerCore 投递线程隔离', () => {
 
     void manager.dispose();
   });
+
+  it('drainDeliveries 在单线程阻塞时按截止返回未完成，释放后完成排空', async () => {
+    const delivered: string[] = [];
+    let releaseBlocked: (() => void) | null = null;
+    let t1Blocked = false;
+    const gate = new Promise<void>((resolve) => {
+      releaseBlocked = resolve;
+    });
+
+    const manager = new IdeAsyncJobManagerCore({
+      retryBaseMs: 10,
+      retryMaxMs: 50,
+      onDeliver: async (info) => {
+        delivered.push(info.jobId);
+        // info t1 首条投递长期阻塞，t2 不受影响继续投递
+        if (info.threadId === 't1' && !t1Blocked) {
+          t1Blocked = true;
+          await gate;
+        }
+      },
+    });
+
+    const j1 = manager.register({
+      threadId: 't1',
+      label: 'blocked',
+      run: async () => 'A',
+    });
+    const j2 = manager.register({
+      threadId: 't2',
+      label: 'ok',
+      run: async () => 'B',
+    });
+
+    // info t2 已送达，t1 在途阻塞：有界排空按截止返回未完成
+    await waitFor(() => delivered.includes(j2!.id));
+    const partial = await manager.drainDeliveries({ timeoutMs: 30 });
+    expect(partial.drained).toBe(false);
+    expect(partial.pendingJobIds).toEqual([j1!.id]);
+
+    // info 释放阻塞后 drain 完成，队列清空
+    releaseBlocked!();
+    const drained = await manager.drainDeliveries({ timeoutMs: 1000 });
+    expect(drained.drained).toBe(true);
+    expect(manager.hasPendingDeliveries()).toBe(false);
+    void manager.dispose();
+  });
 });
