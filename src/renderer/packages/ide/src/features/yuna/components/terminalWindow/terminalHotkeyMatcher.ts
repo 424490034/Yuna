@@ -1,6 +1,6 @@
 import { altKeyNameForPlatform, metaKeyNameForPlatform, readHotkeyPlatform } from './terminalHotkeyPlatform';
 import type { KeyEventData, KeyName, Keystroke } from './terminalHotkeyUtil';
-import { getKeyName, getKeystrokeName } from './terminalHotkeyUtil';
+import { canonicalKeystrokeString, getKeyName, getKeystrokeName } from './terminalHotkeyUtil';
 
 type PastKeystroke = {
 	keystroke: Keystroke;
@@ -119,20 +119,26 @@ export class TerminalHotkeyMatcher {
 		const matches: { id: string; sequence: string[] }[] = [];
 
 		const currentSequence = this.getCurrentKeystrokes();
+		const canonicalCurrent = currentSequence.map((stroke) =>
+			canonicalKeystrokeString(stroke, this.metaKeyName, this.altKeyName)
+		);
+		const canonicalPressed = canonicalKeystrokeString(this.pressedKeystroke, this.metaKeyName, this.altKeyName);
 		const config = getHotkeysConfigRecursiveStatic(this.getHotkeysBranch());
 		for (const id in config) {
 			for (const sequence of config[id]) {
 				if (currentSequence.length < sequence.length) {
 					continue;
 				}
-				if (sequence[sequence.length - 1]?.toLowerCase() !== this.pressedKeystroke.toLowerCase()) {
+				const lastItem = sequence[sequence.length - 1];
+				if (!lastItem || canonicalKeystrokeString(lastItem, this.metaKeyName, this.altKeyName) !== canonicalPressed) {
 					continue;
 				}
 
 				let lastIndex = 0;
 				let matched = true;
 				for (const item of sequence) {
-					const nextOffset = currentSequence.slice(lastIndex).findIndex((x) => x.toLowerCase() === item.toLowerCase());
+					const target = canonicalKeystrokeString(item, this.metaKeyName, this.altKeyName);
+					const nextOffset = canonicalCurrent.slice(lastIndex).findIndex((stroke) => stroke === target);
 					if (nextOffset === -1) {
 						matched = false;
 						break;

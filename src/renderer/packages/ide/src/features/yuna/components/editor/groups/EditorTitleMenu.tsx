@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { formatKeySequenceHint } from '../../../utils/keyHint';
+import { readHotkeyPlatform } from '../../terminalWindow/terminalHotkeyPlatform';
 
 /** 「更多」菜单项：分隔线 */
 export type EditorTitleMenuSeparator = { kind: 'separator' };
@@ -40,6 +42,9 @@ export type EditorTitleMenuProps = {
 export function EditorTitleMenu({ x, y, entries, onAction, onClose }: EditorTitleMenuProps) {
 	// 菜单根引用（点击外部关闭与视口内收敛定位）
 	const rootRef = useRef<HTMLDivElement | null>(null);
+
+	// 当前平台（用于把键位标注格式化为平台键帽）
+	const platform = readHotkeyPlatform();
 
 	// 渲染后收敛位置：不超出视口下/右缘
 	useLayoutEffect(() => {
@@ -95,7 +100,11 @@ export function EditorTitleMenu({ x, y, entries, onAction, onClose }: EditorTitl
 							{entry.checked ? '✓' : ''}
 						</span>
 						<span className="ref-editor-title-menu-label">{entry.label}</span>
-						{entry.keybinding ? <span className="ref-editor-title-menu-kbd">{entry.keybinding}</span> : null}
+						{entry.keybinding ? (
+							<span className="ref-editor-title-menu-kbd">
+								{formatKeySequenceHint(entry.keybinding, platform)}
+							</span>
+						) : null}
 					</button>
 				)
 			)}

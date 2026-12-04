@@ -1,3 +1,5 @@
+import { KEYBINDING_MODIFIER_ORDER, type KeybindingModifier } from '../../utils/keybindingConflictCore';
+
 export type KeyName = string;
 export type Keystroke = string;
 
@@ -65,4 +67,49 @@ export function getKeystrokeName(keys: KeyName[], metaKeyName: string, altKeyNam
 		...keys.filter((k) => !strictOrdering.includes(k)),
 	];
 	return ordered.join('-');
+}
+
+/** 终端按键名别名 → canonical 修饰键 */
+const TERMINAL_MODIFIER_ALIASES: Readonly<Record<string, KeybindingModifier>> = {
+	ctrl: 'ctrl',
+	control: 'ctrl',
+	alt: 'alt',
+	option: 'alt',
+	shift: 'shift',
+	meta: 'meta',
+	cmd: 'meta',
+	command: 'meta',
+	win: 'meta',
+	windows: 'meta',
+	super: 'meta',
+};
+
+/** 归一终端按键名列表为 canonical 比较串（修饰键按 ctrl+alt+shift+meta 排序） */
+export function canonicalKeystrokeName(keys: KeyName[], metaKeyName: string, altKeyName: string): Keystroke {
+	const aliases: Readonly<Record<string, KeybindingModifier>> = {
+		...TERMINAL_MODIFIER_ALIASES,
+		[metaKeyName.toLowerCase()]: 'meta',
+		[altKeyName.toLowerCase()]: 'alt',
+	};
+	const modifiers = new Set<KeybindingModifier>();
+	const rest: string[] = [];
+	for (const keyName of keys) {
+		const lower = keyName.toLowerCase();
+		const modifier = aliases[lower];
+		if (modifier) {
+			modifiers.add(modifier);
+		} else {
+			rest.push(lower);
+		}
+	}
+	const ordered = KEYBINDING_MODIFIER_ORDER.filter((modifier) => modifiers.has(modifier));
+	return [...ordered, ...rest].join('+');
+}
+
+/** 归一终端键位串（如 Ctrl-Shift-C）为 canonical 比较串 */
+export function canonicalKeystrokeString(stroke: Keystroke, metaKeyName: string, altKeyName: string): Keystroke {
+	if (!stroke) {
+		return '';
+	}
+	return canonicalKeystrokeName(stroke.split('-'), metaKeyName, altKeyName);
 }
