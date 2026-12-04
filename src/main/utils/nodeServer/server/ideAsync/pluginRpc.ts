@@ -3,7 +3,8 @@
  *
  * 通道与渲染层 SettingsPluginsPanel 消费契约一致：
  * getState/getRuntimeState/addMarketplace/refreshMarketplace/removeMarketplace/
- * install/previewUpgrade/upgrade/setEnabled/uninstall/pickUserDirectory/setUserDirectory
+ * install/previewUpgrade/upgrade/setEnabled/uninstall/pickUserDirectory/setUserDirectory/
+ * listBundleRows/setBundleRowDisabled
  * 扩展通道：getLspServers（插件 LSP 汇总）/ setMcpOverride（插件 MCP 启停门控）
  */
 import { dialog } from 'electron';
@@ -45,6 +46,7 @@ import {
 } from '../../../aiRuntime/ide/plugins/pluginInstallJobs';
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
+import { listPluginBundleRowViews, setPluginBundleRowDisabled } from '../../../aiRuntime/ide/plugins/pluginBundleRowToggle';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
 import { getPluginConfigPanel, savePluginConfig } from '../../../aiRuntime/ide/plugins/cordis/pluginConfigStore';
 import {
@@ -483,6 +485,44 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true };
+    }
+
+    // info 读取插件 bundle patch 行视图（含禁用/不可解析行，面板行级开关列表用）
+    case 'plugins:listBundleRows': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      return { ok: true, rows: listPluginBundleRowViews(resolved.dir) };
+    }
+
+    // info 改写 bundle patch 行级开关（官方 override 行语义：最后匹配行写 disabled，热重载生效）
+    case 'plugins:setBundleRowDisabled': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      const rowId = String(payloadField(payload, 'rowId') ?? '');
+      const disabled = payloadField(payload, 'disabled') === true;
+      if (!installDir || !rowId) {
+        return { ok: false, error: 'invalid-input' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const toggled = setPluginBundleRowDisabled(resolved.dir, rowId, disabled);
+      if (!toggled.ok) {
+        return { ok: false, error: toggled.error };
+      }
+      // info 官方语义：改写后热重载生效（收集期剔除禁用行 + 停用链卸载旧行）；失败透出错误码
+      const reloaded = await reloadPluginRuntime(installDir, yunaWinId);
+      if (!reloaded.ok) {
+        return { ok: false, error: reloaded.error };
+      }
+      broadcastPluginsChanged();
+      return { ok: true, rows: listPluginBundleRowViews(resolved.dir) };
     }
 
     // info 读取插件配置面板数据（字段元数据 + 已保存值 + 默认值合并结果）

@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
 import { settingsOverlayConfirm } from './SettingsOverlayShells';
 import { PluginUpgradePreviewModal, type PluginUpgradePreviewRow } from './PluginUpgradePreviewModal';
+import { PluginBundleRowsModal, type PluginBundleRowRow } from './PluginBundleRowsModal';
 import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
 import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
 import { PluginConfigModal } from './plugins/PluginConfigModal';
@@ -125,6 +126,10 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	const [configTarget, setConfigTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
 	// info 插件诊断弹窗目标（null 表示关闭）
 	const [doctorTarget, setDoctorTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	// info bundle patch 行级开关弹窗（null 表示关闭；行视图来自 plugins:listBundleRows）
+	const [bundleRowsTarget, setBundleRowsTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	const [bundleRows, setBundleRows] = useState<PluginBundleRowRow[]>([]);
+	const [bundleRowsBusyId, setBundleRowsBusyId] = useState<string | null>(null);
 	const toastTimerRef = useRef<number | null>(null);
 	const toastExitTimerRef = useRef<number | null>(null);
 
@@ -529,6 +534,65 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 			);
 		},
 		[invokePluginAction, t]
+	);
+
+	// info 打开 bundle patch 行级开关弹窗（无 patch 层的插件提示空集）
+	const handleOpenBundleRows = useCallback(
+		async (installDir: string, pluginName: string) => {
+			if (!shell) {
+				return;
+			}
+			try {
+				const result = (await shell.invoke('plugins:listBundleRows', { installDir })) as {
+					ok?: boolean;
+					error?: string;
+					rows?: PluginBundleRowRow[];
+				};
+				if (!result?.ok) {
+					setToastText('error', result?.error || t('settings.plugins.operationFailed'));
+					return;
+				}
+				const rows = Array.isArray(result.rows) ? result.rows : [];
+				if (rows.length === 0) {
+					setToastText('info', t('settings.plugins.bundleRowsEmpty'));
+					return;
+				}
+				setBundleRows(rows);
+				setBundleRowsTarget({ installDir, pluginName });
+			} catch (error) {
+				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
+			}
+		},
+		[shell, setToastText, t]
+	);
+
+	// info 改写行级开关（主进程写入 disabled 后热重载生效，返回新行视图刷新列表）
+	const handleToggleBundleRow = useCallback(
+		async (installDir: string, rowId: string, disabled: boolean) => {
+			if (!shell) {
+				return;
+			}
+			setBundleRowsBusyId(rowId);
+			try {
+				const result = (await shell.invoke('plugins:setBundleRowDisabled', { installDir, rowId, disabled })) as {
+					ok?: boolean;
+					error?: string;
+					rows?: PluginBundleRowRow[];
+				};
+				if (!result?.ok) {
+					setToastText('error', result?.error || t('settings.plugins.operationFailed'));
+					return;
+				}
+				setBundleRows(Array.isArray(result.rows) ? result.rows : []);
+				setToastText('success', t('settings.plugins.bundleRowToggled'));
+				await loadState();
+			} catch (error) {
+				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
+			} finally {
+				setBundleRowsBusyId(null);
+			}
+		},
+		[shell, setToastText, t, loadState]
 	);
 
 	const handleUninstall = useCallback(
@@ -1028,6 +1092,15 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 									<button
 										type="button"
 										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => void handleOpenBundleRows(plugin.installDir, plugin.displayName)}
+										title={t('settings.plugins.bundleRowsTitle')}
+									>
+										<IconPlug />
+										<span>{t('settings.plugins.bundleRowsTitle')}</span>
+									</button>
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
 										onClick={() => setDoctorTarget({ installDir: plugin.installDir, pluginName: plugin.displayName })}
 										title={t('settings.plugins.doctor.open')}
 									>
@@ -1113,6 +1186,18 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				installDir={doctorTarget?.installDir ?? null}
 				pluginName={doctorTarget?.pluginName ?? ''}
 				onClose={() => setDoctorTarget(null)}
+			/>
+
+			{/* bundle patch 行级开关弹窗：官方 override 行语义（写入 disabled 即热重载生效） */}
+			<PluginBundleRowsModal
+				open={bundleRowsTarget != null}
+				pluginName={bundleRowsTarget?.pluginName ?? ''}
+				rows={bundleRows}
+				busyRowId={bundleRowsBusyId}
+				onToggle={(rowId, disabled) =>
+					void handleToggleBundleRow(bundleRowsTarget?.installDir ?? '', rowId, disabled)
+				}
+				onClose={() => setBundleRowsTarget(null)}
 			/>
 
 			{/* 危险操作确认：vite 侧统一为 settingsOverlayConfirm（挂窗口根容器），不再使用 EditorThemeModal */}

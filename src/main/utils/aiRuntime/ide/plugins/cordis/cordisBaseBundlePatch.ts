@@ -13,7 +13,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { parseDocument } from 'yaml';
+import { parseDocument, type Document } from 'yaml';
 
 import { aiLogger } from '../../../../logger';
 
@@ -49,6 +49,29 @@ export function isCordisJsExprMarker(value: unknown): value is CordisJsExprMarke
 }
 
 /**
+ * 解析 bundle patch 文档（官方 Include 同参；导出供行级开关写侧复用节点编辑）。
+ *
+ * @param raw patch 文件原始文本
+ * @param options 写侧格式保留：`!!js` 标量保留原始字符串（默认转 `{__jsExpr}` 标记，
+ *   该形态经 `doc.toString()` 往返会破坏为 `[object Object]`，节点编辑必须传 true）
+ * @returns YAML Document（保留注释与格式，支持节点级改写）
+ */
+export function parseBundlePatchDocument(raw: string, options: { keepTaggedScalarRaw?: boolean } = {}): Document {
+  return parseDocument(raw, {
+    // info 与官方 Include 同参：core schema + customTags（yaml v2 的自定义 tag 选项名）
+    // info 注意：ScalarTag 不带 collection —— yaml 2.9 按名匹配标量 tag 的条件是 !tag.collection
+    schema: 'core',
+    customTags: [
+      {
+        tag: 'tag:yaml.org,2002:js',
+        default: false,
+        resolve: options.keepTaggedScalarRaw ? (value: string) => value : (value: string) => ({ __jsExpr: value }),
+      },
+    ],
+  });
+}
+
+/**
  * 从指定 patch 文件读组合行（导出供用户插件 dsh.bundle.patch 层与测试使用）
  *
  * @param patchPath patch 清单绝对路径
@@ -60,18 +83,7 @@ export function readBundlePatchRowsFromFile(patchPath: string): CordisBundlePatc
   }
   const raw = fs.readFileSync(patchPath, 'utf8');
   // info parseDocument：解析告警收集在 doc 内（不外刷 console），仅消费 toJS 结果
-  const doc = parseDocument(raw, {
-    // info 与官方 Include 同参：core schema + customTags（yaml v2 的自定义 tag 选项名）
-    // info 注意：ScalarTag 不带 collection —— yaml 2.9 按名匹配标量 tag 的条件是 !tag.collection
-    schema: 'core',
-    customTags: [
-      {
-        tag: 'tag:yaml.org,2002:js',
-        default: false,
-        resolve: (value: string) => ({ __jsExpr: value }),
-      },
-    ],
-  });
+  const doc = parseBundlePatchDocument(raw);
   const body = doc.toJS() as Array<{ insert?: Array<Record<string, unknown>> }>;
   const rows: CordisBundlePatchRow[] = [];
   for (const patch of body ?? []) {

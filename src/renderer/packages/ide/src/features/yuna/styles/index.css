@@ -23295,6 +23295,40 @@ button.ref-scm-section-head--toggle:hover {
   word-break: break-all;
 }
 
+/* bundle patch 行级开关弹窗（PluginBundleRowsModal）：行信息 + 开关按钮 */
+.ref-settings-plugins-bundle-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.ref-settings-plugins-bundle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--void-border-soft);
+  background: color-mix(in srgb, var(--void-bg-0) 90%, transparent);
+}
+
+.ref-settings-plugins-bundle-row-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-settings-plugins-bundle-row-info .ref-settings-plugins-path-block {
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
 .ref-settings-plugins-marketplace-top {
   display: flex;
   align-items: center;
