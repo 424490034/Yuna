@@ -2131,6 +2131,7 @@ const invokeHandler = async (
         projectPluginsRoot: null,
         installed: [],
         marketplaces: [],
+        caseConflicts: [],
       };
     case channel === 'plugins:getRuntimeState':
       return { plugins: [], skills: [], commands: [], mcpServers: [] };

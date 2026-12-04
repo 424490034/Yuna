@@ -86,6 +86,14 @@ import {
   type LegacyMarketplaceRecord,
 } from './marketplaceStore';
 import { cleanupMarketplaceReplacementResidues, sourceLabelOfMarketplace } from './marketplaceSources';
+import {
+  detectPluginDirCaseConflicts,
+  findPluginDirCaseMatch,
+  formatPluginDirCaseConflict,
+  normalizePluginDirKey,
+  PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
+  type PluginDirCaseConflict,
+} from './pluginDirCaseConflictCore';
 
 /** 已安装插件记录（持久化；installDir 为真实绝对路径） */
 export interface InstalledPluginRecord {
@@ -155,6 +163,14 @@ export interface MarketplaceViewWithPlugins {
   plugins: MarketplacePluginViewWithInstalls[];
   /** 错误信息（正常为 null） */
   error: string | null;
+}
+
+/** 插件目录大小写冲突视图（面板消费；含冲突所在插件根与域） */
+export interface PluginDirCaseConflictView extends PluginDirCaseConflict {
+  /** 冲突所在插件根 */
+  root: string;
+  /** 安装域 */
+  scope: 'user' | 'project';
 }
 
 /** 插件存储快照 */
@@ -483,31 +499,46 @@ async function scanPluginAt(dirAbs: string, scope: 'user' | 'project'): Promise<
   };
 }
 
-/** 扫描某根目录下全部插件目录 */
-async function scanPluginsRoot(rootAbs: string, scope: 'user' | 'project'): Promise<InstalledPluginRecord[]> {
+/** 单根目录扫描结果（记录 + 大小写冲突） */
+interface PluginRootScanResult {
+  /** 目录内可识别插件 */
+  records: InstalledPluginRecord[];
+  /** 目录内大小写冲突 */
+  conflicts: PluginDirCaseConflict[];
+}
+
+/** 扫描某根目录下全部插件目录（大小写等价目录只保留首个并记录冲突） */
+async function scanPluginsRoot(rootAbs: string, scope: 'user' | 'project'): Promise<PluginRootScanResult> {
   let entries: Array<{ name: string; isDirectory: boolean }>;
   try {
     entries = (await fs.readdir(rootAbs, { withFileTypes: true }))
       .filter((e) => e.isDirectory())
       .map((e) => ({ name: e.name, isDirectory: true }));
   } catch {
-    return [];
+    return { records: [], conflicts: [] };
   }
+  // info 大小写等价目录只保留首个，避免同名不同大小写并存出现在目录视图
+  const conflicts = detectPluginDirCaseConflicts(entries.map((entry) => entry.name));
+  const seenKeys = new Set<string>();
   const found: InstalledPluginRecord[] = [];
   for (const entry of entries) {
+    const key = normalizePluginDirKey(entry.name);
+    if (seenKeys.has(key)) {
+      continue;
+    }
+    seenKeys.add(key);
     const record = await scanPluginAt(path.join(rootAbs, entry.name), scope);
     if (record) {
       found.push(record);
     }
   }
-  return found;
+  return { records: found, conflicts };
 }
 
-/**
- * 扫描全部已安装插件（磁盘事实 + 存储启停偏好合并）
- * 磁盘新发现的插件默认启用；存储中已卸载（目录已删）记录自然消失
- */
-export async function scanInstalledPlugins(yunaWinId?: string): Promise<InstalledPluginRecord[]> {
+/** 扫描全部插件根并汇总大小写冲突 */
+async function scanPluginsRootsWithConflicts(
+  yunaWinId?: string,
+): Promise<{ installed: InstalledPluginRecord[]; caseConflicts: PluginDirCaseConflictView[] }> {
   const snapshot = readSnapshot();
   const roots: Array<{ root: string; scope: 'user' | 'project' }> = [
     { root: getUserPluginsRoot(), scope: 'user' },
@@ -528,15 +559,42 @@ export async function scanInstalledPlugins(yunaWinId?: string): Promise<Installe
     }
   }
   const found: InstalledPluginRecord[] = [];
+  const caseConflicts: PluginDirCaseConflictView[] = [];
   for (const item of roots) {
-    found.push(...(await scanPluginsRoot(item.root, item.scope)));
+    const scan = await scanPluginsRoot(item.root, item.scope);
+    found.push(...scan.records);
+    for (const conflict of scan.conflicts) {
+      caseConflicts.push({ ...conflict, root: item.root, scope: item.scope });
+    }
   }
   // info 合并启停偏好（以 installDir 为键）
   const prefByDir = new Map(snapshot.installed.map((r) => [r.installDir, r]));
-  return found.map((record) => {
-    const prev = prefByDir.get(record.installDir);
-    return prev ? { ...record, enabled: prev.enabled } : record;
-  });
+  return {
+    installed: found.map((record) => {
+      const prev = prefByDir.get(record.installDir);
+      return prev ? { ...record, enabled: prev.enabled } : record;
+    }),
+    caseConflicts,
+  };
+}
+
+/**
+ * 扫描全部已安装插件（磁盘事实 + 存储启停偏好合并）
+ * 磁盘新发现的插件默认启用；存储中已卸载（目录已删）记录自然消失
+ */
+export async function scanInstalledPlugins(yunaWinId?: string): Promise<InstalledPluginRecord[]> {
+  return (await scanPluginsRootsWithConflicts(yunaWinId)).installed;
+}
+
+/**
+ * 扫描已安装插件并返回目录大小写冲突（面板一次扫描复用）。
+ * @param yunaWinId 调用窗口 id
+ * @returns 已安装记录与冲突列表
+ */
+export async function scanInstalledPluginsWithConflicts(
+  yunaWinId?: string,
+): Promise<{ installed: InstalledPluginRecord[]; caseConflicts: PluginDirCaseConflictView[] }> {
+  return scanPluginsRootsWithConflicts(yunaWinId);
 }
 
 /** 市场记录 → 面板市场视图（含 installs 关联；清单读失败记为错误视图） */
@@ -673,7 +731,30 @@ export async function installPluginFromDirectoryWithTrust(
   if (!targetRoot) {
     return { ok: false, error: 'project-scope-requires-workspace' };
   }
-  const targetDir = path.join(targetRoot, path.basename(sourceDir));
+  const desiredDirName = path.basename(sourceDir);
+  // info Windows 下拒绝大小写等价目录：避免 Foo/foo 落到同一安装目录
+  if (process.platform === 'win32') {
+    let existingNames: string[] = [];
+    try {
+      existingNames = (await fs.readdir(targetRoot, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name);
+    } catch {
+      existingNames = [];
+    }
+    const matched = findPluginDirCaseMatch(existingNames, desiredDirName);
+    if (matched && matched !== desiredDirName) {
+      return {
+        ok: false,
+        error: formatPluginDirCaseConflict({
+          key: desiredDirName.toLowerCase(),
+          names: [matched, desiredDirName],
+          suggestionKey: PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
+        }),
+      };
+    }
+  }
+  const targetDir = path.join(targetRoot, desiredDirName);
   // info 重装沿用原停用状态（与市场升级一致）
   const wasDisabled = readYunaPluginInstallMetaSync(targetDir)?.disabled === true;
   // info 完整性校验在提交前执行：失败只丢弃新副本，旧安装保持原样
@@ -1316,17 +1397,19 @@ export async function getPluginPanelState(yunaWinId?: string): Promise<{
   projectPluginsRoot: string | null;
   installed: InstalledPluginRecord[];
   marketplaces: MarketplaceViewWithPlugins[];
+  caseConflicts: PluginDirCaseConflictView[];
 }> {
-  // info 面板一次扫描提供安装记录：市场视图复用同一份快照，避免同请求重复扫盘
-  const installed = await scanInstalledPlugins(yunaWinId);
-  const marketplaces = await listMarketplaces(yunaWinId, installed);
+  // info 面板一次扫描提供安装记录与目录冲突：市场视图复用同一份快照，避免同请求重复扫盘
+  const scan = await scanInstalledPluginsWithConflicts(yunaWinId);
+  const marketplaces = await listMarketplaces(yunaWinId, scan.installed);
   return {
     userPluginsRoot: getUserPluginsRoot(),
     defaultUserPluginsRoot: getDefaultUserPluginsRoot(),
     userPluginsRootCustomized: isUserPluginsRootCustomized(),
     projectPluginsRoot: await getProjectPluginsRoot(yunaWinId),
-    installed,
+    installed: scan.installed,
     marketplaces,
+    caseConflicts: scan.caseConflicts,
   };
 }
 

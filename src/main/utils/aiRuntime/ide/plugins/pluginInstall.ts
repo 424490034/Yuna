@@ -42,6 +42,12 @@ import {
   type YunaPluginInstallMeta,
 } from './pluginFs';
 import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSourceResolver';
+import { normalizePluginSourceKindValue } from './pluginSourceCore';
+import {
+  findPluginDirCaseMatch,
+  formatPluginDirCaseConflict,
+  PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
+} from './pluginDirCaseConflictCore';
 import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './pluginCatalog';
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
@@ -177,6 +183,39 @@ function sanitizeSlug(value: string): string {
     .replace(/[^\w.-]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return cleaned || 'plugin';
+}
+
+/**
+ * 解析大小写安全的安装目标目录。
+ * Windows 下若已存在大小写等价但写法不同的目录，直接拒绝，避免 `Foo`/`foo` 落到同一目录。
+ * @param root 插件根目录
+ * @param slug 目标目录名
+ * @returns 实际安装目录
+ */
+async function resolveCaseSafeInstallTarget(root: string, slug: string): Promise<string> {
+  if (process.platform !== 'win32') {
+    return path.join(root, slug);
+  }
+  let names: string[];
+  try {
+    names = (await fs.promises.readdir(root, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    // info 根目录尚不存在时按目标 slug 直接创建
+    return path.join(root, slug);
+  }
+  const matched = findPluginDirCaseMatch(names, slug);
+  if (matched && matched !== slug) {
+    throw new Error(
+      formatPluginDirCaseConflict({
+        key: slug.toLowerCase(),
+        names: [matched, slug],
+        suggestionKey: PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
+      }),
+    );
+  }
+  return path.join(root, matched ?? slug);
 }
 
 /** 构建可合成的双生态清单（claude 需 skills/commands/agents 之一；codex 需 skills/mcpServers/displayName 之一） */
@@ -524,7 +563,7 @@ async function loadMarketplaceInstallContext(
     entry,
     manifestPath: marketplaceEntry.manifestPath,
     targetRoot,
-    targetDir: path.join(targetRoot, sanitizeSlug(safePluginName)),
+    targetDir: await resolveCaseSafeInstallTarget(targetRoot, sanitizeSlug(safePluginName)),
   };
 }
 
@@ -743,31 +782,7 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
 
 /** 清单 source 字段 → 来源类型枚举（字符串按相对 / git: / URL 区分） */
 export function normalizePluginSourceKind(source: unknown): string {
-  if (typeof source === 'string') {
-    const trimmed = source.trim();
-    if (/^https?:\/\//i.test(trimmed)) {
-      return 'url';
-    }
-    if (/^git:(?!\/\/)/i.test(trimmed)) {
-      return 'git';
-    }
-    return 'relative';
-  }
-  if (!source || typeof source !== 'object' || Array.isArray(source)) {
-    return 'unknown';
-  }
-  const kind = String((source as PluginRemoteSource).source ?? '').trim();
-  switch (kind) {
-    case 'github':
-    case 'git':
-    case 'git-subdir':
-    case 'url':
-    case 'npm':
-    case 'pip':
-      return kind;
-    default:
-      return 'unknown';
-  }
+  return normalizePluginSourceKindValue(source);
 }
 
 /** 管理域校验（仅允许操作用户/项目插件根内目录；返回规范化路径） */
