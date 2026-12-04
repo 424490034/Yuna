@@ -8,51 +8,29 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ChangeJournal, JournalAgent } from './changeJournalCore';
+import { composeMessage, type CommitRequest } from './commitMessageCore';
 import { createDraft } from './selectiveDraftCore';
 import type { Draft, SelectedChange } from './selectiveDraft';
 import { findConflictPaths, matchesFrozenEntry, renderChangePatch } from './selectiveCommitPatchCore';
+import { validateDraftHunkSelection } from './selectiveHunkSelectionCore';
 import { readTreeEntry } from './selectiveBlobCore';
 import { readRepoIdentity, runGitText } from './selectiveRepoCore';
 import { isPiNativesError, loadPiNatives, openPiVcsRepo, type PiVcsOperation, type PiVcsRepo } from './piNativesVcs';
+
+export { composeMessage };
+export type { CommitRequest };
 
 /** 构建私有索引到提交之间 HEAD 移动时的重试次数 */
 const HEAD_RACE_ATTEMPTS = 3;
 
 /** 提交上下文 */
 export interface CommitContext { journal: ChangeJournal | null; agent: JournalAgent; signal?: AbortSignal; }
-/** 提交请求 */
-export interface CommitRequest {
-	subject: string;
-	body?: string | readonly string[];
-	fixes?: number | string | ReadonlyArray<number | string>;
-	/** 替换 HEAD；仅允许本会话选择性提交产生的 HEAD */
-	amend?: boolean;
-	/** 跳过 pre-commit 与 commit-msg 钩子 */
-	noVerify?: boolean;
-}
 /** 提交结果 */
 export interface CommitOutcome { sha: string; subject: string; paths: string[]; parent: string | null; indexNotes: string[]; remainingDraft: Draft; }
 /** 冻结整体文件 */
 type WholeChange = Extract<SelectedChange, { kind: 'whole' }>;
 /** 待提交补丁 */
 interface PathPatch { path: string; patch: string; }
-/** 组装提交信息：单行主题 + 空行 + 正文 + Fixes 尾注 */
-export function composeMessage(request: CommitRequest): string {
-	const subject = request.subject.trim();
-	if (!subject) {
-		throw new Error('Commit subject is empty.');
-	}
-	if (subject.includes('\n')) {
-		throw new Error('Commit subject must be one line; put details in `body`.');
-	}
-	const body = (typeof request.body === 'string' ? request.body : (request.body ?? []).join('\n')).trim();
-	const references =
-		request.fixes === undefined ? [] : Array.isArray(request.fixes) ? request.fixes : [request.fixes];
-	const fixes = references.map(
-		(reference) => `Fixes ${/^\d+$/.test(String(reference)) ? `#${reference}` : reference}`,
-	);
-	return `${[subject, body, fixes.join('\n')].filter(Boolean).join('\n\n')}\n`;
-}
 /** 提交短 id 展示 */
 function shortSha(sha: string | null): string {
 	return sha?.slice(0, 10) ?? '(no commits yet)';
@@ -122,6 +100,8 @@ export async function commitSelection(
 	context: CommitContext,
 ): Promise<CommitOutcome> {
 	const message = composeMessage(request);
+	// info 提交前先校验行选择，非法 hunk 不产生任何部分提交
+	validateDraftHunkSelection(draft);
 	const changes = draft.selection();
 	if (changes.length === 0) {
 		throw new Error('Nothing selected; use take() first.');
