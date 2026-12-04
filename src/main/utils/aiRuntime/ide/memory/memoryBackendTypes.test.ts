@@ -43,4 +43,21 @@ describe('memoryBackendTypes', () => {
     };
     expect(backend.id).toBe('off');
   });
+
+  it('buildDeveloperInstructions 契约接收 options 对象（含 taskDepth）', async () => {
+    const depths: number[] = [];
+    const backend: MemoryBackend = {
+      id: 'off',
+      start: () => undefined,
+      buildDeveloperInstructions: async (input) => {
+        // info 记录契约透传的子代理深度
+        depths.push(input.taskDepth ?? 0);
+        return undefined;
+      },
+      clear: async () => undefined,
+      enqueue: async () => undefined,
+    };
+    await backend.buildDeveloperInstructions({ agentDir: '/agent', cwd: '/ws', taskDepth: 2 });
+    expect(depths).toEqual([2]);
+  });
 });

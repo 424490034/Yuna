@@ -19,7 +19,7 @@ describe('memory backends', () => {
 
   it('off 全 no-op', async () => {
     const backend = createOffBackend();
-    expect(await backend.buildDeveloperInstructions(dir, dir)).toBeUndefined();
+    expect(await backend.buildDeveloperInstructions({ agentDir: dir, cwd: dir })).toBeUndefined();
     expect((await backend.search!({ agentDir: dir, cwd: dir }, 'q')).count).toBe(0);
     expect((await backend.save!({ agentDir: dir, cwd: dir }, { content: 'x' })).stored).toBe(0);
     expect((await backend.status!({ agentDir: dir, cwd: dir })).active).toBe(false);
@@ -34,6 +34,83 @@ describe('memory backends', () => {
     await backend.clear(dir, dir);
     const after = await backend.search!({ agentDir: dir, cwd: dir }, '深色');
     expect(after.count).toBe(0);
+  });
+
+  it('local taskDepth=0 维持 MEMORY.md 入口不变', async () => {
+    const memoryDir = path.join(dir, '.yuna', 'memory');
+    fs.mkdirSync(memoryDir, { recursive: true });
+    const entrypoint = '- [偏好](pref.md) - 深色主题';
+    fs.writeFileSync(path.join(memoryDir, 'MEMORY.md'), entrypoint, 'utf-8');
+    const backend = createLocalBackend();
+    const instructions = await backend.buildDeveloperInstructions({
+      agentDir: dir,
+      cwd: dir,
+      taskDepth: 0,
+    });
+    expect(instructions).toBe(entrypoint);
+  });
+
+  it('local taskDepth=0 空记忆仍返回 undefined（保持原状）', async () => {
+    const backend = createLocalBackend();
+    const instructions = await backend.buildDeveloperInstructions({
+      agentDir: dir,
+      cwd: dir,
+      taskDepth: 0,
+    });
+    expect(instructions).toBeUndefined();
+  });
+
+  it('local taskDepth>0 输出子代理只读指令且仅取当前工作区记忆', async () => {
+    const memoryDir = path.join(dir, '.yuna', 'memory');
+    fs.mkdirSync(memoryDir, { recursive: true });
+    const entrypoint = '- [A](a.md) - 工作区A记忆';
+    fs.writeFileSync(path.join(memoryDir, 'MEMORY.md'), entrypoint, 'utf-8');
+    const otherCwd = path.join(dir, 'other');
+    const otherMemoryDir = path.join(otherCwd, '.yuna', 'memory');
+    fs.mkdirSync(otherMemoryDir, { recursive: true });
+    fs.writeFileSync(path.join(otherMemoryDir, 'MEMORY.md'), '其他工作区记忆', 'utf-8');
+    const backend = createLocalBackend();
+    const instructions = await backend.buildDeveloperInstructions({
+      agentDir: dir,
+      cwd: dir,
+      taskDepth: 3,
+    });
+    expect(instructions).toContain('MEMORY（子代理）');
+    expect(instructions).toContain('taskDepth=3');
+    expect(instructions).toContain('只读取');
+    expect(instructions).toContain('不要写入');
+    expect(instructions).toContain(entrypoint);
+    expect(instructions).not.toContain('其他工作区记忆');
+  });
+
+  it('local taskDepth>0 空记忆仍输出子代理只读指令', async () => {
+    const backend = createLocalBackend();
+    const instructions = await backend.buildDeveloperInstructions({
+      agentDir: dir,
+      cwd: dir,
+      taskDepth: 1,
+    });
+    expect(instructions).toContain('MEMORY（子代理）');
+    expect(instructions).toContain('不要写入');
+  });
+
+  it('local 子代理不走轮首入口注入（改走只读指令）', async () => {
+    const memoryDir = path.join(dir, '.yuna', 'memory');
+    fs.mkdirSync(memoryDir, { recursive: true });
+    fs.writeFileSync(path.join(memoryDir, 'MEMORY.md'), '- [A](a.md) - 记忆', 'utf-8');
+    const backend = createLocalBackend();
+    backend.start({ agentDir: dir, cwd: dir, taskDepth: 1 });
+    expect(await backend.beforeAgentStartPrompt?.({ promptText: '' })).toBeUndefined();
+  });
+
+  it('mnemopi taskDepth>0 保持 undefined（不伪造指令）', async () => {
+    const backend = createMnemopiBackend();
+    const instructions = await backend.buildDeveloperInstructions({
+      agentDir: dir,
+      cwd: dir,
+      taskDepth: 1,
+    });
+    expect(instructions).toBeUndefined();
   });
 
   it('mnemopi 三种 bank scoping 隔离', async () => {
