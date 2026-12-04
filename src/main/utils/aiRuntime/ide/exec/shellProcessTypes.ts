@@ -59,7 +59,7 @@ export interface ShellRunTrace {
 	exited: ShellRunExited;
 	/** 失败即停命中：命令显式开启 set -e/errexit 且以非零状态提前结束 */
 	errexit?: true;
-	/** 命令内真实切换了工作目录（cd/pushd 等） */
+	/** 命令内真实切换了工作目录（cd/pushd/popd 链，仅记录最终仍生效的净变化） */
 	movedCwd?: ShellRunMovedCwd;
 }
 

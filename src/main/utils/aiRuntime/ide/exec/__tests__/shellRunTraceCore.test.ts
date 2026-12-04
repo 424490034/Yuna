@@ -141,7 +141,8 @@ describe('errexit 命中观测', () => {
 	it('set -o errexit 与组合短选项均识别', () => {
 		expect(detectErrexitEnabled('set -o errexit')).toBe(true);
 		expect(detectErrexitEnabled('set -eu; false')).toBe(true);
-		expect(detectErrexitEnabled('false; set -e')).toBe(false);
+		expect(detectErrexitEnabled('false; set -e')).toBe(true);
+		expect(detectErrexitEnabled('false; set +e')).toBe(false);
 	});
 });
 
