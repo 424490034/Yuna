@@ -1,4 +1,6 @@
-import { formatTokenCountShort, type ContextEstimate } from '../../utils/contextMeterFormat';
+import type { ContextEstimate } from '../../utils/contextMeterFormat';
+import { resolveContextLevel } from '../../utils/contextLevel';
+import { formatTokenCountShort } from '../../utils/tokenFormat';
 import type { TFunction } from '../../i18n';
 
 export type ComposerContextMeterProps = {
@@ -39,10 +41,12 @@ export function ComposerContextMeter({
 	const tokens = usedEstimate.tokens;
 	const ratio = Math.min(1, Math.max(0, tokens / max));
 	const dashOffset = C * (1 - ratio);
+	// info 分级与底栏用量条共用同一纯函数：百分比按压缩阈值（环形满格刻度）计算，绝对 token 兜底
+	const level = resolveContextLevel({ used: tokens, limit: max });
 	const stroke =
-		ratio >= 0.95
+		level === 'danger'
 			? 'var(--void-git-deleted)'
-			: ratio >= 0.8
+			: level === 'warning'
 				? 'var(--void-git-modified)'
 				: 'color-mix(in srgb, var(--void-accent) 82%, var(--void-fg-2))';
 
@@ -98,6 +102,7 @@ export function ComposerContextMeter({
 			tabIndex={0}
 			role="group"
 			aria-label={ariaSummary}
+			data-context-level={level}
 			data-context-confidence={usedEstimate.confidence}
 			data-context-pending={usedEstimate.pendingAuthoritative ? 'true' : 'false'}
 		>
