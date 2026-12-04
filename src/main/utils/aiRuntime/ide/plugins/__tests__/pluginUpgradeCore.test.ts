@@ -2,11 +2,13 @@
  * pluginUpgradeCore 测试 — 插件升级版本变更分类与作用域解析
  *
  * 覆盖：语义化版本升级/降级/同版本重装、非语义化标签一律视为升级、
- * 作用域解析（单域/双域/未安装/指定域未安装）与预览行构建。
+ * 作用域解析（单域/双域/未安装/指定域未安装）与预览行构建；
+ * 以及自动更新严格守卫（只升不降、缺失/未声明/非法版本跳过）。
  */
 import {
   buildUpgradePreviewRows,
   classifyVersionChange,
+  decidePluginAutoUpdate,
   resolveUpgradeScopes,
 } from '../pluginUpgradeCore';
 
@@ -21,11 +23,123 @@ describe('classifyVersionChange 版本变更分类', () => {
     expect(classifyVersionChange('1.0.0', '1.0.1-beta.1')).toBe('upgrade');
     expect(classifyVersionChange('1.0.1-beta.1', '1.0.0')).toBe('downgrade');
     expect(classifyVersionChange('1.0.0-beta.2', '1.0.0-beta.10')).toBe('upgrade');
+    expect(classifyVersionChange('1.0.0-beta.1', '1.0.0')).toBe('upgrade');
+    expect(classifyVersionChange('1.0.0', '1.0.0-beta.1')).toBe('downgrade');
+    expect(classifyVersionChange('1.0.0-1', '1.0.0-alpha.1')).toBe('upgrade');
+    expect(classifyVersionChange('1.0.0-alpha.1', '1.0.0-1')).toBe('downgrade');
+    expect(classifyVersionChange('1.0.0-beta', '1.0.0-beta.1')).toBe('upgrade');
+    expect(classifyVersionChange('1.0.0-beta.1', '1.0.0-beta')).toBe('downgrade');
   });
 
   it('非语义化标签顺序未知，不同标签一律视为升级', () => {
     expect(classifyVersionChange('nightly', 'stable')).toBe('upgrade');
     expect(classifyVersionChange('nightly', 'nightly')).toBe('reinstall');
+  });
+});
+
+describe('decidePluginAutoUpdate 自动更新守卫', () => {
+  it('目标为更高语义化版本时允许升级', () => {
+    expect(decidePluginAutoUpdate({ from: '1.0.0', to: '1.1.0', targetDeclared: true })).toEqual({
+      action: 'upgrade',
+      from: '1.0.0',
+      to: '1.1.0',
+    });
+  });
+
+  it('目标低于当前版本时跳过并说明降级', () => {
+    expect(decidePluginAutoUpdate({ from: '2.0.0', to: '1.0.0', targetDeclared: true })).toEqual({
+      action: 'skip',
+      reason: 'downgrade-not-allowed',
+      from: '2.0.0',
+      to: '1.0.0',
+    });
+  });
+
+  it('目标等于当前版本时跳过，避免重复升级', () => {
+    expect(decidePluginAutoUpdate({ from: '1.0.0', to: '1.0.0', targetDeclared: true })).toEqual({
+      action: 'skip',
+      reason: 'already-up-to-date',
+      from: '1.0.0',
+      to: '1.0.0',
+    });
+  });
+
+  it('非法语义化版本一律跳过（含当前版本与目标版本）', () => {
+    expect(decidePluginAutoUpdate({ from: 'nightly', to: '1.0.0', targetDeclared: true })).toEqual({
+      action: 'skip',
+      reason: 'invalid-semver',
+      from: 'nightly',
+      to: '1.0.0',
+    });
+    expect(decidePluginAutoUpdate({ from: '1.0.0', to: 'latest', targetDeclared: true })).toEqual({
+      action: 'skip',
+      reason: 'invalid-semver',
+      from: '1.0.0',
+      to: 'latest',
+    });
+  });
+
+  it('缺失当前版本或目标版本时跳过并说明缺失项', () => {
+    expect(decidePluginAutoUpdate({ from: null, to: '1.0.0', targetDeclared: true })).toEqual({
+      action: 'skip',
+      reason: 'missing-current-version',
+      from: null,
+      to: '1.0.0',
+    });
+    expect(decidePluginAutoUpdate({ from: '1.0.0', to: undefined, targetDeclared: true })).toEqual({
+      action: 'skip',
+      reason: 'missing-target-version',
+      from: '1.0.0',
+      to: null,
+    });
+    expect(decidePluginAutoUpdate({ from: '   ', to: '1.0.0', targetDeclared: true })).toEqual({
+      action: 'skip',
+      reason: 'missing-current-version',
+      from: null,
+      to: '1.0.0',
+    });
+  });
+
+  it('目标版本未显式声明时跳过，避免回落到 0.0.0 被当作升级', () => {
+    expect(decidePluginAutoUpdate({ from: '1.0.0', to: '0.0.0', targetDeclared: false })).toEqual({
+      action: 'skip',
+      reason: 'target-version-undeclared',
+      from: '1.0.0',
+      to: '0.0.0',
+    });
+  });
+
+  it('预发布版本按现有语义化规则比较', () => {
+    expect(decidePluginAutoUpdate({ from: '1.0.0', to: '1.0.1-beta.1', targetDeclared: true })).toMatchObject({
+      action: 'upgrade',
+    });
+    expect(decidePluginAutoUpdate({ from: '1.0.1-beta.1', to: '1.0.1', targetDeclared: true })).toMatchObject({
+      action: 'upgrade',
+    });
+    expect(decidePluginAutoUpdate({ from: '1.0.0-beta.2', to: '1.0.0-beta.10', targetDeclared: true })).toMatchObject({
+      action: 'upgrade',
+    });
+    expect(decidePluginAutoUpdate({ from: '1.0.0-beta.1', to: '1.0.0', targetDeclared: true })).toMatchObject({
+      action: 'upgrade',
+    });
+    expect(decidePluginAutoUpdate({ from: '1.0.0', to: '1.0.0-beta.1', targetDeclared: true })).toMatchObject({
+      action: 'skip',
+      reason: 'downgrade-not-allowed',
+    });
+    expect(decidePluginAutoUpdate({ from: '1.0.1-beta.1', to: '1.0.0', targetDeclared: true })).toMatchObject({
+      action: 'skip',
+      reason: 'downgrade-not-allowed',
+    });
+  });
+
+  it('前导 v 与大小写预发布标识沿用现有比较规则', () => {
+    expect(decidePluginAutoUpdate({ from: 'v1.0.0', to: '1.1.0', targetDeclared: true })).toMatchObject({
+      action: 'upgrade',
+    });
+    // info 语义化预发布标识区分大小写，'beta' 按字符序高于 'Beta'
+    expect(decidePluginAutoUpdate({ from: '1.0.0-Beta.1', to: '1.0.0-beta.1', targetDeclared: true })).toMatchObject({
+      action: 'upgrade',
+    });
   });
 });
 

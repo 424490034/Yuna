@@ -25,10 +25,12 @@ const VERSION_MANIFEST_FILES = [
 
 /** 目录版本解析结论 */
 export interface CatalogVersionResolution {
-  /** 解析出的目录版本（未知为 null） */
+  /** 解析出的目录版本（未知为 null；本地源未声明时回落 0.0.0） */
   version: string | null;
   /** 本地源目录（远程源为 null） */
   localDir: string | null;
+  /** 版本是否由清单或条目显式声明（回落 0.0.0 时为 false） */
+  declared: boolean;
 }
 
 /** 读取单个清单文件的版本（缺失/非字符串返回 null） */
@@ -100,6 +102,8 @@ export function resolveCatalogVersionForEntry(input: {
   const entryVersion = typeof input.entry.version === 'string' && input.entry.version.trim()
     ? input.entry.version.trim()
     : null;
-  const version = manifestVersion ?? entryVersion ?? (localDir ? '0.0.0' : null);
-  return { version, localDir };
+  // info 显式声明版本：预览与安装仍可回落 0.0.0，但自动更新守卫必须区分是否声明过
+  const declaredVersion = manifestVersion ?? entryVersion;
+  const version = declaredVersion ?? (localDir ? '0.0.0' : null);
+  return { version, localDir, declared: declaredVersion !== null };
 }
