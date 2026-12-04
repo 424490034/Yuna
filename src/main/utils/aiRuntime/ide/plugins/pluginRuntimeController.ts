@@ -23,6 +23,7 @@ import { convertPluginManifest } from './cordis/pluginManifestConvert';
 import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisActivation';
 import { readPluginConfig } from './cordis/pluginConfigStore';
 import { ensurePluginDependenciesMaterializedAsync } from './pluginDependencyMaterialize';
+import { mountPluginBundleRows, unmountPluginBundleRows } from './pluginBundleRowsMount';
 import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import {
@@ -175,12 +176,26 @@ async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeSc
   if (!result.ok) {
     // info 运行时接入失败不阻断插件激活（磁盘贡献仍可用），仅记录原因
     aiLogger.warn(`[ide-plugin] cordis 接入失败 ${installDir}: ${result.reason ?? 'unknown'}`);
+    return;
   }
+  // info 官方 profile 层栈语义：主入口挂载成功后，装配插件自带的 dsh.bundle.patch
+  //      子行（多模块/带 config/disabled 的行零宿主代码接入；与主入口同模块的行去重）
+  await mountPluginBundleRows(installDir, entryModulePath).catch((error: unknown) => {
+    aiLogger.warn(
+      `[ide-plugin] bundle 子行挂载失败（已隔离） ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
 }
 
 /** 从 cordis 运行时卸载插件（无激活记录时为 no-op） */
 function deactivateCordisIfActive(installDir: string): Promise<void> {
   return enqueueCordisSync(async () => {
+    // info bundle patch 子行随主入口一并回收（停用/卸载不残留子行条目）
+    await unmountPluginBundleRows(installDir).catch((error: unknown) => {
+      aiLogger.warn(
+        `[ide-plugin] bundle 子行卸载失败（已隔离） ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
     await deactivateCordisPlugin(installDir).catch((error: unknown) => {
       aiLogger.warn(
         `[ide-plugin] cordis 卸载失败 ${installDir}: ${error instanceof Error ? error.message : String(error)}`,

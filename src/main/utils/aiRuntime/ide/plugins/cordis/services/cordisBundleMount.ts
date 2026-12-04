@@ -24,6 +24,8 @@ interface BundleLoaderService {
   create(entry: unknown): Promise<string>;
   /** 等待装载队列收敛 */
   await(): Promise<void>;
+  /** 移除条目 */
+  remove(id: string): Promise<void>;
 }
 
 /** 行挂载结果统计（诊断与验收用） */
@@ -85,4 +87,30 @@ export async function mountBundleRows(
     + (result.failed.length ? `: ${result.failed.map((f) => f.id).join(', ')}` : ''),
   );
   return result;
+}
+
+/**
+ * 按条目 id 批量卸载行（崩溃隔离：单行失败不阻断其余行）
+ *
+ * @param ctx cordis 根 Context（须已挂 Loader）
+ * @param ids 行 id 列表（此前经 mountBundleRows 挂载的行）
+ * @returns 实际卸载的行数
+ */
+export async function unmountBundleRows(ctx: Context, ids: readonly string[]): Promise<number> {
+  const loader = getBundleLoader(ctx);
+  if (!loader) {
+    return 0;
+  }
+  let removed = 0;
+  for (const id of ids) {
+    try {
+      await loader.remove(id);
+      await loader.await();
+      removed += 1;
+    } catch (error) {
+      // info 崩溃隔离：单行卸载失败只记录（行可能已被宿主主链回收）
+      aiLogger.warn(`[cordis] bundle row "${id}" failed to unmount: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return removed;
 }

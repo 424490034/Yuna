@@ -49,14 +49,12 @@ export function isCordisJsExprMarker(value: unknown): value is CordisJsExprMarke
 }
 
 /**
- * 从指定包目录读 patch 行（导出供测试 fixture 使用）
+ * 从指定 patch 文件读组合行（导出供用户插件 dsh.bundle.patch 层与测试使用）
  *
- * @param packageDir 官方包目录
+ * @param patchPath patch 清单绝对路径
  * @returns 组合行数组
  */
-export function readBundlePatchRowsFromDir(packageDir: string): CordisBundlePatchRow[] {
-  // info patch 文件位于包根 cordis.patch.yml（官方 bundle 包内数据）
-  const patchPath = path.join(packageDir, 'cordis.patch.yml');
+export function readBundlePatchRowsFromFile(patchPath: string): CordisBundlePatchRow[] {
   if (!fs.existsSync(patchPath)) {
     return [];
   }
@@ -98,6 +96,17 @@ export function readBundlePatchRowsFromDir(packageDir: string): CordisBundlePatc
     }
   }
   return rows;
+}
+
+/**
+ * 从指定包目录读 patch 行（导出供测试 fixture 使用）
+ *
+ * @param packageDir 官方包目录
+ * @returns 组合行数组
+ */
+export function readBundlePatchRowsFromDir(packageDir: string): CordisBundlePatchRow[] {
+  // info patch 文件位于包根 cordis.patch.yml（官方 bundle 包内数据）
+  return readBundlePatchRowsFromFile(path.join(packageDir, 'cordis.patch.yml'));
 }
 
 /**
