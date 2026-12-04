@@ -112,7 +112,27 @@ export type ToolCallSegment = {
 	mediaPath?: string;
 	/** 结果对应的展示目标列表（工具结果字段存在时透传，供媒体展示） */
 	displayTargets?: string[];
+	/** bash 执行退出码（0 为合法成功值，缺失即不展示） */
+	exitCode?: number;
+	/** bash 执行耗时（毫秒，缺失即不展示） */
+	durationMs?: number;
+	/** bash 是否超时（仅 true 时透传） */
+	timedOut?: boolean;
 };
+
+/** 从渲染细节提取工具卡执行结果 footer 字段（缺失即不产出，避免空 footer） */
+export function pickToolFooterFields(
+	details: ToolRenderDetails | null | undefined,
+): Pick<ToolCallSegment, 'exitCode' | 'durationMs' | 'timedOut'> {
+	if (!details) {
+		return {};
+	}
+	return {
+		...(details.exitCode !== undefined ? { exitCode: details.exitCode } : {}),
+		...(details.durationMs !== undefined ? { durationMs: details.durationMs } : {}),
+		...(details.timedOut === true ? { timedOut: true } : {}),
+	};
+}
 
 /** bash 影响等级回落文案（i18n 缺失时使用） */
 const ACCESS_LEVEL_FALLBACK: Record<ToolAccessLevel, string> = {
@@ -2378,6 +2398,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				args: part.args,
 				result: renderPart.result,
 				success: part.success,
+				...pickToolFooterFields(renderDetails),
 				...(media ?? {}),
 			});
 			if (renderDetails) {

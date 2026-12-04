@@ -7,6 +7,7 @@ import {
 	buildStreamingToolSegments,
 	classifyToolRenderClass,
 	finalizeAssistantSegmentsForRender,
+	pickToolFooterFields,
 	segmentsFromClosedToolRound,
 	segmentsFromPendingToolCall,
 	type AssistantSegment,
@@ -569,6 +570,7 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 					args: parsedArgs,
 					result: b.phase === 'done' ? b.resultText : undefined,
 					success: b.phase === 'done' ? b.success !== false : undefined,
+					...(b.phase === 'done' ? pickToolFooterFields(b.renderDetails) : {}),
 					...(b.mediaPath ? { mediaPath: b.mediaPath } : {}),
 					...(b.displayTargets ? { displayTargets: b.displayTargets } : {}),
 				});

@@ -5092,6 +5092,46 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   color: var(--void-fg-1);
 }
 
+/* ── 工具卡执行结果 footer（bash/shell 退出码/耗时/超时） ── */
+.ref-tool-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 8px;
+  border-top: 1px solid var(--void-border-soft);
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  line-height: 1.4;
+}
+
+.ref-tool-card-footer-status {
+  flex: none;
+  font-weight: 600;
+}
+
+.ref-tool-card-footer--success .ref-tool-card-footer-status {
+  color: var(--void-status-success);
+}
+
+.ref-tool-card-footer--error .ref-tool-card-footer-status {
+  color: var(--void-status-danger);
+}
+
+.ref-tool-card-footer--timedOut .ref-tool-card-footer-status {
+  color: var(--void-status-warning);
+}
+
+.ref-tool-card-footer-item {
+  flex: none;
+  color: var(--void-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-tool-card-footer-status--timeout {
+  color: var(--void-status-warning);
+}
+
 /* ── 设备调用投影卡（xd://<tool>，与 ref-tool-card 同一视觉语言） ── */
 .ref-xdev-card {
   margin: 4px 0;

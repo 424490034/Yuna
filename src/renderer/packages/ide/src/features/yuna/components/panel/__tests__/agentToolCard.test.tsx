@@ -72,3 +72,28 @@ it('失败卡收起后仍保留错误预览', () => {
 	expect(root.querySelector('.ref-tool-card-body')).toBeNull();
 	expect(root.querySelector('.ref-tool-card-error-preview')?.textContent).toBe('执行失败');
 });
+
+/** bash 执行结果 footer 展示状态、耗时与退出码 */
+it('bash 卡展示执行结果 footer', () => {
+	const { root } = renderCard(
+		makeSegment({ result: 'ok', success: true, exitCode: 0, durationMs: 1500 }),
+	);
+	const footer = root.querySelector('.ref-tool-card-footer');
+	expect(footer?.textContent).toContain('成功');
+	expect(footer?.textContent).toContain('耗时 1.5s');
+	expect(footer?.textContent).toContain('退出码 0');
+});
+
+/** 非 shell 工具不展示 footer */
+it('非 shell 工具不渲染 footer', () => {
+	const { root } = renderCard({
+		type: 'tool_call',
+		name: 'read_file',
+		args: { path: 'a.ts' },
+		result: 'ok',
+		success: true,
+		exitCode: 0,
+		durationMs: 1500,
+	});
+	expect(root.querySelector('.ref-tool-card-footer')).toBeNull();
+});

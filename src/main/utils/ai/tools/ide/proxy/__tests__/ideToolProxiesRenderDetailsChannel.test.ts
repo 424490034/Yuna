@@ -62,7 +62,7 @@ describe('IDE 代理 toModelOutput 渲染细节通道', () => {
     });
   });
 
-  it('无渲染细节时模型输出零变化且不登记', async () => {
+  it('bash exitCode=0：模型输出零变化但登记合法成功码细节', async () => {
     const output = {
       content: [{ type: 'text', text: 'ok' }],
       details: { exitCode: 0 },
@@ -75,7 +75,7 @@ describe('IDE 代理 toModelOutput 渲染细节通道', () => {
       output,
     });
     expect(modelOutput).toEqual({ type: 'text', value: 'ok' });
-    expect(takeToolRenderDetails('tc-none-channel-1')).toBeUndefined();
+    expect(takeToolRenderDetails('tc-none-channel-1')).toEqual({ exitCode: 0 });
   });
 
   it('tool_invoke 转发后缀：细节按外部 toolCallId 登记', async () => {

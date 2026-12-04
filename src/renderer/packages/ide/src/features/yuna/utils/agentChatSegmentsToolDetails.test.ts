@@ -200,6 +200,26 @@ describe('结构化 renderDetails 字段（新通道）', () => {
 		expectNoMarker(segments);
 	});
 
+	it('bash renderDetails footer 字段透传到 tool_call 卡', () => {
+		const segments = segmentAssistantContentUnified(
+			structuredPayloadWithDetails({
+				name: 'bash',
+				args: { command: 'pnpm test' },
+				result: 'ok',
+				success: true,
+				renderDetails: { exitCode: 0, durationMs: 1500 },
+			}),
+			{ t: defaultT },
+		);
+		const toolCall = segments.find(
+			(segment): segment is Extract<AssistantSegment, { type: 'tool_call' }> =>
+				segment.type === 'tool_call',
+		);
+		expect(toolCall).toMatchObject({ exitCode: 0, durationMs: 1500 });
+		expect(segments.some((segment) => segment.type === 'activity')).toBe(false);
+		expectNoMarker(segments);
+	});
+
 	it('无 renderDetails 且无旧尾注时零变化', () => {
 		const segments = segmentAssistantContentUnified(
 			structuredPayloadWithDetails({
