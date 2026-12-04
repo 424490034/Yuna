@@ -5,6 +5,20 @@ import { IdeAsyncJobManagerCore } from '../asyncJobManagerCore';
 const delay = (ms: number): Promise<void> =>
   new Promise((r) => setTimeout(r, ms));
 
+/** 轮询等待条件成立（超时抛错，避免用例无限挂起） */
+async function waitForCondition(
+  cond: () => boolean,
+  timeoutMs = 2000,
+): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error('等待条件超时');
+    }
+    await delay(5);
+  }
+}
+
 /** 构造管理器的快捷工厂（可覆盖投递 sink 与退避参数） */
 function createManager(
   overrides: Partial<{
@@ -636,6 +650,142 @@ describe('IdeAsyncJobManagerCore 门闸（watch/acknowledge/consume/resume/drop�
     expect(mgr.consumeJobResults([job!.id])).toBe(1);
     expect(mgr.isDeliverySuperseded(job!.id)).toBe(false);
     expect(delivered).toEqual([]);
+    void mgr.dispose();
+  });
+});
+
+describe('IdeAsyncJobManagerCore 投递状态与排空（drain）', () => {
+  it('有排队投递时 hasPendingDeliveries=true，排空后归零', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (info) => {
+        delivered.push(info.jobId);
+        await gate;
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'pending',
+      run: async () => 'P',
+    });
+    // info 等待结算进入在途投递（sink 被 gate 阻塞，队列仍保留条目）
+    await waitForCondition(() => mgr.isDeliveryPending(job!.id));
+    expect(mgr.hasPendingDeliveries()).toBe(true);
+    expect(mgr.getDeliveryState().pending).toBe(1);
+    expect(mgr.getDeliveryState().pendingDeliveries).toBe(true);
+
+    // info 释放 sink 后 drain 应观察到已完成排空
+    const drainPromise = mgr.drainDeliveries({ timeoutMs: 500 });
+    release();
+    const result = await drainPromise;
+    expect(result).toEqual({ drained: true, pendingJobIds: [], remaining: 0 });
+    expect(mgr.hasPendingDeliveries()).toBe(false);
+    expect(mgr.getDeliveryState().pending).toBe(0);
+    void mgr.dispose();
+  });
+
+  it('drainDeliveries 有界超时：投递未完成时按截止返回未完成状态', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const mgr = createManager({
+      onDeliver: async () => {
+        await gate;
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'blocked',
+      run: async () => 'B',
+    });
+    await waitForCondition(() => mgr.isDeliveryPending(job!.id));
+
+    const startedAt = Date.now();
+    const result = await mgr.drainDeliveries({ timeoutMs: 40 });
+    const elapsed = Date.now() - startedAt;
+    expect(result.drained).toBe(false);
+    expect(result.pendingJobIds).toEqual([job!.id]);
+    expect(result.remaining).toBe(1);
+    expect(elapsed).toBeGreaterThanOrEqual(30);
+    expect(elapsed).toBeLessThan(1000);
+    expect(mgr.hasPendingDeliveries()).toBe(true);
+
+    // info 释放后在途投递完成，队列归零（避免残留定时器干扰后续用例）
+    release();
+    expect((await mgr.drainDeliveries({ timeoutMs: 500 })).drained).toBe(true);
+    void mgr.dispose();
+  });
+
+  it('drainDeliveries 保持线程内 FIFO 排空顺序', async () => {
+    const delivered: string[] = [];
+    let releaseFirst: () => void = () => undefined;
+    let firstStarted = false;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const mgr = createManager({
+      onDeliver: async (info) => {
+        // info 首条投递阻塞，使第二条在同一线程排队等待，验证 FIFO
+        if (!firstStarted) {
+          firstStarted = true;
+          await gate;
+        }
+        delivered.push(info.jobId);
+      },
+    });
+    const j1 = mgr.register({ threadId: 't1', label: 'a', run: async () => 'A' });
+    const j2 = mgr.register({ threadId: 't1', label: 'b', run: async () => 'B' });
+    // info 两条均已结算入队：首条在途、第二条排队
+    await waitForCondition(() => mgr.getDeliveryState().pending >= 2);
+    expect(delivered).toEqual([]);
+
+    releaseFirst();
+    const result = await mgr.drainDeliveries({ timeoutMs: 500 });
+    expect(result.drained).toBe(true);
+    expect(delivered).toEqual([j1!.id, j2!.id]);
+    void mgr.dispose();
+  });
+
+  it('dispose 等待并排空已完成投递，不丢弃排队结果', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (_info, text) => {
+        await gate;
+        delivered.push(text);
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'done',
+      run: async () => 'DONE',
+    });
+    await waitForCondition(() => mgr.isDeliveryPending(job!.id));
+
+    // info dispose 期间有界等待排空：sink 释放后结果仍须送达
+    const disposePromise = mgr.dispose({ timeoutMs: 500 });
+    await delay(20);
+    release();
+    const settled = await disposePromise;
+    expect(settled).toBe(true);
+    expect(delivered).toEqual(['DONE']);
+  });
+
+  it('无待投递时 drainDeliveries 立即返回已排空', async () => {
+    const mgr = createManager();
+    const startedAt = Date.now();
+    const result = await mgr.drainDeliveries({ timeoutMs: 1000 });
+    const elapsed = Date.now() - startedAt;
+    expect(result).toEqual({ drained: true, pendingJobIds: [], remaining: 0 });
+    expect(elapsed).toBeLessThan(100);
     void mgr.dispose();
   });
 });
