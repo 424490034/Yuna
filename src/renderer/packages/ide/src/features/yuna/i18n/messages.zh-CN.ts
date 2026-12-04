@@ -6849,4 +6849,10 @@ export const messagesZhCN: Record<string, string> = {
   'agent.codeBlock.languageLabel': '代码语言',
   'agent.codeBlock.genericLanguage': '代码',
   'agent.codeBlock.tableScrollHint': '表格可横向滚动',
+
+  // 行为设置数值字段校验与恢复默认
+  'agentSettings.numericFieldInvalid': '请输入有效数字',
+  'agentSettings.numericFieldInteger': '请输入整数（{{min}}–{{max}}）',
+  'agentSettings.numericFieldRange': '超出允许范围（{{min}}–{{max}}）',
+  'agentSettings.numericFieldResetDefaultOf': '恢复默认值：{{field}}',
 };

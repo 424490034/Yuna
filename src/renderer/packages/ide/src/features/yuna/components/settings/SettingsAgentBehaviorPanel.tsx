@@ -14,6 +14,12 @@ import {
 	resolveMaxToolRoundsOptionValue,
 	withCurrentNumericOption,
 } from '../../utils/maxToolRoundsSetting';
+import {
+	AGENT_NUMERIC_FIELD_SPECS,
+	sanitizeAgentNumericFieldValue,
+} from '../../utils/agentNumericFieldValidation';
+import { AgentNumericInputField } from './AgentNumericSettingField';
+import { AgentNumericSelectField } from './AgentNumericSelectField';
 import { SettingsGitAutofetchCard } from './SettingsGitAutofetchCard';
 import { ScmSettingsSection } from './ScmSettingsSection';
 import { SettingsCostGateCard } from './SettingsCostGateCard';
@@ -75,8 +81,40 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 		toolPermissionRules: dedupeToolPermissionRules(value.toolPermissionRules ?? []),
 	};
 
+	/** 写入前清洗数值字段：非法值回退未设置态，禁止污染保存链路 */
 	const patch = (p: Partial<AgentCustomization>) => {
-		onChange({ ...v, ...p });
+		const next = { ...v, ...p };
+		onChange({
+			...next,
+			maxToolRounds: sanitizeAgentNumericFieldValue(
+				next.maxToolRounds,
+				AGENT_NUMERIC_FIELD_SPECS.maxToolRounds,
+			),
+			serviceRegistryLimit: sanitizeAgentNumericFieldValue(
+				next.serviceRegistryLimit,
+				AGENT_NUMERIC_FIELD_SPECS.serviceRegistryLimit,
+			),
+			roundHardTimeoutMs: sanitizeAgentNumericFieldValue(
+				next.roundHardTimeoutMs,
+				AGENT_NUMERIC_FIELD_SPECS.roundHardTimeoutMs,
+			),
+			toolApprovalIdleTimeoutMs: sanitizeAgentNumericFieldValue(
+				next.toolApprovalIdleTimeoutMs,
+				AGENT_NUMERIC_FIELD_SPECS.toolApprovalIdleTimeoutMs,
+			),
+			askTimeoutSeconds: sanitizeAgentNumericFieldValue(
+				next.askTimeoutSeconds,
+				AGENT_NUMERIC_FIELD_SPECS.askTimeoutSeconds,
+			),
+			workpoolMaxConcurrency: sanitizeAgentNumericFieldValue(
+				next.workpoolMaxConcurrency,
+				AGENT_NUMERIC_FIELD_SPECS.workpoolMaxConcurrency,
+			),
+			providerMaxConcurrency: sanitizeAgentNumericFieldValue(
+				next.providerMaxConcurrency,
+				AGENT_NUMERIC_FIELD_SPECS.providerMaxConcurrency,
+			),
+		});
 	};
 
 	const toolRuleBehaviorOptions = useMemo(
@@ -227,12 +265,6 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 				current: v.maxToolRounds,
 			}),
 		[t, v.maxToolRounds]
-	);
-
-	/** maxToolRounds 当前值映射选择器 value（0=不限制；未设置/负数/非法值回落 default） */
-	const maxToolRoundsValue = useMemo(
-		() => resolveMaxToolRoundsOptionValue(v.maxToolRounds),
-		[v.maxToolRounds]
 	);
 
 	/** 模型回退候选选项（模型名 + 提供商展示；沿用角色模型面板范式） */
@@ -409,19 +441,16 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
-					<span>{t('agentSettings.serviceRegistryLimitLabel')}</span>
-					<input
-						type="number"
-						min={1}
-						max={64}
-						value={v.serviceRegistryLimit ?? 16}
-						onChange={(event) => patch({ serviceRegistryLimit: Number(event.target.value) || 16 })}
-					/>
-					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
-						{t('agentSettings.serviceRegistryLimitDesc')}
-					</p>
-				</label>
+				<AgentNumericInputField
+					label={t('agentSettings.serviceRegistryLimitLabel')}
+					description={t('agentSettings.serviceRegistryLimitDesc')}
+					spec={AGENT_NUMERIC_FIELD_SPECS.serviceRegistryLimit}
+					value={v.serviceRegistryLimit}
+					onCommit={(next) => patch({ serviceRegistryLimit: next })}
+					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
+					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
+					descriptionPlacement="after"
+				/>
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.xdevToolsTitle')}</div>
@@ -508,44 +537,38 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					/>
 				</div>
 				{/* info 单轮硬超时：整轮墙钟末级兜底（缺省 1h，0=不限制）；长任务被中途掐断时可放宽或关闭 */}
-				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
-					<span>{t('agentSettings.roundHardTimeoutLabel')}</span>
-					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
-						{t('agentSettings.roundHardTimeoutDesc')}
-					</p>
-					<VoidSelect
-						ariaLabel={t('agentSettings.roundHardTimeoutLabel')}
-						value={String(v.roundHardTimeoutMs ?? DEFAULT_ROUND_HARD_TIMEOUT_OPTION)}
-						onChange={(next) => patch({ roundHardTimeoutMs: Number(next) })}
-						options={roundHardTimeoutOptions}
-					/>
-				</label>
+				<AgentNumericSelectField
+					label={t('agentSettings.roundHardTimeoutLabel')}
+					description={t('agentSettings.roundHardTimeoutDesc')}
+					spec={AGENT_NUMERIC_FIELD_SPECS.roundHardTimeoutMs}
+					value={v.roundHardTimeoutMs}
+					options={roundHardTimeoutOptions}
+					onCommit={(next) => patch({ roundHardTimeoutMs: next })}
+					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
+					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
+				/>
 				{/* info 工具审批空闲超时：审批卡长时间无操作时自动拒绝（缺省关闭） */}
-				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
-					<span>{t('agentSettings.toolApprovalIdleTimeoutLabel')}</span>
-					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
-						{t('agentSettings.toolApprovalIdleTimeoutDesc')}
-					</p>
-					<VoidSelect
-						ariaLabel={t('agentSettings.toolApprovalIdleTimeoutLabel')}
-						value={String(v.toolApprovalIdleTimeoutMs ?? 0)}
-						onChange={(next) => patch({ toolApprovalIdleTimeoutMs: Number(next) })}
-						options={toolApprovalIdleTimeoutOptions}
-					/>
-				</label>
+				<AgentNumericSelectField
+					label={t('agentSettings.toolApprovalIdleTimeoutLabel')}
+					description={t('agentSettings.toolApprovalIdleTimeoutDesc')}
+					spec={AGENT_NUMERIC_FIELD_SPECS.toolApprovalIdleTimeoutMs}
+					value={v.toolApprovalIdleTimeoutMs}
+					options={toolApprovalIdleTimeoutOptions}
+					onCommit={(next) => patch({ toolApprovalIdleTimeoutMs: next })}
+					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
+					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
+				/>
 				{/* info ask 表单超时：非计划模式超时按预选值提交；默认关闭 */}
-				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
-					<span>{t('agentSettings.askTimeoutLabel')}</span>
-					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
-						{t('agentSettings.askTimeoutDesc')}
-					</p>
-					<VoidSelect
-						ariaLabel={t('agentSettings.askTimeoutLabel')}
-						value={String(v.askTimeoutSeconds ?? 0)}
-						onChange={(next) => patch({ askTimeoutSeconds: Number(next) })}
-						options={askTimeoutOptions}
-					/>
-				</label>
+				<AgentNumericSelectField
+					label={t('agentSettings.askTimeoutLabel')}
+					description={t('agentSettings.askTimeoutDesc')}
+					spec={AGENT_NUMERIC_FIELD_SPECS.askTimeoutSeconds}
+					value={v.askTimeoutSeconds}
+					options={askTimeoutOptions}
+					onCommit={(next) => patch({ askTimeoutSeconds: next })}
+					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
+					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
+				/>
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.askNotifyLabel')}</div>
@@ -577,59 +600,56 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					</button>
 				</div>
 				{/* info 单轮最大工具步数：0=不限制（Infinity），未设置=默认 50；长任务被步数上限收口时可放宽 */}
-				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
-					<span>{t('agentSettings.maxToolRoundsLabel')}</span>
-					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
-						{t('agentSettings.maxToolRoundsDesc')}
-					</p>
-					<VoidSelect
-						ariaLabel={t('agentSettings.maxToolRoundsLabel')}
-						value={maxToolRoundsValue}
-						onChange={(next) => patch({ maxToolRounds: parseMaxToolRoundsOptionValue(next) })}
-						options={maxToolRoundsOptions}
-					/>
-				</label>
+				<AgentNumericSelectField
+					label={t('agentSettings.maxToolRoundsLabel')}
+					description={t('agentSettings.maxToolRoundsDesc')}
+					spec={AGENT_NUMERIC_FIELD_SPECS.maxToolRounds}
+					value={v.maxToolRounds}
+					options={maxToolRoundsOptions}
+					onCommit={(next) => patch({ maxToolRounds: next })}
+					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
+					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
+					resetToUnset
+					resolveOptionValue={resolveMaxToolRoundsOptionValue}
+					parseOptionValue={parseMaxToolRoundsOptionValue}
+				/>
 				{/* info workpool 并发上限：keep-alive 子代理池的 worker 并发数（默认 4） */}
-				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
-					<span>{t('agentSettings.workpoolConcurrencyLabel')}</span>
-					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
-						{t('agentSettings.workpoolConcurrencyDesc')}
-					</p>
-					<VoidSelect
-						ariaLabel={t('agentSettings.workpoolConcurrencyLabel')}
-						value={String(v.workpoolMaxConcurrency ?? 4)}
-						onChange={(next) => patch({ workpoolMaxConcurrency: Number(next) })}
-						options={[
-							{ value: '1', label: '1' },
-							{ value: '2', label: '2' },
-							{ value: '3', label: '3' },
-							{ value: '4', label: '4' },
-							{ value: '6', label: '6' },
-							{ value: '8', label: '8' },
-						]}
-					/>
-				</label>
+				<AgentNumericSelectField
+					label={t('agentSettings.workpoolConcurrencyLabel')}
+					description={t('agentSettings.workpoolConcurrencyDesc')}
+					spec={AGENT_NUMERIC_FIELD_SPECS.workpoolMaxConcurrency}
+					value={v.workpoolMaxConcurrency}
+					options={[
+						{ value: '1', label: '1' },
+						{ value: '2', label: '2' },
+						{ value: '3', label: '3' },
+						{ value: '4', label: '4' },
+						{ value: '6', label: '6' },
+						{ value: '8', label: '8' },
+					]}
+					onCommit={(next) => patch({ workpoolMaxConcurrency: next })}
+					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
+					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
+				/>
 				{/* info provider 并发上限：同一 provider 在途请求数（0=不限；环境变量优先） */}
-				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
-					<span>{t('agentSettings.providerConcurrencyLabel')}</span>
-					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
-						{t('agentSettings.providerConcurrencyDesc')}
-					</p>
-					<VoidSelect
-						ariaLabel={t('agentSettings.providerConcurrencyLabel')}
-						value={String(v.providerMaxConcurrency ?? 4)}
-						onChange={(next) => patch({ providerMaxConcurrency: Number(next) })}
-						options={[
-							{ value: '0', label: t('agentSettings.providerConcurrencyUnlimited') },
-							{ value: '1', label: '1' },
-							{ value: '2', label: '2' },
-							{ value: '3', label: '3' },
-							{ value: '4', label: '4' },
-							{ value: '6', label: '6' },
-							{ value: '8', label: '8' },
-						]}
-					/>
-				</label>
+				<AgentNumericSelectField
+					label={t('agentSettings.providerConcurrencyLabel')}
+					description={t('agentSettings.providerConcurrencyDesc')}
+					spec={AGENT_NUMERIC_FIELD_SPECS.providerMaxConcurrency}
+					value={v.providerMaxConcurrency}
+					options={[
+						{ value: '0', label: t('agentSettings.providerConcurrencyUnlimited') },
+						{ value: '1', label: '1' },
+						{ value: '2', label: '2' },
+						{ value: '3', label: '3' },
+						{ value: '4', label: '4' },
+						{ value: '6', label: '6' },
+						{ value: '8', label: '8' },
+					]}
+					onCommit={(next) => patch({ providerMaxConcurrency: next })}
+					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
+					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
+				/>
 				{/* info 重启后台子代理复活策略：默认丢弃，resume 时按转录冷恢复（隐式模型调用） */}
 				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.backgroundTaskReviveLabel')}</span>
