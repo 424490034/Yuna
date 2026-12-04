@@ -11,6 +11,7 @@ import {
   buildPdfTextValue,
   DEFAULT_PDF_LIMITS,
   normalizePdfPageItems,
+  normalizePdfPageLines,
   PDF_MAX_FILE_BYTES,
   type PdfExtractionLimits,
   type PdfPageText,
@@ -91,7 +92,12 @@ export async function extractPdfText(input: {
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
-      pages.push({ pageNumber, text: normalizePdfPageItems(content.items) });
+      // 同时保留单行文本（兼容旧链路）与视觉行（供 Markdown 结构识别）
+      pages.push({
+        pageNumber,
+        text: normalizePdfPageItems(content.items),
+        lines: normalizePdfPageLines(content.items),
+      });
     }
     const value = buildPdfTextValue({
       pages,
