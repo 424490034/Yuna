@@ -833,6 +833,8 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:readResource',
   'mcp:reauthServer',
   'mcp:unauthorizeServer',
+  'mcp:getBuiltinSettings',
+  'mcp:setBuiltinSettings',
 ]);
 
 /** IDE 专属 MCP 通道集合（转发宿主 /ide/mcp/rpc，仅操作 ide. 前缀临时 server） */
@@ -1168,6 +1170,23 @@ const invokeIdeMcp = async (
       status: String(data.status ?? (data.ok === true ? 'connected' : 'error')),
       error: typeof data.error === 'string' ? data.error : undefined,
     };
+  }
+  // info 模型自主安装设置读取：宿主返回 {data: settings}，映射为 {ok, settings}
+  if (channel === 'mcp:getBuiltinSettings') {
+    const resp = await postNodeServer('/mcp/get-builtin-settings', {});
+    if (!resp) {
+      return null;
+    }
+    return { ok: true, settings: (resp.data ?? {}) as HostMcpRecord };
+  }
+  // info 模型自主安装设置更新：载荷平铺为 {settings}，成功后回传服务端归一结果
+  if (channel === 'mcp:setBuiltinSettings') {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const resp = await postNodeServer('/mcp/set-builtin-settings', { settings: payload });
+    if (!resp) {
+      return null;
+    }
+    return { ok: true, settings: (resp.data ?? payload) as HostMcpRecord };
   }
   return null;
 };
@@ -2933,6 +2952,10 @@ const invokeHandler = async (
     case channel === 'mcp:saveServer':
       // info 浏览器 mock：保存仅更新本地状态（getServers 恒空，保存无宿主真源），诚实失败
       return { ok: false, error: 'mock 环境不支持保存 MCP 配置' };
+    case channel === 'mcp:getBuiltinSettings':
+    case channel === 'mcp:setBuiltinSettings':
+      // info 浏览器 mock：无宿主设置存储，自主安装设置读写诚实失败
+      return { ok: false, error: 'mock 环境不支持 MCP 自主安装设置' };
     case channel === 'feishu:getCallbackUrls':
       return { urls: [] };
     case channel === 'feishu:runOauth':

@@ -50,6 +50,24 @@ export type McpServerConfig = {
 	isActive?: boolean;
 };
 
+/** MCP 自主安装免审批白名单 */
+export type McpAdminAutonomyWhitelist = {
+	/** 免审批安装的包名（支持带版本后缀） */
+	packages: string[];
+	/** 免审批接入的远程地址（精确匹配或路径前缀） */
+	urls: string[];
+	/** 免审批执行的 stdio 命令（仅包管理器命令生效） */
+	commands: string[];
+};
+
+/** MCP 自主安装设置（默认关闭，仅白名单命中免审批） */
+export type McpAdminBuiltinSettings = {
+	/** 是否开启全自主安装档 */
+	enabled: boolean;
+	/** 免审批白名单 */
+	whitelist: McpAdminAutonomyWhitelist;
+};
+
 /** MCP 工具定义（来自 server） */
 export type McpToolDef = {
 	name: string;

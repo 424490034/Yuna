@@ -16,6 +16,7 @@ import {
 	type McpServerSection,
 } from './mcpServerMeta';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
+import { SettingsMcpAutonomyCard } from './SettingsMcpAutonomyCard';
 import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
 import { McpServerAuthActions } from './McpServerAuthActions';
 import { McpServerMetricsBadges } from './McpServerMetricsBadges';
@@ -1261,6 +1262,9 @@ export function SettingsMcpPanel({
 					/>
 				</div>
 			</div>
+
+			{/* 模型自主安装设置卡：总开关 + 包名/URL/命令白名单 */}
+			<SettingsMcpAutonomyCard shell={shell} />
 
 			<div className="ref-settings-mcp-toolbar">
 				<button type="button" className="ref-settings-mcp-add" onClick={startNew}>

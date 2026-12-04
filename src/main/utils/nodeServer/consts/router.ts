@@ -1024,6 +1024,9 @@ export enum NodeIPCServerUrl {
   McpBuiltinUpdateSetting = '/mcp/builtin-update-setting',
   // info 按需内置 server 启用/停用
   McpBuiltinSetEnabled = '/mcp/builtin-set-enabled',
+  // info 模型自主安装设置读取/更新
+  McpGetBuiltinSettings = '/mcp/get-builtin-settings',
+  McpSetBuiltinSettings = '/mcp/set-builtin-settings',
   McpRetry = '/mcp/retry',
   McpRestart = '/mcp/restart',
   McpTrustServer = '/mcp/trust-server',
