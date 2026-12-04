@@ -33,8 +33,10 @@ export interface PluginSlotRegistration {
   slotId: string;
   /** 插件 id（卸载时按此回收） */
   pluginId: string;
-  /** 排序优先级（数值越小越靠前，缺省 100） */
+  /** 排序优先级（数值越小越靠前；官方语义缺省 0） */
   priority?: number;
+  /** 次级排序（官方 list/hoc 语义：同 priority 内按 order 升序） */
+  order?: number;
   /** 插件提供的渲染组件（由插件客户端模块导出） */
   renderer: (context: PluginSlotContext) => unknown;
   /** 槽位附加元数据（sidebar.right.tab 的标签标题/图标等宿主装饰用） */
@@ -119,13 +121,18 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
     }
   };
 
-  /** 按优先级与注册序排序 */
+  /** 按优先级与次级排序稳定排序（官方语义：priority 升序，list/hoc 同级按 order，末位注册序） */
   const sortEntries = (entries: readonly SlotEntry[]): SlotEntry[] =>
     [...entries].sort((a, b) => {
       const pa = a.registration.priority ?? DEFAULT_PRIORITY;
       const pb = b.registration.priority ?? DEFAULT_PRIORITY;
       if (pa !== pb) {
         return pa - pb;
+      }
+      const oa = a.registration.order ?? 0;
+      const ob = b.registration.order ?? 0;
+      if (oa !== ob) {
+        return oa - ob;
       }
       return a.seq - b.seq;
     });

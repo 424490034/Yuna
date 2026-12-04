@@ -158,6 +158,45 @@ describe('ctx.slots 桥', () => {
     expect(element?.props?.threadId).toBe('thread-9');
     expect(typeof element?.props?.t).toBe('function');
   });
+
+  it('官方排序语义：priority 缺省 0，order 为同优先级次级排序', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    // info 无 priority/order 的注册按官方缺省 priority=0（先于显式更高 priority 渲染）
+    slots.register({ name: 'conversation.composer.dock' }, () => null);
+    slots.register({ name: 'conversation.composer.dock', order: 5 }, () => null);
+    slots.register({ name: 'conversation.composer.dock', order: 2 }, () => null);
+    slots.register({ name: 'conversation.composer.dock', priority: 3 }, () => null);
+    const list = pluginSlotRegistry.list('chat.composer.above');
+    expect(list.map((entry) => entry.priority)).toEqual([0, 0, 0, 3]);
+    expect(list.map((entry) => entry.order)).toEqual([0, 2, 5, 0]);
+  });
+
+  it('chain 选举语义：select 弃权不注册，当选正常注册', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    // info select 返回 null → 弃权（官方 chain 语义：本帧未当选）
+    slots.register({ name: 'conversation.composer.dock', select: () => null }, () => null);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
+    // info select 返回非空 → 当选并注册
+    slots.register({ name: 'conversation.composer.dock', select: () => ({ elected: true }) }, () => null);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+
+  it('同 cell 重复注册软告警（官方为冲突抛错；宿主崩溃隔离降级为告警）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
+    slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
+    // info 同 priority+order 重复 → 告警一次
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0]?.[0]).toContain('已有注册');
+    // info 不同 priority 是官方允许的遮蔽（不告警）
+    slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 2 }, () => null);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
 });
 
 describe('ctx.locale 桥', () => {

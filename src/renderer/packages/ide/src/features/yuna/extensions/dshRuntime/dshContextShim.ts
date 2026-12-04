@@ -276,14 +276,43 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           unsupported.push(slotName);
           return () => undefined;
         }
+        // info chain 选举语义（官方 SlotCore）：select 非空当选，空弃权（不注册不渲染）。
+        //      官方 select 携带注入依赖并在依赖变化时重选；宿主无依赖解析面，取注册期一次选举
+        if (typeof descriptor.select === 'function') {
+          let elected: unknown;
+          try {
+            elected = (descriptor.select as () => unknown)();
+          } catch {
+            elected = undefined;
+          }
+          if (elected === undefined || elected === null) {
+            return () => undefined;
+          }
+        }
+        // info 官方同 cell 重复注册会抛错（same id+priority）；宿主以软告警替代抛错（崩溃隔离）
+        const nextPriority = typeof descriptor.priority === 'number' ? descriptor.priority : 0;
+        const nextOrder = typeof descriptor.order === 'number' ? descriptor.order : 0;
+        const duplicate = pluginSlotRegistry
+          .list(mapped)
+          .some(
+            (entry) =>
+              entry.pluginId === pluginId
+              && (entry.priority ?? 0) === nextPriority
+              && (entry.order ?? 0) === nextOrder,
+          );
+        if (duplicate) {
+          console.warn(
+            `[dsh-slots] 插件 ${pluginId} 在槽位 ${mapped} 的 priority=${nextPriority}/order=${nextOrder} 已有注册（官方语义为冲突；本次以新注册遮蔽旧注册）`,
+          );
+        }
         const metaTitle = resolveMetaTitle(descriptor);
         const metaIcon = resolveMetaIcon(descriptor);
+        // info 排序语义对齐官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
         const registration: PluginSlotRegistration = {
           slotId: mapped,
           pluginId,
-          ...(typeof (descriptor.priority ?? descriptor.order) === 'number'
-            ? { priority: (descriptor.priority ?? descriptor.order) as number }
-            : {}),
+          priority: nextPriority,
+          order: nextOrder,
           ...(metaTitle || metaIcon ? { meta: { ...(metaTitle ? { title: metaTitle } : {}), ...(metaIcon ? { icon: metaIcon } : {}) } } : {}),
           renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
         };
