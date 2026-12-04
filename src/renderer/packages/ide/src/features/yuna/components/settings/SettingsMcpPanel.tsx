@@ -18,6 +18,7 @@ import {
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
 import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
 import { McpServerAuthActions } from './McpServerAuthActions';
+import { McpServerMetricsBadges } from './McpServerMetricsBadges';
 import { VoidSelect } from '../common/VoidSelect';
 import type { McpServerConfig, McpServerStatus, McpServerTemplate } from '../../types/mcpTypes';
 import { MCP_SERVER_TEMPLATES } from '../../types/mcpTypes';
@@ -702,6 +703,7 @@ function McpServerRow({
 						<IconPlug />
 						<span>{config.transport}</span>
 					</span>
+					<McpServerMetricsBadges metrics={status?.toolMetrics} />
 					<StatusBadge status={currentStatus} error={status?.error} />
 				</div>
 				<div className="ref-mcp-server-actions">

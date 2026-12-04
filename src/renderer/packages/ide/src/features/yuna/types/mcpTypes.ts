@@ -76,6 +76,24 @@ export type McpPromptDef = {
 	arguments?: Array<{ name: string; description?: string; required?: boolean }>;
 };
 
+/** MCP 工具调用指标（宿主下发的脱敏聚合数据） */
+export type McpToolCallMetrics = {
+	/** 成功调用次数 */
+	successCount: number;
+	/** 失败调用次数 */
+	failureCount: number;
+	/** 已完成调用总次数 */
+	totalCount: number;
+	/** 最近一次调用耗时（毫秒） */
+	lastDurationMs?: number;
+	/** 平均调用耗时（毫秒） */
+	averageDurationMs?: number;
+	/** 最近一次失败错误（已脱敏、限长） */
+	lastError?: string;
+	/** 最近一次失败时间戳 */
+	lastErrorAt?: number;
+};
+
 /** MCP Server 状态 */
 export type McpServerStatus = {
 	id: string;
@@ -86,6 +104,8 @@ export type McpServerStatus = {
 	prompts: McpPromptDef[];
 	/** 最后连接时间 */
 	lastConnected?: number;
+	/** 工具调用指标（无调用数据时不出现，保持旧字段兼容） */
+	toolMetrics?: McpToolCallMetrics;
 };
 
 /** MCP 工具调用结果 */

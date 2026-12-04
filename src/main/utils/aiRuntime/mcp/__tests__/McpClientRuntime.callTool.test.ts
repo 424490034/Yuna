@@ -41,7 +41,7 @@ import { McpClientRuntime } from '../McpClientRuntime';
 import { MCP_INTENT_FIELD } from '../mcpToolBridgeCore';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Progress } from '@modelcontextprotocol/sdk/types.js';
-import type { McpCallToolResponse, McpContentPart, McpTool } from '../types';
+import type { McpCallToolResponse, McpContentPart, McpStatusEvent, McpTool } from '../types';
 
 // info mock client 类型(运行时只需 callTool 方法)
 interface MockClient {
@@ -529,5 +529,73 @@ describe('McpCallToolResponse 类型完整性', () => {
     expect(result.content).toHaveLength(1);
     expect(result.structuredContent).toEqual(structured);
     expect(result.isError).toBe(false);
+  });
+});
+
+// info 工具调用指标：成功/失败计数、耗时与脱敏错误写入运行时状态
+describe('callTool 工具调用指标', () => {
+  // info 测试用例 1: 成功调用更新成功计数与耗时，并通过状态事件下发
+  it('成功调用更新 successCount/lastDurationMs 并推送状态事件', async () => {
+    const mockClient = makeMockClient();
+    injectManagedServer('srv-metrics-1', { client: mockClient });
+    const events: McpStatusEvent[] = [];
+    const off = McpClientRuntime.onStatusChanged((event) => events.push(event));
+
+    try {
+      await McpClientRuntime.callTool('srv-metrics-1', 'task', {});
+    } finally {
+      off();
+    }
+
+    const info = McpClientRuntime.getRuntimeInfo('srv-metrics-1');
+    expect(info.toolMetrics).toMatchObject({
+      successCount: 1,
+      failureCount: 0,
+      totalCount: 1,
+    });
+    expect(typeof info.toolMetrics?.lastDurationMs).toBe('number');
+    expect(info.toolMetrics?.lastDurationMs).toBeGreaterThanOrEqual(0);
+    const metricsEvent = events.find((event) => event.toolMetrics);
+    expect(metricsEvent?.toolMetrics?.successCount).toBe(1);
+  });
+
+  // info 测试用例 2: 抛错调用更新失败计数并脱敏最近错误
+  it('抛错调用更新 failureCount 且最近错误不携带凭证', async () => {
+    const failingClient: MockClient = {
+      callTool: jest.fn().mockRejectedValue(new Error('request failed token=super-secret')),
+    };
+    injectManagedServer('srv-metrics-2', { client: failingClient });
+
+    await expect(McpClientRuntime.callTool('srv-metrics-2', 'task', {})).rejects.toThrow();
+
+    const info = McpClientRuntime.getRuntimeInfo('srv-metrics-2');
+    expect(info.toolMetrics).toMatchObject({
+      successCount: 0,
+      failureCount: 1,
+      totalCount: 1,
+    });
+    expect(info.toolMetrics?.lastError).toContain('[redacted]');
+    expect(info.toolMetrics?.lastError).not.toContain('super-secret');
+  });
+
+  // info 测试用例 3: isError 结果按失败计量，错误文本同样脱敏
+  it('isError 结果按失败计数并提取脱敏错误文本', async () => {
+    const mockClient = makeMockClient({
+      content: [{ type: 'text', text: 'token=super-secret rejected' }],
+      isError: true,
+    });
+    injectManagedServer('srv-metrics-3', { client: mockClient });
+
+    const result = await McpClientRuntime.callTool('srv-metrics-3', 'task', {});
+
+    expect(result.isError).toBe(true);
+    const info = McpClientRuntime.getRuntimeInfo('srv-metrics-3');
+    expect(info.toolMetrics).toMatchObject({
+      successCount: 0,
+      failureCount: 1,
+      totalCount: 1,
+    });
+    expect(info.toolMetrics?.lastError).toContain('[redacted]');
+    expect(info.toolMetrics?.lastError).not.toContain('super-secret');
   });
 });

@@ -46896,6 +46896,20 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   border-color: var(--void-border);
 }
 
+/* 调用指标徽标：延迟与错误计数使用等宽数字，无数据时保持中性色占位 */
+.ref-mcp-server-badge--latency,
+.ref-mcp-server-badge--errors {
+  color: var(--void-fg-3);
+  background: color-mix(in srgb, var(--void-fg-0) 4%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 调用指标徽标：出现失败时切换危险色语义 */
+.ref-mcp-server-badge--errors-active {
+  color: var(--void-status-error);
+  background: var(--void-status-error-soft);
+}
+
 /* 冲突详情块：展开后列出同名条目与可操作入口 */
 .ref-mcp-server-conflict {
   border-top: 1px solid var(--void-border-soft);

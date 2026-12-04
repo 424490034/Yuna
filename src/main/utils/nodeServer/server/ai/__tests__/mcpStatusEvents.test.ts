@@ -101,6 +101,24 @@ describe('buildStatusSnapshot 全量快照', () => {
     expect(b).toMatchObject({ state: 'error', error: '连接失败' });
     // info 无错误的 server 不携带 error 字段
     expect(a && 'error' in a).toBe(false);
+    // info 旧运行时缺失 toolMetrics 时快照不携带该字段（旧状态兼容）
+    expect(a && 'toolMetrics' in a).toBe(false);
+  });
+
+  it('运行时携带 toolMetrics 时快照原样透传指标', () => {
+    const toolMetrics = {
+      successCount: 2,
+      failureCount: 1,
+      totalCount: 3,
+      lastDurationMs: 120,
+      averageDurationMs: 90,
+      lastError: 'boom',
+      lastErrorAt: 1700000000000,
+    };
+    runtimeSnapshot = { 'srv-a': { status: 'connected', toolCount: 2, toolMetrics } };
+    const snapshot = buildStatusSnapshot();
+    const a = snapshot.servers.find((s) => s.serverId === 'srv-a');
+    expect(a?.toolMetrics).toEqual(toolMetrics);
   });
 
   it('空运行时产出空快照', () => {

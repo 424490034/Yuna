@@ -8,7 +8,7 @@
  * 缺口登记：宿主侧 shadowed/suppressed 冲突明细当前未下发到渲染层，此处以跨分区
  * 同名聚合作为可得冲突信号；后端补字段后可在此扩展为精确冲突来源。
  */
-import type { McpServerConfig } from '../../types/mcpTypes';
+import type { McpServerConfig, McpToolCallMetrics } from '../../types/mcpTypes';
 
 /** 展示来源类别 */
 export type McpSourceKind =
@@ -161,4 +161,22 @@ export function collectMcpConflicts(inputs: readonly McpConflictInput[]): Map<st
 		}
 	}
 	return result;
+}
+
+/** 是否具备真实调用指标（无调用数据时渲染占位，不伪造 0） */
+export function hasMcpToolCalls(
+	metrics: McpToolCallMetrics | undefined,
+): metrics is McpToolCallMetrics {
+	return !!metrics && metrics.totalCount > 0;
+}
+
+/** 延迟格式化：不足 1 秒展示整数毫秒，否则展示一位小数秒 */
+export function formatMcpLatencyMs(durationMs: number | undefined): string | null {
+	if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) {
+		return null;
+	}
+	if (durationMs >= 1000) {
+		return `${(durationMs / 1000).toFixed(1)}s`;
+	}
+	return `${Math.round(durationMs)}ms`;
 }
