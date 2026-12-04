@@ -4,6 +4,7 @@
  */
 import { defaultT, type TFunction } from '../../../i18n';
 import type {
+	CollabFollowUpFrame,
 	CollabFrameScope,
 	CollabHostFrame,
 	CollabMessageBlock,
@@ -46,7 +47,14 @@ export interface CollabStreamState {
 	endedReason: string | null;
 	/** 最近错误 */
 	error: { code: string; message: string } | null;
+	/** 是否已收到 v3 写权限确认（不保存令牌本身） */
+	writeAccessGranted: boolean;
+	/** 已收到的 v3 追问（按到达顺序，不含令牌） */
+	followUps: CollabFollowUpFrame[];
 }
+
+/** 追问缓存上限，超出后丢弃最早项 */
+const MAX_FOLLOW_UP_CACHE = 128;
 
 /** 消息展示分段 */
 export type CollabMessageSegment =
@@ -90,6 +98,8 @@ export function createCollabStreamState(): CollabStreamState {
 		snapshotPending: false,
 		endedReason: null,
 		error: null,
+		writeAccessGranted: false,
+		followUps: [],
 	};
 }
 
@@ -100,6 +110,7 @@ function cloneState(state: CollabStreamState): CollabStreamState {
 		entries: [...state.entries],
 		pending: new Map(state.pending),
 		chunks: new Map(state.chunks),
+		followUps: [...state.followUps],
 	};
 }
 
@@ -226,9 +237,30 @@ function applySnapshotChunk(state: CollabStreamState, frame: Extract<CollabHostF
 	drainPending(state);
 }
 
+/** 记录一条 v3 追问：按标识去重并保持到达顺序 */
+function recordFollowUp(state: CollabStreamState, frame: CollabFollowUpFrame): void {
+	if (state.followUps.some(item => item.followUpId === frame.followUpId)) {
+		return;
+	}
+	state.followUps.push(frame);
+	if (state.followUps.length > MAX_FOLLOW_UP_CACHE) {
+		state.followUps.shift();
+	}
+}
+
 /** 应用一帧并返回新状态 */
 export function applyCollabFrame(current: CollabStreamState, frame: CollabHostFrame): CollabStreamState {
 	const state = cloneState(current);
+	// info v3 写令牌只标记写权限，绝不把令牌写入流状态
+	if (frame.t === 'write-token') {
+		state.writeAccessGranted = true;
+		return state;
+	}
+	// info v3 追问单独缓存，避免被当作未知帧静默丢弃
+	if (frame.t === 'follow-up') {
+		recordFollowUp(state, frame);
+		return state;
+	}
 	if (frame.t === 'welcome') {
 		state.roomId = frame.roomId;
 		state.sessionId = frame.sessionId;

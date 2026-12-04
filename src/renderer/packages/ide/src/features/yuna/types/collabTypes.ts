@@ -101,8 +101,34 @@ interface CollabFrameBase {
 	seq: number;
 }
 
-/** host 下行帧联合 */
+/** v3 写令牌帧（令牌只在主进程比较，渲染层不落库） */
+export interface CollabWriteTokenFrame extends CollabFrameBase {
+	/** 写令牌帧 */
+	t: 'write-token';
+	/** 写令牌（渲染层只读，不写入状态） */
+	token: string;
+}
+
+/** v3 追问帧（guest 请求宿主在后续轮追加一次追问） */
+export interface CollabFollowUpFrame extends CollabFrameBase {
+	/** 追问帧 */
+	t: 'follow-up';
+	/** 追问唯一标识 */
+	followUpId: string;
+	/** 追问内容 */
+	text: string;
+	/** 创建时间 */
+	createdAt: number;
+	/** 过期时间（0 表示不过期） */
+	expiresAt: number;
+}
+
+/** v3 专属帧 */
+export type CollabV3Frame = CollabWriteTokenFrame | CollabFollowUpFrame;
+
+/** host 下行帧联合（与主进程一致，包含 v3 专属帧） */
 export type CollabHostFrame =
+	| CollabV3Frame
 	| (CollabFrameBase & {
 			t: 'welcome';
 			roomId: string;
@@ -155,6 +181,8 @@ export interface CollabRpcBody {
 	relayUrl?: string;
 	/** relay 令牌 */
 	relayToken?: string;
+	/** 期望写令牌（仅内存持有，不落盘） */
+	writeToken?: string;
 }
 
 /** 协作 RPC 响应 */
