@@ -335,11 +335,13 @@ interface SettingsPageContentProps {
 	shell: SettingsPageProps['shell'];
 	/** 工作区是否打开 */
 	workspaceOpen: boolean;
+	/** 全量保存是否进行中 */
+	isPersistingSettings?: boolean;
 }
 
 /** 设置页壳层内容：只接收结构性 props，设置域字段变化不重渲染本层与导航 */
 export const SettingsPageContent = memo(function SettingsPageContent(props: SettingsPageContentProps) {
-	const { onClose, initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen } = props;
+	const { onClose, initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen, isPersistingSettings } = props;
 	const { t } = useI18n();
 	const navItems = useMemo(() => navItemsForT(t), [t]);
 	// info 旧导航 id 经重定向映射解析为一级导航 + 聚合面板初始 tab
@@ -442,6 +444,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								event.stopPropagation();
 								onClose();
 							}}
+							disabled={isPersistingSettings === true}
 							aria-label={t('common.back')}
 							title={t('common.back')}
 						>
@@ -492,6 +495,12 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 									<div className="ref-settings-nav-loading" role="status" aria-live="polite">
 										<span className="ref-settings-nav-loading-spinner" aria-hidden />
 										<span>{t('common.loading')}</span>
+									</div>
+								) : null}
+								{isPersistingSettings ? (
+									<div className="ref-settings-save-status" role="status" aria-live="polite">
+										<span className="ref-settings-save-status-spinner" aria-hidden />
+										<span>{t('settings.persistence.saving')}</span>
 									</div>
 								) : null}
 							</div>

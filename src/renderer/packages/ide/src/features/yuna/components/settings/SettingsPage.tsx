@@ -32,7 +32,7 @@ export const SettingsPage = memo(function SettingsPage(props: SettingsPageProps)
 	});
 
 	// 结构性 props：任一变化才重组壳层，域字段变化复用同一元素引用
-	const { initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen } = props;
+	const { initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen, isPersistingSettings } = props;
 	const shellElement = useMemo(
 		() => (
 			<SettingsDomainStoreProvider store={store}>
@@ -44,10 +44,11 @@ export const SettingsPage = memo(function SettingsPage(props: SettingsPageProps)
 					workspaceRoot={workspaceRoot}
 					shell={shell}
 					workspaceOpen={workspaceOpen}
+					isPersistingSettings={isPersistingSettings}
 				/>
 			</SettingsDomainStoreProvider>
 		),
-		[store, handleClose, initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen],
+		[store, handleClose, initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen, isPersistingSettings],
 	);
 
 	return shellElement;

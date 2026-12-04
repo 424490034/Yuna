@@ -4,7 +4,11 @@ import { useCallback } from 'react';
 
 import { useI18n } from '../../i18n/I18nContext';
 import { VoidSelect } from '../common/VoidSelect';
-import type { StartupWindowPreference } from '../../utils/preferencesSettings';
+import { IconRefresh } from '../common/icons';
+import {
+	DEFAULT_STARTUP_WINDOW_PREFERENCE,
+	type StartupWindowPreference,
+} from '../../utils/preferencesSettings';
 
 /** 面板属性 */
 interface Props {
@@ -26,6 +30,14 @@ export function SettingsPreferencesSection({ value, onChange }: Props) {
 		[onChange],
 	);
 
+	/** 当前是否已是默认值（决定恢复按钮禁用态） */
+	const isDefault = value === DEFAULT_STARTUP_WINDOW_PREFERENCE;
+
+	/** 恢复默认启动窗口偏好（经父级现有保存链路即时落盘） */
+	const handleResetToDefault = useCallback(() => {
+		onChange(DEFAULT_STARTUP_WINDOW_PREFERENCE);
+	}, [onChange]);
+
 	return (
 		<section className="ref-settings-section">
 			<h2 className="ref-settings-subhead">{t('settings.general.preferencesTitle')}</h2>
@@ -38,16 +50,28 @@ export function SettingsPreferencesSection({ value, onChange }: Props) {
 				<div className="ref-settings-field ref-settings-field--card-lead">
 					<span>{t('settings.general.startupWindow')}</span>
 					<p className="ref-settings-proxy-hint">{t('settings.general.startupWindowHint')}</p>
-					<VoidSelect
-						ariaLabel={t('settings.general.startupWindow')}
-						value={value}
-						onChange={handleStartupWindowChange}
-						options={[
-							{ value: 'system', label: t('settings.general.startupWindowSystem') },
-							{ value: 'agent', label: t('settings.general.startupWindowAgent') },
-							{ value: 'editor', label: t('settings.general.startupWindowEditor') },
-						]}
-					/>
+					<div className="ref-settings-value-row">
+						<VoidSelect
+							ariaLabel={t('settings.general.startupWindow')}
+							value={value}
+							onChange={handleStartupWindowChange}
+							options={[
+								{ value: 'system', label: t('settings.general.startupWindowSystem') },
+								{ value: 'agent', label: t('settings.general.startupWindowAgent') },
+								{ value: 'editor', label: t('settings.general.startupWindowEditor') },
+							]}
+						/>
+						<button
+							type="button"
+							className="ref-settings-inline-btn"
+							onClick={handleResetToDefault}
+							disabled={isDefault}
+							title={t('settings.general.startupWindowReset')}
+							aria-label={t('settings.general.startupWindowReset')}
+						>
+							<IconRefresh />
+						</button>
+					</div>
 				</div>
 			</div>
 		</section>

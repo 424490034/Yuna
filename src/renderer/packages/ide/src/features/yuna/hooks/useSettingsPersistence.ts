@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
 	type AppColorMode,
 	type ThemeTransitionOrigin,
@@ -67,6 +67,12 @@ export type UseSettingsPersistenceParams = {
 	layoutPinnedBySurface: boolean;
 	/** 默认启动窗口偏好（并入全量保存，修复 preferences 副本漂移） */
 	startupWindowPreference: StartupWindowPreference;
+	/** 全局轻提示（保存成功/失败反馈复用现有 toast 通道） */
+	showTransientToast?: (ok: boolean, text: string, durationMs?: number) => void;
+	/** 保存成功提示文案 */
+	saveSuccessMessage: string;
+	/** 保存失败提示文案 */
+	saveFailureMessage: string;
 };
 
 export type UseSettingsPersistenceResult = {
@@ -76,6 +82,8 @@ export type UseSettingsPersistenceResult = {
 	persistSettings: () => Promise<void>;
 	onChangeBotIntegrations: (next: BotIntegrationConfig[]) => void;
 	closeSettingsPage: () => Promise<void>;
+	/** 全量保存是否进行中（用于关闭入口 loading/禁用） */
+	isPersistingSettings: boolean;
 };
 
 /**
@@ -119,7 +127,15 @@ export function useSettingsPersistence(
 		layoutMode,
 		layoutPinnedBySurface,
 		startupWindowPreference,
+		showTransientToast,
+		saveSuccessMessage,
+		saveFailureMessage,
 	} = params;
+
+	// info 保存进行中标记：同步防重入，避免连点关闭触发重复全量提交
+	const persistingRef = useRef(false);
+	// info 保存进行中的可见状态：驱动关闭入口 loading/禁用
+	const [isPersistingSettings, setIsPersistingSettings] = useState(false);
 
 	const onPersistLanguage = useCallback(
 		async (loc: AppLocale) => {
@@ -198,107 +214,123 @@ export function useSettingsPersistence(
 		if (!shell) {
 			return;
 		}
-		await shell.invoke('settings:set', {
-			language: locale,
-			openAI: { apiKey: undefined, baseURL: undefined, proxyUrl: undefined },
-			anthropic: { apiKey: undefined, baseURL: undefined },
-			gemini: { apiKey: undefined },
-			providerIdentity,
-			defaultModel,
-			models: {
-				providers: modelProviders,
-				entries: modelEntries,
-				enabledIds: enabledModelIds,
-				thinkingByModelId,
-				maxContextByModelId,
-				multimodalByModelId,
-			},
-			agent: {
-				importThirdPartyConfigs: true,
-				rules: agentCustomization.rules ?? [],
-				skills: agentCustomization.skills ?? [],
-				manualSkills: agentCustomization.manualSkills ?? [],
-				subagents: agentCustomization.subagents ?? [],
-				commands: agentCustomization.commands ?? [],
-				shellPermissionMode: agentCustomization.shellPermissionMode,
-				confirmShellCommands: agentCustomization.confirmShellCommands,
-				skipSafeShellCommandsConfirm: agentCustomization.skipSafeShellCommandsConfirm,
-				confirmWritesBeforeExecute: agentCustomization.confirmWritesBeforeExecute,
-				referencesEditable: agentCustomization.referencesEditable,
-				maxConsecutiveMistakes: agentCustomization.maxConsecutiveMistakes,
-				mistakeLimitEnabled: agentCustomization.mistakeLimitEnabled,
-				backgroundForkAgent: agentCustomization.backgroundForkAgent,
-				ptyChannelEnabled: agentCustomization.ptyChannelEnabled,
-				backgroundCommandEnabled: agentCustomization.backgroundCommandEnabled,
-				serviceChannelEnabled: agentCustomization.serviceChannelEnabled,
-				serviceRegistryLimit: agentCustomization.serviceRegistryLimit,
-				// info xd:// 工具设备面设置（主进程 readIdeXdevSettings 消费）
-				xdevTools: agentCustomization.xdevTools,
-				xdevDocs: agentCustomization.xdevDocs,
-				xdevInlineDevices: agentCustomization.xdevInlineDevices,
-				maxToolRounds: agentCustomization.maxToolRounds,
-				roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
-				cacheWarmingMode: agentCustomization.cacheWarmingMode,
-				// info 提示词缓存 TTL 档位（short=5m / long=1h；主进程 readAgentSettingsSnapshot 消费）
-				promptCacheTtl: agentCustomization.promptCacheTtl,
-				toolPermissionRules: dedupeToolPermissionRules(agentCustomization.toolPermissionRules ?? []),
-				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
-				hooksEnabled: agentCustomization.hooksEnabled,
-				hideSecrets: agentCustomization.hideSecrets,
-				backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
-				subagentPerCallModel: agentCustomization.subagentPerCallModel,
-				subagentExcludeAgentsMd: agentCustomization.subagentExcludeAgentsMd,
-				memoryExtraction: agentCustomization.memoryExtraction,
-				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
-				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
-				capabilitySourceOverrides: agentCustomization.capabilitySourceOverrides,
-				skillProviderOverrides: agentCustomization.skillProviderOverrides,
-				retryFallbackModel: agentCustomization.retryFallbackModel,
-				retryFallbackOn: agentCustomization.retryFallbackOn,
-				// info 四期第八轮扩展域：成本闸预算 / blob 外置 / 稳定知识块 / 受限目录
-				costGate: agentCustomization.costGate,
-				blob: agentCustomization.blob,
-				stableKnowledge: agentCustomization.stableKnowledge,
-				restrictedFolders: agentCustomization.restrictedFolders ?? [],
-				// info 压缩展示开关（AC5）：主进程压缩落库臂经 agent 域快照读取（缺省=展示）
-				compactionDisplay: agentCustomization.compactionDisplay,
-				// info 工具审批空闲超时（0=关闭；渲染层审批卡消费）
-				toolApprovalIdleTimeoutMs: agentCustomization.toolApprovalIdleTimeoutMs,
-				// info 每模型提示模板与委派档位（缺省空映射 = 不改变默认提示与全局档位）
-				modelPromptTemplates: agentCustomization.modelPromptTemplates,
-				modelDelegationTiers: agentCustomization.modelDelegationTiers,
-				// info 传输 / worker / prewalk / 账户池设置（缺省关闭或空池 = 零行为变化）
-				responsesWebSocket: agentCustomization.responsesWebSocket,
-				anthropicMessageThreads: agentCustomization.anthropicMessageThreads,
-				subagentWorker: agentCustomization.subagentWorker,
-				prewalkImplementation: agentCustomization.prewalkImplementation,
-				accountPools: agentCustomization.accountPools,
-			},
-			editor: editorSettings,
-			team: teamSettings,
-			roleModels: roleModelSettings,
-			bots: { integrations: botIntegrations },
-			// info 洋葱圈 mcp 域：仅写 IDE 专属与覆盖层数据，不再回写宿主全局 server 列表
-			mcp: { ideServers: ideMcpServers, overrides: mcpOverrides },
-			ui: {
-				colorMode,
-				fontPreset: appearanceSettings.uiFontPreset,
-				uiFontPreset: appearanceSettings.uiFontPreset,
-				codeFontPreset: appearanceSettings.codeFontPreset,
-				themePresetId: appearanceSettings.themePresetId,
-				accentColor: appearanceSettings.accentColor,
-				backgroundColor: appearanceSettings.backgroundColor,
-				foregroundColor: appearanceSettings.foregroundColor,
-				translucentSidebar: appearanceSettings.translucentSidebar,
-				contrast: appearanceSettings.contrast,
-				usePointerCursors: appearanceSettings.usePointerCursors,
-				uiFontSize: appearanceSettings.uiFontSize,
-				codeFontSize: appearanceSettings.codeFontSize,
-				...(layoutPinnedBySurface ? {} : { layoutMode }),
-			},
-			// info 偏好域并入全量保存：修复双 store 分叉（preferences 副本只在域级 debounce 写入，全量保存缺域导致副本漂移）
-			preferences: { startupWindow: startupWindowPreference },
-		});
+		// info 同一时刻只允许一次全量提交，重复调用直接忽略
+		if (persistingRef.current) {
+			return;
+		}
+		persistingRef.current = true;
+		setIsPersistingSettings(true);
+		try {
+			await shell.invoke('settings:set', {
+				language: locale,
+				openAI: { apiKey: undefined, baseURL: undefined, proxyUrl: undefined },
+				anthropic: { apiKey: undefined, baseURL: undefined },
+				gemini: { apiKey: undefined },
+				providerIdentity,
+				defaultModel,
+				models: {
+					providers: modelProviders,
+					entries: modelEntries,
+					enabledIds: enabledModelIds,
+					thinkingByModelId,
+					maxContextByModelId,
+					multimodalByModelId,
+				},
+				agent: {
+					importThirdPartyConfigs: true,
+					rules: agentCustomization.rules ?? [],
+					skills: agentCustomization.skills ?? [],
+					manualSkills: agentCustomization.manualSkills ?? [],
+					subagents: agentCustomization.subagents ?? [],
+					commands: agentCustomization.commands ?? [],
+					shellPermissionMode: agentCustomization.shellPermissionMode,
+					confirmShellCommands: agentCustomization.confirmShellCommands,
+					skipSafeShellCommandsConfirm: agentCustomization.skipSafeShellCommandsConfirm,
+					confirmWritesBeforeExecute: agentCustomization.confirmWritesBeforeExecute,
+					referencesEditable: agentCustomization.referencesEditable,
+					maxConsecutiveMistakes: agentCustomization.maxConsecutiveMistakes,
+					mistakeLimitEnabled: agentCustomization.mistakeLimitEnabled,
+					backgroundForkAgent: agentCustomization.backgroundForkAgent,
+					ptyChannelEnabled: agentCustomization.ptyChannelEnabled,
+					backgroundCommandEnabled: agentCustomization.backgroundCommandEnabled,
+					serviceChannelEnabled: agentCustomization.serviceChannelEnabled,
+					serviceRegistryLimit: agentCustomization.serviceRegistryLimit,
+					// info xd:// 工具设备面设置（主进程 readIdeXdevSettings 消费）
+					xdevTools: agentCustomization.xdevTools,
+					xdevDocs: agentCustomization.xdevDocs,
+					xdevInlineDevices: agentCustomization.xdevInlineDevices,
+					maxToolRounds: agentCustomization.maxToolRounds,
+					roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
+					cacheWarmingMode: agentCustomization.cacheWarmingMode,
+					// info 提示词缓存 TTL 档位（short=5m / long=1h；主进程 readAgentSettingsSnapshot 消费）
+					promptCacheTtl: agentCustomization.promptCacheTtl,
+					toolPermissionRules: dedupeToolPermissionRules(agentCustomization.toolPermissionRules ?? []),
+					shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
+					hooksEnabled: agentCustomization.hooksEnabled,
+					hideSecrets: agentCustomization.hideSecrets,
+					backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
+					subagentPerCallModel: agentCustomization.subagentPerCallModel,
+					subagentExcludeAgentsMd: agentCustomization.subagentExcludeAgentsMd,
+					memoryExtraction: agentCustomization.memoryExtraction,
+					diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
+					inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
+					capabilitySourceOverrides: agentCustomization.capabilitySourceOverrides,
+					skillProviderOverrides: agentCustomization.skillProviderOverrides,
+					retryFallbackModel: agentCustomization.retryFallbackModel,
+					retryFallbackOn: agentCustomization.retryFallbackOn,
+					// info 四期第八轮扩展域：成本闸预算 / blob 外置 / 稳定知识块 / 受限目录
+					costGate: agentCustomization.costGate,
+					blob: agentCustomization.blob,
+					stableKnowledge: agentCustomization.stableKnowledge,
+					restrictedFolders: agentCustomization.restrictedFolders ?? [],
+					// info 压缩展示开关（AC5）：主进程压缩落库臂经 agent 域快照读取（缺省=展示）
+					compactionDisplay: agentCustomization.compactionDisplay,
+					// info 工具审批空闲超时（0=关闭；渲染层审批卡消费）
+					toolApprovalIdleTimeoutMs: agentCustomization.toolApprovalIdleTimeoutMs,
+					// info 每模型提示模板与委派档位（缺省空映射 = 不改变默认提示与全局档位）
+					modelPromptTemplates: agentCustomization.modelPromptTemplates,
+					modelDelegationTiers: agentCustomization.modelDelegationTiers,
+					// info 传输 / worker / prewalk / 账户池设置（缺省关闭或空池 = 零行为变化）
+					responsesWebSocket: agentCustomization.responsesWebSocket,
+					anthropicMessageThreads: agentCustomization.anthropicMessageThreads,
+					subagentWorker: agentCustomization.subagentWorker,
+					prewalkImplementation: agentCustomization.prewalkImplementation,
+					accountPools: agentCustomization.accountPools,
+				},
+				editor: editorSettings,
+				team: teamSettings,
+				roleModels: roleModelSettings,
+				bots: { integrations: botIntegrations },
+				// info 洋葱圈 mcp 域：仅写 IDE 专属与覆盖层数据，不再回写宿主全局 server 列表
+				mcp: { ideServers: ideMcpServers, overrides: mcpOverrides },
+				ui: {
+					colorMode,
+					fontPreset: appearanceSettings.uiFontPreset,
+					uiFontPreset: appearanceSettings.uiFontPreset,
+					codeFontPreset: appearanceSettings.codeFontPreset,
+					themePresetId: appearanceSettings.themePresetId,
+					accentColor: appearanceSettings.accentColor,
+					backgroundColor: appearanceSettings.backgroundColor,
+					foregroundColor: appearanceSettings.foregroundColor,
+					translucentSidebar: appearanceSettings.translucentSidebar,
+					contrast: appearanceSettings.contrast,
+					usePointerCursors: appearanceSettings.usePointerCursors,
+					uiFontSize: appearanceSettings.uiFontSize,
+					codeFontSize: appearanceSettings.codeFontSize,
+					...(layoutPinnedBySurface ? {} : { layoutMode }),
+				},
+				// info 偏好域并入全量保存：修复双 store 分叉（preferences 副本只在域级 debounce 写入，全量保存缺域导致副本漂移）
+				preferences: { startupWindow: startupWindowPreference },
+			});
+			showTransientToast?.(true, saveSuccessMessage);
+		} catch (e) {
+			// info 失败不再只写控制台：通过 toast 暴露给用户，便于重试
+			console.error('Failed to persist settings:', e);
+			showTransientToast?.(false, saveFailureMessage);
+		} finally {
+			persistingRef.current = false;
+			setIsPersistingSettings(false);
+		}
 	}, [
 		shell,
 		modelProviders,
@@ -322,6 +354,9 @@ export function useSettingsPersistence(
 		layoutMode,
 		layoutPinnedBySurface,
 		startupWindowPreference,
+		showTransientToast,
+		saveSuccessMessage,
+		saveFailureMessage,
 	]);
 
 	const onChangeBotIntegrations = useCallback(
@@ -351,13 +386,16 @@ export function useSettingsPersistence(
 		[shell, setBotIntegrations]
 	);
 
-	/** 离开设置页时立即关闭 UI，再把最新设置写入磁盘。 */
+	/** 离开设置页：先写盘（保存中禁止重复关闭），无论成败最后关闭面板。 */
 	const closeSettingsPage = useCallback(async () => {
-		setSettingsPageOpen(false);
+		// info 保存进行中忽略重复关闭请求，避免并发全量提交
+		if (persistingRef.current) {
+			return;
+		}
 		try {
 			await persistSettings();
-		} catch (e) {
-			console.error('Failed to persist settings:', e);
+		} finally {
+			setSettingsPageOpen(false);
 		}
 	}, [persistSettings, setSettingsPageOpen]);
 
@@ -368,5 +406,6 @@ export function useSettingsPersistence(
 		persistSettings,
 		onChangeBotIntegrations,
 		closeSettingsPage,
+		isPersistingSettings,
 	};
 }
