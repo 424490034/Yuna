@@ -225,8 +225,8 @@ export const DshImageLightbox = (props: DshImageLightboxProps): ReactElement | n
   );
 };
 
-/** primitives 模块导出（require 表注册用） */
-export const dshPrimitivesModule: Record<string, unknown> = {
+/** primitives 模块基础导出（已实现的等价组件与图标） */
+const dshPrimitivesBase: Record<string, unknown> = {
   Modal: DshModal,
   Button: DshButton,
   ImageLightbox: DshImageLightbox,
@@ -235,6 +235,53 @@ export const dshPrimitivesModule: Record<string, unknown> = {
   IconGaugeOutlineRegular: DshIconGaugeOutlineRegular,
   IconSlidersTwoOutlineMedium: DshIconSlidersTwoOutlineMedium,
 };
+
+/** 诊断占位组件的 props 形状（React 元素节点，渲染 null） */
+type UnknownPrimitiveProps = Record<string, unknown>;
+
+/**
+ * 创建未实现原语的诊断占位组件（渲染 null + 一次性控制台警告）
+ *
+ * 官方 primitives 组件面体量大（30+），宿主等价层只覆盖实测消费子集；
+ * 新插件用到未实现原语时从「渲染崩溃（undefined 组件）」降级为
+ * 「可见可查的空渲染」——插件其余部分继续工作，零宿主代码改动。
+ *
+ * @param name 原语组件名（require 取用的键）
+ * @returns 渲染 null 的占位组件
+ */
+function createUnknownPrimitive(name: string): (props: UnknownPrimitiveProps) => null {
+  const warned = { done: false };
+  const Placeholder = (_props: UnknownPrimitiveProps): null => {
+    if (!warned.done) {
+      warned.done = true;
+      // info 诊断经 console.warn（插件面板控制台可见），不抛错不阻断渲染
+      console.warn(
+        `[dsh-primitives] 原语 "${name}" 未在宿主等价层实现，已降级渲染为空（插件其余部分不受影响）`,
+      );
+    }
+    return null;
+  };
+  Placeholder.displayName = `dsh-primitive-placeholder(${name})`;
+  return Placeholder;
+}
+
+/**
+ * primitives 模块导出（require 表注册用）
+ *
+ * 已实现的键直取等价组件；未知键经 Proxy 回落诊断占位组件（键缺失不再崩溃）。
+ */
+export const dshPrimitivesModule: Record<string, unknown> = new Proxy(dshPrimitivesBase, {
+  get(target, prop: string | symbol): unknown {
+    if (typeof prop === 'symbol' || prop in target) {
+      return target[prop as string];
+    }
+    return createUnknownPrimitive(prop);
+  },
+  has(target, prop: string | symbol): boolean {
+    // info in 检查对任意字符串键返回 true：插件的条件渲染（键存在性判断）保持原语义
+    return typeof prop !== 'symbol' || prop in target;
+  },
+});
 
 /** 图标 props 类型再导出（类型面完整性） */
 export type { DshIconProps };
