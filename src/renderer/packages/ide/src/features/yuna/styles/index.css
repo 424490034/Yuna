@@ -46182,3 +46182,145 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* R8-06 MCP 来源/范围/冲突徽标与市场安装反馈（本任务唯一新增段） */
+.ref-mcp-server-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-medium);
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ref-mcp-server-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* 来源徽标：跟随常规弱化色 */
+.ref-mcp-server-badge--source {
+  color: var(--void-fg-2);
+  background: var(--void-bg-2);
+}
+
+/* 范围徽标：更弱的底色，与来源徽标区分 */
+.ref-mcp-server-badge--scope {
+  color: var(--void-fg-3);
+  background: color-mix(in srgb, var(--void-fg-0) 4%, transparent);
+}
+
+/* 冲突徽标：可点击，危险色语义 */
+.ref-mcp-server-badge--conflict {
+  appearance: none;
+  border: 1px solid var(--void-border-soft);
+  font-family: inherit;
+  color: var(--void-status-danger-text);
+  background: var(--void-status-error-soft);
+  cursor: pointer;
+}
+
+.ref-mcp-server-badge--conflict:hover {
+  border-color: var(--void-border);
+}
+
+/* 冲突详情块：展开后列出同名条目与可操作入口 */
+.ref-mcp-server-conflict {
+  border-top: 1px solid var(--void-border-soft);
+  padding: 8px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-mcp-server-conflict-title {
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-semibold);
+  color: var(--void-status-danger-text);
+}
+
+.ref-mcp-server-conflict-hint {
+  margin: 0;
+  font-size: var(--void-font-size-xs);
+  line-height: 1.5;
+  color: var(--void-fg-3);
+}
+
+.ref-mcp-server-conflict-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-mcp-server-conflict-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-2);
+}
+
+.ref-mcp-server-conflict-name {
+  font-weight: var(--void-font-weight-semibold);
+  color: var(--void-fg-1);
+}
+
+.ref-mcp-server-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+/* 市场安装进行中提示（单次请求的进行反馈，不代表分段进度） */
+.ref-mcp-market-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-mcp-market-progress-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent);
+  animation: ref-mcp-market-progress-pulse 1s ease-in-out infinite;
+}
+
+@keyframes ref-mcp-market-progress-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* 市场安装成功反馈 */
+.ref-mcp-market-success {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-status-success-soft);
+  color: var(--void-status-success);
+  font-size: var(--void-font-size-sm);
+}

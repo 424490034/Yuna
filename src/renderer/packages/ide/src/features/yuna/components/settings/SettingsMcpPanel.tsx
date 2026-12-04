@@ -6,6 +6,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useI18n } from '../../i18n';
 import { hasPlatformElectron } from '../../mock/yunaShellMock';
 import { formatMcpCommandPreview, serializeMcpArgs, serializeMcpKeyValueEntries } from '../../utils/mcpFormUtils';
+import {
+	collectMcpConflicts,
+	resolveMcpScopeKey,
+	resolveMcpScopeKind,
+	resolveMcpSourceKey,
+	resolveMcpSourceKind,
+	type McpConflictInfo,
+	type McpServerSection,
+} from './mcpServerMeta';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
 import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
 import { McpServerAuthActions } from './McpServerAuthActions';
@@ -595,6 +604,10 @@ type McpServerRowProps = {
 	deleteBusy?: boolean;
 	/** 授权治理入口（远程 server 展示；缺失时不渲染） */
 	authActions?: ReactNode;
+	/** 面板分区：IDE 专属 / 宿主继承 / 插件提供 */
+	section: McpServerSection;
+	/** 同名冲突同伴（缺失表示无冲突） */
+	conflict?: McpConflictInfo;
 };
 
 function deriveDisplayMcpStatus(
@@ -643,26 +656,47 @@ function McpServerRow({
 	actionError,
 	deleteBusy = false,
 	authActions,
+	section,
+	conflict,
 }: McpServerRowProps) {
 	const { t } = useI18n();
 	const [expanded, setExpanded] = useState(false);
+	// info 冲突详情展开态（徽标点击切换，默认收起）
+	const [showConflict, setShowConflict] = useState(false);
 	
 	const currentStatus = deriveDisplayMcpStatus(config, status, pendingAction);
 	const tools = status?.tools ?? [];
+	const sourceKind = resolveMcpSourceKind(config);
+	const scopeKind = resolveMcpScopeKind(config, section);
 	
 	return (
 		<div className={`ref-mcp-server-row ${config.enabled ? '' : 'ref-mcp-server-row--disabled'}`}>
 			<div className="ref-mcp-server-head">
 				<div className="ref-mcp-server-info">
 					<span className="ref-mcp-server-name">{config.name}</span>
-					{config.isBuiltin ? (
-						<span className="ref-settings-plugins-badge">{t('mcp.builtinBadge')}</span>
-					) : null}
-					{config.pluginSourceName ? (
-						<span className="ref-settings-plugins-badge">{config.pluginSourceName}</span>
-					) : null}
-					{config.source === 'workspace' ? (
-						<span className="ref-settings-plugins-badge">{t('mcp.workspaceBadge')}</span>
+					<span
+						className="ref-mcp-server-badge ref-mcp-server-badge--source"
+						title={`${t('mcp.source.label')}: ${config.pluginSourceName ?? t(resolveMcpSourceKey(sourceKind))}`}
+					>
+						{config.pluginSourceName ?? t(resolveMcpSourceKey(sourceKind))}
+					</span>
+					<span
+						className="ref-mcp-server-badge ref-mcp-server-badge--scope"
+						title={`${t('mcp.scope.label')}: ${t(resolveMcpScopeKey(scopeKind))}`}
+					>
+						{t(resolveMcpScopeKey(scopeKind))}
+					</span>
+					{conflict ? (
+						<button
+							type="button"
+							className="ref-mcp-server-badge ref-mcp-server-badge--conflict"
+							onClick={() => setShowConflict((prev) => !prev)}
+							aria-expanded={showConflict}
+							title={t('mcp.conflict.badge')}
+						>
+							<IconAlert />
+							<span>{t('mcp.conflict.badge')}</span>
+						</button>
 					) : null}
 					<span className="ref-mcp-server-transport">
 						<IconPlug />
@@ -727,6 +761,42 @@ function McpServerRow({
 				<div className="ref-mcp-server-error">
 					<IconAlert />
 					<span>{actionError}</span>
+				</div>
+			) : null}
+
+			{conflict && showConflict ? (
+				<div className="ref-mcp-server-conflict">
+					<span className="ref-mcp-server-conflict-title">{t('mcp.conflict.title')}</span>
+					<p className="ref-mcp-server-conflict-hint">
+						{t('mcp.conflict.hint', { count: conflict.peers.length })}
+					</p>
+					<ul className="ref-mcp-server-conflict-list">
+						{conflict.peers.map((peer) => (
+							<li key={peer.key} className="ref-mcp-server-conflict-item">
+								<span className="ref-mcp-server-conflict-name">{peer.name}</span>
+								<span className="ref-mcp-server-badge">{peer.sourceName ?? t(peer.sourceKey)}</span>
+								<span className="ref-mcp-server-badge">{t(peer.scopeKey)}</span>
+							</li>
+						))}
+					</ul>
+					<div className="ref-mcp-server-conflict-actions">
+						{onEdit ? (
+							<button type="button" className="ref-mcp-auth-action" onClick={onEdit}>
+								{t('mcp.conflict.action.edit')}
+							</button>
+						) : onToggleEnabled ? (
+							<button
+								type="button"
+								className="ref-mcp-auth-action"
+								disabled={toggleBusy}
+								onClick={() => onToggleEnabled(!config.enabled)}
+							>
+								{config.enabled ? t('mcp.conflict.action.disable') : t('mcp.conflict.action.enable')}
+							</button>
+						) : (
+							<span className="ref-mcp-server-conflict-hint">{t('mcp.conflict.action.manage')}</span>
+						)}
+					</div>
 				</div>
 			) : null}
 			
@@ -857,6 +927,17 @@ export function SettingsMcpPanel({
 		}
 		return map;
 	}, [inheritedStatuses]);
+
+	// info 跨分区同名冲突：来源/范围取自真实配置，冲突由名称归一组内聚合
+	const conflictMap = useMemo(
+		() =>
+			collectMcpConflicts([
+				{ section: 'owned', servers },
+				{ section: 'inherited', servers: inheritedServers },
+				{ section: 'plugin', servers: pluginServers },
+			]),
+		[servers, inheritedServers, pluginServers],
+	);
 
 	// info 继承 server 切换的 pending 状态（禁用开关防重复点击）
 	const [pendingInheritedToggleIds, setPendingInheritedToggleIds] = useState<string[]>([]);
@@ -1303,6 +1384,8 @@ export function SettingsMcpPanel({
 								<McpServerRow
 									config={config}
 									status={statusMap.get(config.id) ?? null}
+									section="owned"
+									conflict={conflictMap.get(`owned:${config.id}`)}
 									onEdit={() => startEdit(config)}
 									onStart={() => handleStartServer(config.id)}
 									onStop={() => handleStopServer(config.id)}
@@ -1349,6 +1432,8 @@ export function SettingsMcpPanel({
 									<McpServerRow
 										config={{ ...config, enabled: ideEnabled }}
 										status={displayStatus}
+										section="inherited"
+										conflict={conflictMap.get(`inherited:${config.id}`)}
 										onToggleEnabled={(next) => {
 											setPendingInheritedToggleIds((prev) => (prev.includes(config.id) ? prev : [...prev, config.id]));
 											try {
@@ -1377,6 +1462,8 @@ export function SettingsMcpPanel({
 								<McpServerRow
 									config={config}
 									status={inheritedStatusMap.get(config.id) ?? null}
+									section="plugin"
+									conflict={conflictMap.get(`plugin:${config.id}`)}
 									onStart={() => handleStartServer(config.id)}
 									onStop={() => handleStopServer(config.id)}
 									onRestart={() => handleRestartServer(config.id)}
