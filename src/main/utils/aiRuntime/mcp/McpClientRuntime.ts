@@ -1773,7 +1773,7 @@ class McpClientRuntimeClass {
 
       // info 记录本次调用指标（isError 结果按失败计量，其余按成功计量）
       const durationMs = Date.now() - callStartedAt;
-      if (Boolean(result.isError)) {
+      if (result.isError) {
         managed.toolMetrics = recordMcpToolCallFailure({
           metrics: managed.toolMetrics,
           durationMs,
