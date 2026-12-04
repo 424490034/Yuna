@@ -58,11 +58,20 @@ jest.mock('../SkillInstaller', () => {
   };
 });
 
+// info mock ClawHubService：install 跨实例共享，便于断言调用与模拟门禁失败
+jest.mock('../../../openclaw/gateway/clawhub', () => {
+  const install = jest.fn();
+  return {
+    ClawHubService: jest.fn().mockImplementation(() => ({ install })),
+  };
+});
+
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { sanitizeFolderName } from '../SkillInstaller';
 import { findSkillDir, extractZipWithUnzip, SkillService } from '../SkillService';
+import { ClawHubService } from '../../../openclaw/gateway/clawhub';
 import { SkillStore, SkillAgentStore } from '../../../nodeServer/store/ai/skillStore';
 
 // info 临时目录辅助
@@ -298,6 +307,56 @@ describe('SkillService - 核心业务方法', () => {
       });
       expect(result).toBeDefined();
       expect(SkillStore.insert).toHaveBeenCalled();
+    });
+  });
+
+  describe('install - clawhub 统一门禁', () => {
+    // info 复用模块 mock 中跨实例共享的 install 方法
+    const clawHub = new ClawHubService() as jest.Mocked<ClawHubService>;
+    // info 随机 slug 保证目标目录在真实文件系统中不存在
+    const slug = `gate-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      clawHub.install.mockResolvedValue(undefined);
+      (SkillStore.insert as jest.Mock).mockResolvedValue(undefined);
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue(null);
+      (SkillStore.getByFolderName as jest.Mock).mockResolvedValue(null);
+    });
+
+    it('正常安装时调用 ClawHubService.install 并传入 approveScripts', async () => {
+      const result = await SkillService.install({
+        source: 'clawhub',
+        identifier: slug,
+        approveScripts: true,
+      });
+
+      expect(clawHub.install).toHaveBeenCalledWith({
+        slug,
+        approveScripts: true,
+      });
+      expect(result.source).toBe('clawhub');
+      expect(SkillStore.insert).toHaveBeenCalled();
+    });
+
+    it('门禁错误向上抛出且不注册技能', async () => {
+      clawHub.install.mockRejectedValueOnce(
+        new Error('技能包含脚本、命令或安装钩子，需用户显式批准后再安装：run.sh'),
+      );
+
+      await expect(
+        SkillService.install({ source: 'clawhub', identifier: slug }),
+      ).rejects.toThrow(/需用户显式批准/);
+
+      expect(SkillStore.insert).not.toHaveBeenCalled();
+    });
+
+    it('slug 非法时不调用安装服务', async () => {
+      await expect(
+        SkillService.install({ source: 'clawhub', identifier: '../evil' }),
+      ).rejects.toThrow(/非法技能标识/);
+
+      expect(clawHub.install).not.toHaveBeenCalled();
     });
   });
 });
