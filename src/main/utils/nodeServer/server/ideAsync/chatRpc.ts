@@ -34,6 +34,11 @@ import {
   type FeatureTurnInput,
 } from './featureRouting';
 import { getHeadlessTurnPolicy } from './headlessTurnPolicy';
+// info cordis 插件命令面：插件注册的 /slash 命令在发送入口分发（handler 型直调回显）
+import {
+  executeCordisCommand,
+  findCordisCommand,
+} from '../../../aiRuntime/ide/plugins/cordis/services/cordisCommandsAdapter';
 // info 无头渠道历史窗口裁剪（纯函数，仅影响本轮送入模型的历史轮次）
 import { trimHistoryByRounds } from './headlessHistoryWindow';
 // info 首条消息落库即播种会话标题（纯判定逻辑，便于单测）
@@ -8071,6 +8076,51 @@ function resolveThreadTokenContext(threadId: string): TokenEstimateContext | und
 }
 
 /**
+ * cordis 插件命令分发：插件注册的 /slash 命令在发送入口拦截执行（不进 LLM 流）。
+ *
+ * 语义：handler 型命令直接调用并回显结果（与内置命令同款落库/推送通道）；
+ * prompt/template 型返回正文原文回显。命令未注册时不拦截（走普通模型轮）。
+ *
+ * @param params 窗口 id、线程 id、原文、命令名与参数串
+ * @returns RPC 响应（受理即 ok）
+ */
+function interceptCordisPluginCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+  slash: string,
+  args: string,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  void executeCordisCommand({ slash, args })
+    .then((result) => {
+      appendCompactCommandResult(yunaWinId, threadId, result.body?.trim() ? result.body : '（命令无输出）');
+    })
+    .catch((error: unknown) => {
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `命令执行失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  return { ok: true };
+}
+
+/**
  * /context 内置命令：按消息拆分上下文来源占用，直接回显报告（不进 LLM 流）
  */
 function interceptContextCommand(
@@ -9638,6 +9688,11 @@ function startChatSendCore(
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {
     return interceptGoalCommand(yunaWinId, threadId, text);
+  }
+  // info cordis 插件命令分发：插件注册的 /slash 在发送入口拦截（handler 型直调回显，不进 LLM 流）
+  const cordisSlashMatch = /^\/([\w][\w-]*)[ \t]*(.*)$/s.exec(text.trim());
+  if (cordisSlashMatch && findCordisCommand(cordisSlashMatch[1])) {
+    return interceptCordisPluginCommand(yunaWinId, threadId, text, cordisSlashMatch[1], cordisSlashMatch[2].trim());
   }
   if (isThreadBusyIncludingAcp(threadId)) {
     // info 上轮 abort 语义的保守版：团队收尾窗口（delivering→onFinish 落库间）
