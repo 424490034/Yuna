@@ -6,11 +6,13 @@
  * origin，供 nodeServer 反向代理把页面 origin 的插件路由转发到 webServer。
  */
 
-/** 官方 webServer 服务窄接口（port 与 getOrigin 为官方类型面） */
+/** 官方 webServer 服务窄接口（getOrigin 为官方类型面；端口字段按版本线两态） */
 interface WebServerLike {
-  /** 监听端口（0 表示未就绪） */
-  port: number;
-  /** 取本机可达 origin（如 http://127.0.0.1:41234） */
+  /** 监听端口（旧版线命名；0/缺失表示未就绪） */
+  port?: number;
+  /** 监听端口（官方 dsh-host-webserver 当前命名；缺失表示未就绪） */
+  listenedPort?: number;
+  /** 取本机可达 origin（如 http://127.0.0.1:41234；bind 前抛错） */
   getOrigin: () => string;
 }
 
@@ -58,10 +60,12 @@ export async function settleCordisWebServerOrigin(ctx: unknown): Promise<void> {
   }
   for (let attempt = 0; attempt < SETTLE_MAX_ATTEMPTS; attempt += 1) {
     const server = mountCtx.webServer;
+    // info 官方 dsh-host-webserver 用 listenedPort 命名绑定端口；旧版线兼容读 port
+    const boundPort = server?.port ?? server?.listenedPort;
     if (
       server &&
-      typeof server.port === 'number' &&
-      server.port > 0 &&
+      typeof boundPort === 'number' &&
+      boundPort > 0 &&
       typeof server.getOrigin === 'function'
     ) {
       try {
