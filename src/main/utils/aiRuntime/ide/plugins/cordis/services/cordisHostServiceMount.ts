@@ -433,6 +433,8 @@ export async function mountDshHostServices(
       exact?: Map<string, unknown>;
       prefixes?: Map<string, unknown>;
     };
+    // info 鉴权面接线：官方 authorize bail 缺监听即全拒 503，插件路由必须放行回环
+    attachCordisWebServerAuthorize(ctx);
     // info 路由表读取面：反代前缀动态化数据源（插件运行时注册即覆盖）
     setCordisWebServerRoutes(webServer);
     // info 端口就绪后记录 origin：nodeServer 反代把页面 origin 的插件路由转到 webServer
@@ -468,6 +470,71 @@ export async function mountDshHostServices(
   // info 登记实际提供的服务键：插件面板与诊断据此判断「缺哪个服务」
   setProvidedServiceKeys(collectProvidedServiceKeys(modules, isWindows));
   aiLogger.info(`[cordis] host services mounted (${HOST_SERVICE_PACKAGES.join(', ')})`);
+}
+
+/** 共享宿主 Peer（官方 PeerScope 最小等价：回环匿名放行时的鉴权身份） */
+interface CordisHostPeerScope {
+  /** Peer 标识（静态宿主身份） */
+  readonly id: string;
+  /** 连接生命周期注册面（宿主共享根 Context） */
+  readonly ctx: Context;
+  /** 调用者身份（宿主本身） */
+  readonly principal: { readonly kind: 'owner' };
+  /** Peer 生命周期信号（runtime 关闭即中止） */
+  readonly signal: AbortSignal;
+  /** 是否允许转发事件流（本机页面口径恒 answer） */
+  readonly interactions: 'answer';
+  /** 生命周期回收（共享 Peer 随 runtime 统一回收，无独立回收） */
+  dispose: () => Promise<void>;
+}
+
+/**
+ * 接线官方 webServer 鉴权面（authorize bail 事件）
+ *
+ * 官方语义：webServer 对每个请求做 `webserver/authorize` bail 裁决，监听器缺席时
+ * 一切请求 deny 503（fail-closed，"authentication unavailable"）。本宿主口径与
+ * connection 服务一致：IDE 本机回环服务，放行回环来源的匿名访问（共享一个宿主
+ * Peer 身份），非回环请求不裁决、回落默认拒绝。
+ *
+ * @param ctx cordis 根 Context（webServer 已挂载）
+ */
+function attachCordisWebServerAuthorize(ctx: Context): void {
+  const eventsCtx = ctx as unknown as {
+    on: (
+      event: string,
+      listener: (request: unknown, policy: unknown) => unknown,
+    ) => () => void;
+    effect: (callback: () => () => void, name?: string) => unknown;
+  };
+  if (typeof eventsCtx.on !== 'function' || typeof eventsCtx.effect !== 'function') {
+    aiLogger.warn('[cordis] webServer 鉴权接线跳过：ctx 事件面不可用（插件路由将 503）');
+    return;
+  }
+  const runtimeAbort = new AbortController();
+  const peer: CordisHostPeerScope = {
+    id: 'yuna-host-loopback',
+    ctx,
+    principal: { kind: 'owner' },
+    signal: runtimeAbort.signal,
+    interactions: 'answer',
+    dispose: async () => undefined,
+  };
+  // info Peer 生命周期绑定 runtime：dispose 即中止 signal（官方 Peer 随连接回收语义）
+  eventsCtx.effect(
+    () => () => {
+      runtimeAbort.abort(new Error('cordis runtime disposed'));
+    },
+    'cordis: webserver loopback peer',
+  );
+  eventsCtx.on('webserver/authorize', (request) => {
+    const socket = (request as { socket?: { remoteAddress?: string } }).socket;
+    const remote = socket?.remoteAddress ?? '';
+    if (remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1') {
+      return { kind: 'allow' as const, peer };
+    }
+    // info 非回环请求不裁决：返回 undefined 回落默认 deny 503（官方 fail-closed）
+    return undefined;
+  });
 }
 
 /**
@@ -529,6 +596,8 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   }
   const webServer = (ctx as unknown as { webServer?: { exact?: Map<string, unknown>; prefixes?: Map<string, unknown> } }).webServer;
   if (webServer) {
+    // info 鉴权面接线：官方 authorize bail 缺监听即全拒 503，插件路由必须放行回环
+    attachCordisWebServerAuthorize(ctx);
     // info 路由表读取面：反代前缀动态化数据源（插件运行时注册即覆盖）
     setCordisWebServerRoutes(webServer);
     // info 端口就绪后记录 origin：nodeServer 反代把页面 origin 的插件路由转到 webServer

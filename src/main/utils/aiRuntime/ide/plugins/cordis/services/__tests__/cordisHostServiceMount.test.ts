@@ -271,4 +271,48 @@ describe('官方能力服务挂载', () => {
     }));
     expect(await readPluginPromptSections()).toEqual([]);
   });
+
+  it('webServer 鉴权接线：回环请求放行（共享宿主 Peer），非回环不裁决', async () => {
+    const { ctx } = makeContextStub();
+    /** authorize 监听器（接线后可捕获） */
+    let authorize: ((request: unknown) => unknown) | undefined;
+    (ctx as unknown as Record<string, unknown>).on = (
+      event: string,
+      listener: (request: unknown) => unknown,
+    ) => {
+      if (event === 'webserver/authorize') {
+        authorize = listener;
+      }
+      return () => undefined;
+    };
+    (ctx as unknown as Record<string, unknown>).effect = () => undefined;
+    await mountDshHostServices(ctx, async () => ({
+      ...(await importer()),
+      webServer: {
+        default: class {
+          /**
+           * 构造即注册
+           *
+           * @param inner 宿主 Context
+           */
+          constructor(inner: Context) {
+            (inner as unknown as { provide: (n: string, v: unknown) => void }).provide(
+              'webServer',
+              this,
+            );
+          }
+        },
+      },
+    }));
+    expect(typeof authorize).toBe('function');
+    // info 回环来源：官方 authorize 语义放行（allow + 宿主 owner Peer）
+    const loopback = authorize?.({ socket: { remoteAddress: '127.0.0.1' } }) as {
+      kind: string;
+      peer?: { principal: { kind: string } };
+    };
+    expect(loopback.kind).toBe('allow');
+    expect(loopback.peer?.principal.kind).toBe('owner');
+    // info 非回环来源：不裁决（undefined 回落默认 deny）
+    expect(authorize?.({ socket: { remoteAddress: '192.168.1.8' } })).toBeUndefined();
+  });
 });
