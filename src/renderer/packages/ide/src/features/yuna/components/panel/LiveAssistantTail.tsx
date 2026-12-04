@@ -1,5 +1,5 @@
 /** live assistant 尾部行：独立订阅 streamingStore，按 delta 只重渲染自身。 */
-import { memo, useRef, type ReactNode, type RefObject } from 'react';
+import { memo, useDeferredValue, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import type { ComposerMode } from '../menus/ComposerPlusMenu';
 import type { TFunction } from '../../i18n';
@@ -67,10 +67,24 @@ export const LiveAssistantTail = memo(function LiveAssistantTail({
 	shouldInstantTogglePreflight,
 }: LiveAssistantTailProps) {
 	// info 独立订阅：delta 只驱动本组件，不触发历史消息列表重建
-	const streaming = useStreaming();
-	const streamingThinking = useStreamingThinking();
-	const streamingToolPreview = useStreamingToolPreview();
-	const liveAssistantBlocks = useLiveAssistantBlocks();
+	const streamingSource = useStreaming();
+	const streamingThinkingSource = useStreamingThinking();
+	const streamingToolPreviewSource = useStreamingToolPreview();
+	const liveAssistantBlocksSource = useLiveAssistantBlocks();
+	// info 四源合并为单一快照再统一降级：多个 useDeferredValue 可能落在不同 commit，
+	// 交错帧会互相撕裂（正文已更新而思考/工具预览还是旧帧），同 commit 更新才保持一致
+	const liveTailSource = useMemo(
+		() => ({
+			streaming: streamingSource,
+			streamingThinking: streamingThinkingSource,
+			streamingToolPreview: streamingToolPreviewSource,
+			liveAssistantBlocks: liveAssistantBlocksSource,
+		}),
+		[streamingSource, streamingThinkingSource, streamingToolPreviewSource, liveAssistantBlocksSource]
+	);
+	// info 流式内容降为可中断渲染：输入/滚动等紧急更新优先，markdown 解析落后一拍不阻塞输入
+	const { streaming, streamingThinking, streamingToolPreview, liveAssistantBlocks } =
+		useDeferredValue(liveTailSource);
 	// info thinking 心跳：仅在思考阶段驱动耗时文案每秒刷新（订阅成立即可）
 	useThinkingTick();
 

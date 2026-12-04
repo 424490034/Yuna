@@ -326,6 +326,8 @@ export type AgentChatPanelProps = {
 		options?: { protectActivePreflight?: boolean }
 	) => void;
 	scheduleMessagesScrollToBottom: () => void;
+	/** 直接写视口 scrollTop 前登记程序化滚动守卫（可选，缺省时跳过登记） */
+	registerProgrammaticBottomScrollWrite?: () => void;
 	agentPlanSummaryCard: ReactNode;
 	teamSession: TeamSessionState | null;
 	/** 该线程全部团队轮次快照（历史时间线按轮次锚定混排） */
@@ -343,6 +345,8 @@ const ESTIMATED_MESSAGE_ROW_PX = 160;
 /** 目标：已渲染轨道总高度至少为视口高度的倍数 + 额外缓冲，避免首屏过短 */
 const HEIGHT_BUDGET_VIEWPORT_MULT = 2;
 const HEIGHT_BUDGET_OVERSCAN_PX = 400;
+/** 贴底回收冷却时间（ms）：冷却期内不再回收，避免在 widget 高度过渡期间反复裁剪 */
+const TRIM_COOLDOWN_MS = 800;
 /** 顶部哨兵触发时再往上加载的近似高度（约一整屏 + 边距） */
 const SCROLL_UP_LOAD_VIEWPORT_MULT = 1;
 const SCROLL_UP_LOAD_EXTRA_PX = 250;
@@ -540,6 +544,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	showScrollToBottomButton,
 	scrollMessagesToBottom,
 	scheduleMessagesScrollToBottom,
+	registerProgrammaticBottomScrollWrite,
 	agentPlanSummaryCard,
 	teamSession,
 	teamTurns = [],
@@ -1433,12 +1438,17 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const [stickyUserTopPx, setStickyUserTopPx] = useState(0);
 	const [layoutMeasureVersion, setLayoutMeasureVersion] = useState(0);
 	const messagesTopSentinelRef = useRef<HTMLDivElement | null>(null);
-	const pendingPrependScrollRef = useRef<{ prevScrollHeight: number } | null>(null);
+	/** 待补偿滚动：切片变动前后记录 scrollHeight；pinBottom 时贴底语义直接重锚定而非保像素位置 */
+	const pendingPrependScrollRef = useRef<{ prevScrollHeight: number; pinBottom?: boolean } | null>(
+		null
+	);
 	/** 时间轴跳转目标：目标行未渲染时先扩片，渲染后由布局效应消费定位 */
 	const pendingJumpIndexRef = useRef<number | null>(null);
 	const prevDisplayMessagesLenRef = useRef(displayMessages.length);
 	const prevConversationForLenRef = useRef<string | null>(null);
 	const lastLayoutMeasureSigRef = useRef('');
+	/** 上次贴底回收时间戳：冷却期内不再回收，避免与向上扩片形成 trim↔expand 振铃 */
+	const lastTrimAtRef = useRef(0);
 	const layoutMeasureSettleTimerRef = useRef<number | null>(null);
 	const pinnedToBottomRef = useRef(true);
 
@@ -1545,6 +1555,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			prevConversationForLenRef.current = conversationRenderKey;
 			prevDisplayMessagesLenRef.current = n;
 			pendingPrependScrollRef.current = null;
+			// info 会话切换：清零贴底回收冷却，避免新会话首帧因沿用旧时间戳跳过回收
+			lastTrimAtRef.current = 0;
 			messageRowHeightsRef.current.clear();
 			preflightRowHeightsRef.current.clear();
 			// info 窗口起点已由渲染期同步重置（首帧只挂载预算内切片），这里只需清理测量缓存
@@ -1633,10 +1645,17 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 		const delta = viewport.scrollHeight - pending.prevScrollHeight;
 		pendingPrependScrollRef.current = null;
+		if (pending.pinBottom) {
+			// info 贴底语义：切片回收/扩片后直接锚定新底，避免塌缩轨道把视口甩回历史 widget 行
+			// info 直接写 scrollTop 未走追底循环守卫链路：先登记程序化，防止写入被打成用户滚动丢失贴底
+			registerProgrammaticBottomScrollWrite?.();
+			viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+			return;
+		}
 		if (delta !== 0) {
 			viewport.scrollTop += delta;
 		}
-	}, [messageStartIndex, displayMessages.length, messagesViewportRef]);
+	}, [messageStartIndex, displayMessages.length, messagesViewportRef, registerProgrammaticBottomScrollWrite]);
 
 	/** 将消息行滚动至视口顶部（锚点与 sticky 用户气泡相同，扣除视口 padding-top） */
 	const scrollToMessageRow = useCallback((viewport: HTMLDivElement, row: HTMLElement) => {
@@ -1869,7 +1888,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					trackGapPx
 				);
 				if (newStart < messageStartIndex) {
-					pendingPrependScrollRef.current = { prevScrollHeight: viewport.scrollHeight };
+					pendingPrependScrollRef.current = {
+						prevScrollHeight: viewport.scrollHeight,
+						pinBottom: pinnedToBottomRef.current,
+					};
 					setMessageStartIndex(newStart);
 				}
 			}
@@ -1889,16 +1911,26 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		 * 不改变用户可见内容；跳转定位进行中跳过，避免把目标行回收掉。
 		 */
 		if (isAtBottom && pendingJumpIndexRef.current == null) {
-			const trimmedStart = resolveTrimmedWindowStart({
-				startIndex: messageStartIndex,
-				length: displayMessages.length,
-				viewportHeight: viewport.clientHeight,
-				getRowHeight: getRowHeightForBudget,
-				gapPx: trackGapPx,
-				renderedContentPx: track.scrollHeight,
-			});
-			if (trimmedStart > messageStartIndex) {
-				setMessageStartIndex(trimmedStart);
+			// info 冷却期内不做回收：widget iframe 高度过渡会污染行高缓存，重复回收易引发 trim↔expand 振铃
+			if (performance.now() - lastTrimAtRef.current >= TRIM_COOLDOWN_MS) {
+				const trimmedStart = resolveTrimmedWindowStart({
+					startIndex: messageStartIndex,
+					length: displayMessages.length,
+					viewportHeight: viewport.clientHeight,
+					getRowHeight: getRowHeightForBudget,
+					gapPx: trackGapPx,
+					renderedContentPx: track.scrollHeight,
+					// info 回收后保留内容不得低于向上扩片预算，否则扩片立刻把行加回来
+					minKeptContentPx: budgetTarget,
+				});
+				if (trimmedStart > messageStartIndex) {
+					lastTrimAtRef.current = performance.now();
+					pendingPrependScrollRef.current = {
+						prevScrollHeight: viewport.scrollHeight,
+						pinBottom: true,
+					};
+					setMessageStartIndex(trimmedStart);
+				}
 			}
 		}
 		const renderedRows = collectMeasuredTurnRows();

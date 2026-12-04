@@ -35,4 +35,34 @@ describe('shouldSettleProgrammaticBottomScroll', () => {
 			}),
 		).toBe(true);
 	});
+
+	it('follow 续帧：目标不可达但距离持续改善时不中途收敛', () => {
+		expect(
+			shouldSettleProgrammaticBottomScroll({
+				frames: MESSAGES_SMOOTH_CONVERGE_MAX_FRAMES - 1,
+				stableFrames: 0,
+				distanceToTarget: 40,
+			}),
+		).toBe(false);
+	});
+
+	it('follow 续帧：达到最大帧数兜底停帧', () => {
+		expect(
+			shouldSettleProgrammaticBottomScroll({
+				frames: MESSAGES_SMOOTH_CONVERGE_MAX_FRAMES,
+				stableFrames: 0,
+				distanceToTarget: 40,
+			}),
+		).toBe(true);
+	});
+
+	it('follow 续帧：距目标接近且连续稳定三帧即停帧', () => {
+		expect(
+			shouldSettleProgrammaticBottomScroll({
+				frames: 8,
+				stableFrames: 3,
+				distanceToTarget: 1.5,
+			}),
+		).toBe(true);
+	});
 });

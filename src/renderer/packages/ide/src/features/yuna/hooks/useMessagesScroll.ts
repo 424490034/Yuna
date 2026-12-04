@@ -120,6 +120,8 @@ export type UseMessagesScrollResult = {
 		options?: ScrollMessagesToBottomOptions
 	) => void;
 	scheduleMessagesScrollToBottom: () => void;
+	/** 外部直接写视口 scrollTop 前登记程序化守卫：避免该写入被误判为用户滚动 */
+	registerProgrammaticBottomScrollWrite: () => void;
 	syncMessagesScrollIndicators: () => void;
 };
 
@@ -343,6 +345,12 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	const followLoopRafRef = useRef<number | null>(null);
 	/** 平滑跳底进行态：与追底循环共用一帧驱动 */
 	const smoothJumpRef = useRef<SmoothJumpState | null>(null);
+	/** 跟随模式续帧收敛状态：连续无改善或总帧数超限即停帧，防止目标不可达时 rAF 空转 */
+	const followConvergeRef = useRef<{
+		frames: number;
+		stableFrames: number;
+		lastDistance: number;
+	} | null>(null);
 	const programmaticBottomScrollRef = useRef(false);
 	const programmaticBottomScrollTimerRef = useRef<number | null>(null);
 	const messagesTrackScrollHeightRef = useRef(0);
@@ -588,8 +596,40 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		// info 跟随模式：只向下追内容底增长；写入会触发滚动事件，由守卫归因为程序化
 		const distance = target - el.scrollTop;
 		if (distance > 1) {
+			// info 程序化写入登记守卫：写入产生的滚动事件若被打成用户意图，
+			// 会在几何刷新期间误判为用户上滚打死 pinned，追底随即中断
+			startProgrammaticBottomScrollGuard('auto');
 			el.scrollTop = target;
+			// info 续帧收敛兜底：距目标连续无改善或总帧数达到上限即停帧，
+			// 目标不可达（内容持续增长超出视口能力）时不无限 rAF 空转；
+			// 后续布局/滚动事件会重新踢跑新一轮追底，跟随能力不受影响
+			const converge =
+				followConvergeRef.current ?? {
+					frames: 0,
+					stableFrames: 0,
+					lastDistance: Number.POSITIVE_INFINITY,
+				};
+			converge.frames += 1;
+			converge.stableFrames =
+				converge.lastDistance - distance > 0.5 ? 0 : converge.stableFrames + 1;
+			converge.lastDistance = distance;
+			followConvergeRef.current = converge;
+			if (
+				!shouldSettleProgrammaticBottomScroll({
+					frames: converge.frames,
+					stableFrames: converge.stableFrames,
+					distanceToTarget: distance,
+				})
+			) {
+				followLoopRafRef.current = requestAnimationFrame(followStep);
+				return;
+			}
+			// info 命中收敛兜底：停帧并按程序化来源同步一次状态
+			followConvergeRef.current = null;
+			syncMessagesScrollState('programmatic');
+			return;
 		}
+		followConvergeRef.current = null;
 		syncMessagesScrollState('programmatic');
 	}, [
 		getContentBottomGeometry,
@@ -606,6 +646,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		if (!pinMessagesToBottomRef.current && smoothJumpRef.current == null) {
 			return;
 		}
+		// info 新一轮追底起帧：重置跟随模式收敛计数
+		followConvergeRef.current = null;
 		followLoopRafRef.current = requestAnimationFrame(followStep);
 	}, [followStep]);
 
@@ -679,6 +721,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		scheduleFollow();
 	}, [scheduleFollow]);
 
+	/** 外部直接写 scrollTop 前登记程序化守卫：与追底循环写入同一保护语义 */
+	const registerProgrammaticBottomScrollWrite = useCallback(() => {
+		startProgrammaticBottomScrollGuard('auto');
+	}, [startProgrammaticBottomScrollGuard]);
+
 	useLayoutEffect(() => {
 		pendingMessagesScrollRestoreRef.current = currentId;
 		pinMessagesToBottomRef.current = true;
@@ -695,6 +742,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			cancelAnimationFrame(followLoopRafRef.current);
 			followLoopRafRef.current = null;
 		}
+		followConvergeRef.current = null;
 		smoothJumpRef.current = null;
 	}, [currentId, clearScrollToBottomButtonSuppression, clearProgrammaticBottomScrollGuard]);
 
@@ -896,6 +944,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				cancelAnimationFrame(followLoopRafRef.current);
 				followLoopRafRef.current = null;
 			}
+			followConvergeRef.current = null;
 			smoothJumpRef.current = null;
 			clearScrollToBottomButtonSuppression();
 			clearProgrammaticBottomScrollGuard();
@@ -984,6 +1033,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		onMessagesScroll,
 		scrollMessagesToBottom,
 		scheduleMessagesScrollToBottom,
+		registerProgrammaticBottomScrollWrite,
 		syncMessagesScrollIndicators,
 	};
 }

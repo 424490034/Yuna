@@ -6,6 +6,7 @@
 import {
   Suspense,
   lazy,
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -139,6 +140,7 @@ import {
   normalizeWorkspaceRelPath,
   workspaceRelPathsEqual,
 } from '../utils/agentFileChangesFromGit';
+import { filterTabsForDiskReconcile } from '../utils/workspaceTabReconcile';
 import { writeStoredColorMode } from '../utils/colorMode';
 import { debugLog } from '../utils/debugLog';
 import { type ComposerMode } from './menus/ComposerPlusMenu';
@@ -5875,20 +5877,17 @@ function AppMainWorkspaceInner() {
    * rootKey 限定对账根（watcher 单根事件透传），缺省全量对账。
    */
   const reconcileOpenTabsFromDisk = useCallback(
-    async (rootKeyFilter?: string) => {
+    async (rootKeyFilter?: string, changedPaths?: readonly string[]) => {
       if (!shell) {
         return;
       }
-      const targets = openTabs.filter((tab) => {
-        // info 只读/虚拟文档/未落盘草稿不参与磁盘对账（无真实磁盘基线）
-        if (tab.readonly || tab.virtualContent || typeof tab.draft === 'string' || !tab.filePath.trim()) {
-          return false;
-        }
-        if (rootKeyFilter && (tab.rootKey ?? MAIN_ROOT_KEY) !== rootKeyFilter) {
-          return false;
-        }
-        return true;
-      });
+      // info watcher 带路径时按路径精确对账，避免 agent 写单文件触发全部打开 tab 重读
+      const targets = filterTabsForDiskReconcile(
+        openTabs,
+        rootKeyFilter,
+        changedPaths,
+        MAIN_ROOT_KEY,
+      );
       for (const tab of targets) {
         const rel = tab.filePath.trim();
         const rootKey = tab.rootKey ?? MAIN_ROOT_KEY;
@@ -6020,14 +6019,42 @@ function AppMainWorkspaceInner() {
     );
   }, [activeExternalChange, reloadExternalChangedTab, ignoreExternalChangedTab, t]);
 
-  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 刷新 git + 打开 tab 磁盘对账
-  const onWorkspaceFsChanged = useCallback(
-    (payload: { rootKey?: string }) => {
-      bumpTreeEpoch();
+  /** git 刷新静默合并计时器：agent 连续写文件时避免每次 watcher 都跑完整 git status */
+  const gitRefreshTimerRef = useRef<number | null>(null);
+
+  /** 静默窗口结束后刷新 git 状态（只保留最后一次） */
+  const scheduleGitRefresh = useCallback(() => {
+    if (gitRefreshTimerRef.current !== null) {
+      window.clearTimeout(gitRefreshTimerRef.current);
+    }
+    gitRefreshTimerRef.current = window.setTimeout(() => {
+      gitRefreshTimerRef.current = null;
       void refreshGit();
-      void reconcileOpenTabsFromDisk(payload.rootKey);
+    }, 600);
+  }, [refreshGit]);
+
+  // info 卸载清理 git 静默刷新计时器
+  useEffect(
+    () => () => {
+      if (gitRefreshTimerRef.current !== null) {
+        window.clearTimeout(gitRefreshTimerRef.current);
+        gitRefreshTimerRef.current = null;
+      }
     },
-    [bumpTreeEpoch, refreshGit, reconcileOpenTabsFromDisk],
+    [],
+  );
+
+  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 静默刷新 git + 按路径对账打开 tab
+  const onWorkspaceFsChanged = useCallback(
+    (payload: { rootKey?: string; paths?: string[] }) => {
+      // info 目录树刷新是后台更新，降为可中断渲染，避免 watcher 连续事件阻塞输入
+      startTransition(() => {
+        bumpTreeEpoch();
+      });
+      scheduleGitRefresh();
+      void reconcileOpenTabsFromDisk(payload.rootKey, payload.paths);
+    },
+    [bumpTreeEpoch, scheduleGitRefresh, reconcileOpenTabsFromDisk],
   );
   useWorkspaceFileWatcher({
     shell,
@@ -6964,6 +6991,7 @@ function AppMainWorkspaceInner() {
     onMessagesScroll,
     scrollMessagesToBottom,
     scheduleMessagesScrollToBottom,
+    registerProgrammaticBottomScrollWrite,
     syncMessagesScrollIndicators,
   } = useMessagesScroll({
     hasConversation,
@@ -8059,6 +8087,7 @@ function AppMainWorkspaceInner() {
     showScrollToBottomButton,
     scrollMessagesToBottom,
     scheduleMessagesScrollToBottom,
+    registerProgrammaticBottomScrollWrite,
     agentPlanSummaryCard,
     teamSession,
     teamTurns,

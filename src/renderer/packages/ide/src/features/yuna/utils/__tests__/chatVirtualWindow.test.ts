@@ -98,6 +98,35 @@ describe('resolveTrimmedWindowStart', () => {
 		).toBe(19);
 	});
 
+	it('保留内容不低于最小保底高度，避免与向上扩片互相拉扯', () => {
+		const length = 10;
+		const viewportHeight = 300;
+		// 单行 900px：常规回收会保留 2 行（1800px），低于扩片预算 2500px
+		const trimmedStart = resolveTrimmedWindowStart({
+			startIndex: 0,
+			length,
+			viewportHeight,
+			getRowHeight: constantHeights(900),
+			gapPx: 0,
+			renderedContentPx: 1_000_000,
+			minKeptContentPx: 2500,
+		});
+		expect(length - trimmedStart).toBe(3);
+	});
+
+	it('minKeptContentPx 缺省时保持原有内容上限行为', () => {
+		const length = 10;
+		const trimmedStart = resolveTrimmedWindowStart({
+			startIndex: 0,
+			length,
+			viewportHeight: 300,
+			getRowHeight: constantHeights(900),
+			gapPx: 0,
+			renderedContentPx: 1_000_000,
+		});
+		expect(length - trimmedStart).toBe(2);
+	});
+
 	it('空列表返回 0', () => {
 		expect(
 			resolveTrimmedWindowStart({
