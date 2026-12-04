@@ -1,10 +1,14 @@
 /**
- * pluginPackageManager — 系统包管理器探测与执行。
+ * pluginPackageManager — 系统包管理器探测与执行（内置工具链优先）。
  *
- * Windows 侧必须开 shell：pnpm/npm 多为 .cmd shim，Node ≥18.20 禁止无 shell
- * 直接执行 .cmd；命令与参数均为固定字面量，无注入面。
+ * Windows 侧必须开 shell：系统 PATH 兜底的 pnpm/npm 多为 .cmd shim，Node ≥18.20
+ * 禁止无 shell 直接执行 .cmd；内置命中（mise node 发行 .exe）直执行免 shell。
+ * 命令解析固定为「内置 mise node → 系统 PATH」白名单候选，spec 等用户侧参数
+ * 另经惰性字符校验，无注入面。
  */
 import { execFile } from 'node:child_process';
+
+import { resolvePluginToolchainCommand } from './pluginHostToolchain';
 
 /** 包管理器种类 */
 export type PackageManagerKind = 'pnpm' | 'npm';
@@ -17,24 +21,28 @@ export type PackageManagerRunner = (
 ) => Promise<{ exitCode: number; stderr?: string }>;
 
 /**
- * 缺省包管理器执行器：探测系统 PATH 后用 execFile 运行
+ * 缺省包管理器执行器：内置工具链（mise node）优先，系统 PATH 兜底，execFile 运行
  *
  * @param cwd 工作目录（插件根）
  * @param kind 包管理器种类
  * @param args 参数列表
  * @returns 执行结果
  */
-export const systemPackageManagerRunner: PackageManagerRunner = (cwd, kind, args) =>
-  new Promise((resolve) => {
+export const systemPackageManagerRunner: PackageManagerRunner = async (cwd, kind, args) => {
+  const toolchain = await resolvePluginToolchainCommand(kind);
+  return new Promise((resolve) => {
     execFile(
-      kind,
+      toolchain.command,
       args,
       {
         cwd,
         timeout: 10 * 60 * 1000,
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
-        shell: process.platform === 'win32',
+        // info 内置命中为 .exe 直执行（免 shell）；系统兜底为 .cmd shim（Node ≥18.20 必须 shell）
+        shell: process.platform === 'win32' && !toolchain.builtin,
+        encoding: 'utf8',
+        env: { ...process.env, ...toolchain.env },
       },
       (error, _stdout, stderr) => {
         if (error) {
@@ -45,6 +53,7 @@ export const systemPackageManagerRunner: PackageManagerRunner = (cwd, kind, args
       },
     );
   });
+};
 
 /**
  * 探测可用的包管理器：优先 pnpm，回落 npm

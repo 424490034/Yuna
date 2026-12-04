@@ -9,8 +9,9 @@
  *
  * 物化策略（下载前不执行任何包内脚本）：
  *   - tgz 直链走 fetch 通道直接下载（不经 shell，无命令拼接面）；
- *   - registry 包经 npm pack --ignore-scripts 拉取（Windows 侧 .cmd shim 必须开 shell，
- *     spec 仅允许惰性字符白名单），镜像回退 npmmirror → npmjs；
+ *   - registry 包经 npm pack --ignore-scripts 拉取——内置 mise node 的 npm.exe
+ *     优先直执行（平台内置工具链约定），系统 PATH 的 .cmd shim 兜底开 shell，
+ *     spec 仅允许惰性字符白名单，镜像回退 npmmirror → npmjs；
  *   - 统一 tar 解包到临时目录，stageDir 即解包后的插件根。
  */
 import fs from 'node:fs';
@@ -21,6 +22,7 @@ import { extract } from 'tar';
 
 import { downloadFile, makeTempDir } from './marketplaceSources';
 import { safeRemove } from './pluginFs';
+import { resolvePluginToolchainCommand } from './pluginHostToolchain';
 
 /** 与 pluginInstall.PLUGIN_INSTALL_CANCELLED 同值的取消错误码（避免模块环依赖） */
 const INSTALL_CANCELLED = 'install-cancelled';
@@ -88,18 +90,21 @@ interface NpmPackAttempt {
   stderr: string;
 }
 
-/** 执行 npm pack（Windows 开 shell 运行 .cmd shim；参数经惰性字符白名单校验） */
-function runNpmPack(args: string[]): Promise<NpmPackAttempt> {
+/** 执行 npm pack（内置 mise node 的 npm.exe 优先直执行；系统 .cmd 兜底开 shell；spec 经惰性字符白名单校验） */
+async function runNpmPack(args: string[]): Promise<NpmPackAttempt> {
+  const toolchain = await resolvePluginToolchainCommand('npm');
   return new Promise((resolve) => {
     execFile(
-      'npm',
+      toolchain.command,
       args,
       {
         timeout: NPM_PACK_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
-        shell: process.platform === 'win32',
+        // info 内置命中为 .exe 直执行（免 shell）；系统兜底为 .cmd shim（Node ≥18.20 必须 shell）
+        shell: process.platform === 'win32' && !toolchain.builtin,
         encoding: 'utf8',
+        env: { ...process.env, ...toolchain.env },
       },
       (error, stdout, stderr) => {
         resolve({
