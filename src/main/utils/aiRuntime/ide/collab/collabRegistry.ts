@@ -292,6 +292,15 @@ export class CollabRegistry {
     }
   }
 
+  /** 远端 guest 提交写令牌：只在 relay 会话内校验，令牌不落盘不打日志 */
+  submitWriteToken(roomId: string, guestId: string, token: string): CollabResult<true> {
+    const relayGuest = this.relayGuests.get(guestId);
+    if (!relayGuest || relayGuest.roomId !== roomId) {
+      return collabFail('forbidden', '写权限仅对已加入的远端访客可用');
+    }
+    return relayGuest.submitWriteToken(token);
+  }
+
   /** 离开房间；host 离开会结束整房 */
   leave(roomId: string, actorId: string): CollabResult<{ ended: boolean }> {
     const relayGuest = this.relayGuests.get(actorId);
@@ -743,11 +752,13 @@ export class CollabRegistry {
         },
         onPeer: peer => {
           if (peer.role === 'guest') {
+            const negotiated = client.peerProtocol(peer.peerId);
             publishRelaySnapshot({
               room: record,
               guestId: peer.peerId,
               displayName: peer.displayName,
               publish: (next, targetId) => client.publishFrame(next, { targetId }),
+              ...(negotiated ? { protocolVersion: negotiated.version } : {}),
             });
           }
         },

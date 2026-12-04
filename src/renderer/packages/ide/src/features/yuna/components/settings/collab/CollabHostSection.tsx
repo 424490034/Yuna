@@ -16,6 +16,8 @@ interface CollabHostSectionProps {
 	relayUrl: string;
 	/** relay 令牌输入 */
 	relayToken: string;
+	/** 期望写令牌输入（可选，仅内存） */
+	writeToken: string;
 	/** host 视角的 guest 列表 */
 	guests: CollabGuestView[];
 	/** 口令变更 */
@@ -24,6 +26,8 @@ interface CollabHostSectionProps {
 	onChangeRelayUrl: (value: string) => void;
 	/** relay 令牌变更 */
 	onChangeRelayToken: (value: string) => void;
+	/** 期望写令牌变更 */
+	onChangeWriteToken: (value: string) => void;
 	/** 是否请求中 */
 	loading: boolean;
 	/** 切换共享 */
@@ -40,10 +44,12 @@ export function CollabHostSection(props: CollabHostSectionProps) {
 		passphrase,
 		relayUrl,
 		relayToken,
+		writeToken,
 		guests,
 		onChangePassphrase,
 		onChangeRelayUrl,
 		onChangeRelayToken,
+		onChangeWriteToken,
 		loading,
 		onToggle,
 		onCopyRoom,
@@ -127,6 +133,18 @@ export function CollabHostSection(props: CollabHostSectionProps) {
 						onChange={(event) => onChangeRelayToken(event.target.value)}
 						placeholder={t('settings.collab.host.relayTokenPlaceholder')}
 						disabled={sharing}
+					/>
+				</label>
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('settings.collab.host.writeTokenLabel')}</span>
+					<input
+						type="password"
+						value={writeToken}
+						onChange={(event) => onChangeWriteToken(event.target.value)}
+						placeholder={t('settings.collab.host.writeTokenPlaceholder')}
+						disabled={sharing}
+						autoComplete="off"
+						maxLength={512}
 					/>
 				</label>
 			</div>

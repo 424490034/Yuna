@@ -89,13 +89,19 @@ export function handleRelayGuestFrame(input: RelayHostHandleInput): RelayHostHan
         guestId: meta.senderId,
         ...(frame.displayName ? { displayName: frame.displayName } : {}),
         publish,
+        ...(input.negotiated ? { protocolVersion: input.negotiated.version } : {}),
       }),
     };
   }
   if (frame.t === 'resync') {
     return {
       handled: true,
-      sent: publishRelaySnapshot({ room, guestId: meta.senderId, publish }),
+      sent: publishRelaySnapshot({
+        room,
+        guestId: meta.senderId,
+        publish,
+        ...(input.negotiated ? { protocolVersion: input.negotiated.version } : {}),
+      }),
     };
   }
   if (frame.t === 'ping' || frame.t === 'leave') {
@@ -179,9 +185,11 @@ export function publishRelaySnapshot(input: {
   displayName?: string;
   /** 回发回调 */
   publish: RelayFramePublisher;
+  /** 该 guest 协商出的协议版本（v3 写权限入口判定用） */
+  protocolVersion?: number;
 }): number {
   const guest = snapshotGuest(input.room, input.guestId, input.displayName);
-  return publishFrames(input.room, guest, input.publish, input.guestId);
+  return publishFrames(input.room, guest, input.publish, input.guestId, input.protocolVersion);
 }
 
 /** 回发欢迎、快照与状态帧 */
@@ -190,9 +198,10 @@ function publishFrames(
   guest: CollabGuestRecord,
   publish: RelayFramePublisher,
   targetId: string,
+  protocolVersion?: number,
 ): number {
   let sent = 0;
-  for (const frame of buildInitialFrames(room, guest)) {
+  for (const frame of buildInitialFrames(room, guest, { protocolVersion })) {
     if (publish(frame, targetId)) {
       sent += 1;
     }

@@ -43,6 +43,8 @@ export interface CollabGuestView {
 	entryCount: number;
 	/** 已收到最大序号 */
 	lastSeq: number;
+	/** 是否为经 relay 加入的远端访客（仅此类 guest 需要写令牌） */
+	relayGuest?: boolean;
 }
 
 /** 共享范围联合 */
@@ -137,6 +139,10 @@ export type CollabHostFrame =
 			readOnly: boolean;
 			displayName: string;
 			baseSeq: number;
+			/** 该 guest 协商出的协议版本（v3 写权限入口判定用） */
+			protocolVersion?: number;
+			/** 宿主是否要求 guest 出示写令牌 */
+			writeTokenRequired?: boolean;
 	  })
 	| (CollabFrameBase & {
 			t: 'snapshot-chunk';
