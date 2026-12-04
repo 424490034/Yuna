@@ -1,7 +1,10 @@
 // info 终端能力查询应答：识别 DA1、DSR 光标位置与 OSC 颜色查询并生成回写串
 
 /** 可回答的终端查询模式：CSI 设备属性/状态查询与 OSC 10/11 颜色查询 */
-const TERMINAL_QUERY_PATTERN = /\x1b\[([?>=]?)([0-9;]*)([nc])|\x1b\](10|11);\?(\x07|\x1b\\)/gu
+const TERMINAL_QUERY_PATTERN = new RegExp(
+  String.raw`\x1b\[([?>=]?)([0-9;]*)([nc])|\x1b\](10|11);\?(\x07|\x1b\\)`,
+  'gu',
+)
 
 /** 光标位置查询的固定应答：无真实屏幕时统一回主位置 */
 const CURSOR_POSITION_RESPONSE = '\x1b[1;1R'

@@ -125,7 +125,7 @@ function isMachineLine(line: string): boolean {
 		/^\s*at\s+\S+/.test(line) ||
 		/^\[?\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(line) ||
 		/^[$#>]\s/.test(line) ||
-		/^[{\[]/.test(line)
+		/^(?:\{|\[)/.test(line)
 	);
 }
 

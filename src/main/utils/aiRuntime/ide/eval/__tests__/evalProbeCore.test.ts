@@ -4,14 +4,6 @@ import { probeCandidates, runBoundedProbe } from '../evalProbeCore';
 import type { ProbeChild, ProbeSpawn } from '../evalProbeCore';
 import { createKillDeps, FakeProbeChild } from './helpers/fakeProcessChildren';
 
-// 构造始终挂起的探针启动函数
-function hangingSpawn(pid: number, spawned: string[]): ProbeSpawn {
-  return (command) => {
-    spawned.push(command);
-    return new FakeProbeChild(pid) as unknown as ProbeChild;
-  };
-}
-
 describe('evalProbeCore', () => {
   afterEach(() => {
     jest.useRealTimers();
