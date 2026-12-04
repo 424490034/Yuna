@@ -5,6 +5,7 @@ import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import { threadRowTitle } from './threadRowUi';
 import { AcpThreadPendingMark } from './AcpThreadPendingMark';
+import { ThreadRowBadges } from './ThreadRowBadges';
 
 function formatRelativeTime(t: TFunction, timestamp: number): string {
 	const now = Date.now();
@@ -53,6 +54,8 @@ export type AgentSidebarThreadItemProps = {
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
 	t: TFunction;
+	/** fork 来源父会话标题（Fork 徽标 title 数据源；非 fork 会话不传） */
+	forkParentTitle?: string;
 };
 
 function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
@@ -77,6 +80,7 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 		onDeleteThread,
 		onToggleThreadPin,
 		t,
+		forkParentTitle,
 	} = props;
 
 	const owningWs = threadListWorkspace ?? workspace;
@@ -136,6 +140,11 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 					}}
 				>
 					<span className="ref-agent-thread-row-title">{threadRowTitle(t, th)}</span>
+					<ThreadRowBadges
+						isCurrent={isActive}
+						isFork={Boolean(th.forkedFromThreadId)}
+						forkParentTitle={forkParentTitle}
+					/>
 					<AcpThreadPendingMark threadId={th.id} />
 					{isWorking ? (
 						<span className="ref-agent-thread-status ref-agent-thread-status--working" aria-label="Agent 正在回复">

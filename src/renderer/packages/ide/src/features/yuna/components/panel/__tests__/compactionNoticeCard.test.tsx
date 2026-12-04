@@ -78,6 +78,34 @@ it('历史压缩展开显示占位文案', () => {
 	);
 });
 
+/** 附属说明行恒展示保留原文条数 */
+it('附属说明行展示保留原文条数', () => {
+	const { root } = renderCard(makeMeta());
+	const metaRow = root.querySelector('[data-role="compaction-notice-meta"]');
+	expect(metaRow?.textContent).toContain('保留原文 4 条');
+});
+
+/** 方法标签复用分隔线同一值域 */
+it('附属说明行展示归一后的压缩方法', () => {
+	const { root } = renderCard(makeMeta({ method: 'snapcompact' }));
+	const metaRow = root.querySelector('[data-role="compaction-notice-meta"]');
+	expect(metaRow?.textContent).toContain('快照压缩');
+});
+
+/** 前后 token 同时具备时展示对比文案 */
+it('附属说明行展示前后 token 对比', () => {
+	const { root } = renderCard(makeMeta({ tokensBefore: 100_000, tokensAfter: 20_000 }));
+	const metaRow = root.querySelector('[data-role="compaction-notice-meta"]');
+	expect(metaRow?.textContent).toContain('100,000 → 20,000 tokens');
+});
+
+/** snapcompact 帧数在方法匹配且帧数为正时展示 */
+it('附属说明行展示 snapcompact 帧数', () => {
+	const { root } = renderCard(makeMeta({ method: 'snapcompact', snapcompactFrames: 3 }));
+	const metaRow = root.querySelector('[data-role="compaction-notice-meta"]');
+	expect(metaRow?.textContent).toContain('快照帧 3 张');
+});
+
 /** 死路告警常驻：收起态也可见 */
 it('死路告警在收起态常驻展示', () => {
 	const { root } = renderCard(makeMeta({ deadEndWarning: '压缩后残余仍贴近阈值' }));

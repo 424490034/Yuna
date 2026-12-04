@@ -5,6 +5,7 @@ import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import { formatThreadRowSubtitle, threadRowTitle } from './threadRowUi';
 import { AcpThreadPendingMark } from './AcpThreadPendingMark';
+import { ThreadRowBadges } from './ThreadRowBadges';
 
 export type ThreadItemProps = {
 	th: ThreadInfo;
@@ -32,6 +33,8 @@ export type ThreadItemProps = {
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
 	t: TFunction;
+	/** fork 来源父会话标题（Fork 徽标 title 数据源；非 fork 会话不传） */
+	forkParentTitle?: string;
 };
 
 /**
@@ -62,6 +65,7 @@ function ThreadItemImpl(props: ThreadItemProps) {
 		onDeleteThread,
 		onToggleThreadPin,
 		t,
+		forkParentTitle,
 	} = props;
 
 	const owningWs = threadListWorkspace ?? workspace;
@@ -118,8 +122,13 @@ function ThreadItemImpl(props: ThreadItemProps) {
 						)}
 					</span>
 					<span className="ref-thread-row-stack">
-						<span className="ref-thread-row-title">
-							{threadRowTitle(t, th)}
+						<span className="ref-thread-row-title-row">
+							<span className="ref-thread-row-title">{threadRowTitle(t, th)}</span>
+							<ThreadRowBadges
+								isCurrent={isActive}
+								isFork={Boolean(th.forkedFromThreadId)}
+								forkParentTitle={forkParentTitle}
+							/>
 							<AcpThreadPendingMark threadId={th.id} />
 						</span>
 						<span className={`ref-thread-row-meta ${isActive ? 'is-active-meta' : ''}`}>

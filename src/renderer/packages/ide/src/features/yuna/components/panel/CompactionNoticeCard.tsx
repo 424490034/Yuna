@@ -1,6 +1,11 @@
 import { useCallback, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import type { ChatCompactionMeta } from '../../types/threadTypes';
+import {
+	compactionDividerMethodLabelKey,
+	formatCompactionTokenCount,
+	normalizeCompactionDividerMethod,
+} from './compactionDividerView';
 
 type Props = {
 	/** 压缩元数据（压缩条数 / 保留条数 / 估算释放 token） */
@@ -38,6 +43,38 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 	// info 历史压缩（已被后续压缩取代）：摘要正文降级为占位，避免重复展示大段旧摘要
 	const bodyText = meta.superseded ? t('agent.compaction.superseded') : content;
 
+	/** 归一压缩方法（与分隔线共用同一值域；缺省不展示方法标签） */
+	const method = meta.method ? normalizeCompactionDividerMethod(meta.method) : undefined;
+	/** 方法标签文案 */
+	const methodLabel = method ? t(compactionDividerMethodLabelKey(method)) : '';
+	/** 前后 token 对比文案（仅前值与后值均为 number 时展示） */
+	const amountText =
+		typeof meta.tokensBefore === 'number' && typeof meta.tokensAfter === 'number'
+			? typeof meta.freedTokens === 'number'
+				? t('agent.compactionDivider.amountSavings', {
+						before: formatCompactionTokenCount(meta.tokensBefore),
+						after: formatCompactionTokenCount(meta.tokensAfter),
+						freed: formatCompactionTokenCount(meta.freedTokens),
+					})
+				: t('agent.compactionDivider.amountRange', {
+						before: formatCompactionTokenCount(meta.tokensBefore),
+						after: formatCompactionTokenCount(meta.tokensAfter),
+					})
+			: '';
+	/** snapcompact 帧数文案（仅快照压缩且帧数为正时展示） */
+	const framesText =
+		method === 'snapcompact' &&
+		typeof meta.snapcompactFrames === 'number' &&
+		meta.snapcompactFrames > 0
+			? t('agent.compaction.frames', { count: meta.snapcompactFrames })
+			: '';
+	/** 保留原文条数文案（保留条数恒有值） */
+	const keptText = t('agent.compaction.keptCount', { count: meta.keptCount });
+	/** 附属说明文案（方法 / 前后对比 / 帧数 / 保留条数；统一分隔符） */
+	const metaText = [methodLabel, amountText, framesText, keptText]
+		.filter(Boolean)
+		.join(' · ');
+
 	return (
 		<div
 			className="ref-msg-compaction"
@@ -71,6 +108,15 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 					aria-hidden
 				/>
 			</button>
+			{/* 附属说明行：方法 / 前后 token 对比 / 帧数 / 保留条数（常驻，不随展开态隐藏） */}
+			{metaText ? (
+				<p
+					className="ref-msg-compaction-meta"
+					data-role="compaction-notice-meta"
+				>
+					{metaText}
+				</p>
+			) : null}
 			{/* 折叠态显示用短摘要：只做预览，展开后以完整摘要正文为准 */}
 			{!expanded && meta.displaySummary ? (
 				<p className="ref-msg-compaction-summary">

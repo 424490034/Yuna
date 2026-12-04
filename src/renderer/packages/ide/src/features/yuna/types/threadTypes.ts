@@ -21,6 +21,8 @@ export type ThreadInfo = {
 	pinned?: boolean;
 	/** 侧边对话父线程 id（普通会话无此字段；带此字段的线程不进入主会话列表） */
 	parentThreadId?: string;
+	/** fork 来源父会话 id（普通会话无此字段；仅用于列表 Fork 徽标与父标题提示） */
+	forkedFromThreadId?: string;
 };
 
 /** 侧边对话带入的起始上下文（来自主对话选区/最近进展） */
@@ -100,6 +102,14 @@ export type ChatCompactionMeta = {
 	deadEndWarning?: string;
 	/** 保留原文的最近消息条数 */
 	keptCount: number;
+	/** 压缩方法（可选；缺失时卡片不展示方法标签，与分隔线同一值域口径） */
+	method?: string;
+	/** 压缩前 token 估算（可选；与压缩后同时具备时展示前后对比） */
+	tokensBefore?: number;
+	/** 压缩后 token 估算（可选；与压缩前同时具备时展示前后对比） */
+	tokensAfter?: number;
+	/** snapcompact 归档帧数（可选；主进程缺省不提供时不展示帧数） */
+	snapcompactFrames?: number;
 	/** 估算释放的 token 数（展示用，可缺省） */
 	freedTokens?: number;
 	/** 压缩发生时间戳（毫秒） */
@@ -366,6 +376,7 @@ export function threadInfoListEqual(a: ThreadInfo[], b: ThreadInfo[]): boolean {
 			(x.tokenUsage?.totalInput ?? 0) !== (y.tokenUsage?.totalInput ?? 0) ||
 			(x.tokenUsage?.totalOutput ?? 0) !== (y.tokenUsage?.totalOutput ?? 0) ||
 			(x.pinned ?? false) !== (y.pinned ?? false) ||
+			(x.forkedFromThreadId ?? '') !== (y.forkedFromThreadId ?? '') ||
 			!sameStringList(x.filePaths, y.filePaths)
 		) {
 			return false;

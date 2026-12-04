@@ -10271,6 +10271,8 @@ type ThreadSidebarLightRow = {
   pinned: boolean;
   /** 线程级模型覆盖（缺省表示全局默认模型） */
   modelId?: string;
+  /** fork 来源父会话 id（普通会话缺省；列表 Fork 徽标数据源） */
+  forkedFromThreadId?: string;
 };
 
 /** 侧栏摘要行（轻量行 + diff 统计 + 副标题） */
@@ -10391,6 +10393,8 @@ function buildThreadSidebarLightRow(
     pinned: false,
     // info 线程级模型覆盖透传，供模型选择器随线程显示
     ...(t.modelId ? { modelId: t.modelId } : {}),
+    // info fork 来源父会话透传，供列表 Fork 徽标与父标题提示
+    ...(t.parentSessionId ? { forkedFromThreadId: t.parentSessionId } : {}),
   };
 }
 

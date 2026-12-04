@@ -108,6 +108,7 @@ describe('主题令牌样式类', () => {
 		'.ref-compaction-divider-method',
 		'.ref-compaction-divider-sep',
 		'.ref-compaction-divider-amount',
+		'.ref-compaction-divider-meta',
 	]) {
 		it(`${selector} 使用 void 主题令牌且无硬编码值`, () => {
 			const body = ruleBody(selector);

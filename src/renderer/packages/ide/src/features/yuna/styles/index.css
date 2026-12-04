@@ -46494,3 +46494,54 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   border-top-color: var(--void-ring);
   animation: ref-settings-spinner 0.9s linear infinite;
 }
+
+/* ── 会话列表 Current/Fork 徽标（R8-07 N1）── */
+.ref-thread-row-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-thread-row-title-row > .ref-thread-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ref-thread-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.ref-thread-badge {
+  flex: none;
+  line-height: 1.5;
+}
+
+.ref-thread-badge--current {
+  color: var(--void-accent);
+  background: color-mix(in srgb, var(--void-accent) 10%, transparent);
+}
+
+.ref-thread-badge--fork {
+  color: var(--void-fg-2);
+  background: var(--void-bg-3);
+}
+
+/* 压缩卡附属说明行：保留条数 / snapcompact 帧数 / 前后 token 对比 */
+.ref-compaction-divider-meta {
+  display: block;
+  padding-left: 2px;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs, 11px);
+  line-height: 1.5;
+}
+
+.ref-msg-compaction-meta {
+  margin: 2px 4px 0;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm, 12px);
+  line-height: 1.6;
+}
