@@ -1539,10 +1539,11 @@ import {
 } from '../subagents/seancePolicyCore';
 // info 子任务派生闸：深度/并发/预算三闸，超限回压并带解释
 import {
+  collectSpawnLineage,
   createSpawnPolicyCore,
+  resolveSpawnDenial,
   resolveSpawnPolicy,
   resolveSubagentMaxConcurrency,
-  spawnDenial,
 } from '../subagents/spawnPolicyCore';
 // info 失败归因：工具/模型/环境三维（主轮失败事件附带建议）
 import { attributeFailure } from './failureAttributionCore';
@@ -13939,19 +13940,26 @@ export async function buildIdeToolSet(
             : null;
           const matchedDef = matched?.def ?? null;
           const matchedMemoryBlock = matched?.memoryBlock ?? '';
-          // info 递归防护：子代理不得从自身类型继续派生；深度/并发/允许名单仍由既有派生闸裁决
-          const parentSubagentType = interaction?.agentId
-            ? subAgentRegistry.get(interaction.agentId)?.subagentType
+          // info 递归防护：子代理不得从自身或祖先链中同类型/同 agent 继续派生；
+          // info 祖先链由任务已有 spawnerAgentId 逐层回溯，深度/并发/允许名单仍由既有派生闸裁决
+          const parentTask = interaction?.agentId
+            ? subAgentRegistry.get(interaction.agentId)
             : undefined;
-          const recursionDenial = spawnDenial({
+          const parentSubagentType = parentTask?.subagentType;
+          const ancestorLineage = collectSpawnLineage(
+            parentTask,
+            (agentId) => subAgentRegistry.get(agentId),
+          );
+          const recursionDecision = resolveSpawnDenial({
             agent: (matchedDef?.name ?? input.subagentType ?? 'task').trim(),
             parentAgent: parentSubagentType,
+            ancestorLineage,
             depth: interaction?.agentDepth ?? 0,
             maxRecursionDepth: -1,
             spawns: true,
           });
-          if (recursionDenial) {
-            return `error: ${recursionDenial}`;
+          if (recursionDecision.denied) {
+            return `error: ${recursionDecision.explanation ?? '子代理派生被递归防护拒绝'}`;
           }
           // info 只读聚焦会话：裸别名（无匹配定义）激活只读策略；派发契约校验先行（不产生孤儿任务）
           const seanceActive = resolveSeanceProfile({
