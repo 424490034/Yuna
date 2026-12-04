@@ -926,8 +926,8 @@ export default defineConfig({
     proxy: {
       '^/plugins(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
       '^/dsh-[a-z0-9-]+(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
-      '^/packages/ide/.+/plugins(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
-      '^/packages/ide/.+/dsh-[a-z0-9-]+(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '^/packages/ide/.*/plugins(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '^/packages/ide/.*/dsh-[a-z0-9-]+(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
     },
   },
 
