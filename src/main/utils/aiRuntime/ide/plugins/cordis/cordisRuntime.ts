@@ -22,6 +22,7 @@ import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHo
 import { mountCordisLogger } from './cordisLoggerAdapter';
 import { registerCordisResolveHook } from './cordisResolveHook';
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
+import { syncIdeProvidersToCordis } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
 import type {
   CordisModuleLoader,
@@ -190,6 +191,13 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     // info 官方能力服务：bundle 行驱动挂载为缺省主路径（官方组合数据面，真机验证与直挂等价）；
     // info YUNA_CORDIS_BUNDLE_ROWS=0 可回落旧直挂路径（回滚口）
     await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows: options.bundleRowMount !== false });
+    // info IDE provider 账号投影进官方 llm-pi-ai 路由：dsh 插件对话（如 dsh-pet）与 IDE
+    //      模型体系共用凭据与端点（fire-and-forget：投影失败不阻断 runtime 启动）
+    void syncIdeProvidersToCordis(ctx).catch((error: unknown) => {
+      aiLogger.warn(
+        `[cordis] IDE provider 投影失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
     // info 宿主可替换模块加载器（测试沙箱无原生动态 import 时必须注入）
     if (options.moduleLoader) {
       attachModuleLoader(ctx, options.moduleLoader);
