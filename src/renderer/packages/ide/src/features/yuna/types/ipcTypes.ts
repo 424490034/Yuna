@@ -8,6 +8,7 @@ import type {
 	CleanseSkippedCheckerView,
 } from '../types/cleanseTypes';
 import type { ToolRenderDetails } from '../../../../../../../shared/ide/toolRenderDetails';
+import type { ChatErrorKind } from './threadTypes';
 
 /** 与 main-src/llm/types.ts TurnTokenUsage 保持一致（渲染端独立定义，避免跨进程 import） */
 export type TurnTokenUsage = {
@@ -163,6 +164,12 @@ type ChatStreamPayloadCore =
 			retryable?: boolean;
 			/** 上游原始错误详情（与日志同源，界面展开显示） */
 			detail?: string;
+			/** 规范错误类别（主进程透传时优先采用） */
+			kind?: ChatErrorKind;
+			/** 配额重置时间（epoch 毫秒；存在时展示重置提示） */
+			resetsAtMs?: number;
+			/** 建议的重试等待（毫秒；存在时展示等待提示） */
+			retryAfterMs?: number;
 			teamRoleScope?: TeamRoleScope;
 	  }
 	| {

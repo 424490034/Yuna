@@ -46182,3 +46182,54 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* R8-04 错误气泡分类提示：类别标题 / 重置提示 / 处置建议 / 重试忙碌态（统一使用 --void-* 令牌） */
+.ref-error-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: var(--void-font-size-md);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ref-error-title--danger {
+  color: var(--void-status-danger-text);
+}
+
+.ref-error-title--warning {
+  color: var(--void-status-warning);
+}
+
+.ref-error-title--neutral {
+  color: var(--void-fg-2);
+}
+
+.ref-error-reset {
+  margin-top: 6px;
+  color: var(--void-status-warning);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.4;
+}
+
+.ref-error-hint {
+  margin-top: 4px;
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.4;
+}
+
+.ref-msg-retry-btn.is-busy svg {
+  animation: ref-error-retry-spin 900ms linear infinite;
+}
+
+@keyframes ref-error-retry-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
