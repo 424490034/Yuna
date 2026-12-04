@@ -16,6 +16,11 @@ import { getOpenClawResolvedDir } from '../../openclaw/utils/paths';
 import { AI_RUNTIME_SKILLS_PATH } from '../../../config/folderAssets';
 import { getSubagentRegistry } from '../agents/subagents/SubagentRegistry';
 import { Mutex } from 'async-mutex';
+import {
+  checkPackageIntegrity,
+  scanDirectoryArtifacts,
+  scanZipArtifacts,
+} from '../ide/skills/skillScriptGate';
 
 // info 继承自 OpenClaw 的标记文件名
 const INHERITED_MARKER_FILENAME = '.yuanx-inherited.json';
@@ -49,6 +54,8 @@ export interface SystemSkillCandidate {
 // info 系统技能导入选项
 export interface SystemSkillImportOptions {
   directoryPath: string;
+  // info 用户已显式批准导入包内脚本/命令/安装钩子
+  approveScripts?: boolean;
 }
 
 // info 已知 CLI 工具的系统技能源定义
@@ -102,6 +109,10 @@ export interface SkillInstallOptions {
   identifier: string;
   // info zip/directory 可选文件夹名
   folderName?: string;
+  // info 用户已显式批准安装包内脚本/命令/安装钩子
+  approveScripts?: boolean;
+  // info zip 源预期完整性 SRI（提供即校验）
+  expectedIntegrity?: string;
 }
 
 // info 切换选项
@@ -560,28 +571,54 @@ class SkillServiceClass {
     }
   }
 
+  /**
+   * 技能包脚本门禁：不安全路径直接拒绝；含脚本/命令/安装钩子且未显式批准时拒绝。
+   */
+  private async assertSkillPackageSafe(skillDir: string, approveScripts: boolean): Promise<void> {
+    const scan = await scanDirectoryArtifacts(skillDir);
+    if (!scan.ok) {
+      throw new Error(
+        `技能包含不安全路径，已拒绝安装：${scan.unsafePaths.join(', ') || scan.error || 'unknown'}`,
+      );
+    }
+    if (scan.findings.length > 0 && !approveScripts) {
+      const list = scan.findings.slice(0, 5).map((item) => item.path).join(', ');
+      throw new Error(`技能包含脚本、命令或安装钩子，需用户显式批准后再安装：${list}`);
+    }
+  }
+
   // info 安装技能
   async install(options: SkillInstallOptions): Promise<InstalledSkill> {
     const { source, identifier } = options;
+    const approveScripts = options.approveScripts === true;
 
     switch (source) {
       case 'clawhub':
-        return this.installFromClawhub(identifier);
+        return this.installFromClawhub(identifier, approveScripts);
       case 'claude-plugins':
-        return this.installFromClaudePlugins(identifier);
+        return this.installFromClaudePlugins(identifier, approveScripts);
       case 'skills.sh':
-        return this.installFromSkillsSh(identifier);
+        return this.installFromSkillsSh(identifier, approveScripts);
       case 'zip':
-        return this.installFromZip(identifier, options.folderName);
+        return this.installFromZip({
+          zipPath: identifier,
+          folderName: options.folderName,
+          approveScripts,
+          expectedIntegrity: options.expectedIntegrity,
+        });
       case 'directory':
-        return this.installFromDirectory(identifier, options.folderName);
+        return this.installFromDirectory({
+          dirPath: identifier,
+          folderName: options.folderName,
+          approveScripts,
+        });
       default:
         throw new Error(`Unknown install source: ${source}`);
     }
   }
 
   // info 从 ClawHub 安装
-  private async installFromClawhub(slug: string): Promise<InstalledSkill> {
+  private async installFromClawhub(slug: string, approveScripts: boolean): Promise<InstalledSkill> {
     const folderName = sanitizeFolderName(slug);
     const destPath = getSkillPath(folderName);
 
@@ -604,12 +641,19 @@ class SkillServiceClass {
       await this.installer.gitClone(repoUrl, destPath);
     }
 
+    // info 落盘后注册前做脚本门禁，拒绝时清理刚下载的目录，避免留下不可用半成品
+    try {
+      await this.assertSkillPackageSafe(destPath, approveScripts);
+    } catch (error) {
+      await fs.promises.rm(destPath, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
     return this.registerSkillFromDir(destPath, 'clawhub', slug, folderName);
   }
 
   // info 从 claude-plugins.dev 安装
   // info identifier 格式: owner/repo[/path](path 为仓库内 skill 子目录,可选)
-  private async installFromClaudePlugins(identifier: string): Promise<InstalledSkill> {
+  private async installFromClaudePlugins(identifier: string, approveScripts: boolean): Promise<InstalledSkill> {
     const parts = identifier.split('/').filter(Boolean);
     if (parts.length < 2) {
       throw new Error('claude-plugins 标识格式应为 owner/repo[/path]');
@@ -629,12 +673,18 @@ class SkillServiceClass {
 
     // info 若指定子路径,定位到子目录(克隆下来的目录内可能含多 skill)
     const skillDir = subPath ? path.join(destPath, subPath) : destPath;
+    try {
+      await this.assertSkillPackageSafe(skillDir, approveScripts);
+    } catch (error) {
+      await fs.promises.rm(destPath, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
     return this.registerSkillFromDir(skillDir, 'claude-plugins', `${owner}/${repo}`, folderName);
   }
 
   // info 从 skills.sh 安装
   // info identifier 格式: owner/repo[/skill](skill 为仓库内 skill 名,可选)
-  private async installFromSkillsSh(identifier: string): Promise<InstalledSkill> {
+  private async installFromSkillsSh(identifier: string, approveScripts: boolean): Promise<InstalledSkill> {
     const parts = identifier.split('/').filter(Boolean);
     if (parts.length < 2) {
       throw new Error('skills.sh 标识格式应为 owner/repo[/skill]');
@@ -654,12 +704,37 @@ class SkillServiceClass {
 
     // info skills.sh 仓库结构:仓库根或 skills/<name>/ 下含 SKILL.md
     const skillDir = skillName ? path.join(destPath, 'skills', skillName) : destPath;
+    try {
+      await this.assertSkillPackageSafe(skillDir, approveScripts);
+    } catch (error) {
+      await fs.promises.rm(destPath, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
     return this.registerSkillFromDir(skillDir, 'skills.sh', `${owner}/${repo}`, folderName);
   }
 
   // info 从 ZIP 安装
-  private async installFromZip(zipPath: string, folderName?: string): Promise<InstalledSkill> {
+  private async installFromZip(params: {
+    zipPath: string;
+    folderName?: string;
+    approveScripts: boolean;
+    expectedIntegrity?: string;
+  }): Promise<InstalledSkill> {
+    const { zipPath, folderName, approveScripts, expectedIntegrity } = params;
     if (!zipPath.endsWith('.zip')) throw new Error('Not a zip file');
+
+    // info 解包前先做完整性/路径穿越校验，失败时不触碰托管目录
+    const archive = await fs.promises.readFile(zipPath);
+    const integrity = checkPackageIntegrity(archive, expectedIntegrity);
+    if (integrity.status === 'mismatch' || integrity.status === 'invalid') {
+      throw new Error(`技能包完整性校验失败：${integrity.status}`);
+    }
+    const archiveScan = await scanZipArtifacts(archive);
+    if (!archiveScan.ok) {
+      throw new Error(
+        `技能包包含非法路径，已拒绝解包：${archiveScan.unsafePaths.join(', ') || archiveScan.error || 'unknown'}`,
+      );
+    }
 
     // info 解压到临时目录
     const tempDir = path.join(getSkillStorageDir(), '.temp-install');
@@ -673,6 +748,9 @@ class SkillServiceClass {
       // info 查找包含 SKILL.md 的目录
       const skillDir = findSkillDir(tempDir);
       if (!skillDir) throw new Error('No SKILL.md found in ZIP');
+
+      // info 单技能再扫一次真实目录，未显式批准时拒绝含脚本/命令/安装钩子的技能
+      await this.assertSkillPackageSafe(skillDir, approveScripts);
 
       const targetName = folderName || sanitizeFolderName(path.basename(skillDir));
       const destPath = getSkillPath(targetName);
@@ -689,11 +767,19 @@ class SkillServiceClass {
   }
 
   // info 从目录安装
-  private async installFromDirectory(dirPath: string, folderName?: string): Promise<InstalledSkill> {
+  private async installFromDirectory(params: {
+    dirPath: string;
+    folderName?: string;
+    approveScripts: boolean;
+  }): Promise<InstalledSkill> {
+    const { dirPath, folderName, approveScripts } = params;
     if (!fs.existsSync(dirPath)) throw new Error(`Directory not found: ${dirPath}`);
 
     const skillDir = findSkillDir(dirPath);
     if (!skillDir) throw new Error('No SKILL.md found in directory');
+
+    // info 未显式批准时拒绝含脚本/命令/安装钩子的技能，禁止静默安装可执行内容
+    await this.assertSkillPackageSafe(skillDir, approveScripts);
 
     const targetName = folderName || sanitizeFolderName(path.basename(skillDir));
     const destPath = getSkillPath(targetName);
@@ -1009,6 +1095,9 @@ class SkillServiceClass {
     if (candidate.status === 'conflict') {
       throw new Error(`A different skill already uses the folder name: ${candidate.filename}`);
     }
+
+    // info 系统/插件技能来源同样做脚本门禁：含脚本/命令/安装钩子需显式批准
+    await this.assertSkillPackageSafe(canonicalPath, options.approveScripts === true);
 
     const sourceUrl = `file://${canonicalPath}`;
 

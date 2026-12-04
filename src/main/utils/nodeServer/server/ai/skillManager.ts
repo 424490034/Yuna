@@ -42,13 +42,23 @@ export async function skillManagerSetSkillEnabledHandler({
 export async function skillManagerInstallHandler({
   requestBody,
 }: {
-  requestBody: { body: { source: string; identifier: string; folderName?: string } };
+  requestBody: {
+    body: {
+      source: string;
+      identifier: string;
+      folderName?: string;
+      approveScripts?: boolean;
+      expectedIntegrity?: string;
+    };
+  };
 }): Promise<{ data: unknown }> {
   try {
     const result = await SkillService.install(requestBody.body as {
       source: 'clawhub' | 'claude-plugins' | 'skills.sh' | 'zip' | 'directory';
       identifier: string;
       folderName?: string;
+      approveScripts?: boolean;
+      expectedIntegrity?: string;
     });
     return { data: { success: true, skill: result } };
   } catch (error) {
@@ -130,10 +140,13 @@ export async function skillManagerDiscoverSystemHandler(): Promise<{ data: unkno
 export async function skillManagerImportSystemHandler({
   requestBody,
 }: {
-  requestBody: { body: { directoryPath: string } };
+  requestBody: { body: { directoryPath: string; approveScripts?: boolean } };
 }): Promise<{ data: unknown }> {
   try {
-    const result = await SkillService.importSystem({ directoryPath: requestBody.body.directoryPath });
+    const result = await SkillService.importSystem({
+      directoryPath: requestBody.body.directoryPath,
+      approveScripts: requestBody.body.approveScripts === true,
+    });
     return { data: { success: true, skill: result } };
   } catch (error) {
     return { data: { success: false, error: error instanceof Error ? error.message : String(error) } };

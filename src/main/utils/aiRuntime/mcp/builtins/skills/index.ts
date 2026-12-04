@@ -165,6 +165,10 @@ export async function createSkillsServer(agentId?: string): Promise<McpServer> {
           .string()
           .optional()
           .describe('技能文件夹名(action=init/register 时必填)'),
+        approveScripts: z
+          .boolean()
+          .optional()
+          .describe('action=install/register 时生效：仅在用户已明确同意安装含脚本/命令/安装钩子的技能后传 true'),
       },
     },
     async (args) => {
@@ -204,6 +208,7 @@ export async function createSkillsServer(agentId?: string): Promise<McpServer> {
             const skill = await SkillService.install({
               source: args.source,
               identifier: args.identifier.trim(),
+              approveScripts: args.approveScripts === true,
             });
             // info 安装后自动为当前 Agent 启用(采用源级 per-agent 启用语义)
             const enableResult = await enableSkillForAgent(skill.id);
@@ -272,6 +277,7 @@ export async function createSkillsServer(agentId?: string): Promise<McpServer> {
               source: 'directory',
               identifier: targetPath,
               folderName,
+              approveScripts: args.approveScripts === true,
             });
             // info 注册后自动为当前 Agent 启用(与 install 行为一致)
             const enableResult = await enableSkillForAgent(skill.id);

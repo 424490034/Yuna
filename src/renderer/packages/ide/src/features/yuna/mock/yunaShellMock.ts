@@ -1283,6 +1283,9 @@ const invokeIdeSkillsMarketInstall = async (args: unknown[]): Promise<Record<str
   const payload = (args[0] ?? {}) as Record<string, unknown>;
   const source = String(payload.source ?? '');
   const identifier = String(payload.identifier ?? '');
+  // info 脚本审批标记原样透传宿主；缺省视为未批准
+  const approveScripts = payload.approveScripts === true;
+  const expectedIntegrity = typeof payload.expectedIntegrity === 'string' ? payload.expectedIntegrity : undefined;
   if (!source || !identifier) {
     return { ok: false, error: 'invalid-input' };
   }
@@ -1296,7 +1299,11 @@ const invokeIdeSkillsMarketInstall = async (args: unknown[]): Promise<Record<str
     }
     return { ok: true, skill: null };
   }
-  const resp = await postNodeServer('/skill-manager/install', { source, identifier }, 300_000);
+  const resp = await postNodeServer(
+    '/skill-manager/install',
+    { source, identifier, approveScripts, ...(expectedIntegrity ? { expectedIntegrity } : {}) },
+    300_000,
+  );
   if (!resp) {
     return null;
   }
