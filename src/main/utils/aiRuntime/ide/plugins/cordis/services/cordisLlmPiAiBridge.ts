@@ -157,7 +157,9 @@ async function projectDefaultModelSelection(
   const agentDefaultModel = cordisCtx.agentDefaultModel;
   const defaultAccount = input.accounts.find(
     (account) => account.id === input.defaultAccountId && account.enabled !== false,
-  );
+  )
+    // info IDE 未设默认账号时取第一个可投影账号：dsh 插件对话的缺省模型跟随 IDE 可用模型
+    ?? input.accounts.find((account) => account.enabled !== false && typeof account.model === 'string' && account.model !== '');
   if (!agentDefaultModel?.saveSelection || !defaultAccount?.model || !defaultAccount.baseUrl) {
     return;
   }
