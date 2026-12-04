@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { priceCurrencySymbol, type PriceCurrency } from '../../../../../../../../shared/ide/petPricing';
-import { formatTokenCount } from '../../utils/acpUsage';
+import { formatTokenCount } from '../../utils/tokenFormat';
 import type { ThreadCostBuckets, ThreadCostTokens } from '../../hooks/useThreadCost';
 
 /** 会话费用展示数据（输入框下方 pill 与浮框共用） */
@@ -91,7 +91,7 @@ export const ComposerCostPill = ({
 							<span>
 								{item.tokens !== undefined ? (
 									<span className="ref-cost-pill-detail-tokens">
-										{formatTokenCount(item.tokens, undefined, true)}
+										{formatTokenCount(item.tokens, { hideZeroDecimals: true })}
 									</span>
 								) : null}
 								{item.value === null ? '—' : fmt(item.value, currency)}

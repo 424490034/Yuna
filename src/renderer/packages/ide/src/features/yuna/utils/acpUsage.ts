@@ -1,6 +1,8 @@
 // info 上下文用量展示计算：由 used/total 计算展示态（缺 used 隐藏，缺 total 仅展示已用）
 // info 供底栏用量条渲染，ratio 用于填充比例
 
+import { formatTokenCount as formatTokenCountCore } from './tokenFormat';
+
 // info 原始用量
 export interface ContextUsage {
   // info 已用 token
@@ -36,21 +38,7 @@ export function computeUsageDisplay(usage?: ContextUsage): UsageDisplay {
   return { visible: true, used };
 }
 
-// info 用量数值格式化：千分位 K / 百万分位 M，可选省略 .0
+// info 用量数值格式化（兼容旧位置参数）：转交统一 token 格式化实现
 export function formatTokenCount(count: number, locale?: string, hideZeroDecimals = false): string {
-  const formatNumber = (value: number, opts: Intl.NumberFormatOptions): string =>
-    new Intl.NumberFormat(locale, opts).format(value);
-  const withSuffix = (value: number, suffix: string): string => {
-    if (hideZeroDecimals && value.toFixed(1).endsWith('.0')) {
-      return `${formatNumber(Math.floor(value), { maximumFractionDigits: 0 })}${suffix}`;
-    }
-    return `${formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}${suffix}`;
-  };
-  if (count >= 1_000_000) {
-    return withSuffix(count / 1_000_000, 'M');
-  }
-  if (count >= 1_000) {
-    return withSuffix(count / 1_000, 'K');
-  }
-  return formatNumber(count, { maximumFractionDigits: 0 });
+  return formatTokenCountCore(count, { locale, hideZeroDecimals });
 }

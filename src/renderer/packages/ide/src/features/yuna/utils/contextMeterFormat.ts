@@ -98,23 +98,8 @@ export type ContextEstimate = {
 	pendingAuthoritative?: boolean;
 };
 
-/** 将 token 数格式化为 K / M 展示（用于上下文环与 tooltip） */
-export function formatTokenCountShort(n: number): string {
-	if (!Number.isFinite(n) || n <= 0) {
-		return '0';
-	}
-	if (n >= 1_000_000) {
-		const v = n / 1_000_000;
-		const s = (v >= 10 ? v.toFixed(0) : v.toFixed(1)).replace(/\.0$/, '');
-		return `${s}M`;
-	}
-	if (n >= 1_000) {
-		const v = n / 1_000;
-		const s = (v >= 100 ? v.toFixed(0) : v.toFixed(1)).replace(/\.0$/, '');
-		return `${s}K`;
-	}
-	return String(Math.round(n));
-}
+/** 将 token 数格式化为 K / M 展示：统一走共享 token 格式化，保留旧导出名供调用点兼容 */
+export { formatTokenCountShort } from './tokenFormat';
 
 /** 与主进程 `compressForSend` 一致：按字符 /4 粗估 token */
 export function estimateTokensFromCharLength(charCount: number): number {
