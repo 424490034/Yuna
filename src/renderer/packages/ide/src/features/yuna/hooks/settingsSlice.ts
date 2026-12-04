@@ -51,6 +51,8 @@ export function buildSettingsSlice(source: SettingsSliceSource): AppShellSetting
 		setCapabilitySettings: source.setCapabilitySettings,
 		startupWindowPreference: source.startupWindowPreference,
 		onChangeStartupWindowPreference: source.onChangeStartupWindowPreference,
+		chatAutoScrollEnabled: source.chatAutoScrollEnabled,
+		onChangeChatAutoScrollEnabled: source.onChangeChatAutoScrollEnabled,
 		editorSettings: source.editorSettings,
 		setEditorSettings: source.setEditorSettings,
 		mcpServers: source.mcpServers,

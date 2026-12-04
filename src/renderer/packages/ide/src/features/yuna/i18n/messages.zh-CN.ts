@@ -2865,6 +2865,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.preferencesLead': '应用级行为偏好，更改即时生效并自动保存。',
   'settings.general.startupWindow': '默认启动窗口',
   'settings.general.startupWindowHint': '选择下次启动时打开的窗口。',
+  'settings.general.chatAutoScroll': '会话自动滚动',
+  'settings.general.chatAutoScrollHint': '开启后，新消息与流式输出会自动滚动到底部；关闭后需手动滚动查看最新内容。',
   'settings.general.startupWindowSystem': '系统默认（跟随上次关闭）',
   'settings.general.startupWindowAgent': 'Agent 窗口',
   'settings.general.startupWindowEditor': 'Editor 窗口',

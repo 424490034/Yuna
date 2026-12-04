@@ -2909,6 +2909,8 @@ export const messagesEn: Record<string, string> = {
   'settings.general.preferencesLead': 'App-level behavior preferences. Changes apply immediately and save automatically.',
   'settings.general.startupWindow': 'Default startup window',
   'settings.general.startupWindowHint': 'Choose which window opens on next launch.',
+  'settings.general.chatAutoScroll': 'Auto-scroll conversations',
+  'settings.general.chatAutoScrollHint': 'When enabled, new messages and streaming output scroll to the bottom automatically; when disabled, scroll manually to see the latest content.',
   'settings.general.startupWindowSystem': 'System default (follow last session)',
   'settings.general.startupWindowAgent': 'Agent window',
   'settings.general.startupWindowEditor': 'Editor window',

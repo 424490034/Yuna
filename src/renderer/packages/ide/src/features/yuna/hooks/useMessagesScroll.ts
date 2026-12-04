@@ -96,6 +96,8 @@ export type MessagesScrollMetrics = {
 export type MessagesScrollSyncSource = 'user' | 'layout' | 'programmatic';
 export type ScrollMessagesToBottomOptions = {
 	protectActivePreflight?: boolean;
+	/** 用户主动触发（如跳底按钮）：不受「会话自动滚动」开关限制 */
+	manual?: boolean;
 };
 
 export type UseMessagesScrollParams = {
@@ -106,6 +108,8 @@ export type UseMessagesScrollParams = {
 	messagesThreadId: string | null;
 	messagesThreadIdRef: MutableRefObject<string | null>;
 	awaitingReply: boolean;
+	/** 会话自动滚动开关（关闭后停止贴底跟随等一切自动滚动，用户手动跳底仍可用） */
+	autoScrollEnabled?: boolean;
 };
 
 export type UseMessagesScrollResult = {
@@ -329,6 +333,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		messagesThreadId,
 		messagesThreadIdRef,
 		awaitingReply,
+		autoScrollEnabled = true,
 	} = params;
 
 	const messagesViewportRef = useRef<HTMLDivElement>(null);
@@ -370,6 +375,9 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	const prevLastUserMessageForScrollRef = useRef<ChatMessage | null>(null);
 	const awaitingReplyRef = useRef(awaitingReply);
 	awaitingReplyRef.current = awaitingReply;
+	/** 会话自动滚动开关（ref 供事件回调读取最新值，避免闭包过期） */
+	const autoScrollEnabledRef = useRef(autoScrollEnabled);
+	autoScrollEnabledRef.current = autoScrollEnabled;
 
 	const clearScrollToBottomButtonSuppression = useCallback(() => {
 		suppressScrollToBottomButtonRef.current = false;
@@ -468,6 +476,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				metrics,
 				effectiveSource
 			);
+			// info 自动滚动关闭时不做"意图保持"：贴底意图只取决于当前是否真的在底部，
+			// 否则内容增长后跳底按钮会一直隐藏，用户失去手动回到最新消息的入口
+			if (!autoScrollEnabledRef.current) {
+				pinMessagesToBottomRef.current = metrics.nearBottom;
+			}
 			const activeThreadId = messagesThreadIdRef.current ?? currentIdRef.current;
 			if (activeThreadId) {
 				messagesScrollSnapshotByThreadRef.current.set(activeThreadId, {
@@ -550,7 +563,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			return;
 		}
 		const smooth = smoothJumpRef.current;
-		if (!smooth && !pinMessagesToBottomRef.current) {
+		// info 自动滚动关闭时停止跟随写帧（平滑跳底由用户手动触发，仍可继续收敛）
+		if (!smooth && (!autoScrollEnabledRef.current || !pinMessagesToBottomRef.current)) {
 			return;
 		}
 		const target = resolveContentBottomFromGeometry(
@@ -643,6 +657,10 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		if (followLoopRafRef.current !== null) {
 			return;
 		}
+		// info 自动滚动关闭且无用户手动平滑跳底时不起帧
+		if (!autoScrollEnabledRef.current && smoothJumpRef.current == null) {
+			return;
+		}
 		if (!pinMessagesToBottomRef.current && smoothJumpRef.current == null) {
 			return;
 		}
@@ -666,6 +684,10 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		) => {
 			const el = messagesViewportRef.current;
 			if (!el) {
+				return;
+			}
+			// info 自动滚动关闭时忽略非手动触发的贴底（手动跳底按钮不受限）
+			if (!autoScrollEnabledRef.current && !options.manual) {
 				return;
 			}
 			pinMessagesToBottomRef.current = true;
@@ -771,6 +793,13 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			) {
 				return false;
 			}
+			// info 自动滚动关闭时不做会话切换贴底（保留用户手动滚动位置）
+			if (!autoScrollEnabledRef.current) {
+				if (clearPending) {
+					pendingMessagesScrollRestoreRef.current = null;
+				}
+				return false;
+			}
 			pinMessagesToBottomRef.current = true;
 			const didScroll = applyResolvedBottomScroll('auto');
 			if (didScroll && clearPending) {
@@ -840,6 +869,10 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			lastMessage?.role === 'user' &&
 			(len > prev || lastMessage !== prevLastUserMessage)
 		) {
+			// info 自动滚动关闭时：不把气泡顶到视口顶部，也不启动追底
+			if (!autoScrollEnabledRef.current) {
+				return;
+			}
 			pinMessagesToBottomRef.current = true;
 			/**
 			 * 「发送 / 重发后把气泡顶到视口顶部」依赖 AgentChatPanel 的 activeTurnSpacerPx：
@@ -880,6 +913,38 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		});
 		return () => cancelAnimationFrame(rafId);
 	}, [hasConversation, messages.length, currentId, messagesThreadId, syncMessagesScrollState]);
+
+	/**
+	 * 会话自动滚动开关切换：关闭时立即停帧并放弃贴底意图（保留当前阅读位置），
+	 * 重新开启时恢复贴底意图并补齐到内容底。
+	 */
+	useLayoutEffect(() => {
+		if (!autoScrollEnabled) {
+			if (followLoopRafRef.current !== null) {
+				cancelAnimationFrame(followLoopRafRef.current);
+				followLoopRafRef.current = null;
+			}
+			followConvergeRef.current = null;
+			smoothJumpRef.current = null;
+			const el = messagesViewportRef.current;
+			if (el) {
+				// info 浏览器侧进行中的平滑动画不会因取消 rAF 而停止：以 auto 重设当前位置立即中断动画
+				el.scrollTo({ top: el.scrollTop, behavior: 'auto' });
+				syncMessagesScrollState('layout');
+			}
+			return;
+		}
+		if (!hasConversation) {
+			return;
+		}
+		pinMessagesToBottomRef.current = true;
+		scheduleMessagesScrollToBottom();
+	}, [
+		autoScrollEnabled,
+		hasConversation,
+		scheduleMessagesScrollToBottom,
+		syncMessagesScrollState,
+	]);
 
 	useEffect(() => {
 		if (!hasConversation) {

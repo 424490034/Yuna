@@ -47,6 +47,10 @@ export interface GeneralSettingsPanelProps {
 	startupWindowPreference: StartupWindowPreference;
 	/** 默认启动窗口偏好变更 */
 	onChangeStartupWindowPreference: (next: StartupWindowPreference) => void;
+	/** 会话自动滚动开关 */
+	chatAutoScrollEnabled: boolean;
+	/** 会话自动滚动开关变更 */
+	onChangeChatAutoScrollEnabled: (next: boolean) => void;
 	/** 全局身份设置 */
 	providerIdentity: ProviderIdentitySettings;
 	/** 身份设置变更 */
@@ -125,6 +129,8 @@ export function GeneralSettingsPanel(props: GeneralSettingsPanelProps) {
 					onPersistLanguage={props.onPersistLanguage}
 					startupWindowPreference={props.startupWindowPreference}
 					onChangeStartupWindowPreference={props.onChangeStartupWindowPreference}
+					chatAutoScrollEnabled={props.chatAutoScrollEnabled}
+					onChangeChatAutoScrollEnabled={props.onChangeChatAutoScrollEnabled}
 					providerIdentity={props.providerIdentity}
 					onChangeProviderIdentity={props.onChangeProviderIdentity}
 					globalProxy={props.globalProxy}

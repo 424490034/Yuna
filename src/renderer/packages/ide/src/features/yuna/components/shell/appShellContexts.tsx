@@ -185,6 +185,8 @@ export type AppShellSettingsValue = Pick<
 	| 'setCapabilitySettings'
 	| 'startupWindowPreference'
 	| 'onChangeStartupWindowPreference'
+	| 'chatAutoScrollEnabled'
+	| 'onChangeChatAutoScrollEnabled'
 > & { openSettingsPageBase: SettingsHook['openSettingsPage'] };
 
 export type AppShellFoundationMerged = AppShellChromeValue &

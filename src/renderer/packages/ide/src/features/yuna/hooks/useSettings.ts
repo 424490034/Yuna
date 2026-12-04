@@ -78,7 +78,10 @@ import {
 import type { PromptTemplateMenuItem } from '../utils/composerSlashCommands';
 import { EMPTY_PLUGIN_RUNTIME_STATE, type PluginRuntimeState } from '../types/pluginRuntimeTypes';
 import {
+	normalizeChatAutoScrollEnabled,
 	normalizeStartupWindowPreference,
+	readChatAutoScrollEnabled,
+	writeChatAutoScrollEnabled,
 	writeStartupWindowPreference,
 	type StartupWindowPreference,
 } from '../utils/preferencesSettings';
@@ -300,6 +303,8 @@ export type LoadedSettingsSnapshot = {
 	/** 偏好设置（默认启动窗口等） */
 	preferences?: {
 		startupWindow?: unknown;
+		/** 会话自动滚动开关（缺省开启） */
+		chatAutoScroll?: unknown;
 	};
 	/** provider 级策略（停用原因 / 登录风险；缺省不影响既有行为） */
 	providerPolicies?: ProviderPoliciesSettings;
@@ -376,6 +381,8 @@ export function useSettings(
 	);
 	// info 偏好设置：默认启动窗口（system=跟随上次关闭，agent/editor=固定窗口）
 	const [startupWindowPreference, setStartupWindowPreference] = useState<StartupWindowPreference>('system');
+	// info 偏好设置：会话自动滚动开关（默认开启；关闭后聊天主视口不再自动贴底）
+	const [chatAutoScrollEnabled, setChatAutoScrollEnabled] = useState<boolean>(() => readChatAutoScrollEnabled());
 
 	// ── Settings page UI ──
 	const [settingsPageOpen, setSettingsPageOpen] = useState(false);
@@ -788,6 +795,17 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 会话自动滚动开关变更：preferences 域即时落盘 + 本地缓存同步双写（首帧防闪切）
+	const onChangeChatAutoScrollEnabled = useCallback(
+		(next: boolean) => {
+			const normalized = normalizeChatAutoScrollEnabled(next);
+			setChatAutoScrollEnabled(normalized);
+			writeChatAutoScrollEnabled(normalized);
+			persistDomainDebounced('preferences', { preferences: { chatAutoScroll: normalized } });
+		},
+		[persistDomainDebounced]
+	);
+
 	const onRefreshMcpStatuses = useCallback(async () => {
 		if (!shell) return;
 		const r = (await shell.invoke('mcp:getStatuses')) as { statuses?: McpServerStatus[] } | undefined;
@@ -1042,6 +1060,12 @@ export function useSettings(
 		setCapabilitySettingsState(normalizeCapabilitySettings(st?.capabilities));
 		// info 偏好设置回填（默认启动窗口；缺失或非法时回落 system=跟随上次关闭）
 		setStartupWindowPreference(normalizeStartupWindowPreference(st?.preferences?.startupWindow));
+		// info 会话自动滚动开关回填（缺失或非法时回落默认开启；服务端缺失时保留本地缓存值防丢偏好）
+		setChatAutoScrollEnabled(
+			st?.preferences?.chatAutoScroll === undefined
+				? readChatAutoScrollEnabled()
+				: normalizeChatAutoScrollEnabled(st.preferences.chatAutoScroll),
+		);
 		// info 洋葱圈：读取 IDE 专属 MCP 域（ideServers + overrides；旧版 mcp.servers 数据不读取，避免误读为 IDE 专属）
 		setIdeMcpServers(Array.isArray(st?.mcp?.ideServers) ? st.mcp.ideServers : []);
 		setMcpOverrides(st?.mcp?.overrides && typeof st.mcp.overrides === 'object' ? st.mcp.overrides : {});
@@ -1295,6 +1319,8 @@ export function useSettings(
 		capabilitySettings, setCapabilitySettings,
 		// 偏好设置（默认启动窗口）
 		startupWindowPreference, onChangeStartupWindowPreference,
+		// 偏好设置（会话自动滚动开关）
+		chatAutoScrollEnabled, onChangeChatAutoScrollEnabled,
 		// Settings page
 		settingsPageOpen, setSettingsPageOpen,
 		settingsInitialNav,

@@ -67,6 +67,8 @@ export type UseSettingsPersistenceParams = {
 	layoutPinnedBySurface: boolean;
 	/** 默认启动窗口偏好（并入全量保存，修复 preferences 副本漂移） */
 	startupWindowPreference: StartupWindowPreference;
+	/** 会话自动滚动开关（并入全量保存，与域级写入同源） */
+	chatAutoScrollEnabled: boolean;
 };
 
 export type UseSettingsPersistenceResult = {
@@ -119,6 +121,7 @@ export function useSettingsPersistence(
 		layoutMode,
 		layoutPinnedBySurface,
 		startupWindowPreference,
+		chatAutoScrollEnabled,
 	} = params;
 
 	const onPersistLanguage = useCallback(
@@ -297,7 +300,7 @@ export function useSettingsPersistence(
 				...(layoutPinnedBySurface ? {} : { layoutMode }),
 			},
 			// info 偏好域并入全量保存：修复双 store 分叉（preferences 副本只在域级 debounce 写入，全量保存缺域导致副本漂移）
-			preferences: { startupWindow: startupWindowPreference },
+			preferences: { startupWindow: startupWindowPreference, chatAutoScroll: chatAutoScrollEnabled },
 		});
 	}, [
 		shell,
@@ -322,6 +325,7 @@ export function useSettingsPersistence(
 		layoutMode,
 		layoutPinnedBySurface,
 		startupWindowPreference,
+		chatAutoScrollEnabled,
 	]);
 
 	const onChangeBotIntegrations = useCallback(

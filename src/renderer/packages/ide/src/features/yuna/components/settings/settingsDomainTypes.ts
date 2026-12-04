@@ -13,6 +13,8 @@ export interface GeneralSettingsDomain {
 	shell: P['shell'];
 	startupWindowPreference: P['startupWindowPreference'];
 	onChangeStartupWindowPreference: P['onChangeStartupWindowPreference'];
+	chatAutoScrollEnabled: P['chatAutoScrollEnabled'];
+	onChangeChatAutoScrollEnabled: P['onChangeChatAutoScrollEnabled'];
 	providerIdentity: P['providerIdentity'];
 	onChangeProviderIdentity: P['onChangeProviderIdentity'];
 	globalProxy: P['globalProxy'];

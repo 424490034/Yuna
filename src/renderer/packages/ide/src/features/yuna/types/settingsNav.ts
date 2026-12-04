@@ -187,6 +187,10 @@ export type SettingsPageProps = {
   startupWindowPreference: StartupWindowPreference;
   /** 默认启动窗口偏好变更 */
   onChangeStartupWindowPreference: (next: StartupWindowPreference) => void;
+  /** 会话自动滚动开关（默认开启；关闭后聊天主视口不再自动贴底） */
+  chatAutoScrollEnabled: boolean;
+  /** 会话自动滚动开关变更 */
+  onChangeChatAutoScrollEnabled: (next: boolean) => void;
   /** 打开 Skill Creator：新建对话并发送引导消息 */
   onOpenSkillCreator?: () => void | Promise<void>;
   /** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */

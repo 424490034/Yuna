@@ -99,6 +99,8 @@ function createProps(overrides: Partial<SettingsPageProps> = {}): SettingsPagePr
 		onChangeCapabilitySettings: jest.fn(),
 		startupWindowPreference: DEFAULT_STARTUP_WINDOW_PREFERENCE,
 		onChangeStartupWindowPreference: jest.fn(),
+		chatAutoScrollEnabled: true,
+		onChangeChatAutoScrollEnabled: jest.fn(),
 		editorSettings: defaultEditorSettings(),
 		onChangeEditorSettings: jest.fn(),
 		mcpServers: [],

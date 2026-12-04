@@ -62,6 +62,7 @@ export function useAgentChatPanelProps({
 		scrollMessagesToBottom: rest.scrollMessagesToBottom,
 		scheduleMessagesScrollToBottom: rest.scheduleMessagesScrollToBottom,
 		registerProgrammaticBottomScrollWrite: rest.registerProgrammaticBottomScrollWrite,
+		autoScrollEnabled: rest.autoScrollEnabled,
 	}), [
 		rest.persistedMessages, rest.messagesThreadId,
 		rest.currentId,
@@ -72,6 +73,7 @@ export function useAgentChatPanelProps({
 		rest.showScrollToBottomButton,
 		rest.scrollMessagesToBottom, rest.scheduleMessagesScrollToBottom,
 		rest.registerProgrammaticBottomScrollWrite,
+		rest.autoScrollEnabled,
 	]);
 
 	// Group 2: Composer state (输入片段已迁至外部 store，本组仅在模式/重发态变化时刷新)

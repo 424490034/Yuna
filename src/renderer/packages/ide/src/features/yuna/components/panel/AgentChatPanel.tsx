@@ -323,11 +323,13 @@ export type AgentChatPanelProps = {
 	showScrollToBottomButton: boolean;
 	scrollMessagesToBottom: (
 		behavior?: ScrollBehavior,
-		options?: { protectActivePreflight?: boolean }
+		options?: { protectActivePreflight?: boolean; manual?: boolean }
 	) => void;
 	scheduleMessagesScrollToBottom: () => void;
 	/** 直接写视口 scrollTop 前登记程序化滚动守卫（可选，缺省时跳过登记） */
 	registerProgrammaticBottomScrollWrite?: () => void;
+	/** 会话自动滚动开关（关闭后切片回收/扩片不再重锚到底，只保持当前阅读位置） */
+	autoScrollEnabled?: boolean;
 	agentPlanSummaryCard: ReactNode;
 	teamSession: TeamSessionState | null;
 	/** 该线程全部团队轮次快照（历史时间线按轮次锚定混排） */
@@ -545,6 +547,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	scrollMessagesToBottom,
 	scheduleMessagesScrollToBottom,
 	registerProgrammaticBottomScrollWrite,
+	autoScrollEnabled = true,
 	agentPlanSummaryCard,
 	teamSession,
 	teamTurns = [],
@@ -1234,22 +1237,26 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	 * pushup 模式下 commandStack 会变高、messages flex 区会缩小，需要等下一帧立即贴底，
 	 * 避免底部消息被新出现的 list 顶出可视范围。
 	 */
-	const expandBottomTodoLocked = useCallback(() => {
-		const nextMode: BottomTodoLayoutMode = bottomTodoAtBottomRef.current
-			? 'pushup'
-			: 'overlay';
-		setBottomTodoCollapsed(false);
-		setBottomTodoLockedMode(nextMode);
-		if (nextMode === 'pushup') {
-			window.requestAnimationFrame(() => {
-				scrollMessagesToBottom('auto');
-			});
-		}
-	}, [scrollMessagesToBottom]);
+	const expandBottomTodoLocked = useCallback(
+		(manual = false) => {
+			const nextMode: BottomTodoLayoutMode = bottomTodoAtBottomRef.current
+				? 'pushup'
+				: 'overlay';
+			setBottomTodoCollapsed(false);
+			setBottomTodoLockedMode(nextMode);
+			if (nextMode === 'pushup') {
+				window.requestAnimationFrame(() => {
+					// info 仅用户主动展开属手动行为，不受自动滚动开关限制；自动展开仍受开关约束
+					scrollMessagesToBottom('auto', manual ? { manual: true } : undefined);
+				});
+			}
+		},
+		[scrollMessagesToBottom]
+	);
 
 	const toggleBottomTodoCollapsed = useCallback(() => {
 		if (bottomTodoCollapsedRef.current) {
-			expandBottomTodoLocked();
+			expandBottomTodoLocked(true);
 		} else {
 			setBottomTodoCollapsed(true);
 			setBottomTodoLockedMode(null);
@@ -1645,7 +1652,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 		const delta = viewport.scrollHeight - pending.prevScrollHeight;
 		pendingPrependScrollRef.current = null;
-		if (pending.pinBottom) {
+		if (pending.pinBottom && autoScrollEnabled) {
 			// info 贴底语义：切片回收/扩片后直接锚定新底，避免塌缩轨道把视口甩回历史 widget 行
 			// info 直接写 scrollTop 未走追底循环守卫链路：先登记程序化，防止写入被打成用户滚动丢失贴底
 			registerProgrammaticBottomScrollWrite?.();
@@ -1655,7 +1662,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		if (delta !== 0) {
 			viewport.scrollTop += delta;
 		}
-	}, [messageStartIndex, displayMessages.length, messagesViewportRef, registerProgrammaticBottomScrollWrite]);
+	}, [
+		messageStartIndex,
+		displayMessages.length,
+		messagesViewportRef,
+		registerProgrammaticBottomScrollWrite,
+		autoScrollEnabled,
+	]);
 
 	/** 将消息行滚动至视口顶部（锚点与 sticky 用户气泡相同，扣除视口 padding-top） */
 	const scrollToMessageRow = useCallback((viewport: HTMLDivElement, row: HTMLElement) => {
@@ -3703,7 +3716,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						title={t('app.jumpToLatest')}
 						aria-label={t('app.jumpToLatest')}
 						onClick={() =>
-							scrollMessagesToBottom('smooth', { protectActivePreflight: false })
+							scrollMessagesToBottom('smooth', {
+								protectActivePreflight: false,
+								manual: true,
+							})
 						}
 					>
 						<IconArrowDown className="ref-scroll-jump-btn-icon" />

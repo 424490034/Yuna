@@ -1,4 +1,4 @@
-// info 通用面板「偏好设置」区块：默认启动窗口（下拉三选），后续偏好项按区块内追加扩展
+// info 通用面板「偏好设置」区块：默认启动窗口（下拉三选）+ 会话自动滚动开关，后续偏好项按区块内追加扩展
 
 import { useCallback } from 'react';
 
@@ -12,10 +12,19 @@ interface Props {
 	value: StartupWindowPreference;
 	/** 偏好变更回调 */
 	onChange: (next: StartupWindowPreference) => void;
+	/** 会话自动滚动开关当前值 */
+	chatAutoScrollEnabled: boolean;
+	/** 会话自动滚动开关变更回调 */
+	onChangeChatAutoScrollEnabled: (next: boolean) => void;
 }
 
 /** 通用面板「偏好设置」区块 */
-export function SettingsPreferencesSection({ value, onChange }: Props) {
+export function SettingsPreferencesSection({
+	value,
+	onChange,
+	chatAutoScrollEnabled,
+	onChangeChatAutoScrollEnabled,
+}: Props) {
 	const { t } = useI18n();
 
 	/** 切换默认启动窗口偏好 */
@@ -25,6 +34,11 @@ export function SettingsPreferencesSection({ value, onChange }: Props) {
 		},
 		[onChange],
 	);
+
+	/** 切换会话自动滚动开关 */
+	const handleToggleChatAutoScroll = useCallback(() => {
+		onChangeChatAutoScrollEnabled(!chatAutoScrollEnabled);
+	}, [chatAutoScrollEnabled, onChangeChatAutoScrollEnabled]);
 
 	return (
 		<section className="ref-settings-section">
@@ -48,6 +62,21 @@ export function SettingsPreferencesSection({ value, onChange }: Props) {
 							{ value: 'editor', label: t('settings.general.startupWindowEditor') },
 						]}
 					/>
+				</div>
+
+				<div className="ref-settings-field ref-settings-field--card-lead">
+					<span>{t('settings.general.chatAutoScroll')}</span>
+					<p className="ref-settings-proxy-hint">{t('settings.general.chatAutoScrollHint')}</p>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${chatAutoScrollEnabled ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={chatAutoScrollEnabled}
+						aria-label={t('settings.general.chatAutoScroll')}
+						onClick={handleToggleChatAutoScroll}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
 				</div>
 			</div>
 		</section>

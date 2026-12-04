@@ -874,6 +874,8 @@ function AppMainWorkspaceInner() {
     setCapabilitySettings,
     startupWindowPreference,
     onChangeStartupWindowPreference,
+    chatAutoScrollEnabled,
+    onChangeChatAutoScrollEnabled,
   } = useAppShellSettings();
 
   /** 平台模型同步信号：models 域广播计数（驱动平台桥接落库重跑） */
@@ -4605,6 +4607,7 @@ function AppMainWorkspaceInner() {
     layoutMode,
     layoutPinnedBySurface,
     startupWindowPreference,
+    chatAutoScrollEnabled,
   });
 
   const {
@@ -7001,6 +7004,7 @@ function AppMainWorkspaceInner() {
     messagesThreadId,
     messagesThreadIdRef,
     awaitingReply,
+    autoScrollEnabled: chatAutoScrollEnabled,
   });
 
   /**
@@ -8088,6 +8092,7 @@ function AppMainWorkspaceInner() {
     scrollMessagesToBottom,
     scheduleMessagesScrollToBottom,
     registerProgrammaticBottomScrollWrite,
+    autoScrollEnabled: chatAutoScrollEnabled,
     agentPlanSummaryCard,
     teamSession,
     teamTurns,
@@ -10453,6 +10458,8 @@ function AppMainWorkspaceInner() {
       onChangeCapabilitySettings: setCapabilitySettings,
       startupWindowPreference,
       onChangeStartupWindowPreference,
+      chatAutoScrollEnabled,
+      onChangeChatAutoScrollEnabled,
       editorSettings,
       onChangeEditorSettings,
       onPersistLanguage: (loc) => void onPersistLanguage(loc),
@@ -10520,6 +10527,8 @@ function AppMainWorkspaceInner() {
       setCapabilitySettings,
       startupWindowPreference,
       onChangeStartupWindowPreference,
+      chatAutoScrollEnabled,
+      onChangeChatAutoScrollEnabled,
       editorSettings,
       onChangeEditorSettings,
       onPersistLanguage,
