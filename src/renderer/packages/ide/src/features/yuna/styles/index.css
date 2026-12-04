@@ -4977,6 +4977,10 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 .ref-tool-card-icon {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--void-fg-2);
 }
 
 .ref-tool-card-label {
@@ -5008,17 +5012,24 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   white-space: nowrap;
 }
 
-.ref-tool-card-status {
+.ref-tool-card-status-dot {
   flex: none;
-  font-weight: 700;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--void-fg-2);
 }
 
-.ref-tool-card-status--ok {
-  color: var(--void-accent);
+.ref-tool-card-status-dot--ok {
+  background: var(--void-status-success);
 }
 
-.ref-tool-card-status--err {
-  color: var(--void-danger, #ef4444);
+.ref-tool-card-status-dot--err {
+  background: var(--void-status-danger);
+}
+
+.ref-tool-card-status-dot--timeout {
+  background: var(--void-status-warning);
 }
 
 .ref-tool-card-spinner {

@@ -6,38 +6,14 @@ import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentToolCardFooter } from './AgentToolCardFooter';
+import { ToolCategoryIcon } from './toolCategoryIcons';
 import { isShellCommandTool } from '../../utils/toolCardFooter';
-
-/** 工具名 → 展示图标映射（未命中回退通用扳手图标） */
-const TOOL_ICONS: Record<string, string> = {
-	Read: '📖',
-	read_file: '📖',
-	Write: '📝',
-	write_to_file: '📝',
-	Edit: '✏️',
-	str_replace: '✏️',
-	Glob: '📂',
-	list_dir: '📁',
-	Grep: '🔍',
-	LSP: '🔎',
-	get_diagnostics: '🔎',
-	search_files: '🔍',
-	Bash: '⚡',
-	execute_command: '⚡',
-	run_command: '⚡',
-	terminal: '🖥️',
-	ListMcpResourcesTool: '📎',
-	ReadMcpResourceTool: '📎',
-	ToolSearch: '🧭',
-	tool_search: '🧭',
-	Agent: '🤖',
-	delegate_task: '🤖',
-	Task: '🤖',
-	TaskCreate: '🤖',
-	ask: '💬',
-	TodoWrite: '📋',
-	workpool: '🧩',
-};
+import { resolveToolCategory } from '../../utils/toolCategory';
+import {
+	resolveToolCardStatus,
+	toolCardStatusLabelKey,
+	toolCardStatusModifier,
+} from '../../utils/toolCardStatus';
 
 /** 工具参数摘要：按工具名提取关键字段做单行预览（展开后可见完整参数） */
 function summarizeArgs(name: string, args: Record<string, unknown>): string {
@@ -167,7 +143,17 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 		previousHasResultRef.current = hasResult;
 	}, [hasResult, segment.name]);
 
-	const icon = TOOL_ICONS[segment.name] ?? '🔧';
+	// info 类别图标：未知工具统一回退默认类别
+	const category = resolveToolCategory(segment.name);
+	// info 状态点：超时/退出码/失败/成功四类输入归一，无结果且未超时为等待中
+	const statusKind = resolveToolCardStatus({
+		hasResult,
+		...(segment.success !== undefined ? { success: segment.success } : {}),
+		...(segment.exitCode !== undefined ? { exitCode: segment.exitCode } : {}),
+		...(segment.timedOut !== undefined ? { timedOut: segment.timedOut } : {}),
+	});
+	// info 状态点文案：随状态切换成功/失败/超时
+	const statusLabel = statusKind ? t(toolCardStatusLabelKey(statusKind)) : '';
 	const toolKey = `agent.tool.${segment.name}`;
 	const translated = t(toolKey);
 	const label = translated !== toolKey ? translated : segment.name;
@@ -206,15 +192,19 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 				onClick={() => setExpanded((e) => !e)}
 				aria-expanded={expanded}
 			>
-				<span className="ref-tool-card-icon">{icon}</span>
+				<ToolCategoryIcon category={category} />
 				<span className="ref-tool-card-label">{label}</span>
 				<span className="ref-tool-card-summary" title={summary}>{summary}</span>
-				{hasResult && (
-					<span className={`ref-tool-card-status ${isSuccess ? 'ref-tool-card-status--ok' : 'ref-tool-card-status--err'}`}>
-						{isSuccess ? '✓' : '✗'}
-					</span>
+				{statusKind ? (
+					<span
+						className={`ref-tool-card-status-dot ref-tool-card-status-dot--${toolCardStatusModifier(statusKind)}`}
+						role="img"
+						aria-label={statusLabel}
+						title={statusLabel}
+					/>
+				) : (
+					<span className="ref-tool-card-spinner" />
 				)}
-				{!hasResult && <span className="ref-tool-card-spinner" />}
 				<svg
 					className={`ref-tool-card-chevron ${expanded ? 'ref-tool-card-chevron--open' : ''}`}
 					width="14" height="14" viewBox="0 0 24 24"
