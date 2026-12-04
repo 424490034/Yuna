@@ -29,6 +29,7 @@ describe('shell 进程真实执行', () => {
 		expect(result.stdout).toContain('hi');
 		expect(result.timedOut).toBe(false);
 		expect(result.canceled).toBe(false);
+		expect(result.trace?.exited).toEqual({ by: 'exit', code: 0, signal: null });
 	});
 
 	it('onUpdate 收到行级增量并保留尾行', async () => {
@@ -49,12 +50,14 @@ describe('shell 进程真实执行', () => {
 	it('非零退出码原样透传', async () => {
 		const result = await runShellProcess({ command: EXIT_SEVEN }, { timeoutMs: 15_000 });
 		expect(result.exitCode).toBe(7);
+		expect(result.trace?.exited).toEqual({ by: 'exit', code: 7, signal: null });
 	});
 
 	it('超时终止进程并标记 timedOut', async () => {
 		const result = await runShellProcess({ command: SLEEP_LONG }, { timeoutMs: 300 });
 		expect(result.timedOut).toBe(true);
 		expect(result.canceled).toBe(false);
+		expect(result.trace?.exited.by).toBe('signal');
 	});
 
 	it('显式取消终止进程并标记 canceled', async () => {

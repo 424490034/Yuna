@@ -12,6 +12,7 @@ import {
 	runCommandBuiltin,
 	type RunCommandBuiltinResult,
 } from './runCommandBuiltinCore';
+import { buildShellRunTrace } from './shellRunTraceCore';
 import type { BuiltinCommandDispatchOptions } from './shellBuiltinCore';
 import { runShellProcess } from './shellProcessCore';
 import type { ShellProcessOptions, ShellProcessResult } from './shellProcessTypes';
@@ -80,7 +81,11 @@ function failure(command: string, stderr: string, exitCode: number): ShellProces
  * @param result 工具命令结果
  * @returns shell 执行结果
  */
-function fromToolCommand(command: string, result: ToolCommandRunResult): ShellProcessResult {
+function fromToolCommand(
+	command: string,
+	result: ToolCommandRunResult,
+	cwd: string,
+): ShellProcessResult {
 	return {
 		command,
 		stdout: result.stdout,
@@ -91,6 +96,12 @@ function fromToolCommand(command: string, result: ToolCommandRunResult): ShellPr
 		canceled: false,
 		failed: result.exitCode !== 0,
 		durationMs: 0,
+		trace: buildShellRunTrace({
+			command,
+			cwd,
+			exitCode: result.exitCode,
+			signal: null,
+		}),
 	};
 }
 
@@ -100,7 +111,11 @@ function fromToolCommand(command: string, result: ToolCommandRunResult): ShellPr
  * @param result 内建命令结果
  * @returns shell 执行结果
  */
-function fromBuiltinCommand(command: string, result: RunCommandBuiltinResult): ShellProcessResult {
+function fromBuiltinCommand(
+	command: string,
+	result: RunCommandBuiltinResult,
+	cwd: string,
+): ShellProcessResult {
 	return {
 		command,
 		stdout: result.stdout,
@@ -111,6 +126,16 @@ function fromBuiltinCommand(command: string, result: RunCommandBuiltinResult): S
 		canceled: result.canceled,
 		failed: result.failed,
 		durationMs: result.durationMs,
+		trace:
+			result.trace ??
+			buildShellRunTrace({
+				command,
+				cwd,
+				exitCode: result.exitCode,
+				signal: null,
+				timedOut: result.timedOut,
+				canceled: result.canceled,
+			}),
 	};
 }
 
@@ -161,22 +186,23 @@ export async function dispatchShellCommand(
 				...(options.toolCommand.context ? { context: options.toolCommand.context } : {}),
 				...(options.toolCommand.onUpdate ? { onUpdate: options.toolCommand.onUpdate } : {}),
 			});
-			if (result) return fromToolCommand(command, result);
+			if (result) return fromToolCommand(command, result, options.toolCommand.cwd);
 		}
 	}
 	// info 内建命令优先于系统 shell；未注册或含 shell 语法时回退宿主 shell
 	if (options.builtin?.enabled !== false) {
 		const builtinSignal = options.builtin?.signal ?? options.shell?.signal;
 		const builtinEnv = options.builtin?.env ?? options.shell?.env;
+		const builtinCwd = options.builtin?.cwd ?? options.shell?.cwd ?? process.cwd();
 		const builtinResult = await runCommandBuiltin({
 			command,
-			cwd: options.builtin?.cwd ?? options.shell?.cwd ?? process.cwd(),
+			cwd: builtinCwd,
 			...(builtinEnv ? { env: builtinEnv } : {}),
 			...(options.builtin?.stdin !== undefined ? { stdin: options.builtin.stdin } : {}),
 			...(builtinSignal ? { signal: builtinSignal } : {}),
 			...(options.builtin?.registry ? { registry: options.builtin.registry } : {}),
 		});
-		if (builtinResult) return fromBuiltinCommand(command, builtinResult);
+		if (builtinResult) return fromBuiltinCommand(command, builtinResult, builtinCwd);
 	}
 	// info 仅前置接管模式不启动宿主 shell，由调用方决定回退方式
 	if (options.preDispatchOnly) return null;

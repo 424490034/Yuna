@@ -127,7 +127,27 @@ function buildGlobSuffix(details: DetailsRecord): string {
   return `[glob: ${fileCount} files${truncated ? ', truncated' : ''}]`;
 }
 
-/** 构建 bash 超时/退出码尾注 */
+/** 读取结构化运行轨迹（仅识别本仓 trace 形状，忽略未知/原生完整 trace） */
+function readShellRunTrace(
+  details: DetailsRecord,
+): { movedCwd?: { from: string; to: string }; errexit: boolean; signal?: string } | undefined {
+  const trace = asRecord(details.trace);
+  const exited = asRecord(trace?.exited);
+  if (!trace || !exited) {
+    return undefined;
+  }
+  const moved = asRecord(trace.movedCwd);
+  const from = readString(moved?.from);
+  const to = readString(moved?.to);
+  const signal = exited.by === 'signal' ? readString(exited.signal) : undefined;
+  return {
+    ...(from && to ? { movedCwd: { from, to } } : {}),
+    errexit: trace.errexit === true,
+    ...(signal ? { signal } : {}),
+  };
+}
+
+/** 构建 bash 超时/退出码/运行轨迹尾注 */
 function buildBashSuffix(details: DetailsRecord): string {
   const parts: string[] = [];
   const exitCode = readNumber(details.exitCode);
@@ -136,6 +156,17 @@ function buildBashSuffix(details: DetailsRecord): string {
   }
   if (details.timedOut === true) {
     parts.push('timed out');
+  }
+  // info 结构化 trace：目录切换、errexit 命中与信号终止是模型需要的会话状态
+  const trace = readShellRunTrace(details);
+  if (trace?.movedCwd) {
+    parts.push(`cwd moved ${trace.movedCwd.from} -> ${trace.movedCwd.to}`);
+  }
+  if (trace?.errexit) {
+    parts.push('set -e ended the run');
+  }
+  if (trace?.signal && details.timedOut !== true) {
+    parts.push(`ended by signal ${trace.signal}`);
   }
   return parts.length > 0 ? `[bash: ${parts.join('; ')}]` : '';
 }

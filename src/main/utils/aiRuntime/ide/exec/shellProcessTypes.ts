@@ -32,6 +32,37 @@ export interface ShellProcessOptions {
 	onUpdate?: (update: ShellStreamUpdate) => void;
 }
 
+/** 进程结束方式：正常退出或信号终止 */
+export type ShellRunExitKind = 'exit' | 'signal';
+
+/** 进程结束观测记录（正常退出码或终止信号） */
+export interface ShellRunExited {
+	/** 结束方式：正常退出（exit）或信号终止（signal） */
+	by: ShellRunExitKind;
+	/** 正常退出码；信号终止或不可观测时为 null */
+	code: number | null;
+	/** 终止信号；正常退出或不可观测时为 null */
+	signal: NodeJS.Signals | null;
+}
+
+/** 会话工作目录切换记录 */
+export interface ShellRunMovedCwd {
+	/** 切换前的工作目录（绝对路径） */
+	from: string;
+	/** 切换后的工作目录（绝对路径） */
+	to: string;
+}
+
+/** 一条命令的结构化运行轨迹（只记录真实观测到的行为） */
+export interface ShellRunTrace {
+	/** 进程结束观测：正常退出或信号终止 */
+	exited: ShellRunExited;
+	/** 失败即停命中：命令显式开启 set -e/errexit 且以非零状态提前结束 */
+	errexit?: true;
+	/** 命令内真实切换了工作目录（cd/pushd 等） */
+	movedCwd?: ShellRunMovedCwd;
+}
+
 /** shell 进程执行结果 */
 export interface ShellProcessResult {
 	/** 实际执行的命令文本（已改写/翻译） */
@@ -56,6 +87,8 @@ export interface ShellProcessResult {
 	pid?: number;
 	/** 运行时长毫秒 */
 	durationMs: number;
+	/** 结构化运行轨迹（退出方式、errexit、目录切换） */
+	trace?: ShellRunTrace;
 }
 
 /** shell 调用形态 */

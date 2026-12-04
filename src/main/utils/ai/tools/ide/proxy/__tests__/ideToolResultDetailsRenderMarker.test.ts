@@ -38,4 +38,29 @@ describe('appendIdeToolDetailsSuffix 模型文本', () => {
   it('details 无相关字段时原样返回', () => {
     expect(appendIdeToolDetailsSuffix('ok', 'read', { exitCode: 0 })).toBe('ok');
   });
+
+  it('bash 结构化 trace 的目录切换/errexit/信号进入模型尾注', () => {
+    const text = appendIdeToolDetailsSuffix('ran', 'bash', {
+      exitCode: 0,
+      trace: {
+        exited: { by: 'signal', code: null, signal: 'SIGTERM' },
+        errexit: true,
+        movedCwd: { from: '/repo/a', to: '/repo/b' },
+      },
+    });
+    expect(text).toContain('[bash:');
+    expect(text).toContain('cwd moved /repo/a -> /repo/b');
+    expect(text).toContain('set -e ended the run');
+    expect(text).toContain('ended by signal SIGTERM');
+    expect(readToolRenderDetails(text)).toBeNull();
+  });
+
+  it('bash 非 trace 形状的 details 不产生额外尾注', () => {
+    expect(
+      appendIdeToolDetailsSuffix('ok', 'bash', {
+        exitCode: 0,
+        trace: { v: 1, seq: 1, t_ns: 0, script: 'echo ok', units: [] },
+      }),
+    ).toBe('ok');
+  });
 });
