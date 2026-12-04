@@ -15,19 +15,44 @@ export const MESSAGES_SCROLL_TO_BOTTOM_BUTTON_DISTANCE_PX = 180;
 const MESSAGES_THREAD_OPEN_SETTLE_DELAY_MS = 420;
 const MESSAGES_THREAD_OPEN_SETTLE_MID_DELAY_MS = 180;
 
-/** 内容塌缩后恢复贴底的观察窗口：塌缩后高度回升（如 Brief 卡延迟挂载）时在此窗口内自动拉回 */
+/** 塌缩后高度回升（如 Brief 卡延迟挂载）时恢复贴底意图的观察窗口 */
 const SCROLL_SHRINK_RECOVERY_WINDOW_MS = 2000;
 /** 塌缩钳制伪影保护窗口：窗口内停在原始 max 的滚动事件视为浏览器钳制，不改贴底意图 */
 const SCROLL_SHRINK_ARTIFACT_WINDOW_MS = 500;
+/** 平滑跳底期间目标重发阈值：目标偏移超过该值才重发平滑滚动（重发会取消进行中的动画） */
+const SMOOTH_TARGET_RETUNE_PX = 6;
 
-/** 内容塌缩恢复凭据：记录塌缩量、时刻与当时的贴底意图 */
+/** 可滚动视口的键盘滚动键：按下即视为用户接管（取消程序化贴底） */
+const SCROLL_KEYDOWN_CODES = new Set([
+	'ArrowUp',
+	'ArrowDown',
+	'PageUp',
+	'PageDown',
+	'Home',
+	'End',
+	' ',
+]);
+
+/** 内容塌缩恢复凭据：记录塌缩时刻与当时的贴底意图（塌缩本身不再触发任何滚动写） */
 type ScrollShrinkRecovery = {
-	/** 塌缩掉的像素数 */
-	deltaPx: number;
 	/** 塌缩被观测到的时刻（performance.now） */
 	at: number;
 	/** 塌缩发生时是否处于贴底跟随意图 */
 	pinned: boolean;
+};
+
+/** 平滑跳底进行态：由统一追底循环驱动，目标增长时重发平滑滚动并按收敛判定结束 */
+type SmoothJumpState = {
+	/** 最近一次下发的平滑目标 */
+	lastTarget: number;
+	/** 跳底发起时锁定的 preflight 保护选项 */
+	protectActivePreflight: boolean;
+	/** 已运行帧数 */
+	frames: number;
+	/** 距目标连续稳定帧数 */
+	stableFrames: number;
+	/** 上一帧距目标的距离 */
+	lastDistance: number;
 };
 
 /** 平滑贴底收敛的最大帧数（约 1.5s，兜底裁剪/惰性布局持续增长） */
@@ -314,9 +339,10 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	const [showScrollToBottomButton, setShowScrollToBottomButton] = useState(false);
 	const suppressScrollToBottomButtonRef = useRef(false);
 	const suppressScrollToBottomButtonTimerRef = useRef<number | null>(null);
-	const messagesScrollToBottomRafRef = useRef<number | null>(null);
-	/** 平滑贴底收敛动画帧（内容增量布局时逐帧校正目标） */
-	const smoothBottomConvergeRafRef = useRef<number | null>(null);
+	/** 统一追底循环帧句柄：唯一 rAF 驱动，事件触发（RO/滚动/布局通知）逐次踢跑 */
+	const followLoopRafRef = useRef<number | null>(null);
+	/** 平滑跳底进行态：与追底循环共用一帧驱动 */
+	const smoothJumpRef = useRef<SmoothJumpState | null>(null);
 	const programmaticBottomScrollRef = useRef(false);
 	const programmaticBottomScrollTimerRef = useRef<number | null>(null);
 	const messagesTrackScrollHeightRef = useRef(0);
@@ -351,11 +377,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			window.clearTimeout(programmaticBottomScrollTimerRef.current);
 			programmaticBottomScrollTimerRef.current = null;
 		}
-		// info 用户滚动/切线程时同时取消平滑收敛循环
-		if (smoothBottomConvergeRafRef.current !== null) {
-			cancelAnimationFrame(smoothBottomConvergeRafRef.current);
-			smoothBottomConvergeRafRef.current = null;
-		}
+		// info 用户滚动/切线程时同时取消平滑跳底进行态（追底循环由滚动事件重新决定意图）
+		smoothJumpRef.current = null;
 	}, []);
 
 	const startProgrammaticBottomScrollGuard = useCallback(
@@ -369,7 +392,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 					programmaticBottomScrollRef.current = false;
 					programmaticBottomScrollTimerRef.current = null;
 				},
-				behavior === 'smooth' ? 1400 : 120
+				behavior === 'smooth' ? 1600 : 120
 			);
 		},
 		[]
@@ -507,62 +530,92 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	);
 
 	/**
-	 * 启动平滑贴底收敛：初始目标交给平滑滚动，随后逐帧重算内容底；
-	 * 惰性布局导致 scrollHeight 增长时直接补到新目标，避免滚动停在半途。
+	 * 统一追底单帧：全链路唯一允许写 scrollTop 的收敛点。
+	 *  - 跟随模式：内容底增长时向下补齐，绝不向上写（塌缩交给浏览器钳制，不与之对撞）
+	 *  - 平滑跳底模式：目标偏移超阈值才重发平滑滚动，按收敛判定结束
+	 * 循环为事件驱动：RO/滚动/布局通知踢跑一帧，贴稳即停，不常驻 rAF。
 	 */
-	const startSmoothBottomConvergence = useCallback(
-		(options: ScrollMessagesToBottomOptions, initialTarget: number) => {
-			// 取消上一轮收敛
-			if (smoothBottomConvergeRafRef.current !== null) {
-				cancelAnimationFrame(smoothBottomConvergeRafRef.current);
-				smoothBottomConvergeRafRef.current = null;
+	const followStep = useCallback(() => {
+		followLoopRafRef.current = null;
+		const el = messagesViewportRef.current;
+		if (!el) {
+			return;
+		}
+		const smooth = smoothJumpRef.current;
+		if (!smooth && !pinMessagesToBottomRef.current) {
+			return;
+		}
+		const target = resolveContentBottomFromGeometry(
+			el,
+			getContentBottomGeometry(el, messagesTrackRef.current),
+			{
+				protectActivePreflight: smooth
+					? smooth.protectActivePreflight
+					: awaitingReplyRef.current,
 			}
-			// 已运行帧数
-			let frames = 0;
-			// 连续稳定帧数
-			let stableFrames = 0;
-			// 最近一次采用的目标
-			let lastTarget = initialTarget;
-			/** 单帧收敛步进 */
-			const step = () => {
-				// 当前滚动容器
-				const el = messagesViewportRef.current;
-				if (!el) {
-					smoothBottomConvergeRafRef.current = null;
-					return;
-				}
-				// 本帧重算的内容底目标
-				const target = resolveContentBottomFromGeometry(
-					el,
-					getContentBottomGeometry(el, messagesTrackRef.current),
-					{ protectActivePreflight: options.protectActivePreflight ?? awaitingReplyRef.current }
-				);
-				// info 内容底增长：直接补到新目标（平滑滚动无法感知新增长，会停在旧目标）
-				if (target > lastTarget + 1) {
-					lastTarget = target;
-					stableFrames = 0;
-					el.scrollTop = target;
-				} else {
-					stableFrames += 1;
-				}
-				frames += 1;
-				// 当前距目标差值
-				const distanceToTarget = target - el.scrollTop;
-				if (shouldSettleProgrammaticBottomScroll({ frames, stableFrames, distanceToTarget })) {
-					smoothBottomConvergeRafRef.current = null;
-					syncMessagesScrollState('programmatic');
-					return;
-				}
-				smoothBottomConvergeRafRef.current = requestAnimationFrame(step);
-			};
-			smoothBottomConvergeRafRef.current = requestAnimationFrame(step);
-		},
-		[awaitingReplyRef, getContentBottomGeometry, messagesTrackRef, syncMessagesScrollState]
-	);
+		);
+		if (smooth) {
+			smooth.frames += 1;
+			const distance = target - el.scrollTop;
+			// info 距离稳定帧统计：连续贴近目标若干帧后结束平滑跳底
+			smooth.stableFrames =
+				Math.abs(distance - smooth.lastDistance) <= 0.5 ? smooth.stableFrames + 1 : 0;
+			smooth.lastDistance = distance;
+			// info 目标偏移超阈值才重发平滑滚动：每帧重发会不断取消进行中的动画导致卡顿。
+			// 中途内容塌缩使目标小于当前位置时同样重发——这是收敛到真实内容底（合法的向上收敛），
+			// 与跟随模式"绝不向上写"不冲突，因为此刻不存在与用户意图对撞的竞争写入方。
+			if (Math.abs(target - smooth.lastTarget) > SMOOTH_TARGET_RETUNE_PX) {
+				smooth.lastTarget = target;
+				// info 重发会取消进行中的动画：同步延长程序化守卫窗口，避免守卫过期后
+				// 动画残余滚动事件被打成用户意图，把跳底中的 pinned 意图打死
+				startProgrammaticBottomScrollGuard('smooth');
+				el.scrollTo({ top: target, behavior: 'smooth' });
+			}
+			if (
+				shouldSettleProgrammaticBottomScroll({
+					frames: smooth.frames,
+					stableFrames: smooth.stableFrames,
+					distanceToTarget: Math.abs(distance),
+				})
+			) {
+				smoothJumpRef.current = null;
+				syncMessagesScrollState('programmatic');
+				return;
+			}
+			followLoopRafRef.current = requestAnimationFrame(followStep);
+			return;
+		}
+		// info 跟随模式：只向下追内容底增长；写入会触发滚动事件，由守卫归因为程序化
+		const distance = target - el.scrollTop;
+		if (distance > 1) {
+			el.scrollTop = target;
+		}
+		syncMessagesScrollState('programmatic');
+	}, [
+		getContentBottomGeometry,
+		messagesTrackRef,
+		startProgrammaticBottomScrollGuard,
+		syncMessagesScrollState,
+	]);
+
+	/** 踢一脚追底循环：pinned 或平滑跳底进行中才实际起帧；已有帧则合并 */
+	const scheduleFollow = useCallback(() => {
+		if (followLoopRafRef.current !== null) {
+			return;
+		}
+		if (!pinMessagesToBottomRef.current && smoothJumpRef.current == null) {
+			return;
+		}
+		followLoopRafRef.current = requestAnimationFrame(followStep);
+	}, [followStep]);
 
 	const onMessagesScroll = useCallback(() => {
 		syncMessagesScrollState('user');
-	}, [syncMessagesScrollState]);
+		// info 用户滚动后若保持贴底意图：立即踢统一循环追向内容底（循环按距离判定，贴稳不写）
+		if (pinMessagesToBottomRef.current) {
+			scheduleFollow();
+		}
+	}, [syncMessagesScrollState, scheduleFollow]);
 
 	const scrollMessagesToBottom = useCallback(
 		(
@@ -584,29 +637,38 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 					clearScrollToBottomButtonSuppression();
 					syncMessagesScrollState('layout');
 				}, 1400);
-			} else {
-				clearScrollToBottomButtonSuppression();
-			}
-			setShowScrollToBottomButton(false);
-			// 平滑滚动后启动收敛循环：窗口裁剪/内容惰性布局会让 scrollHeight 继续增长
-			const converged = behavior === 'smooth' && applyResolvedBottomScroll(behavior, options);
-			if (behavior === 'smooth' && converged) {
-				// 初始内容底目标（平滑滚动起点）
+				setShowScrollToBottomButton(false);
+				// info 平滑跳底：初始目标交给平滑滚动，进行态交给统一追底循环（目标增长重发、收敛即停）
+				const protectActivePreflight = options.protectActivePreflight ?? awaitingReplyRef.current;
 				const initialTarget = resolveContentBottomFromGeometry(
 					el,
 					getContentBottomGeometry(el, messagesTrackRef.current),
-					{ protectActivePreflight: options.protectActivePreflight ?? awaitingReplyRef.current }
+					{ protectActivePreflight }
 				);
-				startSmoothBottomConvergence(options, initialTarget);
-			} else if (behavior !== 'smooth') {
-				applyResolvedBottomScroll(behavior, options);
+				smoothJumpRef.current = {
+					lastTarget: initialTarget,
+					protectActivePreflight,
+					frames: 0,
+					stableFrames: 0,
+					lastDistance: Number.POSITIVE_INFINITY,
+				};
+				el.scrollTo({ top: initialTarget, behavior: 'smooth' });
+				scheduleFollow();
+				return;
 			}
+			clearScrollToBottomButtonSuppression();
+			setShowScrollToBottomButton(false);
+			// info 立即定位与新平滑跳底互斥：清除残留的平滑跳底进行态，避免双写入方对撞
+			smoothJumpRef.current = null;
+			applyResolvedBottomScroll(behavior, options);
+			// info 立即定位后循环待命：惰性布局再增长时由事件踢跑继续向下追
+			scheduleFollow();
 		},
 		[
 			applyResolvedBottomScroll,
 			clearScrollToBottomButtonSuppression,
 			startProgrammaticBottomScrollGuard,
-			startSmoothBottomConvergence,
+			scheduleFollow,
 			syncMessagesScrollState,
 			getContentBottomGeometry,
 			awaitingReplyRef,
@@ -614,20 +676,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	);
 
 	const scheduleMessagesScrollToBottom = useCallback(() => {
-		if (!pinMessagesToBottomRef.current) {
-			return;
-		}
-		if (messagesScrollToBottomRafRef.current !== null) {
-			return;
-		}
-		messagesScrollToBottomRafRef.current = requestAnimationFrame(() => {
-			messagesScrollToBottomRafRef.current = null;
-			if (!pinMessagesToBottomRef.current) {
-				return;
-			}
-			applyResolvedBottomScroll('auto');
-		});
-	}, [applyResolvedBottomScroll]);
+		scheduleFollow();
+	}, [scheduleFollow]);
 
 	useLayoutEffect(() => {
 		pendingMessagesScrollRestoreRef.current = currentId;
@@ -641,14 +691,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		scrollShrinkRecoveryRef.current = null;
 		// info 切换会话：清空内容底几何缓存，下一帧按新布局重测
 		contentBottomGeometryCacheRef.current = null;
-		if (messagesScrollToBottomRafRef.current !== null) {
-			cancelAnimationFrame(messagesScrollToBottomRafRef.current);
-			messagesScrollToBottomRafRef.current = null;
+		if (followLoopRafRef.current !== null) {
+			cancelAnimationFrame(followLoopRafRef.current);
+			followLoopRafRef.current = null;
 		}
-		if (smoothBottomConvergeRafRef.current !== null) {
-			cancelAnimationFrame(smoothBottomConvergeRafRef.current);
-			smoothBottomConvergeRafRef.current = null;
-		}
+		smoothJumpRef.current = null;
 	}, [currentId, clearScrollToBottomButtonSuppression, clearProgrammaticBottomScrollGuard]);
 
 	useLayoutEffect(() => {
@@ -816,10 +863,9 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			messagesViewportClientHeightRef.current = nextViewportHeight;
 			messagesViewportScrollHeightRef.current = nextViewportScrollHeight;
 			if (scrollDelta <= -1) {
-				// 内容塌缩：记录恢复凭据。塌缩会把 scrollTop 钳到新 max（视口上移、贴底意图
-				// 可能被打死），之后 Brief 卡等延迟挂载会把高度补回来，届时按凭据恢复跟随。
+				// 内容塌缩：只记录凭据，不触发任何滚动写（塌缩由浏览器钳制，不与之对撞）。
+				// 之后 Brief 卡等延迟挂载会把高度补回来，届时恢复贴底意图由追底循环自然补齐。
 				scrollShrinkRecoveryRef.current = {
-					deltaPx: -scrollDelta,
 					at: performance.now(),
 					pinned: pinMessagesToBottomRef.current,
 				};
@@ -832,8 +878,9 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 					now - recovery.at <= SCROLL_SHRINK_RECOVERY_WINDOW_MS &&
 					lastUserInputAtRef.current < recovery.at
 				) {
-					// 塌缩后高度回升且期间无用户真实输入：恢复贴底跟随
-					scrollMessagesToBottom('auto');
+					// info 塌缩后高度回升且期间无用户真实输入：恢复贴底意图，交给追底循环向下补齐
+					pinMessagesToBottomRef.current = true;
+					scheduleFollow();
 				}
 			}
 			if ((trackChanged || viewportChanged) && pinMessagesToBottomRef.current) {
@@ -845,14 +892,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		ro.observe(track);
 		return () => {
 			ro.disconnect();
-			if (messagesScrollToBottomRafRef.current !== null) {
-				cancelAnimationFrame(messagesScrollToBottomRafRef.current);
-				messagesScrollToBottomRafRef.current = null;
+			if (followLoopRafRef.current !== null) {
+				cancelAnimationFrame(followLoopRafRef.current);
+				followLoopRafRef.current = null;
 			}
-			if (smoothBottomConvergeRafRef.current !== null) {
-				cancelAnimationFrame(smoothBottomConvergeRafRef.current);
-				smoothBottomConvergeRafRef.current = null;
-			}
+			smoothJumpRef.current = null;
 			clearScrollToBottomButtonSuppression();
 			clearProgrammaticBottomScrollGuard();
 		};
@@ -860,8 +904,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		hasConversation,
 		currentId,
 		messagesThreadId,
-		scrollMessagesToBottom,
 		scheduleMessagesScrollToBottom,
+		scheduleFollow,
 		syncMessagesScrollState,
 		clearScrollToBottomButtonSuppression,
 		clearProgrammaticBottomScrollGuard,
@@ -880,13 +924,25 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			lastUserInputAtRef.current = performance.now();
 			clearProgrammaticBottomScrollGuard();
 		};
+		// info 键盘滚动键：作用于视口时可滚动内容，同样视为用户接管，取消程序化贴底
+		const onScrollKeydown = (event: KeyboardEvent) => {
+			if (!SCROLL_KEYDOWN_CODES.has(event.key)) {
+				return;
+			}
+			const target = event.target;
+			if (target === outer || (target instanceof HTMLElement && outer.contains(target))) {
+				cancelProgrammaticGuard();
+			}
+		};
 		outer.addEventListener('wheel', cancelProgrammaticGuard, { passive: true });
 		outer.addEventListener('touchstart', cancelProgrammaticGuard, { passive: true });
 		outer.addEventListener('pointerdown', cancelProgrammaticGuard, { passive: true });
+		outer.addEventListener('keydown', onScrollKeydown);
 		return () => {
 			outer.removeEventListener('wheel', cancelProgrammaticGuard);
 			outer.removeEventListener('touchstart', cancelProgrammaticGuard);
 			outer.removeEventListener('pointerdown', cancelProgrammaticGuard);
+			outer.removeEventListener('keydown', onScrollKeydown);
 		};
 	}, [hasConversation, clearProgrammaticBottomScrollGuard]);
 

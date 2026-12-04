@@ -8,7 +8,9 @@ import {
 	isWidgetResizeMessage,
 	readHostPalette,
 	stripStreamingWidgetScripts,
+	WIDGET_HEIGHT_APPLY_THRESHOLD_PX,
 	WIDGET_HEIGHT_INITIAL,
+	WIDGET_RESIZE_FLUSH_INTERVAL_MS,
 	type WidgetContentMessage,
 	type WidgetThemeMessage,
 } from './widgetBlockUtils';
@@ -89,6 +91,14 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 	const [loaded, setLoaded] = useState(false);
 	// info 自适应高度（iframe 引导脚本上报）
 	const [height, setHeight] = useState(WIDGET_HEIGHT_INITIAL);
+	// info 高度上报合帧窗口内暂存的最新值（多次上报只应用一次）
+	const pendingResizeRef = useRef<number | null>(null);
+	// info 高度上报合帧句柄
+	const resizeFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	// info 是否已应用过首次上报（首次绕过应用阈值）
+	const hasAppliedResizeRef = useRef(false);
+	// info 被阈值跳过的累计高度漂移（px）：累计达阈值后一并应用
+	const skippedResizeDeltaRef = useRef(0);
 	// info iframe 元素引用（主题/内容下发用）
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
 	// info 节流句柄：content 高频变化时合并为一次推送
@@ -178,15 +188,48 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 		[]
 	);
 
-	// info iframe 高度上报监听：按 nonce 校验后夹取更新
+	// info iframe 高度上报监听：合帧去抖 + 阈值过滤微抖，避免流式期间触发宿主滚动拉锯
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
 			if (isWidgetResizeMessage(event.data, nonce)) {
-				setHeight(clampWidgetHeight(event.data.height));
+				pendingResizeRef.current = event.data.height;
+				if (resizeFlushTimerRef.current !== null) {
+					return;
+				}
+				resizeFlushTimerRef.current = setTimeout(() => {
+					resizeFlushTimerRef.current = null;
+					const raw = pendingResizeRef.current;
+					pendingResizeRef.current = null;
+					if (raw == null) {
+						return;
+					}
+					const clamped = clampWidgetHeight(raw);
+					setHeight((prev) => {
+						// info 首次上报绕过阈值：初始占位高度与真实高度接近时必须校正
+						if (!hasAppliedResizeRef.current) {
+							hasAppliedResizeRef.current = true;
+							skippedResizeDeltaRef.current = 0;
+							return clamped;
+						}
+						// info 累计漂移：单次差值小于阈值的缓慢变化累计达阈值后一并应用，避免内容被裁
+						skippedResizeDeltaRef.current += clamped - prev;
+						if (Math.abs(skippedResizeDeltaRef.current) >= WIDGET_HEIGHT_APPLY_THRESHOLD_PX) {
+							skippedResizeDeltaRef.current = 0;
+							return clamped;
+						}
+						return prev;
+					});
+				}, WIDGET_RESIZE_FLUSH_INTERVAL_MS);
 			}
 		};
 		window.addEventListener('message', onMessage);
-		return () => window.removeEventListener('message', onMessage);
+		return () => {
+			window.removeEventListener('message', onMessage);
+			if (resizeFlushTimerRef.current !== null) {
+				clearTimeout(resizeFlushTimerRef.current);
+				resizeFlushTimerRef.current = null;
+			}
+		};
 	}, [nonce]);
 
 	// info 宿主主题跟随：data-color-scheme / style / class 变化时同步 iframe（共享主题观察器）
