@@ -37463,6 +37463,55 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-size: 12px;
 }
 
+/* 插件目录大小写冲突提示 */
+.ref-market-case-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  font-size: 12px;
+  color: var(--void-fg-1);
+}
+
+.ref-market-case-conflict-title {
+  color: var(--void-status-danger-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ref-market-case-conflict-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--void-fg-2);
+}
+
+.ref-market-case-conflict-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.ref-market-case-conflict-path {
+  color: var(--void-fg-3);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.ref-market-case-conflict-suggestion {
+  margin: 0;
+  color: var(--void-fg-3);
+  font-size: 12px;
+}
+
 /* 错误横幅重试按钮 */
 .ref-market-error-retry {
   appearance: none;
