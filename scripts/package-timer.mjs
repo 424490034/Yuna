@@ -24,6 +24,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import packageTarget from './package-target.cjs';
@@ -161,6 +162,57 @@ function runSerial(name, cmd) {
 }
 
 /**
+ * 清理构建目录并校验删除结果
+ * Windows 下 rd 遇到被占用文件时仍可能返回 0，因此不能只依赖退出码
+ */
+function cleanBuildTargets(targets) {
+  // 清理命令使用平台原生命令：Windows 下 rd /s /q 批量删除海量小文件比 rimraf 快数倍
+  const cleanCmd =
+    process.platform === 'win32'
+      ? targets
+          .map((target) => {
+            const winPath = target.replace(/\//g, '\\');
+            return `if exist "${winPath}" rd /s /q "${winPath}"`;
+          })
+          .join(' & ')
+      : `rm -rf ${targets.join(' ')}`;
+
+  const record = runSerial('清理构建目录', cleanCmd);
+
+  // 退出码不可信，逐个校验目标目录是否真的被删除
+  const remaining = targets.filter((target) => existsSync(join(ROOT, target)));
+  if (remaining.length === 0) {
+    return record;
+  }
+
+  console.warn(`⚠️  目录未完全删除，回退 Node 清理: ${remaining.join(', ')}`);
+  for (const target of remaining) {
+    try {
+      rmSync(join(ROOT, target), {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 200,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`❌ 无法删除 ${target}: ${message}`);
+      console.error('💥 请关闭占用该目录的 dev 实例或 Electron 进程后重试');
+      process.exit(1);
+    }
+
+    // 回退删除后再次校验，残留会混入 app.asar 导致安装包膨胀
+    if (existsSync(join(ROOT, target))) {
+      console.error(`❌ ${target} 仍然存在，继续打包会混入陈旧构建产物`);
+      console.error('💥 请关闭占用该目录的 dev 实例或 Electron 进程后重试');
+      process.exit(1);
+    }
+  }
+
+  return record;
+}
+
+/**
  * 并行执行多个命令，每个命令的输出按行添加前缀标识
  * @param {Array<{name: string, cmd: string}>} tasks - 并行任务列表
  * @returns {Promise<Array<{name: string, cost: number}>>} 各任务耗时记录
@@ -261,19 +313,7 @@ try {
   // dist-electron 必须清理的原因：主进程与预加载的构建未开启 emptyOutDir，
   // 历次构建的 hash 产物会残留其中，并在打包时被一并收入 app.asar（实测累积近 700 MB）
   // 该目录同时是 Vite 构建的输出目录，因此清理必须先于构建完成，不能与其并行
-  // 清理命令使用平台原生命令：Windows 下 rd /s /q 批量删除海量小文件比 rimraf 快数倍
-  const cleanTargets = ['release/build', 'dist-electron'];
-  const cleanCmd =
-    process.platform === 'win32'
-      ? cleanTargets
-          .map((target) => {
-            const winPath = target.replace(/\//g, '\\');
-            return `if exist "${winPath}" rd /s /q "${winPath}"`;
-          })
-          .join(' & ')
-      : `rm -rf ${cleanTargets.join(' ')}`;
-
-  records.push(runSerial('清理构建目录', cleanCmd));
+  records.push(cleanBuildTargets(['release/build', 'dist-electron']));
 
   // 预装技能打包改为串行、先于并行构建执行：
   // Vite 构建配置加载时会按输入指纹同步同一产物目录（build/preinstalled-skills），
