@@ -12575,6 +12575,7 @@ export async function buildIdeToolSet(
           '**Locating elements (preferred order):** `role`+`role_name` (most robust) -> `test_id` -> `label` -> `placeholder` -> `text` -> `selector` (CSS, last resort). ' +
           'Pass exactly one. Use `nth` to pick among matches. ' +
           '**Typical test flow:** `navigate` -> `wait_for` (page ready) -> `snapshot` (read accessibility tree) -> `click`/`fill`/`press_key` -> `assert` (verify outcome) -> `screenshot` (evidence). ' +
+          '**Accessibility audit:** `audit` reads the same accessibility snapshot and reports real issues (missing accessible names, empty headings/links, images without alt, duplicate landmarks) with severity counts and a top-issues summary; tune with `max_depth`/`max_nodes`/`max_issues`/`max_top_issues`. ' +
           '**Pointer coordinates:** `click_at` and `mouse_move` take `x`/`y` positions read off the latest viewport `screenshot`; the tool maps them to page coordinates and reports the viewport point. ' +
           'When a screenshot note says the image was rescaled, pass `{css: true}` with a position measured on the page instead of rescaling it. ' +
           '**Drag / dialog:** `drag` takes `from_*` and `to_*` prefixed locator args (same locator keys as click/hover) and drags the source to the target; ' +
@@ -12583,7 +12584,7 @@ export async function buildIdeToolSet(
           '**Frames:** `frame_list` enumerates frames (id/name/url/parentId). Pass `frame_id` with `click`/`fill` + `selector` to act inside that frame; ' +
           'an unknown frame id fails explicitly instead of falling back to the main frame. ' +
           'Extra arguments are passed through: url, wait_until, role, role_name, role_exact, text, text_exact, label, placeholder, test_id, selector, nth, frame_id, ' +
-          'label_text, key, delta_y, step_px, step_delay_ms, state, timeout_ms, expression, max_chars, full_page, file_path, expect, expected_text, expected_count, clear_first, min_per_char_ms, max_per_char_ms, tab_id, ' +
+          'label_text, key, delta_y, step_px, step_delay_ms, state, timeout_ms, expression, max_chars, max_issues, max_top_issues, full_page, file_path, expect, expected_text, expected_count, clear_first, min_per_char_ms, max_per_char_ms, tab_id, ' +
           'x, y, css, count, steps, from_x, from_y, to_x, to_y, ' +
           'from_role, from_role_name, from_role_exact, from_text, from_text_exact, from_label, from_placeholder, from_test_id, from_selector, from_nth, ' +
           'to_role, to_role_name, to_role_exact, to_text, to_text_exact, to_label, to_placeholder, to_test_id, to_selector, to_nth, accept, prompt_text.',
