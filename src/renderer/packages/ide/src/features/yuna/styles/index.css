@@ -46827,8 +46827,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   }
 }
 
-/* 市场安装成功反馈 */
+/* 市场安装成功反馈（主文案 + scope 来源提示上下两行） */
 .ref-mcp-market-success {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   margin: 0 0 12px;
   padding: 8px 12px;
   border-radius: var(--void-radius-lg);
@@ -46836,6 +46839,77 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   background: var(--void-status-success-soft);
   color: var(--void-status-success);
   font-size: var(--void-font-size-sm);
+}
+
+/* 安装成功后的 scope 来源提示（弱化色，不与主文案粘行） */
+.ref-mcp-market-success-scope {
+  color: var(--void-fg-3);
+}
+
+/* 安装确认弹窗内容容器 */
+.ref-mcp-market-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 确认信息行列表（字段行间距 6px） */
+.ref-mcp-market-confirm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+/* 单个确认字段行（标签 + 值） */
+.ref-mcp-market-confirm-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--void-font-size-sm);
+}
+
+/* 字段标签（固定宽度、弱化色） */
+.ref-mcp-market-confirm-row dt {
+  flex: none;
+  width: 88px;
+  margin: 0;
+  color: var(--void-fg-3);
+}
+
+/* 字段值（可换行，避免长包名溢出） */
+.ref-mcp-market-confirm-row dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--void-fg-1);
+  word-break: break-all;
+}
+
+/* 字段值中的代码片段（命令/包名） */
+.ref-mcp-market-confirm-row code {
+  padding: 1px 6px;
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-xs);
+}
+
+/* 安装范围胶囊（当前固定为用户/宿主全局） */
+.ref-mcp-market-confirm-scope {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-2);
+  color: var(--void-fg-1);
+}
+
+/* scope 能力说明（固定安装范围的原因提示） */
+.ref-mcp-market-confirm-note {
+  margin: 0;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.5;
 }
 
 /* 设置默认恢复与保存反馈：字段值行、恢复按钮禁用态与保存中状态胶囊（仅使用 --void-* 令牌） */

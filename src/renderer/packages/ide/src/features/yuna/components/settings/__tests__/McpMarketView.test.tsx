@@ -1,8 +1,8 @@
 /**
- * McpMarketView 用例：空态分层、安装中禁用防重复、成功/失败反馈与重试。
+ * McpMarketView 用例：确认后安装、取消不请求、防重复、失败重试、scope 展示、无 shell 降级。
  */
 import type { ReactNode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../i18n';
 import { McpMarketView } from '../McpMarketView';
@@ -17,9 +17,9 @@ jest.mock('remark-gfm', () => ({ __esModule: true, default: () => undefined }));
 /** 平台 shell 最小替身 */
 type Shell = NonNullable<Window['yunaShell']>;
 
-/** 市场搜索结果条目 */
+/** 市场搜索结果条目（name 为包名短名，fullName 为完整 npm 包） */
 const PACKAGE_ITEM = {
-	name: '@demo/mcp',
+	name: 'mcp',
 	description: 'demo package',
 	version: '1.0.0',
 	npmLink: 'https://example.com/demo',
@@ -32,13 +32,41 @@ function createShell(invoke: (channel: string) => Promise<unknown>): Shell {
 	return { invoke } as unknown as Shell;
 }
 
-/** 渲染市场 MCP 视图 */
-function renderView(shell: Shell, keyword: string, onInstalled: () => void) {
+/** 渲染市场 MCP 视图（shell 允许为 null 以覆盖降级分支） */
+function renderView(shell: Shell | null, keyword: string, onInstalled: () => void) {
 	return render(
 		<I18nProvider>
 			<McpMarketView shell={shell} installedNames={[]} onInstalled={onInstalled} keyword={keyword} />
 		</I18nProvider>,
 	);
+}
+
+/** 构造安装请求可手动决议的 invoke mock */
+function createDeferredInvoke() {
+	// info 保存当前挂起安装请求的决议函数
+	let resolveInstall: ((value: unknown) => void) | undefined;
+	// info 全部通道调用记录
+	const invoke = jest.fn((channel: string) => {
+		if (channel === 'mcp:marketSearch') {
+			return Promise.resolve({ ok: true, packages: [PACKAGE_ITEM] });
+		}
+		if (channel === 'mcp:marketInstall') {
+			return new Promise((resolvePromise) => {
+				resolveInstall = resolvePromise;
+			});
+		}
+		return Promise.resolve({ ok: true });
+	});
+	// info 手动决议当前安装请求
+	const resolve = (value: unknown) => {
+		resolveInstall?.(value);
+	};
+	return { invoke, resolve };
+}
+
+/** 统计指定通道的调用次数 */
+function countChannel(invoke: jest.Mock, channel: string): number {
+	return invoke.mock.calls.filter(([c]) => c === channel).length;
 }
 
 describe('McpMarketView', () => {
@@ -48,69 +76,116 @@ describe('McpMarketView', () => {
 		expect(screen.getByText(/输入关键词搜索 npm 上的 MCP server 包/)).toBeInTheDocument();
 	});
 
-	it('安装中禁用所有安装按钮并展示进行反馈', async () => {
-		let resolveInstall: ((value: unknown) => void) | undefined;
-		const invoke = jest.fn((channel: string) => {
-			if (channel === 'mcp:marketSearch') {
-				return Promise.resolve({ ok: true, packages: [PACKAGE_ITEM] });
-			}
-			return new Promise((resolve) => {
-				resolveInstall = resolve;
-			});
-		});
+	it('确认后才调用安装，并展示包信息、命令预览与 scope', async () => {
+		const { invoke, resolve } = createDeferredInvoke();
 		const onInstalled = jest.fn();
 		renderView(createShell(invoke), 'demo', onInstalled);
 
 		const installButton = await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
 		fireEvent.click(installButton);
 
-		await waitFor(() => expect(installButton).toBeDisabled());
-		expect(screen.getByText(/正在安装 @demo\/mcp/)).toBeInTheDocument();
+		// info 确认框出现，此时尚未发起安装请求
+		const dialog = await screen.findByRole('dialog');
+		expect(countChannel(invoke, 'mcp:marketInstall')).toBe(0);
+		expect(within(dialog).getByText('mcp')).toBeInTheDocument();
+		expect(within(dialog).getByText('@demo/mcp')).toBeInTheDocument();
+		expect(within(dialog).getByText('npx -y @demo/mcp')).toBeInTheDocument();
+		expect(within(dialog).getByText('安装范围')).toBeInTheDocument();
+		expect(within(dialog).getByText('用户（宿主全局）')).toBeInTheDocument();
+		expect(within(dialog).getByText(/暂不支持项目级安装/)).toBeInTheDocument();
 
-		// info 进行中再次点击不得重复发起安装
-		fireEvent.click(installButton);
-		const installCalls = invoke.mock.calls.filter(([channel]) => channel === 'mcp:marketInstall');
-		expect(installCalls).toHaveLength(1);
+		// info 显式确认后才调用安装
+		fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }));
+		await waitFor(() => expect(countChannel(invoke, 'mcp:marketInstall')).toBe(1));
 
 		await act(async () => {
-			resolveInstall?.({ ok: true });
+			resolve({ ok: true });
 		});
 
 		await waitFor(() => expect(onInstalled).toHaveBeenCalledTimes(1));
-		expect(screen.getByText('@demo/mcp 安装成功。')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: '已安装' })).toBeDisabled();
+		expect(screen.getByText('mcp 安装成功。')).toBeInTheDocument();
+		expect(screen.getByText('已写入用户（宿主全局） MCP 配置。')).toBeInTheDocument();
 	});
 
-	it('安装失败展示原因并可重试', async () => {
-		let attempt = 0;
-		let resolveInstall: ((value: unknown) => void) | undefined;
-		const invoke = jest.fn((channel: string) => {
-			if (channel === 'mcp:marketSearch') {
-				return Promise.resolve({ ok: true, packages: [PACKAGE_ITEM] });
-			}
-			attempt += 1;
-			return new Promise((resolve) => {
-				resolveInstall = resolve;
-			});
-		});
+	it('取消确认不发起安装请求', async () => {
+		const { invoke } = createDeferredInvoke();
 		renderView(createShell(invoke), 'demo', jest.fn());
 
 		const installButton = await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
 		fireEvent.click(installButton);
 
+		const dialog = await screen.findByRole('dialog');
+		fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(countChannel(invoke, 'mcp:marketInstall')).toBe(0);
+	});
+
+	it('安装中确认按钮 loading 且禁用，重复确认不发起第二次请求', async () => {
+		const { invoke, resolve } = createDeferredInvoke();
+		renderView(createShell(invoke), 'demo', jest.fn());
+
+		const installButton = await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
+		fireEvent.click(installButton);
+
+		const dialog = await screen.findByRole('dialog');
+		const confirmButton = within(dialog).getByRole('button', { name: '确认安装' });
+		fireEvent.click(confirmButton);
+
+		await waitFor(() => expect(confirmButton).toBeDisabled());
+		// info 进行中再次点击确认不得重复发起安装
+		fireEvent.click(confirmButton);
+		expect(countChannel(invoke, 'mcp:marketInstall')).toBe(1);
+
 		await act(async () => {
-			resolveInstall?.({ ok: false, error: 'registry down' });
+			resolve({ ok: true });
+		});
+	});
+
+	it('安装失败展示原因，重试需再次确认后才发起请求', async () => {
+		const { invoke, resolve } = createDeferredInvoke();
+		renderView(createShell(invoke), 'demo', jest.fn());
+
+		const installButton = await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
+		fireEvent.click(installButton);
+		const dialog = await screen.findByRole('dialog');
+		fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }));
+
+		await act(async () => {
+			resolve({ ok: false, error: 'registry down' });
 		});
 
 		const alert = await screen.findByRole('alert');
 		expect(alert).toHaveTextContent('registry down');
-		expect(alert).toHaveTextContent('@demo/mcp');
+		expect(alert).toHaveTextContent('mcp');
 
+		// info 失败后确认框关闭，保留错误横幅供重试
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+		// info 重试先重新打开确认框，确认前不发起第二次请求
 		fireEvent.click(screen.getByRole('button', { name: '重试安装' }));
-		await waitFor(() => expect(attempt).toBe(2));
+		const retryDialog = await screen.findByRole('dialog');
+		expect(countChannel(invoke, 'mcp:marketInstall')).toBe(1);
 
-		await act(async () => {
-			resolveInstall?.({ ok: false, error: 'registry down' });
-		});
+		fireEvent.click(within(retryDialog).getByRole('button', { name: '确认安装' }));
+		await waitFor(() => expect(countChannel(invoke, 'mcp:marketInstall')).toBe(2));
+	});
+
+	it('无 shell 时降级提示市场通道不可用且不发起安装', async () => {
+		const { invoke } = createDeferredInvoke();
+		const view = renderView(createShell(invoke), 'demo', jest.fn());
+		const installButton = await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
+
+		// info 模拟平台通道丢失后点击安装：走降级提示，不进入确认也不请求
+		view.rerender(
+			<I18nProvider>
+				<McpMarketView shell={null} installedNames={[]} onInstalled={jest.fn()} keyword="demo" />
+			</I18nProvider>,
+		);
+		fireEvent.click(installButton);
+
+		expect(await screen.findByText(/市场通道不可用/, undefined, { timeout: 3000 })).toBeInTheDocument();
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(countChannel(invoke, 'mcp:marketInstall')).toBe(0);
 	});
 });
