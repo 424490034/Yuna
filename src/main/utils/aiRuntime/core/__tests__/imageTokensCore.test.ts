@@ -6,6 +6,8 @@ import {
   base64ImageSize,
   dataUrlImageSize,
   estimateImageTokens,
+  resolveImageTokenizationRule,
+  resolveUnknownImageTokens,
 } from '../imageTokensCore';
 
 // info 构造带 PNG 头（IHDR 尺寸）的最小 buffer
@@ -43,6 +45,86 @@ describe('estimateImageTokens', () => {
     const full = Math.ceil((85 + 170 * 16) * 1.2);
     expect(estimateImageTokens(null)).toBe(full);
     expect(estimateImageTokens({ width: 0, height: 0 })).toBe(full);
+  });
+});
+
+// info provider 规则数值来源：模型目录 image-tokenization
+// info （OpenAI 32px patch / Anthropic 28px patch / DeepSeek V4.1 Flash patch / Gemini 3+ fixed）
+describe('estimateImageTokens provider 规则', () => {
+  it('OpenAI 默认按 32px patch × 1.2（auto=original）', () => {
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+        vendorId: 'openai',
+      }),
+    ).toBe(1229);
+  });
+
+  it('OpenAI low 档按 512 最长边计 patch', () => {
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, 'low', undefined, {
+        vendorId: 'openai',
+      }),
+    ).toBe(308);
+  });
+
+  it('DeepSeek V4.1 Flash 按 14px patch + 3×3 合并', () => {
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+        vendorId: 'deepseek',
+      }),
+    ).toBe(652);
+    // info 小于 minPixels 时先放大到 295936 像素，再按整数 patch 网格计价
+    expect(
+      estimateImageTokens({ width: 256, height: 256 }, undefined, undefined, {
+        modelId: 'deepseek-v4.1-flash',
+      }),
+    ).toBe(184);
+  });
+
+  it('Gemini 3+ 每图固定 1120 token（与尺寸和细节档无关）', () => {
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+        vendorId: 'gemini',
+      }),
+    ).toBe(1120);
+    expect(
+      estimateImageTokens({ width: 8000, height: 8000 }, 'low', undefined, {
+        apiProtocol: 'google-generative-ai',
+      }),
+    ).toBe(1120);
+  });
+
+  it('Anthropic 按 28px patch 计视觉 token', () => {
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+        vendorId: 'anthropic',
+      }),
+    ).toBe(1369);
+  });
+
+  it('未知尺寸按 provider 满预算计', () => {
+    // info Gemini fixed 与像素无关
+    expect(
+      estimateImageTokens(null, undefined, undefined, { vendorId: 'google' }),
+    ).toBe(1120);
+    // info DeepSeek 未知尺寸受每图 1024 token 上限约束
+    const deepseekUnknown = estimateImageTokens(null, undefined, undefined, {
+      vendorId: 'deepseek',
+    });
+    expect(deepseekUnknown).toBeGreaterThan(0);
+    expect(deepseekUnknown).toBeLessThanOrEqual(1024);
+    expect(resolveUnknownImageTokens({ vendorId: 'google' })).toBe(1120);
+  });
+
+  it('未知 provider 回退默认规则（结果与无 target 一致）', () => {
+    const defaultTokens = estimateImageTokens({ width: 1024, height: 1024 });
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+        vendorId: 'mystery-vendor',
+      }),
+    ).toBe(defaultTokens);
+    expect(resolveImageTokenizationRule({ vendorId: 'mystery-vendor' })).toBeUndefined();
+    expect(resolveUnknownImageTokens({ vendorId: 'mystery-vendor' })).toBeUndefined();
   });
 });
 

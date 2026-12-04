@@ -102,4 +102,25 @@ describe('compactionBudgetCore', () => {
     });
     expect(budget.totalTokens()).toBe(257);
   });
+
+  it('提供 provider 目标时按厂商规则计入 image_ref（OpenAI low 档覆盖固定档）', () => {
+    const budget = createCompactionTokenBudget({
+      items: [{ role: 'user', content: 'x', parts: [{ kind: 'image_ref' }] }],
+      estimateText: () => 1,
+      imageTokens: 256,
+      imageTokenTarget: { vendorId: 'openai' },
+    });
+    // info OpenAI low 未知尺寸 = ceil(256 patch × 1.2) = 308，正文 1 → 309
+    expect(budget.totalTokens()).toBe(309);
+  });
+
+  it('未知 provider 目标回退固定档', () => {
+    const budget = createCompactionTokenBudget({
+      items: [{ role: 'user', content: 'x', parts: [{ kind: 'image_ref' }] }],
+      estimateText: () => 1,
+      imageTokens: 256,
+      imageTokenTarget: { vendorId: 'mystery-vendor' },
+    });
+    expect(budget.totalTokens()).toBe(257);
+  });
 });
