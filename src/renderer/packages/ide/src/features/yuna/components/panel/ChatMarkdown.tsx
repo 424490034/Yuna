@@ -66,6 +66,7 @@ import {
 import { useI18n } from '../../i18n';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
+import type { ChatMessageErrorInfo } from '../../types/threadTypes';
 import { liveBlocksToAssistantSegments, type LiveAgentBlocksState } from '../../utils/liveAgentBlocks';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
@@ -518,6 +519,8 @@ type Props = {
 	hidePendingActivityTextCluster?: boolean;
 	/** 对话错误气泡：强制易读配色并避免 Agent 解析路径漏字 */
 	assistantBubbleVariant?: 'default' | 'error';
+	/** 失败轮结构化错误信息（错误气泡据此展示类别标题与重置提示） */
+	errorInfo?: ChatMessageErrorInfo;
 	/** 实时回合块状态；与 showAgentWorking 同时为真且 blocks 非空时，优先走块渲染，避免整段 content 重解析 */
 	liveAgentBlocksState?: LiveAgentBlocksState | null;
 	liveThoughtMeta?: {
@@ -802,6 +805,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	liveAgentBlocksState = null,
 	liveThoughtMeta = null,
 	assistantBubbleVariant = 'default',
+	errorInfo,
 	revertedPaths,
 	revertedChangeKeys,
 	allowAgentFileActions = false,
@@ -987,7 +991,10 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				>
 					{historyThoughtNode}
 					{assistantBubbleVariant === 'error' ? (
-						<AgentErrorBubble content={envelopeText || t('agent.emptyStructuredReply')} />
+						<AgentErrorBubble
+							content={envelopeText || t('agent.emptyStructuredReply')}
+							error={errorInfo}
+						/>
 					) : (
 						<TypewriterMd
 							text={envelopeText || t('agent.emptyStructuredReply')}
@@ -1011,7 +1018,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				>
 					{historyThoughtNode}
 					{assistantBubbleVariant === 'error' ? (
-						<AgentErrorBubble content={content} />
+						<AgentErrorBubble content={content} error={errorInfo} />
 					) : (
 						<TypewriterMd text={content} enabled={typewriter} agentStreaming={showAgentWorking} />
 					)}

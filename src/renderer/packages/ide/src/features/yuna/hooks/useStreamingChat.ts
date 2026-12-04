@@ -2047,6 +2047,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						...(payload.errorCode ? { code: payload.errorCode } : {}),
 						...(payload.retryable !== undefined ? { retryable: payload.retryable } : {}),
 						...(errorDetail ? { detail: errorDetail } : {}),
+						...(payload.kind ? { kind: payload.kind } : {}),
+						...(payload.resetsAtMs !== undefined ? { resetsAtMs: payload.resetsAtMs } : {}),
+						...(payload.retryAfterMs !== undefined
+							? { retryAfterMs: payload.retryAfterMs }
+							: {}),
 					};
 					rt.setMessages((messages) => {
 						const last = messages[messages.length - 1];

@@ -123,6 +123,28 @@ export type ChatCompactionMeta = {
 	anchoredTaskCallIds?: string[];
 };
 
+/** 对话错误的规范处置类别（沿用错误分类核心的既有词汇，禁止另起同义词）。 */
+export type ChatErrorKind =
+	| 'quota_billing'
+	| 'quota_window'
+	| 'rate_limit'
+	| 'concurrency_limit'
+	| 'capacity_exhausted'
+	| 'server_error'
+	| 'auth_failed'
+	| 'policy_denied'
+	| 'signed_content_rejected'
+	| 'context_overflow'
+	| 'payload_rejected'
+	| 'transport_transient'
+	| 'retries_exhausted'
+	| 'aborted'
+	| 'tool_unresolved'
+	| 'malformed_function_call'
+	| 'content_blocked'
+	| 'empty_response'
+	| 'unknown';
+
 /** 失败轮结构化错误信息（与主进程日志同源）。
  * info 实时失败轮由 error 事件携带；落库后详情已并入 content，界面以 content 为准。 */
 export type ChatMessageErrorInfo = {
@@ -134,6 +156,12 @@ export type ChatMessageErrorInfo = {
 	retryable?: boolean;
 	/** 上游原始错误详情 */
 	detail?: string;
+	/** 规范错误类别（事件携带时优先采用，缺省由渲染层按既有字段推导） */
+	kind?: ChatErrorKind;
+	/** 配额重置时间（epoch 毫秒；存在时展示重置提示） */
+	resetsAtMs?: number;
+	/** 建议的重试等待（毫秒；存在时展示等待提示） */
+	retryAfterMs?: number;
 };
 
 /** 审查建议旁注元数据（分级建议 + 产出时间） */

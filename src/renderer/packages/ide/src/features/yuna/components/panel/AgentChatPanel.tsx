@@ -961,6 +961,26 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const { shell: appShell } = useAppShellChromeCore();
 	// info 轮次右键菜单当前打开的消息下标；null 表示关闭
 	const [turnActionsMenuIndex, setTurnActionsMenuIndex] = useState<number | null>(null);
+	// info 失败轮重试提交中的消息键；配合 ref 防同一毫秒内重复触发
+	const [retryingFailedKey, setRetryingFailedKey] = useState<string | null>(null);
+	const retryingFailedRef = useRef(false);
+	/** 失败轮重试入口节流：请求提交期间禁用并给出忙碌反馈 */
+	const handleRetryFailed = useCallback(
+		(index: number, assistantMessageId?: string) => {
+			if (retryingFailedRef.current || !onRetryFailedAssistant) {
+				return;
+			}
+			retryingFailedRef.current = true;
+			setRetryingFailedKey(assistantMessageId ?? `idx-${index}`);
+			onRetryFailedAssistant(index, assistantMessageId);
+			// info 发送链在下一宏任务启动；短暂保留忙碌态拦截连点，随后恢复可用
+			window.setTimeout(() => {
+				retryingFailedRef.current = false;
+				setRetryingFailedKey(null);
+			}, 1200);
+		},
+		[onRetryFailedAssistant]
+	);
 	/** 关闭轮次右键菜单 */
 	const closeTurnActionsMenu = useCallback(() => {
 		setTurnActionsMenuIndex(null);
@@ -2326,6 +2346,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				: 'all';
 			// info 部分落盘轮终态：failed 渲染失败态（复用 error 气泡样式）+ 重试；aborted 渲染中止标记
 			const isFailedPartial = m.role === 'assistant' && m.status === 'failed';
+			// info 当前失败轮是否正在提交重试（仅本行禁用并显示忙碌反馈）
+			const retryKey = m.id ?? `idx-${i}`;
+			const retryBusy = isFailedPartial && retryingFailedKey === retryKey;
 			// info 纯复述子代理回复的父级消息：折叠为一行汇总条，不重复主对话产物
 			const foldedSubAgentText = m.role === 'assistant' ? foldedSubAgentMessages.get(m) : undefined;
 			const foldedSubAgentMessage = foldedSubAgentText !== undefined;
@@ -2394,6 +2417,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							<ChatMarkdown
 								content={m.content}
 								thinking={m.thinking}
+								errorInfo={m.error}
 								agentUi={
 									composerMode === 'plan' ||
 									composerMode === 'agent' ||
@@ -2488,13 +2512,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								) : null}
 								<button
 									type="button"
-									className="ref-msg-retry-btn"
-									title={t('app.msgRetryBtn')}
-									aria-label={t('app.msgRetryBtn')}
-									// info 失败轮重试入口不随窗口等待态禁用：点击后由重试守卫按线程裁决，
-									// info 否则其他线程的残留等待态会让本线程失败轮永远无法重试
-									disabled={false}
-									onClick={() => onRetryFailedAssistant(i, m.id)}
+									className={`ref-msg-retry-btn${retryBusy ? ' is-busy' : ''}`}
+									title={retryBusy ? t('app.msgRetryBusy') : t('app.msgRetryBtn')}
+									aria-label={retryBusy ? t('app.msgRetryBusy') : t('app.msgRetryBtn')}
+									aria-busy={retryBusy}
+									// info 仅拦截「本次已提交、尚未送达」的连点；其他线程等待态不阻塞本线程重试
+									disabled={retryBusy}
+									onClick={() => handleRetryFailed(i, m.id)}
 								>
 									<IconRefresh />
 								</button>
