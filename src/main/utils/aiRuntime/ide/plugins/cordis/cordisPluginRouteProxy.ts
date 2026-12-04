@@ -30,6 +30,10 @@ function hasRoutePrefix(reqPath: string, prefix: string): boolean {
 /**
  * 判断请求是否命中插件路由（动态数据源）
  *
+ * 官方客户端把路由算死在「页面 origin + 路由段」：生产页面在 origin 根（如 /dsh-pet-7340），
+ * dev 页面在子路径（如 /packages/ide/dsh-pet-7340）。因此除首段匹配外，还要在路径中定位
+ * 已注册路由段（任意位置），命中即反代并在转发时把前缀重写掉。
+ *
  * @param reqPath 请求路径（不含查询串）
  * @returns 是否需要反代
  */
@@ -39,7 +43,62 @@ function isProxiedRoute(reqPath: string): boolean {
   if (hasRoutePrefix(reqPath, STANDARD_PROXIED_PREFIX)) {
     return true;
   }
-  return listCordisWebServerRoutePrefixes().some((prefix) => hasRoutePrefix(reqPath, prefix));
+  return listCordisWebServerRoutePrefixes().some(
+    (prefix) => hasRoutePrefix(reqPath, prefix) || locateRouteSegment(reqPath, prefix) >= 0,
+  );
+}
+
+/**
+ * 在请求路径中定位路由段（任意位置；仅按 `/` 边界匹配）
+ *
+ * @param reqPath 请求路径（不含查询串）
+ * @param prefix 路由段（如 /dsh-pet-7340）
+ * @returns 段起始索引；未命中为 -1
+ */
+function locateRouteSegment(reqPath: string, prefix: string): number {
+  if (!reqPath.startsWith('/')) {
+    return -1;
+  }
+  // info prefix 自带前导 '/'：匹配到的 '/' 即段边界（不会误吃 'xdsh-pet-7340' 这类段内子串，
+  //      因为 indexOf('/dsh-…') 要求紧邻 '/'）；尾部再按 '/' 或路径结束判边界
+  let from = 0;
+  while (from <= reqPath.length) {
+    const index = reqPath.indexOf(prefix, from);
+    if (index < 0) {
+      return -1;
+    }
+    const after = index + prefix.length;
+    const endsAtBoundary = after === reqPath.length || reqPath[after] === '/';
+    if (endsAtBoundary) {
+      return index;
+    }
+    from = index + 1;
+  }
+  return -1;
+}
+
+/**
+ * 解析转发目标路径：把页面 mount 前缀截掉，从路由段起透传
+ *
+ * @param originalUrl 原始请求 URL（含查询串）
+ * @param reqPath 请求路径（不含查询串）
+ * @returns 转发路径；无法定位段时返回 null
+ */
+function resolveProxiedPath(originalUrl: string, reqPath: string): string | null {
+  for (const prefix of listCordisWebServerRoutePrefixes()) {
+    const index = locateRouteSegment(reqPath, prefix);
+    if (index > 0) {
+      return originalUrl.slice(index);
+    }
+    if (index === 0) {
+      return originalUrl;
+    }
+  }
+  // info 标准段 /plugins：首段命中无需重写
+  if (hasRoutePrefix(reqPath, STANDARD_PROXIED_PREFIX)) {
+    return originalUrl;
+  }
+  return null;
 }
 
 /**
@@ -51,6 +110,12 @@ export function createCordisPluginRouteProxy(): RequestHandler {
   return (req: Request, res: Response, next: NextFunction): void => {
     const origin = getCordisWebServerOrigin();
     if (!origin || !isProxiedRoute(req.path)) {
+      next();
+      return;
+    }
+    // info dev 页面 mount 前缀下的插件路由（/packages/ide/dsh-pet-7340/...）：重写到路由段起透传
+    const proxiedPath = resolveProxiedPath(req.originalUrl || req.url || '/', req.path);
+    if (proxiedPath === null) {
       next();
       return;
     }
@@ -76,7 +141,7 @@ export function createCordisPluginRouteProxy(): RequestHandler {
       {
         host: target.hostname,
         port: target.port || 80,
-        path: req.originalUrl || req.url,
+        path: proxiedPath,
         method: req.method,
         headers,
       },

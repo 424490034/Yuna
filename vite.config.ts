@@ -918,11 +918,16 @@ export default defineConfig({
     host: '0.0.0.0',
     // info 自举调试：YUNA_DEV_NO_HMR=1 时关闭渲染层热更新，避免编辑源码触发页面热更/重载打断当前会话
     ...(process.env.YUNA_DEV_NO_HMR === '1' ? { hmr: false as const } : {}),
-    // info 插件路由反代（dev）：dsh 插件客户端按页面 origin 相对请求 /dsh-pet-7340 与 /plugins，
-    //      vite 转发到主进程 nodeServer（端口固定 13114），再由 nodeServer 反代到 cordis webServer
+    // info 插件路由反代（dev）：dsh 插件客户端按「页面 origin + 路由段」请求插件路由
+    //      （/plugins 与 /dsh-* 段，dev 页面在 /packages/ide/ 子路径下），
+    //      vite 转发到主进程 nodeServer（端口固定 13114），再由 nodeServer 反代到 cordis webServer。
+    //      段名表以 nodeServer 的 webServer 动态路由表为权威，vite 侧仅按官方命名惯例转发：
+    //      key 以 ^ 开头按正则匹配（根路径与 dev 子路径两态），零插件硬编码
     proxy: {
-      '/dsh-pet-7340': { target: 'http://127.0.0.1:13114', changeOrigin: true },
-      '/plugins': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '^/plugins(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '^/dsh-[a-z0-9-]+(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '^/packages/ide/.+/plugins(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '^/packages/ide/.+/dsh-[a-z0-9-]+(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
     },
   },
 
