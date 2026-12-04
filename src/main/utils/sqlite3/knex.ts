@@ -4,6 +4,7 @@ import { DATABASE_PATH } from '../../config/folderAssets';
 import { StoreStorageKey } from '../../consts';
 import { PageTypeProps } from '../nodeServer/types';
 import { isDevelopment } from '../../config/config';
+import { logError } from '../logger';
 import {
   buildCreateIndexStatement,
   buildKeysetWhereGroups,
@@ -152,10 +153,22 @@ class DatabaseService {
   private db: Knex | null = null;
   private functions: Array<() => void> = []; // 用来存储注册的函数
   private logicsFunctions: Array<() => void> = [];
+  // info 已连接后注册任务的串行补执行链（防止并发重复建表）
+  private lateChain: Promise<void> = Promise.resolve();
 
   // info 注册函数
   register(fn: () => void): void {
     this.functions.push(fn);
+    // info DB 已连接后注册的建表任务需立即补执行：延迟导入的 store 晚于 connect 注册，否则对应表永不创建
+    if (this.db) {
+      this.lateChain = this.lateChain.then(async () => {
+        try {
+          await fn();
+        } catch (error) {
+          logError(error, '[knex] 连接后注册的建表任务补执行失败');
+        }
+      });
+    }
   }
 
   isConnected(): boolean {
@@ -164,7 +177,9 @@ class DatabaseService {
 
   // info 批量调用所有已注册的函数
   async invokeAll() {
-    for (let index = 0; index < this.functions.length; index++) {
+    // info 快照长度：循环期间新注册的任务由 register 的补执行链负责，避免双重执行
+    const total = this.functions.length;
+    for (let index = 0; index < total; index++) {
       const func = this.functions[index];
       await func();
     }

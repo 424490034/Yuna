@@ -18,6 +18,7 @@ import { CODE_CLI_TOOL_PRESET_MAP, isAcpFirstBatchCli } from '../../../../../sha
 import { isFileConfiguredCli } from '../../../../../shared/types/codeCli';
 import { ensureAcpAdapter, getAcpAdapterState, hasAcpAdapter } from './codeCli/acpAdapter';
 import { probeSystemExecutable } from '../../../aiRuntime/codeCli/systemProbe';
+import { logWarning } from '../../../logger';
 import { buildAcpSkillIndex } from '../../../codeCliAcp/acpPreludeCore';
 import { CodeCliAcpService, AcpServiceError } from '../../../codeCliAcp/service';
 import { mergeAcpDeferredPromptBlocks } from '../../../codeCliAcp/acpDeferredPromptCore';
@@ -272,7 +273,10 @@ function getService(): CodeCliAcpService {
         try {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
           const { AcpHandshakeCatalogStore } = require('../../store/ai/acpHandshakeCatalog') as typeof import('../../store/ai/acpHandshakeCatalog');
-          void AcpHandshakeCatalogStore.saveCliSnapshot(cliId, snapshot);
+          AcpHandshakeCatalogStore.saveCliSnapshot(cliId, snapshot).catch((error: unknown) => {
+            // info 落库失败不阻断连接流程，仅留痕（防未处理拒绝）
+            logWarning(error, `[codeCliAcp] 握手能力快照落库失败 cliId=${cliId}`);
+          });
         } catch {
           // info 存储层不可用（测试环境）：跳过持久化
         }

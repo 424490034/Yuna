@@ -78,8 +78,12 @@ class AcpHandshakeCatalogStoreClass extends ListModel {
     });
   }
 
-  // info 读取能力目录（无行/损坏返回空）
+  // info 读取能力目录（无行/损坏返回空；表缺失时先补建自愈）
   async getCatalog(): Promise<AcpHandshakeCatalog> {
+    // info 自愈兜底：本 store 注册晚于 DB connect 时建表任务可能未执行，读取前确保表存在
+    if (!(await this.isHaveTable(this.modelKey))) {
+      await this.init();
+    }
     const result = await this.querySql<AcpHandshakeRow>({
       name: this.modelKey,
       where: ['id', 1],
