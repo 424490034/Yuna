@@ -32,7 +32,12 @@ import {
 import {
   getBuiltinMcpSettings,
   updateBuiltinMcpSettings,
+  type McpAdminBuiltinSettings,
 } from '../../../aiRuntime/mcp/builtins/builtinSettings';
+import {
+  readMcpAdminSettings,
+  updateMcpAdminSettings,
+} from '../../../aiRuntime/mcp/builtins/mcpAdmin/settings';
 import { BUILTIN_SEED } from '../../../aiRuntime/mcp/builtins/seed';
 import { syncWorkspaceDiscoveredMcpServers } from '../../../aiRuntime/mcp/workspaceDiscovery';
 import { readIdeWorkspaceRoot } from '../ideAsync/workspaceSnapshot';
@@ -436,6 +441,24 @@ export async function mcpBuiltinSetEnabledHandler({
   }
   const info = await setBuiltinServerEnabled(serverId, enabled);
   return { data: info };
+}
+
+// info 读取模型自主安装设置（默认关闭、空白名单）
+export async function mcpGetBuiltinSettingsHandler(): Promise<{
+  data: McpAdminBuiltinSettings;
+}> {
+  return { data: readMcpAdminSettings() };
+}
+
+// info 更新模型自主安装设置（白名单归一 + schema 校验）
+export async function mcpSetBuiltinSettingsHandler({
+  requestBody,
+}: {
+  requestBody: { body: { settings: unknown } };
+}): Promise<{ data: McpAdminBuiltinSettings }> {
+  const updated = updateMcpAdminSettings(requestBody.body?.settings);
+  aiLogger.info('[McpHandler] 模型自主安装设置已更新');
+  return { data: updated };
 }
 
 // info 导入 MCP 配置（标准 mcpServers JSON 格式）

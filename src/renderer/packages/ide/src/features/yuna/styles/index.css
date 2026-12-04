@@ -30840,6 +30840,74 @@ select.ref-settings-native-select:focus {
   max-width: 260px;
 }
 
+/* MCP 自主安装设置卡：白名单多行输入与保存行 */
+.ref-settings-mcp-autonomy-card .ref-settings-field,
+.ref-settings-mcp-autonomy-card .ref-settings-field--toggle {
+  margin-bottom: 12px;
+}
+
+.ref-settings-mcp-autonomy-risk {
+  margin: 8px 0 12px;
+  color: var(--void-warning, var(--void-fg-2));
+}
+
+.ref-settings-mcp-autonomy-textarea {
+  width: 100%;
+  min-height: 64px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-0);
+  color: var(--void-fg-0);
+  font-size: 12px;
+  line-height: 1.5;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.ref-settings-mcp-autonomy-textarea:focus {
+  outline: none;
+  border-color: var(--void-accent);
+}
+
+.ref-settings-mcp-autonomy-textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ref-settings-mcp-autonomy-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.ref-settings-mcp-autonomy-save {
+  padding: 8px 16px;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.ref-settings-mcp-autonomy-save:hover:not(:disabled) {
+  border-color: var(--void-accent);
+}
+
+.ref-settings-mcp-autonomy-save:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ref-settings-mcp-autonomy-saved {
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+
 .ref-settings-mcp-toolbar {
   display: flex;
   align-items: center;
