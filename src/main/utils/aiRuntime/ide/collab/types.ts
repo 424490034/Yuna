@@ -18,6 +18,12 @@ export const COLLAB_MAX_ROOM_ID_CHARS = 64;
 /** 显示名最大字符数 */
 export const COLLAB_MAX_DISPLAY_NAME_CHARS = 64;
 
+/** 写令牌最大字符数（令牌只在内存比较，禁止日志与落盘） */
+export const COLLAB_MAX_WRITE_TOKEN_CHARS = 512;
+
+/** 追问唯一标识最大字符数 */
+export const COLLAB_MAX_FOLLOW_UP_ID_CHARS = 128;
+
 /** 单块快照最多携带的条目数 */
 export const COLLAB_MAX_CHUNK_ENTRIES = 500;
 
@@ -63,8 +69,34 @@ export interface CollabFrameBase {
   seq: number;
 }
 
+/** v3 写令牌帧：guest 向 host 出示写权限令牌（仅 v3 协商后可用） */
+export interface CollabWriteTokenFrame extends CollabFrameBase {
+  /** 写令牌帧 */
+  t: 'write-token';
+  /** 写令牌（只在内存比较，禁止写入日志、错误文案或持久化存储） */
+  token: string;
+}
+
+/** v3 追问帧：请求在运行轮结束后追加一次追问（仅 v3 协商后可用） */
+export interface CollabFollowUpFrame extends CollabFrameBase {
+  /** 追问帧 */
+  t: 'follow-up';
+  /** 追问唯一标识（用于去重） */
+  followUpId: string;
+  /** 追问内容 */
+  text: string;
+  /** 创建时间（毫秒时间戳） */
+  createdAt: number;
+  /** 过期时间（毫秒时间戳，0 表示不过期） */
+  expiresAt: number;
+}
+
+/** v3 专属帧（必须协商为 v3 且双方声明对应能力后才发送/接收） */
+export type CollabV3Frame = CollabWriteTokenFrame | CollabFollowUpFrame;
+
 /** 主机到 guest 的帧 */
 export type CollabHostFrame =
+  | CollabV3Frame
   | (CollabFrameBase & {
       /** 欢迎帧 */
       t: 'welcome';
@@ -155,7 +187,8 @@ export type CollabGuestFrame =
       t: 'stop-share';
       /** 房间标识 */
       roomId: string;
-    });
+    })
+  | CollabV3Frame;
 
 /** 任意方向的协作帧 */
 export type CollabFrame = CollabHostFrame | CollabGuestFrame;

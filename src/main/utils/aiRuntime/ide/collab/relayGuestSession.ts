@@ -4,7 +4,7 @@
  */
 import type { EventEmitter } from 'node:events';
 import type { CollabRoomView } from './roomTypes';
-import { COLLAB_PROTOCOL_VERSION, collabOk, type CollabEntry, type CollabFrame, type CollabHostFrame, type CollabResult } from './types';
+import { COLLAB_PROTOCOL_VERSION, collabFail, collabOk, type CollabEntry, type CollabFrame, type CollabHostFrame, type CollabResult } from './types';
 import {
   CollabRelayClient,
   type CollabRelayConfig,
@@ -18,6 +18,7 @@ import { CollabFrameQueue, estimateJsonBytes, type CollabQueueLimits } from './q
 import type { CollabGuestRecord } from './roomTypes';
 import { normalizeDisplayName } from './cryptoCore';
 import type { CollabProtocolCapability, CollabProtocolVersion } from './protocolVersionCore';
+import { isV3OnlyFrameType } from './v3FrameCore';
 import {
   RELAY_SNAPSHOT_PROGRESS_TIMEOUT_MS,
   RELAY_WELCOME_TIMEOUT_MS,
@@ -248,6 +249,28 @@ export class CollabRelayGuestSession {
     this.client.requestResync(this.guest.lastSeq);
   }
 
+  /** 提交写令牌（仅协商为 v3 且启用 writeToken 能力时真正发送） */
+  submitWriteToken(token: string): CollabResult<true> {
+    return this.client.sendWriteToken(token);
+  }
+
+  /** 发送追问（仅协商为 v3 且启用 followUp 能力时真正发送，重复/过期本地拒绝） */
+  sendFollowUp(input: {
+    /** 追问唯一标识 */
+    followUpId: string;
+    /** 追问内容 */
+    text: string;
+    /** 创建时间（缺省取当前时间） */
+    createdAt?: number;
+    /** 过期时间（缺省按默认存活时长推导） */
+    expiresAt?: number;
+  }): CollabResult<true> {
+    if (this.rejoinState === 'exhausted') {
+      return collabFail('session-unavailable', '自动重加入已耗尽，无法发送追问');
+    }
+    return this.client.sendFollowUp(input);
+  }
+
   /** 确认已消费帧并更新操作序号 */
   ack(cursor: number): void {
     this.markAcked(this.guest.queue.ack(Math.min(cursor, this.guest.deliveredCursor)));
@@ -430,6 +453,7 @@ export class CollabRelayGuestSession {
   /** 判断是否为 host 帧 */
   private isHostFrame(frame: CollabFrame): frame is CollabHostFrame {
     return (
+      isV3OnlyFrameType(frame.t) ||
       frame.t === 'welcome' ||
       frame.t === 'snapshot-chunk' ||
       frame.t === 'op' ||

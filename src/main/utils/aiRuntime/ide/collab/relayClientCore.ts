@@ -4,6 +4,7 @@
  */
 import { collabFail, collabOk, type CollabFrame, type CollabResult } from './types';
 import { buildRoomVerifier, deriveRoomKey, sealJson } from './cryptoCore';
+import { validateFrame } from './protocolFrameValidate';
 import {
   COLLAB_RELAY_PROTOCOL_VERSION,
   buildRelayFrameMessage,
@@ -36,6 +37,14 @@ import {
   type CollabProtocolCapability,
   type CollabProtocolVersion,
 } from './protocolVersionCore';
+import {
+  COLLAB_FOLLOW_UP_DEFAULT_TTL_MS,
+  CollabV3FrameState,
+  buildFollowUpFrame,
+  buildWriteTokenFrame,
+  checkV3FrameAllowed,
+  isCollabV3Frame,
+} from './v3FrameCore';
 
 /** relay 重连退避器（host/guest 共用的指数退避 ±25% 抖动） */
 export { RelayBackoff };
@@ -98,6 +107,8 @@ export interface CollabRelayRoomBinding {
   protocolVersion?: number;
   /** 本端声明的协作能力（缺省按协议版本推导） */
   capabilities?: readonly CollabProtocolCapability[];
+  /** 期望的写令牌（仅内存持有，用于校验对端 write-token 帧，绝不落盘或日志） */
+  writeToken?: string;
 }
 
 /** relay 对端视图 */
@@ -212,6 +223,9 @@ export class CollabRelayClient {
   private negotiated: CollabNegotiatedProtocol | null = null;
   private readonly peerProtocols = new Map<string, CollabNegotiatedProtocol>();
   private readonly rejectedPeers = new Set<string>();
+  private readonly inboundV3State = new CollabV3FrameState();
+  private readonly outboundV3State = new CollabV3FrameState();
+  private v3Seq = 0;
 
   constructor(config: CollabRelayConfig, socketFactory?: RelaySocketFactory, events?: CollabRelayClientEvents) {
     this.config = config;
@@ -267,6 +281,9 @@ export class CollabRelayClient {
     this.advertisedCapabilities = normalized.ok
       ? normalized.value
       : capabilitiesForVersion(this.advertisedVersion);
+    this.inboundV3State.reset();
+    this.outboundV3State.reset();
+    this.v3Seq = 0;
   }
 
   /** 更新事件回调（构造后可再注入） */
@@ -384,6 +401,65 @@ export class CollabRelayClient {
       t: 'resync',
       fromSeq: Math.max(0, Math.floor(fromSeq)),
     });
+  }
+
+  /** 发送 v3 写令牌帧；仅在协商为 v3 且启用 writeToken 能力时发送 */
+  sendWriteToken(token: string): CollabResult<true> {
+    const gate = checkV3FrameAllowed(this.negotiated, 'write-token');
+    if (!gate.ok) {
+      return gate;
+    }
+    const frame = buildWriteTokenFrame({
+      sessionId: this.currentSessionId(),
+      seq: this.nextV3Seq(),
+      token,
+    });
+    const validated = validateFrame(frame);
+    if (!validated.ok) {
+      return validated;
+    }
+    return this.publishV3Frame(frame);
+  }
+
+  /** 发送 v3 追问帧；仅在协商为 v3 且启用 followUp 能力时发送，重复/过期本地拒绝 */
+  sendFollowUp(input: {
+    /** 追问唯一标识 */
+    followUpId: string;
+    /** 追问内容 */
+    text: string;
+    /** 创建时间（缺省取当前时间） */
+    createdAt?: number;
+    /** 过期时间（缺省按默认存活时长推导） */
+    expiresAt?: number;
+  }): CollabResult<true> {
+    const gate = checkV3FrameAllowed(this.negotiated, 'follow-up');
+    if (!gate.ok) {
+      return gate;
+    }
+    const createdAt = input.createdAt ?? Date.now();
+    const expiresAt = input.expiresAt ?? createdAt + COLLAB_FOLLOW_UP_DEFAULT_TTL_MS;
+    const frame = buildFollowUpFrame({
+      sessionId: this.currentSessionId(),
+      seq: this.nextV3Seq(),
+      followUpId: input.followUpId,
+      text: input.text,
+      createdAt,
+      expiresAt,
+    });
+    const validated = validateFrame(frame);
+    if (!validated.ok) {
+      return validated;
+    }
+    const accepted = this.outboundV3State.acceptFollowUp(frame);
+    if (!accepted.ok) {
+      return accepted;
+    }
+    const sent = this.publishV3Frame(frame);
+    if (!sent.ok) {
+      // info 发送失败时回滚去重登记，允许重试同一追问标识
+      this.outboundV3State.forgetFollowUp(frame.followUpId);
+    }
+    return sent;
   }
 
   /** 发送 JSON 消息；未连接时返回 false */
@@ -646,6 +722,11 @@ export class CollabRelayClient {
       return;
     }
     const frame = decoded.value;
+    // info v3 专属帧必须先经过握手声明完成协商，禁止用首帧版本推断绕过协商
+    if (isCollabV3Frame(frame) && !this.peerProtocols.has(message.senderId)) {
+      this.events.onError?.('unsupported-version', '未完成 v3 协商，v3 专属帧已拒绝');
+      return;
+    }
     // info 未收到握手声明时以该发送者首帧版本作为降级依据，逐发送者记录，避免跨对端污染
     if (!this.peerProtocols.has(message.senderId)) {
       const negotiation = this.negotiatePeer(frame.v, undefined);
@@ -665,6 +746,26 @@ export class CollabRelayClient {
         `帧协议版本 ${frame.v} 高于已协商版本 ${enforcedVersion}`,
       );
       return;
+    }
+    if (isCollabV3Frame(frame)) {
+      const allowed = checkV3FrameAllowed(peerNegotiated ?? null, frame.t);
+      if (!allowed.ok) {
+        this.events.onError?.(allowed.code, allowed.message);
+        return;
+      }
+      if (frame.t === 'follow-up') {
+        const accepted = this.inboundV3State.acceptFollowUp(frame);
+        if (!accepted.ok) {
+          this.events.onError?.(accepted.code, accepted.message);
+          return;
+        }
+      } else if (frame.t === 'write-token') {
+        const accepted = this.inboundV3State.acceptWriteToken(frame, binding.writeToken);
+        if (!accepted.ok) {
+          this.events.onError?.(accepted.code, accepted.message);
+          return;
+        }
+      }
     }
     if (frame.t === 'welcome') {
       this.sessionId = frame.sessionId;
@@ -701,6 +802,25 @@ export class CollabRelayClient {
       });
     }
     this.events.onFrame?.(frame, { senderId: message.senderId, role: message.role, sealed: Boolean(message.sealed) });
+  }
+
+  /** 当前会话标识（未收到 welcome 时回落到房间标识） */
+  private currentSessionId(): string {
+    return this.sessionId ?? this.binding?.roomId ?? '';
+  }
+
+  /** 分配 v3 帧序号 */
+  private nextV3Seq(): number {
+    this.v3Seq += 1;
+    return this.v3Seq;
+  }
+
+  /** 发布 v3 帧并按连接结果返回 */
+  private publishV3Frame(frame: CollabFrame): CollabResult<true> {
+    const sent = this.binding ? this.publishFrame(frame) : this.sendFrame(frame);
+    return sent
+      ? collabOk(true)
+      : collabFail('session-unavailable', 'relay 未连接，v3 帧未发送');
   }
 
   /** 计算上行帧密钥 */

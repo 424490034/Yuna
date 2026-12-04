@@ -37,8 +37,8 @@ interface CollabCapabilityDefinition {
 
 /**
  * 能力矩阵：按本仓库现有协议字段映射到协议版本。
- * snapshot-chunk/resume/deliverQueue 有对应帧与队列字段；
- * writeToken/followUp 仅作为 v3 声明的能力标识参与协商，当前不改变 v1 帧语义。
+ * snapshot-chunk/resume/deliverQueue 在 v1 基线可用；
+ * writeToken/followUp 为 v3 专属能力，只有协商为 v3 时才允许收发对应帧。
  */
 const CAPABILITY_DEFINITIONS: Record<CollabProtocolCapability, CollabCapabilityDefinition> = {
   'snapshot-chunk': { minVersion: COLLAB_PROTOCOL_VERSION_V1 },
@@ -59,6 +59,11 @@ const SUPPORTED_VERSION_SET = new Set<number>(COLLAB_SUPPORTED_PROTOCOL_VERSIONS
 /** 判断值是否为受支持的协议版本 */
 export function isSupportedProtocolVersion(value: unknown): value is CollabProtocolVersion {
   return typeof value === 'number' && SUPPORTED_VERSION_SET.has(value);
+}
+
+/** 判断协议版本是否为 v3 及以上（v3 专属帧的收发门槛） */
+export function isV3ProtocolVersion(value: number): boolean {
+  return value >= COLLAB_PROTOCOL_VERSION_V3;
 }
 
 /** 计算某协议版本完整的能力集 */
