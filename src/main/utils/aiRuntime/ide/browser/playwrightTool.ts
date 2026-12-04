@@ -42,6 +42,10 @@ import {
   type BrowserAxSnapshotBudget,
 } from "./browserAxSnapshot";
 import {
+  formatA11ySummary,
+  normalizeA11yResult,
+} from "./browserA11yAudit";
+import {
   buildBrowserClickScript,
   buildBrowserInputScript,
 } from "../../../../../shared/browser/browserPageOpsScript";
@@ -104,6 +108,7 @@ export const PLAYWRIGHT_TOOL_ACTIONS = [
   "wait_for",
   "evaluate",
   "snapshot",
+  "audit",
   "screenshot",
   "assert",
   "drag",
@@ -371,22 +376,16 @@ async function sendAccessibilityTree(
 }
 
 /**
- * 通过 CDP 拉取主帧可访问性树，并按主帧/深度/节点预算渲染为缩进文本
+ * 读取页面主帧 AX 节点（snapshot 序列化与 audit 审计共用）
  * @param page Playwright 页面
  * @param budget 字符/深度/节点预算
  * @param signal 读取执行域中止信号
  */
-async function snapshotPage(
+async function readPageAxNodes(
   page: Page,
   budget: BrowserAxBudgetInput,
   signal: AbortSignal,
-): Promise<{
-  title: string;
-  url: string;
-  tree: string;
-  truncated: boolean;
-  nodeCount: number;
-}> {
+): Promise<{ nodes: BrowserAxNode[]; title: string; url: string }> {
   const resolvedBudget = resolveBrowserAxBudget(budget);
   let nodes: BrowserAxNode[] = [];
   try {
@@ -415,15 +414,37 @@ async function snapshotPage(
     }
     nodes = [];
   }
-  const serialized = serializeBrowserAxTree(nodes, resolvedBudget);
   const title = await withBrowserReadTimeout(
     page.title().catch(() => ""),
     remainingBrowserReadMs(),
     "browser observe title",
   );
+  return { nodes, title, url: page.url() };
+}
+
+/**
+ * 通过 CDP 拉取主帧可访问性树，并按主帧/深度/节点预算渲染为缩进文本
+ * @param page Playwright 页面
+ * @param budget 字符/深度/节点预算
+ * @param signal 读取执行域中止信号
+ */
+async function snapshotPage(
+  page: Page,
+  budget: BrowserAxBudgetInput,
+  signal: AbortSignal,
+): Promise<{
+  title: string;
+  url: string;
+  tree: string;
+  truncated: boolean;
+  nodeCount: number;
+}> {
+  const resolvedBudget = resolveBrowserAxBudget(budget);
+  const read = await readPageAxNodes(page, budget, signal);
+  const serialized = serializeBrowserAxTree(read.nodes, resolvedBudget);
   return {
-    title,
-    url: page.url(),
+    title: read.title,
+    url: read.url,
     tree: serialized.tree,
     truncated: serialized.truncated,
     nodeCount: serialized.nodeCount,
@@ -900,6 +921,60 @@ export async function executePlaywrightTool(
           return jsonResult(call, { ok: true, dialogPending: snap, note: DIALOG_PENDING_NOTE });
         }
         return jsonResult(call, snap);
+      }
+      case "audit": {
+        // info 审计同样以主帧 AX 快照为唯一数据源，不注入任何造假的页面数据
+        const budget = resolveBrowserAxBudget({
+          maxDepth: readNumberArg(call.arguments, "max_depth", "maxDepth"),
+          maxNodes: readNumberArg(call.arguments, "max_nodes", "maxNodes"),
+        });
+        const maxIssues = readNumberArg(call.arguments, "max_issues", "maxIssues");
+        const maxTopIssues = readNumberArg(
+          call.arguments,
+          "max_top_issues",
+          "maxTopIssues",
+        );
+        // info 审计读与截图共用同一运行预算，页面卡死时快速返回 unresponsive
+        const audited = await runBrowserQuickRead({
+          label: "observe (audit)",
+          target: page,
+          read: (signal) =>
+            raceActionWithDialog(
+              page,
+              (async () => {
+                const read = await readPageAxNodes(page, budget, signal);
+                return {
+                  title: read.title,
+                  url: read.url,
+                  normalized: normalizeA11yResult({
+                    nodes: read.nodes,
+                    maxNodes: budget.maxNodes,
+                    maxIssues,
+                  }),
+                };
+              })(),
+            ),
+          probe: () => page.evaluate(() => true),
+        });
+        if (isDialogPendingInfo(audited)) {
+          return jsonResult(call, {
+            ok: true,
+            dialogPending: audited,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
+        return jsonResult(call, {
+          ok: true,
+          title: audited.title,
+          url: audited.url,
+          nodeCount: audited.normalized.nodeCount,
+          issueCount: audited.normalized.issueCount,
+          severityCounts: audited.normalized.severityCounts,
+          truncated: audited.normalized.truncated,
+          truncatedReasons: audited.normalized.truncatedReasons,
+          summary: formatA11ySummary(audited.normalized, { maxTopIssues }),
+          issues: audited.normalized.issues,
+        });
       }
       case "screenshot": {
         const fullPage = readBoolArg(call.arguments, "full_page", "fullPage") ?? false;
