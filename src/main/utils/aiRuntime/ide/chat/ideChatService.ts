@@ -111,6 +111,8 @@ import { buildBlockCountMessages } from './tokenizer/anthropicCountBlockMessages
 import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
 // info 线程 entries 进程缓存读取（history://current/full 数据源）
 import { getCachedSessionEntries, sessionFilePath } from '../session/sessionStoreCore';
+// info 当前上下文段笔记视图读取（自动注入数据源）
+import { readContextNotes } from '../session/contextNotesCore';
 // info 日期/工作目录提醒渲染（journal 化：仅变化时注入）
 import {
   formatLocalCalendarDate,
@@ -7093,6 +7095,10 @@ async function buildTurnSystemAppend(
     // info 技能相关性稳定排序（W3）：得分降序、同分保持原序（缓存头零漂移）；返回新数组不改原清单，
     // info 仅影响主索引条目顺序与溢出补发排序；使用统计加分本期未接（stats 为 W8 扩展位，传 undefined）
     const skillsForTurn = sortSkillsByRelevance(skills, userText);
+    // info 当前上下文段笔记：reset/清空后当前段为空，自动注入随之停止；归档段笔记不自动注入
+    const currentContextNotes = threadId
+      ? readContextNotes(getCachedSessionEntries(threadId) ?? []).current
+      : null;
     const prep = prepareAgentUserTurn({
       userText,
       commands,
@@ -7118,6 +7124,8 @@ async function buildTurnSystemAppend(
           ? readModelMentions(getCachedSessionEntries(threadId) ?? [])
           : [],
       },
+      // info 当前上下文段笔记自动注入：非空时交由核心做去重、截断与稳定块渲染
+      ...(currentContextNotes?.text ? { contextNotes: { text: currentContextNotes.text } } : {}),
       // info 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空）
       degradeRulesToIndex: opts?.degradeRulesToIndex === true,
       // info 技能路由提示（缓存命中 Map；未开启/未命中时不传，渲染输出字节不变）
@@ -7279,6 +7287,10 @@ async function buildTurnSystemAppend(
     // info 规则可见性清单（manual / glob 未命中 / 磁盘按需规则），补齐模型对非恒注入规则的感知
     if (prep.rulesIndexBlock) {
       stableInput.push(prep.rulesIndexBlock);
+    }
+    // info 当前上下文段笔记自动注入块：置于稳定段末位，笔记变更只影响其后内容，前文缓存前缀保持稳定
+    if (prep.contextNotesBlock) {
+      stableInput.push(prep.contextNotesBlock);
     }
     // info 组装总入口：块序收敛 + 上下文文件承载 + 预算断路（稳定段并入缓存头、易变段挂动态尾）
     // info 魔法关键词隐藏提示（ultrathink/orchestrate 独立词形命中；仅当轮生效；默认开启与 IDE 语义一致）
