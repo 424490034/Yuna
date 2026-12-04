@@ -3,9 +3,20 @@
 (function (root) {
   'use strict';
 
+  /** 判断是否为旧 relay 不支持历史会话的错误 */
+  function isUnsupportedPastSessionsError(error) {
+    var message = root.YunaRelay.protocol.errorMessage(error).toLowerCase();
+    return (
+      message.indexOf('unknown') >= 0 ||
+      message.indexOf('unsupported') >= 0 ||
+      message.indexOf('not supported') >= 0 ||
+      message.indexOf('不支持') >= 0
+    );
+  }
+
   /**
    * 创建侧边栏请求处理器
-   * @param {{getRelayStatus: function():object, readActiveTab: function(number):Promise<object|null>, teachCollector: object}} context 依赖
+   * @param {{getRelayStatus: function():object, readActiveTab: function(number):Promise<object|null>, teachCollector: object, callRelay?: function(object):Promise<unknown>}} context 依赖
    */
   function createPanelRequestHandler(context) {
     return async function handlePanelRequest(request) {
@@ -61,6 +72,31 @@
           var stored = await chrome.storage.local.get(root.YunaRelay.protocol.PANEL_STORAGE.models);
           var models = stored[root.YunaRelay.protocol.PANEL_STORAGE.models];
           return Array.isArray(models) ? models : [];
+        }
+        case 'pastSessions': {
+          var cwds = request.cwds;
+          if (
+            !Array.isArray(cwds) ||
+            cwds.some(function (item) {
+              return typeof item !== 'string' || item.length === 0;
+            })
+          ) {
+            throw new Error('pastSessions requires the cwds to list');
+          }
+          if (typeof context.callRelay !== 'function') {
+            throw new Error('中继未连接，无法获取历史会话');
+          }
+          try {
+            var sessions = await context.callRelay({ op: 'pastSessions', cwds: cwds.slice() });
+            // info relay 可能返回全量列表，这里按请求目录再过滤并按路径去重
+            return root.YunaRelay.protocol.listPastSessions(sessions, cwds);
+          } catch (error) {
+            // info 旧 relay 不识别 pastSessions 时降级为空列表，避免面板整体失败
+            if (isUnsupportedPastSessionsError(error)) {
+              return [];
+            }
+            throw error;
+          }
         }
         case 'reload':
           chrome.runtime.reload();
