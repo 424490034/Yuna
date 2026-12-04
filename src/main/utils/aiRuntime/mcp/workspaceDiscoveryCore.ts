@@ -8,6 +8,7 @@
  *   本文件只负责解析与归一，不再自带合并实现。
  */
 
+import { parseJsonWithRepair } from '../../../../shared/ide/jsonParse';
 import { parseCodexToml, stripJsonComments } from './mcpConfigFormats';
 
 /** 工作区 MCP 配置文件候选路径（按优先级从高到低） */
@@ -184,7 +185,7 @@ export function parseWorkspaceMcpConfig(params: {
   } else {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(stripJsonComments(params.raw));
+      parsed = parseJsonWithRepair<unknown>(stripJsonComments(params.raw));
     } catch {
       return [];
     }
