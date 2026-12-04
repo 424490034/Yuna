@@ -25508,6 +25508,113 @@ select.ref-settings-native-select:focus {
   line-height: 1.45;
 }
 
+/* 设置来源卡片：复用 Agent 卡片外观，追加来源徽标与计数排版 */
+.ref-settings-panel--agent > .ref-settings-provenance-card {
+  margin-bottom: 16px;
+}
+
+.ref-settings-provenance-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ref-settings-provenance-head-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.ref-settings-provenance-count {
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-2);
+  white-space: nowrap;
+}
+
+.ref-settings-provenance-refresh {
+  color: var(--void-fg-2);
+}
+
+.ref-settings-provenance-refresh.is-spinning {
+  animation: ref-settings-provenance-spin 0.8s linear infinite;
+}
+
+@keyframes ref-settings-provenance-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ref-settings-provenance-error {
+  margin: 8px 0 0;
+  font-size: var(--void-font-size-sm);
+  color: var(--void-status-danger-text);
+}
+
+.ref-settings-provenance-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.ref-settings-provenance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-settings-provenance-row:last-child {
+  border-bottom: none;
+}
+
+.ref-settings-provenance-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-1);
+}
+
+.ref-settings-provenance-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2);
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ref-settings-provenance-badge--default {
+  color: var(--void-fg-3);
+}
+
+.ref-settings-provenance-badge--user {
+  color: var(--void-fg-2);
+}
+
+.ref-settings-provenance-badge--project {
+  color: var(--void-status-success);
+}
+
+.ref-settings-provenance-badge--path {
+  color: var(--void-status-warning);
+}
+
+.ref-settings-provenance-badge--env {
+  color: var(--void-accent);
+}
+
 /* 源代码管理设置面板：作用域/周期等设置项的行内布局 */
 .ref-settings-git-field {
   display: flex;
