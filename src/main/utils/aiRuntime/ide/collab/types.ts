@@ -3,7 +3,7 @@
  * 协议只在主进程内使用，帧允许序列化后经本地 IPC 或可选中继传输。
  */
 
-/** 协议版本号，双方版本不一致时拒绝握手 */
+/** 基线协议版本号：协商前与旧对端默认使用的帧版本（v1/v3 协商见 protocolVersionCore） */
 export const COLLAB_PROTOCOL_VERSION = 1;
 
 /** 单帧最大字节数（UTF-8） */

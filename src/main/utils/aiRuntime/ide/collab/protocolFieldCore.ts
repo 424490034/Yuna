@@ -2,7 +2,6 @@
  * 协作帧字段读取与基础边界校验。
  */
 import {
-  COLLAB_PROTOCOL_VERSION,
   COLLAB_MAX_SESSION_ID_CHARS,
   collabFail,
   collabOk,
@@ -10,6 +9,7 @@ import {
   type CollabResult,
   type CollabShareScope,
 } from './types';
+import { isSupportedProtocolVersion } from './protocolVersionCore';
 
 /** 房间标识字符集 */
 export const ROOM_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -95,7 +95,8 @@ export function readBase(
   if (!version.ok) {
     return version;
   }
-  if (version.value !== COLLAB_PROTOCOL_VERSION) {
+  // info 接受 v1/v3 帧；尚未实现的 v3 专属帧类型仍会在帧体校验时被拒绝
+  if (!isSupportedProtocolVersion(version.value)) {
     return collabFail('unsupported-version', `不支持的协议版本：${version.value}`);
   }
   const sessionId = readString(source, 'sessionId', COLLAB_MAX_SESSION_ID_CHARS);

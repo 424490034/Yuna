@@ -24,6 +24,18 @@ import {
   RELAY_RETRY_MAX_MS,
   RelayRetry as RelayBackoff,
 } from './relayRetryCore';
+import {
+  COLLAB_PREFERRED_PROTOCOL_VERSION,
+  COLLAB_PROTOCOL_VERSION_V1,
+  capabilitiesForVersion,
+  isSupportedProtocolVersion,
+  negotiateCollabProtocol,
+  normalizeCapabilityList,
+  serializeProtocolDescriptor,
+  type CollabNegotiatedProtocol,
+  type CollabProtocolCapability,
+  type CollabProtocolVersion,
+} from './protocolVersionCore';
 
 /** relay 重连退避器（host/guest 共用的指数退避 ±25% 抖动） */
 export { RelayBackoff };
@@ -82,6 +94,10 @@ export interface CollabRelayRoomBinding {
   verifier?: string;
   /** guest 房间口令（收到盐后派生密钥） */
   passphrase?: string;
+  /** 本端协作协议版本（缺省为首选 v3） */
+  protocolVersion?: number;
+  /** 本端声明的协作能力（缺省按协议版本推导） */
+  capabilities?: readonly CollabProtocolCapability[];
 }
 
 /** relay 对端视图 */
@@ -189,6 +205,13 @@ export class CollabRelayClient {
   private sessionId: string | null = null;
   private droppedHostFrames = 0;
   private readonly peers = new Map<string, CollabRelayPeer>();
+  private advertisedVersion: CollabProtocolVersion = COLLAB_PREFERRED_PROTOCOL_VERSION;
+  private advertisedCapabilities: CollabProtocolCapability[] = capabilitiesForVersion(
+    COLLAB_PREFERRED_PROTOCOL_VERSION,
+  );
+  private negotiated: CollabNegotiatedProtocol | null = null;
+  private readonly peerProtocols = new Map<string, CollabNegotiatedProtocol>();
+  private readonly rejectedPeers = new Set<string>();
 
   constructor(config: CollabRelayConfig, socketFactory?: RelaySocketFactory, events?: CollabRelayClientEvents) {
     this.config = config;
@@ -214,9 +237,36 @@ export class CollabRelayClient {
     return this.droppedHostFrames;
   }
 
-  /** 设置房间绑定（host/guest 角色） */
+  /** 当前协商出的协议版本（未协商时为已声明版本） */
+  get protocolVersion(): CollabProtocolVersion {
+    return this.negotiated?.version ?? this.advertisedVersion;
+  }
+
+  /** 当前协商出的共同能力（未协商时为已声明能力） */
+  get protocolCapabilities(): readonly CollabProtocolCapability[] {
+    return this.negotiated?.capabilities ?? this.advertisedCapabilities;
+  }
+
+  /** 最近一次协商结果（未协商时为 null） */
+  get negotiatedProtocol(): CollabNegotiatedProtocol | null {
+    return this.negotiated;
+  }
+
+  /** 查询指定对端的协商结果 */
+  peerProtocol(peerId: string): CollabNegotiatedProtocol | undefined {
+    return this.peerProtocols.get(peerId);
+  }
+
+  /** 设置房间绑定（host/guest 角色）并初始化声明的协议版本与能力 */
   setBinding(binding: CollabRelayRoomBinding): void {
     this.binding = binding;
+    this.advertisedVersion = isSupportedProtocolVersion(binding.protocolVersion)
+      ? binding.protocolVersion
+      : COLLAB_PREFERRED_PROTOCOL_VERSION;
+    const normalized = normalizeCapabilityList(binding.capabilities, this.advertisedVersion);
+    this.advertisedCapabilities = normalized.ok
+      ? normalized.value
+      : capabilitiesForVersion(this.advertisedVersion);
   }
 
   /** 更新事件回调（构造后可再注入） */
@@ -431,6 +481,10 @@ export class CollabRelayClient {
     if (!binding) {
       return;
     }
+    const descriptor = serializeProtocolDescriptor({
+      protocolVersion: this.advertisedVersion,
+      capabilities: [...this.advertisedCapabilities],
+    });
     const message: CollabRelayJoinMessage = {
       v: COLLAB_RELAY_PROTOCOL_VERSION,
       type: 'join',
@@ -438,6 +492,8 @@ export class CollabRelayClient {
       senderId: binding.senderId,
       role: binding.role,
       ...(binding.displayName ? { displayName: binding.displayName } : {}),
+      protocolVersion: descriptor.protocolVersion,
+      capabilities: descriptor.capabilities,
     };
     this.send(message);
   }
@@ -451,6 +507,8 @@ export class CollabRelayClient {
     }
     const parsed = parseRelayMessage(text);
     if (!parsed.ok) {
+      // info 版本不被支持时，即使消息体解析失败也要锁定发送者，防止其绕过握手继续发帧
+      this.rejectUnsupportedSender(text, parsed.code);
       this.events.onError?.(parsed.code, parsed.message);
       return;
     }
@@ -464,7 +522,19 @@ export class CollabRelayClient {
       return;
     }
     switch (message.type) {
-      case 'peer-joined':
+      case 'peer-joined': {
+        const negotiation = this.negotiatePeer(message.protocolVersion, message.capabilities);
+        if (!negotiation.ok) {
+          // info 协商失败的对端整体拒绝，后续帧一律丢弃，避免绕过降级
+          this.rejectedPeers.add(message.senderId);
+          this.peerProtocols.delete(message.senderId);
+          this.peers.delete(message.senderId);
+          this.events.onError?.(negotiation.code, negotiation.message);
+          return;
+        }
+        this.rejectedPeers.delete(message.senderId);
+        this.peerProtocols.set(message.senderId, negotiation.value);
+        this.negotiated = negotiation.value;
         this.rememberPeer({
           peerId: message.senderId,
           role: message.role,
@@ -472,21 +542,67 @@ export class CollabRelayClient {
           lastSeenAt: Date.now(),
         });
         return;
+      }
       case 'peer-left':
         this.peers.delete(message.senderId);
+        this.peerProtocols.delete(message.senderId);
+        this.rejectedPeers.delete(message.senderId);
         this.events.onPeerLeft?.(message.senderId);
         return;
       case 'error':
         this.events.onError?.(message.code, message.message);
         return;
-      case 'welcome':
+      case 'welcome': {
+        if (message.protocolVersion === undefined && message.capabilities === undefined) {
+          return;
+        }
+        const negotiation = this.negotiatePeer(message.protocolVersion, message.capabilities);
+        if (!negotiation.ok) {
+          this.events.onError?.(negotiation.code, negotiation.message);
+          return;
+        }
+        this.negotiated = negotiation.value;
         return;
+      }
       case 'frame':
         this.handleFrameMessage(message);
         return;
       default:
         return;
     }
+  }
+
+  /** 解析失败且为版本问题时，从原始消息中锁定发送者 id，后续帧直接丢弃 */
+  private rejectUnsupportedSender(raw: string, code: string): void {
+    if (code !== 'unsupported-version') {
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return;
+    }
+    const senderId = (parsed as Record<string, unknown>).senderId;
+    if (typeof senderId === 'string' && senderId.length > 0) {
+      this.rejectedPeers.add(senderId);
+    }
+  }
+
+  /** 按对端声明的版本与能力执行协商；缺省版本按 v1 基线兼容旧对端 */
+  private negotiatePeer(
+    protocolVersion: number | undefined,
+    capabilities: readonly CollabProtocolCapability[] | undefined,
+  ): CollabResult<CollabNegotiatedProtocol> {
+    return negotiateCollabProtocol({
+      localVersion: this.advertisedVersion,
+      peerVersion: protocolVersion ?? COLLAB_PROTOCOL_VERSION_V1,
+      localCapabilities: this.advertisedCapabilities,
+      peerCapabilities: capabilities,
+    });
   }
 
   /** 处理帧消息：角色/发送者/密钥/房间边界全部校验后再交给业务层 */
@@ -496,6 +612,10 @@ export class CollabRelayClient {
       return;
     }
     if (message.senderId === binding.senderId) {
+      return;
+    }
+    if (this.rejectedPeers.has(message.senderId)) {
+      // info 协商失败的对端帧直接丢弃
       return;
     }
     if (binding.role === 'host' && message.role !== 'guest') {
@@ -526,6 +646,26 @@ export class CollabRelayClient {
       return;
     }
     const frame = decoded.value;
+    // info 未收到握手声明时以该发送者首帧版本作为降级依据，逐发送者记录，避免跨对端污染
+    if (!this.peerProtocols.has(message.senderId)) {
+      const negotiation = this.negotiatePeer(frame.v, undefined);
+      if (!negotiation.ok) {
+        this.events.onError?.(negotiation.code, negotiation.message);
+        return;
+      }
+      this.peerProtocols.set(message.senderId, negotiation.value);
+      this.negotiated = negotiation.value;
+    }
+    const peerNegotiated = this.peerProtocols.get(message.senderId);
+    const enforcedVersion = peerNegotiated?.version ?? COLLAB_PROTOCOL_VERSION_V1;
+    if (frame.v > enforcedVersion) {
+      // info 已降级到低版本后拒绝高版本帧，防止绕过协商强上 v3 能力
+      this.events.onError?.(
+        'unsupported-version',
+        `帧协议版本 ${frame.v} 高于已协商版本 ${enforcedVersion}`,
+      );
+      return;
+    }
     if (frame.t === 'welcome') {
       this.sessionId = frame.sessionId;
     }

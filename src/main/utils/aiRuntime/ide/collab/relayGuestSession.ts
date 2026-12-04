@@ -17,6 +17,7 @@ import { enqueueGuestFrame } from './roomCore';
 import { CollabFrameQueue, estimateJsonBytes, type CollabQueueLimits } from './queueCore';
 import type { CollabGuestRecord } from './roomTypes';
 import { normalizeDisplayName } from './cryptoCore';
+import type { CollabProtocolCapability, CollabProtocolVersion } from './protocolVersionCore';
 import {
   RELAY_SNAPSHOT_PROGRESS_TIMEOUT_MS,
   RELAY_WELCOME_TIMEOUT_MS,
@@ -152,6 +153,16 @@ export class CollabRelayGuestSession {
   /** relay 连接状态 */
   get relayStatus(): string {
     return this.client.status;
+  }
+
+  /** 当前协商出的协作协议版本 */
+  get protocolVersion(): CollabProtocolVersion {
+    return this.client.protocolVersion;
+  }
+
+  /** 当前协商出的共同能力 */
+  get protocolCapabilities(): readonly CollabProtocolCapability[] {
+    return this.client.protocolCapabilities;
   }
 
   /** 自动重加入是否已耗尽 */
