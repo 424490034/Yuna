@@ -6938,4 +6938,6 @@ export const messagesEn: Record<string, string> = {
   'agent.codeBlock.languageLabel': 'Code language',
   'agent.codeBlock.genericLanguage': 'Code',
   'agent.codeBlock.tableScrollHint': 'Table can scroll horizontally',
+  'agent.codeBlock.lineNumbers': 'Line numbers',
+  'agent.codeBlock.wrap': 'Word wrap',
 };

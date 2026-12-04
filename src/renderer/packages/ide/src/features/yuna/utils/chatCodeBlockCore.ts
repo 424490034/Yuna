@@ -26,6 +26,18 @@ const CODE_LANGUAGE_ALIASES: Record<string, string> = {
 };
 
 /**
+ * 拆分代码文本为行：空代码返回空数组，其余按换行切分并保留空行。
+ * @param code 围栏原始代码文本
+ * @returns 逐行文本数组，行数即数组长度
+ */
+export function buildCodeLines(code: string): string[] {
+	if (code.length === 0) {
+		return [];
+	}
+	return code.split(/\r?\n/);
+}
+
+/**
  * 归一围栏语言标识：去掉 language- 前缀、转小写并补全常见简写。
  * @param raw 原始语言标识（可含 language- 前缀或附加类名）
  * @returns 归一后的语言名，未识别返回空串

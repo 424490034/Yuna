@@ -6840,4 +6840,6 @@ export const messagesZhCN: Record<string, string> = {
   'agent.codeBlock.languageLabel': '代码语言',
   'agent.codeBlock.genericLanguage': '代码',
   'agent.codeBlock.tableScrollHint': '表格可横向滚动',
+  'agent.codeBlock.lineNumbers': '行号',
+  'agent.codeBlock.wrap': '自动换行',
 };
