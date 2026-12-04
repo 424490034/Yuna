@@ -4,7 +4,7 @@
 export type McpTransportType = 'stdio' | 'sse' | 'streamableHttp' | 'inMemory';
 
 // info MCP server 来源(区分内置/手动/导入等)
-export type McpServerInstallSource = 'builtin' | 'manual' | 'imported' | 'market' | 'protocol' | 'workspace' | 'unknown';
+export type McpServerInstallSource = 'builtin' | 'manual' | 'imported' | 'market' | 'protocol' | 'workspace' | 'agent' | 'unknown';
 
 // info MCP Server 配置（对前端）
 export interface McpServerConfig {

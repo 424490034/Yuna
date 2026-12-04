@@ -230,6 +230,17 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     defaultAutoApproveTools: ['filee_status', 'filee_list_formats', 'filee_task_list'],
     factory: async () => (await import('./filee/index')).createFileeServer(),
   },
+  {
+    builtinId: 'builtin.mcp-admin',
+    name: 'mcp-admin',
+    displayName: 'MCP 管理',
+    description: '模型自主安装/卸载 MCP server 的管理工具（审批档：每次写配置前需用户确认）',
+    transport: 'inMemory',
+    // info 审批档：安装/卸载均不自动批准，逐次走既有工具审批链路
+    autoStart: true,
+    defaultAutoApproveTools: [],
+    factory: async () => (await import('./mcpAdmin/index')).createMcpAdminServer(),
+  },
 ];
 
 export { defaultFilesystemRoots, MEMORY_AUTO_APPROVE_TOOLS };
