@@ -5,8 +5,10 @@ import {
   COLLAB_DIGEST_CHARS,
   COLLAB_MAX_CHUNK_ENTRIES,
   COLLAB_MAX_DISPLAY_NAME_CHARS,
+  COLLAB_MAX_FOLLOW_UP_ID_CHARS,
   COLLAB_MAX_ROOM_ID_CHARS,
   COLLAB_MAX_TEXT_CHARS,
+  COLLAB_MAX_WRITE_TOKEN_CHARS,
   collabFail,
   collabOk,
   type CollabFrame,
@@ -14,7 +16,9 @@ import {
 } from './types';
 import {
   DIGEST_PATTERN,
+  FOLLOW_UP_ID_PATTERN,
   ROOM_ID_PATTERN,
+  WRITE_TOKEN_PATTERN,
   isRecord,
   readBase,
   readBoolean,
@@ -23,6 +27,7 @@ import {
   readScope,
   readString,
 } from './protocolFieldCore';
+import { COLLAB_PROTOCOL_VERSION_V3 } from './protocolVersionCore';
 
 /** 校验快照分块 */
 function readSnapshotChunk(source: Record<string, unknown>): CollabResult<true> {
@@ -134,6 +139,61 @@ function readOp(source: Record<string, unknown>): CollabResult<true> {
   return collabFail('invalid-field', 'op.kind 未知');
 }
 
+/** 校验 v3 专属帧版本：v1 及未协商版本一律拒绝 */
+function readV3OnlyVersion(source: Record<string, unknown>): CollabResult<true> {
+  return source.v === COLLAB_PROTOCOL_VERSION_V3
+    ? collabOk(true)
+    : collabFail('unsupported-version', '该帧仅支持协作协议 v3');
+}
+
+/** 校验写令牌帧：只做格式校验，错误文案绝不回显令牌值 */
+function readWriteToken(source: Record<string, unknown>): CollabResult<true> {
+  const version = readV3OnlyVersion(source);
+  if (!version.ok) {
+    return version;
+  }
+  const token = readString(source, 'token', COLLAB_MAX_WRITE_TOKEN_CHARS);
+  if (!token.ok) {
+    return token;
+  }
+  if (!WRITE_TOKEN_PATTERN.test(token.value)) {
+    return collabFail('invalid-field', 'token 含非法字符');
+  }
+  return collabOk(true);
+}
+
+/** 校验追问帧：标识、内容、创建与过期时间均需合法 */
+function readFollowUp(source: Record<string, unknown>): CollabResult<true> {
+  const version = readV3OnlyVersion(source);
+  if (!version.ok) {
+    return version;
+  }
+  const followUpId = readString(source, 'followUpId', COLLAB_MAX_FOLLOW_UP_ID_CHARS);
+  if (!followUpId.ok) {
+    return followUpId;
+  }
+  if (!FOLLOW_UP_ID_PATTERN.test(followUpId.value)) {
+    return collabFail('invalid-field', 'followUpId 含非法字符');
+  }
+  const text = readString(source, 'text', COLLAB_MAX_TEXT_CHARS);
+  if (!text.ok) {
+    return text;
+  }
+  const createdAt = readInteger(source, 'createdAt', 0, Number.MAX_SAFE_INTEGER);
+  if (!createdAt.ok) {
+    return createdAt;
+  }
+  const expiresAt = readInteger(source, 'expiresAt', 0, Number.MAX_SAFE_INTEGER);
+  if (!expiresAt.ok) {
+    return expiresAt;
+  }
+  // info 过期时间不得早于创建时间，0 表示不过期
+  if (expiresAt.value !== 0 && expiresAt.value <= createdAt.value) {
+    return collabFail('invalid-field', 'expiresAt 必须晚于 createdAt');
+  }
+  return collabOk(true);
+}
+
 /** 校验帧体（按 t 分派） */
 function readFrame(source: Record<string, unknown>): CollabResult<true> {
   const tag = source.t;
@@ -214,6 +274,10 @@ function readFrame(source: Record<string, unknown>): CollabResult<true> {
         ? collabOk(true)
         : collabFail('invalid-field', 'roomId 含非法字符');
     }
+    case 'write-token':
+      return readWriteToken(source);
+    case 'follow-up':
+      return readFollowUp(source);
     default:
       return collabFail('invalid-field', `未知帧类型：${String(tag)}`);
   }
