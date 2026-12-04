@@ -11,8 +11,16 @@ export const PANEL_RESUME_LAUNCH_PREFIX = '--yuna-browser-resume=';
 /** 会话路径长度上限 */
 const MAX_RESUME_PATH_LENGTH = 4096;
 
-/** 路径中的控制字符 */
-const RESUME_PATH_CONTROL = /[\u0000-\u001f\u007f]/;
+/** 判断路径是否包含控制字符 */
+function hasResumePathControlCharacter(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** 路径中的 URL 协议前缀 */
 const RESUME_PATH_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
@@ -124,7 +132,7 @@ function validateResumePath(value: string, options: PanelResumeLaunchOptions): s
   if (value.length === 0 || value.length > MAX_RESUME_PATH_LENGTH) {
     return null;
   }
-  if (RESUME_PATH_CONTROL.test(value) || RESUME_PATH_URL.test(value)) {
+  if (hasResumePathControlCharacter(value) || RESUME_PATH_URL.test(value)) {
     return null;
   }
   const expanded = expandResumeHome(value, options.home);

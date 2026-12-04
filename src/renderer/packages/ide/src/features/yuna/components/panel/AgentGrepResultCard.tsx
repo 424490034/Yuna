@@ -38,7 +38,7 @@ export function AgentGrepResultCard({ lines, onOpenFile }: Props) {
 	const [filesExpanded, setFilesExpanded] = useState(false);
 	/** 单个文件的行级展开态（按路径记录） */
 	const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set<string>());
-	/** 匹配行着色结果（按全局匹配序号对齐） */
+	/** 匹配行着色结果（按全局匹配序号对应） */
 	const [highlighted, setHighlighted] = useState<readonly (string | null)[] | null>(null);
 	/** 上一次切换时间戳（节流用） */
 	const lastToggleRef = useRef(0);
