@@ -49,6 +49,8 @@ export interface DecisionDelta {
   friction: DecisionFriction;
   sessionId: string;
   ts: number;
+  /** 发布序（写入 outbox 时分配，旧文件无此字段） */
+  sequence?: number;
 }
 
 /** 证据探针最短长度（过短字面片段无判别力） */

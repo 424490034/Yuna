@@ -179,4 +179,137 @@ describe('decisionDeltaQueue outbox', () => {
     expect(await listDecisionDeltas(memoryDir)).toEqual([]);
     expect(await drainPendingDecisionDeltas(memoryDir)).toBeNull();
   });
+
+  it('写入时分配单调递增发布序', async () => {
+    await appendDecisionDeltas(memoryDir, [createDelta('序A'), createDelta('序B')]);
+    const first = await listDecisionDeltas(memoryDir);
+    expect(first.flatMap((group) => group.deltas).map((item) => item.delta.sequence)).toEqual([
+      0, 1,
+    ]);
+
+    await appendDecisionDeltas(memoryDir, [createDelta('序C')]);
+    const all = (await listDecisionDeltas(memoryDir))
+      .flatMap((group) => group.deltas)
+      .map((item) => item.delta.sequence)
+      .sort((left, right) => (left ?? -1) - (right ?? -1));
+    expect(all).toEqual([0, 1, 2]);
+  });
+
+  it('同 ts 同 mtime 按发布序合并，文件名顺序不参与定序', async () => {
+    const sessionDir = path.join(decisionQueueDir(memoryDir), 'thread-1');
+    await fs.mkdir(sessionDir, { recursive: true });
+    const sameTs = Date.now();
+    const sameMtime = new Date(sameTs);
+    // info 文件名故意与发布序相反，验证排序只看发布序
+    const later = path.join(sessionDir, 'ob-a-later.json');
+    const earlier = path.join(sessionDir, 'ob-z-earlier.json');
+    await fs.writeFile(
+      later,
+      JSON.stringify({
+        v: 2,
+        deltas: [{ ...createDelta('后发布决策', 'thread-1', sameTs), sequence: 2 }],
+      }),
+      'utf-8',
+    );
+    await fs.writeFile(
+      earlier,
+      JSON.stringify({
+        v: 2,
+        deltas: [{ ...createDelta('先发布决策', 'thread-1', sameTs), sequence: 1 }],
+      }),
+      'utf-8',
+    );
+    await fs.utimes(later, sameMtime, sameMtime);
+    await fs.utimes(earlier, sameMtime, sameMtime);
+
+    const drained = await drainDecisionQueue(memoryDir, { nowMs: sameTs });
+    expect(drained.merged).toBe(2);
+    const doc = await fs.readFile(decisionDocPath(memoryDir), 'utf-8');
+    expect(doc.indexOf('先发布决策')).toBeGreaterThanOrEqual(0);
+    expect(doc.indexOf('先发布决策')).toBeLessThan(doc.indexOf('后发布决策'));
+  });
+
+  it('旧文件无发布序优先，其次 mtime/文件名', async () => {
+    const sessionDir = path.join(decisionQueueDir(memoryDir), 'thread-1');
+    await fs.mkdir(sessionDir, { recursive: true });
+    const base = Date.now();
+    const legacyMtime = new Date(base + 5_000);
+    const sequenced = path.join(sessionDir, 'ob-0-sequenced.json');
+    const legacyB = path.join(sessionDir, 'ob-b-legacy.json');
+    const legacyA = path.join(sessionDir, 'ob-a-legacy.json');
+    await fs.writeFile(
+      sequenced,
+      JSON.stringify({
+        v: 2,
+        deltas: [{ ...createDelta('有发布序决策', 'thread-1', base), sequence: 0 }],
+      }),
+      'utf-8',
+    );
+    await fs.writeFile(legacyB, JSON.stringify(createDelta('旧文件B', 'thread-1', base)), 'utf-8');
+    await fs.writeFile(legacyA, JSON.stringify(createDelta('旧文件A', 'thread-1', base)), 'utf-8');
+    await fs.utimes(sequenced, new Date(base), new Date(base));
+    await fs.utimes(legacyA, legacyMtime, legacyMtime);
+    await fs.utimes(legacyB, legacyMtime, legacyMtime);
+
+    const drained = await drainDecisionQueue(memoryDir, { nowMs: base });
+    expect(drained.merged).toBe(3);
+    const doc = await fs.readFile(decisionDocPath(memoryDir), 'utf-8');
+    expect(doc.indexOf('旧文件A')).toBeLessThan(doc.indexOf('旧文件B'));
+    expect(doc.indexOf('旧文件B')).toBeLessThan(doc.indexOf('有发布序决策'));
+  });
+
+  it('越界/非法发布序安全回退，不隔离且 drain 不丢条目', async () => {
+    const sessionDir = path.join(decisionQueueDir(memoryDir), 'thread-1');
+    await fs.mkdir(sessionDir, { recursive: true });
+    const base = Date.now();
+    const invalidSequences: Array<{ name: string; sequence: unknown }> = [
+      { name: 'ob-neg.json', sequence: -1 },
+      { name: 'ob-float.json', sequence: 1.5 },
+      { name: 'ob-over.json', sequence: Number.MAX_SAFE_INTEGER + 1 },
+      { name: 'ob-str.json', sequence: '3' },
+    ];
+    for (const item of invalidSequences) {
+      const delta = { ...createDelta(item.name, 'thread-1', base), sequence: item.sequence };
+      await fs.writeFile(
+        path.join(sessionDir, item.name),
+        JSON.stringify({ v: 2, deltas: [delta] }),
+        'utf-8',
+      );
+    }
+
+    const drained = await drainDecisionQueue(memoryDir, { nowMs: base });
+    expect(drained.merged).toBe(invalidSequences.length);
+    expect(drained.quarantined).toBe(0);
+    const doc = await fs.readFile(decisionDocPath(memoryDir), 'utf-8');
+    for (const item of invalidSequences) {
+      expect(doc).toContain(item.name);
+    }
+  });
+
+  it('发布序越界时拒绝新入队且保留既有队列', async () => {
+    const sessionDir = path.join(decisionQueueDir(memoryDir), 'thread-1');
+    await fs.mkdir(sessionDir, { recursive: true });
+    const nearMaxFile = path.join(sessionDir, 'ob-near-max.json');
+    await fs.writeFile(
+      nearMaxFile,
+      JSON.stringify({
+        v: 2,
+        deltas: [
+          {
+            ...createDelta('接近上界', 'thread-1', Date.now()),
+            sequence: Number.MAX_SAFE_INTEGER - 1,
+          },
+        ],
+      }),
+      'utf-8',
+    );
+
+    const written = await appendDecisionDeltas(memoryDir, [
+      createDelta('越界A'),
+      createDelta('越界B'),
+    ]);
+    expect(written).toEqual([]);
+    const groups = await listDecisionDeltas(memoryDir);
+    expect(groups.flatMap((group) => group.deltas)).toHaveLength(1);
+  });
 });
