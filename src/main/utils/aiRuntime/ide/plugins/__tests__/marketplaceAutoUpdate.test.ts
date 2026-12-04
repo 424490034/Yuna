@@ -61,6 +61,48 @@ describe('runMarketplaceAutoUpdate', () => {
     expect(result.failed).toEqual([{ row: second, error: 'integrity-failed' }]);
   });
 
+  test('auto 模式默认跳过未信任来源并记录 blocked', async () => {
+    const trusted = makeRow('trusted');
+    trusted.marketplaceName = 'trusted-market';
+    const untrusted = makeRow('untrusted');
+    untrusted.marketplaceName = 'unregistered-market';
+    const isTrustedSource = jest.fn((row: MarketplaceUpdateRow) => row.marketplaceName === 'trusted-market');
+    const deps = makeDeps({
+      listUpdates: jest.fn().mockResolvedValue([trusted, untrusted]),
+      isTrustedSource,
+    });
+    const result = await runMarketplaceAutoUpdate({ mode: 'auto', deps });
+    expect(result.upgraded).toEqual([trusted]);
+    expect(result.blocked).toEqual([{ row: untrusted, reason: 'untrusted-marketplace-source' }]);
+    expect(deps.upgrade).toHaveBeenCalledTimes(1);
+  });
+
+  test('显式开启后允许升级未信任来源', async () => {
+    const untrusted = makeRow('untrusted');
+    untrusted.marketplaceName = 'unregistered-market';
+    const deps = makeDeps({
+      listUpdates: jest.fn().mockResolvedValue([untrusted]),
+      isTrustedSource: jest.fn().mockReturnValue(false),
+    });
+    const result = await runMarketplaceAutoUpdate({ mode: 'auto', deps, allowUntrustedSources: true });
+    expect(result.upgraded).toEqual([untrusted]);
+    expect(result.blocked).toEqual([]);
+  });
+
+  test('notify 模式仍报告未信任来源的可用更新', async () => {
+    const untrusted = makeRow('untrusted');
+    untrusted.marketplaceName = 'unregistered-market';
+    const deps = makeDeps({
+      listUpdates: jest.fn().mockResolvedValue([untrusted]),
+      isTrustedSource: jest.fn().mockReturnValue(false),
+    });
+    const result = await runMarketplaceAutoUpdate({ mode: 'notify', deps });
+    expect(result.updates).toEqual([untrusted]);
+    expect(result.upgraded).toEqual([]);
+    expect(result.blocked).toEqual([]);
+    expect(deps.upgrade).not.toHaveBeenCalled();
+  });
+
   test('刷新失败被吞掉，仍继续检查更新', async () => {
     const row = makeRow('demo');
     const deps = makeDeps({

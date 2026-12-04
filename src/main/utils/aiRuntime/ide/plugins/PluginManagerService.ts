@@ -69,6 +69,7 @@ import {
   type MarketplaceUpdateRow,
 } from './marketplaceAutoUpdate';
 import { configurePluginInstallJobProviders } from './pluginInstallJobs';
+import { evaluateMarketplaceSourceTrust } from './marketplaceTrustCore';
 import { configurePluginHookEntriesProvider } from '../hooks/hooksService';
 import { toHookConfigEntries } from './pluginHooksProvider';
 import { configurePluginMcpToolDelegate } from './pluginToolRuntime';
@@ -1250,16 +1251,27 @@ export async function runMarketplaceUpdates(options: {
   mode?: MarketplaceAutoUpdateMode;
   yunaWinId?: string;
   workspaceRoot?: string | null;
+  /** 显式开启未信任来源自动升级（缺省仅升级可信/已登记来源） */
+  allowUntrustedSources?: boolean;
 } = {}): Promise<MarketplaceAutoUpdateResult> {
   const mode = options.mode ?? getMarketplaceAutoUpdateMode();
   const result = await runMarketplaceAutoUpdate({
     mode,
+    ...(options.allowUntrustedSources === true ? { allowUntrustedSources: true } : {}),
     deps: {
       refreshStale: async () => {
         await refreshStaleMarketplaces();
         return 0;
       },
       listUpdates: () => listMarketplaceUpdates(options.yunaWinId),
+      // info 更新行所属市场必须已登记且来源类型合法才允许自动升级
+      isTrustedSource: (row) => {
+        const entry = loadKnownMarketplaces()[row.marketplaceName];
+        if (!entry) {
+          return false;
+        }
+        return evaluateMarketplaceSourceTrust({ registered: true, source: entry.source }).trusted;
+      },
       upgrade: async (row) => {
         const upgraded = await upgradeMarketplacePlugin({
           marketplaceName: row.marketplaceName,

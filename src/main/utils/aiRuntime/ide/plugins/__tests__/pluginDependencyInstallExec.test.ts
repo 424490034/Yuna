@@ -47,6 +47,27 @@ describe('installDeclaredDependencies', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('额外参数中的脚本开关被剔除后才执行', async () => {
+    const dir = pluginDir({ dependencies: { alpha: '1.0.0' } });
+    (execFile as unknown as jest.Mock).mockImplementation(
+      (
+        _command: string,
+        _args: string[],
+        _options: unknown,
+        callback: (error: Error | null, stdout: string, stderr: string) => void,
+      ) => callback(null, '', ''),
+    );
+
+    await installDeclaredDependencies({
+      dir,
+      pluginName: 'demo',
+      extraArgs: ['--ignore-scripts=false', '--foreground-scripts', '--loglevel=error'],
+    });
+    const call = (execFile as unknown as jest.Mock).mock.calls[0];
+    expect(call[1]).toEqual(['install', '--production', '--ignore-scripts', '--loglevel=error']);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('无声明依赖时跳过且不调用安装进程', async () => {
     const dir = pluginDir({ name: 'demo' });
     const result = await installDeclaredDependencies({ dir, pluginName: 'demo' });
