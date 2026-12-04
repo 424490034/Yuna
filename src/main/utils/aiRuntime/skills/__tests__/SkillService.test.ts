@@ -267,5 +267,37 @@ describe('SkillService - 核心业务方法', () => {
         }),
       ).rejects.toThrow('Directory not found');
     });
+
+    it('含脚本未显式批准时拒绝安装', async () => {
+      const skillDir = path.join(tmpDir, 'scripted-skill');
+      fs.mkdirSync(skillDir);
+      fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: Scripted Skill\n---\nBody');
+      fs.writeFileSync(path.join(skillDir, 'run.sh'), '#!/bin/sh\necho hi\n');
+
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue(null);
+      (SkillStore.getByFolderName as jest.Mock).mockResolvedValue(null);
+
+      await expect(
+        SkillService.install({ source: 'directory', identifier: skillDir }),
+      ).rejects.toThrow(/需用户显式批准/);
+    });
+
+    it('含脚本且显式批准后允许安装', async () => {
+      const skillDir = path.join(tmpDir, 'scripted-approved');
+      fs.mkdirSync(skillDir);
+      fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: Scripted Approved\n---\nBody');
+      fs.writeFileSync(path.join(skillDir, 'run.sh'), '#!/bin/sh\necho hi\n');
+
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue(null);
+      (SkillStore.getByFolderName as jest.Mock).mockResolvedValue(null);
+
+      const result = await SkillService.install({
+        source: 'directory',
+        identifier: skillDir,
+        approveScripts: true,
+      });
+      expect(result).toBeDefined();
+      expect(SkillStore.insert).toHaveBeenCalled();
+    });
   });
 });

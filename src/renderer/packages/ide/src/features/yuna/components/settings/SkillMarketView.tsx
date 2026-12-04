@@ -11,6 +11,7 @@ import type { MarketChipOption } from './market/MarketGridCard';
 import { MarketFeaturedSection } from './market/MarketFeaturedSection';
 import { SkillDetailDrawer } from './market/SkillDetailDrawer';
 import { useMarketTranslateContext } from './market/marketTranslate';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 
 /** 市场技能条目（与宿主 MarketSkill 归一形状一致） */
 export interface MarketSkillItem {
@@ -166,7 +167,7 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 		}, 300);
 		return () => clearTimeout(timer);
 	}, [keyword]);	// info 安装技能（走宿主 SkillService.install，成功后回调父级刷新继承列表）
-	const installSkill = async (item: MarketSkillItem) => {
+	const installSkill = async (item: MarketSkillItem, approveScripts = false): Promise<void> => {
 		if (!shell || installingId) return;
 		setInstallingId(item.installIdentifier);
 		setError(null);
@@ -174,9 +175,22 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 			const result = (await shell.invoke('skills:marketInstall', {
 				source: item.source,
 				identifier: item.installIdentifier,
+				approveScripts,
 			})) as { ok?: boolean; error?: string };
 			if (!result?.ok) {
-				setError(result?.error || t('agentSettings.skillsMarketInstallFailed'));
+				const errorText = result?.error || t('agentSettings.skillsMarketInstallFailed');
+				// info 含脚本/命令/安装钩子时后端默认拒绝，先弹确认再带显式批准重试
+				if (!approveScripts && /需用户显式批准|require-approval|脚本|安装钩子/.test(errorText)) {
+					settingsOverlayConfirm({
+						title: t('agentSettings.skillsMarketScriptApprovalTitle') || 'Skill contains executable content',
+						content: errorText,
+						okText: t('common.confirm'),
+						cancelText: t('common.cancel'),
+						onOk: () => installSkill(item, true),
+					});
+					return;
+				}
+				setError(errorText);
 				return;
 			}
 			onInstalled();
