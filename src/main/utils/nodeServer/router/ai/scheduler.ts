@@ -4,6 +4,7 @@
 
 import { NodeIPCServerUrl } from '../../consts/router';
 import { schedulerRpcHandlers } from '../../server/scheduler/schedulerRpc';
+import { scheduledPromptRpcHandlers } from '../../server/scheduler/scheduledPromptRpc';
 
 export default {
   [NodeIPCServerUrl.SchedulerTasksList]: schedulerRpcHandlers.schedulerTasksList,
@@ -16,4 +17,10 @@ export default {
     schedulerRpcHandlers.schedulerTaskRunNow,
   [NodeIPCServerUrl.SchedulerTargetsList]:
     schedulerRpcHandlers.schedulerTargetsList,
+  [NodeIPCServerUrl.SchedulerPromptsList]:
+    scheduledPromptRpcHandlers.schedulerPromptsList,
+  [NodeIPCServerUrl.SchedulerPromptAdd]:
+    scheduledPromptRpcHandlers.schedulerPromptAdd,
+  [NodeIPCServerUrl.SchedulerPromptCancel]:
+    scheduledPromptRpcHandlers.schedulerPromptCancel,
 };

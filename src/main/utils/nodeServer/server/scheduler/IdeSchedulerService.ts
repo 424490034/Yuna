@@ -16,6 +16,7 @@ import {
   type SchedulerServiceDeps,
 } from './schedulerServiceDeps';
 import { SCHEDULER_TICK_INTERVAL_MS } from './schedulerConstants';
+import { scheduledPromptService } from './scheduledPromptService';
 import { executeSchedulerTask } from './schedulerTaskExecutor';
 import type {
   SchedulerPushTargetOption,
@@ -31,10 +32,18 @@ export {
   SCHEDULER_WIN_ID,
 } from './schedulerConstants';
 
+/** 定时提示调度最小接口（统一由既有心跳驱动） */
+export interface ScheduledPromptTickLike {
+  /** 到期扫描 */
+  tick: (now: number) => Promise<void>;
+}
+
 /** 自主任务调度服务 */
 export class IdeSchedulerService {
   /** 合并后的依赖 */
   private readonly deps: SchedulerServiceDeps;
+  /** 定时提示调度器（可为空，便于单测隔离） */
+  private readonly promptScheduler: ScheduledPromptTickLike | null;
   /** 心跳句柄 */
   private timerHandle: unknown = null;
   /** 心跳互斥 */
@@ -44,8 +53,12 @@ export class IdeSchedulerService {
   /** 是否已启动 */
   private started = false;
 
-  constructor(deps: Partial<SchedulerServiceDeps> = {}) {
+  constructor(
+    deps: Partial<SchedulerServiceDeps> = {},
+    promptScheduler: ScheduledPromptTickLike | null = null,
+  ) {
     this.deps = { ...createDefaultSchedulerDeps(), ...deps };
+    this.promptScheduler = promptScheduler;
   }
 
   /** 启动心跳并立即执行一次（补跑） */
@@ -85,6 +98,10 @@ export class IdeSchedulerService {
         if (decision.run) {
           this.launch(task, now, decision.occurrence);
         }
+      }
+      // info 通用定时提示复用同一心跳统一扫描，避免双调度器并发
+      if (this.promptScheduler) {
+        await this.promptScheduler.tick(now).catch(() => undefined);
       }
     } finally {
       this.ticking = false;
@@ -176,5 +193,8 @@ export class IdeSchedulerService {
   }
 }
 
-/** 默认单例 */
-export const ideSchedulerService = new IdeSchedulerService();
+/** 默认单例（统一心跳同时驱动日报与定时提示） */
+export const ideSchedulerService = new IdeSchedulerService(
+  {},
+  scheduledPromptService,
+);
