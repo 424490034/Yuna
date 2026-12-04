@@ -12,6 +12,7 @@ import type {
 } from '../../../hooks/codeCli/panel/toolViewModel.types';
 import { ConfigEditDialog } from './dialogs/ConfigEditDialog';
 import { GatewayConfigDialog } from './dialogs/GatewayConfigDialog';
+import { useRunningGatewaysForTool } from './useRunningGatewaysForTool';
 import { LaunchDialog } from './dialogs/LaunchDialog';
 import { BinaryInstallErrorDialog } from './dialogs/BinaryInstallErrorDialog';
 
@@ -29,6 +30,11 @@ export interface CodeCliPanelDialogsProps {
 
 /** 编码 CLI 面板弹窗簇组件 */
 export function CodeCliPanelDialogs({ vm, containerEl, showError, onCloseError }: CodeCliPanelDialogsProps) {
+  // info 运行中且协议兼容的已配置网关（弹窗打开时拉取）
+  const { gateways, loading: gatewaysLoading } = useRunningGatewaysForTool(
+    vm.activeMeta.id,
+    vm.gatewayConfigOpen,
+  );
   // info 网关候选底层供应商（剔除 own-login / 网关虚拟条目）
   const gatewayProviders = useMemo(
     () =>
@@ -105,6 +111,8 @@ export function CodeCliPanelDialogs({ vm, containerEl, showError, onCloseError }
         models={vm.models}
         modelFilter={vm.makeModelFilter}
         isModelsLoading={vm.modelsLoading}
+        gateways={gateways}
+        gatewaysLoading={gatewaysLoading}
         onSubmit={handleGatewaySaved}
         containerEl={containerEl}
       />

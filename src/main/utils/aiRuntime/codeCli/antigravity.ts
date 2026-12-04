@@ -106,10 +106,17 @@ function formatAntigravityModel(
   providerId: string,
   resolved: ResolvedProviderConfig,
   gateway: boolean,
+  useGatewayProviderAddressing: boolean,
 ): string {
   // info 模型目录 id（provider/model）剥离前缀得裸模型名
   const baseModel = stripModelProviderPrefix(resolved.model ?? '', providerId);
   if (!gateway) return baseModel;
+  // info 已配置网关按裸模型名路由，无需编码供应商地址；flash 模型仍需哨兵防改写
+  if (!useGatewayProviderAddressing) {
+    return /flash$/i.test(baseModel)
+      ? `${baseModel}${GEMINI_GATEWAY_MODEL_SUFFIX}`
+      : baseModel;
+  }
   // info 单冒号地址无法回拆含 /models/ 分隔符的 providerId，抛错防止静默路由错位
   if (providerId.includes(ANTIGRAVITY_MODEL_PATH_SEPARATOR)) {
     throw new Error(
@@ -136,6 +143,8 @@ export function prepareAntigravityLaunch(input: {
   gateway: boolean;
   isShellSafeModelId: (model: string) => boolean;
   gatewayRuntime?: { baseUrl: string; apiKey: string } | null;
+  // info 是否使用 gemini-api://<providerId>/models/<model> 供应商寻址（内置网关 true，已配置网关 false）
+  useGatewayProviderAddressing?: boolean;
 }): AntigravityLaunchConfig {
   const { providerId, resolved, modelOverride, gateway, isShellSafeModelId } = input;
   let apiKey: string | null;
@@ -158,6 +167,7 @@ export function prepareAntigravityLaunch(input: {
     providerId,
     { ...resolved, model: modelOverride ?? resolved.model },
     gateway,
+    input.useGatewayProviderAddressing !== false,
   );
   // info 拒绝不安全模型 id 先于 settings 写入，避免注定失败的启动污染隔离 settings
   if (!isShellSafeModelId(model)) {

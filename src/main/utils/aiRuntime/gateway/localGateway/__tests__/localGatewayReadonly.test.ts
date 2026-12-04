@@ -68,6 +68,59 @@ describe('buildLocalGatewayReadonlyViews', () => {
     ]);
   });
 
+  it('maps configured local model gateway entries with gateway address', async () => {
+    const views = await buildLocalGatewayReadonlyViews({
+      states: {
+        'claude-code': {
+          current: CLI_API_GATEWAY_PROVIDER_ID,
+          installStatus: 'installed',
+          providers: {
+            [CLI_API_GATEWAY_PROVIDER_ID]: {
+              modelId: 'provider-a/glm-5',
+              config: {
+                gatewaySource: 'configured',
+                gatewayId: 'g1',
+                gatewayModelId: 'glm-5',
+                gatewayModelProviderId: 'provider-a',
+              },
+            },
+          },
+        },
+      },
+      baseUrl: 'http://127.0.0.1:23333',
+      apiKey: 'sk-gateway',
+      running: false,
+      resolveProviderLabel: async (providerId) => providerId,
+      resolveConfiguredGateway: () => ({
+        gatewayId: 'g1',
+        gatewayName: 'Local G1',
+        baseUrl: 'http://127.0.0.1:23400',
+        apiKey: 'lgw-key',
+        protocol: 'anthropic-messages',
+        providerProtocol: 'anthropic-messages',
+        providerId: 'provider-a',
+        providerLabel: 'A',
+        modelId: 'glm-5',
+        modelLabel: 'GLM-5',
+        running: true,
+      }),
+    });
+    expect(views).toEqual([
+      {
+        id: 'codecli:claude-code',
+        toolId: 'claude-code',
+        toolLabel: 'Claude Code',
+        providerId: 'provider-a',
+        providerLabel: 'A',
+        modelId: 'glm-5',
+        modelLabel: 'GLM-5',
+        baseUrl: 'http://127.0.0.1:23400',
+        apiKey: 'lgw-key',
+        running: true,
+      },
+    ]);
+  });
+
   it('ignores non-gateway tools and incomplete configs', async () => {
     const views = await buildLocalGatewayReadonlyViews({
       states: {

@@ -1,5 +1,6 @@
 // info 编码 CLI 每工具视图模型类型定义（从 hook 本体拆出保证单文件行数达标）
 import type {
+  CliGatewaySource,
   CliProviderConfig,
   TerminalInfo,
 } from '../../../../../../../../../shared/types/codeCli';
@@ -39,6 +40,14 @@ export interface ConfigSubmitInput {
 export interface GatewaySubmitInput {
   modelId: string;
   providerId: string;
+  // info 网关来源
+  gatewaySource: CliGatewaySource;
+  // info 已配置网关 id（configured 模式）
+  gatewayId?: string;
+  // info 已配置网关裸模型 id（configured 模式）
+  gatewayModelId?: string;
+  // info 已配置网关模型所属供应商 id（configured 模式）
+  gatewayModelProviderId?: string;
   config: Record<string, unknown>;
   modelMeta?: {
     modelLabel?: string;

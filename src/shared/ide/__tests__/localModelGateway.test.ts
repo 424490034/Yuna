@@ -7,6 +7,7 @@ import {
   getLocalModelGatewayProtocolPath,
   isLocalModelGatewayFailoverStatus,
   isLocalModelGatewayProtocol,
+  mapGatewayProtocolToProviderProtocol,
   normalizeLocalModelGatewayFailover,
   normalizeLocalModelGatewayMode,
   normalizeLocalModelGatewayModels,
@@ -32,6 +33,16 @@ describe('resolveDefaultGatewayProtocol', () => {
     expect(resolveDefaultGatewayProtocol(undefined)).toBe('openai-chat');
     expect(resolveDefaultGatewayProtocol(null)).toBe('openai-chat');
     expect(resolveDefaultGatewayProtocol('unknown')).toBe('openai-chat');
+  });
+});
+
+// info 入站协议到底层供应商协议映射
+describe('mapGatewayProtocolToProviderProtocol', () => {
+  it('maps inbound protocols to provider protocols', () => {
+    expect(mapGatewayProtocolToProviderProtocol('anthropic-messages')).toBe('anthropic-messages');
+    expect(mapGatewayProtocolToProviderProtocol('openai-chat')).toBe('openai-completions');
+    expect(mapGatewayProtocolToProviderProtocol('openai-responses')).toBe('openai-responses');
+    expect(mapGatewayProtocolToProviderProtocol('gemini')).toBe('google-gemini');
   });
 });
 

@@ -242,6 +242,23 @@ export function normalizeLocalModelGatewayProtocol(
   return isLocalModelGatewayProtocol(value) ? value : 'openai-chat';
 }
 
+// info 入站协议映射到底层供应商协议（CLI 配置 builder 按此推导端点风格）
+export function mapGatewayProtocolToProviderProtocol(
+  protocol: LocalModelGatewayProtocol,
+): LocalModelGatewayProviderProtocol {
+  switch (protocol) {
+    case 'anthropic-messages':
+      return 'anthropic-messages';
+    case 'openai-responses':
+      return 'openai-responses';
+    case 'gemini':
+      return 'google-gemini';
+    case 'openai-chat':
+    default:
+      return 'openai-completions';
+  }
+}
+
 // info 按底层供应商协议推导默认入站协议
 export function resolveDefaultGatewayProtocol(
   providerProtocol?: string | null,

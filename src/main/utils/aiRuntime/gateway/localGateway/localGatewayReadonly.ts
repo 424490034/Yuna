@@ -3,9 +3,11 @@
 import type { LocalModelGatewayReadonlyView } from '../../../../../shared/ide/localModelGateway';
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
+  readCliGatewaySource,
   type CodeCli,
   type CodeCliToolState,
 } from '../../../../../shared/types/codeCli';
+import type { ConfiguredGatewayRuntime } from './localGatewayConfiguredRuntime';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
 
 // info 只读映射入参
@@ -20,6 +22,11 @@ export interface LocalGatewayReadonlySource {
   running: boolean;
   // info 解析供应商展示名
   resolveProviderLabel: (providerId: string) => Promise<string>;
+  // info 解析已配置网关（返回 null 时跳过该条目）
+  resolveConfiguredGateway?: (
+    gatewayId: string,
+    modelId: string,
+  ) => ConfiguredGatewayRuntime | null;
 }
 
 // info 读取网关记录中的底层供应商 id
@@ -46,6 +53,36 @@ export async function buildLocalGatewayReadonlyViews(
   for (const [toolId, state] of Object.entries(source.states)) {
     if (!state || state.current !== CLI_API_GATEWAY_PROVIDER_ID) continue;
     const providerConfig = state.providers?.[CLI_API_GATEWAY_PROVIDER_ID];
+    const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
+    // info 已配置网关：按网关 id + 裸模型名解析连接信息
+    if (readCliGatewaySource(providerConfig?.config) === 'configured') {
+      const gatewayId =
+        typeof providerConfig?.config?.gatewayId === 'string'
+          ? providerConfig.config.gatewayId
+          : null;
+      const gatewayModelId =
+        typeof providerConfig?.config?.gatewayModelId === 'string'
+          ? providerConfig.config.gatewayModelId
+          : null;
+      if (!gatewayId || !gatewayModelId || !source.resolveConfiguredGateway) {
+        continue;
+      }
+      const resolved = source.resolveConfiguredGateway(gatewayId, gatewayModelId);
+      if (!resolved) continue;
+      entries.push({
+        id: `codecli:${toolId}`,
+        toolId,
+        toolLabel: preset?.name ?? toolId,
+        providerId: resolved.providerId,
+        providerLabel: resolved.providerLabel || resolved.gatewayName,
+        modelId: resolved.modelId,
+        modelLabel: resolved.modelLabel,
+        baseUrl: resolved.baseUrl,
+        apiKey: resolved.apiKey,
+        running: resolved.running,
+      });
+      continue;
+    }
     const providerId = readGatewayProviderId(providerConfig?.config);
     const rawModelId = providerConfig?.modelId;
     if (!providerId || !rawModelId) continue;
@@ -56,7 +93,6 @@ export async function buildLocalGatewayReadonlyViews(
       labelCache.set(providerId, providerLabel);
     }
     const modelId = stripProviderPrefix(rawModelId, providerId);
-    const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
     entries.push({
       id: `codecli:${toolId}`,
       toolId,

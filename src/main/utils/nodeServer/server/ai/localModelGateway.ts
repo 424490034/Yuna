@@ -16,6 +16,7 @@ import type { CodeCliToolState } from '../../../../../shared/types/codeCli';
 import { peekApiGatewayRuntime } from '../../../aiRuntime/gateway/runtimeResolver';
 import { localModelGatewayRegistry } from '../../../aiRuntime/gateway/localGateway/LocalModelGatewayRegistry';
 import { buildLocalGatewayReadonlyViews } from '../../../aiRuntime/gateway/localGateway/localGatewayReadonly';
+import { resolveConfiguredGatewayRuntime } from '../../../aiRuntime/gateway/localGateway/localGatewayConfiguredRuntime';
 import { BinaryPreferenceStore } from '../../store/ai/binaryPreference';
 import { resolveProviderConfig } from './codeCli/runtime';
 
@@ -65,6 +66,11 @@ async function buildReadonlyGateways(): Promise<LocalModelGatewayReadonlyView[]>
       const resolved = await resolveProviderConfig(providerId);
       return resolved?.providerName ?? providerId;
     },
+    // info 已配置网关：只读展示不要求运行中（未运行也展示配置与地址）
+    resolveConfiguredGateway: (gatewayId, modelId) =>
+      resolveConfiguredGatewayRuntime(gatewayId, modelId, {
+        requireRunning: false,
+      }),
   });
 }
 

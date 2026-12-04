@@ -1,12 +1,17 @@
 // info 编码 CLI 面板配置提交类操作（参数面板提交 + 网关配置提交）
 // info 平移改点：preference 落 store（core.writeConfig），配置文件写走 useWriteCodeCliConfigFile
 import { useCallback } from 'react';
-import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '../../../../../../../../../shared/types/codeCli';
+import {
+  CLI_API_GATEWAY_PROVIDER_ID,
+  CodeCli,
+  isFileConfiguredCli,
+} from '../../../../../../../../../shared/types/codeCli';
 import type { CliProviderConfig } from '../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../types/codeCli';
 import { useWriteCodeCliConfigFile } from '../../../apis/codeCli';
 import { useI18n } from '../../../i18n';
 import { stripModelPrefix } from './useCliPanelPure';
+import type { GatewaySubmitInput } from './toolViewModel.types';
 
 // info 写配置文件请求函数类型（useWriteCodeCliConfigFile 返回的触发函数）
 type WriteConfigFileFn = ReturnType<typeof useWriteCodeCliConfigFile>[1];
@@ -71,7 +76,8 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
       // info DSH 配置由托管服务自身管理，保存仅落 store，不写配置文件
       if (
         currentProviderId === editingProvider.id &&
-        toolId !== CodeCli.DEEPSEEK_HARNESS
+        toolId !== CodeCli.DEEPSEEK_HARNESS &&
+        isFileConfiguredCli(toolId)
       ) {
         const res = await writeConfigFile({
           data: {
@@ -94,25 +100,9 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
     [editingProvider, upsertProviderConfig, currentProviderId, toolId, writeConfigFile, t],
   );
 
-  // info 网关配置提交：保存底层供应商 + 模型，若网关已是当前项则立即写配置启用
+  // info 网关配置提交：保存网关来源/选择，若网关已是当前项则立即写配置启用
   const handleGatewaySubmit = useCallback(
-    async (input: {
-      modelId: string;
-      providerId: string;
-      config: Record<string, unknown>;
-      modelMeta?: {
-        modelLabel?: string;
-        contextWindow?: number;
-        supportsReasoning?: boolean;
-        supportsImage?: boolean;
-      };
-      // info 多模态开关值（写入 providerConfig.supportsImage）
-      supportsImage?: boolean;
-      // info 1M 上下文开关值（写入 providerConfig.maxContext）
-      maxContext?: boolean;
-      // info 启动参数（写入 providerConfig.parameters，空串表示清空）
-      parameters?: string;
-    }) => {
+    async (input: GatewaySubmitInput) => {
       // info 模型能力三字段仅在显式携带时写入 partial（缺省由 upsert 保留 existing）
       const providerPartial: Pick<CliProviderConfig, 'modelId'> & Partial<CliProviderConfig> = {
         modelId: input.modelId,
@@ -126,15 +116,26 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
       // info DSH 配置由托管服务自身管理，保存仅落 store，不写配置文件
       if (
         currentProviderId === CLI_API_GATEWAY_PROVIDER_ID &&
-        toolId !== CodeCli.DEEPSEEK_HARNESS
+        toolId !== CodeCli.DEEPSEEK_HARNESS &&
+        isFileConfiguredCli(toolId)
       ) {
+        // info 已配置网关：运行时按 id + 裸模型实时解析，不写底层供应商地址
+        const isConfigured = input.gatewaySource === 'configured';
         const res = await writeConfigFile({
           data: {
             toolId,
             providerId: input.providerId,
             gateway: true,
-            // info 底层供应商前缀剥离，后端拼 providerId:model 地址时不再重复
-            model: stripModelPrefix(input.modelId, input.providerId),
+            ...(isConfigured
+              ? {
+                  gatewaySource: 'configured' as const,
+                  gatewayId: input.gatewayId,
+                  gatewayModelId: input.gatewayModelId,
+                }
+              : {}),
+            model: isConfigured
+              ? input.gatewayModelId
+              : stripModelPrefix(input.modelId, input.providerId),
             modelMeta: input.modelMeta,
           },
         });

@@ -5,6 +5,7 @@ import {
   CodeCli,
   isApiGatewayProviderId,
   normalizeDeepSeekHarnessSettings,
+  readCliGatewaySource,
 } from '../../../../../../../../shared/types/codeCli';
 import type {
   CliProviderConfig,
@@ -69,6 +70,17 @@ export function useDeepSeekHarnessController({
     () => normalizeDeepSeekHarnessSettings(currentProviderConfig?.config),
     [currentProviderConfig?.config],
   );
+  // info 已配置网关启动引用（仅当前网关来源为 configured 且字段完整时）
+  const configuredGateway = useMemo(() => {
+    if (!isApiGatewayProviderId(currentProviderId ?? '')) return null;
+    const config = currentProviderConfig?.config;
+    if (readCliGatewaySource(config) !== 'configured') return null;
+    const gatewayId =
+      typeof config?.gatewayId === 'string' ? config.gatewayId : '';
+    const gatewayModelId =
+      typeof config?.gatewayModelId === 'string' ? config.gatewayModelId : '';
+    return gatewayId && gatewayModelId ? { gatewayId, gatewayModelId } : null;
+  }, [currentProviderId, currentProviderConfig?.config]);
 
   // info 启动 / 停止 / 状态查询 / 外部浏览器打开请求句柄
   const [, startHarness] = useStartDeepSeekHarness();
@@ -105,6 +117,13 @@ export function useDeepSeekHarnessController({
         data: {
           mode: isApiGatewayProviderId(currentProviderId) ? 'gateway' : 'direct',
           uniqueModelId: currentProviderConfig.modelId,
+          ...(configuredGateway
+            ? {
+                gatewaySource: 'configured' as const,
+                gatewayId: configuredGateway.gatewayId,
+                gatewayModelId: configuredGateway.gatewayModelId,
+              }
+            : {}),
           ...settings,
         },
       });
@@ -125,7 +144,15 @@ export function useDeepSeekHarnessController({
     } finally {
       setLaunching(false);
     }
-  }, [currentProviderId, currentProviderConfig?.modelId, settings, startHarness, openWebUi, t]);
+  }, [
+    currentProviderId,
+    currentProviderConfig?.modelId,
+    configuredGateway,
+    settings,
+    startHarness,
+    openWebUi,
+    t,
+  ]);
 
   // info 停止 DSH
   const handleStop = useCallback(async (): Promise<boolean> => {

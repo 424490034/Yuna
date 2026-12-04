@@ -178,6 +178,12 @@ export interface DeepSeekHarnessStartInput {
   mode: DeepSeekHarnessLaunchMode;
   // info 模型目录完整 id（provider/model），后端解析 provider + 剥离前缀
   uniqueModelId: string;
+  // info 网关来源（缺省 builtin）；configured 时使用已配置本地模型网关
+  gatewaySource?: CliGatewaySource;
+  // info 已配置本地模型网关 id（仅 configured 模式）
+  gatewayId?: string;
+  // info 已配置网关裸模型 id（仅 configured 模式）
+  gatewayModelId?: string;
   agentPreset?: DeepSeekHarnessAgentPreset;
   permissionMode?: DeepSeekHarnessPermissionMode;
   // info 可选工作区目录：给定时以该目录作为 dsh web 的启动 cwd（项目目录作 DSH 工作区）
@@ -481,6 +487,30 @@ export function isApiGatewayProviderId(id: string): boolean {
   return id === CLI_API_GATEWAY_PROVIDER_ID;
 }
 
+// info 编码 CLI 本地网关来源：内置全局网关 / 设置中已配置的本地模型网关
+export type CliGatewaySource = 'builtin' | 'configured';
+
+// info 网关来源配置键（存于 providerConfig.config）
+export const CLI_GATEWAY_SOURCE_CONFIG_KEY = 'gatewaySource';
+
+// info 已配置网关 id 配置键
+export const CLI_GATEWAY_ID_CONFIG_KEY = 'gatewayId';
+
+// info 已配置网关模型 id（裸模型名）配置键
+export const CLI_GATEWAY_MODEL_ID_CONFIG_KEY = 'gatewayModelId';
+
+// info 已配置网关模型所属供应商 id 配置键（用于展示与元数据回查）
+export const CLI_GATEWAY_MODEL_PROVIDER_CONFIG_KEY = 'gatewayModelProviderId';
+
+// info 读取网关来源（缺省视为内置网关，兼容历史配置）
+export function readCliGatewaySource(
+  config?: Record<string, unknown>,
+): CliGatewaySource {
+  return config?.[CLI_GATEWAY_SOURCE_CONFIG_KEY] === 'configured'
+    ? 'configured'
+    : 'builtin';
+}
+
 // info 可走自身登录（own-login）的工具（显示「使用 CLI 自身登录」虚拟条目）
 // info 放宽 ReadonlySet<string>：selectedCliTool 放宽 string 后 .has 参数类型保持一致
 export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
@@ -549,8 +579,12 @@ export interface LaunchToolInput {
   parameters?: string;
   providerId?: string;
   modelId?: string;
-  // info 网关模式：通过本地 ApiGateway 转发，真实 key 不落盘
+  // info 网关模式：通过本地网关转发，真实 key 不落盘
   gateway?: boolean;
+  // info 网关来源（缺省 builtin）；configured 时通过 gatewayId 引用已配置网关
+  gatewaySource?: CliGatewaySource;
+  // info 已配置本地模型网关 id（仅 configured 模式）
+  gatewayId?: string;
   // info 登录流模式：启动命令固定追加 /login（不透传用户 parameters，防注入）
   loginFlow?: boolean;
   // info antigravity 隔离数据目录：以 --gemini_dir 传给 CLI，隔离用户 ~/.gemini

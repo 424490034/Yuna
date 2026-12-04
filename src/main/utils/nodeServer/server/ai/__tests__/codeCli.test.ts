@@ -133,6 +133,14 @@ jest.mock('../../../../aiRuntime/gateway/runtimeResolver', () => ({
   resolveApiGatewayRuntime: () => mockGatewayRuntime(),
 }));
 
+// info 已配置本地模型网关解析（constructed 入参 → 运行时连接）
+const mockConfiguredGatewayRuntime = jest.fn();
+
+jest.mock('../../../../aiRuntime/gateway/localGateway/localGatewayConfiguredRuntime', () => ({
+  resolveConfiguredGatewayRuntime: (...args: unknown[]) =>
+    mockConfiguredGatewayRuntime(...args),
+}));
+
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
 import { getProviderApiKeyFromOpenClaw } from '../../../../openclaw/utils/openclaw-auth';
@@ -892,6 +900,86 @@ describe('launchToolHandler', () => {
     expect(mocked.launchTool.mock.calls[0][0].modelId).toBe('p1:claude-sonnet-4');
   });
 
+  it('已配置网关启动：env 用网关地址/key，model 保持裸名', async () => {
+    mockedBinary.getInstalledVersion.mockResolvedValue('1.0.0');
+    mockConfiguredGatewayRuntime.mockReturnValue({
+      gatewayId: 'g1',
+      gatewayName: 'Local G1',
+      baseUrl: 'http://127.0.0.1:23400',
+      apiKey: 'lgw-key',
+      protocol: 'anthropic-messages',
+      providerProtocol: 'anthropic-messages',
+      providerId: 'provider-a',
+      providerLabel: 'A',
+      modelId: 'glm-5',
+      modelLabel: 'GLM-5',
+      running: true,
+    });
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const result = await launchToolHandler(
+      makeRequest({
+        toolId: 'claude-code',
+        executable: 'claude',
+        directory: '/work',
+        terminal: 'CMD',
+        gateway: true,
+        gatewaySource: 'configured',
+        gatewayId: 'g1',
+        modelId: 'glm-5',
+      }),
+    );
+    expect(result.data.success).toBe(true);
+    expect(mocked.getProviderService).not.toHaveBeenCalled();
+    const [launchInput, env] = mocked.launchTool.mock.calls[0];
+    expect(launchInput.modelId).toBe('glm-5');
+    expect(env).toEqual(
+      expect.objectContaining({
+        ANTHROPIC_BASE_URL: 'http://127.0.0.1:23400',
+        ANTHROPIC_AUTH_TOKEN: 'lgw-key',
+        ANTHROPIC_MODEL: 'glm-5',
+      }),
+    );
+  });
+
+  it('已配置网关启动 antigravity：modelId 使用裸模型名，不走供应商寻址', async () => {
+    mockedBinary.getInstalledVersion.mockResolvedValue('1.0.0');
+    mockConfiguredGatewayRuntime.mockReturnValue({
+      gatewayId: 'g1',
+      gatewayName: 'Local G1',
+      baseUrl: 'http://127.0.0.1:23400',
+      apiKey: 'lgw-key',
+      protocol: 'gemini',
+      providerProtocol: 'google-gemini',
+      providerId: 'provider-a',
+      providerLabel: 'A',
+      modelId: 'gemini-2.5-pro',
+      modelLabel: 'Gemini 2.5 Pro',
+      running: true,
+    });
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const result = await launchToolHandler(
+      makeRequest({
+        toolId: 'antigravity-cli',
+        executable: 'agy',
+        directory: '/work',
+        terminal: 'CMD',
+        gateway: true,
+        gatewaySource: 'configured',
+        gatewayId: 'g1',
+        modelId: 'gemini-2.5-pro',
+      }),
+    );
+    expect(result.data.success).toBe(true);
+    const [launchInput, env] = mocked.launchTool.mock.calls[0];
+    expect(launchInput.modelId).toBe('gemini-2.5-pro');
+    expect(env).toEqual(
+      expect.objectContaining({
+        GEMINI_API_KEY: 'lgw-key',
+        GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:23400',
+      }),
+    );
+  });
+
   it('网关模式启动 antigravity：env 注入网关地址/key，modelId 为 gemini-api 地址格式', async () => {
     mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'antigravity-cli': { providers: {}, current: 'p1', installStatus: 'installed' } });
     mocked.getProviderService.mockReturnValue({
@@ -1151,6 +1239,61 @@ describe('writeConfigFilesHandler', () => {
   it('网关模式但缺少 providerId 返回失败', async () => {
     const result = await writeConfigFilesHandler(makeRequest({ toolId: 'claude-code', gateway: true }));
     expect(result.data.success).toBe(false);
+    expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
+  });
+
+  it('已配置网关写入：按网关 id 与裸模型解析连接，不依赖底层供应商账户', async () => {
+    mockConfiguredGatewayRuntime.mockReturnValue({
+      gatewayId: 'g1',
+      gatewayName: 'Local G1',
+      baseUrl: 'http://127.0.0.1:23400',
+      apiKey: 'lgw-key',
+      protocol: 'anthropic-messages',
+      providerProtocol: 'anthropic-messages',
+      providerId: 'provider-a',
+      providerLabel: 'A',
+      modelId: 'glm-5',
+      modelLabel: 'GLM-5',
+      running: true,
+    });
+    mocked.buildConfigFiles.mockReturnValue([{ target: 'claude-settings', content: '{}' }]);
+    mocked.writeConfigFiles.mockResolvedValue({ ok: true });
+    const result = await writeConfigFilesHandler(
+      makeRequest({
+        toolId: 'claude-code',
+        gateway: true,
+        gatewaySource: 'configured',
+        gatewayId: 'g1',
+        gatewayModelId: 'glm-5',
+      }),
+    );
+    expect(result.data.success).toBe(true);
+    expect(mocked.getProviderService).not.toHaveBeenCalled();
+    const ctx = mocked.buildConfigFiles.mock.calls[0][0];
+    expect(ctx.resolved).toEqual(
+      expect.objectContaining({
+        apiKey: 'lgw-key',
+        baseUrl: 'http://127.0.0.1:23400',
+        model: 'glm-5',
+      }),
+    );
+    expect(ctx.apiProtocol).toBe('anthropic-messages');
+    expect(ctx.gateway).toBe(true);
+  });
+
+  it('已配置网关未运行返回失败且不写盘', async () => {
+    mockConfiguredGatewayRuntime.mockReturnValue(null);
+    const result = await writeConfigFilesHandler(
+      makeRequest({
+        toolId: 'claude-code',
+        gateway: true,
+        gatewaySource: 'configured',
+        gatewayId: 'g1',
+        gatewayModelId: 'glm-5',
+      }),
+    );
+    expect(result.data.success).toBe(false);
+    expect(result.data.message).toContain('网关未运行');
     expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
   });
 

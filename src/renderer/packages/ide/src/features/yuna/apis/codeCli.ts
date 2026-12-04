@@ -3,6 +3,7 @@ import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
 import type {
   CliConnectionAuditResult,
+  CliGatewaySource,
   CodeCliConfigs,
   CodeCliDoctorReport,
   LaunchToolInput,
@@ -23,10 +24,21 @@ export interface WriteCliConfigInput {
   baseUrl?: string;
   model?: string;
   config?: Record<string, unknown>;
-  // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning）
-  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean };
-  // info 网关模式：baseUrl/apiKey 指向本地网关，真实 key 不落盘，model 转 providerId:model 地址格式
+  // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning/image）
+  modelMeta?: {
+    modelLabel?: string;
+    contextWindow?: number;
+    supportsReasoning?: boolean;
+    supportsImage?: boolean;
+  };
+  // info 网关模式：baseUrl/apiKey 指向本地网关，真实 key 不落盘
   gateway?: boolean;
+  // info 网关来源（缺省 builtin）；configured 时使用已配置本地模型网关
+  gatewaySource?: CliGatewaySource;
+  // info 已配置本地模型网关 id（仅 configured 模式）
+  gatewayId?: string;
+  // info 已配置网关裸模型 id（仅 configured 模式）
+  gatewayModelId?: string;
   // info own-login：CLI 使用自身登录态，仅写入工具参数，剥离受管凭证/模型键
   ownLogin?: boolean;
   // info raw 多文件原样写回（仅允许受管目标路径）

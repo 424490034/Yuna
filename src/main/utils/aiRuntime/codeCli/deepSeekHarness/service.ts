@@ -33,6 +33,8 @@ import { getProviderApiKeyFromOpenClaw } from '../../../openclaw/utils/openclaw-
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import type { ProviderAccount } from '../../../openclaw/shared/providers/types';
 import { formatGatewayModelId } from '../../../../../shared/utils/apiGateway';
+import { isGatewayProtocolCompatibleWithCli } from '../../../../../shared/ide/codeCliGatewayProtocols';
+import { resolveConfiguredGatewayRuntime } from '../../gateway/localGateway/localGatewayConfiguredRuntime';
 import { redactSecretsInMessage } from '../redact';
 import {
   createDeepSeekHarnessDirectIdentity,
@@ -193,8 +195,7 @@ export async function startDeepSeekHarness(
     permissionMode: input.permissionMode,
   });
   const effectiveInput: DeepSeekHarnessStartInput = {
-    mode: input.mode,
-    uniqueModelId: input.uniqueModelId,
+    ...input,
     agentPreset: settings.agentPreset,
     permissionMode: settings.permissionMode,
   };
@@ -364,6 +365,38 @@ async function resolveProjection(
     input.agentPreset ?? DEFAULT_DEEPSEEK_HARNESS_SETTINGS.agentPreset;
 
   if (input.mode === 'gateway') {
+    // info 已配置网关：按网关 id + 裸模型解析连接，协议决定 DSH 的 api/baseURL
+    if (input.gatewaySource === 'configured') {
+      const configured = resolveConfiguredGatewayRuntime(
+        input.gatewayId ?? '',
+        input.gatewayModelId ?? '',
+      );
+      if (!configured) {
+        throw new Error('所选本地模型网关未运行或模型不可用，请先在设置中启动该网关');
+      }
+      if (!isGatewayProtocolCompatibleWithCli('deepseek-harness', configured.protocol)) {
+        throw new Error('所选本地模型网关协议与 DeepSeek Harness 不兼容');
+      }
+      // info gemini 协议不在 DSH 支持范围（协议过滤已排除，此处类型收窄兜底）
+      if (configured.providerProtocol === 'google-gemini') {
+        throw new Error('DeepSeek Harness 不支持 gemini 协议网关');
+      }
+      return {
+        route: GATEWAY_ROUTE,
+        credentialRef: GATEWAY_CREDENTIAL_REF,
+        credentialValue: configured.apiKey,
+        displayName: configured.gatewayName,
+        protocol: configured.providerProtocol,
+        // info anthropic 由 DSH 自行追加 /v1/messages，其余协议追加 /v1
+        baseUrl:
+          configured.providerProtocol === 'anthropic-messages'
+            ? configured.baseUrl
+            : `${configured.baseUrl}/v1`,
+        model: { id: configured.modelId },
+        modelId: configured.modelId,
+        agentPreset,
+      };
+    }
     const gateway = await resolveApiGatewayRuntimeLazy();
     if (!gateway) throw new Error('本地 API 网关不可用');
     return {
