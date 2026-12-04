@@ -19,6 +19,18 @@ const CHUNK_FRAME_LIMIT_BYTES = 900 * 1024;
 /** 原生消息主机能力协议版本 */
 const PROTOCOL_VERSION = 1;
 
+/** 历史会话默认有效期：七天 */
+const DEFAULT_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** 会话路径长度上限 */
+const MAX_SESSION_PATH_LENGTH = 4096;
+
+/** 路径中的控制字符 */
+const SESSION_PATH_CONTROL = /[\u0000-\u001f\u007f]/;
+
+/** 路径中的 URL 协议前缀 */
+const SESSION_PATH_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
+
 /** 共享数据目录名 */
 const SHARED_DIR_NAME = 'Yuna';
 
@@ -166,6 +178,268 @@ function isToHostMessage(value) {
 }
 
 /**
+ * 展开路径开头的用户主目录
+ * @param {string} value 原始路径
+ * @param {string} home 用户主目录
+ * @returns {string} 展开后的路径
+ */
+function expandHomePath(value, home) {
+  if (value === '' || value === '~') {
+    return home;
+  }
+  if (value.startsWith('~/') || value.startsWith('~\\')) {
+    return path.join(home, value.slice(2));
+  }
+  return value;
+}
+
+/**
+ * 解析会话启动目录，空串与 ~ 均落到用户主目录
+ * @param {unknown} value 目录值
+ * @param {{home?: string}} options 选项
+ * @returns {string|null} 绝对目录或 null
+ */
+function resolveSessionCwd(value, options) {
+  if (typeof value !== 'string' || SESSION_PATH_CONTROL.test(value)) {
+    return null;
+  }
+  const home = (options && options.home) || os.homedir();
+  const expanded = expandHomePath(value, home);
+  if (expanded.length === 0) {
+    return null;
+  }
+  return path.resolve(expanded);
+}
+
+/**
+ * 校验会话文件路径：必须是绝对路径且不含越权片段
+ * @param {unknown} value 路径值
+ * @param {{home?: string}} options 选项
+ * @returns {string|null} 规范化后的绝对路径或 null
+ */
+function validateSessionPath(value, options) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_SESSION_PATH_LENGTH) {
+    return null;
+  }
+  if (SESSION_PATH_CONTROL.test(value) || SESSION_PATH_URL.test(value)) {
+    return null;
+  }
+  const home = (options && options.home) || os.homedir();
+  const expanded = expandHomePath(value, home);
+  if (!path.isAbsolute(expanded) || /^\\\\[.?]\\/.test(expanded)) {
+    return null;
+  }
+  const segments = expanded.split(/[\\/]+/);
+  if (segments.some((segment) => segment === '..')) {
+    return null;
+  }
+  const normalized = path.normalize(expanded);
+  if (normalized === '.' || normalized.length === 0) {
+    return null;
+  }
+  return normalized;
+}
+
+/**
+ * 判断是否为可用的历史会话条目（字段形状与路径安全）
+ * @param {unknown} value 会话条目
+ * @returns {boolean} 是否合法
+ */
+function isPastSession(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const record = value;
+  if (
+    typeof record.path !== 'string' ||
+    record.path.length === 0 ||
+    record.path.length > MAX_SESSION_PATH_LENGTH ||
+    SESSION_PATH_CONTROL.test(record.path) ||
+    typeof record.id !== 'string' ||
+    record.id.length === 0 ||
+    typeof record.cwd !== 'string' ||
+    record.cwd.length === 0 ||
+    (record.title !== null && typeof record.title !== 'string') ||
+    typeof record.prompt !== 'string' ||
+    typeof record.modified !== 'number' ||
+    !Number.isFinite(record.modified)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 规范化历史会话列表：丢弃畸形项并按路径去重保留最新
+ * @param {unknown} value 会话列表
+ * @returns {object[]} 规范化后的列表
+ */
+function normalizePastSessions(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const byPath = new Map();
+  for (const item of value) {
+    if (!isPastSession(item)) {
+      continue;
+    }
+    const existing = byPath.get(item.path);
+    if (!existing || item.modified > existing.modified) {
+      byPath.set(item.path, {
+        path: item.path,
+        id: item.id,
+        cwd: item.cwd,
+        title: item.title,
+        prompt: item.prompt,
+        modified: item.modified,
+      });
+    }
+  }
+  return [...byPath.values()].sort((left, right) => right.modified - left.modified);
+}
+
+/**
+ * 按目录过滤历史会话并去重
+ * @param {unknown} value 会话列表
+ * @param {string[]} cwds 目录列表
+ * @returns {object[]} 过滤后的列表
+ */
+function listPastSessions(value, cwds) {
+  if (!Array.isArray(cwds)) {
+    return [];
+  }
+  const wanted = new Set(cwds.filter((cwd) => typeof cwd === 'string' && cwd.length > 0));
+  if (wanted.size === 0) {
+    return [];
+  }
+  return normalizePastSessions(value).filter((session) => wanted.has(session.cwd));
+}
+
+/**
+ * 判断两个会话路径是否指向同一文件
+ * @param {string} left 路径
+ * @param {string} right 路径
+ * @returns {boolean} 是否相同
+ */
+function sameSessionPath(left, right) {
+  return left === right || path.resolve(left) === path.resolve(right);
+}
+
+/**
+ * 选择可恢复的历史会话；未知或过期时返回降级原因
+ * @param {{sessions?: unknown, resumeId?: unknown, now?: number, maxAgeMs?: number}} input 查询参数
+ * @returns {{ok: boolean, session?: object, fallback?: string}} 选择结果
+ */
+function selectSessionResume(input) {
+  const resumeId = input && input.resumeId;
+  if (typeof resumeId !== 'string' || resumeId.length === 0) {
+    return { ok: false, fallback: 'unknown-session' };
+  }
+  const now = input && typeof input.now === 'number' ? input.now : Date.now();
+  const maxAgeMs =
+    input && typeof input.maxAgeMs === 'number'
+      ? input.maxAgeMs
+      : DEFAULT_SESSION_MAX_AGE_MS;
+  const session = normalizePastSessions(input && input.sessions).find(
+    (item) => item.id === resumeId || sameSessionPath(item.path, resumeId),
+  );
+  if (!session) {
+    return { ok: false, fallback: 'unknown-session' };
+  }
+  if (now - session.modified > maxAgeMs) {
+    return { ok: false, fallback: 'expired-session' };
+  }
+  return { ok: true, session };
+}
+
+/**
+ * 构造带可选 resume 的 open 消息；失效会话丢弃 resume 并回退为新建
+ * @param {{cwd?: unknown, extensionId?: unknown, resume?: unknown, sessions?: unknown, now?: number, maxAgeMs?: number}} input 输入
+ * @returns {{message: object, fallback?: string}} 构造结果
+ */
+function buildSessionOpen(input) {
+  const source = input && typeof input === 'object' ? input : {};
+  const message = {
+    t: 'open',
+    cwd: typeof source.cwd === 'string' ? source.cwd : '',
+    extensionId: typeof source.extensionId === 'string' ? source.extensionId : '',
+  };
+  if (typeof source.resume !== 'string' || source.resume.length === 0) {
+    return { message };
+  }
+  // info 未提供历史列表时信任调用方，保持旧链路可直接携带 resume
+  if (!Array.isArray(source.sessions)) {
+    message.resume = source.resume;
+    return { message };
+  }
+  const selection = selectSessionResume({
+    sessions: source.sessions,
+    resumeId: source.resume,
+    now: source.now,
+    maxAgeMs: source.maxAgeMs,
+  });
+  if (!selection.ok || !selection.session) {
+    return { message, fallback: selection.fallback };
+  }
+  message.resume = selection.session.path;
+  return { message };
+}
+
+/**
+ * 协商历史会话与恢复能力；旧 relay 缺字段时返回 false
+ * @param {unknown} hello 扩展握手消息
+ * @returns {{pastSessions: boolean, resume: boolean}} 能力结果
+ */
+function negotiateSessionCapabilities(hello) {
+  const record = hello && typeof hello === 'object' && !Array.isArray(hello) ? hello : {};
+  const supports = (value, minimum) =>
+    typeof value === 'number' && Number.isInteger(value) && value >= minimum;
+  return {
+    pastSessions: supports(record.pastSessionsProtocol, 1),
+    resume: supports(record.sessionResumeProtocol, 1),
+  };
+}
+
+/**
+ * 解析启动器配置文本（launcher.conf）
+ * @param {unknown} content 配置文本
+ * @returns {{node?: string, runAsNode?: boolean}|null} 配置或 null
+ */
+function parseLauncherConfig(content) {
+  if (typeof content !== 'string') {
+    return null;
+  }
+  const result = {};
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const index = trimmed.indexOf('=');
+    if (index <= 0) {
+      continue;
+    }
+    const key = trimmed.slice(0, index).trim();
+    const value = trimmed.slice(index + 1).trim();
+    if (key === 'node' && value.length > 0) {
+      result.node = value;
+    } else if (key === 'runAsNode') {
+      result.runAsNode = value !== '0';
+    }
+  }
+  return result.node || result.runAsNode !== undefined ? result : null;
+}
+
+/**
+ * 构造启动应用会话的参数；resume 通过长选项传递，避免被绝对路径分发逻辑误判
+ * @param {{resume?: string}} options 选项
+ * @returns {string[]} 启动参数
+ */
+function buildSessionLaunchArgs(options) {
+  if (!options || typeof options.resume !== 'string' || options.resume.length === 0) {
+    return [];
+  }
+  return ['--yuna-browser-resume=' + options.resume];
+}
+
+/**
  * 计算平台默认共享目录候选
  * @param {NodeJS.ProcessEnv} env 环境变量
  * @param {string} platform 平台
@@ -296,11 +570,23 @@ function relayWebSocketUrl(info) {
 module.exports = {
   MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
+  DEFAULT_SESSION_MAX_AGE_MS,
   HostError,
   createFrameDecoder,
   encodeFrame,
   lineFrames,
   isToHostMessage,
+  expandHomePath,
+  resolveSessionCwd,
+  validateSessionPath,
+  isPastSession,
+  normalizePastSessions,
+  listPastSessions,
+  selectSessionResume,
+  buildSessionOpen,
+  negotiateSessionCapabilities,
+  parseLauncherConfig,
+  buildSessionLaunchArgs,
   sharedDirCandidates,
   discoveryFileCandidates,
   validateDiscovery,
