@@ -7715,6 +7715,168 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   outline-offset: 2px;
 }
 
+/* AgentGrepResultCard: grep 结果按文件分组 */
+.ref-grep-card {
+  padding: 2px 0;
+}
+
+.ref-grep-group + .ref-grep-group {
+  border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-grep-file-head {
+  align-items: center;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.ref-grep-file-link {
+  color: var(--void-fg-1);
+  font-weight: var(--void-font-weight-medium);
+}
+
+.ref-grep-file-count {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-grep-file-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--void-radius-xs);
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+}
+
+.ref-grep-file-toggle:hover {
+  color: var(--void-fg-0);
+  background: color-mix(in srgb, var(--void-bg-3) 82%, transparent);
+}
+
+.ref-grep-file-toggle:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 1px;
+}
+
+.ref-grep-line {
+  gap: 0;
+}
+
+.ref-grep-line-marker {
+  flex-shrink: 0;
+  width: 10px;
+  color: var(--void-fg-3);
+  user-select: none;
+}
+
+.ref-grep-line--match .ref-grep-line-marker {
+  color: var(--void-accent);
+}
+
+.ref-grep-line-no {
+  flex-shrink: 0;
+  min-width: 32px;
+  padding: 0;
+  margin-right: 2px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-3);
+  font: inherit;
+  font-size: var(--void-font-size-xs);
+  text-align: right;
+}
+
+button.ref-grep-line-no {
+  cursor: pointer;
+}
+
+button.ref-grep-line-no:hover {
+  color: var(--void-fg-0);
+  text-decoration: underline;
+}
+
+button.ref-grep-line-no:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 1px;
+}
+
+.ref-grep-line-bar {
+  flex-shrink: 0;
+  margin-right: 6px;
+  color: var(--void-fg-3);
+  user-select: none;
+}
+
+.ref-grep-line-text {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ref-grep-line--match .ref-grep-line-text {
+  color: var(--void-fg-1);
+}
+
+.ref-grep-line--context .ref-grep-line-text {
+  color: var(--void-fg-3);
+}
+
+.ref-grep-line--gap {
+  color: var(--void-fg-3);
+}
+
+.ref-grep-line-span {
+  flex-shrink: 0;
+  margin-left: 4px;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-grep-more {
+  display: block;
+  width: 100%;
+  padding: 4px 10px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-3);
+  font-family: inherit;
+  font-size: var(--void-font-size-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-grep-more:hover {
+  color: var(--void-fg-0);
+  background: color-mix(in srgb, var(--void-bg-3) 82%, transparent);
+}
+
+.ref-grep-more:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: -2px;
+}
+
+.ref-grep-more--files {
+  border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-grep-empty {
+  display: block;
+  padding: 6px 10px;
+  color: var(--void-fg-3);
+  font-family: inherit;
+  font-size: var(--void-font-size-xs);
+}
+
 /* ??????????????????????????????????????????????????????????????????????????? */
 
 .ref-agent-diff-card {

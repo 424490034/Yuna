@@ -13,10 +13,10 @@ import { layout, prepare } from '@chenglou/pretext';
 import type { ActivityResultLine } from '../../utils/agentChatSegments';
 import {
 	colorizeJoinedLines,
-	colorizeSearchMatchLines,
 	languageIdFromPath,
 } from '../../utils/agentResultMonaco';
 import { FileTypeIcon } from '../common/fileTypeIcons';
+import { AgentGrepResultCard } from './AgentGrepResultCard';
 
 const RESULT_MONO_FONT = '11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const RESULT_MONO_LH = 11.5 * 1.55;
@@ -249,7 +249,7 @@ export function AgentResultCard({
 		return () => ro.disconnect();
 	}, []);
 
-	const canHighlight = kind === 'read' || kind === 'search' || kind === 'plain';
+	const canHighlight = kind === 'read' || kind === 'plain';
 
 	useEffect(() => {
 		let cancelled = false;
@@ -279,9 +279,6 @@ export function AgentResultCard({
 					const lang = readSourcePath ? languageIdFromPath(readSourcePath) : 'plaintext';
 					const texts = lines.map((l) => (l.lineNo !== undefined ? (l.matchText ?? '') : l.text));
 					const out = await colorizeJoinedLines(texts, lang);
-					if (!cancelled) setHighlightedLines(out);
-				} else if (kind === 'search') {
-					const out = await colorizeSearchMatchLines(lines);
 					if (!cancelled) setHighlightedLines(out);
 				} else if (kind === 'plain') {
 					const texts = lines.map((l) => l.text);
@@ -427,6 +424,11 @@ export function AgentResultCard({
 			))}
 		</div>
 	);
+
+	// info grep 结果统一交给分组卡片渲染（含空结果文案）
+	if (kind === 'search') {
+		return <AgentGrepResultCard lines={lines} onOpenFile={onOpenFile} />;
+	}
 
 	if (lines.length === 0) return null;
 

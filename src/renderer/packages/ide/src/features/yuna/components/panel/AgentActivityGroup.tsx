@@ -194,14 +194,23 @@ function ActivityRow({
 }) {
 	const t = useI18nOptional()?.t ?? defaultT;
 	const readLink = item.agentReadLink;
-	const hasResultCard = Boolean(item.resultLines && item.resultLines.length > 0 && item.resultKind);
+	const hasResultCard = Boolean(
+		item.resultLines &&
+			item.resultKind &&
+			(item.resultLines.length > 0 || item.resultKind === 'search'),
+	);
 	const hasExpandableBody = Boolean(item.detail || hasResultCard);
 	const resultLines = item.resultLines ?? [];
 	const resultKind = item.resultKind ?? 'plain';
-	/** 结果行溢出预览：默认只保留前 8 行 */
+	/** grep 结果由结果卡自行按文件/行折叠，活动组不再预截断 */
+	const isGrepSearch = resultKind === 'search';
+	/** 结果行溢出预览：非 grep 默认只保留前 8 行 */
 	const resultOverflow = useMemo(
-		() => truncateActivityResultLines(resultLines, ACTIVITY_RESULT_MAX_VISIBLE_LINES),
-		[resultLines],
+		() =>
+			isGrepSearch
+				? { visibleLines: resultLines, hiddenLineCount: 0, totalLineCount: resultLines.length }
+				: truncateActivityResultLines(resultLines, ACTIVITY_RESULT_MAX_VISIBLE_LINES),
+		[resultLines, isGrepSearch],
 	);
 	/** 结果行展开状态：独立于行详情展开，避免与结果卡内置展开重复 */
 	const [resultExpanded, setResultExpanded] = useState(false);

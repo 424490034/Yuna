@@ -1421,7 +1421,15 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 				res !== 'No files found' &&
 				!res.startsWith('Found ') &&
 				!res.includes('total occurrence');
-			const resultLines = canParseLines ? parseSearchResultLines(res) : undefined;
+			// info 明确无命中时也保留 search 结果卡，用于展示空结果文案
+			const noMatches =
+				typeof res === 'string' &&
+				(res === 'No matches found.' || res.startsWith('No matches found'));
+			const resultLines = canParseLines
+				? parseSearchResultLines(res)
+				: !inProgress && !failed && noMatches
+					? []
+					: undefined;
 			return withNestActivity(
 				{
 					type: 'activity',
@@ -1432,7 +1440,7 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 					detail,
 					summary,
 					resultLines,
-					resultKind: resultLines ? 'search' : undefined,
+					resultKind: resultLines !== undefined ? 'search' : undefined,
 				},
 				mk
 			);
