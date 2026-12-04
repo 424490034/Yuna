@@ -761,16 +761,21 @@ export class UnitTable implements LifecycleHost {
 			pendingCompletions: entry.pendingCompletions,
 		};
 		this.store.saveUnit(stored);
-		this.trimTerminal(entry.snapshot.scope);
+		this.pruneHistory(entry.snapshot.scope);
 	}
 
-	/** 限制终态历史数量 */
-	trimTerminal(scope: UnitScope): void {
+	/**
+	 * 按作用域裁剪终态历史。
+	 * 每个作用域仅保留最近的无待确认终态单位，仍被待确认完成事件引用的单位不参与裁剪。
+	 */
+	pruneHistory(scope: UnitScope): void {
+		const target = scopeKey(scope);
 		const terminal = [...this.units.values()]
 			.filter(
 				(entry) =>
 					isTerminalState(entry.snapshot.state) &&
-					scopeKey(entry.snapshot.scope) === scopeKey(scope),
+					scopeKey(entry.snapshot.scope) === target &&
+					entry.pendingCompletions.length === 0,
 			)
 			.sort((left, right) => (right.snapshot.exitedAt ?? 0) - (left.snapshot.exitedAt ?? 0));
 		for (const entry of terminal.slice(MAX_TERMINAL_UNITS)) {
