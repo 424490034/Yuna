@@ -11,7 +11,8 @@
  * 数据由 AgentChatPanel 提供：合并 live blocks（流式中）与最近一条 assistant 消息中的
  * TodoWrite tool_call，得到「全局最新」的 TODO 状态。
  */
-import { memo, type CSSProperties } from 'react';
+import { memo, useMemo } from 'react';
+import { selectTodoStageWindow } from '../../utils/todoStageWindowCore';
 import type { TFunction } from '../../i18n';
 
 export type AgentTodoItem = {
@@ -48,17 +49,18 @@ export const AgentBottomTodoPanel = memo<Props>(function AgentBottomTodoPanel({
 	layoutMode,
 	isLeaving = false,
 }) {
+	const stageWindow = useMemo(
+		() => selectTodoStageWindow(todos, { expanded: !isCollapsed }),
+		[todos, isCollapsed]
+	);
+
 	if (todos.length === 0) {
 		return null;
 	}
 
-	const doneCount = todos.filter((todo) => todo.status === 'completed').length;
+	const doneCount = stageWindow.completed;
+	const hiddenCount = stageWindow.hidden;
 	const isOpen = !isCollapsed;
-
-	const listStyle: CSSProperties | undefined =
-		layoutMode === 'overlay'
-			? { position: 'absolute', left: 0, right: 0, bottom: '100%' }
-			: undefined;
 
 	return (
 		<div
@@ -69,13 +71,12 @@ export const AgentBottomTodoPanel = memo<Props>(function AgentBottomTodoPanel({
 			aria-hidden={isLeaving || undefined}
 		>
 			{isOpen ? (
-				<div
-					className="ref-bottom-todo-list-frame"
-					data-mode={layoutMode}
-					style={listStyle}
-				>
-					<div className="ref-bottom-todo-list-scroll">
-						{todos.map((todo) => {
+				<div className="ref-bottom-todo-list-frame" data-mode={layoutMode}>
+					<div
+						className="ref-bottom-todo-list-scroll"
+						aria-label={t('agent.todoBottomPanel.stageWindow')}
+					>
+						{stageWindow.items.map((todo) => {
 							const done = todo.status === 'completed';
 							const active = todo.status === 'in_progress';
 							return (
@@ -152,6 +153,18 @@ export const AgentBottomTodoPanel = memo<Props>(function AgentBottomTodoPanel({
 						total: todos.length,
 					})}
 				</span>
+				{hiddenCount > 0 ? (
+					<span
+						className="ref-bottom-todo-hidden"
+						title={t('agent.todoBottomPanel.hiddenCount', {
+							count: hiddenCount,
+						})}
+					>
+						{t('agent.todoBottomPanel.hiddenCount', {
+							count: hiddenCount,
+						})}
+					</span>
+				) : null}
 				<svg
 					className={`ref-bottom-todo-head-chev${isOpen ? ' is-open' : ''}`}
 					width="14"

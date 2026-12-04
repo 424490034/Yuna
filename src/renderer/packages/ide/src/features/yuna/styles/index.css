@@ -8079,6 +8079,10 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 /* overlay：list 浮在 head 之上，不影响布局，覆盖在消息区上方 */
 .ref-bottom-todo-list-frame[data-mode='overlay'] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
   margin-bottom: 8px;
   z-index: 32;
 }
@@ -8184,6 +8188,20 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* ===== Todo 阶段窗口与折叠：头部隐藏计数徽标 + 阶段窗口滚动区 ===== */
+.ref-bottom-todo-hidden {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--void-border-soft) 70%, transparent);
+  border-radius: var(--void-radius-sm);
+  background: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-regular);
+  line-height: 18px;
+  white-space: nowrap;
 }
 
 /* ===== 附着在 ChatComposer 上方的「待发送队列」浮动面板 (AgentBottomQueuePanel) ===== */
