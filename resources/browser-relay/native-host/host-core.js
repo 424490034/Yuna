@@ -25,6 +25,9 @@ const DEFAULT_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** 会话路径长度上限 */
 const MAX_SESSION_PATH_LENGTH = 4096;
 
+/** 启动恢复参数前缀（与主进程消费侧保持一致） */
+const RESUME_ARG_PREFIX = '--yuna-browser-resume=';
+
 /** 路径中的控制字符 */
 const SESSION_PATH_CONTROL = /[\u0000-\u001f\u007f]/;
 
@@ -238,6 +241,60 @@ function validateSessionPath(value, options) {
     return null;
   }
   return normalized;
+}
+
+/**
+ * 判断规范化路径是否位于允许根目录内
+ * @param {string} target 目标路径
+ * @param {string[]} roots 允许根目录
+ * @returns {boolean} 是否位于允许目录
+ */
+function isPathWithinRoots(target, roots) {
+  if (!Array.isArray(roots) || roots.length === 0) {
+    return true;
+  }
+  const resolved = path.resolve(target);
+  return roots.some((root) => {
+    if (typeof root !== 'string' || root.length === 0) {
+      return false;
+    }
+    const relative = path.relative(path.resolve(root), resolved);
+    return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  });
+}
+
+/**
+ * 解析启动恢复参数：未携带返回 null，非法路径抛 HostError（失败即报错，不静默忽略）
+ * @param {string[]} argv 命令行参数
+ * @param {{home?: string, roots?: string[]}} options 选项
+ * @returns {string|null} 规范化后的会话路径或 null
+ */
+function parseResumeLaunchArgs(argv, options) {
+  if (!Array.isArray(argv)) {
+    return null;
+  }
+  let raw = null;
+  for (const arg of argv) {
+    if (typeof arg === 'string' && arg.startsWith(RESUME_ARG_PREFIX)) {
+      raw = arg.slice(RESUME_ARG_PREFIX.length);
+    }
+  }
+  if (raw === null) {
+    return null;
+  }
+  if (raw.length === 0) {
+    throw new HostError('invalid-resume', '会话恢复参数为空');
+  }
+  const home = (options && options.home) || os.homedir();
+  const safe = validateSessionPath(raw, { home });
+  if (!safe) {
+    throw new HostError('invalid-resume', '会话恢复路径不合法');
+  }
+  const roots = (options && options.roots) || [home];
+  if (!isPathWithinRoots(safe, roots)) {
+    throw new HostError('invalid-resume', '会话恢复路径不在允许目录');
+  }
+  return safe;
 }
 
 /**
@@ -571,6 +628,7 @@ module.exports = {
   MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
   DEFAULT_SESSION_MAX_AGE_MS,
+  RESUME_ARG_PREFIX,
   HostError,
   createFrameDecoder,
   encodeFrame,
@@ -579,6 +637,8 @@ module.exports = {
   expandHomePath,
   resolveSessionCwd,
   validateSessionPath,
+  isPathWithinRoots,
+  parseResumeLaunchArgs,
   isPastSession,
   normalizePastSessions,
   listPastSessions,

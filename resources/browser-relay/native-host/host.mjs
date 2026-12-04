@@ -39,6 +39,18 @@ let linked = false;
 /** 分片编号 */
 let chunkSeq = 0;
 
+/** 启动时由命令行提供的恢复会话路径 */
+let startupResume = null;
+
+/** 构造会话恢复允许目录：用户主目录、临时目录与用户数据目录 */
+function resumeRoots(home) {
+  const roots = [home, os.tmpdir()];
+  if (process.env.YUNA_USER_DATA_DIR) {
+    roots.push(process.env.YUNA_USER_DATA_DIR);
+  }
+  return roots;
+}
+
 /** 写 stderr 诊断日志 */
 function log(message) {
   process.stderr.write('[yuna-browser-relay-host] ' + message + '\n');
@@ -279,8 +291,10 @@ async function handleOpen(message) {
   }
   let resume;
   let fallback;
-  if (message.resume !== undefined) {
-    const safeResume = core.validateSessionPath(message.resume, { home });
+  // info 命令行提供的恢复路径作为缺省值，扩展未携带 resume 时复用
+  const requestedResume = message.resume !== undefined ? message.resume : startupResume;
+  if (requestedResume !== undefined && requestedResume !== null) {
+    const safeResume = core.validateSessionPath(requestedResume, { home });
     if (!safeResume) {
       // info 畸形或越权路径直接拒绝，不进入降级，避免误启动
       failOpen('会话路径不合法');
@@ -289,7 +303,7 @@ async function handleOpen(message) {
     if (Array.isArray(message.sessions)) {
       const selection = core.selectSessionResume({
         sessions: message.sessions,
-        resumeId: message.resume,
+        resumeId: requestedResume,
         now: Date.now(),
       });
       if (selection.ok && selection.session) {
@@ -315,8 +329,18 @@ async function handleOpen(message) {
     startLink();
     return;
   }
+  const launchArgs = core.buildSessionLaunchArgs({ resume });
+  if (launchArgs.length > 0) {
+    try {
+      // info 启动前用消费侧解析器回环校验，确保产出的参数格式可被主进程接受
+      core.parseResumeLaunchArgs(launchArgs, { home, roots: resumeRoots(home) });
+    } catch (error) {
+      failOpen('会话恢复参数不合法');
+      return;
+    }
+  }
   try {
-    const child = spawn(appExecutable, core.buildSessionLaunchArgs({ resume }), {
+    const child = spawn(appExecutable, launchArgs, {
       cwd,
       detached: true,
       stdio: 'ignore',
@@ -364,6 +388,17 @@ function handleMessage(message) {
 
 /** 主入口 */
 function main() {
+  // info 启动恢复参数在读取消息前解析：非法时按现有错误语义失败退出，不静默忽略
+  try {
+    startupResume = core.parseResumeLaunchArgs(process.argv, {
+      home: os.homedir(),
+      roots: resumeRoots(os.homedir()),
+    });
+  } catch (error) {
+    log('会话恢复参数不合法: ' + (error && error.code ? error.code : 'invalid'));
+    failOpen('会话恢复参数不合法');
+    return;
+  }
   const decoder = core.createFrameDecoder({});
   process.stdin.on('data', (chunk) => {
     let messages;
