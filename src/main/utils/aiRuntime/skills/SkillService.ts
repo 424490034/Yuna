@@ -13,6 +13,8 @@ import { SkillStore, SkillAgentStore } from '../../nodeServer/store/ai/skillStor
 import type { InstalledSkill } from '../../nodeServer/store/ai/skillStore';
 import { parseSkillMdFile } from './SkillMetadataParser';
 import { getOpenClawResolvedDir } from '../../openclaw/utils/paths';
+import { ClawHubService } from '../../openclaw/gateway/clawhub';
+import { isSafeClawhubSlug } from '../../openclaw/gateway/clawhubScriptGate';
 import { AI_RUNTIME_SKILLS_PATH } from '../../../config/folderAssets';
 import { getSubagentRegistry } from '../agents/subagents/SubagentRegistry';
 import { Mutex } from 'async-mutex';
@@ -230,6 +232,8 @@ class SkillServiceClass {
   private mutationLock = new Mutex();
   // info 去重并发对账触发,合并到单次运行
   private reconcileInFlight: Promise<void> | null = null;
+  // info 延迟创建的 ClawHub 服务实例(带 inspect/脚本/完整性门禁)
+  private clawHubService: ClawHubService | null = null;
 
   // info 列出所有已安装技能
   async list(): Promise<InstalledSkill[]> {
@@ -617,38 +621,34 @@ class SkillServiceClass {
     }
   }
 
-  // info 从 ClawHub 安装
+  // info 获取带 inspect/脚本/完整性门禁的 ClawHub 服务实例
+  private getClawHubService(): ClawHubService {
+    if (!this.clawHubService) {
+      this.clawHubService = new ClawHubService();
+    }
+
+    return this.clawHubService;
+  }
+
+  // info 从 ClawHub 安装：统一走 ClawHubService 的 inspect/脚本/完整性门禁
   private async installFromClawhub(slug: string, approveScripts: boolean): Promise<InstalledSkill> {
-    const folderName = sanitizeFolderName(slug);
-    const destPath = getSkillPath(folderName);
+    // info 规范化并校验 slug，非法标识直接拒绝且不触发安装服务
+    const normalizedSlug = slug?.trim() ?? '';
+    if (!isSafeClawhubSlug(normalizedSlug)) {
+      throw new Error(`非法技能标识，已拒绝安装：${slug ?? ''}`);
+    }
 
-    // info 检查是否已安装
+    // info 已安装判断与 ClawHubService 落盘目录保持一致
+    const destPath = getSkillPath(normalizedSlug);
     if (fs.existsSync(destPath)) {
-      throw new Error(`Skill already installed: ${slug}`);
+      throw new Error(`Skill already installed: ${normalizedSlug}`);
     }
 
-    // info 通过 clawhub CLI 安装
-    try {
-      const { execSync } = await import('node:child_process');
-      execSync(`clawhub install "${slug}"`, {
-        cwd: getSkillStorageDir(),
-        stdio: 'pipe',
-        timeout: 120_000,
-      });
-    } catch {
-      // info CLI 失败回退到 git clone
-      const repoUrl = `https://github.com/${slug}.git`;
-      await this.installer.gitClone(repoUrl, destPath);
-    }
+    // info 交由带门禁的服务安装，门禁或安装错误原样向上抛出
+    await this.getClawHubService().install({ slug: normalizedSlug, approveScripts });
 
-    // info 落盘后注册前做脚本门禁，拒绝时清理刚下载的目录，避免留下不可用半成品
-    try {
-      await this.assertSkillPackageSafe(destPath, approveScripts);
-    } catch (error) {
-      await fs.promises.rm(destPath, { recursive: true, force: true }).catch(() => undefined);
-      throw error;
-    }
-    return this.registerSkillFromDir(destPath, 'clawhub', slug, folderName);
+    // info 安装落盘后按原有语义注册到技能库
+    return this.registerSkillFromDir(destPath, 'clawhub', normalizedSlug);
   }
 
   // info 从 claude-plugins.dev 安装
