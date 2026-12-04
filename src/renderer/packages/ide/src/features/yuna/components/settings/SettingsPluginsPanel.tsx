@@ -5,7 +5,12 @@ import { useI18n } from '../../i18n';
 import { marketplaceSourceKindI18nKey, pluginSourceKindI18nKey } from '../../utils/pluginSourceKind';
 import { VoidSelect } from '../common/VoidSelect';
 import { settingsOverlayConfirm } from './SettingsOverlayShells';
-import { PluginUpgradePreviewModal, type PluginUpgradePreviewRow } from './PluginUpgradePreviewModal';
+import {
+	PluginUpgradePreviewModal,
+	isBlockedPreviewReason,
+	resolvePreviewRowReason,
+	type PluginUpgradePreviewRow,
+} from './PluginUpgradePreviewModal';
 import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
 import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
 import { usePluginInstallJob } from './plugins/usePluginInstallJob';
@@ -471,6 +476,11 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	const handleConfirmUpgrade = useCallback(async () => {
 		const pending = upgradePreview;
 		if (!shell || !pending) {
+			return;
+		}
+		// info 降级/非法版本不得执行真实升级（按钮已禁用，此处兜底防绕过）
+		if (pending.rows.some((row) => isBlockedPreviewReason(resolvePreviewRowReason(row)))) {
+			setToastText('error', t('settings.plugins.upgradeBlockedHint'));
 			return;
 		}
 		setUpgradeBusy(true);

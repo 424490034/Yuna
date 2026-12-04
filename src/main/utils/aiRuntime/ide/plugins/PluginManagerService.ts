@@ -989,11 +989,17 @@ export async function previewPluginUpgrade(params: {
     return catalog;
   }
   const installed = await scanInstalledPlugins(params.yunaWinId);
+  // info 预览与自动更新共用市场来源信任判定，未受信任来源在行上给出稳定原因
+  const marketplaceEntry = loadKnownMarketplaces()[params.marketplaceName];
+  const trustedSource = marketplaceEntry
+    ? evaluateMarketplaceSourceTrust({ registered: true, source: marketplaceEntry.source }).trusted
+    : false;
   const preview = buildUpgradePreviewRows({
     installs: installedRefsForPlugin(installed, params),
     catalogVersion: catalog.version,
     ...(params.scope ? { scope: params.scope } : {}),
     across: params.across === true,
+    trustedSource,
   });
   if (!preview.ok) {
     return preview;

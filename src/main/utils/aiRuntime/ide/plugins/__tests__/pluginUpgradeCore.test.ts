@@ -9,6 +9,7 @@ import {
   buildUpgradePreviewRows,
   classifyVersionChange,
   decidePluginAutoUpdate,
+  resolveUpgradePreviewReason,
   resolveUpgradeScopes,
 } from '../pluginUpgradeCore';
 
@@ -197,7 +198,7 @@ describe('buildUpgradePreviewRows 升级预览', () => {
       }),
     ).toEqual({
       ok: true,
-      rows: [{ scope: 'user', from: '1.0.0', to: '1.1.0', change: 'upgrade' }],
+      rows: [{ scope: 'user', from: '1.0.0', to: '1.1.0', change: 'upgrade', reason: 'upgrade' }],
     });
   });
 
@@ -210,7 +211,7 @@ describe('buildUpgradePreviewRows 升级预览', () => {
       }),
     ).toEqual({
       ok: true,
-      rows: [{ scope: 'project', from: null, to: '0.0.0', change: null }],
+      rows: [{ scope: 'project', from: null, to: '0.0.0', change: null, reason: 'missing-version' }],
     });
   });
 
@@ -219,5 +220,46 @@ describe('buildUpgradePreviewRows 升级预览', () => {
       ok: false,
       error: 'plugin-not-installed',
     });
+  });
+
+  it('透传来源信任并标记未受信任的升级行', () => {
+    expect(
+      buildUpgradePreviewRows({
+        installs: [{ scope: 'user', version: '1.0.0' }],
+        catalogVersion: '2.0.0',
+        across: false,
+        trustedSource: false,
+      }),
+    ).toEqual({
+      ok: true,
+      rows: [
+        { scope: 'user', from: '1.0.0', to: '2.0.0', change: 'upgrade', reason: 'untrusted-source' },
+      ],
+    });
+  });
+});
+
+describe('resolveUpgradePreviewReason 预览原因', () => {
+  it('合法升级、同版本重装与降级', () => {
+    expect(resolveUpgradePreviewReason({ from: '1.0.0', to: '2.0.0' })).toBe('upgrade');
+    expect(resolveUpgradePreviewReason({ from: '1.0.0', to: '1.0.0' })).toBe('reinstall');
+    expect(resolveUpgradePreviewReason({ from: 'v1.0.0', to: '1.0.0' })).toBe('reinstall');
+    expect(resolveUpgradePreviewReason({ from: '2.0.0', to: '1.0.0' })).toBe('downgrade');
+  });
+
+  it('缺失版本与非法版本', () => {
+    expect(resolveUpgradePreviewReason({ from: null, to: '1.0.0' })).toBe('missing-version');
+    expect(resolveUpgradePreviewReason({ from: '1.0.0', to: '   ' })).toBe('missing-version');
+    expect(resolveUpgradePreviewReason({ from: '1.0.0', to: 'latest' })).toBe('invalid-version');
+    expect(resolveUpgradePreviewReason({ from: 'nightly', to: 'stable' })).toBe('invalid-version');
+  });
+
+  it('来源未受信任仅覆盖可升级行，降级仍优先', () => {
+    expect(resolveUpgradePreviewReason({ from: '1.0.0', to: '2.0.0', trustedSource: false })).toBe(
+      'untrusted-source',
+    );
+    expect(resolveUpgradePreviewReason({ from: '2.0.0', to: '1.0.0', trustedSource: false })).toBe(
+      'downgrade',
+    );
   });
 });

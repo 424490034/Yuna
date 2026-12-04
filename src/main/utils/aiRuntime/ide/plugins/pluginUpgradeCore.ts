@@ -12,6 +12,15 @@ export type PluginInstallScope = 'user' | 'project';
 /** 版本变更类型 */
 export type VersionChange = 'upgrade' | 'reinstall' | 'downgrade';
 
+/** 手动升级预览行的稳定原因 */
+export type UpgradePreviewReason =
+  | 'upgrade'
+  | 'reinstall'
+  | 'downgrade'
+  | 'invalid-version'
+  | 'missing-version'
+  | 'untrusted-source';
+
 /** 已安装插件引用（仅升级判定需要的字段） */
 export interface InstalledPluginRef {
   /** 安装域 */
@@ -30,6 +39,8 @@ export interface UpgradePreviewRow {
   to: string | null;
   /** 版本变更类型（任一侧未知时为 null） */
   change: VersionChange | null;
+  /** 稳定原因（供渲染层展示与禁用升级） */
+  reason: UpgradePreviewReason;
 }
 
 /** 作用域解析结果 */
@@ -124,6 +135,43 @@ export function classifyVersionChange(from: string, to: string): VersionChange {
     return 'upgrade';
   }
   return order > 0 ? 'upgrade' : order < 0 ? 'downgrade' : 'reinstall';
+}
+
+/**
+ * 解析手动升级预览行的稳定原因。
+ *
+ * 版本缺失、非法版本与降级优先判定；来源未受信任仅在不阻断版本判定的升级行上体现。
+ * 保留 change 字段的既有语义（非语义化不同标签仍为 upgrade），原因字段单独给出可操作结论。
+ * @param input 当前版本、目标版本与来源是否可信（缺省可信）
+ * @returns 稳定原因
+ */
+export function resolveUpgradePreviewReason(input: {
+  from: string | null;
+  to: string | null;
+  trustedSource?: boolean;
+}): UpgradePreviewReason {
+  const from = normalizeVersion(input.from);
+  const to = normalizeVersion(input.to);
+  if (!from || !to) {
+    return 'missing-version';
+  }
+  if (from === to) {
+    return 'reinstall';
+  }
+  const order = comparePluginVersions(from, to);
+  if (order === null) {
+    return 'invalid-version';
+  }
+  if (order < 0) {
+    return 'downgrade';
+  }
+  if (order === 0) {
+    return 'reinstall';
+  }
+  if (input.trustedSource === false) {
+    return 'untrusted-source';
+  }
+  return 'upgrade';
 }
 
 /** 自动更新跳过原因（供自动更新路径回传可读原因） */
@@ -237,6 +285,8 @@ export function buildUpgradePreviewRows(input: {
   catalogVersion: string | null;
   scope?: PluginInstallScope;
   across: boolean;
+  /** 目标市场来源是否可信（缺省可信） */
+  trustedSource?: boolean;
 }): UpgradePreviewResolution {
   const resolved = resolveUpgradeScopes({
     installs: input.installs,
@@ -246,6 +296,7 @@ export function buildUpgradePreviewRows(input: {
   if (!resolved.ok) {
     return resolved;
   }
+  const trustedSource = input.trustedSource !== false;
   const rows = resolved.scopes.map((scope): UpgradePreviewRow => {
     const installed = input.installs.find((item) => item.scope === scope);
     const from = installed?.version ?? null;
@@ -255,6 +306,7 @@ export function buildUpgradePreviewRows(input: {
       from,
       to,
       change: from !== null && to !== null ? classifyVersionChange(from, to) : null,
+      reason: resolveUpgradePreviewReason({ from, to, trustedSource }),
     };
   });
   return { ok: true, rows };

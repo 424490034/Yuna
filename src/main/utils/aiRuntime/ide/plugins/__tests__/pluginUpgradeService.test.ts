@@ -119,7 +119,7 @@ describe('previewPluginUpgrade 升级预览', () => {
     });
     expect(preview).toEqual({
       ok: true,
-      rows: [{ scope: 'user', from: '1.0.0', to: '2.0.0', change: 'upgrade' }],
+      rows: [{ scope: 'user', from: '1.0.0', to: '2.0.0', change: 'upgrade', reason: 'upgrade' }],
     });
     // info 预览不得改动安装目录
     await expect(readMeta(installed.installDir ?? '')).resolves.toMatchObject({ version: '1.0.0' });
@@ -144,7 +144,7 @@ describe('previewPluginUpgrade 升级预览', () => {
     });
     expect(preview).toEqual({
       ok: true,
-      rows: [{ scope: 'user', from: '0.0.0', to: '0.0.0', change: 'reinstall' }],
+      rows: [{ scope: 'user', from: '0.0.0', to: '0.0.0', change: 'reinstall', reason: 'reinstall' }],
     });
   });
 
@@ -201,6 +201,63 @@ describe('previewPluginUpgrade 升级预览', () => {
     await expect(
       previewPluginUpgrade({ marketplaceName: 'upgrade-mkt', pluginName: 'demo', scope: 'project' }),
     ).resolves.toEqual({ ok: false, error: 'scope-not-installed' });
+  });
+
+  it('目录版本低于已安装版本时回传降级原因', async () => {
+    const userRoot = await createTempDir('yuna-upgrade-user-');
+    await createMarketplace('1.0.0');
+    setUserPluginsRoot(userRoot);
+    const installed = await installFromMarketplace({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    expect(installed.ok).toBe(true);
+    // info 模拟已安装更高版本：降级应由预览原因显式标记
+    await fs.writeFile(
+      path.join(installed.installDir ?? '', '.yuna-plugin.json'),
+      JSON.stringify({ pluginName: 'demo', marketplaceName: 'upgrade-mkt', version: '2.0.0' }),
+      'utf-8',
+    );
+
+    const preview = await previewPluginUpgrade({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+    });
+    expect(preview).toEqual({
+      ok: true,
+      rows: [{ scope: 'user', from: '2.0.0', to: '1.0.0', change: 'downgrade', reason: 'downgrade' }],
+    });
+  });
+
+  it('非语义化版本保留 upgrade 变更但原因标记为非法版本', async () => {
+    const userRoot = await createTempDir('yuna-upgrade-user-');
+    await createMarketplace('2.0.0');
+    setUserPluginsRoot(userRoot);
+    const installed = await installFromMarketplace({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    expect(installed.ok).toBe(true);
+    await fs.writeFile(
+      path.join(installed.installDir ?? '', '.yuna-plugin.json'),
+      JSON.stringify({ pluginName: 'demo', marketplaceName: 'upgrade-mkt', version: 'latest' }),
+      'utf-8',
+    );
+
+    const preview = await previewPluginUpgrade({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+    });
+    expect(preview).toEqual({
+      ok: true,
+      rows: [{ scope: 'user', from: 'latest', to: '2.0.0', change: 'upgrade', reason: 'invalid-version' }],
+    });
   });
 });
 
@@ -261,7 +318,7 @@ describe('upgradeMarketplacePlugin 真实升级', () => {
     });
     expect(preview).toEqual({
       ok: true,
-      rows: [{ scope: 'user', from: '1.0.0', to: '2.0.0', change: 'upgrade' }],
+      rows: [{ scope: 'user', from: '1.0.0', to: '2.0.0', change: 'upgrade', reason: 'upgrade' }],
     });
 
     const upgraded = await upgradeMarketplacePlugin({
