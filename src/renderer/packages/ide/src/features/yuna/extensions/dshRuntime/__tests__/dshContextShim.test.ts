@@ -72,6 +72,46 @@ describe('ctx.slots 桥', () => {
     expect(get('sidebarRight')).toBeTruthy();
   });
 
+  it('provide → get 回路：插件自提供服务经 ctx.get 可取回（cordis 语义）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const provide = bundle.ctx.provide as (name: string, value: unknown) => void;
+    const get = bundle.ctx.get as (name: string) => unknown;
+    const service = { hello: () => 'pet' };
+    provide('petApi7340', service);
+    expect(get('petApi7340')).toBe(service);
+  });
+
+  it("get('locale') 返回 ctx.locale 同一服务实例", () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    const viaGet = get('locale') as { register: unknown; bind: unknown };
+    expect(viaGet).toBe(bundle.ctx.locale);
+  });
+
+  it('remoteAccess.whenAccess 立即执行回调（宿主恒服务所有命名空间）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const remoteAccess = bundle.ctx.remoteAccess as {
+      whenAccess: (name: string, cb: () => unknown) => void;
+    };
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    let called = false;
+    remoteAccess.whenAccess('settings/describe', () => {
+      called = true;
+      // info 回调内注册槽位应即时生效（与 slots.inject 同口径）
+      slots.register({ name: 'sidebar.right.pane.tab', key: 'wb-settings' }, () => null);
+    });
+    expect(called).toBe(true);
+    expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(1);
+    // info generator 回调逐条驱动到完成
+    let steps = 0;
+    remoteAccess.whenAccess('settings/describe', function* () {
+      steps += 1;
+      yield;
+      steps += 1;
+    });
+    expect(steps).toBe(2);
+  });
+
   it('main/panellist 收编：panellist 不作面板注册，后到时补挂 rail 入口 meta', () => {
     const bundle = createDshPluginContext('user:p1');
     const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
@@ -158,8 +198,9 @@ describe('ctx.effect / provide / get 桥', () => {
     const get = bundle.ctx.get as (name: string) => unknown;
     expect(get('commandUi')).toBeTruthy();
     expect(get('sessions')).toBeUndefined();
+    // info 插件自提供服务回查（cordis 语义：provide 后 get 可取回）
     (bundle.ctx.provide as (name: string, value: unknown) => void)('petApi', { v: 1 });
-    expect(get('petApi')).toBeUndefined();
+    expect(get('petApi')).toEqual({ v: 1 });
   });
 });
 

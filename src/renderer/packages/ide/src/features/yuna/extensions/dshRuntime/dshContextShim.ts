@@ -74,6 +74,25 @@ export interface DshPluginContextBundle {
 const LOCALE_FALLBACK_ORDER = ['zh', 'en'] as const;
 
 /**
+ * 执行访问回调（普通函数直调；generator 逐条驱动到完成）
+ *
+ * @param callback 访问回调
+ */
+function runAccessCallback(callback: unknown): void {
+  if (typeof callback !== 'function') {
+    return;
+  }
+  const started = (callback as () => unknown)();
+  if (started && typeof (started as { next?: unknown }).next === 'function') {
+    const iterator = started as { next: () => { done?: boolean } };
+    let step = iterator.next();
+    while (!step.done) {
+      step = iterator.next();
+    }
+  }
+}
+
+/**
  * 创建 dsh 插件 ctx（一次激活一个实例）
  *
  * @param pluginId 插件 id（注册表归属键）
@@ -224,17 +243,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       // info DSH inject 语义为「宿主声明该槽位后回调」；回调可为 generator（yield 逐条注册），
       //      宿主侧无声明步骤：普通回调直接执行，generator 驱动到完成
       inject: (name: string, callback: unknown): void => {
-        if (typeof callback !== 'function') {
-          return;
-        }
-        const started = (callback as () => unknown)();
-        if (started && typeof (started as { next?: unknown }).next === 'function') {
-          const iterator = started as { next: () => { done?: boolean } };
-          let step = iterator.next();
-          while (!step.done) {
-            step = iterator.next();
-          }
-        }
+        runAccessCallback(callback);
       },
       register: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
         const slotName = typeof descriptor?.name === 'string' ? descriptor.name : '';
@@ -334,12 +343,20 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       return track(typeof dispose === 'function' ? (dispose as () => void) : () => undefined);
     },
     provide: (name: string, value: unknown): void => {
-      // info 宿主不消费插件 provide 的服务；登记仅为兼容 cordis 语义
+      // info 宿主不消费插件 provide 的服务；登记供插件自身 provide → get 回路与调试可见
       providedServices.set(name, value);
     },
     get: (name: string): unknown => {
       if (name === 'commandUi') {
         return commandUi;
+      }
+      // info locale 与 ctx.locale 同一实例（官方 dsh-client-locale 语义）
+      if (name === 'locale') {
+        return ctx.locale;
+      }
+      // info 插件自提供服务回查（cordis 语义：provide 后 get 可取回）
+      if (providedServices.has(name)) {
+        return providedServices.get(name);
       }
       if (name === 'sidebarRightTabs') {
         // info DSH 右侧栏 tab 注册表最小实现：登记标题供槽位 meta 消费，面板渲染走宿主 Outlet
@@ -379,6 +396,13 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       },
     },
     commandUi,
+    // info remoteAccess.whenAccess（官方 api-remotes 面）：官方语义为「Host 服务该命名空间期间
+    //      生效」；本宿主恒服务所有命名空间，按 slots.inject 同口径立即执行
+    remoteAccess: {
+      whenAccess: (name: string, callback: unknown): void => {
+        runAccessCallback(callback);
+      },
+    },
     connection: {},
     logger: {
       warn: (...parts: unknown[]): void => console.warn(...parts),
