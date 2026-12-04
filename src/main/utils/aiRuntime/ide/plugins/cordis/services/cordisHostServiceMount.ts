@@ -564,8 +564,8 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   const postRows: CordisBundlePatchRow[] = [
     // info 插件 Web 服务器：官方 web bundle 层的行；host 127.0.0.1 / port 0 系统分配
     { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
-    // info 代理默认模型：宿主中性默认值（宿主模型体系深度接线为后续技术债）
-    { id: 'agent-default-model', name: '@deepseek-ai/dsh-agent-default-model', config: { provider: 'deepseek', model: 'deepseek-chat' } },
+    // info 代理默认模型：官方 base 行承载（loader 挂载带 activation record，saveSelection 可持久化；
+    //      IDE 默认模型由 cordisLlmPiAiBridge 投影写入）
     // info MCP 服务器管理器：官方 web 层带 inject [credentials]；依赖缺席时行保持等待（不挂住装载队列）
     { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
   ];

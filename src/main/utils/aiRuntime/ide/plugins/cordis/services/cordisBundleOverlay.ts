@@ -55,7 +55,6 @@ function buildHostOverlay(): CordisBundleOverlay {
     'skill-filesystem': { disabled: true },
     'tool-skill': { disabled: true },
     'commands': { disabled: true },
-    'agent-default-model': { disabled: true },
     'config-editor': { disabled: true },
     // ── 2. IDE 特有配置覆盖 ──
     'system-prompt': {

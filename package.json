@@ -375,6 +375,7 @@
     "@deepseek-ai/dsh-lazy-require": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-linear": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-llm-retry": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-mcp-client": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-mcp-manager": "0.2.3-alpha.3",
