@@ -71,6 +71,8 @@ export interface CollabRoomRecord {
   relay?: CollabRelayClient;
   /** 已启用的 relay 配置（换房重建连接用，不对外展示） */
   relayConfig?: { url: string; token?: string };
+  /** 期望写令牌（仅内存持有，用于校验 guest write-token，绝不落盘或日志） */
+  writeToken?: string;
 }
 
 /** 房间公共视图（不含口令与密钥） */

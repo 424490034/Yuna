@@ -57,6 +57,8 @@ export interface IdeCollabRpcReq {
   relayUrl?: string;
   /** relay 令牌 */
   relayToken?: string;
+  /** 期望写令牌（仅内存持有，不落盘） */
+  writeToken?: string;
 }
 
 /** relay 状态响应 */
@@ -162,6 +164,7 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           ...(readScope(body) ? { scope: readScope(body) } : {}),
           ...(readText(body, 'relayUrl') ? { relayUrl: readText(body, 'relayUrl') } : {}),
           ...(readText(body, 'relayToken') ? { relayToken: readText(body, 'relayToken') } : {}),
+          ...(readText(body, 'writeToken') ? { writeToken: readText(body, 'writeToken') } : {}),
         });
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };

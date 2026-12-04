@@ -462,6 +462,11 @@ export class CollabRelayClient {
     return sent;
   }
 
+  /** 撤销传输层已登记的入站追问（宿主业务拒绝时回滚，允许重试同一标识） */
+  forgetInboundFollowUp(followUpId: string): void {
+    this.inboundV3State.forgetFollowUp(followUpId);
+  }
+
   /** 发送 JSON 消息；未连接时返回 false */
   send(value: unknown): boolean {
     if (this.currentStatus !== 'connected' || !this.socket) {

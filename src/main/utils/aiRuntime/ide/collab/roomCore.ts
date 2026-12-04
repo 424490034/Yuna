@@ -37,6 +37,8 @@ export interface CreateRoomInput {
   now?: number;
   /** 口令材料（换房复用） */
   secrets?: CollabRoomSecrets;
+  /** 期望写令牌（仅内存持有） */
+  writeToken?: string;
 }
 
 /** 创建房间记录 */
@@ -52,6 +54,7 @@ export function createRoomRecord(input: CreateRoomInput): CollabRoomRecord {
     updatedAt: now,
     lastHostSeenAt: now,
     ...(input.secrets ? { secrets: input.secrets } : {}),
+    ...(input.writeToken ? { writeToken: input.writeToken } : {}),
     log: createOpLog(),
     snapshotDigest: entriesDigest([]),
     entries: [],
@@ -148,6 +151,7 @@ export function switchRoomRecord(
     scope: input.scope ?? room.scope,
     readOnly: input.readOnly ?? room.readOnly,
     ...(room.secrets ? { secrets: room.secrets } : {}),
+    ...(room.writeToken ? { writeToken: room.writeToken } : {}),
     now: input.now,
   });
   return collabOk(next);
