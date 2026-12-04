@@ -592,7 +592,11 @@ function ActivityLine({
 		openHintRaw === 'agent.activity.readOpenEditor'
 			? 'Open in editor and highlight this range'
 			: openHintRaw;
-	const hasResultCard = Boolean(seg.resultLines && seg.resultLines.length > 0 && seg.resultKind);
+	const hasResultCard = Boolean(
+		seg.resultLines &&
+			seg.resultKind &&
+			(seg.resultLines.length > 0 || seg.resultKind === 'search'),
+	);
 	const hasExpandableBody = Boolean(seg.detail || hasResultCard);
 	const shouldHideWorkingTextCluster =
 		hidePendingTextCluster && showAgentWorking && !hasExpandableBody;
