@@ -6792,4 +6792,12 @@ export const messagesEn: Record<string, string> = {
   'sideConversation.editResendCancel': 'Cancel edit',
   'sideConversation.sideSendFailed': 'Send failed, please retry',
   'sideConversation.unnamedTab': 'Side conversation',
+
+  // Chat code block and table
+  'agent.codeBlock.copy': 'Copy code',
+  'agent.codeBlock.copied': 'Copied',
+  'agent.codeBlock.copyFailed': 'Copy failed',
+  'agent.codeBlock.languageLabel': 'Code language',
+  'agent.codeBlock.genericLanguage': 'Code',
+  'agent.codeBlock.tableScrollHint': 'Table can scroll horizontally',
 };

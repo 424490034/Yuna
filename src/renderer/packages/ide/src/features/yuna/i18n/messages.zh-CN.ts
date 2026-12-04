@@ -6695,4 +6695,12 @@ export const messagesZhCN: Record<string, string> = {
   'sideConversation.editResendCancel': '取消编辑',
   'sideConversation.sideSendFailed': '发送失败，请重试',
   'sideConversation.unnamedTab': '侧边对话',
+
+  // 会话代码块与表格
+  'agent.codeBlock.copy': '复制代码',
+  'agent.codeBlock.copied': '已复制',
+  'agent.codeBlock.copyFailed': '复制失败',
+  'agent.codeBlock.languageLabel': '代码语言',
+  'agent.codeBlock.genericLanguage': '代码',
+  'agent.codeBlock.tableScrollHint': '表格可横向滚动',
 };

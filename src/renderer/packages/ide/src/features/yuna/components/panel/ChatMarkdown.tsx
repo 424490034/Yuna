@@ -32,6 +32,7 @@ import { XdevToolCallCard } from './XdevToolCallCard';
 import { extractXdevDispatch, deriveXdevFromCall } from '../../../../types/xdevDispatch';
 import { AgentDiffCard } from './AgentDiffCard';
 import { AgentStreamingFenceCard } from './AgentStreamingFenceCard';
+import { ChatCodeFence } from './ChatCodeFence';
 import { WidgetBlock } from './WidgetBlock';
 import { WidgetStreamingBlock } from './WidgetStreamingBlock';
 import { isDynamicUiFenceLanguage, DYNAMIC_UI_FENCE_LANGUAGE } from './widgetBlockUtils';
@@ -189,13 +190,15 @@ type ShikiCodeFenceProps = {
 	preProps: Omit<ComponentProps<'pre'>, 'children'>;
 	/** 内层 code className */
 	codeClassName?: string;
+	/** 用代码块头部包裹 pre 节点 */
+	frame: (pre: ReactNode) => ReactNode;
 };
 
 /**
  * 大代码块 Shiki 高亮：高亮在大代码块稳定后经 worker 计算，
  * 计算期间与失败降级时都保持现有纯文本渲染，避免空白或闪烁。
  */
-function ShikiCodeFence({ code, lang, preProps, codeClassName }: ShikiCodeFenceProps) {
+function ShikiCodeFence({ code, lang, preProps, codeClassName, frame }: ShikiCodeFenceProps) {
 	const colorScheme = useDomColorScheme();
 	const [html, setHtml] = useState<string | null>(null);
 	const timerRef = useRef<number | null>(null);
@@ -227,7 +230,7 @@ function ShikiCodeFence({ code, lang, preProps, codeClassName }: ShikiCodeFenceP
 		};
 	}, [code, lang, colorScheme]);
 
-	return (
+	return frame(
 		<pre {...preProps}>
 			{html ? (
 				<code className={codeClassName} dangerouslySetInnerHTML={{ __html: html }} />
@@ -273,6 +276,29 @@ function MarkdownAnchor({ node: _node, href, children, ...props }: MarkdownAncho
 	);
 }
 
+/** markdown 表格属性（node 由 react-markdown 注入，不透传） */
+type MarkdownTableProps = ComponentProps<'table'> & { node?: unknown };
+
+/**
+ * markdown 表格容器：窄宽度下横向滚动，避免列内容挤压正文。
+ * @param props 表格属性
+ * @returns 带横向滚动区的表格
+ */
+function MarkdownTable({ node: _node, children, ...props }: MarkdownTableProps) {
+	const { t } = useI18n();
+	return (
+		<div
+			className="ref-md-table-scroll"
+			role="region"
+			tabIndex={0}
+			aria-label={t('agent.codeBlock.tableScrollHint')}
+			title={t('agent.codeBlock.tableScrollHint')}
+		>
+			<table {...props}>{children}</table>
+		</div>
+	);
+}
+
 const markdownComponents: MarkdownComponents = {
 	a: MarkdownAnchor,
 	ul: ({ children, ...props }) => {
@@ -296,6 +322,7 @@ const markdownComponents: MarkdownComponents = {
 		return <li {...props}>{children}</li>;
 	},
 	hr: ({ ...props }) => <hr {...props} className="ref-md-hr" />,
+	table: MarkdownTable,
 	pre: ({ children, node: _node, ...props }) => {
 		const codeEl = Children.toArray(children).find(isMarkdownCodeElement);
 		const text = codeEl ? flattenCodeText(codeEl.props.children) : '';
@@ -303,39 +330,54 @@ const markdownComponents: MarkdownComponents = {
 		if (codeEl && isDynamicUiFenceLanguage(codeEl.props.className)) {
 			return <DynamicUiFenceSlot content={text} />;
 		}
+		// 围栏语言标识：无 code 元素或缺少 className 时为空，由代码块头部回退通用标签
+		const fenceLang = codeEl ? extractFenceLanguage(codeEl.props.className) : '';
 		// info 围栏代码块 URL 互链：http(s) URL 渲染为整段锚点，长 URL 软换行后
 		// 各视觉片段同属一个锚点（配合 .ref-md-root pre code a 的 anywhere 断行）
 		const parts = text.includes('://') ? splitCodeTextByUrlParts(text) : null;
-		if (!codeEl || !parts) {
+		if (!codeEl) {
+			return <pre {...props}>{children}</pre>;
+		}
+		if (!parts) {
 			// info 大代码块 Shiki 高亮下沉 worker：仅带语言标识且超过阈值时接管，
 			// info 其余围栏（小片段 / 含 URL 互链）保持原有纯文本渲染路径不变
-			const fenceLang = codeEl ? extractFenceLanguage(codeEl.props.className) : '';
-			if (codeEl && fenceLang && text.length >= MARKDOWN_SHIKI_MIN_CHARS) {
+			if (fenceLang && text.length >= MARKDOWN_SHIKI_MIN_CHARS) {
 				return (
 					<ShikiCodeFence
 						code={text}
 						lang={fenceLang}
 						preProps={props}
 						codeClassName={codeEl.props.className}
+						frame={(preNode) => (
+							<ChatCodeFence lang={fenceLang} code={text}>
+								{preNode}
+							</ChatCodeFence>
+						)}
 					/>
 				);
 			}
-			return <pre {...props}>{children}</pre>;
+			return (
+				<ChatCodeFence lang={fenceLang} code={text}>
+					<pre {...props}>{children}</pre>
+				</ChatCodeFence>
+			);
 		}
 		return (
-			<pre {...props}>
-				<code className={codeEl.props.className}>
-					{parts.map((part, i) =>
-						part.kind === 'url' ? (
-							<a key={`u-${i}`} href={part.url} target="_blank" rel="noreferrer">
-								{part.raw}
-							</a>
-						) : (
-							<Fragment key={`t-${i}`}>{part.text}</Fragment>
-						)
-					)}
-				</code>
-			</pre>
+			<ChatCodeFence lang={fenceLang} code={text}>
+				<pre {...props}>
+					<code className={codeEl.props.className}>
+						{parts.map((part, i) =>
+							part.kind === 'url' ? (
+								<a key={`u-${i}`} href={part.url} target="_blank" rel="noreferrer">
+									{part.raw}
+								</a>
+							) : (
+								<Fragment key={`t-${i}`}>{part.text}</Fragment>
+							)
+						)}
+					</code>
+				</pre>
+			</ChatCodeFence>
 		);
 	},
 };
