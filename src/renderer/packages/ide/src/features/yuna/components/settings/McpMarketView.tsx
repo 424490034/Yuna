@@ -9,6 +9,7 @@ import { useI18n } from '../../i18n';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './market/MarketGridCard';
 import type { MarketChipOption } from './market/MarketGridCard';
 import { MarketFeaturedSection } from './market/MarketFeaturedSection';
+import { McpMarketInstallConfirm } from './market/McpMarketInstallConfirm';
 
 /** npm MCP 包搜索结果条目（与宿主 McpNpmSearch 返回形状一致） */
 interface NpmPackageItem {
@@ -72,6 +73,8 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 	const [installing, setInstalling] = useState<NpmPackageItem | null>(null);
 	// info 最近一次安装失败反馈（含重试所需包信息）
 	const [installFailure, setInstallFailure] = useState<McpInstallFailure | null>(null);
+	// info 待确认安装的包（非空即弹出确认框；确认前不发起任何请求）
+	const [pendingInstall, setPendingInstall] = useState<NpmPackageItem | null>(null);
 	// info 最近一次安装成功的包名（成功反馈）
 	const [lastInstalledName, setLastInstalledName] = useState<string | null>(null);
 	// info 本次会话内已安装包名（父级刷新前先本地去重，避免成功后重复点击）
@@ -130,10 +133,10 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 		return () => clearTimeout(timer);
 	}, [keyword]);
 
-	// info 安装包（走宿主 add-server 直装，成功后回调父级刷新列表）
+	// info 安装包（走宿主 add-server 直装，成功后回调父级刷新列表）；返回是否安装成功
 	const installPackage = useCallback(
-		async (pkg: NpmPackageItem) => {
-			if (!shell || installingRef.current) return;
+		async (pkg: NpmPackageItem): Promise<boolean> => {
+			if (!shell || installingRef.current) return false;
 			installingRef.current = true;
 			setInstalling(pkg);
 			setInstallFailure(null);
@@ -145,7 +148,7 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 				})) as { ok?: boolean; error?: string };
 				if (!result?.ok) {
 					setInstallFailure({ pkg, message: result?.error || t('mcp.market.installFailed') });
-					return;
+					return false;
 				}
 				// info 本地先登记已装，父级刷新生效前先阻断重复安装
 				setLocallyInstalledNames((prev) =>
@@ -153,11 +156,13 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 				);
 				setLastInstalledName(pkg.name);
 				onInstalled();
+				return true;
 			} catch (err) {
 				setInstallFailure({
 					pkg,
 					message: err instanceof Error ? err.message : t('mcp.market.installFailed'),
 				});
+				return false;
 			} finally {
 				installingRef.current = false;
 				setInstalling(null);
@@ -166,12 +171,40 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 		[shell, t, onInstalled],
 	);
 
-	// info 安装失败重试：复用失败包信息重新发起
+	// info 点击安装：先打开确认框（shell 不可用时降级提示，不进入确认也不发请求）
+	const requestInstall = useCallback(
+		(pkg: NpmPackageItem) => {
+			if (!shell) {
+				setError(t('mcp.market.unavailable'));
+				return;
+			}
+			if (installingRef.current) return;
+			setPendingInstall(pkg);
+		},
+		[shell, t],
+	);
+
+	// info 确认安装：显式确认后才调用安装；安装中重复确认直接忽略（单飞守卫在 installPackage 内）
+	const confirmInstall = useCallback(async () => {
+		const pkg = pendingInstall;
+		if (!pkg || installingRef.current) return;
+		await installPackage(pkg);
+		// info 成功/失败均关闭确认框；失败原因保留在页内错误横幅并可重试
+		setPendingInstall(null);
+	}, [pendingInstall, installPackage]);
+
+	// info 取消安装：不发起任何请求，安装进行中不允许取消
+	const cancelInstall = useCallback(() => {
+		if (installingRef.current) return;
+		setPendingInstall(null);
+	}, []);
+
+	// info 安装失败重试：重新走显式确认，确认后才再次请求
 	const retryInstall = useCallback(() => {
 		if (installFailure) {
-			void installPackage(installFailure.pkg);
+			requestInstall(installFailure.pkg);
 		}
-	}, [installFailure, installPackage]);
+	}, [installFailure, requestInstall]);
 
 	// info chips 选项：全部 / 已安装 + npm scope 快捷标签
 	const chipOptions = useMemo<MarketChipOption[]>(
@@ -220,9 +253,14 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 				</div>
 			) : null}
 			{lastInstalledName ? (
-				<p className="ref-mcp-market-success" role="status">
-					{t('mcp.market.installSuccess', { name: lastInstalledName })}
-				</p>
+				<div className="ref-mcp-market-success" role="status">
+					<span>{t('mcp.market.installSuccess', { name: lastInstalledName })}</span>
+					<span className="ref-mcp-market-success-scope">
+						{t('mcp.market.installSuccessScope', {
+							scope: t('mcp.market.installConfirm.scopeUser'),
+						})}
+					</span>
+				</div>
 			) : null}
 			{installFailure ? (
 				<div className="ref-market-error-banner" role="alert">
@@ -268,7 +306,7 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 												className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
 												disabled={installed || installing !== null}
 												aria-busy={installingThis}
-												onClick={() => void installPackage(pkg)}
+												onClick={() => requestInstall(pkg)}
 											>
 												{installed
 													? t('mcp.market.installed')
@@ -286,6 +324,13 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 					)}
 				</>
 			)}
+			{/* info 安装确认框：展示包名/完整包/命令/scope，显式确认后才发起安装 */}
+			<McpMarketInstallConfirm
+				target={pendingInstall}
+				installing={installing !== null}
+				onConfirm={() => void confirmInstall()}
+				onCancel={cancelInstall}
+			/>
 		</div>
 	);
 }
