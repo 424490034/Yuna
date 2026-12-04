@@ -6474,6 +6474,37 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   box-sizing: border-box;
 }
 
+.ref-sub-agent-task-card-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ref-sub-agent-task-tally {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 2px;
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs, 11px);
+  line-height: 1.35;
+}
+
+.ref-sub-agent-task-tally-summary {
+  color: var(--void-fg-2);
+}
+
+.ref-sub-agent-task-tally-failed {
+  color: var(--void-status-danger);
+}
+
+.ref-sub-agent-task-tally-running {
+  color: var(--void-accent);
+}
+
 .ref-sub-agent-task-card-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

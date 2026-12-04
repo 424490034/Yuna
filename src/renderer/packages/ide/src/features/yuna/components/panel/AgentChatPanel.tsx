@@ -70,6 +70,8 @@ import { normalizeToolApprovalIdleTimeoutMs } from '../../utils/toolApprovalInte
 import { CfgApprovalCard, type CfgApprovalDecision, type CfgApprovalPayload } from './CfgApprovalCard';
 // info 只读会话徽标（只读聚焦会话子任务标识；子任务卡与右侧栏共用）
 import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
+// info 子代理卡片组完成度摘要（总数 + 完成比例 + 运行中/失败计数）
+import { SubAgentTaskTally } from './SubAgentTaskTally';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
 import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
@@ -877,31 +879,34 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		if (agents.length === 0) {
 			return null;
 		}
-		// info 单行卡片：状态徽章 + 只读徽章 + 标题（弹性占满，单行省略号）+ 耗时
+		// info 卡片组：顶部完成度摘要 + 单行卡片（状态徽章 + 只读徽章 + 标题 + 耗时）
 		const renderGrid = (gridAgents: typeof agents) => (
-			<div className="ref-sub-agent-task-card-grid">
-				{gridAgents.map((agent) => {
-					const selected = agentSession?.selectedAgentId === agent.id;
-					// info 点击卡片时以同组 agent id 作为详情导航作用域，避免详情覆盖整会话所有轮次子任务
-					return (
-						<button
-							key={agent.id}
-							type="button"
-							className={`ref-sub-agent-task-card ref-sub-agent-task-card--${agent.status}${selected ? ' is-selected' : ''}`}
-							aria-pressed={selected}
-							onClick={() => onSelectAgentSession(agent.id, gridAgents.map((item) => item.id))}
-						>
-							<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
-								{agentStatusLabel(t, agent.status)}
-							</span>
-							{agent.readOnly ? <AgentReadOnlyBadge label={t('agent.session.readOnly')} /> : null}
-							<span className="ref-sub-agent-task-card-title">{agent.title}</span>
-							<span className="ref-sub-agent-task-card-elapsed">
-								{formatTaskElapsed(agent.startedAt, agent.closedAt)}
-							</span>
-						</button>
-					);
-				})}
+			<div className="ref-sub-agent-task-card-group">
+				<SubAgentTaskTally agents={gridAgents} t={t} />
+				<div className="ref-sub-agent-task-card-grid">
+					{gridAgents.map((agent) => {
+						const selected = agentSession?.selectedAgentId === agent.id;
+						// info 点击卡片时以同组 agent id 作为详情导航作用域，避免详情覆盖整会话所有轮次子任务
+						return (
+							<button
+								key={agent.id}
+								type="button"
+								className={`ref-sub-agent-task-card ref-sub-agent-task-card--${agent.status}${selected ? ' is-selected' : ''}`}
+								aria-pressed={selected}
+								onClick={() => onSelectAgentSession(agent.id, gridAgents.map((item) => item.id))}
+							>
+								<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
+									{agentStatusLabel(t, agent.status)}
+								</span>
+								{agent.readOnly ? <AgentReadOnlyBadge label={t('agent.session.readOnly')} /> : null}
+								<span className="ref-sub-agent-task-card-title">{agent.title}</span>
+								<span className="ref-sub-agent-task-card-elapsed">
+									{formatTaskElapsed(agent.startedAt, agent.closedAt)}
+								</span>
+							</button>
+						);
+					})}
+				</div>
 			</div>
 		);
 		const latestAgents: typeof agents = [];
