@@ -104,6 +104,18 @@ export interface MemoryBackendOperationContext {
   cwd: string;
 }
 
+// info 系统提示指令输入（options 对象承载子代理深度，避免位置参数超过 3 个）
+export interface MemoryDeveloperInstructionsInput {
+  // info agent 数据目录
+  agentDir: string;
+  // info 工作区根
+  cwd: string;
+  // info 设置快照
+  settings?: Record<string, unknown>;
+  // info 子代理深度（0 或缺省为主代理；大于 0 为子代理）
+  taskDepth?: number;
+}
+
 // info 后端启动选项
 export interface MemoryBackendStartOptions {
   // info 工作区根
@@ -132,11 +144,9 @@ export interface MemoryBackend {
   readonly id: MemoryBackendId;
   // info 启动（非抛出：失败仅记录，不阻断 agent 循环）
   start(options: MemoryBackendStartOptions): void | Promise<void>;
-  // info 系统提示追加段（每次提示重建调用）
+  // info 系统提示追加段（每次提示重建调用；taskDepth 由运行时从 start 传入）
   buildDeveloperInstructions(
-    agentDir: string,
-    cwd: string,
-    settings?: Record<string, unknown>,
+    input: MemoryDeveloperInstructionsInput,
   ): Promise<string | undefined>;
   // info 清空持久化状态（/memory clear）
   clear(agentDir: string, cwd: string): Promise<void>;

@@ -16,6 +16,7 @@ import type {
   MemoryBackendSearchOptions,
   MemoryBackendSearchResult,
   MemoryBackendStatus,
+  MemoryDeveloperInstructionsInput,
 } from './memoryBackendTypes';
 
 // info bank 作用域模式
@@ -184,7 +185,8 @@ export function createMnemopiBackend(options?: {
   return {
     id: 'mnemopi',
     start: () => undefined,
-    buildDeveloperInstructions: async () => undefined,
+    // info 本后端仅有 JSON bank 数据，无指令文本可生成：保持 undefined，不伪造 MEMORY 指令
+    buildDeveloperInstructions: async (_input: MemoryDeveloperInstructionsInput) => undefined,
     clear: async (agentDir: string, cwd: string) => {
       await fs.rm(storeFile(agentDir, cwd), { force: true });
     },

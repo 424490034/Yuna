@@ -24,6 +24,9 @@ export class MemoryRuntimeCore {
   // info 设置快照（写入作用域门控数据源）
   private readonly settings?: Record<string, unknown>;
 
+  // info 子代理深度（start 注入；提示构建时转交后端）
+  private taskDepth = 0;
+
   constructor(settings?: Record<string, unknown>) {
     this.settings = settings;
     this.backend = resolveMemoryBackend(settings);
@@ -39,17 +42,23 @@ export class MemoryRuntimeCore {
     return this.backend;
   }
 
-  // info 系统提示追加段
+  // info 系统提示追加段（沿用位置参数调用；子代理深度取 start 注入值）
   buildDeveloperInstructions(
     agentDir: string,
     cwd: string,
     settings?: Record<string, unknown>,
   ): Promise<string | undefined> {
-    return this.backend.buildDeveloperInstructions(agentDir, cwd, settings);
+    return this.backend.buildDeveloperInstructions({
+      agentDir,
+      cwd,
+      ...(settings ? { settings } : {}),
+      taskDepth: this.taskDepth,
+    });
   }
 
-  // info 启动后端（有状态生命周期：注入 cwd/设置供钩子读取）
+  // info 启动后端（有状态生命周期：注入 cwd/设置/子代理深度供钩子读取）
   start(options: MemoryBackendStartOptions): void | Promise<void> {
+    this.taskDepth = options.taskDepth ?? 0;
     return this.backend.start(options);
   }
 
