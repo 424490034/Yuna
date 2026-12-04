@@ -46688,7 +46688,6 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   flex-direction: column;
   padding: 12px 8px 12px 10px;
   border: 1px solid var(--void-border-soft);
-  border-top: 0;
   border-right: 0;
   border-bottom-left-radius: var(--void-radius-md);
   background: var(--void-bg-2);
@@ -46703,7 +46702,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 .ref-md-code-line-no {
   display: block;
+  flex: none;
   min-width: 1.5em;
+  /* 折行时由脚本按逻辑行实测高度写入，未测量时恢复自然行高 */
+  height: var(--ref-md-code-line-height, auto);
 }
 
 /* 自动换行关闭：长行保持单行，由代码区横向滚动 */
