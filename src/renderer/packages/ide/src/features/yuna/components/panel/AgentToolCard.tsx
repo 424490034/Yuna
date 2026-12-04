@@ -5,6 +5,8 @@ import { resolveToolMediaPath } from '../../utils/toolMediaPreviewCore';
 import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
+import { AgentToolCardFooter } from './AgentToolCardFooter';
+import { isShellCommandTool } from '../../utils/toolCardFooter';
 
 /** 工具名 → 展示图标映射（未命中回退通用扳手图标） */
 const TOOL_ICONS: Record<string, string> = {
@@ -263,6 +265,14 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 					)}
 				</div>
 			)}
+			{/* info bash/shell 执行结果 footer：退出码/耗时/超时字段存在时渲染 */}
+			{isShellCommandTool(segment.name) ? (
+				<AgentToolCardFooter
+					exitCode={segment.exitCode}
+					durationMs={segment.durationMs}
+					timedOut={segment.timedOut}
+				/>
+			) : null}
 		</div>
 	);
 });

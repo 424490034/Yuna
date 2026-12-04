@@ -97,8 +97,40 @@ describe('内核 details 归一化', () => {
     ]);
   });
 
+  it('提取 bash 执行结果 footer（合法 exitCode=0 不得丢弃）', () => {
+    expect(normalizeToolRenderDetails({ exitCode: 0, durationMs: 1200 })).toEqual({
+      exitCode: 0,
+      durationMs: 1200,
+    });
+  });
+
+  it('兼容字符串数值、嵌套 metadata 与超时字符串布尔', () => {
+    expect(
+      normalizeToolRenderDetails({
+        meta: { exitCode: '1', durationMs: '2500' },
+        timedOut: 'false',
+      }),
+    ).toEqual({ exitCode: 1, durationMs: 2500 });
+    expect(
+      normalizeToolRenderDetails({
+        details: { wallTimeMs: 300, timed_out: 'true' },
+      }),
+    ).toEqual({ durationMs: 300, timedOut: true });
+  });
+
+  it('兼容 JSON 字符串 details 载荷', () => {
+    expect(
+      normalizeToolRenderDetails('{"exitCode":2,"durationMs":42,"timedOut":true}'),
+    ).toEqual({ exitCode: 2, durationMs: 42, timedOut: true });
+  });
+
+  it('忽略无效数值、负耗时与假超时字段', () => {
+    expect(
+      normalizeToolRenderDetails({ exitCode: 'abc', durationMs: -1, timedOut: 'no' }),
+    ).toBeNull();
+  });
+
   it('无任何可渲染字段返回 null（不补造能力）', () => {
-    expect(normalizeToolRenderDetails({ exitCode: 0 })).toBeNull();
     expect(normalizeToolRenderDetails({ access: 'invalid' })).toBeNull();
     expect(normalizeToolRenderDetails({ changes: [] })).toBeNull();
   });

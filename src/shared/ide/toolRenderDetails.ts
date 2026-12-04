@@ -37,6 +37,12 @@ export interface ToolRenderDetails {
   access?: ToolAccessLevel;
   /** bash 运行改动的文件 */
   changes?: ToolRenderChange[];
+  /** bash 执行退出码（0 为合法成功值，不得丢弃） */
+  exitCode?: number;
+  /** bash 执行耗时（毫秒） */
+  durationMs?: number;
+  /** bash 是否超时（仅 true 时记录） */
+  timedOut?: boolean;
 }
 
 /** 结果文本尾注标记前缀（HTML 注释，正文不可见） */
@@ -73,6 +79,124 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+/** 读取对象或 JSON 字符串记录（无法解析返回 undefined） */
+function asRecordOrJson(value: unknown): Record<string, unknown> | undefined {
+  const record = asRecord(value);
+  if (record) {
+    return record;
+  }
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) {
+    return undefined;
+  }
+  try {
+    return asRecord(JSON.parse(trimmed));
+  } catch {
+    return undefined;
+  }
+}
+
+/** 读取数字或可解析为数字的字符串 */
+function readNumberLike(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+/** 读取布尔或可解析为布尔的字符串（true/false/1/0） */
+function readBooleanLike(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1') {
+      return true;
+    }
+    if (normalized === 'false' || normalized === '0') {
+      return false;
+    }
+  }
+  return undefined;
+}
+
+/** 执行结果字段的嵌套容器键（兼容 details/metadata 包装） */
+const NESTED_DETAIL_KEYS = ['meta', 'metadata', 'details'] as const;
+
+/** 执行结果退出码字段别名 */
+const EXIT_CODE_KEYS = ['exitCode', 'exit_code', 'code'] as const;
+
+/** 执行结果耗时（毫秒）字段别名 */
+const DURATION_MS_KEYS = [
+  'durationMs',
+  'duration_ms',
+  'wallTimeMs',
+  'wall_time_ms',
+  'elapsedMs',
+  'elapsed_ms',
+] as const;
+
+/** 执行结果超时字段别名 */
+const TIMED_OUT_KEYS = ['timedOut', 'timed_out', 'isTimedOut', 'didTimeout'] as const;
+
+/** 汇总根记录与常见嵌套容器（字符串 JSON 也展开，去重防重复读取） */
+function collectDetailRecords(root: Record<string, unknown>): Record<string, unknown>[] {
+  const records: Record<string, unknown>[] = [root];
+  const seen = new Set<Record<string, unknown>>([root]);
+  for (const key of NESTED_DETAIL_KEYS) {
+    const nested = asRecordOrJson(root[key]);
+    if (nested && !seen.has(nested)) {
+      seen.add(nested);
+      records.push(nested);
+    }
+  }
+  return records;
+}
+
+/** 在根与嵌套容器中读取首个数字字段 */
+function readFirstNumber(
+  records: readonly Record<string, unknown>[],
+  keys: readonly string[],
+): number | undefined {
+  for (const record of records) {
+    for (const key of keys) {
+      const parsed = readNumberLike(record[key]);
+      if (parsed !== undefined) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** 在根与嵌套容器中读取首个布尔字段 */
+function readFirstBoolean(
+  records: readonly Record<string, unknown>[],
+  keys: readonly string[],
+): boolean | undefined {
+  for (const record of records) {
+    for (const key of keys) {
+      const parsed = readBooleanLike(record[key]);
+      if (parsed !== undefined) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
 }
 
 /** 判定是否合法影响等级 */
@@ -212,10 +336,12 @@ function collectCheckoutNotices(perFileResults: unknown): string[] {
  * @returns 渲染细节；无任何可渲染字段时返回 null
  */
 export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails | null {
-  const record = asRecord(details);
+  const record = asRecordOrJson(details);
   if (!record) {
     return null;
   }
+  // info 执行结果字段兼容字符串数字/布尔、嵌套 meta/metadata 与字符串 JSON 载荷
+  const records = collectDetailRecords(record);
   const notice = readTrimmedString(record.notice);
   const directCheckout = readTrimmedString(record.checkoutNotice);
   const perFileCheckout = collectCheckoutNotices(record.perFileResults);
@@ -229,6 +355,13 @@ export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails 
         .map((item) => toRenderChange(item))
         .filter((item): item is ToolRenderChange => item !== null)
     : [];
+  const exitCode = readFirstNumber(records, EXIT_CODE_KEYS);
+  const rawDurationMs = readFirstNumber(records, DURATION_MS_KEYS);
+  // info 负耗时视为脏数据丢弃；0 为合法值
+  const durationMs =
+    rawDurationMs !== undefined && rawDurationMs >= 0 ? rawDurationMs : undefined;
+  // info 超时仅在为 true 时记录，false 不产生字段
+  const timedOut = readFirstBoolean(records, TIMED_OUT_KEYS) === true;
   const normalized: ToolRenderDetails = {
     ...(notice ? { notice } : {}),
     ...(checkoutNotices.length > 0
@@ -236,6 +369,9 @@ export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails 
       : {}),
     ...(access ? { access } : {}),
     ...(changes.length > 0 ? { changes } : {}),
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(timedOut ? { timedOut: true } : {}),
   };
   return Object.keys(normalized).length > 0 ? normalized : null;
 }
