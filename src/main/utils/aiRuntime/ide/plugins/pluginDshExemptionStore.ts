@@ -82,6 +82,11 @@ export function readDshVersionExemption(pkg: string, version: string): DshVersio
   return loadAll()[exemptionKey(pkg, version)] ?? null;
 }
 
+/** 读取全部豁免记录（模型 list_version_exemptions 数据源） */
+export function listDshVersionExemptions(): Record<string, DshVersionExemptionRecord> {
+  return loadAll();
+}
+
 /** 当前豁免键集合（安装闸门放行判定用；键 = `pkg@version` 全小写） */
 export function currentDshVersionExemptionKeys(): Set<string> {
   return new Set(Object.keys(loadAll()));

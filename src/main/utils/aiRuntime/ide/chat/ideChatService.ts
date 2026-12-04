@@ -99,6 +99,8 @@ import { configureOfficialEndpoint, countTokensAsync } from './tokenizer/tokeniz
 // info 分词表启动预热纯核心（默认模型目标解析 + 短文本触发词表加载）
 import { resolveTokenizerWarmupTarget, warmupTokenizerTable } from './tokenizer/tokenizerWarmupCore';
 import { buildBlockCountMessages } from './tokenizer/anthropicCountBlockMessages';
+// info plugin_manager 模型工具配置（dsh 官方 8 action 语义；执行层动态加载插件管理服务）
+import { buildPluginManagerToolConfig } from './pluginManagerTool';
 // info 溢出错误签名归类（27 正则 + 413 no body + cause 链；DSH 侧同源复用）
 import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
 // info 线程 entries 进程缓存读取（history://current/full 数据源）
@@ -8429,6 +8431,11 @@ export async function buildIdeToolSet(
       return runDoctorTool(input, { run: (tier) => doctorService.run(tier) });
     },
   }), { loadMode: 'discoverable' });
+  // info plugin_manager 插件管理工具：dsh 官方单工具 8 action 语义（发现/启用/安装/卸载/豁免）
+  // info 变更动作走审批门控（ToolPolicySnapshot WRITE_TOOLS 登记）；执行层按需动态加载服务
+  set['plugin_manager'] = declareToolTiers(aiTool(buildPluginManagerToolConfig()), {
+    loadMode: 'essential',
+  });
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
     // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态
