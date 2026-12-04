@@ -21,19 +21,46 @@ describe('设置域即时持久化（agent）', () => {
 		const start = indexOfOrThrow("persistDomainDebounced('agent', {");
 		const end = indexOfOrThrow('const modelPickerItems');
 		const block = settingsSource.slice(start, end);
-		expect(block).toContain('capabilitySourceOverrides: next.capabilitySourceOverrides,');
+		expect(block).toContain('capabilitySourceOverrides: cleaned.capabilitySourceOverrides,');
 	});
 
 	it('即时保存 payload 携带手工技能匹配规则', () => {
 		const start = indexOfOrThrow("persistDomainDebounced('agent', {");
 		const end = indexOfOrThrow('const modelPickerItems');
 		const block = settingsSource.slice(start, end);
-		expect(block).toContain('manualSkills: next.manualSkills ?? [],');
+		expect(block).toContain('manualSkills: cleaned.manualSkills ?? [],');
+	});
+
+	it('即时保存前整包清洗数值字段', () => {
+		expect(settingsSource).toContain('const cleaned = sanitizeAgentNumericFields(next);');
+	});
+
+	it('即时保存 payload 携带 workpool/provider 并发上限', () => {
+		const start = indexOfOrThrow("persistDomainDebounced('agent', {");
+		const end = indexOfOrThrow('const modelPickerItems');
+		const block = settingsSource.slice(start, end);
+		expect(block).toContain('workpoolMaxConcurrency: cleaned.workpoolMaxConcurrency,');
+		expect(block).toContain('providerMaxConcurrency: cleaned.providerMaxConcurrency,');
+	});
+});
+
+describe('设置加载回填（agent）', () => {
+	it('加载回填对行为数值字段做整包清洗', () => {
+		expect(settingsSource).toContain('setAgentCustomization(sanitizeAgentNumericFields({');
 	});
 });
 
 describe('设置全量持久化（agent）', () => {
 	it('全量保存 payload 携带手工技能匹配规则', () => {
 		expect(persistSource).toContain('manualSkills: agentCustomization.manualSkills ?? [],');
+	});
+
+	it('全量保存前整包清洗数值字段', () => {
+		expect(persistSource).toContain('const sanitizedAgent = sanitizeAgentNumericFields(agentCustomization);');
+	});
+
+	it('全量保存 payload 携带 workpool/provider 并发上限', () => {
+		expect(persistSource).toContain('workpoolMaxConcurrency: sanitizedAgent.workpoolMaxConcurrency,');
+		expect(persistSource).toContain('providerMaxConcurrency: sanitizedAgent.providerMaxConcurrency,');
 	});
 });

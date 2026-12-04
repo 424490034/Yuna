@@ -6,6 +6,8 @@
  * `Number(raw) || fallback` 造成 NaN 静默落盘或越界值被保存。
  */
 
+import type { AgentCustomization } from '../types/agentSettingsTypes';
+
 /** 受管的行为设置数值字段键 */
 export type AgentNumericFieldKey =
 	| 'maxToolRounds'
@@ -133,4 +135,25 @@ export function sanitizeAgentNumericFieldValue(
 	}
 	const result = validateAgentNumericValue(raw, spec);
 	return result.ok ? result.value : undefined;
+}
+
+/** 受管数值字段键清单（顺序与面板展示一致，供整包清洗复用） */
+const AGENT_NUMERIC_FIELD_KEYS: readonly AgentNumericFieldKey[] = [
+	'maxToolRounds',
+	'serviceRegistryLimit',
+	'roundHardTimeoutMs',
+	'toolApprovalIdleTimeoutMs',
+	'askTimeoutSeconds',
+	'workpoolMaxConcurrency',
+	'providerMaxConcurrency',
+];
+
+/** 整包清洗行为设置数值字段：非法值归一为未设置，合法值与缺省态原样保留 */
+export function sanitizeAgentNumericFields(value: AgentCustomization): AgentCustomization {
+	// info 逐字段清洗，非法值落 undefined 交由后端默认兜底
+	const next: AgentCustomization = { ...value };
+	for (const key of AGENT_NUMERIC_FIELD_KEYS) {
+		next[key] = sanitizeAgentNumericFieldValue(value[key], AGENT_NUMERIC_FIELD_SPECS[key]);
+	}
+	return next;
 }

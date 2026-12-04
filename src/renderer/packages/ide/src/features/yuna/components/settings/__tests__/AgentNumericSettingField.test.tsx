@@ -16,6 +16,8 @@ import { AgentNumericSelectField } from '../AgentNumericSelectField';
 const serviceSpec = AGENT_NUMERIC_FIELD_SPECS.serviceRegistryLimit;
 const toolApprovalSpec = AGENT_NUMERIC_FIELD_SPECS.toolApprovalIdleTimeoutMs;
 const maxToolRoundsSpec = AGENT_NUMERIC_FIELD_SPECS.maxToolRounds;
+const workpoolSpec = AGENT_NUMERIC_FIELD_SPECS.workpoolMaxConcurrency;
+const providerSpec = AGENT_NUMERIC_FIELD_SPECS.providerMaxConcurrency;
 
 /** 渲染文本输入字段 */
 function renderInput(value: number | undefined, onCommit: jest.Mock): HTMLInputElement {
@@ -149,5 +151,45 @@ describe('AgentNumericSelectField', () => {
 		);
 		fireEvent.click(screen.getByRole('button', { name: '恢复默认值：单轮最大工具步数' }));
 		expect(onCommit).toHaveBeenCalledWith(undefined);
+	});
+
+	it('workpool 并发上限恢复默认提交 4', () => {
+		const onCommit = jest.fn();
+		render(
+			<I18nProvider>
+				<AgentNumericSelectField
+					label="workpool 并发上限"
+					spec={workpoolSpec}
+					value={8}
+					options={[
+						{ value: '4', label: '4' },
+						{ value: '8', label: '8' },
+					]}
+					onCommit={onCommit}
+				/>
+			</I18nProvider>,
+		);
+		fireEvent.click(screen.getByRole('button', { name: '恢复默认值：workpool 并发上限' }));
+		expect(onCommit).toHaveBeenCalledWith(4);
+	});
+
+	it('provider 并发上限恢复默认提交 4', () => {
+		const onCommit = jest.fn();
+		render(
+			<I18nProvider>
+				<AgentNumericSelectField
+					label="provider 并发上限"
+					spec={providerSpec}
+					value={0}
+					options={[
+						{ value: '0', label: '不限' },
+						{ value: '4', label: '4' },
+					]}
+					onCommit={onCommit}
+				/>
+			</I18nProvider>,
+		);
+		fireEvent.click(screen.getByRole('button', { name: '恢复默认值：provider 并发上限' }));
+		expect(onCommit).toHaveBeenCalledWith(4);
 	});
 });

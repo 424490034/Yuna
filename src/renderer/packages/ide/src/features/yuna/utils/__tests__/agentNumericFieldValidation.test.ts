@@ -6,9 +6,11 @@ import {
 	AGENT_NUMERIC_FIELD_SPECS,
 	resolveAgentNumericFieldValue,
 	sanitizeAgentNumericFieldValue,
+	sanitizeAgentNumericFields,
 	validateAgentNumericInput,
 	validateAgentNumericValue,
 } from '../agentNumericFieldValidation';
+import type { AgentCustomization } from '../../types/agentSettingsTypes';
 
 const serviceSpec = AGENT_NUMERIC_FIELD_SPECS.serviceRegistryLimit;
 const providerSpec = AGENT_NUMERIC_FIELD_SPECS.providerMaxConcurrency;
@@ -92,5 +94,44 @@ describe('sanitizeAgentNumericFieldValue', () => {
 	it('非法值清洗为未设置态', () => {
 		expect(sanitizeAgentNumericFieldValue(-1, serviceSpec)).toBeUndefined();
 		expect(sanitizeAgentNumericFieldValue('abc', serviceSpec)).toBeUndefined();
+	});
+});
+
+describe('sanitizeAgentNumericFields', () => {
+	it('保留合法并发上限，provider 的 0（不限）不被清洗', () => {
+		const next = sanitizeAgentNumericFields({
+			workpoolMaxConcurrency: 8,
+			providerMaxConcurrency: 0,
+		} as AgentCustomization);
+		expect(next.workpoolMaxConcurrency).toBe(8);
+		expect(next.providerMaxConcurrency).toBe(0);
+	});
+
+	it('非法值统一清洗为未设置态', () => {
+		const next = sanitizeAgentNumericFields({
+			workpoolMaxConcurrency: 0,
+			providerMaxConcurrency: 999,
+			maxToolRounds: -1,
+			roundHardTimeoutMs: 'abc',
+			toolApprovalIdleTimeoutMs: 1.5,
+			askTimeoutSeconds: 99999,
+			serviceRegistryLimit: 0,
+		} as unknown as AgentCustomization);
+		expect(next.workpoolMaxConcurrency).toBeUndefined();
+		expect(next.providerMaxConcurrency).toBeUndefined();
+		expect(next.maxToolRounds).toBeUndefined();
+		expect(next.roundHardTimeoutMs).toBeUndefined();
+		expect(next.toolApprovalIdleTimeoutMs).toBeUndefined();
+		expect(next.askTimeoutSeconds).toBeUndefined();
+		expect(next.serviceRegistryLimit).toBeUndefined();
+	});
+
+	it('旧配置仅含部分字段时保留合法值，缺失字段保持未设置', () => {
+		const next = sanitizeAgentNumericFields({
+			workpoolMaxConcurrency: 6,
+		} as AgentCustomization);
+		expect(next.workpoolMaxConcurrency).toBe(6);
+		expect(next.providerMaxConcurrency).toBeUndefined();
+		expect(next.maxToolRounds).toBeUndefined();
 	});
 });
