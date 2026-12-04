@@ -47,8 +47,18 @@ export const FORBIDDEN_ARG_FLAGS = new Set([
   '--dangerous',
 ]);
 
-// info shell 元字符（拒绝参数拼接与命令注入）
-export const SHELL_METACHARACTERS = /[\u0000-\u001f;|&`$<>]/;
+// info shell 元字符集合（拒绝参数拼接与命令注入）
+const SHELL_METACHARACTER_SET = new Set([';', '|', '&', '`', '$', '<', '>']);
+
+/** 判断字符串是否包含控制字符或 shell 元字符 */
+export function hasShellMetacharacter(value: string): boolean {
+  for (const char of value) {
+    if (char.charCodeAt(0) <= 0x1f || SHELL_METACHARACTER_SET.has(char)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // info 凭证字段（header/env 键命中即拒绝）
 export const SENSITIVE_KEY_PATTERN =

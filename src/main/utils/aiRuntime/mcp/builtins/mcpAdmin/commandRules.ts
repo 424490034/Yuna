@@ -5,7 +5,7 @@ import {
   ALLOWED_COMMANDS,
   FORBIDDEN_ARG_FLAGS,
   PACKAGE_MANAGERS,
-  SHELL_METACHARACTERS,
+  hasShellMetacharacter,
   SENSITIVE_KEY_PATTERN,
 } from './constants';
 
@@ -36,7 +36,7 @@ function isForbiddenArg(raw: string): boolean {
   ) {
     return true;
   }
-  return SHELL_METACHARACTERS.test(raw);
+  return hasShellMetacharacter(raw);
 }
 
 // info 校验 stdio 命令
