@@ -132,6 +132,8 @@ export default async function (props: Props): Promise<IdeMcpRpcResp> {
           error: info.error,
           toolCount: info.toolCount,
           tools: info.tools ?? [],
+          // info 工具调用指标可选：无调用数据时不携带，保持旧字段兼容
+          ...(info.toolMetrics ? { toolMetrics: info.toolMetrics } : {}),
         };
       });
       return { ok: true, statuses };

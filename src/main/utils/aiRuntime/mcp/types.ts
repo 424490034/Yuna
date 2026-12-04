@@ -77,6 +77,24 @@ export type McpServerRuntimeState =
   | 'error'
   | 'pending-trust';
 
+// info MCP 工具调用指标（脱敏后的聚合与最近错误）
+export interface McpToolCallMetrics {
+  // info 成功调用次数
+  successCount: number;
+  // info 失败调用次数
+  failureCount: number;
+  // info 已完成调用总次数
+  totalCount: number;
+  // info 最近一次调用耗时（毫秒）
+  lastDurationMs?: number;
+  // info 平均调用耗时（毫秒，四舍五入）
+  averageDurationMs?: number;
+  // info 最近一次失败错误（已脱敏、限长）
+  lastError?: string;
+  // info 最近一次失败时间戳
+  lastErrorAt?: number;
+}
+
 // info 运行时状态信息
 export interface McpServerRuntimeInfo {
   // info server ID
@@ -91,6 +109,8 @@ export interface McpServerRuntimeInfo {
   version?: string;
   // info 完整工具列表（含 inputSchema，connected 时有效）
   tools?: McpTool[];
+  // info 工具调用指标（无调用数据时不出现，保持旧字段兼容）
+  toolMetrics?: McpToolCallMetrics;
 }
 
 // info 连接状态变更事件（SSE /mcp/status/events 增量推送体）
@@ -103,6 +123,8 @@ export interface McpStatusEvent {
   toolCount: number;
   // info 错误信息（仅 error/crashed 等异常态携带）
   error?: string;
+  // info 工具调用指标（无调用数据时不出现，保持旧字段兼容）
+  toolMetrics?: McpToolCallMetrics;
 }
 
 // info 内置 server 按需连接状态（启动不连接，首次使用/打开设置时连接）

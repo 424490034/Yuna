@@ -69,6 +69,14 @@ import {
 } from './mcpProgressThrottleCore';
 import { formatMcpProgressText } from './mcpProgressDisplayCore';
 import {
+  createMcpToolCallMetrics,
+  extractMcpToolResultErrorText,
+  recordMcpToolCallFailure,
+  recordMcpToolCallSuccess,
+  serializeMcpToolMetrics,
+  type McpToolCallMetrics,
+} from './mcpToolMetricsCore';
+import {
   buildMcpToolErrorMessage,
   classifyMcpToolError,
   resolveMcpToolTimeoutMs,
@@ -137,6 +145,8 @@ interface ManagedServer {
   prompts: McpPrompt[];
   lastError: string | null;
   version: string | null;
+  // info 工具调用指标（成功/失败计数、最近/平均耗时、最近脱敏错误）
+  toolMetrics: McpToolCallMetrics;
   // info 提示列表拉取失败后的负缓存截止时间（期内不再按需重拉）
   promptsFetchFailedUntil?: number;
   // info 重试退避:空工具列表 5 分钟退避,失败连接 30 秒退避
@@ -321,12 +331,31 @@ class McpClientRuntimeClass {
     if (prev === next) {
       return;
     }
+    // info 指标可选：无调用数据时不携带，保持旧字段兼容
+    const metrics = serializeMcpToolMetrics(managed.toolMetrics);
     this.notifyStatusChanged({
       serverId: managed.config.id,
       state: next,
       toolCount: managed.tools.length,
       // info error 可选：仅在存在错误时携带（connected/disconnected 等无错态不带 error 字段）
       ...(managed.lastError ? { error: managed.lastError } : {}),
+      ...(metrics ? { toolMetrics: metrics } : {}),
+    });
+  }
+
+  // info 工具调用指标变更推送（状态不变也推送，供 SSE 实时刷新延迟/错误展示）
+  private notifyToolMetricsChanged(managed: ManagedServer): void {
+    // info 无调用数据时不推送，避免干扰旧消费方
+    const metrics = serializeMcpToolMetrics(managed.toolMetrics);
+    if (!metrics) {
+      return;
+    }
+    this.notifyStatusChanged({
+      serverId: managed.config.id,
+      state: managed.status,
+      toolCount: managed.tools.length,
+      ...(managed.lastError ? { error: managed.lastError } : {}),
+      toolMetrics: metrics,
     });
   }
 
@@ -563,6 +592,8 @@ class McpClientRuntimeClass {
   getRuntimeInfo(serverId: string): McpServerRuntimeInfo {
     const managed = this.servers.get(serverId);
     if (!managed) return { serverId, status: 'disconnected' };
+    // info 指标可选：无调用数据时不携带，保持旧字段兼容
+    const metrics = serializeMcpToolMetrics(managed.toolMetrics);
     return {
       serverId,
       status: managed.status,
@@ -570,6 +601,7 @@ class McpClientRuntimeClass {
       error: managed.lastError || undefined,
       version: managed.version || undefined,
       tools: managed.tools,
+      ...(metrics ? { toolMetrics: metrics } : {}),
     };
   }
 
@@ -730,6 +762,7 @@ class McpClientRuntimeClass {
         prompts: [],
         lastError: null,
         version: null,
+        toolMetrics: createMcpToolCallMetrics(),
         stormState: createReconnectStormState(),
       };
       this.servers.set(serverId, managed);
@@ -1524,6 +1557,8 @@ class McpClientRuntimeClass {
     const ctrl = new AbortController();
     const toolCallId = callId || `call_${Date.now()}`;
     this.activeToolCalls.set(toolCallId, ctrl);
+    // info 本次调用起始时间（成功/失败均以此统计整体耗时）
+    const callStartedAt = Date.now();
 
     // info 超时配置分层：env（部署级）> server 配置（0=关闭）> 默认 60s；关闭时不传 timeout
     const timeoutMs = resolveMcpToolTimeoutMs(managed.config.timeout);
@@ -1736,12 +1771,38 @@ class McpClientRuntimeClass {
         message: `调用工具: ${toolName}`,
       });
 
+      // info 记录本次调用指标（isError 结果按失败计量，其余按成功计量）
+      const durationMs = Date.now() - callStartedAt;
+      if (Boolean(result.isError)) {
+        managed.toolMetrics = recordMcpToolCallFailure({
+          metrics: managed.toolMetrics,
+          durationMs,
+          errorMessage: extractMcpToolResultErrorText(result.content),
+          now: Date.now(),
+        });
+      } else {
+        managed.toolMetrics = recordMcpToolCallSuccess({
+          metrics: managed.toolMetrics,
+          durationMs,
+        });
+      }
+      this.notifyToolMetricsChanged(managed);
+
       return {
         content: (result.content || []) as McpCallToolResponse['content'],
         structuredContent: result.structuredContent,
         isError: Boolean(result.isError),
       };
     } catch (err) {
+      // info 记录失败指标（错误文本经脱敏与限长，附本次调用整体耗时）
+      const failedManaged = this.servers.get(serverId) ?? managed;
+      failedManaged.toolMetrics = recordMcpToolCallFailure({
+        metrics: failedManaged.toolMetrics,
+        durationMs: Date.now() - callStartedAt,
+        errorMessage: err instanceof Error ? err.message : String(err),
+        now: Date.now(),
+      });
+      this.notifyToolMetricsChanged(failedManaged);
       // info 超时/取消分层转译：取消优先于超时判定，避免用户中止被误报成超时（或反之）
       const kind = classifyMcpToolError(err, ctrl.signal.aborted);
       // info 防重放判定：请求已发出且响应未达（超时/连接中断）时，

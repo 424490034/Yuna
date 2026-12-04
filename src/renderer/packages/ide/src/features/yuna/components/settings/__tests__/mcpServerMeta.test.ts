@@ -1,9 +1,11 @@
 /**
  * mcpServerMeta 用例：来源/范围判定与跨分区同名冲突聚合。
  */
-import type { McpServerConfig } from '../../../types/mcpTypes';
+import type { McpServerConfig, McpToolCallMetrics } from '../../../types/mcpTypes';
 import {
 	collectMcpConflicts,
+	formatMcpLatencyMs,
+	hasMcpToolCalls,
 	normalizeMcpServerName,
 	resolveMcpScopeKey,
 	resolveMcpScopeKind,
@@ -98,5 +100,39 @@ describe('mcpServerMeta 同名冲突聚合', () => {
 			{ section: 'inherited', servers: [makeConfig({ id: 'srv-2', name: 'other' })] },
 		]);
 		expect(conflicts.size).toBe(0);
+	});
+});
+
+describe('mcpServerMeta 调用指标展示', () => {
+	/** 构造带调用计数的指标 */
+	function makeMetrics(overrides: Partial<McpToolCallMetrics> = {}): McpToolCallMetrics {
+		return {
+			successCount: 1,
+			failureCount: 0,
+			totalCount: 1,
+			...overrides,
+		};
+	}
+
+	it('延迟不足 1 秒展示整数毫秒', () => {
+		expect(formatMcpLatencyMs(120)).toBe('120ms');
+		expect(formatMcpLatencyMs(0)).toBe('0ms');
+	});
+
+	it('延迟达到 1 秒展示一位小数秒', () => {
+		expect(formatMcpLatencyMs(1200)).toBe('1.2s');
+		expect(formatMcpLatencyMs(1000)).toBe('1.0s');
+	});
+
+	it('缺失或非法延迟返回 null（UI 展示占位）', () => {
+		expect(formatMcpLatencyMs(undefined)).toBeNull();
+		expect(formatMcpLatencyMs(-1)).toBeNull();
+		expect(formatMcpLatencyMs(Number.POSITIVE_INFINITY)).toBeNull();
+	});
+
+	it('仅有确认调用数据后才视为可展示指标', () => {
+		expect(hasMcpToolCalls(undefined)).toBe(false);
+		expect(hasMcpToolCalls(makeMetrics({ totalCount: 0 }))).toBe(false);
+		expect(hasMcpToolCalls(makeMetrics({ failureCount: 2, totalCount: 2 }))).toBe(true);
 	});
 });
