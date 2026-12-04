@@ -48,10 +48,10 @@ describe('resolveCatalogVersionForEntry 预览与安装共用解析', () => {
       manifestPath: path.join(path.dirname(root), 'marketplace.json'),
       entry: { name: 'demo', source: `./${path.basename(root)}`, version: '1.0.0' },
     });
-    expect(resolved).toEqual({ version: '2.0.0', localDir: root });
+    expect(resolved).toEqual({ version: '2.0.0', localDir: root, declared: true });
   });
 
-  it('本地目录源未声明版本时回落条目版本，再回落 0.0.0', () => {
+  it('本地目录源未声明版本时回落条目版本，再回落 0.0.0（回落值标记未声明）', () => {
     fs.mkdirSync(path.join(root, 'demo'), { recursive: true });
     writeJson(path.join(root, 'demo', 'plugin.json'), { name: 'demo' });
     const manifestPath = path.join(root, 'marketplace.json');
@@ -59,12 +59,12 @@ describe('resolveCatalogVersionForEntry 预览与安装共用解析', () => {
       manifestPath,
       entry: { name: 'demo', source: './demo', version: '1.1.0' },
     });
-    expect(withEntry.version).toBe('1.1.0');
+    expect(withEntry).toEqual({ version: '1.1.0', localDir: path.join(root, 'demo'), declared: true });
     const withoutEntry = resolveCatalogVersionForEntry({
       manifestPath,
       entry: { name: 'demo', source: './demo' },
     });
-    expect(withoutEntry.version).toBe('0.0.0');
+    expect(withoutEntry).toEqual({ version: '0.0.0', localDir: path.join(root, 'demo'), declared: false });
   });
 
   it('远程源未声明版本时保持 null（不臆测）', () => {
@@ -72,7 +72,7 @@ describe('resolveCatalogVersionForEntry 预览与安装共用解析', () => {
       manifestPath: path.join(root, 'marketplace.json'),
       entry: { name: 'demo', source: 'git:github.com/foo/bar' },
     });
-    expect(resolved).toEqual({ version: null, localDir: null });
+    expect(resolved).toEqual({ version: null, localDir: null, declared: false });
   });
 
   it('安装阶段可直接指定已物化目录', () => {
@@ -82,6 +82,6 @@ describe('resolveCatalogVersionForEntry 预览与安装共用解析', () => {
       entry: { name: 'demo', source: './missing' },
       stagedDir: root,
     });
-    expect(resolved).toEqual({ version: '3.1.0', localDir: root });
+    expect(resolved).toEqual({ version: '3.1.0', localDir: root, declared: true });
   });
 });

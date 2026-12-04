@@ -56,7 +56,7 @@ import { loadTrustedPluginKeys } from '../../../downloadPlugins/external/signatu
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import {
   buildUpgradePreviewRows,
-  classifyVersionChange,
+  decidePluginAutoUpdate,
   resolveUpgradeScopes,
   type InstalledPluginRef,
   type UpgradePreviewRow,
@@ -1272,7 +1272,8 @@ export async function refreshStaleMarketplaces(options: { staleMs?: number; now?
 }
 
 /**
- * 列出当前可升级的市场插件（目录版本高于已安装版本）。
+ * 列出当前可升级的市场插件（目录显式声明的语义化版本高于已安装版本）。
+ * 自动更新守卫在此生效：未声明版本、非法版本、降级与同版本均不会进入列表。
  * @param yunaWinId 调用窗口 id（项目插件根按窗口解析）
  * @returns 升级行（市场 + 插件 + 域 + 版本）
  */
@@ -1304,7 +1305,13 @@ export async function listMarketplaceUpdates(yunaWinId?: string): Promise<Market
       manifest: loaded.manifest,
       entry: item,
     });
-    if (!resolved.version || classifyVersionChange(record.version, resolved.version) !== 'upgrade') {
+    // info 与自动更新共用严格守卫：只接受目录声明过的语义化升级
+    const decision = decidePluginAutoUpdate({
+      from: record.version,
+      to: resolved.version,
+      targetDeclared: resolved.declared,
+    });
+    if (decision.action !== 'upgrade') {
       continue;
     }
     const key = `${record.marketplaceName}:${record.pluginName}:${record.scope}`;
@@ -1316,8 +1323,8 @@ export async function listMarketplaceUpdates(yunaWinId?: string): Promise<Market
       marketplaceName: record.marketplaceName,
       pluginName: record.pluginName,
       scope: record.scope,
-      from: record.version,
-      to: resolved.version,
+      from: decision.from,
+      to: decision.to,
     });
   }
   return rows;
