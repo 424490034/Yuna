@@ -5086,6 +5086,7 @@ export const messagesZhCN: Record<string, string> = {
   'plan.review.fullHide': '收起完整计划',
   'plan.review.todo': '待办（{{done}}/{{total}}）',
   'agent.todoBottomPanel.summary': '共 {{total}} 个任务，已经完成 {{done}} 个',
+  'agent.todoBottomPanel.tally': '完成 {{done}}/{{total}}',
   'agent.todoBottomPanel.hiddenCount': '已折叠 {{count}} 项',
   'agent.todoBottomPanel.stageWindow': '阶段窗口',
   'agent.acp.terminalFallbackTitle': '终端输出',

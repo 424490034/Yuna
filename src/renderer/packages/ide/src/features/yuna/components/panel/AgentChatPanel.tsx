@@ -3714,6 +3714,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<AgentBottomTodoPanel
 					t={t}
 					todos={renderedBottomTodos}
+					planItems={agentPlanEffectivePlan?.todos}
 					isCollapsed={bottomTodoCollapsed}
 					onToggle={toggleBottomTodoCollapsed}
 					layoutMode={bottomTodoLockedMode ?? 'overlay'}

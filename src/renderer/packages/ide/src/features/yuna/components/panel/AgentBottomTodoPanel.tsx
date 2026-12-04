@@ -12,8 +12,12 @@
  * TodoWrite tool_call，得到「全局最新」的 TODO 状态。
  */
 import { memo, useMemo } from 'react';
-import { selectTodoStageWindow } from '../../utils/todoStageWindowCore';
 import type { TFunction } from '../../i18n';
+import {
+	matchPlanToTodos,
+	type PlanTodoMatchPlanItem,
+} from '../../utils/planTodoMatch';
+import { selectTodoStageWindow } from '../../utils/todoStageWindowCore';
 
 export type AgentTodoItem = {
 	id: string;
@@ -27,6 +31,11 @@ export type BottomTodoLayoutMode = 'pushup' | 'overlay';
 type Props = {
 	t: TFunction;
 	todos: AgentTodoItem[];
+	/**
+	 * 计划态 TODO 列表；存在时以计划顺序作为展示成员源，
+	 * 已匹配项沿用当前 todo 真实状态，未匹配项按 pending 展示。
+	 */
+	planItems?: readonly PlanTodoMatchPlanItem[];
 	isCollapsed: boolean;
 	onToggle: () => void;
 	/**
@@ -44,21 +53,70 @@ type Props = {
 export const AgentBottomTodoPanel = memo<Props>(function AgentBottomTodoPanel({
 	t,
 	todos,
+	planItems,
 	isCollapsed,
 	onToggle,
 	layoutMode,
 	isLeaving = false,
 }) {
-	const stageWindow = useMemo(
-		() => selectTodoStageWindow(todos, { expanded: !isCollapsed }),
-		[todos, isCollapsed]
+	// info 计划项与执行项匹配结果；无计划时保持原有 todo 展示
+	const planMatch = useMemo(
+		() =>
+			planItems && planItems.length > 0
+				? matchPlanToTodos(planItems, todos)
+				: null,
+		[planItems, todos]
 	);
 
-	if (todos.length === 0) {
+	// info 计划模式下的展示列表：保留计划顺序，未匹配项回落 pending
+	const displayTodos = useMemo<AgentTodoItem[]>(() => {
+		if (!planMatch || !planItems) {
+			return todos;
+		}
+		// info 计划下标 → 已匹配条目
+		const matchedByPlan = new Map(
+			planMatch.matched.map((entry) => [entry.planIndex, entry])
+		);
+		// info 计划下标 → 未匹配条目
+		const unmatchedByPlan = new Map(
+			planMatch.unmatched.map((entry) => [entry.planIndex, entry])
+		);
+		// info 按计划顺序合并后的展示列表
+		const merged: AgentTodoItem[] = [];
+		planItems.forEach((planItem, planIndex) => {
+			// info 当前计划项的匹配结果
+			const matched = matchedByPlan.get(planIndex);
+			if (matched) {
+				merged.push({
+					id: `plan:${planIndex}:${planItem.id ?? 'item'}`,
+					content: planItem.content,
+					status: matched.status,
+				});
+				return;
+			}
+			if (unmatchedByPlan.has(planIndex)) {
+				merged.push({
+					id: `plan:${planIndex}:${planItem.id ?? 'item'}`,
+					content: planItem.content,
+					status: 'pending',
+				});
+			}
+		});
+		return merged;
+	}, [planMatch, planItems, todos]);
+
+	const stageWindow = useMemo(
+		() => selectTodoStageWindow(displayTodos, { expanded: !isCollapsed }),
+		[displayTodos, isCollapsed]
+	);
+
+	if (displayTodos.length === 0) {
 		return null;
 	}
 
-	const doneCount = stageWindow.completed;
+	// info 头部完成度：计划模式统计计划项，否则沿用现有 todo 统计
+	const doneCount = planMatch ? planMatch.tally.completed : stageWindow.completed;
+	const totalCount = planMatch ? planMatch.tally.total : displayTodos.length;
 	const hiddenCount = stageWindow.hidden;
 	const isOpen = !isCollapsed;
 
@@ -148,10 +206,15 @@ export const AgentBottomTodoPanel = memo<Props>(function AgentBottomTodoPanel({
 					<path d="M2 12h8" />
 				</svg>
 				<span className="ref-bottom-todo-head-label">
-					{t('agent.todoBottomPanel.summary', {
-						done: doneCount,
-						total: todos.length,
-					})}
+					{planMatch
+						? t('agent.todoBottomPanel.tally', {
+								done: doneCount,
+								total: totalCount,
+							})
+						: t('agent.todoBottomPanel.summary', {
+								done: doneCount,
+								total: totalCount,
+							})}
 				</span>
 				{hiddenCount > 0 ? (
 					<span

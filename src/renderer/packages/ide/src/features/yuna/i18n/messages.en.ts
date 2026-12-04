@@ -5199,6 +5199,7 @@ export const messagesEn: Record<string, string> = {
   'plan.review.fullHide': 'Hide full plan',
   'plan.review.todo': 'TODO ({{done}}/{{total}})',
   'agent.todoBottomPanel.summary': '{{total}} tasks, {{done}} completed',
+  'agent.todoBottomPanel.tally': '{{done}}/{{total}} done',
   'agent.todoBottomPanel.hiddenCount': '{{count}} hidden',
   'agent.todoBottomPanel.stageWindow': 'Stage window',
   'agent.acp.terminalFallbackTitle': 'Terminal output',
