@@ -5435,6 +5435,19 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   margin-top: 4px;
 }
 
+.ref-thought-headbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: min(100%, 720px);
+}
+
+.ref-thought-headbar .ref-thought-head {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .ref-thought-head {
   display: inline-flex;
   align-items: center;
@@ -5537,6 +5550,42 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 .ref-thought-chev:not(.is-open) .ref-thought-chev-svg {
   transform: rotate(-90deg);
+}
+
+.ref-thinking-prose-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--void-border-soft) 92%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--void-bg-1) 88%, transparent);
+  color: var(--void-thought-meta);
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    background 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.ref-thinking-prose-toggle svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+
+.ref-thinking-prose-toggle:hover {
+  color: var(--void-fg-2);
+  background: color-mix(in srgb, var(--void-bg-2) 92%, transparent);
+  border-color: color-mix(in srgb, var(--void-border) 92%, transparent);
+}
+
+.ref-thinking-prose-toggle:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 2px;
 }
 
 .ref-thought-panel {
