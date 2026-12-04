@@ -1,7 +1,7 @@
 /**
  * AgentChatPanel 四个通用插槽契约：
  * headerExtra / aboveMessages / senderPrefix / footer 分别落在预期容器内；
- * 未传插槽时不渲染任何插槽包裹节点，既有 DOM 结构保持不变。
+ * 未传宿主插槽时不渲染宿主扩展节点，既有 DOM 结构保持不变（头部保留内置会话信息入口）。
  */
 import { createRef } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -199,9 +199,11 @@ it('editor-rail 空态：hero 输入区渲染 senderPrefix，header/above 插入
 	expect(prefixWrap?.nextElementSibling?.classList.contains('ref-plus-anchor')).toBe(true);
 });
 
-it('不传插槽时不渲染任何插槽包裹节点', () => {
+it('不传宿主插槽时仅保留内置会话信息入口', () => {
 	const { container } = renderPanel();
-	expect(container.querySelector('.ref-chat-header-extra')).toBeNull();
+	const headerWrap = container.querySelector('.ref-chat-header-extra');
+	// info 有会话时头部固定渲染内置会话信息入口
+	expect(headerWrap?.querySelector('.ref-session-info-trigger')).not.toBeNull();
 	expect(container.querySelector('.ref-chat-above-messages')).toBeNull();
 	expect(container.querySelector('.ref-composer-sender-prefix')).toBeNull();
 	expect(container.querySelector('.ref-composer-footer')).toBeNull();

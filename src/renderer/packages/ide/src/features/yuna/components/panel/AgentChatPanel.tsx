@@ -42,6 +42,8 @@ import { AgentChatAcpElicitationCard } from './AgentChatAcpElicitationCard';
 import { AgentChatAcpStatusCard } from './AgentChatAcpStatusCard';
 import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
+// info 只读会话信息入口（身份 / 上下文计量 / 消息与费用统计）
+import { SessionInfoPanel, type SessionInfoData } from './SessionInfoPanel';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
@@ -3428,10 +3430,37 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			messagesEl
 		);
 
-	/** 面板头部扩展：宿主未传时不产生任何节点 */
-	const headerExtraSlot = headerExtra != null ? (
-		<div className="ref-chat-header-extra">{headerExtra}</div>
-	) : null;
+	/** 会话信息面板数据：身份/消息数/上下文计量/费用均取自当前会话真实快照 */
+	const sessionInfoData = useMemo<SessionInfoData | null>(() => {
+		if (!hasConversation) {
+			return null;
+		}
+		return {
+			threadId: currentId,
+			workspace,
+			model: sharedComposerProps.modelPillLabel || null,
+			messageCount: persistedMessageCount,
+			// info 传入空片段只统计历史与权威用量，得到会话级上下文水位
+			contextMeter: sharedComposerProps.computeContextMeter?.([]) ?? null,
+			cost: sharedComposerProps.composerCost ?? null,
+		};
+	}, [
+		hasConversation,
+		currentId,
+		workspace,
+		sharedComposerProps.modelPillLabel,
+		persistedMessageCount,
+		sharedComposerProps.computeContextMeter,
+		sharedComposerProps.composerCost,
+	]);
+	/** 面板头部扩展：会话信息入口与宿主扩展共存，均无时不产生节点 */
+	const headerExtraSlot =
+		headerExtra != null || sessionInfoData != null ? (
+			<div className="ref-chat-header-extra">
+				{sessionInfoData ? <SessionInfoPanel t={t} data={sessionInfoData} /> : null}
+				{headerExtra}
+			</div>
+		) : null;
 	/** 消息区上方条：宿主未传时不产生任何节点 */
 	const aboveMessagesSlot = aboveMessages != null ? (
 		<div className="ref-chat-above-messages">{aboveMessages}</div>
