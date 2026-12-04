@@ -46655,10 +46655,106 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   min-width: 0;
 }
 
-.ref-md-code-block > pre:not(.ref-agent-streaming-fence-pre) {
+.ref-md-code-block .ref-md-code-scroll > pre:not(.ref-agent-streaming-fence-pre) {
   margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
+}
+
+/* 代码块正文：行号列固定，代码区独立横向滚动 */
+.ref-md-code-body {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ref-md-code-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ref-md-code-block.is-line-numbers .ref-md-code-scroll > pre:not(.ref-agent-streaming-fence-pre) {
+  border-left: 0;
+  border-bottom-left-radius: 0;
+}
+
+/* 行号列：与代码行高对齐，不参与横向滚动，不进入复制内容 */
+.ref-md-code-gutter {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 8px 12px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-top: 0;
+  border-right: 0;
+  border-bottom-left-radius: var(--void-radius-md);
+  background: var(--void-bg-2);
+  color: var(--void-fg-3);
+  font-family: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: right;
+  user-select: none;
+  overflow: hidden;
+}
+
+.ref-md-code-line-no {
+  display: block;
+  min-width: 1.5em;
+}
+
+/* 自动换行关闭：长行保持单行，由代码区横向滚动 */
+.ref-md-code-block.is-nowrap .ref-md-code-scroll > pre:not(.ref-agent-streaming-fence-pre),
+.ref-md-code-block.is-nowrap .ref-md-code-scroll > pre:not(.ref-agent-streaming-fence-pre) code {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+/* 自动换行开启：长行在代码区内软换行，不出现横向滚动 */
+.ref-md-code-block.is-wrap .ref-md-code-scroll > pre:not(.ref-agent-streaming-fence-pre) {
+  overflow-x: hidden;
+}
+
+.ref-md-code-block.is-wrap .ref-md-code-scroll > pre:not(.ref-agent-streaming-fence-pre) code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ref-md-code-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.ref-md-code-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+}
+
+.ref-md-code-toggle:hover,
+.ref-md-code-toggle[aria-pressed='true'] {
+  background: var(--void-bg-3);
+  color: var(--void-fg-1);
+}
+
+.ref-md-code-toggle:focus-visible {
+  outline: 1px solid var(--void-ring);
+  outline-offset: 1px;
 }
 
 .ref-md-code-head {

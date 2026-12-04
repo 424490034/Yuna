@@ -2,11 +2,32 @@
  * 会话代码块纯逻辑：语言标签归一与复制状态机。
  */
 import {
+	buildCodeLines,
 	isCodeCopyDisabled,
 	normalizeCodeLanguage,
 	reduceCodeCopyState,
 	resolveCodeCopyLabelKey,
 } from '../chatCodeBlockCore';
+
+describe('buildCodeLines', () => {
+	it('空代码返回空数组，不产生行号', () => {
+		expect(buildCodeLines('')).toEqual([]);
+	});
+
+	it('按换行拆分并计算行数', () => {
+		expect(buildCodeLines('a\nb\nc')).toEqual(['a', 'b', 'c']);
+		expect(buildCodeLines('a\nb\nc')).toHaveLength(3);
+	});
+
+	it('保留中间与末尾空行', () => {
+		expect(buildCodeLines('a\n\nb')).toEqual(['a', '', 'b']);
+		expect(buildCodeLines('a\n')).toEqual(['a', '']);
+	});
+
+	it('兼容 CRLF 换行', () => {
+		expect(buildCodeLines('a\r\nb')).toEqual(['a', 'b']);
+	});
+});
 
 describe('normalizeCodeLanguage', () => {
 	it('去掉 language- 前缀并转小写', () => {

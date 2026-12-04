@@ -1,9 +1,18 @@
 /**
- * 会话围栏代码块头部：语言标签与一键复制。
+ * 会话围栏代码块头部：语言标签、行号/换行开关与一键复制。
  */
-import { useCallback, useEffect, useReducer, useRef, type ReactNode } from 'react';
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useReducer,
+	useRef,
+	useState,
+	type ReactNode,
+} from 'react';
 import { useI18n } from '../../i18n';
 import {
+	buildCodeLines,
 	isCodeCopyDisabled,
 	normalizeCodeLanguage,
 	reduceCodeCopyState,
@@ -41,8 +50,49 @@ function copyReducer(state: CodeCopyState, action: CopyAction): CodeCopyState {
 	return reduceCodeCopyState(state, action.type);
 }
 
+/** 行号开关图标：左侧序号列加右侧文本线 */
+function LineNumbersIcon() {
+	return (
+		<svg
+			width="16"
+			height="16"
+			viewBox="0 0 16 16"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.4"
+			strokeLinecap="round"
+			aria-hidden
+		>
+			<path d="M2 3.5h1.4M2 8h1.4M2 12.5h1.4" />
+			<path d="M6 3.5h8M6 8h8M6 12.5h8" />
+		</svg>
+	);
+}
+
+/** 自动换行开关图标：折返箭头示意长行换行 */
+function WordWrapIcon() {
+	return (
+		<svg
+			width="16"
+			height="16"
+			viewBox="0 0 16 16"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.4"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden
+		>
+			<path d="M2 4h12" />
+			<path d="M2 8h9.5a2.5 2.5 0 0 1 0 5H8" />
+			<path d="M10 11l-2 2 2 2" />
+			<path d="M2 12h2" />
+		</svg>
+	);
+}
+
 /**
- * 围栏代码块容器：顶部语言标签与复制按钮，内部承载原始 pre。
+ * 围栏代码块容器：顶部语言标签、行号/换行开关与复制按钮，内部承载原始 pre。
  * @param props 代码块属性
  * @returns 带头部的代码块
  */
@@ -50,9 +100,26 @@ export function ChatCodeFence({ lang, code, children }: ChatCodeFenceProps) {
 	const { t } = useI18n();
 	const [copyState, dispatch] = useReducer(copyReducer, 'idle');
 	const resetTimerRef = useRef<number | null>(null);
+	// 行号默认关闭，按代码块本地保存
+	const [showLineNumbers, setShowLineNumbers] = useState(false);
+	// 自动换行默认开启，按代码块本地保存
+	const [wrapLines, setWrapLines] = useState(true);
 
 	// 语言标签：无法识别时回退通用代码标签
 	const languageLabel = normalizeCodeLanguage(lang) || t('agent.codeBlock.genericLanguage');
+
+	// 仅按原始代码计算行号列表，切换开关不重建高亮内容
+	const codeLines = useMemo(() => buildCodeLines(code), [code]);
+
+	// 切换行号显示
+	const handleToggleLineNumbers = useCallback(() => {
+		setShowLineNumbers((value) => !value);
+	}, []);
+
+	// 切换自动换行
+	const handleToggleWrap = useCallback(() => {
+		setWrapLines((value) => !value);
+	}, []);
 
 	// 清理复制结果定时器
 	const clearResetTimer = useCallback(() => {
@@ -102,24 +169,70 @@ export function ChatCodeFence({ lang, code, children }: ChatCodeFenceProps) {
 	const copyLabel = t(resolveCodeCopyLabelKey(copyState));
 	const copyDisabled = isCodeCopyDisabled(copyState);
 
+	// 行号与换行开关文案
+	const lineNumbersLabel = t('agent.codeBlock.lineNumbers');
+	const wrapLabel = t('agent.codeBlock.wrap');
+
+	// 容器状态类：控制行号列显隐与换行/横向滚动行为
+	const blockClassName = [
+		'ref-md-code-block',
+		showLineNumbers ? 'is-line-numbers' : '',
+		wrapLines ? 'is-wrap' : 'is-nowrap',
+	]
+		.filter(Boolean)
+		.join(' ');
+
 	return (
-		<div className="ref-md-code-block">
+		<div className={blockClassName}>
 			<div className="ref-md-code-head">
 				<span className="ref-md-code-lang" title={t('agent.codeBlock.languageLabel')}>
 					{languageLabel}
 				</span>
-				<button
-					type="button"
-					className="ref-md-code-copy"
-					title={copyLabel}
-					aria-label={copyLabel}
-					disabled={copyDisabled}
-					onClick={handleCopy}
-				>
-					{copyLabel}
-				</button>
+				<div className="ref-md-code-actions">
+					<button
+						type="button"
+						className="ref-md-code-toggle"
+						title={lineNumbersLabel}
+						aria-label={lineNumbersLabel}
+						aria-pressed={showLineNumbers}
+						onClick={handleToggleLineNumbers}
+					>
+						<LineNumbersIcon />
+					</button>
+					<button
+						type="button"
+						className="ref-md-code-toggle"
+						title={wrapLabel}
+						aria-label={wrapLabel}
+						aria-pressed={wrapLines}
+						onClick={handleToggleWrap}
+					>
+						<WordWrapIcon />
+					</button>
+					<button
+						type="button"
+						className="ref-md-code-copy"
+						title={copyLabel}
+						aria-label={copyLabel}
+						disabled={copyDisabled}
+						onClick={handleCopy}
+					>
+						{copyLabel}
+					</button>
+				</div>
 			</div>
-			{children}
+			<div className="ref-md-code-body">
+				{showLineNumbers ? (
+					<div className="ref-md-code-gutter" aria-hidden>
+						{codeLines.map((_line, index) => (
+							<span key={`line-${index}`} className="ref-md-code-line-no">
+								{index + 1}
+							</span>
+						))}
+					</div>
+				) : null}
+				<div className="ref-md-code-scroll">{children}</div>
+			</div>
 		</div>
 	);
 }
