@@ -126,7 +126,7 @@ describe('平台键帽格式化', () => {
 
 	it('chord 序列用空格、备选键位用斜杠', () => {
 		expect(formatKeySequenceHint('ctrl+k w', 'win32')).toBe('Ctrl+K W');
-		expect(formatKeySequenceHint('ctrl+k w', 'darwin')).toBe('⌘K W');
+		expect(formatKeySequenceHint('ctrl+k w', 'darwin')).toBe('⌃K W');
 		expect(formatKeyListHint(['ctrl+c', 'escape'], 'win32')).toBe('Ctrl+C/Esc');
 	});
 });

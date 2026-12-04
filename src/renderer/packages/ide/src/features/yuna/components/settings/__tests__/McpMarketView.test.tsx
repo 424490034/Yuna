@@ -1,10 +1,18 @@
 /**
  * McpMarketView 用例：空态分层、安装中禁用防重复、成功/失败反馈与重试。
  */
+import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../i18n';
 import { McpMarketView } from '../McpMarketView';
+
+// 市场精选会加载 markdown 渲染链，测试中替换为纯文本容器
+jest.mock('react-markdown', () => ({
+	__esModule: true,
+	default: ({ children }: { children?: ReactNode }) => children,
+}));
+jest.mock('remark-gfm', () => ({ __esModule: true, default: () => undefined }));
 
 /** 平台 shell 最小替身 */
 type Shell = NonNullable<Window['yunaShell']>;
