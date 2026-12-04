@@ -148,5 +148,13 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     autoStart: false,
     autoApproveTools: ['filee_status', 'filee_list_formats', 'filee_task_list'],
   },
+  {
+    builtinId: 'builtin.mcp-admin',
+    serverId: buildServerId('mcp-admin'),
+    name: 'mcp-admin',
+    displayName: 'MCP 管理',
+    // info 审批档：安装/卸载均不自动批准,逐次走既有工具审批链路
+    autoApproveTools: [],
+  },
 ];
 
