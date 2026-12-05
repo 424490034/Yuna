@@ -76,8 +76,12 @@ describe('流中规则 · 接线', () => {
 
   it('思考与工具来源接入规则状态机', () => {
     expect(chatServiceSource).toContain('pushTtsrThinking(evt.content)');
-    expect(chatServiceSource).toContain('pushTtsrToolDelta(evt.toolCallId ?? \'\', evt.delta)');
-    expect(chatServiceSource).toContain('flushTtsrToolStream(evt.toolCallId ?? \'\')');
+    expect(chatServiceSource).toMatch(
+      /pushTtsrToolDelta\(\s*evt\.toolCallId \?\? '',\s*evt\.delta,/,
+    );
+    expect(chatServiceSource).toMatch(
+      /flushTtsrToolStream\(\s*evt\.toolCallId \?\? '',\s*evt\.toolName,/,
+    );
   });
 
   it('结构匹配与判官规则接入真实回复链', () => {
