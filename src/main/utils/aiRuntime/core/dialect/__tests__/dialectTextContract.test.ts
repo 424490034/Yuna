@@ -22,6 +22,9 @@ const EXPECTED: ReadonlyArray<readonly [DialectId, readonly string[]]> = [
   ['deepseek', ['私有推理', '输出令牌']],
   ['glm', ['<arg_key>', '<arg_value>']],
   ['kimi', ['functions.NAME:INDEX', 'INDEX']],
+  ['minimax', ['<minimax:tool_call>', '<parameter>', '<function_results>']],
+  ['harmony', ['<|channel|>', '<|call|>', 'functions.函数名']],
+  ['gemini', ['tool_code', 'default_api', 'tool_outputs']],
 ];
 
 /** 品牌与溯源禁用词 */

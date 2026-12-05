@@ -231,12 +231,27 @@ export function buildDialectSystemSection(
   const example = buildDialectExample(profile);
   const guide = DIALECT_GUIDES[dialectId] ?? [];
   return [
-    '若需调用工具，请使用下面的文本协议；不要使用提供方原生工具消息。每次调用一个块，参数为单行 JSON。',
+    buildDialectIntro(dialectId),
     catalog,
     ...guide,
     '调用示例：',
     ...example,
   ].join('\n');
+}
+
+/** 按方言形态给出参数承载方式的引导句（避免对 Python/参数标签方言误述为单行 JSON） */
+function buildDialectIntro(dialectId: DialectId): string {
+  const base = '若需调用工具，请使用下面的文本协议；不要使用提供方原生工具消息。';
+  if (dialectId === 'gemini') {
+    return `${base}所有调用写在 tool_code 围栏内，参数为 Python 字面量。`;
+  }
+  if (dialectId === 'minimax') {
+    return `${base}每个调用用 <minimax:tool_call> 包裹，参数写成 <parameter> 子元素。`;
+  }
+  if (dialectId === 'harmony') {
+    return `${base}每次调用是一条发给函数的 JSON 消息。`;
+  }
+  return `${base}每次调用一个块，参数为单行 JSON。`;
 }
 
 /** 按方言形状构造调用示例（模型据此学习输出形状） */
