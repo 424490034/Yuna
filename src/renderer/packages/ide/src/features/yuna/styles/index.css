@@ -38380,7 +38380,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-2);
 }
 
-/* 来源徽标图标：与文字基线对齐 */
+/* 来源徽标图标：与文字基线一致 */
 .ref-market-badge-source-icon {
   display: inline-flex;
   align-items: center;
