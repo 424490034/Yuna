@@ -1,5 +1,6 @@
 // info builtinRules 单测：内置规则 frontmatter 解析、触发字段与 scope 归一
 import {
+  buildBuiltinRuleUrlMetas,
   getBuiltinRules,
   parseBuiltinRuleMarkdown,
 } from '../builtinRules';
@@ -55,6 +56,33 @@ describe('builtinRules 内置规则集', () => {
       'tool:write(*.{ts,tsx,js,jsx,mts,cts,mjs,cjs})',
     ]);
     expect(rule?.astCondition?.length).toBeGreaterThan(10);
+  });
+});
+
+describe('builtinRules rule:// 元数据', () => {
+  it('默认暴露全部内置规则（未知设置按启用处理）', () => {
+    expect(buildBuiltinRuleUrlMetas(undefined)).toHaveLength(27);
+    expect(buildBuiltinRuleUrlMetas({})).toHaveLength(27);
+  });
+
+  it('builtinRules=false 时整体剔除', () => {
+    expect(buildBuiltinRuleUrlMetas({ builtinRules: false })).toEqual([]);
+  });
+
+  it('disabledRules 命中项剔除（含空白裁剪）', () => {
+    const metas = buildBuiltinRuleUrlMetas({ disabledRules: ['ts-no-any', ' ts-bare-catch '] });
+    expect(metas).toHaveLength(25);
+    const names = metas.map((meta) => meta.name);
+    expect(names).not.toContain('ts-no-any');
+    expect(names).not.toContain('ts-bare-catch');
+  });
+
+  it('元数据携带正文与描述（可经 rule:// 读取）', () => {
+    const meta = buildBuiltinRuleUrlMetas({}).find((item) => item.name === 'ts-no-any');
+    expect(meta?.content).toContain('Never use `: any`');
+    expect(meta?.description).toContain('Never use `any`');
+    // info 内置规则无源文件：不携带 filePath（locate 返回 null）
+    expect('filePath' in (meta ?? {})).toBe(false);
   });
 });
 

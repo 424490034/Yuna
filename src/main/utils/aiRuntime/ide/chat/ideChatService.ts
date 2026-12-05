@@ -307,6 +307,7 @@ import {
   loadEnabledInstalledSkills,
   loadInstalledSkills,
 } from '../../prompt/installedSkills';
+import { buildBuiltinRuleUrlMetas } from '../../prompt/builtinRules';
 import { buildSkillSourceTable, loadSkills, setActiveSkills } from '../../prompt/skills';
 import type { Skill, SkillWarning } from '../../prompt/skillTypes';
 import { getOpenClawResolvedDir } from '../../../openclaw/utils/paths';
@@ -7287,6 +7288,9 @@ async function buildTurnSystemAppend(
         name: rule.name,
         content: rule.content,
       })),
+      // info 内置规则并入 rule:// 可读清单：用户/项目同名规则优先（先到先得），
+      // info builtinRules=false 或 disabledRules 命中项由构造器剔除
+      ...buildBuiltinRuleUrlMetas(readAgentSettingsSnapshot().streamRules),
     ];
     // info syncProcessRules 已透传 filePath/description 全字段（单次写入即完整元数据）
     syncProcessRules(urlRuleMetas);

@@ -232,6 +232,16 @@ export function parseBuiltinRuleMarkdown(name: string, content: string): Rule | 
   };
 }
 
+/** 内置规则 rule:// 元数据（与 UrlRuleMeta 结构兼容；无源文件） */
+export interface BuiltinRuleUrlMeta {
+  /** 规则名（rule://<name> 寻址键） */
+  name: string;
+  /** 规则正文（frontmatter 已剥离） */
+  content: string;
+  /** 规则描述（补全候选展示用） */
+  description?: string;
+}
+
 /** 已解析内置规则缓存 */
 let cachedRules: readonly Rule[] | undefined;
 
@@ -253,4 +263,35 @@ export function getBuiltinRules(): readonly Rule[] {
   parsed.sort((left, right) => (left.name < right.name ? -1 : 1));
   cachedRules = parsed;
   return cachedRules;
+}
+
+/**
+ * 构造内置规则的 rule:// 元数据清单。
+ * 口径与 streamRules 开关一致：`builtinRules === false` 时整体剔除，`disabledRules` 命中项剔除。
+ * @param settings streamRules 设置块（未知形状时按默认启用处理）
+ * @returns rule:// 元数据清单（无源文件）
+ */
+export function buildBuiltinRuleUrlMetas(settings: unknown): BuiltinRuleUrlMeta[] {
+  const record =
+    settings && typeof settings === 'object' && !Array.isArray(settings)
+      ? (settings as Record<string, unknown>)
+      : undefined;
+  if (record?.builtinRules === false) {
+    return [];
+  }
+  const disabled = new Set<string>();
+  if (Array.isArray(record?.disabledRules)) {
+    for (const name of record.disabledRules) {
+      if (typeof name === 'string' && name.trim().length > 0) {
+        disabled.add(name.trim());
+      }
+    }
+  }
+  return getBuiltinRules()
+    .filter((rule) => !disabled.has(rule.name))
+    .map((rule) => ({
+      name: rule.name,
+      content: rule.content,
+      ...(rule.description ? { description: rule.description } : {}),
+    }));
 }
