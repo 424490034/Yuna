@@ -199,7 +199,9 @@ function ActivityRow({
 			item.resultKind &&
 			(item.resultLines.length > 0 || item.resultKind === 'search'),
 	);
-	const hasExpandableBody = Boolean(item.detail || hasResultCard);
+	/** 网页搜索详情：存在时展开体内渲染来源专用卡 */
+	const hasWebSearch = Boolean(item.webSearch);
+	const hasExpandableBody = Boolean(item.detail || hasResultCard || hasWebSearch);
 	const resultLines = item.resultLines ?? [];
 	const resultKind = item.resultKind ?? 'plain';
 	/** grep 结果由结果卡自行按文件/行折叠，活动组不再预截断 */
@@ -319,7 +321,7 @@ function ActivityRow({
 						{item.detail ? (
 						<pre className="ref-agent-activity-detail">{item.detail}</pre>
 					) : null}
-						{hasResultCard ? (
+						{hasResultCard || hasWebSearch ? (
 						<>
 							<Suspense fallback={null}>
 								<AgentResultCard
@@ -328,12 +330,13 @@ function ActivityRow({
 									readSourcePath={item.agentReadLink?.path}
 									onOpenFile={onOpenFile}
 									diagnostics={item.diagnostics}
+									webSearch={item.webSearch}
 									animateLineReveal={animateLineReveal}
 									forceExpanded
 									hideToggleChrome
 								/>
 							</Suspense>
-							{shouldShowResultOverflow ? (
+							{hasResultCard && shouldShowResultOverflow ? (
 								<div className="ref-activity-result-overflow">
 									<span className="ref-activity-result-overflow-text">{resultOverflowText}</span>
 									<button
