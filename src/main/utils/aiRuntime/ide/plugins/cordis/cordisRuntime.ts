@@ -263,12 +263,17 @@ let projectionRefreshTask: Promise<void> | undefined;
  */
 export function refreshIdeProviderProjection(): Promise<void> {
   if (!rootCtx) {
+    // info runtime 未启动（无插件激活）：投影无承载面，记 debug 便于排障「改设置无投影日志」
+    aiLogger.info('[cordis] IDE provider 投影刷新跳过：cordis runtime 未启动（无激活插件）');
     return Promise.resolve();
   }
   if (projectionRefreshTask) {
     return projectionRefreshTask;
   }
   projectionRefreshTask = syncIdeProvidersToCordis(rootCtx)
+    .then(() => {
+      aiLogger.info('[cordis] IDE provider 投影已按设置/账号变更实时刷新');
+    })
     .catch((error: unknown) => {
       aiLogger.warn(
         `[cordis] IDE provider 投影刷新失败: ${error instanceof Error ? error.message : String(error)}`,
