@@ -402,9 +402,14 @@ import {
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
 // info 会话文件删除后失效 entries 缓存，防删除后旧条目复活
-import { invalidateSessionEntriesCache } from '../../../aiRuntime/ide/session/sessionJsonlCore';
+import {
+  getCachedSessionHeader,
+  invalidateSessionEntriesCache,
+} from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info fork 新会话语义：按分支锚点复制为独立会话，写失败回退且不破坏来源会话
 import { createForkSession, planForkSession } from '../../../aiRuntime/ide/session/forkSessionCore';
+// info fork 记忆保留起点：从 fork header 推导记忆抽取边界，跳过复制自父会话的 transcript
+import { deriveForkMemoryRetentionStart } from '../../../aiRuntime/ide/session/forkMemoryRetentionCore';
 // info 历史消息游标分页（文件流式分页 + 非法游标显式报错）
 import {
   decodeSessionMessageCursor,
@@ -2769,6 +2774,22 @@ async function forkThreadFromMessage(
   }
   const view = deriveCurrentView(plan.entries);
   const copied = view.messages as unknown as IdeChatMessage[];
+  // info fork 记忆保留起点：复制进来的父 transcript 视为已消费，仅从锚点之后继续抽取
+  const forkMemoryRetentionStart = deriveForkMemoryRetentionStart({
+    forkedFrom: { sessionId: plan.origin.sessionId, entryId: plan.origin.entryId },
+    inheritedThroughEntryId: plan.inheritedThroughEntryId,
+    messageIds: copied.map((message) => message.id),
+  });
+  // info 仅在有效边界时初始化基线；无边界（旧 fork 语义）保持既有零基线
+  if (forkMemoryRetentionStart > 0) {
+    snapshot.memoryState[plan.sessionId] = {
+      hasExtracted: true,
+      extractedAt: forkMemoryRetentionStart,
+      toolCallsSince: countToolCallMarkers(
+        copied.slice(0, forkMemoryRetentionStart),
+      ),
+    };
+  }
   const newThread: IdeChatThread = {
     id: plan.sessionId,
     title: plan.title,
@@ -7142,6 +7163,38 @@ function pruneTrailingTerminalFailure(
 }
 
 /**
+ * 解析 fork 会话的记忆保留起点：读取会话 header 的 forkedFrom/inheritedThroughEntryId，
+ * 在消息视图上定位继承边界。顶层会话/旧 fork/边界失配一律返回 0（保持既有行为）。
+ *
+ * @param thread 线程记录（取工作区键定位会话文件）
+ * @param messages 当前消息视图
+ * @returns 抽取源保留起点下标（0=不裁剪）
+ */
+function resolveForkMemoryRetentionStart(
+  thread: IdeChatThread | undefined,
+  messages: readonly IdeChatMessage[],
+): number {
+  if (!thread) {
+    return 0;
+  }
+  const root = sessionStoreRoot();
+  if (!root) {
+    return 0;
+  }
+  const file = sessionFilePath({
+    root,
+    workspaceKey: thread.workspaceRoot ?? 'untitled',
+    threadId: thread.id,
+  });
+  const header = getCachedSessionHeader(file);
+  return deriveForkMemoryRetentionStart({
+    forkedFrom: header?.forkedFrom,
+    inheritedThroughEntryId: header?.inheritedThroughEntryId,
+    messageIds: messages.map((message) => message.id),
+  });
+}
+
+/**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
@@ -7200,11 +7253,24 @@ function dispatchTurn(
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
   );
-  const memoryState = snapshot.memoryState[threadId] ?? {
+  // info fork 记忆保留起点：父 transcript 视为已消费，仅从锚点之后继续抽取
+  const forkMemoryRetentionStart = resolveForkMemoryRetentionStart(threadRecord, history);
+  const storedMemoryState = snapshot.memoryState[threadId] ?? {
     hasExtracted: false,
     extractedAt: 0,
     toolCallsSince: 0,
   };
+  // info 持久基线落后于 fork 边界时按边界抬升（旧 fork 无边界时保持原基线）
+  const memoryState =
+    forkMemoryRetentionStart > storedMemoryState.extractedAt
+      ? {
+          hasExtracted: true,
+          extractedAt: forkMemoryRetentionStart,
+          toolCallsSince: countToolCallMarkers(
+            history.slice(0, forkMemoryRetentionStart),
+          ),
+        }
+      : storedMemoryState;
   const messageCount = history.length;
   const toolCallsTotal = countToolCallMarkers(history);
   const thresholds = readIdeMemoryExtractionThresholds();
@@ -7423,7 +7489,9 @@ function dispatchTurn(
     writableExtraRoots: isReferencesEditableEnabled() ? referenceRoots : [],
     extractMemory: shouldExtract,
     // info 记忆抽取基线透传（基线切片取源）：抽取源自此基线起，防窗口外漏抽/已抽取重抽
-    memoryExtractedAt: snapshot.memoryState[threadId]?.extractedAt ?? 0,
+    memoryExtractedAt: storedMemoryState.extractedAt,
+    // info fork 记忆保留起点透传：fork 会话从锚点之后抽取，跳过复制自父会话的 transcript
+    memoryRetentionStart: forkMemoryRetentionStart,
     planExecute,
     builtinRole,
     // info creator 向导细节透传（scope/glob 驱动参数化角色提示）

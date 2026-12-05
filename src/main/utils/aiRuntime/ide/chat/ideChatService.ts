@@ -1782,6 +1782,7 @@ import {
   collectBaselineMemoryMessages,
   MEMORY_SOURCE_MAX_CHARS,
   resolveMemoryExtractionOutcome,
+  resolveMemorySourceBaseline,
   type MemoryExtractionOutcome,
   type MemorySourceMessage,
 } from './memoryExtractionCore';
@@ -20189,6 +20190,8 @@ export interface IdeChatTurnOptions {
   extractMemory?: boolean;
   /** 记忆抽取基线（memoryState.extractedAt；抽取源自基线切片，防窗口外消息永久漏抽/已抽取重抽） */
   memoryExtractedAt?: number;
+  /** fork 记忆保留起点（fork 会话跳过复制自父会话的 transcript；0=不裁剪） */
+  memoryRetentionStart?: number;
   /** 计划执行载荷（存在时注入计划全文到 system 上下文） */
   planExecute?: IdePlanExecutePayload;
   /** 内置 creator 角色标识（skill-creator/rule-creator/subagent-creator；存在时注入对应角色指令） */
@@ -27877,10 +27880,12 @@ export async function runIdeChatTurn(
       // info 并入本轮 assistant 产出（thread 数据源含本轮回复）——
       // info 旧实现全局取最后 12 条：两轮抽取间新增 >12 条时窗口外永久漏抽、已抽取旧消息反复重抽
       // info 结构化 assistant 消息在置核内展开为可读轨迹：序列化 JSON 噪声会挤占预算并让模型无从提取
-      const memoryBaseline = Math.max(
-        0,
-        Math.min(options.memoryExtractedAt ?? 0, history.length),
-      );
+      // info fork 记忆保留起点与已抽取基线取较大者：跳过复制自父会话的 transcript
+      const memoryBaseline = resolveMemorySourceBaseline({
+        extractedAt: options.memoryExtractedAt ?? 0,
+        retentionStart: options.memoryRetentionStart ?? 0,
+        totalMessages: history.length,
+      });
       const sourceMessages = collectBaselineMemoryMessages([
         ...history
           .slice(memoryBaseline)
