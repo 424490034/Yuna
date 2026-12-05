@@ -34,6 +34,7 @@ import {
 } from '../../../aiRuntime/ide/settings/settingsProvenanceCore';
 import { allSettings, lookupSetting } from '../../../aiRuntime/ide/settings/settingsRegistryCore';
 import {
+  normalizeSettingEnv,
   readSettingEnvValue,
   settingEnvYieldsToConfigured,
 } from '../../../aiRuntime/ide/settings/settingsValueGuardCore';
@@ -68,6 +69,14 @@ export type IdeSettingsRpcReq = {
   cwd?: string;
 };
 
+/** 来源条目附加元数据：注册表声明的环境变量名与默认值 */
+export type IdeSettingsProvenanceEntry = SettingsProvenanceEntry & {
+  /** 设置项声明的环境变量名（缺省表示未声明） */
+  envName?: string;
+  /** 设置项默认值（缺省表示注册表未提供） */
+  defaultValue?: unknown;
+};
+
 export type IdeSettingsRpcResp = {
   ok: boolean;
   /** get 动作返回已持久化的设置快照（未保存过时为 null，由渲染层合并默认值） */
@@ -78,8 +87,8 @@ export type IdeSettingsRpcResp = {
   version?: number;
   /** set 动作返回本次写入后规范化生效的默认模型（空串表示无可用默认模型，避免调用方误判） */
   defaultModel?: string;
-  /** provenance 动作返回：点分键 → 生效值与来源层（凭证值已脱敏为 null） */
-  provenance?: Record<string, SettingsProvenanceEntry>;
+  /** provenance 动作返回：点分键 → 生效值、来源层与注册表元数据（凭证值已脱敏为 null） */
+  provenance?: Record<string, IdeSettingsProvenanceEntry>;
   /** provenance 动作返回来源非 default 的设置项数量 */
   modifiedCount?: number;
   error?: string;
@@ -734,6 +743,24 @@ function redactCredentialProvenance(
   return redacted;
 }
 
+// info 为来源条目附加注册表元数据：环境变量名与默认值，供设置字段辅助信息展示
+function enrichProvenanceMetadata(
+  entries: Record<string, SettingsProvenanceEntry>,
+): Record<string, IdeSettingsProvenanceEntry> {
+  const enriched: Record<string, IdeSettingsProvenanceEntry> = {};
+  for (const [key, entry] of Object.entries(entries)) {
+    const handle = lookupSetting(key);
+    const envName = handle ? normalizeSettingEnv(handle.definition.env)?.name : undefined;
+    const hasDefault = handle !== undefined && handle.default !== undefined;
+    enriched[key] = {
+      ...entry,
+      ...(envName ? { envName } : {}),
+      ...(hasDefault ? { defaultValue: handle.default } : {}),
+    };
+  }
+  return enriched;
+}
+
 /** /ide/settings/rpc 入口：IDE Yuna 应用设置读取/写入 */
 export default async function (props: Props): Promise<IdeSettingsRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -755,7 +782,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       env: createProvenanceEnv(),
       defaultFor: (key) => lookupSetting(key)?.default,
     });
-    const provenance = redactCredentialProvenance(resolved);
+    const provenance = enrichProvenanceMetadata(redactCredentialProvenance(resolved));
     const modifiedCount = Object.values(provenance).filter(
       (entry) => entry.provenance !== 'default',
     ).length;

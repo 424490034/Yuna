@@ -17,6 +17,7 @@ import { EcosystemPanelHost, MarketPanelHost } from './settingsAggregateHosts';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
 import { SettingsGlobalSearch } from './SettingsGlobalSearch';
 import type { SettingsSearchTarget } from './settingsGlobalSearchCore';
+import { SettingsFieldAux } from './SettingsFieldAux';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
@@ -80,6 +81,25 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	diagnostics: 'settings.title.diagnostics',
 	sessionTransfer: 'settings.title.sessionTransfer',
 	phase7: 'settings.title.phase7',
+};
+
+/** 各导航的分组导语 i18n key（未列出的导航不渲染导语） */
+const NAV_LEAD_KEY: Partial<Record<SettingsNavId, string>> = {
+	general: 'settings.lead.general',
+	knowledge: 'settings.lead.knowledge',
+	models: 'settings.lead.models',
+	agents: 'settings.lead.agents',
+	scheduler: 'settings.lead.scheduler',
+	search: 'settings.lead.search',
+	ecosystem: 'settings.lead.ecosystem',
+	externalCalls: 'settings.lead.externalCalls',
+	tools: 'settings.lead.tools',
+	localModels: 'settings.lead.localModels',
+	pet: 'settings.lead.pet',
+	persona: 'settings.lead.persona',
+	diagnostics: 'settings.lead.diagnostics',
+	sessionTransfer: 'settings.lead.sessionTransfer',
+	phase7: 'settings.lead.phase7',
 };
 
 /** 生成侧栏导航项（按白名单顺序） */
@@ -349,6 +369,8 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 	// info 旧导航 id 经重定向映射解析为一级导航 + 聚合面板初始 tab
 	const resolvedInitial = useMemo(() => resolveSettingsNavRequest(initialNav), [initialNav]);
 	const [nav, setNav] = useState<SettingsNavId>(resolvedInitial.nav);
+	// info 当前分组导语键；未配置的导航不渲染导语
+	const navLeadKey = NAV_LEAD_KEY[nav];
 	const [initialTab, setInitialTab] = useState(resolvedInitial.tab);
 	// info 市场页「管理」跳转生态页时携带的目标 tab；旧能力源深链解析为来源视图
 	const [ecosystemTab, setEcosystemTab] = useState<EcosystemTabId | null>(() =>
@@ -531,6 +553,9 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 									</div>
 								) : null}
 							</div>
+
+							{/* 分组导语：说明当前设置分组的作用范围 */}
+							{navLeadKey ? <SettingsFieldAux lead={t(navLeadKey)} /> : null}
 
 							{nav === 'general' ? (
 								<GeneralPanelHost

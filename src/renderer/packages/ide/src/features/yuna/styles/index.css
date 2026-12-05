@@ -26054,6 +26054,71 @@ select.ref-settings-native-select:focus {
   color: var(--void-accent);
 }
 
+/* info 设置字段辅助信息：面板导语、已改/默认值徽标、环境变量与风险提示 */
+.ref-settings-field-aux {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ref-settings-field-aux-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ref-settings-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2);
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-semibold);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ref-settings-badge--modified {
+  color: var(--void-accent);
+  border-color: var(--void-accent);
+}
+
+.ref-settings-badge--default {
+  color: var(--void-fg-3);
+}
+
+.ref-settings-env-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--void-font-size-xs);
+  color: var(--void-accent);
+}
+
+.ref-settings-env-badge-name {
+  padding: 2px 6px;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2);
+  font-family: var(--void-font-mono, ui-monospace, monospace);
+}
+
+.ref-settings-env-badge-label {
+  color: var(--void-fg-3);
+}
+
+.ref-settings-field-warning {
+  margin: 0;
+  font-size: var(--void-font-size-xs);
+  line-height: 1.45;
+  color: var(--void-danger, var(--void-status-danger-text));
+}
+
 /* 源代码管理设置面板：作用域/周期等设置项的行内布局 */
 .ref-settings-git-field {
   display: flex;

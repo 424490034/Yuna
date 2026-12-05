@@ -111,6 +111,8 @@ describe('settingsRpc provenance', () => {
     expect(response.provenance?.['agent.hideSecrets']).toMatchObject({
       value: true,
       provenance: 'project',
+      envName: 'YUAN_HIDE_SECRETS',
+      defaultValue: false,
     });
     expect(response.provenance?.['agent.workpoolMaxConcurrency']).toMatchObject({
       value: 2,
@@ -119,6 +121,8 @@ describe('settingsRpc provenance', () => {
     expect(response.provenance?.['agent.xdevTools']).toMatchObject({
       value: true,
       provenance: 'default',
+      envName: 'YUAN_XDEV_TOOLS',
+      defaultValue: true,
     });
     expect(response.modifiedCount).toBe(3);
   });

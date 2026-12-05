@@ -10,6 +10,10 @@ export interface SettingsProvenanceValue {
   readonly value: unknown;
   // info 生效来源层
   readonly provenance: SettingsProvenanceSource;
+  // info 设置项声明的环境变量名（缺省表示未声明）
+  readonly envName?: string;
+  // info 设置项默认值（缺省表示注册表未提供）
+  readonly defaultValue?: unknown;
 }
 
 // info 合法来源层集合
@@ -32,10 +36,24 @@ export function normalizeSettingsProvenance(
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       continue;
     }
-    const entry = value as { value?: unknown; provenance?: unknown };
+    const entry = value as {
+      value?: unknown;
+      provenance?: unknown;
+      envName?: unknown;
+      defaultValue?: unknown;
+    };
+    // info 仅接受非空字符串作为环境变量名
+    const envName =
+      typeof entry.envName === 'string' && entry.envName.trim() !== ''
+        ? entry.envName.trim()
+        : undefined;
+    // info 默认值仅在响应显式携带时保留，避免把缺省当成真实默认
+    const hasDefaultValue = Object.prototype.hasOwnProperty.call(entry, 'defaultValue');
     normalized[key] = {
       value: entry.value,
       provenance: isProvenanceSource(entry.provenance) ? entry.provenance : 'default',
+      ...(envName ? { envName } : {}),
+      ...(hasDefaultValue ? { defaultValue: entry.defaultValue } : {}),
     };
   }
   return normalized;

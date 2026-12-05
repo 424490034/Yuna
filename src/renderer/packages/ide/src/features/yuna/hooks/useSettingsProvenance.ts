@@ -12,8 +12,11 @@ import {
 export interface SettingsProvenanceRpcResponse {
   // info 请求是否成功
   ok: boolean;
-  // info 点分键 → 来源值
-  provenance?: Record<string, { value?: unknown; provenance?: unknown }>;
+  // info 点分键 → 来源值（附带注册表声明的环境变量名与默认值）
+  provenance?: Record<
+    string,
+    { value?: unknown; provenance?: unknown; envName?: unknown; defaultValue?: unknown }
+  >;
   // info 来源非 default 的设置项数量
   modifiedCount?: number;
   // info 失败原因
