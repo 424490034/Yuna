@@ -584,6 +584,10 @@ type McpServerRowProps = {
 	onStart?: () => void;
 	onStop?: () => void;
 	onRestart?: () => void;
+	/** 停止/错误态恢复入口（继承 server 用：内置=按需启用，用户=重试连接） */
+	onResume?: () => void;
+	/** 停止/错误态重试按钮（内置 server 不提供：内置走按需启用语义） */
+	onRetry?: () => void;
 	onToggleEnabled?: (next: boolean) => void;
 	toggleBusy?: boolean;
 	onEdit?: () => void;
@@ -635,6 +639,8 @@ function McpServerRow({
 	onStart,
 	onStop,
 	onRestart,
+	onResume,
+	onRetry,
 	onToggleEnabled,
 	toggleBusy = false,
 	onDelete,
@@ -701,6 +707,19 @@ function McpServerRow({
 									<IconPlay />
 								</button>
 							)
+						: null}
+					{/* info 停止/错误态恢复入口：优先 onResume（继承 server：内置=按需启用/用户=重试），其次 onRetry */}
+					{config.enabled && !pendingAction && (onResume || onRetry) && !onStart
+						? currentStatus === 'connected' || currentStatus === 'connecting' || currentStatus === 'disabled' ? null : (
+							<button
+								type="button"
+								className="ref-mcp-server-action"
+								onClick={onResume ?? onRetry}
+								title={t('mcp.action.retry')}
+							>
+								<IconPlay />
+							</button>
+						)
 						: null}
 					{!readOnly && onEdit ? (
 						<button type="button" className="ref-mcp-server-action" onClick={onEdit} title={t('mcp.action.edit')}>
@@ -1064,6 +1083,52 @@ export function SettingsMcpPanel({
 		},
 		[shell, onRefreshStatuses, onRefreshInheritedStatuses, clearActionError, servers]
 	);
+
+	// info 启用按需内置 server（builtin-set-enabled：持久化启用标记 + 按需创建实例 + 连接 + 注册工具）
+	const handleEnableBuiltinServer = useCallback(
+		async (id: string) => {
+			clearActionError(id);
+			setPendingActions((prev) => ({ ...prev, [id]: 'start' }));
+			try {
+				const result = (await shell?.invoke('mcp:setBuiltinEnabled', { serverId: id, enabled: true })) as
+					| { ok?: boolean; error?: string }
+					| undefined;
+				if (result?.ok === false && result.error) {
+					setActionErrors((prev) => ({ ...prev, [id]: result.error! }));
+				}
+			} finally {
+				setPendingActions((prev) => {
+					const next = { ...prev };
+					delete next[id];
+					return next;
+				});
+				await Promise.all([onRefreshStatuses(), onRefreshInheritedStatuses()]);
+			}
+		},
+		[shell, onRefreshStatuses, onRefreshInheritedStatuses, clearActionError]
+	);
+
+	// info 重试用户 server 连接（错误/停止态；宿主 retry 会先断开旧实例再重连并注册工具）
+	const handleRetryServer = useCallback(
+		async (id: string) => {
+			clearActionError(id);
+			setPendingActions((prev) => ({ ...prev, [id]: 'start' }));
+			try {
+				const result = (await shell?.invoke('mcp:retryServer', id)) as { ok?: boolean; error?: string } | undefined;
+				if (result?.ok === false && result.error) {
+					setActionErrors((prev) => ({ ...prev, [id]: result.error! }));
+				}
+			} finally {
+				setPendingActions((prev) => {
+					const next = { ...prev };
+					delete next[id];
+					return next;
+				});
+				await Promise.all([onRefreshStatuses(), onRefreshInheritedStatuses()]);
+			}
+		},
+		[shell, onRefreshStatuses, onRefreshInheritedStatuses, clearActionError]
+	);
 	
 	const applyTemplate = useCallback((template: McpServerTemplate) => {
 		const newConfig: McpServerConfig = {
@@ -1304,9 +1369,14 @@ export function SettingsMcpPanel({
 									config={config}
 									status={statusMap.get(config.id) ?? null}
 									onEdit={() => startEdit(config)}
-									onStart={() => handleStartServer(config.id)}
+									onStart={() =>
+										config.isBuiltin
+											? void handleEnableBuiltinServer(config.id)
+											: void handleStartServer(config.id)
+									}
 									onStop={() => handleStopServer(config.id)}
 									onRestart={() => handleRestartServer(config.id)}
+									onRetry={config.isBuiltin ? undefined : () => void handleRetryServer(config.id)}
 									onDelete={() => requestDeleteServer(config.id)}
 									pendingAction={pendingActions[config.id]}
 									actionError={actionErrors[config.id] ?? null}
@@ -1344,6 +1414,19 @@ export function SettingsMcpPanel({
 							const displayStatus: McpServerStatus | null = runtimeStatus
 								? (ideEnabled ? runtimeStatus : { ...runtimeStatus, status: 'disabled', tools: [] })
 								: null;
+							const runtimeState = runtimeStatus?.status ?? 'stopped';
+							// info 继承 server 启动/重试路由：内置走按需启用（builtin-set-enabled），用户 server 停止/错误态走 retry
+							const handleResume = () => {
+								if (config.isBuiltin) {
+									void handleEnableBuiltinServer(config.id);
+									return;
+								}
+								if (runtimeState === 'error' || runtimeState === 'stopped' || runtimeState === 'disconnected') {
+									void handleRetryServer(config.id);
+									return;
+								}
+								void handleStartServer(config.id);
+							};
 							return (
 								<li key={config.id}>
 									<McpServerRow
@@ -1358,6 +1441,9 @@ export function SettingsMcpPanel({
 											}
 										}}
 										toggleBusy={pendingInheritedToggleIds.includes(config.id)}
+										onResume={ideEnabled ? handleResume : undefined}
+										pendingAction={pendingActions[config.id]}
+										actionError={actionErrors[config.id] ?? null}
 										readOnly
 									/>
 								</li>

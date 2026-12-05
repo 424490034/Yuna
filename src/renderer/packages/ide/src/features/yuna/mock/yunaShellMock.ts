@@ -837,6 +837,8 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:readResource',
   'mcp:reauthServer',
   'mcp:unauthorizeServer',
+  'mcp:retryServer',
+  'mcp:setBuiltinEnabled',
 ]);
 
 /** IDE 专属 MCP 通道集合（转发宿主 /ide/mcp/rpc，仅操作 ide. 前缀临时 server） */
@@ -1079,6 +1081,44 @@ const invokeIdeMcp = async (
         status === 'connected'
           ? undefined
           : (error ?? `server 状态为 ${status}`),
+    };
+  }
+  // info 按需内置 server 启用/停用：载荷 {serverId, enabled} → /mcp/builtin-set-enabled
+  if (channel === 'mcp:setBuiltinEnabled') {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const serverId = String(payload.serverId ?? '');
+    const enabled = payload.enabled === true;
+    if (!serverId) {
+      return { ok: false, error: 'invalid-server-id' };
+    }
+    const resp = await postNodeServer('/mcp/builtin-set-enabled', { serverId, enabled });
+    if (!resp) {
+      return null;
+    }
+    const info = (resp.data ?? {}) as HostMcpRecord;
+    const { status, error } = mapHostRuntimeStatus(info);
+    return {
+      ok: status === 'connected' || (!enabled && status === 'stopped'),
+      error: status === 'connected' || !enabled ? undefined : (error ?? `server 状态为 ${status}`),
+    };
+  }
+  // info 用户 server 重试连接（错误/停止态）：载荷 {id} → /mcp/retry
+  if (channel === 'mcp:retryServer') {
+    const rawArg = rpcArgs[0];
+    const payload = typeof rawArg === 'string' ? { id: rawArg } : ((rawArg ?? {}) as HostMcpRecord);
+    const serverId = String(payload.id ?? '');
+    if (!serverId) {
+      return { ok: false, error: 'invalid-server-id' };
+    }
+    const resp = await postNodeServer('/mcp/retry', { serverId });
+    if (!resp) {
+      return null;
+    }
+    const info = (resp.data ?? {}) as HostMcpRecord;
+    const { status, error } = mapHostRuntimeStatus(info);
+    return {
+      ok: status === 'connected',
+      error: status === 'connected' ? undefined : (error ?? `server 状态为 ${status}`),
     };
   }
   // info 删除：载荷 {id} 映射宿主 {serverId}，宿主无运行时回包直接成功
@@ -2929,6 +2969,8 @@ const invokeHandler = async (
     case channel === 'mcp:startServer':
     case channel === 'mcp:stopServer':
     case channel === 'mcp:restartServer':
+    case channel === 'mcp:retryServer':
+    case channel === 'mcp:setBuiltinEnabled':
     case channel === 'mcp:deleteServer':
       // info 浏览器 mock：无宿主 MCP 运行时，操作显式失败（假成功会掩盖功能不可用）
       return { ok: false, error: 'mock 环境不支持 MCP 运行时操作' };

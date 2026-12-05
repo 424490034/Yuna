@@ -6177,6 +6177,7 @@ export const messagesZhCN: Record<string, string> = {
   'mcp.action.start': '启动',
   'mcp.action.stop': '停止',
   'mcp.action.restart': '重启',
+  'mcp.action.retry': '重试连接',
   'mcp.action.edit': '编辑',
   'mcp.action.reauth': '重新授权',
   'mcp.action.unauthorize': '取消授权',
