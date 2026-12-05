@@ -35,6 +35,7 @@ import {
   createFsAncestorReader,
   type AncestorContextResult,
   type AncestorPathOps,
+  type ExtraContextProvenance,
 } from './workspaceAncestorContextCore';
 import {
   computeWorkspaceFilesSignature,
@@ -892,6 +893,8 @@ export interface AgentAncestorContextInput {
   userDirs?: readonly string[];
   /** contextFiles.extra 额外文件名（additive） */
   extraNames?: readonly string[];
+  /** 额外文件名的设置来源层（project/path 启用用户目录门禁；缺省保持旧行为） */
+  extraProvenance?: ExtraContextProvenance;
   /** 禁用来源 provider 列表 */
   disabledProviders?: readonly string[];
   /** 禁用文件 basename 列表 */
@@ -928,6 +931,7 @@ function buildAncestorContextRules(args: {
     home: options.home ?? os.homedir(),
     userDirs: options.userDirs ?? defaultUserContextDirs(),
     extraNames: options.extraNames,
+    extraProvenance: options.extraProvenance,
     disabledProviders: options.disabledProviders,
     disabledNames: options.disabledNames,
     readFile: options.readFile ?? defaultAncestorReader,
