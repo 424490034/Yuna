@@ -5604,6 +5604,12 @@ export const messagesZhCN: Record<string, string> = {
   'errors.chatKind.durationHours': '{{count}} 小时',
   'errors.chatKind.durationDays': '{{count}} 天',
   'errors.chatBubble.moreLines': '… 另有 {{count}} 行',
+  'errors.chatBanner.title': '请求失败',
+  'errors.chatBanner.moreLines': '… 另有 {{count}} 行',
+  'errors.chatBanner.retry': '重试',
+  'errors.chatBanner.retryTurn': '重试本轮',
+  'errors.chatBanner.retrying': '重试中…',
+  'errors.chatBanner.dismiss': '关闭此提示',
 
   // settings nav
   'settings.nav.editor': '编辑器',

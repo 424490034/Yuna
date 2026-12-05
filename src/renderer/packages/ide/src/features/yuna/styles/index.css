@@ -47672,3 +47672,143 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-weight: 600;
   color: var(--void-fg-0);
 }
+
+/* 失败轮错误横幅：红色规则线 + 类别标题 + 摘要正文 + 操作入口 */
+.ref-error-banner {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0 8px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-1);
+  overflow: hidden;
+}
+
+/* 红色规则线：横幅左侧竖向强调条 */
+.ref-error-banner::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--void-danger, var(--void-status-danger));
+}
+
+/* 主体：图标 + 文案 */
+.ref-error-banner__main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+/* 错误图标：继承危险色 */
+.ref-error-banner__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  color: var(--void-status-danger);
+}
+
+/* 文案区 */
+.ref-error-banner__text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* 类别标题 */
+.ref-error-banner__title {
+  font-size: var(--void-font-size-md);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--void-status-danger-text);
+}
+
+/* 摘要正文：保留原始换行，最多 4 行 */
+.ref-error-banner__body {
+  font-size: var(--void-font-size-sm);
+  line-height: 1.5;
+  color: var(--void-fg-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 省略行数提示 */
+.ref-error-banner__more {
+  font-size: var(--void-font-size-xs);
+  line-height: 1.4;
+  color: var(--void-fg-3);
+}
+
+/* 重置 / 等待提示 */
+.ref-error-banner__reset {
+  font-size: var(--void-font-size-xs);
+  line-height: 1.4;
+  color: var(--void-status-warning);
+}
+
+/* 操作区 */
+.ref-error-banner__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 图标操作按钮：纯图标 + title，不占版面 */
+.ref-error-banner__btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+}
+
+.ref-error-banner__btn svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.ref-error-banner__btn:hover:not(:disabled) {
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+.ref-error-banner__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 重试提交中：图标旋转 */
+.ref-error-banner__btn.is-busy svg {
+  animation: ref-error-retry-spin 900ms linear infinite;
+}
+
+/* 关闭按钮：弱化命中态 */
+.ref-error-banner__btn--dismiss {
+  color: var(--void-fg-2);
+}
+
+.ref-error-banner__btn--dismiss:hover:not(:disabled) {
+  color: var(--void-fg-0);
+}

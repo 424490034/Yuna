@@ -18,6 +18,7 @@ import {
 	type SetStateAction,
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
+import { AgentErrorBanner } from './AgentErrorBanner';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
@@ -135,6 +136,7 @@ import type { TFunction } from '../../i18n';
 import { isChatAssistantErrorLine } from '../../i18n';
 import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcTypes';
 import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
+import { resolveRetryUserIndex } from '../../utils/turnActionsCore';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
 import { IconArrowDown, IconChevron, IconDoc, IconRefresh, IconSplitHorizontal } from '../common/icons';
@@ -971,6 +973,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	// info 失败轮重试提交中的消息键；配合 ref 防同一毫秒内重复触发
 	const [retryingFailedKey, setRetryingFailedKey] = useState<string | null>(null);
 	const retryingFailedRef = useRef(false);
+	// info 当前已关闭错误横幅的消息键：关闭只影响本横幅，新失败轮/恢复后自动失效
+	const [dismissedErrorKey, setDismissedErrorKey] = useState<string | null>(null);
+	/** 关闭当前失败轮错误横幅（仅隐藏本横幅，不改变消息状态） */
+	const dismissErrorBanner = useCallback((key: string) => {
+		setDismissedErrorKey(key);
+	}, []);
 	/** 失败轮重试入口节流：请求提交期间禁用并给出忙碌反馈 */
 	const handleRetryFailed = useCallback(
 		(index: number, assistantMessageId?: string) => {
@@ -987,6 +995,28 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}, 1200);
 		},
 		[onRetryFailedAssistant]
+	);
+	/** 失败轮横幅「重试本轮」入口：复用轮次重发回调并保持忙碌反馈 */
+	const handleRetryTurnBanner = useCallback(
+		(index: number, assistantMessageId?: string) => {
+			if (retryingFailedRef.current || !onRetryTurn) {
+				return;
+			}
+			// info 从当前助手消息向前定位可重发的用户消息
+			const userIndex = resolveRetryUserIndex(displayMessages, index);
+			const userMessage = userIndex >= 0 ? displayMessages[userIndex] : undefined;
+			if (!userMessage || userMessage.role !== 'user') {
+				return;
+			}
+			retryingFailedRef.current = true;
+			setRetryingFailedKey(assistantMessageId ?? `idx-${index}`);
+			onRetryTurn(userIndex, userMessage.content, userMessage.parts, userMessage.id);
+			window.setTimeout(() => {
+				retryingFailedRef.current = false;
+				setRetryingFailedKey(null);
+			}, 1200);
+		},
+		[displayMessages, onRetryTurn]
 	);
 	/** 关闭轮次右键菜单 */
 	const closeTurnActionsMenu = useCallback(() => {
@@ -2353,9 +2383,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				: 'all';
 			// info 部分落盘轮终态：failed 渲染失败态（复用 error 气泡样式）+ 重试；aborted 渲染中止标记
 			const isFailedPartial = m.role === 'assistant' && m.status === 'failed';
-			// info 当前失败轮是否正在提交重试（仅本行禁用并显示忙碌反馈）
+			// info 当前错误轮是否正在提交重试（仅本行禁用并显示忙碌反馈）
 			const retryKey = m.id ?? `idx-${i}`;
-			const retryBusy = isFailedPartial && retryingFailedKey === retryKey;
+			const retryBusy = retryingFailedKey === retryKey;
+			// info 当前错误轮：失败终态或错误文案；仅最近一条错误轮展示可操作横幅
+			const isErrorTurn =
+				m.role === 'assistant' && (isFailedPartial || isChatAssistantErrorLine(m.content, t));
+			// info 错误横幅仅挂在最近一条错误轮；出现下一条/恢复时自动失效
+			const showErrorBanner = isErrorTurn && i === lastAssistantMessageIndex;
+			// info 本横幅是否已被关闭（按消息键隔离，关闭只影响本横幅）
+			const errorBannerDismissed = dismissedErrorKey === retryKey;
 			// info 纯复述子代理回复的父级消息：折叠为一行汇总条，不重复主对话产物
 			const foldedSubAgentText = m.role === 'assistant' ? foldedSubAgentMessages.get(m) : undefined;
 			const foldedSubAgentMessage = foldedSubAgentText !== undefined;
@@ -2390,6 +2427,19 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						setTurnActionsMenuIndex(i);
 					}}
 				>
+					{showErrorBanner ? (
+						<AgentErrorBanner
+							content={m.content}
+							error={m.error}
+							dismissed={errorBannerDismissed}
+							retrying={retryBusy}
+							onRetry={
+								onRetryFailedAssistant ? () => handleRetryFailed(i, m.id) : undefined
+							}
+							onRetryTurn={onRetryTurn ? () => handleRetryTurnBanner(i, m.id) : undefined}
+							onDismiss={() => dismissErrorBanner(retryKey)}
+						/>
+					) : null}
 					<AssistantMessageBody lazy>
 						{agentWorkingEmptyAssistant ? (
 							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
@@ -2503,8 +2553,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								/>
 							</div>
 						) : null}
-						{isFailedPartial && onRetryFailedAssistant ? (
-							// info 失败轮重试入口：定位本轮用户消息原样重发（复用 chat:editResend 覆盖语义）
+						{isFailedPartial && onRetryFailedAssistant && (!showErrorBanner || errorBannerDismissed) ? (
+							// info 历史失败轮 / 横幅关闭后的重试入口：横幅接管期间不重复渲染
 							<div className="ref-msg-failed-row">
 								{/* info 结构化错误元信息（实时失败轮由 error 事件携带；落库后详情已在正文，此处仅技术标识） */}
 								{m.error && (m.error.statusCode !== undefined || m.error.code) ? (

@@ -5720,6 +5720,12 @@ export const messagesEn: Record<string, string> = {
   'errors.chatKind.durationHours': '{{count}} h',
   'errors.chatKind.durationDays': '{{count}} d',
   'errors.chatBubble.moreLines': '… {{count}} more lines',
+  'errors.chatBanner.title': 'Request failed',
+  'errors.chatBanner.moreLines': '… {{count}} more lines',
+  'errors.chatBanner.retry': 'Retry',
+  'errors.chatBanner.retryTurn': 'Retry this turn',
+  'errors.chatBanner.retrying': 'Retrying…',
+  'errors.chatBanner.dismiss': 'Dismiss this notice',
 
   // settings nav
   'settings.nav.editor': 'Editor',
