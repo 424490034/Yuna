@@ -5,6 +5,7 @@ import {
   lookupSetting,
   clearSettingsForTests,
   formatSettingValue,
+  settingsByTab,
 } from './settingsRegistryCore';
 
 // info 每个用例前清空注册表，避免跨用例污染
@@ -98,5 +99,29 @@ describe('settingsRegistryCore', () => {
     expect(formatSettingValue(credential, 'secret')).toBe('<redacted>');
     expect(formatSettingValue(credential, '')).toBe('');
     expect(formatSettingValue(plain, 'visible')).toBe('visible');
+  });
+
+  it('保留 UI 元数据与合并语义，并按标签页筛选', () => {
+    const handle = registerSetting({
+      id: 'a.ui',
+      type: 'array',
+      default: [],
+      merge: 'replace',
+      ui: {
+        tab: 'prompt',
+        group: 'Context',
+        labelKey: 'k',
+        descriptionKey: 'd',
+      },
+    });
+    registerSetting({ id: 'a.plain', type: 'boolean', default: false });
+    expect(handle.merge).toBe('replace');
+    expect(handle.ui?.tab).toBe('prompt');
+    expect(settingsByTab('prompt').map((item) => item.id)).toEqual(['a.ui']);
+  });
+
+  it('未声明合并语义时默认 append', () => {
+    const handle = registerSetting({ id: 'a.arr', type: 'array', default: [] });
+    expect(handle.merge).toBe('append');
   });
 });

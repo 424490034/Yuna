@@ -5,6 +5,8 @@ import { lspSettingDefinitions } from './lspSettings';
 import { disassemblerSettingDefinitions } from './disassemblerSettingsCatalog';
 // info 七期能力设置叶子键（默认关闭且安全）
 import { phase7SettingDefinitions } from './phase7SettingsCatalog';
+// info prompt 相关设置叶子键（contextFiles.extra / workspace.additionalDirectories）
+import { promptSettingDefinitions } from '../../prompt/promptSettingsCatalog';
 import {
   normalizeWaitWindowMs,
   WAIT_WINDOW_DEFAULT_MS,
@@ -193,6 +195,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   ...disassemblerSettingDefinitions(),
   // info 七期能力设置（Eval/WebKit/专业工具/下载/预测/Tiny/Spotlight/OVNFS）
   ...phase7SettingDefinitions(),
+  // info prompt 上下文设置（额外上下文文件与额外工作区目录）
+  ...promptSettingDefinitions(),
   // info 等待窗口上限（根域 wait.windowMs；0=沿用默认，非法值归一为 0）
   {
     id: WAIT_WINDOW_SETTING_ID,

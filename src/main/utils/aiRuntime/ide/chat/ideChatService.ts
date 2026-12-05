@@ -1883,6 +1883,7 @@ import { buildInheritedServiceTierProviderOptions } from '../../core/serviceTier
 import { readServiceTierRuntimeSettings } from './serviceTierRuntimeSettings';
 // info 设置注册表：能力开关缺省值单一真源
 import { lookupSetting } from '../settings/settingsRegistryCore';
+import { resolvePromptContextSettings } from '../settings/promptSettingsResolveCore';
 
 /**
  * 门决策超时（毫秒）：env YUNA_GATE_DECISION_TIMEOUT_MS 覆盖，默认 30 分钟。
@@ -6094,6 +6095,18 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     const expanded = await readExpanded(absPath);
     if (expanded !== null) {
       push(relPath, expanded);
+    }
+  }
+  // info 额外上下文文件（contextFiles.extra）：相对工作区根解析，越界条目直接跳过
+  const contextRootAbs = path.resolve(root);
+  for (const rel of resolvePromptContextSettings().contextFilesExtra) {
+    const extraAbs = path.resolve(contextRootAbs, rel);
+    if (extraAbs !== contextRootAbs && !extraAbs.startsWith(`${contextRootAbs}${path.sep}`)) {
+      continue;
+    }
+    const expanded = await readExpanded(extraAbs);
+    if (expanded !== null) {
+      push(rel.replace(/\\/g, '/'), expanded);
     }
   }
   // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor/.opencode/.windsurf 生态目录补位（递归扫描）

@@ -616,6 +616,7 @@ import {
   seedSnapshot,
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore, readIdeSettingsFromDisk } from './settingsRpc';
+import { resolvePromptContextSettings } from '../../../aiRuntime/ide/settings/promptSettingsResolveCore';
 import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
 import { parseWorkspaceFileContent, WORKSPACE_FILE_EXT } from './workspaceFileCore';
 import { pruneStaleThreadModelOverrides } from './threadModelOverridePrune';
@@ -730,10 +731,22 @@ function resolveThreadWorkspaceIdentity(
  * info 用全局身份取 refs 会恒为空清单，模型因此读不到用户已添加的参考项目。
  */
 function resolveReferenceRoots(identity: string | null | undefined): string[] {
-  if (!identity) {
-    return [];
+  const base = identity ? readRefsForIdentityWithFile(readWorkspaceSnapshotV2(), identity) : [];
+  // info 额外工作区目录（workspace.additionalDirectories）并入参考根：只读寻址同源，写权限沿用 referencesEditable 门禁
+  const extraDirs = resolvePromptContextSettings().additionalDirectories;
+  if (extraDirs.length === 0) {
+    return base;
   }
-  return readRefsForIdentityWithFile(readWorkspaceSnapshotV2(), identity);
+  const seen = new Set(base);
+  const merged = [...base];
+  for (const dir of extraDirs) {
+    const resolved = path.resolve(dir);
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      merged.push(resolved);
+    }
+  }
+  return merged;
 }
 
 /** 参考项目可写门禁（与 fs 写通道同语义：agent.referencesEditable 全局开关；缺省开启——参考项目与主项目对等，仅显式关闭才禁写） */

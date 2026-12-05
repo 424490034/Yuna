@@ -32,7 +32,14 @@ import {
   type SettingsProvenanceEntry,
   type SettingsProvenanceEnv,
 } from '../../../aiRuntime/ide/settings/settingsProvenanceCore';
-import { allSettings, lookupSetting } from '../../../aiRuntime/ide/settings/settingsRegistryCore';
+import {
+  allSettings,
+  lookupSetting,
+  type SettingType,
+  type SettingUiMetadata,
+} from '../../../aiRuntime/ide/settings/settingsRegistryCore';
+// info prompt 相关设置写入前校验（contextFiles.extra / workspace.additionalDirectories）
+import { validatePromptSettingsPatch } from '../../../aiRuntime/prompt/promptSettingsCatalog';
 import {
   normalizeSettingEnv,
   readSettingEnvValue,
@@ -77,6 +84,24 @@ export type IdeSettingsProvenanceEntry = SettingsProvenanceEntry & {
   defaultValue?: unknown;
 };
 
+/** 注册项元数据（catalog 动作返回；ui 供渲染层通用设置面板） */
+export interface IdeSettingsCatalogEntry {
+  /** 点分设置 id */
+  id: string;
+  /** 设置类型 */
+  type: SettingType;
+  /** 默认值 */
+  default: unknown;
+  /** enum 允许值 */
+  enumValues: readonly string[];
+  /** 数组跨层合并语义 */
+  merge: 'append' | 'replace';
+  /** 凭证标记 */
+  credential: boolean;
+  /** UI 元数据（仅带元数据的项出现） */
+  ui?: SettingUiMetadata;
+}
+
 export type IdeSettingsRpcResp = {
   ok: boolean;
   /** get 动作返回已持久化的设置快照（未保存过时为 null，由渲染层合并默认值） */
@@ -91,6 +116,8 @@ export type IdeSettingsRpcResp = {
   provenance?: Record<string, IdeSettingsProvenanceEntry>;
   /** provenance 动作返回来源非 default 的设置项数量 */
   modifiedCount?: number;
+  /** catalog 动作返回注册项元数据 */
+  entries?: IdeSettingsCatalogEntry[];
   error?: string;
 };
 
@@ -788,6 +815,22 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     ).length;
     return { ok: true, provenance, modifiedCount };
   }
+  if (action === 'catalog') {
+    registerCoreSettings();
+    const tab = typeof body.tab === 'string' ? body.tab : '';
+    const entries: IdeSettingsCatalogEntry[] = allSettings()
+      .filter((handle) => handle.ui !== undefined && (tab === '' || handle.ui.tab === tab))
+      .map((handle) => ({
+        id: handle.id,
+        type: handle.type,
+        default: handle.default,
+        enumValues: handle.enumValues,
+        merge: handle.merge,
+        credential: handle.isCredential,
+        ...(handle.ui ? { ui: handle.ui } : {}),
+      }));
+    return { ok: true, entries };
+  }
   if (action === 'get') {
     // info 触发存量本地模型配置迁移（幂等，fire-and-forget；本次返回迁移前快照）
     void runYunaProviderMigrationOnce();
@@ -828,6 +871,12 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       return { ok: false, error: `discussion-voice-key-${voiceEncrypted.error}` };
     }
     const incoming = voiceEncrypted.settings;
+    // info prompt 相关设置写入前校验（非法上下文文件/额外目录直接拒绝）
+    try {
+      validatePromptSettingsPatch(incoming);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
     // info wait 根域写入前归一 windowMs（非法值落 0，避免坏数据进入等待计算链路）
     const waitPatch = normalizeWaitSettingsFields(incoming.wait);
     const withWaitPatch =
