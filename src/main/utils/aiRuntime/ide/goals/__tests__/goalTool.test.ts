@@ -31,6 +31,23 @@ describe('buildGoalToolResponse（PAR-37）', () => {
     expect(resp.goal).toBeNull();
     expect(resp.remainingTokens).toBeNull();
     expect(resp.completionBudgetReport).toBeNull();
+    expect(resp.budgetProgress).toBeNull();
+  });
+
+  it('有预算 → 附结构化预算进度（展示/日志可用）', () => {
+    const resp = buildGoalToolResponse({
+      id: 'g',
+      objective: 'x',
+      status: 'active',
+      tokenBudget: 1000,
+      tokensUsed: 500,
+      timeUsedSeconds: 10,
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    expect(resp.budgetProgress?.state).toBe('ok');
+    expect(resp.budgetProgress?.dimensions.token.percent).toBe(50);
+    expect(resp.budgetProgress?.dimensions.time.state).toBe('off');
   });
 
   it('complete + includeCompletionReport → 预算报告', () => {
@@ -61,6 +78,7 @@ describe('goal 工具五 op 分派（PAR-35）', () => {
     expect(out).toContain('Status: active');
     expect(out).toContain('Tokens: 0 used / 500 budget');
     expect(out).toContain('Remaining tokens: 500');
+    expect(out).toContain('Budget progress: token: 0% (ok, 0/500)');
   });
 
   it('get → 当前 goal；无 goal → No active goal.', async () => {

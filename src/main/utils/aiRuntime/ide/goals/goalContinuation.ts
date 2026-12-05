@@ -8,6 +8,11 @@ import {
   GoalContinuationToolCallBlock,
   GoalModeState,
 } from './goalModeCore';
+import {
+  computeGoalBudgetProgress,
+  goalBudgetInputFromGoal,
+  type GoalBudgetExceededReason,
+} from './goalBudgetProgress';
 
 /** 续跑守卫上下文（判定输入面） */
 export interface GoalContinuationContext {
@@ -193,29 +198,84 @@ export class GoalContinuationProgressRegistry {
   }
 }
 
+/** 续跑放弃原因码（超限/非 active/忙等分别可定位） */
+export type GoalContinuationBlockReason =
+  | 'no-goal'
+  | 'disabled'
+  | 'budget-exceeded'
+  | 'not-active'
+  | 'running'
+  | 'pending-input'
+  | 'suppressed'
+  | 'background-work';
+
+/** 续跑守卫判定结果（allowed=false 时给出明确原因） */
+export interface GoalContinuationDecision {
+  /** 是否允许续跑 */
+  allowed: boolean;
+  /** 放弃原因（allowed=true 时缺省） */
+  reason?: GoalContinuationBlockReason;
+  /** 超限的预算维度明细（reason=budget-exceeded 时提供） */
+  budgetReason?: GoalBudgetExceededReason;
+}
+
 /**
- * 守卫链判定（IDE 守卫全序列等价）：
- * state 存在且 enabled 且 status==='active' 才续；busy/pending/suppress 任一命中即放弃
+ * 守卫链判定（IDE 守卫全序列等价，附带明确原因）：
+ * 无 state/未启用/预算超限/非 active/忙/pending/抑制/后台任务任一命中即放弃；
+ * 预算超限即使状态尚未翻转也直接阻断，避免静默继续消耗
+ * @param ctx 判定上下文
+ */
+export function evaluateGoalContinuation(
+  ctx: GoalContinuationContext,
+): GoalContinuationDecision {
+  if (!ctx.state) {
+    return { allowed: false, reason: 'no-goal' };
+  }
+  if (!ctx.state.enabled) {
+    return { allowed: false, reason: 'disabled' };
+  }
+  // info 仅运行态目标考虑预算阻断；完成/暂停等按状态机原因返回，避免原因错配
+  if (
+    ctx.state.goal.status === 'active' ||
+    ctx.state.goal.status === 'budget-limited'
+  ) {
+    const budget = computeGoalBudgetProgress(
+      goalBudgetInputFromGoal(ctx.state.goal),
+    );
+    if (budget.state === 'exceeded') {
+      return {
+        allowed: false,
+        reason: 'budget-exceeded',
+        budgetReason: budget.reason,
+      };
+    }
+  }
+  if (ctx.state.goal.status !== 'active') {
+    return { allowed: false, reason: 'not-active' };
+  }
+  if (ctx.isRunning) {
+    return { allowed: false, reason: 'running' };
+  }
+  if (ctx.hasPendingUserInput) {
+    return { allowed: false, reason: 'pending-input' };
+  }
+  if (ctx.suppressNext) {
+    return { allowed: false, reason: 'suppressed' };
+  }
+  if (ctx.waitingForBackgroundWork === true) {
+    return { allowed: false, reason: 'background-work' };
+  }
+  return { allowed: true };
+}
+
+/**
+ * 守卫链布尔判定（既有调用方兼容入口）
  * @param ctx 判定上下文
  */
 export function shouldScheduleContinuation(
   ctx: GoalContinuationContext,
 ): boolean {
-  if (!ctx.state || !ctx.state.enabled) {
-    return false;
-  }
-  if (ctx.state.goal.status !== 'active') {
-    return false;
-  }
-  if (
-    ctx.isRunning ||
-    ctx.hasPendingUserInput ||
-    ctx.suppressNext ||
-    ctx.waitingForBackgroundWork === true
-  ) {
-    return false;
-  }
-  return true;
+  return evaluateGoalContinuation(ctx).allowed;
 }
 
 /**
