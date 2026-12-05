@@ -4,6 +4,8 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Skeleton } from 'antd';
+import { MarketSourceBadge } from './MarketSourceBadge';
+import type { MarketSourceBadgeView } from './marketSourceBadge';
 
 /** 通用卡入参 */
 export interface MarketGridCardProps {
@@ -17,6 +19,8 @@ export interface MarketGridCardProps {
 	iconUrl?: string;
 	/** 来源徽标文本列表 */
 	badges?: string[];
+	/** 解析后的来源徽标（由真实市场条目字段推导；缺省不渲染） */
+	sourceBadge?: MarketSourceBadgeView | null;
 	/** 是否使用警示徽标色调（冲突提示） */
 	badgeWarn?: boolean;
 	/** 操作按钮插槽（右侧纵向居中） */
@@ -55,6 +59,7 @@ export function MarketGridCard({
 	avatarText,
 	iconUrl,
 	badges,
+	sourceBadge,
 	badgeWarn = false,
 	action,
 	className,
@@ -73,9 +78,10 @@ export function MarketGridCard({
 				{action ? <span className="ref-market-card-action">{action}</span> : null}
 			</div>
 			{description ? <p className="ref-market-card-desc">{description}</p> : null}
-			{badges && badges.length > 0 ? (
+			{(badges && badges.length > 0) || sourceBadge ? (
 				<div className="ref-market-card-badges">
-					{badges.map((badge) => (
+					{sourceBadge ? <MarketSourceBadge badge={sourceBadge} /> : null}
+					{badges?.map((badge) => (
 						<span
 							key={badge}
 							className={`ref-market-badge ${badgeWarn ? 'ref-market-badge--warn' : ''}`}

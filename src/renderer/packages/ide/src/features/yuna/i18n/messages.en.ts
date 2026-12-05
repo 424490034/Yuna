@@ -6861,6 +6861,15 @@ export const messagesEn: Record<string, string> = {
   'market.plugins.installedInScope': 'Installed',
   'market.plugins.installFailed': 'Install failed',
   'market.plugins.marketplaceBadge': 'Marketplace',
+  'market.source.label.npm': 'npm',
+  'market.source.label.git': 'Git',
+  'market.source.label.local': 'Local',
+  'market.source.label.url': 'URL',
+  'market.source.title.npm': 'Source: npm registry',
+  'market.source.title.git': 'Source: Git repository',
+  'market.source.title.local': 'Source: local',
+  'market.source.title.url': 'Source: URL',
+  'market.source.aria': 'Source: {{source}}',
 
   // common additions
   'common.yes': 'Yes',

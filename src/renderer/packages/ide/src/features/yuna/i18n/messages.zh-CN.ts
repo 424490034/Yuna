@@ -6734,6 +6734,15 @@ export const messagesZhCN: Record<string, string> = {
   'market.plugins.installedInScope': '已安装',
   'market.plugins.installFailed': '安装失败',
   'market.plugins.marketplaceBadge': '市场',
+  'market.source.label.npm': 'npm',
+  'market.source.label.git': 'Git',
+  'market.source.label.local': '本地',
+  'market.source.label.url': 'URL',
+  'market.source.title.npm': '来源：npm registry',
+  'market.source.title.git': '来源：Git 仓库',
+  'market.source.title.local': '来源：本地',
+  'market.source.title.url': '来源：URL',
+  'market.source.aria': '来源：{{source}}',
 
   // common additions
   'common.yes': '是',
