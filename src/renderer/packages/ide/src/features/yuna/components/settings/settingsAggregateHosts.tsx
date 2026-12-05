@@ -3,41 +3,27 @@
  * 宿主只订阅相关域，域值未变化时跟随设置页壳层跳过重渲染。
  */
 
-import { Suspense, lazy, memo, useCallback, useMemo } from 'react';
-import type { ComponentType } from 'react';
+import { Suspense, memo, useCallback, useMemo } from 'react';
 import { useI18n } from '../../i18n';
 import type { SettingsPageProps } from '../../types/settingsNav';
 import { useAgentsSettingsDomain, useMcpSettingsDomain } from './settingsDomains';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
+import { createLazyRetry } from './lazyRetry';
 import type { EcosystemTabId } from './ecosystem/EcosystemPanel';
 
-/**
- * 带一次自动重试的 lazy 加载：vite dev 依赖重优化会让旧模块图里的动态 import
- * 瞬时失效（fetch 旧 chunk 报 Failed to fetch dynamically imported module），
- * React.lazy 会缓存 rejected 结果导致面板永久进错误边界，这里失败后立即重试一次。
- */
-function lazyWithRetry<M, P>(importer: () => Promise<M>, pick: (module: M) => ComponentType<P>): ComponentType<P> {
-	return lazy(async () => {
-		try {
-			return { default: pick(await importer()) };
-		} catch {
-			return { default: pick(await importer()) };
-		}
-	});
-}
-
-const MarketPanel = lazyWithRetry(() => import('./market/MarketPanel'), (m) => m.MarketPanel);
-const EcosystemPanel = lazyWithRetry(() => import('./ecosystem/EcosystemPanel'), (m) => m.EcosystemPanel);
-const EcosystemSkillsTab = lazyWithRetry(
+// info 挂载时才发起动态 import + 失败退避重试，规避 vite dev 重优化瞬时失效
+const MarketPanel = createLazyRetry(() => import('./market/MarketPanel'), (m) => m.MarketPanel);
+const EcosystemPanel = createLazyRetry(() => import('./ecosystem/EcosystemPanel'), (m) => m.EcosystemPanel);
+const EcosystemSkillsTab = createLazyRetry(
 	() => import('./ecosystem/EcosystemSkillsTab'),
 	(m) => m.EcosystemSkillsTab,
 );
-const SettingsPluginsPanel = lazyWithRetry(
+const SettingsPluginsPanel = createLazyRetry(
 	() => import('./SettingsPluginsPanel'),
 	(m) => m.SettingsPluginsPanel,
 );
-const SettingsMcpPanel = lazyWithRetry(() => import('./SettingsMcpPanel'), (m) => m.SettingsMcpPanel);
-const SettingsAgentPanel = lazyWithRetry(() => import('./SettingsAgentPanel'), (m) => m.SettingsAgentPanel);
+const SettingsMcpPanel = createLazyRetry(() => import('./SettingsMcpPanel'), (m) => m.SettingsMcpPanel);
+const SettingsAgentPanel = createLazyRetry(() => import('./SettingsAgentPanel'), (m) => m.SettingsAgentPanel);
 
 /** 市场面板宿主的壳层入参 */
 interface MarketPanelHostProps {

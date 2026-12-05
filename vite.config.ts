@@ -923,11 +923,12 @@ export default defineConfig({
     //      vite 转发到主进程 nodeServer（端口固定 13114），再由 nodeServer 反代到 cordis webServer。
     //      段名表以 nodeServer 的 webServer 动态路由表为权威，vite 侧仅按官方命名惯例转发：
     //      key 以 ^ 开头按正则匹配（根路径与 dev 子路径两态），零插件硬编码
+    //      子路径两态仅匹配 ide 目录直接子级（/packages/ide/plugins），不吞 src 内模块路径
     proxy: {
       '^/plugins(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
       '^/dsh-[a-z0-9-]+(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
-      '^/packages/ide/.*/plugins(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
-      '^/packages/ide/.*/dsh-[a-z0-9-]+(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '^/packages/ide/plugins(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
+      '^/packages/ide/dsh-[a-z0-9-]+(/|$)': { target: 'http://127.0.0.1:13114', changeOrigin: true },
     },
   },
 
