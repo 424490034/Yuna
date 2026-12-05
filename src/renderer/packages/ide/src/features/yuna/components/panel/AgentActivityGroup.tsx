@@ -371,6 +371,7 @@ function ActivityRow({
 									enableReadContentSplit
 									onOpenFile={onOpenFile}
 									diagnostics={item.diagnostics}
+									readDetails={item.readDetails}
 									webSearch={item.webSearch}
 									animateLineReveal={animateLineReveal}
 									forceExpanded

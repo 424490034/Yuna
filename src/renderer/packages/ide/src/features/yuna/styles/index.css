@@ -5078,6 +5078,30 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   white-space: nowrap;
 }
 
+/* read 结果警告行：头部/尾部追加，统一 warning 色；无行时不占位 */
+.ref-tool-card-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ref-tool-card-notes--head {
+  padding: 0 10px 4px;
+}
+
+.ref-tool-card-notes--tail {
+  padding: 4px 10px 6px;
+}
+
+.ref-tool-card-note {
+  color: var(--void-status-warning);
+  font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--void-font-size-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .ref-tool-card-status-dot {
   flex: none;
   width: 8px;

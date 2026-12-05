@@ -170,3 +170,64 @@ describe('内核 details 归一化', () => {
     ).toEqual([{ severity: 'hint', message: 'try this', file: 'b.ts', line: 4 }]);
   });
 });
+
+describe('read 结果警告细节归一化', () => {
+  it('透传 resolvedPath、截断统计与 notes', () => {
+    const details = normalizeToolRenderDetails({
+      kind: 'file',
+      resolvedPath: '/repo/src/a.ts',
+      truncation: {
+        truncated: true,
+        truncatedBy: 'lines',
+        totalLines: 500,
+        outputLines: 100,
+        totalBytes: 4096,
+        outputBytes: 2048,
+      },
+      meta: { truncation: { nextOffset: 101 } },
+      notes: ['note one', 'note one', 'note two'],
+    });
+    expect(details?.read).toEqual({
+      resolvedPath: '/repo/src/a.ts',
+      truncated: true,
+      truncatedBy: 'lines',
+      totalLines: 500,
+      outputLines: 100,
+      totalBytes: 4096,
+      outputBytes: 2048,
+      nextOffset: 101,
+      notes: ['note one', 'note two'],
+    });
+  });
+
+  it('透传首行超限与路径纠正', () => {
+    const details = normalizeToolRenderDetails({
+      suffixResolution: { from: 'a.ts', to: '/repo/a.ts' },
+      truncation: { truncated: true, truncatedBy: 'bytes', firstLineExceedsLimit: true },
+    });
+    expect(details?.read).toEqual({
+      suffixResolution: { from: 'a.ts', to: '/repo/a.ts' },
+      truncated: true,
+      truncatedBy: 'bytes',
+      firstLineExceedsLimit: true,
+    });
+  });
+
+  it('read kind 的截断统计单独也能识别', () => {
+    expect(
+      normalizeToolRenderDetails({
+        kind: 'file',
+        truncation: { truncated: true, truncatedBy: 'bytes', totalBytes: 2048 },
+      })?.read,
+    ).toEqual({ truncated: true, truncatedBy: 'bytes', totalBytes: 2048 });
+  });
+
+  it('普通工具 details 不误判为 read', () => {
+    expect(normalizeToolRenderDetails({ totalLines: 10, truncated: true })).toBeNull();
+    expect(normalizeToolRenderDetails({ path: 'a.ts', content: 'x' })).toBeNull();
+    // grep/find 根级 truncation 无 read kind 时不认作 read
+    expect(
+      normalizeToolRenderDetails({ truncation: { truncated: true, truncatedBy: 'lines' } }),
+    ).toBeNull();
+  });
+});

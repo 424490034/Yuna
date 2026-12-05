@@ -754,6 +754,7 @@ function ActivityLine({
 								enableReadContentSplit
 								onOpenFile={onOpenAgentFile}
 								diagnostics={seg.diagnostics}
+								readDetails={seg.readDetails}
 								webSearch={seg.webSearch}
 								animateLineReveal={showAgentWorking}
 								forceExpanded

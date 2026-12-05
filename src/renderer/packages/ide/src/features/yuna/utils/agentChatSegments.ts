@@ -24,6 +24,7 @@ import {
 	readToolRenderDetails,
 	stripToolRenderDetailsMarker,
 	type ToolAccessLevel,
+	type ToolReadDetails,
 	type ToolRenderChange,
 	type ToolRenderDetails,
 } from '../../../../../../../shared/ide/toolRenderDetails';
@@ -145,6 +146,8 @@ export type ActivitySegment = {
 	mediaHeight?: number;
 	/** read 结果诊断（details 存在时挂载） */
 	diagnostics?: ToolDiagnostic[];
+	/** read 结果警告细节（details 真实字段，缺失时不渲染警告行） */
+	readDetails?: ToolReadDetails;
 	/** 网页搜索结果详情（工具结果可解析时挂载） */
 	webSearch?: WebSearchDetails;
 };
@@ -175,6 +178,8 @@ export type ToolCallSegment = {
 	diagnostics?: ToolDiagnostic[];
 	/** find 语义检索原始细节（details 存在时透传，缺失回退通用卡） */
 	findDetails?: unknown;
+	/** read 结果警告细节（details 真实字段，缺失时不渲染警告行） */
+	readDetails?: ToolReadDetails;
 };
 
 /** 从渲染细节提取工具卡执行结果 footer 字段（缺失即不产出，避免空 footer） */
@@ -1979,7 +1984,12 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 				: mk;
 		// 显示归类用规范化名：小写/带命名空间的工具名与既有 case / WRITE_TOOLS 保持一致
 		const canonicalName = canonicalToolName(mk.name);
-		const activity = summarizeToolActivity(normalizedMk, t);
+		const activityBase = summarizeToolActivity(normalizedMk, t);
+		// info read 警告细节挂到读取活动行（details 缺失时保持原样）
+		const activity =
+			renderDetails?.read && isReadToolName(mk.name)
+				? { ...activityBase, readDetails: renderDetails.read }
+				: activityBase;
 
 		// info 内部 URL 设备调用（read/write + scheme:// path）：投影为 tool_call 卡片，
 		// info read 呈设备语义、write 不裸渲染 JSON args（与实时流一致）
@@ -2468,6 +2478,26 @@ function attachMediaToActivitySegments(
 	return segments.map((seg) => (seg.type === 'activity' ? { ...seg, ...fields } : seg));
 }
 
+/** 是否为读取类工具名（含大小写/下划线变体） */
+export function isReadToolName(name: string): boolean {
+	return name === 'read' || name === 'read_file';
+}
+
+/** 把 read 警告细节附加到读取活动行（仅命中 read 结果才挂载） */
+export function attachReadDetailsToActivitySegments(
+	segments: AssistantSegment[],
+	readDetails: ToolReadDetails | undefined,
+): AssistantSegment[] {
+	if (!readDetails) {
+		return segments;
+	}
+	return segments.map((seg) =>
+		seg.type === 'activity' && (seg.resultKind === 'read' || seg.agentReadLink !== undefined)
+			? { ...seg, readDetails }
+			: seg,
+	);
+}
+
 export function segmentAssistantContentUnified(content: string, options?: SegmentAssistantOptions): AssistantSegment[] {
 	const t = options?.t ?? defaultT;
 	const dbg = agentSegmentDebugEnabled();
@@ -2503,9 +2533,12 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				// info 探索类工具保留 legacy activity 行（groupActivities 折叠为「探索组」，与上游一致观感）
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [renderPart] });
 				const activitySegments = extractToolSegments(mini, t).segments;
-				// info 媒体字段（图片读取等产物）附加到活动行，供渲染层展示
+				// info 媒体字段（图片读取等产物）与 read 警告附加到活动行，供渲染层展示
 				merged.push(
-					...attachMediaToActivitySegments(activitySegments, readMediaAttachmentSource(part)),
+					...attachReadDetailsToActivitySegments(
+						attachMediaToActivitySegments(activitySegments, readMediaAttachmentSource(part)),
+						renderDetails?.read,
+					),
 				);
 				if (renderDetails) {
 					appendRenderDetailSegments(merged, renderDetails, t);
@@ -2533,6 +2566,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				...pickToolFooterFields(renderDetails),
 				...(renderDetails?.find !== undefined ? { findDetails: renderDetails.find } : {}),
 				...mediaToSegmentFields(media),
+				...(renderDetails?.read !== undefined ? { readDetails: renderDetails.read } : {}),
 			});
 			if (renderDetails) {
 				appendRenderDetailSegments(merged, renderDetails, t);
