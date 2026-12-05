@@ -123,6 +123,21 @@ describe('sessionContextCore.deriveTranscriptView', () => {
     expect(view.items.map((i) => i.entryId)).toEqual(['m1', 'm2', 'br', 'm4']);
   });
 
+  it('branch_summary 投影携带来源与详情（分支摘要卡数据源）', () => {
+    // info 真实分叉 entry：parentId 即来源分支，details 为可选详情
+    const entries: SessionEntry[] = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
+      { id: 'br', parentId: 'm1', timestamp: 2, kind: 'branch_summary', summary: '分叉摘要', details: '分叉详情' },
+    ];
+    const card = deriveTranscriptView(entries).messages.find(
+      (m) => (m.meta as { branchSummary?: unknown } | undefined)?.branchSummary,
+    );
+    const meta = card?.meta as
+      | { branchSummary?: { fromId?: string; summary?: string; details?: string } }
+      | undefined;
+    expect(meta?.branchSummary).toEqual({ fromId: 'm1', summary: '分叉摘要', details: '分叉详情' });
+  });
+
   it('reset_boundary 不清空：边界前消息仍可见（全量视图不做丢弃）', () => {
     const entries: SessionEntry[] = [
       { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },

@@ -88,7 +88,7 @@ export type ChatCompactionMeta = {
 	 * 压缩来源：summary=LLM 摘要替换 / fallback=丢弃最旧的标记兜底 / budget=预算裁剪落库
 	 * budget 表示模型上下文侧的工具结果正文被裁为占位，原文仍在会话文件中（展示层可见）
 	 */
-	level: 'summary' | 'fallback' | 'budget';
+	level: 'summary' | 'fallback' | 'budget' | 'branch';
 	/**
 	 * 已被后续压缩取代（历史压缩）：摘要正文降级为占位。
 	 * 与主进程 CompactionNoticeMeta 字段一致。
@@ -123,6 +123,16 @@ export type ChatCompactionMeta = {
 	 * 压缩丢弃了原 assistant 消息，渲染层据此把卡片挂回压缩点之后。
 	 */
 	anchoredTaskCallIds?: string[];
+};
+
+/** 分支摘要卡元数据（来源分支 + 摘要正文 + 可选详情；由真实 branch_summary 条目派生） */
+export type ChatBranchSummaryMeta = {
+	/** 来源分支 entry id（缺省=根分叉，不展示来源） */
+	fromId?: string;
+	/** 摘要正文（空串视为无摘要，不渲染卡片） */
+	summary: string;
+	/** 可选详情正文（缺省不展示） */
+	details?: string;
 };
 
 /** 对话错误的规范处置类别（沿用错误分类核心的既有词汇，禁止另起同义词）。 */
@@ -192,6 +202,8 @@ export type ChatMessage = {
 	meta?: {
 		asyncJob?: ChatAsyncJobMeta;
 		compaction?: ChatCompactionMeta;
+		/** 分叉摘要卡数据（来源分支 + 正文 + 可选详情；与压缩卡互斥展示） */
+		branchSummary?: ChatBranchSummaryMeta;
 		/** 手动 /compact 命令原文（仅展示，不进入模型上下文） */
 		compactCommand?: boolean;
 		/** 压缩救援分隔线（细线+徽标；与主进程 CompactionDivider 结构一致） */
@@ -243,10 +255,70 @@ export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>):
 		message.role === 'user' &&
 		(message.meta?.asyncJob != null ||
 			message.meta?.compaction != null ||
+			message.meta?.branchSummary != null ||
 			message.meta?.compactionDivider != null ||
 			message.meta?.advisor != null ||
 			message.meta?.sideContext === true)
 	);
+}
+
+/** 真实 branch_summary 条目中与分支摘要卡相关的最小字段形状（兼容 fromId/parentId 两种来源键） */
+export interface BranchSummaryEntryShape {
+	/** 上游来源分支 entry id */
+	fromId?: string | null;
+	/** 本地存储的分叉起点 entry id */
+	parentId?: string | null;
+	/** 摘要正文 */
+	summary?: string;
+	/** 可选详情正文 */
+	details?: string;
+}
+
+/**
+ * 从真实 branch_summary 条目解析分支摘要卡元数据。
+ * 来源优先取 fromId，缺省回退 parentId（本地以 parentId 记录分叉起点）；空摘要返回 null。
+ */
+export function branchSummaryMetaFromEntry(
+	entry: BranchSummaryEntryShape,
+): ChatBranchSummaryMeta | null {
+	// info 摘要原文与去空白判定（空摘要不生成卡片）
+	const rawSummary = typeof entry.summary === 'string' ? entry.summary : '';
+	if (!rawSummary.trim()) {
+		return null;
+	}
+	// info 来源分支 id（fromId 优先，回退 parentId）
+	const source = entry.fromId ?? entry.parentId;
+	// info 可选详情正文（仅字符串且非空时携带）
+	const details = typeof entry.details === 'string' ? entry.details.trim() : '';
+	return {
+		...(source ? { fromId: source } : {}),
+		summary: rawSummary,
+		...(details ? { details } : {}),
+	};
+}
+
+/**
+ * 从会话消息解析分支摘要卡元数据。
+ * 优先使用显式 branchSummary 字段；旧数据回退 level='branch' 的压缩投影正文。
+ */
+export function resolveBranchSummaryMeta(
+	message: Pick<ChatMessage, 'content' | 'meta'>,
+): ChatBranchSummaryMeta | null {
+	// info 显式分支摘要字段（新数据）
+	const explicit = message.meta?.branchSummary;
+	if (explicit) {
+		// info 摘要缺省时回退消息正文，仍为空则不渲染
+		const summary = explicit.summary?.trim() ? explicit.summary : message.content;
+		if (!summary.trim()) {
+			return null;
+		}
+		return { ...explicit, summary };
+	}
+	// info 旧数据：branch_summary 曾投影为 level='branch' 的压缩卡，正文即摘要
+	if (message.meta?.compaction?.level === 'branch' && message.content.trim()) {
+		return { summary: message.content };
+	}
+	return null;
 }
 
 function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | undefined): boolean {

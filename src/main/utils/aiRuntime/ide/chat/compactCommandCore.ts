@@ -46,7 +46,7 @@ export interface CompactionNoticeMeta {
    * 压缩来源：summary=LLM 摘要替换 / fallback=丢弃最旧的标记兜底 / budget=预算裁剪落库
    * budget 级别表示压缩区间的工具结果正文在模型上下文侧被裁为占位（原文仍留存在会话文件，展示层可见），非消息条数替换
    */
-  level: 'summary' | 'fallback' | 'budget';
+  level: 'summary' | 'fallback' | 'budget' | 'branch';
   /**
    * 已被后续压缩取代（历史压缩）：摘要正文降级为占位。
    * 多次压缩的线程在展示层只保留最新一次压缩的真实摘要，历史压缩只留占位标记。
