@@ -7,7 +7,7 @@
  * 脏小时过多（> EXACT_DIRTY_LIMIT）时降级为读陈旧 rollup 行，保证查询不退化。
  */
 
-import type { AgentType } from './usageEventClassCore';
+import { normalizeAgentType, type AgentType } from './usageEventClassCore';
 
 /** 一小时毫秒数 */
 export const HOUR_MS = 60 * 60 * 1000;
@@ -197,7 +197,8 @@ export function buildUsageFactsByAgentType(
 ): Map<AgentType, UsageFacts> {
   const buckets = new Map<AgentType, UsageFacts>();
   for (const event of events) {
-    const agentType = event.agentType ?? 'main';
+    // info 缺省来源沿用主代理口径；脏值/未知统一归入 unknown，避免污染已知类型
+    const agentType = event.agentType === undefined ? 'main' : normalizeAgentType(event.agentType);
     const prev = buckets.get(agentType) ?? EMPTY_USAGE_FACTS;
     buckets.set(agentType, addUsageFacts(prev, eventToUsageFacts(event)));
   }

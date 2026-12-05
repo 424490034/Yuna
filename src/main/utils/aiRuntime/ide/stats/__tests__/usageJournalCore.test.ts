@@ -154,4 +154,44 @@ describe('usageJournalCore', () => {
       },
     ]);
   });
+
+  it('代理来源归一：大小写空白、未知/空/null 与原始值保留', () => {
+    expect(normalizeUsageJournalRecord({ at: 1, modelId: 'm', agentType: ' Advisor ' })).toEqual({
+      at: 1,
+      modelId: 'm',
+      agentType: 'advisor',
+    });
+    expect(normalizeUsageJournalRecord({ at: 1, modelId: 'm', agentType: 'scout' })).toEqual({
+      at: 1,
+      modelId: 'm',
+      agentType: 'unknown',
+      agentTypeRaw: 'scout',
+    });
+    expect(normalizeUsageJournalRecord({ at: 1, modelId: 'm', agentType: '' })).toEqual({
+      at: 1,
+      modelId: 'm',
+      agentType: 'unknown',
+    });
+    expect(normalizeUsageJournalRecord({ at: 1, modelId: 'm', agentType: null })).toEqual({
+      at: 1,
+      modelId: 'm',
+      agentType: 'unknown',
+    });
+    expect(normalizeUsageJournalRecord({ at: 1, modelId: 'm' })?.agentType).toBeUndefined();
+  });
+
+  it('脏代理来源序列化后解析仍保留原始值', () => {
+    const line = serializeUsageJournalRecord({
+      at: 1,
+      modelId: 'm',
+      agentType: 'unknown',
+      agentTypeRaw: 'scout',
+    });
+    expect(parseUsageJournalLine(line)).toEqual({
+      at: 1,
+      modelId: 'm',
+      agentType: 'unknown',
+      agentTypeRaw: 'scout',
+    });
+  });
 });

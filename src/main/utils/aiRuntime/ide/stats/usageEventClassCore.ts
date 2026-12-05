@@ -10,21 +10,17 @@
  */
 
 import type { UsageEventKind } from '../../../../../shared/ide/usageEventKind';
+import {
+  normalizeAgentType,
+  normalizeAgentTypeValue,
+  type AgentType,
+  type KnownAgentType,
+  type NormalizedAgentType,
+} from './agentTypeCore';
 
 export type { UsageEventKind } from '../../../../../shared/ide/usageEventKind';
-
-/** 代理来源维度：主代理 / 子代理 / 顾问 */
-export type AgentType = 'main' | 'subagent' | 'advisor';
-
-/**
- * 校验代理来源取值
- *
- * @param value 外部读取的未知值
- * @returns 合法代理来源；非法或缺省返回 undefined
- */
-export function normalizeAgentType(value: unknown): AgentType | undefined {
-  return value === 'main' || value === 'subagent' || value === 'advisor' ? value : undefined;
-}
+export { normalizeAgentType, normalizeAgentTypeValue };
+export type { AgentType, KnownAgentType, NormalizedAgentType };
 
 /** 分类输入所需的最小事件字段 */
 export interface UsageEventClassInput {
@@ -118,12 +114,13 @@ export function normalizeUsagePurpose(purpose?: string): string {
  * @returns 代理来源（缺省 main）
  */
 export function resolveAgentType(event: {
-  agentType?: AgentType;
+  agentType?: unknown;
   purpose?: string;
   background?: boolean;
 }): AgentType {
-  if (event.agentType) {
-    return event.agentType;
+  // info 显式来源存在即以其为准（脏值/未知统一为 unknown），仅字段缺省时按旧数据用途映射
+  if (event.agentType !== undefined) {
+    return normalizeAgentType(event.agentType);
   }
   const purpose = normalizeUsagePurpose(event.purpose);
   // info 子代理与团队轮按现有用途归入子代理来源

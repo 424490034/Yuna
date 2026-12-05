@@ -23,6 +23,7 @@ import { createUsageLedger } from './usageLedgerCore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
 import {
   classifyUsageEventKind,
+  normalizeAgentTypeValue,
   resolveAgentType,
   type AgentType,
 } from '../stats/usageEventClassCore';
@@ -236,6 +237,11 @@ function toUsageJournalRecord(event: IdeUsageEvent): UsageJournalRecord {
   const agentType = resolveAgentType(event);
   if (agentType !== 'main') {
     record.agentType = agentType;
+  }
+  // info 旧事件携带非规范原始文本时保留用于诊断
+  if (event.agentType !== undefined) {
+    const rawAgentType = normalizeAgentTypeValue(event.agentType).raw;
+    if (rawAgentType) record.agentTypeRaw = rawAgentType;
   }
   return record;
 }
