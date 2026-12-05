@@ -4,8 +4,94 @@
  * 口径：
  * - 散文模式默认把撇号视为普通字符，仅在参数起始或等号后识别成对引号；
  * - 严格模式按 shell 引号/转义解析，未闭合引号或结尾反斜杠报错；
- * - 替换支持 $1/$2 位置参数、$@/$ARGUMENTS 全量、$@[起始:长度] 切片，且不递归替换。
+ * - 替换支持 $1/$2 位置参数、$@/$ARGUMENTS 全量、$@[起始:长度] 切片，且不递归替换；
+ * - 切片替换统一走码点安全核心，模板中的 emoji/CJK/组合字符不会被 UTF-16 下标截断。
  */
+
+import { applyCommandArgSlicesOrThrow, countCodePoints, type CommandArgSliceEdit } from './commandArgSliceCore';
+
+/** 占位解析输入 */
+interface ArgPlaceholderInput {
+  /** 正则匹配结果（分组顺序：切片起点/切片长度/位置参数） */
+  match: RegExpExecArray;
+  /** 已切分的参数词元 */
+  args: readonly string[];
+  /** 全量参数按单空格拼接的结果 */
+  allArgs: string;
+}
+
+/**
+ * 解析占位匹配对应的替换值，保持既有 $1/$@/$@[起始:长度] 语义。
+ * @param input 占位解析输入
+ * @returns 替换文本
+ */
+function resolveArgPlaceholder(input: ArgPlaceholderInput): string {
+  const [matched, startRaw, lengthRaw, positionalNum] = input.match;
+  if (positionalNum !== undefined) {
+    const index = Number.parseInt(positionalNum, 10) - 1;
+    return input.args[index] ?? '';
+  }
+  if (startRaw !== undefined) {
+    const start = Number.parseInt(startRaw, 10);
+    if (!Number.isFinite(start) || start < 1) {
+      return '';
+    }
+    const startIndex = start - 1;
+    if (startIndex >= input.args.length) {
+      return '';
+    }
+    if (lengthRaw === undefined || lengthRaw === '') {
+      return input.args.slice(startIndex).join(' ');
+    }
+    const length = Number.parseInt(lengthRaw, 10);
+    if (!Number.isFinite(length) || length <= 0) {
+      return '';
+    }
+    return input.args.slice(startIndex, startIndex + length).join(' ');
+  }
+  if (matched === '$ARGUMENTS' || matched === '$@') {
+    return input.allArgs;
+  }
+  return matched;
+}
+
+/**
+ * 替换模板中的参数占位。
+ * 支持 $1/$2 位置参数、$@ 与 $ARGUMENTS 全量参数、$@[起始:长度] 切片；
+ * 仅替换模板本身，参数值中出现的占位不再递归替换。
+ * 位置换算统一使用码点，避免模板中的 emoji/CJK/组合字符被截断。
+ * @param content 模板正文
+ * @param args 已切分的参数词元
+ * @returns 替换后的正文
+ */
+export function substituteArgs(content: string, args: readonly string[]): string {
+  /** 全量参数按单空格拼接 */
+  const allArgs = args.join(' ');
+  /** 占位匹配正则（与既有契约保持一致） */
+  const pattern = /\$@\[(\d+)(?::(\d*)?)?\]|\$ARGUMENTS|\$@|\$(\d+)/g;
+  /** 待应用的码点切片替换项 */
+  const edits: CommandArgSliceEdit[] = [];
+  /** 已消费到的码元下标 */
+  let cursorUnit = 0;
+  /** 已消费到的码点下标 */
+  let cursorPoint = 0;
+  /** 当前占位匹配 */
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(content)) !== null) {
+    /** 匹配前片段对应的码点偏移 */
+    const startPoint = cursorPoint + countCodePoints(content.slice(cursorUnit, match.index));
+    /** 匹配自身占用的码点数 */
+    const endPoint = startPoint + countCodePoints(match[0]);
+    edits.push({
+      start: startPoint,
+      end: endPoint,
+      text: resolveArgPlaceholder({ match, args, allArgs }),
+    });
+    cursorUnit = match.index + match[0].length;
+    cursorPoint = endPoint;
+  }
+  return applyCommandArgSlicesOrThrow({ text: content, edits });
+}
 
 /** 分词选项 */
 export interface ParseCommandArgsOptions {
@@ -98,48 +184,4 @@ export function parseCommandArgs(
   }
 
   return args;
-}
-
-/**
- * 替换模板中的参数占位。
- * 支持 $1/$2 位置参数、$@ 与 $ARGUMENTS 全量参数、$@[起始:长度] 切片；
- * 仅替换模板本身，参数值中出现的占位不再递归替换。
- * @param content 模板正文
- * @param args 已切分的参数词元
- * @returns 替换后的正文
- */
-export function substituteArgs(content: string, args: readonly string[]): string {
-  /** 全量参数按单空格拼接 */
-  const allArgs = args.join(' ');
-  return content.replace(
-    /\$@\[(\d+)(?::(\d*)?)?\]|\$ARGUMENTS|\$@|\$(\d+)/g,
-    (match: string, startRaw?: string, lengthRaw?: string, positionalNum?: string): string => {
-      if (positionalNum !== undefined) {
-        const index = Number.parseInt(positionalNum, 10) - 1;
-        return args[index] ?? '';
-      }
-      if (startRaw !== undefined) {
-        const start = Number.parseInt(startRaw, 10);
-        if (!Number.isFinite(start) || start < 1) {
-          return '';
-        }
-        const startIndex = start - 1;
-        if (startIndex >= args.length) {
-          return '';
-        }
-        if (lengthRaw === undefined || lengthRaw === '') {
-          return args.slice(startIndex).join(' ');
-        }
-        const length = Number.parseInt(lengthRaw, 10);
-        if (!Number.isFinite(length) || length <= 0) {
-          return '';
-        }
-        return args.slice(startIndex, startIndex + length).join(' ');
-      }
-      if (match === '$ARGUMENTS' || match === '$@') {
-        return allArgs;
-      }
-      return match;
-    },
-  );
 }
