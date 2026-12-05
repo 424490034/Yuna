@@ -165,10 +165,13 @@ export type RoleModelSettings = {
 	plan?: string;
 	/** 实现档（prewalk 判定为「实现」后，下一轮切换到该角色模型；未配置保持会话模型） */
 	implement?: string;
+	/** 外部插件专用模型（dsh 外部插件对话缺省，投影 cordis agentDefaultModel；未配置跟随 IDE 默认账号） */
+	plugin?: string;
 };
 
 /** 辅助角色模型键白名单（settings:get 回显逐键归一的数据源；新增角色必须同步此处） */
 export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
+	'plugin',
 	'title',
 	'memory',
 	'summary',

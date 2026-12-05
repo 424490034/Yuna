@@ -19,6 +19,10 @@ import { getProviderApiKeyFromOpenClaw } from '../../../../../openclaw/utils/ope
 import { getOpenClawProviderKeyForType } from '../../../../../openclaw/utils/provider-keys';
 import { getApiKey } from '../../../../../openclaw/utils/secure-storage';
 import type { ProviderAccount } from '../../../../../openclaw/shared/providers/types';
+import { normalizeRoleModels } from '../../../chat/ideRoleModels';
+import type { IdeModelEntrySnapshot, IdeModelSettingsSnapshot } from '../../../chat/ideChatService';
+import { getIdeYunaSettingsStore } from '../../../chat/ideYunaSettingsStore';
+import { StoreStorageKey } from '../../../../../../consts';
 
 /** IDE 账号投影输入面（ProviderAccount 的桥内窄化） */
 export interface ProviderAccountProjection {
@@ -48,10 +52,56 @@ export interface IdeProviderProjectionInput {
   accounts: readonly ProviderAccountProjection[];
   /** IDE 默认账号 id（缺省模型投影用） */
   defaultAccountId?: string | undefined;
+  /** 外部插件专用模型（roleModels.plugin 命中的账号+模型；优先于 defaultAccountId 链） */
+  pluginModelSelection?: { accountId: string; modelId: string } | undefined;
 }
 
-/** 官方 ctx 窄接口（credentials/settings/agentDefaultModel 服务面） */
-interface CordisLlmPiAiCtx {
+/**
+ * 从 IDE 设置快照解析「外部插件专用模型」选择（roleModels.plugin → 条目 → 账号+模型）
+ *
+ * 模型条目 providerId 三形态映射：
+ *   - `ocp-<账户id>`（平台桥接条目）→ 账户 id 取前缀后段
+ *   - provider.migratedToAccountId（迁移条目）→ 账户 id 取迁移目标
+ *   - 本地未迁移条目 → 无法投影（null，消费点回落默认账号链）
+ *
+ * @param snapshot IDE 设置快照（settings:get 同构）
+ * @returns 账号 id + 模型 id；未配置/条目缺失/无法映射账号时 null
+ */
+export function resolvePluginModelSelection(
+  snapshot: unknown,
+): { accountId: string; modelId: string } | null {
+  if (!snapshot || typeof snapshot !== 'object') {
+    return null;
+  }
+  const settings = snapshot as IdeModelSettingsSnapshot;
+  const pluginEntryId = normalizeRoleModels(settings.roleModels).plugin;
+  if (!pluginEntryId) {
+    return null;
+  }
+  const entry = (settings.models?.entries ?? []).find(
+    (item: IdeModelEntrySnapshot) => item.id === pluginEntryId,
+  );
+  const modelId = entry?.requestName?.trim();
+  if (!entry || !modelId) {
+    return null;
+  }
+  const providerId = entry.providerId?.trim() ?? '';
+  // info 平台桥接条目：providerId 形如 ocp-<账户id>
+  if (providerId.startsWith('ocp-') && providerId.length > 4) {
+    return { accountId: providerId.slice(4), modelId };
+  }
+  // info 迁移条目：原本地 provider 已迁移到平台账户
+  if (providerId) {
+    const provider = (settings.models?.providers ?? []).find((item) => item.id === providerId);
+    const migratedAccountId = provider?.migratedToAccountId?.trim();
+    if (migratedAccountId) {
+      return { accountId: migratedAccountId, modelId };
+    }
+  }
+  return null;
+}
+
+/** 官方 ctx 窄接口（credentials/settings/agentDefaultModel 服务面） */interface CordisLlmPiAiCtx {
   credentials?: {
     resolve?: (ref: string) => Promise<{ value: string } | undefined>;
     set: (ref: string, value: string) => Promise<void>;
@@ -71,6 +121,16 @@ const PI_AI_DEFAULT_MAX_TOKENS = 32768;
 
 /** settings 命名空间（官方 llm-pi-ai adapter 自报） */
 const PI_AI_NAMESPACE = 'llm-pi-ai';
+
+/** 上次投影签名（providers/selection/accounts 序列化；同值跳过 settings.replace 防路由反复重注册） */
+let lastProjectionSignature: string | null = null;
+
+/**
+ * 重置投影签名缓存（测试与 runtime dispose 时用；下次投影必然执行）
+ */
+export function resetProjectionSignature(): void {
+  lastProjectionSignature = null;
+}
 
 /** 官方线协议词表（pi-ai PROTOCOLS；词表外协议无法直连，跳过） */
 const PI_AI_PROTOCOLS = new Set(['openai-completions', 'openai-responses', 'anthropic-messages']);
@@ -150,6 +210,15 @@ export async function projectIdeProvidersToCordis(
       if (stored !== apiKey) {
         await credentials.set(ref, apiKey);
       }
+      // info 外部插件专用模型命中本账号时追加进目录：条目模型可能不在账号 customModels
+      //      内（渲染层目录并入厂商静态目录），缺了会让 saveSelection 指向未注册模型
+      const modelIds = models.slice();
+      if (
+        input.pluginModelSelection?.accountId === account.id &&
+        !modelIds.includes(input.pluginModelSelection.modelId)
+      ) {
+        modelIds.push(input.pluginModelSelection.modelId);
+      }
       providers[account.id] = {
         apiKeyEnv: ref,
         displayName: account.label ?? account.id,
@@ -158,7 +227,7 @@ export async function projectIdeProvidersToCordis(
         headers: { ...(account.headers ?? {}) },
         defaultContextWindow: PI_AI_DEFAULT_CONTEXT_WINDOW,
         defaultMaxTokens: PI_AI_DEFAULT_MAX_TOKENS,
-        models: models.map((id) => ({ id, name: id })),
+        models: modelIds.map((id) => ({ id, name: id })),
       };
     } catch (error) {
       aiLogger.warn(
@@ -166,39 +235,65 @@ export async function projectIdeProvidersToCordis(
       );
     }
   }
+  // info 投影签名去重：渲染层 models 域高频全量回写时避免 pi-ai 路由反复重注册
+  const projectionSignature = JSON.stringify({
+    providers,
+    selection: input.pluginModelSelection ?? null,
+    defaultAccountId: input.defaultAccountId ?? null,
+    accounts: input.accounts.map((account) => [account.id, account.model ?? null]),
+  });
+  if (projectionSignature === lastProjectionSignature) {
+    return;
+  }
+  lastProjectionSignature = projectionSignature;
   // info 全量替换 section：路由集合跟随 IDE 账号集（移除的账号不留旧 profile）
   await settings.replace(PI_AI_NAMESPACE, { providers });
-  await projectDefaultModelSelection(cordisCtx, input);
+  await projectDefaultModelSelection(cordisCtx, input, providers);
   // info 投影诊断：确认 pi-ai entry config 已带新路由（实机排查 adapter 注册链用）
   const editor = (ctx as { configEditor?: { entries?: () => Array<{ options?: { id?: unknown; config?: { providers?: Record<string, unknown> } } }> } }).configEditor;
   const piAiEntry = editor?.entries?.().find((entry) => entry.options?.id === PI_AI_NAMESPACE);
   const piAiRoutes = Object.keys(piAiEntry?.options?.config?.providers ?? {});
   aiLogger.info(
-    `[cordis] IDE provider 投影完成：routes=${Object.keys(providers).join(',') || '(空)'} piAiEntryProviders=${piAiEntry ? (piAiRoutes.join(',') || '(空)') : 'entry-missing'}`,
+    `[cordis] IDE provider 投影完成：routes=${Object.keys(providers).join(',') || '(空)'} piAiEntryProviders=${piAiEntry ? (piAiRoutes.join(',') || '(空)') : 'entry-missing'} pluginModel=${input.pluginModelSelection ? `${input.pluginModelSelection.accountId}:${input.pluginModelSelection.modelId}` : '(未配置)'}`,
   );
 }
 
 /**
- * 把 IDE 默认账号模型写进官方 agentDefaultModel（插件对话缺省模型跟随 IDE）
+ * 把 IDE 缺省模型写进官方 agentDefaultModel（插件对话缺省模型跟随 IDE）
+ *
+ * 优先级：外部插件专用模型（roleModels.plugin，账号须命中本次投影集合）>
+ * IDE 默认账号模型（defaultAccountId 或第一个可投影账号）。
  *
  * @param cordisCtx ctx 窄接口
  * @param input 投影输入
+ * @param providers 本次投影的路由集合（键 = pi-ai 路由键 = 账号 id）
  */
 async function projectDefaultModelSelection(
   cordisCtx: CordisLlmPiAiCtx,
   input: IdeProviderProjectionInput,
+  providers: Record<string, unknown>,
 ): Promise<void> {
   const agentDefaultModel = cordisCtx.agentDefaultModel;
+  // info 外部插件专用模型优先：命中本次投影集合（账号可投影）才生效，否则回落默认账号链；
+  //      selection 形态对齐官方 ModelSelection（provider/model），插件选择携带 accountId/modelId 键名需转译
+  const pluginSelection =
+    input.pluginModelSelection && input.pluginModelSelection.accountId in providers
+      ? { provider: input.pluginModelSelection.accountId, model: input.pluginModelSelection.modelId }
+      : undefined;
   const defaultAccount = input.accounts.find(
     (account) => account.id === input.defaultAccountId && account.enabled !== false,
   )
     // info IDE 未设默认账号时取第一个可投影账号：dsh 插件对话的缺省模型跟随 IDE 可用模型
     ?? input.accounts.find((account) => account.enabled !== false && typeof account.model === 'string' && account.model !== '');
-  if (!agentDefaultModel?.saveSelection || !defaultAccount?.model || !defaultAccount.baseUrl) {
+  const fallbackSelection =
+    defaultAccount?.model && defaultAccount.baseUrl
+      ? { provider: defaultAccount.id, model: defaultAccount.model }
+      : undefined;
+  const next = pluginSelection ?? fallbackSelection;
+  if (!agentDefaultModel?.saveSelection || !next) {
     return;
   }
   const current = agentDefaultModel.currentSelection?.();
-  const next = { provider: defaultAccount.id, model: defaultAccount.model };
   // info 同值跳过：避免每次投影都触发 selection 变更事件
   if (current?.provider === next.provider && current?.model === next.model) {
     return;
@@ -223,6 +318,11 @@ export async function syncIdeProvidersToCordis(ctx: unknown): Promise<void> {
     metadata?: { customModels?: readonly string[] } | undefined;
   })[];
   const defaultAccountId = await service.getDefaultAccountId();
+  // info 外部插件专用模型（roleModels.plugin）：设置快照解析条目→账号+模型，解析失败回落默认账号链
+  const settingsSnapshot = getIdeYunaSettingsStore().get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  const pluginModelSelection = resolvePluginModelSelection(settingsSnapshot);
   await projectIdeProvidersToCordis(ctx, {
     accounts: accounts.map((account) => ({
       id: account.id,
@@ -236,5 +336,6 @@ export async function syncIdeProvidersToCordis(ctx: unknown): Promise<void> {
       enabled: account.enabled,
     })),
     defaultAccountId,
+    pluginModelSelection: pluginModelSelection ?? undefined,
   });
 }

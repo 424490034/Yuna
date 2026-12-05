@@ -5410,6 +5410,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.roleModels.lead': '为后台辅助任务单独指定模型；未配置的角色自动继承会话模型。',
   'settings.roleModels.sectionTitle': '辅助任务模型分配',
   'settings.roleModels.inheritSession': '继承会话模型',
+  'settings.roleModels.plugin.label': '外部插件专用模型',
+  'settings.roleModels.plugin.desc': 'dsh 外部插件（如桌宠）对话使用的缺省模型，优先级高于全局默认模型；未配置时跟随 IDE 默认账号模型',
   'settings.roleModels.title.label': '标题生成',
   'settings.roleModels.title.desc': '为对话线程自动生成标题',
   'settings.roleModels.memory.label': '记忆任务',

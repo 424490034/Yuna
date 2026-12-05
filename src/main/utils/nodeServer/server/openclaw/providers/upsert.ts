@@ -3,6 +3,7 @@ import { syncSavedProviderToRuntime, syncUpdatedProviderToRuntime } from '../../
 import { providerAccountToConfig } from '../../../../openclaw/services/providers/provider-store';
 import { getGatewayManager } from '../instance';
 import { refreshOpenClawAccountCache } from '../../../../aiRuntime/ide/chat/openclawAccountCache';
+import { triggerIdeProviderProjectionRefresh } from '../../../../aiRuntime/ide/plugins/cordis/cordisProjectionTrigger';
 import { broadcastYunaSettingsChanged } from '../../../../routerWin/ide/yunaAppWindow';
 import type { LogicFuncProps } from '../../../router';
 import type { ProviderAccount } from '../../../../openclaw/shared/providers/types';
@@ -27,6 +28,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       void refreshOpenClawAccountCache();
       // info 广播 models 域变更：IDE 各窗口重取设置，平台提供商/模型选择器即时跟随
       broadcastYunaSettingsChanged('models');
+      // info 平台账户变更后重投影 cordis provider（外部插件专用模型跟随账号变化）
+      triggerIdeProviderProjectionRefresh();
       return { success: true, account };
     }
     if (body.providerId && body.updates) {
@@ -36,6 +39,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       void refreshOpenClawAccountCache();
       // info 广播 models 域变更：IDE 各窗口重取设置，平台提供商/模型选择器即时跟随
       broadcastYunaSettingsChanged('models');
+      // info 平台账户变更后重投影 cordis provider（外部插件专用模型跟随账号变化）
+      triggerIdeProviderProjectionRefresh();
       return { success: true, account: nextAccount };
     }
     if (body.config) {

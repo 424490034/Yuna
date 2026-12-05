@@ -8,6 +8,7 @@ import { broadcastSettingsDomainsChanged } from './settingsChangeBroadcast';
 import { invalidateJsonFileCache, readJsonFileWithMtimeCache } from './settingsDiskCache';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import { triggerIdeProviderProjectionRefresh } from '../../../aiRuntime/ide/plugins/cordis/cordisProjectionTrigger';
 import {
   normalizeModelPromptSettingsFields,
   notifyModelPromptSettingsChanged,
@@ -866,6 +867,15 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
           pushPetVoiceSettingsChanged();
         })
         .catch(() => undefined);
+    }
+    // info 辅助角色模型/模型目录变更后实时重投影 cordis provider（外部插件专用模型立即生效）；
+    //      触发器动态 import cordisRuntime 避免加载期循环依赖（jest 环境加载失败静默）
+    if (
+      ['roleModels', 'models'].some((domain) =>
+        Object.prototype.hasOwnProperty.call(globalSettingsPatch, domain),
+      )
+    ) {
+      triggerIdeProviderProjectionRefresh();
     }
     // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
     const ui = (globalSettingsPatch as { ui?: unknown }).ui;

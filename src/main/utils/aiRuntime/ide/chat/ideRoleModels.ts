@@ -32,6 +32,8 @@ export interface IdeAuxiliaryRoleModels {
   smol?: string;
   /** 实现档（prewalk 判定为实现后，下一轮切换到该角色模型） */
   implement?: string;
+  /** 外部 dsh 插件对话专用模型（投影 cordis agentDefaultModel 缺省；未配置跟随 IDE 默认账号） */
+  plugin?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -52,6 +54,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'slow',
   'smol',
   'implement',
+  'plugin',
 ];
 
 /**

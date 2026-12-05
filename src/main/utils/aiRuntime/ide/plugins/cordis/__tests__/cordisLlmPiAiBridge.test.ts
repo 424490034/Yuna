@@ -2,9 +2,13 @@
  * @jest-environment node
  */
 /**
- * cordisLlmPiAiBridge 用例：IDE 账号 → 官方 llm-pi-ai 投影（凭据/section/默认模型）。
+ * cordisLlmPiAiBridge 用例：IDE 账号 → 官方 llm-pi-ai 投影（凭据/section/默认模型/插件专用模型）。
  */
-import { projectIdeProvidersToCordis } from '../services/cordisLlmPiAiBridge';
+import {
+  projectIdeProvidersToCordis,
+  resolvePluginModelSelection,
+  resetProjectionSignature,
+} from '../services/cordisLlmPiAiBridge';
 import type { ProviderAccountProjection } from '../services/cordisLlmPiAiBridge';
 
 /** ctx 桩（credentials/settings/agentDefaultModel 记录调用） */
@@ -74,6 +78,7 @@ jest.mock('../../../../../openclaw/utils/provider-keys', () => ({
 
 beforeEach(() => {
   keyStore = new Map([['custom-e2emock', 'sk-test-key']]);
+  resetProjectionSignature();
 });
 
 describe('projectIdeProvidersToCordis', () => {
@@ -151,5 +156,109 @@ describe('projectIdeProvidersToCordis', () => {
   it('服务面缺失时整体跳过不抛错', async () => {
     await expect(projectIdeProvidersToCordis({}, { accounts: [VALID_ACCOUNT] })).resolves.toBeUndefined();
     await expect(projectIdeProvidersToCordis(undefined, { accounts: [VALID_ACCOUNT] })).resolves.toBeUndefined();
+  });
+
+  it('投影签名同值时跳过 settings.replace（防高频回写重注册路由）', async () => {
+    const stub = makeCtxStub();
+    const input = { accounts: [VALID_ACCOUNT], defaultAccountId: 'custom-e2emock' };
+    await projectIdeProvidersToCordis(stub.ctx, input);
+    expect(stub.replaceCalls).toHaveLength(1);
+    await projectIdeProvidersToCordis(stub.ctx, input);
+    // info 签名命中同值：第二轮不再 replace（selection/saveSelection 自带同值跳过）
+    expect(stub.replaceCalls).toHaveLength(1);
+    const changed = { accounts: [VALID_ACCOUNT], defaultAccountId: undefined };
+    await projectIdeProvidersToCordis(stub.ctx, changed);
+    expect(stub.replaceCalls).toHaveLength(2);
+  });
+});
+
+describe('外部插件专用模型投影（roleModels.plugin）', () => {
+  it('plugin 命中可投影账号：saveSelection 指向插件模型且追加进该账号目录', async () => {
+    const stub = makeCtxStub();
+    await projectIdeProvidersToCordis(stub.ctx, {
+      accounts: [VALID_ACCOUNT],
+      defaultAccountId: 'custom-e2emock',
+      pluginModelSelection: { accountId: 'custom-e2emock', modelId: 'plugin-only-model' },
+    });
+    // info 缺省模型优先指向插件专用模型（requestName）
+    expect(stub.savedSelections).toEqual([{ provider: 'custom-e2emock', model: 'plugin-only-model' }]);
+    // info 选中模型不在账号 customModels 目录时追加，保证 saveSelection 必然有效
+    const providers = (stub.replaceCalls[0]?.section as { providers: Record<string, unknown> }).providers;
+    expect((providers['custom-e2emock'] as { models: Array<{ id: string }> }).models.map((m) => m.id)).toContain(
+      'plugin-only-model',
+    );
+  });
+
+  it('plugin 与默认账号并存时 plugin 优先', async () => {
+    const stub = makeCtxStub();
+    await projectIdeProvidersToCordis(stub.ctx, {
+      accounts: [VALID_ACCOUNT, { ...VALID_ACCOUNT, id: 'acct-b', label: 'B' }],
+      defaultAccountId: 'acct-b',
+      pluginModelSelection: { accountId: 'custom-e2emock', modelId: 'mock-chat' },
+    });
+    expect(stub.savedSelections).toEqual([{ provider: 'custom-e2emock', model: 'mock-chat' }]);
+  });
+
+  it('plugin 指向不可投影账号时回落默认账号链', async () => {
+    const stub = makeCtxStub();
+    keyStore.set('no-key', undefined);
+    await projectIdeProvidersToCordis(stub.ctx, {
+      accounts: [VALID_ACCOUNT, { ...VALID_ACCOUNT, id: 'no-key' }],
+      defaultAccountId: 'custom-e2emock',
+      pluginModelSelection: { accountId: 'no-key', modelId: 'mock-chat' },
+    });
+    // info no-key 账号没进投影集合 → 回落默认账号模型
+    expect(stub.savedSelections).toEqual([{ provider: 'custom-e2emock', model: 'mock-chat' }]);
+  });
+
+  it('plugin 未提供时保持默认账号链行为', async () => {
+    const stub = makeCtxStub();
+    await projectIdeProvidersToCordis(stub.ctx, {
+      accounts: [VALID_ACCOUNT],
+      defaultAccountId: 'custom-e2emock',
+    });
+    expect(stub.savedSelections).toEqual([{ provider: 'custom-e2emock', model: 'mock-chat' }]);
+  });
+});
+
+describe('resolvePluginModelSelection', () => {
+  /** 构造设置快照（roleModels.plugin + models.entries/providers） */
+  function makeSnapshot(entries: Array<{ id: string; providerId: string; requestName?: string }>, providers?: Array<{ id: string; migratedToAccountId?: string }>) {
+    return {
+      roleModels: { plugin: entries[0]?.id },
+      models: { entries, providers },
+    };
+  }
+
+  it('平台桥接条目（ocp- 前缀）解析出账户 id + requestName', () => {
+    expect(
+      resolvePluginModelSelection(makeSnapshot([{ id: 'e1', providerId: 'ocp-acct-9', requestName: 'deepseek-chat' }])),
+    ).toEqual({ accountId: 'acct-9', modelId: 'deepseek-chat' });
+  });
+
+  it('迁移条目解析 migratedToAccountId', () => {
+    expect(
+      resolvePluginModelSelection(
+        makeSnapshot(
+          [{ id: 'e2', providerId: 'legacy-1', requestName: 'gpt-x' }],
+          [{ id: 'legacy-1', migratedToAccountId: 'acct-7' }],
+        ),
+      ),
+    ).toEqual({ accountId: 'acct-7', modelId: 'gpt-x' });
+  });
+
+  it('本地未迁移条目返回 null（无法投影，回落默认链）', () => {
+    expect(
+      resolvePluginModelSelection(
+        makeSnapshot([{ id: 'e3', providerId: 'local-1', requestName: 'qwen' }], [{ id: 'local-1' }]),
+      ),
+    ).toBeNull();
+  });
+
+  it('未配置 / 条目缺失 / requestName 空返回 null', () => {
+    expect(resolvePluginModelSelection(undefined)).toBeNull();
+    expect(resolvePluginModelSelection({ roleModels: {} })).toBeNull();
+    expect(resolvePluginModelSelection(makeSnapshot([{ id: 'e4', providerId: 'ocp-a', requestName: '' }]))).toBeNull();
+    expect(resolvePluginModelSelection({ roleModels: { plugin: 'missing' }, models: { entries: [] } })).toBeNull();
   });
 });

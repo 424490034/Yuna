@@ -5522,6 +5522,8 @@ export const messagesEn: Record<string, string> = {
   'settings.roleModels.lead': 'Assign dedicated models to background auxiliary tasks; unconfigured roles fall back to the session model.',
   'settings.roleModels.sectionTitle': 'Auxiliary Task Model Assignment',
   'settings.roleModels.inheritSession': 'Inherit session model',
+  'settings.roleModels.plugin.label': 'External plugin model',
+  'settings.roleModels.plugin.desc': 'Default model for external dsh plugin chats (e.g. desktop pet); takes priority over the IDE default account model, which is used as fallback when unset',
   'settings.roleModels.title.label': 'Title generation',
   'settings.roleModels.title.desc': 'Auto-generate conversation thread titles',
   'settings.roleModels.memory.label': 'Memory tasks',

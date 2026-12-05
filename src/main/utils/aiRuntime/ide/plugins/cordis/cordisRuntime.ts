@@ -23,7 +23,7 @@ import { mountCordisLogger } from './cordisLoggerAdapter';
 import { clearDshPetRuntimeState } from './cordisWebServerOrigin';
 import { registerCordisResolveHook } from './cordisResolveHook';
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
-import { syncIdeProvidersToCordis } from './services/cordisLlmPiAiBridge';
+import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
 import type {
   CordisModuleLoader,
@@ -252,6 +252,34 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
   }
 }
 
+/** 进行中的 provider 投影刷新（in-flight 去重：设置/账号高频变更时合并为一次执行） */
+let projectionRefreshTask: Promise<void> | undefined;
+
+/**
+ * 实时刷新 IDE provider 投影（设置/账号变更触发；runtime 未启动时静默跳过）
+ *
+ * settingsRpc 在 roleModels/models 域与账号路由变更后动态 import 调用本函数，
+ * 让「外部插件专用模型」等设置无需重启立即生效。并发调用共享同一 in-flight 任务。
+ */
+export function refreshIdeProviderProjection(): Promise<void> {
+  if (!rootCtx) {
+    return Promise.resolve();
+  }
+  if (projectionRefreshTask) {
+    return projectionRefreshTask;
+  }
+  projectionRefreshTask = syncIdeProvidersToCordis(rootCtx)
+    .catch((error: unknown) => {
+      aiLogger.warn(
+        `[cordis] IDE provider 投影刷新失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    })
+    .finally(() => {
+      projectionRefreshTask = undefined;
+    });
+  return projectionRefreshTask;
+}
+
 /**
  * 停止 cordis 运行时并回收全部插件（测试与热重启用）
  */
@@ -287,6 +315,9 @@ export async function disposeCordisRuntime(): Promise<void> {
   resetFsObservations();
   // info 端点发现文件随 runtime 回收（pid 匹配才删，生态插件不再命中已关闭的端口）
   clearDshPetRuntimeState();
+  // info 投影过程态回收：签名缓存重置（下次启动必然投影），in-flight 刷新作废
+  resetProjectionSignature();
+  projectionRefreshTask = undefined;
 }
 
 /**
