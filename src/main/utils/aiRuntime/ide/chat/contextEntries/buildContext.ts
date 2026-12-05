@@ -7,6 +7,7 @@
  * 同输入必得同输出（可快照）：不读时钟、不读随机数、不修改入参。 */
 import type { ModelMessage } from 'ai';
 import { decideBranchFold } from '../../session/branchFoldCore';
+import { renderBranchSummaryContext } from '../../session/branchSummaryPromptCore';
 import { BUDGET_TRIM_PLACEHOLDER } from './applyBudgetTrim';
 import {
   hasNonTextBlocks,
@@ -282,7 +283,8 @@ export function deriveContextView(entries: readonly ContextEntry[], options: Bui
       items.length = 0;
       items.push(...decision.kept);
       if (decision.card) {
-        items.push(createViewItem(entry.id, 'user', entry.summary, true));
+        // info 分叉摘要注入模型上下文时套 Branch-return 边界包裹（与存库展示文本分离）
+        items.push(createViewItem(entry.id, 'user', renderBranchSummaryContext(entry.summary), true));
       }
       continue;
     }

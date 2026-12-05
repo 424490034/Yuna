@@ -10,6 +10,7 @@ import {
   buildContextMessages,
 } from '../buildContext';
 import type { ContextEntry } from '../types';
+import { renderBranchSummaryContext } from '../../../session/branchSummaryPromptCore';
 
 /** 构造消息条目 */
 function messageEntry(
@@ -245,7 +246,7 @@ describe('buildContext · 分叉投影', () => {
     const result = buildContext(branchEntries('分叉摘要'));
     expect(result.messages).toEqual([
       { role: 'user', content: '分叉前的提问' },
-      { role: 'user', content: '分叉摘要' },
+      { role: 'user', content: renderBranchSummaryContext('分叉摘要') },
       { role: 'user', content: '新分支的提问' },
     ]);
   });
@@ -270,7 +271,7 @@ describe('buildContext · 分叉投影', () => {
     ];
     const result = buildContext(entries);
     expect(result.messages).toEqual([
-      { role: 'user', content: '根分叉摘要' },
+      { role: 'user', content: renderBranchSummaryContext('根分叉摘要') },
       { role: 'user', content: '新提问' },
     ]);
     expect(result.shadowedEntryIds).toEqual(['m1']);
@@ -293,7 +294,7 @@ describe('buildContext · 分叉投影', () => {
     const result = buildContext(entries);
     expect(result.messages).toEqual([
       { role: 'user', content: '旧提问' },
-      { role: 'user', content: '幽灵分叉摘要' },
+      { role: 'user', content: renderBranchSummaryContext('幽灵分叉摘要') },
     ]);
     expect(result.shadowedEntryIds).toEqual([]);
   });
@@ -320,7 +321,7 @@ describe('buildContext · 分叉投影', () => {
     expect(first).toEqual(second);
     expect(first.messages).toEqual([
       { role: 'user', content: '历史摘要' },
-      { role: 'user', content: '分叉摘要' },
+      { role: 'user', content: renderBranchSummaryContext('分叉摘要') },
       { role: 'user', content: '新提问' },
     ]);
     expect(first.shadowedEntryIds).toEqual(['m1', 'm2']);

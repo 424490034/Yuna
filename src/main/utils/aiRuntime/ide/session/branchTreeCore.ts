@@ -15,6 +15,7 @@
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 
+import { prependBranchSummaryPreamble } from './branchSummaryPromptCore';
 import type { MessageContentBlock } from './sessionMessageBlocksCore';
 
 /** 分支树最小 entry 形状（与 sessionEntriesCore.SessionEntry 结构兼容的子集） */
@@ -468,8 +469,10 @@ export async function generateBranchSummary(
   }
   const readFiles = [...prep.fileOps.read].sort();
   const modifiedFiles = [...prep.fileOps.modified].sort();
+  // info 摘要正文前追加「另开分支后返回」的来源说明，再落文件清单
+  const summaryWithPreamble = prependBranchSummaryPreamble(summaryBody) || 'No summary generated';
   return {
-    summary: upsertFileOperationsToSummary(summaryBody || 'No summary generated', readFiles, modifiedFiles),
+    summary: upsertFileOperationsToSummary(summaryWithPreamble, readFiles, modifiedFiles),
     readFiles,
     modifiedFiles,
   };
