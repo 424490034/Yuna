@@ -450,17 +450,40 @@ export async function reauthorizeMcpServer(
       `[McpService] ${config.name} OAuth scope 来源=${scopeDecision.source} 写回配置=${persist}`,
     );
   }
-  return runMcpReauthorize({
-    clearCredentials: () => clearMcpOAuthCredentials(config),
-    disconnect: async () => {
-      await unregisterMcpTools(serverId);
-      await McpClientRuntime.disconnect(serverId);
-    },
-    connect: async () => {
-      const info = await connectMcpServer(serverId);
-      return { status: info.status, error: info.error };
-    },
+  // info 先订阅真实授权地址：地址就绪即回传界面（浏览器未自动打开时仍可复制/本地打开）
+  let resolveAuthorizationUrl: ((url: string) => void) | undefined;
+  const authorizationUrlReady = new Promise<string>((resolve) => {
+    resolveAuthorizationUrl = resolve;
   });
+  const unsubscribeAuthUrl = McpClientRuntime.onAuthorizationUrl(serverId, (url) => {
+    resolveAuthorizationUrl?.(url);
+  });
+  try {
+    // info 授权流程后台继续等待回调，地址先到则提前返回 pending-auth，避免界面空等 5 分钟
+    const flowPromise = runMcpReauthorize({
+      clearCredentials: () => clearMcpOAuthCredentials(config),
+      disconnect: async () => {
+        await unregisterMcpTools(serverId);
+        await McpClientRuntime.disconnect(serverId);
+      },
+      connect: async () => {
+        const info = await connectMcpServer(serverId);
+        return { status: info.status, error: info.error };
+      },
+    });
+    const outcome = await Promise.race([
+      flowPromise.then((result) => ({ kind: 'completed' as const, result })),
+      authorizationUrlReady.then((url) => ({ kind: 'url' as const, url })),
+    ]);
+    if (outcome.kind === 'url') {
+      // info 后台流程保留真实副作用（授权完成后自动落 token/注册工具），失败仅静默，状态经事件流回推
+      void flowPromise.catch(() => undefined);
+      return { ok: false, status: 'pending-auth', authorizationUrl: outcome.url };
+    }
+    return outcome.result;
+  } finally {
+    unsubscribeAuthUrl();
+  }
 }
 
 // info 取消授权：清空凭据并断开连接（不保留可用 token）

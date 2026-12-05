@@ -210,6 +210,8 @@ class McpClientRuntimeClass {
   private mountedServers = createMcpMountStore();
   // info 挂载/显式授权的 OAuth scope（会话拥有来源不写回用户配置）
   private explicitOAuthScopes = new Map<string, string>();
+  // info 授权地址订阅者（按 serverId 分桶；真实 OAuth 流程产出地址时通知授权治理 RPC）
+  private authUrlListeners = new Map<string, Set<(url: string) => void>>();
   // info 活跃的工具调用 (callId → AbortController)
   private activeToolCalls = new Map<string, AbortController>();
 
@@ -316,6 +318,37 @@ class McpClientRuntimeClass {
       } catch (error) {
         aiLogger.error('[McpClientRuntime] 状态变更监听器异常', {
           serverId: event.serverId,
+          error: String(error),
+        });
+      }
+    }
+  }
+
+  // info 订阅指定 server 的授权地址（真实 OAuth 流程产出时回调）；返回取消订阅函数
+  onAuthorizationUrl(serverId: string, listener: (url: string) => void): () => void {
+    const listeners = this.authUrlListeners.get(serverId) ?? new Set<(url: string) => void>();
+    listeners.add(listener);
+    this.authUrlListeners.set(serverId, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) {
+        this.authUrlListeners.delete(serverId);
+      }
+    };
+  }
+
+  // info 触发授权地址通知（单监听器异常不影响其余订阅者）
+  private notifyAuthorizationUrl(serverId: string, url: string): void {
+    const listeners = this.authUrlListeners.get(serverId);
+    if (!listeners) {
+      return;
+    }
+    for (const listener of listeners) {
+      try {
+        listener(url);
+      } catch (error) {
+        aiLogger.error('[McpClientRuntime] 授权地址监听器异常', {
+          serverId,
           error: String(error),
         });
       }
@@ -840,6 +873,8 @@ class McpClientRuntimeClass {
         serverUrlHash: config.baseUrl ? crypto.createHash('md5').update(config.baseUrl).digest('hex') : config.id,
         callbackUrl,
         ...(scopeDecision.scope ? { scopes: scopeDecision.scope } : {}),
+        // info 真实授权地址回传授权治理 RPC：授权块展示/复制用，禁止界面自造
+        onAuthorizationUrl: (url) => this.notifyAuthorizationUrl(serverId, url),
       });
       if (persistScope && scopeDecision.scope && scopeDecision.source === 'explicit') {
         aiLogger.info(
@@ -1110,6 +1145,8 @@ class McpClientRuntimeClass {
             serverUrlHash: hash,
             callbackUrl: callbackServer.getCallbackUrl(),
             ...(scope ? { scopes: scope } : {}),
+            // info step-up 真实授权地址同样回传授权治理 RPC
+            onAuthorizationUrl: (url) => this.notifyAuthorizationUrl(serverId, url),
           });
           callbackServer.setExpectedStateProvider(() => provider.getAuthorizationState());
           // info 先备份旧 token：用户取消/授权失败时恢复，避免 step-up 反向丢凭据
