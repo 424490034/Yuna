@@ -25,6 +25,7 @@ import {
 	type ToolRenderChange,
 	type ToolRenderDetails,
 } from '../../../../../../../shared/ide/toolRenderDetails';
+import type { ToolDiagnostic } from '../../../../../../../shared/ide/toolDiagnostics';
 
 /**
  * 将助手消息拆成 Markdown / 活动行 / 内联文件编辑卡片（Cursor 风格）。
@@ -53,6 +54,8 @@ export type FileEditSegment = {
 	diff?: string;
 	isNew?: boolean;
 	isStreaming?: boolean;
+	/** read/write/edit 结果诊断（details 存在时挂载） */
+	diagnostics?: ToolDiagnostic[];
 };
 
 export type ActivityStatus = 'info' | 'pending' | 'success' | 'error';
@@ -132,6 +135,8 @@ export type ActivitySegment = {
 	mediaPath?: string;
 	/** 结果对应的展示目标列表（工具结果字段存在时透传，供媒体展示） */
 	displayTargets?: string[];
+	/** read 结果诊断（details 存在时挂载） */
+	diagnostics?: ToolDiagnostic[];
 };
 
 export type ToolCallSegment = {
@@ -150,6 +155,8 @@ export type ToolCallSegment = {
 	durationMs?: number;
 	/** bash 是否超时（仅 true 时透传） */
 	timedOut?: boolean;
+	/** 工具结果诊断（details 存在时挂载） */
+	diagnostics?: ToolDiagnostic[];
 };
 
 /** 从渲染细节提取工具卡执行结果 footer 字段（缺失即不产出，避免空 footer） */
@@ -229,6 +236,55 @@ export function buildRenderDetailSegments(
 		out.push(...buildChangeFileEditSegments(details.changes));
 	}
 	return out;
+}
+
+/** 把诊断挂到工具产出的最后一条可承载卡片段（activity/tool_call/file_edit） */
+function attachDiagnosticsToTail(
+	segments: AssistantSegment[],
+	diagnostics: readonly ToolDiagnostic[] | undefined,
+): void {
+	if (!diagnostics || diagnostics.length === 0) {
+		return;
+	}
+	for (let index = segments.length - 1; index >= 0; index -= 1) {
+		const segment = segments[index];
+		if (
+			segment?.type === 'activity' ||
+			segment?.type === 'tool_call' ||
+			segment?.type === 'file_edit'
+		) {
+			segments[index] = {
+				...segment,
+				diagnostics: [...diagnostics],
+			} as AssistantSegment;
+			return;
+		}
+		// info 已折叠的活动组：挂到组内最后一条活动行
+		if (segment?.type === 'activity_group' && segment.items.length > 0) {
+			const items = segment.items.slice();
+			items[items.length - 1] = {
+				...items[items.length - 1]!,
+				diagnostics: [...diagnostics],
+			};
+			segments[index] = { ...segment, items } as AssistantSegment;
+			return;
+		}
+	}
+}
+
+/**
+ * 追加工具渲染细节段：先把诊断挂到本工具产出的最后一卡片段，再追加提示/改动段。
+ * @param segments 目标段数组（原地追加）
+ * @param details 渲染细节
+ * @param t 翻译函数
+ */
+export function appendRenderDetailSegments(
+	segments: AssistantSegment[],
+	details: ToolRenderDetails,
+	t: TFunction,
+): void {
+	attachDiagnosticsToTail(segments, details.diagnostics);
+	segments.push(...buildRenderDetailSegments(details, t));
 }
 
 /** 内部 URL 模式（scheme://；xd:// / skill:// / local:// 等协议设备调用判定） */
@@ -1817,7 +1873,7 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 			};
 			syntheticSegments.push(summarizeToolActivity(synMk, t));
 			if (renderDetails) {
-				syntheticSegments.push(...buildRenderDetailSegments(renderDetails, t));
+				appendRenderDetailSegments(syntheticSegments, renderDetails, t);
 			}
 			cursor = r.fullEnd;
 		}
@@ -2033,7 +2089,7 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 
 		// info 字段存在才展开提示行/文件卡；19.4.0 无该细节时不产生任何段
 		if (renderDetails) {
-			segments.push(...buildRenderDetailSegments(renderDetails, t));
+			appendRenderDetailSegments(segments, renderDetails, t);
 		}
 
 		cursor = mk.end;
@@ -2416,7 +2472,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 					...attachMediaToActivitySegments(activitySegments, readMediaAttachmentSource(part)),
 				);
 				if (renderDetails) {
-					merged.push(...buildRenderDetailSegments(renderDetails, t));
+					appendRenderDetailSegments(merged, renderDetails, t);
 				}
 				continue;
 			}
@@ -2426,7 +2482,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [renderPart] });
 				merged.push(...extractToolSegments(mini, t).segments);
 				if (renderDetails) {
-					merged.push(...buildRenderDetailSegments(renderDetails, t));
+					appendRenderDetailSegments(merged, renderDetails, t);
 				}
 				continue;
 			}
@@ -2442,7 +2498,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				...(media ?? {}),
 			});
 			if (renderDetails) {
-				merged.push(...buildRenderDetailSegments(renderDetails, t));
+				appendRenderDetailSegments(merged, renderDetails, t);
 			}
 		}
 		/** `parts: []` 或仅有空 text 时落盘 JSON 无可见内容，避免把原始协议串显示给用户 */

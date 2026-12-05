@@ -134,4 +134,39 @@ describe('内核 details 归一化', () => {
     expect(normalizeToolRenderDetails({ access: 'invalid' })).toBeNull();
     expect(normalizeToolRenderDetails({ changes: [] })).toBeNull();
   });
+
+  it('提取 read/write/edit 结果诊断（内核消息文本格式）', () => {
+    const details = normalizeToolRenderDetails({
+      diagnostics: {
+        server: 'typescript',
+        messages: [
+          'src/a.ts:3:5 [error] Type error',
+          'src/a.ts:9:1 [warning] Unused variable',
+        ],
+        summary: '1 error(s), 1 warning(s)',
+        errored: false,
+      },
+    });
+    expect(details?.diagnostics).toEqual([
+      { severity: 'error', message: 'Type error', file: 'src/a.ts', line: 3, column: 5 },
+      {
+        severity: 'warning',
+        message: 'Unused variable',
+        file: 'src/a.ts',
+        line: 9,
+        column: 1,
+      },
+    ]);
+  });
+
+  it('兼容 writethrough 的 messages 字段与结构化诊断数组', () => {
+    expect(
+      normalizeToolRenderDetails({ messages: ['[info] note'], errored: false })?.diagnostics,
+    ).toEqual([{ severity: 'info', message: 'note' }]);
+    expect(
+      normalizeToolRenderDetails({
+        diagnostics: [{ severity: 'hint', message: 'try this', path: 'b.ts', line: '4' }],
+      })?.diagnostics,
+    ).toEqual([{ severity: 'hint', message: 'try this', file: 'b.ts', line: 4 }]);
+  });
 });

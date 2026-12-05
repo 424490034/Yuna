@@ -712,6 +712,7 @@ function ActivityLine({
 								kind={seg.resultKind!}
 								readSourcePath={seg.agentReadLink?.path}
 								onOpenFile={onOpenAgentFile}
+								diagnostics={seg.diagnostics}
 								animateLineReveal={showAgentWorking}
 								forceExpanded
 								hideToggleChrome
@@ -1216,7 +1217,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					<AgentToolCard
 						key={`u-${i}`}
 						segment={seg}
-						onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
+						onOpenFile={
+							onOpenAgentFile
+								? (path, revealLine) => onOpenAgentFile(path, revealLine)
+								: undefined
+						}
 					/>
 				);
 			case 'plan_todo':

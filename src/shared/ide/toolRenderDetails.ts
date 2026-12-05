@@ -6,6 +6,11 @@
  * 字段缺失表示内核未提供该能力，渲染层不得补造（例如 19.4.0 worker 不产出 access/changes）。
  */
 
+import {
+  normalizeToolDiagnostics,
+  type ToolDiagnostic,
+} from './toolDiagnostics';
+
 /** bash 运行对文件系统的影响等级 */
 export type ToolAccessLevel = 'read' | 'write' | 'execute';
 
@@ -43,6 +48,8 @@ export interface ToolRenderDetails {
   durationMs?: number;
   /** bash 是否超时（仅 true 时记录） */
   timedOut?: boolean;
+  /** read/write/edit 结果诊断（内核回注时存在） */
+  diagnostics?: ToolDiagnostic[];
 }
 
 /** 结果文本尾注标记前缀（HTML 注释，正文不可见） */
@@ -331,6 +338,40 @@ function collectCheckoutNotices(perFileResults: unknown): string[] {
 }
 
 /**
+ * 从根与嵌套容器读取首个可解析诊断载荷。
+ * @param records 根与嵌套记录
+ * @returns 归一化诊断列表；无有效诊断时返回空数组
+ */
+function pickToolDiagnostics(
+  records: readonly Record<string, unknown>[],
+): ToolDiagnostic[] {
+  // info 显式 diagnostics 字段优先（read/write/edit 的内核回注形态）
+  for (const record of records) {
+    if (record.diagnostics !== undefined) {
+      const diagnostics = normalizeToolDiagnostics(record.diagnostics);
+      if (diagnostics.length > 0) {
+        return diagnostics;
+      }
+    }
+  }
+  // info 兼容 writethrough/lsp 的 { messages, summary, errored } 形态
+  for (const record of records) {
+    const looksLikeDiagnostics =
+      Array.isArray(record.messages) &&
+      (record.summary !== undefined ||
+        record.errored !== undefined ||
+        record.server !== undefined);
+    if (looksLikeDiagnostics) {
+      const diagnostics = normalizeToolDiagnostics(record.messages);
+      if (diagnostics.length > 0) {
+        return diagnostics;
+      }
+    }
+  }
+  return [];
+}
+
+/**
  * 归一化内核 details 为渲染细节。
  * @param details 内核 details 原始记录
  * @returns 渲染细节；无任何可渲染字段时返回 null
@@ -362,6 +403,8 @@ export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails 
     rawDurationMs !== undefined && rawDurationMs >= 0 ? rawDurationMs : undefined;
   // info 超时仅在为 true 时记录，false 不产生字段
   const timedOut = readFirstBoolean(records, TIMED_OUT_KEYS) === true;
+  // info read/write/edit 结果诊断：存在才透传，缺失不补造
+  const diagnostics = pickToolDiagnostics(records);
   const normalized: ToolRenderDetails = {
     ...(notice ? { notice } : {}),
     ...(checkoutNotices.length > 0
@@ -372,6 +415,7 @@ export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails 
     ...(exitCode !== undefined ? { exitCode } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(timedOut ? { timedOut: true } : {}),
+    ...(diagnostics.length > 0 ? { diagnostics } : {}),
   };
   return Object.keys(normalized).length > 0 ? normalized : null;
 }

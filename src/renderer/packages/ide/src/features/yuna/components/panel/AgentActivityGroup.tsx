@@ -327,6 +327,7 @@ function ActivityRow({
 									kind={resultKind}
 									readSourcePath={item.agentReadLink?.path}
 									onOpenFile={onOpenFile}
+									diagnostics={item.diagnostics}
 									animateLineReveal={animateLineReveal}
 									forceExpanded
 									hideToggleChrome
