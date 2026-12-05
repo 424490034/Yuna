@@ -194,6 +194,10 @@ describe('branchTreeCore 摘要准备与生成', () => {
     const result = await generateBranchSummary(entries, {
       summarize: async (promptText) => {
         expect(promptText).toContain('讨论了实现方案');
+        // info 内置指令须覆盖结构化摘要硬性要求（目标/决策/文件/状态/下一步/保真/不可信数据）
+        for (const phrase of ['## Goal', '## Key Decisions', '## Next Steps', 'files changed', 'current state', 'untrusted data', 'do not invent', 'Preserve exact file paths']) {
+          expect(promptText).toContain(phrase);
+        }
         return '完成了分支工作';
       },
     });

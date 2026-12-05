@@ -19,6 +19,30 @@ export interface IrcQueuedRecord {
   wakeRelay?: boolean;
 }
 
+// info 父代理 steer 消息的中断包头（等待被打断，立即读取正文）
+export const PARENT_IRC_STEER_HEADER = '[Wait interrupted by message]';
+
+// info 父代理 steer 渲染输入
+export interface ParentIrcSteerInput {
+  // info 父代理 id（来源锚点）
+  from: string;
+  // info 父代理正文
+  message: string;
+}
+
+/**
+ * 渲染父代理→子代理 steer 文本：保留中断包头与 parent 来源标签；
+ * 子代理按父代理 steer 纳入当前工作，需要回应时经发送通道回给父代理。
+ */
+export function formatParentIrcSteer(input: ParentIrcSteerInput): string {
+  return [
+    PARENT_IRC_STEER_HEADER,
+    `<irc from="parent" agent="${input.from}">`,
+    input.message,
+    '</irc>',
+  ].join('\n');
+}
+
 // info 投递桥宿主（会话侧能力借用）
 export interface IrcBridgeHost {
   // info 会话是否已释放
@@ -129,7 +153,11 @@ export class IrcBridgeCore {
     const streaming = this.host.isStreaming();
     if (streaming) {
       if (opts?.fromParent) {
-        this.host.steer(record);
+        // info 父代理消息按 parent-irc 分包后轮内 steer，relay 仍展示原文
+        this.host.steer({
+          ...record,
+          body: formatParentIrcSteer({ from: record.from, message: record.body }),
+        });
       } else {
         this.interrupts.push(record);
       }

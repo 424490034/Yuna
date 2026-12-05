@@ -14,17 +14,20 @@ import { buildSideTurnMessages, createSideTurnStore } from '../sideTurnCore';
 function makeDeps(answers: string[]): {
   deps: BtwTurnRunnerDeps;
   calls: Array<Array<{ role: string; content: string }>>;
+  systems: string[];
 } {
   const calls: Array<Array<{ role: string; content: string }>> = [];
+  const systems: string[] = [];
   const deps: BtwTurnRunnerDeps = {
     resolve: () => ({ ok: true, config: {} }),
     createModel: () => ({}),
     generate: async (options) => {
       calls.push(options.messages);
+      systems.push(options.system);
       return { text: answers.shift() ?? '' };
     },
   };
-  return { deps, calls };
+  return { deps, calls, systems };
 }
 
 describe('buildSideTurnMessages', () => {
@@ -58,6 +61,14 @@ describe('createSideTurnStore', () => {
 });
 
 describe('createBtwTurnRunner', () => {
+  it('侧路轮系统提示包含无工具与纯文本作答约束', async () => {
+    const { deps, systems } = makeDeps(['回答']);
+    const runner = createBtwTurnRunner(deps);
+    await runner.run({ threadId: 't-reminder', question: '问' });
+    expect(systems[0]).toContain('Do NOT emit tool calls');
+    expect(systems[0]).toContain('reply plain text only');
+  });
+
   it('生成回答并只写入侧路历史（第二次调用可见前一轮）', async () => {
     const { deps, calls } = makeDeps(['回答1', '回答2', '回答3']);
     const runner = createBtwTurnRunner(deps);

@@ -186,7 +186,8 @@ export function renderLoopRedirect(detection: IdeToolCallLoopDetection): string 
     `\`${detection.argumentsSummary}\``,
     `Last result (truncated): \`${detection.resultSummary || '(no text result)'}\``,
     '',
-    `NEVER call \`${detection.toolName}\` with those arguments again. Use different arguments, choose another tool, or summarize findings and yield if complete.`,
+    `Break the loop now: stop repeating \`${detection.toolName}\` with those arguments. Step back and change your approach—use different arguments, choose another tool, ask for clarification if blocked, or summarize findings and yield if the task is complete.`,
+    'Act on one concrete next step instead of re-planning or narrating intended actions.',
     '</system-interrupt>',
   ].join('\n');
 }

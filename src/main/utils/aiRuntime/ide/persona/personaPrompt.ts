@@ -57,6 +57,8 @@ export function buildPersonaPromptSection(
   input: {
     config: AgentBehavior & { injectionMode?: 'append' | 'replace' };
     files: PersonaFileSet;
+    /** 是否叠加委派策略段（缺省 true 保持既有行为；单一蓝本接管委派时传 false） */
+    includeDelegation?: boolean;
   },
   mode: 'append' | 'replace' = input.config.injectionMode ?? 'append',
 ): string {
@@ -97,9 +99,9 @@ export function buildPersonaPromptSection(
   if (config.personalityNote) {
     parts.push(`性格补充：${config.personalityNote}`);
   }
-  // info 委派策略（替换模式只保留库人设正文，不叠加预设委派文案）
+  // info 委派策略（替换模式或显式关闭时不叠加；单一蓝本接管委派时传 includeDelegation=false）
   const delegationKey = resolveDelegationPromptKey(config.delegationBias);
-  if (mode === 'append' && delegationKey) {
+  if (mode === 'append' && input.includeDelegation !== false && delegationKey) {
     const delegationText = catalogText(delegationKey, '');
     if (delegationText) {
       parts.push(delegationText);

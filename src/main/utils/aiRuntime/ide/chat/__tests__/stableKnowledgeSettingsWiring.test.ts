@@ -40,9 +40,9 @@ describe('AF5 稳定知识块设置接线（读取链）', () => {
     expect(block).toContain('threadId');
   });
 
-  it('冻结块作为装配器末段选项接入 assembleAdaptivePromptSections', () => {
-    const assembleIdx = indexOfOrThrow('assembleAdaptivePromptSections(descriptor, baseSection, ideCore');
-    const block = chatServiceSource.slice(assembleIdx, assembleIdx + 400);
-    expect(block).toContain('stableKnowledgeBlock');
+  it('冻结块在装配点取会话冻结块并以项目段注入（enabled 关闭时零注入）', () => {
+    const pushIdx = indexOfOrThrow('const stableKnowledgeBlock = await stableKnowledgePromise;');
+    const block = chatServiceSource.slice(pushIdx, pushIdx + 260);
+    expect(block).toContain("pushProject('stableKnowledge', stableKnowledgeBlock)");
   });
 });

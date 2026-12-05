@@ -1413,10 +1413,7 @@ import {
   resolveSystemPromptTokenBudget,
   systemTokenBudgetToBytes,
 } from './systemPromptGovernanceCore';
-import {
-  assembleAdaptivePromptSections,
-  buildIdePromptDescriptor,
-} from './idePromptAssemblerCore';
+import { renderPromptTemplate } from '../prompts/promptTemplateCore';
 import {
   composeIdeSystemPromptBlocks,
   describePromptBlockSizes,
@@ -1617,6 +1614,10 @@ import {
   isToolResultFailure,
   MidRunTodoNudgeTracker,
 } from './midRunTodoNudgeCore';
+import { buildToolRosterNotice, computeToolRosterDelta } from './toolRosterNoticeCore';
+import { shouldOfferEagerTodo } from './eagerTodoNoticeCore';
+import { getApprovedPlanReference } from './planReferenceBridge';
+import { buildApprovedPlanReferenceBlock } from './planReferenceBlockCore';
 // info 只读探索收敛提醒：连续多轮 grep/read 无写操作时在 step 边界注入一次
 import { ExplorationConvergenceTracker } from './explorationConvergenceCore';
 // info workpool：keep-alive 子代理工作池（池纯核 + 结果块解析）
@@ -2785,6 +2786,9 @@ function buildSummaryQualitySource(history: CompactHistoryItem[]): string {
 
 /** 每线程提示词缓存预热器注册表（双相位：轮内 streaming 续期 + 轮末 settle 转 idle；新轮次开始即替换） */
 const promptCacheWarmers = new Map<string, PromptCacheWarmer>();
+
+/** 每线程上一轮工具名快照（工具集跨轮差分提示的数据源） */
+const toolRosterSnapshotByThread = new Map<string, string[]>();
 
 /** 每线程上次成功 auto-thinking 档位（分类失败时优先沿用，避免恒回退 high） */
 const lastAutoThinkingLevelByThread = new Map<string, AutoThinkingDifficulty>();
@@ -6216,6 +6220,21 @@ const SUBAGENT_BASE_SYSTEM_PROMPT = [
   '- 连续 6 次只读工具调用仍没有写入或明确结论时，立即停止扩大范围：给出结论、报告阻塞，或交回 partial。',
   '- 收到软预算提醒时开始收尾：已全部完成输出 `[status: done]`，仍有未做项输出 `[status: partial]`；收到强制收尾/步数耗尽指令时才必须输出 `[status: partial]`。',
   '- 结果只写结论、关键路径/证据与未完成项；不复述任务描述，不粘贴大段工具输出。',
+  '## 完成纪律',
+  '- 不做 todo 跟踪、不发进度公告；持续用工具推进直到完成。',
+  '- 最终结果只通过一次终端 `yield(result, status)`（或最后一条 assistant 文本作为结果）交付。',
+  '- 探索/编辑/验证阶段仍有余量时必须继续调用工具，不要停下叙述。',
+  '## 验证边界',
+  '- 项目级格式化/lint/全量构建/全量测试由主代理在所有子代理落地后统一执行。',
+  '- 子代理只做与自身改动相关的 scoped 证明（单个测试文件、定向复现、冒烟运行），除非任务明确要求全量。',
+  '## 派生约束',
+  '- 任务未声明允许派生（spawns）时不得创建新的子代理。',
+  '- 声明允许派生时，只可派生允许名单内的代理，且不得再派生未授权代理。',
+  '## 隔离工作树',
+  '- 若系统提示声明的「工作区根目录」是隔离工作树（与主仓库不同），只在该树内改动。',
+  '- 禁止修改该树之外或原仓库文件；不要把隔离树里的改动当成已合入主仓库。',
+  '## 状态',
+  '- 最终回复末行输出 `[status: done|partial|blocked]`（done=全部验收点完成；partial=有未完成项；blocked=真实阻塞并说明尝试过什么）。',
   '## 同伴通信',
   '本轮工具集中存在 `write` 工具时适用以下同伴通信；否则忽略本段。',
   '- 分配范围即范围：只在分派给你的文件与模块内改动，不越界。',
@@ -14457,7 +14476,7 @@ export async function buildIdeToolSet(
                   ? buildSubagentSystemPrompt(
                       matchedDef,
                       matchedMemoryBlock,
-                      workspaceRoot,
+                      subWorkspaceRoot,
                     )
                   : seanceActive
                     ? catalogPromptText(
@@ -18139,6 +18158,10 @@ function buildContinuationNudgeSection(options: {
       'runtime.continuation.budget',
       '本轮已达到工具步数上限。请先消化已有结果继续推进剩余工作；若已接近完成请直接输出最终结论摘要。',
     ),
+    planDecision: catalogPromptText(
+      'runtime.continuation.planDecision',
+      'Plan mode: this turn did not submit a plan or ask a clarifying question. You MUST either call `plan_submit_draft` exactly once with the structured plan, or call `ask_plan_question` for any remaining key decision. Do NOT end with prose only.',
+    ),
     inlineEdit: catalogPromptText(
       'runtime.continuation.inlineEdit',
       '你把文件修改载荷（*** Edit File / *** Find / *** Replace 行头格式）写进了正文，但没有调用 edit 工具，因此修改并未生效。请立即改用 edit 工具重新发起这些修改（把同样的载荷作为工具入参），不要再用正文描述。',
@@ -18165,17 +18188,18 @@ function buildContinuationNudgeSection(options: {
 }
 
 /**
- * 构建行为档位注入段（文件型人格 + 名字体系 + 身份介绍 + persona 人设卡 + 性格微调 + 委派策略）
+ * 构建行为档位注入段（文件型人格 + 名字体系 + 身份介绍 + persona 人设卡 + 性格微调）
+ * 委派策略不再由此段注入，统一并入单一权威蓝本（按 delegationBias 条件渲染），避免双源重复。
  * @param workspaceRoot 当前工作区根（用于解析生效人设）
  * @param threadId 会话线程 id（用于解析生效人设）
  * @param delegationTierOverride 模型轴委派档位（命中时覆盖人设/全局档位）
- * @returns 段文本；默认档且全部自定义为空时返回空串（零注入零漂移）
+ * @returns persona 段文本与生效委派档位；默认档且全部自定义为空时文本为空串（零注入零漂移）
  */
 async function buildAgentBehaviorSection(
   workspaceRoot?: string,
   threadId?: string,
   delegationTierOverride?: ModelDelegationTier,
-): Promise<string> {
+): Promise<{ text: string; delegationBias: ModelDelegationTier }> {
   // info 模型轴档位命中时覆盖配置档位；未命中保持原配置，默认行为零变化
   const applyDelegationTier = <T extends { delegationBias: ModelDelegationTier }>(
     config: T,
@@ -18183,17 +18207,57 @@ async function buildAgentBehaviorSection(
   try {
     // info 多人设生效配置与文件型人格（不可用时回落旧行为档位）
     const persona = await resolveEffectivePersonaState(workspaceRoot, threadId);
-    return buildPersonaPromptSection({
-      config: applyDelegationTier(persona.config),
-      files: persona.files,
-    });
+    const effective = applyDelegationTier(persona.config);
+    return {
+      // info 委派策略已上收到单一蓝本，persona 段不再叠加委派文案
+      text: buildPersonaPromptSection({
+        config: effective,
+        files: persona.files,
+        includeDelegation: false,
+      }),
+      delegationBias: effective.delegationBias,
+    };
   } catch {
     // info 人设结构不可用时不阻断对话，继续使用旧行为档位
-    return buildPersonaPromptSection({
-      config: applyDelegationTier(readAgentBehavior()),
-      files: { IDENTITY: '', SOUL: '', AGENTS: '', USER: '' },
-    });
+    const effective = applyDelegationTier(readAgentBehavior());
+    return {
+      text: buildPersonaPromptSection({
+        config: effective,
+        files: { IDENTITY: '', SOUL: '', AGENTS: '', USER: '' },
+        includeDelegation: false,
+      }),
+      delegationBias: effective.delegationBias,
+    };
   }
+}
+
+/** 工具名别名归一（legacy → 能力名），蓝本条件段按能力名门控 */
+const CORE_TOOL_ALIASES: Record<string, string> = {
+  read_file: 'read',
+  write_file: 'write',
+  edit_file: 'edit',
+  web__search: 'web_search',
+  web__fetch: 'web_fetch',
+};
+
+/**
+ * 由本轮真实工具名构建蓝本门控集合（原始名与归一能力名并存）。
+ * @param toolNames 本轮可用工具名（缺省按空集，所有工具段条件不满足即省略）
+ */
+function buildCoreToolSet(toolNames?: readonly string[]): Set<string> {
+  const set = new Set<string>();
+  for (const raw of toolNames ?? []) {
+    const name = raw.trim();
+    if (!name) {
+      continue;
+    }
+    set.add(name);
+    const alias = CORE_TOOL_ALIASES[name];
+    if (alias) {
+      set.add(alias);
+    }
+  }
+  return set;
 }
 
 /**
@@ -18263,12 +18327,38 @@ async function buildIdeSystemPrompt(
       blocks.push({ bucket: 'project', id, text });
     }
   };
-  // info 每模型模板命中时替换默认基座；未命中/显式覆盖/坏模板时保持默认文本不变
-  const baseSection =
+  // info 行为档位先求值：委派策略已上收到单一蓝本，渲染蓝本需要生效 delegationBias
+  const behaviorResult = await buildAgentBehaviorSection(
+    workspaceRoot,
+    threadId,
+    modelPromptPlan?.delegation?.tier,
+  );
+  // info 单一权威蓝本（核心骨架 + IDE 特性条件段）：模型模板命中时替换默认蓝本，否则用内置蓝本
+  const coreTemplate =
     modelPromptPlan?.template.text ??
-    catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
-  pushStatic('base', baseSection);
-  // info 网络研究规范段：静态文本紧随基础段注入（不随请求变化，保护 provider 前缀缓存）
+    catalogPromptText('agent.system.core', IDE_AGENT_SYSTEM_PROMPT);
+  const coreToolSet = buildCoreToolSet(toolNames);
+  pushStatic(
+    'core',
+    renderPromptTemplate(coreTemplate, {
+      tools: [...coreToolSet],
+      hasSkillUriAccess: coreToolSet.has('read'),
+      delegationBias: behaviorResult.delegationBias,
+      computerEnabled: coreToolSet.has('computer'),
+      browserEnabled: ['browser', 'playwright', 'browser_control', 'browserCapture'].some((name) =>
+        coreToolSet.has(name),
+      ),
+      // info 安全/保险库设备面默认不广告，待对应能力开关接线后再条件开启
+      securityEnabled: false,
+      vaultEnabled: false,
+      xdevEnabled: readIdeXdevSettings().enabled,
+      dynamicUiEnabled: true,
+      beginOutcomeEnabled: coreToolSet.has('begin_outcome'),
+      askEnabled: coreToolSet.has('ask'),
+      renderMermaid: false,
+    }),
+  );
+  // info 网络研究规范段：静态文本紧随蓝本注入（不随请求变化，保护 provider 前缀缓存）
   const webResearchSection = catalogPromptText('agent.webResearch', '');
   pushStatic('webResearch', webResearchSection);
   // info 智能体专属身份提示：紧随通用基座注入，明确本轮以该智能体身份执行
@@ -18335,25 +18425,17 @@ async function buildIdeSystemPrompt(
       pushProject('memoryInstructions', memoryInstructions);
     }
   }
-  // info IDE 工具模式：追加执行纪律系统提示词；仅在「原生工具模式 + 有工作区」时注入，
-  // info 与原生代理工具注册条件一致（无工作区不注册工具也不注入其纪律，避免教模型用不存在的工具）
-  if (workspaceRoot) {
-    const ideCore = catalogPromptText('agent.ide.core', '');
-    // info 能力门控装配：按当前可用能力裁剪段落，并对 base 段级去重（装配器内含两步）
-    const descriptor = buildIdePromptDescriptor({
-      nativeToolMode: true,
-      hasWorkspace: true,
-      mode: mode ?? 'default',
-      ...(toolNames ? { toolNames } : {}),
-    });
-    const assembled = assembleAdaptivePromptSections(descriptor, baseSection, ideCore);
-    const gatedIdeCore = assembled.slice(1).join('\n\n');
-    pushStatic('ideCore', gatedIdeCore);
-    // info 稳定知识冻结块（AF5）：会话首取冻结、会话内字节恒定；开关关闭时取值恒 undefined（零注入）
-    const stableKnowledgeBlock = await stableKnowledgePromise;
-    // info 稳定知识冻结块归项目段：项目变化只影响项目段缓存，不重写静态前缀
-    if (stableKnowledgeBlock !== undefined) {
-      pushProject('stableKnowledge', stableKnowledgeBlock);
+  // info 稳定知识冻结块（AF5）：会话首取冻结、会话内字节恒定；开关关闭时取值恒 undefined（零注入）
+  // info 归项目段：项目变化只影响项目段缓存，不重写静态前缀
+  const stableKnowledgeBlock = await stableKnowledgePromise;
+  if (stableKnowledgeBlock !== undefined) {
+    pushProject('stableKnowledge', stableKnowledgeBlock);
+  }
+  // info 已批准计划参考（非执行轮）：存在批准记录时注入轻量参考，避免跨轮遗忘已批准计划
+  if (workspaceRoot && !planExecute) {
+    const approvedPlanBlock = buildApprovedPlanReferenceBlock(getApprovedPlanReference(threadId));
+    if (approvedPlanBlock) {
+      pushProject('approvedPlan', approvedPlanBlock);
     }
   }
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
@@ -18500,15 +18582,10 @@ async function buildIdeSystemPrompt(
   }
   // info 知识库内容改为轮次上下文注入（末条 user），不计入 system 前缀与缓存指纹：
   // info 用户逐轮可选/取消知识库时不再改写缓存头，避免整段历史重算
-  // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
+  // info 行为档位注入（persona 语气）：仅非默认档注入段；委派策略已并入单一蓝本，此处不再叠加
   // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
-  const behaviorSection = await buildAgentBehaviorSection(
-    workspaceRoot,
-    threadId,
-    modelPromptPlan?.delegation?.tier,
-  );
-  if (behaviorSection) {
-    pushStatic('behavior', behaviorSection);
+  if (behaviorResult.text) {
+    pushStatic('behavior', behaviorResult.text);
   }
   // info 端到端总断路器（各段独立护栏之外的最终防线）：超预算裁剪尾部段并附提示，
   // info 防任何未来新增注入块无声膨胀（本次 2MB 事故根源即缺这道闸）
@@ -22374,10 +22451,10 @@ export async function runIdeChatTurn(
       settings: readModelPromptSettings(),
       model: resolution.config.modelRef,
       defaultText:
-        resolvePromptText('agent.system.base', promptOverrides)?.text ??
+        resolvePromptText('agent.system.core', promptOverrides)?.text ??
         IDE_AGENT_SYSTEM_PROMPT,
       resolveText: (key) => resolvePromptText(key, promptOverrides)?.text ?? null,
-      explicitDefaultOverride: promptOverrides['agent.system.base'] !== undefined,
+      explicitDefaultOverride: promptOverrides['agent.system.core'] !== undefined,
     });
     const baseSystemFingerprint = [
       threadId,
@@ -22388,6 +22465,9 @@ export async function runIdeChatTurn(
       options.planExecute?.fromAbsPath ?? '',
       options.planExecute?.planTitle ?? '',
       options.planExecute?.inlineMarkdown ?? '',
+      // info 已批准计划参考参与指纹：批准/切换计划后重建系统，避免复用旧参考段
+      getApprovedPlanReference(threadId)?.path ?? '',
+      getApprovedPlanReference(threadId)?.title ?? '',
       JSON.stringify(options.creatorDetail ?? null),
       (options.referenceRoots ?? []).join(','),
       JSON.stringify(resolution.providerIdentity ?? null),
@@ -23106,6 +23186,33 @@ export async function runIdeChatTurn(
     // info 人设世界书块并入轮次上下文（位置 before/after/AN/EM 与 system 深度条目）
     if (personaLorebook?.blockText) {
       prep.turnContextBlocks.push(personaLorebook.blockText);
+    }
+    // info 工具集跨轮变化提示（added/removed）走轮次 user 侧，避免污染 system 稳定前缀
+    const previousToolRoster = toolRosterSnapshotByThread.get(threadId);
+    toolRosterSnapshotByThread.set(threadId, [...turnToolNames]);
+    if (previousToolRoster) {
+      const toolRosterNotice = buildToolRosterNotice(
+        computeToolRosterDelta(previousToolRoster, turnToolNames),
+      );
+      if (toolRosterNotice) {
+        prep.turnContextBlocks.push(toolRosterNotice);
+      }
+    }
+    // info 首轮 eager todo 软提醒：新线程首轮、无 todo、非续跑、委派非 gated 时提示先建分阶段清单
+    if (
+      shouldOfferEagerTodo({
+        hasAssistantTurns: screenshotHistory.some((message) => message.role === 'assistant'),
+        todoCount: getTodos(threadId).length,
+        delegationBias: readAgentBehavior().delegationBias,
+        continuation: options.continuation === true,
+      })
+    ) {
+      prep.turnContextBlocks.push(
+        catalogPromptText(
+          'runtime.eagerTodo',
+          '<system-reminder>\nConsider calling `TodoWrite` first to lay out a phased plan covering the whole request (investigation through implementation and verification), then continue in the same turn. Skip this for trivial requests.\n</system-reminder>',
+        ),
+      );
     }
     // info 轮次上下文注入（git 快照/记忆召回/世界书）：追加到最后一条 user 消息而非 system，
     // info provider 前缀缓存可命中 [system][上一轮 user 消息之前] 的全部前缀，每轮重算收敛为单轮
@@ -27255,6 +27362,8 @@ export async function runIdeChatTurn(
       outcome: 'completed',
       ...(summary.finishReason ? { finishReason: summary.finishReason } : {}),
       ...(summary.rawFinishReason ? { rawFinishReason: summary.rawFinishReason } : {}),
+      ...(options.mode ? { mode: options.mode } : {}),
+      toolNames: summary.toolCalls.map((call) => call.toolName),
       hadToolCalls: summary.toolCalls.length > 0,
       toolCallCount: summary.toolCalls.length,
       toolCallSignature: summary.toolCalls

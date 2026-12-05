@@ -25,6 +25,41 @@ function makeCall(args: unknown, overrides: Partial<ToolCallPayload> = {}): Tool
   return { toolCallId: 'call-1', toolName: 'read', arguments: args, ...overrides };
 }
 
+/** 品牌词正则黑名单（开源脱敏断言；OMP 用词边界避免误伤 complete 等词） */
+const BRAND_PATTERNS = [
+  /\bOMP\b/i,
+  /oh-my-pi/i,
+  /Oh My Pi/i,
+  /cherry/i,
+  /clawx/i,
+  /omp:\/\//i,
+  /~\/\.omp/i,
+] as const;
+
+/** 溯源词黑名单（开源脱敏断言） */
+const TRACE_TERMS = [
+  '对齐',
+  '参照',
+  '同步自',
+  '移植自',
+  '照搬',
+  '摘自',
+  '对标',
+  '基准',
+  '原版',
+  '参考实现',
+] as const;
+
+/** 断言输出文本不含品牌与溯源词 */
+function expectNoBrandOrTrace(text: string): void {
+  for (const pattern of BRAND_PATTERNS) {
+    expect(text).not.toMatch(pattern);
+  }
+  for (const term of TRACE_TERMS) {
+    expect(text).not.toContain(term);
+  }
+}
+
 describe('validateAgentToolArguments（#34 参数校验语义）', () => {
   it('严格工具：schema 违规直接抛错（不修复）', () => {
     const spec = makeSpec({ strict: true });
@@ -44,6 +79,26 @@ describe('validateAgentToolArguments（#34 参数校验语义）', () => {
     expect(() =>
       validateAgentToolArguments(spec, makeCall({ path: 'a.ts', __parseError: 'unexpected token' }), 'parsed'),
     ).toThrow();
+  });
+
+  it('provider 流解析失败错误携带原生调用重试指引（非文本伪代码、不重复畸形载荷）', () => {
+    const spec = makeSpec({ strict: false, lenientArgValidation: true });
+    let message = '';
+    try {
+      validateAgentToolArguments(
+        spec,
+        makeCall({ path: 'a.ts', __parseError: 'unexpected token' }),
+        'parsed',
+      );
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('provider stream produced malformed arguments: unexpected token');
+    expect(message).toContain('native function/tool-calling interface');
+    expect(message).toContain('JSON object matching the tool schema');
+    expect(message).toContain('pseudo-code');
+    expect(message.toLowerCase()).toContain('do not repeat the same malformed payload');
+    expectNoBrandOrTrace(message);
   });
 
   it('__parseError 来自模型写入载荷（payload 来源）时仅剥离不抛（lenient）', () => {

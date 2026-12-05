@@ -120,6 +120,10 @@ import {
   resolveApprovedPlanReference,
   type PlanApprovalRecord,
 } from '../../../aiRuntime/ide/chat/planApprovalCore';
+import {
+  clearApprovedPlanReference,
+  setApprovedPlanReference,
+} from '../../../aiRuntime/ide/chat/planReferenceBridge';
 // info 子代理冷恢复：启动扫描 init sidecar + 墓碑，按策略续跑未完成轮次
 import { planSubagentRestore } from '../../../aiRuntime/ide/chat/subagentInitCore';
 import {
@@ -609,6 +613,7 @@ import {
   classifyTurnCompletion,
   isContinuationChannelOpen,
   isEmptyStopTurn,
+  isPlanAwaitingDecision,
   resolveContinuationReason,
   type ContinuationGuardContext,
   type ContinuationReason,
@@ -1246,7 +1251,10 @@ function normalizePlanApprovalMap(raw: unknown): Record<string, PlanApprovalReco
  * @returns 批准记录（时间正序）
  */
 function readPlanApprovalRecords(threadId: string): PlanApprovalRecord[] {
-  return readSnapshot().planApprovals[threadId] ?? [];
+  const records = readSnapshot().planApprovals[threadId] ?? [];
+  // info 同步跨模块桥：装配点据此决定是否注入已批准计划参考段
+  setApprovedPlanReference(threadId, resolveApprovedPlanReference(records));
+  return records;
 }
 
 /**
@@ -1263,6 +1271,8 @@ function appendPlanApproval(threadId: string, record: PlanApprovalRecord): void 
   }
   snapshot.planApprovals[threadId] = next;
   writeSnapshot(snapshot);
+  // info 追加后同步桥（批准/暂停/进入计划模式即时反映到装配点）
+  setApprovedPlanReference(threadId, resolveApprovedPlanReference(next));
 }
 
 /**
@@ -3609,6 +3619,7 @@ export async function resetIdeAcpThreadAfterDelete(threadId: string): Promise<{ 
   delete snapshot.plans[threadId];
   delete snapshot.executedPlanKeys[threadId];
   delete snapshot.planApprovals[threadId];
+  clearApprovedPlanReference(threadId);
   delete snapshot.compactState[threadId];
   delete snapshot.compactionReuse[threadId];
   delete snapshot.discoveredTools[threadId];
@@ -6430,6 +6441,10 @@ function buildContinuationContext(
     unexpectedStop: boolean | undefined;
     transportTruncated?: boolean;
     rawFinishReason?: string;
+    /** 本轮会话模式（计划模式轮末决策判定） */
+    mode?: string;
+    /** 本轮实际工具名（计划模式是否已提交/提问） */
+    toolNames?: readonly string[];
   },
   options: { ignoreTrailingUserMessage?: boolean } = {},
 ): ContinuationGuardContext {
@@ -6447,6 +6462,10 @@ function buildContinuationContext(
     unexpectedStop: completion.unexpectedStop,
     transportTruncated: completion.transportTruncated,
     rawFinishReason: completion.rawFinishReason,
+    planAwaitingDecision: isPlanAwaitingDecision({
+      ...(completion.mode !== undefined ? { mode: completion.mode } : {}),
+      ...(completion.toolNames !== undefined ? { toolNames: completion.toolNames } : {}),
+    }),
   };
 }
 
@@ -6636,6 +6655,8 @@ async function scheduleGenericContinuationTurn(
     unexpectedStop: undefined,
     transportTruncated: signal.transportTruncated === true,
     rawFinishReason: signal.rawFinishReason,
+    ...(signal.mode ? { mode: signal.mode } : {}),
+    ...(signal.toolNames ? { toolNames: signal.toolNames } : {}),
   });
   let reason = resolveContinuationReason(baseCtx);
   let extraNudge: string | undefined;
@@ -10918,6 +10939,7 @@ async function dispatchChatRpcAction(
       delete snapshot.plans[threadId];
       delete snapshot.executedPlanKeys[threadId];
       delete snapshot.planApprovals[threadId];
+      clearApprovedPlanReference(threadId);
       // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
       delete snapshot.compactState[threadId];
       // info 联动清理压缩复用快照（线程已删，preserve/中止锚点随之失效）

@@ -2,8 +2,17 @@
 key: tool.askUserQuestion
 title: 用户提问工具描述
 category: tool
-version: 1
+version: 2
 description: askUserQuestion 工具 description（entry 级与 aiTool 级同文）
 ---
 
-向用户提出结构化问题以收集信息。使用场景：1. 需要用户做出选择时；2. 需要澄清模糊意图时；3. 需要确认关键决策时。支持单选和多选，最多4个问题，每个问题2-4个选项。
+Ask the user a structured clarifying question during task execution.
+
+Use this tool when the user's decision or clarification is required before you continue:
+- multiple approaches carry materially different tradeoffs the user should weigh;
+- the intent or a key decision is genuinely ambiguous;
+- a consequential or irreversible action needs explicit confirmation.
+
+Default to action. Resolve ambiguity from the repository (code, configs, docs, history) and reasonable defaults first, and ask only when the options have materially different tradeoffs the user must decide. If several choices are acceptable, pick the most conservative or standard one, proceed, and state the choice.
+
+Group related questions in one call instead of asking one at a time. Keep option labels short and put tradeoffs in the option descriptions. Do not add an "Other" option; the UI adds it automatically. Set multiSelect to allow multiple selections. Up to 4 questions, each with 2-4 options and a short header label.

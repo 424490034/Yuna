@@ -8,6 +8,41 @@ import {
 const calls = (...items: Array<{ name: string; args: unknown; toolCallId?: string; result?: unknown }>) =>
   items;
 
+/** 品牌词正则黑名单（开源脱敏断言；OMP 用词边界避免误伤 complete 等词） */
+const BRAND_PATTERNS = [
+  /\bOMP\b/i,
+  /oh-my-pi/i,
+  /Oh My Pi/i,
+  /cherry/i,
+  /clawx/i,
+  /omp:\/\//i,
+  /~\/\.omp/i,
+] as const;
+
+/** 溯源词黑名单（开源脱敏断言） */
+const TRACE_TERMS = [
+  '对齐',
+  '参照',
+  '同步自',
+  '移植自',
+  '照搬',
+  '摘自',
+  '对标',
+  '基准',
+  '原版',
+  '参考实现',
+] as const;
+
+/** 断言输出文本不含品牌与溯源词 */
+function expectNoBrandOrTrace(text: string): void {
+  for (const pattern of BRAND_PATTERNS) {
+    expect(text).not.toMatch(pattern);
+  }
+  for (const term of TRACE_TERMS) {
+    expect(text).not.toContain(term);
+  }
+}
+
 describe('IdeToolCallLoopGuard（跨轮）', () => {
   it('首轮记录不触发（allow）', () => {
     const guard = new IdeToolCallLoopGuard({ threshold: 3 });
@@ -144,7 +179,12 @@ describe('renderLoopRedirect', () => {
     expect(text).toContain('<system-interrupt reason="tool_call_loop_detected">');
     expect(text).toContain('grep');
     expect(text).toContain('3');
-    expect(text).toContain('NEVER call');
+    expect(text).toContain('Break the loop now');
+    expect(text.toLowerCase()).toContain('stop repeating');
+    expect(text.toLowerCase()).toContain('change your approach');
+    expect(text.toLowerCase()).toContain('ask for clarification');
+    expect(text.toLowerCase()).toContain('summarize findings and yield');
+    expectNoBrandOrTrace(text);
   });
 
   it('包含结果摘要行；无摘要时回退占位文案', () => {

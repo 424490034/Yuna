@@ -28,6 +28,10 @@ export interface TurnCompletionSignal {
   outcome: 'completed' | 'failed' | 'aborted';
   /** 末步 finishReason（'tool-calls' = 步数耗尽） */
   finishReason?: string;
+  /** 本轮会话模式（plan/agent 等）：计划模式轮末决策判定输入 */
+  mode?: string;
+  /** 本轮实际调用的工具名：计划模式是否已提交草稿/提问的判定输入 */
+  toolNames?: readonly string[];
   /** 本轮是否发生过工具调用（按工具调用数量判定，不按 finishReason） */
   hadToolCalls: boolean;
   /** 本轮工具调用数量（长任务进度观测） */
@@ -85,6 +89,7 @@ export type ContinuationReason =
   | 'paused-turn'
   | 'empty-stop'
   | 'budget'
+  | 'plan-decision'
   | 'inline-edit'
   | 'unexpected-stop'
   | 'unfinished-todo'
@@ -119,6 +124,8 @@ export interface ContinuationGuardContext {
   stepExhausted: boolean;
   /** 存在未完成 todo（pending/in_progress） */
   hasUnfinishedTodo: boolean;
+  /** 计划模式本轮未提交草稿也未提问：需续跑提醒（可选，缺省不触发） */
+  planAwaitingDecision?: boolean;
   /** 末轮正文含内联 edit 载荷（模型把 `*** Edit File…` 载荷当正文写出而非调用 edit 工具） */
   hasInlineEditPayload?: boolean;
   /** unexpected-stop judge 结论（undefined = 未判定 / 未配置 judge） */
@@ -153,6 +160,9 @@ export function resolveContinuationReason(
   }
   if (ctx.stepExhausted) {
     return 'budget';
+  }
+  if (ctx.planAwaitingDecision === true) {
+    return 'plan-decision';
   }
   if (ctx.hasInlineEditPayload === true) {
     return 'inline-edit';
@@ -206,4 +216,19 @@ export function evaluateContinuation(
     return { continue: false };
   }
   return { continue: true, reason };
+}
+
+/**
+ * 计划模式轮末是否等待决策：模式为 plan 且本轮未调用 plan_submit_draft / ask_plan_question。
+ * @param input 模式与本轮工具名
+ */
+export function isPlanAwaitingDecision(input: {
+  mode?: string;
+  toolNames?: readonly string[];
+}): boolean {
+  if (input.mode !== 'plan') {
+    return false;
+  }
+  const names = input.toolNames ?? [];
+  return !names.includes('plan_submit_draft') && !names.includes('ask_plan_question');
 }

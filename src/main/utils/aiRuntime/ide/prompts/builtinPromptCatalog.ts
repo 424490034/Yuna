@@ -13,7 +13,7 @@ import { aiLogger } from '../../../logger';
 
 /** 内置提示词条目摘要（面板列表契约同构） */
 export interface BuiltinPromptSummary {
-  /** 全局唯一 key（与文件名一致，如 agent.system.base） */
+  /** 全局唯一 key（与文件名一致，如 agent.system.core） */
   key: string;
   /** 面板显示名 */
   title: string;
@@ -268,7 +268,6 @@ export function registerDynamicPrompts(defs: BuiltinPromptDef[]): void {
  * 说明：此处保留旧 key 字面量是兼容层的有意例外，集中一处便于档案与清理。
  */
 const LEGACY_PROMPT_KEY_ALIASES: Record<string, string> = {
-  'agent.omp.core': 'agent.ide.core',
   'tool.ompRead': 'tool.ideRead',
   'tool.ompWrite': 'tool.ideWrite',
   'tool.ompEdit': 'tool.ideEdit',

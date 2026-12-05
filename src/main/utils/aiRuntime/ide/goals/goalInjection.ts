@@ -1,7 +1,7 @@
 /**
- * goalInjection — 主对话轮 goal 注入段构建（PAR-47 user 尾部注入）
+ * goalInjection — 主对话轮 goal 注入段构建（末条 user 消息尾部追加）
  * 三段包裹：goal-mode-context（active/budget-limit 状态面）+ goal-continuation（续跑指令）
- * 注入位置差异（已确认）：追加 last user 消息尾部，保 deepseek 前缀缓存
+ * 注入位置：追加 last user 消息尾部，保持前缀缓存稳定
  */
 
 import { GoalModeState } from './goalModeCore';
