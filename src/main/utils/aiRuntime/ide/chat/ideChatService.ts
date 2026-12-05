@@ -825,6 +825,7 @@ import { resolveWorkspaceProjectProviderFilter } from '../settings/projectProvid
 import {
   IDE_TURN_AUTO_RETRY_MAX,
   computeTurnAutoRetryDelayMs,
+  describeAutoRetryReason,
   shouldAutoRetryTurn,
 } from './autoRetryGateCore';
 // info 上下文溢出统一尝试链：计划/候选选择/尝试链记录全链路共享纯核心
@@ -21717,6 +21718,20 @@ async function tryInlineTurnAutoRetry(params: {
   aiLogger.warn(
     `[ide-agent] 轮次瞬态失败自动重试: thread=${threadId} attempt=${autoRetryAttempt + 1}/${IDE_TURN_AUTO_RETRY_MAX} delay=${autoRetryDelayMs}ms error=${evt.message}`,
   );
+  // info 重试进行态推送：渲染层展示「正在重试 a/max + 原因 + 倒计时」（deadline 为真实恢复时间）
+  pushIdeChatEvent(options.yunaWinId, {
+    type: 'auto_retry',
+    threadId,
+    status: 'retrying',
+    attempt: autoRetryAttempt + 1,
+    maxAttempts: IDE_TURN_AUTO_RETRY_MAX,
+    reason: describeAutoRetryReason({
+      code: evt.code,
+      statusCode: evt.statusCode ?? classified.statusCode,
+    }),
+    delayMs: autoRetryDelayMs,
+    deadlineEpochMs: Date.now() + autoRetryDelayMs,
+  });
   // info 退避等待可被中止打断（中止优先于重试）：abort 先到即提前结束等待
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, autoRetryDelayMs);
@@ -21743,6 +21758,12 @@ async function tryInlineTurnAutoRetry(params: {
     onSettled?.('aborted', '');
     return true;
   }
+  // info 退避结束、重跑轮即将开跑：清除重试进行态（若再失败会重新推送）
+  pushIdeChatEvent(options.yunaWinId, {
+    type: 'auto_retry',
+    threadId,
+    status: 'cleared',
+  });
   // info 重跑前让出同线程轮次注册位：本轮语义已结束（无可见产出、不落库失败），
   // info 不让位重跑会被「同线程重复发送」兜底拦截；身份校验防误删并发新轮注册
   if (runningTurns.get(threadId)?.controller === controller) {
@@ -28113,6 +28134,20 @@ export async function runIdeChatTurn(
         aiLogger.warn(
           `[ide-agent] 轮次瞬态失败自动重试: thread=${threadId} attempt=${autoRetryAttempt + 1}/${IDE_TURN_AUTO_RETRY_MAX} delay=${autoRetryDelayMs}ms error=${err instanceof Error ? err.message : String(err)}`,
         );
+        // info 重试进行态推送：渲染层展示「正在重试 a/max + 原因 + 倒计时」（deadline 为真实恢复时间）
+        pushIdeChatEvent(yunaWinId, {
+          type: 'auto_retry',
+          threadId,
+          status: 'retrying',
+          attempt: autoRetryAttempt + 1,
+          maxAttempts: IDE_TURN_AUTO_RETRY_MAX,
+          reason: describeAutoRetryReason({
+            code: autoRetryDesc.code,
+            statusCode: autoRetryDesc.statusCode,
+          }),
+          delayMs: autoRetryDelayMs,
+          deadlineEpochMs: Date.now() + autoRetryDelayMs,
+        });
         // info 退避等待可被中止打断（中止优先于重试）：abort 先到即提前结束等待
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, autoRetryDelayMs);
@@ -28141,6 +28176,12 @@ export async function runIdeChatTurn(
           onSettled?.('aborted', '');
           return;
         }
+        // info 退避结束、重跑轮即将开跑：清除重试进行态（若再失败会重新推送）
+        pushIdeChatEvent(yunaWinId, {
+          type: 'auto_retry',
+          threadId,
+          status: 'cleared',
+        });
         // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error），重跑轮独立记账不双计
         recordTurnErrorUsage();
         return runIdeChatTurn({
