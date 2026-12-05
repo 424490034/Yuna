@@ -3,7 +3,7 @@
  * 样式复用 .ref-market-badge 共享类，仅按来源类别附加图标。
  */
 import { BranchesOutlined, CodeOutlined, FolderOutlined, LinkOutlined } from '@ant-design/icons';
-import type { MarketSourceBadgeView, MarketSourceKind } from './marketSourceBadge';
+import type { MarketSourceBadgeView, MarketSourceKind } from './marketSourceBadgeCore';
 
 /** 组件入参 */
 export interface MarketSourceBadgeProps {
@@ -41,3 +41,4 @@ export function MarketSourceBadge({ badge }: MarketSourceBadgeProps) {
 		</span>
 	);
 }
+

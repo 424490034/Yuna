@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from 'react';
 import { Skeleton } from 'antd';
 import { MarketSourceBadge } from './MarketSourceBadge';
-import type { MarketSourceBadgeView } from './marketSourceBadge';
+import type { MarketSourceBadgeView } from './marketSourceBadgeCore';
 
 /** 通用卡入参 */
 export interface MarketGridCardProps {
@@ -174,3 +174,4 @@ export function MarketEmpty({ text, action }: MarketEmptyProps) {
 		</div>
 	);
 }
+

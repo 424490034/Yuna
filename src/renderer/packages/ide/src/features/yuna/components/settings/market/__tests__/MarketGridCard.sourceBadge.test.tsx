@@ -4,7 +4,7 @@
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MarketGridCard } from '../MarketGridCard';
-import type { MarketSourceBadgeView, MarketSourceKind } from '../marketSourceBadge';
+import type { MarketSourceBadgeView, MarketSourceKind } from '../marketSourceBadgeCore';
 
 /** 各来源徽标文案 */
 const LABELS: Record<MarketSourceKind, string> = {
@@ -56,3 +56,4 @@ describe('MarketGridCard 来源徽标', () => {
 		expect(source?.closest('.ref-market-card-badges')).not.toBeNull();
 	});
 });
+

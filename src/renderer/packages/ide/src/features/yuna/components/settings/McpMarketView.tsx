@@ -11,7 +11,7 @@ import type { MarketChipOption } from './market/MarketGridCard';
 import { MarketFeaturedSection } from './market/MarketFeaturedSection';
 import { McpMarketInstallConfirm } from './market/McpMarketInstallConfirm';
 import { McpMarketInstallProgress } from './market/McpMarketInstallProgress';
-import { createMarketSourceBadge } from './market/marketSourceBadge';
+import { createMarketSourceBadge } from './market/marketSourceBadgeCore';
 import type { McpMarketPackage } from './market/mcpMarketTypes';
 import { useMcpMarket } from './market/useMcpMarket';
 
@@ -166,3 +166,4 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 		</div>
 	);
 }
+

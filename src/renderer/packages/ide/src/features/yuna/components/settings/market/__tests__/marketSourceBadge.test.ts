@@ -2,7 +2,7 @@
  * marketSourceBadge 用例：显式/推断来源、未知来源隐藏、徽标文案与无障碍文本。
  */
 import type { TFunction } from '../../../../i18n';
-import { createMarketSourceBadge, resolveMarketSourceKind } from '../marketSourceBadge';
+import { createMarketSourceBadge, resolveMarketSourceKind } from '../marketSourceBadgeCore';
 
 /** 测试用文案表 */
 const LABELS: Record<string, string> = {
@@ -100,3 +100,4 @@ describe('createMarketSourceBadge', () => {
 		expect(createMarketSourceBadge({ source: 'mystery' }, t)).toBeNull();
 	});
 });
+

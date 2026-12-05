@@ -254,7 +254,7 @@ describe('McpMarketView', () => {
 		);
 		renderView(shell, 'demo', jest.fn());
 
-		const badge = await screen.findByLabelText('来源：npm registry', undefined, { timeout: 3000 });
+		const badge = await screen.findByTitle('来源：npm registry', undefined, { timeout: 3000 });
 		expect(badge).toHaveClass('ref-market-badge--source');
 	});
 
@@ -294,7 +294,7 @@ describe('McpMarketView', () => {
 		renderView(shell, 'demo', jest.fn());
 
 		expect(
-			await screen.findByLabelText('来源：Git 仓库', undefined, { timeout: 3000 }),
+			await screen.findByTitle('来源：Git 仓库', undefined, { timeout: 3000 }),
 		).toBeInTheDocument();
 	});
 
@@ -330,3 +330,4 @@ describe('McpMarketView', () => {
 		expect(screen.getByText('已发起后台连接 mcp，可在 MCP 列表查看连接状态。')).toBeInTheDocument();
 	});
 });
+
