@@ -2915,6 +2915,8 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.runtimeMcp': '{{count}} MCP',
   'settings.plugins.runtimeReadyDesc': 'Available immediately in chat and Tools & MCP.',
   'settings.plugins.runtimeSkillInvokeLabel': 'Invoke in chat with:',
+  'settings.plugins.featureCount': 'features {{available}}/{{total}}',
+  'settings.plugins.featureShadowedBy': 'shadowed by {{sources}}',
   'settings.general.lead1': 'General options will live here. For ',
   'settings.general.leadBold1': 'API keys, model list, and default model',
   'settings.general.lead2': ', open ',

@@ -23828,6 +23828,11 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-1);
 }
 
+/* 已装插件遮蔽来源徽标：沿用市场徽标类并以警告色提示贡献冲突 */
+.ref-settings-plugins-badge-row .ref-market-badge--warn {
+  color: var(--void-status-warning);
+}
+
 .ref-settings-plugins-empty {
   padding: 18px 16px;
   border-radius: 12px;
