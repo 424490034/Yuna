@@ -992,9 +992,15 @@ const invokeIdeMcp = async (
       baseUrl: payload.url,
       headers: payload.headers,
       autoStart: payload.autoStart !== false,
-      autoApproveTools: [],
-      disabledTools: [],
-      disabledAutoApproveTools: [],
+      autoApproveTools: Array.isArray(payload.autoApproveTools)
+        ? payload.autoApproveTools.map(String)
+        : [],
+      disabledTools: Array.isArray(payload.disabledTools)
+        ? payload.disabledTools.map(String)
+        : [],
+      disabledAutoApproveTools: Array.isArray(payload.disabledAutoApproveTools)
+        ? payload.disabledAutoApproveTools.map(String)
+        : [],
       isTrusted: false,
       sortOrder: 0,
       isActive: payload.enabled !== false,
@@ -1003,16 +1009,23 @@ const invokeIdeMcp = async (
     };
     const id = String(payload.id ?? '');
     if (id) {
-      // info 更新分支：先取宿主现值，保留 autoApproveTools/disabledTools/isTrusted/sortOrder，
-      // info 避免 IDE 侧保存覆盖宿主已配置的工具白名单与信任状态
+      // info 更新分支：先取宿主现值；载荷未携带的工具列表沿用宿主值，
+      // info 避免 IDE 侧普通保存覆盖宿主已配置的工具白名单与信任状态
       const list = await loadHostList();
       const existing = list?.servers.find((s) => String(s.id ?? '') === id);
       const patch: HostMcpRecord = {
         ...hostConfig,
         ...(existing
           ? {
-              autoApproveTools: existing.autoApproveTools ?? [],
-              disabledTools: existing.disabledTools ?? [],
+              autoApproveTools: Array.isArray(payload.autoApproveTools)
+                ? payload.autoApproveTools.map(String)
+                : (existing.autoApproveTools ?? []),
+              disabledTools: Array.isArray(payload.disabledTools)
+                ? payload.disabledTools.map(String)
+                : (existing.disabledTools ?? []),
+              disabledAutoApproveTools: Array.isArray(payload.disabledAutoApproveTools)
+                ? payload.disabledAutoApproveTools.map(String)
+                : (existing.disabledAutoApproveTools ?? []),
               isTrusted: existing.isTrusted ?? false,
               sortOrder: existing.sortOrder ?? 0,
             }

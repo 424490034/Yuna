@@ -17,6 +17,7 @@ import {
 } from './mcpServerMeta';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
 import { SettingsMcpAutonomyCard } from './SettingsMcpAutonomyCard';
+import { McpServerToolsSection, type McpToolTogglePatch } from './McpServerToolsSection';
 import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
 import { McpServerAuthActions } from './McpServerAuthActions';
 import { McpServerMetricsBadges } from './McpServerMetricsBadges';
@@ -29,6 +30,20 @@ import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 
 type PluginMcpOverrideMap = Record<string, { enabled?: boolean; autoStart?: boolean }>;
 type DisplayMcpStatus = Exclude<McpServerStatus['status'], 'disconnected'>;
+
+// info 空工具列表稳定引用，避免每次渲染生成新数组触发工具开关状态重建
+const EMPTY_TOOL_LIST: string[] = [];
+
+// info 宿主继承 server 是否允许编辑工具级开关（内置与插件来源为只读）
+function canEditHostServerTools(config: McpServerConfig): boolean {
+	return (
+		config.isBuiltin !== true &&
+		config.source !== 'builtin' &&
+		config.source !== 'plugin' &&
+		config.pluginSourceName === undefined &&
+		!config.id.startsWith('plugin-mcp:')
+	);
+}
 
 function newId(): string {
 	return globalThis.crypto?.randomUUID?.() ?? `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -710,6 +725,10 @@ type McpServerRowProps = {
 	section: McpServerSection;
 	/** 同名冲突同伴（缺失表示无冲突） */
 	conflict?: McpConflictInfo;
+	/** 工具级开关是否可编辑（内置/插件/只读 server 为 false） */
+	toolsEditable?: boolean;
+	/** 工具级开关持久化回调，失败时抛出以触发回滚 */
+	onToggleTools?: (patch: McpToolTogglePatch) => Promise<void>;
 };
 
 function deriveDisplayMcpStatus(
@@ -760,9 +779,10 @@ function McpServerRow({
 	authActions,
 	section,
 	conflict,
+	toolsEditable = false,
+	onToggleTools,
 }: McpServerRowProps) {
 	const { t } = useI18n();
-	const [expanded, setExpanded] = useState(false);
 	// info 冲突详情展开态（徽标点击切换，默认收起）
 	const [showConflict, setShowConflict] = useState(false);
 	
@@ -904,30 +924,13 @@ function McpServerRow({
 				</div>
 			) : null}
 			
-			{tools.length > 0 ? (
-				<div className="ref-mcp-server-tools">
-					<button
-						type="button"
-						className="ref-mcp-server-tools-expand"
-						onClick={() => setExpanded(!expanded)}
-					>
-						{expanded ? <IconChevronDown /> : <IconChevronRight />}
-						<span>{t('mcp.toolsCount', { count: tools.length })}</span>
-					</button>
-					{expanded ? (
-						<ul className="ref-mcp-server-tools-list">
-							{tools.map((tool) => (
-								<li key={tool.name} className="ref-mcp-server-tool-item">
-									<span className="ref-mcp-server-tool-name">{tool.name}</span>
-									{tool.description ? (
-										<span className="ref-mcp-server-tool-desc">{tool.description}</span>
-									) : null}
-								</li>
-							))}
-						</ul>
-					) : null}
-				</div>
-			) : null}
+			<McpServerToolsSection
+				tools={tools}
+				autoApproveTools={config.autoApproveTools ?? EMPTY_TOOL_LIST}
+				disabledTools={config.disabledTools ?? EMPTY_TOOL_LIST}
+				editable={toolsEditable}
+				onToggleTools={onToggleTools}
+			/>
 		</div>
 	);
 }
@@ -1125,6 +1128,59 @@ export function SettingsMcpPanel({
 			return next;
 		});
 	}, []);
+
+	/** 持久化 IDE 专属 server 的工具开关：先落 IDE 设置域，连接中再重连使下一轮注册生效 */
+	const persistOwnedToolPatch = useCallback(
+		async (config: McpServerConfig, patch: McpToolTogglePatch) => {
+			const nextConfig: McpServerConfig = { ...config, ...patch };
+			const prevServers = servers;
+			onChangeServers(servers.map((s) => (s.id === config.id ? nextConfig : s)));
+			// info 仅连接中的 server 需要立即重连，未连接 server 在下次连接时读取新配置
+			const connected = statusMap.get(config.id)?.status === 'connected';
+			if (!shell || !hasPlatformElectron() || !connected) {
+				return;
+			}
+			try {
+				const result = (await shell.invoke('mcp:ideConnect', config.id, nextConfig)) as
+					| { ok?: boolean; error?: string }
+					| undefined;
+				if (result?.ok === false) {
+					throw new Error(result.error ?? 'mcp-ide-connect-failed');
+				}
+			} catch (err) {
+				// 连接失败回滚 IDE 设置域，避免持久化与运行时不一致
+				onChangeServers(prevServers);
+				throw err;
+			} finally {
+				await onRefreshStatuses();
+			}
+		},
+		[servers, onChangeServers, statusMap, shell, onRefreshStatuses],
+	);
+
+	/** 持久化宿主继承 server 的工具开关：复用现有更新路由/store，连接中的 server 重连生效 */
+	const persistInheritedToolPatch = useCallback(
+		async (config: McpServerConfig, patch: McpToolTogglePatch) => {
+			if (!shell) {
+				throw new Error('mcp-service-unreachable');
+			}
+			// info 更新前记录连接态：更新路由会断开连接并注销工具，需重连让新配置进入下一轮注册
+			const connected = inheritedStatusMap.get(config.id)?.status === 'connected';
+			const result = (await shell.invoke('mcp:saveServer', { ...config, ...patch })) as
+				| { ok?: boolean }
+				| undefined;
+			// info 无回包即服务不可达；显式失败标记同样视为保存失败
+			if (!result || result.ok === false) {
+				throw new Error('mcp-update-failed');
+			}
+			if (connected) {
+				await shell.invoke('mcp:startServer', config.id);
+			}
+			// info 宿主配置与运行时状态同源刷新，保证开关状态回显真实持久化结果
+			await Promise.all([onRefreshInheritedServers?.(), onRefreshInheritedStatuses()]);
+		},
+		[shell, inheritedStatusMap, onRefreshInheritedServers, onRefreshInheritedStatuses],
+	);
 
 	const deleteServer = useCallback(async (id: string) => {
 		if (deletingId) return;
@@ -1502,6 +1558,8 @@ export function SettingsMcpPanel({
 									pendingAction={pendingActions[config.id]}
 									actionError={actionErrors[config.id] ?? null}
 									deleteBusy={deletingId === config.id}
+									toolsEditable
+									onToggleTools={(patch) => persistOwnedToolPatch(config, patch)}
 									authActions={
 										config.transport === 'stdio' ? null : (
 											<McpServerAuthActions
@@ -1552,6 +1610,8 @@ export function SettingsMcpPanel({
 										}}
 										toggleBusy={pendingInheritedToggleIds.includes(config.id)}
 										readOnly
+										toolsEditable={canEditHostServerTools(config)}
+										onToggleTools={(patch) => persistInheritedToolPatch(config, patch)}
 									/>
 								</li>
 							);
