@@ -123,6 +123,7 @@ describe('buildIdeToolSet 上下文笔记工具', () => {
     )) as Record<string, unknown>;
     const notes = set['context_notes'] as {
       loadMode?: string;
+      description?: string;
       approvalTier: (args: Record<string, unknown>) => string;
     };
     const newContext = set['new_context'] as {
@@ -136,6 +137,14 @@ describe('buildIdeToolSet 上下文笔记工具', () => {
     expect(notes.approvalTier({})).toBe('read');
     expect(notes.approvalTier({ text: '写笔记' })).toBe('write');
     expect(newContext.approvalTier({})).toBe('write');
+    // info 描述须传达上下文笔记维护纪律：紧凑索引、替换过期条目、轮转前落盘
+    const description = notes.description ?? '';
+    expect(description).toContain('紧凑索引');
+    expect(description).toContain('替换过期条目');
+    expect(description).toContain('上下文轮转或压缩前');
+    // info 描述不得出现品牌或溯源痕迹
+    expect(description).not.toMatch(/OMP|oh-my-pi|Oh My Pi|cherry|clawx|omp:\/\/|~\/\.omp/i);
+    expect(description).not.toMatch(/对齐|参照|同步自|移植自|照搬|摘自|对标|基准|原版|参考实现/);
   }, 30_000);
 
   it('工具执行经宿主完成读写并透传切段请求', async () => {

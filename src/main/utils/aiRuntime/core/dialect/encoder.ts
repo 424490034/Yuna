@@ -7,6 +7,7 @@
  * - 工具名做白名单字符校验，避免把用户输入拼进标记属性。
  */
 import {
+  DIALECT_GUIDES,
   DIALECT_MARKERS,
   escapeDialectText,
   getDialectProfile,
@@ -139,9 +140,11 @@ export function buildDialectSystemSection(
   }
   const profile = getDialectProfile(dialectId);
   const example = buildDialectExample(profile);
+  const guide = DIALECT_GUIDES[dialectId] ?? [];
   return [
-    '若需调用工具，请使用下面的文本协议；每次调用一个块，参数为单行 JSON。',
+    '若需调用工具，请使用下面的文本协议；不要使用提供方原生工具消息。每次调用一个块，参数为单行 JSON。',
     catalog,
+    ...guide,
     '调用示例：',
     ...example,
   ].join('\n');
