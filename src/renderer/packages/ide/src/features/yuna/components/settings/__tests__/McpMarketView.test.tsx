@@ -158,6 +158,7 @@ describe('McpMarketView', () => {
 		const alert = await screen.findByRole('alert');
 		expect(alert).toHaveTextContent('registry down');
 		expect(alert).toHaveTextContent('mcp');
+		expect(alert).toHaveTextContent('配置已恢复到安装前的状态');
 
 		// info 失败后确认框关闭，保留错误横幅供重试
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -187,5 +188,93 @@ describe('McpMarketView', () => {
 		expect(await screen.findByText(/市场通道不可用/, undefined, { timeout: 3000 })).toBeInTheDocument();
 		expect(screen.queryByRole('dialog')).toBeNull();
 		expect(countChannel(invoke, 'mcp:marketInstall')).toBe(0);
+	});
+
+	it('搜索网络失败时展示网络失败空态，重试后恢复结果', async () => {
+		// info 首次搜索失败，第二次重试成功
+		let searchCalls = 0;
+		const invoke = jest.fn((channel: string) => {
+			if (channel === 'mcp:marketSearch') {
+				searchCalls += 1;
+				return searchCalls === 1
+					? Promise.reject(new Error('offline'))
+					: Promise.resolve({ ok: true, packages: [PACKAGE_ITEM] });
+			}
+			return Promise.resolve({ ok: true });
+		});
+		renderView(createShell(invoke), 'demo', jest.fn());
+
+		expect(
+			await screen.findByText('无法连接 npm 市场，请检查网络后重试。', undefined, { timeout: 3000 }),
+		).toBeInTheDocument();
+
+		fireEvent.click(screen.getByRole('button', { name: '重试搜索' }));
+
+		expect(await screen.findByRole('button', { name: '安装' }, { timeout: 3000 })).toBeInTheDocument();
+		expect(countChannel(invoke, 'mcp:marketSearch')).toBe(2);
+	});
+
+	it('搜索成功但无结果时展示带关键词的无结果空态', async () => {
+		const shell = createShell((channel) =>
+			channel === 'mcp:marketSearch'
+				? Promise.resolve({ ok: true, packages: [] })
+				: Promise.resolve({ ok: true }),
+		);
+		renderView(shell, 'missing', jest.fn());
+
+		expect(
+			await screen.findByText('未找到与“missing”匹配的 MCP 包。', undefined, { timeout: 3000 }),
+		).toBeInTheDocument();
+	});
+
+	it('无 shell 初始时展示市场通道不可用空态', () => {
+		renderView(null, '', jest.fn());
+		expect(screen.getByText('当前环境无法访问 MCP 市场通道，无法搜索或安装。')).toBeInTheDocument();
+	});
+
+	it('已安装筛选为空时展示已安装空态', async () => {
+		const shell = createShell((channel) =>
+			channel === 'mcp:marketSearch'
+				? Promise.resolve({ ok: true, packages: [PACKAGE_ITEM] })
+				: Promise.resolve({ ok: true }),
+		);
+		renderView(shell, 'demo', jest.fn());
+
+		await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
+		fireEvent.click(screen.getByRole('tab', { name: '已安装' }));
+
+		expect(await screen.findByText('当前筛选下还没有已安装的 MCP server。')).toBeInTheDocument();
+	});
+
+	it('安装中展示下载/注册阶段与禁用按钮，成功后展示完成阶段与后台连接提示', async () => {
+		const { invoke, resolve } = createDeferredInvoke();
+		renderView(createShell(invoke), 'demo', jest.fn());
+
+		const installButton = await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
+		fireEvent.click(installButton);
+		const dialog = await screen.findByRole('dialog');
+
+		// info 确认阶段：确认胶囊高亮，提示等待确认
+		expect(screen.getByText('等待确认安装 mcp。')).toBeInTheDocument();
+		expect(screen.getByText('确认').closest('.ref-mcp-market-stage')).toHaveClass('is-active');
+
+		fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }));
+
+		// info 安装阶段：下载与注册同时进行，安装按钮全部禁用
+		expect(await screen.findByText('正在下载依赖并注册 mcp…')).toBeInTheDocument();
+		expect(screen.getByText('下载').closest('.ref-mcp-market-stage')).toHaveClass('is-active');
+		expect(screen.getByText('注册').closest('.ref-mcp-market-stage')).toHaveClass('is-active');
+		const busyButtons = screen.getAllByRole('button', { name: '安装中…' });
+		expect(busyButtons.length).toBeGreaterThan(0);
+		busyButtons.forEach((button) => expect(button).toBeDisabled());
+
+		await act(async () => {
+			resolve({ ok: true });
+		});
+
+		// info 完成阶段：全部阶段完成，提示后台连接
+		expect(await screen.findByText('mcp 安装成功。')).toBeInTheDocument();
+		expect(screen.getByText('完成').closest('.ref-mcp-market-stage')).toHaveClass('is-done');
+		expect(screen.getByText('已发起后台连接 mcp，可在 MCP 列表查看连接状态。')).toBeInTheDocument();
 	});
 });
