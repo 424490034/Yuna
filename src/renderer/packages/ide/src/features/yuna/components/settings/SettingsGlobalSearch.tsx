@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
-import { filterSettingsSearch, type SettingsSearchTarget } from './settingsGlobalSearch';
+import { filterSettingsSearch, type SettingsSearchTarget } from './settingsGlobalSearchCore';
 
 /** 搜索输入防抖毫秒数 */
 const SEARCH_DEBOUNCE_MS = 140;

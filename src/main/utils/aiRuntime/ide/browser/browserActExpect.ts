@@ -93,8 +93,22 @@ function truncate(raw: string, max = 200): string {
   return raw.length > max ? `${raw.slice(0, max)}...` : raw;
 }
 
+/** 解析 URL 期望：支持 `/pattern/flags` 或直接正则文本 */
+function parseBrowserExpectRegex(text: string): RegExp {
+  let pattern = text;
+  let flags = "";
+  if (text.length > 2 && text.startsWith("/")) {
+    const lastSlash = text.lastIndexOf("/");
+    if (lastSlash > 0) {
+      pattern = text.slice(1, lastSlash);
+      flags = text.slice(lastSlash + 1);
+    }
+  }
+  return new RegExp(pattern, flags);
+}
+
 /**
- * 解析 act 期望条件为规格；未知类型或缺失必需值直接抛出明确错误。
+ * 解析 act 的期望；未知类型或缺失必需值直接抛出明确错误
  * @param args 工具原始参数
  */
 export function parseBrowserExpectSpec(args: Record<string, unknown>): BrowserExpectSpec {
@@ -127,7 +141,7 @@ export function parseBrowserExpectSpec(args: Record<string, unknown>): BrowserEx
       }
       let regex: RegExp;
       try {
-        regex = new RegExp(text);
+        regex = parseBrowserExpectRegex(text);
       } catch {
         throw new Error(`invalid url_matches regex "${text}"`);
       }

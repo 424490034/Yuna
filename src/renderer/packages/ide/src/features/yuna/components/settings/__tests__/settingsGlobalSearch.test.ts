@@ -7,7 +7,7 @@ import {
 	filterSettingsSearch,
 	type SettingsSearchPageEntry,
 	type SettingsSearchSectionEntry,
-} from '../settingsGlobalSearch';
+} from '../settingsGlobalSearchCore';
 
 /** 测试用文案字典 */
 const DICT: Record<string, string> = {

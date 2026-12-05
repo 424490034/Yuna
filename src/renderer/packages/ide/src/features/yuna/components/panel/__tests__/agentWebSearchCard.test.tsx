@@ -39,7 +39,7 @@ describe('AgentWebSearchCard', () => {
 		expect(container.querySelector('.ref-web-search-meta')?.textContent).toBe('Tavily · 2 个来源');
 		expect(container.querySelector('.ref-web-search-model')?.textContent).toBe('tavily-pro');
 		expect(container.querySelector('.ref-web-search-usage')?.textContent).toBe(
-			'输入 10 · 输出 20 · 合计 30 · 搜索 1',
+			'输入 10 · 输出 20 · 合计 30 · 搜索 1 次',
 		);
 		const titles = Array.from(container.querySelectorAll('.ref-web-search-source-title')).map(
 			(node) => node.textContent,

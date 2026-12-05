@@ -175,11 +175,12 @@ async function selectByLlm(
       })
       .join('\n');
     // info 文件名精选为幂等一次性调用：瞬态失败重试一次，超时信号按每次尝试重建
+    const model = createLanguageModel(buildOneshotModelConfig(config));
     const retried = await runOneshotRetry({
       run: () =>
         generateText({
           // info 记忆精选为一次性调用：支持的 provider 关闭写缓存，降低召回成本
-          model: createLanguageModel(buildOneshotModelConfig(config)),
+          model,
           // info 系统提示：精确优先/禁止编造文件名/无相关返回空数组
           system:
             "You are selecting memory files that will be useful to an agent handling the user's current request.\n" +

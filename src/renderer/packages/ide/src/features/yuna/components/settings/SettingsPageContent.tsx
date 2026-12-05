@@ -16,7 +16,7 @@ import {
 import { EcosystemPanelHost, MarketPanelHost } from './settingsAggregateHosts';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
 import { SettingsGlobalSearch } from './SettingsGlobalSearch';
-import type { SettingsSearchTarget } from './settingsGlobalSearch';
+import type { SettingsSearchTarget } from './settingsGlobalSearchCore';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
