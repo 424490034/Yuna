@@ -6026,13 +6026,15 @@ async function collectRuleDirFiles(
 async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   const out: AgentPrepRule[] = [];
   const seen = new Set<string>();
-  const push = (relPath: string, content: string): void => {
+  const push = (relPath: string, content: string, forceAlways = false): void => {
     if (seen.has(relPath)) {
       return;
     }
     seen.add(relPath);
     // info frontmatter 元数据解析（alwaysApply/globs/description），正文剥离 frontmatter 并截断
     const parsed = parseRuleFrontmatter(content);
+    // info 额外上下文文件（contextFiles.extra）强制恒注入：不受 frontmatter 分桶影响
+    const alwaysApply = forceAlways ? true : parsed.alwaysApply;
     // info 兼容层目录归入 legacy 来源，.yuna/根级规范归入 workspace 来源
     const legacyPrefixes = [
       '.claude/',
@@ -6052,7 +6054,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       relPath,
       name: relPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.(md|mdc)$/i, '') ?? relPath,
       content: parsed.body.slice(0, RULE_FILE_MAX_CHARS),
-      alwaysApply: parsed.alwaysApply,
+      alwaysApply,
       globPatterns: parsed.globPatterns,
       description: parsed.description,
       ...(parsed.enabled !== undefined ? { enabled: parsed.enabled } : {}),
@@ -6111,7 +6113,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     }
     const expanded = await readExpanded(extraAbs);
     if (expanded !== null) {
-      push(rel.replace(/\\/g, '/'), expanded);
+      push(rel.replace(/\\/g, '/'), expanded, true);
     }
   }
   // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor/.opencode/.windsurf 生态目录补位（递归扫描）
