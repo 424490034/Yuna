@@ -152,9 +152,59 @@ describe('toMonacoLocations', () => {
 		]);
 	});
 
+	it('多定义全部保留并按 uri / 区间稳定排序', () => {
+		const locations: Location[] = [
+			{ uri: 'file:///b.py', range: { start: { line: 4, character: 0 }, end: { line: 4, character: 2 } } },
+			{ uri: 'file:///a.py', range: { start: { line: 9, character: 3 }, end: { line: 9, character: 5 } } },
+			{ uri: 'file:///a.py', range: { start: { line: 1, character: 2 }, end: { line: 1, character: 4 } } },
+		];
+		expect(toMonacoLocations(locations)).toEqual([
+			{ uri: 'file:///a.py', range: { startLineNumber: 2, startColumn: 3, endLineNumber: 2, endColumn: 5 } },
+			{ uri: 'file:///a.py', range: { startLineNumber: 10, startColumn: 4, endLineNumber: 10, endColumn: 6 } },
+			{ uri: 'file:///b.py', range: { startLineNumber: 5, startColumn: 1, endLineNumber: 5, endColumn: 3 } },
+		]);
+	});
+
+	it('重复位置去重后只保留一条', () => {
+		const location: Location = {
+			uri: 'file:///a.py',
+			range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+		};
+		const link: LocationLink = {
+			targetUri: 'file:///a.py',
+			targetRange: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+			targetSelectionRange: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+		};
+		expect(toMonacoLocations([location, location, link] as unknown as Location[])).toHaveLength(1);
+	});
+
+	it('LocationLink 缺少选区区间时回落 targetRange', () => {
+		const link = {
+			targetUri: 'file:///c.py',
+			targetRange: { start: { line: 3, character: 1 }, end: { line: 3, character: 6 } },
+		} as unknown as LocationLink;
+		expect(toMonacoLocations([link])).toEqual([
+			{ uri: 'file:///c.py', range: { startLineNumber: 4, startColumn: 2, endLineNumber: 4, endColumn: 7 } },
+		]);
+	});
+
+	it('缺字段 / 越界条目跳过且不中断其余结果', () => {
+		const raw = [
+			{ uri: 'file:///a.py' },
+			null,
+			{ targetUri: 'file:///b.py' },
+			{ uri: '', range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } },
+			{ uri: 'file:///ok.py', range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } },
+		] as unknown as Location[];
+		expect(toMonacoLocations(raw)).toEqual([
+			{ uri: 'file:///ok.py', range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 } },
+		]);
+	});
+
 	it('空响应返回空数组', () => {
 		expect(toMonacoLocations(null)).toEqual([]);
 		expect(toMonacoLocations(undefined)).toEqual([]);
+		expect(toMonacoLocations([])).toEqual([]);
 	});
 });
 

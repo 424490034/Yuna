@@ -1554,6 +1554,7 @@ export const messagesZhCN: Record<string, string> = {
   'editor.closeDirtyDiscard': '直接关闭',
   'editor.fileTooLarge': '文件超过 2MB，编辑器暂不支持打开',
   'editor.binaryFile': '二进制文件不支持在编辑器中查看',
+  'editor.definitionPickerTitle': '选择定义位置',
   'media.loading': '正在加载媒体…',
   'media.loadFailed': '媒体加载失败',
   'media.retry': '重试',

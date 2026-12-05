@@ -197,6 +197,20 @@ describe('runGenericLspAction 查询换算', () => {
 		]);
 	});
 
+	it('definition 多结果完整回传（去重排序，不截断为首个）', async () => {
+		const service = new FakeService();
+		service.queryResult = [
+			{ uri: 'file:///b.py', range: { start: { line: 2, character: 0 }, end: { line: 2, character: 1 } } },
+			{ uri: 'file:///a.py', range: { start: { line: 4, character: 0 }, end: { line: 4, character: 2 } } },
+			{ uri: 'file:///a.py', range: { start: { line: 4, character: 0 }, end: { line: 4, character: 2 } } },
+		];
+		const resp = await run({ op: 'definition', relPath: 'a.py' }, service);
+		expect(resp.locations).toEqual([
+			{ uri: 'file:///a.py', range: { startLineNumber: 5, startColumn: 1, endLineNumber: 5, endColumn: 3 } },
+			{ uri: 'file:///b.py', range: { startLineNumber: 3, startColumn: 1, endLineNumber: 3, endColumn: 2 } },
+		]);
+	});
+
 	it('formatting 返回文本编辑集合', async () => {
 		const service = new FakeService();
 		service.queryResult = [

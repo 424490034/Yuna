@@ -216,18 +216,33 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 		if (!target) {
 			return null;
 		}
-		const resp = await invokeGenericLsp({
-			op,
-			relPath: target.rel,
-			line: position.lineNumber,
-			character: position.column,
-			rootKey: target.rootKey,
-		});
-		const locations = Array.isArray(resp?.locations) ? (resp.locations as LocationDto[]) : [];
-		const mapped = locations
-			.filter((item): item is LocationDto & { uri: string; range: MonacoRangeDto } => Boolean(item.uri && item.range))
-			.map((item) => ({ uri: monaco.Uri.parse(item.uri), range: toRange(item.range) }));
-		return mapped.length > 0 ? mapped : null;
+		// info 同 uri + 位置 + 动作只保留最新一次结果：早发晚到的旧定义响应作废
+		const token = requestCoordinator.begin(
+			lspRequestKey(model.uri.toString(), op, position.lineNumber, position.column)
+		);
+		try {
+			const resp = await invokeGenericLsp({
+				op,
+				relPath: target.rel,
+				line: position.lineNumber,
+				character: position.column,
+				rootKey: target.rootKey,
+			});
+			// info 被更新请求取代后不再回填，返回 null 交由 Monaco 丢弃
+			if (!requestCoordinator.isLatest(token)) {
+				return null;
+			}
+			const locations = Array.isArray(resp?.locations) ? (resp.locations as LocationDto[]) : [];
+			const mapped = locations
+				.filter((item): item is LocationDto & { uri: string; range: MonacoRangeDto } =>
+					Boolean(item.uri && item.range)
+				)
+				.map((item) => ({ uri: monaco.Uri.parse(item.uri), range: toRange(item.range) }));
+			// info 全部位置原样交给 Monaco：单定义直跳、多定义由内置选择器列出
+			return mapped.length > 0 ? mapped : null;
+		} finally {
+			requestCoordinator.complete(token);
+		}
 	};
 
 	// info 命令型代码操作经 nodeServer 转交服务器 executeCommand（Monaco 命令注册无句柄，进程内一次）

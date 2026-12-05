@@ -1581,6 +1581,7 @@ export const messagesEn: Record<string, string> = {
   'editor.closeDirtyDiscard': 'Close without saving',
   'editor.fileTooLarge': 'File exceeds 2 MB and cannot be opened in the editor',
   'editor.binaryFile': 'Binary files are not supported in the editor',
+  'editor.definitionPickerTitle': 'Choose a definition',
   'media.loading': 'Loading media…',
   'media.loadFailed': 'Failed to load media',
   'media.retry': 'Retry',
