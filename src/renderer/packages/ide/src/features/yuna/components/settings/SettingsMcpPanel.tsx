@@ -20,6 +20,8 @@ import { SettingsMcpAutonomyCard } from './SettingsMcpAutonomyCard';
 import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
 import { McpServerAuthActions } from './McpServerAuthActions';
 import { McpServerMetricsBadges } from './McpServerMetricsBadges';
+import { McpWizardReview, McpWizardStageBar } from './McpWizardChrome';
+import { MCP_WIZARD_PHASES, isMcpWizardStepValid } from './mcpWizardModel';
 import { VoidSelect } from '../common/VoidSelect';
 import type { McpServerConfig, McpServerStatus, McpServerTemplate } from '../../types/mcpTypes';
 import { MCP_SERVER_TEMPLATES } from '../../types/mcpTypes';
@@ -150,6 +152,8 @@ type McpServerEditFormProps = {
 	onCancel: () => void;
 	onDelete?: () => void;
 	isNew: boolean;
+	/** 新建服务器时分步向导（阶段条 + 审查摘要）；编辑既有服务器保持平铺表单 */
+	wizard?: boolean;
 	/** 保存请求进行中（禁用表单动作按钮防止重复提交） */
 	isSaving?: boolean;
 	/** 删除请求进行中（禁用删除按钮防止重复提交） */
@@ -181,11 +185,13 @@ function createDraftKeyValueEntries(entries: Record<string, string> | undefined)
 	return Object.entries(entries ?? {}).map(([key, value]) => ({ id: newId(), key, value }));
 }
 
-function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew, isSaving = false, isDeleting = false }: McpServerEditFormProps) {
+export function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew, wizard = false, isSaving = false, isDeleting = false }: McpServerEditFormProps) {
 	const { t } = useI18n();
 	
 	const [showEnv, setShowEnv] = useState(false);
 	const [showHeaders, setShowHeaders] = useState(false);
+	// 新建向导当前步索引（仅 wizard 模式生效）
+	const [wizardStep, setWizardStep] = useState(0);
 	const [argEntries, setArgEntries] = useState<DraftArgEntry[]>(() => createDraftArgEntries(config.args));
 	const [envEntries, setEnvEntries] = useState<DraftKeyValueEntry[]>(() => createDraftKeyValueEntries(config.env));
 	const [headerEntries, setHeaderEntries] = useState<DraftKeyValueEntry[]>(() => createDraftKeyValueEntries(config.headers));
@@ -199,6 +205,7 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 			return;
 		}
 		loadedConfigIdRef.current = config.id;
+		setWizardStep(0);
 		setArgEntries(createDraftArgEntries(config.args));
 		const nextEnvEntries = createDraftKeyValueEntries(config.env);
 		const nextHeaderEntries = createDraftKeyValueEntries(config.headers);
@@ -303,57 +310,98 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 	const commandPreview = useMemo(() => {
 		return formatMcpCommandPreview(config.command, argEntries.map((entry) => entry.value));
 	}, [argEntries, config.command]);
-	
+
+	// 是否启用分步向导
+	const wizardActive = wizard;
+	// 向导最后一步索引
+	const wizardLastStep = MCP_WIZARD_PHASES.length - 1;
+	// 当前阶段标识（用于步骤标题与说明）
+	const wizardPhase = MCP_WIZARD_PHASES[wizardStep] ?? MCP_WIZARD_PHASES[0];
+	// 当前步是否可继续进入下一步
+	const canGoNext = useMemo(
+		() => !wizardActive || isMcpWizardStepValid(wizardStep, config),
+		[wizardActive, wizardStep, config]
+	);
+	// 判断指定步内容是否可见（非向导模式恒可见）
+	const isStepVisible = useCallback(
+		(step: number) => !wizardActive || wizardStep === step,
+		[wizardActive, wizardStep]
+	);
+	// 进入下一步
+	const goNext = useCallback(() => {
+		setWizardStep((prev) => Math.min(prev + 1, wizardLastStep));
+	}, [wizardLastStep]);
+	// 返回上一步（可修改已填内容）
+	const goBack = useCallback(() => {
+		setWizardStep((prev) => Math.max(prev - 1, 0));
+	}, []);
+
 	return (
 		<div className="ref-mcp-edit-form">
-			<div className="ref-mcp-edit-row">
-				<label className="ref-mcp-edit-field">
-					<span>{t('mcp.form.name')}</span>
-					<input
-						value={config.name}
-						onChange={(e) => onChange({ ...config, name: e.target.value })}
-						placeholder={t('mcp.form.namePlaceholder')}
-					/>
-				</label>
-			</div>
-			
-			<div className="ref-mcp-edit-row">
-				<label className="ref-mcp-edit-field ref-mcp-edit-field--inline">
-					<span>{t('mcp.form.enabled')}</span>
-					<input
-						type="checkbox"
-						checked={config.enabled}
-						onChange={(e) => onChange({ ...config, enabled: e.target.checked })}
-					/>
-				</label>
-				<label className="ref-mcp-edit-field ref-mcp-edit-field--inline">
-					<span>{t('mcp.form.autoStart')}</span>
-					<input
-						type="checkbox"
-						checked={config.autoStart ?? true}
-						onChange={(e) => onChange({ ...config, autoStart: e.target.checked })}
-					/>
-				</label>
-			</div>
-			
-			<div className="ref-mcp-edit-row">
-				<label className="ref-mcp-edit-field">
-					<span>{t('mcp.form.transport')}</span>
-					<VoidSelect
-						ariaLabel={t('mcp.form.transport')}
-						value={config.transport}
-						onChange={(v) => onChange({ ...config, transport: v as 'stdio' | 'sse' | 'http' })}
-						options={[
-							{ value: 'stdio', label: t('mcp.transport.stdio') },
-							{ value: 'sse', label: t('mcp.transport.sse') },
-							{ value: 'http', label: t('mcp.transport.http') },
-						]}
-					/>
-				</label>
-			</div>
-			
+			{wizardActive ? <McpWizardStageBar stepIndex={wizardStep} /> : null}
+
+			{wizardActive ? (
+				<div className="ref-mcp-wizard-step-head">
+					<h4 className="ref-settings-agent-card-title">{t(`mcp.wizard.title.${wizardPhase}`)}</h4>
+					<p className="ref-settings-agent-card-desc">{t(`mcp.wizard.desc.${wizardPhase}`)}</p>
+				</div>
+			) : null}
+
+			{isStepVisible(0) ? (
+				<>
+					<div className="ref-mcp-edit-row">
+						<label className="ref-mcp-edit-field">
+							<span>{t('mcp.form.name')}</span>
+							<input
+								value={config.name}
+								onChange={(e) => onChange({ ...config, name: e.target.value })}
+								placeholder={t('mcp.form.namePlaceholder')}
+							/>
+						</label>
+					</div>
+					<div className="ref-mcp-edit-row">
+						<label className="ref-mcp-edit-field ref-mcp-edit-field--inline">
+							<span>{t('mcp.form.enabled')}</span>
+							<input
+								type="checkbox"
+								checked={config.enabled}
+								onChange={(e) => onChange({ ...config, enabled: e.target.checked })}
+							/>
+						</label>
+						<label className="ref-mcp-edit-field ref-mcp-edit-field--inline">
+							<span>{t('mcp.form.autoStart')}</span>
+							<input
+								type="checkbox"
+								checked={config.autoStart ?? true}
+								onChange={(e) => onChange({ ...config, autoStart: e.target.checked })}
+							/>
+						</label>
+					</div>
+				</>
+			) : null}
+
+			{isStepVisible(1) ? (
+				<div className="ref-mcp-edit-row">
+					<label className="ref-mcp-edit-field">
+						<span>{t('mcp.form.transport')}</span>
+						<VoidSelect
+							ariaLabel={t('mcp.form.transport')}
+							value={config.transport}
+							onChange={(v) => onChange({ ...config, transport: v as 'stdio' | 'sse' | 'http' })}
+							options={[
+								{ value: 'stdio', label: t('mcp.transport.stdio') },
+								{ value: 'sse', label: t('mcp.transport.sse') },
+								{ value: 'http', label: t('mcp.transport.http') },
+							]}
+						/>
+					</label>
+				</div>
+			) : null}
+
 			{config.transport === 'stdio' ? (
 				<>
+					{isStepVisible(2) ? (
+						<>
 					<div className="ref-mcp-edit-row">
 						<label className="ref-mcp-edit-field">
 							<span>{t('mcp.form.command')}</span>
@@ -422,6 +470,10 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 							) : null}
 						</div>
 					</div>
+						</>
+					) : null}
+
+					{isStepVisible(3) ? (
 					<div className="ref-mcp-edit-row">
 						<div className="ref-mcp-edit-expand">
 							<button
@@ -475,9 +527,11 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 							</div>
 						) : null}
 					</div>
+					) : null}
 				</>
 			) : (
 				<>
+					{isStepVisible(2) ? (
 					<div className="ref-mcp-edit-row">
 						<label className="ref-mcp-edit-field">
 							<span>{t('mcp.form.url')}</span>
@@ -492,6 +546,8 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 							/>
 						</label>
 					</div>
+					) : null}
+					{isStepVisible(3) ? (
 					<div className="ref-mcp-edit-row">
 						<div className="ref-mcp-edit-expand">
 							<button
@@ -544,9 +600,12 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 							</div>
 						) : null}
 					</div>
+					) : null}
 				</>
 			)}
 			
+			{isStepVisible(4) ? (
+				<>
 			<div className="ref-mcp-edit-row">
 				<label className="ref-mcp-edit-field">
 					<span>{t('mcp.form.timeout')}</span>
@@ -563,7 +622,47 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 					</span>
 				</label>
 			</div>
+				</>
+			) : null}
 			
+			{wizardActive ? (
+				<>
+					{wizardStep === wizardLastStep ? <McpWizardReview config={config} /> : null}
+					<div className="ref-mcp-edit-actions ref-mcp-wizard-actions">
+						<button type="button" className="ref-mcp-edit-cancel" onClick={onCancel} disabled={isSaving || isDeleting}>
+							{t('common.cancel')}
+						</button>
+						<button
+							type="button"
+							className="ref-mcp-edit-cancel"
+							onClick={goBack}
+							disabled={isSaving || wizardStep === 0}
+						>
+							{t('mcp.wizard.back')}
+						</button>
+						{wizardStep === wizardLastStep ? (
+							<button
+								type="button"
+								className="ref-mcp-edit-save ref-mcp-wizard-primary"
+								onClick={onSave}
+								disabled={isSaving || isDeleting}
+								aria-busy={isSaving}
+							>
+								{isSaving ? t('extensions.host.saving') : t('common.save')}
+							</button>
+						) : (
+							<button
+								type="button"
+								className="ref-mcp-edit-save ref-mcp-wizard-primary"
+								onClick={goNext}
+								disabled={!canGoNext}
+							>
+								{t('mcp.wizard.next')}
+							</button>
+						)}
+					</div>
+				</>
+			) : (
 			<div className="ref-mcp-edit-actions">
 				<button type="button" className="ref-mcp-edit-save" onClick={onSave} disabled={isSaving} aria-busy={isSaving}>
 					{isSaving ? t('extensions.host.saving') : t('common.save')}
@@ -584,6 +683,7 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 					</button>
 				) : null}
 			</div>
+			)}
 		</div>
 	);
 }
@@ -1373,6 +1473,7 @@ export function SettingsMcpPanel({
 							onCancel={requestCancelEdit}
 							onDelete={() => requestDeleteServer(editingConfig.id)}
 							isNew={!servers.some((s) => s.id === editingConfig.id)}
+							wizard={!servers.some((s) => s.id === editingConfig.id)}
 							isSaving={isSaving}
 							isDeleting={deletingId === editingConfig.id}
 						/>

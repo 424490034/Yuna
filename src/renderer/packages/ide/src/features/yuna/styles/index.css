@@ -32122,6 +32122,143 @@ select.ref-settings-native-select:focus {
   border-color: rgba(248, 113, 113, 0.4);
 }
 
+/* MCP 添加向导：阶段条 + 步骤说明 + 审查摘要（仅使用 --void-* 令牌） */
+.ref-mcp-wizard-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.ref-mcp-wizard-stages {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ref-mcp-wizard-stage {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-mcp-wizard-stage--current {
+  border-color: var(--void-accent);
+  color: var(--void-accent);
+  background: var(--void-accent-soft);
+}
+
+.ref-mcp-wizard-stage--completed {
+  border-color: color-mix(in srgb, var(--void-status-success) 45%, transparent);
+  color: var(--void-status-success);
+}
+
+.ref-mcp-wizard-stage--pending {
+  color: var(--void-fg-3);
+}
+
+.ref-mcp-wizard-stage-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: var(--void-font-size-xs);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.ref-mcp-wizard-stage-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-mcp-wizard-count {
+  flex-shrink: 0;
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-mcp-wizard-step-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-mcp-wizard-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 4px;
+}
+
+.ref-mcp-wizard-scope-value {
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-1);
+}
+
+.ref-mcp-wizard-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+.ref-mcp-wizard-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.ref-mcp-wizard-review-row {
+  margin-top: 0;
+}
+
+.ref-mcp-wizard-review-value {
+  margin: 0;
+  max-width: 70%;
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-0);
+  text-align: right;
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.ref-mcp-wizard-review-confirm {
+  margin: 4px 0 0;
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-2);
+}
+
+.ref-mcp-wizard-actions {
+  flex-wrap: wrap;
+}
+
+.ref-mcp-wizard-primary {
+  margin-left: auto;
+}
+
 .ref-settings-mcp-doc {
   margin-top: 16px;
   padding: 12px;
