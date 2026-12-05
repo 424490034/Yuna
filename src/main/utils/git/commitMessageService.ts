@@ -9,6 +9,7 @@
 import { generateText } from 'ai';
 import {
   buildCommitMessagePrompt,
+  formatCommitMessage,
   inferCommitTypeFromDiff,
   parseCommitMessageResponse,
 } from './conventionalCommitCore';
@@ -72,7 +73,7 @@ export async function generateCommitMessage(args: {
     if (parsed) {
       const normalized = normalizeParsedCommit(parsed);
       return {
-        message: formatParsed(normalized),
+        message: formatCommitMessage(normalized),
         source: 'llm',
         validation: buildValidation(normalized, args),
       };
@@ -104,17 +105,6 @@ function buildValidation(
     ...(args.changedFiles ? { changedFiles: args.changedFiles } : {}),
     ...(args.projectName ? { projectName: args.projectName } : {}),
   });
-}
-
-/** 类型化提交信息格式化（scope 缺省省略括号；解析结果的稳定出口） */
-function formatParsed(parsed: {
-  type: string;
-  scope?: string;
-  description: string;
-}): string {
-  return parsed.scope
-    ? `${parsed.type}(${parsed.scope}): ${parsed.description}`
-    : `${parsed.type}: ${parsed.description}`;
 }
 
 /** 启发式兜底：类型由 diff 形态推断 + 中性中文描述 */

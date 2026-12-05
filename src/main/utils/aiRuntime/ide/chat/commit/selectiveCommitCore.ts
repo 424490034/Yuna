@@ -16,6 +16,7 @@ import { validateDraftHunkSelection } from './selectiveHunkSelectionCore';
 import { readTreeEntry } from './selectiveBlobCore';
 import { readRepoIdentity, runGitText } from './selectiveRepoCore';
 import { isPiNativesError, loadPiNatives, openPiVcsRepo, type PiVcsOperation, type PiVcsRepo } from './piNativesVcs';
+import { shortCommitRef } from '../../../../git/commitCodePointCore';
 
 export { composeMessage };
 export type { CommitRequest };
@@ -31,9 +32,9 @@ export interface CommitOutcome { sha: string; subject: string; paths: string[]; 
 type WholeChange = Extract<SelectedChange, { kind: 'whole' }>;
 /** 待提交补丁 */
 interface PathPatch { path: string; patch: string; }
-/** 提交短 id 展示 */
+/** 提交短 id 展示（码点安全截断，空值返回占位文本） */
 function shortSha(sha: string | null): string {
-	return sha?.slice(0, 10) ?? '(no commits yet)';
+	return shortCommitRef(sha);
 }
 /** 拒绝进行中的 Git 操作 */
 function rejectOperation(operation: PiVcsOperation): void {
