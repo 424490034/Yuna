@@ -11,6 +11,7 @@ import { generateText } from 'ai';
 
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
+import { buildOneshotModelConfig } from '../../core/oneshotCacheRetentionCore';
 import { isRetryableOneshotError, runOneshotRetry } from '../../core/oneshotRetryCore';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import {
@@ -177,7 +178,8 @@ async function selectByLlm(
     const retried = await runOneshotRetry({
       run: () =>
         generateText({
-          model: createLanguageModel(config),
+          // info 记忆精选为一次性调用：支持的 provider 关闭写缓存，降低召回成本
+          model: createLanguageModel(buildOneshotModelConfig(config)),
           // info 系统提示：精确优先/禁止编造文件名/无相关返回空数组
           system:
             "You are selecting memory files that will be useful to an agent handling the user's current request.\n" +

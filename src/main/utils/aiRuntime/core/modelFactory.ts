@@ -314,6 +314,7 @@ export function createLanguageModel(
         // info Claude OAuth（Claude Code 形态）续发仍需携带 system/tools，避免服务端 400
         resendSystemAndTools: Boolean(oauthToken),
       });
+      // info 一次性记忆调用声明 cacheRetention none 时，本分支通过不注入 cache_control 体现，无需改写请求
       const anthropic = createAnthropic({
         apiKey,
         baseURL: resolvedBaseUrl,
@@ -467,6 +468,8 @@ export function createLanguageModel(
         baseUrl: resolvedBaseUrl,
         apiProtocol,
         sessionId: config.sessionAffinityId,
+        // info cacheRetention none 时 buildSessionAffinityHeaders 不下发会话亲和头（一次性调用关闭写缓存）
+        ...(config.cacheRetention ? { cacheRetention: config.cacheRetention } : {}),
       });
 
       aiLogger.info(
