@@ -21,6 +21,10 @@ import {
   dedupeContainedContextFiles,
   splitComparablePromptBlocks,
 } from './contextFiles';
+import {
+  renderMcpServerInstructionsBlock,
+  type McpServerInstructionEntry,
+} from './mcpServerInstructions';
 
 /** 上下文文件条目（与 prompt/contextFiles 的最小消费形状一致） */
 export interface AssemblyContextFile {
@@ -60,6 +64,8 @@ export interface SystemPromptAssemblyInput {
   dirContextEntries?: readonly string[];
   /** 上下文文件条目（AGENTS.md 等系统指令文件） */
   contextFiles?: readonly AssemblyContextFile[];
+  /** MCP server 自述指令条目（连接期采集，归稳定段末位） */
+  mcpServerInstructions?: readonly McpServerInstructionEntry[];
   /** 稳定段字节预算（缺省走 prompt 域总预算断路） */
   budgetBytes?: number;
 }
@@ -155,7 +161,13 @@ export function assembleSystemPromptBlocks(input: SystemPromptAssemblyInput): Sy
   const contextFilesBlock = renderContextFilesBlock(newContextFiles);
 
   // info 稳定段块序：上下文文件（新增指令源）→ 既有稳定块；预算断路统一裁剪
-  const stableBlocks = contextFilesBlock ? [contextFilesBlock, ...stableInput] : stableInput;
+  // info MCP server 自述指令归稳定段末位：server 重连/变更仅重建一次前缀，符合重建语义
+  const mcpInstructionsBlock = renderMcpServerInstructionsBlock(input.mcpServerInstructions ?? []);
+  const stableBlocks = [
+    ...(contextFilesBlock ? [contextFilesBlock] : []),
+    ...stableInput,
+    ...(mcpInstructionsBlock ? [mcpInstructionsBlock] : []),
+  ];
   const budgetedStable = enforceSystemPromptBudget([...stableBlocks], input.budgetBytes);
 
   // info 易变段：trim 过滤后预算断路（显式触发正文优先保留，超预算丢尾并插警告行）

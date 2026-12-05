@@ -127,3 +127,21 @@ describe('systemPromptAssembly 上下文文件承载（#4 运行时消费）', (
     expect(result.contextFilesBlock).toBeNull();
   });
 });
+
+describe('systemPromptAssembly MCP 自述指令段', () => {
+  it('指令条目进入稳定段并带横幅', () => {
+    const result = assembleSystemPromptBlocks(
+      baseInput({
+        mcpServerInstructions: [{ serverName: 'alpha', instructions: 'use carefully' }],
+      }),
+    );
+    expect(result.systemAppendStable).toContain('## MCP Server Instructions');
+    expect(result.systemAppendStable).toContain('### alpha');
+    expect(result.systemAppendStable).toContain('use carefully');
+  });
+
+  it('无指令条目不产出 MCP 段', () => {
+    const result = assembleSystemPromptBlocks(baseInput({ mcpServerInstructions: [] }));
+    expect(result.systemAppendStable ?? '').not.toContain('## MCP Server Instructions');
+  });
+});

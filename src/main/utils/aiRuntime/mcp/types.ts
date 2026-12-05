@@ -46,6 +46,8 @@ export interface McpServerConfig {
   timeout?: number;
   // info 是否为长时运行 server（启用进度重置超时 resetTimeoutOnProgress + 10 分钟最大总超时）
   longRunning?: boolean;
+  // info 是否向系统提示注入 server 自述 instructions（缺省 true，false 时关闭注入）
+  instructions?: boolean;
   // info 是否为内置 server（内置不可启停/删除/编辑）
   isBuiltin?: boolean;
   // info 内置 server 稳定标识（inMemory 传输路由用）

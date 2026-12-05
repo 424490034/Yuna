@@ -145,6 +145,8 @@ interface ManagedServer {
   prompts: McpPrompt[];
   lastError: string | null;
   version: string | null;
+  // info server 自述指令（initialize 返回；供系统稳定段注入）
+  instructions: string | null;
   // info 工具调用指标（成功/失败计数、最近/平均耗时、最近脱敏错误）
   toolMetrics: McpToolCallMetrics;
   // info 提示列表拉取失败后的负缓存截止时间（期内不再按需重拉）
@@ -646,6 +648,22 @@ class McpClientRuntimeClass {
     return result;
   }
 
+  /**
+   * 收集已连接 server 的自述指令（按名称排序，供提示词稳定段注入）。
+   * @returns serverName → instructions 映射；无可用条目返回空 Map
+   */
+  getServerInstructions(): Map<string, string> {
+    const entries: Array<[string, string]> = [];
+    for (const managed of this.servers.values()) {
+      if (managed.status !== 'connected') continue;
+      if (managed.config.instructions === false) continue;
+      if (!managed.instructions) continue;
+      entries.push([managed.config.name, managed.instructions]);
+    }
+    entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return new Map(entries);
+  }
+
   // info 注册 IDE 专属临时 server（内存注册不落库；id 强制 ide. 前缀；保存即视为已信任）
   registerEphemeralServer(config: McpServerConfig): void {
     if (!config.id.startsWith('ide.')) {
@@ -795,6 +813,7 @@ class McpClientRuntimeClass {
         prompts: [],
         lastError: null,
         version: null,
+        instructions: null,
         toolMetrics: createMcpToolCallMetrics(),
         stormState: createReconnectStormState(),
       };
@@ -956,6 +975,7 @@ class McpClientRuntimeClass {
     this.writeToolsCache(serverId, []);
     managed.resources = [];
     managed.prompts = [];
+    managed.instructions = null;
     managed.reconnectAttempts = 0;
     mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level: 'info', message: '已断开连接' });
   }
@@ -1421,6 +1441,15 @@ class McpClientRuntimeClass {
         managed.version = serverInfo?.version || null;
       } catch {
         managed.version = null;
+      }
+
+      // info 捕获 server 自述指令（无则保持 null；供系统稳定段注入）
+      try {
+        const rawInstructions = client.getInstructions();
+        managed.instructions =
+          typeof rawInstructions === 'string' && rawInstructions.trim() ? rawInstructions : null;
+      } catch {
+        managed.instructions = null;
       }
 
       // info 发现资源

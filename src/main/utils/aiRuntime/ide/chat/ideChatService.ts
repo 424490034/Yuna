@@ -1445,6 +1445,7 @@ import { isRoutingHintsEnabled, forgetFrozenSkillHints } from './skillHintStore'
 // info 技能相关性稳定排序（W3 溢出补发：截断尾部按用户文本相关性优先补发）
 import { sortSkillsByRelevance } from './skillRelevanceCore';
 import { assembleSystemPromptBlocks } from '../../prompt/systemPromptAssembly';
+import { collectMcpServerInstructions } from '../../prompt/mcpServerInstructions';
 import { parseWorkspaceAgentJson } from './workspaceAgentJsonCore';
 import {
   buildContextBudgetNotice,
@@ -7364,6 +7365,8 @@ async function buildTurnSystemAppend(
       // info 工作区文件增删会使其漂移，若留在 system 尾部会令整个 system 前缀缓存失效
       // info （DeepSeek/OpenAI 单一 system 串 provider 尤甚）；注入末条 user 后只影响本轮尾部字节
       dirContextEntries: workspaceFiles ? collectDirContextEntries(workspaceFiles) : [],
+      // info MCP server 自述指令（连接期采集；无连接 server 时零注入）
+      mcpServerInstructions: collectMcpServerInstructions(),
     });
     const stableBlocks = assembled.systemAppendStable ? [assembled.systemAppendStable] : [];
     const volatileBlocks = assembled.systemAppend ? [assembled.systemAppend] : [];
