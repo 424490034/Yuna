@@ -2775,12 +2775,25 @@ async function forkThreadFromMessage(
     );
   }
   const entries = await readSessionEntries(file);
+  // fork 基线：父会话累计花费作为旧花费，子会话本次从零计算
+  const forkUsageSettings = getPetSettingsStore().getSettings();
+  const parentUsage = aggregateThreadUsage(
+    readIdeUsageEvents(),
+    threadId,
+    0,
+    Date.now() + 1,
+    forkUsageSettings.pricing,
+    buildPeakContext(forkUsageSettings),
+  );
+  const forkBaseline =
+    parentUsage.total > 0 ? { own: parentUsage.total, subagents: 0 } : undefined;
   const planResult = planForkSession({
     source: { threadId, workspaceKey: ctx.meta.workspaceKey, title: source.title },
     entries,
     targetEntryId: targetMessageId,
     mintSessionId: () => `thread-${Date.now()}-${randomUUID().slice(0, 6)}`,
     now: () => Date.now(),
+    ...(forkBaseline ? { forkBaseline } : {}),
   });
   if (!planResult.ok) {
     return { ok: false, error: planResult.error };
