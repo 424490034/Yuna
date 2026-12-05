@@ -163,32 +163,103 @@ export function toMonacoHoverMarkdown(hover: Hover | null | undefined): string {
 	return hover?.contents ? markupToMarkdown(hover.contents as Parameters<typeof markupToMarkdown>[0]) : '';
 }
 
-/** LocationLink → 位置 DTO */
-function fromLocationLink(link: LocationLink): MonacoLocationDto | null {
-	if (!link.targetUri || !link.targetSelectionRange) {
-		return null;
-	}
-	return { uri: link.targetUri, range: toMonacoRange(link.targetSelectionRange as LspRange) };
+/** 位置去重键（目标 uri + 1 起始区间） */
+function locationKey(location: MonacoLocationDto): string {
+	const { range } = location;
+	return `${location.uri}\u0000${range.startLineNumber}:${range.startColumn}:${range.endLineNumber}:${range.endColumn}`;
 }
 
-/** 跳转/引用响应 → 位置 DTO 数组（兼容 Location / Location[] / LocationLink[]） */
+/** 稳定比较两个位置（uri → 起始行 → 起始列 → 结束行 → 结束列） */
+function compareLocations(a: MonacoLocationDto, b: MonacoLocationDto): number {
+	if (a.uri !== b.uri) {
+		return a.uri < b.uri ? -1 : 1;
+	}
+	if (a.range.startLineNumber !== b.range.startLineNumber) {
+		return a.range.startLineNumber - b.range.startLineNumber;
+	}
+	if (a.range.startColumn !== b.range.startColumn) {
+		return a.range.startColumn - b.range.startColumn;
+	}
+	if (a.range.endLineNumber !== b.range.endLineNumber) {
+		return a.range.endLineNumber - b.range.endLineNumber;
+	}
+	return a.range.endColumn - b.range.endColumn;
+}
+
+/** 条目是否为 LocationLink 形状（含 targetUri） */
+function isLocationLink(entry: Location | LocationLink): entry is LocationLink {
+	return typeof (entry as LocationLink).targetUri === 'string' && Boolean((entry as LocationLink).targetUri);
+}
+
+/** 协议区间 → Monaco 区间（缺端点/非数值时返回 null，避免脏数据抛错） */
+function toSafeMonacoRange(range: unknown): MonacoRange | null {
+	if (!range || typeof range !== 'object') {
+		return null;
+	}
+	const start = (range as { start?: { line?: unknown; character?: unknown } }).start;
+	const end = (range as { end?: { line?: unknown; character?: unknown } }).end;
+	if (
+		typeof start?.line !== 'number' ||
+		typeof start?.character !== 'number' ||
+		typeof end?.line !== 'number' ||
+		typeof end?.character !== 'number'
+	) {
+		return null;
+	}
+	return toMonacoRange(range as LspRange);
+}
+
+/** LocationLink → 位置 DTO（优先选区，回落 targetRange；缺字段返回 null） */
+function fromLocationLink(link: LocationLink): MonacoLocationDto | null {
+	const range = toSafeMonacoRange(link.targetSelectionRange ?? link.targetRange);
+	if (!link.targetUri || !range) {
+		return null;
+	}
+	return { uri: link.targetUri, range };
+}
+
+/**
+ * 跳转/引用响应 → 去重排序后的位置 DTO 数组（兼容 Location / Location[] / LocationLink[]）。
+ *
+ * info 多定义完全保留：按目标 uri + 区间去重后稳定排序，供编辑器列出全部候选；
+ * info 单定义仍为单元素数组，调用方据此直接跳转。
+ */
 export function toMonacoLocations(result: Location | Location[] | LocationLink[] | null | undefined): MonacoLocationDto[] {
 	if (!result) {
 		return [];
 	}
 	const list = Array.isArray(result) ? result : [result];
+	const seen = new Set<string>();
 	const out: MonacoLocationDto[] = [];
 	for (const entry of list) {
-		if ('targetUri' in entry) {
-			const mapped = fromLocationLink(entry);
-			if (mapped) {
-				out.push(mapped);
-			}
+		// info 协议越界/缺字段条目一律跳过，避免脏数据中断整个结果集
+		if (!entry || typeof entry !== 'object') {
 			continue;
 		}
-		out.push({ uri: entry.uri, range: toMonacoRange(entry.range as LspRange) });
+		let mapped: MonacoLocationDto | null = null;
+		if (isLocationLink(entry)) {
+			mapped = fromLocationLink(entry);
+		} else if (typeof entry.uri === 'string' && entry.uri) {
+			const range = toSafeMonacoRange(entry.range);
+			if (range) {
+				mapped = { uri: entry.uri, range };
+			}
+		}
+		if (!mapped) {
+			continue;
+		}
+		const key = locationKey(mapped);
+		if (seen.has(key)) {
+			continue;
+		}
+		seen.add(key);
+		out.push(mapped);
 	}
-	return out;
+	// info 稳定排序：相同键保留原顺序（sort 已稳定，索引兜底防实现差异）
+	return out
+		.map((location, index) => ({ location, index }))
+		.sort((a, b) => compareLocations(a.location, b.location) || a.index - b.index)
+		.map((entry) => entry.location);
 }
 
 /** LSP 严重级别 → 编辑器级别（Hint / Information 归 info） */

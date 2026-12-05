@@ -8,6 +8,8 @@ import type * as Monaco from 'monaco-editor';
 import { joinWorkspacePosixPath } from '../../utils/workspaceUri';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 import type { YunaShellAPI } from '../../types/yunaShell';
+import { normalizeDefinitionChoices, planDefinitionNavigation } from './lspDefinitionNavigation';
+import type { DefinitionChoice } from './lspDefinitionNavigation';
 
 /** 悬浮提示响应形状（workspaceRpc workspace:lsp:hover 实测） */
 type LspHoverResp = {
@@ -54,6 +56,8 @@ type LspBridgeOptions = {
   getFolders?: () => YunaFolder[];
   /** 跨文件导航回调（definition/import 跳转）：按相对路径 + 行号 + 归属 rootKey 打开目标文件 tab */
   onOpenLocation?: (relPath: string, line: number, rootKey?: string) => void;
+  /** 多定义候选选择回调（Monaco peek 选择器不可用时兜底） */
+  onChooseDefinition?: (choices: DefinitionChoice[]) => void;
 };
 
 /** 已注册的 Disposable（防重复注册） */
@@ -75,6 +79,7 @@ let bridgeCtx: {
   getWorkspaceRoot: () => string;
   getFolders?: () => YunaFolder[];
   onOpenLocation?: (relPath: string, line: number, rootKey?: string) => void;
+  onChooseDefinition?: (choices: DefinitionChoice[]) => void;
 } | null = null;
 
 /** 路径统一为 POSIX 分隔并去尾部斜杠 */
@@ -213,6 +218,7 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
     getWorkspaceRoot: opts.getWorkspaceRoot,
     getFolders: opts.getFolders,
     onOpenLocation: opts.onOpenLocation,
+    onChooseDefinition: opts.onChooseDefinition,
   };
 
   registered.push(
@@ -293,11 +299,10 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
 }
 
 /**
- * 为编辑器挂载 Ctrl+Click 定义 Peek（每次编辑器实例挂载后调用）。
- * 主流编辑器语义：Ctrl+Click 命中定义时不再绕过 provider 直跳，
- * 改为走 Monaco 内置定义流程（peek widget）——单定义直跳、多定义弹 peek 列表；
- * peek 内/直跳的跨文件打开由 registerEditorOpener 拦截转工作区 tab（跨根 onOpenLocation 保留）。
- * 仅当内置 peek 动作不可用或查询无命中时回落 onOpenLocation 直跳。
+ * 为编辑器挂载 Ctrl+Click 定义跳转（每次编辑器实例挂载后调用）。
+ * 单定义直接打开；多定义优先走 Monaco 内置 peek 选择器（现有 picker），
+ * peek 不可用时回落本桥的多定义选择弹窗，仍不可用才取首个直跳；
+ * 跨文件打开由 registerEditorOpener / onOpenLocation 拦截转工作区 tab。
  */
 export function attachCtrlClickJump(
   editor: Monaco.editor.IStandaloneCodeEditor,
@@ -324,26 +329,38 @@ export function attachCtrlClickJump(
     e.event.preventDefault();
     e.event.stopPropagation();
     void queryDefinitionLocations(model, position).then((hits) => {
+      const plan = planDefinitionNavigation(hits);
       // info 无命中回落内置流程：provider 可能命中其他来源（如扩展宿主），不拦截
-      if (hits.length === 0) {
+      if (plan.kind === 'none') {
         return;
       }
-      // info 检查与触发用同一 action（peek 语义自洽：可用性探测结果与实际执行保持一致）
-      const peekAvailable = editor.getAction('editor.action.peekDefinition');
-      if (peekAvailable) {
-        // info 内置 peek 流程：provider 已注册（本桥 + 扩展宿主）会返回数据；
-        // info 单定义直跳/多定义弹列表由 peek 语义接管，打开链路统一走 editorOpener
-        peekAvailable.run();
-        return;
-      }
-      // info peek 不可用（standalone 裁剪环境）：保留既有直通链路，多结果取首个
-      const first = hits[0];
       const ctx = bridgeCtx;
-      if (!first || !ctx?.onOpenLocation) {
+      if (plan.kind === 'list') {
+        // info 多定义：优先现有 peek 选择器（provider 已注册，结果完整列出）
+        const peekAvailable = editor.getAction('editor.action.peekDefinition');
+        if (peekAvailable) {
+          peekAvailable.run();
+          return;
+        }
+        // info peek 不可用（standalone 裁剪环境）：弹出候选选择，列出全部定义
+        if (ctx?.onChooseDefinition) {
+          const choices = normalizeDefinitionChoices(
+            hits.map((hit) => ({
+              rel: hit.rel,
+              line: Math.max(1, Math.floor(hit.location.range.startLineNumber)),
+              rootKey: hit.rootKey,
+            }))
+          );
+          ctx.onChooseDefinition(choices);
+          return;
+        }
+      }
+      // info 单定义直接打开；多定义无选择器时兜底取首个，落点为定义起始行
+      const hit = plan.kind === 'open' ? plan.hit : hits[0];
+      if (!hit || !ctx?.onOpenLocation) {
         return;
       }
-      // info 跳转落点为定义起始行；rootKey 携带归属（参考项目文件打开其所在根 tab）
-      ctx.onOpenLocation(first.rel, Math.max(1, first.location.range.startLineNumber), first.rootKey);
+      ctx.onOpenLocation(hit.rel, Math.max(1, Math.floor(hit.location.range.startLineNumber)), hit.rootKey);
     });
   });
 }

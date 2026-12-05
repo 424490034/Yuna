@@ -331,3 +331,95 @@ describe('provider 让位与降级', () => {
 		await expect(provide(fakeModel('python'))).resolves.toBeNull();
 	});
 });
+
+describe('definition provider', () => {
+	afterEach(() => {
+		disposeLspProviders();
+	});
+
+	/** 取定义 provider 的查询函数 */
+	function definitionProvide(harness: ReturnType<typeof createHarness>) {
+		const provider = providerOf(harness.languages.registerDefinitionProvider);
+		return provider.provideDefinition as unknown as (
+			m: Monaco.editor.ITextModel,
+			p: Monaco.Position
+		) => Promise<Array<{ uri: { toString(): string }; range: { startLineNumber: number } }> | null>;
+	}
+
+	it('单定义返回单元素数组（编辑器据此直接跳转）', async () => {
+		const harness = createHarness();
+		harness.invoke.mockResolvedValue({
+			ok: true,
+			locations: [
+				{ uri: 'file:///d%3A/ws/a.py', range: { startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 3 } },
+			],
+		});
+		ensureLspProviders(buildOptions(harness));
+		const result = await definitionProvide(harness)(
+			fakeModel('python'),
+			{ lineNumber: 1, column: 1 } as Monaco.Position
+		);
+		expect(result).toHaveLength(1);
+		expect(result?.[0]?.range.startLineNumber).toBe(2);
+	});
+
+	it('多定义完整返回全部位置（不截断为首个）', async () => {
+		const harness = createHarness();
+		harness.invoke.mockResolvedValue({
+			ok: true,
+			locations: [
+				{ uri: 'file:///d%3A/ws/a.py', range: { startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 3 } },
+				{ uri: 'file:///d%3A/ws/b.py', range: { startLineNumber: 5, startColumn: 4, endLineNumber: 5, endColumn: 6 } },
+			],
+		});
+		ensureLspProviders(buildOptions(harness));
+		const result = await definitionProvide(harness)(
+			fakeModel('python'),
+			{ lineNumber: 1, column: 1 } as Monaco.Position
+		);
+		expect(result).toHaveLength(2);
+		expect(harness.invoke).toHaveBeenCalledWith(
+			'workspace:lsp:generic',
+			expect.objectContaining({ op: 'definition' })
+		);
+	});
+
+	it('空结果返回 null', async () => {
+		const harness = createHarness();
+		harness.invoke.mockResolvedValue({ ok: true, locations: [] });
+		ensureLspProviders(buildOptions(harness));
+		await expect(
+			definitionProvide(harness)(fakeModel('python'), { lineNumber: 1, column: 1 } as Monaco.Position)
+		).resolves.toBeNull();
+	});
+
+	it('同一位置旧定义响应晚到时不覆盖新结果（取消无副作用）', async () => {
+		const harness = createHarness();
+		const first = deferred<unknown>();
+		const second = deferred<unknown>();
+		harness.invoke.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		ensureLspProviders(buildOptions(harness));
+		const provide = definitionProvide(harness);
+		const position = { lineNumber: 1, column: 3 } as Monaco.Position;
+		const earlier = provide(fakeModel('python'), position);
+		const later = provide(fakeModel('python'), position);
+
+		second.resolve({
+			ok: true,
+			locations: [
+				{ uri: 'file:///d%3A/ws/new.py', range: { startLineNumber: 7, startColumn: 1, endLineNumber: 7, endColumn: 2 } },
+			],
+		});
+		const newer = await later;
+		expect(newer).toHaveLength(1);
+		expect(newer?.[0]?.range.startLineNumber).toBe(7);
+
+		first.resolve({
+			ok: true,
+			locations: [
+				{ uri: 'file:///d%3A/ws/old.py', range: { startLineNumber: 3, startColumn: 1, endLineNumber: 3, endColumn: 2 } },
+			],
+		});
+		await expect(earlier).resolves.toBeNull();
+	});
+});
