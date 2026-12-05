@@ -15,6 +15,8 @@ import {
 } from './settingsPanelHosts';
 import { EcosystemPanelHost, MarketPanelHost } from './settingsAggregateHosts';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
+import { SettingsGlobalSearch } from './SettingsGlobalSearch';
+import type { SettingsSearchTarget } from './settingsGlobalSearch';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
@@ -354,6 +356,8 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 	);
 	const [sidebarWidth, setSidebarWidth] = useState(() => readSettingsSidebarWidth());
 	const [navPending, startNavTransition] = useTransition();
+	// info 搜索选中后的分区高亮标记（取值 nav:tab，短暂展示后清除）
+	const [searchHighlight, setSearchHighlight] = useState<string | null>(null);
 
 	// info useTransition 返回的 start 每次渲染都会重建，不能作为 effect 依赖：
 	// info 否则 effect 每次渲染都会重放「外部导航请求」并把用户点击切回的页面覆盖回去（死循环 + 导航失效）
@@ -422,6 +426,25 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 		});
 	}, []);
 
+	/** 搜索结果跳转：切换一级导航并落到目标分区，同时标记分区高亮 */
+	const handleSearchNavigate = useCallback((target: SettingsSearchTarget) => {
+		startNavTransitionRef.current(() => {
+			setNav(target.nav);
+			setInitialTab(target.tab);
+			setEcosystemTab(target.nav === 'ecosystem' && target.tab === 'sources' ? 'sources' : null);
+		});
+		setSearchHighlight(`${target.nav}:${target.tab ?? ''}`);
+	}, []);
+
+	// info 搜索定位高亮短暂展示后自动清除，避免长期占据视觉
+	useEffect(() => {
+		if (!searchHighlight) {
+			return;
+		}
+		const timer = window.setTimeout(() => setSearchHighlight(null), 1800);
+		return () => window.clearTimeout(timer);
+	}, [searchHighlight]);
+
 	// info 设置页作为弹层栈底层：无弹层时 Esc 关闭设置页，有弹层时先关弹层
 	// info base 注册保证子弹层 effect 先执行时也排在设置页之上
 	useSettingsOverlayEscape(true, onClose, { base: true });
@@ -452,6 +475,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 							<span className="ref-settings-back-btn-label">{t('common.back')}</span>
 						</button>
 					</div>
+					<SettingsGlobalSearch onNavigate={handleSearchNavigate} />
 					<nav className="ref-settings-nav" aria-label={t('settings.navAria')}>
 						{navItems.map((item) => (
 							<button
@@ -485,7 +509,10 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 				<div className="ref-settings-main">
 					<div className="ref-settings-main-inner">
 						{/* info key 含初始 tab：同导航不同 tab 的深链请求触发重挂载，落地到目标 tab */}
-						<div key={`${nav}:${initialTab ?? ''}`} className="ref-settings-nav-swap">
+						<div
+							key={`${nav}:${initialTab ?? ''}`}
+							className={`ref-settings-nav-swap${searchHighlight ? ' is-search-highlight' : ''}`}
+						>
 							<div className="ref-settings-main-head">
 								{/* info 市场页自带标题，壳层不再渲染避免重复 */}
 								{hasSettingsNavOwnTitle(nav) ? null : (
