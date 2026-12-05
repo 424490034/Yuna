@@ -401,8 +401,12 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
-// info 会话文件删除后失效 entries 缓存，防删除后旧条目复活
-import { invalidateSessionEntriesCache } from '../../../aiRuntime/ide/session/sessionJsonlCore';
+// info 会话文件删除后失效 entries 缓存，防删除后旧条目复活；header 轻读供可选字段透传
+import {
+  invalidateSessionEntriesCache,
+  readSessionHeader,
+  type SessionSpend,
+} from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info fork 新会话语义：按分支锚点复制为独立会话，写失败回退且不破坏来源会话
 import { createForkSession, planForkSession } from '../../../aiRuntime/ide/session/forkSessionCore';
 // info 历史消息游标分页（文件流式分页 + 非法游标显式报错）
@@ -1737,6 +1741,28 @@ export function sessionStoreContext(
     root,
     meta: { workspaceKey: thread.workspaceRoot ?? 'untitled', title: thread.title, createdAt: thread.createdAt },
   };
+}
+
+/**
+ * 读取会话 header 的 fork 花费基线（仅透传可选字段，不改动任何统计口径）。
+ * 非 fork/旧会话 header 缺省该字段时返回 undefined。
+ *
+ * @param threadId 线程 id
+ * @returns fork 基线（own/subagents/aiuNano）；无会话文件或无基线时为 undefined
+ */
+async function readThreadForkBaseline(threadId: string): Promise<SessionSpend | undefined> {
+  try {
+    const ctx = sessionStoreContext(threadId);
+    if (!ctx) {
+      return undefined;
+    }
+    const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+    const header = await readSessionHeader(file);
+    return header?.forkBaseline;
+  } catch {
+    // info header 读取失败不影响费用统计主链路：按无基线处理
+    return undefined;
+  }
 }
 
 /**
@@ -12718,7 +12744,9 @@ async function dispatchChatRpcAction(
       const summary = aggregateThreadUsage(events, threadId, fromMs, toMs, pricing, ctx);
       // info 本轮费用：最近一轮主轮/失败轮（不含预热与子代理），供费用浮框「本轮」行展示
       const lastTurn = aggregateLastTurnUsage(events, threadId, fromMs, toMs, pricing, ctx);
-      return { ok: true, summary, lastTurn };
+      // info fork 基线：从会话 header 原样透传（旧会话/非 fork 缺省），统计口径保持不变
+      const forkBaseline = await readThreadForkBaseline(threadId);
+      return { ok: true, summary, lastTurn, ...(forkBaseline ? { forkBaseline } : {}) };
     }
     // info 范围用量（小时 rollup + 脏小时回扫；面板区间指标数据源）
     case 'usageStats:range': {

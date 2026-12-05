@@ -4950,6 +4950,8 @@ export const messagesEn: Record<string, string> = {
   	'Linked to Settings → “Execution & safety” (same three shell modes). Fine-grained allow/deny is under “Tool permission rules” on that page.',
   'agent.mistakeLimit.title': 'Repeated tool failures',
   'cost.pill.prefix': 'Cost',
+  'cost.pill.currentLabel': 'Current cost',
+  'cost.pill.forkBaselineLabel': 'Cost before fork',
   'cost.sessionPill.title': 'Session total cost (pricing configured in Settings > Preferences > Pet)',
   'cost.turn.label': 'Turn',
   'cost.bucket.cacheRead': 'Cache read',

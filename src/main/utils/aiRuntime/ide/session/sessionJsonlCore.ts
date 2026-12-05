@@ -264,6 +264,32 @@ export function parseHeaderLine(line: string): ParsedSessionHeader {
   return header;
 }
 
+// info 只读首行 header 的字节上限（title 定宽 256 字节 + 其余字段，8KB 足够）
+const SESSION_HEADER_READ_BYTES = 8192;
+
+/**
+ * 读取会话文件 header（只读首行前 8KB，避免全量读盘；文件缺失/读失败返回 undefined）。
+ * 供轻量透传 header 可选字段（如 fork 花费基线）的读路径使用。
+ *
+ * @param file 会话文件路径
+ * @returns 解析后的 header；文件不可读时为 undefined
+ */
+export async function readSessionHeader(file: string): Promise<ParsedSessionHeader | undefined> {
+  try {
+    const handle = await fs.open(file, 'r');
+    try {
+      const buffer = Buffer.alloc(SESSION_HEADER_READ_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      const line = buffer.subarray(0, bytesRead).toString('utf-8').split('\n')[0] ?? '';
+      return parseHeaderLineSafe(line);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 // info 落库前前置处理（失败降级为原样写入，不中断整批落盘）
 function prepareEntriesForWrite(file: string, entries: readonly object[]): readonly object[] {
   try {
