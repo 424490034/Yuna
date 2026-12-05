@@ -21,6 +21,10 @@ export interface McpMarketPackage {
 	iconUrl?: string;
 	/** 兼容后端 icon 字段 */
 	icon?: string;
+	/** 来源类型（宿主下发时优先使用；缺省按 npmLink 识别） */
+	source?: string;
+	/** 来源分类（宿主下发时优先使用） */
+	sourceKind?: string;
 }
 
 /** 安装失败反馈（保留重试所需的包信息） */

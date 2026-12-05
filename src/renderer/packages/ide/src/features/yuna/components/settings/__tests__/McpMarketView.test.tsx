@@ -246,6 +246,58 @@ describe('McpMarketView', () => {
 		expect(await screen.findByText('当前筛选下还没有已安装的 MCP server。')).toBeInTheDocument();
 	});
 
+	it('按真实 npmLink 展示 npm 来源徽标', async () => {
+		const shell = createShell((channel) =>
+			channel === 'mcp:marketSearch'
+				? Promise.resolve({ ok: true, packages: [PACKAGE_ITEM] })
+				: Promise.resolve({ ok: true }),
+		);
+		renderView(shell, 'demo', jest.fn());
+
+		const badge = await screen.findByLabelText('来源：npm registry', undefined, { timeout: 3000 });
+		expect(badge).toHaveClass('ref-market-badge--source');
+	});
+
+	it('市场条目缺少来源字段时不展示来源徽标', async () => {
+		const bareItem = { ...PACKAGE_ITEM, npmLink: '' };
+		const shell = createShell((channel) =>
+			channel === 'mcp:marketSearch'
+				? Promise.resolve({ ok: true, packages: [bareItem] })
+				: Promise.resolve({ ok: true }),
+		);
+		renderView(shell, 'demo', jest.fn());
+
+		await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
+		expect(document.querySelector('.ref-market-badge--source')).toBeNull();
+	});
+
+	it('未知来源不展示来源徽标', async () => {
+		const unknownItem = { ...PACKAGE_ITEM, npmLink: '', source: 'mystery' };
+		const shell = createShell((channel) =>
+			channel === 'mcp:marketSearch'
+				? Promise.resolve({ ok: true, packages: [unknownItem] })
+				: Promise.resolve({ ok: true }),
+		);
+		renderView(shell, 'demo', jest.fn());
+
+		await screen.findByRole('button', { name: '安装' }, { timeout: 3000 });
+		expect(document.querySelector('.ref-market-badge--source')).toBeNull();
+	});
+
+	it('显式来源字段优先于 npmLink 展示', async () => {
+		const gitItem = { ...PACKAGE_ITEM, npmLink: '', source: 'git' };
+		const shell = createShell((channel) =>
+			channel === 'mcp:marketSearch'
+				? Promise.resolve({ ok: true, packages: [gitItem] })
+				: Promise.resolve({ ok: true }),
+		);
+		renderView(shell, 'demo', jest.fn());
+
+		expect(
+			await screen.findByLabelText('来源：Git 仓库', undefined, { timeout: 3000 }),
+		).toBeInTheDocument();
+	});
+
 	it('安装中展示下载/注册阶段与禁用按钮，成功后展示完成阶段与后台连接提示', async () => {
 		const { invoke, resolve } = createDeferredInvoke();
 		renderView(createShell(invoke), 'demo', jest.fn());

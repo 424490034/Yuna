@@ -38372,6 +38372,22 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-status-danger-text);
 }
 
+/* 来源徽标：图标 + 文本，位于独立徽标行，窄卡不挤压标题 */
+.ref-market-badge--source {
+  gap: 4px;
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+}
+
+/* 来源徽标图标：与文字基线对齐 */
+.ref-market-badge-source-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--void-font-size-sm);
+  line-height: 1;
+}
+
 /* 卡片描述（12px/弱化色，两行截断） */
 .ref-market-card-desc {
   margin: 0;

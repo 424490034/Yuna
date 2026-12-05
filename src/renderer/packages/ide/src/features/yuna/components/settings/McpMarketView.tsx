@@ -4,13 +4,15 @@
  * 安装链：shell.invoke(mcp:marketInstall) → 宿主 /mcp/add-server（stdio npx 直装，落宿主全局库）
  * 展示层：通用网格卡 + 按真实原因分层的空态 + 安装阶段/回滚反馈
  */
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useI18n } from '../../i18n';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './market/MarketGridCard';
 import type { MarketChipOption } from './market/MarketGridCard';
 import { MarketFeaturedSection } from './market/MarketFeaturedSection';
 import { McpMarketInstallConfirm } from './market/McpMarketInstallConfirm';
 import { McpMarketInstallProgress } from './market/McpMarketInstallProgress';
+import { createMarketSourceBadge } from './market/marketSourceBadge';
+import type { McpMarketPackage } from './market/mcpMarketTypes';
 import { useMcpMarket } from './market/useMcpMarket';
 
 type Props = {
@@ -63,6 +65,12 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 		[t],
 	);
 
+	// info 来源徽标：按条目真实来源字段解析，缺省/未知返回 null 由卡片隐藏
+	const resolveSourceBadge = useCallback(
+		(pkg: McpMarketPackage) => createMarketSourceBadge(pkg, t),
+		[t],
+	);
+
 	// info 空态文案：每个真实原因独立文案，避免通用空文案
 	const emptyText = useMemo(() => {
 		switch (emptyReason) {
@@ -108,6 +116,7 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 										description={pkg.description}
 										avatarText={pkg.name}
 										iconUrl={pkg.iconUrl || pkg.icon}
+										sourceBadge={resolveSourceBadge(pkg)}
 										badges={pkg.version ? [pkg.fullName, `v${pkg.version}`] : [pkg.fullName]}
 										action={
 											<button
