@@ -133,7 +133,17 @@ function validateStreamRules(value: unknown): void {
     throw new Error('agent.streamRules.rules 必须为数组');
   }
   if (value.allowRules !== undefined && !Array.isArray(value.allowRules)) {
-    throw new Error('agent.streamRules.allowRules 必须为数组');
+    throw new Error('agent.streamRules.allowRules 必须是数组');
+  }
+  if (value.builtinRules !== undefined && typeof value.builtinRules !== 'boolean') {
+    throw new Error('agent.streamRules.builtinRules 必须为布尔值');
+  }
+  if (
+    value.disabledRules !== undefined &&
+    (!Array.isArray(value.disabledRules) ||
+      value.disabledRules.some((item) => typeof item !== 'string'))
+  ) {
+    throw new Error('agent.streamRules.disabledRules 必须是字符串数组');
   }
   if (Array.isArray(value.rules)) {
     for (const rule of value.rules) {
@@ -153,10 +163,19 @@ function normalizeStreamRules(value: unknown): unknown {
   const allowRules = Array.isArray(value.allowRules)
     ? value.allowRules.filter((item): item is string => typeof item === 'string')
     : undefined;
+  // info 内置规则开关与禁用名单：保留设置，缺失时按默认（启用）由消费侧处理
+  const disabledRules = Array.isArray(value.disabledRules)
+    ? value.disabledRules
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    : undefined;
   return {
     enabled: value.enabled === true,
     rules,
     ...(allowRules ? { allowRules } : {}),
+    ...(typeof value.builtinRules === 'boolean' ? { builtinRules: value.builtinRules } : {}),
+    ...(disabledRules ? { disabledRules } : {}),
     ...(typeof value.holdbackChars === 'number'
       ? { holdbackChars: Math.max(0, Math.floor(value.holdbackChars)) }
       : {}),

@@ -171,6 +171,17 @@ describe('defaultSettingsCatalogCore', () => {
     expect(setting?.definition.normalize?.({ rules: [{ name: '', pattern: 'X' }] })).toMatchObject({
       rules: [],
     });
+    // info 内置规则开关/禁用名单需能写入设置（消费侧据此合并/剔除）
+    expect(() => setting?.definition.validate?.({ builtinRules: 'no' })).toThrow();
+    expect(() => setting?.definition.validate?.({ disabledRules: 'x' })).toThrow();
+    expect(() => setting?.definition.validate?.({ disabledRules: [1] })).toThrow();
+    expect(
+      setting?.definition.normalize?.({
+        enabled: true,
+        builtinRules: false,
+        disabledRules: [' ts-no-any ', '', 'ts-bare-catch'],
+      }),
+    ).toMatchObject({ builtinRules: false, disabledRules: ['ts-no-any', 'ts-bare-catch'] });
   });
 
   it('等待窗口设置默认 0 且非法值归一为 0', () => {
