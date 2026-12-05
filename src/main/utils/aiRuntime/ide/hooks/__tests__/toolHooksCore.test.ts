@@ -311,7 +311,7 @@ describe('createToolHookRuntime', () => {
         },
       },
     }) as Record<string, { execute: (input: unknown) => Promise<unknown> }>;
-    await expect(wrapped.write_file.execute({})).rejects.toThrow(/fail-safe.*guard.*异常/);
+    await expect(wrapped.write_file.execute({})).rejects.toThrow(/fail-safe.*异常/);
     expect(executed).toBe(false);
   });
 

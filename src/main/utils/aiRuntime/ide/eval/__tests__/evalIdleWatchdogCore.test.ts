@@ -173,12 +173,12 @@ describe('runCellWithIdleWatchdog', () => {
     });
 
     await jest.advanceTimersByTimeAsync(80);
-    heartbeat?.();
+    (heartbeat as (() => void) | null)?.();
     await jest.advanceTimersByTimeAsync(80);
-    heartbeat?.();
+    (heartbeat as (() => void) | null)?.();
     await jest.advanceTimersByTimeAsync(80);
 
-    finish?.(okResult('heartbeat-cell'));
+    (finish as ((result: EvalCellResult) => void) | null)?.(okResult('heartbeat-cell'));
     await expect(running).resolves.toMatchObject({ status: 'ok' });
   });
 
@@ -243,3 +243,4 @@ describe('buildIdleTimeoutResult', () => {
     expect(result.error?.text).toContain('1000');
   });
 });
+

@@ -18,7 +18,6 @@ import {
 import type { ToolDiagnostic } from '../../../../../../../../shared/ide/toolDiagnostics';
 import type { ToolReadDetails } from '../../../../../../../../shared/ide/toolRenderDetails';
 import type { WebSearchDetails } from '../../utils/webSearchDetails';
-import { useI18n } from '../../i18n/I18nContext';
 import { buildReadNoteLines } from '../../utils/readResultNotes';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { defaultT, useI18nOptional } from '../../i18n';
@@ -163,8 +162,6 @@ export function AgentResultCard({
 		[kind, enableReadContentSplit, readSourcePath, readContentType, lines, imageWidth, imageHeight],
 	);
 
-	/** 国际化文案 */
-	const { t } = useI18n();
 	/** read 警告行：仅 read 结果且 details 真实存在时产出 */
 	const readNotes = useMemo(
 		() => (kind === 'read' ? buildReadNoteLines(readDetails, t) : []),
@@ -608,3 +605,4 @@ function IconChevron({ up }: { up: boolean }) {
 		</svg>
 	);
 }
+
