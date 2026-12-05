@@ -1,19 +1,22 @@
 // worker staging 纯逻辑测试：参数、帧、断点与证据渲染
+import { EXPECTED_ENGINE_VERSION } from '../../src/main/utils/ai/tools/ide/engineVersion.generated';
 import {
   classifyFirstBreakpoint,
   collectHandshake,
+  expectedLeafAddonFileName,
   firstErrorLine,
   parseVerifyArgs,
   parseWorkerFrames,
   renderEvidence,
+  validateLeafAddonMain,
   type VerificationReport,
 } from '../lib/worker-staging-core';
 
 describe('worker-staging-core', () => {
   describe('parseVerifyArgs', () => {
-    it('使用默认版本矩阵', () => {
+    it('使用派生默认版本矩阵', () => {
       const options = parseVerifyArgs([]);
-      expect(options.targetVersion).toBe('19.2.1');
+      expect(options.targetVersion).toBe(EXPECTED_ENGINE_VERSION);
       expect(options.probeVersion).toBeNull();
       expect(options.fallbackVersion).toBe('18.20.2');
     });
@@ -21,7 +24,7 @@ describe('worker-staging-core', () => {
     it('支持覆盖版本与路径类参数', () => {
       const options = parseVerifyArgs([
         '--version',
-        '19.2.1',
+        '19.4.0',
         '--probe',
         '19.2.0',
         '--fallback',
@@ -58,14 +61,14 @@ describe('worker-staging-core', () => {
       const frames = parseWorkerFrames(
         [
           'noise',
-          '{"type":"ready","ideToolVersion":"19.2.1","tools":["read","edit"]}',
+          '{"type":"ready","ideToolVersion":"19.4.0","tools":["read","edit"]}',
           '{"type":"ok","id":1,"result":{"pong":true}}',
         ].join('\n'),
       );
       expect(frames).toHaveLength(2);
       const handshake = collectHandshake(frames);
       expect(handshake).toEqual({
-        version: '19.2.1',
+        version: '19.4.0',
         tools: ['read', 'edit'],
         pingOk: true,
       });
@@ -74,9 +77,81 @@ describe('worker-staging-core', () => {
     it('ready 缺失或 ping 未返回时给出明确状态', () => {
       expect(collectHandshake(parseWorkerFrames('{"type":"ok","id":1}'))).toBeNull();
       const handshake = collectHandshake(
-        parseWorkerFrames('{"type":"ready","ideToolVersion":"19.2.1","tools":[]}'),
+        parseWorkerFrames('{"type":"ready","ideToolVersion":"19.4.0","tools":[]}'),
       );
       expect(handshake?.pingOk).toBe(false);
+    });
+  });
+
+  describe('validateLeafAddonMain', () => {
+    it('生成约定的单一 addon 主文件名', () => {
+      expect(expectedLeafAddonFileName('win32-x64')).toBe('pi_natives.win32-x64.node');
+    });
+
+    it('19.4.0 允许单 addon、-baseline 与 -modern 三种主文件', () => {
+      const single = validateLeafAddonMain({
+        platform: 'win32-x64',
+        main: './pi_natives.win32-x64.node',
+        version: '19.4.0',
+      });
+      expect(single).toMatchObject({ ok: true, actual: 'pi_natives.win32-x64.node' });
+      expect(
+        validateLeafAddonMain({
+          platform: 'win32-x64',
+          main: './pi_natives.win32-x64-baseline.node',
+          version: '19.4.0',
+        }).ok,
+      ).toBe(true);
+      expect(
+        validateLeafAddonMain({
+          platform: 'win32-x64',
+          main: './pi_natives.win32-x64-modern.node',
+          version: '19.4.0',
+        }).ok,
+      ).toBe(true);
+    });
+
+    it('19.4.1 起只允许单一 addon，拒绝 -baseline 与 -modern', () => {
+      expect(
+        validateLeafAddonMain({
+          platform: 'win32-x64',
+          main: './pi_natives.win32-x64.node',
+          version: '19.4.1',
+        }).ok,
+      ).toBe(true);
+      const baseline = validateLeafAddonMain({
+        platform: 'win32-x64',
+        main: './pi_natives.win32-x64-baseline.node',
+        version: '19.4.1',
+      });
+      expect(baseline.ok).toBe(false);
+      expect(baseline.message).toContain('旧变体残留');
+      expect(baseline.message).toContain('单一 addon');
+      const modern = validateLeafAddonMain({
+        platform: 'linux-x64',
+        main: 'pi_natives.linux-x64-modern.node',
+        version: '19.4.1',
+      });
+      expect(modern.ok).toBe(false);
+      expect(modern.message).toContain('旧变体残留');
+    });
+
+    it('未知或不符合约定的主文件名一律拒绝', () => {
+      const missing = validateLeafAddonMain({ platform: 'win32-arm64', main: '', version: '19.4.0' });
+      expect(missing.ok).toBe(false);
+      expect(missing.message).toContain('双变体命名约定');
+      const unknown = validateLeafAddonMain({
+        platform: 'win32-x64',
+        main: './pi_natives.win32-x64-sse42.node',
+        version: '19.4.0',
+      });
+      expect(unknown.ok).toBe(false);
+      const wrongAtSingle = validateLeafAddonMain({
+        platform: 'win32-arm64',
+        main: './pi_natives.win32-x64.node',
+        version: '19.4.1',
+      });
+      expect(wrongAtSingle.ok).toBe(false);
     });
   });
 
@@ -107,9 +182,9 @@ describe('worker-staging-core', () => {
         generatedAt: '2026-11-22T00:00:00.000Z',
         platform: 'win32-x64',
         bunVersion: '1.4.5',
-        targetVersion: '19.2.1',
+        targetVersion: '19.4.0',
         stages: [{ name: 'build', status: 'pass', detail: 'ide-tool-worker.js' }],
-        handshake: { version: '19.2.1', tools: ['read'], pingOk: true },
+        handshake: { version: '19.4.0', tools: ['read'], pingOk: true },
         native: { packages: ['pi-natives', 'pi-natives-win32-x64'], hash: 'ABCD', diffCount: 1 },
         fallback: { version: '18.20.2', handshakeVersion: '18.20.2', pingOk: true },
         probe: {

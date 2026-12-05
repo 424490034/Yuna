@@ -109,23 +109,76 @@ export interface LspMergedPullResult {
 	failed: string[];
 }
 
+/** 诊断代码文本（兼容数字、字符串与结构化 code） */
+function diagnosticCodeText(code: Diagnostic['code']): string {
+	return typeof code === 'object' ? JSON.stringify(code) : String(code ?? '');
+}
+
 /** 诊断去重键（范围 + 级别 + 代码 + 来源 + 文本） */
 export function diagnosticKey(diagnostic: Diagnostic): string {
 	const { start, end } = diagnostic.range;
-	const code = typeof diagnostic.code === 'object' ? JSON.stringify(diagnostic.code) : String(diagnostic.code ?? '');
 	return [
 		start.line,
 		start.character,
 		end.line,
 		end.character,
 		diagnostic.severity ?? '',
-		code,
+		diagnosticCodeText(diagnostic.code),
 		diagnostic.source ?? '',
 		diagnostic.message,
 	].join('|');
 }
 
-/** 合并多来源诊断并按根因去重（保持各来源原始顺序） */
+/** 严重度排序权重（缺省级别排最后） */
+function severityWeight(diagnostic: Diagnostic): number {
+	return diagnostic.severity ?? 5;
+}
+
+/**
+ * 诊断稳定排序比较器：严重度 → 起始行列 → 结束行列 → 来源 → 代码。
+ * 键相同的诊断保持原有相对顺序（稳定序）。
+ * @param left 左诊断
+ * @param right 右诊断
+ * @returns 排序符号
+ */
+export function compareDiagnostics(left: Diagnostic, right: Diagnostic): number {
+	const severity = severityWeight(left) - severityWeight(right);
+	if (severity !== 0) {
+		return severity;
+	}
+	const startLine = left.range.start.line - right.range.start.line;
+	if (startLine !== 0) {
+		return startLine;
+	}
+	const startCharacter = left.range.start.character - right.range.start.character;
+	if (startCharacter !== 0) {
+		return startCharacter;
+	}
+	const endLine = left.range.end.line - right.range.end.line;
+	if (endLine !== 0) {
+		return endLine;
+	}
+	const endCharacter = left.range.end.character - right.range.end.character;
+	if (endCharacter !== 0) {
+		return endCharacter;
+	}
+	const source = (left.source ?? '').localeCompare(right.source ?? '');
+	if (source !== 0) {
+		return source;
+	}
+	return diagnosticCodeText(left.code).localeCompare(diagnosticCodeText(right.code));
+}
+
+/**
+ * 按严重度与范围稳定排序诊断（错误优先、位置靠前优先）。
+ * @param diagnostics 诊断列表
+ * @returns 排序后的新数组
+ */
+export function sortDiagnostics(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+	return [...diagnostics].sort(compareDiagnostics);
+}
+
+/** 合并多来源诊断并按根因去重，随后按严重度稳定排序 */
 export function mergeDiagnosticSources(sources: readonly LspDiagnosticSource[]): Diagnostic[] {
 	const seen = new Set<string>();
 	const merged: Diagnostic[] = [];
@@ -139,7 +192,7 @@ export function mergeDiagnosticSources(sources: readonly LspDiagnosticSource[]):
 			merged.push(diagnostic);
 		}
 	}
-	return merged;
+	return sortDiagnostics(merged);
 }
 
 /** 解析服务器返回的 DocumentDiagnosticReport */

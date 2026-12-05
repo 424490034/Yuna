@@ -30,9 +30,11 @@ import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { ComposerRetryStatusBar } from './panel/ComposerRetryStatusBar';
 import { CleanseStatusCard } from './panel/CleanseStatusCard';
 import { useThreadCost } from '../hooks/useThreadCost';
 import { useLoopRunStatus } from '../hooks/loopRunStore';
+import { useAutoRetryStatus } from '../hooks/autoRetryStore';
 import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
@@ -2385,13 +2387,13 @@ function AppMainWorkspaceInner() {
           snippetById.set(hit.threadId, hit.snippet);
         }
       }
-      // info 命中片段挂到派生条目的 subtitleFallback 展示（不污染全局 threads 状态）
+      // info 命中片段挂到派生条目的 searchSnippet 展示（不污染全局 threads 状态，保留原副标题作回退）
       for (const t of visibleThreads) {
         const snippet = snippetById.get(t.id);
-        if (snippet !== undefined) {
+        if (snippet) {
           extras.push({
             ...t,
-            subtitleFallback: snippet || t.subtitleFallback,
+            searchSnippet: snippet,
           });
         }
       }
@@ -4579,6 +4581,7 @@ function AppMainWorkspaceInner() {
     refreshLayoutWindowAvailability,
     onChangeBotIntegrations,
     closeSettingsPage,
+    isPersistingSettings,
   } = useSettingsPersistence({
     shell,
     setTransitionOrigin,
@@ -4609,6 +4612,9 @@ function AppMainWorkspaceInner() {
     layoutPinnedBySurface,
     startupWindowPreference,
     chatAutoScrollEnabled,
+    showTransientToast,
+    saveSuccessMessage: t('settings.persistence.saveSuccess'),
+    saveFailureMessage: t('settings.persistence.saveFailure'),
   });
 
   const {
@@ -7354,6 +7360,8 @@ function AppMainWorkspaceInner() {
 
   // info 循环运行态订阅（AK5）：loop_state 推送写入外部 store，此处订阅当前线程驱动状态行
   const loopRunStatus = useLoopRunStatus(currentId);
+  // info 自动重试进行态订阅：auto_retry 推送写入外部 store，此处订阅当前线程驱动状态行
+  const autoRetryStatus = useAutoRetryStatus(currentId);
   // info 循环停止请求进行中（按钮禁用防重复提交）
   const [loopStopping, setLoopStopping] = useState(false);
   /** 停止循环：发送 /loop stop（主进程命令），请求期间禁用按钮 */
@@ -7391,6 +7399,7 @@ function AppMainWorkspaceInner() {
       topSlot: (
         <>
           <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+          <ComposerRetryStatusBar retry={autoRetryStatus} />
           <CleanseStatusCard
             cleanse={cleanseRunStatus}
             onStop={handleCleanseStop}
@@ -7447,6 +7456,7 @@ function AppMainWorkspaceInner() {
     [
       // info 状态行快照变化（轮次推进/出现/消失）需刷新 topSlot
       loopRunStatus,
+      autoRetryStatus,
       handleLoopStop,
       loopStopping,
       cleanseRunStatus,
@@ -7666,6 +7676,34 @@ function AppMainWorkspaceInner() {
         ? modelPillBottomRef
         : modelPillInlineRef;
 
+  /** 会话标题按 id 索引（Fork 徽标父标题 tooltip 数据源，覆盖当前工作区与侧栏各分组） */
+  const threadTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of threads) {
+      map.set(row.id, row.title);
+    }
+    for (const ws of agentSidebarWorkspaces) {
+      for (const row of [...ws.todayThreads, ...ws.archivedThreads]) {
+        if (!map.has(row.id)) {
+          map.set(row.id, row.title);
+        }
+      }
+    }
+    return map;
+  }, [threads, agentSidebarWorkspaces]);
+
+  /** 解析会话 Fork 父标题（非 fork 或父标题缺失时返回 undefined） */
+  const resolveForkParentTitle = useCallback(
+    (th: ThreadInfo): string | undefined => {
+      if (!th.forkedFromThreadId) {
+        return undefined;
+      }
+      const title = threadTitleById.get(th.forkedFromThreadId)?.trim();
+      return title ? title : undefined;
+    },
+    [threadTitleById],
+  );
+
   /** 会话列表行渲染器 */
   const renderThreadItem = useCallback(
     (th: ThreadInfo, threadListWorkspace?: string | null) => (
@@ -7688,6 +7726,8 @@ function AppMainWorkspaceInner() {
         onDeleteThread={onDeleteThread}
         onToggleThreadPin={onToggleThreadPin}
         t={t}
+        forkParentTitle={resolveForkParentTitle(th)}
+        searchQuery={threadSearch}
       />
     ),
     [
@@ -7706,6 +7746,8 @@ function AppMainWorkspaceInner() {
       onDeleteThread,
       onToggleThreadPin,
       workspace,
+      resolveForkParentTitle,
+      threadSearch,
     ],
   );
 
@@ -7737,6 +7779,8 @@ function AppMainWorkspaceInner() {
         onDeleteThread={onDeleteThread}
         onToggleThreadPin={onToggleThreadPin}
         t={t}
+        forkParentTitle={resolveForkParentTitle(th)}
+        searchQuery={threadSearch}
       />
     ),
     [
@@ -7759,6 +7803,8 @@ function AppMainWorkspaceInner() {
       onDeleteThread,
       onToggleThreadPin,
       workspace,
+      resolveForkParentTitle,
+      threadSearch,
     ],
   );
 
@@ -10430,6 +10476,7 @@ function AppMainWorkspaceInner() {
       threadTitle: currentThreadTitle,
       workspaceRoot: workspace,
       onClose: () => void closeSettingsPage(),
+      isPersistingSettings,
       defaultModel,
       modelProviders,
       modelEntries,
@@ -10500,6 +10547,7 @@ function AppMainWorkspaceInner() {
       currentId,
       currentThreadTitle,
       closeSettingsPage,
+      isPersistingSettings,
       defaultModel,
       modelProviders,
       modelEntries,

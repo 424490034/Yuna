@@ -13,6 +13,7 @@ import {
 import {
   clearDiscoveredModelRegistry,
   registerDiscoveredModelMetadata,
+  registerDiscoveredReasoningLadder,
 } from './discoveredModelRegistry';
 import {
   clearDiscoveredPricingRegistry,
@@ -159,6 +160,10 @@ function rebuildDiscoveredRegistries(): void {
         continue;
       }
       for (const entry of catalog.models) {
+        // info reasoning 梯度与元数据解耦：无元数据也要重建，供思考档位消费
+        if (entry.reasoningLadder) {
+          registerDiscoveredReasoningLadder(entry.id, entry.reasoningLadder);
+        }
         if (!entry.metadata) {
           continue;
         }
@@ -195,6 +200,9 @@ export function catalogToModelItems(catalog: ProviderModelCatalog): ModelListIte
     id: entry.id,
     ...(entry.name !== undefined ? { name: entry.name } : {}),
     ...(entry.metadata !== undefined ? { metadata: entry.metadata } : {}),
+    ...(entry.reasoningLadder !== undefined
+      ? { reasoningLadder: entry.reasoningLadder }
+      : {}),
   }));
 }
 

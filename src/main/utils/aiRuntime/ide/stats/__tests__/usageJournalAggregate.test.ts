@@ -39,6 +39,7 @@ describe('usageJournalAggregate', () => {
       cacheWriteTokens: 0,
       totalTokens: 0,
       costTotal: 0,
+      aiuNano: null,
     });
     expect(result.byModel).toEqual([]);
     expect(result.byPurpose).toEqual([]);
@@ -112,6 +113,31 @@ describe('usageJournalAggregate', () => {
     expect(result.byDay[1]).toMatchObject({ requests: 1, inputTokens: 20 });
   });
 
+  it('aiuNano 缺省为 null（未知），显式 0 为有效 0', () => {
+    const unknown = aggregateUsageJournal([{ at: 1, modelId: 'm', input: 1 }]);
+    expect(unknown.total.aiuNano).toBeNull();
+    const zero = aggregateUsageJournal([{ at: 1, modelId: 'm', aiuNano: 0 }]);
+    expect(zero.total.aiuNano).toBe(0);
+    expect(zero.byModel[0]?.aiuNano).toBe(0);
+  });
+
+  it('多记录 aiuNano 求和，畸形值使合计为 null 但保留请求数', () => {
+    const valid = aggregateUsageJournal([
+      { at: 1, modelId: 'a', aiuNano: 436_590_000 },
+      { at: 2, modelId: 'b', aiuNano: 6_790_000 },
+    ]);
+    expect(valid.total.aiuNano).toBe(443_380_000);
+    expect(valid.total.requests).toBe(2);
+
+    const malformed = aggregateUsageJournal([
+      { at: 1, modelId: 'a', aiuNano: 436_590_000 },
+      { at: 2, modelId: 'b', aiuNano: Number.NaN },
+      { at: 3, modelId: 'c', aiuNano: -1 },
+    ]);
+    expect(malformed.total.aiuNano).toBeNull();
+    expect(malformed.total.requests).toBe(3);
+  });
+
   it('记录可转 rollup 事实并按小时聚合', () => {
     const hour0 = 1_700_000_000_000 - (1_700_000_000_000 % HOUR_MS);
     const record: UsageJournalRecord = {
@@ -154,6 +180,54 @@ describe('usageJournalAggregate', () => {
     expect(aggregate.hourly[0]).toMatchObject({
       hour: hour0,
       facts: { requests: 2, inputTokens: 105 },
+    });
+  });
+
+  it('审批审计记录只合并审批视图，不污染用量与小时 rollup', () => {
+    const result = aggregateUsageJournal([
+      { at: 1, modelId: 'm', input: 10, output: 2 },
+      {
+        at: 2,
+        modelId: 'tool-approval',
+        entryKind: 'approval',
+        toolApprovals: [
+          {
+            toolCallId: 'call-1',
+            sessionFile: 's.jsonl',
+            folder: 's',
+            toolName: 'run_command',
+            requestedAt: 1,
+          },
+        ],
+      },
+      {
+        at: 3,
+        modelId: 'tool-approval',
+        entryKind: 'approval',
+        toolApprovals: [
+          {
+            toolCallId: 'call-1',
+            sessionFile: 's.jsonl',
+            folder: 's',
+            toolName: 'run_command',
+            approved: false,
+            resolvedAt: 3,
+          },
+        ],
+      },
+    ]);
+    // info 审批记录不进入请求数与 token/小时 rollup
+    expect(result.total.requests).toBe(1);
+    expect(result.total.inputTokens).toBe(10);
+    expect(result.hourly).toHaveLength(1);
+    expect(result.hourly[0]?.facts.requests).toBe(1);
+    // info 跨增量按 (sessionFile, toolCallId) 合并，后到 approved=false 有效
+    expect(result.approvals).toHaveLength(1);
+    expect(result.approvals[0]).toMatchObject({
+      toolCallId: 'call-1',
+      requestedAt: 1,
+      resolvedAt: 3,
+      approved: false,
     });
   });
 });

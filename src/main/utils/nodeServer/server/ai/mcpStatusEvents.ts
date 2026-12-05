@@ -24,6 +24,8 @@ function buildStatusEvent(serverId: string, info: McpServerRuntimeInfo): McpStat
     state: info.status,
     toolCount: info.toolCount ?? 0,
     ...(info.error ? { error: info.error } : {}),
+    // info 工具调用指标可选：无调用数据时不携带，保持旧字段兼容
+    ...(info.toolMetrics ? { toolMetrics: info.toolMetrics } : {}),
   };
 }
 

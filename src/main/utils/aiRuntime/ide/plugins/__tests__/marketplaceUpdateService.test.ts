@@ -57,6 +57,23 @@ async function registerMarketplace(root: string, version: string): Promise<void>
   await addLocalDirectoryMarketplace(root);
 }
 
+/** 改写市场目录版本声明（null 表示清单与条目都不声明版本） */
+async function rewriteCatalogVersion(root: string, version: string | null): Promise<void> {
+  await fs.writeFile(
+    path.join(root, 'demo', 'plugin.json'),
+    JSON.stringify({ name: 'demo', ...(version ? { version } : {}), skills: ['skills'] }),
+    'utf-8',
+  );
+  await fs.writeFile(
+    path.join(root, 'marketplace.json'),
+    JSON.stringify({
+      name: 'auto-market',
+      plugins: [{ name: 'demo', source: './demo', ...(version ? { version } : {}) }],
+    }),
+    'utf-8',
+  );
+}
+
 beforeEach(() => {
   clearIdePluginStore();
   invalidatePluginRuntimeCache();
@@ -139,5 +156,65 @@ describe('市场自动更新服务', () => {
 
     const result = await runMarketplaceUpdates();
     expect(result).toMatchObject({ mode: 'off', skipped: 'disabled', updates: [], upgraded: [] });
+  });
+
+  test('目录未声明版本时不进入更新列表，auto 也不回落到 0.0.0 升级', async () => {
+    const userRoot = await createTempDir('yuna-auto-user-');
+    const marketRoot = await createTempDir('yuna-auto-mkt-');
+    setUserPluginsRoot(userRoot);
+    await registerMarketplace(marketRoot, '1.0.0');
+    const installed = await installFromMarketplace({
+      marketplaceName: 'auto-market',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    await rewriteCatalogVersion(marketRoot, null);
+
+    expect(await listMarketplaceUpdates()).toEqual([]);
+    const auto = await runMarketplaceUpdates({ mode: 'auto' });
+    expect(auto.upgraded).toEqual([]);
+    expect(readYunaPluginInstallMetaSync(installed.installDir ?? '')?.version).toBe('1.0.0');
+  });
+
+  test('目录版本低于当前版本时不降级', async () => {
+    const userRoot = await createTempDir('yuna-auto-user-');
+    const marketRoot = await createTempDir('yuna-auto-mkt-');
+    setUserPluginsRoot(userRoot);
+    await registerMarketplace(marketRoot, '2.0.0');
+    const installed = await installFromMarketplace({
+      marketplaceName: 'auto-market',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    await rewriteCatalogVersion(marketRoot, '1.0.0');
+
+    expect(await listMarketplaceUpdates()).toEqual([]);
+    const auto = await runMarketplaceUpdates({ mode: 'auto' });
+    expect(auto.upgraded).toEqual([]);
+    expect(readYunaPluginInstallMetaSync(installed.installDir ?? '')?.version).toBe('2.0.0');
+  });
+
+  test('目录版本相同与非法语义化版本都不升级', async () => {
+    const userRoot = await createTempDir('yuna-auto-user-');
+    const marketRoot = await createTempDir('yuna-auto-mkt-');
+    setUserPluginsRoot(userRoot);
+    await registerMarketplace(marketRoot, '1.0.0');
+    const installed = await installFromMarketplace({
+      marketplaceName: 'auto-market',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+
+    await rewriteCatalogVersion(marketRoot, '1.0.0');
+    expect(await listMarketplaceUpdates()).toEqual([]);
+
+    await rewriteCatalogVersion(marketRoot, 'latest');
+    expect(await listMarketplaceUpdates()).toEqual([]);
+    const auto = await runMarketplaceUpdates({ mode: 'auto' });
+    expect(auto.upgraded).toEqual([]);
+    expect(readYunaPluginInstallMetaSync(installed.installDir ?? '')?.version).toBe('1.0.0');
   });
 });

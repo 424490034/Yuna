@@ -204,6 +204,16 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 后台
   { id: 'agent.backgroundForkAgent', type: 'boolean', default: false, description: '后台分叉代理' },
   { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限', normalize: normalizePositiveInt },
+  // info provider 并发上限（0=不限；环境变量优先），与行为设置面板默认值一致
+  { id: 'agent.providerMaxConcurrency', type: 'number', default: 4, description: 'provider 并发上限', normalize: normalizeNonNegativeInt },
+  // info 行为设置数值字段：单轮步数上限（0=不限制，未设置默认 50）
+  { id: 'agent.maxToolRounds', type: 'number', default: 50, description: '单轮最大工具步数', normalize: normalizeNonNegativeInt },
+  // info 整轮墙钟硬超时（毫秒；0=不限制，未设置默认 1 小时）
+  { id: 'agent.roundHardTimeoutMs', type: 'number', default: 3_600_000, description: '单轮硬超时（毫秒）', normalize: normalizeNonNegativeInt },
+  // info 工具审批空闲超时（毫秒；0=关闭，未设置默认关闭）
+  { id: 'agent.toolApprovalIdleTimeoutMs', type: 'number', default: 0, description: '工具审批空闲超时（毫秒）', normalize: normalizeNonNegativeInt },
+  // info ask 表单超时（秒；0=关闭，未设置默认关闭）
+  { id: 'agent.askTimeoutSeconds', type: 'number', default: 0, description: 'ask 表单超时（秒）', normalize: normalizeNonNegativeInt },
   { id: 'agent.subagentCompletionProbe', type: 'boolean', default: true, description: '子代理完成度探测' },
   // info 子代理按调用模型（默认关闭；开启后 TaskCreate 才对外声明 model 字段）
   { id: 'agent.subagentPerCallModel', type: 'boolean', default: false, description: '子代理按调用模型' },
@@ -331,6 +341,22 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: { enabled: false, entries: [] },
     description: '按模型压缩触发阈值覆盖（match 支持 id/provider/id 精确与 * 前缀）',
+  },
+  // info 常规历史摘要输出预算（0=未设置，沿用 min(0.8×reserve, 16384)）
+  {
+    id: 'compaction.summaryMaxTokens',
+    type: 'number',
+    default: 0,
+    description: '常规历史摘要输出 token 预算（0=按预留自动派生）',
+    normalize: normalizeNonNegativeInt,
+  },
+  // info handoff 生成墙钟超时（秒；0=关闭，超时按失败回落下一压缩方法）
+  {
+    id: 'compaction.handoffTimeoutSeconds',
+    type: 'number',
+    default: 0,
+    description: 'handoff 生成超时（秒；0=关闭）',
+    normalize: normalizeNonNegativeInt,
   },
   // info 每模型提示模板（模型子串 → 提示词目录 key；缺省空映射 = 不覆盖默认提示）
   {

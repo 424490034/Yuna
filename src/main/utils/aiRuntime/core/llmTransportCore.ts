@@ -7,6 +7,7 @@
 
 // info 重试决策纯核心（错误细分分类 + 差异化退避）
 import { decideTransportRetry } from './llmErrorClassifyCore';
+import { AiRuntimeError } from './types';
 // info Chromium/Electron 网络栈瞬态错误码（net::ERR_* 形态，与 errno 同口径）
 // info 家族兜底：白名单瞬态码 + 未收录码排除确定性码后默认瞬态
 import { isChromiumTransientNetError } from './networkErrorCopy';
@@ -127,8 +128,20 @@ export async function withLlmTransportRetry<T>(
       }
       // info 重试决策收口：错误细分分类决定「是否重试 + 等多久」（额度/认证类快速失败不空转）
       const decision = decideTransportRetry(e, attempt);
-      if (!decision.retryable || attempt === maxAttempts - 1) {
+      if (!decision.retryable) {
         throw e;
+      }
+      if (attempt === maxAttempts - 1) {
+        // info 传输重试耗尽：抛带 detail token 的可重试错误，禁止同模型重放但允许回退链
+        throw new AiRuntimeError(
+          'transport_retry_exhausted',
+          e instanceof Error ? e.message : String(e),
+          'transport_retry_exhausted',
+          true,
+          undefined,
+          undefined,
+          e,
+        );
       }
       try {
         await sleep(decision.delayMs, opts.signal);

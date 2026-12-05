@@ -211,3 +211,45 @@ describe('会话拒绝标记载荷', () => {
     expect(isProviderRefusalEntry({ kind: 'custom', data: { type: 'other' } })).toBe(false);
   });
 });
+
+describe('签名内容拒绝分类（P0-04）', () => {
+  it('Anthropic 400 签名拒绝优先于余额不足', () => {
+    const result = classifyProviderFailure({
+      api: 'anthropic-messages',
+      status: 400,
+      quotaExceeded: true,
+      message: '400 compaction_content_mismatch; quota exceeded',
+    });
+    expect(result.kind).toBe('signed_content_rejection');
+    expect(result.label).toBe('provider.signed-content-rejection');
+    expect(result.retryable).toBe(false);
+    expect(result.usageLimit).toBe(false);
+    expect(result.isRefusal).toBe(false);
+  });
+
+  it('签名拒绝阻止同模型重试', () => {
+    const result = classifyProviderFailure({
+      api: 'anthropic-messages',
+      status: 400,
+      message: '400 immutable latest thinking cannot be modified',
+    });
+    expect(shouldBlockSameModelRetry(result)).toBe(true);
+  });
+
+  it('非 Anthropic 或普通 400 不归签名拒绝', () => {
+    expect(
+      classifyProviderFailure({
+        api: 'openai-responses',
+        status: 400,
+        message: '400 compaction_content_mismatch',
+      }).kind,
+    ).not.toBe('signed_content_rejection');
+    expect(
+      classifyProviderFailure({
+        api: 'anthropic-messages',
+        status: 400,
+        message: '400 invalid request payload',
+      }).kind,
+    ).toBe('unknown');
+  });
+});

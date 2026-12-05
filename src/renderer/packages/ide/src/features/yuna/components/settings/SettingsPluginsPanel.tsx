@@ -2,11 +2,19 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import type { PluginInstallScope, PluginPanelState } from '../../types/pluginMarketplaceTypes';
 import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
+import { marketplaceSourceKindI18nKey, pluginSourceKindI18nKey } from '../../utils/pluginSourceKind';
 import { VoidSelect } from '../common/VoidSelect';
 import { settingsOverlayConfirm } from './SettingsOverlayShells';
-import { PluginUpgradePreviewModal, type PluginUpgradePreviewRow } from './PluginUpgradePreviewModal';
+import {
+	PluginUpgradePreviewModal,
+	isBlockedPreviewReason,
+	resolvePreviewRowReason,
+	type PluginUpgradePreviewRow,
+} from './PluginUpgradePreviewModal';
 import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
 import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
+import { PluginFeatureBadges } from './plugins/PluginFeatureBadges';
+import { summarizePluginFeatures, type PluginFeatureSummary } from './plugins/pluginFeatureSummary';
 import { usePluginInstallJob } from './plugins/usePluginInstallJob';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -286,6 +294,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	}, [state, searchQuery]);
 
 	const runtimeByInstallDir = useMemo(() => {
+		const conflicts = runtimeState?.contributionConflicts ?? [];
 		const map = new Map<
 			string,
 			{
@@ -293,6 +302,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				skillSlugs: string[];
 				commands: number;
 				mcpServers: number;
+				featureSummary: PluginFeatureSummary | null;
 			}
 		>();
 		for (const plugin of runtimeState?.plugins ?? []) {
@@ -304,6 +314,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				skillSlugs,
 				commands: plugin.commands.length,
 				mcpServers: plugin.mcpServers.length,
+				featureSummary: summarizePluginFeatures({ plugin, conflicts }),
 			});
 		}
 		return map;
@@ -470,6 +481,11 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	const handleConfirmUpgrade = useCallback(async () => {
 		const pending = upgradePreview;
 		if (!shell || !pending) {
+			return;
+		}
+		// info 降级/非法版本不得执行真实升级（按钮已禁用，此处兜底防绕过）
+		if (pending.rows.some((row) => isBlockedPreviewReason(resolvePreviewRowReason(row)))) {
+			setToastText('error', t('settings.plugins.upgradeBlockedHint'));
 			return;
 		}
 		setUpgradeBusy(true);
@@ -795,7 +811,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 										<div className="ref-settings-plugins-marketplace-summary">
 											<div className="ref-settings-plugins-marketplace-title-row">
 												<strong className="ref-settings-agent-card-title">{marketplace.name}</strong>
-												<Badge text={t(`settings.plugins.sourceKind.${marketplace.sourceKind}`)} />
+												<Badge text={t(marketplaceSourceKindI18nKey(marketplace.sourceKind))} />
 												<Badge text={t('settings.plugins.pluginCount', { count: String(marketplace.pluginCount) })} />
 											</div>
 											<p className="ref-settings-agent-card-desc">
@@ -879,7 +895,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 															</button>
 														</div>
 														<div className="ref-settings-plugins-badge-row">
-															<Badge text={t(`settings.plugins.pluginSourceKind.${plugin.sourceKind}`)} />
+															<Badge text={t(pluginSourceKindI18nKey(plugin.sourceKind))} />
 															{plugin.category ? <Badge text={plugin.category} /> : null}
 															{plugin.tags.slice(0, 3).map((tag) => (
 																<Badge key={tag} text={tag} />
@@ -917,6 +933,19 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 					<h2 className="ref-settings-agent-section-title">{t('settings.plugins.installedTitle')}</h2>
 				</div>
 				<p className="ref-settings-agent-section-desc">{t('settings.plugins.installedDesc')}</p>
+				{(state?.caseConflicts.length ?? 0) > 0 ? (
+					<div className="ref-settings-plugins-inline-error">
+						<strong>{t('settings.plugins.caseConflict.title')}</strong>
+						{(state?.caseConflicts ?? []).map((conflict) => (
+							<p key={`${conflict.scope}:${conflict.root}:${conflict.key}`} className="ref-settings-agent-card-desc">
+								{t('settings.plugins.caseConflict.entry', { names: conflict.names.join(' / ') })}
+								{' · '}
+								{conflict.root}
+							</p>
+						))}
+						<p className="ref-settings-agent-card-desc">{t('settings.plugins.caseConflict.suggestion')}</p>
+					</div>
+				) : null}
 				<div className="ref-settings-plugins-marketplace-list">
 					{installedPlugins.length === 0 ? (
 						<div className="ref-settings-plugins-empty">{t('settings.plugins.installedEmpty')}</div>
@@ -942,6 +971,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 										<Badge text={t(`settings.plugins.scopeShort.${plugin.scope}`)} />
 										{plugin.marketplaceName ? <Badge text={plugin.marketplaceName} /> : null}
 										<Badge text={t(`settings.plugins.installedSourceKind.${plugin.sourceKind}`)} />
+										<PluginFeatureBadges summary={runtime?.featureSummary ?? null} />
 										{runtime && runtime.skills > 0 ? (
 											<Badge text={t('settings.plugins.runtimeSkills', { count: String(runtime.skills) })} />
 										) : null}

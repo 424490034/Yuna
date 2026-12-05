@@ -571,6 +571,9 @@ export enum StoreStorageKey {
   // info 自主任务调度器任务表存储
   SchedulerTaskStore = 'SCHEDULER_TASK_STORE',
 
+  // info 通用定时提示任务表存储
+  ScheduledPromptStore = 'SCHEDULED_PROMPT_STORE',
+
   // info 编码 CLI 配置存储
   CodeCliStore = 'CODE_CLI_STORE',
 

@@ -2,13 +2,27 @@
  * 工作区钩子配置内核：解析、归一化与指纹计算。
  *
  * 口径：
- * - 配置固定位于工作区 `.yuna/hooks.json`，形状为 `{ version, hooks: [] }`；
+ * - 配置固定位于工作区 `.yuna/hooks.json`，形状为 `{ version, hooks: [] }`，
+ *   可选 `failurePolicy` 与 `circuitBreaker`；
  * - 单条非法配置只跳过自身并记录原因，不影响其余钩子；
  * - 指纹按归一化条目内容计算，配置任意字段变化即视为需重新审批。
  */
 
 import { createHash } from 'node:crypto';
-import type { HookKind } from '../../core/hookContractCore';
+import {
+  DEFAULT_HOOK_BREAKER_FAILURE_THRESHOLD,
+  DEFAULT_HOOK_BREAKER_RECOVERY_MS,
+} from '../../core/hookFailureGateCore';
+import {
+  DEFAULT_HOOK_FAILURE_POLICY,
+  type HookFailurePolicy,
+  type HookKind,
+} from '../../core/hookContractCore';
+
+export {
+  DEFAULT_HOOK_BREAKER_FAILURE_THRESHOLD as HOOK_BREAKER_FAILURE_THRESHOLD,
+  DEFAULT_HOOK_BREAKER_RECOVERY_MS as HOOK_BREAKER_RECOVERY_MS,
+} from '../../core/hookFailureGateCore';
 
 /** 钩子名最大长度 */
 export const HOOK_NAME_MAX_LENGTH = 64;
@@ -24,6 +38,14 @@ export const HOOK_TIMEOUT_MAX_MS = 30_000;
 export const HOOK_TIMEOUT_DEFAULT_MS = 5_000;
 /** 通配匹配器 */
 export const HOOK_MATCHER_ALL = '*';
+/** 熔断阈值下限 */
+export const HOOK_BREAKER_FAILURE_THRESHOLD_MIN = 1;
+/** 熔断阈值上限 */
+export const HOOK_BREAKER_FAILURE_THRESHOLD_MAX = 100;
+/** 熔断恢复窗口下限（毫秒） */
+export const HOOK_BREAKER_RECOVERY_MS_MIN = 0;
+/** 熔断恢复窗口上限（毫秒） */
+export const HOOK_BREAKER_RECOVERY_MS_MAX = 3_600_000;
 
 /** 归一化后的单条钩子配置 */
 export interface HookConfigEntry {
@@ -41,12 +63,41 @@ export interface HookConfigEntry {
   enabled: boolean;
 }
 
+/** 熔断配置（连续失败达到阈值后临时放行，恢复窗口后可重试） */
+export interface HookCircuitBreakerConfig {
+  /** 连续失败阈值 */
+  failureThreshold: number;
+  /** 恢复窗口（毫秒） */
+  recoveryMs: number;
+}
+
 /** 归一化后的钩子配置 */
 export interface HooksConfig {
   /** 配置版本（当前固定 1） */
   version: number;
+  /** 失败策略（缺省 fail-open，与既有行为一致） */
+  failurePolicy: HookFailurePolicy;
+  /** 熔断配置 */
+  circuitBreaker: HookCircuitBreakerConfig;
   /** 钩子条目（保持配置顺序） */
   hooks: HookConfigEntry[];
+}
+
+/**
+ * 创建空钩子配置（含默认失败策略与熔断参数）
+ *
+ * @returns 空配置
+ */
+export function createEmptyHooksConfig(): HooksConfig {
+  return {
+    version: 1,
+    failurePolicy: DEFAULT_HOOK_FAILURE_POLICY,
+    circuitBreaker: {
+      failureThreshold: DEFAULT_HOOK_BREAKER_FAILURE_THRESHOLD,
+      recoveryMs: DEFAULT_HOOK_BREAKER_RECOVERY_MS,
+    },
+    hooks: [],
+  };
 }
 
 /** 配置解析结论 */
@@ -74,7 +125,7 @@ const HOOK_KINDS: ReadonlySet<string> = new Set<HookKind>([
 export function parseHooksConfig(raw: unknown): HooksConfigParseResult {
   const errors: string[] = [];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { config: { version: 1, hooks: [] }, errors: ['配置根必须是对象'] };
+    return { config: createEmptyHooksConfig(), errors: ['配置根必须是对象'] };
   }
   const root = raw as Record<string, unknown>;
   const rawHooks = Array.isArray(root.hooks) ? root.hooks : [];
@@ -88,7 +139,15 @@ export function parseHooksConfig(raw: unknown): HooksConfigParseResult {
       hooks.push(entry);
     }
   });
-  return { config: { version: 1, hooks }, errors };
+  return {
+    config: {
+      version: 1,
+      failurePolicy: normalizeFailurePolicy(root.failurePolicy),
+      circuitBreaker: normalizeCircuitBreaker(root.circuitBreaker),
+      hooks,
+    },
+    errors,
+  };
 }
 
 /**
@@ -143,15 +202,97 @@ function normalizeTimeout(raw: unknown): number {
 }
 
 /**
+ * 归一化失败策略
+ *
+ * @param raw 原始值
+ * @returns 合法策略；非法值回落 fail-open
+ */
+function normalizeFailurePolicy(raw: unknown): HookFailurePolicy {
+  return raw === 'fail-safe' ? 'fail-safe' : DEFAULT_HOOK_FAILURE_POLICY;
+}
+
+/**
+ * 归一化熔断配置
+ *
+ * @param raw 原始值
+ * @returns 夹取到合法区间的熔断配置
+ */
+function normalizeCircuitBreaker(raw: unknown): HookCircuitBreakerConfig {
+  const record: Record<string, unknown> =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  return {
+    failureThreshold: clampInteger({
+      raw: record.failureThreshold,
+      fallback: DEFAULT_HOOK_BREAKER_FAILURE_THRESHOLD,
+      min: HOOK_BREAKER_FAILURE_THRESHOLD_MIN,
+      max: HOOK_BREAKER_FAILURE_THRESHOLD_MAX,
+    }),
+    recoveryMs: clampInteger({
+      raw: record.recoveryMs,
+      fallback: DEFAULT_HOOK_BREAKER_RECOVERY_MS,
+      min: HOOK_BREAKER_RECOVERY_MS_MIN,
+      max: HOOK_BREAKER_RECOVERY_MS_MAX,
+    }),
+  };
+}
+
+/** 整数夹取入参 */
+interface ClampIntegerParams {
+  /** 原始值 */
+  raw: unknown;
+  /** 缺省值 */
+  fallback: number;
+  /** 下限 */
+  min: number;
+  /** 上限 */
+  max: number;
+}
+
+/**
+ * 将原始数值夹取为整数
+ *
+ * @param params 原始值、缺省值与上下限
+ * @returns 合法整数
+ */
+function clampInteger(params: ClampIntegerParams): number {
+  if (typeof params.raw !== 'number' || !Number.isFinite(params.raw)) {
+    return params.fallback;
+  }
+  return Math.min(params.max, Math.max(params.min, Math.round(params.raw)));
+}
+
+/**
  * 计算配置指纹（按归一化条目顺序与内容）
  *
  * @param config 归一化配置
  * @returns SHA-256 十六进制指纹
  */
 export function hooksConfigHash(config: HooksConfig): string {
-  const canonical = JSON.stringify(
-    config.hooks.map((hook) => [hook.name, hook.kind, hook.matcher, hook.command, hook.timeoutMs, hook.enabled]),
-  );
+  const hookEntries = config.hooks.map((hook) => [
+    hook.name,
+    hook.kind,
+    hook.matcher,
+    hook.command,
+    hook.timeoutMs,
+    hook.enabled,
+  ]);
+  // info 默认失败策略保持既有指纹，避免升级后强制重新审批
+  const usesDefaultPolicy =
+    config.failurePolicy === DEFAULT_HOOK_FAILURE_POLICY &&
+    config.circuitBreaker.failureThreshold === DEFAULT_HOOK_BREAKER_FAILURE_THRESHOLD &&
+    config.circuitBreaker.recoveryMs === DEFAULT_HOOK_BREAKER_RECOVERY_MS;
+  const canonical = usesDefaultPolicy
+    ? JSON.stringify(hookEntries)
+    : JSON.stringify({
+        hookEntries,
+        failurePolicy: config.failurePolicy,
+        circuitBreaker: [
+          config.circuitBreaker.failureThreshold,
+          config.circuitBreaker.recoveryMs,
+        ],
+      });
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 

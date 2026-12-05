@@ -25,6 +25,7 @@ import { formatMediaReadFailure } from './mediaReadCoreTypes';
 import { parseMediaReadTarget } from './mediaReadTargetCore';
 import { deliverText } from './mediaTextDelivery';
 import { renderPdfPageImage } from './pdfPageImageService';
+import { renderPdfMarkdown } from './pdfMarkdownCore';
 import { renderPdfText } from './pdfTextCore';
 import { extractPdfText } from './pdfTextService';
 
@@ -111,10 +112,19 @@ export async function readMediaTarget(
       if (!result.ok) {
         return formatMediaReadFailure(result);
       }
+      // info 默认输出带页分隔的 Markdown；结构化结果为空时回退原始文本
+      const markdown = renderPdfMarkdown({
+        sourceName: target.filePath,
+        value: result.value,
+      });
+      const text =
+        markdown.trim().length > 0
+          ? markdown
+          : renderPdfText({ sourceName: target.filePath, value: result.value });
       return deliverText({
-        text: renderPdfText({ sourceName: target.filePath, value: result.value }),
+        text,
         workspaceRoot: context.workspaceRoot,
-        suggestedName: `${basename(target.filePath)}.txt`,
+        suggestedName: `${basename(target.filePath)}.md`,
         maxOutputChars,
       });
     }

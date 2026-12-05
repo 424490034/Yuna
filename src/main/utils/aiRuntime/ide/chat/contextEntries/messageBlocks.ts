@@ -43,6 +43,8 @@ import {
   blocksFromText as blocksFromTextLocal,
   textOfBlocks as textOfBlocksLocal,
 } from '../../session/sessionMessageBlocksCore';
+// info 思考块级时长读取（直接字段 / providerOptions / providerMetadata 三来源）
+import { readThinkingDurationMs } from '../../../core/thinkingDurationCore';
 
 /**
  * 取条目块（缺省投影为文本块）
@@ -147,7 +149,12 @@ function blockFromPart(part: unknown): MessageContentBlock | null {
     return { type: 'text', text: record.text };
   }
   if (record.type === 'reasoning' && typeof record.text === 'string') {
-    return { type: 'thinking', text: record.text };
+    const durationMs = readThinkingDurationMs(record);
+    return {
+      type: 'thinking',
+      text: record.text,
+      ...(durationMs !== undefined ? { durationMs } : {}),
+    };
   }
   if (record.type === 'tool-call') {
     return {

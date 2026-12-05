@@ -53,7 +53,12 @@ export function RewindPanel({
     () =>
       messages
         .map((message, index) => ({ message, index }))
-        .filter((entry) => Boolean(entry.message.id) && !isAsideChatMessage(entry.message)),
+        .filter(
+          (entry) =>
+            Boolean(entry.message.id) &&
+            entry.message.display !== false &&
+            !isAsideChatMessage(entry.message)
+        ),
     [messages]
   );
   // info 当前选中项：默认回落到不晚于 startIndex 的最近一条落库消息

@@ -8,6 +8,7 @@ import type { BotIntegrationConfig } from '../../../types/botSettingsTypes';
 import type { UserModelEntry, UserLlmProvider } from '../../../utils/modelCatalog';
 import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SETTINGS_TAB_ORDER } from '../settingsSectionOrder';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
 import { SettingsCollabShareCard } from '../SettingsCollabShareCard';
@@ -166,7 +167,13 @@ export function AgentsSettingsPanel(props: AgentsSettingsPanelProps) {
 
 	return (
 		<SettingsTabPanel>
-			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
+			<SettingsTabGroup
+				tabs={tabs}
+				order={SETTINGS_TAB_ORDER.agents}
+				active={tab}
+				onChange={handleTabChange}
+				ariaLabel={t('settings.tabsAria')}
+			/>
 			<SettingsTabBody hidden={tab !== 'agents'}>{agentsBody}</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'prompts'}>{promptsBody}</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'team'}>{teamBody}</SettingsTabBody>

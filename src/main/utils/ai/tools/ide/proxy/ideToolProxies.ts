@@ -10,6 +10,12 @@ import { IDE_TOOL_NAMES, type IdeToolName } from '../protocol';
 import { getIdeToolCatalogEntry } from './ideToolCatalog';
 import { parseDebugDetails } from './debugDetailsView';
 import { appendIdeToolDetailsSuffix } from './ideToolResultDetails';
+import { normalizeToolRenderDetails } from '../../../../../../shared/ide/toolRenderDetails';
+import {
+  registerToolRenderDetails,
+  resolveToolCallIdForDetails,
+} from '../../../../../../shared/ide/toolRenderDetailsChannel';
+import { pushToolRenderDetailsEvent } from './toolRenderDetailsPush';
 
 /** 代理工具 RPC 超时（毫秒）：大于框架默认，慢盘大文件读取/grep 留余量 */
 const IDE_TOOL_PROXY_RPC_TIMEOUT_MS = 120_000;
@@ -57,8 +63,19 @@ function resolveActiveModel(): string | undefined {
   return typeof modelId === 'string' && modelId !== '' ? modelId : undefined;
 }
 
-/** IDE 结果转模型可见内容：content 块 text 拼接 + details 截断/翻页尾注（isError 由 execute 层返回保持 IDE 语义） */
-function ideToolResultToModelOutput(tool: IdeToolName, output: unknown): ToolModelOutput {
+/**
+ * IDE 结果转模型可见内容：content 块 text 拼接 + details 截断/翻页提示。
+ * 渲染细节（notice/checkoutNotice/access/changes）走旁路通道，不进入模型文本。
+ * @param tool IDE 工具名
+ * @param output worker 结果
+ * @param toolCallId 工具调用 id（缺省不登记渲染细节）
+ * @returns 模型可见内容
+ */
+function ideToolResultToModelOutput(
+  tool: IdeToolName,
+  output: unknown,
+  toolCallId?: string,
+): ToolModelOutput {
   const result = output as
     | {
         content?: IdeToolContentBlock[];
@@ -69,6 +86,13 @@ function ideToolResultToModelOutput(tool: IdeToolName, output: unknown): ToolMod
     .map((block) => block.text ?? '')
     .filter((part) => part !== '')
     .join('\n');
+  // info 可渲染细节旁路登记：模型文本保持干净，UI 由独立事件/结构化字段消费
+  const renderDetails = normalizeToolRenderDetails(result?.details);
+  if (renderDetails && toolCallId) {
+    const key = resolveToolCallIdForDetails(toolCallId, tool);
+    registerToolRenderDetails(key, renderDetails);
+    pushToolRenderDetailsEvent({ toolCallId: key, toolName: tool, details: renderDetails });
+  }
   // info details 全量透传：read 截断/nextOffset、grep 触顶/nextSkip/binaryMatches/missingPaths、
   // info glob 文件数与截断、bash 超时/退出码；无元数据时原样返回文本
   return { type: 'text', value: appendIdeToolDetailsSuffix(text, tool, result?.details) };
@@ -156,7 +180,7 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
       readOnly: false,
       // info 超时由工具自身 timeout 参数控制，RPC 层保持与其余工具一致
       timeout: IDE_TOOL_PROXY_RPC_TIMEOUT_MS + 10_000,
-      toModelOutput: ({ output }) => ideToolResultToModelOutput(tool, output),
+      toModelOutput: ({ toolCallId, output }) => ideToolResultToModelOutput(tool, output, toolCallId),
       execute: (params) => executeIdeToolProxy(client, tool, params),
       executeWithContext: (params, context) => executeIdeToolProxy(client, tool, params, context),
     };
@@ -173,7 +197,7 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
       needsApprovalInput: (params) =>
         !isDebugReadonlyAction((params as { action?: unknown }).action),
       timeout: IDE_TOOL_PROXY_RPC_TIMEOUT_MS + 10_000,
-      toModelOutput: ({ output }) => ideToolResultToModelOutput(tool, output),
+      toModelOutput: ({ toolCallId, output }) => ideToolResultToModelOutput(tool, output, toolCallId),
       execute: (params) => executeIdeToolProxy(client, tool, params),
       executeWithContext: (params, context) => executeIdeToolProxy(client, tool, params, context),
     };
@@ -188,7 +212,7 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
     readOnly: !isMutating,
     // info IDE 工具自带 abort 透传与超时，框架级超时与 RPC 上限保持一致并留收口余量
     timeout: IDE_TOOL_PROXY_RPC_TIMEOUT_MS + 10_000,
-    toModelOutput: ({ output }) => ideToolResultToModelOutput(tool, output),
+    toModelOutput: ({ toolCallId, output }) => ideToolResultToModelOutput(tool, output, toolCallId),
     execute: (params) => executeIdeToolProxy(client, tool, params),
     executeWithContext: (params, context) => executeIdeToolProxy(client, tool, params, context),
   };

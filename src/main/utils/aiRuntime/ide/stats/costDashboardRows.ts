@@ -28,15 +28,48 @@ export function emptyCostRow(currency: PriceCurrency): CostDashboardRow {
     total: 0,
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     turnCount: 0,
+    pricedTurnCount: 0,
+    unpricedTurnCount: 0,
+    aiuNano: null,
   };
 }
 
+/** 累加事件到行的入参 */
+export interface AccumulateCostRowInput {
+  /** 目标行 */
+  row: CostDashboardRow;
+  /** 事件费用 */
+  cost: EventCost;
+  /** 事件 token 分项 */
+  tokens: CostTokenBuckets;
+  /** 事件是否缺价（未知价） */
+  unpriced: boolean;
+  /** 事件 AI credits（缺失=未知） */
+  aiuNano?: number;
+}
+
+/** 出现畸形 aiuNano 的行（该行合计固定为 null） */
+const poisonedAiuRows = new WeakSet<CostDashboardRow>();
+
+/** 累加一行 AI credits（NULL=未知，不被 0 覆盖） */
+function accumulateAiuNano(row: CostDashboardRow, value: number | undefined): void {
+  if (value === undefined) {
+    return;
+  }
+  if (!Number.isFinite(value) || value < 0) {
+    poisonedAiuRows.add(row);
+    row.aiuNano = null;
+    return;
+  }
+  if (poisonedAiuRows.has(row)) {
+    return;
+  }
+  row.aiuNano = row.aiuNano === null ? value : row.aiuNano + value;
+}
+
 /** 累加事件费用与 token 到行 */
-export function accumulateCostRow(
-  row: CostDashboardRow,
-  cost: EventCost,
-  tokens: CostTokenBuckets,
-): void {
+export function accumulateCostRow(input: AccumulateCostRowInput): void {
+  const { row, cost, tokens } = input;
   row.input += cost.input;
   row.output += cost.output;
   row.cacheRead += cost.cacheRead;
@@ -48,6 +81,13 @@ export function accumulateCostRow(
   row.tokens.cacheWrite += tokens.cacheWrite;
   row.tokens.total += tokens.total;
   row.turnCount += 1;
+  // info 缺价与已定价分开计数，避免未知价被当作免费混入合计
+  if (input.unpriced) {
+    row.unpricedTurnCount += 1;
+  } else {
+    row.pricedTurnCount += 1;
+  }
+  accumulateAiuNano(row, input.aiuNano);
 }
 
 /** 提取事件的 token 明细（输入按未缓存口径） */
@@ -78,6 +118,23 @@ function toTarget(
   usdToCny: number,
 ): number {
   return convertPriceAmount(amount, from, to, usdToCny);
+}
+
+/**
+ * 判定事件是否可定价（命中设置价目或内建目录）
+ *
+ * @param input 事件与设置价目表
+ * @returns true=已定价（含显式 0 免费）；false=缺价（未知价）
+ */
+export function isEventPriced(input: {
+  event: IdeUsageEvent;
+  pricing: readonly PetModelPrice[];
+}): boolean {
+  const { event } = input;
+  if (findModelPrice(event.modelId, [...input.pricing], event.providerId)) {
+    return true;
+  }
+  return queryModelPricingCard(event.modelId, event.input ?? 0) !== null;
 }
 
 /**

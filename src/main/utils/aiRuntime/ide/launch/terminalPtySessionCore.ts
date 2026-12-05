@@ -13,6 +13,7 @@ import {
   isValidPtyDimension, killPtyProcess, mergePtyEnvironment, normalizePtyCommand,
   normalizePtyDimension, normalizePtyEnvironment, normalizePtySessionId, toErrorMessage,
 } from './terminalPtySupport'
+import { TerminalQueryResponder } from './terminalQueryResponder'
 /** PTY 会话实现 */
 export class TerminalPtySession {
   /** 会话 id */
@@ -43,6 +44,8 @@ export class TerminalPtySession {
   private readonly exitListeners = new Set<(info: TerminalPtyExitInfo) => void>()
   /** 退出等待门 */
   private readonly exitGate = new TerminalPtyExitGate()
+  /** 终端查询应答器 */
+  private readonly queryResponder = new TerminalQueryResponder()
   /** 当前状态 */
   private statusValue: TerminalPtyStatus = 'idle'
   /** 进程号 */
@@ -211,8 +214,26 @@ export class TerminalPtySession {
     }
     this.outputValue = appendBoundedText(this.outputValue, data, this.maxOutputChars)
     this.lastActivityAtValue = this.now()
+    this.respondToQueries(data)
     for (const listener of [...this.dataListeners]) {
       listener(data)
+    }
+  }
+  /** 应答输出中的终端能力查询并写回 PTY 输入 */
+  private respondToQueries(data: string): void {
+    if (this.ptyProcess === null) {
+      return
+    }
+    // 本块应回写的终端应答
+    const replies = this.queryResponder.feed(data)
+    if (replies.length === 0) {
+      return
+    }
+    try {
+      this.ptyProcess.write(replies)
+      this.lastActivityAtValue = this.now()
+    } catch {
+      // 进程已退出时忽略回写失败
     }
   }
   /** 处理后端退出 */

@@ -187,6 +187,14 @@ function isRetryableBackoffStatus(status: number): boolean {
   );
 }
 
+/** 传输重试耗尽标记：最后一次可重试响应（响应对象未冻结，按对象身份跨函数传递） */
+const transportExhaustedResponses = new WeakSet<Response>();
+
+/** 判定响应是否为「传输重试已耗尽」的最后一个可重试响应 */
+export function isTransportRetryExhaustedResponse(response: Response): boolean {
+  return transportExhaustedResponses.has(response);
+}
+
 /**
  * 建连阶段传输重试（SDK/原生请求不自带可重试语义时由本层兜底）
  * 网络异常反转默认：fetch reject = 响应未受理，字节级重放不重复任何产出 → 一律有界重试
@@ -242,7 +250,12 @@ export async function fetchWithTransportRetry(
           return response;
         }
       }
-      if (response.ok || !isRetryableBackoffStatus(response.status) || isLast) {
+      if (response.ok || !isRetryableBackoffStatus(response.status)) {
+        return response;
+      }
+      // info 最后一次仍为可重试状态：打耗尽标记（供 buildModelHttpError 写稳定 token）
+      if (isLast) {
+        transportExhaustedResponses.add(response);
         return response;
       }
       const retryAfter = parseRetryAfterMs(response.headers);
@@ -306,10 +319,14 @@ export function buildModelHttpError(
   const gatewayExhaustedNotice = gatewayExhausted
     ? ` gateway=${GATEWAY_CREDENTIALS_EXHAUSTED_CODE}`
     : '';
+  // info 传输重试耗尽：在 detail 写稳定 token，跨错误边界仍可识别（retryable 保持 true 交回退链）
+  const transportExhaustedNotice = isTransportRetryExhaustedResponse(response)
+    ? ' transport_retry_exhausted'
+    : '';
   return new AiRuntimeError(
     `native_http_${status}`,
     `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
-    `${errorBody.substring(0, 500)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
+    `${errorBody.substring(0, 500)}${zeroAllowanceNotice}${gatewayExhaustedNotice}${transportExhaustedNotice}`,
     retryable,
     status,
     parseRetryAfterMs(response.headers),
@@ -345,23 +362,31 @@ function buildUsage(data: Record<string, unknown>): LanguageModelV3Usage {
     prompt_tokens_details?: { cached_tokens?: number };
     completion_tokens_details?: { reasoning_tokens?: number };
     prompt_cache_hit_tokens?: number;
+    // info 缓存写入（Anthropic cache_creation / 兼容 cache_write）
+    cache_creation_input_tokens?: number;
+    cache_write_input_tokens?: number;
     // info xAI 语音（stt/tts）按音频时长计费：顶层 seconds 原样保留在 usage.raw
     seconds?: number;
   };
 
   const cacheRead =
     usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
+  const cacheWrite =
+    usage.cache_creation_input_tokens ?? usage.cache_write_input_tokens;
   const reasoning = usage.completion_tokens_details?.reasoning_tokens;
 
   return {
     inputTokens: {
       total: usage.prompt_tokens,
       noCache:
-        cacheRead !== undefined && usage.prompt_tokens !== undefined
-          ? Math.max(0, usage.prompt_tokens - cacheRead)
+        usage.prompt_tokens !== undefined
+          ? Math.max(
+              0,
+              usage.prompt_tokens - (cacheRead ?? 0) - (cacheWrite ?? 0),
+            )
           : usage.prompt_tokens,
       cacheRead,
-      cacheWrite: undefined,
+      cacheWrite,
     },
     outputTokens: {
       total: usage.completion_tokens,

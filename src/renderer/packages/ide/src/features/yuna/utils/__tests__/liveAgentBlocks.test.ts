@@ -10,6 +10,7 @@ import {
 	extractTodosFromLiveBlocks,
 	liveBlocksToAssistantSegments,
 } from '../liveAgentBlocks';
+import type { AssistantSegment } from '../agentChatSegments';
 import { defaultT } from '../../i18n';
 
 describe('liveAgentBlocks', () => {
@@ -394,5 +395,34 @@ describe('liveAgentBlocks', () => {
 		expect(thinkingSegs[1] && thinkingSegs[1].type === 'thinking' && thinkingSegs[1].endedAt).toBe(
 			Date.parse('2026-04-05T12:00:09.000Z')
 		);
+	});
+
+	it('tool_render_details 事件按 toolCallId 关联并渲染细节（晚于 tool_result 也生效）', () => {
+		let st = createEmptyLiveAgentBlocks();
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_call',
+			name: 'edit',
+			args: '{"path":"src/a.ts"}',
+			toolCallId: 'call-rd-1',
+		});
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_result',
+			name: 'edit',
+			result: 'Updated src/a.ts',
+			success: true,
+			toolCallId: 'call-rd-1',
+		});
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_render_details',
+			toolCallId: 'call-rd-1',
+			name: 'edit',
+			details: { checkoutNotice: 'Edited worktree: feature (session: main)' },
+		});
+		const segs = liveBlocksToAssistantSegments(st.blocks, defaultT);
+		const texts = segs
+			.filter((s): s is Extract<AssistantSegment, { type: 'activity' }> => s.type === 'activity')
+			.map((s) => s.text);
+		expect(texts.some((text) => text.includes('Edited worktree: feature'))).toBe(true);
+		expect(JSON.stringify(segs)).not.toContain('yuna-tool-details');
 	});
 });

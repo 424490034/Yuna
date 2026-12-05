@@ -66,6 +66,16 @@ export interface SessionHeaderForkOrigin {
   entryId: string;
 }
 
+// info 会话花费基线（fork 时父会话已累计花费快照；own=主链、subagents=子代理）
+export interface SessionSpend {
+  // info 主链花费
+  own: number;
+  // info 子代理花费
+  subagents: number;
+  // info AI credits 纳额度（缺失=未知，不与 0 混算）
+  aiuNano?: number;
+}
+
 // info 会话 header 元数据
 export interface SessionHeaderMeta {
   // info 线程 id
@@ -80,6 +90,10 @@ export interface SessionHeaderMeta {
   continuationOf?: string;
   // info 分叉来源（本会话由来源会话锚点分叉创建；普通会话缺省）
   forkedFrom?: SessionHeaderForkOrigin;
+  // info 继承前缀的最后一条 entry id（分叉复制自父会话，统计去重父前缀用）
+  inheritedThroughEntryId?: string;
+  // info 分叉时父会话花费基线（本会话花费从 0 起算；旧 fork 缺省）
+  forkBaseline?: SessionSpend;
 }
 
 // info 解析后的 header（含定宽原文与去尾空白标题）
@@ -134,6 +148,11 @@ export function encodeHeaderLine(meta: SessionHeaderMeta): string {
     ...(meta.continuationOf ? { continuationOf: meta.continuationOf } : {}),
     // info 分叉来源仅在 fork 创建时写入，普通会话 header 保持既有字节形状
     ...(meta.forkedFrom ? { forkedFrom: meta.forkedFrom } : {}),
+    // info 继承前缀与花费基线仅在显式提供时写入，旧会话 header 保持既有字节形状
+    ...(meta.inheritedThroughEntryId
+      ? { inheritedThroughEntryId: meta.inheritedThroughEntryId }
+      : {}),
+    ...(meta.forkBaseline ? { forkBaseline: meta.forkBaseline } : {}),
   };
   return `${JSON.stringify(payload)}\n`;
 }
@@ -150,6 +169,26 @@ function parseForkOrigin(value: unknown): SessionHeaderForkOrigin | undefined {
     return undefined;
   }
   return { sessionId, entryId };
+}
+
+// info 解析花费基线（非对象/必填字段非法一律降级为未提供，不阻断 header 其它字段）
+function parseSessionSpend(value: unknown): SessionSpend | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as { own?: unknown; subagents?: unknown; aiuNano?: unknown };
+  const own = readNonNegativeNumber(record.own);
+  const subagents = readNonNegativeNumber(record.subagents);
+  if (own === undefined || subagents === undefined) {
+    return undefined;
+  }
+  const aiuNano = readNonNegativeNumber(record.aiuNano);
+  return aiuNano === undefined ? { own, subagents } : { own, subagents, aiuNano };
+}
+
+// info 读取非负有限数（非法返回 undefined）
+function readNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 // info 构造降级 header（损坏时版本 0、空线程 id，带 damaged 标记）
@@ -185,6 +224,8 @@ export function parseHeaderLineSafe(line: string): ParsedSessionHeader {
     title?: unknown;
     continuationOf?: unknown;
     forkedFrom?: unknown;
+    inheritedThroughEntryId?: unknown;
+    forkBaseline?: unknown;
   };
   const rawTitle = typeof parsed.title === 'string' ? parsed.title : '';
   const version =
@@ -194,6 +235,11 @@ export function parseHeaderLineSafe(line: string): ParsedSessionHeader {
       ? parsed.continuationOf
       : undefined;
   const forkedFrom = parseForkOrigin(parsed.forkedFrom);
+  const inheritedThroughEntryId =
+    typeof parsed.inheritedThroughEntryId === 'string' && parsed.inheritedThroughEntryId.length > 0
+      ? parsed.inheritedThroughEntryId
+      : undefined;
+  const forkBaseline = parseSessionSpend(parsed.forkBaseline);
   return {
     version,
     threadId: typeof parsed.threadId === 'string' ? parsed.threadId : '',
@@ -204,6 +250,8 @@ export function parseHeaderLineSafe(line: string): ParsedSessionHeader {
     damaged: false,
     ...(continuationOf ? { continuationOf } : {}),
     ...(forkedFrom ? { forkedFrom } : {}),
+    ...(inheritedThroughEntryId ? { inheritedThroughEntryId } : {}),
+    ...(forkBaseline ? { forkBaseline } : {}),
   };
 }
 
@@ -214,6 +262,32 @@ export function parseHeaderLine(line: string): ParsedSessionHeader {
     throw new Error('session header invalid');
   }
   return header;
+}
+
+// info 只读首行 header 的字节上限（title 定宽 256 字节 + 其余字段，8KB 足够）
+const SESSION_HEADER_READ_BYTES = 8192;
+
+/**
+ * 读取会话文件 header（只读首行前 8KB，避免全量读盘；文件缺失/读失败返回 undefined）。
+ * 供轻量透传 header 可选字段（如 fork 花费基线）的读路径使用。
+ *
+ * @param file 会话文件路径
+ * @returns 解析后的 header；文件不可读时为 undefined
+ */
+export async function readSessionHeader(file: string): Promise<ParsedSessionHeader | undefined> {
+  try {
+    const handle = await fs.open(file, 'r');
+    try {
+      const buffer = Buffer.alloc(SESSION_HEADER_READ_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      const line = buffer.subarray(0, bytesRead).toString('utf-8').split('\n')[0] ?? '';
+      return parseHeaderLineSafe(line);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 // info 落库前前置处理（失败降级为原样写入，不中断整批落盘）
@@ -263,6 +337,16 @@ function setSessionEntriesCache(
  */
 export function invalidateSessionEntriesCache(file: string): void {
   sessionEntriesCache.delete(sessionCacheKey(file));
+}
+
+/**
+ * 同步读取会话文件缓存的 header（未加载/已失效时返回 undefined）。
+ * 供需要 fork 来源/继承边界的同步路径消费，避免额外读盘。
+ * @param file 会话文件路径
+ * @returns 缓存 header；缓存未命中 undefined
+ */
+export function getCachedSessionHeader(file: string): ParsedSessionHeader | undefined {
+  return sessionEntriesCache.get(sessionCacheKey(file))?.header;
 }
 
 // info 读取文件当前 stat 并生成缓存（体积/mtime 同源）

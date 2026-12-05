@@ -62,4 +62,48 @@ describe('resolveModelCapabilities × 发现元数据', () => {
     registerDiscoveredModelMetadata('custom-model-xyz', { contextWindow: 55_555 });
     expect(resolveModelCapabilities('relay/custom-model-xyz', 'vendor').contextWindow).toBe(55_555);
   });
+
+  it('发现能力标志与扩展上下文元数据映射到能力位', () => {
+    registerDiscoveredModelMetadata('catalog-flag-model', {
+      flags: {
+        supportsComputerUse: true,
+        hostedImage: true,
+        imageModel: 'img-1',
+        webSearchModel: 'search-1',
+        omitMaxOutputTokens: true,
+        requiresGlyphTokenization: true,
+        toolSchemasInContext: true,
+        requiresToolResultImageHoisting: true,
+        supportsAssistantPrefill: true,
+      },
+      maxContextWindow: 2_000_000,
+      contextWindowAuthoritative: true,
+      longContextWindowUncapped: true,
+    });
+
+    const caps = resolveModelCapabilities('catalog-flag-model', 'some-custom-vendor');
+    expect(caps.supportsComputerUse).toBe(true);
+    expect(caps.hostedImage).toBe(true);
+    expect(caps.imageModel).toBe('img-1');
+    expect(caps.webSearchModel).toBe('search-1');
+    expect(caps.omitMaxOutputTokens).toBe(true);
+    expect(caps.requiresGlyphTokenization).toBe(true);
+    expect(caps.toolSchemasInContext).toBe(true);
+    expect(caps.requiresToolResultImageHoisting).toBe(true);
+    expect(caps.supportsAssistantPrefill).toBe(true);
+    expect(caps.maxContextWindow).toBe(2_000_000);
+    expect(caps.contextWindowAuthoritative).toBe(true);
+    expect(caps.longContextWindowUncapped).toBe(true);
+  });
+
+  it('发现思考阶梯映射可用档位与强制思考标记', () => {
+    registerDiscoveredModelMetadata('catalog-thinking-model', {
+      thinking: { mode: 'effort', efforts: ['low', 'high'], requiresEffort: true },
+    });
+
+    const caps = resolveModelCapabilities('catalog-thinking-model', 'some-custom-vendor');
+    expect(caps.supportedEfforts).toEqual(['low', 'high']);
+    expect(caps.reasoningRequired).toBe(true);
+    expect(caps.thinkingLadder).toMatchObject({ mode: 'effort', efforts: ['low', 'high'] });
+  });
 });

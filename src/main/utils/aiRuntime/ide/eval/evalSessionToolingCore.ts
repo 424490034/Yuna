@@ -28,6 +28,8 @@ export interface EvalBridgeResourceWrapOptions {
   guard: EvalResourceGuard;
   // 调用被资源限制拦截时记录审计并返回标识
   onBlocked: (request: EvalToolBridgeRequest, violation: EvalResourceViolation) => string;
+  // 工具调用活动回调，用于重置空闲计时
+  onActivity?: () => void;
 }
 
 // 构造工具调用上限失败结果
@@ -79,10 +81,11 @@ export function prepareSessionTools(options: EvalSessionOptions): PreparedSessio
 export function wrapBridgeForResources(
   options: EvalBridgeResourceWrapOptions,
 ): EvalToolBridge {
-  const { bridge, guard, onBlocked } = options;
+  const { bridge, guard, onBlocked, onActivity } = options;
 
   // 先记录调用次数再委托原始工具桥
   const call = (request: EvalToolBridgeRequest) => {
+    onActivity?.();
     const violation = guard.recordToolCall();
     if (violation) {
       const auditId = onBlocked(request, violation);

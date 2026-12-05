@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { EXPECTED_ENGINE_VERSION } from '../../../../../ai/tools/ide/engineVersion.generated';
 import {
 	assertRepoCapabilities,
 	loadPiNatives,
@@ -88,10 +89,12 @@ describe('piNativesVcs 加载与探测', () => {
 		resetPiNativesForTests();
 	});
 
-	it('原生模块不可用时给出修复命令与版本提示', async () => {
+	it('原生模块不可用时给出修复命令与派生版本提示', async () => {
 		setPiNativesModuleForTests(null);
 		await expect(loadPiNatives()).rejects.toThrow(/bundle-ide-tool\.mjs/);
-		await expect(loadPiNatives()).rejects.toThrow(/19\.2\.1/);
+		await expect(loadPiNatives()).rejects.toThrow(
+			new RegExp(EXPECTED_ENGINE_VERSION.replace(/\./g, '\\.')),
+		);
 	});
 
 	it('能力缺失时硬失败并指名缺失项', async () => {

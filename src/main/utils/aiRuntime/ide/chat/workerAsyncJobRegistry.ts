@@ -47,6 +47,22 @@ export function setWorkerAsyncJobJournal(sink: WorkerAsyncJobJournalSink | null)
   journalSink = sink;
 }
 
+/**
+ * 判定是否属于兼容的 worker 作业 id 形态。
+ *
+ * 19.4.0 worker 仍发 `bg_<n>`，未来可能切换为两词 slug；两种形态均按不透明 id
+ * 原样透传，本函数只做兼容判定，不改写当前 id。
+ * @param id 作业 id
+ * @returns 命中任一兼容形态返回 true
+ */
+export function isCompatibleWorkerJobId(id: string): boolean {
+  const trimmed = id.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return /^bg_[A-Za-z0-9]+$/.test(trimmed) || /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(trimmed);
+}
+
 /** 归一次作业类型（保留 eval/task，其余按后台命令展示） */
 function normalizeJobType(value: string): IdeAsyncJobSnapshotSource['type'] {
   if (value === 'eval' || value === 'task') {

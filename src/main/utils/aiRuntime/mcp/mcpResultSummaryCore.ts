@@ -98,6 +98,28 @@ function formatStructuredContent(structured: unknown): string {
   }
 }
 
+// info 按 base64 文本长度估算解码后字节数（摘要展示用）
+function approxBase64Bytes(data: string): number {
+  const normalized = data.replace(/\s+/g, '');
+  if (normalized.length === 0) return 0;
+  const padding = normalized.endsWith('==') ? 2 : normalized.endsWith('=') ? 1 : 0;
+  return Math.floor((normalized.length * 3) / 4) - padding;
+}
+
+// info 渲染资源链接：标题优先，附带 mime 与描述
+function formatResourceLink(item: {
+  uri: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}): string {
+  const label = item.title ?? item.name ?? item.uri;
+  const details = [item.mimeType, item.description].filter((value): value is string => Boolean(value));
+  const suffix = details.length > 0 ? ` (${details.join(', ')})` : '';
+  return `[Resource link: ${label}${suffix}, uri=${item.uri}]`;
+}
+
 // info 将 MCP 工具调用响应转为模型可读文本摘要
 export function mcpResultToTextSummary(result: McpCallToolResponse): string {
   // info 响应异常时退化为 JSON 字符串，避免模型看到空内容
@@ -113,6 +135,14 @@ export function mcpResultToTextSummary(result: McpCallToolResponse): string {
         break;
       case 'image':
         parts.push(`[Image: ${item.mimeType || 'image/png'}, delivered to user]`);
+        break;
+      case 'audio':
+        parts.push(
+          `[Audio: ${item.mimeType || 'audio/*'}, ${approxBase64Bytes(item.data)} bytes, delivered to user]`,
+        );
+        break;
+      case 'resource_link':
+        parts.push(formatResourceLink(item));
         break;
       case 'resource':
         // info blob 资源（二进制）标注为已交付，text 资源直接取文本

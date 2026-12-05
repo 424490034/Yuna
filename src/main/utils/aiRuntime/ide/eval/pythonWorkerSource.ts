@@ -152,6 +152,10 @@ async def _yuna_prelude(namespace, parameters=None):
 _namespace["_yuna_prelude"] = _yuna_prelude
 
 
+# 通知宿主工作进程已就绪，可开始接收单元格
+_emit({"type": "ready"})
+
+
 for _line in _control:
     try:
         _request = json.loads(_line)

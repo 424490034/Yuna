@@ -17,6 +17,8 @@ export interface EvalHostStatusSnapshot {
   state: EvalHostLifecycleState;
   // 会话语言
   language: EvalSettingsLanguage;
+  // 生效的空闲超时阈值
+  idleTimeoutMs: number;
   // 是否启用 Eval
   enabled: boolean;
   // 底层会话状态

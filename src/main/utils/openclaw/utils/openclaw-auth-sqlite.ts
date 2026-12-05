@@ -8,6 +8,7 @@ import { constants } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import Database from 'better-sqlite3';
+import { initializeSqliteSchema } from '../../sqlite3/sqliteSchemaCore';
 
 /** SQLite 数据库实例类型 */
 type AuthSqliteDatabase = Database.Database;
@@ -105,21 +106,40 @@ function ensureAgentAuthDir(agentId: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-/** 确保数据库 schema 存在并记录 meta */
+/** 读取库头 schema 版本（缺失/非法按 0） */
+function readUserVersion(db: AuthSqliteDatabase): number {
+  const raw = db.pragma('user_version') as unknown;
+  const first = Array.isArray(raw) ? raw[0] : undefined;
+  if (first && typeof first === 'object') {
+    const value = (first as Record<string, unknown>).user_version;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Math.trunc(value);
+    }
+  }
+  return 0;
+}
+
+/** 确保数据库 schema 存在并记录 meta（版本已最新时零写入快路径） */
 function ensureDatabaseSchema(db: AuthSqliteDatabase, agentId: string): void {
-  db.exec(OPENCLAW_AGENT_SCHEMA_SQL);
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
-  const now = Date.now();
-  db.prepare(`
-    INSERT INTO schema_meta (
-      meta_key, role, schema_version, agent_id, app_version, created_at, updated_at
-    ) VALUES (?, 'agent', ?, ?, NULL, ?, ?)
-    ON CONFLICT(meta_key) DO UPDATE SET
-      role = excluded.role,
-      schema_version = excluded.schema_version,
-      agent_id = excluded.agent_id,
-      updated_at = excluded.updated_at
-  `).run(PRIMARY_ROW_KEY, SCHEMA_VERSION, agentId, now, now);
+  initializeSqliteSchema(db, () => {
+    // info 版本门：已是最新则只读事务内直接返回，不抢写锁
+    if (readUserVersion(db) >= SCHEMA_VERSION) {
+      return;
+    }
+    db.exec(OPENCLAW_AGENT_SCHEMA_SQL);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+    const now = Date.now();
+    db.prepare(`
+      INSERT INTO schema_meta (
+        meta_key, role, schema_version, agent_id, app_version, created_at, updated_at
+      ) VALUES (?, 'agent', ?, ?, NULL, ?, ?)
+      ON CONFLICT(meta_key) DO UPDATE SET
+        role = excluded.role,
+        schema_version = excluded.schema_version,
+        agent_id = excluded.agent_id,
+        updated_at = excluded.updated_at
+    `).run(PRIMARY_ROW_KEY, SCHEMA_VERSION, agentId, now, now);
+  });
 }
 
 /** 收紧数据库文件权限（POSIX 0600，Windows 尽力而为） */

@@ -834,6 +834,8 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:readResource',
   'mcp:reauthServer',
   'mcp:unauthorizeServer',
+  'mcp:getBuiltinSettings',
+  'mcp:setBuiltinSettings',
 ]);
 
 /** IDE 专属 MCP 通道集合（转发宿主 /ide/mcp/rpc，仅操作 ide. 前缀临时 server） */
@@ -991,9 +993,15 @@ const invokeIdeMcp = async (
       baseUrl: payload.url,
       headers: payload.headers,
       autoStart: payload.autoStart !== false,
-      autoApproveTools: [],
-      disabledTools: [],
-      disabledAutoApproveTools: [],
+      autoApproveTools: Array.isArray(payload.autoApproveTools)
+        ? payload.autoApproveTools.map(String)
+        : [],
+      disabledTools: Array.isArray(payload.disabledTools)
+        ? payload.disabledTools.map(String)
+        : [],
+      disabledAutoApproveTools: Array.isArray(payload.disabledAutoApproveTools)
+        ? payload.disabledAutoApproveTools.map(String)
+        : [],
       isTrusted: false,
       sortOrder: 0,
       isActive: payload.enabled !== false,
@@ -1002,16 +1010,23 @@ const invokeIdeMcp = async (
     };
     const id = String(payload.id ?? '');
     if (id) {
-      // info 更新分支：先取宿主现值，保留 autoApproveTools/disabledTools/isTrusted/sortOrder，
-      // info 避免 IDE 侧保存覆盖宿主已配置的工具白名单与信任状态
+      // info 更新分支：先取宿主现值；载荷未携带的工具列表沿用宿主值，
+      // info 避免 IDE 侧普通保存覆盖宿主已配置的工具白名单与信任状态
       const list = await loadHostList();
       const existing = list?.servers.find((s) => String(s.id ?? '') === id);
       const patch: HostMcpRecord = {
         ...hostConfig,
         ...(existing
           ? {
-              autoApproveTools: existing.autoApproveTools ?? [],
-              disabledTools: existing.disabledTools ?? [],
+              autoApproveTools: Array.isArray(payload.autoApproveTools)
+                ? payload.autoApproveTools.map(String)
+                : (existing.autoApproveTools ?? []),
+              disabledTools: Array.isArray(payload.disabledTools)
+                ? payload.disabledTools.map(String)
+                : (existing.disabledTools ?? []),
+              disabledAutoApproveTools: Array.isArray(payload.disabledAutoApproveTools)
+                ? payload.disabledAutoApproveTools.map(String)
+                : (existing.disabledAutoApproveTools ?? []),
               isTrusted: existing.isTrusted ?? false,
               sortOrder: existing.sortOrder ?? 0,
             }
@@ -1168,7 +1183,28 @@ const invokeIdeMcp = async (
       ok: data.ok === true,
       status: String(data.status ?? (data.ok === true ? 'connected' : 'error')),
       error: typeof data.error === 'string' ? data.error : undefined,
+      // info 真实授权地址透传（仅后端已回传时携带，不在此自造）
+      ...(typeof data.authorizationUrl === 'string' && data.authorizationUrl
+        ? { authorizationUrl: data.authorizationUrl }
+        : {}),
     };
+  }
+  // info 模型自主安装设置读取：宿主返回 {data: settings}，映射为 {ok, settings}
+  if (channel === 'mcp:getBuiltinSettings') {
+    const resp = await postNodeServer('/mcp/get-builtin-settings', {});
+    if (!resp) {
+      return null;
+    }
+    return { ok: true, settings: (resp.data ?? {}) as HostMcpRecord };
+  }
+  // info 模型自主安装设置更新：载荷平铺为 {settings}，成功后回传服务端归一结果
+  if (channel === 'mcp:setBuiltinSettings') {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const resp = await postNodeServer('/mcp/set-builtin-settings', { settings: payload });
+    if (!resp) {
+      return null;
+    }
+    return { ok: true, settings: (resp.data ?? payload) as HostMcpRecord };
   }
   return null;
 };
@@ -1284,11 +1320,14 @@ const invokeIdeSkillsMarketInstall = async (args: unknown[]): Promise<Record<str
   const payload = (args[0] ?? {}) as Record<string, unknown>;
   const source = String(payload.source ?? '');
   const identifier = String(payload.identifier ?? '');
+  // info 脚本审批标记原样透传宿主；缺省视为未批准
+  const approveScripts = payload.approveScripts === true;
+  const expectedIntegrity = typeof payload.expectedIntegrity === 'string' ? payload.expectedIntegrity : undefined;
   if (!source || !identifier) {
     return { ok: false, error: 'invalid-input' };
   }
   if (source === 'clawhub') {
-    const clawhubResp = await postNodeServer('/openclaw/skills/install', { slug: identifier }, 300_000);
+    const clawhubResp = await postNodeServer('/openclaw/skills/install', { slug: identifier, approveScripts }, 300_000);
     if (!clawhubResp) {
       return null;
     }
@@ -1297,7 +1336,11 @@ const invokeIdeSkillsMarketInstall = async (args: unknown[]): Promise<Record<str
     }
     return { ok: true, skill: null };
   }
-  const resp = await postNodeServer('/skill-manager/install', { source, identifier }, 300_000);
+  const resp = await postNodeServer(
+    '/skill-manager/install',
+    { source, identifier, approveScripts, ...(expectedIntegrity ? { expectedIntegrity } : {}) },
+    300_000,
+  );
   if (!resp) {
     return null;
   }
@@ -2132,6 +2175,7 @@ const invokeHandler = async (
         projectPluginsRoot: null,
         installed: [],
         marketplaces: [],
+        caseConflicts: [],
       };
     case channel === 'plugins:getRuntimeState':
       return { plugins: [], skills: [], commands: [], mcpServers: [] };
@@ -2926,6 +2970,10 @@ const invokeHandler = async (
     case channel === 'mcp:saveServer':
       // info 浏览器 mock：保存仅更新本地状态（getServers 恒空，保存无宿主真源），诚实失败
       return { ok: false, error: 'mock 环境不支持保存 MCP 配置' };
+    case channel === 'mcp:getBuiltinSettings':
+    case channel === 'mcp:setBuiltinSettings':
+      // info 浏览器 mock：无宿主设置存储，自主安装设置读写诚实失败
+      return { ok: false, error: 'mock 环境不支持 MCP 自主安装设置' };
     case channel === 'feishu:getCallbackUrls':
       return { urls: [] };
     case channel === 'feishu:runOauth':

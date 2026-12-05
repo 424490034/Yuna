@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import { axiosInstance } from '../../../config/setupAxios';
 import { IpcMainKey } from '../../../../../../../main/consts';
+import type { McpToolCallMetrics } from '../types/mcpTypes';
 
 /** MCP 连接状态（IDE 侧归一化后的展示态，与 McpServerStatus['status'] 兼容子集） */
 export type McpLiveStatus = 'connected' | 'connecting' | 'error' | 'stopped' | 'disconnected';
@@ -27,6 +28,8 @@ export interface McpLiveServerStatus {
   toolCount: number;
   /** 错误信息（error 态携带） */
   error?: string;
+  /** 工具调用指标（无调用数据时不出现） */
+  toolMetrics?: McpToolCallMetrics;
 }
 
 /** 增量事件体（主进程广播载荷） */
@@ -36,6 +39,7 @@ interface McpStatusStreamEvent {
   state: string;
   toolCount?: number;
   error?: string;
+  toolMetrics?: McpToolCallMetrics;
 }
 
 /** 首帧快照事件体（主进程快照查询返回） */
@@ -44,6 +48,30 @@ interface McpStatusSnapshotEvent {
   servers: Array<Omit<McpStatusStreamEvent, 'type'>>;
 }
 
+/** 归一化宿主指标（字段缺失或类型异常时返回 undefined，旧状态保持兼容） */
+function normalizeToolMetrics(raw: unknown): McpToolCallMetrics | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  // info 以最小计数三元组作为有效性判定，缺失视为旧状态不下发指标
+  const metrics = raw as Partial<McpToolCallMetrics>;
+  if (
+    typeof metrics.successCount !== 'number' ||
+    typeof metrics.failureCount !== 'number' ||
+    typeof metrics.totalCount !== 'number'
+  ) {
+    return undefined;
+  }
+  return {
+    successCount: metrics.successCount,
+    failureCount: metrics.failureCount,
+    totalCount: metrics.totalCount,
+    ...(typeof metrics.lastDurationMs === 'number' ? { lastDurationMs: metrics.lastDurationMs } : {}),
+    ...(typeof metrics.averageDurationMs === 'number' ? { averageDurationMs: metrics.averageDurationMs } : {}),
+    ...(typeof metrics.lastError === 'string' && metrics.lastError ? { lastError: metrics.lastError } : {}),
+    ...(typeof metrics.lastErrorAt === 'number' ? { lastErrorAt: metrics.lastErrorAt } : {}),
+  };
+}
 /** 宿主运行时态 → IDE 展示态（reconnecting 归一 connecting；crashed/pending-trust 归一 error） */
 function normalizeStatus(state: string): McpLiveStatus {
   if (state === 'connected') return 'connected';
@@ -54,11 +82,19 @@ function normalizeStatus(state: string): McpLiveStatus {
 }
 
 /** 事件项 → 归一化实时状态 */
-function toLiveStatus(item: { state: string; toolCount?: number; error?: string }): McpLiveServerStatus {
+function toLiveStatus(item: {
+  state: string;
+  toolCount?: number;
+  error?: string;
+  toolMetrics?: unknown;
+}): McpLiveServerStatus {
+  // info 指标可选：旧服务端不下发时保持 undefined
+  const toolMetrics = normalizeToolMetrics(item.toolMetrics);
   return {
     status: normalizeStatus(item.state),
     toolCount: item.toolCount ?? 0,
     ...(item.error ? { error: item.error } : {}),
+    ...(toolMetrics ? { toolMetrics } : {}),
   };
 }
 

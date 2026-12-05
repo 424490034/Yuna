@@ -69,6 +69,14 @@ import {
 } from './mcpProgressThrottleCore';
 import { formatMcpProgressText } from './mcpProgressDisplayCore';
 import {
+  createMcpToolCallMetrics,
+  extractMcpToolResultErrorText,
+  recordMcpToolCallFailure,
+  recordMcpToolCallSuccess,
+  serializeMcpToolMetrics,
+  type McpToolCallMetrics,
+} from './mcpToolMetricsCore';
+import {
   buildMcpToolErrorMessage,
   classifyMcpToolError,
   resolveMcpToolTimeoutMs,
@@ -79,6 +87,16 @@ import {
   serializeToolsCachePayload,
   type ToolsCacheConfigInput,
 } from './toolDefsCacheCore';
+import {
+  createMcpMountStore,
+  type McpMountedServer,
+  type McpMountResult,
+  type McpServerOrigin,
+} from './mcpMountStoreCore';
+import {
+  resolveInitialOAuthScope,
+  shouldPersistOAuthToConfig,
+} from './mcpOAuthScopeCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { resolvePromptArguments } from './promptArgumentsCore';
 import { createMcpToolRefreshBarrier } from './mcpToolRefreshBarrier';
@@ -127,6 +145,8 @@ interface ManagedServer {
   prompts: McpPrompt[];
   lastError: string | null;
   version: string | null;
+  // info 工具调用指标（成功/失败计数、最近/平均耗时、最近脱敏错误）
+  toolMetrics: McpToolCallMetrics;
   // info 提示列表拉取失败后的负缓存截止时间（期内不再按需重拉）
   promptsFetchFailedUntil?: number;
   // info 重试退避:空工具列表 5 分钟退避,失败连接 30 秒退避
@@ -186,6 +206,12 @@ class McpClientRuntimeClass {
   private pendingConnects = new Map<string, Promise<McpServerRuntimeInfo>>();
   // info IDE 专属临时 server 配置（内存注册，不写 SQLite，id 强制 ide. 前缀）
   private ephemeralConfigs = new Map<string, McpServerConfig>();
+  // info 运行时挂载登记表（内存，跨 reload 保留；同名配置胜出）
+  private mountedServers = createMcpMountStore();
+  // info 挂载/显式授权的 OAuth scope（会话拥有来源不写回用户配置）
+  private explicitOAuthScopes = new Map<string, string>();
+  // info 授权地址订阅者（按 serverId 分桶；真实 OAuth 流程产出地址时通知授权治理 RPC）
+  private authUrlListeners = new Map<string, Set<(url: string) => void>>();
   // info 活跃的工具调用 (callId → AbortController)
   private activeToolCalls = new Map<string, AbortController>();
 
@@ -298,6 +324,37 @@ class McpClientRuntimeClass {
     }
   }
 
+  // info 订阅指定 server 的授权地址（真实 OAuth 流程产出时回调）；返回取消订阅函数
+  onAuthorizationUrl(serverId: string, listener: (url: string) => void): () => void {
+    const listeners = this.authUrlListeners.get(serverId) ?? new Set<(url: string) => void>();
+    listeners.add(listener);
+    this.authUrlListeners.set(serverId, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) {
+        this.authUrlListeners.delete(serverId);
+      }
+    };
+  }
+
+  // info 触发授权地址通知（单监听器异常不影响其余订阅者）
+  private notifyAuthorizationUrl(serverId: string, url: string): void {
+    const listeners = this.authUrlListeners.get(serverId);
+    if (!listeners) {
+      return;
+    }
+    for (const listener of listeners) {
+      try {
+        listener(url);
+      } catch (error) {
+        aiLogger.error('[McpClientRuntime] 授权地址监听器异常', {
+          serverId,
+          error: String(error),
+        });
+      }
+    }
+  }
+
   // info 状态赋值统一出口：收敛 managed.status 写入并在状态实际变化时推送事件
   // info 消费方据 {serverId,state,toolCount,error} 实时更新 UI，避免轮询
   private setStatus(managed: ManagedServer, next: McpServerRuntimeState): void {
@@ -307,12 +364,31 @@ class McpClientRuntimeClass {
     if (prev === next) {
       return;
     }
+    // info 指标可选：无调用数据时不携带，保持旧字段兼容
+    const metrics = serializeMcpToolMetrics(managed.toolMetrics);
     this.notifyStatusChanged({
       serverId: managed.config.id,
       state: next,
       toolCount: managed.tools.length,
       // info error 可选：仅在存在错误时携带（connected/disconnected 等无错态不带 error 字段）
       ...(managed.lastError ? { error: managed.lastError } : {}),
+      ...(metrics ? { toolMetrics: metrics } : {}),
+    });
+  }
+
+  // info 工具调用指标变更推送（状态不变也推送，供 SSE 实时刷新延迟/错误展示）
+  private notifyToolMetricsChanged(managed: ManagedServer): void {
+    // info 无调用数据时不推送，避免干扰旧消费方
+    const metrics = serializeMcpToolMetrics(managed.toolMetrics);
+    if (!metrics) {
+      return;
+    }
+    this.notifyStatusChanged({
+      serverId: managed.config.id,
+      state: managed.status,
+      toolCount: managed.tools.length,
+      ...(managed.lastError ? { error: managed.lastError } : {}),
+      toolMetrics: metrics,
     });
   }
 
@@ -457,8 +533,7 @@ class McpClientRuntimeClass {
 
   // info 预热建连：内置 server 需先按需创建 inMemory 实例，再走一次性 transport 建连
   private async connectForWarmup(serverId: string): Promise<McpServerRuntimeInfo> {
-    const config =
-      this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
+    const config = await this.resolveServerConfig(serverId);
     if (config?.isBuiltin && config.builtinId) {
       if (!BuiltinMcpRegistry.has(config.builtinId)) {
         const created = await BuiltinMcpRegistry.getOrCreate(config.builtinId);
@@ -550,6 +625,8 @@ class McpClientRuntimeClass {
   getRuntimeInfo(serverId: string): McpServerRuntimeInfo {
     const managed = this.servers.get(serverId);
     if (!managed) return { serverId, status: 'disconnected' };
+    // info 指标可选：无调用数据时不携带，保持旧字段兼容
+    const metrics = serializeMcpToolMetrics(managed.toolMetrics);
     return {
       serverId,
       status: managed.status,
@@ -557,6 +634,7 @@ class McpClientRuntimeClass {
       error: managed.lastError || undefined,
       version: managed.version || undefined,
       tools: managed.tools,
+      ...(metrics ? { toolMetrics: metrics } : {}),
     };
   }
 
@@ -594,6 +672,78 @@ class McpClientRuntimeClass {
     return this.ephemeralConfigs.get(serverId);
   }
 
+  // info 挂载 runtime server（已有配置 id 胜出；replace 覆盖同名挂载）
+  mountServer(
+    config: McpServerConfig,
+    options: { existingConfigIds: ReadonlySet<string>; replace?: boolean; oauthScope?: string },
+  ): McpMountResult {
+    const result = this.mountedServers.mount(
+      { config, ...(options.replace ? { replace: true } : {}) },
+      options.existingConfigIds,
+    );
+    if (result.ok && options.oauthScope?.trim()) {
+      this.explicitOAuthScopes.set(config.id, options.oauthScope.trim());
+    }
+    return result;
+  }
+
+  // info 卸载挂载 runtime server（仅移出登记表，连接清理由服务层完成）
+  unmountServer(serverId: string): McpMountedServer | undefined {
+    const record = this.mountedServers.get(serverId);
+    if (!record) return undefined;
+    this.mountedServers.unmount(serverId);
+    this.explicitOAuthScopes.delete(serverId);
+    return record;
+  }
+
+  // info 读取挂载配置
+  getMountedConfig(serverId: string): McpServerConfig | undefined {
+    return this.mountedServers.get(serverId)?.config;
+  }
+
+  // info 列出挂载记录
+  listMountedServers(): McpMountedServer[] {
+    return this.mountedServers.list();
+  }
+
+  // info 判断是否挂载来源
+  hasMountedServer(serverId: string): boolean {
+    return this.mountedServers.get(serverId) !== undefined;
+  }
+
+  // info reload 后丢弃与配置同名的挂载（配置胜出）
+  reconcileMountedServers(existingConfigIds: ReadonlySet<string>): McpMountedServer[] {
+    return this.mountedServers.reconcile(existingConfigIds);
+  }
+
+  // info 记录显式 OAuth scope（会话拥有来源只保留在内存）
+  setExplicitOAuthScope(serverId: string, scope: string): void {
+    const trimmed = scope.trim();
+    if (trimmed) this.explicitOAuthScopes.set(serverId, trimmed);
+    else this.explicitOAuthScopes.delete(serverId);
+  }
+
+  // info 读取显式 OAuth scope
+  getExplicitOAuthScope(serverId: string): string | undefined {
+    return this.explicitOAuthScopes.get(serverId);
+  }
+
+  // info 解析 server 来源（挂载 > IDE 临时 > 持久配置）
+  getServerOrigin(serverId: string): McpServerOrigin {
+    if (this.mountedServers.get(serverId)) return 'mounted';
+    if (this.ephemeralConfigs.has(serverId)) return 'ephemeral';
+    return 'config';
+  }
+
+  // info 统一配置解析：挂载优先，其次 IDE 临时，最后持久配置
+  async resolveServerConfig(serverId: string): Promise<McpServerConfig | null> {
+    return (
+      this.mountedServers.get(serverId)?.config ??
+      this.ephemeralConfigs.get(serverId) ??
+      (await McpServerStore.getById(serverId))
+    );
+  }
+
   async connect(serverId: string): Promise<McpServerRuntimeInfo> {
     // info 并发去重
     const pending = this.pendingConnects.get(serverId);
@@ -627,8 +777,8 @@ class McpClientRuntimeClass {
     serverId: string,
     skipHealthCheck: boolean,
   ): Promise<McpServerRuntimeInfo> {
-    // info 配置解析:IDE 临时 server 优先(内存),其余回落 SQLite store
-    const config = this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
+    // info 配置解析:挂载/IDE 临时 server 优先(内存),其余回落 SQLite store
+    const config = await this.resolveServerConfig(serverId);
     if (!config) return { serverId, status: 'error', error: '配置不存在' };
 
     let managed = this.servers.get(serverId);
@@ -645,6 +795,7 @@ class McpClientRuntimeClass {
         prompts: [],
         lastError: null,
         version: null,
+        toolMetrics: createMcpToolCallMetrics(),
         stormState: createReconnectStormState(),
       };
       this.servers.set(serverId, managed);
@@ -692,10 +843,9 @@ class McpClientRuntimeClass {
     transport: SSEClientTransport | StreamableHTTPClientTransport,
     managed: ManagedServer,
   ): Promise<void> {
-    // info 配置解析:IDE 临时(ephemeral)server 优先(内存)，与 _connect 同语义
-    // info （临时 server 不落库，只读 SQLite store 会让其触发 OAuth 时必抛"OAuth 获取配置失败"）
-    const config =
-      this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
+    // info 配置解析:挂载/IDE 临时 server 优先(内存)，与 _connect 同语义
+    // info （临时/挂载 server 不落库，只读 SQLite store 会让其触发 OAuth 时必抛"OAuth 获取配置失败"）
+    const config = await this.resolveServerConfig(serverId);
     if (!config) throw new Error('OAuth 获取配置失败');
 
     // info 1. 启动本地回调服务器
@@ -712,11 +862,25 @@ class McpClientRuntimeClass {
 
     try {
       // info 2. 创建 OAuthClientProvider 指向回调服务器
+      // info 显式 oauth.scope 优先；会话拥有来源（mount/ephemeral）不写回用户配置
+      const origin = this.getServerOrigin(serverId);
+      const scopeDecision = resolveInitialOAuthScope({
+        explicitScope: this.explicitOAuthScopes.get(serverId),
+      });
+      const persistScope = shouldPersistOAuthToConfig(origin);
       const { McpOAuthClientProvider } = await import('./oauth/provider');
       const provider = new McpOAuthClientProvider({
         serverUrlHash: config.baseUrl ? crypto.createHash('md5').update(config.baseUrl).digest('hex') : config.id,
         callbackUrl,
+        ...(scopeDecision.scope ? { scopes: scopeDecision.scope } : {}),
+        // info 真实授权地址回传授权治理 RPC：授权块展示/复制用，禁止界面自造
+        onAuthorizationUrl: (url) => this.notifyAuthorizationUrl(serverId, url),
       });
+      if (persistScope && scopeDecision.scope && scopeDecision.source === 'explicit') {
+        aiLogger.info(
+          `[McpRuntime] ${config.name} 使用显式 OAuth scope（可写回配置）: ${scopeDecision.scope}`,
+        );
+      }
       // info state 防伪：SDK 经 provider.state() 把 state 携带到授权 URL，回调侧据此强校验（防 CSRF）
       callbackServer.setExpectedStateProvider(() => provider.getAuthorizationState());
 
@@ -943,11 +1107,15 @@ class McpClientRuntimeClass {
             ? { resourceMetadataUrl: challenge.resourceMetadataUrl }
             : {}),
         });
-        const scope = mergeStepUpScopes({
-          granted: typeof tokens?.scope === 'string' ? tokens.scope : '',
-          advertised,
-          challenged: challenge.scope ?? '',
-        });
+        // info 显式 oauth.scope 优先，不做 granted/advertised/challenged 并集
+        const explicitScope = this.explicitOAuthScopes.get(serverId)?.trim();
+        const scope = explicitScope
+          ? resolveInitialOAuthScope({ explicitScope }).scope
+          : mergeStepUpScopes({
+              granted: typeof tokens?.scope === 'string' ? tokens.scope : '',
+              advertised,
+              challenged: challenge.scope ?? '',
+            });
         const resourceMetadataUrl = resolveProtectedResourceMetadataUrl({
           serverUrl: baseUrl,
           ...(challenge.resourceMetadataUrl
@@ -957,9 +1125,11 @@ class McpClientRuntimeClass {
               : {}),
         });
         // info 授权线索只含地址与 scope，不含任何凭据原文
+        // info 会话拥有来源（mount/ephemeral）不把 scope 写回配置
+        const persistScope = shouldPersistOAuthToConfig(this.getServerOrigin(serverId));
         await storage.saveAuthResourceHint({
           ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
-          ...(scope ? { scope } : {}),
+          ...(persistScope && scope ? { scope } : {}),
         });
         const events = new EventEmitter();
         const { OAuthCallbackServer } = await import('./oauth/callback');
@@ -975,6 +1145,8 @@ class McpClientRuntimeClass {
             serverUrlHash: hash,
             callbackUrl: callbackServer.getCallbackUrl(),
             ...(scope ? { scopes: scope } : {}),
+            // info step-up 真实授权地址同样回传授权治理 RPC
+            onAuthorizationUrl: (url) => this.notifyAuthorizationUrl(serverId, url),
           });
           callbackServer.setExpectedStateProvider(() => provider.getAuthorizationState());
           // info 先备份旧 token：用户取消/授权失败时恢复，避免 step-up 反向丢凭据
@@ -1422,6 +1594,8 @@ class McpClientRuntimeClass {
     const ctrl = new AbortController();
     const toolCallId = callId || `call_${Date.now()}`;
     this.activeToolCalls.set(toolCallId, ctrl);
+    // info 本次调用起始时间（成功/失败均以此统计整体耗时）
+    const callStartedAt = Date.now();
 
     // info 超时配置分层：env（部署级）> server 配置（0=关闭）> 默认 60s；关闭时不传 timeout
     const timeoutMs = resolveMcpToolTimeoutMs(managed.config.timeout);
@@ -1634,12 +1808,38 @@ class McpClientRuntimeClass {
         message: `调用工具: ${toolName}`,
       });
 
+      // info 记录本次调用指标（isError 结果按失败计量，其余按成功计量）
+      const durationMs = Date.now() - callStartedAt;
+      if (result.isError) {
+        managed.toolMetrics = recordMcpToolCallFailure({
+          metrics: managed.toolMetrics,
+          durationMs,
+          errorMessage: extractMcpToolResultErrorText(result.content),
+          now: Date.now(),
+        });
+      } else {
+        managed.toolMetrics = recordMcpToolCallSuccess({
+          metrics: managed.toolMetrics,
+          durationMs,
+        });
+      }
+      this.notifyToolMetricsChanged(managed);
+
       return {
         content: (result.content || []) as McpCallToolResponse['content'],
         structuredContent: result.structuredContent,
         isError: Boolean(result.isError),
       };
     } catch (err) {
+      // info 记录失败指标（错误文本经脱敏与限长，附本次调用整体耗时）
+      const failedManaged = this.servers.get(serverId) ?? managed;
+      failedManaged.toolMetrics = recordMcpToolCallFailure({
+        metrics: failedManaged.toolMetrics,
+        durationMs: Date.now() - callStartedAt,
+        errorMessage: err instanceof Error ? err.message : String(err),
+        now: Date.now(),
+      });
+      this.notifyToolMetricsChanged(failedManaged);
       // info 超时/取消分层转译：取消优先于超时判定，避免用户中止被误报成超时（或反之）
       const kind = classifyMcpToolError(err, ctrl.signal.aborted);
       // info 防重放判定：请求已发出且响应未达（超时/连接中断）时，

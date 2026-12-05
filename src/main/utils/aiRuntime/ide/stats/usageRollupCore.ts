@@ -7,6 +7,8 @@
  * 脏小时过多（> EXACT_DIRTY_LIMIT）时降级为读陈旧 rollup 行，保证查询不退化。
  */
 
+import { normalizeAgentType, type AgentType } from './usageEventClassCore';
+
 /** 一小时毫秒数 */
 export const HOUR_MS = 60 * 60 * 1000;
 
@@ -37,6 +39,8 @@ export interface UsageFacts {
   durationN: number;
   tpsSum: number;
   tpsN: number;
+  /** AI credits 纳额度合计（NULL=未知，不等同于 0） */
+  aiuNano: number | null;
 }
 
 /** 空事实 */
@@ -57,7 +61,24 @@ export const EMPTY_USAGE_FACTS: UsageFacts = {
   durationN: 0,
   tpsSum: 0,
   tpsN: 0,
+  aiuNano: null,
 };
+
+/** 合并两个 AI credits 合计（null 视为未知/无数值，不与已知值混算） */
+function addAiuNano(
+  left: number | null | undefined,
+  right: number | null | undefined,
+): number | null {
+  const a = typeof left === 'number' ? left : null;
+  const b = typeof right === 'number' ? right : null;
+  if (a === null) {
+    return b;
+  }
+  if (b === null) {
+    return a;
+  }
+  return a + b;
+}
 
 /** 可加和事实相加 */
 export function addUsageFacts(a: UsageFacts, b: UsageFacts): UsageFacts {
@@ -78,6 +99,7 @@ export function addUsageFacts(a: UsageFacts, b: UsageFacts): UsageFacts {
     durationN: a.durationN + b.durationN,
     tpsSum: a.tpsSum + b.tpsSum,
     tpsN: a.tpsN + b.tpsN,
+    aiuNano: addAiuNano(a.aiuNano, b.aiuNano),
   };
 }
 
@@ -100,6 +122,15 @@ export interface UsageEventFacts {
   costTotal?: number;
   noCacheInputCost?: number;
   cachedPromptCost?: number;
+  /** AI credits 纳额度（缺失/非法=未知，显式 0 有效） */
+  aiuNano?: number;
+  /** 代理来源维度（缺省按主代理归集） */
+  agentType?: AgentType;
+}
+
+/** AI credits 是否为有效上报值（非负有限数） */
+function isValidAiuNano(value: number | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
 /** 单事件 → 事实（未知字段按 0；分母按字段是否有效计数） */
@@ -125,6 +156,8 @@ export function eventToUsageFacts(event: UsageEventFacts): UsageFacts {
     costTotal: event.costTotal ?? 0,
     noCacheInputCost: event.noCacheInputCost ?? 0,
     cachedPromptCost: event.cachedPromptCost ?? 0,
+    // info 缺失/非法一律未知（null），不得降级为 0
+    aiuNano: isValidAiuNano(event.aiuNano) ? event.aiuNano : null,
     ttftSum: typeof ttft === 'number' && ttft > 0 ? ttft : 0,
     ttftN: typeof ttft === 'number' && ttft > 0 ? 1 : 0,
     durationSum: typeof duration === 'number' && duration > 0 ? duration : 0,
@@ -149,6 +182,25 @@ export function buildUsageRollup(
     const bucket = hourBucketOf(event.at, hourMs);
     const prev = buckets.get(bucket) ?? EMPTY_USAGE_FACTS;
     buckets.set(bucket, addUsageFacts(prev, eventToUsageFacts(event)));
+  }
+  return buckets;
+}
+
+/**
+ * 事件流 → 按代理来源聚合事实（缺省来源归入主代理）
+ *
+ * @param events rollup 事件事实
+ * @returns 代理来源 → 可加和事实
+ */
+export function buildUsageFactsByAgentType(
+  events: readonly UsageEventFacts[],
+): Map<AgentType, UsageFacts> {
+  const buckets = new Map<AgentType, UsageFacts>();
+  for (const event of events) {
+    // info 缺省来源沿用主代理口径；脏值/未知统一归入 unknown，避免污染已知类型
+    const agentType = event.agentType === undefined ? 'main' : normalizeAgentType(event.agentType);
+    const prev = buckets.get(agentType) ?? EMPTY_USAGE_FACTS;
+    buckets.set(agentType, addUsageFacts(prev, eventToUsageFacts(event)));
   }
   return buckets;
 }

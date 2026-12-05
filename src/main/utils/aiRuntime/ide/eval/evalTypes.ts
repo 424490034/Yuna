@@ -2,7 +2,7 @@
 export type EvalCellStatus = 'ok' | 'error' | 'timeout' | 'cancelled';
 
 // Eval 单元格停止原因
-export type EvalStopReason = 'cell-timeout' | 'total-budget' | 'cancelled';
+export type EvalStopReason = 'cell-timeout' | 'total-budget' | 'cancelled' | 'idle-timeout';
 
 // Eval 输出值类别
 export type EvalValueKind =
@@ -115,4 +115,12 @@ export interface EvalKernelOptions {
   totalBudgetMs?: number;
   outputLimits?: Partial<EvalOutputLimits>;
   memoryLimitBytes?: number;
+}
+
+// Eval 空闲看门狗选项
+export interface EvalIdleWatchdogOptions {
+  // 空闲阈值毫秒，不大于零表示关闭
+  idleTimeoutMs: number;
+  // 空闲到点回调，仅触发一次
+  onIdle: () => void;
 }

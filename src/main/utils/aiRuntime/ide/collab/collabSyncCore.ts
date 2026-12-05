@@ -12,7 +12,14 @@ import type { CollabGuestRecord, CollabRoomRecord } from './roomTypes';
 import type { CollabSessionSource } from './sessionSource';
 import type { CollabSettings } from './settingsCore';
 import type { CollabEntry, CollabHostFrame } from './types';
-import { buildErrorFrame, buildOpFrame, buildSnapshotFrames, buildStateFrame, buildWelcomeFrame } from './frameBuilders';
+import {
+  buildErrorFrame,
+  buildOpFrame,
+  buildSnapshotFrames,
+  buildStateFrame,
+  buildWelcomeFrame,
+  type CollabWelcomeFrameOptions,
+} from './frameBuilders';
 
 /** 同步引擎上下文 */
 export interface CollabSyncContext {
@@ -56,9 +63,13 @@ export function createHostPseudoGuest(room: CollabRoomRecord): CollabGuestRecord
 }
 
 /** 构造欢迎 + 快照 + 状态帧 */
-export function buildInitialFrames(room: CollabRoomRecord, guest: CollabGuestRecord): CollabHostFrame[] {
+export function buildInitialFrames(
+  room: CollabRoomRecord,
+  guest: CollabGuestRecord,
+  options?: CollabWelcomeFrameOptions,
+): CollabHostFrame[] {
   const chunks = buildSnapshotChunks(room.entries, DEFAULT_SNAPSHOT_CHUNK_SIZE);
-  return [buildWelcomeFrame(room, guest), ...buildSnapshotFrames(room, chunks), buildStateFrame(room)];
+  return [buildWelcomeFrame(room, guest, options), ...buildSnapshotFrames(room, chunks), buildStateFrame(room)];
 }
 
 /** 向 guest 投递帧：有订阅者直接推送，否则入队 */

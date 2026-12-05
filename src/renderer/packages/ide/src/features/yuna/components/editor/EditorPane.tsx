@@ -38,6 +38,8 @@ import {
 import { revealWithTimeout } from '../../utils/revealWithTimeout';
 import { HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED, attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
 import { ensureLspProviders } from './lspProviders';
+import { DefinitionPickerModal } from './DefinitionPickerModal';
+import type { DefinitionChoice } from './lspDefinitionNavigation';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 import { getAcpVisibleThreadId, subscribeAcpStream } from '../../utils/acpStreamStore';
 import { useBreakpointGutter } from '../../hooks/useBreakpointGutter';
@@ -178,6 +180,8 @@ export const EditorPane = memo(function EditorPane({
 	const canToggleMediaAsText = mediaKind === 'image' && isSvgPreviewPath(filePath) && onToggleMediaAsText != null;
 	// 媒体工具栏刷新：递增后重新签发 token 并绕过缓存
 	const [mediaReloadTick, setMediaReloadTick] = useState(0);
+	// 多定义候选弹窗数据：null 表示未打开（取消/选中后清空）
+	const [definitionChoices, setDefinitionChoices] = useState<DefinitionChoice[] | null>(null);
 	// info 预览窗格与只读 tab（Git 错误虚拟文档）保持只读；源码模式与普通文件可编辑
 	const editorReadOnly = tabReadonly || (isMarkdownFile && markdownPaneMode === 'preview');
 	// Monaco 编辑器实例引用（LSP 桥与视图态存取共用）
@@ -388,6 +392,8 @@ export const EditorPane = memo(function EditorPane({
 					getWorkspaceRoot: () => workspaceRootRef.current ?? '',
 					getFolders: () => foldersRef.current ?? [],
 					onOpenLocation: (rel, line, rootKey) => onOpenFileAtLocationRef.current?.(rel, line, rootKey),
+					// info 多定义且 peek 选择器不可用时，弹出本面板候选列表
+					onChooseDefinition: (choices) => setDefinitionChoices(choices),
 				});
 				// info 通用 LSP provider（下载型语言服务器）：与既有 TS 通道并存，按语言让位（幂等注册）
 				ensureLspProviders({
@@ -850,6 +856,19 @@ export const EditorPane = memo(function EditorPane({
 				</div>
 				)}
 			</div>
+			<DefinitionPickerModal
+				open={definitionChoices !== null}
+				items={definitionChoices ?? []}
+				onPick={(item) => {
+					// info 选中后先关窗再打开，避免弹窗残留在切换中的编辑器上
+					setDefinitionChoices(null);
+					onOpenFileAtLocationRef.current?.(item.rel, item.line, item.rootKey);
+				}}
+				onCancel={() => {
+					// info 取消只关闭弹窗，不产生跳转
+					setDefinitionChoices(null);
+				}}
+			/>
 		</>
 	);
 });

@@ -5,6 +5,7 @@
 import type { ChangeOp } from './selectiveAttributionCore';
 import type { Draft, FileChange, SelectionTarget } from './selectiveDraft';
 import { matchFiles } from './selectiveDraftSelectionCore';
+import { shortCommitRef } from '../../../../git/commitCodePointCore';
 
 /** 报告需要的草稿视图 */
 export type DraftReportView = Pick<Draft, 'head' | 'branch' | 'scope' | 'agents' | 'staged' | 'skipped' | 'files'>;
@@ -166,7 +167,7 @@ function renderFile(file: FileChange): string {
 export function renderDraftSummary(view: DraftReportView): string {
 	const running = view.agents.filter((agent) => agent.inScope && agent.running).map((agent) => agent.id);
 	const lines = [
-		`HEAD ${view.head?.slice(0, 10) ?? '(no commits yet)'}${view.branch ? ` on ${view.branch}` : ''} · scope: ${[
+		`HEAD ${shortCommitRef(view.head)}${view.branch ? ` on ${view.branch}` : ''} · scope: ${[
 			...view.scope,
 		].join(', ')}` + (running.length > 0 ? ` (still running: ${running.join(', ')})` : ''),
 	];

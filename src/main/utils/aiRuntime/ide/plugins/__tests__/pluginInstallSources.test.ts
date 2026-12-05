@@ -91,6 +91,29 @@ describe('市场清单字符串源安装', () => {
     await expect(fs.stat(path.join(userRoot, 'dot', 'async.plugin.json'))).resolves.toBeTruthy();
   });
 
+  it('插件名包含路径穿越时在读取清单前直接拒绝', async () => {
+    const marketRoot = await createTempDir('yuna-src-mkt-');
+    const userRoot = await createTempDir('yuna-src-user-');
+    await writePluginDir(path.join(marketRoot, 'safe-plugin'), 'safe');
+    await fs.writeFile(
+      path.join(marketRoot, 'marketplace.json'),
+      JSON.stringify({ name: 'guard-mkt', plugins: [{ name: 'safe', source: './safe-plugin' }] }),
+      'utf-8',
+    );
+    await addLocalDirectoryMarketplace(marketRoot);
+    setUserPluginsRoot(userRoot);
+
+    const result = await installFromMarketplace({
+      marketplaceName: 'guard-mkt',
+      pluginName: '../escape',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/plugin-name-traversal/);
+    await expect(fs.stat(path.join(userRoot, 'escape'))).rejects.toBeTruthy();
+  });
+
   it('裸名缺少 metadata.pluginRoot 时给出明确错误', async () => {
     const marketRoot = await createTempDir('yuna-src-mkt-');
     const userRoot = await createTempDir('yuna-src-user-');

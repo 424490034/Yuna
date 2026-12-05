@@ -15,6 +15,7 @@ import {
 import { decodeTextBuffer, detectLineEndings } from '../../../aiRuntime/core/textEncoding';
 import { BYTE_RANGE_MAX_LENGTH, alignUtf8Prefix } from './workspaceByteReadCore';
 import { fsRangeHandlers, readFileWindow } from './workspaceFsRangeRpc';
+import { mediaPreviewKindFromPath } from './mediaAccessCore';
 
 /** 文本预览默认字节上限（消费端可通过 args.maxBytes 覆盖） */
 const MAX_PREVIEW_BYTES = 1_500_000;
@@ -100,6 +101,19 @@ export const fsTextHandlers: WorkspaceHandlerMap = {
         return { ok: false, error: 'not-a-file' };
       }
       const fileSize = stat.size;
+      // info 图片扩展名直接按图片预览分流，避免二进制探测把它归为 binary
+      if (mediaPreviewKindFromPath(target.abs) === 'image') {
+        return {
+          ok: true,
+          canReadText: false,
+          fileSize,
+          previewKind: 'image',
+          encoding: 'binary',
+          truncated: false,
+          totalBytes: fileSize,
+          bytesRead: 0,
+        };
+      }
       if (fileSize === 0) {
         return {
           ok: true,

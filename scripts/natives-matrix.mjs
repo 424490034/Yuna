@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // info 平台原生包矩阵校验脚本：只读检查 pi-natives JS 主包与六个平台 leaf 的存在性、版本一致性
 // info 用法：node scripts/natives-matrix.mjs [--root <dir>] [--platform <tag|all|current>] [--check] [--json]
-// info 退出码：0 通过（可含 arm64 回退告警）/ 1 校验失败 / 2 参数错误
+// info 退出码：0 通过 / 1 校验失败 / 2 参数错误
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ENGINE_VERSION_MANIFEST, readPocEngineVersion } from './lib/engine-version.mjs';
 
 /** 脚本所在目录 */
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -22,10 +23,7 @@ export const NATIVE_PLATFORMS = Object.freeze([
   'linux-arm64',
 ]);
 
-/** arm64 平台允许的显式回退版本（目标版本平台 leaf 缺失时使用） */
-export const ARM64_FALLBACK_VERSION = '19.2.0';
-/** 触发 arm64 回退的 JS 目标版本 */
-const ARM64_FALLBACK_JS_VERSION = '19.2.1';
+// 平台 leaf 必须与 JS 主包同版本；版本不一致一律 fail-loud，不允许跨版本回退
 /** 默认探测根（相对仓库根，按优先级排列） */
 const DEFAULT_ROOT_CANDIDATES = Object.freeze([
   path.join('build', 'ide', 'vendor'),
@@ -171,12 +169,105 @@ function resolveExpectedVersion(scopeDir, layoutRoot) {
     const relativePath = path.relative(APP_ROOT, nearest.dir) || '.';
     return { version: declared, source: `${relativePath.split(path.sep).join('/')}/package.json` };
   }
-  const canonicalManifest = readJsonFile(path.join(APP_ROOT, 'build', 'ide-tool-poc', 'package.json'));
-  const canonicalDeclared = canonicalManifest?.dependencies?.[`${SCOPE}/${ENGINE_NAME}`];
-  if (isExactVersion(canonicalDeclared)) {
-    return { version: canonicalDeclared, source: 'build/ide-tool-poc/package.json' };
+  const canonicalVersion = readPocEngineVersion(APP_ROOT);
+  if (canonicalVersion) {
+    return { version: canonicalVersion, source: ENGINE_VERSION_MANIFEST.split(path.sep).join('/') };
   }
   return null;
+}
+
+/** 单一 addon 交付约定的起始版本（此版本起仅允许 pi_natives.<tag>.node） */
+const SINGLE_ADDON_MIN_VERSION = '19.4.1';
+
+/**
+ * 解析三段版本号
+ * @param {unknown} version 版本值
+ * @returns {number[] | null} 版本数字段；非法时返回 null
+ */
+function parseVersionParts(version) {
+  if (typeof version !== 'string') return null;
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/**
+ * 判断目标版本是否必须使用单一 addon 约定（>= 19.4.1；未知版本按新契约 fail-loud）
+ * @param {unknown} version 版本值
+ * @returns {boolean} 是否要求单一 addon
+ */
+function requiresSingleAddon(version) {
+  const parts = parseVersionParts(version);
+  if (!parts) return true;
+  const minimum = [19, 4, 1];
+  for (let index = 0; index < minimum.length; index += 1) {
+    if (parts[index] !== minimum[index]) return parts[index] > minimum[index];
+  }
+  return true;
+}
+
+/**
+ * 解析 leaf 主文件名（去掉目录前缀）
+ * @param {string} main leaf 清单中的 main 字段
+ * @returns {string} 主文件名
+ */
+function leafAddonBasename(main) {
+  return main.split(/[\\/]/).pop() ?? '';
+}
+
+/**
+ * 校验 leaf 主文件命名符合目标版本的 addon 交付约定
+ * @param {{ platform: string, main: string, version: string | null }} params 平台、main 字段与目标版本
+ * @returns {{ ok: boolean, expected: string, actual: string, message: string }} 校验结果
+ */
+export function validateLeafAddonMain({ platform, main, version }) {
+  const expected = `pi_natives.${platform}.node`;
+  const baseline = `pi_natives.${platform}-baseline.node`;
+  const modern = `pi_natives.${platform}-modern.node`;
+  const actual = typeof main === 'string' ? leafAddonBasename(main) : '';
+  if (requiresSingleAddon(version)) {
+    if (actual === expected) {
+      return { ok: true, expected, actual, message: '' };
+    }
+    if (actual === baseline || actual === modern) {
+      return {
+        ok: false,
+        expected,
+        actual,
+        message: `检测到旧变体残留（${actual}），${SINGLE_ADDON_MIN_VERSION} 起仅允许单一 addon ${expected} 并移除 -baseline/-modern 产物`,
+      };
+    }
+    return {
+      ok: false,
+      expected,
+      actual,
+      message: `leaf 主文件 ${actual || '（缺失）'} 不符合单一 addon 约定 ${expected}`,
+    };
+  }
+  if (actual === expected || actual === baseline || actual === modern) {
+    return { ok: true, expected, actual, message: '' };
+  }
+  return {
+    ok: false,
+    expected,
+    actual,
+    message: `leaf 主文件 ${actual || '（缺失）'} 不符合 ${SINGLE_ADDON_MIN_VERSION} 前的双变体命名约定（允许 ${expected} / ${baseline} / ${modern}）`,
+  };
+}
+
+/**
+ * 列出 leaf 目录中残留的旧变体 addon 文件（仅 >= 19.4.1 视为残留）
+ * @param {string} leafDir 平台 leaf 目录
+ * @param {unknown} version 目标版本
+ * @returns {string[]} 残留文件名
+ */
+function listVariantResidue(leafDir, version) {
+  if (!requiresSingleAddon(version)) return [];
+  try {
+    return readdirSync(leafDir).filter((name) => /-(baseline|modern)\.node$/.test(name));
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -238,6 +329,7 @@ function validatePlatform({ scopeDir, platform, jsVersion, expectedVersion }) {
   const leafDir = path.join(scopeDir, leafName);
   const leafManifest = readJsonFile(path.join(leafDir, 'package.json'));
   const leafVersion = isNonEmptyString(leafManifest?.version) ? leafManifest.version.trim() : null;
+  const addonVersion = leafVersion ?? jsVersion ?? expectedVersion;
 
   if (!jsVersion) fail('pi-natives/package.json 缺失或 version 无效');
   if (!existsSync(jsEntry)) fail('native/index.js 缺失');
@@ -250,23 +342,26 @@ function validatePlatform({ scopeDir, platform, jsVersion, expectedVersion }) {
   } else if (!leafVersion) {
     fail(`${leafName}/package.json version 无效`);
   } else if (jsVersion && leafVersion !== jsVersion) {
-    const fallbackAllowed =
-      platform.endsWith('-arm64') &&
-      leafVersion === ARM64_FALLBACK_VERSION &&
-      jsVersion === ARM64_FALLBACK_JS_VERSION;
-    if (fallbackAllowed) {
-      warn(`arm64 显式回退: leaf ${leafVersion} != JS ${jsVersion}（允许暂用，运行时仍受 loader 版本戳约束）`);
-    } else {
-      fail(`leaf 版本 ${leafVersion} 与 JS 版本 ${jsVersion} 不一致`);
-    }
+    fail(
+      `leaf 版本 ${leafVersion} 与 JS 版本 ${jsVersion} 不一致（leaf 必须与 JS 主包同版本；请升级平台 leaf 或等待上游发布）`,
+    );
   }
 
   if (leafManifest && typeof leafManifest.main === 'string') {
     if (!existsSync(path.resolve(leafDir, leafManifest.main))) {
       fail(`leaf 入口不存在: ${leafManifest.main}`);
     }
+    const addonCheck = validateLeafAddonMain({ platform, main: leafManifest.main, version: addonVersion });
+    if (!addonCheck.ok) fail(addonCheck.message);
   } else if (leafManifest) {
     fail(`${leafName}/package.json 缺少 main`);
+  }
+
+  if (leafManifest) {
+    const residue = listVariantResidue(leafDir, addonVersion);
+    if (residue.length > 0) {
+      fail(`检测到旧变体残留文件: ${residue.join(', ')}（请移除 -baseline/-modern 产物）`);
+    }
   }
 
   return {

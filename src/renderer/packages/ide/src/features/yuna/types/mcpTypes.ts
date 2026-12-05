@@ -50,6 +50,24 @@ export type McpServerConfig = {
 	isActive?: boolean;
 };
 
+/** MCP 自主安装免审批白名单 */
+export type McpAdminAutonomyWhitelist = {
+	/** 免审批安装的包名（支持带版本后缀） */
+	packages: string[];
+	/** 免审批接入的远程地址（精确匹配或路径前缀） */
+	urls: string[];
+	/** 免审批执行的 stdio 命令（仅包管理器命令生效） */
+	commands: string[];
+};
+
+/** MCP 自主安装设置（默认关闭，仅白名单命中免审批） */
+export type McpAdminBuiltinSettings = {
+	/** 是否开启全自主安装档 */
+	enabled: boolean;
+	/** 免审批白名单 */
+	whitelist: McpAdminAutonomyWhitelist;
+};
+
 /** MCP 工具定义（来自 server） */
 export type McpToolDef = {
 	name: string;
@@ -76,6 +94,24 @@ export type McpPromptDef = {
 	arguments?: Array<{ name: string; description?: string; required?: boolean }>;
 };
 
+/** MCP 工具调用指标（宿主下发的脱敏聚合数据） */
+export type McpToolCallMetrics = {
+	/** 成功调用次数 */
+	successCount: number;
+	/** 失败调用次数 */
+	failureCount: number;
+	/** 已完成调用总次数 */
+	totalCount: number;
+	/** 最近一次调用耗时（毫秒） */
+	lastDurationMs?: number;
+	/** 平均调用耗时（毫秒） */
+	averageDurationMs?: number;
+	/** 最近一次失败错误（已脱敏、限长） */
+	lastError?: string;
+	/** 最近一次失败时间戳 */
+	lastErrorAt?: number;
+};
+
 /** MCP Server 状态 */
 export type McpServerStatus = {
 	id: string;
@@ -86,6 +122,8 @@ export type McpServerStatus = {
 	prompts: McpPromptDef[];
 	/** 最后连接时间 */
 	lastConnected?: number;
+	/** 工具调用指标（无调用数据时不出现，保持旧字段兼容） */
+	toolMetrics?: McpToolCallMetrics;
 };
 
 /** MCP 工具调用结果 */

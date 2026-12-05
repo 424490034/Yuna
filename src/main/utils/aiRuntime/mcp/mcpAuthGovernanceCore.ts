@@ -8,7 +8,7 @@
  */
 
 /** 授权操作后的状态 */
-export type McpAuthOperationStatus = 'connected' | 'disconnected' | 'error';
+export type McpAuthOperationStatus = 'connected' | 'disconnected' | 'pending-auth' | 'error';
 
 /** 授权操作结果 */
 export interface McpAuthOperationResult {
@@ -18,6 +18,8 @@ export interface McpAuthOperationResult {
   status: McpAuthOperationStatus;
   /** 失败原因 */
   error?: string;
+  /** 真实授权流程产出的授权地址（仅远程 OAuth 且已拉起授权时携带） */
+  authorizationUrl?: string;
 }
 
 /** 重新授权依赖 */

@@ -23,11 +23,21 @@ import {
   abortMcpToolCall,
   reauthorizeMcpServer,
   unauthorizeMcpServer,
+  mountMcpServer,
+  unmountMcpServer,
+  listMountedMcpServers,
+  describeMcpServer,
+  type MountMcpServerInput,
 } from '../../../aiRuntime/mcp/McpService';
 import {
   getBuiltinMcpSettings,
   updateBuiltinMcpSettings,
+  type McpAdminBuiltinSettings,
 } from '../../../aiRuntime/mcp/builtins/builtinSettings';
+import {
+  readMcpAdminSettings,
+  updateMcpAdminSettings,
+} from '../../../aiRuntime/mcp/builtins/mcpAdmin/settings';
 import { BUILTIN_SEED } from '../../../aiRuntime/mcp/builtins/seed';
 import { syncWorkspaceDiscoveredMcpServers } from '../../../aiRuntime/mcp/workspaceDiscovery';
 import { readIdeWorkspaceRoot } from '../ideAsync/workspaceSnapshot';
@@ -249,10 +259,46 @@ export async function mcpAbortToolHandler({
 export async function mcpReauthorizeHandler({
   requestBody,
 }: {
+  requestBody: { body: { serverId: string; scope?: string } };
+}): Promise<{ data: unknown }> {
+  const { serverId, scope } = requestBody.body;
+  const result = await reauthorizeMcpServer(serverId, scope ? { scope } : {});
+  return { data: result };
+}
+
+// info 运行时挂载 server
+export async function mcpMountHandler({
+  requestBody,
+}: {
+  requestBody: { body: MountMcpServerInput };
+}): Promise<{ data: unknown }> {
+  const summary = await mountMcpServer(requestBody.body);
+  return { data: summary };
+}
+
+// info 卸载运行时挂载 server
+export async function mcpUnmountHandler({
+  requestBody,
+}: {
   requestBody: { body: { serverId: string } };
 }): Promise<{ data: unknown }> {
-  const result = await reauthorizeMcpServer(requestBody.body.serverId);
-  return { data: result };
+  await unmountMcpServer(requestBody.body.serverId);
+  return { data: { ok: true } };
+}
+
+// info 列出运行时挂载 server
+export async function mcpMountListHandler(): Promise<{ data: unknown }> {
+  return { data: { servers: listMountedMcpServers() } };
+}
+
+// info 描述单个 server
+export async function mcpDescribeHandler({
+  requestBody,
+}: {
+  requestBody: { body: { serverId: string } };
+}): Promise<{ data: unknown }> {
+  const summary = await describeMcpServer(requestBody.body.serverId);
+  return { data: { server: summary ?? null } };
 }
 
 // info 取消授权（清空凭据并断开连接）
@@ -395,6 +441,24 @@ export async function mcpBuiltinSetEnabledHandler({
   }
   const info = await setBuiltinServerEnabled(serverId, enabled);
   return { data: info };
+}
+
+// info 读取模型自主安装设置（默认关闭、空白名单）
+export async function mcpGetBuiltinSettingsHandler(): Promise<{
+  data: McpAdminBuiltinSettings;
+}> {
+  return { data: readMcpAdminSettings() };
+}
+
+// info 更新模型自主安装设置（白名单归一 + schema 校验）
+export async function mcpSetBuiltinSettingsHandler({
+  requestBody,
+}: {
+  requestBody: { body: { settings: unknown } };
+}): Promise<{ data: McpAdminBuiltinSettings }> {
+  const updated = updateMcpAdminSettings(requestBody.body?.settings);
+  aiLogger.info('[McpHandler] 模型自主安装设置已更新');
+  return { data: updated };
 }
 
 // info 导入 MCP 配置（标准 mcpServers JSON 格式）

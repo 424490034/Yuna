@@ -12,6 +12,7 @@ import net from 'node:net';
 import path from 'node:path';
 
 import { killProcessTree, terminateProcessTree } from '../processTree';
+import { probePortBindable, type PortBindProbe } from './portProbe';
 import {
 	DAEMON_OUTPUT_PATTERN_FLAGS,
 	type DaemonSignal,
@@ -164,6 +165,18 @@ export class ProcRuntime {
 		this.#readinessBuffer = '';
 		this.#syncReadyPending();
 		this.#callbacks.changed();
+
+		const portConflict = await this.#precheckPort();
+		// 预检期间可能已被停止或被新一代启动接管，此时不再拉起进程。
+		if (launch !== this.#launch || this.#stopRequested || this.#exited) return;
+		if (portConflict !== undefined) {
+			this.#snapshot.state = 'failed';
+			this.#snapshot.exitedAt = Date.now();
+			this.#snapshot.exitReason = portConflict;
+			this.#callbacks.changed();
+			this.#callbacks.settled(undefined, this.#snapshot.exitReason);
+			return;
+		}
 
 		const args = [this.#proc.application, ...this.#proc.args];
 		const env = { ...this.#proc.env };
@@ -355,6 +368,29 @@ export class ProcRuntime {
 			}
 		}
 		this.#callbacks.output(text);
+	}
+
+	/** 启动前探测就绪端口能否绑定，占用或无权绑定时快速失败 */
+	async #precheckPort(): Promise<string | undefined> {
+		const ready = this.#proc.ready;
+		const port = ready?.port;
+		if (port === undefined) return undefined;
+		const host = ready?.host ?? '127.0.0.1';
+		let probe: PortBindProbe;
+		try {
+			probe = await probePortBindable(host, port);
+		} catch {
+			// 探测自身失败时不阻断启动，交由启动后的就绪探测继续判定。
+			return undefined;
+		}
+		if (probe.status === 'free' || probe.status === 'unknown') {
+			// 端口空闲或无法确认占用：放行启动，避免误阻断合法进程。
+			return undefined;
+		}
+		if (probe.status === 'occupied') {
+			return `refused to start: ready port ${host}:${port} is already in use (${probe.code}); stop the process using this port or choose another port`;
+		}
+		return `refused to start: ready port ${host}:${port} is not bindable (${probe.code}: ${probe.message}); grant permission or choose another port`;
 	}
 
 	/** 就绪探测 */

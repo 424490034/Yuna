@@ -9,6 +9,7 @@ import {
   dataUrlImageSize,
   estimateImageTokens,
   type ImageSize,
+  type ImageTokenTarget,
 } from '../../../core/imageTokensCore';
 import { countTokensSync } from './tokenizerFacade';
 import { createMessageEstimateMemo } from './messageEstimateCache';
@@ -107,18 +108,22 @@ function resolveImageSize(image: unknown): ImageSize | null {
 }
 
 /**
- * 抽取消息中的图片 token（按平铺规则计价）
+ * 抽取消息中的图片 token（按 provider/模型计价）
  *
  * @param message 消息体
+ * @param target provider/model 身份（缺省走默认规则）
  * @returns 图片 token 数
  */
-export function extractMessageImageTokens(message: unknown): number {
+export function extractMessageImageTokens(
+  message: unknown,
+  target?: ImageTokenTarget,
+): number {
   let total = 0;
   for (const part of toContentParts(message)) {
     if (part.type !== 'image') {
       continue;
     }
-    total += estimateImageTokens(resolveImageSize(part.image));
+    total += estimateImageTokens(resolveImageSize(part.image), undefined, undefined, target);
   }
   return total;
 }
@@ -134,10 +139,15 @@ export function countModelMessagesTokens(
   messages: readonly unknown[],
   context: TokenCountContext,
 ): number {
+  // info 图片按目标 provider/model 规则计价（未知 provider 内部回退默认规则）
+  const imageTarget: ImageTokenTarget = {
+    modelId: context.modelId,
+    vendorId: context.vendorId,
+  };
   let imageTokens = 0;
   let textTokens = 0;
   for (const message of messages) {
-    imageTokens += extractMessageImageTokens(message);
+    imageTokens += extractMessageImageTokens(message, imageTarget);
     // info 先查身份记忆（结算门内才命中），未命中再走门面计数并写回
     const memoKey = message as object;
     const cached =

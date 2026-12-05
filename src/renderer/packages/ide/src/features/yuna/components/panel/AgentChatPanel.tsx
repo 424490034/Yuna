@@ -18,10 +18,12 @@ import {
 	type SetStateAction,
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
+import { AgentErrorBanner } from './AgentErrorBanner';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
+import { BranchSummaryCard } from './BranchSummaryCard';
 import { AdvisorNoteCard } from './AdvisorNoteCard';
 import { CompactionDividerCard } from './CompactionDividerCard';
 import { ChangeReviewBar } from './ChangeReviewBar';
@@ -42,6 +44,8 @@ import { AgentChatAcpElicitationCard } from './AgentChatAcpElicitationCard';
 import { AgentChatAcpStatusCard } from './AgentChatAcpStatusCard';
 import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
+// info 只读会话信息入口（身份 / 上下文计量 / 消息与费用统计）
+import { SessionInfoPanel, type SessionInfoData } from './SessionInfoPanel';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
@@ -70,6 +74,8 @@ import { normalizeToolApprovalIdleTimeoutMs } from '../../utils/toolApprovalInte
 import { CfgApprovalCard, type CfgApprovalDecision, type CfgApprovalPayload } from './CfgApprovalCard';
 // info 只读会话徽标（只读聚焦会话子任务标识；子任务卡与右侧栏共用）
 import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
+// info 子代理卡片组完成度摘要（总数 + 完成比例 + 运行中/失败计数）
+import { SubAgentTaskTally } from './SubAgentTaskTally';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
 import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
@@ -131,6 +137,7 @@ import type { TFunction } from '../../i18n';
 import { isChatAssistantErrorLine } from '../../i18n';
 import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcTypes';
 import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
+import { resolveRetryUserIndex } from '../../utils/turnActionsCore';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
 import { IconArrowDown, IconChevron, IconDoc, IconRefresh, IconSplitHorizontal } from '../common/icons';
@@ -139,7 +146,7 @@ import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
-import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
+import { isAsideChatMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/useTeamSession';
 import type {
 	AgentLifecycleStatus,
@@ -663,7 +670,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		onFeedback: onQueueActionFeedback,
 	});
 	const chatVisiblePersistedMessages = useMemo(
-		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
+		() =>
+			filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById).filter(
+				(message) => message.display !== false
+			),
 		[persistedMessages, agentSession?.agentsById]
 	);
 	// info 可参与复述折叠的子代理回复（失败/中止不参与，异常说明必须保持可见）
@@ -882,31 +892,34 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		if (agents.length === 0) {
 			return null;
 		}
-		// info 单行卡片：状态徽章 + 只读徽章 + 标题（弹性占满，单行省略号）+ 耗时
+		// info 卡片组：顶部完成度摘要 + 单行卡片（状态徽章 + 只读徽章 + 标题 + 耗时）
 		const renderGrid = (gridAgents: typeof agents) => (
-			<div className="ref-sub-agent-task-card-grid">
-				{gridAgents.map((agent) => {
-					const selected = agentSession?.selectedAgentId === agent.id;
-					// info 点击卡片时以同组 agent id 作为详情导航作用域，避免详情覆盖整会话所有轮次子任务
-					return (
-						<button
-							key={agent.id}
-							type="button"
-							className={`ref-sub-agent-task-card ref-sub-agent-task-card--${agent.status}${selected ? ' is-selected' : ''}`}
-							aria-pressed={selected}
-							onClick={() => onSelectAgentSession(agent.id, gridAgents.map((item) => item.id))}
-						>
-							<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
-								{agentStatusLabel(t, agent.status)}
-							</span>
-							{agent.readOnly ? <AgentReadOnlyBadge label={t('agent.session.readOnly')} /> : null}
-							<span className="ref-sub-agent-task-card-title">{agent.title}</span>
-							<span className="ref-sub-agent-task-card-elapsed">
-								{formatTaskElapsed(agent.startedAt, agent.closedAt)}
-							</span>
-						</button>
-					);
-				})}
+			<div className="ref-sub-agent-task-card-group">
+				<SubAgentTaskTally agents={gridAgents} t={t} />
+				<div className="ref-sub-agent-task-card-grid">
+					{gridAgents.map((agent) => {
+						const selected = agentSession?.selectedAgentId === agent.id;
+						// info 点击卡片时以同组 agent id 作为详情导航作用域，避免详情覆盖整会话所有轮次子任务
+						return (
+							<button
+								key={agent.id}
+								type="button"
+								className={`ref-sub-agent-task-card ref-sub-agent-task-card--${agent.status}${selected ? ' is-selected' : ''}`}
+								aria-pressed={selected}
+								onClick={() => onSelectAgentSession(agent.id, gridAgents.map((item) => item.id))}
+							>
+								<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
+									{agentStatusLabel(t, agent.status)}
+								</span>
+								{agent.readOnly ? <AgentReadOnlyBadge label={t('agent.session.readOnly')} /> : null}
+								<span className="ref-sub-agent-task-card-title">{agent.title}</span>
+								<span className="ref-sub-agent-task-card-elapsed">
+									{formatTaskElapsed(agent.startedAt, agent.closedAt)}
+								</span>
+							</button>
+						);
+					})}
+				</div>
 			</div>
 		);
 		const latestAgents: typeof agents = [];
@@ -966,6 +979,54 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const { shell: appShell } = useAppShellChromeCore();
 	// info 轮次右键菜单当前打开的消息下标；null 表示关闭
 	const [turnActionsMenuIndex, setTurnActionsMenuIndex] = useState<number | null>(null);
+	// info 失败轮重试提交中的消息键；配合 ref 防同一毫秒内重复触发
+	const [retryingFailedKey, setRetryingFailedKey] = useState<string | null>(null);
+	const retryingFailedRef = useRef(false);
+	// info 当前已关闭错误横幅的消息键：关闭只影响本横幅，新失败轮/恢复后自动失效
+	const [dismissedErrorKey, setDismissedErrorKey] = useState<string | null>(null);
+	/** 关闭当前失败轮错误横幅（仅隐藏本横幅，不改变消息状态） */
+	const dismissErrorBanner = useCallback((key: string) => {
+		setDismissedErrorKey(key);
+	}, []);
+	/** 失败轮重试入口节流：请求提交期间禁用并给出忙碌反馈 */
+	const handleRetryFailed = useCallback(
+		(index: number, assistantMessageId?: string) => {
+			if (retryingFailedRef.current || !onRetryFailedAssistant) {
+				return;
+			}
+			retryingFailedRef.current = true;
+			setRetryingFailedKey(assistantMessageId ?? `idx-${index}`);
+			onRetryFailedAssistant(index, assistantMessageId);
+			// info 发送链在下一宏任务启动；短暂保留忙碌态拦截连点，随后恢复可用
+			window.setTimeout(() => {
+				retryingFailedRef.current = false;
+				setRetryingFailedKey(null);
+			}, 1200);
+		},
+		[onRetryFailedAssistant]
+	);
+	/** 失败轮横幅「重试本轮」入口：复用轮次重发回调并保持忙碌反馈 */
+	const handleRetryTurnBanner = useCallback(
+		(index: number, assistantMessageId?: string) => {
+			if (retryingFailedRef.current || !onRetryTurn) {
+				return;
+			}
+			// info 从当前助手消息向前定位可重发的用户消息
+			const userIndex = resolveRetryUserIndex(displayMessages, index);
+			const userMessage = userIndex >= 0 ? displayMessages[userIndex] : undefined;
+			if (!userMessage || userMessage.role !== 'user') {
+				return;
+			}
+			retryingFailedRef.current = true;
+			setRetryingFailedKey(assistantMessageId ?? `idx-${index}`);
+			onRetryTurn(userIndex, userMessage.content, userMessage.parts, userMessage.id);
+			window.setTimeout(() => {
+				retryingFailedRef.current = false;
+				setRetryingFailedKey(null);
+			}, 1200);
+		},
+		[displayMessages, onRetryTurn]
+	);
 	/** 关闭轮次右键菜单 */
 	const closeTurnActionsMenu = useCallback(() => {
 		setTurnActionsMenuIndex(null);
@@ -2260,6 +2321,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 
 			if (m.role === 'user') {
+				// info 分叉摘要卡（真实 branch_summary 投影）：优先于压缩卡，避免同一标记重复渲染
+				const branchSummary = resolveBranchSummaryMeta(m);
+				if (branchSummary) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<BranchSummaryCard meta={branchSummary} />
+						</div>
+					);
+				}
 				// info 压缩提示消息（上下文压缩落库的摘要/标记）：渲染系统提示卡，不提供 inline-resend 编辑入口
 				if (m.meta?.compaction) {
 					return (
@@ -2368,6 +2438,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				: 'all';
 			// info 部分落盘轮终态：failed 渲染失败态（复用 error 气泡样式）+ 重试；aborted 渲染中止标记
 			const isFailedPartial = m.role === 'assistant' && m.status === 'failed';
+			// info 当前错误轮是否正在提交重试（仅本行禁用并显示忙碌反馈）
+			const retryKey = m.id ?? `idx-${i}`;
+			const retryBusy = retryingFailedKey === retryKey;
+			// info 当前错误轮：失败终态或错误文案；仅最近一条错误轮展示可操作横幅
+			const isErrorTurn =
+				m.role === 'assistant' && (isFailedPartial || isChatAssistantErrorLine(m.content, t));
+			// info 错误横幅仅挂在最近一条错误轮；出现下一条/恢复时自动失效
+			const showErrorBanner = isErrorTurn && i === lastAssistantMessageIndex;
+			// info 本横幅是否已被关闭（按消息键隔离，关闭只影响本横幅）
+			const errorBannerDismissed = dismissedErrorKey === retryKey;
 			// info 纯复述子代理回复的父级消息：折叠为一行汇总条，不重复主对话产物
 			const foldedSubAgentText = m.role === 'assistant' ? foldedSubAgentMessages.get(m) : undefined;
 			const foldedSubAgentMessage = foldedSubAgentText !== undefined;
@@ -2402,6 +2482,19 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						setTurnActionsMenuIndex(i);
 					}}
 				>
+					{showErrorBanner ? (
+						<AgentErrorBanner
+							content={m.content}
+							error={m.error}
+							dismissed={errorBannerDismissed}
+							retrying={retryBusy}
+							onRetry={
+								onRetryFailedAssistant ? () => handleRetryFailed(i, m.id) : undefined
+							}
+							onRetryTurn={onRetryTurn ? () => handleRetryTurnBanner(i, m.id) : undefined}
+							onDismiss={() => dismissErrorBanner(retryKey)}
+						/>
+					) : null}
 					<AssistantMessageBody lazy>
 						{agentWorkingEmptyAssistant ? (
 							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
@@ -2436,6 +2529,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							<ChatMarkdown
 								content={m.content}
 								thinking={m.thinking}
+								errorInfo={m.error}
 								agentUi={
 									composerMode === 'plan' ||
 									composerMode === 'agent' ||
@@ -2514,8 +2608,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								/>
 							</div>
 						) : null}
-						{isFailedPartial && onRetryFailedAssistant ? (
-							// info 失败轮重试入口：定位本轮用户消息原样重发（复用 chat:editResend 覆盖语义）
+						{isFailedPartial && onRetryFailedAssistant && (!showErrorBanner || errorBannerDismissed) ? (
+							// info 历史失败轮 / 横幅关闭后的重试入口：横幅接管期间不重复渲染
 							<div className="ref-msg-failed-row">
 								{/* info 结构化错误元信息（实时失败轮由 error 事件携带；落库后详情已在正文，此处仅技术标识） */}
 								{m.error && (m.error.statusCode !== undefined || m.error.code) ? (
@@ -2530,13 +2624,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								) : null}
 								<button
 									type="button"
-									className="ref-msg-retry-btn"
-									title={t('app.msgRetryBtn')}
-									aria-label={t('app.msgRetryBtn')}
-									// info 失败轮重试入口不随窗口等待态禁用：点击后由重试守卫按线程裁决，
-									// info 否则其他线程的残留等待态会让本线程失败轮永远无法重试
-									disabled={false}
-									onClick={() => onRetryFailedAssistant(i, m.id)}
+									className={`ref-msg-retry-btn${retryBusy ? ' is-busy' : ''}`}
+									title={retryBusy ? t('app.msgRetryBusy') : t('app.msgRetryBtn')}
+									aria-label={retryBusy ? t('app.msgRetryBusy') : t('app.msgRetryBtn')}
+									aria-busy={retryBusy}
+									// info 仅拦截「本次已提交、尚未送达」的连点；其他线程等待态不阻塞本线程重试
+									disabled={retryBusy}
+									onClick={() => handleRetryFailed(i, m.id)}
 								>
 									<IconRefresh />
 								</button>
@@ -3441,10 +3535,37 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			messagesEl
 		);
 
-	/** 面板头部扩展：宿主未传时不产生任何节点 */
-	const headerExtraSlot = headerExtra != null ? (
-		<div className="ref-chat-header-extra">{headerExtra}</div>
-	) : null;
+	/** 会话信息面板数据：身份/消息数/上下文计量/费用均取自当前会话真实快照 */
+	const sessionInfoData = useMemo<SessionInfoData | null>(() => {
+		if (!hasConversation) {
+			return null;
+		}
+		return {
+			threadId: currentId,
+			workspace,
+			model: sharedComposerProps.modelPillLabel || null,
+			messageCount: persistedMessageCount,
+			// info 传入空片段只统计历史与权威用量，得到会话级上下文水位
+			contextMeter: sharedComposerProps.computeContextMeter?.([]) ?? null,
+			cost: sharedComposerProps.composerCost ?? null,
+		};
+	}, [
+		hasConversation,
+		currentId,
+		workspace,
+		sharedComposerProps.modelPillLabel,
+		persistedMessageCount,
+		sharedComposerProps.computeContextMeter,
+		sharedComposerProps.composerCost,
+	]);
+	/** 面板头部扩展：会话信息入口与宿主扩展共存，均无时不产生节点 */
+	const headerExtraSlot =
+		headerExtra != null || sessionInfoData != null ? (
+			<div className="ref-chat-header-extra">
+				{sessionInfoData ? <SessionInfoPanel t={t} data={sessionInfoData} /> : null}
+				{headerExtra}
+			</div>
+		) : null;
 	/** 消息区上方条：宿主未传时不产生任何节点 */
 	const aboveMessagesSlot = aboveMessages != null ? (
 		<div className="ref-chat-above-messages">{aboveMessages}</div>
@@ -3735,6 +3856,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<AgentBottomTodoPanel
 					t={t}
 					todos={renderedBottomTodos}
+					planItems={agentPlanEffectivePlan?.todos}
 					isCollapsed={bottomTodoCollapsed}
 					onToggle={toggleBottomTodoCollapsed}
 					layoutMode={bottomTodoLockedMode ?? 'overlay'}

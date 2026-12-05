@@ -45,6 +45,17 @@ export interface CompactionSettings {
   keepRecentTokens: number;
   /** 压缩后自动续跑（缺省 true） */
   autoContinue?: boolean;
+  /**
+   * 常规历史摘要输出预算（token）。
+   * 未设置（undefined / <=0）时沿用 min(0.8 × reserveTokens, MAX_SUMMARY_TOKENS)；
+   * 显式设置时按摘要模型 maxTokens 收敛，防止大窗口摘要不收敛。
+   */
+  summaryMaxTokens?: number;
+  /**
+   * handoff 生成墙钟超时（秒）；0 / 未设置 = 关闭。
+   * 超时按失败处理并回落下一压缩方法，不等同于用户取消。
+   */
+  handoffTimeoutSeconds?: number;
 }
 
 /** reserveTokens 未设置时的缺省预留 */
@@ -73,6 +84,78 @@ export const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = {
   keepRecentTokens: 20000,
   autoContinue: true,
 };
+
+/** 摘要预算解析入参 */
+export interface SummaryMaxTokensParams {
+  /** 当前预留 token（<=0 时按 DEFAULT_RESERVE_TOKENS 计算） */
+  reserveTokens: number;
+  /** 显式配置的摘要输出预算（undefined / <=0 视为未设置） */
+  configured?: number;
+  /** 摘要模型自身的输出上限（存在时收敛） */
+  modelMaxTokens?: number;
+  /** 恢复带比例（缺省 COMPACTION_RECOVERY_BAND） */
+  recoveryBand?: number;
+  /** 默认摘要硬上限（缺省 MAX_SUMMARY_TOKENS） */
+  hardCeiling?: number;
+}
+
+/**
+ * 解析常规历史摘要输出预算：
+ * 未配置 → floor(min(recoveryBand × reserve, hardCeiling))；
+ * 已配置 → 直接采用并 clamp 到摘要模型 maxTokens（不套默认硬上限，尊重显式调参）。
+ * @param params 预算解析入参
+ * @returns 摘要输出 token 预算（至少 1）
+ */
+export function resolveSummaryMaxTokens(params: SummaryMaxTokensParams): number {
+  const reserve =
+    Number.isFinite(params.reserveTokens) && params.reserveTokens > 0
+      ? params.reserveTokens
+      : DEFAULT_RESERVE_TOKENS;
+  const configured = params.configured;
+  // info 未设置（undefined / 非正 / 非有限数）：沿用默认派生预算
+  if (
+    configured === undefined ||
+    !Number.isFinite(configured) ||
+    configured <= 0
+  ) {
+    const band =
+      typeof params.recoveryBand === 'number' && Number.isFinite(params.recoveryBand)
+        ? params.recoveryBand
+        : COMPACTION_RECOVERY_BAND;
+    const hardCeiling =
+      typeof params.hardCeiling === 'number' && Number.isFinite(params.hardCeiling)
+        ? params.hardCeiling
+        : MAX_SUMMARY_TOKENS;
+    return Math.max(1, Math.floor(Math.min(band * reserve, hardCeiling)));
+  }
+  // info 显式配置：仅收敛到摘要模型输出上限，不额外套默认硬上限
+  let budget = Math.floor(configured);
+  if (
+    typeof params.modelMaxTokens === 'number' &&
+    Number.isFinite(params.modelMaxTokens) &&
+    params.modelMaxTokens > 0
+  ) {
+    budget = Math.min(budget, Math.floor(params.modelMaxTokens));
+  }
+  return Math.max(1, budget);
+}
+
+/**
+ * 解析 handoff 墙钟超时毫秒：0 / undefined / 非法 → 0（关闭），
+ * 正有限秒数 → floor(秒 × 1000)。
+ * @param configuredSeconds 配置的秒数
+ * @returns 超时毫秒（0 表示不设限）
+ */
+export function resolveHandoffTimeoutMs(configuredSeconds?: number): number {
+  if (
+    configuredSeconds === undefined ||
+    !Number.isFinite(configuredSeconds) ||
+    configuredSeconds <= 0
+  ) {
+    return 0;
+  }
+  return Math.max(1, Math.floor(configuredSeconds * 1000));
+}
 
 /** 单条压缩阈值：正 token 数（90000）或百分比串（"80%"）；模型条目另收固定触发（"f90000"）；null 清除继承 */
 export type AgentCompactionThresholdOverride = number | string | null;

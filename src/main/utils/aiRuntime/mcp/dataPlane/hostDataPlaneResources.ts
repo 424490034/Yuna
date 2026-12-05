@@ -8,7 +8,8 @@ import type {
   McpResourceContent,
   McpServerConfig,
 } from '../types';
-import { openHostLink } from './hostDataPlane';
+import { openHostLink, toMrtrRequester } from './hostDataPlane';
+import { requestWithInputs } from './mcpMrtrCore';
 import type { McpDataPlaneCallOptions, McpSessionContext } from './types';
 
 // info 列出资源
@@ -38,7 +39,18 @@ export async function hostReadResource(
   options?: McpDataPlaneCallOptions,
 ): Promise<McpResourceContent> {
   const link = await openHostLink(config, context, options);
-  const result = await link.readResource(uri, { signal: options?.signal });
+  const result = await requestWithInputs({
+    requester: toMrtrRequester(link),
+    method: 'resources/read',
+    baseParams: { uri },
+    options: {
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
+    },
+    resolveInput: options?.resolveInput,
+    serverName: config.name,
+    serverId: config.id,
+  });
   const contents = Array.isArray(result.contents)
     ? result.contents.filter((item): item is Record<string, unknown> => isRecord(item))
     : [];
@@ -85,7 +97,18 @@ export async function hostGetPrompt(
   options?: McpDataPlaneCallOptions,
 ): Promise<McpPromptContent> {
   const link = await openHostLink(config, context, options);
-  const result = await link.getPrompt(name, args, { signal: options?.signal });
+  const result = await requestWithInputs({
+    requester: toMrtrRequester(link),
+    method: 'prompts/get',
+    baseParams: { name, arguments: args },
+    options: {
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
+    },
+    resolveInput: options?.resolveInput,
+    serverName: config.name,
+    serverId: config.id,
+  });
   const messages = Array.isArray(result.messages)
     ? (result.messages as McpPromptContent['messages'])
     : [];

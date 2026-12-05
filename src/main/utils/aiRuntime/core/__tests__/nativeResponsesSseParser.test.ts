@@ -90,6 +90,59 @@ describe('handleResponsesEvent（思考项密文捕获）', () => {
     expect(toolCall?.input).toContain('"takeover":true');
   });
 
+  it('Responses usage 缓存读写归属（cached_tokens + TTL 桶）', () => {
+    const state = createStreamState();
+    drain(
+      {
+        type: 'response.completed',
+        response: {
+          status: 'completed',
+          usage: {
+            input_tokens: 1000,
+            output_tokens: 200,
+            input_tokens_details: { cached_tokens: 400 },
+            cache_write_tokens_details: {
+              ephemeral_5m_input_tokens: 100,
+            },
+          },
+        },
+      },
+      state,
+    );
+    const finish = [...finalizeResponsesStream(state)].find(
+      (part) => part.type === 'finish',
+    ) as {
+      usage?: {
+        inputTokens?: {
+          total?: number;
+          cacheRead?: number;
+          cacheWrite?: number;
+          noCache?: number;
+        };
+      };
+    };
+    expect(finish?.usage?.inputTokens?.cacheRead).toBe(400);
+    expect(finish?.usage?.inputTokens?.cacheWrite).toBe(100);
+    expect(finish?.usage?.inputTokens?.noCache).toBe(500);
+  });
+
+  it('思考结束分片携带块级 duration 元数据', () => {
+    const state = createStreamState();
+    drain(
+      {
+        type: 'response.reasoning_summary_text.delta',
+        delta: '思考',
+      },
+      state,
+    );
+    const end = [...finalizeResponsesStream(state)].find(
+      (part) => part.type === 'reasoning-end',
+    ) as {
+      providerMetadata?: { yuna?: { durationMs?: number } };
+    };
+    expect(typeof end?.providerMetadata?.yuna?.durationMs).toBe('number');
+  });
+
   it('usage 顶层 seconds（语音计费）随 usage.raw 透传', () => {
     const state = createStreamState();
     drain(

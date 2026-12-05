@@ -13,10 +13,12 @@ import {
   computeCatalogCost,
   resolveEffectivePricingCard,
   resolvePricingCardPriority,
+  selectDiscoveredPricingForInput,
   type PricingCard,
 } from './pricingCatalogCore';
 import type { CostUsageSample } from './costAttributionCore';
 import { lookupDiscoveredPricing } from './discoveredPricingRegistry';
+import { lookupDiscoveredModelMetadata } from '../../../aiHelper/ai/provider/discoveredModelRegistry';
 import { ensureProviderModelCatalogHydrated } from '../../../aiHelper/ai/provider/providerModelCatalogStore';
 
 /** 首批登记源（公开定价页口径；DeepSeek 卡为峰值单价，非高峰时段官方半价未折算，估算偏保守） */
@@ -98,8 +100,14 @@ export function queryModelPricingCard(modelId: string, inputTokens: number): Pri
   ensureProviderModelCatalogHydrated();
   const entry = builtinCatalog.get(modelId);
   const fallbackCard = entry ? resolveEffectivePricingCard(entry, inputTokens) : null;
-  const card = resolvePricingCardPriority({
+  // info 发现单价按输入 token 应用长上下文分档（长上下文数据登记在元数据）
+  const discovered = selectDiscoveredPricingForInput({
     discovered: lookupDiscoveredPricing(modelId),
+    longContext: lookupDiscoveredModelMetadata(modelId)?.longContext,
+    inputTokens,
+  });
+  const card = resolvePricingCardPriority({
+    discovered,
     fallback: fallbackCard,
   });
   if (!card) {

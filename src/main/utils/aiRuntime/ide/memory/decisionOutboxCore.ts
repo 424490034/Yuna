@@ -18,6 +18,7 @@ import {
   type DecisionDeltaKind,
   type DecisionDeltaSource,
 } from './decisionDeltaCore';
+import { isDecisionSequence } from './decisionOutboxSequence';
 
 /** 队列锁文件名 */
 export const DECISION_OUTBOX_LOCK_NAME = '.outbox.lock';
@@ -151,6 +152,8 @@ export function parseQueuedDecisionDelta(value: unknown): DecisionDelta | null {
   if (!friction) {
     return null;
   }
+  // info 越界/非法发布序安全回退为「无发布序」，不隔离整份文件
+  const sequence = isDecisionSequence(value.sequence) ? value.sequence : undefined;
   return {
     v: 1,
     kind: value.kind as DecisionDeltaKind,
@@ -166,6 +169,7 @@ export function parseQueuedDecisionDelta(value: unknown): DecisionDelta | null {
     friction,
     sessionId: value.sessionId,
     ts: value.ts,
+    ...(sequence !== undefined ? { sequence } : {}),
   };
 }
 

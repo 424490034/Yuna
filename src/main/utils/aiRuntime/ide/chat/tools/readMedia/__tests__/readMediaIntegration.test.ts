@@ -86,10 +86,13 @@ describe('readMediaTarget', () => {
   // PDF.js 为 ESM 构建，Jest 默认 CJS 运行时无法加载 import.meta；开启实验 VM 模块时执行真实抽取
   const pdfTextTest =
     process.env.NODE_OPTIONS?.includes('--experimental-vm-modules') ? it : it.skip;
-  pdfTextTest('抽取 PDF 文本', async () => {
+  pdfTextTest('抽取 PDF 文本并输出 Markdown', async () => {
     await createPdf();
     const text = await readMediaTarget({ workspaceRoot, targetPath: 'sample.pdf' });
-    expect(expectText(text, '（PDF 文本）')).toContain('Media Read PDF');
+    const delivered = expectText(text, '（PDF Markdown）');
+    expect(delivered).toContain('Media Read PDF');
+    // info 默认 Markdown 输出带页标记，证明走的是 Markdown 渲染路径
+    expect(delivered).toContain('<!-- page 1 -->');
   });
 
   it('渲染 PDF 指定页为图片内容', async () => {

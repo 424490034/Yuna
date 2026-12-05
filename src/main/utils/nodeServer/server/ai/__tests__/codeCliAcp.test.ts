@@ -1,5 +1,8 @@
 // info ACP 路由 handler 测试：缺参校验 / text-only 约束 / 错误出口归一化 / T20 binding 持久化与会话锁定
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { AcpServiceError } from '../../../../codeCliAcp/service';
 import type { CodeCliAcpService } from '../../../../codeCliAcp/service';
 import { CodeCli } from '../../../../../../shared/types/codeCli';
@@ -648,9 +651,6 @@ function getT8Messages(): unknown[] {
 
   // info 图片引用按工作区 cwd 读取并转 base64 wire block
   it('prompt 图片路径转为 base64 图片块', async () => {
-    const { mkdtempSync, writeFileSync, rmSync } = require('node:fs') as typeof import('node:fs');
-    const { tmpdir } = require('node:os') as typeof import('node:os');
-    const { join } = require('node:path') as typeof import('node:path');
     const root = mkdtempSync(join(tmpdir(), 'acp-img-'));
     try {
       writeFileSync(join(root, 'pixel.png'), Buffer.from([1, 2, 3, 4]));

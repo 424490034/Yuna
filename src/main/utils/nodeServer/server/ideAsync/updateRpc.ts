@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import type { LogicFuncProps } from '../../router';
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 import { getAppUpdater, type AppUpdater } from '../../../openclaw/updater';
+import { shouldPromptForUpdate } from '../../../openclaw/updater/updateVersionPromptCore';
 
 /** 渲染层 AutoUpdateStatus 契约（ipcTypes.ts 同构） */
 export type IdeAutoUpdateStatus =
@@ -56,23 +57,29 @@ function ensureUpdater(): AppUpdater | null {
   return updater;
 }
 
-/** 宿主状态 → IDE 契约映射 */
-function mapStatus(host: HostUpdaterStatus): IdeAutoUpdateStatus {
+/** 宿主状态 → IDE 契约映射（currentVersion 用于再次校验 available 是否为语义升级） */
+function mapStatus(host: HostUpdaterStatus, currentVersion: string): IdeAutoUpdateStatus {
   const status = String(host.status ?? 'idle');
   const info = (host.info ?? {}) as Record<string, unknown>;
   const progress = (host.progress ?? {}) as Record<string, unknown>;
   switch (status) {
     case 'checking':
       return { state: 'checking' };
-    case 'available':
+    case 'available': {
+      const remoteVersion = typeof info.version === 'string' ? info.version : '';
+      /* 同版本/降级/预发布/不可比时不下发可用提示，仅控制状态不影响下载与安装 */
+      if (!shouldPromptForUpdate(currentVersion, remoteVersion)) {
+        return { state: 'not-available' };
+      }
       return {
         state: 'available',
         info: {
-          version: String(info.version ?? ''),
+          version: remoteVersion,
           ...(typeof info.releaseDate === 'string' ? { releaseDate: info.releaseDate } : {}),
           ...(typeof info.releaseNotes === 'string' ? { releaseNotes: info.releaseNotes } : {}),
         },
       };
+    }
     case 'downloading':
       return {
         state: 'downloading',
@@ -105,7 +112,7 @@ function currentStatus(): IdeAutoUpdateStatus {
   if (!instance) {
     return { state: 'not-available' };
   }
-  return mapStatus(instance.getStatus() as HostUpdaterStatus);
+  return mapStatus(instance.getStatus() as HostUpdaterStatus, instance.getCurrentVersion());
 }
 
 /** 状态变化推送到全部 IDE 窗口（去重） */

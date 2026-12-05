@@ -9,7 +9,10 @@
  * - 过期检查点不恢复（避免旧残留混入）。
  */
 
-import { parseAgentAssistantPayload } from './structuredAssistantCore';
+import {
+  parseAgentAssistantPayload,
+  type AgentAssistantToolPart,
+} from './structuredAssistantCore';
 import { transcriptChunkToText } from './subAgentTranscriptCore';
 import { normalizeRunEpoch } from './runEpochCore';
 
@@ -27,7 +30,14 @@ export interface InterruptedTurnCheckpoint {
   epoch?: number;
   /** 轮次已启动标记：空产出 checkpoint 也需在重启后恢复为失败轮，避免首 step 前中断丢记录 */
   started?: boolean;
+  /** 已开始执行（可能已落副作用）的工具调用 id；缺省由结构化载荷推导 */
+  startedToolCallIds?: readonly string[];
+  /** 最后一批工具调用所在 step（缺省取结构化载荷中 tool 块的最大 step） */
+  lastToolStep?: number;
 }
+
+/** 续跑子代理映射：父 task 工具调用 id → 仍在活跃/被中断的子代理 id 列表 */
+export type ContinuingSubagents = Readonly<Record<string, readonly string[]>>;
 
 /** 恢复配置 */
 export interface RestoreInterruptedTurnOptions {
@@ -172,6 +182,136 @@ function structuredPartsToTranscript(structured: string): string {
   return chunks.join('');
 }
 
+/** 解析结构化载荷内的工具块（无结构化/畸形时返回空数组） */
+function structuredToolParts(
+  checkpoint: InterruptedTurnCheckpoint,
+): AgentAssistantToolPart[] {
+  if (!checkpoint.structured?.trim()) {
+    return [];
+  }
+  const payload = parseAgentAssistantPayload(checkpoint.structured);
+  if (!payload) {
+    return [];
+  }
+  return payload.parts.filter(
+    (part): part is AgentAssistantToolPart => part.type === 'tool',
+  );
+}
+
+/** 最后一批工具调用（按 step 取最大值；旧数据缺 step 按 0 兼容） */
+function lastToolBatch(checkpoint: InterruptedTurnCheckpoint): AgentAssistantToolPart[] {
+  const tools = structuredToolParts(checkpoint);
+  if (tools.length === 0) {
+    return [];
+  }
+  const lastStep =
+    checkpoint.lastToolStep ?? Math.max(...tools.map((tool) => tool.step ?? 0));
+  return tools.filter((tool) => (tool.step ?? 0) === lastStep);
+}
+
+/**
+ * 判定最后一批工具调用是否已开始执行。
+ * 优先使用显式 startedToolCallIds；缺省按「tool 块存在但 result 为空」保守判定为已开始。
+ * @param checkpoint 轮检查点
+ */
+export function lastToolBatchStarted(checkpoint: InterruptedTurnCheckpoint): boolean {
+  const batch = lastToolBatch(checkpoint);
+  if (batch.length === 0) {
+    return false;
+  }
+  if (checkpoint.startedToolCallIds !== undefined) {
+    const started = new Set(checkpoint.startedToolCallIds);
+    return batch.some((part) => started.has(part.toolUseId));
+  }
+  return batch.some((part) => (part.result ?? '') === '');
+}
+
+/**
+ * 从最后一批工具调用中选出仍对应续跑子代理的 id（去重、保序）。
+ * @param checkpoint 轮检查点
+ * @param continuing 父 task 调用 id → 子代理 id 映射
+ */
+export function selectContinuingSubagentsForLastBatch(
+  checkpoint: InterruptedTurnCheckpoint,
+  continuing?: ContinuingSubagents,
+): readonly string[] {
+  if (!continuing) {
+    return [];
+  }
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const part of lastToolBatch(checkpoint)) {
+    for (const raw of continuing[part.toolUseId] ?? []) {
+      const id = raw.trim();
+      if (!id || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 构造隐藏子代理中断通知（不含「仍在运行」等错误表述）。
+ * @param ids 续跑/已中断子代理 id
+ * @returns 通知文本；无 id 返回 null
+ */
+export function buildRestoredSubagentsNotice(ids: readonly string[]): string | null {
+  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) {
+    return null;
+  }
+  return [
+    '<system-notice>',
+    '应用在上一轮工具调用执行期间退出。以下子代理任务可能已被中断：',
+    ...uniqueIds.map((id) => `- ${id}`),
+    '请勿重新派发同 id/同目标的任务；需要结果时先查询其状态或等待恢复结果。',
+    '</system-notice>',
+  ].join('\n');
+}
+
+/**
+ * 构造隐藏重放抑制通知：声明这些工具调用已在上一轮启动、结果未知，禁止重新发起。
+ * @param ids 已启动且禁止重放的调用 id
+ * @returns 通知文本；无 id 返回 null
+ */
+export function buildReplayGuardNotice(ids: readonly string[]): string | null {
+  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) {
+    return null;
+  }
+  return [
+    '<system-notice>',
+    '应用在上一轮工具调用执行期间退出。以下工具调用已启动但结果未知：',
+    ...uniqueIds.map((id) => `- ${id}`),
+    '请勿重新发起或重放这些调用；如需结果，先依据现有状态判断，不要重复执行可能产生副作用的操作。',
+    '</system-notice>',
+  ].join('\n');
+}
+
+/**
+ * 从结构化载荷提取「已启动但结果未知」的工具调用 id（检查点写入侧使用）。
+ * 已回填结果的调用无需重放，只有 result 为空的调用属于必须禁止重放的批次。
+ * @param structured 结构化载荷
+ */
+export function collectStartedToolCallIds(
+  structured: string | undefined,
+): readonly string[] {
+  if (!structured?.trim()) {
+    return [];
+  }
+  const payload = parseAgentAssistantPayload(structured);
+  if (!payload) {
+    return [];
+  }
+  return payload.parts
+    .filter((part): part is AgentAssistantToolPart => part.type === 'tool')
+    .filter((part) => (part.result ?? '') === '')
+    .map((part) => part.toolUseId);
+}
+
 /**
  * 构造续跑转录：优先用结构化工具轨迹（可识别未完成调用），旧记录降级纯文本。
  *
@@ -199,8 +339,11 @@ export interface RestorableTurnMessage {
   content: string;
 }
 
-/** 恢复动作（固定顺序：先恢复记录，再 salvage 续跑） */
-export type InterruptedTurnRestoreAction = 'restore-record' | 'salvage';
+/** 恢复动作（固定顺序：先恢复记录，再声明续跑子代理，最后 salvage 续跑） */
+export type InterruptedTurnRestoreAction =
+  | 'restore-record'
+  | 'restored-subagents'
+  | 'salvage';
 
 /** 单检查点恢复计划 */
 export interface InterruptedTurnRestorePlan {
@@ -216,6 +359,14 @@ export interface InterruptedTurnRestorePlan {
   clear: boolean;
   /** 是否命中重复或已恢复（幂等跳过插入） */
   duplicate: boolean;
+  /** 最后一批工具调用是否已开始；false=禁止任何机械重放/自动派发 */
+  replayToolsAllowed: boolean;
+  /** 已开始且禁止重放的调用 id（供上层/日志观测） */
+  suppressedToolCallIds: readonly string[];
+  /** 需向模型声明的续跑/已中断子代理 id */
+  restoredSubagentIds: readonly string[];
+  /** 隐藏通知文本（无子代理为 null） */
+  restoredSubagentsNotice: string | null;
 }
 
 /** 恢复计划入参 */
@@ -232,6 +383,8 @@ export interface InterruptedTurnRestorePlanInput {
   maxAgeMs?: number;
   /** 开关 */
   enabled?: boolean;
+  /** 父 task 调用仍对应子代理的映射（缺省空） */
+  continuingSubagents?: ContinuingSubagents;
 }
 
 /**
@@ -253,14 +406,31 @@ export function buildInterruptedTurnCheckpointKey(
   ].join('\u0000');
 }
 
+/** 恢复计划中的重放/子代理元信息（无效/重复计划也需携带，供二次恢复禁止重放） */
+interface RestorePlanMeta {
+  /** 是否允许重放最后一批工具调用 */
+  replayToolsAllowed: boolean;
+  /** 已开始且禁止重放的调用 id */
+  suppressedToolCallIds: readonly string[];
+  /** 续跑/已中断子代理 id */
+  restoredSubagentIds: readonly string[];
+  /** 隐藏通知文本 */
+  restoredSubagentsNotice: string | null;
+}
+
 /**
  * 构造空计划（无恢复动作）
  *
  * @param key 幂等键
  * @param duplicate 是否命中重复
+ * @param meta 重放/子代理元信息（缺省允许重放）
  * @returns 空计划
  */
-function emptyRestorePlan(key: string, duplicate = false): InterruptedTurnRestorePlan {
+function emptyRestorePlan(
+  key: string,
+  duplicate = false,
+  meta?: RestorePlanMeta,
+): InterruptedTurnRestorePlan {
   return {
     key,
     actions: [],
@@ -268,6 +438,10 @@ function emptyRestorePlan(key: string, duplicate = false): InterruptedTurnRestor
     transcript: null,
     clear: true,
     duplicate,
+    replayToolsAllowed: meta?.replayToolsAllowed ?? true,
+    suppressedToolCallIds: meta?.suppressedToolCallIds ?? [],
+    restoredSubagentIds: meta?.restoredSubagentIds ?? [],
+    restoredSubagentsNotice: meta?.restoredSubagentsNotice ?? null,
   };
 }
 
@@ -285,6 +459,22 @@ export function buildInterruptedTurnRestorePlan(
     return emptyRestorePlan('');
   }
   const key = buildInterruptedTurnCheckpointKey(checkpoint);
+  // info 重放语义先于幂等/重复判定：二次恢复仍需携带抑制集合，避免上层误重放
+  const started = lastToolBatchStarted(checkpoint);
+  const suppressedToolCallIds = started
+    ? lastToolBatch(checkpoint).map((part) => part.toolUseId)
+    : [];
+  const restoredSubagentIds = selectContinuingSubagentsForLastBatch(
+    checkpoint,
+    input.continuingSubagents,
+  );
+  const restoredSubagentsNotice = buildRestoredSubagentsNotice(restoredSubagentIds);
+  const meta: RestorePlanMeta = {
+    replayToolsAllowed: !started,
+    suppressedToolCallIds,
+    restoredSubagentIds,
+    restoredSubagentsNotice,
+  };
   if (
     !shouldRestoreInterruptedTurn(checkpoint, {
       ...(input.now !== undefined ? { now: input.now } : {}),
@@ -292,26 +482,105 @@ export function buildInterruptedTurnRestorePlan(
       ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
     })
   ) {
-    return emptyRestorePlan(key);
+    return emptyRestorePlan(key, false, meta);
   }
   // info 并发/二次恢复幂等：已处理过的检查点不再插入
   if (input.restoredKeys?.has(key)) {
-    return emptyRestorePlan(key, true);
+    return emptyRestorePlan(key, true, meta);
   }
   const record = buildInterruptedTurnMessage(checkpoint);
   const duplicate = (input.messages ?? []).some(
     (message) => message.role === 'assistant' && message.content === record.content,
   );
   if (duplicate) {
-    return emptyRestorePlan(key, true);
+    return emptyRestorePlan(key, true, meta);
   }
   const transcript = buildInterruptedTurnTranscript(checkpoint);
+  const actions: InterruptedTurnRestoreAction[] = ['restore-record'];
+  if (restoredSubagentsNotice) {
+    actions.push('restored-subagents');
+  }
+  // info 已开始批次绝不自动 salvage，模型只能依据已记录/未知结果作答
+  if (transcript && meta.replayToolsAllowed) {
+    actions.push('salvage');
+  }
   return {
     key,
-    actions: transcript ? ['restore-record', 'salvage'] : ['restore-record'],
+    actions,
     record,
     transcript,
     clear: true,
     duplicate: false,
+    replayToolsAllowed: meta.replayToolsAllowed,
+    suppressedToolCallIds,
+    restoredSubagentIds,
+    restoredSubagentsNotice,
   };
+}
+
+/** 恢复期待追加消息的产出原因（观测/测试用） */
+export type RestoredTurnEmissionKind = 'record' | 'restored-subagents' | 'replay-guard';
+
+/** 恢复期待追加消息（display=false 表示仅模型可见、渲染层隐藏） */
+export interface RestoredTurnEmission {
+  /** 角色 */
+  role: 'user' | 'assistant';
+  /** 正文 */
+  content: string;
+  /** assistant 失败状态（仅 record） */
+  status?: 'failed';
+  /** 是否在渲染层展示：false 仅注入模型上下文 */
+  display?: boolean;
+  /** 产出原因 */
+  kind: RestoredTurnEmissionKind;
+}
+
+/**
+ * 把恢复计划展开为待追加消息：失败记录 + 隐藏子代理通知 + 隐藏重放抑制通知。
+ * 重放抑制使用 suppressedToolCallIds，确保该集合在真实恢复路径生效（不依赖未被消费的 salvage 动作）。
+ *
+ * @param plan 恢复计划
+ * @returns 待追加消息序列（无动作/过期计划返回空）
+ */
+export function buildInterruptedTurnRestoreEmissions(
+  plan: InterruptedTurnRestorePlan,
+): RestoredTurnEmission[] {
+  // info 仅有效恢复或二次恢复产出消息；过期检查点（无动作且非重复）不注入任何内容
+  if (plan.actions.length === 0 && !plan.duplicate) {
+    return [];
+  }
+  const emissions: RestoredTurnEmission[] = [];
+  // info 失败记录只落一次（plan.record 在重复计划中为 null，隐式对应 restore-record 动作）
+  if (plan.actions.includes('restore-record') && plan.record) {
+    emissions.push({
+      role: 'assistant',
+      content: plan.record.content,
+      status: 'failed',
+      kind: 'record',
+    });
+  }
+  // info 消费 restored-subagents 动作：二次恢复（动作已清空）按 duplicate 补齐隐藏通知
+  const emitSubagents =
+    plan.actions.includes('restored-subagents') || plan.duplicate;
+  if (emitSubagents && plan.restoredSubagentsNotice) {
+    emissions.push({
+      role: 'user',
+      content: plan.restoredSubagentsNotice,
+      display: false,
+      kind: 'restored-subagents',
+    });
+  }
+  // info 已启动批次禁止重放：把抑制集合显式注入模型上下文，避免机械重发
+  if (!plan.replayToolsAllowed) {
+    const guard = buildReplayGuardNotice(plan.suppressedToolCallIds);
+    if (guard) {
+      emissions.push({
+        role: 'user',
+        content: guard,
+        display: false,
+        kind: 'replay-guard',
+      });
+    }
+  }
+  return emissions;
 }

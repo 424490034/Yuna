@@ -143,7 +143,19 @@ export function shouldTriggerFallback(input: {
   retryable: boolean;
   /** 错误被归类为用量上限（配额窗口耗尽） */
   usageLimit: boolean;
+  /** 签名内容拒绝：任何模型都同失败，禁止回退 */
+  signedContentRejection?: boolean;
+  /** 传输重试耗尽：禁止同模型重放，但回退链仍须获得机会 */
+  retriesExhausted?: boolean;
 }): boolean {
+  // info 签名拒绝跨模型同失败，任何策略都不放行回退
+  if (input.signedContentRejection) {
+    return false;
+  }
+  // info 传输耗尽不再受 retryable/usageLimit 限制：回退链独立获得一次机会
+  if (input.retriesExhausted) {
+    return true;
+  }
   if (!input.retryable && !input.usageLimit) {
     return false;
   }

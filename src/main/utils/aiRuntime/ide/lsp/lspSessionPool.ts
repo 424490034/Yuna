@@ -115,7 +115,11 @@ export class LspSessionPool {
 			return existing;
 		}
 		if (existing) {
-			// info 崩溃会话先摘除订阅并归还引用，随后按需重建
+			// info 失效会话先记录失败原因，再摘除订阅并归还引用，随后按需重建
+			const failure = existing.failureReason?.() ?? null;
+			if (failure) {
+				this.logger.warn(`[ide-lsp] ${serverId} 会话已失效，按需重建: ${failure.message}`);
+			}
 			this.sessions.delete(serverId);
 			this.disposeSessionSubscriptions(serverId);
 			this.releaseDaemonRef(serverId);

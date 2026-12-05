@@ -15,6 +15,94 @@ export interface NormalizedGitSource {
 	ref?: string;
 }
 
+/** 稳定的插件来源类型（面板徽标与安装元数据共用） */
+export type NormalizedPluginSourceKind =
+	| 'relative'
+	| 'github'
+	| 'git'
+	| 'git-subdir'
+	| 'url'
+	| 'npm'
+	| 'pip'
+	| 'file'
+	| 'directory'
+	| 'unknown';
+
+/** 已知插件来源类型集合（i18n key 白名单，未知类型统一回落 unknown） */
+const KNOWN_PLUGIN_SOURCE_KINDS = new Set<string>([
+	'relative',
+	'github',
+	'git',
+	'git-subdir',
+	'url',
+	'npm',
+	'pip',
+	'file',
+	'directory',
+	'unknown',
+]);
+
+/** 已知市场来源类型集合（i18n key 白名单，未知类型统一回落 unknown） */
+const KNOWN_MARKETPLACE_SOURCE_KINDS = new Set<string>(['github', 'git', 'url', 'directory', 'file']);
+
+/**
+ * 把任意插件 source 声明归一为稳定来源类型。
+ * @param source 市场条目 source（字符串或对象）
+ * @returns 稳定来源类型（无法识别返回 unknown）
+ */
+export function normalizePluginSourceKindValue(source: unknown): NormalizedPluginSourceKind {
+	if (typeof source === 'string') {
+		const trimmed = source.trim();
+		if (/^https?:\/\//i.test(trimmed)) {
+			return 'url';
+		}
+		if (/^git:(?!\/\/)/i.test(trimmed)) {
+			return 'git';
+		}
+		if (/\.json$/i.test(trimmed)) {
+			return 'file';
+		}
+		return 'relative';
+	}
+	if (!source || typeof source !== 'object' || Array.isArray(source)) {
+		return 'unknown';
+	}
+	const kind = String((source as { source?: unknown }).source ?? '').trim();
+	switch (kind) {
+		case 'github':
+		case 'git':
+		case 'git-subdir':
+		case 'url':
+		case 'npm':
+		case 'pip':
+		case 'file':
+		case 'directory':
+			return kind;
+		default:
+			return 'unknown';
+	}
+}
+
+/**
+ * 插件来源类型 → i18n key（未知类型回落 unknown，避免渲染缺失文案）。
+ * @param kind 来源类型
+ * @returns 稳定的 i18n key
+ */
+export function pluginSourceKindI18nKey(kind: unknown): string {
+	const normalized = typeof kind === 'string' && KNOWN_PLUGIN_SOURCE_KINDS.has(kind) ? kind : 'unknown';
+	return `settings.plugins.pluginSourceKind.${normalized}`;
+}
+
+/**
+ * 市场来源类型 → i18n key（未知类型回落 unknown，避免渲染缺失文案）。
+ * @param kind 来源类型
+ * @returns 稳定的 i18n key
+ */
+export function marketplaceSourceKindI18nKey(kind: unknown): string {
+	const normalized = typeof kind === 'string' && KNOWN_MARKETPLACE_SOURCE_KINDS.has(kind) ? kind : 'unknown';
+	return `settings.plugins.sourceKind.${normalized}`;
+}
+
 /** 判断字符串是否为 git: 前缀源 */
 export function isGitPrefixedSource(source: string): boolean {
 	// info `git://` 是协议本身，不需要按简写归一

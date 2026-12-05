@@ -4,6 +4,7 @@
  */
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
+import { enqueueFollowUpAndWaitIdle } from '../chat/ideAsyncJobs';
 import { appendOp, needsResync, opsAfter } from './opLogCore';
 import { createRoomSecrets } from './cryptoCore';
 import { estimateJsonBytes } from './queueCore';
@@ -31,7 +32,16 @@ import { createIdeSessionSource, type CollabSessionSource } from './sessionSourc
 import { defaultCollabSettings, type CollabSettings } from './settingsCore';
 import { CollabRelayClient, normalizeRelayConfig, type RelaySocketFactory } from './relayClientCore';
 import { handleRelayGuestFrame, publishRelaySnapshot } from './relayHostCore';
+import { CollabRelayHostV3Core } from './relayHostV3Core';
 import { CollabRelayGuestSession } from './relayGuestSession';
+import {
+  GuestKeyPreloadService,
+  guestKeyPreloadFailed,
+  guestKeyPreloadReady,
+  type GuestKeyPreloadResult,
+} from './guestKeyPreloadCore';
+import { createRelayGuestKeyProbe } from './relayGuestKeyProbe';
+import type { RelayRejoinState } from './relayRejoinCore';
 import { buildByeFrame, buildOpFrame, buildScopeOp } from './frameBuilders';
 import {
   buildInitialFrames,
@@ -42,7 +52,14 @@ import {
   syncRoom,
   type CollabSyncContext,
 } from './collabSyncCore';
-import type { CollabEntry, CollabFrame, CollabHostFrame, CollabResult, CollabShareScope } from './types';
+import type {
+  CollabEntry,
+  CollabFollowUpFrame,
+  CollabFrame,
+  CollabHostFrame,
+  CollabResult,
+  CollabShareScope,
+} from './types';
 import { collabFail, collabOk } from './types';
 
 /** 会话同步防抖毫秒数 */
@@ -64,6 +81,8 @@ export interface CollabCreateInput {
   relayUrl?: string;
   /** relay 令牌覆盖 */
   relayToken?: string;
+  /** 期望写令牌（仅内存持有，用于校验 guest write-token） */
+  writeToken?: string;
 }
 
 /** 创建结果 */
@@ -106,6 +125,12 @@ export interface CollabStatusResult {
   resync: boolean;
   /** 下一次确认游标 */
   nextCursor: number;
+  /** 自动重加入状态（relay guest） */
+  rejoinState?: RelayRejoinState;
+  /** 当前窗口已用自动重加入次数（relay guest） */
+  rejoinAttempts?: number;
+  /** 当前窗口剩余自动重加入次数（relay guest） */
+  rejoinRemaining?: number;
 }
 
 /** relay guest 加入入参 */
@@ -127,6 +152,19 @@ export interface CollabRelayJoinInput {
 /** 事件订阅者 */
 export type CollabFrameSink = (frame: CollabHostFrame) => void;
 
+/** host 追问投递入参 */
+export interface CollabHostFollowUpDelivery {
+  /** 房间记录 */
+  room: CollabRoomRecord;
+  /** 已通过校验的追问帧 */
+  frame: CollabFollowUpFrame;
+  /** 发送追问的 guest 标识 */
+  guestId: string;
+}
+
+/** host 追问投递回调（返回 false 表示投递失败，调用方回滚去重） */
+export type CollabHostFollowUpSink = (delivery: CollabHostFollowUpDelivery) => boolean;
+
 /** 本地协作注册表 */
 export class CollabRegistry {
   private readonly rooms = new Map<string, CollabRoomRecord>();
@@ -134,6 +172,7 @@ export class CollabRegistry {
   private readonly guestRooms = new Map<string, string>();
   private readonly connections = new CollabConnectionStore();
   private readonly relayGuests = new Map<string, CollabRelayGuestSession>();
+  private readonly guestKeyPreload: GuestKeyPreloadService;
   private readonly subscriptions = new Map<string, () => void>();
   private readonly syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly events = new EventEmitter();
@@ -141,6 +180,7 @@ export class CollabRegistry {
   private readonly settings: CollabSettings;
   private readonly relayFactory: ((config: { url: string; token?: string }) => CollabRelayClient) | undefined;
   private readonly relaySocketFactory: RelaySocketFactory | undefined;
+  private readonly hostFollowUpSink: CollabHostFollowUpSink | undefined;
   private readonly now: () => number;
   private readonly syncContext: CollabSyncContext;
 
@@ -149,13 +189,23 @@ export class CollabRegistry {
     settings?: CollabSettings;
     relayFactory?: (config: { url: string; token?: string }) => CollabRelayClient;
     relaySocketFactory?: RelaySocketFactory;
+    hostFollowUpSink?: CollabHostFollowUpSink;
     now?: () => number;
   }) {
     this.source = options?.source ?? createIdeSessionSource();
     this.settings = options?.settings ?? defaultCollabSettings();
     this.relayFactory = options?.relayFactory;
     this.relaySocketFactory = options?.relaySocketFactory;
+    this.hostFollowUpSink = options?.hostFollowUpSink;
     this.now = options?.now ?? (() => Date.now());
+    this.guestKeyPreload = new GuestKeyPreloadService({
+      probeFactory: input =>
+        createRelayGuestKeyProbe(
+          input,
+          this.relaySocketFactory ? { socketFactory: this.relaySocketFactory } : undefined,
+        ),
+      now: this.now,
+    });
     this.events.setMaxListeners(0);
     this.syncContext = {
       source: this.source,
@@ -181,6 +231,7 @@ export class CollabRegistry {
       readOnly: input.readOnly ?? true,
       ...(input.scope ? { scope: input.scope } : {}),
       ...(secrets ? { secrets } : {}),
+      ...(input.writeToken ? { writeToken: input.writeToken } : {}),
       now: this.now(),
     });
     this.fillSnapshot(record, raw);
@@ -237,12 +288,22 @@ export class CollabRegistry {
     }
     this.connections.revokePrincipal(input.roomId, input.guestId);
     this.relayGuests.get(input.guestId)?.dispose();
+    const joinPassphrase = input.passphrase;
+    const keyMaterial = joinPassphrase?.trim()
+      ? this.guestKeyPreload.take({
+          roomId: input.roomId,
+          relayUrl: parsed.value.url,
+          ...(parsed.value.token ? { relayToken: parsed.value.token } : {}),
+          passphrase: joinPassphrase,
+        })
+      : null;
     try {
       const session = new CollabRelayGuestSession({
         roomId: input.roomId,
         guestId: input.guestId,
         ...(input.displayName ? { displayName: input.displayName } : {}),
         ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+        ...(keyMaterial ? { keyMaterial } : {}),
         config: parsed.value,
         ...(this.relaySocketFactory ? { socketFactory: this.relaySocketFactory } : {}),
         events: this.events,
@@ -255,6 +316,15 @@ export class CollabRegistry {
     } catch {
       return collabFail('relay-invalid', 'relay 连接初始化失败');
     }
+  }
+
+  /** 远端 guest 提交写令牌：只在 relay 会话内校验，令牌不落盘不打日志 */
+  submitWriteToken(roomId: string, guestId: string, token: string): CollabResult<true> {
+    const relayGuest = this.relayGuests.get(guestId);
+    if (!relayGuest || relayGuest.roomId !== roomId) {
+      return collabFail('forbidden', '写权限仅对已加入的远端访客可用');
+    }
+    return relayGuest.submitWriteToken(token);
   }
 
   /** 离开房间；host 离开会结束整房 */
@@ -380,6 +450,9 @@ export class CollabRegistry {
         frames: polled.frames,
         resync: polled.resync,
         nextCursor: polled.nextCursor,
+        rejoinState: polled.rejoinState,
+        rejoinAttempts: polled.rejoinAttempts,
+        rejoinRemaining: polled.rejoinRemaining,
       });
     }
     const room = this.rooms.get(roomId);
@@ -430,6 +503,9 @@ export class CollabRegistry {
         frames: polled.frames,
         resync: polled.resync,
         nextCursor: polled.nextCursor,
+        rejoinState: polled.rejoinState,
+        rejoinAttempts: polled.rejoinAttempts,
+        rejoinRemaining: polled.rejoinRemaining,
       });
     }
     const room = this.rooms.get(roomId);
@@ -508,13 +584,17 @@ export class CollabRegistry {
     const relayGuest = this.relayGuests.get(guestId);
     if (relayGuest && relayGuest.roomId === roomId) {
       relayGuest.requestResync();
+      const polled = relayGuest.poll(0);
       return collabOk({
         room: relayGuest.roomView(),
         role: 'guest',
         guest: relayGuest.guestView(),
         frames: [],
         resync: true,
-        nextCursor: relayGuest.poll(0).nextCursor,
+        nextCursor: polled.nextCursor,
+        rejoinState: polled.rejoinState,
+        rejoinAttempts: polled.rejoinAttempts,
+        rejoinRemaining: polled.rejoinRemaining,
       });
     }
     return this.pollGuest(roomId, guestId, 0, { forceSnapshot: true });
@@ -601,6 +681,58 @@ export class CollabRegistry {
       this.endRoom(roomId, 'disposed');
     }
     this.connections.clear();
+    this.guestKeyPreload.dispose();
+  }
+
+  /** 进房前预取 relay guest 房间密钥（仅返回状态，不返回密钥明文） */
+  preloadGuestKey(input: {
+    /** 房间标识 */
+    roomId: string;
+    /** relay 地址 */
+    relayUrl?: string;
+    /** relay 令牌 */
+    relayToken?: string;
+    /** 房间口令 */
+    passphrase?: string;
+  }): Promise<GuestKeyPreloadResult> {
+    const parsed = normalizeRelayConfig({ url: input.relayUrl, token: input.relayToken });
+    if (!parsed.ok) {
+      return Promise.resolve(guestKeyPreloadFailed('relay-invalid', parsed.message));
+    }
+    const passphrase = input.passphrase;
+    if (!parsed.value || !passphrase?.trim()) {
+      return Promise.resolve(guestKeyPreloadReady(false));
+    }
+    return this.guestKeyPreload.preload({
+      roomId: input.roomId,
+      relayUrl: parsed.value.url,
+      ...(parsed.value.token ? { relayToken: parsed.value.token } : {}),
+      passphrase,
+    });
+  }
+
+  /** 取消进行中的 relay guest 密钥预取 */
+  cancelGuestKeyPreload(input: {
+    /** 房间标识 */
+    roomId: string;
+    /** relay 地址 */
+    relayUrl?: string;
+    /** relay 令牌 */
+    relayToken?: string;
+    /** 房间口令 */
+    passphrase?: string;
+  }): boolean {
+    const parsed = normalizeRelayConfig({ url: input.relayUrl, token: input.relayToken });
+    const passphrase = input.passphrase;
+    if (!parsed.ok || !parsed.value || !passphrase?.trim()) {
+      return false;
+    }
+    return this.guestKeyPreload.cancel({
+      roomId: input.roomId,
+      relayUrl: parsed.value.url,
+      ...(parsed.value.token ? { relayToken: parsed.value.token } : {}),
+      passphrase,
+    });
   }
 
   /** 判断服务端连接是否仍对应存活的房间成员 */
@@ -662,30 +794,54 @@ export class CollabRegistry {
     }
     try {
       const client = this.relayFactory ? this.relayFactory(parsed.value) : new CollabRelayClient(parsed.value);
+      const hostV3 = new CollabRelayHostV3Core({ now: this.now });
       client.setBinding({
         roomId: record.roomId,
         senderId: record.hostId,
         role: 'host',
         ...(record.secrets ? { key: record.secrets.key, salt: record.secrets.salt, verifier: record.secrets.verifier } : {}),
+        ...(record.writeToken ? { writeToken: record.writeToken } : {}),
       });
       client.setEvents({
         onFrame: (frame, meta) => {
-          handleRelayGuestFrame({
+          const result = handleRelayGuestFrame({
             room: record,
             frame,
             meta,
             publish: (next, targetId) => client.publishFrame(next, { targetId }),
+            negotiated: client.peerProtocol(meta.senderId) ?? null,
+            ...(record.writeToken ? { writeToken: record.writeToken } : {}),
+            v3: hostV3,
+            isKnownGuest: guestId => this.isRelayGuestMember(record, guestId),
           });
+          if (result.rejected && frame.t === 'follow-up') {
+            // info 宿主业务拒绝后回滚传输层去重登记，允许 guest 补齐写权限后重试
+            client.forgetInboundFollowUp(frame.followUpId);
+          }
+          if (result.followUp) {
+            this.deliverHostFollowUp({
+              record,
+              frame: result.followUp,
+              guestId: meta.senderId,
+              hostV3,
+              client,
+            });
+          }
         },
         onPeer: peer => {
           if (peer.role === 'guest') {
+            const negotiated = client.peerProtocol(peer.peerId);
             publishRelaySnapshot({
               room: record,
               guestId: peer.peerId,
               displayName: peer.displayName,
               publish: (next, targetId) => client.publishFrame(next, { targetId }),
+              ...(negotiated ? { protocolVersion: negotiated.version } : {}),
             });
           }
+        },
+        onPeerLeft: peerId => {
+          hostV3.resetGuest(peerId);
         },
       });
       record.relay = client;
@@ -694,6 +850,56 @@ export class CollabRegistry {
     } catch {
       record.relay = undefined;
     }
+  }
+
+  /** 判断 relay 发送者是否仍是本房间 guest */
+  private isRelayGuestMember(record: CollabRoomRecord, guestId: string): boolean {
+    if (record.guests.has(guestId)) {
+      return true;
+    }
+    return record.relay?.peerViews().some(peer => peer.peerId === guestId && peer.role === 'guest') ?? false;
+  }
+
+  /** 把已通过校验的追问投递到宿主会话后续轮队列 */
+  private deliverHostFollowUp(input: {
+    /** 房间记录 */
+    record: CollabRoomRecord;
+    /** 已通过校验的追问帧 */
+    frame: CollabFollowUpFrame;
+    /** 发送追问的 guest 标识 */
+    guestId: string;
+    /** host 侧 v3 状态机 */
+    hostV3: CollabRelayHostV3Core;
+    /** relay 客户端（失败时回滚去重） */
+    client: CollabRelayClient;
+  }): void {
+    const { record, frame, guestId, hostV3, client } = input;
+    if (this.hostFollowUpSink) {
+      const delivered = this.hostFollowUpSink({ room: record, frame, guestId });
+      if (!delivered) {
+        this.rollbackHostFollowUp({ frame, guestId, hostV3, client });
+      }
+      return;
+    }
+    // info 投递到既有后续轮队列（steer 语义：等线程空闲后作为用户消息追加）
+    void enqueueFollowUpAndWaitIdle({ kind: 'steer', threadId: record.sessionId, text: frame.text }).catch(() => {
+      this.rollbackHostFollowUp({ frame, guestId, hostV3, client });
+    });
+  }
+
+  /** 投递失败时回滚去重登记，避免同一追问永久无法重试 */
+  private rollbackHostFollowUp(input: {
+    /** 追问帧 */
+    frame: CollabFollowUpFrame;
+    /** guest 标识 */
+    guestId: string;
+    /** host 侧 v3 状态机 */
+    hostV3: CollabRelayHostV3Core;
+    /** relay 客户端 */
+    client: CollabRelayClient;
+  }): void {
+    input.hostV3.releaseFollowUp(input.guestId, input.frame.followUpId);
+    input.client.forgetInboundFollowUp(input.frame.followUpId);
   }
 
   /** 把初始帧镜像到可选 relay（未配置时无副作用） */

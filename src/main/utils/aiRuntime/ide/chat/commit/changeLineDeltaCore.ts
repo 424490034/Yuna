@@ -6,7 +6,7 @@
  */
 
 import crypto from 'node:crypto';
-import { diffArrays } from 'diff';
+import { computeLineRuns } from '../../../native/nativeDiffBridge';
 
 /** 单条记录内可精确比对的增删行上限；超过则整块替换 */
 const MAX_DELTA_EDITS = 1024;
@@ -42,8 +42,8 @@ function regionsWithin(a: readonly string[], b: readonly string[], maxEdits: num
 	let i = 0;
 	let j = 0;
 	let open: DeltaRegion | undefined;
-	for (const run of diffArrays([...a], [...b])) {
-		const count = run.value.length;
+	for (const run of computeLineRuns(a, b)) {
+		const count = run.count;
 		if (!run.added && !run.removed) {
 			if (open) {
 				regions.push(open);

@@ -1,7 +1,7 @@
 {
   "read": {
     "name": "read",
-    "description": "Use `read` for static web; browser only if needed.\n\nPut line ranges in `path`, never a separate range/offset/limit parameter:\n- `{\"path\":\"notes.txt:450-455\"}` reads lines 450-455; `{\"path\":\"notes.txt:-5\"}` reads the last 5.\n- Include the selector on every ranged call; repeating a bare path does not advance through the file.\n\nPath suffixes:\n- :50 or :50- starts at line 50; :50-200 inclusive; :50+150 counts lines; :-60 last 60.\n- Commas join ranges (:5-16,960-973) or individual lines (:19,59).\n- A single non-raw range also shows 1 line before and 3 after (:50-80 shows 49-83).\n- Non-raw reads (comma lists too) may add the open/close line of a cut block; only :raw stays exact.\n- :raw verbatim without anchors/prefixes; combine :2-4:raw or :raw:2-4 for exactly those lines.\n- Beside :raw a bare number is that one line (:17:raw), :17-:raw runs on.\n\nSources:\n- Bare code: declarations only; re-read ONLY footer-named omissions, NEVER guess `..`/`…`.\n- Selected file: `[foo.ts#1A2B]` snapshot+lines. Copy `[FILENAME#TAG]` for anchored edits; NEVER invent tag.\n- Directory: complete root; child listings cap at 12 (`… N more`), read child; page via :N-M/:-N.\n- URLs: reader text/markdown, :raw original HTML; bare host:port needs trailing slash.\n- PDF/documents: extracted text; notebooks: editable cells; images: decoded inline.\n- Also, with selectors in help://read/sources (read it before first use):\n  - SQLite, archives (ZIP, TAR, 7z, RAR and more), JSON/JSONL by jq filter, video, SVG as image, merge conflicts.",
+    "description": "Use `read` for static web; browser only if needed.\n\nPut line ranges in `path`, never a separate range/offset/limit parameter:\n- `{\"path\":\"notes.txt:450-455\"}` reads lines 450-455; `{\"path\":\"notes.txt:-5\"}` reads the last 5.\n- Include the selector on every ranged call; repeating a bare path does not advance through the file.\n\nPath suffixes:\n- :50 line 50; :50- from line 50 on; :50-200 inclusive; :50+150 counts lines; :-60 last 60.\n- Commas join ranges (:5-16,960-973) or individual lines (:19,59).\n- A single non-raw range also shows 1 line before and 3 after (:50-80 shows 49-83).\n- Non-raw reads (comma lists too) may add the open/close line of a cut block; only :raw stays exact.\n- :raw verbatim without anchors/prefixes (skips folding and the display-width limit); combine :2-4:raw or :raw:2-4 for exactly those lines.\n\nSources:\n- Bare code: declarations only; re-read ONLY footer-named omissions, NEVER guess `..`/`…`.\n- Selected file: `[foo.ts#1A2B]` snapshot+lines. Copy `[FILENAME#TAG]` for anchored edits; NEVER invent tag.\n- Directory: complete root; child listings cap at 12 (`… N more`), read child; page via :N-M/:-N.\n- URLs: reader text/markdown, :raw original HTML; bare host:port needs trailing slash.\n- PDF/DOCX/PPTX/XLSX/EPUB: extracted text; notebooks: editable cells; images: decoded inline.\n- Also, with selectors in help://read/sources (read it before first use):\n  - SQLite, archives (ZIP, TAR, 7z, RAR and more), JSON/JSONL by jq filter, executable metadata, video, SVG as image, merge conflicts.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -54,7 +54,7 @@
   },
   "grep": {
     "name": "grep",
-    "description": "Regex: Rust, then PCRE2. `path`: `;`-separated file/dir/glob/URL; default `.`. Default case-sensitive, gitignore respected; `skip` paginates files. No context lines by default; binary files are skipped in directory scans unless named as `path`.\nFile-only selector: `src/foo.ts:50-100`. Literal `\\n`/`\\\\n` enables cross-line.\nBare glob `*.ts` matches any depth; `dir/*.ts` only `dir`'s direct children (`dir/**/*.ts` recurses). A `!glob` entry excludes matching files and folders below the searched paths (`src;!**/*.test.ts`).",
+    "description": "Regex: Rust, then PCRE2. `path`: `;`-separated file/dir/glob/URL; default `.`. Default case-sensitive, gitignore respected; `skip` paginates files.\nFile-only selector: `src/foo.ts:50-100`. Literal `\\n`/`\\\\n` enables cross-line.\nBare glob `*.ts` matches any depth; `dir/*.ts` only `dir`'s direct children (`dir/**/*.ts` recurses). A `!glob` entry excludes matching files and folders below the searched paths (`src;!**/*.test.ts`).",
     "parameters": {
       "type": "object",
       "properties": {
@@ -99,7 +99,8 @@
           "type": "boolean"
         },
         "limit": {
-          "type": "number"
+          "type": "integer",
+          "minimum": 1
         }
       },
       "additionalProperties": false
@@ -107,7 +108,7 @@
   },
   "bash": {
     "name": "bash",
-    "description": "Persistent bash 5.3.\ncwd will reset after each turn, don't rely on cd; `pty` = interactive.\nInternal URIs work as paths for builtins/coreutils, redirects, globs.\nIn-process builtins, ahead of PATH: ast-grep, awk, b2sum, base32, base64, basename, cat, cksum, cmp, combine, comm, cp, cut, date, dd, df, diff, dirname, du, env, fd, find, fold, grep, head, hostname, ifne, isutf8, jq, ln, ls, lsof, md5, md5sum, mkdir, mktemp, mv, nl, nohup, nproc, od, paste, pgrep, pidwait, pkill, printenv, ps, readlink, realpath, rg, rm, rmdir, rsync, sd, sed, seq, sg, sha1sum, sha224sum, sha256sum, sha384sum, sha512sum, shasum, sleep, sort, sponge, stat, strings, tac, tail, tar, tee, timeout, top, touch, tr, truncate, ts, uname, uniq, uptime, wc, which, whoami, xargs, yes.\n`async` defers finite results but keeps the deadline (default 300s); `timeout: 0` for watchers and long jobs.\nDon't trunc output by habit, result will be summarized and saved as an artifact.\nLong-lived services:\n- unique name; ready requires name; no async/timeout; pty defaults true.\n- ready needs log regex or port (both if given); host defaults 127.0.0.1, ready.timeout 30s.\nNon-`pty` calls still running after 60s (or 1s before `timeout`, if sooner) usually move to background job `bg_N` and keep running to `timeout`.\nNo backgrounding when the client terminal runs the command or the job cap is reached.\nThe result arrives automatically as a follow-up message. NEVER poll.",
+    "description": "Persistent bash 5.3.\nEach call starts in the session cwd with `set -e` off; `pty` = interactive.\nInternal URIs work as paths for builtins/coreutils, redirects, globs.\nIn-process builtins, ahead of PATH: ast-grep, awk, b2sum, base32, base64, basename, cat, cksum, cmp, column, combine, comm, cp, cut, date, dd, df, diff, direnv, dirname, du, entr, env, fd, file, find, flock, fold, fswatch, grep, head, hostname, ifne, isutf8, jq, ln, ls, lsof, md5, md5sum, mkdir, mktemp, mv, nl, nohup, nproc, od, open, paste, perl, pgrep, pidwait, pkill, printenv, ps, readlink, realpath, rg, rm, rmdir, rsync, say, sd, sed, seq, sg, sha1sum, sha224sum, sha256sum, sha384sum, sha512sum, shasum, sleep, sort, sponge, start, stat, strings, tac, tail, tar, tee, time, timeout, top, touch, tr, truncate, ts, uname, uniq, uptime, urlmap, watchexec, wc, which, whoami, xargs, xdg-open, yes.\n`async` defers finite results but keeps the deadline (default 300s); `timeout: 0` for watchers and long jobs.\n`notify` (regex; implies `async`) sends each matching output line as a follow-up while the job runs, ahead of its result. Match only lines you'd act on: too many matches switch it off.\nDon't trunc output by habit, result will be summarized and saved as an artifact.\nLong-lived services:\n- unique name; ready requires name; no async/timeout; pty defaults true.\n- ready needs log regex or port (both if given); host defaults localhost, ready.timeout 30s.\n- `notify` (regex) sends each matching output line as a follow-up while the service runs.\n- `o2ctl services add <name> <pid|%job>` adopts a job you intentionally backgrounded. NEVER adopt another tool's self-managed daemon.\n- `o2ctl services list`, `status <name>`, `logs <name> [--lines N]`, `restart <name>`, `stop <name>`, `detach <name>` (unregisters an adopted service without stopping it).\nNon-`pty` calls still running after 60s (or 1s before `timeout`, if sooner) usually move to background job `bg_N` and keep running to `timeout`.\nNo backgrounding when the client terminal runs the command or the job cap is reached.\nThe result arrives automatically as a follow-up message. NEVER poll.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -118,35 +119,41 @@
           "type": "number",
           "description": "timeout in seconds; 0 disables the command deadline; nonzero values are clamped to 1-3600"
         },
-        "cwd": {
-          "type": "string"
-        },
         "pty": {
           "type": "boolean"
         },
         "async": {
           "type": "boolean"
         },
+        "notify": {
+          "type": "string"
+        },
         "name": {
           "type": "string",
-          "maxLength": 48
+          "pattern": "^(?:\\s*|[A-Za-z0-9][A-Za-z0-9._-]{0,47})$",
+          "description": "starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-]"
         },
         "ready": {
           "type": "object",
           "properties": {
             "log": {
-              "type": "string"
+              "type": "string",
+              "description": "regex an output line matches once the service is ready"
             },
             "port": {
-              "type": "number"
+              "type": "number",
+              "description": "TCP port the service accepts connections on once ready"
             },
             "host": {
-              "type": "string"
+              "type": "string",
+              "description": "host for the port probe; default localhost (127.0.0.1 and ::1)"
             },
             "timeout": {
-              "type": "number"
+              "type": "number",
+              "description": "seconds to wait for readiness; default 30"
             }
           },
+          "description": "service readiness; needs log or port",
           "additionalProperties": false
         }
       },
@@ -187,7 +194,7 @@
   },
   "ast_edit": {
     "name": "ast_edit",
-    "description": "Structural AST-aware rewrites via ast-grep. Use for codemods where text replace is unsafe. Mixed-language paths are fine: each file is parsed in its own language, and a pattern only rewrites files it parses in.\n\n- Metavariables in `pat` (`$A`, `$$$ARGS`) substitute into `out`.\n- **Patterns match AST structure, not text.** `$NAME` = one node; `$_` = unbound; `$$$NAME` = zero-or-more.\n  - Use `$$$NAME`, NOT `$$NAME` (invalid). Names UPPERCASE, whole node — partial like `prefix$VAR` fails.\n- Same metavariable twice → MUST match identical code (`$A == $A` matches `x == x`, not `x == y`).\n- Rewrite patterns MUST parse as single AST node. Non-standalone → wrap: `class $_ { … }`.\n- TS: tolerate annotations — `async function $NAME($$$ARGS): $_ { $$$BODY }`. Delete with empty `out`: `{\"pat\":\"console.log($$$)\",\"out\":\"\"}`.\n- 1:1 substitution — no splitting/merging captures.\n- Matches are STAGED as a proposal, not applied: finalize by writing a one-sentence reason to `xd://resolve` (apply) or `xd://reject` (discard).\n- Parse issues → malformed rewrite, not clean no-op. For one-off text edits, prefer the Edit tool.",
+    "description": "Structural AST-aware rewrites via ast-grep. Use for codemods where text replace is unsafe. Mixed-language paths are fine: each file is parsed in its own language, and a pattern only rewrites files it parses in.\n\n- Metavariables in `pat` (`$A`, `$$$ARGS`) substitute into `out`.\n- **Patterns match AST structure, not text.** `$NAME` = one node; `$_` = unbound; `$$$NAME` = zero-or-more.\n  - Use `$$$NAME`, NOT `$$NAME` (invalid). Names UPPERCASE, whole node — partial like `prefix$VAR` fails.\n- Same metavariable twice → MUST match identical code (`$A == $A` matches `x == x`, not `x == y`).\n- Rewrite patterns MUST parse as single AST node. Non-standalone → wrap: `class $_ { … }`.\n- TS: tolerate annotations — `async function $NAME($$$ARGS): $_ { $$$BODY }`. Delete with empty `out`: `{\"pat\":\"console.log($$$)\",\"out\":\"\"}`.\n- 1:1 substitution — no splitting/merging captures.\n- Matches are STAGED as a proposal, not applied: finalize with `resolve <one-sentence reason>` (apply) or `reject <reason>` (discard).\n- Parse issues → malformed rewrite, not clean no-op. For one-off text edits, prefer the Edit tool.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -528,7 +535,7 @@
   },
   "eval": {
     "name": "eval",
-    "description": "One cell per call; top-level state persists, including across compaction. Subagents have separate kernels.\nPython: plain Python subprocess, not IPython (no `get_ipython()`, `obj?`, or %matplotlib).\nMagics like %pip, %load, %time and `!cmd` are rewritten to Python.\nTop-level `await` works; `asyncio.run(…)` fails.\nJS: Bun (Bun.file, Bun.write, Bun.$); top-level `await`/`return` work.\nOn error, retry only the failed step; earlier steps may have taken effect.\nPrinting an image or figure attaches it.\n\n<prelude>\nPython helpers take kwargs; JS helpers take the same parameters (camelCase) as positional args or ONE trailing options object.\n`await` marks async helpers; the rest are sync.\n```\nprint(value, ...)  log(message)  phase(title)  env(key?, value?)\nread(path, offset?, limit?)  write(path, content)  output(*ids, format?, query?, offset?, limit?); JS: await read(…)  await write(…)  await output(…)\nwait(handles, timeout?=None, raise_errors?=True); JS: await wait(…) — agent/completion barrier, ordered results; raise_errors=False retains failures\nawait tool.<name>(args) — session tool; `args` is its parameter object\nsh(command, cwd?, timeout?); JS: await sh(…) or await sh`cmd ${arg}` — embedded bash engine, runs to completion (never backgrounded)\n  returns stdout+stderr; non-zero exit raises ShellError (.exit_code/.exitCode, .output)\n  JS interpolations are shell-quoted; starts in the session cwd unless cwd is given\n```\n</prelude>\n\n<namespaces>\nMore globals; `read` the linked docs before first use:\n- `judge`, `judge_batch`, `completion`: classification, bulk judgment, model calls → xd://eval/judge\n- `%load`, `%pip`, `%bun add`, `budget`, `@tool`/`tool(fn)`: setup, installs, utilities → xd://eval/helpers\n- `agent`, `workpool`: background subagents, DAG waves → xd://eval/agents\n</namespaces>\n\n<critical>\nNEVER repeat successful setup. Kernel-loss notice means reload setup.\n</critical>",
+    "description": "One cell per call; top-level state persists, including across compaction. Subagents have separate kernels.\nA cell without `timeout` stops after 30s; pass a larger `timeout` for slow subprocesses, network calls or large scans.\nPython: plain Python subprocess, not IPython (no `get_ipython()`, `obj?`, or %matplotlib).\nMagics like %pip, %load, %time and `!cmd` are rewritten to Python.\nTop-level `await` works; `asyncio.run(…)` fails.\nJS: Bun (Bun.file, Bun.write, Bun.$); top-level `await`/`return` work.\nOn error, retry only the failed step; earlier steps may have taken effect.\nPrinting an image or figure attaches it.\n\n<prelude>\nPython helpers take kwargs; JS helpers take the same parameters (camelCase) as positional args or ONE trailing options object.\n`await` marks async helpers; the rest are sync.\n```\nprint(value, ...)  log(message)  phase(title)  env(key?, value?)\nread(path, offset?, limit?)  write(path, content)  output(*ids, format?, query?, offset?, limit?); JS: await read(…)  await write(…)  await output(…)\nwait(handles, timeout?=None, raise_errors?=True); JS: await wait(…) — agent/completion barrier, ordered results; raise_errors=False retains failures\nawait tool.<name>(args) — session tool; `args` is its parameter object\nsh(command, timeout?); JS: await sh(…) or await sh`cmd ${arg}` — embedded bash engine, runs to completion (never backgrounded)\n  returns stdout+stderr; non-zero exit raises ShellError (.exit_code/.exitCode, .output)\n  JS interpolations are shell-quoted; each call starts in the session cwd\n```\n</prelude>\n\n<namespaces>\nMore globals; `read` the linked docs before first use:\n- `judge`, `judge_batch` (Py) / `judgeBatch` (JS), `completion`: classification, bulk judgment, model calls → help://eval/judge\n- `%load`, `%pip`, `%bun add`, `budget`: setup, installs, utilities → help://eval/helpers\n- `agent`, `workpool`: background subagents, DAG waves → help://eval/agents\n</namespaces>\n\n<critical>\nNEVER repeat successful setup. Kernel-loss notice means reload setup.\n</critical>",
     "parameters": {
       "type": "object",
       "properties": {
@@ -550,7 +557,7 @@
         },
         "timeout": {
           "type": "number",
-          "description": "Cell deadline in seconds; nonzero values clamp to 1–3600; 0 disables it."
+          "description": "Cell deadline in seconds (default 30); nonzero values clamp to 1–3600; 0 disables it."
         },
         "reset": {
           "type": "boolean",

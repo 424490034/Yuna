@@ -197,7 +197,14 @@ export async function createShellProcess(
 		stdoutStream?.flush();
 		stderrStream?.flush();
 	};
-	return new ShellProcessHandleImpl(launch, invocation.command, options.signal, flushStreams);
+	return new ShellProcessHandleImpl({
+		launch,
+		command: invocation.command,
+		traceCommand: spec.command,
+		cwd: resolveCwd(spec, options),
+		signal: options.signal,
+		onSettled: flushStreams,
+	});
 }
 
 /**

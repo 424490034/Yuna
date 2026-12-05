@@ -16,6 +16,10 @@ export type {
   OmpProviderAuthMode,
   OmpProviderDefinition,
   OmpSeedModel,
+  OmpSignOutCredential,
+  OmpSignOutHook,
+  OmpSignOutOptions,
+  OmpSignOutResult,
 } from './types';
 
 export { evaluateOmpProviderCredential } from './credentialGate';
@@ -51,12 +55,27 @@ export type {
 export { generateOmpPkce, createOmpOAuthState } from './oauthPkce';
 export type { OmpPkcePair } from './oauthPkce';
 
-export { buildOmpOAuthAuthorizeUrl, exchangeOmpOAuthCode } from './oauthFlow';
+export { timingSafeEqualBytes, timingSafeEqualString } from './secureCompare';
+
+export {
+  buildOmpOAuthAuthorizeUrl,
+  exchangeOmpOAuthCode,
+  parseOmpCallbackInput,
+  resolveOmpOAuthCallback,
+  awaitOmpOAuthCallback,
+  runOmpSignOut,
+  DEFAULT_OMP_OAUTH_CALLBACK_TIMEOUT_MS,
+} from './oauthFlow';
 export type {
   OmpFetch,
   OmpOAuthAuthorizeInput,
+  OmpOAuthCallbackInput,
+  OmpOAuthCallbackResult,
+  OmpOAuthCallbackWaitOptions,
+  OmpOAuthCallbackWaitResult,
   OmpOAuthTokenExchangeInput,
   OmpOAuthTokenResult,
+  OmpSignOutInput,
 } from './oauthFlow';
 
 export {

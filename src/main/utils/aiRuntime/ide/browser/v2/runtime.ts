@@ -14,6 +14,7 @@ import {
   writeRelayDiscovery,
   type RelayDiscoveryInfo,
 } from './nativeHost';
+import { consumePanelResumeLaunch, type PanelResumeLaunchResult } from './resumeLaunch';
 
 /** 共享数据目录名 */
 const SHARED_DIR_NAME = 'Yuna';
@@ -90,6 +91,62 @@ export async function readRelayEndpoint(sharedDir: string): Promise<{
 /** 解析原生主机安装目录 */
 export function resolveRelayNativeHostInstallDir(userDataDir: string): string {
   return path.join(userDataDir, BROWSER_RELAY_NATIVE_HOST_DIR);
+}
+
+/** 解析会话恢复允许根目录：用户数据、共享目录、用户主目录与临时目录 */
+export function resolveRelayResumeSessionRoots(options: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  home?: string;
+  userDataDir?: string;
+} = {}): string[] {
+  const env = options.env ?? process.env;
+  const home = options.home ?? os.homedir();
+  const roots = new Set<string>();
+  if (options.userDataDir) {
+    roots.add(options.userDataDir);
+  }
+  if (env.YUNA_USER_DATA_DIR) {
+    roots.add(env.YUNA_USER_DATA_DIR);
+  }
+  roots.add(resolveRelaySharedDir({ env, platform: options.platform, home }));
+  roots.add(home);
+  roots.add(os.tmpdir());
+  return [...roots];
+}
+
+/** 消费原生宿主恢复参数：在启动 relay worker/daemon 前调用既有会话恢复逻辑 */
+export async function consumeRelayResumeLaunchArg(input: {
+  /** 命令行参数 */
+  argv: readonly string[];
+  /** 环境变量 */
+  env?: NodeJS.ProcessEnv;
+  /** 目标平台 */
+  platform?: NodeJS.Platform;
+  /** 用户主目录 */
+  home?: string;
+  /** 用户数据目录 */
+  userDataDir?: string;
+  /** 已知历史会话列表，缺省时信任调用方路径 */
+  sessions?: unknown;
+  /** 当前时间 */
+  now?: number;
+  /** 会话有效期 */
+  maxAgeMs?: number;
+  /** 既有会话恢复动作 */
+  restore: (sessionPath: string) => Promise<void> | void;
+}): Promise<PanelResumeLaunchResult> {
+  return consumePanelResumeLaunch({
+    argv: input.argv,
+    options: {
+      home: input.home ?? os.homedir(),
+      roots: resolveRelayResumeSessionRoots(input),
+      ...(input.sessions === undefined ? {} : { sessions: input.sessions }),
+      ...(input.now === undefined ? {} : { now: input.now }),
+      ...(input.maxAgeMs === undefined ? {} : { maxAgeMs: input.maxAgeMs }),
+    },
+    restore: input.restore,
+  });
 }
 
 /** 探测原生主机是否已注册 */

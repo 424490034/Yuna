@@ -13,6 +13,13 @@ interface SkillPkgEntry {
   relPath: string;
 }
 
+/** 脚本/命令/安装钩子命中项 */
+interface SkillScriptFinding {
+  path: string;
+  kind: string;
+  detail: string;
+}
+
 interface SkillImportDialogProps {
   open: boolean;
   shell: NonNullable<Window['yunaShell']> | null;
@@ -85,6 +92,9 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
   const [inspecting, setInspecting] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // info 包内脚本/命令/安装钩子：需用户确认后才允许安装
+  const [requiresApproval, setRequiresApproval] = useState(false);
+  const [findings, setFindings] = useState<SkillScriptFinding[]>([]);
   useEffect(() => {
     if (!open) {
       setSource(null);
@@ -95,6 +105,8 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
       setInspecting(false);
       setInstalling(false);
       setError(null);
+      setRequiresApproval(false);
+      setFindings([]);
     }
   }, [open]);
 
@@ -106,6 +118,8 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
       setSkills([]);
       setSelected({});
       setError(null);
+      setRequiresApproval(false);
+      setFindings([]);
     }
   }, [open, initialSource]);
 
@@ -120,6 +134,8 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
       setSkills([]);
       setSelected({});
       setError(null);
+      setRequiresApproval(false);
+      setFindings([]);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -136,6 +152,8 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
       setSkills([]);
       setSelected({});
       setError(null);
+      setRequiresApproval(false);
+      setFindings([]);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -152,6 +170,8 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
         const next: Record<string, boolean> = {};
         for (const s of res.skills as SkillPkgEntry[]) next[s.slug] = true;
         setSelected(next);
+        setRequiresApproval(res.requiresApproval === true);
+        setFindings(Array.isArray(res.findings) ? (res.findings as SkillScriptFinding[]) : []);
       } else {
         setError((res?.error as string) || 'inspect-failed');
       }
@@ -178,8 +198,22 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
     }
   }, [installing, onClose]);
 
-  const doInstall = useCallback(async (overwrite = false) => {
+  const doInstall = useCallback(async (overwrite = false, approveScripts = false): Promise<void> => {
     if (!shell || !source || !path || selectedList.length === 0) return;
+    // info 含脚本/命令/安装钩子时先弹确认，用户同意后才把显式批准传给安装链
+    if (requiresApproval && !approveScripts) {
+      const list = findings.slice(0, 5).map((item) => item.path).join(', ');
+      settingsOverlayConfirm({
+        title: t('agentSettings.skillsImportScriptApprovalTitle') || 'Skill contains executable content',
+        content:
+          t('agentSettings.skillsImportScriptApprovalContent', { list }) ||
+          `This package contains scripts, commands or install hooks: ${list}. Only continue if you trust the source.`,
+        okText: t('common.confirm'),
+        cancelText: t('common.cancel'),
+        onOk: () => doInstall(overwrite, true),
+      });
+      return;
+    }
     setInstalling(true);
     setError(null);
     try {
@@ -189,6 +223,7 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
         scope,
         skills: selectedList.map((s) => ({ slug: s.slug, relPath: s.relPath })),
         overwrite,
+        approveScripts,
       });
       if (res?.ok) {
         onImported();
@@ -202,7 +237,7 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
           content: t('agentSettings.skillsImportConflictContent', { list: conflictsList.join(', ') }) || `Overwrite these skills: ${conflictsList.join(', ')}?`,
           okText: t('common.confirm'),
           cancelText: t('common.cancel'),
-          onOk: () => doInstall(true),
+          onOk: () => doInstall(true, approveScripts),
         });
         setInstalling(false);
         return;
@@ -213,7 +248,7 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
     } finally {
       setInstalling(false);
     }
-  }, [shell, source, path, selectedList, scope, onImported, onClose, t]);
+  }, [shell, source, path, selectedList, scope, requiresApproval, findings, onImported, onClose, t]);
 
   return (
     <SettingsOverlayModal

@@ -15,7 +15,19 @@ export type {
 	ShellProcessInvocation,
 	ShellProcessOptions,
 	ShellProcessResult,
+	ShellRunExited,
+	ShellRunExitKind,
+	ShellRunMovedCwd,
+	ShellRunTrace,
 } from './shellProcessTypes';
+export {
+	buildShellRunTrace,
+	detectErrexitEnabled,
+	parseCwdCommandOperand,
+	resolveMovedCwd,
+	serializeShellRunTraceForDetails,
+	type BuildShellRunTraceInput,
+} from './shellRunTraceCore';
 export { parseShellProcessArgs, shellProcessArgs, type ShellProcessSpec } from './shellProcessProtocol';
 export {
 	ShellOutputStream,

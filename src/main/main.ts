@@ -394,9 +394,23 @@ if (!gotTheLock) {
       .catch(() => undefined);
     // info 文件关联首启：命令行携带 .yuna-workspace 文件时打开 IDE 窗口挂载
     // info（IDE 调试会话窗口已就绪时复用推送；无窗口时新建）
-    const { openIdeWinForWorkspaceFileArgv } =
+    const { openIdeWin, openIdeWinForWorkspaceFileArgv } =
       await mainLazyModules.ideWin.load();
     openIdeWinForWorkspaceFileArgv(process.argv);
+    // info 消费原生宿主恢复参数：在启动 relay worker/daemon 前恢复选中会话；无参数时保持原行为
+    const { consumeRelayResumeLaunchArg } = await import(
+      './utils/aiRuntime/ide/browser/v2/runtime'
+    );
+    await consumeRelayResumeLaunchArg({
+      argv: process.argv,
+      userDataDir: app.getPath('userData'),
+      restore: async (sessionPath) => {
+        const threadId = path.basename(sessionPath, path.extname(sessionPath));
+        if (threadId.length > 0) {
+          openIdeWin({ jump: { target: 'ide', threadId } });
+        }
+      },
+    });
     // info 常用浏览器自动连接：延迟后台执行，不阻塞主窗口与 IDE 初始化
     const { scheduleBrowserRelayAutoConnect } =
       await mainLazyModules.browserRelayBoot.load();

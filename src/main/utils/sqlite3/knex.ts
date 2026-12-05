@@ -16,8 +16,13 @@ import {
   type ScalarCursorValue,
 } from './sqliteKnexCore';
 import { createSqliteAfterCreate } from './sqliteConnectionPragmas';
+import { initializeKnexSchema } from './knexSchemaInit';
+import { sqliteFileIdentity } from './sqliteSchemaCore';
 
 const dbBaseName = isDevelopment ? 'dev_database.sqlite' : 'database.sqlite';
+
+// info 主库 schema 版本：结构变更时递增，未递增则沿用上次已应用的迁移
+const DATABASE_SCHEMA_VERSION = 1;
 
 type KnexCloseProps = {
   onOk?: () => void;
@@ -199,22 +204,39 @@ class DatabaseService {
 
   // 连接数据库
   async connect(dbPath = dbBaseName, callback?: () => void): Promise<void> {
-    if (!this.db) {
-      this.db = await knex({
+    if (this.db) {
+      return;
+    }
+    const filename = path.join(DATABASE_PATH, dbPath);
+    // info 文件被替换时重建一次连接，避免把新库当旧库继续使用
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // info 每轮打开前记录文件身份，用于识别初始化期间库被替换
+      const identity = sqliteFileIdentity(filename);
+      const connection = await knex({
         client: 'better-sqlite3',
-        connection: {
-          filename: path.join(DATABASE_PATH, dbPath),
-        },
+        connection: { filename },
         useNullAsDefault: true, // SQLite 特性
         // info 逐连接应用 WAL/NORMAL/busy_timeout/外键，避免多连接下仅单连接生效
         pool: {
           afterCreate: createSqliteAfterCreate(),
         },
       });
-      await this.invokeAll();
-      callback?.();
-      // this.createTable();
+      this.db = connection;
+      const outcome = await initializeKnexSchema({
+        db: connection,
+        version: DATABASE_SCHEMA_VERSION,
+        apply: () => this.invokeAll(),
+        dbPath: filename,
+        identity,
+      });
+      if (outcome !== 'replaced') {
+        callback?.();
+        return;
+      }
+      await connection.destroy();
+      this.db = null;
     }
+    throw new Error(`SQLite 数据库文件在初始化期间被替换: ${filename}`);
   }
 
   // 关闭数据库连接

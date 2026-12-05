@@ -1,7 +1,19 @@
 // info 浏览器中继原生消息主机入口：解析 Chrome 原生消息帧并桥接本地 relay WebSocket
 // info 主机通过发现文件定位 relay 端点，端口由应用动态发布，扩展无需配置固定端口
 
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import core from './host-core.js';
+
+/** 当前脚本目录 */
+const HOST_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+/** 启动器配置文件名 */
+const LAUNCHER_CONFIG = 'launcher.conf';
 
 /** 断线重连间隔（毫秒） */
 const RECONNECT_MS = 1000;
@@ -11,6 +23,9 @@ const OPEN_TIMEOUT_MS = 5000;
 
 /** 是否已开始处理链路 */
 let started = false;
+
+/** 是否已处理会话打开 */
+let opened = false;
 
 /** 是否已结束 */
 let closed = false;
@@ -23,6 +38,18 @@ let linked = false;
 
 /** 分片编号 */
 let chunkSeq = 0;
+
+/** 启动时由命令行提供的恢复会话路径 */
+let startupResume = null;
+
+/** 构造会话恢复允许目录：用户主目录、临时目录与用户数据目录 */
+function resumeRoots(home) {
+  const roots = [home, os.tmpdir()];
+  if (process.env.YUNA_USER_DATA_DIR) {
+    roots.push(process.env.YUNA_USER_DATA_DIR);
+  }
+  return roots;
+}
 
 /** 写 stderr 诊断日志 */
 function log(message) {
@@ -184,6 +211,155 @@ function shutdown() {
   process.exit(0);
 }
 
+/** 读取启动器配置；缺失或损坏时返回 null */
+function readLauncherConfig() {
+  try {
+    return core.parseLauncherConfig(fs.readFileSync(path.join(HOST_DIR, LAUNCHER_CONFIG), 'utf8'));
+  } catch (error) {
+    return null;
+  }
+}
+
+/** 判断候选可执行文件是否为应用本体（排除 Node 运行时） */
+function isAppBinary(candidate) {
+  if (typeof candidate !== 'string' || candidate.length === 0) {
+    return false;
+  }
+  const base = path.basename(candidate).toLowerCase();
+  if (base === 'node' || base === 'node.exe' || base.startsWith('electron')) {
+    return false;
+  }
+  return true;
+}
+
+/** 解析应用可执行文件：优先启动器配置，其次当前进程可执行文件 */
+function resolveAppExecutable() {
+  const config = readLauncherConfig();
+  if (config && isAppBinary(config.node)) {
+    return config.node;
+  }
+  if (isAppBinary(process.execPath)) {
+    return process.execPath;
+  }
+  return null;
+}
+
+/** 读取路径信息，失败返回 null */
+async function statPath(target) {
+  try {
+    return await fs.promises.stat(target);
+  } catch (error) {
+    return null;
+  }
+}
+
+/** 会话打开失败：发送退出帧后延迟结束，确保帧写入管道 */
+function failOpen(stderr) {
+  send({ t: 'exit', code: null, stderr });
+  log('会话打开失败: ' + stderr);
+  setTimeout(shutdown, 10);
+}
+
+/** 启动链路（link 与降级会话模式共用） */
+function startLink() {
+  if (started) {
+    return;
+  }
+  started = true;
+  linkLoop().catch((error) => {
+    log('链路异常: ' + (error && error.message ? error.message : 'unknown'));
+    shutdown();
+  });
+}
+
+/** 处理会话打开：校验目录、解析 resume、启动应用或降级为中继链路 */
+async function handleOpen(message) {
+  if (opened) {
+    return;
+  }
+  opened = true;
+  const home = os.homedir();
+  const cwd = core.resolveSessionCwd(message.cwd, { home });
+  if (!cwd) {
+    failOpen('会话目录不合法');
+    return;
+  }
+  const cwdStat = await statPath(cwd);
+  if (!cwdStat || !cwdStat.isDirectory()) {
+    failOpen('会话目录不存在');
+    return;
+  }
+  let resume;
+  let fallback;
+  // info 命令行提供的恢复路径作为缺省值，扩展未携带 resume 时复用
+  const requestedResume = message.resume !== undefined ? message.resume : startupResume;
+  if (requestedResume !== undefined && requestedResume !== null) {
+    const safeResume = core.validateSessionPath(requestedResume, { home });
+    if (!safeResume) {
+      // info 畸形或越权路径直接拒绝，不进入降级，避免误启动
+      failOpen('会话路径不合法');
+      return;
+    }
+    if (Array.isArray(message.sessions)) {
+      const selection = core.selectSessionResume({
+        sessions: message.sessions,
+        resumeId: requestedResume,
+        now: Date.now(),
+      });
+      if (selection.ok && selection.session) {
+        resume = safeResume;
+      } else {
+        fallback = selection.fallback || 'unknown-session';
+      }
+    } else {
+      const sessionStat = await statPath(safeResume);
+      if (!sessionStat || !sessionStat.isFile()) {
+        fallback = 'unknown-session';
+      } else if (Date.now() - sessionStat.mtimeMs > core.DEFAULT_SESSION_MAX_AGE_MS) {
+        fallback = 'expired-session';
+      } else {
+        resume = safeResume;
+      }
+    }
+  }
+  const appExecutable = resolveAppExecutable();
+  if (!appExecutable) {
+    // info 旧版启动器未提供应用可执行文件时降级为中继链路，保持浏览器可用
+    log('未找到应用可执行文件，会话打开降级为中继链路');
+    startLink();
+    return;
+  }
+  const launchArgs = core.buildSessionLaunchArgs({ resume });
+  if (launchArgs.length > 0) {
+    try {
+      // info 启动前用消费侧解析器回环校验，确保产出的参数格式可被主进程接受
+      core.parseResumeLaunchArgs(launchArgs, { home, roots: resumeRoots(home) });
+    } catch (error) {
+      failOpen('会话恢复参数不合法');
+      return;
+    }
+  }
+  try {
+    const child = spawn(appExecutable, launchArgs, {
+      cwd,
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+  } catch (error) {
+    failOpen('启动应用失败');
+    return;
+  }
+  // info 仅上报应用已启动与回退原因，不输出会话路径等敏感信息
+  send({ t: 'ready', pid: process.pid });
+  send({
+    t: 'exit',
+    code: 0,
+    stderr: fallback ? '已启动应用并回退为新会话（' + fallback + '）' : '已启动应用会话',
+  });
+  setTimeout(shutdown, 10);
+}
+
 /** 处理扩展消息 */
 function handleMessage(message) {
   if (!core.isToHostMessage(message)) {
@@ -191,18 +367,14 @@ function handleMessage(message) {
     return;
   }
   if (message.t === 'open') {
-    send({ t: 'exit', code: null, stderr: '浏览器中继主机不支持会话模式' });
+    handleOpen(message).catch((error) => {
+      log('会话打开异常: ' + (error && error.message ? error.message : 'unknown'));
+      shutdown();
+    });
     return;
   }
   if (message.t === 'link') {
-    if (started) {
-      return;
-    }
-    started = true;
-    linkLoop().catch((error) => {
-      log('链路异常: ' + (error && error.message ? error.message : 'unknown'));
-      shutdown();
-    });
+    startLink();
     return;
   }
   if (message.t === 'relay' && isOpen(socket)) {
@@ -216,6 +388,17 @@ function handleMessage(message) {
 
 /** 主入口 */
 function main() {
+  // info 启动恢复参数在读取消息前解析：非法时按现有错误语义失败退出，不静默忽略
+  try {
+    startupResume = core.parseResumeLaunchArgs(process.argv, {
+      home: os.homedir(),
+      roots: resumeRoots(os.homedir()),
+    });
+  } catch (error) {
+    log('会话恢复参数不合法: ' + (error && error.code ? error.code : 'invalid'));
+    failOpen('会话恢复参数不合法');
+    return;
+  }
   const decoder = core.createFrameDecoder({});
   process.stdin.on('data', (chunk) => {
     let messages;

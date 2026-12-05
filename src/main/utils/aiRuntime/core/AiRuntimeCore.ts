@@ -43,6 +43,7 @@ import {
 import { runWithRequestContext, getRequestContextValue } from './requestContext';
 import { collectFileAttachments, type FileAttachmentRef } from './attachmentRouter';
 import { UsageAccumulator } from './usageObserver';
+import { resolveDiscardedAttemptBilling } from './discardedAttemptCore';
 import { buildTelemetry } from '../observability/runtime/buildTelemetry';
 import { prepareRuntime } from './prepareRuntime';
 import { withEmptyCompletionRetryModel } from './emptyCompletionRetryModel';
@@ -498,8 +499,13 @@ export class AiRuntimeCore {
       // info g3: 提为可复用函数，onError 返回 'retry' 时执行一轮有界额外重试
       // info B-P1-1: 记录每次尝试实际使用的 Key，供轮转按 Key 值精确定位失败
       let lastAttemptKey: string | undefined;
+      // info 本次调用内尝试序号（丢弃重试计费归属用）
+      let streamAttempt = 0;
       const attemptStream = () => retryAsync(
         async () => {
+          // info 当前尝试序号（从 0 起，每次进入重试回调递增）
+          const currentAttempt = streamAttempt;
+          streamAttempt += 1;
           // info 解析运行时配置（优先使用请求级覆盖配置）
           const config =
             params.runtimeConfigOverride ?? (await this.resolveRuntimeConfig());
@@ -685,9 +691,39 @@ export class AiRuntimeCore {
           try {
             await peekFirstStreamPart(streamResult);
           } catch (err) {
-            // info B-P2-3: 本尝试失败且将重试 — 回滚该尝试累积的 usage，
-            // info 保证重试新流从基线重新累计，不叠加失败尝试的 token 数
+            // info B-P2-3: 本尝试失败且将重试 — 先按基线增量结算被丢弃尝试的真实用量，
+            // info 再回滚该尝试累积的 usage，保证重试新流从基线重新累计不叠加
+            const discardedBilling = resolveDiscardedAttemptBilling({
+              current: usageAccumulator.snapshot(),
+              baseline: attemptUsageBaseline,
+              attempt: currentAttempt,
+            });
             usageAccumulator.restoreTo(attemptUsageBaseline);
+            if (discardedBilling) {
+              const discardedTotal = usageAccumulator.accumulateDiscarded(
+                discardedBilling.usage,
+              );
+              aiLogger.warn(
+                `[AiRuntimeCore] 丢弃尝试计费: attempt=${discardedBilling.attempt}, ` +
+                  `input=${discardedBilling.usage.inputTokens}, ` +
+                  `output=${discardedBilling.usage.outputTokens}, ` +
+                  `total=${discardedBilling.usage.totalTokens}, ` +
+                  `discardedTotal=${discardedTotal.totalTokens}`,
+              );
+              if (params.onDiscardedAttempt) {
+                try {
+                  params.onDiscardedAttempt(discardedBilling.usage);
+                } catch (callbackError) {
+                  aiLogger.warn(
+                    `[AiRuntimeCore] onDiscardedAttempt 回调异常: ${
+                      callbackError instanceof Error
+                        ? callbackError.message
+                        : String(callbackError)
+                    }`,
+                  );
+                }
+              }
+            }
             throw err;
           }
 

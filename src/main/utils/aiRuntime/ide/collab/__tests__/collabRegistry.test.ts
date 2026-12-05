@@ -67,6 +67,24 @@ describe('CollabRegistry', () => {
     registry.dispose();
   });
 
+  it('rejects write token submission for local guests without leaking the token', () => {
+    const source = createFakeSource(BASE_ENTRIES);
+    const registry = new CollabRegistry({ source, settings: defaultCollabSettings() });
+    const created = registry.createRoom({ hostId: 'h1', sessionId: 'thread-1', writeToken: 'write-secret' });
+    if (!created.ok) {
+      throw new Error('create failed');
+    }
+    const roomId = created.value.room.roomId;
+    const joined = registry.joinRoom({ roomId, guestId: 'g1' });
+    expect(joined.ok).toBe(true);
+    const result = registry.submitWriteToken(roomId, 'g1', 'write-secret');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.message).not.toContain('write-secret');
+    }
+    registry.dispose();
+  });
+
   it('joins a room, rejects wrong passphrase and syncs increments', () => {
     const source = createFakeSource(BASE_ENTRIES);
     const registry = new CollabRegistry({ source, settings: defaultCollabSettings() });

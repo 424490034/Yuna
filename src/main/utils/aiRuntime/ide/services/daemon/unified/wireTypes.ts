@@ -126,6 +126,8 @@ export interface DaemonNotifyEvent {
 	lines: string[];
 	omitted: number;
 	stopped: boolean;
+	/** 本事件代表的原始命中行总数（限流合并后为真实总数） */
+	count?: number;
 }
 
 /** 守护进程推送事件 */

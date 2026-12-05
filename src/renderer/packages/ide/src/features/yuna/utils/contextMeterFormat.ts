@@ -13,6 +13,9 @@ import {
 } from '../../../../../../../shared/ai/ideContextWindow';
 // info token 折算统一走共享 token 核心，避免渲染层与主进程 CJK 口径分叉
 import { estimateTokensFromCjkStats } from '../../../../../../../shared/ai/tokenCore';
+// info 上下文分级纯函数与展示格式化：环与底栏共用同一口径
+import { resolveContextLevelDetail, type ContextLevelDetail } from './contextLevel';
+import { formatTokenCountShort } from './tokenFormat';
 
 /** 模型家族上下文窗口启发式（透传共享模块；主进程压缩侧同源） */
 export { heuristicContextWindowTokens };
@@ -80,6 +83,53 @@ export function resolveContextWindowForMeter(args: {
   };
 }
 
+/** 上下文用量文案三件套（已用 / 上限 / 百分比），环与底栏共用 */
+export interface ContextMeterUsageText {
+  /** 已用 token 文案 */
+  used: string;
+  /** 上限 token 文案（环为压缩阈值，底栏为窗口） */
+  max: string;
+  /** 百分比文案（分母无效时为 null） */
+  percent: string | null;
+}
+
+/** 计算上下文等级（环与底栏共用同一纯函数；limit 按各自分母传入） */
+export function resolveContextMeterLevel(args: {
+  used: number;
+  limit?: number | null;
+}): ContextLevelDetail {
+  return resolveContextLevelDetail({ used: args.used, limit: args.limit });
+}
+
+/** 计算环形填充比例：以压缩阈值为满格，超限封顶 1；缺数据返回 0 */
+export function computeContextMeterRatio(used: number, maxTokens: number): number {
+  // info 上限非法时无可绘制的进度，回退为 0
+  if (!Number.isFinite(maxTokens) || maxTokens <= 0) {
+    return 0;
+  }
+  const safeUsed = Number.isFinite(used) && used > 0 ? used : 0;
+  return Math.min(1, Math.max(0, safeUsed / maxTokens));
+}
+
+/** 统一格式化上下文用量文案；环提示与底栏标签共用，避免 used/max/百分比口径分叉 */
+export function formatContextUsageText(args: {
+  used: number;
+  max: number;
+  percent: number | null;
+}): ContextMeterUsageText {
+  // info 百分比非法或缺失时置空，避免 NaN 进入文案
+  const percent =
+    args.percent != null && Number.isFinite(args.percent)
+      ? String(Math.round(args.percent))
+      : null;
+  return {
+    used: formatTokenCountShort(args.used),
+    max: formatTokenCountShort(args.max),
+    // info 百分比展示取整，避免过长小数挤压状态条
+    percent,
+  };
+}
+
 /**
  * 结构化 tool result 中 `image` 块的固定 token 预算。与 claude-code
  * `tokenEstimation.ts` 的 `IMAGE_MAX_TOKEN_SIZE = 2000` 一致：base64 图片在 JSON 字符串里
@@ -98,23 +148,8 @@ export type ContextEstimate = {
 	pendingAuthoritative?: boolean;
 };
 
-/** 将 token 数格式化为 K / M 展示（用于上下文环与 tooltip） */
-export function formatTokenCountShort(n: number): string {
-	if (!Number.isFinite(n) || n <= 0) {
-		return '0';
-	}
-	if (n >= 1_000_000) {
-		const v = n / 1_000_000;
-		const s = (v >= 10 ? v.toFixed(0) : v.toFixed(1)).replace(/\.0$/, '');
-		return `${s}M`;
-	}
-	if (n >= 1_000) {
-		const v = n / 1_000;
-		const s = (v >= 100 ? v.toFixed(0) : v.toFixed(1)).replace(/\.0$/, '');
-		return `${s}K`;
-	}
-	return String(Math.round(n));
-}
+/** 将 token 数格式化为 K / M 展示：统一走共享 token 格式化，保留旧导出名供调用点兼容 */
+export { formatTokenCountShort };
 
 /** 与主进程 `compressForSend` 一致：按字符 /4 粗估 token */
 export function estimateTokensFromCharLength(charCount: number): number {

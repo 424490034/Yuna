@@ -18,6 +18,12 @@ import {
   salvageReasoningBlocks,
   type AgentAssistantReasoningBlock,
 } from './reasoningBlocksCore';
+import {
+  normalizeToolRenderDetails,
+  stripToolRenderDetailsMarker,
+  type ToolRenderDetails,
+} from '../../../../../shared/ide/toolRenderDetails';
+import { takeToolRenderDetails } from '../../../../../shared/ide/toolRenderDetailsChannel';
 
 /** 结构化结果文本块 */
 export type AgentToolResultTextBlock = { type: 'text'; text: string };
@@ -61,6 +67,8 @@ export type AgentAssistantToolPart = {
   mediaPath?: string;
   /** 媒体应展示的目标列表（工具结果显式提供时透传展示） */
   displayTargets?: string[];
+  /** 工具渲染细节（notice/checkoutNotice/access/changes；不进入模型文本） */
+  renderDetails?: ToolRenderDetails;
   success: boolean;
   /** 嵌套子 agent 工具轨迹标记：所属主工具调用 id */
   subParent?: string;
@@ -182,6 +190,15 @@ export function parseAgentAssistantPayload(raw: string): AgentAssistantPayload |
         }
         if (pt.subDepth !== undefined && typeof pt.subDepth !== 'number') {
           return null;
+        }
+        // info 可选渲染细节：畸形只丢该字段，不连坐整条历史载荷
+        if (pt.renderDetails !== undefined) {
+          const normalized = normalizeToolRenderDetails(pt.renderDetails);
+          if (normalized) {
+            pt.renderDetails = normalized;
+          } else {
+            delete pt.renderDetails;
+          }
         }
       } else {
         return null;
@@ -619,6 +636,11 @@ export function createStructuredTurnBuilder(options?: {
           if (media?.displayTargets && media.displayTargets.length > 0) {
             p.displayTargets = [...media.displayTargets];
           }
+          // info 渲染细节旁路回收：执行层已按 toolCallId 登记，落盘为可选字段供 UI 消费
+          const renderDetails = takeToolRenderDetails(toolUseId);
+          if (renderDetails) {
+            p.renderDetails = renderDetails;
+          }
           return;
         }
       }
@@ -701,10 +723,11 @@ export function flattenStructuredAssistantText(
     if (argsText.length > READABLE_TOOL_ARGS_CLIP_CHARS) {
       argsText = `${argsText.slice(0, READABLE_TOOL_ARGS_CLIP_CHARS)}…`;
     }
+    const readableResult = stripToolRenderDetailsMarker(part.result);
     const result =
-      part.result.length > toolResultClip
-        ? `${part.result.slice(0, toolResultClip)}…（已截断）`
-        : part.result;
+      readableResult.length > toolResultClip
+        ? `${readableResult.slice(0, toolResultClip)}…（已截断）`
+        : readableResult;
     lines.push(
       `[工具调用 ${part.name}] 参数: ${argsText}; ${part.success ? '成功' : '失败'}; 结果: ${result}`,
     );

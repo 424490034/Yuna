@@ -87,8 +87,9 @@ export async function parseMarketplaceInput(input: string): Promise<MarketplaceS
     const fragmentMatch = trimmed.match(/^([^#]+)(#(.+))?$/);
     const urlWithoutFragment = fragmentMatch?.[1] || trimmed;
     const ref = fragmentMatch?.[3] ? String(fragmentMatch[3]).trim() : undefined;
-    if (urlWithoutFragment.endsWith('.git') || urlWithoutFragment.includes('/_git/')) {
-      return { kind: 'git', url: urlWithoutFragment, ref, raw: trimmed };
+    // info 显式 .json 直链按清单文件下载；其余 http(s) 仓库地址（含 GitLab/Bitbucket）一律按 git 克隆
+    if (urlWithoutFragment.toLowerCase().endsWith('.json')) {
+      return { kind: 'url', url: urlWithoutFragment, raw: trimmed };
     }
     try {
       const url = new URL(urlWithoutFragment);
@@ -99,9 +100,9 @@ export async function parseMarketplaceInput(input: string): Promise<MarketplaceS
         }
       }
     } catch {
-      // info URL 解析失败按直链处理
+      // info URL 解析失败按 git 地址处理
     }
-    return { kind: 'url', url: urlWithoutFragment, raw: trimmed };
+    return { kind: 'git', url: urlWithoutFragment, ref, raw: trimmed };
   }
 
   // info 本地路径（含 Windows 盘符与 ~ 家目录展开）

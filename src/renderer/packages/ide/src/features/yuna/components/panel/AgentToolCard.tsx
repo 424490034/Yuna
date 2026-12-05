@@ -2,40 +2,28 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ToolCallSegment } from '../../utils/agentChatSegments';
 import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
 import { resolveToolMediaPath } from '../../utils/toolMediaPreviewCore';
+import { isReadToolName, resolveReadResultView } from '../../utils/readResultViewCore';
 import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
-
-/** 工具名 → 展示图标映射（未命中回退通用扳手图标） */
-const TOOL_ICONS: Record<string, string> = {
-	Read: '📖',
-	read_file: '📖',
-	Write: '📝',
-	write_to_file: '📝',
-	Edit: '✏️',
-	str_replace: '✏️',
-	Glob: '📂',
-	list_dir: '📁',
-	Grep: '🔍',
-	LSP: '🔎',
-	get_diagnostics: '🔎',
-	search_files: '🔍',
-	Bash: '⚡',
-	execute_command: '⚡',
-	run_command: '⚡',
-	terminal: '🖥️',
-	ListMcpResourcesTool: '📎',
-	ReadMcpResourceTool: '📎',
-	ToolSearch: '🧭',
-	tool_search: '🧭',
-	Agent: '🤖',
-	delegate_task: '🤖',
-	Task: '🤖',
-	TaskCreate: '🤖',
-	ask: '💬',
-	TodoWrite: '📋',
-	workpool: '🧩',
-};
+import { AgentFindCard } from './AgentFindCard';
+import { AgentToolCardFooter } from './AgentToolCardFooter';
+import { AgentWebSearchCard } from './AgentWebSearchCard';
+import { AgentWriteCard } from './AgentWriteCard';
+import { DiagnosticsSection } from './DiagnosticsSection';
+import { ReadMarkdownUnit } from './ReadMarkdownUnit';
+import { ReadNoteList } from './ReadNoteList';
+import { buildReadNoteLines } from '../../utils/readResultNotes';
+import { isWebSearchToolName, parseWebSearchToolResult } from '../../utils/webSearchDetails';
+import { ToolCategoryIcon } from './toolCategoryIcons';
+import { isFindResultTool, parseFindDetails } from '../../utils/findResultDetails';
+import { isShellCommandTool } from '../../utils/toolCardFooter';
+import { resolveToolCategory } from '../../utils/toolCategory';
+import {
+	resolveToolCardStatus,
+	toolCardStatusLabelKey,
+	toolCardStatusModifier,
+} from '../../utils/toolCardStatus';
 
 /** 工具参数摘要：按工具名提取关键字段做单行预览（展开后可见完整参数） */
 function summarizeArgs(name: string, args: Record<string, unknown>): string {
@@ -76,6 +64,11 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 		case 'ToolSearch':
 		case 'tool_search':
 			return String(args.query ?? args.pattern ?? args.term ?? '') || '(all deferred tools)';
+		case 'web__search':
+		case 'web_search':
+		case 'webSearch':
+		case 'WebSearch':
+			return String(args.query ?? '');
 		case 'Agent':
 		case 'delegate_task':
 		case 'Task':
@@ -112,6 +105,19 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 	}
 }
 
+/** 写文件工具名集合（模型原始下发名） */
+const WRITE_TOOL_NAMES = new Set(['Write', 'write_to_file', 'write_file', 'write']);
+
+/** 是否为写文件工具 */
+function isWriteToolName(name: string): boolean {
+	return WRITE_TOOL_NAMES.has(name);
+}
+
+/** 读取写工具内容参数：缺失返回 undefined，避免与空内容混淆 */
+function readWriteContent(args: Record<string, unknown>): string | undefined {
+	return typeof args.content === 'string' ? args.content : undefined;
+}
+
 /** 工具结果预览字符预算：超长截断防渲染卡顿，展开按钮可见全文 */
 const RESULT_PREVIEW_CHARS = 2000;
 
@@ -125,8 +131,8 @@ function formatResult(result: string, expandedAll: boolean): string {
 
 type Props = {
 	segment: ToolCallSegment;
-	/** 点击媒体产物打开预览（缺省媒体芯片不可点） */
-	onOpenFile?: (path: string) => void;
+	/** 点击媒体产物/诊断打开文件（缺省不可点；诊断行号存在时透传） */
+	onOpenFile?: (path: string, revealLine?: number) => void;
 };
 
 /** 工具调用结果卡片：单行摘要 + 可展开参数/结果详情，含 pending/成功/失败三态 */
@@ -165,11 +171,33 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 		previousHasResultRef.current = hasResult;
 	}, [hasResult, segment.name]);
 
-	const icon = TOOL_ICONS[segment.name] ?? '🔧';
+	// info 类别图标：未知工具统一回退默认类别
+	const category = resolveToolCategory(segment.name);
+	// info 状态点：超时/退出码/失败/成功四类输入归一，无结果且未超时为等待中
+	const statusKind = resolveToolCardStatus({
+		hasResult,
+		...(segment.success !== undefined ? { success: segment.success } : {}),
+		...(segment.exitCode !== undefined ? { exitCode: segment.exitCode } : {}),
+		...(segment.timedOut !== undefined ? { timedOut: segment.timedOut } : {}),
+	});
+	// info 状态点文案：随状态切换成功/失败/超时
+	const statusLabel = statusKind ? t(toolCardStatusLabelKey(statusKind)) : '';
 	const toolKey = `agent.tool.${segment.name}`;
 	const translated = t(toolKey);
 	const label = translated !== toolKey ? translated : segment.name;
 	const summary = summarizeArgs(segment.name, segment.args);
+	/** read 目标路径：用于按扩展名分流 Markdown / 图片 */
+	const readPath = String(
+		segment.args.file_path ?? segment.args.path ?? segment.args.relPath ?? ''
+	);
+	/** 写文件内容：仅在工具名与 content 参数均真实存在时提供 */
+	const writeContent = isWriteToolName(segment.name)
+		? readWriteContent(segment.args)
+		: undefined;
+	/** 写文件路径 */
+	const writePath = String(
+		segment.args.file_path ?? segment.args.path ?? segment.args.relPath ?? ''
+	);
 	const resultTruncated = resultText.length > RESULT_PREVIEW_CHARS;
 	// info 音视频预览路径：显式 mediaPath 优先，其次音视频入参，最后 speak.filePath
 	const derivedMediaPath = resolveToolMediaPath({
@@ -178,6 +206,12 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 		args: segment.args,
 		...(segment.result !== undefined ? { result: resultText } : {}),
 	});
+
+	// info find 专用卡视图：仅 find 类工具且有可解析 details 时启用，否则回退通用卡
+	const findView = useMemo(
+		() => (isFindResultTool(segment.name) ? parseFindDetails(segment.findDetails) : null),
+		[segment.name, segment.findDetails],
+	);
 
 	/** 错误预览：失败结果首行单行展示，完整错误仍在结果区 */
 	const errorPreview = useMemo(() => {
@@ -196,7 +230,58 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 			: firstLine;
 	}, [isFailure, resultText]);
 
+	/** read 警告行：仅真实 details 存在时产出，失败态不渲染 */
+	const readNotes = useMemo(
+		() => buildReadNoteLines(segment.readDetails, t),
+		[segment.readDetails, t],
+	);
+
+	/** 网页搜索详情：仅成功结果可解析时提供，缺失回退通用结果区 */
+	const webSearchDetails = useMemo(() => {
+		if (!isWebSearchToolName(segment.name) || segment.success === false) {
+			return null;
+		}
+		return parseWebSearchToolResult(resultText);
+	}, [segment.name, segment.success, resultText]);
+
+	/** read 结果分流视图：仅 read 工具成功结果启用，其余沿用通用结果区 */
+	const readView = useMemo(() => {
+		if (!hasResult || !isReadToolName(segment.name) || segment.success === false) {
+			return null;
+		}
+		return resolveReadResultView({
+			...(readPath ? { path: readPath } : {}),
+			...(segment.readContentType !== undefined
+				? { contentType: segment.readContentType }
+				: {}),
+			rawResult: resultText,
+			...(derivedMediaPath !== undefined ? { mediaPath: derivedMediaPath } : {}),
+			...(segment.displayTargets !== undefined
+				? { displayTargets: segment.displayTargets }
+				: {}),
+			...(segment.mediaWidth !== undefined ? { width: segment.mediaWidth } : {}),
+			...(segment.mediaHeight !== undefined ? { height: segment.mediaHeight } : {}),
+		});
+	}, [
+		hasResult,
+		segment.name,
+		segment.success,
+		segment.readContentType,
+		segment.displayTargets,
+		segment.mediaWidth,
+		segment.mediaHeight,
+		readPath,
+		resultText,
+		derivedMediaPath,
+	]);
+
+	/** read 图片元信息：仅在图片分流命中时提供给媒体附件 */
+	const readImage = readView?.kind === 'image' ? readView.image : null;
+	/** read Markdown 正文：非 Markdown 分流时为空串 */
+	const readMarkdownText = readView?.kind === 'markdown' ? (readView.markdownText ?? '') : '';
+
 	return (
+		<>
 		<div className={`ref-tool-card ${hasResult ? (isSuccess ? 'ref-tool-card--ok' : 'ref-tool-card--err') : 'ref-tool-card--pending'}`}>
 			<button
 				type="button"
@@ -204,15 +289,19 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 				onClick={() => setExpanded((e) => !e)}
 				aria-expanded={expanded}
 			>
-				<span className="ref-tool-card-icon">{icon}</span>
+				<ToolCategoryIcon category={category} />
 				<span className="ref-tool-card-label">{label}</span>
 				<span className="ref-tool-card-summary" title={summary}>{summary}</span>
-				{hasResult && (
-					<span className={`ref-tool-card-status ${isSuccess ? 'ref-tool-card-status--ok' : 'ref-tool-card-status--err'}`}>
-						{isSuccess ? '✓' : '✗'}
-					</span>
+				{statusKind ? (
+					<span
+						className={`ref-tool-card-status-dot ref-tool-card-status-dot--${toolCardStatusModifier(statusKind)}`}
+						role="img"
+						aria-label={statusLabel}
+						title={statusLabel}
+					/>
+				) : (
+					<span className="ref-tool-card-spinner" />
 				)}
-				{!hasResult && <span className="ref-tool-card-spinner" />}
 				<svg
 					className={`ref-tool-card-chevron ${expanded ? 'ref-tool-card-chevron--open' : ''}`}
 					width="14" height="14" viewBox="0 0 24 24"
@@ -222,10 +311,14 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 					<path d="M6 9l6 6 6-6" />
 				</svg>
 			</button>
+			{/* info read 警告头部行：失败态保持原有错误预览，不叠加警告 */}
+			{!isFailure ? <ReadNoteList notes={readNotes} placement="head" /> : null}
 			{/* info 媒体产物（图片/视频/文件）：字段存在时展示，缺失时不渲染 */}
 			<AgentMediaAttachments
 				mediaPath={derivedMediaPath}
 				displayTargets={segment.displayTargets}
+				{...(readImage && readImage.width !== undefined ? { width: readImage.width } : {})}
+				{...(readImage && readImage.height !== undefined ? { height: readImage.height } : {})}
 				onOpenFile={onOpenFile}
 			/>
 			{/* 失败错误预览：常驻标题行下方，折叠时也能看到错误开头 */}
@@ -238,13 +331,39 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 				<div className="ref-tool-card-body">
 					{segment.name === 'ask' ? (
 						<AskToolResult result={resultText} pending={!hasResult} />
+					) : writeContent !== undefined ? (
+						<AgentWriteCard
+							path={writePath}
+							content={writeContent}
+							result={hasResult ? resultText : undefined}
+							success={segment.success}
+							onOpenFile={onOpenFile}
+						/>
+					) : readView?.kind === 'markdown' ? (
+						<div className="ref-tool-card-section">
+							<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
+							{readMarkdownText.trim() ? (
+								<ReadMarkdownUnit content={readMarkdownText} />
+							) : (
+								<div className="ref-tool-card-empty">{t('agent.read.markdownEmpty')}</div>
+							)}
+						</div>
+					) : readView?.kind === 'image' ? (
+						<div className="ref-tool-card-section">
+							<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
+							<div className="ref-tool-card-media-note">{t('agent.read.imageShownInMedia')}</div>
+						</div>
+					) : webSearchDetails ? (
+						<AgentWebSearchCard details={webSearchDetails} />
 					) : (
 						<>
 							<div className="ref-tool-card-section">
 								<div className="ref-tool-card-section-title">{t('agent.toolCard.args')}</div>
 								<pre className="ref-tool-card-pre">{formatArgs(segment.name, segment.args)}</pre>
 							</div>
-							{hasResult && (
+							{findView ? (
+								<AgentFindCard details={segment.findDetails} onOpenFile={onOpenFile} />
+							) : hasResult ? (
 								<div className="ref-tool-card-section">
 									<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
 									<pre className="ref-tool-card-pre">{formatResult(resultText, resultExpanded)}</pre>
@@ -258,12 +377,24 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 										</button>
 									)}
 								</div>
-							)}
+							) : null}
 						</>
 					)}
 				</div>
 			)}
+			{/* info read 警告尾部行：失败态不叠加警告，保持现有错误展示 */}
+			{!isFailure ? <ReadNoteList notes={readNotes} placement="tail" /> : null}
+			{/* info bash/shell 执行结果 footer：退出码/耗时/超时字段存在时渲染 */}
+			{isShellCommandTool(segment.name) ? (
+				<AgentToolCardFooter
+					exitCode={segment.exitCode}
+					durationMs={segment.durationMs}
+					timedOut={segment.timedOut}
+				/>
+			) : null}
 		</div>
+		<DiagnosticsSection diagnostics={segment.diagnostics} onOpenFile={onOpenFile} />
+		</>
 	);
 });
 

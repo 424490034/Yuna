@@ -316,9 +316,21 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
         }
         const { inspectSkillPackage } = await import('../../../aiRuntime/ide/skills/skillPackageImport');
         const res = await inspectSkillPackage(source, packagePath);
-        return { ok: res.ok, skills: res.skills, error: res.error };
+        return {
+          ok: res.ok,
+          skills: res.skills,
+          error: res.error,
+          requiresApproval: res.requiresApproval,
+          findings: res.findings,
+        };
       } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err), skills: [] };
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+          skills: [],
+          requiresApproval: false,
+          findings: [],
+        };
       }
     }
 
@@ -330,6 +342,10 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
         const scope = payload.scope === 'workspace' ? 'workspace' : 'global';
         const skills = Array.isArray(payload.skills) ? (payload.skills as Array<Record<string, unknown>>) : [];
         const overwrite = payload.overwrite === true;
+        // info 脚本审批必须由调用方显式传 true，缺省一律视为未批准
+        const approveScripts = payload.approveScripts === true;
+        const expectedIntegrity =
+          typeof payload.expectedIntegrity === 'string' ? payload.expectedIntegrity : undefined;
         if (!packagePath) {
           return { ok: false, error: 'missing-path' };
         }
@@ -344,6 +360,8 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
             .map((s) => ({ slug: String(s.slug), relPath: typeof s.relPath === 'string' ? s.relPath : String(s.slug) })),
           overwrite,
           workspaceRoot: root,
+          approveScripts,
+          expectedIntegrity,
         });
         return { ...res };
       } catch (err) {

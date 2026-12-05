@@ -25,6 +25,9 @@ export type IdeCollabAction =
   | 'resync'
   | 'sweep'
   | 'update-scope'
+  | 'write-token'
+  | 'preload-key'
+  | 'cancel-preload'
   | 'relay';
 
 /** 协作 RPC 请求体 */
@@ -57,6 +60,8 @@ export interface IdeCollabRpcReq {
   relayUrl?: string;
   /** relay 令牌 */
   relayToken?: string;
+  /** 期望写令牌（仅内存持有，不落盘） */
+  writeToken?: string;
 }
 
 /** relay 状态响应 */
@@ -91,11 +96,31 @@ export interface IdeCollabRpcResp {
   resync?: boolean;
   /** 下一次确认游标 */
   nextCursor?: number;
+  /** 自动重加入状态（relay guest） */
+  rejoinState?: 'active' | 'exhausted';
+  /** 当前窗口已用自动重加入次数（relay guest） */
+  rejoinAttempts?: number;
+  /** 当前窗口剩余自动重加入次数（relay guest） */
+  rejoinRemaining?: number;
   /** relay 视图 */
   relay?: IdeCollabRelayView;
+  /** guest 密钥预载状态（不携带密钥明文） */
+  preload?: IdeCollabPreloadView;
   /** 错误码 */
   code?: string;
   /** 错误描述 */
+  error?: string;
+}
+
+/** guest 密钥预载状态视图（不携带密钥明文） */
+export interface IdeCollabPreloadView {
+  /** 预载状态 */
+  status: 'ready' | 'failed' | 'cancelled';
+  /** 是否命中既有缓存 */
+  cached?: boolean;
+  /** 错误分类 */
+  code?: string;
+  /** 错误提示 */
   error?: string;
 }
 
@@ -156,6 +181,7 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           ...(readScope(body) ? { scope: readScope(body) } : {}),
           ...(readText(body, 'relayUrl') ? { relayUrl: readText(body, 'relayUrl') } : {}),
           ...(readText(body, 'relayToken') ? { relayToken: readText(body, 'relayToken') } : {}),
+          ...(readText(body, 'writeToken') ? { writeToken: readText(body, 'writeToken') } : {}),
         });
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
@@ -263,6 +289,9 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           frames: result.value.frames,
           resync: result.value.resync,
           nextCursor: result.value.nextCursor,
+          ...(result.value.rejoinState ? { rejoinState: result.value.rejoinState } : {}),
+          ...(result.value.rejoinAttempts !== undefined ? { rejoinAttempts: result.value.rejoinAttempts } : {}),
+          ...(result.value.rejoinRemaining !== undefined ? { rejoinRemaining: result.value.rejoinRemaining } : {}),
         };
       }
       case 'poll': {
@@ -291,6 +320,9 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           frames: result.value.frames,
           resync: result.value.resync,
           nextCursor: result.value.nextCursor,
+          ...(result.value.rejoinState ? { rejoinState: result.value.rejoinState } : {}),
+          ...(result.value.rejoinAttempts !== undefined ? { rejoinAttempts: result.value.rejoinAttempts } : {}),
+          ...(result.value.rejoinRemaining !== undefined ? { rejoinRemaining: result.value.rejoinRemaining } : {}),
         };
       }
       case 'resync': {
@@ -314,6 +346,9 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           frames: result.value.frames,
           resync: result.value.resync,
           nextCursor: result.value.nextCursor,
+          ...(result.value.rejoinState ? { rejoinState: result.value.rejoinState } : {}),
+          ...(result.value.rejoinAttempts !== undefined ? { rejoinAttempts: result.value.rejoinAttempts } : {}),
+          ...(result.value.rejoinRemaining !== undefined ? { rejoinRemaining: result.value.rejoinRemaining } : {}),
         };
       }
       case 'sweep': {
@@ -339,6 +374,59 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
         }
         const result = registry.updateScope(auth.connection.roomId, auth.connection.principalId, scope);
         return result.ok ? { ok: true } : { ok: false, code: result.code, error: result.message };
+      }
+      case 'write-token': {
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
+        const role = requireConnectionRole(auth.connection, 'guest');
+        if (!role.ok) {
+          return { ok: false, code: role.code, error: role.message };
+        }
+        const writeToken = readText(body, 'writeToken');
+        if (!writeToken) {
+          return { ok: false, code: 'invalid-field', error: 'writeToken is required' };
+        }
+        const result = registry.submitWriteToken(
+          auth.connection.roomId,
+          auth.connection.principalId,
+          writeToken,
+        );
+        return result.ok ? { ok: true } : { ok: false, code: result.code, error: result.message };
+      }
+      case 'preload-key': {
+        const roomId = readText(body, 'roomId');
+        if (!roomId) {
+          return { ok: false, code: 'invalid-field', error: 'roomId is required' };
+        }
+        const result = await registry.preloadGuestKey({
+          roomId,
+          ...(readText(body, 'relayUrl') ? { relayUrl: readText(body, 'relayUrl') } : {}),
+          ...(readText(body, 'relayToken') ? { relayToken: readText(body, 'relayToken') } : {}),
+          ...(readText(body, 'passphrase') ? { passphrase: readText(body, 'passphrase') } : {}),
+        });
+        return result.ok
+          ? { ok: true, preload: { status: 'ready', cached: result.cached } }
+          : {
+              ok: false,
+              code: result.code,
+              error: result.message,
+              preload: { status: 'failed', code: result.code, error: result.message },
+            };
+      }
+      case 'cancel-preload': {
+        const roomId = readText(body, 'roomId');
+        if (!roomId) {
+          return { ok: false, code: 'invalid-field', error: 'roomId is required' };
+        }
+        registry.cancelGuestKeyPreload({
+          roomId,
+          ...(readText(body, 'relayUrl') ? { relayUrl: readText(body, 'relayUrl') } : {}),
+          ...(readText(body, 'relayToken') ? { relayToken: readText(body, 'relayToken') } : {}),
+          ...(readText(body, 'passphrase') ? { passphrase: readText(body, 'passphrase') } : {}),
+        });
+        return { ok: true, preload: { status: 'cancelled' } };
       }
       case 'relay': {
         const parsed = normalizeRelayConfig({

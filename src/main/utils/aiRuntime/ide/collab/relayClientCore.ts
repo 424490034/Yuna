@@ -4,6 +4,7 @@
  */
 import { collabFail, collabOk, type CollabFrame, type CollabResult } from './types';
 import { buildRoomVerifier, deriveRoomKey, sealJson } from './cryptoCore';
+import { validateFrame } from './protocolFrameValidate';
 import {
   COLLAB_RELAY_PROTOCOL_VERSION,
   buildRelayFrameMessage,
@@ -19,6 +20,34 @@ import {
   type CollabRelayOutbound,
   type CollabRelayRole,
 } from './relayProtocolCore';
+import {
+  RELAY_RETRY_BASE_MS,
+  RELAY_RETRY_MAX_MS,
+  RelayRetry as RelayBackoff,
+} from './relayRetryCore';
+import {
+  COLLAB_PREFERRED_PROTOCOL_VERSION,
+  COLLAB_PROTOCOL_VERSION_V1,
+  capabilitiesForVersion,
+  isSupportedProtocolVersion,
+  negotiateCollabProtocol,
+  normalizeCapabilityList,
+  serializeProtocolDescriptor,
+  type CollabNegotiatedProtocol,
+  type CollabProtocolCapability,
+  type CollabProtocolVersion,
+} from './protocolVersionCore';
+import {
+  COLLAB_FOLLOW_UP_DEFAULT_TTL_MS,
+  CollabV3FrameState,
+  buildFollowUpFrame,
+  buildWriteTokenFrame,
+  checkV3FrameAllowed,
+  isCollabV3Frame,
+} from './v3FrameCore';
+
+/** relay 重连退避器（host/guest 共用的指数退避 ±25% 抖动） */
+export { RelayBackoff };
 
 /** relay 配置 */
 export interface CollabRelayConfig {
@@ -74,6 +103,12 @@ export interface CollabRelayRoomBinding {
   verifier?: string;
   /** guest 房间口令（收到盐后派生密钥） */
   passphrase?: string;
+  /** 本端协作协议版本（缺省为首选 v3） */
+  protocolVersion?: number;
+  /** 本端声明的协作能力（缺省按协议版本推导） */
+  capabilities?: readonly CollabProtocolCapability[];
+  /** 期望的写令牌（仅内存持有，用于校验对端 write-token 帧，绝不落盘或日志） */
+  writeToken?: string;
 }
 
 /** relay 对端视图 */
@@ -114,11 +149,11 @@ export interface CollabRelayClientEvents {
   onOpen?: (isReconnect: boolean) => void;
 }
 
-/** 重连基础退避毫秒 */
-export const RELAY_RECONNECT_BASE_MS = 500;
+/** 重连基础退避毫秒（1s 起） */
+export const RELAY_RECONNECT_BASE_MS = RELAY_RETRY_BASE_MS;
 
-/** 重连最大退避毫秒 */
-export const RELAY_RECONNECT_MAX_MS = 15_000;
+/** 重连最大退避毫秒（30s 封顶） */
+export const RELAY_RECONNECT_MAX_MS = RELAY_RETRY_MAX_MS;
 
 /** 校验 relay 配置；空 URL 表示未启用 */
 export function normalizeRelayConfig(input: { url?: unknown; token?: unknown }): CollabResult<CollabRelayConfig | undefined> {
@@ -173,13 +208,24 @@ export class CollabRelayClient {
   private closed = false;
   private binding: CollabRelayRoomBinding | null = null;
   private events: CollabRelayClientEvents = {};
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly reconnectRetry = new RelayBackoff();
   private reconnectAttempts = 0;
+  private autoReconnectPaused = false;
   private hasConnectedOnce = false;
   private hostId: string | null = null;
   private sessionId: string | null = null;
   private droppedHostFrames = 0;
   private readonly peers = new Map<string, CollabRelayPeer>();
+  private advertisedVersion: CollabProtocolVersion = COLLAB_PREFERRED_PROTOCOL_VERSION;
+  private advertisedCapabilities: CollabProtocolCapability[] = capabilitiesForVersion(
+    COLLAB_PREFERRED_PROTOCOL_VERSION,
+  );
+  private negotiated: CollabNegotiatedProtocol | null = null;
+  private readonly peerProtocols = new Map<string, CollabNegotiatedProtocol>();
+  private readonly rejectedPeers = new Set<string>();
+  private readonly inboundV3State = new CollabV3FrameState();
+  private readonly outboundV3State = new CollabV3FrameState();
+  private v3Seq = 0;
 
   constructor(config: CollabRelayConfig, socketFactory?: RelaySocketFactory, events?: CollabRelayClientEvents) {
     this.config = config;
@@ -205,9 +251,52 @@ export class CollabRelayClient {
     return this.droppedHostFrames;
   }
 
-  /** 设置房间绑定（host/guest 角色） */
+  /** 当前协商出的协议版本（未协商时为已声明版本） */
+  get protocolVersion(): CollabProtocolVersion {
+    return this.negotiated?.version ?? this.advertisedVersion;
+  }
+
+  /** 当前协商出的共同能力（未协商时为已声明能力） */
+  get protocolCapabilities(): readonly CollabProtocolCapability[] {
+    return this.negotiated?.capabilities ?? this.advertisedCapabilities;
+  }
+
+  /** 最近一次协商结果（未协商时为 null） */
+  get negotiatedProtocol(): CollabNegotiatedProtocol | null {
+    return this.negotiated;
+  }
+
+  /** 查询指定对端的协商结果 */
+  peerProtocol(peerId: string): CollabNegotiatedProtocol | undefined {
+    return this.peerProtocols.get(peerId);
+  }
+
+  /** 读取已派生的房间密钥材料（仅主进程内存使用，禁止写日志或响应） */
+  resolvedKeyMaterial(): { key: Buffer; salt?: string; verifier?: string } | null {
+    const binding = this.binding;
+    if (!binding || !binding.key) {
+      return null;
+    }
+    return {
+      key: binding.key,
+      ...(binding.salt ? { salt: binding.salt } : {}),
+      ...(binding.verifier ? { verifier: binding.verifier } : {}),
+    };
+  }
+
+  /** 设置房间绑定（host/guest 角色）并初始化声明的协议版本与能力 */
   setBinding(binding: CollabRelayRoomBinding): void {
     this.binding = binding;
+    this.advertisedVersion = isSupportedProtocolVersion(binding.protocolVersion)
+      ? binding.protocolVersion
+      : COLLAB_PREFERRED_PROTOCOL_VERSION;
+    const normalized = normalizeCapabilityList(binding.capabilities, this.advertisedVersion);
+    this.advertisedCapabilities = normalized.ok
+      ? normalized.value
+      : capabilitiesForVersion(this.advertisedVersion);
+    this.inboundV3State.reset();
+    this.outboundV3State.reset();
+    this.v3Seq = 0;
   }
 
   /** 更新事件回调（构造后可再注入） */
@@ -234,7 +323,36 @@ export class CollabRelayClient {
 
   /** 本轮是否处于重连计时中 */
   get reconnecting(): boolean {
-    return this.reconnectTimer !== null;
+    return this.reconnectRetry.pending;
+  }
+
+  /** 自动重连是否已被暂停 */
+  get reconnectPaused(): boolean {
+    return this.autoReconnectPaused;
+  }
+
+  /** 暂停自动重连并断开当前 socket（预算耗尽时使用，后续仍可手动恢复） */
+  pauseReconnect(): void {
+    if (this.closed) {
+      return;
+    }
+    this.autoReconnectPaused = true;
+    this.clearReconnectTimer();
+    this.detachSocket();
+    this.setStatus('error');
+  }
+
+  /** 恢复自动重连并重新建立连接（用户手动重试时使用） */
+  resumeReconnect(): CollabRelayStatus {
+    if (this.closed) {
+      return this.currentStatus;
+    }
+    this.autoReconnectPaused = false;
+    this.reconnectAttempts = 0;
+    if (this.socket) {
+      return this.currentStatus;
+    }
+    return this.openSocket(true);
   }
 
   /** 转发协作帧；有房间密钥时 AES-GCM 密封，relay 只看到密文 */
@@ -298,6 +416,70 @@ export class CollabRelayClient {
     });
   }
 
+  /** 发送 v3 写令牌帧；仅在协商为 v3 且启用 writeToken 能力时发送 */
+  sendWriteToken(token: string): CollabResult<true> {
+    const gate = checkV3FrameAllowed(this.negotiated, 'write-token');
+    if (!gate.ok) {
+      return gate;
+    }
+    const frame = buildWriteTokenFrame({
+      sessionId: this.currentSessionId(),
+      seq: this.nextV3Seq(),
+      token,
+    });
+    const validated = validateFrame(frame);
+    if (!validated.ok) {
+      return validated;
+    }
+    return this.publishV3Frame(frame);
+  }
+
+  /** 发送 v3 追问帧；仅在协商为 v3 且启用 followUp 能力时发送，重复/过期本地拒绝 */
+  sendFollowUp(input: {
+    /** 追问唯一标识 */
+    followUpId: string;
+    /** 追问内容 */
+    text: string;
+    /** 创建时间（缺省取当前时间） */
+    createdAt?: number;
+    /** 过期时间（缺省按默认存活时长推导） */
+    expiresAt?: number;
+  }): CollabResult<true> {
+    const gate = checkV3FrameAllowed(this.negotiated, 'follow-up');
+    if (!gate.ok) {
+      return gate;
+    }
+    const createdAt = input.createdAt ?? Date.now();
+    const expiresAt = input.expiresAt ?? createdAt + COLLAB_FOLLOW_UP_DEFAULT_TTL_MS;
+    const frame = buildFollowUpFrame({
+      sessionId: this.currentSessionId(),
+      seq: this.nextV3Seq(),
+      followUpId: input.followUpId,
+      text: input.text,
+      createdAt,
+      expiresAt,
+    });
+    const validated = validateFrame(frame);
+    if (!validated.ok) {
+      return validated;
+    }
+    const accepted = this.outboundV3State.acceptFollowUp(frame);
+    if (!accepted.ok) {
+      return accepted;
+    }
+    const sent = this.publishV3Frame(frame);
+    if (!sent.ok) {
+      // info 发送失败时回滚去重登记，允许重试同一追问标识
+      this.outboundV3State.forgetFollowUp(frame.followUpId);
+    }
+    return sent;
+  }
+
+  /** 撤销传输层已登记的入站追问（宿主业务拒绝时回滚，允许重试同一标识） */
+  forgetInboundFollowUp(followUpId: string): void {
+    this.inboundV3State.forgetFollowUp(followUpId);
+  }
+
   /** 发送 JSON 消息；未连接时返回 false */
   send(value: unknown): boolean {
     if (this.currentStatus !== 'connected' || !this.socket) {
@@ -320,19 +502,7 @@ export class CollabRelayClient {
     this.closed = true;
     this.currentStatus = 'disabled';
     this.clearReconnectTimer();
-    const socket = this.socket;
-    this.socket = null;
-    if (socket) {
-      socket.onopen = null;
-      socket.onclose = null;
-      socket.onerror = null;
-      socket.onmessage = null;
-      try {
-        socket.close();
-      } catch {
-        // 关闭失败不影响本地功能
-      }
-    }
+    this.detachSocket();
     this.emitStatus();
   }
 
@@ -405,6 +575,10 @@ export class CollabRelayClient {
     if (!binding) {
       return;
     }
+    const descriptor = serializeProtocolDescriptor({
+      protocolVersion: this.advertisedVersion,
+      capabilities: [...this.advertisedCapabilities],
+    });
     const message: CollabRelayJoinMessage = {
       v: COLLAB_RELAY_PROTOCOL_VERSION,
       type: 'join',
@@ -412,6 +586,8 @@ export class CollabRelayClient {
       senderId: binding.senderId,
       role: binding.role,
       ...(binding.displayName ? { displayName: binding.displayName } : {}),
+      protocolVersion: descriptor.protocolVersion,
+      capabilities: descriptor.capabilities,
     };
     this.send(message);
   }
@@ -425,6 +601,8 @@ export class CollabRelayClient {
     }
     const parsed = parseRelayMessage(text);
     if (!parsed.ok) {
+      // info 版本不被支持时，即使消息体解析失败也要锁定发送者，防止其绕过握手继续发帧
+      this.rejectUnsupportedSender(text, parsed.code);
       this.events.onError?.(parsed.code, parsed.message);
       return;
     }
@@ -438,7 +616,19 @@ export class CollabRelayClient {
       return;
     }
     switch (message.type) {
-      case 'peer-joined':
+      case 'peer-joined': {
+        const negotiation = this.negotiatePeer(message.protocolVersion, message.capabilities);
+        if (!negotiation.ok) {
+          // info 协商失败的对端整体拒绝，后续帧一律丢弃，避免绕过降级
+          this.rejectedPeers.add(message.senderId);
+          this.peerProtocols.delete(message.senderId);
+          this.peers.delete(message.senderId);
+          this.events.onError?.(negotiation.code, negotiation.message);
+          return;
+        }
+        this.rejectedPeers.delete(message.senderId);
+        this.peerProtocols.set(message.senderId, negotiation.value);
+        this.negotiated = negotiation.value;
         this.rememberPeer({
           peerId: message.senderId,
           role: message.role,
@@ -446,21 +636,67 @@ export class CollabRelayClient {
           lastSeenAt: Date.now(),
         });
         return;
+      }
       case 'peer-left':
         this.peers.delete(message.senderId);
+        this.peerProtocols.delete(message.senderId);
+        this.rejectedPeers.delete(message.senderId);
         this.events.onPeerLeft?.(message.senderId);
         return;
       case 'error':
         this.events.onError?.(message.code, message.message);
         return;
-      case 'welcome':
+      case 'welcome': {
+        if (message.protocolVersion === undefined && message.capabilities === undefined) {
+          return;
+        }
+        const negotiation = this.negotiatePeer(message.protocolVersion, message.capabilities);
+        if (!negotiation.ok) {
+          this.events.onError?.(negotiation.code, negotiation.message);
+          return;
+        }
+        this.negotiated = negotiation.value;
         return;
+      }
       case 'frame':
         this.handleFrameMessage(message);
         return;
       default:
         return;
     }
+  }
+
+  /** 解析失败且为版本问题时，从原始消息中锁定发送者 id，后续帧直接丢弃 */
+  private rejectUnsupportedSender(raw: string, code: string): void {
+    if (code !== 'unsupported-version') {
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return;
+    }
+    const senderId = (parsed as Record<string, unknown>).senderId;
+    if (typeof senderId === 'string' && senderId.length > 0) {
+      this.rejectedPeers.add(senderId);
+    }
+  }
+
+  /** 按对端声明的版本与能力执行协商；缺省版本按 v1 基线兼容旧对端 */
+  private negotiatePeer(
+    protocolVersion: number | undefined,
+    capabilities: readonly CollabProtocolCapability[] | undefined,
+  ): CollabResult<CollabNegotiatedProtocol> {
+    return negotiateCollabProtocol({
+      localVersion: this.advertisedVersion,
+      peerVersion: protocolVersion ?? COLLAB_PROTOCOL_VERSION_V1,
+      localCapabilities: this.advertisedCapabilities,
+      peerCapabilities: capabilities,
+    });
   }
 
   /** 处理帧消息：角色/发送者/密钥/房间边界全部校验后再交给业务层 */
@@ -470,6 +706,10 @@ export class CollabRelayClient {
       return;
     }
     if (message.senderId === binding.senderId) {
+      return;
+    }
+    if (this.rejectedPeers.has(message.senderId)) {
+      // info 协商失败的对端帧直接丢弃
       return;
     }
     if (binding.role === 'host' && message.role !== 'guest') {
@@ -500,6 +740,51 @@ export class CollabRelayClient {
       return;
     }
     const frame = decoded.value;
+    // info v3 专属帧必须先经过握手声明完成协商，禁止用首帧版本推断绕过协商
+    if (isCollabV3Frame(frame) && !this.peerProtocols.has(message.senderId)) {
+      this.events.onError?.('unsupported-version', '未完成 v3 协商，v3 专属帧已拒绝');
+      return;
+    }
+    // info 未收到握手声明时以该发送者首帧版本作为降级依据，逐发送者记录，避免跨对端污染
+    if (!this.peerProtocols.has(message.senderId)) {
+      const negotiation = this.negotiatePeer(frame.v, undefined);
+      if (!negotiation.ok) {
+        this.events.onError?.(negotiation.code, negotiation.message);
+        return;
+      }
+      this.peerProtocols.set(message.senderId, negotiation.value);
+      this.negotiated = negotiation.value;
+    }
+    const peerNegotiated = this.peerProtocols.get(message.senderId);
+    const enforcedVersion = peerNegotiated?.version ?? COLLAB_PROTOCOL_VERSION_V1;
+    if (frame.v > enforcedVersion) {
+      // info 已降级到低版本后拒绝高版本帧，防止绕过协商强上 v3 能力
+      this.events.onError?.(
+        'unsupported-version',
+        `帧协议版本 ${frame.v} 高于已协商版本 ${enforcedVersion}`,
+      );
+      return;
+    }
+    if (isCollabV3Frame(frame)) {
+      const allowed = checkV3FrameAllowed(peerNegotiated ?? null, frame.t);
+      if (!allowed.ok) {
+        this.events.onError?.(allowed.code, allowed.message);
+        return;
+      }
+      if (frame.t === 'follow-up') {
+        const accepted = this.inboundV3State.acceptFollowUp(frame);
+        if (!accepted.ok) {
+          this.events.onError?.(accepted.code, accepted.message);
+          return;
+        }
+      } else if (frame.t === 'write-token') {
+        const accepted = this.inboundV3State.acceptWriteToken(frame, binding.writeToken);
+        if (!accepted.ok) {
+          this.events.onError?.(accepted.code, accepted.message);
+          return;
+        }
+      }
+    }
     if (frame.t === 'welcome') {
       this.sessionId = frame.sessionId;
     }
@@ -535,6 +820,25 @@ export class CollabRelayClient {
       });
     }
     this.events.onFrame?.(frame, { senderId: message.senderId, role: message.role, sealed: Boolean(message.sealed) });
+  }
+
+  /** 当前会话标识（未收到 welcome 时回落到房间标识） */
+  private currentSessionId(): string {
+    return this.sessionId ?? this.binding?.roomId ?? '';
+  }
+
+  /** 分配 v3 帧序号 */
+  private nextV3Seq(): number {
+    this.v3Seq += 1;
+    return this.v3Seq;
+  }
+
+  /** 发布 v3 帧并按连接结果返回 */
+  private publishV3Frame(frame: CollabFrame): CollabResult<true> {
+    const sent = this.binding ? this.publishFrame(frame) : this.sendFrame(frame);
+    return sent
+      ? collabOk(true)
+      : collabFail('session-unavailable', 'relay 未连接，v3 帧未发送');
   }
 
   /** 计算上行帧密钥 */
@@ -596,32 +900,42 @@ export class CollabRelayClient {
     }
   }
 
-  /** 安排有界退避重连 */
+  /** 解绑并关闭当前 socket（不改变生命周期与自动重连开关） */
+  private detachSocket(): void {
+    const socket = this.socket;
+    this.socket = null;
+    if (!socket) {
+      return;
+    }
+    socket.onopen = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    socket.onmessage = null;
+    try {
+      socket.close();
+    } catch {
+      // 关闭失败不影响本地功能
+    }
+  }
+
+  /** 安排有界退避重连（共享 RelayBackoff：1s 起、30s 封顶、±25% 抖动） */
   private scheduleReconnect(): void {
-    if (this.closed || this.reconnectTimer) {
+    if (this.closed || this.autoReconnectPaused || this.reconnectRetry.pending) {
       return;
     }
     this.setStatus('reconnecting');
-    const delay = Math.min(RELAY_RECONNECT_BASE_MS * 2 ** this.reconnectAttempts, RELAY_RECONNECT_MAX_MS);
+    const attempt = this.reconnectAttempts;
     this.reconnectAttempts += 1;
-    const timer = setTimeout(() => {
-      this.reconnectTimer = null;
+    this.reconnectRetry.schedule(attempt, () => {
       if (!this.closed) {
         this.openSocket(true);
       }
-    }, delay);
-    if (typeof timer.unref === 'function') {
-      timer.unref();
-    }
-    this.reconnectTimer = timer;
+    });
   }
 
   /** 清除重连计时器 */
   private clearReconnectTimer(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.reconnectRetry.clear();
   }
 
   /** 更新状态并通知 */

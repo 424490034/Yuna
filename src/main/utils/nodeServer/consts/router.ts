@@ -1024,6 +1024,9 @@ export enum NodeIPCServerUrl {
   McpBuiltinUpdateSetting = '/mcp/builtin-update-setting',
   // info 按需内置 server 启用/停用
   McpBuiltinSetEnabled = '/mcp/builtin-set-enabled',
+  // info 模型自主安装设置读取/更新
+  McpGetBuiltinSettings = '/mcp/get-builtin-settings',
+  McpSetBuiltinSettings = '/mcp/set-builtin-settings',
   McpRetry = '/mcp/retry',
   McpRestart = '/mcp/restart',
   McpTrustServer = '/mcp/trust-server',
@@ -1034,6 +1037,10 @@ export enum NodeIPCServerUrl {
   // info 远程 server 授权治理（重新授权 / 取消授权）
   McpReauthorize = '/mcp/reauthorize',
   McpUnauthorize = '/mcp/unauthorize',
+  McpMount = '/mcp/mount',
+  McpUnmount = '/mcp/unmount',
+  McpMountList = '/mcp/mount-list',
+  McpDescribe = '/mcp/describe',
 
   // info Feature 设置
   FeatureListSettings = '/ai/feature/list-settings',
@@ -1061,6 +1068,11 @@ export enum NodeIPCServerUrl {
   SchedulerTaskToggle = '/ai/scheduler/tasks/toggle',
   SchedulerTaskRunNow = '/ai/scheduler/tasks/run-now',
   SchedulerTargetsList = '/ai/scheduler/targets/list',
+
+  // info 通用定时提示
+  SchedulerPromptsList = '/ai/scheduler/prompts/list',
+  SchedulerPromptAdd = '/ai/scheduler/prompts/add',
+  SchedulerPromptCancel = '/ai/scheduler/prompts/cancel',
 
   // info API 网关管理
   GatewayApiKeyList = '/ai/gateway/api-key/list',
@@ -1171,6 +1183,13 @@ export enum NodeIPCServerUrl {
   AIDraftSave = '/ai/draft/save',
   AIDraftLoad = '/ai/draft/load',
   AIDraftRemove = '/ai/draft/remove',
+
+  // info pi-natives 原生 diff/token 接口（默认 POST）
+  PiNativesDiffLines = '/ai/pi-natives/diff/lines',
+  PiNativesDiffWords = '/ai/pi-natives/diff/words',
+  PiNativesDiffLineRuns = '/ai/pi-natives/diff/line-runs',
+  PiNativesDiffLineRunsWithin = '/ai/pi-natives/diff/line-runs-within',
+  PiNativesCountTokens = '/ai/pi-natives/count-tokens',
 
   // info 输入历史接口
   AIInputHistoryQuery = '/ai/input-history/query',

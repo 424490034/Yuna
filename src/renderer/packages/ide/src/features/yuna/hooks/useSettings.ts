@@ -68,6 +68,7 @@ import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
+import { sanitizeAgentNumericFields } from '../utils/agentNumericFieldValidation';
 import {
 	normalizeAccountPoolsSettings,
 	normalizeAnthropicMessageThreadsSettings,
@@ -491,18 +492,20 @@ export function useSettings(
 
 	const onChangeMergedAgentCustomization = useCallback(
 		(next: AgentCustomization) => {
-			const ur = next.rules?.filter((r) => (r.origin ?? 'user') !== 'project') ?? [];
-			const pr = next.rules?.filter((r) => r.origin === 'project') ?? [];
-			const skillsPersist = (next.skills ?? []).filter(
+			// info 整包清洗数值字段：非法值不进入状态与保存链路
+			const cleaned = sanitizeAgentNumericFields(next);
+			const ur = cleaned.rules?.filter((r) => (r.origin ?? 'user') !== 'project') ?? [];
+			const pr = cleaned.rules?.filter((r) => r.origin === 'project') ?? [];
+			const skillsPersist = (cleaned.skills ?? []).filter(
 				(s) => !isAnyDiskImportedSkill(s) && !isPluginImportedSkill(s) && !isPlatformInheritedSkill(s)
 			);
 			const us = skillsPersist.filter((s) => (s.origin ?? 'user') !== 'project');
 			const ps = skillsPersist.filter((s) => s.origin === 'project');
-			const ua = next.subagents?.filter((s) => (s.origin ?? 'user') !== 'project') ?? [];
-			const pa = next.subagents?.filter((s) => s.origin === 'project') ?? [];
-			const commandsPersist = (next.commands ?? []).filter((command) => !isPluginImportedCommand(command));
+			const ua = cleaned.subagents?.filter((s) => (s.origin ?? 'user') !== 'project') ?? [];
+			const pa = cleaned.subagents?.filter((s) => s.origin === 'project') ?? [];
+			const commandsPersist = (cleaned.commands ?? []).filter((command) => !isPluginImportedCommand(command));
 			setAgentCustomization({
-				...next,
+				...cleaned,
 				rules: ur,
 				skills: us,
 				subagents: ua,
@@ -520,50 +523,53 @@ export function useSettings(
 					importThirdPartyConfigs: true,
 					rules: ur,
 					skills: us,
-					manualSkills: next.manualSkills ?? [],
+					manualSkills: cleaned.manualSkills ?? [],
 					subagents: ua,
 					commands: commandsPersist,
-					shellPermissionMode: next.shellPermissionMode,
-					confirmShellCommands: next.confirmShellCommands,
-					skipSafeShellCommandsConfirm: next.skipSafeShellCommandsConfirm,
-					confirmWritesBeforeExecute: next.confirmWritesBeforeExecute,
-					referencesEditable: next.referencesEditable,
-					maxConsecutiveMistakes: next.maxConsecutiveMistakes,
-					mistakeLimitEnabled: next.mistakeLimitEnabled,
-					backgroundForkAgent: next.backgroundForkAgent,
-					ptyChannelEnabled: next.ptyChannelEnabled,
-					backgroundCommandEnabled: next.backgroundCommandEnabled,
-					serviceChannelEnabled: next.serviceChannelEnabled,
-					serviceRegistryLimit: next.serviceRegistryLimit,
-					maxToolRounds: next.maxToolRounds,
-					roundHardTimeoutMs: next.roundHardTimeoutMs,
-					toolApprovalIdleTimeoutMs: next.toolApprovalIdleTimeoutMs,
-					askTimeoutSeconds: next.askTimeoutSeconds,
-					askNotifyEnabled: next.askNotifyEnabled,
-					askReadAloud: next.askReadAloud,
-					cacheWarmingMode: next.cacheWarmingMode,
-					toolPermissionRules: dedupeToolPermissionRules(next.toolPermissionRules ?? []),
-					shouldAvoidPermissionPrompts: next.shouldAvoidPermissionPrompts,
-					memoryExtraction: next.memoryExtraction,
-					diskSkillEnabledOverrides: next.diskSkillEnabledOverrides,
-					inheritedSkillOverrides: next.inheritedSkillOverrides,
-					capabilitySourceOverrides: next.capabilitySourceOverrides,
-					skillProviderOverrides: next.skillProviderOverrides,
-					costGate: next.costGate,
-					blob: next.blob,
-					blobBroker: next.blobBroker,
-					stableKnowledge: next.stableKnowledge,
-					restrictedFolders: next.restrictedFolders ?? [],
-					compactionModelThresholds: next.compactionModelThresholds,
+					shellPermissionMode: cleaned.shellPermissionMode,
+					confirmShellCommands: cleaned.confirmShellCommands,
+					skipSafeShellCommandsConfirm: cleaned.skipSafeShellCommandsConfirm,
+					confirmWritesBeforeExecute: cleaned.confirmWritesBeforeExecute,
+					referencesEditable: cleaned.referencesEditable,
+					maxConsecutiveMistakes: cleaned.maxConsecutiveMistakes,
+					mistakeLimitEnabled: cleaned.mistakeLimitEnabled,
+					backgroundForkAgent: cleaned.backgroundForkAgent,
+					ptyChannelEnabled: cleaned.ptyChannelEnabled,
+					backgroundCommandEnabled: cleaned.backgroundCommandEnabled,
+					serviceChannelEnabled: cleaned.serviceChannelEnabled,
+					serviceRegistryLimit: cleaned.serviceRegistryLimit,
+					maxToolRounds: cleaned.maxToolRounds,
+					roundHardTimeoutMs: cleaned.roundHardTimeoutMs,
+					toolApprovalIdleTimeoutMs: cleaned.toolApprovalIdleTimeoutMs,
+					askTimeoutSeconds: cleaned.askTimeoutSeconds,
+					// info 并发上限数值字段随 agent 域落盘，主进程每轮读取即时生效
+					workpoolMaxConcurrency: cleaned.workpoolMaxConcurrency,
+					providerMaxConcurrency: cleaned.providerMaxConcurrency,
+					askNotifyEnabled: cleaned.askNotifyEnabled,
+					askReadAloud: cleaned.askReadAloud,
+					cacheWarmingMode: cleaned.cacheWarmingMode,
+					toolPermissionRules: dedupeToolPermissionRules(cleaned.toolPermissionRules ?? []),
+					shouldAvoidPermissionPrompts: cleaned.shouldAvoidPermissionPrompts,
+					memoryExtraction: cleaned.memoryExtraction,
+					diskSkillEnabledOverrides: cleaned.diskSkillEnabledOverrides,
+					inheritedSkillOverrides: cleaned.inheritedSkillOverrides,
+					capabilitySourceOverrides: cleaned.capabilitySourceOverrides,
+					skillProviderOverrides: cleaned.skillProviderOverrides,
+					costGate: cleaned.costGate,
+					blob: cleaned.blob,
+					blobBroker: cleaned.blobBroker,
+					stableKnowledge: cleaned.stableKnowledge,
+					restrictedFolders: cleaned.restrictedFolders ?? [],
+					compactionModelThresholds: cleaned.compactionModelThresholds,
 					// info 每模型提示配置随 agent 域持久化（无 UI 面板时可由设置文件/接口直接写入）
-					modelPromptTemplates: next.modelPromptTemplates,
-					modelDelegationTiers: next.modelDelegationTiers,
+					modelPromptTemplates: cleaned.modelPromptTemplates,
+					modelDelegationTiers: cleaned.modelDelegationTiers,
 					// info 传输 / worker / prewalk / 账户池设置随 agent 域落盘，保存后读取点即时生效
-					responsesWebSocket: next.responsesWebSocket,
-					anthropicMessageThreads: next.anthropicMessageThreads,
-					subagentWorker: next.subagentWorker,
-					prewalkImplementation: next.prewalkImplementation,
-					accountPools: next.accountPools,
+					responsesWebSocket: cleaned.responsesWebSocket,
+					anthropicMessageThreads: cleaned.anthropicMessageThreads,
+					subagentWorker: cleaned.subagentWorker,
+					prewalkImplementation: cleaned.prewalkImplementation,
+					accountPools: cleaned.accountPools,
 				},
 			});
 		},
@@ -1002,7 +1008,7 @@ export function useSettings(
 
 		const defs = defaultAgentCustomization();
 		const ag = st?.agent;
-		setAgentCustomization({
+		setAgentCustomization(sanitizeAgentNumericFields({
 			...defs,
 			...(ag ?? {}),
 			importThirdPartyConfigs: true,
@@ -1048,7 +1054,7 @@ export function useSettings(
 			subagentWorker: normalizeSubagentWorkerSettings(ag?.subagentWorker),
 			prewalkImplementation: normalizePrewalkImplementationSettings(ag?.prewalkImplementation),
 			accountPools: normalizeAccountPoolsSettings(ag?.accountPools),
-		});
+		}));
 
 		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）
 		setEditorSettings(migrateEditorSettingsOnLoad(st?.editor));

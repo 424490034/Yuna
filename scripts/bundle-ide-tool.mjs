@@ -16,6 +16,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NATIVE_PLATFORMS, formatMatrixReport, validateNativesMatrix } from './natives-matrix.mjs';
+import { resolveEngineVersion } from './lib/engine-version.mjs';
 
 // info 仓库根目录（脚本位于 scripts/ 下）
 const appRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -47,7 +48,6 @@ const stagingRelayV2Dir = path.join(
 );
 const stagingWorkerEntry = 'src/main/utils/ai/tools/ide/worker/ideToolWorker.ts';
 const stagingTabWorkerEntry = 'src/main/utils/ai/tools/ide/worker/ideTabWorkerEntry.ts';
-const ideToolPocPackageJson = path.join(appRoot, 'build', 'ide-tool-poc', 'package.json');
 
 // info 捆绑 Bun（binaryResolver 同款平台目录命名：win32-x64 / darwin-arm64 ...）
 const bunExe = path.join(
@@ -61,9 +61,6 @@ const bunExe = path.join(
 // info 需随产物分发的外置 natives：主包 + 按当前平台动态探测的 pi-natives-* 子包（跨平台打包不硬编码）
 // info pi-natives optionalDependencies 声明 linux/darwin/win32 × x64/arm64 六个平台包，bun install 只装当前平台
 
-// info win32-arm64 平台子包在引擎目标版本缺失时的暂用版本；其余平台必须与 JS 主包同版本
-const NATIVES_ARM64_FALLBACK_VERSION = '19.2.0';
-
 /** 探测 staging 实际安装的 natives 包名（主包 + 按当前平台动态探测的 pi-natives-* 子包；跨平台打包不硬编码） */
 function listNativePackages() {
   const scopeDir = path.join(staging, 'node_modules', '@oh-my-pi');
@@ -75,7 +72,7 @@ function listNativePackages() {
 
 /** 执行 bun install（初次安装与残缺修复共用） */
 function runBunInstall() {
-  const installResult = spawnSync(bunExe, ['install'], {
+  const installResult = spawnSync(bunExe, ['install', '--ignore-scripts'], {
     cwd: staging,
     stdio: 'inherit',
   });
@@ -83,20 +80,6 @@ function runBunInstall() {
     console.error('[bundle-ide-tool] bun install 失败');
     process.exit(1);
   }
-}
-
-/** win32-arm64 缺失目标版本时，显式安装暂用版本并返回是否成功 */
-function installArm64NativesFallback() {
-  if (process.platform !== 'win32' || process.arch !== 'arm64') return false;
-  console.warn(
-    `[bundle-ide-tool] 引擎目标版本缺少 pi-natives-win32-arm64，暂用 ${NATIVES_ARM64_FALLBACK_VERSION}`,
-  );
-  const result = spawnSync(
-    bunExe,
-    ['add', `@oh-my-pi/pi-natives-win32-arm64@${NATIVES_ARM64_FALLBACK_VERSION}`],
-    { cwd: staging, stdio: 'inherit' },
-  );
-  return result.status === 0;
 }
 
 /** 探测 natives 包名（平台子包缺失时视为残缺安装，自动 bun install 修复一次，仍缺失则 fail-loud） */
@@ -108,10 +91,7 @@ function detectNativePackages() {
     runBunInstall();
     packages = listNativePackages();
   }
-  // info win32-arm64 平台上游缺目标版本：按暂用版本补装一次，仍缺失则 fail-loud
-  if (!packages.some((name) => name.startsWith('pi-natives-')) && installArm64NativesFallback()) {
-    packages = listNativePackages();
-  }
+  // info 平台子包必须与引擎目标版本一致；补装后仍缺失则 fail-loud，不允许跨版本回退
   if (!packages.some((name) => name.startsWith('pi-natives-'))) {
     console.error(
       `[bundle-ide-tool] 未找到 pi-natives 平台子包（当前平台 ${process.platform}-${process.arch}），natives 安装异常`,
@@ -169,12 +149,13 @@ cpSync(
 });
 console.log('[bundle-ide-tool] staging 源码镜像已同步');
 
-// info 2. package.json 引擎版本与 poc 清单对齐（缺失时生成；已存在但版本漂移时重写，防 staging 锁死旧版本）
+// info 2. package.json 引擎版本与唯一版本来源对齐（缺失时生成；已存在但版本漂移时重写，防 staging 锁死旧版本）
 const stagingPackageJson = path.join(staging, 'package.json');
-const pocManifest = JSON.parse(readFileSync(ideToolPocPackageJson, 'utf-8'));
-const engineVersion = pocManifest.dependencies?.['@oh-my-pi/pi-coding-agent'];
-if (!engineVersion) {
-  console.error('[bundle-ide-tool] 无法从 ide-tool-poc 解析 引擎版本，请先执行 build/ide-tool-poc 的安装');
+let engineVersion;
+try {
+  engineVersion = resolveEngineVersion(appRoot);
+} catch (error) {
+  console.error(`[bundle-ide-tool] ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
 let packageJsonChanged = false;
@@ -290,7 +271,7 @@ const distNodeModules = path.join(distDir, 'node_modules');
 rmSync(distNodeModules, { recursive: true, force: true });
 cpSync(path.join(staging, 'vendor'), distNodeModules, { recursive: true });
 
-// info 5.2 平台原生包矩阵校验：校验主包/平台 leaf 版本一致（arm64 缺失目标版本时允许显式回退并告警）
+// info 5.2 平台原生包矩阵校验：主包/平台 leaf 必须同版本，版本不一致直接失败（不回退）
 const matrixPlatform = `${process.platform}-${process.arch}`;
 if (NATIVE_PLATFORMS.includes(matrixPlatform)) {
   const matrixReport = validateNativesMatrix({ root: distNodeModules, platforms: [matrixPlatform] });

@@ -1,3 +1,33 @@
+// info 登出凭据形状（与 OAuth 凭据结构一致，独立声明避免模块环依赖）
+export interface OmpSignOutCredential {
+  // info 访问令牌
+  accessToken?: string;
+  // info 刷新令牌
+  refreshToken?: string;
+  // info 过期时间 epoch ms
+  expiresAt?: number;
+}
+
+// info 登出选项（取消信号）
+export interface OmpSignOutOptions {
+  // info 取消信号
+  signal?: AbortSignal;
+}
+
+// info 登出结果（移除必达；上游撤销失败时携带错误）
+export interface OmpSignOutResult {
+  // info 本地凭据是否已移除
+  removed: boolean;
+  // info 上游 sign-out hook 失败信息（失败不阻止移除）
+  signOutError?: string;
+}
+
+// info 上游 sign-out hook：失败不得阻止本地凭据移除
+export type OmpSignOutHook = (
+  credential: OmpSignOutCredential,
+  options: OmpSignOutOptions,
+) => Promise<void>;
+
 // info OMP 新增 Provider 的鉴权方式
 export type OmpProviderAuthMode =
   | 'api_key'
@@ -59,4 +89,10 @@ export interface OmpProviderDefinition {
   loginHint?: string;
   // info 静态种子模型
   seedModels?: readonly OmpSeedModel[];
+  // info 是否仅本机密钥绑定（凭证不进入任何共享/代理存储）
+  deviceBound?: boolean;
+  // info 登出时上游撤销 + 本机额外清理（失败不得阻止移除）
+  signOut?: OmpSignOutHook;
+  // info 登录后展示名（可选）
+  connectedName?: string;
 }

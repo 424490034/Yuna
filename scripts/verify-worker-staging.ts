@@ -6,6 +6,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   rmSync,
   statSync,
@@ -16,12 +17,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  DEFAULT_TARGET_VERSION,
   classifyFirstBreakpoint,
   collectHandshake,
   firstErrorLine,
   parseVerifyArgs,
   parseWorkerFrames,
   renderEvidence,
+  requiresSingleAddon,
+  validateLeafAddonMain,
   type NativeSummary,
   type ProbeSummary,
   type StageResult,
@@ -49,6 +53,16 @@ const sourceRelayV2Dir = path.join(
 
 /** 共享类型源码目录 */
 const sourceSharedDir = path.join(appRoot, 'shared');
+
+/** aiRuntime 安全契约源码目录（worker 依赖 securityCore） */
+const sourceSecurityCoreDir = path.join(
+  appRoot,
+  'src',
+  'main',
+  'utils',
+  'aiRuntime',
+  'securityCore',
+);
 
 /** staging 内 worker 入口相对路径 */
 const WORKER_ENTRY = path.join(
@@ -86,7 +100,7 @@ function printHelp(): void {
     [
       '用法: pnpm verify:worker-staging -- [选项]',
       '',
-      '  --version <x.y.z>   主验证版本（默认 19.2.1）',
+      `  --version <x.y.z>   主验证版本（默认 ${DEFAULT_TARGET_VERSION}）`,
       '  --probe <x.y.z>     阻断探测版本（默认关闭，--probe 指定启用）',
       '  --fallback <x.y.z>  回退验证版本（默认 18.20.2，--no-fallback 关闭）',
       '  --staging <dir>     staging 根目录（默认系统临时目录）',
@@ -117,7 +131,7 @@ function resolveBun(explicit: string | null): string {
     if (!candidate) continue;
     if (candidate !== 'bun' && !existsSync(candidate)) continue;
     const result = spawnSync(candidate, ['--version'], { encoding: 'utf-8' });
-    if (result.status === 0) return candidate;
+    if (result.status === 0) return candidate === 'bun' ? candidate : path.resolve(candidate);
   }
   throw new Error('未找到 Bun；请用 --bun 指定 1.4.5+ 可执行文件');
 }
@@ -165,6 +179,14 @@ function copySources(stagingDir: string): void {
     path.join(stagingDir, 'src', 'main', 'utils', 'aiRuntime', 'ide', 'browser', 'v2'),
     { recursive: true },
   );
+  cpSync(
+    sourceSecurityCoreDir,
+    path.join(stagingDir, 'src', 'main', 'utils', 'aiRuntime', 'securityCore'),
+    {
+      recursive: true,
+      filter: (source) => !source.includes(`${path.sep}__tests__`),
+    },
+  );
   cpSync(sourceSharedDir, path.join(stagingDir, 'shared'), {
     recursive: true,
     filter: (source) => !source.includes(`${path.sep}__tests__`),
@@ -188,15 +210,15 @@ function writeManifest(stagingDir: string, version: string): void {
 
 /** 运行 Bun 安装 */
 function runBunInstall(bunPath: string, cwd: string): void {
-  const result = spawnSync(bunPath, ['install'], { cwd, encoding: 'utf-8' });
+  const result = spawnSync(bunPath, ['install', '--ignore-scripts'], { cwd, encoding: 'utf-8' });
   if (result.status !== 0) {
     throw new Error(`bun install 失败: ${tail(result.stderr || result.stdout)}`);
   }
 }
 
 /** 截取命令输出尾部 */
-function tail(text: string): string {
-  return text.trim().split(/\r?\n/).slice(-8).join(' | ').slice(0, 600);
+function tail(text: string | null | undefined): string {
+  return (text ?? '').trim().split(/\r?\n/).slice(-8).join(' | ').slice(0, 600);
 }
 
 /** 脱敏本机路径（证据不得携带 staging 与仓库绝对路径） */
@@ -214,6 +236,34 @@ function listNativePackages(stagingDir: string): string[] {
   return readdirSync(scopeDir)
     .filter((name) => name === 'pi-natives' || name.startsWith('pi-natives-'))
     .sort();
+}
+
+/** 读取平台 leaf 清单中的主文件字段（缺失或损坏返回空串） */
+function readLeafAddonMain(stagingDir: string, packageName: string): string {
+  try {
+    const manifestPath = path.join(
+      stagingDir,
+      'node_modules',
+      '@oh-my-pi',
+      packageName,
+      'package.json',
+    );
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { main?: unknown };
+    return typeof manifest.main === 'string' ? manifest.main : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 列出平台 leaf 目录中残留的旧变体 addon 文件（仅 >= 19.4.1 视为残留） */
+function listLeafResidue(stagingDir: string, packageName: string, version: string): string[] {
+  if (!requiresSingleAddon(version)) return [];
+  try {
+    const leafDir = path.join(stagingDir, 'node_modules', '@oh-my-pi', packageName);
+    return readdirSync(leafDir).filter((name) => /-(baseline|modern)\.node$/.test(name));
+  } catch {
+    return [];
+  }
 }
 
 /** 构建 worker，返回产物信息 */
@@ -391,6 +441,31 @@ async function verifyVersion(options: {
     detail: packages.join(',') || '未检测到 pi-natives',
   });
   if (!hasPlatformPackage) return { stages, handshake: null, native: null };
+
+  // info 单一 addon 校验：leaf 主文件必须是 pi_natives.<tag>.node，拒绝旧变体残留
+  const leafPackages = packages.filter((name) => name.startsWith('pi-natives-'));
+  const addonProblems: string[] = [];
+  for (const packageName of leafPackages) {
+    const platform = packageName.slice('pi-natives-'.length);
+    const check = validateLeafAddonMain({
+      platform,
+      main: readLeafAddonMain(stagingDir, packageName),
+      version,
+    });
+    if (!check.ok) addonProblems.push(`${packageName}: ${check.message}`);
+    const residue = listLeafResidue(stagingDir, packageName, version);
+    if (residue.length > 0) {
+      addonProblems.push(
+        `${packageName}: 检测到旧变体残留文件 ${residue.join(', ')}（请移除 -baseline/-modern 产物）`,
+      );
+    }
+  }
+  stages.push({
+    name: 'natives-addon',
+    status: addonProblems.length > 0 ? 'fail' : 'pass',
+    detail: addonProblems.join(' | ') || leafPackages.join(',') || '未检测到平台 leaf',
+  });
+  if (addonProblems.length > 0) return { stages, handshake: null, native: null };
 
   try {
     const artifact = buildWorker(bunPath, stagingDir, packages);

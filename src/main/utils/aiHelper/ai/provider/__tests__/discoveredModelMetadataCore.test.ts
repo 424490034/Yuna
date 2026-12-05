@@ -223,3 +223,205 @@ describe('元数据优先级与持久化归一', () => {
     expect(merged?.pricing).toEqual({ inputPerMillion: 3, outputPerMillion: 2 });
   });
 });
+
+describe('parseDiscoveredModelMetadata 长上下文与价格元数据', () => {
+  it('解析长上下文分档（按 token 报价换算每百万）', () => {
+    const metadata = parseDiscoveredModelMetadata({
+      pricing: {
+        prompt: 0.000001,
+        completion: 0.000002,
+        long_context: {
+          input_threshold: 200_000,
+          input: 0.000003,
+          output: 0.000006,
+          cache_read: 0.0000005,
+        },
+      },
+    });
+    expect(metadata.longContext).toEqual({
+      inputThreshold: 200_000,
+      inputPerMillion: 3,
+      outputPerMillion: 6,
+      cacheReadPerMillion: 0.5,
+    });
+  });
+
+  it('长上下文分档缺阈值或必需腿时丢弃', () => {
+    expect(
+      parseDiscoveredModelMetadata({ pricing: { long_context: { input: 1, output: 2 } } }).longContext,
+    ).toBeUndefined();
+    expect(
+      parseDiscoveredModelMetadata({ pricing: { long_context: { input_threshold: 1_000, input: 1 } } })
+        .longContext,
+    ).toBeUndefined();
+  });
+
+  it('解析服务档成本倍率（仅保留已知档位）', () => {
+    const metadata = parseDiscoveredModelMetadata({
+      service_tier_cost: { flex: 0.5, priority: 2, ultrafast: 6, bogus: 9, negative: -1 },
+    });
+    expect(metadata.serviceTierCost).toEqual({ flex: 0.5, priority: 2, ultrafast: 6 });
+  });
+
+  it('解析扩展上下文窗口与价格状态', () => {
+    const metadata = parseDiscoveredModelMetadata({
+      max_context_window: 1_000_000,
+      context_window_authoritative: true,
+      long_context_window_uncapped: true,
+      pricing_status: 'free',
+    });
+    expect(metadata.maxContextWindow).toBe(1_000_000);
+    expect(metadata.contextWindowAuthoritative).toBe(true);
+    expect(metadata.longContextWindowUncapped).toBe(true);
+    expect(metadata.pricingStatus).toBe('free');
+  });
+});
+
+describe('parseDiscoveredModelMetadata 能力标志族', () => {
+  it('从顶层与 capabilities 解析能力标志', () => {
+    const metadata = parseDiscoveredModelMetadata({
+      capabilities: {
+        computer_use: true,
+        hosted_image: true,
+        tool_schemas_in_context: true,
+      },
+      supports_assistant_prefill: true,
+      image_model: 'gpt-image-1',
+      web_search_model: 'gpt-5-mini',
+      omit_max_output_tokens: true,
+      requires_glyph_tokenization: true,
+      requires_tool_result_image_hoisting: true,
+    });
+    expect(metadata.flags).toEqual({
+      supportsComputerUse: true,
+      hostedImage: true,
+      imageModel: 'gpt-image-1',
+      webSearchModel: 'gpt-5-mini',
+      omitMaxOutputTokens: true,
+      requiresGlyphTokenization: true,
+      toolSchemasInContext: true,
+      requiresToolResultImageHoisting: true,
+      supportsAssistantPrefill: true,
+    });
+  });
+
+  it('未提供能力标志时不产生 flags 键', () => {
+    expect('flags' in parseDiscoveredModelMetadata({ context_length: 1_000 })).toBe(false);
+  });
+});
+
+describe('parseDiscoveredModelMetadata 思考阶梯', () => {
+  it('解析 thinking 对象并归一开放档位', () => {
+    const metadata = parseDiscoveredModelMetadata({
+      thinking: {
+        mode: 'anthropic-adaptive',
+        efforts: ['low', 'HIGH', 'extra-high', 'off'],
+        default_level: 'high',
+        effort_map: { medium: 'high' },
+        effort_routing: { high: 'claude-high', off: 'claude-off' },
+        effort_budgets: { high: 16_000 },
+        supports_display: true,
+        prefix_binding: true,
+        suppress_when_off: true,
+        requires_effort: true,
+        unverified: true,
+      },
+    });
+    expect(metadata.thinking).toEqual({
+      mode: 'anthropic-adaptive',
+      efforts: ['low', 'high', 'xhigh'],
+      defaultLevel: 'high',
+      effortMap: { medium: 'high' },
+      effortRouting: { high: 'claude-high', off: 'claude-off' },
+      effortBudgets: { high: 16_000 },
+      supportsDisplay: true,
+      prefixBinding: true,
+      suppressWhenOff: true,
+      requiresEffort: true,
+      unverified: true,
+    });
+  });
+
+  it('从 reasoning_efforts 数组构建默认 effort 模式阶梯', () => {
+    const metadata = parseDiscoveredModelMetadata({
+      reasoning_efforts: ['minimal', 'medium'],
+    });
+    expect(metadata.thinking).toMatchObject({
+      mode: 'effort',
+      efforts: ['minimal', 'medium'],
+    });
+  });
+
+  it('无思考信号时不产生 thinking 键', () => {
+    expect('thinking' in parseDiscoveredModelMetadata({ context_length: 1_000 })).toBe(false);
+  });
+});
+
+describe('元数据归一与合并（长上下文/服务档/能力标志/思考）', () => {
+  it('持久化归一保留新增字段并丢弃非法子项', () => {
+    const normalized = normalizeDiscoveredModelMetadata({
+      longContext: {
+        inputThreshold: 100_000,
+        inputThresholdInclusive: true,
+        inputPerMillion: 2,
+        outputPerMillion: 4,
+      },
+      serviceTierCost: { flex: 0.5, bogus: 3 },
+      flags: { supportsComputerUse: true, imageModel: 'img-1', hostedImage: 'yes' },
+      thinking: { mode: 'effort', efforts: ['low', 'high'], defaultLevel: 'high' },
+      maxContextWindow: 2_000_000,
+      contextWindowAuthoritative: true,
+      longContextWindowUncapped: true,
+      pricingStatus: 'included',
+    });
+    expect(normalized).toEqual({
+      longContext: {
+        inputThreshold: 100_000,
+        inputThresholdInclusive: true,
+        inputPerMillion: 2,
+        outputPerMillion: 4,
+      },
+      serviceTierCost: { flex: 0.5 },
+      flags: { supportsComputerUse: true, imageModel: 'img-1' },
+      thinking: { mode: 'effort', efforts: ['low', 'high'], defaultLevel: 'high' },
+      maxContextWindow: 2_000_000,
+      contextWindowAuthoritative: true,
+      longContextWindowUncapped: true,
+      pricingStatus: 'included',
+    });
+  });
+
+  it('合并新增字段：本次优先、缺失沿用上次、映射逐键合并', () => {
+    const merged = mergeDiscoveredModelMetadata(
+      {
+        serviceTierCost: { priority: 2 },
+        flags: { supportsComputerUse: false, hostedImage: true },
+        longContext: { inputThreshold: 1_000, inputPerMillion: 1, outputPerMillion: 2 },
+        thinking: { mode: 'effort', efforts: ['low'], requiresEffort: false },
+        maxContextWindow: 1_000,
+      },
+      {
+        serviceTierCost: { flex: 0.5 },
+        flags: { supportsComputerUse: true },
+        longContext: { inputThreshold: 2_000, inputPerMillion: 3, outputPerMillion: 6 },
+        thinking: { mode: 'budget', efforts: ['high'] },
+        maxContextWindow: 2_000,
+        contextWindowAuthoritative: true,
+      },
+    );
+    expect(merged?.serviceTierCost).toEqual({ flex: 0.5, priority: 2 });
+    expect(merged?.flags).toEqual({ supportsComputerUse: true, hostedImage: true });
+    expect(merged?.longContext).toEqual({
+      inputThreshold: 2_000,
+      inputPerMillion: 3,
+      outputPerMillion: 6,
+    });
+    expect(merged?.thinking).toMatchObject({
+      mode: 'budget',
+      efforts: ['high'],
+      requiresEffort: false,
+    });
+    expect(merged?.maxContextWindow).toBe(2_000);
+    expect(merged?.contextWindowAuthoritative).toBe(true);
+  });
+});

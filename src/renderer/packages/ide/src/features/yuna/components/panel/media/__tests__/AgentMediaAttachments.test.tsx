@@ -18,9 +18,16 @@ function makeItem(overrides: Partial<MediaAttachmentItem> = {}): MediaAttachment
   };
 }
 
-/** 测试用翻译：仅覆盖不可读文案，其余原样回传键名 */
-const t: TFunction = (key, params) =>
-  key === 'agent.media.unreadable' ? `媒体不可读：${String(params?.name ?? '')}` : key;
+/** 测试用翻译：覆盖不可读文案与图片尺寸模板，其余原样回传键名 */
+const t: TFunction = (key, params) => {
+  if (key === 'agent.media.unreadable') {
+    return `媒体不可读：${String(params?.name ?? '')}`;
+  }
+  if (key === 'agent.read.imageSize') {
+    return `${String(params?.width ?? '')} × ${String(params?.height ?? '')}`;
+  }
+  return key;
+};
 
 describe('MediaAttachmentView', () => {
   it('图片可读时渲染缩略图', () => {
@@ -36,6 +43,32 @@ describe('MediaAttachmentView', () => {
     const img = container.querySelector<HTMLImageElement>('.ref-msg-media-thumb-img');
     expect(img?.getAttribute('src')).toBe('http://127.0.0.1:9/api/media?token=t');
     expect(container.querySelector('.ref-msg-media-thumb-label')?.textContent).toBe('cover.png');
+  });
+
+  it('图片有真实宽高时显示尺寸标签', () => {
+    const { container } = render(
+      <MediaAttachmentView
+        item={makeItem({ width: 640, height: 480 })}
+        loading={false}
+        src="http://127.0.0.1:9/api/media?token=t"
+        error={null}
+        t={t}
+      />,
+    );
+    expect(container.querySelector('.ref-msg-media-thumb-meta')?.textContent).toBe('640 × 480');
+  });
+
+  it('图片缺少宽高时不显示尺寸标签', () => {
+    const { container } = render(
+      <MediaAttachmentView
+        item={makeItem()}
+        loading={false}
+        src="http://127.0.0.1:9/api/media?token=t"
+        error={null}
+        t={t}
+      />,
+    );
+    expect(container.querySelector('.ref-msg-media-thumb-meta')).toBeNull();
   });
 
   it('图片不可读时显示降级文案', () => {

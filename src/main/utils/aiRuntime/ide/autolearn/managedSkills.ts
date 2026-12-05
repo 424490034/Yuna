@@ -17,6 +17,7 @@ import {
   renderManagedSkill,
   type ManagedSkillDraft,
 } from './autolearnCore';
+import { evaluateSkillPackageGate } from '../skills/skillScriptGateCore';
 
 /** 受管技能独立库相对目录（与手写技能目录物理隔离，自动管理永不触碰用户技能） */
 export const MANAGED_SKILLS_DIR = path.join('.yuna', 'managed-skills');
@@ -150,6 +151,11 @@ export async function writeManagedSkill(params: {
   await assertSkillDirSafe(skillDir, slug);
   const filePath = path.join(skillDir, 'SKILL.md');
   const content = renderManagedSkill({ ...params.draft, slug });
+  // info 自动学习只生成 SKILL.md，不安装任何脚本/命令/安装钩子；出现声明即按 unsupported 拒绝
+  const gate = evaluateSkillPackageGate({ files: [], skillMds: [content] });
+  if (gate.requiresApproval) {
+    throw new Error('受管技能不支持脚本、命令或安装钩子（unsupported）');
+  }
   let updated = false;
   let changed = true;
   if (await assertSkillFileSafe(filePath, slug)) {

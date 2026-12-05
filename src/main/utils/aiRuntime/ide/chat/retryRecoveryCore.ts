@@ -116,3 +116,154 @@ export function resetStreamStallBudget(budget: StreamStallBudget): StreamStallBu
 export function classifyStreamStallKind(hasCommittedText: boolean, hasToolCalls: boolean): StreamStallKind {
   return hasCommittedText || hasToolCalls ? 'text' : 'thinking';
 }
+
+/** 失败尾裁剪可识别的历史条目最小形状（宽松：仅要求 role，其余可选） */
+export interface RetryTurnEntry {
+  /** 条目角色（assistant / tool / toolResult / user / custom 等） */
+  role: string;
+  /** assistant 结束原因（error/aborted/stop 等） */
+  stopReason?: string;
+  /** assistant/tool 结果状态（failed/completed/error 等） */
+  status?: string;
+  /** 正文（用于断链保护与异步结果透传） */
+  content?: string;
+  /** assistant 一轮发起的工具调用（用于失败尾配对删除） */
+  toolCalls?: readonly { toolCallId: string; toolName?: string }[];
+  /** tool 结果对应的调用 id */
+  toolCallId?: string;
+}
+
+/** 失败尾裁剪结果 */
+export interface PruneTerminalFailureResult<T> {
+  /** 裁剪后的条目 */
+  entries: T[];
+  /** 是否发生裁剪 */
+  pruned: boolean;
+  /** 被删除失败尾携带的工具调用 id */
+  removedToolCallIds: readonly string[];
+}
+
+/** 终态失败结束原因集合 */
+const TERMINAL_FAILURE_REASONS: ReadonlySet<string> = new Set([
+  'error',
+  'aborted',
+  'abort',
+  'refused',
+  'timeout',
+]);
+
+/** 是否工具结果条目（兼容多种历史条目命名） */
+function isToolResultEntry(entry: RetryTurnEntry): boolean {
+  return entry.role === 'tool' || entry.role === 'toolResult' || entry.role === 'tool_result';
+}
+
+/** assistant 条目是否为终态失败（失败尾裁剪判定） */
+function isTerminalFailureAssistant(entry: RetryTurnEntry): boolean {
+  if (entry.role !== 'assistant') {
+    return false;
+  }
+  if (entry.status === 'failed') {
+    return true;
+  }
+  return entry.stopReason !== undefined && TERMINAL_FAILURE_REASONS.has(entry.stopReason);
+}
+
+/**
+ * 裁剪失败 assistant 尾及其后的合成 tool result（保持 tool_use/tool_result 配对不变量）。
+ * 仅当尾部由「失败 assistant + 对应工具结果」构成时裁剪；健康完成轮或尾部有其它条目时原样返回。
+ *
+ * @param entries 历史条目
+ */
+export function pruneTerminalFailure<T extends RetryTurnEntry>(
+  entries: readonly T[],
+): PruneTerminalFailureResult<T> {
+  let lastNonTool = entries.length - 1;
+  while (lastNonTool >= 0 && isToolResultEntry(entries[lastNonTool]!)) {
+    lastNonTool -= 1;
+  }
+  if (lastNonTool < 0) {
+    return { entries: entries.slice(), pruned: false, removedToolCallIds: [] };
+  }
+  const assistant = entries[lastNonTool]!;
+  if (!isTerminalFailureAssistant(assistant)) {
+    return { entries: entries.slice(), pruned: false, removedToolCallIds: [] };
+  }
+  const toolCallIds = (assistant.toolCalls ?? []).map((call) => call.toolCallId);
+  const callIdSet = new Set(toolCallIds);
+  // info 尾部若存在不属于该失败 assistant 的结果（异常历史），保守放弃裁剪
+  if (callIdSet.size > 0) {
+    for (let i = lastNonTool + 1; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (!isToolResultEntry(entry)) {
+        return { entries: entries.slice(), pruned: false, removedToolCallIds: [] };
+      }
+      if (entry.toolCallId && !callIdSet.has(entry.toolCallId)) {
+        return { entries: entries.slice(), pruned: false, removedToolCallIds: [] };
+      }
+    }
+  }
+  return {
+    entries: entries.slice(0, lastNonTool),
+    pruned: true,
+    removedToolCallIds: toolCallIds,
+  };
+}
+
+/** 重试计划输入 */
+export interface RetryPlanInput {
+  /** 是否允许重放最后一批工具调用（已开始批次必须 false） */
+  replayTools: boolean;
+}
+
+/** 重试计划（provider 上下文与重放调用集合分离） */
+export interface RetryPlan<T> {
+  /** 原始/裁剪后的条目 */
+  entries: T[];
+  /** 是否发生失败尾裁剪 */
+  pruned: boolean;
+  /** 是否允许重放工具 */
+  replayToolsAllowed: boolean;
+  /** 允许重放的工具调用 id */
+  replayToolCallIds: readonly string[];
+  /** 发往 provider 的上下文条目 */
+  requestContext: T[];
+}
+
+/**
+ * 构造重试计划：replayTools=true 返回最后失败轮的工具调用 id；
+ * replayTools=false 裁剪失败尾并清空重放集合（已开始批次禁止机械重放）。
+ *
+ * @param entries 历史条目
+ * @param input 重放选项
+ */
+export function buildRetryPlan<T extends RetryTurnEntry>(
+  entries: readonly T[],
+  input: RetryPlanInput,
+): RetryPlan<T> {
+  if (input.replayTools) {
+    let lastNonTool = entries.length - 1;
+    while (lastNonTool >= 0 && isToolResultEntry(entries[lastNonTool]!)) {
+      lastNonTool -= 1;
+    }
+    const assistant = lastNonTool >= 0 ? entries[lastNonTool]! : undefined;
+    const replayToolCallIds =
+      assistant && isTerminalFailureAssistant(assistant)
+        ? (assistant.toolCalls ?? []).map((call) => call.toolCallId)
+        : [];
+    return {
+      entries: entries.slice(),
+      pruned: false,
+      replayToolsAllowed: true,
+      replayToolCallIds,
+      requestContext: entries.slice(),
+    };
+  }
+  const pruned = pruneTerminalFailure(entries);
+  return {
+    entries: pruned.entries,
+    pruned: pruned.pruned,
+    replayToolsAllowed: false,
+    replayToolCallIds: [],
+    requestContext: pruned.entries,
+  };
+}

@@ -1,11 +1,13 @@
 import type { Diagnostic } from 'vscode-languageserver-protocol';
 import {
 	collectPullOutcomes,
+	compareDiagnostics,
 	diagnosticKey,
 	mergeDiagnosticSources,
 	mergePullOutcomes,
 	parsePullReport,
 	shouldRetryPull,
+	sortDiagnostics,
 } from './lspPullDiagnostics';
 
 /** 构造诊断 */
@@ -17,6 +19,36 @@ function diag(message: string, line = 0, source = 'ts'): Diagnostic {
 		code: 'E1',
 		range: { start: { line, character: 0 }, end: { line, character: 3 } },
 	};
+}
+
+/** 构造带完整排序维度的诊断 */
+function diagWith(input: {
+	message: string;
+	severity?: Diagnostic['severity'];
+	line?: number;
+	character?: number;
+	source?: string;
+	code?: Diagnostic['code'];
+}): Diagnostic {
+	const line = input.line ?? 0;
+	const character = input.character ?? 0;
+	const result: Diagnostic = {
+		message: input.message,
+		range: {
+			start: { line, character },
+			end: { line, character: character + 1 },
+		},
+	};
+	if (input.severity !== undefined) {
+		result.severity = input.severity;
+	}
+	if (input.source !== undefined) {
+		result.source = input.source;
+	}
+	if (input.code !== undefined) {
+		result.code = input.code;
+	}
+	return result;
 }
 
 describe('diagnosticKey', () => {
@@ -43,6 +75,43 @@ describe('mergeDiagnosticSources', () => {
 			{ serverId: 'lint', diagnostics: [diag('b'), diag('c')] },
 		]);
 		expect(merged.map((item) => item.message)).toEqual(['a', 'b', 'c']);
+	});
+
+	it('合并后按严重度排序，错误排在警告前', () => {
+		const merged = mergeDiagnosticSources([
+			{ serverId: 'ts', diagnostics: [diagWith({ message: 'warn', severity: 2 })] },
+			{ serverId: 'lint', diagnostics: [diagWith({ message: 'error', severity: 1 })] },
+		]);
+		expect(merged.map((item) => item.message)).toEqual(['error', 'warn']);
+	});
+});
+
+describe('sortDiagnostics', () => {
+	it('按严重度升序（错误优先），缺省级别排最后', () => {
+		const sorted = sortDiagnostics([
+			diagWith({ message: 'hint', severity: 4 }),
+			diagWith({ message: 'none' }),
+			diagWith({ message: 'error', severity: 1 }),
+			diagWith({ message: 'warning', severity: 2 }),
+		]);
+		expect(sorted.map((item) => item.message)).toEqual(['error', 'warning', 'hint', 'none']);
+	});
+
+	it('同严重度按范围、来源、代码稳定排序', () => {
+		const sorted = sortDiagnostics([
+			diagWith({ message: 'b', severity: 2, line: 2, source: 'eslint', code: 'B' }),
+			diagWith({ message: 'a', severity: 2, line: 1, source: 'ts', code: 'A' }),
+			diagWith({ message: 'c', severity: 2, line: 1, character: 5, source: 'eslint', code: 'C' }),
+			diagWith({ message: 'd', severity: 2, line: 1, character: 0, source: 'eslint', code: 'A' }),
+		]);
+		expect(sorted.map((item) => item.message)).toEqual(['d', 'a', 'c', 'b']);
+	});
+
+	it('排序键完全相同的诊断保持原始相对顺序', () => {
+		const first = diagWith({ message: 'a', severity: 1 });
+		const second = diagWith({ message: 'b', severity: 1 });
+		expect(compareDiagnostics(first, second)).toBe(0);
+		expect(sortDiagnostics([first, second]).map((item) => item.message)).toEqual(['a', 'b']);
 	});
 });
 

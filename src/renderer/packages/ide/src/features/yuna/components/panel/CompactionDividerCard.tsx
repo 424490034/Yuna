@@ -8,6 +8,7 @@ import styled from 'styled-components';
 import { useI18n } from '../../i18n/I18nContext';
 import {
 	compactionDividerMethodLabelKey,
+	formatCompactionTokenCount,
 	normalizeCompactionDividerMethod,
 	readCompactionDividerMeta,
 } from './compactionDividerView';
@@ -28,11 +29,6 @@ type Props = {
 	/** 跳回请求进行中（入口按钮禁用防重复触发） */
 	expanding?: boolean;
 };
-
-/** token 数千分位格式化（缺失回落 0，与徽标缺省口径一致） */
-function formatTokenCount(value: number | undefined): string {
-	return (value ?? 0).toLocaleString('en-US');
-}
 
 /** 窄面板断点（px）：行宽低于该值时徽标降级为短文案（全量徽标 ≈300px，加细线与入口后 ≈420px 起溢出） */
 const NARROW_BREAKPOINT_PX = 420;
@@ -165,57 +161,81 @@ export function CompactionDividerCard({
 			? ''
 			: tokensAfter === undefined
 				? t('agent.compactionDivider.amountBefore', {
-						before: formatTokenCount(tokensBefore),
+						before: formatCompactionTokenCount(tokensBefore),
 					})
 				: freedTokens !== undefined
 					? t('agent.compactionDivider.amountSavings', {
-							before: formatTokenCount(tokensBefore),
-							after: formatTokenCount(tokensAfter),
-							freed: formatTokenCount(freedTokens),
+							before: formatCompactionTokenCount(tokensBefore),
+							after: formatCompactionTokenCount(tokensAfter),
+							freed: formatCompactionTokenCount(freedTokens),
 						})
 					: t('agent.compactionDivider.amountRange', {
-							before: formatTokenCount(tokensBefore),
-							after: formatTokenCount(tokensAfter),
+							before: formatCompactionTokenCount(tokensBefore),
+							after: formatCompactionTokenCount(tokensAfter),
 						});
+	/** 保留原文条数文案（保留条数为 number 时展示，含 0） */
+	const keptText =
+		typeof divider.keptCount === 'number'
+			? t('agent.compactionDivider.keptCount', { count: divider.keptCount })
+			: '';
+	/** snapcompact 帧数文案（仅快照压缩且帧数为正时展示） */
+	const framesText =
+		method === 'snapcompact' &&
+		typeof divider.snapcompactFrames === 'number' &&
+		divider.snapcompactFrames > 0
+			? t('agent.compactionDivider.frames', { count: divider.snapcompactFrames })
+			: '';
+	/** 附属说明文案（保留条数 + 帧数；无内容时不渲染说明行） */
+	const metaText = [keptText, framesText].filter(Boolean).join(' · ');
 	/** 徽标全量文案（窄态移入 title 提示） */
 	const fullBadgeText = amountText ? `${methodLabel} · ${amountText}` : methodLabel;
 	/** 窄态判定：行宽实测值低于断点（未量测保持宽态全量文案） */
 	const isNarrow = rowWidth !== null && rowWidth < NARROW_BREAKPOINT_PX;
 
 	return (
-		<DividerRow ref={rowRef} data-role="compaction-divider" aria-label={t('agent.compactionDivider.ariaLabel')}>
-			<DividerBadge
-				data-role="compaction-divider-badge"
-				title={isNarrow ? fullBadgeText : undefined}
-			>
-				<BadgeText>
-					<span className="ref-compaction-divider-method" data-role="compaction-divider-method">
-						{methodLabel}
-					</span>
-					{!isNarrow && amountText ? (
-						<>
-							<span className="ref-compaction-divider-sep" aria-hidden>
-								{' · '}
-							</span>
-							<span className="ref-compaction-divider-amount" data-role="compaction-divider-amount">
-								{amountText}
-							</span>
-						</>
-					) : null}
-				</BadgeText>
-			</DividerBadge>
-			<DividerLine data-role="compaction-divider-line" aria-hidden />
-			{onExpand ? (
-				<ExpandLink
-					type="button"
-					data-role="compaction-divider-expand"
-					disabled={expanding}
-					aria-busy={expanding}
-					onClick={handleExpand}
+		<>
+			<DividerRow ref={rowRef} data-role="compaction-divider" aria-label={t('agent.compactionDivider.ariaLabel')}>
+				<DividerBadge
+					data-role="compaction-divider-badge"
+					title={isNarrow ? fullBadgeText : undefined}
 				>
-					{expanding ? t('agent.compactionDivider.resuming') : t('agent.compactionDivider.expand')}
-				</ExpandLink>
+					<BadgeText>
+						<span className="ref-compaction-divider-method" data-role="compaction-divider-method">
+							{methodLabel}
+						</span>
+						{!isNarrow && amountText ? (
+							<>
+								<span className="ref-compaction-divider-sep" aria-hidden>
+									{' · '}
+								</span>
+								<span className="ref-compaction-divider-amount" data-role="compaction-divider-amount">
+									{amountText}
+								</span>
+							</>
+						) : null}
+					</BadgeText>
+				</DividerBadge>
+				<DividerLine data-role="compaction-divider-line" aria-hidden />
+				{onExpand ? (
+					<ExpandLink
+						type="button"
+						data-role="compaction-divider-expand"
+						disabled={expanding}
+						aria-busy={expanding}
+						onClick={handleExpand}
+					>
+						{expanding ? t('agent.compactionDivider.resuming') : t('agent.compactionDivider.expand')}
+					</ExpandLink>
+				) : null}
+			</DividerRow>
+			{metaText ? (
+				<span
+					className="ref-compaction-divider-meta"
+					data-role="compaction-divider-meta"
+				>
+					{metaText}
+				</span>
 			) : null}
-		</DividerRow>
+		</>
 	);
 }

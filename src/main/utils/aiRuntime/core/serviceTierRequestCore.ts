@@ -25,6 +25,47 @@ export function serviceTierCostMultiplier(tier: ServiceTier | undefined): number
   }
 }
 
+/** 目录成本倍率来源（模型/目录声明覆盖 API 默认） */
+export interface ServiceTierCostSource {
+  /** 按档位覆盖的成本倍率 */
+  overrides?: Partial<Record<'flex' | 'priority' | 'ultrafast', number>>;
+}
+
+/** 读取合法档位覆盖倍率（仅 flex/priority/ultrafast 且非负有限值） */
+function readTierCostOverride(
+  tier: ServiceTier,
+  source: ServiceTierCostSource | undefined,
+): number | undefined {
+  if (!source?.overrides) {
+    return undefined;
+  }
+  if (tier !== 'flex' && tier !== 'priority' && tier !== 'ultrafast') {
+    return undefined;
+  }
+  const value = source.overrides[tier];
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return value;
+}
+
+/**
+ * 等级对应成本倍率（目录覆盖优先，缺省回退 API 默认倍率）
+ *
+ * @param tier 服务等级
+ * @param source 目录成本来源
+ * @returns 成本倍率
+ */
+export function serviceTierCostMultiplierWithSource(
+  tier: ServiceTier | undefined,
+  source?: ServiceTierCostSource,
+): number {
+  if (!tier) {
+    return 1;
+  }
+  return readTierCostOverride(tier, source) ?? serviceTierCostMultiplier(tier);
+}
+
 /** 等级对应优选请求计数（priority / ultrafast 各记一次） */
 export function countPremiumServiceTierRequests(tier: ServiceTier | undefined): number {
   return tier === 'priority' || tier === 'ultrafast' ? 1 : 0;
@@ -40,14 +81,23 @@ export interface ServiceTierCostHint {
   label: string;
 }
 
-/** 生成服务等级成本提示 */
-export function serviceTierCostHint(tier: ServiceTier | undefined): ServiceTierCostHint {
-  const multiplier = serviceTierCostMultiplier(tier);
+/**
+ * 生成服务等级成本提示
+ *
+ * @param tier 服务等级
+ * @param source 目录成本来源（覆盖优先）
+ * @returns 成本提示
+ */
+export function serviceTierCostHint(
+  tier: ServiceTier | undefined,
+  source?: ServiceTierCostSource,
+): ServiceTierCostHint {
+  const multiplier = serviceTierCostMultiplierWithSource(tier, source);
   const premiumRequests = countPremiumServiceTierRequests(tier);
   let label = '标准计费';
-  if (tier === 'flex') label = '成本约 0.5 倍，延迟可能升高';
-  else if (tier === 'priority') label = '成本约 2 倍，优先处理';
-  else if (tier === 'ultrafast') label = '成本约 6 倍，最低延迟';
+  if (tier === 'flex') label = `成本约 ${multiplier} 倍，延迟可能升高`;
+  else if (tier === 'priority') label = `成本约 ${multiplier} 倍，优先处理`;
+  else if (tier === 'ultrafast') label = `成本约 ${multiplier} 倍，最低延迟`;
   else if (tier === 'auto') label = '按供应商默认等级';
   return { multiplier, premiumRequests, label };
 }
@@ -78,6 +128,8 @@ export interface ServiceTierRequestInput {
   advertisedTiers?: readonly string[];
   /** 模型是否声明支持最低延迟档（缺省未知） */
   modelSupportsUltrafast?: boolean;
+  /** 目录声明的成本倍率覆盖（缺省按 API 默认） */
+  serviceTierCost?: ServiceTierCostSource['overrides'];
 }
 
 /** 构造省略字段的决策 */
@@ -128,7 +180,9 @@ export function resolveServiceTierForRequest(
   return {
     tier,
     degraded: false,
-    costMultiplier: serviceTierCostMultiplier(tier),
+    costMultiplier: serviceTierCostMultiplierWithSource(tier, {
+      overrides: input.serviceTierCost,
+    }),
     premiumRequests: countPremiumServiceTierRequests(tier),
   };
 }

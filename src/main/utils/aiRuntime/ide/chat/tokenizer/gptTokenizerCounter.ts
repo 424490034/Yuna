@@ -6,10 +6,19 @@
  */
 import { countTokens as countTokensCl100k } from 'gpt-tokenizer/encoding/cl100k_base';
 import { countTokens as countTokensO200k } from 'gpt-tokenizer/encoding/o200k_base';
+import { isNativeEnabled } from '../../../native/nativeFeatureFlags';
+import { countTokens as nativeCountTokens } from '../../../native/nativeTokenCore';
+import type { DiffEncodingName } from '../../../native/nativeTypes';
 import type { TokenCountContext, TokenCounterBackend } from './tokenizerTypes';
 
 /** 词表编码名 */
 export type GptEncodingName = 'o200k_base' | 'cl100k_base';
+
+/** 本地词表编码到原生编码的映射 */
+const NATIVE_ENCODING: Record<GptEncodingName, DiffEncodingName> = {
+  o200k_base: 'O200kBase',
+  cl100k_base: 'Cl100kBase',
+};
 
 /** 新代模型前缀（使用 o200k_base 词表） */
 const O200K_MODEL_PREFIXES = ['gpt-4o', 'gpt-4.1', 'gpt-5', 'o1', 'o3', 'o4'];
@@ -60,6 +69,18 @@ function resolveCounter(encoding: GptEncodingName): (text: string) => number {
 }
 
 /**
+ * 尝试原生计数；开关关闭或原生不可用返回 null
+ */
+function tryNativeCount(texts: readonly string[], encoding: GptEncodingName): number | null {
+  if (!isNativeEnabled('token')) return null;
+  try {
+    return nativeCountTokens([...texts], NATIVE_ENCODING[encoding]);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * OpenAI 族本地精确计数后端
  */
 export const gptTokenizerCounter: TokenCounterBackend = {
@@ -79,7 +100,10 @@ export const gptTokenizerCounter: TokenCounterBackend = {
    * 逐段计数求和
    */
   count(texts: readonly string[], context: TokenCountContext): number {
-    const counter = resolveCounter(resolveGptEncoding(context.modelId));
+    const encoding = resolveGptEncoding(context.modelId);
+    const nativeTotal = tryNativeCount(texts, encoding);
+    if (nativeTotal !== null) return nativeTotal;
+    const counter = resolveCounter(encoding);
     let total = 0;
     for (const text of texts) {
       total += counter(text);

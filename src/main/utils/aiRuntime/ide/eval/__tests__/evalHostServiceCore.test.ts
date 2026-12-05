@@ -50,6 +50,26 @@ describe('evalHostServiceCore', () => {
     });
   });
 
+  it('空闲超时中止运行并释放运行槽位', async () => {
+    // 启用且空闲阈值较短的设置
+    const settings = normalizeEvalSettings({
+      enabled: true,
+      language: 'js',
+      perCellTimeoutMs: 5000,
+      totalBudgetMs: 30000,
+      idleTimeoutMs: 200,
+    });
+    service = createEvalHostService({ settings, baseDir: workspace.root });
+
+    const blocked = await service.run({ code: 'await new Promise(() => {})' });
+
+    expect(blocked.status).toBe('timeout');
+    expect(blocked.stopReason).toBe('idle-timeout');
+    expect(blocked.error?.name).toBe('EvalIdleTimeoutError');
+    expect(service.status()).toMatchObject({ state: 'ready', idleTimeoutMs: 200 });
+    expect(requireHostOutput(await service.run({ code: '1 + 1' })).text).toBe('2');
+  });
+
   it('默认关闭时拒绝创建宿主服务', () => {
     // 默认关闭的设置
     const settings = normalizeEvalSettings();

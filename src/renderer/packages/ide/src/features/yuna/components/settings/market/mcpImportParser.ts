@@ -13,6 +13,7 @@
  *   - id 生成：slug(name)；enabled: true；autoStart 默认 true
  */
 
+import { parseJsonWithRepair } from '../../../../../../../../../shared/ide/jsonParse';
 import type { McpServerConfig } from '../../../types/mcpTypes';
 
 /** 解析结果：servers 为归一化列表；warnings 记录被丢弃的条目 */
@@ -167,9 +168,10 @@ function parseServerArray(items: unknown[], warnings: string[]): McpServerConfig
 export function parseMcpImportJson(text: string): McpImportParseResult {
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(text);
-	} catch {
-		throw new Error('invalid-json');
+		parsed = parseJsonWithRepair<unknown>(text);
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		throw new Error(`invalid-json: ${detail}`);
 	}
 	const warnings: string[] = [];
 	const root = parsed;

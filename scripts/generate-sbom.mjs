@@ -6,17 +6,20 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sbomGroups from './lib/sbomGroups.cjs';
+import sbomWorker from './lib/sbomWorker.cjs';
 
 // 仓库根目录
 const ROOT = process.cwd();
 // 输出目录
 const OUTPUT_DIR = join(ROOT, 'build', 'legal');
 // 许可证分组与 SPDX 构造逻辑
-const { groupInstalledPackages, buildPackages, buildLicenseReport } = sbomGroups;
+const { groupInstalledPackages, mergeLicenseGroups, buildPackages, buildLicenseReport } = sbomGroups;
+// info worker 依赖扫描
+const { collectInstalledPackages } = sbomWorker;
 
 /**
  * 读取项目版本号
@@ -172,10 +175,31 @@ function readLicenseGroups() {
   }
 }
 
+/**
+ * 读取 worker/native 依赖的许可证分组
+ * @returns {Record<string, Array<{name: string, versions?: string[], license?: string, homepage?: string}>>} 许可证分组
+ */
+function readWorkerLicenseGroups() {
+  // info worker 依赖安装目录
+  const workerModules = join(ROOT, 'build', 'ide-tool-poc', 'node_modules');
+  if (!existsSync(workerModules)) {
+    console.warn('[sbom] worker 依赖未安装，跳过 worker/native 条目');
+    return {};
+  }
+  const installed = collectInstalledPackages(workerModules);
+  if (installed.length === 0) {
+    console.warn('[sbom] worker 依赖扫描为空，跳过 worker/native 条目');
+    return {};
+  }
+  const groups = groupInstalledPackages(installed);
+  console.log(`[sbom] worker/native 依赖 ${installed.length} 条`);
+  return groups;
+}
+
 /** 生成 SBOM 与许可证清单 */
 function main() {
   const version = readVersion();
-  const groups = readLicenseGroups();
+  const groups = mergeLicenseGroups(readLicenseGroups(), readWorkerLicenseGroups());
   const packages = buildPackages(groups);
   const now = new Date().toISOString();
   const sbom = {

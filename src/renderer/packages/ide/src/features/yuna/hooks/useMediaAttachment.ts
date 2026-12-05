@@ -17,9 +17,11 @@ export function useMediaAttachmentItems(
 ): MediaAttachmentItem[] {
   const mediaPath = source?.mediaPath;
   const displayTargets = source?.displayTargets;
+  const width = source?.width;
+  const height = source?.height;
   return useMemo(
-    () => buildMediaAttachmentItems({ mediaPath, displayTargets }),
-    [mediaPath, displayTargets],
+    () => buildMediaAttachmentItems({ mediaPath, displayTargets, width, height }),
+    [mediaPath, displayTargets, width, height],
   );
 }
 

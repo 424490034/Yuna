@@ -24,7 +24,9 @@ import {
 import { parseSkillInvocation, renderSkillPromptMessage } from '../../prompt/skillRender';
 import { resolveSkillVisibilityFlags } from '../../prompt/skills';
 import { renderMemoryDeveloperBlock } from '../../memory/memoryDeveloperInjectCore';
+import { renderContextNotesInjectionBlock } from '../session/contextNotesInjectCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
+import { parseCommandArgs, substituteArgs } from './commandArgsCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
@@ -33,6 +35,7 @@ import {
   createFsAncestorReader,
   type AncestorContextResult,
   type AncestorPathOps,
+  type ExtraContextProvenance,
 } from './workspaceAncestorContextCore';
 import {
   computeWorkspaceFilesSignature,
@@ -257,6 +260,8 @@ export type AgentPrepCommand = {
   description?: string;
   /** 命令目录绝对路径（prompt 模式目录宏替换） */
   commandDir?: string;
+  /** 是否启用位置参数（$1/$2/$@/$@[n:m]）替换；缺省仅整串宏替换 */
+  positionalArgs?: boolean;
   /** 能力源（用于整源启停过滤；缺省视为始终注入） */
   source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
@@ -425,6 +430,8 @@ export type AgentMessagePrepResult = {
   addedModelMentions: ModelMention[];
   /** 记忆 developer 块（摘要+教训共享预算渲染；未提供记忆输入或零内容为 null） */
   memoryDeveloperBlock: string | null;
+  /** 当前上下文段笔记自动注入块（无笔记/空/已被既有前缀包含时 null） */
+  contextNotesBlock: string | null;
 };
 
 /** 任意 token 边界的用户斜杠命令扫描（内置会话命令仍只认开头） */
@@ -547,12 +554,30 @@ export function normalizeUserSkillsRaw(raw: unknown): AgentPrepSkill[] {
   return out;
 }
 
-/** 宏替换（$ARGUMENTS / {{args}} / {{input}} 统一填充） */
-export function renderCommandBody(body: string, args: string): string {
-  return body
-    .replace(/\$ARGUMENTS/g, args)
-    .replace(/\{\{args\}\}/gi, args)
-    .replace(/\{\{input\}\}/gi, args);
+/**
+ * 宏替换（$ARGUMENTS / {{args}} / {{input}} 统一填充）
+ *
+ * 未声明位置参数时只做整串替换，正文中的字面 `$1` 等保持原样；
+ * 声明位置参数时先按引号感知分词，再替换 $1/$2/$@/$@[n:m]，最后填充模板变量；
+ * 位置与切片替换统一按 Unicode 码点计算，emoji/CJK/组合字符不会被 UTF-16 下标截断。
+ * @param body 命令正文模板
+ * @param args 命令参数原文
+ * @param options positional=启用位置占位；strict=严格引号解析
+ * @returns 展开后的命令正文
+ */
+export function renderCommandBody(
+  body: string,
+  args: string,
+  options?: { positional?: boolean; strict?: boolean },
+): string {
+  let rendered = body;
+  if (options?.positional) {
+    const tokens = parseCommandArgs(args, { strict: options.strict });
+    rendered = substituteArgs(rendered, tokens);
+  } else {
+    rendered = rendered.replace(/\$ARGUMENTS/g, args);
+  }
+  return rendered.replace(/\{\{args\}\}/gi, args).replace(/\{\{input\}\}/gi, args);
 }
 
 /** side:true 文件命令解析结果 */
@@ -579,7 +604,9 @@ export function resolveSideCommandQuestion(
     return null;
   }
   const body = stripFrontmatter(hit.command.body);
-  let rendered = renderCommandBody(body, hit.rest);
+  let rendered = renderCommandBody(body, hit.rest, {
+    positional: hit.command.positionalArgs === true,
+  });
   if (hit.command.commandDir) {
     rendered = rendered.replace(
       /\$\{CLAUDE_SKILL_DIR\}/g,
@@ -867,6 +894,8 @@ export interface AgentAncestorContextInput {
   userDirs?: readonly string[];
   /** contextFiles.extra 额外文件名（additive） */
   extraNames?: readonly string[];
+  /** 额外文件名的设置来源层（project/path 启用用户目录门禁；缺省保持旧行为） */
+  extraProvenance?: ExtraContextProvenance;
   /** 禁用来源 provider 列表 */
   disabledProviders?: readonly string[];
   /** 禁用文件 basename 列表 */
@@ -903,6 +932,7 @@ function buildAncestorContextRules(args: {
     home: options.home ?? os.homedir(),
     userDirs: options.userDirs ?? defaultUserContextDirs(),
     extraNames: options.extraNames,
+    extraProvenance: options.extraProvenance,
     disabledProviders: options.disabledProviders,
     disabledNames: options.disabledNames,
     readFile: options.readFile ?? defaultAncestorReader,
@@ -958,6 +988,13 @@ export function prepareAgentUserTurn(args: {
     learned?: string;
     /** 注入共享 token 预算（缺省取注入面默认预算） */
     tokenLimit?: number;
+  };
+  /** 当前上下文段笔记自动注入输入（缺省不注入，输出零变化） */
+  contextNotes?: {
+    /** 当前段笔记正文（空/空白视为无笔记） */
+    text?: string;
+    /** 注入正文 UTF-8 字节上限（缺省 8 KiB） */
+    maxBytes?: number;
   };
   /** 模型提及消费（缺省不解析提及，输出零变化） */
   modelMentions?: {
@@ -1109,6 +1146,7 @@ export function prepareAgentUserTurn(args: {
         let rendered = renderCommandBody(
           body,
           slashHit.rest.length > 0 ? slashHit.rest : '(none)',
+          { positional: slashHit.command.positionalArgs === true },
         );
         if (slashHit.command.commandDir) {
           rendered = rendered.replace(
@@ -1128,7 +1166,9 @@ export function prepareAgentUserTurn(args: {
             : `Execute the /${slashHit.command.slash} workflow.`;
       } else {
         // info template 模式：宏展开整段替换用户文本（$ARGUMENTS/{{args}}/{{input}} 填充）
-        userText = renderCommandBody(body, slashHit.rest);
+        userText = renderCommandBody(body, slashHit.rest, {
+          positional: slashHit.command.positionalArgs === true,
+        });
         slashSystemBlock = null;
       }
       // info 命令目录纳入本轮可读资源根
@@ -1252,6 +1292,25 @@ export function prepareAgentUserTurn(args: {
     );
   }
 
+  // info 9. 当前上下文段笔记自动注入块：仅非空且未被既有前缀包含时渲染；
+  // info 与稳定段同源去重（规则/技能索引/记忆块），避免同一正文重复占前缀
+  const contextNotesBlock = args.contextNotes
+    ? renderContextNotesInjectionBlock({
+        text: args.contextNotes.text,
+        existingPrefixSources: [
+          rulesSystemBlock,
+          rulesIndexBlock,
+          skillsIndexRender.block,
+          memoryDeveloperBlock,
+          ...configuredRuleBlocks,
+          ...diskGlobRuleBlocks,
+        ],
+        ...(args.contextNotes.maxBytes !== undefined
+          ? { maxBytes: args.contextNotes.maxBytes }
+          : {}),
+      })
+    : null;
+
   return {
     skillSystemBlock,
     skillPromptMessage,
@@ -1277,6 +1336,7 @@ export function prepareAgentUserTurn(args: {
     modelMentions: mentionPass.mentions,
     addedModelMentions: mentionPass.addedMentions,
     memoryDeveloperBlock,
+    contextNotesBlock,
   };
 }
 

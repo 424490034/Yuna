@@ -5,6 +5,7 @@ import {
   type DefaultLogFields,
   type SimpleGit,
 } from 'simple-git';
+import { joinCommitPath } from './commitCodePointCore';
 
 /**
  * 检查系统中是否安装了 Git.
@@ -199,7 +200,7 @@ export async function getFilesAndFoldersWithCommitMessages(
     const filesAndFoldersWithCommits: FileOrFolderInfo[] = await Promise.all(
       filesAndFolders.map(async (name: string) => {
         const log = await git.log<DefaultLogFields>({
-          file: folderPath ? `${folderPath}/${name}` : name,
+          file: joinCommitPath([folderPath, name]),
           maxCount: 1,
         });
         const latestCommitMessage: string | null = log.latest?.message ?? null;

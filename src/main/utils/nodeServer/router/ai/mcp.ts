@@ -24,9 +24,15 @@ import {
   mcpBuiltinListSettingsHandler,
   mcpBuiltinUpdateSettingHandler,
   mcpBuiltinSetEnabledHandler,
+  mcpGetBuiltinSettingsHandler,
+  mcpSetBuiltinSettingsHandler,
   mcpReorderServersHandler,
   mcpReauthorizeHandler,
   mcpUnauthorizeHandler,
+  mcpMountHandler,
+  mcpUnmountHandler,
+  mcpMountListHandler,
+  mcpDescribeHandler,
 } from '../../server/ai/mcp';
 
 export default {
@@ -53,7 +59,13 @@ export default {
   [NodeIPCServerUrl.McpBuiltinListSettings]: mcpBuiltinListSettingsHandler,
   [NodeIPCServerUrl.McpBuiltinUpdateSetting]: mcpBuiltinUpdateSettingHandler,
   [NodeIPCServerUrl.McpBuiltinSetEnabled]: mcpBuiltinSetEnabledHandler,
+  [NodeIPCServerUrl.McpGetBuiltinSettings]: mcpGetBuiltinSettingsHandler,
+  [NodeIPCServerUrl.McpSetBuiltinSettings]: mcpSetBuiltinSettingsHandler,
   [NodeIPCServerUrl.McpReorderServers]: mcpReorderServersHandler,
   [NodeIPCServerUrl.McpReauthorize]: mcpReauthorizeHandler,
   [NodeIPCServerUrl.McpUnauthorize]: mcpUnauthorizeHandler,
+  [NodeIPCServerUrl.McpMount]: mcpMountHandler,
+  [NodeIPCServerUrl.McpUnmount]: mcpUnmountHandler,
+  [NodeIPCServerUrl.McpMountList]: mcpMountListHandler,
+  [NodeIPCServerUrl.McpDescribe]: mcpDescribeHandler,
 };

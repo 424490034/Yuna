@@ -4,8 +4,19 @@
  * 口径：
  * - 每行一条模型调用记录，按模型/调用携带用量与耗时；
  * - 空行忽略；损坏行解析返回 null，由读取侧累计跳过数量；
- * - 记录缺 at 视为损坏；缺 modelId 归入 unknown，避免丢失计费。
+ * - 记录缺 at 视为损坏；缺 modelId 归入 unknown，避免丢失计费；
+ * - aiuNano 缺省表示未知（NULL≠0），显式 0 是有效值；工具审批记录按主键去重合并；
+ * - entryKind=approval 的审计记录只承载审批片段，聚合时不参与用量合计。
  */
+
+import {
+  normalizeToolApprovalRecords,
+  type ToolApprovalRecord,
+} from './toolApprovalMergeCore';
+import { normalizeAgentTypeValue, type AgentType } from './usageEventClassCore';
+
+/** 账本记录类别：用量调用 / 审批审计（审批记录不计入用量合计） */
+export type UsageJournalEntryKind = 'usage' | 'approval';
 
 /** 账本记录（一次模型调用；字段缺失表示未知） */
 export interface UsageJournalRecord {
@@ -13,6 +24,8 @@ export interface UsageJournalRecord {
   at: number;
   /** 模型 id（缺失归入 unknown） */
   modelId: string;
+  /** 记录类别（缺省 usage；approval 仅供审批审计合并且不参与用量合计） */
+  entryKind?: UsageJournalEntryKind;
   /** 运行时 provider key */
   providerId?: string;
   /** 模型 api 名（判定类模型识别用） */
@@ -45,6 +58,14 @@ export interface UsageJournalRecord {
   failed?: boolean;
   /** 失败错误消息 */
   errorMessage?: string;
+  /** AI credits 纳额度（缺失=未知，显式 0 有效） */
+  aiuNano?: number;
+  /** 代理来源维度（main/subagent/advisor/unknown；旧记录缺省） */
+  agentType?: AgentType;
+  /** 原始代理来源文本（仅归一为 unknown 且原始值非空时保留，用于诊断） */
+  agentTypeRaw?: string;
+  /** 工具审批记录（同一记录携带的增量片段） */
+  toolApprovals?: readonly ToolApprovalRecord[];
 }
 
 /** 解析结果 */
@@ -95,6 +116,11 @@ export function normalizeUsageJournalRecord(value: unknown): UsageJournalRecord 
     at: raw.at,
     modelId: readText(raw.modelId) ?? 'unknown',
   };
+  // info 审批审计记录显式标记；缺省/非法按普通用量记录处理
+  const entryKind = raw.entryKind;
+  if (entryKind === 'approval' || entryKind === 'usage') {
+    record.entryKind = entryKind;
+  }
   const providerId = readText(raw.providerId);
   if (providerId) record.providerId = providerId;
   const api = readText(raw.api);
@@ -127,6 +153,22 @@ export function normalizeUsageJournalRecord(value: unknown): UsageJournalRecord 
   if (failed !== undefined) record.failed = failed;
   const errorMessage = readText(raw.errorMessage);
   if (errorMessage) record.errorMessage = errorMessage;
+  // info aiuNano 显式 0 为有效值，缺省/非法不产生键
+  const aiuNano = readNonNegative(raw.aiuNano);
+  if (aiuNano !== undefined) record.aiuNano = aiuNano;
+  // info 代理来源仅接受已定义类型；未知/空归一为 unknown，非空原始文本保留用于诊断
+  if (raw.agentType !== undefined) {
+    const normalizedAgentType = normalizeAgentTypeValue(raw.agentType);
+    record.agentType = normalizedAgentType.agentType;
+    // info 归一为 unknown 时保留原始文本；兼容已序列化的 agentTypeRaw 字段
+    const rawAgentType = normalizedAgentType.raw ?? readText(raw.agentTypeRaw);
+    if (normalizedAgentType.agentType === 'unknown' && rawAgentType) {
+      record.agentTypeRaw = rawAgentType;
+    }
+  }
+  // info 审批片段按主键去重合并，空数组不产生键
+  const toolApprovals = normalizeToolApprovalRecords(raw.toolApprovals);
+  if (toolApprovals.length > 0) record.toolApprovals = toolApprovals;
   return record;
 }
 

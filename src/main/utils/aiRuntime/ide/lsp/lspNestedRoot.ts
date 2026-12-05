@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import { canonicalLspPath } from './lspPathUtils';
 
 /** 扫描时跳过的目录 */
 const SKIPPED_DIRS: ReadonlySet<string> = new Set([
@@ -148,20 +149,16 @@ export function absolutePathOf(filePath: string): string | null {
 	return path.isAbsolute(filePath) ? path.normalize(filePath) : null;
 }
 
-/** 判断文件是否位于根目录内；无法判定（相对路径）时不阻断 */
+/** 判断文件是否位于根目录内；无法判定（相对路径）时不阻断。使用 realpath 归一以支持符号链接/嵌套 worktree */
 export function isPathWithinRoot(filePath: string, root: string): boolean {
 	const absolute = absolutePathOf(filePath);
 	if (!absolute) {
 		return true;
 	}
-	let target = path.resolve(absolute);
-	let base = path.resolve(root);
-	if (process.platform === 'win32') {
-		target = target.toLowerCase();
-		base = base.toLowerCase();
-	}
-	const relative = path.relative(base, target);
-	return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+	const target = canonicalLspPath(absolute);
+	const base = canonicalLspPath(root);
+	const relative = path.posix.relative(base, target);
+	return relative === '' || (!relative.startsWith('..') && !path.posix.isAbsolute(relative));
 }
 
 /** 展开嵌套服务器：工作区根无标记时按子项目生成独立配置 */

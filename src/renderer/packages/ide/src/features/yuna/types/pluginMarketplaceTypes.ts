@@ -1,6 +1,6 @@
 export type PluginInstallScope = 'user' | 'project';
 
-export type PluginMarketplaceSourceKind = 'github' | 'git' | 'url' | 'directory' | 'file';
+export type PluginMarketplaceSourceKind = 'github' | 'git' | 'url' | 'directory' | 'file' | 'unknown';
 
 export type PluginSourceKind =
 	| 'relative'
@@ -10,6 +10,8 @@ export type PluginSourceKind =
 	| 'url'
 	| 'npm'
 	| 'pip'
+	| 'file'
+	| 'directory'
 	| 'unknown';
 
 export type InstalledPluginView = {
@@ -56,6 +58,20 @@ export type MarketplaceView = {
 	error: string | null;
 };
 
+/** 插件目录大小写冲突（Windows 大小写不敏感文件系统） */
+export type PluginDirCaseConflictView = {
+	/** 归一化比较键 */
+	key: string;
+	/** 冲突双方原始目录名 */
+	names: string[];
+	/** 解决建议 i18n key */
+	suggestionKey: string;
+	/** 冲突所在插件根 */
+	root: string;
+	/** 安装域 */
+	scope: PluginInstallScope;
+};
+
 export type PluginPanelState = {
 	userPluginsRoot: string;
 	defaultUserPluginsRoot: string;
@@ -63,4 +79,6 @@ export type PluginPanelState = {
 	projectPluginsRoot: string | null;
 	installed: InstalledPluginView[];
 	marketplaces: MarketplaceView[];
+	/** 目录大小写冲突（无冲突为空数组） */
+	caseConflicts: PluginDirCaseConflictView[];
 };

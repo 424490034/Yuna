@@ -9,7 +9,7 @@ import { useI18n } from '../../../i18n';
 import { useScmViewPrefs } from '../../../hooks/useScmViewPrefs';
 import { notifyScmError } from '../../../hooks/useScmErrorToast';
 import { useCommitMessageHistory } from '../../../hooks/useCommitMessageHistory';
-import { useCommitInputDiagnostics, type CommitDiagnosticsResult } from '../../../hooks/useCommitInputDiagnostics';
+import { useCommitInputDiagnostics, type BackendCommitValidation, type CommitDiagnosticsResult } from '../../../hooks/useCommitInputDiagnostics';
 import type { ScmCommitOptions } from '../../../hooks/useScmWriteActions';
 import type { ScmCommitAction } from '../../../hooks/useScmCommitAction';
 import { mapScmCommitValidation } from './scmGroupActions';
@@ -88,6 +88,13 @@ export interface ScmCommitComposer {
 	historyNext(): void;
 }
 
+/** 从后端响应中收窄字符串数组字段 */
+function toStringList(value: unknown[] | undefined): string[] {
+	return Array.isArray(value)
+		? value.filter((item): item is string => typeof item === 'string')
+		: [];
+}
+
 /** 提交 composer hook */
 export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommitComposer {
 	const { shell, rootKey, changeCount, stagedCount, commit, canAmendProbe, runAfter } = params;
@@ -103,14 +110,21 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 	} = useScmViewPrefs();
 	// 提交信息草稿
 	const [draft, setDraft] = useState('');
+	// 后端校验摘要（AI 生成后回填，用户编辑草稿时清除）
+	const [backendValidation, setBackendValidation] = useState<BackendCommitValidation | undefined>();
 	// 待确认的智能提交动作（null = 无提示）
 	const [smartPromptAction, setSmartPromptAction] = useState<ScmCommitAction | null>(null);
 	// 智能提交提示执行中
 	const [smartPromptBusy, setSmartPromptBusy] = useState(false);
 	// 提交信息历史（↑/↓ 切换最近提交消息）
 	const { browse, reset } = useCommitMessageHistory(shell, rootKey);
-	// 提交诊断（超长行阻断，大仓库警告仅提示）
-	const diagnostics = useCommitInputDiagnostics(draft, changeCount, t);
+	// 提交诊断（超长行阻断，大仓库警告与后端校验摘要合并展示）
+	const diagnostics = useCommitInputDiagnostics(draft, changeCount, t, backendValidation);
+	// 更新草稿并清除上一轮生成的校验摘要
+	const updateDraft = useCallback((value: string) => {
+		setDraft(value);
+		setBackendValidation(undefined);
+	}, []);
 	// 是否允许修补上次提交
 	const [canAmend, setCanAmend] = useState(false);
 	// AI 生成请求态
@@ -153,9 +167,15 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 				ok?: boolean;
 				message?: string;
 				error?: string;
+				validation?: { errors?: unknown[]; warnings?: unknown[] };
 			};
 			if (r?.ok && typeof r.message === 'string' && r.message.trim()) {
 				setDraft(r.message.trim());
+				const errors = toStringList(r.validation?.errors);
+				const warnings = toStringList(r.validation?.warnings);
+				setBackendValidation(
+					errors.length > 0 || warnings.length > 0 ? { errors, warnings } : undefined,
+				);
 			} else if (r?.error === 'no-model-config') {
 				notifyScmError({
 					error: 'commit-model-not-configured',
@@ -204,6 +224,7 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			const ok = await commit(message, effectiveOptions);
 			if (ok) {
 				setDraft('');
+				setBackendValidation(undefined);
 				reset();
 			}
 			return ok;
@@ -340,19 +361,19 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 	const historyPrevious = useCallback(() => {
 		void browse(1, draft).then((message) => {
 			if (message !== null) {
-				setDraft(message);
+				updateDraft(message);
 			}
 		});
-	}, [browse, draft]);
+	}, [browse, draft, updateDraft]);
 
 	/** 浏览下一条历史提交信息 */
 	const historyNext = useCallback(() => {
 		void browse(-1, draft).then((message) => {
 			if (message !== null) {
-				setDraft(message);
+				updateDraft(message);
 			}
 		});
-	}, [browse, draft]);
+	}, [browse, draft, updateDraft]);
 
 	// 输入框校验提示（首个 error 优先）
 	const validation = useMemo(() => mapScmCommitValidation(diagnostics), [diagnostics]);
@@ -360,7 +381,7 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 	return useMemo(
 		() => ({
 			draft,
-			setDraft,
+			setDraft: updateDraft,
 			diagnostics,
 			validation,
 			canAmend,
@@ -378,6 +399,7 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 		}),
 		[
 			draft,
+			updateDraft,
 			diagnostics,
 			validation,
 			canAmend,

@@ -53,6 +53,24 @@ describe('resolveBuiltinSlashCommand', () => {
     expect(resolveBuiltinSlashCommand('/loop stop')).toEqual({ name: 'loop', args: ['stop'] });
     expect(resolveBuiltinSlashCommand('/loop停止')).toBeNull();
   });
+
+  it('冒号命名空间等同空白分隔', () => {
+    expect(resolveBuiltinSlashCommand('/compact:soft')).toEqual({
+      name: 'compact',
+      args: ['soft'],
+    });
+    expect(resolveBuiltinSlashCommand('/review:认证模块')).toEqual({
+      name: 'review',
+      args: ['认证模块'],
+    });
+  });
+
+  it('声明不接受参数的命令带参返回拒绝信息', () => {
+    const rejected = resolveBuiltinSlashCommand('/context now');
+    expect(rejected?.name).toBe('context');
+    expect(rejected?.rejection?.code).toBe('args-not-allowed');
+    expect(resolveBuiltinSlashCommand('/context')?.rejection).toBeUndefined();
+  });
 });
 
 describe('listBuiltinSlashCommands', () => {
