@@ -1531,6 +1531,11 @@ export const messagesZhCN: Record<string, string> = {
   'agent.rewind.undoFailed': '撤销回退失败：{{reason}}',
   'agent.rewind.failed': '回退失败：{{reason}}',
   'agent.fork.failed': '分叉失败：{{reason}}',
+  // 状态提示语气标签
+  'statusToast.tone.info': '信息',
+  'statusToast.tone.success': '成功',
+  'statusToast.tone.warning': '警告',
+  'statusToast.tone.error': '错误',
   'app.errorPrefix': '错误：{{message}}',
   'app.readFileFailed': '// 读取失败：{{detail}}',
 
