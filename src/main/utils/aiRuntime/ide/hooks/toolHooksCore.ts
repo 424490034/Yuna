@@ -7,7 +7,11 @@
  * - 前置钩子可拒绝或改写入参，后置钩子只追加标注；钩子异常不阻断工具。
  */
 
-import { runHooks, type HookDefinition } from '../../core/hookContractCore';
+import {
+  mergeToolResultPatches,
+  runHooks,
+  type HookDefinition,
+} from '../../core/hookContractCore';
 import { selectHooksForTool, type HookConfigEntry, type HooksConfig } from './hooksConfigCore';
 import type { HookExecutor } from './hooksRunCore';
 import { buildHookDefinitions } from './hooksService';
@@ -102,8 +106,7 @@ function isToolErrorResult(result: unknown): boolean {
 /**
  * 应用后置钩子的内容替换：保留原始结果其余字段引用，仅覆盖替换字段。
  *
- * 字符串/原始值结果直接以替换内容为准；对象结果与对象替换合并，
- * 非对象替换写入 content 字段，避免 details/isError 等元数据被整体丢弃。
+ * 单补丁语义由共享合并内核统一处理，保留旧入口兼容调用方。
  *
  * @param result 原始工具结果
  * @param replacement 后置钩子替换内容；undefined 表示不替换
@@ -113,13 +116,7 @@ export function applyPostHookContent(result: unknown, replacement: unknown): unk
   if (replacement === undefined) {
     return result;
   }
-  if (result && typeof result === 'object' && !Array.isArray(result)) {
-    if (replacement && typeof replacement === 'object' && !Array.isArray(replacement)) {
-      return { ...result, ...(replacement as Record<string, unknown>) };
-    }
-    return { ...result, content: replacement };
-  }
-  return replacement;
+  return mergeToolResultPatches(result, { content: replacement });
 }
 
 /**
@@ -245,8 +242,15 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         if (!isToolErrorResult(outcome)) {
           enqueueHookAdditionalContext(contextScopeKey, pre.additionalContext);
         }
-        // info 后置钩子显式替换结果时保留原始结果其余字段引用
-        const finalResult = applyPostHookContent(outcome, post.content);
+        // info 后置钩子按 content/details 字段合并；isError 失败态粘滞，不得被改回成功
+        const postPatches = post.outcomes
+          .filter((entry) => entry.status === 'override')
+          .map((entry) => ({
+            content: entry.result?.content,
+            details: entry.result?.details,
+            isError: entry.result?.isError,
+          }));
+        const finalResult = mergeToolResultPatches(outcome, postPatches);
         return appendHookNotes(finalResult, post.notes);
       },
     };

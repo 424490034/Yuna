@@ -131,6 +131,12 @@ function normalizeHookResult(raw: Record<string, unknown>): HookResult {
   if (raw.content !== undefined) {
     result.content = raw.content;
   }
+  if (raw.details !== undefined) {
+    result.details = raw.details;
+  }
+  if (typeof raw.isError === 'boolean') {
+    result.isError = raw.isError;
+  }
   if (typeof raw.additionalContext === 'string' && raw.additionalContext.trim()) {
     result.additionalContext = raw.additionalContext.trim().slice(0, HOOK_REASON_MAX_LENGTH);
   }

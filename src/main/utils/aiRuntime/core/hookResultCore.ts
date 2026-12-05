@@ -43,6 +43,10 @@ export interface HookResult {
   mutatedInput?: unknown;
   /** 替换后的工具结果（后置钩子） */
   content?: unknown;
+  /** 替换后的工具结果详情（后置钩子，按对象浅合并） */
+  details?: unknown;
+  /** 工具结果是否失败；后置钩子只能维持/标记失败，不得把失败改回成功 */
+  isError?: boolean;
   /** 注入给下一轮模型的附加上下文 */
   additionalContext?: string;
   /** 只读标注 */
@@ -151,7 +155,9 @@ export function classifyHookResult(result: HookResult): HookVerdict {
   if (
     result.input !== undefined ||
     result.mutatedInput !== undefined ||
-    result.content !== undefined
+    result.content !== undefined ||
+    result.details !== undefined ||
+    result.isError !== undefined
   ) {
     return 'override';
   }

@@ -39,6 +39,14 @@ export {
   type HookVerdict,
 } from './hookResultCore';
 
+export {
+  dropMalformedContextMessages,
+  mergeToolResultPatches,
+  type HookContextMessage,
+  type HookContextWarn,
+  type ToolResultPatch,
+} from './hookSharedEventCore';
+
 /**
  * 执行指定类型的钩子
  *
