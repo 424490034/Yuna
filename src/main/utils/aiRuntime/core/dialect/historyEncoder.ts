@@ -92,6 +92,13 @@ export function encodeHistoryToolResults(
       )
       .join('\n');
   }
+  if (profile.shape === 'gemini-code') {
+    // info tool_outputs 围栏回放；正文中的围栏序列用零宽字符打断，避免提前闭合
+    const fenceSafe = (text: string): string => text.split('```').join('`\u200b``');
+    return results
+      .map((result) => `\`\`\`tool_outputs\n${fenceSafe(result.text)}\n\`\`\``)
+      .join('\n');
+  }
   const responses = results
     .map((result) => `<tool_response>\n${result.text}\n</tool_response>`)
     .join('\n');

@@ -15,6 +15,7 @@ import {
   type DialectToolCall,
 } from './types';
 import { createDeepSeekToolCallDecoder } from './deepseekDecoder';
+import { createGeminiToolCallDecoder, parseGeminiToolCalls } from './geminiDecoder';
 import {
   parseDeepSeekCallBody,
   parseGlmCallBody,
@@ -58,12 +59,15 @@ const HOLD_PREFIXES: readonly string[] = Array.from(
     '<antml:function_calls',
     '</antml:function_calls>',
     // info 登记方言的全部结构标记（声明驱动，新增方言自动纳入半帧保留）
-    ...Object.values(DIALECT_PROFILES).flatMap((profile) => [
-      profile.callOpen,
-      profile.callClose,
-      ...(profile.argSeparator ? [profile.argSeparator] : []),
-      ...(profile.wrappers ?? []).flat(),
-    ]),
+    // info gemini 的 ``` 围栏前缀过于通用，由专用解码器自行持有半帧，不并入全局保留集
+    ...Object.values(DIALECT_PROFILES)
+      .filter((profile) => profile.id !== 'gemini')
+      .flatMap((profile) => [
+        profile.callOpen,
+        profile.callClose,
+        ...(profile.argSeparator ? [profile.argSeparator] : []),
+        ...(profile.wrappers ?? []).flat(),
+      ]),
   ]),
 );
 
@@ -240,6 +244,10 @@ export function parseToolCalls(text: string, dialectId: DialectId = 'yuan'): Dia
       segments: [...pushed.segments, ...flushed.segments],
     };
   }
+  if (dialectId === 'gemini') {
+    // info Pythonic tool_code 围栏由专用解码器承载（可多调用/列表形态）
+    return parseGeminiToolCalls(text);
+  }
   const profile = getDialectProfile(dialectId);
   const calls: DialectToolCall[] = [];
   const segments: DialectSegment[] = [];
@@ -319,6 +327,9 @@ export function createIncrementalToolCallDecoder(
 ): IncrementalToolCallDecoder {
   if (dialectId === 'deepseek') {
     return createDeepSeekToolCallDecoder();
+  }
+  if (dialectId === 'gemini') {
+    return createGeminiToolCallDecoder();
   }
   const profile = getDialectProfile(dialectId);
   let buffer = '';

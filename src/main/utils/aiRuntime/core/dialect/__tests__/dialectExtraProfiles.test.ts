@@ -115,3 +115,86 @@ describe('Harmony · 解析/编码/历史', () => {
     expect(repaired.text).toContain('后文');
   });
 });
+
+describe('Gemini · Pythonic tool_code', () => {
+  const block = '```tool_code\ndefault_api.echo(text="hi", count=2)\n```';
+
+  it('探测命中 gemini', () => {
+    expect(resolveDialectIdForModel('google', 'gemini-2.5-pro')).toBe('gemini');
+    expect(resolveDialectIdForModel('', 'gemini-2.0-flash')).toBe('gemini');
+  });
+
+  it('单调用与 Python 字面量解析', () => {
+    const result = parseToolCalls(block, 'gemini');
+    expect(result.calls).toEqual([{ name: 'echo', args: { text: 'hi', count: 2 }, valid: true }]);
+    expect(result.text.trim()).toBe('');
+    const rich = parseToolCalls(
+      '```tool_code\ndefault_api.f(items=[1, True, None], opts={"k": "v"})\n```',
+      'gemini',
+    );
+    expect(rich.calls[0]).toEqual({
+      name: 'f',
+      args: { items: [1, true, null], opts: { k: 'v' } },
+      valid: true,
+    });
+  });
+
+  it('列表形态的并行调用一并解析', () => {
+    const result = parseToolCalls(
+      '```tool_code\n[default_api.a(x="1"), default_api.b(y=True)]\n```',
+      'gemini',
+    );
+    expect(result.calls.map((call) => call.name)).toEqual(['a', 'b']);
+    expect(result.calls[1]?.args).toEqual({ y: true });
+  });
+
+  it('thinking 与 tool_outputs 块不进入可见文本', () => {
+    const result = parseToolCalls(
+      '```thinking\nsecret reasoning\n```\n```tool_code\ndefault_api.echo()\n```\n```tool_outputs\nshould drop\n```',
+      'gemini',
+    );
+    expect(result.calls[0]).toMatchObject({ name: 'echo' });
+    expect(result.text).not.toContain('secret reasoning');
+    expect(result.text).not.toContain('should drop');
+  });
+
+  it('编码可回解（Python 字面量）', () => {
+    const encoded = encodeToolCall(
+      { name: 'echo', args: { text: 'hi', ok: true, list: [1, 'a'] }, valid: true },
+      'gemini',
+    );
+    expect(encoded).toContain('```tool_code');
+    expect(encoded).toContain('default_api.echo(');
+    const decoded = parseToolCalls(encoded, 'gemini');
+    expect(decoded.calls[0]).toMatchObject({ name: 'echo', args: { text: 'hi', ok: true } });
+  });
+
+  it('历史结果走 tool_outputs 围栏', () => {
+    const results = encodeHistoryToolResults([{ name: 'echo', text: 'ok', index: 0 }], 'gemini');
+    expect(results.startsWith('```tool_outputs')).toBe(true);
+    expect(results).toContain('ok');
+  });
+
+  it('tool_code 泄漏整段修复', () => {
+    const repaired = repairLeaks(`前文\n${block}\n后文`);
+    expect(repaired.repaired).toBe(true);
+    expect(repaired.text).not.toContain('default_api.echo');
+    expect(repaired.text).toContain('前文');
+    expect(repaired.text).toContain('后文');
+  });
+
+  it('增量解码：半帧保留后补齐产出调用', () => {
+    const decoder = createIncrementalToolCallDecoder('gemini');
+    const first = decoder.push('```tool_code\ndefault_api.echo(te');
+    expect(first.calls).toHaveLength(0);
+    expect(first.incomplete).toBe(true);
+    const second = decoder.push('xt="hi")\n```');
+    expect(second.calls[0]).toMatchObject({ name: 'echo', args: { text: 'hi' } });
+  });
+
+  it('系统段示例包含 default_api 调用', () => {
+    const section = buildDialectSystemSection([{ name: 'echo' }], 'gemini');
+    expect(section).toContain('default_api.工具名');
+    expect(section).toContain('```tool_code');
+  });
+});

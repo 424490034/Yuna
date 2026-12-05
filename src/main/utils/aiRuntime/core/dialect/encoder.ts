@@ -100,6 +100,10 @@ export function encodeToolCall(call: DialectToolCall, dialectId: DialectId = 'yu
   if (profile.shape === 'harmony-channel') {
     return `${profile.callOpen}${call.name}<|message|>${args}${profile.callClose}`;
   }
+  if (profile.shape === 'gemini-code') {
+    // info Pythonic 调用：参数由 JSON 还原为 Python 关键字形态
+    return `${profile.callOpen}\n${renderPythonCall(call.name, rawArgs)}\n${profile.callClose}`;
+  }
   if (profile.id === 'minimax') {
     // info minimax 用 <parameter> 子元素承载参数（与教学文本一致，解码双向兼容）
     return `${profile.callOpen}${call.name}">${encodeMinimaxParams(rawArgs)}${profile.callClose}`;
@@ -155,6 +159,60 @@ function encodeGlmPairs(rawArgs: string, profile: DialectProfile): string {
     .join('');
 }
 
+/** 渲染 Python 字符串字面量（反引号以十六进制转义，避免提前闭合围栏） */
+function renderPythonString(value: string): string {
+  const escaped = value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t')
+    .replace(/`/g, '\\x60');
+  return `"${escaped}"`;
+}
+
+/** 渲染 Python 字面量（字符串/布尔/None/数字/列表/字典） */
+function renderPythonValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return 'None';
+  }
+  if (typeof value === 'string') {
+    return renderPythonString(value);
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'True' : 'False';
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : 'None';
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => renderPythonValue(item)).join(', ')}]`;
+  }
+  if (typeof value === 'object') {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => `${renderPythonString(key)}: ${renderPythonValue(item)}`)
+      .join(', ')}}`;
+  }
+  return renderPythonString(String(value));
+}
+
+/** 渲染 `default_api.NAME(k=v, ...)` 调用表达式 */
+function renderPythonCall(name: string, rawArgs: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawArgs);
+  } catch {
+    parsed = undefined;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return `default_api.${name}()`;
+  }
+  const kwargs = Object.entries(parsed as Record<string, unknown>)
+    .map(([key, value]) => `${key}=${renderPythonValue(value)}`)
+    .join(', ');
+  return `default_api.${name}(${kwargs})`;
+}
+
 /**
  * 构造注入系统提示的工具协议段
  * @param tools 工具定义
@@ -195,6 +253,8 @@ function buildDialectExample(profile: DialectProfile): string[] {
   switch (profile.shape) {
     case 'harmony-channel':
       return [`${profile.callOpen}工具名<|message|>{"参数":"值"}`, profile.callClose];
+    case 'gemini-code':
+      return [profile.callOpen, 'default_api.工具名(参数="值")', profile.callClose];
     case 'json-tag':
       return [`${profile.callOpen}`, '{"name":"工具名","arguments":{"参数":"值"}}', profile.callClose];
     case 'deepseek-token':

@@ -43,7 +43,8 @@ export type DialectId =
   | 'cohere'
   | 'aly'
   | 'minimax'
-  | 'harmony';
+  | 'harmony'
+  | 'gemini';
 
 /** 调用块形状 */
 export type DialectShape =
@@ -53,7 +54,8 @@ export type DialectShape =
   | 'deepseek-token'
   | 'kimi-token'
   | 'glm-key-value'
-  | 'harmony-channel';
+  | 'harmony-channel'
+  | 'gemini-code';
 
 /** 方言标记与调用形状 */
 export interface DialectProfile {
@@ -255,6 +257,19 @@ export const DIALECT_PROFILES: Readonly<Record<DialectId, DialectProfile>> = Obj
       ['<|start|>functions.', '<|end|>'],
     ],
   },
+  // info Gemini/Gemma 3：```tool_code 围栏内 Python 调用；thinking/tool_outputs 均为非可见块
+  gemini: {
+    id: 'gemini',
+    catalogOpen: '<tool_catalog>',
+    catalogClose: '</tool_catalog>',
+    callOpen: '```tool_code',
+    callClose: '```',
+    shape: 'gemini-code',
+    leakMarkers: [
+      ['```thinking', '```'],
+      ['```tool_outputs', '```'],
+    ],
+  },
 });
 
 /**
@@ -317,6 +332,9 @@ export function resolveDialectIdForModel(vendorId?: string, modelId?: string): D
   if (probe.includes('phi-') || probe.includes('phi3') || probe.includes('phi4')) {
     return 'phi';
   }
+  if (probe.includes('gemini')) {
+    return 'gemini';
+  }
   if (probe.includes('gemma')) {
     return 'gemma';
   }
@@ -344,6 +362,7 @@ export function containsDialectMarker(text: string): boolean {
     text.includes('<｜tool') ||
     text.includes('<|tool_call') ||
     text.includes('<minimax:tool_call') ||
+    text.includes('```tool_code') ||
     text.includes('<|start|>') ||
     text.includes('[TOOL_CALLS]')
   );
@@ -452,5 +471,14 @@ export const DIALECT_GUIDES: Partial<Record<DialectId, readonly string[]>> = {
     '多个调用写成连续的多条调用消息。',
     '工具结果稍后以 functions.函数名 发回的消息返回，按调用顺序读取；不要自行输出结果消息。',
     '必须写完整调用后再输出 <|call|> 并停止，禁止先宣布要调用工具却没有完整调用消息。',
+  ],
+  gemini: [
+    '格式说明：',
+    '把工具调用写成 ```tool_code 围栏内的 Python 调用：default_api.函数名(参数="值", 计数=2)。',
+    '参数值使用 Python 字面量：字符串、数字、True/False/None、列表、字典。',
+    '多个调用写成多行，或包成一个 Python 列表 [default_api.甲(...), default_api.乙(...)]，放在同一个围栏内。',
+    '私有推理放在另一个 ```thinking 围栏内，不要放进 tool_code。',
+    '工具结果稍后以 ```tool_outputs 围栏返回，按调用顺序读取；不要自行输出该围栏。',
+    '必须写完整的调用围栏后再停止，禁止先宣布要调用工具却没有 tool_code 围栏。',
   ],
 };
