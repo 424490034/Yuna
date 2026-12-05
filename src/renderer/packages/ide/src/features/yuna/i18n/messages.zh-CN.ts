@@ -2877,6 +2877,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.plugins.runtimeMcp': '{{count}} 个 MCP',
   'settings.plugins.runtimeReadyDesc': '安装后已自动接入聊天与「工具 / MCP」面板。',
   'settings.plugins.runtimeSkillInvokeLabel': '聊天中可直接调用：',
+  'settings.plugins.featureCount': '能力 {{available}}/{{total}}',
+  'settings.plugins.featureShadowedBy': '被 {{sources}} 遮蔽',
   'settings.general.lead1': '通用与应用级选项将放在此处。对话所用的 ',
   'settings.general.leadBold1': 'API 密钥、模型列表与默认模型',
   'settings.general.lead2': ' 请在左侧选择 ',

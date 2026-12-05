@@ -13,6 +13,8 @@ import {
 } from './PluginUpgradePreviewModal';
 import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
 import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
+import { PluginFeatureBadges } from './plugins/PluginFeatureBadges';
+import { summarizePluginFeatures, type PluginFeatureSummary } from './plugins/pluginFeatureSummary';
 import { usePluginInstallJob } from './plugins/usePluginInstallJob';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -292,6 +294,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	}, [state, searchQuery]);
 
 	const runtimeByInstallDir = useMemo(() => {
+		const conflicts = runtimeState?.contributionConflicts ?? [];
 		const map = new Map<
 			string,
 			{
@@ -299,6 +302,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				skillSlugs: string[];
 				commands: number;
 				mcpServers: number;
+				featureSummary: PluginFeatureSummary | null;
 			}
 		>();
 		for (const plugin of runtimeState?.plugins ?? []) {
@@ -310,6 +314,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				skillSlugs,
 				commands: plugin.commands.length,
 				mcpServers: plugin.mcpServers.length,
+				featureSummary: summarizePluginFeatures({ plugin, conflicts }),
 			});
 		}
 		return map;
@@ -966,6 +971,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 										<Badge text={t(`settings.plugins.scopeShort.${plugin.scope}`)} />
 										{plugin.marketplaceName ? <Badge text={plugin.marketplaceName} /> : null}
 										<Badge text={t(`settings.plugins.installedSourceKind.${plugin.sourceKind}`)} />
+										<PluginFeatureBadges summary={runtime?.featureSummary ?? null} />
 										{runtime && runtime.skills > 0 ? (
 											<Badge text={t('settings.plugins.runtimeSkills', { count: String(runtime.skills) })} />
 										) : null}
