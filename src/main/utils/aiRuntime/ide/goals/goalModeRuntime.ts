@@ -19,6 +19,11 @@ import {
   validateTokenBudget,
   isBudgetExhausted,
 } from './goalModeCore';
+import {
+  computeGoalBudgetProgress,
+  goalBudgetInputFromGoal,
+  type GoalBudgetProgress,
+} from './goalBudgetProgress';
 import { renderGoalPrompt } from './goalPrompts';
 import { assertGoalTransition } from './goalTransitions';
 
@@ -105,6 +110,14 @@ export class GoalModeRuntime {
   /** 只读状态窥视（goal 工具 get op 消费，IDE session.getGoalModeState 等价面） */
   peekState(): GoalModeState | undefined {
     return this.#getStateClone();
+  }
+
+  /** 当前 goal 结构化预算进度（展示/日志；无 goal 返回 undefined） */
+  getBudgetProgress(): GoalBudgetProgress | undefined {
+    const state = this.#host.getState();
+    return state
+      ? computeGoalBudgetProgress(goalBudgetInputFromGoal(state.goal))
+      : undefined;
   }
 
   /**
@@ -313,10 +326,10 @@ export class GoalModeRuntime {
     state.goal.tokensUsed += tokenDelta;
     state.goal.timeUsedSeconds += wallSeconds;
     state.goal.updatedAt = this.#now();
+    // info 统一按结构化预算进度判定超限（当前 token 维度真实，缺失维度不参与）
     const flippedToBudgetLimited =
-      state.goal.tokenBudget !== undefined &&
-      state.goal.tokensUsed >= state.goal.tokenBudget &&
-      state.goal.status === 'active';
+      computeGoalBudgetProgress(goalBudgetInputFromGoal(state.goal)).state ===
+        'exceeded' && state.goal.status === 'active';
     if (flippedToBudgetLimited) {
       state.goal.status = 'budget-limited';
     }

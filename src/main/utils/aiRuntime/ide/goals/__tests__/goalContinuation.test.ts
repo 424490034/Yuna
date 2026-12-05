@@ -4,6 +4,7 @@
 
 import {
   shouldScheduleContinuation,
+  evaluateGoalContinuation,
   consumeSuppressNext,
   createContinuationScheduler,
   goalContinuationActivity,
@@ -42,6 +43,85 @@ function baseCtx() {
     suppressNext: false,
   };
 }
+
+/** 构造带 token 预算与用量的 active 状态 */
+function makeBudgetState(
+  tokensUsed: number,
+  tokenBudget?: number,
+): GoalModeState {
+  const state = makeState('active');
+  return { ...state, goal: { ...state.goal, tokensUsed, tokenBudget } };
+}
+
+describe('evaluateGoalContinuation 明确阻断原因', () => {
+  it('预算超限 → allowed=false + budget-exceeded + 维度原因', () => {
+    const decision = evaluateGoalContinuation({
+      ...baseCtx(),
+      state: makeBudgetState(120, 100),
+    });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toBe('budget-exceeded');
+    expect(decision.budgetReason).toEqual({
+      code: 'goal-budget-exceeded',
+      kind: 'token',
+      used: 120,
+      budget: 100,
+      percent: 120,
+    });
+  });
+
+  it('接近但未超限 → 仍允许续跑', () => {
+    const decision = evaluateGoalContinuation({
+      ...baseCtx(),
+      state: makeBudgetState(850, 1000),
+    });
+    expect(decision.allowed).toBe(true);
+    expect(decision.reason).toBeUndefined();
+  });
+
+  it('无预算 → 允许续跑（预算维度 off）', () => {
+    const decision = evaluateGoalContinuation({
+      ...baseCtx(),
+      state: makeBudgetState(9999),
+    });
+    expect(decision.allowed).toBe(true);
+  });
+
+  it('未启用优先返回 disabled', () => {
+    const decision = evaluateGoalContinuation({
+      ...baseCtx(),
+      state: { ...makeBudgetState(120, 100), enabled: false },
+    });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toBe('disabled');
+  });
+
+  it('非 active 且未超限 → not-active', () => {
+    const decision = evaluateGoalContinuation({
+      ...baseCtx(),
+      state: makeState('paused'),
+    });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toBe('not-active');
+  });
+
+  it('忙/pending/抑制/后台任务分别给出原因', () => {
+    expect(
+      evaluateGoalContinuation({ ...baseCtx(), isRunning: true }).reason,
+    ).toBe('running');
+    expect(
+      evaluateGoalContinuation({ ...baseCtx(), hasPendingUserInput: true })
+        .reason,
+    ).toBe('pending-input');
+    expect(
+      evaluateGoalContinuation({ ...baseCtx(), suppressNext: true }).reason,
+    ).toBe('suppressed');
+    expect(
+      evaluateGoalContinuation({ ...baseCtx(), waitingForBackgroundWork: true })
+        .reason,
+    ).toBe('background-work');
+  });
+});
 
 describe('shouldScheduleContinuation 守卫链', () => {
   it('全通过基线 → true', () => {
