@@ -76,6 +76,17 @@ describe('useWorkspaceFileWatcher', () => {
 		expect(onFsChanged).toHaveBeenCalledWith({ rootKey: 'main' });
 	});
 
+	it('单次变更路径达到上限时退化为仅 rootKey，不带 paths', () => {
+		const { shell, emit } = makeShell();
+		const onFsChanged = jest.fn();
+		renderHook(() => useWorkspaceFileWatcher({ shell, folders: FOLDERS, onFsChanged, debounceMs: 10 }));
+		act(() => {
+			emit({ rootKey: 'main', paths: Array.from({ length: 200 }, (_, index) => `src/f${index}.ts`) });
+			jest.advanceTimersByTime(10);
+		});
+		expect(onFsChanged).toHaveBeenCalledWith({ rootKey: 'main' });
+	});
+
 	it('folders 变化时同步主进程监听集合', () => {
 		const { shell } = makeShell();
 		const onFsChanged = jest.fn();
