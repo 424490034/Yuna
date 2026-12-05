@@ -15,6 +15,8 @@ export type ThreadInfo = {
 	filePaths?: string[];
 	fileCount?: number;
 	subtitleFallback?: string;
+	/** 历史搜索正文命中片段（仅搜索期派生行携带，用于列表行高亮展示） */
+	searchSnippet?: string;
 	tokenUsage?: { totalInput: number; totalOutput: number };
 	fileStateCount?: number;
 	/** 是否置顶（置顶会话在列表中排在其余会话之前） */

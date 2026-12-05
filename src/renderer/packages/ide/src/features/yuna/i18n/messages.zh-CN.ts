@@ -671,6 +671,8 @@ export const messagesZhCN: Record<string, string> = {
   'app.elementSelect': '选择页面元素',
   'app.elementSelectCancel': '取消元素选择',
   'app.editorChatSearchThreads': '搜索对话…',
+  'app.threadSearchFallbackTitle': '标题命中',
+  'app.threadSearchFallbackFirstMessage': '首条消息',
   'app.editorWelcomeAria': '开始',
   'app.editorWelcomeTagline': 'Ultra · AI 编辑器',
   'app.editorWelcomeActionsAria': '开始操作',
