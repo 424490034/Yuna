@@ -330,6 +330,7 @@ function ActivityRow({
 									readSourcePath={item.agentReadLink?.path}
 									onOpenFile={onOpenFile}
 									diagnostics={item.diagnostics}
+									readDetails={item.readDetails}
 									webSearch={item.webSearch}
 									animateLineReveal={animateLineReveal}
 									forceExpanded

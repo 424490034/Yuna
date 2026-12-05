@@ -715,6 +715,7 @@ function ActivityLine({
 								readSourcePath={seg.agentReadLink?.path}
 								onOpenFile={onOpenAgentFile}
 								diagnostics={seg.diagnostics}
+								readDetails={seg.readDetails}
 								webSearch={seg.webSearch}
 								animateLineReveal={showAgentWorking}
 								forceExpanded

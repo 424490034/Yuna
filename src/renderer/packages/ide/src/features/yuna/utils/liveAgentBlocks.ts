@@ -4,6 +4,7 @@
 import type { TFunction } from '../i18n';
 import {
 	appendRenderDetailSegments,
+	attachReadDetailsToActivitySegments,
 	buildStreamingToolSegments,
 	classifyToolRenderClass,
 	finalizeAssistantSegmentsForRender,
@@ -574,6 +575,9 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 					...(b.phase === 'done' && b.renderDetails?.find !== undefined
 						? { findDetails: b.renderDetails.find }
 						: {}),
+					...(b.phase === 'done' && b.renderDetails?.read !== undefined
+						? { readDetails: b.renderDetails.read }
+						: {}),
 					...(b.mediaPath ? { mediaPath: b.mediaPath } : {}),
 					...(b.displayTargets ? { displayTargets: b.displayTargets } : {}),
 				});
@@ -592,13 +596,17 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 			} else if (b.phase === 'running') {
 				out.push(...segmentsFromPendingToolCall(b.name, b.argsJson || b.partialJson || '{}', t));
 			} else if (b.phase === 'done') {
+				// info read 警告细节附加到活动行（其它工具无 read 字段时不改动）
 				out.push(
-					...segmentsFromClosedToolRound(
-						b.name,
-						b.argsJson || '{}',
-						b.resultText ?? '',
-						b.success !== false,
-						t
+					...attachReadDetailsToActivitySegments(
+						segmentsFromClosedToolRound(
+							b.name,
+							b.argsJson || '{}',
+							b.resultText ?? '',
+							b.success !== false,
+							t
+						),
+						b.renderDetails?.read
 					)
 				);
 				if (b.renderDetails) {

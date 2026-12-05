@@ -10,6 +10,8 @@ import { AgentToolCardFooter } from './AgentToolCardFooter';
 import { AgentWebSearchCard } from './AgentWebSearchCard';
 import { AgentWriteCard } from './AgentWriteCard';
 import { DiagnosticsSection } from './DiagnosticsSection';
+import { ReadNoteList } from './ReadNoteList';
+import { buildReadNoteLines } from '../../utils/readResultNotes';
 import { isWebSearchToolName, parseWebSearchToolResult } from '../../utils/webSearchDetails';
 import { ToolCategoryIcon } from './toolCategoryIcons';
 import { isFindResultTool, parseFindDetails } from '../../utils/findResultDetails';
@@ -222,6 +224,12 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 			: firstLine;
 	}, [isFailure, resultText]);
 
+	/** read 警告行：仅真实 details 存在时产出，失败态不渲染 */
+	const readNotes = useMemo(
+		() => buildReadNoteLines(segment.readDetails, t),
+		[segment.readDetails, t],
+	);
+
 	/** 网页搜索详情：仅成功结果可解析时提供，缺失回退通用结果区 */
 	const webSearchDetails = useMemo(() => {
 		if (!isWebSearchToolName(segment.name) || segment.success === false) {
@@ -261,6 +269,8 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 					<path d="M6 9l6 6 6-6" />
 				</svg>
 			</button>
+			{/* info read 警告头部行：失败态保持原有错误预览，不叠加警告 */}
+			{!isFailure ? <ReadNoteList notes={readNotes} placement="head" /> : null}
 			{/* info 媒体产物（图片/视频/文件）：字段存在时展示，缺失时不渲染 */}
 			<AgentMediaAttachments
 				mediaPath={derivedMediaPath}
@@ -314,6 +324,8 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 					)}
 				</div>
 			)}
+			{/* info read 警告尾部行：失败态不叠加警告，保持现有错误展示 */}
+			{!isFailure ? <ReadNoteList notes={readNotes} placement="tail" /> : null}
 			{/* info bash/shell 执行结果 footer：退出码/耗时/超时字段存在时渲染 */}
 			{isShellCommandTool(segment.name) ? (
 				<AgentToolCardFooter

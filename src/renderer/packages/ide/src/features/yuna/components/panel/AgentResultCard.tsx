@@ -16,11 +16,15 @@ import {
 	languageIdFromPath,
 } from '../../utils/agentResultMonaco';
 import type { ToolDiagnostic } from '../../../../../../../../shared/ide/toolDiagnostics';
+import type { ToolReadDetails } from '../../../../../../../../shared/ide/toolRenderDetails';
 import type { WebSearchDetails } from '../../utils/webSearchDetails';
+import { useI18n } from '../../i18n/I18nContext';
+import { buildReadNoteLines } from '../../utils/readResultNotes';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { AgentGrepResultCard } from './AgentGrepResultCard';
 import { AgentWebSearchCard } from './AgentWebSearchCard';
 import { DiagnosticsSection } from './DiagnosticsSection';
+import { ReadNoteList } from './ReadNoteList';
 
 const RESULT_MONO_FONT = '11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const RESULT_MONO_LH = 11.5 * 1.55;
@@ -102,6 +106,8 @@ type Props = {
 	hideToggleChrome?: boolean;
 	/** read 结果诊断（details 存在时渲染在结果卡下方） */
 	diagnostics?: ToolDiagnostic[];
+	/** read 结果警告细节（真实 details 字段，缺失时不渲染警告行） */
+	readDetails?: ToolReadDetails;
 	/** 网页搜索详情：存在时优先渲染来源专用卡 */
 	webSearch?: WebSearchDetails | null;
 	/**
@@ -119,11 +125,20 @@ export function AgentResultCard({
 	forceExpanded,
 	hideToggleChrome = false,
 	diagnostics,
+	readDetails,
 	webSearch,
 	animateLineReveal: _animateLineReveal = false,
 }: Props) {
 	/** 所有结果类型都不使用逐行动画，直接显示全文 */
 	const enableLineRevealAnim = false;
+
+	/** 国际化文案 */
+	const { t } = useI18n();
+	/** read 警告行：仅 read 结果且 details 真实存在时产出 */
+	const readNotes = useMemo(
+		() => (kind === 'read' ? buildReadNoteLines(readDetails, t) : []),
+		[kind, readDetails, t]
+	);
 
 	const [expanded, setExpanded] = useState(false);
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -450,13 +465,24 @@ export function AgentResultCard({
 		return <AgentGrepResultCard lines={lines} onOpenFile={onOpenFile} />;
 	}
 
+	// info 无代码行时仍可能只有警告（如首行超限返回空内容），警告存在才渲染
 	if (lines.length === 0) {
-		return <DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />;
+		if (readNotes.length === 0) {
+			return <DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />;
+		}
+		return (
+			<>
+				<ReadNoteList notes={readNotes} placement="head" />
+				<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
+				<ReadNoteList notes={readNotes} placement="tail" />
+			</>
+		);
 	}
 
 	return (
 		<>
 			<div ref={containerRef} className="ref-result-card">
+			<ReadNoteList notes={readNotes} placement="head" />
 			{streaming ? (
 				<div ref={streamScrollRef} className="ref-result-card-body--stream">
 					{virtualEnabled && streaming
@@ -508,6 +534,7 @@ export function AgentResultCard({
 					) : null}
 				</>
 			)}
+			<ReadNoteList notes={readNotes} placement="tail" />
 			</div>
 			<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
 		</>
