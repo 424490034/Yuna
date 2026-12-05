@@ -14,6 +14,24 @@ describe('parseNumberedReadLines', () => {
 		]);
 	});
 
+	it('解析冒号编号行（实际 read 输出）', () => {
+		const lines = parseNumberedReadLines('[docs/guide.md#A1B2]\n1:# 标题\n2:\n3:正文');
+		expect(lines).toEqual([
+			{ text: '[docs/guide.md#A1B2]' },
+			{ text: '1:# 标题', lineNo: 1, matchText: '# 标题' },
+			{ text: '2:', lineNo: 2, matchText: '' },
+			{ text: '3:正文', lineNo: 3, matchText: '正文' },
+		]);
+	});
+
+	it('解析带有 CRLF 行尾的编号行', () => {
+		const lines = parseNumberedReadLines('1:# 标题\r\n2:正文\r');
+		expect(lines).toEqual([
+			{ text: '1:# 标题\r', lineNo: 1, matchText: '# 标题' },
+			{ text: '2:正文\r', lineNo: 2, matchText: '正文' },
+		]);
+	});
+
 	it('空结果返回空数组', () => {
 		expect(parseNumberedReadLines('')).toEqual([]);
 	});
@@ -38,6 +56,15 @@ describe('resolveReadResultView Markdown 分流', () => {
 		});
 		expect(view.kind).toBe('markdown');
 		expect(view.hasContentType).toBe(false);
+	});
+
+	it('冒号编号与 hashline 头不进入 Markdown 正文', () => {
+		const view = resolveReadResultView({
+			path: 'docs/README.md',
+			lines: parseNumberedReadLines('[docs/README.md#A1B2]\n1:# 标题\n2:\n3:正文'),
+		});
+		expect(view.kind).toBe('markdown');
+		expect(view.markdownText).toBe('# 标题\n\n正文');
 	});
 
 	it('内容为空时仍标记 Markdown，由渲染层展示空态', () => {

@@ -1119,19 +1119,18 @@ function tryParseToolArgs(rawJson: string): Record<string, unknown> {
 
 /** 从 read_file 返回的正文（6 位行号|内容）解析实际读取区间 */
 function parseNumberedResultLineRange(result: string): { start: number; end: number } | null {
-	const re = /^\s*(\d+)\|/gm;
-	let m: RegExpExecArray | null;
+	const numbered = parseNumberedReadLines(result).filter(
+		(line) => line.lineNo !== undefined,
+	);
+	if (numbered.length === 0) {
+		return null;
+	}
 	let min = Infinity;
 	let max = 0;
-	while ((m = re.exec(result)) !== null) {
-		const n = parseInt(m[1]!, 10);
-		if (Number.isFinite(n)) {
-			min = Math.min(min, n);
-			max = Math.max(max, n);
-		}
-	}
-	if (!Number.isFinite(min) || min === Infinity) {
-		return null;
+	for (const line of numbered) {
+		const n = line.lineNo!;
+		min = Math.min(min, n);
+		max = Math.max(max, n);
 	}
 	return { start: min, end: Math.max(max, min) };
 }

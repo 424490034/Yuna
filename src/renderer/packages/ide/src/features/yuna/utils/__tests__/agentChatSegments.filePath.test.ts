@@ -76,6 +76,25 @@ describe('agentChatSegments 文件工具路径提取', () => {
 		expect(text).toContain('docs/guide.md');
 	});
 
+	it('read_file 冒号编号结果生成可跳转行范围', () => {
+		const segs = segmentsFromClosedToolRound(
+			'read_file',
+			JSON.stringify({ relPath: 'docs/guide.md' }),
+			'[docs/guide.md#A1B2]\n1:# 标题\n2:正文',
+			true,
+			t
+		);
+		const activity = segs.find((s) => s.type === 'activity');
+		if (activity?.type !== 'activity') {
+			throw new Error('missing activity');
+		}
+		expect(activity.agentReadLink).toEqual({
+			path: 'docs/guide.md',
+			startLine: 1,
+			endLine: 2,
+		});
+	});
+
 	it('list_dir（relPath 参数）活动行文案携带目录', () => {
 		const segs = segmentsFromClosedToolRound(
 			'list_dir',

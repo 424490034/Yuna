@@ -22,13 +22,16 @@ const IMAGE_EXTENSION_RE = /\.(?:png|jpe?g|gif|webp|bmp|svg|heic|heif|avif)$/i;
 /** PDF 页码后缀匹配 */
 const PAGE_SUFFIX_RE = /:page-\d+$/i;
 
-/** 解析编号代码行：格式为 "  123|content"，空行也保留 */
+/** read 结果 hashline 头（真实路径与内容摘要，不属于正文） */
+const READ_RESULT_HASH_HEADER_RE = /^\[[^\]\r\n]+#[0-9A-Za-z]+\]$/;
+
+/** 解析编号代码行：兼容 "123|content" 与 "123:content"，空行也保留 */
 export function parseNumberedReadLines(result: string): ReadResultLineLike[] {
 	if (!result) {
 		return [];
 	}
 	return result.split('\n').map((line) => {
-		const match = line.match(/^\s*(\d+)\|(.*)$/);
+		const match = line.match(/^\s*(\d+)[|:]([^\r\n]*)\r?$/);
 		if (match) {
 			return { text: line, lineNo: parseInt(match[1]!, 10), matchText: match[2] };
 		}
@@ -96,9 +99,14 @@ export function parseDimensionsFromText(
 	return undefined;
 }
 
-/** 拼接 read 结果可读文本（编号行取 matchText） */
+/** 拼接 read 结果可读文本（编号行取 matchText，hashline 头剔除） */
 export function joinReadableText(lines: readonly ReadResultLineLike[]): string {
 	return lines
+		.filter(
+			(line) =>
+				line.lineNo !== undefined ||
+				!READ_RESULT_HASH_HEADER_RE.test(line.text.trim()),
+		)
 		.map((line) => (line.lineNo !== undefined ? (line.matchText ?? '') : line.text))
 		.join('\n');
 }
