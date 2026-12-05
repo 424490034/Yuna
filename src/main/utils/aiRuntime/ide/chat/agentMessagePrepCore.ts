@@ -558,7 +558,8 @@ export function normalizeUserSkillsRaw(raw: unknown): AgentPrepSkill[] {
  * 宏替换（$ARGUMENTS / {{args}} / {{input}} 统一填充）
  *
  * 未声明位置参数时只做整串替换，正文中的字面 `$1` 等保持原样；
- * 声明位置参数时先按引号感知分词，再替换 $1/$2/$@/$@[n:m]，最后填充模板变量。
+ * 声明位置参数时先按引号感知分词，再替换 $1/$2/$@/$@[n:m]，最后填充模板变量；
+ * 位置与切片替换统一按 Unicode 码点计算，emoji/CJK/组合字符不会被 UTF-16 下标截断。
  * @param body 命令正文模板
  * @param args 命令参数原文
  * @param options positional=启用位置占位；strict=严格引号解析
