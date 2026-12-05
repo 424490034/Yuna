@@ -37,6 +37,32 @@ describe('readMediaAttachmentSource', () => {
     });
     expect(source?.displayTargets).toEqual(['a.png', 'b.mp4']);
   });
+
+  it('读取 contentType 与嵌套图片宽高', () => {
+    const source = readMediaAttachmentSource({
+      mediaPath: '/ws/shots/cover.png',
+      displayTargets: ['shots/cover.png'],
+      contentType: 'image/png',
+      image: { width: 800, height: 600 },
+    });
+    expect(source).toEqual({
+      mediaPath: '/ws/shots/cover.png',
+      displayTargets: ['shots/cover.png'],
+      contentType: 'image/png',
+      width: 800,
+      height: 600,
+    });
+  });
+
+  it('忽略非法图片宽高字段', () => {
+    const source = readMediaAttachmentSource({
+      mediaPath: '/ws/shots/cover.png',
+      width: -1,
+      height: 0,
+    });
+    expect(source?.width).toBeUndefined();
+    expect(source?.height).toBeUndefined();
+  });
 });
 
 describe('collectMediaTargets', () => {
@@ -99,5 +125,14 @@ describe('buildMediaAttachmentItems', () => {
   it('超出上限时截断', () => {
     const targets = Array.from({ length: MAX_MEDIA_ATTACHMENTS + 3 }, (_, i) => `shot-${i}.png`);
     expect(buildMediaAttachmentItems({ displayTargets: targets })).toHaveLength(MAX_MEDIA_ATTACHMENTS);
+  });
+
+  it('图片项透出真实宽高，文件项不透出', () => {
+    const items = buildMediaAttachmentItems({
+      mediaPath: 'shots/cover.png',
+      width: 640,
+      height: 480,
+    });
+    expect(items[0]).toMatchObject({ kind: 'image', width: 640, height: 480 });
   });
 });

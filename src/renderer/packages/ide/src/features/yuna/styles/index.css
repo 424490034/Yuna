@@ -49006,3 +49006,40 @@ button.ref-settings-inline-btn:not(:disabled):hover {
     box-shadow: 0 0 0 2px var(--void-ring);
   }
 }
+
+/* read 结果 Markdown 单元：复用聊天 Markdown 排版，仅补结果容器边界与间距 */
+.ref-result-card-markdown {
+  margin-top: 4px;
+  padding: 6px 10px 8px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-1);
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-md);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ref-result-card-markdown .ref-md-root {
+  font-size: inherit;
+  color: inherit;
+}
+
+/* read 空态与图片占位：清晰说明当前结果状态 */
+.ref-result-card-empty,
+.ref-tool-card-empty,
+.ref-tool-card-media-note {
+  padding: 6px 8px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-1);
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
+}
+
+/* 图片附件尺寸标签：仅在结果字段提供宽高时出现 */
+.ref-msg-media-thumb-meta {
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  line-height: 1.3;
+}

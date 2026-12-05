@@ -29,6 +29,7 @@ import {
 	type ActivityGroupSegment,
 	type ActivitySegment,
 } from '../../utils/agentChatSegments';
+import { resolveReadResultView } from '../../utils/readResultViewCore';
 import { AnimatedHeightReveal } from '../common/AnimatedHeightReveal';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 // info 工具结果卡懒加载（与 ChatMarkdown 同因）：静态导入会把 agentResultMonaco →
@@ -194,10 +195,44 @@ function ActivityRow({
 }) {
 	const t = useI18nOptional()?.t ?? defaultT;
 	const readLink = item.agentReadLink;
+	/** read 结果分流视图：图片交给媒体附件，Markdown 不截断 */
+	const readView = useMemo(
+		() =>
+			item.resultKind === 'read'
+				? resolveReadResultView({
+						...(item.agentReadLink?.path ? { path: item.agentReadLink.path } : {}),
+						...(item.readContentType !== undefined
+							? { contentType: item.readContentType }
+							: {}),
+						lines: item.resultLines ?? [],
+						...(item.mediaPath !== undefined ? { mediaPath: item.mediaPath } : {}),
+						...(item.displayTargets !== undefined
+							? { displayTargets: item.displayTargets }
+							: {}),
+						...(item.mediaWidth !== undefined ? { width: item.mediaWidth } : {}),
+						...(item.mediaHeight !== undefined ? { height: item.mediaHeight } : {}),
+					})
+				: null,
+		[
+			item.resultKind,
+			item.agentReadLink?.path,
+			item.readContentType,
+			item.resultLines,
+			item.mediaPath,
+			item.displayTargets,
+			item.mediaWidth,
+			item.mediaHeight,
+		],
+	);
+	/** read 图片元信息：仅在图片分流命中时提供给媒体附件 */
+	const readImage = readView?.kind === 'image' ? readView.image : null;
 	const hasResultCard = Boolean(
 		item.resultLines &&
 			item.resultKind &&
-			(item.resultLines.length > 0 || item.resultKind === 'search'),
+			(item.resultLines.length > 0 ||
+				item.resultKind === 'search' ||
+				readView?.kind === 'markdown') &&
+			readView?.kind !== 'image',
 	);
 	/** 网页搜索详情：存在时展开体内渲染来源专用卡 */
 	const hasWebSearch = Boolean(item.webSearch);
@@ -206,13 +241,15 @@ function ActivityRow({
 	const resultKind = item.resultKind ?? 'plain';
 	/** grep 结果由结果卡自行按文件/行折叠，活动组不再预截断 */
 	const isGrepSearch = resultKind === 'search';
-	/** 结果行溢出预览：非 grep 默认只保留前 8 行 */
+	/** read markdown 需要完整正文，不做行数截断 */
+	const isReadMarkdown = readView?.kind === 'markdown';
+	/** 结果行溢出预览：非 grep/markdown 默认只保留前 8 行 */
 	const resultOverflow = useMemo(
 		() =>
-			isGrepSearch
+			isGrepSearch || isReadMarkdown
 				? { visibleLines: resultLines, hiddenLineCount: 0, totalLineCount: resultLines.length }
 				: truncateActivityResultLines(resultLines, ACTIVITY_RESULT_MAX_VISIBLE_LINES),
-		[resultLines, isGrepSearch],
+		[resultLines, isGrepSearch, isReadMarkdown],
 	);
 	/** 结果行展开状态：独立于行详情展开，避免与结果卡内置展开重复 */
 	const [resultExpanded, setResultExpanded] = useState(false);
@@ -313,6 +350,8 @@ function ActivityRow({
 			<AgentMediaAttachments
 				mediaPath={item.mediaPath}
 				displayTargets={item.displayTargets}
+				{...(readImage && readImage.width !== undefined ? { width: readImage.width } : {})}
+				{...(readImage && readImage.height !== undefined ? { height: readImage.height } : {})}
 				onOpenFile={onOpenFile ? (path) => onOpenFile(path) : undefined}
 			/>
 			{hasExpandableBody ? (
@@ -328,6 +367,8 @@ function ActivityRow({
 									lines={visibleResultLines}
 									kind={resultKind}
 									readSourcePath={item.agentReadLink?.path}
+									readContentType={item.readContentType}
+									enableReadContentSplit
 									onOpenFile={onOpenFile}
 									diagnostics={item.diagnostics}
 									webSearch={item.webSearch}

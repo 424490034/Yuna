@@ -18,9 +18,12 @@ import {
 import type { ToolDiagnostic } from '../../../../../../../../shared/ide/toolDiagnostics';
 import type { WebSearchDetails } from '../../utils/webSearchDetails';
 import { FileTypeIcon } from '../common/fileTypeIcons';
+import { defaultT, useI18nOptional } from '../../i18n';
+import { resolveReadResultView } from '../../utils/readResultViewCore';
 import { AgentGrepResultCard } from './AgentGrepResultCard';
 import { AgentWebSearchCard } from './AgentWebSearchCard';
 import { DiagnosticsSection } from './DiagnosticsSection';
+import { ReadMarkdownUnit } from './ReadMarkdownUnit';
 
 const RESULT_MONO_FONT = '11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const RESULT_MONO_LH = 11.5 * 1.55;
@@ -95,6 +98,14 @@ type Props = {
 	kind: 'search' | 'read' | 'dir' | 'plain';
 	/** Read：用于选择 Monaco 语言 */
 	readSourcePath?: string;
+	/** Read：真实结果 contentType（存在时优先于扩展名分流） */
+	readContentType?: string;
+	/** Read 图片：真实显示宽（结果字段存在时） */
+	imageWidth?: number;
+	/** Read 图片：真实显示高（结果字段存在时） */
+	imageHeight?: number;
+	/** 启用 read 结果按 contentType/扩展名分流（仅工具结果接线方开启） */
+	enableReadContentSplit?: boolean;
 	onOpenFile?: (relPath: string, revealLine?: number) => void;
 	/** 外部受控展开：用于把结果折叠/展开交给活动行自己控制 */
 	forceExpanded?: boolean;
@@ -115,6 +126,10 @@ export function AgentResultCard({
 	lines,
 	kind,
 	readSourcePath,
+	readContentType,
+	imageWidth,
+	imageHeight,
+	enableReadContentSplit = false,
 	onOpenFile,
 	forceExpanded,
 	hideToggleChrome = false,
@@ -124,6 +139,22 @@ export function AgentResultCard({
 }: Props) {
 	/** 所有结果类型都不使用逐行动画，直接显示全文 */
 	const enableLineRevealAnim = false;
+	const t = useI18nOptional()?.t ?? defaultT;
+
+	/** read 结果分流视图：contentType 优先，其次扩展名/媒体字段，缺失回退编号代码 */
+	const readView = useMemo(
+		() =>
+			kind === 'read' && enableReadContentSplit
+				? resolveReadResultView({
+						...(readSourcePath !== undefined ? { path: readSourcePath } : {}),
+						...(readContentType !== undefined ? { contentType: readContentType } : {}),
+						lines,
+						...(imageWidth !== undefined ? { width: imageWidth } : {}),
+						...(imageHeight !== undefined ? { height: imageHeight } : {}),
+					})
+				: null,
+		[kind, enableReadContentSplit, readSourcePath, readContentType, lines, imageWidth, imageHeight],
+	);
 
 	const [expanded, setExpanded] = useState(false);
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -448,6 +479,25 @@ export function AgentResultCard({
 	// info grep 结果统一交给分组卡片渲染（含空结果文案）
 	if (kind === 'search') {
 		return <AgentGrepResultCard lines={lines} onOpenFile={onOpenFile} />;
+	}
+
+	// info read markdown：按 Markdown 单元渲染，不再显示行号
+	if (readView?.kind === 'markdown') {
+		const markdownText = readView.markdownText ?? '';
+		if (!markdownText.trim()) {
+			return <div className="ref-result-card-empty">{t('agent.read.markdownEmpty')}</div>;
+		}
+		return (
+			<>
+				<ReadMarkdownUnit content={markdownText} />
+				<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
+			</>
+		);
+	}
+
+	// info read 图片：媒体附件由上层统一展示，此处不再重复渲染结果行
+	if (readView?.kind === 'image') {
+		return null;
 	}
 
 	if (lines.length === 0) {

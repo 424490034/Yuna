@@ -14,6 +14,10 @@ export interface AgentMediaAttachmentsProps {
   mediaPath?: string;
   /** 结果对应的展示目标列表 */
   displayTargets?: string[];
+  /** 图片显示宽（真实字段存在时） */
+  width?: number;
+  /** 图片显示高（真实字段存在时） */
+  height?: number;
   /** 点击文件产物打开预览（缺省仅展示不可点） */
   onOpenFile?: (path: string) => void;
 }
@@ -41,8 +45,14 @@ function MediaAttachmentItemView({
 }
 
 /** 消息媒体附件条：字段缺失或无目标时不渲染任何节点 */
-export function AgentMediaAttachments({ mediaPath, displayTargets, onOpenFile }: AgentMediaAttachmentsProps) {
-  const items = useMediaAttachmentItems({ mediaPath, displayTargets });
+export function AgentMediaAttachments({
+  mediaPath,
+  displayTargets,
+  width,
+  height,
+  onOpenFile,
+}: AgentMediaAttachmentsProps) {
+  const items = useMediaAttachmentItems({ mediaPath, displayTargets, width, height });
   if (items.length === 0) {
     return null;
   }
