@@ -17,6 +17,7 @@ import { EcosystemPanelHost, MarketPanelHost } from './settingsAggregateHosts';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
 import { SettingsGlobalSearch } from './SettingsGlobalSearch';
 import type { SettingsSearchTarget } from './settingsGlobalSearchCore';
+import { orderSettingsNavIds } from './settingsSectionOrder';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
@@ -82,9 +83,9 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	phase7: 'settings.title.phase7',
 };
 
-/** 生成侧栏导航项（按白名单顺序） */
+/** 生成侧栏导航项（白名单全集按显式分区顺序排列，缺失项安全保留在末尾） */
 function navItemsForT(t: (key: string) => string): NavItem[] {
-	return ALL_SETTINGS_NAV_IDS.map((id) => ({ id, label: t(`settings.nav.${id}`) }));
+	return orderSettingsNavIds(ALL_SETTINGS_NAV_IDS).map((id) => ({ id, label: t(`settings.nav.${id}`) }));
 }
 
 const SETTINGS_SIDEBAR_KEY = 'yuna:settings-sidebar-w-v1';
@@ -481,6 +482,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 							<button
 								key={item.id}
 								type="button"
+								data-settings-nav-id={item.id}
 								className={`ref-settings-nav-row ${nav === item.id ? 'is-active' : ''}`}
 								onClick={() => {
 									startNavTransition(() => {
