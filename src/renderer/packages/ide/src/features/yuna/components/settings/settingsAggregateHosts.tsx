@@ -80,8 +80,6 @@ interface EcosystemPanelHostProps {
 	initialTab?: EcosystemTabId;
 	/** 渲染进程 shell */
 	shell: SettingsPageProps['shell'];
-	/** 工作区是否打开 */
-	workspaceOpen: boolean;
 }
 
 /** 生态面板宿主：技能/MCP/规则插槽在本层绑定最新域值 */
@@ -89,7 +87,7 @@ export const EcosystemPanelHost = memo(function EcosystemPanelHost(props: Ecosys
 	const agents = useAgentsSettingsDomain();
 	const mcp = useMcpSettingsDomain();
 	const { locale } = useI18n();
-	const { workspaceOpen, shell } = props;
+	const { shell } = props;
 
 	const renderSkills = useCallback(
 		() => (
@@ -121,8 +119,8 @@ export const EcosystemPanelHost = memo(function EcosystemPanelHost(props: Ecosys
 	);
 
 	const renderPlugins = useCallback(
-		() => <SettingsPluginsPanel shell={shell} workspaceOpen={workspaceOpen} />,
-		[shell, workspaceOpen],
+		() => <SettingsPluginsPanel shell={shell} />,
+		[shell],
 	);
 
 	const renderMcp = useCallback(

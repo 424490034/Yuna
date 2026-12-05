@@ -2702,7 +2702,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.title.persona': '人设',
   'settings.title.mcp': 'MCP 服务器',
   'settings.plugins.lead':
-  	'在这里可视化管理插件市场、浏览可安装插件，并将插件安装到用户级或当前项目级目录。已安装插件也可以直接启用、停用或卸载。',
+  	'在这里管理已安装的插件：启用、停用、配置、诊断、升级与卸载。浏览与安装新插件请前往「市场」页的插件分区。',
   'settings.plugins.shellUnavailable': '当前环境不支持插件市场管理。',
   'settings.plugins.loadFailed': '插件数据加载失败。',
   'settings.plugins.cliImported': '已从编码 CLI 导入 {{count}} 个插件市场源。',

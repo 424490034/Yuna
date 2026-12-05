@@ -550,7 +550,6 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								<EcosystemPanelHost
 									initialTab={ecosystemTab ?? undefined}
 									shell={shell}
-									workspaceOpen={workspaceOpen}
 								/>
 							) : null}
 

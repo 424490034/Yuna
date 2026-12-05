@@ -2738,7 +2738,7 @@ export const messagesEn: Record<string, string> = {
   'settings.title.persona': 'Persona',
   'settings.title.mcp': 'MCP Servers',
   'settings.plugins.lead':
-  	'Manage plugin marketplaces visually, browse installable plugins, and install them into either the user-level or current project-level plugin directory. Installed plugins can also be enabled, disabled, or removed here.',
+  	'Manage installed plugins here: enable, disable, configure, diagnose, upgrade, or remove them. To browse and install new plugins, use the plugins tab on the Marketplace page.',
   'settings.plugins.shellUnavailable': 'Plugin marketplace management is unavailable in the current environment.',
   'settings.plugins.loadFailed': 'Failed to load plugin data.',
   'settings.plugins.cliImported': 'Imported {{count}} marketplace(s) from coding CLI.',
