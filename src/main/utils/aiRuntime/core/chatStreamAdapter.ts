@@ -54,6 +54,8 @@ export interface ChatStreamAdapterOptions {
   onKeepalive?: () => void;
   // info 思考环护栏档位（缺省 semantic 保持既有行为；off 关闭，exact 仅精确环）
   loopGuardLevel?: ThinkingLoopGuardLevel;
+  // info Gemini 标题 runaway 提醒：开启时命中改发 thinking-reminder 事件，不再硬失败
+  geminiHeaderRunReminder?: boolean;
 }
 
 // info 文本累加器（调用方传入可变引用以追踪完整回复文本）
@@ -243,6 +245,8 @@ export async function* adaptChatStream(
   // info 思考环护栏档位：off 关闭；exact 仅精确环；semantic 叠加语义启发式
   const loopGuardLevel = options.loopGuardLevel ?? 'semantic';
   const loopGuardEnabled = loopGuardLevel !== 'off';
+  // info Gemini 标题 runaway 提醒开关（缺省关闭，保持非 Gemini 模型既有硬失败语义）
+  const geminiHeaderRunReminder = options.geminiHeaderRunReminder === true;
   // info 思考死循环检测器（有状态）：精确后缀环 +（semantic 档）近重复段 + 词表停滞
   const thinkingLoopDetector = new ThinkingLoopDetector(loopGuardLevel === 'semantic');
   // info 摘要标题 runaway 检测器（Gemini 类连续标题形态，仅 semantic 档启用）
@@ -254,17 +258,22 @@ export async function* adaptChatStream(
   // info 正文检测武装位：正文增量启用；出现工具调用后永久解除（工具轮间样板正文不累计）
   let textLoopArmed = true;
 
-  // info 思考增量检测：命中返回可读原因，未命中返回 null
-  const detectThinkingLoop = (delta: string): string | null => {
+  // info 思考增量检测结果：普通死循环可读原因 / Gemini 标题 runaway 计数
+  type ThinkingGuardHit =
+    | { kind: 'loop'; reason: string }
+    | { kind: 'gemini-header'; count: number };
+
+  // info 思考增量检测：命中返回分类结果，未命中返回 null
+  const detectThinkingLoop = (delta: string): ThinkingGuardHit | null => {
     if (!loopGuardEnabled) {
       return null;
     }
     const reason = thinkingLoopDetector.push(delta);
     if (reason) {
-      return reason;
+      return { kind: 'loop', reason };
     }
     if (loopGuardLevel === 'semantic' && headerRunDetector.push(delta)) {
-      return `${GEMINI_HEADER_RUNAWAY_THRESHOLD} consecutive reasoning-summary headers without tool use`;
+      return { kind: 'gemini-header', count: headerRunDetector.headerCount };
     }
     return null;
   };
@@ -383,10 +392,25 @@ export async function* adaptChatStream(
           continue;
         }
         if (text) {
-          // info 思考死循环检测：命中即停流并产出可读错误（命中增量不再转发）
-          const loopReason = detectThinkingLoop(rawText);
-          if (loopReason) {
-            yield emitThinkingLoopEvent(loopReason);
+          // info 思考死循环检测：命中即停流；Gemini 标题 runaway 在提醒开启时改发提醒事件
+          const guardHit = detectThinkingLoop(rawText);
+          if (guardHit) {
+            if (guardHit.kind === 'gemini-header') {
+              if (geminiHeaderRunReminder) {
+                // info 不写错误累加器：交由调用侧注入提醒后续跑一次
+                yield {
+                  type: 'thinking-reminder',
+                  reason: 'gemini-header-run',
+                  count: guardHit.count,
+                };
+                return;
+              }
+              yield emitThinkingLoopEvent(
+                `${GEMINI_HEADER_RUNAWAY_THRESHOLD} consecutive reasoning-summary headers without tool use`,
+              );
+              return;
+            }
+            yield emitThinkingLoopEvent(guardHit.reason);
             return;
           }
           accumulator?.appendReasoning(text);
@@ -399,6 +423,10 @@ export async function* adaptChatStream(
       if (part.type === 'tool-input-start') {
         // info 工具调用开始：正文死循环检测解除（工具轮间样板正文不参与累计）
         textLoopArmed = false;
+        // info 工具调用开始：重置标题 runaway 计数（已调用工具的模型不应触发提醒）
+        if (loopGuardLevel === 'semantic') {
+          headerRunDetector.reset();
+        }
         // info 同步登记活跃工具名（tool-input-delta 事件的 toolName 回填数据源）
         activeStreamingToolName = part.toolName;
         yield {
@@ -434,6 +462,10 @@ export async function* adaptChatStream(
         const args = transformDeepStrings(readToolArgs(part.input), transformText) as Record<string, unknown>;
         // info 工具调用落地：正文死循环检测解除（非流式 tool-call 可能未经 input-delta）
         textLoopArmed = false;
+        // info 工具调用落地：重置标题 runaway 计数（已调用工具的模型不应触发提醒）
+        if (loopGuardLevel === 'semantic') {
+          headerRunDetector.reset();
+        }
         // info 参数流结束：清空活跃工具名槽（与调用侧 activeStreamingToolCallId 重置语义一致）
         activeStreamingToolName = '';
         // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）

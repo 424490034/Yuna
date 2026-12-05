@@ -854,6 +854,10 @@ import {
 } from '../../core/llmErrorClassifyCore';
 // info 思考环护栏按模型分档（Claude 关闭、DeepSeek/Gemini/Grok 语义档）
 import { resolveThinkingLoopGuardLevel } from '../../core/thinkingLoopGuardLevelCore';
+// info Gemini 标题 runaway 提醒轮次上限（与适配器同一常量，保证开关门控一致）
+import { GEMINI_HEADER_REMINDER_MAX } from '../../core/geminiHeaderRunCore';
+// info Gemini 家族模型判定（协议或模型名命中时启用标题 runaway 提醒）
+import { isGeminiModel } from '../../core/modelPredicates';
 // info 媒体型载荷拒绝死路识别（图片数量/尺寸超限类错误压缩无法恢复，跳过溢出恢复链直接终态）
 import {
   describeMediaLimitDeadEndMessage,
@@ -2535,6 +2539,10 @@ const IDE_ASYNC_ASIDE_MAX_ROUNDS = 8;
 
 /** workpool 默认并发上限（未设置 workpoolMaxConcurrency 时生效） */
 const DEFAULT_WORKPOOL_MAX_CONCURRENCY = 4;
+
+/** Gemini 标题 runaway 提醒兜底文案（目录无条目时使用；{{count}} 为连续标题数） */
+const GEMINI_TOOL_CALL_REMINDER_FALLBACK =
+  '<system-interrupt reason="reasoning_without_tool_calls">Reasoning interrupted: {{count}} consecutive planning headers, no tool call. Act now: emit a real tool call.</system-interrupt>';
 
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
@@ -25518,6 +25526,10 @@ export async function runIdeChatTurn(
     let pendingSalvageReason: string | null = null;
     // info 当前轮流错误恢复已用次数（上限 IDE_STREAM_SALVAGE_MAX，防异常 Provider 无限循环）
     let streamSalvageRound = 0;
+    // info 待注入的 Gemini 标题 runaway 提醒计数（null 表示无提醒续跑）
+    let pendingGeminiHeaderReminderCount: number | null = null;
+    // info 本轮已注入的 Gemini 标题 runaway 提醒次数（每轮上限 GEMINI_HEADER_REMINDER_MAX）
+    let geminiReminderRound = 0;
     // info 流停续跑预算：文本半截保留续跑（每 prompt 上限 3）与仅思考丢弃重试（上限 1）分桶计数；
     // info 断流文本续写与 max_tokens 截断续写共用 text 桶，防止两类续写叠加超限
     const streamStallBudget = createStreamStallBudget();
@@ -25532,6 +25544,10 @@ export async function runIdeChatTurn(
     // info 上一轮是否发生工具调用（max_tokens 续写判据：无可见文本且无工具调用时停止续写）
     let lastRoundHadToolCalls = false;
     timeoutManager.start();
+    // info Gemini 家族：服务协议或模型名命中时启用标题 runaway 提醒续跑
+    const geminiReminderEnabled =
+      resolution.config.apiProtocol === 'google-gemini' ||
+      isGeminiModel(resolution.config.modelId);
     let events = adaptChatStream(
       streamResult,
       {
@@ -25551,6 +25567,8 @@ export async function runIdeChatTurn(
           providerKey: resolution.config.providerKey,
           modelId: resolution.config.modelId,
         }),
+        // info Gemini 标题 runaway：命中不硬失败，改为提醒续跑一次
+        geminiHeaderRunReminder: geminiReminderEnabled,
         // info 心跳续期：保活帧预算内回调外层超时管理器同源续期（内层空闲截止由适配器自续）
         onKeepalive: () => timeoutManager.onChunk(),
       },
@@ -26037,6 +26055,17 @@ export async function runIdeChatTurn(
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
+        case 'thinking-reminder': {
+          // info Gemini 标题 runaway：仅无未回工具调用且预算内时挂起提醒续跑，随后结束本段流
+          if (
+            evt.reason === 'gemini-header-run' &&
+            openToolCalls.length === 0 &&
+            geminiReminderRound < GEMINI_HEADER_REMINDER_MAX
+          ) {
+            pendingGeminiHeaderReminderCount = evt.count;
+          }
+          break streamLoop;
+        }
         default:
           break;
       }
@@ -26050,26 +26079,30 @@ export async function runIdeChatTurn(
     // info（上限 IDE_STREAM_SALVAGE_MAX 轮；恢复轮事件处理与主循环同构含 UI 透传，
     // info 审批门经工具 execute 内部机制照常工作；再断流在轮数内递归恢复，否则走失败收尾）
     while (
-      pendingSalvageReason !== null &&
-      streamSalvageRound < IDE_STREAM_SALVAGE_MAX &&
-      !controller.signal.aborted
+      (pendingSalvageReason !== null || pendingGeminiHeaderReminderCount !== null) &&
+      !controller.signal.aborted &&
+      (pendingGeminiHeaderReminderCount !== null || streamSalvageRound < IDE_STREAM_SALVAGE_MAX)
     ) {
-      streamSalvageRound += 1;
-      aiLogger.info(
-        `[ide-agent] transient 断流就地恢复: threadId=${threadId}, round=${streamSalvageRound}, reason=${pendingSalvageReason}`,
-      );
-      // info 观测：抢救轮取证（轮序/动作/数据年龄；本仓抢救无字节上限语义记 0）
-      emitObserve(
-        STRATEGY_OBSERVE_SALVAGE_ROUND,
-        {
-          roundIndex: streamSalvageRound,
-          action: 'stream-resume',
-          ageMs: Date.now() - turnStartedAt,
-          maxBytes: 0,
-          error: pendingSalvageReason,
-        },
-        { threadId },
-      );
+      // info 本轮为 Gemini 标题 runaway 提醒续跑（非断流抢救，不占抢救轮次）
+      const isGeminiHeaderReminder = pendingGeminiHeaderReminderCount !== null;
+      if (!isGeminiHeaderReminder) {
+        streamSalvageRound += 1;
+        aiLogger.info(
+          `[ide-agent] transient 断流就地恢复: threadId=${threadId}, round=${streamSalvageRound}, reason=${pendingSalvageReason}`,
+        );
+        // info 观测：抢救轮取证（轮序/动作/数据年龄；本仓抢救无字节上限语义记 0）
+        emitObserve(
+          STRATEGY_OBSERVE_SALVAGE_ROUND,
+          {
+            roundIndex: streamSalvageRound,
+            action: 'stream-resume',
+            ageMs: Date.now() - turnStartedAt,
+            maxBytes: 0,
+            error: pendingSalvageReason,
+          },
+          { threadId },
+        );
+      }
       // info SDK 已产出消息（已完成 step 的 assistant/tool 消息；error 时 reject 按空数组兜底）
       const priorMessages = await Promise.resolve(streamResult.response)
         .then((res) => res.messages as ModelMessage[])
@@ -26141,17 +26174,34 @@ export async function runIdeChatTurn(
           });
         }
       }
-      turnMessages = appendStreamSalvageMessages(
-        turnMessages,
-        priorMessages,
-        openToolCalls,
-        pendingSalvageReason,
-        realResults,
-      );
+      if (isGeminiHeaderReminder) {
+        // info 保留已完成前的消息，追加一次性用户提醒（不写 turnBuilder、不落库）
+        const reminderCount = pendingGeminiHeaderReminderCount ?? 0;
+        const reminderText = catalogPromptText(
+          'runtime.geminiToolCallReminder',
+          GEMINI_TOOL_CALL_REMINDER_FALLBACK,
+          { count: String(reminderCount) },
+        );
+        turnMessages = [
+          ...turnMessages,
+          ...priorMessages,
+          { role: 'user' as const, content: reminderText },
+        ];
+        pendingGeminiHeaderReminderCount = null;
+        geminiReminderRound += 1;
+      } else {
+        turnMessages = appendStreamSalvageMessages(
+          turnMessages,
+          priorMessages,
+          openToolCalls,
+          pendingSalvageReason ?? '',
+          realResults,
+        );
+        // info 合成结果已配对：清空未回清单与恢复标记（恢复轮内新增调用重新登记）
+        openToolCalls.length = 0;
+        pendingSalvageReason = null;
+      }
       registerThreadRecentMessages(threadId, turnMessages);
-      // info 合成结果已配对：清空未回清单与恢复标记（恢复轮内新增调用重新登记）
-      openToolCalls.length = 0;
-      pendingSalvageReason = null;
       // info 同首轮流：建连重试已在 native model 内部
       void dumpRequestSnapshot({
         threadId,
@@ -26190,6 +26240,9 @@ export async function runIdeChatTurn(
               transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
             }
           : {}),
+          // info Gemini 标题 runaway 提醒已用后关闭，防同一轮重复提醒
+          geminiHeaderRunReminder:
+            geminiReminderEnabled && geminiReminderRound < GEMINI_HEADER_REMINDER_MAX,
           // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
           onKeepalive: () => timeoutManager.onChunk(),
         },
@@ -26553,6 +26606,9 @@ export async function runIdeChatTurn(
               transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
             }
           : {}),
+          // info Gemini 标题 runaway 提醒已用后关闭，防同一轮重复提醒
+          geminiHeaderRunReminder:
+            geminiReminderEnabled && geminiReminderRound < GEMINI_HEADER_REMINDER_MAX,
           // info 心跳续期：保活帧预算内回调外层超时管理器同源续期（流重建路径统一接线）
           onKeepalive: () => timeoutManager.onChunk(),
         },
@@ -26812,6 +26868,9 @@ export async function runIdeChatTurn(
               transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
             }
           : {}),
+          // info Gemini 标题 runaway 提醒已用后关闭，防同一轮重复提醒
+          geminiHeaderRunReminder:
+            geminiReminderEnabled && geminiReminderRound < GEMINI_HEADER_REMINDER_MAX,
           // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
           onKeepalive: () => timeoutManager.onChunk(),
         },
@@ -27039,6 +27098,9 @@ export async function runIdeChatTurn(
               transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
             }
           : {}),
+          // info Gemini 标题 runaway 提醒已用后关闭，防同一轮重复提醒
+          geminiHeaderRunReminder:
+            geminiReminderEnabled && geminiReminderRound < GEMINI_HEADER_REMINDER_MAX,
           // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
           onKeepalive: () => timeoutManager.onChunk(),
         },

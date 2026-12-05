@@ -10,6 +10,9 @@
 /** 连续摘要标题 runaway 阈值（远高于合法硬问题深度，仍能快速命中真实病理） */
 export const GEMINI_HEADER_RUNAWAY_THRESHOLD = 36;
 
+/** 每轮允许注入的标题 runaway 提醒上限（首次提醒后继续一次，再 runaway 回落既有错误） */
+export const GEMINI_HEADER_REMINDER_MAX = 1;
+
 // info 单行是否为摘要标题：整行 ATX 标题（##...）或整行粗体/粗斜体（**Title**）
 export function isReasoningSummaryHeader(line: string): boolean {
   return /^#{1,6}[ \t]+\S/.test(line) || /^\*{2,3}.+\*{2,3}$/.test(line);
