@@ -56,10 +56,17 @@ import {
 } from "./browserFrameTree";
 import {
   BrowserReadTimeoutError,
+  currentBrowserReadSignal,
   remainingBrowserReadMs,
   runWithBrowserReadBudget,
   withBrowserReadTimeout,
 } from "./browserReadBudget";
+import {
+  parseBrowserExpectSpec,
+  waitForBrowserExpect,
+  type BrowserExpectSnapshot,
+  type BrowserExpectSpec,
+} from "./browserActExpect";
 import {
   clearBrowserTargetQuarantine,
   getBrowserTargetQuarantineReason,
@@ -111,9 +118,24 @@ export const PLAYWRIGHT_TOOL_ACTIONS = [
   "audit",
   "screenshot",
   "assert",
+  "act",
   "drag",
   "dialog",
   "frame_list",
+] as const;
+
+/** act 可嵌套执行的动作（执行后按 expect 校验真实 DOM/URL） */
+export const PLAYWRIGHT_ACT_INNER_ACTIONS = [
+  "navigate",
+  "reload",
+  "click",
+  "click_at",
+  "mouse_move",
+  "hover",
+  "fill",
+  "press_key",
+  "scroll",
+  "wait_for",
 ] as const;
 
 /** 元素定位选项（多选一；均缺省时视为无效定位） */
@@ -308,6 +330,69 @@ function describeLocatorTarget(opts: ResolveLocatorOpts): string {
     return opts.selector;
   }
   return "<element>";
+}
+
+/** 判断参数中是否提供了至少一个元素定位条件 */
+function hasLocatorInput(opts: ResolveLocatorOpts): boolean {
+  return Boolean(
+    opts.role || opts.text || opts.label || opts.placeholder || opts.testId || opts.selector,
+  );
+}
+
+/** 安全解析工具结果的 JSON 载荷（解析失败返回 null） */
+function parseResultPayload(content: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(content) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读取一次 act 期望快照：只读取当前状态，不做等待；读取异常交给轮询层重试。
+ * @param params 页面、期望规格、定位选项与单次读取上限
+ */
+async function readBrowserExpectSnapshot(params: {
+  page: Page;
+  spec: BrowserExpectSpec;
+  opts: ResolveLocatorOpts;
+  attemptTimeoutMs: number;
+}): Promise<BrowserExpectSnapshot> {
+  const { page, spec, opts, attemptTimeoutMs } = params;
+  const base: BrowserExpectSnapshot = {
+    url: page.url(),
+    visible: null,
+    text: null,
+    value: null,
+    count: null,
+  };
+  if (spec.type === "url_matches") {
+    return base;
+  }
+  const loc = pickLocator(page, opts);
+  const count = await loc.count();
+  if (spec.type === "has_count") {
+    return { ...base, count };
+  }
+  if (count === 0) {
+    return { ...base, count };
+  }
+  const first = loc.first();
+  if (spec.type === "visible") {
+    return { ...base, count, visible: await first.isVisible() };
+  }
+  if (spec.type === "has_text") {
+    return {
+      ...base,
+      count,
+      text: (await first.textContent({ timeout: attemptTimeoutMs })) ?? "",
+    };
+  }
+  if (spec.type === "has_value") {
+    return { ...base, count, value: await first.inputValue({ timeout: attemptTimeoutMs }) };
+  }
+  return { ...base, count };
 }
 
 /** 拖拽落点分步数（交由 Playwright 内置插值，不自研缓动） */
@@ -1101,6 +1186,105 @@ export async function executePlaywrightTool(
             return errorResult(call, `unknown expect "${expectation}"`);
         }
         return jsonResult(call, { ok: true, target, expect: expectation });
+      }
+      case "act": {
+        // info act = 先执行一个真实动作，再按 expect 校验真实 DOM/URL；动作或校验失败都不报成功
+        const innerAction = readStringArg(
+          call.arguments,
+          "act_action",
+          "actAction",
+          "do_action",
+          "doAction",
+        );
+        if (!innerAction) {
+          return errorResult(
+            call,
+            "act_action is required for act (e.g. click/fill/press_key/navigate)",
+          );
+        }
+        if (
+          !(PLAYWRIGHT_ACT_INNER_ACTIONS as readonly string[]).includes(innerAction)
+        ) {
+          return errorResult(call, `act does not support action "${innerAction}"`);
+        }
+        const opts = buildLocatorOpts(call.arguments);
+        let spec: BrowserExpectSpec;
+        try {
+          spec = parseBrowserExpectSpec(call.arguments);
+        } catch (e) {
+          return errorResult(call, e instanceof Error ? e.message : String(e));
+        }
+        // info 需要定位的期望若缺少定位条件，立即明确报错，避免空等到超时
+        if (spec.type !== "url_matches" && !hasLocatorInput(opts)) {
+          return errorResult(
+            call,
+            `act expect ${spec.type} requires a locator (selector/role/text/label/placeholder/test_id)`,
+          );
+        }
+        // info 复用同一执行器执行内层动作：注入当前 page，走真实 click/fill/press/navigate 逻辑
+        const innerResult = await executePlaywrightTool(
+          {
+            id: call.id,
+            name: call.name,
+            arguments: { ...call.arguments, action: innerAction },
+          },
+          {
+            hostKey: ctx.hostKey,
+            workspaceRoot: ctx.workspaceRoot,
+            pageProvider: async () => ({
+              page,
+              context: page.context(),
+              webContentsId,
+            }),
+          },
+        );
+        if (innerResult.isError) {
+          const detail = innerResult.content.replace(/^Error:\s*/, "");
+          return errorResult(call, `act ${innerAction} failed: ${detail}`);
+        }
+        // info 内层动作触发原生弹窗时页面被阻塞，跳过期望校验并交回 dialog 流程
+        const innerPayload = parseResultPayload(innerResult.content);
+        if (innerPayload && innerPayload.dialogPending) {
+          return jsonResult(call, {
+            ok: true,
+            action: innerAction,
+            expect: spec.type,
+            dialogPending: innerPayload.dialogPending,
+            note: "act 动作触发了原生弹窗，期望校验已跳过；请先处理 dialog 后重试。",
+          });
+        }
+        const timeoutMs =
+          readNumberArg(
+            call.arguments,
+            "expect_timeout_ms",
+            "expectTimeoutMs",
+            "timeout_ms",
+            "timeoutMs",
+          ) ?? 8_000;
+        const pollMs = readNumberArg(call.arguments, "poll_ms", "pollMs") ?? 100;
+        const outcome = await waitForBrowserExpect({
+          spec,
+          timeoutMs,
+          pollMs,
+          signal: currentBrowserReadSignal(),
+          readSnapshot: (s) =>
+            readBrowserExpectSnapshot({
+              page,
+              spec: s,
+              opts,
+              attemptTimeoutMs: Math.min(timeoutMs, 1_000),
+            }),
+        });
+        if (!outcome.ok) {
+          return errorResult(call, `act expect ${spec.type} failed: ${outcome.reason}`);
+        }
+        return jsonResult(call, {
+          ok: true,
+          action: innerAction,
+          expect: spec.type,
+          ...(spec.type === "url_matches" ? {} : { target: describeLocatorTarget(opts) }),
+          url: page.url(),
+        });
       }
       case "drag": {
         // info 坐标拖拽：源/终点均按最近一张视口截图帧还原，与 click_at / mouse_move 同一套映射
