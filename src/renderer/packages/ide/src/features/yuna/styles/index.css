@@ -47749,6 +47749,26 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   background: var(--void-bg-3);
 }
 
+.ref-thread-badge--pinned {
+  color: var(--void-git-modified);
+  background: color-mix(in srgb, var(--void-git-modified) 14%, transparent);
+}
+
+.ref-thread-badge--interrupted {
+  color: var(--void-status-warning);
+  background: color-mix(in srgb, var(--void-status-warning) 14%, transparent);
+}
+
+.ref-thread-badge--error {
+  color: var(--void-status-danger-text);
+  background: color-mix(in srgb, var(--void-status-danger) 14%, transparent);
+}
+
+.ref-thread-badge--aborted {
+  color: var(--void-git-ignored);
+  background: color-mix(in srgb, var(--void-git-ignored) 16%, transparent);
+}
+
 /* 压缩卡附属说明行：保留条数 / snapcompact 帧数 / 前后 token 对比 */
 .ref-compaction-divider-meta {
   display: block;

@@ -137,6 +137,8 @@ function ThreadItemImpl(props: ThreadItemProps) {
 								isCurrent={isActive}
 								isFork={Boolean(th.forkedFromThreadId)}
 								forkParentTitle={forkParentTitle}
+								turnStatus={th.turnStatus}
+								pinned={Boolean(th.pinned)}
 							/>
 							<AcpThreadPendingMark threadId={th.id} />
 						</span>

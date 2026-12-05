@@ -23,6 +23,8 @@ export type ThreadVersionInput = {
   tokenUsage?: { inputTokens: number; outputTokens: number };
   fileStateCount: number;
   pinned: boolean;
+  /** 末轮状态（参与版本：状态切换时增量列表必须回传该行） */
+  turnStatus?: string;
   messages: readonly ThreadVersionMessage[];
 };
 
@@ -91,6 +93,7 @@ export function computeThreadRowVersion(input: ThreadVersionInput): string {
     last ? `${last.role}:${boundedThreadTextDigest(last.content)}` : '-',
     previous ? `${previous.role}:${boundedThreadTextDigest(previous.content)}` : '-',
     input.pinned ? '1' : '0',
+    input.turnStatus ?? '',
   ].join('|');
   return `v1:${hashText(payload).toString(36)}`;
 }

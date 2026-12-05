@@ -1,3 +1,6 @@
+/** 会话末轮状态（主进程按真实消息终态与中断恢复标记透传；缺省表示无状态徽标） */
+export type ThreadTurnStatus = 'interrupted' | 'error' | 'aborted';
+
 export type ThreadInfo = {
 	id: string;
 	title: string;
@@ -25,6 +28,8 @@ export type ThreadInfo = {
 	parentThreadId?: string;
 	/** fork 来源父会话 id（普通会话无此字段；仅用于列表 Fork 徽标与父标题提示） */
 	forkedFromThreadId?: string;
+	/** 末轮状态（中断/错误/中止；缺省表示无状态徽标） */
+	turnStatus?: ThreadTurnStatus;
 };
 
 /** 侧边对话带入的起始上下文（来自主对话选区/最近进展） */
@@ -479,6 +484,7 @@ export function threadInfoListEqual(a: ThreadInfo[], b: ThreadInfo[]): boolean {
 			(x.tokenUsage?.totalOutput ?? 0) !== (y.tokenUsage?.totalOutput ?? 0) ||
 			(x.pinned ?? false) !== (y.pinned ?? false) ||
 			(x.forkedFromThreadId ?? '') !== (y.forkedFromThreadId ?? '') ||
+			(x.turnStatus ?? '') !== (y.turnStatus ?? '') ||
 			!sameStringList(x.filePaths, y.filePaths)
 		) {
 			return false;
@@ -514,8 +520,8 @@ export function applyThreadRowsPreservingDetails(prev: ThreadInfo[], incoming: T
 	const next = incoming.map((row) => {
 		const existing = prevById.get(row.id);
 		const merged = existing && existing.updatedAt === row.updatedAt
-			? // info modelId 显式取 incoming 值：服务端清除覆盖（字段缺失）时同步清除本地残留
-				{ ...existing, ...row, modelId: row.modelId }
+			? // info modelId/turnStatus 显式取 incoming 值：服务端清除覆盖（字段缺失）时同步清除本地残留
+				{ ...existing, ...row, modelId: row.modelId, turnStatus: row.turnStatus }
 			: row;
 		return normalizeThreadRow(merged);
 	});
@@ -533,8 +539,13 @@ export function mergeThreadDetailRows(prev: ThreadInfo[], details: ThreadInfo[])
 		if (!detail || detail.updatedAt !== row.updatedAt) {
 			return row;
 		}
-		// info modelId 显式取 detail 值：服务端清除覆盖（字段缺失）时同步清除本地残留
-		const merged = normalizeThreadRow({ ...row, ...detail, modelId: detail.modelId });
+		// info modelId/turnStatus 显式取 detail 值：服务端清除覆盖（字段缺失）时同步清除本地残留
+		const merged = normalizeThreadRow({
+			...row,
+			...detail,
+			modelId: detail.modelId,
+			turnStatus: detail.turnStatus,
+		});
 		if (!threadInfoListEqual([row], [merged])) {
 			changed = true;
 			return merged;

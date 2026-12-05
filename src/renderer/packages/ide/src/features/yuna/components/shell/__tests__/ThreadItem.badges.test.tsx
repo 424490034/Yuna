@@ -69,3 +69,21 @@ it('普通会话行不渲染徽标', () => {
 	const { container } = renderItem(makeThread({ id: 't3' }), { currentId: 't1' });
 	expect(container.querySelector('.ref-thread-badge')).toBeNull();
 });
+
+/** 末轮状态与置顶透传到行内徽标 */
+it('会话行按真实 turnStatus/pinned 渲染状态徽标', () => {
+	const { container } = renderItem(
+		makeThread({ id: 't4', turnStatus: 'interrupted', pinned: true }),
+		{ currentId: 't1' },
+	);
+	expect(container.querySelector('.ref-thread-badge--interrupted')?.textContent).toBe('已中断');
+	expect(container.querySelector('.ref-thread-badge--pinned')?.textContent).toBe('置顶');
+});
+
+/** 缺省 turnStatus 时不渲染状态徽标 */
+it('缺省 turnStatus 时不渲染状态徽标', () => {
+	const { container } = renderItem(makeThread({ id: 't5' }), { currentId: 't1' });
+	expect(container.querySelector('.ref-thread-badge--interrupted')).toBeNull();
+	expect(container.querySelector('.ref-thread-badge--error')).toBeNull();
+	expect(container.querySelector('.ref-thread-badge--aborted')).toBeNull();
+});
