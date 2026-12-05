@@ -26,7 +26,9 @@ import { buildAcpSpawnEnv } from '../../../codeCliAcp/spawn-env';
 import { applyLaunchPolicy } from '../../../codeCliAcp/launch-policy';
 import { buildLaunchEnv, resolveToolProvider, applyGatewayOverride, resolveGatewayRuntime, resolveProviderConfig, resolveProviderConfigBlock } from './codeCli/runtime';
 import { resolveLaunchCapability } from '../../../aiRuntime/codeCli/launchCapabilityCore';
-import { writeForProvider } from './codeCli/writeConfig';
+// info 编码 CLI 配置写入在调用时动态加载：writeConfig 会经网关运行时拉入 ESM-only 服务端依赖，
+// info 静态引入会把该依赖带到任意 require(codeCliAcp) 的调用方（如线程删除关闭 ACP 会话）
+
 // info 面板工具状态存储（per-provider configBlob 读取）；静态 import 与 writeConfig 等模块一致，无加载期副作用
 import { BinaryPreferenceStore } from '../../store/ai/binaryPreference';
 // info 对话框条目驱动解析依赖：IDE 设置快照（模型条目/本地 provider）+ 平台账户缓存反解（与 ideChatService 同源）
@@ -463,6 +465,8 @@ async function prepareFileCliWrite(
   });
   // info 网关判定与 spawn 链路同源：网关运行时可用即走网关写盘（真实 key 不落盘）
   const gateway = (await resolveGatewayRuntime()) !== null;
+  // info 延迟加载配置写入模块（避免模块加载期拉入 ESM-only 网关依赖）
+  const { writeForProvider } = await import('./codeCli/writeConfig');
   const result = await writeForProvider({
     toolId: cliId,
     providerId,
