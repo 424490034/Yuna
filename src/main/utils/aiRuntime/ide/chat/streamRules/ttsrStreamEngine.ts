@@ -7,6 +7,7 @@
  */
 import { buildTtsrCorrectionInstruction } from './ttsrCorrectionText';
 import { scanTtsrRule } from './ttsrRuleScanner';
+import { toolScopesAllow } from './ttsrToolScopeCore';
 import {
   TTSR_STREAM_EXCERPT_MAX_CHARS,
   TTSR_STREAM_MAX_CORRECTIONS,
@@ -34,6 +35,10 @@ export interface TtsrStreamPushInput {
   source: TtsrStreamSource;
   /** 增量文本 */
   delta: string;
+  /** 工具名（tool 源用于细粒度作用域判定） */
+  toolName?: string;
+  /** 工具目标文件路径（tool 源用于文件后缀 glob 判定） */
+  filePath?: string;
   /** 是否流结束（结束会冲刷滞留尾部） */
   final?: boolean;
   /** 中断纠偏当前尝试次数（缺省 1） */
@@ -118,6 +123,10 @@ export class TtsrStreamRuleEngine {
       if (!rule.scopes.has(input.source) || rule.question || rule.patterns.length === 0) {
         continue;
       }
+      // info tool 源按工具名/文件后缀细粒度作用域过滤（路径未知的增量延后到落定冲刷补判）
+      if (input.source === 'tool' && !toolScopesAllow(rule.toolScopes, input.toolName, input.filePath)) {
+        continue;
+      }
       if (rule.repeat === 'once' && this.#firedOnce.has(rule.name)) {
         this.#emit({
           kind: 'repeat_suppressed',
@@ -175,7 +184,11 @@ export class TtsrStreamRuleEngine {
     const matches: TtsrStreamMatch[] = [];
     const notices: TtsrStreamNotice[] = [];
     for (const rule of this.#rules) {
-      if (!rule.scopes.has('tool') || rule.astPatterns.length === 0) {
+      if (
+        !rule.scopes.has('tool') ||
+        rule.astPatterns.length === 0 ||
+        !toolScopesAllow(rule.toolScopes, input.toolName, input.filePath)
+      ) {
         continue;
       }
       if (rule.repeat === 'once' && this.#firedOnce.has(rule.name)) {

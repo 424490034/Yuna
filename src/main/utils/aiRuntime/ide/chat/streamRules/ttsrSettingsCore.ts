@@ -4,6 +4,7 @@
  * 默认关闭；设置快照读取 agent.streamRules，环境变量
  * YUAN_TTSR_STREAM_RULES 可整体覆盖。非法配置降级为关闭并给出告警。
  */
+import { getBuiltinStreamRules } from './builtinStreamRules';
 import {
   TTSR_STREAM_DEFAULT_HOLDBACK_CHARS,
   TTSR_STREAM_DEFAULT_MAX_BUFFER_CHARS,
@@ -162,6 +163,45 @@ function parseAllowRules(value: unknown): string[] | undefined {
   return value.filter((item): item is string => typeof item === 'string').map((item) => item.trim());
 }
 
+/** 解析禁用规则名清单（去空白、去空串） */
+function parseDisabledRules(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const names = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  return names.length > 0 ? names : undefined;
+}
+
+/**
+ * 合并内置默认规则：用户规则同名优先，禁用名单整体剔除。
+ * @param userRules 用户配置规则
+ * @param disabledRules 禁用名单
+ * @param builtinRules 内置规则开关（仅显式 false 关闭）
+ * @returns 合并后的规则清单
+ */
+function mergeBuiltinRules(
+  userRules: readonly TtsrStreamRule[],
+  disabledRules: readonly string[] | undefined,
+  builtinRules: boolean | undefined,
+): TtsrStreamRule[] {
+  if (builtinRules === false) {
+    return [...userRules];
+  }
+  const disabled = new Set(disabledRules ?? []);
+  const seen = new Set(userRules.map((rule) => rule.name));
+  const merged = userRules.filter((rule) => !disabled.has(rule.name));
+  for (const rule of getBuiltinStreamRules(disabled)) {
+    if (seen.has(rule.name)) {
+      continue;
+    }
+    merged.push(rule);
+  }
+  return merged;
+}
+
 /** 解析规则配置对象 */
 function parseConfig(value: Record<string, unknown>): { config: TtsrStreamRuleConfig; warnings: string[] } {
   const warnings: string[] = [];
@@ -173,11 +213,21 @@ function parseConfig(value: Record<string, unknown>): { config: TtsrStreamRuleCo
   if (value.allowRules !== undefined && allowRules === undefined) {
     warnings.push('allowRules 必须是字符串数组，已忽略白名单');
   }
+  const disabledRules = parseDisabledRules(value.disabledRules);
+  const builtinRules =
+    value.builtinRules === false ? false : value.builtinRules === true ? true : undefined;
+  const enabled = value.enabled === true;
+  // info 内置默认规则随开关合并；用户同名规则优先，禁用名单整体剔除
+  const rules = enabled
+    ? mergeBuiltinRules(parsedRules.rules, disabledRules, builtinRules)
+    : parsedRules.rules;
   return {
     config: {
-      enabled: value.enabled === true,
-      rules: parsedRules.rules,
+      enabled,
+      rules,
       ...(allowRules !== undefined ? { allowRules } : {}),
+      ...(builtinRules !== undefined ? { builtinRules } : {}),
+      ...(disabledRules !== undefined ? { disabledRules } : {}),
       holdbackChars: normalizeHoldback(value.holdbackChars),
       maxBufferChars: normalizeMaxBuffer(value.maxBufferChars),
     },

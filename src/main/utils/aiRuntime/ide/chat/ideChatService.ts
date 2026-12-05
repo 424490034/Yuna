@@ -24355,6 +24355,8 @@ export async function runIdeChatTurn(
       source: TtsrStreamSource,
       content: string,
       final = false,
+      toolName?: string,
+      filePath?: string,
     ): boolean => {
       if (!ttsrCoordinator.enabled || !ttsrCoordinator.hasRulesForSource(source)) {
         return false;
@@ -24363,6 +24365,8 @@ export async function runIdeChatTurn(
         streamKey,
         source,
         delta: content,
+        ...(toolName ? { toolName } : {}),
+        ...(filePath ? { filePath } : {}),
         correctionAttempt: ttsrCorrectionRound + 1,
         correctionMaxAttempts: TTSR_STREAM_MAX_CORRECTIONS,
         ...(final ? { final: true } : {}),
@@ -24374,19 +24378,23 @@ export async function runIdeChatTurn(
     /** 投喂思考增量 */
     const pushTtsrThinking = (content: string, final = false): boolean =>
       ttsrThinkingEnabled ? pushTtsrSource('thinking', 'thinking', content, final) : false;
-    /** 投喂工具参数增量 */
-    const pushTtsrToolDelta = (toolCallId: string, delta: string): boolean => {
+    /** 投喂工具参数增量（携带工具名供细粒度作用域判定） */
+    const pushTtsrToolDelta = (toolCallId: string, delta: string, toolName?: string): boolean => {
       if (!ttsrToolEnabled || !toolCallId || !delta) {
         return false;
       }
-      return pushTtsrSource(`tool:${toolCallId}`, 'tool', delta);
+      return pushTtsrSource(`tool:${toolCallId}`, 'tool', delta, false, toolName);
     };
-    /** 工具参数结束时冲刷工具流（触发跨块命中） */
-    const flushTtsrToolStream = (toolCallId: string): boolean => {
+    /** 工具参数结束时冲刷工具流（携带工具名与目标文件，触发跨块与后缀门命中） */
+    const flushTtsrToolStream = (
+      toolCallId: string,
+      toolName?: string,
+      filePath?: string,
+    ): boolean => {
       if (!ttsrToolEnabled || !toolCallId) {
         return false;
       }
-      return pushTtsrSource(`tool:${toolCallId}`, 'tool', '', true);
+      return pushTtsrSource(`tool:${toolCallId}`, 'tool', '', true, toolName, filePath);
     };
     /** 工具快照结构匹配（ast-grep） */
     const pushTtsrToolSnapshot = async (input: {
@@ -25663,7 +25671,11 @@ export async function runIdeChatTurn(
         }
         case 'tool-input-delta': {
           // info 流中规则：工具参数增量进入工具作用域（跨块命中在 tool-call 冲刷）
-          const toolDeltaInterrupt = pushTtsrToolDelta(evt.toolCallId ?? '', evt.delta);
+          const toolDeltaInterrupt = pushTtsrToolDelta(
+            evt.toolCallId ?? '',
+            evt.delta,
+            evt.toolName,
+          );
           // info 推测执行：read 类工具参数增量喂入（部分 JSON 提取路径后提前登记候选）
           speculativeSession?.onToolInputDelta(evt.toolCallId, evt.delta);
           // info 参数增量：仅活跃写类工具 + 未超上限（超限静默停止，UI 显示已收到的部分）
@@ -25742,8 +25754,13 @@ export async function runIdeChatTurn(
             phase: 'executing',
             ...(hasNonce ? { streamNonce } : {}),
           });
-          // info 流中规则：参数流结束冲刷工具作用域，并对写类快照做结构匹配
-          const toolRegexInterrupt = flushTtsrToolStream(evt.toolCallId ?? '');
+          // info 流中规则：参数流结束冲刷工具作用域（携带工具名与目标文件），并对写类快照做结构匹配
+          const toolFilePath = readTtsrToolFilePath((evt.args ?? {}) as Record<string, unknown>);
+          const toolRegexInterrupt = flushTtsrToolStream(
+            evt.toolCallId ?? '',
+            evt.toolName,
+            toolFilePath,
+          );
           const toolAstInterrupt = await pushTtsrToolSnapshot({
             toolCallId: evt.toolCallId ?? evt.toolName,
             toolName: evt.toolName,

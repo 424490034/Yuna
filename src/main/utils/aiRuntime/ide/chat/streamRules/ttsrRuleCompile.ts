@@ -7,12 +7,15 @@
 import { LinearRegExp } from '../../../../regex';
 import type {
   CompiledTtsrStreamRule,
+  CompiledTtsrStreamToolScope,
   TtsrRepeatPolicy,
   TtsrRuleCompileIssue,
   TtsrStreamAction,
   TtsrStreamRule,
   TtsrStreamSource,
+  TtsrStreamToolScope,
 } from './ttsrRuleTypes';
+import { compileStreamPathGlob } from './ttsrToolScopeCore';
 
 /** 合法来源集合 */
 const VALID_SOURCES: ReadonlySet<string> = new Set(['text', 'thinking', 'tool']);
@@ -46,6 +49,31 @@ function normalizeScopes(scope: TtsrStreamRule['scope']): ReadonlySet<TtsrStream
   const raw = typeof scope === 'string' ? [scope] : [...scope];
   const scopes = raw.filter(isStreamSource);
   return new Set(scopes.length > 0 ? scopes : ['text']);
+}
+
+/** 归一化工具细粒度作用域（工具名小写；路径 glob 预编译） */
+function normalizeToolScopes(
+  raw: readonly TtsrStreamToolScope[] | undefined,
+): CompiledTtsrStreamToolScope[] {
+  if (!raw || raw.length === 0) {
+    return [];
+  }
+  const compiled: CompiledTtsrStreamToolScope[] = [];
+  for (const scope of raw) {
+    const tool = scope.tool?.trim().toLowerCase() || undefined;
+    const glob = scope.glob?.trim() || undefined;
+    const pathGlob = glob ? compileStreamPathGlob(glob) : undefined;
+    if (!tool && !glob) {
+      compiled.push({});
+      continue;
+    }
+    compiled.push({
+      ...(tool ? { tool } : {}),
+      ...(glob ? { glob } : {}),
+      ...(pathGlob ? { pathGlob } : {}),
+    });
+  }
+  return compiled;
 }
 
 /** 归一化正则标志（自动补 g，移除不支持跨块保留的 y） */
@@ -138,6 +166,11 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
   if (validPatterns.length === 0 && astPatterns.length === 0 && !question) {
     return { issues };
   }
+  const toolScopes = normalizeToolScopes(rule.toolScopes);
+  const baseScopes = normalizeScopes(rule.scope);
+  // info 工具细粒度作用域存在时自动纳入 tool 源
+  const scopes =
+    toolScopes.length > 0 ? new Set<TtsrStreamSource>([...baseScopes, 'tool']) : baseScopes;
   return {
     compiled: {
       name: rule.name,
@@ -146,7 +179,8 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
       astPatterns,
       ...(question ? { question } : {}),
       action: resolveAction(rule),
-      scopes: normalizeScopes(rule.scope),
+      scopes,
+      toolScopes,
       ...(rule.correction?.trim() ? { correction: rule.correction.trim() } : {}),
       ...(rule.replacement !== undefined ? { replacement: rule.replacement } : {}),
       repeat: normalizeRepeat(rule.repeat),

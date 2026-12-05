@@ -8,6 +8,14 @@
 /** 规则匹配的流来源（正文 / 思考 / 工具参数） */
 export type TtsrStreamSource = 'text' | 'thinking' | 'tool';
 
+/** 工具细粒度作用域（工具名 + 文件路径 glob；两者皆缺省表示任意工具流） */
+export interface TtsrStreamToolScope {
+  /** 工具名（小写；缺省不限工具） */
+  tool?: string;
+  /** 文件路径 glob（缺省不限路径） */
+  glob?: string;
+}
+
 /** 纠偏动作：warn=注入纠正提示，interrupt=中断当前流并续跑，replace=替换命中文本 */
 export type TtsrStreamAction = 'warn' | 'interrupt' | 'replace';
 
@@ -30,6 +38,8 @@ export interface TtsrStreamRule {
   action?: TtsrStreamAction;
   /** 生效来源（缺省仅正文） */
   scope?: TtsrStreamSource | readonly TtsrStreamSource[];
+  /** 工具细粒度作用域（工具名 + 文件路径 glob；非空时自动纳入 tool 源） */
+  toolScopes?: readonly TtsrStreamToolScope[];
   /** 纠正提示文本（warn / interrupt 使用） */
   correction?: string;
   /** 替换文本（replace 使用） */
@@ -48,10 +58,24 @@ export interface TtsrStreamRuleConfig {
   rules?: readonly TtsrStreamRule[];
   /** 白名单（存在时仅名单内规则生效；空数组表示全部关闭） */
   allowRules?: readonly string[];
+  /** 是否合并内置默认规则（仅显式 false 关闭；随 streamRules.enabled 生效） */
+  builtinRules?: boolean;
+  /** 整体禁用的规则名（内置与用户规则一视同仁） */
+  disabledRules?: readonly string[];
   /** 输出滞留字符数（跨块替换所需，缺省 64） */
   holdbackChars?: number;
   /** 单流缓冲上限（超限降级直通） */
   maxBufferChars?: number;
+}
+
+/** 编译后的工具细粒度作用域 */
+export interface CompiledTtsrStreamToolScope {
+  /** 工具名（小写；缺省不限） */
+  tool?: string;
+  /** 文件路径 glob 原文 */
+  glob?: string;
+  /** 文件路径 glob 编译产物（非法模式缺省） */
+  pathGlob?: RegExp;
 }
 
 /** 编译后的单条规则 */
@@ -70,6 +94,8 @@ export interface CompiledTtsrStreamRule {
   action: TtsrStreamAction;
   /** 生效来源集合 */
   scopes: ReadonlySet<TtsrStreamSource>;
+  /** 工具细粒度作用域（已编译路径 glob） */
+  toolScopes: readonly CompiledTtsrStreamToolScope[];
   /** 纠正提示 */
   correction?: string;
   /** 替换文本 */
