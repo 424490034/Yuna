@@ -597,7 +597,9 @@ function ActivityLine({
 			seg.resultKind &&
 			(seg.resultLines.length > 0 || seg.resultKind === 'search'),
 	);
-	const hasExpandableBody = Boolean(seg.detail || hasResultCard);
+	/** 网页搜索详情：存在时展开体内渲染来源专用卡 */
+	const hasWebSearch = Boolean(seg.webSearch);
+	const hasExpandableBody = Boolean(seg.detail || hasResultCard || hasWebSearch);
 	const shouldHideWorkingTextCluster =
 		hidePendingTextCluster && showAgentWorking && !hasExpandableBody;
 	const [expandedBody, setExpandedBody] = useState(false);
@@ -705,14 +707,15 @@ function ActivityLine({
 					{seg.detail ? (
 						<pre className="ref-agent-activity-detail">{seg.detail}</pre>
 					) : null}
-					{hasResultCard ? (
+					{hasResultCard || hasWebSearch ? (
 						<Suspense fallback={null}>
 							<AgentResultCard
-								lines={seg.resultLines!}
-								kind={seg.resultKind!}
+								lines={seg.resultLines ?? []}
+								kind={seg.resultKind ?? 'plain'}
 								readSourcePath={seg.agentReadLink?.path}
 								onOpenFile={onOpenAgentFile}
 								diagnostics={seg.diagnostics}
+								webSearch={seg.webSearch}
 								animateLineReveal={showAgentWorking}
 								forceExpanded
 								hideToggleChrome

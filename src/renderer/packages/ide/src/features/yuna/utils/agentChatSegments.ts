@@ -18,6 +18,7 @@ import { classifyUnifiedDiffLines } from './unifiedDiffLines';
 import { DYNAMIC_UI_FENCE_LANGUAGE } from '../components/panel/widgetBlockUtils';
 import { summarizeTerminalArgs } from './terminalToolSummary';
 import { readMediaAttachmentSource, type MediaAttachmentSource } from './mediaAttachmentCore';
+import { parseWebSearchToolResult, type WebSearchDetails } from './webSearchDetails';
 import {
 	readToolRenderDetails,
 	stripToolRenderDetailsMarker,
@@ -137,6 +138,8 @@ export type ActivitySegment = {
 	displayTargets?: string[];
 	/** read 结果诊断（details 存在时挂载） */
 	diagnostics?: ToolDiagnostic[];
+	/** 网页搜索结果详情（工具结果可解析时挂载） */
+	webSearch?: WebSearchDetails;
 };
 
 export type ToolCallSegment = {
@@ -1503,6 +1506,11 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 		}
 		case 'WebSearch': {
 			const query = String(mk.args.query ?? '').trim();
+			// info 结果可解析出真实搜索详情时挂到活动行，供来源专用卡渲染
+			const webSearch =
+				!inProgress && !failed && typeof mk.result === 'string'
+					? parseWebSearchToolResult(mk.result)
+					: null;
 			return withNestActivity(
 				{
 					type: 'activity',
@@ -1512,6 +1520,7 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 					status: inProgress ? 'pending' : failed ? 'error' : 'success',
 					detail,
 					summary,
+					...(webSearch ? { webSearch } : {}),
 				},
 				mk
 			);

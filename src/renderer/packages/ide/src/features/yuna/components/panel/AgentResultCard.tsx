@@ -16,8 +16,10 @@ import {
 	languageIdFromPath,
 } from '../../utils/agentResultMonaco';
 import type { ToolDiagnostic } from '../../../../../../../../shared/ide/toolDiagnostics';
+import type { WebSearchDetails } from '../../utils/webSearchDetails';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { AgentGrepResultCard } from './AgentGrepResultCard';
+import { AgentWebSearchCard } from './AgentWebSearchCard';
 import { DiagnosticsSection } from './DiagnosticsSection';
 
 const RESULT_MONO_FONT = '11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -100,6 +102,8 @@ type Props = {
 	hideToggleChrome?: boolean;
 	/** read 结果诊断（details 存在时渲染在结果卡下方） */
 	diagnostics?: ToolDiagnostic[];
+	/** 网页搜索详情：存在时优先渲染来源专用卡 */
+	webSearch?: WebSearchDetails | null;
 	/**
 	 * 仅在本轮 Agent 实时生成（最后一条助手且 awaiting）时为 true。
 	 * 历史消息 / 重开应用后为 false，避免依赖进程内 Set 导致整段结果再次逐行「流式」播放。
@@ -115,6 +119,7 @@ export function AgentResultCard({
 	forceExpanded,
 	hideToggleChrome = false,
 	diagnostics,
+	webSearch,
 	animateLineReveal: _animateLineReveal = false,
 }: Props) {
 	/** 所有结果类型都不使用逐行动画，直接显示全文 */
@@ -429,6 +434,16 @@ export function AgentResultCard({
 			))}
 		</div>
 	);
+
+	// info 网页搜索详情存在时优先渲染来源专用卡（不依赖结果行）
+	if (webSearch) {
+		return (
+			<>
+				<AgentWebSearchCard details={webSearch} />
+				<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
+			</>
+		);
+	}
 
 	// info grep 结果统一交给分组卡片渲染（含空结果文案）
 	if (kind === 'search') {

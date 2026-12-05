@@ -6,8 +6,10 @@ import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentToolCardFooter } from './AgentToolCardFooter';
+import { AgentWebSearchCard } from './AgentWebSearchCard';
 import { AgentWriteCard } from './AgentWriteCard';
 import { DiagnosticsSection } from './DiagnosticsSection';
+import { isWebSearchToolName, parseWebSearchToolResult } from '../../utils/webSearchDetails';
 import { ToolCategoryIcon } from './toolCategoryIcons';
 import { isShellCommandTool } from '../../utils/toolCardFooter';
 import { resolveToolCategory } from '../../utils/toolCategory';
@@ -56,6 +58,11 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 		case 'ToolSearch':
 		case 'tool_search':
 			return String(args.query ?? args.pattern ?? args.term ?? '') || '(all deferred tools)';
+		case 'web__search':
+		case 'web_search':
+		case 'webSearch':
+		case 'WebSearch':
+			return String(args.query ?? '');
 		case 'Agent':
 		case 'delegate_task':
 		case 'Task':
@@ -207,6 +214,14 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 			: firstLine;
 	}, [isFailure, resultText]);
 
+	/** 网页搜索详情：仅成功结果可解析时提供，缺失回退通用结果区 */
+	const webSearchDetails = useMemo(() => {
+		if (!isWebSearchToolName(segment.name) || segment.success === false) {
+			return null;
+		}
+		return parseWebSearchToolResult(resultText);
+	}, [segment.name, segment.success, resultText]);
+
 	return (
 		<>
 		<div className={`ref-tool-card ${hasResult ? (isSuccess ? 'ref-tool-card--ok' : 'ref-tool-card--err') : 'ref-tool-card--pending'}`}>
@@ -262,6 +277,8 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 							success={segment.success}
 							onOpenFile={onOpenFile}
 						/>
+					) : webSearchDetails ? (
+						<AgentWebSearchCard details={webSearchDetails} />
 					) : (
 						<>
 							<div className="ref-tool-card-section">

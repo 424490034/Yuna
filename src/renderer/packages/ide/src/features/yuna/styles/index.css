@@ -48447,3 +48447,158 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-diagnostics-less:hover {
   background: var(--void-bg-2);
 }
+
+/* ── 网页搜索结果卡（AgentWebSearchCard） ── */
+.ref-web-search-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-1);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-web-search-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ref-web-search-meta {
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-web-search-model {
+  max-width: 100%;
+  padding: 1px 6px;
+  overflow: hidden;
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-3);
+  color: var(--void-fg-1);
+  font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--void-font-size-xs, 11px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-web-search-usage {
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs, 11px);
+}
+
+.ref-web-search-answer {
+  margin: 0;
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ref-web-search-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ref-web-search-source {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ref-web-search-source-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-3);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs, 11px);
+  font-weight: 600;
+}
+
+.ref-web-search-source-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ref-web-search-source-title {
+  color: var(--void-accent);
+  font-size: var(--void-font-size-sm);
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.ref-web-search-source-title:hover {
+  text-decoration: underline;
+}
+
+.ref-web-search-source-title:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 2px;
+}
+
+.ref-web-search-source-meta {
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs, 11px);
+}
+
+.ref-web-search-source-snippet {
+  margin: 0;
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ref-web-search-toggle {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: none;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-accent);
+  font: inherit;
+  font-size: var(--void-font-size-sm);
+  cursor: pointer;
+}
+
+.ref-web-search-toggle:hover {
+  background: var(--void-bg-2);
+}
+
+.ref-web-search-toggle:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 2px;
+}
+
+.ref-web-search-empty {
+  margin: 0;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-web-search-error {
+  margin: 0;
+  color: var(--void-status-danger);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
