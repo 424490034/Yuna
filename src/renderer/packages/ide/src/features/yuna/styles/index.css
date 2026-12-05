@@ -38314,12 +38314,27 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   min-height: 108px;
 }
 
-/* 空态文案容器 */
+/* 空态文案容器（分层主文案 + 可选恢复操作） */
 .ref-market-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   padding: 32px 0;
   text-align: center;
   color: var(--void-fg-3);
   font-size: 12px;
+}
+
+/* 空态主文案 */
+.ref-market-empty-text {
+  line-height: 1.5;
+}
+
+/* 空态恢复操作容器 */
+.ref-market-empty-action {
+  display: flex;
+  justify-content: center;
 }
 
 /* 错误横幅（安装失败可重试） */
@@ -47863,6 +47878,90 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 /* 安装成功后的 scope 来源提示（弱化色，不与主文案粘行） */
 .ref-mcp-market-success-scope {
   color: var(--void-fg-3);
+}
+
+/* 安装阶段反馈容器（成功/进行中横幅 + 阶段条 + 提示统一间距） */
+.ref-mcp-market-install {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* 阶段反馈内部横幅取消自身下边距，由父容器统一控制间距 */
+.ref-mcp-market-install .ref-mcp-market-progress,
+.ref-mcp-market-install .ref-mcp-market-success,
+.ref-mcp-market-install .ref-market-error-banner {
+  margin-bottom: 0;
+}
+
+/* 安装阶段横向列表 */
+.ref-mcp-market-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+}
+
+/* 单个安装阶段胶囊 */
+.ref-mcp-market-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--void-pill);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+/* 阶段状态点（默认灰色待开始） */
+.ref-mcp-market-stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--void-pill);
+  background: var(--void-border);
+}
+
+/* 进行中阶段：主色描边与脉冲点 */
+.ref-mcp-market-stage.is-active {
+  border-color: var(--void-accent);
+  color: var(--void-fg-1);
+}
+
+.ref-mcp-market-stage.is-active .ref-mcp-market-stage-dot {
+  background: var(--void-accent);
+  animation: ref-mcp-market-progress-pulse 1s ease-in-out infinite;
+}
+
+/* 已完成阶段：成功色文字与状态点 */
+.ref-mcp-market-stage.is-done {
+  color: var(--void-status-success);
+}
+
+.ref-mcp-market-stage.is-done .ref-mcp-market-stage-dot {
+  background: var(--void-status-success);
+}
+
+/* 阶段状态文字（弱化色，不与阶段名粘连） */
+.ref-mcp-market-stage-status {
+  color: var(--void-fg-3);
+}
+
+/* 阶段提示文案（后台连接等说明） */
+.ref-mcp-market-stage-hint {
+  margin: 0;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.5;
+}
+
+/* 错误横幅文案占满剩余空间并允许换行 */
+.ref-market-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.5;
 }
 
 /* 安装确认弹窗内容容器 */

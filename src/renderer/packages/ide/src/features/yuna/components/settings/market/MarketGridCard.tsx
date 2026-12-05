@@ -155,9 +155,16 @@ export function MarketChips({ options, value, onChange }: MarketChipsProps) {
 export interface MarketEmptyProps {
 	/** 空态主文案 */
 	text: string;
+	/** 空态附带的恢复操作（如重试搜索） */
+	action?: ReactNode;
 }
 
-/** 空态容器 */
-export function MarketEmpty({ text }: MarketEmptyProps) {
-	return <div className="ref-market-empty">{text}</div>;
+/** 空态容器（主文案 + 可选恢复操作） */
+export function MarketEmpty({ text, action }: MarketEmptyProps) {
+	return (
+		<div className="ref-market-empty">
+			<span className="ref-market-empty-text">{text}</span>
+			{action ? <div className="ref-market-empty-action">{action}</div> : null}
+		</div>
+	);
 }
