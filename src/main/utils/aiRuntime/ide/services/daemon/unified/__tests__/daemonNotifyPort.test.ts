@@ -273,6 +273,9 @@ describe('daemon 通知批次与端口预检', () => {
 			});
 			expect(opened.unit.state).toBe('failed');
 			expect(opened.unit.exitReason).toContain('already in use');
+			expect(opened.unit.exitReason).toContain('EADDRINUSE');
+			expect(opened.unit.exitReason).toContain(String(port));
+			// 预检失败不留下半启动状态：未拉起子进程。
 			expect(opened.unit.pids).toHaveLength(0);
 		} finally {
 			await disposeHarness(harness);
