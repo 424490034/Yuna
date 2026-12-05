@@ -160,6 +160,75 @@ describe('createToolHookRuntime', () => {
     });
   });
 
+  it('后置钩子 details 字段与原始详情浅合并', async () => {
+    const original = {
+      content: '旧内容',
+      details: { lines: 3 },
+      isError: false,
+    };
+    const executor: HookExecutor = async () => outcome({ stdout: '{"details":{"added":true}}' });
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'post-tool', command: 'detail', matcher: 'write_file' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => original } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).resolves.toEqual({
+      content: '旧内容',
+      details: { lines: 3, added: true },
+      isError: false,
+    });
+  });
+
+  it('后置钩子不得把失败结果改回成功', async () => {
+    const original = {
+      content: '失败',
+      details: { code: 1 },
+      isError: true,
+    };
+    const executor: HookExecutor = async () =>
+      outcome({ stdout: '{"content":"改写内容","isError":false}' });
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'post-tool', command: 'rewrite', matcher: 'write_file' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => original } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).resolves.toEqual({
+      content: '改写内容',
+      details: { code: 1 },
+      isError: true,
+    });
+  });
+
+  it('后置钩子可把成功结果标记为失败', async () => {
+    const executor: HookExecutor = async () => outcome({ stdout: '{"isError":true}' });
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'post-tool', command: 'fail', matcher: 'write_file' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({
+      write_file: { execute: async () => ({ content: 'ok', isError: false }) },
+    }) as Record<string, { execute: (input: unknown) => Promise<unknown> }>;
+    await expect(wrapped.write_file.execute({})).resolves.toEqual({
+      content: 'ok',
+      isError: true,
+    });
+  });
+
   it('附加上下文进入下一轮队列，后置上下文先于前置上下文', async () => {
     const executor: HookExecutor = async (req) => {
       const payload = JSON.parse(req.stdin) as { kind: string };

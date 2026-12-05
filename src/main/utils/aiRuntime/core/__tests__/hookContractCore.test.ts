@@ -5,6 +5,8 @@
 import {
   classifyHookResult,
   DEFAULT_HOOK_TIMEOUT_MS,
+  dropMalformedContextMessages,
+  mergeToolResultPatches,
   runHooks,
   type HookDefinition,
   type HookHandler,
@@ -159,5 +161,90 @@ describe('钩子稳定结果契约', () => {
       throw new Error('失败');
     })], {});
     expect(result.allowed).toBe(true);
+  });
+
+  it('details/isError 单独出现也归类为替换', () => {
+    expect(classifyHookResult({ details: { lines: 1 } })).toBe('override');
+    expect(classifyHookResult({ isError: true })).toBe('override');
+    expect(classifyHookResult({ status: 'ok', details: { lines: 1 } })).toBe('ok');
+  });
+});
+
+describe('上下文消息清洗', () => {
+  it('丢弃非法消息并逐条告警，合法消息顺序不变', () => {
+    const first = { role: 'system', content: '规则' };
+    const second = { role: 'user', content: [{ type: 'text', text: '你好' }] };
+    const dropped: Array<{ index: number; reason: string }> = [];
+    const kept = dropMalformedContextMessages(
+      [
+        first,
+        null,
+        { role: 'unknown', content: '非法角色' },
+        { role: 'assistant', content: '   ' },
+        second,
+        '非对象',
+      ],
+      (_message, data) => {
+        dropped.push({
+          index: Number(data?.index),
+          reason: String(data?.reason),
+        });
+      },
+    );
+    expect(kept).toEqual([first, second]);
+    expect(dropped).toEqual([
+      { index: 1, reason: '消息不是对象' },
+      { index: 2, reason: '角色非法' },
+      { index: 3, reason: '内容为空' },
+      { index: 5, reason: '消息不是对象' },
+    ]);
+  });
+
+  it('全部合法时原样返回且不告警', () => {
+    const warn = jest.fn();
+    const messages = [
+      { role: 'system', content: '规则' },
+      { role: 'tool', content: [{ type: 'text', text: '结果' }] },
+    ];
+    expect(dropMalformedContextMessages(messages, warn)).toEqual(messages);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('工具结果补丁合并', () => {
+  it('content 覆盖、details 对象浅合并', () => {
+    const original = { content: '旧内容', details: { lines: 3 } };
+    const merged = mergeToolResultPatches(original, [
+      { content: '新内容', details: { added: true } },
+    ]);
+    expect(merged).toEqual({ content: '新内容', details: { lines: 3, added: true } });
+  });
+
+  it('失败态粘滞：false 不得覆盖 true', () => {
+    const original = { content: '失败', details: { code: 1 }, isError: true };
+    expect(mergeToolResultPatches(original, { isError: false })).toEqual({
+      content: '失败',
+      details: { code: 1 },
+      isError: true,
+    });
+    expect(
+      mergeToolResultPatches(original, [{ isError: false }, { content: '仍失败' }]),
+    ).toEqual({ content: '仍失败', details: { code: 1 }, isError: true });
+  });
+
+  it('成功结果可被补丁标记为失败', () => {
+    expect(
+      mergeToolResultPatches({ content: 'ok', isError: false }, { isError: true }),
+    ).toEqual({ content: 'ok', isError: true });
+  });
+
+  it('无有效补丁时保持原始结果引用', () => {
+    const original = { content: 'ok' };
+    expect(mergeToolResultPatches(original, [{}])).toBe(original);
+    expect(mergeToolResultPatches('原始结果', {})).toBe('原始结果');
+  });
+
+  it('字符串结果按 content 替换', () => {
+    expect(mergeToolResultPatches('旧结果', { content: '新结果' })).toBe('新结果');
   });
 });
