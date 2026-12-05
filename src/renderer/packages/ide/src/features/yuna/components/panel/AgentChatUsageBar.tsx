@@ -1,11 +1,14 @@
 // info ACP 上下文用量底栏（T22/T25）：PrimaryLight→Primary 渐进填充；按统一分级转警告/危险色
-// info 缺数据（无 used）整块隐藏不占位；无 total 仅显示已用数值；数值走 formatTokenCount（K/M）
+// info 缺数据（无 used）整块隐藏不占位；无 total 仅显示已用数值；数值走统一 token 格式化（K/M）
 
 import styled from 'styled-components';
 import { useAcpVisibleUsage } from '../../utils/acpStreamStore';
 import { computeUsageDisplay } from '../../utils/acpUsage';
-import { resolveContextLevel, type ContextLevel } from '../../utils/contextLevel';
-import { formatTokenCount } from '../../utils/tokenFormat';
+import type { ContextLevel } from '../../utils/contextLevel';
+import {
+  formatContextUsageText,
+  resolveContextMeterLevel,
+} from '../../utils/contextMeterFormat';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -65,24 +68,35 @@ export function AgentChatUsageBar() {
   if (!display.visible || display.used === undefined) {
     return null;
   }
-  const tone = resolveContextLevel({ used: display.used, limit: display.total });
-  const usedText = formatTokenCount(display.used, { hideZeroDecimals: true });
+  // info 与输入区计量环共用同一分级纯函数与用量格式化，避免环/底栏口径分叉
+  const levelDetail = resolveContextMeterLevel({ used: display.used, limit: display.total });
+  const tone = levelDetail.level;
+  const usageText = formatContextUsageText({
+    used: display.used,
+    max: display.total ?? display.used,
+    percent: levelDetail.percent,
+  });
   // info 无 total：仅显示已用数值（不渲染填充条）
   if (display.total === undefined) {
     return (
       <Bar>
-        <Label $tone={tone}>{t('agent.acp.usage.usedOnly', { used: usedText })}</Label>
+        <Label $tone={tone}>{t('agent.acp.usage.usedOnly', { used: usageText.used })}</Label>
       </Bar>
     );
   }
-  const totalText = formatTokenCount(display.total, { hideZeroDecimals: true });
   const percent = Math.round((display.ratio ?? 0) * 100);
   return (
     <Bar>
       <Track>
         <Fill $percent={percent} $tone={tone} />
       </Track>
-      <Label $tone={tone}>{t('agent.acp.usage.usedTotal', { used: usedText, total: totalText })}</Label>
+      <Label $tone={tone}>
+        {t('agent.acp.usage.usedTotal', {
+          used: usageText.used,
+          total: usageText.max,
+          percent: usageText.percent ?? '0',
+        })}
+      </Label>
     </Bar>
   );
 }

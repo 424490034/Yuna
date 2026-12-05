@@ -1491,13 +1491,13 @@ export const messagesEn: Record<string, string> = {
   'app.currentMode': 'Current mode: {{mode}}',
   'app.resetAgentModeAria': 'Reset to Agent mode',
   'app.contextMeter.detailDefault':
-  	'Used: {{used}}\nCompaction threshold: {{max}} (model window {{window}}; history is compacted automatically at this line)\nNote: computed from the model active in this thread; recalculated when you switch models.',
+  	'Used: {{used}} / {{max}} ({{percent}}%)\nCompaction threshold: {{max}} (model window {{window}}; history is compacted automatically at this line)\nNote: computed from the model active in this thread; recalculated when you switch models.',
   'app.contextMeter.detailCustom':
-  	'Used: {{used}}\nCompaction threshold: {{max}} (model window {{window}}, set in Settings → Models → Advanced)\nNote: history is compacted automatically at this line.',
+  	'Used: {{used}} / {{max}} ({{percent}}%)\nCompaction threshold: {{max}} (model window {{window}}, set in Settings → Models → Advanced)\nNote: history is compacted automatically at this line.',
   'app.contextMeter.detailMaxContext':
-  	'Used: {{used}}\nCompaction threshold: {{max}} (Larger context is on — model window {{window}})\nNote: history is compacted automatically at this line.',
+  	'Used: {{used}} / {{max}} ({{percent}}%)\nCompaction threshold: {{max}} (Larger context is on — model window {{window}})\nNote: history is compacted automatically at this line.',
   'app.contextMeter.compactedThisTurn': 'History compacted last turn: {{before}} → {{after}}.',
- 'app.contextMeter.ariaSummary': 'Context: {{used}} used, compaction threshold {{max}}. {{note}}',
+ 'app.contextMeter.ariaSummary': 'Context: used {{used}} / {{max}} ({{percent}}%). {{note}}',
   'app.contextMeter.ariaDefaultNote': 'Derived from the model window.',
   'app.contextMeter.ariaCustomNote': 'Threshold comes from model settings.',
   'app.contextMeter.ariaMaxContextNote': 'Larger context is enabled.',
@@ -5374,7 +5374,7 @@ export const messagesEn: Record<string, string> = {
   'agent.acp.stall.stop': 'Force stop',
   'agent.acp.stall.stopping': 'Stopping…',
   'agent.acp.stall.stopFailed': 'Failed to stop, please retry',
-  'agent.acp.usage.usedTotal': 'Context {{used}} / {{total}}',
+  'agent.acp.usage.usedTotal': 'Context {{used}} / {{total}} ({{percent}}%)',
   'agent.acp.usage.usedOnly': 'Used {{used}}',
   'agent.acp.toolStatus.pending': 'Pending',
   'agent.acp.toolStatus.in_progress': 'Running',

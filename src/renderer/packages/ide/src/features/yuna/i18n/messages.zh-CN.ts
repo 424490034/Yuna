@@ -1468,13 +1468,13 @@ export const messagesZhCN: Record<string, string> = {
   'app.currentMode': '当前模式：{{mode}}',
   'app.resetAgentModeAria': '恢复为智能体模式',
   'app.contextMeter.detailDefault':
-  	'已用：{{used}}\n压缩阈值：{{max}}（模型窗口 {{window}}；已达阈值时自动压缩历史）\n说明：按当前会话模型计算，会话切换模型后立即重算。',
+  	'已用：{{used}} / {{max}}（{{percent}}%）\n压缩阈值：{{max}}（模型窗口 {{window}}；已达阈值时自动压缩历史）\n说明：按当前会话模型计算，会话切换模型后立即重算。',
   'app.contextMeter.detailCustom':
-  	'已用：{{used}}\n压缩阈值：{{max}}（模型窗口 {{window}}，已在「设置 → 模型 → 高级」中指定）\n说明：已达阈值时自动压缩历史。',
+  	'已用：{{used}} / {{max}}（{{percent}}%）\n压缩阈值：{{max}}（模型窗口 {{window}}，已在「设置 → 模型 → 高级」中指定）\n说明：已达阈值时自动压缩历史。',
   'app.contextMeter.detailMaxContext':
-  	'已用：{{used}}\n压缩阈值：{{max}}（已开启「更大上下文」，模型窗口 {{window}}）\n说明：已达阈值时自动压缩历史。',
+  	'已用：{{used}} / {{max}}（{{percent}}%）\n压缩阈值：{{max}}（已开启「更大上下文」，模型窗口 {{window}}）\n说明：已达阈值时自动压缩历史。',
   'app.contextMeter.compactedThisTurn': '上一轮已压缩历史：{{before}} → {{after}}。',
- 'app.contextMeter.ariaSummary': '上下文：已用 {{used}}，压缩阈值 {{max}}。{{note}}',
+ 'app.contextMeter.ariaSummary': '上下文：已用 {{used}} / {{max}}（{{percent}}%）。{{note}}',
   'app.contextMeter.ariaDefaultNote': '按模型窗口折算。',
   'app.contextMeter.ariaCustomNote': '阈值来自模型设置。',
   'app.contextMeter.ariaMaxContextNote': '已开启更大上下文。',
@@ -5259,7 +5259,7 @@ export const messagesZhCN: Record<string, string> = {
   'agent.acp.stall.stop': '强制停止',
   'agent.acp.stall.stopping': '正在停止…',
   'agent.acp.stall.stopFailed': '停止失败，请重试',
-  'agent.acp.usage.usedTotal': '上下文 {{used}} / {{total}}',
+  'agent.acp.usage.usedTotal': '上下文 {{used}} / {{total}}（{{percent}}%）',
   'agent.acp.usage.usedOnly': '已用 {{used}}',
   'agent.acp.toolStatus.pending': '等待中',
   'agent.acp.toolStatus.in_progress': '进行中',
