@@ -72,6 +72,9 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   const composerStore = jest.requireActual<
     typeof import('../../../../../packages/ide/src/features/yuna/utils/composerStore')
   >('../../../../../packages/ide/src/features/yuna/utils/composerStore');
+  const agentTurnFocus = jest.requireActual<
+    typeof import('../../../../../packages/ide/src/features/yuna/utils/agentTurnFocus')
+  >('../../../../../packages/ide/src/features/yuna/utils/agentTurnFocus');
   return {
     composerSegmentsStore: composerStore.composerSegmentsStore,
     useI18n: () => ({
@@ -85,6 +88,8 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
         { value: null },
         children,
       ),
+    useChatAutoScrollEnabled: () => true,
+    buildConversationRenderKey: agentTurnFocus.buildConversationRenderKey,
     useMessagesScroll: () => ({
       messagesViewportRef: { current: null },
       messagesTrackRef: { current: null },
@@ -92,6 +97,7 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
       onMessagesScroll: () => undefined,
       scrollMessagesToBottom: () => undefined,
       scheduleMessagesScrollToBottom: () => undefined,
+      registerProgrammaticBottomScrollWrite: () => undefined,
     }),
     segmentsToWireText: composerSegments.segmentsToWireText,
     userMessageToSegments: composerSegments.userMessageToSegments,

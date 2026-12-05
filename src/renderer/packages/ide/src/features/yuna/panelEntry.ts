@@ -41,6 +41,8 @@ export type I18nContextValue = ReturnType<typeof useI18n>;
 // 嵌入宿主所需的最小运行时能力：壳上下文、设置与工作区真实数据、输入片段转换、外观默认值
 export { AppShellProviders, useAppShellSettings } from './components/shell/appShellContexts';
 export { useSettings } from './hooks/useSettings';
+export { useChatAutoScrollEnabled } from './hooks/useChatAutoScrollEnabled';
+export { buildConversationRenderKey } from './utils/agentTurnFocus';
 // info 知识库多选状态（宿主受控选择与嵌入面板 + 菜单共用同一实现）
 export { useComposerKnowledgeBases } from './hooks/useComposerKnowledgeBases';
 export type {

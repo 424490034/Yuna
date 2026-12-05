@@ -74,8 +74,27 @@ it('高度上报消息更新 iframe 高度', async () => {
 			buildMessageEvent({ source: 'dynamic-ui-widget', nonce, type: 'resize', height: 640 })
 		);
 	});
+	// info 高度上报按 120ms 合帧，首报在窗口结束后应用
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 150));
+	});
 	// info 高度经 styled-components 注入样式表（非内联 style 属性）
 	expect(collectInjectedCss()).toMatch(/height:\s*640px/);
+	// info 小于 4px 的尾差先被阈值跳过
+	act(() => {
+		window.dispatchEvent(
+			buildMessageEvent({ source: 'dynamic-ui-widget', nonce, type: 'resize', height: 642 })
+		);
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 150));
+	});
+	expect(collectInjectedCss()).not.toMatch(/height:\s*642px/);
+	// info 静默收敛后强制应用最后一次 2px 漂移，避免底部被裁
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 150));
+	});
+	expect(collectInjectedCss()).toMatch(/height:\s*642px/);
 	// info 非法 nonce 消息被拒绝，高度不再变化
 	act(() => {
 		window.dispatchEvent(

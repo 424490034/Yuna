@@ -11,6 +11,7 @@ import {
 	WIDGET_HEIGHT_APPLY_THRESHOLD_PX,
 	WIDGET_HEIGHT_INITIAL,
 	WIDGET_RESIZE_FLUSH_INTERVAL_MS,
+	WIDGET_RESIZE_SETTLE_MS,
 	type WidgetContentMessage,
 	type WidgetThemeMessage,
 } from './widgetBlockUtils';
@@ -93,14 +94,45 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 	const [height, setHeight] = useState(WIDGET_HEIGHT_INITIAL);
 	// info 高度上报合帧窗口内暂存的最新值（多次上报只应用一次）
 	const pendingResizeRef = useRef<number | null>(null);
+	// info 最近一次上报原始高度：静默收敛时强制应用，避免 1-3px 漂移永久不落地
+	const latestResizeRef = useRef<number | null>(null);
 	// info 高度上报合帧句柄
 	const resizeFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	// info 高度上报静默收敛句柄
+	const resizeSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// info 是否已应用过首次上报（首次绕过应用阈值）
 	const hasAppliedResizeRef = useRef(false);
 	// info 被阈值跳过的累计高度漂移（px）：累计达阈值后一并应用
 	const skippedResizeDeltaRef = useRef(0);
 	// info iframe 元素引用（主题/内容下发用）
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
+
+	/** 应用一次高度上报：force=true 时忽略阈值，用于静默收敛最后一次微漂移 */
+	const applyResizeHeight = useCallback((raw: number, force: boolean) => {
+		const clamped = clampWidgetHeight(raw);
+		setHeight((prev) => {
+			// info 静默收敛仅在确有未落地漂移时写一次，避免无意义重渲染
+			if (force && Math.abs(skippedResizeDeltaRef.current) < 0.5) {
+				return prev;
+			}
+			// info 首次上报绕过阈值：初始占位高度与真实高度接近时必须校正
+			if (!hasAppliedResizeRef.current) {
+				hasAppliedResizeRef.current = true;
+				skippedResizeDeltaRef.current = 0;
+				return clamped;
+			}
+			// info 累计漂移：单次差值小于阈值的缓慢变化累计达阈值后一并应用，避免内容被裁
+			skippedResizeDeltaRef.current += clamped - prev;
+			if (
+				force ||
+				Math.abs(skippedResizeDeltaRef.current) >= WIDGET_HEIGHT_APPLY_THRESHOLD_PX
+			) {
+				skippedResizeDeltaRef.current = 0;
+				return clamped;
+			}
+			return prev;
+		});
+	}, []);
 	// info 节流句柄：content 高频变化时合并为一次推送
 	const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// info 最新待推送内容（节流窗口内被覆盖）
@@ -113,6 +145,13 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 		() => buildStreamingSrcDoc({ theme: readHostTheme(), nonce, palette: readHostPalette() }),
 		[nonce]
 	);
+
+	// info iframe 重载（nonce 变化）时重置高度去抖簿记，让新文档首报绕过阈值校正
+	useEffect(() => {
+		hasAppliedResizeRef.current = false;
+		skippedResizeDeltaRef.current = 0;
+		latestResizeRef.current = null;
+	}, [nonce]);
 
 	// info iframe 就绪后向内推送累计内容（剥离脚本）
 	const postContent = useCallback(
@@ -193,6 +232,18 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 		const onMessage = (event: MessageEvent) => {
 			if (isWidgetResizeMessage(event.data, nonce)) {
 				pendingResizeRef.current = event.data.height;
+				latestResizeRef.current = event.data.height;
+				// info 静默收敛：停止上报后强制应用最后一次微漂移，避免底部 1-3px 被裁
+				if (resizeSettleTimerRef.current !== null) {
+					clearTimeout(resizeSettleTimerRef.current);
+				}
+				resizeSettleTimerRef.current = setTimeout(() => {
+					resizeSettleTimerRef.current = null;
+					const latest = latestResizeRef.current;
+					if (latest != null) {
+						applyResizeHeight(latest, true);
+					}
+				}, WIDGET_RESIZE_SETTLE_MS);
 				if (resizeFlushTimerRef.current !== null) {
 					return;
 				}
@@ -200,25 +251,9 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 					resizeFlushTimerRef.current = null;
 					const raw = pendingResizeRef.current;
 					pendingResizeRef.current = null;
-					if (raw == null) {
-						return;
+					if (raw != null) {
+						applyResizeHeight(raw, false);
 					}
-					const clamped = clampWidgetHeight(raw);
-					setHeight((prev) => {
-						// info 首次上报绕过阈值：初始占位高度与真实高度接近时必须校正
-						if (!hasAppliedResizeRef.current) {
-							hasAppliedResizeRef.current = true;
-							skippedResizeDeltaRef.current = 0;
-							return clamped;
-						}
-						// info 累计漂移：单次差值小于阈值的缓慢变化累计达阈值后一并应用，避免内容被裁
-						skippedResizeDeltaRef.current += clamped - prev;
-						if (Math.abs(skippedResizeDeltaRef.current) >= WIDGET_HEIGHT_APPLY_THRESHOLD_PX) {
-							skippedResizeDeltaRef.current = 0;
-							return clamped;
-						}
-						return prev;
-					});
 				}, WIDGET_RESIZE_FLUSH_INTERVAL_MS);
 			}
 		};
@@ -229,8 +264,12 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 				clearTimeout(resizeFlushTimerRef.current);
 				resizeFlushTimerRef.current = null;
 			}
+			if (resizeSettleTimerRef.current !== null) {
+				clearTimeout(resizeSettleTimerRef.current);
+				resizeSettleTimerRef.current = null;
+			}
 		};
-	}, [nonce]);
+	}, [nonce, applyResizeHeight]);
 
 	// info 宿主主题跟随：data-color-scheme / style / class 变化时同步 iframe（共享主题观察器）
 	useEffect(() => {

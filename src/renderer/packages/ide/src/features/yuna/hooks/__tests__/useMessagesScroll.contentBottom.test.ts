@@ -5,6 +5,7 @@
  * 3. 距离底部/贴底判定口径不变。
  */
 import {
+	derivePinnedBottomIntent,
 	measureMessagesScroll,
 	resolveContentBottomFromGeometry,
 	type MessagesContentBottomGeometry,
@@ -56,5 +57,21 @@ describe('measureMessagesScroll', () => {
 		expect(metrics.distanceFromBottom).toBe(50);
 		expect(metrics.nearBottom).toBe(true);
 		expect(metrics.canJumpToBottom).toBe(true);
+	});
+});
+
+describe('derivePinnedBottomIntent', () => {
+	it('用户滚回近底时重新建立贴底意图', () => {
+		expect(derivePinnedBottomIntent(false, { nearBottom: true }, 'user')).toBe(true);
+		expect(derivePinnedBottomIntent(true, { nearBottom: false }, 'user')).toBe(false);
+	});
+
+	it('布局变化不会把用户主动上滚后的意图重新拉回', () => {
+		expect(derivePinnedBottomIntent(false, { nearBottom: true }, 'layout')).toBe(false);
+	});
+
+	it('布局变化保持原有贴底意图', () => {
+		expect(derivePinnedBottomIntent(true, { nearBottom: false }, 'layout')).toBe(true);
+		expect(derivePinnedBottomIntent(false, { nearBottom: false }, 'programmatic')).toBe(false);
 	});
 });

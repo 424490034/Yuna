@@ -79,12 +79,6 @@ export function shouldSettleProgrammaticBottomScroll(params: ProgrammaticBottomC
 	return Math.abs(params.distanceToTarget) <= 2 && params.stableFrames >= 3;
 }
 
-export type MessagesScrollSnapshot = {
-	scrollTop: number;
-	distanceFromBottom: number;
-	pinned: boolean;
-};
-
 export type MessagesScrollMetrics = {
 	maxScroll: number;
 	clampedTop: number;
@@ -110,13 +104,14 @@ export type UseMessagesScrollParams = {
 	awaitingReply: boolean;
 	/** 会话自动滚动开关（关闭后停止贴底跟随等一切自动滚动，用户手动跳底仍可用） */
 	autoScrollEnabled?: boolean;
+	/** 消息 track 的渲染键：composerMode 等导致 track 重挂载时用于重绑观察者 */
+	trackKey?: string;
 };
 
 export type UseMessagesScrollResult = {
 	messagesViewportRef: RefObject<HTMLDivElement | null>;
 	messagesTrackRef: RefObject<HTMLDivElement | null>;
 	pinMessagesToBottomRef: MutableRefObject<boolean>;
-	messagesScrollSnapshotByThreadRef: MutableRefObject<Map<string, MessagesScrollSnapshot>>;
 	showScrollToBottomButton: boolean;
 	onMessagesScroll: () => void;
 	scrollMessagesToBottom: (
@@ -284,8 +279,8 @@ export function measureMessagesScroll(
 /**
  * “贴底跟随”表示用户是否仍希望继续跟随最新消息，而不是当前几何上是否正好在底部。
  *
- * 只在用户滚动时根据位置改变该意图；布局增长 / team 卡片插入 / 视口缩放这些异步变化
- * 如果发生在用户原本贴底时，不应把贴底意图误判成 false。
+ * 只有用户滚动可以重新建立贴底意图；布局增长 / team 卡片插入 / 视口缩放等异步变化
+ * 只保持当前意图，不能在用户主动上滚后把贴底 intent 重新拉回。
  */
 export function derivePinnedBottomIntent(
 	previousPinned: boolean,
@@ -294,9 +289,6 @@ export function derivePinnedBottomIntent(
 ): boolean {
 	if (source === 'user') {
 		return metrics.nearBottom;
-	}
-	if (metrics.nearBottom) {
-		return true;
 	}
 	return previousPinned;
 }
@@ -317,7 +309,7 @@ export function deriveShowScrollToBottomButton(params: {
 }
 
 /**
- * 对话消息滚动控制：粘底跟随、滚动指示器、跳转按钮、线程切换时的位置恢复。
+ * 对话消息滚动控制：粘底跟随、滚动指示器、跳转按钮、会话切换后的贴底恢复。
  *
  * 当前实现遵循主流聊天列表的“follow output”思路：
  *  - `pinMessagesToBottomRef` 表示“是否继续跟随底部”的用户意图
@@ -334,13 +326,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		messagesThreadIdRef,
 		awaitingReply,
 		autoScrollEnabled = true,
+		trackKey,
 	} = params;
 
 	const messagesViewportRef = useRef<HTMLDivElement>(null);
 	const messagesTrackRef = useRef<HTMLDivElement>(null);
-	const messagesScrollSnapshotByThreadRef = useRef<Map<string, MessagesScrollSnapshot>>(
-		new Map<string, MessagesScrollSnapshot>()
-	);
 	const pendingMessagesScrollRestoreRef = useRef<string | null>(null);
 	const pinMessagesToBottomRef = useRef(true);
 	const [showScrollToBottomButton, setShowScrollToBottomButton] = useState(false);
@@ -360,6 +350,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	const programmaticBottomScrollTimerRef = useRef<number | null>(null);
 	const messagesTrackScrollHeightRef = useRef(0);
 	const messagesViewportClientHeightRef = useRef(0);
+	/** 上一次观测到的 scrollTop：用于识别用户主动上滚并立即停止贴底跟随 */
+	const lastObservedScrollTopRef = useRef(0);
 	/** 视口 scrollHeight 跟踪（ResizeObserver 内更新，用于内容塌缩检测） */
 	const messagesViewportScrollHeightRef = useRef(0);
 	/** 最近一次内容塌缩记录：null 表示无未决塌缩 */
@@ -439,7 +431,9 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			if (!el) {
 				return;
 			}
+			const previousScrollTop = lastObservedScrollTopRef.current;
 			const rawMetrics = measureMessagesScroll(el);
+			lastObservedScrollTopRef.current = rawMetrics.clampedTop;
 			// 浏览器钳制伪影保护：内容塌缩（如回合结束补高移除、卡片收起）导致 scrollHeight
 			// 缩水时，浏览器会把 scrollTop 钳到新 max 并派发 isTrusted 滚动事件。这不是用户
 			// 滚动，不能据此把贴底意图打死——塌缩之后 Brief 卡等内容会把高度补回来，届时
@@ -456,6 +450,10 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 					: isClampArtifact
 						? 'layout'
 						: source;
+			// info 用户主动上滚（含距底 120px 内的微调）立即退出贴底跟随，
+			// 避免布局/流式更新把视口又拉回底部形成拉锯。
+			const userScrolledUp =
+				effectiveSource === 'user' && rawMetrics.clampedTop < previousScrollTop - 0.5;
 			const track = messagesTrackRef.current;
 			const contentMaxScroll = resolveContentBottomFromGeometry(
 				el,
@@ -481,13 +479,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			if (!autoScrollEnabledRef.current) {
 				pinMessagesToBottomRef.current = metrics.nearBottom;
 			}
-			const activeThreadId = messagesThreadIdRef.current ?? currentIdRef.current;
-			if (activeThreadId) {
-				messagesScrollSnapshotByThreadRef.current.set(activeThreadId, {
-					scrollTop: metrics.clampedTop,
-					distanceFromBottom: metrics.distanceFromBottom,
-					pinned: pinMessagesToBottomRef.current,
-				});
+			if (userScrolledUp) {
+				pinMessagesToBottomRef.current = false;
 			}
 			if (suppressScrollToBottomButtonRef.current) {
 				if (metrics.nearBottom || !metrics.canJumpToBottom) {
@@ -506,8 +499,6 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			);
 		},
 		[
-			currentIdRef,
-			messagesThreadIdRef,
 			clearScrollToBottomButtonSuppression,
 			getContentBottomGeometry,
 			messagesTrackRef,
@@ -757,6 +748,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		messagesTrackScrollHeightRef.current = 0;
 		messagesViewportClientHeightRef.current = 0;
 		messagesViewportScrollHeightRef.current = 0;
+		lastObservedScrollTopRef.current = 0;
 		scrollShrinkRecoveryRef.current = null;
 		// info 切换会话：清空内容底几何缓存，下一帧按新布局重测
 		contentBottomGeometryCacheRef.current = null;
@@ -801,6 +793,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				return false;
 			}
 			pinMessagesToBottomRef.current = true;
+			// info 恢复贴底同样属于程序化写入：先登记守卫，避免异步 scroll 事件被误判为用户滚动
+			startProgrammaticBottomScrollGuard('auto');
 			const didScroll = applyResolvedBottomScroll('auto');
 			if (didScroll && clearPending) {
 				pendingMessagesScrollRestoreRef.current = null;
@@ -853,7 +847,27 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		messagesThreadId,
 		messagesThreadIdRef,
 		applyResolvedBottomScroll,
+		startProgrammaticBottomScrollGuard,
 	]);
+
+	/**
+	 * track 重挂载（composerMode 变化等）后重新接管布局：
+	 * 清空旧几何缓存，并在自动滚动开启且仍处于贴底意图时补一次滚底。
+	 */
+	useLayoutEffect(() => {
+		contentBottomGeometryCacheRef.current = null;
+		messagesTrackScrollHeightRef.current = 0;
+		messagesViewportScrollHeightRef.current = 0;
+		lastObservedScrollTopRef.current = 0;
+		if (!hasConversation || !autoScrollEnabledRef.current || !pinMessagesToBottomRef.current) {
+			return;
+		}
+		scheduleMessagesScrollToBottom();
+		const rafId = requestAnimationFrame(() => {
+			scheduleMessagesScrollToBottom();
+		});
+		return () => cancelAnimationFrame(rafId);
+	}, [trackKey, hasConversation, scheduleMessagesScrollToBottom]);
 
 	useLayoutEffect(() => {
 		const len = messages.length;
@@ -1018,6 +1032,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		hasConversation,
 		currentId,
 		messagesThreadId,
+		trackKey,
 		scheduleMessagesScrollToBottom,
 		scheduleFollow,
 		syncMessagesScrollState,
@@ -1037,6 +1052,12 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			// 记录真实用户输入时刻：塌缩恢复期间有输入则不自动拉回底部
 			lastUserInputAtRef.current = performance.now();
 			clearProgrammaticBottomScrollGuard();
+			// info 已有追底帧立即取消，避免滚动事件到达前先用旧 pinned 写回底部
+			if (followLoopRafRef.current !== null) {
+				cancelAnimationFrame(followLoopRafRef.current);
+				followLoopRafRef.current = null;
+			}
+			followConvergeRef.current = null;
 		};
 		// info 键盘滚动键：作用于视口时可滚动内容，同样视为用户接管，取消程序化贴底
 		const onScrollKeydown = (event: KeyboardEvent) => {
@@ -1087,13 +1108,12 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			track.removeEventListener('animationend', onMessageAnimationEnd);
 			track.removeEventListener('animationcancel', onMessageAnimationEnd);
 		};
-	}, [hasConversation, currentId, messagesThreadId, messages.length, scheduleMessagesScrollToBottom]);
+	}, [hasConversation, currentId, messagesThreadId, trackKey, messages.length, scheduleMessagesScrollToBottom]);
 
 	return {
 		messagesViewportRef,
 		messagesTrackRef,
 		pinMessagesToBottomRef,
-		messagesScrollSnapshotByThreadRef,
 		showScrollToBottomButton,
 		onMessagesScroll,
 		scrollMessagesToBottom,

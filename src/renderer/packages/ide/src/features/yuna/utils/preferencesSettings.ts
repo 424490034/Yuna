@@ -44,6 +44,9 @@ export const DEFAULT_CHAT_AUTO_SCROLL_ENABLED = true;
 /** 会话自动滚动 localStorage 键（设置变更同步写，首帧 useState 同步读防闪切） */
 export const CHAT_AUTO_SCROLL_LS_KEY = 'yuna:chat-auto-scroll-v1';
 
+/** 会话自动滚动变更事件：同窗口内设置页写入后通知嵌入式面板同步 */
+export const CHAT_AUTO_SCROLL_CHANGED_EVENT = 'yuna:chat-auto-scroll-changed';
+
 /** 归一化会话自动滚动开关：仅显式 false 视为关闭，其余回落默认开启 */
 export function normalizeChatAutoScrollEnabled(value: unknown): boolean {
 	return value === false ? false : DEFAULT_CHAT_AUTO_SCROLL_ENABLED;
@@ -76,5 +79,9 @@ export function writeChatAutoScrollEnabled(
 		writeLocal(storageKey, String(value));
 	} catch {
 		/* ignore */
+	}
+	// info 同窗口内 storage 事件不会触发，用自定义事件通知嵌入式面板立即同步
+	if (typeof window !== 'undefined') {
+		window.dispatchEvent(new Event(CHAT_AUTO_SCROLL_CHANGED_EVENT));
 	}
 }

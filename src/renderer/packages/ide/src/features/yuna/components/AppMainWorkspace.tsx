@@ -141,6 +141,7 @@ import {
   workspaceRelPathsEqual,
 } from '../utils/agentFileChangesFromGit';
 import { filterTabsForDiskReconcile } from '../utils/workspaceTabReconcile';
+import { buildConversationRenderKey } from '../utils/agentTurnFocus';
 import { writeStoredColorMode } from '../utils/colorMode';
 import { debugLog } from '../utils/debugLog';
 import { type ComposerMode } from './menus/ComposerPlusMenu';
@@ -3366,7 +3367,7 @@ function AppMainWorkspaceInner() {
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
     void loadMessages(currentId, onMessagesLoaded);
-  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace, setAwaitingReply, setStreamingThreadId]);
+  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace, setAwaitingReply, setStreamingThreadId, setComposerModePersist]);
 
   /** 工作区切换序号（丢弃过期切换的后续处理） */
   const workspaceSwitchSeqRef = useRef(0);
@@ -7005,6 +7006,7 @@ function AppMainWorkspaceInner() {
     messagesThreadIdRef,
     awaitingReply,
     autoScrollEnabled: chatAutoScrollEnabled,
+    trackKey: buildConversationRenderKey(messagesThreadId, composerMode),
   });
 
   /**
