@@ -7422,6 +7422,7 @@ function AppMainWorkspaceInner() {
     [
       // info 状态行快照变化（轮次推进/出现/消失）需刷新 topSlot
       loopRunStatus,
+      autoRetryStatus,
       handleLoopStop,
       loopStopping,
       cleanseRunStatus,
