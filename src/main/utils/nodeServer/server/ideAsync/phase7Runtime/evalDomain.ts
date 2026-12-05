@@ -97,6 +97,7 @@ function readEvalStatus(context: Phase7DomainContext): Record<string, unknown> {
     enabled: settings.enabled,
     language: settings.language,
     perCellTimeoutMs: settings.perCellTimeoutMs,
+    idleTimeoutMs: settings.idleTimeoutMs,
     totalBudgetMs: settings.totalBudgetMs,
     outputLimits: settings.outputLimits,
     memoryLimitBytes: settings.memoryLimitBytes,

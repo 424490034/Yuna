@@ -1,3 +1,4 @@
+import { readEvalIdleTimeoutEnv, resolveEvalIdleTimeoutMs } from './evalLimitsCore';
 import type { EvalPreludeBinding } from './evalPreludeHostCore';
 import { toEvalToolPolicyOptions } from './evalSettingsCore';
 import type { EvalSettings } from './evalSettingsCore';
@@ -32,6 +33,11 @@ export interface EvalSessionFromSettingsOptions {
   python?: EvalSessionPythonOptions;
 }
 
+// 解析空闲阈值：环境变量优先于设置，并统一钳制到边界
+export function resolveEvalSettingsIdleTimeoutMs(settings: EvalSettings): number {
+  return resolveEvalIdleTimeoutMs(readEvalIdleTimeoutEnv() ?? settings.idleTimeoutMs);
+}
+
 // 将设置转换为会话启动选项
 export function buildEvalSessionOptionsFromSettings(
   options: EvalSessionFromSettingsOptions,
@@ -45,6 +51,7 @@ export function buildEvalSessionOptionsFromSettings(
   const sessionOptions: EvalSessionOptions = {
     language: settings.language,
     perCellTimeoutMs: settings.perCellTimeoutMs,
+    idleTimeoutMs: resolveEvalSettingsIdleTimeoutMs(settings),
     totalBudgetMs: settings.totalBudgetMs,
     outputLimits: settings.outputLimits,
     memoryLimitBytes: settings.memoryLimitBytes,
