@@ -232,4 +232,23 @@ describe('fs:readTextPreview 预览窗口化', () => {
     expect(r.previewKind).toBe('binary');
     expect(r.content ?? '').toBe('');
   });
+
+  it('图片扩展名走 image 预览分流', async () => {
+    const payload = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    await fs.writeFile(absOf('preview-image.png'), payload);
+    const r = (await workspaceRpc(
+      makeProps('fs:readTextPreview', ['preview-image.png', { maxBytes: 1024 }]),
+    )) as {
+      ok: boolean;
+      canReadText: boolean;
+      previewKind: string;
+      fileSize: number;
+      content?: string;
+    };
+    expect(r.ok).toBe(true);
+    expect(r.canReadText).toBe(false);
+    expect(r.previewKind).toBe('image');
+    expect(r.fileSize).toBe(payload.byteLength);
+    expect(r.content ?? '').toBe('');
+  });
 });

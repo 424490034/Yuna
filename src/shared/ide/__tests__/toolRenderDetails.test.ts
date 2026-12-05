@@ -2,6 +2,7 @@
 
 import {
   encodeToolRenderDetailsMarker,
+  normalizeReadToolRenderDetails,
   normalizeToolRenderDetails,
   readToolRenderDetails,
   stripToolRenderDetailsMarker,
@@ -210,6 +211,28 @@ describe('read 结果警告细节归一化', () => {
       truncated: true,
       truncatedBy: 'bytes',
       firstLineExceedsLimit: true,
+    });
+  });
+
+  it('read 工具缺 kind 时按 read 归一化截断统计', () => {
+    expect(
+      normalizeReadToolRenderDetails({
+        truncation: {
+          truncated: true,
+          truncatedBy: 'bytes',
+          totalLines: 5000,
+          outputLines: 262,
+          totalBytes: 57191,
+          outputBytes: 49933,
+        },
+      })?.read,
+    ).toEqual({
+      truncated: true,
+      truncatedBy: 'bytes',
+      totalLines: 5000,
+      outputLines: 262,
+      totalBytes: 57191,
+      outputBytes: 49933,
     });
   });
 

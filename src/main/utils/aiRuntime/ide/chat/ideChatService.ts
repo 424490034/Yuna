@@ -478,8 +478,15 @@ import {
   registerSpeculativeReadSetup,
   speculativeReadCoordinatorKey,
 } from './speculativeReadSession';
-import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, resolveOmpTierModelName } from './ideNativeTools';
+import {
+  buildIdeNativeToolEntries,
+  clearIdeNativeDescribeCache,
+  resolveOmpTierModelName,
+  takeNativeReadDetails,
+} from './ideNativeTools';
 import type { IdeNativeToolOptions } from './ideNativeTools';
+import { registerToolRenderDetails, resolveToolCallIdForDetails } from '../../../../../shared/ide/toolRenderDetailsChannel';
+import { pushToolRenderDetailsEvent } from '../../../ai/tools/ide/proxy/toolRenderDetailsPush';
 import { createMagicCompleter } from './magic/magicApplier';
 import { resolveMagicModelSelection } from './magic/magicModelSelectionCore';
 import { MagicEditError } from './magic/magicTypes';
@@ -25098,6 +25105,39 @@ export async function runIdeChatTurn(
         }
         // info 实现即交接判定（默认关闭）：仅 write 档位设备与直接 edit/write 文件算实现，
         // info exec/进程 stdin/代理消息/未触碰文件均不触发；命中后登记下一轮切换实现档
+        // info 原生 read 执行阶段缺 toolCallId，step 完成后按工具结果文本补发渲染细节
+        if (step.toolResults && step.toolResults.length > 0) {
+          for (const toolResult of step.toolResults) {
+            if (toolResult.toolName !== 'read' || !toolResult.toolCallId) {
+              continue;
+            }
+            const output = toolResult.output;
+            const text =
+              typeof output === 'string'
+                ? output
+                : output !== null &&
+                    typeof output === 'object' &&
+                    typeof (output as { value?: unknown }).value === 'string'
+                  ? (output as { value: string }).value
+                  : null;
+            if (!text) {
+              continue;
+            }
+            const details = takeNativeReadDetails(text);
+            if (!details) {
+              continue;
+            }
+            const key = resolveToolCallIdForDetails(toolResult.toolCallId, 'read');
+            registerToolRenderDetails(key, details);
+            pushToolRenderDetailsEvent({
+              toolCallId: key,
+              toolName: 'read',
+              details,
+              yunaWinId: interaction.yunaWinId,
+              threadId,
+            });
+          }
+        }
         if (implementationTracker && step.toolResults && step.toolResults.length > 0) {
           const observations = buildPrewalkObservations(step.toolResults, {
             isError: isToolResultFailure,

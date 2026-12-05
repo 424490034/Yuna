@@ -308,6 +308,38 @@ describe('ideNativeTools', () => {
     });
   });
 
+  it('read 渲染细节走旁路通道：截断统计可按 toolCallId 取回', async () => {
+    const mock = createMockClient({
+      content: [{ type: 'text', text: '1:a' }],
+      details: {
+        kind: 'file',
+        truncation: {
+          truncated: true,
+          truncatedBy: 'lines',
+          totalLines: 10,
+          outputLines: 2,
+        },
+        nextOffset: 3,
+      },
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.read.execute(
+      { path: 'a.ts' },
+      { toolCallId: 'tc-native-read-details-1' },
+    );
+    expect(String(output)).not.toContain('yuna-tool-details');
+    expect(takeToolRenderDetails('tc-native-read-details-1')).toEqual({
+      read: {
+        truncated: true,
+        truncatedBy: 'lines',
+        totalLines: 10,
+        outputLines: 2,
+        nextOffset: 3,
+      },
+    });
+  });
+
   it('read file:// URI 工作区外路径被拦截（file:// 不属于内部资源放行）', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'leak' }] });
     const { options } = buildOptions({ client: mock });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
+import { MediaPreviewPane } from '../editor/MediaPreviewPane';
 import { AgentFilePreviewRangeFooter } from './AgentFilePreviewRangeFooter';
 import { isNearScrollBottom } from '../../utils/filePreviewRangeScroll';
 import {
@@ -33,7 +34,8 @@ type Props = {
 	previewKind?: AgentFilePreviewKind;
 	fileSize?: number;
 	unsupportedReason?: AgentFilePreviewUnsupportedReason | null;
-	imageUrl?: string;
+	/** 工作区根键（图片查看器签发媒体 token 时透传） */
+	rootKey?: string;
 	revealLine?: number;
 	revealEndLine?: number;
 	onOpenInEditor?: () => void;
@@ -191,7 +193,7 @@ export function AgentFilePreviewPanel({
 	previewKind = 'text',
 	fileSize,
 	unsupportedReason = null,
-	imageUrl,
+	rootKey,
 	revealLine,
 	revealEndLine,
 	onOpenInEditor,
@@ -284,7 +286,7 @@ export function AgentFilePreviewPanel({
 	const name = basename(filePath);
 	const displaySize = formatFileSize(fileSize);
 	const showUnsupported = !loading && !readError && (isBinary || unsupportedReason != null);
-	const showImagePreview = showUnsupported && previewKind === 'image' && typeof imageUrl === 'string' && imageUrl.length > 0;
+	const showImagePreview = showUnsupported && previewKind === 'image';
 	const canOpenInEditor = !showUnsupported && onOpenInEditor;
 	// info 仅在可阅读文本且存在续读状态时渲染状态条，避免影响普通预览布局
 	const showRangeFooter =
@@ -471,7 +473,13 @@ export function AgentFilePreviewPanel({
 					>
 						{showImagePreview ? (
 							<div className="ref-agent-file-preview-image-stage">
-								<img className="ref-agent-file-preview-image" src={imageUrl} alt={name} />
+								<MediaPreviewPane
+									t={t}
+									kind="image"
+									rel={filePath}
+									{...(rootKey !== undefined ? { rootKey } : {})}
+									reloadVersion={previewToken ?? 0}
+								/>
 							</div>
 						) : null}
 						<div className="ref-agent-file-preview-unsupported-copy">

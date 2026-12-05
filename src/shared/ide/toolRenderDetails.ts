@@ -609,6 +609,23 @@ export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails 
 }
 
 /**
+ * 按 read 工具语义归一化渲染细节：read 工具缺 kind 时补 file，
+ * 避免根级 truncation 因缺少 kind 被误判成普通工具而丢失警告行。
+ * @param details 内核 details 原始记录
+ * @returns read 语义下的渲染细节
+ */
+export function normalizeReadToolRenderDetails(details: unknown): ToolRenderDetails | null {
+  const record = asRecordOrJson(details);
+  if (!record) {
+    return null;
+  }
+  if (record.kind === 'file' || record.kind === 'url') {
+    return normalizeToolRenderDetails(record);
+  }
+  return normalizeToolRenderDetails({ ...record, kind: 'file' });
+}
+
+/**
  * 编码渲染细节为结果文本尾注；无字段返回空串。
  * @param details 渲染细节
  * @returns 尾注文本（含前后换行）
