@@ -73,6 +73,15 @@ export function getMiseShimsDir(): string {
 }
 
 /**
+ * 获取内置 gh CLI 可执行文件完整路径
+ * 路径：~/.yuan-platform/bin/gh(.exe)，由 BinaryManager 从打包资源解包
+ * 供 builtin.github MCP server 优先调用（系统 PATH 的 gh 作为 execFile 兜底）
+ */
+export function getGhExecutablePath(): string {
+  return join(getRuntimeBinDir(), process.platform === 'win32' ? 'gh.exe' : 'gh');
+}
+
+/**
  * 确保 shims 目录内有 mise.exe 宿主（Windows 专用，幂等）
  * info Windows 原生 shim（mise-shim.exe 副本）按「同目录 mise.exe」定位宿主；
  * info mise reshim 只重写工具 shim 不复制宿主，缺 mise.exe 时全部 shim 报

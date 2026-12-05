@@ -3,6 +3,8 @@
 // info 仅做只读 GitHub 操作的命令拼装，禁止传入用户可控的 shell 字符串（全程 execFile 参数数组）
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { getGhExecutablePath } from '../../../../binary/binaryEnv';
 
 // info gh 命令默认超时（毫秒）
 const GH_TIMEOUT_MS = 30_000;
@@ -38,6 +40,19 @@ function truncateText(text: string, maxBytes: number): string {
   return sliced.replace(/\uFFFD+$/, '');
 }
 
+// info 解析 gh 可执行文件：优先内置解包产物（BinaryManager 解包到运行时目录），缺失时回退系统 PATH 的 gh
+function resolveGhCommand(): string {
+  try {
+    const bundled = getGhExecutablePath();
+    if (existsSync(bundled)) {
+      return bundled;
+    }
+  } catch {
+    // info 非 Electron 环境（jest 单测）binaryEnv 依赖链不可用时静默回退 PATH
+  }
+  return 'gh';
+}
+
 // info 默认子进程执行实现（execFile 包装）
 const defaultExecFn: GhExecFn = (file, args, options, callback) =>
   execFile(file, args, options, callback);
@@ -52,7 +67,7 @@ export async function detectGhCli(
 ): Promise<{ available: boolean; version: string }> {
   return new Promise((resolve) => {
     execFn(
-      'gh',
+      resolveGhCommand(),
       ['--version'],
       { timeout: 10_000, windowsHide: true, maxBuffer: 1024 * 1024 },
       (error, stdout) => {
@@ -82,7 +97,7 @@ export async function runGh(
   const execFn = opts?.execFn ?? defaultExecFn;
   return new Promise((resolve) => {
     execFn(
-      'gh',
+      resolveGhCommand(),
       args,
       { timeout: timeoutMs, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
       (error, stdout, stderr) => {
