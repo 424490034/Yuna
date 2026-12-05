@@ -73,6 +73,25 @@ export function encodeHistoryToolResults(
       .map((result) => `## Return of functions.${result.name}:${result.index}\n${result.text}`)
       .join('\n');
   }
+  if (profile.id === 'minimax') {
+    // info function_results 块：每条结果一个 <result>（正文在 <stdout>）
+    const blocks = results
+      .map(
+        (result) =>
+          `<result>\n<tool_name>${result.name}</tool_name>\n<stdout>${result.text}</stdout>\n</result>`,
+      )
+      .join('\n');
+    return `<function_results>\n${blocks}\n</function_results>`;
+  }
+  if (profile.shape === 'harmony-channel') {
+    // info 结果以 functions.名字 发回的消息形态回放
+    return results
+      .map(
+        (result) =>
+          `<|start|>functions.${result.name} to=assistant<|channel|>commentary<|message|>${result.text}<|end|>`,
+      )
+      .join('\n');
+  }
   const responses = results
     .map((result) => `<tool_response>\n${result.text}\n</tool_response>`)
     .join('\n');

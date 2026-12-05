@@ -80,6 +80,9 @@ const WRAPPER_TOKENS: readonly string[] = [
   // info kimi 区段包装（deepseek 由专用解码器消化，不经此处）
   '<|tool_calls_section_begin|>',
   '<|tool_calls_section_end|>',
+  // info minimax 调用包裹（内部 invoke/parameter 走 anthropic 形状解析）
+  '<minimax:tool_call>',
+  '</minimax:tool_call>',
 ];
 
 /** 解析 JSON 参数（失败保留原文） */
@@ -136,6 +139,9 @@ function parseCallBody(
       return parseKimiCallBody(body, profile);
     case 'glm-key-value':
       return parseGlmCallBody(body, profile);
+    case 'harmony-channel':
+      // info harmony 调用体是单行 JSON 参数对象
+      return toJsonCall(headerName, body);
     default:
       return toJsonCall(headerName, body);
   }
@@ -174,6 +180,20 @@ function readHeader(
     profile.shape === 'glm-key-value'
   ) {
     return { name: '', bodyStart: openIndex + profile.callOpen.length };
+  }
+  if (profile.shape === 'harmony-channel') {
+    // info 名字位于 callOpen 与 <|message|> 之间，正文随后到 <|call|>
+    const prefixEnd = openIndex + profile.callOpen.length;
+    const marker = '<|message|>';
+    const messageIndex = text.indexOf(marker, prefixEnd);
+    if (messageIndex < 0) {
+      return null;
+    }
+    // info 头部可能带 <|constrain|>json 约束标记：名字截到约束标记之前
+    const rawName = text.slice(prefixEnd, messageIndex);
+    const constrainIndex = rawName.indexOf('<|constrain|>');
+    const name = (constrainIndex >= 0 ? rawName.slice(0, constrainIndex) : rawName).trim();
+    return { name, bodyStart: messageIndex + marker.length };
   }
   const prefixEnd = openIndex + profile.callOpen.length;
   const headerEnd = text.indexOf('">', prefixEnd);

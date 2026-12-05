@@ -97,7 +97,38 @@ export function encodeToolCall(call: DialectToolCall, dialectId: DialectId = 'yu
   if (profile.shape === 'glm-key-value') {
     return `${profile.callOpen}${call.name}\n${encodeGlmPairs(args, profile)}${profile.callClose}`;
   }
+  if (profile.shape === 'harmony-channel') {
+    return `${profile.callOpen}${call.name}<|message|>${args}${profile.callClose}`;
+  }
+  if (profile.id === 'minimax') {
+    // info minimax 用 <parameter> 子元素承载参数（与教学文本一致，解码双向兼容）
+    return `${profile.callOpen}${call.name}">${encodeMinimaxParams(rawArgs)}${profile.callClose}`;
+  }
   return `${profile.callOpen}${call.name}">\n${args}\n${profile.callClose}`;
+}
+
+/** 转义参数正文中的结束标签（解码侧 unescapeXml 会还原） */
+function escapeParameterText(text: string): string {
+  return text.split('</parameter>').join('&lt;/parameter&gt;');
+}
+
+/** 将单 JSON 参数对象编码为 minimax <parameter> 子元素 */
+function encodeMinimaxParams(rawArgs: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawArgs);
+  } catch {
+    return `<parameter name="value">${escapeParameterText(rawArgs)}</parameter>`;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return `<parameter name="value">${escapeParameterText(rawArgs)}</parameter>`;
+  }
+  return Object.entries(parsed as Record<string, unknown>)
+    .map(([key, value]) => {
+      const text = typeof value === 'string' ? value : JSON.stringify(value ?? null);
+      return `<parameter name="${key.replace(/"/g, '&quot;')}">${escapeParameterText(text)}</parameter>`;
+    })
+    .join('');
 }
 
 /** 将单 JSON 参数对象编码为 glm 键值对（值为 JSON 形态，与解码规则对称） */
@@ -152,7 +183,18 @@ export function buildDialectSystemSection(
 
 /** 按方言形状构造调用示例（模型据此学习输出形状） */
 function buildDialectExample(profile: DialectProfile): string[] {
+  if (profile.id === 'minimax') {
+    const wrapper = profile.wrappers?.[0];
+    const lines = [
+      `${profile.callOpen}工具名">`,
+      '<parameter name="参数">值</parameter>',
+      profile.callClose,
+    ];
+    return wrapper ? [wrapper[0], ...lines, wrapper[1]] : lines;
+  }
   switch (profile.shape) {
+    case 'harmony-channel':
+      return [`${profile.callOpen}工具名<|message|>{"参数":"值"}`, profile.callClose];
     case 'json-tag':
       return [`${profile.callOpen}`, '{"name":"工具名","arguments":{"参数":"值"}}', profile.callClose];
     case 'deepseek-token':
