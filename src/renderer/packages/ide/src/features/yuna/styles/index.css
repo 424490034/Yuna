@@ -48092,3 +48092,143 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-error-banner__btn--dismiss:hover:not(:disabled) {
   color: var(--void-fg-0);
 }
+
+/* ── write 工具结果专用卡（源码行号 / 图元围栏 / 行数与可执行徽标） ── */
+.ref-write-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-write-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ref-write-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--void-fg-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-write-path:disabled {
+  cursor: default;
+}
+
+.ref-write-path-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-1);
+  font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+
+.ref-write-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.ref-write-meta {
+  flex: none;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-write-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--void-radius-sm);
+  font-size: var(--void-font-size-xs);
+  line-height: 1.4;
+}
+
+.ref-write-badge--exec {
+  color: var(--void-status-success);
+  background: var(--void-status-success-soft);
+}
+
+.ref-write-note {
+  padding: 6px 8px;
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-write-note--error {
+  color: var(--void-status-danger);
+}
+
+.ref-write-figure {
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-2);
+  overflow: hidden;
+}
+
+.ref-write-figure-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-write-figure-lang {
+  color: var(--void-fg-3);
+  font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--void-font-size-xs);
+  text-transform: lowercase;
+}
+
+.ref-write-figure-toggle {
+  padding: 1px 6px;
+  border: none;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  cursor: pointer;
+}
+
+.ref-write-figure-toggle:hover {
+  background: var(--void-bg-3);
+  color: var(--void-fg-1);
+}
+
+.ref-write-figure-toggle:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 1px;
+}
+
+.ref-write-figure-code {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 260px;
+  overflow: auto;
+  color: var(--void-fg-1);
+  font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--void-font-size-xs);
+  line-height: 1.55;
+}
+
+.ref-write-figure-line {
+  min-height: 1.55em;
+  white-space: pre;
+  word-break: normal;
+}

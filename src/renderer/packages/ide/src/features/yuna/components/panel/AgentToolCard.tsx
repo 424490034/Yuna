@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentToolCardFooter } from './AgentToolCardFooter';
+import { AgentWriteCard } from './AgentWriteCard';
 import { ToolCategoryIcon } from './toolCategoryIcons';
 import { isShellCommandTool } from '../../utils/toolCardFooter';
 import { resolveToolCategory } from '../../utils/toolCategory';
@@ -90,6 +91,19 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 	}
 }
 
+/** 写文件工具名集合（模型原始下发名） */
+const WRITE_TOOL_NAMES = new Set(['Write', 'write_to_file', 'write_file', 'write']);
+
+/** 是否为写文件工具 */
+function isWriteToolName(name: string): boolean {
+	return WRITE_TOOL_NAMES.has(name);
+}
+
+/** 读取写工具内容参数：缺失返回 undefined，避免与空内容混淆 */
+function readWriteContent(args: Record<string, unknown>): string | undefined {
+	return typeof args.content === 'string' ? args.content : undefined;
+}
+
 /** 工具结果预览字符预算：超长截断防渲染卡顿，展开按钮可见全文 */
 const RESULT_PREVIEW_CHARS = 2000;
 
@@ -158,6 +172,14 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 	const translated = t(toolKey);
 	const label = translated !== toolKey ? translated : segment.name;
 	const summary = summarizeArgs(segment.name, segment.args);
+	/** 写文件内容：仅在工具名与 content 参数均真实存在时提供 */
+	const writeContent = isWriteToolName(segment.name)
+		? readWriteContent(segment.args)
+		: undefined;
+	/** 写文件路径 */
+	const writePath = String(
+		segment.args.file_path ?? segment.args.path ?? segment.args.relPath ?? ''
+	);
 	const resultTruncated = resultText.length > RESULT_PREVIEW_CHARS;
 	// info 音视频预览路径：显式 mediaPath 优先，其次音视频入参，最后 speak.filePath
 	const derivedMediaPath = resolveToolMediaPath({
@@ -230,6 +252,14 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 				<div className="ref-tool-card-body">
 					{segment.name === 'ask' ? (
 						<AskToolResult result={resultText} pending={!hasResult} />
+					) : writeContent !== undefined ? (
+						<AgentWriteCard
+							path={writePath}
+							content={writeContent}
+							result={hasResult ? resultText : undefined}
+							success={segment.success}
+							onOpenFile={onOpenFile}
+						/>
 					) : (
 						<>
 							<div className="ref-tool-card-section">
