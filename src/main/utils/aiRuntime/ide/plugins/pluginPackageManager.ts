@@ -39,8 +39,8 @@ export const systemPackageManagerRunner: PackageManagerRunner = async (cwd, kind
         timeout: 10 * 60 * 1000,
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
-        // info 内置命中为 .exe 直执行（免 shell）；系统兜底为 .cmd shim（Node ≥18.20 必须 shell）
-        shell: process.platform === 'win32' && !toolchain.builtin,
+        // info .cmd/.bat shim 必须 shell（Node ≥18.20 无 shell spawn .cmd 报 EINVAL）
+        shell: toolchain.requiresShell,
         encoding: 'utf8',
         env: { ...process.env, ...toolchain.env },
       },

@@ -16,6 +16,7 @@ import path from 'node:path';
 import { simpleGit } from 'simple-git';
 import { resolveDownloadProxyEnvOverrides } from '../../core/downloadProxyStore';
 import { resolveDownloadProxyFetch } from '../../core/downloadProxyFetch';
+import { buildGitChildEnv } from '../../../git/gitEnvSanitizer';
 import { formatGitError } from './marketplaceErrors';
 import {
   readJsonFile,
@@ -195,10 +196,11 @@ export async function cloneRepo(source: { kind: 'github' | 'git'; repo?: string;
     args.push('--branch', source.ref.trim());
   }
   try {
-    // info 本地下载代理启用时把代理环境注入 git 子进程（git 走 http(s)/ALL_PROXY 环境链）
+    // info 平台 git 子进程环境隔离：剥离宿主 IDE 会话注入变量（GIT_ASKPASS/PAGER 等，见 gitEnvSanitizer），
+    // info 本地下载代理启用时叠加注入代理环境（git 走 http(s)/ALL_PROXY 环境链）
     const proxyEnv = resolveDownloadProxyEnvOverrides();
     await simpleGit()
-      .env({ ...process.env, ...proxyEnv })
+      .env(buildGitChildEnv(proxyEnv))
       .clone(repoUrl, targetDir, args);
   } catch (error) {
     throw new Error(formatGitError(error, 'Git command failed'));

@@ -53,6 +53,20 @@ describe('resolvePluginToolchainCommand', () => {
     expect(path.dirname(resolved.command)).toBe(miseNodeDir);
     expect(resolved.env.MISE_DATA_DIR).toBe('/mise');
     expect(resolved.env.PATH.startsWith('/shims')).toBe(true);
+    // info .exe 直执行免 shell（.cmd shim 必须 shell，否则 spawn EINVAL）
+    expect(resolved.requiresShell).toBe(process.platform !== 'win32');
+  });
+
+  it('内置命中 npm.cmd 时标记需要 shell（Node ≥18.20 无 shell spawn .cmd 报 EINVAL）', async () => {
+    if (process.platform !== 'win32') {
+      return;
+    }
+    fs.writeFileSync(path.join(miseNodeDir, 'node.exe'), 'stub', 'utf8');
+    fs.writeFileSync(path.join(miseNodeDir, 'npm.cmd'), 'stub', 'utf8');
+    const resolved = await resolvePluginToolchainCommand('npm');
+    expect(resolved.builtin).toBe(true);
+    expect(resolved.command).toBe(path.join(miseNodeDir, 'npm.cmd'));
+    expect(resolved.requiresShell).toBe(true);
   });
 
   it('mise node 未就绪时回退系统 PATH（.cmd 命中）', async () => {
@@ -68,6 +82,8 @@ describe('resolvePluginToolchainCommand', () => {
         expect(resolved.command).toBe(path.join(fallbackDir, ext));
         // info 兜底时子进程 PATH 仍前置内置目录（mise 工具可见）
         expect(resolved.env.PATH.startsWith('/shims')).toBe(true);
+        // info 系统 PATH 的 .cmd shim 同样需要 shell
+        expect(resolved.requiresShell).toBe(process.platform === 'win32');
       } finally {
         process.env.PATH = saved;
       }

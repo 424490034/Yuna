@@ -46,16 +46,50 @@ const loaderIdByPluginId = new Map<string, string>();
 const errorSubscribers = new Set<(event: CordisPluginErrorEvent) => void>();
 /** 插件生命周期串行队列（插入/卸载/更新严格按序，避免竞态清空新贡献） */
 let lifecycleQueue: Promise<unknown> = Promise.resolve();
+/** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件激活 */
+const LIFECYCLE_TASK_TIMEOUT_MS = 60_000;
 
 /**
- * 把任务排入插件生命周期串行队列（前序失败不影响后续）
+ * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
  *
+ * @param name 任务名（诊断日志用）
+ * @param task 待执行任务
+ * @returns 带护栏的任务包装
+ */
+function withLifecycleTimeout<T>(name: string, task: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        aiLogger.warn(
+          `[cordis] lifecycle task "${name}" exceeded ${LIFECYCLE_TASK_TIMEOUT_MS}ms, releasing queue (original task may still be pending)`,
+        );
+        reject(new Error(`lifecycle task timeout: ${name}`));
+      }, LIFECYCLE_TASK_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([task(), timeout]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  };
+}
+
+/**
+ * 把任务排入插件生命周期串行队列（前序失败/卡死不影响后续）
+ *
+ * @param name 任务名（诊断日志用）
  * @param task 待执行任务
  * @returns 任务结果
  */
-function enqueueLifecycle<T>(task: () => Promise<T>): Promise<T> {
-  const run = lifecycleQueue.then(task, task);
-  // info 队列自身吞掉结果与异常，仅用于排序
+function enqueueLifecycle<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const run = lifecycleQueue.then(
+    withLifecycleTimeout(name, task),
+    withLifecycleTimeout(name, task),
+  );
+  // info 队列自身吞掉结果与异常，仅用于排序（护栏保证队列 Promise 必然 settle）
   lifecycleQueue = run.then(
     () => undefined,
     () => undefined,
@@ -269,7 +303,7 @@ export function getRootCtx(): Context | undefined {
  */
 export async function insertPlugin(entry: CordisPluginEntry): Promise<CordisPluginLoadResult> {
   // info 串行化：判重与创建之间不得插入其它生命周期操作
-  return enqueueLifecycle(() => insertPluginUnsafe(entry));
+  return enqueueLifecycle(`insert:${entry.id}`, () => insertPluginUnsafe(entry));
 }
 
 /**
@@ -294,8 +328,11 @@ async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPlugi
     // info Loader.create 会导入模块并挂载插件（配置经 Schemastery 校验）
     // info 全程包在插件作用域内：服务注册据此归属到正确插件
     createdId = await runInPluginScope(entry.id, async () => {
+      aiLogger.info(`[cordis] plugin "${entry.id}" loader.create start`);
       const id = await loader.create({ name: entry.modulePath, config: entry.config });
+      aiLogger.info(`[cordis] plugin "${entry.id}" loader.create done (id=${id}), awaiting queue`);
       await loader.await();
+      aiLogger.info(`[cordis] plugin "${entry.id}" loader queue settled`);
       return id;
     });
     const resolved = loader.resolve(createdId);
@@ -367,7 +404,7 @@ export function readPluginExports(id: string): Record<string, unknown> | undefin
  */
 export async function removePlugin(id: string): Promise<void> {
   // info 串行化：避免与并发启用交错时把新插件的贡献一并清空
-  return enqueueLifecycle(() => removePluginUnsafe(id));
+  return enqueueLifecycle(`remove:${id}`, () => removePluginUnsafe(id));
 }
 
 /**
@@ -412,7 +449,7 @@ async function removePluginUnsafe(id: string): Promise<void> {
  * @param config 新配置
  */
 export async function updatePluginConfig(id: string, config: unknown): Promise<void> {
-  return enqueueLifecycle(async () => {
+  return enqueueLifecycle(`update-config:${id}`, async () => {
     if (!rootCtx) {
       return;
     }

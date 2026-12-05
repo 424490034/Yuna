@@ -21,7 +21,7 @@ import {
   getProjectPluginsRoot,
   getUserPluginsRoot,
   installFromMarketplace,
-  installPluginFromDirectoryWithTrust,
+  installPluginFromSourceInput,
   listMarketplaceUpdates,
   previewPluginUpgrade,
   readPluginMcpOverrides,
@@ -324,15 +324,9 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         broadcastPluginsChanged();
         return { ok: true };
       }
-      // info 直装：pluginName 即本地目录
-      const sourceDir = pluginName;
-      try {
-        await fs.access(sourceDir);
-      } catch {
-        return { ok: false, error: 'plugin-source-not-found' };
-      }
-      const r = await installPluginFromDirectoryWithTrust({
-        sourceDir,
+      // info 直装：pluginName 为 npm 包名 / GitHub 地址 / git 地址 / 本地目录（dsh 原生粘贴安装语义）
+      const r = await installPluginFromSourceInput({
+        sourceInput: pluginName,
         scope,
         ...(yunaWinId ? { yunaWinId } : {}),
         ...(allowUntrusted ? { allowUntrusted: true } : {}),

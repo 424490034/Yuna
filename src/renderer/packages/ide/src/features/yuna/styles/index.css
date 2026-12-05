@@ -45883,8 +45883,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   pointer-events: auto;
 }
 
-/* info DSH 生态插件主题令牌别名层：dsh 插件按 --dsw-alias-*/--dsw-radius-* 等令牌取色，
-   本层把别名映射到 --void-* 令牌，插件 UI 无需改造即可随明暗主题自适应。
+/* info DSH 生态插件主题令牌别名层：dsh 插件按 --dsw-alias-x / --dsw-radius-x 等令牌取色，
+   本层把别名映射到 --void-x 令牌，插件 UI 无需改造即可随明暗主题自适应。
    作用域：.ref-plugin-slot-scope（Outlet 贡献子树）与 .yuna-scope（宿主共享弹层容器，
    插件经 portal 挂回该容器时同样命中）。仅追加映射规则，不新增字面色。 */
 .ref-plugin-slot-scope,

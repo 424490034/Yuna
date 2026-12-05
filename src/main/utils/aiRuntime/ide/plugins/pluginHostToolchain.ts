@@ -28,6 +28,12 @@ export interface PluginToolchainCommand {
   env: Record<string, string>;
   /** 是否命中内置工具链（mise node 发行） */
   builtin: boolean;
+  /**
+   * 是否需要 shell 启动（.cmd/.bat shim 必须 shell：Node ≥18.20 禁止无 shell
+   * 直接 spawn .cmd，会报 EINVAL）。mise node 发行（win32）的 npm 只有 .cmd
+   * 形态，内置命中同样需要 shell——「内置=exe 直执行」的假设不成立。
+   */
+  requiresShell: boolean;
 }
 
 /** 是否 Windows */
@@ -94,9 +100,15 @@ export async function resolvePluginToolchainCommand(kind: PluginToolchainKind): 
   if (await ensureHostToolchainReady()) {
     for (const candidate of builtinCandidates(kind)) {
       if (fs.existsSync(candidate)) {
-        return { command: candidate, env, builtin: true };
+        return { command: candidate, env, builtin: true, requiresShell: commandNeedsShell(candidate) };
       }
     }
   }
-  return { command: findOnPath(kind) ?? kind, env, builtin: false };
+  const fallback = findOnPath(kind) ?? kind;
+  return { command: fallback, env, builtin: false, requiresShell: commandNeedsShell(fallback) };
+}
+
+/** 判断命令是否需要 shell 启动（win32 的 .cmd/.bat shim 必须 shell，否则 spawn EINVAL） */
+function commandNeedsShell(command: string): boolean {
+  return WIN && /\.(cmd|bat)$/i.test(command);
 }

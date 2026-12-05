@@ -10,6 +10,7 @@
  * 目录解析经 Provider 注入（由 PluginManagerService 注册），避免反向依赖。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   makeTempDir,
@@ -42,6 +43,7 @@ import {
   YUNA_PLUGIN_META_FILE,
   type YunaPluginInstallMeta,
 } from './pluginFs';
+import { normalizeGitPrefixedSource } from './pluginSourceCore';
 import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSourceResolver';
 import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './pluginCatalog';
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
@@ -177,8 +179,8 @@ function asTrimmedStringArray(value: unknown): string[] {
     .map((item) => item.trim());
 }
 
-/** 名称转安全 slug（安装目录名） */
-function sanitizeSlug(value: string): string {
+/** 名称转安全 slug（安装目录名用；导出供 PluginManagerService 安装目录名推导共用） */
+export function sanitizeSlug(value: string): string {
   const cleaned = String(value ?? '')
     .trim()
     .replace(/[^\w.-]+/g, '-')
@@ -835,6 +837,168 @@ export async function validateManagedPluginPath(installDir: string, workspaceRoo
     return resolved;
   }
   throw new Error('install-dir-outside-plugins-root');
+}
+
+/**
+ * 直装源输入解析结果（dsh 原生「粘贴包名 / GitHub 地址」语义的归一形态）。
+ *
+ * 平台直装输入与市场条目 source 同源：本地目录原位安装；npm 包名（含 name@version、
+ * `npm:` 前缀、tgz 直链）与 GitHub 仓库 / git 地址物化到临时目录后走同一安装管线。
+ */
+export type PluginSourceInput =
+  | { kind: 'directory'; dir: string }
+  | { kind: 'npm'; spec: string }
+  | { kind: 'github'; repo: string; ref?: string }
+  | { kind: 'git'; url: string; ref?: string };
+
+/** 从 GitHub URL 中提取 owner/repo（非 GitHub 返回 null） */
+function githubRepoFromSourceInputUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname !== 'github.com' && parsed.hostname !== 'www.github.com') {
+      return null;
+    }
+    const match = parsed.pathname.match(/^\/([^/]+\/[^/]+?)(?:\.git)?\/?$/);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析直装源输入（对齐 dsh 原生安装语义：包名 / GitHub 地址 / git 地址 / 本地目录）。
+ *
+ * 判定顺序与既有源解析器一致（pluginSourceResolver / parseMarketplaceInput）：
+ *   1. npm 形态（`npm:` 前缀、tgz 直链、name@version）——在 http(s) Git 判定之前；
+ *   2. 本地目录（绝对路径 / ~ 展开，且实际存在）；
+ *   3. http(s)（github.com 归 github 源；其余按 git 地址）；
+ *   4. SSH / `git:` 前缀 git 地址；
+ *   5. owner/repo 简写（@scope 除外）。
+ * 其余输入保持本地目录语义（由安装管线给出明确的 manifest-not-found）。
+ */
+export function parsePluginSourceInput(input: string): PluginSourceInput {
+  const trimmed = String(input ?? '').trim();
+  // info npm 形态最先判定：包名/tgz 直链不落入 Git 源或目录语义
+  const npmSpec = parseNpmSpec(trimmed);
+  if (npmSpec) {
+    return { kind: 'npm', spec: npmSpec };
+  }
+
+  // info 本地目录（Windows 盘符 / POSIX 绝对路径 / ~ 家目录展开）
+  const isWindowsPath =
+    process.platform === 'win32' && (trimmed.startsWith('.\\') || trimmed.startsWith('..\\') || /^[a-zA-Z]:[/\\]/.test(trimmed));
+  if (trimmed.startsWith('./') || trimmed.startsWith('../') || trimmed.startsWith('/') || trimmed.startsWith('~') || isWindowsPath) {
+    return { kind: 'directory', dir: path.resolve(trimmed.startsWith('~') ? path.join(os.homedir(), trimmed.slice(1)) : trimmed) };
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    const hashIndex = trimmed.indexOf('#');
+    const url = hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed;
+    const ref = hashIndex >= 0 ? trimmed.slice(hashIndex + 1).trim() : '';
+    const repo = githubRepoFromSourceInputUrl(url);
+    if (repo) {
+      return { kind: 'github', repo, ...(ref ? { ref } : {}) };
+    }
+    return { kind: 'git', url, ...(ref ? { ref } : {}) };
+  }
+
+  // info `git:` 前缀（GitHub 简写归 github 源，与字符串源解析语义一致）
+  const gitPrefixed = normalizeGitPrefixedSource(trimmed);
+  if (gitPrefixed) {
+    const repo = githubRepoFromSourceInputUrl(gitPrefixed.url);
+    if (repo) {
+      return { kind: 'github', repo, ...(gitPrefixed.ref ? { ref: gitPrefixed.ref } : {}) };
+    }
+    return { kind: 'git', url: gitPrefixed.url, ...(gitPrefixed.ref ? { ref: gitPrefixed.ref } : {}) };
+  }
+
+  // info SSH 形式 git 地址（git@host:path[#ref]）
+  const sshMatch = trimmed.match(/^([\w.-]+@[^:]+:.+?(?:\.git)?)(?:#(.+))?$/);
+  if (sshMatch?.[1]) {
+    return { kind: 'git', url: sshMatch[1], ...(sshMatch[2] ? { ref: sshMatch[2].trim() } : {}) };
+  }
+
+  // info owner/repo 简写 → github 源（@scope 包名与含冒号输入除外）
+  if (/^[\w.-]+\/[\w.-]+$/.test(trimmed)) {
+    const fragmentMatch = trimmed.match(/^([^#@]+)(?:[#@](.+))?$/);
+    const repo = fragmentMatch?.[1] ? String(fragmentMatch[1]).trim() : '';
+    if (repo) {
+      return { kind: 'github', repo, ...(fragmentMatch?.[2] ? { ref: fragmentMatch[2].trim() } : {}) };
+    }
+  }
+
+  // info 未识别输入保持目录语义：安装管线给出明确的 manifest-not-found
+  return { kind: 'directory', dir: path.resolve(trimmed) };
+}
+
+/** 直装源物化结果（临时产物由 cleanup 释放；本地目录原位使用） */
+export interface MaterializedSourceInput {
+  stageDir: string;
+  cleanup: () => void;
+}
+
+/** 直装远程源可安装性校验（存在任一形态清单/LSP/cordis 声明 + 自有格式清单字段合法） */
+function assertDirectInstallablePluginDir(dir: string): void {
+  if (!isRecognizedPluginDirectorySync(dir)) {
+    throw new Error(`Plugin source is missing plugin metadata: ${dir}`);
+  }
+  const manifestPath = resolvePluginManifestPathSync(dir);
+  if (manifestPath && isLegacyYunaManifestPath(manifestPath)) {
+    const result = validatePluginManifest(readJsonFile<unknown>(manifestPath));
+    if (!result.ok) {
+      throw new Error(`Plugin manifest is invalid at ${manifestPath}: ${result.errors.join('; ')}`);
+    }
+  }
+}
+
+/** 把直装源物化为待安装目录（本地目录原位；npm/GitHub/git 克隆或解包到临时目录） */
+export async function materializePluginSourceInput(
+  source: PluginSourceInput,
+  params: { signal?: AbortSignal } = {},
+): Promise<MaterializedSourceInput> {
+  if (source.kind === 'directory') {
+    return { stageDir: source.dir, cleanup: () => undefined };
+  }
+  if (source.kind === 'npm') {
+    const staged = await materializeNpmPackageToTemp(source.spec, { ...(params.signal ? { signal: params.signal } : {}) });
+    return { stageDir: staged.stageDir, cleanup: staged.cleanup };
+  }
+  // info 远程 git 源：复用市场管线的浅克隆物化（--depth 1 + 可选 branch）
+  const tempRoot = makeTempDir('yuna-plugin');
+  const cleanup = (): void => safeRemove(tempRoot);
+  try {
+    throwIfAborted(params.signal);
+    const repoDir = path.join(tempRoot, 'repo');
+    if (source.kind === 'github') {
+      await cloneRepo({ kind: 'github', repo: source.repo, ...(source.ref ? { ref: source.ref } : {}) }, repoDir);
+    } else {
+      await cloneRepo({ kind: 'git', url: source.url, ...(source.ref ? { ref: source.ref } : {}) }, repoDir);
+    }
+    throwIfAborted(params.signal);
+    assertDirectInstallablePluginDir(repoDir);
+    return { stageDir: repoDir, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+/** 直装入参（sourceInput 为 npm 包名 / GitHub 地址 / git 地址 / 本地目录） */
+export interface InstallPluginFromSourceInputParams {
+  /** 直装源输入 */
+  sourceInput: string;
+  /** 安装域 */
+  scope?: 'user' | 'project';
+  /** 调用窗口 id */
+  yunaWinId?: string;
+  /** 用户已确认未信任签名来源 */
+  allowUntrusted?: boolean;
+  /** 构建放行询问通道（缺失时含构建脚本的插件按拒绝处理） */
+  askBuildApproval?: PluginBuildApprovalAsker;
+  /** 取消信号 */
+  signal?: AbortSignal;
+  /** 阶段回调（复用安装任务 phase 词表；直装产出 resolving/materializing） */
+  onStage?: (stage: 'resolving' | 'materializing') => void;
 }
 
 /** 卸载插件（删除目录 + 递增发现版本） */

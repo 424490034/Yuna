@@ -108,15 +108,49 @@ function unregisterSettings(settingIds: readonly string[]): void {
 
 /** cordis 接入任务串行链（启用与停用严格按序，避免卸载晚到清空新贡献） */
 let cordisSyncChain: Promise<unknown> = Promise.resolve();
+/** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件接入 */
+const CORDIS_SYNC_TASK_TIMEOUT_MS = 60_000;
+
+/**
+ * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
+ *
+ * @param name 任务名（诊断日志用）
+ * @param task 待执行任务
+ * @returns 带护栏的任务包装
+ */
+function withCordisSyncTimeout<T>(name: string, task: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        aiLogger.warn(
+          `[ide-plugin] cordis sync task "${name}" exceeded ${CORDIS_SYNC_TASK_TIMEOUT_MS}ms, releasing queue (original task may still be pending)`,
+        );
+        reject(new Error(`cordis sync task timeout: ${name}`));
+      }, CORDIS_SYNC_TASK_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([task(), timeout]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  };
+}
 
 /**
  * 把 cordis 接入任务排入串行链
  *
+ * @param name 任务名（诊断日志用）
  * @param task 待执行任务
  * @returns 任务结果
  */
-function enqueueCordisSync<T>(task: () => Promise<T>): Promise<T> {
-  const run = cordisSyncChain.then(task, task);
+function enqueueCordisSync<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const run = cordisSyncChain.then(
+    withCordisSyncTimeout(name, task),
+    withCordisSyncTimeout(name, task),
+  );
   cordisSyncChain = run.then(
     () => undefined,
     () => undefined,
@@ -164,6 +198,7 @@ async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeSc
   if (materialized.installError) {
     aiLogger.warn(`[ide-plugin] 依赖物化未完成（激活继续，hook 兜底） ${installDir}: ${materialized.installError}`);
   }
+  aiLogger.info(`[ide-plugin] cordis 接入开始 ${installDir}: entry=${converted.entryModule}`);
   const result = await activateCordisPlugin({
     installDir,
     entryModulePath,
@@ -173,6 +208,9 @@ async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeSc
     configFileName: path.join(installDir, 'cordis.yml'),
     scope,
   });
+  aiLogger.info(
+    `[ide-plugin] cordis 接入完成 ${installDir}: ok=${result.ok} active=${result.active}${result.reason ? ` reason=${result.reason}` : ''}`,
+  );
   if (!result.ok) {
     // info 运行时接入失败不阻断插件激活（磁盘贡献仍可用），仅记录原因
     aiLogger.warn(`[ide-plugin] cordis 接入失败 ${installDir}: ${result.reason ?? 'unknown'}`);
@@ -189,7 +227,7 @@ async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeSc
 
 /** 从 cordis 运行时卸载插件（无激活记录时为 no-op） */
 function deactivateCordisIfActive(installDir: string): Promise<void> {
-  return enqueueCordisSync(async () => {
+  return enqueueCordisSync(`deactivate:${installDir}`, async () => {
     // info bundle patch 子行随主入口一并回收（停用/卸载不残留子行条目）
     await unmountPluginBundleRows(installDir).catch((error: unknown) => {
       aiLogger.warn(
@@ -282,7 +320,7 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     failures.delete(key);
     // info bundle 形态插件接入 cordis 运行时（串行排队，启用与停用不会交错）
     // info 激活任务异常只告警不外抛：串行链已消费 rejection，需在此兜底可见
-    void enqueueCordisSync(() => activateCordisIfBundle(key, target.scope)).catch((error: unknown) => {
+    void enqueueCordisSync(`activate:${key}`, () => activateCordisIfBundle(key, target.scope)).catch((error: unknown) => {
       aiLogger.warn(
         `[ide-plugin] cordis 接入任务异常 ${key}: ${
           error instanceof Error ? error.message : String(error)

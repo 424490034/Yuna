@@ -40,7 +40,10 @@ import {
   configurePluginInstallProviders,
   installMarketplacePlugin,
   loadMarketplaceManifestFile,
+  materializePluginSourceInput,
+  parsePluginSourceInput,
   pluginViewFromEntry,
+  sanitizeSlug,
   validateMarketplacePluginInstall,
   type MarketplaceManifestData,
   type PluginInstallStage,
@@ -380,12 +383,14 @@ configurePluginInstallJobProviders({
       }
       return;
     }
-    const result = await installPluginFromDirectoryWithTrust({
-      sourceDir: params.pluginName,
+    const result = await installPluginFromSourceInput({
+      sourceInput: params.pluginName,
       scope: params.scope,
       ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
       ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
       askBuildApproval,
+      signal: ctx.signal,
+      onStage: ctx.onPhase,
     });
     if (!result.ok) {
       throw new Error(result.error ?? 'plugin-install-failed');
@@ -702,7 +707,10 @@ export async function installPluginFromDirectoryWithTrust(
   if (!targetRoot) {
     return { ok: false, error: 'project-scope-requires-workspace' };
   }
-  const targetDir = path.join(targetRoot, path.basename(sourceDir));
+  // info 安装目录名取清单插件名（dsh 原生语义：目录名=包名，不同插件不互相覆盖）；
+  // info 清单名缺失时回退源目录名（本地目录直装的合理缺省）
+  const installDirName = sanitizeSlug(summary.name) || sanitizeSlug(path.basename(sourceDir));
+  const targetDir = path.join(targetRoot, installDirName);
   // info 重装沿用原停用状态（与市场升级一致）
   const wasDisabled = readYunaPluginInstallMetaSync(targetDir)?.disabled === true;
   // info 完整性校验在提交前执行：失败只丢弃新副本，旧安装保持原样
@@ -796,6 +804,54 @@ export async function installPluginFromDirectory(
     scope,
     ...(yunaWinId ? { yunaWinId } : {}),
   });
+}
+
+/** 直装入参（sourceInput 为 npm 包名 / GitHub 地址 / git 地址 / 本地目录） */
+export interface InstallPluginFromSourceInputParams {
+  /** 直装源输入 */
+  sourceInput: string;
+  /** 安装域 */
+  scope?: 'user' | 'project';
+  /** 调用窗口 id */
+  yunaWinId?: string;
+  /** 用户已确认未信任签名来源 */
+  allowUntrusted?: boolean;
+  /** 构建放行询问通道（缺失时含构建脚本的插件按拒绝处理） */
+  askBuildApproval?: PluginBuildApprovalAsker;
+  /** 取消信号 */
+  signal?: AbortSignal;
+  /** 阶段回调（复用安装任务 phase 词表；直装产出 resolving/materializing） */
+  onStage?: (stage: 'resolving' | 'materializing') => void;
+}
+
+/**
+ * 直装插件（dsh 原生「粘贴包名 / GitHub 地址」安装语义的统一入口）。
+ *
+ * 输入归一（parsePluginSourceInput）→ 物化（materializePluginSourceInput）→
+ * 复用既有本地目录安装管线：完整性校验、构建门控、dsh 版本闸门、原子替换与
+ * 安装元数据全部同一路径，npm/GitHub/git 仅在物化阶段与本地目录分流。
+ */
+export async function installPluginFromSourceInput(
+  params: InstallPluginFromSourceInputParams,
+): Promise<{ ok: boolean; error?: string }> {
+  params.onStage?.('resolving');
+  const source = parsePluginSourceInput(params.sourceInput);
+  let staged: { stageDir: string; cleanup: () => void } | null = null;
+  try {
+    staged = await materializePluginSourceInput(source, { ...(params.signal ? { signal: params.signal } : {}) });
+    params.onStage?.('materializing');
+    return await installPluginFromDirectoryWithTrust({
+      sourceDir: staged.stageDir,
+      scope: params.scope,
+      ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
+      ...(params.allowUntrusted ? { allowUntrusted: params.allowUntrusted } : {}),
+      ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    staged?.cleanup();
+  }
 }
 
 /** 设置启用状态（存储偏好 + 安装元数据双写 + 运行时激活/注销；失败回滚为停用） */

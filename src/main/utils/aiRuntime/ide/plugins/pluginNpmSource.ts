@@ -101,8 +101,9 @@ async function runNpmPack(args: string[]): Promise<NpmPackAttempt> {
         timeout: NPM_PACK_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
-        // info 内置命中为 .exe 直执行（免 shell）；系统兜底为 .cmd shim（Node ≥18.20 必须 shell）
-        shell: process.platform === 'win32' && !toolchain.builtin,
+        // info .cmd/.bat shim 必须 shell（Node ≥18.20 无 shell spawn .cmd 报 EINVAL）；
+        // info mise node 发行（win32）的 npm 即为 .cmd 形态，内置命中同样走 shell
+        shell: toolchain.requiresShell,
         encoding: 'utf8',
         env: { ...process.env, ...toolchain.env },
       },
