@@ -4935,6 +4935,17 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   overflow: auto;
 }
 
+/* 分支摘要卡：复用压缩锚线视觉，来源分支以弱化标签呈现 */
+.ref-msg-compaction-source {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm, 12px);
+}
+
 /* ── 工具调用结果卡片（ChatMarkdown tool_call 分支） ── */
 .ref-tool-card {
   margin: 4px 0;

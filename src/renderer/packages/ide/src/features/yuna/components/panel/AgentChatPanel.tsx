@@ -22,6 +22,7 @@ import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
+import { BranchSummaryCard } from './BranchSummaryCard';
 import { AdvisorNoteCard } from './AdvisorNoteCard';
 import { CompactionDividerCard } from './CompactionDividerCard';
 import { ChangeReviewBar } from './ChangeReviewBar';
@@ -143,7 +144,7 @@ import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
-import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
+import { isAsideChatMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/useTeamSession';
 import type {
 	AgentLifecycleStatus,
@@ -2245,6 +2246,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 
 			if (m.role === 'user') {
+				// info 分叉摘要卡（真实 branch_summary 投影）：优先于压缩卡，避免同一标记重复渲染
+				const branchSummary = resolveBranchSummaryMeta(m);
+				if (branchSummary) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<BranchSummaryCard meta={branchSummary} />
+						</div>
+					);
+				}
 				// info 压缩提示消息（上下文压缩落库的摘要/标记）：渲染系统提示卡，不提供 inline-resend 编辑入口
 				if (m.meta?.compaction) {
 					return (

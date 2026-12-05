@@ -72,13 +72,30 @@ function buildSummaryMessage(
     ...(options.superseded !== undefined ? { superseded: options.superseded } : {}),
     at: entry.timestamp,
   };
+  // info 分叉摘要卡数据：来源分支（fromId 优先，回退 parentId 分叉起点）+ 正文 + 可选详情
+  const branchSummary =
+    entry.kind === 'branch_summary' && entry.summary.trim()
+      ? {
+          // info 来源分支 entry id（根分叉无来源则缺省）
+          ...(typeof entry.fromId === 'string'
+            ? { fromId: entry.fromId }
+            : typeof entry.parentId === 'string'
+              ? { fromId: entry.parentId }
+              : {}),
+          // info 摘要正文
+          summary: entry.summary,
+          // info 可选详情正文
+          ...(entry.details && entry.details.trim() ? { details: entry.details } : {}),
+        }
+      : undefined;
   return {
     entryId: entry.id,
     message: {
       id: entry.id,
       role: 'user',
       content: options.summary,
-      meta: { compaction: meta },
+      // info 压缩元数据维持既有识别口径；分叉摘要额外携带来源与详情供分支卡渲染
+      meta: { compaction: meta, ...(branchSummary ? { branchSummary } : {}) },
     },
   };
 }

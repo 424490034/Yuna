@@ -988,6 +988,8 @@ interface IdeChatMessage {
   meta?: {
     asyncJob?: IdeChatAsyncJobMeta;
     compaction?: CompactionNoticeMeta;
+    /** 分叉摘要卡数据（来源分支 + 正文 + 可选详情；渲染层据此渲染分支卡而非普通压缩卡） */
+    branchSummary?: { fromId?: string; summary: string; details?: string };
     /** 手动 /compact 命令原文（仅展示，不进入模型上下文与压缩摘要） */
     compactCommand?: boolean;
     codecliAcp?: { cliId: string };

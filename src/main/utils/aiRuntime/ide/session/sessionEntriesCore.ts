@@ -99,6 +99,10 @@ export interface BranchSummaryEntry extends EntryBase {
   kind: 'branch_summary';
   // info 摘要
   summary: string;
+  // info 上游来源分支 entry id（历史/兼容记录可能携带；缺省回退 parentId）
+  fromId?: string;
+  // info 可选详情正文（上游分叉摘要可能携带；缺省不展示）
+  details?: string;
 }
 
 // info 重置边界 entry
