@@ -157,6 +157,8 @@ export type ToolCallSegment = {
 	timedOut?: boolean;
 	/** 工具结果诊断（details 存在时挂载） */
 	diagnostics?: ToolDiagnostic[];
+	/** find 语义检索原始细节（details 存在时透传，缺失回退通用卡） */
+	findDetails?: unknown;
 };
 
 /** 从渲染细节提取工具卡执行结果 footer 字段（缺失即不产出，避免空 footer） */
@@ -2495,6 +2497,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				result: renderPart.result,
 				success: part.success,
 				...pickToolFooterFields(renderDetails),
+				...(renderDetails?.find !== undefined ? { findDetails: renderDetails.find } : {}),
 				...(media ?? {}),
 			});
 			if (renderDetails) {

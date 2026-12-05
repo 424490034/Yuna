@@ -571,6 +571,9 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 					result: b.phase === 'done' ? b.resultText : undefined,
 					success: b.phase === 'done' ? b.success !== false : undefined,
 					...(b.phase === 'done' ? pickToolFooterFields(b.renderDetails) : {}),
+					...(b.phase === 'done' && b.renderDetails?.find !== undefined
+						? { findDetails: b.renderDetails.find }
+						: {}),
 					...(b.mediaPath ? { mediaPath: b.mediaPath } : {}),
 					...(b.displayTargets ? { displayTargets: b.displayTargets } : {}),
 				});

@@ -50,6 +50,8 @@ export interface ToolRenderDetails {
   timedOut?: boolean;
   /** read/write/edit 结果诊断（内核回注时存在） */
   diagnostics?: ToolDiagnostic[];
+  /** find 语义检索结果原始细节（字段由渲染层纯函数解析，缺失即不展示） */
+  find?: unknown;
 }
 
 /** 结果文本尾注标记前缀（HTML 注释，正文不可见） */
@@ -159,6 +161,9 @@ const DURATION_MS_KEYS = [
 
 /** 执行结果超时字段别名 */
 const TIMED_OUT_KEYS = ['timedOut', 'timed_out', 'isTimedOut', 'didTimeout'] as const;
+
+/** find 语义检索特征字段（根级 details 兼容识别，仅做透传） */
+const FIND_DETAIL_KEYS = ['hits', 'passages', 'tau', 'τ'] as const;
 
 /** 汇总根记录与常见嵌套容器（字符串 JSON 也展开，去重防重复读取） */
 function collectDetailRecords(root: Record<string, unknown>): Record<string, unknown>[] {
@@ -372,6 +377,29 @@ function pickToolDiagnostics(
 }
 
 /**
+ * 提取 find 语义检索原始细节：显式 find 容器优先，其次带 find 特征字段的根/嵌套记录。
+ * 此处只透传原始载荷，具体字段解析与展示裁剪由渲染层纯函数负责。
+ * @param record 根记录
+ * @param records 根与嵌套记录
+ * @returns 原始 find 细节；缺失返回 undefined
+ */
+function pickFindDetails(
+  record: Record<string, unknown>,
+  records: readonly Record<string, unknown>[],
+): unknown {
+  const explicit = asRecordOrJson(record.find);
+  if (explicit) {
+    return explicit;
+  }
+  for (const item of records) {
+    if (FIND_DETAIL_KEYS.some((key) => item[key] !== undefined)) {
+      return item;
+    }
+  }
+  return undefined;
+}
+
+/**
  * 归一化内核 details 为渲染细节。
  * @param details 内核 details 原始记录
  * @returns 渲染细节；无任何可渲染字段时返回 null
@@ -405,6 +433,8 @@ export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails 
   const timedOut = readFirstBoolean(records, TIMED_OUT_KEYS) === true;
   // info read/write/edit 结果诊断：存在才透传，缺失不补造
   const diagnostics = pickToolDiagnostics(records);
+  // info find 语义检索原始细节：存在才透传，渲染层负责解析真实字段
+  const find = pickFindDetails(record, records);
   const normalized: ToolRenderDetails = {
     ...(notice ? { notice } : {}),
     ...(checkoutNotices.length > 0
@@ -416,6 +446,7 @@ export function normalizeToolRenderDetails(details: unknown): ToolRenderDetails 
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(timedOut ? { timedOut: true } : {}),
     ...(diagnostics.length > 0 ? { diagnostics } : {}),
+    ...(find !== undefined ? { find } : {}),
   };
   return Object.keys(normalized).length > 0 ? normalized : null;
 }

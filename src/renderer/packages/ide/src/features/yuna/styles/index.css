@@ -7986,6 +7986,76 @@ button.ref-grep-line-no:focus-visible {
   font-size: var(--void-font-size-xs);
 }
 
+/* ── find 语义检索结果卡（复用 ref-result-card 视觉与 grep 结果行） ── */
+.ref-find-head {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ref-find-title {
+  flex: none;
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-sm);
+  font-weight: var(--void-font-weight-medium);
+}
+
+.ref-find-query {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--void-fg-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-find-meta {
+  flex: none;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-find-score {
+  color: var(--void-accent);
+}
+
+.ref-find-hits {
+  border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-find-hit + .ref-find-hit {
+  border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-find-hit-head {
+  align-items: center;
+}
+
+.ref-find-hit-path {
+  flex: 1 1 auto;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--void-fg-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-find-passage {
+  align-items: baseline;
+}
+
+.ref-find-passage-range {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-find-passage-score {
+  flex: none;
+  color: var(--void-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ??????????????????????????????????????????????????????????????????????????? */
 
 .ref-agent-diff-card {
