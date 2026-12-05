@@ -805,6 +805,8 @@ import {
 } from './threadListSummary';
 // info 会话变更跨窗口广播（删除/重命名/置顶等写入口统一通知，侧栏分组与其它窗口据此刷新）
 import { broadcastThreadsChanged } from './threadChangeBroadcast';
+// info 会话末轮状态推导（真实消息终态 + 启动中断恢复标记；列表徽标数据源）
+import { deriveThreadTurnStatus, type ThreadTurnStatus } from './threadTurnStatusCore';
 // info 线程列表稳定版本（id/updatedAt/消息摘要有界聚合；增量与全量校准共用）
 import {
   computeThreadListVersion,
@@ -10273,6 +10275,8 @@ type ThreadSidebarLightRow = {
   modelId?: string;
   /** fork 来源父会话 id（普通会话缺省；列表 Fork 徽标数据源） */
   forkedFromThreadId?: string;
+  /** 末轮状态（中断/错误/中止；列表状态徽标数据源，无状态缺省） */
+  turnStatus?: ThreadTurnStatus;
 };
 
 /** 侧栏摘要行（轻量行 + diff 统计 + 副标题） */
@@ -10311,6 +10315,8 @@ function computeRowVersions(
         tokenUsage: thread.tokenUsage,
         fileStateCount: thread.fileStates ? Object.keys(thread.fileStates).length : 0,
         pinned: context.pinnedIds.has(thread.id),
+        // info 末轮状态参与版本，状态切换时增量列表才能回传该行
+        turnStatus: deriveThreadTurnStatus(messages, interruptedBootThreads.has(thread.id)),
         messages,
       }),
     );
@@ -10375,6 +10381,8 @@ function buildThreadSidebarLightRow(
     lastVisibleRole = message.role;
   }
   const tu = t.tokenUsage;
+  // info 末轮状态按真实消息终态推导，启动期中断恢复标记用于区分中断与普通错误
+  const turnStatus = deriveThreadTurnStatus(messages, interruptedBootThreads.has(t.id));
   return {
     id: t.id,
     title: t.title,
@@ -10395,6 +10403,8 @@ function buildThreadSidebarLightRow(
     ...(t.modelId ? { modelId: t.modelId } : {}),
     // info fork 来源父会话透传，供列表 Fork 徽标与父标题提示
     ...(t.parentSessionId ? { forkedFromThreadId: t.parentSessionId } : {}),
+    // info 末轮状态透传，供列表状态徽标；无状态不写字段
+    ...(turnStatus ? { turnStatus } : {}),
   };
 }
 
