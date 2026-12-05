@@ -12,7 +12,7 @@ import {
   mockFsFiles,
 } from './data';
 import { getBuiltinTerminalProfiles } from '../components/terminalWindow/terminalSettings';
-import { axiosInstance } from '../../../config/setupAxios';
+import { axiosInstance, pickServerErrorMessage } from '../../../config/setupAxios';
 import type { SettingsChangePayload } from '../hooks/settingsChangePatch';
 
 /** 平台 Electron IPC 渲染端最小接口（与 preload 暴露的 window.electron.ipcRenderer 一致） */
@@ -245,13 +245,18 @@ const postNodeServer = async (
 /**
  * nodeServer POST 带错误详情封装：数据形状与 postNodeServer 一致，
  * 额外透出失败原因（axios code，如 ECONNREFUSED/ECONNABORTED 超时），
- * 供「服务不可达」类错误拼入 error 字段，排障时可直接区分「没人监听」与「超时」
+ * 供「服务不可达」类错误拼入 error 字段，排障时可直接区分「没人监听」与「超时」；
+ * HTTP 非 2xx 时 errorMessage 携带响应体业务文案（如 gh CLI 未安装），供 UI 直接展示
  */
 const postNodeServerDetail = async (
   url: string,
   body: Record<string, unknown>,
   timeoutMs?: number,
-): Promise<{ data: Record<string, unknown> | null; errorDetail: string }> => {
+): Promise<{
+  data: Record<string, unknown> | null;
+  errorDetail: string;
+  errorMessage?: string;
+}> => {
   try {
     const resp = timeoutMs !== undefined
       ? await axiosInstance.post(url, body, { timeout: timeoutMs })
@@ -262,10 +267,19 @@ const postNodeServerDetail = async (
     };
   } catch (err) {
     // info 错误码提取：axios 错误优先（code=ECONNREFUSED 等），非 axios 错误取 message
-    const axiosErr = err as { code?: string; message?: string };
+    const axiosErr = err as {
+      code?: string;
+      message?: string;
+      response?: { status?: number };
+    };
+    // info HTTP 层业务错误（有响应）：提取响应体文案（message/error 字段），如 gh CLI 未安装
+    const errorMessage = axiosErr?.response
+      ? pickServerErrorMessage(err)
+      : undefined;
     return {
       data: null,
       errorDetail: axiosErr?.code || axiosErr?.message || 'request-failed',
+      errorMessage,
     };
   }
 };
@@ -1065,15 +1079,19 @@ const invokeIdeMcp = async (
           ? '/mcp/disconnect'
           : '/mcp/restart';
     // info 宿主 handler 读 requestBody.body.<字段>（express req.body），载荷平铺
-    const resp = await postNodeServer(url, { serverId });
-    if (!resp) {
-      return null;
+    // info Detail 版透出 500 业务文案（如 gh CLI 未安装），避免不可达误报
+    const resp = await postNodeServerDetail(url, { serverId });
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
     }
     // info stop 无运行时回包，直接成功；start/restart 以连接状态判定
     if (channel === 'mcp:stopServer') {
       return { ok: true };
     }
-    const info = (resp.data ?? {}) as HostMcpRecord;
+    const info = ((resp.data as HostMcpRecord | null)?.data ?? {}) as HostMcpRecord;
     const { status, error } = mapHostRuntimeStatus(info);
     return {
       ok: status === 'connected',
@@ -1091,11 +1109,15 @@ const invokeIdeMcp = async (
     if (!serverId) {
       return { ok: false, error: 'invalid-server-id' };
     }
-    const resp = await postNodeServer('/mcp/builtin-set-enabled', { serverId, enabled });
-    if (!resp) {
-      return null;
+    // info Detail 版透出 500 业务文案（如 gh CLI 未安装），axios reject 时 axiosInstance 拦截器已 toast 过
+    const resp = await postNodeServerDetail('/mcp/builtin-set-enabled', { serverId, enabled });
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
     }
-    const info = (resp.data ?? {}) as HostMcpRecord;
+    const info = (resp.data.data ?? {}) as HostMcpRecord;
     const { status, error } = mapHostRuntimeStatus(info);
     return {
       ok: status === 'connected' || (!enabled && status === 'stopped'),
@@ -1110,11 +1132,14 @@ const invokeIdeMcp = async (
     if (!serverId) {
       return { ok: false, error: 'invalid-server-id' };
     }
-    const resp = await postNodeServer('/mcp/retry', { serverId });
-    if (!resp) {
-      return null;
+    const resp = await postNodeServerDetail('/mcp/retry', { serverId });
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
     }
-    const info = (resp.data ?? {}) as HostMcpRecord;
+    const info = (resp.data.data ?? {}) as HostMcpRecord;
     const { status, error } = mapHostRuntimeStatus(info);
     return {
       ok: status === 'connected',
