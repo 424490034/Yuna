@@ -2,12 +2,16 @@
  * workspaceAncestorWalkCore — 祖先/用户级上下文文件读取与过滤（IO 经注入）。
  *
  * 负责按固定名沿祖先目录 walk-up（含 additive extra）读取项目级文件，
- * 以及读取用户级上下文目录；空文件不占位、点目录段跳过、支持禁用来源过滤。
+ * 以及读取用户级上下文目录；额外文件名按设置来源层分流，项目级 extra 不读用户目录；
+ * 空文件不占位、点目录段跳过、支持禁用来源过滤。
  */
 
 import type { ContextFile } from '../../prompt/contextFiles';
 import type { SourceMeta } from '../../prompt/ruleTypes';
-import type { AncestorContextInput } from './workspaceAncestorContextCore';
+import type {
+  AncestorContextInput,
+  ExtraContextProvenance,
+} from './workspaceAncestorContextCore';
 import {
   calculateContextDepth,
   resolveAncestorBoundary,
@@ -50,6 +54,32 @@ function isDisabledBySource(provider: string, baseName: string, input: AncestorC
     return true;
   }
   return input.disabledNames?.includes(baseName) === true;
+}
+
+/** 读取额外文件名来源层（名称去空白匹配；未声明返回 undefined） */
+function readExtraProvenance(
+  provenance: ExtraContextProvenance | undefined,
+  name: string,
+): string | undefined {
+  if (!provenance) {
+    return undefined;
+  }
+  if (name in provenance) {
+    return provenance[name];
+  }
+  // info 兼容来源表键带空白：按去空白后的名称匹配
+  for (const [key, source] of Object.entries(provenance)) {
+    if (key.trim() === name) {
+      return source;
+    }
+  }
+  return undefined;
+}
+
+/** 判定额外名是否允许从用户目录读取（仅在显式 project/path 来源时门禁） */
+function isExtraReadableFromUserDirs(input: AncestorContextInput, name: string): boolean {
+  const source = readExtraProvenance(input.extraProvenance, name);
+  return source !== 'project' && source !== 'path';
 }
 
 /** 用户级来源元数据 */
@@ -135,6 +165,10 @@ export function collectUserFiles(args: UserCollectArgs): ContextFile[] {
   for (const dir of input.userDirs ?? []) {
     for (const name of fileNames) {
       const isExtra = (input.extraNames ?? []).includes(name);
+      // info 项目级额外名只从项目祖先读取，禁止从用户目录拉同名文件（用户级与缺省仍读）
+      if (isExtra && !isExtraReadableFromUserDirs(input, name)) {
+        continue;
+      }
       const provider = isExtra ? 'custom-context' : 'user';
       if (isDisabledBySource(provider, name, input)) {
         continue;
