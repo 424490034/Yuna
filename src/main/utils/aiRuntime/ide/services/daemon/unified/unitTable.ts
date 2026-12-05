@@ -57,7 +57,11 @@ import {
 	restartUnit,
 	stopUnit,
 } from './unitLifecycle';
-import { UnitNotifyChannel } from './unitNotify';
+import { isCriticalNotifyLine, UnitNotifyChannel } from './unitNotify';
+import {
+	NotifyRateLimiter,
+	type NotifyRateLimitEmission,
+} from './notifyRateLimitCore';
 
 /** 单作用域保留的终态单位数 */
 const MAX_TERMINAL_UNITS = 10;
@@ -74,6 +78,12 @@ export interface UnitTableOptions {
 	notifyScheduler?: NotifyScheduler;
 	/** notify 时钟注入（测试用） */
 	notifyNow?: () => number;
+	/** 通知限流合并窗口（毫秒，测试用） */
+	notifyRateWindowMs?: number;
+	/** 通知限流合并阈值（测试用） */
+	notifyRateThreshold?: number;
+	/** 通知限流定时器注入（测试用） */
+	notifyRateScheduler?: NotifyScheduler;
 }
 
 /** 订阅记录 */
@@ -86,6 +96,22 @@ interface SubscriptionRecord {
 interface NotifyChannelRecord {
 	channel: UnitNotifyChannel;
 	generation: string;
+}
+
+/** 通知限流透传元数据 */
+interface NotifyRateMeta {
+	entry: UnitEntry;
+	pattern: string;
+}
+
+/** 通知投递载荷 */
+interface NotifyDelivery {
+	entry: UnitEntry;
+	pattern: string;
+	lines: string[];
+	omitted: number;
+	stopped: boolean;
+	count: number;
 }
 
 /** 按操作取类型 */
@@ -106,6 +132,7 @@ export class UnitTable implements LifecycleHost {
 	readonly #notifyChannels = new Map<string, NotifyChannelRecord>();
 	readonly #notifyScheduler: NotifyScheduler | undefined;
 	readonly #notifyNow: (() => number) | undefined;
+	readonly #notifyLimiter: NotifyRateLimiter<NotifyRateMeta>;
 	readonly #onLivenessChange: () => void;
 	readonly #log: (message: string) => void;
 	readonly #resumed: boolean;
@@ -118,6 +145,14 @@ export class UnitTable implements LifecycleHost {
 		this.#resumed = options.resumed;
 		this.#notifyScheduler = options.notifyScheduler;
 		this.#notifyNow = options.notifyNow;
+		this.#notifyLimiter = new NotifyRateLimiter<NotifyRateMeta>(
+			(emission) => this.#emitRateSummary(emission),
+			{
+				windowMs: options.notifyRateWindowMs,
+				threshold: options.notifyRateThreshold,
+				scheduler: options.notifyRateScheduler,
+			},
+		);
 		this.#onLivenessChange = options.onLivenessChange;
 		this.#log = options.log ?? (() => undefined);
 		for (const module of options.modules) this.modules.set(module.kind, module);
@@ -551,6 +586,7 @@ export class UnitTable implements LifecycleHost {
 				this.#log(`module dispose failed: ${errorMessage(error)}`);
 			}
 		}
+		this.#notifyLimiter.dispose();
 	}
 
 	/** 模板方法：持久化并广播变化 */
@@ -661,10 +697,55 @@ export class UnitTable implements LifecycleHost {
 		record.channel.push(text);
 	}
 
-	/** 投递一批通知给订阅方 */
+	/** 投递一批通知给订阅方（同目标同文本按窗口合并计数） */
 	#emitNotify(entry: UnitEntry, pattern: string, batch: NotifyBatch): void {
-		const event = notifyOf(entry, pattern, batch.lines, batch.omitted, batch.stopped);
+		const target = `${entry.snapshot.id}\u0000${entry.owner ?? ''}`;
+		const fresh: string[] = [];
+		for (const line of batch.lines) {
+			const admitted = this.#notifyLimiter.admit({
+				target,
+				text: line,
+				error: isCriticalNotifyLine(line),
+				meta: { entry, pattern },
+			});
+			if (admitted) fresh.push(line);
+		}
+		// 无新增可发且非停止批次时不投递空事件
+		if (fresh.length === 0 && !batch.stopped) return;
+		this.#sendNotify({
+			entry,
+			pattern,
+			lines: fresh,
+			omitted: batch.omitted,
+			stopped: batch.stopped,
+			count: fresh.length,
+		});
+	}
+
+	/** 投递限流汇总通知：同键重复只发一条并携带真实合并数 */
+	#emitRateSummary(emission: NotifyRateLimitEmission<NotifyRateMeta>): void {
+		const { entry, pattern } = emission.meta;
+		this.#sendNotify({
+			entry,
+			pattern,
+			lines: [emission.text],
+			omitted: 0,
+			stopped: false,
+			count: emission.count,
+		});
+	}
+
+	/** 构造并投递通知事件给归属订阅方 */
+	#sendNotify(delivery: NotifyDelivery): void {
+		const event = notifyOf(
+			delivery.entry,
+			delivery.pattern,
+			delivery.lines,
+			delivery.omitted,
+			delivery.stopped,
+		);
 		if (!event) return;
+		event.count = delivery.count;
 		const subscription = this.subscriptions.get(event.owner);
 		subscription?.connection.send(event);
 	}
