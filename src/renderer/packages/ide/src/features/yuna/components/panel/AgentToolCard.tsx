@@ -5,10 +5,12 @@ import { resolveToolMediaPath } from '../../utils/toolMediaPreviewCore';
 import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
+import { AgentFindCard } from './AgentFindCard';
 import { AgentToolCardFooter } from './AgentToolCardFooter';
 import { AgentWriteCard } from './AgentWriteCard';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { ToolCategoryIcon } from './toolCategoryIcons';
+import { isFindResultTool, parseFindDetails } from '../../utils/findResultDetails';
 import { isShellCommandTool } from '../../utils/toolCardFooter';
 import { resolveToolCategory } from '../../utils/toolCategory';
 import {
@@ -190,6 +192,12 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 		...(segment.result !== undefined ? { result: resultText } : {}),
 	});
 
+	// info find 专用卡视图：仅 find 类工具且有可解析 details 时启用，否则回退通用卡
+	const findView = useMemo(
+		() => (isFindResultTool(segment.name) ? parseFindDetails(segment.findDetails) : null),
+		[segment.name, segment.findDetails],
+	);
+
 	/** 错误预览：失败结果首行单行展示，完整错误仍在结果区 */
 	const errorPreview = useMemo(() => {
 		if (!isFailure || !resultText) {
@@ -268,7 +276,9 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 								<div className="ref-tool-card-section-title">{t('agent.toolCard.args')}</div>
 								<pre className="ref-tool-card-pre">{formatArgs(segment.name, segment.args)}</pre>
 							</div>
-							{hasResult && (
+							{findView ? (
+								<AgentFindCard details={segment.findDetails} onOpenFile={onOpenFile} />
+							) : hasResult ? (
 								<div className="ref-tool-card-section">
 									<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
 									<pre className="ref-tool-card-pre">{formatResult(resultText, resultExpanded)}</pre>
@@ -282,7 +292,7 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 										</button>
 									)}
 								</div>
-							)}
+							) : null}
 						</>
 					)}
 				</div>
