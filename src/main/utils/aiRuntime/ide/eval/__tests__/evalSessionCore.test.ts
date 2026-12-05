@@ -140,6 +140,55 @@ describe('evalSessionCore', () => {
     expect(session.pendingApprovals()).toHaveLength(0);
   });
 
+  it('空闲超时中止单元格并释放槽位', async () => {
+    session = await createEvalSession({
+      language: 'js',
+      perCellTimeoutMs: 5000,
+      totalBudgetMs: 30000,
+      idleTimeoutMs: 200,
+    });
+
+    const blocked = await session.runCell({ code: 'await new Promise(() => {})' });
+
+    expect(blocked.status).toBe('timeout');
+    expect(blocked.stopReason).toBe('idle-timeout');
+    expect(blocked.error?.name).toBe('EvalIdleTimeoutError');
+    expect(requireOutput(await session.runCell({ code: '5 + 6' })).text).toBe('11');
+    expect(session.resourceReport().cells).toBe(2);
+  });
+
+  it('工具调用活动心跳阻止空闲超时', async () => {
+    session = await createEvalSession({
+      language: 'js',
+      perCellTimeoutMs: 5000,
+      totalBudgetMs: 30000,
+      idleTimeoutMs: 200,
+      tools: {
+        registry: {
+          slow: {
+            operation: 'execute',
+            run: async () => {
+              await new Promise<void>((resolve) => setTimeout(resolve, 80));
+              return 'tick';
+            },
+          },
+        },
+        policy: createEvalToolPolicy({
+          enabled: true,
+          allowedTools: ['slow'],
+          rootDir: root,
+          allowCommands: true,
+        }),
+      },
+    });
+
+    const result = await session.runCell({
+      code: "await tool('slow'); await tool('slow'); await tool('slow'); 'done'",
+    });
+
+    expect(requireOutput(result).text).toBe('done');
+  });
+
   it('并发提交单元格时串行执行并报告资源状态', async () => {
     session = await createEvalSession({
       language: 'js',

@@ -1,6 +1,7 @@
 import type { JSValueHandle } from 'quickjs-wasi';
 
 import { capEvalText } from './evalOutputCapCore';
+import type { EvalResourceViolation } from './evalResourceTypes';
 import { formatEvalValue } from './evalValueFormatCore';
 import type {
   EvalCellError,
@@ -126,6 +127,46 @@ export function buildStopResult(
     status: statusForStop(stopReason),
     stopReason,
     durationMs: Date.now() - startedAt,
+  };
+}
+
+// 构造空闲超时类结果，附带明确错误名称与停止原因
+export function buildIdleTimeoutResult(
+  cellId: string,
+  startedAt: number,
+  idleTimeoutMs: number,
+): EvalCellResult {
+  const message = `Eval 执行超过空闲阈值 ${idleTimeoutMs}ms 未产生输出或心跳`;
+  return {
+    cellId,
+    status: 'timeout',
+    stopReason: 'idle-timeout',
+    error: {
+      name: 'EvalIdleTimeoutError',
+      message,
+      text: `EvalIdleTimeoutError: ${message}`,
+    },
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+// 构造资源限制错误结果
+export function buildResourceFailureResult(params: {
+  cellId: string;
+  startedAt: number;
+  violation: EvalResourceViolation;
+}): EvalCellResult & { resourceError: EvalResourceViolation } {
+  const text = `EvalResourceLimitError: ${params.violation.message}`;
+  return {
+    cellId: params.cellId,
+    status: 'error',
+    error: {
+      name: 'EvalResourceLimitError',
+      message: params.violation.message,
+      text,
+    },
+    resourceError: params.violation,
+    durationMs: Date.now() - params.startedAt,
   };
 }
 

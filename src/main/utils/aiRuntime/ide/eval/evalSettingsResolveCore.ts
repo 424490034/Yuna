@@ -38,6 +38,7 @@ function mergeSettings(base: EvalSettings, patch: EvalSettingsOverrides): EvalSe
     enabled: patch.enabled ?? base.enabled,
     language: (patch.language as EvalSettingsLanguage | undefined) ?? base.language,
     perCellTimeoutMs: patch.perCellTimeoutMs ?? base.perCellTimeoutMs,
+    idleTimeoutMs: patch.idleTimeoutMs ?? base.idleTimeoutMs,
     totalBudgetMs: patch.totalBudgetMs ?? base.totalBudgetMs,
     outputLimits: { ...base.outputLimits, ...definedValues(patch.outputLimits) },
     memoryLimitBytes: patch.memoryLimitBytes ?? base.memoryLimitBytes,

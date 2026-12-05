@@ -112,6 +112,17 @@ describe('evalSettingsCore', () => {
     expect(settings.toolPolicy).toEqual(DEFAULT_EVAL_SETTINGS.toolPolicy);
   });
 
+  it('空闲阈值有界且允许关闭', () => {
+    // 非正数表示关闭，高于上限时钳制到边界
+    const off = normalizeEvalSettings({ idleTimeoutMs: -1 });
+    const zero = normalizeEvalSettings({ idleTimeoutMs: 0 });
+    const high = normalizeEvalSettings({ idleTimeoutMs: 9_999_999 });
+
+    expect(off.idleTimeoutMs).toBe(0);
+    expect(zero.idleTimeoutMs).toBe(0);
+    expect(high.idleTimeoutMs).toBe(EVAL_SETTINGS_BOUNDS.idleTimeoutMs.max);
+  });
+
   it('工具策略字段独立归一化', () => {
     // 混合合法与非法的工具策略
     const settings = normalizeEvalSettings({

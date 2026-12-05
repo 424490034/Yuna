@@ -13,6 +13,7 @@ import type { EvalSession } from './evalSessionCore';
 import {
   EvalSettingsDisabledError,
   buildEvalSessionOptionsFromSettings,
+  resolveEvalSettingsIdleTimeoutMs,
 } from './evalSettingsSessionCore';
 import type { EvalSettings } from './evalSettingsCore';
 import type { EvalSessionCellResult } from './evalSessionTypes';
@@ -69,6 +70,8 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
   const now = options.now ?? Date.now;
   // 审批等待超时
   const approvalTimeoutMs = resolveApprovalTimeout(options, settings);
+  // 生效的空闲超时阈值，环境变量优先于设置
+  const idleTimeoutMs = resolveEvalSettingsIdleTimeoutMs(settings);
   // 服务创建时间
   const createdAt = now();
   // 审批控制面
@@ -99,6 +102,7 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
       preludes: options.preludes,
       python: options.python,
     });
+    sessionOptions.idleTimeoutMs = idleTimeoutMs;
     if (sessionOptions.tools) {
       sessionOptions.tools = {
         ...sessionOptions.tools,
@@ -167,6 +171,7 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
     return {
       state,
       language: settings.language,
+      idleTimeoutMs,
       enabled: settings.enabled,
       sessionStatus,
       toolEnabled: Boolean(options.registry) && settings.toolPolicy.enabled,
