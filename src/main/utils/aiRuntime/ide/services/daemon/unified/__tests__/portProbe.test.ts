@@ -1,10 +1,10 @@
 /**
- * portProbe 单测 —— 占用、空闲与探测失败三种探测结果。
+ * portProbe 单测 —— 占用、空闲、权限与未知错误的绑定预检分类。
  */
 
 import net from 'node:net';
 
-import { probePortOccupied } from '../portProbe';
+import { classifyPortBindError, probePortBindable } from '../portProbe';
 
 /** 启动临时监听并返回端口 */
 async function listenOnEphemeralPort(): Promise<{ server: net.Server; port: number }> {
@@ -25,23 +25,52 @@ async function closeServer(server: net.Server): Promise<void> {
 	});
 }
 
-describe('端口预检探测', () => {
+/** 构造带错误码的异常对象 */
+function errno(code: string, message: string): NodeJS.ErrnoException {
+	return Object.assign(new Error(message), { code });
+}
+
+describe('端口绑定预检', () => {
 	it('已监听端口判定为占用', async () => {
 		const { server, port } = await listenOnEphemeralPort();
 		try {
-			await expect(probePortOccupied('127.0.0.1', port)).resolves.toBe(true);
+			const result = await probePortBindable('127.0.0.1', port);
+			expect(result.status).toBe('occupied');
+			if (result.status === 'occupied') {
+				expect(result.code).toBe('EADDRINUSE');
+			}
 		} finally {
 			await closeServer(server);
 		}
 	});
 
-	it('空闲端口判定为未占用', async () => {
+	it('空闲端口判定为可绑定', async () => {
 		const { server, port } = await listenOnEphemeralPort();
 		await closeServer(server);
-		await expect(probePortOccupied('127.0.0.1', port)).resolves.toBe(false);
+		await expect(probePortBindable('127.0.0.1', port)).resolves.toEqual({ status: 'free' });
 	});
 
-	it('探测异常或超时视为未确认占用，放行启动', async () => {
-		await expect(probePortOccupied('192.0.2.1', 9, 50)).resolves.toBe(false);
+	it('无法指派的地址视为未知错误，不判定为占用', async () => {
+		const result = await probePortBindable('192.0.2.1', 9, 200);
+		expect(result.status).toBe('unknown');
+	});
+
+	it('EADDRINUSE 归类为占用', () => {
+		expect(classifyPortBindError(errno('EADDRINUSE', 'address already in use'))).toMatchObject({
+			status: 'occupied',
+			code: 'EADDRINUSE',
+		});
+	});
+
+	it('EACCES 与 EPERM 归类为权限拒绝', () => {
+		expect(classifyPortBindError(errno('EACCES', 'permission denied')).status).toBe('denied');
+		expect(classifyPortBindError(errno('EPERM', 'operation not permitted')).status).toBe('denied');
+	});
+
+	it('其他错误码归类为未知', () => {
+		expect(classifyPortBindError(errno('EADDRNOTAVAIL', 'cannot assign address'))).toMatchObject({
+			status: 'unknown',
+			code: 'EADDRNOTAVAIL',
+		});
 	});
 });
