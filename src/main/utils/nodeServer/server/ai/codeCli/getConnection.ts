@@ -3,6 +3,7 @@
 import {
   getCliConfigTargets,
   isFileConfiguredCli,
+  readCliGatewaySource,
   CLI_API_GATEWAY_PROVIDER_ID,
   CLI_OWN_LOGIN_PROVIDER_ID,
 } from '../../../../../../shared/types/codeCli';
@@ -25,6 +26,8 @@ import {
 } from './connectionAudit';
 import { formatGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 import { resolveMinimaxApi } from '../../../../aiRuntime/codeCli/configBuilders/minimax';
+import { resolveHermesApiMode } from '../../../../aiRuntime/codeCli/configBuilders/hermes';
+import { resolveConfiguredGatewayRuntime } from '../../../../aiRuntime/gateway/localGateway/localGatewayConfiguredRuntime';
 
 // info 判定网关配置记录里的底层供应商 id（config.gatewayProviderId 为字符串时有效）
 function readGatewayProviderId(
@@ -58,9 +61,55 @@ export async function getConnectionHandler({
   // info 网关模式：expected model 合成地址格式（gemini 协议追加哨兵）；网关配置缺底层供应商时无对账意义
   const gateway = currentProviderId === CLI_API_GATEWAY_PROVIDER_ID;
   if (gateway) {
-    const gwProviderId = readGatewayProviderId(
-      state?.providers?.[CLI_API_GATEWAY_PROVIDER_ID]?.config,
-    );
+    // info 网关记录（来源标记决定对账口径）
+    const gatewayConfig =
+      state?.providers?.[CLI_API_GATEWAY_PROVIDER_ID]?.config;
+    // info 已配置网关：按裸模型名对账，baseUrl 随网关端口动态变化不参与比对
+    if (readCliGatewaySource(gatewayConfig) === 'configured') {
+      const gatewayId =
+        typeof gatewayConfig?.gatewayId === 'string'
+          ? gatewayConfig.gatewayId
+          : null;
+      const gatewayModelId =
+        typeof gatewayConfig?.gatewayModelId === 'string'
+          ? gatewayConfig.gatewayModelId
+          : null;
+      if (!gatewayId || !gatewayModelId) return { data: { matches: null } };
+      const targets = getCliConfigTargets(toolId);
+      const files = await readAllConfigFiles(targets);
+      const onDisk = extractConnectionFromFiles(toolId, files);
+      // info 已配置网关端口可能变化：按当前运行时地址对账，磁盘陈旧时提示重新启用
+      const runtime = resolveConfiguredGatewayRuntime(gatewayId, gatewayModelId, {
+        requireRunning: false,
+      });
+      const expectedBaseUrl = runtime
+        ? normalizeExpectedBaseUrl(toolId, {
+            baseUrl: runtime.baseUrl,
+            apiProtocol: runtime.providerProtocol,
+          })
+        : null;
+      const comparison = buildConnectionComparison(
+        {
+          providerId: gatewayId,
+          model: gatewayModelId,
+          gateway: true,
+          baseUrl: expectedBaseUrl,
+        },
+        onDisk,
+      );
+      return {
+        data: {
+          matches: comparison.matches,
+          current: {
+            providerId: gatewayId,
+            model: comparison.current.model,
+            gateway: true,
+          },
+          onDisk: comparison.onDisk ?? undefined,
+        },
+      };
+    }
+    const gwProviderId = readGatewayProviderId(gatewayConfig);
     if (!gwProviderId) return { data: { matches: null } };
     // info 实际生效供应商 id（网关取底层供应商）
     return await auditWithProvider(toolId, state, gwProviderId, selectedProviderId, true);
@@ -133,6 +182,14 @@ function normalizeExpectedBaseUrl(
     case 'claude-code':
       // info claude 写盘：withoutTrailingApiVersion 原样（不补 /v1）
       return withoutTrailingApiVersion(raw);
+    case 'openai-codex':
+      // info codex 写盘：base_url 走 formatApiHost 补 /v1
+      return formatApiHost(raw);
+    case 'hermes':
+      // info hermes 写盘：anthropic 去版本段，其余协议补 /v1（与 builder 同源）
+      return resolveHermesApiMode(resolved.apiProtocol) === 'anthropic_messages'
+        ? withoutTrailingApiVersion(formatApiHost(raw, false))
+        : formatApiHost(raw);
     case 'qwen-code':
     case 'kimi-code':
     case 'opencode':

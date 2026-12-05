@@ -4,6 +4,9 @@ jest.mock('./memoryRuntimeCore', () => {
     /** 当前实例启动时固化的工作区 */
     private cwd?: string;
 
+    /** 当前实例启动时固化的任务深度 */
+    private taskDepth = 0;
+
     /** 构造时不读取设置 */
     constructor() {}
 
@@ -12,9 +15,10 @@ jest.mock('./memoryRuntimeCore', () => {
       return 'fake';
     }
 
-    /** 记录启动工作区（召回时据此返回上下文） */
-    start(options: { cwd: string; agentDir: string }): void {
+    /** 记录启动工作区与任务深度（召回时据此返回上下文） */
+    start(options: { cwd: string; agentDir: string; taskDepth?: number }): void {
       this.cwd = options.cwd;
+      this.taskDepth = options.taskDepth ?? 0;
     }
 
     /** 轮首提示钩子：不注入 */
@@ -22,14 +26,17 @@ jest.mock('./memoryRuntimeCore', () => {
       return Promise.resolve(undefined);
     }
 
-    /** 系统提示段：固定文本 */
+    /** 系统提示段：回显任务深度 */
     buildDeveloperInstructions(): Promise<string> {
-      return Promise.resolve('memory-prompt');
+      return Promise.resolve(`memory-prompt:${this.taskDepth}`);
     }
 
-    /** 压缩前上下文：回显启动工作区 */
+    /** 压缩前上下文：回显启动工作区与任务深度 */
     preCompactionContext(): Promise<string | undefined> {
-      return Promise.resolve(this.cwd ? `cwd=${this.cwd}` : undefined);
+      if (!this.cwd) return Promise.resolve(undefined);
+      return Promise.resolve(
+        this.taskDepth > 0 ? `cwd=${this.cwd};depth=${this.taskDepth}` : `cwd=${this.cwd}`,
+      );
     }
   }
   return {
@@ -61,4 +68,14 @@ describe('memoryTurnCore 压缩前召回快照', () => {
 
     await expect(load()).resolves.toBe('cwd=/ws/old');
   });
+
+  it('任务深度透传到运行时与压缩前快照', async () => {
+    await expect(
+      buildMemoryPromptSection({ cwd: '/ws/sub', agentDir: '/agent/sub', taskDepth: 2 }),
+    ).resolves.toBe('memory-prompt:2');
+    const load = createPreCompactionMemoryLoader(['x']);
+    const context = await load();
+    expect(context).toBe('cwd=/ws/sub;depth=2');
+  });
 });
+

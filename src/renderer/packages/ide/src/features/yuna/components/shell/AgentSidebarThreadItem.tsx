@@ -5,6 +5,9 @@ import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import { threadRowTitle } from './threadRowUi';
 import { AcpThreadPendingMark } from './AcpThreadPendingMark';
+import { ThreadRowBadges } from './ThreadRowBadges';
+import { ThreadSearchSnippet } from './ThreadSearchSnippet';
+import { buildThreadRowSearchPreview } from '../../utils/threadSearchPreview';
 
 function formatRelativeTime(t: TFunction, timestamp: number): string {
 	const now = Date.now();
@@ -53,6 +56,10 @@ export type AgentSidebarThreadItemProps = {
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
 	t: TFunction;
+	/** fork 来源父会话标题（Fork 徽标 title 数据源；非 fork 会话不传） */
+	forkParentTitle?: string;
+	/** 当前历史搜索词（空串或未传时保持原有单行渲染） */
+	searchQuery?: string;
 };
 
 function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
@@ -77,12 +84,18 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 		onDeleteThread,
 		onToggleThreadPin,
 		t,
+		forkParentTitle,
+		searchQuery,
 	} = props;
 
 	const owningWs = threadListWorkspace ?? workspace;
 	const isActive =
 		th.id === currentId &&
 		(!workspace || !owningWs || normWorkspaceRootKey(owningWs) === normWorkspaceRootKey(workspace));
+	// info 当前搜索词（空串表示未搜索，保持原有单行渲染）
+	const query = searchQuery?.trim() ?? '';
+	// info 搜索片段预览：正文命中优先，无片段时回退首条摘要/标题，空结果不渲染
+	const searchPreview = buildThreadRowSearchPreview(query, th);
 	// 本地正在流式回复 → 立即显示「正在回复」，无需等待主进程列表刷新；
 	// 主进程列表也会同步置位 isAwaitingReply，作为兜底（例如刷新慢于本地状态）。
 	// 用户已暂停时本地 awaitingReply 先置 false，摘要仍可能短暂为「末条 user」— 当前激活行勿再显示工作中。
@@ -91,6 +104,21 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 	const staleServerAwaiting = isActive && !awaitingReply;
 	const isWorking = isStreamingThisThread || (serverAwaiting && !staleServerAwaiting);
 	const showUnread = hasUnreadAgentReply && !isActive && !isWorking;
+
+	// info 标题行：标题 + 徽标 + 待处理标记；搜索态嵌入纵向容器，非搜索态保持原横向布局
+	const titleLine = (
+		<>
+			<span className="ref-agent-thread-row-title">{threadRowTitle(t, th)}</span>
+			<ThreadRowBadges
+				isCurrent={isActive}
+				isFork={Boolean(th.forkedFromThreadId)}
+				forkParentTitle={forkParentTitle}
+				turnStatus={th.turnStatus}
+				pinned={Boolean(th.pinned)}
+			/>
+			<AcpThreadPendingMark threadId={th.id} />
+		</>
+	);
 
 	return (
 		<div
@@ -135,8 +163,18 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 						beginThreadTitleEdit(th, threadListWorkspace);
 					}}
 				>
-					<span className="ref-agent-thread-row-title">{threadRowTitle(t, th)}</span>
-					<AcpThreadPendingMark threadId={th.id} />
+					{searchPreview ? (
+						<span className="ref-agent-thread-row-main">
+							<span className="ref-agent-thread-row-title-line">{titleLine}</span>
+							<ThreadSearchSnippet
+								preview={searchPreview}
+								className="ref-agent-thread-search-snippet"
+								t={t}
+							/>
+						</span>
+					) : (
+						titleLine
+					)}
 					{isWorking ? (
 						<span className="ref-agent-thread-status ref-agent-thread-status--working" aria-label="Agent 正在回复">
 							<span aria-hidden />

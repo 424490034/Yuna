@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 /** 事件种类 */
 export type HeadlessEventKind =
+  | 'trigger-received'
   | 'ticket-created'
   | 'ticket-updated'
   | 'ticket-ended'

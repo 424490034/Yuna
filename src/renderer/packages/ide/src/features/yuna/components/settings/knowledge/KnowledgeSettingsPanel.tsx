@@ -154,7 +154,6 @@ export function KnowledgeSettingsPanel() {
             onEdit={openEdit}
             onDelete={removeBase}
             onMoveToGroup={(baseId, groupId) => void moveToGroup(baseId, groupId)}
-            onCreate={() => openCreate()}
           />
           {listController.total > 0 ? (
             <div className="ref-kb-pagination">

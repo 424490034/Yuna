@@ -86,9 +86,15 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     [ctx],
   );
 
-  /** 开新会话：清旧状态 → start 指令 → 应用快照 → 连接 SSE → 启动采音 */
+  /** 开新会话：断开旧 SSE/停旧采音与播放 → 清旧状态 → start 指令 → 应用快照 → 连接 SSE → 启动采音 */
   const start = useCallback(async (): Promise<void> => {
+    // info 先彻底断开旧连接与音频链路，避免旧会话快照/事件/SST 串入新会话
+    ctx.disconnectSse();
     ctx.sessionIdRef.current = '';
+    ctx.recorderRef.current.stop();
+    ctx.stopAll();
+    ctx.syncMuted(false);
+    ctx.setMinimized(false);
     ctx.upload.resetUpload();
     ctx.resetCore();
     ctx.clearError();
@@ -109,6 +115,15 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
   /** 恢复会话（缺省取最近可恢复会话；brief-ready 会话恢复后进入讨论窗继续，主进程置回 listening） */
   const resume = useCallback(
     async (targetSessionId?: string): Promise<boolean> => {
+      // info 先断开旧连接并停旧采音/播放；保留旧核心状态直到 resume 快照到达，避免触发新会话自动 start
+      ctx.disconnectSse();
+      ctx.sessionIdRef.current = '';
+      ctx.recorderRef.current.stop();
+      ctx.stopAll();
+      ctx.syncMuted(false);
+      ctx.setMinimized(false);
+      ctx.upload.resetUpload();
+      ctx.clearError();
       try {
         const resp = await runSessionRef.current({
           data: { action: 'resume', sessionId: targetSessionId, yunaWinId: readYunaWinId() },
@@ -142,6 +157,17 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
       ctx.recorderRef.current.stop();
     }
   }, [ctx, postSession]);
+
+  /** 取消讨论（X 右上角关闭）：fire-and-forget 通知主进程中止会话（不收敛不落盘不产卡）；本地收尾由 close 负责 */
+  const cancel = useCallback((): void => {
+    const sessionId = ctx.sessionIdRef.current;
+    if (!sessionId) {
+      return;
+    }
+    void runSessionRef
+      .current({ data: { action: 'cancel', sessionId } })
+      .catch(() => undefined);
+  }, [ctx]);
 
   /** 关闭窗口：断开 SSE + 清会话 id / 停上传（recorder.stop 的 flush 尾段因无会话 id 被丢弃）+ 停采音 + 停播放 + 状态全量清空 */
   const close = useCallback((): void => {
@@ -228,6 +254,7 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     start,
     resume,
     end,
+    cancel,
     close,
     setDepth,
     setMuted,

@@ -2,12 +2,13 @@
  * 智能体聚合设置面板：行为 / 提示词 / 团队 / 机器人 四 tab。
  */
 
-import { Suspense, lazy, useCallback, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import type { AgentCustomization, TeamSettings } from '../../../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../../../types/botSettingsTypes';
 import type { UserModelEntry, UserLlmProvider } from '../../../utils/modelCatalog';
 import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SETTINGS_TAB_ORDER } from '../settingsSectionOrder';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
 import { SettingsCollabShareCard } from '../SettingsCollabShareCard';
@@ -76,61 +77,107 @@ export function AgentsSettingsPanel(props: AgentsSettingsPanelProps) {
 	}, []);
 
 	/** Tab 文案定义 */
-	const tabs: SettingsTabDefinition<AgentsSettingsTabId>[] = [
-		{ id: 'agents', label: t('settings.tab.agents') },
-		{ id: 'prompts', label: t('settings.tab.prompts') },
-		{ id: 'team', label: t('settings.tab.team') },
-		{ id: 'bots', label: t('settings.tab.bots') },
-	];
-
-	return (
-		<SettingsTabPanel>
-			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
-			<SettingsTabBody hidden={tab !== 'agents'}>
-				<Suspense fallback={<SettingsPanelSkeleton />}>
-					{visited.has('agents') ? (
-						<SettingsAgentBehaviorPanel
-							value={props.agentCustomization}
-							onChange={props.onChangeAgentCustomization}
-							workspaceOpen={props.workspaceOpen}
+	const tabs = useMemo<SettingsTabDefinition<AgentsSettingsTabId>[]>(
+		() => [
+			{ id: 'agents', label: t('settings.tab.agents') },
+			{ id: 'prompts', label: t('settings.tab.prompts') },
+			{ id: 'team', label: t('settings.tab.team') },
+			{ id: 'bots', label: t('settings.tab.bots') },
+		],
+		[t],
+	);
+	// info 各 tab 内容元素按依赖缓存：仅切换 tab 时复用引用，隐藏且内容未变的子树不重渲染
+	const agentsBody = useMemo(
+		() => (
+			<Suspense fallback={<SettingsPanelSkeleton />}>
+				{visited.has('agents') ? (
+					<SettingsAgentBehaviorPanel
+						value={props.agentCustomization}
+						onChange={props.onChangeAgentCustomization}
+						workspaceOpen={props.workspaceOpen}
+						modelEntries={props.modelEntries}
+						modelProviders={props.modelProviders}
+					/>
+				) : null}
+			</Suspense>
+		),
+		[
+			visited,
+			props.agentCustomization,
+			props.onChangeAgentCustomization,
+			props.workspaceOpen,
+			props.modelEntries,
+			props.modelProviders,
+		],
+	);
+	const promptsBody = useMemo(
+		() => (
+			<Suspense fallback={<SettingsPanelSkeleton />}>
+				{visited.has('prompts') ? <SettingsPromptPanelContainer shell={props.shell} /> : null}
+			</Suspense>
+		),
+		[visited, props.shell],
+	);
+	const teamBody = useMemo(
+		() => (
+			<Suspense fallback={<SettingsPanelSkeleton />}>
+				{visited.has('team') ? (
+					<>
+						<SettingsCollabShareCard threadId={props.threadId} />
+						<SettingsTeamPanel
+							value={props.teamSettings}
+							onChange={props.onChangeTeamSettings}
 							modelEntries={props.modelEntries}
 							modelProviders={props.modelProviders}
 						/>
-					) : null}
-				</Suspense>
-			</SettingsTabBody>
-			<SettingsTabBody hidden={tab !== 'prompts'}>
-				<Suspense fallback={<SettingsPanelSkeleton />}>
-					{visited.has('prompts') ? <SettingsPromptPanelContainer shell={props.shell} /> : null}
-				</Suspense>
-			</SettingsTabBody>
-			<SettingsTabBody hidden={tab !== 'team'}>
-				<Suspense fallback={<SettingsPanelSkeleton />}>
-					{visited.has('team') ? (
-						<>
-							<SettingsCollabShareCard threadId={props.threadId} />
-							<SettingsTeamPanel
-								value={props.teamSettings}
-								onChange={props.onChangeTeamSettings}
-								modelEntries={props.modelEntries}
-								modelProviders={props.modelProviders}
-							/>
-						</>
-					) : null}
-				</Suspense>
-			</SettingsTabBody>
-			<SettingsTabBody hidden={tab !== 'bots'}>
-				<Suspense fallback={<SettingsPanelSkeleton />}>
-					{visited.has('bots') ? (
-						<SettingsBotsPanel
-							value={props.botIntegrations}
-							onChange={props.onChangeBotIntegrations}
-							modelEntries={props.modelEntries}
-							shell={props.shell}
-						/>
-					) : null}
-				</Suspense>
-			</SettingsTabBody>
+					</>
+				) : null}
+			</Suspense>
+		),
+		[
+			visited,
+			props.threadId,
+			props.teamSettings,
+			props.onChangeTeamSettings,
+			props.modelEntries,
+			props.modelProviders,
+		],
+	);
+	const botsBody = useMemo(
+		() => (
+			<Suspense fallback={<SettingsPanelSkeleton />}>
+				{visited.has('bots') ? (
+					<SettingsBotsPanel
+						value={props.botIntegrations}
+						onChange={props.onChangeBotIntegrations}
+						modelEntries={props.modelEntries}
+						shell={props.shell}
+					/>
+				) : null}
+			</Suspense>
+		),
+		[
+			visited,
+			props.botIntegrations,
+			props.onChangeBotIntegrations,
+			props.modelEntries,
+			props.shell,
+		],
+	);
+
+	return (
+		<SettingsTabPanel>
+			<SettingsTabGroup
+				tabs={tabs}
+				order={SETTINGS_TAB_ORDER.agents}
+				active={tab}
+				onChange={handleTabChange}
+				ariaLabel={t('settings.tabsAria')}
+			/>
+			<SettingsTabBody hidden={tab !== 'agents'}>{agentsBody}</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'prompts'}>{promptsBody}</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'team'}>{teamBody}</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'bots'}>{botsBody}</SettingsTabBody>
 		</SettingsTabPanel>
 	);
 }

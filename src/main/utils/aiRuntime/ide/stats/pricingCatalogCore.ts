@@ -8,7 +8,10 @@
  */
 
 import { uncachedInputTokens } from '../../../../../shared/ide/tokenUsage';
-import type { DiscoveredModelPricing } from '../../../aiHelper/ai/provider/discoveredModelMetadataCore';
+import type {
+  DiscoveredLongContextTier,
+  DiscoveredModelPricing,
+} from '../../../aiHelper/ai/provider/discoveredModelMetadataCore';
 import type { CostUsageSample } from './costAttributionCore';
 
 /** 单价卡（每百万 token 金额） */
@@ -216,6 +219,47 @@ export function resolvePricingCardPriority(input: {
   return {
     inputPerMillion,
     outputPerMillion,
+    ...(cacheReadPerMillion !== undefined ? { cacheReadPerMillion } : {}),
+    ...(cacheWritePerMillion !== undefined ? { cacheWritePerMillion } : {}),
+  };
+}
+
+/**
+ * 按输入 token 阈值选择发现单价（长上下文分档切换）
+ *
+ * 未达阈值原样返回发现单价；达到阈值切换长上下文腿，缺失缓存腿沿用基础发现值。
+ *
+ * @param input 发现单价 / 长上下文分档 / 输入 token 总量
+ * @returns 生效发现单价（无发现单价返回 undefined）
+ */
+export function selectDiscoveredPricingForInput(input: {
+  /** 基础发现单价 */
+  discovered?: DiscoveredModelPricing;
+  /** 发现到的长上下文分档 */
+  longContext?: DiscoveredLongContextTier;
+  /** 输入 token 总量（provider 回报口径） */
+  inputTokens: number;
+}): DiscoveredModelPricing | undefined {
+  const { discovered, longContext } = input;
+  if (!discovered) {
+    return undefined;
+  }
+  if (!longContext) {
+    return discovered;
+  }
+  const reaches =
+    input.inputTokens > longContext.inputThreshold ||
+    (longContext.inputThresholdInclusive === true &&
+      input.inputTokens === longContext.inputThreshold);
+  if (!reaches) {
+    return discovered;
+  }
+  const cacheReadPerMillion = longContext.cacheReadPerMillion ?? discovered.cacheReadPerMillion;
+  const cacheWritePerMillion =
+    longContext.cacheWritePerMillion ?? discovered.cacheWritePerMillion;
+  return {
+    inputPerMillion: longContext.inputPerMillion,
+    outputPerMillion: longContext.outputPerMillion,
     ...(cacheReadPerMillion !== undefined ? { cacheReadPerMillion } : {}),
     ...(cacheWritePerMillion !== undefined ? { cacheWritePerMillion } : {}),
   };

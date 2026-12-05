@@ -122,6 +122,7 @@ describe('P2-3: Skills 安装后自动启用', () => {
     expect(mockInstall).toHaveBeenCalledWith({
       source: 'claude-plugins',
       identifier: 'owner/repo',
+      approveScripts: false,
     });
 
     // info 验证 toggle 被调用,为当前 agent 启用
@@ -192,6 +193,7 @@ describe('P2-3: Skills 安装后自动启用', () => {
       source: 'directory',
       identifier: expect.stringContaining('my-skill'),
       folderName: 'my-skill',
+      approveScripts: false,
     });
 
     // info 验证 toggle 被调用

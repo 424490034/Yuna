@@ -9,6 +9,7 @@ import { MockLanguageModelV3 } from 'ai/test';
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
 import { z } from 'zod';
 import { wrapModelWithInlineTools } from '../streamTransformCore';
+import type { DialectId } from '../types';
 
 /** 用量结构 */
 const USAGE = {
@@ -32,11 +33,25 @@ function textPart(text: string): LanguageModelV3StreamPart[] {
   ];
 }
 
+/** 各方言的一次工具调用文本 */
+const DIALECT_CALLS: ReadonlyArray<readonly [DialectId, string]> = [
+  ['yuan', '准备<tool_call name="echo">{"x":1}</tool_call>完成'],
+  [
+    'minimax',
+    '准备<minimax:tool_call><invoke name="echo"><parameter name="x">1</parameter></invoke></minimax:tool_call>完成',
+  ],
+  [
+    'harmony',
+    '准备<|start|>assistant<|channel|>commentary to=functions.echo<|message|>{"x":1}<|call|>完成',
+  ],
+  ['gemini', '准备\n```tool_code\ndefault_api.echo(x=1)\n```\n完成'],
+];
+
 describe('内联工具协议 → 原生工具循环', () => {
-  it('文本调用被转换为工具执行并继续下一步', async () => {
+  it.each(DIALECT_CALLS)('%s 文本调用被转换为工具执行并继续下一步', async (dialectId, callText) => {
     const executed: unknown[] = [];
     const responses: LanguageModelV3StreamPart[][] = [
-      textPart('准备<tool_call name="echo">{"x":1}</tool_call>完成'),
+      textPart(callText),
       textPart('最终结论'),
     ];
     let callIndex = 0;
@@ -58,7 +73,7 @@ describe('内联工具协议 → 原生工具循环', () => {
     });
 
     const wrappedModel = wrapModelWithInlineTools(model, {
-      dialectId: 'yuan',
+      dialectId,
       toolNames: new Set(['echo']),
     });
     const result = streamText({

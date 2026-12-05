@@ -30,7 +30,8 @@ import {
   readPersonaFiles,
   resolveEffectivePersonaState,
   setActivePersona,
-  setFollowOtherRuntimes,
+  getPersonaApplyScopes,
+  setPersonaApplyScopes,
   setPersonaEnabled,
   setPersonaTargets,
   setPersonaThreadOverride,
@@ -204,8 +205,16 @@ export async function handlePersonaAction(
         );
         return { ok: true };
       }
-      case 'settings:agentPersonaSetFollowOtherRuntimes': {
-        await setFollowOtherRuntimes(readBoolean(payload.enabled));
+      case 'settings:agentPersonaGetApplyScopes': {
+        const scopes = await getPersonaApplyScopes();
+        return { ok: true, scopes };
+      }
+      case 'settings:agentPersonaSetApplyScopes': {
+        await setPersonaApplyScopes({
+          ide: readBoolean(payload.ide),
+          harness: readBoolean(payload.harness),
+          runtimes: readBoolean(payload.runtimes),
+        });
         return { ok: true };
       }
       case 'settings:agentPersonaSetStCompat': {

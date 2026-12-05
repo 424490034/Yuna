@@ -24,11 +24,14 @@ import {
 import { resolveHookTimeoutMs, runHookHandlerWithTimeout } from './hookTimeoutCore';
 
 export {
+  DEFAULT_HOOK_FAILURE_POLICY,
   DEFAULT_HOOK_TIMEOUT_MS,
   HookTimeoutSignal,
   classifyHookResult,
+  formatHookFailureReason,
   type HookDefinition,
   type HookErrorRecord,
+  type HookFailurePolicy,
   type HookHandler,
   type HookKind,
   type HookOutcome,
@@ -38,6 +41,14 @@ export {
   type HookRunResult,
   type HookVerdict,
 } from './hookResultCore';
+
+export {
+  dropMalformedContextMessages,
+  mergeToolResultPatches,
+  type HookContextMessage,
+  type HookContextWarn,
+  type ToolResultPatch,
+} from './hookSharedEventCore';
 
 /**
  * 执行指定类型的钩子

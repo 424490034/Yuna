@@ -1,29 +1,31 @@
-// info MCP 连接状态 SSE 事件端点（/mcp/status/events，GET）
-// info 首帧推送全量运行时快照，之后经 McpClientRuntime.onStatusChanged 推送增量状态事件
-import type { Request, Response } from 'express';
+// info MCP 连接状态事件推送（IPC 广播，替代每窗口常驻 SSE 长连接）
+// info 订阅时先推全量运行时快照，之后经 McpClientRuntime.onStatusChanged 广播增量状态事件
+import { ipcMain } from 'electron';
+import { IpcMainKey } from '../../../../consts';
 import { McpClientRuntime } from '../../../aiRuntime/mcp/McpClientRuntime';
 import type { McpServerRuntimeInfo, McpStatusEvent } from '../../../aiRuntime/mcp/types';
+import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 
 // info 增量状态事件（带 type 判别，客户端据此 upsert 单个 server 状态）
-interface McpStatusStreamEvent extends McpStatusEvent {
+export interface McpStatusStreamEvent extends McpStatusEvent {
   type: 'status';
 }
 
-// info 首帧全量快照事件（servers 为各 server 当前状态，客户端整体替换本地映射）
-interface McpStatusSnapshotEvent {
+// info 全量快照事件（servers 为各 server 当前状态，客户端整体替换本地映射）
+export interface McpStatusSnapshotEvent {
   type: 'snapshot';
   servers: McpStatusEvent[];
 }
 
-type McpStatusStreamPayload = McpStatusStreamEvent | McpStatusSnapshotEvent;
-
-// info 构造单个 server 的状态事件体（SSE 增量与快照共用）
+// info 构造单个 server 的状态事件体（增量与快照共用）
 function buildStatusEvent(serverId: string, info: McpServerRuntimeInfo): McpStatusEvent {
   return {
     serverId,
     state: info.status,
     toolCount: info.toolCount ?? 0,
     ...(info.error ? { error: info.error } : {}),
+    // info 工具调用指标可选：无调用数据时不携带，保持旧字段兼容
+    ...(info.toolMetrics ? { toolMetrics: info.toolMetrics } : {}),
   };
 }
 
@@ -36,36 +38,39 @@ export function buildStatusSnapshot(): McpStatusSnapshotEvent {
   };
 }
 
-// info SSE 端点 handler：写响应头 → 推全量快照 → 订阅增量 → 断开时取消订阅
-export default async function mcpStatusEventsHandler(requestData: {
-  requestBody: Request;
-  responseBody: Response;
-}): Promise<void> {
-  const { requestBody: req, responseBody: res } = requestData;
+/** 广播是否已挂接（幂等） */
+let attached = false;
 
-  // info 设置 SSE 响应头（禁用缓存，保持长连接）
-  res.set('Content-Type', 'text/event-stream');
-  res.set('Cache-Control', 'no-cache');
-  res.set('Connection', 'keep-alive');
-  res.flushHeaders();
+/** 取消订阅句柄（销毁时清理） */
+let unsubscribe: (() => void) | null = null;
 
-  // info 首帧推全量快照（客户端以此建立完整状态映射）
-  res.write(`data: ${JSON.stringify(buildStatusSnapshot())}\n\n`);
+// info 把一次状态变更广播到全部 IDE 窗口
+function broadcastStatus(event: McpStatusEvent): void {
+  const payload: McpStatusStreamEvent = { type: 'status', ...event };
+  broadcastToYunaWindows(IpcMainKey.McpStatusChanged, payload);
+}
 
-  // info 订阅增量状态变更；单个监听器异常不影响连接
-  const unsubscribe = McpClientRuntime.onStatusChanged((event) => {
-    if (res.writableEnded) {
-      return;
-    }
-    const payload: McpStatusStreamPayload = { type: 'status', ...event };
-    res.write(`data: ${JSON.stringify(payload)}\n\n`);
-  });
+// info 挂接运行时状态事件到窗口广播（重复调用幂等）
+export function initMcpStatusBroadcast(): void {
+  if (attached) {
+    return;
+  }
+  attached = true;
+  unsubscribe = McpClientRuntime.onStatusChanged(broadcastStatus);
+}
 
-  // info 客户端断开时取消订阅并结束响应（防订阅泄漏）
-  req.on('close', () => {
+// info 注册状态快照查询 IPC：窗口挂载后主动拉取，消除订阅建立前的首帧竞态
+export function registerMcpStatusIpc(): void {
+  // info 重复注册时先移除旧 handler，避免 Electron 抛「已注册」异常
+  ipcMain.removeHandler(IpcMainKey.McpStatusSnapshot);
+  ipcMain.handle(IpcMainKey.McpStatusSnapshot, () => buildStatusSnapshot());
+}
+
+// info 解除挂接（退出前清理，防退出后残留监听）
+export function disposeMcpStatusBroadcast(): void {
+  if (unsubscribe) {
     unsubscribe();
-    if (!res.writableEnded) {
-      res.end();
-    }
-  });
+    unsubscribe = null;
+  }
+  attached = false;
 }

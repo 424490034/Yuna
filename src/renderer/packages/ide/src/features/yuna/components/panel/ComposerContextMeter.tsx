@@ -1,4 +1,10 @@
-import { formatTokenCountShort, type ContextEstimate } from '../../utils/contextMeterFormat';
+import type { ContextEstimate } from '../../utils/contextMeterFormat';
+import {
+	computeContextMeterRatio,
+	formatContextUsageText,
+	resolveContextMeterLevel,
+} from '../../utils/contextMeterFormat';
+import { formatTokenCountShort } from '../../utils/tokenFormat';
 import type { TFunction } from '../../i18n';
 
 export type ComposerContextMeterProps = {
@@ -35,26 +41,40 @@ export function ComposerContextMeter({
 	preCompactTokens = null,
 	t,
 }: ComposerContextMeterProps) {
-	const max = Math.max(1, maxTokens);
 	const tokens = usedEstimate.tokens;
-	const ratio = Math.min(1, Math.max(0, tokens / max));
+	// info 环形比例以压缩阈值为满格，与等级判定同源
+	const ratio = computeContextMeterRatio(tokens, maxTokens);
 	const dashOffset = C * (1 - ratio);
+	// info 分级与底栏用量条共用同一纯函数：百分比按压缩阈值（环形满格刻度）计算，绝对 token 兜底
+	const levelDetail = resolveContextMeterLevel({ used: tokens, limit: maxTokens });
+	const level = levelDetail.level;
+	const usage = formatContextUsageText({
+		used: tokens,
+		max: maxTokens,
+		percent: levelDetail.percent,
+	});
 	const stroke =
-		ratio >= 0.95
+		level === 'danger'
 			? 'var(--void-git-deleted)'
-			: ratio >= 0.8
+			: level === 'warning'
 				? 'var(--void-git-modified)'
 				: 'color-mix(in srgb, var(--void-accent) 82%, var(--void-fg-2))';
 
-	const usedStr = formatTokenCountShort(tokens);
-	const maxStr = formatTokenCountShort(maxTokens);
+	const usedStr = usage.used;
+	const maxStr = usage.max;
+	const percentStr = usage.percent ?? '0';
 	const windowStr = formatTokenCountShort(windowTokens);
 	const detailKey = isMaxContext
 		? 'app.contextMeter.detailMaxContext'
 		: isDefaultMax
 			? 'app.contextMeter.detailDefault'
 			: 'app.contextMeter.detailCustom';
-	const detailRaw = t(detailKey, { used: usedStr, max: maxStr, window: windowStr });
+	const detailRaw = t(detailKey, {
+		used: usedStr,
+		max: maxStr,
+		window: windowStr,
+		percent: percentStr,
+	});
 	const detailLines = detailRaw.split('\n').map((line) => line.trim()).filter(Boolean);
 	if (compactedThisTurn && preCompactTokens != null && preCompactTokens > tokens) {
 		const compactNote = t('app.contextMeter.compactedThisTurn', {
@@ -89,6 +109,7 @@ export function ComposerContextMeter({
 	const ariaSummary = t('app.contextMeter.ariaSummary', {
 		used: usedStr,
 		max: maxStr,
+		percent: percentStr,
 		note: ariaNote,
 	});
 
@@ -98,6 +119,8 @@ export function ComposerContextMeter({
 			tabIndex={0}
 			role="group"
 			aria-label={ariaSummary}
+			data-context-level={level}
+			data-context-reason={levelDetail.reason}
 			data-context-confidence={usedEstimate.confidence}
 			data-context-pending={usedEstimate.pendingAuthoritative ? 'true' : 'false'}
 		>

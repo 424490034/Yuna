@@ -18,6 +18,8 @@ export default {
   [NodeIPCServerUrl.SuperAgentTicketBySession]: Read.readTicketBySession,
   [NodeIPCServerUrl.SuperAgentSettings]: Read.readSettings,
   [NodeIPCServerUrl.SuperAgentModels]: Read.readModels,
+  [NodeIPCServerUrl.SuperAgentEvents]: Read.readEvents,
+  [NodeIPCServerUrl.SuperAgentSessions]: Read.readSessions,
   [NodeIPCServerUrl.SuperAgentPrompts]: Read.readPrompts,
 
   // ===== 工单动作 =====

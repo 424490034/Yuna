@@ -4,7 +4,9 @@ export enum IpcMainKey {
   MaxMainWindow = 'max-main-window',
   RestoreWindow = 'restore-window',
   ExitMainWindow = 'exit-main-window',
-  // info 桌宠拖动位移（渲染层 -> 主进程；按屏幕坐标增量移动窗口）
+  // info 桌宠拖动开始（渲染层 -> 主进程；记录光标与窗口起点）
+  PetDragStart = 'pet:drag-start',
+  // info 桌宠拖动位移（渲染层 -> 主进程；按光标位移移动实体小窗并跨屏夹取）
   PetMoveWindow = 'pet:move-window',
   // info 桌宠拖动落定（渲染层 invoke -> 主进程贴边判定并返回宠物位置）
   PetFinishDrag = 'pet:finish-drag',
@@ -24,6 +26,10 @@ export enum IpcMainKey {
   PetStateReport = 'pet:state-report',
   // info 桌宠托盘动作下发（主进程 -> 渲染层；渲染层转 pet-menu:action 总线消费）
   PetTrayAction = 'pet:tray-action',
+  // info 主窗口主题变化上报（渲染层 -> 主进程；主进程缓存并转发给桌宠窗口）
+  PetDesktopTheme = 'pet:desktop-theme',
+  // info 桌宠窗口主题补拉（渲染层 -> 主进程；订阅就绪后请求补发当前主题）
+  PetDesktopThemeSync = 'pet:desktop-theme-sync',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）
@@ -297,6 +303,18 @@ export enum IpcMainKey {
 
   // ! MCP 工具调用
   McpToolCallProgress = 'mcp-tool-call-progress',
+  /** MCP 连接状态事件推送（主进程 -> 渲染进程；替代每窗口常驻 SSE 长连接） */
+  McpStatusChanged = 'mcp-status-changed',
+  /** 查询 MCP 状态快照（渲染进程 invoke -> 主进程，消除订阅建立前的首帧竞态） */
+  McpStatusSnapshot = 'mcp-status-snapshot',
+
+  // ! 本地 TTS 连续 PCM 流
+  /** PCM 流帧推送（主进程 -> 渲染进程；替代每窗口常驻 SSE 长连接） */
+  IdeVoicePcmFrame = 'ide-voice-pcm-frame',
+  /** 声明订阅 PCM 流（渲染进程 invoke -> 主进程；仅需要播放时订阅，避免常态占用） */
+  IdeVoicePcmAttach = 'ide-voice-pcm-attach',
+  /** 解除 PCM 流订阅（渲染进程 invoke -> 主进程） */
+  IdeVoicePcmDetach = 'ide-voice-pcm-detach',
 
   // ! 桌面应用扫描
   /** 扫描进度推送（主进程 -> 渲染进程） */
@@ -547,6 +565,8 @@ export enum StoreStorageKey {
   GatewayModelAliasesStore = 'GATEWAY_MODEL_ALIASES_STORE',
   // info API 网关用量存储
   GatewayUsageStore = 'GATEWAY_USAGE_STORE',
+  // info 本地模型网关配置存储（多网关配置 + 启用态 + 展示地址选择）
+  LocalModelGatewayStore = 'LOCAL_MODEL_GATEWAY_STORE',
 
   // info 联网搜索配置存储
   WebSearchConfigStore = 'WEB_SEARCH_CONFIG_STORE',
@@ -556,6 +576,9 @@ export enum StoreStorageKey {
 
   // info 自主任务调度器任务表存储
   SchedulerTaskStore = 'SCHEDULER_TASK_STORE',
+
+  // info 通用定时提示任务表存储
+  ScheduledPromptStore = 'SCHEDULED_PROMPT_STORE',
 
   // info 编码 CLI 配置存储
   CodeCliStore = 'CODE_CLI_STORE',

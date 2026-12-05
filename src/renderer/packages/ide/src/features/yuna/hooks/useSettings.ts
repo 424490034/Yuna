@@ -70,6 +70,7 @@ import type { TFunction } from '../i18n';
 import { buildPluginModelPickerItems } from '../utils/modelSelectorIndex';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
+import { sanitizeAgentNumericFields } from '../utils/agentNumericFieldValidation';
 import {
 	normalizeAccountPoolsSettings,
 	normalizeAnthropicMessageThreadsSettings,
@@ -84,7 +85,10 @@ import {
 	type PluginRuntimeState,
 } from '../types/pluginRuntimeTypes';
 import {
+	normalizeChatAutoScrollEnabled,
 	normalizeStartupWindowPreference,
+	readChatAutoScrollEnabled,
+	writeChatAutoScrollEnabled,
 	writeStartupWindowPreference,
 	type StartupWindowPreference,
 } from '../utils/preferencesSettings';
@@ -335,6 +339,8 @@ export type LoadedSettingsSnapshot = {
 	/** 偏好设置（默认启动窗口等） */
 	preferences?: {
 		startupWindow?: unknown;
+		/** 会话自动滚动开关（缺省开启） */
+		chatAutoScroll?: unknown;
 	};
 	/** provider 级策略（停用原因 / 登录风险；缺省不影响既有行为） */
 	providerPolicies?: ProviderPoliciesSettings;
@@ -411,6 +417,8 @@ export function useSettings(
 	);
 	// info 偏好设置：默认启动窗口（system=跟随上次关闭，agent/editor=固定窗口）
 	const [startupWindowPreference, setStartupWindowPreference] = useState<StartupWindowPreference>('system');
+	// info 偏好设置：会话自动滚动开关（默认开启；关闭后聊天主视口不再自动贴底）
+	const [chatAutoScrollEnabled, setChatAutoScrollEnabled] = useState<boolean>(() => readChatAutoScrollEnabled());
 
 	// ── Settings page UI ──
 	const [settingsPageOpen, setSettingsPageOpen] = useState(false);
@@ -519,18 +527,20 @@ export function useSettings(
 
 	const onChangeMergedAgentCustomization = useCallback(
 		(next: AgentCustomization) => {
-			const ur = next.rules?.filter((r) => (r.origin ?? 'user') !== 'project') ?? [];
-			const pr = next.rules?.filter((r) => r.origin === 'project') ?? [];
-			const skillsPersist = (next.skills ?? []).filter(
+			// info 整包清洗数值字段：非法值不进入状态与保存链路
+			const cleaned = sanitizeAgentNumericFields(next);
+			const ur = cleaned.rules?.filter((r) => (r.origin ?? 'user') !== 'project') ?? [];
+			const pr = cleaned.rules?.filter((r) => r.origin === 'project') ?? [];
+			const skillsPersist = (cleaned.skills ?? []).filter(
 				(s) => !isAnyDiskImportedSkill(s) && !isPluginImportedSkill(s) && !isPlatformInheritedSkill(s)
 			);
 			const us = skillsPersist.filter((s) => (s.origin ?? 'user') !== 'project');
 			const ps = skillsPersist.filter((s) => s.origin === 'project');
-			const ua = next.subagents?.filter((s) => (s.origin ?? 'user') !== 'project') ?? [];
-			const pa = next.subagents?.filter((s) => s.origin === 'project') ?? [];
-			const commandsPersist = (next.commands ?? []).filter((command) => !isPluginImportedCommand(command));
+			const ua = cleaned.subagents?.filter((s) => (s.origin ?? 'user') !== 'project') ?? [];
+			const pa = cleaned.subagents?.filter((s) => s.origin === 'project') ?? [];
+			const commandsPersist = (cleaned.commands ?? []).filter((command) => !isPluginImportedCommand(command));
 			setAgentCustomization({
-				...next,
+				...cleaned,
 				rules: ur,
 				skills: us,
 				subagents: ua,
@@ -548,50 +558,53 @@ export function useSettings(
 					importThirdPartyConfigs: true,
 					rules: ur,
 					skills: us,
-					manualSkills: next.manualSkills ?? [],
+					manualSkills: cleaned.manualSkills ?? [],
 					subagents: ua,
 					commands: commandsPersist,
-					shellPermissionMode: next.shellPermissionMode,
-					confirmShellCommands: next.confirmShellCommands,
-					skipSafeShellCommandsConfirm: next.skipSafeShellCommandsConfirm,
-					confirmWritesBeforeExecute: next.confirmWritesBeforeExecute,
-					referencesEditable: next.referencesEditable,
-					maxConsecutiveMistakes: next.maxConsecutiveMistakes,
-					mistakeLimitEnabled: next.mistakeLimitEnabled,
-					backgroundForkAgent: next.backgroundForkAgent,
-					ptyChannelEnabled: next.ptyChannelEnabled,
-					backgroundCommandEnabled: next.backgroundCommandEnabled,
-					serviceChannelEnabled: next.serviceChannelEnabled,
-					serviceRegistryLimit: next.serviceRegistryLimit,
-					maxToolRounds: next.maxToolRounds,
-					roundHardTimeoutMs: next.roundHardTimeoutMs,
-					toolApprovalIdleTimeoutMs: next.toolApprovalIdleTimeoutMs,
-					askTimeoutSeconds: next.askTimeoutSeconds,
-					askNotifyEnabled: next.askNotifyEnabled,
-					askReadAloud: next.askReadAloud,
-					cacheWarmingMode: next.cacheWarmingMode,
-					toolPermissionRules: dedupeToolPermissionRules(next.toolPermissionRules ?? []),
-					shouldAvoidPermissionPrompts: next.shouldAvoidPermissionPrompts,
-					memoryExtraction: next.memoryExtraction,
-					diskSkillEnabledOverrides: next.diskSkillEnabledOverrides,
-					inheritedSkillOverrides: next.inheritedSkillOverrides,
-					capabilitySourceOverrides: next.capabilitySourceOverrides,
-					skillProviderOverrides: next.skillProviderOverrides,
-					costGate: next.costGate,
-					blob: next.blob,
-					blobBroker: next.blobBroker,
-					stableKnowledge: next.stableKnowledge,
-					restrictedFolders: next.restrictedFolders ?? [],
-					compactionModelThresholds: next.compactionModelThresholds,
+					shellPermissionMode: cleaned.shellPermissionMode,
+					confirmShellCommands: cleaned.confirmShellCommands,
+					skipSafeShellCommandsConfirm: cleaned.skipSafeShellCommandsConfirm,
+					confirmWritesBeforeExecute: cleaned.confirmWritesBeforeExecute,
+					referencesEditable: cleaned.referencesEditable,
+					maxConsecutiveMistakes: cleaned.maxConsecutiveMistakes,
+					mistakeLimitEnabled: cleaned.mistakeLimitEnabled,
+					backgroundForkAgent: cleaned.backgroundForkAgent,
+					ptyChannelEnabled: cleaned.ptyChannelEnabled,
+					backgroundCommandEnabled: cleaned.backgroundCommandEnabled,
+					serviceChannelEnabled: cleaned.serviceChannelEnabled,
+					serviceRegistryLimit: cleaned.serviceRegistryLimit,
+					maxToolRounds: cleaned.maxToolRounds,
+					roundHardTimeoutMs: cleaned.roundHardTimeoutMs,
+					toolApprovalIdleTimeoutMs: cleaned.toolApprovalIdleTimeoutMs,
+					askTimeoutSeconds: cleaned.askTimeoutSeconds,
+					// info 并发上限数值字段随 agent 域落盘，主进程每轮读取即时生效
+					workpoolMaxConcurrency: cleaned.workpoolMaxConcurrency,
+					providerMaxConcurrency: cleaned.providerMaxConcurrency,
+					askNotifyEnabled: cleaned.askNotifyEnabled,
+					askReadAloud: cleaned.askReadAloud,
+					cacheWarmingMode: cleaned.cacheWarmingMode,
+					toolPermissionRules: dedupeToolPermissionRules(cleaned.toolPermissionRules ?? []),
+					shouldAvoidPermissionPrompts: cleaned.shouldAvoidPermissionPrompts,
+					memoryExtraction: cleaned.memoryExtraction,
+					diskSkillEnabledOverrides: cleaned.diskSkillEnabledOverrides,
+					inheritedSkillOverrides: cleaned.inheritedSkillOverrides,
+					capabilitySourceOverrides: cleaned.capabilitySourceOverrides,
+					skillProviderOverrides: cleaned.skillProviderOverrides,
+					costGate: cleaned.costGate,
+					blob: cleaned.blob,
+					blobBroker: cleaned.blobBroker,
+					stableKnowledge: cleaned.stableKnowledge,
+					restrictedFolders: cleaned.restrictedFolders ?? [],
+					compactionModelThresholds: cleaned.compactionModelThresholds,
 					// info 每模型提示配置随 agent 域持久化（无 UI 面板时可由设置文件/接口直接写入）
-					modelPromptTemplates: next.modelPromptTemplates,
-					modelDelegationTiers: next.modelDelegationTiers,
+					modelPromptTemplates: cleaned.modelPromptTemplates,
+					modelDelegationTiers: cleaned.modelDelegationTiers,
 					// info 传输 / worker / prewalk / 账户池设置随 agent 域落盘，保存后读取点即时生效
-					responsesWebSocket: next.responsesWebSocket,
-					anthropicMessageThreads: next.anthropicMessageThreads,
-					subagentWorker: next.subagentWorker,
-					prewalkImplementation: next.prewalkImplementation,
-					accountPools: next.accountPools,
+					responsesWebSocket: cleaned.responsesWebSocket,
+					anthropicMessageThreads: cleaned.anthropicMessageThreads,
+					subagentWorker: cleaned.subagentWorker,
+					prewalkImplementation: cleaned.prewalkImplementation,
+					accountPools: cleaned.accountPools,
 				},
 			});
 		},
@@ -827,6 +840,17 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 会话自动滚动开关变更：preferences 域即时落盘 + 本地缓存同步双写（首帧防闪切）
+	const onChangeChatAutoScrollEnabled = useCallback(
+		(next: boolean) => {
+			const normalized = normalizeChatAutoScrollEnabled(next);
+			setChatAutoScrollEnabled(normalized);
+			writeChatAutoScrollEnabled(normalized);
+			persistDomainDebounced('preferences', { preferences: { chatAutoScroll: normalized } });
+		},
+		[persistDomainDebounced]
+	);
+
 	const onRefreshMcpStatuses = useCallback(async () => {
 		if (!shell) return;
 		const r = (await shell.invoke('mcp:getStatuses')) as { statuses?: McpServerStatus[] } | undefined;
@@ -1023,7 +1047,7 @@ export function useSettings(
 
 		const defs = defaultAgentCustomization();
 		const ag = st?.agent;
-		setAgentCustomization({
+		setAgentCustomization(sanitizeAgentNumericFields({
 			...defs,
 			...(ag ?? {}),
 			importThirdPartyConfigs: true,
@@ -1069,7 +1093,7 @@ export function useSettings(
 			subagentWorker: normalizeSubagentWorkerSettings(ag?.subagentWorker),
 			prewalkImplementation: normalizePrewalkImplementationSettings(ag?.prewalkImplementation),
 			accountPools: normalizeAccountPoolsSettings(ag?.accountPools),
-		});
+		}));
 
 		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）
 		setEditorSettings(migrateEditorSettingsOnLoad(st?.editor));
@@ -1081,6 +1105,12 @@ export function useSettings(
 		setCapabilitySettingsState(normalizeCapabilitySettings(st?.capabilities));
 		// info 偏好设置回填（默认启动窗口；缺失或非法时回落 system=跟随上次关闭）
 		setStartupWindowPreference(normalizeStartupWindowPreference(st?.preferences?.startupWindow));
+		// info 会话自动滚动开关回填（缺失或非法时回落默认开启；服务端缺失时保留本地缓存值防丢偏好）
+		setChatAutoScrollEnabled(
+			st?.preferences?.chatAutoScroll === undefined
+				? readChatAutoScrollEnabled()
+				: normalizeChatAutoScrollEnabled(st.preferences.chatAutoScroll),
+		);
 		// info 洋葱圈：读取 IDE 专属 MCP 域（ideServers + overrides；旧版 mcp.servers 数据不读取，避免误读为 IDE 专属）
 		setIdeMcpServers(Array.isArray(st?.mcp?.ideServers) ? st.mcp.ideServers : []);
 		setMcpOverrides(st?.mcp?.overrides && typeof st.mcp.overrides === 'object' ? st.mcp.overrides : {});
@@ -1343,6 +1373,8 @@ export function useSettings(
 		capabilitySettings, setCapabilitySettings,
 		// 偏好设置（默认启动窗口）
 		startupWindowPreference, onChangeStartupWindowPreference,
+		// 偏好设置（会话自动滚动开关）
+		chatAutoScrollEnabled, onChangeChatAutoScrollEnabled,
 		// Settings page
 		settingsPageOpen, setSettingsPageOpen,
 		settingsInitialNav,

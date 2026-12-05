@@ -117,6 +117,12 @@ const handlePanelRequest = globalThis.YunaRelay.panelHandlers.createPanelRequest
   },
   readActiveTab: readActiveTab,
   teachCollector: teachCollector,
+  callRelay: function (call) {
+    if (!relayConnection) {
+      return Promise.reject(new Error('中继未连接，无法获取历史会话'));
+    }
+    return relayConnection.call(call);
+  },
 });
 
 /**

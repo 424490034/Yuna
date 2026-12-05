@@ -4,6 +4,8 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Skeleton } from 'antd';
+import { MarketSourceBadge } from './MarketSourceBadge';
+import type { MarketSourceBadgeView } from './marketSourceBadgeCore';
 
 /** 通用卡入参 */
 export interface MarketGridCardProps {
@@ -17,6 +19,8 @@ export interface MarketGridCardProps {
 	iconUrl?: string;
 	/** 来源徽标文本列表 */
 	badges?: string[];
+	/** 解析后的来源徽标（由真实市场条目字段推导；缺省不渲染） */
+	sourceBadge?: MarketSourceBadgeView | null;
 	/** 是否使用警示徽标色调（冲突提示） */
 	badgeWarn?: boolean;
 	/** 操作按钮插槽（右侧纵向居中） */
@@ -55,6 +59,7 @@ export function MarketGridCard({
 	avatarText,
 	iconUrl,
 	badges,
+	sourceBadge,
 	badgeWarn = false,
 	action,
 	className,
@@ -73,9 +78,10 @@ export function MarketGridCard({
 				{action ? <span className="ref-market-card-action">{action}</span> : null}
 			</div>
 			{description ? <p className="ref-market-card-desc">{description}</p> : null}
-			{badges && badges.length > 0 ? (
+			{(badges && badges.length > 0) || sourceBadge ? (
 				<div className="ref-market-card-badges">
-					{badges.map((badge) => (
+					{sourceBadge ? <MarketSourceBadge badge={sourceBadge} /> : null}
+					{badges?.map((badge) => (
 						<span
 							key={badge}
 							className={`ref-market-badge ${badgeWarn ? 'ref-market-badge--warn' : ''}`}
@@ -155,9 +161,17 @@ export function MarketChips({ options, value, onChange }: MarketChipsProps) {
 export interface MarketEmptyProps {
 	/** 空态主文案 */
 	text: string;
+	/** 空态附带的恢复操作（如重试搜索） */
+	action?: ReactNode;
 }
 
-/** 空态容器 */
-export function MarketEmpty({ text }: MarketEmptyProps) {
-	return <div className="ref-market-empty">{text}</div>;
+/** 空态容器（主文案 + 可选恢复操作） */
+export function MarketEmpty({ text, action }: MarketEmptyProps) {
+	return (
+		<div className="ref-market-empty">
+			<span className="ref-market-empty-text">{text}</span>
+			{action ? <div className="ref-market-empty-action">{action}</div> : null}
+		</div>
+	);
 }
+

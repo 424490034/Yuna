@@ -105,11 +105,58 @@ export function MediaAttachmentView({
       >
         <img className="ref-msg-media-thumb-img" src={src} alt={item.path} />
         <span className="ref-msg-media-thumb-label">{item.label}</span>
+        {/* info 图片尺寸：仅在结果字段提供有效宽高时展示 */}
+        {item.width !== undefined && item.height !== undefined ? (
+          <span className="ref-msg-media-thumb-meta">
+            {t('agent.read.imageSize', { width: item.width, height: item.height })}
+          </span>
+        ) : null}
       </button>
     );
   }
 
-  // info 音视频：预览地址不可读时同样给出降级文案（可读时以芯片打开编辑器预览）；
+  // info 音视频：预览地址就绪时内联播放器（不自动播放），失败/加载中回退芯片
+  if (item.kind === 'audio' || item.kind === 'video') {
+    if (loading) {
+      return (
+        <span className="ref-msg-media-chip is-loading" role="status">
+          <span className="ref-msg-media-spinner" aria-hidden />
+          <span className="ref-msg-media-chip-label">{t('media.loading')}</span>
+        </span>
+      );
+    }
+    if (error || !src) {
+      return chipWrapper({
+        className: 'ref-msg-media-chip is-error',
+        item,
+        ...(onOpenFile ? { onOpenFile } : {}),
+        children: (
+          <>
+            <FileTypeIcon
+              fileName={iconFileName(item)}
+              isDirectory={false}
+              className="ref-msg-media-chip-icon"
+            />
+            <span className="ref-msg-media-chip-label">
+              {t('agent.media.unreadable', { name: item.label })}
+            </span>
+          </>
+        ),
+      });
+    }
+    return (
+      <div className={`ref-msg-media-${item.kind}`}>
+        {item.kind === 'audio' ? (
+          <audio controls preload="metadata" src={src} />
+        ) : (
+          <video controls preload="metadata" src={src} />
+        )}
+        <span className="ref-msg-media-play-label">{item.label}</span>
+      </div>
+    );
+  }
+
+  // info 其他媒体：预览地址不可读时给出降级文案
   // info 文件产物不签发预览地址，不按 no-source 判为不可读
   const unreadable = item.kind !== 'file' && !loading && Boolean(error);
   return chipWrapper({

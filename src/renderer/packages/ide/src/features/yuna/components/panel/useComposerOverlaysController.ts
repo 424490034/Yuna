@@ -12,7 +12,15 @@ import { getAtMentionRange } from '../../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../../utils/composerRichDom';
 import type { ComposerSegment } from '../../utils/composerSegments';
 import { skillMenuDescription } from '../../utils/composerSkillInvocations';
-import { useAppShellSettings, useAppShellWorkspace } from '../shell/appShellContexts';
+import {
+	useAppShellSettingsOptional,
+	useAppShellWorkspace,
+} from '../shell/appShellContexts';
+import {
+	defaultAgentCustomization,
+	type AgentCustomization,
+} from '../../types/agentSettingsTypes';
+import type { PromptTemplateMenuItem } from '../../utils/composerSlashCommands';
 import type { ComposerOverlaysConfig } from './ComposerOverlays';
 import { buildComposerOverlaysConfig, insertSkillSegment } from './composerOverlaysBuilders';
 import { useComposerMcpMenu } from './useComposerMcpMenu';
@@ -26,6 +34,9 @@ import type {
 const EMPTY_PATHS: string[] = [];
 // info 文件 chip 预览的稳定空实现（宿主未提供打开能力时）
 const NOOP_FILE_PREVIEW = (): void => undefined;
+// info 嵌入宿主未提供设置时的稳定空技能/模板（斜杠菜单相应分区为空）
+const EMPTY_PROMPT_TEMPLATES: PromptTemplateMenuItem[] = [];
+const EMPTY_AGENT_CUSTOMIZATION: AgentCustomization = defaultAgentCustomization();
 
 // info 组装面板内 Composer 浮层控制器
 export function useComposerOverlaysController(
@@ -34,7 +45,12 @@ export function useComposerOverlaysController(
 	const { t } = useI18n();
 	// info 片段写回器提升为局部变量，回调依赖精确到 setter
 	const { setComposerSegments, setInlineResendSegments } = params;
-	const { mergedAgentCustomization, promptTemplates, capabilitySettings } = useAppShellSettings();
+	// info 设置来源：嵌入宿主显式传入优先，其次 AppShell 设置上下文，最后空缺省
+	const shellSettings = useAppShellSettingsOptional();
+	const settingsSource = params.composerSettings ?? shellSettings;
+	const mergedAgentCustomization = settingsSource?.mergedAgentCustomization ?? EMPTY_AGENT_CUSTOMIZATION;
+	const promptTemplates = settingsSource?.promptTemplates ?? EMPTY_PROMPT_TEMPLATES;
+	const capabilitySettings = settingsSource?.capabilitySettings;
 	const { workspace, searchFiles } = useAppShellWorkspace();
 	// info 知识库列表与整库选中态（+ 菜单勾选，chip 与发送片段同源）
 	// info 宿主传入受控对象时优先使用；内部 hook 同时停止刷新，避免重复列表请求
@@ -104,6 +120,11 @@ export function useComposerOverlaysController(
 		// info 嵌入抽屉沿用全局电脑操作开关；无内置浏览器，@Browser 一律按外置语义
 		computerEnabled: capabilitySettings?.computerEnabled === true,
 		browserExternal: true,
+		// info 嵌入宿主多工作区文件树（harness 等传入；IDE 主面板走独立装配不受影响）
+		folders: params.folders,
+		foldersVersion: params.foldersVersion,
+		listDir: params.listDir,
+		searchFilesInRoot: params.searchFilesInRoot,
 	});
 	// info 斜杠菜单：内置命令 + 设置中的用户命令/提示词模板 + MCP 提示模板/资源 + 技能
 	const sectionLabels = useMemo(

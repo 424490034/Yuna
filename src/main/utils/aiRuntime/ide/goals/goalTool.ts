@@ -9,6 +9,12 @@ import {
   remainingTokens,
   completionBudgetReport,
 } from './goalModeCore';
+import {
+  computeGoalBudgetProgress,
+  formatGoalBudgetProgress,
+  goalBudgetInputFromGoal,
+  type GoalBudgetProgress,
+} from './goalBudgetProgress';
 import { GoalModeRuntime } from './goalModeRuntime';
 
 /** 工具入参 schema（IDE goalSchema 同形：op 五枚举 + objective 可选 + token_budget 正整数） */
@@ -26,6 +32,8 @@ export interface GoalToolResponse {
   goal: Goal | null;
   remainingTokens: number | null;
   completionBudgetReport: string | null;
+  /** 结构化预算进度（无 goal 为 null；展示/日志可用） */
+  budgetProgress: GoalBudgetProgress | null;
 }
 
 /**
@@ -45,6 +53,9 @@ export function buildGoalToolResponse(
       options?.includeCompletionReport && resolvedGoal?.status === 'complete'
         ? completionBudgetReport(resolvedGoal)
         : null,
+    budgetProgress: resolvedGoal
+      ? computeGoalBudgetProgress(goalBudgetInputFromGoal(resolvedGoal))
+      : null,
   };
 }
 
@@ -125,6 +136,9 @@ export function createGoalToolEntry(runtime: GoalModeRuntime): {
         }
         if (response.remainingTokens !== null) {
           text += `\nRemaining tokens: ${response.remainingTokens}`;
+        }
+        if (response.budgetProgress) {
+          text += `\nBudget progress: ${formatGoalBudgetProgress(response.budgetProgress)}`;
         }
         if (response.completionBudgetReport) {
           text += `\n\n${response.completionBudgetReport}`;

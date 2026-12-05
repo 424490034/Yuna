@@ -15,6 +15,7 @@ import type {
 	ShellBuiltinCommandRegistry,
 } from './builtin/builtinCommandTypes';
 import { DEFAULT_SHELL_BUILTIN_COMMANDS } from './builtin/defaultBuiltinCommands';
+import { buildShellRunTrace } from './shellRunTraceCore';
 import type { ShellProcessResult } from './shellProcessTypes';
 
 export type {
@@ -219,7 +220,18 @@ export async function dispatchBuiltinCommand(
 	if (!builtin) return null;
 	const startedAt = Date.now();
 	// info 已取消时不再执行任何内建逻辑
-	if (options.signal?.aborted) return canceledResult(command, startedAt);
+	if (options.signal?.aborted) {
+		const result = canceledResult(command, startedAt);
+		result.trace = buildShellRunTrace({
+			command,
+			cwd: path.resolve(options.cwd ?? process.cwd()),
+			exitCode: result.exitCode,
+			signal: null,
+			timedOut: false,
+			canceled: true,
+		});
+		return result;
+	}
 	const context: BuiltinCommandContext = {
 		cwd: path.resolve(options.cwd ?? process.cwd()),
 		env: options.env ?? process.env,
@@ -229,7 +241,16 @@ export async function dispatchBuiltinCommand(
 	try {
 		const outcome = await builtin.run(parsed.args, context);
 		if (outcome === null) return null;
-		return toShellResult(command, outcome, startedAt);
+		const result = toShellResult(command, outcome, startedAt);
+		result.trace = buildShellRunTrace({
+			command,
+			cwd: context.cwd,
+			exitCode: result.exitCode,
+			signal: null,
+			timedOut: false,
+			canceled: result.canceled,
+		});
+		return result;
 	} catch {
 		// info 内建实现异常视为不接管，避免遮蔽真实系统命令能力
 		return null;

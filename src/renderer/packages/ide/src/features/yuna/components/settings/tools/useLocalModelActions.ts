@@ -4,9 +4,9 @@
 import { useCallback } from 'react';
 import { message } from 'antd';
 import type { TFunction } from '../../../i18n/types';
-import {
-  DEFAULT_LOCAL_TTS_MODEL,
-  type LocalSttTier,
+import type {
+  LocalSttTier,
+  LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
 import {
   useLocalModelCancel,
@@ -16,7 +16,6 @@ import {
   useLocalModelSettingsSave,
 } from './localModelsApi';
 import { buildQuery } from './localModelsModel';
-import type { TtsModelChoice } from '../../../utils/ttsEngineSettings';
 import type {
   LocalModelKind,
   LocalModelQuery,
@@ -29,16 +28,18 @@ export interface LocalModelActionsInput {
   t: TFunction;
   /** STT 档位 */
   sttTier: LocalSttTier;
-  /** TTS 模型（本地模型或 Edge 在线） */
-  ttsModel: TtsModelChoice;
-  /** 持久化 TTS 引擎选择 */
-  persistTtsChoice: (choice: TtsModelChoice) => Promise<void>;
+  /** TTS 本地模型 */
+  ttsModel: LocalTtsModelId;
+  /** 持久化本地合成模型 */
+  persistLocalTts: (model: LocalTtsModelId) => Promise<void>;
+  /** 持久化本地识别档位 */
+  persistLocalStt: (tier: LocalSttTier) => Promise<void>;
   /** 下载源输入值 */
   mirrorInput: string;
   /** 更新 STT 档位 */
   setSttTier: (tier: LocalSttTier) => void;
   /** 更新 TTS 模型 */
-  setTtsModel: (model: TtsModelChoice) => void;
+  setTtsModel: (model: LocalTtsModelId) => void;
   /** 更新下载源输入 */
   setMirrorInput: (value: string) => void;
   /** 更新下载源保存态 */
@@ -55,8 +56,8 @@ export interface LocalModelActions {
   saveMirror: () => Promise<void>;
   /** 切换 STT 档位 */
   changeSttTier: (tier: LocalSttTier) => Promise<void>;
-  /** 切换 TTS 模型（本地模型或 Edge 在线） */
-  changeTtsModel: (model: TtsModelChoice) => Promise<void>;
+  /** 切换本地 TTS 模型 */
+  changeTtsModel: (model: LocalTtsModelId) => Promise<void>;
   /** 下载模型 */
   download: (kind: LocalModelKind) => Promise<void>;
   /** 取消下载 */
@@ -73,7 +74,8 @@ export function useLocalModelActions(input: LocalModelActionsInput): LocalModelA
     t,
     sttTier,
     ttsModel,
-    persistTtsChoice,
+    persistLocalTts,
+    persistLocalStt,
     mirrorInput,
     setSttTier,
     setTtsModel,
@@ -103,46 +105,37 @@ export function useLocalModelActions(input: LocalModelActionsInput): LocalModelA
     }
   }, [mirrorInput, settingsSave, setMirrorInput, setMirrorSaving, t]);
 
-  /** 切换 STT 档位并立即查询状态 */
+  /** 切换 STT 档位：持久化失败回滚，成功后查询下载状态 */
   const changeSttTier = useCallback(
     async (tier: LocalSttTier): Promise<void> => {
+      const previous = sttTier;
       setSttTier(tier);
+      try {
+        await persistLocalStt(tier);
+      } catch {
+        setSttTier(previous);
+        message.error(t('settings.localModels.engineSaveFailed'));
+        return;
+      }
       try {
         await refreshStatus({ kind: 'stt', tier });
       } catch {
         message.error(t('settings.localModels.statusQueryFailed'));
       }
     },
-    [refreshStatus, setSttTier, t],
+    [persistLocalStt, refreshStatus, setSttTier, sttTier, t],
   );
 
-  /** 切换 TTS 模型：Edge 走在线态，本地模型查询下载状态；持久化失败回滚选择 */
+  /** 切换本地 TTS 模型：持久化失败回滚，成功后查询下载状态 */
   const changeTtsModel = useCallback(
-    async (model: TtsModelChoice): Promise<void> => {
-      /** 持久化失败时恢复上一次选择与状态 */
-      const rollback = async (): Promise<void> => {
-        setTtsModel(ttsModel);
-        if (ttsModel === 'edge') {
-          applySnapshot('tts', { status: 'online', progress: 100 });
-        } else {
-          await refreshStatus({ kind: 'tts', modelId: ttsModel }).catch(() => undefined);
-        }
-        message.error(t('settings.localModels.engineSaveFailed'));
-      };
+    async (model: LocalTtsModelId): Promise<void> => {
+      const previous = ttsModel;
       setTtsModel(model);
-      if (model === 'edge') {
-        applySnapshot('tts', { status: 'online', progress: 100 });
-        try {
-          await persistTtsChoice('edge');
-        } catch {
-          await rollback();
-        }
-        return;
-      }
       try {
-        await persistTtsChoice(model);
+        await persistLocalTts(model);
       } catch {
-        await rollback();
+        setTtsModel(previous);
+        message.error(t('settings.localModels.engineSaveFailed'));
         return;
       }
       try {
@@ -151,25 +144,19 @@ export function useLocalModelActions(input: LocalModelActionsInput): LocalModelA
         message.error(t('settings.localModels.statusQueryFailed'));
       }
     },
-    [applySnapshot, persistTtsChoice, refreshStatus, setTtsModel, t, ttsModel],
+    [persistLocalTts, refreshStatus, setTtsModel, t, ttsModel],
   );
 
   /** 下载模型 */
   const download = useCallback(
     async (kind: LocalModelKind): Promise<void> => {
-      // info Edge 在线模型无需下载
-      if (kind === 'tts' && ttsModel === 'edge') {
-        return;
-      }
-      /** 非 tts 场景的兜底模型（Edge 选择不影响 STT/其他类型查询） */
-      const localModel = ttsModel === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : ttsModel;
       applySnapshot(kind, { status: 'downloading', progress: 0 });
       try {
-        const result = await downloadModel({ data: buildQuery(kind, sttTier, localModel) });
+        const result = await downloadModel({ data: buildQuery(kind, sttTier, ttsModel) });
         if (result?.data) applySnapshot(kind, result.data);
       } catch {
         message.error(t('settings.localModels.downloadFailed'));
-        await refreshStatus(buildQuery(kind, sttTier, localModel)).catch(() => undefined);
+        await refreshStatus(buildQuery(kind, sttTier, ttsModel)).catch(() => undefined);
       }
     },
     [applySnapshot, downloadModel, refreshStatus, sttTier, t, ttsModel],
@@ -178,13 +165,9 @@ export function useLocalModelActions(input: LocalModelActionsInput): LocalModelA
   /** 取消下载 */
   const cancel = useCallback(
     async (kind: LocalModelKind): Promise<void> => {
-      if (kind === 'tts' && ttsModel === 'edge') {
-        return;
-      }
-      const localModel = ttsModel === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : ttsModel;
       try {
-        await cancelDownload({ data: buildQuery(kind, sttTier, localModel) });
-        await refreshStatus(buildQuery(kind, sttTier, localModel));
+        await cancelDownload({ data: buildQuery(kind, sttTier, ttsModel) });
+        await refreshStatus(buildQuery(kind, sttTier, ttsModel));
       } catch {
         message.error(t('settings.localModels.cancelFailed'));
       }
@@ -195,18 +178,14 @@ export function useLocalModelActions(input: LocalModelActionsInput): LocalModelA
   /** 删除模型 */
   const remove = useCallback(
     async (kind: LocalModelKind): Promise<void> => {
-      if (kind === 'tts' && ttsModel === 'edge') {
-        return;
-      }
-      const localModel = ttsModel === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : ttsModel;
       try {
-        const result = await removeModel({ data: buildQuery(kind, sttTier, localModel) });
+        const result = await removeModel({ data: buildQuery(kind, sttTier, ttsModel) });
         if (result?.data?.removed === false) {
           message.warning(t('settings.localModels.removeBlocked'));
         } else {
           message.success(t('settings.localModels.removeSuccess'));
         }
-        await refreshStatus(buildQuery(kind, sttTier, localModel));
+        await refreshStatus(buildQuery(kind, sttTier, ttsModel));
       } catch {
         message.error(t('settings.localModels.removeFailed'));
       }
@@ -217,17 +196,13 @@ export function useLocalModelActions(input: LocalModelActionsInput): LocalModelA
   /** 手动重置：清空残留/中断卡死下载并回到未下载态 */
   const reset = useCallback(
     async (kind: LocalModelKind): Promise<void> => {
-      if (kind === 'tts' && ttsModel === 'edge') {
-        return;
-      }
-      const localModel = ttsModel === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : ttsModel;
       try {
-        const result = await resetModel({ data: buildQuery(kind, sttTier, localModel) });
+        const result = await resetModel({ data: buildQuery(kind, sttTier, ttsModel) });
         if (result?.data) {
           applySnapshot(kind, result.data);
         }
         message.success(t('settings.localModels.resetSuccess'));
-        await refreshStatus(buildQuery(kind, sttTier, localModel));
+        await refreshStatus(buildQuery(kind, sttTier, ttsModel));
       } catch {
         message.error(t('settings.localModels.resetFailed'));
       }

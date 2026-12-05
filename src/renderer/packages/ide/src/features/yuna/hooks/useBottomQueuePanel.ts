@@ -24,7 +24,7 @@ import { usePendingQueue } from './usePendingQueue';
 /** 滚动到底部的方法签名（与 AgentChatPanel 传入一致） */
 type ScrollMessagesToBottom = (
 	behavior?: ScrollBehavior,
-	options?: { protectActivePreflight?: boolean },
+	options?: { protectActivePreflight?: boolean; manual?: boolean },
 ) => void;
 
 type UseBottomQueuePanelParams = {
@@ -131,21 +131,25 @@ export function useBottomQueuePanel({
 	const [lockedMode, setLockedMode] = useState<BottomTodoLayoutMode | null>(null);
 
 	// 展开瞬间按贴底状态锁定布局模式；pushup 下需下一帧贴底，避免底部消息被顶出
-	const expandLocked = useCallback(() => {
-		const nextMode: BottomTodoLayoutMode = atBottomRef.current ? 'pushup' : 'overlay';
-		setCollapsed(false);
-		setLockedMode(nextMode);
-		if (nextMode === 'pushup') {
-			window.requestAnimationFrame(() => {
-				scrollMessagesToBottom('auto');
-			});
-		}
-	}, [atBottomRef, scrollMessagesToBottom]);
+	const expandLocked = useCallback(
+		(manual = false) => {
+			const nextMode: BottomTodoLayoutMode = atBottomRef.current ? 'pushup' : 'overlay';
+			setCollapsed(false);
+			setLockedMode(nextMode);
+			if (nextMode === 'pushup') {
+				window.requestAnimationFrame(() => {
+					// info 仅用户主动展开属手动行为，不受自动滚动开关限制；自动展开仍受开关约束
+					scrollMessagesToBottom('auto', manual ? { manual: true } : undefined);
+				});
+			}
+		},
+		[atBottomRef, scrollMessagesToBottom]
+	);
 
-	// 用户手动切换折叠态：展开走锁定入口，折叠则清空布局模式以便下次重新评估
+	// 用户手动切换折叠态：展开走锁定入口（标记为手动），折叠则清空布局模式以便下次重新评估
 	const toggle = useCallback(() => {
 		if (collapsedRef.current) {
-			expandLocked();
+			expandLocked(true);
 		} else {
 			setCollapsed(true);
 			setLockedMode(null);

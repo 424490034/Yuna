@@ -128,7 +128,7 @@ describe('B：debug 参数化设备档位接线', () => {
 		expect(chatServiceSource).not.toContain("readonlyDeviceNames.push('find'");
 		// info 提示词必须给出意图路由（未知位置 → find），否则工具存在也不会被选中
 		const corePromptSource = readFileSync(
-			join(__dirname, '..', '..', '..', '..', '..', '..', '..', 'resources', 'builtin-prompts', 'agent', 'ide-core.md'),
+			join(__dirname, '..', '..', '..', '..', '..', '..', '..', 'resources', 'builtin-prompts', 'agent', 'system-core.md'),
 			'utf8',
 		);
 		expect(corePromptSource).toContain('## Search routing');

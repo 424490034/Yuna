@@ -30,11 +30,14 @@ describe('三链路接入 · 上下文估算', () => {
     expect(estimate).toBe(100);
   });
 
-  it('图片条目仍按固定下限档计入', () => {
+  it('图片条目按目标 provider 的未知尺寸预算计入（OpenAI low 档）', () => {
     const items = [
       { role: 'user', content: '', parts: [{ kind: 'image_ref' }] },
     ];
-    expect(estimateHistoryTokens(items, context)).toBe(256);
+    // info OpenAI low 未知尺寸 = ceil(256 patch × 1.2) = 308
+    expect(estimateHistoryTokens(items, context)).toBe(308);
+    // info 缺省计量上下文仍回退既有 256 固定档
+    expect(estimateHistoryTokens(items)).toBe(256);
   });
 });
 

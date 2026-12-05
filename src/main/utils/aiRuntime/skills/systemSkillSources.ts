@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { getOpenClawResolvedDir } from '../../openclaw/utils/paths';
 import { parseSkillMdFile } from './SkillMetadataParser';
 import type { SkillMetadata } from './SkillMetadataParser';
+import { planSkillDirCaseScan, summarizeSkillDirCaseConflicts } from './skillDirCaseScan';
 import { aiLogger } from '../../logger';
 
 const logger = aiLogger;
@@ -89,8 +90,25 @@ function scanSkillsDirectory(
 
   try {
     const dirEntries = fs.readdirSync(dir, { withFileTypes: true });
+    // info 平台感知解析大小写冲突：不敏感平台保留首个并跳过其余，敏感平台保留全部
+    const scan = planSkillDirCaseScan(
+      dirEntries
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+        .map((entry) => entry.name),
+    );
+    if (scan.conflicts.length > 0) {
+      logger.warn('[systemSkillSources] 技能目录存在大小写冲突，保留首个并跳过其余', {
+        dir,
+        sourceType,
+        conflicts: summarizeSkillDirCaseConflicts(scan),
+      });
+    }
+    const skippedNames = new Set(scan.conflicts.flatMap((group) => group.skipped));
     for (const entry of dirEntries) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) {
+        continue;
+      }
+      if (skippedNames.has(entry.name)) {
         continue;
       }
 

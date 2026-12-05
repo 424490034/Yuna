@@ -95,11 +95,16 @@ export function validateAgentToolArguments(
     throw validationError(spec, `expected a JSON object, got ${Array.isArray(args) ? 'array' : typeof args}`);
   }
 
-  // info provider 流真解析失败哨兵：永不 lenient，强制抛错（调用方转错误结果回灌）
+  // info provider 流真解析失败哨兵：永不 lenient，抛错并附重试指引（调用方转错误结果回灌模型）
   if (source === 'parsed' && Object.hasOwn(args, '__parseError')) {
+    const parseError = String(args['__parseError']);
     throw validationError(
       spec,
-      `provider stream produced malformed arguments: ${String(args['__parseError'])}`,
+      [
+        `provider stream produced malformed arguments: ${parseError}`,
+        'Re-issue the intended call through the native function/tool-calling interface, with arguments as a JSON object matching the tool schema.',
+        'Do not write the call as fenced or plain-text pseudo-code, and do not repeat the same malformed payload.',
+      ].join(' '),
     );
   }
 

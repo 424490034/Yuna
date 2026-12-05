@@ -1,8 +1,10 @@
 import type { EvalApprovalRecord } from './evalApprovalCore';
+import { runCellWithIdleWatchdog } from './evalIdleWatchdogCore';
+import { resolveEvalIdleTimeoutMs } from './evalLimitsCore';
+import { EvalResourceLimitError, createEvalResourceGuard } from './evalResourceCore';
+import { buildResourceFailureResult } from './evalResultCore';
 import { createEvalToolBridgePythonHandler } from './evalToolBridgePythonCore';
 import type { EvalToolAuditRecord, EvalToolBridge } from './evalToolBridgeTypes';
-import { EvalResourceLimitError, createEvalResourceGuard } from './evalResourceCore';
-import type { EvalResourceViolation } from './evalResourceCore';
 import type { EvalCellRequest } from './evalTypes';
 import { createEvalPreludeHost, mergePreludeSources } from './evalPreludeHostCore';
 import { createJsKernel } from './jsKernelCore';
@@ -35,26 +37,6 @@ export type { EvalSessionFromSettingsOptions } from './evalSettingsSessionCore';
 // JS 默认内存上限
 const DEFAULT_JS_MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
 
-// 构造资源限制错误结果
-function buildResourceFailureResult(params: {
-  cellId: string;
-  startedAt: number;
-  violation: EvalResourceViolation;
-}): EvalSessionCellResult {
-  const text = `EvalResourceLimitError: ${params.violation.message}`;
-  return {
-    cellId: params.cellId,
-    status: 'error',
-    error: {
-      name: 'EvalResourceLimitError',
-      message: params.violation.message,
-      text,
-    },
-    resourceError: params.violation,
-    durationMs: Date.now() - params.startedAt,
-  };
-}
-
 // 在 Python 会话中执行一次前置代码
 async function runPythonPrelude(kernel: EvalSessionKernel, prelude: string): Promise<void> {
   const result = await kernel.runCell({ code: prelude, filename: '<prelude:session>' });
@@ -80,6 +62,8 @@ export async function createEvalSession(
     totalBudgetMs: options.totalBudgetMs ?? resources.totalBudgetMs,
     memoryLimitBytes,
   });
+  // 解析后的空闲阈值
+  const idleTimeoutMs = resolveEvalIdleTimeoutMs(options.idleTimeoutMs);
   const preludeHost =
     options.preludes && options.preludes.length > 0
       ? createEvalPreludeHost(options.preludes)
@@ -98,6 +82,8 @@ export async function createEvalSession(
   }
 
   const prepared = prepareSessionTools(options);
+  // 当前单元格的活动心跳，工具调用时重置空闲计时
+  let activeHeartbeat: (() => void) | null = null;
   const resourceAudit: EvalToolAuditRecord[] = [];
   let resourceAuditSequence = 0;
   let bridge: EvalToolBridge | null = prepared.bridge;
@@ -105,6 +91,7 @@ export async function createEvalSession(
     bridge = wrapBridgeForResources({
       bridge,
       guard,
+      onActivity: () => activeHeartbeat?.(),
       onBlocked: (request, violation) => {
         resourceAuditSequence += 1;
         const auditId = `resource-audit-${resourceAuditSequence}`;
@@ -182,8 +169,18 @@ export async function createEvalSession(
       return buildResourceFailureResult({ cellId, startedAt, violation });
     }
     try {
-      return await activeKernel.runCell({ ...request, cellId });
+      return await runCellWithIdleWatchdog({
+        cellId,
+        startedAt,
+        idleTimeoutMs,
+        signal: request.signal,
+        execute: (context) => {
+          activeHeartbeat = context.heartbeat;
+          return activeKernel.runCell({ ...request, cellId, signal: context.signal });
+        },
+      });
     } finally {
+      activeHeartbeat = null;
       guard.endCell();
     }
   };

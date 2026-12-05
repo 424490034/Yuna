@@ -149,7 +149,7 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
 
   it('第一期 8 个存量 key 的目录默认文本存在（creator 旧键重复副本已删除）', () => {
     const phase1Keys = [
-      'agent.system.base',
+      'agent.system.core',
       'agent.mode.plan',
       'agent.mode.ask',
       'agent.mode.debug',
@@ -171,8 +171,8 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
     expect(peerSectionText(readSubagentBaseFallbackText())).toBe(mdSection);
   });
 
-  it('IDE 工具模式执行纪律提示词 key 存在（agent.ide.core）', () => {
-    expect(getBuiltinPrompt('agent.ide.core')).not.toBeNull();
+  it('单一权威执行纪律提示词 key 存在（agent.system.core）', () => {
+    expect(getBuiltinPrompt('agent.system.core')).not.toBeNull();
   });
 
   it('旁路审阅 advisor 提示词 key 存在（agent.advisor.system）', () => {

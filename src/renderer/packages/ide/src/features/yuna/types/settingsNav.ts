@@ -135,6 +135,8 @@ export {
 /** 设置页属性 */
 export type SettingsPageProps = {
   onClose: () => void;
+  /** 全量保存是否进行中（关闭入口据此展示 loading 并禁用重复关闭） */
+  isPersistingSettings?: boolean;
   /** 打开设置页时的导航请求（新/旧 id 均可，内部经重定向映射解析） */
   initialNav: SettingsNavRequest;
   /** 当前会话 id（用量面板展示会话级缓存指标；缺省不展示） */
@@ -187,6 +189,10 @@ export type SettingsPageProps = {
   startupWindowPreference: StartupWindowPreference;
   /** 默认启动窗口偏好变更 */
   onChangeStartupWindowPreference: (next: StartupWindowPreference) => void;
+  /** 会话自动滚动开关（默认开启；关闭后聊天主视口不再自动贴底） */
+  chatAutoScrollEnabled: boolean;
+  /** 会话自动滚动开关变更 */
+  onChangeChatAutoScrollEnabled: (next: boolean) => void;
   /** 打开 Skill Creator：新建对话并发送引导消息 */
   onOpenSkillCreator?: () => void | Promise<void>;
   /** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */

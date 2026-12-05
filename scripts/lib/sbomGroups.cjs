@@ -98,4 +98,42 @@ function buildLicenseReport(groups) {
   return lines.join('\n');
 }
 
-module.exports = { groupInstalledPackages, buildPackages, buildLicenseReport };
+/**
+ * 合并多组许可证分组
+ * @param {...Record<string, Array<{name: string, versions?: string[], license?: string, homepage?: string}>>} groupSets 许可证分组
+ * @returns {Record<string, Array<{name: string, versions: string[], license: string, homepage?: string}>>} 合并后的许可证分组
+ */
+function mergeLicenseGroups(...groupSets) {
+  const merged = {};
+  for (const groups of groupSets) {
+    if (!groups) continue;
+    for (const [license, items] of Object.entries(groups)) {
+      const list = merged[license] ?? (merged[license] = []);
+      for (const item of items) {
+        if (!item || typeof item.name !== 'string') continue;
+        const versions = Array.isArray(item.versions) ? item.versions : [];
+        let entry = list.find((candidate) => candidate.name === item.name);
+        if (!entry) {
+          entry = {
+            name: item.name,
+            versions: [],
+            license: item.license || license,
+            homepage: item.homepage,
+          };
+          list.push(entry);
+        }
+        for (const version of versions) {
+          if (!entry.versions.includes(version)) entry.versions.push(version);
+        }
+      }
+    }
+  }
+  for (const list of Object.values(merged)) {
+    for (const entry of list) {
+      entry.versions.sort();
+    }
+  }
+  return merged;
+}
+
+module.exports = { groupInstalledPackages, mergeLicenseGroups, buildPackages, buildLicenseReport };

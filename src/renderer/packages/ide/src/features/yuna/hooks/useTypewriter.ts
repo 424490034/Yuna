@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 
 const FRAME_MS = 1000 / 60;
-const HIDDEN_FRAME_MS = 100;
 const TARGET_LAG_SECONDS = 0.55;
 const FINISH_EXTRA_CHARS = 100;
 const INITIAL_CHARS_PER_SECOND = 100;
 const VELOCITY_SMOOTHING = 0.99;
 const VELOCITY_GRAVITY = 1e-5;
 const EPSILON = 0.01;
+/** 到达历史保留上限：长回复只保留近期窗口，避免每帧扫描无限增长的历史 */
+const MAX_ARRIVALS = 600;
+/** 打字机提交间隔：30fps，避免每帧都触发 markdown 重解析 */
+const COMMIT_INTERVAL_MS = 1000 / 30;
 
 type Arrival = [seconds: number, chars: number];
-type ScheduleHandle =
-	| { type: 'raf'; id: number }
-	| { type: 'timeout'; id: number };
 
 type TypewriterOptions = {
 	/** Initial visible prefix when the hook first mounts active. Defaults to the full text. */
@@ -66,32 +66,27 @@ export function useTypewriter(fullText: string, active: boolean, options?: Typew
 	const lastTickSecondsRef = useRef(0);
 	const streamStartRef = useRef(0);
 	const arrivalsRef = useRef<Arrival[]>([[-9999, 0]]);
-	const scheduleRef = useRef<ScheduleHandle | null>(null);
-	const lastVisibilityCheckRef = useRef(0);
-	const visibleRef = useRef(true);
+	const scheduleRef = useRef<number | null>(null);
+	const lastCommitAtRef = useRef(0);
 
 	const commitDisplayed = useCallback((value: string) => {
 		if (displayedRef.current === value) return;
 		displayedRef.current = value;
-		setDisplayed(value);
+		// info 打字机渲染降为可中断更新：输入/滚动优先，长文本解析不再阻塞输入
+		startTransition(() => {
+			setDisplayed(value);
+		});
 	}, []);
 
 	const stop = useCallback(() => {
-		const schedule = scheduleRef.current;
-		if (schedule) {
-			if (schedule.type === 'raf') {
-				cancelAnimationFrame(schedule.id);
-			} else {
-				clearTimeout(schedule.id);
-			}
+		if (scheduleRef.current !== null) {
+			cancelAnimationFrame(scheduleRef.current);
 			scheduleRef.current = null;
 		}
 	}, []);
 
-	const scheduleNext = useCallback((callback: () => void, visible: boolean) => {
-		scheduleRef.current = visible
-			? { type: 'raf', id: requestAnimationFrame(callback) }
-			: { type: 'timeout', id: window.setTimeout(callback, HIDDEN_FRAME_MS) };
+	const scheduleNext = useCallback((callback: () => void) => {
+		scheduleRef.current = requestAnimationFrame(callback);
 	}, []);
 
 	const revealAll = useCallback(() => {
@@ -121,10 +116,20 @@ export function useTypewriter(fullText: string, active: boolean, options?: Typew
 			if (streamStartRef.current === 0) {
 				streamStartRef.current = now;
 			}
-			arrivalsRef.current = [
+			const nextArrivals: Arrival[] = [
 				...arrivalsRef.current,
 				[(now - streamStartRef.current) / 1000, fullText.length],
 			];
+			arrivalsRef.current =
+				nextArrivals.length > MAX_ARRIVALS
+					? nextArrivals.slice(nextArrivals.length - MAX_ARRIVALS)
+					: nextArrivals;
+		}
+
+		// info 页签隐藏期间 rAF 停摆：直接全显内容不滞留进度，恢复可见后新 token 由 effect 重新调度
+		if (document.hidden) {
+			revealAll();
+			return stop;
 		}
 
 		const animate = () => {
@@ -135,15 +140,17 @@ export function useTypewriter(fullText: string, active: boolean, options?: Typew
 				streamStartRef.current = performance.now();
 			}
 
-			if (document.hidden) {
+			// info 已追平文本即停止 rAF；后续新 token 由 fullText 变化重新调度
+			if (revealedRef.current >= totalLength) {
 				revealAll();
-				scheduleNext(animate, false);
+				scheduleRef.current = null;
 				return;
 			}
 
-			if (revealedRef.current >= totalLength) {
+			// info 页签隐藏期间 rAF 停摆：直接全显内容，保证隐藏期间不滞留打字进度
+			if (document.hidden) {
 				revealAll();
-				scheduleNext(animate, true);
+				scheduleRef.current = null;
 				return;
 			}
 
@@ -182,23 +189,23 @@ export function useTypewriter(fullText: string, active: boolean, options?: Typew
 			lastTickSecondsRef.current = nowSeconds;
 
 			const nextPos = Math.min(totalLength, Math.ceil(revealedRef.current));
-			commitDisplayed(currentText.slice(0, nextPos));
-
 			const nowMs = performance.now();
-			if (nowMs - lastVisibilityCheckRef.current > 1000) {
-				visibleRef.current = !document.hidden;
-				lastVisibilityCheckRef.current = nowMs;
+			// info 追平立即提交；流式中按 30fps 提交，减少 markdown 重解析次数
+			if (nextPos >= totalLength || nowMs - lastCommitAtRef.current >= COMMIT_INTERVAL_MS) {
+				lastCommitAtRef.current = nowMs;
+				commitDisplayed(currentText.slice(0, nextPos));
 			}
 
-			if (visibleRef.current) {
-				scheduleNext(animate, true);
+			// info 未追平才继续调度；追平后停帧，避免空闲动画常驻占用主线程
+			if (nextPos < totalLength) {
+				scheduleNext(animate);
 			} else {
-				scheduleNext(animate, false);
+				scheduleRef.current = null;
 			}
 		};
 
 		if (scheduleRef.current === null) {
-			scheduleNext(animate, true);
+			scheduleNext(animate);
 		}
 
 		return stop;

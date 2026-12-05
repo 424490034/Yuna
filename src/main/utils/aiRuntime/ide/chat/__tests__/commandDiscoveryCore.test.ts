@@ -52,6 +52,13 @@ describe('parseCommandFrontmatter', () => {
     expect(parseCommandFrontmatter(raw)).toEqual({ description: '侧问', side: true });
   });
 
+  it('解析位置参数声明', () => {
+    const raw = ['---', 'positionalArgs: true', '---', '正文'].join('\n');
+    expect(parseCommandFrontmatter(raw)).toEqual({ positionalArgs: true });
+    const shortForm = ['---', 'args: positional', '---', '正文'].join('\n');
+    expect(parseCommandFrontmatter(shortForm)).toEqual({ positionalArgs: true });
+  });
+
   it('无 frontmatter 返回空对象', () => {
     expect(parseCommandFrontmatter('正文')).toEqual({});
   });

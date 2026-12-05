@@ -35,7 +35,7 @@ describe('chatModeCore 会话模式纯核心', () => {
     expect(temperatureForIdeComposerMode('team')).toBe(0.4);
     expect(temperatureForIdeComposerMode('debug')).toBe(0.25);
     expect(temperatureForIdeComposerMode('ask')).toBe(0.65);
-    expect(temperatureForIdeComposerMode('agent')).toBe(0.75);
+    expect(temperatureForIdeComposerMode('agent')).toBe(0.3);
   });
 
   it('isModeWithoutMcpTools 仅 ask/debug 剥离 MCP', () => {

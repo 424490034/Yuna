@@ -187,6 +187,8 @@ export function GptSovitsQuickCard(props: GptSovitsQuickCardProps) {
         <label className="ref-gptsovits-field">
           <span className="ref-settings-git-label">{t('settings.gptsovits.quickVoice')}</span>
           <Select
+            showSearch
+            optionFilterProp="label"
             value={voiceId || undefined}
             options={voiceOptions}
             placeholder={t('settings.gptsovits.quickVoiceDefault')}

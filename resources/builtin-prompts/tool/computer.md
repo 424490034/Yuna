@@ -2,13 +2,19 @@
 key: tool.computer
 title: 电脑操作提示
 category: tool
-version: 2
+version: 3
 description: 电脑操作能力的动作、参数、方法目录与安全边界（含 UI 操作分级确认策略）（模型可见工具描述）
 readonly: true
 ---
 
 Control the local desktop: enumerate displays and windows, take screenshots, read the accessibility tree,
 and drive mouse and keyboard input.
+
+When to use this tool:
+- Use computer control for native desktop apps and OS-level UI that browser automation cannot reach.
+- Use browser automation for web pages: JavaScript execution, authenticated sessions, and scripted interaction in a browser tab.
+- Use askUserQuestion when the user must choose between materially different options or clarify intent before you drive the desktop.
+- Prefer accessibility (AX) paths over pixel guessing, and inspect the target before every click, type or drag.
 
 Actions (action):
 - capabilities: report what the desktop backend supports. The result carries backend, displayServer,

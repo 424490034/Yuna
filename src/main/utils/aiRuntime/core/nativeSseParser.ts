@@ -12,6 +12,7 @@ import {
 import { buildInBandStreamError } from './inBandStreamErrorCore';
 import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
 import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
+import { buildThinkingDurationMetadata } from './thinkingDurationCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -42,6 +43,14 @@ interface SseChunk {
     prompt_tokens?: number;
     completion_tokens?: number;
     total_tokens?: number;
+    // info OpenAI 兼容 prompt_tokens_details.cached_tokens、DeepSeek prompt_cache_hit_tokens
+    prompt_tokens_details?: { cached_tokens?: number };
+    prompt_cache_hit_tokens?: number;
+    // info 缓存写入（Anthropic cache_creation / 兼容 cache_write）
+    cache_creation_input_tokens?: number;
+    cache_write_input_tokens?: number;
+    // info reasoning token 明细
+    completion_tokens_details?: { reasoning_tokens?: number };
   };
   // info in-band 错误帧载荷（HTTP 200 流内的 {"error":...}，Ollama 类网关形态）
   error?: unknown;
@@ -62,6 +71,10 @@ interface StreamState {
   textStarted: boolean;
   reasoningId: string;
   reasoningStarted: boolean;
+  /** 主 reasoning 块开始时间戳（逐块 duration 计时） */
+  reasoningStartedAt?: number;
+  /** <think> 围栏思考开始时间戳（逐块 duration 计时） */
+  fenceStartedAt?: number;
   /** <think> 围栏状态（QWQ/DeepSeek-R1/GLM 等 OpenAI 兼容网关内联思考） */
   thinkMode: 'none' | 'think';
   /** <think>/</think> 半标签跨帧缓冲 */
@@ -177,8 +190,19 @@ function* emitTextOrThink(
             delta: inside,
           };
         }
-        yield { type: 'reasoning-end', id: THINK_FENCE_ID };
+        const fenceDurationMs =
+          state.fenceStartedAt !== undefined
+            ? Math.max(0, Date.now() - state.fenceStartedAt)
+            : undefined;
+        yield {
+          type: 'reasoning-end',
+          id: THINK_FENCE_ID,
+          ...(fenceDurationMs !== undefined
+            ? { providerMetadata: buildThinkingDurationMetadata(fenceDurationMs) }
+            : {}),
+        };
         state.fenceStarted = false;
+        state.fenceStartedAt = undefined;
         state.thinkMode = 'none';
         buffer = buffer.slice(endIdx + THINK_CLOSE.length);
       } else {
@@ -207,6 +231,7 @@ function* emitTextOrThink(
         }
         yield { type: 'reasoning-start', id: THINK_FENCE_ID };
         state.fenceStarted = true;
+        state.fenceStartedAt = Date.now();
         state.thinkMode = 'think';
         buffer = buffer.slice(startIdx + THINK_OPEN.length);
       } else {
@@ -350,20 +375,28 @@ export async function* parseSseStream(
         prompt_tokens_details?: { cached_tokens?: number };
         completion_tokens_details?: { reasoning_tokens?: number };
         prompt_cache_hit_tokens?: number;
+        cache_creation_input_tokens?: number;
+        cache_write_input_tokens?: number;
       };
       const cacheRead =
         usageRec.prompt_tokens_details?.cached_tokens ??
         usageRec.prompt_cache_hit_tokens;
+      const cacheWrite =
+        usageRec.cache_creation_input_tokens ??
+        usageRec.cache_write_input_tokens;
       const reasoning = usageRec.completion_tokens_details?.reasoning_tokens;
       state.usage = {
         inputTokens: {
           total: usageRec.prompt_tokens,
           noCache:
-            cacheRead !== undefined && usageRec.prompt_tokens !== undefined
-              ? Math.max(0, usageRec.prompt_tokens - cacheRead)
+            usageRec.prompt_tokens !== undefined
+              ? Math.max(
+                  0,
+                  usageRec.prompt_tokens - (cacheRead ?? 0) - (cacheWrite ?? 0),
+                )
               : usageRec.prompt_tokens,
           cacheRead,
-          cacheWrite: undefined,
+          cacheWrite,
         },
         outputTokens: {
           total: usageRec.completion_tokens,
@@ -398,6 +431,7 @@ export async function* parseSseStream(
             id: state.reasoningId,
           };
           state.reasoningStarted = true;
+          state.reasoningStartedAt = Date.now();
         }
 
         yield {
@@ -556,15 +590,36 @@ export async function* parseSseStream(
     }
   }
   if (state.fenceStarted) {
-    yield { type: 'reasoning-end', id: THINK_FENCE_ID };
+    const fenceDurationMs =
+      state.fenceStartedAt !== undefined
+        ? Math.max(0, Date.now() - state.fenceStartedAt)
+        : undefined;
+    yield {
+      type: 'reasoning-end',
+      id: THINK_FENCE_ID,
+      ...(fenceDurationMs !== undefined
+        ? { providerMetadata: buildThinkingDurationMetadata(fenceDurationMs) }
+        : {}),
+    };
     state.fenceStarted = false;
+    state.fenceStartedAt = undefined;
   }
 
   if (state.reasoningStarted) {
+    const reasoningDurationMs =
+      state.reasoningStartedAt !== undefined
+        ? Math.max(0, Date.now() - state.reasoningStartedAt)
+        : undefined;
     yield {
       type: 'reasoning-end',
       id: state.reasoningId,
+      ...(reasoningDurationMs !== undefined
+        ? {
+            providerMetadata: buildThinkingDurationMetadata(reasoningDurationMs),
+          }
+        : {}),
     };
+    state.reasoningStartedAt = undefined;
   }
 
   for (const toolCallState of state.toolCalls.values()) {

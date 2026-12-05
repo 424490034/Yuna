@@ -658,7 +658,19 @@ function startError(error: unknown, upstream: McpUpstream): MCPTransportError {
 }
 
 // info HTTP 状态失败可回退到 legacy 的状态码
-const LEGACY_HTTP_STATUS: Record<number, true> = { 400: true, 404: true, 405: true };
+// info 415/422 分别是不同版本 rmcp 无法把 POST 当作现代请求解析时的响应
+const LEGACY_HTTP_STATUS: Record<number, true> = {
+  400: true,
+  404: true,
+  405: true,
+  415: true,
+  422: true,
+};
+
+// info 判断状态码是否属于可回退 legacy 的探测失败（鉴权挑战不在其中）
+export function isLegacyFallbackHttpStatus(status: number): boolean {
+  return Object.hasOwn(LEGACY_HTTP_STATUS, status);
+}
 
 // info 取失败背后的 HTTP 状态码
 function httpStatusOf(error: MCPTransportError): number | undefined {
@@ -687,7 +699,7 @@ async function probeHttp(
     // info server 若在 supported 中列出握手时代版本，说明它请求走握手，无论状态码为何
     if (era !== 'legacy') {
       const status = httpStatusOf(error);
-      const refused = status === undefined ? error.failure === 'json_rpc' : Object.hasOwn(LEGACY_HTTP_STATUS, status);
+      const refused = status === undefined ? error.failure === 'json_rpc' : isLegacyFallbackHttpStatus(status);
       if (!refused) throw error;
     }
   } finally {

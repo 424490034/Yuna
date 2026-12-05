@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 设置页：五个分组，每组独立保存条（仅改动/保存中/失败时可见）
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -103,7 +103,6 @@ const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({ group, onSave, on
 		<HarnessSection
 			title={GROUP_LABEL[group.group]}
 			desc={GROUP_DESC[group.group]}
-			source={`GET /ai/superagent/settings → ${group.group}`}
 		>
 			<div className="harness-fields">
 				{group.fields.map((field) => (
@@ -170,14 +169,13 @@ export const SettingsPage: React.FC = () => {
 			<HarnessSection
 				title="设置不可读"
 				desc={errorText}
-				source="GET /ai/superagent/settings"
 			/>
 		);
 	}
 
 	if (loading || !data) {
 		return (
-			<HarnessSection title="读取设置" desc="正在读取配置…" source="GET /ai/superagent/settings" />
+			<HarnessSection title="读取设置" desc="正在读取配置…" />
 		);
 	}
 
@@ -186,7 +184,6 @@ export const SettingsPage: React.FC = () => {
 			<HarnessSection
 				title="当前策略"
 				desc={`接受模式 ${data.acceptMode} · 策略版本 ${data.policyVersion} · 修订号 r${data.revision}`}
-				source="GET /ai/superagent/settings"
 			/>
 			{data.groups.map((group) => (
 				<SettingsGroupCard key={group.group} group={group} onSave={handleSave} onSaved={refresh} />

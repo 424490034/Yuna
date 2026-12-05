@@ -9,7 +9,7 @@
 
 import * as fs from 'node:fs/promises';
 
-import { invalidateSessionEntriesCache, writeSessionFile, type SessionHeaderMeta } from './sessionJsonlCore';
+import { invalidateSessionEntriesCache, writeSessionFile, type SessionHeaderMeta, type SessionSpend } from './sessionJsonlCore';
 import type { SessionEntry } from './sessionEntriesCore';
 
 // info 回溯父链的最大深度（防御损坏数据造成的环）
@@ -47,6 +47,8 @@ export interface PlanForkSessionInput {
   mintSessionId: () => string;
   // info 时间基准注入（测试可注入）
   now: () => number;
+  // info 分叉时父会话花费基线（可选；缺省表示无基线，旧 fork 零漂移）
+  forkBaseline?: SessionSpend;
 }
 
 // info fork 规划结果
@@ -63,6 +65,10 @@ export interface ForkSessionPlan {
   anchorEntryId: string;
   // info 来源元数据
   origin: ForkSessionOrigin;
+  // info 继承前缀的最后一条 entry id（父会话统计去重用）
+  inheritedThroughEntryId?: string;
+  // info 分叉时父会话花费基线（可选；缺省表示无基线）
+  forkBaseline?: SessionSpend;
   // info 复制到新会话的 entry（root → 锚点，父指针原样保留）
   entries: SessionEntry[];
 }
@@ -188,6 +194,9 @@ export function planForkSession(
       createdAt: forkedAt,
       anchorEntryId: target.id,
       origin: { sessionId: input.source.threadId, entryId: target.id, forkedAt },
+      // info 继承前缀止于锚点，供统计按父前缀去重
+      inheritedThroughEntryId: target.id,
+      ...(input.forkBaseline ? { forkBaseline: input.forkBaseline } : {}),
       // info 回溯得到的是锚点 → 根，翻转成 root → 锚点，父指针保持原值
       entries: chain.reverse().map(copyEntryForFork),
     },
@@ -214,6 +223,10 @@ export async function createForkSession(input: {
     title: input.plan.title,
     createdAt: input.plan.createdAt,
     forkedFrom: { sessionId: input.plan.origin.sessionId, entryId: input.plan.origin.entryId },
+    ...(input.plan.inheritedThroughEntryId
+      ? { inheritedThroughEntryId: input.plan.inheritedThroughEntryId }
+      : {}),
+    ...(input.plan.forkBaseline ? { forkBaseline: input.plan.forkBaseline } : {}),
   };
   try {
     await io.write({ file: input.filePath, header, entries: input.plan.entries });

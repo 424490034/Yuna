@@ -1,5 +1,8 @@
 // info ACP 路由 handler 测试：缺参校验 / text-only 约束 / 错误出口归一化 / T20 binding 持久化与会话锁定
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { AcpServiceError } from '../../../../codeCliAcp/service';
 import type { CodeCliAcpService } from '../../../../codeCliAcp/service';
 import { CodeCli } from '../../../../../../shared/types/codeCli';
@@ -103,10 +106,18 @@ jest.mock('../codeCli/writeConfig', () => ({
   writeForProvider: jest.fn(),
 }));
 
+// info mock ACP adapter 托管（避免单测触发真实 mise 安装）
+jest.mock('../codeCli/acpAdapter', () => ({
+  hasAcpAdapter: (cliId: string) => cliId === 'claude-code',
+  getAcpAdapterState: jest.fn(async () => ({ status: 'installed' })),
+  ensureAcpAdapter: jest.fn(async () => ({ ok: true, state: { status: 'installed' } })),
+}));
+
 // info 部分共享运行时：保留 buildLaunchEnv 等真实实现，仅 mock 提供商解析（对话框模型驱动凭证来源）
 jest.mock('../codeCli/runtime', () => ({
   ...jest.requireActual('../codeCli/runtime'),
   resolveProviderConfig: jest.fn(),
+  resolveToolProvider: jest.fn(),
 }));
 
 // info mock IDE 设置快照（条目驱动解析数据源：模型条目 + 本地 provider 凭证）
@@ -187,7 +198,7 @@ describe('codeCliAcp handlers', () => {
   // info prompt 含图片块 → 显式拒绝（首批 text-only）
   it('prompt 非文本块显式拒绝', async () => {
     const result = await handlers.acpPromptHandler({ threadId: 't1', blocks: [{ type: 'image' } as never] });
-    expect(result).toMatchObject({ error: { message: '仅支持文本消息' } });
+    expect(result).toMatchObject({ error: { message: '仅支持文本与图片消息' } });
   });
 
   // info 上一轮结束后到达的后台结果：并入下一条 prompt（不启动隐形轮）并落可见卡片
@@ -219,11 +230,11 @@ describe('codeCliAcp handlers', () => {
     });
     // info 直写持久化绑定（mock 存储层）
     chatRpcMock.persistIdeAcpBinding({ threadId: 't1', cliId: 'claude-code', acpSessionId: 'sid-0', model: null, mode: null, gen: 0, cwd: 'D:\\ws' });
-    const result = await handlers.acpStartSessionHandler({ threadId: 't1', cliId: 'qwen-code' } as never);
+    const result = await handlers.acpStartSessionHandler({ threadId: 't1', cliId: CodeCli.OPEN_CODE } as never);
     expect((result as { error?: unknown }).error).toBeUndefined();
     expect(mockService.ensureSession).toHaveBeenCalled();
     // info 换绑后绑定被新 cliId 覆盖
-    expect(chatRpcMock.readIdeAcpBinding('t1')).toMatchObject({ cliId: 'qwen-code', acpSessionId: 'sid-1' });
+    expect(chatRpcMock.readIdeAcpBinding('t1')).toMatchObject({ cliId: 'opencode', acpSessionId: 'sid-1' });
   });
 
   // info T20：startSession 成功后 binding 持久化（sid 固化）
@@ -258,17 +269,17 @@ describe('codeCliAcp handlers', () => {
     expect(mockService.setConfig).not.toHaveBeenCalled();
   });
 
-  // info 对话框模型驱动（env 型 CLI）：不触发写盘，凭证以解析结果构建（antigravity 为纯 env 注入型）
-  it('startSession 目录模型驱动 env 型 CLI 不写盘', async () => {
-    (mockService.ensureSession as jest.Mock).mockResolvedValue({
-      acpSessionId: 'sid-m2', models: [], modes: [], configOptions: [], authMethods: [],
-    });
-    resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'm1', providerName: 'p1' });
-    const result = await handlers.acpStartSessionHandler({ threadId: 't-m2', cliId: CodeCli.ANTIGRAVITY_CLI, model: 'prov-1/main-model' } as never);
-    expect('error' in result ? result.error : undefined).toBeUndefined();
+  // info 首批白名单：非 Claude/OpenCode 在模型解析与建连前直接拒绝
+  it('startSession 非首批 CLI 返回错误且不启动', async () => {
+    const result = await handlers.acpStartSessionHandler({
+      threadId: 't-m2',
+      cliId: CodeCli.ANTIGRAVITY_CLI,
+      model: 'prov-1/main-model',
+    } as never);
+    expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
+    expect(String((result as { error?: { message?: string } }).error?.message)).toContain('暂未开放');
     expect(writeForProviderMock).not.toHaveBeenCalled();
-    // info 非目录 id 之外的模型驱动不落 setConfig（默认选中兜底仅在模型列表命中时纠正）
-    expect(mockService.setConfig).not.toHaveBeenCalled();
+    expect(mockService.ensureSession).not.toHaveBeenCalled();
   });
 
   // info 对话框模型驱动：目录前缀提供商不可用 → 错误出口且不启动会话（不 spawn）
@@ -294,6 +305,50 @@ describe('codeCliAcp handlers', () => {
     expect(mockService.setConfig).toHaveBeenCalledWith('t-m4', { model: 'opencode/main-model' });
   });
 
+  // info 当前模型已包含提供商限定态（providerId:apiModelId）时无需再下发，避免误选到其他带同名前缀的模型
+  it('startSession 当前模型已匹配提供商限定模型时跳过 setConfig', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-m6',
+      currentModelId: 'yuna-opencode/custom-custom8a:glm-5.3-flash',
+      models: [
+        { modelId: 'opencode/glm-5.3-flash', name: 'Open' },
+        { modelId: 'yuna-opencode/custom-custom8a:glm-5.3-flash', name: 'Yuna' },
+      ],
+      modes: [], configOptions: [], authMethods: [],
+    });
+    resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'm1', providerName: 'p1' });
+    writeForProviderMock.mockResolvedValue({ ok: true });
+    await handlers.acpStartSessionHandler({
+      threadId: 't-m6',
+      cliId: CodeCli.OPEN_CODE,
+      model: 'custom-custom8a/glm-5.3-flash',
+    } as never);
+    expect(mockService.setConfig).not.toHaveBeenCalled();
+  });
+
+  // info 当前模型属于错误提供商时优先选择 providerId:apiModelId 限定条目，而不是同后缀的默认提供商模型
+  it('startSession 当前模型提供商不匹配时优先选提供商限定条目', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-m7',
+      currentModelId: 'opencode/glm-5.3-flash',
+      models: [
+        { modelId: 'opencode/glm-5.3-flash', name: 'Open' },
+        { modelId: 'yuna-opencode/custom-custom8a:glm-5.3-flash', name: 'Yuna' },
+      ],
+      modes: [], configOptions: [], authMethods: [],
+    });
+    resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'm1', providerName: 'p1' });
+    writeForProviderMock.mockResolvedValue({ ok: true });
+    await handlers.acpStartSessionHandler({
+      threadId: 't-m7',
+      cliId: CodeCli.OPEN_CODE,
+      model: 'custom-custom8a/glm-5.3-flash',
+    } as never);
+    expect(mockService.setConfig).toHaveBeenCalledWith('t-m7', {
+      model: 'yuna-opencode/custom-custom8a:glm-5.3-flash',
+    });
+  });
+
   // info 非目录 id（无 / 前缀）沿用既有 setConfig 语义（CLI 配置 id 直传）
   it('startSession 非目录模型 id 沿用既有 setConfig 语义', async () => {
     (mockService.ensureSession as jest.Mock).mockResolvedValue({
@@ -304,8 +359,8 @@ describe('codeCliAcp handlers', () => {
     expect(resolveProviderConfigMock).not.toHaveBeenCalled();
   });
 
-  // info 对话框条目驱动（截图回归）：ocm- 平台分组条目经账户缓存反解 accountId → env 型注入账户凭证
-  it('startSession ocm- 平台条目驱动 env 型 CLI 注入账户凭证', async () => {
+  // info 对话框条目驱动（截图回归）：ocm- 平台分组条目经账户缓存反解 accountId → 写盘型注入账户凭证
+  it('startSession ocm- 平台条目驱动写盘型 CLI 注入账户凭证', async () => {
     (mockService.ensureSession as jest.Mock).mockResolvedValue({
       acpSessionId: 'sid-p1', models: [], modes: [], configOptions: [], authMethods: [],
     });
@@ -322,13 +377,18 @@ describe('codeCliAcp handlers', () => {
       apiProtocol: 'openai-completions', apiKey: 'sk-1', runtimeKey: 'custom-portal',
     });
     resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'deepseek-v4-flash', providerName: 'Custom' });
+    writeForProviderMock.mockResolvedValue({ ok: true });
     const result = await handlers.acpStartSessionHandler({
-      threadId: 't-p1', cliId: CodeCli.ANTIGRAVITY_CLI, model: `ocm-${accountId}-deepseek-v4-flash`,
+      threadId: 't-p1', cliId: CodeCli.OPEN_CODE, model: `ocm-${accountId}-deepseek-v4-flash`,
     } as never);
     expect('error' in result ? result.error : undefined).toBeUndefined();
     // info 账户段最长前缀反解 → 平台账户凭证解析
     expect(resolveProviderConfigMock).toHaveBeenCalledWith(accountId);
-    expect(writeForProviderMock).not.toHaveBeenCalled();
+    expect(writeForProviderMock).toHaveBeenCalledWith(expect.objectContaining({
+      toolId: CodeCli.OPEN_CODE,
+      providerId: accountId,
+      model: 'deepseek-v4-flash',
+    }));
     // info 目录条目 id 禁止整串下发 setConfig（CLI 仅识别自身模型 id）
     expect(mockService.setConfig).not.toHaveBeenCalled();
   });
@@ -547,6 +607,21 @@ describe('codeCliAcp handlers', () => {
     expect(spec.args).toEqual(['acp', '--auto']);
   });
 
+  // info Claude 自定义模型名注入 ANTHROPIC_CUSTOM_MODEL_OPTION，避免 adapter 对未知模型发起 5s 探针校验
+  it('getSpawnSpec Claude 自定义模型注入 custom model option', async () => {
+    mockCliProviders[CodeCli.CLAUDE_CODE] = { 'prov-env': {} };
+    mockCliCurrent[CodeCli.CLAUDE_CODE] = 'prov-env';
+    (runtimeModule.resolveToolProvider as jest.Mock).mockResolvedValueOnce({
+      apiKey: 'sk-env',
+      baseUrl: 'http://127.0.0.1:23333',
+      model: 'custom-custom8a:glm-5.3-flash',
+      providerName: 'Yuna',
+    });
+    const spec = await handlers.getSpawnSpecForTest(CodeCli.CLAUDE_CODE);
+    expect(spec.env.ANTHROPIC_MODEL).toBe('custom-custom8a:glm-5.3-flash');
+    expect(spec.env.ANTHROPIC_CUSTOM_MODEL_OPTION).toBe('custom-custom8a:glm-5.3-flash');
+  });
+
   // info ACP 启动副指令：adapter 形态（协议桥接二进制）不追加，避免 CLI 私有 flag 被桥接器拒参
   it('getSpawnSpec adapter 形态不追加启动副指令', async () => {
     mockCliProviders[CodeCli.CLAUDE_CODE] = { 'prov-spawn': { parameters: '--auto' } };
@@ -573,3 +648,37 @@ function getT8Messages(): unknown[] {
   const snapshot = chatRpcMock.__getMockSnapshotForTest?.();
   return snapshot?.messages['t8'] ?? [];
 }
+
+  // info 图片引用按工作区 cwd 读取并转 base64 wire block
+  it('prompt 图片路径转为 base64 图片块', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'acp-img-'));
+    try {
+      writeFileSync(join(root, 'pixel.png'), Buffer.from([1, 2, 3, 4]));
+      mockBindingByThread.set('t-img', {
+        threadId: 't-img',
+        cliId: 'opencode',
+        acpSessionId: 'sid-img',
+        model: null,
+        mode: null,
+        gen: 0,
+        cwd: root,
+      });
+      (mockService.prompt as jest.Mock).mockResolvedValue({ queued: false });
+      const result = await handlers.acpPromptHandler({
+        threadId: 't-img',
+        blocks: [
+          { type: 'text', text: '看图' },
+          { type: 'image', path: 'pixel.png', mimeType: 'image/png' },
+        ],
+      });
+      expect((result as { error?: unknown }).error).toBeUndefined();
+      await flushAsync();
+      expect(mockService.prompt).toHaveBeenCalledWith('t-img', [
+        { type: 'text', text: '看图' },
+        { type: 'image', mimeType: 'image/png', data: Buffer.from([1, 2, 3, 4]).toString('base64') },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+

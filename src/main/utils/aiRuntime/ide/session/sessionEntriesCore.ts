@@ -1,6 +1,6 @@
 // info 会话 entry 类型与树：判别联合 + parentId 链推断 leaf/branch
 import { MODEL_MENTION_AGENT_RE, type ModelMention } from '../../core/modelMentionCore';
-import type { SessionEntryBase } from './sessionJsonlCore';
+import type { SessionEntryBase, SessionSpend } from './sessionJsonlCore';
 import type { MessageContentBlock } from './sessionMessageBlocksCore';
 
 // info entry 基类
@@ -99,6 +99,10 @@ export interface BranchSummaryEntry extends EntryBase {
   kind: 'branch_summary';
   // info 摘要
   summary: string;
+  // info 上游来源分支 entry id（历史/兼容记录可能携带；缺省回退 parentId）
+  fromId?: string;
+  // info 可选详情正文（上游分叉摘要可能携带；缺省不展示）
+  details?: string;
 }
 
 // info 重置边界 entry
@@ -202,6 +206,67 @@ export function inferLeaf(entries: readonly SessionEntry[]): string | undefined 
     }
   }
   return entries.length > 0 ? entries[entries.length - 1].id : undefined;
+}
+
+// info 花费分项求差（减基线并钳制非负；基线缺省表示无基线，保持原值零漂移）
+function subtractSpend(total: number | undefined, baseline: number | undefined): number {
+  const t = typeof total === 'number' && Number.isFinite(total) ? Math.max(0, total) : 0;
+  const b = typeof baseline === 'number' && Number.isFinite(baseline) ? Math.max(0, baseline) : 0;
+  return Math.max(0, t - b);
+}
+
+/**
+ * 计算 fork 后本会话花费：own/subagents 减去 fork 基线且不为负。
+ * 基线缺省（旧 fork）时原样返回，保证既有会话零漂移。
+ *
+ * @param total 当前累计花费
+ * @param baseline fork 时父会话花费基线（缺省=旧 fork，无基线）
+ * @returns 本会话花费（不小于 0）
+ */
+export function spendSinceFork(total: SessionSpend, baseline?: SessionSpend): SessionSpend {
+  const result: SessionSpend = {
+    own: subtractSpend(total.own, baseline?.own),
+    subagents: subtractSpend(total.subagents, baseline?.subagents),
+  };
+  // info AI credits 仅在基线与当前值均已知时求差，否则保留当前已知值
+  if (typeof total.aiuNano === 'number') {
+    result.aiuNano =
+      typeof baseline?.aiuNano === 'number'
+        ? subtractSpend(total.aiuNano, baseline.aiuNano)
+        : Math.max(0, total.aiuNano);
+  }
+  return result;
+}
+
+// info entry 身份字段（父前缀去重按 entryId + 时间戳）
+export interface SessionEntryIdentity {
+  // info entry id
+  id: string;
+  // info entry 时间戳
+  timestamp: number;
+}
+
+/**
+ * 按 (entryId, timestamp) 去重父前缀：拼接父会话与 fork 子会话 entry 时，
+ * 被复制的父前缀只保留一次，避免父子重复计费。
+ *
+ * @param entries 父 + 子 entry 序列（保持原顺序）
+ * @returns 去重后 entry 序列（保留首条）
+ */
+export function dedupeInheritedEntries<T extends SessionEntryIdentity>(
+  entries: readonly T[],
+): T[] {
+  const seen = new Set<string>();
+  const result: T[] = [];
+  for (const entry of entries) {
+    const key = `${entry.id}\u0000${entry.timestamp}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    result.push(entry);
+  }
+  return result;
 }
 
 // info 从 leaf 回溯到 fromId（含）并转为时间正序

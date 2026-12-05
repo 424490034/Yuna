@@ -13,10 +13,20 @@ import { layout, prepare } from '@chenglou/pretext';
 import type { ActivityResultLine } from '../../utils/agentChatSegments';
 import {
 	colorizeJoinedLines,
-	colorizeSearchMatchLines,
 	languageIdFromPath,
 } from '../../utils/agentResultMonaco';
+import type { ToolDiagnostic } from '../../../../../../../../shared/ide/toolDiagnostics';
+import type { ToolReadDetails } from '../../../../../../../../shared/ide/toolRenderDetails';
+import type { WebSearchDetails } from '../../utils/webSearchDetails';
+import { buildReadNoteLines } from '../../utils/readResultNotes';
 import { FileTypeIcon } from '../common/fileTypeIcons';
+import { defaultT, useI18nOptional } from '../../i18n';
+import { resolveReadResultView } from '../../utils/readResultViewCore';
+import { AgentGrepResultCard } from './AgentGrepResultCard';
+import { AgentWebSearchCard } from './AgentWebSearchCard';
+import { DiagnosticsSection } from './DiagnosticsSection';
+import { ReadMarkdownUnit } from './ReadMarkdownUnit';
+import { ReadNoteList } from './ReadNoteList';
 
 const RESULT_MONO_FONT = '11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const RESULT_MONO_LH = 11.5 * 1.55;
@@ -91,11 +101,25 @@ type Props = {
 	kind: 'search' | 'read' | 'dir' | 'plain';
 	/** Read：用于选择 Monaco 语言 */
 	readSourcePath?: string;
+	/** Read：真实结果 contentType（存在时优先于扩展名分流） */
+	readContentType?: string;
+	/** Read 图片：真实显示宽（结果字段存在时） */
+	imageWidth?: number;
+	/** Read 图片：真实显示高（结果字段存在时） */
+	imageHeight?: number;
+	/** 启用 read 结果按 contentType/扩展名分流（仅工具结果接线方开启） */
+	enableReadContentSplit?: boolean;
 	onOpenFile?: (relPath: string, revealLine?: number) => void;
 	/** 外部受控展开：用于把结果折叠/展开交给活动行自己控制 */
 	forceExpanded?: boolean;
 	/** 禁用卡片底部的“展开全部 / 收起”按钮 */
 	hideToggleChrome?: boolean;
+	/** read 结果诊断（details 存在时渲染在结果卡下方） */
+	diagnostics?: ToolDiagnostic[];
+	/** read 结果警告细节（真实 details 字段，缺失时不渲染警告行） */
+	readDetails?: ToolReadDetails;
+	/** 网页搜索详情：存在时优先渲染来源专用卡 */
+	webSearch?: WebSearchDetails | null;
 	/**
 	 * 仅在本轮 Agent 实时生成（最后一条助手且 awaiting）时为 true。
 	 * 历史消息 / 重开应用后为 false，避免依赖进程内 Set 导致整段结果再次逐行「流式」播放。
@@ -107,13 +131,42 @@ export function AgentResultCard({
 	lines,
 	kind,
 	readSourcePath,
+	readContentType,
+	imageWidth,
+	imageHeight,
+	enableReadContentSplit = false,
 	onOpenFile,
 	forceExpanded,
 	hideToggleChrome = false,
+	diagnostics,
+	readDetails,
+	webSearch,
 	animateLineReveal: _animateLineReveal = false,
 }: Props) {
 	/** 所有结果类型都不使用逐行动画，直接显示全文 */
 	const enableLineRevealAnim = false;
+	const t = useI18nOptional()?.t ?? defaultT;
+
+	/** read 结果分流视图：contentType 优先，其次扩展名/媒体字段，缺失回退编号代码 */
+	const readView = useMemo(
+		() =>
+			kind === 'read' && enableReadContentSplit
+				? resolveReadResultView({
+						...(readSourcePath !== undefined ? { path: readSourcePath } : {}),
+						...(readContentType !== undefined ? { contentType: readContentType } : {}),
+						lines,
+						...(imageWidth !== undefined ? { width: imageWidth } : {}),
+						...(imageHeight !== undefined ? { height: imageHeight } : {}),
+					})
+				: null,
+		[kind, enableReadContentSplit, readSourcePath, readContentType, lines, imageWidth, imageHeight],
+	);
+
+	/** read 警告行：仅 read 结果且 details 真实存在时产出 */
+	const readNotes = useMemo(
+		() => (kind === 'read' ? buildReadNoteLines(readDetails, t) : []),
+		[kind, readDetails, t]
+	);
 
 	const [expanded, setExpanded] = useState(false);
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -249,7 +302,7 @@ export function AgentResultCard({
 		return () => ro.disconnect();
 	}, []);
 
-	const canHighlight = kind === 'read' || kind === 'search' || kind === 'plain';
+	const canHighlight = kind === 'read' || kind === 'plain';
 
 	useEffect(() => {
 		let cancelled = false;
@@ -279,9 +332,6 @@ export function AgentResultCard({
 					const lang = readSourcePath ? languageIdFromPath(readSourcePath) : 'plaintext';
 					const texts = lines.map((l) => (l.lineNo !== undefined ? (l.matchText ?? '') : l.text));
 					const out = await colorizeJoinedLines(texts, lang);
-					if (!cancelled) setHighlightedLines(out);
-				} else if (kind === 'search') {
-					const out = await colorizeSearchMatchLines(lines);
 					if (!cancelled) setHighlightedLines(out);
 				} else if (kind === 'plain') {
 					const texts = lines.map((l) => l.text);
@@ -428,10 +478,58 @@ export function AgentResultCard({
 		</div>
 	);
 
-	if (lines.length === 0) return null;
+	// info 网页搜索详情存在时优先渲染来源专用卡（不依赖结果行）
+	if (webSearch) {
+		return (
+			<>
+				<AgentWebSearchCard details={webSearch} />
+				<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
+			</>
+		);
+	}
+
+	// info grep 结果统一交给分组卡片渲染（含空结果文案）
+	if (kind === 'search') {
+		return <AgentGrepResultCard lines={lines} onOpenFile={onOpenFile} />;
+	}
+
+	// info read markdown：按 Markdown 单元渲染，不再显示行号
+	if (readView?.kind === 'markdown') {
+		const markdownText = readView.markdownText ?? '';
+		if (!markdownText.trim()) {
+			return <div className="ref-result-card-empty">{t('agent.read.markdownEmpty')}</div>;
+		}
+		return (
+			<>
+				<ReadMarkdownUnit content={markdownText} />
+				<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
+			</>
+		);
+	}
+
+	// info read 图片：媒体附件由上层统一展示，此处不再重复渲染结果行
+	if (readView?.kind === 'image') {
+		return null;
+	}
+
+	// info 无代码行时仍可能只有警告（如首行超限返回空内容），警告存在才渲染
+	if (lines.length === 0) {
+		if (readNotes.length === 0) {
+			return <DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />;
+		}
+		return (
+			<>
+				<ReadNoteList notes={readNotes} placement="head" />
+				<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
+				<ReadNoteList notes={readNotes} placement="tail" />
+			</>
+		);
+	}
 
 	return (
-		<div ref={containerRef} className="ref-result-card">
+		<>
+			<div ref={containerRef} className="ref-result-card">
+			<ReadNoteList notes={readNotes} placement="head" />
 			{streaming ? (
 				<div ref={streamScrollRef} className="ref-result-card-body--stream">
 					{virtualEnabled && streaming
@@ -483,7 +581,10 @@ export function AgentResultCard({
 					) : null}
 				</>
 			)}
-		</div>
+			<ReadNoteList notes={readNotes} placement="tail" />
+			</div>
+			<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
+		</>
 	);
 }
 
@@ -504,3 +605,4 @@ function IconChevron({ up }: { up: boolean }) {
 		</svg>
 	);
 }
+

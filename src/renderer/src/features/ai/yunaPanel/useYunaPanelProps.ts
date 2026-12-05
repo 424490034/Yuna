@@ -8,6 +8,8 @@ import {
   segmentsToWireText,
   useI18n,
   useMessagesScroll,
+  useChatAutoScrollEnabled,
+  buildConversationRenderKey,
   userMessageToSegments,
 } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { useYunaComposerProps } from './useYunaComposerProps';
@@ -125,6 +127,7 @@ export function useYunaPanelProps(
   const setComposerMode = chat.setComposerMode ?? setFallbackComposerMode;
 
   // info 真实消息滚动：贴底跟随、用户上滚后暂停、布局变化重算
+  const chatAutoScrollEnabled = useChatAutoScrollEnabled();
   const {
     messagesViewportRef,
     messagesTrackRef,
@@ -132,9 +135,12 @@ export function useYunaPanelProps(
     onMessagesScroll,
     scrollMessagesToBottom,
     scheduleMessagesScrollToBottom,
+    registerProgrammaticBottomScrollWrite,
   } = useMessagesScroll({
     hasConversation, currentId, currentIdRef, messages: persistedMessages,
     messagesThreadId, messagesThreadIdRef, awaitingReply,
+    autoScrollEnabled: chatAutoScrollEnabled,
+    trackKey: buildConversationRenderKey(messagesThreadId, composerMode),
   });
 
   // info 输入区状态与共享属性（发送/中止/新建会话均接真实回调）
@@ -313,6 +319,8 @@ export function useYunaPanelProps(
     showScrollToBottomButton,
     scrollMessagesToBottom,
     scheduleMessagesScrollToBottom,
+    registerProgrammaticBottomScrollWrite,
+    autoScrollEnabled: chatAutoScrollEnabled,
     agentPlanSummaryCard: null,
     teamSession: null,
     onSelectTeamExpert: NOOP,
@@ -345,6 +353,8 @@ export function useYunaPanelProps(
     messagesThreadId,
     messagesViewportRef,
     messagesTrackRef,
+    chatAutoScrollEnabled,
+    registerProgrammaticBottomScrollWrite,
     modelPickerItems,
     modelOptions,
     onWebSearchChange,

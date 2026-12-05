@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { Aria2Application } from '../../../../../aria2/Aria2Application';
+import { findBtOutputConflict } from '../../../../../aria2/task/btOutputConflict';
 import { applyReAddOverrides, reAddTaskCore } from '../reAddTask';
 
 /** 可配置的种子缓存查询 */
@@ -32,6 +33,10 @@ jest.mock('../../../../../aria2/storage/Aria2HistoryStore', () => ({
   getAria2HistoryStore: () => ({ queryTaskUris: () => [] }),
 }));
 
+jest.mock('../../../../../aria2/task/btOutputConflict', () => ({
+  findBtOutputConflict: jest.fn(),
+}));
+
 /** 读取引擎客户端 mock */
 const getClient = () =>
   Aria2Application.engineClient as NonNullable<
@@ -58,13 +63,28 @@ describe('reAddTaskCore', () => {
     (getClient().addTorrent as jest.Mock).mockResolvedValue('bt-gid');
     (getClient().removeTaskResult as jest.Mock).mockResolvedValue('OK');
     (existsSync as jest.Mock).mockReturnValue(true);
+    (findBtOutputConflict as jest.Mock).mockResolvedValue(null);
   });
 
-  it('重新下载默认先检查目标文件，存在时拒绝静默覆盖', async () => {
-    await expect(
-      reAddTaskCore({ gid: 'gid-1', mode: 'redownload' }),
-    ).rejects.toThrow('目标文件已存在，需确认覆盖后重新下载');
-    expect(getClient().addUri).not.toHaveBeenCalled();
+  it('重新下载目标已存在时自动改名而非报错', async () => {
+    (findBtOutputConflict as jest.Mock).mockImplementation(
+      async (_dir: string, name: string) =>
+        name === 'demo.bin'
+          ? { reason: 'existing-files', existingPath: '/downloads/demo.bin' }
+          : null,
+    );
+
+    const result = await reAddTaskCore({ gid: 'gid-1', mode: 'redownload' });
+
+    expect(result).toEqual({ gid: 'new-gid', source: 'uri' });
+    expect(getClient().addUri).toHaveBeenCalledWith({
+      uris: ['https://example.com/demo.bin'],
+      options: expect.objectContaining({ out: 'demo (1).bin' }),
+    });
+    expect(getClient().addUri).toHaveBeenCalledWith({
+      uris: ['https://example.com/demo.bin'],
+      options: expect.not.objectContaining({ 'allow-overwrite': 'true' }),
+    });
   });
 
   it('显式确认覆盖后允许重新下载', async () => {
@@ -92,16 +112,20 @@ describe('reAddTaskCore', () => {
     });
   });
 
-  it('重试模式不做覆盖确认', async () => {
+  it('重试存在 .aria2 断点时保留原名续传，不改名', async () => {
     (getClient().fetchTaskItem as jest.Mock).mockResolvedValue({
       status: 'error',
       dir: '/downloads',
       files: [{ path: '/downloads/demo.bin' }],
     });
+    // info 半成品控制文件存在：existsSync 对所有路径返回 true
+    const result = await reAddTaskCore({ gid: 'gid-1', mode: 'retry' });
 
-    await reAddTaskCore({ gid: 'gid-1', mode: 'retry' });
-
-    expect(existsSync).not.toHaveBeenCalled();
+    expect(result).toEqual({ gid: 'new-gid', source: 'uri' });
+    expect(getClient().addUri).toHaveBeenCalledWith({
+      uris: ['https://example.com/demo.bin'],
+      options: expect.not.objectContaining({ out: 'demo (1).bin' }),
+    });
   });
 
   it('重试时替换 URI 并应用选项覆盖', async () => {

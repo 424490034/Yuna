@@ -8,6 +8,7 @@
  *   4. 失败时依据安装前是否存在旧版本给出“旧版本已保留”提示
  */
 import { randomUUID } from 'node:crypto';
+import { resolvePluginInstallError } from './pluginInstallGuardCore';
 
 import {
 	abortPluginBuildApproval,
@@ -63,6 +64,8 @@ export interface PluginInstallJob {
 	phase: PluginInstallJobPhase;
 	/** 失败原因（成功/取消时为空） */
 	error?: string;
+	/** 失败可读原因（已知错误码映射；未知错误与 error 一致） */
+	errorReason?: string;
 	/** 回滚提示（失败/取消且安装前已有旧版本） */
 	rollback?: 'old-version-kept';
 	/** 是否已请求取消 */
@@ -218,6 +221,8 @@ export function startPluginInstallJob(params: PluginInstallJobParams): PluginIns
 			job.status = cancelled ? 'cancelled' : 'failed';
 			if (!cancelled) {
 				job.error = message;
+				// info 已知错误码映射为可读原因，未知错误保留原文
+				job.errorReason = resolvePluginInstallError(error).reason;
 			}
 			job.finishedAt = Date.now();
 			if (job.hadPreviousInstall) {

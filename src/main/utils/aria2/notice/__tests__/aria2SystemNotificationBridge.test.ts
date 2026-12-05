@@ -131,7 +131,7 @@ describe('createAria2SystemNotificationBridge', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it('插件与任务添加属于静默分类，不投递系统通知', () => {
+  it('插件属于静默分类，任务接收默认可投递', () => {
     const { deps, notify } = makeDeps();
     const bridge = createAria2SystemNotificationBridge(deps);
     bridge.handle(
@@ -142,14 +142,74 @@ describe('createAria2SystemNotificationBridge', () => {
         gid: '',
       }),
     );
+    expect(notify).not.toHaveBeenCalled();
+
     bridge.handle(
       makeRecord({
         id: 3,
         category: 'task-add',
         sourceKey: 'task:g1:task-add',
+        title: '已接收下载：demo.bin',
       }),
     );
-    expect(notify).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('批量通知合并为一条系统弹窗', () => {
+    const { deps, notify, navigateToDownloads } = makeDeps();
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handleBatch([
+      makeRecord({
+        id: 2,
+        category: 'task-add',
+        sourceKey: 'task:g1:task-add',
+        title: '已接收下载：a.bin',
+      }),
+      makeRecord({
+        id: 3,
+        category: 'task-add',
+        sourceKey: 'task:g2:task-add',
+        gid: 'g2',
+        title: '已接收下载：b.bin',
+      }),
+    ]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '接收 2 个下载任务',
+        body: expect.stringContaining('a.bin'),
+      }),
+    );
+    notify.mock.calls[0][0].onClick();
+    expect(navigateToDownloads).toHaveBeenCalledTimes(1);
+  });
+
+  it('批量中已关闭分类被过滤，仅投递启用环节', () => {
+    const { deps, notify } = makeDeps({
+      getPreferences: () => ({
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        notifyOnStart: false,
+      }),
+    });
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handleBatch([
+      makeRecord({
+        id: 2,
+        category: 'task-add',
+        sourceKey: 'task:g1:task-add',
+        title: '已接收下载：a.bin',
+      }),
+      makeRecord({
+        id: 3,
+        category: 'task-start',
+        sourceKey: 'task:g1:task-start',
+        title: '开始下载：a.bin',
+      }),
+    ]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '已接收下载：a.bin' }),
+    );
   });
 
   it('无 sourceKey 时按主键去重', () => {

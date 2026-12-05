@@ -39,6 +39,11 @@ import {
 } from '../routerWin/recorderFullScreen/win';
 import { openIdeWin, openIdeWinForDebug } from '../routerWin/ide/win';
 import { sendTrayCommand } from '../routerWin/ide/yunaAppTray';
+import { getPetDesktopStateSnapshot } from '../petDesktop/petDesktopStateCache';
+import {
+  buildPetTrayMenuItems,
+  type PetTrayMenuActionId,
+} from './petTray/menu';
 
 let tray: Tray | null = null,
   globalMainWindow: BrowserWindow | null = null;
@@ -78,7 +83,7 @@ const applyTraySpeedText = (text: string) => {
   if (!tray || tray.isDestroyed()) {
     return;
   }
-  tray.setToolTip(text ? `下载速度 ${text}` : '乐享下载');
+  tray.setToolTip(text ? `下载速度 ${text}` : 'Yuna');
   if (process.platform === 'darwin') {
     tray.setTitle(text ? ` ${text}` : '');
   }
@@ -101,6 +106,89 @@ type HandleRegisterTrayProps = {
 
 // info 托盘代际标识，托盘重建后使旧的重试任务失效
 let trayGeneration = 0;
+
+// info 托盘刷新防抖定时器（桌宠状态变化高频上报时只重建一次）
+let trayRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+// info 防抖刷新主托盘菜单（桌宠可见/睡眠状态变化后调用）
+export const scheduleTrayRefresh = (): void => {
+  if (trayRefreshTimer) {
+    return;
+  }
+  trayRefreshTimer = setTimeout(() => {
+    trayRefreshTimer = null;
+    void refreshTrayRegister();
+  }, 250);
+};
+
+// info 读取桌宠窗口（与 petIdeEventBridge 的全局窗口注册保持一致）
+const readPetWindow = (): BrowserWindow | null => {
+  const shared = (globalThis as Record<string, unknown>).__yunaPetWindow__;
+  if (!shared || typeof shared !== 'object') {
+    return null;
+  }
+  const getWindow = (shared as { get?: () => BrowserWindow | null }).get;
+  if (typeof getWindow !== 'function') {
+    return null;
+  }
+  const win = getWindow();
+  return win && !win.isDestroyed() ? win : null;
+};
+
+// info 读取桌宠主实例是否睡眠中
+const readPetSleeping = (): boolean => {
+  const { instances } = getPetDesktopStateSnapshot();
+  const main = instances.find((item) => item.id === 'main') ?? instances[0];
+  return main?.sleeping === true;
+};
+
+// info 执行桌宠托盘动作（按需加载窗口模块，避免托盘启动即拉起桌宠依赖）
+const runPetTrayAction = (id: PetTrayMenuActionId): void => {
+  void import('../routerWin/kkDesktop/win')
+    .then((petWin) => {
+      if (id === 'toggleVisible') {
+        if (petWin.getKKDesktopStatus().visible) {
+          petWin.hideKKDesktopWin();
+        } else {
+          petWin.showKKDesktopWin();
+        }
+      } else if (id === 'toggleSleep') {
+        petWin.sendPetTrayAction('sleep');
+      } else if (id === 'home') {
+        petWin.sendPetTrayAction('home');
+      } else {
+        petWin.closeKKDesktopWin();
+      }
+      // info 窗口事件可能异步到达，这里兜底刷新一次文案
+      scheduleTrayRefresh();
+    })
+    .catch(() => undefined);
+};
+
+// info 构建「桌面宠物」子菜单（挂在主托盘 IDE 下）
+const buildPetTraySubmenu = (): Electron.MenuItemConstructorOptions => {
+  const win = readPetWindow();
+  const exists = Boolean(win);
+  const nodes = buildPetTrayMenuItems({
+    visible: win?.isVisible() ?? false,
+    sleeping: readPetSleeping(),
+  });
+  return {
+    label: '桌面宠物',
+    submenu: nodes.map((node) => {
+      if (node.kind === 'separator') {
+        return { type: 'separator' };
+      }
+      return {
+        label: node.label,
+        enabled: node.id === 'toggleVisible' || exists,
+        click: () => {
+          runPetTrayAction(node.id);
+        },
+      };
+    }),
+  };
+};
 
 // info 构建托盘静态菜单项（动态数据源失败时的兜底内容也来自这里）
 const buildMenuParts = (
@@ -185,6 +273,10 @@ const buildMenuParts = (
           sendTrayCommand('openSettings');
         },
       },
+      {
+        type: 'separator',
+      },
+      buildPetTraySubmenu(),
     ],
   };
 
@@ -455,6 +547,10 @@ export async function refreshTrayRegister(isBasics = false) {
 export async function destroyTray() {
   // info 递增代际，使托管重试任务失效
   trayGeneration += 1;
+  if (trayRefreshTimer) {
+    clearTimeout(trayRefreshTimer);
+    trayRefreshTimer = null;
+  }
   registerTraySpeedSink(null);
   if (trayThemeListener) {
     nativeTheme.removeListener('updated', trayThemeListener);

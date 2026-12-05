@@ -6,6 +6,7 @@ import { Suspense, lazy, useCallback, useState } from 'react';
 import type { AgentCustomization } from '../../../types/agentSettingsTypes';
 import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SETTINGS_TAB_ORDER } from '../settingsSectionOrder';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
 
@@ -62,7 +63,13 @@ export function SearchSettingsPanel(props: SearchSettingsPanelProps) {
 
 	return (
 		<SettingsTabPanel>
-			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
+			<SettingsTabGroup
+				tabs={tabs}
+				order={SETTINGS_TAB_ORDER.search}
+				active={tab}
+				onChange={handleTabChange}
+				ariaLabel={t('settings.tabsAria')}
+			/>
 			<SettingsTabBody hidden={tab !== 'search'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
 					{visited.has('search') ? <SettingsSearchPanel /> : null}

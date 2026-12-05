@@ -4,7 +4,7 @@
  * 组装：StagePosition 物理定位 + PetStage 双缓冲舞台 + PetBubble 每实例气泡。
  * 动画/交互回调与气泡文案经 props 注入（编排层路由 petId）；本组件不做编排决策。
  */
-import React, { forwardRef, memo } from 'react';
+import React, { forwardRef, memo, useCallback } from 'react';
 import styled from 'styled-components';
 import { PetBubble, type PetBubbleItem } from '../PetBubble';
 import { PetStage, type PetStageController, type PetStageProps } from '../PetStage';
@@ -90,10 +90,13 @@ export const PetInstance = memo(
     /** 指针/交互事件绑定（编排层注入，透传给 PetStage；剩余 props 与舞台入参同构，size 由实例快照锁定） */
     const binders = stageProps as Partial<Omit<PetStageProps, 'size'>>;
 
-    /** 舞台控制器挂载（编排层注册路由表） */
-    const handleStageRef = (controller: PetStageController | null): void => {
-      onStageReady(instance.id, controller);
-    };
+    /** 舞台控制器挂载（引用保持稳定，避免每次渲染 detach/attach 造成舞台路由抖动） */
+    const handleStageRef = useCallback(
+      (controller: PetStageController | null): void => {
+        onStageReady(instance.id, controller);
+      },
+      [instance.id, onStageReady],
+    );
 
     /** 指针按下（先路由实例 id 再透传原始事件） */
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {

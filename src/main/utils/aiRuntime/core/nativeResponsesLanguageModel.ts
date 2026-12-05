@@ -1,5 +1,4 @@
 import type {
-  JSONObject,
   LanguageModelV3,
   LanguageModelV3CallOptions,
   LanguageModelV3Content,
@@ -11,6 +10,7 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 import { buildResponsesBody } from './nativeResponsesRequestBody';
 import { parseResponsesSseStream } from './nativeResponsesSseParser';
+import { buildResponsesLanguageUsage } from './responsesUsageCore';
 // info 加密推理重放：服务端拒绝既有密文时整轮剔除密文重试，并登记陈旧密文
 import {
   createStaleEncryptedReasoningRegistry,
@@ -197,6 +197,17 @@ interface ResponsesUsage {
   output_tokens?: number;
   // info 总 token 数
   total_tokens?: number;
+  // info 输入明细（OpenAI 兼容 cached_tokens）
+  input_tokens_details?: {
+    cached_tokens?: number;
+  };
+  // info 顶层缓存读取/写入（Anthropic/Codex 形态）
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  // info 缓存写入 TTL 桶（仅报桶时按桶求和）
+  cache_write_tokens_details?:
+    | number
+    | Record<string, number | undefined>;
   // info 输出 token 细节
   output_tokens_details?: {
     reasoning_tokens?: number;
@@ -544,22 +555,9 @@ function mapFinishReason(status: string | undefined): LanguageModelV3FinishReaso
   }
 }
 
-// info 将 Responses usage 转为 AI SDK V3 usage
+// info 将 Responses usage 转为 AI SDK V3 usage（含缓存读写归属）
 function buildUsage(usage?: ResponsesUsage): LanguageModelV3Usage {
-  return {
-    inputTokens: {
-      total: usage?.input_tokens,
-      noCache: usage?.input_tokens,
-      cacheRead: undefined,
-      cacheWrite: undefined,
-    },
-    outputTokens: {
-      total: usage?.output_tokens,
-      text: usage?.output_tokens,
-      reasoning: usage?.output_tokens_details?.reasoning_tokens,
-    },
-    raw: usage as unknown as JSONObject,
-  };
+  return buildResponsesLanguageUsage(usage);
 }
 
 function buildRequestHeaders(
@@ -933,20 +931,7 @@ export function createOpenAIResponsesLanguageModel(
     parts.push({
       type: 'finish',
       finishReason: { unified: 'stop', raw: parsed.finishReason },
-      usage: {
-        inputTokens: {
-          total: polledUsage?.input_tokens,
-          noCache: polledUsage?.input_tokens,
-          cacheRead: undefined,
-          cacheWrite: undefined,
-        },
-        outputTokens: {
-          total: polledUsage?.output_tokens,
-          text: polledUsage?.output_tokens,
-          reasoning: undefined,
-        },
-        raw: polledUsage as unknown as JSONObject,
-      },
+      usage: buildResponsesLanguageUsage(polledUsage),
     } as unknown as LanguageModelV3StreamPart);
     return parts;
   };

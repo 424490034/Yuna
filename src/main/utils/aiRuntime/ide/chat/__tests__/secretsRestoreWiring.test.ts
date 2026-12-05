@@ -13,7 +13,7 @@ describe('secrets inbound restore wiring', () => {
   it('聊天显示链按角色边界入站还原', () => {
     const source = readSource('../../../../nodeServer/server/ideAsync/chatRpc.ts');
     expect(source).toContain('createRuntimeSecretRestorer');
-    expect(source).toContain('restoreInboundMessages(transcriptMessages');
+    expect(source).toContain('restoreInboundMessages(messages, secretRestorer)');
   });
 
   it('流式适配器提供增量文本变换钩子并用于正文/思考帧', () => {

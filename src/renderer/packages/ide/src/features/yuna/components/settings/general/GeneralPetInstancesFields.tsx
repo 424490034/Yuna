@@ -133,9 +133,20 @@ export function GeneralPetInstancesFields({
 		(index: number) => (event: ChangeEvent<HTMLSelectElement>) => {
 			/** 当前实例位置 */
 			const current = pets[index]?.position ?? { corner: 'top-right' as PetDisplayCorner, marginX: 24, marginY: 100 };
+			/** 自定义位置占位项不触发写回 */
+			if (event.target.value === 'custom') {
+				return;
+			}
 			patchInstance(
 				index,
-				{ position: { ...current, corner: event.target.value as PetDisplayCorner } },
+				{
+					// info 选择贴角即放弃用户拖拽坐标，避免旧 screenX/screenY 覆盖新角落
+					position: {
+						corner: event.target.value as PetDisplayCorner,
+						marginX: current.marginX,
+						marginY: current.marginY,
+					},
+				},
 				`pets.${index}.position`,
 			);
 		},
@@ -200,11 +211,18 @@ export function GeneralPetInstancesFields({
 					<SliderRow>
 						<ToggleLabel>{t('settings.general.petInstanceCorner')}</ToggleLabel>
 						<SelectInput
-							value={pet.position.corner}
+							value={
+								Number.isFinite(pet.position.screenX) && Number.isFinite(pet.position.screenY)
+									? 'custom'
+									: pet.position.corner
+							}
 							disabled={saving}
 							aria-label={t('settings.general.petInstanceCorner')}
 							onChange={handleCornerChange(index)}
 						>
+							{Number.isFinite(pet.position.screenX) && Number.isFinite(pet.position.screenY) && (
+								<option value="custom">{t('settings.general.petInstanceCornerCustom')}</option>
+							)}
 							{CORNERS.map((corner) => (
 								<option key={corner} value={corner}>
 									{t(`settings.general.petCorner.${corner}`)}

@@ -24,6 +24,8 @@ let cdp = null;
 let launcher = null;
 let threadId = '';
 let modelId = '';
+let servePort = 0;
+let winId = '';
 let createdTestDir = '';
 let createdPlanFile = '';
 let step = 'init';
@@ -67,12 +69,44 @@ async function evaluate(expression, timeoutMs = 30_000) {
   return result.result?.value;
 }
 
-/** 调用 yunaShell.invoke */
+/** 统一 POST JSON 到 nodeServer（带超时与连接清理） */
+async function postJson(urlPath, body, timeoutMs = 60_000) {
+  const res = await fetch(`http://127.0.0.1:${servePort}/api${urlPath}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`POST ${urlPath} ${res.status}: ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : {};
+}
+
+/** 解包 nodeServer 的 { data } 包裹（兼容直返） */
+function unwrap(result) {
+  return result && typeof result === 'object' && 'data' in result && result.data ? result.data : result;
+}
+
+/** 频道调用：settings/workspace/chat 前缀路由到对应 ide RPC，凭 yunaWinId 定位窗口 */
 async function invoke(channel, ...args) {
-  return evaluate(
-    `window.yunaShell.invoke(${JSON.stringify(channel)}, ...${JSON.stringify(args)})`,
-    60_000,
-  );
+  if (channel === 'settings:get') {
+    return unwrap(await postJson('/ide/settings/rpc', { action: 'get', yunaWinId: winId }));
+  }
+  if (channel === 'settings:set') {
+    return unwrap(
+      await postJson('/ide/settings/rpc', {
+        action: 'set',
+        settings: args[0] ?? {},
+        yunaWinId: winId,
+      }),
+    );
+  }
+  const urlPath = channel.startsWith('workspace:') ? '/ide/workspace/rpc' : '/ide/chat/rpc';
+  const result = unwrap(await postJson(urlPath, { action: channel, args, yunaWinId: winId }));
+  if (result && result.ok === false) {
+    throw new Error(`${channel} 失败: ${result.error ?? 'unknown'}`);
+  }
+  return result;
 }
 
 /** 递归提取消息中的可读文本（兼容 _asyncAssistant JSON 与工具结果） */
@@ -185,22 +219,28 @@ async function main() {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     fs.rmSync(path.join(CACHE_DIR, 'ready-ide.json'), { force: true });
     launcher = await launchIde();
-    const ready = await waitReady(launcher);
+    const ready = await waitReady(launcher, 300_000);
+    servePort = ready.servePort;
     cdp = await connectCdp(ready.cdpPort);
-    // info 等待 preload 桥接与 IDE 首屏就绪，避免过早 invoke 得到 undefined
-    await poll(
-      () => evaluate('Boolean(window.yunaShell?.invoke)'),
-      Boolean,
-      60_000,
-      1000,
-    );
+    // info 读取 IDE 页面 URL 上的 yunaWinId，后续 HTTP RPC 凭此定位窗口作用域
+    winId =
+      (await evaluate('new URL(location.href).searchParams.get("yunaWinId") || ""')) || '';
+    if (!winId) throw new Error('IDE 页面 URL 缺少 yunaWinId');
+    // info 等待首屏渲染
     await poll(
       () => evaluate('Boolean(document.querySelector("#root")?.childElementCount)'),
       Boolean,
       60_000,
       1000,
     );
-    record('boot', 'ready', 'PASS', `pid=${ready.pid} cdp=${ready.cdpPort}`);
+    // info 等待 RPC 服务可受理（以线程列表成功为判据）
+    await poll(
+      () => invoke('threads:listLight').then(() => true).catch(() => false),
+      Boolean,
+      60_000,
+      1000,
+    );
+    record('boot', 'ready', 'PASS', `pid=${ready.pid} cdp=${ready.cdpPort} serve=${servePort} win=${winId.slice(0, 8)}`);
 
     // 使用 E2E fixture 的 OpenAI 兼容 mock 模型，避免依赖外部真实凭据
     await startFixtureServer(14100);
@@ -232,12 +272,11 @@ async function main() {
     threadId = created?.id ?? '';
     if (!threadId) throw new Error('threads:create 未返回 id');
     await invoke('threads:rename', threadId, `CDP-E2E-${Date.now()}`);
-    const settings = await invoke('settings:get');
+    const settingsResult = await invoke('settings:get');
+    const settingsSnap = settingsResult?.settings ?? settingsResult ?? {};
     modelId =
-      settings?.defaultModel ??
-      settings?.models?.defaultModel ??
-      settings?.settings?.defaultModel ??
-      settings?.settings?.models?.defaultModel ??
+      settingsSnap?.models?.defaultModel ??
+      settingsSnap?.defaultModel ??
       'e2e-mock';
     if (!modelId) throw new Error('未配置 defaultModel，无法调用模型');
     // info 提前启用用量统计到隔离目录，后续模型轮次产生真实事件

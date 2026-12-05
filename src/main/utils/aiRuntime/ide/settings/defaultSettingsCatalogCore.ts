@@ -5,6 +5,8 @@ import { lspSettingDefinitions } from './lspSettings';
 import { disassemblerSettingDefinitions } from './disassemblerSettingsCatalog';
 // info 七期能力设置叶子键（默认关闭且安全）
 import { phase7SettingDefinitions } from './phase7SettingsCatalog';
+// info prompt 相关设置叶子键（contextFiles.extra / workspace.additionalDirectories）
+import { promptSettingDefinitions } from '../../prompt/promptSettingsCatalog';
 import {
   normalizeWaitWindowMs,
   WAIT_WINDOW_DEFAULT_MS,
@@ -133,7 +135,17 @@ function validateStreamRules(value: unknown): void {
     throw new Error('agent.streamRules.rules 必须为数组');
   }
   if (value.allowRules !== undefined && !Array.isArray(value.allowRules)) {
-    throw new Error('agent.streamRules.allowRules 必须为数组');
+    throw new Error('agent.streamRules.allowRules 必须是数组');
+  }
+  if (value.builtinRules !== undefined && typeof value.builtinRules !== 'boolean') {
+    throw new Error('agent.streamRules.builtinRules 必须为布尔值');
+  }
+  if (
+    value.disabledRules !== undefined &&
+    (!Array.isArray(value.disabledRules) ||
+      value.disabledRules.some((item) => typeof item !== 'string'))
+  ) {
+    throw new Error('agent.streamRules.disabledRules 必须是字符串数组');
   }
   if (Array.isArray(value.rules)) {
     for (const rule of value.rules) {
@@ -153,10 +165,19 @@ function normalizeStreamRules(value: unknown): unknown {
   const allowRules = Array.isArray(value.allowRules)
     ? value.allowRules.filter((item): item is string => typeof item === 'string')
     : undefined;
+  // info 内置规则开关与禁用名单：保留设置，缺失时按默认（启用）由消费侧处理
+  const disabledRules = Array.isArray(value.disabledRules)
+    ? value.disabledRules
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    : undefined;
   return {
     enabled: value.enabled === true,
     rules,
     ...(allowRules ? { allowRules } : {}),
+    ...(typeof value.builtinRules === 'boolean' ? { builtinRules: value.builtinRules } : {}),
+    ...(disabledRules ? { disabledRules } : {}),
     ...(typeof value.holdbackChars === 'number'
       ? { holdbackChars: Math.max(0, Math.floor(value.holdbackChars)) }
       : {}),
@@ -174,6 +195,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   ...disassemblerSettingDefinitions(),
   // info 七期能力设置（Eval/WebKit/专业工具/下载/预测/Tiny/Spotlight/OVNFS）
   ...phase7SettingDefinitions(),
+  // info prompt 上下文设置（额外上下文文件与额外工作区目录）
+  ...promptSettingDefinitions(),
   // info 等待窗口上限（根域 wait.windowMs；0=沿用默认，非法值归一为 0）
   {
     id: WAIT_WINDOW_SETTING_ID,
@@ -204,6 +227,16 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 后台
   { id: 'agent.backgroundForkAgent', type: 'boolean', default: false, description: '后台分叉代理' },
   { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限', normalize: normalizePositiveInt },
+  // info provider 并发上限（0=不限；环境变量优先），与行为设置面板默认值一致
+  { id: 'agent.providerMaxConcurrency', type: 'number', default: 4, description: 'provider 并发上限', normalize: normalizeNonNegativeInt },
+  // info 行为设置数值字段：单轮步数上限（0=不限制，未设置默认 50）
+  { id: 'agent.maxToolRounds', type: 'number', default: 50, description: '单轮最大工具步数', normalize: normalizeNonNegativeInt },
+  // info 整轮墙钟硬超时（毫秒；0=不限制，未设置默认 1 小时）
+  { id: 'agent.roundHardTimeoutMs', type: 'number', default: 3_600_000, description: '单轮硬超时（毫秒）', normalize: normalizeNonNegativeInt },
+  // info 工具审批空闲超时（毫秒；0=关闭，未设置默认关闭）
+  { id: 'agent.toolApprovalIdleTimeoutMs', type: 'number', default: 0, description: '工具审批空闲超时（毫秒）', normalize: normalizeNonNegativeInt },
+  // info ask 表单超时（秒；0=关闭，未设置默认关闭）
+  { id: 'agent.askTimeoutSeconds', type: 'number', default: 0, description: 'ask 表单超时（秒）', normalize: normalizeNonNegativeInt },
   { id: 'agent.subagentCompletionProbe', type: 'boolean', default: true, description: '子代理完成度探测' },
   // info 子代理按调用模型（默认关闭；开启后 TaskCreate 才对外声明 model 字段）
   { id: 'agent.subagentPerCallModel', type: 'boolean', default: false, description: '子代理按调用模型' },
@@ -331,6 +364,22 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: { enabled: false, entries: [] },
     description: '按模型压缩触发阈值覆盖（match 支持 id/provider/id 精确与 * 前缀）',
+  },
+  // info 常规历史摘要输出预算（0=未设置，沿用 min(0.8×reserve, 16384)）
+  {
+    id: 'compaction.summaryMaxTokens',
+    type: 'number',
+    default: 0,
+    description: '常规历史摘要输出 token 预算（0=按预留自动派生）',
+    normalize: normalizeNonNegativeInt,
+  },
+  // info handoff 生成墙钟超时（秒；0=关闭，超时按失败回落下一压缩方法）
+  {
+    id: 'compaction.handoffTimeoutSeconds',
+    type: 'number',
+    default: 0,
+    description: 'handoff 生成超时（秒；0=关闭）',
+    normalize: normalizeNonNegativeInt,
   },
   // info 每模型提示模板（模型子串 → 提示词目录 key；缺省空映射 = 不覆盖默认提示）
   {

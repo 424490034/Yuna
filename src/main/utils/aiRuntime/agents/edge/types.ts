@@ -81,6 +81,8 @@ export type EdgeChatSseEvent =
   | { type: 'tool-input-start'; toolName: string; toolCallId: string }
   // info 工具参数流式增量（截断防护由调用侧字符上限控制）
   | { type: 'tool-input-delta'; toolName: string; toolCallId: string; delta: string }
+  // info Gemini 思考标题 runaway 提醒（不硬失败）：调用侧据此注入提醒后继续一次
+  | { type: 'thinking-reminder'; reason: 'gemini-header-run'; count: number }
   | {
       type: 'error';
       message: string;

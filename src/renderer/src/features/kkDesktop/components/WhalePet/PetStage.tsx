@@ -6,7 +6,7 @@ import React, {
 } from 'react';
 import type { AnimationName } from './consts/animations';
 import { getAnimationUrl, shouldMirror } from './consts/animations';
-import { resolveInstanceAnimUrl } from './hooks/packRegistry';
+import { lookupPetPack, resolveInstanceAnimUrl } from './hooks/packRegistry';
 import { resolvePetAssetUrl } from './utils/assetUrl';
 import { PetStageGroup, type PetStageGroupHandle, type PetStageGroupProps } from './components/PetStageGroup';
 
@@ -46,6 +46,8 @@ export type PetStageController = {
   stop: () => void;
   /** 当前播放动画名（未播放/无缓冲返回空串） */
   getAnim: () => string;
+  /** 是否有新片源加载中（待 canplay 淡入） */
+  hasPending: () => boolean;
   /** 当前朝向（left=默认画面，right=镜像） */
   getFacing: () => 'left' | 'right';
   /** 当前播放状态（无在播元素返回 null） */
@@ -97,6 +99,18 @@ const PLAY_RETRY_INTERVAL_MS = 1000;
 /** 素材相对路径改写工具再导出（气泡贴纸与舞台动画共用同一端口与前缀规则） */
 export { resolvePetAssetUrl } from './utils/assetUrl';
 
+/** 待决播放监听（切播/停止时统一摘除，避免旧回调压暗新画面） */
+type PendingPlayback = {
+  /** 监听挂载的 video 元素 */
+  incoming: HTMLVideoElement;
+  /** canplay 回调 */
+  canplay: () => void;
+  /** error 回调 */
+  error: () => void;
+  /** 所属播放代次 */
+  token: number;
+};
+
 /** 缓冲状态（按宿主元素持有，兼容 StrictMode 双挂载） */
 type BufferState = {
   videos: [HTMLVideoElement, HTMLVideoElement];
@@ -105,12 +119,27 @@ type BufferState = {
   watchdog: ReturnType<typeof setInterval> | null;
   /** canplay 兜底 timer */
   revealFallback: ReturnType<typeof setTimeout> | null;
+  /** 当前待决的 canplay/error 监听 */
+  pending: PendingPlayback | null;
+  /** 播放代次（用于丢弃旧回调） */
+  playToken: number;
 };
 
 /** 宿主元素到缓冲状态的弱引用表 */
 const bufferMap = new WeakMap<HTMLDivElement, BufferState>();
 
-/** 清理缓冲状态的看门狗与兜底定时器 */
+/** 摘除待决监听（token 传入时只摘当前代次） */
+const clearPendingPlayback = (state: BufferState, token?: number): void => {
+  const pending = state.pending;
+  if (!pending || (token !== undefined && pending.token !== token)) {
+    return;
+  }
+  pending.incoming.removeEventListener('canplay', pending.canplay);
+  pending.incoming.removeEventListener('error', pending.error);
+  state.pending = null;
+};
+
+/** 清理缓冲状态的看门狗、兜底定时器与待决监听 */
 const clearBufferWatchdogs = (state: BufferState): void => {
   if (state.watchdog) {
     clearInterval(state.watchdog);
@@ -120,6 +149,7 @@ const clearBufferWatchdogs = (state: BufferState): void => {
     clearTimeout(state.revealFallback);
     state.revealFallback = null;
   }
+  clearPendingPlayback(state);
 };
 
 /** 双缓冲视频桌宠舞台（closed shadow DOM，动画元素不进入文档扫描） */
@@ -212,7 +242,14 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
           video.preload = 'auto';
           shadow.appendChild(video);
         }
-        state = { videos: [videoA, videoB], active: 0, watchdog: null, revealFallback: null };
+        state = {
+          videos: [videoA, videoB],
+          active: 0,
+          watchdog: null,
+          revealFallback: null,
+          pending: null,
+          playToken: 0,
+        };
         bufferMap.set(host, state);
       }
       // info 复用既有缓冲：cleanup 只清看门狗定时器、不删 WeakMap 条目，
@@ -233,11 +270,28 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         if (!state) {
           return;
         }
-        // info 外部资源地址优先（对外 API 可指定任意地址播放）；
-        // info 其次按实例 packRoot 解析 /pet-asset 静态路由（市场素材包热切换，清单不含该名自动回落内置表）；
-        // info 均无则按名称查内置表；素材相对路径统一改写为 nodeServer 绝对地址
-        const packUrl = packRootRef.current ? resolveInstanceAnimUrl(packRootRef.current, name) : null;
-        const url = resolvePetAssetUrl(options?.url ?? packUrl ?? getAnimationUrl(name) ?? '');
+        // info 切换代次并摘除上一段播放的监听/定时器，旧 canplay/error 不得影响新画面
+        clearBufferWatchdogs(state);
+        state.playToken += 1;
+        /** 本次播放代次 */
+        const token = state.playToken;
+        // info 外部资源地址优先（对外 API 可指定任意地址播放）
+        const root = packRootRef.current;
+        /** 动画源地址（已登记 pack 缺该动画时保持当前画面，不借用内置皮肤） */
+        let source = options?.url ?? '';
+        if (!source) {
+          if (root && lookupPetPack(root)) {
+            source = resolveInstanceAnimUrl(root, name) ?? '';
+            if (!source) {
+              options?.onEnded?.();
+              return;
+            }
+          } else {
+            source = getAnimationUrl(name) ?? '';
+          }
+        }
+        // info 素材相对路径统一改写为 nodeServer 绝对地址
+        const url = resolvePetAssetUrl(source);
         if (!url) {
           options?.onEnded?.();
           return;
@@ -252,8 +306,6 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         const incoming = state.videos[next];
         const outgoing = state.videos[state.active];
         const loop = options?.loop ?? false;
-        // info 切换播放前先清旧看门狗，避免旧动画的停滞误判新动画
-        clearBufferWatchdogs(state);
         incoming.dataset.anim = name;
         // 朝向镜像 + 挤压 scaleY 叠加（落地挤压进行中切换动画不丢形变）
         incoming.style.transform = `${squashRef.current !== 1 ? `scaleY(${squashRef.current}) ` : ''}${
@@ -267,14 +319,51 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         incoming.style.opacity = '0';
         incoming.src = url;
         incoming.load();
+        /** 加载失败标记（兜底与 error 事件只回退一次） */
+        let failed = false;
+        /** 加载失败回退：保持旧画面并结束本次播放，避免淡入空白视频 */
+        const fallback = () => {
+          if (failed || state.playToken !== token) {
+            return;
+          }
+          failed = true;
+          // info 失败即推进代次：本轮看门狗/监听即使已排队也不得再触发结束回调
+          state.playToken += 1;
+          clearBufferWatchdogs(state);
+          incoming.style.opacity = '0';
+          incoming.removeAttribute('src');
+          incoming.load();
+          options?.onEnded?.();
+        };
+        /** 视频源错误（404/解码失败）直接回退旧画面 */
+        const handleError = () => {
+          if (state.playToken !== token) {
+            return;
+          }
+          fallback();
+        };
         const reveal = () => {
-          incoming.removeEventListener('canplay', reveal);
+          if (failed || state.playToken !== token) {
+            return;
+          }
+          // info 首帧就绪：先摘本代次监听与兜底定时器，再淡入
+          clearPendingPlayback(state, token);
+          if (state.revealFallback) {
+            clearTimeout(state.revealFallback);
+            state.revealFallback = null;
+          }
           incoming.style.opacity = '1';
           outgoing.style.opacity = '0';
+          // info 首帧就绪后才切换 active：失败回退时仍指向当前可见视频，避免下一次切换把旧画面也淡出
+          state.active = next;
           outgoing.onended = null;
           // info 首帧就绪后再发起播放：窗口隐藏启动时早于就绪的 play() 会被丢弃
           void incoming.play().catch(() => undefined);
           window.setTimeout(() => {
+            // info 切播代次已变化：该 outgoing 可能已成为新一轮 incoming，禁止清理其新片源
+            if (state.playToken !== token) {
+              return;
+            }
             outgoing.pause();
             // info 释放已切走的旧片源缓冲：仅清 src 与解码器，保留元素用于下次双缓冲切回，
             // info 不影响当前播放，也不改变 canplay 切换时序
@@ -282,13 +371,35 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
             outgoing.load();
           }, 400);
         };
-        incoming.addEventListener('canplay', reveal, { once: true });
-        // info canplay 兜底：首帧迟迟不就绪时强制淡入，避免画面停在旧动画或黑屏
+        /** canplay 监听（代次不匹配时丢弃旧回调） */
+        const handleCanPlay = () => {
+          if (state.playToken !== token) {
+            return;
+          }
+          reveal();
+        };
+        state.pending = {
+          incoming,
+          canplay: handleCanPlay,
+          error: handleError,
+          token,
+        };
+        incoming.addEventListener('canplay', handleCanPlay, { once: true });
+        incoming.addEventListener('error', handleError, { once: true });
+        // info canplay 兜底：到点仍无首帧或已报错时保留旧画面，禁止淡入空白
         state.revealFallback = setTimeout(() => {
           state.revealFallback = null;
-          if (incoming.style.opacity !== '1') {
-            reveal();
+          if (state.playToken !== token) {
+            return;
           }
+          if (incoming.style.opacity === '1') {
+            return;
+          }
+          if (incoming.error || incoming.readyState < 2) {
+            fallback();
+            return;
+          }
+          reveal();
         }, CANPLAY_TIMEOUT_MS);
         // info 停滞看门狗：每 500ms 对比 currentTime，连续无进度且在播即视为卡死；
         // info 已就绪但仍 paused（起播被拒）时按间隔重试 play()，避免必须点击一次才动
@@ -296,7 +407,18 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         let stalledMs = 0;
         let pausedMs = 0;
         let lastPlayRetryAt = 0;
-        state.watchdog = setInterval(() => {
+        /** 本代次看门狗句柄（代次变化时只清理自己，避免误清新播放） */
+        let watchdogTimer: ReturnType<typeof setInterval> | null = null;
+        watchdogTimer = setInterval(() => {
+          if (state.playToken !== token) {
+            if (watchdogTimer) {
+              clearInterval(watchdogTimer);
+            }
+            if (state.watchdog === watchdogTimer) {
+              state.watchdog = null;
+            }
+            return;
+          }
           const now = incoming.currentTime;
           if (incoming.ended) {
             // info 正常结束走原生 onended 链路，看门狗退出
@@ -339,9 +461,9 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
             handleEnded?.call(incoming, new Event('ended'));
           }
         }, WATCHDOG_TICK_MS);
+        state.watchdog = watchdogTimer;
         // info 起播失败不立即判死：交给看门狗在就绪后重试，避免隐藏窗口启动即卡首帧
         void incoming.play().catch(() => undefined);
-        state.active = next;
       },
       stop: () => {
         const host = hostRef.current;
@@ -349,7 +471,8 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         if (!state) {
           return;
         }
-        // info 停止时同步清理看门狗，画面清空后不应再触发续播
+        // info 停止时推进代次并清理看门狗/待决监听，旧回调不得再点亮画面
+        state.playToken += 1;
         clearBufferWatchdogs(state);
         for (const video of state.videos) {
           video.pause();
@@ -367,6 +490,12 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
           return '';
         }
         return state.videos[state.active].dataset.anim ?? '';
+      },
+      // info 是否有新片源正在等待 canplay（待机补播用于避免重复起播）
+      hasPending: () => {
+        const host = hostRef.current;
+        const state = host ? bufferMap.get(host) : undefined;
+        return Boolean(state?.pending);
       },
       // info 当前朝向（状态快照上报用；镜像播放即为朝右）
       getFacing: () => (facingRightRef.current ? 'right' : 'left'),

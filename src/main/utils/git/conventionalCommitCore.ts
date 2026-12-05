@@ -3,7 +3,13 @@
  * ：对工作区 diff 做 conventional commit 类型推断与提交信息生成。
  * 分层：LLM 生成（主路径，提示词构建 + 响应解析）→ 启发式类型推断（兜底）；
  * 提交信息遵循仓库规范：type(scope): description，中文描述，七类型枚举。
+ * diff 截断与消息片段拼接统一走码点安全核心，emoji/CJK 不会被截成半个字符。
  */
+
+import {
+  joinCommitTextParts,
+  truncateCommitCodePointsOrThrow,
+} from './commitCodePointCore';
 
 /** conventional commit 七类型 */
 export type ConventionalCommitType =
@@ -49,10 +55,11 @@ export interface ParsedCommitMessage {
 
 /** 构建提交信息生成的用户提示词（diff 截断 + 规范成文 + 输出格式约束） */
 export function buildCommitMessagePrompt(diffText: string): string {
-  const bounded =
-    diffText.length > COMMIT_DIFF_MAX_CHARS
-      ? `${diffText.slice(0, COMMIT_DIFF_MAX_CHARS)}\n…（diff 超长部分已省略）`
-      : diffText;
+  const bounded = truncateCommitCodePointsOrThrow({
+    text: diffText,
+    maxCodePoints: COMMIT_DIFF_MAX_CHARS,
+    ellipsis: '\n…（diff 超长部分已省略）',
+  });
   const guide = (Object.entries(COMMIT_TYPE_GUIDE) as Array<[ConventionalCommitType, string]>)
     .map(([type, desc]) => `- ${type}: ${desc}`)
     .join('\n');
@@ -95,11 +102,13 @@ export function parseCommitMessageResponse(
   return null;
 }
 
-/** 格式化提交信息（scope 缺省时省略括号） */
+/** 格式化提交信息（scope 缺省时省略括号；空 scope 显式跳过） */
 export function formatCommitMessage(parsed: ParsedCommitMessage): string {
-  return parsed.scope
-    ? `${parsed.type}(${parsed.scope}): ${parsed.description}`
-    : `${parsed.type}: ${parsed.description}`;
+  const head = joinCommitTextParts({
+    parts: [parsed.type, parsed.scope ? `(${parsed.scope})` : ''],
+    separator: '',
+  });
+  return `${head}: ${parsed.description}`;
 }
 
 /** 判断路径集合是否全部匹配给定正则（空集合返回 false，不做无据推断） */

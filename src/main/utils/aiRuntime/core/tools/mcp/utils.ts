@@ -18,6 +18,7 @@ export function hasMultimodalContent(result: McpCallToolResponse): boolean {
     result.content.some(
       (item) =>
         item.type === 'image' ||
+        item.type === 'audio' ||
         (item.type === 'resource' && !!item.resource?.blob),
     )
   );

@@ -26,11 +26,16 @@ import {
   mcpBuiltinSetEnabledHandler,
   mcpGhAuthStartHandler,
   mcpGhAuthStatusHandler,
+  mcpGetBuiltinSettingsHandler,
+  mcpSetBuiltinSettingsHandler,
   mcpReorderServersHandler,
   mcpReauthorizeHandler,
   mcpUnauthorizeHandler,
+  mcpMountHandler,
+  mcpUnmountHandler,
+  mcpMountListHandler,
+  mcpDescribeHandler,
 } from '../../server/ai/mcp';
-import mcpStatusEventsHandler from '../../server/ai/mcpStatusEvents';
 
 export default {
   [NodeIPCServerUrl.McpListServers]: mcpListServersHandler,
@@ -58,8 +63,13 @@ export default {
   [NodeIPCServerUrl.McpBuiltinSetEnabled]: mcpBuiltinSetEnabledHandler,
   [NodeIPCServerUrl.McpGhAuthStart]: mcpGhAuthStartHandler,
   [NodeIPCServerUrl.McpGhAuthStatus]: mcpGhAuthStatusHandler,
+  [NodeIPCServerUrl.McpGetBuiltinSettings]: mcpGetBuiltinSettingsHandler,
+  [NodeIPCServerUrl.McpSetBuiltinSettings]: mcpSetBuiltinSettingsHandler,
   [NodeIPCServerUrl.McpReorderServers]: mcpReorderServersHandler,
   [NodeIPCServerUrl.McpReauthorize]: mcpReauthorizeHandler,
   [NodeIPCServerUrl.McpUnauthorize]: mcpUnauthorizeHandler,
-  [NodeIPCServerUrl.McpStatusEvents]: mcpStatusEventsHandler,
+  [NodeIPCServerUrl.McpMount]: mcpMountHandler,
+  [NodeIPCServerUrl.McpUnmount]: mcpUnmountHandler,
+  [NodeIPCServerUrl.McpMountList]: mcpMountListHandler,
+  [NodeIPCServerUrl.McpDescribe]: mcpDescribeHandler,
 };

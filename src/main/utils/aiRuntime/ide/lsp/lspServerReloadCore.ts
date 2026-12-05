@@ -7,11 +7,11 @@
 import { sameManifestSet } from './lspProjectMarkers';
 
 /** 服务器家族 */
-export type LspServerFamily = 'rust' | 'clang' | 'generic';
+export type LspServerFamily = 'rust' | 'clang' | 'typescript' | 'generic';
 
 /** 重载计划 */
 export type LspServerReloadPlan =
-	| { kind: 'restart'; reason: 'crates-changed' }
+	| { kind: 'restart'; reason: 'crates-changed' | 'language-server-exit' }
 	| { kind: 'request'; method: 'rust-analyzer/reloadWorkspace' }
 	| { kind: 'configure' };
 
@@ -29,6 +29,10 @@ export function lspServerFamilyOf(command: string): LspServerFamily {
 	}
 	if (/^clangd(?:-\d+)?(?:\.exe)?$/.test(basename)) {
 		return 'clang';
+	}
+	// info TypeScript 服务器的 tsserver 子进程可能先于 wrapper 退出，重载只能靠重启恢复
+	if (/^typescript-language-server(?:\.(?:exe|cmd|bat))?$/.test(basename)) {
+		return 'typescript';
 	}
 	return 'generic';
 }
@@ -48,7 +52,7 @@ export function isMethodNotFoundError(error: unknown): boolean {
 	);
 }
 
-/** 生成重载计划：crate 集合变化时重启，否则原地重载 */
+/** 生成重载计划：crate 集合变化或 TypeScript 服务器失效时重启，否则原地重载 */
 export function planLspServerReload(input: {
 	/** 服务器命令 */
 	command: string;
@@ -57,7 +61,11 @@ export function planLspServerReload(input: {
 	/** 当前磁盘上的 Cargo.toml 集合 */
 	currentCargoManifests: readonly string[];
 }): LspServerReloadPlan {
-	if (lspServerFamilyOf(input.command) !== 'rust') {
+	const family = lspServerFamilyOf(input.command);
+	if (family === 'typescript') {
+		return { kind: 'restart', reason: 'language-server-exit' };
+	}
+	if (family !== 'rust') {
 		return { kind: 'configure' };
 	}
 	if (!sameManifestSet(input.initialCargoManifests, input.currentCargoManifests)) {

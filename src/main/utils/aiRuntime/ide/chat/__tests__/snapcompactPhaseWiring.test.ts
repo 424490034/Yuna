@@ -52,7 +52,7 @@ describe('snapcompact 分相接线', () => {
   it('读取方视图预检只调用一次（复用视图与账目）', () => {
     const occurrences = chatServiceSource.split('preflightSnapcompactReaderView(').length - 1;
     expect(occurrences).toBe(1);
-    expect(chatServiceSource).toMatch(/snapPreflight\.view\.summary \?\? snap\.summary/);
+    expect(chatServiceSource).toMatch(/snapPreflight\.view\.summary \?\? anchoredSnapSummary/);
   });
 
   it('压缩节省账目随压缩结果下发持久层', () => {

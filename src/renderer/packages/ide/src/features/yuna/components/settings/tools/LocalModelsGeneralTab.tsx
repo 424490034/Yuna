@@ -64,22 +64,17 @@ export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
     [packStatus],
   );
 
-  /** 语音模型体积文案（Edge 在线模型无本地体积） */
+  /** 语音模型体积文案 */
   const sttSize = LOCAL_STT_MODELS[controller.sttTier].approxSizeMb;
-  const ttsSize =
-    controller.ttsModel === 'edge'
-      ? null
-      : LOCAL_TTS_MODELS[controller.ttsModel].approxSizeMb;
+  const ttsSize = LOCAL_TTS_MODELS[controller.ttsModel].approxSizeMb;
   /** 语音模型官方下载页 */
   const sttDownloadUrl = huggingFaceRepoUrl(LOCAL_STT_MODELS[controller.sttTier].repo);
   const ttsDownloadUrl =
-    controller.ttsModel === 'edge'
-      ? ''
-      : controller.ttsModel === 'gptsovits'
-        ? 'https://github.com/RVC-Boss/GPT-SoVITS/releases'
-        : controller.ttsModel === 'piper-zh'
-          ? 'https://huggingface.co/rhasspy/piper-voices/tree/main/zh/zh_CN/huayan/medium'
-          : huggingFaceRepoUrl(LOCAL_TTS_MODELS[controller.ttsModel].repo);
+    controller.ttsModel === 'gptsovits'
+      ? 'https://github.com/RVC-Boss/GPT-SoVITS/releases'
+      : controller.ttsModel === 'piper-zh'
+        ? 'https://huggingface.co/rhasspy/piper-voices/tree/main/zh/zh_CN/huayan/medium'
+        : huggingFaceRepoUrl(LOCAL_TTS_MODELS[controller.ttsModel].repo);
 
   /** 四张模型卡片配置 */
   const cards = useMemo<LocalModelCardMeta[]>(
@@ -112,10 +107,7 @@ export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
         kind: 'tts',
         title: t('settings.localModels.tts.name'),
         description: t('settings.localModels.tts.desc'),
-        size:
-          ttsSize === null
-            ? t('settings.localModels.tts.edgeSize')
-            : t('settings.localModels.sizeMb', { size: ttsSize }),
+        size: t('settings.localModels.sizeMb', { size: ttsSize }),
         icon: <SoundOutlined />,
         downloadUrl: ttsDownloadUrl,
       },
@@ -181,9 +173,7 @@ const FFMPEG_SOURCE_KEYS: Record<string, string> = {
   const resolvePackKey = useCallback(
     (kind: LocalModelKind): LocalModelPackResourceKey | null => {
       if (kind === 'stt') return `stt:${controller.sttTier}`;
-      if (kind === 'tts') {
-        return controller.ttsModel === 'edge' ? null : `tts:${controller.ttsModel}`;
-      }
+      if (kind === 'tts') return `tts:${controller.ttsModel}`;
       return kind;
     },
     [controller.sttTier, controller.ttsModel],
@@ -228,7 +218,7 @@ const FFMPEG_SOURCE_KEYS: Record<string, string> = {
             card.kind === 'stt' ? (
               <LocalModelSttSelector
                 value={controller.sttTier}
-                disabled={downloading}
+                disabled={downloading || controller.sttEngineSaving}
                 t={t}
                 onChange={(tier) => void controller.changeSttTier(tier)}
               />
@@ -254,7 +244,6 @@ const FFMPEG_SOURCE_KEYS: Record<string, string> = {
               progress={controller.progress[card.kind]}
               progressInfo={controller.progressInfo[card.kind]}
               downloading={downloading}
-              online={card.kind === 'tts' && controller.ttsModel === 'edge'}
               packActive={packActive}
               externalActive={controller.externalKinds[card.kind]}
               externalImportable={

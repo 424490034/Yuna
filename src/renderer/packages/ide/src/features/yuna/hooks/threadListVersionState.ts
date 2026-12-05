@@ -50,7 +50,8 @@ export function mergeThreadListIncremental(
 		// info updatedAt 未变时保留本地详情字段（摘要/diff 统计），仅覆盖轻量字段
 		const merged =
 			existing && existing.updatedAt === changedRow.updatedAt
-				? { ...existing, ...changedRow, modelId: changedRow.modelId }
+				? // info modelId/turnStatus 显式取服务端新值，清除状态时同步清掉本地残留
+					{ ...existing, ...changedRow, modelId: changedRow.modelId, turnStatus: changedRow.turnStatus }
 				: changedRow;
 		next.push(normalizeThreadRow(merged));
 	}

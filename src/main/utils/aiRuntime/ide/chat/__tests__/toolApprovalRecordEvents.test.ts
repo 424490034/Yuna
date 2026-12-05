@@ -11,7 +11,10 @@ import {
   waitToolApproval,
   type ToolApprovalRecordEvent,
 } from '../agentInteractionCore';
-import { installToolApprovalRecordHost } from '../../session/toolApprovalRecordHost';
+import {
+  installToolApprovalRecordHost,
+  type ToolApprovalAuditInput,
+} from '../../session/toolApprovalRecordHost';
 import { loadToolApprovalReplay } from '../../session/toolApprovalRecordsStore';
 import type { SessionThreadMeta } from '../../session/sessionStoreCore';
 
@@ -149,6 +152,53 @@ describe('审批记录接入现有审批链', () => {
       outcome: 'cancelled',
       approved: false,
     });
+  });
+
+  it('宿主同时向审批审计数据面输出账本片段', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tool-approval-audit-'));
+    const threadId = 'rec-audit';
+    const meta: SessionThreadMeta = { workspaceKey: 'ws', title: '审批审计', createdAt: 1000 };
+    const audit: ToolApprovalAuditInput[] = [];
+    const host = installToolApprovalRecordHost({
+      resolveContext: (id) => (id === threadId ? { root, meta } : null),
+      audit: (input) => audit.push(input),
+    });
+
+    try {
+      const controller = new AbortController();
+      const emitted: { approvalId: string }[] = [];
+      const promise = waitToolApproval({
+        threadId,
+        signal: controller.signal,
+        emit: (request) => emitted.push(request),
+        toolName: 'run_command',
+        command: 'pnpm test',
+      });
+      resolveToolApproval(emittedApprovalId(emitted), true);
+      await expect(promise).resolves.toBe(true);
+      await host.flush();
+
+      expect(audit).toHaveLength(2);
+      expect(audit[0]).toMatchObject({
+        record: {
+          toolCallId: emittedApprovalId(emitted),
+          toolName: 'run_command',
+          requestReason: 'pnpm test',
+        },
+      });
+      expect(audit[0]?.sessionFile).toContain(path.join('ws', `${threadId}.jsonl`));
+      expect(audit[0]?.folder).toBe(path.dirname(audit[0]?.sessionFile ?? ''));
+      expect(audit[1]).toMatchObject({
+        record: {
+          toolCallId: emittedApprovalId(emitted),
+          approved: true,
+        },
+      });
+      expect(typeof audit[1]?.record.resolvedAt).toBe('number');
+    } finally {
+      host.dispose();
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   it('宿主把审批事件落盘为可回放的会话记录', async () => {

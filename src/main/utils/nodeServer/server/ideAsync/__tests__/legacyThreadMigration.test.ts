@@ -120,6 +120,25 @@ describe('migrateLegacyThreadsCore', () => {
     expect(threads[0].workspaceRoot).toBe(legacyKey);
   });
 
+  it('桌宠专属线程不归集到 legacy', () => {
+    const petFile = writeSession('untitled', 'pet-desktop-main', '{"pet":1}\n');
+    const threads: LegacyMigrationThread[] = [
+      { id: 'pet-desktop-main', workspaceRoot: null },
+    ];
+
+    const result = migrateLegacyThreadsCore({
+      sessionRoot,
+      homeRoot,
+      legacyRoot,
+      snapshot: { threads },
+      moveFile,
+    });
+
+    expect(result).toEqual({ moved: 0, updated: 0 });
+    expect(threads[0].workspaceRoot).toBeNull();
+    expect(fs.existsSync(petFile)).toBe(true);
+  });
+
   it('目标文件已存在时不覆盖，仍更新归属', () => {
     const legacyKey = folderIdentityOf(legacyRoot);
     writeSession(homeRoot, 't-dup', 'old');

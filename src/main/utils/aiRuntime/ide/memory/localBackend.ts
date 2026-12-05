@@ -18,6 +18,7 @@ import type {
   MemoryBackendSearchResult,
   MemoryBackendStartOptions,
   MemoryBackendStatus,
+  MemoryDeveloperInstructionsInput,
 } from './memoryBackendTypes';
 import { createMemoryPromptPreparation } from './memoryBackendTypes';
 
@@ -26,25 +27,57 @@ function memoryDirOf(cwd: string): string {
   return path.join(cwd, MEMORY_DIR);
 }
 
+// info 子代理专用 MEMORY 指令（taskDepth>0：只读既有记忆，不写子代理自身状态）
+function buildSubagentMemoryInstructions(input: {
+  // info 子代理深度
+  taskDepth: number;
+  // info 当前工作区记忆入口
+  entrypoint: string | null;
+}): string {
+  // info 子代理固定只读说明（通用文本，不含项目名）
+  const lines = [
+    '## MEMORY（子代理）',
+    `当前会话为子代理调用（taskDepth=${input.taskDepth}）：请读取 taskDepth 判断自身层级，只读取与本任务相关的既有记忆。`,
+    '不要写入、更新或删除记忆，也不要记录子代理自身的临时状态；记忆写入统一由主代理负责，避免子代理状态污染共享记忆。',
+  ];
+  // info 记忆入口去空白后非空才附加
+  const entrypoint = input.entrypoint?.trim();
+  if (entrypoint) {
+    lines.push('', '当前工作区记忆入口（只读）：', entrypoint);
+  }
+  return lines.join('\n');
+}
+
 // info 构造 local 后端（memdir 承载）
 export function createLocalBackend(): MemoryBackend {
   // info 会话态：start 持有的 cwd（有状态生命周期，供钩子读取）
   let startedCwd: string | undefined;
+  // info 会话态：start 持有的子代理深度
+  let startedTaskDepth = 0;
   return {
     id: 'local',
-    // info 启动：持有 cwd/设置（无状态调用方经此注入会话上下文）
+    // info 启动：持有 cwd/设置/子代理深度（无状态调用方经此注入会话上下文）
     start: (options: MemoryBackendStartOptions) => {
       startedCwd = options.cwd;
+      startedTaskDepth = options.taskDepth ?? 0;
     },
-    // info 系统提示追加段：memdir 入口文件（MEMORY.md）
-    buildDeveloperInstructions: async (_agentDir: string, cwd: string) => {
+    // info 系统提示追加段：主代理保持 MEMORY.md 入口；子代理输出只读指令
+    buildDeveloperInstructions: async ({ cwd, taskDepth }: MemoryDeveloperInstructionsInput) => {
+      // info 读取当前工作区记忆入口（作用域跟随 cwd）
       const entrypoint = await readMemoryEntrypoint(cwd);
+      // info 子代理深度缺省按顶层处理
+      const depth = taskDepth ?? 0;
+      if (depth > 0) {
+        return buildSubagentMemoryInstructions({ taskDepth: depth, entrypoint });
+      }
       return entrypoint ?? undefined;
     },
-    // info 轮首提示注入钩子：记忆入口作为新会话首答上下文（代际门提交）
+    // info 轮首提示注入钩子：主代理记忆入口作为新会话首答上下文（代际门提交）
     beforeAgentStartPrompt: async () => {
       const cwd = startedCwd;
       if (!cwd) return undefined;
+      // info 子代理改由 buildDeveloperInstructions 注入只读指令，不走首答注入
+      if (startedTaskDepth > 0) return undefined;
       const entrypoint = await readMemoryEntrypoint(cwd);
       if (!entrypoint || !entrypoint.trim()) return undefined;
       return createMemoryPromptPreparation({ context: entrypoint });

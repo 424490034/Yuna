@@ -22,7 +22,7 @@ describe('MidRunTodoNudgeTracker', () => {
     for (let i = 0; i < MID_RUN_NUDGE_MUTATION_THRESHOLD; i++) {
       tracker.onToolResult('edit_file', false);
     }
-    expect(tracker.takeNudge(2)).toContain('2 个未完成待办项');
+    expect(tracker.takeNudge(2)).toContain('2 todo items still open');
   });
 
   it('无未完成待办不触发', () => {
@@ -67,7 +67,7 @@ describe('MidRunTodoNudgeTracker', () => {
       }
       expect(tracker.takeNudge(2)).toBeNull();
       tracker.onToolResult('edit_file', false);
-      expect(tracker.takeNudge(2)).toContain('2 个未完成待办项');
+      expect(tracker.takeNudge(2)).toContain('2 todo items still open');
       expect(tracker.takeNudge(2)).toBeNull();
     }
   });
@@ -125,13 +125,16 @@ describe('midRunNudgeThreshold', () => {
   });
 });
 
-describe('buildMidRunTodoNudge', () => {  it('单项不带复数说明', () => {
-    expect(buildMidRunTodoNudge(1)).toContain('1 个未完成待办项');
-    expect(buildMidRunTodoNudge(1)).not.toContain('进行项标记');
+describe('buildMidRunTodoNudge', () => {
+  it('单项不带复数后缀', () => {
+    expect(buildMidRunTodoNudge(1)).toContain('1 todo item still open');
+    expect(buildMidRunTodoNudge(1)).not.toContain('todo items still open');
+    expect(buildMidRunTodoNudge(1)).toContain('`TodoWrite`');
   });
 
-  it('多项带复数说明', () => {
-    expect(buildMidRunTodoNudge(3)).toContain('进行项标记 in_progress');
+  it('多项带复数后缀', () => {
+    expect(buildMidRunTodoNudge(3)).toContain('3 todo items still open');
+    expect(buildMidRunTodoNudge(3)).toContain('<system-reminder>');
   });
 });
 

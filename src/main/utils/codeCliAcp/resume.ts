@@ -30,7 +30,13 @@ export interface ResumeResult {
 }
 
 // info 判断错误是否为会话不存在（错误消息匹配 + 部分错误带 code -32002）
-function isSessionNotFound(error: unknown): boolean {
+// info 各 CLI 适配器文案不一致：claude 系恢复失效时回 "Resource not found: <sid>"，
+// info 但该文案也可能出现在非会话恢复上下文，故仅在消息内含本次 sid 时才判定为会话失效，
+// info 避免把正常业务错误误判为会话不存在而清掉用户历史会话
+export function isSessionNotFoundError(
+  error: unknown,
+  sessionId?: string | null,
+): boolean {
   if (typeof error !== 'object' || error === null) {
     return false;
   }
@@ -38,8 +44,16 @@ function isSessionNotFound(error: unknown): boolean {
   if (e.code === -32002) {
     return true;
   }
-  const msg = (e.message ?? '').toLowerCase();
-  return msg.includes('session not found') || msg.includes('no session');
+  const rawMessage = e.message ?? '';
+  const msg = rawMessage.toLowerCase();
+  if (msg.includes('session not found') || msg.includes('no session')) {
+    return true;
+  }
+  // info 通用资源缺失文案必须能对上本次会话 id，才视为会话失效
+  if (msg.includes('resource not found')) {
+    return !!sessionId && rawMessage.includes(sessionId);
+  }
+  return false;
 }
 
 // info 按预设分支恢复会话
@@ -65,7 +79,7 @@ export async function resumeSession(
     // info legacy：不发恢复 RPC，直接沿用旧 sid（碰 CLI 自身恢复）
     return { acpSessionId: binding.acpSessionId ?? '' };
   } catch (error) {
-    if (isSessionNotFound(error)) {
+    if (isSessionNotFoundError(error, binding.acpSessionId)) {
       throw new SessionResumeError(
         'SESSION_NOT_FOUND',
         `ACP session ${binding.acpSessionId ?? ''} no longer exists`,

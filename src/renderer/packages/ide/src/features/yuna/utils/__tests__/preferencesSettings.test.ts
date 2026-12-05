@@ -1,8 +1,14 @@
 import {
+	CHAT_AUTO_SCROLL_CHANGED_EVENT,
+	CHAT_AUTO_SCROLL_LS_KEY,
+	DEFAULT_CHAT_AUTO_SCROLL_ENABLED,
 	DEFAULT_STARTUP_WINDOW_PREFERENCE,
 	STARTUP_WINDOW_PREFERENCE_LS_KEY,
+	normalizeChatAutoScrollEnabled,
 	normalizeStartupWindowPreference,
+	readChatAutoScrollEnabled,
 	readStartupWindowPreference,
+	writeChatAutoScrollEnabled,
 	writeStartupWindowPreference,
 } from '../preferencesSettings';
 import { readLocal, writeLocal } from '../localStore';
@@ -53,5 +59,49 @@ describe('writeStartupWindowPreference', () => {
 	it('写入本地缓存指定键', () => {
 		writeStartupWindowPreference('agent');
 		expect(writeLocalMock).toHaveBeenCalledWith(STARTUP_WINDOW_PREFERENCE_LS_KEY, 'agent');
+	});
+});
+
+describe('会话自动滚动开关', () => {
+	it('缺省开启，仅显式 false 视为关闭', () => {
+		expect(DEFAULT_CHAT_AUTO_SCROLL_ENABLED).toBe(true);
+		expect(normalizeChatAutoScrollEnabled(undefined)).toBe(true);
+		expect(normalizeChatAutoScrollEnabled(true)).toBe(true);
+		expect(normalizeChatAutoScrollEnabled(false)).toBe(false);
+		expect(normalizeChatAutoScrollEnabled('false')).toBe(true);
+	});
+
+	it('读取缓存：布尔与字符串两种历史写法均可识别', () => {
+		readLocalMock.mockReturnValue(false);
+		expect(readChatAutoScrollEnabled()).toBe(false);
+		readLocalMock.mockReturnValue('false');
+		expect(readChatAutoScrollEnabled()).toBe(false);
+		readLocalMock.mockReturnValue(true);
+		expect(readChatAutoScrollEnabled()).toBe(true);
+		readLocalMock.mockReturnValue('true');
+		expect(readChatAutoScrollEnabled()).toBe(true);
+		expect(readLocalMock).toHaveBeenCalledWith(CHAT_AUTO_SCROLL_LS_KEY);
+	});
+
+	it('缓存缺失或异常时回落默认开启', () => {
+		readLocalMock.mockReturnValue(undefined);
+		expect(readChatAutoScrollEnabled()).toBe(true);
+		readLocalMock.mockReturnValue('nonsense');
+		expect(readChatAutoScrollEnabled()).toBe(true);
+	});
+
+	it('写入缓存使用字符串布尔值', () => {
+		writeChatAutoScrollEnabled(false);
+		expect(writeLocalMock).toHaveBeenCalledWith(CHAT_AUTO_SCROLL_LS_KEY, 'false');
+		writeChatAutoScrollEnabled(true);
+		expect(writeLocalMock).toHaveBeenCalledWith(CHAT_AUTO_SCROLL_LS_KEY, 'true');
+	});
+
+	it('写入后派发同窗口变更事件，供嵌入式面板同步', () => {
+		const listener = jest.fn();
+		window.addEventListener(CHAT_AUTO_SCROLL_CHANGED_EVENT, listener);
+		writeChatAutoScrollEnabled(false);
+		expect(listener).toHaveBeenCalledTimes(1);
+		window.removeEventListener(CHAT_AUTO_SCROLL_CHANGED_EVENT, listener);
 	});
 });

@@ -73,7 +73,7 @@ export const IDE_DEBUG_MODE_PROMPT =
   '当前处于调试模式。\n' +
   '聚焦根因分析、最小化复现与最小修复；指出常见坑点与验证方式。';
 
-/** 模式采样温度映射（plan 0.3 / team 0.4 / debug 0.25 / ask 0.65 / agent 0.75） */
+/** 模式采样温度映射（plan 0.3 / team 0.4 / debug 0.25 / ask 0.65 / agent 0.3） */
 export function temperatureForIdeComposerMode(mode: IdeComposerMode): number {
   switch (mode) {
     case 'plan':
@@ -86,7 +86,8 @@ export function temperatureForIdeComposerMode(mode: IdeComposerMode): number {
       return 0.65;
     case 'agent':
     default:
-      return 0.75;
+      // info agent 为主编码模式，采用低温度换取工具调用与流程遵循的稳定性
+      return 0.3;
   }
 }
 

@@ -7,6 +7,10 @@ export const GlobalCss = createGlobalStyle`
     z-index: 99999 !important;
   }
 
+/*
+ * info 字体/抗锯齿作用于全部根级容器；尺寸/溢出/圆角只作用于窗口根 #root：
+ * antd 弹层（下拉/浮层/Modal）同样挂载在 body 下，若用 body > div 通配会被撑成整屏导致弹层不可用
+ */
 html,
 body,
 body > div,
@@ -31,10 +35,14 @@ body > div,
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
+}
+
+html,
+body,
+#root {
   height: 100vh;
   width: 100vw;
   border-radius: 15px;
-
 }
   div::-webkit-scrollbar {
     width: 5px;

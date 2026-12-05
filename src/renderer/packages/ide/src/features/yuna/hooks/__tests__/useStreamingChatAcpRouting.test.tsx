@@ -136,7 +136,7 @@ describe('useStreamingChatControls ACP 发送分流（T20）', () => {
     expect(ctx.setAwaitingReply).toHaveBeenCalledWith(true);
   });
 
-  it('非文本 parts（图片）显式拒绝', async () => {
+  it('图片 parts 转为 image block 发送', async () => {
     postMock.mockResolvedValue({ data: { queued: false } });
     const ctx = buildRuntime({ bindings: { 'thread-1': { cliId: 'claude-code' } } });
     const { result } = renderHook(() => useStreamingChatControls(ctx.runtime));
@@ -144,6 +144,30 @@ describe('useStreamingChatControls ACP 发送分流（T20）', () => {
     await act(async () => {
       await result.current.sendMessage('带图消息', {
         segments: [{ id: 's1', kind: 'file', path: 'a.png' } as never],
+      });
+    });
+
+    expect(postMock).toHaveBeenCalledWith(
+      '/ai/code-cli/acp/prompt',
+      expect.objectContaining({
+        threadId: 'thread-1',
+        blocks: expect.arrayContaining([
+          { type: 'text', text: '带图消息' },
+          { type: 'image', path: 'a.png', mimeType: 'image/png' },
+        ]),
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('非图片文件 parts 仍显式拒绝', async () => {
+    postMock.mockResolvedValue({ data: { queued: false } });
+    const ctx = buildRuntime({ bindings: { 'thread-1': { cliId: 'claude-code' } } });
+    const { result } = renderHook(() => useStreamingChatControls(ctx.runtime));
+
+    await act(async () => {
+      await result.current.sendMessage('带文件消息', {
+        segments: [{ id: 's1', kind: 'file', path: 'a.txt' } as never],
       });
     });
 

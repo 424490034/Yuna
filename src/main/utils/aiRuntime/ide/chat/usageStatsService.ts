@@ -21,7 +21,12 @@ import { PersistCadence } from './persistCadenceCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import { createUsageLedger } from './usageLedgerCore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
-import { classifyUsageEventKind } from '../stats/usageEventClassCore';
+import {
+  classifyUsageEventKind,
+  normalizeAgentTypeValue,
+  resolveAgentType,
+  type AgentType,
+} from '../stats/usageEventClassCore';
 import { purgeSessionStats } from '../stats/sessionStatsPurgeCore';
 import type { UsageEventFacts } from '../stats/usageRollupCore';
 import { buildUsageErrorFields } from './usageErrorCore';
@@ -44,6 +49,7 @@ import {
   usageJournalFileOf,
 } from '../stats/usageJournalService';
 import type { UsageJournalRecord } from '../stats/usageJournalCore';
+import type { ToolApprovalRecord } from '../stats/toolApprovalMergeCore';
 import {
   aggregateSideChannels,
   type UsageJournalAggregate,
@@ -66,7 +72,8 @@ export type IdeUsagePurpose =
   | 'team'
   | 'title'
   | 'step'
-  | 'background';
+  | 'background'
+  | 'local-gateway';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {
@@ -107,6 +114,14 @@ export interface IdeUsageEvent {
   errorStatus?: number;
   /** 失败时的 provider 错误码（有则记录） */
   errorCode?: string;
+  /** 本地模型网关 id（本地网关调用事件） */
+  gatewayId?: string;
+  /** 本地模型网关展示名（本地网关调用事件） */
+  gatewayName?: string;
+  /** AI credits 纳额度（缺失=未知，显式 0 有效；NULL≠0） */
+  aiuNano?: number;
+  /** 代理来源维度（main/subagent/advisor；旧事件缺省，按用途映射） */
+  agentType?: AgentType;
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
@@ -190,6 +205,8 @@ function toRollupEvent(event: IdeUsageEvent): UsageEventFacts {
     cacheWrite: event.cacheWrite,
     // info 带错误信息的事件计入 rollup 失败数（成功事件无该字段，口径与既有保持一致）
     failed: Boolean(event.errorMessage),
+    aiuNano: event.aiuNano,
+    agentType: resolveAgentType(event),
   };
 }
 
@@ -208,9 +225,23 @@ function toUsageJournalRecord(event: IdeUsageEvent): UsageJournalRecord {
   if (event.output !== undefined) record.output = event.output;
   if (event.cacheRead !== undefined) record.cacheRead = event.cacheRead;
   if (event.cacheWrite !== undefined) record.cacheWrite = event.cacheWrite;
+  // info aiuNano 显式 0 为有效值，缺失/非法不产生键（NULL≠0）
+  if (event.aiuNano !== undefined && Number.isFinite(event.aiuNano) && event.aiuNano >= 0) {
+    record.aiuNano = event.aiuNano;
+  }
   if (event.errorMessage) {
     record.failed = true;
     record.errorMessage = event.errorMessage;
+  }
+  // info 代理来源按现有事件来源映射，主代理缺省不写以保持旧记录字节形状
+  const agentType = resolveAgentType(event);
+  if (agentType !== 'main') {
+    record.agentType = agentType;
+  }
+  // info 旧事件携带非规范原始文本时保留用于诊断
+  if (event.agentType !== undefined) {
+    const rawAgentType = normalizeAgentTypeValue(event.agentType).raw;
+    if (rawAgentType) record.agentTypeRaw = rawAgentType;
   }
   return record;
 }
@@ -631,6 +662,35 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
   }
   // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
   notifyUsageStatsChanged();
+}
+
+/**
+ * 记录一条工具审批审计片段（写入持久账本 toolApprovals，按主键跨批次合并）。
+ *
+ * 仅文件存储模式落账本；审批记录不参与用量合计（entryKind=approval），
+ * 读取侧由账本聚合合并为审批视图，不污染 token/成本口径。
+ *
+ * @param input 片段时刻与审批记录
+ */
+export function recordToolApprovalUsageFragment(input: {
+  /** 审批事件时刻（epoch ms） */
+  at: number;
+  /** 审批增量片段 */
+  record: ToolApprovalRecord;
+}): void {
+  const target = resolveStorageTarget();
+  if (target.mode !== 'file') {
+    return;
+  }
+  if (!Number.isFinite(input.at)) {
+    return;
+  }
+  appendUsageJournalRecord(usageJournalFileOf(target.file), {
+    at: input.at,
+    modelId: 'tool-approval',
+    entryKind: 'approval',
+    toolApprovals: [input.record],
+  });
 }
 
 /**

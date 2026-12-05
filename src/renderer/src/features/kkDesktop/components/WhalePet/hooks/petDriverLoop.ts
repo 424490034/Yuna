@@ -35,9 +35,9 @@ export type DriverLoopRefs = {
 /** 循环依赖配置 */
 export type DriverLoopOptions = {
   /** 注册实例列表（多实例；null=禁用驱动器；兼容旧单实例字段 instance） */
-  instances?: readonly { id: string; size: number }[] | null;
+  instances?: readonly { id: string; size: number; fixed?: boolean }[] | null;
   /** 注册实例（单实例兼容入口；instances 未给时生效） */
-  instance?: { id: string; size: number } | null;
+  instance?: { id: string; size: number; fixed?: boolean } | null;
   /** 初始中心坐标（窗口内；多实例铺开基点） */
   initialCenter: { x: number; y: number };
   /** 铺放推送是否已就绪 */
@@ -58,7 +58,7 @@ export type SnapshotPublisher = (snapshots: PetDriverSnapshot[]) => void;
 /** 解析注册实例列表（instances 优先，兼容旧单实例字段 instance 包装为单元素数组） */
 const resolveWantedInstances = (
   opt: DriverLoopOptions,
-): readonly { id: string; size: number }[] | null => {
+): readonly { id: string; size: number; fixed?: boolean }[] | null => {
   if (opt.instances !== undefined) {
     return opt.instances;
   }
@@ -122,6 +122,7 @@ export function createDriverTickFrame(
       dragTarget: inst.dragTarget,
       apiTarget: inst.apiTarget,
       paused: asleep || inst.peekSide !== null || opt.suspend,
+      fixed: inst.fixed,
     }));
     const tickOptions: PetDriverTickOptions = {
       bounds: { minX: 0, minY: 0, maxX: width, maxY: height },

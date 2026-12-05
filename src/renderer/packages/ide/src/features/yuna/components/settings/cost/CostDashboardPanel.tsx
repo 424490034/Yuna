@@ -16,6 +16,7 @@ import {
 import type { UsagePeriod } from '../../../../../../../../../shared/ide/usagePeriod';
 import { CostTrendChart } from './CostTrendChart';
 import { CostBreakdownTables } from './CostBreakdownTables';
+import { LocalGatewayUsageSection } from './LocalGatewayUsageSection';
 import {
 	buildCostCsv,
 	formatCostMoney,
@@ -193,6 +194,11 @@ export function CostDashboardPanel({
 						/>
 					</section>
 					<CostBreakdownTables
+						data={data}
+						modelLabel={modelLabel}
+						providerLabel={providerLabel}
+					/>
+					<LocalGatewayUsageSection
 						data={data}
 						modelLabel={modelLabel}
 						providerLabel={providerLabel}

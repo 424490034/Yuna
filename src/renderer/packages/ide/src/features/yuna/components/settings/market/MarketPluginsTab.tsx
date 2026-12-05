@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PluginInstallScope, PluginPanelState } from '../../../types/pluginMarketplaceTypes';
 import { useI18n } from '../../../i18n';
+import { pluginSourceKindI18nKey } from '../../../utils/pluginSourceKind';
 import { VoidSelect } from '../../common/VoidSelect';
 import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './MarketGridCard';
@@ -371,6 +372,9 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		});
 	}, [entries, filter, query, isInstalled]);
 
+	// info 目录大小写冲突（Windows 大小写不敏感文件系统）
+	const caseConflicts = useMemo(() => state?.caseConflicts ?? [], [state]);
+
 	// info 空态文案：已安装筛选使用专属文案，其余维持市场空态
 	const emptyText = useMemo(
 		() =>
@@ -459,6 +463,22 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				/>
 			</label>
 			{banner ? <div className="ref-market-error-banner">{banner.text}</div> : null}
+			{caseConflicts.length > 0 ? (
+				<div className="ref-market-case-conflict" role="alert">
+					<strong className="ref-market-case-conflict-title">{t('settings.plugins.caseConflict.title')}</strong>
+					<ul className="ref-market-case-conflict-list">
+						{caseConflicts.map((conflict) => (
+							<li key={`${conflict.scope}:${conflict.root}:${conflict.key}`}>
+								<span>{t('settings.plugins.caseConflict.entry', { names: conflict.names.join(' / ') })}</span>
+								<span className="ref-market-case-conflict-path">{conflict.root}</span>
+							</li>
+						))}
+					</ul>
+					<p className="ref-market-case-conflict-suggestion">
+						{t('settings.plugins.caseConflict.suggestion')}
+					</p>
+				</div>
+			) : null}
 			<PluginInstallProgressCard
 				job={installJob.job}
 				starting={installJob.starting}
@@ -491,6 +511,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 										badges={[
 											t('market.plugins.marketplaceBadge'),
 											entry.marketplace.name,
+											t(pluginSourceKindI18nKey(entry.plugin.sourceKind)),
 											...(entry.plugin.version ? [`v${entry.plugin.version}`] : []),
 											...entry.plugin.tags.slice(0, 2),
 										]}

@@ -7,6 +7,8 @@ import type {
 	CleanseReportView,
 	CleanseSkippedCheckerView,
 } from '../types/cleanseTypes';
+import type { ToolRenderDetails } from '../../../../../../../shared/ide/toolRenderDetails';
+import type { ChatErrorKind } from './threadTypes';
 
 /** 与 main-src/llm/types.ts TurnTokenUsage 保持一致（渲染端独立定义，避免跨进程 import） */
 export type TurnTokenUsage = {
@@ -136,6 +138,9 @@ export type IdeDapStateKind =
 	/** 主进程当前不产出该种类，保留以兼容既有消费方 */
 	| 'output';
 
+/** 自动重试原因码（与主进程 describeAutoRetryReason 输出一致；渲染层据此映射本地化文案） */
+export type AutoRetryReason = 'rate-limit' | 'network' | 'server' | 'timeout' | 'transient';
+
 type ChatStreamPayloadCore =
 	| ({ threadId: string; type: 'delta'; text: string; teamRoleScope?: TeamRoleScope } & ChatStreamNest)
 	| {
@@ -162,6 +167,12 @@ type ChatStreamPayloadCore =
 			retryable?: boolean;
 			/** 上游原始错误详情（与日志同源，界面展开显示） */
 			detail?: string;
+			/** 规范错误类别（主进程透传时优先采用） */
+			kind?: ChatErrorKind;
+			/** 配额重置时间（epoch 毫秒；存在时展示重置提示） */
+			resetsAtMs?: number;
+			/** 建议的重试等待（毫秒；存在时展示等待提示） */
+			retryAfterMs?: number;
 			teamRoleScope?: TeamRoleScope;
 	  }
 	| {
@@ -207,6 +218,14 @@ type ChatStreamPayloadCore =
 			mediaPath?: string;
 			/** 媒体应展示的目标列表（工具结果显式提供时透传展示） */
 			displayTargets?: string[];
+			teamRoleScope?: TeamRoleScope;
+	  } & ChatStreamNest)
+	| ({
+			threadId: string;
+			type: 'tool_render_details';
+			toolCallId: string;
+			name?: string;
+			details: ToolRenderDetails;
 			teamRoleScope?: TeamRoleScope;
 	  } & ChatStreamNest)
 	| ({
@@ -361,6 +380,22 @@ type ChatStreamPayloadCore =
 			modelId: string;
 			/** 兜底模型展示名（气泡角标文案数据源） */
 			modelName: string;
+	  }
+	| {
+			threadId: string;
+			type: 'auto_retry';
+			/** 重试进行态：retrying=退避等待中；cleared=退避结束/开跑（渲染层清除） */
+			status: 'retrying' | 'cleared';
+			/** 当前第几次重试（1 起；status=retrying 时携带） */
+			attempt?: number;
+			/** 自动重试上限（status=retrying 时携带） */
+			maxAttempts?: number;
+			/** 重试原因码（status=retrying 时携带） */
+			reason?: AutoRetryReason;
+			/** 退避时长（毫秒；status=retrying 时携带） */
+			delayMs?: number;
+			/** 预计恢复时间（epoch 毫秒；倒计时数据源，缺失时只显示次数/原因） */
+			deadlineEpochMs?: number;
 	  }
 	| {
 			threadId: string;

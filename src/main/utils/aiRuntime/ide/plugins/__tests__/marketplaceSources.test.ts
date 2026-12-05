@@ -97,6 +97,21 @@ describe('parseMarketplaceInput 五种源解析', () => {
     await expect(parseMarketplaceInput('git+https://example.com/repo.git?path=../escape.json')).rejects.toThrow(/escapes/);
   });
 
+  test('非 .json 的 http(s) 仓库地址（GitLab 等）→ git 源', async () => {
+    const src = await parseMarketplaceInput('https://gitlab.com/group/repo');
+    expect(src).toMatchObject({ kind: 'git', url: 'https://gitlab.com/group/repo' });
+  });
+
+  test('非 .json 的 http(s) 仓库地址支持 #ref', async () => {
+    const src = await parseMarketplaceInput('https://gitlab.com/group/repo#main');
+    expect(src).toMatchObject({ kind: 'git', url: 'https://gitlab.com/group/repo', ref: 'main' });
+  });
+
+  test('.json 直链大小写不敏感识别为 url 源', async () => {
+    const src = await parseMarketplaceInput('https://example.com/marketplace.JSON');
+    expect(src).toMatchObject({ kind: 'url', url: 'https://example.com/marketplace.JSON' });
+  });
+
   test('本地目录 → directory 源（绝对路径解析）', async () => {
     const src = await parseMarketplaceInput(path.join(tmpDir, 'local-market'));
     expect(src).toMatchObject({ kind: 'directory', path: path.join(tmpDir, 'local-market') });

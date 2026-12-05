@@ -9,9 +9,9 @@ const mockSaveConfigs = jest.fn();
 // info lite 快照拉取句柄 mock
 const mockFetchConfigsLite = jest.fn();
 
-// info mock 数据层 apis 模块（hook 仅消费这三个封装）
+// info mock 数据层 apis 模块（hook 仅消费这三个封装；全量改为手动 hook）
 jest.mock('../../../apis/codeCli', () => ({
-  useGetCodeCliConfigs: () => [{ data: undefined, loading: false }, mockFetchConfigs],
+  useGetCodeCliConfigsFull: () => [{ data: undefined, loading: false }, mockFetchConfigs],
   useSaveCodeCliConfigs: () => [{ data: undefined, loading: false }, mockSaveConfigs],
   useGetCodeCliConfigsLite: () => [{ data: undefined, loading: false }, mockFetchConfigsLite],
 }));
@@ -146,6 +146,27 @@ describe('useCodeCliSettings', () => {
       current: null,
       installStatus: 'not-installed',
     });
+  });
+
+  it('挂载约 1s 后才触发一次全量刷新（首屏不阻塞）', async () => {
+    jest.useFakeTimers();
+    const { unmount } = renderHook(() => useCodeCliSettings());
+    try {
+      mockFetchConfigs.mockResolvedValue({ data: { data: {} } });
+      // info 刚挂载时不做全量探测，先由 lite 出数据
+      expect(mockFetchConfigs).not.toHaveBeenCalled();
+      // info 推进延迟窗口，触发一次全量刷新
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockFetchConfigs).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      jest.useRealTimers();
+    }
   });
 });
 

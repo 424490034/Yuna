@@ -67,6 +67,8 @@ export interface Aria2SystemNotificationBridgeDeps {
 export interface Aria2SystemNotificationBridge {
   /** 投递一条已落库通知 */
   handle: (record: Aria2NotificationRecord) => void;
+  /** 投递一批已落库通知，系统弹窗合并展示 */
+  handleBatch: (records: Aria2NotificationRecord[]) => void;
   /** 释放桥接器 */
   dispose: () => void;
 }
@@ -109,7 +111,7 @@ export const createAria2SystemNotificationBridge = (
     }
   };
 
-  /** 处理系统通知点击 */
+  /** 处理单条系统通知点击 */
   const handleClick = async (
     record: Aria2NotificationRecord,
   ): Promise<void> => {
@@ -152,14 +154,66 @@ export const createAria2SystemNotificationBridge = (
     }
   };
 
-  /** 投递通知 */
-  const handle = (record: Aria2NotificationRecord): void => {
-    if (disposed) {
+  /** 处理批量系统通知点击 */
+  const handleBatchClick = (
+    records: Aria2NotificationRecord[],
+  ): void => {
+    if (records.length === 1) {
+      void handleClick(records[0]);
       return;
     }
-    if (!isSystemNotificationEnabled(record.category, deps.getPreferences())) {
-      // 插件与任务添加本身不参与系统通知，不记为“开关关闭”
+    deps.showMainWindow();
+    deps.navigateToDownloads();
+  };
+
+  /** 构建批量系统通知标题与正文 */
+  const buildBatchPayload = (
+    records: Aria2NotificationRecord[],
+  ): { title: string; body: string } => {
+    if (records.length === 1) {
+      return {
+        title: records[0].title,
+        body: records[0].body || '下载任务状态已更新',
+      };
+    }
+    const categories = new Set(records.map((record) => record.category));
+    let title = `${records.length} 个下载任务状态更新`;
+    if (categories.size === 1) {
+      const category = records[0].category;
+      if (category === 'task-add') {
+        title = `接收 ${records.length} 个下载任务`;
+      } else if (category === 'task-start') {
+        title = `开始下载 ${records.length} 个任务`;
+      } else if (category === 'task-complete') {
+        title = `${records.length} 个下载任务完成`;
+      } else if (category === 'task-error') {
+        title = `${records.length} 个下载任务失败`;
+      }
+    }
+    const lines = records.slice(0, 3).map((record) =>
+      record.body ? `${record.title}：${record.body}` : record.title,
+    );
+    if (records.length > 3) {
+      lines.push(`还有 ${records.length - 3} 条通知`);
+    }
+    return { title, body: lines.join('\n') };
+  };
+
+  /** 投递一批通知，系统弹窗合并展示 */
+  const handleBatch = (records: Aria2NotificationRecord[]): void => {
+    if (disposed || records.length === 0) {
+      return;
+    }
+    const preferences = deps.getPreferences();
+    const enabledRecords: Aria2NotificationRecord[] = [];
+    for (const record of records) {
+      if (isSystemNotificationEnabled(record.category, preferences)) {
+        enabledRecords.push(record);
+        continue;
+      }
       if (
+        record.category === 'task-add' ||
+        record.category === 'task-start' ||
         record.category === 'task-complete' ||
         record.category === 'task-error' ||
         record.category === 'engine' ||
@@ -171,6 +225,8 @@ export const createAria2SystemNotificationBridge = (
           reason: '系统通知开关已关闭',
         });
       }
+    }
+    if (enabledRecords.length === 0) {
       return;
     }
     const quietHours = normalizeQuietHours(deps.getQuietHours?.());
@@ -184,18 +240,21 @@ export const createAria2SystemNotificationBridge = (
       });
       return;
     }
-    // 双重幂等：即使调用方重复投递同一记录也只弹一次
-    const key = record.sourceKey ?? `id:${record.id}`;
-    if (delivered.has(key)) {
+    const uniqueRecords = enabledRecords.filter((record) => {
+      const key = record.sourceKey ?? `id:${record.id}`;
+      return !delivered.has(key);
+    });
+    if (uniqueRecords.length === 0) {
       return;
     }
+    const payload = buildBatchPayload(uniqueRecords);
     let notifyResult: boolean | void;
     try {
       notifyResult = deps.notify({
-        title: record.title,
-        body: record.body || '下载任务状态已更新',
+        title: payload.title,
+        body: payload.body,
         onClick: () => {
-          void handleClick(record);
+          handleBatchClick(uniqueRecords);
         },
       });
     } catch (error) {
@@ -218,19 +277,31 @@ export const createAria2SystemNotificationBridge = (
       });
       return;
     }
-    if (delivered.size >= MAX_DELIVERED_KEYS) {
+    if (delivered.size + uniqueRecords.length >= MAX_DELIVERED_KEYS) {
       delivered.clear();
     }
-    delivered.add(key);
+    for (const record of uniqueRecords) {
+      delivered.add(record.sourceKey ?? `id:${record.id}`);
+    }
     recordDelivery({
       outcome: 'delivered',
-      reasonCode: 'delivered',
+      // 批量投递时在原因码附加批内条数，便于排查聚合窗口内的投递情况
+      reasonCode:
+        uniqueRecords.length > 1
+          ? `batch:${uniqueRecords.length}`
+          : 'delivered',
       reason: '系统通知已展示',
     });
   };
 
+  /** 投递单条通知 */
+  const handle = (record: Aria2NotificationRecord): void => {
+    handleBatch([record]);
+  };
+
   return {
     handle,
+    handleBatch,
     dispose: () => {
       disposed = true;
       delivered.clear();

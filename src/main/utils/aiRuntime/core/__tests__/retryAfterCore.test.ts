@@ -48,6 +48,26 @@ describe('getRetryAfterMsFromHeaders', () => {
     expect(delay).toBeLessThanOrEqual(30_000);
   });
 
+  it('retry-after 支持 asctime（无时区按 GMT）', () => {
+    const target = new Date(Date.now() + 30_000);
+    const asctime = toAsctime(target);
+    const delay = getRetryAfterMsFromHeaders(new Headers({ 'retry-after': asctime }));
+    expect(delay).toBeGreaterThan(20_000);
+    expect(delay).toBeLessThanOrEqual(30_000);
+  });
+
+  it('retry-after 支持 RFC 850 两位数年份', () => {
+    const target = new Date(Date.now() + 30_000);
+    const rfc850 = toRfc850(target);
+    const delay = getRetryAfterMsFromHeaders(new Headers({ 'retry-after': rfc850 }));
+    expect(delay).toBeGreaterThan(20_000);
+    expect(delay).toBeLessThanOrEqual(30_000);
+  });
+
+  it('已经过去的 HTTP-date 钳制为 undefined', () => {
+    expect(getRetryAfterMsFromHeaders(new Headers({ 'retry-after': 'Sun Nov  6 08:49:37 1994' }))).toBeUndefined();
+  });
+
   it('普通对象头大小写不敏感', () => {
     expect(getRetryAfterMsFromHeaders({ 'Retry-After-Ms': '1500' })).toBe(1500);
   });
@@ -57,6 +77,25 @@ describe('getRetryAfterMsFromHeaders', () => {
     expect(getRetryAfterMsFromHeaders(undefined)).toBeUndefined();
   });
 });
+
+/** 构造 asctime 格式（周几 月 日 时:分:秒 年，无时区） */
+function toAsctime(date: Date): string {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const day = String(date.getUTCDate()).padStart(2, ' ');
+  const time = date.toISOString().slice(11, 19);
+  return `${days[date.getUTCDay()]} ${months[date.getUTCMonth()]} ${day} ${time} ${date.getUTCFullYear()}`;
+}
+
+/** 构造 RFC 850 格式（星期全名, DD-Mon-YY HH:MM:SS GMT） */
+function toRfc850(date: Date): string {
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  const year = String(date.getUTCFullYear()).slice(-2);
+  const time = date.toISOString().slice(11, 19);
+  return `${days[date.getUTCDay()]}, ${day}-${months[date.getUTCMonth()]}-${year} ${time} GMT`;
+}
 
 describe('resolveNaiveResetTimezoneOffset', () => {
   it('Z.AI/Zhipu 系返回北京 UTC+8', () => {
@@ -93,6 +132,29 @@ describe('extractResetStampMs', () => {
     const ms = extractResetStampMs(body, { naiveResetTimezoneOffset: '+08:00' });
     expect(ms).toBeDefined();
     expect(Math.abs((ms as number) - expected)).toBeLessThan(2000);
+  });
+
+  it('标签化 body 值支持秒数与 ISO-8601', () => {
+    expect(extractResetStampMs('{"retry-after":"5"}')).toBeGreaterThan(4000);
+    const future = new Date(Date.now() + 30_000).toISOString();
+    const ms = extractResetStampMs(`{"retry-after":"${future}"}`);
+    expect(ms).toBeDefined();
+    expect(ms as number).toBeGreaterThan(20_000);
+  });
+
+  it('rests until 与独立 ISO 时间戳可解析', () => {
+    const future = new Date(Date.now() + 30_000).toISOString();
+    const rests = extractResetStampMs(`quota rests until ${future}`);
+    expect(rests).toBeDefined();
+    expect(rests as number).toBeGreaterThan(20_000);
+    const iso = extractResetStampMs(`limit info: ${future}`);
+    expect(iso).toBeDefined();
+    expect(iso as number).toBeGreaterThan(20_000);
+  });
+
+  it('负值/过期 body 值钳制为 undefined', () => {
+    expect(extractResetStampMs('{"retry-after":"-3"}')).toBeUndefined();
+    expect(extractResetStampMs('{"retry-after":"1994-11-06T08:49:37Z"}')).toBeUndefined();
   });
 
   it('无戳返回 undefined', () => {

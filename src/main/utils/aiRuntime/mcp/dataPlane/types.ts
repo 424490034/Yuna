@@ -17,6 +17,86 @@ export interface McpSessionContext {
   cwd?: string;
 }
 
+// info elicitation 表单字段可选值
+export interface McpElicitOption {
+  value: string;
+  label?: string;
+}
+
+// info elicitation 表单字段 schema（由 server 的 JSON Schema 子集拍平）
+export interface McpElicitFieldSchema {
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'array';
+  title?: string;
+  description?: string;
+  required?: boolean;
+  enum?: string[];
+  oneOf?: Array<{ const: string; title?: string }>;
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  format?: 'email' | 'uri' | 'date' | 'date-time';
+  minItems?: number;
+  maxItems?: number;
+  items?: { enum?: string[]; anyOf?: Array<{ const: string; title?: string }> };
+  default?: McpElicitValue;
+}
+
+// info elicitation 表单提交值
+export type McpElicitValue = string | number | boolean | string[];
+
+// info server 发起的 elicitation/create 请求
+export interface McpElicitRequest {
+  mode?: 'form';
+  message: string;
+  requestedSchema: {
+    type: 'object';
+    properties: Record<string, McpElicitFieldSchema>;
+    required?: string[];
+  };
+}
+
+// info elicitation 应答
+export type McpElicitResult =
+  | { action: 'accept'; content: Record<string, McpElicitValue> }
+  | { action: 'decline' | 'cancel' };
+
+// info elicitation handler 入参
+export interface McpElicitInput {
+  serverName: string;
+  serverId: string;
+  // info 会话标识：统一表单队列按会话串行，省略时归入默认会话
+  sessionId?: string;
+  request: McpElicitRequest;
+  signal?: AbortSignal;
+}
+
+// info elicitation 表单处理器（由 UI 层注入）
+export type McpElicitHandler = (input: McpElicitInput) => Promise<McpElicitResult>;
+
+// info 本地 roots
+export interface McpRootEntry {
+  uri: string;
+  name?: string;
+}
+
+// info MRTR 输入解析器：roots 自动回答，elicit 交给 UI
+export interface McpInputResolver {
+  elicit?: McpElicitHandler;
+  roots?: () => McpRootEntry[];
+}
+
+// info 媒体落盘结果
+export interface McpMediaSaveResult {
+  savedPath?: string;
+  bytes: number;
+}
+
+// info 媒体落盘注入点：无目录或写失败时只返回字节数，不失败工具调用
+export interface McpMediaSink {
+  saveMedia(input: { data: string; mimeType?: string; uri?: string }): Promise<McpMediaSaveResult>;
+}
+
 // info 单次操作选项
 export interface McpDataPlaneCallOptions {
   signal?: AbortSignal;
@@ -24,6 +104,10 @@ export interface McpDataPlaneCallOptions {
   toolCallId?: string;
   // info 进度回调（原样收到上游进度参数）
   onProgress?: (progress: Record<string, unknown>) => void;
+  // info MRTR 输入解析器；缺省时 input_required 仍以错误上抛
+  resolveInput?: McpInputResolver;
+  // info 媒体落盘注入点
+  mediaSink?: McpMediaSink;
 }
 
 // info 选择结果

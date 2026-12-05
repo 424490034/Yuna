@@ -64,6 +64,11 @@ export { LAST_TOOL_RESULT_MAX_CHARS } from './structuredAssistantCore';
 import { LAST_TOOL_RESULT_MAX_CHARS, middleTruncateToolResult } from './structuredAssistantCore';
 // info 统一计量门面（按编码族路由到精确/近似/校准层；缺省上下文时回退字符级启发式）
 import { countTextTokens, countTokensSync } from './tokenizer/tokenizerFacade';
+// info provider/model 图片计价规则解析（未知 provider 回退既有固定档）
+import {
+  resolveUnknownImageTokens,
+  type ImageTokenTarget,
+} from '../../core/imageTokensCore';
 
 /** 最新结果截断（保留首尾，含标注总长恒 ≤ maxChars，保证重复压缩幂等与 prompt cache 前缀稳定） */
 function tailTruncateResult(_tool: string, body: string, maxChars: number): string {
@@ -1114,7 +1119,8 @@ export function estimateTextTokens(text: string, context?: TokenEstimateContext)
  * 历史消息 token 估算（CJK 加权混合启发式）：
  * CJK 表意字符按 1 token/字计，其余字符维持 chars/4（纯英文口径与渲染层 contextMeterFormat 一致）；
  * 渲染层 meter 仅做字符级显示粗估，压缩触发判定以本函数为准
- * parts 中 image_ref 按图片 low-detail 下限档逐图固定计入
+ * parts 中 image_ref 按目标 provider 的未知尺寸图片预算逐图计入；
+ * 未知 provider 或未提供上下文时回退既有 256 固定档
  */
 export function estimateHistoryTokens(
   items: Array<{ role: string; content: string; parts?: unknown[] }>,
@@ -1144,7 +1150,12 @@ export function estimateHistoryTokens(
         (p) => p && typeof p === 'object' && (p as { kind?: unknown }).kind === 'image_ref',
       ).length ?? 0);
   }
-  return textTokens + imageCount * IMAGE_LOW_DETAIL_TOKENS;
+  // info 有计量上下文时按目标 provider 的未知尺寸预算计价，未知 provider 回退 256
+  const imageTarget: ImageTokenTarget | undefined = context?.modelId
+    ? { modelId: context.modelId, vendorId: context.vendorId }
+    : undefined;
+  const imageTokensPerRef = resolveUnknownImageTokens(imageTarget) ?? IMAGE_LOW_DETAIL_TOKENS;
+  return textTokens + imageCount * imageTokensPerRef;
 }
 
 /** 压缩节省账目（压缩前后 token 与释放量；压缩卡与逐轮上下文指标共用同一份） */
@@ -2186,6 +2197,8 @@ export function compactHistoryForSend(
     summaryText?: string | null;
     toolResultBudgetTokens?: number;
     force?: boolean;
+    /** provider/model 身份：用于按厂商规则计入历史 image_ref（缺省走固定档） */
+    imageTokenTarget?: ImageTokenTarget;
   },
 ): CompactResult {
   const { tokenLimit, recentKeep, summaryText, force } = options;
@@ -2200,6 +2213,7 @@ export function compactHistoryForSend(
     items: history,
     estimateText: (text) => estimateTextTokens(text),
     imageTokens: IMAGE_LOW_DETAIL_TOKENS,
+    imageTokenTarget: options.imageTokenTarget,
   });
   // info 非消息前缀（system prompt + 工具定义）估算：由预扫前缀累计一次推导，
   // 供全部锚定判定与压缩后残余守卫共用——「system 主导」会话缺失该值时，

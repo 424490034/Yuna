@@ -4,6 +4,9 @@ import { useCallback, useRef } from 'react';
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
   CLI_OWN_LOGIN_PROVIDER_ID,
+  isFileConfiguredCli,
+  readCliGatewaySource,
+  type CliGatewaySource,
 } from '../../../../../../../../../shared/types/codeCli';
 import type { CliProviderConfig } from '../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../types/codeCli';
@@ -85,15 +88,25 @@ export function useCliActions(deps: UseCliActionsDeps) {
       providerId?: string;
       ownLogin?: boolean;
       gateway?: boolean;
+      gatewaySource?: CliGatewaySource;
+      gatewayId?: string;
+      gatewayModelId?: string;
       apiKey?: string;
       baseUrl?: string;
       model?: string;
       config?: Record<string, unknown>;
     }) => {
-      setTogglingProviderId(payload.providerId ?? CLI_OWN_LOGIN_PROVIDER_ID);
+      // info loading 标记落在虚拟条目/真实供应商对应卡片（网关启用时统一标记网关卡）
+      setTogglingProviderId(
+        payload.ownLogin
+          ? CLI_OWN_LOGIN_PROVIDER_ID
+          : payload.gateway
+            ? CLI_API_GATEWAY_PROVIDER_ID
+            : (payload.providerId ?? null),
+      );
       try {
-        // info DSH 配置不走平台写盘（DSH 由托管服务在启动时注入环境变量），启用仅切换选中条目
-        if (!isDeepSeekHarnessTool) {
+        // info DSH 配置由托管服务管理；非文件配置工具（如 Antigravity）仅 env 注入，均不写盘
+        if (!isDeepSeekHarnessTool && isFileConfiguredCli(toolId)) {
           const res = await writeConfigFile({ data: { toolId, ...payload } });
           if (!res.data?.data?.success) {
             throw new Error(res.data?.data?.message ?? t('settings.codeCli.panel.enableFailed'));
@@ -132,7 +145,7 @@ export function useCliActions(deps: UseCliActionsDeps) {
       if (currentProviderId === provider.id) {
         setTogglingProviderId(provider.id);
         try {
-          if (!isDeepSeekHarnessTool) {
+          if (!isDeepSeekHarnessTool && isFileConfiguredCli(toolId)) {
             await clearConfigFile({ data: { toolId } });
           }
           await setCurrentProvider(null);
@@ -155,6 +168,33 @@ export function useCliActions(deps: UseCliActionsDeps) {
       // info 网关条目：已有底层供应商 + 模型直接启用，否则打开网关配置面板
       if (provider.id === CLI_API_GATEWAY_PROVIDER_ID) {
         const gatewayCfg = providerConfigs[provider.id];
+        // info 已配置网关：按网关 id + 裸模型启用（运行时实时解析地址）
+        if (readCliGatewaySource(gatewayCfg?.config) === 'configured') {
+          const gatewayId =
+            typeof gatewayCfg?.config?.gatewayId === 'string'
+              ? gatewayCfg.config.gatewayId
+              : null;
+          const gatewayModelId =
+            typeof gatewayCfg?.config?.gatewayModelId === 'string'
+              ? gatewayCfg.config.gatewayModelId
+              : null;
+          if (gatewayId && gatewayModelId) {
+            const gatewayModelProviderId =
+              typeof gatewayCfg?.config?.gatewayModelProviderId === 'string'
+                ? gatewayCfg.config.gatewayModelProviderId
+                : undefined;
+            await enableProvider({
+              providerId: gatewayModelProviderId,
+              gateway: true,
+              gatewaySource: 'configured',
+              gatewayId,
+              gatewayModelId,
+            });
+          } else {
+            setGatewayConfigOpen(true);
+          }
+          return;
+        }
         const gatewayProviderId =
           typeof gatewayCfg?.config?.gatewayProviderId === 'string'
             ? gatewayCfg.config.gatewayProviderId

@@ -1,5 +1,5 @@
-// info 编码 CLI 面板副作用编排（写状态 + 供应商排序 + 弹窗 open 态 + 四组操作 kit）
-// info 从视图模型拆分保证单文件行数达标；弹窗仅持有 open 态，渲染由 Task 9/10 产出组件、Task 11 接线
+// info 编码 CLI 面板副作用编排（写状态 + 供应商排序 + 弹窗 open 态 + 操作 kit）
+// info 依赖改为显式传入的 store 稳定操作，避免整块 core 对象传递导致的重渲染
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
@@ -18,7 +18,6 @@ import {
   useLaunchCodeCliTool,
   useWriteCodeCliConfigFile,
 } from '../../../apis/codeCli';
-import type { CodeCliCore } from '../useCodeCliCore';
 import type { CodeToolMeta } from '../types';
 import { useSortedSupportedProviders } from '../useSortedSupportedProviders';
 import type { ToolFlags } from './useCliPanelPure';
@@ -31,63 +30,86 @@ import { useLaunchDialogState } from './useLaunchDialogState';
 
 // info 面板副作用编排依赖
 export interface UseToolPanelRuntimeDeps {
-  // info 目标工具 id（视图模型绑定）
+  // info 目标工具 id
   toolId: string;
-  // info 工具分类标记集合
+  // info 工具分类标记
   flags: ToolFlags;
-  // info 核心层单例（配置写入/供应商快照/安装操作/控制器）
-  core: CodeCliCore;
-  // info 当前工具状态（legacy 空串 modelId 已归一化）
+  // info 当前工具状态
   toolState: CodeCliToolState;
-  // info 当前工具元信息（启动/安装操作展示）
+  // info 当前工具元信息
   activeMeta: CodeToolMeta;
-  // info 弹窗挂载容器获取函数（卸载确认弹窗 getContainer 预留）
+  // info 弹窗挂载容器获取函数
   getContainer?: () => HTMLElement | null;
+  // info 供应商账户
+  accounts: ProviderAccount[];
+  // info 按工具协议过滤供应商
+  filterProviders: (toolId: string, candidate: ProviderAccount[]) => ProviderAccount[];
+  // info 写单工具配置
+  writeConfig: (
+    toolId: string,
+    patch: (prev: CodeCliToolState) => CodeCliToolState,
+  ) => Promise<void>;
+  // info 拉全量配置
+  refreshConfigs: () => Promise<void>;
+  // info 安装工具
+  install: (toolId: string) => Promise<void>;
+  // info 升级工具
+  upgrade: (toolId: string, targetVersion?: string) => Promise<void>;
+  // info 卸载工具
+  remove: (toolId: string) => Promise<boolean>;
+  // info 停止 DSH
+  deepSeekHarnessStop: () => Promise<boolean>;
+  // info 停止 Hermes
+  hermesDashboardStop: () => Promise<boolean>;
 }
 
-// info 面板副作用编排 hook（每个展开面板各持一份）
+// info 面板副作用编排 hook
 export function useToolPanelRuntime({
   toolId,
   flags,
-  core,
   toolState,
   activeMeta,
   getContainer,
+  accounts,
+  filterProviders,
+  writeConfig,
+  refreshConfigs,
+  install,
+  upgrade,
+  remove,
+  deepSeekHarnessStop,
+  hermesDashboardStop,
 }: UseToolPanelRuntimeDeps) {
-  // info 核心层稳定成员解构（useCallback/useMemo 产物，引用稳定，供回调依赖使用）
-  const { accounts, filterProviders, writeConfig, refreshConfigs, install, upgrade, remove } = core;
-  // info 当前启用 provider id
+  // info 当前启用 provider
   const currentProviderId = toolState.current;
-  // info 当前启用 provider 配置
   const currentProviderConfig = useMemo(
     () => (currentProviderId ? toolState.providers[currentProviderId] ?? null : null),
     [toolState, currentProviderId],
   );
-  // info 上下文化 message 句柄（排序回滚提示）
+  // info 上下文化 message 句柄
   const { message } = useAntdStatic();
-  // info i18n 翻译函数（排序回滚提示国际化）
+  // info i18n
   const { t } = useI18n();
-  // info message 以 ref 持有，避免回调依赖随渲染重建
+  // info message 以 ref 持有
   const messageRef = useRef(message);
   messageRef.current = message;
 
-  // info 单工具状态写入动作集（upsert/当前项/终端/排序）
+  // info 单工具状态写入动作集
   const { writeToolState, upsertProviderConfig, setCurrentProvider, setTerminal, reorderProviders } =
     useCliWriteState({ toolId, writeConfig });
-
-  // info 协议过滤（绑定本工具 toolId）
+  // info 协议过滤（绑定本工具）
   const boundFilterProviders = useCallback(
     (providers: ProviderAccount[]) => filterProviders(toolId, providers),
     [filterProviders, toolId],
   );
-  // info 虚拟条目（own-login / 本地网关）置于列表前部
+  // info 虚拟条目
   const prependedProviders = useMemo<ProviderAccount[]>(() => {
     const entries: ProviderAccount[] = [];
     if (flags.showGatewayCard) entries.push(buildGatewayProviderAccount());
     if (flags.showOwnLoginCard) entries.push(OWN_LOGIN_PROVIDER);
     return entries;
   }, [flags.showGatewayCard, flags.showOwnLoginCard]);
-  // info 过滤 + sortIndex 排序供应商（拖拽乐观排序，持久化失败回滚）
+  // info 过滤 + 排序供应商
   const { supportedProviders, onReorder } = useSortedSupportedProviders({
     providers: accounts,
     currentToolState: toolState,
@@ -99,8 +121,7 @@ export function useToolPanelRuntime({
     },
     prependedProviders,
   });
-
-  // info 面板弹窗 open 态与启动模型选项（弹窗渲染由 Task 11 接线）
+  // info 弹窗 open 态与启动模型选项
   const {
     editingProvider,
     setEditingProvider,
@@ -118,11 +139,9 @@ export function useToolPanelRuntime({
   });
   // info 启用/停用操作中的 provider id
   const [togglingProviderId, setTogglingProviderId] = useState<string | null>(null);
-
-  // info 写配置文件/清配置请求句柄（文件写入语义，与 store 写分离）
+  // info 文件写入/清配置句柄
   const [, writeConfigFile] = useWriteCodeCliConfigFile();
   const [, clearConfigFile] = useClearCodeCliConfig();
-
   // info 启用/切换类操作
   const actions = useCliActions({
     toolId,
@@ -172,9 +191,9 @@ export function useToolPanelRuntime({
   const installKit = useCliInstallActions({
     toolId,
     isDeepSeekHarnessTool: flags.isDeepSeekHarnessTool,
-    deepSeekHarnessStop: core.deepSeekHarness.onStop,
+    deepSeekHarnessStop,
     isHermesTool: flags.isHermesTool,
-    hermesDashboardStop: core.hermesDashboard.onStop,
+    hermesDashboardStop,
     activeMeta,
     refreshConfigs,
     install,
@@ -182,12 +201,9 @@ export function useToolPanelRuntime({
     remove,
     getContainer,
   });
-
-  // info 关闭配置编辑面板
+  // info 关闭弹层
   const closeEditing = useCallback(() => setEditingProvider(null), [setEditingProvider]);
-  // info 关闭网关配置面板
   const closeGatewayConfig = useCallback(() => setGatewayConfigOpen(false), [setGatewayConfigOpen]);
-  // info 关闭启动对话框
   const closeLaunch = useCallback(() => setLaunchOpen(false), [setLaunchOpen]);
 
   return {

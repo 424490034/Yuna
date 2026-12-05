@@ -4,14 +4,17 @@
 import {
   TEXT_STREAM_STALL_MAX,
   THINKING_STREAM_STALL_MAX,
+  buildRetryPlan,
   canContinueStreamStall,
   classifyStreamStallKind,
   createStreamStallBudget,
   filterRetryRecoveredEntries,
   markRetryRecovered,
+  pruneTerminalFailure,
   recordStreamStallContinue,
   resetStreamStallBudget,
   type RetryErrorEntry,
+  type RetryTurnEntry,
 } from '../retryRecoveryCore';
 
 describe('markRetryRecovered / filterRetryRecoveredEntries', () => {
@@ -115,5 +118,103 @@ describe('classifyStreamStallKind', () => {
 
   it('仅思考/空白产出判为 thinking', () => {
     expect(classifyStreamStallKind(false, false)).toBe('thinking');
+  });
+});
+
+describe('pruneTerminalFailure / buildRetryPlan 失败尾裁剪', () => {
+  /** 失败尾：assistant 错误落库后跟合成 tool result */
+  const failedEntries: RetryTurnEntry[] = [
+    { role: 'user', content: '请修改文件' },
+    { role: 'assistant', stopReason: 'error', toolCalls: [{ toolCallId: 'call_1' }] },
+    { role: 'tool', toolCallId: 'call_1', status: 'error' },
+  ];
+
+  it('失败 assistant 尾连同合成 tool result 整体删除', () => {
+    const result = pruneTerminalFailure(failedEntries);
+    expect(result.pruned).toBe(true);
+    expect(result.entries).toEqual([failedEntries[0]]);
+    expect(result.removedToolCallIds).toEqual(['call_1']);
+  });
+
+  it('健康完成尾不删除', () => {
+    const healthy: RetryTurnEntry[] = [
+      { role: 'user', content: '请修改文件' },
+      { role: 'assistant', stopReason: 'stop', toolCalls: [{ toolCallId: 'call_1' }] },
+      { role: 'tool', toolCallId: 'call_1', status: 'completed' },
+    ];
+    const result = pruneTerminalFailure(healthy);
+    expect(result.pruned).toBe(false);
+    expect(result.entries).toEqual(healthy);
+    expect(result.removedToolCallIds).toEqual([]);
+  });
+
+  it('aborted 尾同样按失败裁剪', () => {
+    const aborted: RetryTurnEntry[] = [
+      { role: 'user', content: '问题' },
+      { role: 'assistant', stopReason: 'aborted', toolCalls: [{ toolCallId: 'call_9' }] },
+      { role: 'tool', toolCallId: 'call_9', status: 'error' },
+    ];
+    const result = pruneTerminalFailure(aborted);
+    expect(result.pruned).toBe(true);
+    expect(result.entries).toEqual([aborted[0]]);
+  });
+
+  it('尾部非工具条目不会被误删（async-result 折叠场景）', () => {
+    const withAsync: RetryTurnEntry[] = [
+      { role: 'user', content: '问题' },
+      { role: 'assistant', stopReason: 'aborted', toolCalls: [{ toolCallId: 'call_9' }] },
+      { role: 'tool', toolCallId: 'call_9', status: 'error' },
+      { role: 'custom', content: 'async-result: 后台任务完成' },
+    ];
+    const plan = buildRetryPlan(withAsync, { replayTools: false });
+    expect(plan.replayToolsAllowed).toBe(false);
+    expect(plan.replayToolCallIds).toEqual([]);
+    expect(plan.requestContext.some((entry) => entry.content === 'async-result: 后台任务完成')).toBe(
+      true,
+    );
+  });
+
+  it('replayTools=false 清空重放调用并裁剪失败尾', () => {
+    const plan = buildRetryPlan(failedEntries, { replayTools: false });
+    expect(plan.replayToolsAllowed).toBe(false);
+    expect(plan.replayToolCallIds).toEqual([]);
+    expect(plan.pruned).toBe(true);
+    expect(plan.requestContext).toEqual([failedEntries[0]]);
+  });
+
+  it('replayTools=true 返回被中断调用的 id', () => {
+    const plan = buildRetryPlan(failedEntries, { replayTools: true });
+    expect(plan.replayToolsAllowed).toBe(true);
+    expect(plan.replayToolCallIds).toEqual(['call_1']);
+    expect(plan.pruned).toBe(false);
+  });
+
+  it('多调用失败尾连同全部合成结果整体删除且清空重放集合', () => {
+    const multi: RetryTurnEntry[] = [
+      { role: 'user', content: '并行修改两个文件' },
+      {
+        role: 'assistant',
+        status: 'failed',
+        toolCalls: [{ toolCallId: 'call_a' }, { toolCallId: 'call_b' }],
+      },
+      { role: 'tool', toolCallId: 'call_a', status: 'error' },
+      { role: 'tool', toolCallId: 'call_b', status: 'error' },
+    ];
+    const plan = buildRetryPlan(multi, { replayTools: false });
+    expect(plan.pruned).toBe(true);
+    expect(plan.requestContext).toEqual([multi[0]]);
+    expect(plan.replayToolCallIds).toEqual([]);
+    expect(plan.replayToolsAllowed).toBe(false);
+  });
+
+  it('尾部健康完成轮不受失败尾裁剪影响', () => {
+    const healthy: RetryTurnEntry[] = [
+      { role: 'user', content: '读一下文件' },
+      { role: 'assistant', status: 'completed', toolCalls: [{ toolCallId: 'call_ok' }] },
+      { role: 'tool', toolCallId: 'call_ok', status: 'completed' },
+    ];
+    const plan = buildRetryPlan(healthy, { replayTools: false });
+    expect(plan.pruned).toBe(false);
+    expect(plan.requestContext).toEqual(healthy);
   });
 });

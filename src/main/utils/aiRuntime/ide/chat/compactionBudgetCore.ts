@@ -5,6 +5,10 @@
  * （工具结果裁剪 / superseded 裁剪 / L1 收紧 / deep trim / 丢条）仅对
  * 发生变更的条目重算，区间总量与前缀由累计表 O(1) 复算。
  */
+import {
+  resolveUnknownImageTokens,
+  type ImageTokenTarget,
+} from '../../core/imageTokensCore';
 
 /** 默认保留尾部 token 预算（与主压缩保留口径同值） */
 const DEFAULT_RETAIN_BUDGET_TOKENS = 20_000;
@@ -40,8 +44,10 @@ export interface CreateCompactionBudgetInput<T extends CompactionBudgetItem> {
   items: readonly T[];
   /** 单条文本分词估算（测试可注入） */
   estimateText: (text: string) => number;
-  /** 图片固定 token 档（缺省 256） */
+  /** 图片固定 token 档（缺省 256；提供 imageTokenTarget 且命中 provider 规则时被覆盖） */
   imageTokens?: number;
+  /** provider/model 身份：命中已确认规则时按厂商图片计费口径计入 image_ref */
+  imageTokenTarget?: ImageTokenTarget;
   /** 保留尾部预算（缺省 20000） */
   retainBudgetTokens?: number;
 }
@@ -93,7 +99,11 @@ function countImageParts(parts: readonly unknown[] | undefined): number {
 export function createCompactionTokenBudget<T extends CompactionBudgetItem>(
   input: CreateCompactionBudgetInput<T>,
 ): CompactionTokenBudget<T> {
-  const imageTokens = input.imageTokens ?? DEFAULT_IMAGE_TOKENS;
+  // info 优先按目标 provider 的未知尺寸预算计价；未知 provider 回退固定档
+  const imageTokens =
+    resolveUnknownImageTokens(input.imageTokenTarget) ??
+    input.imageTokens ??
+    DEFAULT_IMAGE_TOKENS;
   const retainBudgetTokens = input.retainBudgetTokens ?? DEFAULT_RETAIN_BUDGET_TOKENS;
   let items: readonly T[] = input.items;
   const tokenByIndex: number[] = items.map((item) =>
@@ -101,7 +111,7 @@ export function createCompactionTokenBudget<T extends CompactionBudgetItem>(
   );
   let prefix: number[] = buildPrefix(tokenByIndex);
 
-  /** 计算单条 token（正文 + 图片固定档） */
+  /** 计算单条 token（正文 + 图片档：provider 规则优先，缺省固定档） */
   const estimateItem = (item: T): number =>
     input.estimateText(item.content) + countImageParts(item.parts) * imageTokens;
 

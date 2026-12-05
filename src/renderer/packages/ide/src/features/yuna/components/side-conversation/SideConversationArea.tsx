@@ -9,13 +9,18 @@ import {
 } from 'react';
 import { useI18n } from '../../i18n';
 import { deleteSideConversation } from '../../apis/sideConversationApi';
-import { shouldSkipDeleteConfirm } from '../../utils/sideConversationStorage';
+import {
+	loadSidePanelWidth,
+	saveSidePanelWidth,
+	shouldSkipDeleteConfirm,
+} from '../../utils/sideConversationStorage';
 import { useSideConversations } from '../../hooks/useSideConversations';
 import type { SideConversationChatDeps } from '../../hooks/sideConversationChat/useSideConversationChat';
 import type { ComposerLineRange } from '../../utils/composerSegments';
 import type { SideConversationTab } from '../../types/threadTypes';
 import { SideConversationCloseConfirm } from './SideConversationCloseConfirm';
 import {
+	SIDE_HOST_MIN_WIDTH,
 	SideConversationHost,
 	type SideConversationVariant,
 } from './SideConversationHost';
@@ -27,6 +32,9 @@ interface SideOpenInput {
 	anchorMessageId?: string;
 	initialContext?: { selectedText?: string; recentProgressDigest?: string };
 }
+
+/** 空的生成态集合（hook 缺省兜底，避免测试桩未提供时读取 undefined） */
+const EMPTY_CONTEXT_PENDING: ReadonlySet<string> = new Set();
 
 export interface SideConversationAreaProps {
 	/** 窗口 shell（invoke / subscribeChat） */
@@ -41,6 +49,17 @@ export interface SideConversationAreaProps {
 	onSummaryInsert: (summary: string) => void;
 	/** 点击消息内文件 chip 打开工作区文件（宿主穿透，选填） */
 	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 助手正文内文件 chip 打开（宿主穿透，选填） */
+	onOpenAgentFile?: (
+		relPath: string,
+		line?: number,
+		end?: number,
+		options?: { diff?: string | null; allowReviewActions?: boolean }
+	) => void;
+	/** 助手正文内命令点击执行（宿主穿透，选填） */
+	onRunCommand?: (cmd: string) => void;
+	/** 分叉/回退成功后切换主会话（宿主穿透，选填） */
+	onOpenThread?: (threadId: string) => void;
 }
 
 /** 宿主对 Area 的命令式控制（外部入口回调经 ref 调用） */
@@ -58,13 +77,23 @@ export interface SideConversationAreaHandle {
  */
 export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideConversationAreaProps>(
 	function SideConversationArea(props, ref) {
-		const { shell, currentThreadId, variant, deps, onSummaryInsert, onFileClick } = props;
+		const {
+			shell,
+			currentThreadId,
+			variant,
+			deps,
+			onSummaryInsert,
+			onFileClick,
+			onOpenAgentFile,
+			onRunCommand,
+			onOpenThread,
+		} = props;
 		const { t } = useI18n();
 
 		/** 面板展开态（与 tab 数量解耦：无 tab 时展示空态） */
 		const [open, setOpen] = useState(false);
-		/** agent 分栏宽度（可拖拽 380–480） */
-		const [width, setWidth] = useState(420);
+		/** agent 分栏宽度（可拖拽、保底最小宽度；读写持久化） */
+		const [width, setWidth] = useState(() => Math.max(SIDE_HOST_MIN_WIDTH, loadSidePanelWidth()));
 		/** 待确认删除的 Tab（null = 弹窗关闭） */
 		const [pendingClose, setPendingClose] = useState<SideConversationTab | null>(null);
 		/** 删除请求进行中（确认按钮 loading） */
@@ -76,9 +105,11 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 		}, []);
 
 		/** Tab 状态 hook（分组/持久化/跟随主会话切换/快捷键监听） */
-		const side = useSideConversations(currentThreadId, { onToggleFocus: handleToggleFocus });
+		const side = useSideConversations(currentThreadId, { onToggleFocus: handleToggleFocus, shell });
 		// info 解构后引用：回调 deps 只挂各自用到的稳定项，避免整对象引用触发重建
 		const { tabs, activeId, canOpenMore, openSide, closeSide, setActive } = side;
+		/** 上下文摘要生成态集合（桩/旧版 hook 缺省时回落空集） */
+		const contextPendingIds = side.contextPendingIds ?? EMPTY_CONTEXT_PENDING;
 
 		/** tabs 镜像 ref：关闭处理器保持稳定引用，读最新列表 */
 		const tabsRef = useRef<SideConversationTab[]>([]);
@@ -125,6 +156,12 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 			[runDelete],
 		);
 
+		/** 拖拽调宽：写入内存并持久化，重开保持上次宽度 */
+		const handleWidthResize = useCallback((nextWidth: number): void => {
+			setWidth(nextWidth);
+			saveSidePanelWidth(nextWidth);
+		}, []);
+
 		/** 新建侧边对话（＋ 按钮 / 空态按钮 / 输入区新建） */
 		const handleCreate = useCallback((): void => {
 			setOpen(true);
@@ -159,7 +196,7 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 					variant={variant}
 					open={open}
 					width={width}
-					onWidthResize={setWidth}
+					onWidthResize={handleWidthResize}
 				>
 					<SideConversationTabs
 						variant={variant}
@@ -170,6 +207,7 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 						onSelect={setActive}
 						onClose={handleTabCloseRequest}
 						onCreate={handleCreate}
+						onClosePanel={() => setOpen(false)}
 					/>
 					{tabs.length === 0 ? (
 						<div className="ref-side-conversation-empty">
@@ -218,11 +256,15 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 								tab={tab}
 								variant={variant}
 								isActive={tab.threadId === activeId}
+								contextPending={contextPendingIds.has(tab.threadId)}
 								deps={deps}
 								onSummaryInsert={onSummaryInsert}
 								onCloseRequest={() => handleTabCloseRequest(tab.threadId)}
 								onCreateSide={handleCreate}
 								onFileClick={onFileClick}
+								onOpenAgentFile={onOpenAgentFile}
+								onRunCommand={onRunCommand}
+								onOpenThread={onOpenThread}
 							/>
 						))
 					)}

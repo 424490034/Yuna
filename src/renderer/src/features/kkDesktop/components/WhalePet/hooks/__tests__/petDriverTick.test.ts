@@ -249,3 +249,30 @@ describe('对外 API 位置目标', () => {
     expect(result[0].body.x).toBeGreaterThanOrEqual(50);
   });
 });
+
+describe('petDriverTick 固定位置', () => {
+  it('固定实例自由状态不重力下坠', () => {
+    const inst = makeInstance({ id: 'fixed', fixed: true, body: makeBody({ x: 200, y: 200 }) });
+    let current = inst;
+    for (let i = 0; i < 120; i += 1) {
+      current = tickPetDriverInstances([current], DT, { bounds: BOUNDS, physics: PHYSICS })[0];
+    }
+    expect(current.body.x).toBe(200);
+    expect(current.body.y).toBe(200);
+    expect(current.body.vx).toBe(0);
+    expect(current.body.vy).toBe(0);
+  });
+
+  it('固定实例拖拽时仍跟手', () => {
+    const inst = makeInstance({
+      id: 'fixed',
+      fixed: true,
+      dragging: true,
+      dragTarget: { x: 300, y: 300 },
+      body: makeBody({ x: 200, y: 200 }),
+    });
+    const result = tickPetDriverInstances([inst], DT, { bounds: BOUNDS, physics: PHYSICS })[0];
+    expect(result.body.x).toBeGreaterThan(200);
+    expect(result.body.y).toBeGreaterThan(200);
+  });
+});

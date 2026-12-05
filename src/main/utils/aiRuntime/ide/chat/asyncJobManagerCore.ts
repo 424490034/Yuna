@@ -165,6 +165,42 @@ export interface IdeAsyncJob {
   streams?: IdeJobPipeStreams;
 }
 
+/**
+ * 被驱逐任务的墓碑：任务行回收后按 id 仍可查到的结果去向。
+ * 仅记录回收瞬间的真实字段，不补造运行态信息。
+ */
+export interface IdeEvictedJob {
+  /** 任务 id */
+  id: string;
+  /** 任务类型 */
+  type: IdeAsyncJobType;
+  /** 任务标签 */
+  label: string;
+  /** 归属线程 */
+  threadId: string;
+  /** 归属 owner（跨 owner 查询的隔离键） */
+  ownerId?: string;
+  /** 回收前的结算状态 */
+  status: IdeAsyncJob['status'];
+  /** 结算时刻（未落行时缺省） */
+  endTime?: number;
+  /** 回收瞬间结果是否已投递或已被前台消费 */
+  delivered: boolean;
+  /** 回收原因：expired=保留窗口到期 / cleared=owner 主动清理 */
+  reason: 'expired' | 'cleared';
+  /** 回收时刻 */
+  evictedAt: number;
+}
+
+/** 墓碑类型的简写别名（对外查询/展示使用） */
+export type EvictedJob = IdeEvictedJob;
+
+/** 任务查询/清理过滤条件（按 owner 隔离，省略则查看全部） */
+export interface IdeAsyncJobFilter {
+  /** 归属 owner */
+  ownerId?: string;
+}
+
 /** 任务工作体：接收任务自己的中止信号，resolve 为最终结果文本 */
 export type IdeAsyncJobRunner = (signal: AbortSignal) => Promise<string>;
 
@@ -209,6 +245,36 @@ export interface IdeAsyncJobReapResult {
   pendingJobIds: string[];
   /** 完成信号（截止后仍继续等待真实结算） */
   completion: Promise<void>;
+}
+
+/** 单个线程的投递队列状态（线程内 FIFO；delivering 表示该线程有在途投递） */
+export interface IdeDeliveryThreadState {
+  /** 归属线程 */
+  threadId: string;
+  /** 该线程待投递条目数（含在途与退避等待） */
+  pending: number;
+  /** 该线程是否有投递在途 */
+  delivering: boolean;
+}
+
+/** 投递状态快照（关闭排空与可观测查询的单一载体） */
+export interface IdeDeliveryState {
+  /** 待投递条目总数（含在途与退避等待） */
+  pending: number;
+  /** 是否仍有待排空的投递 */
+  pendingDeliveries: boolean;
+  /** 按线程分组的队列深度快照 */
+  threads: IdeDeliveryThreadState[];
+}
+
+/** 有界排空结果 */
+export interface IdeDeliveryDrainResult {
+  /** 是否在截止时间内排空全部待投递条目 */
+  drained: boolean;
+  /** 截止时仍未投递的任务 id（沿用各线程 FIFO 顺序） */
+  pendingJobIds: string[];
+  /** 截止时待投递条目总数 */
+  remaining: number;
 }
 
 /** 投递 sink：线程空闲时被调用；抛错表示本轮投递失败（触发退避重试） */
@@ -279,9 +345,15 @@ const MAX_RUNNING_JOBS = 15;
 const RETENTION_MS = 5 * 60 * 1000;
 /** 已投递行默认宽限回收窗口 */
 const CONSUMED_EVICTION_MS = 30_000;
+/** 投递排空默认等待上限（有界，避免关闭时无限阻塞） */
+const DEFAULT_DELIVERY_DRAIN_TIMEOUT_MS = 3_000;
+/** 墓碑保留上限（超出后按回收顺序淘汰最旧记录） */
+const EVICTED_JOB_LIMIT = 256;
 
 export class IdeAsyncJobManagerCore {
   private readonly jobs = new Map<string, IdeAsyncJob>();
+  /** 已驱逐任务墓碑（按回收顺序插入，超出上限淘汰最旧） */
+  private readonly evicted = new Map<string, IdeEvictedJob>();
   /** 按线程分组的待投递队列：线程内 FIFO，线程间并行，避免单个长线程阻塞其他线程 */
   private readonly pendingDeliveries = new Map<string, PendingDelivery[]>();
   private readonly evictionTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -298,6 +370,10 @@ export class IdeAsyncJobManagerCore {
   };
   private counter = 0;
   private disposed = false;
+  /** 关闭收口中标记：拒绝新任务但仍允许已完成结果进入投递并排空 */
+  private closing = false;
+  /** 投递进度等待者：队列推进/清空时唤醒 drain 的有界等待 */
+  private readonly deliveryProgressWaiters = new Set<() => void>();
   /** 各线程投递在途标记（防重入：同一线程队头条目只投递一次，跨线程互不阻塞） */
   private readonly deliveringThreads = new Set<string>();
   /** 已确认（抑制自动投递）的任务 id 集：前台快照/竞速已把结果交给模型 */
@@ -379,7 +455,7 @@ export class IdeAsyncJobManagerCore {
     timeoutMs?: number | null;
     run: IdeAsyncJobRunner;
   }): IdeAsyncJob | null {
-    if (this.disposed) {
+    if (this.disposed || this.closing) {
       return null;
     }
     const runningCount = [...this.jobs.values()].filter(
@@ -408,6 +484,8 @@ export class IdeAsyncJobManagerCore {
       ...(input.modelId ? { modelId: input.modelId } : {}),
       ...(input.streams ? { streams: input.streams } : {}),
     };
+    // info 同 id 新行覆盖旧墓碑，避免已复活任务仍被当作已驱逐
+    this.evicted.delete(job.id);
     this.jobs.set(job.id, job);
     // info 起跑也是一次状态迁移：宿主据此把新任务加入运行中列表
     this.notifyJobTransition(job);
@@ -561,6 +639,8 @@ export class IdeAsyncJobManagerCore {
       if (queue.length === 0) {
         this.pendingDeliveries.delete(threadId);
       }
+      // info 队列推进即唤醒 drain 等待方（成功投递/消费/取消共用此收口）
+      this.notifyDeliveryProgress();
       return true;
     }
     return false;
@@ -589,6 +669,108 @@ export class IdeAsyncJobManagerCore {
     return { total, threads };
   }
 
+  /** 查询当前投递状态快照（总量、是否仍有待排空、按线程分组） */
+  getDeliveryState(): IdeDeliveryState {
+    const stats = this.getDeliveryQueueStats();
+    return {
+      pending: stats.total,
+      pendingDeliveries: stats.total > 0,
+      threads: stats.threads,
+    };
+  }
+
+  /** 是否仍有未排空的投递（含在途与退避等待） */
+  hasPendingDeliveries(): boolean {
+    for (const queue of this.pendingDeliveries.values()) {
+      if (queue.length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 有界排空已完成投递：等待既有投递机制按线程 FIFO 推进，超时返回未完成状态。
+   * 排空路径不主动重试，避免绕过既有退避/retention/consumed 语义。
+   * @param options.timeoutMs 等待上限（缺省 3000ms）
+   * @returns 有界排空结果
+   */
+  async drainDeliveries(options?: {
+    timeoutMs?: number;
+  }): Promise<IdeDeliveryDrainResult> {
+    const requested = options?.timeoutMs;
+    // info 排空必须有界：缺省或非法（Infinity/NaN）一律回落默认上限，避免无限阻塞
+    const timeoutMs =
+      requested === undefined || !Number.isFinite(requested)
+        ? DEFAULT_DELIVERY_DRAIN_TIMEOUT_MS
+        : Math.max(requested, 0);
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const pendingJobIds = this.collectPendingDeliveryJobIds();
+      if (pendingJobIds.length === 0) {
+        return { drained: true, pendingJobIds: [], remaining: 0 };
+      }
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        return {
+          drained: false,
+          pendingJobIds,
+          remaining: pendingJobIds.length,
+        };
+      }
+      // info 等待投递推进或超时：队列清空/推进时由通知即时唤醒，避免忙轮询
+      await this.waitForDeliveryProgress(remainingMs);
+    }
+  }
+
+  /** 收集当前全部待投递任务 id（按线程分组顺序 + 线程内 FIFO） */
+  private collectPendingDeliveryJobIds(): string[] {
+    const ids: string[] = [];
+    for (const queue of this.pendingDeliveries.values()) {
+      for (const entry of queue) {
+        ids.push(entry.info.jobId);
+      }
+    }
+    return ids;
+  }
+
+  /** 唤醒全部投递进度等待者（队列推进/清空时调用） */
+  private notifyDeliveryProgress(): void {
+    if (this.deliveryProgressWaiters.size === 0) {
+      return;
+    }
+    const waiters = [...this.deliveryProgressWaiters];
+    this.deliveryProgressWaiters.clear();
+    for (const waiter of waiters) {
+      waiter();
+    }
+  }
+
+  /** 有界等待下一次投递进度（超时或进度通知时解除） */
+  private waitForDeliveryProgress(timeoutMs: number): Promise<void> {
+    if (timeoutMs <= 0) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+        }
+        this.deliveryProgressWaiters.delete(finish);
+        resolve();
+      };
+      timer = setTimeout(finish, timeoutMs);
+      (timer as { unref?: () => void }).unref?.();
+      this.deliveryProgressWaiters.add(finish);
+    });
+  }
+
   /** 投递队列推进：线程内串行逐条尝试，失败退避重试（线程间互不阻塞） */
   private processDeliveryQueue(threadId: string): void {
     // info 防重入：该线程已有投递在途时直接返回（其完成回调会推进后续条目），
@@ -609,6 +791,8 @@ export class IdeAsyncJobManagerCore {
     }
     if (!entry) {
       this.pendingDeliveries.delete(threadId);
+      // info 抑制条目整队清理完毕即唤醒 drain 等待方
+      this.notifyDeliveryProgress();
       return;
     }
     this.deliveringThreads.add(threadId);
@@ -665,14 +849,106 @@ export class IdeAsyncJobManagerCore {
     }
     const timer = setTimeout(() => {
       this.evictionTimers.delete(jobId);
-      this.jobs.delete(jobId);
-      this.jobPromises.delete(jobId);
-      this.notifiedStatuses.delete(jobId);
-      this.acknowledgedJobs.delete(jobId);
-      this.supersededDeliveries.delete(jobId);
-      this.unwatchJob(jobId);
+      this.evictJob(jobId, 'expired');
     }, delayMs);
     this.evictionTimers.set(jobId, timer);
+  }
+
+  /**
+   * 回收单条任务行；reason 缺省时不留墓碑（仅供内部清理使用）。
+   * 墓碑记录回收瞬间的 owner/状态/投递标记，供按 id 查询结果去向。
+   */
+  private evictJob(jobId: string, reason?: IdeEvictedJob['reason']): boolean {
+    const timer = this.evictionTimers.get(jobId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.evictionTimers.delete(jobId);
+    }
+    this.acknowledgedJobs.delete(jobId);
+    this.supersededDeliveries.delete(jobId);
+    this.unwatchJob(jobId);
+    const job = this.jobs.get(jobId);
+    if (job && reason) {
+      // info 同 id 重新入表时移到队尾，保证上限淘汰顺序按最近一次回收时间
+      this.evicted.delete(jobId);
+      this.evicted.set(jobId, {
+        id: job.id,
+        type: job.type,
+        label: job.label,
+        threadId: job.threadId,
+        ownerId: job.ownerId,
+        status: job.status,
+        ...(job.endTime !== undefined ? { endTime: job.endTime } : {}),
+        delivered: job.delivered === true,
+        reason,
+        evictedAt: Date.now(),
+      });
+      while (this.evicted.size > EVICTED_JOB_LIMIT) {
+        const oldest = this.evicted.keys().next().value;
+        if (oldest === undefined) {
+          break;
+        }
+        this.evicted.delete(oldest);
+      }
+    }
+    this.jobs.delete(jobId);
+    this.jobPromises.delete(jobId);
+    this.notifiedStatuses.delete(jobId);
+    return job !== undefined;
+  }
+
+  /**
+   * 立即回收匹配的已结算任务（completed/failed），并清空其待投递条目，
+   * 避免旧会话结果被注入后续对话；返回实际回收条数。
+   * @param filter 归属过滤（省略时清理全部 owner）
+   */
+  evictCompletedJobs(filter?: IdeAsyncJobFilter): number {
+    let evicted = 0;
+    for (const job of [...this.jobs.values()]) {
+      if (job.status !== 'completed' && job.status !== 'failed') {
+        continue;
+      }
+      if (filter && job.ownerId !== filter.ownerId) {
+        continue;
+      }
+      // info 先抑制并移除排队投递，再落墓碑（在途 sink 无法撤回，仅清队列）
+      this.acknowledgeDeliveries([job.id]);
+      if (this.evictJob(job.id, 'cleared')) {
+        evicted += 1;
+      }
+    }
+    return evicted;
+  }
+
+  /**
+   * 按 id 查询已驱逐任务墓碑。
+   * @param jobId 任务 id
+   * @param filter 归属过滤；与墓碑 owner 不一致时视为不存在
+   */
+  getEvictedJob(
+    jobId: string,
+    filter?: IdeAsyncJobFilter,
+  ): IdeEvictedJob | undefined {
+    const record = this.evicted.get(jobId);
+    if (!record) {
+      return undefined;
+    }
+    if (filter && record.ownerId !== filter.ownerId) {
+      return undefined;
+    }
+    return { ...record };
+  }
+
+  /**
+   * 列出已驱逐任务墓碑（最近回收的靠前）。
+   * @param filter 归属过滤；省略时返回全部 owner
+   */
+  getEvictedJobs(filter?: IdeAsyncJobFilter): IdeEvictedJob[] {
+    const records = [...this.evicted.values()].reverse();
+    return (filter
+      ? records.filter((record) => record.ownerId === filter.ownerId)
+      : records
+    ).map((record) => ({ ...record }));
   }
 
   /**
@@ -950,6 +1226,8 @@ export class IdeAsyncJobManagerCore {
     const queue = this.pendingDeliveries.get(threadId);
     const dropped = queue ? queue.length : 0;
     this.pendingDeliveries.delete(threadId);
+    // info 线程队列清空即唤醒 drain 等待方（在途条目不可撤回，由 sink 自行收尾）
+    this.notifyDeliveryProgress();
     // info 永久抑制：清 watch 定时器与 acknowledge 抑制表，已结算未投递任务标记 consumed，
     // info 防 watch 窗口到期/unwatch/resume 等后续通路复活投递（终止后仍触发模型输出的根因）
     for (const job of this.jobs.values()) {
@@ -1029,6 +1307,8 @@ export class IdeAsyncJobManagerCore {
     if (this.jobs.has(input.id)) {
       return false;
     }
+    // info 恢复行优先于同 id 旧墓碑（重启对账后以真实记录为准）
+    this.evicted.delete(input.id);
     const job: IdeAsyncJob = {
       id: input.id,
       threadId: input.threadId,
@@ -1176,17 +1456,18 @@ export class IdeAsyncJobManagerCore {
   }
 
   /**
-   * 释放管理器：终止全部运行任务，最多等待 timeoutMs 让 owner 任务结算后清空。
+   * 释放管理器：终止全部运行任务，最多等待 timeoutMs 完成结算与投递排空。
+   * 关闭收口顺序：停止接收新任务 → 中止运行中任务 → 有界等待结算 →
+   * 有界排空已完成投递 → 清理内部状态，避免直接丢弃排队中的已完成结果。
    * @param options.timeoutMs 等待上限（缺省 3000ms）
-   * @returns 是否在截止前全部结算
+   * @returns 是否在截止前全部结算且排空
    */
   async dispose(options?: { timeoutMs?: number }): Promise<boolean> {
-    this.disposed = true;
+    const timeoutMs = Math.max(options?.timeoutMs ?? 3_000, 0);
+    const deadline = Date.now() + timeoutMs;
+    // info 进入关闭收口：拒绝新任务，但保留投递通路让已完成结果继续入队
+    this.closing = true;
     this.clearHeartbeatTimer();
-    for (const timer of this.evictionTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.evictionTimers.clear();
     for (const job of this.jobs.values()) {
       if (job.status === 'running') {
         job.status = 'cancelled';
@@ -1194,24 +1475,38 @@ export class IdeAsyncJobManagerCore {
         job.abortController.abort();
       }
     }
-    const timeoutMs = Math.max(options?.timeoutMs ?? 3_000, 0);
+    // info 有界等待运行中任务结算（已结算结果在 settle 时进入投递队列）
     const jobsSettled = await this.waitForPromisesUntil(
       [...this.jobPromises.values()],
-      Date.now() + timeoutMs,
+      deadline,
     );
+    // info 有界排空已完成投递：超时未排空才进入清理，不直接丢弃排队结果
+    const drainResult = await this.drainDeliveries({
+      timeoutMs: Math.max(0, deadline - Date.now()),
+    });
+    // info 进入终态：清理全部计时器、等待者与残留内部状态
+    this.disposed = true;
+    this.closing = false;
+    for (const timer of this.evictionTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.evictionTimers.clear();
+    for (const timer of this.watchTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.watchTimers.clear();
+    this.notifyDeliveryProgress();
+    this.deliveryProgressWaiters.clear();
     this.jobs.clear();
     this.jobPromises.clear();
     this.notifiedStatuses.clear();
     this.acknowledgedJobs.clear();
     this.supersededDeliveries.clear();
-    for (const timer of this.watchTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.watchTimers.clear();
     this.watchedJobs.clear();
     this.pendingDeliveries.clear();
     this.deliveringThreads.clear();
     this.threadJobListeners.clear();
-    return jobsSettled;
+    this.evicted.clear();
+    return jobsSettled && drainResult.drained;
   }
 }

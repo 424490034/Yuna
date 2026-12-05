@@ -79,4 +79,15 @@ describe('skillProviders', () => {
     expect(enabled).not.toBe(disabled);
     expect(enabled).toBe(buildSkillProviderOverrideSignature({}));
   });
+
+  it('覆盖多源发现实际使用的 provider 标识', () => {
+    const discovered = ['codex', 'agents', 'github', 'claude-plugins', 'skillshare'];
+    for (const provider of discovered) {
+      expect(isSkillProviderId(provider)).toBe(true);
+      expect(resolveSkillProviderPriority(provider)).toBeLessThan(UNKNOWN_SKILL_PROVIDER_PRIORITY);
+    }
+    expect(
+      normalizeSkillProviderOverrides({ codex: false, agents: false, github: false }),
+    ).toEqual({ codex: false, agents: false, github: false });
+  });
 });

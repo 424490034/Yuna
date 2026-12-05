@@ -157,8 +157,8 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
       }
       for (const thread of visibleThreads) {
         const snippet = snippetById.get(thread.id);
-        if (snippet !== undefined) {
-          extra.push({ ...thread, subtitleFallback: snippet || thread.subtitleFallback });
+        if (snippet) {
+          extra.push({ ...thread, searchSnippet: snippet });
         }
       }
     }
@@ -378,6 +378,7 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
         onDeleteThread={handleDeleteThread}
         onToggleThreadPin={handleToggleThreadPin}
         t={t}
+        searchQuery={threadSearch}
       />
     ),
     [
@@ -393,6 +394,7 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
       handleSelectThread,
       handleToggleThreadPin,
       t,
+      threadSearch,
       workspaceRoot,
     ],
   );

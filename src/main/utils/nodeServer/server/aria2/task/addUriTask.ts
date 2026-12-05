@@ -16,6 +16,7 @@ import {
   reserveBtOutput,
   withBtOutputAdmission,
 } from '../../../../aria2/task/btOutputReservation';
+import { pickAvailableOutputName } from '../../../../aria2/task/outputNaming';
 import { getMagnetMetadataManager } from '../../../../aria2/task/magnetMetadataRuntime';
 import { readMagnetMetadataSettings } from '../../../../aria2/task/magnetMetadataOptions';
 import { setMagnetMetadataProviders } from '../../../../aria2/task/magnetMetadataProvider';
@@ -98,43 +99,54 @@ const sanitizeOutputNames = (
   });
 };
 
+/** 输出文件准备结果 */
+interface PreparedOutputs {
+  /** 最终输出文件名（冲突时已按 Chrome 风格改名） */
+  outs: string[] | undefined;
+  /** 预留标识列表 */
+  reservationIds: string[];
+}
+
 /**
- * 检查并预留输出文件
+ * 准备并预留输出文件
+ * 非覆盖模式下同名冲突自动改名为 `name (1).ext`，避免直接报错
  * @param saveDir 保存目录
  * @param outs 输出文件名
  * @param allowOverwrite 是否允许覆盖同名文件
- * @returns 预留标识列表
+ * @returns 最终文件名与预留标识
  */
-const reserveOutputs = async (
+const prepareOutputs = async (
   saveDir: string,
   outs: string[] | undefined,
   allowOverwrite: boolean,
-): Promise<string[]> => {
+): Promise<PreparedOutputs> => {
   if (!outs || outs.length === 0 || !saveDir) {
-    return [];
+    return { outs, reservationIds: [] };
   }
+  const finalOuts: string[] = [];
   const reservationIds: string[] = [];
   for (const out of outs) {
     if (!out) {
+      finalOuts.push('');
       reservationIds.push('');
       continue;
     }
-    if (!allowOverwrite) {
-      const conflict = await findBtOutputConflict(saveDir, out, false);
-      if (conflict) {
-        throw new Error(`目标目录已存在同名文件：${conflict.existingPath}`);
-      }
-    }
+    const finalOut = allowOverwrite
+      ? out
+      : await pickAvailableOutputName(out, async (candidate) =>
+          (await findBtOutputConflict(saveDir, candidate, false)) !== null,
+        );
+    finalOuts.push(finalOut);
     reservationIds.push(
       reserveBtOutput({
-        gid: `pending:${out}`,
-        finalPath: path.join(saveDir, out),
+        gid: `pending:${finalOut}`,
+        finalPath: path.join(saveDir, finalOut),
         infoHash: '',
         multiFile: false,
       }),
     );
   }
-  return reservationIds;
+  return { outs: finalOuts, reservationIds };
 };
 
 /**
@@ -233,7 +245,7 @@ export default async function addUriTask({
   if (pendingUris.length > 0) {
     const gids = await withBtOutputAdmission([saveDir], async () => {
       await assertNoBtStorageOperationOverlap([saveDir]);
-      const reservationIds = await reserveOutputs(
+      const prepared = await prepareOutputs(
         saveDir,
         pendingOuts,
         allowOverwrite,
@@ -241,18 +253,18 @@ export default async function addUriTask({
       try {
         const added = await engine.addUri({
           uris: pendingUris,
-          outs: pendingOuts,
+          outs: prepared.outs,
           options: effectiveOptions,
         });
         added.forEach((gid, index) => {
-          const reservationId = reservationIds[index];
+          const reservationId = prepared.reservationIds[index];
           if (gid && reservationId) {
             attachBtOutputGid(reservationId, gid);
           }
         });
         return added;
       } catch (error) {
-        reservationIds.forEach((id) => {
+        prepared.reservationIds.forEach((id) => {
           if (id) {
             releaseBtOutputReservation(id);
           }

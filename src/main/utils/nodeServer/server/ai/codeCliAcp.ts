@@ -1,8 +1,8 @@
 // info 编码 CLI ACP 对话 handler：CodeCliAcpService 单例 + 10 路由入参校验
 // info spawn 规格复用现有链路（mise bin 解析 + buildLaunchEnv 凭证注入）；权限路由 W4 内接线
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import type {
   AcpElicitationValue,
   AcpErrorKind,
@@ -14,15 +14,21 @@ import type {
   PendingPermission,
 } from '../../../../../shared/types/codeCliAcp';
 import type { CodeCli, CodeCliAcpPreset, CliProviderConfig, ResolvedProviderConfig } from '../../../../../shared/types/codeCli';
-import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
+import { CODE_CLI_TOOL_PRESET_MAP, isAcpFirstBatchCli } from '../../../../../shared/data/presets/codeCliTools';
 import { isFileConfiguredCli } from '../../../../../shared/types/codeCli';
+import { ensureAcpAdapter, getAcpAdapterState, hasAcpAdapter } from './codeCli/acpAdapter';
+import { probeSystemExecutable } from '../../../aiRuntime/codeCli/systemProbe';
+import { logWarning } from '../../../logger';
+import { buildAcpSkillIndex } from '../../../codeCliAcp/acpPreludeCore';
 import { CodeCliAcpService, AcpServiceError } from '../../../codeCliAcp/service';
 import { mergeAcpDeferredPromptBlocks } from '../../../codeCliAcp/acpDeferredPromptCore';
 import { buildAcpSpawnEnv } from '../../../codeCliAcp/spawn-env';
 import { applyLaunchPolicy } from '../../../codeCliAcp/launch-policy';
 import { buildLaunchEnv, resolveToolProvider, applyGatewayOverride, resolveGatewayRuntime, resolveProviderConfig, resolveProviderConfigBlock } from './codeCli/runtime';
 import { resolveLaunchCapability } from '../../../aiRuntime/codeCli/launchCapabilityCore';
-import { writeForProvider } from './codeCli/writeConfig';
+// info 编码 CLI 配置写入在调用时动态加载：writeConfig 会经网关运行时拉入 ESM-only 服务端依赖，
+// info 静态引入会把该依赖带到任意 require(codeCliAcp) 的调用方（如线程删除关闭 ACP 会话）
+
 // info 面板工具状态存储（per-provider configBlob 读取）；静态 import 与 writeConfig 等模块一致，无加载期副作用
 import { BinaryPreferenceStore } from '../../store/ai/binaryPreference';
 // info 对话框条目驱动解析依赖：IDE 设置快照（模型条目/本地 provider）+ 平台账户缓存反解（与 ideChatService 同源）
@@ -269,12 +275,15 @@ function getService(): CodeCliAcpService {
         try {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
           const { AcpHandshakeCatalogStore } = require('../../store/ai/acpHandshakeCatalog') as typeof import('../../store/ai/acpHandshakeCatalog');
-          void AcpHandshakeCatalogStore.saveCliSnapshot(cliId, snapshot);
+          AcpHandshakeCatalogStore.saveCliSnapshot(cliId, snapshot).catch((error: unknown) => {
+            // info 落库失败不阻断连接流程，仅留痕（防未处理拒绝）
+            logWarning(error, `[codeCliAcp] 握手能力快照落库失败 cliId=${cliId}`);
+          });
         } catch {
           // info 存储层不可用（测试环境）：跳过持久化
         }
       },
-      createConnection: async (threadId, cliId, preset, mode) => {
+      createConnection: async (threadId, cliId, preset, mode, model) => {
         // info 延迟 require：避免模块加载期建立完整 spawn 依赖链（测试与真实路径隔离）
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { createAcpConnection } = require('../../../codeCliAcp/connection') as typeof import('../../../codeCliAcp/connection');
@@ -282,8 +291,21 @@ function getService(): CodeCliAcpService {
         const { createCliDialect } = require('../../../codeCliAcp/dialect') as typeof import('../../../codeCliAcp/dialect');
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { normalizeSessionUpdate } = require('../../../codeCliAcp/normalize') as typeof import('../../../codeCliAcp/normalize');
-        // info 对话框模型驱动启动：按 threadId 取一次性凭证覆盖（handler 设置，ensureSession 结束后清理）
-        const spec = await getSpawnSpecInternal(cliId, mode, pendingCredentialOverrides.get(threadId));
+        // info 首次启动走 handler 注入的一次性覆盖；唤醒/重启按 binding.model 重新解析，避免回落面板 current 供应商
+        let credentialOverride = pendingCredentialOverrides.get(threadId);
+        if (!credentialOverride && model) {
+          try {
+            credentialOverride = (await resolveAcpCredentialSource(cliId, model)) ?? undefined;
+          } catch (error) {
+            // info 线程模型目录失效：回退面板链路（不阻断唤醒），并在日志留痕
+            // eslint-disable-next-line no-console
+            console.warn(
+              `[codeCliAcp:${threadId}] credential re-resolve failed:`,
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        }
+        const spec = await getSpawnSpecInternal(cliId, mode, credentialOverride);
         // info 客户端声明的平台 MCP server 随 session/new|load 下发，并与启动超时窗口共用同一批配置
         let mcpServers: import('../../../../../shared/types/codeCliAcp').AcpMcpServer[] = [];
         try {
@@ -352,11 +374,41 @@ function getService(): CodeCliAcpService {
             // info 读取失败保持空摘要（不阻塞发送）
           }
         }
-        return { workspace: cwd, agentsDigest, skillIndex: '' };
+        // info 技能索引：工作区/用户目录汇总后限长渲染，供首轮 prelude 注入
+        let skillIndex = '';
+        if (cwd) {
+          try {
+            skillIndex = await buildAcpSkillIndex(cwd);
+          } catch {
+            // info 技能扫描失败不阻断会话
+          }
+        }
+        return { workspace: cwd, agentsDigest, skillIndex };
       },
     });
   }
   return serviceInstance;
+}
+
+// info 首批 ACP 开放范围守卫（非白名单在入口直接拒绝，预设数据保留供后续放开）
+function requireAcpFirstBatchCli(cliId: string): void {
+  if (!isAcpFirstBatchCli(cliId)) {
+    throw new AcpServiceError('unknown', `CLI ${cliId} 暂未开放 ACP 对话`);
+  }
+}
+
+// info 启动前确保 adapter 就绪（Claude 为 adapter 型；OpenCode native 型 no-op）
+async function ensureAcpAdapterReady(cliId: CodeCli): Promise<void> {
+  if (!hasAcpAdapter(cliId)) {
+    return;
+  }
+  const adapter = await ensureAcpAdapter(cliId);
+  if (!adapter.ok) {
+    throw new AcpServiceError(
+      'not_installed',
+      adapter.message ?? `ACP adapter 未安装：${cliId}`,
+    );
+  }
 }
 
 // info 取 CLI 的 ACP 预设（未接入 ACP 的 CLI 抛错）
@@ -413,6 +465,8 @@ async function prepareFileCliWrite(
   });
   // info 网关判定与 spawn 链路同源：网关运行时可用即走网关写盘（真实 key 不落盘）
   const gateway = (await resolveGatewayRuntime()) !== null;
+  // info 延迟加载配置写入模块（避免模块加载期拉入 ESM-only 网关依赖）
+  const { writeForProvider } = await import('./codeCli/writeConfig');
   const result = await writeForProvider({
     toolId: cliId,
     providerId,
@@ -614,6 +668,17 @@ async function getSpawnSpecInternal(
   }
   // info 安装态分支：系统安装保留用户 mise 环境（shims/隔离目录不注入），托管安装走隔离合成
   const isSystemInstall = await isSystemInstallInternal(cliId);
+  // info 系统安装解析为绝对路径：Windows 上 npm 全局产物是 .cmd/.bat shim，
+  // info 裸名 spawn 只按 .exe 解析会 ENOENT；解析后由 spawner 按批处理包装执行
+  let resolvedCommand = command;
+  if (isSystemInstall) {
+    try {
+      const systemPath = await probeSystemExecutable(command);
+      if (systemPath) resolvedCommand = systemPath;
+    } catch {
+      // info 探测失败保留裸名（spawn 失败由启动错误分类兜底提示）
+    }
+  }
   // info [acp-timing] 临时插桩：YUNA_ACP_TIMING=1 时向 omp 子进程注入调试 env
   // info - PI_DEBUG_STARTUP=1：logger.time 各 op（prompt:usagePreflight/prepareAgentStart 等）以 [startup] 标记流式写 stderr
   // info - OMP_LOG_LEVEL=debug：omp 文件日志（~/.omp/logs）记录 debug 级事件
@@ -621,7 +686,7 @@ async function getSpawnSpecInternal(
     ? { PI_DEBUG_STARTUP: '1', OMP_LOG_LEVEL: 'debug' }
     : {};
   const spec: CliSpawnSpec = {
-    command,
+    command: resolvedCommand,
     args,
     env: {
       ...buildAcpSpawnEnv(credentialEnv, { isSystemInstall }),
@@ -704,6 +769,59 @@ function restoreDeferredResultsForAcp(
   }
 }
 
+// info 渲染层传入的图片引用（主进程按工作区 cwd 读取并转 base64）
+interface AcpPromptImageInput {
+  // info 图片类型
+  type: 'image';
+  // info 相对/绝对路径
+  path: string;
+  // info 可选 MIME（缺省按扩展名推断）
+  mimeType?: string;
+}
+
+// info ACP prompt 输入块（文本 + 图片引用）
+type AcpPromptInputBlock = { type: 'text'; text: string } | AcpPromptImageInput;
+
+// info 单张图片大小上限（10MB，防上下文/内存失控）
+const ACP_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
+// info 扩展名 → MIME 映射
+const ACP_IMAGE_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+// info 把渲染层图片引用转为 ACP wire base64 块（限制在工作区内、校验大小与类型）
+function toAcpImageBlock(input: AcpPromptImageInput, cwd: string): AcpPromptBlock {
+  const absPath = isAbsolute(input.path) ? normalize(input.path) : resolve(cwd, input.path);
+  const rel = relative(cwd, absPath);
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    throw new AcpServiceError('invalid_params', `图片路径越界: ${input.path}`);
+  }
+  if (!existsSync(absPath)) {
+    throw new AcpServiceError('resource_not_found', `图片不存在: ${input.path}`);
+  }
+  const stat = statSync(absPath);
+  if (!stat.isFile()) {
+    throw new AcpServiceError('invalid_params', `图片不是文件: ${input.path}`);
+  }
+  if (stat.size > ACP_IMAGE_MAX_BYTES) {
+    throw new AcpServiceError('invalid_params', `图片超过 10MB: ${input.path}`);
+  }
+  const mimeType = input.mimeType || ACP_IMAGE_MIME_BY_EXT[extname(absPath).toLowerCase()];
+  if (!mimeType || !mimeType.startsWith('image/')) {
+    throw new AcpServiceError('invalid_params', `不支持的图片类型: ${input.path}`);
+  }
+  return {
+    type: 'image',
+    mimeType,
+    data: readFileSync(absPath).toString('base64'),
+  };
+}
+
 // info 入参校验：threadId 必填
 function requireThreadId(threadId: unknown): string {
   if (typeof threadId !== 'string' || threadId.length === 0) {
@@ -714,8 +832,9 @@ function requireThreadId(threadId: unknown): string {
 
 // info 启动 ACP 会话（cwd 为 IDE 工作区路径；非法路径拒绝，缺省回落主进程 cwd）
 export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSessionInit | { error: { errorKind: AcpErrorKind; message: string } }> {
-  // info [acp-timing] 临时插桩：startSession 各阶段耗时（归因首字延迟用，验证完成后整体移除）
+  // info [acp-timing] startSession 各阶段耗时（仅 YUNA_ACP_TIMING=1 时输出）
   const acpTimingLog = (stage: string, extra?: string): void => {
+    if (process.env.YUNA_ACP_TIMING !== '1') return;
     // eslint-disable-next-line no-console
     console.warn(`[acp-timing] ${new Date().toISOString()} ${stage}${extra ? ` ${extra}` : ''}`);
   };
@@ -725,6 +844,9 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
     if (!input?.cliId) {
       throw new AcpServiceError('unknown', 'cliId is required');
     }
+    requireAcpFirstBatchCli(input.cliId);
+    // info 启动前确保 adapter 就绪（缺失时按 pin 补装；失败直接 not_installed，不进入握手）
+    await ensureAcpAdapterReady(input.cliId);
     // info cwd 校验：显式传入时必须为已存在目录（IDE 工作区），非法直接拒绝（session cwd 错误会导致 CLI 工具全链错位）
     let resolvedCwd = process.cwd();
     if (typeof input.cwd === 'string' && input.cwd.length > 0) {
@@ -808,16 +930,25 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
         // info 存储层不可用（测试环境）：跳过持久化
       }
       if (credentialSource) {
-        // info 默认选中兜底：CLI 上报当前模型与所选裸模型 id 不一致时，
-        // info 在会话模型列表中按 === / 以裸模型 id 结尾 / 含 :裸模型 id 匹配后纠正（未命中跳过，CLI 已用主模型）
-        if (init.currentModelId && init.currentModelId !== credentialSource.apiModelId) {
-          const matched = init.models.find(
-            (m) =>
-              m.modelId === credentialSource.apiModelId ||
-              m.modelId.endsWith(`/${credentialSource.apiModelId}`) ||
-              m.modelId.includes(`:${credentialSource.apiModelId}`),
-          );
-          if (matched && matched.modelId !== init.currentModelId) {
+        // info 默认选中兜底：CLI 上报当前模型与所选模型不一致时纠正为会话模型列表中的目标条目。
+        // info 先判定当前值是否已是「提供商限定态」（providerId:apiModelId 或 providerId/apiModelId），
+        // info 避免把同后缀的默认提供商模型误判为目标而覆盖已正确的选择。
+        const currentModelId = init.currentModelId ?? '';
+        const providerQualified = `${credentialSource.providerId}:${credentialSource.apiModelId}`;
+        const currentIsDesired =
+          currentModelId === credentialSource.apiModelId ||
+          currentModelId.includes(providerQualified) ||
+          currentModelId.startsWith(`${credentialSource.providerId}/`) &&
+            currentModelId.endsWith(`/${credentialSource.apiModelId}`);
+        if (currentModelId && !currentIsDesired) {
+          // info 匹配优先级：完整请求 id → 提供商限定条目 → 裸模型 id → 后缀 / 冒号限定条目
+          const matched =
+            init.models.find((m) => m.modelId === input.model) ??
+            init.models.find((m) => m.modelId.includes(providerQualified)) ??
+            init.models.find((m) => m.modelId === credentialSource.apiModelId) ??
+            init.models.find((m) => m.modelId.endsWith(`/${credentialSource.apiModelId}`)) ??
+            init.models.find((m) => m.modelId.includes(`:${credentialSource.apiModelId}`));
+          if (matched && matched.modelId !== currentModelId) {
             await getService().setConfig(threadId, { model: matched.modelId });
           }
         }
@@ -840,29 +971,56 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
 // info 发送消息（异步开回合：立即返回 turnId/msgId，回合后台执行，产出经事件流推送、终结经 turn_finished 收敛）
 export async function acpPromptHandler(rawInput: unknown): Promise<{ turnId: string; msgId: string | null } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
-    const input = unwrapInput<{ threadId: string; blocks: AcpPromptBlock[] }>(rawInput);
+    const input = unwrapInput<{ threadId: string; blocks: AcpPromptInputBlock[] }>(rawInput);
     const threadId = requireThreadId(input?.threadId);
     if (!Array.isArray(input?.blocks)) {
       throw new AcpServiceError('unknown', 'blocks is required');
     }
-    // info 首批仅 text 块（图片块显式拒绝）
-    if (input.blocks.some((b) => b.type !== 'text')) {
-      throw new AcpServiceError('unknown', '仅支持文本消息');
+    // info 仅接受 text 与图片路径引用；未知块显式拒绝
+    if (
+      input.blocks.some(
+        (b) =>
+          !b ||
+          (b.type !== 'text' &&
+            !(b.type === 'image' && typeof (b as AcpPromptImageInput).path === 'string')),
+      )
+    ) {
+      throw new AcpServiceError('invalid_params', '仅支持文本与图片消息');
     }
-    // info 上一轮结束后到达的后台结果：并入本轮 prompt（不启动隐形轮），并落可见卡片
+    // info 读取线程绑定：cwd 用于图片路径解析，cliId 用于用户消息落库
+    let binding: import('../../../../../shared/types/codeCliAcp').CodeCliAcpBinding | null = null;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { readIdeAcpBinding } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+      binding = readIdeAcpBinding(threadId);
+    } catch {
+      binding = null;
+    }
+    const cwd = binding?.cwd || process.cwd();
+    // info 上一轮结束后到达的后台结果：并入文本块（不启动隐形轮），并落可见卡片
     const mergedResults = takeDeferredResultsForAcp(threadId);
-    // info 合并实现见 acpDeferredPromptCore（去空/去重，结果前置）
-    const dispatchBlocks: AcpPromptBlock[] = mergeAcpDeferredPromptBlocks(
-      input.blocks,
-      mergedResults.map((item) => item.text),
+    const textBlocks = input.blocks.filter(
+      (b): b is { type: 'text'; text: string } => b.type === 'text',
     );
-    // info 用户消息先行落库（本次用户输入；合并的后台结果另走 aside 卡片）
-    const text = input.blocks.map((b) => b.text).join('\n');
+    const imageBlocks = input.blocks.filter(
+      (b): b is AcpPromptImageInput => b.type === 'image',
+    );
+    // info 合并实现见 acpDeferredPromptCore（去空/去重，结果前置）
+    const dispatchBlocks: AcpPromptBlock[] = [
+      ...mergeAcpDeferredPromptBlocks(
+        textBlocks,
+        mergedResults.map((item) => item.text),
+      ),
+      ...imageBlocks.map((block) => toAcpImageBlock(block, cwd)),
+    ];
+    // info 用户消息先行落库（图片以 @path 形式保留在文本历史中）
+    const text = input.blocks
+      .map((b) => (b.type === 'text' ? b.text : `@${b.path}`))
+      .join('\n');
     let msgId: string | null = null;
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { readIdeAcpBinding, appendIdeAcpUserMessage } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
-      const binding = readIdeAcpBinding(threadId);
+      const { appendIdeAcpUserMessage } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
       if (binding && text.trim()) {
         msgId = appendIdeAcpUserMessage(threadId, text, binding.cliId);
       }
@@ -1158,11 +1316,54 @@ export async function acpSetEnabledHandler(rawInput: unknown): Promise<{ ok: tru
     if (!input?.cliId) {
       throw new AcpServiceError('unknown', 'cliId is required');
     }
+    requireAcpFirstBatchCli(input.cliId);
+    // info 开启 ACP 前检查 adapter，缺失补装；失败不置开启态
+    if (input.enabled === true && hasAcpAdapter(input.cliId)) {
+      const adapter = await ensureAcpAdapter(input.cliId);
+      if (!adapter.ok) {
+        throw new AcpServiceError(
+          'not_installed',
+          adapter.message ?? `ACP adapter 安装失败：${input.cliId}`,
+        );
+      }
+    }
     // info 延迟 require store（避免测试环境 SQLite 依赖链）
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { BinaryPreferenceStore } = require('../../store/ai/binaryPreference') as typeof import('../../store/ai/binaryPreference');
     await BinaryPreferenceStore.setAcpEnabled(input.cliId, input.enabled === true);
     return { ok: true };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info ACP adapter 状态查询（渲染层设置卡/菜单门控数据源）
+export async function acpAdapterStatusHandler(rawInput: unknown): Promise<
+  { state: import('../../../../../shared/types/codeCli').CodeCliAcpAdapterState } | { error: { errorKind: AcpErrorKind; message: string } }
+> {
+  try {
+    const input = unwrapInput<{ cliId: string }>(rawInput);
+    if (!input?.cliId) {
+      throw new AcpServiceError('unknown', 'cliId is required');
+    }
+    return { state: await getAcpAdapterState(input.cliId) };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info 手动安装/修复 ACP adapter（设置卡重试入口）
+export async function acpAdapterInstallHandler(rawInput: unknown): Promise<
+  { ok: boolean; state: import('../../../../../shared/types/codeCli').CodeCliAcpAdapterState; message?: string } | { error: { errorKind: AcpErrorKind; message: string } }
+> {
+  try {
+    const input = unwrapInput<{ cliId: string }>(rawInput);
+    if (!input?.cliId) {
+      throw new AcpServiceError('unknown', 'cliId is required');
+    }
+    requireAcpFirstBatchCli(input.cliId);
+    const result = await ensureAcpAdapter(input.cliId);
+    return { ok: result.ok, state: result.state, ...(result.message ? { message: result.message } : {}) };
   } catch (error) {
     return toErrorResponse(error);
   }
@@ -1263,6 +1464,8 @@ export async function acpEnsureTerminalSession(
   cliId: CodeCli,
   cwd?: string,
 ): Promise<AcpSessionInit> {
+  requireAcpFirstBatchCli(cliId);
+  await ensureAcpAdapterReady(cliId);
   const checkedThreadId = requireThreadId(threadId);
   // info 显式 cwd 必须存在（非法直接拒绝，防 CLI 工具链整体错位）；缺省由 spawn 规格兜底
   let resolvedCwd: string | undefined;

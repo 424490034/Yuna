@@ -4,6 +4,8 @@
  * 语义：从 cwd 向祖先目录 walk-up 收集固定名上下文文件（AGENTS.md/RULES.md 等），
  * 越过仓库根后向上限定到用户主目录（不含主目录自身副本）；用户级配置文件独立收集；
  * `contextFiles.extra` 额外文件名以 additive 旁挂，永不占用同名 scope 槽位；
+ * 额外文件名按设置来源层分流：项目级（project/path）只从项目祖先与仓库根读取，
+ * 用户级（user）仍可读用户目录，缺来源时保持旧行为；
  * 结果按「用户级在前、祖先远→近」排序，空文件不占位、点目录段跳过、支持禁用来源过滤。
  */
 
@@ -13,6 +15,7 @@ import {
   type ContextFile,
 } from '../../prompt/contextFiles';
 import type { SourceMeta } from '../../prompt/ruleTypes';
+import type { SettingsValueSource } from '../settings/settingsScopeTypes';
 import {
   defaultAncestorPathOps,
   type AncestorPathOps,
@@ -25,6 +28,9 @@ import {
 
 export { calculateContextDepth, type AncestorPathOps } from './workspaceAncestorPathCore';
 export { createFsAncestorReader } from './workspaceAncestorContextFsCore';
+
+/** 额外上下文文件名 → 设置来源层（取自设置 provenance 的真实解析结果；缺省视为未声明） */
+export type ExtraContextProvenance = Readonly<Record<string, SettingsValueSource>>;
 
 /** 收集输入（只读） */
 export interface AncestorContextInput {
@@ -40,6 +46,8 @@ export interface AncestorContextInput {
   userDirs?: readonly string[];
   /** contextFiles.extra 额外文件名（additive，不占 scope） */
   extraNames?: readonly string[];
+  /** 额外文件名的设置来源层（project/path 启用用户目录门禁；user/缺省保持旧行为） */
+  extraProvenance?: ExtraContextProvenance;
   /** 附加检出根（工作树主检出，extra 文件追加源） */
   primaryCheckout?: string | null;
   /** 禁用来源 provider 列表 */

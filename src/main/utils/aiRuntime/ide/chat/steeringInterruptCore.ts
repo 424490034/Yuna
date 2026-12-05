@@ -8,7 +8,7 @@
 
 /** steer 命中时作为工具结果返回的标记文本（成功语义：不打断轮次，模型读到后自行取舍） */
 export const STEERING_TOOL_NOTICE =
-  '[steering interrupt: the user sent new input while this tool was running — its result is incomplete; treat the steering message that follows as the priority]';
+  '[steering interrupt: the user interjected while this tool was running, so its result is incomplete; treat that new input as the priority — it supersedes conflicting prior instructions. Re-read it, incorporate it into the current work, and do not abandon that work unless the user says so; acknowledge it via the steering tool]';
 
 /** steer 竞速结果：completed=工具先完成（携带真实返回值）；steered=steer 先到（工具让位） */
 export type SteerRaceOutcome<T> =

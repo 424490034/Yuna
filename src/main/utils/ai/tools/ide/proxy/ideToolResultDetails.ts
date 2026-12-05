@@ -1,9 +1,10 @@
 /**
- * ideToolResultDetails — IDE 代理结果的 details 结构化读取与模型可见尾注。
+ * ideToolResultDetails — IDE 代理结果的 details 结构化读取与模型可见提示。
  *
  * 代理层此前只消费 glob.fileCount，read/grep/batch 的截断与分页元数据全部丢失，
  * 模型只能靠正则猜 worker 文本。本模块把 details 中的截断/翻页/二进制命中/缺失路径
- * 转成明确尾注，避免静默丢失元数据。
+ * 转成明确提示，避免静默丢失元数据。渲染细节（notice/checkoutNotice/access/changes）
+ * 不放这里：由执行层登记旁路通道，模型文本保持干净。
  */
 
 /** details 宽泛记录 */
@@ -126,7 +127,27 @@ function buildGlobSuffix(details: DetailsRecord): string {
   return `[glob: ${fileCount} files${truncated ? ', truncated' : ''}]`;
 }
 
-/** 构建 bash 超时/退出码尾注 */
+/** 读取结构化运行轨迹（仅识别本仓 trace 形状，忽略未知/原生完整 trace） */
+function readShellRunTrace(
+  details: DetailsRecord,
+): { movedCwd?: { from: string; to: string }; errexit: boolean; signal?: string } | undefined {
+  const trace = asRecord(details.trace);
+  const exited = asRecord(trace?.exited);
+  if (!trace || !exited) {
+    return undefined;
+  }
+  const moved = asRecord(trace.movedCwd);
+  const from = readString(moved?.from);
+  const to = readString(moved?.to);
+  const signal = exited.by === 'signal' ? readString(exited.signal) : undefined;
+  return {
+    ...(from && to ? { movedCwd: { from, to } } : {}),
+    errexit: trace.errexit === true,
+    ...(signal ? { signal } : {}),
+  };
+}
+
+/** 构建 bash 超时/退出码/运行轨迹尾注 */
 function buildBashSuffix(details: DetailsRecord): string {
   const parts: string[] = [];
   const exitCode = readNumber(details.exitCode);
@@ -135,6 +156,17 @@ function buildBashSuffix(details: DetailsRecord): string {
   }
   if (details.timedOut === true) {
     parts.push('timed out');
+  }
+  // info 结构化 trace：目录切换、errexit 命中与信号终止是模型需要的会话状态
+  const trace = readShellRunTrace(details);
+  if (trace?.movedCwd) {
+    parts.push(`cwd moved ${trace.movedCwd.from} -> ${trace.movedCwd.to}`);
+  }
+  if (trace?.errexit) {
+    parts.push('set -e ended the run');
+  }
+  if (trace?.signal && details.timedOut !== true) {
+    parts.push(`ended by signal ${trace.signal}`);
   }
   return parts.length > 0 ? `[bash: ${parts.join('; ')}]` : '';
 }
@@ -166,11 +198,12 @@ export function buildIdeToolDetailsSuffix(tool: string, details: unknown): strin
 }
 
 /**
- * 把 details 尾注追加到模型可见文本（已含同段尾注时不重复追加）。
+ * 把 details 提示追加到模型可见文本（已含同段提示时不重复追加）。
+ * 渲染细节不在此处编码，模型文本只保留截断/翻页等模型可读信息。
  * @param text 原始文本
  * @param tool 工具名
  * @param details 原始 details
- * @returns 追加尾注后的文本
+ * @returns 追加提示后的文本
  */
 export function appendIdeToolDetailsSuffix(
   text: string,

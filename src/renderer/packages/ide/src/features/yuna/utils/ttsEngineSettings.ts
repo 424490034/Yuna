@@ -1,15 +1,22 @@
 /**
- * 语音合成引擎设置读写（本地模块 TTS 卡片 ↔ settings voice 域）
- *
- * 口径：选择 Edge 时写 ttsEngine='edge'；选择本地模型时写 ttsEngine='local' 并同步 localTtsModel。
- * 写入保留 voice 域其他字段（如 STT 设置），只覆盖 TTS 相关键。
+ * 本地语音模型选择读写：只读写 voice 域的本地模型字段，不切换运行时引擎。
+ * 运行时引擎（system/edge/local、local/cloud）统一在「外部调用」页选择。
  */
 
 import { normalizeVoiceTtsSettings } from '../../../../../../../shared/ide/voiceTtsSettings';
-import type { LocalTtsModelId } from '../../../../../../../shared/ide/localVoiceModels';
+import { normalizeVoiceSttSettings } from '../../../../../../../shared/ide/voiceSttSettings';
+import type {
+  LocalSttTier,
+  LocalTtsModelId,
+} from '../../../../../../../shared/ide/localVoiceModels';
 
-/** TTS 模型选择（本地模型或 Edge 在线） */
-export type TtsModelChoice = LocalTtsModelId | 'edge';
+/** 本地语音模型选择 */
+export interface LocalVoiceModelSelection {
+  /** 本地识别档位 */
+  sttLocalModel: LocalSttTier;
+  /** 本地合成模型 */
+  localTtsModel: LocalTtsModelId;
+}
 
 /** 设置快照中与 voice 域相关的形状 */
 type SettingsSnapshot = {
@@ -17,38 +24,39 @@ type SettingsSnapshot = {
 } & Record<string, unknown>;
 
 /**
- * 读取当前 TTS 选择（Edge 优先，其次本地模型）
+ * 读取本地语音模型选择（只读 voice 域，非法值规范化回落默认）
  * @param shell 渲染进程 shell
- * @returns TTS 模型选择
+ * @returns 本地识别档位与合成模型
  */
-export async function readTtsModelChoice(
+export async function readLocalVoiceModelSelection(
   shell: NonNullable<Window['yunaShell']>,
-): Promise<TtsModelChoice> {
+): Promise<LocalVoiceModelSelection> {
   const snapshot = (await shell.invoke('settings:get')) as SettingsSnapshot | null;
-  const voice = normalizeVoiceTtsSettings(snapshot?.voice);
-  return voice.ttsEngine === 'edge' ? 'edge' : voice.localTtsModel;
+  const tts = normalizeVoiceTtsSettings(snapshot?.voice);
+  const stt = normalizeVoiceSttSettings(snapshot?.voice);
+  return { sttLocalModel: stt.sttLocalModel, localTtsModel: tts.localTtsModel };
 }
 
 /**
- * 持久化 TTS 选择并同步引擎
+ * 保存本地识别档位（仅写 voice.sttLocalModel）
  * @param shell 渲染进程 shell
- * @param choice TTS 模型选择
+ * @param tier 识别档位
  */
-export async function persistTtsModelChoice(
+export async function persistLocalSttModel(
   shell: NonNullable<Window['yunaShell']>,
-  choice: TtsModelChoice,
+  tier: LocalSttTier,
 ): Promise<void> {
-  const snapshot = (await shell.invoke('settings:get')) as SettingsSnapshot | null;
-  /** 原始 voice 域（保留 STT 等非 TTS 字段） */
-  const rawVoice =
-    snapshot?.voice && typeof snapshot.voice === 'object' && !Array.isArray(snapshot.voice)
-      ? (snapshot.voice as Record<string, unknown>)
-      : {};
-  /** 下一份 voice 域 */
-  const nextVoice =
-    choice === 'edge'
-      ? { ...rawVoice, ttsEngine: 'edge' }
-      : { ...rawVoice, ttsEngine: 'local', localTtsModel: choice };
-  // info 只提交 voice 域补丁：settingsRpc 按域浅合并，避免把工作区覆盖层回写全局
-  await shell.invoke('settings:set', { voice: nextVoice });
+  await shell.invoke('settings:set', { voice: { sttLocalModel: tier } });
+}
+
+/**
+ * 保存本地合成模型（仅写 voice.localTtsModel，不改 ttsEngine）
+ * @param shell 渲染进程 shell
+ * @param model 合成模型
+ */
+export async function persistLocalTtsModel(
+  shell: NonNullable<Window['yunaShell']>,
+  model: LocalTtsModelId,
+): Promise<void> {
+  await shell.invoke('settings:set', { voice: { localTtsModel: model } });
 }

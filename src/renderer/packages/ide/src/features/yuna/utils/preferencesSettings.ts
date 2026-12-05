@@ -37,3 +37,51 @@ export function writeStartupWindowPreference(
 		/* ignore */
 	}
 }
+
+/** 会话自动滚动缺省值（默认开启） */
+export const DEFAULT_CHAT_AUTO_SCROLL_ENABLED = true;
+
+/** 会话自动滚动 localStorage 键（设置变更同步写，首帧 useState 同步读防闪切） */
+export const CHAT_AUTO_SCROLL_LS_KEY = 'yuna:chat-auto-scroll-v1';
+
+/** 会话自动滚动变更事件：同窗口内设置页写入后通知嵌入式面板同步 */
+export const CHAT_AUTO_SCROLL_CHANGED_EVENT = 'yuna:chat-auto-scroll-changed';
+
+/** 归一化会话自动滚动开关：仅显式 false 视为关闭，其余回落默认开启 */
+export function normalizeChatAutoScrollEnabled(value: unknown): boolean {
+	return value === false ? false : DEFAULT_CHAT_AUTO_SCROLL_ENABLED;
+}
+
+/** 读取本地缓存的会话自动滚动开关（无值回落默认开启） */
+export function readChatAutoScrollEnabled(storageKey: string = CHAT_AUTO_SCROLL_LS_KEY): boolean {
+	try {
+		if (typeof window !== 'undefined') {
+			const raw = readLocal<unknown>(storageKey);
+			if (raw === false || raw === 'false') {
+				return false;
+			}
+			if (raw === true || raw === 'true') {
+				return true;
+			}
+		}
+	} catch {
+		/* ignore */
+	}
+	return DEFAULT_CHAT_AUTO_SCROLL_ENABLED;
+}
+
+/** 写入本地缓存的会话自动滚动开关（与 electron-store 双写，首帧防闪切用） */
+export function writeChatAutoScrollEnabled(
+	value: boolean,
+	storageKey: string = CHAT_AUTO_SCROLL_LS_KEY,
+): void {
+	try {
+		writeLocal(storageKey, String(value));
+	} catch {
+		/* ignore */
+	}
+	// info 同窗口内 storage 事件不会触发，用自定义事件通知嵌入式面板立即同步
+	if (typeof window !== 'undefined') {
+		window.dispatchEvent(new Event(CHAT_AUTO_SCROLL_CHANGED_EVENT));
+	}
+}

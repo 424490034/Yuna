@@ -7,6 +7,7 @@ import {
   createPersonaId,
   isValidPersonaId,
   matchWorkspaceTarget,
+  normalizeApplyScopes,
   normalizePersonaConfig,
   normalizeRegistry,
   normalizeTargets,
@@ -19,7 +20,7 @@ function makeRegistry(personas: PersonaRegistry['personas'], active = 'a'): Pers
   return {
     version: 1,
     activePersonaId: active,
-    followOtherRuntimes: false,
+    applyScopes: { ide: true, harness: true, runtimes: false },
     stCompatEnabled: false,
     revision: 0,
     personas,
@@ -121,14 +122,48 @@ describe('normalizeRegistry', () => {
 
   it('保留开关与修订号', () => {
     const registry = normalizeRegistry({
-      followOtherRuntimes: true,
+      applyScopes: { ide: true, harness: false, runtimes: true },
       stCompatEnabled: true,
       revision: 7,
       personas: [],
     });
-    expect(registry.followOtherRuntimes).toBe(true);
+    expect(registry.applyScopes).toEqual({ ide: true, harness: false, runtimes: true });
     expect(registry.stCompatEnabled).toBe(true);
     expect(registry.revision).toBe(7);
+  });
+});
+
+describe('normalizeApplyScopes', () => {
+  it('存量 followOtherRuntimes=true 时三项全开', () => {
+    expect(normalizeApplyScopes(undefined, true)).toEqual({
+      ide: true,
+      harness: true,
+      runtimes: true,
+    });
+  });
+
+  it('无存量标记时回落默认（ide+harness 开，runtimes 关）', () => {
+    expect(normalizeApplyScopes(undefined, false)).toEqual({
+      ide: true,
+      harness: true,
+      runtimes: false,
+    });
+  });
+
+  it('显式传入时按值归一，缺省键补默认', () => {
+    expect(normalizeApplyScopes({ ide: false, harness: true }, false)).toEqual({
+      ide: false,
+      harness: true,
+      runtimes: false,
+    });
+  });
+
+  it('非法输入回落默认', () => {
+    expect(normalizeApplyScopes('bogus', false)).toEqual({
+      ide: true,
+      harness: true,
+      runtimes: false,
+    });
   });
 });
 

@@ -925,6 +925,7 @@ function recordTeamGenerateUsage(input: {
     let outputTokens = 0;
     let cacheReadTokens = 0;
     let cacheWriteTokens = 0;
+    let aiuNano: number | undefined;
     for (const step of input.res.steps ?? []) {
       const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
       if (!u) continue;
@@ -932,6 +933,10 @@ function recordTeamGenerateUsage(input: {
       outputTokens += u.outputTokens;
       cacheReadTokens += u.cachedTokens;
       cacheWriteTokens += u.cachedWriteTokens;
+      // info provider 上报 AI credits 时累加，缺省保持未知
+      if (u.aiuNano !== undefined) {
+        aiuNano = (aiuNano ?? 0) + u.aiuNano;
+      }
     }
     if (inputTokens > 0 || outputTokens > 0) {
       recordUsageEvent({
@@ -943,6 +948,7 @@ function recordTeamGenerateUsage(input: {
         output: outputTokens,
         cacheRead: cacheReadTokens,
         cacheWrite: cacheWriteTokens,
+        ...(aiuNano !== undefined ? { aiuNano } : {}),
         mode: 'team',
       });
       // info 成本闸收口：非流式调用已消耗 token 并入团队会话线程累计器（不遗漏）
@@ -1917,6 +1923,7 @@ async function runExpertTask(
     let outputTokens = 0;
     let cacheReadTokens = 0;
     let cacheWriteTokens = 0;
+    let aiuNano: number | undefined;
     try {
       for (const step of (await streamResult.steps) ?? []) {
         const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
@@ -1925,6 +1932,10 @@ async function runExpertTask(
         outputTokens += u.outputTokens;
         cacheReadTokens += u.cachedTokens;
         cacheWriteTokens += u.cachedWriteTokens;
+        // info provider 上报 AI credits 时累加，缺省保持未知
+        if (u.aiuNano !== undefined) {
+          aiuNano = (aiuNano ?? 0) + u.aiuNano;
+        }
       }
       if (inputTokens > 0 || outputTokens > 0) {
         recordUsageEvent({
@@ -1936,6 +1947,7 @@ async function runExpertTask(
           output: outputTokens,
           cacheRead: cacheReadTokens,
           cacheWrite: cacheWriteTokens,
+          ...(aiuNano !== undefined ? { aiuNano } : {}),
           mode: 'team',
         });
         // info 成本闸收口：专家流式轮已消耗 token 并入团队会话线程累计器（不遗漏）

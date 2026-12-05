@@ -221,6 +221,35 @@ describe('installPack / uninstallPack 安装卸载', () => {
     expect(config.pets[0].id).toBe('gemini');
   });
 
+  it('打包态从 resources/assets 读取内置 config/avatar', async () => {
+    /** 打包资源根（extraResources 落位） */
+    const resourcesRoot = path.join(tmpBase, 'resources');
+    /** 打包态内置素材目录 */
+    const packAssets = path.join(resourcesRoot, 'assets', 'pet-packs', 'ai-sisters');
+    fs.mkdirSync(packAssets, { recursive: true });
+    fs.writeFileSync(
+      path.join(packAssets, 'gemini-config.json'),
+      JSON.stringify(buildConfig(['gemini'])),
+      'utf-8',
+    );
+    fs.writeFileSync(path.join(packAssets, 'gemini-avatar.png'), Buffer.from('avatar'));
+    // info 模拟打包态：assets 不在 app.asar 内，只在 process.resourcesPath 下
+    fs.rmSync(path.join(tmpBase, 'app', 'assets'), { recursive: true, force: true });
+    Object.defineProperty(process, 'resourcesPath', {
+      value: resourcesRoot,
+      configurable: true,
+    });
+    try {
+      const result = await market.installPack('ai-sisters-pack-1');
+      expect(result.installedPets).toEqual(['gemini']);
+      expect(
+        fs.existsSync(path.join(tmpBase, 'userData', 'pet', 'gemini-config.json')),
+      ).toBe(true);
+    } finally {
+      Reflect.deleteProperty(process, 'resourcesPath');
+    }
+  });
+
   it('重复安装拒绝并保留已有文件', async () => {
     // info 用 pending 会话模拟并发安装中
     const first = market.installPack('ai-sisters-pack-1');

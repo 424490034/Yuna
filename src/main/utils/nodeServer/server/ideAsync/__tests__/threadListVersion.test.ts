@@ -35,6 +35,14 @@ describe('computeThreadRowVersion', () => {
 		).not.toBe(base);
 	});
 
+	it('末轮状态变化触发版本变化（增量列表可回传徽标状态）', () => {
+		const base = computeThreadRowVersion(makeInput());
+		expect(computeThreadRowVersion(makeInput({ turnStatus: 'error' }))).not.toBe(base);
+		expect(
+			computeThreadRowVersion(makeInput({ turnStatus: 'error' })),
+		).toBe(computeThreadRowVersion(makeInput({ turnStatus: 'error' })));
+	});
+
 	it('末条消息变化触发版本变化（消息摘要参与）', () => {
 		const base = computeThreadRowVersion(makeInput());
 		const appended = computeThreadRowVersion(

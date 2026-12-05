@@ -27,6 +27,12 @@ const toRecord = (raw: unknown): Record<string, string> | undefined => {
   return result;
 };
 
+// info 记录字段归一为去空字符串列表（工具启用/自动批准白名单）
+const toStringList = (raw: unknown): string[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(String).filter((name) => name.trim().length > 0);
+};
+
 // info IDE 形状配置 → 宿主 McpServerConfig（保存即信任，内存注册不落库）
 const ideToHostConfig = (raw: IdeMcpRecord) => {
   const now = Date.now();
@@ -41,9 +47,10 @@ const ideToHostConfig = (raw: IdeMcpRecord) => {
     baseUrl: typeof raw.url === 'string' ? raw.url : undefined,
     headers: toRecord(raw.headers),
     autoStart: raw.autoStart !== false,
-    autoApproveTools: [] as string[],
-    disabledTools: [] as string[],
-    disabledAutoApproveTools: [] as string[],
+    // info 工具级配置透传：自动批准/禁用/强制审批白名单直接影响工具注册与审批
+    autoApproveTools: toStringList(raw.autoApproveTools),
+    disabledTools: toStringList(raw.disabledTools),
+    disabledAutoApproveTools: toStringList(raw.disabledAutoApproveTools),
     isTrusted: true,
     sortOrder: 0,
     isActive: raw.enabled !== false,
@@ -132,6 +139,8 @@ export default async function (props: Props): Promise<IdeMcpRpcResp> {
           error: info.error,
           toolCount: info.toolCount,
           tools: info.tools ?? [],
+          // info 工具调用指标可选：无调用数据时不携带，保持旧字段兼容
+          ...(info.toolMetrics ? { toolMetrics: info.toolMetrics } : {}),
         };
       });
       return { ok: true, statuses };

@@ -6,6 +6,7 @@ import {
   CodeCli,
   CliProviderConfig,
   CodeCliToolState,
+  readCliGatewaySource,
 } from '../../../../../../../../../shared/types/codeCli';
 import { isSafeLaunchParameters } from '../../../../../../../../../shared/utils/launchParameters';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../shared/data/presets/codeCliTools';
@@ -131,20 +132,35 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     }
     // info preset 映射键为 CodeCli 枚举，string 入参索引需适配
     const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
-    // info 网关模式：真实 key 不落盘，model 转 providerId:model 地址格式
+    // info 网关来源与已配置网关引用
+    const gatewaySource = readCliGatewaySource(gatewayConfig?.config);
+    const isConfiguredGateway = isCurrentGateway && gatewaySource === 'configured';
+    const configuredGatewayId =
+      isConfiguredGateway && typeof gatewayConfig?.config?.gatewayId === 'string'
+        ? gatewayConfig.config.gatewayId
+        : null;
+    const configuredGatewayModelId =
+      isConfiguredGateway &&
+      typeof gatewayConfig?.config?.gatewayModelId === 'string'
+        ? gatewayConfig.config.gatewayModelId
+        : null;
+    // info 内置网关：底层供应商 id（真实 key 不落盘，model 转 providerId:model 地址）
     const gatewayProviderId =
       isCurrentGateway &&
+      !isConfiguredGateway &&
       typeof gatewayConfig?.config?.gatewayProviderId === 'string'
         ? gatewayConfig.config.gatewayProviderId
         : null;
     const launchProviderId = isCurrentOwnLogin
       ? CLI_OWN_LOGIN_PROVIDER_ID
-      : (gatewayProviderId ?? currentProviderId ?? undefined);
-    // info 启动模型传裸名（剥离目录前缀），避免 ANTHROPIC_MODEL 带斜杠；own-login 用 CLI 自身登录态不注入
-    // info 优先使用启动对话框本次选择的模型，未选择时回退配置默认模型
+      : isConfiguredGateway
+        ? undefined
+        : (gatewayProviderId ?? currentProviderId ?? undefined);
+    // info 启动模型传裸名（剥离目录前缀）；已配置网关直接使用裸模型，own-login 不注入
     const selectedModelId = launchModelId ?? currentProviderConfig?.modelId;
-    const resolvedLaunchModelId =
-      launchProviderId && selectedModelId && !isCurrentOwnLogin
+    const resolvedLaunchModelId = isConfiguredGateway
+      ? (configuredGatewayModelId ?? undefined)
+      : launchProviderId && selectedModelId && !isCurrentOwnLogin
         ? stripModelPrefix(selectedModelId, launchProviderId)
         : undefined;
     const res = await launchTool({
@@ -155,7 +171,15 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
         terminal: selectedTerminal ?? '',
         providerId: launchProviderId,
         modelId: resolvedLaunchModelId,
-        gateway: isCurrentGateway && !!gatewayProviderId,
+        gateway: isConfiguredGateway
+          ? true
+          : isCurrentGateway && !!gatewayProviderId,
+        ...(isConfiguredGateway
+          ? {
+              gatewaySource: 'configured' as const,
+              gatewayId: configuredGatewayId ?? undefined,
+            }
+          : {}),
         // info 启动副指令：非空才携带（空串表示不追加）
         parameters: trimmedParameters || undefined,
       },
@@ -167,6 +191,7 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
         launchModelId &&
         currentProviderId &&
         !isCurrentOwnLogin &&
+        !isConfiguredGateway &&
         launchModelId !== currentProviderConfig?.modelId
       ) {
         try {

@@ -10,8 +10,17 @@
  */
 
 import type { UsageEventKind } from '../../../../../shared/ide/usageEventKind';
+import {
+  normalizeAgentType,
+  normalizeAgentTypeValue,
+  type AgentType,
+  type KnownAgentType,
+  type NormalizedAgentType,
+} from './agentTypeCore';
 
 export type { UsageEventKind } from '../../../../../shared/ide/usageEventKind';
+export { normalizeAgentType, normalizeAgentTypeValue };
+export type { AgentType, KnownAgentType, NormalizedAgentType };
 
 /** 分类输入所需的最小事件字段 */
 export interface UsageEventClassInput {
@@ -99,6 +108,29 @@ export function normalizeUsagePurpose(purpose?: string): string {
 }
 
 /**
+ * 按既有事件来源解析代理来源维度（显式字段优先，其次按用途归类）
+ *
+ * @param event 含显式代理来源、用途与后台标记的事件
+ * @returns 代理来源（缺省 main）
+ */
+export function resolveAgentType(event: {
+  agentType?: unknown;
+  purpose?: string;
+  background?: boolean;
+}): AgentType {
+  // info 显式来源存在即以其为准（脏值/未知统一为 unknown），仅字段缺省时按旧数据用途映射
+  if (event.agentType !== undefined) {
+    return normalizeAgentType(event.agentType);
+  }
+  const purpose = normalizeUsagePurpose(event.purpose);
+  // info 子代理与团队轮按现有用途归入子代理来源
+  if (purpose === 'subagent' || purpose === 'team') {
+    return 'subagent';
+  }
+  return 'main';
+}
+
+/**
  * 归类单个用量事件
  *
  * @param event 含用途与后台标记的事件
@@ -112,6 +144,10 @@ export function classifyUsageEventKind(event: {
   // info 后台标记与后台用途优先归类，避免后台子代理落入 subagent 统计
   if (event.background === true || purpose === 'background') {
     return 'background';
+  }
+  // info 本地模型网关调用单独归类，避免混入主轮口径
+  if (purpose === 'local-gateway') {
+    return 'local-gateway';
   }
   if (purpose === 'subagent' || purpose === 'team') {
     return 'subagent';

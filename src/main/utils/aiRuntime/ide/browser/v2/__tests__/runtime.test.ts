@@ -12,7 +12,13 @@ import {
   resolveRelayDiscoveryPath,
   writeRelayDiscovery,
 } from '../nativeHost';
-import { publishRelayEndpoint, readRelayEndpoint } from '../runtime';
+import { PANEL_RESUME_LAUNCH_PREFIX } from '../resumeLaunch';
+import {
+  consumeRelayResumeLaunchArg,
+  publishRelayEndpoint,
+  readRelayEndpoint,
+  resolveRelayResumeSessionRoots,
+} from '../runtime';
 
 describe('Browser Relay 发现运行时', () => {
   let tempRoot = '';
@@ -57,5 +63,37 @@ describe('Browser Relay 发现运行时', () => {
     });
     expect(result.ok).toBe(false);
     expect(result.reason).toBe('discovery-owner-gone');
+  });
+
+  it('恢复根目录包含用户数据目录与共享目录', () => {
+    const roots = resolveRelayResumeSessionRoots({
+      env: {},
+      platform: 'win32',
+      home: tempRoot,
+      userDataDir: tempRoot,
+    });
+    expect(roots).toContain(tempRoot);
+  });
+
+  it('无参数不触发恢复，携带有效路径时恢复后再启动', async () => {
+    const restore = jest.fn(async () => undefined);
+    const absent = await consumeRelayResumeLaunchArg({
+      argv: [],
+      home: tempRoot,
+      userDataDir: tempRoot,
+      restore,
+    });
+    expect(absent.status).toBe('none');
+    expect(restore).not.toHaveBeenCalled();
+
+    const sessionPath = path.join(tempRoot, 'sessions', 'thread-1.jsonl');
+    const resumed = await consumeRelayResumeLaunchArg({
+      argv: [PANEL_RESUME_LAUNCH_PREFIX + sessionPath],
+      home: tempRoot,
+      userDataDir: tempRoot,
+      restore,
+    });
+    expect(resumed.status).toBe('resumed');
+    expect(restore).toHaveBeenCalledWith(path.normalize(sessionPath));
   });
 });

@@ -69,13 +69,12 @@ export function isToolResultFailure(output: unknown): boolean {
 
 /** 构造中途待办提醒文案（含未完成项数） */
 export function buildMidRunTodoNudge(incompleteCount: number): string {
-  const plural = incompleteCount !== 1;
+  const plural = incompleteCount !== 1 ? 's' : '';
   return (
-    '[计划校准提醒] 你已连续进行了多次写类操作但未更新待办清单。' +
-    `当前仍有 ${incompleteCount} 个未完成待办项。` +
-    '请暂停一下，用 TodoWrite 更新这些待办的状态' +
-    (plural ? '（完成项标记 completed，进行项标记 in_progress）' : '') +
-    '，确认你的操作仍在原定计划内；如已偏离，请调整待办后再继续。'
+    '<system-reminder>\n' +
+    `${incompleteCount} todo item${plural} still open. ` +
+    'If you finished a task since last `TodoWrite` update, mark it done now so progress stays visible; otherwise keep working.\n' +
+    '</system-reminder>'
   );
 }
 

@@ -63,6 +63,7 @@ import {
 } from '../utils/acpStreamStore';
 import { useCodeCliAcpDeleteSession } from '../apis/codeCliAcp';
 import { clearLoopRunState, setLoopRunState } from './loopRunStore';
+import { clearAutoRetryStatus, setAutoRetryStatus } from './autoRetryStore';
 import { readCleanseRunState, setCleanseRunState } from './cleanseRunStore';
 import {
 	completeCleanseSnapshot,
@@ -669,11 +670,18 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				}
 				return;
 			}
-			// info 首批 text-only：携带图片/文件/知识库引用等非文本 parts 时显式拒绝（与主进程约束同源）
-			if (partsPayload && partsPayload.some((p) => p.kind !== 'text')) {
+			// info text + 图片可用；文件/知识库等其余结构化引用显式拒绝（与主进程约束同源）
+			if (
+				partsPayload &&
+				partsPayload.some((p) => p.kind !== 'text' && p.kind !== 'image_ref')
+			) {
 				(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('app.codeCliAcpTextOnly'));
 				return;
 			}
+			// info 图片以工作区相对路径传给主进程读取并转 base64（避免渲染层大块 IPC）
+			const acpImageBlocks = (partsPayload ?? [])
+				.filter((p): p is Extract<UserMessagePart, { kind: 'image_ref' }> => p.kind === 'image_ref')
+				.map((p) => ({ type: 'image' as const, path: p.relPath, mimeType: p.mimeType }));
 			// info 1:1 参考语义（sendMessage 即返 turnId/msgId）：用户消息由主进程先行落库，
 			// info 此处只收敛输入框/等待态；prompt 即返后 loadMessages 拉取落库消息上屏（单一来源不重复）
 			rt.setComposerSegments([]);
@@ -684,7 +692,13 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			try {
 				const res = await axiosInstance.post(
 					NodeIPCServerUrl.CodeCliAcpPrompt,
-					{ threadId: targetThreadId, blocks: [{ type: 'text', text }] },
+					{
+						threadId: targetThreadId,
+						blocks: [
+							...(text.trim() ? [{ type: 'text' as const, text }] : []),
+							...acpImageBlocks,
+						],
+					},
 					// info 主进程即返 turnId/msgId（回合后台执行），无需长超时
 					{ timeout: 30_000 },
 				);
@@ -1006,6 +1020,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		rt.markAwaitingAsyncWork(threadToAbort, false);
 		rt.setAwaitingReply(false);
 		rt.setStreamingThreadId(null);
+		// info 中止即清除该线程自动重试进行态（退避等待被中止时状态行立即消失，不等 done 回包）
+		clearAutoRetryStatus(threadToAbort);
 	}, []);
 
 	// info 用户「继续」：不追加用户消息，主进程按未回答 prompt 原样续跑或注入隐藏续跑指令
@@ -1315,6 +1331,23 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						status: payload.status,
 						round: payload.round ?? 0,
 						maxRounds: payload.maxRounds ?? 0,
+					});
+				}
+				return;
+			}
+			if (payload.type === 'auto_retry') {
+				// info 自动重试进行态推送：retrying=退避等待中写入 store 驱动状态行；
+				// info cleared=退避结束/开跑即清除，同一线程始终只保留一条状态
+				if (payload.status === 'cleared') {
+					clearAutoRetryStatus(payload.threadId);
+				} else {
+					setAutoRetryStatus(payload.threadId, {
+						attempt: payload.attempt ?? 0,
+						maxAttempts: payload.maxAttempts ?? 0,
+						reason: payload.reason ?? 'transient',
+						...(payload.deadlineEpochMs !== undefined
+							? { deadlineEpochMs: payload.deadlineEpochMs }
+							: {}),
 					});
 				}
 				return;
@@ -1808,6 +1841,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					success: payload.success,
 					toolCallId: payload.toolCallId,
 				});
+			} else if (payload.type === 'tool_render_details') {
+				if (!payload.parentToolCallId) {
+					upsertLiveBlocks({
+						type: 'tool_render_details',
+						toolCallId: payload.toolCallId,
+						...(payload.name ? { name: payload.name } : {}),
+						details: payload.details,
+					});
+				}
 			} else if (payload.type === 'tool_progress') {
 				if (!payload.parentToolCallId) {
 					upsertLiveBlocks({
@@ -1845,6 +1887,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				// info 终态按线程精确摘除路由与 nonce（多线程并行不影响其他线程）
 				rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
 				rt.ipcStreamNonceRef.current.delete(payload.threadId);
+				// info 本轮结束为终态：清除该线程自动重试进行态（成功/中止均由 done 收尾）
+				clearAutoRetryStatus(payload.threadId);
 				// info 本轮（含续跑轮）结束：清除该线程续跑流内提示
 				rt.setContinuationNoticeByThread?.((prev) => {
 					if (!prev[payload.threadId]) {
@@ -2000,6 +2044,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				// info 终态按线程精确摘除路由与 nonce（多线程并行不影响其他线程）
 				rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
 				rt.ipcStreamNonceRef.current.delete(payload.threadId);
+				// info 失败为终态：清除该线程自动重试进行态，避免状态行残留
+				clearAutoRetryStatus(payload.threadId);
 				// info 出错即终态：摘掉「等后台任务」标记，避免壳头停在等待态
 				rt.markAwaitingAsyncWork(payload.threadId, false);
 				rt.clearRootUserInputRequest(payload.threadId);
@@ -2025,6 +2071,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						...(payload.errorCode ? { code: payload.errorCode } : {}),
 						...(payload.retryable !== undefined ? { retryable: payload.retryable } : {}),
 						...(errorDetail ? { detail: errorDetail } : {}),
+						...(payload.kind ? { kind: payload.kind } : {}),
+						...(payload.resetsAtMs !== undefined ? { resetsAtMs: payload.resetsAtMs } : {}),
+						...(payload.retryAfterMs !== undefined
+							? { retryAfterMs: payload.retryAfterMs }
+							: {}),
 					};
 					rt.setMessages((messages) => {
 						const last = messages[messages.length - 1];

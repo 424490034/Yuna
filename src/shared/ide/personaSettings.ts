@@ -73,13 +73,31 @@ export interface PersonaSummary {
 }
 
 /** 人设注册表 */
+/** 人设适用范围（哪些会话/运行时读取当前生效人设） */
+export interface PersonaApplyScopes {
+  /** IDE 会话 */
+  ide: boolean;
+  /** Harness 调度（superagent orchestrator/worker 轮） */
+  harness: boolean;
+  /** 其他运行时（openclaw/bot/team 等） */
+  runtimes: boolean;
+}
+
+/** 适用范围默认值：IDE 与 Harness 都适用（其他运行时默认关闭） */
+export const DEFAULT_PERSONA_APPLY_SCOPES: PersonaApplyScopes = {
+  ide: true,
+  harness: true,
+  runtimes: false,
+};
+
+/** 人设注册表 */
 export interface PersonaRegistry {
   /** 结构版本 */
   version: 1;
   /** 全局生效人设标识 */
   activePersonaId: string;
-  /** 非 IDE 运行时是否跟随当前人设 */
-  followOtherRuntimes: boolean;
+  /** 适用范围（读取当前生效人设的会话/运行时集合） */
+  applyScopes: PersonaApplyScopes;
   /** SillyTavern 高级能力总开关 */
   stCompatEnabled: boolean;
   /** 修订号（参与提示词缓存指纹） */

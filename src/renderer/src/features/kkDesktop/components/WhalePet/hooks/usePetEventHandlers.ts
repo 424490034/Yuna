@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
 import type { PetSettingsState } from './usePetSettings';
@@ -17,6 +17,7 @@ import { ANIMATION_GROUPS } from '../consts/animations';
 import type { PetAnimations } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
+import { selectIdleTheaterPool } from '../utils/packAnimationPools';
 import { playSuccess, playFail } from '../utils/sound';
 import { playVoiceCue } from '../utils/voiceCue';
 import {
@@ -601,9 +602,9 @@ export const usePetEventHandlers = ({
       const noticeSpeech =
         kind === 'pomodoro' ? '休息一下' : kind === 'night-care' ? '早点休息' : '陪你聊会儿';
       announce({ category: 'interaction', fallbackText: noticeSpeech });
-      animation.playSpecial(pickRandomAvoidRepeat(ANIMATION_GROUPS.idlePool, null), text);
+      animation.playSpecial(pickRandomAvoidRepeat(selectIdleTheaterPool(chatPackAnimations), null), text);
     },
-    [animation, settingsRef, announce, workOutputActive],
+    [animation, settingsRef, announce, workOutputActive, chatPackAnimations],
   );
 
   /** 下载通知：气泡展示完整内容，按结果播放音效并播报摘要 */

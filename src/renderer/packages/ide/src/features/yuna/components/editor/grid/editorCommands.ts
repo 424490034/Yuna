@@ -9,6 +9,7 @@ import { getNeighborViews } from './gridModel';
 import type { EditorPartLayout } from './applyLayout';
 import type { UseGridLayoutApi } from './useGridLayout';
 import type { EditorGroupsCoreApi } from '../../../hooks/useEditorGroups';
+import { canonicalKeyId } from '../../../utils/keybindingConflictCore';
 
 /** 命令 API 依赖（由装配层注入） */
 export interface EditorCommandsApi {
@@ -340,15 +341,15 @@ export const P0_KEYBINDINGS: KeybindingTable = {
 	'alt+arrowright': 'workbench.action.navigateForward',
 };
 
-/** 规范化键盘事件为「ctrl+alt+shift+key」描述（小写） */
+/** 规范化键盘事件为「ctrl+alt+shift+meta+key」描述（复用 canonical 归一） */
 export function normalizeKeyEvent(e: KeyboardEvent): string {
 	const parts: string[] = [];
 	if (e.ctrlKey) parts.push('ctrl');
 	if (e.altKey) parts.push('alt');
 	if (e.shiftKey) parts.push('shift');
 	if (e.metaKey) parts.push('meta');
-	parts.push(e.key.toLowerCase());
-	return parts.join('+');
+	parts.push(e.key === ' ' ? 'space' : e.key);
+	return canonicalKeyId(parts.join('+'));
 }
 
 /** 键位分发器工厂：键位表 → 事件处理器（纯函数，供 hook 与测试复用） */

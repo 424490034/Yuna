@@ -27,6 +27,10 @@ const getMenuHeight = (menuItems: MacMenuItem[]): number => {
   );
 };
 
+// info 菜单项身份：优先稳定 key，其次动作/文案
+const getMenuItemIdentity = (item: MacMenuItem): string =>
+  item.key ?? item.action ?? item.label;
+
 // info 菜单安全边距
 const MenuSafeMargin = 8;
 
@@ -78,6 +82,24 @@ const SubMenuLayer = ({
   const [activeAnchor, setActiveAnchor] = useState<MacMenuItemRect | null>(null);
   const [measuredTop, setMeasuredTop] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // info 父级子项数据刷新后同步当前展开的三级菜单，避免停留在旧对象
+  useEffect(() => {
+    if (!activeItem) return;
+
+    const next = item.children?.find(
+      (child) =>
+        getMenuItemIdentity(child) === getMenuItemIdentity(activeItem),
+    );
+    if (!next) {
+      setActiveItem(null);
+      setActiveAnchor(null);
+      return;
+    }
+    if (next !== activeItem) {
+      setActiveItem(next);
+    }
+  }, [activeItem, item.children]);
 
   // info 当前层定位：优先右侧展开，空间不足时左侧
   const position = useMemo(() => {
@@ -186,6 +208,23 @@ export const MacContextMenu = () => {
   const [measuredMenuTop, setMeasuredMenuTop] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const closeSubMenuTimerRef = useRef<number | null>(null);
+
+  // info 菜单数据异步刷新后同步当前二级菜单，避免编码 CLI 占位内容停留在旧对象
+  useEffect(() => {
+    if (!subMenuItem) return;
+
+    const next = items.find(
+      (item) => getMenuItemIdentity(item) === getMenuItemIdentity(subMenuItem),
+    );
+    if (!next) {
+      setSubMenuItem(null);
+      setSubMenuAnchor(null);
+      return;
+    }
+    if (next !== subMenuItem) {
+      setSubMenuItem(next);
+    }
+  }, [items, subMenuItem]);
 
   // info 菜单定位坐标
   const menuPosition = useMemo(() => {

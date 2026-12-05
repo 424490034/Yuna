@@ -7,11 +7,12 @@ import {
   DEFAULT_LOCAL_STT_TIER,
   DEFAULT_LOCAL_TTS_MODEL,
   type LocalSttTier,
+  type LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
 import {
-  persistTtsModelChoice,
-  readTtsModelChoice,
-  type TtsModelChoice,
+  persistLocalSttModel,
+  persistLocalTtsModel,
+  readLocalVoiceModelSelection,
 } from '../../../utils/ttsEngineSettings';
 import { useLocalModelSettingsGet, useLocalModelStatus } from './localModelsApi';
 import {
@@ -51,9 +52,10 @@ export function useLocalModels(
     ffmpeg: false,
   });
   const [sttTier, setSttTier] = useState<LocalSttTier>(DEFAULT_LOCAL_STT_TIER);
-  const [ttsModel, setTtsModel] = useState<TtsModelChoice>(DEFAULT_LOCAL_TTS_MODEL);
+  const [ttsModel, setTtsModel] = useState<LocalTtsModelId>(DEFAULT_LOCAL_TTS_MODEL);
   const [mirrorInput, setMirrorInput] = useState('');
   const [mirrorSaving, setMirrorSaving] = useState(false);
+  const [sttEngineSaving, setSttEngineSaving] = useState(false);
   const [ttsEngineSaving, setTtsEngineSaving] = useState(false);
 
   const [, queryStatus] = useLocalModelStatus();
@@ -109,7 +111,7 @@ export function useLocalModels(
       { kind: 'ocr' },
       { kind: 'stt', tier: sttTier },
       { kind: 'ffmpeg' },
-      ...(ttsModel === 'edge' ? [] : [{ kind: 'tts' as const, modelId: ttsModel }]),
+      { kind: 'tts', modelId: ttsModel },
     ];
     for (const query of queries) {
       try {
@@ -121,17 +123,33 @@ export function useLocalModels(
     }
   }, [refreshStatus, sttTier, ttsModel]);
 
-  /** 持久化 TTS 引擎选择（Edge/本地模型切换） */
-  const persistTtsChoice = useCallback(
-    async (choice: TtsModelChoice): Promise<void> => {
+  /** 持久化本地合成模型（只写模型字段，不切换运行时引擎） */
+  const persistLocalTts = useCallback(
+    async (model: LocalTtsModelId): Promise<void> => {
       if (!shell) {
         return;
       }
       setTtsEngineSaving(true);
       try {
-        await persistTtsModelChoice(shell, choice);
+        await persistLocalTtsModel(shell, model);
       } finally {
         setTtsEngineSaving(false);
+      }
+    },
+    [shell],
+  );
+
+  /** 持久化本地识别档位（只写档位字段，不切换运行时引擎） */
+  const persistLocalStt = useCallback(
+    async (tier: LocalSttTier): Promise<void> => {
+      if (!shell) {
+        return;
+      }
+      setSttEngineSaving(true);
+      try {
+        await persistLocalSttModel(shell, tier);
+      } finally {
+        setSttEngineSaving(false);
       }
     },
     [shell],
@@ -145,16 +163,19 @@ export function useLocalModels(
   const settingsGetRef = useRef(settingsGet);
   settingsGetRef.current = settingsGet;
 
-  /** 挂载时串行查询四个模型状态 */
+  /** 挂载时串行查询静态模型状态；语音模型在读取本地选择后再查 */
   useEffect(() => {
     const queries: LocalModelQuery[] = [
       { kind: 'embedding' },
       { kind: 'ocr' },
-      { kind: 'stt', tier: DEFAULT_LOCAL_STT_TIER },
       // info ffmpeg 运行时与语音链路无关，独立查询安装与来源状态
       { kind: 'ffmpeg' },
-      // info 无 shell 时 TTS 状态由下方选择 effect 查询，这里跳过默认模型覆盖 Edge 在线态
-      ...(shell ? [] : [{ kind: 'tts' as const, modelId: DEFAULT_LOCAL_TTS_MODEL }]),
+      ...(shell
+        ? []
+        : [
+            { kind: 'stt' as const, tier: DEFAULT_LOCAL_STT_TIER },
+            { kind: 'tts' as const, modelId: DEFAULT_LOCAL_TTS_MODEL },
+          ]),
     ];
     const loadAll = async (): Promise<void> => {
       // info 串行查询：共享 useRequest 实例并发请求会互相取消，导致已下载模型被误判为未下载
@@ -170,29 +191,27 @@ export function useLocalModels(
     void loadAll();
   }, [shell]);
 
-  /** 挂载时读取语音引擎选择（Edge/本地模型） */
+  /** 挂载时读取本地语音模型选择并按所选档位/模型查询状态 */
   useEffect(() => {
     if (!shell) {
       return undefined;
     }
     let cancelled = false;
-    readTtsModelChoice(shell)
-      .then((choice) => {
+    readLocalVoiceModelSelection(shell)
+      .then((selection) => {
         if (cancelled) {
           return;
         }
-        setTtsModel(choice);
-        if (choice === 'edge') {
-          applySnapshot('tts', { status: 'online', progress: 100 });
-        } else {
-          refreshRef.current({ kind: 'tts', modelId: choice }).catch(() => undefined);
-        }
+        setSttTier(selection.sttLocalModel);
+        setTtsModel(selection.localTtsModel);
+        refreshRef.current({ kind: 'stt', tier: selection.sttLocalModel }).catch(() => undefined);
+        refreshRef.current({ kind: 'tts', modelId: selection.localTtsModel }).catch(() => undefined);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [applySnapshot, shell]);
+  }, [shell]);
 
   /** 挂载时读取下载源设置 */
   useEffect(() => {
@@ -220,7 +239,8 @@ export function useLocalModels(
     t,
     sttTier,
     ttsModel,
-    persistTtsChoice,
+    persistLocalTts,
+    persistLocalStt,
     mirrorInput,
     setSttTier,
     setTtsModel,
@@ -249,6 +269,7 @@ export function useLocalModels(
     ttsModel,
     mirrorInput,
     mirrorSaving,
+    sttEngineSaving,
     ttsEngineSaving,
     setMirrorInput,
     refreshAll,

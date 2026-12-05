@@ -45,9 +45,9 @@ describe('buildAcpMcpServers', () => {
     ]);
 
     expect(servers).toEqual<AcpMcpServer[]>([
-      { name: 'local', type: 'stdio', command: 'node', args: ['server.js'], env: { A: '1' } },
-      { name: 'remote', type: 'http', url: 'https://mcp.example', headers: { X: '1' } },
-      { name: 'sse', type: 'sse', url: 'https://sse.example' },
+      { name: 'local', command: 'node', args: ['server.js'], env: [{ name: 'A', value: '1' }] },
+      { name: 'remote', type: 'http', url: 'https://mcp.example', headers: [{ name: 'X', value: '1' }] },
+      { name: 'sse', type: 'sse', url: 'https://sse.example', headers: [] },
     ]);
   });
 
@@ -106,8 +106,8 @@ async function handshake(
 
 describe('会话创建下发 MCP server', () => {
   const declared: AcpMcpServer[] = [
-    { name: 'local', type: 'stdio', command: 'node', args: ['server.js'] },
-    { name: 'remote', type: 'http', url: 'https://mcp.example' },
+    { name: 'local', command: 'node', args: ['server.js'], env: [] },
+    { name: 'remote', type: 'http', url: 'https://mcp.example', headers: [] },
   ];
 
   it('session/new 携带声明列表', async () => {

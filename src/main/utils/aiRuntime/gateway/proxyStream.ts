@@ -35,6 +35,7 @@ import { shouldReplayGoogleNativeContent } from '../compat/googleRequestShapingC
 
 // info gemini 哨兵后缀剥离（网关入口统一防线）
 import { stripGeminiGatewayModelSuffix } from '../../../../shared/utils/apiGateway';
+import { extractStepUsage, type AccumulatedUsage } from '../core/usageObserver';
 
 const logger = aiLogger;
 
@@ -105,6 +106,8 @@ export interface MessageConfig {
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
   onComplete?: () => void;
+  // info 上游用量回调（成功轮次完成时触发；本地模型网关用于落账）
+  onUsage?: (usage: AccumulatedUsage) => void;
   // info HTTP 请求头（用于从自定义 header 提取 providerKey 等信息）
   headers?: Record<string, string | string[] | undefined>;
 }
@@ -120,6 +123,50 @@ function resolveErrorStatus(error: unknown): number {
         ? (error as { statusCode: number }).statusCode
         : undefined;
   return status !== undefined && status >= 400 ? status : 400;
+}
+
+// info 网络类错误码（连接失败/超时，供网关降级识别）
+const NETWORK_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'ABORT_ERR',
+]);
+
+// info 判断错误是否属于网络连接类（无法获得上游 HTTP 状态）
+function isNetworkLikeError(error: unknown, depth = 0): boolean {
+  if (!error || typeof error !== 'object' || depth > 2) return false;
+  const source = error as {
+    code?: unknown;
+    name?: unknown;
+    message?: unknown;
+    cause?: unknown;
+    errors?: unknown;
+  };
+  const code = source.code;
+  if (typeof code === 'string' && NETWORK_ERROR_CODES.has(code)) return true;
+  if (source.name === 'AbortError' || source.name === 'TimeoutError') return true;
+  if (
+    typeof source.message === 'string' &&
+    /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|timed out|timeout/i.test(
+      source.message,
+    )
+  ) {
+    return true;
+  }
+  if (source.cause && isNetworkLikeError(source.cause, depth + 1)) return true;
+  if (
+    Array.isArray(source.errors) &&
+    source.errors.some((item) => isNetworkLikeError(item, depth + 1))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -162,9 +209,20 @@ export function buildProtocolErrorResponse(
     message,
   });
 
+  // info 网络类错误额外打标，便于本地模型网关做供应商降级
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const networkError =
+    (error as { upstreamNetworkError?: boolean })?.upstreamNetworkError === true ||
+    isNetworkLikeError(error);
+  if (networkError) {
+    headers['x-yuna-upstream-error'] = 'network';
+  }
+
   return new Response(JSON.stringify(formatted.body), {
     status: formatted.status,
-    headers: { 'Content-Type': 'application/json' },
+    headers,
   });
 }
 
@@ -197,6 +255,7 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     outputFormat = 'anthropic',
     onError,
     onComplete,
+    onUsage,
     signal,
   } = config;
   const params = config.params as InputParams;
@@ -204,7 +263,7 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
   const asClientError = (error: unknown): Error & { status: number } => {
     const err = (
       error instanceof Error ? error : new Error(String(error))
-    ) as Error & { status: number };
+    ) as Error & { status: number; upstreamNetworkError?: boolean };
     // info P0-3 错误 5xx 化：上游已带状态码（>=400）时保留，网关自身错误默认 400
     // info 此前固定 400，上游 5xx（配额/服务不可用）被错误归类为客户端参数错误
     const upstreamStatus =
@@ -217,6 +276,9 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
       upstreamStatus !== undefined && upstreamStatus >= 400
         ? upstreamStatus
         : 400;
+    // info 无上游状态且属于网络类错误时打标，供降级判断
+    err.upstreamNetworkError =
+      upstreamStatus === undefined && isNetworkLikeError(error);
     return err;
   };
 
@@ -678,15 +740,22 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
                   },
                 } as unknown as UIMessageChunk;
                 adapter.transformChunk(metadataChunk);
+                // info 成功轮次用量回调（本地模型网关落账）
+                const accumulatedUsage = extractStepUsage({ usage: part.totalUsage });
+                if (accumulatedUsage) onUsage?.(accumulatedUsage);
               }
             } else if (part.type === 'error') {
               onError?.(part.error);
+              // info 尚未提交响应头时直接失败，让网关感知上游错误并触发降级
+              if (startupState === 'pending') {
+                streamFailed = true;
+                fail(part.error);
+                break;
+              }
               const errorFrame = buildStreamErrorFrame(
                 outputFormat,
                 part.error,
               );
-              // info P2-3: 先 commit 确保错误帧随响应头发出（避免缓冲帧被后续清理丢弃）
-              commit();
               write(errorFrame);
               // info P2-3: 错误帧写出后立即终止流，不再输出完成帧（message_delta/message_stop/[DONE]）
               streamFailed = true;
@@ -800,6 +869,9 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
                 : {}),
             },
           } as unknown as UIMessageChunk);
+          // info 成功轮次用量回调（本地模型网关落账）
+          const accumulatedUsage = extractStepUsage({ usage: part.totalUsage });
+          if (accumulatedUsage) onUsage?.(accumulatedUsage);
         }
       } else if (part.type === 'error') {
         onError?.(part.error);

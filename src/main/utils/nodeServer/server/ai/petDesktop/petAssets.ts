@@ -14,13 +14,9 @@ import {
   scanPetPacks,
 } from '../../../../petDesktop/petPackScanner';
 import type { PetPackEntry } from '../../../../petDesktop/petPackScanner';
+import { resolvePetBuiltinAssetsRoot } from '../../../../petDesktop/petAssetPaths';
 
 type Props = LogicFuncProps<unknown, unknown>;
-
-/** 内置皮肤包目录（assets/animations 同级约定，缺失时静默跳过） */
-function builtinPetRoot(): string {
-  return path.join(app.getAppPath(), 'assets', 'pet');
-}
 
 /** 用户皮肤包目录（userData/pet） */
 function userPetRoot(): string {
@@ -30,7 +26,7 @@ function userPetRoot(): string {
 /** 重新扫描双轨皮肤包并返回合法列表（内置目录缺失只回 userData，不报错） */
 export function collectPetPacks(): PetPackEntry[] {
   try {
-    return scanPetPacks(userPetRoot(), builtinPetRoot()).packs;
+    return scanPetPacks(userPetRoot(), resolvePetBuiltinAssetsRoot()).packs;
   } catch {
     // info 扫描失败不阻断设置快照，仅返回空列表
     return [];

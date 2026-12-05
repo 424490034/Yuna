@@ -4,6 +4,7 @@ import { DATABASE_PATH } from '../../config/folderAssets';
 import { StoreStorageKey } from '../../consts';
 import { PageTypeProps } from '../nodeServer/types';
 import { isDevelopment } from '../../config/config';
+import { logError } from '../logger';
 import {
   buildCreateIndexStatement,
   buildKeysetWhereGroups,
@@ -15,8 +16,13 @@ import {
   type ScalarCursorValue,
 } from './sqliteKnexCore';
 import { createSqliteAfterCreate } from './sqliteConnectionPragmas';
+import { initializeKnexSchema } from './knexSchemaInit';
+import { sqliteFileIdentity } from './sqliteSchemaCore';
 
 const dbBaseName = isDevelopment ? 'dev_database.sqlite' : 'database.sqlite';
+
+// info 主库 schema 版本：结构变更时递增，未递增则沿用上次已应用的迁移
+const DATABASE_SCHEMA_VERSION = 1;
 
 type KnexCloseProps = {
   onOk?: () => void;
@@ -152,10 +158,22 @@ class DatabaseService {
   private db: Knex | null = null;
   private functions: Array<() => void> = []; // 用来存储注册的函数
   private logicsFunctions: Array<() => void> = [];
+  // info 已连接后注册任务的串行补执行链（防止并发重复建表）
+  private lateChain: Promise<void> = Promise.resolve();
 
   // info 注册函数
   register(fn: () => void): void {
     this.functions.push(fn);
+    // info DB 已连接后注册的建表任务需立即补执行：延迟导入的 store 晚于 connect 注册，否则对应表永不创建
+    if (this.db) {
+      this.lateChain = this.lateChain.then(async () => {
+        try {
+          await fn();
+        } catch (error) {
+          logError(error, '[knex] 连接后注册的建表任务补执行失败');
+        }
+      });
+    }
   }
 
   isConnected(): boolean {
@@ -164,7 +182,9 @@ class DatabaseService {
 
   // info 批量调用所有已注册的函数
   async invokeAll() {
-    for (let index = 0; index < this.functions.length; index++) {
+    // info 快照长度：循环期间新注册的任务由 register 的补执行链负责，避免双重执行
+    const total = this.functions.length;
+    for (let index = 0; index < total; index++) {
       const func = this.functions[index];
       await func();
     }
@@ -184,22 +204,39 @@ class DatabaseService {
 
   // 连接数据库
   async connect(dbPath = dbBaseName, callback?: () => void): Promise<void> {
-    if (!this.db) {
-      this.db = await knex({
+    if (this.db) {
+      return;
+    }
+    const filename = path.join(DATABASE_PATH, dbPath);
+    // info 文件被替换时重建一次连接，避免把新库当旧库继续使用
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // info 每轮打开前记录文件身份，用于识别初始化期间库被替换
+      const identity = sqliteFileIdentity(filename);
+      const connection = await knex({
         client: 'better-sqlite3',
-        connection: {
-          filename: path.join(DATABASE_PATH, dbPath),
-        },
+        connection: { filename },
         useNullAsDefault: true, // SQLite 特性
         // info 逐连接应用 WAL/NORMAL/busy_timeout/外键，避免多连接下仅单连接生效
         pool: {
           afterCreate: createSqliteAfterCreate(),
         },
       });
-      await this.invokeAll();
-      callback?.();
-      // this.createTable();
+      this.db = connection;
+      const outcome = await initializeKnexSchema({
+        db: connection,
+        version: DATABASE_SCHEMA_VERSION,
+        apply: () => this.invokeAll(),
+        dbPath: filename,
+        identity,
+      });
+      if (outcome !== 'replaced') {
+        callback?.();
+        return;
+      }
+      await connection.destroy();
+      this.db = null;
     }
+    throw new Error(`SQLite 数据库文件在初始化期间被替换: ${filename}`);
   }
 
   // 关闭数据库连接

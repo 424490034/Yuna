@@ -103,6 +103,8 @@ async function resolveArrayValue(
   resolveCommand?: (value: string) => Promise<string | undefined>,
 ): Promise<ResolvedScopedSetting> {
   const appended: unknown[] = [];
+  // info replace 语义：高层命中整体替换低层；append 语义沿用逐层追加
+  let replaced: unknown[] | null = null;
   let provenance: SettingsValueSource = 'default';
   let matched = false;
   for (const entry of entries) {
@@ -117,12 +119,17 @@ async function resolveArrayValue(
     matched = true;
     provenance = entry.source;
     const resolved = await resolveCommandLayerValue(handle, prepared.value, resolveCommand);
-    appended.push(...(Array.isArray(resolved) ? resolved : []));
+    const items = Array.isArray(resolved) ? resolved : [];
+    if (handle.merge === 'replace') {
+      replaced = items;
+    } else {
+      appended.push(...items);
+    }
   }
   if (!matched) {
     return { matched: false, value: handle.default, provenance: 'default' };
   }
-  return { matched: true, value: appended, provenance };
+  return { matched: true, value: replaced ?? appended, provenance };
 }
 
 // info 解析单个设置项的有效值与来源层

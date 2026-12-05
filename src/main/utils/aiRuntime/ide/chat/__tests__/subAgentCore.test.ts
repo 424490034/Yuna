@@ -1,4 +1,23 @@
-import { createSubAgentRegistry } from '../subAgentCore';
+import {
+  collectContinuingSubagents,
+  createSubAgentRegistry,
+  type SubAgentTask,
+} from '../subAgentCore';
+
+/** 构造最小子任务条目 */
+function makeTask(
+  id: string,
+  status: SubAgentTask['status'],
+  parentToolCallId?: string,
+): SubAgentTask {
+  return {
+    id,
+    prompt: id,
+    status,
+    createdAt: 0,
+    ...(parentToolCallId ? { parentToolCallId } : {}),
+  };
+}
 
 describe('subAgentCore — snapshot/restore 持久化', () => {
   it('snapshot 剥离 runtime 与流式 thinking/output，保留轨迹存档与业务字段', () => {
@@ -234,5 +253,56 @@ describe('subAgentCore — 完成通知去重与唤醒', () => {
     registry.create('t1', '下一个');
     registry.stopThread('t1', '停止');
     expect(woke).toBe(2);
+  });
+});
+
+describe('collectContinuingSubagents 续跑子代理收集', () => {
+  it('只收集活跃态（running / waiting_input）', () => {
+    const raw: Record<string, SubAgentTask[]> = {
+      t1: [
+        makeTask('Cut', 'running', 'call_x'),
+        makeTask('Wait', 'waiting_input', 'call_x'),
+        makeTask('Done', 'completed', 'call_x'),
+        makeTask('Dead', 'failed', 'call_x'),
+      ],
+    };
+    expect(collectContinuingSubagents(raw, 't1', ['call_x'])).toEqual({
+      call_x: ['Cut', 'Wait'],
+    });
+  });
+
+  it('按 parentToolCallId 分组且顺序稳定', () => {
+    const raw: Record<string, SubAgentTask[]> = {
+      t1: [
+        makeTask('Cut', 'running', 'call_cut'),
+        makeTask('Kid', 'running', 'call_kid'),
+        makeTask('Kid2', 'waiting_input', 'call_kid'),
+      ],
+    };
+    const first = collectContinuingSubagents(raw, 't1', ['call_cut', 'call_kid']);
+    const second = collectContinuingSubagents(raw, 't1', ['call_cut', 'call_kid']);
+    expect(first).toEqual(second);
+    expect(first.call_cut).toEqual(['Cut']);
+    expect(first.call_kid).toEqual(['Kid', 'Kid2']);
+  });
+
+  it('callIds 之外的子代理不返回', () => {
+    const raw: Record<string, SubAgentTask[]> = {
+      t1: [makeTask('Cut', 'running', 'call_cut'), makeTask('Stale', 'running', 'call_old')],
+    };
+    expect(collectContinuingSubagents(raw, 't1', ['call_cut'])).toEqual({ call_cut: ['Cut'] });
+    expect(collectContinuingSubagents(raw, 't1')).toEqual({
+      call_cut: ['Cut'],
+      call_old: ['Stale'],
+    });
+  });
+
+  it('缺少 parentToolCallId 或线程为空时返回空映射', () => {
+    const raw: Record<string, SubAgentTask[]> = {
+      t1: [makeTask('NoParent', 'running')],
+    };
+    expect(collectContinuingSubagents(raw, 't1', ['call_x'])).toEqual({});
+    expect(collectContinuingSubagents(undefined, 't1')).toEqual({});
+    expect(collectContinuingSubagents(raw, 'missing')).toEqual({});
   });
 });

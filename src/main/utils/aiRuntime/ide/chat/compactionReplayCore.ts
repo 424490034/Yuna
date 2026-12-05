@@ -85,3 +85,69 @@ export function buildCompactionReplayMessage(input: CompactionReplayInput): Mode
     ],
   } as unknown as ModelMessage;
 }
+
+/** 跨 provider 切换 handoff 判定输入 */
+export interface CrossProviderHandoffInput {
+  /** 当前 provider */
+  currentProvider?: string;
+  /** 目标 provider */
+  nextProvider?: string;
+  /** 当前协议 */
+  currentApiProtocol?: string;
+  /** 目标协议 */
+  nextApiProtocol?: string;
+  /** 当前历史是否已含 native 压缩载荷 */
+  hasNativeCompaction: boolean;
+  /** 目标模型能否读取该 native 压缩 */
+  nextCanReadNativeCompaction: boolean;
+  /** 切换后需承载的后续历史 token（不含压缩摘要） */
+  pendingHistoryTokens: number;
+  /** 目标模型有效上下文窗口 token */
+  nextContextWindowTokens: number;
+  /** 输出预留 token（缺省 0） */
+  outputReserveTokens?: number;
+}
+
+/** 跨 provider handoff 判定原因 */
+export type CrossProviderHandoffReason =
+  | 'same-provider'
+  | 'no-native-compaction'
+  | 'next-can-read'
+  | 'fits-window'
+  | 'handoff-required';
+
+/** 跨 provider handoff 判定结果 */
+export interface CrossProviderHandoffDecision {
+  /** 是否需在切换前先做一次 handoff */
+  handoffRequired: boolean;
+  /** 判定原因 */
+  reason: CrossProviderHandoffReason;
+}
+
+/**
+ * 跨 provider/model 切换前的 handoff 判定：
+ * 仅当 provider/协议发生变化、历史含 native 压缩、目标模型读不了该载荷且窗口装不下后续历史时要求 handoff。
+ *
+ * @param input 切换上下文
+ */
+export function planCrossProviderHandoff(
+  input: CrossProviderHandoffInput,
+): CrossProviderHandoffDecision {
+  const providerChanged =
+    (input.currentProvider ?? '') !== (input.nextProvider ?? '') ||
+    (input.currentApiProtocol ?? '') !== (input.nextApiProtocol ?? '');
+  if (!providerChanged) {
+    return { handoffRequired: false, reason: 'same-provider' };
+  }
+  if (!input.hasNativeCompaction) {
+    return { handoffRequired: false, reason: 'no-native-compaction' };
+  }
+  if (input.nextCanReadNativeCompaction) {
+    return { handoffRequired: false, reason: 'next-can-read' };
+  }
+  const reserve = input.outputReserveTokens ?? 0;
+  const fits = input.pendingHistoryTokens + reserve <= input.nextContextWindowTokens;
+  return fits
+    ? { handoffRequired: false, reason: 'fits-window' }
+    : { handoffRequired: true, reason: 'handoff-required' };
+}

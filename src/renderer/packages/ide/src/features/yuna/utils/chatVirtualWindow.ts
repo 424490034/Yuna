@@ -25,6 +25,8 @@ export type ChatWindowTrimParams = {
 	gapPx: number;
 	/** 当前轨道真实内容高度（px）：不足回收门槛时不做回收 */
 	renderedContentPx: number;
+	/** 保留内容的最低保底高度（px）：低于向上扩片预算会与扩片互相拉扯，默认不启用 */
+	minKeptContentPx?: number;
 };
 
 /** 计算贴底时保留的内容高度上限（px） */
@@ -42,6 +44,7 @@ export function resolveChatWindowMaxContentPx(viewportHeight: number): number {
  */
 export function resolveTrimmedWindowStart(params: ChatWindowTrimParams): number {
 	const { startIndex, length, viewportHeight, getRowHeight, gapPx, renderedContentPx } = params;
+	const minKeptContentPx = Math.max(0, params.minKeptContentPx ?? 0);
 	if (length <= 0) {
 		return 0;
 	}
@@ -57,10 +60,11 @@ export function resolveTrimmedWindowStart(params: ChatWindowTrimParams): number 
 		const rowPx = Math.max(0, getRowHeight(i));
 		const withGapPx = keptRows === 0 ? rowPx : rowPx + Math.max(0, gapPx);
 		// info 末尾第一行始终保留（即使单行已超出预算）
-		if (
-			keptRows > 0 &&
-			(keptRows + 1 > CHAT_WINDOW_MAX_MOUNTED_ROWS || usedPx + withGapPx > maxContentPx)
-		) {
+		// info 行数上限是硬性 DOM 约束；内容超出上限的回收须先满足保底高度，避免裁剪后触发向上扩片
+		if (keptRows + 1 > CHAT_WINDOW_MAX_MOUNTED_ROWS) {
+			break;
+		}
+		if (usedPx + withGapPx > maxContentPx && usedPx >= minKeptContentPx && keptRows > 0) {
 			break;
 		}
 		usedPx += withGapPx;

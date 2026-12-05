@@ -24,7 +24,7 @@ describe('tokenizerEncodingForModel（native 编码映射）', () => {
     expect(tokenizerEncodingForModel(null)).toBe('o200k');
   });
 
-  it('编码映射表锚定（族集合与蓝本一致）', () => {
+  it('编码映射表锚定（已知族集合含新增近似族）', () => {
     expect(Object.keys(TOKENIZER_FAMILY_ENCODINGS).sort()).toEqual(
       [
         'claude-v3',
@@ -33,12 +33,24 @@ describe('tokenizerEncodingForModel（native 编码映射）', () => {
         'claude-v5-sonnet',
         'cl100k',
         'deepseek-v3',
+        'gemini4',
+        'gemma3',
+        'gemma4',
         'glm5',
         'kimi-k2',
+        'llama4',
+        'minimax',
+        'muse',
         'o200k',
         'qwen3',
       ].sort(),
     );
+  });
+
+  it('新增 tokenizer 族显式降级 o200k（无 native rank 表，按近似计量）', () => {
+    for (const family of ['gemini4', 'gemma3', 'gemma4', 'llama4', 'minimax', 'muse']) {
+      expect(tokenizerEncodingForModel(family)).toBe('o200k');
+    }
   });
 });
 

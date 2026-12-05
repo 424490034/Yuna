@@ -103,6 +103,7 @@ export const ComposerGitBranchRow = forwardRef<HTMLButtonElement, ComposerGitBra
 						buckets={cost?.buckets ?? null}
 						tokens={cost?.tokens ?? null}
 						saved={cost?.saved ?? null}
+						forkBaseline={cost?.forkBaseline ?? null}
 						t={t}
 					/>
 					{gitStatusOk ? (

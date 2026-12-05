@@ -52,6 +52,17 @@ function readCloudConfig(agent: unknown): XaiVoiceConfigInput {
   return getter.call(agent);
 }
 
+/** 云端语音转写是否可用（凭据与 API 类型门控） */
+export function isCloudSttAvailable(): boolean {
+  const agent = AIAudioAgent.getInstance();
+  const config = resolveXaiVoiceConfig(readCloudConfig(agent));
+  return resolveTranscriptionCapability({
+    api: config.transcriptionApi,
+    baseUrl: config.baseUrl,
+    apiKey: config.apiKey,
+  }).enabled;
+}
+
 /**
  * 转写一段云端音频
  *

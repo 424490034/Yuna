@@ -21,22 +21,43 @@ import {
   setPetThreadId,
   type PetChatMemoryMessage,
 } from '../../../../petDesktop/petChatMemory';
-import { readSnapshot, writeSnapshot } from '../../ideAsync/chatRpc';
+import {
+  readSnapshot,
+  relocateThreadSessionFile,
+  writeSnapshot,
+} from '../../ideAsync/chatRpc';
 import { clearHeadlessTurnPolicy, setHeadlessTurnPolicy } from '../../ideAsync/headlessTurnPolicy';
+import { folderIdentityOf } from '../../ideAsync/workspaceSnapshot';
+import { resolveYunaAiFeatureRoot } from '../../ideAsync/yunaFeatureWorkspaces';
+import {
+  PET_CHAT_THREAD_PREFIX,
+  PET_CHAT_WORKSPACE_FEATURE,
+} from '../../../../petDesktop/petThreadConstants';
 
 /** 专属线程 id 前缀（实例级固定，重启后仍指向同一会话） */
-const PET_THREAD_ID_PREFIX = 'pet-desktop-';
+const PET_THREAD_ID_PREFIX = PET_CHAT_THREAD_PREFIX;
 
 /** 专属线程标题（侧栏可见，用户可辨识来源） */
 const PET_THREAD_TITLE = '桌宠对话';
+
+/** 解析桌宠专属工作区身份键（工作区目录不可用时返回 null） */
+const resolvePetWorkspaceRoot = (): string | null => {
+  /** 固定桌宠工作区绝对路径 */
+  const featureRoot = resolveYunaAiFeatureRoot(PET_CHAT_WORKSPACE_FEATURE);
+  return featureRoot ? folderIdentityOf(featureRoot) : null;
+};
 
 /** 确保专属线程存在（已登记直接返回；缺失时按固定 id 登记会话） */
 const ensurePetThread = (petId: string): string => {
   /** 固定线程 id */
   const threadId = `${PET_THREAD_ID_PREFIX}${petId}`;
+  /** 桌宠专属工作区身份键 */
+  const workspaceRoot = resolvePetWorkspaceRoot();
   /** 会话快照 */
   const snapshot = readSnapshot();
-  if (!snapshot.threads.some((item) => item.id === threadId)) {
+  /** 已登记的同 id 线程 */
+  const existing = snapshot.threads.find((item) => item.id === threadId);
+  if (!existing) {
     /** 建线时间 */
     const now = Date.now();
     snapshot.threads.unshift({
@@ -46,8 +67,18 @@ const ensurePetThread = (petId: string): string => {
       updatedAt: now,
       previewCount: 0,
       hasUserMessages: false,
+      ...(workspaceRoot ? { workspaceRoot } : {}),
     });
     writeSnapshot(snapshot);
+    return threadId;
+  }
+  // info 旧线程自愈：补齐/纠正专属工作区，并迁移原会话文件
+  if (workspaceRoot && existing.workspaceRoot !== workspaceRoot) {
+    /** 原工作区键（null 表示 untitled） */
+    const fromWorkspaceKey = existing.workspaceRoot ?? null;
+    existing.workspaceRoot = workspaceRoot;
+    writeSnapshot(snapshot);
+    void relocateThreadSessionFile(threadId, fromWorkspaceKey, workspaceRoot);
   }
   return threadId;
 };

@@ -11,14 +11,30 @@ import {
   type CollabSnapshotChunk,
 } from './types';
 import type { CollabGuestRecord, CollabRoomRecord } from './roomCore';
+import { isV3ProtocolVersion } from './protocolVersionCore';
+
+/** 欢迎帧可选能力字段 */
+export interface CollabWelcomeFrameOptions {
+  /** 该 guest 协商出的协议版本 */
+  protocolVersion?: number;
+  /** 宿主是否要求 guest 出示写令牌（缺省按协议版本与房间配置推导） */
+  writeTokenRequired?: boolean;
+}
 
 /** 生成帧公共字段 */
 function base(sessionId: string, seq: number): { v: number; sessionId: string; seq: number } {
   return { v: COLLAB_PROTOCOL_VERSION, sessionId, seq };
 }
 
-/** 构造欢迎帧 */
-export function buildWelcomeFrame(room: CollabRoomRecord, guest: CollabGuestRecord): CollabHostFrame {
+/** 构造欢迎帧：v3 guest 按房间配置携带写权限入口标记 */
+export function buildWelcomeFrame(
+  room: CollabRoomRecord,
+  guest: CollabGuestRecord,
+  options?: CollabWelcomeFrameOptions,
+): CollabHostFrame {
+  const protocolVersion = options?.protocolVersion;
+  const v3 = typeof protocolVersion === 'number' && isV3ProtocolVersion(protocolVersion);
+  const writeTokenRequired = options?.writeTokenRequired ?? (v3 && Boolean(room.writeToken));
   return {
     ...base(room.sessionId, guest.lastSeq),
     t: 'welcome',
@@ -28,6 +44,8 @@ export function buildWelcomeFrame(room: CollabRoomRecord, guest: CollabGuestReco
     readOnly: guest.readOnly,
     displayName: guest.displayName,
     baseSeq: room.log.baseSeq,
+    ...(typeof protocolVersion === 'number' ? { protocolVersion } : {}),
+    ...(writeTokenRequired ? { writeTokenRequired: true } : {}),
   };
 }
 

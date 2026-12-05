@@ -1,6 +1,7 @@
 /** 后台任务 RPC 测试：worker 作业纳入快照，取消返回不支持而非报错。 */
 
 import type { IdeAsyncResultFrame } from '../../../../ai/tools/ide/protocol';
+import type { IdeEvictedJob } from '../../../../aiRuntime/ide/chat/asyncJobManagerCore';
 import { handleAsyncJobRpc } from '../asyncJobRpc';
 import {
   clearWorkerAsyncJobs,
@@ -98,5 +99,121 @@ describe('后台任务取消', () => {
       ok: false,
       error: 'background jobs are unavailable',
     });
+  });
+});
+
+describe('后台任务驱逐墓碑', () => {
+  /** 已驱逐任务记录 */
+  const record: IdeEvictedJob = {
+    id: 'job_gone',
+    type: 'bash',
+    label: 'build',
+    threadId: 'thread-a',
+    ownerId: 'owner-a',
+    status: 'completed',
+    endTime: 200,
+    delivered: true,
+    reason: 'cleared',
+    evictedAt: 300,
+  };
+
+  /** 构造只返回指定 owner 墓碑的管理器 */
+  function managerWithTombstone(): {
+    cancel: () => boolean;
+    get: () => undefined;
+    list: () => Array<{
+      id: string;
+      threadId: string;
+      ownerId: string;
+      type: 'bash';
+      status: 'completed';
+      startTime: number;
+      endTime: number;
+      label: string;
+      delivered: boolean;
+      abortController: AbortController;
+    }>;
+    isDeliveryPending: () => boolean;
+    getEvictedJob: (jobId: string, filter?: { ownerId?: string }) => IdeEvictedJob | undefined;
+  } {
+    return {
+      cancel: () => false,
+      get: () => undefined,
+      list: () => [
+        {
+          id: 'job_a',
+          threadId: 'owner-a',
+          ownerId: 'owner-a',
+          type: 'bash',
+          status: 'completed',
+          startTime: 100,
+          endTime: 200,
+          label: 'a',
+          delivered: false,
+          abortController: new AbortController(),
+        },
+        {
+          id: 'job_b',
+          threadId: 'owner-b',
+          ownerId: 'owner-b',
+          type: 'bash',
+          status: 'completed',
+          startTime: 300,
+          endTime: 400,
+          label: 'b',
+          delivered: false,
+          abortController: new AbortController(),
+        },
+      ],
+      isDeliveryPending: () => false,
+      getEvictedJob: (jobId, filter) =>
+        jobId === record.id && filter?.ownerId === record.ownerId
+          ? record
+          : undefined,
+    };
+  }
+
+  it('取消已驱逐任务返回墓碑而非仅未找到', async () => {
+    mockGetManager.mockReturnValue(managerWithTombstone());
+    const result = await handleAsyncJobRpc({
+      action: 'cancel',
+      jobId: 'job_gone',
+      ownerId: 'owner-a',
+    });
+    expect(result.ok).toBe(true);
+    expect(result.cancelled).toBe(false);
+    expect(result.evicted).toMatchObject({
+      id: 'job_gone',
+      reason: 'cleared',
+      delivered: true,
+    });
+    expect(result.message).toContain('job_gone');
+  });
+
+  it('跨 owner 查询墓碑被拒绝', async () => {
+    mockGetManager.mockReturnValue(managerWithTombstone());
+    const result = await handleAsyncJobRpc({
+      action: 'cancel',
+      jobId: 'job_gone',
+      ownerId: 'owner-b',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.evicted).toBeUndefined();
+    expect(result.error).toContain('not found');
+  });
+
+  it('快照按 owner 过滤，跨 owner 任务不可见', async () => {
+    mockGetManager.mockReturnValue(managerWithTombstone());
+    const result = await handleAsyncJobRpc({
+      action: 'snapshot',
+      ownerId: 'owner-a',
+    });
+    expect(result.jobs?.map((job) => job.id)).toEqual(['job_a']);
+    // info threadId 在 ownerId 缺省时作为归属键
+    const byThread = await handleAsyncJobRpc({
+      action: 'snapshot',
+      threadId: 'owner-b',
+    });
+    expect(byThread.jobs?.map((job) => job.id)).toEqual(['job_b']);
   });
 });

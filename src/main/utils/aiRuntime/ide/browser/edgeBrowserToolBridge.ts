@@ -27,10 +27,8 @@ import {
   isBrowserSurfaceAction,
   type BrowserSurfaceActionInput,
 } from './browserSurfaceActions';
-import {
-  installBrowserDownloadTracker,
-  resolveBrowserDownloadDir,
-} from './browserDownloadTracker';
+import { resolveBrowserDownloadDir } from './browserDownloadTracker';
+import { installYunaBrowserDownloadTracking } from './browserDownloadBridge';
 
 /** browser_control 入参（字段来自工具 schema；含 Edge 扩展动作字段） */
 export interface EdgeBrowserToolInput extends EdgeBrowserActionInput {
@@ -237,7 +235,7 @@ function ensureEdgeDownloadTracking(
   if (!contents) {
     return;
   }
-  installBrowserDownloadTracker(contents.session, {
+  installYunaBrowserDownloadTracking(contents.session, {
     downloadDir: resolveBrowserDownloadDir(workspaceRoot ?? null),
   });
 }

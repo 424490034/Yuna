@@ -1,13 +1,15 @@
-// info Super-agent API 路由契约：22 个路由，前后端共同依赖，冻结后变更须走契约流程
+// info Super-agent API 路由契约：27 个路由，前后端共同依赖，冻结后变更须走契约流程
 
 import type {
   DecisionKind,
   DecisionListDto,
+  EngineEventsDto,
   ModelCatalogDto,
   OverviewDto,
   PromptsDto,
   PromptConfigDto,
   SettingsDto,
+  SessionsDto,
   SourceDto,
   StateDto,
   ThreadDetailDto,
@@ -57,6 +59,13 @@ export interface SuperAgentApi {
   'GET settings': { response: SettingsDto };
   /** 模型目录 */
   'GET models': { response: ModelCatalogDto };
+  /** 引擎事件流（seq 游标增量；对话视图驱动源） */
+  'GET events': {
+    query?: { after?: number; limit?: number };
+    response: EngineEventsDto;
+  };
+  /** 会话绑定（调度助理/worker 逻辑键 → 真实会话线程） */
+  'GET sessions': { response: SessionsDto };
   /** 提示词 */
   'GET prompts': { query?: { revision?: number }; response: PromptsDto };
 

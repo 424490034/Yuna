@@ -37,15 +37,16 @@ export interface AssemblePromptParams {
 }
 
 /**
- * 构建运行时人设段：跟随开关开启时读取多人设生效配置，否则回退旧人格目录
+ * 构建运行时人设段：适用范围勾选「其他运行时」时读取多人设生效配置，否则回退旧人格目录
  * @returns 人设提示词段
  */
 async function buildRuntimePersonaSection(): Promise<string> {
   try {
-    const { isFollowOtherRuntimesEnabled, resolveEffectivePersonaState } = await import(
+    const { getPersonaApplyScopes, resolveEffectivePersonaState } = await import(
       '../ide/persona/personaService'
     );
-    if (!(await isFollowOtherRuntimesEnabled())) {
+    const scopes = await getPersonaApplyScopes();
+    if (!scopes.runtimes) {
       return await buildPersonalitySection();
     }
     const state = await resolveEffectivePersonaState();

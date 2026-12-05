@@ -37,6 +37,18 @@ export interface McpVisibleToolRef {
   readonly toolName: string;
 }
 
+/** 会话工具授权：关闭视图时生成，恢复时按 entry/issuer 精确重放 */
+export interface McpToolGrant {
+  /** 服务器名 */
+  readonly serverName: string;
+  /** 服务器内工具名 */
+  readonly toolName: string;
+  /** 工具作用域 entry 标识（服务器删减后同名工具会换新 entry） */
+  readonly entry: number;
+  /** 签发视图的 issuer（跨 store/进程隔离） */
+  readonly issuer: string;
+}
+
 /** 工具视图变更记录 */
 export interface McpToolViewChangeRecord {
   /** 受影响会话；全局刷新时为 '*' */
@@ -91,14 +103,20 @@ export interface McpSessionToolViewOptions {
   readonly maxSessions?: number;
   /** 调用租约时长；超过后清理在飞标记并释放新增工具 */
   readonly callLeaseMs?: number;
+  /** 视图 issuer；缺省时自动生成，测试可注入固定值 */
+  readonly issuer?: string;
 }
 
 /** 会话级工具视图存储 */
 export interface McpSessionToolViewStore {
   /** 开启会话视图；已存在时保留原视图（恢复会话语义） */
   openSession(input: McpOpenSessionInput): void;
-  /** 关闭会话视图并释放其作用域授予 */
-  closeSession(sessionKey: string): void;
+  /** 关闭会话视图并返回其作用域授予（供 parked 会话持久化） */
+  closeSession(sessionKey: string): McpToolGrant[];
+  /** 恢复会话时重放授权；只接受相同 issuer 与 entry 的授予 */
+  grantSession(sessionKey: string, grants: readonly McpToolGrant[]): McpToolGrant[];
+  /** 读取视图 issuer */
+  getIssuer(): string;
   /** 同步服务器目录：结构增删刷新全部会话，工具增减按调用归属分类 */
   syncCatalog(catalog: readonly McpServerToolCatalogEntry[]): McpToolViewChangeRecord[];
   /** 标记会话对某服务器的调用开始 */

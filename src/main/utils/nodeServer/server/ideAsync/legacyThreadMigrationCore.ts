@@ -8,6 +8,7 @@
 import path from 'node:path';
 import { folderIdentityOf } from './workspaceSnapshot';
 import { sanitizeSegment } from '../../../aiRuntime/ide/session/sessionStoreCore';
+import { isPetChatThreadId } from '../../../petDesktop/petThreadConstants';
 
 /** 迁移涉及的线程最小形状 */
 export interface LegacyMigrationThread {
@@ -67,6 +68,10 @@ export function migrateLegacyThreadsCore(
   let moved = 0;
   let updated = 0;
   for (const thread of snapshot.threads) {
+    // info 桌宠专属线程归 yuna-ai/pet，不参与历史会话归集
+    if (isPetChatThreadId(thread.id)) {
+      continue;
+    }
     if (!isLegacyWorkspaceRoot(thread.workspaceRoot, homeRoot)) {
       continue;
     }

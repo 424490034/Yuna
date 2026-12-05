@@ -43,10 +43,8 @@ import {
   type BrowserSurfaceActionInput,
   type BrowserSurfaceActionResult,
 } from './browserSurfaceActions';
-import {
-  installBrowserDownloadTracker,
-  resolveBrowserDownloadDir,
-} from './browserDownloadTracker';
+import { resolveBrowserDownloadDir } from './browserDownloadTracker';
+import { installYunaBrowserDownloadTracking } from './browserDownloadBridge';
 import { recordBrowserCommandMetric } from './browserMetricsCore';
 
 /** 控制命令推送通道（渲染层 subscribeBrowserControl 监听） */
@@ -587,7 +585,7 @@ export const ensureBuiltInBrowserDownloadTracking = (options: {
   if (!contents) {
     return false;
   }
-  installBrowserDownloadTracker(contents.session, {
+  installYunaBrowserDownloadTracking(contents.session, {
     downloadDir: resolveBrowserDownloadDir(options.workspaceRoot),
   });
   return true;

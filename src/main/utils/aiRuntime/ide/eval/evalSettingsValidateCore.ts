@@ -8,6 +8,7 @@ const OVERRIDE_KEYS = new Set<string>([
   'enabled',
   'language',
   'perCellTimeoutMs',
+  'idleTimeoutMs',
   'totalBudgetMs',
   'outputLimits',
   'memoryLimitBytes',
@@ -46,6 +47,7 @@ const TOOL_POLICY_BOOLEAN_KEYS = [
 // 顶层数值键到范围映射
 const NUMERIC_BOUNDS: Record<string, EvalSettingBound> = {
   perCellTimeoutMs: EVAL_SETTINGS_BOUNDS.perCellTimeoutMs,
+  idleTimeoutMs: EVAL_SETTINGS_BOUNDS.idleTimeoutMs,
   totalBudgetMs: EVAL_SETTINGS_BOUNDS.totalBudgetMs,
   memoryLimitBytes: EVAL_SETTINGS_BOUNDS.memoryLimitBytes,
   maxCells: EVAL_SETTINGS_BOUNDS.maxCells,

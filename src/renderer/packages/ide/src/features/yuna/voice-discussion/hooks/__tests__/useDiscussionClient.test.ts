@@ -90,6 +90,8 @@ const audioApi = {
   stopAll: jest.fn(),
   setEpoch: jest.fn(),
   getRefFrame: jest.fn(() => null),
+  getPlaybackActive: jest.fn(() => false),
+  getPlaybackAudible: jest.fn(() => false),
 };
 
 /** 会话指令 fetch 替身 */

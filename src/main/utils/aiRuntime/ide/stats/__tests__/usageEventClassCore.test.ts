@@ -41,6 +41,10 @@ describe('usageEventClassCore 事件分类', () => {
     expect(classifyUsageEventKind({ purpose: 'background' })).toBe('background');
   });
 
+  it('classifies local gateway usage separately', () => {
+    expect(classifyUsageEventKind({ purpose: 'local-gateway' })).toBe('local-gateway');
+  });
+
   it('未知用途回落 turn，用途名缺省为 turn', () => {
     expect(classifyUsageEventKind({ purpose: 'unknown-purpose' })).toBe('turn');
     expect(normalizeUsagePurpose(undefined)).toBe('turn');

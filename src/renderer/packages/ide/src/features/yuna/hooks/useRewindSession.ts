@@ -119,7 +119,7 @@ export function useRewindSession({
         return;
       }
       if (!shell || !record.leafEntryId) {
-        showStatusToast({ message: t('agent.rewind.undoFailed', { reason: '' }) });
+        showStatusToast({ message: t('agent.rewind.undoFailed', { reason: '' }), tone: 'error' });
         return;
       }
       try {
@@ -128,14 +128,14 @@ export function useRewindSession({
           leafEntryId: record.leafEntryId,
         })) as RewindRpcResult | null;
         if (!result?.ok) {
-          showStatusToast({ message: t('agent.rewind.undoFailed', { reason: result?.error ?? '' }) });
+          showStatusToast({ message: t('agent.rewind.undoFailed', { reason: result?.error ?? '' }), tone: 'error' });
           return;
         }
         restoreDraft(cloneComposerSegments(record.draftSegments));
         await onReloadMessages?.(record.threadId);
-        showStatusToast({ message: t('agent.rewind.undoDone') });
+        showStatusToast({ message: t('agent.rewind.undoDone'), tone: 'success' });
       } catch {
-        showStatusToast({ message: t('agent.rewind.undoFailed', { reason: '' }) });
+        showStatusToast({ message: t('agent.rewind.undoFailed', { reason: '' }), tone: 'error' });
       }
     },
     [onReloadMessages, restoreDraft, shell, t]
@@ -160,7 +160,7 @@ export function useRewindSession({
           targetMessageId: message.id,
         })) as RewindRpcResult | null;
         if (!result?.ok) {
-          showStatusToast({ message: t('agent.rewind.failed', { reason: result?.error ?? '' }) });
+          showStatusToast({ message: t('agent.rewind.failed', { reason: result?.error ?? '' }), tone: 'error' });
           return;
         }
         setPanel(null);
@@ -172,12 +172,13 @@ export function useRewindSession({
         // info 回退提示停留约 6 秒，撤销按钮消费一次性令牌
         showStatusToast({
           message: t('agent.rewind.done', { count: turns }),
+          tone: 'success',
           action: { label: t('agent.rewind.undo'), run: () => void undo(token) },
           ttlMs: 6000,
         });
         await onReloadMessages?.(threadId);
       } catch {
-        showStatusToast({ message: t('agent.rewind.failed', { reason: '' }) });
+        showStatusToast({ message: t('agent.rewind.failed', { reason: '' }), tone: 'error' });
       } finally {
         lockRef.current.release();
         setBusy(false);
@@ -202,12 +203,12 @@ export function useRewindSession({
           targetMessageId: messageId,
         })) as ForkRpcResult | null;
         if (!result?.ok || !result.id) {
-          showStatusToast({ message: t('agent.fork.failed', { reason: result?.error ?? '' }) });
+          showStatusToast({ message: t('agent.fork.failed', { reason: result?.error ?? '' }), tone: 'error' });
           return;
         }
         await onOpenThread?.(result.id);
       } catch {
-        showStatusToast({ message: t('agent.fork.failed', { reason: '' }) });
+        showStatusToast({ message: t('agent.fork.failed', { reason: '' }), tone: 'error' });
       } finally {
         lockRef.current.release();
         setBusy(false);

@@ -32,8 +32,14 @@ export interface PetInstanceConfig {
   fixedEnabled: boolean;
   /** 展示面 */
   display: PetDisplayMode;
-  /** 贴角与边距 */
-  position: { corner: PetDisplayCorner; marginX: number; marginY: number };
+  /** 贴角与边距；screenX/screenY 为用户拖拽后的绝对屏幕坐标（可选，优先于贴角） */
+  position: {
+    corner: PetDisplayCorner;
+    marginX: number;
+    marginY: number;
+    screenX?: number;
+    screenY?: number;
+  };
   /** 轻语自定义提示词（可选；空=用默认提示词） */
   whisperPrompt?: string;
   /** 睡觉台词覆盖池（三层文案的实例级来源，优先级最高；缺省回落 pack 层/默认层） */

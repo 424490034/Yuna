@@ -51,6 +51,12 @@ export interface AssignmentsDeps {
   reaches(ticket: Ticket, triggerId: string): boolean;
   /** 判断某 Trigger 是否人发 */
   isHumanTrigger(triggerId: string): boolean;
+  /**
+   * 领域事件外发（可选）。
+   * info 报告是各执行路径的共用写入口（engine 门面 / executor 工具 / 执行器失败兜底都走这里），
+   * info 事件在 part 内发出才能覆盖全部报告路径；缺省时不外发
+   */
+  emit?: (input: { kind: 'ticket-updated' | 'ticket-ended'; subject: string; payload?: Record<string, unknown> }) => void;
 }
 
 /** Assignments part */
@@ -213,6 +219,17 @@ export function createAssignmentsPart(deps: AssignmentsDeps): AssignmentsPart {
         endTicket(store, ticket, { by: 'executor', outcome: 'dropped', now: at });
       }
       const latest = store.getTicket(ticketId) ?? ticket;
+      // info 报告改变工单阶段：事件外发让界面无需轮询（提问随载荷外发，澄清卡据此渲染）
+      deps.emit?.({
+        kind: latest.ended ? 'ticket-ended' : 'ticket-updated',
+        subject: ticketId,
+        payload: {
+          state: report.state,
+          summary: report.summary.slice(0, 200),
+          ...(report.question ? { question: report.question } : {}),
+          ...(latest.ended ? { outcome: latest.ended.outcome } : {}),
+        },
+      });
       return latest;
     },
 

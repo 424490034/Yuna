@@ -9,7 +9,10 @@ import {
 	isWidgetResizeMessage,
 	isWidgetSendPromptMessage,
 	readHostPalette,
+	WIDGET_HEIGHT_APPLY_THRESHOLD_PX,
 	WIDGET_HEIGHT_INITIAL,
+	WIDGET_RESIZE_FLUSH_INTERVAL_MS,
+	WIDGET_RESIZE_SETTLE_MS,
 	type WidgetOverflowMessage,
 	type WidgetReplayMessage,
 	type WidgetThemeMessage,
@@ -115,6 +118,46 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 	const [theme, setTheme] = useState<'light' | 'dark'>(readHostTheme);
 	// info 自适应高度（iframe 引导脚本上报）
 	const [height, setHeight] = useState(WIDGET_HEIGHT_INITIAL);
+	// info 高度上报合帧窗口内暂存的最新值（多次上报只应用一次）
+	const pendingResizeRef = useRef<number | null>(null);
+	// info 最近一次上报原始高度：静默收敛时强制应用，避免 1-3px 漂移永久不落地
+	const latestResizeRef = useRef<number | null>(null);
+	// info 高度上报合帧句柄
+	const resizeFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	// info 高度上报静默收敛句柄
+	const resizeSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	// info 是否已应用过首次上报（首次绕过应用阈值）
+	const hasAppliedResizeRef = useRef(false);
+	// info 被阈值跳过的累计高度漂移（px）：累计达阈值后一并应用
+	const skippedResizeDeltaRef = useRef(0);
+
+	/** 应用一次高度上报：force=true 时忽略阈值，用于静默收敛最后一次微漂移 */
+	const applyResizeHeight = useCallback((raw: number, force: boolean) => {
+		const clamped = clampWidgetHeight(raw);
+		setOverflowed(raw > clamped);
+		setHeight((prev) => {
+			// info 静默收敛仅在确有未落地漂移时写一次，避免无意义重渲染
+			if (force && Math.abs(skippedResizeDeltaRef.current) < 0.5) {
+				return prev;
+			}
+			// info 首次上报绕过阈值：初始占位高度与真实高度接近时必须校正
+			if (!hasAppliedResizeRef.current) {
+				hasAppliedResizeRef.current = true;
+				skippedResizeDeltaRef.current = 0;
+				return clamped;
+			}
+			// info 累计漂移：单次差值小于阈值的缓慢变化累计达阈值后一并应用，避免内容被裁
+			skippedResizeDeltaRef.current += clamped - prev;
+			if (
+				force ||
+				Math.abs(skippedResizeDeltaRef.current) >= WIDGET_HEIGHT_APPLY_THRESHOLD_PX
+			) {
+				skippedResizeDeltaRef.current = 0;
+				return clamped;
+			}
+			return prev;
+		});
+	}, []);
 	// info iframe 加载完成标记（隐藏加载遮罩）
 	const [loaded, setLoaded] = useState(false);
 	// info 内容超限标记：上报高度被上限夹取时置位，恢复 iframe 内部滚动并展示提示
@@ -129,6 +172,13 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 		() => buildWidgetSrcDoc({ html: content, theme: readHostTheme(), nonce, palette: readHostPalette() }),
 		[content, nonce]
 	);
+
+	// info 内容变更会重建 srcDoc 并重载 iframe：重置去抖簿记，让新内容的首报绕过阈值校正
+	useEffect(() => {
+		hasAppliedResizeRef.current = false;
+		skippedResizeDeltaRef.current = 0;
+		latestResizeRef.current = null;
+	}, [content, nonce]);
 
 	// info 下发主题与 IDE 色板到 iframe（加载完成才可收消息；未加载时引导脚本已带初始值）
 	const postTheme = useCallback(
@@ -149,15 +199,35 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 		[nonce]
 	);
 
-	// info iframe 消息监听：高度上报按 nonce 校验后夹取更新；追问上报收敛后回调宿主发送
+	// info iframe 消息监听：高度上报合帧去抖后夹取更新（阈值过滤微抖，避免聊天滚动拉锯）；追问上报收敛后回调宿主发送
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
 			if (isWidgetResizeMessage(event.data, nonce)) {
-				// info 高度夹取：超上限置超限标记（内部滚动+提示条），正常区间清除标记
-				const raw = event.data.height;
-				const clamped = clampWidgetHeight(raw);
-				setOverflowed(raw > clamped);
-				setHeight(clamped);
+				// info 合帧去抖：窗口内只保留最新上报，应用时按阈值过滤微抖
+				pendingResizeRef.current = event.data.height;
+				latestResizeRef.current = event.data.height;
+				// info 静默收敛：停止上报后强制应用最后一次微漂移，避免底部 1-3px 被裁
+				if (resizeSettleTimerRef.current !== null) {
+					clearTimeout(resizeSettleTimerRef.current);
+				}
+				resizeSettleTimerRef.current = setTimeout(() => {
+					resizeSettleTimerRef.current = null;
+					const latest = latestResizeRef.current;
+					if (latest != null) {
+						applyResizeHeight(latest, true);
+					}
+				}, WIDGET_RESIZE_SETTLE_MS);
+				if (resizeFlushTimerRef.current !== null) {
+					return;
+				}
+				resizeFlushTimerRef.current = setTimeout(() => {
+					resizeFlushTimerRef.current = null;
+					const raw = pendingResizeRef.current;
+					pendingResizeRef.current = null;
+					if (raw != null) {
+						applyResizeHeight(raw, false);
+					}
+				}, WIDGET_RESIZE_FLUSH_INTERVAL_MS);
 				return;
 			}
 			if (onSendPrompt && isWidgetSendPromptMessage(event.data, nonce)) {
@@ -165,8 +235,18 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 			}
 		};
 		window.addEventListener('message', onMessage);
-		return () => window.removeEventListener('message', onMessage);
-	}, [nonce, onSendPrompt]);
+		return () => {
+			window.removeEventListener('message', onMessage);
+			if (resizeFlushTimerRef.current !== null) {
+				clearTimeout(resizeFlushTimerRef.current);
+				resizeFlushTimerRef.current = null;
+			}
+			if (resizeSettleTimerRef.current !== null) {
+				clearTimeout(resizeSettleTimerRef.current);
+				resizeSettleTimerRef.current = null;
+			}
+		};
+	}, [nonce, onSendPrompt, applyResizeHeight]);
 
 	// info 宿主主题跟随：data-color-scheme / style / class 变化时更新状态并同步 iframe（共享主题观察器）
 	useEffect(() => {

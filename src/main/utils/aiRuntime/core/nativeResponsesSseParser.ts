@@ -1,5 +1,4 @@
 import type {
-  JSONObject,
   LanguageModelV3FinishReason,
   LanguageModelV3StreamPart,
   LanguageModelV3Usage,
@@ -12,6 +11,8 @@ import {
 import { buildInBandStreamError } from './inBandStreamErrorCore';
 import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
 import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
+import { buildResponsesLanguageUsage } from './responsesUsageCore';
+import { buildThinkingDurationMetadata } from './thinkingDurationCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -20,6 +21,17 @@ interface ResponsesUsage {
   input_tokens?: number;
   output_tokens?: number;
   total_tokens?: number;
+  // info 输入明细（OpenAI 兼容 cached_tokens）
+  input_tokens_details?: {
+    cached_tokens?: number;
+  };
+  // info 顶层缓存读取/写入（Anthropic/Codex 形态）
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  // info 缓存写入 TTL 桶（仅报桶时按桶求和）
+  cache_write_tokens_details?:
+    | number
+    | Record<string, number | undefined>;
   output_tokens_details?: {
     reasoning_tokens?: number;
   };
@@ -90,28 +102,17 @@ export interface ResponsesStreamState {
   // info reasoning 输出状态（response.reasoning_summary_text 事件）
   reasoningId: string;
   reasoningStarted: boolean;
+  // info 思考块开始时间戳（逐块 duration 计时）
+  reasoningStartedAt?: number;
   toolCalls: Map<string, ResponsesToolCallState>;
   toolCallAliases: Map<string, string>;
   finishReason: LanguageModelV3FinishReason;
   usage: LanguageModelV3Usage;
 }
 
-// info 将 OpenAI Responses usage 转为 AI SDK V3 usage
+// info 将 OpenAI Responses usage 转为 AI SDK V3 usage（含缓存读写归属）
 function buildUsage(usage?: ResponsesUsage): LanguageModelV3Usage {
-  return {
-    inputTokens: {
-      total: usage?.input_tokens,
-      noCache: usage?.input_tokens,
-      cacheRead: undefined,
-      cacheWrite: undefined,
-    },
-    outputTokens: {
-      total: usage?.output_tokens,
-      text: usage?.output_tokens,
-      reasoning: usage?.output_tokens_details?.reasoning_tokens,
-    },
-    raw: usage as unknown as JSONObject,
-  };
+  return buildResponsesLanguageUsage(usage);
 }
 
 // info 创建默认 Responses stream 状态
@@ -379,6 +380,7 @@ export function* handleResponsesEvent(
       if (!state.reasoningStarted) {
         yield { type: 'reasoning-start', id: state.reasoningId };
         state.reasoningStarted = true;
+        state.reasoningStartedAt = Date.now();
       }
       yield {
         type: 'reasoning-delta',
@@ -473,6 +475,7 @@ export function* handleResponsesEvent(
             if (!alreadyStarted) {
               yield { type: 'reasoning-start', id: state.reasoningId };
               state.reasoningStarted = true;
+              state.reasoningStartedAt = Date.now();
             }
             yield {
               type: 'reasoning-delta',
@@ -543,11 +546,19 @@ export function* finalizeResponsesStream(
   }
 
   if (state.reasoningStarted) {
+    const durationMs =
+      state.reasoningStartedAt !== undefined
+        ? Math.max(0, Date.now() - state.reasoningStartedAt)
+        : undefined;
     yield {
       type: 'reasoning-end',
       id: state.reasoningId,
+      ...(durationMs !== undefined
+        ? { providerMetadata: buildThinkingDurationMetadata(durationMs) }
+        : {}),
     };
     state.reasoningStarted = false;
+    state.reasoningStartedAt = undefined;
   }
 
   for (const toolCall of state.toolCalls.values()) {

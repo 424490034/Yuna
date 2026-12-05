@@ -71,6 +71,11 @@ async function withInstallLock<T>(
   }
 }
 
+// info 是否处于安装/升级进行中（安装锁持有期间视为真实执行中，状态不可被判为中断残留）
+export function isToolInstallInFlight(toolId: string): boolean {
+  return installLocks.has(toolId);
+}
+
 // info 工具语义 provider 名（写入配置文件 provider key 段，与部署域无关；OpenClaw 不走配置写盘链路）
 export const PROVIDER_NAME_BY_TOOL: Record<
   Exclude<CodeCli, CodeCli.OPENCLAW>,
@@ -271,7 +276,11 @@ export function buildLaunchEnv(
       // info 与配置写入一致：Claude 二进制自行追加 /v1/messages，启动 env 同样去掉末尾 /v1
       if (resolved.baseUrl)
         env.ANTHROPIC_BASE_URL = withoutTrailingApiVersion(resolved.baseUrl);
-      if (model) env.ANTHROPIC_MODEL = model;
+      if (model) {
+        env.ANTHROPIC_MODEL = model;
+        // info 自定义模型加入 SDK 可选模型列表，避免 adapter 对未知模型发起 5s 探针校验导致启动超时
+        env.ANTHROPIC_CUSTOM_MODEL_OPTION = model;
+      }
       break;
     case CodeCli.OPENAI_CODEX:
       if (resolved.apiKey) env.OPENAI_API_KEY = resolved.apiKey;

@@ -196,6 +196,7 @@ function parseProcTarget(url: InternalUrl): ProcTarget {
 			`无效的 proc:// URL：${url.rawHref ?? url.href}。可用形态：proc://、proc://<id>、proc://<id>/streams[/<n>]、proc://<id>/kill、proc://<id>/mode。`,
 		);
 	}
+	// info 任务 id 不透明：当前 bg_<n> 与未来两词 slug 均原样透传，仅拒绝路径穿越
 	const id = url.rawHost || url.hostname;
 	if (!id && streams) {
 		throw new Error('proc://<id>/streams 需要任务 id，例如 proc://job_3/streams');

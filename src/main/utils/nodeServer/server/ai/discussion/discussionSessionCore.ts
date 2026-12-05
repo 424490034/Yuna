@@ -12,7 +12,7 @@ import { defaultDiscussionTurnDeps } from './chatDeps';
 import { createThreadBridge, type DiscussionThreadBridgeDeps } from './discussionThreadBridge';
 import type { DiscussionSessionState } from './discussionSessionHost';
 import { VadSlideWindow, VadConfirmGate, VAD_OPEN_LEVEL } from './discussionSessionVad';
-import { judgeVadInterruption, confirmSessionPending, endSession, handleSessionAction, handleSessionAttachment, latestResumeTarget, pruneSessions, resumeSession, resumeTargetOf, runSegmentTurn, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
+import { judgeVadInterruption, confirmSessionPending, endSession, handleSessionAction, handleSessionAttachment, latestResumeTarget, pruneSessions, removeDiscussion, resumeSession, resumeTargetOf, runSegmentTurn, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
 
 /** 会话核心可注入依赖（全部可 mock；synthesize 默认按生效配置绑 synthesizeSentence） */
 export interface DiscussionSessionDeps {
@@ -118,9 +118,9 @@ export class DiscussionSessionCore {
     this.broadcastState(state);
     return { sessionId, phase: state.phase };
   }
-  /** 按会话操作（end/depth/setMuted/setModerator 指令分派，逻辑在动作层） */
+  /** 按会话操作（end/cancel/depth/setMuted/setModerator 指令分派，逻辑在动作层） */
   handleAction(
-    action: 'end' | 'depth' | 'setMuted' | 'setModerator',
+    action: 'end' | 'cancel' | 'depth' | 'setMuted' | 'setModerator',
     payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean },
   ): SessionActionResult {
     return handleSessionAction(this.actionCtx, action, payload);
@@ -268,6 +268,10 @@ export class DiscussionSessionCore {
   /** 恢复会话（I3：brief-ready 会话回 listening 继续讨论，历史与 brief 保留；逻辑在动作层） */
   resumeSession(sessionId: string): SessionActionResult {
     return resumeSession(this.actionCtx, sessionId);
+  }
+  /** 彻底移除讨论（卡片删除：会话 + 检查点文件，不可恢复；逻辑在动作层） */
+  removeSession(sessionId: string): Promise<void> {
+    return removeDiscussion(this.actionCtx, sessionId);
   }
   /** 清理会话的 VAD 滑窗、确认门与让位冷却表项（收敛完成时调用，M1） */
   private clearVadEntries(sessionId: string): void {

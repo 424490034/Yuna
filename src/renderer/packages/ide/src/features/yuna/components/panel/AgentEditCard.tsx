@@ -5,6 +5,7 @@ import { classifyUnifiedDiffLines } from '../../utils/unifiedDiffLines';
 import { useI18n } from '../../i18n';
 import { sliceAgentEditPreviewLines } from '../../utils/pretextLayout';
 import { useTypewriter } from '../../hooks/useTypewriter';
+import { DiagnosticsSection } from './DiagnosticsSection';
 
 type Props = {
 	edit: FileEditSegment;
@@ -159,6 +160,7 @@ export const AgentEditCard = memo(function AgentEditCard({ edit, isReverted = fa
 	const previewDiff = useMemo(() => edit.diff?.trim() || buildFileEditPreviewDiff(edit), [edit]);
 
 	return (
+		<>
 		<div className={`ref-edit-card ${edit.isStreaming ? 'ref-edit-card--streaming' : ''} ${isReverted ? 'ref-edit-card--reverted' : ''}`}>
 			<button
 				type="button"
@@ -263,5 +265,7 @@ export const AgentEditCard = memo(function AgentEditCard({ edit, isReverted = fa
 				</div>
 			) : null}
 		</div>
+		<DiagnosticsSection diagnostics={edit.diagnostics} onOpenFile={onOpenFile} />
+		</>
 	);
 });

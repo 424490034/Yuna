@@ -3,6 +3,9 @@
 
 import type { LogicFuncProps } from '../../../router';
 import { getSuperAgentRuntime } from '../../../../aiRuntime/superagent/runtime';
+import { peekHeadlessThread } from '../../../../aiRuntime/superagent/headlessThread';
+import { ORCHESTRATOR_THREAD_ID } from '../../../../aiRuntime/superagent/assessmentRunner';
+import { workerThreadOf } from '../../../../aiRuntime/superagent/workerProvider';
 import {
   decisionList,
   overviewView,
@@ -17,9 +20,12 @@ import { ticketStage, type Ticket } from '../../../../aiRuntime/superagent/ticke
 import { renderSaReasonText } from '../../../../../../shared/ide/superagent/codes';
 import type {
   DecisionKind,
+  EngineEventDto,
+  EngineEventsDto,
   ModelCatalogDto,
   OverviewDto,
   PromptsDto,
+  SessionsDto,
   SettingsDto,
   SourceDto,
   StateDto,
@@ -28,9 +34,11 @@ import type {
   TicketDetailDto,
   TicketListDto,
 } from '../../../../../../shared/ide/superagent/dto';
+import type { HeadlessEvent } from '../../../../aiRuntime/superagent/eventsCore';
 import { TICKET_FILTERS, THREAD_FILTERS } from '../../../../../../shared/ide/superagent/constants';
 import { createNotFound } from './httpErrors';
 import { readPromptsDto, readSettingsDto, readSourcesDto } from './httpReadHelpers';
+import { readIdeModelCatalogItems } from '../../../../aiRuntime/superagent/modelCatalogSource';
 
 /** 读取查询参数（字符串） */
 export function queryString(props: LogicFuncProps<unknown, unknown>, name: string): string | undefined {
@@ -298,8 +306,61 @@ export async function readSettings(): Promise<SettingsDto> {
  * @returns 模型目录
  */
 export async function readModels(): Promise<ModelCatalogDto> {
-  // info 模型目录来自现有模型服务；此处返回空目录并明确结构（不伪造条目）
-  return { items: [] };
+  // info 模型目录与 IDE 设置 models 域同源（entries + enabledIds 过滤）；读取失败回落空目录
+  return { items: readIdeModelCatalogItems() };
+}
+
+/**
+ * 领域事件 → 契约 DTO（纯投影，供单测直接覆盖）。
+ * @param event 总线事件
+ * @returns 事件 DTO
+ */
+export function toEngineEventDto(event: HeadlessEvent): EngineEventDto {
+  return {
+    seq: event.seq,
+    kind: event.kind,
+    subject: event.subject,
+    payload: event.payload,
+    at: event.at,
+  };
+}
+
+/**
+ * GET /ai/superagent/events
+ * @param props 请求（after 游标 / limit）
+ * @returns 引擎事件增量（按 seq 升序）
+ */
+export async function readEvents(props: LogicFuncProps<unknown, unknown>): Promise<EngineEventsDto> {
+  const runtime = getSuperAgentRuntime();
+  const after = queryNumber(props, 'after', 0, Number.MAX_SAFE_INTEGER);
+  const limit = queryNumber(props, 'limit', 200, 1000);
+  const events = runtime.events.replay(after, limit).map(toEngineEventDto);
+  return { seq: runtime.events.cursor(), events };
+}
+
+/**
+ * GET /ai/superagent/sessions
+ * @returns 会话绑定（调度助理 + 开启工单 worker）
+ */
+export async function readSessions(): Promise<SessionsDto> {
+  const runtime = getSuperAgentRuntime();
+  const orchestratorKey = ORCHESTRATOR_THREAD_ID;
+  const orchestratorThread = peekHeadlessThread(orchestratorKey);
+  // info worker 逻辑键按工单 id 派生；真实线程 id 在首次派发后才登记（排队中的工单缺省）
+  const workers = runtime.domain.listOpenTickets().map((ticket) => {
+    const logicalKey = workerThreadOf(ticket.id);
+    return {
+      logicalKey,
+      threadId: peekHeadlessThread(logicalKey),
+      ticketId: ticket.id,
+      ticketTitle: ticket.title,
+      directory: runtime.ticketDirectoryOf(ticket),
+    };
+  });
+  return {
+    orchestrator: { logicalKey: orchestratorKey, threadId: orchestratorThread },
+    workers,
+  };
 }
 
 /**

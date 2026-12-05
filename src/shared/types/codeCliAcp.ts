@@ -23,19 +23,25 @@ export interface CodeCliAcpBinding {
   yoloAutoAnswer?: boolean;
 }
 
-// info ACP MCP server 声明（随 session/new / session/load 下发）
+// info ACP MCP 键值对（wire 形状为数组，避免对象键序/大小写差异）
+export interface AcpMcpNameValue {
+  // info 键名
+  name: string;
+  // info 键值
+  value: string;
+}
+
+// info ACP MCP server 声明（随 session/new / session/load 下发；stdio 不带 type）
 export type AcpMcpServer =
   | {
       // info server 名称
       name: string;
-      // info 本地进程传输
-      type: 'stdio';
       // info 可执行命令
       command: string;
       // info 命令参数
       args: string[];
-      // info 环境变量
-      env?: Record<string, string>;
+      // info 环境变量（wire 数组；schema 必填，空数组表示无）
+      env: AcpMcpNameValue[];
     }
   | {
       // info server 名称
@@ -44,8 +50,8 @@ export type AcpMcpServer =
       type: 'http' | 'sse';
       // info 服务地址
       url: string;
-      // info 请求头
-      headers?: Record<string, string>;
+      // info 请求头（wire 数组；schema 必填，空数组表示无）
+      headers: AcpMcpNameValue[];
     };
 
 // info ACP 会话状态机：idle 未建连 / connecting 握手中 / active 已连接 / suspending 挂起执行中
@@ -322,8 +328,10 @@ export type NormalizedAcpUpdate =
   // info 未知变体透传（渲染层降级显示原始 JSON 卡，不吞真错误）
   | { kind: 'agent_specific'; raw: unknown };
 
-// info 发送给 ACP 会话的 prompt 内容块（首批仅 text，图片块显式拒绝）
-export type AcpPromptBlock = { type: 'text'; text: string };
+// info 发送给 ACP 会话的 prompt 内容块（text + image base64；image 由主进程按路径读取后编码）
+export type AcpPromptBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; data: string };
 
 // info CLI 子进程 spawn 规格（由 preset.acp + 模型网关地址 + 模型名合成）
 export interface CliSpawnSpec {

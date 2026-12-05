@@ -9,6 +9,15 @@ import {
   modelAliasDelete,
   usageQuery,
 } from '../../server/gateway';
+import {
+  localModelGatewayListHandler,
+  localModelGatewayCreateHandler,
+  localModelGatewayUpdateHandler,
+  localModelGatewayRemoveHandler,
+  localModelGatewayStartHandler,
+  localModelGatewayStopHandler,
+  localModelGatewayResetProviderHandler,
+} from '../../server/ai/localModelGateway';
 
 export default {
   [NodeIPCServerUrl.GatewayApiKeyList]: apiKeyList,
@@ -18,4 +27,13 @@ export default {
   [NodeIPCServerUrl.GatewayModelAliasUpsert]: modelAliasUpsert,
   [NodeIPCServerUrl.GatewayModelAliasDelete]: modelAliasDelete,
   [NodeIPCServerUrl.GatewayUsageQuery]: usageQuery,
+  // info 本地模型网关管理路由
+  [NodeIPCServerUrl.LocalModelGatewayList]: localModelGatewayListHandler,
+  [NodeIPCServerUrl.LocalModelGatewayCreate]: localModelGatewayCreateHandler,
+  [NodeIPCServerUrl.LocalModelGatewayUpdate]: localModelGatewayUpdateHandler,
+  [NodeIPCServerUrl.LocalModelGatewayRemove]: localModelGatewayRemoveHandler,
+  [NodeIPCServerUrl.LocalModelGatewayStart]: localModelGatewayStartHandler,
+  [NodeIPCServerUrl.LocalModelGatewayStop]: localModelGatewayStopHandler,
+  [NodeIPCServerUrl.LocalModelGatewayResetProvider]:
+    localModelGatewayResetProviderHandler,
 };

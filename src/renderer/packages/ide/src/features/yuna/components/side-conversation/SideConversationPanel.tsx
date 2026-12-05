@@ -3,26 +3,40 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { ChatComposer } from '../panel/ChatComposer';
 import { ComposerOverlaysMount, type ComposerOverlaysApi } from '../panel/ComposerOverlaysMount';
 import { ModelPickerPopover } from '../panel/ModelPickerPopover';
+import { RewindPanel } from '../panel/RewindPanel';
 import { ComposerActionsProvider, type ComposerActionsValue } from '../shell/ComposerActionsContext';
 import { composerSegmentsStore, type ComposerScope } from '../../utils/composerStore';
 import {
 	segmentsToWireText,
 	segmentsTrimmedEmpty,
+	userMessageToSegments,
 	type ComposerLineRange,
+	type ComposerSegment,
 } from '../../utils/composerSegments';
+import { partsToSegments, segmentsToParts, type UserMessagePart } from '../../utils/messageParts';
+import { quantizeThoughtElapsed } from '../../utils/liveTailFrameGate';
+import { useThinkingTick } from '../../utils/streamingStore';
+import { useTurnActions } from '../../hooks/useTurnActions';
+import { useRewindSession } from '../../hooks/useRewindSession';
 import { generateSideSummary } from '../../apis/sideConversationApi';
 import type { UserModelEntry } from '../../utils/modelCatalog';
-import type { SideConversationTab } from '../../types/threadTypes';
+import { isAsideChatMessage, type SideConversationTab } from '../../types/threadTypes';
 import type { SideConversationChatApi } from '../../hooks/sideConversationChat/useSideConversationChat';
 import type { ComposerAnchorSlot } from '../panel/ChatComposer';
 import { useI18n } from '../../i18n';
-import { SideConversationMessages } from './SideConversationMessages';
+import {
+	SideConversationMessages,
+	type SideLiveThoughtMeta,
+	type SideOpenAgentFile,
+} from './SideConversationMessages';
 
 export interface SideConversationPanelProps {
 	/** 本 Tab 数据（标题 / 起始上下文引用块） */
 	tab: SideConversationTab;
 	/** 流式会话控制面（上层 useSideConversationChat 注入） */
 	chat: SideConversationChatApi;
+	/** 父线程上下文摘要是否仍在后台生成 */
+	contextPending?: boolean;
 	/** 输入片段作用域（side:<threadId>，与主输入框隔离） */
 	composerScope: ComposerScope;
 	/** 可选模型目录（模型胶囊选择器数据源） */
@@ -39,6 +53,14 @@ export interface SideConversationPanelProps {
 	onNewThread: () => void;
 	/** 点击消息内文件 chip 打开工作区文件（宿主穿透，选填） */
 	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 助手正文内文件 chip 打开（宿主穿透，选填） */
+	onOpenAgentFile?: SideOpenAgentFile;
+	/** 助手正文内命令点击执行（宿主穿透，选填） */
+	onRunCommand?: (cmd: string) => void;
+	/** 分叉/回退成功后切换主会话（宿主穿透，选填） */
+	onOpenThread?: (threadId: string) => void;
+	/** 窗口 shell（剪贴板/回退/分叉 RPC） */
+	shell: NonNullable<Window['yunaShell']> | undefined;
 }
 
 /** 摘要状态机：idle → loading → done / failed / empty */
@@ -48,6 +70,7 @@ type SummaryState = 'idle' | 'loading' | 'done' | 'failed' | 'empty';
 export function SideConversationPanel({
 	tab,
 	chat,
+	contextPending = false,
 	composerScope,
 	modelEntries,
 	selectedModelId,
@@ -56,8 +79,14 @@ export function SideConversationPanel({
 	onSummaryInsert,
 	onNewThread,
 	onFileClick,
+	onOpenAgentFile,
+	onRunCommand,
+	onOpenThread,
+	shell,
 }: SideConversationPanelProps) {
 	const { t } = useI18n();
+	// info 思考阶段耗时心跳：仅驱动实时分析秒数刷新（订阅成立即可）
+	useThinkingTick();
 	/** 本面板输入区 9 个锚点引用（ChatComposer 必需） */
 	const composerRichHeroRef = useRef<HTMLDivElement | null>(null);
 	const composerRichBottomRef = useRef<HTMLDivElement | null>(null);
@@ -91,15 +120,127 @@ export function SideConversationPanel({
 		const entry = modelEntries.find((item) => item.id === selectedModelId);
 		return entry ? entry.displayName || entry.requestName || entry.id : selectedModelId;
 	}, [modelEntries, selectedModelId]);
+	/** 是否存在真实对话轮次（旁注注入不计入，避免未发送就进入追问态布局） */
+	const hasVisibleConversation = useMemo(
+		() => chat.messages.some((message) => !isAsideChatMessage(message)),
+		[chat.messages],
+	);
 
-	/** 发送：读取本作用域主槽片段 → wire 文本 → 清空 → 交由会话控制面发送 */
+	/** 待编辑重发的用户消息目标（null=普通发送） */
+	const pendingEditRef = useRef<{ visibleIndex: number; messageId?: string } | null>(null);
+	/** 编辑重发提示态（输入区上方提示行显隐） */
+	const [editingResend, setEditingResend] = useState(false);
+
+	/** 回退/分叉编排（复用主对话同款 hook；回退后回读本线程消息） */
+	const rewindSession = useRewindSession({
+		threadId: tab.threadId,
+		messages: chat.messages,
+		getDraftSegments: scopedSegments.getMain,
+		restoreDraft: scopedSegments.setMain,
+		onReloadMessages: chat.reload,
+		onOpenThread: onOpenThread ?? (async () => undefined),
+		t,
+		shell,
+	});
+
+	/** 编辑重发：把用户消息还原到输入区并登记待重发目标，发送时替换该轮 */
+	const handleEditResend = useCallback(
+		(index: number, content: string, parts?: UserMessagePart[], messageId?: string) => {
+			const segments: ComposerSegment[] =
+				parts && parts.length > 0 ? partsToSegments(parts) : userMessageToSegments(content);
+			scopedSegments.setMain(segments);
+			pendingEditRef.current = {
+				visibleIndex: index,
+				...(messageId ? { messageId } : {}),
+			};
+			setEditingResend(true);
+		},
+		[scopedSegments]
+	);
+
+	/** 重试本轮：以用户消息为起点截断并原样重发 */
+	const handleRetryTurn = useCallback(
+		(index: number, content: string, parts?: UserMessagePart[], messageId?: string) => {
+			void chat.editResend({
+				visibleIndex: index,
+				text: content,
+				...(parts && parts.length > 0 ? { parts } : {}),
+				...(messageId ? { messageId } : {}),
+			});
+		},
+		[chat]
+	);
+
+	/** 继续执行：让模型接着最近一轮产出继续 */
+	const handleContinueTurn = useCallback(() => {
+		void chat.continueTurn();
+	}, [chat]);
+
+	/** 取消编辑重发：清空待重发目标与输入区草稿 */
+	const handleCancelEditResend = useCallback(() => {
+		pendingEditRef.current = null;
+		setEditingResend(false);
+		scopedSegments.setMain([]);
+	}, [scopedSegments]);
+
+	/** 消息操作栏编排（复制/编辑重发/重试/继续/回退/分叉，与主对话同源） */
+	const turnActions = useTurnActions({
+		t,
+		messages: chat.messages,
+		awaitingReply: chat.isStreaming,
+		shell,
+		onEditResend: handleEditResend,
+		onRetryTurn: handleRetryTurn,
+		onContinueTurn: handleContinueTurn,
+		onRewind: rewindSession.open,
+		onFork: (messageId) => void rewindSession.forkFrom(messageId),
+	});
+
+	/** 实时思考/分析元信息：思考阶段展示正文与耗时，与主对话同源结构 */
+	const liveThoughtMeta = useMemo<SideLiveThoughtMeta | null>(() => {
+		if (!chat.isStreaming || chat.streamStartedAt == null) {
+			return null;
+		}
+		const hasOutput =
+			chat.liveStream.text.trim() !== '' ||
+			chat.liveStream.toolPreview != null ||
+			chat.liveStream.blocks.blocks.length > 0;
+		const phase: SideLiveThoughtMeta['phase'] = hasOutput ? 'streaming' : 'thinking';
+		const elapsed = Math.max(0, (Date.now() - chat.streamStartedAt) / 1000);
+		return {
+			phase,
+			elapsedSeconds: quantizeThoughtElapsed(elapsed),
+			streamingThinking: chat.liveStream.thinking,
+		};
+	}, [
+		chat.isStreaming,
+		chat.streamStartedAt,
+		chat.liveStream.text,
+		chat.liveStream.toolPreview,
+		chat.liveStream.blocks,
+		chat.liveStream.thinking,
+	]);
+
+	/** 发送：存在待编辑重发目标时替换该轮，否则普通追加发送 */
 	const handleSend = useCallback(() => {
 		const segments = scopedSegments.getMain();
 		if (segmentsTrimmedEmpty(segments)) {
 			return;
 		}
 		const text = segmentsToWireText(segments);
+		const pending = pendingEditRef.current;
+		pendingEditRef.current = null;
+		setEditingResend(false);
 		scopedSegments.setMain([]);
+		if (pending) {
+			void chat.editResend({
+				visibleIndex: pending.visibleIndex,
+				text,
+				parts: segmentsToParts(segments),
+				...(pending.messageId ? { messageId: pending.messageId } : {}),
+			});
+			return;
+		}
 		void chat.send(text, { segments });
 	}, [scopedSegments, chat]);
 
@@ -171,13 +312,27 @@ export function SideConversationPanel({
 					</svg>
 				</button>
 			</header>
+			{contextPending ? (
+				<div className="ref-side-conversation-context-status" role="status" aria-live="polite">
+					<span className="ref-side-conversation-context-spinner" aria-hidden />
+					<span className="ref-side-conversation-context-status-text">
+						{t('sideConversation.contextGenerating')}
+					</span>
+				</div>
+			) : null}
 			{/* info 带入的上下文只注入首条 user 消息供模型参考，不再默认展示 */}
 			<SideConversationMessages
 				messages={chat.messages}
 				liveStream={chat.liveStream}
 				isStreaming={chat.isStreaming}
+				liveThoughtMeta={liveThoughtMeta}
 				t={t}
 				onFileClick={onFileClick}
+				onAgentFileClick={onOpenAgentFile}
+				onRunCommand={onRunCommand}
+				actionsFor={turnActions.actionsFor}
+				onRunAction={turnActions.runAction}
+				actionsLabel={t('agent.turnActions.menu')}
 			/>
 			<ComposerActionsProvider value={composerActions}>
 				<div className="ref-side-conversation-panel-composer">
@@ -186,33 +341,49 @@ export function SideConversationPanel({
 						composerScope={composerScope}
 						showGitBranchRow={false}
 						topSlot={
-							<div className="ref-side-conversation-summary-row">
-								<button
-									type="button"
-									className="ref-side-conversation-summary-btn"
-									disabled={summaryState === 'loading'}
-									onClick={() => void handleSummary()}
-								>
-									{summaryState === 'loading'
-										? t('sideConversation.summaryLoading')
-										: t('sideConversation.summaryBack')}
-								</button>
-								{summaryState === 'done' ? (
-									<span className="ref-side-conversation-summary-status">
-										{t('sideConversation.summaryInserted')}
-									</span>
+							<>
+								{editingResend ? (
+									<div className="ref-side-conversation-edit-hint">
+										<span className="ref-side-conversation-edit-hint-text">
+											{t('sideConversation.editResendHint')}
+										</span>
+										<button
+											type="button"
+											className="ref-side-conversation-edit-hint-cancel"
+											onClick={handleCancelEditResend}
+										>
+											{t('sideConversation.editResendCancel')}
+										</button>
+									</div>
 								) : null}
-								{summaryState === 'failed' ? (
-									<span className="ref-side-conversation-summary-status is-error">
-										{t('sideConversation.summaryFailed')}
-									</span>
-								) : null}
-								{summaryState === 'empty' ? (
-									<span className="ref-side-conversation-summary-status">
-										{t('sideConversation.summaryNoContent')}
-									</span>
-								) : null}
-							</div>
+								<div className="ref-side-conversation-summary-row">
+									<button
+										type="button"
+										className="ref-side-conversation-summary-btn"
+										disabled={summaryState === 'loading'}
+										onClick={() => void handleSummary()}
+									>
+										{summaryState === 'loading'
+											? t('sideConversation.summaryLoading')
+											: t('sideConversation.summaryBack')}
+									</button>
+									{summaryState === 'done' ? (
+										<span className="ref-side-conversation-summary-status">
+											{t('sideConversation.summaryInserted')}
+										</span>
+									) : null}
+									{summaryState === 'failed' ? (
+										<span className="ref-side-conversation-summary-status is-error">
+											{t('sideConversation.summaryFailed')}
+										</span>
+									) : null}
+									{summaryState === 'empty' ? (
+										<span className="ref-side-conversation-summary-status">
+											{t('sideConversation.summaryNoContent')}
+										</span>
+									) : null}
+								</div>
+							</>
 						}
 						composerRichHeroRef={composerRichHeroRef}
 						composerRichBottomRef={composerRichBottomRef}
@@ -224,7 +395,7 @@ export function SideConversationPanel({
 						modelPillBottomRef={modelPillBottomRef}
 						modelPillInlineRef={modelPillInlineRef}
 						composerMode="agent"
-						hasConversation={chat.messages.length > 0}
+						hasConversation={hasVisibleConversation}
 						composerPlaceholder={t('composer.placeholder.agent')}
 						followUpComposerPlaceholder={t('composer.followup.default')}
 						plusMenuOpen={plusMenuOpen}
@@ -283,6 +454,17 @@ export function SideConversationPanel({
 					/>
 				</div>
 			</ComposerActionsProvider>
+			{/* info 回退面板：与主对话同源组件，确认后截断本侧边线程后续轮次 */}
+			{rewindSession.panel ? (
+				<RewindPanel
+					messages={chat.messages}
+					startIndex={rewindSession.panel.startIndex}
+					t={t}
+					busy={rewindSession.busy}
+					onConfirm={(index) => void rewindSession.confirm(index)}
+					onCancel={rewindSession.close}
+				/>
+			) : null}
 		</section>
 	);
 }

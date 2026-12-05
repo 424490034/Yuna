@@ -154,4 +154,36 @@ describe('AskFormDialog', () => {
 		});
 		expect(onSubmit).toHaveBeenCalledWith({ data: { env: '自定义环境' } });
 	});
+
+	it('快照 JSON 往返后字段块仍渲染（identity 丢失按文档序兜底）', async () => {
+		const html = `
+			<form>
+				<p>选择标语</p>
+				<label><input type="radio" name="slogan" value="甲" checked> 甲</label>
+				<label><input type="radio" name="slogan" value="乙"> 乙</label>
+			</form>
+		`;
+		// info 模拟跨进程快照：JSON 序列化后 block.field 与 fields 数组不再同源
+		const request: AgentUserInputRequest = {
+			requestId: 'ui:t:1',
+			agentId: 'agent-1',
+			agentTitle: 'Yuna',
+			html,
+			form: JSON.parse(JSON.stringify(parseAskForm(html))),
+			createdAt: 1,
+		};
+		const onSubmit = jest.fn().mockResolvedValue(undefined);
+		render(
+			<I18nProvider>
+				<AskFormDialog request={request} onSubmit={onSubmit} />
+			</I18nProvider>,
+		);
+		expect(screen.getByText('选择标语')).toBeInTheDocument();
+		expect(screen.getAllByRole('radio')).toHaveLength(3);
+		fireEvent.click(screen.getByRole('radio', { name: /乙/ }));
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		});
+		expect(onSubmit).toHaveBeenCalledWith({ data: { slogan: '乙' } });
+	});
 });

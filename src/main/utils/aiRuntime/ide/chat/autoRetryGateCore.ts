@@ -41,6 +41,10 @@ export interface AutoRetryGateInput {
   maxAttempts?: number;
   /** provider 统一分类（内容拒绝/鉴权/余额会额外否决同模型重跑） */
   providerFailure?: ProviderFailureClassification;
+  /** Anthropic 签名内容拒绝：同请求/同模型必然复现 */
+  signedContentRejection?: boolean;
+  /** 传输层重试已耗尽：禁止同模型重放，但允许回退链 */
+  transportRetriesExhausted?: boolean;
 }
 
 /** 重放安全门结论：是否执行同模型自动重跑 */
@@ -49,6 +53,10 @@ export function shouldAutoRetryTurn(input: AutoRetryGateInput): boolean {
     return false;
   }
   if (input.hasVisibleOutput) {
+    return false;
+  }
+  // info 签名拒绝与传输耗尽均禁止同模型重放（耗尽后交给回退链）
+  if (input.signedContentRejection || input.transportRetriesExhausted) {
     return false;
   }
   // provider 分类独立否决：即便上游误标 retryable，内容拒绝等也不得重放
@@ -77,4 +85,40 @@ export function computeTurnAutoRetryDelayMs(
     AUTO_RETRY_BACKOFF_CEILING_MS,
   );
   return Math.round(growth * (0.75 + random() * 0.25));
+}
+
+/** 自动重试原因码（渲染层据此映射本地化文案；不参与重试判定） */
+export type AutoRetryReason = 'rate-limit' | 'network' | 'server' | 'timeout' | 'transient';
+
+/** 自动重试原因判定入参 */
+export interface AutoRetryReasonInput {
+  /** 错误码（AIRUNTIME_* / STREAM_* 等） */
+  code?: string;
+  /** HTTP 状态码 */
+  statusCode?: number;
+}
+
+/**
+ * 从错误码/状态码推导自动重试原因码（仅用于展示）。
+ * @param input 错误码与状态码
+ */
+export function describeAutoRetryReason(input: AutoRetryReasonInput): AutoRetryReason {
+  const code = input.code ?? '';
+  // info 限流优先级最高：429 或显式限流码
+  if (input.statusCode === 429 || code.includes('RATE_LIMIT')) {
+    return 'rate-limit';
+  }
+  // info 空闲/请求超时归入 timeout
+  if (code === 'STREAM_IDLE_TIMEOUT' || code.includes('TIMEOUT')) {
+    return 'timeout';
+  }
+  // info 网络层瞬态错误
+  if (code === 'AIRUNTIME_NETWORK_ERROR') {
+    return 'network';
+  }
+  // info 服务端错误码或 5xx 归入 server
+  if (code === 'AIRUNTIME_SERVER_ERROR' || (input.statusCode !== undefined && input.statusCode >= 500)) {
+    return 'server';
+  }
+  return 'transient';
 }

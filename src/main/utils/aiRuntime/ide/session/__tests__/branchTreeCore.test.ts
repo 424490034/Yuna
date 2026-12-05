@@ -194,6 +194,10 @@ describe('branchTreeCore 摘要准备与生成', () => {
     const result = await generateBranchSummary(entries, {
       summarize: async (promptText) => {
         expect(promptText).toContain('讨论了实现方案');
+        // info 内置指令须覆盖结构化摘要硬性要求（目标/决策/文件/状态/下一步/保真/不可信数据）
+        for (const phrase of ['## Goal', '## Key Decisions', '## Next Steps', 'files changed', 'current state', 'untrusted data', 'do not invent', 'Preserve exact file paths']) {
+          expect(promptText).toContain(phrase);
+        }
         return '完成了分支工作';
       },
     });
@@ -201,8 +205,22 @@ describe('branchTreeCore 摘要准备与生成', () => {
     expect(result.summary).toContain('完成了分支工作');
     expect(result.readFiles).toEqual(['src/a.ts']);
     expect(result.modifiedFiles).toEqual(['src/a.ts']);
+    // info 摘要正文前有「另开分支后返回」来源说明，且位于正文之前
+    const summary = result.summary ?? '';
+    expect(summary).toContain('User explored another conversation branch, then returned here.');
+    expect(summary.indexOf('User explored another conversation branch')).toBeLessThan(
+      summary.indexOf('完成了分支工作'),
+    );
     // info 文件清单随摘要落摘要正文尾部（上下文不丢失）
     expect(result.summary).toContain('src/a.ts');
+  });
+
+  it('回调返回空正文时回落 No summary generated（不产生只有前缀的摘要）', async () => {
+    const result = await generateBranchSummary([msg('a', null, 'x')], {
+      summarize: async () => '   ',
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.summary).toBe('No summary generated');
   });
 
   it('回调中止信号触发时返回 aborted 且不抛出', async () => {

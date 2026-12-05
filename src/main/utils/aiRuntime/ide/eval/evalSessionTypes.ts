@@ -62,6 +62,8 @@ export interface EvalSessionOptions {
   preludes?: EvalPreludeBinding[];
   // 单单元格超时
   perCellTimeoutMs?: number;
+  // 空闲超时阈值，0 表示关闭
+  idleTimeoutMs?: number;
   // 会话总预算
   totalBudgetMs?: number;
   // 输出上限

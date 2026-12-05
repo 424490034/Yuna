@@ -91,6 +91,10 @@ export class ChannelTurnEventBridge {
       type === 'user_input_request' ||
       type === 'plan_question_request'
     ) {
+      // info hold 策略：门事件保持挂起（agentInteractionCore 阻塞等待），由宿主窗口按 threadId 快照呈现处理
+      if (this.options.gatePolicy === 'hold') {
+        return;
+      }
       this.deps.scheduleTick(() => {
         if (this.settled) {
           return;

@@ -25,6 +25,7 @@ describe('流规则设置 · 快照解析', () => {
       snapshot: {
         streamRules: {
           enabled: true,
+          builtinRules: false,
           allowRules: ['no-danger'],
           holdbackChars: 32,
           maxBufferChars: 4096,
@@ -66,6 +67,7 @@ describe('流规则设置 · 快照解析', () => {
       snapshot: {
         streamRules: {
           enabled: true,
+          builtinRules: false,
           rules: [
             { name: '', pattern: 'X' },
             { name: 'no-pattern' },
@@ -84,6 +86,7 @@ describe('流规则设置 · 快照解析', () => {
       snapshot: {
         streamRules: {
           enabled: true,
+          builtinRules: false,
           rules: [
             { name: 'thinking', pattern: 'DANGER', scope: 'thinking' },
             { name: 'tool', pattern: 'EDIT', scope: ['tool', 'unknown'] },
@@ -101,6 +104,7 @@ describe('流规则设置 · 快照解析', () => {
       snapshot: {
         streamRules: {
           enabled: true,
+          builtinRules: false,
           rules: [
             { name: 'ast', astCondition: 'console.log($A)', scope: 'tool' },
             { name: 'judge', question: '是否包含危险操作？' },
@@ -119,6 +123,7 @@ describe('流规则设置 · 快照解析', () => {
       snapshot: {
         streamRules: {
           enabled: true,
+          builtinRules: false,
           holdbackChars: -10,
           maxBufferChars: 1,
           rules: [{ name: 'good', pattern: 'X' }],
@@ -138,6 +143,7 @@ describe('流规则设置 · 环境变量覆盖', () => {
       env: {
         [TTSR_STREAM_RULES_ENV]: JSON.stringify({
           enabled: true,
+          builtinRules: false,
           rules: [{ name: 'env-rule', pattern: 'DANGER' }],
         }),
       },
@@ -157,10 +163,67 @@ describe('流规则设置 · 环境变量覆盖', () => {
 
   it('空环境变量不覆盖设置快照', () => {
     const result = resolveTtsrStreamRuleConfig({
-      snapshot: { streamRules: { enabled: true, rules: [{ name: 'x', pattern: 'X' }] } },
+      snapshot: {
+        streamRules: { enabled: true, builtinRules: false, rules: [{ name: 'x', pattern: 'X' }] },
+      },
       env: { [TTSR_STREAM_RULES_ENV]: '   ' },
     });
     expect(result.config.enabled).toBe(true);
     expect(result.config.rules?.map((rule) => rule.name)).toEqual(['x']);
+  });
+});
+
+describe('流规则设置 · 内置默认规则合并', () => {
+  it('启用时默认合并 27 条内置规则', () => {
+    const result = resolveTtsrStreamRuleConfig({
+      snapshot: { streamRules: { enabled: true } },
+      env: {},
+    });
+    const names = (result.config.rules ?? []).map((rule) => rule.name);
+    expect(names).toHaveLength(27);
+    expect(names).toContain('ts-no-any');
+    expect(names).toContain('go-ioutil');
+  });
+
+  it('builtinRules=false 时不合并内置规则', () => {
+    const result = resolveTtsrStreamRuleConfig({
+      snapshot: { streamRules: { enabled: true, builtinRules: false } },
+      env: {},
+    });
+    expect(result.config.rules).toEqual([]);
+  });
+
+  it('disabledRules 剔除指定内置规则', () => {
+    const result = resolveTtsrStreamRuleConfig({
+      snapshot: { streamRules: { enabled: true, disabledRules: ['ts-no-any', ' ts-bare-catch '] } },
+      env: {},
+    });
+    const names = (result.config.rules ?? []).map((rule) => rule.name);
+    expect(names).toHaveLength(25);
+    expect(names).not.toContain('ts-no-any');
+    expect(names).not.toContain('ts-bare-catch');
+  });
+
+  it('用户同名规则覆盖内置规则（不重复）', () => {
+    const result = resolveTtsrStreamRuleConfig({
+      snapshot: {
+        streamRules: {
+          enabled: true,
+          rules: [{ name: 'ts-no-any', pattern: 'CUSTOM' }],
+        },
+      },
+      env: {},
+    });
+    const matches = (result.config.rules ?? []).filter((rule) => rule.name === 'ts-no-any');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].pattern).toBe('CUSTOM');
+  });
+
+  it('未启用时不合并内置规则', () => {
+    const result = resolveTtsrStreamRuleConfig({
+      snapshot: { streamRules: { enabled: false } },
+      env: {},
+    });
+    expect(result.config.rules).toEqual([]);
   });
 });

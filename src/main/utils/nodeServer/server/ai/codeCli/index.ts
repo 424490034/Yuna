@@ -47,6 +47,8 @@ export {
   acpCloseHandler,
   acpDeleteSessionHandler,
   acpSetEnabledHandler,
+  acpAdapterStatusHandler,
+  acpAdapterInstallHandler,
   acpStateHandler,
   acpDisposeHandler,
   acpHandshakeCatalogHandler,

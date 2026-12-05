@@ -160,12 +160,17 @@ export async function runManageSkillAction(
   return `${verb} managed skill "${slug}" (${MANAGED_SKILLS_DIR}/${slug}/SKILL.md).`;
 }
 
-/** manage_skill 工具描述 */
+/** manage_skill 工具描述（模型可见：受管技能库管理 + autolearn 捕获口径） */
 const MANAGE_SKILL_DESCRIPTION =
   'Create, update, or delete a managed skill (auto-generated, managed-marked SKILL.md) ' +
-  'in the workspace managed skill library. Managed skills can never overwrite authored ' +
-  '(hand-written) skills: create/update are rejected when an authored skill of the same ' +
-  'name exists, and delete only operates on managed content. The skill list is ' +
+  'in the workspace managed skill library. Use it to codify repeatable procedures worth ' +
+  'reusing (setup sequences, debugging recipes, project-specific workflows), not one-off ' +
+  'facts. Capture sparingly and specifically: only when the skill will actually be reused, ' +
+  'and prefer enhancing an existing managed skill over creating a near-duplicate — reuse ' +
+  'before creating. Keep scope isolated: managed skills are the only writable surface, so ' +
+  'never edit user-authored skills under .yuna/skills. Managed skills can never overwrite ' +
+  'authored (hand-written) skills: create/update are rejected when an authored skill of the ' +
+  'same name exists, and delete only operates on managed content. The skill list is ' +
   'rediscovered after each successful write.';
 
 /**

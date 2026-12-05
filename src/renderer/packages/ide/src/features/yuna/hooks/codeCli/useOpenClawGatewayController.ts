@@ -10,6 +10,7 @@ import {
 import type { GatewayStatus } from '../../apis/gateway';
 import { useI18n } from '../../i18n';
 import { useAntdStatic } from '../../components/settings/codeCli/useAntdStatic';
+import { deepEqualJson } from './store/codeCliStable';
 
 // info 状态轮询间隔（无状态推送事件源，保留降频轮询；启停动作仍会立即刷新）
 const STATUS_POLL_MS = 15000;
@@ -53,7 +54,8 @@ export function useOpenClawGatewayController() {
   const queryStatus = useCallback(async () => {
     try {
       const res = await fetchStatusRef.current();
-      setStatus(res.data ?? null);
+      const next = res.data ?? null;
+      setStatus((prev) => (deepEqualJson(prev, next) ? prev : next));
     } catch {
       // info 查询失败静默，保留上次状态
     }
@@ -151,3 +153,4 @@ export function useOpenClawGatewayController() {
 
 // info 控制器返回类型（核心层/视图模型引用其形状）
 export type OpenClawGatewayController = ReturnType<typeof useOpenClawGatewayController>;
+

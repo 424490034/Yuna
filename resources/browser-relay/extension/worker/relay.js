@@ -101,6 +101,8 @@
           teachProtocol: protocol.PROTOCOL.teach,
           downloadsProtocol: protocol.PROTOCOL.downloads,
           reloadProtocol: protocol.PROTOCOL.reload,
+          pastSessionsProtocol: protocol.PROTOCOL.pastSessions,
+          sessionResumeProtocol: protocol.SESSION_PROTOCOL.resume,
         };
         if (typeof install.version === 'string') {
           hello.ompVersion = install.version;
@@ -313,6 +315,11 @@
       return post(message);
     }
 
+    /** 发起一次 relay 调用，未连接时由调用管理器直接拒绝 */
+    function callRelay(call) {
+      return calls.start(call, post);
+    }
+
     /** 关闭连接 */
     function dispose() {
       disposed = true;
@@ -342,6 +349,7 @@
       dispose: dispose,
       getStatus: getStatus,
       sendRelayMessage: sendRelayMessage,
+      call: callRelay,
       startLegacy: startLegacy,
     };
   }

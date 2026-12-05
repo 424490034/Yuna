@@ -25,8 +25,10 @@ export const PDF_MAX_FILE_BYTES = 64 * 1024 * 1024;
 export interface PdfPageText {
   /** 页码（1 起） */
   pageNumber: number;
-  /** 该页文本 */
+  /** 该页文本（单行归一，兼容旧调用方） */
   text: string;
+  /** 该页按视觉行拆分的文本（供 Markdown 结构识别；缺失时回退到 text） */
+  lines?: string[];
 }
 
 /** PDF 抽取结果 */
@@ -92,6 +94,82 @@ export function normalizePdfPageItems(items: readonly unknown[]): string {
     }
   }
   return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** 读取文本项的基线纵坐标（transform 第 6 位）；缺失时返回 null */
+function readItemBaselineY(transform: unknown): number | null {
+  if (!Array.isArray(transform) || transform.length < 6) {
+    return null;
+  }
+  const baseline: unknown = transform[5];
+  return typeof baseline === 'number' && Number.isFinite(baseline) ? baseline : null;
+}
+
+/** 判断字符是否为中日韩文字或全角标点 */
+function isCjkTextChar(char: string): boolean {
+  return /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(char);
+}
+
+/** 把一页的文本项归一为视觉行数组（按换行标记与纵坐标分组） */
+export function normalizePdfPageLines(items: readonly unknown[]): string[] {
+  const lines: string[] = [];
+  let line = '';
+  let hasContent = false;
+  let bufferY: number | null = null;
+  // 冲刷当前行：合并空白并丢弃空行
+  const flush = () => {
+    if (!hasContent) {
+      return;
+    }
+    const text = line.replace(/[ \t]+/g, ' ').trim();
+    if (text.length > 0) {
+      lines.push(text);
+    }
+    line = '';
+    hasContent = false;
+    bufferY = null;
+  };
+  // 追加文本片段：逐字中文之间不补空格，其余片段之间补空格
+  const append = (text: string) => {
+    if (!hasContent) {
+      line = text;
+      hasContent = true;
+      return;
+    }
+    const left = line.slice(-1);
+    const right = text.slice(0, 1);
+    const keepTight = text.length === 1 && isCjkTextChar(left) && isCjkTextChar(right);
+    line += keepTight ? text : ` ${text}`;
+  };
+  for (const item of items) {
+    if (typeof item !== 'object' || item === null) {
+      continue;
+    }
+    const record = item as { str?: unknown; hasEOL?: unknown; transform?: unknown };
+    const text = typeof record.str === 'string' ? record.str : '';
+    const baseline = readItemBaselineY(record.transform);
+    // 纵坐标跳变说明进入新的一行（容差 2 像素，避免同基线抖动被误拆）
+    if (
+      text.length > 0 &&
+      bufferY !== null &&
+      baseline !== null &&
+      Math.abs(baseline - bufferY) > 2
+    ) {
+      flush();
+    }
+    if (text.length > 0) {
+      append(text);
+      if (baseline !== null) {
+        bufferY = baseline;
+      }
+    }
+    // 显式换行标记作为行结束信号
+    if (record.hasEOL === true) {
+      flush();
+    }
+  }
+  flush();
+  return lines;
 }
 
 /** 拼接页面文本并应用字符预算 */

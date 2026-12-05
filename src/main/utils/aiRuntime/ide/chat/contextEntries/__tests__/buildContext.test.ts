@@ -10,6 +10,8 @@ import {
   buildContextMessages,
 } from '../buildContext';
 import type { ContextEntry } from '../types';
+import { renderBranchSummaryContext } from '../../../session/branchSummaryPromptCore';
+import { renderCompactionSummaryContext } from '../compactionSummaryPromptCore';
 
 /** 构造消息条目 */
 function messageEntry(
@@ -148,7 +150,7 @@ describe('buildContext · 压缩遮蔽', () => {
 
   it('摘要以 user 消息投影在 firstKeptEntryId 之前', () => {
     const result = buildContext(compactionEntries());
-    expect(result.messages[0]).toEqual({ role: 'user', content: '历史摘要' });
+    expect(result.messages[0]).toEqual({ role: 'user', content: renderCompactionSummaryContext('历史摘要') });
     expect(result.messages[1]).toEqual({ role: 'user', content: '保留的提问' });
   });
 
@@ -178,7 +180,7 @@ describe('buildContext · 压缩遮蔽', () => {
     const result = buildContext(entries);
     // info 失配时摘要卡置顶、已积累消息全保留（压缩失效只损失预算收益，不丢会话上下文）
     expect(result.messages).toEqual([
-      { role: 'user', content: '唯一摘要' },
+      { role: 'user', content: renderCompactionSummaryContext('唯一摘要') },
       { role: 'user', content: '旧消息' },
       { role: 'assistant', content: '旧回答' },
     ]);
@@ -213,8 +215,8 @@ describe('buildContext · 压缩遮蔽', () => {
     ];
     const result = buildContext(entries);
     expect(result.messages).toEqual([
-      { role: 'user', content: '失配摘要' },
-      { role: 'user', content: '首轮摘要' },
+      { role: 'user', content: renderCompactionSummaryContext('失配摘要') },
+      { role: 'user', content: renderCompactionSummaryContext('首轮摘要') },
       { role: 'user', content: '旧消息' },
       { role: 'user', content: '新消息' },
     ]);
@@ -245,7 +247,7 @@ describe('buildContext · 分叉投影', () => {
     const result = buildContext(branchEntries('分叉摘要'));
     expect(result.messages).toEqual([
       { role: 'user', content: '分叉前的提问' },
-      { role: 'user', content: '分叉摘要' },
+      { role: 'user', content: renderBranchSummaryContext('分叉摘要') },
       { role: 'user', content: '新分支的提问' },
     ]);
   });
@@ -270,7 +272,7 @@ describe('buildContext · 分叉投影', () => {
     ];
     const result = buildContext(entries);
     expect(result.messages).toEqual([
-      { role: 'user', content: '根分叉摘要' },
+      { role: 'user', content: renderBranchSummaryContext('根分叉摘要') },
       { role: 'user', content: '新提问' },
     ]);
     expect(result.shadowedEntryIds).toEqual(['m1']);
@@ -293,7 +295,7 @@ describe('buildContext · 分叉投影', () => {
     const result = buildContext(entries);
     expect(result.messages).toEqual([
       { role: 'user', content: '旧提问' },
-      { role: 'user', content: '幽灵分叉摘要' },
+      { role: 'user', content: renderBranchSummaryContext('幽灵分叉摘要') },
     ]);
     expect(result.shadowedEntryIds).toEqual([]);
   });
@@ -319,8 +321,8 @@ describe('buildContext · 分叉投影', () => {
     const second = buildContext(entries);
     expect(first).toEqual(second);
     expect(first.messages).toEqual([
-      { role: 'user', content: '历史摘要' },
-      { role: 'user', content: '分叉摘要' },
+      { role: 'user', content: renderCompactionSummaryContext('历史摘要') },
+      { role: 'user', content: renderBranchSummaryContext('分叉摘要') },
       { role: 'user', content: '新提问' },
     ]);
     expect(first.shadowedEntryIds).toEqual(['m1', 'm2']);
@@ -546,7 +548,7 @@ describe('buildContext · 混合序列稳定性', () => {
     const second = buildContext(entries);
     expect(first).toEqual(second);
     expect(first.messages).toEqual([
-      { role: 'user', content: '历史摘要' },
+      { role: 'user', content: renderCompactionSummaryContext('历史摘要') },
       { role: 'user', content: BUDGET_TRIM_PLACEHOLDER },
       { role: 'user', content: '补充要求' },
     ]);

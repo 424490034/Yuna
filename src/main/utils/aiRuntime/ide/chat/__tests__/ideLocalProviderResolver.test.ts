@@ -289,3 +289,60 @@ describe('buildIdeLocalProviderRuntimeConfig', () => {
     expect(result?.providerIdentity).toBeUndefined();
   });
 });
+
+describe('本地 Provider 空 API Key', () => {
+  const entry = { id: 'm1', providerId: 'p1', requestName: 'qwen2.5' };
+
+  it('回环空 Key 可构造配置并使用 local 占位', () => {
+    const result = buildIdeLocalProviderRuntimeConfig(entry, {
+      id: 'p1',
+      baseURL: 'http://127.0.0.1:11434/v1',
+      apiKey: '',
+      paradigm: 'openai-compatible',
+    });
+    expect(result?.config.apiKey).toBe('local');
+  });
+
+  it('回环非空 Key 保留原值', () => {
+    const result = buildIdeLocalProviderRuntimeConfig(entry, {
+      id: 'p1',
+      baseURL: 'http://localhost:1234/v1',
+      apiKey: 'sk-user',
+      paradigm: 'openai-compatible',
+    });
+    expect(result?.config.apiKey).toBe('sk-user');
+  });
+
+  it('远程空 Key 返回 null', () => {
+    expect(
+      buildIdeLocalProviderRuntimeConfig(entry, {
+        id: 'p1',
+        baseURL: 'https://api.openai.com/v1',
+        apiKey: '',
+        paradigm: 'openai-compatible',
+      }),
+    ).toBeNull();
+  });
+
+  it('缺失 baseURL 空 Key 返回 null', () => {
+    expect(
+      buildIdeLocalProviderRuntimeConfig(entry, {
+        id: 'p1',
+        apiKey: '',
+        paradigm: 'openai-compatible',
+      }),
+    ).toBeNull();
+  });
+
+  it('findIdeModelEntryAndProvider 仍按条目定位 Provider', () => {
+    const found = findIdeModelEntryAndProvider({
+      models: {
+        entries: [entry],
+        providers: [
+          { id: 'p1', baseURL: 'http://127.0.0.1:11434/v1', apiKey: '' },
+        ],
+      },
+    });
+    expect(found?.provider?.id).toBe('p1');
+  });
+});

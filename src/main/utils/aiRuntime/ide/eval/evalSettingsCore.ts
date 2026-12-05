@@ -128,6 +128,11 @@ export function normalizeEvalSettings(raw?: unknown): EvalSettings {
       DEFAULT_EVAL_SETTINGS.perCellTimeoutMs,
       EVAL_SETTINGS_BOUNDS.perCellTimeoutMs,
     ),
+    idleTimeoutMs: readClampedInt(
+      source.idleTimeoutMs,
+      DEFAULT_EVAL_SETTINGS.idleTimeoutMs,
+      EVAL_SETTINGS_BOUNDS.idleTimeoutMs,
+    ),
     totalBudgetMs: readClampedInt(
       source.totalBudgetMs,
       DEFAULT_EVAL_SETTINGS.totalBudgetMs,

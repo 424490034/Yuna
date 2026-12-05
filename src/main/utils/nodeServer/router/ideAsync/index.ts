@@ -19,7 +19,6 @@ import ideShareUploadRpc from '../../server/ideAsync/shareUploadRpc'
 import ideBlobBrokerRpc from '../../server/ideAsync/blobBrokerRpc'
 import ideCollabRpc from '../../server/ideAsync/collabRpc'
 import collabEventsHandler from '../../server/ideAsync/collabEvents'
-import voicePcmStreamHandler from '../../server/ideAsync/voicePcmStream'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
 import {
   handleSecurityScanImport,
@@ -118,7 +117,6 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeVoiceStreamStart]: ideVoiceStreamStart,
   [NodeIPCServerUrl.IdeVoiceStreamPush]: ideVoiceStreamPush,
   [NodeIPCServerUrl.IdeVoiceStreamEnd]: ideVoiceStreamEnd,
-  [NodeIPCServerUrl.IdeVoicePcmStream]: voicePcmStreamHandler,
   // info 调试只读查询（会话列表/栈/作用域/变量/适配器清单；执行类路由不在本期范围）
   [NodeIPCServerUrl.IdeDapSessionList]: handleDapSessionList,
   [NodeIPCServerUrl.IdeDapStack]: handleDapStack,

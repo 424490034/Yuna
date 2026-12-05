@@ -7,12 +7,15 @@
 import { LinearRegExp } from '../../../../regex';
 import type {
   CompiledTtsrStreamRule,
+  CompiledTtsrStreamToolScope,
   TtsrRepeatPolicy,
   TtsrRuleCompileIssue,
   TtsrStreamAction,
   TtsrStreamRule,
   TtsrStreamSource,
+  TtsrStreamToolScope,
 } from './ttsrRuleTypes';
+import { compileStreamPathGlob } from './ttsrToolScopeCore';
 
 /** 合法来源集合 */
 const VALID_SOURCES: ReadonlySet<string> = new Set(['text', 'thinking', 'tool']);
@@ -48,6 +51,31 @@ function normalizeScopes(scope: TtsrStreamRule['scope']): ReadonlySet<TtsrStream
   return new Set(scopes.length > 0 ? scopes : ['text']);
 }
 
+/** 归一化工具细粒度作用域（工具名小写；路径 glob 预编译） */
+function normalizeToolScopes(
+  raw: readonly TtsrStreamToolScope[] | undefined,
+): CompiledTtsrStreamToolScope[] {
+  if (!raw || raw.length === 0) {
+    return [];
+  }
+  const compiled: CompiledTtsrStreamToolScope[] = [];
+  for (const scope of raw) {
+    const tool = scope.tool?.trim().toLowerCase() || undefined;
+    const glob = scope.glob?.trim() || undefined;
+    const pathGlob = glob ? compileStreamPathGlob(glob) : undefined;
+    if (!tool && !glob) {
+      compiled.push({});
+      continue;
+    }
+    compiled.push({
+      ...(tool ? { tool } : {}),
+      ...(glob ? { glob } : {}),
+      ...(pathGlob ? { pathGlob } : {}),
+    });
+  }
+  return compiled;
+}
+
 /** 归一化正则标志（自动补 g，移除不支持跨块保留的 y） */
 function normalizeFlags(flags: string | undefined): string {
   const unique = [...new Set((flags ?? '').split(''))].join('');
@@ -72,6 +100,34 @@ function resolveAction(rule: TtsrStreamRule): TtsrStreamAction {
     return rule.action;
   }
   return rule.replacement !== undefined ? 'replace' : 'warn';
+}
+
+/** 前导 PCRE 风格内联旗标组（如 `(?m)` / `(?im)`） */
+const INLINE_FLAG_PREFIX = /^\(\?([a-z]+)\)/;
+
+/** 可翻译为原生正则旗标的内联旗标集合 */
+const TRANSLATABLE_INLINE_FLAGS = /^[ims]+$/;
+
+/** 合并旗标：去重、移除跨块保留不支持的 y、保证含 g */
+function mergeRegexFlags(base: string, extra: string): string {
+  const merged = new Set((base + extra).split(''));
+  merged.delete('y');
+  if (!merged.has('g')) {
+    merged.add('g');
+  }
+  return [...merged].join('');
+}
+
+/**
+ * 翻译前导内联旗标为原生旗标并把旗标组从模式中剥离。
+ * 不可翻译的内联组原样保留，交由线性引擎显式拒绝（不静默降级）。
+ */
+function translateInlineFlags(pattern: string): { source: string; flags: string } {
+  const match = INLINE_FLAG_PREFIX.exec(pattern);
+  if (match && TRANSLATABLE_INLINE_FLAGS.test(match[1])) {
+    return { source: pattern.slice(match[0].length), flags: match[1] };
+  }
+  return { source: pattern, flags: '' };
 }
 
 /** 估算模式最大跨度（用于跨块扫描回退窗口） */
@@ -119,14 +175,19 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
       issues: [{ ruleName: rule.name, pattern: '', reason: '规则缺少有效模式或判官问题' }],
     };
   }
-  const flags = normalizeFlags(rule.flags);
+  const baseFlags = normalizeFlags(rule.flags);
+  // info 有效旗标随各模式前导内联旗标累积（同一规则内旗标取并集；内置规则均为单模式无冲突）
+  let flags = baseFlags;
   const validPatterns: string[] = [];
   const issues: TtsrRuleCompileIssue[] = [];
   for (const pattern of patterns) {
+    const translated = translateInlineFlags(pattern);
+    const patternFlags = mergeRegexFlags(baseFlags, translated.flags);
     try {
       // info 编译校验：不支持线性化的语法在此拒绝，绝不回退到回溯执行
-      new LinearRegExp(pattern, flags);
-      validPatterns.push(pattern);
+      new LinearRegExp(translated.source, patternFlags);
+      validPatterns.push(translated.source);
+      flags = mergeRegexFlags(flags, translated.flags);
     } catch (error) {
       issues.push({
         ruleName: rule.name,
@@ -138,6 +199,11 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
   if (validPatterns.length === 0 && astPatterns.length === 0 && !question) {
     return { issues };
   }
+  const toolScopes = normalizeToolScopes(rule.toolScopes);
+  const baseScopes = normalizeScopes(rule.scope);
+  // info 工具细粒度作用域存在时自动纳入 tool 源
+  const scopes =
+    toolScopes.length > 0 ? new Set<TtsrStreamSource>([...baseScopes, 'tool']) : baseScopes;
   return {
     compiled: {
       name: rule.name,
@@ -146,7 +212,8 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
       astPatterns,
       ...(question ? { question } : {}),
       action: resolveAction(rule),
-      scopes: normalizeScopes(rule.scope),
+      scopes,
+      toolScopes,
       ...(rule.correction?.trim() ? { correction: rule.correction.trim() } : {}),
       ...(rule.replacement !== undefined ? { replacement: rule.replacement } : {}),
       repeat: normalizeRepeat(rule.repeat),

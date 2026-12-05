@@ -23,6 +23,11 @@ export const SKILL_PROVIDER_IDS = [
 	'plugin',
 	'openclaw',
 	'builtin',
+	'codex',
+	'agents',
+	'github',
+	'claude-plugins',
+	'skillshare',
 ] as const;
 
 /** 技能 provider 类型 */
@@ -41,6 +46,11 @@ export const SKILL_PROVIDER_CAPABILITY_SOURCE: Readonly<
 	plugin: 'plugin',
 	openclaw: 'plugin',
 	builtin: 'legacy',
+	codex: 'legacy',
+	agents: 'workspace',
+	github: 'workspace',
+	'claude-plugins': 'legacy',
+	skillshare: 'workspace',
 });
 
 /** 同名技能冲突优先级（数值越小越优先） */
@@ -56,6 +66,12 @@ export const SKILL_PROVIDER_PRIORITY: Readonly<Record<SkillProviderId, number>> 
 		builtin: 60,
 		// info 受管技能为自动生成产物，入场最末：同名手写/内置技能恒胜
 		managed: 70,
+		// info 多源发现目录：按安装/生态来源落到 authored 与 builtin 之间
+		skillshare: 12,
+		agents: 25,
+		codex: 26,
+		github: 36,
+		'claude-plugins': 65,
 	});
 
 /** 未登记 provider 的优先级（低于全部已知来源，且不禁用） */

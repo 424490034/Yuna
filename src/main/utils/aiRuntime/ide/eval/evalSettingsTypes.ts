@@ -1,4 +1,8 @@
-import { DEFAULT_EVAL_OUTPUT_LIMITS } from './evalLimitsCore';
+import {
+  DEFAULT_EVAL_IDLE_TIMEOUT_MS,
+  DEFAULT_EVAL_OUTPUT_LIMITS,
+  EVAL_IDLE_TIMEOUT_BOUNDS,
+} from './evalLimitsCore';
 import type { EvalOutputLimits } from './evalTypes';
 
 // Eval 设置语言
@@ -15,6 +19,7 @@ export interface EvalSettingBound {
 // 数值设置键
 export type EvalSettingsNumericKey =
   | 'perCellTimeoutMs'
+  | 'idleTimeoutMs'
   | 'totalBudgetMs'
   | 'memoryLimitBytes'
   | 'maxCells'
@@ -30,6 +35,7 @@ export type EvalOutputLimitKey = keyof EvalOutputLimits;
 // 数值设置范围表
 export const EVAL_SETTINGS_BOUNDS: Record<EvalSettingsNumericKey, EvalSettingBound> = {
   perCellTimeoutMs: { min: 100, max: 600_000 },
+  idleTimeoutMs: EVAL_IDLE_TIMEOUT_BOUNDS,
   totalBudgetMs: { min: 1_000, max: 3_600_000 },
   memoryLimitBytes: { min: 1024 * 1024, max: 512 * 1024 * 1024 },
   maxCells: { min: 1, max: 1000 },
@@ -77,6 +83,8 @@ export interface EvalSettings {
   language: EvalSettingsLanguage;
   // 单单元格超时
   perCellTimeoutMs: number;
+  // 空闲超时阈值，0 表示关闭
+  idleTimeoutMs: number;
   // 会话总预算
   totalBudgetMs: number;
   // 输出上限
@@ -104,6 +112,7 @@ export const DEFAULT_EVAL_SETTINGS: EvalSettings = {
   enabled: false,
   language: 'js',
   perCellTimeoutMs: 5000,
+  idleTimeoutMs: DEFAULT_EVAL_IDLE_TIMEOUT_MS,
   totalBudgetMs: 30_000,
   outputLimits: { ...DEFAULT_EVAL_OUTPUT_LIMITS },
   memoryLimitBytes: 32 * 1024 * 1024,

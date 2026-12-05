@@ -424,3 +424,126 @@ describe('GoalModeRuntime 非法迁移与多目标', () => {
     expect(second.goal.objective).toBe('second');
   });
 });
+
+describe('GoalModeRuntime 预算进度', () => {
+  it('无 goal → undefined', () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    expect(rt.getBudgetProgress()).toBeUndefined();
+  });
+
+  it('有预算正常用量 → 返回结构化 token 进度', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 1000 });
+    rt.onTurnStart('t1', ZERO);
+    h.setUsage({ input: 500, output: 0, cacheRead: 0, cacheWrite: 0 });
+    await rt.flushUsage('suppressed');
+    const progress = rt.getBudgetProgress();
+    expect(progress?.state).toBe('ok');
+    expect(progress?.dimensions.token.percent).toBe(50);
+    expect(progress?.dimensions.time.state).toBe('off');
+  });
+
+  it('超限 → 进度 exceeded 且 reason 指向 token 维度', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 100 });
+    rt.onTurnStart('t1', ZERO);
+    h.setUsage({ input: 150, output: 0, cacheRead: 0, cacheWrite: 0 });
+    await rt.flushUsage('suppressed');
+    const progress = rt.getBudgetProgress();
+    expect(progress?.state).toBe('exceeded');
+    expect(progress?.reason?.kind).toBe('token');
+    expect(progress?.reason?.used).toBe(150);
+    expect(rt.peekState()?.goal.status).toBe('budget-limited');
+  });
+});
+
+describe('GoalModeRuntime 记账串行化（并发不交错）', () => {
+  it('并发 flush 按增量累计，不丢 token', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 10_000 });
+    rt.onTurnStart('t1', ZERO);
+    h.setUsage({ input: 50, output: 0, cacheRead: 0, cacheWrite: 0 });
+    const first = rt.flushUsage('allowed', {
+      input: 50,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    h.setUsage({ input: 100, output: 0, cacheRead: 0, cacheWrite: 0 });
+    const second = rt.flushUsage('allowed', {
+      input: 100,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    await Promise.all([first, second]);
+    expect(h.getState()?.goal.tokensUsed).toBe(100);
+  });
+
+  it('并发 flush + 预算变更：预算与 token 互不覆盖', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 1_000 });
+    rt.onTurnStart('t1', ZERO);
+    h.setUsage({ input: 80, output: 0, cacheRead: 0, cacheWrite: 0 });
+    const flushed = rt.flushUsage('allowed', {
+      input: 80,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    const budgeted = rt.onBudgetMutated(200);
+    const [, state] = await Promise.all([flushed, budgeted]);
+    expect(state?.goal.tokenBudget).toBe(200);
+    expect(state?.goal.tokensUsed).toBe(80);
+  });
+
+  it('abort 与并发 flush：预算 steer 只发一次', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 100 });
+    rt.onTurnStart('t1', ZERO);
+    const over = { input: 200, output: 0, cacheRead: 0, cacheWrite: 0 };
+    h.setUsage(over);
+    const first = rt.flushUsage('allowed', over);
+    const second = rt.flushUsage('allowed', over);
+    const aborted = rt.onTaskAborted('internal');
+    await Promise.all([first, second, aborted]);
+    expect(h.hidden.filter((m) => m.customType === 'goal-budget-limit')).toHaveLength(1);
+    expect(h.getState()?.goal.tokensUsed).toBe(200);
+    expect(h.getState()?.goal.status).toBe('budget-limited');
+  });
+
+  it('中断与超限 flush 串行：只 steer 一次且不重复记 token', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 100 });
+    rt.onTurnStart('t1', ZERO);
+    const over = { input: 200, output: 0, cacheRead: 0, cacheWrite: 0 };
+    h.setUsage(over);
+    const flushed = rt.flushUsage('allowed', over);
+    const aborted = rt.onTaskAborted('interrupted');
+    await Promise.all([flushed, aborted]);
+    expect(h.hidden.filter((m) => m.customType === 'goal-budget-limit')).toHaveLength(1);
+    expect(h.getState()?.goal.tokensUsed).toBe(200);
+    expect(h.getState()?.goal.status).toBe('budget-limited');
+  });
+
+  it('并发收账后轮基线前移：后续 flush 不重复计入同一 usage', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 10_000 });
+    rt.onTurnStart('t1', ZERO);
+    h.setUsage({ input: 30, output: 10, cacheRead: 0, cacheWrite: 5 });
+    await Promise.all([
+      rt.flushUsage('suppressed'),
+      rt.flushUsage('suppressed'),
+      rt.flushUsage('suppressed'),
+    ]);
+    expect(h.getState()?.goal.tokensUsed).toBe(45);
+  });
+});

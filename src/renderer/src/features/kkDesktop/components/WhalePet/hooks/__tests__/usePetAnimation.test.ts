@@ -12,6 +12,7 @@ jest.mock('../../consts/animations', () => ({
 }));
 
 import { usePetAnimation } from '../usePetAnimation';
+import type { PetPackView } from '../packRegistry';
 
 describe('usePetAnimation 工作模式', () => {
   beforeEach(() => {
@@ -29,6 +30,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
@@ -63,6 +65,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
@@ -82,6 +85,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
@@ -102,6 +106,7 @@ describe('usePetAnimation 工作模式', () => {
       play,
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
       getFacing: jest.fn(() => 'right'),
       getPlayback: jest.fn(() => null),
     };
@@ -125,5 +130,47 @@ describe('usePetAnimation 工作模式', () => {
       jest.advanceTimersByTime(3000);
     });
     expect(play).toHaveBeenCalledTimes(2);
+  });
+
+  it('packs 快照晚到时按新包待机池重播，不停留在内置皮肤', () => {
+    /** 包快照 */
+    const pack: PetPackView = {
+      root: 'gemini',
+      animUrlBase: '/pet-asset/gemini',
+      config: {
+        idle: ['包待机'],
+        turn: [],
+        drag: [],
+        clicks: [],
+        moves: { default: { minDist: 60, maxDist: 240, margin: 20, leadSec: 2, tailSec: 2 }, actions: [] },
+        categories: [],
+        events: { balance: [], whisper: [], workStatus: [] },
+      },
+    };
+    const { result, rerender } = renderHook<
+      ReturnType<typeof usePetAnimation>,
+      { packs: PetPackView[] }
+    >(({ packs }) => usePetAnimation(packs), { initialProps: { packs: [] } });
+    const play = jest.fn();
+    result.current.stageRef.current = {
+      play,
+      stop: jest.fn(),
+      getAnim: jest.fn(() => ''),
+      hasPending: jest.fn(() => false),
+      getFacing: jest.fn(() => 'right'),
+      getPlayback: jest.fn(() => null),
+    };
+    act(() => {
+      result.current.playIdleCycle();
+    });
+    play.mockClear();
+
+    act(() => {
+      result.current.syncPrimaryPackRoot('gemini');
+      rerender({ packs: [pack] });
+    });
+
+    expect(play).toHaveBeenCalled();
+    expect(play).toHaveBeenLastCalledWith('包待机', expect.anything());
   });
 });

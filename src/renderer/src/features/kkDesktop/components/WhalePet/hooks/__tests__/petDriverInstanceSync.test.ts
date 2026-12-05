@@ -65,3 +65,15 @@ describe('syncInstancesToMulti 多实例注册', () => {
     expect(list[0].body.x).toBe(nextCenter.x);
   });
 });
+
+describe('syncInstancesToMulti 固定位置切换', () => {
+  it('从固定切回自由时解除 resting，允许重力重新接管', () => {
+    const center = { x: 200, y: 200 };
+    const list = makeList(['a'], center);
+    syncInstancesToMulti(list, [{ id: 'a', size: 100, fixed: true }], center);
+    list[0].body.resting = true;
+    syncInstancesToMulti(list, [{ id: 'a', size: 100, fixed: false }], center);
+    expect(list[0].fixed).toBe(false);
+    expect(list[0].body.resting).toBe(false);
+  });
+});

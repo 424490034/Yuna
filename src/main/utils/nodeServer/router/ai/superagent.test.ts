@@ -1,11 +1,17 @@
-// info 路由完整性单测：22 条契约路由全部注册、读写分离、错误码映射 404/400
+﻿// info 路由完整性单测：26 条契约路由全部注册、读写分离、错误码映射 404/400
+// info 路由处理器链经 modelCatalogSource 引入 electron 设置模块（jest 环境会执行 main.ts），
+// info 本测试只做注册完整性校验，mock 掉模型目录源即可断开该依赖链
+
+jest.mock('../../../../utils/aiRuntime/superagent/modelCatalogSource', () => ({
+  readIdeModelCatalogItems: jest.fn(() => []),
+}));
 
 import SuperAgentRouter from './superagent';
 import { NodeIPCServerUrl } from '../../consts/router';
 import { SA_USER_ERRORS, isSaUserErrorMissing } from '../../../../../shared/ide/superagent/codes';
 import { createNotFound, createSuperAgentError } from '../../server/ai/superagent/httpErrors';
 
-/** 契约声明的 22 条路由（须与共享契约 api.ts 完全一致） */
+/** 契约声明的 26 条路由（须与共享契约 api.ts 完全一致） */
 const CONTRACT_ROUTES = [
 	'GET state',
 	'GET overview',
@@ -15,12 +21,16 @@ const CONTRACT_ROUTES = [
 	'GET decisions',
 	'GET tickets',
 	'GET tickets/:id',
+	'GET tickets/by-session/:sessionId',
 	'GET settings',
 	'GET models',
+	'GET events',
+	'GET sessions',
 	'GET prompts',
 	'POST tickets/:id/retry',
 	'POST tickets/:id/stop',
 	'POST executor/pause',
+	'POST triggers/human',
 	'POST triggers/:id/requeue',
 	'POST threads/:key/unsubscribe',
 	'POST decisions/:id/dismiss',
@@ -41,12 +51,16 @@ const ENUM_BY_PATH: Record<string, string> = {
 	'/ai/superagent/decisions': 'SuperAgentDecisions',
 	'/ai/superagent/tickets': 'SuperAgentTickets',
 	'/ai/superagent/tickets/:id': 'SuperAgentTicketDetail',
+	'/ai/superagent/tickets/by-session/:sessionId': 'SuperAgentTicketBySession',
 	'/ai/superagent/settings': 'SuperAgentSettings',
 	'/ai/superagent/models': 'SuperAgentModels',
+	'/ai/superagent/events': 'SuperAgentEvents',
+	'/ai/superagent/sessions': 'SuperAgentSessions',
 	'/ai/superagent/prompts': 'SuperAgentPrompts',
 	'/ai/superagent/tickets/:id/retry': 'SuperAgentTicketRetry',
 	'/ai/superagent/tickets/:id/stop': 'SuperAgentTicketStop',
 	'/ai/superagent/executor/pause': 'SuperAgentExecutorPause',
+	'/ai/superagent/triggers/human': 'SuperAgentTriggerHuman',
 	'/ai/superagent/triggers/:id/requeue': 'SuperAgentTriggerRequeue',
 	'/ai/superagent/threads/:key/unsubscribe': 'SuperAgentThreadUnsubscribe',
 	'/ai/superagent/decisions/:id/dismiss': 'SuperAgentDecisionDismiss',
@@ -58,11 +72,11 @@ const ENUM_BY_PATH: Record<string, string> = {
 };
 
 describe('Super-agent 路由注册', () => {
-	it('契约路由恰为 22 条', () => {
-		expect(CONTRACT_ROUTES).toHaveLength(22);
+	it('契约路由恰为 26 条', () => {
+		expect(CONTRACT_ROUTES).toHaveLength(26);
 	});
 
-	it('22 条路由每条都有真实 URL 且有处理器', () => {
+	it('26 条路由每条都有真实 URL 且有处理器', () => {
 		const registered = SuperAgentRouter as Record<string, unknown>;
 		const missing: string[] = [];
 		for (const path of Object.keys(ENUM_BY_PATH)) {

@@ -125,6 +125,10 @@ import {
   resolveApprovedPlanReference,
   type PlanApprovalRecord,
 } from '../../../aiRuntime/ide/chat/planApprovalCore';
+import {
+  clearApprovedPlanReference,
+  setApprovedPlanReference,
+} from '../../../aiRuntime/ide/chat/planReferenceBridge';
 // info 子代理冷恢复：启动扫描 init sidecar + 墓碑，按策略续跑未完成轮次
 import { planSubagentRestore } from '../../../aiRuntime/ide/chat/subagentInitCore';
 import {
@@ -212,9 +216,20 @@ import {
 } from '../../../aiRuntime/ide/session/contextNotesCore';
 // info 中断轮恢复：启动时读取轮检查点并补写 failed 消息
 import {
+  buildInterruptedTurnRestoreEmissions,
   buildInterruptedTurnRestorePlan,
   buildUnfinishedTailMessage,
 } from '../../../aiRuntime/ide/chat/restoreInterruptedTurnCore';
+// info 续跑子代理收集：从持久化快照装配恢复期「已中断、禁止重派」映射
+import {
+  collectContinuingSubagents,
+  type SubAgentTask,
+} from '../../../aiRuntime/ide/chat/subAgentCore';
+// info 失败尾裁剪：重试/失败收尾前剔除尾部失败助手与合成结果，防脏上下文重放
+import {
+  buildRetryPlan,
+  type RetryTurnEntry,
+} from '../../../aiRuntime/ide/chat/retryRecoveryCore';
 import {
   clearTurnCheckpoint,
   readTurnCheckpoints,
@@ -395,10 +410,17 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
-// info 会话文件删除后失效 entries 缓存，防删除后旧条目复活
-import { invalidateSessionEntriesCache } from '../../../aiRuntime/ide/session/sessionJsonlCore';
+// info 会话删除后失效 entries 缓存，避免删除后仍命中旧快照；header 仅只读按需取用
+import {
+  getCachedSessionHeader,
+  invalidateSessionEntriesCache,
+  readSessionHeader,
+  type SessionSpend,
+} from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info fork 新会话语义：按分支锚点复制为独立会话，写失败回退且不破坏来源会话
 import { createForkSession, planForkSession } from '../../../aiRuntime/ide/session/forkSessionCore';
+// info fork 记忆保留起点：从 fork header 推导记忆抽取边界，跳过复制自父会话的 transcript
+import { deriveForkMemoryRetentionStart } from '../../../aiRuntime/ide/session/forkMemoryRetentionCore';
 // info 历史消息游标分页（文件流式分页 + 非法游标显式报错）
 import {
   decodeSessionMessageCursor,
@@ -571,6 +593,8 @@ import { readUsageStatsVersion } from '../../../aiRuntime/ide/stats/usageStatsPu
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
 import { buildPetTaskGroups } from '../../../petDesktop/petTaskGroups';
+// info 桌宠专属线程识别（内部对话不进普通任务列表）
+import { isPetChatThreadId } from '../../../petDesktop/petThreadConstants';
 // info cfg:// 写审批回执（三态：once/session/deny）+ 待审批查询（E2E/外部回执）
 import { listPendingCfgApprovals, resolveCfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalHostCore';
 import type { CfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalCore';
@@ -597,14 +621,20 @@ import {
   seedSnapshot,
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore, readIdeSettingsFromDisk } from './settingsRpc';
+import { resolvePromptContextSettings } from '../../../aiRuntime/ide/settings/promptSettingsResolveCore';
 import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
 import { parseWorkspaceFileContent, WORKSPACE_FILE_EXT } from './workspaceFileCore';
 import { pruneStaleThreadModelOverrides } from './threadModelOverridePrune';
 import { handleGoalCommand, isGoalCommandText } from '../../../aiRuntime/ide/goals/goalRpcHost';
 import { ensureGoalRuntimeForThread, peekGoalModeStateForThread } from '../../../aiRuntime/ide/goals/goalModeHost';
-import type { GoalModeState } from '../../../aiRuntime/ide/goals/goalModeCore';
+import type {
+  GoalContinuationActivityMessage,
+  GoalModeState,
+} from '../../../aiRuntime/ide/goals/goalModeCore';
 import {
   createContinuationScheduler,
+  goalContinuationActivity,
+  GoalContinuationProgressRegistry,
   shouldScheduleContinuation,
 } from '../../../aiRuntime/ide/goals/goalContinuation';
 // info 通用续跑：结束边界富信号 / 守卫链 / 原因类型 / 设置解析 / judge 执行体 / 未完成 todo 读取
@@ -612,6 +642,7 @@ import {
   classifyTurnCompletion,
   isContinuationChannelOpen,
   isEmptyStopTurn,
+  isPlanAwaitingDecision,
   resolveContinuationReason,
   type ContinuationGuardContext,
   type ContinuationReason,
@@ -705,10 +736,22 @@ function resolveThreadWorkspaceIdentity(
  * info 用全局身份取 refs 会恒为空清单，模型因此读不到用户已添加的参考项目。
  */
 function resolveReferenceRoots(identity: string | null | undefined): string[] {
-  if (!identity) {
-    return [];
+  const base = identity ? readRefsForIdentityWithFile(readWorkspaceSnapshotV2(), identity) : [];
+  // info 额外工作区目录（workspace.additionalDirectories）并入参考根：只读寻址同源，写权限沿用 referencesEditable 门禁
+  const extraDirs = resolvePromptContextSettings().additionalDirectories;
+  if (extraDirs.length === 0) {
+    return base;
   }
-  return readRefsForIdentityWithFile(readWorkspaceSnapshotV2(), identity);
+  const seen = new Set(base);
+  const merged = [...base];
+  for (const dir of extraDirs) {
+    const resolved = path.resolve(dir);
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      merged.push(resolved);
+    }
+  }
+  return merged;
 }
 
 /** 参考项目可写门禁（与 fs 写通道同语义：agent.referencesEditable 全局开关；缺省开启——参考项目与主项目对等，仅显式关闭才禁写） */
@@ -732,6 +775,7 @@ import {
   readThreadTurnContextMetrics,
   readUsageStatsRange,
   recordAgentLineDelta,
+  recordToolApprovalUsageFragment,
   recordUsageEvent,
 } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
@@ -765,6 +809,7 @@ import {
   parseAgentAssistantPayload,
   parseAgentAssistantPayloadRepaired,
   stringifyAgentAssistantPayload,
+  type AgentAssistantToolPart,
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 快照持久化核心（防抖 + 原子写入 + 崩溃恢复；旧路径开关保留）
 import {
@@ -790,6 +835,8 @@ import {
 } from './threadListSummary';
 // info 会话变更跨窗口广播（删除/重命名/置顶等写入口统一通知，侧栏分组与其它窗口据此刷新）
 import { broadcastThreadsChanged } from './threadChangeBroadcast';
+// info 会话末轮状态推导（真实消息终态 + 启动中断恢复标记；列表徽标数据源）
+import { deriveThreadTurnStatus, type ThreadTurnStatus } from './threadTurnStatusCore';
 // info 线程列表稳定版本（id/updatedAt/消息摘要有界聚合；增量与全量校准共用）
 import {
   computeThreadListVersion,
@@ -973,6 +1020,8 @@ interface IdeChatMessage {
   meta?: {
     asyncJob?: IdeChatAsyncJobMeta;
     compaction?: CompactionNoticeMeta;
+    /** 分叉摘要卡数据（来源分支 + 正文 + 可选详情；渲染层据此渲染分支卡而非普通压缩卡） */
+    branchSummary?: { fromId?: string; summary: string; details?: string };
     /** 手动 /compact 命令原文（仅展示，不进入模型上下文与压缩摘要） */
     compactCommand?: boolean;
     codecliAcp?: { cliId: string };
@@ -985,9 +1034,13 @@ interface IdeChatMessage {
     };
     /** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
     systemEvent?: boolean;
+    /** 侧栏对话起始上下文注入消息（仅首轮供给模型参考，不计为用户待答轮次） */
+    sideContext?: boolean;
   };
   /** 轮次 usage 锚（最后一条 assistant 消息挂载；锚定历史计量数据源） */
   usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+  /** 是否在渲染层展示（false=仅注入模型上下文的隐藏通知；缺省 true） */
+  display?: boolean;
 }
 
 /** 判定落库消息是否为压缩提示卡（budget 卡替换不堆叠用；与渲染层/纯核判定同构） */
@@ -1247,7 +1300,10 @@ function normalizePlanApprovalMap(raw: unknown): Record<string, PlanApprovalReco
  * @returns 批准记录（时间正序）
  */
 function readPlanApprovalRecords(threadId: string): PlanApprovalRecord[] {
-  return readSnapshot().planApprovals[threadId] ?? [];
+  const records = readSnapshot().planApprovals[threadId] ?? [];
+  // info 同步跨模块桥：装配点据此决定是否注入已批准计划参考段
+  setApprovedPlanReference(threadId, resolveApprovedPlanReference(records));
+  return records;
 }
 
 /**
@@ -1264,6 +1320,8 @@ function appendPlanApproval(threadId: string, record: PlanApprovalRecord): void 
   }
   snapshot.planApprovals[threadId] = next;
   writeSnapshot(snapshot);
+  // info 追加后同步桥（批准/暂停/进入计划模式即时反映到装配点）
+  setApprovedPlanReference(threadId, resolveApprovedPlanReference(next));
 }
 
 /**
@@ -1461,6 +1519,41 @@ function sessionStoreRoot(): string | null {
     return path.join(app.getPath('userData'), 'yuna-sessions');
   } catch {
     return null;
+  }
+}
+
+/**
+ * 把线程会话文件迁移到目标工作区键（桌宠线程自愈迁移用）
+ * @param threadId 线程 id
+ * @param fromWorkspaceKey 原工作区键（null 视为 untitled）
+ * @param toWorkspaceKey 目标工作区键
+ * @returns 是否成功移动（源文件不存在返回 false）
+ */
+export async function relocateThreadSessionFile(
+  threadId: string,
+  fromWorkspaceKey: string | null,
+  toWorkspaceKey: string,
+): Promise<boolean> {
+  const root = sessionStoreRoot();
+  if (!root || !threadId || !toWorkspaceKey || fromWorkspaceKey === toWorkspaceKey) {
+    return false;
+  }
+  const from = sessionFilePath({
+    root,
+    workspaceKey: fromWorkspaceKey ?? 'untitled',
+    threadId,
+  });
+  const to = sessionFilePath({ root, workspaceKey: toWorkspaceKey, threadId });
+  try {
+    const source = await fs.stat(from).catch(() => null);
+    if (!source) {
+      return false;
+    }
+    await fs.mkdir(path.dirname(to), { recursive: true });
+    await fs.rename(from, to);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -1679,6 +1772,28 @@ export function sessionStoreContext(
     root,
     meta: { workspaceKey: thread.workspaceRoot ?? 'untitled', title: thread.title, createdAt: thread.createdAt },
   };
+}
+
+/**
+ * 读取会话 header 的 fork 花费基线（仅透传可选字段，不改动任何统计口径）。
+ * 非 fork/旧会话 header 缺省该字段时返回 undefined。
+ *
+ * @param threadId 线程 id
+ * @returns fork 基线（own/subagents/aiuNano）；无会话文件或无基线时为 undefined
+ */
+async function readThreadForkBaseline(threadId: string): Promise<SessionSpend | undefined> {
+  try {
+    const ctx = sessionStoreContext(threadId);
+    if (!ctx) {
+      return undefined;
+    }
+    const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+    const header = await readSessionHeader(file);
+    return header?.forkBaseline;
+  } catch {
+    // info header 读取失败不影响费用统计主链路：按无基线处理
+    return undefined;
+  }
 }
 
 /**
@@ -2456,26 +2571,35 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
         messages = [];
         snapshot.messages[checkpoint.threadId] = messages;
       }
-      // info 恢复计划：动作固定先恢复记录、再 salvage 续跑；重复检查点不重复插入
+      // info 续跑子代理：从持久化快照收集仍活跃且命中最后一批父调用的子代理
+      const continuingSubagents = collectContinuingSubagents(
+        snapshot.subAgentTasks as unknown as Record<string, readonly SubAgentTask[]>,
+        checkpoint.threadId,
+      );
+      // info 恢复计划：动作固定先恢复记录、再声明子代理；重复检查点不重复插入
       const plan = buildInterruptedTurnRestorePlan({
         checkpoint,
         messages,
         restoredKeys: restoredInterruptedTurnKeys,
+        ...(Object.keys(continuingSubagents).length > 0 ? { continuingSubagents } : {}),
       });
-      for (const action of plan.actions) {
-        if (action === 'restore-record') {
-          if (!plan.record) {
-            continue;
-          }
-          messages.push({
-            id: createIdeChatMessageId('assistant'),
-            role: 'assistant',
-            content: plan.record.content,
-            status: plan.record.status,
-          } as IdeChatMessage);
-          changed = true;
+      // info 展开恢复产出：失败记录 + 隐藏子代理通知 + 隐藏重放抑制通知（同内容幂等去重）
+      for (const emission of buildInterruptedTurnRestoreEmissions(plan)) {
+        // info 隐藏通知按内容去重，重复恢复不重复注入；失败记录由计划幂等保证唯一
+        if (
+          emission.kind !== 'record' &&
+          messages.some((message) => message.content === emission.content)
+        ) {
           continue;
         }
+        messages.push({
+          id: createIdeChatMessageId(emission.role),
+          role: emission.role,
+          content: emission.content,
+          ...(emission.status ? { status: emission.status } : {}),
+          ...(emission.display === false ? { display: false } : {}),
+        } as IdeChatMessage);
+        changed = true;
       }
       if (plan.record) {
         restoredInterruptedTurnKeys.add(plan.key);
@@ -2679,12 +2803,25 @@ async function forkThreadFromMessage(
     );
   }
   const entries = await readSessionEntries(file);
+  // fork 基线：父会话累计花费作为旧花费，子会话本次从零计算
+  const forkUsageSettings = getPetSettingsStore().getSettings();
+  const parentUsage = aggregateThreadUsage(
+    readIdeUsageEvents(),
+    threadId,
+    0,
+    Date.now() + 1,
+    forkUsageSettings.pricing,
+    buildPeakContext(forkUsageSettings),
+  );
+  const forkBaseline =
+    parentUsage.total > 0 ? { own: parentUsage.total, subagents: 0 } : undefined;
   const planResult = planForkSession({
     source: { threadId, workspaceKey: ctx.meta.workspaceKey, title: source.title },
     entries,
     targetEntryId: targetMessageId,
     mintSessionId: () => `thread-${Date.now()}-${randomUUID().slice(0, 6)}`,
     now: () => Date.now(),
+    ...(forkBaseline ? { forkBaseline } : {}),
   });
   if (!planResult.ok) {
     return { ok: false, error: planResult.error };
@@ -2702,6 +2839,22 @@ async function forkThreadFromMessage(
   }
   const view = deriveCurrentView(plan.entries);
   const copied = view.messages as unknown as IdeChatMessage[];
+  // info fork 记忆保留起点：复制进来的父 transcript 视为已消费，仅从锚点之后继续抽取
+  const forkMemoryRetentionStart = deriveForkMemoryRetentionStart({
+    forkedFrom: { sessionId: plan.origin.sessionId, entryId: plan.origin.entryId },
+    inheritedThroughEntryId: plan.inheritedThroughEntryId,
+    messageIds: copied.map((message) => message.id),
+  });
+  // info 仅在有效边界时初始化基线；无边界（旧 fork 语义）保持既有零基线
+  if (forkMemoryRetentionStart > 0) {
+    snapshot.memoryState[plan.sessionId] = {
+      hasExtracted: true,
+      extractedAt: forkMemoryRetentionStart,
+      toolCallsSince: countToolCallMarkers(
+        copied.slice(0, forkMemoryRetentionStart),
+      ),
+    };
+  }
   const newThread: IdeChatThread = {
     id: plan.sessionId,
     title: plan.title,
@@ -3575,6 +3728,7 @@ export async function resetIdeAcpThreadAfterDelete(threadId: string): Promise<{ 
   delete snapshot.plans[threadId];
   delete snapshot.executedPlanKeys[threadId];
   delete snapshot.planApprovals[threadId];
+  clearApprovedPlanReference(threadId);
   delete snapshot.compactState[threadId];
   delete snapshot.compactionReuse[threadId];
   delete snapshot.discoveredTools[threadId];
@@ -3674,6 +3828,8 @@ function installChatRpcRegistrationSinks(): void {
   installToolApprovalRecordHost({
     resolveContext: (threadId) => sessionStoreContext(threadId),
     enqueue: (threadId, task) => enqueueJsonlWrite(threadId, task),
+    // info 审批增量同步写入用量账本 toolApprovals，供审批数据面跨批次合并读取
+    audit: (input) => recordToolApprovalUsageFragment({ at: input.at, record: input.record }),
   });
 
   // info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）
@@ -6104,12 +6260,66 @@ const GOAL_CONTINUATION_RETRY_MS = 50;
 /** 线程级 goal 续跑待派发重试定时器（中止/新消息时清除） */
 const goalContinuationRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-/** 读取 goal 续跑守卫上下文（goal 态 + 运行态 + pending 用户输入/队列） */
+/** goal 续跑无进展抑制登记表（仅续跑轮比较活动指纹） */
+const goalContinuationProgress = new GoalContinuationProgressRegistry();
+
+/** goal 续跑派发前的线程消息数基线（轮末切片取本轮活动） */
+const goalContinuationMessageBaselines = new Map<string, number>();
+
+/** 判断线程是否有后台子代理/异步任务在跑（等待中不派发也不判无进展） */
+function hasGoalBackgroundWork(threadId: string): boolean {
+  return (
+    hasActiveSubAgentTaskForThread(threadId) ||
+    hasRunningAsyncJobsForThread(threadId)
+  );
+}
+
+/**
+ * 把本轮落库消息折算为续跑活动指纹输入（assistant 工具块 → toolCall + toolResult 稳定摘要）
+ * @param messages 本轮新追加的消息
+ */
+function toGoalContinuationActivityMessages(
+  messages: readonly IdeChatMessage[],
+): GoalContinuationActivityMessage[] {
+  const out: GoalContinuationActivityMessage[] = [];
+  for (const message of messages) {
+    if (message.role !== 'assistant') {
+      continue;
+    }
+    const parsed =
+      parseAgentAssistantPayload(message.content) ??
+      parseAgentAssistantPayloadRepaired(message.content);
+    if (!parsed) {
+      continue;
+    }
+    for (const part of parsed.parts) {
+      if (part.type !== 'tool') {
+        continue;
+      }
+      out.push({
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', name: part.name, arguments: part.args },
+        ],
+      });
+      out.push({
+        role: 'toolResult',
+        toolName: part.name,
+        content: part.result,
+        isError: part.success === false,
+      });
+    }
+  }
+  return out;
+}
+
+/** 读取 goal 续跑守卫上下文（goal 态 + 运行态 + pending 用户输入/队列 + 无进展抑制） */
 function readGoalContinuationContext(threadId: string): {
   state: ReturnType<typeof peekGoalModeStateForThread>;
   isRunning: boolean;
   hasPendingUserInput: boolean;
   suppressNext: boolean;
+  waitingForBackgroundWork: boolean;
 } {
   const snap = readSnapshot();
   const msgs = snap.messages[threadId] ?? [];
@@ -6120,7 +6330,8 @@ function readGoalContinuationContext(threadId: string): {
     state: peekGoalModeStateForThread(threadId),
     isRunning: isIdeChatRunning(threadId),
     hasPendingUserInput: hasQueuedUserInput || (!!last && last.role === 'user'),
-    suppressNext: false,
+    suppressNext: goalContinuationProgress.isSuppressed(threadId),
+    waitingForBackgroundWork: hasGoalBackgroundWork(threadId),
   };
 }
 
@@ -6145,11 +6356,44 @@ function clearGoalContinuationRetry(threadId: string): void {
 const goalContinuationScheduler = createContinuationScheduler({
   evaluate: evaluateGoalContinuation,
   dispatch: (threadId) => {
+    // info 记录本轮起点消息数，轮末据此切片计算活动指纹
+    goalContinuationMessageBaselines.set(
+      threadId,
+      readSnapshot().messages[threadId]?.length ?? 0,
+    );
     // info continuation 轮派发：不追加用户消息，注入段经 goalContinuation 标记生效
     const winId = readThreadWin(threadId);
     dispatchTurn(winId, threadId, '', { goalContinuation: true });
   },
 });
+
+/**
+ * 轮末结算 goal 续跑活动指纹：
+ * 续跑轮空或与上轮相同 → 抑制下一轮；非续跑轮（用户消息/后台投递/任务唤醒）重新武装；
+ * 等待后台子代理/长任务时保留上轮指纹不抑制
+ * @param threadId 线程 id
+ * @param isGoalContinuation 本轮是否 goal 续跑
+ */
+function settleGoalContinuationActivity(
+  threadId: string,
+  isGoalContinuation: boolean,
+): void {
+  if (!isGoalContinuation) {
+    goalContinuationProgress.reset(threadId);
+    return;
+  }
+  const baseline = goalContinuationMessageBaselines.get(threadId) ?? 0;
+  goalContinuationMessageBaselines.delete(threadId);
+  const messages = readSnapshot().messages[threadId] ?? [];
+  const activity = goalContinuationActivity(
+    toGoalContinuationActivityMessages(messages.slice(baseline)),
+  );
+  goalContinuationProgress.settle(threadId, {
+    isContinuationTurn: true,
+    activity,
+    waitingForBackgroundWork: hasGoalBackgroundWork(threadId),
+  });
+}
 
 /**
  * 请求一次 goal 续跑调度（onSettled completed 后调用）：
@@ -6193,8 +6437,11 @@ function scheduleGoalContinuationDispatch(
 }
 
 /** 导出面：goalBoot 装配命令通道 onGoalStarted 首轮派发（/goal start 立即续跑语义） */
-export const requestGoalContinuation = (threadId: string): void =>
+export const requestGoalContinuation = (threadId: string): void => {
+  // info 宿主显式动作（新建/恢复目标、预算 steer）清除无进展抑制并重新武装
+  goalContinuationProgress.reset(threadId);
   goalContinuationScheduler.schedule(threadId);
+};
 
 /**
  * 通用续跑已用轮数（用户消息之间；用户发新消息 / 中止即重置）。
@@ -6396,6 +6643,10 @@ function buildContinuationContext(
     unexpectedStop: boolean | undefined;
     transportTruncated?: boolean;
     rawFinishReason?: string;
+    /** 本轮会话模式（计划模式轮末决策判定） */
+    mode?: string;
+    /** 本轮实际工具名（计划模式是否已提交/提问） */
+    toolNames?: readonly string[];
   },
   options: { ignoreTrailingUserMessage?: boolean } = {},
 ): ContinuationGuardContext {
@@ -6413,6 +6664,10 @@ function buildContinuationContext(
     unexpectedStop: completion.unexpectedStop,
     transportTruncated: completion.transportTruncated,
     rawFinishReason: completion.rawFinishReason,
+    planAwaitingDecision: isPlanAwaitingDecision({
+      ...(completion.mode !== undefined ? { mode: completion.mode } : {}),
+      ...(completion.toolNames !== undefined ? { toolNames: completion.toolNames } : {}),
+    }),
   };
 }
 
@@ -6602,6 +6857,8 @@ async function scheduleGenericContinuationTurn(
     unexpectedStop: undefined,
     transportTruncated: signal.transportTruncated === true,
     rawFinishReason: signal.rawFinishReason,
+    ...(signal.mode ? { mode: signal.mode } : {}),
+    ...(signal.toolNames ? { toolNames: signal.toolNames } : {}),
   });
   let reason = resolveContinuationReason(baseCtx);
   let extraNudge: string | undefined;
@@ -6939,6 +7196,81 @@ function projectResumeTurnMessages(
 }
 
 /**
+ * 把落库消息折算为失败尾裁剪条目：解析结构化助手载荷取得工具调用 id 与终态。
+ * @param message 会话消息
+ * @returns 失败尾裁剪条目
+ */
+function toRetryTurnEntry(message: IdeChatMessage): RetryTurnEntry {
+  const parsed =
+    message.role === 'assistant'
+      ? (parseAgentAssistantPayload(message.content) ??
+        parseAgentAssistantPayloadRepaired(message.content))
+      : null;
+  const toolCalls =
+    parsed?.parts
+      .filter((part): part is AgentAssistantToolPart => part.type === 'tool')
+      .map((part) => ({ toolCallId: part.toolUseId })) ?? [];
+  return {
+    role: message.role,
+    content: message.content,
+    ...(message.status ? { status: message.status } : {}),
+    ...(message.status ? { stopReason: message.status } : {}),
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
+  };
+}
+
+/**
+ * 裁剪模型上下文中的尾部失败轮：失败 assistant 及其合成工具结果不进入 provider 请求，
+ * 避免重试/续跑时把中断尾巴当正常历史重放（展示与落库不受影响）。
+ * @param messages 待送入模型的历史消息
+ * @returns 裁剪后的历史（无失败尾时原样返回）
+ */
+function pruneTrailingTerminalFailure(
+  messages: readonly IdeChatMessage[],
+): readonly IdeChatMessage[] {
+  // info 快照消息只含 user/assistant，工具结果内嵌于助手结构化载荷：只需判定末条
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== 'assistant') {
+    return messages;
+  }
+  // info replayTools=false：失败尾连同合成结果删除、清空重放集合（已启动批次不机械重放）
+  const plan = buildRetryPlan([toRetryTurnEntry(last)], { replayTools: false });
+  return plan.pruned ? messages.slice(0, messages.length - 1) : messages;
+}
+
+/**
+ * 解析 fork 会话的记忆保留起点：读取会话 header 的 forkedFrom/inheritedThroughEntryId，
+ * 在消息视图上定位继承边界。顶层会话/旧 fork/边界失配一律返回 0（保持既有行为）。
+ *
+ * @param thread 线程记录（取工作区键定位会话文件）
+ * @param messages 当前消息视图
+ * @returns 抽取源保留起点下标（0=不裁剪）
+ */
+function resolveForkMemoryRetentionStart(
+  thread: IdeChatThread | undefined,
+  messages: readonly IdeChatMessage[],
+): number {
+  if (!thread) {
+    return 0;
+  }
+  const root = sessionStoreRoot();
+  if (!root) {
+    return 0;
+  }
+  const file = sessionFilePath({
+    root,
+    workspaceKey: thread.workspaceRoot ?? 'untitled',
+    threadId: thread.id,
+  });
+  const header = getCachedSessionHeader(file);
+  return deriveForkMemoryRetentionStart({
+    forkedFrom: header?.forkedFrom,
+    inheritedThroughEntryId: header?.inheritedThroughEntryId,
+    messageIds: messages.map((message) => message.id),
+  });
+}
+
+/**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
@@ -6997,11 +7329,24 @@ function dispatchTurn(
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
   );
-  const memoryState = snapshot.memoryState[threadId] ?? {
+  // info fork 记忆保留起点：父 transcript 视为已消费，仅从锚点之后继续抽取
+  const forkMemoryRetentionStart = resolveForkMemoryRetentionStart(threadRecord, history);
+  const storedMemoryState = snapshot.memoryState[threadId] ?? {
     hasExtracted: false,
     extractedAt: 0,
     toolCallsSince: 0,
   };
+  // info 持久基线落后于 fork 边界时按边界抬升（旧 fork 无边界时保持原基线）
+  const memoryState =
+    forkMemoryRetentionStart > storedMemoryState.extractedAt
+      ? {
+          hasExtracted: true,
+          extractedAt: forkMemoryRetentionStart,
+          toolCallsSince: countToolCallMarkers(
+            history.slice(0, forkMemoryRetentionStart),
+          ),
+        }
+      : storedMemoryState;
   const messageCount = history.length;
   const toolCallsTotal = countToolCallMarkers(history);
   const thresholds = readIdeMemoryExtractionThresholds();
@@ -7063,10 +7408,12 @@ function dispatchTurn(
     (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m),
   );
   // info 无头渠道历史窗口：仅裁剪本轮送入模型的历史轮次，线程快照落库不变
-  const modelHistory =
+  const windowedHistory =
     headlessPolicy?.historyRounds === undefined
       ? modelHistoryFull
       : trimHistoryByRounds(modelHistoryFull, headlessPolicy.historyRounds);
+  // info 失败尾裁剪：重试/续跑前剔除尾部失败助手与合成结果，仅作用于模型上下文（落库/展示不变）
+  const modelHistory = [...pruneTrailingTerminalFailure(windowedHistory)];
   // info 末条 user 消息下标（modelText 只作用于本轮发起消息）
   let lastUserHistoryIndex = -1;
   for (let i = modelHistory.length - 1; i >= 0; i -= 1) {
@@ -7218,7 +7565,9 @@ function dispatchTurn(
     writableExtraRoots: isReferencesEditableEnabled() ? referenceRoots : [],
     extractMemory: shouldExtract,
     // info 记忆抽取基线透传（基线切片取源）：抽取源自此基线起，防窗口外漏抽/已抽取重抽
-    memoryExtractedAt: snapshot.memoryState[threadId]?.extractedAt ?? 0,
+    memoryExtractedAt: storedMemoryState.extractedAt,
+    // info fork 记忆保留起点透传：fork 会话从锚点之后抽取，跳过复制自父会话的 transcript
+    memoryRetentionStart: forkMemoryRetentionStart,
     planExecute,
     builtinRole,
     // info creator 向导细节透传（scope/glob 驱动参数化角色提示）
@@ -7394,6 +7743,8 @@ function dispatchTurn(
         lastUserText: text,
         lastAssistantText: flattenedText,
       });
+      // info 轮末结算 goal 续跑活动指纹（仅续跑轮比较；非续跑轮重新武装抑制）
+      settleGoalContinuationActivity(threadId, payload.goalContinuation === true);
       // info 无论终态先取出并清除本线程中止策略，避免残留策略影响后续回合；
       // info 缺省不预设 flush：仅用户显式中止才回填，普通失败保留队列
       const abortPolicy = queueAbortPolicyByThread.get(threadId);
@@ -7917,8 +8268,8 @@ function interceptLoopCommand(
       pushEvent: (payload) => pushIdeChatEvent(yunaWinId, payload),
     },
     threadId,
-    // info 条件命令可含空格（引号包裹），参数按原文口径传给桥接层解析
-    text.replace(/^\/loop\b/i, '').trim(),
+    // info 条件命令可含空格（引号包裹），参数按原文口径传给桥接层解析；兼容冒号分隔
+    text.replace(/^\/loop\b:?/i, '').trim(),
   );
 }
 
@@ -7974,7 +8325,7 @@ function interceptCleanseCommand(
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
   // info /cleanse stop：取消线程当前运行（未运行时明确回执，不误启动新运行）
-  const argsText = text.replace(/^\/cleanse\b/i, '').trim().toLowerCase();
+  const argsText = text.replace(/^\/cleanse\b:?/i, '').trim().toLowerCase();
   if (argsText === 'stop') {
     const runId = getActiveCleanseRunId(threadId);
     if (!runId) {
@@ -9574,6 +9925,16 @@ function startChatSendCore(
   }
   // info 内置斜杠命令统一走注册表解析：compact 支持 mode/focus，context 不接受参数，export 允许格式参数
   const builtinCommand = resolveBuiltinSlashCommand(text);
+  // info 参数策略拒绝：声明不接受参数的命令带参时回执用法并终止本轮回执
+  if (builtinCommand?.rejection) {
+    pushIdeChatEvent(yunaWinId, {
+      type: 'agent_ui_hint',
+      threadId,
+      ok: false,
+      message: builtinCommand.rejection.message,
+    });
+    return { ok: false, error: builtinCommand.rejection.code };
+  }
   // info /review：主进程采集 diff 并并行审查（各模式统一，不进团队编排）
   if (builtinCommand?.name === 'review') {
     return interceptReviewCommand(yunaWinId, threadId, builtinCommand.args);
@@ -9938,7 +10299,10 @@ function threadsForWorkspaceRoot(
 ): IdeChatThread[] {
   if (!root) {
     // info 侧边对话线程带 parentThreadId，不属于任何主会话列表归属
-    return snapshot.threads.filter((t) => !t.workspaceRoot && !t.parentThreadId);
+    // info 桌宠专属线程归独立工作区，不进入普通无根会话列表
+    return snapshot.threads.filter(
+      (t) => !t.workspaceRoot && !t.parentThreadId && !isPetChatThreadId(t.id)
+    );
   }
   return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root) && !t.parentThreadId);
 }
@@ -9948,15 +10312,58 @@ function flattenAssistantEntryText(raw: string): string {
   return flattenStructuredAssistantText(raw) || raw;
 }
 
+/** 对话行（角色 + 已拍平文本） */
+interface DigestDialogLine {
+  /** 消息角色 */
+  role: 'user' | 'assistant';
+  /** 已拍平正文 */
+  text: string;
+}
+
+/** 取最近 maxTurns 轮对话行并截断到 8k 字符（从尾部回退累积，超长丢弃更早轮次） */
+function buildDigestLines(dialog: readonly DigestDialogLine[], maxTurns: number): string[] {
+  const recent = dialog.slice(-maxTurns * 2);
+  const MAX_CHARS = 8000;
+  const lines: string[] = [];
+  let used = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const item = recent[i]!;
+    const line = `${item.role === 'user' ? '用户' : '助手'}：${item.text}`;
+    if (used + line.length > MAX_CHARS) {
+      break;
+    }
+    lines.unshift(line);
+    used += line.length;
+  }
+  return lines;
+}
+
 /** 采集父线程最近 N 轮（默认 6 轮）用户/助手消息文本，作为侧边对话起始上下文摘要 */
 async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {
-  // info 先同步快照中未落盘消息，再从会话文件读历史（与 fork 同款通路）
+  // info 摘要优先取当前快照消息（与 UI 展示同源），避免多轮后 JSONL 读盘/缓存滞后导致误判无内容
+  const snapshot = readSnapshot();
+  const snapshotDialog: DigestDialogLine[] = (snapshot.messages[threadId] ?? [])
+    .filter(
+      (message): message is IdeChatMessage =>
+        (message.role === 'user' || message.role === 'assistant') &&
+        typeof message.content === 'string' &&
+        message.content.trim() !== '',
+    )
+    .map((message) => ({
+      role: message.role,
+      // info assistant 结构化 payload 拍平为纯文本，避免摘要泄漏传输层 JSON
+      text: message.role === 'assistant' ? flattenAssistantEntryText(message.content) : message.content,
+    }));
+  if (snapshotDialog.length > 0) {
+    return buildDigestLines(snapshotDialog, maxTurns).join('\n');
+  }
+
   const ctx = sessionStoreContext(threadId);
   if (!ctx) {
     return '';
   }
   const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
-  const snapshot = readSnapshot();
+  // info 快照无消息时回退会话文件：先同步未落盘消息，再从 JSONL 读历史（与 fork 同款通路）
   try {
     await syncSnapshotToJsonl({
       root: ctx.root,
@@ -9969,33 +10376,31 @@ async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise
   }
   const entries = await readSessionEntries(file);
   // info 取最近 2*maxTurns 条 user/assistant 文本（其余事件类型忽略；窄化到 MessageEntry 再取角色与正文）
-  const dialog = entries.filter(
-    (e): e is MessageEntry =>
-      e.kind === 'message' &&
-      (e.role === 'user' || e.role === 'assistant') &&
-      typeof e.content === 'string' &&
-      e.content.trim() !== '',
-  );
-  const recent = dialog.slice(-maxTurns * 2);
-  if (!recent.length) {
-    return '';
+  const dialog: DigestDialogLine[] = entries
+    .filter(
+      (e): e is MessageEntry =>
+        e.kind === 'message' &&
+        (e.role === 'user' || e.role === 'assistant') &&
+        typeof e.content === 'string' &&
+        e.content.trim() !== '',
+    )
+    .map((entry) => ({
+      role: entry.role as 'user' | 'assistant',
+      text: entry.role === 'assistant' ? flattenAssistantEntryText(entry.content) : entry.content,
+    }));
+  return buildDigestLines(dialog, maxTurns).join('\n');
+}
+
+/** 组装侧边对话首条上下文正文（最近进展摘要 + 选中内容；两者皆空返回空串） */
+function buildSideContextContent(digest: string, selectedText: string): string {
+  const sections: string[] = [];
+  if (digest.trim()) {
+    sections.push(`以下是主对话最近进展，供参考：\n${digest}`);
   }
-  // info 摘要截断到 8k 字符量级，超长丢弃更早轮次
-  const MAX_CHARS = 8000;
-  const lines: string[] = [];
-  let used = 0;
-  for (let i = recent.length - 1; i >= 0; i -= 1) {
-    const entry = recent[i];
-    // info assistant 结构化 payload 拍平为纯文本，避免摘要泄漏传输层 JSON
-    const entryText = entry.role === 'assistant' ? flattenAssistantEntryText(entry.content) : entry.content;
-    const line = `${entry.role === 'user' ? '用户' : '助手'}：${entryText}`;
-    if (used + line.length > MAX_CHARS) {
-      break;
-    }
-    lines.unshift(line);
-    used += line.length;
+  if (selectedText.trim()) {
+    sections.push(`主对话选中内容：\n${selectedText}`);
   }
-  return lines.join('\n');
+  return sections.join('\n\n');
 }
 
 /** 计算线程删除后的焦点回退目标（同归属工作区首个其它线程；无可回退线程时为 null） */
@@ -10064,6 +10469,10 @@ type ThreadSidebarLightRow = {
   pinned: boolean;
   /** 线程级模型覆盖（缺省表示全局默认模型） */
   modelId?: string;
+  /** fork 来源父会话 id（普通会话缺省；列表 Fork 徽标数据源） */
+  forkedFromThreadId?: string;
+  /** 末轮状态（中断/错误/中止；列表状态徽标数据源，无状态缺省） */
+  turnStatus?: ThreadTurnStatus;
 };
 
 /** 侧栏摘要行（轻量行 + diff 统计 + 副标题） */
@@ -10102,6 +10511,8 @@ function computeRowVersions(
         tokenUsage: thread.tokenUsage,
         fileStateCount: thread.fileStates ? Object.keys(thread.fileStates).length : 0,
         pinned: context.pinnedIds.has(thread.id),
+        // info 末轮状态参与版本，状态切换时增量列表才能回传该行
+        turnStatus: deriveThreadTurnStatus(messages, interruptedBootThreads.has(thread.id)),
         messages,
       }),
     );
@@ -10166,6 +10577,8 @@ function buildThreadSidebarLightRow(
     lastVisibleRole = message.role;
   }
   const tu = t.tokenUsage;
+  // info 末轮状态按真实消息终态推导，启动期中断恢复标记用于区分中断与普通错误
+  const turnStatus = deriveThreadTurnStatus(messages, interruptedBootThreads.has(t.id));
   return {
     id: t.id,
     title: t.title,
@@ -10184,6 +10597,10 @@ function buildThreadSidebarLightRow(
     pinned: false,
     // info 线程级模型覆盖透传，供模型选择器随线程显示
     ...(t.modelId ? { modelId: t.modelId } : {}),
+    // info fork 来源父会话透传，供列表 Fork 徽标与父标题提示
+    ...(t.parentSessionId ? { forkedFromThreadId: t.parentSessionId } : {}),
+    // info 末轮状态透传，供列表状态徽标；无状态不写字段
+    ...(turnStatus ? { turnStatus } : {}),
   };
 }
 
@@ -10508,12 +10925,15 @@ async function dispatchChatRpcAction(
     case 'threads:listAllGrouped': {
       const snapshot = readSnapshot();
       const groups = buildPetTaskGroups(
-        snapshot.threads.map((t) => ({
-          id: t.id,
-          title: t.title,
-          workspaceRoot: t.workspaceRoot ?? null,
-          updatedAt: t.updatedAt,
-        })),
+        // info 桌宠专属线程不进入任务面板（独立工作区）
+        snapshot.threads
+          .filter((t) => !isPetChatThreadId(t.id))
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            workspaceRoot: t.workspaceRoot ?? null,
+            updatedAt: t.updatedAt,
+          })),
         getIdeRunningTurnSummaries(),
       );
       let runningCount = 0;
@@ -10614,19 +11034,11 @@ async function dispatchChatRpcAction(
       if (!parent) {
         return { ok: false, error: 'parent-thread-not-found' };
       }
-      // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符
+      // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符；
+      // info 仅做本地文件读取，模型压缩改到后台执行，创建接口立即返回
       const rawDigest = await collectRecentTurnsDigest(parentThreadId);
-      // info compact 压缩：最近进展先经 aux 模型压成精要（≤400 字）再带入，失败回退原文截断
-      let digest = rawDigest;
-      if (rawDigest.trim()) {
-        try {
-          digest = await generateIdeSideContextDigest({ digestText: rawDigest, threadId: parentThreadId });
-        } catch (error) {
-          aiLogger.warn(
-            `[ide-chat] 侧边对话上下文压缩失败（回退原文截断）: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
+      const selectedText =
+        typeof initialContext?.selectedText === 'string' ? initialContext.selectedText.trim() : '';
       const now = Date.now();
       const thread: IdeChatThread = {
         id: `thread-${now}-${randomUUID().slice(0, 6)}`,
@@ -10641,20 +11053,18 @@ async function dispatchChatRpcAction(
       };
       snapshot.threads.unshift(thread);
       writeSnapshot(snapshot);
-      // info 起始上下文注入：最近进展摘要 + 选区引用块，作为子线程首条 user 消息（内存 + 会话文件）
-      const sections: string[] = [];
-      if (digest) {
-        sections.push(`以下是主对话最近进展，供参考：\n${digest}`);
-      }
-      if (typeof initialContext?.selectedText === 'string' && initialContext.selectedText.trim()) {
-        sections.push(`主对话选中内容：\n${initialContext.selectedText}`);
-      }
-      if (sections.length) {
+      // info 起始上下文先用原文摘要即时写入：保证创建秒回，且用户首轮发送不会缺失上下文
+      const rawContent = buildSideContextContent(rawDigest, selectedText);
+      let contextMessageId: string | null = null;
+      if (rawContent) {
         const contextMessage: IdeChatMessage = {
           id: createIdeChatMessageId('user'),
           role: 'user',
-          content: sections.join('\n\n'),
+          content: rawContent,
+          // info 标记为侧栏上下文注入：不参与中断轮兜底与用户轮次语义
+          meta: { sideContext: true },
         };
+        contextMessageId = contextMessage.id;
         const snapshotAfter = readSnapshot();
         snapshotAfter.messages[thread.id] = [contextMessage];
         writeSnapshot(snapshotAfter);
@@ -10672,7 +11082,52 @@ async function dispatchChatRpcAction(
           });
         }
       }
-      return { ok: true, id: thread.id, title: thread.title };
+      // info 后台压缩：原文摘要经 aux 模型压成精要后替换首条上下文（≤400 字），
+      // info 完成后推送 side_context 事件让面板刷新；失败保留原文，不阻塞创建与首轮发送
+      const contextPending = rawDigest.trim().length > 0;
+      if (contextPending) {
+        void (async () => {
+          try {
+            const compressed = (
+              await generateIdeSideContextDigest({ digestText: rawDigest, threadId: parentThreadId })
+            ).trim();
+            if (compressed && contextMessageId) {
+              const latest = readSnapshot();
+              const ctx = sessionStoreContext(thread.id);
+              // info 线程可能已在中途被删除：仅在仍存在时回写压缩摘要
+              if (ctx && latest.threads.some((t) => t.id === thread.id)) {
+                const nextMessages = (latest.messages[thread.id] ?? []).map((message) =>
+                  message.id === contextMessageId
+                    ? { ...message, content: buildSideContextContent(compressed, selectedText) }
+                    : message,
+                );
+                latest.messages[thread.id] = nextMessages;
+                writeSnapshot(latest);
+                await enqueueJsonlWrite(thread.id, async () => {
+                  await syncSnapshotToJsonl({
+                    root: ctx.root,
+                    meta: ctx.meta,
+                    threadId: thread.id,
+                    messages: nextMessages as readonly SessionStoreMessage[],
+                  });
+                });
+              }
+            }
+          } catch (error) {
+            aiLogger.warn(
+              `[ide-chat] 侧边对话上下文压缩失败（保留原文）: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          } finally {
+            pushIdeChatEvent(yunaWinId, { type: 'side_context', threadId: thread.id, ready: true });
+          }
+        })();
+      }
+      return {
+        ok: true,
+        id: thread.id,
+        title: thread.title,
+        ...(contextPending ? { contextPending: true } : {}),
+      };
     }
     // info 按 parentThreadId 查询侧边对话线程（冷恢复用；updatedAt 降序）
     case 'threads:listSide': {
@@ -10852,6 +11307,7 @@ async function dispatchChatRpcAction(
       delete snapshot.plans[threadId];
       delete snapshot.executedPlanKeys[threadId];
       delete snapshot.planApprovals[threadId];
+      clearApprovedPlanReference(threadId);
       // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
       delete snapshot.compactState[threadId];
       // info 联动清理压缩复用快照（线程已删，preserve/中止锚点随之失效）
@@ -10885,6 +11341,9 @@ async function dispatchChatRpcAction(
       queueAbortPolicyByThread.delete(threadId);
       // info 线程删除联动：取消 goal 续跑待派发重试与队列 chat-in-flight 重试计数
       clearGoalContinuationRetry(threadId);
+      // info 线程删除联动：清除续跑无进展抑制与活动切片基线（防同 id 线程复用串用）
+      goalContinuationProgress.reset(threadId);
+      goalContinuationMessageBaselines.delete(threadId);
       queueInflightRetriesByThread.delete(threadId);
       clearSubAgentLiveTexts(threadId);
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
@@ -11274,6 +11733,16 @@ async function dispatchChatRpcAction(
       }
       // info /review 在各模式下统一走主进程审查（含 team 模式），不进入团队编排
       const builtinCommand = resolveBuiltinSlashCommand(asString(payload.text));
+      // info 参数策略拒绝：声明不接受参数的命令带参时先回执用法，避免进入团队/自动升级分流
+      if (builtinCommand?.rejection) {
+        pushIdeChatEvent(yunaWinId, {
+          type: 'agent_ui_hint',
+          threadId: asString(payload.threadId),
+          ok: false,
+          message: builtinCommand.rejection.message,
+        });
+        return { ok: false, error: builtinCommand.rejection.code };
+      }
       if (builtinCommand?.name === 'review') {
         return startChatSend(yunaWinId, payload);
       }
@@ -11714,6 +12183,13 @@ async function dispatchChatRpcAction(
       abortTeamSessionIfRunning(threadId);
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
       stopTerminalAcpChat(threadId);
+      // info 用户中止即「停下并把待发消息还给我」：立即回填队列，不等 onSettled。
+      // info 仅剩后台任务的等待态没有在途回合、onSettled 不会再触发；在途回合时出队看门狗
+      // info 也可能先于终态把队首当空闲派发出去，故统一在 abort 当下回填并清除中止策略。
+      if (threadId) {
+        queueAbortPolicyByThread.delete(threadId);
+        flushQueueToComposer(threadId);
+      }
       return { ok: true };
     }
     // info 侧路问答结果回填：按侧路轮读取一次性上下文（不写主会话历史）
@@ -12437,7 +12913,9 @@ async function dispatchChatRpcAction(
       const summary = aggregateThreadUsage(events, threadId, fromMs, toMs, pricing, ctx);
       // info 本轮费用：最近一轮主轮/失败轮（不含预热与子代理），供费用浮框「本轮」行展示
       const lastTurn = aggregateLastTurnUsage(events, threadId, fromMs, toMs, pricing, ctx);
-      return { ok: true, summary, lastTurn };
+      // info fork 基线：从会话 header 原样透传（旧会话/非 fork 缺省），统计口径保持不变
+      const forkBaseline = await readThreadForkBaseline(threadId);
+      return { ok: true, summary, lastTurn, ...(forkBaseline ? { forkBaseline } : {}) };
     }
     // info 范围用量（小时 rollup + 脏小时回扫；面板区间指标数据源）
     case 'usageStats:range': {

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
@@ -5,6 +6,11 @@ import { aria2Logger } from '../../../../logger';
 import { getAria2TorrentStore } from '../../../../aria2/storage/Aria2TorrentStore';
 import { getAria2HistoryStore } from '../../../../aria2/storage/Aria2HistoryStore';
 import { formatOptionsForEngine } from '../../../../aria2/utils';
+import { findBtOutputConflict } from '../../../../aria2/task/btOutputConflict';
+import {
+  buildBtIndexOut,
+  pickAvailableOutputName,
+} from '../../../../aria2/task/outputNaming';
 import {
   buildReAddOptions,
   checkReAddMode,
@@ -102,6 +108,7 @@ interface ReAddTaskStatus {
   infoHash?: string;
   /** 文件列表 */
   files?: Array<{
+    index?: number;
     path: string;
     uris?: Array<{ uri?: string }>;
   }>;
@@ -116,24 +123,105 @@ interface ReAddTaskStatus {
 type ReAddTaskProps = LogicFuncProps<ReAddTaskRequest, ReAddTaskResponse>;
 
 /**
- * 重新下载覆盖保护
- * 未显式确认覆盖时，目标文件已存在则拒绝重新下载
+ * 重新下载是否需要自动改名
+ * 未显式确认覆盖且目标文件已存在时，改名为 Chrome 风格 (N) 而不是报错
  * @param task 原任务状态
  * @param overwrite 是否显式确认覆盖
+ * @param mode 重加模式
+ * @returns 是否需要自动改名
  */
-const assertRedownloadTargetAvailable = (
+const shouldAutoRename = (
   task: ReAddTaskStatus,
   overwrite: boolean,
-): void => {
-  if (overwrite) {
-    return;
+  mode: ReAddTaskRequest['mode'],
+): boolean => {
+  if (overwrite || mode === 'reseed') {
+    return false;
   }
   const existing = collectTaskTargetPaths(task).filter((target) =>
     existsSync(target),
   );
-  if (existing.length > 0) {
-    throw new Error(`目标文件已存在，需确认覆盖后重新下载：${existing[0]}`);
+  if (existing.length === 0) {
+    return false;
   }
+  // info 重新下载确认需要新文件；重试仅在已有完整文件且无 .aria2 断点时改名，保留可续传的半成品
+  if (mode === 'redownload') {
+    return true;
+  }
+  return existing.some((target) => !existsSync(`${target}.aria2`));
+};
+
+/**
+ * 为非 BT 任务选择可用输出文件名
+ * @param options 引擎选项
+ * @param task 原任务状态
+ * @returns 改名后的输出文件名（未改名返回空）
+ */
+const resolveUriOutputName = async (
+  options: Record<string, string>,
+  task: ReAddTaskStatus,
+): Promise<string> => {
+  const dir = (options.dir || task.dir || '').trim();
+  // info 原任务无 out 时从已完成文件路径推导文件名
+  const fallbackName = (task.files ?? [])
+    .map((file) => path.basename(file.path))
+    .find(Boolean);
+  const out = (options.out || fallbackName || '').trim();
+  if (!dir || !out) {
+    return '';
+  }
+  return pickAvailableOutputName(out, async (candidate) =>
+    (await findBtOutputConflict(dir, candidate, false)) !== null,
+  );
+};
+
+/**
+ * 为 BT 任务构建改名后的 index-out
+ * @param options 引擎选项
+ * @param task 原任务状态
+ * @returns index-out 条目（无法推导时返回空）
+ */
+const resolveBtIndexOut = async (
+  options: Record<string, string>,
+  task: ReAddTaskStatus,
+): Promise<string[]> => {
+  const dir = (options.dir || task.dir || '').trim();
+  const files = (task.files ?? []).filter(
+    (file) => file.path && Number.isFinite(file.index),
+  );
+  if (!dir || files.length === 0) {
+    return [];
+  }
+  const multiFile = files.length > 1;
+  const relativePaths = files.map((file) =>
+    path.relative(dir, file.path).replace(/\\/g, '/'),
+  );
+  // info 单文件用文件名，多文件用首层根目录名作为改名对象
+  const originalRoot = multiFile
+    ? relativePaths[0].split('/')[0]
+    : path.basename(relativePaths[0]);
+  if (!originalRoot) {
+    return [];
+  }
+  const uniqueRoot = await pickAvailableOutputName(
+    originalRoot,
+    async (candidate) =>
+      (await findBtOutputConflict(dir, candidate, multiFile)) !== null,
+    multiFile ? 'folder' : 'file',
+  );
+  if (uniqueRoot === originalRoot) {
+    return [];
+  }
+  return buildBtIndexOut(
+    uniqueRoot,
+    files.map((file, index) => ({
+      index: file.index as number,
+      path: relativePaths[index],
+      length: 0,
+    })),
+    multiFile,
+    originalRoot,
+  );
 };
 
 /**
@@ -377,10 +465,8 @@ export async function reAddTaskCore({
   const isBt = isBtTask(task);
   checkReAddMode({ mode, status: task.status, isBt });
 
-  // 重新下载默认先检查目标文件，未显式确认覆盖时禁止静默覆盖
-  if (mode === 'redownload') {
-    assertRedownloadTargetAvailable(task, overwrite === true);
-  }
+  // info 未显式覆盖且目标已存在时改为自动改名，避免重新下载直接报错
+  const autoRename = shouldAutoRename(task, overwrite === true, mode);
 
   // 读取原任务选项并生成重加选项
   const originalOptions = (await client.getOption({ gid })) as
@@ -399,6 +485,22 @@ export async function reAddTaskCore({
     overrides,
     isBt,
   }).options;
+
+  if (autoRename) {
+    if (isBt) {
+      // info BT 用 index-out 把种子根目录/文件名改为 (N)
+      const indexOut = await resolveBtIndexOut(options, task);
+      if (indexOut.length > 0) {
+        options['index-out'] = indexOut.join('\n');
+      }
+    } else {
+      // info 直链任务改写 out 为可用文件名
+      const renamed = await resolveUriOutputName(options, task);
+      if (renamed) {
+        options.out = renamed;
+      }
+    }
+  }
 
   // 优先读取缓存种子或任务目录中的种子
   const infoHash = task.infoHash ?? '';

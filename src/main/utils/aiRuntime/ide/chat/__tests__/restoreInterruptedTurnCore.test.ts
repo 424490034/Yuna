@@ -4,9 +4,15 @@
 import {
   buildInterruptedTurnCheckpointKey,
   buildInterruptedTurnMessage,
+  buildInterruptedTurnRestoreEmissions,
   buildInterruptedTurnRestorePlan,
   buildInterruptedTurnTranscript,
+  buildReplayGuardNotice,
+  buildRestoredSubagentsNotice,
   buildUnfinishedTailMessage,
+  collectStartedToolCallIds,
+  lastToolBatchStarted,
+  selectContinuingSubagentsForLastBatch,
   shouldRestoreInterruptedTurn,
   INTERRUPTED_TURN_RESTORE_WINDOW_MS,
 } from '../restoreInterruptedTurnCore';
@@ -122,8 +128,8 @@ describe('buildInterruptedTurnRestorePlan · 顺序与幂等', () => {
           toolUseId: 'call-1',
           name: 'read_file',
           args: { path: 'a.ts' },
-          result: '',
-          success: false,
+          result: '读取完成',
+          success: true,
         },
       ],
     }),
@@ -236,5 +242,253 @@ describe('buildUnfinishedTailMessage', () => {
         { role: 'user', content: '压缩摘要', meta: { compaction: { level: 'summary' } } },
       ]),
     ).toBeNull();
+  });
+
+  it('侧栏起始上下文注入消息不算未完成轮', () => {
+    expect(
+      buildUnfinishedTailMessage([
+        { role: 'user', content: '以下是主对话最近进展，供参考：…', meta: { sideContext: true } },
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe('中断恢复重放语义（P0-03）', () => {
+  /** 构造含单个工具块的检查点 */
+  function checkpointWithTool(options: {
+    result: string;
+    success: boolean;
+    startedToolCallIds?: readonly string[];
+  }) {
+    return {
+      threadId: 't1',
+      updatedAt: 1,
+      text: '执行中',
+      structured: JSON.stringify({
+        _asyncAssistant: 1,
+        v: 1,
+        parts: [
+          { type: 'text', text: '执行中' },
+          {
+            type: 'tool',
+            toolUseId: 'call_1',
+            name: 'write',
+            args: { path: 'a.ts' },
+            result: options.result,
+            success: options.success,
+          },
+        ],
+      }),
+      ...(options.startedToolCallIds ? { startedToolCallIds: options.startedToolCallIds } : {}),
+    };
+  }
+
+  it('最后一批存在未完成工具块时禁止重放且不产出 salvage', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: checkpointWithTool({ result: '', success: false }),
+      messages: [],
+      now: 2,
+    });
+    expect(plan.replayToolsAllowed).toBe(false);
+    expect(plan.suppressedToolCallIds).toEqual(['call_1']);
+    expect(plan.actions).not.toContain('salvage');
+  });
+
+  it('最后一批全部完成时允许重放并保留 salvage', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: checkpointWithTool({ result: '写入完成', success: true }),
+      messages: [],
+      now: 2,
+    });
+    expect(plan.replayToolsAllowed).toBe(true);
+    expect(plan.suppressedToolCallIds).toEqual([]);
+    expect(plan.actions).toContain('salvage');
+  });
+
+  it('startedToolCallIds 命中时即使已有结果也禁止重放', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: checkpointWithTool({
+        result: '写入完成',
+        success: true,
+        startedToolCallIds: ['call_1'],
+      }),
+      messages: [],
+      now: 2,
+    });
+    expect(plan.replayToolsAllowed).toBe(false);
+    expect(plan.suppressedToolCallIds).toEqual(['call_1']);
+  });
+
+  it('子代理通知只取最后一批交集且不含过期条目', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: checkpointWithTool({ result: '', success: false }),
+      messages: [],
+      now: 2,
+      continuingSubagents: { call_1: ['Cut'], call_old: ['Stale'] },
+    });
+    expect(plan.restoredSubagentIds).toEqual(['Cut']);
+    expect(plan.actions).toContain('restored-subagents');
+    expect(plan.restoredSubagentsNotice).toContain('Cut');
+    expect(plan.restoredSubagentsNotice).not.toContain('Stale');
+  });
+
+  it('通知文案声明已中断且禁止重复派发，不声称仍在运行', () => {
+    const notice = buildRestoredSubagentsNotice(['Cut', 'Cut', 'Kid']);
+    expect(notice).not.toBeNull();
+    expect(notice).toContain('已被中断');
+    expect(notice).toContain('请勿重新派发');
+    expect(notice).toContain('Cut');
+    expect(notice).toContain('Kid');
+    expect(notice).not.toContain('仍在运行');
+    expect(notice).not.toContain('they go on');
+  });
+
+  it('旧检查点无结构化字段时零漂移（允许重放、无通知）', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: { threadId: 't1', updatedAt: 1, text: '半截产出' },
+      messages: [],
+      now: 2,
+    });
+    expect(plan.replayToolsAllowed).toBe(true);
+    expect(plan.restoredSubagentIds).toEqual([]);
+    expect(plan.restoredSubagentsNotice).toBeNull();
+  });
+
+  it('二次恢复仍禁止重放并携带抑制集合', () => {
+    const checkpoint = checkpointWithTool({ result: '', success: false });
+    const restoredKeys = new Set<string>([buildInterruptedTurnCheckpointKey(checkpoint)]);
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint,
+      messages: [],
+      restoredKeys,
+      now: 2,
+    });
+    expect(plan.duplicate).toBe(true);
+    expect(plan.replayToolsAllowed).toBe(false);
+    expect(plan.suppressedToolCallIds).toEqual(['call_1']);
+    expect(plan.actions).toEqual([]);
+  });
+
+  it('lastToolBatchStarted / selectContinuingSubagentsForLastBatch 纯函数口径', () => {
+    const checkpoint = checkpointWithTool({ result: '', success: false });
+    expect(lastToolBatchStarted(checkpoint)).toBe(true);
+    expect(selectContinuingSubagentsForLastBatch(checkpoint, { call_1: ['Cut', 'Cut'] })).toEqual([
+      'Cut',
+    ]);
+  });
+
+  it('collectStartedToolCallIds 只提取结果未知的已启动调用', () => {
+    const structured = JSON.stringify({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'tool', toolUseId: 'c1', name: 'a', args: {}, result: '', success: false },
+        { type: 'tool', toolUseId: 'c2', name: 'b', args: {}, result: 'ok', success: true },
+      ],
+    });
+    expect(collectStartedToolCallIds(structured)).toEqual(['c1']);
+    expect(collectStartedToolCallIds(undefined)).toEqual([]);
+    expect(collectStartedToolCallIds('{ broken')).toEqual([]);
+  });
+});
+
+describe('恢复产出装配（P1-01 接线）', () => {
+  /** 构造含最后一批工具调用的检查点 */
+  function checkpointWithTool(result: string) {
+    return {
+      threadId: 't1',
+      updatedAt: 1,
+      text: '执行中',
+      structured: JSON.stringify({
+        _asyncAssistant: 1,
+        v: 1,
+        parts: [
+          { type: 'text', text: '执行中' },
+          {
+            type: 'tool',
+            toolUseId: 'call_1',
+            name: 'write',
+            args: { path: 'a.ts' },
+            result,
+            success: result !== '',
+          },
+        ],
+      }),
+    };
+  }
+
+  it('未完成批次产出失败记录 + 隐藏子代理通知 + 隐藏重放抑制通知', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: checkpointWithTool(''),
+      messages: [],
+      now: 2,
+      continuingSubagents: { call_1: ['Cut'] },
+    });
+    const emissions = buildInterruptedTurnRestoreEmissions(plan);
+
+    const record = emissions.find((item) => item.kind === 'record');
+    expect(record?.role).toBe('assistant');
+    expect(record?.status).toBe('failed');
+    expect(record?.display).toBeUndefined();
+
+    const subagentNotice = emissions.find((item) => item.kind === 'restored-subagents');
+    expect(subagentNotice?.role).toBe('user');
+    expect(subagentNotice?.display).toBe(false);
+    expect(subagentNotice?.content).toContain('Cut');
+    expect(subagentNotice?.content).toContain('请勿重新派发');
+
+    const replayGuard = emissions.find((item) => item.kind === 'replay-guard');
+    expect(replayGuard?.role).toBe('user');
+    expect(replayGuard?.display).toBe(false);
+    expect(replayGuard?.content).toContain('call_1');
+    expect(replayGuard?.content).toContain('请勿重新发起或重放');
+  });
+
+  it('全部完成的最后一批不产出重放抑制通知', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: checkpointWithTool('写入完成'),
+      messages: [],
+      now: 2,
+    });
+    const emissions = buildInterruptedTurnRestoreEmissions(plan);
+    expect(plan.replayToolsAllowed).toBe(true);
+    expect(emissions.some((item) => item.kind === 'replay-guard')).toBe(false);
+  });
+
+  it('过期检查点不产出任何消息', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: { ...checkpointWithTool(''), updatedAt: 1 },
+      messages: [],
+      now: INTERRUPTED_TURN_RESTORE_WINDOW_MS + 10,
+    });
+    expect(plan.actions).toEqual([]);
+    expect(plan.duplicate).toBe(false);
+    expect(buildInterruptedTurnRestoreEmissions(plan)).toEqual([]);
+  });
+
+  it('二次恢复不重复落记录但仍补齐隐藏通知', () => {
+    const checkpoint = checkpointWithTool('');
+    const restoredKeys = new Set<string>([buildInterruptedTurnCheckpointKey(checkpoint)]);
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint,
+      messages: [],
+      restoredKeys,
+      now: 2,
+      continuingSubagents: { call_1: ['Cut'] },
+    });
+    const emissions = buildInterruptedTurnRestoreEmissions(plan);
+    expect(emissions.some((item) => item.kind === 'record')).toBe(false);
+    expect(emissions.some((item) => item.kind === 'restored-subagents')).toBe(true);
+    expect(emissions.some((item) => item.kind === 'replay-guard')).toBe(true);
+  });
+
+  it('重放抑制通知去重、空集返回 null 且不声称仍在运行', () => {
+    expect(buildReplayGuardNotice([])).toBeNull();
+    expect(buildReplayGuardNotice(['  ', ''])).toBeNull();
+    const notice = buildReplayGuardNotice(['call_1', 'call_1', 'call_2']);
+    expect(notice).toContain('call_1');
+    expect(notice).toContain('call_2');
+    expect(notice?.match(/call_1/g)).toHaveLength(1);
+    expect(notice).not.toContain('仍在运行');
   });
 });

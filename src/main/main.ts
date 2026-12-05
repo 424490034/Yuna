@@ -105,11 +105,15 @@ import {
 } from './utils/startup/startupCoordinator';
 import { createStartupIdleGate } from './utils/startup/startupIdle';
 import { waitForWindowVisible } from './utils/startup/windowVisibleGate';
+import { registerPetThemeIpc } from './utils/petDesktop/petThemeBridge';
 
 /** 就绪阶段延迟模块加载失败日志（失败不阻断主窗口创建） */
 const logReadyStageModuleFailure = (failure: MainLazyModuleFailure): void => {
   log.warn(`[startup] 就绪阶段延迟模块加载失败: ${failure.id}`, failure.error);
 };
+
+// info 桌宠主题 IPC 早注册：主窗口先于桌宠窗口上报主题时也能缓存
+registerPetThemeIpc();
 
 // info 就绪阶段须在页面加载前完成注册的延迟模块：模块求值期即并行预载，失败降级为 null
 const readyStageLazyModulesPromise = Promise.all([
@@ -390,9 +394,23 @@ if (!gotTheLock) {
       .catch(() => undefined);
     // info 文件关联首启：命令行携带 .yuna-workspace 文件时打开 IDE 窗口挂载
     // info（IDE 调试会话窗口已就绪时复用推送；无窗口时新建）
-    const { openIdeWinForWorkspaceFileArgv } =
+    const { openIdeWin, openIdeWinForWorkspaceFileArgv } =
       await mainLazyModules.ideWin.load();
     openIdeWinForWorkspaceFileArgv(process.argv);
+    // info 消费原生宿主恢复参数：在启动 relay worker/daemon 前恢复选中会话；无参数时保持原行为
+    const { consumeRelayResumeLaunchArg } = await import(
+      './utils/aiRuntime/ide/browser/v2/runtime'
+    );
+    await consumeRelayResumeLaunchArg({
+      argv: process.argv,
+      userDataDir: app.getPath('userData'),
+      restore: async (sessionPath) => {
+        const threadId = path.basename(sessionPath, path.extname(sessionPath));
+        if (threadId.length > 0) {
+          openIdeWin({ jump: { target: 'ide', threadId } });
+        }
+      },
+    });
     // info 常用浏览器自动连接：延迟后台执行，不阻塞主窗口与 IDE 初始化
     const { scheduleBrowserRelayAutoConnect } =
       await mainLazyModules.browserRelayBoot.load();
@@ -1045,6 +1063,20 @@ const createWindow = async () => {
       },
     },
     {
+      name: 'register-live-stream-ipc',
+      phase: 'critical',
+      run: async () => {
+        // info PCM 流与 MCP 状态改走 IPC 推送，替代每窗口常驻 SSE 长连接
+        const [{ registerPcmStreamIpc }, mcpStatus] = await Promise.all([
+          import('./utils/aiRuntime/ide/voice/pcmStreamIpc'),
+          import('./utils/nodeServer/server/ai/mcpStatusEvents'),
+        ]);
+        registerPcmStreamIpc();
+        mcpStatus.registerMcpStatusIpc();
+        mcpStatus.initMcpStatusBroadcast();
+      },
+    },
+    {
       name: 'register-ipc-handlers',
       phase: 'critical',
       run: () => registerIpcRendererEvent(win),
@@ -1060,6 +1092,17 @@ const createWindow = async () => {
       run: async () => {
         const { openServe } = await mainLazyModules.nodeServer.load();
         closeExpress = await openServe(win);
+      },
+    },
+    {
+      // info 应用启动自动拉起已启用的本地模型网关
+      name: 'start-local-model-gateways',
+      phase: 'deferred',
+      run: async () => {
+        const { startAllEnabledLocalModelGateways } = await import(
+          './utils/aiRuntime/gateway/localGateway/LocalModelGatewayRegistry'
+        );
+        await startAllEnabledLocalModelGateways();
       },
     },
     {
@@ -1296,6 +1339,17 @@ const createIdeDebugSession = async () => {
       run: async () => {
         const { openServe } = await mainLazyModules.nodeServer.load();
         closeExpress = await openServe(ideWin);
+      },
+    },
+    {
+      // info IDE 调试会话同样在启动时拉起已启用的本地模型网关
+      name: 'start-local-model-gateways',
+      phase: 'deferred',
+      run: async () => {
+        const { startAllEnabledLocalModelGateways } = await import(
+          './utils/aiRuntime/gateway/localGateway/LocalModelGatewayRegistry'
+        );
+        await startAllEnabledLocalModelGateways();
       },
     },
     {

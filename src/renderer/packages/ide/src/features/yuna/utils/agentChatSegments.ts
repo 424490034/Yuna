@@ -18,6 +18,17 @@ import { classifyUnifiedDiffLines } from './unifiedDiffLines';
 import { DYNAMIC_UI_FENCE_LANGUAGE } from '../components/panel/widgetBlockUtils';
 import { summarizeTerminalArgs } from './terminalToolSummary';
 import { readMediaAttachmentSource, type MediaAttachmentSource } from './mediaAttachmentCore';
+import { parseNumberedReadLines } from './readResultParseCore';
+import { parseWebSearchToolResult, type WebSearchDetails } from './webSearchDetails';
+import {
+	readToolRenderDetails,
+	stripToolRenderDetailsMarker,
+	type ToolAccessLevel,
+	type ToolReadDetails,
+	type ToolRenderChange,
+	type ToolRenderDetails,
+} from '../../../../../../../shared/ide/toolRenderDetails';
+import type { ToolDiagnostic } from '../../../../../../../shared/ide/toolDiagnostics';
 
 /**
  * 将助手消息拆成 Markdown / 活动行 / 内联文件编辑卡片（Cursor 风格）。
@@ -46,6 +57,8 @@ export type FileEditSegment = {
 	diff?: string;
 	isNew?: boolean;
 	isStreaming?: boolean;
+	/** read/write/edit 结果诊断（details 存在时挂载） */
+	diagnostics?: ToolDiagnostic[];
 };
 
 export type ActivityStatus = 'info' | 'pending' | 'success' | 'error';
@@ -68,6 +81,38 @@ export type ActivityResultLine = {
 	/** 可选：匹配内容（search_files） */
 	matchText?: string;
 };
+
+/** 活动结果行截断结果：可见行、隐藏行数与总行数 */
+export type ActivityResultOverflow = {
+	/** 截断后需要渲染的可见行 */
+	visibleLines: ActivityResultLine[];
+	/** 被折叠隐藏的行数 */
+	hiddenLineCount: number;
+	/** 原始总行数（含空行） */
+	totalLineCount: number;
+};
+
+/**
+ * 按最大可见行数截断活动结果行，保留空行语义（空行同样计入行数与截断位置）。
+ * @param lines 原始结果行
+ * @param maxVisible 最大可见行数，默认 8
+ * @returns 可见行、隐藏行数与总行数
+ */
+export function truncateActivityResultLines(
+	lines: readonly ActivityResultLine[],
+	maxVisible = 8,
+): ActivityResultOverflow {
+	const totalLineCount = lines.length;
+	const limit = Number.isFinite(maxVisible) ? Math.max(0, Math.floor(maxVisible)) : 0;
+	if (totalLineCount <= limit) {
+		return { visibleLines: lines.slice(), hiddenLineCount: 0, totalLineCount };
+	}
+	return {
+		visibleLines: lines.slice(0, limit),
+		hiddenLineCount: totalLineCount - limit,
+		totalLineCount,
+	};
+}
 
 export type ActivitySegment = {
 	type: 'activity';
@@ -93,6 +138,18 @@ export type ActivitySegment = {
 	mediaPath?: string;
 	/** 结果对应的展示目标列表（工具结果字段存在时透传，供媒体展示） */
 	displayTargets?: string[];
+	/** read 结果真实 contentType（存在时优先于扩展名分流） */
+	readContentType?: string;
+	/** 图片显示宽（结果字段存在时透传） */
+	mediaWidth?: number;
+	/** 图片显示高（结果字段存在时透传） */
+	mediaHeight?: number;
+	/** read 结果诊断（details 存在时挂载） */
+	diagnostics?: ToolDiagnostic[];
+	/** read 结果警告细节（details 真实字段，缺失时不渲染警告行） */
+	readDetails?: ToolReadDetails;
+	/** 网页搜索结果详情（工具结果可解析时挂载） */
+	webSearch?: WebSearchDetails;
 };
 
 export type ToolCallSegment = {
@@ -105,7 +162,153 @@ export type ToolCallSegment = {
 	mediaPath?: string;
 	/** 结果对应的展示目标列表（工具结果字段存在时透传，供媒体展示） */
 	displayTargets?: string[];
+	/** read 结果真实 contentType（存在时优先于扩展名分流） */
+	readContentType?: string;
+	/** 图片显示宽（结果字段存在时透传） */
+	mediaWidth?: number;
+	/** 图片显示高（结果字段存在时透传） */
+	mediaHeight?: number;
+	/** bash 执行退出码（0 为合法成功值，缺失即不展示） */
+	exitCode?: number;
+	/** bash 执行耗时（毫秒，缺失即不展示） */
+	durationMs?: number;
+	/** bash 是否超时（仅 true 时透传） */
+	timedOut?: boolean;
+	/** 工具结果诊断（details 存在时挂载） */
+	diagnostics?: ToolDiagnostic[];
+	/** find 语义检索原始细节（details 存在时透传，缺失回退通用卡） */
+	findDetails?: unknown;
+	/** read 结果警告细节（details 真实字段，缺失时不渲染警告行） */
+	readDetails?: ToolReadDetails;
 };
+
+/** 从渲染细节提取工具卡执行结果 footer 字段（缺失即不产出，避免空 footer） */
+export function pickToolFooterFields(
+	details: ToolRenderDetails | null | undefined,
+): Pick<ToolCallSegment, 'exitCode' | 'durationMs' | 'timedOut'> {
+	if (!details) {
+		return {};
+	}
+	return {
+		...(details.exitCode !== undefined ? { exitCode: details.exitCode } : {}),
+		...(details.durationMs !== undefined ? { durationMs: details.durationMs } : {}),
+		...(details.timedOut === true ? { timedOut: true } : {}),
+	};
+}
+
+/** bash 影响等级回落文案（i18n 缺失时使用） */
+const ACCESS_LEVEL_FALLBACK: Record<ToolAccessLevel, string> = {
+	read: '只读',
+	write: '写入',
+	execute: '执行',
+};
+
+/** 读取影响等级展示文案（优先 i18n，缺失回落中文） */
+function renderAccessLabel(t: TFunction, access: ToolAccessLevel): string {
+	const key = `agent.activity.bashAccess.${access}`;
+	const translated = t(key);
+	return translated === key ? ACCESS_LEVEL_FALLBACK[access] : translated;
+}
+
+/** 渲染细节中的提示行 → info 活动段（不参与探索组折叠） */
+function buildNoticeActivitySegment(text: string): ActivitySegment {
+	return { type: 'activity', text, status: 'info' };
+}
+
+/** 渲染细节中的改动描述 → 文件修改卡段（复用 edit/write 卡） */
+function buildChangeFileEditSegments(changes: readonly ToolRenderChange[]): FileEditSegment[] {
+	return changes.map((change) => ({
+		type: 'file_edit',
+		path: change.path,
+		additions: change.additions,
+		deletions: change.deletions,
+		...(change.startLine !== undefined ? { startLine: change.startLine } : {}),
+		...(change.diff !== undefined ? { diff: change.diff } : {}),
+		...(change.newStr !== undefined ? { newStr: change.newStr } : {}),
+		...(change.isNew === true ? { isNew: true } : {}),
+	}));
+}
+
+/**
+ * 把工具结果渲染细节展开为对话段。
+ * 仅在字段存在时产出：缺失即内核未提供该能力，不补造。
+ * @param details 渲染细节
+ * @param t 翻译函数
+ * @returns 提示行与文件修改卡段
+ */
+export function buildRenderDetailSegments(
+	details: ToolRenderDetails,
+	t: TFunction,
+): AssistantSegment[] {
+	const out: AssistantSegment[] = [];
+	if (details.checkoutNotice) {
+		out.push(buildNoticeActivitySegment(details.checkoutNotice));
+	}
+	if (details.notice) {
+		out.push(buildNoticeActivitySegment(details.notice));
+	}
+	if (details.access) {
+		const prefixKey = 'agent.activity.bashAccess';
+		const prefixTranslated = t(prefixKey);
+		const prefix = prefixTranslated === prefixKey ? '影响范围' : prefixTranslated;
+		out.push(
+			buildNoticeActivitySegment(`${prefix}：${renderAccessLabel(t, details.access)}`),
+		);
+	}
+	if (details.changes && details.changes.length > 0) {
+		out.push(...buildChangeFileEditSegments(details.changes));
+	}
+	return out;
+}
+
+/** 把诊断挂到工具产出的最后一条可承载卡片段（activity/tool_call/file_edit） */
+function attachDiagnosticsToTail(
+	segments: AssistantSegment[],
+	diagnostics: readonly ToolDiagnostic[] | undefined,
+): void {
+	if (!diagnostics || diagnostics.length === 0) {
+		return;
+	}
+	for (let index = segments.length - 1; index >= 0; index -= 1) {
+		const segment = segments[index];
+		if (
+			segment?.type === 'activity' ||
+			segment?.type === 'tool_call' ||
+			segment?.type === 'file_edit'
+		) {
+			segments[index] = {
+				...segment,
+				diagnostics: [...diagnostics],
+			} as AssistantSegment;
+			return;
+		}
+		// info 已折叠的活动组：挂到组内最后一条活动行
+		if (segment?.type === 'activity_group' && segment.items.length > 0) {
+			const items = segment.items.slice();
+			items[items.length - 1] = {
+				...items[items.length - 1]!,
+				diagnostics: [...diagnostics],
+			};
+			segments[index] = { ...segment, items } as AssistantSegment;
+			return;
+		}
+	}
+}
+
+/**
+ * 追加工具渲染细节段：先把诊断挂到本工具产出的最后一卡片段，再追加提示/改动段。
+ * @param segments 目标段数组（原地追加）
+ * @param details 渲染细节
+ * @param t 翻译函数
+ */
+export function appendRenderDetailSegments(
+	segments: AssistantSegment[],
+	details: ToolRenderDetails,
+	t: TFunction,
+): void {
+	attachDiagnosticsToTail(segments, details.diagnostics);
+	segments.push(...buildRenderDetailSegments(details, t));
+}
 
 /** 内部 URL 模式（scheme://；xd:// / skill:// / local:// 等协议设备调用判定） */
 const INTERNAL_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
@@ -916,19 +1119,18 @@ function tryParseToolArgs(rawJson: string): Record<string, unknown> {
 
 /** 从 read_file 返回的正文（6 位行号|内容）解析实际读取区间 */
 function parseNumberedResultLineRange(result: string): { start: number; end: number } | null {
-	const re = /^\s*(\d+)\|/gm;
-	let m: RegExpExecArray | null;
+	const numbered = parseNumberedReadLines(result).filter(
+		(line) => line.lineNo !== undefined,
+	);
+	if (numbered.length === 0) {
+		return null;
+	}
 	let min = Infinity;
 	let max = 0;
-	while ((m = re.exec(result)) !== null) {
-		const n = parseInt(m[1]!, 10);
-		if (Number.isFinite(n)) {
-			min = Math.min(min, n);
-			max = Math.max(max, n);
-		}
-	}
-	if (!Number.isFinite(min) || min === Infinity) {
-		return null;
+	for (const line of numbered) {
+		const n = line.lineNo!;
+		min = Math.min(min, n);
+		max = Math.max(max, n);
 	}
 	return { start: min, end: Math.max(max, min) };
 }
@@ -1079,16 +1281,7 @@ function parseSearchResultLines(result: string): ActivityResultLine[] {
 
 /** 解析 read_file 结果行：格式为 "  123|content" */
 function parseReadFileResultLines(result: string): ActivityResultLine[] {
-	if (!result) return [];
-	return result
-		.split('\n')
-		.map((line) => {
-			const m = line.match(/^\s*(\d+)\|(.*)$/);
-			if (m) {
-				return { text: line, lineNo: parseInt(m[1]!, 10), matchText: m[2] };
-			}
-			return { text: line };
-		});
+	return parseNumberedReadLines(result);
 }
 
 /** 解析 list_dir 结果行 */
@@ -1297,7 +1490,15 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 				res !== 'No files found' &&
 				!res.startsWith('Found ') &&
 				!res.includes('total occurrence');
-			const resultLines = canParseLines ? parseSearchResultLines(res) : undefined;
+			// info 明确无命中时也保留 search 结果卡，用于展示空结果文案
+			const noMatches =
+				typeof res === 'string' &&
+				(res === 'No matches found.' || res.startsWith('No matches found'));
+			const resultLines = canParseLines
+				? parseSearchResultLines(res)
+				: !inProgress && !failed && noMatches
+					? []
+					: undefined;
 			return withNestActivity(
 				{
 					type: 'activity',
@@ -1308,13 +1509,18 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 					detail,
 					summary,
 					resultLines,
-					resultKind: resultLines ? 'search' : undefined,
+					resultKind: resultLines !== undefined ? 'search' : undefined,
 				},
 				mk
 			);
 		}
 		case 'WebSearch': {
 			const query = String(mk.args.query ?? '').trim();
+			// info 结果可解析出真实搜索详情时挂到活动行，供来源专用卡渲染
+			const webSearch =
+				!inProgress && !failed && typeof mk.result === 'string'
+					? parseWebSearchToolResult(mk.result)
+					: null;
 			return withNestActivity(
 				{
 					type: 'activity',
@@ -1324,6 +1530,7 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 					status: inProgress ? 'pending' : failed ? 'error' : 'success',
 					detail,
 					summary,
+					...(webSearch ? { webSearch } : {}),
 				},
 				mk
 			);
@@ -1667,17 +1874,26 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 			}
 			// 判断是否为流式未闭合块：fullEnd 等于 content.length 且 body 为空或未完整
 			const isStreaming = r.fullEnd === content.length && !content.endsWith('</tool_result>');
+			// info 孤立结果块同样支持可渲染细节：解码后从展示文本去除尾注
+			const renderDetails = isStreaming ? null : readToolRenderDetails(r.body);
 			const synMk: ParsedMarker = {
 				start: r.index,
 				end: r.fullEnd,
 				name: r.name || 'tool',
 				args: {},
 				// 流式未闭合时不设置 result，让 summarizeToolActivity 认为它是进行中的
-				result: isStreaming ? undefined : r.body,
+				result: isStreaming
+					? undefined
+					: renderDetails
+						? stripToolRenderDetailsMarker(r.body)
+						: r.body,
 				success: r.success,
 				isStreaming,
 			};
 			syntheticSegments.push(summarizeToolActivity(synMk, t));
+			if (renderDetails) {
+				appendRenderDetailSegments(syntheticSegments, renderDetails, t);
+			}
 			cursor = r.fullEnd;
 		}
 		if (cursor < content.length) {
@@ -1727,6 +1943,12 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 			if (text) segments.push(...segmentTextWithFenceSupport(text));
 		}
 
+		// info 先解码可渲染细节并去除尾注：后续文本处理与卡片展示不再看到标记
+		const renderDetails = mk.result !== undefined ? readToolRenderDetails(mk.result) : null;
+		if (renderDetails && mk.result !== undefined) {
+			mk.result = stripToolRenderDetailsMarker(mk.result);
+		}
+
 		if (mk.isPlan) {
 			const lines = (mk.rawJson || '').split('\n');
 			const todos: Array<{ id: string; content: string; status: 'pending' | 'completed' }> = [];
@@ -1761,7 +1983,12 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 				: mk;
 		// 显示归类用规范化名：小写/带命名空间的工具名与既有 case / WRITE_TOOLS 保持一致
 		const canonicalName = canonicalToolName(mk.name);
-		const activity = summarizeToolActivity(normalizedMk, t);
+		const activityBase = summarizeToolActivity(normalizedMk, t);
+		// info read 警告细节挂到读取活动行（details 缺失时保持原样）
+		const activity =
+			renderDetails?.read && isReadToolName(mk.name)
+				? { ...activityBase, readDetails: renderDetails.read }
+				: activityBase;
 
 		// info 内部 URL 设备调用（read/write + scheme:// path）：投影为 tool_call 卡片，
 		// info read 呈设备语义、write 不裸渲染 JSON args（与实时流一致）
@@ -1882,6 +2109,11 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 			} else {
 				segments.push(activity);
 			}
+		}
+
+		// info 字段存在才展开提示行/文件卡；19.4.0 无该细节时不产生任何段
+		if (renderDetails) {
+			appendRenderDetailSegments(segments, renderDetails, t);
 		}
 
 		cursor = mk.end;
@@ -2213,6 +2445,26 @@ export function classifyToolRenderClass(
 	return 'tool_call';
 }
 
+/** 媒体字段到段字段的映射（只搬运真实存在的字段） */
+type MediaSegmentFields = Pick<
+	ActivitySegment,
+	'mediaPath' | 'displayTargets' | 'readContentType' | 'mediaWidth' | 'mediaHeight'
+>;
+
+/** 媒体来源转段字段：缺失字段不写入，避免产生空键 */
+function mediaToSegmentFields(media: MediaAttachmentSource | undefined): MediaSegmentFields {
+	if (!media) {
+		return {};
+	}
+	return {
+		...(media.mediaPath !== undefined ? { mediaPath: media.mediaPath } : {}),
+		...(media.displayTargets !== undefined ? { displayTargets: media.displayTargets } : {}),
+		...(media.contentType !== undefined ? { readContentType: media.contentType } : {}),
+		...(media.width !== undefined ? { mediaWidth: media.width } : {}),
+		...(media.height !== undefined ? { mediaHeight: media.height } : {}),
+	};
+}
+
 /** 把媒体字段附加到工具产出的活动行上（无字段原样返回，不引入空块） */
 function attachMediaToActivitySegments(
 	segments: AssistantSegment[],
@@ -2221,7 +2473,28 @@ function attachMediaToActivitySegments(
 	if (!media) {
 		return segments;
 	}
-	return segments.map((seg) => (seg.type === 'activity' ? { ...seg, ...media } : seg));
+	const fields = mediaToSegmentFields(media);
+	return segments.map((seg) => (seg.type === 'activity' ? { ...seg, ...fields } : seg));
+}
+
+/** 是否为读取类工具名（含大小写/下划线变体） */
+export function isReadToolName(name: string): boolean {
+	return name === 'read' || name === 'read_file';
+}
+
+/** 把 read 警告细节附加到读取活动行（仅命中 read 结果才挂载） */
+export function attachReadDetailsToActivitySegments(
+	segments: AssistantSegment[],
+	readDetails: ToolReadDetails | undefined,
+): AssistantSegment[] {
+	if (!readDetails) {
+		return segments;
+	}
+	return segments.map((seg) =>
+		seg.type === 'activity' && (seg.resultKind === 'read' || seg.agentReadLink !== undefined)
+			? { ...seg, readDetails }
+			: seg,
+	);
 }
 
 export function segmentAssistantContentUnified(content: string, options?: SegmentAssistantOptions): AssistantSegment[] {
@@ -2249,21 +2522,36 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				merged.push({ type: 'outcome_marker' });
 				continue;
 			}
+			// info 可渲染细节优先取结构化字段（新消息）；缺失时回退旧尾注解码（历史兼容）
+			const renderDetails = part.renderDetails ?? readToolRenderDetails(part.result);
+			const renderPart =
+				renderDetails === null
+					? part
+					: { ...part, result: stripToolRenderDetailsMarker(part.result) };
 			if (renderClass === 'activity') {
 				// info 探索类工具保留 legacy activity 行（groupActivities 折叠为「探索组」，与上游一致观感）
-				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
+				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [renderPart] });
 				const activitySegments = extractToolSegments(mini, t).segments;
-				// info 媒体字段（图片读取等产物）附加到活动行，供渲染层展示
+				// info 媒体字段（图片读取等产物）与 read 警告附加到活动行，供渲染层展示
 				merged.push(
-					...attachMediaToActivitySegments(activitySegments, readMediaAttachmentSource(part)),
+					...attachReadDetailsToActivitySegments(
+						attachMediaToActivitySegments(activitySegments, readMediaAttachmentSource(part)),
+						renderDetails?.read,
+					),
 				);
+				if (renderDetails) {
+					appendRenderDetailSegments(merged, renderDetails, t);
+				}
 				continue;
 			}
 			if (renderClass === 'file_edit') {
 				// info 文件写/编辑工具走 legacy 分段：产出独立文件修改卡片（含 hashline 补丁预览与真实 diff 消费），
 				// info 不落入通用 tool_call 卡（通用卡只展示参数摘要，无修改内容预览）
-				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
+				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [renderPart] });
 				merged.push(...extractToolSegments(mini, t).segments);
+				if (renderDetails) {
+					appendRenderDetailSegments(merged, renderDetails, t);
+				}
 				continue;
 			}
 			// info 结果型工具直接产出 tool_call 卡片段（AgentToolCard 渲染：参数摘要+状态徽标，可展开详情）
@@ -2272,10 +2560,16 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				type: 'tool_call',
 				name: part.name,
 				args: part.args,
-				result: part.result,
+				result: renderPart.result,
 				success: part.success,
-				...(media ?? {}),
+				...pickToolFooterFields(renderDetails),
+				...(renderDetails?.find !== undefined ? { findDetails: renderDetails.find } : {}),
+				...mediaToSegmentFields(media),
+				...(renderDetails?.read !== undefined ? { readDetails: renderDetails.read } : {}),
 			});
+			if (renderDetails) {
+				appendRenderDetailSegments(merged, renderDetails, t);
+			}
 		}
 		/** `parts: []` 或仅有空 text 时落盘 JSON 无可见内容，避免把原始协议串显示给用户 */
 		if (merged.length === 0) {

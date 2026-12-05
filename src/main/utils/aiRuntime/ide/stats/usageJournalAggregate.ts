@@ -15,7 +15,12 @@ import {
   type UsageFacts,
 } from './usageRollupCore';
 import { isDecisionModelApi, sideChannelCategory } from './sideChannelsCore';
+import { resolveAgentType, type AgentType } from './usageEventClassCore';
 import type { UsageJournalRecord } from './usageJournalCore';
+import {
+  mergeToolApprovalRecords,
+  type ToolApprovalRecord,
+} from './toolApprovalMergeCore';
 
 /** 可加和账本合计 */
 export interface UsageJournalTotals {
@@ -35,6 +40,8 @@ export interface UsageJournalTotals {
   totalTokens: number;
   /** 总成本 */
   costTotal: number;
+  /** AI credits 纳额度（NULL=未知，不等同于 0） */
+  aiuNano: number | null;
 }
 
 /** 分模型行 */
@@ -65,6 +72,12 @@ export interface UsageJournalDayRow extends UsageJournalTotals {
   day: string;
 }
 
+/** 分代理来源行 */
+export interface UsageJournalAgentTypeRow extends UsageJournalTotals {
+  /** 代理来源 */
+  agentType: AgentType;
+}
+
 /** 分小时 rollup 行 */
 export interface UsageJournalHourRow {
   /** 小时桶起点（epoch ms） */
@@ -85,8 +98,12 @@ export interface UsageJournalAggregate {
   bySideChannel: UsageJournalSideChannelRow[];
   /** 分本地日（日期升序） */
   byDay: UsageJournalDayRow[];
+  /** 分代理来源（请求数降序） */
+  byAgentType: UsageJournalAgentTypeRow[];
   /** 分小时 rollup（起点升序；复用通用 rollup 聚合口径） */
   hourly: UsageJournalHourRow[];
+  /** 审批记录（跨增量按 (sessionFile, toolCallId) 合并） */
+  approvals: ToolApprovalRecord[];
 }
 
 /** 空合计 */
@@ -100,6 +117,7 @@ export function emptyUsageJournalTotals(): UsageJournalTotals {
     cacheWriteTokens: 0,
     totalTokens: 0,
     costTotal: 0,
+    aiuNano: null,
   };
 }
 
@@ -123,6 +141,34 @@ function totalTokensOf(record: UsageJournalRecord): number {
   return input + output + (input >= cached ? 0 : cached);
 }
 
+/** 出现畸形 aiuNano 的行（该行合计固定为 null，不被后续有效值污染） */
+const poisonedAiuTotals = new WeakSet<UsageJournalTotals>();
+
+/** aiuNano 是否为有效上报值 */
+function isValidAiuNano(value: number): boolean {
+  return Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * 累加一条记录的 AI credits
+ *
+ * 缺失保持 null（未知）；有效值参与求和；畸形值使该行合计变为 null。
+ */
+function accumulateAiuNano(totals: UsageJournalTotals, value: number | undefined): void {
+  if (value === undefined) {
+    return;
+  }
+  if (!isValidAiuNano(value)) {
+    poisonedAiuTotals.add(totals);
+    totals.aiuNano = null;
+    return;
+  }
+  if (poisonedAiuTotals.has(totals)) {
+    return;
+  }
+  totals.aiuNano = totals.aiuNano === null ? value : totals.aiuNano + value;
+}
+
 /** 累计一条记录到合计 */
 function accumulate(totals: UsageJournalTotals, record: UsageJournalRecord): void {
   totals.requests += 1;
@@ -133,12 +179,13 @@ function accumulate(totals: UsageJournalTotals, record: UsageJournalRecord): voi
   totals.cacheWriteTokens += Math.max(0, record.cacheWrite ?? 0);
   totals.totalTokens += totalTokensOf(record);
   totals.costTotal += Math.max(0, record.costTotal ?? 0);
+  accumulateAiuNano(totals, record.aiuNano);
 }
 
 /** 取分组行，不存在则创建 */
-function ensureRow<T extends UsageJournalTotals>(
-  map: Map<string, T>,
-  key: string,
+function ensureRow<K extends string, T extends UsageJournalTotals>(
+  map: Map<K, T>,
+  key: K,
   create: () => T,
 ): T {
   const existing = map.get(key);
@@ -161,6 +208,10 @@ export function aggregateSideChannels(
 ): UsageJournalSideChannelRow[] {
   const sideChannels = new Map<string, UsageJournalSideChannelRow>();
   for (const record of records) {
+    // info 审批审计记录不属于任何 side channel
+    if (record.entryKind === 'approval') {
+      continue;
+    }
     const category = sideChannelCategory(record.purpose);
     if (category === null) {
       continue;
@@ -197,7 +248,17 @@ export function aggregateUsageJournal(
   const models = new Map<string, UsageJournalModelRow>();
   const purposes = new Map<string, UsageJournalPurposeRow>();
   const days = new Map<string, UsageJournalDayRow>();
+  const agentTypes = new Map<AgentType, UsageJournalAgentTypeRow>();
+  /** 跨增量审批片段（含普通用量记录携带的审批增量） */
+  const approvalFragments: ToolApprovalRecord[] = [];
   for (const record of records) {
+    if (record.toolApprovals && record.toolApprovals.length > 0) {
+      approvalFragments.push(...record.toolApprovals);
+    }
+    // info 审批审计记录只进入审批视图，不参与用量/成本/请求数口径
+    if (record.entryKind === 'approval') {
+      continue;
+    }
     accumulate(total, record);
     const modelKey = `${record.modelId}\u0000${record.providerId ?? ''}`;
     accumulate(
@@ -215,6 +276,11 @@ export function aggregateUsageJournal(
     );
     const day = formatLocalDayKey(new Date(record.at));
     accumulate(ensureRow(days, day, () => ({ day, ...emptyUsageJournalTotals() })), record);
+    const agentType = resolveAgentType({ agentType: record.agentType, purpose: record.purpose });
+    accumulate(
+      ensureRow(agentTypes, agentType, () => ({ agentType, ...emptyUsageJournalTotals() })),
+      record,
+    );
   }
   return {
     total,
@@ -230,9 +296,14 @@ export function aggregateUsageJournal(
     ),
     bySideChannel: aggregateSideChannels(records),
     byDay: [...days.values()].sort((left, right) => left.day.localeCompare(right.day)),
+    byAgentType: [...agentTypes.values()].sort(
+      (left, right) =>
+        right.requests - left.requests || left.agentType.localeCompare(right.agentType),
+    ),
     hourly: [...buildUsageRollupFromJournal(records).entries()]
       .map(([hour, facts]) => ({ hour, facts }))
       .sort((left, right) => left.hour - right.hour),
+    approvals: mergeToolApprovalRecords([], approvalFragments),
   };
 }
 
@@ -254,6 +325,8 @@ export function journalRecordToUsageEventFacts(record: UsageJournalRecord): Usag
     ttftMs: record.ttftMs,
     durationMs: record.durationMs,
     costTotal: record.costTotal,
+    aiuNano: record.aiuNano,
+    agentType: record.agentType,
   };
 }
 
@@ -268,5 +341,7 @@ export function buildUsageRollupFromJournal(
   records: readonly UsageJournalRecord[],
   hourMs: number = HOUR_MS,
 ): Map<number, UsageFacts> {
-  return buildUsageRollup(records.map(journalRecordToUsageEventFacts), hourMs);
+  // info 审批审计记录无 token 用量，不得进入 rollup 请求数
+  const usageRecords = records.filter((record) => record.entryKind !== 'approval');
+  return buildUsageRollup(usageRecords.map(journalRecordToUsageEventFacts), hourMs);
 }

@@ -64,6 +64,9 @@ import {
   resolvePackWorkStatusTexts,
 } from './hooks/packRegistry';
 import { DEFAULT_ANIMATIONS, type SleepPhrasePools } from './consts/animationConfig';
+import { Color } from '../../../../styles/Color';
+import { FontSize } from '../../../../styles/FontSize';
+import { Radius } from '../../../../styles/Radius';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
 const PET_SIZE_MIN = 40;
@@ -81,6 +84,8 @@ type PetInstanceConfigLike = {
   packRoot?: string;
   /** 展示面（desktop/both 渲染） */
   display?: 'web' | 'desktop' | 'both' | 'none';
+  /** 固定位置开关（关闭后受重力/甩抛影响） */
+  fixedEnabled?: boolean;
   /** 睡觉台词覆盖池（实例级三层文案来源；缺省回落 pack 层/默认层） */
   sleepPhrases?: {
     /** 梦话台词池覆盖 */
@@ -157,17 +162,19 @@ const MicToggle = styled.button`
   position: absolute;
   top: -6px;
   left: -6px;
-  border: none;
-  border-radius: 999px;
+  border: 1px solid ${Color.BorderPrimary};
+  border-radius: ${Radius.Full};
   width: 26px;
   height: 26px;
-  font-size: 13px;
+  font-size: ${FontSize.Menu};
+  color: ${Color.TextPrimary};
   cursor: pointer;
-  background: rgba(20, 22, 28, 0.85);
+  background: ${Color.BackgroundPrimary};
+  box-shadow: 0 2px 8px ${Color.CardHoverShadow};
   z-index: 15;
 
   &:hover {
-    background: rgba(40, 44, 54, 0.95);
+    background: ${Color.BackgroundSecondary};
   }
 `;
 
@@ -219,8 +226,12 @@ const LocalLoopBinder: React.FC<LocalLoopBinderProps> = ({
 
 /** DeepSeek 娘桌宠（全屏点击穿透 + 视口漫游 + 贴边偷看） */
 export const WhalePet: React.FC = () => {
-  /** 动画编排（待机轮播/单次插播/工作轮播） */
-  const animation = usePetAnimation();
+  /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
+  const petSettingsState = usePetSettings();
+  const { settings, settingsRef, pets, packs } = petSettingsState;
+
+  /** 动画编排（待机轮播/单次插播/工作轮播；显式消费 packs 快照避免晚到时停留内置皮肤） */
+  const animation = usePetAnimation(packs);
   const {
     stageRef,
     phaseRef,
@@ -230,10 +241,6 @@ export const WhalePet: React.FC = () => {
     playSpecial,
     showMessage,
   } = animation;
-
-  /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
-  const petSettingsState = usePetSettings();
-  const { settings, settingsRef, pets, packs } = petSettingsState;
 
   /** 每实例气泡路由（次实例/梦话文案 map；主实例走编排 bubbleMessage） */
   const bubbleRouter = usePetBubbleRouter();
@@ -254,6 +261,8 @@ export const WhalePet: React.FC = () => {
   }, []);
   /** 最近一次转写文本引用（气泡点击复制源） */
   const lastTranscriptRef = useRef('');
+  /** 首次待机是否已启动（选中外部素材包时等待 packs 快照，避免先闪默认皮） */
+  const idleStartedRef = useRef(false);
   /** STT 自检结果变化：不可用时气泡提醒一次（内置语音播报不依赖 TTS 引擎） */
   useEffect(() => {
     const status = voiceInput.voiceStatus;
@@ -450,8 +459,42 @@ export const WhalePet: React.FC = () => {
   const petWindow = usePetWindow({
     onDragStart: useCallback(() => {
       setPeekSide(null);
+      // info 拖动开始收起弹层，避免面板模式窗口与拖动会话状态互相覆盖
+      setBoardOpen(false);
+      setTasksOpen(false);
+      setTodosOpen(false);
+      setChatOpen(false);
     }, []),
-    onDragSettle: useCallback(() => undefined, []),
+    onDragSettle: useCallback(
+      (settle) => {
+        /** 固定位置实例落定后保存绝对屏幕坐标，重启仍回到自定义位置 */
+        if (settle.petX === null || settle.petY === null) {
+          return;
+        }
+        const current = settingsRef.current.pets;
+        const target = current.find((item) => item.id === primaryPetId);
+        if (!target || target.fixedEnabled === false) {
+          return;
+        }
+        if (target.position.screenX === settle.petX && target.position.screenY === settle.petY) {
+          return;
+        }
+        const next = current.map((item) =>
+          item.id === primaryPetId
+            ? {
+                ...item,
+                position: {
+                  ...item.position,
+                  screenX: settle.petX ?? undefined,
+                  screenY: settle.petY ?? undefined,
+                },
+              }
+            : item,
+        );
+        void updatePetSettings({ data: { pets: next } }).catch(() => undefined);
+      },
+      [primaryPetId, settingsRef, updatePetSettings],
+    ),
   });
 
   /** 当前形态（settings 未就绪时默认鲸鱼娘） */
@@ -594,7 +637,11 @@ export const WhalePet: React.FC = () => {
   const driver = usePetPhysicsDriver({
     instances: isOrb
       ? null
-      : petInstances.map((pet) => ({ id: pet.id, size: pet.size ?? petEdge })),
+      : petInstances.map((pet) => ({
+          id: pet.id,
+          size: pet.size ?? petEdge,
+          fixed: pet.fixedEnabled !== false,
+        })),
     initialCenter,
     ready: petWindow.layout !== null,
     // info 待办面板不冻结物理：面板独立于拖拽，拖宠物时面板保持打开
@@ -604,6 +651,37 @@ export const WhalePet: React.FC = () => {
     onLocomotion: animation.setLocomotionSpeed,
     onPeek: setPeekSide,
   });
+
+  /** 主进程窗口拖动切片（鲸鱼娘物理拖拽与精灵球共用跨屏迁移） */
+  const windowDrag = useMemo(
+    () => ({
+      begin: petWindow.dragStart,
+      move: petWindow.dragMove,
+      end: petWindow.dragEnd,
+    }),
+    [petWindow.dragStart, petWindow.dragMove, petWindow.dragEnd],
+  );
+
+  /** 最新驱动器引用（布局变化时直接落位，避免快照更新触发每帧重跑） */
+  const driverRef = useRef(driver);
+  driverRef.current = driver;
+
+  /** 面板/尺寸布局变化时把主实例落到主进程规划的窗口内位置（实体小窗会移动/扩缩） */
+  useEffect(() => {
+    if (isOrb || !petWindow.layout) {
+      return;
+    }
+    /** 主实例边长（多实例时优先取主实例自身尺寸） */
+    const edge = petInstances.find((pet) => pet.id === primaryPetId)?.size ?? petEdge;
+    /** 主进程规划的主实例左上角窗口内坐标 */
+    const { pet } = petWindow.layout;
+    driverRef.current.moveToApi({
+      petId: primaryPetId,
+      x: pet.x + edge / 2,
+      y: pet.y + edge / 2,
+      mode: 'direct',
+    });
+  }, [isOrb, petInstances, petEdge, petWindow.layout, primaryPetId]);
 
   /** 驱动器首实例渲染快照（贴边冻结几何与主实例坐标事实源） */
   const driverSnapshot = !isOrb ? driver.getSnapshot() : null;
@@ -643,11 +721,11 @@ export const WhalePet: React.FC = () => {
   const panelLayout =
     boardOpen || tasksOpen || todosOpen ? petWindow.layout?.board ?? null : null;
 
-  /** 对话窗铺放坐标（桌宠窗覆盖工作区，宠物模式下直接按兜底左上角留白） */
-  const chatLayout = petWindow.layout?.board ?? { x: 40, y: 48 };
-
-  /** 存活实例 id 清单（残留记忆判定；随实例列表变化才重建，防下游反复拉取） */
-  const petAliveIds = useMemo(() => petInstances.map((pet) => pet.id), [petInstances]);
+  /** 对话弹框锚点（跟随宠物实时位置避让） */
+  const chatPetAnchor = useMemo(
+    () => ({ x: petLayout.x, y: petLayout.y, size: petEdge }),
+    [petLayout, petEdge],
+  );
 
   /** 多实例视图数据（driver 快照换算左上角 + 实例边长；未就绪回退主实例 petLayout） */
   const instanceViews = useMemo(
@@ -804,10 +882,28 @@ export const WhalePet: React.FC = () => {
     ),
   });
 
-  /** 全实例舞台挂载（主实例桥接编排 stageRef，次实例进注册表） */  const handleAllStages = useCallback(
+  /** 待机循环最新引用（保持舞台挂载回调稳定，避免动画池变化引发 ref 抖动） */
+  const playIdleCycleRef = useRef(playIdleCycle);
+  playIdleCycleRef.current = playIdleCycle;
+
+  /** 全实例舞台挂载（主实例桥接编排 stageRef，次实例进注册表） */
+  const handleAllStages = useCallback(
     (id: string, controller: PetStageController | null) => {
       if (id === primaryPetId) {
         stageRef.current = controller;
+        // info 舞台重挂后补一次待机：旧循环可能因 stageRef/host 短暂为空而断掉
+        if (controller && phaseRef.current === 'idle' && !controller.getAnim()) {
+          window.setTimeout(() => {
+            if (
+              stageRef.current === controller &&
+              phaseRef.current === 'idle' &&
+              !controller.getAnim() &&
+              !controller.hasPending()
+            ) {
+              playIdleCycleRef.current();
+            }
+          }, 0);
+        }
         return;
       }
       if (controller) {
@@ -816,7 +912,7 @@ export const WhalePet: React.FC = () => {
         localStageRegistry.delete(id);
       }
     },
-    [primaryPetId, stageRef],
+    [primaryPetId, stageRef, phaseRef],
   );
 
   /** 主实例梦话出口（与次实例 LocalLoopBinder 同语义：睡中冒泡进编排气泡） */
@@ -831,7 +927,9 @@ export const WhalePet: React.FC = () => {
   const interaction = usePetInteractions({
     animation,
     driver,
-    // info 点击交互语音：播报开关 + 交互分类 + pet 音量门禁统一在 announce 内
+    animations: packAnimations,
+    windowDrag,
+    // info 交互语音：单击/双击命中 + 喂食/工作打扰统一走 announce 层
     speakInteraction: handlePetInteractSpeech,
     // info 三层台词覆盖：pack 层取当前皮肤包（无则回落内置 main 包同名条目）；实例层取主实例配置
     packSleepPhrases,
@@ -862,6 +960,7 @@ export const WhalePet: React.FC = () => {
     settingsRef,
     // info 自检未完成时音量为 0（门禁内静默），拿到状态后恢复解析音量
     voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
+    animations: packAnimations,
     onSay: animation.showMessage,
     playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
     // info 三层人设第二层：包内人设优先（随皮肤自动接管），未配包人设时回落设置页全局默认
@@ -1330,10 +1429,17 @@ export const WhalePet: React.FC = () => {
     workingState: { isWorking: () => isWorkingRef.current },
   });
 
-  /** 挂载启动待机轮播 */
+  /** 挂载启动待机轮播（非内置包等 packs 快照到达后再启动） */
   useEffect(() => {
+    if (idleStartedRef.current) {
+      return;
+    }
+    if (primaryPackRoot !== 'main' && packs.length === 0) {
+      return;
+    }
+    idleStartedRef.current = true;
     playIdleCycle();
-  }, [playIdleCycle]);
+  }, [playIdleCycle, primaryPackRoot, packs.length]);
 
   /** 切换形态（写入设置即推送全链路：窗口尺寸、渲染层 skin 分流） */
   const handleSkinToggle = useCallback(() => {
@@ -1458,11 +1564,12 @@ export const WhalePet: React.FC = () => {
       { id: 'weather' as const, label: '查询天气' },
       { id: 'balance' as const, label: '查看余额' },
       { id: 'settings' as const, label: '桌宠设置', separatedBefore: true },
+      ...(packs.length > 0 ? [{ id: 'pack' as const, label: '切换皮肤' }] : []),
       { id: 'skin' as const, label: isOrb ? '切换为鲸鱼娘' : '切换为精灵球' },
       { id: 'hide' as const, label: '隐藏桌宠' },
       { id: 'quit' as const, label: '退出桌宠' },
     ],
-    [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb, settings],
+    [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb, settings, packs.length],
   );
 
   /** 🎤 麦克风角标插槽内容（挂主实例本体盒内左上角随实例移动；贴边/STT 不可用/空闲隐藏时不挂载） */
@@ -1545,9 +1652,7 @@ export const WhalePet: React.FC = () => {
         petId={chatPetId}
         open={chatOpen}
         onClose={handleChatClose}
-        position={chatLayout}
-        memoryRounds={settings?.ai?.chatMemoryRounds ?? 10}
-        alivePetIds={petAliveIds}
+        pet={chatPetAnchor}
       />
       {/* ✅ 待办面板弹层（新增 + 两行滚动列表 + 勾选 + 两次确认删除） */}
       {todosOpen && panelLayout && (

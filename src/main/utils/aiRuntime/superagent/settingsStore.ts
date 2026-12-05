@@ -24,6 +24,17 @@ export const POLICY_VERSION_KEY = 'policy.version';
 export const DEFAULT_POLICY_VERSION = 'mandate-v1';
 
 /**
+ * 读取执行组默认模型（未设置或非法时返回空串）。
+ * @param domain 领域存储
+ * @returns 默认模型 id
+ */
+export function readExecutionDefaultModelOf(domain: SuperAgentDomainStore): string {
+  const block = readSettingsBlockOf(domain, 'execution');
+  const value = block.defaultModel;
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
  * 读取单个设置块（未保存或损坏时回落空对象）。
  * @param domain 领域存储
  * @param group 分组名

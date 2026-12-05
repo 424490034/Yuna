@@ -185,6 +185,8 @@ export type AppShellSettingsValue = Pick<
 	| 'setCapabilitySettings'
 	| 'startupWindowPreference'
 	| 'onChangeStartupWindowPreference'
+	| 'chatAutoScrollEnabled'
+	| 'onChangeChatAutoScrollEnabled'
 > & { openSettingsPageBase: SettingsHook['openSettingsPage'] };
 
 export type AppShellFoundationMerged = AppShellChromeValue &
@@ -245,6 +247,16 @@ export function useAppShellWorkspace(): AppShellWorkspaceValue {
 		throw new Error('useAppShellWorkspace: missing provider');
 	}
 	return v;
+}
+
+/** 嵌入宿主可选读取设置上下文（无 Provider 时返回 null 不抛错；IDE 内仍用 useAppShellSettings） */
+export function useAppShellSettingsOptional(): AppShellSettingsValue | null {
+	return useContext(AppShellSettingsContext);
+}
+
+/** 嵌入宿主可选读取 Chrome 核心上下文（无 Provider 时返回 null 不抛错） */
+export function useAppShellChromeCoreOptional(): AppShellChromeCoreValue | null {
+	return useContext(AppShellChromeCoreContext);
 }
 
 export function useAppShellGitActions(): AppShellGitActionsValue {
@@ -401,6 +413,42 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 				</AppShellGitFilesContext.Provider>
 			</AppShellGitMetaContext.Provider>
 		</AppShellGitActionsContext.Provider>
+	);
+}
+
+/** 嵌入宿主（harness 等）独立提供 Chrome 核心上下文：仅包装内部 Context，AppShellProviders 之外使用 */
+export function AppShellChromeCoreProvider(props: {
+	value: AppShellChromeCoreValue;
+	children: ReactNode;
+}) {
+	return (
+		<AppShellChromeCoreContext.Provider value={props.value}>
+			{props.children}
+		</AppShellChromeCoreContext.Provider>
+	);
+}
+
+/** 嵌入宿主（harness 等）独立提供工作区上下文：仅包装内部 Context，AppShellProviders 之外使用 */
+export function AppShellWorkspaceProvider(props: {
+	value: AppShellWorkspaceValue;
+	children: ReactNode;
+}) {
+	return (
+		<AppShellWorkspaceContext.Provider value={props.value}>
+			{props.children}
+		</AppShellWorkspaceContext.Provider>
+	);
+}
+
+/** 嵌入宿主（harness 等）独立提供设置上下文：仅包装内部 Context，AppShellProviders 之外使用 */
+export function AppShellSettingsProvider(props: {
+	value: AppShellSettingsValue;
+	children: ReactNode;
+}) {
+	return (
+		<AppShellSettingsContext.Provider value={props.value}>
+			{props.children}
+		</AppShellSettingsContext.Provider>
 	);
 }
 

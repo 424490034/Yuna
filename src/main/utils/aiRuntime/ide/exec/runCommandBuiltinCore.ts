@@ -5,7 +5,9 @@
  * 由调用方回退真实系统 shell。取消信号与可选截止时间在此统一映射为结果标记。
  */
 import type { ShellBuiltinCommandRegistry } from './builtin/builtinCommandTypes';
+import { buildShellRunTrace } from './shellRunTraceCore';
 import { dispatchBuiltinCommand } from './shellBuiltinCore';
+import type { ShellRunTrace } from './shellProcessTypes';
 
 /** 内建命令运行时选项 */
 export interface RunCommandBuiltinOptions {
@@ -41,23 +43,45 @@ export interface RunCommandBuiltinResult {
 	failed: boolean;
 	/** 运行时长毫秒 */
 	durationMs: number;
+	/** 结构化运行轨迹 */
+	trace?: ShellRunTrace;
+}
+
+/** 截止时间结果构造参数 */
+interface TimedOutResultInput {
+	/** 命令文本 */
+	command: string;
+	/** 工作目录 */
+	cwd: string;
+	/** 截止时间毫秒 */
+	timeoutMs: number;
+	/** 开始时间 */
+	startedAt: number;
 }
 
 /**
  * 构造截止时间结果。
- * @param timeoutMs 截止时间毫秒
- * @param startedAt 开始时间
+ * @param input 构造参数
  * @returns 内建运行时结果
  */
-function timedOutResult(timeoutMs: number, startedAt: number): RunCommandBuiltinResult {
+function timedOutResult(input: TimedOutResultInput): RunCommandBuiltinResult {
+	const trace = buildShellRunTrace({
+		command: input.command,
+		cwd: input.cwd,
+		exitCode: -1,
+		signal: null,
+		timedOut: true,
+		canceled: false,
+	});
 	return {
 		stdout: '',
-		stderr: `命令执行超时（${timeoutMs}ms）`,
+		stderr: `命令执行超时（${input.timeoutMs}ms）`,
 		exitCode: -1,
 		canceled: false,
 		timedOut: true,
 		failed: true,
-		durationMs: Date.now() - startedAt,
+		durationMs: Date.now() - input.startedAt,
+		trace,
 	};
 }
 
@@ -125,11 +149,27 @@ export async function runCommandBuiltin(
 		if (timer) clearTimeout(timer);
 		options.signal?.removeEventListener('abort', onAbort);
 	}
-	if (timedOut) return timedOutResult(timeoutMs ?? 0, startedAt);
+	if (timedOut) {
+		return timedOutResult({
+			command: options.command,
+			cwd: options.cwd,
+			timeoutMs: timeoutMs ?? 0,
+			startedAt,
+		});
+	}
 	if (!outcome) return null;
 	const wasCanceled = canceled || outcome.canceled === true;
 	// info 内建结果统一给出数字退出码（启动失败等空值按失败处理）
 	const exitCode = outcome.exitCode ?? -1;
+	// info 按最终退出码与取消状态统一重建 trace，避免派发阶段与运行时状态不一致
+	const trace = buildShellRunTrace({
+		command: options.command,
+		cwd: options.cwd,
+		exitCode,
+		signal: null,
+		timedOut: false,
+		canceled: wasCanceled,
+	});
 	return {
 		stdout: outcome.stdout,
 		stderr: outcome.stderr,
@@ -138,5 +178,6 @@ export async function runCommandBuiltin(
 		timedOut: false,
 		failed: wasCanceled || exitCode !== 0,
 		durationMs: Date.now() - startedAt,
+		trace,
 	};
 }

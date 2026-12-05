@@ -1,5 +1,6 @@
 /**
- * workspaceAncestorContextCore 单测：祖先 walk-up 顺序、additive 不遮蔽、禁用来源、空文件不占位。
+ * workspaceAncestorContextCore 单测：祖先 walk-up 顺序、additive 不遮蔽、额外文件来源门禁、
+ * 禁用来源、空文件不占位。
  */
 
 import * as path from 'node:path';
@@ -11,6 +12,7 @@ import {
   type AncestorPathOps,
 } from '../workspaceAncestorContextCore';
 import type { ContextFile } from '../../../prompt/contextFiles';
+import { resolveSettingProvenance } from '../../settings/settingsProvenanceCore';
 import { prepareAgentUserTurn } from '../agentMessagePrepCore';
 
 /** POSIX 语义路径运算（跨平台单测确定性） */
@@ -126,6 +128,140 @@ describe('collectAncestorContext additive（contextFiles.extra）', () => {
   });
 });
 
+describe('collectAncestorContext extra 来源门禁', () => {
+  it('项目级 extra 不读用户目录，仅从项目祖先读取', () => {
+    const files = {
+      '/home/u/.yuna/config.yml': '用户目录同名配置',
+      '/home/u/code/mono/config.yml': '项目配置',
+    };
+    const result = collectAncestorContext({
+      cwd: '/home/u/code/mono',
+      repoRoot: '/home/u/code/mono',
+      home: '/home/u',
+      userDirs: ['/home/u/.yuna'],
+      extraNames: ['config.yml'],
+      extraProvenance: { 'config.yml': 'project' },
+      readFile: memoryReader(files),
+      pathOps: posixOps,
+    });
+    expect(result.files.map((file) => file.path)).toEqual(['/home/u/code/mono/config.yml']);
+  });
+
+  it('用户级 extra 仍读用户目录，并与项目同名文件并存', () => {
+    const files = {
+      '/home/u/.yuna/config.yml': '用户配置',
+      '/home/u/code/mono/config.yml': '项目配置',
+    };
+    const result = collectAncestorContext({
+      cwd: '/home/u/code/mono',
+      repoRoot: '/home/u/code/mono',
+      home: '/home/u',
+      userDirs: ['/home/u/.yuna'],
+      extraNames: ['config.yml'],
+      extraProvenance: { 'config.yml': 'user' },
+      readFile: memoryReader(files),
+      pathOps: posixOps,
+    });
+    const paths = result.files.map((file) => file.path);
+    expect(paths).toContain('/home/u/.yuna/config.yml');
+    expect(paths).toContain('/home/u/code/mono/config.yml');
+  });
+
+  it('缺 provenance 保持旧行为：用户目录同名 extra 仍被读取', () => {
+    const files = {
+      '/home/u/.yuna/config.yml': '用户目录同名配置',
+      '/home/u/code/mono/config.yml': '项目配置',
+    };
+    const result = collectAncestorContext({
+      cwd: '/home/u/code/mono',
+      repoRoot: '/home/u/code/mono',
+      home: '/home/u',
+      userDirs: ['/home/u/.yuna'],
+      extraNames: ['config.yml'],
+      readFile: memoryReader(files),
+      pathOps: posixOps,
+    });
+    const paths = result.files.map((file) => file.path);
+    expect(paths).toContain('/home/u/.yuna/config.yml');
+    expect(paths).toContain('/home/u/code/mono/config.yml');
+  });
+
+  it('混合来源按名称分别门禁：用户级读用户目录，项目级不读', () => {
+    const files = {
+      '/home/u/.yuna/config.yml': '用户配置',
+      '/home/u/.yuna/AGENTS.local.md': '用户本地规范',
+      '/home/u/code/mono/config.yml': '项目配置',
+      '/home/u/code/mono/AGENTS.local.md': '项目本地规范',
+    };
+    const result = collectAncestorContext({
+      cwd: '/home/u/code/mono',
+      repoRoot: '/home/u/code/mono',
+      home: '/home/u',
+      userDirs: ['/home/u/.yuna'],
+      extraNames: ['config.yml', 'AGENTS.local.md'],
+      extraProvenance: { 'config.yml': 'user', 'AGENTS.local.md': 'project' },
+      readFile: memoryReader(files),
+      pathOps: posixOps,
+    });
+    const paths = result.files.map((file) => file.path);
+    expect(paths).toContain('/home/u/.yuna/config.yml');
+    expect(paths).toContain('/home/u/code/mono/config.yml');
+    expect(paths).toContain('/home/u/code/mono/AGENTS.local.md');
+    expect(paths).not.toContain('/home/u/.yuna/AGENTS.local.md');
+  });
+
+  it('来源层取自真实设置 provenance：project 命中即启用门禁', () => {
+    const resolved = resolveSettingProvenance({
+      key: 'contextFiles.extra.config.yml',
+      layers: {
+        user: {},
+        project: { 'contextFiles.extra.config.yml': ['config.yml'] },
+        scopes: [],
+      },
+      cwd: '/home/u/code/mono',
+      platform: 'linux',
+    });
+    expect(resolved.provenance).toBe('project');
+    const files = {
+      '/home/u/.yuna/config.yml': '用户目录同名配置',
+      '/home/u/code/mono/config.yml': '项目配置',
+    };
+    const result = collectAncestorContext({
+      cwd: '/home/u/code/mono',
+      repoRoot: '/home/u/code/mono',
+      home: '/home/u',
+      userDirs: ['/home/u/.yuna'],
+      extraNames: ['config.yml'],
+      extraProvenance: { 'config.yml': resolved.provenance },
+      readFile: memoryReader(files),
+      pathOps: posixOps,
+    });
+    expect(result.files.map((file) => file.path)).toEqual(['/home/u/code/mono/config.yml']);
+  });
+
+  it('门禁不改变项目级 extra 的 depth 与远→近排序', () => {
+    const files = {
+      '/home/u/code/mono/CONTEXT.md': '仓库根补充',
+      '/home/u/code/mono/packages/CONTEXT.md': '包级补充',
+    };
+    const result = collectAncestorContext({
+      cwd: '/home/u/code/mono/packages/api',
+      repoRoot: '/home/u/code/mono',
+      home: '/home/u',
+      userDirs: ['/home/u/.yuna'],
+      extraNames: ['CONTEXT.md'],
+      extraProvenance: { 'CONTEXT.md': 'project' },
+      readFile: memoryReader(files),
+      pathOps: posixOps,
+    });
+    expect(result.files.map((file) => file.path)).toEqual([
+      '/home/u/code/mono/CONTEXT.md',
+      '/home/u/code/mono/packages/CONTEXT.md',
+    ]);
+    expect(result.files.map((file) => file.depth)).toEqual([2, 1]);
+  });
+});
+
 describe('collectAncestorContext 禁用来源', () => {
   it('禁用 custom-context provider 后 extra 文件剔除，主文件保留', () => {
     const files = {
@@ -198,6 +334,31 @@ describe('prepareAgentUserTurn 祖先上下文接线', () => {
     expect(prep.rulesSystemBlock).toContain('仓库根规范内容');
     expect(prep.rulesSystemBlock).toContain('包级规范内容');
     expect(prep.rulesSystemBlock).not.toContain('根级规范内容（既有加载器负责）');
+  });
+
+  it('extraProvenance 透传：项目级 extra 不注入用户目录同名内容', () => {
+    const files = {
+      '/home/u/.yuna/config.yml': '用户目录配置内容',
+      '/home/u/code/mono/config.yml': '项目配置内容',
+    };
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [],
+      rules: [],
+      workspaceRoot: '/home/u/code/mono',
+      ancestorContext: {
+        home: '/home/u',
+        repoRoot: '/home/u/code/mono',
+        userDirs: ['/home/u/.yuna'],
+        extraNames: ['config.yml'],
+        extraProvenance: { 'config.yml': 'project' },
+        readFile: memoryReader(files),
+        pathOps: posixOps,
+      },
+    });
+    expect(prep.rulesSystemBlock).toContain('项目配置内容');
+    expect(prep.rulesSystemBlock).not.toContain('用户目录配置内容');
   });
 
   it('enabled:false 回退旧路径（不注入祖先上下文）', () => {

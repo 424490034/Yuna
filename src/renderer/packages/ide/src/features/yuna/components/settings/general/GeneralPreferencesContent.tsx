@@ -32,6 +32,10 @@ export interface GeneralPreferencesContentProps {
 	startupWindowPreference: StartupWindowPreference;
 	/** 默认启动窗口偏好变更 */
 	onChangeStartupWindowPreference: (next: StartupWindowPreference) => void;
+	/** 会话自动滚动开关 */
+	chatAutoScrollEnabled: boolean;
+	/** 会话自动滚动开关变更 */
+	onChangeChatAutoScrollEnabled: (next: boolean) => void;
 	/** 全局身份设置 */
 	providerIdentity: ProviderIdentitySettings;
 	/** 身份设置变更 */
@@ -93,7 +97,12 @@ export function GeneralPreferencesContent(props: GeneralPreferencesContentProps)
 				/>
 			</div>
 
-			<SettingsPreferencesSection value={props.startupWindowPreference} onChange={props.onChangeStartupWindowPreference} />
+			<SettingsPreferencesSection
+				value={props.startupWindowPreference}
+				onChange={props.onChangeStartupWindowPreference}
+				chatAutoScrollEnabled={props.chatAutoScrollEnabled}
+				onChangeChatAutoScrollEnabled={props.onChangeChatAutoScrollEnabled}
+			/>
 
 			<GeneralIdentitySection providerIdentity={props.providerIdentity} onChange={props.onChangeProviderIdentity} />
 

@@ -5,10 +5,10 @@ import type {
   ISseFormatter,
   GatewayRequest,
   GatewayError,
+  GatewayToolDefinition,
   StreamChunk,
   AiRuntimeStreamParams,
   AiRuntimeStreamResult,
-  OpenAITool,
 } from '../types';
 
 // info OpenAI Responses 请求体类型
@@ -16,7 +16,7 @@ interface OpenAIResponsesBody {
   model: string;
   input: string | Array<{ role: string; content: string | Array<{ type: string; text?: string }> }>;
   instructions?: string;
-  tools?: OpenAITool[];
+  tools?: unknown[];
   stream?: boolean;
   temperature?: number;
   max_output_tokens?: number;
@@ -79,6 +79,10 @@ export class OpenAIResponsesAdapter implements IMessageConverter, IStreamAdapter
       messages.push({ role: 'user', content: body.input });
     } else if (Array.isArray(body.input)) {
       for (const item of body.input) {
+        // info Responses 数组可混入 function_call/function_call_output 等非消息项，仅保留带 role 的消息
+        if (!item || typeof item !== 'object' || typeof item.role !== 'string') {
+          continue;
+        }
         messages.push({
           role: item.role,
           content: item.content,
@@ -89,12 +93,32 @@ export class OpenAIResponsesAdapter implements IMessageConverter, IStreamAdapter
     // info 提取 instructions 作为 system
     const system = body.instructions;
 
-    // info 转换工具
-    const tools = body.tools?.map((t) => ({
-      name: t.function.name,
-      description: t.function.description,
-      inputSchema: t.function.parameters,
-    }));
+    // info 转换工具：Responses 工具为扁平结构（name/parameters 在顶层），
+    // info 兼容 Chat Completions 的嵌套 function 结构，非法项跳过
+    const tools: GatewayToolDefinition[] = [];
+    for (const rawTool of body.tools ?? []) {
+      if (!rawTool || typeof rawTool !== 'object') continue;
+      const tool = rawTool as {
+        type?: string;
+        name?: string;
+        description?: string;
+        parameters?: Record<string, unknown>;
+        function?: {
+          name?: string;
+          description?: string;
+          parameters?: Record<string, unknown>;
+        };
+      };
+      if (tool.type !== undefined && tool.type !== 'function') continue;
+      const source = tool.function ?? tool;
+      const name = typeof source.name === 'string' ? source.name : '';
+      if (!name) continue;
+      tools.push({
+        name,
+        description: source.description,
+        inputSchema: source.parameters ?? { type: 'object' },
+      });
+    }
 
     return {
       protocol: 'openai',

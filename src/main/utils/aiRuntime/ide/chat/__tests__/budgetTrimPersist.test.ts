@@ -503,7 +503,7 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     expect(compacted.skipReason).toBe('no-messages');
   });
 
-  it('显式 snapcompact 且模型无视觉能力时改走文本视图（渲染失败回传 method-failed）', async () => {
+  it('显式 snapcompact 渲染失败时隐式补 soft 本地摘要', async () => {
     const compacted = await compactHistoryForModelSend(
       manualHistory(),
       summaryConfig,
@@ -519,10 +519,9 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
       undefined,
       ['snapcompact'],
     );
-    expect(compacted.level).toBe('none');
-    // info 非视觉模型改走 snapcompact 文本视图，渲染失败时回传 method-failed
-    expect(compacted.skipReason).toBe('method-failed');
-
+    // info 手动链末尾隐式补 soft 兜底：snapcompact 失败仍产出本地摘要
+    expect(compacted.level).toBe('summary');
+    expect(compacted.skipReason).not.toBe('method-failed');
   });
   it('focus 指令注入摘要指令并跳过旧摘要复用', async () => {
     const compacted = await compactHistoryForModelSend(
@@ -579,7 +578,7 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     ).toBeUndefined();
   });
 
-  it('普通 /compact 配置只有 handoff 时回传 no-manual-method', async () => {
+  it('普通 /compact 配置只有 handoff 时隐式补 soft 本地摘要', async () => {
     const compacted = await compactHistoryForModelSend(
       manualHistory(),
       summaryConfig,
@@ -595,11 +594,11 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
       undefined,
       ['handoff'],
     );
-    expect(compacted.level).toBe('none');
-    expect(compacted.skipReason).toBe('no-manual-method');
+    expect(compacted.level).toBe('summary');
+    expect(compacted.skipReason).toBeUndefined();
   });
 
-  it('remote-only 方法失败时回传 method-failed，不退化为丢条 fallback', async () => {
+  it('remote-only 方法失败时仍以 soft 兜底，不退化为丢条 fallback', async () => {
     delete process.env.YUAN_NATIVE_COMPACTION;
     const compacted = await compactHistoryForModelSend(
       manualHistory(),
@@ -616,9 +615,8 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
       undefined,
       ['remote'],
     );
-    expect(compacted.level).toBe('none');
-    expect(compacted.skipReason).toBe('method-failed');
-    expect(compacted.retainedFrom).toBeUndefined();
+    expect(compacted.level).toBe('summary');
+    expect(compacted.skipReason).not.toBe('method-failed');
   });
 });
 

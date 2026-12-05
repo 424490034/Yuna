@@ -8,8 +8,8 @@ import {
   LOCAL_STT_MODELS,
   LOCAL_TTS_MODELS,
   type LocalSttTier,
+  type LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
-import type { TtsModelChoice } from '../../../utils/ttsEngineSettings';
 
 /** STT 档位选择属性 */
 interface SttSelectorProps {
@@ -68,8 +68,8 @@ export function LocalModelSttSelector(props: SttSelectorProps) {
 
 /** TTS 模型选择属性 */
 interface TtsSelectorProps {
-  /** 当前模型（本地模型或 Edge 在线） */
-  value: TtsModelChoice;
+  /** 当前本地模型 */
+  value: LocalTtsModelId;
   /** GPT-SoVITS 引擎是否已安装 */
   gptSovitsInstalled: boolean;
   /** 是否禁用 */
@@ -77,15 +77,15 @@ interface TtsSelectorProps {
   /** 翻译函数 */
   t: TFunction;
   /** 模型变更 */
-  onChange: (value: TtsModelChoice) => void;
+  onChange: (value: LocalTtsModelId) => void;
 }
 
 /** TTS 模型选择 */
 export function LocalModelTtsSelector(props: TtsSelectorProps) {
   const { value, gptSovitsInstalled, disabled, t, onChange } = props;
   const options = useMemo(
-    () => [
-      ...Object.values(LOCAL_TTS_MODELS).map((spec) => ({
+    () =>
+      Object.values(LOCAL_TTS_MODELS).map((spec) => ({
         value: spec.id,
         label: `${spec.label} · ~${spec.approxSizeMb} MB${
           spec.id === 'gptsovits' && !gptSovitsInstalled
@@ -94,16 +94,12 @@ export function LocalModelTtsSelector(props: TtsSelectorProps) {
         }`,
         disabled: spec.id === 'gptsovits' && !gptSovitsInstalled,
       })),
-      { value: 'edge', label: t('settings.localModels.tts.edgeModel') },
-    ],
     [gptSovitsInstalled, t],
   );
-  /** Edge 在线模型无本地规格 */
-  const spec = value === 'edge' ? null : LOCAL_TTS_MODELS[value];
-  const description =
-    value === 'edge'
-      ? t('settings.localModels.tts.spec.edge.desc')
-      : t(`settings.localModels.tts.spec.${value}.desc`);
+  /** 当前本地模型规格 */
+  const spec = LOCAL_TTS_MODELS[value];
+  /** 当前模型说明 */
+  const description = t(`settings.localModels.tts.spec.${value}.desc`);
 
   return (
     <>
@@ -116,15 +112,11 @@ export function LocalModelTtsSelector(props: TtsSelectorProps) {
           options={options}
           disabled={disabled}
           aria-label={t('settings.localModels.tts.modelLabel')}
-          onChange={(next) => onChange(next as TtsModelChoice)}
+          onChange={(next) => onChange(next as LocalTtsModelId)}
         />
       </div>
       <div className="ref-local-model-selector-meta">
-        <span>
-          {spec
-            ? t('settings.localModels.sizeMb', { size: spec.approxSizeMb })
-            : t('settings.localModels.tts.edgeSize')}
-        </span>
+        <span>{t('settings.localModels.sizeMb', { size: spec.approxSizeMb })}</span>
         <span>{description}</span>
       </div>
     </>

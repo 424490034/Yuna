@@ -15,6 +15,7 @@ import type {
 export { PERSONA_LIBRARIES } from '../../../../../shared/ide/personaSettings';
 
 export type {
+  PersonaApplyScopes,
   PersonaCardContainer,
   PersonaCardMode,
   PersonaCardSummary,
@@ -30,6 +31,8 @@ export type {
   WorkspaceMatch,
   WorkspaceTarget,
 } from '../../../../../shared/ide/personaSettings';
+
+export { DEFAULT_PERSONA_APPLY_SCOPES } from '../../../../../shared/ide/personaSettings';
 
 /** 人设配置 */
 export interface PersonaConfig extends AgentBehavior {

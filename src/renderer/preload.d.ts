@@ -232,10 +232,14 @@ export type PetSafeEventApi = {
   onEvent: (func: (payload: unknown) => void) => () => void;
   /** 工作事件订阅就绪后请求主进程补推当前工作态（消除启动竞态） */
   syncWorkState: () => void;
-  /** 拖动位移：按拖动会话累计位移移动窗口 */
-  moveWindow: (delta: { dx: number; dy: number }) => void;
-  /** 拖动落定：贴边判定并返回宠物屏幕坐标（null=贴边态） */
-  finishDrag: () => Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }>;
+  /** 拖动开始：记录光标与窗口起点并锁定穿透守卫 */
+  beginDrag: (point: { x: number; y: number }) => void;
+  /** 拖动位移：按光标累计位移移动实体小窗 */
+  moveWindow: (point: { x: number; y: number }) => void;
+  /** 拖动落定：返回宠物屏幕坐标（可回传物理甩抛后的最终位置） */
+  finishDrag: (
+    finalPoint?: { x: number; y: number },
+  ) => Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }>;
   /** 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标 */
   wakeWindow: () => Promise<{ petX: number | null; petY: number | null }>;
   /** 窗口尺寸同步：宠物尺寸变化或看板/任务面板切换 */

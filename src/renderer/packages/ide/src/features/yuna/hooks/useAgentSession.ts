@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { startTransition, useCallback, useMemo, useState } from 'react';
 import type {
 	AgentSessionSnapshot,
 	AgentSessionSnapshotAgent,
@@ -43,37 +43,40 @@ export function useAgentSession() {
 
 	const restoreAgentSession = useCallback((threadId: string, snapshot: AgentSessionSnapshot | null | undefined) => {
 		const nextAgentsById = snapshot?.agents ?? {};
-		setSessionsByThread((prev) => {
-			const current = prev[threadId] ?? emptyAgentSession();
-			const pendingAgentId =
-				snapshot?.pendingUserInput?.agentId && nextAgentsById[snapshot.pendingUserInput.agentId]
-					? snapshot.pendingUserInput.agentId
-					: null;
-			// info 用户显式选中的子任务在快照刷新时保持不动；仅当选中失效或未固定时才自动跟随活跃项
-			const keepPinnedSelection =
-				!pendingAgentId &&
-				current.selectionPinned &&
-				Boolean(current.selectedAgentId && nextAgentsById[current.selectedAgentId]);
-			const selectedAgentId =
-				pendingAgentId ??
-				(keepPinnedSelection
-					? current.selectedAgentId
-					: pickSelectedAgentId(current.selectedAgentId, nextAgentsById));
-			// info 刷新快照保留当前详情导航作用域，避免同步后列表回弹到整会话
-			const navScopeAgentIds = normalizeNavScope(
-				current.navScopeAgentIds ?? undefined,
-				nextAgentsById
-			);
-			return {
-				...prev,
-				[threadId]: {
-					agentsById: nextAgentsById,
-					selectedAgentId,
-					selectionPinned: keepPinnedSelection,
-					pendingUserInput: snapshot?.pendingUserInput ?? null,
-					navScopeAgentIds,
-				},
-			};
+		// info 会话快照是后台同步数据，降为可中断更新，避免整页重渲染抢占输入与滚动
+		startTransition(() => {
+			setSessionsByThread((prev) => {
+				const current = prev[threadId] ?? emptyAgentSession();
+				const pendingAgentId =
+					snapshot?.pendingUserInput?.agentId && nextAgentsById[snapshot.pendingUserInput.agentId]
+						? snapshot.pendingUserInput.agentId
+						: null;
+				// info 用户显式选中的子任务在快照刷新时保持不动；仅当选中失效或未固定时才自动跟随活跃项
+				const keepPinnedSelection =
+					!pendingAgentId &&
+					current.selectionPinned &&
+					Boolean(current.selectedAgentId && nextAgentsById[current.selectedAgentId]);
+				const selectedAgentId =
+					pendingAgentId ??
+					(keepPinnedSelection
+						? current.selectedAgentId
+						: pickSelectedAgentId(current.selectedAgentId, nextAgentsById));
+				// info 刷新快照保留当前详情导航作用域，避免同步后列表回弹到整会话
+				const navScopeAgentIds = normalizeNavScope(
+					current.navScopeAgentIds ?? undefined,
+					nextAgentsById
+				);
+				return {
+					...prev,
+					[threadId]: {
+						agentsById: nextAgentsById,
+						selectedAgentId,
+						selectionPinned: keepPinnedSelection,
+						pendingUserInput: snapshot?.pendingUserInput ?? null,
+						navScopeAgentIds,
+					},
+				};
+			});
 		});
 	}, []);
 

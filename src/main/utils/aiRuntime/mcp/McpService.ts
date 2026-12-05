@@ -17,7 +17,12 @@ import type {
   UpdateMcpServerParams,
   McpListResponse,
   McpServerRuntimeInfo,
+  McpServerSummary,
 } from './types';
+import {
+  resolveInitialOAuthScope,
+  shouldPersistOAuthToConfig,
+} from './mcpOAuthScopeCore';
 import {
   runMcpReauthorize,
   runMcpUnauthorize,
@@ -113,6 +118,123 @@ export async function removeMcpServer(serverId: string): Promise<void> {
   // info 幽灵 runtime 清理（修复 getMcpList 继续返回已删除 server）：
   // disconnect 只断连接不清 servers Map 条目，已删除配置的 runtime 会永久残留
   McpClientRuntime.removeRuntimeEntry(serverId);
+}
+
+// info 运行时挂载选项
+export interface MountMcpServerOptions {
+  // info 覆盖同名挂载
+  replace?: boolean;
+  // info 显式 OAuth scope（优先于服务端广播）
+  oauthScope?: string;
+  // info 覆盖请求头
+  headers?: Record<string, string>;
+}
+
+// info 运行时挂载入参
+export interface MountMcpServerInput {
+  // info server ID（挂载以该 id 为键）
+  serverId: string;
+  // info 显示名（缺省沿用配置名）
+  name?: string;
+  // info 完整配置（省略时读取现有配置）
+  config?: CreateMcpServerParams;
+  // info 挂载选项
+  options?: MountMcpServerOptions;
+}
+
+// info 由配置与运行时状态组装摘要
+function toServerSummary(
+  serverId: string,
+  name: string,
+  origin: McpServerSummary['origin'],
+): McpServerSummary {
+  const info = McpClientRuntime.getRuntimeInfo(serverId);
+  return {
+    serverId,
+    name,
+    origin,
+    status: info.status,
+    ...(typeof info.toolCount === 'number' ? { toolCount: info.toolCount } : {}),
+    ...(info.error ? { error: info.error } : {}),
+  };
+}
+
+// info 运行时挂载 server：登记 → 连接 → 注册工具，失败完整回滚
+export async function mountMcpServer(input: MountMcpServerInput): Promise<McpServerSummary> {
+  const existing = await McpServerStore.getById(input.serverId);
+  const base = input.config ?? existing;
+  if (!base) {
+    throw new Error('挂载失败：配置不存在');
+  }
+  const existingConfigIds = new Set((await McpServerStore.getAll()).map((item) => item.id));
+  const now = Date.now();
+  const createdAt = 'createdAt' in base && typeof base.createdAt === 'number' ? base.createdAt : now;
+  const config: McpServerConfig = {
+    ...base,
+    id: input.serverId,
+    name: input.name?.trim() || base.name,
+    // info 挂载按显式指令激活，且视为已信任（会话拥有来源由调用方授权）
+    isActive: true,
+    isTrusted: true,
+    isBuiltin: false,
+    ...(input.options?.headers ? { headers: input.options.headers } : {}),
+    createdAt,
+    updatedAt: now,
+  };
+  const mounted = McpClientRuntime.mountServer(config, {
+    existingConfigIds,
+    ...(input.options?.replace ? { replace: true } : {}),
+    ...(input.options?.oauthScope ? { oauthScope: input.options.oauthScope } : {}),
+  });
+  if (!mounted.ok) {
+    throw new Error(`挂载失败：${mounted.error}`);
+  }
+  try {
+    const info = await connectMcpServer(input.serverId);
+    if (info.status !== 'connected') {
+      throw new Error(info.error || '挂载连接失败');
+    }
+    await registerMcpTools(input.serverId);
+    return toServerSummary(input.serverId, config.name, 'mounted');
+  } catch (error) {
+    // info 回滚：注销工具、断开连接、移出挂载登记表
+    await unregisterMcpTools(input.serverId).catch(() => undefined);
+    await McpClientRuntime.disconnect(input.serverId).catch(() => undefined);
+    McpClientRuntime.unmountServer(input.serverId);
+    McpClientRuntime.removeRuntimeEntry(input.serverId);
+    throw error;
+  }
+}
+
+// info 卸载挂载 server（配置/临时来源不可走此入口）
+export async function unmountMcpServer(serverId: string): Promise<void> {
+  if (!McpClientRuntime.hasMountedServer(serverId)) {
+    throw new Error('仅挂载来源的 server 可卸载');
+  }
+  await unregisterMcpTools(serverId);
+  await McpClientRuntime.disconnect(serverId);
+  McpClientRuntime.unmountServer(serverId);
+  McpClientRuntime.removeRuntimeEntry(serverId);
+}
+
+// info 列出运行时挂载 server
+export function listMountedMcpServers(): McpServerSummary[] {
+  return McpClientRuntime.listMountedServers().map((record) =>
+    toServerSummary(record.serverId, record.name, 'mounted'),
+  );
+}
+
+// info 描述单个 server（挂载/临时/配置任意来源）
+export async function describeMcpServer(
+  serverId: string,
+): Promise<McpServerSummary | undefined> {
+  const mounted = McpClientRuntime.getMountedConfig(serverId);
+  if (mounted) return toServerSummary(serverId, mounted.name, 'mounted');
+  const ephemeral = McpClientRuntime.getEphemeralConfig(serverId);
+  if (ephemeral) return toServerSummary(serverId, ephemeral.name, 'ephemeral');
+  const config = await McpServerStore.getById(serverId);
+  if (!config) return undefined;
+  return toServerSummary(serverId, config.name, 'config');
 }
 
 // info 连接 server
@@ -286,12 +408,9 @@ export function getMcpRuntimeInfo(
   return McpClientRuntime.getRuntimeInfo(serverId);
 }
 
-// info 解析 server 配置（IDE 临时注册优先，其次持久化配置）
+// info 解析 server 配置（挂载/IDE 临时注册优先，其次持久化配置）
 async function resolveServerConfig(serverId: string): Promise<McpServerConfig | null> {
-  return (
-    McpClientRuntime.getEphemeralConfig(serverId) ??
-    (await McpServerStore.getById(serverId))
-  );
+  return McpClientRuntime.resolveServerConfig(serverId);
 }
 
 // info 清空 server 已存储的 OAuth 凭据（按 baseUrl 哈希定位存储键）
@@ -304,9 +423,16 @@ async function clearMcpOAuthCredentials(config: McpServerConfig): Promise<void> 
   await new ElectronOAuthStorage(serverUrlHash).clear();
 }
 
+// info 重新授权入参
+export interface ReauthorizeMcpServerOptions {
+  // info 显式 OAuth scope（优先于服务端广播）
+  scope?: string;
+}
+
 // info 重新授权：清空旧凭据 → 断开 → 重连（401 时由授权流程拉起浏览器）
 export async function reauthorizeMcpServer(
   serverId: string,
+  options: ReauthorizeMcpServerOptions = {},
 ): Promise<McpAuthOperationResult> {
   const config = await resolveServerConfig(serverId);
   if (!config) {
@@ -315,17 +441,49 @@ export async function reauthorizeMcpServer(
   if (config.transport !== 'sse' && config.transport !== 'streamableHttp') {
     return { ok: false, status: 'error', error: '仅远程 server 支持 OAuth 授权' };
   }
-  return runMcpReauthorize({
-    clearCredentials: () => clearMcpOAuthCredentials(config),
-    disconnect: async () => {
-      await unregisterMcpTools(serverId);
-      await McpClientRuntime.disconnect(serverId);
-    },
-    connect: async () => {
-      const info = await connectMcpServer(serverId);
-      return { status: info.status, error: info.error };
-    },
+  // info 显式 scope 优先；会话拥有来源只保留在内存，不回写用户配置
+  const scopeDecision = resolveInitialOAuthScope({ explicitScope: options.scope });
+  if (scopeDecision.scope) {
+    McpClientRuntime.setExplicitOAuthScope(serverId, scopeDecision.scope);
+    const persist = shouldPersistOAuthToConfig(McpClientRuntime.getServerOrigin(serverId));
+    aiLogger.info(
+      `[McpService] ${config.name} OAuth scope 来源=${scopeDecision.source} 写回配置=${persist}`,
+    );
+  }
+  // info 先订阅真实授权地址：地址就绪即回传界面（浏览器未自动打开时仍可复制/本地打开）
+  let resolveAuthorizationUrl: ((url: string) => void) | undefined;
+  const authorizationUrlReady = new Promise<string>((resolve) => {
+    resolveAuthorizationUrl = resolve;
   });
+  const unsubscribeAuthUrl = McpClientRuntime.onAuthorizationUrl(serverId, (url) => {
+    resolveAuthorizationUrl?.(url);
+  });
+  try {
+    // info 授权流程后台继续等待回调，地址先到则提前返回 pending-auth，避免界面空等 5 分钟
+    const flowPromise = runMcpReauthorize({
+      clearCredentials: () => clearMcpOAuthCredentials(config),
+      disconnect: async () => {
+        await unregisterMcpTools(serverId);
+        await McpClientRuntime.disconnect(serverId);
+      },
+      connect: async () => {
+        const info = await connectMcpServer(serverId);
+        return { status: info.status, error: info.error };
+      },
+    });
+    const outcome = await Promise.race([
+      flowPromise.then((result) => ({ kind: 'completed' as const, result })),
+      authorizationUrlReady.then((url) => ({ kind: 'url' as const, url })),
+    ]);
+    if (outcome.kind === 'url') {
+      // info 后台流程保留真实副作用（授权完成后自动落 token/注册工具），失败仅静默，状态经事件流回推
+      void flowPromise.catch(() => undefined);
+      return { ok: false, status: 'pending-auth', authorizationUrl: outcome.url };
+    }
+    return outcome.result;
+  } finally {
+    unsubscribeAuthUrl();
+  }
 }
 
 // info 取消授权：清空凭据并断开连接（不保留可用 token）
@@ -481,6 +639,14 @@ const RECONNECT_MAX_INTERVAL_MS = 300_000;
 export async function initMcpService(): Promise<void> {
   // info 内置 server 保持按需连接：只安装监听，不在启动期批量建连
   initMcpBuiltinLazyService();
+
+  // info reload 后配置定义同名 server 胜出：丢弃对应挂载并清理运行时
+  const configIds = new Set((await McpServerStore.getAll()).map((item) => item.id));
+  for (const dropped of McpClientRuntime.reconcileMountedServers(configIds)) {
+    await unregisterMcpTools(dropped.serverId).catch(() => undefined);
+    await McpClientRuntime.disconnect(dropped.serverId).catch(() => undefined);
+    McpClientRuntime.removeRuntimeEntry(dropped.serverId);
+  }
 
   // info 首次连接
   await connectAllAutoStart();

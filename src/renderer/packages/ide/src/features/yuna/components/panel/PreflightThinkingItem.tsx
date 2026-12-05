@@ -9,6 +9,8 @@ import { memo, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useI18n } from '../../i18n';
+import { ThinkingProseToggle } from './ThinkingProseToggle';
+import { useThinkingProseView } from './useThinkingProseView';
 
 type Phase = 'thinking' | 'streaming' | 'done';
 
@@ -35,10 +37,13 @@ export const PreflightThinkingItem = memo(function PreflightThinkingItem({
 		return [{ id: 'fallback-thinking', text: streamingThinking }];
 	}, [chunks, streamingThinking]);
 
-	const reasoningBody = useMemo(
+	const fullReasoningBody = useMemo(
 		() => renderChunks.map((c) => c.text).join('\n\n'),
 		[renderChunks]
 	);
+	// info 完成态默认仅渲染 prose，流式阶段仍展示完整思考
+	const { body: reasoningBody, proseOnly, canToggle, toggleProseOnly } =
+		useThinkingProseView({ phase, fullText: fullReasoningBody });
 	const hasBody = reasoningBody.trim().length > 0;
 
 	const sec = Math.max(0, elapsedSeconds);
@@ -54,6 +59,9 @@ export const PreflightThinkingItem = memo(function PreflightThinkingItem({
 					aria-hidden
 				/>
 				<span className="ref-preflight-thinking-label">{headline}</span>
+				{canToggle ? (
+					<ThinkingProseToggle proseOnly={proseOnly} onToggle={toggleProseOnly} />
+				) : null}
 			</div>
 			{hasBody ? (
 				<div className="ref-preflight-thinking-body">

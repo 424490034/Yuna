@@ -5,6 +5,9 @@ import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTyp
 import type { HooksRunner } from '../../aiHelper/aiRuntime/core/hooks';
 import type { AccumulatedUsage } from './usageObserver';
 
+// info 提示缓存保留策略：none 关闭写缓存；short/long 为保留档位；缺省跟随 provider 行为
+export type CacheRetentionMode = 'none' | 'short' | 'long';
+
 // info 用户消息内容类型（支持多模态：文本 + 图片 + 文件）
 export type UserMessageContent = string | Array<TextPart | ImagePart | FilePart>;
 
@@ -98,6 +101,34 @@ export interface ModelCapabilities {
   supportsReasoningParams?: boolean;
   // info 字段兼容轴：声明后整体省略 reasoning_effort
   omitReasoningEffort?: boolean;
+  // info 目录能力标志：支持计算机使用原生工具
+  supportsComputerUse?: boolean;
+  // info 目录能力标志：自身可承载 Responses 图片生成工具
+  hostedImage?: boolean;
+  // info 目录能力标志：代生成图片的同供应商模型 id
+  imageModel?: string;
+  // info 目录能力标志：代执行网页搜索的同供应商模型 id
+  webSearchModel?: string;
+  // info 目录能力标志：省略 max_output_tokens 字段
+  omitMaxOutputTokens?: boolean;
+  // info 目录能力标志：请求文本需要可逆字形分词
+  requiresGlyphTokenization?: boolean;
+  // info 目录能力标志：工具 schema 需并入上下文
+  toolSchemasInContext?: boolean;
+  // info 目录能力标志：工具结果图片需提升为同级用户内容块
+  requiresToolResultImageHoisting?: boolean;
+  // info 目录能力标志：支持 assistant 预填充
+  supportsAssistantPrefill?: boolean;
+  // info 目录元数据：上下文窗口为权威值，不再扩展/参考价封顶
+  contextWindowAuthoritative?: boolean;
+  // info 目录元数据：长上下文价档不封顶运行时窗口
+  longContextWindowUncapped?: boolean;
+  // info 目录元数据：启用扩展上下文时的更大提示窗口
+  maxContextWindow?: number;
+  // info 目录元数据：模型可用思考档位（开放字符串）
+  supportedEfforts?: readonly string[];
+  // info 目录元数据：思考档位是否强制（不可关闭）
+  reasoningRequired?: boolean;
 }
 
 // info AI 运行时配置（从 OpenClaw Provider 配置层解析）
@@ -157,6 +188,8 @@ export interface AIAssistantRuntimeConfig {
   credentialRedaction?: boolean;
   // info 会话亲和标识（线程 id）：仅支持的端点按此注入 x-session-id；缺省不注入
   sessionAffinityId?: string;
+  // info 提示缓存保留策略：一次性调用传 none 关闭写缓存；缺省跟随 provider 行为
+  cacheRetention?: CacheRetentionMode;
   // info 会话亲和角色命名空间（main/subagent:<id>/judge 等）：线程链按角色隔离，缺省视为主轮
   sessionAffinityRole?: string;
   // info 传输开关覆盖（仅纯数据；worker 线程不读设置存储，消费主线程解析结果）
@@ -285,6 +318,10 @@ export interface AiRuntimeStreamParams {
   // info 调用方传入 (usage) => streamManager.broadcastChunk(...)
   // info 注：未提供回调时 AiRuntimeCore 内部仅做累加日志，不推送
   onTokenUsage?: (usage: AccumulatedUsage) => void;
+
+  // info 安全重试中被丢弃尝试的计费/观测回调（无 token 且无费用时省略，不回调）
+  // info 语义：失败尝试相对其基线的实际用量增量，供上层记账与日志
+  onDiscardedAttempt?: (usage: AccumulatedUsage) => void;
 
   // info P0-I: 模型 API 调用失败时的最大重试次数
   // info 利用 AI SDK v6 内置的 maxRetries 机制（HTTP 429/5xx 自动指数退避重试）

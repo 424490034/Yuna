@@ -116,8 +116,12 @@ export const AgentPreflightShell = memo(function AgentPreflightShell({
 
 	useLayoutEffect(() => {
 		if (displayState === 'collapsed' || !pinnedToBottomRef.current) return;
-		const el = bodyRef.current;
-		if (el) el.scrollTop = el.scrollHeight;
+		// info 每个流式 chunk 合并到一帧内写滚动，避免渲染阶段同步读写布局造成抖动
+		const rafId = window.requestAnimationFrame(() => {
+			const el = bodyRef.current;
+			if (el) el.scrollTop = el.scrollHeight;
+		});
+		return () => window.cancelAnimationFrame(rafId);
 	}, [children, displayState]);
 
 	const didMountLayoutRef = useRef(false);

@@ -1,32 +1,32 @@
-// info 编码 CLI 每工具版本状态派生（核心层基线 + 依赖者卸载阻断懒查询合并；从视图模型拆分）
-// info 合并结果不写回核心层 statuses，仅本工具面板本地消费
+// info 编码 CLI 每工具版本状态派生（store 切片基线 + 依赖者卸载阻断懒查询合并）
+// info 合并结果不写回 store，仅本工具面板本地消费
 import { useEffect, useMemo, useState } from 'react';
 import type { TFunction } from '../../../i18n/types';
-import type { CodeCliCore } from '../useCodeCliCore';
+import type { VersionStatus } from '../types';
 
 // info 每工具版本状态派生依赖
 interface UseToolVersionStatusDeps {
-  // info 目标工具 id（视图模型绑定）
+  // info 目标工具 id
   toolId: string;
-  // info 核心层版本状态聚合
-  statuses: CodeCliCore['statuses'];
-  // info 核心层最近一次安装/升级错误
-  installError: CodeCliCore['installError'];
-  // info 核心层依赖者懒查询函数
+  // info store 中本工具版本状态切片
+  status: VersionStatus | undefined;
+  // info store 中本工具安装错误
+  installError: string | undefined;
+  // info 依赖者懒查询函数
   getDependents: (toolId: string) => Promise<string[]>;
-  // info i18n 翻译函数（卸载阻断文案）
+  // info i18n 翻译函数
   t: TFunction;
 }
 
 // info 每工具版本状态派生 hook
 export function useToolVersionStatus({
   toolId,
-  statuses,
+  status,
   installError,
   getDependents,
   t,
 }: UseToolVersionStatusDeps) {
-  // info 卸载阻断懒查询（挂载/工具变化时查询本工具依赖者）
+  // info 卸载阻断懒查询（挂载/工具变化时查询）
   const [dependents, setDependents] = useState<string[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -39,24 +39,22 @@ export function useToolVersionStatus({
     };
   }, [toolId, getDependents]);
 
-  // info 当前工具版本状态基线
-  const baseStatus = statuses[toolId];
-  // info 版本状态基线与卸载阻断合并（不写回核心层 statuses）
+  // info 版本状态基线与卸载阻断合并
   const versionStatus = useMemo(() => {
-    const status = baseStatus ?? { installed: false, current: null, latest: null, canUpgrade: false };
-    // info 无依赖者时原样返回
-    if (dependents.length === 0) return status;
+    const baseStatus: VersionStatus = status ?? {
+      installed: false,
+      current: null,
+      latest: null,
+      canUpgrade: false,
+    };
+    if (dependents.length === 0) return baseStatus;
     return {
-      ...status,
+      ...baseStatus,
       uninstallBlockReason: t('settings.codeCli.version.dependentsBlock', {
         deps: dependents.join('、'),
       }),
     };
-  }, [baseStatus, dependents, t]);
+  }, [status, dependents, t]);
 
-  // info 归属当前工具的安装/升级错误
-  const currentInstallError =
-    installError?.toolId === toolId ? installError.message : undefined;
-
-  return { versionStatus, currentInstallError };
+  return { versionStatus, currentInstallError: installError };
 }

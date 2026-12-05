@@ -32,6 +32,7 @@ import { XdevToolCallCard } from './XdevToolCallCard';
 import { extractXdevDispatch, deriveXdevFromCall } from '../../../../types/xdevDispatch';
 import { AgentDiffCard } from './AgentDiffCard';
 import { AgentStreamingFenceCard } from './AgentStreamingFenceCard';
+import { ChatCodeFence } from './ChatCodeFence';
 import { WidgetBlock } from './WidgetBlock';
 import { WidgetStreamingBlock } from './WidgetStreamingBlock';
 import { isDynamicUiFenceLanguage, DYNAMIC_UI_FENCE_LANGUAGE } from './widgetBlockUtils';
@@ -39,6 +40,8 @@ import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { AgentEditCard } from './AgentEditCard';
 import { AgentToolCard } from './AgentToolCard';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
+import { extractMediaPathsFromContent } from '../../utils/toolMediaPreviewCore';
+import { resolveReadResultView } from '../../utils/readResultViewCore';
 import { AgentDebugCard } from './debugCard/AgentDebugCard';
 import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
@@ -64,6 +67,7 @@ import {
 import { useI18n } from '../../i18n';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
+import type { ChatMessageErrorInfo } from '../../types/threadTypes';
 import { liveBlocksToAssistantSegments, type LiveAgentBlocksState } from '../../utils/liveAgentBlocks';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
@@ -160,6 +164,8 @@ function flattenCodeText(children: ReactNode): string {
 }
 
 
+
+
 /** 大代码块触发 Shiki 高亮的字符阈值：仅大段代码下沉 worker，小片段保持现有纯文本渲染 */
 const MARKDOWN_SHIKI_MIN_CHARS = 2000;
 
@@ -186,13 +192,15 @@ type ShikiCodeFenceProps = {
 	preProps: Omit<ComponentProps<'pre'>, 'children'>;
 	/** 内层 code className */
 	codeClassName?: string;
+	/** 用代码块头部包裹 pre 节点 */
+	frame: (pre: ReactNode) => ReactNode;
 };
 
 /**
  * 大代码块 Shiki 高亮：高亮在大代码块稳定后经 worker 计算，
  * 计算期间与失败降级时都保持现有纯文本渲染，避免空白或闪烁。
  */
-function ShikiCodeFence({ code, lang, preProps, codeClassName }: ShikiCodeFenceProps) {
+function ShikiCodeFence({ code, lang, preProps, codeClassName, frame }: ShikiCodeFenceProps) {
 	const colorScheme = useDomColorScheme();
 	const [html, setHtml] = useState<string | null>(null);
 	const timerRef = useRef<number | null>(null);
@@ -224,7 +232,7 @@ function ShikiCodeFence({ code, lang, preProps, codeClassName }: ShikiCodeFenceP
 		};
 	}, [code, lang, colorScheme]);
 
-	return (
+	return frame(
 		<pre {...preProps}>
 			{html ? (
 				<code className={codeClassName} dangerouslySetInnerHTML={{ __html: html }} />
@@ -270,6 +278,29 @@ function MarkdownAnchor({ node: _node, href, children, ...props }: MarkdownAncho
 	);
 }
 
+/** markdown 表格属性（node 由 react-markdown 注入，不透传） */
+type MarkdownTableProps = ComponentProps<'table'> & { node?: unknown };
+
+/**
+ * markdown 表格容器：窄宽度下横向滚动，避免列内容挤压正文。
+ * @param props 表格属性
+ * @returns 带横向滚动区的表格
+ */
+function MarkdownTable({ node: _node, children, ...props }: MarkdownTableProps) {
+	const { t } = useI18n();
+	return (
+		<div
+			className="ref-md-table-scroll"
+			role="region"
+			tabIndex={0}
+			aria-label={t('agent.codeBlock.tableScrollHint')}
+			title={t('agent.codeBlock.tableScrollHint')}
+		>
+			<table {...props}>{children}</table>
+		</div>
+	);
+}
+
 const markdownComponents: MarkdownComponents = {
 	a: MarkdownAnchor,
 	ul: ({ children, ...props }) => {
@@ -293,6 +324,7 @@ const markdownComponents: MarkdownComponents = {
 		return <li {...props}>{children}</li>;
 	},
 	hr: ({ ...props }) => <hr {...props} className="ref-md-hr" />,
+	table: MarkdownTable,
 	pre: ({ children, node: _node, ...props }) => {
 		const codeEl = Children.toArray(children).find(isMarkdownCodeElement);
 		const text = codeEl ? flattenCodeText(codeEl.props.children) : '';
@@ -300,44 +332,74 @@ const markdownComponents: MarkdownComponents = {
 		if (codeEl && isDynamicUiFenceLanguage(codeEl.props.className)) {
 			return <DynamicUiFenceSlot content={text} />;
 		}
+		// 围栏语言标识：无 code 元素或缺少 className 时为空，由代码块头部回退通用标签
+		const fenceLang = codeEl ? extractFenceLanguage(codeEl.props.className) : '';
 		// info 围栏代码块 URL 互链：http(s) URL 渲染为整段锚点，长 URL 软换行后
 		// 各视觉片段同属一个锚点（配合 .ref-md-root pre code a 的 anywhere 断行）
 		const parts = text.includes('://') ? splitCodeTextByUrlParts(text) : null;
-		if (!codeEl || !parts) {
+		if (!codeEl) {
+			return <pre {...props}>{children}</pre>;
+		}
+		if (!parts) {
 			// info 大代码块 Shiki 高亮下沉 worker：仅带语言标识且超过阈值时接管，
 			// info 其余围栏（小片段 / 含 URL 互链）保持原有纯文本渲染路径不变
-			const fenceLang = codeEl ? extractFenceLanguage(codeEl.props.className) : '';
-			if (codeEl && fenceLang && text.length >= MARKDOWN_SHIKI_MIN_CHARS) {
+			if (fenceLang && text.length >= MARKDOWN_SHIKI_MIN_CHARS) {
 				return (
 					<ShikiCodeFence
 						code={text}
 						lang={fenceLang}
 						preProps={props}
 						codeClassName={codeEl.props.className}
+						frame={(preNode) => (
+							<ChatCodeFence lang={fenceLang} code={text}>
+								{preNode}
+							</ChatCodeFence>
+						)}
 					/>
 				);
 			}
-			return <pre {...props}>{children}</pre>;
+			return (
+				<ChatCodeFence lang={fenceLang} code={text}>
+					<pre {...props}>{children}</pre>
+				</ChatCodeFence>
+			);
 		}
 		return (
-			<pre {...props}>
-				<code className={codeEl.props.className}>
-					{parts.map((part, i) =>
-						part.kind === 'url' ? (
-							<a key={`u-${i}`} href={part.url} target="_blank" rel="noreferrer">
-								{part.raw}
-							</a>
-						) : (
-							<Fragment key={`t-${i}`}>{part.text}</Fragment>
-						)
-					)}
-				</code>
-			</pre>
+			<ChatCodeFence lang={fenceLang} code={text}>
+				<pre {...props}>
+					<code className={codeEl.props.className}>
+						{parts.map((part, i) =>
+							part.kind === 'url' ? (
+								<a key={`u-${i}`} href={part.url} target="_blank" rel="noreferrer">
+									{part.raw}
+								</a>
+							) : (
+								<Fragment key={`t-${i}`}>{part.text}</Fragment>
+							)
+						)}
+					</code>
+				</pre>
+			</ChatCodeFence>
 		);
 	},
 };
 
 /** dynamic-ui 围栏展示模式：placeholder=分析/流式期间仅渲染占位卡；full=渲染完整沙箱组件 */
+/** Markdown 文本中的绝对音视频路径内联预览（原始文本提取，避免反斜杠转义丢字符） */
+function ChatMediaPathStrip({
+	content,
+	onOpenFile,
+}: {
+	content: string;
+	onOpenFile?: (path: string) => void;
+}) {
+	const paths = useMemo(() => extractMediaPathsFromContent(content), [content]);
+	if (paths.length === 0) {
+		return null;
+	}
+	return <AgentMediaAttachments displayTargets={paths} onOpenFile={onOpenFile} />;
+}
+
 export const DynamicUiFenceModeContext = createContext<'full' | 'placeholder'>('full');
 
 /** dynamic-ui 围栏渲染槽位属性：围栏 body（完整 widget HTML） */
@@ -458,6 +520,8 @@ type Props = {
 	hidePendingActivityTextCluster?: boolean;
 	/** 对话错误气泡：强制易读配色并避免 Agent 解析路径漏字 */
 	assistantBubbleVariant?: 'default' | 'error';
+	/** 失败轮结构化错误信息（错误气泡据此展示类别标题与重置提示） */
+	errorInfo?: ChatMessageErrorInfo;
 	/** 实时回合块状态；与 showAgentWorking 同时为真且 blocks 非空时，优先走块渲染，避免整段 content 重解析 */
 	liveAgentBlocksState?: LiveAgentBlocksState | null;
 	liveThoughtMeta?: {
@@ -529,8 +593,48 @@ function ActivityLine({
 		openHintRaw === 'agent.activity.readOpenEditor'
 			? 'Open in editor and highlight this range'
 			: openHintRaw;
-	const hasResultCard = Boolean(seg.resultLines && seg.resultLines.length > 0 && seg.resultKind);
-	const hasExpandableBody = Boolean(seg.detail || hasResultCard);
+	/** read 结果分流视图：图片交给媒体附件，Markdown 交给结果卡单元 */
+	const readView = useMemo(
+		() =>
+			seg.resultKind === 'read'
+				? resolveReadResultView({
+						...(seg.agentReadLink?.path ? { path: seg.agentReadLink.path } : {}),
+						...(seg.readContentType !== undefined
+							? { contentType: seg.readContentType }
+							: {}),
+						lines: seg.resultLines ?? [],
+						...(seg.mediaPath !== undefined ? { mediaPath: seg.mediaPath } : {}),
+						...(seg.displayTargets !== undefined
+							? { displayTargets: seg.displayTargets }
+							: {}),
+						...(seg.mediaWidth !== undefined ? { width: seg.mediaWidth } : {}),
+						...(seg.mediaHeight !== undefined ? { height: seg.mediaHeight } : {}),
+					})
+				: null,
+		[
+			seg.resultKind,
+			seg.agentReadLink?.path,
+			seg.readContentType,
+			seg.resultLines,
+			seg.mediaPath,
+			seg.displayTargets,
+			seg.mediaWidth,
+			seg.mediaHeight,
+		],
+	);
+	/** read 图片元信息：仅在图片分流命中时提供给媒体附件 */
+	const readImage = readView?.kind === 'image' ? readView.image : null;
+	const hasResultCard = Boolean(
+		seg.resultLines &&
+			seg.resultKind &&
+			(seg.resultLines.length > 0 ||
+				seg.resultKind === 'search' ||
+				readView?.kind === 'markdown') &&
+			readView?.kind !== 'image',
+	);
+	/** 网页搜索详情：存在时展开体内渲染来源专用卡 */
+	const hasWebSearch = Boolean(seg.webSearch);
+	const hasExpandableBody = Boolean(seg.detail || hasResultCard || hasWebSearch);
 	const shouldHideWorkingTextCluster =
 		hidePendingTextCluster && showAgentWorking && !hasExpandableBody;
 	const [expandedBody, setExpandedBody] = useState(false);
@@ -631,6 +735,8 @@ function ActivityLine({
 			<AgentMediaAttachments
 				mediaPath={seg.mediaPath}
 				displayTargets={seg.displayTargets}
+				{...(readImage && readImage.width !== undefined ? { width: readImage.width } : {})}
+				{...(readImage && readImage.height !== undefined ? { height: readImage.height } : {})}
 				onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
 			/>
 			{hasExpandableBody ? (
@@ -638,13 +744,18 @@ function ActivityLine({
 					{seg.detail ? (
 						<pre className="ref-agent-activity-detail">{seg.detail}</pre>
 					) : null}
-					{hasResultCard ? (
+					{hasResultCard || hasWebSearch ? (
 						<Suspense fallback={null}>
 							<AgentResultCard
-								lines={seg.resultLines!}
-								kind={seg.resultKind!}
+								lines={seg.resultLines ?? []}
+								kind={seg.resultKind ?? 'plain'}
 								readSourcePath={seg.agentReadLink?.path}
+								readContentType={seg.readContentType}
+								enableReadContentSplit
 								onOpenFile={onOpenAgentFile}
+								diagnostics={seg.diagnostics}
+								readDetails={seg.readDetails}
+								webSearch={seg.webSearch}
 								animateLineReveal={showAgentWorking}
 								forceExpanded
 								hideToggleChrome
@@ -742,6 +853,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	liveAgentBlocksState = null,
 	liveThoughtMeta = null,
 	assistantBubbleVariant = 'default',
+	errorInfo,
 	revertedPaths,
 	revertedChangeKeys,
 	allowAgentFileActions = false,
@@ -927,7 +1039,10 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				>
 					{historyThoughtNode}
 					{assistantBubbleVariant === 'error' ? (
-						<AgentErrorBubble content={envelopeText || t('agent.emptyStructuredReply')} />
+						<AgentErrorBubble
+							content={envelopeText || t('agent.emptyStructuredReply')}
+							error={errorInfo}
+						/>
 					) : (
 						<TypewriterMd
 							text={envelopeText || t('agent.emptyStructuredReply')}
@@ -951,10 +1066,16 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				>
 					{historyThoughtNode}
 					{assistantBubbleVariant === 'error' ? (
-						<AgentErrorBubble content={content} />
+						<AgentErrorBubble content={content} error={errorInfo} />
 					) : (
 						<TypewriterMd text={content} enabled={typewriter} agentStreaming={showAgentWorking} />
 					)}
+					<ChatMediaPathStrip
+						content={content}
+						onOpenFile={
+							onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined
+						}
+					/>
 				</div>
 			</DynamicUiFenceModeContext.Provider>
 		);
@@ -967,12 +1088,19 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		switch (seg.type) {
 			case 'markdown':
 				return (
-					<TypewriterMd
-						key={`u-${i}`}
-						text={seg.text}
-						enabled={typewriter}
-						agentStreaming={showAgentWorking}
-					/>
+					<Fragment key={`u-${i}`}>
+						<TypewriterMd
+							text={seg.text}
+							enabled={typewriter}
+							agentStreaming={showAgentWorking}
+						/>
+						<ChatMediaPathStrip
+							content={seg.text}
+							onOpenFile={
+								onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined
+							}
+						/>
+					</Fragment>
 				);
 			case 'thinking_group': {
 				if (showLiveThinkingTail) {
@@ -1132,7 +1260,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					<AgentToolCard
 						key={`u-${i}`}
 						segment={seg}
-						onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
+						onOpenFile={
+							onOpenAgentFile
+								? (path, revealLine) => onOpenAgentFile(path, revealLine)
+								: undefined
+						}
 					/>
 				);
 			case 'plan_todo':

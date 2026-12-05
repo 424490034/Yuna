@@ -43,6 +43,8 @@ export interface CollabGuestView {
 	entryCount: number;
 	/** 已收到最大序号 */
 	lastSeq: number;
+	/** 是否为经 relay 加入的远端访客（仅此类 guest 需要写令牌） */
+	relayGuest?: boolean;
 }
 
 /** 共享范围联合 */
@@ -101,8 +103,34 @@ interface CollabFrameBase {
 	seq: number;
 }
 
-/** host 下行帧联合 */
+/** v3 写令牌帧（令牌只在主进程比较，渲染层不落库） */
+export interface CollabWriteTokenFrame extends CollabFrameBase {
+	/** 写令牌帧 */
+	t: 'write-token';
+	/** 写令牌（渲染层只读，不写入状态） */
+	token: string;
+}
+
+/** v3 追问帧（guest 请求宿主在后续轮追加一次追问） */
+export interface CollabFollowUpFrame extends CollabFrameBase {
+	/** 追问帧 */
+	t: 'follow-up';
+	/** 追问唯一标识 */
+	followUpId: string;
+	/** 追问内容 */
+	text: string;
+	/** 创建时间 */
+	createdAt: number;
+	/** 过期时间（0 表示不过期） */
+	expiresAt: number;
+}
+
+/** v3 专属帧 */
+export type CollabV3Frame = CollabWriteTokenFrame | CollabFollowUpFrame;
+
+/** host 下行帧联合（与主进程一致，包含 v3 专属帧） */
 export type CollabHostFrame =
+	| CollabV3Frame
 	| (CollabFrameBase & {
 			t: 'welcome';
 			roomId: string;
@@ -111,6 +139,10 @@ export type CollabHostFrame =
 			readOnly: boolean;
 			displayName: string;
 			baseSeq: number;
+			/** 该 guest 协商出的协议版本（v3 写权限入口判定用） */
+			protocolVersion?: number;
+			/** 宿主是否要求 guest 出示写令牌 */
+			writeTokenRequired?: boolean;
 	  })
 	| (CollabFrameBase & {
 			t: 'snapshot-chunk';
@@ -155,6 +187,8 @@ export interface CollabRpcBody {
 	relayUrl?: string;
 	/** relay 令牌 */
 	relayToken?: string;
+	/** 期望写令牌（仅内存持有，不落盘） */
+	writeToken?: string;
 }
 
 /** 协作 RPC 响应 */
@@ -179,6 +213,12 @@ export interface CollabRpcResponse {
 	resync?: boolean;
 	/** 下一次确认游标 */
 	nextCursor?: number;
+	/** 自动重加入状态（relay guest） */
+	rejoinState?: 'active' | 'exhausted';
+	/** 当前窗口已用自动重加入次数（relay guest） */
+	rejoinAttempts?: number;
+	/** 当前窗口剩余自动重加入次数（relay guest） */
+	rejoinRemaining?: number;
 	/** 错误码 */
 	code?: string;
 	/** 错误描述 */

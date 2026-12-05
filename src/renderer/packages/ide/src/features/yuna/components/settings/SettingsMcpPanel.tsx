@@ -6,9 +6,23 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useI18n } from '../../i18n';
 import { hasPlatformElectron } from '../../mock/yunaShellMock';
 import { formatMcpCommandPreview, serializeMcpArgs, serializeMcpKeyValueEntries } from '../../utils/mcpFormUtils';
+import {
+	collectMcpConflicts,
+	resolveMcpScopeKey,
+	resolveMcpScopeKind,
+	resolveMcpSourceKey,
+	resolveMcpSourceKind,
+	type McpConflictInfo,
+	type McpServerSection,
+} from './mcpServerMeta';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
+import { SettingsMcpAutonomyCard } from './SettingsMcpAutonomyCard';
+import { McpServerToolsSection, type McpToolTogglePatch } from './McpServerToolsSection';
 import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
 import { McpServerAuthActions } from './McpServerAuthActions';
+import { McpServerMetricsBadges } from './McpServerMetricsBadges';
+import { McpWizardReview, McpWizardStageBar } from './McpWizardChrome';
+import { MCP_WIZARD_PHASES, isMcpWizardStepValid } from './mcpWizardModel';
 import { VoidSelect } from '../common/VoidSelect';
 import type { McpServerConfig, McpServerStatus, McpServerTemplate } from '../../types/mcpTypes';
 import { MCP_SERVER_TEMPLATES } from '../../types/mcpTypes';
@@ -16,6 +30,20 @@ import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 
 type PluginMcpOverrideMap = Record<string, { enabled?: boolean; autoStart?: boolean }>;
 type DisplayMcpStatus = Exclude<McpServerStatus['status'], 'disconnected'>;
+
+// info 空工具列表稳定引用，避免每次渲染生成新数组触发工具开关状态重建
+const EMPTY_TOOL_LIST: string[] = [];
+
+// info 宿主继承 server 是否允许编辑工具级开关（内置与插件来源为只读）
+function canEditHostServerTools(config: McpServerConfig): boolean {
+	return (
+		config.isBuiltin !== true &&
+		config.source !== 'builtin' &&
+		config.source !== 'plugin' &&
+		config.pluginSourceName === undefined &&
+		!config.id.startsWith('plugin-mcp:')
+	);
+}
 
 function newId(): string {
 	return globalThis.crypto?.randomUUID?.() ?? `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -86,6 +114,15 @@ function IconCheck({ className }: { className?: string }) {
 	);
 }
 
+function IconShieldCheck({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M12 3l7 3v5c0 4.5-3 7.5-7 10-4-2.5-7-5.5-7-10V6l7-3z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 function IconAlert({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -139,6 +176,8 @@ type McpServerEditFormProps = {
 	onCancel: () => void;
 	onDelete?: () => void;
 	isNew: boolean;
+	/** 新建服务器时分步向导（阶段条 + 审查摘要）；编辑既有服务器保持平铺表单 */
+	wizard?: boolean;
 	/** 保存请求进行中（禁用表单动作按钮防止重复提交） */
 	isSaving?: boolean;
 	/** 删除请求进行中（禁用删除按钮防止重复提交） */
@@ -170,11 +209,13 @@ function createDraftKeyValueEntries(entries: Record<string, string> | undefined)
 	return Object.entries(entries ?? {}).map(([key, value]) => ({ id: newId(), key, value }));
 }
 
-function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew, isSaving = false, isDeleting = false }: McpServerEditFormProps) {
+export function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew, wizard = false, isSaving = false, isDeleting = false }: McpServerEditFormProps) {
 	const { t } = useI18n();
 	
 	const [showEnv, setShowEnv] = useState(false);
 	const [showHeaders, setShowHeaders] = useState(false);
+	// 新建向导当前步索引（仅 wizard 模式生效）
+	const [wizardStep, setWizardStep] = useState(0);
 	const [argEntries, setArgEntries] = useState<DraftArgEntry[]>(() => createDraftArgEntries(config.args));
 	const [envEntries, setEnvEntries] = useState<DraftKeyValueEntry[]>(() => createDraftKeyValueEntries(config.env));
 	const [headerEntries, setHeaderEntries] = useState<DraftKeyValueEntry[]>(() => createDraftKeyValueEntries(config.headers));
@@ -188,6 +229,7 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 			return;
 		}
 		loadedConfigIdRef.current = config.id;
+		setWizardStep(0);
 		setArgEntries(createDraftArgEntries(config.args));
 		const nextEnvEntries = createDraftKeyValueEntries(config.env);
 		const nextHeaderEntries = createDraftKeyValueEntries(config.headers);
@@ -292,57 +334,98 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 	const commandPreview = useMemo(() => {
 		return formatMcpCommandPreview(config.command, argEntries.map((entry) => entry.value));
 	}, [argEntries, config.command]);
-	
+
+	// 是否启用分步向导
+	const wizardActive = wizard;
+	// 向导最后一步索引
+	const wizardLastStep = MCP_WIZARD_PHASES.length - 1;
+	// 当前阶段标识（用于步骤标题与说明）
+	const wizardPhase = MCP_WIZARD_PHASES[wizardStep] ?? MCP_WIZARD_PHASES[0];
+	// 当前步是否可继续进入下一步
+	const canGoNext = useMemo(
+		() => !wizardActive || isMcpWizardStepValid(wizardStep, config),
+		[wizardActive, wizardStep, config]
+	);
+	// 判断指定步内容是否可见（非向导模式恒可见）
+	const isStepVisible = useCallback(
+		(step: number) => !wizardActive || wizardStep === step,
+		[wizardActive, wizardStep]
+	);
+	// 进入下一步
+	const goNext = useCallback(() => {
+		setWizardStep((prev) => Math.min(prev + 1, wizardLastStep));
+	}, [wizardLastStep]);
+	// 返回上一步（可修改已填内容）
+	const goBack = useCallback(() => {
+		setWizardStep((prev) => Math.max(prev - 1, 0));
+	}, []);
+
 	return (
 		<div className="ref-mcp-edit-form">
-			<div className="ref-mcp-edit-row">
-				<label className="ref-mcp-edit-field">
-					<span>{t('mcp.form.name')}</span>
-					<input
-						value={config.name}
-						onChange={(e) => onChange({ ...config, name: e.target.value })}
-						placeholder={t('mcp.form.namePlaceholder')}
-					/>
-				</label>
-			</div>
-			
-			<div className="ref-mcp-edit-row">
-				<label className="ref-mcp-edit-field ref-mcp-edit-field--inline">
-					<span>{t('mcp.form.enabled')}</span>
-					<input
-						type="checkbox"
-						checked={config.enabled}
-						onChange={(e) => onChange({ ...config, enabled: e.target.checked })}
-					/>
-				</label>
-				<label className="ref-mcp-edit-field ref-mcp-edit-field--inline">
-					<span>{t('mcp.form.autoStart')}</span>
-					<input
-						type="checkbox"
-						checked={config.autoStart ?? true}
-						onChange={(e) => onChange({ ...config, autoStart: e.target.checked })}
-					/>
-				</label>
-			</div>
-			
-			<div className="ref-mcp-edit-row">
-				<label className="ref-mcp-edit-field">
-					<span>{t('mcp.form.transport')}</span>
-					<VoidSelect
-						ariaLabel={t('mcp.form.transport')}
-						value={config.transport}
-						onChange={(v) => onChange({ ...config, transport: v as 'stdio' | 'sse' | 'http' })}
-						options={[
-							{ value: 'stdio', label: t('mcp.transport.stdio') },
-							{ value: 'sse', label: t('mcp.transport.sse') },
-							{ value: 'http', label: t('mcp.transport.http') },
-						]}
-					/>
-				</label>
-			</div>
-			
+			{wizardActive ? <McpWizardStageBar stepIndex={wizardStep} /> : null}
+
+			{wizardActive ? (
+				<div className="ref-mcp-wizard-step-head">
+					<h4 className="ref-settings-agent-card-title">{t(`mcp.wizard.title.${wizardPhase}`)}</h4>
+					<p className="ref-settings-agent-card-desc">{t(`mcp.wizard.desc.${wizardPhase}`)}</p>
+				</div>
+			) : null}
+
+			{isStepVisible(0) ? (
+				<>
+					<div className="ref-mcp-edit-row">
+						<label className="ref-mcp-edit-field">
+							<span>{t('mcp.form.name')}</span>
+							<input
+								value={config.name}
+								onChange={(e) => onChange({ ...config, name: e.target.value })}
+								placeholder={t('mcp.form.namePlaceholder')}
+							/>
+						</label>
+					</div>
+					<div className="ref-mcp-edit-row">
+						<label className="ref-mcp-edit-field ref-mcp-edit-field--inline">
+							<span>{t('mcp.form.enabled')}</span>
+							<input
+								type="checkbox"
+								checked={config.enabled}
+								onChange={(e) => onChange({ ...config, enabled: e.target.checked })}
+							/>
+						</label>
+						<label className="ref-mcp-edit-field ref-mcp-edit-field--inline">
+							<span>{t('mcp.form.autoStart')}</span>
+							<input
+								type="checkbox"
+								checked={config.autoStart ?? true}
+								onChange={(e) => onChange({ ...config, autoStart: e.target.checked })}
+							/>
+						</label>
+					</div>
+				</>
+			) : null}
+
+			{isStepVisible(1) ? (
+				<div className="ref-mcp-edit-row">
+					<label className="ref-mcp-edit-field">
+						<span>{t('mcp.form.transport')}</span>
+						<VoidSelect
+							ariaLabel={t('mcp.form.transport')}
+							value={config.transport}
+							onChange={(v) => onChange({ ...config, transport: v as 'stdio' | 'sse' | 'http' })}
+							options={[
+								{ value: 'stdio', label: t('mcp.transport.stdio') },
+								{ value: 'sse', label: t('mcp.transport.sse') },
+								{ value: 'http', label: t('mcp.transport.http') },
+							]}
+						/>
+					</label>
+				</div>
+			) : null}
+
 			{config.transport === 'stdio' ? (
 				<>
+					{isStepVisible(2) ? (
+						<>
 					<div className="ref-mcp-edit-row">
 						<label className="ref-mcp-edit-field">
 							<span>{t('mcp.form.command')}</span>
@@ -411,6 +494,10 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 							) : null}
 						</div>
 					</div>
+						</>
+					) : null}
+
+					{isStepVisible(3) ? (
 					<div className="ref-mcp-edit-row">
 						<div className="ref-mcp-edit-expand">
 							<button
@@ -464,9 +551,11 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 							</div>
 						) : null}
 					</div>
+					) : null}
 				</>
 			) : (
 				<>
+					{isStepVisible(2) ? (
 					<div className="ref-mcp-edit-row">
 						<label className="ref-mcp-edit-field">
 							<span>{t('mcp.form.url')}</span>
@@ -481,6 +570,8 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 							/>
 						</label>
 					</div>
+					) : null}
+					{isStepVisible(3) ? (
 					<div className="ref-mcp-edit-row">
 						<div className="ref-mcp-edit-expand">
 							<button
@@ -533,9 +624,12 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 							</div>
 						) : null}
 					</div>
+					) : null}
 				</>
 			)}
 			
+			{isStepVisible(4) ? (
+				<>
 			<div className="ref-mcp-edit-row">
 				<label className="ref-mcp-edit-field">
 					<span>{t('mcp.form.timeout')}</span>
@@ -552,7 +646,47 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 					</span>
 				</label>
 			</div>
+				</>
+			) : null}
 			
+			{wizardActive ? (
+				<>
+					{wizardStep === wizardLastStep ? <McpWizardReview config={config} /> : null}
+					<div className="ref-mcp-edit-actions ref-mcp-wizard-actions">
+						<button type="button" className="ref-mcp-edit-cancel" onClick={onCancel} disabled={isSaving || isDeleting}>
+							{t('common.cancel')}
+						</button>
+						<button
+							type="button"
+							className="ref-mcp-edit-cancel"
+							onClick={goBack}
+							disabled={isSaving || wizardStep === 0}
+						>
+							{t('mcp.wizard.back')}
+						</button>
+						{wizardStep === wizardLastStep ? (
+							<button
+								type="button"
+								className="ref-mcp-edit-save ref-mcp-wizard-primary"
+								onClick={onSave}
+								disabled={isSaving || isDeleting}
+								aria-busy={isSaving}
+							>
+								{isSaving ? t('extensions.host.saving') : t('common.save')}
+							</button>
+						) : (
+							<button
+								type="button"
+								className="ref-mcp-edit-save ref-mcp-wizard-primary"
+								onClick={goNext}
+								disabled={!canGoNext}
+							>
+								{t('mcp.wizard.next')}
+							</button>
+						)}
+					</div>
+				</>
+			) : (
 			<div className="ref-mcp-edit-actions">
 				<button type="button" className="ref-mcp-edit-save" onClick={onSave} disabled={isSaving} aria-busy={isSaving}>
 					{isSaving ? t('extensions.host.saving') : t('common.save')}
@@ -573,6 +707,7 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 					</button>
 				) : null}
 			</div>
+			)}
 		</div>
 	);
 }
@@ -599,6 +734,18 @@ type McpServerRowProps = {
 	deleteBusy?: boolean;
 	/** 授权治理入口（远程 server 展示；缺失时不渲染） */
 	authActions?: ReactNode;
+	/** 信任入口（未信任的 stdio server 展示；缺失时不渲染） */
+	onTrust?: () => void;
+	/** 信任请求进行中（禁用按钮防重复提交） */
+	trustBusy?: boolean;
+	/** 面板分区：IDE 专属 / 宿主继承 / 插件提供 */
+	section: McpServerSection;
+	/** 同名冲突同伴（缺失表示无冲突） */
+	conflict?: McpConflictInfo;
+	/** 工具级开关是否可编辑（内置/插件/只读 server 为 false） */
+	toolsEditable?: boolean;
+	/** 工具级开关持久化回调，失败时抛出以触发回滚 */
+	onToggleTools?: (patch: McpToolTogglePatch) => Promise<void>;
 };
 
 function deriveDisplayMcpStatus(
@@ -649,31 +796,56 @@ function McpServerRow({
 	actionError,
 	deleteBusy = false,
 	authActions,
+	section,
+	conflict,
+	toolsEditable = false,
+	onToggleTools,
+	onTrust,
+	trustBusy = false,
 }: McpServerRowProps) {
 	const { t } = useI18n();
-	const [expanded, setExpanded] = useState(false);
+	// info 冲突详情展开态（徽标点击切换，默认收起）
+	const [showConflict, setShowConflict] = useState(false);
 	
 	const currentStatus = deriveDisplayMcpStatus(config, status, pendingAction);
 	const tools = status?.tools ?? [];
+	const sourceKind = resolveMcpSourceKind(config);
+	const scopeKind = resolveMcpScopeKind(config, section);
 	
 	return (
 		<div className={`ref-mcp-server-row ${config.enabled ? '' : 'ref-mcp-server-row--disabled'}`}>
 			<div className="ref-mcp-server-head">
 				<div className="ref-mcp-server-info">
 					<span className="ref-mcp-server-name">{config.name}</span>
-					{config.isBuiltin ? (
-						<span className="ref-settings-plugins-badge">{t('mcp.builtinBadge')}</span>
-					) : null}
-					{config.pluginSourceName ? (
-						<span className="ref-settings-plugins-badge">{config.pluginSourceName}</span>
-					) : null}
-					{config.source === 'workspace' ? (
-						<span className="ref-settings-plugins-badge">{t('mcp.workspaceBadge')}</span>
+					<span
+						className="ref-mcp-server-badge ref-mcp-server-badge--source"
+						title={`${t('mcp.source.label')}: ${config.pluginSourceName ?? t(resolveMcpSourceKey(sourceKind))}`}
+					>
+						{config.pluginSourceName ?? t(resolveMcpSourceKey(sourceKind))}
+					</span>
+					<span
+						className="ref-mcp-server-badge ref-mcp-server-badge--scope"
+						title={`${t('mcp.scope.label')}: ${t(resolveMcpScopeKey(scopeKind))}`}
+					>
+						{t(resolveMcpScopeKey(scopeKind))}
+					</span>
+					{conflict ? (
+						<button
+							type="button"
+							className="ref-mcp-server-badge ref-mcp-server-badge--conflict"
+							onClick={() => setShowConflict((prev) => !prev)}
+							aria-expanded={showConflict}
+							title={t('mcp.conflict.badge')}
+						>
+							<IconAlert />
+							<span>{t('mcp.conflict.badge')}</span>
+						</button>
 					) : null}
 					<span className="ref-mcp-server-transport">
 						<IconPlug />
 						<span>{config.transport}</span>
 					</span>
+					<McpServerMetricsBadges metrics={status?.toolMetrics} />
 					<StatusBadge status={currentStatus} error={status?.error} />
 				</div>
 				<div className="ref-mcp-server-actions">
@@ -687,6 +859,19 @@ function McpServerRow({
 							/>
 							<span>{t('mcp.form.enabled')}</span>
 						</label>
+					) : null}
+					{onTrust ? (
+						<button
+							type="button"
+							className="ref-mcp-server-action"
+							onClick={onTrust}
+							disabled={trustBusy}
+							aria-busy={trustBusy}
+							aria-label={trustBusy ? t('mcp.action.pending') : t('mcp.action.trust')}
+							title={trustBusy ? t('mcp.action.pending') : t('mcp.action.trust')}
+						>
+							<IconShieldCheck />
+						</button>
 					) : null}
 					{config.enabled && !pendingAction && onStart && onStop && onRestart
 						? currentStatus === 'connected' ? (
@@ -738,9 +923,10 @@ function McpServerRow({
 							<IconTrash />
 						</button>
 					) : null}
-					{authActions}
 				</div>
 			</div>
+
+			{authActions ? <div className="ref-mcp-server-auth-slot">{authActions}</div> : null}
 
 			{actionError ? (
 				<div className="ref-mcp-server-error">
@@ -748,31 +934,50 @@ function McpServerRow({
 					<span>{actionError}</span>
 				</div>
 			) : null}
-			
-			{tools.length > 0 ? (
-				<div className="ref-mcp-server-tools">
-					<button
-						type="button"
-						className="ref-mcp-server-tools-expand"
-						onClick={() => setExpanded(!expanded)}
-					>
-						{expanded ? <IconChevronDown /> : <IconChevronRight />}
-						<span>{t('mcp.toolsCount', { count: tools.length })}</span>
-					</button>
-					{expanded ? (
-						<ul className="ref-mcp-server-tools-list">
-							{tools.map((tool) => (
-								<li key={tool.name} className="ref-mcp-server-tool-item">
-									<span className="ref-mcp-server-tool-name">{tool.name}</span>
-									{tool.description ? (
-										<span className="ref-mcp-server-tool-desc">{tool.description}</span>
-									) : null}
-								</li>
-							))}
-						</ul>
-					) : null}
+
+			{conflict && showConflict ? (
+				<div className="ref-mcp-server-conflict">
+					<span className="ref-mcp-server-conflict-title">{t('mcp.conflict.title')}</span>
+					<p className="ref-mcp-server-conflict-hint">
+						{t('mcp.conflict.hint', { count: conflict.peers.length })}
+					</p>
+					<ul className="ref-mcp-server-conflict-list">
+						{conflict.peers.map((peer) => (
+							<li key={peer.key} className="ref-mcp-server-conflict-item">
+								<span className="ref-mcp-server-conflict-name">{peer.name}</span>
+								<span className="ref-mcp-server-badge">{peer.sourceName ?? t(peer.sourceKey)}</span>
+								<span className="ref-mcp-server-badge">{t(peer.scopeKey)}</span>
+							</li>
+						))}
+					</ul>
+					<div className="ref-mcp-server-conflict-actions">
+						{onEdit ? (
+							<button type="button" className="ref-mcp-auth-action" onClick={onEdit}>
+								{t('mcp.conflict.action.edit')}
+							</button>
+						) : onToggleEnabled ? (
+							<button
+								type="button"
+								className="ref-mcp-auth-action"
+								disabled={toggleBusy}
+								onClick={() => onToggleEnabled(!config.enabled)}
+							>
+								{config.enabled ? t('mcp.conflict.action.disable') : t('mcp.conflict.action.enable')}
+							</button>
+						) : (
+							<span className="ref-mcp-server-conflict-hint">{t('mcp.conflict.action.manage')}</span>
+						)}
+					</div>
 				</div>
 			) : null}
+			
+			<McpServerToolsSection
+				tools={tools}
+				autoApproveTools={config.autoApproveTools ?? EMPTY_TOOL_LIST}
+				disabledTools={config.disabledTools ?? EMPTY_TOOL_LIST}
+				editable={toolsEditable}
+				onToggleTools={onToggleTools}
+			/>
 		</div>
 	);
 }
@@ -1067,8 +1272,21 @@ export function SettingsMcpPanel({
 		return map;
 	}, [inheritedStatuses]);
 
+	// info 跨分区同名冲突：来源/范围取自真实配置，冲突由名称归一组内聚合
+	const conflictMap = useMemo(
+		() =>
+			collectMcpConflicts([
+				{ section: 'owned', servers },
+				{ section: 'inherited', servers: inheritedServers },
+				{ section: 'plugin', servers: pluginServers },
+			]),
+		[servers, inheritedServers, pluginServers],
+	);
+
 	// info 继承 server 切换的 pending 状态（禁用开关防重复点击）
 	const [pendingInheritedToggleIds, setPendingInheritedToggleIds] = useState<string[]>([]);
+	// info 未信任 stdio server 的信任请求 pending（禁用按钮防重复提交）
+	const [pendingTrustIds, setPendingTrustIds] = useState<string[]>([]);
 
 	const startEdit = useCallback((config: McpServerConfig) => {
 		// info 编辑抽屉与 JSON 弹窗互斥，避免两层弹层叠加
@@ -1149,6 +1367,85 @@ export function SettingsMcpPanel({
 			return next;
 		});
 	}, []);
+
+	/** 持久化 IDE 专属 server 的工具开关：先落 IDE 设置域，连接中再重连使下一轮注册生效 */
+	const persistOwnedToolPatch = useCallback(
+		async (config: McpServerConfig, patch: McpToolTogglePatch) => {
+			const nextConfig: McpServerConfig = { ...config, ...patch };
+			const prevServers = servers;
+			onChangeServers(servers.map((s) => (s.id === config.id ? nextConfig : s)));
+			// info 仅连接中的 server 需要立即重连，未连接 server 在下次连接时读取新配置
+			const connected = statusMap.get(config.id)?.status === 'connected';
+			if (!shell || !hasPlatformElectron() || !connected) {
+				return;
+			}
+			try {
+				const result = (await shell.invoke('mcp:ideConnect', config.id, nextConfig)) as
+					| { ok?: boolean; error?: string }
+					| undefined;
+				if (result?.ok === false) {
+					throw new Error(result.error ?? 'mcp-ide-connect-failed');
+				}
+			} catch (err) {
+				// 连接失败回滚 IDE 设置域，避免持久化与运行时不一致
+				onChangeServers(prevServers);
+				throw err;
+			} finally {
+				await onRefreshStatuses();
+			}
+		},
+		[servers, onChangeServers, statusMap, shell, onRefreshStatuses],
+	);
+
+	/** 持久化宿主继承 server 的工具开关：复用现有更新路由/store，连接中的 server 重连生效 */
+	const persistInheritedToolPatch = useCallback(
+		async (config: McpServerConfig, patch: McpToolTogglePatch) => {
+			if (!shell) {
+				throw new Error('mcp-service-unreachable');
+			}
+			// info 更新前记录连接态：更新路由会断开连接并注销工具，需重连让新配置进入下一轮注册
+			const connected = inheritedStatusMap.get(config.id)?.status === 'connected';
+			const result = (await shell.invoke('mcp:saveServer', { ...config, ...patch })) as
+				| { ok?: boolean }
+				| undefined;
+			// info 无回包即服务不可达；显式失败标记同样视为保存失败
+			if (!result || result.ok === false) {
+				throw new Error('mcp-update-failed');
+			}
+			if (connected) {
+				await shell.invoke('mcp:startServer', config.id);
+			}
+			// info 宿主配置与运行时状态同源刷新，保证开关状态回显真实持久化结果
+			await Promise.all([onRefreshInheritedServers?.(), onRefreshInheritedStatuses()]);
+		},
+		[shell, inheritedStatusMap, onRefreshInheritedServers, onRefreshInheritedStatuses],
+	);
+
+	/** 信任未信任的 stdio server：宿主置 isTrusted 并自动连接，随后同源刷新配置与状态 */
+	const handleTrustServer = useCallback(
+		async (id: string) => {
+			if (!shell || pendingTrustIds.includes(id)) {
+				return;
+			}
+			clearActionError(id);
+			setPendingTrustIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+			try {
+				const result = (await shell.invoke('mcp:trustServer', id)) as
+					| { ok?: boolean; error?: string }
+					| undefined;
+				if (result?.ok === false) {
+					setActionErrors((prev) => ({ ...prev, [id]: result.error ?? t('mcp.action.trustFailed') }));
+					return;
+				}
+				await Promise.all([onRefreshInheritedServers?.(), onRefreshInheritedStatuses()]);
+			} catch {
+				setActionErrors((prev) => ({ ...prev, [id]: t('mcp.action.trustFailed') }));
+			} finally {
+				setPendingTrustIds((prev) => prev.filter((item) => item !== id));
+			}
+		},
+		[shell, pendingTrustIds, clearActionError, onRefreshInheritedServers, onRefreshInheritedStatuses, t],
+	);
 
 	const deleteServer = useCallback(async (id: string) => {
 		if (deletingId) return;
@@ -1434,6 +1731,9 @@ export function SettingsMcpPanel({
 				</div>
 			</div>
 
+			{/* 模型自主安装设置卡：总开关 + 包名/URL/命令白名单 */}
+			<SettingsMcpAutonomyCard shell={shell} />
+
 			<div className="ref-settings-mcp-toolbar">
 				<button type="button" className="ref-settings-mcp-add" onClick={startNew}>
 					<IconPlus />
@@ -1540,6 +1840,7 @@ export function SettingsMcpPanel({
 							onCancel={requestCancelEdit}
 							onDelete={() => requestDeleteServer(editingConfig.id)}
 							isNew={!servers.some((s) => s.id === editingConfig.id)}
+							wizard={!servers.some((s) => s.id === editingConfig.id)}
 							isSaving={isSaving}
 							isDeleting={deletingId === editingConfig.id}
 						/>
@@ -1558,6 +1859,8 @@ export function SettingsMcpPanel({
 								<McpServerRow
 									config={config}
 									status={statusMap.get(config.id) ?? null}
+									section="owned"
+									conflict={conflictMap.get(`owned:${config.id}`)}
 									onEdit={() => startEdit(config)}
 									onStart={() =>
 										config.isBuiltin
@@ -1571,6 +1874,8 @@ export function SettingsMcpPanel({
 									pendingAction={pendingActions[config.id]}
 									actionError={actionErrors[config.id] ?? null}
 									deleteBusy={deletingId === config.id}
+									toolsEditable
+									onToggleTools={(patch) => persistOwnedToolPatch(config, patch)}
 									authActions={
 										config.transport === 'stdio' ? null : (
 											<McpServerAuthActions
@@ -1634,6 +1939,8 @@ export function SettingsMcpPanel({
 									<McpServerRow
 										config={{ ...config, enabled: ideEnabled }}
 										status={displayStatus}
+										section="inherited"
+										conflict={conflictMap.get(`inherited:${config.id}`)}
 										onToggleEnabled={(next) => {
 											setPendingInheritedToggleIds((prev) => (prev.includes(config.id) ? prev : [...prev, config.id]));
 											try {
@@ -1644,10 +1951,18 @@ export function SettingsMcpPanel({
 										}}
 										toggleBusy={pendingInheritedToggleIds.includes(config.id)}
 										onResume={ideEnabled ? handleResume : undefined}
+										onTrust={
+											config.isTrusted === false && config.transport === 'stdio'
+												? () => handleTrustServer(config.id)
+												: undefined
+										}
+										trustBusy={pendingTrustIds.includes(config.id)}
 										pendingAction={pendingActions[config.id]}
 										actionError={actionErrors[config.id] ?? null}
 										authActions={ghAuthActions}
 										readOnly
+										toolsEditable={canEditHostServerTools(config)}
+										onToggleTools={(patch) => persistInheritedToolPatch(config, patch)}
 									/>
 								</li>
 							);
@@ -1666,6 +1981,8 @@ export function SettingsMcpPanel({
 								<McpServerRow
 									config={config}
 									status={inheritedStatusMap.get(config.id) ?? null}
+									section="plugin"
+									conflict={conflictMap.get(`plugin:${config.id}`)}
 									onStart={() => handleStartServer(config.id)}
 									onStop={() => handleStopServer(config.id)}
 									onRestart={() => handleRestartServer(config.id)}

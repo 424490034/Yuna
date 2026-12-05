@@ -18,11 +18,18 @@ import {
 	useCallback,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 	type KeyboardEvent,
 } from 'react';
-import type { ActivityGroupSegment, ActivitySegment } from '../../utils/agentChatSegments';
+import { defaultT, useI18nOptional } from '../../i18n';
+import {
+	truncateActivityResultLines,
+	type ActivityGroupSegment,
+	type ActivitySegment,
+} from '../../utils/agentChatSegments';
+import { resolveReadResultView } from '../../utils/readResultViewCore';
 import { AnimatedHeightReveal } from '../common/AnimatedHeightReveal';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 // info 工具结果卡懒加载（与 ChatMarkdown 同因）：静态导入会把 agentResultMonaco →
@@ -30,6 +37,9 @@ import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 const AgentResultCard = lazy(() =>
 	import('./AgentResultCard').then((mod) => ({ default: mod.AgentResultCard })),
 );
+
+/** 活动结果卡默认可见行数，超出部分折叠到展开入口 */
+const ACTIVITY_RESULT_MAX_VISIBLE_LINES = 8;
 
 type DisplayState = 'collapsed' | 'preview' | 'expanded';
 
@@ -183,12 +193,70 @@ function ActivityRow({
 	onOpenFile?: (relPath: string, revealLine?: number, revealEndLine?: number) => void;
 	animateLineReveal: boolean;
 }) {
+	const t = useI18nOptional()?.t ?? defaultT;
 	const readLink = item.agentReadLink;
-	const hasResultCard = Boolean(item.resultLines && item.resultLines.length > 0 && item.resultKind);
-	const hasExpandableBody = Boolean(item.detail || hasResultCard);
+	/** read 结果分流视图：图片交给媒体附件，Markdown 不截断 */
+	const readView = useMemo(
+		() =>
+			item.resultKind === 'read'
+				? resolveReadResultView({
+						...(item.agentReadLink?.path ? { path: item.agentReadLink.path } : {}),
+						...(item.readContentType !== undefined
+							? { contentType: item.readContentType }
+							: {}),
+						lines: item.resultLines ?? [],
+						...(item.mediaPath !== undefined ? { mediaPath: item.mediaPath } : {}),
+						...(item.displayTargets !== undefined
+							? { displayTargets: item.displayTargets }
+							: {}),
+						...(item.mediaWidth !== undefined ? { width: item.mediaWidth } : {}),
+						...(item.mediaHeight !== undefined ? { height: item.mediaHeight } : {}),
+					})
+				: null,
+		[
+			item.resultKind,
+			item.agentReadLink?.path,
+			item.readContentType,
+			item.resultLines,
+			item.mediaPath,
+			item.displayTargets,
+			item.mediaWidth,
+			item.mediaHeight,
+		],
+	);
+	/** read 图片元信息：仅在图片分流命中时提供给媒体附件 */
+	const readImage = readView?.kind === 'image' ? readView.image : null;
+	const hasResultCard = Boolean(
+		item.resultLines &&
+			item.resultKind &&
+			(item.resultLines.length > 0 ||
+				item.resultKind === 'search' ||
+				readView?.kind === 'markdown') &&
+			readView?.kind !== 'image',
+	);
+	/** 网页搜索详情：存在时展开体内渲染来源专用卡 */
+	const hasWebSearch = Boolean(item.webSearch);
+	const hasExpandableBody = Boolean(item.detail || hasResultCard || hasWebSearch);
 	const resultLines = item.resultLines ?? [];
 	const resultKind = item.resultKind ?? 'plain';
+	/** grep 结果由结果卡自行按文件/行折叠，活动组不再预截断 */
+	const isGrepSearch = resultKind === 'search';
+	/** read markdown 需要完整正文，不做行数截断 */
+	const isReadMarkdown = readView?.kind === 'markdown';
+	/** 结果行溢出预览：非 grep/markdown 默认只保留前 8 行 */
+	const resultOverflow = useMemo(
+		() =>
+			isGrepSearch || isReadMarkdown
+				? { visibleLines: resultLines, hiddenLineCount: 0, totalLineCount: resultLines.length }
+				: truncateActivityResultLines(resultLines, ACTIVITY_RESULT_MAX_VISIBLE_LINES),
+		[resultLines, isGrepSearch, isReadMarkdown],
+	);
+	/** 结果行展开状态：独立于行详情展开，避免与结果卡内置展开重复 */
+	const [resultExpanded, setResultExpanded] = useState(false);
 	const [expandedBody, setExpandedBody] = useState(false);
+	const onToggleResultOverflow = useCallback(() => {
+		setResultExpanded((v) => !v);
+	}, []);
 	const onToggleBody = useCallback(() => {
 		setExpandedBody((v) => !v);
 	}, []);
@@ -198,6 +266,18 @@ function ActivityRow({
 			onToggleBody();
 		}
 	}, [onToggleBody]);
+	/** 结果卡实际渲染行：溢出展开时显示全部，否则仅显示前 8 行 */
+	const visibleResultLines = resultExpanded ? resultLines : resultOverflow.visibleLines;
+	/** 存在隐藏行或已展开时才展示溢出提示 */
+	const shouldShowResultOverflow = resultOverflow.hiddenLineCount > 0 || resultExpanded;
+	/** 溢出提示文案：折叠时显示剩余行数，展开时显示总行数 */
+	const resultOverflowText = resultExpanded
+		? t('agent.activity.resultTotalLines', { count: resultOverflow.totalLineCount })
+		: t('agent.activity.resultHiddenLines', { count: resultOverflow.hiddenLineCount });
+	/** 溢出展开按钮文案 */
+	const resultOverflowToggleLabel = resultExpanded
+		? t('agent.activity.resultCollapse')
+		: t('agent.activity.resultExpand', { count: resultOverflow.hiddenLineCount });
 	return (
 		<div className={`ref-activity-group-row ref-activity-group-row--${item.status}`}>
 			<div
@@ -270,6 +350,8 @@ function ActivityRow({
 			<AgentMediaAttachments
 				mediaPath={item.mediaPath}
 				displayTargets={item.displayTargets}
+				{...(readImage && readImage.width !== undefined ? { width: readImage.width } : {})}
+				{...(readImage && readImage.height !== undefined ? { height: readImage.height } : {})}
 				onOpenFile={onOpenFile ? (path) => onOpenFile(path) : undefined}
 			/>
 			{hasExpandableBody ? (
@@ -278,18 +360,40 @@ function ActivityRow({
 						{item.detail ? (
 						<pre className="ref-agent-activity-detail">{item.detail}</pre>
 					) : null}
-						{hasResultCard ? (
-						<Suspense fallback={null}>
-							<AgentResultCard
-								lines={resultLines}
-								kind={resultKind}
-								readSourcePath={item.agentReadLink?.path}
-								onOpenFile={onOpenFile}
-								animateLineReveal={animateLineReveal}
-								forceExpanded
-								hideToggleChrome
-							/>
-						</Suspense>
+						{hasResultCard || hasWebSearch ? (
+						<>
+							<Suspense fallback={null}>
+								<AgentResultCard
+									lines={visibleResultLines}
+									kind={resultKind}
+									readSourcePath={item.agentReadLink?.path}
+									readContentType={item.readContentType}
+									enableReadContentSplit
+									onOpenFile={onOpenFile}
+									diagnostics={item.diagnostics}
+									readDetails={item.readDetails}
+									webSearch={item.webSearch}
+									animateLineReveal={animateLineReveal}
+									forceExpanded
+									hideToggleChrome
+								/>
+							</Suspense>
+							{hasResultCard && shouldShowResultOverflow ? (
+								<div className="ref-activity-result-overflow">
+									<span className="ref-activity-result-overflow-text">{resultOverflowText}</span>
+									<button
+										type="button"
+										className="ref-activity-result-overflow-toggle"
+										aria-expanded={resultExpanded}
+										aria-label={resultOverflowToggleLabel}
+										title={resultOverflowToggleLabel}
+										onClick={onToggleResultOverflow}
+									>
+										<InlineChevron open={resultExpanded} />
+									</button>
+								</div>
+							) : null}
+						</>
 					) : null}
 					</div>
 				</AnimatedHeightReveal>

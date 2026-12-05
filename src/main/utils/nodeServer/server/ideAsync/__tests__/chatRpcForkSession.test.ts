@@ -120,6 +120,12 @@ describe('thread:forkFrom 新会话语义', () => {
     expect(forked?.forkedFromEntryId).toBe('e-a0');
     expect(forked?.forkedAt).toBeGreaterThan(0);
     expect(snapshot.messages[result.id as string]).toHaveLength(2);
+    // info fork 记忆保留起点：复制进来的父 transcript 视为已消费，仅从锚点之后抽取
+    expect(snapshot.memoryState[result.id as string]).toEqual({
+      hasExtracted: true,
+      extractedAt: 2,
+      toolCallsSince: 0,
+    });
     expect(snapshot.threads.some((thread) => thread.id === threadId)).toBe(true);
 
     // info 来源会话 JSONL 未被截断或改写

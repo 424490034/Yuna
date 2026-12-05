@@ -133,4 +133,50 @@ describe('parseSseStream（既有消费回归）', () => {
     const parts = await collect('data: [DONE]\n\n\n\n');
     expect(parts.filter((part) => part.type !== 'stream-start' && part.type !== 'finish')).toHaveLength(0);
   });
+
+  it('usage 缓存读取/写入归属（cached_tokens + cache_creation）', async () => {
+    const parts = await collect(
+      'data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":50,' +
+        '"prompt_tokens_details":{"cached_tokens":400},' +
+        '"cache_creation_input_tokens":100}}\n\n',
+    );
+    const finish = parts.find((part) => part.type === 'finish') as {
+      usage?: {
+        inputTokens?: {
+          cacheRead?: number;
+          cacheWrite?: number;
+          noCache?: number;
+        };
+      };
+    };
+    expect(finish?.usage?.inputTokens?.cacheRead).toBe(400);
+    expect(finish?.usage?.inputTokens?.cacheWrite).toBe(100);
+    expect(finish?.usage?.inputTokens?.noCache).toBe(500);
+  });
+
+  it('工具参数增量逐帧产出且与最终入参一致', async () => {
+    const parts = await collect(
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",' +
+        '"function":{"name":"read","arguments":"{\\"path\\":"}}]}}]}\n\n' +
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,' +
+        '"function":{"arguments":"\\"a.ts\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n',
+    );
+    const deltas = parts
+      .filter((part) => part.type === 'tool-input-delta')
+      .map((part) => (part as { delta: string }).delta);
+    expect(deltas.length).toBeGreaterThan(1);
+    const toolCall = parts.find((part) => part.type === 'tool-call') as {
+      input?: string;
+    };
+    expect(toolCall?.input).toBe('{"path":"a.ts"}');
+    expect(deltas.join('')).toBe(toolCall?.input);
+    const start = parts.find((part) => part.type === 'tool-input-start') as {
+      id?: string;
+    };
+    const end = parts.find((part) => part.type === 'tool-input-end') as {
+      id?: string;
+    };
+    expect(start?.id).toBe('call_1');
+    expect(end?.id).toBe('call_1');
+  });
 });

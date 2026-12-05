@@ -122,7 +122,7 @@ jest.mock('../../../nodeServer/utils/ipcBroadcast', () => ({
 
 jest.mock('../../../nodeServer/mainWindow', () => ({
   __esModule: true,
-  default: { mainWindow: null },
+  default: { mainWindow: null, getMainWindow: () => null },
 }));
 
 jest.mock('../../utils/index', () => ({
@@ -139,11 +139,16 @@ jest.mock('../../utils/taskSamples', () => ({
 jest.mock('../../notice/aria2SystemNotificationBridge', () => ({
   createAria2SystemNotificationBridge: () => ({
     handle: jest.fn(),
+    handleBatch: jest.fn(),
     dispose: jest.fn(),
   }),
 }));
 
 import { Aria2Monitor } from '../Aria2Monitor';
+import {
+  setDownloadCenterTaskStateResolver,
+  setTaskNoticeSink,
+} from '../../notice/aria2TaskNoticeSink';
 
 /** 任务快照 */
 let currentTasks: Array<Record<string, unknown>> = [];
@@ -186,10 +191,14 @@ describe('Aria2Monitor 活动耐久统计', () => {
     mockStore.commitTaskOccurrence.mockClear();
     mockStore.upsertTaskStates.mockClear();
     mockStore.markActivityCoverageGap.mockClear();
+    mockStore.insertNotification.mockClear();
   });
 
   afterEach(() => {
     Aria2Monitor.stop();
+    // 重置模块加载即注册的全局 sink 与解析器，避免跨用例污染
+    setTaskNoticeSink(null);
+    setDownloadCenterTaskStateResolver(null);
     jest.useRealTimers();
   });
 
@@ -256,6 +265,42 @@ describe('Aria2Monitor 活动耐久统计', () => {
         accuracy: 'exact',
       }),
     ]);
+  });
+
+  it('任务从等待进入活动时写入开始通知', async () => {
+    Aria2Monitor.start(client as never);
+    await advanceTick();
+    await advanceTick();
+    await advanceTick();
+
+    currentTasks = [
+      {
+        gid: 'g-start',
+        status: 'waiting',
+        totalLength: '100',
+        completedLength: '0',
+        files: [{ path: '/tmp/start.bin' }],
+      },
+    ];
+    await advanceTick();
+    currentTasks = [
+      {
+        gid: 'g-start',
+        status: 'active',
+        totalLength: '100',
+        completedLength: '10',
+        files: [{ path: '/tmp/start.bin' }],
+      },
+    ];
+    await advanceTick();
+
+    expect(mockStore.insertNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceKey: 'task:g-start:task-start',
+        category: 'task-start',
+        gid: 'g-start',
+      }),
+    );
   });
 
   it('轮询失败标记覆盖率缺口，恢复后完成按恢复精度记录', async () => {

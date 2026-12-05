@@ -27,6 +27,8 @@ export interface SideConversationTabsProps {
 	onClose: (threadId: string) => void;
 	/** 新建 Tab */
 	onCreate: () => void;
+	/** 收起整个侧边对话面板 */
+	onClosePanel: () => void;
 }
 
 /** ◎ 侧边对话标识图标 */
@@ -74,7 +76,7 @@ function PlusIcon(): React.ReactNode {
  * @param props Tab 条属性
  */
 export function SideConversationTabs(props: SideConversationTabsProps): React.ReactNode {
-	const { variant, tabs, activeId, canCreate, t, onSelect, onClose, onCreate } = props;
+	const { variant, tabs, activeId, canCreate, t, onSelect, onClose, onCreate, onClosePanel } = props;
 
 	/** 点击 Tab 主体切换激活 */
 	const handleSelect = useCallback(
@@ -133,6 +135,15 @@ export function SideConversationTabs(props: SideConversationTabsProps): React.Re
 				onClick={onCreate}
 			>
 				<PlusIcon />
+			</button>
+			<button
+				type="button"
+				className="ref-side-conversation-tab-close-panel"
+				title={t('sideConversation.closePanel')}
+				aria-label={t('sideConversation.closePanel')}
+				onClick={onClosePanel}
+			>
+				<CloseIcon />
 			</button>
 		</div>
 	);

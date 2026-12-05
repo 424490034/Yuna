@@ -2,7 +2,7 @@
  * 协作会话共享卡片：放在智能体设置「团队」tab 顶部。
  * host 开关创建/停止本地房间；guest 输入房间号只读加入。
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { useCollabRpc } from '../../apis/collab';
 import type {
@@ -15,8 +15,10 @@ import { CollabHostSection } from './collab/CollabHostSection';
 import { CollabJoinSection } from './collab/CollabJoinSection';
 import { CollabSharedSessionView } from './collab/CollabSharedSessionView';
 import { COLLAB_GUEST_ID_KEY, COLLAB_GUEST_TOKEN_KEY, COLLAB_HOST_TOKEN_KEY, ensureCollabId, readCollabToken, writeCollabToken } from './collab/collabIds';
+import { useCollabGuestKeyPreload } from './collab/useCollabGuestKeyPreload';
 import { useCollabGuestStream } from './collab/useCollabGuestStream';
 import { useCollabHeartbeat, useCollabRestore } from './collab/useCollabLifecycle';
+import { useCollabWriteToken } from './collab/useCollabWriteToken';
 
 interface SettingsCollabShareCardProps {
 	/** 当前线程标识（host 共享目标） */
@@ -40,6 +42,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 	const [displayName, setDisplayName] = useState('');
 	const [hostRelayUrl, setHostRelayUrl] = useState('');
 	const [hostRelayToken, setHostRelayToken] = useState('');
+	const [hostWriteToken, setHostWriteToken] = useState('');
 	const [joinRelayUrl, setJoinRelayUrl] = useState('');
 	const [joinRelayToken, setJoinRelayToken] = useState('');
 	const [guests, setGuests] = useState<CollabGuestView[]>([]);
@@ -90,6 +93,41 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		},
 	});
 
+	/** 写令牌安全文案（禁止拼接令牌与原始错误） */
+	const writeTokenMessages = useMemo(
+		() => ({
+			required: t('settings.collab.writeToken.errorRequired'),
+			failed: t('settings.collab.writeToken.errorFailed'),
+			unreachable: t('settings.collab.writeToken.errorUnreachable'),
+		}),
+		[t],
+	);
+
+	// guest 写令牌输入与提交（令牌仅当前组件状态，不落盘）
+	const {
+		token: writeToken,
+		loading: writeTokenLoading,
+		submitted: writeTokenSubmitted,
+		error: writeTokenError,
+		setToken: setWriteToken,
+		submit: submitWriteToken,
+		reset: resetWriteToken,
+	} = useCollabWriteToken({
+		connectionToken: guestToken,
+		send,
+		messages: writeTokenMessages,
+	});
+
+	// 进房前预取 guest 密钥，失败仅提示不阻塞加入
+	const { status: keyPreloadStatus, retry: retryKeyPreload } = useCollabGuestKeyPreload({
+		active: !guest && !guestRoom,
+		roomId: joinRoomId,
+		relayUrl: joinRelayUrl,
+		relayToken: joinRelayToken,
+		passphrase: joinPassphrase,
+		send,
+	});
+
 	// guest 加入期间心跳并确认房间仍存活
 	useCollabHeartbeat({
 		send,
@@ -99,6 +137,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 			setGuest(null);
 			setGuestRoom(null);
 			setGuestToken('');
+			resetWriteToken();
 			writeCollabToken(COLLAB_GUEST_TOKEN_KEY, '');
 		},
 	});
@@ -109,6 +148,16 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		active: Boolean(guest),
 		send,
 	});
+
+	/** 是否展示写权限入口：仅远端 v3 guest 且宿主要求写权限或已授权 */
+	const writeTokenVisible = useMemo(
+		() =>
+			Boolean(guest) &&
+			guest?.relayGuest === true &&
+			streamState.protocolVersion >= 3 &&
+			(streamState.writeTokenRequired || streamState.writeAccessGranted),
+		[guest, streamState.protocolVersion, streamState.writeAccessGranted, streamState.writeTokenRequired],
+	);
 
 	/** 切换 host 共享状态 */
 	const handleToggleShare = useCallback(async () => {
@@ -134,6 +183,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 							...(hostPassphrase.trim() ? { passphrase: hostPassphrase.trim() } : {}),
 							...(hostRelayUrl.trim() ? { relayUrl: hostRelayUrl.trim() } : {}),
 							...(hostRelayToken.trim() ? { relayToken: hostRelayToken.trim() } : {}),
+							...(hostWriteToken.trim() ? { writeToken: hostWriteToken.trim() } : {}),
 						}
 			);
 			if (!result.ok) {
@@ -145,6 +195,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				setRoom(null);
 				setGuests([]);
 				setHostToken('');
+				setHostWriteToken('');
 				writeCollabToken(COLLAB_HOST_TOKEN_KEY, '');
 				setNotice(t('settings.collab.card.stopped'));
 				return;
@@ -158,6 +209,8 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 			setSharing(true);
 			setRoom(result.room ?? null);
 			setGuests([]);
+			// 写令牌已交给主进程内存持有，界面不再保留
+			setHostWriteToken('');
 			setNotice(t('settings.collab.card.started'));
 			const status = await send({ action: 'status', connectionToken: result.connectionToken });
 			if (status.ok) {
@@ -171,7 +224,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		} finally {
 			setHostLoading(false);
 		}
-	}, [hostLoading, hostPassphrase, hostRelayToken, hostRelayUrl, hostToken, send, sharing, t, threadId]);
+	}, [hostLoading, hostPassphrase, hostRelayToken, hostRelayUrl, hostWriteToken, hostToken, send, sharing, t, threadId]);
 
 	/** 只读加入房间 */
 	const handleJoin = useCallback(async () => {
@@ -208,13 +261,14 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 			writeCollabToken(COLLAB_GUEST_TOKEN_KEY, result.connectionToken);
 			setGuestRoom(result.room ?? null);
 			setGuest(result.guest ?? null);
+			resetWriteToken();
 			setNotice(t('settings.collab.card.joined'));
 		} catch {
 			setError(t('settings.collab.card.unreachable'));
 		} finally {
 			setJoinLoading(false);
 		}
-	}, [displayName, guestId, joinLoading, joinPassphrase, joinRelayToken, joinRelayUrl, joinRoomId, send, t]);
+	}, [displayName, guestId, joinLoading, joinPassphrase, joinRelayToken, joinRelayUrl, joinRoomId, resetWriteToken, send, t]);
 
 	/** 离开房间 */
 	const handleLeave = useCallback(async () => {
@@ -232,6 +286,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 			setGuestRoom(null);
 			setGuest(null);
 			setGuestToken('');
+			resetWriteToken();
 			writeCollabToken(COLLAB_GUEST_TOKEN_KEY, '');
 			setNotice(t('settings.collab.card.left'));
 		} catch {
@@ -239,7 +294,12 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		} finally {
 			setJoinLoading(false);
 		}
-	}, [guestToken, joinLoading, send, t]);
+	}, [guestToken, joinLoading, resetWriteToken, send, t]);
+
+	/** 提交 guest 写令牌（提交中由 hook 内部节流） */
+	const handleSubmitWriteToken = useCallback(() => {
+		void submitWriteToken();
+	}, [submitWriteToken]);
 
 	/** 复制房间号 */
 	const handleCopyRoom = useCallback(async () => {
@@ -262,10 +322,12 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				passphrase={hostPassphrase}
 				relayUrl={hostRelayUrl}
 				relayToken={hostRelayToken}
+				writeToken={hostWriteToken}
 				guests={guests}
 				onChangePassphrase={setHostPassphrase}
 				onChangeRelayUrl={setHostRelayUrl}
 				onChangeRelayToken={setHostRelayToken}
+				onChangeWriteToken={setHostWriteToken}
 				loading={hostLoading}
 				onToggle={handleToggleShare}
 				onCopyRoom={handleCopyRoom}
@@ -285,8 +347,18 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				onChangePassphrase={setJoinPassphrase}
 				onChangeRelayUrl={setJoinRelayUrl}
 				onChangeRelayToken={setJoinRelayToken}
+				writeToken={writeToken}
+				writeTokenVisible={writeTokenVisible}
+				writeTokenLoading={writeTokenLoading}
+				writeTokenGranted={streamState.writeAccessGranted}
+				writeTokenSubmitted={writeTokenSubmitted}
+				writeTokenError={writeTokenError}
+				onChangeWriteToken={setWriteToken}
+				onSubmitWriteToken={handleSubmitWriteToken}
 				onJoin={handleJoin}
 				onLeave={handleLeave}
+				preloadStatus={keyPreloadStatus}
+				onRetryPreload={retryKeyPreload}
 			/>
 			{guest && guestRoom ? (
 				<>

@@ -2,7 +2,7 @@
 key: tool.webFetch
 title: 网页抓取工具描述
 category: tool
-version: 2
+version: 3
 description: web__fetch 工具入口描述
 ---
 

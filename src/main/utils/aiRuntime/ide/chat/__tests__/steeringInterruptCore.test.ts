@@ -6,6 +6,26 @@ import {
   STEERING_TOOL_NOTICE,
 } from '../steeringInterruptCore';
 
+/** 品牌与来源追溯禁词（独立引擎品牌由边界正则判定，避免误伤普通单词） */
+const BANNED_TERMS = [
+  'oh-my-pi',
+  'Oh My Pi',
+  'cherry',
+  'clawx',
+  'omp://',
+  '~/.omp',
+  '对齐',
+  '参照',
+  '同步自',
+  '移植自',
+  '照搬',
+  '摘自',
+  '对标',
+  '基准',
+  '原版',
+  '参考实现',
+];
+
 /** 手动控制的 deferred promise（测试中按需 settle） */
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -26,9 +46,22 @@ function deferredSignal() {
 }
 
 describe('STEERING_TOOL_NOTICE', () => {
-  it('标记文本可让模型识别 steer 中断', () => {
+  it('标记文本承载用户轮内插话语义：优先、续做、经 steer 工具确认', () => {
     expect(STEERING_TOOL_NOTICE).toContain('[steering interrupt');
     expect(STEERING_TOOL_NOTICE).toContain('incomplete');
+    expect(STEERING_TOOL_NOTICE).toContain('interjected');
+    expect(STEERING_TOOL_NOTICE).toContain('supersedes conflicting prior instructions');
+    expect(STEERING_TOOL_NOTICE).toContain('incorporate it into the current work');
+    expect(STEERING_TOOL_NOTICE).toContain('do not abandon that work unless the user says so');
+    expect(STEERING_TOOL_NOTICE).toContain('acknowledge it via the steering tool');
+  });
+
+  it('标记文本不含品牌与来源追溯措辞', () => {
+    const lower = STEERING_TOOL_NOTICE.toLowerCase();
+    for (const term of BANNED_TERMS) {
+      expect(lower).not.toContain(term.toLowerCase());
+    }
+    expect(/(^|[^a-z])omp([^a-z]|$)/i.test(STEERING_TOOL_NOTICE)).toBe(false);
   });
 });
 

@@ -19,6 +19,8 @@ export interface AccumulatedUsage {
   cachedWriteTokens: number;
   // info 推理 token 数（reasoning 模型提供）
   reasoningTokens: number;
+  // info AI credits 纳额度（provider 上报时存在；缺省表示未知，显式 0 有效）
+  aiuNano?: number;
 }
 
 // info 零值常量
@@ -31,11 +33,20 @@ const ZERO_USAGE: AccumulatedUsage = {
   reasoningTokens: 0,
 };
 
+// info 合并可选 AI credits：两侧都未知才保持未知（NULL≠0）
+function mergeAiuNano(a?: number, b?: number): number | undefined {
+  if (a === undefined && b === undefined) {
+    return undefined;
+  }
+  return (a ?? 0) + (b ?? 0);
+}
+
 // info 累加两个 usage — 字段缺失视为 0
 export function mergeUsage(
   a: AccumulatedUsage,
   b: AccumulatedUsage,
 ): AccumulatedUsage {
+  const aiuNano = mergeAiuNano(a.aiuNano, b.aiuNano);
   return {
     inputTokens: a.inputTokens + b.inputTokens,
     outputTokens: a.outputTokens + b.outputTokens,
@@ -43,7 +54,18 @@ export function mergeUsage(
     cachedTokens: a.cachedTokens + b.cachedTokens,
     cachedWriteTokens: a.cachedWriteTokens + b.cachedWriteTokens,
     reasoningTokens: a.reasoningTokens + b.reasoningTokens,
+    ...(aiuNano !== undefined ? { aiuNano } : {}),
   };
+}
+
+// info 读取 provider 上报的 AI credits（兼容 aiuNano/aiu_nano/aiu 三种字段名）
+function readAiuNano(usage: Record<string, unknown>): number | undefined {
+  for (const candidate of [usage.aiuNano, usage.aiu_nano, usage.aiu]) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0) {
+      return candidate;
+    }
+  }
+  return undefined;
 }
 
 // info 从 AI SDK StepResult.usage 提取并归一化
@@ -84,6 +106,8 @@ export function extractStepUsage(step: {
     usage.outputTokenDetails ?? usage.completionTokensDetails;
   const reasoningTokens =
     Number(outputDetails?.reasoningTokens ?? usage.reasoningTokens ?? 0) || 0;
+  // info AI credits 仅在 provider 明确上报时产生键，缺失保持未知
+  const aiuNano = readAiuNano(usage as Record<string, unknown>);
 
   return {
     inputTokens,
@@ -92,6 +116,7 @@ export function extractStepUsage(step: {
     cachedTokens,
     cachedWriteTokens,
     reasoningTokens,
+    ...(aiuNano !== undefined ? { aiuNano } : {}),
   };
 }
 
@@ -100,9 +125,13 @@ export function extractStepUsage(step: {
 export class UsageAccumulator {
   private current: AccumulatedUsage = { ...ZERO_USAGE };
 
-  // info 重置累加器
+  // info 被丢弃尝试的累计用量（安全重试实际产生、已计费的 token）
+  private discarded: AccumulatedUsage = { ...ZERO_USAGE };
+
+  // info 重置累加器（含丢弃尝试累计）
   reset(): void {
     this.current = { ...ZERO_USAGE };
+    this.discarded = { ...ZERO_USAGE };
   }
 
   // info 累加一步的 usage — 返回累加后的快照（可推送给回调）
@@ -122,5 +151,11 @@ export class UsageAccumulator {
   // info 回滚到指定快照（重试失败尝试后丢弃其残留 usage，避免双重累计）
   restoreTo(snapshot: AccumulatedUsage): void {
     this.current = { ...snapshot };
+  }
+
+  // info 累加一次被丢弃尝试的实际用量（计费/观测，不回填当前快照）
+  accumulateDiscarded(usage: AccumulatedUsage): AccumulatedUsage {
+    this.discarded = mergeUsage(this.discarded, usage);
+    return { ...this.discarded };
   }
 }

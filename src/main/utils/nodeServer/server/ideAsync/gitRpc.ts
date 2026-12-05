@@ -70,6 +70,7 @@ import { aiLogger } from '../../../logger';
 import { catalogPromptText, resolveIdeAuxiliaryModelConfig, readAgentSettingsSnapshot } from '../../../aiRuntime/ide/chat/ideChatService';
 import { createLanguageModel } from '../../../aiRuntime/core/modelFactory';
 import { COMMIT_MESSAGE_SYSTEM_FALLBACK } from '../../../git/commitMessageService';
+import type { CommitChangedFile } from '../../../git/conventionalValidationCore';
 // info 提交预检（凭据/禁止路径/提交信息）与 SARIF、provenance 产出
 import {
   createCommitMessageCheck,
@@ -873,9 +874,10 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
         return { ok: false, error: readableError(diffRun.stderr) };
       }
       const statusRun = await runGit(probe.topLevel, ['status', '-z', '-uall']);
-      const untracked = statusRun.ok
-        ? parseGitStatusZ(statusRun.stdout, probe.cwd, probe.topLevel).untrackedRels
-        : [];
+      const statusParsed = statusRun.ok
+        ? parseGitStatusZ(statusRun.stdout, probe.cwd, probe.topLevel)
+        : undefined;
+      const untracked = statusParsed?.untrackedRels ?? [];
       if (diffRun.stdout.trim().length === 0 && untracked.length === 0) {
         return { ok: false, error: 'no-changes' };
       }
@@ -885,6 +887,20 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
           ? [`\n# Untracked files (no diff content):\n${untracked.map((p) => `- ${p}`).join('\n')}`]
           : []),
       ].join('\n');
+      // info 改动文件清单（含新增/重命名/删除状态）供提交信息类型一致性校验
+      const changedFiles: CommitChangedFile[] = (statusParsed?.entries ?? []).map(
+        (entry): CommitChangedFile => ({
+          path: entry.rel,
+          status:
+            entry.untracked || entry.xy.startsWith('A')
+              ? 'added'
+              : entry.renamedFrom
+                ? 'renamed'
+                : entry.xy.includes('D')
+                  ? 'deleted'
+                  : 'modified',
+        }),
+      );
       // info 模型解析：commit 角色显式配置优先，未配置返回 null（不静默回落主模型，渲染层可提示配置）
       const config = resolveIdeAuxiliaryModelConfig('commit');
       if (!config) {
@@ -897,9 +913,16 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
         model: createLanguageModel(config),
         systemText: catalogPromptText('aux.commit.system', COMMIT_MESSAGE_SYSTEM_FALLBACK),
         diffText,
+        changedFiles,
+        projectName: path.basename(probe.cwd),
       });
       aiLogger.info(`[git-rpc] commit message generated: source=${generation.source}`);
-      return { ok: true, message: generation.message, source: generation.source };
+      return {
+        ok: true,
+        message: generation.message,
+        source: generation.source,
+        ...(generation.validation ? { validation: generation.validation } : {}),
+      };
     }
 
     // info 单文件完整 diff（预览面板；full 参数保留兼容，恒返回全量）；rootKey 随 payload 透传

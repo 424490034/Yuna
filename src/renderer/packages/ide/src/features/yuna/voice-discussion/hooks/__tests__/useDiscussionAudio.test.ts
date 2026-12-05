@@ -29,6 +29,8 @@ let audioPlayRejectOnce = false;
 class FakeBuffer {
   /** 音频时长（秒） */
   duration: number;
+  /** 采样率（与 AudioContext 一致；参考帧重采样用） */
+  sampleRate = 16000;
   /** 声道数据（0..duration×采样率 样本，默认静音可注入正弦） */
   channelData: Float32Array;
   constructor(duration: number, fill?: (index: number) => number) {
@@ -222,12 +224,15 @@ describe('useDiscussionAudio', () => {
     await pushAndFlush(result.current, frame(0, 1));
     await pushAndFlush(result.current, frame(0, 2));
     expect(createdSources).toHaveLength(2);
+    expect(result.current.progressSentenceId).toBe(2);
     act(() => {
       result.current.stopAll();
     });
     expect(createdSources[0].stopped).toBe(true);
     expect(createdSources[1].stopped).toBe(true);
     expect(result.current.speaking).toBe(false);
+    // info 进度句归零：避免新开/恢复会话沿用上一会话高亮
+    expect(result.current.progressSentenceId).toBe(-1);
   });
 
   it('decode 连败 2 次 → 粘滞降级：失败句转 audio 队列，后续帧不再解码', async () => {
@@ -337,7 +342,7 @@ describe('useDiscussionAudio', () => {
     expect(createdContexts[0].close).toHaveBeenCalled();
   });
 
-  it('getRefFrame：未播放时回 null，起播后按 currentTime-startAt 切参考帧', async () => {
+  it('getRefFrame：未播放时回 null，起播后按“最近 64ms 窗口”切 16k 参考帧', async () => {
     // info 恒值 0.5 填充声道数据，切片结果可直接按偏移断言
     decodeImpl.mockResolvedValue(new FakeBuffer(1, () => 0.5) as unknown as AudioBuffer);
     const { result } = renderHook(() => useDiscussionAudio());
@@ -346,16 +351,21 @@ describe('useDiscussionAudio', () => {
     await pushAndFlush(result.current, frame(0, 1));
     const source = createdSources[0]!;
     expect(source.startedAt).toBeCloseTo(100.02, 6);
-    // info 播放进度 0（此刻=起播时刻）：切片应为 buffer 头部 1024 样本
+    // info 起播瞬间尚无完整 64ms 历史：回 null
     ctxTime = 100.02;
-    const refAtStart = result.current.getRefFrame();
-    expect(refAtStart).not.toBeNull();
-    expect(refAtStart).toHaveLength(DISCUSSION_FRAME_SAMPLES);
-    expect(refAtStart![0]).toBeCloseTo(0.5, 6);
-    // info 播放推进 0.1s（1600 样本）：切片偏移 1600
+    expect(result.current.getRefFrame()).toBeNull();
+    // info 播放满一个采音帧后：窗口覆盖 buffer 头部 1024 样本
+    ctxTime = 100.02 + 0.064;
+    const refAfterFrame = result.current.getRefFrame();
+    expect(refAfterFrame).not.toBeNull();
+    expect(refAfterFrame).toHaveLength(DISCUSSION_FRAME_SAMPLES);
+    expect(refAfterFrame![0]).toBeCloseTo(0.5, 6);
+    // info 播放推进到 0.1s：窗口仍取最近 64ms（偏移 576）
     ctxTime = 100.12;
     const refMid = result.current.getRefFrame();
     expect(refMid![0]).toBeCloseTo(0.5, 6);
+    // info 延迟 64ms 取更早窗口，仍命中本句
+    expect(result.current.getRefFrame(64)).not.toBeNull();
     // info 播放进度超出 buffer 尾部（1s 时长，此刻=101.03 > 101.02）：回 null
     ctxTime = 101.03;
     expect(result.current.getRefFrame()).toBeNull();
@@ -367,7 +377,7 @@ describe('useDiscussionAudio', () => {
     expect(result.current.getRefFrame()).toBeNull();
   });
 
-  it('getRefFrame：多句链式取当前播放句；stopAll 后回 null', async () => {
+  it('getRefFrame/isAudible：多句链式取当前播放句；stopAll 后回 null', async () => {
     // info 两句不同填充值（第一句 0.1 / 第二句 0.9）区分当前句切片来源
     decodeImpl.mockResolvedValueOnce(new FakeBuffer(2, () => 0.1) as unknown as AudioBuffer);
     decodeImpl.mockResolvedValueOnce(new FakeBuffer(2, () => 0.9) as unknown as AudioBuffer);
@@ -378,6 +388,7 @@ describe('useDiscussionAudio', () => {
     const second = createdSources[1]!;
     // info 第一句起播 100.02 时长 2s；此刻推进到 101.5（第一句播放中）：切片值 0.1
     ctxTime = 101.5;
+    expect(result.current.getPlaybackAudible()).toBe(true);
     expect(result.current.getRefFrame()![0]).toBeCloseTo(0.1, 6);
     // info 此刻推进到 102.5（第二句播放中 102.02 起播）：切片值 0.9
     ctxTime = 102.5;
@@ -387,11 +398,12 @@ describe('useDiscussionAudio', () => {
       first.onended?.();
     });
     expect(result.current.getRefFrame()![0]).toBeCloseTo(0.9, 6);
-    // info stopAll 清队：回 null
+    // info stopAll 清队：回 null 且不再出声
     act(() => {
       result.current.stopAll();
     });
     expect(result.current.getRefFrame()).toBeNull();
+    expect(result.current.getPlaybackAudible()).toBe(false);
     expect(second.stopped).toBe(true);
   });
 });

@@ -1027,6 +1027,9 @@ export enum NodeIPCServerUrl {
   // info gh CLI 设备码登录（发起登录 / 查询登录状态）
   McpGhAuthStart = '/mcp/gh-auth-start',
   McpGhAuthStatus = '/mcp/gh-auth-status',
+  // info 模型自主安装设置读取/更新
+  McpGetBuiltinSettings = '/mcp/get-builtin-settings',
+  McpSetBuiltinSettings = '/mcp/set-builtin-settings',
   McpRetry = '/mcp/retry',
   McpRestart = '/mcp/restart',
   McpTrustServer = '/mcp/trust-server',
@@ -1037,8 +1040,10 @@ export enum NodeIPCServerUrl {
   // info 远程 server 授权治理（重新授权 / 取消授权）
   McpReauthorize = '/mcp/reauthorize',
   McpUnauthorize = '/mcp/unauthorize',
-  // info MCP 连接状态 SSE 事件流（首帧全量快照 + 后续增量推送）
-  McpStatusEvents = '/mcp/status/events',
+  McpMount = '/mcp/mount',
+  McpUnmount = '/mcp/unmount',
+  McpMountList = '/mcp/mount-list',
+  McpDescribe = '/mcp/describe',
 
   // info Feature 设置
   FeatureListSettings = '/ai/feature/list-settings',
@@ -1067,6 +1072,11 @@ export enum NodeIPCServerUrl {
   SchedulerTaskRunNow = '/ai/scheduler/tasks/run-now',
   SchedulerTargetsList = '/ai/scheduler/targets/list',
 
+  // info 通用定时提示
+  SchedulerPromptsList = '/ai/scheduler/prompts/list',
+  SchedulerPromptAdd = '/ai/scheduler/prompts/add',
+  SchedulerPromptCancel = '/ai/scheduler/prompts/cancel',
+
   // info API 网关管理
   GatewayApiKeyList = '/ai/gateway/api-key/list',
   GatewayApiKeyCreate = '/ai/gateway/api-key/create',
@@ -1075,6 +1085,15 @@ export enum NodeIPCServerUrl {
   GatewayModelAliasUpsert = '/ai/gateway/model-alias/upsert',
   GatewayModelAliasDelete = '/ai/gateway/model-alias/delete',
   GatewayUsageQuery = '/ai/gateway/usage/query',
+
+  // info 本地模型网关管理（多网关增删改查与启停）
+  LocalModelGatewayList = '/ai/local-model-gateway/list',
+  LocalModelGatewayCreate = '/ai/local-model-gateway/create',
+  LocalModelGatewayUpdate = '/ai/local-model-gateway/update',
+  LocalModelGatewayRemove = '/ai/local-model-gateway/remove',
+  LocalModelGatewayStart = '/ai/local-model-gateway/start',
+  LocalModelGatewayStop = '/ai/local-model-gateway/stop',
+  LocalModelGatewayResetProvider = '/ai/local-model-gateway/reset-provider',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',
@@ -1167,6 +1186,13 @@ export enum NodeIPCServerUrl {
   AIDraftSave = '/ai/draft/save',
   AIDraftLoad = '/ai/draft/load',
   AIDraftRemove = '/ai/draft/remove',
+
+  // info pi-natives 原生 diff/token 接口（默认 POST）
+  PiNativesDiffLines = '/ai/pi-natives/diff/lines',
+  PiNativesDiffWords = '/ai/pi-natives/diff/words',
+  PiNativesDiffLineRuns = '/ai/pi-natives/diff/line-runs',
+  PiNativesDiffLineRunsWithin = '/ai/pi-natives/diff/line-runs-within',
+  PiNativesCountTokens = '/ai/pi-natives/count-tokens',
 
   // info 输入历史接口
   AIInputHistoryQuery = '/ai/input-history/query',
@@ -1312,6 +1338,8 @@ export enum NodeIPCServerUrl {
   CodeCliAcpClose = '/ai/code-cli/acp/close',
   CodeCliAcpDeleteSession = '/ai/code-cli/acp/session/delete',
   CodeCliAcpSetEnabled = '/ai/code-cli/acp/set-enabled',
+  CodeCliAcpAdapterStatus = '/ai/code-cli/acp/adapter/status',
+  CodeCliAcpAdapterInstall = '/ai/code-cli/acp/adapter/install',
   CodeCliAcpHandshake = '/ai/code-cli/acp/handshake',
   // info 状态快照（T24：渲染层重载重建 state-snapshot）
   CodeCliAcpState = '/ai/code-cli/acp/state',
@@ -1497,8 +1525,6 @@ export enum NodeIPCServerUrl {
   IdeVoiceDuck = '/ide/voice/duck',
   // info IDE 语音避让恢复（恢复当前播放增益）
   IdeVoiceUnduck = '/ide/voice/unduck',
-  // info IDE 本地 TTS 连续 PCM 流（GET SSE）
-  IdeVoicePcmStream = '/ide/voice/pcm-stream',
   // info IDE 语音合成缓存占用统计与清理
   IdeVoiceCacheStats = '/ide/voice/cache/stats',
   IdeVoiceCacheClear = '/ide/voice/cache/clear',
@@ -1514,6 +1540,10 @@ export enum NodeIPCServerUrl {
   SuperAgentTicketBySession = '/ai/superagent/tickets/by-session/:sessionId',
   SuperAgentSettings = '/ai/superagent/settings',
   SuperAgentModels = '/ai/superagent/models',
+  // info 引擎事件流（对话视图增量驱动源，seq 游标）
+  SuperAgentEvents = '/ai/superagent/events',
+  // info 会话绑定（调度助理/worker 逻辑键 → 真实会话线程）
+  SuperAgentSessions = '/ai/superagent/sessions',
   SuperAgentPrompts = '/ai/superagent/prompts',
   // info Super-agent 管理面板：工单动作
   SuperAgentTicketRetry = '/ai/superagent/tickets/:id/retry',

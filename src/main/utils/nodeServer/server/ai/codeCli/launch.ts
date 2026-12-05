@@ -1,6 +1,10 @@
 // info 编码 CLI 启动 handler（三平台终端唤起 + env 注入）
 
-import type { CodeCliId, LaunchToolInput } from '../../../../../../shared/types/codeCli';
+import type {
+  CodeCliId,
+  LaunchToolInput,
+  ResolvedProviderConfig,
+} from '../../../../../../shared/types/codeCli';
 import {
   CodeCli,
   CLI_OWN_LOGIN_PROVIDER_ID,
@@ -19,6 +23,8 @@ import {
   buildLaunchEnv,
   ensureToolInstalled,
 } from './runtime';
+import { resolveConfiguredGatewayRuntime } from '../../../../aiRuntime/gateway/localGateway/localGatewayConfiguredRuntime';
+import { isGatewayProtocolCompatibleWithCli } from '../../../../../../shared/ide/codeCliGatewayProtocols';
 
 // info 启动 CLI 工具（三平台终端唤起 + env 注入）
 export async function launchToolHandler({
@@ -92,6 +98,78 @@ export async function launchToolHandler({
       data: await launchTool(
         { ...baseInput, parameters: loginParam, providerId: undefined, modelId: undefined },
         buildLaunchEnv(preset ?? null, null, undefined),
+        { isSystemInstall },
+      ),
+    };
+  }
+  // info 已配置本地模型网关：按网关 id + 模型实时解析连接，不依赖底层供应商账户
+  if (input.gateway === true && input.gatewaySource === 'configured') {
+    const gatewayId = input.gatewayId?.trim() ?? '';
+    const gatewayModel = input.modelId?.trim() ?? '';
+    if (!gatewayId) {
+      return { data: { success: false, message: '网关模式需要指定已配置网关 id' } };
+    }
+    if (!gatewayModel) {
+      return { data: { success: false, message: '未指定模型，请先在面板中选择模型' } };
+    }
+    const configured = resolveConfiguredGatewayRuntime(gatewayId, gatewayModel);
+    if (!configured) {
+      return {
+        data: {
+          success: false,
+          message: '所选本地模型网关未运行或模型不可用，请先在设置中启动该网关',
+        },
+      };
+    }
+    // info 协议必须与工具兼容（面板已过滤，主进程同源兜底）
+    if (!isGatewayProtocolCompatibleWithCli(input.toolId, configured.protocol)) {
+      return {
+        data: {
+          success: false,
+          message: `所选本地模型网关协议与 ${preset?.name ?? input.toolId} 不兼容`,
+        },
+      };
+    }
+    // info 合成供应商解析结果（baseUrl/apiKey 来自网关，模型为裸名）
+    const configuredResolved: ResolvedProviderConfig = {
+      apiKey: configured.apiKey,
+      baseUrl: configured.baseUrl,
+      model: configured.modelId,
+      providerName: configured.gatewayName,
+      apiProtocol: configured.providerProtocol,
+    };
+    // info antigravity 专属启动：已配置网关直接使用裸模型名，不需要 gemini-api 供应商寻址前缀
+    if (input.toolId === CodeCli.ANTIGRAVITY_CLI) {
+      try {
+        const launchConfig = prepareAntigravityLaunch({
+          providerId: configured.providerId,
+          resolved: configuredResolved,
+          modelOverride: configured.modelId,
+          gateway: true,
+          isShellSafeModelId,
+          gatewayRuntime: {
+            baseUrl: configured.baseUrl,
+            apiKey: configured.apiKey,
+          },
+          useGatewayProviderAddressing: false,
+        });
+        const launchInput: LaunchToolInput = {
+          ...baseInput,
+          modelId: launchConfig.model,
+          geminiDir: launchConfig.geminiDir,
+        };
+        return {
+          data: await launchTool(launchInput, launchConfig.env, { isSystemInstall }),
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { data: { success: false, message } };
+      }
+    }
+    return {
+      data: await launchTool(
+        { ...baseInput, modelId: configured.modelId },
+        buildLaunchEnv(preset ?? null, configuredResolved, undefined),
         { isSystemInstall },
       ),
     };

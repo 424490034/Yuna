@@ -67,20 +67,36 @@ export async function probeSystemExecutable(executable: string): Promise<string 
   }
 }
 
+// info 系统探测刷新 TTL（进入面板默认走 TTL，避免每次重读注册表 + 重探 PATH）
+const SYSTEM_PROBE_REFRESH_TTL_MS = 30_000;
+
+// info 上次刷新时间戳（TTL 判定依据；clearSystemProbeCache 归零）
+let lastRefreshAt = 0;
+
 // info 清空系统探测缓存（测试/会话切换用）
 export function clearSystemProbeCache(): void {
   SYSTEM_PROBE_CACHE.clear();
   SYSTEM_PROBE_INFLIGHT.clear();
+  lastRefreshAt = 0;
 }
 
-// info 失效系统探测缓存并刷新 shell 环境（安装/升级/卸载后调用）
-// info 防止本次会话复用旧 PATH 下的探测结果（如用户新装系统 CLI 后仍判定未安装）
-export async function refreshSystemProbe(): Promise<void> {
+// info 失效系统探测缓存并刷新 shell 环境
+// info 默认走 TTL：窗口内复用已探测结果，避免面板每次进入都触发 reg/where 子进程风暴；
+// info force：安装/升级/卸载后强制失效并重读（防止复用旧 PATH 判定）
+export async function refreshSystemProbe(opts?: { force?: boolean }): Promise<void> {
+  const force = opts?.force === true;
+  // info TTL 内且非强制：保留现有探测缓存直接返回
+  if (!force && lastRefreshAt > 0 && Date.now() - lastRefreshAt < SYSTEM_PROBE_REFRESH_TTL_MS) {
+    return;
+  }
   clearSystemProbeCache();
   try {
     await refreshShellEnv();
   } catch (err) {
     // info 刷新失败不阻断：下一次探测会重新获取 shell 环境，留痕便于排查
     aiLogger.warn(`[SystemProbe] 刷新 shell 环境失败: ${String(err)}`);
+  } finally {
+    // info 记录刷新时间（失败也记录，避免短时间反复重读造成风暴）
+    lastRefreshAt = Date.now();
   }
 }

@@ -5,6 +5,9 @@ import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import { formatThreadRowSubtitle, threadRowTitle } from './threadRowUi';
 import { AcpThreadPendingMark } from './AcpThreadPendingMark';
+import { ThreadRowBadges } from './ThreadRowBadges';
+import { ThreadSearchSnippet } from './ThreadSearchSnippet';
+import { buildThreadRowSearchPreview } from '../../utils/threadSearchPreview';
 
 export type ThreadItemProps = {
 	th: ThreadInfo;
@@ -32,6 +35,10 @@ export type ThreadItemProps = {
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
 	t: TFunction;
+	/** fork 来源父会话标题（Fork 徽标 title 数据源；非 fork 会话不传） */
+	forkParentTitle?: string;
+	/** 当前历史搜索词（空串或未传时保持原有副标题渲染） */
+	searchQuery?: string;
 };
 
 /**
@@ -62,12 +69,18 @@ function ThreadItemImpl(props: ThreadItemProps) {
 		onDeleteThread,
 		onToggleThreadPin,
 		t,
+		forkParentTitle,
+		searchQuery,
 	} = props;
 
 	const owningWs = threadListWorkspace ?? workspace;
 	const isActive =
 		th.id === currentId &&
 		(!workspace || !owningWs || normWorkspaceRootKey(owningWs) === normWorkspaceRootKey(workspace));
+	// info 当前搜索词（空串表示未搜索，保持原有副标题渲染）
+	const query = searchQuery?.trim() ?? '';
+	// info 搜索片段预览：正文命中优先，无片段时回退首条摘要/标题，空结果不渲染
+	const searchPreview = buildThreadRowSearchPreview(query, th);
 
 	return (
 		<div
@@ -118,13 +131,30 @@ function ThreadItemImpl(props: ThreadItemProps) {
 						)}
 					</span>
 					<span className="ref-thread-row-stack">
-						<span className="ref-thread-row-title">
-							{threadRowTitle(t, th)}
+						<span className="ref-thread-row-title-row">
+							<span className="ref-thread-row-title">{threadRowTitle(t, th)}</span>
+							<ThreadRowBadges
+								isCurrent={isActive}
+								isFork={Boolean(th.forkedFromThreadId)}
+								forkParentTitle={forkParentTitle}
+								turnStatus={th.turnStatus}
+								pinned={Boolean(th.pinned)}
+							/>
 							<AcpThreadPendingMark threadId={th.id} />
 						</span>
-						<span className={`ref-thread-row-meta ${isActive ? 'is-active-meta' : ''}`}>
-							{formatThreadRowSubtitle(t, th, isActive)}
-						</span>
+						{query ? (
+							searchPreview ? (
+								<ThreadSearchSnippet
+									preview={searchPreview}
+									className="ref-thread-search-snippet"
+									t={t}
+								/>
+							) : null
+						) : (
+							<span className={`ref-thread-row-meta ${isActive ? 'is-active-meta' : ''}`}>
+								{formatThreadRowSubtitle(t, th, isActive)}
+							</span>
+						)}
 						{(th.fileStateCount && th.fileStateCount > 0) || th.tokenUsage ? (
 							<span className="ref-thread-row-stats">
 								{th.fileStateCount && th.fileStateCount > 0 ? (

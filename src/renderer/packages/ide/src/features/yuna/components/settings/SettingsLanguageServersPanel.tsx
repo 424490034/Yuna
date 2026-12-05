@@ -133,7 +133,7 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 						void runManage({ op: 'setEnabled', enabled: event.target.checked }, 'master');
 					}}
 				/>
-				<span>{t('settings.languageServers.enable')}</span>
+				<S.SwitchTitle>{t('settings.languageServers.enable')}</S.SwitchTitle>
 				<S.SwitchHint>{t('settings.languageServers.enableHint')}</S.SwitchHint>
 			</S.SwitchRow>
 			<S.SwitchRow>
@@ -145,7 +145,7 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 						void runManage({ op: 'setWorkspaceBridge', enabled: event.target.checked }, 'workspaceBridge');
 					}}
 				/>
-				<span>{t('settings.languageServers.workspaceBridge')}</span>
+				<S.SwitchTitle>{t('settings.languageServers.workspaceBridge')}</S.SwitchTitle>
 				<S.SwitchHint>{t('settings.languageServers.workspaceBridgeHint')}</S.SwitchHint>
 			</S.SwitchRow>
 			{!enabled ? <S.Muted>{t('settings.languageServers.disabledHint')}</S.Muted> : null}

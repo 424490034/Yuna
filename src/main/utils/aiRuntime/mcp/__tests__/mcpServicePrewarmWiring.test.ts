@@ -37,6 +37,7 @@ jest.mock('../McpClientRuntime', () => ({
     getTools: (...args: unknown[]) => mockGetTools(...args),
     getAllRuntimeInfos: jest.fn(() => ({})),
     removeRuntimeEntry: jest.fn(),
+    reconcileMountedServers: jest.fn(() => []),
     resetStormGuard: jest.fn(),
     setOnToolListChanged: jest.fn(),
     warmToolsCache: jest.fn(),

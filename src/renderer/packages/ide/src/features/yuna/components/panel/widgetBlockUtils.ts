@@ -17,6 +17,15 @@ export const WIDGET_HEIGHT_MAX = 2400;
 /** iframe 初始高度（px）：加载完成前占位 */
 export const WIDGET_HEIGHT_INITIAL = 220;
 
+/** 高度上报应用阈值（px）：差值小于该值不上屏，抑制流式/动效期间的微抖引发聊天滚动拉锯 */
+export const WIDGET_HEIGHT_APPLY_THRESHOLD_PX = 4;
+
+/** 高度上报合帧间隔（ms）：窗口内多次上报只应用最新值，避免逐条 setHeight 触发宿主滚动风暴 */
+export const WIDGET_RESIZE_FLUSH_INTERVAL_MS = 120;
+
+/** 高度上报静默收敛时间（ms）：停止上报后强制应用最后一次 1-3px 漂移，避免底部被裁 */
+export const WIDGET_RESIZE_SETTLE_MS = 240;
+
 /** 外部脚本 CDN 白名单：与 SKILL.md 输出契约一致，其余外部脚本源被 CSP 拦截 */
 const WIDGET_SCRIPT_CDN_ALLOWLIST = [
 	'https://cdnjs.cloudflare.com',

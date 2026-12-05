@@ -25,6 +25,8 @@ export interface McpOAuthClientProviderOptions {
   silent?: boolean;
   // info 授权请求 scope（step-up 时取 granted∪advertised∪challenged 并集）
   scopes?: string;
+  // info 授权地址回调：真实流程产出授权 URL 时回传宿主（供界面展示/复制，禁止自造）
+  onAuthorizationUrl?: (url: string) => void;
 }
 
 // info MCP OAuth 客户端 Provider
@@ -38,12 +40,15 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
   private oauthState: string | null = null;
   // info 本次授权请求的 scope（并集）
   private scopes: string | undefined;
+  // info 授权地址回调（真实流程产出后交由宿主展示）
+  private onAuthorizationUrl: ((url: string) => void) | undefined;
 
   constructor(options: McpOAuthClientProviderOptions) {
     this.storage = new ElectronOAuthStorage(options.serverUrlHash);
     this.callbackUrl = options.callbackUrl;
     this.silent = options.silent === true;
     this.scopes = options.scopes?.trim() || undefined;
+    this.onAuthorizationUrl = options.onAuthorizationUrl;
   }
 
   // info 生成/返回 OAuth state（SDK 构建授权 URL 时调用，同一轮授权复用同一值）
@@ -106,7 +111,21 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     const url = authorizationUrl.toString();
     // info 授权地址含 state/code_challenge 等一次性参数，日志只保留脱敏结果
     aiLogger.info(`[OAuthProvider] 打开浏览器进行 OAuth 授权: ${sanitizeDiagnosticText(url)}`);
-    await shell.openExternal(url);
+    // info 先回传真实授权地址：浏览器未能自动打开（无头/受限环境）时界面仍可展示并复制
+    this.onAuthorizationUrl?.(url);
+    try {
+      await shell.openExternal(url);
+    } catch (error) {
+      // info 已回传地址时浏览器打开失败不中止等待：用户可复制地址手动完成授权
+      if (!this.onAuthorizationUrl) {
+        throw error;
+      }
+      aiLogger.warn(
+        `[OAuthProvider] 打开系统浏览器失败，改为等待手动授权: ${sanitizeDiagnosticText(
+          error instanceof Error ? error.message : String(error),
+        )}`,
+      );
+    }
   }
 
   // info 保存 PKCE code verifier(重定向到授权页面前调用)

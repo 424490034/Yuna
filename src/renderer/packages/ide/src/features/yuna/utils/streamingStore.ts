@@ -42,6 +42,10 @@ let pending: StreamingSnapshot = committed;
 
 const listeners = new Set<() => void>();
 let emitRafId: number | null = null;
+let lastPublishAt = 0;
+
+/** 流式发布最小间隔：30fps，避免长 markdown 每帧重解析占满主线程拖慢输入 */
+const MIN_PUBLISH_INTERVAL_MS = 1000 / 30;
 
 function subscribe(listener: () => void): () => void {
 	listeners.add(listener);
@@ -58,11 +62,17 @@ export function subscribeStreaming(listener: () => void): () => void {
 	return subscribe(listener);
 }
 
-function flush() {
-	emitRafId = null;
+function publish(force: boolean) {
+	// info 未到发布间隔：保留 pending，下一帧再尝试，避免高频 delta 驱动整棵流式 UI 重渲染
+	const now = performance.now();
+	if (!force && !Object.is(committed, pending) && now - lastPublishAt < MIN_PUBLISH_INTERVAL_MS) {
+		scheduleFlush();
+		return;
+	}
 	if (Object.is(committed, pending)) {
 		return;
 	}
+	lastPublishAt = now;
 	committed = pending;
 	for (const listener of listeners) {
 		listener();
@@ -73,7 +83,12 @@ function scheduleFlush() {
 	if (emitRafId !== null) {
 		return;
 	}
-	emitRafId = requestAnimationFrame(flush);
+	// info 权衡：页签隐藏时 rAF 停摆，pending 会滞留到恢复可见后的下一帧才发布；
+	// 隐藏期间本就无渲染、无需额外兜底，恢复可见后立即 flush，属可接受行为
+	emitRafId = requestAnimationFrame(() => {
+		emitRafId = null;
+		publish(false);
+	});
 }
 
 function writeField<K extends keyof StreamingSnapshot>(key: K, next: StreamingSnapshot[K]) {
@@ -123,7 +138,7 @@ export const streamingStore = {
 			cancelAnimationFrame(emitRafId);
 			emitRafId = null;
 		}
-		flush();
+		publish(true);
 	},
 };
 

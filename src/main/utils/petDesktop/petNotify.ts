@@ -5,6 +5,9 @@ import { BrowserWindow } from 'electron';
 import { winNotification } from '../ElectronNotification';
 import { aiLogger } from '../logger';
 import { getPetSettingsStore } from './petSettingsStore';
+import { isPetChatThreadId } from './petThreadConstants';
+
+export { isPetChatThreadId };
 
 /** 通知类别（收工 / 等待输入） */
 export type PetNotifyKind = 'work-end' | 'waiting-input';

@@ -45,6 +45,11 @@ import {
 } from './pluginFs';
 import { normalizeGitPrefixedSource } from './pluginSourceCore';
 import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSourceResolver';
+import {
+  findPluginDirCaseMatch,
+  formatPluginDirCaseConflict,
+  PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
+} from './pluginDirCaseConflictCore';
 import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './pluginCatalog';
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
@@ -54,6 +59,8 @@ import { buildPluginOriginMetadata } from './pluginBuildApprovalCore';
 import { materializeNpmPackageToTemp, parseNpmSpec, registrySpecError } from './pluginNpmSource';
 import { resolveDshInstallGateError } from './pluginDshGate';
 import { currentDshVersionExemptionKeys } from './pluginDshExemptionStore';
+import { installDeclaredDependencies } from './pluginDependencyInstall';
+import { assertSafePluginName } from './pluginInstallGuardCore';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -186,6 +193,39 @@ export function sanitizeSlug(value: string): string {
     .replace(/[^\w.-]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return cleaned || 'plugin';
+}
+
+/**
+ * 解析大小写安全的安装目标目录。
+ * Windows 下若已存在大小写等价但写法不同的目录，直接拒绝，避免 `Foo`/`foo` 落到同一目录。
+ * @param root 插件根目录
+ * @param slug 目标目录名
+ * @returns 实际安装目录
+ */
+async function resolveCaseSafeInstallTarget(root: string, slug: string): Promise<string> {
+  if (process.platform !== 'win32') {
+    return path.join(root, slug);
+  }
+  let names: string[];
+  try {
+    names = (await fs.promises.readdir(root, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    // info 根目录尚不存在时按目标 slug 直接创建
+    return path.join(root, slug);
+  }
+  const matched = findPluginDirCaseMatch(names, slug);
+  if (matched && matched !== slug) {
+    throw new Error(
+      formatPluginDirCaseConflict({
+        key: slug.toLowerCase(),
+        names: [matched, slug],
+        suggestionKey: PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
+      }),
+    );
+  }
+  return path.join(root, matched ?? slug);
 }
 
 /** 构建可合成的双生态清单（claude 需 skills/commands/agents 之一；codex 需 skills/mcpServers/displayName 之一） */
@@ -379,7 +419,19 @@ async function materializePluginSourceToTemp(params: MaterializePluginSourcePara
     const resolved = resolvePluginStringSource(source, { contentRoot, pluginRoot });
     if (resolved.kind === 'directory') {
       assertInstallablePluginDir(resolved.dir, params, 'Plugin source');
-      return { stageDir: resolved.dir, cleanup: () => undefined };
+      // info 本地源也复制到临时暂存：依赖安装与摘要计算不污染市场源目录
+      const tempRoot = makeTempDir('yuna-plugin');
+      const cleanup = (): void => safeRemove(tempRoot);
+      try {
+        throwIfAborted(params.signal);
+        const stageDir = path.join(tempRoot, 'plugin');
+        fs.cpSync(resolved.dir, stageDir, { recursive: true });
+        throwIfAborted(params.signal);
+        return { stageDir, cleanup };
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
     }
     if (resolved.kind === 'npm') {
       // info npm 源：pack/下载并解包到临时目录；可安装性判定与 dsh 闸门在落盘校验管线统一执行
@@ -514,6 +566,8 @@ interface MarketplaceInstallContext {
 async function loadMarketplaceInstallContext(
   params: InstallMarketplacePluginParams,
 ): Promise<MarketplaceInstallContext> {
+  // info 插件名先做穿越/绝对路径校验，非法值在读取清单与解析目录前即拒绝
+  const safePluginName = assertSafePluginName(params.pluginName);
   const { loadKnownMarketplaces } = await import('./marketplaceStore');
   const marketplaceEntry = loadKnownMarketplaces()[params.marketplaceName];
   if (!marketplaceEntry) {
@@ -524,7 +578,7 @@ async function loadMarketplaceInstallContext(
     throw new Error(`Marketplace manifest unreadable: ${marketplaceEntry.manifestPath}`);
   }
   const entry = loaded.plugins.find(
-    (item) => typeof item?.name === 'string' && String(item.name).trim() === params.pluginName,
+    (item) => typeof item?.name === 'string' && String(item.name).trim() === safePluginName,
   );
   if (!entry) {
     throw new Error(`Plugin "${params.pluginName}" was not found in marketplace "${params.marketplaceName}".`);
@@ -535,7 +589,7 @@ async function loadMarketplaceInstallContext(
     entry,
     manifestPath: marketplaceEntry.manifestPath,
     targetRoot,
-    targetDir: path.join(targetRoot, sanitizeSlug(params.pluginName)),
+    targetDir: await resolveCaseSafeInstallTarget(targetRoot, sanitizeSlug(safePluginName)),
   };
 }
 
@@ -686,6 +740,13 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
     ...(params.signal ? { signal: params.signal } : {}),
   });
   try {
+    // info 暂存目录内安装声明依赖：固定生产依赖且禁用生命周期脚本；
+    // info 失败时只丢弃暂存副本，旧安装保持原样（回滚由 finally 清理保障）
+    await installDeclaredDependencies({
+      dir: staged.stageDir,
+      pluginName: params.pluginName,
+      ...(params.signal ? { signal: params.signal } : {}),
+    });
     // info 暂存目录缺清单时才需要安装期合成元数据（合成会新增文件，摘要不能复用）
     const metadataSynthesized = !isRecognizedPluginDirectorySync(staged.stageDir);
     if (metadataSynthesized && !canSynthesizePluginMetadata(pluginEntry)) {
@@ -785,7 +846,7 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
   }
 }
 
-/** 清单 source 字段 → 来源类型枚举（字符串按 npm / 相对 / git: / URL 区分） */
+/** 清单 source 字段 → 来源类型枚举（字符串按 npm / file / 相对 / git: / URL 区分） */
 export function normalizePluginSourceKind(source: unknown): string {
   if (typeof source === 'string') {
     const trimmed = source.trim();
@@ -798,6 +859,10 @@ export function normalizePluginSourceKind(source: unknown): string {
     }
     if (/^git:(?!\/\/)/i.test(trimmed)) {
       return 'git';
+    }
+    // info vite 侧语义：.json 结尾的相对路径是清单文件源
+    if (/\.json$/i.test(trimmed)) {
+      return 'file';
     }
     // info name@version 形态归为 npm 源（与字符串源解析语义一致；裸名不匹配仍为 relative）
     if (parseNpmSpec(trimmed)) {
@@ -816,6 +881,8 @@ export function normalizePluginSourceKind(source: unknown): string {
     case 'url':
     case 'npm':
     case 'pip':
+    case 'file':
+    case 'directory':
       return kind;
     default:
       return 'unknown';

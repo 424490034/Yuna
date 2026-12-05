@@ -117,4 +117,31 @@ describe('threads:create 工作区根', () => {
 
     expect(setThreadSurfaceOrigin).toHaveBeenCalledWith(created.id, 'edgeBrowser');
   });
+
+  it('桌宠专属线程不进入普通列表与任务面板', async () => {
+    // info 直接登记一个桌宠线程（无工作区根，模拟历史数据）
+    readSnapshot().threads.push({
+      id: 'pet-desktop-main',
+      title: '桌宠对话',
+      createdAt: 1,
+      updatedAt: 1,
+      previewCount: 0,
+      hasUserMessages: false,
+    });
+
+    // info 无根窗口列表不应包含桌宠线程
+    const light = (await chatRpc(
+      makeChatProps('threads:listLight', [], 'win-main'),
+    )) as unknown as { threads: Array<{ id: string }> };
+    expect(light.threads.map((item) => item.id)).not.toContain('pet-desktop-main');
+
+    // info 桌宠任务面板聚合不应包含桌宠线程
+    const grouped = (await chatRpc(
+      makeChatProps('threads:listAllGrouped', [], 'win-main'),
+    )) as unknown as { groups: Array<{ threads: Array<{ id: string }> }> };
+    const groupedIds = grouped.groups.flatMap((group) =>
+      group.threads.map((item) => item.id),
+    );
+    expect(groupedIds).not.toContain('pet-desktop-main');
+  });
 });

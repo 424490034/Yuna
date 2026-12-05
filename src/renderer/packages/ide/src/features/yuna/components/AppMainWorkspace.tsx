@@ -6,6 +6,7 @@
 import {
   Suspense,
   lazy,
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -29,9 +30,11 @@ import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { ComposerRetryStatusBar } from './panel/ComposerRetryStatusBar';
 import { CleanseStatusCard } from './panel/CleanseStatusCard';
 import { useThreadCost } from '../hooks/useThreadCost';
 import { useLoopRunStatus } from '../hooks/loopRunStore';
+import { useAutoRetryStatus } from '../hooks/autoRetryStore';
 import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
@@ -139,6 +142,8 @@ import {
   normalizeWorkspaceRelPath,
   workspaceRelPathsEqual,
 } from '../utils/agentFileChangesFromGit';
+import { filterTabsForDiskReconcile } from '../utils/workspaceTabReconcile';
+import { buildConversationRenderKey } from '../utils/agentTurnFocus';
 import { writeStoredColorMode } from '../utils/colorMode';
 import { debugLog } from '../utils/debugLog';
 import { type ComposerMode } from './menus/ComposerPlusMenu';
@@ -157,8 +162,9 @@ import { composerSegmentsActions } from '../utils/composerStore';
 import { isImagePath, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import { buildRetryResendSegments, resolveRetryUserMessage, shouldResetInlineResendOnThreadChange } from '../utils/retryResend';
 import {
-  computeComposerContextUsedEstimate,
   computeComposerDraftEstimate,
+  computeMessageContextUsedEstimate,
+  mergeContextEstimates,
   resolveContextWindowForMeter,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange } from '../utils/composerAtMention';
@@ -874,6 +880,8 @@ function AppMainWorkspaceInner() {
     setCapabilitySettings,
     startupWindowPreference,
     onChangeStartupWindowPreference,
+    chatAutoScrollEnabled,
+    onChangeChatAutoScrollEnabled,
   } = useAppShellSettings();
 
   /** 平台模型同步信号：models 域广播计数（驱动平台桥接落库重跑） */
@@ -2384,13 +2392,13 @@ function AppMainWorkspaceInner() {
           snippetById.set(hit.threadId, hit.snippet);
         }
       }
-      // info 命中片段挂到派生条目的 subtitleFallback 展示（不污染全局 threads 状态）
+      // info 命中片段挂到派生条目的 searchSnippet 展示（不污染全局 threads 状态，保留原副标题作回退）
       for (const t of visibleThreads) {
         const snippet = snippetById.get(t.id);
-        if (snippet !== undefined) {
+        if (snippet) {
           extras.push({
             ...t,
-            subtitleFallback: snippet || t.subtitleFallback,
+            searchSnippet: snippet,
           });
         }
       }
@@ -3380,7 +3388,7 @@ function AppMainWorkspaceInner() {
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
     void loadMessages(currentId, onMessagesLoaded);
-  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace, setAwaitingReply, setStreamingThreadId]);
+  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace, setAwaitingReply, setStreamingThreadId, setComposerModePersist]);
 
   /** 工作区切换序号（丢弃过期切换的后续处理） */
   const workspaceSwitchSeqRef = useRef(0);
@@ -3916,7 +3924,20 @@ function AppMainWorkspaceInner() {
         showTransientToast(false, t('app.codeCliAcpModelRequired'));
         return;
       }
-      // info 确保目标会话：仅新会话可选 CLI（入口已按 hasConversation 锁定），无 currentId 时自动创建
+      // info 已有会话切换智能体需确认：换绑会结束旧 ACP 会话并开启新会话
+      const existingBinding = currentId ? codeCliAcpBindingsRef.current[currentId] : null;
+      if (hasConversation && existingBinding?.cliId !== cliId) {
+        const confirmed = window.confirm(
+          t('app.codeCliAcpSwitchConfirm', {
+            from: existingBinding?.cliId ?? t('app.codeCliAcpBuiltinAgent'),
+            to: cliId,
+          }),
+        );
+        if (!confirmed) {
+          return;
+        }
+      }
+      // info 确保目标会话：无 currentId 时自动创建（已有会话按 T46 换绑语义重建）
       let targetThreadId = currentId;
       if (!targetThreadId) {
         try {
@@ -4045,7 +4066,7 @@ function AppMainWorkspaceInner() {
         }
       }
     },
-    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t, workspace, currentThreadModelId, defaultModel],
+    [shell, currentId, hasConversation, refreshThreads, setCurrentId, showTransientToast, t, workspace, currentThreadModelId, defaultModel],
   );
 
   /** 模式行点击（+ 菜单）：新线程阶段存在 ACP 绑定时先解绑并终止后端会话，恢复内置模式选中态 */
@@ -4590,6 +4611,7 @@ function AppMainWorkspaceInner() {
     refreshLayoutWindowAvailability,
     onChangeBotIntegrations,
     closeSettingsPage,
+    isPersistingSettings,
   } = useSettingsPersistence({
     shell,
     setTransitionOrigin,
@@ -4619,6 +4641,10 @@ function AppMainWorkspaceInner() {
     layoutMode,
     layoutPinnedBySurface,
     startupWindowPreference,
+    chatAutoScrollEnabled,
+    showTransientToast,
+    saveSuccessMessage: t('settings.persistence.saveSuccess'),
+    saveFailureMessage: t('settings.persistence.saveFailure'),
   });
 
   const {
@@ -5891,20 +5917,17 @@ function AppMainWorkspaceInner() {
    * rootKey 限定对账根（watcher 单根事件透传），缺省全量对账。
    */
   const reconcileOpenTabsFromDisk = useCallback(
-    async (rootKeyFilter?: string) => {
+    async (rootKeyFilter?: string, changedPaths?: readonly string[]) => {
       if (!shell) {
         return;
       }
-      const targets = openTabs.filter((tab) => {
-        // info 只读/虚拟文档/未落盘草稿不参与磁盘对账（无真实磁盘基线）
-        if (tab.readonly || tab.virtualContent || typeof tab.draft === 'string' || !tab.filePath.trim()) {
-          return false;
-        }
-        if (rootKeyFilter && (tab.rootKey ?? MAIN_ROOT_KEY) !== rootKeyFilter) {
-          return false;
-        }
-        return true;
-      });
+      // info watcher 带路径时按路径精确对账，避免 agent 写单文件触发全部打开 tab 重读
+      const targets = filterTabsForDiskReconcile(
+        openTabs,
+        rootKeyFilter,
+        changedPaths,
+        MAIN_ROOT_KEY,
+      );
       for (const tab of targets) {
         const rel = tab.filePath.trim();
         const rootKey = tab.rootKey ?? MAIN_ROOT_KEY;
@@ -6036,14 +6059,42 @@ function AppMainWorkspaceInner() {
     );
   }, [activeExternalChange, reloadExternalChangedTab, ignoreExternalChangedTab, t]);
 
-  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 刷新 git + 打开 tab 磁盘对账
-  const onWorkspaceFsChanged = useCallback(
-    (payload: { rootKey?: string }) => {
-      bumpTreeEpoch();
+  /** git 刷新静默合并计时器：agent 连续写文件时避免每次 watcher 都跑完整 git status */
+  const gitRefreshTimerRef = useRef<number | null>(null);
+
+  /** 静默窗口结束后刷新 git 状态（只保留最后一次） */
+  const scheduleGitRefresh = useCallback(() => {
+    if (gitRefreshTimerRef.current !== null) {
+      window.clearTimeout(gitRefreshTimerRef.current);
+    }
+    gitRefreshTimerRef.current = window.setTimeout(() => {
+      gitRefreshTimerRef.current = null;
       void refreshGit();
-      void reconcileOpenTabsFromDisk(payload.rootKey);
+    }, 600);
+  }, [refreshGit]);
+
+  // info 卸载清理 git 静默刷新计时器
+  useEffect(
+    () => () => {
+      if (gitRefreshTimerRef.current !== null) {
+        window.clearTimeout(gitRefreshTimerRef.current);
+        gitRefreshTimerRef.current = null;
+      }
     },
-    [bumpTreeEpoch, refreshGit, reconcileOpenTabsFromDisk],
+    [],
+  );
+
+  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 静默刷新 git + 按路径对账打开 tab
+  const onWorkspaceFsChanged = useCallback(
+    (payload: { rootKey?: string; paths?: string[] }) => {
+      // info 目录树刷新是后台更新，降为可中断渲染，避免 watcher 连续事件阻塞输入
+      startTransition(() => {
+        bumpTreeEpoch();
+      });
+      scheduleGitRefresh();
+      void reconcileOpenTabsFromDisk(payload.rootKey, payload.paths);
+    },
+    [bumpTreeEpoch, scheduleGitRefresh, reconcileOpenTabsFromDisk],
   );
   useWorkspaceFileWatcher({
     shell,
@@ -6980,6 +7031,7 @@ function AppMainWorkspaceInner() {
     onMessagesScroll,
     scrollMessagesToBottom,
     scheduleMessagesScrollToBottom,
+    registerProgrammaticBottomScrollWrite,
     syncMessagesScrollIndicators,
   } = useMessagesScroll({
     hasConversation,
@@ -6989,6 +7041,8 @@ function AppMainWorkspaceInner() {
     messagesThreadId,
     messagesThreadIdRef,
     awaitingReply,
+    autoScrollEnabled: chatAutoScrollEnabled,
+    trackKey: buildConversationRenderKey(messagesThreadId, composerMode),
   });
 
   /**
@@ -7273,6 +7327,12 @@ function AppMainWorkspaceInner() {
    * 3) 已用优先取主进程下发的权威值（usage 锚定估算），未下发时才回退本地字符级估算
    */
 
+  /** 历史消息 token 估算：仅在消息变化时重算，输入区每次按键只叠加当前草稿 */
+  const messagesContextEstimate = useMemo(
+    () => computeMessageContextUsedEstimate(messages),
+    [messages],
+  );
+
   const computeComposerContextMeter = useCallback(
     (segments: ComposerSegment[]) => {
       const effectiveModelId = currentThreadModelId || defaultModel;
@@ -7285,12 +7345,10 @@ function AppMainWorkspaceInner() {
       if (!resolved) {
         return null;
       }
-      const localEstimate = computeComposerContextUsedEstimate({
-        messages,
-        composerSegments: segments,
-      });
-      // info 草稿片段恒由本地估算（主进程权威值只覆盖已落库历史，草稿尚未发送）
-      const draftTokens = computeComposerDraftEstimate(segments).tokens;
+      // info 历史估算按消息缓存，每次输入只重算当前草稿并叠加
+      const draftEstimate = computeComposerDraftEstimate(segments);
+      const localEstimate = mergeContextEstimates(messagesContextEstimate, draftEstimate);
+      const draftTokens = draftEstimate.tokens;
       const authoritative = currentId ? contextUsageByThread[currentId] : undefined;
       // info 权威值必须与当前会话模型一致才可采信：会话内切换模型后旧阈值作废，回退本地解析
       const usableAuthoritative =
@@ -7322,7 +7380,7 @@ function AppMainWorkspaceInner() {
       modelEntries,
       maxContextByModelId,
       contextUsageByThread,
-      messages,
+      messagesContextEstimate,
     ],
   );
 
@@ -7332,6 +7390,8 @@ function AppMainWorkspaceInner() {
 
   // info 循环运行态订阅（AK5）：loop_state 推送写入外部 store，此处订阅当前线程驱动状态行
   const loopRunStatus = useLoopRunStatus(currentId);
+  // info 自动重试进行态订阅：auto_retry 推送写入外部 store，此处订阅当前线程驱动状态行
+  const autoRetryStatus = useAutoRetryStatus(currentId);
   // info 循环停止请求进行中（按钮禁用防重复提交）
   const [loopStopping, setLoopStopping] = useState(false);
   /** 停止循环：发送 /loop stop（主进程命令），请求期间禁用按钮 */
@@ -7369,6 +7429,7 @@ function AppMainWorkspaceInner() {
       topSlot: (
         <>
           <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+          <ComposerRetryStatusBar retry={autoRetryStatus} />
           <CleanseStatusCard
             cleanse={cleanseRunStatus}
             onStop={handleCleanseStop}
@@ -7425,6 +7486,7 @@ function AppMainWorkspaceInner() {
     [
       // info 状态行快照变化（轮次推进/出现/消失）需刷新 topSlot
       loopRunStatus,
+      autoRetryStatus,
       handleLoopStop,
       loopStopping,
       cleanseRunStatus,
@@ -7644,6 +7706,34 @@ function AppMainWorkspaceInner() {
         ? modelPillBottomRef
         : modelPillInlineRef;
 
+  /** 会话标题按 id 索引（Fork 徽标父标题 tooltip 数据源，覆盖当前工作区与侧栏各分组） */
+  const threadTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of threads) {
+      map.set(row.id, row.title);
+    }
+    for (const ws of agentSidebarWorkspaces) {
+      for (const row of [...ws.todayThreads, ...ws.archivedThreads]) {
+        if (!map.has(row.id)) {
+          map.set(row.id, row.title);
+        }
+      }
+    }
+    return map;
+  }, [threads, agentSidebarWorkspaces]);
+
+  /** 解析会话 Fork 父标题（非 fork 或父标题缺失时返回 undefined） */
+  const resolveForkParentTitle = useCallback(
+    (th: ThreadInfo): string | undefined => {
+      if (!th.forkedFromThreadId) {
+        return undefined;
+      }
+      const title = threadTitleById.get(th.forkedFromThreadId)?.trim();
+      return title ? title : undefined;
+    },
+    [threadTitleById],
+  );
+
   /** 会话列表行渲染器 */
   const renderThreadItem = useCallback(
     (th: ThreadInfo, threadListWorkspace?: string | null) => (
@@ -7666,6 +7756,8 @@ function AppMainWorkspaceInner() {
         onDeleteThread={onDeleteThread}
         onToggleThreadPin={onToggleThreadPin}
         t={t}
+        forkParentTitle={resolveForkParentTitle(th)}
+        searchQuery={threadSearch}
       />
     ),
     [
@@ -7684,6 +7776,8 @@ function AppMainWorkspaceInner() {
       onDeleteThread,
       onToggleThreadPin,
       workspace,
+      resolveForkParentTitle,
+      threadSearch,
     ],
   );
 
@@ -7715,6 +7809,8 @@ function AppMainWorkspaceInner() {
         onDeleteThread={onDeleteThread}
         onToggleThreadPin={onToggleThreadPin}
         t={t}
+        forkParentTitle={resolveForkParentTitle(th)}
+        searchQuery={threadSearch}
       />
     ),
     [
@@ -7737,6 +7833,8 @@ function AppMainWorkspaceInner() {
       onDeleteThread,
       onToggleThreadPin,
       workspace,
+      resolveForkParentTitle,
+      threadSearch,
     ],
   );
 
@@ -7902,6 +8000,14 @@ function AppMainWorkspaceInner() {
     [hasConversation, setComposerSegments],
   );
 
+  /** 侧边对话助手正文内命令点击执行：复用终端执行通道 */
+  const handleSideRunCommand = useCallback(
+    (cmd: string) => {
+      shell?.invoke('terminal:execLine', cmd).catch(console.error);
+    },
+    [shell],
+  );
+
   /** 摘要回传：纯文本填入主对话输入框并提示 */
   const handleSideSummaryInsert = useCallback(
     (summary: string) => {
@@ -7951,9 +8057,24 @@ function AppMainWorkspaceInner() {
         onSummaryInsert={handleSideSummaryInsert}
         // info 侧边对话消息内文件 chip 点击打开工作区文件（与主对话同一宿主回调）
         onFileClick={composerExplorerOpenRel}
+        // info 助手正文内文件 chip / 命令点击：与主对话同一宿主回调
+        onOpenAgentFile={onAgentConversationOpenFile}
+        onRunCommand={handleSideRunCommand}
+        // info 分叉成功后切换到新会话（与主对话分叉行为一致）
+        onOpenThread={onSelectThread}
       />
     ),
-    [shell, currentId, layoutMode, sideConversationDeps, handleSideSummaryInsert, composerExplorerOpenRel],
+    [
+      shell,
+      currentId,
+      layoutMode,
+      sideConversationDeps,
+      handleSideSummaryInsert,
+      composerExplorerOpenRel,
+      onAgentConversationOpenFile,
+      handleSideRunCommand,
+      onSelectThread,
+    ],
   );
 
   // info 插件槽位上下文：当前线程 id / 工作区根目录 / 工作流 id（缺省 null）/ 文案函数
@@ -8061,6 +8182,8 @@ function AppMainWorkspaceInner() {
     showScrollToBottomButton,
     scrollMessagesToBottom,
     scheduleMessagesScrollToBottom,
+    registerProgrammaticBottomScrollWrite,
+    autoScrollEnabled: chatAutoScrollEnabled,
     agentPlanSummaryCard,
     teamSession,
     teamTurns,
@@ -10401,6 +10524,7 @@ function AppMainWorkspaceInner() {
       threadTitle: currentThreadTitle,
       workspaceRoot: workspace,
       onClose: () => void closeSettingsPage(),
+      isPersistingSettings,
       defaultModel,
       modelProviders,
       modelEntries,
@@ -10431,6 +10555,8 @@ function AppMainWorkspaceInner() {
       onChangeCapabilitySettings: setCapabilitySettings,
       startupWindowPreference,
       onChangeStartupWindowPreference,
+      chatAutoScrollEnabled,
+      onChangeChatAutoScrollEnabled,
       editorSettings,
       onChangeEditorSettings,
       onPersistLanguage: (loc) => void onPersistLanguage(loc),
@@ -10469,6 +10595,7 @@ function AppMainWorkspaceInner() {
       currentId,
       currentThreadTitle,
       closeSettingsPage,
+      isPersistingSettings,
       defaultModel,
       modelProviders,
       modelEntries,
@@ -10498,6 +10625,8 @@ function AppMainWorkspaceInner() {
       setCapabilitySettings,
       startupWindowPreference,
       onChangeStartupWindowPreference,
+      chatAutoScrollEnabled,
+      onChangeChatAutoScrollEnabled,
       editorSettings,
       onChangeEditorSettings,
       onPersistLanguage,
@@ -10864,7 +10993,7 @@ function AppMainWorkspaceInner() {
             composerKnowledgeBases={composerKnowledgeBases.bases}
             selectedKnowledgeBaseIds={composerKnowledgeBases.selectedIds}
             onToggleKnowledgeBase={handleToggleKnowledgeBase}
-            // info 编码 CLI ACP 选择器（T20：仅新会话渲染入口，hasConversation 锁定；菜单项引用稳定随依赖重算）
+            // info 编码 CLI ACP 选择器（新会话直接进入；已有会话切换时由 handleSelectCodeCli 二次确认）
             codeCliItems={codeCliMenuItems}
             onSelectCodeCli={handleSelectCodeCli}
             onOpenCodeCliSettings={handleOpenCodeCliSettings}

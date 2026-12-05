@@ -36,7 +36,7 @@ const MAX_API_THROW_SPEED = 3600;
 /** 解析注册实例列表（instances 优先，兼容旧单实例字段 instance 包装为单元素数组） */
 const resolveWanted = (
   opt: PetPhysicsDriverOptions,
-): readonly { id: string; size: number }[] | null => {
+): readonly { id: string; size: number; fixed?: boolean }[] | null => {
   if (opt.instances !== undefined) {
     return opt.instances;
   }
@@ -59,6 +59,8 @@ export type PetDriverInteractionSlice = {
   endDrag: () => void;
   /** 双击弹弓（向上初速；petId 缺省取首个） */
   slingshot: (petId?: string) => void;
+  /** 读取实例渲染快照（拖动结束换算主进程持久化坐标） */
+  getSnapshot?: (petId?: string) => PetDriverSnapshot | null;
 };
 
 /** 对外 API 动作入参（按实例路由） */
@@ -174,6 +176,12 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     inst.body.resting = false;
     inst.body.vx = velocity.gentle ? 0 : velocity.vx;
     inst.body.vy = velocity.gentle ? 0 : velocity.vy;
+    // info 固定位置实例不保留甩抛初速，落点即最终位置
+    if (inst.fixed) {
+      inst.body.vx = 0;
+      inst.body.vy = 0;
+      inst.body.resting = true;
+    }
     if (!last) {
       return;
     }
@@ -340,6 +348,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
             item.id === other.id &&
             item.x === other.x &&
             item.y === other.y &&
+            item.size === other.size &&
             item.facing === other.facing &&
             item.scaleY === other.scaleY &&
             item.peeked === other.peeked

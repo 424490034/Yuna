@@ -22,6 +22,22 @@ export interface SettingEnv {
   fallback?: true | 'blank';
 }
 
+// info 设置项 UI 元数据（渲染层通用设置面板消费；主进程为唯一真源）
+export interface SettingUiMetadata {
+  // info 归属标签页
+  tab: 'context' | 'prompt';
+  // info 分组标题
+  group: string;
+  // info 标签文案 i18n key
+  labelKey: string;
+  // info 描述文案 i18n key
+  descriptionKey: string;
+  // info 组内排序（越小越靠前）
+  order?: number;
+  // info 编辑器形态
+  editor?: 'json' | 'directory-list';
+}
+
 // info 设置项定义（注册输入）
 export interface SettingDefinition {
   // info 点分 id（如 agent.xdevTools），直映射现有嵌套设置键
@@ -40,6 +56,10 @@ export interface SettingDefinition {
   env?: string | SettingEnv;
   // info 凭证标记（读/导出脱敏）
   credential?: boolean;
+  // info 数组跨层合并语义（append=低层在前高层追加；replace=高层整体替换，默认 append）
+  merge?: 'append' | 'replace';
+  // info UI 元数据（渲染层设置面板消费）
+  ui?: SettingUiMetadata;
   // info 写入前校验（加载 / 解析 / 写入统一执行）
   validate?: (value: unknown) => void;
   // info 归一化（写入 / 加载 / 解析前统一钳制）
@@ -62,6 +82,10 @@ export interface SettingHandle {
   readonly enumValues: readonly string[];
   // info 凭证标记
   readonly isCredential: boolean;
+  // info 数组跨层合并语义
+  readonly merge: 'append' | 'replace';
+  // info UI 元数据
+  readonly ui?: SettingUiMetadata;
   // info 类型化文本解析
   parse(text: string): unknown;
 }
@@ -127,6 +151,8 @@ function buildHandle(definition: SettingDefinition): SettingHandle {
     type: definition.type,
     enumValues: definition.enumValues ?? [],
     isCredential: definition.credential === true,
+    merge: definition.merge ?? 'append',
+    ...(definition.ui ? { ui: definition.ui } : {}),
     parse: (text: string) => prepareSettingValue(definition, parseByType(definition.type, text)),
   };
 }
@@ -150,6 +176,11 @@ export function allSettings(): readonly SettingHandle[] {
 // info 按 id 查询句柄
 export function lookupSetting(id: string): SettingHandle | undefined {
   return byId.get(id);
+}
+
+// info 按 UI 标签页筛选句柄（声明顺序，忽略无 ui 元数据项）
+export function settingsByTab(tab: SettingUiMetadata['tab']): readonly SettingHandle[] {
+  return ordered.filter((handle) => handle.ui?.tab === tab);
 }
 
 // info 从注册表注销单个设置（插件停用时回收贡献）

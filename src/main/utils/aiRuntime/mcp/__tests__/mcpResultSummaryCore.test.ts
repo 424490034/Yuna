@@ -98,13 +98,13 @@ describe('mcpResultToTextSummary structuredContent 渲染', () => {
     expect(summary).toContain('"a"');
   });
 
-  it('未知内容类型保留 JSON 占位并把 structuredContent 一并输出', () => {
+  it('音频内容输出可读摘要并把 structuredContent 一并输出', () => {
     const summary = mcpResultToTextSummary({
       content: [{ type: 'audio', data: 'xxx' }],
       structuredContent: { ok: true },
       isError: false,
     } as unknown as McpCallToolResponse);
-    expect(summary).toContain('"type":"audio"');
+    expect(summary).toContain('[Audio:');
     expect(summary).toContain('"ok": true');
   });
 

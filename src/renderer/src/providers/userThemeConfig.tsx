@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { ReactReduxContext } from 'react-redux';
 import { Theme, ThemeClassNameHandout } from '../consts/theme';
+import { IpcMainKey } from '../consts/ipcRenderer';
 import type { AllReducers } from '../reducers';
 
 type UserThemeProviderProps = {
@@ -101,6 +102,15 @@ export const UserThemeProvider = ({ children }: UserThemeProviderProps) => {
 
   useEffect(() => {
     applyDocumentTheme(theme);
+    /** 仅主窗口上报主题，避免壁纸等独立窗口覆盖桌宠主题 */
+    const path = window.location.pathname;
+    const isMainShell = path === '/' || path.endsWith('/index.html');
+    if (!isMainShell) {
+      return;
+    }
+    /** 主题方案同步给主进程，由主进程转发桌宠窗口 */
+    const scheme = theme === Theme.Dark ? 'dark' : 'light';
+    window.electron?.ipcRenderer.sendMessage(IpcMainKey.PetDesktopTheme, [{ scheme }]);
   }, [theme]);
 
   // 切换应用主题并同步根节点

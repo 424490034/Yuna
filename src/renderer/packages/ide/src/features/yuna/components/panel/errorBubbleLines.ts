@@ -1,11 +1,15 @@
 /**
- * errorBubbleLines — 错误气泡折叠纯函数。
+ * errorBubbleLines — 错误气泡与错误横幅折叠纯函数。
  *
- * 超过 8 行时只保留前 8 行，并给出省略行数；未超限原样展示。
+ * transcript 错误气泡超过 8 行时只保留前 8 行；失败轮错误横幅摘要最多 4 行。
+ * 两者共用同一套折叠算法，仅阈值按场景拆分。
  */
 
-/** 错误气泡折叠前展示的最大行数 */
+/** transcript 错误气泡折叠前展示的最大行数 */
 export const ERROR_BUBBLE_MAX_LINES = 8;
+
+/** 失败轮错误横幅摘要展示的最大行数 */
+export const ERROR_BANNER_MAX_LINES = 4;
 
 /** 错误气泡折叠视图 */
 export interface ErrorBubbleView {
@@ -38,4 +42,17 @@ export function splitErrorBubbleLines(
     hiddenLines: lines.length - limit,
     collapsed: true,
   };
+}
+
+/**
+ * 计算失败轮错误横幅的摘要视图（默认 4 行）。
+ * @param content 错误原文
+ * @param maxLines 摘要阈值（缺省 ERROR_BANNER_MAX_LINES）
+ */
+export function splitErrorBannerLines(
+  content: string,
+  maxLines: number = ERROR_BANNER_MAX_LINES,
+): ErrorBubbleView {
+  // info 横幅与 transcript 共用折叠算法，仅阈值不同
+  return splitErrorBubbleLines(content, maxLines);
 }

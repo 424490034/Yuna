@@ -23,7 +23,9 @@ import {
   saveInstallStatus,
   maskApiKey,
   runPackageInstall,
+  isToolInstallInFlight,
 } from './runtime';
+import { ensureAcpAdapter, hasAcpAdapter } from './acpAdapter';
 
 // info 启动 CLI 工具（拆分至 launch.ts 保持文件行数合规）
 export { launchToolHandler } from './launch';
@@ -33,19 +35,78 @@ export { launchToolHandler } from './launch';
 // info - 失效探测缓存并刷新 shell env：PATH 字符串同步取最新值（否则外部新装 CLI 落在新 PATH 目录时探测永远查不到）
 // info - not-installed 工具探测系统 PATH，命中则置为 installed-system（面板识别但不受托管）
 // info - installed-system 工具复查：系统安装已消失则降级 not-installed，允许面板重新安装
+// info - installing/updating 中断残留自愈：进程被强杀时状态机无法闭合，按磁盘事实纠正（否则 ACP 菜单长期过滤掉该工具）
 export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
   await refreshSystemProbe();
   const states = await BinaryPreferenceStore.getToolStates();
-  const pending = (Object.keys(CODE_CLI_TOOL_PRESET_MAP) as CodeCliId[]).filter(
-    (id) => {
-      const st = states[id];
-      return (
-        !st ||
-        st.installStatus === 'not-installed' ||
-        st.installStatus === 'installed-system'
-      );
-    },
-  );
+  const allIds = Object.keys(CODE_CLI_TOOL_PRESET_MAP) as CodeCliId[];
+  const pending = allIds.filter((id) => {
+    const st = states[id];
+    return (
+      !st ||
+      st.installStatus === 'not-installed' ||
+      st.installStatus === 'installed-system'
+    );
+  });
+  // info 中断残留候选：仅取真实不在安装锁内的工具，避免误改正在执行的安装状态
+  const interrupted = allIds.filter((id) => {
+    const status = states[id]?.installStatus;
+    return (
+      (status === 'installing' || status === 'updating') &&
+      !isToolInstallInFlight(id)
+    );
+  });
+  if (interrupted.length > 0) {
+    await Promise.all(
+      interrupted.map(async (id) => {
+        const preset = CODE_CLI_TOOL_PRESET_MAP[id];
+        if (!preset) return;
+        // info 磁盘是事实源：托管版本存在即视为安装已完成，纠正为 installed 并补齐版本
+        let managedVersion: string | null = null;
+        try {
+          managedVersion = await BinaryManager.getInstalledVersion(id);
+        } catch {
+          managedVersion = null;
+        }
+        if (managedVersion) {
+          await enqueueWrite(async () => {
+            // info 写队列内复查：排队期间可能已启动新的安装，此时不得改写其状态机
+            if (isToolInstallInFlight(id)) return;
+            const cur = await BinaryPreferenceStore.getToolStates();
+            const curState = cur[id];
+            const status = curState?.installStatus;
+            if (status !== 'installing' && status !== 'updating') return;
+            // info 自愈为已装：清空历史失败原因与旧自报版本，避免残留错误态污染面板
+            const next = {
+              ...(curState ?? createEmptyState()),
+              installStatus: 'installed' as const,
+              version: managedVersion,
+            };
+            delete next.installError;
+            delete next.reportedVersion;
+            await BinaryPreferenceStore.setToolState(id, next);
+          });
+          return;
+        }
+        // info 托管未装：系统 PATH 命中则降级 installed-system，否则回到 not-installed 允许重新安装
+        const sysPath = await probeSystemExecutable(preset.executable);
+        await enqueueWrite(async () => {
+          // info 写队列内复查：排队期间可能已启动新的安装，此时不得改写其状态机
+          if (isToolInstallInFlight(id)) return;
+          const cur = await BinaryPreferenceStore.getToolStates();
+          const curState = cur[id];
+          const status = curState?.installStatus;
+          if (status !== 'installing' && status !== 'updating') return;
+          const next = {
+            ...(curState ?? createEmptyState()),
+            installStatus: (sysPath ? 'installed-system' : 'not-installed') as CodeCliToolState['installStatus'],
+          };
+          delete next.installError;
+          await BinaryPreferenceStore.setToolState(id, next);
+        });
+      }),
+    );
+  }
   if (pending.length > 0) {
     await Promise.all(
       pending.map(async (id) => {
@@ -82,7 +143,7 @@ export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
       }),
     );
   }
-  // info 返回最新（含系统安装回填/降级结果）
+  // info 返回最新（含系统安装回填/降级与中断态自愈结果）
   return { data: await BinaryPreferenceStore.getToolStates() };
 }
 
@@ -152,8 +213,8 @@ export async function installToolHandler({
     const result = await runPackageInstall(toolId, 'installing');
     return { data: result };
   }
-  // info 系统已有安装时跳过重复安装（保留）：安装前刷新系统探测缓存，命中则标记 installed-system 并返回
-  await refreshSystemProbe();
+  // info 系统已有安装时跳过重复安装（保留）：安装前强制刷新系统探测缓存，命中则标记 installed-system 并返回
+  await refreshSystemProbe({ force: true });
   const sysPath = await probeSystemExecutable(preset.executable);
   if (sysPath) {
     await saveInstallStatus(preset.id, 'installed-system');
@@ -176,11 +237,23 @@ export async function installToolHandler({
   }
   // info 实际安装委托 runPackageInstall（互斥锁 + installing/installed/error 状态机 + installed 复验 + own latest 缓存失效内建）
   const result = await runPackageInstall(preset.id, 'installing');
-  // info 安装成功后刷新系统探测缓存，避免会话内按 stale PATH 判定未装
+  // info 安装成功后强制刷新系统探测缓存，避免会话内按 stale PATH 判定未装
   if (result.ok) {
-    await refreshSystemProbe();
+    await refreshSystemProbe({ force: true });
     // info 技能随安装同步（失败不阻断安装结果）
     await installCliSkill(preset).catch(() => undefined);
+    // info adapter 型 CLI 随安装补齐 ACP adapter（失败仅记录，状态行承载重试）
+    if (hasAcpAdapter(preset.id)) {
+      const adapter = await ensureAcpAdapter(preset.id);
+      if (!adapter.ok) {
+        return {
+          data: {
+            ...result,
+            message: `${result.message ? `${result.message}；` : ''}${adapter.message ?? 'ACP adapter 安装失败'}`,
+          },
+        };
+      }
+    }
   }
   return { data: result };
 }
@@ -197,7 +270,7 @@ export async function upgradeToolHandler({
   if (!preset) {
     const result = await runPackageInstall(toolId, 'updating', targetVersion);
     if (result.ok) {
-      await refreshSystemProbe();
+      await refreshSystemProbe({ force: true });
     }
     return { data: result };
   }
@@ -214,7 +287,19 @@ export async function upgradeToolHandler({
   // info 升级委托 runPackageInstall（互斥锁 + updating/installed/error 状态机；显式 target 时 upgradeTool 内建 mise prune 清理旧版本；含 installed 复验 + own latest 缓存失效）
   const result = await runPackageInstall(preset.id, 'updating', targetVersion);
   if (result.ok) {
-    await refreshSystemProbe();
+    await refreshSystemProbe({ force: true });
+    // info 升级后按 preset pin 重新确保 ACP adapter（adapter 版本独立于 CLI 版本）
+    if (hasAcpAdapter(preset.id)) {
+      const adapter = await ensureAcpAdapter(preset.id);
+      if (!adapter.ok) {
+        return {
+          data: {
+            ...result,
+            message: `${result.message ? `${result.message}；` : ''}${adapter.message ?? 'ACP adapter 安装失败'}`,
+          },
+        };
+      }
+    }
   }
   return { data: result };
 }
@@ -255,6 +340,10 @@ export async function removeToolHandler({
   if (!result.ok) {
     return { data: result };
   }
+  // info adapter 型 CLI 卸载时同步移除 ACP adapter（失败不阻断 CLI 卸载，避免残留进程锁）
+  if (hasAcpAdapter(preset.id)) {
+    await BinaryManager.removeAcpAdapter(preset.id).catch(() => undefined);
+  }
   // info 重置状态（保留）：卸载后置 not-installed（setToolState 内部写队列串行化，与安装状态写天然互斥）
   await BinaryPreferenceStore.setToolState(preset.id, {
     ...createEmptyState(),
@@ -262,7 +351,7 @@ export async function removeToolHandler({
   });
   // info 技能随卸载移除（归属校验不通过则保持不动）
   await uninstallCliSkill(preset).catch(() => undefined);
-  await refreshSystemProbe();
+  await refreshSystemProbe({ force: true });
   return { data: { ok: true } };
 }
 

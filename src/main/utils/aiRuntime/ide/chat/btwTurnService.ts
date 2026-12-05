@@ -4,7 +4,12 @@
  * 依赖注入（模型解析/构造/生成），便于脱离运行时与主进程图单测。
  */
 
-import { buildSideTurnMessages, createSideTurnStore, type SideTurnStore } from './sideTurnCore';
+import {
+  buildSideTurnMessages,
+  createSideTurnStore,
+  SIDE_CHANNEL_NO_TOOLS_REMINDER,
+  type SideTurnStore,
+} from './sideTurnCore';
 
 /** 模型解析结论（结构兼容宿主解析器） */
 export interface BtwModelResolution {
@@ -117,6 +122,7 @@ export function createBtwTurnRunner(deps: BtwTurnRunnerDeps): BtwTurnRunner {
         const result = await deps.generate({
           model: deps.createModel(resolution.config),
           system:
+            `${SIDE_CHANNEL_NO_TOOLS_REMINDER}\n\n` +
             '你是侧路问答助手。回答需简洁、直接，基于给定侧路历史与当前问题；' +
             '不要假设已执行任何工具或修改文件。',
           messages: buildSideTurnMessages(history, question),

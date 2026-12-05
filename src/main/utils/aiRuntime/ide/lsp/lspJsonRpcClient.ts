@@ -19,9 +19,14 @@ import type {
 } from 'vscode-jsonrpc/node';
 import {
 	DidChangeWatchedFilesNotification, DidOpenTextDocumentNotification, ExitNotification, InitializeRequest,
-	InitializedNotification, PublishDiagnosticsNotification, ShutdownRequest,
+	InitializedNotification, LogMessageNotification, PublishDiagnosticsNotification, ShutdownRequest,
 } from 'vscode-languageserver-protocol';
-import type { FileEvent, InitializeParams, ServerCapabilities } from 'vscode-languageserver-protocol';
+import type {
+	FileEvent,
+	InitializeParams,
+	LogMessageParams,
+	ServerCapabilities,
+} from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
 import { samplePerfAsync } from '../../perf/perfSampling';
 import {
@@ -41,6 +46,14 @@ import {
 } from './lspRpcSupport';
 import type { LspClientHandlers } from './lspRpcSupport';
 import type { LspRegistrationListener } from './lspSessionTypes';
+import {
+	buildProcessExitError,
+	buildTsserverExitError,
+	isTypeScriptLanguageServer,
+	LspServerExitTracker,
+	matchTsserverExitLog,
+} from './lspServerExitDetection';
+import type { LspServerStatus } from './lspServerExitDetection';
 import { LspServerProcess } from './lspServerProcess';
 import type { LspServerSpec } from './lspServerProcess';
 
@@ -82,6 +95,10 @@ export class LspJsonRpcClient {
 	private capabilities: ServerCapabilities | null = null;
 	/** 是否已请求关闭（stop 后置真） */
 	private closed = false;
+	/** 服务器失败态（子进程退出后拒绝在途与后续请求） */
+	private readonly exitTracker = new LspServerExitTracker();
+	/** 是否为 TypeScript 语言服务器（决定是否解析 tsserver 退出日志） */
+	private readonly typescriptServer: boolean;
 	/** 根规模桶（握手时按工作区根数量确定，供后续请求维度采样） */
 	private rootScale: RootScaleBucket = 'empty';
 	/** 连接建立时注册的订阅句柄（诊断与反向请求应答） */
@@ -115,6 +132,7 @@ export class LspJsonRpcClient {
 	constructor(spec: LspServerSpec, handlers: LspClientHandlers = {}) {
 		this.spec = spec;
 		this.handlers = handlers;
+		this.typescriptServer = isTypeScriptLanguageServer(spec.command, spec.args);
 		let resolveProjectLoaded = (): void => undefined;
 		this.projectLoaded = new Promise<void>((resolve) => {
 			resolveProjectLoaded = resolve;
@@ -122,13 +140,24 @@ export class LspJsonRpcClient {
 		this.resolveProjectLoaded = resolveProjectLoaded;
 		this.process = new LspServerProcess(spec, {
 			onStderr: (text) => this.logger.info(`[ide-lsp] ${spec.serverId} stderr: ${text.trimEnd()}`),
-			onExit: (info) => this.handleProcessExit(info.expected, info.code),
+			onExit: (info) => this.handleProcessExit(info.expected, info.code, info.signal),
+			onStdoutClosed: (reason) => this.handleStreamClosed(reason),
 		});
 	}
 
 	/** 服务器能力（未完成握手为 null） */
 	get serverCapabilities(): ServerCapabilities | null {
 		return this.capabilities;
+	}
+
+	/** 会话状态（子进程退出后为 error） */
+	get serverStatus(): LspServerStatus {
+		return this.exitTracker.status;
+	}
+
+	/** 失败原因（未进入失败态为 null） */
+	get failureReason(): Error | null {
+		return this.exitTracker.error;
 	}
 
 	/** 当前动态注册的能力方法名（供诊断与测试） */
@@ -151,9 +180,14 @@ export class LspJsonRpcClient {
 		return this.registrationBus.onUnregistration(listener);
 	}
 
-	/** 会话是否仍可用（连接存在且进程在运行） */
+	/** 会话是否仍可用（连接存在、进程在运行且未进入失败态） */
 	isRunning(): boolean {
-		return !this.closed && this.connection !== null && this.process.isRunning();
+		return (
+			!this.closed &&
+			this.exitTracker.status === 'running' &&
+			this.connection !== null &&
+			this.process.isRunning()
+		);
 	}
 
 	/** 保持子进程存活：仅重置空闲回收计时，不发送协议消息 */
@@ -230,6 +264,8 @@ export class LspJsonRpcClient {
 		params: RequestParam<P>,
 		timeoutMs?: number
 	): Promise<R> {
+		// info 已进入失败态时直接抛出退出原因，避免调用方把空结果误当成功
+		this.exitTracker.throwIfFailed();
 		const connection = this.requireConnection(type.method);
 		this.process.touch();
 		const dimensions = buildLspPerfDimensions({
@@ -241,13 +277,20 @@ export class LspJsonRpcClient {
 		return samplePerfAsync(
 			'lsp',
 			() =>
-				withTimeout(connection.sendRequest(type, params), timeoutMs ?? this.requestTimeoutMs(), type.method),
+				this.trackPending(() =>
+					withTimeout(
+						connection.sendRequest(type, params),
+						timeoutMs ?? this.requestTimeoutMs(),
+						type.method
+					)
+				),
 			dimensions
 		);
 	}
 
 	/** 发送通知（不等待响应；写入失败会拒绝） */
 	async notify<P>(type: NotificationType<P>, params: RequestParam<P>): Promise<void> {
+		this.exitTracker.throwIfFailed();
 		const connection = this.requireConnection(type.method);
 		this.process.touch();
 		await connection.sendNotification(type, params);
@@ -320,18 +363,90 @@ export class LspJsonRpcClient {
 		return this.connection;
 	}
 
-	/** 进程退出处理：清理连接与订阅，异常退出时上报（主动关闭不报错） */
-	private handleProcessExit(expected: boolean, code: number | null): void {
+	/** 登记在途请求：服务器进入失败态时立即以退出原因拒绝，避免挂起至超时 */
+	private trackPending<R>(run: () => Promise<R>): Promise<R> {
+		return new Promise<R>((resolve, reject) => {
+			let settled = false;
+			const detach = this.exitTracker.track((error) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				reject(error);
+			});
+			run().then(
+				(value) => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					detach();
+					resolve(value);
+				},
+				(error: unknown) => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					detach();
+					reject(error instanceof Error ? error : new Error(String(error)));
+				}
+			);
+		});
+	}
+
+	/** 进程退出处理：清理连接与订阅，异常退出时记录失败态并上报（主动关闭不报错） */
+	private handleProcessExit(expected: boolean, code: number | null, signal: NodeJS.Signals | null): void {
 		this.settleProjectLoad();
+		if (!expected && !this.closed) {
+			const failure = buildProcessExitError({
+				serverId: this.spec.serverId,
+				code,
+				signal: signal ?? null,
+			});
+			// info 仅首次失败上报，避免 tsserver 已失败后进程再退出时重复通知
+			if (this.exitTracker.fail(failure)) {
+				this.handlers.onError?.(failure);
+			}
+		}
 		disposeAll(this.subscriptions);
 		// info 连接销毁会一次性拒绝所有挂起请求，避免调用方永久等待
 		if (this.connection) {
 			this.connection.dispose();
 			this.connection = null;
 		}
-		if (!expected && !this.closed) {
-			this.handlers.onError?.(new Error(`语言服务器 ${this.spec.serverId} 异常退出（code=${code ?? 'null'}）`));
+	}
+
+	/** stdout 先于进程退出关闭：进程可能仍存活，按失败态处理并终止失效会话 */
+	private handleStreamClosed(reason: 'end' | 'error'): void {
+		if (this.closed) {
+			return;
 		}
+		this.failServer(
+			buildProcessExitError({
+				serverId: this.spec.serverId,
+				code: null,
+				signal: null,
+				detail: reason === 'end' ? 'stdout closed' : 'stdout read failed',
+			})
+		);
+	}
+
+	/** 记录失败态：拒绝在途请求、结算项目加载并终止已失效的连接与进程 */
+	private failServer(error: Error): void {
+		if (!this.exitTracker.fail(error)) {
+			return;
+		}
+		this.logger.error(`[ide-lsp] ${error.message}`);
+		this.settleProjectLoad();
+		this.handlers.onError?.(error);
+		// info wrapper 仍存活但子进程已死：销毁连接并终止进程，下一次请求按需重建
+		disposeAll(this.subscriptions);
+		if (this.connection) {
+			this.connection.dispose();
+			this.connection = null;
+		}
+		this.process.killNow();
 	}
 
 	/** 关闭握手（失败与非零响应均忽略，关闭流程不因 server 异常而阻塞） */
@@ -351,7 +466,7 @@ export class LspJsonRpcClient {
 		}
 	}
 
-	/** 订阅诊断推送与项目加载进度 */
+	/** 订阅诊断推送、项目加载进度与服务器日志 */
 	private subscribeDiagnostics(connection: MessageConnection): void {
 		this.subscriptions.push(
 			connection.onNotification(PublishDiagnosticsNotification.type, (params) => {
@@ -360,8 +475,22 @@ export class LspJsonRpcClient {
 			}),
 			connection.onNotification(LspProgressNotification, (params) => {
 				this.handleProgress(params);
+			}),
+			connection.onNotification(LogMessageNotification.type, (params) => {
+				this.handleServerLogMessage(params);
 			})
 		);
+	}
+
+	/** 处理服务器日志：tsserver 子进程退出时进入失败态并终止失效会话 */
+	private handleServerLogMessage(params: LogMessageParams): void {
+		if (!this.typescriptServer || this.closed) {
+			return;
+		}
+		const exit = matchTsserverExitLog(params.message);
+		if (exit) {
+			this.failServer(buildTsserverExitError({ serverId: this.spec.serverId, exit }));
+		}
 	}
 
 	/** 首个 didOpen：进度服务器等待其进度结束，静默服务器按固定窗口兜底 */

@@ -15,6 +15,10 @@ import {
 } from './settingsPanelHosts';
 import { EcosystemPanelHost, MarketPanelHost } from './settingsAggregateHosts';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
+import { SettingsGlobalSearch } from './SettingsGlobalSearch';
+import type { SettingsSearchTarget } from './settingsGlobalSearchCore';
+import { orderSettingsNavIds } from './settingsSectionOrder';
+import { SettingsFieldAux } from './SettingsFieldAux';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
@@ -80,9 +84,29 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	phase7: 'settings.title.phase7',
 };
 
+/** 生成侧栏导航项（白名单全集按显式分区顺序排列，缺失项安全保留在末尾） */
+/** 各导航的分组导语 i18n key（未列出的导航不渲染导语） */
+const NAV_LEAD_KEY: Partial<Record<SettingsNavId, string>> = {
+	general: 'settings.lead.general',
+	knowledge: 'settings.lead.knowledge',
+	models: 'settings.lead.models',
+	agents: 'settings.lead.agents',
+	scheduler: 'settings.lead.scheduler',
+	search: 'settings.lead.search',
+	ecosystem: 'settings.lead.ecosystem',
+	externalCalls: 'settings.lead.externalCalls',
+	tools: 'settings.lead.tools',
+	localModels: 'settings.lead.localModels',
+	pet: 'settings.lead.pet',
+	persona: 'settings.lead.persona',
+	diagnostics: 'settings.lead.diagnostics',
+	sessionTransfer: 'settings.lead.sessionTransfer',
+	phase7: 'settings.lead.phase7',
+};
+
 /** 生成侧栏导航项（按白名单顺序） */
 function navItemsForT(t: (key: string) => string): NavItem[] {
-	return ALL_SETTINGS_NAV_IDS.map((id) => ({ id, label: t(`settings.nav.${id}`) }));
+	return orderSettingsNavIds(ALL_SETTINGS_NAV_IDS).map((id) => ({ id, label: t(`settings.nav.${id}`) }));
 }
 
 const SETTINGS_SIDEBAR_KEY = 'yuna:settings-sidebar-w-v1';
@@ -335,16 +359,20 @@ interface SettingsPageContentProps {
 	shell: SettingsPageProps['shell'];
 	/** 工作区是否打开 */
 	workspaceOpen: boolean;
+	/** 全量保存是否进行中 */
+	isPersistingSettings?: boolean;
 }
 
 /** 设置页壳层内容：只接收结构性 props，设置域字段变化不重渲染本层与导航 */
 export const SettingsPageContent = memo(function SettingsPageContent(props: SettingsPageContentProps) {
-	const { onClose, initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen } = props;
+	const { onClose, initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen, isPersistingSettings } = props;
 	const { t } = useI18n();
 	const navItems = useMemo(() => navItemsForT(t), [t]);
 	// info 旧导航 id 经重定向映射解析为一级导航 + 聚合面板初始 tab
 	const resolvedInitial = useMemo(() => resolveSettingsNavRequest(initialNav), [initialNav]);
 	const [nav, setNav] = useState<SettingsNavId>(resolvedInitial.nav);
+	// info 当前分组导语键；未配置的导航不渲染导语
+	const navLeadKey = NAV_LEAD_KEY[nav];
 	const [initialTab, setInitialTab] = useState(resolvedInitial.tab);
 	// info 市场页「管理」跳转生态页时携带的目标 tab；旧能力源深链解析为来源视图
 	const [ecosystemTab, setEcosystemTab] = useState<EcosystemTabId | null>(() =>
@@ -352,6 +380,8 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 	);
 	const [sidebarWidth, setSidebarWidth] = useState(() => readSettingsSidebarWidth());
 	const [navPending, startNavTransition] = useTransition();
+	// info 搜索选中后的分区高亮标记（取值 nav:tab，短暂展示后清除）
+	const [searchHighlight, setSearchHighlight] = useState<string | null>(null);
 
 	// info useTransition 返回的 start 每次渲染都会重建，不能作为 effect 依赖：
 	// info 否则 effect 每次渲染都会重放「外部导航请求」并把用户点击切回的页面覆盖回去（死循环 + 导航失效）
@@ -420,6 +450,25 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 		});
 	}, []);
 
+	/** 搜索结果跳转：切换一级导航并落到目标分区，同时标记分区高亮 */
+	const handleSearchNavigate = useCallback((target: SettingsSearchTarget) => {
+		startNavTransitionRef.current(() => {
+			setNav(target.nav);
+			setInitialTab(target.tab);
+			setEcosystemTab(target.nav === 'ecosystem' && target.tab === 'sources' ? 'sources' : null);
+		});
+		setSearchHighlight(`${target.nav}:${target.tab ?? ''}`);
+	}, []);
+
+	// info 搜索定位高亮短暂展示后自动清除，避免长期占据视觉
+	useEffect(() => {
+		if (!searchHighlight) {
+			return;
+		}
+		const timer = window.setTimeout(() => setSearchHighlight(null), 1800);
+		return () => window.clearTimeout(timer);
+	}, [searchHighlight]);
+
 	// info 设置页作为弹层栈底层：无弹层时 Esc 关闭设置页，有弹层时先关弹层
 	// info base 注册保证子弹层 effect 先执行时也排在设置页之上
 	useSettingsOverlayEscape(true, onClose, { base: true });
@@ -442,6 +491,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								event.stopPropagation();
 								onClose();
 							}}
+							disabled={isPersistingSettings === true}
 							aria-label={t('common.back')}
 							title={t('common.back')}
 						>
@@ -449,11 +499,13 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 							<span className="ref-settings-back-btn-label">{t('common.back')}</span>
 						</button>
 					</div>
+					<SettingsGlobalSearch onNavigate={handleSearchNavigate} />
 					<nav className="ref-settings-nav" aria-label={t('settings.navAria')}>
 						{navItems.map((item) => (
 							<button
 								key={item.id}
 								type="button"
+								data-settings-nav-id={item.id}
 								className={`ref-settings-nav-row ${nav === item.id ? 'is-active' : ''}`}
 								onClick={() => {
 									startNavTransition(() => {
@@ -482,7 +534,10 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 				<div className="ref-settings-main">
 					<div className="ref-settings-main-inner">
 						{/* info key 含初始 tab：同导航不同 tab 的深链请求触发重挂载，落地到目标 tab */}
-						<div key={`${nav}:${initialTab ?? ''}`} className="ref-settings-nav-swap">
+						<div
+							key={`${nav}:${initialTab ?? ''}`}
+							className={`ref-settings-nav-swap${searchHighlight ? ' is-search-highlight' : ''}`}
+						>
 							<div className="ref-settings-main-head">
 								{/* info 市场页自带标题，壳层不再渲染避免重复 */}
 								{hasSettingsNavOwnTitle(nav) ? null : (
@@ -494,7 +549,16 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 										<span>{t('common.loading')}</span>
 									</div>
 								) : null}
+								{isPersistingSettings ? (
+									<div className="ref-settings-save-status" role="status" aria-live="polite">
+										<span className="ref-settings-save-status-spinner" aria-hidden />
+										<span>{t('settings.persistence.saving')}</span>
+									</div>
+								) : null}
 							</div>
+
+							{/* 分组导语：说明当前设置分组的作用范围 */}
+							{navLeadKey ? <SettingsFieldAux lead={t(navLeadKey)} /> : null}
 
 							{nav === 'general' ? (
 								<GeneralPanelHost

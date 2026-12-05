@@ -23,7 +23,7 @@ it('线程覆盖面板使用 VoidSelect 且无原生 select', async () => {
 				registry={{
 					version: 1,
 					activePersonaId: 'p1',
-					followOtherRuntimes: false,
+					applyScopes: { ide: true, harness: true, runtimes: false },
 					stCompatEnabled: false,
 					revision: 1,
 					personas: [],

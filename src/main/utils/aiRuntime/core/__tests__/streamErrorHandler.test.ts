@@ -475,3 +475,22 @@ describe('兜底错误消息长度上限', () => {
     expect(desc.message.length).toBeGreaterThan(300);
   });
 });
+
+describe('签名内容拒绝（P0-04）', () => {
+  it('anthropic 400 签名拒绝产出标志并改写稳定 code', () => {
+    const desc = describeStreamError(
+      errWithStatus(400, '400 compaction_content_mismatch'),
+      'anthropic-messages',
+    );
+    expect(desc.flags?.signedContentRejection).toBe(true);
+    expect(desc.code).toBe('AIRUNTIME_SIGNED_CONTENT_REJECTED');
+  });
+
+  it('非 anthropic 同文案不置签名标志（避免误吞合法回退）', () => {
+    const desc = describeStreamError(
+      errWithStatus(400, '400 compaction_content_mismatch'),
+      'openai-responses',
+    );
+    expect(desc.flags?.signedContentRejection).toBe(false);
+  });
+});

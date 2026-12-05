@@ -33,6 +33,8 @@ export interface TaskOpsContext {
   children: Map<string, ChildProcess>;
   /** 释放路径预留 */
   releaseReservation: (task: RuntimeTask) => void;
+  /** 任务开始下载回调 */
+  onStarted?: (task: RuntimeTask) => void;
   /** 任务结束回调 */
   onFinished?: (task: RuntimeTask) => void;
   /** 持久化任务状态 */
@@ -83,6 +85,7 @@ export const createTaskOps = (context: TaskOpsContext): TaskOps => {
     spawnProcess,
     children,
     releaseReservation,
+    onStarted,
     onFinished,
     persist,
     drainQueue,
@@ -152,42 +155,61 @@ export const createTaskOps = (context: TaskOpsContext): TaskOps => {
    * @param audioFallback 是否仅回退音频编码
    */
   const launch = (task: RuntimeTask, audioFallback: boolean): void => {
-    const engine = context.createSegmentEngine?.() ?? null;
-    if (engine && context.resolvePlan) {
-      launchSegments(
-        {
-          task,
-          spawnProcess,
-          resolveFfmpeg,
-          children,
-          resolvePlan: context.resolvePlan,
-          segmentLimits: context.segmentLimits,
-          segmentPollScheduler: context.segmentPollScheduler,
-          now,
-          persist,
-          finish,
-          cleanupTask,
-          launchFfmpeg: (target, fallback) =>
-            launchFfmpeg(
-              {
-                task: target,
-                spawnProcess,
-                resolveFfmpeg,
-                children,
-                persist,
-                finish,
-              },
-              fallback,
-            ),
-        },
-        engine,
+    try {
+      const engine = context.createSegmentEngine?.() ?? null;
+      if (engine && context.resolvePlan) {
+        launchSegments(
+          {
+            task,
+            spawnProcess,
+            resolveFfmpeg,
+            children,
+            resolvePlan: context.resolvePlan,
+            segmentLimits: context.segmentLimits,
+            segmentPollScheduler: context.segmentPollScheduler,
+            now,
+            persist,
+            finish,
+            cleanupTask,
+            launchFfmpeg: (target, fallback) =>
+              launchFfmpeg(
+                {
+                  task: target,
+                  spawnProcess,
+                  resolveFfmpeg,
+                  children,
+                  persist,
+                  finish,
+                },
+                fallback,
+              ),
+          },
+          engine,
+        );
+      } else {
+        launchFfmpeg(
+          { task, spawnProcess, resolveFfmpeg, children, persist, finish },
+          audioFallback,
+        );
+      }
+    } catch (error) {
+      // 启动同步异常时任务直接置为失败并发出结束通知，异常不再向调用方冒泡
+      console.warn(
+        '[mediaDownload] 任务启动失败:',
+        error instanceof Error ? error : String(error),
+      );
+      finish(
+        task,
+        'failed',
+        error instanceof Error ? error.message : '媒体下载启动失败',
       );
       return;
     }
-    launchFfmpeg(
-      { task, spawnProcess, resolveFfmpeg, children, persist, finish },
-      audioFallback,
-    );
+    // 仅在任务首次进入下载状态时触发开始通知，重试不再重复触发
+    if (task.status === 'downloading' && !task.startedNotified) {
+      task.startedNotified = true;
+      onStarted?.(task);
+    }
   };
 
   /**

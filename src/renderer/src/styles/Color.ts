@@ -71,6 +71,10 @@ export const WhiteColor = {
   // info 浮动卡片阴影
   CardShadow: 'rgba(0, 0, 0, 0.06)',
   CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
+  // info 浮层细滚动条（浅色主题）
+  ScrollbarThumb: 'rgba(0, 0, 0, 0.16)',
+  // info 浮层细滚动条悬停（浅色主题）
+  ScrollbarThumbHover: 'rgba(0, 0, 0, 0.28)',
   // info 欢迎屏柔和渐变面板底（蓝 → 紫低饱和洗底，现代 AI 欢迎页风）
   WelcomePanelBackground:
     'linear-gradient(135deg, rgba(44, 104, 255, 0.10) 0%, rgba(124, 58, 237, 0.08) 48%, rgba(59, 130, 246, 0.05) 100%)',
@@ -269,6 +273,10 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   // info 浮动卡片阴影
   CardShadow: 'rgba(0, 0, 0, 0.06)',
   CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
+  // info 浮层细滚动条（深色主题）
+  ScrollbarThumb: 'rgba(255, 255, 255, 0.18)',
+  // info 浮层细滚动条悬停（深色主题）
+  ScrollbarThumbHover: 'rgba(255, 255, 255, 0.32)',
   GreenOne: '#21c990',
   Success: '#21c990',
   Warning: '#f9c047',
@@ -464,6 +472,10 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   // info 浮动卡片阴影
   CardShadow: 'rgba(0, 0, 0, 0.06)',
   CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
+  // info 浮层细滚动条（主题感知）
+  ScrollbarThumb: 'hsl(var(--foreground) / 0.16)',
+  // info 浮层细滚动条悬停（主题感知）
+  ScrollbarThumbHover: 'hsl(var(--foreground) / 0.28)',
   DisableColor: 'hsl(var(--foreground) / 0.5)',
   DisableBackground: 'hsl(var(--muted))',
   Transparent: 'transparent',

@@ -8,9 +8,15 @@ import {
 import type {
   CliConfigTarget,
   CliConfigWriteFile,
+  CliGatewaySource,
   CodeCliId,
   ResolvedProviderConfig,
 } from '../../../../../../shared/types/codeCli';
+import {
+  resolveConfiguredGatewayRuntime,
+  type ConfiguredGatewayRuntime,
+} from '../../../../aiRuntime/gateway/localGateway/localGatewayConfiguredRuntime';
+import { isGatewayProtocolCompatibleWithCli } from '../../../../../../shared/ide/codeCliGatewayProtocols';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
 import { formatGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 import {
@@ -48,6 +54,12 @@ export interface WriteConfigInput {
     supportsImage?: boolean;
   };
   gateway?: boolean;
+  // info 网关来源（缺省 builtin）；configured 时使用已配置本地模型网关
+  gatewaySource?: CliGatewaySource;
+  // info 已配置本地模型网关 id（仅 configured 模式）
+  gatewayId?: string;
+  // info 已配置网关模型 id（裸模型名，仅 configured 模式）
+  gatewayModelId?: string;
   ownLogin?: boolean;
   // info raw 多文件原样写回（仅允许受管目标路径）
   rawWrite?: boolean;
@@ -78,6 +90,9 @@ export async function writeForProvider(
     modelMeta,
     config,
     gateway,
+    gatewaySource,
+    gatewayId,
+    gatewayModelId,
     noPrimaryModel,
     updateCurrent,
   } = input;
@@ -91,71 +106,109 @@ export async function writeForProvider(
   let modelValue = model ?? '';
   // info 非网关直连时缓存的 provider 解析结果（凭证解析 / apiProtocol / fallbackModels 透传共用）
   let directProvider: ResolvedProviderConfig | null = null;
-  // info 空 key（含显式传空串）且带 providerId：一律走 provider 解析，避免 apiKey:'' 绕过空 key 拦截
-  // info 解析结果缓存到 directProvider，后续 apiProtocol/fallbackModels 透传复用，避免重复解析
-  if ((!apiKey || apiKey === '') && providerId) {
-    directProvider = await resolveProviderConfig(providerId);
-    if (!directProvider) return { ok: false, message: `未找到 Provider 配置: ${providerId}` };
-    if (!directProvider.apiKey)
-      return { ok: false, message: `Provider ${providerId} 未配置 API Key` };
-    apiKeyValue = directProvider.apiKey;
-    baseUrlValue = directProvider.baseUrl ?? '';
-    // info detailed 模式（noPrimaryModel）跳过主模型回退，避免错误写入账户默认模型
-    modelValue = noPrimaryModel
-      ? ''
-      : stripModelProviderPrefix(
-          model ?? directProvider.model ?? '',
-          providerId,
-        );
-  }
-  if (!apiKeyValue && !providerId)
-    return { ok: false, message: '缺少 providerId 或 apiKey 参数' };
-  if (!modelValue && providerId && !noPrimaryModel) {
-    const configs = await BinaryPreferenceStore.getToolStates();
-    // info store 中的 modelId 为模型目录完整 id，同样剥离 provider 前缀
-    modelValue = stripModelProviderPrefix(
-      configs[preset.id]?.providers?.[providerId]?.modelId ?? '',
-      providerId,
-    );
-  }
-  // info 空模型校验：provider-less 工具已上游拦截；detailed 模式（noPrimaryModel）允许无主模型（角色模型写 env）
-  if (!modelValue && !noPrimaryModel)
-    return { ok: false, message: '缺少模型参数，请先在面板中选择模型' };
-
-  // info 网关模式：baseUrl/apiKey 指向本地网关，真实 key 不落盘，model 转地址格式
+  // info 网关来源（缺省 builtin，兼容历史配置）
+  const source = gatewaySource ?? 'builtin';
+  // info 已配置网关模式：直接按网关 id + 模型解析连接，不依赖底层供应商账户
+  const isConfiguredGateway = gateway === true && source === 'configured';
+  // info 已配置网关解析结果（读到后复用，避免重复解析）
+  let configuredGateway: ConfiguredGatewayRuntime | null = null;
+  // info 网关入站协议（网关分支填充）
   let apiProtocol: ResolvedProviderConfig['apiProtocol'];
-  if (gateway) {
-    if (!providerId) {
-      return { ok: false, message: '网关模式需要指定 providerId' };
-    }
-    // info 网关模式同样要求账户存在真实 apiKey，与启动路径错误提示保持一致
-    const provider = await resolveProviderConfig(providerId);
-    if (!provider) return { ok: false, message: `未找到 Provider 配置: ${providerId}` };
-    if (!provider.apiKey)
-      return { ok: false, message: `Provider ${providerId} 未配置 API Key` };
-    const gatewayRuntime = await resolveGatewayRuntime();
-    if (!gatewayRuntime) {
-      return { ok: false, message: '本地网关启动失败，无法以网关模式写入配置' };
-    }
-    apiKeyValue = gatewayRuntime.apiKey;
-    baseUrlValue = gatewayRuntime.baseUrl;
-    // info 网关地址走统一格式化函数：供应商标识含冒号时直接报错，
-    // info 避免产出 "a:b:model" 这类无法回拆的地址（写盘成功但网关解析到错误供应商）
-    try {
-      modelValue = modelValue ? formatGatewayModelId(providerId, modelValue) : '';
-    } catch (error) {
+
+  if (isConfiguredGateway) {
+    // info 已配置网关入参校验：网关 id 与模型缺一不可
+    const targetGatewayId = gatewayId?.trim() ?? '';
+    const targetModel = (gatewayModelId ?? model ?? '').trim();
+    if (!targetGatewayId)
+      return { ok: false, message: '网关模式需要指定已配置网关 id' };
+    if (!targetModel)
+      return { ok: false, message: '缺少模型参数，请先在面板中选择模型' };
+    // info 仅运行中的网关可用（与面板可选项保持一致）
+    configuredGateway = resolveConfiguredGatewayRuntime(targetGatewayId, targetModel);
+    if (!configuredGateway) {
       return {
         ok: false,
-        message: error instanceof Error ? error.message : String(error),
+        message: '所选本地模型网关未运行或模型不可用，请先在设置中启动该网关',
       };
     }
-    apiProtocol = provider.apiProtocol;
-  } else if (providerId && !directProvider) {
-    // info 空 key 路径已缓存 provider 时直接复用，避免重复解析
-    directProvider = await resolveProviderConfig(providerId);
-    apiProtocol = directProvider?.apiProtocol;
-  } else if (providerId && directProvider) {
-    apiProtocol = directProvider.apiProtocol;
+    // info 协议必须与工具兼容（面板已过滤，主进程同源兜底）
+    if (!isGatewayProtocolCompatibleWithCli(toolId, configuredGateway.protocol)) {
+      return {
+        ok: false,
+        message: `所选本地模型网关协议与 ${preset.name} 不兼容`,
+      };
+    }
+    apiKeyValue = configuredGateway.apiKey;
+    baseUrlValue = configuredGateway.baseUrl;
+    // info 新网关按裸模型名路由，不需要 providerId:model 地址前缀
+    modelValue = configuredGateway.modelId;
+    apiProtocol = configuredGateway.providerProtocol;
+  } else {
+    // info 空 key（含显式传空串）且带 providerId：一律走 provider 解析，避免 apiKey:'' 绕过空 key 拦截
+    // info 解析结果缓存到 directProvider，后续 apiProtocol/fallbackModels 透传复用，避免重复解析
+    if ((!apiKey || apiKey === '') && providerId) {
+      directProvider = await resolveProviderConfig(providerId);
+      if (!directProvider) return { ok: false, message: `未找到 Provider 配置: ${providerId}` };
+      if (!directProvider.apiKey)
+        return { ok: false, message: `Provider ${providerId} 未配置 API Key` };
+      apiKeyValue = directProvider.apiKey;
+      baseUrlValue = directProvider.baseUrl ?? '';
+      // info detailed 模式（noPrimaryModel）跳过主模型回退，避免错误写入账户默认模型
+      modelValue = noPrimaryModel
+        ? ''
+        : stripModelProviderPrefix(
+            model ?? directProvider.model ?? '',
+            providerId,
+          );
+    }
+    if (!apiKeyValue && !providerId)
+      return { ok: false, message: '缺少 providerId 或 apiKey 参数' };
+    if (!modelValue && providerId && !noPrimaryModel) {
+      const configs = await BinaryPreferenceStore.getToolStates();
+      // info store 中的 modelId 为模型目录完整 id，同样剥离 provider 前缀
+      modelValue = stripModelProviderPrefix(
+        configs[preset.id]?.providers?.[providerId]?.modelId ?? '',
+        providerId,
+      );
+    }
+    // info 空模型校验：provider-less 工具已上游拦截；detailed 模式（noPrimaryModel）允许无主模型（角色模型写 env）
+    if (!modelValue && !noPrimaryModel)
+      return { ok: false, message: '缺少模型参数，请先在面板中选择模型' };
+
+    // info 网关模式：baseUrl/apiKey 指向本地网关，真实 key 不落盘，model 转地址格式
+    if (gateway) {
+      if (!providerId) {
+        return { ok: false, message: '网关模式需要指定 providerId' };
+      }
+      // info 网关模式同样要求账户存在真实 apiKey，与启动路径错误提示保持一致
+      const provider = await resolveProviderConfig(providerId);
+      if (!provider) return { ok: false, message: `未找到 Provider 配置: ${providerId}` };
+      if (!provider.apiKey)
+        return { ok: false, message: `Provider ${providerId} 未配置 API Key` };
+      const gatewayRuntime = await resolveGatewayRuntime();
+      if (!gatewayRuntime) {
+        return { ok: false, message: '本地网关启动失败，无法以网关模式写入配置' };
+      }
+      apiKeyValue = gatewayRuntime.apiKey;
+      baseUrlValue = gatewayRuntime.baseUrl;
+      // info 网关地址走统一格式化函数：供应商标识含冒号时直接报错，
+      // info 避免产出 "a:b:model" 这类无法回拆的地址（写盘成功但网关解析到错误供应商）
+      try {
+        modelValue = modelValue ? formatGatewayModelId(providerId, modelValue) : '';
+      } catch (error) {
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+      apiProtocol = provider.apiProtocol;
+    } else if (providerId && !directProvider) {
+      // info 空 key 路径已缓存 provider 时直接复用，避免重复解析
+      directProvider = await resolveProviderConfig(providerId);
+      apiProtocol = directProvider?.apiProtocol;
+    } else if (providerId && directProvider) {
+      apiProtocol = directProvider.apiProtocol;
+    }
   }
 
   // info 读取磁盘已有配置（合并保留用户自定义内容，与 own-login/clear 分支一致）

@@ -34,6 +34,15 @@ export interface SideTurnStore {
 /** 默认注入文本上限（字符） */
 const DEFAULT_INJECTION_MAX_CHARS = 8000;
 
+/** 侧路轮无工具提醒：工具不可用，仅纯文本作答 */
+export const SIDE_CHANNEL_NO_TOOLS_REMINDER = [
+  '<system-reminder>',
+  'Ephemeral side-channel turn; reuses current conversation context.',
+  'Tool catalog may be attached only to keep the prompt cache warm; tools are NOT available this turn.',
+  'Do NOT emit tool calls; reply plain text only. Any tool calls are discarded without execution.',
+  '</system-reminder>',
+].join('\n');
+
 /**
  * 创建侧路轮历史存储
  *

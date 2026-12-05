@@ -8,10 +8,21 @@
 jest.mock('electron', () => ({}));
 
 // info 会话快照读写以桩替代（thread:ensure 登记专属线程；不加载完整对话服务）
-const mockThreads: Array<{ id: string }> = [];
+const mockThreads: Array<{ id: string; workspaceRoot?: string | null }> = [];
 jest.mock('../../../ideAsync/chatRpc', () => ({
   readSnapshot: jest.fn(() => ({ threads: mockThreads })),
   writeSnapshot: jest.fn(),
+  relocateThreadSessionFile: jest.fn(),
+}));
+
+// info 桌宠工作区固定路径以桩替代（避免测试创建真实主目录）
+jest.mock('../../../ideAsync/yunaFeatureWorkspaces', () => ({
+  resolveYunaAiFeatureRoot: jest.fn(() => 'C:/tmp/yuna-ai/pet'),
+}));
+
+// info 身份键生成以桩替代（不加载工作区快照存储）
+jest.mock('../../../ideAsync/workspaceSnapshot', () => ({
+  folderIdentityOf: (absPath: string) => `folder:${absPath.toLowerCase()}`,
 }));
 
 // info 记忆层以桩替代，断言 handler 的转发参数与响应形状
@@ -142,8 +153,10 @@ describe('petChatMemoryRpc 动作分发', () => {
     mockThreads.length = 0;
     const resp = await call({ action: 'thread:ensure', petId: 'main' });
     expect(resp).toEqual({ ok: true, threadId: 'pet-desktop-main' });
-    // info 首次登记会话快照（之后复用同一会话）
-    expect(mockThreads.some((item) => item.id === 'pet-desktop-main')).toBe(true);
+    // info 首次登记会话快照（之后复用同一会话），并写入桌宠专属工作区
+    const created = mockThreads.find((item) => item.id === 'pet-desktop-main');
+    expect(created).toBeDefined();
+    expect(created?.workspaceRoot).toMatch(/yuna-ai\/pet$/);
     expect(memory.setPetThreadId).toHaveBeenCalledWith('main', 'pet-desktop-main');
     // info 二次调用不重复登记
     const again = await call({ action: 'thread:ensure', petId: 'main' });

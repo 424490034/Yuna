@@ -53,7 +53,7 @@ const BubbleShell = styled.div<{
   font-size: ${({ $fontSize }) => $fontSize}px;
   font-weight: ${FontWeight.Medium};
   line-height: 18px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 4px 14px ${Color.CardHoverShadow};
   opacity: ${({ $visible }) => ($visible ? 1 : 0)};
   transition: opacity 0.25s ease;
   pointer-events: ${({ $clickable }) => ($clickable ? 'auto' : 'none')};
