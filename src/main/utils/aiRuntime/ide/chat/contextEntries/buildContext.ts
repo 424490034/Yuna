@@ -8,6 +8,7 @@
 import type { ModelMessage } from 'ai';
 import { decideBranchFold } from '../../session/branchFoldCore';
 import { renderBranchSummaryContext } from '../../session/branchSummaryPromptCore';
+import { renderCompactionSummaryContext } from './compactionSummaryPromptCore';
 import { BUDGET_TRIM_PLACEHOLDER } from './applyBudgetTrim';
 import {
   hasNonTextBlocks,
@@ -116,7 +117,7 @@ function foldByCompaction(items: ContextViewItem[], entry: CompactionContextEntr
     // info 锚点失配兜底：压缩指向的保留起点不在当前视图（历史残缺/记录滞后/首次压缩为空视图），
     // info 保留全部现有消息并只置顶摘要卡——失配时把已积累上下文折叠成单卡会放大丢失；
     // info 压缩失效仅损失预算收益（上下文反弹），不丢会话上下文
-    items.unshift(createViewItem(entry.id, 'user', entry.summary, true));
+    items.unshift(createViewItem(entry.id, 'user', renderCompactionSummaryContext(entry.summary), true));
     return;
   }
   for (const item of items.slice(0, anchor)) {
@@ -124,7 +125,8 @@ function foldByCompaction(items: ContextViewItem[], entry: CompactionContextEntr
   }
   const kept = items.slice(anchor);
   items.length = 0;
-  items.push(createViewItem(entry.id, 'user', entry.summary, true));
+  // info 压缩摘要回注套「基于已有工作继续、禁止重做」模板（与本地压缩发送口径一致）
+  items.push(createViewItem(entry.id, 'user', renderCompactionSummaryContext(entry.summary), true));
   items.push(...kept);
 }
 
