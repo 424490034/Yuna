@@ -1224,11 +1224,11 @@ export function SettingsMcpPanel({
 				const result = (await shell.invoke('mcp:trustServer', id)) as
 					| { ok?: boolean; error?: string }
 					| undefined;
+				// info 信任已落库（isTrusted=true）：无论连接成败都刷新，失败时展示 error 并隐藏信任入口
+				await Promise.all([onRefreshInheritedServers?.(), onRefreshInheritedStatuses()]);
 				if (result?.ok === false) {
 					setActionErrors((prev) => ({ ...prev, [id]: result.error ?? t('mcp.action.trustFailed') }));
-					return;
 				}
-				await Promise.all([onRefreshInheritedServers?.(), onRefreshInheritedStatuses()]);
 			} catch {
 				setActionErrors((prev) => ({ ...prev, [id]: t('mcp.action.trustFailed') }));
 			} finally {
