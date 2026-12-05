@@ -1557,6 +1557,11 @@ export const messagesEn: Record<string, string> = {
   'agent.rewind.undoFailed': 'Failed to undo rewind: {{reason}}',
   'agent.rewind.failed': 'Rewind failed: {{reason}}',
   'agent.fork.failed': 'Fork failed: {{reason}}',
+  // status toast tone labels
+  'statusToast.tone.info': 'Info',
+  'statusToast.tone.success': 'Success',
+  'statusToast.tone.warning': 'Warning',
+  'statusToast.tone.error': 'Error',
   'app.errorPrefix': 'Error: {{message}}',
   'app.readFileFailed': '// Read failed: {{detail}}',
 

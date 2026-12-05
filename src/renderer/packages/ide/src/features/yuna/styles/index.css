@@ -39859,9 +39859,47 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	pointer-events: auto;
 }
 
+.ref-status-toast__icon {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+}
+
+.ref-status-toast--info .ref-status-toast__icon {
+	color: var(--void-status-info);
+}
+
+.ref-status-toast--success .ref-status-toast__icon {
+	color: var(--void-status-success);
+}
+
+.ref-status-toast--warning .ref-status-toast__icon {
+	color: var(--void-status-warning);
+}
+
+.ref-status-toast--error .ref-status-toast__icon {
+	color: var(--void-status-error);
+}
+
+.ref-status-toast__body {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	gap: 2px;
+}
+
 .ref-status-toast__text {
 	min-width: 0;
 	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-status-toast__sub {
+	min-width: 0;
+	overflow: hidden;
+	font-size: var(--void-font-size-xs);
+	color: var(--void-fg-3);
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
