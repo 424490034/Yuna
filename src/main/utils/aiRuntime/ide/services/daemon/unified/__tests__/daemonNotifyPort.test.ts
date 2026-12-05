@@ -67,6 +67,9 @@ function createManualScheduler(): {
 async function makeHarness(options: {
 	notifyScheduler?: NotifyScheduler;
 	notifyNow?: () => number;
+	notifyRateWindowMs?: number;
+	notifyRateThreshold?: number;
+	notifyRateScheduler?: NotifyScheduler;
 } = {}): Promise<Harness> {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-daemon-notify-'));
 	const store = openDaemonStore(dir);
@@ -78,6 +81,9 @@ async function makeHarness(options: {
 		onLivenessChange: () => undefined,
 		notifyScheduler: options.notifyScheduler,
 		notifyNow: options.notifyNow,
+		notifyRateWindowMs: options.notifyRateWindowMs,
+		notifyRateThreshold: options.notifyRateThreshold,
+		notifyRateScheduler: options.notifyRateScheduler,
 	});
 	await table.start();
 	const sent: DaemonEvent[] = [];
@@ -182,6 +188,68 @@ describe('daemon 通知批次与端口预检', () => {
 			harness.table.onOutput(entry, 'ERROR late\n');
 			expect(manual.pending()).toBe(0);
 			expect(notifies(harness)).toHaveLength(before);
+		} finally {
+			await disposeHarness(harness);
+		}
+	});
+
+	it('同目标同文本通知在窗口内合并计数，超阈值只汇总一条', async () => {
+		const batch = createManualScheduler();
+		const rate = createManualScheduler();
+		const harness = await makeHarness({
+			notifyScheduler: batch.scheduler,
+			notifyNow: () => 0,
+			notifyRateWindowMs: 10_000,
+			notifyRateThreshold: 3,
+			notifyRateScheduler: rate.scheduler,
+		});
+		try {
+			const opened = await harness.table.open(harness.connection, {
+				kind: 'proc',
+				scope: { kind: 'global' },
+				key: 'notify-coalesce',
+				owner: 'owner-coalesce',
+				awaitReady: false,
+				lease: false,
+				policy: { hold: 'persist', idleMs: 0, onIdle: 'stop', restart: 'no', survive: 'none' },
+				proc: stayAliveProc(harness.dir, 'NOTICE'),
+			});
+			harness.table.subscribe(harness.connection, {
+				op: 'subscribe',
+				subscriptionId: 'sub-coalesce',
+				owners: ['owner-coalesce'],
+			});
+			const entry = harness.table.units.get(opened.unit.id);
+			if (!entry) throw new Error('单位条目缺失');
+
+			// 首次通知立即投递，计数为 1
+			harness.table.onOutput(entry, 'NOTICE heartbeat\n');
+			batch.tick();
+			expect(notifies(harness)).toHaveLength(1);
+			expect(notifies(harness)[0].lines).toEqual(['NOTICE heartbeat']);
+			expect(notifies(harness)[0].count).toBe(1);
+
+			// 同文本重复累计到阈值，只汇总一条并带真实合并数
+			for (let index = 0; index < 3; index += 1) {
+				harness.table.onOutput(entry, 'NOTICE heartbeat\n');
+				batch.tick();
+			}
+			const merged = notifies(harness);
+			expect(merged).toHaveLength(2);
+			expect(merged[1].lines).toEqual(['NOTICE heartbeat']);
+			expect(merged[1].count).toBe(3);
+
+			// 不同文本独立计数，不被同目标的其他文本吞没
+			harness.table.onOutput(entry, 'NOTICE other\n');
+			batch.tick();
+			expect(notifies(harness)).toHaveLength(3);
+
+			// 窗口到期清理后同文本重新作为首次通知
+			rate.tick();
+			harness.table.onOutput(entry, 'NOTICE heartbeat\n');
+			batch.tick();
+			const final = notifies(harness);
+			expect(final[final.length - 1].count).toBe(1);
 		} finally {
 			await disposeHarness(harness);
 		}

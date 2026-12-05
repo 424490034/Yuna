@@ -13,6 +13,16 @@ import {
 	type NotifyScheduler,
 } from '../../../chat/asyncNotifyCore';
 
+/**
+ * 判定通知文本是否属于关键错误。
+ * 错误通知不参与合并限流，保证关键错误始终逐条送达。
+ * @param text 通知文本
+ * @returns 是否为关键错误
+ */
+export function isCriticalNotifyLine(text: string): boolean {
+	return /\b(error|fatal|panic|exception|fail(?:ed|ure)?)\b/i.test(text);
+}
+
 /** 通知通道构造选项 */
 export interface UnitNotifyChannelOptions {
 	/** notify 匹配表达式原文 */
