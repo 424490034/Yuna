@@ -6705,6 +6705,8 @@ export const messagesEn: Record<string, string> = {
   'mcp.action.start': 'Start',
   'mcp.action.stop': 'Stop',
   'mcp.action.restart': 'Restart',
+  'mcp.action.trust': 'Trust and connect',
+  'mcp.action.trustFailed': 'Trust failed, please retry',
   'mcp.action.edit': 'Edit',
   'mcp.action.reauth': 'Re-authorize',
   'mcp.action.unauthorize': 'Revoke',

@@ -827,6 +827,7 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:startServer',
   'mcp:stopServer',
   'mcp:restartServer',
+  'mcp:trustServer',
   'mcp:deleteServer',
   'mcp:listPrompts',
   'mcp:listResources',
@@ -1087,6 +1088,32 @@ const invokeIdeMcp = async (
     const { status, error } = mapHostRuntimeStatus(info);
     return {
       ok: status === 'connected',
+      error:
+        status === 'connected'
+          ? undefined
+          : (error ?? `server 状态为 ${status}`),
+    };
+  }
+  // info 信任 stdio server（安全门控确认）：宿主置 isTrusted 并自动连接，返回运行时状态
+  if (channel === 'mcp:trustServer') {
+    const rawArg = rpcArgs[0];
+    const payload =
+      typeof rawArg === 'string'
+        ? { serverId: rawArg }
+        : ((rawArg ?? {}) as HostMcpRecord);
+    const serverId = String(payload.serverId ?? payload.id ?? '');
+    if (!serverId) {
+      return { ok: false, error: 'invalid-server-id' };
+    }
+    const resp = await postNodeServer('/mcp/trust-server', { serverId });
+    if (!resp) {
+      return null;
+    }
+    const info = (resp.data ?? {}) as HostMcpRecord;
+    const { status, error } = mapHostRuntimeStatus(info);
+    return {
+      ok: status === 'connected',
+      status,
       error:
         status === 'connected'
           ? undefined
@@ -2964,6 +2991,7 @@ const invokeHandler = async (
     case channel === 'mcp:startServer':
     case channel === 'mcp:stopServer':
     case channel === 'mcp:restartServer':
+    case channel === 'mcp:trustServer':
     case channel === 'mcp:deleteServer':
       // info 浏览器 mock：无宿主 MCP 运行时，操作显式失败（假成功会掩盖功能不可用）
       return { ok: false, error: 'mock 环境不支持 MCP 运行时操作' };

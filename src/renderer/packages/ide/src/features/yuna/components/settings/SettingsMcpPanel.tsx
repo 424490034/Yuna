@@ -114,6 +114,15 @@ function IconCheck({ className }: { className?: string }) {
 	);
 }
 
+function IconShieldCheck({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M12 3l7 3v5c0 4.5-3 7.5-7 10-4-2.5-7-5.5-7-10V6l7-3z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 function IconAlert({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -721,6 +730,10 @@ type McpServerRowProps = {
 	deleteBusy?: boolean;
 	/** 授权治理入口（远程 server 展示；缺失时不渲染） */
 	authActions?: ReactNode;
+	/** 信任入口（未信任的 stdio server 展示；缺失时不渲染） */
+	onTrust?: () => void;
+	/** 信任请求进行中（禁用按钮防重复提交） */
+	trustBusy?: boolean;
 	/** 面板分区：IDE 专属 / 宿主继承 / 插件提供 */
 	section: McpServerSection;
 	/** 同名冲突同伴（缺失表示无冲突） */
@@ -781,6 +794,8 @@ function McpServerRow({
 	conflict,
 	toolsEditable = false,
 	onToggleTools,
+	onTrust,
+	trustBusy = false,
 }: McpServerRowProps) {
 	const { t } = useI18n();
 	// info 冲突详情展开态（徽标点击切换，默认收起）
@@ -838,6 +853,19 @@ function McpServerRow({
 							/>
 							<span>{t('mcp.form.enabled')}</span>
 						</label>
+					) : null}
+					{onTrust ? (
+						<button
+							type="button"
+							className="ref-mcp-server-action"
+							onClick={onTrust}
+							disabled={trustBusy}
+							aria-busy={trustBusy}
+							aria-label={trustBusy ? t('mcp.action.pending') : t('mcp.action.trust')}
+							title={trustBusy ? t('mcp.action.pending') : t('mcp.action.trust')}
+						>
+							<IconShieldCheck />
+						</button>
 					) : null}
 					{config.enabled && !pendingAction && onStart && onStop && onRestart
 						? currentStatus === 'connected' ? (
@@ -1048,6 +1076,8 @@ export function SettingsMcpPanel({
 
 	// info 继承 server 切换的 pending 状态（禁用开关防重复点击）
 	const [pendingInheritedToggleIds, setPendingInheritedToggleIds] = useState<string[]>([]);
+	// info 未信任 stdio server 的信任请求 pending（禁用按钮防重复提交）
+	const [pendingTrustIds, setPendingTrustIds] = useState<string[]>([]);
 
 	const startEdit = useCallback((config: McpServerConfig) => {
 		// info 编辑抽屉与 JSON 弹窗互斥，避免两层弹层叠加
@@ -1180,6 +1210,32 @@ export function SettingsMcpPanel({
 			await Promise.all([onRefreshInheritedServers?.(), onRefreshInheritedStatuses()]);
 		},
 		[shell, inheritedStatusMap, onRefreshInheritedServers, onRefreshInheritedStatuses],
+	);
+
+	/** 信任未信任的 stdio server：宿主置 isTrusted 并自动连接，随后同源刷新配置与状态 */
+	const handleTrustServer = useCallback(
+		async (id: string) => {
+			if (!shell || pendingTrustIds.includes(id)) {
+				return;
+			}
+			clearActionError(id);
+			setPendingTrustIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+			try {
+				const result = (await shell.invoke('mcp:trustServer', id)) as
+					| { ok?: boolean; error?: string }
+					| undefined;
+				if (result?.ok === false) {
+					setActionErrors((prev) => ({ ...prev, [id]: result.error ?? t('mcp.action.trustFailed') }));
+					return;
+				}
+				await Promise.all([onRefreshInheritedServers?.(), onRefreshInheritedStatuses()]);
+			} catch {
+				setActionErrors((prev) => ({ ...prev, [id]: t('mcp.action.trustFailed') }));
+			} finally {
+				setPendingTrustIds((prev) => prev.filter((item) => item !== id));
+			}
+		},
+		[shell, pendingTrustIds, clearActionError, onRefreshInheritedServers, onRefreshInheritedStatuses, t],
 	);
 
 	const deleteServer = useCallback(async (id: string) => {
@@ -1609,6 +1665,12 @@ export function SettingsMcpPanel({
 											}
 										}}
 										toggleBusy={pendingInheritedToggleIds.includes(config.id)}
+										onTrust={
+											config.isTrusted === false && config.transport === 'stdio'
+												? () => handleTrustServer(config.id)
+												: undefined
+										}
+										trustBusy={pendingTrustIds.includes(config.id)}
 										readOnly
 										toolsEditable={canEditHostServerTools(config)}
 										onToggleTools={(patch) => persistInheritedToolPatch(config, patch)}

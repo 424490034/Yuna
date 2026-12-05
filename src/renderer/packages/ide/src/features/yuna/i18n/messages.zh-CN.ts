@@ -6578,6 +6578,8 @@ export const messagesZhCN: Record<string, string> = {
   'mcp.action.start': '启动',
   'mcp.action.stop': '停止',
   'mcp.action.restart': '重启',
+  'mcp.action.trust': '信任并连接',
+  'mcp.action.trustFailed': '信任失败，请稍后重试',
   'mcp.action.edit': '编辑',
   'mcp.action.reauth': '重新授权',
   'mcp.action.unauthorize': '取消授权',

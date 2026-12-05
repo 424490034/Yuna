@@ -154,3 +154,32 @@ describe('SettingsMcpPanel 工具开关持久化', () => {
 		expect(onRefreshInheritedServers).toHaveBeenCalled();
 	});
 });
+
+describe('SettingsMcpPanel 未信任 server 信任入口', () => {
+	it('未信任 stdio server 渲染信任按钮并调用宿主信任通道', async () => {
+		const untrusted: McpServerConfig = {
+			...makeHostServer(),
+			transport: 'stdio',
+			isTrusted: false,
+		};
+		const { invoke, onRefreshInheritedServers } = renderPanel({
+			inheritedServers: [untrusted],
+			inheritedStatuses: [],
+		});
+
+		fireEvent.click(screen.getByRole('button', { name: /信任并连接|Trust and connect/ }));
+
+		await waitFor(() => {
+			expect(invoke.mock.calls.some((call) => call[0] === 'mcp:trustServer')).toBe(true);
+		});
+		const trustCall = invoke.mock.calls.find((call) => call[0] === 'mcp:trustServer');
+		expect(trustCall?.[1]).toBe(untrusted.id);
+		await waitFor(() => expect(onRefreshInheritedServers).toHaveBeenCalled());
+	});
+
+	it('已信任 server 不渲染信任按钮', () => {
+		const trusted: McpServerConfig = { ...makeHostServer(), isTrusted: true };
+		renderPanel({ inheritedServers: [trusted] });
+		expect(screen.queryByRole('button', { name: /信任并连接|Trust and connect/ })).toBeNull();
+	});
+});
