@@ -6,6 +6,7 @@ import {
   classifyHookResult,
   DEFAULT_HOOK_TIMEOUT_MS,
   dropMalformedContextMessages,
+  formatHookFailureReason,
   mergeToolResultPatches,
   runHooks,
   type HookDefinition,
@@ -167,6 +168,23 @@ describe('钩子稳定结果契约', () => {
     expect(classifyHookResult({ details: { lines: 1 } })).toBe('override');
     expect(classifyHookResult({ isError: true })).toBe('override');
     expect(classifyHookResult({ status: 'ok', details: { lines: 1 } })).toBe('ok');
+  });
+});
+
+describe('前置钩子失败原因', () => {
+  it('区分异常与超时并保留钩子名与说明', () => {
+    expect(
+      formatHookFailureReason([
+        { name: 'guard', message: 'boom', kind: 'error' },
+        { name: 'slow', message: '执行超时（10ms）', kind: 'timeout' },
+      ]),
+    ).toBe('前置钩子执行失败：guard（异常：boom）；slow（超时：执行超时（10ms））');
+  });
+
+  it('说明为空时回落到未知错误', () => {
+    expect(formatHookFailureReason([{ name: 'guard', message: '', kind: 'error' }])).toBe(
+      '前置钩子执行失败：guard（异常：未知错误）',
+    );
   });
 });
 

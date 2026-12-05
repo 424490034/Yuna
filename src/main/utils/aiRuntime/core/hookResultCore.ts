@@ -10,6 +10,12 @@
 /** 钩子类型 */
 export type HookKind = 'pre-tool' | 'post-tool' | 'session-end' | 'pre-shutdown';
 
+/** 钩子失败策略：fail-open 仅记录并放行（默认），fail-safe 阻断前置工具调用 */
+export type HookFailurePolicy = 'fail-open' | 'fail-safe';
+
+/** 默认失败策略（与既有放行行为一致） */
+export const DEFAULT_HOOK_FAILURE_POLICY: HookFailurePolicy = 'fail-open';
+
 /** 处理器可声明的结果状态 */
 export type HookVerdict = 'ok' | 'block' | 'override';
 
@@ -185,4 +191,20 @@ export function resolveDefaultBlockReason(kind: HookKind): string {
     return '退出前钩子拒绝退出';
   }
   return '钩子阻断';
+}
+
+/**
+ * 格式化前置钩子失败原因（保留钩子名与 error/timeout 类型，不吞掉异常信息）
+ *
+ * @param errors 失败记录
+ * @returns 可直接展示的失败原因
+ */
+export function formatHookFailureReason(errors: readonly HookErrorRecord[]): string {
+  const details = errors
+    .map((error) => {
+      const kind = error.kind === 'timeout' ? '超时' : '异常';
+      return `${error.name}（${kind}：${error.message || '未知错误'}）`;
+    })
+    .join('；');
+  return `前置钩子执行失败：${details}`;
 }
