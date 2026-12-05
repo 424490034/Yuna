@@ -35,6 +35,8 @@ import type { StreamTextResult } from 'ai';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
+// info 记忆一次性调用缓存策略：支持的 provider 关闭写缓存，主会话不受影响
+import { buildOneshotModelConfig } from '../../core/oneshotCacheRetentionCore';
 import { resolveProxyFetch } from '../../core/proxyFetch';
 import { resolveProviderApiKey } from '../../core/localBackendUrlCore';
 import { transcribeVoiceFile } from '../voice/voiceFileTranscription';
@@ -20627,7 +20629,8 @@ async function extractMemoriesAfterTurn(params: {
         signal: extractionSignal,
         attempt: () =>
           generateText({
-            model: createLanguageModel(params.config),
+            // info 记忆抽取为一次性调用：支持的 provider 关闭写缓存
+            model: createLanguageModel(buildOneshotModelConfig(params.config)),
             system: catalogPromptText(
               'runtime.memoryExtract.system',
               '你是会话记忆抽取器。从对话中提取值得长期记住的信息。\n' +
@@ -20691,7 +20694,8 @@ async function extractMemoriesAfterTurn(params: {
           retry: { budget: createMemoryRetryBudget(), signal: extractionSignal },
           generate: async (input) => {
             const rewritten = await generateText({
-              model: createLanguageModel(params.config),
+              // info 记忆巩固重写为一次性调用：支持的 provider 关闭写缓存
+              model: createLanguageModel(buildOneshotModelConfig(params.config)),
               system: input.system,
               prompt: input.prompt,
               maxOutputTokens: input.maxOutputTokens,
@@ -20758,7 +20762,8 @@ async function distillAgentMemoryEntries(params: {
     // info 暂停期间不蒸馏子代理记忆
     await waitBeforeModelCall({});
     const result = await generateText({
-      model: createLanguageModel(params.config),
+      // info 子代理记忆蒸馏为一次性调用：支持的 provider 关闭写缓存
+      model: createLanguageModel(buildOneshotModelConfig(params.config)),
       system: catalogPromptText(
         'runtime.agentDistill.system',
         '你是子代理记忆蒸馏器。从子代理任务执行中提炼「可复用经验」' +

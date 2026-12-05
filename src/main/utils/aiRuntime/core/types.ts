@@ -5,6 +5,9 @@ import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTyp
 import type { HooksRunner } from '../../aiHelper/aiRuntime/core/hooks';
 import type { AccumulatedUsage } from './usageObserver';
 
+// info 提示缓存保留策略：none 关闭写缓存；short/long 为保留档位；缺省跟随 provider 行为
+export type CacheRetentionMode = 'none' | 'short' | 'long';
+
 // info 用户消息内容类型（支持多模态：文本 + 图片 + 文件）
 export type UserMessageContent = string | Array<TextPart | ImagePart | FilePart>;
 
@@ -185,6 +188,8 @@ export interface AIAssistantRuntimeConfig {
   credentialRedaction?: boolean;
   // info 会话亲和标识（线程 id）：仅支持的端点按此注入 x-session-id；缺省不注入
   sessionAffinityId?: string;
+  // info 提示缓存保留策略：一次性调用传 none 关闭写缓存；缺省跟随 provider 行为
+  cacheRetention?: CacheRetentionMode;
   // info 会话亲和角色命名空间（main/subagent:<id>/judge 等）：线程链按角色隔离，缺省视为主轮
   sessionAffinityRole?: string;
   // info 传输开关覆盖（仅纯数据；worker 线程不读设置存储，消费主线程解析结果）
