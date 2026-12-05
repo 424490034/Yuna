@@ -2382,13 +2382,13 @@ function AppMainWorkspaceInner() {
           snippetById.set(hit.threadId, hit.snippet);
         }
       }
-      // info 命中片段挂到派生条目的 subtitleFallback 展示（不污染全局 threads 状态）
+      // info 命中片段挂到派生条目的 searchSnippet 展示（不污染全局 threads 状态，保留原副标题作回退）
       for (const t of visibleThreads) {
         const snippet = snippetById.get(t.id);
-        if (snippet !== undefined) {
+        if (snippet) {
           extras.push({
             ...t,
-            subtitleFallback: snippet || t.subtitleFallback,
+            searchSnippet: snippet,
           });
         }
       }
@@ -7692,6 +7692,7 @@ function AppMainWorkspaceInner() {
         onToggleThreadPin={onToggleThreadPin}
         t={t}
         forkParentTitle={resolveForkParentTitle(th)}
+        searchQuery={threadSearch}
       />
     ),
     [
@@ -7711,6 +7712,7 @@ function AppMainWorkspaceInner() {
       onToggleThreadPin,
       workspace,
       resolveForkParentTitle,
+      threadSearch,
     ],
   );
 
@@ -7743,6 +7745,7 @@ function AppMainWorkspaceInner() {
         onToggleThreadPin={onToggleThreadPin}
         t={t}
         forkParentTitle={resolveForkParentTitle(th)}
+        searchQuery={threadSearch}
       />
     ),
     [
@@ -7766,6 +7769,7 @@ function AppMainWorkspaceInner() {
       onToggleThreadPin,
       workspace,
       resolveForkParentTitle,
+      threadSearch,
     ],
   );
 

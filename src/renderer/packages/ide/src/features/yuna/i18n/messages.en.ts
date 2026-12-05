@@ -685,6 +685,8 @@ export const messagesEn: Record<string, string> = {
   'app.elementSelect': 'Select page element',
   'app.elementSelectCancel': 'Cancel element selection',
   'app.editorChatSearchThreads': 'Search chats…',
+  'app.threadSearchFallbackTitle': 'Title match',
+  'app.threadSearchFallbackFirstMessage': 'First message',
   'app.editorWelcomeAria': 'Start',
   'app.editorWelcomeTagline': 'Ultra · AI Editor',
   'app.editorWelcomeActionsAria': 'Start actions',
