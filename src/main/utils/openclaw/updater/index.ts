@@ -7,6 +7,7 @@ import { autoUpdater } from 'electron-updater';
 import { BrowserWindow, app, session } from 'electron';
 import log from 'electron-log';
 import { resolveDownloadProxy } from '../../aiRuntime/core/downloadProxyStore';
+import { shouldPromptForUpdate } from './updateVersionPromptCore';
 
 /** electron-updater 独立 session 分区名 */
 const UPDATER_SESSION_PARTITION = 'electron-updater';
@@ -108,8 +109,15 @@ export class AppUpdater {
       this._updateStatus({ status: 'checking' });
     });
 
-    /* 发现可用更新 */
+    /* 发现可用更新：仅当前版本与远端版本语义可比且远端严格更新时提示 */
     autoUpdater.on('update-available', (info) => {
+      const remoteVersion =
+        typeof info?.version === 'string' ? info.version : '';
+      if (!shouldPromptForUpdate(this.getCurrentVersion(), remoteVersion)) {
+        /* 同版本/降级/预发布/不可比时静默按无更新处理，不影响下载与安装 */
+        this._updateStatus({ status: 'not-available' });
+        return;
+      }
       this._updateStatus({ status: 'available', info: info as unknown as Record<string, unknown> });
     });
 
@@ -180,8 +188,23 @@ export class AppUpdater {
         return null;
       }
 
-      /* 安全兜底：如果事件未触发，强制设置最终状态 */
-      if (this._status.status === 'checking' || this._status.status === 'idle') {
+      /* 真实检查结果兜底：按真实当前版本与远端版本语义比较决定最终提示状态 */
+      const remoteVersion =
+        typeof result.updateInfo?.version === 'string' ? result.updateInfo.version : '';
+      if (shouldPromptForUpdate(this.getCurrentVersion(), remoteVersion)) {
+        /* 事件未触发时补正为可用状态 */
+        if (this._status.status === 'checking' || this._status.status === 'idle') {
+          this._updateStatus({
+            status: 'available',
+            info: result.updateInfo as unknown as Record<string, unknown>,
+          });
+        }
+      } else if (
+        this._status.status === 'checking' ||
+        this._status.status === 'idle' ||
+        this._status.status === 'available'
+      ) {
+        /* 同版本/降级/预发布/不可比时静默按无更新处理 */
         this._updateStatus({ status: 'not-available' });
       }
 
