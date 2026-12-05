@@ -155,11 +155,19 @@ describe('mcp/utils: mcpResultToTextSummary', () => {
   });
 
   // info 测试 8: 未知类型退化为 JSON
-  it('未知类型(如 audio)退化为 JSON', () => {
-    const unknownPart = { type: 'audio', data: 'xxx', mimeType: 'audio/mp3' };
+  it('未知类型(如 video)退化为 JSON', () => {
+    const unknownPart = { type: 'video', data: 'xxx', mimeType: 'video/mp4' };
     const result = makeResponse([unknownPart] as unknown as McpCallToolResponse['content']);
     const summary = mcpResultToTextSummary(result);
-    expect(summary).toContain('"type":"audio"');
+    expect(summary).toContain('"type":"video"');
+  });
+
+  // info 测试 8b: audio 是已知多模态类型，摘要为可读占位而非 JSON
+  it('audio 内容输出可读摘要', () => {
+    const audioPart = { type: 'audio', data: 'xxxx', mimeType: 'audio/mp3' };
+    const result = makeResponse([audioPart] as unknown as McpCallToolResponse['content']);
+    const summary = mcpResultToTextSummary(result);
+    expect(summary).toContain('[Audio: audio/mp3');
   });
 
   // info 测试 9: 空 content 数组返回空字符串
