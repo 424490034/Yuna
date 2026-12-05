@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import { defaultT, useI18nOptional } from '../../i18n';
-import { IconCheckCircle, IconErrorCircle, IconInfo, IconWarning } from '../../common/icons';
+import { IconCheckCircle, IconErrorCircle, IconInfo, IconWarning } from '../common/icons';
 import {
   dismissStatusToast,
   getStatusToasts,
