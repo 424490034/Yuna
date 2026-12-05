@@ -51,7 +51,7 @@ import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
 import { resolveInstallCompatibilityError } from './pluginCompatibilityRuntime';
 import { runPluginBuildGate, type PluginBuildApprovalAsker } from './pluginBuildApprovalRuntime';
 import { buildPluginOriginMetadata } from './pluginBuildApprovalCore';
-import { materializeNpmPackageToTemp, parseNpmSpec } from './pluginNpmSource';
+import { materializeNpmPackageToTemp, parseNpmSpec, registrySpecError } from './pluginNpmSource';
 import { resolveDshInstallGateError } from './pluginDshGate';
 import { currentDshVersionExemptionKeys } from './pluginDshExemptionStore';
 
@@ -925,6 +925,13 @@ export function parsePluginSourceInput(input: string): PluginSourceInput {
     if (repo) {
       return { kind: 'github', repo, ...(fragmentMatch?.[2] ? { ref: fragmentMatch[2].trim() } : {}) };
     }
+  }
+
+  // info 裸包名（无 @version、无路径分隔）按 npm registry 包归源——dsh 原生粘贴安装语义
+  // info （`dsh plugin add <pkg>` 即装 npm latest）。registrySpecError 白名单校验非法字符，
+  // info 不合法仍保持目录语义（由安装管线给出明确的 manifest-not-found）。
+  if (!/[/\\@:]/.test(trimmed) && /^[\w.-]+$/.test(trimmed) && registrySpecError(trimmed) === null) {
+    return { kind: 'npm', spec: trimmed };
   }
 
   // info 未识别输入保持目录语义：安装管线给出明确的 manifest-not-found

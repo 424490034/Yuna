@@ -20,6 +20,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader';
 import { aiLogger } from '../../../../logger';
 import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHost, runInPluginScope } from './services/cordisServiceHost';
 import { mountCordisLogger } from './cordisLoggerAdapter';
+import { clearDshPetRuntimeState } from './cordisWebServerOrigin';
 import { registerCordisResolveHook } from './cordisResolveHook';
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
 import { syncIdeProvidersToCordis } from './services/cordisLlmPiAiBridge';
@@ -284,6 +285,8 @@ export async function disposeCordisRuntime(): Promise<void> {
   resetCordisServiceHost();
   resetDshHostServices();
   resetFsObservations();
+  // info 端点发现文件随 runtime 回收（pid 匹配才删，生态插件不再命中已关闭的端口）
+  clearDshPetRuntimeState();
 }
 
 /**
