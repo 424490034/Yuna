@@ -102,6 +102,34 @@ function resolveAction(rule: TtsrStreamRule): TtsrStreamAction {
   return rule.replacement !== undefined ? 'replace' : 'warn';
 }
 
+/** 前导 PCRE 风格内联旗标组（如 `(?m)` / `(?im)`） */
+const INLINE_FLAG_PREFIX = /^\(\?([a-z]+)\)/;
+
+/** 可翻译为原生正则旗标的内联旗标集合 */
+const TRANSLATABLE_INLINE_FLAGS = /^[ims]+$/;
+
+/** 合并旗标：去重、移除跨块保留不支持的 y、保证含 g */
+function mergeRegexFlags(base: string, extra: string): string {
+  const merged = new Set((base + extra).split(''));
+  merged.delete('y');
+  if (!merged.has('g')) {
+    merged.add('g');
+  }
+  return [...merged].join('');
+}
+
+/**
+ * 翻译前导内联旗标为原生旗标并把旗标组从模式中剥离。
+ * 不可翻译的内联组原样保留，交由线性引擎显式拒绝（不静默降级）。
+ */
+function translateInlineFlags(pattern: string): { source: string; flags: string } {
+  const match = INLINE_FLAG_PREFIX.exec(pattern);
+  if (match && TRANSLATABLE_INLINE_FLAGS.test(match[1])) {
+    return { source: pattern.slice(match[0].length), flags: match[1] };
+  }
+  return { source: pattern, flags: '' };
+}
+
 /** 估算模式最大跨度（用于跨块扫描回退窗口） */
 function estimateMaxPatternChars(pattern: string): number {
   return Math.min(512, Math.max(16, pattern.length * 2));
@@ -147,14 +175,19 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
       issues: [{ ruleName: rule.name, pattern: '', reason: '规则缺少有效模式或判官问题' }],
     };
   }
-  const flags = normalizeFlags(rule.flags);
+  const baseFlags = normalizeFlags(rule.flags);
+  // info 有效旗标随各模式前导内联旗标累积（同一规则内旗标取并集；内置规则均为单模式无冲突）
+  let flags = baseFlags;
   const validPatterns: string[] = [];
   const issues: TtsrRuleCompileIssue[] = [];
   for (const pattern of patterns) {
+    const translated = translateInlineFlags(pattern);
+    const patternFlags = mergeRegexFlags(baseFlags, translated.flags);
     try {
       // info 编译校验：不支持线性化的语法在此拒绝，绝不回退到回溯执行
-      new LinearRegExp(pattern, flags);
-      validPatterns.push(pattern);
+      new LinearRegExp(translated.source, patternFlags);
+      validPatterns.push(translated.source);
+      flags = mergeRegexFlags(flags, translated.flags);
     } catch (error) {
       issues.push({
         ruleName: rule.name,

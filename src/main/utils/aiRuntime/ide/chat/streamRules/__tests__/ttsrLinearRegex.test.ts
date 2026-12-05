@@ -23,4 +23,13 @@ describe('流规则 · 线性正则主路径', () => {
     expect(issues).toHaveLength(1);
     expect(issues[0]?.reason).toMatch(/lookahead/i);
   });
+
+  it('前导内联旗标 (?m) 翻译为原生 m 旗标，不再整条降级', () => {
+    const { compiled, issues } = compileTtsrRule({ name: 'multiline', pattern: '(?m)^foo$' });
+    expect(issues).toEqual([]);
+    expect(compiled?.patterns).toEqual(['^foo$']);
+    expect(compiled?.flags).toContain('m');
+    const [regex] = cloneRuleRegexes(compiled!);
+    expect(regex?.test('a\nfoo')).toBe(true);
+  });
 });
