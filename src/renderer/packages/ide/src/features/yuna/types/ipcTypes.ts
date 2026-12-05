@@ -138,6 +138,9 @@ export type IdeDapStateKind =
 	/** 主进程当前不产出该种类，保留以兼容既有消费方 */
 	| 'output';
 
+/** 自动重试原因码（与主进程 describeAutoRetryReason 输出一致；渲染层据此映射本地化文案） */
+export type AutoRetryReason = 'rate-limit' | 'network' | 'server' | 'timeout' | 'transient';
+
 type ChatStreamPayloadCore =
 	| ({ threadId: string; type: 'delta'; text: string; teamRoleScope?: TeamRoleScope } & ChatStreamNest)
 	| {
@@ -377,6 +380,22 @@ type ChatStreamPayloadCore =
 			modelId: string;
 			/** 兜底模型展示名（气泡角标文案数据源） */
 			modelName: string;
+	  }
+	| {
+			threadId: string;
+			type: 'auto_retry';
+			/** 重试进行态：retrying=退避等待中；cleared=退避结束/开跑（渲染层清除） */
+			status: 'retrying' | 'cleared';
+			/** 当前第几次重试（1 起；status=retrying 时携带） */
+			attempt?: number;
+			/** 自动重试上限（status=retrying 时携带） */
+			maxAttempts?: number;
+			/** 重试原因码（status=retrying 时携带） */
+			reason?: AutoRetryReason;
+			/** 退避时长（毫秒；status=retrying 时携带） */
+			delayMs?: number;
+			/** 预计恢复时间（epoch 毫秒；倒计时数据源，缺失时只显示次数/原因） */
+			deadlineEpochMs?: number;
 	  }
 	| {
 			threadId: string;

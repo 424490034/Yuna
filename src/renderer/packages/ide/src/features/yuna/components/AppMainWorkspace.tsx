@@ -29,9 +29,11 @@ import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { ComposerRetryStatusBar } from './panel/ComposerRetryStatusBar';
 import { CleanseStatusCard } from './panel/CleanseStatusCard';
 import { useThreadCost } from '../hooks/useThreadCost';
 import { useLoopRunStatus } from '../hooks/loopRunStore';
+import { useAutoRetryStatus } from '../hooks/autoRetryStore';
 import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
@@ -7324,6 +7326,8 @@ function AppMainWorkspaceInner() {
 
   // info 循环运行态订阅（AK5）：loop_state 推送写入外部 store，此处订阅当前线程驱动状态行
   const loopRunStatus = useLoopRunStatus(currentId);
+  // info 自动重试进行态订阅：auto_retry 推送写入外部 store，此处订阅当前线程驱动状态行
+  const autoRetryStatus = useAutoRetryStatus(currentId);
   // info 循环停止请求进行中（按钮禁用防重复提交）
   const [loopStopping, setLoopStopping] = useState(false);
   /** 停止循环：发送 /loop stop（主进程命令），请求期间禁用按钮 */
@@ -7361,6 +7365,7 @@ function AppMainWorkspaceInner() {
       topSlot: (
         <>
           <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+          <ComposerRetryStatusBar retry={autoRetryStatus} />
           <CleanseStatusCard
             cleanse={cleanseRunStatus}
             onStop={handleCleanseStop}

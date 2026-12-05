@@ -7,6 +7,7 @@ import {
   AUTO_RETRY_BACKOFF_CEILING_MS,
   AUTO_RETRY_BASE_DELAY_MS,
   computeTurnAutoRetryDelayMs,
+  describeAutoRetryReason,
   IDE_TURN_AUTO_RETRY_MAX,
   shouldAutoRetryTurn,
 } from '../autoRetryGateCore';
@@ -93,6 +94,32 @@ describe('shouldAutoRetryTurn provider 分类门控', () => {
     expect(
       shouldAutoRetryTurn({ ...base, transportRetriesExhausted: false }),
     ).toBe(true);
+  });
+});
+
+describe('describeAutoRetryReason 原因映射', () => {
+  it('429/限流码判为限流', () => {
+    expect(describeAutoRetryReason({ statusCode: 429 })).toBe('rate-limit');
+    expect(describeAutoRetryReason({ code: 'AIRUNTIME_RATE_LIMIT' })).toBe('rate-limit');
+  });
+
+  it('网络错误码判为网络波动', () => {
+    expect(describeAutoRetryReason({ code: 'AIRUNTIME_NETWORK_ERROR' })).toBe('network');
+  });
+
+  it('5xx 或服务端错误码判为服务端异常', () => {
+    expect(describeAutoRetryReason({ statusCode: 503 })).toBe('server');
+    expect(describeAutoRetryReason({ code: 'AIRUNTIME_SERVER_ERROR' })).toBe('server');
+  });
+
+  it('空闲超时判为请求超时', () => {
+    expect(describeAutoRetryReason({ code: 'STREAM_IDLE_TIMEOUT' })).toBe('timeout');
+    expect(describeAutoRetryReason({ code: 'AIRUNTIME_TIMEOUT' })).toBe('timeout');
+  });
+
+  it('未知特征回退为通用瞬态', () => {
+    expect(describeAutoRetryReason({ statusCode: 400, code: 'WEIRD' })).toBe('transient');
+    expect(describeAutoRetryReason({})).toBe('transient');
   });
 });
 

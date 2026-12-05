@@ -63,6 +63,7 @@ import {
 } from '../utils/acpStreamStore';
 import { useCodeCliAcpDeleteSession } from '../apis/codeCliAcp';
 import { clearLoopRunState, setLoopRunState } from './loopRunStore';
+import { clearAutoRetryStatus, setAutoRetryStatus } from './autoRetryStore';
 import { readCleanseRunState, setCleanseRunState } from './cleanseRunStore';
 import {
 	completeCleanseSnapshot,
@@ -1019,6 +1020,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		rt.markAwaitingAsyncWork(threadToAbort, false);
 		rt.setAwaitingReply(false);
 		rt.setStreamingThreadId(null);
+		// info 中止即清除该线程自动重试进行态（退避等待被中止时状态行立即消失，不等 done 回包）
+		clearAutoRetryStatus(threadToAbort);
 	}, []);
 
 	// info 用户「继续」：不追加用户消息，主进程按未回答 prompt 原样续跑或注入隐藏续跑指令
@@ -1328,6 +1331,23 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						status: payload.status,
 						round: payload.round ?? 0,
 						maxRounds: payload.maxRounds ?? 0,
+					});
+				}
+				return;
+			}
+			if (payload.type === 'auto_retry') {
+				// info 自动重试进行态推送：retrying=退避等待中写入 store 驱动状态行；
+				// info cleared=退避结束/开跑即清除，同一线程始终只保留一条状态
+				if (payload.status === 'cleared') {
+					clearAutoRetryStatus(payload.threadId);
+				} else {
+					setAutoRetryStatus(payload.threadId, {
+						attempt: payload.attempt ?? 0,
+						maxAttempts: payload.maxAttempts ?? 0,
+						reason: payload.reason ?? 'transient',
+						...(payload.deadlineEpochMs !== undefined
+							? { deadlineEpochMs: payload.deadlineEpochMs }
+							: {}),
 					});
 				}
 				return;
@@ -1867,6 +1887,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				// info 终态按线程精确摘除路由与 nonce（多线程并行不影响其他线程）
 				rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
 				rt.ipcStreamNonceRef.current.delete(payload.threadId);
+				// info 本轮结束为终态：清除该线程自动重试进行态（成功/中止均由 done 收尾）
+				clearAutoRetryStatus(payload.threadId);
 				// info 本轮（含续跑轮）结束：清除该线程续跑流内提示
 				rt.setContinuationNoticeByThread?.((prev) => {
 					if (!prev[payload.threadId]) {
@@ -2022,6 +2044,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				// info 终态按线程精确摘除路由与 nonce（多线程并行不影响其他线程）
 				rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
 				rt.ipcStreamNonceRef.current.delete(payload.threadId);
+				// info 失败为终态：清除该线程自动重试进行态，避免状态行残留
+				clearAutoRetryStatus(payload.threadId);
 				// info 出错即终态：摘掉「等后台任务」标记，避免壳头停在等待态
 				rt.markAwaitingAsyncWork(payload.threadId, false);
 				rt.clearRootUserInputRequest(payload.threadId);
