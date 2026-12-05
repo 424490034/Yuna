@@ -795,6 +795,196 @@ function IconTemplate({ className }: { className?: string }) {
 	);
 }
 
+/** gh 登录会话形状（mcp:ghAuthStart 回包） */
+type GhLoginSession = { ok?: boolean; code?: string; url?: string; error?: string };
+/** gh 登录状态形状（mcp:ghAuthStatus 回包） */
+type GhAuthStatusResult = { ok?: boolean; loggedIn?: boolean; user?: string; error?: string };
+
+// info github 内置 server 的 gh CLI 登录轮询间隔（毫秒）
+const GH_AUTH_POLL_INTERVAL_MS = 3000;
+
+/**
+ * github 内置 server 专属的 gh CLI 登录入口：
+ * 展示「登录 GitHub」按钮（已登录时显示账号名），点击发起 gh 设备码登录；
+ * 弹窗内复制一次性码 → 打开浏览器授权，轮询登录状态，成功后自动关闭并刷新连接
+ */
+function GhLoginActions({
+	shell,
+	serverId,
+	getContainer,
+	onLoginSuccess,
+}: {
+	shell: NonNullable<Window['yunaShell']> | null;
+	serverId: string;
+	getContainer?: () => HTMLElement;
+	onLoginSuccess: () => void | Promise<void>;
+}) {
+	const { t } = useI18n();
+	const [loggedInUser, setLoggedInUser] = useState<string | null>(null);
+	const [checking, setChecking] = useState(true);
+	const [loginOpen, setLoginOpen] = useState(false);
+	const [session, setSession] = useState<GhLoginSession | null>(null);
+	const [starting, setStarting] = useState(false);
+	const [loginError, setLoginError] = useState<string | null>(null);
+	// info 弹窗 ref：登录成功后需要主动关闭（SettingsOverlayModal 是受控组件）
+	const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+	// info 首次挂载查询登录状态（决定按钮文案「登录 GitHub」/「已登录 account」）
+	const refreshStatus = useCallback(async () => {
+		try {
+			const result = (await shell?.invoke('mcp:ghAuthStatus', {})) as GhAuthStatusResult | undefined;
+			setLoggedInUser(result?.loggedIn ? (result.user || 'github.com') : null);
+		} catch {
+			setLoggedInUser(null);
+		} finally {
+			setChecking(false);
+		}
+	}, [shell]);
+
+	useEffect(() => {
+		void refreshStatus();
+		return () => {
+			if (pollTimerRef.current) {
+				clearInterval(pollTimerRef.current);
+				pollTimerRef.current = null;
+			}
+		};
+	}, [refreshStatus]);
+
+	const stopPolling = useCallback(() => {
+		if (pollTimerRef.current) {
+			clearInterval(pollTimerRef.current);
+			pollTimerRef.current = null;
+		}
+	}, []);
+
+	// info 登录成功收尾：停止轮询、关弹窗、刷新状态并通知父级重连 github server
+	const finishLogin = useCallback(() => {
+		stopPolling();
+		setLoginOpen(false);
+		setSession(null);
+		void refreshStatus().then(() => onLoginSuccess());
+	}, [stopPolling, refreshStatus, onLoginSuccess]);
+
+	const startPolling = useCallback(() => {
+		stopPolling();
+		pollTimerRef.current = setInterval(() => {
+			void (async () => {
+				try {
+					const result = (await shell?.invoke('mcp:ghAuthStatus', {})) as GhAuthStatusResult | undefined;
+					if (result?.loggedIn) {
+						finishLogin();
+					}
+				} catch {
+					// info 轮询失败静默（网络抖动），下一轮再试
+				}
+			})();
+		}, GH_AUTH_POLL_INTERVAL_MS);
+	}, [shell, finishLogin, stopPolling]);
+
+	const handleStartLogin = useCallback(async () => {
+		setLoginError(null);
+		setStarting(true);
+		try {
+			const result = (await shell?.invoke('mcp:ghAuthStart', {})) as GhLoginSession | undefined;
+			if (result?.ok && result.code && result.url) {
+				setSession(result);
+				setLoginOpen(true);
+				startPolling();
+			} else {
+				setLoginError(result?.error ?? t('mcp.ghLogin.failed'));
+			}
+		} catch (err) {
+			setLoginError(String(err));
+		} finally {
+			setStarting(false);
+		}
+	}, [shell, startPolling, t]);
+
+	// info 复制一次性码（经 electron 剪贴板通道；失败不阻断，用户可手动选中复制）
+	const handleCopyCode = useCallback(async () => {
+		if (!session?.code) return;
+		try {
+			await shell?.invoke('clipboard:writeText', { text: session.code });
+		} catch {
+			// info 剪贴板不可用时静默，UI 上码始终可见可手动复制
+		}
+	}, [shell, session]);
+
+	// info 打开授权页（electron openExternal；浏览器 mock 环境退化为 window.open）
+	const handleOpenUrl = useCallback(() => {
+		if (!session?.url) return;
+		void (async () => {
+			try {
+				await shell?.invoke('shell:openExternalUrl', { url: session.url });
+			} catch {
+				window.open(session.url, '_blank', 'noopener');
+			}
+		})();
+	}, [shell, session]);
+
+	const handleCancelLogin = useCallback(() => {
+		stopPolling();
+		setLoginOpen(false);
+		setSession(null);
+	}, [stopPolling]);
+
+	// info github 行始终渲染登录入口（已登录显示账号徽标）；serverId 预留后续多 server 扩展
+	void serverId;
+	return (
+		<>
+			{checking ? null : loggedInUser ? (
+				<span className="ref-mcp-gh-login-badge" title={t('mcp.ghLogin.loggedInTitle')}>
+					{t('mcp.ghLogin.loggedIn', { user: loggedInUser })}
+				</span>
+			) : (
+				<button
+					type="button"
+					className="ref-mcp-server-action ref-mcp-gh-login-btn"
+					onClick={() => void handleStartLogin()}
+					disabled={starting}
+					aria-busy={starting}
+					title={t('mcp.ghLogin.start')}
+				>
+					<span>{starting ? t('mcp.ghLogin.starting') : t('mcp.ghLogin.start')}</span>
+				</button>
+			)}
+			<SettingsOverlayModal
+				open={loginOpen}
+				title={t('mcp.ghLogin.title')}
+				width={460}
+				onClose={handleCancelLogin}
+				getContainer={getContainer ?? undefined}
+				rootClassName="ref-settings-mcp-gh-login-modal"
+				footer={null}
+			>
+				<div className="ref-mcp-gh-login-body">
+					<p className="ref-mcp-gh-login-step">{t('mcp.ghLogin.stepCopy')}</p>
+					<div className="ref-mcp-gh-login-code-row">
+						<code className="ref-mcp-gh-login-code">{session?.code ?? ''}</code>
+						<button type="button" className="ref-mcp-gh-login-copy" onClick={() => void handleCopyCode()}>
+							{t('mcp.ghLogin.copy')}
+						</button>
+					</div>
+					<p className="ref-mcp-gh-login-step">{t('mcp.ghLogin.stepOpen')}</p>
+					<div className="ref-mcp-gh-login-actions">
+						<button type="button" className="ref-mcp-gh-login-primary" onClick={handleOpenUrl}>
+							{t('mcp.ghLogin.openBrowser')}
+						</button>
+						<span className="ref-mcp-gh-login-waiting">{t('mcp.ghLogin.waiting')}</span>
+					</div>
+				</div>
+				{loginError ? (
+					<div className="ref-mcp-server-error">
+						<IconAlert />
+						<span>{loginError}</span>
+					</div>
+				) : null}
+			</SettingsOverlayModal>
+		</>
+	);
+}
+
 export type SettingsMcpPanelProps = {
 	/** IDE 专属 server（洋葱圈外圈，可编辑，真源在 IDE 设置域） */
 	servers: McpServerConfig[];
@@ -1427,6 +1617,18 @@ export function SettingsMcpPanel({
 								}
 								void handleStartServer(config.id);
 							};
+							// info github 内置 server 行附加 gh CLI 登录入口（登录成功后自动重连以加载私有仓库能力）
+							const ghAuthActions = config.id === 'builtin.github' && shell ? (
+								<GhLoginActions
+									shell={shell}
+									serverId={config.id}
+									getContainer={containerEl ? () => containerEl : undefined}									onLoginSuccess={() => {
+										if (runtimeState !== 'connected') {
+											handleResume();
+										}
+									}}
+								/>
+							) : null;
 							return (
 								<li key={config.id}>
 									<McpServerRow
@@ -1444,6 +1646,7 @@ export function SettingsMcpPanel({
 										onResume={ideEnabled ? handleResume : undefined}
 										pendingAction={pendingActions[config.id]}
 										actionError={actionErrors[config.id] ?? null}
+										authActions={ghAuthActions}
 										readOnly
 									/>
 								</li>

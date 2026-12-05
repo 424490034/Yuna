@@ -41,7 +41,7 @@ function truncateText(text: string, maxBytes: number): string {
 }
 
 // info 解析 gh 可执行文件：优先内置解包产物（BinaryManager 解包到运行时目录），缺失时回退系统 PATH 的 gh
-function resolveGhCommand(): string {
+export function resolveGhCommand(): string {
   try {
     const bundled = getGhExecutablePath();
     if (existsSync(bundled)) {

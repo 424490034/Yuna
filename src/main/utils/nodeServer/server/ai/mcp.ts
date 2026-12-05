@@ -28,6 +28,7 @@ import {
   getBuiltinMcpSettings,
   updateBuiltinMcpSettings,
 } from '../../../aiRuntime/mcp/builtins/builtinSettings';
+import { startGhLogin, getGhAuthStatus } from '../../../aiRuntime/mcp/builtins/github/auth';
 import { BUILTIN_SEED } from '../../../aiRuntime/mcp/builtins/seed';
 import { syncWorkspaceDiscoveredMcpServers } from '../../../aiRuntime/mcp/workspaceDiscovery';
 import { readIdeWorkspaceRoot } from '../ideAsync/workspaceSnapshot';
@@ -395,6 +396,23 @@ export async function mcpBuiltinSetEnabledHandler({
   }
   const info = await setBuiltinServerEnabled(serverId, enabled);
   return { data: info };
+}
+
+// info gh CLI 设备码登录：发起登录并返回一次性码与验证 URL（gh 进程后台等待用户浏览器授权）
+export async function mcpGhAuthStartHandler(): Promise<{ data: unknown }> {
+  try {
+    const session = await startGhLogin();
+    return { data: session };
+  } catch (err) {
+    aiLogger.error(`[McpHandler] gh 登录发起失败: ${String(err)}`);
+    throw new Error(`gh 登录发起失败：${String(err)}`);
+  }
+}
+
+// info gh CLI 登录状态查询（渲染层轮询判断授权完成）
+export async function mcpGhAuthStatusHandler(): Promise<{ data: unknown }> {
+  const status = await getGhAuthStatus();
+  return { data: status };
 }
 
 // info 导入 MCP 配置（标准 mcpServers JSON 格式）

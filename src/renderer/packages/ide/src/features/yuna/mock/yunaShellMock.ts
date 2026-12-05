@@ -853,6 +853,8 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:unauthorizeServer',
   'mcp:retryServer',
   'mcp:setBuiltinEnabled',
+  'mcp:ghAuthStart',
+  'mcp:ghAuthStatus',
 ]);
 
 /** IDE 专属 MCP 通道集合（转发宿主 /ide/mcp/rpc，仅操作 ide. 前缀临时 server） */
@@ -1145,6 +1147,35 @@ const invokeIdeMcp = async (
       ok: status === 'connected',
       error: status === 'connected' ? undefined : (error ?? `server 状态为 ${status}`),
     };
+  }
+  // info gh CLI 设备码登录：发起登录，回包 {ok, code, url} 或 {ok:false, error}
+  if (channel === 'mcp:ghAuthStart') {
+    // info gh auth login -w 需等待用户浏览器授权（最长 15 分钟），放宽到 15 分钟超时
+    const resp = await postNodeServerDetail('/mcp/gh-auth-start', {}, 15 * 60_000);
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
+    }
+    const session = ((resp.data as HostMcpRecord | null)?.data ?? {}) as HostMcpRecord;
+    return {
+      ok: Boolean(session.code && session.url),
+      code: String(session.code ?? ''),
+      url: String(session.url ?? ''),
+    };
+  }
+  // info gh CLI 登录状态查询：回包 {ok, loggedIn, user}
+  if (channel === 'mcp:ghAuthStatus') {
+    const resp = await postNodeServerDetail('/mcp/gh-auth-status', {});
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
+    }
+    const status = ((resp.data as HostMcpRecord | null)?.data ?? {}) as HostMcpRecord;
+    return { ok: true, loggedIn: status.loggedIn === true, user: String(status.user ?? '') };
   }
   // info 删除：载荷 {id} 映射宿主 {serverId}，宿主无运行时回包直接成功
   if (channel === 'mcp:deleteServer') {
@@ -2999,6 +3030,10 @@ const invokeHandler = async (
     case channel === 'mcp:deleteServer':
       // info 浏览器 mock：无宿主 MCP 运行时，操作显式失败（假成功会掩盖功能不可用）
       return { ok: false, error: 'mock 环境不支持 MCP 运行时操作' };
+    case channel === 'mcp:ghAuthStart':
+    case channel === 'mcp:ghAuthStatus':
+      // info 浏览器 mock：无宿主 gh CLI 运行时，登录能力显式失败
+      return { ok: false, error: 'mock 环境不支持 gh CLI 登录' };
     case channel === 'mcp:saveServer':
       // info 浏览器 mock：保存仅更新本地状态（getServers 恒空，保存无宿主真源），诚实失败
       return { ok: false, error: 'mock 环境不支持保存 MCP 配置' };

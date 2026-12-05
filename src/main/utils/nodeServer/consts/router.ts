@@ -1024,6 +1024,9 @@ export enum NodeIPCServerUrl {
   McpBuiltinUpdateSetting = '/mcp/builtin-update-setting',
   // info 按需内置 server 启用/停用
   McpBuiltinSetEnabled = '/mcp/builtin-set-enabled',
+  // info gh CLI 设备码登录（发起登录 / 查询登录状态）
+  McpGhAuthStart = '/mcp/gh-auth-start',
+  McpGhAuthStatus = '/mcp/gh-auth-status',
   McpRetry = '/mcp/retry',
   McpRestart = '/mcp/restart',
   McpTrustServer = '/mcp/trust-server',
