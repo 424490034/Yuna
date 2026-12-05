@@ -313,6 +313,16 @@ export function invalidateSessionEntriesCache(file: string): void {
   sessionEntriesCache.delete(sessionCacheKey(file));
 }
 
+/**
+ * 同步读取会话文件缓存的 header（未加载/已失效时返回 undefined）。
+ * 供需要 fork 来源/继承边界的同步路径消费，避免额外读盘。
+ * @param file 会话文件路径
+ * @returns 缓存 header；缓存未命中 undefined
+ */
+export function getCachedSessionHeader(file: string): ParsedSessionHeader | undefined {
+  return sessionEntriesCache.get(sessionCacheKey(file))?.header;
+}
+
 // info 读取文件当前 stat 并生成缓存（体积/mtime 同源）
 async function statCacheBaseline(file: string): Promise<{ sizeBytes: number; updatedAt: number }> {
   const stat = await fs.stat(file);

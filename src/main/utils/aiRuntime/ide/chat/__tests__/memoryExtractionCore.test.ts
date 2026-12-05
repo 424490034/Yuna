@@ -3,6 +3,7 @@ import {
   collectBaselineMemoryMessages,
   redactMemoryCandidateText,
   resolveMemoryExtractionOutcome,
+  resolveMemorySourceBaseline,
   shouldAdvanceMemoryExtractionBaseline,
 } from '../memoryExtractionCore';
 import {
@@ -179,6 +180,36 @@ describe('collectBaselineMemoryMessages 抽取源脱敏', () => {
     const joined = picked.map((m) => m.content).join('\n');
     expect(joined).not.toContain(token);
     expect(joined).toContain('<secret:GitHubToken>');
+  });
+});
+
+describe('resolveMemorySourceBaseline（fork 记忆保留起点合并）', () => {
+  it('fork 保留起点高于已抽取基线时取保留起点', () => {
+    expect(
+      resolveMemorySourceBaseline({ extractedAt: 0, retentionStart: 2, totalMessages: 5 }),
+    ).toBe(2);
+  });
+
+  it('已抽取基线更高时保持已抽取基线', () => {
+    expect(
+      resolveMemorySourceBaseline({ extractedAt: 3, retentionStart: 2, totalMessages: 5 }),
+    ).toBe(3);
+  });
+
+  it('按消息总数收敛不越界', () => {
+    expect(
+      resolveMemorySourceBaseline({ extractedAt: 9, retentionStart: 7, totalMessages: 5 }),
+    ).toBe(5);
+  });
+
+  it('非法/负数基线安全归零', () => {
+    expect(
+      resolveMemorySourceBaseline({
+        extractedAt: -3,
+        retentionStart: Number.NaN,
+        totalMessages: 5,
+      }),
+    ).toBe(0);
   });
 });
 

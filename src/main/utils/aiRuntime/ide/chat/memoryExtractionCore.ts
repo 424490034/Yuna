@@ -77,6 +77,33 @@ export function collectBaselineMemoryMessages(
   return picked;
 }
 
+/**
+ * 计算记忆抽取源基线：取已抽取基线与 fork 记忆保留起点中的较大者，并按消息总数收敛。
+ * fork 会话据此跳过复制自父会话的 transcript；旧 fork/边界异常时 retentionStart=0 保持原基线。
+ *
+ * @param input 已抽取基线、fork 保留起点与消息总数
+ * @returns 抽取源起始下标（不小于 0，不超过消息总数）
+ */
+export function resolveMemorySourceBaseline(input: {
+  // info 已抽取基线（memoryState.extractedAt）
+  extractedAt: number;
+  // info fork 记忆保留起点（0=不裁剪）
+  retentionStart: number;
+  // info 当前抽取源消息总数
+  totalMessages: number;
+}): number {
+  const total = Number.isFinite(input.totalMessages)
+    ? Math.max(0, Math.trunc(input.totalMessages))
+    : 0;
+  const extracted = Number.isFinite(input.extractedAt)
+    ? Math.max(0, Math.trunc(input.extractedAt))
+    : 0;
+  const retention = Number.isFinite(input.retentionStart)
+    ? Math.max(0, Math.trunc(input.retentionStart))
+    : 0;
+  return Math.min(Math.max(extracted, retention), total);
+}
+
 /** 抽取尝试结局（success=有写入或遗忘 empty=模型判定无可记 failed=调用/落库异常） */
 export type MemoryExtractionOutcome = 'success' | 'empty' | 'failed';
 
