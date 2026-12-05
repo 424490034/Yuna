@@ -5645,6 +5645,11 @@ const AGENT_SKILL_SOURCE_BY_PROVIDER: Record<SkillProviderId, AgentPrepSkill['so
   plugin: 'plugin',
   openclaw: 'plugin',
   builtin: 'legacy',
+  codex: 'legacy',
+  agents: 'workspace',
+  github: 'workspace',
+  'claude-plugins': 'legacy',
+  skillshare: 'workspace',
 };
 
 /** 扩展 provider → agent 能力源归一表（来源表新增目录沿用同一整源口径） */
