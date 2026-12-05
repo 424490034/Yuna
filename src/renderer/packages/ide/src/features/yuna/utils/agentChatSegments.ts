@@ -18,6 +18,7 @@ import { classifyUnifiedDiffLines } from './unifiedDiffLines';
 import { DYNAMIC_UI_FENCE_LANGUAGE } from '../components/panel/widgetBlockUtils';
 import { summarizeTerminalArgs } from './terminalToolSummary';
 import { readMediaAttachmentSource, type MediaAttachmentSource } from './mediaAttachmentCore';
+import { parseNumberedReadLines } from './readResultParseCore';
 import { parseWebSearchToolResult, type WebSearchDetails } from './webSearchDetails';
 import {
 	readToolRenderDetails,
@@ -136,6 +137,12 @@ export type ActivitySegment = {
 	mediaPath?: string;
 	/** 结果对应的展示目标列表（工具结果字段存在时透传，供媒体展示） */
 	displayTargets?: string[];
+	/** read 结果真实 contentType（存在时优先于扩展名分流） */
+	readContentType?: string;
+	/** 图片显示宽（结果字段存在时透传） */
+	mediaWidth?: number;
+	/** 图片显示高（结果字段存在时透传） */
+	mediaHeight?: number;
 	/** read 结果诊断（details 存在时挂载） */
 	diagnostics?: ToolDiagnostic[];
 	/** 网页搜索结果详情（工具结果可解析时挂载） */
@@ -152,6 +159,12 @@ export type ToolCallSegment = {
 	mediaPath?: string;
 	/** 结果对应的展示目标列表（工具结果字段存在时透传，供媒体展示） */
 	displayTargets?: string[];
+	/** read 结果真实 contentType（存在时优先于扩展名分流） */
+	readContentType?: string;
+	/** 图片显示宽（结果字段存在时透传） */
+	mediaWidth?: number;
+	/** 图片显示高（结果字段存在时透传） */
+	mediaHeight?: number;
 	/** bash 执行退出码（0 为合法成功值，缺失即不展示） */
 	exitCode?: number;
 	/** bash 执行耗时（毫秒，缺失即不展示） */
@@ -1264,16 +1277,7 @@ function parseSearchResultLines(result: string): ActivityResultLine[] {
 
 /** 解析 read_file 结果行：格式为 "  123|content" */
 function parseReadFileResultLines(result: string): ActivityResultLine[] {
-	if (!result) return [];
-	return result
-		.split('\n')
-		.map((line) => {
-			const m = line.match(/^\s*(\d+)\|(.*)$/);
-			if (m) {
-				return { text: line, lineNo: parseInt(m[1]!, 10), matchText: m[2] };
-			}
-			return { text: line };
-		});
+	return parseNumberedReadLines(result);
 }
 
 /** 解析 list_dir 结果行 */
@@ -2432,6 +2436,26 @@ export function classifyToolRenderClass(
 	return 'tool_call';
 }
 
+/** 媒体字段到段字段的映射（只搬运真实存在的字段） */
+type MediaSegmentFields = Pick<
+	ActivitySegment,
+	'mediaPath' | 'displayTargets' | 'readContentType' | 'mediaWidth' | 'mediaHeight'
+>;
+
+/** 媒体来源转段字段：缺失字段不写入，避免产生空键 */
+function mediaToSegmentFields(media: MediaAttachmentSource | undefined): MediaSegmentFields {
+	if (!media) {
+		return {};
+	}
+	return {
+		...(media.mediaPath !== undefined ? { mediaPath: media.mediaPath } : {}),
+		...(media.displayTargets !== undefined ? { displayTargets: media.displayTargets } : {}),
+		...(media.contentType !== undefined ? { readContentType: media.contentType } : {}),
+		...(media.width !== undefined ? { mediaWidth: media.width } : {}),
+		...(media.height !== undefined ? { mediaHeight: media.height } : {}),
+	};
+}
+
 /** 把媒体字段附加到工具产出的活动行上（无字段原样返回，不引入空块） */
 function attachMediaToActivitySegments(
 	segments: AssistantSegment[],
@@ -2440,7 +2464,8 @@ function attachMediaToActivitySegments(
 	if (!media) {
 		return segments;
 	}
-	return segments.map((seg) => (seg.type === 'activity' ? { ...seg, ...media } : seg));
+	const fields = mediaToSegmentFields(media);
+	return segments.map((seg) => (seg.type === 'activity' ? { ...seg, ...fields } : seg));
 }
 
 export function segmentAssistantContentUnified(content: string, options?: SegmentAssistantOptions): AssistantSegment[] {
@@ -2507,7 +2532,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				success: part.success,
 				...pickToolFooterFields(renderDetails),
 				...(renderDetails?.find !== undefined ? { findDetails: renderDetails.find } : {}),
-				...(media ?? {}),
+				...mediaToSegmentFields(media),
 			});
 			if (renderDetails) {
 				appendRenderDetailSegments(merged, renderDetails, t);

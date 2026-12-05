@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ToolCallSegment } from '../../utils/agentChatSegments';
 import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
 import { resolveToolMediaPath } from '../../utils/toolMediaPreviewCore';
+import { isReadToolName, resolveReadResultView } from '../../utils/readResultViewCore';
 import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
@@ -10,6 +11,7 @@ import { AgentToolCardFooter } from './AgentToolCardFooter';
 import { AgentWebSearchCard } from './AgentWebSearchCard';
 import { AgentWriteCard } from './AgentWriteCard';
 import { DiagnosticsSection } from './DiagnosticsSection';
+import { ReadMarkdownUnit } from './ReadMarkdownUnit';
 import { isWebSearchToolName, parseWebSearchToolResult } from '../../utils/webSearchDetails';
 import { ToolCategoryIcon } from './toolCategoryIcons';
 import { isFindResultTool, parseFindDetails } from '../../utils/findResultDetails';
@@ -182,6 +184,10 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 	const translated = t(toolKey);
 	const label = translated !== toolKey ? translated : segment.name;
 	const summary = summarizeArgs(segment.name, segment.args);
+	/** read 目标路径：用于按扩展名分流 Markdown / 图片 */
+	const readPath = String(
+		segment.args.file_path ?? segment.args.path ?? segment.args.relPath ?? ''
+	);
 	/** 写文件内容：仅在工具名与 content 参数均真实存在时提供 */
 	const writeContent = isWriteToolName(segment.name)
 		? readWriteContent(segment.args)
@@ -230,6 +236,42 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 		return parseWebSearchToolResult(resultText);
 	}, [segment.name, segment.success, resultText]);
 
+	/** read 结果分流视图：仅 read 工具成功结果启用，其余沿用通用结果区 */
+	const readView = useMemo(() => {
+		if (!hasResult || !isReadToolName(segment.name) || segment.success === false) {
+			return null;
+		}
+		return resolveReadResultView({
+			...(readPath ? { path: readPath } : {}),
+			...(segment.readContentType !== undefined
+				? { contentType: segment.readContentType }
+				: {}),
+			rawResult: resultText,
+			...(derivedMediaPath !== undefined ? { mediaPath: derivedMediaPath } : {}),
+			...(segment.displayTargets !== undefined
+				? { displayTargets: segment.displayTargets }
+				: {}),
+			...(segment.mediaWidth !== undefined ? { width: segment.mediaWidth } : {}),
+			...(segment.mediaHeight !== undefined ? { height: segment.mediaHeight } : {}),
+		});
+	}, [
+		hasResult,
+		segment.name,
+		segment.success,
+		segment.readContentType,
+		segment.displayTargets,
+		segment.mediaWidth,
+		segment.mediaHeight,
+		readPath,
+		resultText,
+		derivedMediaPath,
+	]);
+
+	/** read 图片元信息：仅在图片分流命中时提供给媒体附件 */
+	const readImage = readView?.kind === 'image' ? readView.image : null;
+	/** read Markdown 正文：非 Markdown 分流时为空串 */
+	const readMarkdownText = readView?.kind === 'markdown' ? (readView.markdownText ?? '') : '';
+
 	return (
 		<>
 		<div className={`ref-tool-card ${hasResult ? (isSuccess ? 'ref-tool-card--ok' : 'ref-tool-card--err') : 'ref-tool-card--pending'}`}>
@@ -265,6 +307,8 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 			<AgentMediaAttachments
 				mediaPath={derivedMediaPath}
 				displayTargets={segment.displayTargets}
+				{...(readImage && readImage.width !== undefined ? { width: readImage.width } : {})}
+				{...(readImage && readImage.height !== undefined ? { height: readImage.height } : {})}
 				onOpenFile={onOpenFile}
 			/>
 			{/* 失败错误预览：常驻标题行下方，折叠时也能看到错误开头 */}
@@ -285,6 +329,20 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 							success={segment.success}
 							onOpenFile={onOpenFile}
 						/>
+					) : readView?.kind === 'markdown' ? (
+						<div className="ref-tool-card-section">
+							<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
+							{readMarkdownText.trim() ? (
+								<ReadMarkdownUnit content={readMarkdownText} />
+							) : (
+								<div className="ref-tool-card-empty">{t('agent.read.markdownEmpty')}</div>
+							)}
+						</div>
+					) : readView?.kind === 'image' ? (
+						<div className="ref-tool-card-section">
+							<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
+							<div className="ref-tool-card-media-note">{t('agent.read.imageShownInMedia')}</div>
+						</div>
 					) : webSearchDetails ? (
 						<AgentWebSearchCard details={webSearchDetails} />
 					) : (

@@ -105,6 +105,12 @@ export function MediaAttachmentView({
       >
         <img className="ref-msg-media-thumb-img" src={src} alt={item.path} />
         <span className="ref-msg-media-thumb-label">{item.label}</span>
+        {/* info 图片尺寸：仅在结果字段提供有效宽高时展示 */}
+        {item.width !== undefined && item.height !== undefined ? (
+          <span className="ref-msg-media-thumb-meta">
+            {t('agent.read.imageSize', { width: item.width, height: item.height })}
+          </span>
+        ) : null}
       </button>
     );
   }

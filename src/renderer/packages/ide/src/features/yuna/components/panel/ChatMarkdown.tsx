@@ -41,6 +41,7 @@ import { AgentEditCard } from './AgentEditCard';
 import { AgentToolCard } from './AgentToolCard';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { extractMediaPathsFromContent } from '../../utils/toolMediaPreviewCore';
+import { resolveReadResultView } from '../../utils/readResultViewCore';
 import { AgentDebugCard } from './debugCard/AgentDebugCard';
 import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
@@ -592,10 +593,44 @@ function ActivityLine({
 		openHintRaw === 'agent.activity.readOpenEditor'
 			? 'Open in editor and highlight this range'
 			: openHintRaw;
+	/** read 结果分流视图：图片交给媒体附件，Markdown 交给结果卡单元 */
+	const readView = useMemo(
+		() =>
+			seg.resultKind === 'read'
+				? resolveReadResultView({
+						...(seg.agentReadLink?.path ? { path: seg.agentReadLink.path } : {}),
+						...(seg.readContentType !== undefined
+							? { contentType: seg.readContentType }
+							: {}),
+						lines: seg.resultLines ?? [],
+						...(seg.mediaPath !== undefined ? { mediaPath: seg.mediaPath } : {}),
+						...(seg.displayTargets !== undefined
+							? { displayTargets: seg.displayTargets }
+							: {}),
+						...(seg.mediaWidth !== undefined ? { width: seg.mediaWidth } : {}),
+						...(seg.mediaHeight !== undefined ? { height: seg.mediaHeight } : {}),
+					})
+				: null,
+		[
+			seg.resultKind,
+			seg.agentReadLink?.path,
+			seg.readContentType,
+			seg.resultLines,
+			seg.mediaPath,
+			seg.displayTargets,
+			seg.mediaWidth,
+			seg.mediaHeight,
+		],
+	);
+	/** read 图片元信息：仅在图片分流命中时提供给媒体附件 */
+	const readImage = readView?.kind === 'image' ? readView.image : null;
 	const hasResultCard = Boolean(
 		seg.resultLines &&
 			seg.resultKind &&
-			(seg.resultLines.length > 0 || seg.resultKind === 'search'),
+			(seg.resultLines.length > 0 ||
+				seg.resultKind === 'search' ||
+				readView?.kind === 'markdown') &&
+			readView?.kind !== 'image',
 	);
 	/** 网页搜索详情：存在时展开体内渲染来源专用卡 */
 	const hasWebSearch = Boolean(seg.webSearch);
@@ -700,6 +735,8 @@ function ActivityLine({
 			<AgentMediaAttachments
 				mediaPath={seg.mediaPath}
 				displayTargets={seg.displayTargets}
+				{...(readImage && readImage.width !== undefined ? { width: readImage.width } : {})}
+				{...(readImage && readImage.height !== undefined ? { height: readImage.height } : {})}
 				onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
 			/>
 			{hasExpandableBody ? (
@@ -713,6 +750,8 @@ function ActivityLine({
 								lines={seg.resultLines ?? []}
 								kind={seg.resultKind ?? 'plain'}
 								readSourcePath={seg.agentReadLink?.path}
+								readContentType={seg.readContentType}
+								enableReadContentSplit
 								onOpenFile={onOpenAgentFile}
 								diagnostics={seg.diagnostics}
 								webSearch={seg.webSearch}
