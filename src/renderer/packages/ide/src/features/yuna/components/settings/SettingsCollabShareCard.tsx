@@ -15,6 +15,7 @@ import { CollabHostSection } from './collab/CollabHostSection';
 import { CollabJoinSection } from './collab/CollabJoinSection';
 import { CollabSharedSessionView } from './collab/CollabSharedSessionView';
 import { COLLAB_GUEST_ID_KEY, COLLAB_GUEST_TOKEN_KEY, COLLAB_HOST_TOKEN_KEY, ensureCollabId, readCollabToken, writeCollabToken } from './collab/collabIds';
+import { useCollabGuestKeyPreload } from './collab/useCollabGuestKeyPreload';
 import { useCollabGuestStream } from './collab/useCollabGuestStream';
 import { useCollabHeartbeat, useCollabRestore } from './collab/useCollabLifecycle';
 import { useCollabWriteToken } from './collab/useCollabWriteToken';
@@ -115,6 +116,16 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		connectionToken: guestToken,
 		send,
 		messages: writeTokenMessages,
+	});
+
+	// 进房前预取 guest 密钥，失败仅提示不阻塞加入
+	const { status: keyPreloadStatus, retry: retryKeyPreload } = useCollabGuestKeyPreload({
+		active: !guest && !guestRoom,
+		roomId: joinRoomId,
+		relayUrl: joinRelayUrl,
+		relayToken: joinRelayToken,
+		passphrase: joinPassphrase,
+		send,
 	});
 
 	// guest 加入期间心跳并确认房间仍存活
@@ -346,6 +357,8 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				onSubmitWriteToken={handleSubmitWriteToken}
 				onJoin={handleJoin}
 				onLeave={handleLeave}
+				preloadStatus={keyPreloadStatus}
+				onRetryPreload={retryKeyPreload}
 			/>
 			{guest && guestRoom ? (
 				<>

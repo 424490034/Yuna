@@ -41,6 +41,16 @@ const DEFAULT_REJOIN_TIMERS: RelayRejoinTimers = {
   },
 };
 
+/** relay guest 预取密钥材料（来自密钥预载缓存） */
+export interface RelayGuestKeyMaterial {
+  /** 已派生的房间密钥 */
+  key: Buffer;
+  /** 房间盐 */
+  salt?: string;
+  /** 房间校验值 */
+  verifier?: string;
+}
+
 /** relay guest 加入入参 */
 export interface RelayGuestJoinInput {
   /** 房间标识 */
@@ -51,6 +61,8 @@ export interface RelayGuestJoinInput {
   displayName?: string;
   /** 房间口令 */
   passphrase?: string;
+  /** 预取密钥材料（来自密钥预载缓存） */
+  keyMaterial?: RelayGuestKeyMaterial;
   /** relay 配置 */
   config: CollabRelayConfig;
   /** socket 工厂（测试注入） */
@@ -136,6 +148,13 @@ export class CollabRelayGuestSession {
       role: 'guest',
       displayName: this.guest.displayName,
       ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+      ...(input.keyMaterial
+        ? {
+            key: input.keyMaterial.key,
+            ...(input.keyMaterial.salt ? { salt: input.keyMaterial.salt } : {}),
+            ...(input.keyMaterial.verifier ? { verifier: input.keyMaterial.verifier } : {}),
+          }
+        : {}),
     });
     this.client.setEvents({
       onOpen: isReconnect => {

@@ -34,6 +34,13 @@ import { CollabRelayClient, normalizeRelayConfig, type RelaySocketFactory } from
 import { handleRelayGuestFrame, publishRelaySnapshot } from './relayHostCore';
 import { CollabRelayHostV3Core } from './relayHostV3Core';
 import { CollabRelayGuestSession } from './relayGuestSession';
+import {
+  GuestKeyPreloadService,
+  guestKeyPreloadFailed,
+  guestKeyPreloadReady,
+  type GuestKeyPreloadResult,
+} from './guestKeyPreloadCore';
+import { createRelayGuestKeyProbe } from './relayGuestKeyProbe';
 import type { RelayRejoinState } from './relayRejoinCore';
 import { buildByeFrame, buildOpFrame, buildScopeOp } from './frameBuilders';
 import {
@@ -165,6 +172,7 @@ export class CollabRegistry {
   private readonly guestRooms = new Map<string, string>();
   private readonly connections = new CollabConnectionStore();
   private readonly relayGuests = new Map<string, CollabRelayGuestSession>();
+  private readonly guestKeyPreload: GuestKeyPreloadService;
   private readonly subscriptions = new Map<string, () => void>();
   private readonly syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly events = new EventEmitter();
@@ -190,6 +198,14 @@ export class CollabRegistry {
     this.relaySocketFactory = options?.relaySocketFactory;
     this.hostFollowUpSink = options?.hostFollowUpSink;
     this.now = options?.now ?? (() => Date.now());
+    this.guestKeyPreload = new GuestKeyPreloadService({
+      probeFactory: input =>
+        createRelayGuestKeyProbe(
+          input,
+          this.relaySocketFactory ? { socketFactory: this.relaySocketFactory } : undefined,
+        ),
+      now: this.now,
+    });
     this.events.setMaxListeners(0);
     this.syncContext = {
       source: this.source,
@@ -272,12 +288,22 @@ export class CollabRegistry {
     }
     this.connections.revokePrincipal(input.roomId, input.guestId);
     this.relayGuests.get(input.guestId)?.dispose();
+    const joinPassphrase = input.passphrase;
+    const keyMaterial = joinPassphrase?.trim()
+      ? this.guestKeyPreload.take({
+          roomId: input.roomId,
+          relayUrl: parsed.value.url,
+          ...(parsed.value.token ? { relayToken: parsed.value.token } : {}),
+          passphrase: joinPassphrase,
+        })
+      : null;
     try {
       const session = new CollabRelayGuestSession({
         roomId: input.roomId,
         guestId: input.guestId,
         ...(input.displayName ? { displayName: input.displayName } : {}),
         ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+        ...(keyMaterial ? { keyMaterial } : {}),
         config: parsed.value,
         ...(this.relaySocketFactory ? { socketFactory: this.relaySocketFactory } : {}),
         events: this.events,
@@ -655,6 +681,58 @@ export class CollabRegistry {
       this.endRoom(roomId, 'disposed');
     }
     this.connections.clear();
+    this.guestKeyPreload.dispose();
+  }
+
+  /** 进房前预取 relay guest 房间密钥（仅返回状态，不返回密钥明文） */
+  preloadGuestKey(input: {
+    /** 房间标识 */
+    roomId: string;
+    /** relay 地址 */
+    relayUrl?: string;
+    /** relay 令牌 */
+    relayToken?: string;
+    /** 房间口令 */
+    passphrase?: string;
+  }): Promise<GuestKeyPreloadResult> {
+    const parsed = normalizeRelayConfig({ url: input.relayUrl, token: input.relayToken });
+    if (!parsed.ok) {
+      return Promise.resolve(guestKeyPreloadFailed('relay-invalid', parsed.message));
+    }
+    const passphrase = input.passphrase;
+    if (!parsed.value || !passphrase?.trim()) {
+      return Promise.resolve(guestKeyPreloadReady(false));
+    }
+    return this.guestKeyPreload.preload({
+      roomId: input.roomId,
+      relayUrl: parsed.value.url,
+      ...(parsed.value.token ? { relayToken: parsed.value.token } : {}),
+      passphrase,
+    });
+  }
+
+  /** 取消进行中的 relay guest 密钥预取 */
+  cancelGuestKeyPreload(input: {
+    /** 房间标识 */
+    roomId: string;
+    /** relay 地址 */
+    relayUrl?: string;
+    /** relay 令牌 */
+    relayToken?: string;
+    /** 房间口令 */
+    passphrase?: string;
+  }): boolean {
+    const parsed = normalizeRelayConfig({ url: input.relayUrl, token: input.relayToken });
+    const passphrase = input.passphrase;
+    if (!parsed.ok || !parsed.value || !passphrase?.trim()) {
+      return false;
+    }
+    return this.guestKeyPreload.cancel({
+      roomId: input.roomId,
+      relayUrl: parsed.value.url,
+      ...(parsed.value.token ? { relayToken: parsed.value.token } : {}),
+      passphrase,
+    });
   }
 
   /** 判断服务端连接是否仍对应存活的房间成员 */

@@ -3,6 +3,8 @@
  */
 import { useI18n } from '../../../i18n';
 import type { CollabGuestView, CollabRoomView } from '../../../types/collabTypes';
+import { CollabKeyPreloadNotice } from './CollabKeyPreloadNotice';
+import type { CollabGuestKeyPreloadStatus } from './useCollabGuestKeyPreload';
 
 interface CollabJoinSectionProps {
 	/** 已加入的房间 */
@@ -51,6 +53,10 @@ interface CollabJoinSectionProps {
 	onJoin: () => void;
 	/** 离开 */
 	onLeave: () => void;
+	/** guest 密钥预载状态 */
+	preloadStatus?: CollabGuestKeyPreloadStatus;
+	/** 重试密钥预载 */
+	onRetryPreload?: () => void;
 }
 
 /** guest 加入区域 */
@@ -79,6 +85,8 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 		onSubmitWriteToken,
 		onJoin,
 		onLeave,
+		preloadStatus = 'idle',
+		onRetryPreload,
 	} = props;
 	const { t } = useI18n();
 	const joined = Boolean(guest);
@@ -165,6 +173,8 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 					/>
 				</label>
 			</div>
+
+			{!joined ? <CollabKeyPreloadNotice status={preloadStatus} onRetry={onRetryPreload} /> : null}
 
 			{guest && guestRoom ? (
 				<div className="ref-settings-collab-status">

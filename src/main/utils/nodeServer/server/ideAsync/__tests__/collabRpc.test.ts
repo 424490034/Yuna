@@ -70,3 +70,36 @@ describe('ideCollabRpc token authorization', () => {
     expect(registry.resolveConnection(created.connectionToken).ok).toBe(false);
   });
 });
+
+describe('ideCollabRpc guest key preload', () => {
+  let registry: CollabRegistry;
+
+  beforeEach(() => {
+    registry = new CollabRegistry({ source: createSource([]) });
+    setCollabRegistryForTests(registry);
+  });
+
+  afterEach(() => {
+    setCollabRegistryForTests(null);
+    registry.dispose();
+  });
+
+  it('无 relay 时预取直接返回就绪', async () => {
+    const result = await callRpc({ action: 'preload-key', roomId: 'room_1', passphrase: 'pw' });
+    expect(result.ok).toBe(true);
+    expect(result.preload).toEqual({ status: 'ready', cached: false });
+  });
+
+  it('缺少房间号时预取被拒绝', async () => {
+    const result = await callRpc({ action: 'preload-key' });
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe('invalid-field');
+  });
+
+  it('取消预取返回 cancelled 且不暴露密钥', async () => {
+    const result = await callRpc({ action: 'cancel-preload', roomId: 'room_1' });
+    expect(result.ok).toBe(true);
+    expect(result.preload).toEqual({ status: 'cancelled' });
+    expect(JSON.stringify(result)).not.toContain('pw');
+  });
+});
