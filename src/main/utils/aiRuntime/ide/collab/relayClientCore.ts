@@ -271,6 +271,19 @@ export class CollabRelayClient {
     return this.peerProtocols.get(peerId);
   }
 
+  /** 读取已派生的房间密钥材料（仅主进程内存使用，禁止写日志或响应） */
+  resolvedKeyMaterial(): { key: Buffer; salt?: string; verifier?: string } | null {
+    const binding = this.binding;
+    if (!binding || !binding.key) {
+      return null;
+    }
+    return {
+      key: binding.key,
+      ...(binding.salt ? { salt: binding.salt } : {}),
+      ...(binding.verifier ? { verifier: binding.verifier } : {}),
+    };
+  }
+
   /** 设置房间绑定（host/guest 角色）并初始化声明的协议版本与能力 */
   setBinding(binding: CollabRelayRoomBinding): void {
     this.binding = binding;

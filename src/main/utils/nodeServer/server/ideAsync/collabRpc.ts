@@ -26,6 +26,8 @@ export type IdeCollabAction =
   | 'sweep'
   | 'update-scope'
   | 'write-token'
+  | 'preload-key'
+  | 'cancel-preload'
   | 'relay';
 
 /** 协作 RPC 请求体 */
@@ -102,9 +104,23 @@ export interface IdeCollabRpcResp {
   rejoinRemaining?: number;
   /** relay 视图 */
   relay?: IdeCollabRelayView;
+  /** guest 密钥预载状态（不携带密钥明文） */
+  preload?: IdeCollabPreloadView;
   /** 错误码 */
   code?: string;
   /** 错误描述 */
+  error?: string;
+}
+
+/** guest 密钥预载状态视图（不携带密钥明文） */
+export interface IdeCollabPreloadView {
+  /** 预载状态 */
+  status: 'ready' | 'failed' | 'cancelled';
+  /** 是否命中既有缓存 */
+  cached?: boolean;
+  /** 错误分类 */
+  code?: string;
+  /** 错误提示 */
   error?: string;
 }
 
@@ -378,6 +394,39 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           writeToken,
         );
         return result.ok ? { ok: true } : { ok: false, code: result.code, error: result.message };
+      }
+      case 'preload-key': {
+        const roomId = readText(body, 'roomId');
+        if (!roomId) {
+          return { ok: false, code: 'invalid-field', error: 'roomId is required' };
+        }
+        const result = await registry.preloadGuestKey({
+          roomId,
+          ...(readText(body, 'relayUrl') ? { relayUrl: readText(body, 'relayUrl') } : {}),
+          ...(readText(body, 'relayToken') ? { relayToken: readText(body, 'relayToken') } : {}),
+          ...(readText(body, 'passphrase') ? { passphrase: readText(body, 'passphrase') } : {}),
+        });
+        return result.ok
+          ? { ok: true, preload: { status: 'ready', cached: result.cached } }
+          : {
+              ok: false,
+              code: result.code,
+              error: result.message,
+              preload: { status: 'failed', code: result.code, error: result.message },
+            };
+      }
+      case 'cancel-preload': {
+        const roomId = readText(body, 'roomId');
+        if (!roomId) {
+          return { ok: false, code: 'invalid-field', error: 'roomId is required' };
+        }
+        registry.cancelGuestKeyPreload({
+          roomId,
+          ...(readText(body, 'relayUrl') ? { relayUrl: readText(body, 'relayUrl') } : {}),
+          ...(readText(body, 'relayToken') ? { relayToken: readText(body, 'relayToken') } : {}),
+          ...(readText(body, 'passphrase') ? { passphrase: readText(body, 'passphrase') } : {}),
+        });
+        return { ok: true, preload: { status: 'cancelled' } };
       }
       case 'relay': {
         const parsed = normalizeRelayConfig({

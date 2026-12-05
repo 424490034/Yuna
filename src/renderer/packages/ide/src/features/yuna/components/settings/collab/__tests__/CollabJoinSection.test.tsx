@@ -108,3 +108,25 @@ describe('CollabJoinSection write token', () => {
 		expect(screen.queryByText('写权限')).not.toBeInTheDocument();
 	});
 });
+
+describe('CollabJoinSection key preload', () => {
+	it('预取中展示加载提示', () => {
+		renderSection({ guest: null, guestRoom: null, preloadStatus: 'loading' });
+		expect(screen.getByText('正在预取协作密钥...')).toBeInTheDocument();
+	});
+
+	it('预取成功展示已预载提示', () => {
+		renderSection({ guest: null, guestRoom: null, preloadStatus: 'ready' });
+		expect(screen.getByText('协作密钥已预载')).toBeInTheDocument();
+	});
+
+	it('预取失败降级提示并允许重试', () => {
+		const onRetryPreload = jest.fn();
+		renderSection({ guest: null, guestRoom: null, preloadStatus: 'failed', onRetryPreload });
+		expect(
+			screen.getByText('自动预载密钥失败，请手动输入房间口令后加入'),
+		).toBeInTheDocument();
+		fireEvent.click(screen.getByRole('button', { name: '重试预载' }));
+		expect(onRetryPreload).toHaveBeenCalledTimes(1);
+	});
+});
