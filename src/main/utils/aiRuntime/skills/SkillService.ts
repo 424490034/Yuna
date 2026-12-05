@@ -23,6 +23,13 @@ import {
   scanDirectoryArtifacts,
   scanZipArtifacts,
 } from '../ide/skills/skillScriptGate';
+import {
+  findDirCaseEquivalent,
+  formatPluginDirCaseConflict,
+  isCaseInsensitivePlatform,
+  PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
+} from '../ide/plugins/pluginDirCaseConflictCore';
+import { planSkillDirCaseScan, summarizeSkillDirCaseConflicts } from './skillDirCaseScan';
 
 // info 继承自 OpenClaw 的标记文件名
 const INHERITED_MARKER_FILENAME = '.yuanx-inherited.json';
@@ -630,6 +637,31 @@ class SkillServiceClass {
     return this.clawHubService;
   }
 
+  // info 安装前检测大小写等价目录：不敏感平台拒绝并给出明确诊断，禁止随机覆盖既有安装
+  private async assertNoSkillCaseConflict(targetName: string): Promise<void> {
+    // info 大小写敏感平台不同大小写是不同目录，不构成冲突
+    if (!isCaseInsensitivePlatform()) return;
+    let existingNames: string[];
+    try {
+      existingNames = (await fs.promises.readdir(SKILLS_STORAGE_DIR, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name);
+    } catch {
+      // info 存储根尚不存在时无从冲突
+      return;
+    }
+    const matched = findDirCaseEquivalent(existingNames, targetName, { caseSensitive: false });
+    if (matched) {
+      throw new Error(
+        formatPluginDirCaseConflict({
+          key: targetName.toLowerCase(),
+          names: [matched, targetName],
+          suggestionKey: PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
+        }),
+      );
+    }
+  }
+
   // info 从 ClawHub 安装：统一走 ClawHubService 的 inspect/脚本/完整性门禁
   private async installFromClawhub(slug: string, approveScripts: boolean): Promise<InstalledSkill> {
     // info 规范化并校验 slug，非法标识直接拒绝且不触发安装服务
@@ -640,6 +672,8 @@ class SkillServiceClass {
 
     // info 已安装判断与 ClawHubService 落盘目录保持一致
     const destPath = getSkillPath(normalizedSlug);
+    // info 先拦截大小写等价目录，避免在 Windows 上覆盖既有安装
+    await this.assertNoSkillCaseConflict(normalizedSlug);
     if (fs.existsSync(destPath)) {
       throw new Error(`Skill already installed: ${normalizedSlug}`);
     }
@@ -664,6 +698,8 @@ class SkillServiceClass {
 
     const folderName = sanitizeFolderName(subPath ? `${repo}-${path.basename(subPath)}` : repo);
     const destPath = getSkillPath(folderName);
+    // info 先拦截大小写等价目录，避免在 Windows 上覆盖既有安装
+    await this.assertNoSkillCaseConflict(folderName);
     if (fs.existsSync(destPath)) {
       throw new Error(`Skill already installed: ${folderName}`);
     }
@@ -695,6 +731,8 @@ class SkillServiceClass {
 
     const folderName = sanitizeFolderName(skillName || repo);
     const destPath = getSkillPath(folderName);
+    // info 先拦截大小写等价目录，避免在 Windows 上覆盖既有安装
+    await this.assertNoSkillCaseConflict(folderName);
     if (fs.existsSync(destPath)) {
       throw new Error(`Skill already installed: ${folderName}`);
     }
@@ -754,6 +792,8 @@ class SkillServiceClass {
 
       const targetName = folderName || sanitizeFolderName(path.basename(skillDir));
       const destPath = getSkillPath(targetName);
+      // info 先拦截大小写等价目录，避免在 Windows 上覆盖既有安装
+      await this.assertNoSkillCaseConflict(targetName);
 
       if (fs.existsSync(destPath)) {
         throw new Error(`Skill already exists: ${targetName}`);
@@ -783,6 +823,8 @@ class SkillServiceClass {
 
     const targetName = folderName || sanitizeFolderName(path.basename(skillDir));
     const destPath = getSkillPath(targetName);
+    // info 先拦截大小写等价目录，避免在 Windows 上覆盖既有安装
+    await this.assertNoSkillCaseConflict(targetName);
 
     if (fs.existsSync(destPath)) {
       throw new Error(`Skill already exists: ${targetName}`);
@@ -1263,6 +1305,19 @@ class SkillServiceClass {
       return;
     }
 
+    // info 平台感知解析托管库目录大小写冲突：不敏感平台保留首个并跳过其余，敏感平台保留全部
+    const dirNameScan = planSkillDirCaseScan(
+      entries
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+        .map((entry) => entry.name),
+    );
+    if (dirNameScan.conflicts.length > 0) {
+      aiLogger.warn('[SkillService] 技能库目录存在大小写冲突，保留首个并跳过其余', {
+        conflicts: summarizeSkillDirCaseConflicts(dirNameScan),
+      });
+    }
+    const skippedFolderNames = new Set(dirNameScan.conflicts.flatMap((group) => group.skipped));
+
     const dbSkills = await SkillStore.getAll();
     const dbByFolder = new Map<string, InstalledSkill>();
     for (const skill of dbSkills) {
@@ -1292,6 +1347,8 @@ class SkillServiceClass {
         continue;
       }
       if (!entry.isDirectory()) continue;
+      // info 大小写等价目录已在扫描阶段判定保留首个，其余跳过以避免重复登记
+      if (skippedFolderNames.has(entry.name)) continue;
 
       const folderKey = this.normalizeFolderKey(entry.name);
       presentFolders.add(folderKey);

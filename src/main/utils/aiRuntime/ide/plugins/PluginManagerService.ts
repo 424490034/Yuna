@@ -87,10 +87,10 @@ import {
 } from './marketplaceStore';
 import { cleanupMarketplaceReplacementResidues, sourceLabelOfMarketplace } from './marketplaceSources';
 import {
-  detectPluginDirCaseConflicts,
   findPluginDirCaseMatch,
   formatPluginDirCaseConflict,
-  normalizePluginDirKey,
+  isCaseInsensitivePlatform,
+  resolveDirCaseCollisions,
   PLUGIN_DIR_CASE_CONFLICT_SUGGESTION_KEY,
   type PluginDirCaseConflict,
 } from './pluginDirCaseConflictCore';
@@ -517,16 +517,22 @@ async function scanPluginsRoot(rootAbs: string, scope: 'user' | 'project'): Prom
   } catch {
     return { records: [], conflicts: [] };
   }
-  // info 大小写等价目录只保留首个，避免同名不同大小写并存出现在目录视图
-  const conflicts = detectPluginDirCaseConflicts(entries.map((entry) => entry.name));
-  const seenKeys = new Set<string>();
+  // info 平台感知解析大小写冲突：不敏感平台保留首个并跳过其余，敏感平台保留全部
+  const scan = resolveDirCaseCollisions(entries.map((entry) => entry.name), {
+    caseSensitive: !isCaseInsensitivePlatform(),
+  });
+  const conflicts: PluginDirCaseConflict[] = scan.conflicts.map((group) => ({
+    key: group.key,
+    names: [group.kept, ...group.skipped],
+    suggestionKey: group.suggestionKey,
+  }));
+  const keptNames = new Set(scan.kept);
   const found: InstalledPluginRecord[] = [];
   for (const entry of entries) {
-    const key = normalizePluginDirKey(entry.name);
-    if (seenKeys.has(key)) {
+    // info 仅扫描保留项，避免同名不同大小写并存出现在目录视图
+    if (!keptNames.has(entry.name)) {
       continue;
     }
-    seenKeys.add(key);
     const record = await scanPluginAt(path.join(rootAbs, entry.name), scope);
     if (record) {
       found.push(record);
