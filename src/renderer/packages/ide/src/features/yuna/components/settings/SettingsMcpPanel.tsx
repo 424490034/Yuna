@@ -756,9 +756,10 @@ function McpServerRow({
 							<IconTrash />
 						</button>
 					) : null}
-					{authActions}
 				</div>
 			</div>
+
+			{authActions ? <div className="ref-mcp-server-auth-slot">{authActions}</div> : null}
 
 			{actionError ? (
 				<div className="ref-mcp-server-error">

@@ -31363,6 +31363,150 @@ select.ref-settings-native-select:focus {
   opacity: 0.7;
 }
 
+/* MCP 授权信息块：真实授权地址展示、复制、本地打开与等待/超时/失败态 */
+.ref-mcp-server-auth-slot {
+  padding: 0 14px 12px;
+}
+
+.ref-mcp-auth {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ref-mcp-auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ref-mcp-auth-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+.ref-mcp-auth-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-mcp-auth-block-title {
+  font-size: var(--void-font-size-sm);
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-mcp-auth-block-state {
+  padding: 1px 6px;
+  border-radius: var(--void-pill);
+  font-size: var(--void-font-size-xs);
+  font-weight: 600;
+  color: var(--void-fg-2);
+  background: color-mix(in srgb, var(--void-fg-0) 6%, transparent);
+}
+
+.ref-mcp-auth-block-state--waiting,
+.ref-mcp-auth-block-state--timeout {
+  color: var(--void-status-warning);
+  background: color-mix(in srgb, var(--void-status-warning) 14%, transparent);
+}
+
+.ref-mcp-auth-block-state--failed {
+  color: var(--void-status-danger-text);
+  background: color-mix(in srgb, var(--void-status-danger) 14%, transparent);
+}
+
+.ref-mcp-auth-block-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--void-radius-xs);
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+}
+
+.ref-mcp-auth-block-dismiss:hover {
+  background: color-mix(in srgb, var(--void-fg-0) 8%, transparent);
+  color: var(--void-fg-1);
+}
+
+.ref-mcp-auth-block-url {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-mcp-auth-block-url-label {
+  flex-shrink: 0;
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-3);
+}
+
+.ref-mcp-auth-block-url-value {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: var(--void-radius-xs);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-family: var(--void-code-font-family, monospace);
+  font-size: var(--void-font-size-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ref-mcp-auth-block-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ref-mcp-auth-block-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: var(--void-pill);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+  cursor: pointer;
+}
+
+.ref-mcp-auth-block-button:hover {
+  background: color-mix(in srgb, var(--void-fg-0) 8%, transparent);
+  color: var(--void-fg-1);
+}
+
+.ref-mcp-auth-block-hint {
+  margin: 0;
+  font-size: var(--void-font-size-xs);
+  line-height: 1.5;
+  color: var(--void-fg-3);
+}
+
+.ref-mcp-auth-block-error {
+  margin: 0;
+  font-size: var(--void-font-size-xs);
+  color: var(--void-status-danger-text);
+}
+
 /* MCP Status Badge */
 .ref-mcp-status {
   display: inline-flex;

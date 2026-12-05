@@ -1169,6 +1169,10 @@ const invokeIdeMcp = async (
       ok: data.ok === true,
       status: String(data.status ?? (data.ok === true ? 'connected' : 'error')),
       error: typeof data.error === 'string' ? data.error : undefined,
+      // info 真实授权地址透传（仅后端已回传时携带，不在此自造）
+      ...(typeof data.authorizationUrl === 'string' && data.authorizationUrl
+        ? { authorizationUrl: data.authorizationUrl }
+        : {}),
     };
   }
   // info 模型自主安装设置读取：宿主返回 {data: settings}，映射为 {ok, settings}
