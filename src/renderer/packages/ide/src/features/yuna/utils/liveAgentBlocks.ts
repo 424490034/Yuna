@@ -3,7 +3,7 @@
  */
 import type { TFunction } from '../i18n';
 import {
-	buildRenderDetailSegments,
+	appendRenderDetailSegments,
 	buildStreamingToolSegments,
 	classifyToolRenderClass,
 	finalizeAssistantSegmentsForRender,
@@ -575,7 +575,7 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 					...(b.displayTargets ? { displayTargets: b.displayTargets } : {}),
 				});
 				if (b.phase === 'done' && b.renderDetails) {
-					out.push(...buildRenderDetailSegments(b.renderDetails, t));
+					appendRenderDetailSegments(out, b.renderDetails, t);
 				}
 				continue;
 			}
@@ -599,7 +599,7 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 					)
 				);
 				if (b.renderDetails) {
-					out.push(...buildRenderDetailSegments(b.renderDetails, t));
+					appendRenderDetailSegments(out, b.renderDetails, t);
 				}
 			}
 		}

@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentToolCardFooter } from './AgentToolCardFooter';
+import { DiagnosticsSection } from './DiagnosticsSection';
 import { ToolCategoryIcon } from './toolCategoryIcons';
 import { isShellCommandTool } from '../../utils/toolCardFooter';
 import { resolveToolCategory } from '../../utils/toolCategory';
@@ -103,8 +104,8 @@ function formatResult(result: string, expandedAll: boolean): string {
 
 type Props = {
 	segment: ToolCallSegment;
-	/** 点击媒体产物打开预览（缺省媒体芯片不可点） */
-	onOpenFile?: (path: string) => void;
+	/** 点击媒体产物/诊断打开文件（缺省不可点；诊断行号存在时透传） */
+	onOpenFile?: (path: string, revealLine?: number) => void;
 };
 
 /** 工具调用结果卡片：单行摘要 + 可展开参数/结果详情，含 pending/成功/失败三态 */
@@ -185,6 +186,7 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 	}, [isFailure, resultText]);
 
 	return (
+		<>
 		<div className={`ref-tool-card ${hasResult ? (isSuccess ? 'ref-tool-card--ok' : 'ref-tool-card--err') : 'ref-tool-card--pending'}`}>
 			<button
 				type="button"
@@ -264,6 +266,8 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 				/>
 			) : null}
 		</div>
+		<DiagnosticsSection diagnostics={segment.diagnostics} onOpenFile={onOpenFile} />
+		</>
 	);
 });
 

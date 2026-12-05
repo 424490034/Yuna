@@ -15,8 +15,10 @@ import {
 	colorizeJoinedLines,
 	languageIdFromPath,
 } from '../../utils/agentResultMonaco';
+import type { ToolDiagnostic } from '../../../../../../../../shared/ide/toolDiagnostics';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { AgentGrepResultCard } from './AgentGrepResultCard';
+import { DiagnosticsSection } from './DiagnosticsSection';
 
 const RESULT_MONO_FONT = '11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const RESULT_MONO_LH = 11.5 * 1.55;
@@ -96,6 +98,8 @@ type Props = {
 	forceExpanded?: boolean;
 	/** 禁用卡片底部的“展开全部 / 收起”按钮 */
 	hideToggleChrome?: boolean;
+	/** read 结果诊断（details 存在时渲染在结果卡下方） */
+	diagnostics?: ToolDiagnostic[];
 	/**
 	 * 仅在本轮 Agent 实时生成（最后一条助手且 awaiting）时为 true。
 	 * 历史消息 / 重开应用后为 false，避免依赖进程内 Set 导致整段结果再次逐行「流式」播放。
@@ -110,6 +114,7 @@ export function AgentResultCard({
 	onOpenFile,
 	forceExpanded,
 	hideToggleChrome = false,
+	diagnostics,
 	animateLineReveal: _animateLineReveal = false,
 }: Props) {
 	/** 所有结果类型都不使用逐行动画，直接显示全文 */
@@ -430,10 +435,13 @@ export function AgentResultCard({
 		return <AgentGrepResultCard lines={lines} onOpenFile={onOpenFile} />;
 	}
 
-	if (lines.length === 0) return null;
+	if (lines.length === 0) {
+		return <DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />;
+	}
 
 	return (
-		<div ref={containerRef} className="ref-result-card">
+		<>
+			<div ref={containerRef} className="ref-result-card">
 			{streaming ? (
 				<div ref={streamScrollRef} className="ref-result-card-body--stream">
 					{virtualEnabled && streaming
@@ -485,7 +493,9 @@ export function AgentResultCard({
 					) : null}
 				</>
 			)}
-		</div>
+			</div>
+			<DiagnosticsSection diagnostics={diagnostics} onOpenFile={onOpenFile} />
+		</>
 	);
 }
 

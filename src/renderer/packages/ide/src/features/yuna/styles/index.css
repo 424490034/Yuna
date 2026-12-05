@@ -47672,3 +47672,182 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-weight: 600;
   color: var(--void-fg-0);
 }
+
+/* ── 工具结果诊断区（read/write/edit details.diagnostics） ── */
+.ref-diagnostics {
+  margin: 4px 0 2px 16px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-1);
+  font-size: var(--void-font-size-xs);
+  overflow: hidden;
+}
+
+.ref-diagnostics-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2);
+}
+
+.ref-diagnostics-title {
+  color: var(--void-fg-1);
+  font-weight: var(--void-font-weight-semibold);
+}
+
+.ref-diagnostics-badge {
+  display: inline-flex;
+  align-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--void-pill);
+  background: color-mix(in srgb, var(--void-fg-3) 16%, transparent);
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-semibold);
+  line-height: 1;
+}
+
+.ref-diagnostics-badge--error {
+  background: color-mix(in srgb, var(--void-danger, var(--void-status-danger)) 16%, transparent);
+  color: var(--void-danger, var(--void-status-danger));
+}
+
+.ref-diagnostics-badge--warning {
+  background: color-mix(in srgb, var(--void-status-warning) 18%, transparent);
+  color: var(--void-status-warning);
+}
+
+.ref-diagnostics-badge--info {
+  background: color-mix(in srgb, var(--void-accent) 14%, transparent);
+  color: var(--void-accent);
+}
+
+.ref-diagnostics-badge--hint {
+  background: color-mix(in srgb, var(--void-fg-3) 16%, transparent);
+  color: var(--void-fg-3);
+}
+
+.ref-diagnostics-highest {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--void-fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-diagnostics-list {
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+}
+
+.ref-diagnostics-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 10px;
+}
+
+.ref-diagnostics-row:hover {
+  background: var(--void-bg-2);
+}
+
+.ref-diagnostics-dot {
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--void-fg-2);
+}
+
+.ref-diagnostics-row--error .ref-diagnostics-dot {
+  background: var(--void-danger, var(--void-status-danger));
+}
+
+.ref-diagnostics-row--warning .ref-diagnostics-dot {
+  background: var(--void-status-warning);
+}
+
+.ref-diagnostics-row--info .ref-diagnostics-dot {
+  background: var(--void-accent);
+}
+
+.ref-diagnostics-row--hint .ref-diagnostics-dot {
+  background: var(--void-fg-3);
+}
+
+.ref-diagnostics-row--error .ref-diagnostics-message {
+  color: var(--void-danger, var(--void-status-danger));
+}
+
+.ref-diagnostics-row--warning .ref-diagnostics-message {
+  color: var(--void-status-warning);
+}
+
+.ref-diagnostics-open {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: var(--void-radius-xs);
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+}
+
+.ref-diagnostics-open:hover {
+  background: var(--void-bg-2);
+  color: var(--void-accent);
+}
+
+.ref-diagnostics-open:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ref-diagnostics-location {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--void-fg-2);
+  font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-diagnostics-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--void-fg-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-diagnostics-more,
+.ref-diagnostics-less {
+  display: block;
+  width: 100%;
+  padding: 4px 10px;
+  border: none;
+  border-top: 1px solid var(--void-border-soft);
+  background: transparent;
+  color: var(--void-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-diagnostics-more:hover,
+.ref-diagnostics-less:hover {
+  background: var(--void-bg-2);
+}
