@@ -10203,6 +10203,11 @@ button.ref-grep-line-no:focus-visible {
   font-weight: 400;
 }
 
+/* info fork 花费基线：括号内分叉前旧花费弱化色，紧跟本次费用展示 */
+.ref-cost-pill-fork {
+  color: var(--void-fg-3);
+}
+
 .ref-composer-git-branch-trailing {
   display: inline-flex;
   align-items: center;

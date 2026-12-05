@@ -1,7 +1,12 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { priceCurrencySymbol, type PriceCurrency } from '../../../../../../../../shared/ide/petPricing';
+import type { PriceCurrency } from '../../../../../../../../shared/ide/petPricing';
+import { formatSessionCost, sumForkBaselineCost } from '../../utils/sessionInfoFormat';
 import { formatTokenCount } from '../../utils/tokenFormat';
-import type { ThreadCostBuckets, ThreadCostTokens } from '../../hooks/useThreadCost';
+import type {
+	ThreadCostBuckets,
+	ThreadCostForkBaseline,
+	ThreadCostTokens,
+} from '../../hooks/useThreadCost';
 
 /** 会话费用展示数据（输入框下方 pill 与浮框共用） */
 export type ComposerCostData = {
@@ -17,18 +22,14 @@ export type ComposerCostData = {
 	tokens: ThreadCostTokens | null;
 	/** 缓存节省金额（全局币种；null=无数据） */
 	saved: number | null;
+	/** fork 花费基线（分叉前旧花费；null/缺省=非 fork 或无基线） */
+	forkBaseline?: ThreadCostForkBaseline | null;
 };
 
 /** 会话费用 pill 属性 */
 export type ComposerCostPillProps = ComposerCostData & {
 	/** 翻译函数 */
 	t: (key: string) => string;
-};
-
-/** 简易金额格式化（<0.01 显示占位） */
-const fmt = (amount: number, currency: PriceCurrency): string => {
-	const symbol = priceCurrencySymbol(currency);
-	return amount > 0 && amount < 0.01 ? '<0.01' : `${symbol}${amount.toFixed(2)}`;
 };
 
 /** 会话费用 pill（输入框下方统计行内；点击展开本轮 + 四桶明细弹层） */
@@ -39,6 +40,7 @@ export const ComposerCostPill = ({
 	buckets,
 	tokens,
 	saved,
+	forkBaseline,
 	t,
 }: ComposerCostPillProps) => {
 	/** 明细弹层开关 */
@@ -49,7 +51,30 @@ export const ComposerCostPill = ({
 		setOpen((prev) => !prev);
 	}, []);
 
-	/** 明细行（本轮 + 四桶 + 缓存节省；无数据时整体隐藏） */
+	/** 本次费用（负值/非有限钳制为 0；分叉后本次从 0 起算） */
+	const currentCost = useMemo(
+		() =>
+			typeof sessionCost === 'number' && Number.isFinite(sessionCost)
+				? Math.max(0, sessionCost)
+				: 0,
+		[sessionCost],
+	);
+
+	/** fork 前旧花费合计（无基线/非正合计为 null，不展示假旧花费） */
+	const forkSpend = useMemo(() => sumForkBaselineCost(forkBaseline), [forkBaseline]);
+
+	/** 悬浮提示：有 fork 基线时附完整本次与旧花费金额 */
+	const pillTitle = useMemo(() => {
+		const base = t('cost.sessionPill.title');
+		if (forkSpend === null) {
+			return base;
+		}
+		const current = `${t('cost.pill.currentLabel')}: ${formatSessionCost(currentCost, currency, 4)}`;
+		const fork = `${t('cost.pill.forkBaselineLabel')}: ${formatSessionCost(forkSpend, currency, 4)}`;
+		return `${base}\n${current}\n${fork}`;
+	}, [currency, currentCost, forkSpend, t]);
+
+	/** 明细行（本轮 + 四桶 + 缓存节省 + fork 旧花费；无数据时整体隐藏） */
 	const detail = useMemo(() => {
 		if (!buckets) {
 			return [];
@@ -70,8 +95,12 @@ export const ComposerCostPill = ({
 		if (saved !== null && saved > 0) {
 			rows.push({ key: 'saved', label: t('cost.saved.label'), value: saved });
 		}
+		// info 分叉前旧花费单列（与本次累计同币种）
+		if (forkSpend !== null) {
+			rows.push({ key: 'forkBaseline', label: t('cost.pill.forkBaselineLabel'), value: forkSpend });
+		}
 		return rows;
-	}, [buckets, saved, t, tokens, turnCost]);
+	}, [buckets, forkSpend, saved, t, tokens, turnCost]);
 
 	/** 无费用数据不渲染（保持统计行整洁） */
 	if (sessionCost === null) {
@@ -80,8 +109,13 @@ export const ComposerCostPill = ({
 
 	return (
 		<div className="ref-cost-pill-wrap">
-			<button type="button" className="ref-cost-pill" title={t('cost.sessionPill.title')} onClick={toggle}>
-				{`${t('cost.pill.prefix')} ${fmt(sessionCost, currency)}`}
+			<button type="button" className="ref-cost-pill" title={pillTitle} onClick={toggle}>
+				<span className="ref-cost-pill-current">
+					{`${t('cost.pill.prefix')} ${formatSessionCost(currentCost, currency)}`}
+				</span>
+				{forkSpend !== null ? (
+					<span className="ref-cost-pill-fork">{` [${formatSessionCost(forkSpend, currency)}]`}</span>
+				) : null}
 			</button>
 			{open && detail.length > 0 ? (
 				<div className="ref-cost-pill-detail" role="dialog">
@@ -94,7 +128,7 @@ export const ComposerCostPill = ({
 										{formatTokenCount(item.tokens, { hideZeroDecimals: true })}
 									</span>
 								) : null}
-								{item.value === null ? '—' : fmt(item.value, currency)}
+								{item.value === null ? '—' : formatSessionCost(item.value, currency)}
 							</span>
 						</div>
 					))}

@@ -25,12 +25,24 @@ export type ThreadCostSummary = {
 	saved?: number;
 };
 
+/** fork 花费基线（来自会话 header；old=own+subagents） */
+export type ThreadCostForkBaseline = {
+	/** 主链已花费（分叉前） */
+	own: number;
+	/** 子代理已花费（分叉前） */
+	subagents: number;
+	/** AI credits 纳额度（缺失=未知，不与 0 混算） */
+	aiuNano?: number;
+};
+
 /** usageStats:threadCost 响应 */
 export type ThreadCostResp = {
 	ok: boolean;
 	summary?: ThreadCostSummary;
 	/** 最近一轮（turn / turn-error）汇总 */
 	lastTurn?: ThreadCostSummary | null;
+	/** fork 花费基线（后端从会话 header 透传；非 fork/旧会话缺省） */
+	forkBaseline?: ThreadCostForkBaseline | null;
 	reason?: string;
 	error?: string;
 };
@@ -68,6 +80,8 @@ export type ThreadCostState = {
 	tokens: ThreadCostTokens | null;
 	/** 缓存节省金额（全局币种；null=无数据） */
 	saved: number | null;
+	/** fork 花费基线（null=非 fork/旧会话无基线） */
+	forkBaseline: ThreadCostForkBaseline | null;
 };
 
 /** 从窗口地址解析 yunaWinId（与 platformYunaShell 同款口径） */
@@ -77,6 +91,25 @@ const readYunaWinId = (): string => {
 	} catch {
 		return '';
 	}
+};
+
+/** 读取非负有限数（非法返回 undefined，避免把未知当 0） */
+const readNonNegative = (value: unknown): number | undefined =>
+	typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+/** 归一 fork 基线（必填分项非法返回 null，不伪造基线） */
+const normalizeForkBaseline = (value: unknown): ThreadCostForkBaseline | null => {
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+		return null;
+	}
+	const record = value as { own?: unknown; subagents?: unknown; aiuNano?: unknown };
+	const own = readNonNegative(record.own);
+	const subagents = readNonNegative(record.subagents);
+	if (own === undefined || subagents === undefined) {
+		return null;
+	}
+	const aiuNano = readNonNegative(record.aiuNano);
+	return aiuNano === undefined ? { own, subagents } : { own, subagents, aiuNano };
 };
 
 /** 订阅主进程用量统计版本变更（事件到达后由合帧器刷新费用） */
@@ -102,6 +135,8 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 	const [tokens, setTokens] = useState<ThreadCostState['tokens']>(null);
 	/** 缓存节省 */
 	const [saved, setSaved] = useState<number | null>(null);
+	/** fork 花费基线 */
+	const [forkBaseline, setForkBaseline] = useState<ThreadCostForkBaseline | null>(null);
 
 	/** 拉取一次费用 */
 	const fetchCost = useCallback(async () => {
@@ -111,6 +146,7 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 			setBuckets(null);
 			setTokens(null);
 			setSaved(null);
+			setForkBaseline(null);
 			return;
 		}
 		try {
@@ -138,12 +174,14 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 					output: summary.outputTokens,
 				});
 				setSaved(summary.saved ?? 0);
+				setForkBaseline(normalizeForkBaseline(data.forkBaseline));
 			} else {
 				setSessionCost(null);
 				setTurnCost(null);
 				setBuckets(null);
 				setTokens(null);
 				setSaved(null);
+				setForkBaseline(null);
 			}
 		} catch {
 			// info 统计关闭（reason=disabled）或请求失败：静默隐藏 pill
@@ -152,6 +190,7 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 			setBuckets(null);
 			setTokens(null);
 			setSaved(null);
+			setForkBaseline(null);
 		}
 	}, [threadId]);
 
@@ -164,5 +203,5 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 		subscribe: subscribeUsageStatsChanged,
 	});
 
-	return { sessionCost, turnCost, currency, buckets, tokens, saved };
+	return { sessionCost, turnCost, currency, buckets, tokens, saved, forkBaseline };
 };

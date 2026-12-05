@@ -3,6 +3,10 @@
  * (entryId,timestamp) 父前缀去重、header 可选字段往返。
  */
 
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import {
   createForkSession,
   planForkSession,
@@ -13,7 +17,12 @@ import {
   spendSinceFork,
   type SessionEntry,
 } from '../sessionEntriesCore';
-import { encodeHeaderLine, parseHeaderLineSafe } from '../sessionJsonlCore';
+import {
+  encodeHeaderLine,
+  parseHeaderLineSafe,
+  readSessionHeader,
+  writeSessionFile,
+} from '../sessionJsonlCore';
 
 // info 构造最小来源会话链：user → assistant
 function sourceEntries(): SessionEntry[] {
@@ -146,5 +155,35 @@ describe('fork 规划与落盘携带基线', () => {
       inheritedThroughEntryId: 'e-a0',
       forkBaseline: { own: 2, subagents: 1 },
     });
+  });
+});
+
+describe('readSessionHeader', () => {
+  it('轻读首行并透传 fork 基线', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'session-header-'));
+    const file = path.join(dir, 'thread.jsonl');
+    try {
+      await writeSessionFile(
+        file,
+        {
+          threadId: 'thread-new',
+          workspaceKey: 'folder:demo',
+          title: '分叉',
+          createdAt: 10,
+          forkBaseline: { own: 1, subagents: 0.5 },
+        },
+        [],
+      );
+      const header = await readSessionHeader(file);
+      expect(header?.forkBaseline).toEqual({ own: 1, subagents: 0.5 });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('文件缺失时返回 undefined', async () => {
+    await expect(
+      readSessionHeader(path.join(os.tmpdir(), 'missing-session-header.jsonl')),
+    ).resolves.toBeUndefined();
   });
 });

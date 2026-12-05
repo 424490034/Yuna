@@ -6723,6 +6723,8 @@ export const messagesZhCN: Record<string, string> = {
 
   // cost pill
   'cost.pill.prefix': '费用',
+  'cost.pill.currentLabel': '本次花费',
+  'cost.pill.forkBaselineLabel': '分叉前花费',
   'cost.sessionPill.title': '本会话累计费用（价目在设置 → 偏好 → 桌宠中配置）',
   'cost.turn.label': '本轮',
   'cost.bucket.cacheRead': '缓存命中',
