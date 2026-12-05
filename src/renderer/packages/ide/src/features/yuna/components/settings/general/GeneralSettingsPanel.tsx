@@ -14,6 +14,7 @@ import type { StartupWindowPreference } from '../../../utils/preferencesSettings
 import type { EditorSettings } from '../../editor/EditorSettingsPanel';
 import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SETTINGS_TAB_ORDER } from '../settingsSectionOrder';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
 import { GeneralPreferencesContent } from './GeneralPreferencesContent';
@@ -116,7 +117,13 @@ export function GeneralSettingsPanel(props: GeneralSettingsPanelProps) {
 
 	return (
 		<SettingsTabPanel>
-			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
+			<SettingsTabGroup
+				tabs={tabs}
+				order={SETTINGS_TAB_ORDER.general}
+				active={tab}
+				onChange={handleTabChange}
+				ariaLabel={t('settings.tabsAria')}
+			/>
 			<SettingsTabBody hidden={tab !== 'preferences'}>
 				{visited.has('preferences') ? <GeneralPreferencesContent
 					shell={props.shell}

@@ -2,12 +2,13 @@
  * 设置页共享 Tab 切换组件：TabBar 渲染 + 保挂载的 Tab 内容容器。
  */
 
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import {
 	SettingsTabBar,
 	SettingsTabBody as SettingsTabBodyStyled,
 	SettingsTabButton,
 } from './settingsTabBar.styles';
+import { orderSettingsItems } from './settingsSectionOrder';
 
 /** 单个 Tab 定义 */
 export interface SettingsTabDefinition<T extends string> {
@@ -18,8 +19,10 @@ export interface SettingsTabDefinition<T extends string> {
 }
 
 interface SettingsTabGroupProps<T extends string> {
-	/** Tab 定义列表（按展示顺序） */
+	/** Tab 定义列表（未提供 order 时按自身顺序展示） */
 	tabs: readonly SettingsTabDefinition<T>[];
+	/** 显式 tab 顺序常量：提供后优先按常量排序，缺失项安全保留在末尾 */
+	order?: readonly T[];
 	/** 当前激活 Tab */
 	active: T;
 	/** 切换回调 */
@@ -32,11 +35,13 @@ interface SettingsTabGroupProps<T extends string> {
  * 渲染设置面板的 Tab 栏（role=tablist）
  */
 export function SettingsTabGroup<T extends string>(props: SettingsTabGroupProps<T>) {
-	const { tabs, active, onChange, ariaLabel } = props;
+	const { tabs, order, active, onChange, ariaLabel } = props;
+	// 渲染顺序由显式常量驱动；未提供常量时沿用传入顺序
+	const orderedTabs = useMemo(() => (order ? orderSettingsItems(order, tabs) : tabs), [order, tabs]);
 
 	return (
 		<SettingsTabBar role="tablist" aria-label={ariaLabel}>
-			{tabs.map((tab) => (
+			{orderedTabs.map((tab) => (
 				<SettingsTabButton
 					key={tab.id}
 					type="button"

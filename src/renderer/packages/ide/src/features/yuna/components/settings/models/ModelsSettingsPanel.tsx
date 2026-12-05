@@ -10,6 +10,7 @@ import type { ProviderPoliciesSettings } from '../../../types/providerPolicyType
 import { Suspense, lazy } from 'react';
 import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SETTINGS_TAB_ORDER } from '../settingsSectionOrder';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
 import { ModelsPanelContent } from './ModelsPanelContent';
@@ -100,7 +101,13 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 
 	return (
 		<SettingsTabPanel>
-			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
+			<SettingsTabGroup
+				tabs={tabs}
+				order={SETTINGS_TAB_ORDER.models}
+				active={tab}
+				onChange={handleTabChange}
+				ariaLabel={t('settings.tabsAria')}
+			/>
 			<SettingsTabBody hidden={tab !== 'models'}>
 				{visited.has('models') ? <ModelsPanelContent
 					shell={props.shell}

@@ -18,6 +18,7 @@ import { useBrowserRelayRpc } from '../../../apis/browserRelay';
 import { CapabilityRadioCard, CapabilityToggleCard } from '../CapabilityOptionCard';
 import { BrowserRelayGuideCard } from './BrowserRelayGuideCard';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SETTINGS_TAB_ORDER } from '../settingsSectionOrder';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { VoiceSynthesisSection } from '../general/VoiceSynthesisSection';
 import { GeneralVoiceInputFields } from '../general/GeneralVoiceInputFields';
@@ -204,7 +205,13 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
 
   return (
     <SettingsTabPanel>
-      <SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.externalCalls.tabsAria')} />
+      <SettingsTabGroup
+        tabs={tabs}
+        order={SETTINGS_TAB_ORDER.externalCalls}
+        active={tab}
+        onChange={handleTabChange}
+        ariaLabel={t('settings.externalCalls.tabsAria')}
+      />
       <SettingsTabBody hidden={tab !== 'browser'}>
         {visited.has('browser') ? (
           <div className="ref-settings-panel">

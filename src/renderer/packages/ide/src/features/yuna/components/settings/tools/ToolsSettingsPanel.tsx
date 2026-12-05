@@ -5,6 +5,7 @@
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SETTINGS_TAB_ORDER } from '../settingsSectionOrder';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
 
@@ -73,7 +74,13 @@ export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
 
 	return (
 		<SettingsTabPanel>
-			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
+			<SettingsTabGroup
+				tabs={tabs}
+				order={SETTINGS_TAB_ORDER.tools}
+				active={tab}
+				onChange={handleTabChange}
+				ariaLabel={t('settings.tabsAria')}
+			/>
 			<SettingsTabBody hidden={tab !== 'builtinTools'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
 					{visited.has('builtinTools') ? <BuiltinToolsPanel /> : null}
