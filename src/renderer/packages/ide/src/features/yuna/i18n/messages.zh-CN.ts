@@ -3,10 +3,12 @@
  */
 import { scmMessagesZhCN } from './scmMessages';
 import { settingsProvenanceMessagesZhCN } from './settingsProvenanceMessages';
+import { settingsFieldAuxMessagesZhCN } from './settingsFieldAuxMessages';
 
 export const messagesZhCN: Record<string, string> = {
   ...scmMessagesZhCN,
   ...settingsProvenanceMessagesZhCN,
+  ...settingsFieldAuxMessagesZhCN,
   // common
   'common.truncatedSuffix': '\n…（已截断）',
   'common.soon': '即将推出',

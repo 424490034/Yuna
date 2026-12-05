@@ -1,7 +1,7 @@
 // info 设置来源卡片：展示指定分组的来源徽标与已改计数
 import { useMemo } from 'react';
 import { useI18n } from '../../i18n';
-import { useSettingsProvenance } from '../../hooks/useSettingsProvenance';
+import { useSettingsProvenance, type UseSettingsProvenanceResult } from '../../hooks/useSettingsProvenance';
 import { formatSettingsProvenanceLabel } from '../../utils/settingsProvenance';
 import type { AgentBehaviorProvenanceKey } from './agentBehaviorProvenanceKeys';
 
@@ -11,6 +11,12 @@ interface Props {
   readonly keys: readonly AgentBehaviorProvenanceKey[];
   // info 设置值变更信号（变化后防抖刷新来源）
   readonly revision?: unknown;
+}
+
+// info 卡片视图入参：由外层传入已取好的来源快照，避免重复请求
+export interface SettingsProvenanceCardViewProps extends UseSettingsProvenanceResult {
+  // info 待展示的设置键清单
+  readonly keys: readonly AgentBehaviorProvenanceKey[];
 }
 
 // info 刷新图标
@@ -32,15 +38,27 @@ function IconRefresh({ className }: { className?: string }) {
   );
 }
 
-/** 设置来源卡片 */
+/** 设置来源卡片（自带来源请求） */
 export function SettingsProvenanceCard({ keys, revision }: Props) {
-  const { t } = useI18n();
   // info 只传点分键给 Hook，避免其依赖展示文案
   const keyIds = useMemo(() => keys.map((item) => item.id), [keys]);
-  const { entries, modifiedCount, loading, error, reload } = useSettingsProvenance({
+  const snapshot = useSettingsProvenance({
     keys: keyIds,
     revision,
   });
+  return <SettingsProvenanceCardView keys={keys} {...snapshot} />;
+}
+
+/** 设置来源卡片视图（复用外层来源快照） */
+export function SettingsProvenanceCardView({
+  keys,
+  entries,
+  modifiedCount,
+  loading,
+  error,
+  reload,
+}: SettingsProvenanceCardViewProps) {
+  const { t } = useI18n();
   // info 首次加载且无缓存时展示加载态
   const showLoading = loading && Object.keys(entries).length === 0;
 

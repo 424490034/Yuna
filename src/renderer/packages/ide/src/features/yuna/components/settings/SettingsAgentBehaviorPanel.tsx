@@ -33,12 +33,19 @@ import { SettingsAgentSubagentExecutionCard } from './SettingsAgentSubagentExecu
 import { SettingsAccountPoolCard } from './SettingsAccountPoolCard';
 import { SettingsAuxiliaryModelPolicyCard } from './SettingsAuxiliaryModelPolicyCard';
 import { SettingsWaitWindowCard } from './SettingsWaitWindowCard';
-import { SettingsProvenanceCard } from './SettingsProvenanceCard';
+import { SettingsProvenanceCardView } from './SettingsProvenanceCard';
+import { SettingsFieldAuxFromProvenance } from './SettingsFieldAux';
+import { useSettingsProvenance } from '../../hooks/useSettingsProvenance';
 import { AGENT_BEHAVIOR_PROVENANCE_KEYS } from './agentBehaviorProvenanceKeys';
 import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
 /** 单轮硬超时未设置时的展示缺省（1 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
 const DEFAULT_ROUND_HARD_TIMEOUT_OPTION = 3_600_000;
+
+/** 行为分组来源键清单（模块级固定，避免 Hook 依赖每次渲染重建） */
+const AGENT_BEHAVIOR_PROVENANCE_KEY_IDS = AGENT_BEHAVIOR_PROVENANCE_KEYS.map(
+	(item) => item.id,
+);
 
 function newToolPermRuleId(): string {
 	return globalThis.crypto?.randomUUID?.() ?? `tpr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -80,6 +87,13 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 		...value,
 		toolPermissionRules: dedupeToolPermissionRules(value.toolPermissionRules ?? []),
 	};
+
+	// info 来源键清单固定，仅设置值变化时防抖刷新，供来源卡片与字段辅助信息共用
+	const provenance = useSettingsProvenance({
+		keys: AGENT_BEHAVIOR_PROVENANCE_KEY_IDS,
+		revision: value,
+	});
+	const provenanceEntries = provenance.entries;
 
 	/** 写入前清洗数值字段：非法值回退未设置态，禁止污染保存链路 */
 	const patch = (p: Partial<AgentCustomization>) => {
@@ -264,7 +278,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 	return (
 		<div className="ref-settings-panel ref-settings-panel--agent">
 			{/* 设置来源：展示行为分组各设置项的生效来源层与已改计数 */}
-			<SettingsProvenanceCard keys={AGENT_BEHAVIOR_PROVENANCE_KEYS} revision={value} />
+			<SettingsProvenanceCardView keys={AGENT_BEHAVIOR_PROVENANCE_KEYS} {...provenance} />
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">
 				<div className="ref-settings-agent-card-title">
 					{t('agentBehavior.executionTitle')}
@@ -284,12 +298,20 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 							{ value: 'ask_every_time', label: t('agent.commandPermission.askEvery') },
 						]}
 					/>
+					<SettingsFieldAuxFromProvenance
+						settingId="agent.shellPermissionMode"
+						entry={provenanceEntries['agent.shellPermissionMode']}
+					/>
 				</label>
 				{getShellPermissionMode(v) === 'rules' ? (
 					<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 						<div>
 							<div className="ref-settings-agent-card-title">{t('agent.settings.skipSafeShell')}</div>
 							<p className="ref-settings-agent-card-desc">{t('agentSettings.safetySkipDesc')}</p>
+							<SettingsFieldAuxFromProvenance
+								settingId="agent.skipSafeShellCommandsConfirm"
+								entry={provenanceEntries['agent.skipSafeShellCommandsConfirm']}
+							/>
 						</div>
 						<button
 							type="button"
@@ -325,6 +347,10 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.hideSecretsTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.hideSecretsDesc')}</p>
+						<SettingsFieldAuxFromProvenance
+							settingId="agent.hideSecrets"
+							entry={provenanceEntries['agent.hideSecrets']}
+						/>
 					</div>
 					<button
 						type="button"
@@ -355,6 +381,10 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.backgroundForkTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.backgroundForkDesc')}</p>
+						<SettingsFieldAuxFromProvenance
+							settingId="agent.backgroundForkAgent"
+							entry={provenanceEntries['agent.backgroundForkAgent']}
+						/>
 					</div>
 					<button
 						type="button"
@@ -370,6 +400,10 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.ptyChannelTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.ptyChannelDesc')}</p>
+						<SettingsFieldAuxFromProvenance
+							settingId="agent.ptyChannelEnabled"
+							entry={provenanceEntries['agent.ptyChannelEnabled']}
+						/>
 					</div>
 					<button
 						type="button"
@@ -385,6 +419,10 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.backgroundCommandTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.backgroundCommandDesc')}</p>
+						<SettingsFieldAuxFromProvenance
+							settingId="agent.backgroundCommandEnabled"
+							entry={provenanceEntries['agent.backgroundCommandEnabled']}
+						/>
 					</div>
 					<button
 						type="button"
@@ -400,6 +438,10 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.serviceChannelTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.serviceChannelDesc')}</p>
+						<SettingsFieldAuxFromProvenance
+							settingId="agent.serviceChannelEnabled"
+							entry={provenanceEntries['agent.serviceChannelEnabled']}
+						/>
 					</div>
 					<button
 						type="button"
@@ -425,6 +467,10 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.xdevToolsTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.xdevToolsDesc')}</p>
+						<SettingsFieldAuxFromProvenance
+							settingId="agent.xdevTools"
+							entry={provenanceEntries['agent.xdevTools']}
+						/>
 					</div>
 					<button
 						type="button"
@@ -584,23 +630,29 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					parseOptionValue={parseMaxToolRoundsOptionValue}
 				/>
 				{/* info workpool 并发上限：keep-alive 子代理池的 worker 并发数（默认 4） */}
-				<AgentNumericSelectField
-					label={t('agentSettings.workpoolConcurrencyLabel')}
-					description={t('agentSettings.workpoolConcurrencyDesc')}
-					spec={AGENT_NUMERIC_FIELD_SPECS.workpoolMaxConcurrency}
-					value={v.workpoolMaxConcurrency}
-					options={[
-						{ value: '1', label: '1' },
-						{ value: '2', label: '2' },
-						{ value: '3', label: '3' },
-						{ value: '4', label: '4' },
-						{ value: '6', label: '6' },
-						{ value: '8', label: '8' },
-					]}
-					onCommit={(next) => patch({ workpoolMaxConcurrency: next })}
-					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
-					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
-				/>
+				<div>
+					<AgentNumericSelectField
+						label={t('agentSettings.workpoolConcurrencyLabel')}
+						description={t('agentSettings.workpoolConcurrencyDesc')}
+						spec={AGENT_NUMERIC_FIELD_SPECS.workpoolMaxConcurrency}
+						value={v.workpoolMaxConcurrency}
+						options={[
+							{ value: '1', label: '1' },
+							{ value: '2', label: '2' },
+							{ value: '3', label: '3' },
+							{ value: '4', label: '4' },
+							{ value: '6', label: '6' },
+							{ value: '8', label: '8' },
+						]}
+						onCommit={(next) => patch({ workpoolMaxConcurrency: next })}
+						className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
+						descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
+					/>
+					<SettingsFieldAuxFromProvenance
+						settingId="agent.workpoolMaxConcurrency"
+						entry={provenanceEntries['agent.workpoolMaxConcurrency']}
+					/>
+				</div>
 				{/* info provider 并发上限：同一 provider 在途请求数（0=不限；环境变量优先） */}
 				<AgentNumericSelectField
 					label={t('agentSettings.providerConcurrencyLabel')}
@@ -816,6 +868,10 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.subagentExcludeAgentsMdTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.subagentExcludeAgentsMdDesc')}</p>
+						<SettingsFieldAuxFromProvenance
+							settingId="agent.subagentExcludeAgentsMd"
+							entry={provenanceEntries['agent.subagentExcludeAgentsMd']}
+						/>
 					</div>
 					<button
 						type="button"
@@ -894,6 +950,10 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentBehavior.avoidPromptsTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentBehavior.avoidPromptsDesc')}</p>
+						<SettingsFieldAuxFromProvenance
+							settingId="agent.shouldAvoidPermissionPrompts"
+							entry={provenanceEntries['agent.shouldAvoidPermissionPrompts']}
+						/>
 					</div>
 					<button
 						type="button"
