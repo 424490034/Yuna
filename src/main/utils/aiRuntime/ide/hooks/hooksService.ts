@@ -23,6 +23,7 @@ import {
   type HooksApprovalState,
 } from './hooksApprovalCore';
 import {
+  createEmptyHooksConfig,
   hooksConfigHash,
   parseHooksConfig,
   selectHooksForTool,
@@ -137,24 +138,25 @@ export async function readWorkspaceHooksConfig(
     if (pluginEntries.length === 0) {
       return { config, configHash: hooksConfigHash(config) };
     }
-    const merged: HooksConfig = { version: 1, hooks: [...config.hooks, ...pluginEntries] };
+    // info 合并插件条目时保留工作区失败策略与熔断配置
+    const merged: HooksConfig = { ...config, hooks: [...config.hooks, ...pluginEntries] };
     return { config: merged, configHash: hooksConfigHash(merged) };
   };
   if (!configPath) {
-    return { configPath: null, exists: false, config: { version: 1, hooks: [] }, configHash: '', errors: [] };
+    return { configPath: null, exists: false, config: createEmptyHooksConfig(), configHash: '', errors: [] };
   }
   let raw: string;
   try {
     raw = await fs.readFile(configPath, 'utf8');
   } catch {
-    const merged = mergeWithPlugins({ version: 1, hooks: [] });
+    const merged = mergeWithPlugins(createEmptyHooksConfig());
     return { configPath, exists: false, ...merged, errors: [] };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as unknown;
   } catch (error) {
-    const merged = mergeWithPlugins({ version: 1, hooks: [] });
+    const merged = mergeWithPlugins(createEmptyHooksConfig());
     const message = error instanceof Error ? error.message : String(error);
     return { configPath, exists: true, ...merged, errors: [`JSON 解析失败：${message}`] };
   }

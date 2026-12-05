@@ -4,7 +4,8 @@
  * 口径：
  * - 仅包装带 `execute` 的工具，其余属性原样保留；
  * - 首次执行前先过审批门，未批准时钩子整体跳过（工具仍可执行）；
- * - 前置钩子可拒绝或改写入参，后置钩子只追加标注；钩子异常不阻断工具。
+ * - 前置钩子可拒绝或改写入参，后置钩子只追加标注；
+ * - 默认 fail-open 时钩子异常不阻断工具，fail-safe 时前置错误/超时阻断并支持熔断降级。
  */
 
 import {
@@ -12,6 +13,7 @@ import {
   runHooks,
   type HookDefinition,
 } from '../../core/hookContractCore';
+import { HookFailureGate } from '../../core/hookFailureGateCore';
 import { selectHooksForTool, type HookConfigEntry, type HooksConfig } from './hooksConfigCore';
 import type { HookExecutor } from './hooksRunCore';
 import { buildHookDefinitions } from './hooksService';
@@ -56,6 +58,8 @@ export interface CreateToolHookRuntimeParams {
   ensureApproved: () => Promise<boolean>;
   /** 执行器（测试替换） */
   executor?: HookExecutor;
+  /** 时钟注入（测试用） */
+  now?: () => number;
   /** 观测日志 */
   log?: (message: string, data?: Record<string, unknown>) => void;
 }
@@ -136,6 +140,24 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
     threadId: params.sessionId,
     ...(params.agentId ? { agentId: params.agentId } : {}),
   });
+  /** 按工具隔离的失败策略执行门（避免单工具钩子崩溃波及其他工具） */
+  const failureGates = new Map<string, HookFailureGate>();
+
+  /** 取指定工具的失败策略执行门（默认 fail-open） */
+  const failureGateForTool = (toolName: string): HookFailureGate => {
+    const cached = failureGates.get(toolName);
+    if (cached) {
+      return cached;
+    }
+    const gate = new HookFailureGate({
+      failurePolicy: params.config.failurePolicy,
+      failureThreshold: params.config.circuitBreaker.failureThreshold,
+      recoveryMs: params.config.circuitBreaker.recoveryMs,
+      ...(params.now ? { now: params.now } : {}),
+    });
+    failureGates.set(toolName, gate);
+    return gate;
+  };
   let approvalPromise: Promise<boolean> | null = null;
 
   /** 读取或发起首次审批 */
@@ -190,6 +212,8 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
     if (hookSet.pre.length === 0 && hookSet.post.length === 0) {
       return tool;
     }
+    /** 本工具的失败策略执行门 */
+    const failureGate = failureGateForTool(toolName);
     return {
       ...tool,
       execute: async (input: unknown, options?: unknown): Promise<unknown> => {
@@ -197,28 +221,63 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         if (!approved) {
           return original(input, options);
         }
-        const pre = await runHooks('pre-tool', hookSet.pre, {
-          toolName,
-          input,
-          sessionId: params.sessionId,
-        });
-        if (pre.errors.length > 0) {
-          params.log?.('pre-tool hook errors', { toolName, errors: pre.errors });
-        }
-        if (!pre.allowed) {
-          throw new Error(
-            `Hook "${pre.blockedBy ?? 'unknown'}" blocked tool "${toolName}": ${pre.reason ?? 'no reason'}`,
-          );
+        /** 前置钩子熔断降级的可见提示 */
+        const gateNotes: string[] = [];
+        /** 实际传给工具的入参（可能被前置钩子替换） */
+        let effectiveInput = input;
+        /** 前置钩子附加上下文（工具成功时才入队） */
+        let preContext: string[] = [];
+        if (hookSet.pre.length > 0) {
+          const gateInput = failureGate.beforePreTool();
+          if (gateInput.skip) {
+            // info 熔断冷却窗口内跳过前置钩子，临时放行以避免全阻断
+            params.log?.('pre-tool hooks circuit open, temporary allow', {
+              toolName,
+              consecutiveFailures: failureGate.getConsecutiveFailures(),
+            });
+            if (gateInput.note) {
+              gateNotes.push(gateInput.note);
+            }
+          } else {
+            const pre = await runHooks('pre-tool', hookSet.pre, {
+              toolName,
+              input,
+              sessionId: params.sessionId,
+            });
+            if (pre.errors.length > 0) {
+              params.log?.('pre-tool hook errors', { toolName, errors: pre.errors });
+            }
+            if (!pre.allowed) {
+              throw new Error(
+                `Hook "${pre.blockedBy ?? 'unknown'}" blocked tool "${toolName}": ${pre.reason ?? 'no reason'}`,
+              );
+            }
+            const gateOutcome = failureGate.afterPreTool(pre.errors);
+            if (gateOutcome.note) {
+              params.log?.('pre-tool hooks circuit opened', {
+                toolName,
+                note: gateOutcome.note,
+              });
+            }
+            if (gateOutcome.blocked) {
+              // info fail-safe 命中：明确抛错，保留 error/timeout 原因，不吞错
+              throw new Error(
+                `Hook fail-safe blocked tool "${toolName}": ${gateOutcome.reason ?? 'no reason'}`,
+              );
+            }
+            effectiveInput = pre.input;
+            preContext = pre.additionalContext;
+          }
         }
         let outcome: unknown;
         try {
-          outcome = await original(pre.input, options);
+          outcome = await original(effectiveInput, options);
         } catch (error) {
           // info 工具失败也执行后置钩子：只采集附加上下文，替换内容不得把失败改判为成功
           const failureText = error instanceof Error ? error.message : String(error);
           const failurePost = await runHooks('post-tool', hookSet.post, {
             toolName,
-            input: pre.input,
+            input: effectiveInput,
             result: failureText,
             sessionId: params.sessionId,
           });
@@ -230,7 +289,7 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         }
         const post = await runHooks('post-tool', hookSet.post, {
           toolName,
-          input: pre.input,
+          input: effectiveInput,
           result: outcome,
           sessionId: params.sessionId,
         });
@@ -240,7 +299,7 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         // info 后置上下文先入队，前置上下文仅在工具成功时入队（失败调用不向下一轮注入前置规则）
         enqueueHookAdditionalContext(contextScopeKey, post.additionalContext);
         if (!isToolErrorResult(outcome)) {
-          enqueueHookAdditionalContext(contextScopeKey, pre.additionalContext);
+          enqueueHookAdditionalContext(contextScopeKey, preContext);
         }
         // info 后置钩子按 content/details 字段合并；isError 失败态粘滞，不得被改回成功
         const postPatches = post.outcomes
@@ -251,7 +310,8 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
             isError: entry.result?.isError,
           }));
         const finalResult = mergeToolResultPatches(outcome, postPatches);
-        return appendHookNotes(finalResult, post.notes);
+        // info 熔断降级提示与后置标注一起回传，保证调用方可感知
+        return appendHookNotes(finalResult, [...post.notes, ...gateNotes]);
       },
     };
   };

@@ -3,6 +3,11 @@
  */
 
 import {
+  HOOK_BREAKER_FAILURE_THRESHOLD,
+  HOOK_BREAKER_FAILURE_THRESHOLD_MAX,
+  HOOK_BREAKER_FAILURE_THRESHOLD_MIN,
+  HOOK_BREAKER_RECOVERY_MS,
+  HOOK_BREAKER_RECOVERY_MS_MAX,
   HOOK_TIMEOUT_DEFAULT_MS,
   HOOK_TIMEOUT_MAX_MS,
   HOOK_TIMEOUT_MIN_MS,
@@ -61,6 +66,38 @@ describe('parseHooksConfig', () => {
   });
 });
 
+describe('failurePolicy 与熔断配置', () => {
+  it('缺省为 fail-open 与默认熔断参数', () => {
+    const { config } = parseHooksConfig({ hooks: [] });
+    expect(config.failurePolicy).toBe('fail-open');
+    expect(config.circuitBreaker).toEqual({
+      failureThreshold: HOOK_BREAKER_FAILURE_THRESHOLD,
+      recoveryMs: HOOK_BREAKER_RECOVERY_MS,
+    });
+  });
+
+  it('显式 fail-safe 并夹取熔断参数', () => {
+    const { config } = parseHooksConfig({
+      failurePolicy: 'fail-safe',
+      circuitBreaker: { failureThreshold: 0, recoveryMs: 9_999_999 },
+      hooks: [],
+    });
+    expect(config.failurePolicy).toBe('fail-safe');
+    expect(config.circuitBreaker.failureThreshold).toBe(HOOK_BREAKER_FAILURE_THRESHOLD_MIN);
+    expect(config.circuitBreaker.recoveryMs).toBe(HOOK_BREAKER_RECOVERY_MS_MAX);
+  });
+
+  it('非法失败策略回落 fail-open，阈值上限夹取', () => {
+    const { config } = parseHooksConfig({
+      failurePolicy: 'unknown',
+      circuitBreaker: { failureThreshold: 9_999 },
+      hooks: [],
+    });
+    expect(config.failurePolicy).toBe('fail-open');
+    expect(config.circuitBreaker.failureThreshold).toBe(HOOK_BREAKER_FAILURE_THRESHOLD_MAX);
+  });
+});
+
 describe('hooksConfigHash', () => {
   it('同内容同指纹，任意字段变化指纹变化', () => {
     const base = parseHooksConfig({
@@ -74,6 +111,14 @@ describe('hooksConfigHash', () => {
     }).config;
     expect(hooksConfigHash(base)).toBe(hooksConfigHash(same));
     expect(hooksConfigHash(base)).not.toBe(hooksConfigHash(changed));
+  });
+
+  it('失败策略变化触发指纹变化，默认策略保持既有指纹', () => {
+    const base = parseHooksConfig({ hooks: [] }).config;
+    const safe = parseHooksConfig({ failurePolicy: 'fail-safe', hooks: [] }).config;
+    const legacy = parseHooksConfig({ hooks: [] }).config;
+    expect(hooksConfigHash(safe)).not.toBe(hooksConfigHash(base));
+    expect(hooksConfigHash(legacy)).toBe(hooksConfigHash(base));
   });
 });
 

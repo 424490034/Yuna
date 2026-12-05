@@ -19,9 +19,9 @@ function outcome(partial: Partial<HookExecOutcome>): HookExecOutcome {
   return { stdout: '', stderr: '', exitCode: 0, timedOut: false, ...partial };
 }
 
-/** 构造配置 */
-function configOf(hooks: unknown[]) {
-  return parseHooksConfig({ hooks }).config;
+/** 构造配置（可附加失败策略与熔断参数） */
+function configOf(hooks: unknown[], extra: Record<string, unknown> = {}) {
+  return parseHooksConfig({ hooks, ...extra }).config;
 }
 
 describe('appendHookNotes', () => {
@@ -272,6 +272,160 @@ describe('createToolHookRuntime', () => {
       { execute: (input: unknown) => Promise<unknown> }
     >;
     await expect(wrapped.write_file.execute({})).resolves.toBe('written');
+  });
+
+  it('默认 fail-open：前置钩子异常仍放行工具', async () => {
+    const executor: HookExecutor = async () => outcome({ exitCode: 2, stderr: 'boom' });
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'pre-tool', command: 'guard', matcher: 'write_file' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).resolves.toBe('written');
+  });
+
+  it('fail-safe：前置钩子异常阻断工具并保留原因', async () => {
+    let executed = false;
+    const executor: HookExecutor = async () => outcome({ exitCode: 2, stderr: 'crash' });
+    const runtime = createToolHookRuntime({
+      config: configOf(
+        [{ kind: 'pre-tool', command: 'guard', matcher: 'write_file' }],
+        { failurePolicy: 'fail-safe' },
+      ),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({
+      write_file: {
+        execute: async () => {
+          executed = true;
+          return 'written';
+        },
+      },
+    }) as Record<string, { execute: (input: unknown) => Promise<unknown> }>;
+    await expect(wrapped.write_file.execute({})).rejects.toThrow(/fail-safe.*guard.*异常/);
+    expect(executed).toBe(false);
+  });
+
+  it('fail-safe：前置钩子超时阻断并标注超时原因', async () => {
+    const executor: HookExecutor = async () => outcome({ timedOut: true, exitCode: -1 });
+    const runtime = createToolHookRuntime({
+      config: configOf(
+        [{ kind: 'pre-tool', command: 'guard', matcher: 'write_file' }],
+        { failurePolicy: 'fail-safe' },
+      ),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).rejects.toThrow(/超时/);
+  });
+
+  it('fail-safe：前置钩子成功时放行工具', async () => {
+    const executor: HookExecutor = async () => outcome({ stdout: '{"status":"ok"}' });
+    const runtime = createToolHookRuntime({
+      config: configOf(
+        [{ kind: 'pre-tool', command: 'guard', matcher: 'write_file' }],
+        { failurePolicy: 'fail-safe' },
+      ),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).resolves.toBe('written');
+  });
+
+  it('连续失败达到阈值后熔断，冷却窗口内跳过钩子并临时放行', async () => {
+    let now = 0;
+    let calls = 0;
+    const executor: HookExecutor = async () => {
+      calls += 1;
+      return outcome({ exitCode: 1, stderr: 'boom' });
+    };
+    const runtime = createToolHookRuntime({
+      config: configOf(
+        [{ kind: 'pre-tool', command: 'guard', matcher: 'write_file' }],
+        {
+          failurePolicy: 'fail-safe',
+          circuitBreaker: { failureThreshold: 2, recoveryMs: 1000 },
+        },
+      ),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+      now: () => now,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).rejects.toThrow(/fail-safe/);
+    now = 100;
+    await expect(wrapped.write_file.execute({})).rejects.toThrow(/熔断/);
+    now = 200;
+    await expect(wrapped.write_file.execute({})).resolves.toContain('熔断');
+    expect(calls).toBe(2);
+  });
+
+  it('恢复窗口结束后允许重试，成功后复位熔断', async () => {
+    let now = 0;
+    let shouldFail = true;
+    let calls = 0;
+    const executor: HookExecutor = async () => {
+      calls += 1;
+      return shouldFail
+        ? outcome({ exitCode: 1, stderr: 'boom' })
+        : outcome({ stdout: '{"status":"ok"}' });
+    };
+    const runtime = createToolHookRuntime({
+      config: configOf(
+        [{ kind: 'pre-tool', command: 'guard', matcher: 'write_file' }],
+        {
+          failurePolicy: 'fail-safe',
+          circuitBreaker: { failureThreshold: 1, recoveryMs: 1000 },
+        },
+      ),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+      now: () => now,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).rejects.toThrow(/fail-safe/);
+    now = 500;
+    await expect(wrapped.write_file.execute({})).resolves.toContain('熔断');
+    expect(calls).toBe(1);
+    now = 1001;
+    shouldFail = false;
+    await expect(wrapped.write_file.execute({})).resolves.toBe('written');
+    expect(calls).toBe(2);
+    now = 1002;
+    shouldFail = true;
+    await expect(wrapped.write_file.execute({})).rejects.toThrow(/fail-safe/);
+    expect(calls).toBe(3);
   });
 
   it('会话结束钩子仅在审批后执行', async () => {
