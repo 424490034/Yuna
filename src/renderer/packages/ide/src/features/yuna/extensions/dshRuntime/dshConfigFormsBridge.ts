@@ -9,7 +9,7 @@
  * 宿主桥接口径：
  *   - 数据面走现有 plugins:getConfig / plugins:saveConfig RPC（Schemastery schema 值，与官方
  *     settings namespace 值同形：键值对象）
- *   - revision 语义对齐官方：快照带单调 revision；mutate 携带 expectedRevision 不符即拒绝
+ *   - revision 语义保持一致官方：快照带单调 revision；mutate 携带 expectedRevision 不符即拒绝
  *     （返回 false，不抛错）；保存成功 revision 递增并广播
  *   - IDE 插件配置无只读模式：writable 恒 true，mode 恒 'host'
  *   - 同一 entryId（插件 id）共享一个 controller（官方 ConfigForms.get 语义），进程级单例
@@ -64,7 +64,7 @@ export interface DshConfigForm {
 /** ConfigForms 服务面（ctx.get('configForms') 返回值） */
 export interface DshConfigFormsService {
   /** 按 entryId（插件贡献键）取共享 form */
-  get<T extends Record<string, unknown> = Record<string, unknown>>(entryId: string): DshConfigForm & {
+  get(entryId: string): DshConfigForm & {
     state: { getSnapshot(): DshConfigFormSnapshot; mutate: DshConfigForm['mutate'] };
   };
 }
@@ -97,7 +97,7 @@ function valueAt(root: Record<string, unknown>, path: readonly string[]): unknow
   return cursor;
 }
 
-/** 按 path 写值（中间缺失创建普通对象；与官方「set 会创建中间对象」对齐） */
+/** 按 path 写值（中间缺失创建普通对象；与官方「set 会创建中间对象」保持一致） */
 function writeAt(root: Record<string, unknown>, path: readonly string[], value: unknown): void {
   if (path.length === 0) {
     // info 空 path 寻址 section 根：仅对象值可整体替换
@@ -282,13 +282,16 @@ class DshConfigFormController implements DshConfigForm {
 
   /** 官方 ConfigPageForm 形态（{state, mutate}：插件行配置视图的 form props） */
   get pageForm(): { state: DshConfigFormSnapshot; mutate: DshConfigForm['mutate'] } {
-    const controller = this;
+    const getSnapshot = (): DshConfigFormSnapshot => this.getSnapshot();
+    const mutate = (
+      ops: readonly DshConfigPathOp[],
+      expectedRevision?: number,
+    ): Promise<boolean> => this.mutate(ops, expectedRevision);
     return {
       get state(): DshConfigFormSnapshot {
-        return controller.getSnapshot();
+        return getSnapshot();
       },
-      mutate: (ops: readonly DshConfigPathOp[], expectedRevision?: number) =>
-        controller.mutate(ops, expectedRevision),
+      mutate,
     };
   }
 }
@@ -333,7 +336,7 @@ export function getDshConfigFormsService(shellFallback?: ShellApi | null): DshCo
     return undefined;
   }
   return {
-    get: <T extends Record<string, unknown> = Record<string, unknown>>(entryId: string) => {
+    get: (entryId: string) => {
       const key = typeof entryId === 'string' ? entryId.trim() : '';
       const existing = controllers.get(key);
       if (existing) {

@@ -1,7 +1,7 @@
 /**
  * cordisPluginId — 插件运行时 id 派生（纯函数，无运行时依赖）。
  *
- * 口径对齐官方：settings ns = loader entry id = 插件包名（官方 harness 的
+ * 口径保持一致官方：settings ns = loader entry id = 插件包名（官方 harness 的
  * settings 服务以 entry.options.id 为 ns），因此 id 首选包名原样；project 域
  * 追加 `#project` 后缀与 user 域区分（仍包含包名，兼容官方卡片按子串匹配 ns）。
  * 包名不可得（非 cordis 包形态/清单缺失）时回落安装目录哈希口径。

@@ -1,7 +1,7 @@
 /**
  * cordisBundleMount — 官方组合行的挂载引擎（块1b 挂载面）。
  *
- * 语义对齐官方 boot：根 Loader 上逐行 `loader.create({id, name, config, disabled})`，
+ * 语义保持一致官方 boot：根 Loader 上逐行 `loader.create({id, name, config, disabled})`，
  * 服务面随组合数据（dsh-base patch + 宿主 overlay）演进，官方新增行零宿主代码。
  *
  * 行内 `!!js` 表达式（disabled/config）由 Loader 官方求值器在条目 fiber 的

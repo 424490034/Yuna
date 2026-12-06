@@ -59,13 +59,13 @@ const SETTLE_INTERVAL_MS = 500;
  * dsh 生态插件（如 dsh-pet-ai-sisters）按 `$DSH_HOME/dsh-pet/standalone-runtime.json`
  * 发现运行中的 dsh-pet 控制端口（第一优先于 logs.txt 尾部端口——后者混入 desktop helper
  * 的 bridge callback 端口，时序巧合不可靠）。官方 standalone CLI 由 dsh-pet 自己写此文件；
- * 平台宿主承载 webServer 时按同一契约写（port 对齐 webServer，token 留空——宿主 webServer
+ * 平台宿主承载 webServer 时按同一契约写（port 保持一致 webServer，token 留空——宿主 webServer
  * 无令牌，读取方 `String(info.token || '')` 容忍空值），让生态插件零改动命中权威端点。
  */
 interface DshPetRuntimeStateFile {
   /** 官方 standalone 产物名（固定 dsh-pet-standalone） */
   name: string;
-  /** 写入进程 pid（清理时 pid 匹配才删，对齐官方「只删自己写的那份」语义） */
+  /** 写入进程 pid（清理时 pid 匹配才删，保持一致官方「只删自己写的那份」语义） */
   pid: number;
   /** 写入时间 */
   startedAt: string;
@@ -90,7 +90,7 @@ let writtenRuntimeStatePath: string | null = null;
  */
 function writeDshPetRuntimeState(origin: string): boolean {
   try {
-    // info DSH_HOME 解析对齐 dsh 官方 dsh-home-paths：DSH_HOME 优先，缺省 ~/.dsh
+    // info DSH_HOME 解析保持一致 dsh 官方 dsh-home-paths：DSH_HOME 优先，缺省 ~/.dsh
     const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
     const dir = path.join(home, 'dsh-pet');
     fs.mkdirSync(dir, { recursive: true });
@@ -135,7 +135,7 @@ export function clearDshPetRuntimeState(): void {
       aiLogger.info('[cordis] dsh-pet 端点发现文件已随 runtime 回收');
     }
   } catch {
-    // info 文件不存在/被他人覆盖/读取失败：不清理（对齐官方幂等语义）
+    // info 文件不存在/被他人覆盖/读取失败：不清理（保持一致官方幂等语义）
   }
 }
 

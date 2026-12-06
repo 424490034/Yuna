@@ -17,7 +17,7 @@ import {
 } from '../../../binary/binaryEnv';
 import { ensureMiseNodeReady } from '../../../binary/binaryUnpacker';
 
-/** 包管理器种类（与 pluginPackageManager 对齐） */
+/** 包管理器种类（与 pluginPackageManager 保持一致） */
 export type PluginToolchainKind = 'npm' | 'pnpm';
 
 /** 解析结果 */

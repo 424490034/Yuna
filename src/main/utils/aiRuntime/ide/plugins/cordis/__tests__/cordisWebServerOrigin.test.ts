@@ -42,7 +42,7 @@ describe('cordis webServer origin settle', () => {
       webServer: { listenedPort: 41234, getOrigin: () => 'http://127.0.0.1:41234' },
     });
     expect(getCordisWebServerOrigin()).toBe('http://127.0.0.1:41234');
-    // info 验证端点发现文件按契约落地（port 对齐 webServer、pid 对齐本进程）
+    // info 验证端点发现文件按契约落地（port 保持一致 webServer、pid 保持一致本进程）
     const stateFile = path.join(tempDshHome, 'dsh-pet', 'standalone-runtime.json');
     const state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as { port: number; pid: number };
     expect(state.port).toBe(41234);

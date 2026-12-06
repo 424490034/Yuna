@@ -1,5 +1,5 @@
 /**
- * pluginNpmSource — npm registry / tgz 安装源解析与物化（对齐官方 dsh 安装语义）。
+ * pluginNpmSource — npm registry / tgz 安装源解析与物化（保持一致官方 dsh 安装语义）。
  *
  * 解析规则：
  *   - `npm:` 前缀：显式 npm 包声明（`npm:name@version`）；
@@ -30,7 +30,7 @@ const INSTALL_CANCELLED = 'install-cancelled';
 /** npm 镜像源（与 OnnxRuntimeBinaryService 的回退序一致） */
 const NPM_REGISTRIES = ['https://registry.npmmirror.com', 'https://registry.npmjs.org'] as const;
 
-/** npm pack 超时（毫秒，对齐 pluginPackageManager 的 10 分钟） */
+/** npm pack 超时（毫秒，保持一致 pluginPackageManager 的 10 分钟） */
 const NPM_PACK_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** 取消检查：已中止直接抛出统一错误码 */

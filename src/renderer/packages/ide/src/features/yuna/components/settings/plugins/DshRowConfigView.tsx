@@ -1,7 +1,7 @@
 /**
  * DshRowConfigView — DSH `plugins.row.config` 槽位的宿主容器（官方 RowDetail 形态）。
  *
- * 官方 Plugin Manager 的行配置页结构（对齐复刻，展现形式一致）：
+ * 官方 Plugin Manager 的行配置页结构（保持一致复刻，展现形式一致）：
  *   1. 面包屑行：返回插件列表（官方 backToPackage 语义，宿主回落到插件卡片列表）
  *   2. 行标题区：插件名 + rowId（official 的 moduleName 同位）
  *   3. detailSections 区：summary 形态（行无描述时）与 page 形态（配置表单）分开渲染
@@ -103,7 +103,7 @@ interface ConfigFormLike {
 }
 
 /**
- * 官方 SettingsForm 行为的宿主侧最小对齐：form 就绪即渲染占位说明（loading 期间）。
+ * 官方 SettingsForm 行为的宿主侧最小保持一致：form 就绪即渲染占位说明（loading 期间）。
  *
  * 注意：不在宿主容器订阅快照——getSnapshot 返回新对象会违反 React useSyncExternalStore
  * 的缓存契约（无限重渲染）；订阅职责归插件组件（官方插件侧 useDraft 模式），容器只构造
@@ -117,7 +117,7 @@ function RowConfigFormHost({ formReady, t }: { formReady: boolean; t: (key: stri
   return null;
 }
 
-/** 渲染归一：undefined/null/boolean 渲染为空（对齐 PluginSlotOutlet.normalizeRendered 口径） */
+/** 渲染归一：undefined/null/boolean 渲染为空（保持一致 PluginSlotOutlet.normalizeRendered 口径） */
 function normalizeRendered(rendered: unknown): ReactNode {
   if (rendered === null || rendered === undefined || typeof rendered === 'boolean') {
     return null;

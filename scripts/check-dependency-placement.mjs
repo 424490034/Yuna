@@ -142,6 +142,8 @@ const RUNTIME_REQUIRED = new Set([
   '@deepseek-ai/dsh-tencent-meeting',
   '@deepseek-ai/dsh-tencent-docs',
   '@deepseek-ai/dsh-linear',
+  // 官方模型路由插件：由 dsh composition 按包名字符串加载，src/main 无静态 import
+  '@deepseek-ai/dsh-llm-pi-ai',
   // 其二：官方共享底包，显式钉 alpha 线版本以覆盖 bridge 子进程 rc.1 的 hoist（否则 ESM 具名导出缺失）
   '@deepseek-ai/dsh-subprocess',
   '@deepseek-ai/dsh-fs',

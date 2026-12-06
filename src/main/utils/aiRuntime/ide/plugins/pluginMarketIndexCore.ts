@@ -1,7 +1,7 @@
 /**
  * pluginMarketIndexCore — 官方 dsh format:1 市场 index 的解析与转换（纯逻辑层）。
  *
- * 对齐官方 `@deepseek-ai/dsh-plugin-market-index` 语义：
+ * 保持一致官方 `@deepseek-ai/dsh-plugin-market-index` 语义：
  *   - MarketIndex：format:1 + title/description(LocalizedText) + metadata + plugins[]；
  *   - MarketPlugin：name（npm 包名，索引内唯一）+ versions[]（精确 SemVer、唯一、降序）；
  *   - MarketSource：`{type:'npm'}` / `{type:'git', url(https), commit(40hex), path?}`；
@@ -14,7 +14,7 @@
 
 import type { MarketplacePluginEntry } from './pluginInstall';
 
-/** 校验错误（JSON path + 规则文案，对齐官方 MarketIndexError） */
+/** 校验错误（JSON path + 规则文案，保持一致官方 MarketIndexError） */
 export class MarketIndexError extends Error {
   constructor(
     /** 错误字段路径（如 `$.plugins[0].name`） */

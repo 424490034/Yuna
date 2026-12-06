@@ -35,7 +35,7 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
 
   it('表达式禁用行原样透传标记（求值归 Loader）', () => {
     // info base 原始数据里无表达式禁用行存活（宿主 overlay 已把 plugin-manager 等改为布尔禁用）；
-    // info 但 readRowDisabledExpr 的透传契约仍需对标记行成立
+    // info 但 readRowDisabledExpr 的透传契约仍需作用于标记行
     const exprRow: CordisBundlePatchRow = {
       id: 'x',
       name: 'x-pkg',

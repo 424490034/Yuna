@@ -1,5 +1,5 @@
 /**
- * pluginDshGate — dsh 插件安装闸门（对齐官方 dsh 安装语义）。
+ * pluginDshGate — dsh 插件安装闸门（保持一致官方 dsh 安装语义）。
  *
  * 校验项（不满足直接拒绝，不执行包内脚本、不落位；旧安装保持原样）：
  *   1. engines.dsh：semver 满足宿主 dsh 版本线
@@ -94,7 +94,7 @@ export function resolveDshInstallGateError(
 
   const hostBase = params.hostBase ?? resolveHostBase();
 
-  // info 闸门 1：engines.dsh 与宿主版本线（includePrerelease 对齐 dsh 全 alpha 发布线）
+  // info 闸门 1：engines.dsh 与宿主版本线（includePrerelease 保持一致 dsh 全 alpha 发布线）
   const enginesDsh = typeof engines?.dsh === 'string' ? engines.dsh.trim() : '';
   if (enginesDsh) {
     const hostLine = readHostDshVersionLine(hostBase);
