@@ -349,14 +349,17 @@ export function createIncrementalToolCallDecoder(
     // info 标记之前的文本可安全输出；标记起的部分单独解析
     const leading = buffer.slice(0, openIndex);
     const tail = buffer.slice(openIndex);
-    const tailResult = parseToolCalls(tail, dialectId);
+    // info 尾部若是任一标记的前缀（如完整调用后紧跟半截 `<tool_ca`），必须留到下一块，
+    // info 否则半截标记会被当作可见文本吐出、下一块拼回完整标记时调用丢失
+    const tailCut = safeVisibleCut(tail);
+    const tailResult = parseToolCalls(tail.slice(0, tailCut), dialectId);
     if (tailResult.incomplete) {
       buffer = tail;
       const segments: DialectSegment[] = [];
       pushText(segments, leading);
       return { calls: [], text: stripWrappers(leading), incomplete: true, segments };
     }
-    buffer = '';
+    buffer = tail.slice(tailCut);
     const segments: DialectSegment[] = [];
     pushText(segments, leading);
     segments.push(...tailResult.segments);

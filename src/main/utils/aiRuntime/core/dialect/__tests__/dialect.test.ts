@@ -27,6 +27,19 @@ describe('decoder · yuan 形状', () => {
     expect(decoder.buffered()).toBe('');
   });
 
+  it('完整调用后紧跟半截下一调用标记时不丢调用', () => {
+    const decoder = createIncrementalToolCallDecoder('yuan');
+    // info 一次推到「完整调用 A + 半截 B 的开标记」：B 的半帧必须留缓冲
+    const first = decoder.push('<tool_call name="a">{"x":1}</tool_call><tool_ca');
+    expect(first.calls).toEqual([{ name: 'a', args: { x: 1 }, valid: true }]);
+    expect(first.text).toBe('');
+    expect(decoder.buffered()).toBe('<tool_ca');
+    // info 补齐 B 后应解析出第二个调用，而非把半帧当正文丢弃
+    const second = decoder.push('ll name="b">{"y":2}</tool_call>');
+    expect(second.calls).toEqual([{ name: 'b', args: { y: 2 }, valid: true }]);
+    expect(decoder.buffered()).toBe('');
+  });
+
   it('未闭合调用块保持 incomplete 并留缓冲', () => {
     const decoder = createIncrementalToolCallDecoder('yuan');
     decoder.push('<tool_call name="read">{"p":');
@@ -152,6 +165,22 @@ describe('streamTransformCore', () => {
     expect(parts.filter((part) => part.type === 'tool-call')).toHaveLength(1);
     const finish = parts.find((part) => part.type === 'finish');
     expect(finish && finish.type === 'finish' ? finish.finishReason.unified : '').toBe('tool-calls');
+  });
+});
+
+describe('streamTransformCore · 非法参数回灌', () => {
+  it('参数解析失败仍产出工具调用，交由 SDK 校验回灌错误', () => {
+    const observed: string[] = [];
+    const decoder = createInlineStreamDecoder({
+      dialectId: 'yuan',
+      toolNames: new Set(['edit']),
+      onDrop: (info) => observed.push(info.kind),
+    });
+    const parts = decoder.feed('<tool_call name="edit">{"broken":</tool_call>');
+    const call = parts.find((part) => part.type === 'tool-call');
+    expect(call).toBeDefined();
+    expect(call && call.type === 'tool-call' ? call.toolName : '').toBe('edit');
+    expect(observed).toContain('invalid-args');
   });
 });
 

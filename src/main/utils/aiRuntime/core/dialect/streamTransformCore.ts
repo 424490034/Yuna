@@ -58,8 +58,16 @@ export function createInlineStreamDecoder(options: InlineStreamDecoderOptions): 
       return null;
     }
     if (!call.valid || typeof call.args !== 'object' || call.args === null) {
+      // info 参数解析失败不静默丢弃：仍产出工具调用，交由 SDK 入参校验回灌错误结果，
+      // info 让模型收到可纠正的反馈，而不是调用蒸发后凭空重规划/停滞
       options.onDrop?.({ kind: 'invalid-args', detail: call.name });
-      return null;
+      callSeq += 1;
+      return {
+        type: 'tool-call',
+        toolCallId: `inline-tc-${callSeq}`,
+        toolName: call.name,
+        input: call.args,
+      };
     }
     callSeq += 1;
     return {

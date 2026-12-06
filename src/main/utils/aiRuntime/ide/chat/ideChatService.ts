@@ -24486,7 +24486,7 @@ export async function runIdeChatTurn(
           toolNames: new Set(Object.keys(turnTools)),
           onDrop: (info) =>
             aiLogger.warn(
-              `[ide-agent] 内联工具调用丢弃: kind=${info.kind} detail=${info.detail}`,
+              `[ide-agent] 内联工具调用观测: kind=${info.kind} detail=${info.detail}`,
             ),
         })
       : createLanguageModel(resolution.config);
