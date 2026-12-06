@@ -9,7 +9,8 @@
  *   - ctx.slots.register 的 dsh 槽位名经 pluginSlotAliasMap 映射进宿主注册表
  *   - ctx.slots.inject 简化为「声明即回调」（DSH 原语义是等待宿主声明该槽位）
  *   - ctx.remote.commands.execute 经窗口自定义事件桥接到宿主输入框（见 usePluginSlashCommandBridge）
- *   - 软依赖服务（sessions/sidebarRight/shortcuts/configForms 等）缺省不提供，插件自行降级
+ *   - configForms 服务按官方契约提供（ConfigForm 增量写入，数据面走插件配置 RPC）
+ *   - 软依赖服务（sessions/uiWorkspace/shortcuts 等）缺省不提供，插件自行降级
  */
 import { createElement, type ComponentType } from 'react';
 
@@ -19,6 +20,7 @@ import {
   type PluginSlotContext,
   type PluginSlotRegistration,
 } from '../pluginSlotsCore';
+import { getDshConfigFormsService } from './dshConfigFormsBridge';
 import { followDshPluginEvents } from './dshPluginEvents';
 
 /** DSH 槽位描述符（ctx.slots.register 第一参） */
@@ -331,10 +333,10 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       const injected = descriptor.inject?.(slotContext.threadId ?? undefined) ?? {};
       return createElement(component, {
         ...injected,
-        t: slotContext.t,
-        threadId: slotContext.threadId,
-        workspaceRoot: slotContext.workspaceRoot,
-        activeWorkflowId: slotContext.activeWorkflowId,
+        // info 全量透传槽位上下文：会话字段（threadId 等）之外还有槽位契约字段
+        //      （如 rowConfig 槽的 view/form/rowKey，官方 PluginConfigViewProps 形态），
+        //      插件组件按需取用，多余 props 无害
+        ...slotContext,
       });
     };
     renderDshSlot.displayName = `dsh-slot(${descriptor.name ?? 'unknown'})`;
@@ -523,6 +525,12 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         // info 打开 tab 的宿主动作暂为降级空实现（快捷键触发无跳转，tab 手动切换可用）
         return { openTab: (): void => undefined };
       }
+      if (name === 'configForms') {
+        // info DSH configForms 服务：按 entryId（插件贡献键）取共享 ConfigForm
+        //      （官方 ConfigForms.get 语义；数据面桥接 plugins:getConfig/saveConfig）。
+        //      shell 未绑定（非平台环境）时返回 undefined，插件自行降级只读
+        return getDshConfigFormsService();
+      }
       // info $mount 命名空间回查（官方 remote.<namespace> 服务键；ctx.get('remote.pluginEvents')）
       if (name.startsWith('remote.')) {
         const namespace = remoteNamespaces.get(name.slice(7));
@@ -530,7 +538,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           return namespace;
         }
       }
-      // info 其余软依赖（sessions/uiWorkspace/shortcuts/configForms 等）缺省不提供
+      // info 其余软依赖（sessions/uiWorkspace/shortcuts 等）缺省不提供
       return undefined;
     },
     remote: {

@@ -29,6 +29,9 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // ── 设置分区 ──
   // info DSH 设置页插件分区 → 本项目插件详情补充面板
   'settings.section': 'settings.plugins.detail',
+  // info DSH 插件行配置视图（keyed：包名#rowId）→ 本项目插件卡配置页视图
+  //      （owner props：PluginConfigViewProps {view:'page'|'summary', form?}；宿主在配置页容器注入）
+  'plugins.row.config': 'settings.plugins.rowConfig',
   // ── 输入框区（ui-conversation composer 面） ──
   // info DSH 输入框行内右侧胶囊 → 本项目输入框操作行
   'conversation.input.right': 'chat.composer.actions',

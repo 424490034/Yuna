@@ -20,6 +20,7 @@ describe('mapPluginSlotId', () => {
   it('官方 dsh 槽位名映射到语义对应的宿主槽位', () => {
     // info 既有对齐（实测插件词汇）
     expect(mapPluginSlotId('settings.section')).toBe('settings.plugins.detail');
+    expect(mapPluginSlotId('plugins.row.config')).toBe('settings.plugins.rowConfig');
     expect(mapPluginSlotId('conversation.input.right')).toBe('chat.composer.actions');
     expect(mapPluginSlotId('conversation.composer.dock')).toBe('chat.composer.above');
     expect(mapPluginSlotId('sidebar.right.pane.tab')).toBe('sidebar.right.tab');
@@ -37,6 +38,7 @@ describe('mapPluginSlotId', () => {
   it('映射结果必须落在宿主词表内', () => {
     for (const dshName of [
       'settings.section',
+      'plugins.row.config',
       'conversation.input.right',
       'conversation.composer.dock',
       'conversation.input.dock',

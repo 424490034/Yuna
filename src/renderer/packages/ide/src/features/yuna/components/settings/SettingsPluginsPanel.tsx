@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { PluginInstallScope, PluginPanelState } from '../../types/pluginMarketplaceTypes';
 import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
@@ -15,6 +15,11 @@ import { PluginConfigModal } from './plugins/PluginConfigModal';
 import { PluginDoctorModal } from './plugins/PluginDoctorModal';
 import { PluginFeatureBadges } from './plugins/PluginFeatureBadges';
 import { summarizePluginFeatures, type PluginFeatureSummary } from './plugins/pluginFeatureSummary';
+import {
+  DshRowConfigView,
+  countRowConfigContributions,
+} from './plugins/DshRowConfigView';
+import { pluginSlotRegistry } from '../../extensions/pluginSlotsCore';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -111,6 +116,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	const [upgradeBusy, setUpgradeBusy] = useState(false);
 	// info 插件配置弹窗目标（null 表示关闭）
 	const [configTarget, setConfigTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	// info DSH 行配置视图目标（官方 plugins.row.config 槽：包内有注册时点配置切到该视图，null 表示关闭）
+	const [rowConfigTarget, setRowConfigTarget] = useState<{ pluginId: string; pluginName: string; description: string | null } | null>(null);
 	// info 插件诊断弹窗目标（null 表示关闭）
 	const [doctorTarget, setDoctorTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
 	// info bundle patch 行级开关弹窗（null 表示关闭；行视图来自 plugins:listBundleRows）
@@ -121,6 +128,13 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	const toastExitTimerRef = useRef<number | null>(null);
 
 	// info 插件客户端槽位装配已移交全局挂载点 PluginSlotActivatorMount（避免双挂载互踩回收）
+	// info 订阅槽位注册表版本：插件异步激活注册 rowConfig 贡献后，配置入口与切页视图自动刷新
+	const slotVersion = useSyncExternalStore(
+		pluginSlotRegistry.subscribe,
+		pluginSlotRegistry.getVersion,
+		pluginSlotRegistry.getVersion,
+	);
+	void slotVersion;
 
 	const clearToastTimer = useCallback(() => {
 		if (toastTimerRef.current !== null) {
@@ -499,6 +513,22 @@ export function SettingsPluginsPanel({ shell }: Props) {
 		);
 	}
 
+	// info 官方 Plugin Manager 行配置视图：面板内状态切换（非弹窗），面包屑返回插件列表。
+	//      展现形式对齐官方 RowDetail（标题区 + summary/page detailSections），仅颜色随 IDE 主题。
+	if (rowConfigTarget) {
+		return (
+			<div className="ref-settings-panel ref-settings-panel--plugins">
+				<DshRowConfigView
+					shell={shell}
+					pluginId={rowConfigTarget.pluginId}
+					pluginName={rowConfigTarget.pluginName}
+					description={rowConfigTarget.description ?? undefined}
+					onBack={() => setRowConfigTarget(null)}
+				/>
+			</div>
+		);
+	}
+
 	return (
 		<div className="ref-settings-panel ref-settings-panel--plugins">
 			<p className="ref-settings-lead">{t('settings.plugins.lead')}</p>
@@ -677,7 +707,16 @@ export function SettingsPluginsPanel({ shell }: Props) {
 									<button
 										type="button"
 										className="ref-settings-plugins-marketplace-action-btn"
-										onClick={() => setConfigTarget({ installDir: plugin.installDir, pluginName: plugin.displayName })}
+										onClick={() => {
+											// info 官方 plugins.row.config 语义：包内有行配置视图注册时点配置进该视图，
+											//      否则回落 Schemastery schema 弹窗（自有格式插件）
+											const pluginId = `${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`;
+											if (countRowConfigContributions(pluginId) > 0) {
+												setRowConfigTarget({ pluginId, pluginName: plugin.displayName, description: plugin.description });
+											} else {
+												setConfigTarget({ installDir: plugin.installDir, pluginName: plugin.displayName });
+											}
+										}}
 										title={t('settings.plugins.config.open')}
 									>
 										<IconSettings />

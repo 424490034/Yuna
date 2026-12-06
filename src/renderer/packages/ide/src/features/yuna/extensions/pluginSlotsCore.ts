@@ -211,6 +211,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'chat.header.right',
   'sidebar.right.tab',
   'settings.plugins.detail',
+  'settings.plugins.rowConfig',
   'shell.overlay',
 ];
 

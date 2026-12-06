@@ -13,6 +13,7 @@
 import { useEffect, useMemo } from 'react';
 
 import { getServePort } from '../../../config/setupAxios';
+import { bindDshConfigFormsShell } from '../extensions/dshRuntime/dshConfigFormsBridge';
 import {
   activatePluginClientSlots,
   deactivatePluginClientSlots,
@@ -60,6 +61,8 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): void
     if (!shell || !baseUrl) {
       return;
     }
+    // info configForms 服务数据面依赖 shell（plugins:getConfig/saveConfig RPC）：激活前绑定
+    bindDshConfigFormsShell(shell);
     let cancelled = false;
     const activated: string[] = [];
 

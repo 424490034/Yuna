@@ -24174,6 +24174,77 @@ button.ref-scm-section-head--toggle:hover {
   line-height: 1.5;
 }
 
+/* info DSH plugins.row.config 宿主容器：官方 Plugin Manager RowDetail 三段式复刻
+   （面包屑/行标题/detailSections）。仅颜色随 IDE 主题（--void-* 令牌），结构对齐官方。 */
+.ref-dsh-rowconfig {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ref-dsh-rowconfig-breadcrumb {
+  display: flex;
+  align-items: center;
+}
+
+.ref-dsh-rowconfig-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--void-radius-sm, 8px);
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ref-dsh-rowconfig-back:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-1);
+}
+
+.ref-dsh-rowconfig-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-dsh-rowconfig-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-dsh-rowconfig-id {
+  align-self: flex-start;
+  padding: 2px 6px;
+  border-radius: var(--void-radius-sm, 6px);
+  background: var(--void-bg-2);
+  color: var(--void-fg-3);
+  font-size: 11px;
+}
+
+.ref-dsh-rowconfig-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--void-fg-3);
+}
+
+.ref-dsh-rowconfig-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* info 插件贡献经 .ref-plugin-slot-scope 渲染（Outlet 同款容器）：dsw 别名令牌在此生效 */
+}
+
+.ref-dsh-rowconfig-sections > .ref-plugin-slot-scope {
+  display: contents;
+}
+
 /* info 插件诊断弹窗：结论摘要 + 逐项证据（按级别着色），间距 12px 避免字行粘连 */
 .ref-settings-plugins-doctor {
   display: flex;
