@@ -1,0 +1,127 @@
+/**
+ * osaProxy — osa-server 反向代理（54 号设计 §二 nodeServer 代理层）
+ *
+ * 职责：
+ * 1. HTTP：把 express app 上的 `/osa/*` 请求转发到 `127.0.0.1:<port>`（osa-server）。
+ * 2. WebSocket：把升级请求 `/osa/ws`（含 `/osa/api/bots/:id/computer/vnc`）透传。
+ *
+ * 端口来自 osaServerHost（懒启动：首个请求到达时确保 osa-server 已起）。
+ * 不引入 http-proxy 依赖：手写转发（Node 原生 http.request），保持依赖面最小。
+ */
+
+import http from 'node:http';
+
+import type { Express, Request, Response } from 'express';
+
+import { ensureOsaServer, osaServerPort } from '../../../aiRuntime/ide/osaHost/osaServerHost';
+
+/** 代理命中前缀（与渲染层 OSA_BASE 一致） */
+const PROXY_PREFIX = '/osa';
+
+/**
+ * 判断请求是否 osa 代理目标。
+ * @param url 原始 url
+ * @returns 是否命中
+ */
+export function isOsaProxyPath(url: string | undefined): boolean {
+	return url === PROXY_PREFIX || (url?.startsWith(`${PROXY_PREFIX}/`) ?? false);
+}
+
+/**
+ * 去掉 /osa 前缀后的上游路径。
+ * @param url 原始 url
+ * @returns 上游路径（含 query）
+ */
+function upstreamPathOf(url: string): string {
+	const rest = url.slice(PROXY_PREFIX.length);
+	return rest.startsWith('/') ? rest : `/${rest}`;
+}
+
+/**
+ * 注册 osa 反向代理（在 IPC 路由挂载之前调用，保证前缀优先命中）。
+ * @param app express 实例
+ * @param server http server（WS 升级透传用）
+ */
+export function registerOsaProxy(app: Express, server: import('node:http').Server): void {
+	app.all(`${PROXY_PREFIX}/*`, (req: Request, res: Response) => {
+		void proxyOnce(req, res);
+	});
+	app.use(PROXY_PREFIX, (_req: Request, res: Response) => {
+		res.status(404).json({ detail: 'osa proxy target missing' });
+	});
+
+	// info WS 升级：/osa/ws 与 /osa/api/bots/*/computer/vnc 全部透传
+	server.on('upgrade', (req, socket, _head) => {
+		const url = req.url ?? '';
+		if (!isOsaProxyPath(url)) {
+			return;
+		}
+		const port = osaServerPort();
+		if (!port) {
+			socket.destroy();
+			return;
+		}
+		const upstream = http.request({
+			host: '127.0.0.1',
+			port,
+			method: req.method,
+			path: upstreamPathOf(url),
+			headers: req.headers,
+		});
+		upstream.end();
+		upstream.on('upgrade', (upRes, upSocket, _upHead) => {
+			const lines = [
+				`HTTP/1.1 101 Switching Protocols`,
+				...Object.entries(upRes.headers).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`),
+				'',
+				'',
+			];
+			socket.write(lines.join('\r\n'));
+			upSocket.pipe(socket);
+			socket.pipe(upSocket);
+			socket.on('error', () => upSocket.destroy());
+			upSocket.on('error', () => socket.destroy());
+		});
+		upstream.on('response', (upRes) => {
+			// info 上游拒绝升级：原样回写状态与头后断开
+			const lines = [`HTTP/1.1 ${upRes.statusCode} ${upRes.statusMessage}`, ...Object.entries(upRes.headers).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`), '', ''];
+			socket.write(lines.join('\r\n'));
+			socket.destroy();
+		});
+		socket.on('error', () => upstream.destroy());
+	});
+}
+
+/**
+ * 单次 HTTP 转发：懒确保 osa-server 已启动后按原方法/头/体转发。
+ * @param req 入站请求
+ * @param res 出站响应
+ */
+async function proxyOnce(req: Request, res: Response): Promise<void> {
+	const port = osaServerPort() ?? (await ensureOsaServer());
+	if (!port) {
+		res.status(503).json({ detail: 'osa-server 未启动（先构建 rust/ide 的 osa crate）' });
+		return;
+	}
+	const upstreamReq = http.request(
+		{
+			host: '127.0.0.1',
+			port,
+			method: req.method,
+			path: upstreamPathOf(req.originalUrl ?? req.url ?? '/'),
+			headers: { ...req.headers, host: `127.0.0.1:${port}` },
+		},
+		(upRes) => {
+			res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+			upRes.pipe(res);
+		},
+	);
+	upstreamReq.on('error', (err) => {
+		if (!res.headersSent) {
+			res.status(502).json({ detail: `osa-server 不可达：${String(err)}` });
+		} else {
+			res.end();
+		}
+	});
+	req.pipe(upstreamReq);
+}

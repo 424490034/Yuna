@@ -10,6 +10,7 @@ members = [
    "crates/edit",
    "crates/iso",
    "crates/natives",
+   "crates/osa",
    "crates/predict",
    "crates/shell",
    "crates/vcs",

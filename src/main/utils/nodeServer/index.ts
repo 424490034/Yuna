@@ -30,6 +30,7 @@ import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
 import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
+import { registerOsaProxy } from './server/osa/osaProxy';
 import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
@@ -264,6 +265,10 @@ export async function openServe(mainWindow: BrowserWindow) {
   installCordisConnectionRoutes(app);
 
   const serverHttp = await createSocketIo(app, mainWindow);
+
+  // info osa-server 反代（54 号设计）：/osa/* → 127.0.0.1:<动态端口>，WS 升级透传。
+  //      注册在 vite HMR upgrade 处理之前，保证 /osa 前缀的升级请求优先命中 osa 代理
+  registerOsaProxy(app, serverHttp);
 
   // info 初始化 JobManager 进度事件广播（socket.io）
   initJobProgressBridge();
