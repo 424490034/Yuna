@@ -546,6 +546,13 @@ import type { UrlRuleMeta, UrlToolTier } from './ideUrlRouterTypes';
 import { scopeHistoryProviderToThread } from './ideHistoryUrlCore';
 import type { IdeHistorySnapshotAccessor } from './ideXdevProvidersCore';
 import { getIdeYunaSettingsStore, readIdeYunaAgentSettings } from './ideYunaSettingsStore';
+import { getToolChoiceQueue, resetToolChoiceQueue } from './toolChoiceQueueRegistry';
+import { buildResolveToolSet } from './resolveTools';
+import {
+  createSoftToolEscalationState,
+  observeSoftToolEscalation,
+  type SoftToolEscalationState,
+} from './providerStopRecoveryCore';
 import {
   buildKnowledgeBaseSection,
   buildKnowledgeDocumentSection,
@@ -8740,6 +8747,15 @@ export async function buildIdeToolSet(
   // info ② kb_search 必填 knowledgeBaseId，模型在无选择面板时无法自行获知 ID；③ 免受 IDE 级 MCP 禁用开关影响。
   // info 不挂 kb__manage：写类工具涉及增删文档与重建索引，须经审批门，不在只读工具面暴露。
   Object.assign(set, getIdeKnowledgeBaseToolSet());
+  // info 暂存预览决议工具：resolve/reject 桥接 worker 的 resolvePending（ast_edit 等预览落地/丢弃）
+  Object.assign(
+    set,
+    buildResolveToolSet({
+      threadId,
+      workspaceRoot,
+      resolvePending: (input) => getIdeToolWorkerClient().resolvePending(input),
+    }),
+  );
   // info 插件工具装配：JSON Schema 转模型工具，执行走脚本或 MCP；冲突名不覆盖内置工具
   try {
     const pluginState = await getPluginRuntimeState(workspaceRoot ?? null);
@@ -18297,6 +18313,48 @@ function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   return { threshold, exemptTools: ['wait', 'vibe_wait'] };
 }
 
+/** 线程暂存预览决议状态（requirementId 非空表示有 pending 预览待决） */
+interface PendingResolveState {
+  /** 当前 pending 需求 id（ast_edit 产出时置位，resolve/reject 产出时清空） */
+  requirementId: string | null;
+  /** 递增序号（生成唯一需求 id） */
+  counter: number;
+  /** 软需求升级计数 */
+  escalation: SoftToolEscalationState;
+}
+
+/** 线程 id → 暂存预览决议状态 */
+const pendingResolveByThread = new Map<string, PendingResolveState>();
+
+/**
+ * 取线程暂存预览决议状态（不存在则创建）
+ *
+ * @param threadId 线程 id
+ * @returns 决议状态
+ */
+function getPendingResolveState(threadId: string): PendingResolveState {
+  const existing = pendingResolveByThread.get(threadId);
+  if (existing) {
+    return existing;
+  }
+  const created: PendingResolveState = {
+    requirementId: null,
+    counter: 0,
+    escalation: createSoftToolEscalationState(),
+  };
+  pendingResolveByThread.set(threadId, created);
+  return created;
+}
+
+/**
+ * 重置线程暂存预览决议状态
+ *
+ * @param threadId 线程 id
+ */
+function resetPendingResolveState(threadId: string): void {
+  pendingResolveByThread.delete(threadId);
+}
+
 /** 线程级跨轮循环防护实例（轮末记录；线程维度隔离） */
 const toolLoopGuardByThread = new Map<string, IdeToolCallLoopGuard>();
 /** 线程级待注入重定向（轮末产出，下一轮 prepareStep 消费；transient 不落历史） */
@@ -25313,6 +25371,17 @@ export async function runIdeChatTurn(
           output?: unknown;
         }>;
       }) => {
+        // info 暂存预览决议跟踪：ast_edit 产出即登记 pending，resolve/reject 产出即清除
+        for (const toolResult of step.toolResults ?? []) {
+          const toolName = toolResult.toolName;
+          if (toolName === 'ast_edit') {
+            const pendingState = getPendingResolveState(threadId);
+            pendingState.counter += 1;
+            pendingState.requirementId = `resolve:${threadId}:${pendingState.counter}`;
+          } else if (toolName === 'resolve' || toolName === 'reject') {
+            getPendingResolveState(threadId).requirementId = null;
+          }
+        }
         // info profiler 子阶段：闭合本步 span（不再记录 unclosed）
         stepSpanState.end?.({ outcome: 'step-finish' });
         stepSpanState.end = null;
@@ -25405,6 +25474,53 @@ export async function runIdeChatTurn(
         });
       },
     };
+    // info 工具选择队列消费：按步下发生产者压入的指令（空队列零行为变化）
+    {
+      const basePrepareStepForToolChoice = streamBaseParams.prepareStep;
+      (streamBaseParams as { prepareStep: unknown }).prepareStep = async (params: {
+        messages: ModelMessage[];
+        steps?: readonly unknown[];
+      }): Promise<Record<string, unknown> | undefined> => {
+        const base = await (
+          basePrepareStepForToolChoice as unknown as (
+            p: typeof params,
+          ) => Promise<Record<string, unknown> | undefined>
+        )(params);
+        const queuedChoice = getToolChoiceQueue(threadId).nextToolChoice();
+        if (queuedChoice !== undefined) {
+          return { ...(base ?? {}), toolChoice: queuedChoice };
+        }
+        // info 暂存预览待决：上一步未 resolve/reject 时升级为强制 resolve（限次，防空转）
+        const pendingState = getPendingResolveState(threadId);
+        if (pendingState.requirementId !== null) {
+          const lastStep = (
+            params.steps as
+              | ReadonlyArray<{ toolCalls?: ReadonlyArray<{ toolName?: string }> }>
+              | undefined
+          )?.at(-1);
+          const calls = lastStep?.toolCalls ?? [];
+          const satisfied = calls.some(
+            (call) => call.toolName === 'resolve' || call.toolName === 'reject',
+          );
+          const decision = observeSoftToolEscalation(pendingState.escalation, {
+            requirementId: pendingState.requirementId,
+            satisfied,
+          });
+          if (decision.action === 'abandon') {
+            pendingState.requirementId = null;
+          } else if (
+            decision.action === 'force' &&
+            resolution.config.capabilities?.supportsForcedToolChoice !== false
+          ) {
+            return {
+              ...(base ?? {}),
+              toolChoice: { type: 'tool' as const, toolName: 'resolve' },
+            };
+          }
+        }
+        return base;
+      };
+    }
     // info 推测执行会话（实验性，默认关）：read 工具流式参数预判 + 分发接缝认领复用；
     // info 关闭/无线程键/无工具集登记时为 undefined，事件接入与关闭点全部直通零行为差异
     const speculativeSettings = getSpeculativeExecutionSettings();
@@ -28872,6 +28988,10 @@ export async function runIdeChatTurn(
   } finally {
     // info 流式朗读收口：正常完成排空剩余片段，中止/失败清空队列不留残留
     finishStreamingReadAloud(threadId, controller.signal.aborted);
+    // info 工具选择队列随轮次退出清空（跨轮指令由续跑调度在轮末之后重新压入）
+    resetToolChoiceQueue(threadId);
+    // info 暂存预览决议状态随轮次退出清空
+    resetPendingResolveState(threadId);
     // info out:// 回复注入缝随轮次退出注销（仅摘本轮登记：回退重跑轮的在途注册不被误摘）
     releaseOutReplyInjector(threadId, outReplyInjector);
     // info 智能体小模型随轮次退出注销（避免后续无 agent 轮次沿用旧覆盖）
