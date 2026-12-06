@@ -14,6 +14,18 @@ import { createRoot } from 'react-dom/client';
 
 import { applyPlatformAttribute, bootstrapWindowTheme } from './src/features/yuna/utils/themeBootstrap';
 import { AppErrorBoundary } from './src/features/yuna/components/shell/AppErrorBoundary';
+// info IDE 主题令牌：OSA 样式的变量段映射到 --void-*，这些文件定义 --void-* 本体并按
+// data-color-scheme 切换深浅（themeBootstrap 落 scheme 属性后自动生效）。缺了它们 OSA
+// 全部 var() 落空，页面退化为浏览器默认白底（实机截图曾复现）
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
+import './src/features/yuna/styles/index.css';
+import './src/features/yuna/styles/tokens.css';
+import './src/features/yuna/styles/theme-dark.css';
+import './src/features/yuna/styles/theme-light.css';
+import './src/features/yuna/styles/motion.css';
 // info OSA 自有样式（复制自 open-super-agent/web/src；变量段改写为引用 --void-*）
 import './src/features/harness-osa/styles.css';
 import './src/features/harness-osa/board.css';
