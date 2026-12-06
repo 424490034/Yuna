@@ -1,11 +1,9 @@
-/* info 主题令牌：OSA 语义变量映射到 IDE --void-* 令牌（54 号设计 §5.4）。
-   明暗切换跟随 IDE 窗口的 data-color-scheme（不再用 OSA 的 data-theme）；类名与变量名保持 OSA 原样，UI 组件零改动 */
 :root {
-  --bg: var(--void-bg-0); --bg2: var(--void-bg-1); --bg3: var(--void-bg-2); --line: var(--void-border-soft); --fg: var(--void-fg-0); --fg2: var(--void-fg-1); --fg3: var(--void-fg-3);
-  --acc: var(--void-accent-cool); --acc-fg: #06282a; --warn: var(--void-status-warning); --bad: var(--void-status-danger); --good: var(--void-status-success); --link: var(--void-accent-assist);
+  --bg: #111113; --bg2: #18181b; --bg3: #222226; --line: #2a2a2f; --fg: #ececec; --fg2: #a8a8ad; --fg3: #6e6e74;
+  --acc: #ececec; --acc-fg: #111113; --warn: #f0b049; --bad: #ef6b6b; --good: #5fcf98; --link: #8fb4ff;
   --r: var(--r-lg); --side: 260px; --panel: 440px;
   /* 层次：卡片底、稍重的线（输入框、按钮、卡片悬停）、透明底上的悬停、输入框聚焦的外圈；输入框的底（明亮是白，夜间比底色亮一层） */
-  --card: var(--void-bg-1); --line2: var(--void-border); --field: var(--void-bg-1);
+  --card: #18181b; --line2: #3a3a40; --field: var(--bg2);
   --hover: color-mix(in srgb, var(--fg) 6%, transparent); --ring: color-mix(in srgb, var(--fg) 16%, transparent);
   /* 状态标签的淡色底（.tag.good / .warn / .bad / .info；info 用链接蓝） */
   --good-bg: color-mix(in srgb, var(--good) 16%, transparent); --warn-bg: color-mix(in srgb, var(--warn) 16%, transparent);
@@ -21,9 +19,12 @@
   font-size: var(--fs-5); line-height: 1.6; color: var(--fg); background: var(--bg);
   -webkit-font-smoothing: antialiased; color-scheme: dark;
 }
-/* 明亮：跟随 IDE 窗口的 data-color-scheme="light"（theme-dark.css/theme-light.css 在入口已加载，--void-* 自动切换） */
-:root[data-color-scheme="light"] { --acc: var(--void-accent-warm); --acc-fg: #ffffff; --link: #2f5fd0; color-scheme: light;
-  --field: var(--void-bg-0); --ring: color-mix(in srgb, var(--fg) 10%, transparent);
+/* 明亮：<html data-theme="light">，由 theme.ts 按设置或系统设好 */
+:root[data-theme="light"] { --bg: #ffffff; --bg2: #f7f7f5; --bg3: #efefec; --line: #e8e8e5; --fg: #18181a; --fg2: #57575c; --fg3: #8d8d92;
+  --acc: #18181a; --acc-fg: #ffffff; --link: #2f5fd0; --good: #1f9d63; --warn: #c98412; --bad: #e05252; color-scheme: light;
+  --card: #ffffff; --line2: #d9d9d5; --field: var(--bg); --ring: color-mix(in srgb, var(--fg) 10%, transparent);
+  --good-bg: color-mix(in srgb, var(--good) 12%, transparent); --warn-bg: color-mix(in srgb, var(--warn) 12%, transparent);
+  --bad-bg: color-mix(in srgb, var(--bad) 12%, transparent); --info-bg: color-mix(in srgb, var(--link) 12%, transparent);
   --shadow-sm: 0 1px 2px rgba(0,0,0,.05); --shadow-md: 0 6px 20px rgba(0,0,0,.10); --shadow-lg: 0 20px 56px rgba(0,0,0,.18); }
 /* 窄屏：次要文字、界面主文字、正文各大一号；触屏：控件加高，手指点得中 */
 @media (max-width: 760px) { :root { --fs-3: 14px; --fs-4: 15px; --fs-5: 16px; } }
@@ -45,7 +46,7 @@ button, a, summary, [role="button"], .mem-item, .ob-table tr.click td { transiti
   .modal, .menu, .mp-pop, .mention-list, .new-replies, .new-below, .toast, .update-bar { animation-name: fade-in !important; }
   .m-card:hover, .emb-cover:hover .emb-play { transform: none !important; }
 }
-[data-color-scheme="light"] .md pre, [data-color-scheme="light"] .code-wrap pre { background: #16161a !important; }
+[data-theme="light"] .md pre, [data-theme="light"] .code-wrap pre { background: #16161a !important; }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
 /* 像 App 一样：整页不会被拖着走、回弹露出背景，也不会双击放大（缩放在 index.html 的 viewport 里关掉）；对话、列表各自照常滚动 */
@@ -212,8 +213,8 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
    头部一行 = 图标 + 标题 + 右边的状态标签，下面依次是来源、正文、选项、输入框和按钮，间距由 gap 统一管 */
 .approval-card { --tone: var(--warn); --tone-bg: var(--warn-bg); display: flex; flex-direction: column; gap: 8px; margin: 16px 0 16px 40px; padding: 12px 14px 14px;
   border: 1px solid color-mix(in srgb, var(--tone) 22%, transparent); border-radius: var(--r-lg); background: var(--tone-bg); }
-:root:not([data-color-scheme="light"]) .approval-card { --tone-bg: color-mix(in srgb, var(--tone) 9%, var(--card)); }   /* 夜间：淡色混在卡片底上，不发脏 */
-:root[data-color-scheme="light"] .approval-card { --tone-bg: color-mix(in srgb, var(--tone) 7%, var(--card)); }   /* 明亮：整张卡片比小标签再淡一档，几张叠在一起不抢眼 */
+:root:not([data-theme="light"]) .approval-card { --tone-bg: color-mix(in srgb, var(--tone) 9%, var(--card)); }   /* 夜间：淡色混在卡片底上，不发脏 */
+:root[data-theme="light"] .approval-card { --tone-bg: color-mix(in srgb, var(--tone) 7%, var(--card)); }   /* 明亮：整张卡片比小标签再淡一档，几张叠在一起不抢眼 */
 .approval-title { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-4); font-weight: 600; line-height: 20px; min-width: 0; }
 .approval-title > .icon { flex: none; margin-top: 2px; color: var(--fg2); }
 .approval-title-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -586,7 +587,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .handoff .expand { padding: 0; font-size: var(--fs-2); }
 .dm-icon { color: var(--fg3); }
 .elsewhere { display: flex; align-items: center; gap: 10px; margin: 12px 0 12px 40px; padding: 8px 8px 8px 12px; border: 1px solid color-mix(in srgb, var(--warn) 22%, transparent); border-radius: var(--r-lg); background: var(--warn-bg); font-size: var(--fs-3); }
-:root:not([data-color-scheme="light"]) .elsewhere { background: color-mix(in srgb, var(--warn) 9%, var(--card)); }
+:root:not([data-theme="light"]) .elsewhere { background: color-mix(in srgb, var(--warn) 9%, var(--card)); }
 .elsewhere span { flex: 1; }
 .bot-picker { display: flex; flex-wrap: wrap; gap: 6px; }
 .bot-picker button { display: flex; align-items: center; gap: 6px; padding: 5px 10px 5px 6px; border: 1px solid var(--line); border-radius: var(--r-full); font-size: var(--fs-3); }
@@ -697,7 +698,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .seg { display: inline-flex; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--r-md); padding: 2px; gap: 2px; align-self: flex-start; flex-wrap: wrap; }
 .seg button { padding: 5px 12px; border-radius: var(--r-sm); color: var(--fg2); font-size: var(--fs-3); } .seg button:hover { color: var(--fg); }
 .seg button.on { background: var(--card); color: var(--fg); font-weight: 600; box-shadow: var(--shadow-sm), 0 0 0 1px var(--line); }
-:root:not([data-color-scheme="light"]) .seg button.on { background: var(--bg3); }   /* 夜间卡片和槽同色，选中的那格再亮一层 */
+:root:not([data-theme="light"]) .seg button.on { background: var(--bg3); }   /* 夜间卡片和槽同色，选中的那格再亮一层 */
 .app-editor .back { align-self: flex-start; font-size: var(--fs-3); }
 .app-editor h3 { margin: 4px 0 0; }
 .app-editor .muted.small { margin: 0; }
@@ -1313,7 +1314,7 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
    深色、浅色各自一套，已按各自的底色核对过色盲下的区分度 */
 :root { --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s-other: #6e6e74;
   --h1: #104281; --h2: #1c5cab; --h3: #3987e5; --h4: #86b6ef; }
-:root[data-color-scheme="light"] { --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s-other: #a3a3a8;
+:root[data-theme="light"] { --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s-other: #a3a3a8;
   --h1: #b7d3f6; --h2: #6da7ec; --h3: #2a78d6; --h4: #184f95; }
 .observe .ph-actions .seg { align-self: center; flex-wrap: nowrap; }
 .observe .ph-actions .seg button { height: calc(var(--h-md) - 6px); padding: 0 10px; white-space: nowrap; }
