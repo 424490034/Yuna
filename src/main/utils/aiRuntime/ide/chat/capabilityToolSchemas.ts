@@ -27,14 +27,14 @@ export const browserCapabilityInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      'Browser to drive: "relay" (the user\'s Chrome through the relay), "tern" (Tern picture-in-picture), "webkit", "chromium" (managed), "own" (Yuna\'s own browser: WebKit if installed, else Chromium), "auto" (default choice without the relay), a CDP endpoint URL to attach to, or an executable path to spawn.',
+      'Browser to drive: "relay" (the user\'s Chrome through the relay), "webkit", "chromium" (managed), "own" (Yuna\'s own browser: WebKit if installed, else Chromium), "auto" (default choice without the relay), a CDP endpoint URL to attach to, or an executable path to spawn.',
     ),
   argv: z.array(z.string()).optional().describe('Extra CLI args when app is an executable path.'),
   target: z
     .string()
     .optional()
     .describe(
-      'URL/title substring picking the page to drive; inside Tern, adopts the user\'s browser block (or its id).',
+      'URL/title substring picking the page to drive; adopts the user\'s page/tab (or its id).',
     ),
   viewport: browserViewportSchema.optional().describe('Viewport of the opened tab.'),
   wait_until: z

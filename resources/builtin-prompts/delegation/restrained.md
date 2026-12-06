@@ -2,7 +2,7 @@
 key: delegation.restrained
 title: 委派策略 · 克制
 category: delegation
-version: 1
+version: 2
 description: agent.delegationBias=restrained 时注入的委派策略段（内联优先，用户要求才派）
 ---
 

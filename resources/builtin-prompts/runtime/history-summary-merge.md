@@ -2,7 +2,7 @@
 key: runtime.historySummary.merge
 title: 对话历史摘要合并器
 category: runtime
-version: 3
+version: 4
 description: 增量合并压缩摘要与新增对话的 system 提示词
 ---
 

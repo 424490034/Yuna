@@ -24,6 +24,9 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   // info IDE 原生代理工具名（ideToolProxies：read/write/edit/bash）
   'write',
   'edit',
+  'ast_edit',
+  'resolve',
+  'reject',
   'bash',
   // info 旧版工具名（兼容历史工具池残留）
   'write_file',

@@ -2,7 +2,7 @@
 key: runtime.execSubagent.system
 title: 执行子代理基座
 category: runtime
-version: 2
+version: 3
 description: 通用执行子代理的角色基座与完成纪律（无匹配定义时缺省）
 ---
 

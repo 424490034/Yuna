@@ -78,6 +78,7 @@ const FALLBACK_AGENT_PROMPT_DOC = [
 	'任务 id 支持嵌套点分 id（子代理再派生的任务）；id 内的点属于 id 本身，路径分段以 URL 中的 `/` 为准。',
 	'write agent://<taskId> — 向该子代理投递消息（写入即消息投递，不是文件写入）；附 `?progress` 表示随后还有正式回复的进度更新（单目标有效）。',
 	'write agent://all — 仅主代理可向可见对等子代理广播消息（子代理请改用 agent://<id> 显式指定目标）；agent://all 只写不读，读取会给出广播写入引导。',
+	'agent://peers — 列出可见对等实例；agent://<pid> — 按实例/进程 id 跨实例读取。',
 	'被新轮取代或已停止的任务先给状态横幅再给历史输出；运行中任务读取返回进度视图，完整转录见 history://<taskId>。',
 ].join('\n');
 
@@ -95,6 +96,7 @@ const FALLBACK_PROC_REFERENCE_DOC =
 const FALLBACK_LOCAL_PROMPT_DOC = [
 	'local:// — 会话级 scratch 空间（跨轮留存）：local:// 列出文件，local://<path> 读取。',
 	'write local://<path> 落盘大型中间产物（计划草稿、子代理交接数据等），plan 模式下仍可写。',
+	'local://<N>.log — 命令超长输出自动溢出落盘；读取时 :N-M 取行区间，:raw 原样输出，:raw:N-M 精确行区间。',
 ].join('\n');
 
 /** ide:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-ide.md 一致） */

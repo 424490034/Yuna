@@ -27,7 +27,7 @@ function repoPromptsRoot(): string {
 
 /** 期望的条目版本表（仅正文变化时才递增） */
 const EXPECTED_VERSIONS: Record<string, number> = {
-  'tool.browser': 5,
+  'tool.browser': 6,
   'tool.computer': 3,
   'tool.askUserQuestion': 2,
   'tool.speak': 2,

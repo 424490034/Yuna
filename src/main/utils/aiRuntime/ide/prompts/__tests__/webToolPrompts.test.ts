@@ -28,10 +28,10 @@ beforeAll(() => {
 });
 
 describe('网络工具提示词条目', () => {
-  it('webSearch 版本为 3 且包含操作符、首选来源与引用要求', () => {
+  it('webSearch 版本为 4 且包含操作符、首选来源与引用要求', () => {
     const def = getBuiltinPrompt('tool.webSearch');
     expect(def).not.toBeNull();
-    expect(def?.version).toBe(3);
+    expect(def?.version).toBe(4);
     expect(def?.category).toBe('tool');
     expect(def?.defaultText).toContain('site:');
     expect(def?.defaultText).toContain('after:');
@@ -66,10 +66,10 @@ describe('网络工具提示词条目', () => {
     expect(def?.defaultText).toContain('gh auth login');
   });
 
-  it('read.sources 版本为 2 且涵盖多来源选择器', () => {
+  it('read.sources 版本为 3 且涵盖多来源选择器', () => {
     const def = getBuiltinPrompt('tool.read.sources');
     expect(def).not.toBeNull();
-    expect(def?.version).toBe(2);
+    expect(def?.version).toBe(3);
     expect(def?.category).toBe('tool');
     expect(def?.defaultText).toContain('SQLite');
     expect(def?.defaultText).toContain('?q=<jq filter>');

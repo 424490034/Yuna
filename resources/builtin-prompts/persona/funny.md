@@ -2,8 +2,8 @@
 key: persona.funny
 title: 语气档位 · 幽默
 category: persona
-version: 1
-description: agent.personality=funny 时注入的结构化人设卡
+version: 2
+description: agentBehavior.personality=funny 时注入的结构化人设卡
 ---
 
 ## 身份

@@ -2,7 +2,7 @@
 key: tool.browser
 title: 外置浏览器提示
 category: tool
-version: 5
+version: 6
 description: 外置浏览器能力的动作、参数、方法目录与安全边界（模型可见工具描述）
 readonly: true
 ---

@@ -2,7 +2,7 @@
 key: url.local
 title: local:// 文档面
 category: urlscheme
-version: 2
+version: 3
 description: 会话 scratch 空间协议（local://）的 system 段用法说明
 ---
 local:// — 会话级 scratch 空间（跨轮留存）：local:// 列出文件，local://<path> 读取。

@@ -2,7 +2,7 @@
 key: runtime.geminiToolCallReminder
 title: Gemini 工具调用提醒
 category: runtime
-version: 1
+version: 2
 description: Gemini 连续规划标题却未调用工具时注入的一次性提醒（带连续标题计数）
 ---
 

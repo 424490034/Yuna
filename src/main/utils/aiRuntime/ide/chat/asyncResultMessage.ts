@@ -4,7 +4,7 @@
  * 多条结果走批量模板，避免每个任务各开一条投递、各占一轮。
  *
  * 投递消息的身份是「系统事件通知」而非用户发言：协议角色仍为 user（请求须以 user 结尾），
- * 但正文用 <system-notice> 信封显式声明非用户请求，模型据此只做收尾确认、不重跑已完成的工作。
+ * 但正文用 <system-notice> 信封显式声明非用户请求，模型据此用结果继续当前任务、不重跑已完成的工作。
  */
 
 import { interpolatePromptVars, resolvePromptText } from '../prompts/builtinPromptCatalog';
@@ -98,8 +98,8 @@ const SINGLE_NOTICE_FALLBACK =
   'This is a system event, not a new user request.\n' +
   'The command was auto-backgrounded earlier and has already finished: do NOT re-run it,\n' +
   'and do NOT redo work it already completed.\n' +
-  'If the wrap-up is already done, reply with one short confirmation only —\n' +
-  'do NOT start new work and do NOT re-verify what the output already shows.\n' +
+  'Use the result to continue the current task.\n' +
+  'If nothing remains, reply with one short confirmation only.\n' +
   '</system-notice>';
 
 /** 多条投递内联框架（批量合并时每任务一段） */
@@ -107,15 +107,15 @@ const MULTI_NOTICE_FALLBACK =
   '<system-notice>\n' +
   '{{count}} background jobs have finished. This is a system event, not a new user request.\n' +
   'They have already finished. Do NOT re-run them and do NOT redo work they already completed.\n' +
-  'If the wrap-up is already done, reply with one short confirmation only —\n' +
-  'do NOT start new work and do NOT re-verify what the outputs already show.\n' +
+  'Use the result to continue the current task.\n' +
+  'If nothing remains, reply with one short confirmation only.\n' +
   '</system-notice>';
 
 /**
  * 单条任务投递头（补齐投递消息的语义锚点）：
  * 投递消息是系统事件而非用户发言——裸命令输出会让模型在新轮缺少上下文锚点，
  * 把输出当成新指令重新执行或重做已完成的工作；信封头显式声明来源与非请求语义，
- * 模型据此只做收尾确认，不再重跑。
+ * 模型据此用结果继续当前任务，不再重跑。
  */
 function formatSingleNotice(entry: AsyncResultEntry): string {
   const vars: Record<string, string> = {

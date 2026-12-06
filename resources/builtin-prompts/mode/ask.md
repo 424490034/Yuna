@@ -2,7 +2,7 @@
 key: agent.mode.ask
 title: Ask 模式注入
 category: mode
-version: 1
+version: 2
 description: 问答模式约束（只读工具可用/禁止写/解释优先/不主动改仓库）
 ---
 

@@ -2,7 +2,7 @@
 key: runtime.subagentYieldReminder
 title: 子代理强制收尾提醒
 category: runtime
-version: 1
+version: 2
 description: 子代理步数耗尽且无产出时注入的强制收尾提醒（逼出最终报告）
 ---
 

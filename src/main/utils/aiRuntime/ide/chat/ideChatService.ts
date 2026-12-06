@@ -19000,7 +19000,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
       `以下是本工作区的记忆使用说明与历史索引（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}）：\n` +
       catalogPromptText('agent.memory.guide', MEMORY_USAGE_GUIDE) +
       '\n历史记忆索引（需要细节时可用 memory_read 工具按文件名读取正文；' +
-      '也可用 write_file 直接保存新记忆文件并更新索引）：\n' +
+      '需要新增记忆时用 memory__save 工具）：\n' +
       safeIndex
     );
   }
@@ -19013,7 +19013,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
     }) +
     catalogPromptText('agent.memory.guide', MEMORY_USAGE_GUIDE) +
     '\n当前还没有任何历史记忆。当你了解到的信息值得长期记住时（用户偏好/项目事实/反馈纠正等），' +
-    '可用 write_file 保存新记忆文件并创建索引。'
+    '可用 memory__save 工具保存。'
   );
 }
 

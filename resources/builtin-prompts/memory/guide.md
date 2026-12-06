@@ -2,7 +2,7 @@
 key: agent.memory.guide
 title: 持久记忆使用指南
 category: memory
-version: 3
+version: 4
 description: 记忆目录使用说明段（索引与空态由装配点拼接）
 ---
 

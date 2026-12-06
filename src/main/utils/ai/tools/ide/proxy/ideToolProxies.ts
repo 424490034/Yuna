@@ -285,6 +285,10 @@ export async function refreshIdeToolProxyDescriptions(
         const described = await withTimeout(client.describe(tool, options?.model), timeoutMs, tool);
         proxyTool.description = described.description;
         proxyTool.parameters = described.parameters;
+        // info worker describe 帧仍可能引用不存在的 `search` 工具；统一改回 `grep`
+        if (tool === 'edit') {
+          proxyTool.description = proxyTool.description.split('`read`/`search`').join('`read`/`grep`');
+        }
         refreshed.push(tool);
       } catch {
         failed.push(tool);

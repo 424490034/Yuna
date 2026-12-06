@@ -2,7 +2,7 @@
 key: agent.delivery.notice
 title: 后台任务结果投递通知
 category: delivery
-version: 2
+version: 3
 description: 自动投递后台命令结果的框架文本（占位符由装配点替换；系统事件语义，非用户请求）
 ---
 
