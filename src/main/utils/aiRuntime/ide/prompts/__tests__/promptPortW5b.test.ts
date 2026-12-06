@@ -63,8 +63,11 @@ describe('单一蓝本提示词契约', () => {
 
   it('批量读取与按比例验证指引就位（不依赖具体检索工具）', () => {
     const text = renderCore(['grep', 'glob']);
-    expect(text).toContain('batch all independent reads/searches/checks into one turn');
+    expect(text).toContain('batch all independent reads/searches/edits into one turn');
+    expect(text).toContain('**Direct entry.**');
+    expect(text).toContain('**Single-pass edits.**');
     expect(text).toContain('NEVER yield non-trivial work without deliverable proof');
+    expect(text).toContain('Edge cases the request names');
     expect(text).toContain('Smoke test: run the thing, not the test file');
   });
 
