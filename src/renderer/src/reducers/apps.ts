@@ -84,6 +84,10 @@ const appReducer = (state = defState, action: any) => {
   } else if (action.type === 'MYCOMPUTER') {
     window.electron?.desktopApp.openMyComputer();
     return tmpState;
+    // info Super Agent 独立窗口入口：打开 vendored OSA 窗口（单例）
+  } else if (action.type == 'OSAAGENT') {
+    void window.electron?.osa.openWindow();
+    return tmpState;
   } else if (action.type == 'EDGELINK') {
     // info 浏览器链接入口：统一交给 Edge 独立窗口（未开则开窗并载入目标，已开则新建标签页）
     const rawPayload =
