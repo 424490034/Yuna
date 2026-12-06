@@ -1,6 +1,7 @@
 *       text    eol=lf
 *.7z    binary
 *.avif  binary
+*.bin   binary
 *.bmp   binary
 *.dll   binary
 *.dylib binary
@@ -38,3 +39,5 @@
 *.xlsx  binary
 *.xz    binary
 *.zip   binary
+*.zst   binary
+*.zwc   binary
