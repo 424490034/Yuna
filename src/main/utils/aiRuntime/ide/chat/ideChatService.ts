@@ -6106,7 +6106,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   }
   // info 额外上下文文件（contextFiles.extra）：相对工作区根解析，越界条目直接跳过
   const contextRootAbs = path.resolve(root);
-  for (const rel of resolvePromptContextSettings().contextFilesExtra) {
+  for (const rel of resolvePromptContextSettings(root).contextFilesExtra) {
     const extraAbs = path.resolve(contextRootAbs, rel);
     if (extraAbs !== contextRootAbs && !extraAbs.startsWith(`${contextRootAbs}${path.sep}`)) {
       continue;

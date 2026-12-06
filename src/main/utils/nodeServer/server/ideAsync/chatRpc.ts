@@ -730,10 +730,13 @@ function resolveThreadWorkspaceIdentity(
  * info 按线程归属身份键取 refs（与 workspaceRoot 同源）：editor 独立窗口下窗口身份不同于全局身份，
  * info 用全局身份取 refs 会恒为空清单，模型因此读不到用户已添加的参考项目。
  */
-function resolveReferenceRoots(identity: string | null | undefined): string[] {
+function resolveReferenceRoots(
+  identity: string | null | undefined,
+  workspaceRoot?: string | null,
+): string[] {
   const base = identity ? readRefsForIdentityWithFile(readWorkspaceSnapshotV2(), identity) : [];
   // info 额外工作区目录（workspace.additionalDirectories）并入参考根：只读寻址同源，写权限沿用 referencesEditable 门禁
-  const extraDirs = resolvePromptContextSettings().additionalDirectories;
+  const extraDirs = resolvePromptContextSettings(workspaceRoot).additionalDirectories;
   if (extraDirs.length === 0) {
     return base;
   }
@@ -5103,6 +5106,7 @@ function dispatchTeamTurn(
   // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源）——只读清单全量透传，可写根按 referencesEditable 门禁过滤
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
+    workspaceRoot,
   );
   // info 线程对话历史渲染（规划上下文；完整 messages 语义）
   const threadHistoryText = renderThreadHistoryForPlanning(threadId);
@@ -7323,6 +7327,7 @@ function dispatchTurn(
   // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源；否则 editor 窗口下全局身份槽为空导致模型读不到参考项目）
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
+    workspaceRoot,
   );
   // info fork 记忆保留起点：父 transcript 视为已消费，仅从锚点之后继续抽取
   const forkMemoryRetentionStart = resolveForkMemoryRetentionStart(threadRecord, history);
