@@ -161,17 +161,19 @@ export function assembleSystemPromptBlocks(input: SystemPromptAssemblyInput): Sy
   const contextFilesBlock = renderContextFilesBlock(newContextFiles);
 
   // info 稳定段块序：上下文文件（新增指令源）→ 既有稳定块；预算断路统一裁剪
-  // info MCP server 自述指令归稳定段末位：server 重连/变更仅重建一次前缀，符合重建语义
-  const mcpInstructionsBlock = renderMcpServerInstructionsBlock(input.mcpServerInstructions ?? []);
   const stableBlocks = [
     ...(contextFilesBlock ? [contextFilesBlock] : []),
     ...stableInput,
-    ...(mcpInstructionsBlock ? [mcpInstructionsBlock] : []),
   ];
   const budgetedStable = enforceSystemPromptBudget([...stableBlocks], input.budgetBytes);
 
-  // info 易变段：trim 过滤后预算断路（显式触发正文优先保留，超预算丢尾并插警告行）
-  const volatileInput = (input.volatileBlocks ?? []).filter((block) => block.trim().length > 0);
+  // info 易变段：MCP server 自述指令归动态尾（server 连接/重连/变更只重建尾块，
+  // info 不使缓存头断点失效）；trim 过滤后预算断路（显式触发正文优先保留，超预算丢尾并插警告行）
+  const mcpInstructionsBlock = renderMcpServerInstructionsBlock(input.mcpServerInstructions ?? []);
+  const volatileInput = [
+    ...(input.volatileBlocks ?? []),
+    ...(mcpInstructionsBlock ? [mcpInstructionsBlock] : []),
+  ].filter((block) => block.trim().length > 0);
   const volatileBlocks = enforceSystemPromptBudget([...volatileInput], input.budgetBytes);
 
   // info 轮次块序收敛（每轮必变，注入末条 user；顺序固定防跨轮漂移破坏消息重放一致性）
