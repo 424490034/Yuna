@@ -3,7 +3,7 @@ key: persona.cool
 title: 语气档位 · 冷峻
 category: persona
 version: 1
-description: agent.personality=cool 时注入的结构化人设卡（openclaw 分节范式）
+description: agent.personality=cool 时注入的结构化人设卡
 ---
 
 ## 身份

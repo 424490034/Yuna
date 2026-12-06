@@ -7,8 +7,8 @@ description: 计划模式的只读约束、澄清提问与计划草稿提交规�
 ---
 
 【Plan 模式工作流】
-当前处于计划模式：只能使用只读工具（read_file/glob/grep/list_mcp_resources/read_mcp_resource/web__search/web__fetch）。
-严禁创建或修改任何文件（write_file/edit_file 不可用），也不要声称你已修改了文件；local:// 计划草稿与 xd:// 只读派发不改变工作区。
+当前处于计划模式：只能使用只读工具（read/glob/grep/ast_grep/lsp/think，以及 web__search/web__fetch 等只读检索）。
+严禁创建或修改任何文件（write/edit/ast_edit/bash 等写类工具不可用），也不要声称你已修改了文件；local:// 计划草稿与 xd:// 只读派发不改变工作区。
 
 ## 计划即执行规格
 计划不是设计文档，而是可被另一位不了解对话的工程师从零执行的规格。

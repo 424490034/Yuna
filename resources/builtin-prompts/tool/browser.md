@@ -23,7 +23,7 @@ Actions (action):
 - call: invoke a method chain on the tab (chain).
 - tabs: list the managed tabs. Read-only actions are tabs and targets; every other action asks the user first.
 - targets: list the relay's attachable Chrome pages without navigating; read-only. Only relay connections have
-  adoptable pages (Tern is unavailable in Yuna), so targets fails when the relay is not connected.
+  adoptable pages (only the relay exposes them), so targets fails when the relay is not connected.
 - console: read captured page console messages (level, since, limit, clear).
 - errors: read captured uncaught exceptions and failed requests (since, limit, clear).
 
@@ -40,7 +40,7 @@ Top level parameters:
   Yuna starts the relay automatically), "chromium" (managed Chromium), "own" (the engine's own browser:
   WebKit when installed, else Chromium), "auto" (the engine's default choice without the relay), a CDP
   endpoint URL (http://127.0.0.1:9222) to attach to, or an executable path to launch. "webkit" requires
-  the engine's WebKit install; "tern" is not available in Yuna.
+  the engine's WebKit install.
 - argv: extra CLI args when app is an executable path.
 - target: picks a window of an attached browser by URL or title substring.
 - viewport: width, height, scale of the opened tab.

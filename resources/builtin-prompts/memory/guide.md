@@ -13,7 +13,6 @@ description: 记忆目录使用说明段（索引与空态由装配点拼接）
 - feedback: recurring behavior requirements to keep doing or to avoid.
 - project: key decisions, architecture, conventions, and constraints for this project.
 - reference: reusable facts, paths, commands, and known pitfalls.
-- session: high-level summaries of completed conversations or complex tasks.
 
 ## When to write
 - Write only after learning something durable that will help future sessions; never save transient details.
@@ -31,15 +30,15 @@ description: 记忆目录使用说明段（索引与空态由装配点拼接）
 - Prefer specific topic files over broad summaries; merge overlapping notes instead of cloning them.
 - MEMORY.md is only an index, not memory itself: one line per entry, and details always belong in the topic file.
 
-## How to save (two steps)
-1. Use `write` to create a standalone `.md` file under `.yuna/memory/` with frontmatter:
-   ---
-   name: memory title
-   description: one sentence summary
-   type: project
-   ---
-2. Append the file to `.yuna/memory/MEMORY.md` as `- [title](filename) - one-line note`.
-   Keep the index under 200 lines; longer indexes are truncated.
+## How to save
+Use the `memory__save` tool (preferred; it keeps the index consistent):
+- `namespace`: global = visible everywhere; otherwise only that feature.
+- `name`: kebab-case identifier, ≤80 chars.
+- `description`: one sentence, ≤200 chars, for future relevance checks.
+- `type`: user / feedback / project / reference.
+- `body`: details, ≤2000 chars.
+
+Avoid writing memory files by hand; `memory__save` maintains the index.
 
 ## How to retrieve and trust memory
 - Recall lazily: start from the MEMORY.md index, then use `memory_read` (or `read`) only for topic files relevant to the current task; never inject the whole store.

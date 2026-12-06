@@ -9864,7 +9864,9 @@ export async function buildIdeToolSet(
           'references, hover, symbols (file or workspace symbol search), rename/rename_file, code_actions, ' +
           'status, reload, capabilities, request (raw LSP method). ' +
           'Positions are 1-based line/character. Read actions: diagnostics/definition/references/hover/symbols/' +
-          'type_definition/implementation/status/capabilities; other actions may modify files.',
+          'type_definition/implementation/status/capabilities; other actions may modify files. ' +
+          'Symbol-aware work (rename, references, definition, code actions) MUST use lsp whenever a server is available. ' +
+          'NEVER do a cross-file rename with ast_edit/sed/hand edits when lsp rename/rename_file can.',
         inputSchema: lspToolInputSchema,
       })),
       execute: async (input: LspToolInput): Promise<string> => {
@@ -17935,7 +17937,9 @@ export async function buildIdeToolSet(
       description:
         'Debug a running process through a DAP adapter. ' +
         'Execution actions (launch/attach/continue/steps/pause/evaluate/breakpoint changes/memory writes) require approval; ' +
-        'read-only actions (output/threads/stack_trace/scopes/variables/disassemble/read_memory/loaded_sources/modules/sessions) do not.',
+        'read-only actions (output/threads/stack_trace/scopes/variables/disassemble/read_memory/loaded_sources/modules/sessions) do not. ' +
+        'Prefer over bash for program state, breakpoints, stepping, or thread inspection. ' +
+        'Only one active session at a time; the launch target is a path, not a shell command (directories need a directory-capable adapter such as dlv).',
       inputSchema: z.object({
         action: z.enum([
           'launch',

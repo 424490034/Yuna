@@ -2,7 +2,7 @@
  * delegationBiasPrompt — 委派档位提示词语义单测
  *
  * 校验 balanced 处于 eager 与 gated 之间：存在独立提示词、与 eager/restrained 文本不同，
- * 且不包含主动推动措辞；gated 保持零注入。
+ * balanced 采用委派优先语义且要求先划定范围；eager 采用默认委派并给出例外；gated 保持零注入。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -39,19 +39,20 @@ describe('委派档位提示词语义', () => {
     expect(balanced).not.toBe(restrained);
   });
 
-  it('balanced 建议并行探索但不主动推动，也不把未委派视为缺陷', () => {
+  it('balanced 采用委派优先语义且要求先划定范围', () => {
     const balanced = getBuiltinPrompt('delegation.balanced')?.defaultText ?? '';
     expect(balanced).toContain('均衡档');
-    expect(balanced).toContain('建议');
+    expect(balanced).toContain('委派优先');
+    expect(balanced).toContain('SHOULD');
     expect(balanced).toContain('并行');
-    expect(balanced).toContain('不主动推动');
-    expect(balanced).toContain('不把未委派视为缺陷');
-    expect(balanced).not.toContain('应主动拆分并通过 TaskCreate 派发');
+    expect(balanced).toContain('不得在划定范围前先派子代理');
   });
 
-  it('eager 保持主动拆分派发语义', () => {
+  it('eager 采用默认委派并给出例外', () => {
     const eager = getBuiltinPrompt('delegation.eager')?.defaultText ?? '';
-    expect(eager).toContain('主动拆分');
+    expect(eager).toContain('主动档');
+    expect(eager).toContain('MUST');
+    expect(eager).toContain('例外');
   });
 
   it('gated 默认档不提供提示词（零注入）', () => {

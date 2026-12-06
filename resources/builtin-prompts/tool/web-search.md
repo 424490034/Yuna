@@ -16,6 +16,7 @@ Query operators (Google-style; every provider supports these):
 - `"phrase"` matches an exact phrase.
 - `-term` excludes a term.
 - `OR` matches either term.
+- X/Twitter: `site:x.com` plus `from:<handle>` targets an account. Hacker News: `site:news.ycombinator.com`.
 
 Map each constraint to a provider's native filter when one exists; otherwise apply it leniently to the results. If a constraint matches nothing, relax it and report the relaxation — never return zero results just because a filter was too strict.
 
