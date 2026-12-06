@@ -305,6 +305,9 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 			okText={t('common.save')}
 			confirmLoading={saving}
 			okButtonProps={{ disabled: loading || fields.length === 0 }}
+			// info 加宽到 720：插件 detail 槽位自带表单（label+控件同行布局）在 520 默认宽下
+			//      被挤压成两行文字；加宽后单行放得下，仍不够宽时由容器换行约束兜底
+			width={720}
 			zIndex={12000}
 			destroyOnHidden
 			onOk={() => void handleSave()}

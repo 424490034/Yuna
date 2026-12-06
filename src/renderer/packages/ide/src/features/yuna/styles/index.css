@@ -24174,6 +24174,18 @@ button.ref-scm-section-head--toggle:hover {
   line-height: 1.5;
 }
 
+/* info 插件配置弹窗内插件自带表单（detail 槽位，label+控件同行布局）：
+   空间不足时按整块换行到下一行，标签文字不折行（避免「前台聚焦时也提醒」
+   之类长文案被压成两行）。作用域仅限弹窗容器内，不影响面板页。 */
+.ref-settings-plugins-config-scroll label {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.ref-settings-plugins-config-scroll label > span {
+  white-space: nowrap;
+}
+
 /* info DSH plugins.row.config 宿主容器：官方 Plugin Manager RowDetail 逐值复刻
    （detailTop/crumb → detailHead → detailMain → detailSections；PluginManagerPage.module.css
    官方源值：标题 20px/500、面包屑 12.5px tertiary、rowId 12px mono tertiary、
