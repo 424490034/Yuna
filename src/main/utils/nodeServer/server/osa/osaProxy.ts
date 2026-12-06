@@ -38,18 +38,23 @@ function upstreamPathOf(url: string): string {
 }
 
 /**
- * 注册 osa 反向代理（在 IPC 路由挂载之前调用，保证前缀优先命中）。
+ * 注册 osa 反向代理的 HTTP 转发（中间件阶段调用，须在 vite 兜底反代之前保证前缀优先命中）。
  * @param app express 实例
- * @param server http server（WS 升级透传用）
  */
-export function registerOsaProxy(app: Express, server: import('node:http').Server): void {
+export function registerOsaProxyRoutes(app: Express): void {
 	app.all(`${PROXY_PREFIX}/*`, (req: Request, res: Response) => {
 		void proxyOnce(req, res);
 	});
 	app.use(PROXY_PREFIX, (_req: Request, res: Response) => {
 		res.status(404).json({ detail: 'osa proxy target missing' });
 	});
+}
 
+/**
+ * 注册 osa 反向代理的 WS 升级透传（http server 创建后调用）。
+ * @param server http server
+ */
+export function registerOsaProxyUpgrade(server: import('node:http').Server): void {
 	// info WS 升级：/osa/ws 与 /osa/api/bots/*/computer/vnc 全部透传
 	server.on('upgrade', (req, socket, _head) => {
 		const url = req.url ?? '';

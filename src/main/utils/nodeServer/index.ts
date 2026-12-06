@@ -30,7 +30,7 @@ import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
 import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
-import { registerOsaProxy } from './server/osa/osaProxy';
+import { registerOsaProxyRoutes, registerOsaProxyUpgrade } from './server/osa/osaProxy';
 import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
@@ -182,6 +182,11 @@ export async function openServe(mainWindow: BrowserWindow) {
   //      （必须在 dev 的 vite 反代之前注册，避免被当回页面路由打回 vite 造成回环）
   app.use(createCordisPluginRouteProxy());
 
+  // info osa-server 反代（54 号设计）：/osa/* → 127.0.0.1:<动态端口>，WS 升级透传。
+  //      HTTP 转发必须在 dev 的 vite 兜底反代之前注册：/osa/api/* 不匹配 vite 兜底的
+  //      API 白名单正则，先注册才能保证前缀优先命中；WS 升级按 URL 自行分流无顺序问题
+  registerOsaProxyRoutes(app);
+
   // 开发环境：将非 API 请求代理到 Vite Dev Server（零依赖）
   if (isDevelopment) {
     app.use(
@@ -266,9 +271,8 @@ export async function openServe(mainWindow: BrowserWindow) {
 
   const serverHttp = await createSocketIo(app, mainWindow);
 
-  // info osa-server 反代（54 号设计）：/osa/* → 127.0.0.1:<动态端口>，WS 升级透传。
-  //      注册在 vite HMR upgrade 处理之前，保证 /osa 前缀的升级请求优先命中 osa 代理
-  registerOsaProxy(app, serverHttp);
+  // info osa 的 WS 升级透传（serverHttp 就绪后挂；HTTP 转发已在 vite 兜底之前注册）
+  registerOsaProxyUpgrade(serverHttp);
 
   // info 初始化 JobManager 进度事件广播（socket.io）
   initJobProgressBridge();
