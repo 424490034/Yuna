@@ -667,6 +667,7 @@ import {
 } from '../../../aiRuntime/ide/chat/providerStopRecoveryCore';
 import {
   createUnexpectedStopNudgeState,
+  detectContinuationPromise,
   markUnexpectedStopNudgeDispatched,
   resetUnexpectedStopNudgeState,
   shouldJudgeUnexpectedStop,
@@ -6753,6 +6754,12 @@ function scheduleContinuationDispatch(threadId: string, attempt = 0): void {
   pendingContinuationByThread.delete(threadId);
 }
 
+/** 读取意外停检测模式（agent.unexpectedStopDetection；缺省 mechanical） */
+function readUnexpectedStopDetectionMode(): 'none' | 'mechanical' | 'smart' {
+  const raw = readAgentSettingsSnapshot().unexpectedStopDetection;
+  return raw === 'none' || raw === 'smart' ? raw : 'mechanical';
+}
+
 /**
  * 结束边界通用续跑调度（onSettled completed 后调用，异步）：
  * 1. 前置：开关开启、非 Goal active、未达上限；
@@ -6871,45 +6878,56 @@ async function scheduleGenericContinuationTurn(
     reason = 'unexpected-stop';
     extraNudge = providerDecision.nudge;
   }
-  // info text-stop 且无其他机器信号：以 judge 判定「声称要做却停住」，命中才续跑
+  // info text-stop 且无其他机器信号：按意外停检测模式判定「声称要做却停住」
+  // info none 关闭 / mechanical（缺省）用确定性承诺检测 / smart 用 judge 分类（无 judge 时回落确定性检测）
+  const unexpectedStopMode = readUnexpectedStopDetectionMode();
   if (
     !reason &&
     shouldJudge &&
+    unexpectedStopMode !== 'none' &&
     completion === 'text-stop' &&
     !stepExhausted &&
     !hasUnfinishedTodo &&
     signal.assistantText.trim()
   ) {
-    const judgeConfig = resolveIdeAuxiliaryModelConfig('judge', threadId);
+    const judgeConfig =
+      unexpectedStopMode === 'smart'
+        ? resolveIdeAuxiliaryModelConfig('judge', threadId)
+        : undefined;
     const userRequest = readLatestUserRequest(threadId);
-    // info 续跑判官接入成本门：与主轮共享会话累计器，超预算时跳过模型调用（不触发续跑）
-    const judgePricing = resolveCostGatePricing();
-    const judgeCostGate = createThreadJudgeCostGate({
-      threadId,
-      budgets: resolveCostGateBudgets(),
-      pricing: judgePricing.pricing,
-      ctx: judgePricing.ctx,
-      store: costGateStore,
-    });
-    const verdict = judgeConfig
-      ? await runUnexpectedStopJudge({
-          modelConfig: judgeConfig,
-          message: signal.assistantText,
-          ...(userRequest ? { request: userRequest } : {}),
-          costGate: judgeCostGate,
-          onCostGate: (event) => {
-            if (event.action === 'refused') {
-              // info 观测：续跑判定成本门拒付（fail-open 不触发续跑）
-              aiLogger.warn(
-                `[ide-agent] 续跑判官成本门拦截: thread=${threadId}, candidate=${event.candidateId}, scope=${event.refusal?.scope ?? 'unknown'}`,
-              );
-            }
-          },
-        })
-      : undefined;
-    if (verdict === true) {
+    if (judgeConfig) {
+      // info 续跑判官接入成本门：与主轮共享会话累计器，超预算时跳过模型调用（不触发续跑）
+      const judgePricing = resolveCostGatePricing();
+      const judgeCostGate = createThreadJudgeCostGate({
+        threadId,
+        budgets: resolveCostGateBudgets(),
+        pricing: judgePricing.pricing,
+        ctx: judgePricing.ctx,
+        store: costGateStore,
+      });
+      const verdict = await runUnexpectedStopJudge({
+        modelConfig: judgeConfig,
+        message: signal.assistantText,
+        ...(userRequest ? { request: userRequest } : {}),
+        costGate: judgeCostGate,
+        onCostGate: (event) => {
+          if (event.action === 'refused') {
+            // info 观测：续跑判定成本门拒付（fail-open 不触发续跑）
+            aiLogger.warn(
+              `[ide-agent] 续跑判官成本门拦截: thread=${threadId}, candidate=${event.candidateId}, scope=${event.refusal?.scope ?? 'unknown'}`,
+            );
+          }
+        },
+      });
+      if (verdict === true) {
+        reason = 'unexpected-stop';
+        fromUnexpectedStopJudge = true;
+      }
+    } else if (detectContinuationPromise(signal.assistantText)) {
+      // info mechanical 或 smart 无 judge 时的确定性兜底：文本以承诺继续收尾则续跑一次（shouldJudge 一次性门控 + 轮次上限）
       reason = 'unexpected-stop';
       fromUnexpectedStopJudge = true;
+      aiLogger.info(`[ide-agent] 意外停确定性兜底命中: threadId=${threadId}`);
     }
   }
   if (!reason) {

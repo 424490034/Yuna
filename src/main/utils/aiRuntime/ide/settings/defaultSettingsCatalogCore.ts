@@ -413,6 +413,14 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     validate: validateStreamRules,
     normalize: normalizeStreamRules,
   },
+  // info 意外停检测模式：none 关闭 / mechanical 仅恢复无可见正文的停 / smart 另用 judge 分类文本停
+  {
+    id: 'agent.unexpectedStopDetection',
+    type: 'enum',
+    default: 'mechanical',
+    enumValues: ['none', 'mechanical', 'smart'],
+    description: '意外停检测模式（缺省 mechanical）',
+  },
   // info 受限目录审批升级（空数组不改变现状；命中即无论档位强制审批）
   { id: 'agent.restrictedFolders', type: 'array', default: [], description: '受限目录列表' },
   // info 记忆后端（互斥选择；缺省关闭）

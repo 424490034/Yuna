@@ -22,6 +22,30 @@ export interface UnexpectedStopJudgeObservation {
   hadToolCalls: boolean;
 }
 
+/** 续跑承诺短语（未来时/继续意图；仅用于文本尾部，降低误判） */
+const CONTINUATION_PROMISE =
+  /(?:\bI(?:'ll| will| am going to|'m going to)\b|\bNext,? I\b|\bThen I(?:'ll| will)\b|\bLet me (?!know\b)|\bNow I(?:'ll| will)\b|(?:接下来|下面|现在|然后|我将|我会|我马上|让我|我来|继续)(?:会|要|将|去|来|开始|继续|执行|调用|运行|修改|实现|处理|检查|验证))/i;
+
+/** 完成态收尾短语（出现时视为已收尾，不触发兜底续跑） */
+const COMPLETION_TAIL = /(?:完成|已完成|搞定|全部完成|done|finished|completed)\s*[。.!！?？]?\s*$/i;
+
+/**
+ * 判断文本是否以“承诺继续”收尾（确定性兜底，仅看尾部窗口）。
+ * @param text 末轮正文
+ * @returns 命中承诺继续时 true
+ */
+export function detectContinuationPromise(text: string): boolean {
+  const tail = text.trimEnd().slice(-240);
+  if (!tail) {
+    return false;
+  }
+  // info 明确的完成态收尾不视为承诺继续
+  if (COMPLETION_TAIL.test(tail)) {
+    return false;
+  }
+  return CONTINUATION_PROMISE.test(tail);
+}
+
 /** 创建空门控状态 */
 export function createUnexpectedStopNudgeState(): UnexpectedStopNudgeState {
   return { nudged: false };

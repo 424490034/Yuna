@@ -155,6 +155,13 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('agent.modelDelegationTiers')?.default).toEqual({});
   });
 
+  it('意外停检测模式缺省 mechanical', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('agent.unexpectedStopDetection');
+    expect(setting?.type).toBe('enum');
+    expect(setting?.default).toBe('mechanical');
+  });
+
   it('流中规则设置默认开启并注册归一化与校验', () => {
     registerCoreSettings();
     const setting = lookupSetting('agent.streamRules');
