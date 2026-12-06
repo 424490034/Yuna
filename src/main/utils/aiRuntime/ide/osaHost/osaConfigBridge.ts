@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { StoreStorageKey } from '../../../../consts';
+import { getYuanXProviderStore } from '../../../openclaw/services/providers/store-instance';
 import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
 
 /** IDE 设置快照中提供商形状（与 ideChatService.IdeLlmProviderSnapshot 同构，此处独立声明避免重依赖） */
@@ -41,10 +42,17 @@ interface BridgeModelEntrySnapshot {
 /** IDE 设置快照最小形状（桥接读取用） */
 interface BridgeSettingsSnapshot {
   defaultModel?: string;
+  /** 平台账户密钥表（宿主预取注入；key = 账户 id，即快照 providerId 去 ocp-/oc- 前缀） */
+  keyByAccount?: Record<string, string>;
   models?: {
     providers?: BridgeProviderSnapshot[];
     entries?: BridgeModelEntrySnapshot[];
   };
+}
+
+/** 快照提供商 id → 平台账户 id（ocp-<uuid>/oc-<key> 形态剥前缀，其余原样） */
+function accountKeyOf(providerId: string): string {
+  return providerId.replace(/^oc[p]?-/, '');
 }
 
 /** 生成的 OSA 配置（yaml 文本 + 密钥环境变量表） */
@@ -157,6 +165,27 @@ export function osaKeyRefOf(name: string): string {
 }
 
 /**
+ * 读平台密钥存储（yuanx-providers.json 的 apiKeys/providerSecrets）。
+ * IDE 模型设置快照不含密钥明文（密钥在平台账户密钥库），桥接时按账户 id 补齐。
+ * @param accountId 平台账户 id
+ * @returns 密钥明文；未配置返回空串
+ */
+async function readPlatformApiKey(accountId: string): Promise<string> {
+  try {
+    const store = await getYuanXProviderStore();
+    const secrets = (store.get('providerSecrets') ?? {}) as Record<string, { apiKey?: string }>;
+    const secret = secrets[accountId];
+    if (secret?.apiKey) {
+      return secret.apiKey;
+    }
+    const apiKeys = (store.get('apiKeys') ?? {}) as Record<string, string>;
+    return apiKeys[accountId] ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/**
  * 从 IDE 设置快照生成 OSA config 工件（纯函数，可测）。
  * 以上游 config.yaml 全量默认模板为基底（settings::public() 把 config 段原样透传给前端，
  * 缺段会让 OSA UI 引导页崩），把 IDE 提供商投影叠加替换 providers 段；
@@ -185,10 +214,11 @@ export function buildOsaConfig(snapshot: BridgeSettingsSnapshot | undefined): Os
     providerLines.push(`  ${name}:`);
     providerLines.push(`    title: ${JSON.stringify(p.displayName ?? p.id)}`);
     providerLines.push(`    base_url: ${JSON.stringify(baseURL)}`);
-    // info osa 的 preset 缺省即 OpenAI 兼容；不写 preset 字段，行为一致
-    if (p.apiKey) {
+    // info 密钥来源：快照自带（本地型提供商）或宿主预取的平台密钥（keyByAccount）
+    const apiKey = p.apiKey || snapshot?.keyByAccount?.[accountKeyOf(p.id)] || '';
+    if (apiKey) {
       const keyRef = osaKeyRefOf(name);
-      keyEnv[keyRef] = p.apiKey;
+      keyEnv[keyRef] = apiKey;
       providerLines.push(`    api_key_env: ${JSON.stringify(keyRef)}`);
     }
     // info 代表模型取该提供商下第一个条目（OSA roles.provider 需配模型名才可用）
@@ -274,15 +304,37 @@ export function writeOsaConfig(dataDir: string, artifact: OsaConfigArtifact): st
 }
 
 /**
- * 从 IDE 设置实时快照生成并落盘 config.yaml。
+ * 预取快照中全部平台账户的有效密钥（yuanx-providers 密钥库）。
+ * @param snapshot IDE 设置快照
+ * @returns 账户 id → 密钥明文（只含有密钥的账户）
+ */
+async function prefetchPlatformKeys(snapshot: BridgeSettingsSnapshot | undefined): Promise<Record<string, string>> {
+  const providers = snapshot?.models?.providers ?? [];
+  const keyByAccount: Record<string, string> = {};
+  for (const p of providers) {
+    if (!p.baseURL?.trim() || p.apiKey) {
+      continue;
+    }
+    const account = accountKeyOf(p.id);
+    const key = await readPlatformApiKey(account);
+    if (key) {
+      keyByAccount[account] = key;
+    }
+  }
+  return keyByAccount;
+}
+
+/**
+ * 从 IDE 设置实时快照生成并落盘 config.yaml（含平台密钥预取）。
  * @param dataDir osa 数据目录
  * @returns config.yaml 路径；IDE 设置不可读时返回 null（不阻塞 osa-server 启动）
  */
-export function syncOsaConfigFromIde(dataDir: string): string | null {
+export async function syncOsaConfigFromIde(dataDir: string): Promise<string | null> {
   try {
     const store = getIdeYunaSettingsStore();
     const snapshot = store.get(StoreStorageKey.IdeYunaSettingsStore) as BridgeSettingsSnapshot | undefined;
-    const artifact = buildOsaConfig(snapshot);
+    const keyByAccount = await prefetchPlatformKeys(snapshot);
+    const artifact = buildOsaConfig({ ...snapshot, keyByAccount });
     return writeOsaConfig(dataDir, artifact);
   } catch {
     // info 设置未就绪时跳过本次同步：osa-server 用上一份 config 或走自身引导

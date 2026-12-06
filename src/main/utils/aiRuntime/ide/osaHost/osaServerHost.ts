@@ -143,7 +143,7 @@ export async function ensureOsaServer(): Promise<number | null> {
 		return null;
 	}
 	// info 先同步 IDE 设置到 config.yaml（失败不阻塞启动）
-	syncOsaConfigFromIde(osaDataDir());
+	await syncOsaConfigFromIde(osaDataDir());
 	const port = await freePort();
 	const keyEnv = lastOsaKeyEnv();
 	// info OSA 语义：OSA_CONFIG 是相对 OSA_ROOT 的文件名（config.rs::config_path 用 ROOT.join(name)），
