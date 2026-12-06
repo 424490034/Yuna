@@ -81,19 +81,20 @@ describe('buildOsaConfig', () => {
 		expect(r.yaml).toContain('filter:   {provider: ds, model: "deepseek-chat"}');
 	});
 
-	it('默认模型属于未桥接提供商时 roles 保留模板默认', () => {
+	it('默认模型属于未桥接提供商时 roles 回落到第一个桥接提供商（providers 已替换，模板引用不可留存）', () => {
 		const r = buildOsaConfig(
 			makeSnapshot({
 				defaultModel: 'ocp-m',
-				providers: [{ id: 'ds', baseURL: 'https://x/v1' }],
+				providers: [{ id: 'ds', baseURL: 'https://x/v1', apiKey: 'k' }],
 				entries: [
 					{ id: 'ocp-m', providerId: 'ocp' },
-					{ id: 'ds-m', providerId: 'ds' },
+					{ id: 'ds-m', providerId: 'ds', requestName: 'ds-model' },
 				],
 			}),
 		);
-		// info 模板 roles 段原样保留（deepseek 默认）
-		expect(r.yaml).toContain('router:   {provider: deepseek, model: deepseek-flash}');
+		// info providers 段已整体替换、模板的 deepseek 已不存在，roles 必须指向仍存在的桥接提供商
+		expect(r.yaml).toContain('router:   {provider: ds, model: "ds-model"}');
+		expect(r.yaml).toMatch(/roles:\n  router:\s+\{provider: ds/);
 	});
 
 	it('requestName 缺失时回落条目 id 作为模型名', () => {

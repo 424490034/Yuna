@@ -206,21 +206,24 @@ export function buildOsaConfig(snapshot: BridgeSettingsSnapshot | undefined): Os
     : '';
 
   // info 有投影提供商时整体替换模板的 providers 段（模板的 deepseek 引用了 DEEPSEEK_API_KEY
-  //  环境变量、宿主不注入会让设置页误显示可用的服务）；roles 在有默认模型时四角色一并指过去，
-  //  没有时保留模板默认（router 指向 deepseek 的显示仍由 OSA 引导页「换一个」流程自然接管）
+  //  环境变量、宿主不注入会让设置页误显示可用的服务）。roles 四角色指向优先级：
+  //  IDE 默认模型（已桥接）> 第一个带代表模型的桥接提供商 > 保留模板默认。
+  //  providers 段已替换时模板 roles 指的 deepseek 可能已不存在，必须回落到桥接提供商，
+  //  否则 OSA 起服即报「模型服务不存在」、引导页要求重配（实机复现过）
   const hasProviders = providerLines.length > 0;
   let yaml = OSA_CONFIG_TEMPLATE;
   if (hasProviders) {
     yaml = replaceYamlSection(yaml, 'providers', ['providers:', ...providerLines].join('\n'));
   }
-  if (defaultProviderName && defaultEntry) {
-    const model = providerModel[defaultProviderName] ?? '';
+  const rolesProvider = defaultProviderName || (hasProviders ? Object.keys(providerModel)[0] : '');
+  const rolesModel = rolesProvider ? (providerModel[rolesProvider] ?? '') : '';
+  if (rolesProvider && rolesModel) {
     const rolesBlock = [
       'roles:',
-      `  router:   {provider: ${defaultProviderName}, model: ${JSON.stringify(model)}}`,
-      `  worker:   {provider: ${defaultProviderName}, model: ${JSON.stringify(model)}}`,
-      `  reviewer: {provider: ${defaultProviderName}, model: ${JSON.stringify(model)}}`,
-      `  filter:   {provider: ${defaultProviderName}, model: ${JSON.stringify(model)}}`,
+      `  router:   {provider: ${rolesProvider}, model: ${JSON.stringify(rolesModel)}}`,
+      `  worker:   {provider: ${rolesProvider}, model: ${JSON.stringify(rolesModel)}}`,
+      `  reviewer: {provider: ${rolesProvider}, model: ${JSON.stringify(rolesModel)}}`,
+      `  filter:   {provider: ${rolesProvider}, model: ${JSON.stringify(rolesModel)}}`,
     ].join('\n');
     yaml = replaceYamlSection(yaml, 'roles', rolesBlock);
   }
