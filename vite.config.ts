@@ -913,8 +913,9 @@ export default defineConfig({
   },
 
   server: {
-    port: 3000,
-    strictPort: false,
+    // info 端口由 PORT 环境变量驱动（多 worktree 各自实例隔离）；strictPort 让冲突显式失败而非静默 +1
+    port: Number(process.env.PORT) || 3000,
+    strictPort: true,
     host: '0.0.0.0',
     // info 自举调试：YUNA_DEV_NO_HMR=1 时关闭渲染层热更新，避免编辑源码触发页面热更/重载打断当前会话
     ...(process.env.YUNA_DEV_NO_HMR === '1' ? { hmr: false as const } : {}),

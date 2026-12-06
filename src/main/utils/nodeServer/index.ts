@@ -85,6 +85,11 @@ const localNetworkCheck = (
 };
 
 // 尝试启动服务器的函数
+/** Vite dev server 端口（与 vite.config 的 PORT 同源） */
+const viteDevPort = Number(process.env.PORT) || 3000;
+/** Vite dev server 主机头 */
+const viteDevHost = `127.0.0.1:${viteDevPort}`;
+
 const startServer = async (serverHttp: Server, port: number): Promise<void> => {
   const isAvailable = await checkPort(port);
 
@@ -196,10 +201,10 @@ export async function openServe(mainWindow: BrowserWindow) {
 
         const options = {
           hostname: '127.0.0.1',
-          port: 3000,
+          port: viteDevPort,
           path: proxyPath,
           method: req.method,
-          headers: { ...req.headers, host: '127.0.0.1:3000' },
+          headers: { ...req.headers, host: viteDevHost },
         };
 
         const proxyReq = http.request(options, (proxyRes) => {
@@ -263,10 +268,10 @@ export async function openServe(mainWindow: BrowserWindow) {
     serverHttp.on('upgrade', (req, socket, _head) => {
       const options = {
         hostname: '127.0.0.1',
-        port: 3000,
+        port: viteDevPort,
         path: req.url,
         method: 'GET',
-        headers: { ...req.headers, host: '127.0.0.1:3000' },
+        headers: { ...req.headers, host: viteDevHost },
       };
 
       const proxyReq = http.request(options);

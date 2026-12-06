@@ -1,0 +1,69 @@
+/**
+ * 开发调试实例启动器：按模式套用默认环境，允许外部 env 覆盖，再启动 vite。
+ *
+ * 用途：多 worktree 各自启动独立调试实例时，通过 PORT / YUNA_DEBUG_* 区分端口与 userData，
+ * 避免共享 3000 / 9223 / 9230 / userData 导致互相串台。
+ *
+ * 用法：node scripts/start-debug.mjs <default|ide|extension>
+ * 外部可覆盖：PORT、YUNA_DEBUG_CDP_PORT、YUNA_DEBUG_INSPECT_PORT、YUNA_DEBUG_USER_DATA 等。
+ */
+
+import { spawn } from 'node:child_process';
+
+/** 模式默认值（外部 env 优先） */
+const PRESETS = {
+  default: {
+    cdp: '9222',
+    inspect: '9229',
+    userData: 'node_modules/.cache/yuna-debug-userdata',
+  },
+  ide: {
+    cdp: '9223',
+    inspect: '9230',
+    userData: 'node_modules/.cache/yuna-debug-userdata-ide',
+    startup: 'ide',
+    prefixDump: 'node_modules/.cache/yuna-prefix-dumps',
+  },
+  extension: {
+    cdp: '9224',
+    inspect: '9231',
+    userData: 'node_modules/.cache/yuna-e2e-userdata-extension',
+    downloadBridge: '1',
+  },
+};
+
+/** 取模式配置 */
+function resolvePreset(mode) {
+  return PRESETS[mode] ?? PRESETS.default;
+}
+
+/** 仅在未显式设置时套默认值 */
+function fillDefault(env, key, value) {
+  if (env[key] === undefined || env[key] === '') {
+    env[key] = value;
+  }
+}
+
+const mode = process.argv[2] ?? 'default';
+const preset = resolvePreset(mode);
+const env = { ...process.env };
+
+fillDefault(env, 'YUNA_DEBUG_CDP_PORT', preset.cdp);
+fillDefault(env, 'YUNA_DEBUG_INSPECT_PORT', preset.inspect);
+fillDefault(env, 'YUNA_DEBUG_USER_DATA', preset.userData);
+fillDefault(env, 'YUNA_DEBUG_FORCE_DEV', '1');
+if (preset.startup) {
+  fillDefault(env, 'YUNA_DEBUG_STARTUP', preset.startup);
+}
+if (preset.prefixDump) {
+  fillDefault(env, 'YUNA_PREFIX_DUMP_DIR', preset.prefixDump);
+}
+if (preset.downloadBridge) {
+  fillDefault(env, 'YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE', preset.downloadBridge);
+}
+
+const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js'], {
+  stdio: 'inherit',
+  env,
+});
+child.on('exit', (code) => process.exit(code ?? 0));
