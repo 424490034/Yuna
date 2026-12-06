@@ -3,7 +3,7 @@
  * 页头（标题+副标题+本地安装+管理）/ TabBar 与搜索同行 / 全页投放遮罩 / 懒加载三 tab。
  * 投放遮罩：dragenter 出现 / dragleave 收敛 / drop 按文件类型路由到对应 tab 导入通道。
  */
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
 import styled from 'styled-components';
@@ -11,6 +11,7 @@ import type { McpServerConfig } from '../../../types/mcpTypes';
 import type { AgentCommand, AgentRule } from '../../../types/agentSettingsTypes';
 import { useI18n } from '../../../i18n';
 import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { createLazyRetry } from '../lazyRetry';
 import {
 	MarketTranslateContext,
 	useMarketTranslate,
@@ -20,17 +21,11 @@ import {
 /** 市场 tab id */
 export type MarketTabId = 'skills' | 'mcp' | 'plugins' | 'local';
 
-/** 三个 tab 懒加载 */
-const MarketSkillsTab = lazy(() =>
-	import('./MarketSkillsTab').then((m) => ({ default: m.MarketSkillsTab })),
-);
-const MarketMcpTab = lazy(() => import('./MarketMcpTab').then((m) => ({ default: m.MarketMcpTab })));
-const MarketPluginsTab = lazy(() =>
-	import('./MarketPluginsTab').then((m) => ({ default: m.MarketPluginsTab })),
-);
-const MarketLocalTab = lazy(() =>
-	import('./MarketLocalTab').then((m) => ({ default: m.MarketLocalTab })),
-);
+// info 四个 tab 挂载时才动态 import + 失败退避重试（规避 vite dev 重优化瞬时失效与 lazy 缓存 rejected）
+const MarketSkillsTab = createLazyRetry(() => import('./MarketSkillsTab'), (m) => m.MarketSkillsTab);
+const MarketMcpTab = createLazyRetry(() => import('./MarketMcpTab'), (m) => m.MarketMcpTab);
+const MarketPluginsTab = createLazyRetry(() => import('./MarketPluginsTab'), (m) => m.MarketPluginsTab);
+const MarketLocalTab = createLazyRetry(() => import('./MarketLocalTab'), (m) => m.MarketLocalTab);
 
 /** 组件入参 */
 export interface MarketPanelProps {

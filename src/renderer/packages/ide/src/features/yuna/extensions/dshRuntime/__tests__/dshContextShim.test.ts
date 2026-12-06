@@ -1,0 +1,262 @@
+/**
+ * @jest-environment jsdom
+ */
+/**
+ * dshContextShim 用例：槽位映射注册/回收、语言包绑定、effect 生命周期、命令执行事件桥。
+ */
+import { createDshPluginContext } from '../dshContextShim';
+import { pluginSlotRegistry } from '../../pluginSlotsCore';
+
+afterEach(() => {
+  pluginSlotRegistry.dispose('user:p1');
+});
+
+describe('ctx.slots 桥', () => {
+  it('dsh 槽位名映射注册进宿主注册表并携带 meta 标题', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const dispose = (
+      bundle.ctx.slots as {
+        register: (d: unknown, c: unknown) => () => void;
+      }
+    ).register(
+      { name: 'settings.section', label: 'WorkBuddy 设置' },
+      () => null,
+    );
+    expect(bundle.registeredSlots).toEqual(['settings.plugins.detail']);
+    const list = pluginSlotRegistry.list('settings.plugins.detail');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.pluginId).toBe('user:p1');
+    expect(list[0]?.meta?.title).toBe('WorkBuddy 设置');
+    dispose();
+    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(0);
+  });
+
+  it('映射不到的槽位丢弃并记录', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'conversation.input.model.label' },
+      () => null,
+    );
+    expect(bundle.unsupportedSlots).toEqual(['conversation.input.model.label']);
+    expect(bundle.registeredSlots).toEqual([]);
+  });
+
+  it('inject 支持 generator 回调（yield 逐条注册驱动到完成）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const registered: string[] = [];
+    (bundle.ctx.slots as { inject: (name: string, cb: unknown) => void }).inject(
+      'sidebar.right.pane.tab',
+      function* (): Generator<void> {
+        registered.push('a');
+        yield;
+        registered.push('b');
+      },
+    );
+    expect(registered).toEqual(['a', 'b']);
+  });
+
+  it('sidebarRightTabs 登记标题接入右侧栏槽位 meta', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    const tabs = get('sidebarRightTabs') as {
+      register: (d: Record<string, unknown>) => () => void;
+    };
+    tabs.register({ id: 'dsh-pet-chat', title: () => '桌宠对话' });
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'sidebar.right.pane.tab', key: 'dsh-pet-chat', order: 100 },
+      () => null,
+    );
+    const list = pluginSlotRegistry.list('sidebar.right.tab');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.meta?.title).toBe('桌宠对话');
+    expect(get('sidebarRight')).toBeTruthy();
+  });
+
+  it('provide → get 回路：插件自提供服务经 ctx.get 可取回（cordis 语义）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const provide = bundle.ctx.provide as (name: string, value: unknown) => void;
+    const get = bundle.ctx.get as (name: string) => unknown;
+    const service = { hello: () => 'pet' };
+    provide('petApi7340', service);
+    expect(get('petApi7340')).toBe(service);
+  });
+
+  it("get('locale') 返回 ctx.locale 同一服务实例", () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    const viaGet = get('locale') as { register: unknown; bind: unknown };
+    expect(viaGet).toBe(bundle.ctx.locale);
+  });
+
+  it('remoteAccess.whenAccess 立即执行回调（宿主恒服务所有命名空间）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const remoteAccess = bundle.ctx.remoteAccess as {
+      whenAccess: (name: string, cb: () => unknown) => void;
+    };
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    let called = false;
+    remoteAccess.whenAccess('settings/describe', () => {
+      called = true;
+      // info 回调内注册槽位应即时生效（与 slots.inject 同口径）
+      slots.register({ name: 'sidebar.right.pane.tab', key: 'wb-settings' }, () => null);
+    });
+    expect(called).toBe(true);
+    expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(1);
+    // info generator 回调逐条驱动到完成
+    let steps = 0;
+    remoteAccess.whenAccess('settings/describe', function* () {
+      steps += 1;
+      yield;
+      steps += 1;
+    });
+    expect(steps).toBe(2);
+  });
+
+  it('main/panellist 收编：panellist 不作面板注册，后到时补挂 rail 入口 meta', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    // info settings.section 先注册（main 标题回落来源）
+    slots.register({ name: 'settings.section', label: () => 'WorkBuddy 设置' }, () => null);
+    // info main 先注册（无 meta）
+    slots.register({ name: 'main', key: 'dsh-connect-workbuddy' }, () => null);
+    expect(bundle.registeredSlots).toEqual(['settings.plugins.detail', 'sidebar.right.tab']);
+    // info 无 panellist 时 main 标题回落 settings.section 的 label
+    expect(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta?.title).toBe('WorkBuddy 设置');
+    // info panellist 后到：不作面板注册，补挂标题（label 为函数口径，与 dsh 生态一致）与图标
+    slots.register(
+      { name: 'sidebar.panellist', id: 'dsh-connect-workbuddy', label: () => 'WorkBuddy' },
+      () => null,
+    );
+    const patched = pluginSlotRegistry.list('sidebar.right.tab')[0];
+    expect(patched?.meta?.title).toBe('WorkBuddy');
+    expect(patched?.meta?.icon).toBeTruthy();
+    // info panellist 自身不计入面板注册
+    expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(1);
+  });
+
+  it('渲染器注入 dsh props 与宿主上下文', () => {    const bundle = createDshPluginContext('user:p1');
+    const renderer = pluginSlotRegistry.list(
+      (() => {
+        (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+          {
+            name: 'conversation.composer.dock',
+            inject: (sessionId: unknown) => ({ sessionId, surface: 'stats' }),
+          },
+          () => null,
+        );
+        return 'chat.composer.above';
+      })(),
+    )[0]?.renderer;
+    const element = renderer?.({
+      threadId: 'thread-9',
+      workspaceRoot: '/ws',
+      activeWorkflowId: null,
+      t: (key) => key,
+    }) as { props: Record<string, unknown> } | undefined;
+    expect(element?.props?.sessionId).toBe('thread-9');
+    expect(element?.props?.surface).toBe('stats');
+    expect(element?.props?.threadId).toBe('thread-9');
+    expect(typeof element?.props?.t).toBe('function');
+  });
+
+  it('官方排序语义：priority 缺省 0，order 为同优先级次级排序', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    // info 无 priority/order 的注册按官方缺省 priority=0（先于显式更高 priority 渲染）
+    slots.register({ name: 'conversation.composer.dock' }, () => null);
+    slots.register({ name: 'conversation.composer.dock', order: 5 }, () => null);
+    slots.register({ name: 'conversation.composer.dock', order: 2 }, () => null);
+    slots.register({ name: 'conversation.composer.dock', priority: 3 }, () => null);
+    const list = pluginSlotRegistry.list('chat.composer.above');
+    expect(list.map((entry) => entry.priority)).toEqual([0, 0, 0, 3]);
+    expect(list.map((entry) => entry.order)).toEqual([0, 2, 5, 0]);
+  });
+
+  it('chain 选举语义：select 弃权不注册，当选正常注册', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    // info select 返回 null → 弃权（官方 chain 语义：本帧未当选）
+    slots.register({ name: 'conversation.composer.dock', select: () => null }, () => null);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
+    // info select 返回非空 → 当选并注册
+    slots.register({ name: 'conversation.composer.dock', select: () => ({ elected: true }) }, () => null);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+
+  it('同 cell 重复注册软告警（官方为冲突抛错；宿主崩溃隔离降级为告警）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
+    slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
+    // info 同 priority+order 重复 → 告警一次
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0]?.[0]).toContain('已有注册');
+    // info 不同 priority 是官方允许的遮蔽（不告警）
+    slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 2 }, () => null);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
+});
+
+describe('ctx.locale 桥', () => {
+  it('register + bind 支持中文优先与参数插值', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const locale = bundle.ctx.locale as {
+      register: (ns: string, dicts: Record<string, Record<string, string>>) => void;
+      bind: (ns: string) => (key: string, params?: Record<string, string | number>) => string;
+    };
+    locale.register('demo', {
+      zh: { greeting: '你好，{name}' },
+      en: { greeting: 'Hi, {name}' },
+    });
+    const t = locale.bind('demo');
+    expect(t('greeting', { name: 'Sir' })).toBe('你好，Sir');
+    expect(t('missing')).toBe('missing');
+    // info 未注册命名空间回落键名
+    expect(locale.bind('none')('k')).toBe('k');
+  });
+});
+
+describe('ctx.effect / provide / get 桥', () => {
+  it('effect 注册的资源随 disposer 回收且幂等', () => {
+    const bundle = createDshPluginContext('user:p1');
+    let cleaned = 0;
+    (bundle.ctx.effect as (fn: () => () => void) => () => void)(() => () => {
+      cleaned += 1;
+    });
+    expect(cleaned).toBe(0);
+    for (const dispose of bundle.disposers) {
+      dispose();
+    }
+    expect(cleaned).toBe(1);
+  });
+
+  it('get 命中 commandUi、其余软依赖返回 undefined；provide 仅登记', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    expect(get('commandUi')).toBeTruthy();
+    expect(get('sessions')).toBeUndefined();
+    // info 插件自提供服务回查（cordis 语义：provide 后 get 可取回）
+    (bundle.ctx.provide as (name: string, value: unknown) => void)('petApi', { v: 1 });
+    expect(get('petApi')).toEqual({ v: 1 });
+  });
+});
+
+describe('ctx.remote.commands.execute 桥', () => {
+  it('经窗口事件派发命令文本', () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const listener = (event: Event): void => {
+      seen.push((event as CustomEvent<Record<string, unknown>>).detail);
+    };
+    window.addEventListener('yuna:plugin-slash-command', listener);
+    const bundle = createDshPluginContext('user:p1');
+    const remote = bundle.ctx.remote as {
+      commands: { execute: (s: string | null, t: string, a: string[]) => unknown };
+    };
+    const result = remote.commands.execute('thread-1', '/pet cat-1', ['cat-1']);
+    window.removeEventListener('yuna:plugin-slash-command', listener);
+    expect(result).toBeNull();
+    expect(seen).toEqual([{ sessionId: 'thread-1', text: '/pet cat-1', args: ['cat-1'] }]);
+  });
+});

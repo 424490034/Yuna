@@ -48,8 +48,25 @@ import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import { buildPluginRuntimeCacheKey } from './pluginProjectScopeCore';
 import { pluginContentRootFromManifestPath } from './pluginFs';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
+import { getCordisContributionVersion } from './cordis/cordisContributionRegistry';
+import {
+  cordisLlmModelEntryId,
+  listCordisLlmModels,
+  setCordisLlmModelsInvalidator,
+} from './cordis/cordisLlmModelsRegistry';
+import { cordisPluginIdFor } from './cordis/cordisPluginId';
+import {
+  projectCordisContributions,
+  toPluginCommandItems,
+  toPluginSkillItems,
+  toPluginToolItems,
+} from './cordis/aggregateBridge';
+import { filterByGate } from './cordis/cordisContributionTypes';
+import { readActivatedWorkflow } from './workflow/workflowActivationRegistry';
 import type { McpServerConfig } from '../../mcp/types';
+import type { PluginModelEntryView } from '../../../../../renderer/packages/ide/src/features/yuna/types/pluginRuntimeTypes';
 import { aiLogger } from '../../../logger';
+import { parseWorkflowContribution } from './workflow/workflowContributionCore';
 
 /** 插件 MCP override（按 server id 覆盖启停/自启） */
 export interface PluginMcpOverride {
@@ -82,6 +99,8 @@ export interface PluginRuntimeState {
   hooks: PluginHookItem[];
   /** 全部设置贡献 */
   settings: PluginSettingItem[];
+  /** 插件注册的 LLM 模型（cordis 注册表快照投影，本阶段仅展示） */
+  models: PluginModelEntryView[];
 }
 
 /** claude/codex 生态插件清单（宽松解析） */
@@ -182,11 +201,8 @@ function commandItemsFromLegacyManifest(params: {
 export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'project'): PluginContributionView | null {
   // info 清单/元数据/完整性结论来自共享目录快照：列表扫描与运行态扫描不再重复读取解析
   const snapshot = readPluginDirSnapshotSync(pluginDir);
-  const manifestPath = snapshot.manifestPath;
-  if (!manifestPath) {
-    return null;
-  }
   const installMeta = snapshot.installMeta;
+  // info 停用与完整性锁定先于格式分支判定（cordis 包同样受这两条约束）
   if (installMeta?.disabled === true) {
     return null;
   }
@@ -195,6 +211,27 @@ export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 
     return null;
   }
   const contributionKey = buildContributionKey(scope, pluginDir);
+  // info cordis 插件包（无清单文件）：贡献由运行时注册后经聚合桥补齐，此处只产出基础视图
+  if (!snapshot.manifestPath) {
+    if (!snapshot.cordisPackage) {
+      return null;
+    }
+    return {
+      pluginId: contributionKey,
+      pluginName: installMeta?.pluginName?.trim() || snapshot.cordisPackage.name,
+      installDir: pluginDir,
+      scope,
+      skills: [],
+      commands: [],
+      mcpServers: [],
+      lspServers: [],
+      tools: [],
+      hooks: [],
+      settings: [],
+      contributionErrors: [],
+    };
+  }
+  const manifestPath = snapshot.manifestPath;
   const pluginRoot = pluginContentRootFromManifestPath(manifestPath);
 
   // info 自有 async.plugin.json 格式：skillsDir + 内联命令 + commands 目录约定
@@ -226,6 +263,12 @@ export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 
       pluginKey: parsed.pluginId,
       origin: scope,
     });
+    // info 工作流声明归一（id 与 phases 必填，非法只记录错误不阻断其他贡献）
+    const workflowParsed = parseWorkflowContribution({
+      raw: extended.workflow,
+      pluginId: contributionKey,
+      installDir: pluginDir,
+    });
     return {
       pluginId: contributionKey,
       pluginName: parsed.name,
@@ -238,7 +281,8 @@ export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 
       tools: extended.tools,
       hooks: extended.hooks,
       settings: extended.settings,
-      contributionErrors: extended.errors,
+      ...(workflowParsed.workflow ? { workflow: workflowParsed.workflow } : {}),
+      contributionErrors: [...extended.errors, ...workflowParsed.errors],
     };
   }
 
@@ -451,7 +495,164 @@ function aggregatePluginState(plugins: PluginContributionView[]): PluginRuntimeS
     tools: pickContributionType<PluginToolItem>(items, (item) => 'inputSchema' in item),
     hooks: pickContributionType<PluginHookItem>(items, (item) => 'kind' in item && 'timeoutMs' in item),
     settings: pickContributionType<PluginSettingItem>(items, (item) => 'defaultValue' in item),
+    // info 插件模型不在插件视图裁决链内：磁盘插件不产模型条目，初始为空由 cordis 合并层填充
+    models: [],
   };
+}
+
+/**
+ * 收集 cordis 运行时贡献（gated 投影后的三类条目，转宿主聚合口形状）
+ *
+ * @returns 工具/命令/技能三类宿主条目
+ */
+function collectCordisRuntimeContributions(): {
+  tools: PluginToolItem[];
+  commands: PluginCommandItem[];
+  skills: PluginSkillItem[];
+} {
+  const snapshot = projectCordisContributions();
+  return {
+    tools: toPluginToolItems(snapshot),
+    commands: toPluginCommandItems(snapshot),
+    skills: toPluginSkillItems(snapshot),
+  };
+}
+
+/**
+ * cordis 注册表模型条目 → 宿主聚合口模型视图（实时权威读，官方语义）
+ *
+ * @returns 插件模型条目视图数组
+ */
+async function toPluginModelEntryViews(): Promise<PluginModelEntryView[]> {
+  const entries = await listCordisLlmModels();
+  return entries.map((entry) => ({
+    id: cordisLlmModelEntryId(entry.provider, entry.modelId),
+    provider: entry.provider,
+    providerName: entry.providerName,
+    modelName: entry.modelName,
+    ...(entry.description !== undefined ? { description: entry.description } : {}),
+  }));
+}
+
+/**
+ * 合并 cordis 贡献进磁盘扫描结果（同名以磁盘插件优先，cordis 条目去重后追加）
+ *
+ * @param base 磁盘扫描聚合结果
+ * @returns 合并后的运行态
+ */
+async function mergeCordisContributions(base: PluginRuntimeState): Promise<PluginRuntimeState> {
+  const cordis = collectCordisRuntimeContributions();
+  const pluginModels = await toPluginModelEntryViews();
+  // info 早退判定纳入 models：仅模型变化时也要合并，避免空工具/命令/技能提前返回丢模型
+  if (
+    cordis.tools.length === 0 &&
+    cordis.commands.length === 0 &&
+    cordis.skills.length === 0 &&
+    pluginModels.length === 0
+  ) {
+    return base;
+  }
+  const takenSkillSlugs = new Set(base.skills.map((skill) => skill.slug));
+  const takenCommandSlashes = new Set(base.commands.map((command) => command.slash));
+  const takenToolNames = new Set(base.tools.map((tool) => tool.name));
+  const skills = [...base.skills, ...cordis.skills.filter((skill) => !takenSkillSlugs.has(skill.slug))];
+  const commands = [...base.commands, ...cordis.commands.filter((command) => !takenCommandSlashes.has(command.slash))];
+  const tools = [...base.tools, ...cordis.tools.filter((tool) => !takenToolNames.has(tool.name))];
+  // info 插件模型按条目 id 去重（磁盘域不产模型条目，此处防御性兜底）
+  const takenModelIds = new Set(base.models.map((model) => model.id));
+  const models = [...base.models, ...pluginModels.filter((model) => !takenModelIds.has(model.id))];
+  // info 面板按 plugins[] 展示各插件贡献数：cordis 来源需以插件粒度补齐视图
+  const plugins = mergeCordisPluginViews(base.plugins, commands, skills, tools);
+  return { ...base, plugins, tools, commands, skills, models };
+}
+
+/**
+ * 为 cordis 来源构造插件视图条目（按 pluginId 分组贡献）
+ *
+ * @param basePlugins 磁盘扫描插件视图
+ * @param commands 合并后的命令
+ * @param skills 合并后的技能
+ * @param tools 合并后的工具
+ * @returns 合并后的插件视图
+ */
+function mergeCordisPluginViews(
+  basePlugins: PluginContributionView[],
+  commands: PluginCommandItem[],
+  skills: PluginSkillItem[],
+  tools: PluginToolItem[],
+): PluginContributionView[] {
+  /** cordis 插件 id → 视图（按贡献条目 id 前缀反查来源） */
+  const byPluginId = new Map<string, PluginContributionView>();
+  const ensureView = (pluginId: string): PluginContributionView => {
+    let view = byPluginId.get(pluginId);
+    if (!view) {
+      view = {
+        pluginId: `cordis:${pluginId}`,
+        pluginName: pluginId,
+        installDir: '',
+        scope: 'user',
+        skills: [],
+        commands: [],
+        mcpServers: [],
+        lspServers: [],
+        tools: [],
+        hooks: [],
+        settings: [],
+        contributionErrors: [],
+      };
+      byPluginId.set(pluginId, view);
+    }
+    return view;
+  };
+  for (const skill of skills) {
+    const pluginId = parseCordisOwner(skill.id, 'cordis-skill');
+    if (pluginId) ensureView(pluginId).skills.push(skill);
+  }
+  for (const command of commands) {
+    const pluginId = parseCordisOwner(command.id, 'cordis-command');
+    if (pluginId) ensureView(pluginId).commands.push(command);
+  }
+  for (const tool of tools) {
+    const pluginId = parseCordisOwner(tool.id, 'cordis-tool');
+    if (pluginId) ensureView(pluginId).tools?.push(tool);
+  }
+  // info 运行时插件 id 由安装目录派生：命中已扫描插件时把贡献并入该插件视图，
+  // info 避免同一插件在面板出现「磁盘卡片 + cordis 卡片」两份
+  const viewByInstallDirPluginId = new Map<string, PluginContributionView>();
+  for (const plugin of basePlugins) {
+    if (plugin.installDir) {
+      viewByInstallDirPluginId.set(cordisPluginIdFor(plugin.installDir), plugin);
+    }
+  }
+  const cordisViews: PluginContributionView[] = [];
+  for (const [pluginId, view] of byPluginId) {
+    const merged = viewByInstallDirPluginId.get(pluginId);
+    if (!merged) {
+      cordisViews.push(view);
+      continue;
+    }
+    merged.skills.push(...view.skills);
+    merged.commands.push(...view.commands);
+    merged.tools = [...(merged.tools ?? []), ...(view.tools ?? [])];
+  }
+  return [...basePlugins, ...cordisViews];
+}
+
+/**
+ * 从贡献条目 id 解析 cordis 归属插件 id（形如 `cordis-tool:<pluginId>:<name>`）
+ *
+ * @param id 贡献条目 id
+ * @param prefix 类型前缀
+ * @returns 插件 id；非 cordis 条目返回 null
+ */
+function parseCordisOwner(id: string, prefix: string): string | null {
+  const marker = `${prefix}:`;
+  if (!id.startsWith(marker)) {
+    return null;
+  }
+  const rest = id.slice(marker.length);
+  const lastColon = rest.lastIndexOf(':');
+  return lastColon > 0 ? rest.slice(0, lastColon) : null;
 }
 
 /** 项目插件根解析（工作区 .yuna/plugins；动态 import 规避循环依赖） */
@@ -476,6 +677,8 @@ export interface GetRuntimeStateOptions {
   userPluginsRoot?: string;
   /** overrides 映射（缺省用 Provider） */
   overrides?: PluginMcpOverridesMap;
+  /** 会话（线程）id：提供时按该会话激活的工作流做 RD9 门控过滤 */
+  threadId?: string;
 }
 
 /**
@@ -487,11 +690,15 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   const projectRoot = await resolveProjectPluginsRoot(workspaceRoot);
   const userRoot = options?.userPluginsRoot ?? runtimeProviders.getUserRoot();
   const overrides = options?.overrides ?? runtimeProviders.getOverrides();
+  // info cordis 贡献版本参与缓存键：插件启停/注册变化时自动重算
+  const cordisVersion = getCordisContributionVersion();
   const cacheKey = buildPluginRuntimeCacheKey({
     discoveryVersion: getPluginDiscoveryVersion(),
     workspaceRoot,
     userPluginsRoot: userRoot,
-    overridesKey: pluginMcpOverridesCacheKey(overrides),
+    // info 聚合口为全量投影（含 gate 标记透传），per-thread 门控过滤由消费点执行，
+    // info 因此缓存键不包含激活工作流状态（激活变化无需重扫盘）
+    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}`,
   });
   if (runtimeCache && runtimeCache.key === cacheKey) {
     return runtimeCache.state;
@@ -500,10 +707,10 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   // info LSP 贡献与生效链路共用加载器，确保运行态可见五类贡献
   await attachLspContributions(plugins);
   const baseState = aggregatePluginState(plugins);
-  const state: PluginRuntimeState = {
+  const state: PluginRuntimeState = await mergeCordisContributions({
     ...baseState,
     mcpServers: applyPluginMcpOverrides(baseState.mcpServers, overrides),
-  };
+  });
   // info 插件设置声明注册（幂等；失败只记录不影响运行态聚合）
   try {
     const registration = registerPluginSettingDefinitions(state.settings);
@@ -530,6 +737,10 @@ export function invalidatePluginRuntimeCache(): void {
   runtimeCache = null;
 }
 
+// info llm 拓扑事件（适配器/模型目录变化）触发聚合缓存失效：模型目录为实时权威读，
+// 事件只负责让缓存的下一次读取重新拉取（官方语义：无副本，读取即真值）
+setCordisLlmModelsInvalidator(invalidatePluginRuntimeCache);
+
 /**
  * 将插件运行态合并进宿主轮次定制（skills 按 slug 合并：宿主项覆盖插件项；commands 追加在宿主命令之后）
  * 泛型按宿主最小结构约束（技能需 slug/content，命令需 name/slash/body），兼容宿主自有类型
@@ -547,11 +758,26 @@ export function mergeAgentWithPluginRuntime<
   options?: GetRuntimeStateOptions,
 ): Promise<T & { skills: Array<S | PluginSkillItem>; commands: Array<C | PluginCommandItem> }> {
   const base = agent ?? ({} as T);
-  return getPluginRuntimeState(workspaceRoot, options).then((runtime) => ({
-    ...base,
-    skills: mergeSkillsBySlug(runtime.skills, base.skills ?? []),
-    commands: [...(base.commands ?? []), ...runtime.commands],
-  }));
+  return getPluginRuntimeState(workspaceRoot, options).then((runtime) => {
+    // info RD9 门控：提供 threadId 时按该会话激活的工作流过滤 workflow 类贡献；
+    // info 无激活工作流时门控条目全部隐藏（非默认注入语义）；
+    // info 未提供 threadId（管理面/无会话上下文）：保持全量不过滤
+    if (options?.threadId) {
+      const activeWorkflowId = readActivatedWorkflow(options.threadId)?.id ?? null;
+      const gatedSkills = filterByGate(runtime.skills, activeWorkflowId);
+      const gatedCommands = filterByGate(runtime.commands, activeWorkflowId);
+      return {
+        ...base,
+        skills: mergeSkillsBySlug(gatedSkills, base.skills ?? []),
+        commands: [...(base.commands ?? []), ...gatedCommands],
+      };
+    }
+    return {
+      ...base,
+      skills: mergeSkillsBySlug(runtime.skills, base.skills ?? []),
+      commands: [...(base.commands ?? []), ...runtime.commands],
+    };
+  });
 }
 
 /**

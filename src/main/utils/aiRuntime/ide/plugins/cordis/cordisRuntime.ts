@@ -1,0 +1,554 @@
+/**
+ * cordisRuntime — cordis 插件运行时内核（主进程内单例）。
+ *
+ * 职责：
+ *   1. 建立 Loader 树根 Context（幂等单例），作为所有 cordis 插件的宿主
+ *   2. 插件插拔：insertPlugin（Loader.create）/ removePlugin（Loader.remove）/ updatePluginConfig
+ *   3. 崩溃隔离：插件 apply 或监听器抛错只落 fiber 错误与日志，不冒泡到宿主
+ *   4. 错误订阅：onPluginError 供上层（插件面板/诊断）收集加载失败
+ *
+ * 设计约束（design.md RD1 / Spike H1+M3 实证）：
+ *   - 直接依赖 @deepseek-ai/cordis 公开包，不使用别名
+ *   - 主进程原地加载外部 ESM（Node 24 require(esm) / 动态 import 均可）
+ *   - ctx.plugin(Loader) 是异步的，必须 await 后才能取 ctx.loader
+ */
+import path from 'node:path';
+import { app } from 'electron';
+import type { Context } from '@deepseek-ai/cordis';
+import Loader from '@deepseek-ai/cordis-plugin-loader';
+
+import { aiLogger } from '../../../../logger';
+import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHost, runInPluginScope } from './services/cordisServiceHost';
+import { mountCordisLogger } from './cordisLoggerAdapter';
+import { clearDshPetRuntimeState } from './cordisWebServerOrigin';
+import { registerCordisResolveHook } from './cordisResolveHook';
+import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
+import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
+import { resetFsObservations } from './cordisFsIntentBridge';
+import type {
+  CordisModuleLoader,
+  CordisPluginEntry,
+  CordisPluginErrorEvent,
+  CordisPluginLoadResult,
+  CordisRuntimeOptions,
+} from './cordisRuntime.types';
+
+/** cordis 根 Context（进程级单例） */
+let rootCtx: Context | undefined;
+/** 运行时初始化中的并发去重 Promise */
+let startingPromise: Promise<void> | undefined;
+/** 启动批次号（dispose 递增，用于作废进行中的启动） */
+let startBatch = 0;
+/** 已插入插件的 id 集合（幂等判重） */
+const insertedPluginIds = new Set<string>();
+/** 业务 id → Loader 条目 id 映射（Loader 条目 id 可能带父级前缀） */
+const loaderIdByPluginId = new Map<string, string>();
+/** 插件错误订阅者 */
+const errorSubscribers = new Set<(event: CordisPluginErrorEvent) => void>();
+/** 插件生命周期串行队列（插入/卸载/更新严格按序，避免竞态清空新贡献） */
+let lifecycleQueue: Promise<unknown> = Promise.resolve();
+/** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件激活 */
+const LIFECYCLE_TASK_TIMEOUT_MS = 60_000;
+
+/**
+ * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
+ *
+ * @param name 任务名（诊断日志用）
+ * @param task 待执行任务
+ * @returns 带护栏的任务包装
+ */
+function withLifecycleTimeout<T>(name: string, task: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        aiLogger.warn(
+          `[cordis] lifecycle task "${name}" exceeded ${LIFECYCLE_TASK_TIMEOUT_MS}ms, releasing queue (original task may still be pending)`,
+        );
+        reject(new Error(`lifecycle task timeout: ${name}`));
+      }, LIFECYCLE_TASK_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([task(), timeout]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  };
+}
+
+/**
+ * 把任务排入插件生命周期串行队列（前序失败/卡死不影响后续）
+ *
+ * @param name 任务名（诊断日志用）
+ * @param task 待执行任务
+ * @returns 任务结果
+ */
+function enqueueLifecycle<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const run = lifecycleQueue.then(
+    withLifecycleTimeout(name, task),
+    withLifecycleTimeout(name, task),
+  );
+  // info 队列自身吞掉结果与异常，仅用于排序（护栏保证队列 Promise 必然 settle）
+  lifecycleQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/**
+ * 把任意异常归一为 Error 实例
+ *
+ * @param value 原始抛出值
+ * @returns 归一后的 Error
+ */
+function toError(value: unknown): Error {
+  if (value instanceof Error) {
+    return value;
+  }
+  return new Error(typeof value === 'string' ? value : JSON.stringify(value));
+}
+
+/**
+ * 读取 fiber 当前状态码（非 ACTIVE 视为未激活）
+ *
+ * @param entry Loader 条目
+ * @returns 状态码；无法读取时返回 undefined
+ */
+function readFiberState(entry: unknown): number | undefined {
+  const fiber = (entry as { fiber?: { state?: unknown } }).fiber;
+  return typeof fiber?.state === 'number' ? fiber.state : undefined;
+}
+
+/**
+ * 读取 fiber 错误信息
+ *
+ * @param entry Loader 条目
+ * @returns 错误对象；无错误时返回 undefined
+ */
+function readFiberError(entry: unknown): Error | undefined {
+  const fiber = (entry as { fiber?: { _error?: unknown } }).fiber;
+  return fiber?._error ? toError(fiber._error) : undefined;
+}
+
+/**
+ * cordis fiber 激活态常量（EntryTree Fiber.state）
+ * 2 = ACTIVE；其余（PENDING/FAILED/DISPOSED 等）均视为未激活
+ */
+const FIBER_ACTIVE = 2;
+
+/**
+ * cordis Loader 服务面（运行时由 Loader 插件提供，新版类型面不再声明 ctx.loader）
+ */
+interface CordisLoaderService {
+  /** 创建并挂载插件条目 */
+  create(entry: unknown): Promise<string>;
+  /** 等待装载队列收敛 */
+  await(): Promise<void>;
+  /** 解析条目（读取 fiber 状态与错误） */
+  resolve(id: string): unknown;
+  /** 移除条目 */
+  remove(id: string): Promise<void>;
+  /** 更新条目（配置热更） */
+  update(id: string, patch: { config?: unknown }): Promise<void>;
+  /** 内部导入实现（可替换模块加载器） */
+  internal?: CordisModuleLoader;
+}
+
+/**
+ * 读取根 Context 上的 Loader 服务
+ *
+ * @param ctx cordis Context
+ * @returns Loader 服务；未挂载时 undefined
+ */
+function getLoader(ctx: Context): CordisLoaderService | undefined {
+  return (ctx as unknown as { loader?: CordisLoaderService }).loader;
+}
+
+/**
+ * 把自定义模块加载器挂到 Loader 上（Loader 内部导入优先走 internal.import）
+ *
+ * @param ctx 根 Context
+ * @param moduleLoader 自定义模块加载器
+ */
+function attachModuleLoader(ctx: Context, moduleLoader: CordisModuleLoader): void {
+  const loader = getLoader(ctx);
+  if (!loader) {
+    throw new Error('cordis loader service not available after plugin mount');
+  }
+  loader.internal = {
+    import: (specifier: string, baseUrl?: string) => moduleLoader.import(specifier, baseUrl),
+  };
+}
+
+/**
+ * 读取宿主解析锚点（应用根；非 Electron 环境回落进程工作目录）
+ *
+ * @returns 锚点绝对路径
+ */
+function safeAppAnchor(): string {
+  try {
+    return app?.getAppPath?.() ?? process.cwd();
+  } catch {
+    return process.cwd();
+  }
+}
+
+/**
+ * 启动 cordis 运行时（幂等单例，并发调用共享同一次初始化）
+ *
+ * @param options 运行时选项（cordis.yml 路径与模块解析基址）
+ */
+export async function startCordisRuntime(options: CordisRuntimeOptions): Promise<void> {
+  if (rootCtx) {
+    return;
+  }
+  if (startingPromise) {
+    return startingPromise;
+  }
+  // info 记录本次初始化批次：dispose 期间产生的启动结果不得写回（否则运行时被复活）
+  const batch = ++startBatch;
+  startingPromise = (async () => {
+    // info 动态导入 cordis 内核（纯 ESM 包，避免 CJS 静态 import 的转译问题）
+    const { Context: CordisContext } = await import('@deepseek-ai/cordis');
+    const ctx = new CordisContext();
+    // info 内部日志接主日志：插件导入失败等内部错误不再静默丢失
+    mountCordisLogger(ctx);
+    // info 宿主兜底解析 hook（最后防线）：插件图内裸 specifier 缺失时按应用根重试
+    await registerCordisResolveHook({ anchorDir: safeAppAnchor() });
+    // info 挂载 Loader 作为 Service（await 后 ctx.loader 才可用）
+    // info Loader.Config 只接受 baseUrl：作为相对 specifier 的解析基址
+    await ctx.plugin(Loader, { baseUrl: options.baseDir });
+    // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
+    attachCordisServices(ctx);
+    // info 官方能力服务：bundle 行驱动挂载为缺省主路径（官方组合数据面，真机验证与直挂等价）；
+    // info YUNA_CORDIS_BUNDLE_ROWS=0 可回落旧直挂路径（回滚口）
+    await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows: options.bundleRowMount !== false });
+    // info IDE provider 账号投影进官方 llm-pi-ai 路由：dsh 插件对话（如 dsh-pet）与 IDE
+    //      模型体系共用凭据与端点（fire-and-forget：投影失败不阻断 runtime 启动）
+    void syncIdeProvidersToCordis(ctx).catch((error: unknown) => {
+      aiLogger.warn(
+        `[cordis] IDE provider 投影失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+    // info 宿主可替换模块加载器（测试沙箱无原生动态 import 时必须注入）
+    if (options.moduleLoader) {
+      attachModuleLoader(ctx, options.moduleLoader);
+    }
+    if (batch !== startBatch) {
+      // info 启动期间已被 dispose：丢弃本次结果并回收刚建好的 fiber
+      await ctx.fiber.dispose().catch(() => undefined);
+      return;
+    }
+    rootCtx = ctx;
+    aiLogger.info(`[cordis] runtime started (baseDir=${options.baseDir})`);
+  })();
+  try {
+    await startingPromise;
+  } finally {
+    startingPromise = undefined;
+  }
+}
+
+/** 进行中的 provider 投影刷新（in-flight 去重：设置/账号高频变更时合并为一次执行） */
+let projectionRefreshTask: Promise<void> | undefined;
+
+/**
+ * 实时刷新 IDE provider 投影（设置/账号变更触发；runtime 未启动时静默跳过）
+ *
+ * settingsRpc 在 roleModels/models 域与账号路由变更后动态 import 调用本函数，
+ * 让「外部插件专用模型」等设置无需重启立即生效。并发调用共享同一 in-flight 任务。
+ */
+export function refreshIdeProviderProjection(): Promise<void> {
+  if (!rootCtx) {
+    // info runtime 未启动（无插件激活）：投影无承载面，记 debug 便于排障「改设置无投影日志」
+    aiLogger.info('[cordis] IDE provider 投影刷新跳过：cordis runtime 未启动（无激活插件）');
+    return Promise.resolve();
+  }
+  if (projectionRefreshTask) {
+    return projectionRefreshTask;
+  }
+  projectionRefreshTask = syncIdeProvidersToCordis(rootCtx)
+    .then(() => {
+      aiLogger.info('[cordis] IDE provider 投影已按设置/账号变更实时刷新');
+    })
+    .catch((error: unknown) => {
+      aiLogger.warn(
+        `[cordis] IDE provider 投影刷新失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    })
+    .finally(() => {
+      projectionRefreshTask = undefined;
+    });
+  return projectionRefreshTask;
+}
+
+/**
+ * 停止 cordis 运行时并回收全部插件（测试与热重启用）
+ */
+export async function disposeCordisRuntime(): Promise<void> {
+  // info 递增批次作废进行中的启动，避免 dispose 后被复活
+  startBatch += 1;
+  startingPromise = undefined;
+  if (!rootCtx) {
+    // info 无根 Context 也需清空过程态（启动失败/未启动时可能残留宿主服务）
+    resetCordisServiceHost();
+    resetDshHostServices();
+    resetFsObservations();
+    return;
+  }
+  const ctx = rootCtx;
+  rootCtx = undefined;
+  // info 先快照已插入插件，清空索引后再逐个回收宿主侧贡献
+  const pluginIds = [...insertedPluginIds];
+  insertedPluginIds.clear();
+  loaderIdByPluginId.clear();
+  try {
+    // info 卸载根 fiber（Loader 及其下全部条目随 fiber dispose 回收）
+    await ctx.fiber.dispose();
+  } catch (error) {
+    aiLogger.warn('[cordis] dispose runtime failed:', toError(error).message);
+  }
+  // info 清空全部插件贡献（fiber dispose 不会自动撤销宿主侧注册表条目）
+  for (const pluginId of pluginIds) {
+    releaseCordisPluginServices(pluginId);
+  }
+  resetCordisServiceHost();
+  resetDshHostServices();
+  resetFsObservations();
+  // info 端点发现文件随 runtime 回收（pid 匹配才删，生态插件不再命中已关闭的端口）
+  clearDshPetRuntimeState();
+  // info 投影过程态回收：签名缓存重置（下次启动必然投影），in-flight 刷新作废
+  resetProjectionSignature();
+  projectionRefreshTask = undefined;
+}
+
+/**
+ * 读取根 Context（未启动时返回 undefined）
+ *
+ * @returns cordis 根 Context
+ */
+export function getRootCtx(): Context | undefined {
+  return rootCtx;
+}
+
+/**
+ * 插入并激活一个 cordis 插件
+ *
+ * @param entry 插件条目（id / modulePath / config）
+ * @returns 加载结果（active 表示 fiber 是否进入 ACTIVE）
+ */
+export async function insertPlugin(entry: CordisPluginEntry): Promise<CordisPluginLoadResult> {
+  // info 串行化：判重与创建之间不得插入其它生命周期操作
+  return enqueueLifecycle(`insert:${entry.id}`, () => insertPluginUnsafe(entry));
+}
+
+/**
+ * 插入插件的串行实现（外部请走 insertPlugin）
+ *
+ * @param entry 插件条目
+ * @returns 加载结果
+ */
+async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPluginLoadResult> {
+  if (!rootCtx) {
+    throw new Error('cordis runtime not started; call startCordisRuntime() first');
+  }
+  const loader = getLoader(rootCtx);
+  if (!loader) {
+    throw new Error('cordis loader service not available on root context');
+  }
+  if (insertedPluginIds.has(entry.id)) {
+    return { id: entry.id, active: true };
+  }
+  let createdId: string | undefined;
+  try {
+    // info Loader.create 会导入模块并挂载插件（配置经 Schemastery 校验）
+    // info 全程包在插件作用域内：服务注册据此归属到正确插件
+    createdId = await runInPluginScope(entry.id, async () => {
+      aiLogger.info(`[cordis] plugin "${entry.id}" loader.create start`);
+      const id = await loader.create({ name: entry.modulePath, config: entry.config });
+      aiLogger.info(`[cordis] plugin "${entry.id}" loader.create done (id=${id}), awaiting queue`);
+      await loader.await();
+      aiLogger.info(`[cordis] plugin "${entry.id}" loader queue settled`);
+      return id;
+    });
+    const resolved = loader.resolve(createdId);
+    const state = readFiberState(resolved);
+    const fiberError = readFiberError(resolved);
+    if (state === FIBER_ACTIVE) {
+      insertedPluginIds.add(entry.id);
+      // info 记录 Loader 真实条目 id（可能与业务 id 不同，卸载必须用它）
+      loaderIdByPluginId.set(entry.id, createdId);
+      return { id: entry.id, active: true };
+    }
+    // info 未激活：依赖缺席或配置非法，回收条目避免残留
+    await loader.remove(createdId);
+    releaseCordisPluginServices(entry.id);
+    const reason = fiberError?.message ?? `fiber state=${String(state)} (not active)`;
+    aiLogger.warn(`[cordis] plugin "${entry.id}" not active: ${reason}`);
+    return { id: entry.id, active: false, reason };
+  } catch (error) {
+    // info 导入失败或配置非法：崩溃隔离，不向调用方抛出加载错误
+    const normalized = toError(error);
+    if (createdId) {
+      try {
+        await loader.remove(createdId);
+      } catch {
+        // info 回收失败可忽略（条目已随异常失效）
+      }
+    }
+    releaseCordisPluginServices(entry.id);
+    const reason = normalized.message;
+    aiLogger.error(`[cordis] plugin "${entry.id}" failed to load: ${reason}`);
+    emitPluginError({ id: entry.id, error: normalized });
+    return { id: entry.id, active: false, reason };
+  }
+}
+
+/**
+ * 读取已激活插件的模块导出（用于取插件声明的 Config schema 等静态项）
+ *
+ * @param id 插件 id
+ * @returns 模块导出对象；未激活或不可读时 undefined
+ */
+export function readPluginExports(id: string): Record<string, unknown> | undefined {
+  if (!rootCtx) {
+    return undefined;
+  }
+  const loader = getLoader(rootCtx);
+  const loaderId = loaderIdByPluginId.get(id);
+  if (!loader || !loaderId || !insertedPluginIds.has(id)) {
+    return undefined;
+  }
+  try {
+    const entry = loader.resolve(loaderId) as unknown as {
+      fiber?: { runtime?: { callback?: unknown } };
+    };
+    const callback = entry.fiber?.runtime?.callback;
+    if (!callback || typeof callback !== 'object') {
+      return undefined;
+    }
+    return callback as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 移除已插入的插件（dispose 回收其全部 ctx 注册）
+ *
+ * @param id 插件 id
+ */
+export async function removePlugin(id: string): Promise<void> {
+  // info 串行化：避免与并发启用交错时把新插件的贡献一并清空
+  return enqueueLifecycle(`remove:${id}`, () => removePluginUnsafe(id));
+}
+
+/**
+ * 移除插件的串行实现（外部请走 removePlugin）
+ *
+ * @param id 插件 id
+ */
+async function removePluginUnsafe(id: string): Promise<void> {
+  if (!rootCtx) {
+    return;
+  }
+  const loader = getLoader(rootCtx);
+  if (!loader) {
+    return;
+  }
+  if (!insertedPluginIds.has(id)) {
+    return;
+  }
+  const loaderId = loaderIdByPluginId.get(id) ?? id;
+  insertedPluginIds.delete(id);
+  loaderIdByPluginId.delete(id);
+  try {
+    await loader.remove(loaderId);
+    await loader.await();
+  } catch (error) {
+    aiLogger.warn(`[cordis] remove plugin "${id}" failed: ${toError(error).message}`);
+  } finally {
+    // info 无论卸载是否报错都回收服务与贡献，避免残留孤儿条目
+    releaseCordisPluginServices(id);
+  }
+}
+
+/**
+ * 更新插件配置（volatile-only 字段热更 / 普通字段触发重挂）
+ *
+ * 语义：
+ *   1. 串行执行，且在插件作用域内（重跑的 apply 注册归属正确插件）
+ *   2. 先回收旧贡献再触发 Loader 更新：否则重跑注册会命中同名冲突导致 apply 失败
+ *   3. 更新后插件会被重新 apply，贡献随之重建；失败则整体回滚为空集（可由上层重新启用）
+ *
+ * @param id 插件 id
+ * @param config 新配置
+ */
+export async function updatePluginConfig(id: string, config: unknown): Promise<void> {
+  return enqueueLifecycle(`update-config:${id}`, async () => {
+    if (!rootCtx) {
+      return;
+    }
+    const loader = getLoader(rootCtx);
+    if (!loader || !insertedPluginIds.has(id)) {
+      return;
+    }
+    const loaderId = loaderIdByPluginId.get(id) ?? id;
+    // info 先撤销旧贡献：Loader 会重新 apply 插件，旧注册若不清理会触发同名冲突
+    releaseCordisPluginServices(id);
+    try {
+      await runInPluginScope(id, async () => {
+        await loader.update(loaderId, { config });
+        await loader.await();
+      });
+    } catch (error) {
+      // info 热更失败：清理可能残留的半注册贡献，保持宿主聚合口一致
+      releaseCordisPluginServices(id);
+      throw toError(error);
+    }
+  });
+}
+
+/**
+ * 订阅插件错误（返回取消订阅函数）
+ *
+ * @param listener 错误监听器
+ * @returns 取消订阅函数
+ */
+export function onPluginError(listener: (event: CordisPluginErrorEvent) => void): () => void {
+  errorSubscribers.add(listener);
+  return () => {
+    errorSubscribers.delete(listener);
+  };
+}
+
+/**
+ * 广播插件错误事件给全部订阅者（单个订阅者抛错不影响其余）
+ *
+ * @param event 错误事件
+ */
+function emitPluginError(event: CordisPluginErrorEvent): void {
+  for (const listener of errorSubscribers) {
+    try {
+      listener(event);
+    } catch (listenerError) {
+      aiLogger.warn(`[cordis] error listener threw: ${toError(listenerError).message}`);
+    }
+  }
+}
+
+/**
+ * 判断模块地址是否为绝对 file URL 或绝对路径（便于上层区分内置 specifier）
+ *
+ * @param modulePath 模块地址
+ * @returns 是否为本地绝对模块
+ */
+export function isLocalModulePath(modulePath: string): boolean {
+  if (modulePath.startsWith('file://')) {
+    return true;
+  }
+  return path.isAbsolute(modulePath);
+}

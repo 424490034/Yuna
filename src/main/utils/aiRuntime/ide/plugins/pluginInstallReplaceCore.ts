@@ -7,7 +7,7 @@
  */
 import path from 'node:path';
 
-import { copyPathReplacing, copyPathReplacingWithValidation } from './marketplaceReplace';
+import { copyPathReplacing, copyPathReplacingWithAsyncValidation, copyPathReplacingWithValidation } from './marketplaceReplace';
 
 /** 本地直装落位计划 */
 export interface LocalPluginInstallPlan {
@@ -54,4 +54,24 @@ export function materializeLocalPluginInstall(
     return;
   }
   validate?.(plan.targetDir);
+}
+
+/**
+ * 本地直装目录落位（异步校验版）。
+ * 提交前允许 await（安装期构建脚本）；失败只丢弃副本，旧目录保持不变。
+ * @param sourceDir 源目录
+ * @param targetDir 目标安装目录
+ * @param validate 提交前异步校验
+ */
+export async function materializeLocalPluginInstallAsync(
+  sourceDir: string,
+  targetDir: string,
+  validate: (stagingPath: string) => Promise<void>,
+): Promise<void> {
+  const plan = planLocalPluginInstall(sourceDir, targetDir);
+  if (plan.shouldCopy) {
+    await copyPathReplacingWithAsyncValidation(sourceDir, plan.targetDir, validate);
+    return;
+  }
+  await validate(plan.targetDir);
 }

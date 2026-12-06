@@ -1024,6 +1024,9 @@ export enum NodeIPCServerUrl {
   McpBuiltinUpdateSetting = '/mcp/builtin-update-setting',
   // info 按需内置 server 启用/停用
   McpBuiltinSetEnabled = '/mcp/builtin-set-enabled',
+  // info gh CLI 设备码登录（发起登录 / 查询登录状态）
+  McpGhAuthStart = '/mcp/gh-auth-start',
+  McpGhAuthStatus = '/mcp/gh-auth-status',
   // info 模型自主安装设置读取/更新
   McpGetBuiltinSettings = '/mcp/get-builtin-settings',
   McpSetBuiltinSettings = '/mcp/set-builtin-settings',
@@ -1490,6 +1493,8 @@ export enum NodeIPCServerUrl {
   IdeSecurityScanList = '/ide/security-scan/list',
   // info IDE 插件容器 RPC（安装/启停/市场/运行态）
   IdePluginRpc = '/ide/plugin/rpc',
+  // info IDE 插件客户端 bundle 源码分发（渲染层 fetch → Blob → import）
+  IdePluginFile = '/ide/plugin/file',
   // info IDE 自动更新 RPC（检查/下载/安装/状态）
   IdeUpdateRpc = '/ide/update/rpc',
   // info IDE 设置域扩展 RPC（模型发现/bot 工具/项目 agent 配置）

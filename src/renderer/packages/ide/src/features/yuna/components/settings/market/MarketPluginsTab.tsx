@@ -1,13 +1,14 @@
 /**
  * MarketPluginsTab — 市场页插件 tab。
- * 从 SettingsPluginsPanel 抽取的 marketplace 浏览/安装域：市场列表 + 刷新 + 安装 + 本地目录导入 + 拖拽。
- * 管理域（卸载/启停/路径 reveal）留在生态页 SettingsPluginsPanel。
+ * 插件市场浏览/安装域 + 市场来源管理（添加/定位/刷新/移除，自生态页 SettingsPluginsPanel 迁入）。
+ * 管理域（卸载/启停/路径 reveal/配置/诊断/Bundle 行开关）留在生态页 SettingsPluginsPanel。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PluginInstallScope, PluginPanelState } from '../../../types/pluginMarketplaceTypes';
 import { useI18n } from '../../../i18n';
 import { pluginSourceKindI18nKey } from '../../../utils/pluginSourceKind';
 import { VoidSelect } from '../../common/VoidSelect';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './MarketGridCard';
 import type { MarketChipOption } from './MarketGridCard';
 import { MarketFeaturedSection } from './MarketFeaturedSection';
@@ -32,6 +33,38 @@ export interface MarketPluginsTabProps extends MarketPanelTabBaseProps {
 /** 错误横幅文本（success 提示也复用，kind 区分） */
 type BannerState = { kind: 'success' | 'error'; text: string } | null;
 
+/** 徽标（样式与生态页插件面板一致） */
+function Badge({ text, tone = 'default' }: { text: string; tone?: 'default' | 'success' | 'warn' }) {
+	return <span className={`ref-settings-plugins-badge ref-settings-plugins-badge--${tone}`}>{text}</span>;
+}
+
+function IconFolder({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M3 7h6l2 2h10v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
+function IconRefresh({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M21 12a9 9 0 1 1-2.64-6.36" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M21 3v6h-6" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
+function IconTrash({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6" strokeLinecap="round" />
+		</svg>
+	);
+}
+
+
 /** 插件市场 tab 组件 */
 export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir, localInstallSignal }: MarketPluginsTabProps) {
 	const { t } = useI18n();
@@ -51,6 +84,8 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 	const [banner, setBanner] = useState<BannerState>(null);
 	// info 横幅自动消失定时器
 	const bannerTimerRef = useRef<number | null>(null);
+	// info 添加市场输入
+	const [sourceInput, setSourceInput] = useState('');
 
 	// info project scope 需要工作区
 	useEffect(() => {
@@ -114,6 +149,107 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 	// info 稳定发起引用（供 effect 使用，避免依赖每次渲染变化的回调）
 	const startInstallRef = useRef(installJob.start);
 	startInstallRef.current = installJob.start;
+
+	// info 市场来源管理（自生态页迁入）：通用动作 + 添加/单市场刷新/移除/定位
+	const invokeMarketAction = useCallback(
+		async (busy: string, channel: string, payload: Record<string, unknown>, successText?: string) => {
+			if (!shell) {
+				return false;
+			}
+			setBusyKey(busy);
+			try {
+				const result = (await shell.invoke(channel, payload)) as { ok?: boolean; error?: string };
+				if (!result?.ok) {
+					showBanner('error', result?.error || t('settings.plugins.operationFailed'));
+					return false;
+				}
+				if (successText) {
+					showBanner('success', successText);
+				}
+				await loadState();
+				return true;
+			} catch (error) {
+				showBanner('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
+				return false;
+			} finally {
+				setBusyKey(null);
+			}
+		},
+		[loadState, shell, showBanner, t],
+	);
+
+	/** 添加市场来源（支持 owner/repo、URL、本地目录路径） */
+	const handleAddMarketplace = useCallback(async () => {
+		if (busyKey === 'add-marketplace') {
+			return;
+		}
+		const input = sourceInput.trim();
+		if (!input) {
+			showBanner('error', t('settings.plugins.emptySource'));
+			return;
+		}
+		const ok = await invokeMarketAction(
+			'add-marketplace',
+			'plugins:addMarketplace',
+			{ input },
+			t('settings.plugins.marketplaceAdded'),
+		);
+		if (ok) {
+			setSourceInput('');
+		}
+	}, [busyKey, invokeMarketAction, showBanner, sourceInput, t]);
+
+	/** 刷新单个市场来源 */
+	const handleRefreshMarketplace = useCallback(
+		async (name: string) => {
+			await invokeMarketAction(
+				`refresh:${name}`,
+				'plugins:refreshMarketplace',
+				{ name },
+				t('settings.plugins.marketplaceRefreshed'),
+			);
+		},
+		[invokeMarketAction, t],
+	);
+
+	/** 移除市场来源（危险操作统一确认框） */
+	const handleRemoveMarketplace = useCallback(
+		async (name: string) => {
+			settingsOverlayConfirm({
+				title: t('settings.plugins.removeMarketplaceTitle'),
+				content: t('settings.plugins.confirmRemoveMarketplace', { name }),
+				okText: t('common.confirm'),
+				cancelText: t('common.cancel'),
+				danger: true,
+				onOk: async () => {
+					await invokeMarketAction(
+						`remove:${name}`,
+						'plugins:removeMarketplace',
+						{ name },
+						t('settings.plugins.marketplaceRemoved'),
+					);
+				},
+			});
+		},
+		[invokeMarketAction, t],
+	);
+
+	/** 在系统文件管理器中展示路径 */
+	const revealPath = useCallback(
+		(targetPath: string) => {
+			if (!shell || !targetPath.trim()) {
+				return;
+			}
+			void shell.invoke('shell:revealAbsolutePath', targetPath.trim());
+		},
+		[shell],
+	);
+
+	// info 市场来源示例（owner/repo / URL / 本地目录）
+	const sourceExamples = useMemo(
+		() => ['anthropics/claude-code-plugins', 'https://example.com/marketplace.json', './plugins-marketplace'],
+		[],
+	);
 
 	// info 挂载加载 + 订阅插件变更
 	useEffect(() => {
@@ -349,6 +485,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				cancelling={installJob.cancelling}
 				onCancel={() => void installJob.cancel()}
 				onRetry={() => void installJob.retry()}
+				onAnswerBuildApproval={installJob.answerBuildApproval}
 			/>
 			<MarketFeaturedSection tab="plugins" shell={shell} />
 			{loading && !state ? (
@@ -401,6 +538,101 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 					)}
 				</>
 			)}
+
+			{/* 市场来源管理（自生态页迁入）：添加 / 定位 / 刷新 / 移除 */}
+			<section className="ref-settings-agent-section ref-market-plugins-sources">
+				<div className="ref-settings-agent-section-head">
+					<h2 className="ref-settings-agent-section-title">{t('settings.plugins.marketplacesTitle')}</h2>
+				</div>
+				<p className="ref-settings-agent-section-desc">{t('settings.plugins.marketplacesDesc')}</p>
+				<div className="ref-settings-agent-card ref-settings-plugins-source-card">
+					<div className="ref-settings-plugins-add-row">
+						<label className="ref-settings-field ref-settings-plugins-source-field">
+							<span>{t('settings.plugins.sourceLabel')}</span>
+							<input
+								value={sourceInput}
+								onChange={(event) => setSourceInput(event.target.value)}
+								placeholder={t('settings.plugins.sourcePlaceholder')}
+								spellCheck={false}
+								onKeyDown={(event) => {
+									if (event.key === 'Enter') {
+										event.preventDefault();
+										void handleAddMarketplace();
+									}
+								}}
+							/>
+						</label>
+						<button
+							type="button"
+							className="ref-market-install-btn"
+							onClick={() => void handleAddMarketplace()}
+							disabled={busyKey === 'add-marketplace'}
+							aria-busy={busyKey === 'add-marketplace'}
+						>
+							{busyKey === 'add-marketplace' ? t('common.loading') : t('settings.plugins.addMarketplace')}
+						</button>
+					</div>
+					<p className="ref-settings-proxy-hint">
+						{t('settings.plugins.examplesLabel')}: {sourceExamples.join('  ·  ')}
+					</p>
+				</div>
+				<div className="ref-settings-plugins-marketplace-list">
+					{state && state.marketplaces.length === 0 ? (
+						<div className="ref-settings-plugins-empty">{t('settings.plugins.marketplacesEmpty')}</div>
+					) : null}
+					{(state?.marketplaces ?? []).map((marketplace) => (
+						<div key={marketplace.name} className="ref-settings-agent-card ref-settings-plugins-marketplace-card">
+							<div className="ref-settings-plugins-marketplace-top">
+								<div className="ref-settings-plugins-marketplace-summary">
+									<div className="ref-settings-plugins-marketplace-title-row">
+										<strong className="ref-settings-agent-card-title">{marketplace.name}</strong>
+										<Badge text={t(`settings.plugins.sourceKind.${marketplace.sourceKind}`)} />
+										<Badge text={t('settings.plugins.pluginCount', { count: String(marketplace.pluginCount) })} />
+									</div>
+									<p className="ref-settings-agent-card-desc">
+										{marketplace.description || marketplace.sourceLabel}
+									</p>
+									<div className="ref-settings-plugins-path-block">{marketplace.installLocation}</div>
+									{marketplace.error ? (
+										<div className="ref-settings-plugins-inline-error">{marketplace.error}</div>
+									) : null}
+								</div>
+								<div className="ref-settings-plugins-marketplace-toolbar">
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => revealPath(marketplace.installLocation)}
+										title={t('settings.plugins.reveal')}
+									>
+										<IconFolder />
+										<span>{t('settings.plugins.reveal')}</span>
+									</button>
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => void handleRefreshMarketplace(marketplace.name)}
+										disabled={!marketplace.canRefresh || busyKey === `refresh:${marketplace.name}`}
+										title={t('settings.plugins.refresh')}
+									>
+										<IconRefresh />
+										<span>{t('settings.plugins.refresh')}</span>
+									</button>
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => void handleRemoveMarketplace(marketplace.name)}
+										disabled={busyKey === `remove:${marketplace.name}`}
+										title={t('settings.plugins.remove')}
+									>
+										<IconTrash />
+										<span>{t('settings.plugins.remove')}</span>
+									</button>
+								</div>
+							</div>
+						</div>
+					))}
+				</div>
+			</section>
 		</div>
 	);
 }

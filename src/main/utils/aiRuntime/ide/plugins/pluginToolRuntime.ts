@@ -8,6 +8,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { executeCordisTool } from './cordis/services/cordisToolsAdapter';
 import { validateToolArguments, type PluginToolItem } from './pluginContributionExtended';
 
 /** MCP 工具委派入参 */
@@ -94,14 +95,33 @@ async function runScriptTool(params: {
   });
 }
 
-/** 执行插件工具（校验 → 脚本 / MCP 委派） */
+/** 执行插件工具（校验 → cordis 运行时 / 脚本 / MCP 委派） */
 export async function executePluginTool(params: {
   tool: PluginToolItem;
   args: Record<string, unknown>;
+  signal?: AbortSignal;
 }): Promise<PluginToolExecutionResult> {
   const validation = validateToolArguments(params.tool.inputSchema, params.args);
   if (validation) {
     return { ok: false, output: null, error: validation };
+  }
+  // info cordis 运行时工具：主进程内直接调用插件 execute（无子进程、无序列化损失）
+  if (params.tool.execution.kind === 'cordis') {
+    try {
+      const output = await executeCordisTool({
+        pluginId: params.tool.execution.pluginId,
+        name: params.tool.name,
+        args: params.args,
+        ...(params.signal ? { signal: params.signal } : {}),
+      });
+      return { ok: true, output };
+    } catch (error) {
+      return {
+        ok: false,
+        output: null,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
   if (params.tool.execution.kind === 'script') {
     try {
@@ -118,6 +138,10 @@ export async function executePluginTool(params: {
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+  // info 显式判定 MCP：新增执行入口时不会静默误派发到 MCP 通道
+  if (params.tool.execution.kind !== 'mcp') {
+    return { ok: false, output: null, error: '不支持的插件工具执行入口' };
   }
   if (!mcpDelegate) {
     return { ok: false, output: null, error: 'MCP 工具委派器未配置' };

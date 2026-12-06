@@ -2,7 +2,14 @@
 import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { ModelRequestParadigm } from '../types/llmProvider';
 import type { TFunction } from '../i18n';
+import type { PluginModelEntryView } from '../types/pluginRuntimeTypes';
 import type { UserLlmProvider, UserModelEntry } from './modelCatalog';
+
+/** 插件模型分组标识（选择器按此插入分组标题行） */
+export const PLUGIN_MODEL_GROUP = 'plugin';
+
+/** 插件运行态刷新请求事件（模型选择器打开时派发，useSettings 订阅后拉取最新插件模型目录） */
+export const PLUGIN_RUNTIME_REFRESH_EVENT = 'yuna:plugin-runtime-refresh';
 
 // info 模型选择器索引（保持模型条目原始顺序，Map 提供按 id 的常数查找）
 export type ModelSelectorIndex = {
@@ -65,6 +72,20 @@ export function buildModelPickerItems(index: ModelSelectorIndex, t: TFunction): 
     });
   }
   return items;
+}
+
+/** 插件模型条目 → 选择器展示项（追加在用户模型之后；本阶段仅展示，不可选为默认模型） */
+export function buildPluginModelPickerItems(
+  models: readonly PluginModelEntryView[]
+): ModelPickerItem[] {
+  return models.map((model) => ({
+    id: model.id,
+    label: model.modelName,
+    // info 缺省描述置空串（选择器按真值渲染说明行）
+    description: typeof model.description === 'string' ? model.description : '',
+    providerLabel: model.providerName,
+    group: PLUGIN_MODEL_GROUP,
+  }));
 }
 
 /** 解析当前默认模型的展示文案（按 id 常数命中，未选中返回占位文案） */

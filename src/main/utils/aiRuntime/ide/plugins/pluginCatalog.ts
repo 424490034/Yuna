@@ -3,13 +3,14 @@
  *
  * 口径：
  * - 自有 async.plugin.json 采用严格字段校验，缺 name 或字段类型错误直接判定非法；
- * - 市场条目 source 支持 `./`、裸名、`git:` 与 http(s) URL；
+ * - 市场条目 source 支持 `./`、裸名、`git:`、http(s) URL 与 npm 源（tgz 直链 / name@version）；
  * - 同名条目按大小写不敏感去重（先到先得），非法/不可解释源逐条拒绝并记录原因。
  */
 import path from 'node:path';
 
 import { KNOWN_CONTRIBUTION_FIELDS } from './pluginContributionExtended';
 import { parsePluginIntegritySpec } from './pluginIntegrityCore';
+import { registrySpecError } from './pluginNpmSource';
 import type { MarketplacePluginEntry } from './pluginInstall';
 
 /** 清单校验结果 */
@@ -71,7 +72,20 @@ function objectSourceError(source: Record<string, unknown>): string | null {
       }
       return null;
     }
-    case 'npm':
+    case 'npm': {
+      // info npm 源：tgz 直链 URL 或 registry 包 spec（惰性字符白名单，与物化层共用校验）
+      const spec = typeof source.spec === 'string' ? source.spec.trim() : '';
+      if (!spec) {
+        return 'npm 源缺少 spec';
+      }
+      if (!/^https?:\/\//i.test(spec)) {
+        const specError = registrySpecError(spec);
+        if (specError) {
+          return specError;
+        }
+      }
+      return null;
+    }
     case 'pip':
       return `${kind} 源暂不支持`;
     default:

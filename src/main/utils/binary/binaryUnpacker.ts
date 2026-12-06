@@ -39,6 +39,8 @@ const BUNDLED_TOOLS: Array<{
   bundledBinDir?: boolean;
 }> = [
   { name: 'rg', binaries: ['rg'], versionFile: '.rg-version' },
+  // gh — GitHub CLI，builtin.github MCP server 执行依赖；win32 官方 zip（bin/gh.exe strip 平铺）
+  { name: 'gh', binaries: ['gh'], versionFile: '.gh-version' },
   // mise — 编码 CLI 安装运行时，解包到运行时目录；win32 含 mise-shim.exe
   { name: 'mise', binaries: ['mise', 'mise-shim'], versionFile: '.mise-version' },
   // uv — pipx 后端托管 Python 供给（pythonRuntime），资源位于 resources/bin/<platform>/
@@ -78,10 +80,20 @@ function getBundledDir(): string {
     if (existsSync(platformed)) {
       return platformed;
     }
-    return resolve(join(process.resourcesPath, 'binaries'));
+    const flat = resolve(join(process.resourcesPath, 'binaries'));
+    if (existsSync(flat)) {
+      return flat;
+    }
   }
   // 开发/测试环境：项目根 resources/binaries
-  return resolve(join(app.getAppPath(), 'resources', 'binaries', platformDir));
+  // info `electron .` 直拉（非 electronmon/pnpm start）时 electron 侧 isPackaged 可能为 true 且
+  // info getAppPath/resourcesPath 均落到 electron 安装目录，此时按 cwd（vite dev 从项目根启动）兜底
+  const appPath = app.getAppPath();
+  const platformedDev = resolve(join(appPath, 'resources', 'binaries', platformDir));
+  if (existsSync(platformedDev)) {
+    return platformedDev;
+  }
+  return resolve(join(process.cwd(), 'resources', 'binaries', platformDir));
 }
 
 /**

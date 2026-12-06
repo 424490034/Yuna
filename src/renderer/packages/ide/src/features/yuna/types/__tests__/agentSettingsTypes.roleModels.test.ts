@@ -41,4 +41,11 @@ describe('normalizeRoleModelSettings', () => {
 		expect(normalizeRoleModelSettings(null)).toEqual({});
 		expect(normalizeRoleModelSettings('x')).toEqual({});
 	});
+
+	it('plugin 角色保留（剥空白）；非法键丢弃', () => {
+		expect(normalizeRoleModelSettings({ plugin: ' m-plugin ', unknown: 'x' })).toEqual({
+			plugin: 'm-plugin',
+		});
+		expect(normalizeRoleModelSettings({ plugin: '   ' })).toEqual({});
+	});
 });

@@ -184,6 +184,12 @@
       "local": true,
       "autoEnable": true,
       "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "dsh-plugin-convert",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     }
   ]
 }

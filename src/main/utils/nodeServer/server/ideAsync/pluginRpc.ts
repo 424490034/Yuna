@@ -3,7 +3,8 @@
  *
  * 通道与渲染层 SettingsPluginsPanel 消费契约一致：
  * getState/getRuntimeState/addMarketplace/refreshMarketplace/removeMarketplace/
- * install/previewUpgrade/upgrade/setEnabled/uninstall/pickUserDirectory/setUserDirectory
+ * install/previewUpgrade/upgrade/setEnabled/uninstall/pickUserDirectory/setUserDirectory/
+ * listBundleRows/setBundleRowDisabled/setDshVersionExemption
  * 扩展通道：getLspServers（插件 LSP 汇总）/ setMcpOverride（插件 MCP 启停门控）
  */
 import { dialog } from 'electron';
@@ -20,7 +21,7 @@ import {
   getProjectPluginsRoot,
   getUserPluginsRoot,
   installFromMarketplace,
-  installPluginFromDirectoryWithTrust,
+  installPluginFromSourceInput,
   listMarketplaceUpdates,
   previewPluginUpgrade,
   readPluginMcpOverrides,
@@ -28,6 +29,7 @@ import {
   removeMarketplace,
   reloadPluginRuntime,
   runMarketplaceUpdates,
+  scanInstalledPlugins,
   setMarketplaceAutoUpdateMode,
   setPluginEnabled,
   setPluginMcpOverride,
@@ -36,6 +38,7 @@ import {
   upgradeMarketplacePlugin,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import {
+  answerPluginBuildApproval,
   cancelPluginInstallJob,
   getPluginInstallJob,
   listPluginInstallJobs,
@@ -43,9 +46,35 @@ import {
 } from '../../../aiRuntime/ide/plugins/pluginInstallJobs';
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
+import { listPluginBundleRowViews, setPluginBundleRowDisabled } from '../../../aiRuntime/ide/plugins/pluginBundleRowToggle';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
+import { getPluginConfigPanel, savePluginConfig } from '../../../aiRuntime/ide/plugins/cordis/pluginConfigStore';
+import {
+  listExplicitlyMissingServices,
+  listServiceCatalog,
+  summarizeApiCoverage,
+} from '../../../aiRuntime/ide/plugins/cordis/cordisServiceCatalog';
+import {
+  DSH_EVENTS,
+  DSH_SERVICE_KEYS,
+} from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
+import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
+import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
+import { buildPluginClientEntryView } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
+import { listInitializedWorkflowViews, listWorkflowViews, markWorkflowInitialized, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
+import { executeWorkflowSetup } from '../../../aiRuntime/ide/plugins/workflow/workflowSetupRuntime';
+import { applyWorkflowGitToggle } from '../../../aiRuntime/ide/plugins/workflow/workflowGitToggle';
+import {
+  activateWorkflow,
+  deactivateWorkflow,
+  updateWorkflowState,
+} from '../../../aiRuntime/ide/plugins/workflow/workflowActivationRegistry';
+import { resolvePluginManifestPathSync, readJsonFile } from '../../../aiRuntime/ide/plugins/pluginFs';
+import { setDshVersionExemption, removeDshVersionExemption } from '../../../aiRuntime/ide/plugins/pluginDshExemptionStore';
+import { readHostDshVersionLine } from '../../../aiRuntime/ide/plugins/pluginDshGate';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
+import { isLoopbackHost } from './loopbackHost';
 
 export type IdePluginRpcReq = {
   action?: string;
@@ -89,7 +118,7 @@ function broadcastPluginsChanged(): void {
   void getGenericLspService().reload().catch(() => undefined);
 }
 
-/** 添加市场（五种源统一入口：directory/file/url/github/git） */
+/** 添加市场（五种源统一入口：directory/file/url/github/git；直链与 git+ 地址兼容官方 dsh format:1 市场 index） */
 async function addMarketplaceByInput(input: string): Promise<{ ok: boolean; error?: string; name?: string; replaced?: boolean }> {
   // info 本地目录沿用旧错误码语义（面板兼容）；其余源走 addMarketplaceFromInput
   const isLocalPath = !/^https?:\/\//i.test(input) && !input.includes('@') && (path.isAbsolute(input) || input.startsWith('./') || input.startsWith('../') || input.startsWith('~'));
@@ -131,6 +160,11 @@ async function resolveUninstallDir(
 
 /** /ide/plugin/rpc 入口 */
 export default async function (props: Props): Promise<IdePluginRpcResp> {
+  // info 加固：仅接受本机回环 Host——全局 CORS 为 *，恶意网页可经 DNS rebinding 同源
+  // info 直达管理端点（安装/构建审批链可达宿主权限执行）
+  if (!isLoopbackHost(props.requestBody.headers?.host)) {
+    return { ok: false, error: 'forbidden-host' };
+  }
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = typeof body.action === 'string' ? body.action : '';
   const payload = (body.payload ?? {}) as Record<string, unknown>;
@@ -148,6 +182,28 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     case 'plugins:getRuntimeState': {
       const runtime = await buildPluginRuntimeState(await resolveWindowWorkspaceRoot(yunaWinId));
       return { ok: true, ...runtime };
+    }
+
+    // info 已启用插件的客户端入口清单（渲染层据此加载 UI 并挂槽位）
+    case 'plugins:getClientEntries': {
+      const baseUrl = String(payloadField(payload, 'baseUrl') ?? '').trim();
+      if (!baseUrl) {
+        return { ok: false, error: 'invalid-base-url' };
+      }
+      const installed = await scanInstalledPlugins(yunaWinId || undefined);
+      const entries = installed
+        .filter((record) => record.enabled)
+        .map((record) =>
+          buildPluginClientEntryView({
+            installDir: record.installDir,
+            pluginName: record.displayName || record.pluginName,
+            scope: record.scope,
+            baseUrl,
+            ...(yunaWinId ? { yunaWinId } : {}),
+          }),
+        )
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      return { ok: true, entries };
     }
 
     // info 添加市场（github/git/url/file/directory 五种源）
@@ -268,15 +324,9 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         broadcastPluginsChanged();
         return { ok: true };
       }
-      // info 直装：pluginName 即本地目录
-      const sourceDir = pluginName;
-      try {
-        await fs.access(sourceDir);
-      } catch {
-        return { ok: false, error: 'plugin-source-not-found' };
-      }
-      const r = await installPluginFromDirectoryWithTrust({
-        sourceDir,
+      // info 直装：pluginName 为 npm 包名 / GitHub 地址 / git 地址 / 本地目录（dsh 原生粘贴安装语义）
+      const r = await installPluginFromSourceInput({
+        sourceInput: pluginName,
         scope,
         ...(yunaWinId ? { yunaWinId } : {}),
         ...(allowUntrusted ? { allowUntrusted: true } : {}),
@@ -340,6 +390,18 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       const accepted = cancelPluginInstallJob(jobId);
       return accepted ? { ok: true } : { ok: false, error: 'install-job-not-running' };
+    }
+
+    // info 回应构建放行确认（allow/deny + 是否记住），唤醒挂起的安装任务
+    case 'plugins:answerBuildApproval': {
+      const jobId = String(payloadField(payload, 'jobId') ?? '');
+      if (!jobId) {
+        return { ok: false, error: 'invalid-job-id' };
+      }
+      const decision = payloadField(payload, 'decision') === 'allow' ? 'allow' : 'deny';
+      const remember = payloadField(payload, 'remember') === true;
+      const accepted = answerPluginBuildApproval(jobId, decision, remember);
+      return accepted ? { ok: true } : { ok: false, error: 'build-approval-not-pending' };
     }
 
     // info 升级预览（dry-run：作用域解析 + 版本变更分类，不落盘）
@@ -419,6 +481,107 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true };
+    }
+
+    // info 读取插件 bundle patch 行视图（含禁用/不可解析行，面板行级开关列表用）
+    case 'plugins:listBundleRows': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      return { ok: true, rows: listPluginBundleRowViews(resolved.dir) };
+    }
+
+    // info 改写 bundle patch 行级开关（官方 override 行语义：最后匹配行写 disabled，热重载生效）
+    case 'plugins:setBundleRowDisabled': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      const rowId = String(payloadField(payload, 'rowId') ?? '');
+      const disabled = payloadField(payload, 'disabled') === true;
+      if (!installDir || !rowId) {
+        return { ok: false, error: 'invalid-input' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const toggled = setPluginBundleRowDisabled(resolved.dir, rowId, disabled);
+      if (!toggled.ok) {
+        return { ok: false, error: toggled.error };
+      }
+      // info 官方语义：改写后热重载生效（收集期剔除禁用行 + 停用链卸载旧行）；失败透出错误码
+      const reloaded = await reloadPluginRuntime(installDir, yunaWinId);
+      if (!reloaded.ok) {
+        return { ok: false, error: reloaded.error };
+      }
+      broadcastPluginsChanged();
+      return { ok: true, rows: listPluginBundleRowViews(resolved.dir) };
+    }
+
+    // info dsh 版本豁免（官方 set_version_exemption 语义）：acceptRisk 登记/撤销 pkg@version
+    // info 身份两种入参：marketplace 场景直接传 pkg/version（插件未安装也可登记）；已安装场景传 installDir
+    case 'plugins:setDshVersionExemption': {
+      let pkg = String(payloadField(payload, 'pkg') ?? '').trim();
+      let version = String(payloadField(payload, 'version') ?? '').trim();
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if ((!pkg || !version) && installDir) {
+        const resolved = await resolveUninstallDir(installDir, yunaWinId);
+        if (!resolved.ok) {
+          return { ok: false, error: resolved.error };
+        }
+        const manifest = readJsonFile<{ name?: unknown; version?: unknown }>(path.join(resolved.dir, 'package.json'));
+        pkg = typeof manifest?.name === 'string' ? manifest.name.trim() : '';
+        version = typeof manifest?.version === 'string' ? manifest.version.trim() : '';
+      }
+      if (!pkg || !version) {
+        return { ok: false, error: 'dsh-package-identity-unreadable' };
+      }
+      const accepted = payloadField(payload, 'accepted') === true;
+      if (accepted) {
+        const hostLine = readHostDshVersionLine();
+        if (!hostLine) {
+          return { ok: false, error: 'dsh-host-line-unreadable' };
+        }
+        setDshVersionExemption(pkg, version, hostLine);
+      } else {
+        removeDshVersionExemption(pkg, version);
+      }
+      broadcastPluginsChanged();
+      return { ok: true, pkg, version, accepted };
+    }
+
+    // info 读取插件配置面板数据（字段元数据 + 已保存值 + 默认值合并结果）
+    case 'plugins:getConfig': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      return { ok: true, ...getPluginConfigPanel(resolved.dir) };
+    }
+
+    // info 保存插件配置（校验通过才落盘与热更）
+    case 'plugins:saveConfig': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const saved = await savePluginConfig(resolved.dir, payloadField(payload, 'config'));
+      if (!saved.ok) {
+        return { ok: false, error: saved.errors.join('；'), errors: saved.errors };
+      }
+      broadcastPluginsChanged();
+      return { ok: true, values: saved.config };
     }
 
     // info 卸载插件（删目录 + 清记录）；dryRun 只校验并返回预览结果
@@ -540,6 +703,174 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true, overrides: readPluginMcpOverrides() };
+    }
+
+    // info 插件服务面目录与缺口诊断（说明插件为何未激活）
+    case 'plugins:getServiceCatalog': {
+      return {
+        ok: true,
+        entries: listServiceCatalog(),
+        // info api-catalog 覆盖度（cordis_inspect 等价查询面）：全量口径与显式缺失
+        coverage: summarizeApiCoverage(DSH_SERVICE_KEYS, DSH_EVENTS.length),
+        events: DSH_EVENTS,
+        explicitlyMissing: listExplicitlyMissingServices(DSH_SERVICE_KEYS),
+      };
+    }
+
+    // info 插件前置检查（命令/可执行/服务三类环境依赖）
+    case 'plugins:preflight': {
+      const rawDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!rawDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolvedDir = await resolveUninstallDir(
+        rawDir,
+        typeof body.yunaWinId === 'string' ? body.yunaWinId : '',
+      );
+      if (!resolvedDir.ok) {
+        return { ok: false, error: resolvedDir.error };
+      }
+      const manifestPath =
+        resolvePluginManifestPathSync(resolvedDir.dir) ?? path.join(resolvedDir.dir, 'async.plugin.json');
+      return { ok: true, report: runPluginPreflightForManifest(manifestPath) };
+    }
+
+    // info 工作流列表（# 菜单消费）：已激活插件声明的 workflow + 工作区初始化状态
+    case 'workspace:listWorkflows': {
+      const workspaceRoot = (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null;
+      return {
+        ok: true,
+        workspaceRoot,
+        workflows: listWorkflowViews(workspaceRoot),
+        // info # 菜单只列已初始化工作流（未初始化需先在生态页初始化）
+        activatable: listInitializedWorkflowViews(workspaceRoot),
+      };
+    }
+
+    // info 激活工作流（会话级单激活）：只允许已初始化工作流，切换时覆盖旧记录
+    case 'workspace:activateWorkflow': {
+      const workflowId = String(payloadField(payload, 'workflowId') ?? '').trim();
+      const threadId = String(payloadField(payload, 'threadId') ?? '').trim();
+      if (!workflowId || !threadId) {
+        return { ok: false, error: 'invalid-workflow-payload' };
+      }
+      const workspaceRoot = (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null;
+      const target = listWorkflowViews(workspaceRoot).find((view) => view.id === workflowId);
+      if (!target) {
+        return { ok: false, error: 'workflow-not-found' };
+      }
+      if (!target.initialized) {
+        return { ok: false, error: 'workflow-not-initialized' };
+      }
+      const workflow = readActivatedWorkflowContribution(workflowId);
+      if (!workflow) {
+        return { ok: false, error: 'workflow-contribution-missing' };
+      }
+      const replaced = activateWorkflow({
+        threadId,
+        workflow,
+        ...(typeof payloadField(payload, 'phase') === 'string'
+          ? { phase: String(payloadField(payload, 'phase')) }
+          : {}),
+        ...(typeof payloadField(payload, 'change') === 'string'
+          ? { change: String(payloadField(payload, 'change')) }
+          : {}),
+      });
+      return { ok: true, replaced: replaced.replaced };
+    }
+
+    // info 退出工作流（清空会话激活记录）
+    case 'workspace:deactivateWorkflow': {
+      const threadId = String(payloadField(payload, 'threadId') ?? '').trim();
+      if (!threadId) {
+        return { ok: false, error: 'invalid-workflow-payload' };
+      }
+      return { ok: true, deactivated: deactivateWorkflow(threadId) };
+    }
+
+    // info 更新工作流阶段/变更（状态行源数据）
+    case 'workspace:updateWorkflowState': {
+      const threadId = String(payloadField(payload, 'threadId') ?? '').trim();
+      if (!threadId) {
+        return { ok: false, error: 'invalid-workflow-payload' };
+      }
+      const updated = updateWorkflowState({
+        threadId,
+        ...(typeof payloadField(payload, 'phase') === 'string'
+          ? { phase: String(payloadField(payload, 'phase')) }
+          : {}),
+        ...(typeof payloadField(payload, 'change') === 'string'
+          ? { change: String(payloadField(payload, 'change')) }
+          : {}),
+      });
+      return { ok: true, updated };
+    }
+
+    // info 工作流初始化：执行 setup 步骤（probe 幂等），成功后写工作区启用清单
+    case 'workspace:initWorkflow': {
+      const workflowId = String(payloadField(payload, 'workflowId') ?? '').trim();
+      if (!workflowId) {
+        return { ok: false, error: 'invalid-workflow-payload' };
+      }
+      const workspaceRoot = await resolveWindowWorkspaceRoot(yunaWinId);
+      if (!workspaceRoot) {
+        return { ok: false, error: 'project-scope-requires-workspace' };
+      }
+      const workflow = readActivatedWorkflowContribution(workflowId);
+      if (!workflow) {
+        return { ok: false, error: 'workflow-contribution-missing' };
+      }
+      const runtimeResult = await executeWorkflowSetup({
+        setup: workflow.setup,
+        workflowId,
+      });
+      // info required 且失败：不写启用清单（该工作流在本工作区保持未初始化）
+      if (runtimeResult.blocksActivation) {
+        return {
+          ok: false,
+          error: 'workflow-setup-failed',
+          detail: runtimeResult.error ?? runtimeResult.failedStepId ?? '',
+          steps: runtimeResult.steps,
+        };
+      }
+      const marked = markWorkflowInitialized(workspaceRoot, {
+        id: workflowId,
+        initializedAt: new Date().toISOString(),
+      });
+      if (!marked) {
+        return { ok: false, error: 'workflow-state-write-failed', steps: runtimeResult.steps };
+      }
+      // info git 保存开关（可选）：stage / exclude / none
+      const gitModeRaw = String(payloadField(payload, 'gitMode') ?? 'none');
+      const gitMode =
+        gitModeRaw === 'stage' || gitModeRaw === 'exclude' ? gitModeRaw : 'none';
+      const gitResult = await applyWorkflowGitToggle({
+        mode: gitMode,
+        workspaceRoot,
+        paths: ['.yuna/workflows.json'],
+      });
+      return {
+        ok: true,
+        steps: runtimeResult.steps,
+        probeHit: runtimeResult.probeHit,
+        git: gitResult.plan,
+      };
+    }
+
+    // info 诊断插件（workspace:pluginDoctor 等价面）
+    case 'plugins:doctor': {
+      const rawDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!rawDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolvedDir = await resolveUninstallDir(
+        rawDir,
+        typeof body.yunaWinId === 'string' ? body.yunaWinId : '',
+      );
+      if (!resolvedDir.ok) {
+        return { ok: false, error: resolvedDir.error };
+      }
+      return { ok: true, report: diagnosePluginDirectory(resolvedDir.dir) };
     }
 
     default:

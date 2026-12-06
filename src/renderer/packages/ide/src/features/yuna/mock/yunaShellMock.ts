@@ -12,7 +12,7 @@ import {
   mockFsFiles,
 } from './data';
 import { getBuiltinTerminalProfiles } from '../components/terminalWindow/terminalSettings';
-import { axiosInstance } from '../../../config/setupAxios';
+import { axiosInstance, pickServerErrorMessage } from '../../../config/setupAxios';
 import type { SettingsChangePayload } from '../hooks/settingsChangePatch';
 
 /** 平台 Electron IPC 渲染端最小接口（与 preload 暴露的 window.electron.ipcRenderer 一致） */
@@ -245,13 +245,18 @@ const postNodeServer = async (
 /**
  * nodeServer POST 带错误详情封装：数据形状与 postNodeServer 一致，
  * 额外透出失败原因（axios code，如 ECONNREFUSED/ECONNABORTED 超时），
- * 供「服务不可达」类错误拼入 error 字段，排障时可直接区分「没人监听」与「超时」
+ * 供「服务不可达」类错误拼入 error 字段，排障时可直接区分「没人监听」与「超时」；
+ * HTTP 非 2xx 时 errorMessage 携带响应体业务文案（如 gh CLI 未安装），供 UI 直接展示
  */
 const postNodeServerDetail = async (
   url: string,
   body: Record<string, unknown>,
   timeoutMs?: number,
-): Promise<{ data: Record<string, unknown> | null; errorDetail: string }> => {
+): Promise<{
+  data: Record<string, unknown> | null;
+  errorDetail: string;
+  errorMessage?: string;
+}> => {
   try {
     const resp = timeoutMs !== undefined
       ? await axiosInstance.post(url, body, { timeout: timeoutMs })
@@ -262,10 +267,19 @@ const postNodeServerDetail = async (
     };
   } catch (err) {
     // info 错误码提取：axios 错误优先（code=ECONNREFUSED 等），非 axios 错误取 message
-    const axiosErr = err as { code?: string; message?: string };
+    const axiosErr = err as {
+      code?: string;
+      message?: string;
+      response?: { status?: number };
+    };
+    // info HTTP 层业务错误（有响应）：提取响应体文案（message/error 字段），如 gh CLI 未安装
+    const errorMessage = axiosErr?.response
+      ? pickServerErrorMessage(err)
+      : undefined;
     return {
       data: null,
       errorDetail: axiosErr?.code || axiosErr?.message || 'request-failed',
+      errorMessage,
     };
   }
 };
@@ -655,6 +669,8 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:installJob',
   'plugins:listInstallJobs',
   'plugins:cancelInstall',
+  'plugins:answerBuildApproval',
+  'plugins:getClientEntries',
   'plugins:previewUpgrade',
   'plugins:upgrade',
   'plugins:setEnabled',
@@ -665,6 +681,8 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:setAutoUpdate',
   'plugins:checkUpdates',
   'plugins:upgradeAll',
+  'plugins:getConfig',
+  'plugins:saveConfig',
 ]);
 
 /** IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload） */
@@ -835,8 +853,13 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:readResource',
   'mcp:reauthServer',
   'mcp:unauthorizeServer',
+  'mcp:retryServer',
+  'mcp:setBuiltinEnabled',
+  'mcp:ghAuthStart',
+  'mcp:ghAuthStatus',
   'mcp:getBuiltinSettings',
   'mcp:setBuiltinSettings',
+  'mcp:trustServer',
 ]);
 
 /** IDE 专属 MCP 通道集合（转发宿主 /ide/mcp/rpc，仅操作 ide. 前缀临时 server） */
@@ -1076,15 +1099,19 @@ const invokeIdeMcp = async (
           ? '/mcp/disconnect'
           : '/mcp/restart';
     // info 宿主 handler 读 requestBody.body.<字段>（express req.body），载荷平铺
-    const resp = await postNodeServer(url, { serverId });
-    if (!resp) {
-      return null;
+    // info Detail 版透出 500 业务文案（如 gh CLI 未安装），避免不可达误报
+    const resp = await postNodeServerDetail(url, { serverId });
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
     }
     // info stop 无运行时回包，直接成功；start/restart 以连接状态判定
     if (channel === 'mcp:stopServer') {
       return { ok: true };
     }
-    const info = (resp.data ?? {}) as HostMcpRecord;
+    const info = ((resp.data as HostMcpRecord | null)?.data ?? {}) as HostMcpRecord;
     const { status, error } = mapHostRuntimeStatus(info);
     return {
       ok: status === 'connected',
@@ -1093,6 +1120,80 @@ const invokeIdeMcp = async (
           ? undefined
           : (error ?? `server 状态为 ${status}`),
     };
+  }
+  // info 按需内置 server 启用/停用：载荷 {serverId, enabled} → /mcp/builtin-set-enabled
+  if (channel === 'mcp:setBuiltinEnabled') {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const serverId = String(payload.serverId ?? '');
+    const enabled = payload.enabled === true;
+    if (!serverId) {
+      return { ok: false, error: 'invalid-server-id' };
+    }
+    // info Detail 版透出 500 业务文案（如 gh CLI 未安装），axios reject 时 axiosInstance 拦截器已 toast 过
+    const resp = await postNodeServerDetail('/mcp/builtin-set-enabled', { serverId, enabled });
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
+    }
+    const info = (resp.data.data ?? {}) as HostMcpRecord;
+    const { status, error } = mapHostRuntimeStatus(info);
+    return {
+      ok: status === 'connected' || (!enabled && status === 'stopped'),
+      error: status === 'connected' || !enabled ? undefined : (error ?? `server 状态为 ${status}`),
+    };
+  }
+  // info 用户 server 重试连接（错误/停止态）：载荷 {id} → /mcp/retry
+  if (channel === 'mcp:retryServer') {
+    const rawArg = rpcArgs[0];
+    const payload = typeof rawArg === 'string' ? { id: rawArg } : ((rawArg ?? {}) as HostMcpRecord);
+    const serverId = String(payload.id ?? '');
+    if (!serverId) {
+      return { ok: false, error: 'invalid-server-id' };
+    }
+    const resp = await postNodeServerDetail('/mcp/retry', { serverId });
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
+    }
+    const info = (resp.data.data ?? {}) as HostMcpRecord;
+    const { status, error } = mapHostRuntimeStatus(info);
+    return {
+      ok: status === 'connected',
+      error: status === 'connected' ? undefined : (error ?? `server 状态为 ${status}`),
+    };
+  }
+  // info gh CLI 设备码登录：发起登录，回包 {ok, code, url} 或 {ok:false, error}
+  if (channel === 'mcp:ghAuthStart') {
+    // info gh auth login -w 需等待用户浏览器授权（最长 15 分钟），放宽到 15 分钟超时
+    const resp = await postNodeServerDetail('/mcp/gh-auth-start', {}, 15 * 60_000);
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
+    }
+    const session = ((resp.data as HostMcpRecord | null)?.data ?? {}) as HostMcpRecord;
+    return {
+      ok: Boolean(session.code && session.url),
+      code: String(session.code ?? ''),
+      url: String(session.url ?? ''),
+    };
+  }
+  // info gh CLI 登录状态查询：回包 {ok, loggedIn, user}
+  if (channel === 'mcp:ghAuthStatus') {
+    const resp = await postNodeServerDetail('/mcp/gh-auth-status', {});
+    if (!resp.data) {
+      return {
+        ok: false,
+        error: resp.errorMessage ?? (resp.errorDetail ? 'ide-mcp-service-unreachable' : 'server 未返回数据'),
+      };
+    }
+    const status = ((resp.data as HostMcpRecord | null)?.data ?? {}) as HostMcpRecord;
+    return { ok: true, loggedIn: status.loggedIn === true, user: String(status.user ?? '') };
   }
   // info 信任 stdio server（安全门控确认）：宿主置 isTrusted 并自动连接，返回运行时状态
   if (channel === 'mcp:trustServer') {
@@ -2257,6 +2358,12 @@ const invokeHandler = async (
       return { ok: true, jobs: [] };
     case channel === 'plugins:cancelInstall':
       return { ok: false, error: 'install-job-not-running' };
+    case channel === 'plugins:answerBuildApproval':
+      // info 浏览器演示态无挂起任务：返回未等待中
+      return { ok: false, error: 'build-approval-not-pending' };
+    case channel === 'plugins:getClientEntries':
+      // info 浏览器演示态无真实插件：返回空清单
+      return { ok: true, entries: [] };
 
     // info 主题
     case channel === 'theme:applyChrome':
@@ -2991,10 +3098,16 @@ const invokeHandler = async (
     case channel === 'mcp:startServer':
     case channel === 'mcp:stopServer':
     case channel === 'mcp:restartServer':
+    case channel === 'mcp:retryServer':
+    case channel === 'mcp:setBuiltinEnabled':
     case channel === 'mcp:trustServer':
     case channel === 'mcp:deleteServer':
       // info 浏览器 mock：无宿主 MCP 运行时，操作显式失败（假成功会掩盖功能不可用）
       return { ok: false, error: 'mock 环境不支持 MCP 运行时操作' };
+    case channel === 'mcp:ghAuthStart':
+    case channel === 'mcp:ghAuthStatus':
+      // info 浏览器 mock：无宿主 gh CLI 运行时，登录能力显式失败
+      return { ok: false, error: 'mock 环境不支持 gh CLI 登录' };
     case channel === 'mcp:saveServer':
       // info 浏览器 mock：保存仅更新本地状态（getServers 恒空，保存无宿主真源），诚实失败
       return { ok: false, error: 'mock 环境不支持保存 MCP 配置' };

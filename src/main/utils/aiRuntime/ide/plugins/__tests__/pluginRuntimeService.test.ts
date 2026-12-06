@@ -16,6 +16,8 @@ import {
 import { collectAgentItemsFromPaths, collectCommandItems, collectMcpServers, collectSkillItemsFromDir, mergeSkillsBySlug, resolveAgentPaths, resolveContributionPaths } from '../pluginContribution';
 import { firstMarkdownHeading, readTextFileSafe, resolvePathWithinRoot, stripSimpleFrontmatter } from '../pluginMarkdown';
 import { writeJsonAtomic } from '../pluginFs';
+import { disposeCordisContributions, registerCordisSkill } from '../cordis/cordisContributionRegistry';
+import { activateWorkflow, resetWorkflowActivations } from '../workflow/workflowActivationRegistry';
 
 // info mock electron logger 链（app.getPath 由 electron mock 提供）
 jest.mock('electron', () => ({
@@ -39,6 +41,9 @@ beforeEach(() => {
 
 afterEach(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
+  // info cordis 注册表与激活注册表为进程级单例：逐用例清理防串扰
+  disposeCordisContributions();
+  resetWorkflowActivations();
 });
 
 /** 写插件内文件（自动建目录） */
@@ -321,6 +326,48 @@ describe('getPluginRuntimeState / mergeAgentWithPluginRuntime（缺口 8）', ()
     expect(beta?.name).toBe('Beta From Plugin');
     expect(merged.skills).toHaveLength(2);
     expect(merged.commands.map((c) => c.slash).sort()).toEqual(['deploy', 'usercmd']);
+  });
+
+  test('mergeAgentWithPluginRuntime：RD9 门控——workflow 类贡献仅激活会话放行', async () => {
+    // info 门控条目经 cordis 注册表进入聚合口（gate 全量透传）
+    registerCordisSkill({
+      pluginId: 'flow',
+      slug: 'flow-skill',
+      name: '流程技能',
+      description: 'gated',
+      content: '# gated',
+      gate: { kind: 'workflow', id: 'idea' },
+    });
+    const options = { userPluginsRoot, overrides: {} };
+    // info 未提供 threadId：不过滤（管理面全量）
+    const noThread = await mergeAgentWithPluginRuntime(undefined, tmpRoot, options);
+    expect(noThread.skills.some((s) => s.slug === 'flow-skill')).toBe(true);
+    // info 会话未激活工作流：门控条目隐藏（非默认注入）
+    const inactive = await mergeAgentWithPluginRuntime(undefined, tmpRoot, { ...options, threadId: 't1' });
+    expect(inactive.skills.some((s) => s.slug === 'flow-skill')).toBe(false);
+    // info 会话激活 idea 工作流：门控条目放行
+    activateWorkflow({
+      threadId: 't1',
+      workflow: {
+        id: 'idea',
+        name: 'Idea',
+        description: null,
+        trigger: 'idea',
+        phases: ['open'],
+        statusInjection: null,
+        activationPrompt: null,
+        skillsDir: null,
+        hooksFile: null,
+        setup: null,
+        pluginId: 'flow',
+        installDir: pluginRoot,
+      },
+    });
+    const active = await mergeAgentWithPluginRuntime(undefined, tmpRoot, { ...options, threadId: 't1' });
+    expect(active.skills.some((s) => s.slug === 'flow-skill')).toBe(true);
+    // info 其他会话（未激活）：门控条目仍隐藏（per-thread 门控互不影响）
+    const otherThread = await mergeAgentWithPluginRuntime(undefined, tmpRoot, { ...options, threadId: 't2' });
+    expect(otherThread.skills.some((s) => s.slug === 'flow-skill')).toBe(false);
   });
 
   test('getEffectiveMcpServerConfigs：用户配置在前 + 插件贡献在后', async () => {

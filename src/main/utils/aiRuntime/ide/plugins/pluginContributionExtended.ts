@@ -10,6 +10,14 @@
 import type { HookKind } from '../../core/hookContractCore';
 import type { SettingType } from '../settings/settingsRegistryCore';
 
+/** 贡献门控标记（RD9：workflow 类插件贡献仅在对应工作流激活的会话放行） */
+export interface PluginContributionGate {
+  /** 门控类型（当前仅 workflow） */
+  kind: 'workflow';
+  /** 工作流标识 */
+  id: string;
+}
+
 /** 工具脚本执行入口 */
 export interface PluginToolScriptExecution {
   /** 执行类型 */
@@ -32,8 +40,19 @@ export interface PluginToolMcpExecution {
   tool: string;
 }
 
+/** 工具 cordis 运行入口（插件在主进程内注册的同名工具） */
+export interface PluginToolCordisExecution {
+  /** 执行类型 */
+  kind: 'cordis';
+  /** 提供工具的插件 id */
+  pluginId: string;
+}
+
 /** 工具执行入口 */
-export type PluginToolExecution = PluginToolScriptExecution | PluginToolMcpExecution;
+export type PluginToolExecution =
+  | PluginToolScriptExecution
+  | PluginToolMcpExecution
+  | PluginToolCordisExecution;
 
 /** 插件工具贡献 */
 export interface PluginToolItem {
@@ -49,6 +68,8 @@ export interface PluginToolItem {
   execution: PluginToolExecution;
   /** 来源域 */
   origin: 'user' | 'project';
+  /** 门控标记（RD9：workflow 类贡献仅激活会话放行；缺省 = 无门控） */
+  gate?: PluginContributionGate;
 }
 
 /** 插件钩子贡献 */
@@ -67,6 +88,8 @@ export interface PluginHookItem {
   timeoutMs: number;
   /** 是否启用 */
   enabled: boolean;
+  /** 归属工作流 id（设置后仅该工作流已初始化时才参与合并） */
+  workflowId?: string;
 }
 
 /** 插件设置贡献 */
@@ -93,6 +116,8 @@ export interface ParsedPluginContributions {
   hooks: PluginHookItem[];
   /** 设置 */
   settings: PluginSettingItem[];
+  /** 工作流声明（原始段，由工作流解析器归一） */
+  workflow?: unknown;
   /** 逐条错误（fail-loud） */
   errors: string[];
 }
@@ -104,6 +129,7 @@ export const KNOWN_CONTRIBUTION_FIELDS: ReadonlySet<string> = new Set([
   'tools',
   'hooks',
   'settings',
+  'workflow',
 ]);
 
 /** 合法钩子事件 */
@@ -230,6 +256,10 @@ function parseHook(raw: unknown, pluginKey: string): PluginHookItem | string {
     typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs)
       ? Math.max(500, Math.min(30_000, Math.floor(record.timeoutMs)))
       : DEFAULT_HOOK_TIMEOUT_MS;
+  const workflowId =
+    typeof record.workflowId === 'string' && record.workflowId.trim()
+      ? record.workflowId.trim()
+      : undefined;
   return {
     id: `plugin-hook:${pluginKey}:${name}`,
     name,
@@ -238,6 +268,7 @@ function parseHook(raw: unknown, pluginKey: string): PluginHookItem | string {
     command,
     timeoutMs,
     enabled: record.enabled !== false,
+    ...(workflowId ? { workflowId } : {}),
   };
 }
 
@@ -318,6 +349,10 @@ export function parsePluginExtendedContributions(params: {
   collect('tools', contribution.tools, (raw) => parseTool(raw, pluginKey, params.origin), out.tools);
   collect('hooks', contribution.hooks, (raw) => parseHook(raw, pluginKey), out.hooks);
   collect('settings', contribution.settings, (raw) => parseSetting(raw, pluginKey), out.settings);
+  // info 工作流声明原样透传：归一由 workflowContributionCore 统一负责（含 id/phases 校验）
+  if (contribution.workflow !== undefined) {
+    out.workflow = contribution.workflow;
+  }
   return out;
 }
 

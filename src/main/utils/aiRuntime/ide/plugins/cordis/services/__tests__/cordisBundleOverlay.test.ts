@@ -1,0 +1,63 @@
+/**
+ * @jest-environment node
+ */
+/**
+ * cordisBundleOverlay 用例：官方组合行 + 宿主 overlay 的组装语义。
+ *
+ * overlay 按 id 定位行：config 整行替换（官方 patch 语义）、disabled 覆盖、
+ * 布尔禁用行在组装期剔除；`!!js` 表达式禁用态原样透传（求值归 Loader）。
+ */
+import { readBundlePatchRowsFromDir, type CordisBundlePatchRow } from '../../cordisBaseBundlePatch';
+import { composeBundleRows, readRowDisabledExpr } from '../cordisBundleOverlay';
+
+describe('composeBundleRows（真实 dsh-base 数据源）', () => {
+  const rows = composeBundleRows();
+
+  it('产出非空组合行且官方行 id 唯一', () => {
+    expect(rows.length).toBeGreaterThan(50);
+    const ids = new Set(rows.map((row) => row.id));
+    expect(ids.size).toBe(rows.length);
+  });
+
+  it('布尔禁用行被剔除（如 otel / tool-bash）', () => {
+    const ids = new Set(rows.map((row) => row.id));
+    expect(ids.has('otel')).toBe(false);
+    expect(ids.has('tool-bash')).toBe(false);
+    expect(ids.has('session-telemetry-otel')).toBe(false);
+  });
+
+  it('宿主等价实现覆盖的行被禁用（如 approval / commands / jobs）', () => {
+    const ids = new Set(rows.map((row) => row.id));
+    expect(ids.has('approval')).toBe(false);
+    expect(ids.has('commands')).toBe(false);
+    expect(ids.has('jobs')).toBe(false);
+  });
+
+  it('表达式禁用行原样透传标记（求值归 Loader）', () => {
+    // info base 原始数据里无表达式禁用行存活（宿主 overlay 已把 plugin-manager 等改为布尔禁用）；
+    // info 但 readRowDisabledExpr 的透传契约仍需对标记行成立
+    const exprRow: CordisBundlePatchRow = {
+      id: 'x',
+      name: 'x-pkg',
+      disabled: { __jsExpr: "!ctx.get('profileContext')" },
+    };
+    expect(readRowDisabledExpr(exprRow)).toEqual({ __jsExpr: "!ctx.get('profileContext')" });
+    expect(readRowDisabledExpr({ id: 'y', name: 'y-pkg' })).toBeUndefined();
+  });
+
+  it('overlay config 覆盖官方默认（system-prompt 不注入官方身份段）', () => {
+    const row = rows.find((entry) => entry.id === 'system-prompt');
+    expect(row?.config).toMatchObject({ includeHarnessIdentity: false, personaPrefix: '' });
+  });
+
+  it('credentials 行携带宿主数据目录落盘路径', () => {
+    const row = rows.find((entry) => entry.id === 'credentials');
+    expect(row?.config).toMatchObject({ watch: true });
+    expect(String(row?.config?.path)).toContain('dsh-credentials');
+  });
+
+  it('官方数据源真实可读（dsh-base 已安装）', () => {
+    expect(readBundlePatchRowsFromDir).toBeDefined();
+    expect(rows.some((row) => row.id === 'llm')).toBe(true);
+  });
+});

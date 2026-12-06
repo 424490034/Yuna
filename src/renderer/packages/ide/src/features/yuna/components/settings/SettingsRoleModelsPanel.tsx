@@ -13,6 +13,7 @@ type Props = {
 
 /** 角色配置行描述（key 与 i18n 键、RoleModelSettings 字段一一对应） */
 const ROLE_ROWS: Array<{ key: keyof RoleModelSettings; labelKey: string; descKey: string }> = [
+	{ key: 'plugin', labelKey: 'settings.roleModels.plugin.label', descKey: 'settings.roleModels.plugin.desc' },
 	{ key: 'title', labelKey: 'settings.roleModels.title.label', descKey: 'settings.roleModels.title.desc' },
 	{ key: 'memory', labelKey: 'settings.roleModels.memory.label', descKey: 'settings.roleModels.memory.desc' },
 	{ key: 'summary', labelKey: 'settings.roleModels.summary.label', descKey: 'settings.roleModels.summary.desc' },

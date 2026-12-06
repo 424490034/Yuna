@@ -918,6 +918,47 @@ export default defineConfig({
     host: '0.0.0.0',
     // info 自举调试：YUNA_DEV_NO_HMR=1 时关闭渲染层热更新，避免编辑源码触发页面热更/重载打断当前会话
     ...(process.env.YUNA_DEV_NO_HMR === '1' ? { hmr: false as const } : {}),
+    // info 插件路由反代（dev）：dsh 插件客户端按「页面 origin + 路由段」请求插件路由
+    //      （/plugins 与 /dsh-* 段，dev 页面在 /packages/ide/ 子路径下），
+    //      vite 转发到主进程 nodeServer，再由 nodeServer 反代到 cordis webServer。
+    //      目标端口运行时解析：优先 ready-ide.json 的 servePort（直拉实例端口可能非 13114），
+    //      缺失回落 13114（vite dev 全流程固定端口）。段名表以 nodeServer 的 webServer
+    //      动态路由表为权威，vite 侧仅按官方命名惯例转发：key 以 ^ 开头按正则匹配
+    //      （根路径与 dev 子路径两态），零插件硬编码；
+    //      子路径两态仅匹配 ide 目录直接子级（/packages/ide/plugins），不吞 src 内模块路径
+    proxy: (() => {
+      const resolveNodeServerTarget = (): string => {
+        const fallback = 'http://127.0.0.1:13114';
+        try {
+          const readyPath = resolve(__dirname, 'node_modules/.cache/yuna-debug/ready-ide.json');
+          if (fs.existsSync(readyPath)) {
+            const ready = JSON.parse(fs.readFileSync(readyPath, 'utf8')) as { servePort?: number };
+            if (typeof ready.servePort === 'number' && ready.servePort > 0) {
+              return `http://127.0.0.1:${ready.servePort}`;
+            }
+          }
+        } catch {
+          // info 读取失败回落固定端口（vite dev 全流程约定）
+        }
+        return fallback;
+      };
+      const target = resolveNodeServerTarget();
+      // info 目标仅在 vite 启动时解析一次（ electron 启动晚于 vite 时 ready 文件未及生成即回落 13114）
+      // eslint-disable-next-line no-console
+      console.log(`[vite] 插件路由反代目标 nodeServer: ${target}`);
+      return {
+        '^/plugins(/|$)': { target, changeOrigin: true },
+        '^/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
+        '^/packages/ide/plugins(/|$)': { target, changeOrigin: true },
+        '^/packages/ide/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
+        // info 插件客户端 bundle 以页面 baseURI 推导挂载前缀（mountPrefixOf 取 pathname 去尾斜杠），
+        //      dev 页面 pathname 是 /packages/ide/ide.html（含文件名）→ 插件路由形如
+        //      /packages/ide/ide.html/dsh-xxx/...；nodeServer 反代按后缀 dsh-段识别，
+        //      此规则仅把该形态转发给 nodeServer（vite 其余同前缀路径不受影响）
+        '^/packages/ide/ide\\.html/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
+        '^/packages/ide/ide\\.html/plugins(/|$)': { target, changeOrigin: true },
+      };
+    })(),
   },
 
   build: {

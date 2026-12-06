@@ -115,6 +115,18 @@ function finalMarketplaceLocation(source: MarketplaceSource, marketplaceName: st
   return path.join(root, sanitizeSlug(marketplaceName));
 }
 
+/** 远程缓存位置的清单定位（直链源缓存为单个 json 文件，直接视为清单本身） */
+function resolveCachedManifestPathSync(source: MarketplaceSource, cachedLocation: string): string | null {
+  if (source.kind === 'url') {
+    try {
+      return fs.existsSync(cachedLocation) && fs.statSync(cachedLocation).isFile() ? cachedLocation : null;
+    } catch {
+      return null;
+    }
+  }
+  return resolveMarketplaceManifestPathSync(cachedLocation);
+}
+
 /** 托管路径删除保护：仅允许删除缓存根内的路径 */
 export function ensureManagedRemoval(targetPath: string): void {
   const cacheRoot = getMarketplaceCacheRoot();
@@ -170,7 +182,7 @@ export async function addMarketplaceFromInput(input: string): Promise<{ name: st
     if (finalLocation) {
       copyPathReplacing(materialized.installLocation, finalLocation);
       installLocation = finalLocation;
-      const resolvedManifestPath = resolveMarketplaceManifestPathSync(finalLocation);
+      const resolvedManifestPath = resolveCachedManifestPathSync(source, finalLocation);
       if (!resolvedManifestPath) {
         throw new Error(`Marketplace manifest not found after caching: ${finalLocation}`);
       }
@@ -258,7 +270,7 @@ export async function refreshMarketplaceByName(name: string): Promise<RefreshMar
     const { name: refreshedName } = assertMarketplaceManifest(materialized.manifestPath, materialized.manifestPath);
     if (refreshedName === name) {
       copyPathReplacing(materialized.installLocation, entry.installLocation);
-      const manifestPath = resolveMarketplaceManifestPathSync(entry.installLocation);
+      const manifestPath = resolveCachedManifestPathSync(entry.source, entry.installLocation);
       if (!manifestPath) {
         throw new Error(`Marketplace manifest missing after refresh: ${entry.installLocation}`);
       }
@@ -273,7 +285,7 @@ export async function refreshMarketplaceByName(name: string): Promise<RefreshMar
       throw new Error(`Marketplace "${refreshedName}" has no managed cache location.`);
     }
     copyPathReplacing(materialized.installLocation, newLocation);
-    const manifestPath = resolveMarketplaceManifestPathSync(newLocation);
+    const manifestPath = resolveCachedManifestPathSync(entry.source, newLocation);
     if (!manifestPath) {
       throw new Error(`Marketplace manifest missing after rename: ${newLocation}`);
     }

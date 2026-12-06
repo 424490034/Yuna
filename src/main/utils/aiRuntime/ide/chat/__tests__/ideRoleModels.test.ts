@@ -101,5 +101,15 @@ describe('ideRoleModels', () => {
     it('missing plan role falls back to main model', () => {
       expect(resolveIdeRoleModelId({ roleModels: {} }, 'plan')).toBeUndefined();
     });
+
+    it('plugin role normalizes and resolves（外部插件专用模型）', () => {
+      const normalized = normalizeRoleModels({ plugin: ' m-plugin ', unknown: 'x' });
+      expect(normalized).toEqual({ plugin: 'm-plugin' });
+      expect(resolveIdeRoleModelId({ roleModels: normalized }, 'plugin')).toBe('m-plugin');
+    });
+
+    it('missing plugin role falls back（未配置跟随默认账号）', () => {
+      expect(resolveIdeRoleModelId({ roleModels: {} }, 'plugin')).toBeUndefined();
+    });
   });
 });

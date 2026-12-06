@@ -49,6 +49,9 @@ import { SessionInfoPanel, type SessionInfoData } from './SessionInfoPanel';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+// info 插件槽位出口：chat.message.after（消息之后挂载点）与上下文类型
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 // info 侧边对话入口：正文选区浮层与消息工具栏按钮（宿主未注入回调时不启用）
 import { SideMessageSelectionPopover } from '../side-conversation/SideMessageSelectionPopover';
 import { useSideSelectionPopover } from '../side-conversation/useSideSelectionPopover';
@@ -195,6 +198,8 @@ export type AgentChatPanelProps = {
 	aboveMessages?: ReactNode;
 	/** 输入区下方 footer（宿主定制，不传时不渲染） */
 	footer?: ReactNode;
+	/** 输入框上方插件条（宿主注入的 chat.composer.above 出口，不传时不渲染） */
+	composerTopSlot?: ReactNode;
 	t: TFunction;
 	hasConversation: boolean;
 	/** 持久化的历史消息；live 助手气泡由面板内部通过 streamingStore 订阅合成，不从这里传入 */
@@ -463,6 +468,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	senderPrefix,
 	aboveMessages,
 	footer,
+	composerTopSlot,
 	t,
 	hasConversation,
 	persistedMessages,
@@ -2268,6 +2274,17 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		return { isLast, agentOrPlanStreaming, liveThoughtMeta, awaitingAsyncWorkHere };
 	};
 
+	// info 插件槽位上下文：线程/工作区/文案由面板现有 props 组装，工作流 id 缺省 null
+	const chatSlotContext = useMemo<PluginSlotContext>(
+		() => ({
+			threadId: messagesThreadId,
+			workspaceRoot: workspace,
+			activeWorkflowId: null,
+			t,
+		}),
+		[messagesThreadId, workspace, t]
+	);
+
 	const messageNodeAtIndex = (i: number): ReactNode => {
 			const m = displayMessages[i];
 			if (!m) {
@@ -2410,6 +2427,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								onRun={(action) => turnActions.runAction(i, action)}
 							/>
 						) : null}
+						{/* info 插件消息槽：用户消息之后（压缩卡/aside 卡等特殊分支不挂载） */}
+						<PluginSlotOutlet
+							slotId="chat.message.after"
+							context={{
+								...chatSlotContext,
+								messageId: m.id ?? null,
+								messageIndex: i,
+							}}
+						/>
 						{turnActionsMenuIndex === i ? (
 							<TurnActionsContextMenu
 								items={turnActions.actionsFor(i)}
@@ -2608,8 +2634,18 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								/>
 							</div>
 						) : null}
+						{/* info 插件消息槽：助手消息动作行之后（插件可在消息下方挂载 UI） */}
+						<PluginSlotOutlet
+							slotId="chat.message.after"
+							context={{
+								...chatSlotContext,
+								messageId: m.id ?? null,
+								messageIndex: i,
+							}}
+						/>
 						{isFailedPartial && onRetryFailedAssistant && (!showErrorBanner || errorBannerDismissed) ? (
-							// info 历史失败轮 / 横幅关闭后的重试入口：横幅接管期间不重复渲染
+							// info 失败轮重试入口：定位本轮用户消息原样重发（复用 chat:editResend 覆盖语义）；
+							// info 历史失败轮 / 横幅关闭后显示：横幅接管期间不重复渲染（vite 合并语义）
 							<div className="ref-msg-failed-row">
 								{/* info 结构化错误元信息（实时失败轮由 error 事件携带；落库后详情已在正文，此处仅技术标识） */}
 								{m.error && (m.error.statusCode !== undefined || m.error.code) ? (
@@ -3618,6 +3654,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				showGitBranchRow
 				senderPrefix={senderPrefix}
 				footer={footer}
+				slotContext={chatSlotContext}
 				onOpenVoiceDiscussion={openVoiceDiscussion}
 			/>
 		) : null;
@@ -3895,6 +3932,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					showGitBranchRow
 					senderPrefix={senderPrefix}
 					footer={footer}
+					topSlot={composerTopSlot}
+					slotContext={chatSlotContext}
 					onOpenVoiceDiscussion={openVoiceDiscussion}
 				/>
 			) : null}

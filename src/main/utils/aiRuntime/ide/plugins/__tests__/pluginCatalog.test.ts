@@ -102,6 +102,19 @@ describe('parseMarketplaceCatalogPlugins 去重与源拒绝', () => {
     expect(parsed.errors).toHaveLength(1);
     expect(parsed.errors[0]).toMatch(/duplicate/);
   });
+
+  it('npm 源 spec 合法被接受，非法 spec 被拒绝', () => {
+    const parsed = parseMarketplaceCatalogPlugins([
+      { name: 'a', source: { source: 'npm', spec: 'foo@1.0.0' } },
+      { name: 'b', source: { source: 'npm', spec: 'https://example.com/pkg-1.0.0.tgz' } },
+      { name: 'c', source: { source: 'npm', spec: 'foo;rm -rf /' } },
+      { name: 'd', source: { source: 'npm' } },
+    ]);
+    expect(parsed.plugins.map((item) => item.name)).toEqual(['a', 'b']);
+    expect(parsed.errors).toHaveLength(2);
+    expect(parsed.errors[0]).toMatch(/非普通包声明/);
+    expect(parsed.errors[1]).toMatch(/npm 源缺少 spec/);
+  });
 });
 
 describe('loadMarketplaceManifestFile 端到端归一', () => {

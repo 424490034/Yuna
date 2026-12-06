@@ -2,6 +2,7 @@
  * pluginSourceResolver — 市场插件字符串源解析。
  *
  * 解析规则：
+ *   - `npm:` 前缀 / `*.tgz` 直链 / `name@version`：归一为 npm 源（裸名无版本仍为目录语义）；
  *   - `./` 开头：相对市场内容根；
  *   - 裸名（可含相对子路径）：相对 metadata.pluginRoot；
  *   - `git:` 前缀：归一为远程 Git 源；
@@ -12,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { isPathInsideRoot } from './pluginFs';
+import { parseNpmSpec } from './pluginNpmSource';
 import { normalizeGitPrefixedSource } from './pluginSourceCore';
 
 /** 字符串源解析上下文 */
@@ -26,7 +28,8 @@ export interface PluginStringSourceContext {
 export type ResolvedPluginSource =
 	| { kind: 'directory'; dir: string }
 	| { kind: 'github'; repo: string; ref?: string }
-	| { kind: 'git'; url: string; ref?: string };
+	| { kind: 'git'; url: string; ref?: string }
+	| { kind: 'npm'; spec: string };
 
 /** 读取错误码（非对象或无 code 时返回 undefined） */
 function errorCodeOf(error: unknown): string | undefined {
@@ -135,6 +138,11 @@ export function resolvePluginStringSource(
 	}
 	if (normalizeGitPrefixedSource(trimmed)) {
 		return resolveGitPrefixedSource(trimmed);
+	}
+	// info npm 源识别在 http(s)/目录判定之前：tgz 直链与 name@version 不落入 Git 源或目录语义
+	const npmSpec = parseNpmSpec(trimmed);
+	if (npmSpec) {
+		return { kind: 'npm', spec: npmSpec };
 	}
 	// info http(s) 字符串源按远程 Git 源解析（#ref 作为引用）
 	if (/^https?:\/\//i.test(trimmed)) {

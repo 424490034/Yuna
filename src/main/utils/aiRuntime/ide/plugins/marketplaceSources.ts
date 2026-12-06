@@ -2,9 +2,11 @@
  * marketplaceSources — 市场源解析与物化（github/git/url/file/directory 五种源）
  *
  * 职责：
- *   1. parseMarketplaceInput：把用户输入解析为结构化源（SSH/HTTPS git/直链/本地路径/owner/repo）
+ *   1. parseMarketplaceInput：把用户输入解析为结构化源（SSH/HTTPS git/直链/本地路径/owner/repo；
+ *      `git+https://...?path=&ref=` 识别为官方 dsh git 市场 index 地址）
  *   2. cloneRepo（simple-git，--depth 1 + 可选 branch）与 downloadFile（fetch 直链）
- *   3. materializeMarketplaceSourceToTemp：把任意源物化为可读清单（远程源落临时目录，用完清理）
+ *   3. materializeMarketplaceSourceToTemp：把任意源物化为可读清单（远程源落临时目录，用完清理；
+ *      下载内容若为官方 format:1 市场 index 就地转换为内核 marketplace.json）
  *
  * 副作用（git/网络）集中在本模块，便于测试 mock。
  */
@@ -14,9 +16,19 @@ import path from 'node:path';
 import { simpleGit } from 'simple-git';
 import { resolveDownloadProxyEnvOverrides } from '../../core/downloadProxyStore';
 import { resolveDownloadProxyFetch } from '../../core/downloadProxyFetch';
+import { buildGitChildEnv } from '../../../git/gitEnvSanitizer';
 import { formatGitError } from './marketplaceErrors';
-import { resolveMarketplaceManifestPathSync } from './pluginFs';
+import {
+  readJsonFile,
+  resolveMarketplaceManifestPathSync,
+  writeJsonAtomic,
+} from './pluginFs';
 import { isGitPrefixedSource, normalizeGitPrefixedSource } from './pluginSourceCore';
+import {
+  indexToMarketplaceManifestData,
+  isMarketIndexValue,
+  parseMarketIndex,
+} from './pluginMarketIndexCore';
 
 export { formatGitError, toErrorMessage } from './marketplaceErrors';
 
@@ -26,7 +38,7 @@ export type MarketplaceSource =
   | { kind: 'file'; path: string; raw: string }
   | { kind: 'url'; url: string; raw: string }
   | { kind: 'github'; repo: string; ref?: string; raw: string }
-  | { kind: 'git'; url: string; ref?: string; raw: string };
+  | { kind: 'git'; url: string; ref?: string; path?: string; raw: string };
 
 /** 物化结果（临时产物由 cleanup 释放；本地源 isTemp=false） */
 export interface MaterializedMarketplaceSource {
@@ -79,6 +91,23 @@ export async function parseMarketplaceInput(input: string): Promise<MarketplaceS
       kind: 'git',
       url: sshMatch[1],
       ref: sshMatch[3] ? String(sshMatch[3]).trim() : undefined,
+      raw: trimmed,
+    };
+  }
+
+  // info 官方 dsh git 市场 index 地址（git+https://host/repo.git?path=index.json&ref=main）
+  if (/^git\+https:\/\//i.test(trimmed)) {
+    const [base, query = ''] = trimmed.slice(4).split('?');
+    const params = new URLSearchParams(query);
+    const indexPath = params.get('path') ?? undefined;
+    if (indexPath && (path.isAbsolute(indexPath) || indexPath.split(/[/\\]/).includes('..'))) {
+      throw new Error(`Git marketplace index path escapes the repository: ${indexPath}`);
+    }
+    return {
+      kind: 'git',
+      url: base,
+      ref: params.get('ref') ?? undefined,
+      ...(indexPath ? { path: indexPath } : {}),
       raw: trimmed,
     };
   }
@@ -168,18 +197,41 @@ export async function cloneRepo(source: { kind: 'github' | 'git'; repo?: string;
     args.push('--branch', source.ref.trim());
   }
   try {
-    // info 本地下载代理启用时把代理环境注入 git 子进程（git 走 http(s)/ALL_PROXY 环境链）
+    // info 平台 git 子进程环境隔离：剥离宿主 IDE 会话注入变量（GIT_ASKPASS/PAGER 等，见 gitEnvSanitizer），
+    // info 本地下载代理启用时叠加注入代理环境（git 走 http(s)/ALL_PROXY 环境链）
     const proxyEnv = resolveDownloadProxyEnvOverrides();
     await simpleGit()
-      .env({ ...process.env, ...proxyEnv })
+      .env(buildGitChildEnv(proxyEnv))
       .clone(repoUrl, targetDir, args);
   } catch (error) {
     throw new Error(formatGitError(error, 'Git command failed'));
   }
 }
 
-/** 下载远程清单文件（非 2xx 抛错；落盘前确保父目录存在） */
-export async function downloadFile(url: string, targetFile: string): Promise<void> {
+/**
+ * 读取工作目录当前提交号（未初始化 git 或读取失败返回 null）
+ *
+ * 安装时可锁定源提交，便于复现安装内容与升级比对。
+ * 先做 `.git` 存在性判断：普通目录不启动 git 子进程，避免无谓开销。
+ *
+ * @param workDir 仓库工作目录
+ * @returns 提交号；不可用为 null
+ */
+export async function readRepositoryHeadCommit(workDir: string): Promise<string | null> {
+  try {
+    // info `.git` 可能是目录（普通仓库）或文件（worktree/submodule），两者都视为 git 仓库
+    if (!fs.existsSync(path.join(workDir, '.git'))) {
+      return null;
+    }
+    const commit = await simpleGit(workDir).revparse(['HEAD']);
+    const trimmed = commit.trim();
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}
+
+/** 下载远程清单文件（非 2xx 抛错；落盘前确保父目录存在） */export async function downloadFile(url: string, targetFile: string): Promise<void> {
   const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);
   const response = await fetchImpl(url);
   if (!response.ok) {
@@ -201,6 +253,52 @@ export {
   copyPathReplacing,
 } from './marketplaceReplace';
 
+/** 由市场源推导 index 校验用的源地址（错误文案与市场名推导用） */
+function indexUrlOfMarketplaceSource(source: MarketplaceSource): string {
+  if (source.kind === 'url') {
+    return source.url;
+  }
+  if (source.kind === 'github') {
+    return `https://github.com/${source.repo}`;
+  }
+  if (source.kind === 'git') {
+    return source.url;
+  }
+  return path.resolve(source.path);
+}
+
+/**
+ * 就地把官方 dsh 市场 index 转换为内核 marketplace.json；非 index 内容返回 false。
+ * 转换失败（index 非法）抛 MarketIndexError，添加阶段即可见。
+ */
+function convertMarketIndexFileInPlace(manifestPath: string, indexUrl: string): boolean {
+  const raw = readJsonFile<unknown>(manifestPath);
+  if (raw === null || !isMarketIndexValue(raw)) {
+    return false;
+  }
+  writeJsonAtomic(manifestPath, indexToMarketplaceManifestData(parseMarketIndex(raw), indexUrl));
+  return true;
+}
+
+/** 仓库根（或 index path 子目录）内的 index.json 路径；不存在返回 null */
+function resolveGitMarketIndexPathSync(source: Extract<MarketplaceSource, { kind: 'git' }>, repoDir: string): string | null {
+  const relative = source.path ?? 'index.json';
+  const candidate = path.resolve(repoDir, relative);
+  if (!isPathInsideRepository(repoDir, candidate)) {
+    return null;
+  }
+  if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+    return null;
+  }
+  return candidate;
+}
+
+/** 子路径必须落在仓库根内（防 index path 越界） */
+function isPathInsideRepository(repoDir: string, candidate: string): boolean {
+  const rel = path.relative(path.resolve(repoDir), path.resolve(candidate));
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
 /** 把市场源物化为可读清单（远程源落临时目录；失败时清理临时产物） */
 export async function materializeMarketplaceSourceToTemp(source: MarketplaceSource): Promise<MaterializedMarketplaceSource> {
   if (source.kind === 'directory' || source.kind === 'file') {
@@ -217,12 +315,21 @@ export async function materializeMarketplaceSourceToTemp(source: MarketplaceSour
     if (source.kind === 'url') {
       const manifestPath = path.join(tempRoot, 'marketplace.json');
       await downloadFile(source.url, manifestPath);
+      // info 官方 dsh 市场 index：下载内容若为 format:1 index 则就地转换为 marketplace.json
+      convertMarketIndexFileInPlace(manifestPath, source.url);
       return { manifestPath, installLocation: manifestPath, isTemp: true, cleanup: () => fs.rmSync(tempRoot, { recursive: true, force: true }) };
     }
 
     const repoDir = path.join(tempRoot, 'repo');
     await cloneRepo(source, repoDir);
-    const manifestPath = resolveMarketplaceManifestPathSync(repoDir);
+    let manifestPath = resolveMarketplaceManifestPathSync(repoDir);
+    if (!manifestPath && source.kind === 'git') {
+      // info 官方 dsh git index 仓库：仓库内 index.json 兼容为市场清单
+      const indexPath = resolveGitMarketIndexPathSync(source, repoDir);
+      if (indexPath && convertMarketIndexFileInPlace(indexPath, indexUrlOfMarketplaceSource(source))) {
+        manifestPath = resolveMarketplaceManifestPathSync(repoDir);
+      }
+    }
     if (!manifestPath) {
       throw new Error('Marketplace manifest not found in cloned repository.');
     }

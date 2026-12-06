@@ -7,6 +7,7 @@
  * - reload 停用后重新读取清单，失败时回滚旧激活，支持配置热更新不重启进程；
  * - 单个插件激活失败只记录失败原因，不影响其他插件（失败隔离）。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 
 import type { PluginContributionView } from './pluginContribution';
@@ -18,7 +19,18 @@ import {
   assertPluginManifestValid,
   refreshInstalledPluginIntegrityLock,
 } from './pluginRuntimeValidation';
-
+import { convertPluginManifest } from './cordis/pluginManifestConvert';
+import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisActivation';
+import { readPluginConfig } from './cordis/pluginConfigStore';
+import { ensurePluginDependenciesMaterializedAsync } from './pluginDependencyMaterialize';
+import { mountPluginBundleRows, unmountPluginBundleRows } from './pluginBundleRowsMount';
+import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
+import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
+import {
+  isEntryInsidePluginRoot,
+  resolvePluginEntryModulePath,
+} from './pluginEntryResolve';
+import { aiLogger } from '../../../logger';
 /** 插件安装域 */
 export type PluginRuntimeScope = 'user' | 'project';
 /** 已激活插件记录 */
@@ -94,6 +106,181 @@ function unregisterSettings(settingIds: readonly string[]): void {
   }
 }
 
+/** cordis 接入任务串行链（启用与停用严格按序，避免卸载晚到清空新贡献） */
+let cordisSyncChain: Promise<unknown> = Promise.resolve();
+/** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件接入 */
+const CORDIS_SYNC_TASK_TIMEOUT_MS = 60_000;
+
+/**
+ * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
+ *
+ * @param name 任务名（诊断日志用）
+ * @param task 待执行任务
+ * @returns 带护栏的任务包装
+ */
+function withCordisSyncTimeout<T>(name: string, task: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        aiLogger.warn(
+          `[ide-plugin] cordis sync task "${name}" exceeded ${CORDIS_SYNC_TASK_TIMEOUT_MS}ms, releasing queue (original task may still be pending)`,
+        );
+        reject(new Error(`cordis sync task timeout: ${name}`));
+      }, CORDIS_SYNC_TASK_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([task(), timeout]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  };
+}
+
+/**
+ * 把 cordis 接入任务排入串行链
+ *
+ * @param name 任务名（诊断日志用）
+ * @param task 待执行任务
+ * @returns 任务结果
+ */
+function enqueueCordisSync<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const run = cordisSyncChain.then(
+    withCordisSyncTimeout(name, task),
+    withCordisSyncTimeout(name, task),
+  );
+  cordisSyncChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/**
+ * 尝试把插件接入 cordis 运行时（仅 dsh-bundle 形态有代码入口）
+ *
+ * @param installDir 插件安装目录
+ * @param scope 插件作用域（entry id 域后缀判定用）
+ */
+async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeScope): Promise<void> {
+  let converted: ReturnType<typeof convertPluginManifest>;
+  try {
+    converted = convertPluginManifest(installDir);
+  } catch {
+    // info 非 bundle 形态或清单不可识别：跳过运行时接入（贡献仍走磁盘扫描）
+    return;
+  }
+  if (converted.format !== 'dsh-bundle' || !converted.entryModule) {
+    return;
+  }
+  // info 裸包名入口（官方 cordis.patch.yml 常见形态）与相对路径入口统一按共享解析器定位
+  const entryModulePath = resolvePluginEntryModulePath(installDir, converted.entryModule);
+  if (!entryModulePath) {
+    aiLogger.warn(
+      `[ide-plugin] 插件入口包未解析到，已跳过运行时接入 ${installDir}: ${converted.entryModule}`,
+    );
+    return;
+  }
+  // info 安全边界：入口模块必须落在插件目录内
+  if (!isEntryInsidePluginRoot(installDir, entryModulePath)) {
+    aiLogger.warn(`[ide-plugin] 插件入口越界，已拒绝加载 ${installDir}: ${converted.entryModule}`);
+    return;
+  }
+  // info 入口文件不存在时不进运行时（避免每轮加载失败日志噪声）
+  if (!fs.existsSync(entryModulePath)) {
+    aiLogger.warn(`[ide-plugin] 插件入口文件缺失，已跳过运行时接入 ${installDir}: ${converted.entryModule}`);
+    return;
+  }
+  // info 激活前物化依赖（生态约定：插件根共享 node_modules；dependencies 安装 + peer 链接）
+  const materialized = await ensurePluginDependenciesMaterializedAsync(installDir);
+  if (materialized.installError) {
+    aiLogger.warn(`[ide-plugin] 依赖物化未完成（激活继续，hook 兜底） ${installDir}: ${materialized.installError}`);
+  }
+  aiLogger.info(`[ide-plugin] cordis 接入开始 ${installDir}: entry=${converted.entryModule}`);
+  const result = await activateCordisPlugin({
+    installDir,
+    entryModulePath,
+    // info 使用已保存配置（首次为空对象，由插件 Config 默认值补齐）
+    config: readPluginConfig(installDir),
+    baseDir: installDir,
+    configFileName: path.join(installDir, 'cordis.yml'),
+    scope,
+  });
+  aiLogger.info(
+    `[ide-plugin] cordis 接入完成 ${installDir}: ok=${result.ok} active=${result.active}${result.reason ? ` reason=${result.reason}` : ''}`,
+  );
+  if (!result.ok) {
+    // info 运行时接入失败不阻断插件激活（磁盘贡献仍可用），仅记录原因
+    aiLogger.warn(`[ide-plugin] cordis 接入失败 ${installDir}: ${result.reason ?? 'unknown'}`);
+    return;
+  }
+  // info 官方 profile 层栈语义：主入口挂载成功后，装配插件自带的 dsh.bundle.patch
+  //      子行（多模块/带 config/disabled 的行零宿主代码接入；与主入口同模块的行去重）
+  await mountPluginBundleRows(installDir, entryModulePath).catch((error: unknown) => {
+    aiLogger.warn(
+      `[ide-plugin] bundle 子行挂载失败（已隔离） ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+}
+
+/** 从 cordis 运行时卸载插件（无激活记录时为 no-op） */
+function deactivateCordisIfActive(installDir: string): Promise<void> {
+  return enqueueCordisSync(`deactivate:${installDir}`, async () => {
+    // info bundle patch 子行随主入口一并回收（停用/卸载不残留子行条目）
+    await unmountPluginBundleRows(installDir).catch((error: unknown) => {
+      aiLogger.warn(
+        `[ide-plugin] bundle 子行卸载失败（已隔离） ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+    await deactivateCordisPlugin(installDir).catch((error: unknown) => {
+      aiLogger.warn(
+        `[ide-plugin] cordis 卸载失败 ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  });
+}
+
+/**
+ * 校验插件前置检查是否放行
+ *
+ * @param installDir 安装目录
+ * @returns 阻断时的失败原因；通过时 null
+ */
+function assertPreflightPassed(installDir: string): string | null {
+  let manifestPath = path.join(installDir, 'async.plugin.json');
+  try {
+    const snapshot = readPluginDirSnapshotSync(installDir);
+    if (snapshot.manifestPath) {
+      manifestPath = snapshot.manifestPath;
+    }
+  } catch {
+    // info 快照不可读时按约定清单路径回落
+  }
+  let report;
+  try {
+    report = runPluginPreflightForManifest(manifestPath);
+    // info 能力插件没有 preflight 声明时，按其 inject 依赖兜底判定（启用前二次防线）
+    if (report.results.length === 0) {
+      report = runPluginInjectedServicesPreflight(installDir);
+    }
+  } catch (error) {
+    aiLogger.warn(
+      `[ide-plugin] 前置检查执行失败 ${installDir}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return null;
+  }
+  if (!report.blocked) {
+    return null;
+  }
+  const reason = `preflight-blocked: ${report.blockingReasons.join('；')}`;
+  aiLogger.warn(`[ide-plugin] 插件前置检查未通过 ${installDir}: ${reason}`);
+  return reason;
+}
+
 /**
  * 激活单个插件（幂等）。
  * @param target 安装目录与域
@@ -110,6 +297,12 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
   }
   try {
     assertPluginManifestValid(key);
+    // info 前置检查：插件声明了环境依赖时，阻断级失败直接拒绝启用并给出可读原因
+    const preflightBlocked = assertPreflightPassed(key);
+    if (preflightBlocked) {
+      failures.set(key, preflightBlocked);
+      return { ok: false, error: preflightBlocked };
+    }
     const contribution = readContributionForPluginDir(key, target.scope);
     if (!contribution) {
       const error = 'plugin-manifest-not-found-or-disabled';
@@ -125,6 +318,15 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     };
     activations.set(key, activation);
     failures.delete(key);
+    // info bundle 形态插件接入 cordis 运行时（串行排队，启用与停用不会交错）
+    // info 激活任务异常只告警不外抛：串行链已消费 rejection，需在此兜底可见
+    void enqueueCordisSync(`activate:${key}`, () => activateCordisIfBundle(key, target.scope)).catch((error: unknown) => {
+      aiLogger.warn(
+        `[ide-plugin] cordis 接入任务异常 ${key}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    });
     return { ok: true, activation };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -146,9 +348,10 @@ export function deactivatePlugin(installDir: string): boolean {
   }
   unregisterSettings(record.settingIds);
   activations.delete(key);
+  // info 同步从 cordis 运行时卸载并回收贡献
+  void deactivateCordisIfActive(key);
   return true;
 }
-
 /** 停用插件（与 deactivate 同义，便于调用方表达禁用语义） */
 export function disablePlugin(installDir: string): boolean {
   return deactivatePlugin(installDir);
@@ -190,8 +393,13 @@ export function reloadPlugin(target: PluginActivationTarget): PluginActivationRe
  * @returns 同步结果
  */
 export function syncPluginActivations(targets: readonly PluginActivationTarget[]): PluginActivationSyncResult {
+  // info 激活边界守卫：空 installDir 不是激活对象（cordis 聚合视图无安装目录，
+  //      误入会让相对路径解析落到进程 cwd 触发大目录扫描）
   const desired = new Map<string, PluginRuntimeScope>();
   for (const target of targets) {
+    if (typeof target.installDir !== 'string' || target.installDir.trim() === '') {
+      continue;
+    }
     desired.set(activationKey(target.installDir), target.scope);
   }
   const deactivated: string[] = [];
@@ -222,6 +430,16 @@ export function getPluginActivation(installDir: string): PluginRuntimeActivation
   return activations.get(activationKey(installDir));
 }
 
+/**
+ * 等待全部在途 cordis 接入任务收敛（诊断/验收用：激活为异步任务，验收需等其完成）
+ */
+export async function awaitPluginRuntimeSettledAsync(): Promise<void> {
+  await cordisSyncChain.then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
 /** 列出全部激活记录 */
 export function listPluginActivations(): PluginRuntimeActivation[] {
   return [...activations.values()];
@@ -236,6 +454,8 @@ export function listPluginActivationFailures(): PluginActivationFailure[] {
 export function clearPluginRuntimeActivations(): void {
   for (const record of activations.values()) {
     unregisterSettings(record.settingIds);
+    // info 同步卸载 cordis 运行时条目，避免测试间残留
+    void deactivateCordisIfActive(record.installDir);
   }
   activations.clear();
   failures.clear();

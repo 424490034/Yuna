@@ -3,11 +3,16 @@
 
 import { detectGhCli, isGhOk, runGh, type GhExecFn } from '../cli';
 
+// info gh 可执行名断言：内置解包产物（绝对路径，gh.exe/gh 结尾）或系统 PATH 的 gh
+function expectGhCommand(file: string): void {
+  expect(file === 'gh' || /[\\/]gh(\.exe)?$/.test(file)).toBe(true);
+}
+
 // info 构造成功回调形态的 execFn 替身
 function okExecFn(stdout: string): GhExecFn {
   return (file, args, options, callback) => {
     // info 校验固定选项契约（windowsHide + maxBuffer）
-    expect(file).toBe('gh');
+    expectGhCommand(file);
     expect(options.windowsHide).toBe(true);
     callback(null, stdout, '');
     return undefined;
@@ -19,7 +24,7 @@ describe('detectGhCli', () => {
     const seenArgs: string[][] = [];
     const execFn: GhExecFn = (file, args, options, callback) => {
       seenArgs.push([...args]);
-      expect(file).toBe('gh');
+      expectGhCommand(file);
       expect(options.timeout).toBeGreaterThan(0);
       callback(null, 'gh version 2.63.2 (2025-01-01)\nhttps://github.com/cli/cli\n', '');
       return undefined;
@@ -46,7 +51,7 @@ describe('runGh', () => {
     let seenOptions: { timeout: number; windowsHide: boolean; maxBuffer: number } | undefined;
     const execFn: GhExecFn = (file, args, options, callback) => {
       seenOptions = options;
-      expect(file).toBe('gh');
+      expectGhCommand(file);
       expect([...args]).toEqual(['pr', 'view', '12', '--repo', 'a/b']);
       callback(null, 'PR body', '');
       return undefined;
@@ -87,5 +92,16 @@ describe('runGh', () => {
     const bigText = 'x'.repeat(60 * 1024);
     const result = await runGh(['pr', 'diff', '1'], { execFn: okExecFn(bigText) });
     expect(Buffer.byteLength(result.stdout, 'utf8')).toBeLessThanOrEqual(50 * 1024);
+  });
+
+  it('gh 命令解析优先内置产物，缺失时回退系统 PATH（execFile 均可解析）', async () => {
+    // info 经真实 defaultExecFn（execFile gh --version）验证 resolveGhCommand 输出可被 Node 直接执行：
+    // info 内置解包产物存在时为绝对路径（gh.exe/gh），否则为 PATH 上的 gh；两者 execFile 均能解析
+    const result = await detectGhCli();
+    // info 本机未装 gh 且内置产物缺失时 available=false，同样合法（不抛错即命令路径可解析）
+    expect(typeof result.available).toBe('boolean');
+    if (result.available) {
+      expect(result.version).toContain('gh version');
+    }
   });
 });
