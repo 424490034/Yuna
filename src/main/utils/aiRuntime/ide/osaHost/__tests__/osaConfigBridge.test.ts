@@ -27,27 +27,33 @@ describe('osaKeyRefOf', () => {
 });
 
 describe('buildOsaConfig', () => {
-	it('空设置生成仅注释头的空配置（providers 留给 osa 自身引导）', () => {
+	it('空设置输出上游全量模板基底（roles/computer 等段保证 OSA UI 不崩）', () => {
 		const r = buildOsaConfig(makeSnapshot());
-		expect(r.yaml).not.toMatch(/base_url/);
-		expect(r.yaml).not.toMatch(/api_key_env/);
-		expect(r.yaml).not.toMatch(/roles:/);
+		// info 模板基底段齐全（实机验证：缺 roles 段会让 OSA 引导页读 roles.router 崩溃）
+		expect(r.yaml).toContain('roles:');
+		expect(r.yaml).toContain('router:');
+		expect(r.yaml).toContain('computer:');
+		expect(r.yaml).toContain('limits:');
+		// info providers 保留模板默认（deepseek 引用 DEEPSEEK_API_KEY 环境变量）
+		expect(r.yaml).toContain('base_url: https://api.deepseek.com');
 		expect(Object.keys(r.keyEnv)).toHaveLength(0);
 		expect(r.providerModel).toEqual({});
 	});
 
-	it('映射 OpenAI 兼容提供商并生成密钥环境变量', () => {
+	it('映射 OpenAI 兼容提供商并生成密钥环境变量（providers 段整体替换）', () => {
 		const r = buildOsaConfig(
 			makeSnapshot({
 				providers: [{ id: 'deepseek', displayName: '深度求索', baseURL: 'https://api.deepseek.com/v1', apiKey: 'sk-test' }],
 				entries: [{ id: 'ds-chat', providerId: 'deepseek', requestName: 'deepseek-chat' }],
 			}),
 		);
-		expect(r.yaml).toContain('deepseek:');
 		expect(r.yaml).toContain('base_url: "https://api.deepseek.com/v1"');
 		expect(r.yaml).toContain('api_key_env: "LLM_KEY_DEEPSEEK"');
 		expect(r.keyEnv.LLM_KEY_DEEPSEEK).toBe('sk-test');
 		expect(r.providerModel.deepseek).toBe('deepseek-chat');
+		// info 模板其他段保留
+		expect(r.yaml).toContain('roles:');
+		expect(r.yaml).toContain('computer:');
 	});
 
 	it('跳过未配置 baseURL 的提供商（OAuth/内置平台型）', () => {
@@ -61,7 +67,7 @@ describe('buildOsaConfig', () => {
 		expect(Object.keys(r.keyEnv)).toHaveLength(0);
 	});
 
-	it('默认模型映射到 roles.router（提供商已桥接时）', () => {
+	it('默认模型映射到 roles 四角色（提供商已桥接时）', () => {
 		const r = buildOsaConfig(
 			makeSnapshot({
 				defaultModel: 'ds-chat',
@@ -69,12 +75,13 @@ describe('buildOsaConfig', () => {
 				entries: [{ id: 'ds-chat', providerId: 'ds', requestName: 'deepseek-chat' }],
 			}),
 		);
-		expect(r.yaml).toContain('roles:');
-		expect(r.yaml).toContain('provider: ds');
-		expect(r.yaml).toContain('model: "deepseek-chat"');
+		expect(r.yaml).toContain('router:   {provider: ds, model: "deepseek-chat"}');
+		expect(r.yaml).toContain('worker:   {provider: ds, model: "deepseek-chat"}');
+		expect(r.yaml).toContain('reviewer: {provider: ds, model: "deepseek-chat"}');
+		expect(r.yaml).toContain('filter:   {provider: ds, model: "deepseek-chat"}');
 	});
 
-	it('默认模型属于未桥接提供商时不生成 roles 段', () => {
+	it('默认模型属于未桥接提供商时 roles 保留模板默认', () => {
 		const r = buildOsaConfig(
 			makeSnapshot({
 				defaultModel: 'ocp-m',
@@ -85,7 +92,8 @@ describe('buildOsaConfig', () => {
 				],
 			}),
 		);
-		expect(r.yaml).not.toMatch(/roles:/);
+		// info 模板 roles 段原样保留（deepseek 默认）
+		expect(r.yaml).toContain('router:   {provider: deepseek, model: deepseek-flash}');
 	});
 
 	it('requestName 缺失时回落条目 id 作为模型名', () => {

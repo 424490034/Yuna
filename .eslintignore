@@ -60,3 +60,6 @@ src/skills/html-report/assets/**
 
 # Rust 源码导入目录，不参与前端 lint
 rust/ide
+
+# OSA vendored 前端（复制自 open-super-agent/web/src，保留上游代码风格不套本项目规则）
+src/renderer/packages/ide/src/features/harness-osa

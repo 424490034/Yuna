@@ -85,11 +85,20 @@ export function toLogin() {
   location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search)
 }
 
-/** osa-server 请求基路径：经 nodeServer 代理转发到 127.0.0.1 动态端口（54 号设计 §二） */
-const OSA_BASE = '/osa'
+/** osa-server 请求基址：直连 nodeServer（127.0.0.1:<servePort>），/osa 前缀由其反代到 osa-server 动态端口。
+ *  path 由调用方自带 /osa 前缀（全仓 56 处 api('/osa/...')），此处只补协议+主机+端口。
+ *  页面在 Electron 里跑（dev 是 vite origin、生产是 file://），相对路径两者都到不了 nodeServer，
+ *  故与 features/harness/apis/harnessHttp.ts 同源：优先读 electron-store 的 LocalServePort，按环境兜底。 */
+const osaServePort = (): number => {
+  const stored = (window as unknown as { electron?: { store?: { get: (k: string) => unknown } } }).electron?.store?.get('LOCAL_SERVE_PORT')
+  const n = typeof stored === 'number' ? stored : NaN
+  if (!Number.isNaN(n) && n > 0) return n
+  return (process.env.NODE_ENV ?? 'production').toLowerCase() === 'development' ? 13114 : 14520
+}
+const OSA_BASE = () => `http://127.0.0.1:${osaServePort()}`
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
-  const r = await fetch(OSA_BASE + path, {
+  const r = await fetch(OSA_BASE() + path, {
     method: opts.method || 'GET',
     headers: opts.body ? { 'content-type': 'application/json' } : undefined,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -192,7 +201,7 @@ async function checkBuild() {
   if (!BUILD || state.newBuild || Date.now() - buildCheckedAt < 5 * 60_000) return
   buildCheckedAt = Date.now()
   try {
-    const r = await fetch('/osa/api/build')
+    const r = await fetch(OSA_BASE() + '/osa/api/build')
     if (r.ok) sawBuild((await r.json()).build)
   } catch { /* 连不上：重连后会再看 */ }
 }
@@ -460,9 +469,8 @@ document.addEventListener('visibilitychange', () => {
 })
 
 export function connect() {
-  // info WS 经 nodeServer 代理（/osa/ws → osa-server /ws）；本窗口页面协议即代理协议
-  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://'
-  ws = new WebSocket(proto + location.host + '/osa/ws')
+  // info WS 直连 nodeServer（/osa/ws 经其 upgrade 透传到 osa-server）；与 api() 同基址
+  ws = new WebSocket(`ws://127.0.0.1:${osaServePort()}/osa/ws`)
   ws.onopen = () => { set({ connected: true }); reportVisibility(); if (state.ready) resync() }
   ws.onclose = () => {
     set({ connected: false })
