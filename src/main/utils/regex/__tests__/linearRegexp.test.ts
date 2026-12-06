@@ -145,9 +145,14 @@ describe('LinearRegExp · 安全边界', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it('环视、反向引用、Unicode 属性显式拒绝', () => {
-    expect(() => new LinearRegExp('a(?=b)')).toThrow(UnsupportedPatternError);
-    expect(() => new LinearRegExp('(?<=a)b')).toThrow(UnsupportedPatternError);
+  it('环视回退原生匹配，其余不可线性化语法仍拒绝', () => {
+    // info 环视语法无法线性化：回退原生匹配（输入上限内）
+    expect(new LinearRegExp('a(?=b)').test('ab')).toBe(true);
+    expect(new LinearRegExp('a(?=b)').test('ac')).toBe(false);
+    expect(new LinearRegExp('(?<=a)b').test('ab')).toBe(true);
+    expect(new LinearRegExp('foo(?!bar)').test('foo baz')).toBe(true);
+    expect(new LinearRegExp('foo(?!bar)').test('foobar')).toBe(false);
+    // info 反向引用、Unicode 属性仍显式拒绝
     expect(() => new LinearRegExp('(a)\\1')).toThrow(UnsupportedPatternError);
     expect(() => new LinearRegExp('\\p{Letter}')).toThrow(UnsupportedPatternError);
   });

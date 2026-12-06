@@ -81,7 +81,14 @@ function parseFrontmatterValues(metaLines: readonly string[]): Map<string, Front
     const items: string[] = [];
     let cursor = index + 1;
     while (cursor < metaLines.length) {
-      const item = LIST_ITEM.exec(metaLines[cursor]);
+      const rawLine = metaLines[cursor];
+      const trimmedLine = rawLine.trim();
+      // info 块序列内允许注释与空行，避免多条件规则被注释中断
+      if (trimmedLine === '' || trimmedLine.startsWith('#')) {
+        cursor += 1;
+        continue;
+      }
+      const item = LIST_ITEM.exec(rawLine);
       if (!item) {
         break;
       }

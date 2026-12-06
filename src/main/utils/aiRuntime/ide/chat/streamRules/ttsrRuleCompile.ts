@@ -184,7 +184,7 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
     const translated = translateInlineFlags(pattern);
     const patternFlags = mergeRegexFlags(baseFlags, translated.flags);
     try {
-      // info 编译校验：不支持线性化的语法在此拒绝，绝不回退到回溯执行
+      // info 编译校验：环视语法回退原生匹配（输入有界），其余不可线性化语法在此拒绝
       new LinearRegExp(translated.source, patternFlags);
       validPatterns.push(translated.source);
       flags = mergeRegexFlags(flags, translated.flags);
