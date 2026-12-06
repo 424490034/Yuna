@@ -550,6 +550,8 @@ export function useSettings(
 					cacheWarmingMode: cleaned.cacheWarmingMode,
 					toolPermissionRules: dedupeToolPermissionRules(cleaned.toolPermissionRules ?? []),
 					shouldAvoidPermissionPrompts: cleaned.shouldAvoidPermissionPrompts,
+					// info 意外停检测模式随 agent 域落盘，主进程续跑调度即时读取
+					unexpectedStopDetection: cleaned.unexpectedStopDetection,
 					memoryExtraction: cleaned.memoryExtraction,
 					diskSkillEnabledOverrides: cleaned.diskSkillEnabledOverrides,
 					inheritedSkillOverrides: cleaned.inheritedSkillOverrides,
@@ -1037,6 +1039,10 @@ export function useSettings(
 			backgroundTaskRevive: ag?.backgroundTaskRevive ?? defs.backgroundTaskRevive,
 			subagentPerCallModel: ag?.subagentPerCallModel ?? defs.subagentPerCallModel,
 			subagentExcludeAgentsMd: ag?.subagentExcludeAgentsMd ?? defs.subagentExcludeAgentsMd,
+			unexpectedStopDetection:
+				ag?.unexpectedStopDetection === 'none' || ag?.unexpectedStopDetection === 'smart'
+					? ag.unexpectedStopDetection
+					: defs.unexpectedStopDetection,
 			memoryExtraction: ag?.memoryExtraction !== undefined ? { ...ag.memoryExtraction } : undefined,
 			// info 四期第八轮扩展域回填（宽松归一：非法形状回落缺省）
 			costGate: sanitizeCostGate(ag?.costGate),

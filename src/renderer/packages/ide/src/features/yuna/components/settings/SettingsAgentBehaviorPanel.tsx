@@ -110,6 +110,16 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 		[t]
 	);
 
+	/** 意外停检测模式选项 */
+	const unexpectedStopOptions = useMemo(
+		() => [
+			{ value: 'mechanical', label: t('agentSettings.unexpectedStopMechanical') },
+			{ value: 'smart', label: t('agentSettings.unexpectedStopSmart') },
+			{ value: 'none', label: t('agentSettings.unexpectedStopNone') },
+		],
+		[t]
+	);
+
 	/** 工具权限规则编辑态（index=-1 表示新增草稿） */
 	const [toolRuleEditor, setToolRuleEditor] = useState<{
 		mode: 'create' | 'edit';
@@ -822,6 +832,19 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					>
 						<span className="ref-settings-toggle-knob" />
 					</button>
+				</div>
+				{/* info 意外停检测：mechanical 确定性承诺检测 / smart 裁判分类 / none 关闭 */}
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.unexpectedStopTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.unexpectedStopDesc')}</p>
+					</div>
+					<VoidSelect
+						ariaLabel={t('agentSettings.unexpectedStopTitle')}
+						value={v.unexpectedStopDetection ?? 'mechanical'}
+						onChange={(next) => patch({ unexpectedStopDetection: next as 'none' | 'mechanical' | 'smart' })}
+						options={unexpectedStopOptions}
+					/>
 				</div>
 				{/* info 子代理完成度探测：周期侧轮自评 0–100%，子任务面板展示进度（默认开启） */}
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">

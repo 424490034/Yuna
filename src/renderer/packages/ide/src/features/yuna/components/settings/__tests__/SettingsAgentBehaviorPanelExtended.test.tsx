@@ -99,6 +99,17 @@ describe('AB7 blob 外置设置卡', () => {
 	});
 });
 
+describe('意外停检测设置', () => {
+	it('缺省 mechanical，可切换为 smart', async () => {
+		await renderHost();
+		const trigger = screen.getByRole('button', { name: '意外停检测' });
+		expect(trigger).toHaveTextContent('确定性检测（mechanical）');
+		fireEvent.click(trigger);
+		fireEvent.click(screen.getByRole('option', { name: '智能判定（smart）' }));
+		expect(screen.getByRole('button', { name: '意外停检测' })).toHaveTextContent('智能判定（smart）');
+	});
+});
+
 describe('行为档位迁移', () => {
 	it('执行与安全页不再渲染行为档位卡', async () => {
 		await renderHost();

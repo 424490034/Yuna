@@ -306,6 +306,8 @@ export function useSettingsPersistence(
 					anthropicMessageThreads: agentCustomization.anthropicMessageThreads,
 					subagentWorker: agentCustomization.subagentWorker,
 					prewalkImplementation: agentCustomization.prewalkImplementation,
+					// info 意外停检测模式随 agent 域落盘，主进程续跑调度即时读取
+					unexpectedStopDetection: agentCustomization.unexpectedStopDetection,
 					accountPools: agentCustomization.accountPools,
 				},
 				editor: editorSettings,

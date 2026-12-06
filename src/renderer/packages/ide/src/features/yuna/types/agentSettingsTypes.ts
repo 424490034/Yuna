@@ -410,6 +410,11 @@ export type AgentCustomization = {
 	 */
 	autoContinuation?: { enabled?: boolean; maxRounds?: number };
 	/**
+	 * 意外停检测模式：mechanical 用确定性承诺检测恢复（缺省），smart 用 judge 分类文本停
+	 * （无 judge 时回落确定性检测），none 关闭。
+	 */
+	unexpectedStopDetection?: 'none' | 'mechanical' | 'smart';
+	/**
 	 * 子代理完成度探测（周期侧轮自评 0–100%）。
 	 * 未设置默认开启；显式 false 关闭。
 	 */
@@ -506,6 +511,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	shouldAvoidPermissionPrompts: false,
 	// info 通用续跑默认开启（3 轮），用户可在「智能体行为」关闭
 	autoContinuation: { enabled: true, maxRounds: 3 },
+	// info 意外停检测缺省 mechanical：确定性信号续跑，不依赖裁判模型
+	unexpectedStopDetection: 'mechanical',
 	// info 子代理完成度探测默认开启，用户可在「智能体行为」关闭
 	subagentCompletionProbe: true,
 	// info 子代理按调用模型默认关闭（开启后 TaskCreate 才对外声明 model 字段）
