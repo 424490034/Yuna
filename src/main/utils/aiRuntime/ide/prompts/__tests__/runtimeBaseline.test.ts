@@ -268,6 +268,7 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
       'runtime.continuation.manualContinue',
       'runtime.seanceSubagent.system',
       'runtime.subagentYieldReminder',
+      'runtime.subagentContinueNudge',
     ];
     for (const key of phase4Keys) {
       expect(getBuiltinPrompt(key)).not.toBeNull();

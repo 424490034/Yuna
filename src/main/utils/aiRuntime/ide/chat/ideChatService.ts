@@ -15686,6 +15686,35 @@ export async function buildIdeToolSet(
                 );
                 continue;
               }
+              // info 结构化子代理：本轮无工具调用即结束、且未调用 yield 时补续跑提醒
+              // info （非预算收尾阶梯：每轮须以工具调用结束或以 yield 提交，避免“说要做却又停下”）
+              const structuredOutput = (task.outputSchema ?? matchedDef?.output) !== undefined;
+              if (
+                structuredOutput &&
+                subYieldedResult === undefined &&
+                subFinishReason !== 'tool-calls' &&
+                producedOutput &&
+                task.status === 'running' &&
+                !requestBudgetState.wrapUpSent &&
+                !requestBudgetState.hardStopSent &&
+                !stepBudgetExhausted &&
+                !subWorkerBudgetExhausted &&
+                subAgentYieldRetries < SUB_AGENT_YIELD_MAX_RETRIES &&
+                subRound < SUB_AGENT_ROUND_MAX
+              ) {
+                subAgentYieldRetries += 1;
+                const continueReminder = `${catalogPromptText(
+                  'runtime.subagentContinueNudge',
+                  '你上一轮没有调用任何工具就结束了，但任务尚未标记完成。每轮必须以工具调用结束：未完成则继续调用下一步工具，完成则调用 yield 提交最终结果，阻塞则调用 yield 标记 partial/blocked。不要只以文字结束本轮。',
+                )}\nReminder ${subAgentYieldRetries}/${SUB_AGENT_YIELD_MAX_RETRIES}`;
+                subTurnMessages.push({ role: 'user', content: continueReminder });
+                subAgentRegistry.appendUserMessages(task.id, [continueReminder]);
+                subAgentRegistry.clearLive(task.id);
+                aiLogger.info(
+                  `[ide-agent] 子代理无工具续跑提醒: taskId=${task.id}, attempt=${subAgentYieldRetries}`,
+                );
+                continue;
+              }
               // info workpool worker：本轮产出压入池结果队列，并驻留等待下一批输入
               // info 空输入 = worker 被停止/池关闭 → 走终态收敛
               if (keepAlive) {
