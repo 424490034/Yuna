@@ -24174,74 +24174,120 @@ button.ref-scm-section-head--toggle:hover {
   line-height: 1.5;
 }
 
-/* info DSH plugins.row.config 宿主容器：官方 Plugin Manager RowDetail 三段式复刻
-   （面包屑/行标题/detailSections）。仅颜色随 IDE 主题（--void-* 令牌），结构对齐官方。 */
+/* info DSH plugins.row.config 宿主容器：官方 Plugin Manager RowDetail 逐值复刻
+   （detailTop/crumb → detailHead → detailMain → detailSections；PluginManagerPage.module.css
+   官方源值：标题 20px/500、面包屑 12.5px tertiary、rowId 12px mono tertiary、
+   描述 14px secondary、分区间距 32px、页面 max-width 960 + 底部 48px 留白）。
+   仅颜色随 IDE（--dsw-alias-* 经既有别名层映射到 --void-*），结构尺寸对齐官方。 */
 .ref-dsh-rowconfig {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.ref-dsh-rowconfig-breadcrumb {
-  display: flex;
   align-items: center;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 28px 0 48px;
+  gap: 0;
 }
 
-.ref-dsh-rowconfig-back {
+.ref-dsh-rowconfig > * {
+  width: 100%;
+}
+
+/* 官方 crumb：纯文字钮 + 旋转 chevron，tertiary → hover primary */
+.ref-dsh-rowconfig-top {
+  display: flex;
+  flex-direction: column;
+}
+
+.ref-dsh-rowconfig-crumb {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 0;
   border: none;
-  border-radius: var(--void-radius-sm, 8px);
-  background: transparent;
-  color: var(--void-fg-2);
-  font-size: 12px;
+  background: none;
+  color: var(--dsw-alias-label-tertiary, var(--void-fg-3));
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 18px;
   cursor: pointer;
 }
 
-.ref-dsh-rowconfig-back:hover {
-  background: var(--void-bg-2);
-  color: var(--void-fg-1);
+.ref-dsh-rowconfig-crumb:hover {
+  color: var(--dsw-alias-label-primary, var(--void-fg-1));
 }
 
+.ref-dsh-rowconfig-crumb:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, var(--void-accent));
+  outline-offset: 2px;
+}
+
+.ref-dsh-rowconfig-crumbIcon {
+  flex: none;
+  transform: rotate(90deg);
+}
+
+/* 官方 detailHead：标题 20px/500，与面包屑间距 32px */
 .ref-dsh-rowconfig-head {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 12px;
+  margin: 32px 0 0;
 }
 
 .ref-dsh-rowconfig-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--void-fg-1);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  color: var(--dsw-alias-label-primary, var(--void-fg-1));
 }
 
+/* 官方 detailMain：rowId + 描述，间距 8px、距标题 20px */
+.ref-dsh-rowconfig-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 20px;
+}
+
+/* 官方 detailName：12px tertiary + mono，无背景块 */
 .ref-dsh-rowconfig-id {
-  align-self: flex-start;
-  padding: 2px 6px;
-  border-radius: var(--void-radius-sm, 6px);
-  background: var(--void-bg-2);
-  color: var(--void-fg-3);
-  font-size: 11px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary, var(--void-fg-3));
 }
 
+.ref-dsh-rowconfig-id code {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+/* 官方 detailDesc：14px secondary（行描述有值时） */
 .ref-dsh-rowconfig-desc {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--void-fg-3);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary, var(--void-fg-2));
 }
 
+/* 官方 detailSections：分区间距 32px、距头部 32px */
 .ref-dsh-rowconfig-sections {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  /* info 插件贡献经 .ref-plugin-slot-scope 渲染（Outlet 同款容器）：dsw 别名令牌在此生效 */
+  gap: 32px;
+  margin-top: 32px;
+  min-width: 0;
 }
 
-.ref-dsh-rowconfig-sections > .ref-plugin-slot-scope {
+/* info 插件贡献经 .ref-plugin-slot-scope 渲染（Outlet 同款容器）：dsw 别名令牌在此生效 */
+.ref-dsh-rowconfig-sections > .ref-dsh-rowconfig-slot > .ref-plugin-slot-scope {
   display: contents;
 }
 

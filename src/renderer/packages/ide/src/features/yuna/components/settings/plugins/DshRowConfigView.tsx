@@ -37,6 +37,8 @@ export interface DshRowConfigViewProps {
   pluginId: string;
   /** 插件展示名（标题区） */
   pluginName: string;
+  /** 行 id（官方 rowId；与标题同名时官方不重复显示 code 行） */
+  rowId?: string;
   /** 行元数据描述（有值时官方不渲染 summary 视图） */
   description?: string;
   /** 返回插件列表回调（面包屑） */
@@ -145,7 +147,7 @@ function renderContribution(contribution: RowConfigContribution, context: Plugin
  * @returns 配置视图；插件无 rowConfig 贡献时为 null
  */
 export function DshRowConfigView(props: DshRowConfigViewProps): ReactNode {
-  const { shell, pluginId, pluginName, description, onBack } = props;
+  const { shell, pluginId, pluginName, rowId, description, onBack } = props;
   const { t } = useI18n();
   const contributions = useRowConfigContributions(pluginId);
 
@@ -193,23 +195,31 @@ export function DshRowConfigView(props: DshRowConfigViewProps): ReactNode {
   };
 
   return (
+    // info 官方 PluginManagerPage.page 容器语义：居中列 + max-width 960 + 底部留白
     <div className="ref-dsh-rowconfig" data-plugin-row-detail={pluginId}>
-      {/* 官方面包屑：返回插件列表 */}
-      <div className="ref-dsh-rowconfig-breadcrumb">
-        <button type="button" className="ref-dsh-rowconfig-back" onClick={onBack}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      {/* 官方 detailTop：面包屑（crumb 纯文字钮 + 旋转 chevron） */}
+      <div className="ref-dsh-rowconfig-top">
+        <button type="button" className="ref-dsh-rowconfig-crumb" onClick={onBack}>
+          <svg className="ref-dsh-rowconfig-crumbIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
             <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <span>{t('settings.plugins.rowConfig.back')}</span>
         </button>
       </div>
-      {/* 官方行标题区：插件名 + rowId code 行 */}
+      {/* 官方 detailHead：标题（20px/500，与面包屑间距 32px） */}
       <div className="ref-dsh-rowconfig-head" data-plugin-config>
-        <h3 className="ref-dsh-rowconfig-title">{pluginName}</h3>
-        <code className="ref-dsh-rowconfig-id">{pluginId}</code>
+        <h2 className="ref-dsh-rowconfig-title">{pluginName}</h2>
+      </div>
+      {/* 官方 detailMain：rowId 与标题同名不重复显示（官方 rowTitle === row.rowId ? null : detailName） */}
+      <div className="ref-dsh-rowconfig-main">
+        {rowId && rowId !== pluginName ? (
+          <p className="ref-dsh-rowconfig-id">
+            <code>{rowId}</code>
+          </p>
+        ) : null}
         {description ? <p className="ref-dsh-rowconfig-desc">{description}</p> : null}
       </div>
-      {/* 官方 detailSections：summary（行无描述时）/ page（配置表单）分开渲染 */}
+      {/* 官方 detailSections：summary（行无描述时）/ page（配置表单），分区间距 32px */}
       <div className="ref-dsh-rowconfig-sections" data-plugin-config>
         {/* info 官方语义：行元数据缺 description 才渲染 summary（行简介回落） */}
         {!description

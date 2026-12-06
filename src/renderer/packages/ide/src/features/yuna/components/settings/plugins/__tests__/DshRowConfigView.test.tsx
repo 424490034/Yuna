@@ -65,7 +65,7 @@ describe('DshRowConfigView', () => {
       }),
     );
     expect(container.querySelector('[data-plugin-row-detail]')).not.toBeNull();
-    expect(container.querySelector('.ref-dsh-rowconfig-back')).not.toBeNull();
+    expect(container.querySelector('.ref-dsh-rowconfig-crumb')).not.toBeNull();
     expect(screen.getByText('Demo Plugin')).not.toBeNull();
     // info 贡献同时收到 summary 与 page 两种形态（官方 renderSlot 两次分发）
     expect(views).toEqual(expect.arrayContaining(['summary', 'page']));
@@ -104,7 +104,7 @@ describe('DshRowConfigView', () => {
         },
       }),
     );
-    fireEvent.click(container.querySelector('.ref-dsh-rowconfig-back') as HTMLElement);
+    fireEvent.click(container.querySelector('.ref-dsh-rowconfig-crumb') as HTMLElement);
     expect(backCalled).toBe(true);
   });
 
@@ -115,4 +115,5 @@ describe('DshRowConfigView', () => {
     expect(mod.countRowConfigContributions('user:/other')).toBe(0);
   });
 });
+
 

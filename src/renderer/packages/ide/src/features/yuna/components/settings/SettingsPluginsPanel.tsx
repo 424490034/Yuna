@@ -117,7 +117,12 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	// info 插件配置弹窗目标（null 表示关闭）
 	const [configTarget, setConfigTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
 	// info DSH 行配置视图目标（官方 plugins.row.config 槽：包内有注册时点配置切到该视图，null 表示关闭）
-	const [rowConfigTarget, setRowConfigTarget] = useState<{ pluginId: string; pluginName: string; description: string | null } | null>(null);
+	const [rowConfigTarget, setRowConfigTarget] = useState<{
+		pluginId: string;
+		pluginName: string;
+		rowId: string;
+		description: string | null;
+	} | null>(null);
 	// info 插件诊断弹窗目标（null 表示关闭）
 	const [doctorTarget, setDoctorTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
 	// info bundle patch 行级开关弹窗（null 表示关闭；行视图来自 plugins:listBundleRows）
@@ -522,6 +527,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					shell={shell}
 					pluginId={rowConfigTarget.pluginId}
 					pluginName={rowConfigTarget.pluginName}
+					rowId={rowConfigTarget.rowId}
 					description={rowConfigTarget.description ?? undefined}
 					onBack={() => setRowConfigTarget(null)}
 				/>
@@ -712,7 +718,12 @@ export function SettingsPluginsPanel({ shell }: Props) {
 											//      否则回落 Schemastery schema 弹窗（自有格式插件）
 											const pluginId = `${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`;
 											if (countRowConfigContributions(pluginId) > 0) {
-												setRowConfigTarget({ pluginId, pluginName: plugin.displayName, description: plugin.description });
+												setRowConfigTarget({
+													pluginId,
+													pluginName: plugin.displayName,
+													rowId: plugin.pluginName,
+													description: plugin.description,
+												});
 											} else {
 												setConfigTarget({ installDir: plugin.installDir, pluginName: plugin.displayName });
 											}
