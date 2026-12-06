@@ -35,6 +35,40 @@ export interface RuleScanInput {
   onTelemetry: (event: TtsrStreamTelemetryEvent) => void;
 }
 
+/**
+ * 解码工具流中的 JSON 字符串转义（仅用于 warn 匹配，不回写缓冲）。
+ * 工具参数以 JSON 文本流入，代码里的引号/换行是 `\"` / `\n`；不解码则带引号或行锚点的规则无法命中。
+ * @param text 原始缓冲
+ * @returns 解码后的文本
+ */
+export function decodeToolEscapes(text: string): string {
+  return text.replace(/\\(u[0-9a-fA-F]{4}|["\\/bfnrt])/g, (_all, esc: string) => {
+    if (esc[0] === 'u') {
+      return String.fromCharCode(Number.parseInt(esc.slice(1), 16));
+    }
+    switch (esc) {
+      case '"':
+        return '"';
+      case '\\':
+        return '\\';
+      case '/':
+        return '/';
+      case 'b':
+        return '\b';
+      case 'f':
+        return '\f';
+      case 'n':
+        return '\n';
+      case 'r':
+        return '\r';
+      case 't':
+        return '\t';
+      default:
+        return esc;
+    }
+  });
+}
+
 /** 构造单条校正提示 */
 function noticeOf(rule: CompiledTtsrStreamRule, match: TtsrStreamMatch): TtsrStreamNotice {
   const needsCorrection = match.action === 'warn' || match.action === 'interrupt';
@@ -154,6 +188,39 @@ export function scanTtsrRule(input: RuleScanInput): RuleScanResult {
     }
     if (state.interrupted) {
       break;
+    }
+  }
+  // info 工具流是 JSON 转义文本：原始缓冲未命中时，对解码文本再扫一次（仅 warn，不回写缓冲）
+  if (
+    matches.length === 0 &&
+    !state.interrupted &&
+    input.source === 'tool' &&
+    rule.action === 'warn' &&
+    runtime.fires < limit
+  ) {
+    const decoded = decodeToolEscapes(state.buffer);
+    if (decoded !== state.buffer) {
+      for (const regex of runtime.regexes) {
+        regex.lastIndex = 0;
+        const found = regex.exec(decoded);
+        if (!found || found[0].length === 0) {
+          continue;
+        }
+        const match: TtsrStreamMatch = {
+          ruleName: rule.name,
+          action: 'warn',
+          excerpt: excerptOf(found[0]),
+          start: found.index,
+          end: found.index + found[0].length,
+          applied: false,
+          reason: 'tool-stream-decoded',
+        };
+        runtime.fires += 1;
+        matches.push(match);
+        notices.push(noticeOf(rule, match));
+        emitMatch(input, match);
+        break;
+      }
     }
   }
   return { matches, notices };
