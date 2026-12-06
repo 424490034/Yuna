@@ -148,11 +148,14 @@ export async function ensureOsaServer(): Promise<number | null> {
 	const keyEnv = lastOsaKeyEnv();
 	// info OSA 语义：OSA_CONFIG 是相对 OSA_ROOT 的文件名（config.rs::config_path 用 ROOT.join(name)），
 	// OSA_ROOT 缺省为进程 CWD；因此把 OSA_ROOT 指到数据目录、OSA_CONFIG 只给文件名。
+	// OSA_RUNTIME_DIR：uv/Python 运行时自举下载目录（runtime.rs：设了才下载，PATH 最前插入 bin）。
+	const runtimeDir = path.join(osaDataDir(), 'runtime');
 	const env: Record<string, string | undefined> = {
 		...process.env,
 		OSA_ROOT: osaDataDir(),
 		OSA_CONFIG: 'config.yaml',
 		OSA_DATA_DIR: osaDataDir(),
+		OSA_RUNTIME_DIR: runtimeDir,
 		// info 宿主标识：解锁 osa 的 host（本机）电脑后端（pc.rs host_allowed 只认 OSA_DESKTOP 或 macOS）
 		OSA_DESKTOP: '1',
 		...keyEnv,
