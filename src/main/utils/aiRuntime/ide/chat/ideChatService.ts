@@ -550,9 +550,9 @@ import { getToolChoiceQueue, resetToolChoiceQueue } from './toolChoiceQueueRegis
 import { buildResolveToolSet } from './resolveTools';
 import {
   createSoftToolEscalationState,
-  observeSoftToolEscalation,
   type SoftToolEscalationState,
 } from './providerStopRecoveryCore';
+import { decidePendingResolveToolChoice } from './resolveEscalationCore';
 import {
   buildKnowledgeBaseSection,
   buildKnowledgeDocumentSection,
@@ -25498,23 +25498,19 @@ export async function runIdeChatTurn(
               | ReadonlyArray<{ toolCalls?: ReadonlyArray<{ toolName?: string }> }>
               | undefined
           )?.at(-1);
-          const calls = lastStep?.toolCalls ?? [];
-          const satisfied = calls.some(
-            (call) => call.toolName === 'resolve' || call.toolName === 'reject',
-          );
-          const decision = observeSoftToolEscalation(pendingState.escalation, {
+          const decision = decidePendingResolveToolChoice({
             requirementId: pendingState.requirementId,
-            satisfied,
+            lastToolCalls: lastStep?.toolCalls ?? [],
+            escalation: pendingState.escalation,
+            supportsForcedToolChoice:
+              resolution.config.capabilities?.supportsForcedToolChoice !== false,
           });
-          if (decision.action === 'abandon') {
+          if (decision.clearRequirement) {
             pendingState.requirementId = null;
-          } else if (
-            decision.action === 'force' &&
-            resolution.config.capabilities?.supportsForcedToolChoice !== false
-          ) {
+          } else if (decision.forceToolName !== undefined) {
             return {
               ...(base ?? {}),
-              toolChoice: { type: 'tool' as const, toolName: 'resolve' },
+              toolChoice: { type: 'tool' as const, toolName: decision.forceToolName },
             };
           }
         }
