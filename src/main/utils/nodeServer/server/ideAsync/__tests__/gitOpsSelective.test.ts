@@ -5,8 +5,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { gitOpsSelectiveHandlers } from '../gitOpsSelective';
-import { resetPiNativesForTests, setPiNativesModuleForTests } from '../../../../aiRuntime/ide/chat/commit/piNativesVcs';
-import { createFakePiNativesModule } from '../../../../aiRuntime/ide/chat/commit/__tests__/helpers/fakePiNatives';
+import { resetIdeNativesForTests, setIdeNativesModuleForTests } from '../../../../aiRuntime/ide/chat/commit/ideNativesVcs';
+import { createFakeIdeNativesModule } from '../../../../aiRuntime/ide/chat/commit/__tests__/helpers/fakeIdeNatives';
 import { journalDirForThread, journalForThread } from '../../../../aiRuntime/ide/chat/commit/changeJournalService';
 import {
 	createSelectiveRepo,
@@ -21,7 +21,7 @@ describe('git:commitSelective', () => {
 	let threadId = '';
 
 	beforeEach(() => {
-		setPiNativesModuleForTests(createFakePiNativesModule());
+		setIdeNativesModuleForTests(createFakeIdeNativesModule());
 		repo = createSelectiveRepo('selective-rpc-');
 		threadId = `rpc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 		repo.write('a.txt', 'one\ntwo\n');
@@ -30,7 +30,7 @@ describe('git:commitSelective', () => {
 	});
 
 	afterEach(async () => {
-		resetPiNativesForTests();
+		resetIdeNativesForTests();
 		repo.cleanup();
 		await fs.rm(journalDirForThread(threadId), { recursive: true, force: true });
 	});

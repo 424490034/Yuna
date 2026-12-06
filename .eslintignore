@@ -57,3 +57,6 @@ src/skills/html-report/assets/**
 # eslint ignores hidden directories by default:
 # https://github.com/eslint/eslint/issues/8429
 !.erb
+
+# Rust 源码导入目录，不参与前端 lint
+rust/ide

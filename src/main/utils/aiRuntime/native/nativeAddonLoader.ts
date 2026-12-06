@@ -9,11 +9,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
-  PiNativesError,
+  IdeNativesError,
   type NativeAddonInfo,
   type NativeApi,
   type NativeCapability,
 } from './nativeTypes';
+
+/** 主包 scope */
+const CORE_SCOPE = '@yuna-platform';
+/** 主包名 */
+const CORE_PACKAGE = 'ide-natives';
+/** 当前平台标签 */
+const platformTag = `${process.platform}-${process.arch}`;
+/** 当前平台 addon 文件名 */
+const addonName = `yuna_natives.${platformTag}.node`;
+/** 旧包 scope，仅用于诊断 */
+const LEGACY_SCOPE = '@oh-my-pi';
+/** 旧平台 leaf 目录名，仅用于诊断 */
+const legacyLeafName = `pi-natives-${platformTag}`;
 
 /** 各能力必须存在的导出 */
 const REQUIRED_EXPORTS: Record<NativeCapability, readonly string[]> = {
@@ -40,7 +53,7 @@ let cached: LoadedNativeAddon | null = null;
 /** 测试注入值：undefined 未注入，null 模拟不可用 */
 let injected: LoadedNativeAddon | null | undefined;
 /** 加载失败缓存：本进程内不重复扫描文件系统 */
-let failure: PiNativesError | null = null;
+let failure: IdeNativesError | null = null;
 
 /** 判断是否为普通对象 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -58,9 +71,33 @@ function unique(list: string[]): string[] {
   return Array.from(new Set(list));
 }
 
+/** 返回当前平台内置 addon 候选路径 */
+function addonCandidates(root: string): string[] {
+  return [
+    path.join(root, CORE_SCOPE, CORE_PACKAGE, 'native', addonName),
+    path.join(root, CORE_SCOPE, `${CORE_PACKAGE}-${platformTag}`, addonName),
+  ];
+}
+
+/** 返回旧布局候选目录，仅用于失败诊断 */
+function legacyCandidateDirs(root: string): string[] {
+  return [path.join(root, LEGACY_SCOPE, legacyLeafName)];
+}
+
+/** 汇总所有候选根下的期望路径，用于失败诊断 */
+function describeCandidates(input: NativeRootInput): string {
+  const primary: string[] = [];
+  const legacy: string[] = [];
+  for (const root of resolveNativeAddonRoots(input)) {
+    primary.push(...addonCandidates(root));
+    legacy.push(...legacyCandidateDirs(root));
+  }
+  return [...primary, ...legacy.map((dir) => `(旧布局，仅诊断) ${dir}`)].join('；');
+}
+
 /** 按优先级解析候选根目录 */
 export function resolveNativeAddonRoots(input: NativeRootInput = {}): string[] {
-  const envRoot = input.envRoot ?? process.env.YUNA_PI_NATIVES_ROOT;
+  const envRoot = input.envRoot ?? process.env.YUNA_IDE_NATIVES_ROOT;
   const resourcesPath = input.resourcesPath ?? readResourcesPath();
   const cwd = input.cwd ?? process.cwd();
   const roots: string[] = [];
@@ -71,31 +108,16 @@ export function resolveNativeAddonRoots(input: NativeRootInput = {}): string[] {
   return unique(roots);
 }
 
-/** 从平台 leaf 目录挑选 .node，优先 baseline、再 haswell */
-function pickAddonFile(dir: string): string | null {
-  if (!fs.existsSync(dir)) return null;
-  const nodes = fs
-    .readdirSync(dir)
-    .filter((name) => name.endsWith('.node'))
-    .sort();
-  if (nodes.length === 0) return null;
-  const preferred =
-    nodes.find((name) => name.includes('baseline')) ??
-    nodes.find((name) => name.includes('haswell')) ??
-    nodes[0];
-  return path.join(dir, preferred);
-}
-
-/** 解析平台 leaf 的 .node 绝对路径 */
+/** 解析当前平台的 .node 绝对路径 */
 export function resolveNativeAddonPath(input: NativeRootInput = {}): { root: string | null; addonPath: string } | null {
-  const manual = process.env.YUNA_PI_NATIVES_ADDON;
+  const manual = process.env.YUNA_IDE_NATIVES_ADDON;
   if (manual && fs.existsSync(manual)) {
     return { root: null, addonPath: manual };
   }
-  const leaf = `pi-natives-${process.platform}-${process.arch}`;
   for (const root of resolveNativeAddonRoots(input)) {
-    const addonPath = pickAddonFile(path.join(root, '@oh-my-pi', leaf));
-    if (addonPath) return { root, addonPath };
+    for (const addonPath of addonCandidates(root)) {
+      if (fs.existsSync(addonPath)) return { root, addonPath };
+    }
   }
   return null;
 }
@@ -103,27 +125,42 @@ export function resolveNativeAddonPath(input: NativeRootInput = {}): { root: str
 /** 读取主包 package.json 版本 */
 function readPackageVersion(root: string | null): string | null {
   if (!root) return null;
-  const packageFile = path.join(root, '@oh-my-pi', 'pi-natives', 'package.json');
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(packageFile, 'utf8'));
-    return isRecord(parsed) && typeof parsed.version === 'string' ? parsed.version : null;
-  } catch {
-    return null;
+  const packageFiles = [
+    path.join(root, CORE_SCOPE, CORE_PACKAGE, 'package.json'),
+    path.join(root, LEGACY_SCOPE, 'pi-natives', 'package.json'),
+  ];
+  for (const packageFile of packageFiles) {
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(packageFile, 'utf8'));
+      if (isRecord(parsed) && typeof parsed.version === 'string') return parsed.version;
+    } catch {
+      // 继续尝试下一个候选清单
+    }
   }
+  return null;
+}
+
+/** 优先读取 yuna 版本探测，旧探测仅作迁移兜底 */
+function readBuildVersion(api: NativeApi): string | null {
+  const probes = [api.__yunaNativesBuildVersion, api.__piNativesBuildVersion];
+  for (const probe of probes) {
+    if (typeof probe !== 'function') continue;
+    try {
+      const probed = probe.call(api);
+      if (typeof probed === 'string' && probed.length > 0) return probed;
+    } catch {
+      // 单个探测失败时继续尝试下一个
+    }
+  }
+  return null;
 }
 
 /** 计算版本并标记偏斜 */
 function resolveVersion(api: NativeApi, fallback: string | null): { version: string | null; versionSkew: boolean } {
   let version = fallback;
-  try {
-    if (typeof api.__piNativesBuildVersion === 'function') {
-      const probed = api.__piNativesBuildVersion();
-      if (typeof probed === 'string' && probed.length > 0) version = probed;
-    }
-  } catch {
-    version = fallback;
-  }
-  const expected = process.env.YUNA_PI_NATIVES_EXPECTED_VERSION;
+  const probed = readBuildVersion(api);
+  if (probed) version = probed;
+  const expected = process.env.YUNA_IDE_NATIVES_EXPECTED_VERSION;
   return { version, versionSkew: Boolean(expected && version && expected !== version) };
 }
 
@@ -138,7 +175,7 @@ function assertCapability(api: NativeApi, capability: NativeCapability): void {
   const target = api as unknown as Record<string, unknown>;
   for (const name of REQUIRED_EXPORTS[capability]) {
     if (typeof target[name] !== 'function') {
-      throw new PiNativesError('Unavailable', `原生能力缺失：${capability}.${name}`);
+      throw new IdeNativesError('Unavailable', `原生能力缺失：${capability}.${name}`);
     }
   }
 }
@@ -153,16 +190,16 @@ function requireAddon(addonPath: string): unknown {
 function loadFromDisk(): LoadedNativeAddon {
   const resolved = resolveNativeAddonPath();
   if (!resolved) {
-    throw new PiNativesError('Unavailable', '未找到 pi-natives 原生 .node 产物');
+    throw new IdeNativesError('Unavailable', `未找到 ide-natives 原生 .node 产物：${describeCandidates({})}`);
   }
   let raw: unknown;
   try {
     raw = requireAddon(resolved.addonPath);
   } catch (error) {
-    throw new PiNativesError('Unavailable', `createRequire 加载原生插件失败：${resolved.addonPath}`, error);
+    throw new IdeNativesError('Unavailable', `createRequire 加载原生插件失败：${resolved.addonPath}`, error);
   }
   if (!isRecord(raw)) {
-    throw new PiNativesError('Unavailable', '原生插件导出非对象');
+    throw new IdeNativesError('Unavailable', '原生插件导出非对象');
   }
   const api = raw as unknown as NativeApi;
   const { version, versionSkew } = resolveVersion(api, readPackageVersion(resolved.root));
@@ -182,7 +219,7 @@ function loadFromDisk(): LoadedNativeAddon {
 export function loadNativeAddon(): LoadedNativeAddon {
   if (injected !== undefined) {
     if (injected === null) {
-      throw new PiNativesError('Unavailable', '原生模块已被测试置为空');
+      throw new IdeNativesError('Unavailable', '原生模块已被测试置为空');
     }
     return withVersion(injected);
   }
@@ -192,9 +229,9 @@ export function loadNativeAddon(): LoadedNativeAddon {
     cached = loadFromDisk();
     return cached;
   } catch (error) {
-    failure = error instanceof PiNativesError
+    failure = error instanceof IdeNativesError
       ? error
-      : new PiNativesError('Unavailable', '原生模块加载失败', error);
+      : new IdeNativesError('Unavailable', '原生模块加载失败', error);
     throw failure;
   }
 }

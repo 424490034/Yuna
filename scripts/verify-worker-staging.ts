@@ -20,11 +20,11 @@ import {
   DEFAULT_TARGET_VERSION,
   classifyFirstBreakpoint,
   collectHandshake,
+  expectedLeafAddonFileName,
   firstErrorLine,
   parseVerifyArgs,
   parseWorkerFrames,
   renderEvidence,
-  requiresSingleAddon,
   validateLeafAddonMain,
   type NativeSummary,
   type ProbeSummary,
@@ -32,6 +32,12 @@ import {
   type VerificationReport,
   type WorkerFrame,
 } from './lib/worker-staging-core';
+import {
+  INTERNAL_NATIVE_PACKAGE,
+  replaceWorkerNatives,
+  resolveWorkerExternalArgs,
+  validateInternalNatives,
+} from './lib/native-alias-core';
 
 /** 仓库根目录 */
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,6 +59,16 @@ const sourceRelayV2Dir = path.join(
 
 /** 共享类型源码目录 */
 const sourceSharedDir = path.join(appRoot, 'shared');
+
+/** 内置 Rust 原生包来源目录 */
+const vendorNativeDir = path.join(
+  appRoot,
+  'build',
+  'ide',
+  'vendor',
+  '@yuna-platform',
+  'ide-natives',
+);
 
 /** aiRuntime 安全契约源码目录（worker 依赖 securityCore） */
 const sourceSecurityCoreDir = path.join(
@@ -144,12 +160,12 @@ function readBunVersion(bunPath: string): string {
   return version;
 }
 
-/** 判断 Bun 是否满足 pi-natives 引擎要求（>=1.4.4） */
+/** 判断 Bun 是否满足 ide-natives 引擎要求（>=1.4.4） */
 function assertBunSupportsNatives(version: string): void {
   const [major, minor, patch] = version.split('.').map((part) => Number.parseInt(part, 10));
   const supported =
     major > 1 || (major === 1 && (minor > 4 || (minor === 4 && patch >= 4)));
-  if (!supported) throw new Error(`Bun ${version} 低于 pi-natives 要求的 1.4.4`);
+  if (!supported) throw new Error(`Bun ${version} 低于 ide-natives 要求的 1.4.4`);
 }
 
 /** 解析 staging 根目录 */
@@ -229,12 +245,21 @@ function sanitize(text: string, staging: string): string {
     .replaceAll(appRoot, '<repo>');
 }
 
-/** 探测 pi-natives 包 */
-function listNativePackages(stagingDir: string): string[] {
+/** 探测 staging 中的 yuna 原生包（内置主包与平台 leaf） */
+function listYunaPackages(stagingDir: string): string[] {
+  const scopeDir = path.join(stagingDir, 'node_modules', '@yuna-platform');
+  if (!existsSync(scopeDir)) return [];
+  return readdirSync(scopeDir)
+    .filter((name) => name === 'ide-natives' || name.startsWith('ide-natives-'))
+    .sort();
+}
+
+/** 探测 staging 中残留的 npm 平台 leaf（必须为空） */
+function listLegacyNpmLeaves(stagingDir: string): string[] {
   const scopeDir = path.join(stagingDir, 'node_modules', '@oh-my-pi');
   if (!existsSync(scopeDir)) return [];
   return readdirSync(scopeDir)
-    .filter((name) => name === 'pi-natives' || name.startsWith('pi-natives-'))
+    .filter((name) => name.startsWith('pi-natives-'))
     .sort();
 }
 
@@ -244,7 +269,7 @@ function readLeafAddonMain(stagingDir: string, packageName: string): string {
     const manifestPath = path.join(
       stagingDir,
       'node_modules',
-      '@oh-my-pi',
+      '@yuna-platform',
       packageName,
       'package.json',
     );
@@ -255,20 +280,9 @@ function readLeafAddonMain(stagingDir: string, packageName: string): string {
   }
 }
 
-/** 列出平台 leaf 目录中残留的旧变体 addon 文件（仅 >= 19.4.1 视为残留） */
-function listLeafResidue(stagingDir: string, packageName: string, version: string): string[] {
-  if (!requiresSingleAddon(version)) return [];
-  try {
-    const leafDir = path.join(stagingDir, 'node_modules', '@oh-my-pi', packageName);
-    return readdirSync(leafDir).filter((name) => /-(baseline|modern)\.node$/.test(name));
-  } catch {
-    return [];
-  }
-}
-
-/** 构建 worker，返回产物信息 */
-function buildWorker(bunPath: string, stagingDir: string, packages: string[]): string {
-  const externalArgs = packages.flatMap((name) => ['--external', `@oh-my-pi/${name}`]);
+/** 构建 worker，返回产物信息（内置包与兼容别名同时外置） */
+function buildWorker(bunPath: string, stagingDir: string): string {
+  const externalArgs = resolveWorkerExternalArgs();
   const result = spawnSync(
     bunPath,
     [
@@ -353,7 +367,7 @@ function runHandshake(bunPath: string, stagingDir: string): Promise<WorkerFrame[
   });
 }
 
-/** 运行 pi-natives 最小调用 */
+/** 通过 worker 兼容别名运行 ide-natives 最小调用 */
 function runNativeProbe(
   bunPath: string,
   stagingDir: string,
@@ -375,14 +389,14 @@ function runNativeProbe(
   );
   const result = spawnSync(bunPath, ['native-probe.ts'], { cwd: stagingDir, encoding: 'utf-8' });
   if (result.status !== 0) {
-    throw new Error(`pi-natives 调用失败: ${tail(result.stderr || result.stdout)}`);
+    throw new Error(`兼容别名调用失败: ${tail(result.stderr || result.stdout)}`);
   }
   const line = result.stdout.trim().split(/\r?\n/).pop() ?? '';
   const parsed: unknown = JSON.parse(line);
-  if (parsed === null || typeof parsed !== 'object') throw new Error('pi-natives 输出非对象');
+  if (parsed === null || typeof parsed !== 'object') throw new Error('兼容别名输出非对象');
   const record = parsed as { hash?: unknown; diff?: unknown };
   if (typeof record.hash !== 'string' || !Array.isArray(record.diff)) {
-    throw new Error('pi-natives 输出字段缺失');
+    throw new Error('兼容别名输出字段缺失');
   }
   return { packages, hash: record.hash, diffCount: record.diff.length };
 }
@@ -433,42 +447,58 @@ async function verifyVersion(options: {
     return { stages, handshake: null, native: null };
   }
 
-  const packages = listNativePackages(stagingDir);
-  const hasPlatformPackage = packages.some((name) => name.startsWith('pi-natives-'));
+  // info 用内置 Rust 原生包替换 npm natives，并生成兼容别名，随后校验落盘结果
+  try {
+    replaceWorkerNatives({ stagingDir, vendorNativeDir });
+    validateInternalNatives(stagingDir);
+  } catch (error) {
+    stages.push({ name: 'natives', status: 'fail', detail: String(error) });
+    return { stages, handshake: null, native: null };
+  }
+
+  const legacyLeaves = listLegacyNpmLeaves(stagingDir);
+  if (legacyLeaves.length > 0) {
+    stages.push({
+      name: 'natives',
+      status: 'fail',
+      detail: `残留 npm 平台 leaf: ${legacyLeaves.join(',')}`,
+    });
+    return { stages, handshake: null, native: null };
+  }
+
+  const packages = listYunaPackages(stagingDir);
+  const hasInternal = packages.includes(INTERNAL_NATIVE_PACKAGE.split('/')[1]);
   stages.push({
     name: 'natives',
-    status: hasPlatformPackage ? 'pass' : 'fail',
-    detail: packages.join(',') || '未检测到 pi-natives',
+    status: hasInternal ? 'pass' : 'fail',
+    detail: packages.join(',') || '未检测到 ide-natives',
   });
-  if (!hasPlatformPackage) return { stages, handshake: null, native: null };
+  if (!hasInternal) return { stages, handshake: null, native: null };
 
-  // info 单一 addon 校验：leaf 主文件必须是 pi_natives.<tag>.node，拒绝旧变体残留
-  const leafPackages = packages.filter((name) => name.startsWith('pi-natives-'));
+  // info 单一 addon 校验：平台 leaf 主文件必须是 yuna_natives.<tag>.node，拒绝旧变体残留
+  const leafPackages = packages.filter((name) => name.startsWith('ide-natives-'));
   const addonProblems: string[] = [];
   for (const packageName of leafPackages) {
-    const platform = packageName.slice('pi-natives-'.length);
+    const platform = packageName.slice('ide-natives-'.length);
     const check = validateLeafAddonMain({
       platform,
       main: readLeafAddonMain(stagingDir, packageName),
       version,
     });
     if (!check.ok) addonProblems.push(`${packageName}: ${check.message}`);
-    const residue = listLeafResidue(stagingDir, packageName, version);
-    if (residue.length > 0) {
-      addonProblems.push(
-        `${packageName}: 检测到旧变体残留文件 ${residue.join(', ')}（请移除 -baseline/-modern 产物）`,
-      );
-    }
   }
+  const internalAddon = expectedLeafAddonFileName(`${process.platform}-${process.arch}`);
   stages.push({
     name: 'natives-addon',
     status: addonProblems.length > 0 ? 'fail' : 'pass',
-    detail: addonProblems.join(' | ') || leafPackages.join(',') || '未检测到平台 leaf',
+    detail:
+      addonProblems.join(' | ') ||
+      `${internalAddon}${leafPackages.length > 0 ? ` / ${leafPackages.join(',')}` : ''}`,
   });
   if (addonProblems.length > 0) return { stages, handshake: null, native: null };
 
   try {
-    const artifact = buildWorker(bunPath, stagingDir, packages);
+    const artifact = buildWorker(bunPath, stagingDir);
     stages.push({ name: 'build', status: 'pass', detail: artifact });
   } catch (error) {
     stages.push({ name: 'build', status: 'fail', detail: String(error) });

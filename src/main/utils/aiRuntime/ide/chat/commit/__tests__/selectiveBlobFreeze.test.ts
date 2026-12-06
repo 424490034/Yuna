@@ -9,8 +9,8 @@ import path from 'node:path';
 import { MAX_DRAFT_FREEZE_BYTES, MAX_TEXT_BYTES } from '../selectiveBlobCore';
 import { commitSelection } from '../selectiveCommitCore';
 import { createDraft } from '../selectiveDraftCore';
-import { resetPiNativesForTests, setPiNativesModuleForTests } from '../piNativesVcs';
-import { createFakePiNativesModule } from './helpers/fakePiNatives';
+import { resetIdeNativesForTests, setIdeNativesModuleForTests } from '../ideNativesVcs';
+import { createFakeIdeNativesModule } from './helpers/fakeIdeNatives';
 import {
 	createFixtureJournal,
 	createSelectiveRepo,
@@ -26,13 +26,13 @@ describe('草稿期整体文件冻结', () => {
 	let journalDir = '';
 
 	beforeEach(async () => {
-		setPiNativesModuleForTests(createFakePiNativesModule());
+		setIdeNativesModuleForTests(createFakeIdeNativesModule());
 		repo = createSelectiveRepo('selective-freeze-');
 		journalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'selective-freeze-journal-'));
 	});
 
 	afterEach(async () => {
-		resetPiNativesForTests();
+		resetIdeNativesForTests();
 		repo.cleanup();
 		await fs.rm(journalDir, { recursive: true, force: true });
 	});

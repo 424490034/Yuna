@@ -1,6 +1,6 @@
 /** 原生 token 适配层测试：模型映射、编码探测与回退 */
-import { countTokens, countTokensWithFallback, isEncodingAvailable, mapModelToEncoding } from '../nativeTokenCore';
-import { PiNativesError } from '../nativeTypes';
+import { countTokens, isEncodingAvailable, mapModelToEncoding } from '../nativeTokenCore';
+import { IdeNativesError } from '../nativeTypes';
 import { resetNativeAddonForTests, setNativeAddonForTests } from '../nativeAddonLoader';
 import { makeLoadedNative, makeNativeApi } from './helpers/nativeTestApi';
 
@@ -49,24 +49,11 @@ describe('nativeTokenCore 计数', () => {
     setNativeAddonForTests(
       makeLoadedNative(makeNativeApi({ Encoding: { O200kBase: 'O200kBase' } })),
     );
-    expect(() => countTokens('hello', 'Qwen2')).toThrow(PiNativesError);
+    expect(() => countTokens('hello', 'Qwen2')).toThrow(IdeNativesError);
     try {
       countTokens('hello', 'Qwen2');
     } catch (error) {
-      expect((error as PiNativesError).code).toBe('EncodingUnavailable');
+      expect((error as IdeNativesError).code).toBe('EncodingUnavailable');
     }
-  });
-
-  it('回退函数按数组元素求和', () => {
-    setNativeAddonForTests(
-      makeLoadedNative(makeNativeApi({ Encoding: { O200kBase: 'O200kBase' } })),
-    );
-    let calls = 0;
-    const total = countTokensWithFallback(['a', 'bb'], 'Qwen2', (text) => {
-      calls += 1;
-      return text.length;
-    });
-    expect(total).toBe(3);
-    expect(calls).toBe(2);
   });
 });

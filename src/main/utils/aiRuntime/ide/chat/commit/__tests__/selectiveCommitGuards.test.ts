@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDraft } from '../selectiveDraftCore';
 import { commitSelection } from '../selectiveCommitCore';
-import { resetPiNativesForTests, setPiNativesModuleForTests, type PiVcsOperation } from '../piNativesVcs';
-import { createFakePiNativesModule } from './helpers/fakePiNatives';
+import { resetIdeNativesForTests, setIdeNativesModuleForTests, type PiVcsOperation } from '../ideNativesVcs';
+import { createFakeIdeNativesModule } from './helpers/fakeIdeNatives';
 import {
 	createFixtureJournal,
 	createSelectiveRepo,
@@ -20,7 +20,7 @@ jest.setTimeout(30000);
 
 /** 用固定操作态替换原生模块 */
 function useOperation(operation: PiVcsOperation): void {
-	setPiNativesModuleForTests({
+	setIdeNativesModuleForTests({
 		vcsGitDiscover: () => ({
 			operationKind: async () => operation,
 			commitReconciled: async () => {
@@ -38,7 +38,7 @@ describe('选择性提交守卫', () => {
 	let journalDir = '';
 
 	beforeEach(async () => {
-		setPiNativesModuleForTests(createFakePiNativesModule());
+		setIdeNativesModuleForTests(createFakeIdeNativesModule());
 		repo = createSelectiveRepo('selective-guards-');
 		journalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'selective-guards-journal-'));
 		repo.write('a.txt', 'one\ntwo\n');
@@ -47,7 +47,7 @@ describe('选择性提交守卫', () => {
 	});
 
 	afterEach(async () => {
-		resetPiNativesForTests();
+		resetIdeNativesForTests();
 		repo.cleanup();
 		await fs.rm(journalDir, { recursive: true, force: true });
 	});

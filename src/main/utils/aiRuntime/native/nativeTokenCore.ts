@@ -1,11 +1,11 @@
 /**
- * 原生 token 适配层：模型 → 编码映射、编码可用性探测与计数回退。
+ * 原生 token 适配层：模型 → 编码映射、编码可用性探测与计数入口。
  *
- * 原生只支持部分编码，缺失时抛 EncodingUnavailable，由调用方回退本地词表。
+ * 原生只支持部分编码，缺失时抛 EncodingUnavailable，不做静默降级。
  */
 
 import { getNativeApi } from './nativeAddonLoader';
-import { PiNativesError, type DiffEncodingName, type NativeApi } from './nativeTypes';
+import { IdeNativesError, type DiffEncodingName, type NativeApi } from './nativeTypes';
 
 /** 规范模型 id：取路径末段并转小写 */
 function normalizeModelId(modelId: string): string {
@@ -60,28 +60,14 @@ export function isEncodingAvailable(encoding: DiffEncodingName): boolean {
 function requireTokenInput(input: string | string[]): void {
   if (typeof input === 'string') return;
   if (Array.isArray(input) && input.every((item) => typeof item === 'string')) return;
-  throw new PiNativesError('BadRequest', 'input 必须为字符串或字符串数组');
+  throw new IdeNativesError('BadRequest', 'input 必须为字符串或字符串数组');
 }
 
 /** 用原生计数；编码缺失或模块不可用抛错 */
 export function countTokens(input: string | string[], encoding: DiffEncodingName = 'O200kBase'): number {
   requireTokenInput(input);
   if (!isEncodingAvailable(encoding)) {
-    throw new PiNativesError('EncodingUnavailable', `原生编码不可用：${encoding}`);
+    throw new IdeNativesError('EncodingUnavailable', `原生编码不可用：${encoding}`);
   }
   return getNativeApi('token').countTokens(input, encoding);
-}
-
-/** 原生计数失败时按元素求和回退 */
-export function countTokensWithFallback(
-  input: string | string[],
-  encoding: DiffEncodingName,
-  fallback: (text: string, encoding: DiffEncodingName) => number,
-): number {
-  try {
-    return countTokens(input, encoding);
-  } catch {
-    const texts = Array.isArray(input) ? input : [input];
-    return texts.reduce((sum, text) => sum + fallback(text, encoding), 0);
-  }
 }

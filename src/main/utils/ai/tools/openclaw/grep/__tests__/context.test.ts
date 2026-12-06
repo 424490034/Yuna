@@ -32,7 +32,6 @@ describe('openclawGrep 上下文行', () => {
       context: 1,
       outputMode: 'content',
       headLimit: 100,
-      maxFileSize: 10 * 1024 * 1024,
     });
 
     const shaped = result as {
@@ -61,7 +60,6 @@ describe('openclawGrep 上下文行', () => {
       path: tmpRoot,
       outputMode: 'content',
       headLimit: 100,
-      maxFileSize: 10 * 1024 * 1024,
     });
 
     const shaped = result as { results?: Array<{ context?: unknown }> };

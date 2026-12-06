@@ -9,12 +9,13 @@
  *   4. pnpm install（根依赖，含 postinstall 的 dsh-bridge 构建与 husky）
  *   5. pnpm run rebuild-all（better-sqlite3 electron-rebuild + src 原生模块 node-gyp）
  *   6. pnpm run binaries:download（rg/uv/mise/bun，脚本自带版本标记幂等；不用 download:binaries，其会串联无幂等的 ffmpeg 全量下载）
- *   7. pnpm run install:exe（Windows: ffmpeg/ffprobe/ncmdump-go → assets/，产物齐全时跳过）
- *   8. pnpm run agent-browser:download（当前平台 agent-browser，已存在时跳过）
- *   9. pnpm run skills:update（预热预装技能缓存，打包步骤只读该缓存）
- *   10. pnpm run tokenizer:tables（国产四族 tokenizer 词表下载 + SHA-256 校验，已就位时自动跳过）
- *   11. node scripts/prepare-filee.mjs（Filee 内置 CLI 下载解压到 resources/filee/，已就位自动跳过）
- *   12. node scripts/bundle-ide-tool.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
+ *   7. 构建 Rust 内置 addon（默认 local 档位；依赖 bun，需先于 OMP Worker 打包）
+ *   8. pnpm run install:exe（Windows: ffmpeg/ffprobe/ncmdump-go → assets/，产物齐全时跳过）
+ *   9. pnpm run agent-browser:download（当前平台 agent-browser，已存在时跳过）
+ *   10. pnpm run skills:update（预热预装技能缓存，打包步骤只读该缓存）
+ *   11. pnpm run tokenizer:tables（国产四族 tokenizer 词表下载 + SHA-256 校验，已就位时自动跳过）
+ *   12. node scripts/prepare-filee.mjs（Filee 内置 CLI 下载解压到 resources/filee/，已就位自动跳过）
+ *   13. node scripts/bundle-ide-tool.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
  *
  * 用法：
  *   pnpm run install:all               # 默认代理端口 10808
@@ -232,6 +233,19 @@ if (!run('pnpm', ['run', 'rebuild-all'])) {
 /* bundled 二进制（rg/uv/mise/bun），脚本自带版本标记，已安装时自动跳过 */
 if (!run('pnpm', ['run', 'binaries:download'])) {
   console.error('\x1b[31m❌ bundled 二进制下载失败（rg/uv/mise/bun）\x1b[0m');
+  process.exit(1);
+}
+
+/* Rust 内置 addon 构建（默认 local 档位，加快本地迭代）
+ * 依赖上一步的捆绑 bun，且产物经 build/ide/vendor 供 OMP Worker 打包消费，必须早于 bundle-ide-tool */
+if (!run('pnpm', ['exec', 'tsx', 'scripts/ide-rust/build.ts'])) {
+  console.error('\x1b[31m❌ Rust 内置 addon 构建失败\x1b[0m');
+  process.exit(1);
+}
+
+/* Rust 内置 addon 加载校验：构建后立即 dlopen 探测导出与版本 stamp，失败即终止安装 */
+if (!run('pnpm', ['exec', 'tsx', 'scripts/ide-rust/verify.ts'])) {
+  console.error('\x1b[31m❌ Rust 内置 addon 加载校验失败\x1b[0m');
   process.exit(1);
 }
 

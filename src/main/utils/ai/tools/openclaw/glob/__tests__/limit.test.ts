@@ -1,51 +1,43 @@
-import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 
-// info globby@16 为纯 ESM，jest(CJS) 无法直接解析：仅桩出返回列表
-// info （被测点为候选上限/limit 截断/并发 stat 段，不依赖真实 glob 匹配）
-jest.mock('globby', () => ({ globby: jest.fn() }));
-
-import { globby } from 'globby';
-
 import { globCandidateCap, openclawGlobTool } from '../tool';
+import type { NativeGlobOptions, NativeGlobResult } from '../../../../../aiRuntime/native/nativeTypes';
+import {
+  resetNativeAddonForTests,
+  setNativeAddonForTests,
+} from '../../../../../aiRuntime/native/nativeAddonLoader';
+import { makeLoadedNative, makeNativeApi } from '../../../../../aiRuntime/native/__tests__/helpers/nativeTestApi';
 
-const globbyMock = globby as jest.MockedFunction<typeof globby>;
+/** 测试工作目录 */
+const workingDir = path.resolve('/workspace');
 
-/** 临时目录（测试结束统一清理） */
-let tmpRoot = '';
+/** 每个用例后清理原生注入 */
+afterEach(() => {
+  resetNativeAddonForTests();
+});
 
 describe('openclawGlob 结果限制与候选上限', () => {
-  beforeEach(async () => {
-    globbyMock.mockReset();
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'glob-limit-'));
-  });
-
-  afterEach(async () => {
-    if (tmpRoot) {
-      await fs.rm(tmpRoot, { recursive: true, force: true });
-      tmpRoot = '';
-    }
-  });
-
-  it('候选硬上限至少 2000 且随 limit 线性放大', () => {
+  it('候选硬上限至少 2000，随 limit 放大', () => {
     expect(globCandidateCap(10)).toBe(2000);
     expect(globCandidateCap(500)).toBe(5000);
     expect(globCandidateCap(1000)).toBe(10000);
   });
 
-  it('limit 截断返回且 total/truncated 按全量匹配数计算', async () => {
-    const paths: string[] = [];
-    for (let i = 0; i < 5; i += 1) {
-      const filePath = path.join(tmpRoot, `file-${i}.txt`);
-      await fs.writeFile(filePath, `content ${i}\n`, 'utf-8');
-      paths.push(filePath);
-    }
-    globbyMock.mockResolvedValue(paths);
+  it('limit 截断结果并保留 total/truncated', async () => {
+    const matches = Array.from({ length: 5 }, (_, index) => ({
+      path: `file-${index}.txt`,
+      fileType: 1 as const,
+      mtime: index,
+      size: 10,
+    }));
+    const glob = jest.fn(
+      async (_options: NativeGlobOptions): Promise<NativeGlobResult> => ({ matches, totalMatches: matches.length }),
+    );
+    setNativeAddonForTests(makeLoadedNative(makeNativeApi({ glob })));
 
     const result = await openclawGlobTool.execute({
       pattern: '**/*.txt',
-      cwd: tmpRoot,
+      cwd: workingDir,
       limit: 2,
     });
 
@@ -62,10 +54,12 @@ describe('openclawGlob 结果限制与候选上限', () => {
     expect(shaped.truncated).toBe(true);
     expect(shaped.results).toHaveLength(2);
 
-    // 断言 globby 收到 gitignore 选项（接 gitignore 级联过滤）
-    expect(globbyMock).toHaveBeenCalledWith(
-      '**/*.txt',
-      expect.objectContaining({ gitignore: true }),
+    expect(glob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gitignore: true,
+        fileType: 1,
+        maxResults: 2000,
+      }),
     );
-  }, 10000);
+  });
 });

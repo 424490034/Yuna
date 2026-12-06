@@ -50,50 +50,52 @@ const createFixture = (files: Record<string, string>): string => {
   return root;
 };
 
-/** 生成原生主包夹具 */
+/** 生成内置 Rust 主包夹具 */
 const nativesPackageFiles = (version: string): Record<string, string> => ({
-  '@oh-my-pi/pi-natives/package.json': JSON.stringify({
-    name: '@oh-my-pi/pi-natives',
+  '@yuna-platform/ide-natives/package.json': JSON.stringify({
+    name: '@yuna-platform/ide-natives',
     version,
     main: './native/index.js',
   }),
-  '@oh-my-pi/pi-natives/native/index.js': 'export {};\n',
+  '@yuna-platform/ide-natives/native/index.js': 'export {};\n',
 });
 
 /** 生成平台 leaf 夹具 */
 const leafFiles = (platform: string, version: string): Record<string, string> => {
-  const addon = `./pi_natives.${platform}.node`;
+  const addon = `./yuna_natives.${platform}.node`;
   return {
-    [`@oh-my-pi/pi-natives-${platform}/package.json`]: JSON.stringify({
-      name: `@oh-my-pi/pi-natives-${platform}`,
+    [`@yuna-platform/ide-natives-${platform}/package.json`]: JSON.stringify({
+      name: `@yuna-platform/ide-natives-${platform}`,
       version,
       main: addon,
     }),
-    [`@oh-my-pi/pi-natives-${platform}/pi_natives.${platform}.node`]: '',
+    [`@yuna-platform/ide-natives-${platform}/yuna_natives.${platform}.node`]: '',
   };
 };
 
-/** 生成指定 main 与文件名的平台 leaf 夹具（用于旧变体残留场景） */
+/** 生成指定 main 与文件名的平台 leaf 夹具（用于非法主文件场景） */
 const leafFilesWithMain = (params: {
   platform: string;
   version: string;
   main: string;
   fileName: string;
 }): Record<string, string> => ({
-  [`@oh-my-pi/pi-natives-${params.platform}/package.json`]: JSON.stringify({
-    name: `@oh-my-pi/pi-natives-${params.platform}`,
+  [`@yuna-platform/ide-natives-${params.platform}/package.json`]: JSON.stringify({
+    name: `@yuna-platform/ide-natives-${params.platform}`,
     version: params.version,
     main: params.main,
   }),
-  [`@oh-my-pi/pi-natives-${params.platform}/${params.fileName}`]: '',
+  [`@yuna-platform/ide-natives-${params.platform}/${params.fileName}`]: '',
 });
 
-/** 生成引擎包夹具（期望版本来源） */
-const enginePackageFiles = (version: string): Record<string, string> => ({
-  '@oh-my-pi/pi-coding-agent/package.json': JSON.stringify({
-    name: '@oh-my-pi/pi-coding-agent',
+/** 生成 worker 兼容别名夹具（无平台 leaf） */
+const aliasPackageFiles = (version: string): Record<string, string> => ({
+  '@oh-my-pi/pi-natives/package.json': JSON.stringify({
+    name: '@oh-my-pi/pi-natives',
     version,
+    main: './index.js',
   }),
+  '@oh-my-pi/pi-natives/index.js': "export * from '@yuna-platform/ide-natives';\n",
 });
 
 /** 运行矩阵脚本并解析 JSON 报告 */
@@ -125,9 +127,8 @@ afterEach(() => {
 describe('natives-matrix', () => {
   it('正常平台包通过校验', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
-      ...leafFiles('win32-x64', '19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
+      ...leafFiles('win32-x64', '19.4.1'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
 
@@ -135,14 +136,13 @@ describe('natives-matrix', () => {
     expect(run.report?.ok).toBe(true);
     expect(run.report?.platforms).toHaveLength(1);
     expect(run.report?.platforms[0]?.status).toBe('pass');
-    expect(run.report?.jsVersion).toBe('19.4.0');
-    expect(run.report?.expectedVersion).toBe('19.4.0');
+    expect(run.report?.jsVersion).toBe('19.4.1');
+    expect(run.report?.expectedVersion).toBe('19.4.1');
   });
 
   it('平台 leaf 缺失时返回非零', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
 
@@ -151,10 +151,9 @@ describe('natives-matrix', () => {
     expect(run.report?.failures.join(' ')).toContain('平台 leaf 缺失');
   });
 
-  it('leaf 版本与 JS 不一致时返回非零', () => {
+  it('leaf 版本与主包不一致时返回非零', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
       ...leafFiles('win32-x64', '19.2.0'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
@@ -166,8 +165,7 @@ describe('natives-matrix', () => {
 
   it('arm64 版本不一致时同样返回非零（无回退）', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
       ...leafFiles('win32-arm64', '19.2.0'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-arm64']);
@@ -178,17 +176,95 @@ describe('natives-matrix', () => {
     expect(run.report?.failures.join(' ')).toContain('不一致');
   });
 
-  it('19.4.0 允许 -baseline 主文件与残留（保留双变体）', () => {
+  it('拒绝 -baseline 变体主文件', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
       ...leafFilesWithMain({
         platform: 'win32-x64',
-        version: '19.4.0',
-        main: './pi_natives.win32-x64-baseline.node',
-        fileName: 'pi_natives.win32-x64-baseline.node',
+        version: '19.4.1',
+        main: './yuna_natives.win32-x64-baseline.node',
+        fileName: 'yuna_natives.win32-x64-baseline.node',
       }),
-      '@oh-my-pi/pi-natives-win32-x64/pi_natives.win32-x64-modern.node': '',
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('yuna_natives.win32-x64.node');
+  });
+
+  it('拒绝 -modern 变体主文件', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.1'),
+      ...leafFilesWithMain({
+        platform: 'linux-x64',
+        version: '19.4.1',
+        main: './yuna_natives.linux-x64-modern.node',
+        fileName: 'yuna_natives.linux-x64-modern.node',
+      }),
+    });
+    const run = runMatrix(['--root', root, '--platform', 'linux-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('yuna_natives.linux-x64.node');
+  });
+
+  it('旧 pi_natives 主文件名被拒绝', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.1'),
+      ...leafFilesWithMain({
+        platform: 'win32-x64',
+        version: '19.4.1',
+        main: './pi_natives.win32-x64.node',
+        fileName: 'pi_natives.win32-x64.node',
+      }),
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('yuna_natives.win32-x64.node');
+  });
+
+  it('未知 addon 主文件名被拒绝', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.1'),
+      ...leafFilesWithMain({
+        platform: 'win32-x64',
+        version: '19.4.1',
+        main: './yuna_natives.win32-x64-sse42.node',
+        fileName: 'yuna_natives.win32-x64-sse42.node',
+      }),
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('yuna_natives.win32-x64.node');
+  });
+
+  it('残留 npm 平台 leaf 时返回非零', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.1'),
+      ...leafFiles('win32-x64', '19.4.1'),
+      '@oh-my-pi/pi-natives-win32-x64/package.json': JSON.stringify({
+        name: '@oh-my-pi/pi-natives-win32-x64',
+        version: '19.4.1',
+      }),
+    });
+    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
+
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.failures.join(' ')).toContain('npm 平台 leaf');
+  });
+
+  it('兼容别名不作为原生 leaf 处理', () => {
+    const root = createFixture({
+      ...nativesPackageFiles('19.4.1'),
+      ...leafFiles('win32-x64', '19.4.1'),
+      ...aliasPackageFiles('19.4.1'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
 
@@ -197,79 +273,9 @@ describe('natives-matrix', () => {
     expect(run.report?.failures).toEqual([]);
   });
 
-  it('19.4.1 起 leaf 主文件为 -baseline 时返回非零', () => {
-    const root = createFixture({
-      ...nativesPackageFiles('19.4.1'),
-      ...enginePackageFiles('19.4.1'),
-      ...leafFilesWithMain({
-        platform: 'win32-x64',
-        version: '19.4.1',
-        main: './pi_natives.win32-x64-baseline.node',
-        fileName: 'pi_natives.win32-x64-baseline.node',
-      }),
-    });
-    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
-
-    expect(run.status).toBe(1);
-    expect(run.report?.ok).toBe(false);
-    expect(run.report?.failures.join(' ')).toContain('旧变体残留');
-    expect(run.report?.failures.join(' ')).toContain('单一 addon');
-  });
-
-  it('19.4.1 起 leaf 主文件为 -modern 时返回非零', () => {
-    const root = createFixture({
-      ...nativesPackageFiles('19.4.1'),
-      ...enginePackageFiles('19.4.1'),
-      ...leafFilesWithMain({
-        platform: 'linux-x64',
-        version: '19.4.1',
-        main: './pi_natives.linux-x64-modern.node',
-        fileName: 'pi_natives.linux-x64-modern.node',
-      }),
-    });
-    const run = runMatrix(['--root', root, '--platform', 'linux-x64']);
-
-    expect(run.status).toBe(1);
-    expect(run.report?.ok).toBe(false);
-    expect(run.report?.failures.join(' ')).toContain('旧变体残留');
-  });
-
-  it('19.4.1 起 leaf 主文件正确但残留旧变体文件时返回非零', () => {
-    const root = createFixture({
-      ...nativesPackageFiles('19.4.1'),
-      ...enginePackageFiles('19.4.1'),
-      ...leafFiles('win32-x64', '19.4.1'),
-      '@oh-my-pi/pi-natives-win32-x64/pi_natives.win32-x64-baseline.node': '',
-    });
-    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
-
-    expect(run.status).toBe(1);
-    expect(run.report?.ok).toBe(false);
-    expect(run.report?.failures.join(' ')).toContain('旧变体残留文件');
-  });
-
-  it('未知 addon 主文件名在双变体阶段也被拒绝', () => {
-    const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
-      ...leafFilesWithMain({
-        platform: 'win32-x64',
-        version: '19.4.0',
-        main: './pi_natives.win32-x64-sse42.node',
-        fileName: 'pi_natives.win32-x64-sse42.node',
-      }),
-    });
-    const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
-
-    expect(run.status).toBe(1);
-    expect(run.report?.ok).toBe(false);
-    expect(run.report?.failures.join(' ')).toContain('双变体命名约定');
-  });
-
   it('arm64 平台 leaf 缺失时 fail-loud（无回退）', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-arm64']);
 
@@ -281,14 +287,13 @@ describe('natives-matrix', () => {
 
   it('--check 未指定平台时校验全部六个平台', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.4.0'),
-      ...leafFiles('win32-x64', '19.4.0'),
-      ...leafFiles('win32-arm64', '19.4.0'),
-      ...leafFiles('darwin-x64', '19.4.0'),
-      ...leafFiles('darwin-arm64', '19.4.0'),
-      ...leafFiles('linux-x64', '19.4.0'),
-      ...leafFiles('linux-arm64', '19.4.0'),
+      ...nativesPackageFiles('19.4.1'),
+      ...leafFiles('win32-x64', '19.4.1'),
+      ...leafFiles('win32-arm64', '19.4.1'),
+      ...leafFiles('darwin-x64', '19.4.1'),
+      ...leafFiles('darwin-arm64', '19.4.1'),
+      ...leafFiles('linux-x64', '19.4.1'),
+      ...leafFiles('linux-arm64', '19.4.1'),
     });
     const run = runMatrix(['--root', root, '--check']);
 
@@ -297,21 +302,19 @@ describe('natives-matrix', () => {
     expect(run.report?.platforms).toHaveLength(6);
   });
 
-  it('JS 版本与引擎期望版本不一致时返回非零', () => {
+  it('未找到内置主包根目录时返回非零', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.4.0'),
-      ...enginePackageFiles('19.2.0'),
-      ...leafFiles('win32-x64', '19.4.0'),
+      ...leafFiles('win32-x64', '19.4.1'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
 
     expect(run.status).toBe(1);
     expect(run.report?.ok).toBe(false);
-    expect(run.report?.failures.join(' ')).toContain('期望版本');
+    expect(run.report?.failures.join(' ')).toContain('@yuna-platform/ide-natives');
   });
 
   it('未知平台参数返回退出码 2', () => {
-    const root = createFixture({ ...nativesPackageFiles('19.4.0') });
+    const root = createFixture({ ...nativesPackageFiles('19.4.1') });
     const run = runMatrix(['--root', root, '--platform', 'freebsd-x64']);
 
     expect(run.status).toBe(2);

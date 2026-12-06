@@ -85,73 +85,63 @@ describe('worker-staging-core', () => {
 
   describe('validateLeafAddonMain', () => {
     it('生成约定的单一 addon 主文件名', () => {
-      expect(expectedLeafAddonFileName('win32-x64')).toBe('pi_natives.win32-x64.node');
+      expect(expectedLeafAddonFileName('win32-x64')).toBe('yuna_natives.win32-x64.node');
     });
 
-    it('19.4.0 允许单 addon、-baseline 与 -modern 三种主文件', () => {
+    it('只接受 yuna_natives.<tag>.node 主文件', () => {
       const single = validateLeafAddonMain({
         platform: 'win32-x64',
-        main: './pi_natives.win32-x64.node',
-        version: '19.4.0',
+        main: './yuna_natives.win32-x64.node',
+        version: '19.4.1',
       });
-      expect(single).toMatchObject({ ok: true, actual: 'pi_natives.win32-x64.node' });
+      expect(single).toMatchObject({ ok: true, actual: 'yuna_natives.win32-x64.node' });
       expect(
         validateLeafAddonMain({
           platform: 'win32-x64',
-          main: './pi_natives.win32-x64-baseline.node',
-          version: '19.4.0',
-        }).ok,
-      ).toBe(true);
-      expect(
-        validateLeafAddonMain({
-          platform: 'win32-x64',
-          main: './pi_natives.win32-x64-modern.node',
-          version: '19.4.0',
+          main: 'yuna_natives.win32-x64.node',
+          version: null,
         }).ok,
       ).toBe(true);
     });
 
-    it('19.4.1 起只允许单一 addon，拒绝 -baseline 与 -modern', () => {
+    it('拒绝旧 pi_natives 与 -baseline/-modern 变体主文件', () => {
       expect(
         validateLeafAddonMain({
           platform: 'win32-x64',
           main: './pi_natives.win32-x64.node',
           version: '19.4.1',
         }).ok,
-      ).toBe(true);
+      ).toBe(false);
       const baseline = validateLeafAddonMain({
         platform: 'win32-x64',
-        main: './pi_natives.win32-x64-baseline.node',
+        main: './yuna_natives.win32-x64-baseline.node',
         version: '19.4.1',
       });
       expect(baseline.ok).toBe(false);
-      expect(baseline.message).toContain('旧变体残留');
-      expect(baseline.message).toContain('单一 addon');
+      expect(baseline.message).toContain('yuna_natives.win32-x64.node');
       const modern = validateLeafAddonMain({
         platform: 'linux-x64',
-        main: 'pi_natives.linux-x64-modern.node',
-        version: '19.4.1',
+        main: 'yuna_natives.linux-x64-modern.node',
+        version: '19.4.0',
       });
       expect(modern.ok).toBe(false);
-      expect(modern.message).toContain('旧变体残留');
     });
 
-    it('未知或不符合约定的主文件名一律拒绝', () => {
+    it('未知、缺失或平台不匹配的主文件名一律拒绝', () => {
       const missing = validateLeafAddonMain({ platform: 'win32-arm64', main: '', version: '19.4.0' });
       expect(missing.ok).toBe(false);
-      expect(missing.message).toContain('双变体命名约定');
       const unknown = validateLeafAddonMain({
         platform: 'win32-x64',
-        main: './pi_natives.win32-x64-sse42.node',
+        main: './yuna_natives.win32-x64-sse42.node',
         version: '19.4.0',
       });
       expect(unknown.ok).toBe(false);
-      const wrongAtSingle = validateLeafAddonMain({
+      const wrongPlatform = validateLeafAddonMain({
         platform: 'win32-arm64',
-        main: './pi_natives.win32-x64.node',
+        main: './yuna_natives.win32-x64.node',
         version: '19.4.1',
       });
-      expect(wrongAtSingle.ok).toBe(false);
+      expect(wrongPlatform.ok).toBe(false);
     });
   });
 
@@ -167,7 +157,7 @@ describe('worker-staging-core', () => {
 
     it('识别 native ABI 与依赖解析失败', () => {
       expect(classifyFirstBreakpoint('NODE_MODULE_VERSION 137 mismatch')).toBe(
-        'pi-natives ABI 不匹配',
+        'ide-natives ABI 不匹配',
       );
       expect(classifyFirstBreakpoint('Cannot find module dotenv')).toBe(
         '依赖入口解析失败',
@@ -185,7 +175,7 @@ describe('worker-staging-core', () => {
         targetVersion: '19.4.0',
         stages: [{ name: 'build', status: 'pass', detail: 'ide-tool-worker.js' }],
         handshake: { version: '19.4.0', tools: ['read'], pingOk: true },
-        native: { packages: ['pi-natives', 'pi-natives-win32-x64'], hash: 'ABCD', diffCount: 1 },
+        native: { packages: ['@yuna-platform/ide-natives', '@oh-my-pi/pi-natives'], hash: 'ABCD', diffCount: 1 },
         fallback: { version: '18.20.2', handshakeVersion: '18.20.2', pingOk: true },
         probe: {
           version: '19.1.0',
@@ -197,7 +187,7 @@ describe('worker-staging-core', () => {
       const markdown = renderEvidence(report);
       expect(markdown).toContain('| build | pass |');
       expect(markdown).toContain('ping：通过');
-      expect(markdown).toContain('pi-natives-win32-x64');
+      expect(markdown).toContain('@yuna-platform/ide-natives');
       expect(markdown).toContain('首个断点：browser-relay/extension/messages 发布包缺失');
       expect(markdown).not.toContain('C:\\');
     });

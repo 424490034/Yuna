@@ -5,7 +5,7 @@
  *
  * 打包计时脚本：
  *   阶段 1：清理构建目录（串行）
- *   阶段 2：预装技能打包（串行）→ Vite 构建 + OpenClaw 打包 + OMP Worker 打包（并行）
+ *   阶段 2：预装技能打包（串行）→ Rust 内置 addon（串行）→ Vite 构建 + OpenClaw 打包 + OMP Worker 打包（并行）
  *   阶段 3：预打包处理（串行）
  *   阶段 4：Electron Builder 打包（串行）
  *
@@ -323,6 +323,24 @@ try {
   if (!isTestMode) {
     records.push(runSerial('打包预装技能', 'node scripts/bundle-preinstalled-skills.mjs'));
   }
+
+  // Rust 内置 addon 必须在并行阶段前串行完成：
+  // 打包固定使用 release 档位（LTO fat + strip），避免把未裁剪 addon 打进安装包；
+  // addon 产物经 build/ide/vendor 供后续 OMP Worker 打包消费，需早于并行任务。
+  records.push(
+    runSerial(
+      'Rust 内置 addon',
+      'pnpm exec tsx scripts/ide-rust/build.ts --ensure --profile release',
+    ),
+  );
+
+  // 构建后立即加载校验：dlopen 探测导出与版本 stamp，防止坏产物进入后续打包
+  records.push(
+    runSerial(
+      'Rust 内置 addon 校验',
+      'pnpm exec tsx scripts/ide-rust/verify.ts',
+    ),
+  );
 
   // 阶段 2：构建任务并行执行
   const parallelTasks = [

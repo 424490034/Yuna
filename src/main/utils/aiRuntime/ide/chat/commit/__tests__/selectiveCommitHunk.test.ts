@@ -10,8 +10,8 @@ import { createDraft } from '../selectiveDraftCore';
 import { commitSelection } from '../selectiveCommitCore';
 import { validateFileHunkSelection } from '../selectiveHunkSelectionCore';
 import type { FileChange } from '../selectiveDraft';
-import { resetPiNativesForTests, setPiNativesModuleForTests } from '../piNativesVcs';
-import { createFakePiNativesModule } from './helpers/fakePiNatives';
+import { resetIdeNativesForTests, setIdeNativesModuleForTests } from '../ideNativesVcs';
+import { createFakeIdeNativesModule } from './helpers/fakeIdeNatives';
 import {
 	createFixtureJournal,
 	createSelectiveRepo,
@@ -65,7 +65,7 @@ describe('hunk 选择校验', () => {
 	let journalDir = '';
 
 	beforeEach(async () => {
-		setPiNativesModuleForTests(createFakePiNativesModule());
+		setIdeNativesModuleForTests(createFakeIdeNativesModule());
 		repo = createSelectiveRepo('selective-hunks-');
 		journalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'selective-hunks-journal-'));
 		repo.write('a.txt', 'one\ntwo\nthree\nfour\n');
@@ -74,7 +74,7 @@ describe('hunk 选择校验', () => {
 	});
 
 	afterEach(async () => {
-		resetPiNativesForTests();
+		resetIdeNativesForTests();
 		repo.cleanup();
 		await fs.rm(journalDir, { recursive: true, force: true });
 	});

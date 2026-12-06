@@ -1,12 +1,9 @@
 /**
- * grep 原生运行器：把工具 schema 映射到原生 grep，并还原旧输出结构。
- *
- * 仅当开关开启、且语义一致时走原生；其余情况返回 null 交给旧递归实现。
+ * grep 原生适配层：把工具 schema 映射到原生 grep，并整理原生结果结构。
  */
 
 import path from 'node:path';
 import { grep as nativeGrep } from '../../../../aiRuntime/native/nativeFsCore';
-import { isNativeEnabled } from '../../../../aiRuntime/native/nativeFeatureFlags';
 import type {
   ContextLine,
   GrepOutputMode,
@@ -171,22 +168,16 @@ function toFilesOutcome(
   };
 }
 
-/** 尝试走原生 grep；不适用或失败返回 null */
+/** 执行原生 grep 并整理结果 */
 export async function tryNativeGrep(
   params: GrepToolParams,
   workingPath: string,
-): Promise<NativeGrepToolOutcome | null> {
-  if (!isNativeEnabled('fs')) return null;
-  if (params.invertMatch) return null;
+): Promise<NativeGrepToolOutcome> {
   const mode = selectMode(params);
   const nativeMode: GrepOutputMode = mode === 'filesWithMatches' ? 'count' : mode;
-  try {
-    const result = await nativeGrep(buildOptions(params, workingPath, nativeMode));
-    if (mode === 'content') {
-      return toContentOutcome(params, workingPath, result.matches, result.totalMatches, result.limitReached === true);
-    }
-    return toFilesOutcome(params, workingPath, mode === 'count' ? 'count' : 'files_with_matches', result.matches);
-  } catch {
-    return null;
+  const result = await nativeGrep(buildOptions(params, workingPath, nativeMode));
+  if (mode === 'content') {
+    return toContentOutcome(params, workingPath, result.matches, result.totalMatches, result.limitReached === true);
   }
+  return toFilesOutcome(params, workingPath, mode === 'count' ? 'count' : 'files_with_matches', result.matches);
 }
