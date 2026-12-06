@@ -44,6 +44,7 @@ src/
 - **背景**：dev 模式下应用生命周期由 vite 驱动，监视的是本仓库源码树——任何会话对 `src/main/**` / `src/main/preload.ts` 依赖图的改动（含 git checkout/merge/pull 等批量触碰文件的操作）都会触发 dev 实例主进程重建并重启整个应用（所有窗口、所有工作区），preload 变动则触发全部窗口 reload。其他并行任务/工作区窗口只是受害者，不是监视对象
 - **规则**：长时调试（实机测试、CDP 驱动测试、多窗口测试等需要实例持续存活的场景）必须在独立 git worktree 中启动 dev 实例，与本会话源码编辑物理隔离；仅在主仓库直接启动调试实例时，须确保调试期间无并行会话编辑本仓库
 - **操作**：`git worktree add <path> <branch>` → 在 worktree 内 `pnpm install`（或复用主仓 node_modules 时需确认无路径冲突）→ 在 worktree 目录内执行 `pnpm start:debug*` 系列脚本；调试结束及时 `git worktree remove` 清理
+- **多实例端口隔离**：并行运行多个 worktree 实例时，必须为每个实例分配独立 `PORT` / `YUNA_DEBUG_CDP_PORT` / `YUNA_DEBUG_INSPECT_PORT` / `YUNA_DEBUG_USER_DATA`（`PORT` 为 vite + nodeServer 代理 + 页面 URL 的唯一权威端口，`strictPort` 冲突显式失败）；`scripts/start-debug.mjs` 支持外部 env 覆盖，细则见 `docs/rules/development.md` §三·2
 - **注意**：worktree 内无 husky（提交用 `--no-verify`，pre-push 门禁全量把关等效）；worktree 路径不在 electronmon/vite 监视树内的只有独立路径实例，同一仓库主目录实例仍受本会话编辑影响
 
 ## Coding Style
@@ -154,7 +155,7 @@ src/
 - 对话提示必须模拟真实用户：不得指定工具名、参数、内部协议、路由或调用方式，由模型自行理解并选择工具与交互
 - 必须同时覆盖正向与反向/破坏性场景：流式输出中途停止、停止后继续/重试/反转、生成一半切换模型或会话、关闭重开、重复点击/并发提交、取消确认、空输入/超长输入/特殊字符、网络或权限异常等
 - 每轮验收记录操作路径、真实模型请求、UI 状态与异常；测试数据、临时文件、后台进程和调试实例须清理
-- 同一时刻只允许一个调试实例：启动前必须检查并清理目标 CDP/Inspector 端口与旧 electron/node 进程树；启动失败时先清理残留再重试，禁止多个实例并行堆积
+- 默认同一时刻只允许一个调试实例：启动前必须检查并清理目标 CDP/Inspector 端口与旧 electron/node 进程树；如需并行多个 worktree 实例，必须按「多实例端口隔离」为每个实例分配独立 `PORT`/`YUNA_DEBUG_*`，禁止共享端口导致代理/CDP/userData 串台
 - 启停必须登记 PID、端口与进程数，结束按进程树清理并确认端口释放；除 codegraph/MCP 等既有常驻进程外，不得遗留任何 node/electron 后台程序
 
 **功能实现**
