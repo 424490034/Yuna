@@ -1,5 +1,5 @@
 import { api } from './store'
-import { desktop, phone } from './desktop'
+import { desktop } from './desktop'
 import { locale } from './i18n'
 import { isDark, onThemeChange } from './theme'
 
@@ -33,7 +33,7 @@ export function attachMcpApp(frame: HTMLIFrameElement, view: AppView, botId: num
     displayMode: 'inline', availableDisplayModes: ['inline'],
     containerDimensions: { width: frame.clientWidth || 600, maxHeight: 900 },
     locale, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    userAgent: 'open-super-agent', platform: phone ? 'mobile' : desktop ? 'desktop' : 'web',
+    userAgent: 'super-agent', platform: desktop ? 'desktop' : 'web',
     deviceCapabilities: { touch: matchMedia('(pointer: coarse)').matches, hover: matchMedia('(hover: hover)').matches },
   })
 
@@ -43,7 +43,7 @@ export function attachMcpApp(frame: HTMLIFrameElement, view: AppView, botId: num
       case 'ui/initialize':
         return {
           protocolVersion: PROTOCOL,
-          hostInfo: { name: 'open-super-agent', version: '1' },
+          hostInfo: { name: 'super-agent', version: '1' },
           hostCapabilities: { openLinks: {}, serverTools: {}, serverResources: {}, logging: {}, message: { text: {} } },
           hostContext: context(),
         }

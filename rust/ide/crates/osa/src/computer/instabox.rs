@@ -1,4 +1,4 @@
-//! Instabox 后端：所有 Bot 共用一台 Firecracker 微虚拟机（agent-browser 模板）。
+﻿//! Instabox 后端：所有 Bot 共用一台 Firecracker 微虚拟机（agent-browser 模板）。
 //! API key：界面里填的（保险库）优先，没填用环境变量 INSTABOX_API_KEY。INSTABOX_API_URL 可以换地址（测试用假服务）。
 //!
 //! 接口依据 https://api.instabox.sh/v1/openapi.json 和 Instabox 文档编写。
@@ -72,7 +72,7 @@ pub async fn save_key(key: &str) -> R<()> {
             ours = v["machines"]
                 .as_array()
                 .and_then(|a| {
-                    a.iter().find(|m| !["deleting", "deleted"].contains(&m["state"].as_str().unwrap_or("")) && m["metadata"]["app"] == "open-super-agent")
+                    a.iter().find(|m| !["deleting", "deleted"].contains(&m["state"].as_str().unwrap_or("")) && m["metadata"]["app"] == "super-agent")
                 })
                 .and_then(|m| m["id"].as_str().map(String::from));
         }
@@ -201,7 +201,7 @@ impl Backend for Instabox {
                     reqwest::Method::POST,
                     "/v1/machines",
                     Some(json!({"name": "osa-computer", "templateId": self.template, "autoSuspendAfterSeconds": self.idle_seconds,
-                                "metadata": {"app": "open-super-agent", "role": "shared"}})),
+                                "metadata": {"app": "super-agent", "role": "shared"}})),
                     true,
                     None,
                 )
@@ -353,7 +353,7 @@ impl Backend for Instabox {
                 .map(|m| {
                     json!({"id": m["id"], "name": m["name"].as_str().unwrap_or(""), "state": state_of(m["state"].as_str().unwrap_or("")),
                            "template": m["template"].as_str().unwrap_or(""), "created": m.get("createdAt").cloned().unwrap_or(Value::Null),
-                           "ours": m["metadata"]["app"] == "open-super-agent", "current": m["id"].as_str() == cur.as_deref()})
+                           "ours": m["metadata"]["app"] == "super-agent", "current": m["id"].as_str() == cur.as_deref()})
                 })
                 .collect())
         }

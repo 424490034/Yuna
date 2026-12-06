@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import { syncLang, t } from './i18n'
 import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, Message, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState } from './types'
-import { ask, notice } from './components/Dialog'
-import { desktop, phone } from './desktop'
+import { notice } from './components/Dialog'
+import { desktop } from './desktop'
 
 type MessageTarget = { chat: number; messageId?: number; ready?: boolean }
 
@@ -130,51 +130,15 @@ export async function bootstrap() {
     const opened = openChat(active)
     if (active === fromUrl && threadRoot) opened.then(() => openThread(active, threadRoot))
   }
-  syncPush()
 }
 
-// 打开站内地址指向的对话：推送通知里的地址是 /?chat=12，讨论串里的消息是 /?chat=12&thread=34
+// 打开站内地址指向的对话：通知里的地址是 /?chat=12，讨论串里的消息是 /?chat=12&thread=34
 export async function openFromUrl(url: string) {
   const q = new URL(url, location.origin).searchParams
   const chat = Number(q.get('chat')), root = Number(q.get('thread'))
   if (!chat || !state.chats.some(c => c.id === chat)) return
   await openChat(chat)
   if (root) openThread(chat, root)
-}
-
-// 手机 App：开着推送的话，每次打开都把订阅交给服务器一遍。中转或服务器的推送密钥变了时，App 会重新登记出新的订阅
-async function syncPush() {
-  if (!desktop?.push) return
-  try {
-    const { key } = await api('/osa/api/push')
-    const sub = await desktop.push.current(key)
-    if (sub) await api('/osa/api/push/subscribe', { method: 'POST', body: { subscription: sub } })
-    else await askPush(key)
-  } catch { /* 下次打开再试 */ }
-}
-
-// 手机 App：在这台手机上开推送（要通知权限、向推送中转登记、把订阅交给服务器）。设置里的按钮和连上后的询问共用
-export async function enablePush(key: string) {
-  const sub = await desktop!.push!.subscribe(key)
-  await api('/osa/api/push/subscribe', { method: 'POST', body: { subscription: sub } })
-  return sub
-}
-
-// 手机 App：这台手机还没给这台服务器开推送时，连上后问一次（记在这台手机上，回答过就不再问）。
-// 系统的权限框一台手机只弹一次，所以先用自己的对话框问，点了“开启”才去要权限；以前拒绝过的只说一声去哪里改。
-// 引导开着时先不问，下次打开再问
-async function askPush(key: string) {
-  const push = desktop!.push!
-  if (!push.status || state.onboarding || localStorage.getItem('osa.pushAsked')) return
-  if (await push.status() === 'denied') {
-    await notice(t('这台手机没有允许 Open Super Agent 发通知，所以 App 不在前台时收不到 Bot 的消息。要开的话，先到 iPhone 的“设置 → 通知 → Open Super Agent”里允许，再到这里的“设置 → 通知”开启推送。'))
-    localStorage.setItem('osa.pushAsked', '1')
-    return
-  }
-  const yes = await ask(t('要开启消息推送吗？App 不在前台时，Bot 的回复、任务结果和等你确认的操作会推送到这台手机。现在不开，以后也能在“设置 → 通知”里开。'),
-                        { ok: t('开启'), cancel: t('以后再说') })
-  localStorage.setItem('osa.pushAsked', '1')
-  if (yes) await enablePush(key).catch((e: any) => notice(e.message || String(e)))
 }
 
 // 有新回复的讨论串（bootstrap 里的 threads）按 id 放好
@@ -447,22 +411,12 @@ export async function loadOlder(chatId: number, target?: MessageTarget) {
 
 // ---------- WebSocket ----------
 let ws: WebSocket | null = null
-// 告诉服务端这个页面是不是正被看着：没有页面被看着时，服务端才推送到手机
+// 告诉服务端这个页面是不是正被看着：没有页面被看着时，服务端才发站外通知
 const reportVisibility = () => {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'visibility', visible: document.visibilityState === 'visible' }))
 }
-// 手机 App 退到后台超过 30 秒，系统可能已经把连接掐了而页面不知道：回到前台时直接换一条新连接
-let hiddenAt = 0
 document.addEventListener('visibilitychange', () => {
   set({ visible: document.visibilityState === 'visible' })
-  if (document.visibilityState === 'hidden') hiddenAt = Date.now()
-  else if (phone && ws && hiddenAt && Date.now() - hiddenAt > 30_000) {
-    const old = ws
-    old.onclose = null; old.onmessage = null
-    try { old.close() } catch { /* 已经断了 */ }
-    connect()
-    return
-  }
   reportVisibility()
   seeActive()   // 切回来了：藏着的那段时间当前对话里来的消息，现在算看过
   if (document.visibilityState === 'visible') checkBuild()
@@ -629,22 +583,20 @@ function handle(d: any) {
 
 // th：消息在讨论串里（id 是讨论串，root 是被回复的那条消息），点通知时打开那个讨论串
 function notifyOS(chatId: number, m: Message | null, text?: string, th?: { id: number; root: number }) {
-  if (phone) return   // 手机 App 在前台时看得到；退到后台由服务端推送
   if (desktop) return notifyDesktop(chatId, m, text, th?.id)
   if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return
-  if (localStorage.getItem('osa.push') === '1') return   // 这台设备开了推送，由服务端推，免得重复
   const chat = state.chats.find(c => c.id === chatId)
-  const n = new Notification(chat?.title || 'Open Super Agent', { body: text || m?.content.slice(0, 120) })
+  const n = new Notification(chat?.title || 'Super Agent', { body: text || m?.content.slice(0, 120) })
   n.onclick = async () => { window.focus(); await openChat(chatId); if (th) openThread(chatId, th.root) }
 }
 
-// 桌面 App 用系统通知：Bot 的回复、任务结果、等你确认的操作，和服务端推送的规则一样。
-// 窗口在不在前台由外壳判断（WebKit 的 hasFocus 在 App 里不准）：正看着这个对话时不打扰（讨论串的新回复对话里有提醒条）。
+// 桌面 App 用系统通知：Bot 的回复、任务结果、等你确认的操作。
+// 窗口在不在前台由外壳判断：正看着这个对话时不打扰（讨论串的新回复对话里有提醒条）。
 // 讨论串里的回复用讨论串的 id 发：点通知时外壳把这个 id 发回来，页面打开那个讨论串
 function notifyDesktop(chatId: number, m: Message | null, text?: string, threadId?: number) {
   if (m && m.role !== 'assistant' && m.meta?.kind !== 'result' && m.meta?.kind !== 'image') return
   const chat = state.chats.find(c => c.id === chatId)
-  const title = (chat?.title || 'Open Super Agent') + (threadId ? ' · ' + t('讨论串') : '')
+  const title = (chat?.title || 'Super Agent') + (threadId ? ' · ' + t('讨论串') : '')
   desktop!.notify(title, text || (m?.content || '').replace(/[#*`>_~\[\]]/g, '').slice(0, 120), threadId ?? chatId, chatId === state.active)
 }
 

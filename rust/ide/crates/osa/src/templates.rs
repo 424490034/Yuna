@@ -1,4 +1,4 @@
-//! Bot 模板：把一个 Bot 的人设、头像、技能、要用的应用、定时任务打包成一个文件（.osabot.yaml），一键装出一个现成的助手。内置模板编进二进制（assets/skills.json）。
+﻿//! Bot 模板：把一个 Bot 的人设、头像、技能、要用的应用、定时任务打包成一个文件（.osabot.yaml），一键装出一个现成的助手。内置模板编进二进制（assets/skills.json）。
 //!
 //! 定时任务那几处要用 routines 模块（检查 trigger、建、删、导出时去掉密钥），在下面“定时任务”一节统一调用。
 //!
@@ -180,10 +180,10 @@ pub fn parse(text: &str, lang: Option<&str>) -> Result<Value, String> {
     }
     let mut t = yaml(text)?;
     if !t.is_object() || t.get("osa_template").is_none() {
-        return Err(t!("这不是 open-super-agent 的 Bot 模板（开头要有 osa_template: 1）"));
+        return Err(t!("这不是 super-agent 的 Bot 模板（开头要有 osa_template: 1）"));
     }
     if py::as_int(&t["osa_template"]) != Some(FORMAT) || t["osa_template"].is_boolean() {
-        return Err(t!("这个模板是更新版本的 open-super-agent 做的，先升级再装"));
+        return Err(t!("这个模板是更新版本的 super-agent 做的，先升级再装"));
     }
     if !t["en"].is_null() && t.get("en").is_some() {
         check_en(&t)?;
@@ -421,7 +421,7 @@ pub fn from_bot(bot_id: i64) -> Result<Value, String> {
 }
 
 pub fn to_text(t: &Value) -> String {
-    let head = format!("# {}\n", t!("open-super-agent 的 Bot 模板：新建 Bot → 从模板创建 → 导入这个文件"));
+    let head = format!("# {}\n", t!("super-agent 的 Bot 模板：新建 Bot → 从模板创建 → 导入这个文件"));
     head + &serde_yaml::to_string(t).unwrap_or_default()
 }
 

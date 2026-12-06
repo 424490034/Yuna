@@ -1,4 +1,4 @@
-//! 钉钉：企业内部应用的机器人 + Stream 模式收消息。
+﻿//! 钉钉：企业内部应用的机器人 + Stream 模式收消息。
 //! 确认请求是一条 markdown，“按钮”是 dtmd:// 链接，点一下就替用户发出“允许一次 #12”。OSA_DINGTALK_API 可以换成假的服务器。
 //!
 //! - 长连接照官方 SDK（dingtalk-stream）：用 AppKey / AppSecret 换一个 wss 地址和 ticket，连上后收发 JSON 帧
@@ -163,7 +163,7 @@ impl DingTalk {
             "/v1.0/gateway/connections/open",
             &json!({
             "clientId": self.app_key, "clientSecret": ch.secret,
-            "subscriptions": [{"type": "CALLBACK", "topic": TOPIC_MSG}], "ua": "open-super-agent", "localIp": ""}),
+            "subscriptions": [{"type": "CALLBACK", "topic": TOPIC_MSG}], "ua": "super-agent", "localIp": ""}),
             "",
         )
         .await?;

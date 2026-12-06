@@ -1,4 +1,4 @@
-//! 本机电脑和派到你的 Mac 上的任务用的电脑（后者的规则见 mac.rs）。
+﻿//! 本机电脑和派到你的 Mac 上的任务用的电脑（后者的规则见 mac.rs）。
 //!
 //! 排队、确认、你一动鼠标就停这些在服务器上照常做，派到 Mac 上的任务只是把真正动手的那一步换成经连接交给 Mac。
 //! 两种是同一个类型 `Host`，`place` 决定动手的那一步在哪做：`Local`（这台机器：本机跑 cdp_helper.py、读写工作文件夹、macdesk）
@@ -11,11 +11,11 @@
 //!   浏览器下载的文件也存到这里的 downloads。
 //! - 终端：默认关（computer.host_shell）。打开后在这台电脑上执行命令，每条都要你确认（tools.rs），环境变量里的密钥不传过去。
 //! - 画面：浏览器窗口就在你的屏幕上；网页上看截图（peek），手机上也能看。“接手”就是让 Bot 暂停，你直接在 Chrome 里操作。
-//! - 整台电脑（只有 macOS）：你给 Open Super Agent 打开“辅助功能”和“屏幕录制”权限后，Bot 还能看整个屏幕、用真实的鼠标键盘操作别的 App
+//! - 整台电脑（只有 macOS）：你给 Super Agent 打开“辅助功能”和“屏幕录制”权限后，Bot 还能看整个屏幕、用真实的鼠标键盘操作别的 App
 //!   （macdesk.py）。权限就是开关，没给就只用浏览器；config.yaml 的 computer.host_desktop: false 可以整个关掉。
 //!   鼠标键盘只有一套，一次只给一个任务用（desk_claim，别的排队）；每个任务第一次用先问你（tools.rs）。
 //!   Bot 上一个动作之后你动了鼠标键盘（在 App 里点确认卡片、交还不算），它就自动停下，等你交还。屏幕锁着时什么都不做。
-//!   不点、不往 Open Super Agent 自己的窗口里打字，免得它自己点“允许”。
+//!   不点、不往 Super Agent 自己的窗口里打字，免得它自己点“允许”。
 
 use super::base::{Backend, Computer, ComputerError, ExecResult, R, SHELL_MAX_S, Vnc, check_enabled, err};
 use super::{link, macdesk};
@@ -36,7 +36,7 @@ pub const DESK_CHAT: f64 = 120.0;
 pub const CHAT_OK: f64 = 600.0;
 pub const QUIET: f64 = 0.5;
 pub const DESK_STALE: &str = "用户刚才在用电脑（或者接手过），屏幕可能已经变了，这一步没有执行。先 desktop_screenshot 看一下屏幕再继续";
-pub const OWN_TITLE: &str = "Open Super Agent";
+pub const OWN_TITLE: &str = "Super Agent";
 /// 旧版 App 的小程序不会按段读，下载、播放只能整个读，最大这么多
 pub const OLD_MAX: usize = 40 << 20;
 
@@ -64,7 +64,7 @@ fn probe(path: &str) -> Option<bool> {
     }
 }
 
-/// Open Super Agent 自己的进程：服务自己、桌面 App（服务的父进程）
+/// Super Agent 自己的进程：服务自己、桌面 App（服务的父进程）
 fn own_pids() -> Vec<i64> {
     let mut out = vec![std::process::id() as i64];
     if let Ok(p) = std::env::var("OSA_PARENT_PID") {
@@ -223,7 +223,7 @@ impl Host {
             return json!({"state": "error", "detail": t!("没找到 Chrome：先安装 Google Chrome，或者在 config.yaml 的 computer.chrome_path 写上它的路径")});
         };
         if probe(&path).is_none() {
-            return json!({"state": "error", "detail": t!("没权限打开 Chrome（{path}），它可能在外接硬盘上。到 系统设置 → 隐私与安全性 → 文件与文件夹，给 Open Super Agent 打开“可移除的宗卷”，再重新打开 App", path = path)});
+            return json!({"state": "error", "detail": t!("没权限打开 Chrome（{path}），它可能在外接硬盘上。到 系统设置 → 隐私与安全性 → 文件与文件夹，给 Super Agent 打开“可移除的宗卷”，再重新打开 App", path = path)});
         }
         let port = self.port();
         if port != 0 {
@@ -310,7 +310,7 @@ impl Host {
             .map(|(_, n)| t!(n))
             .collect();
         if !missing.is_empty() {
-            return t!("还没给 Open Super Agent 这些权限：{what}。电脑面板里点“去打开”，或者到 系统设置 → 隐私与安全性 里打开", what = missing.join(&t!("、")));
+            return t!("还没给 Super Agent 这些权限：{what}。电脑面板里点“去打开”，或者到 系统设置 → 隐私与安全性 里打开", what = missing.join(&t!("、")));
         }
         if !look && py::truthy(&info["locked"]) {
             return t!("屏幕锁着（或者显示器睡着了），现在不能操作");
@@ -347,7 +347,7 @@ impl Host {
         }
     }
 
-    /// 不碰 Open Super Agent 自己的窗口
+    /// 不碰 Super Agent 自己的窗口
     async fn guard(&self, op: &str, a: &Value) -> R<()> {
         let own = own_pids();
         let hit = match op {
@@ -375,7 +375,7 @@ impl Host {
             _ => return Ok(()),
         };
         if hit {
-            return err("那里是 Open Super Agent 自己的窗口，Bot 不能操作它（确认卡片、设置只能用户自己点）。要操作别的 App，先用 desktop_open_app 把它切到前面。");
+            return err("那里是 Super Agent 自己的窗口，Bot 不能操作它（确认卡片、设置只能用户自己点）。要操作别的 App，先用 desktop_open_app 把它切到前面。");
         }
         Ok(())
     }

@@ -1,4 +1,4 @@
-//! 文档：交给 Open Agent Docs（OAD）。设计见 docs/plans/oad.md。
+﻿//! 文档：交给 Open Agent Docs（OAD）。设计见 docs/plans/oad.md。
 //!
 //! - OAD 是单独的进程（服务器上是 compose 里的 oad 服务，桌面 App 自己带一个），只听内网；地址和 header 登录的密钥从
 //!   OSA_DOCS_URL、OSA_DOCS_SECRET 来，没设就没有文档功能。
@@ -203,7 +203,7 @@ async fn sync_once(retry: bool) -> oad::Result<String> {
     let ws = o.default_workspace().await?;
     let me = match row_of(SELF_ID) {
         Some(r) => r,
-        None => create_agent(&ws, SELF_ID, "OSA", "admin", "Open Super Agent：替各个 Bot 收通知").await?,
+        None => create_agent(&ws, SELF_ID, "OSA", "admin", "Super Agent：替各个 Bot 收通知").await?,
     };
     let alive: Vec<String> = o.agents().list(&ws).await?.into_iter().filter(|a| a.revoked_at.is_none()).map(|a| a.id).collect();
     if !alive.contains(&me.agent_id) {

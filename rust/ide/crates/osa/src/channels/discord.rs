@@ -1,4 +1,4 @@
-//! Discord：Gateway 长连接收私信。
+﻿//! Discord：Gateway 长连接收私信。
 //! OSA_DISCORD_API 可以换成假的服务器（测试用）。
 //!
 //! - 在 Developer Portal 建一个应用，拿到 Bot token 就能连。Discord 只让和机器人在同一个服务器里的人私信它，
@@ -119,7 +119,7 @@ pub async fn check(fields: &Value) -> Result<Value, String> {
                 });
             }
             let n = e.downcast_ref::<reqwest::Error>().map(err_name).unwrap_or("HTTPError");
-            return Err(t!("连不上 Discord（{error}）。服务器在国内的话，要给 open-super-agent 设置 HTTPS_PROXY", error = n));
+            return Err(t!("连不上 Discord（{error}）。服务器在国内的话，要给 super-agent 设置 HTTPS_PROXY", error = n));
         }
     };
     let name = [&me["username"], &app["name"]].into_iter().find(|v| py::truthy(v)).map(py::str_of).unwrap_or_else(|| t!("Discord 机器人"));
@@ -180,7 +180,7 @@ impl Discord {
         let first = if !sid.is_empty() {
             json!({"op": 6, "d": {"token": ch.secret, "session_id": sid, "seq": seq}})
         } else {
-            json!({"op": 2, "d": {"token": ch.secret, "intents": INTENTS, "properties": {"os": "linux", "browser": "open-super-agent", "device": "open-super-agent"}}})
+            json!({"op": 2, "d": {"token": ch.secret, "intents": INTENTS, "properties": {"os": "linux", "browser": "super-agent", "device": "super-agent"}}})
         };
         sink.lock().await.send(Message::Text(py::dumps(&first, true).into())).await?;
         let mut code = 0u16;

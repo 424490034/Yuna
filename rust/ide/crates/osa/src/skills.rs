@@ -1,4 +1,4 @@
-//! 技能：可复用的做事方法。用户在对话里用 /名字 调用；Bot 觉得某个技能管这件事时，自己用 use_skill 取做法照着做。
+﻿//! 技能：可复用的做事方法。用户在对话里用 /名字 调用；Bot 觉得某个技能管这件事时，自己用 use_skill 取做法照着做。
 //!
 //! 技能市场的文件编进二进制（assets/skills.json，server/scripts/dump_skills.py 生成）。
 //!
@@ -11,7 +11,7 @@
 //! - 导出：没带文件的是一个 .md；带了的是 zip（SKILL.md 在根上，文件按相对路径）。
 //! - 导入：.md、zip、链接（别人分享的 /skill/<token>、GitHub 上的文件或文件夹，文件夹用 GitHub 的接口列出里面的文件逐个取）。
 //!   导入的技能先打开编辑器给用户看一遍再保存：技能是交给 Bot 照着做的说明，来路不明的可能让 Bot 做不该做的事。
-//! - 分享：生成一个不可猜的链接 /skill/<token>，别人在自己的 open-super-agent 里粘贴导入；取消分享后链接失效。
+//! - 分享：生成一个不可猜的链接 /skill/<token>，别人在自己的 super-agent 里粘贴导入；取消分享后链接失效。
 //! - 技能市场：osa/catalog/skills/<名字>/SKILL.md（英文界面装 SKILL.en.md，有的话），随项目发布；装就是复制进 skills 表（source=market）。
 
 use crate::db::{self, RowExt};

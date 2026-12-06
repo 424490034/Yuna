@@ -1,4 +1,4 @@
-//! 手机推送（Web Push）：没人开着页面时，需要你处理的事推送到已订阅的设备。
+﻿//! 站外推送（Web Push）：没人开着页面时，需要你处理的事推送到已订阅的设备。
 //!
 //! VAPID 私钥（PEM，PKCS8）存在 settings 表的 vapid 一行（换了的话，已经订阅的设备都要重新订阅）；
 //! 消息按 RFC 8291（aes128gcm）加密，VAPID 按 RFC 8292 签名。推送服务返回 404 / 410 的订阅直接删掉。
@@ -28,7 +28,7 @@ pub fn migrate() {
 
 fn subject() -> String {
     let s = config::get_str("push.subject");
-    if s.is_empty() { "https://github.com/kadaliao/open-super-agent".into() } else { s }
+    if s.is_empty() { "mailto:super-agent@localhost".into() } else { s }
 }
 
 pub fn b64u(b: &[u8]) -> String {

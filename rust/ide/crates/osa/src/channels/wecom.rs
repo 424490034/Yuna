@@ -1,4 +1,4 @@
-//! 企业微信：智能机器人的长连接（API 模式选“长连接”）。
+﻿//! 企业微信：智能机器人的长连接（API 模式选“长连接”）。
 //! OSA_WECOM_WS 可以换成假的服务器（测试用）。
 //!
 //! - 协议照官方 SDK（@wecom/aibot-node-sdk、wecom-aibot-sdk）和文档：连上 wss://openws.work.weixin.qq.com 后发
@@ -280,7 +280,7 @@ impl WeCom {
                     let me = self.clone();
                     tokio::spawn(async move {
                         let _ = me
-                            .request("aibot_respond_welcome_msg", json!({"msgtype": "text", "text": {"content": t!("你好！把 open-super-agent 网页上 设置 → 聊天软件 里的 6 位配对码发给我，就能开始用了。")}}), Some(rid))
+                            .request("aibot_respond_welcome_msg", json!({"msgtype": "text", "text": {"content": t!("你好！把 super-agent 网页上 设置 → 聊天软件 里的 6 位配对码发给我，就能开始用了。")}}), Some(rid))
                             .await;
                     });
                 }
@@ -411,7 +411,7 @@ impl Platform for WeCom {
                     ch.set_state(
                         "error",
                         Some(Later::plain(
-                            "这个机器人在别处也连上了（比如另一台服务器上的 open-super-agent），同一个机器人只能一处用，2 分钟后重试",
+                            "这个机器人在别处也连上了（比如另一台服务器上的 super-agent），同一个机器人只能一处用，2 分钟后重试",
                         )),
                     );
                 }

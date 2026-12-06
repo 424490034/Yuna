@@ -1,4 +1,4 @@
-//! 搜索网页（web_search）、读网页（fetch_url）、搜帖子（search_posts）：按“配方”调各家的接口。默认配方 osa/websearch.yaml 编进二进制。
+﻿//! 搜索网页（web_search）、读网页（fetch_url）、搜帖子（search_posts）：按“配方”调各家的接口。默认配方 osa/websearch.yaml 编进二进制。
 //!
 //! 默认配方在 osa/websearch.yaml，config.yaml 的 web.recipes 可以加、改（kind 和 name 都一样的替掉默认的）。
 //! 设置 → 搜索和读网页 里选用哪几家、排先后、填密钥和地址，存在 settings 表的 web 一行（密钥进保险库）。
@@ -37,7 +37,7 @@ pub const POSTS: i64 = 10;
 pub const TEXT: usize = 300;
 pub const MAX_CHARS: usize = 8000;
 pub const BUDGET: f64 = 0.05;
-const UA: &str = "open-super-agent/0.1";
+const UA: &str = "super-agent/0.1";
 
 static DEFAULTS: LazyLock<Value> = LazyLock::new(|| {
     let y: serde_yaml::Value = serde_yaml::from_str(include_str!("../../../../osa/websearch.yaml")).expect("websearch.yaml");

@@ -21,6 +21,3 @@ createRoot(document.getElementById('root')!).render(
     : template ? <SharedTemplate token={template[1]} /> : <App />)
 
 handleExternalLinks()   // 桌面 App 里：外站链接用系统浏览器打开
-
-// Service Worker：添加到主屏幕、推送通知。只在 https 或本机地址下可用
-if (!shared && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {})

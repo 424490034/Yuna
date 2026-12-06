@@ -1,6 +1,6 @@
-# osa — vendored from open-super-agent (https://github.com/kadaliao/open-super-agent)
+# osa — 基于开源项目 open-super-agent（MIT 许可证）的本地化改造版本
 #
-# 原仓库以 MIT 许可证发布；本 crate 保留其原始实现与中文注释。
+# 遵循其 MIT 许可证保留原始实现与中文注释；本 crate 为宿主独立的内嵌服务。
 # 修改点（相对上游）记录在本文件与本仓 docs/super-agent/design/54-vendor-osa-rust-server.md：
 #   1. edition/license/version 改为继承本仓 workspace（原 crate 为独立 workspace 成员）
 #   2. computer 后端裁剪：local(Docker)/instabox/mac(link) 不参与本仓构建（V4 由 yuan-natives 后端替代）

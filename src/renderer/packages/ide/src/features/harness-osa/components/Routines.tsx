@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
 import { api, loadSkills, openApps, setTeachDraft, showTask, useStore } from '../store'
 import type { Avatar, Bot, MarketSkill, Routine, RoutineRun, Skill, SkillDraft, Trigger } from '../types'
 import { lang, locale, t, tc, tn } from '../i18n'
@@ -67,7 +67,7 @@ export function SkillsPanel({ bot }: { bot: Bot }) {
       <div className="section-head skills-head"><h4>{t('技能')}</h4>
         <div className="app-actions">
           <button className="btn" disabled={!!teach} title={t('在电脑上做一遍，Bot 整理成技能')} onClick={() => setTeaching(!teaching)}>{t('演示一遍')}</button>
-          <button className="btn" title={t('随 open-super-agent 发布的现成技能')} onClick={() => { setMarket(!market); setImporting(false) }}>{t('技能市场')}</button>
+          <button className="btn" title={t('随 super-agent 发布的现成技能')} onClick={() => { setMarket(!market); setImporting(false) }}>{t('技能市场')}</button>
           <button className="btn" title={t('从文件或分享链接装一个技能')} onClick={() => { setImporting(!importing); setMarket(false) }}>{t('导入')}</button>
           <button className="btn" onClick={() => setEdit({})}><Icon name="plus" size={16} className="lead" />{t('新建')}</button>
         </div>
@@ -165,7 +165,7 @@ function SkillMarket({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   return (
     <div className="teach-start">
       <div className="section-head"><b>{t('技能市场')}</b><button className="ghost-btn" onClick={onClose}>{t('收起')}</button></div>
-      <p className="muted small">{t('随 open-super-agent 发布、看过的技能。装上就是 {name} 的，可以接着改。', { name: bot.name })}</p>
+      <p className="muted small">{t('随 super-agent 发布、看过的技能。装上就是 {name} 的，可以接着改。', { name: bot.name })}</p>
       {!list ? <div className="muted small">{t('加载中…')}</div> : list.map(m => (
         <div key={m.id} className="tpl-item skill-market-item">
           <div className="section-head">
@@ -215,7 +215,7 @@ function ShareSkill({ skill, onChange }: { skill: Partial<Skill>; onChange: (s: 
         <input readOnly value={url} onFocus={e => e.target.select()} />
         <button className="btn" onClick={copy}>{copied ? t('已复制') : t('复制')}</button>
       </div>}
-      {url && <p className="muted small">{t('拿到链接的人能看到这个技能的做法，可以导入到自己的 open-super-agent。做法里别写密码、token 这类东西。')}</p>}
+      {url && <p className="muted small">{t('拿到链接的人能看到这个技能的做法，可以导入到自己的 super-agent。做法里别写密码、token 这类东西。')}</p>}
     </div>
   )
 }
@@ -279,7 +279,7 @@ function SkillEditor({ bot, skill: initial, steps, onDone }: { bot: Bot; skill: 
   )
 }
 
-// /skill/<token>：别人打开分享出来的技能。只读，教他怎么装到自己的 open-super-agent
+// /skill/<token>：别人打开分享出来的技能。只读，教他怎么装到自己的 super-agent
 export function SharedSkill({ token }: { token: string }) {
   const [s, setS] = useState<{ name: string; description: string; body: string; apps: string[]; files: string[]; updated: number; bot?: { name: string; avatar: Avatar } } | null>(null)
   const [err, setErr] = useState('')
@@ -298,7 +298,7 @@ export function SharedSkill({ token }: { token: string }) {
       <div className="page-md">
         {s.description && <p className="skill-desc">{s.description}</p>}
         <div className="skill-howto">
-          <b>{t('装到你自己的 open-super-agent')}</b>
+          <b>{t('装到你自己的 super-agent')}</b>
           <p className="small">{tn('复制这个页面的链接，在右栏“技能”里点{b}粘贴进去；或者下载文件后选择它。导入时会先给你看一遍。', { b: <b>{t('导入')}</b> })}</p>
           {s.apps.length > 0 && <p className="small">{t('要用到的应用：')}{s.apps.map((a, i) => <span key={a}>{i > 0 && LIST}<code>@{a}</code></span>)}</p>}
           {s.files?.length > 0 && <p className="small">{t('带的文件：')}{s.files.map((f, i) => <span key={f}>{i > 0 && LIST}<code>{f}</code></span>)}</p>}

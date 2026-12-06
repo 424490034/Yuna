@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
 import RFB from '@novnc/novnc'
 import { api, useStore, setComputer, setMacs, setSettings, setTeachDraft } from '../store'
 import type { ComputerState, DesktopState, MacState, Settings, Teach } from '../types'
@@ -6,7 +6,6 @@ import { lang, t, tn } from '../i18n'
 import BotAvatar from './BotAvatar'
 import { ask, notice } from './Dialog'
 import { isEnter } from '../keys'
-import { desktop, phone, type LinkState } from '../desktop'
 import { useBack } from '../swipe'
 import { Icon } from '../icons'
 import { Section, useToast } from './settingsKit'
@@ -226,103 +225,12 @@ function DeskPerms({ desk, here, grant, refresh }: {
             <Icon name={ok ? 'check' : 'x'} size={13} /><b>{name}</b><span className="muted">{ok ? t('已打开') : use}</span>
           </li>))}
       </ul>
-      {here && <p className="muted small">{t('在系统设置的列表里打开 Open Super Agent；列表里没有的话，点下面的“+”在“应用程序”里选它。打开后这里自己更新（系统要是提示“退出并重新打开”，照做就行）。')}</p>}
+      {here && <p className="muted small">{t('在系统设置的列表里打开 Super Agent；列表里没有的话，点下面的“+”在“应用程序”里选它。打开后这里自己更新（系统要是提示“退出并重新打开”，照做就行）。')}</p>}
     </div>
   )
 }
 
-/** 一台 Mac 的终端：默认关，哪台设备上都能开关（手机上也行），打开后 Bot 每条命令都要你确认。 */
-function MacShell({ m }: { m: MacState }) {
-  const save = async (v: boolean) => {
-    if (v && !(await ask(t('让 Bot 能在「{name}」上执行终端命令？每条命令执行前都会问你，命令能访问那台 Mac 上你能访问的所有文件。', { name: m.name }), { ok: t('打开终端') }))) return
-    try { await api(`/osa/api/computer/macs/${m.id}`, { method: 'PUT', body: { shell: v } }) }
-    catch (e: any) { notice(e.message) }
-  }
-  return (
-    <label className="pc-shell muted small">
-      <input type="checkbox" checked={m.shell} disabled={!m.can_shell && !m.shell} onChange={e => save(e.target.checked)} />
-      {t('允许 Bot 用终端（每条命令都要你确认）')}
-      {!m.can_shell && <>{' · '}{t('那台 Mac 上的 App 要先更新到新版')}</>}
-    </label>
-  )
-}
-
-const reloadMacs = () => api<MacState[]>('/api/computer/macs').then(setMacs).catch(() => {})
-
-/** 一台 Mac：连没连着、有几个任务在用（可以看画面）、你接手了就交还、缺的权限、终端开关、移除。here：就是这个 App 所在的这台。 */
-function MacRow({ m, here, onRemove }: { m: MacState; here: boolean; onRemove: () => void }) {
-  const [view, setView] = useState(false)
-  const act = (a: string) => api(`/osa/api/computer/macs/${m.id}/${a}`, { method: 'POST' })
-  const desk = m.desktop
-  const n = m.users?.length || 0
-  return (
-    <div className="pc-mac">
-      <div className="pc-mac-bar">
-        <span className={'pc-dot ' + (m.connected ? 'running' : 'error')} />
-        <span className="pc-mac-name">{m.name}{here && <span className="muted small"> · {t('这台')}</span>}</span>
-        <span className="muted small">{!m.connected ? t('没连上') : n ? t('{n} 个任务在用', { n }) : t('在线')}</span>
-        <span className="grow" />
-        {m.connected && n > 0 && <button className="ghost-btn" onClick={() => setView(v => !v)}>{view ? t('收起画面') : t('看画面')}</button>}
-        <button className="ghost-btn" disabled={n > 0} title={n ? t('有任务在用，做完再移除') : ''} onClick={onRemove}>{t('移除')}</button>
-      </div>
-      {!m.connected && <p className="muted small">{here ? t('正在连接…（一直连不上就退出 App 再打开）') : t('那台 Mac 上的 App 没开、没联网，或者电脑睡着了。')}</p>}
-      {view && m.connected && <HostView url={`/api/computer/macs/${m.id}/shot`} />}
-      {m.connected && m.controller === 'human' && (
-        <div className="pc-actions">
-          <span className="pc-you">{desk?.paused_by === 'input' ? t('你动了鼠标或键盘，Bot 先停下了。用完点交还，它接着做') : t('Bot 已暂停，你直接用这台 Mac')}</span>
-          <button className="btn primary" onClick={() => act('handback').catch((e: any) => notice(e.message))}>{t('交还给 Bot')}</button>
-        </div>
-      )}
-      {m.connected && desk?.supported && !(desk.accessibility && desk.screen) &&
-        <DeskPerms desk={desk} here={here} grant={() => act('grant')} refresh={reloadMacs} />}
-      {m.connected && <MacShell m={m} />}
-    </div>
-  )
-}
-
-/** 你的 Mac：服务器上的 Bot 能把某个任务派到这些 Mac 上做（任务要用那台 Mac 上才有的东西时），每次派过去先问你。
- *  连着服务器的 Mac App 里能把这台加进来（App 先在 Mac 上弹窗问你）；哪台设备上都能看状态、开关终端、移除。 */
-function Macs() {
-  const macs = useStore(s => s.macs)
-  const [ls, setLs] = useState<LinkState | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const reloadLink = () => { if (desktop?.link && !phone) desktop.link.state().then(setLs).catch(() => setLs(null)) }
-  useEffect(() => { reloadMacs(); reloadLink() }, [])
-  const mine = ls?.available && ls.linked ? macs?.find(m => m.id === ls.id) : undefined   // 这个 App 所在的这台
-  const add = async () => {
-    setBusy(true); setErr('')
-    try {
-      const r = await api<{ id: number; token: string }>('/api/computer/links', { method: 'POST', body: { name: 'Mac' } })
-      if (!(await desktop!.link!.connect(r.token, r.id)))   // 你在 Mac 的弹窗里点了取消
-        await api(`/osa/api/computer/links/${r.id}`, { method: 'DELETE' })
-    } catch (e: any) { setErr(e.message) }
-    finally { setBusy(false); reloadLink(); reloadMacs() }
-  }
-  const remove = async (m: MacState) => {
-    if (!(await ask(t('移除「{name}」？之后 Bot 不能再把任务派到这台 Mac；要再加，得在那台 Mac 的 App 里重新允许。', { name: m.name }), { ok: t('移除'), danger: true }))) return
-    setErr('')
-    try {
-      await api(`/osa/api/computer/links/${m.id}`, { method: 'DELETE' })
-      if (mine?.id === m.id) await desktop!.link!.disconnect()
-    } catch (e: any) { setErr(e.message) }
-    reloadLink(); reloadMacs()
-  }
-  if (!macs || (!macs.length && !ls?.available)) return null   // 没有登记过的 Mac，也不在 Mac 的 App 里：不占地方
-  return (
-    <div className="pc-macs">
-      <div className="pc-macs-head">
-        <b>{t('你的 Mac')}</b>
-        <span className="muted small">{t('有的事只有你的 Mac 上才做得了（那台 Mac 上登录着的 App、本地文件）：Bot 可以把那个任务派过去做，每次先问你。')}</span>
-      </div>
-      {macs.map(m => <MacRow key={m.id} m={m} here={mine?.id === m.id} onRemove={() => remove(m)} />)}
-      {ls?.available && !mine && <button className="btn" disabled={busy} onClick={add}>{busy ? t('等你在弹窗里确认…') : t('允许 Bot 把任务派到这台 Mac')}</button>}
-      {err && <div className="error-line">{err}</div>}
-    </div>
-  )
-}
-
-/** 本机电脑（或者你的某台 Mac）的画面：没有 VNC，每隔一会儿取一张截图（手机上也能看）：跟着 Bot 最近一次操作的走，
+/** 本机电脑（或者你的某台 Mac）的画面：没有 VNC，每隔一会儿取一张截图：跟着 Bot 最近一次操作的走，
  *  它在操作屏幕时是整个屏幕，在浏览器里做事时是它的浏览器窗口。url 是取截图的地址。 */
 export function HostView({ url: shot }: { url: string }) {
   const [src, setSrc] = useState('')
@@ -530,7 +438,6 @@ export function ComputerPanel({ botId }: { botId: number }) {
         <DeskPerms desk={st.desktop} here grant={() => api<ComputerState>('/api/computer/desktop/grant', { method: 'POST' }).then(setComputer)}
           refresh={() => api<ComputerState>(`/api/bots/${botId}/computer`).then(setComputer).catch(() => {})} />}
       {st.backend === 'host' && <HostShell on={!!st.shell} />}
-      {!settings?.computer_on_desktop && <Macs />}
       {err && <div className="error-line">{err}</div>}
       {big && live && (
         <div className="modal-bg" ref={bigRef} onMouseDown={() => setBig(false)}>

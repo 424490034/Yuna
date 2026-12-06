@@ -1,4 +1,4 @@
-//! Telegram：Bot API 的长轮询（getUpdates）收消息。
+﻿//! Telegram：Bot API 的长轮询（getUpdates）收消息。
 //! OSA_TELEGRAM_API 可以换成假的服务器（测试用）。
 //!
 //! - 在 @BotFather 里 /newbot 拿到 token 就能连。配对用深链接 t.me/<机器人>?start=<配对码>，点开按“开始”就发过来了。
@@ -85,7 +85,7 @@ pub async fn check(fields: &Value) -> Result<Value, String> {
             });
         }
         Err(TgErr::Http(n)) => {
-            return Err(t!("连不上 Telegram（{error}）。服务器在国内的话，要给 open-super-agent 设置 HTTPS_PROXY", error = n));
+            return Err(t!("连不上 Telegram（{error}）。服务器在国内的话，要给 super-agent 设置 HTTPS_PROXY", error = n));
         }
     };
     let user = py::str_of(&me["username"]);
@@ -236,7 +236,7 @@ impl Platform for Telegram {
                         ch.set_state(
                             "error",
                             Some(Later::plain(
-                                "这个机器人在别处也在收消息（比如另一台服务器上的 open-super-agent），同一个 token 只能一处用",
+                                "这个机器人在别处也在收消息（比如另一台服务器上的 super-agent），同一个 token 只能一处用",
                             )),
                         );
                         tokio::time::sleep(Duration::from_secs(30)).await;

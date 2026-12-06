@@ -1,4 +1,4 @@
-//! 远程应用的 OAuth 授权，流程和官方 Python SDK（mcp.client.auth.OAuthClientProvider）一样：
+﻿//! 远程应用的 OAuth 授权，流程和官方 Python SDK（mcp.client.auth.OAuthClientProvider）一样：
 //!
 //! 收到 401 → 查受保护资源的元数据（RFC 9728）→ 查授权服务器的元数据（RFC 8414 / OIDC）→ 动态注册（RFC 7591，
 //! 用户自己建了客户端的不注册）→ 授权码 + PKCE（弹窗里登录，回调带回授权码）→ 换令牌 → 重发请求。令牌过期前先刷新。
@@ -715,7 +715,7 @@ impl Provider {
             if let Some(s) = &c.scope {
                 body.insert("scope".into(), json!(s));
             }
-            body.insert("client_name".into(), json!("Open Super Agent"));
+            body.insert("client_name".into(), json!("Super Agent"));
             body.insert("redirect_uris".into(), json!(self.redirect_uris));
             body.insert("grant_types".into(), json!(["authorization_code", "refresh_token"]));
             body.insert("application_type".into(), json!("native"));

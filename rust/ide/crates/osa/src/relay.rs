@@ -1,7 +1,7 @@
-//! 手机 App 的推送中转：自己部署的服务器拿不到我们的苹果推送密钥，推送经这里转给苹果（APNs）。
+//! 站外推送中转：自己部署的服务器拿不到苹果推送密钥，推送经这里转给苹果（APNs）。
 //!
 //! 单独运行（`osa-relay --host 0.0.0.0 --port 8790`），不碰服务的数据库和 config.yaml。环境变量：
-//!   OSA_RELAY_ORIGIN  对外地址（校验 VAPID 的 aud、拼订阅地址），默认 https://push.cclsp.top
+//!   OSA_RELAY_ORIGIN  对外地址（校验 VAPID 的 aud、拼订阅地址）
 //!   OSA_RELAY_DB      SQLite 文件，默认 <OSA_ROOT 或当前目录>/data/relay.db
 //!   APNS_KEY_FILE、APNS_KEY_ID、APNS_TEAM_ID、APNS_TOPIC
 //! 看不到内容；不写访问日志。来源 IP 认 X-Forwarded-For。
@@ -37,11 +37,11 @@ fn env(k: &str, d: &str) -> String {
     std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string())
 }
 
-static ORIGIN: LazyLock<String> = LazyLock::new(|| env("OSA_RELAY_ORIGIN", "https://push.cclsp.top").trim_end_matches('/').to_string());
+static ORIGIN: LazyLock<String> = LazyLock::new(|| env("OSA_RELAY_ORIGIN", "").trim_end_matches('/').to_string());
 static KEY_FILE: LazyLock<String> = LazyLock::new(|| env("APNS_KEY_FILE", ""));
 static KEY_ID: LazyLock<String> = LazyLock::new(|| env("APNS_KEY_ID", ""));
-static TEAM_ID: LazyLock<String> = LazyLock::new(|| env("APNS_TEAM_ID", "HMDAVG9B8J"));
-static TOPIC: LazyLock<String> = LazyLock::new(|| env("APNS_TOPIC", "com.kadaliao.opensuperagent"));
+static TEAM_ID: LazyLock<String> = LazyLock::new(|| env("APNS_TEAM_ID", ""));
+static TOPIC: LazyLock<String> = LazyLock::new(|| env("APNS_TOPIC", ""));
 
 fn apns_host(env: &str) -> Option<&'static str> {
     match env {

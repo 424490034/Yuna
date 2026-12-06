@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, bootstrap, chatById, closeThread, connect, getState, openApps, openChat, openFromUrl, openLibrary, openChatOrThread, setSettings, useStore } from './store'
-import { desktop } from './desktop'
+import { api, bootstrap, chatById, closeThread, connect, getState, openApps, openChat, openLibrary, openChatOrThread, setSettings, useStore } from './store'
 import { Icon, Logo } from './icons'
 import { t } from './i18n'
 import Chat from './components/Chat'
@@ -98,19 +97,6 @@ export default function App() {
     window.addEventListener('osa-open-chat', h)
     return () => window.removeEventListener('osa-open-chat', h)
   }, [])
-  // 点了推送通知：Service Worker 把通知里的地址（/?chat=12）发过来
-  useEffect(() => {
-    if (!('serviceWorker' in navigator)) return
-    const h = (e: MessageEvent) => { if (e.data?.type === 'open') openFromUrl(e.data.url) }
-    navigator.serviceWorker.addEventListener('message', h)
-    return () => navigator.serviceWorker.removeEventListener('message', h)
-  }, [])
-  // 手机 App：App 开着时点了推送通知
-  useEffect(() => {
-    const h = (e: Event) => openFromUrl(String((e as CustomEvent).detail || ''))
-    window.addEventListener('osa-open-url', h)
-    return () => window.removeEventListener('osa-open-url', h)
-  }, [])
 
   // 别处要打开设置的某一页（比如对话里“去配置模型”）；设置里点“新手引导”再看一遍引导
   useEffect(() => {
@@ -138,10 +124,9 @@ export default function App() {
       if (doc) { openLibrary(doc[1]); history.replaceState(null, '', '/') }
       if (apps) { openApps(); history.replaceState(null, '', '/') }
       connect()
-      desktop?.takePendingOpen?.().then(url => { if (url) openFromUrl(url) })   // 手机 App 是点通知启动的
     })
     if ('Notification' in window && Notification.permission === 'default') {
-      // 引导开着的时候先不问，免得一点服务商就弹出浏览器的权限框
+      // 引导开着的时候先不问，免得一点服务商就弹出系统的权限框
       const ask = () => { if (document.querySelector('.onb')) return; Notification.requestPermission(); window.removeEventListener('click', ask) }
       window.addEventListener('click', ask)
     }

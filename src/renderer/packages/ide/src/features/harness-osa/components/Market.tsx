@@ -5,7 +5,7 @@ import { BrandIcon } from './BrandIcon'
 import { t, tc, tn } from '../i18n'
 import { Icon } from '../icons'
 import { ask } from './Dialog'
-import { desktop } from '../desktop'
+import '../desktop'
 import { useBack } from '../swipe'
 import PageHead from './PageHead'
 
@@ -38,13 +38,10 @@ const standalone = () => matchMedia('(display-mode: standalone)').matches || (na
 // before：打开授权页之前要先做的事（保存配置之类）。弹窗必须在点击时同步打开，不然会被浏览器拦掉
 async function oauthConnect(name: string, fresh: boolean, done: (err?: string) => void, before?: () => Promise<void>) {
   const url = `/osa/oauth/start/${encodeURIComponent(name)}`
-  // 手机 App 里没有弹窗：在 App 弹出的一页里授权，那一页关掉（授权完成后会自己关）时看结果
-  const sheet = desktop?.openSheet
-  const w = standalone() || sheet ? null : window.open(before ? '' : url, 'osa-oauth', 'width=540,height=720')
+  const w = standalone() ? null : window.open(before ? '' : url, 'osa-oauth', 'width=540,height=720')
   if (before) {
     try { await before() } catch (e: any) { w?.close(); return done(e.message) }
   }
-  if (sheet) { await sheet(url).catch(() => {}); return check(name, fresh, done) }
   if (!w) { location.href = url; return }
   if (before) w.location.href = url
   // 授权完成页先发 osa-app 过来，再自己关掉。桌面 App 里弹窗不一定能自己关，所以收到消息也算完成

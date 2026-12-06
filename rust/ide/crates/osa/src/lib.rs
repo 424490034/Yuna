@@ -1,4 +1,4 @@
-//! Open Super Agent 的服务端。各模块做什么见 docs/architecture.md 的“代码目录”，规则和约定写在各模块开头。
+﻿//! Super Agent 的服务端。各模块做什么见 docs/architecture.md 的“代码目录”，规则和约定写在各模块开头。
 //! 语言包、应用清单、技能、模板、配方这些数据在仓库的 osa/ 下面，编译时编进来。
 
 pub mod config;

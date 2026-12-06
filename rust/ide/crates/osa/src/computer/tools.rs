@@ -1,4 +1,4 @@
-//! Worker 的电脑工具。schema 在 assets/schemas.json。
+﻿//! Worker 的电脑工具。schema 在 assets/schemas.json。
 //!
 //! computer_* 截的是自己窗口里的页面、按页面坐标点击，动作之后自动附上新截图，模型马上能看到结果。
 //! 本机电脑（host.rs）的工具说明和提示词不一样：文件只在工作文件夹里，终端默认没有；
@@ -484,7 +484,7 @@ fn main_key(k: &str) -> String {
 async fn desktop(task: &Arc<Task>, c: &Arc<Computer>, name: &str, args: &Value, key: &str, progress: &(dyn Fn(String) + Sync)) -> Result<(String, Option<Shot>), DeskErr> {
     let b = &c.backend;
     if !HOSTS.contains(&c.kind()) || !b.desktop_enabled() {
-        return Ok(("这台电脑现在不能操作整个屏幕（不是 Mac，或者还没给 Open Super Agent“辅助功能”和“屏幕录制”权限），只能用浏览器（browser_*）。".into(), None));
+        return Ok(("这台电脑现在不能操作整个屏幕（不是 Mac，或者还没给 Super Agent“辅助功能”和“屏幕录制”权限），只能用浏览器（browser_*）。".into(), None));
     }
     let ok_key = if key.starts_with("chat-") { key.to_string() } else { format!("task:{}", py::str_of(&task.id_value())) };
     let no = "用户这次没同意你操作整个屏幕（在卡片上点了“不行”）。能用浏览器做的用 browser_*，做不了就在结果里说明，这个任务里别再试 desktop_*。";

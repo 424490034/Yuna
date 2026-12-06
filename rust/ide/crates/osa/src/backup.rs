@@ -1,4 +1,4 @@
-//! 数据备份与迁移：把全部数据打成一个加密文件（.osabak），换机器、从本机搬到服务器时恢复。
+﻿//! 数据备份与迁移：把全部数据打成一个加密文件（.osabak），换机器、从本机搬到服务器时恢复。
 //!
 //! 备份里有：数据库（Bot、对话、记忆、技能、定时任务、资料库页面、应用配置、确认规则、聊天软件连接、费用记录……）、
 //! 保险库里的密钥、data/apps/ 里只在本机生效的应用清单。
@@ -177,7 +177,7 @@ pub fn encrypt(src: &Path, dst: &Path, passphrase: &str) -> R<()> {
 pub fn decrypt(src: &Path, dst: &Path, passphrase: &str) -> R<()> {
     let mut f = std::io::BufReader::new(std::fs::File::open(src).map_err(io)?);
     if read_full(&mut f, MAGIC.len()).map_err(io)? != MAGIC {
-        return Err(t!("这不是 open-super-agent 的备份文件"));
+        return Err(t!("这不是 super-agent 的备份文件"));
     }
     // readline(2048)
     let mut hline = vec![];
@@ -416,7 +416,7 @@ pub fn stage(upload: &Path, passphrase: &str) -> R<Value> {
             serde_json::from_str(&s).map_err(|_| bad())?
         };
         if meta["format"].as_i64() != Some(FORMAT) {
-            return Err(t!("这个备份是更新版本的 open-super-agent 做的，先升级再恢复"));
+            return Err(t!("这个备份是更新版本的 super-agent 做的，先升级再恢复"));
         }
         let total: u64 = (0..z.len()).filter_map(|i| z.by_index_raw(i).ok().map(|f| f.size())).sum();
         if !names.iter().any(|n| n == "osa.db") || total > MAX_UNZIPPED {
@@ -436,7 +436,7 @@ pub fn stage(upload: &Path, passphrase: &str) -> R<Value> {
         }
         let have = tables(&db);
         if NEED_TABLES.iter().any(|t| !have.iter().any(|h| h == t)) {
-            return Err(t!("备份里不是 open-super-agent 的数据"));
+            return Err(t!("备份里不是 super-agent 的数据"));
         }
         let secrets: Value = if names.iter().any(|n| n == "secrets.json") {
             let mut s = String::new();

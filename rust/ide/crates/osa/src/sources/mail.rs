@@ -1,4 +1,4 @@
-//! 收到新邮件（IMAP）：只看不动（EXAMINE、BODY.PEEK），看到哪了记 UIDVALIDITY 和最大的 UID。
+﻿//! 收到新邮件（IMAP）：只看不动（EXAMINE、BODY.PEEK），看到哪了记 UIDVALIDITY 和最大的 UID。
 //!
 //! 这里是一个只做这几件事的异步 IMAP 客户端：LOGIN、ID、EXAMINE、FETCH、UID SEARCH、UID FETCH。
 //!
@@ -550,7 +550,7 @@ async fn session(m: &mut Imap, params: &Value, host: &str, folder: &str, state: 
         return Err(Inner::Msg(format!("{LOGIN_FAILED}{h}{srv}")));
     }
     if NEED_ID.iter().any(|d| host.ends_with(d)) || m.caps.iter().any(|c| c == "ID") {
-        let _ = m.cmd("ID (\"name\" \"open-super-agent\" \"version\" \"1.0\" \"vendor\" \"open-super-agent\")").await;
+        let _ = m.cmd("ID (\"name\" \"super-agent\" \"version\" \"1.0\" \"vendor\" \"super-agent\")").await;
     }
     let (st, why, lines) = m.cmd(&format!("EXAMINE {}", quote(&utf7(folder)))).await?;
     if st != "OK" {

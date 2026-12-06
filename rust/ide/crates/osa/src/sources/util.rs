@@ -1,11 +1,11 @@
-//! 事件来源共用的小工具：联网抓取（挡内网、限大小、自己跟跳转）、网页转文字、截断。
+﻿//! 事件来源共用的小工具：联网抓取（挡内网、限大小、自己跟跳转）、网页转文字、截断。
 
 use crate::py;
 use regex::Regex;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-pub const UA: &str = "Mozilla/5.0 (compatible; open-super-agent events)";
+pub const UA: &str = "Mozilla/5.0 (compatible; super-agent events)";
 pub const MAX_REDIRECTS: usize = 5;
 
 /// 抓到的网页

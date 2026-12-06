@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
 import { api } from '../store'
 import type { Avatar, Bot } from '../types'
 import BotAvatar from './BotAvatar'
@@ -157,11 +157,11 @@ export function SharedTemplate({ token }: { token: string }) {
   return (
     <div className="shared">
       <header className="shared-head"><BotAvatar avatar={p.avatar} size={22} /><b>{t('Bot 模板：{name}', { name: p.name })}</b>
-        <span className="muted small">open-super-agent</span></header>
+        <span className="muted small">super-agent</span></header>
       <div className="page-md">
         {p.description && <p className="skill-desc">{p.description}</p>}
         <div className="skill-howto">
-          <b>{t('装到你自己的 open-super-agent')}</b>
+          <b>{t('装到你自己的 super-agent')}</b>
           <p className="small">{tn('复制这个页面的链接，在侧栏 ＋ → {new} 里粘贴到“从别人分享的模板装”；或者下载文件后选择它。装之前会先给你看一遍。', { new: <b>{t('新建 Bot')}</b> })}</p>
           <div className="row-actions">
             <button className="btn primary" onClick={copy}>{copied ? t('已复制') : t('复制链接')}</button>

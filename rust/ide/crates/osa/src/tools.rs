@@ -1,4 +1,4 @@
-//! 内置的网页工具：web_search、fetch_url、search_posts。注册在 builtin.rs。
+﻿//! 内置的网页工具：web_search、fetch_url、search_posts。注册在 builtin.rs。
 //! 用哪家搜索、哪家读网页按配方来（websearch.rs）；这里管安全检查（内网地址、不用的网站）和直接抓网页。
 
 use crate::registry::{Call, Out};
@@ -11,7 +11,7 @@ use std::net::IpAddr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-const UA: &str = "open-super-agent/0.1";
+const UA: &str = "super-agent/0.1";
 pub const MAX_REDIRECTS: usize = 5;
 
 /// 天数参数：1–3650，没给是 None

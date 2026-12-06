@@ -72,7 +72,7 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
   return (
     <aside className="sidebar">
       <div className="side-top">
-        <span className="logo" title="Open Super Agent"><Logo size={18} /></span>
+        <span className="logo" title="Super Agent"><Logo size={18} /></span>
         <div className="plus-wrap">
           <button className="icon-btn round" title={t('新建')} onClick={() => setMenu(!menu)}><Icon name="plus" size={16} /></button>
           {menu && (

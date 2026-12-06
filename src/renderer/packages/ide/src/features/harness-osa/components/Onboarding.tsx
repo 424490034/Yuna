@@ -303,7 +303,7 @@ function Done({ bot, onStart, onModel, onChannels }: { bot: Bot; onStart: (text?
     </div>
     <div className="onb-mobile">
       <span className="onb-brands">{CHANNELS.map(k => <BrandIcon key={k} brand={k} size={26} title={BRANDS[k].name} />)}</span>
-      <span className="muted small">{t('在手机上也能用：连上聊天软件，就能在 Telegram、飞书、钉钉、企业微信、Discord 里跟 Bot 说话。')}</span>
+      <span className="muted small">{t('也能在聊天软件里用：连上 Telegram、飞书、钉钉、企业微信或 Discord，就能在那里跟 Bot 说话。')}</span>
       <button className="btn" onClick={onChannels}>{t('去连接')}</button>
     </div>
     <Foot><span className="grow" /><button className="btn primary" onClick={() => onStart()}>{t('开始对话')}</button></Foot>

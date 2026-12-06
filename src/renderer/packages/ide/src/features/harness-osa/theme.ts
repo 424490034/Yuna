@@ -2,7 +2,7 @@ import { desktop } from './desktop'
 
 // 明亮 / 夜间：默认跟随系统，也可以在设置里固定一种。选择记在这台设备上（localStorage），不同设备各管各的。
 // 页面上实际用哪种写在 <html data-theme="light|dark">，CSS 按它取颜色；index.html 里有一小段在页面画出来之前先设好，免得闪一下。
-// 桌面 App 和手机 App 的外壳（标题栏、状态栏）通过 setTheme 跟着换
+// 桌面 App 的外壳（标题栏、状态栏）通过 setTheme 跟着换
 export type ThemePref = 'system' | 'light' | 'dark'
 const KEY = 'osa.theme'
 const system = matchMedia('(prefers-color-scheme: dark)')
@@ -14,8 +14,7 @@ export function themePref(): ThemePref {
 
 export const isDark = () => document.documentElement.dataset.theme !== 'light'
 
-// 外壳支持换主题时才能在 App 里固定（旧版手机 App 的状态栏不跟着变，固定了会看不清）
-export const canSetTheme = !(desktop?.platform === 'ios' && !desktop.setTheme)
+export const canSetTheme = true
 
 function apply() {
   const pref = canSetTheme ? themePref() : 'system'
