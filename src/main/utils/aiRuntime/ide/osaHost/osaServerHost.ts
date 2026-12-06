@@ -172,6 +172,10 @@ export async function ensureOsaServer(): Promise<number | null> {
 	state.child = child;
 	state.port = port;
 	state.startedAt = Date.now();
+	// info spawn 本身失败（二进制损坏/被杀软拦截）时走 error 事件：按崩溃计入退避
+	child.once('error', (err) => {
+		aiLogger.error(`[osa-host] osa-server spawn 失败：${err.message}`);
+	});
 	child.stdout?.on('data', (chunk: Buffer) => {
 		aiLogger.info(`[osa-server] ${chunk.toString('utf8').trimEnd()}`);
 	});

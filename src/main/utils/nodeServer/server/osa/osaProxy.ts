@@ -68,6 +68,8 @@ export function registerOsaProxy(app: Express, server: import('node:http').Serve
 			path: upstreamPathOf(url),
 			headers: req.headers,
 		});
+		// info 上游不可达/重置时直接断开下游 socket，避免未处理 error 事件崩溃主进程
+		upstream.on('error', () => socket.destroy());
 		upstream.end();
 		upstream.on('upgrade', (upRes, upSocket, _upHead) => {
 			const lines = [
