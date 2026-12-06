@@ -6,6 +6,7 @@ import { isLocalPaddleocrModelDownloaded, ocrModelDir, ocrModelPaths } from './o
 import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
 import { downloadToFile } from './resilientDownload'
+import { createDownloadGroup, withDownloadGroup } from '../downloadCenter/downloadGroup'
 import { clearExternalModel } from './localModelExternalImport'
 import { aiLogger } from '../../logger'
 import { parse } from 'yaml'
@@ -52,48 +53,56 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
   }
 
   protected async performDownload(signal: AbortSignal): Promise<void> {
-    const paths = ocrModelPaths()
-    const weights = LOCAL_MODELS.ocr.weights
-    const DICTIONARY_WEIGHT = 1
-    const ONNXRUNTIME_WEIGHT = 20
-    const totalWeight =
-      Object.values(weights).reduce((sum, file) => sum + file.weight, 0) + DICTIONARY_WEIGHT + ONNXRUNTIME_WEIGHT
-    let doneWeight = 0
-
-    // 第一阶段：onnxruntime 二进制
-    await onnxRuntimeBinaryService.ensure(signal, (fraction) => {
-      const percent = Math.round((100 * ONNXRUNTIME_WEIGHT * fraction) / totalWeight)
-      this.onProgress({ status: 'downloading', percent })
+    // 本次 OCR 模型下载批次
+    const group = createDownloadGroup({
+      kind: 'local-model',
+      source: 'ide.local-model.ocr',
+      title: '本地 OCR 模型下载',
     })
-    doneWeight += ONNXRUNTIME_WEIGHT
+    await withDownloadGroup(group, async () => {
+      const paths = ocrModelPaths()
+      const weights = LOCAL_MODELS.ocr.weights
+      const DICTIONARY_WEIGHT = 1
+      const ONNXRUNTIME_WEIGHT = 20
+      const totalWeight =
+        Object.values(weights).reduce((sum, file) => sum + file.weight, 0) + DICTIONARY_WEIGHT + ONNXRUNTIME_WEIGHT
+      let doneWeight = 0
 
-    // 创建模型目录
-    await fs.promises.mkdir(ocrModelDir(), { recursive: true })
-
-    // 第二阶段：下载权重文件（已完整存在的文件跳过，升级后仅补缺失部分）
-    for (const key of Object.keys(weights) as (keyof typeof weights)[]) {
-      const file = weights[key]
-      // eslint-disable-next-line no-await-in-loop
-      if (await isFileReady(paths[key], file.minBytes)) {
-        doneWeight += file.weight
-        continue
-      }
-      // eslint-disable-next-line no-await-in-loop
-      await this.downloadFile(file, paths[key], signal, (fraction) => {
-        const percent = Math.round((100 * (doneWeight + file.weight * fraction)) / totalWeight)
+      // 第一阶段：onnxruntime 二进制
+      await onnxRuntimeBinaryService.ensure(signal, (fraction) => {
+        const percent = Math.round((100 * ONNXRUNTIME_WEIGHT * fraction) / totalWeight)
         this.onProgress({ status: 'downloading', percent })
       })
-      doneWeight += file.weight
-    }
+      doneWeight += ONNXRUNTIME_WEIGHT
 
-    // 第三阶段：下载并解析字典文件（已存在时跳过）
-    if (
-      !(await isFileReady(paths.charactersDictionary, LOCAL_MODELS.ocr.dictionary.minBytes))
-    ) {
-      await this.downloadDictionary(paths.charactersDictionary, signal)
-    }
-    // 下载完成后提升为默认处理器
-    await this.promoteToDefault()
+      // 创建模型目录
+      await fs.promises.mkdir(ocrModelDir(), { recursive: true })
+
+      // 第二阶段：下载权重文件（已完整存在的文件跳过，升级后仅补缺失部分）
+      for (const key of Object.keys(weights) as (keyof typeof weights)[]) {
+        const file = weights[key]
+        // eslint-disable-next-line no-await-in-loop
+        if (await isFileReady(paths[key], file.minBytes)) {
+          doneWeight += file.weight
+          continue
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await this.downloadFile(file, paths[key], signal, (fraction) => {
+          const percent = Math.round((100 * (doneWeight + file.weight * fraction)) / totalWeight)
+          this.onProgress({ status: 'downloading', percent })
+        })
+        doneWeight += file.weight
+      }
+
+      // 第三阶段：下载并解析字典文件（已存在时跳过）
+      if (
+        !(await isFileReady(paths.charactersDictionary, LOCAL_MODELS.ocr.dictionary.minBytes))
+      ) {
+        await this.downloadDictionary(paths.charactersDictionary, signal)
+      }
+      // 下载完成后提升为默认处理器
+      await this.promoteToDefault()
+    })
   }
 
   // info 下载失败保留已完成的权重与 .part 续传边车，避免每次重试从头开始；

@@ -7,6 +7,11 @@ import { getUserDataPath } from '../utils/index';
 import { TASK_SAMPLE_RETENTION_LIMIT } from '../utils/taskSamples';
 import { buildNotificationHiddenFilter } from '../notice/aria2NotificationPolicy';
 import { containsDownloadUri } from '../task/uriDuplicate';
+import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource';
+import type {
+  DownloadTaskGroupKind,
+  DownloadTaskGroupMeta,
+} from '../../../../shared/download/taskGroup';
 import {
   ACTIVITY_RETENTION_DAYS,
   buildActivityDayBoundaries,
@@ -410,8 +415,38 @@ export default class Aria2HistoryStore {
     `);
 
     this.ensureNotificationSourceKey();
+    this.ensureNotificationGroupColumns();
     this.ensureActivitySchema();
     this.ensureTransferSchema();
+  }
+
+  /**
+   * 补齐通知批次列
+   * 旧库升级时幂等添加，保留已有通知数据
+   */
+  private ensureNotificationGroupColumns(): void {
+    const db = this.db;
+    if (!db) {
+      return;
+    }
+    const rows = db
+      .prepare('PRAGMA table_info(aria2_notification)')
+      .all() as Array<{ name: string }> | undefined;
+    const columns = new Set(
+      (Array.isArray(rows) ? rows : []).map((column) => column.name),
+    );
+    const additions = [
+      ['group_id', "TEXT NOT NULL DEFAULT ''"],
+      ['group_kind', "TEXT NOT NULL DEFAULT ''"],
+      ['group_source', "TEXT NOT NULL DEFAULT ''"],
+      ['group_title', "TEXT NOT NULL DEFAULT ''"],
+      ['group_created_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ] as const;
+    for (const [name, definition] of additions) {
+      if (!columns.has(name)) {
+        db.exec(`ALTER TABLE aria2_notification ADD COLUMN ${name} ${definition}`);
+      }
+    }
   }
 
   /**
@@ -1801,6 +1836,7 @@ export default class Aria2HistoryStore {
     body: string;
     gid: string;
     createTime: number;
+    group?: DownloadTaskGroupMeta;
   }): Aria2NotificationRecord | undefined {
     const db = this.db;
     if (!db) {
@@ -1826,11 +1862,13 @@ export default class Aria2HistoryStore {
           }
         }
 
+        const group = notification.group;
         const result = db
           .prepare(
             `INSERT INTO aria2_notification
-              (sourceKey, category, severity, title, body, gid, isRead, createTime)
-             VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+              (sourceKey, category, severity, title, body, gid, isRead, createTime,
+               group_id, group_kind, group_source, group_title, group_created_at)
+             VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             notification.sourceKey ?? null,
@@ -1840,6 +1878,11 @@ export default class Aria2HistoryStore {
             notification.body,
             notification.gid,
             notification.createTime,
+            group?.id ?? '',
+            group?.kind ?? '',
+            group?.source ?? '',
+            group?.title ?? '',
+            group?.createdAt ?? 0,
           );
 
         return this.getNotification(Number(result.lastInsertRowid));
@@ -1847,6 +1890,50 @@ export default class Aria2HistoryStore {
     );
 
     return write();
+  }
+
+  /**
+   * 映射通知行
+   * @param row 数据库行
+   * @returns 通知记录
+   */
+  private mapNotificationRow(
+    row: Omit<Aria2NotificationRecord, 'isRead' | 'group'> & {
+      /** 是否已读 */
+      isRead: number;
+      /** 批次 id */
+      group_id: string;
+      /** 批次类型 */
+      group_kind: string;
+      /** 批次来源 */
+      group_source: string;
+      /** 批次标题 */
+      group_title: string;
+      /** 批次创建时间 */
+      group_created_at: number;
+    },
+  ): Aria2NotificationRecord {
+    const group: DownloadTaskGroupMeta | undefined = row.group_id
+      ? {
+          id: row.group_id,
+          kind: row.group_kind as DownloadTaskGroupKind,
+          source: row.group_source as DownloadTaskSourceId,
+          ...(row.group_title ? { title: row.group_title } : {}),
+          createdAt: row.group_created_at,
+        }
+      : undefined;
+    return {
+      id: row.id,
+      sourceKey: row.sourceKey,
+      category: row.category,
+      severity: row.severity,
+      title: row.title,
+      body: row.body,
+      gid: row.gid,
+      isRead: Boolean(row.isRead),
+      createTime: row.createTime,
+      ...(group ? { group } : {}),
+    };
   }
 
   /**
@@ -1861,14 +1948,22 @@ export default class Aria2HistoryStore {
     const row = this.db
       .prepare(
         `SELECT id, sourceKey, category, severity, title, body, gid,
-                isRead, createTime
+                isRead, createTime,
+                group_id, group_kind, group_source, group_title, group_created_at
          FROM aria2_notification
          WHERE id = ?`,
       )
       .get(id) as
-      | (Omit<Aria2NotificationRecord, 'isRead'> & { isRead: number })
+      | (Omit<Aria2NotificationRecord, 'isRead' | 'group'> & {
+          isRead: number;
+          group_id: string;
+          group_kind: string;
+          group_source: string;
+          group_title: string;
+          group_created_at: number;
+        })
       | undefined;
-    return row ? { ...row, isRead: Boolean(row.isRead) } : undefined;
+    return row ? this.mapNotificationRow(row) : undefined;
   }
 
   /**
@@ -1888,7 +1983,8 @@ export default class Aria2HistoryStore {
     }
     const hidden = buildNotificationHiddenFilter(hiddenKinds);
     const sql = `SELECT id, sourceKey, category, severity, title, body, gid,
-                        isRead, createTime
+                        isRead, createTime,
+                        group_id, group_kind, group_source, group_title, group_created_at
                  FROM aria2_notification
                  WHERE 1 = 1${onlyUnread ? ' AND isRead = 0' : ''}${
                    hidden.clause
@@ -1896,9 +1992,16 @@ export default class Aria2HistoryStore {
                  ORDER BY createTime DESC
                  LIMIT ?`;
     const rows = this.db.prepare(sql).all(...hidden.params, limit) as Array<
-      Omit<Aria2NotificationRecord, 'isRead'> & { isRead: number }
+      Omit<Aria2NotificationRecord, 'isRead' | 'group'> & {
+        isRead: number;
+        group_id: string;
+        group_kind: string;
+        group_source: string;
+        group_title: string;
+        group_created_at: number;
+      }
     >;
-    return rows.map((row) => ({ ...row, isRead: Boolean(row.isRead) }));
+    return rows.map((row) => this.mapNotificationRow(row));
   }
 
   /**

@@ -7,6 +7,7 @@ import { extract } from 'tar'
 import { ONNXRUNTIME_LEAVES, ONNXRUNTIME_NODE_VERSION, ONNXRUNTIME_TARBALL_SHA256 } from './localModelCatalog'
 import { aiLogger } from '../../logger'
 import { downloadToFile } from './resilientDownload'
+import { createDownloadGroup, getDownloadGroup, withDownloadGroup } from '../downloadCenter/downloadGroup'
 import { ONNXRUNTIME_DIR } from './localModelPaths'
 
 // 日志上下文
@@ -112,7 +113,13 @@ class OnnxRuntimeBinaryService {
     const extractDir = path.join(tmpDir, `extract-${process.platform}-${process.arch}`)
 
     try {
-      await this.downloadTarball(tarballPath, signal, onProgress)
+      // 外层已有批次时沿用，独立下载时创建运行时批次
+      const group = getDownloadGroup() ?? createDownloadGroup({
+        kind: 'local-model',
+        source: 'ide.local-model.runtime',
+        title: '本地模型运行时下载',
+      })
+      await withDownloadGroup(group, () => this.downloadTarball(tarballPath, signal, onProgress))
       await this.verifyTarball(tarballPath)
       await this.extractLeaf(tarballPath, extractDir, lf)
       await this.installLeaf(extractDir, lf)

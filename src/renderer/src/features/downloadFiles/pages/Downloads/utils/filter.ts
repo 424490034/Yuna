@@ -47,7 +47,7 @@ interface FilterOptions {
  * @param status 状态筛选
  * @returns 是否匹配
  */
-export const matchesStatus = (
+const matchesSingleStatus = (
   task: DownloadTaskView,
   status: DownloadStatusFilter,
 ): boolean => {
@@ -65,6 +65,24 @@ export const matchesStatus = (
     default:
       return false;
   }
+};
+
+/**
+ * 判断任务是否属于某个状态筛选
+ * @param task 任务或批次父行
+ * @param status 状态筛选
+ * @returns 是否匹配
+ */
+export const matchesStatus = (
+  task: DownloadTaskView,
+  status: DownloadStatusFilter,
+): boolean => {
+  if (task.isGroup) {
+    return (task.children ?? []).some((child) =>
+      matchesSingleStatus(child, status),
+    );
+  }
+  return matchesSingleStatus(task, status);
 };
 
 /**
@@ -95,6 +113,11 @@ export const matchesTypeFilter = (
 ): boolean => {
   if (filters.length === 0) {
     return true;
+  }
+  if (task.isGroup) {
+    return (task.children ?? []).some((child) =>
+      filters.includes(child.type),
+    );
   }
   return filters.includes(task.type);
 };
@@ -163,6 +186,29 @@ const countType = (tasks: DownloadTaskView[]): DownloadTypeCounts => {
 };
 
 /**
+ * 判断任务是否命中搜索词
+ * @param task 任务或批次父行
+ * @param search 标准化搜索词
+ * @returns 是否命中
+ */
+const matchesSearch = (task: DownloadTaskView, search: string): boolean => {
+  if (!search) {
+    return true;
+  }
+  const matchSingle = (item: DownloadTaskView): boolean =>
+    item.name.toLowerCase().includes(search) ||
+    item.dir.toLowerCase().includes(search) ||
+    item.uris.some((uri) => uri.toLowerCase().includes(search));
+  if (task.isGroup) {
+    return (
+      task.name.toLowerCase().includes(search) ||
+      (task.children ?? []).some(matchSingle)
+    );
+  }
+  return matchSingle(task);
+};
+
+/**
  * 过滤并排序任务
  * @param options 过滤条件
  * @returns 可见任务与计数
@@ -185,16 +231,7 @@ export const filterAndSortTasks = (options: FilterOptions) => {
     if (!matchesTypeFilter(task, typeFilters)) {
       return false;
     }
-    if (!normalizedSearch) {
-      return true;
-    }
-    return (
-      task.name.toLowerCase().includes(normalizedSearch) ||
-      task.dir.toLowerCase().includes(normalizedSearch) ||
-      task.uris.some((uri) =>
-        uri.toLowerCase().includes(normalizedSearch),
-      )
-    );
+    return matchesSearch(task, normalizedSearch);
   });
 
   const sorted = [...filtered].sort((left, right) => {

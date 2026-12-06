@@ -289,12 +289,18 @@ export const useTaskActions = () => {
       gids: string[],
       mode: 'retry' | 'redownload' | 'reseed',
       overwrite = false,
+      groupMode?: 'inherit' | 'newGroup',
     ): Promise<BatchReAddTaskResponse> => {
       const uniqueGids = [...new Set(gids)];
       markPending(uniqueGids, true);
       try {
         const response = await batchReAdd({
-          data: { gids: uniqueGids, mode, overwrite },
+          data: {
+            gids: uniqueGids,
+            mode,
+            overwrite,
+            ...(groupMode ? { groupMode } : {}),
+          },
         });
         return response.data;
       } finally {
@@ -307,6 +313,12 @@ export const useTaskActions = () => {
   // 批量重试
   const retryTasks = useCallback(
     (gids: string[]) => runBatchReAdd(gids, 'retry'),
+    [runBatchReAdd],
+  );
+
+  // 整批重试并新建批次
+  const retryTasksAsNewGroup = useCallback(
+    (gids: string[]) => runBatchReAdd(gids, 'retry', false, 'newGroup'),
     [runBatchReAdd],
   );
 
@@ -399,6 +411,7 @@ export const useTaskActions = () => {
     resumeTasks,
     removeTasks,
     retryTasks,
+    retryTasksAsNewGroup,
     redownloadTasks,
     reseedTasks,
     stopSeedingTasks,

@@ -9,6 +9,7 @@ import { resolveEngineCatalog, resolveEnginePackage, type FileeEngineComponent }
 import { copyVcRuntime, unpackComponent } from './engineUnpack'
 import { getFileeEngineDir } from './paths'
 import { downloadToFile } from '../aiRuntime/inference/resilientDownload'
+import { createDownloadGroup } from '../aiRuntime/downloadCenter/downloadGroup'
 import type { FileeEngineInstallProgress } from './types'
 
 /** 正在安装的包（进程内防并发） */
@@ -55,6 +56,12 @@ export async function installFileeEngine(
   const forwardAbort = (): void => combined.abort()
   signal.addEventListener('abort', forwardAbort, { once: true })
   if (signal.aborted) combined.abort()
+  // 本次安装的下载批次
+  const group = createDownloadGroup({
+    kind: 'filee.engine',
+    source: 'ide.filee.engine',
+    title: '转换引擎安装',
+  })
 
   try {
     const catalog = resolveEngineCatalog()
@@ -81,6 +88,7 @@ export async function installFileeEngine(
         signal: combined.signal,
         minBytes: component.size,
         source: 'ide.filee.engine',
+        group,
         requireDownloadCenter: true,
         onProgress: (progress) => {
           const bytes = offset + progress.loaded

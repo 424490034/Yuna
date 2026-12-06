@@ -7,8 +7,10 @@
  */
 
 import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
+import type { DownloadTaskGroupMeta } from '../../../../shared/download/taskGroup'
 import type EngineClient from '../../aria2/core/EngineClient'
 import { registerTaskSource } from '../../aria2/taskSourceRegistry'
+import { getDownloadGroup } from './downloadGroup'
 
 /** 下载中心进度（与 IDE 侧进度展示同口径） */
 export interface Aria2DownloadProgress {
@@ -189,6 +191,7 @@ export async function startAria2Task(params: {
 	out: string
 	headers?: HeadersInit
 	source?: DownloadTaskSourceId
+	group?: DownloadTaskGroupMeta
 }): Promise<{ engine: EngineClient; gid: string }> {
 	const engine = await resolveEngine()
 	if (!engine) {
@@ -213,7 +216,7 @@ export async function startAria2Task(params: {
 		throw new DownloadCenterUnavailableError('下载中心未返回任务 ID')
 	}
 	if (params.source) {
-		registerTaskSource(gid, params.source)
+		registerTaskSource(gid, params.source, params.group ?? getDownloadGroup())
 	}
 	return { engine, gid }
 }

@@ -12,6 +12,7 @@ import {
 import { FFMPEG_RUNTIME_DIR } from './localModelPaths'
 import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { downloadToFile, type DownloadProgressInfo } from './resilientDownload'
+import { createDownloadGroup, withDownloadGroup } from '../downloadCenter/downloadGroup'
 import { verifyFileSha256 } from '../../filee/vendor/sha256'
 import { applyFfmpegRuntimePaths } from '../../node/ffmpegRuntimeApply'
 import { setLocalModelFfmpegRoot } from '../../node/ffmpegResolver'
@@ -160,30 +161,38 @@ export class LocalFfmpegDownloadService extends LocalModelDownloadService {
     fs.mkdirSync(extractDir, { recursive: true })
     fs.mkdirSync(binDir, { recursive: true })
 
+    // 本次 FFmpeg 下载批次
+    const group = createDownloadGroup({
+      kind: 'local-model',
+      source: 'ide.local-model.ffmpeg',
+      title: 'FFmpeg 组件下载',
+    })
     /** 已完成归档的字节数（用于总进度） */
     let completedBytes = 0
     for (let index = 0; index < spec.archives.length; index += 1) {
       const archive = spec.archives[index]
       const dest = path.join(archivesDir, archive.fileName)
-      await this.#deps.download({
-        urls: buildLocalFfmpegUrls(archive),
-        dest,
-        signal,
-        minBytes: archive.minBytes,
-        source: 'ide.local-model.ffmpeg',
-        requireDownloadCenter: true,
-        onProgress: (progress) => {
-          this.onProgress({
-            status: 'downloading',
-            percent: Math.min(99, Math.floor((index * 100 + progress.percent) / spec.archives.length)),
-            loaded: completedBytes + progress.loaded,
-            ...(progress.total !== undefined ? { total: progress.total } : {}),
-            ...(progress.bytesPerSecond !== undefined ? { bytesPerSecond: progress.bytesPerSecond } : {}),
-            ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
-            file: archive.fileName,
-          })
-        },
-      })
+      await withDownloadGroup(group, () =>
+        this.#deps.download({
+          urls: buildLocalFfmpegUrls(archive),
+          dest,
+          signal,
+          minBytes: archive.minBytes,
+          source: 'ide.local-model.ffmpeg',
+          requireDownloadCenter: true,
+          onProgress: (progress) => {
+            this.onProgress({
+              status: 'downloading',
+              percent: Math.min(99, Math.floor((index * 100 + progress.percent) / spec.archives.length)),
+              loaded: completedBytes + progress.loaded,
+              ...(progress.total !== undefined ? { total: progress.total } : {}),
+              ...(progress.bytesPerSecond !== undefined ? { bytesPerSecond: progress.bytesPerSecond } : {}),
+              ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
+              file: archive.fileName,
+            })
+          },
+        }),
+      )
       const matched = await this.#deps.verifySha256(dest, archive.sha256)
       if (!matched) {
         throw new Error(`校验失败：${archive.fileName} 的 SHA-256 与固定摘要不一致`)

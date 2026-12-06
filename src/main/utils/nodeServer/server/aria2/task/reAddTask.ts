@@ -1,10 +1,16 @@
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
 import { getAria2TorrentStore } from '../../../../aria2/storage/Aria2TorrentStore';
 import { getAria2HistoryStore } from '../../../../aria2/storage/Aria2HistoryStore';
+import {
+  getTaskSourceRegistry,
+  registerTaskSource,
+} from '../../../../aria2/taskSourceRegistry';
+import type { DownloadTaskGroupMeta } from '../../../../../../shared/download/taskGroup';
 import { formatOptionsForEngine } from '../../../../aria2/utils';
 import { findBtOutputConflict } from '../../../../aria2/task/btOutputConflict';
 import {
@@ -86,6 +92,14 @@ export interface ReAddTaskRequest {
   overwrite?: boolean;
   /** 覆盖参数 */
   overrides?: ReAddTaskOverrides;
+  /** 批次模式：继承原批次或整批新建批次 */
+  groupMode?: 'inherit' | 'newGroup';
+}
+
+/** 单项重加内部参数 */
+interface ReAddTaskCoreInput extends ReAddTaskRequest {
+  /** 批量重试预生成的批次 */
+  groupOverride?: DownloadTaskGroupMeta;
 }
 
 /**
@@ -429,13 +443,29 @@ export async function reAddTaskCore({
   mode,
   overwrite,
   overrides,
-}: ReAddTaskRequest): Promise<ReAddTaskResponse> {
+  groupMode,
+  groupOverride,
+}: ReAddTaskCoreInput): Promise<ReAddTaskResponse> {
   if (!gid) {
     throw new Error('任务 GID 不能为空');
   }
   if (!['retry', 'redownload', 'reseed'].includes(mode)) {
     throw new Error('不支持的任务重加模式');
   }
+
+  // 旧任务的来源与批次，用于新任务继承
+  const sourceEntry = getTaskSourceRegistry().getEntry(gid);
+  /** 新任务使用的批次 */
+  const group =
+    groupOverride ??
+    (groupMode === 'newGroup' && sourceEntry?.group
+      ? {
+          ...sourceEntry.group,
+          id: `dlg_${randomUUID()}`,
+          title: `${sourceEntry.group.title ?? '下载批次'}（重试）`,
+          createdAt: Date.now(),
+        }
+      : sourceEntry?.group);
 
   const client = Aria2Application.engineClient;
   if (!client) {
@@ -564,6 +594,11 @@ export async function reAddTaskCore({
       throw new Error('重新添加任务未返回有效 GID');
     }
     source = 'uri';
+  }
+
+  // 新任务继承原来源与批次
+  if (sourceEntry?.source) {
+    registerTaskSource(newGid, sourceEntry.source, group);
   }
 
   // 新任务添加成功后再移除旧任务，移除失败不影响返回

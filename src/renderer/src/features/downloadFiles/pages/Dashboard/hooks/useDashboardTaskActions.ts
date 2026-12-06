@@ -4,6 +4,7 @@ import { useTaskActions } from '../../Downloads/hooks/useTaskActions';
 import { useDownloadCenterNav } from '../../../providers/useDownloadCenterNav';
 import { useMessage } from '../../../../../hooks/useMessage';
 import type { DashboardTaskAction } from '../utils/taskOrder';
+import type { DownloadTaskView } from '../../Downloads/types';
 
 /**
  * 解析操作失败文案
@@ -26,8 +27,16 @@ const resolveFailureText = (action: DashboardTaskAction): string => {
  * @returns 任务操作与处理中状态
  */
 export const useDashboardTaskActions = () => {
-  const { pauseTask, resumeTask, retryTask } = useTaskActions();
-  const { navigate, setFilter, setFocusTaskId } = useDownloadCenterNav();
+  const {
+    pauseTask,
+    resumeTask,
+    retryTask,
+    pauseTasks,
+    resumeTasks,
+    retryTasksAsNewGroup,
+  } = useTaskActions();
+  const { navigate, setFilter, setFocusTaskId, setFocusGroupId } =
+    useDownloadCenterNav();
   const message = useMessage();
   // 处理中的任务
   const [pendingIds, setPendingIds] = useState<string[]>([]);
@@ -93,10 +102,68 @@ export const useDashboardTaskActions = () => {
   const openTask = useCallback(
     (taskId: string) => {
       setFilter('all');
+      setFocusGroupId(null);
       setFocusTaskId(taskId);
       navigate('downloads');
     },
-    [navigate, setFilter, setFocusTaskId],
+    [navigate, setFilter, setFocusGroupId, setFocusTaskId],
+  );
+
+  /**
+   * 打开批次详情
+   * @param groupId 批次标识
+   */
+  const openGroup = useCallback(
+    (groupId: string) => {
+      setFilter('all');
+      setFocusTaskId(null);
+      setFocusGroupId(groupId);
+      navigate('downloads');
+    },
+    [navigate, setFilter, setFocusGroupId, setFocusTaskId],
+  );
+
+  /**
+   * 执行批次操作
+   * @param action 操作
+   * @param group 批次父行
+   */
+  const runGroupAction = useCallback(
+    async (
+      action: DashboardTaskAction,
+      group: DownloadTaskView,
+    ): Promise<boolean> => {
+      const children = group.children ?? [];
+      if (action === 'pause') {
+        await pauseTasks(
+          children
+            .filter(
+              (task) =>
+                task.status === 'active' || task.status === 'waiting',
+            )
+            .map((task) => task.id),
+        );
+        return true;
+      }
+      if (action === 'resume') {
+        await resumeTasks(
+          children
+            .filter((task) => task.status === 'paused')
+            .map((task) => task.id),
+        );
+        return true;
+      }
+      if (action === 'retry') {
+        await retryTasksAsNewGroup(
+          children
+            .filter((task) => task.status === 'error')
+            .map((task) => task.id),
+        );
+        return true;
+      }
+      return false;
+    },
+    [pauseTasks, resumeTasks, retryTasksAsNewGroup],
   );
 
   /**
@@ -110,7 +177,9 @@ export const useDashboardTaskActions = () => {
   return {
     pendingIds,
     runAction,
+    runGroupAction,
     openTask,
+    openGroup,
     openDownloads,
   };
 };

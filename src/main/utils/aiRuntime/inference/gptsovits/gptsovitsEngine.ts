@@ -12,6 +12,7 @@ import {
   writeEngineMarker,
 } from './gptsovitsEngineDownload'
 import { resolveGptSovitsDownloadBases, resolveGptSovitsEngineDir } from './gptsovitsSettings'
+import { createDownloadGroup, withDownloadGroup } from '../../downloadCenter/downloadGroup'
 
 /** 完成标记文件名 */
 const MARKER_NAME = '.complete.json'
@@ -100,18 +101,26 @@ export async function installGptSovitsEngine(params?: {
   const dir = params?.engineDir || resolveGptSovitsEngineDir()
   const bases = params?.bases && params.bases.length > 0 ? params.bases : resolveGptSovitsDownloadBases()
   resetGptSovitsDownloadState()
+  // 本次引擎安装的下载批次
+  const group = createDownloadGroup({
+    kind: 'gptsovits.engine',
+    source: 'ide.gptsovits.engine',
+    title: 'GPT-SoVITS 引擎安装',
+  })
   try {
-    await fsp.mkdir(dir, { recursive: true })
-    setEnginePhase(gptSovitsDownloadState, 'manifest', '获取安装清单')
-    const { manifest, base } = await fetchEngineManifest(bases, params?.signal)
-    await downloadAndExtractEngine({
-      manifest,
-      base,
-      dir,
-      state: gptSovitsDownloadState,
-      ...(params?.signal ? { signal: params.signal } : {}),
+    await withDownloadGroup(group, async () => {
+      await fsp.mkdir(dir, { recursive: true })
+      setEnginePhase(gptSovitsDownloadState, 'manifest', '获取安装清单')
+      const { manifest, base } = await fetchEngineManifest(bases, params?.signal)
+      await downloadAndExtractEngine({
+        manifest,
+        base,
+        dir,
+        state: gptSovitsDownloadState,
+        ...(params?.signal ? { signal: params.signal } : {}),
+      })
+      await writeEngineMarker(dir, manifest)
     })
-    await writeEngineMarker(dir, manifest)
     setEnginePhase(gptSovitsDownloadState, 'done', '引擎安装完成')
     return inspectGptSovitsEngine(dir)
   } catch (error) {

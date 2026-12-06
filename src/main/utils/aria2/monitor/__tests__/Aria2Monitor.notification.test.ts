@@ -106,6 +106,7 @@ describe('Aria2Monitor 通知去重与双通道', () => {
     mockLedger.clear();
     mockInsertNotification.mockClear();
     winNotificationMock.mockClear();
+    broadcastMock.mockClear();
     warnMock.mockClear();
     Aria2Monitor.setNotificationPreferences({
       ...DEFAULT_NOTIFICATION_PREFERENCES,

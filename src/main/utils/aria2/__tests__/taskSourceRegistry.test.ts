@@ -44,4 +44,64 @@ describe('TaskSourceRegistry', () => {
     const second = new TaskSourceRegistry(file)
     expect(second.get('gid-1')).toBe('ide.local-model.ffmpeg')
   })
+
+  it('持久化并读取批次信息', () => {
+    const file = path.join(tempDir(), 'sources.json')
+    const first = new TaskSourceRegistry(file)
+    first.register('gid-1', 'ide.filee.engine', {
+      id: 'dlg_1',
+      kind: 'filee.engine',
+      source: 'ide.filee.engine',
+      title: '转换引擎安装',
+      createdAt: 100,
+    })
+    first.flushNow()
+
+    const second = new TaskSourceRegistry(file)
+    expect(second.get('gid-1')).toBe('ide.filee.engine')
+    expect(second.getGroup('gid-1')).toMatchObject({
+      id: 'dlg_1',
+      kind: 'filee.engine',
+      title: '转换引擎安装',
+    })
+  })
+
+  it('旧数据没有 group 时保持兼容', () => {
+    const file = path.join(tempDir(), 'sources.json')
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        entries: {
+          'gid-old': {
+            source: 'ide.local-model.ocr',
+            createdAt: Date.now(),
+          },
+        },
+      }),
+      'utf8',
+    )
+    const registry = new TaskSourceRegistry(file)
+    expect(registry.get('gid-old')).toBe('ide.local-model.ocr')
+    expect(registry.getGroup('gid-old')).toBeUndefined()
+  })
+
+  it('decorateList 同时附加来源与批次', () => {
+    const file = path.join(tempDir(), 'sources.json')
+    const registry = new TaskSourceRegistry(file)
+    registry.register('gid-1', 'ide.gptsovits.engine', {
+      id: 'dlg_1',
+      kind: 'gptsovits.engine',
+      source: 'ide.gptsovits.engine',
+      title: 'GPT-SoVITS 引擎安装',
+      createdAt: 1,
+    })
+    expect(registry.decorateList([{ gid: 'gid-1' }])).toEqual([
+      {
+        gid: 'gid-1',
+        source: 'ide.gptsovits.engine',
+        group: expect.objectContaining({ id: 'dlg_1' }),
+      },
+    ])
+  })
 })

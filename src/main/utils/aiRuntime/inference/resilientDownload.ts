@@ -9,6 +9,7 @@ import { Readable } from 'node:stream'
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
 
 import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
+import type { DownloadTaskGroupMeta } from '../../../../shared/download/taskGroup'
 import { downloadFetch } from './downloadFetch'
 import {
 	DownloadCenterAbortedError,
@@ -90,6 +91,8 @@ export interface DownloadToFileOptions {
   onAttempt?: (info: { url: string; attempt: number; error?: unknown }) => void
   /** 下载来源标识（下载中心徽标） */
   source?: DownloadTaskSourceId
+  /** 下载批次元数据 */
+  group?: DownloadTaskGroupMeta
   /** 必须经下载中心；不可用时直接失败，不回退直连 */
   requireDownloadCenter?: boolean
 }
@@ -413,6 +416,7 @@ export async function downloadToFile(options: DownloadToFileOptions): Promise<Do
       signal: options.signal,
       minBytes: options.minBytes,
       ...(options.source ? { source: options.source } : {}),
+      ...(options.group ? { group: options.group } : {}),
       onProgress: (progress) => {
         options.onProgress?.({
           loaded: progress.loaded,

@@ -15,6 +15,8 @@ export interface DownloadDeepLinkOptions {
   typeFilters: DownloadTaskType[];
   /** 当前聚焦任务 */
   focusTaskId: string | null;
+  /** 当前聚焦批次 */
+  focusGroupId?: string | null;
   /** 更新搜索词 */
   onSearch: (value: string) => void;
   /** 更新状态筛选 */
@@ -23,6 +25,8 @@ export interface DownloadDeepLinkOptions {
   onType: (value: DownloadTaskType[]) => void;
   /** 更新聚焦任务 */
   onFocusTask: (value: string | null) => void;
+  /** 更新聚焦批次 */
+  onFocusGroup?: (value: string | null) => void;
 }
 
 /** 支持的状态筛选 */
@@ -93,6 +97,10 @@ export const useDownloadDeepLink = (options: DownloadDeepLinkOptions): void => {
     if (task) {
       current.onFocusTask(task);
     }
+    const group = params.get('group');
+    if (group) {
+      current.onFocusGroup?.(group);
+    }
     setReady(true);
   }, []);
 
@@ -119,12 +127,14 @@ export const useDownloadDeepLink = (options: DownloadDeepLinkOptions): void => {
       options.typeFilters.length > 0 ? options.typeFilters.join(',') : '',
     );
     setOrDelete('task', options.focusTaskId ?? '');
+    setOrDelete('group', options.focusGroupId ?? '');
     const query = params.toString();
     const next = `${window.location.pathname}${query ? `?${query}` : ''}${
       window.location.hash
     }`;
     window.history.replaceState(window.history.state, '', next);
   }, [
+    options.focusGroupId,
     options.focusTaskId,
     options.search,
     options.statusFilters,
