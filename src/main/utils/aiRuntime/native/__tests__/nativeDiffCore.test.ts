@@ -6,7 +6,7 @@ import {
   diffWords,
   structuredPatchHunks,
 } from '../nativeDiffCore';
-import { PiNativesError } from '../nativeTypes';
+import { IdeNativesError } from '../nativeTypes';
 import { resetNativeAddonForTests, setNativeAddonForTests } from '../nativeAddonLoader';
 import { makeLoadedNative, makeNativeApi } from './helpers/nativeTestApi';
 
@@ -67,11 +67,11 @@ describe('nativeDiffCore', () => {
 
   it('非字符串入参抛 BadRequest', () => {
     setNativeAddonForTests(makeLoadedNative(makeNativeApi({ diffLines: () => [] })));
-    expect(() => diffLines(1 as unknown as string, 'b')).toThrow(PiNativesError);
+    expect(() => diffLines(1 as unknown as string, 'b')).toThrow(IdeNativesError);
     try {
       diffLines('a', 2 as unknown as string);
     } catch (error) {
-      expect((error as PiNativesError).code).toBe('BadRequest');
+      expect((error as IdeNativesError).code).toBe('BadRequest');
     }
   });
 
@@ -85,7 +85,7 @@ describe('nativeDiffCore', () => {
         }),
       ),
     );
-    expect(() => diffLineRunsWithin('a', 'b', -1)).toThrow(PiNativesError);
+    expect(() => diffLineRunsWithin('a', 'b', -1)).toThrow(IdeNativesError);
     expect(diffLineRunsWithin('a', 'b', 2)).toEqual([{ count: 2, added: false, removed: false }]);
   });
 });

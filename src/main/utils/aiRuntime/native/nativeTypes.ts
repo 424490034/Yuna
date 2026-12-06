@@ -1,5 +1,5 @@
 /**
- * 原生产物类型面：与 pi-natives 的 JS 声明同构。
+ * 原生产物类型面：与 ide-natives 的 JS 声明同构。
  *
  * 全部字段显式声明，禁止 any；适配层只在这里做类型收窄。
  */
@@ -198,6 +198,8 @@ export interface NativeApi {
     ignoreCase?: boolean,
     multiline?: boolean,
   ): boolean;
+  __yunaNativesBuildVersion?(): string | null;
+  /** 迁移期旧版本探测，仅作兜底 */
   __piNativesBuildVersion?(): string | null;
 }
 
@@ -205,7 +207,7 @@ export interface NativeApi {
 export type NativeCapability = 'diff' | 'token' | 'fs';
 
 /** 适配层错误码 */
-export type PiNativeErrorCode =
+export type IdeNativeErrorCode =
   | 'BadRequest'
   | 'Unavailable'
   | 'EncodingUnavailable'
@@ -216,19 +218,19 @@ export type PiNativeErrorCode =
   | 'NativeError';
 
 /** 适配层统一错误 */
-export class PiNativesError extends Error {
-  readonly code: PiNativeErrorCode;
+export class IdeNativesError extends Error {
+  readonly code: IdeNativeErrorCode;
   readonly cause?: unknown;
 
-  constructor(code: PiNativeErrorCode, message: string, cause?: unknown) {
+  constructor(code: IdeNativeErrorCode, message: string, cause?: unknown) {
     super(message);
-    this.name = 'PiNativesError';
+    this.name = 'IdeNativesError';
     this.code = code;
     this.cause = cause;
   }
 }
 
 /** 判断是否为适配层错误 */
-export function isPiNativesError(error: unknown): error is PiNativesError {
-  return error instanceof PiNativesError;
+export function isIdeNativesError(error: unknown): error is IdeNativesError {
+  return error instanceof IdeNativesError;
 }

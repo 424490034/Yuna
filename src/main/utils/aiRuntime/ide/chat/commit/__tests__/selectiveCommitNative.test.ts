@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commitSelection } from '../selectiveCommitCore';
 import { createDraft } from '../selectiveDraftCore';
-import { resetPiNativesForTests, resolvePiNativesEntry } from '../piNativesVcs';
+import { resetIdeNativesForTests, resolveIdeNativesEntry } from '../ideNativesVcs';
 import {
 	createFixtureJournal,
 	createSelectiveRepo,
@@ -21,13 +21,13 @@ import {
 jest.setTimeout(60000);
 
 /** 原生入口是否已准备 */
-const nativeEntry = resolvePiNativesEntry();
-// info 默认跳过：Jest ESM VM 不能可靠加载真实原生插件，由 YUNA_PI_NATIVES_E2E=1 显式开启
-const describeNative = nativeEntry && process.env.YUNA_PI_NATIVES_E2E === '1' ? describe : describe.skip;
+const nativeEntry = resolveIdeNativesEntry();
+// info 默认跳过：Jest ESM VM 不能可靠加载真实原生插件，由 YUNA_IDE_NATIVES_E2E=1 显式开启
+const describeNative = nativeEntry && process.env.YUNA_IDE_NATIVES_E2E === '1' ? describe : describe.skip;
 
 if (!nativeEntry) {
 	console.warn(
-		'真实原生集成用例已跳过：请运行 node scripts/bundle-ide-tool.mjs，或设置 YUNA_PI_NATIVES_ROOT 指向包含 @oh-my-pi/pi-natives 的 node_modules。',
+		'真实原生集成用例已跳过：请运行 node scripts/bundle-ide-tool.mjs，或设置 YUNA_IDE_NATIVES_ROOT 指向包含 @yuna-platform/ide-natives 的 node_modules。',
 	);
 }
 
@@ -36,9 +36,9 @@ describeNative('真实原生选择性提交', () => {
 	let journalDir = '';
 
 	beforeAll(async () => {
-		resetPiNativesForTests();
-		if (!process.env.PI_NATIVES_DIR) {
-			process.env.PI_NATIVES_DIR = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-natives-runtime-'));
+		resetIdeNativesForTests();
+		if (!process.env.YUNA_IDE_NATIVES_DIR) {
+			process.env.YUNA_IDE_NATIVES_DIR = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-natives-runtime-'));
 		}
 	});
 

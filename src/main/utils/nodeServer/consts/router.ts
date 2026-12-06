@@ -1184,12 +1184,12 @@ export enum NodeIPCServerUrl {
   AIDraftLoad = '/ai/draft/load',
   AIDraftRemove = '/ai/draft/remove',
 
-  // info pi-natives 原生 diff/token 接口（默认 POST）
-  PiNativesDiffLines = '/ai/pi-natives/diff/lines',
-  PiNativesDiffWords = '/ai/pi-natives/diff/words',
-  PiNativesDiffLineRuns = '/ai/pi-natives/diff/line-runs',
-  PiNativesDiffLineRunsWithin = '/ai/pi-natives/diff/line-runs-within',
-  PiNativesCountTokens = '/ai/pi-natives/count-tokens',
+  // info ide-natives 原生 diff/token 接口（默认 POST）
+  IdeNativesDiffLines = '/ai/ide-natives/diff/lines',
+  IdeNativesDiffWords = '/ai/ide-natives/diff/words',
+  IdeNativesDiffLineRuns = '/ai/ide-natives/diff/line-runs',
+  IdeNativesDiffLineRunsWithin = '/ai/ide-natives/diff/line-runs-within',
+  IdeNativesCountTokens = '/ai/ide-natives/count-tokens',
 
   // info 输入历史接口
   AIInputHistoryQuery = '/ai/input-history/query',

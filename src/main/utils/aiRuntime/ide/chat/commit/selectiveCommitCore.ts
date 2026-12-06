@@ -15,7 +15,7 @@ import { findConflictPaths, matchesFrozenEntry, renderChangePatch } from './sele
 import { validateDraftHunkSelection } from './selectiveHunkSelectionCore';
 import { readTreeEntry } from './selectiveBlobCore';
 import { readRepoIdentity, runGitText } from './selectiveRepoCore';
-import { isPiNativesError, loadPiNatives, openPiVcsRepo, type PiVcsOperation, type PiVcsRepo } from './piNativesVcs';
+import { isIdeNativesError, loadIdeNatives, openPiVcsRepo, type PiVcsOperation, type PiVcsRepo } from './ideNativesVcs';
 import { shortCommitRef } from '../../../../git/commitCodePointCore';
 
 export { composeMessage };
@@ -129,7 +129,7 @@ export async function commitSelection(
 	if (patches.length === 0) {
 		throw new Error('The selection matches HEAD; nothing to commit.');
 	}
-	const natives = await loadPiNatives();
+	const natives = await loadIdeNatives();
 	// info 使用原生拼包保证二进制/文件头边界正确，缺失时按换行边界回退
 	const joined = natives.vcsJoinPatches
 		? natives.vcsJoinPatches(patches.map((entry) => entry.patch))
@@ -206,7 +206,7 @@ export async function commitSelection(
 				indexNotes = reconciled.indexNotes;
 				parent = request.amend ? amendParent : head;
 			} catch (error) {
-				if (isPiNativesError(error, 'HeadMoved') && attempt < HEAD_RACE_ATTEMPTS) {
+				if (isIdeNativesError(error, 'HeadMoved') && attempt < HEAD_RACE_ATTEMPTS) {
 					continue;
 				}
 				throw error;

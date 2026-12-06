@@ -29,7 +29,6 @@ describe('openclawGrep .gitignore 过滤', () => {
       path: tmpRoot,
       outputMode: 'content',
       headLimit: 100,
-      maxFileSize: 10 * 1024 * 1024,
     });
     const shaped = result as { results?: Array<{ relativePath?: string; file?: string }> };
     const rels = (shaped.results ?? []).map((r) => r.relativePath ?? r.file ?? '');

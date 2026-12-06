@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDraft } from '../selectiveDraftCore';
 import { commitSelection } from '../selectiveCommitCore';
-import { resetPiNativesForTests, setPiNativesModuleForTests } from '../piNativesVcs';
-import { createFakePiNativesModule } from './helpers/fakePiNatives';
+import { resetIdeNativesForTests, setIdeNativesModuleForTests } from '../ideNativesVcs';
+import { createFakeIdeNativesModule } from './helpers/fakeIdeNatives';
 import {
 	createFixtureJournal,
 	createSelectiveRepo,
@@ -38,13 +38,13 @@ describe('CM3 提交保真', () => {
 	let journalDir = '';
 
 	beforeEach(async () => {
-		setPiNativesModuleForTests(createFakePiNativesModule());
+		setIdeNativesModuleForTests(createFakeIdeNativesModule());
 		repo = createSelectiveRepo('selective-fidelity-');
 		journalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'selective-fidelity-journal-'));
 	});
 
 	afterEach(async () => {
-		resetPiNativesForTests();
+		resetIdeNativesForTests();
 		repo.cleanup();
 		await fs.rm(journalDir, { recursive: true, force: true });
 	});

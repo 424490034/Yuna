@@ -125,8 +125,8 @@ function loadNativeProcessApi(): Promise<NativeProcessApi | null> {
   if (!nativeProcessApiPromise) {
     nativeProcessApiPromise = (async (): Promise<NativeProcessApi | null> => {
       try {
-        const nativesModule = await import('../chat/commit/piNativesVcs');
-        const natives = await nativesModule.loadPiNatives();
+        const nativesModule = await import('../chat/commit/ideNativesVcs');
+        const natives = await nativesModule.loadIdeNatives();
         const api = (natives as unknown as { Process?: NativeProcessApi }).Process;
         if (!api) {
           return null;

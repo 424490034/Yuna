@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { getNativeApi } from './nativeAddonLoader';
 import {
-  PiNativesError,
+  IdeNativesError,
   type NativeGlobOptions,
   type NativeGlobResult,
   type NativeGrepOptions,
@@ -19,7 +19,7 @@ import {
 /** 校验字符串入参 */
 function requireText(label: string, value: string): void {
   if (typeof value !== 'string') {
-    throw new PiNativesError('BadRequest', `${label} 必须为字符串`);
+    throw new IdeNativesError('BadRequest', `${label} 必须为字符串`);
   }
 }
 

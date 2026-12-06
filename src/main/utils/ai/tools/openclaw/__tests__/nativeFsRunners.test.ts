@@ -1,4 +1,4 @@
-/** grep/glob 原生运行器测试：结果形状、忽略与深度后置过滤 */
+/** grep/glob 原生适配层测试：结果整形与原生错误传播 */
 import path from 'node:path';
 import { tryNativeGrep } from '../grep/nativeRunner';
 import { tryNativeGlob } from '../glob/nativeRunner';
@@ -11,25 +11,12 @@ import {
 } from '../../../../aiRuntime/native/nativeAddonLoader';
 import { makeLoadedNative, makeNativeApi } from '../../../../aiRuntime/native/__tests__/helpers/nativeTestApi';
 
-/** 测试用工作目录 */
+/** 测试工作目录 */
 const workingDir = path.resolve('/workspace');
 
-/** 原始原生开关快照 */
-const originalFlag = process.env.YUNA_NATIVE_FS;
-
-/** 每个用例前开启原生能力 */
-beforeEach(() => {
-  process.env.YUNA_NATIVE_FS = '1';
-});
-
-/** 每个用例后清理注入并恢复开关 */
+/** 每个用例后清理原生注入 */
 afterEach(() => {
   resetNativeAddonForTests();
-  if (originalFlag === undefined) {
-    delete process.env.YUNA_NATIVE_FS;
-  } else {
-    process.env.YUNA_NATIVE_FS = originalFlag;
-  }
 });
 
 /** 构造 grep 参数 */
@@ -39,7 +26,6 @@ function grepParams(overrides: Partial<GrepToolParams> = {}): GrepToolParams {
     path: workingDir,
     outputMode: 'content',
     headLimit: 100,
-    maxFileSize: 10 * 1024 * 1024,
     ...overrides,
   } as GrepToolParams;
 }
@@ -55,7 +41,7 @@ function globParams(overrides: Partial<GlobToolParams> = {}): GlobToolParams {
 }
 
 describe('tryNativeGrep', () => {
-  it('content 模式输出与旧结构兼容的字段', async () => {
+  it('content 模式输出结构化字段', async () => {
     setNativeAddonForTests(
       makeLoadedNative(
         makeNativeApi({
@@ -85,24 +71,33 @@ describe('tryNativeGrep', () => {
         content: string;
         context?: Array<{ line: number; content: string }>;
       }>;
-    } | null;
-    expect(shaped?.success).toBe(true);
-    expect(shaped?.outputMode).toBe('content');
-    expect(shaped?.results?.[0]?.relativePath).toBe(path.join('src', 'a.ts'));
-    expect(shaped?.results?.[0]?.line).toBe(3);
-    expect(shaped?.results?.[0]?.context).toEqual([
+    };
+    expect(shaped.success).toBe(true);
+    expect(shaped.outputMode).toBe('content');
+    expect(shaped.results?.[0]?.relativePath).toBe(path.join('src', 'a.ts'));
+    expect(shaped.results?.[0]?.line).toBe(3);
+    expect(shaped.results?.[0]?.context).toEqual([
       { line: 2, content: 'before' },
       { line: 4, content: 'after' },
     ]);
   });
 
-  it('invertMatch 时不走原生', async () => {
-    expect(await tryNativeGrep(grepParams({ invertMatch: true }), workingDir)).toBeNull();
+  it('原生 grep 失败时向上抛出', async () => {
+    setNativeAddonForTests(
+      makeLoadedNative(
+        makeNativeApi({
+          grep: async () => {
+            throw new Error('native-grep-failed');
+          },
+        }),
+      ),
+    );
+    await expect(tryNativeGrep(grepParams(), workingDir)).rejects.toThrow('native-grep-failed');
   });
 });
 
 describe('tryNativeGlob', () => {
-  it('gitignore 语义由原生负责，ignore/maxDepth 在 JS 后置过滤', async () => {
+  it('gitignore 命中结果由 ignore/maxDepth 后置过滤', async () => {
     setNativeAddonForTests(
       makeLoadedNative(
         makeNativeApi({
@@ -124,17 +119,13 @@ describe('tryNativeGlob', () => {
       success: boolean;
       total?: number;
       results?: Array<{ relativePath: string }>;
-    } | null;
-    expect(shaped?.success).toBe(true);
-    expect(shaped?.total).toBe(1);
-    expect(shaped?.results?.[0]?.relativePath).toBe('a.ts');
+    };
+    expect(shaped.success).toBe(true);
+    expect(shaped.total).toBe(1);
+    expect(shaped.results?.[0]?.relativePath).toBe('a.ts');
   });
 
-  it('extglob 方言回退旧实现', async () => {
-    expect(await tryNativeGlob(globParams({ pattern: '**/*.@(ts|js)' }), workingDir)).toBeNull();
-  });
-
-  it('recursive 仅由 ** 决定，根目录 glob 不递归', async () => {
+  it('recursive 按 ** 决定是否递归目录', async () => {
     const glob = jest.fn(
       async (_options: NativeGlobOptions): Promise<NativeGlobResult> => ({ matches: [], totalMatches: 0 }),
     );
@@ -145,5 +136,18 @@ describe('tryNativeGlob', () => {
 
     expect(glob.mock.calls[0]?.[0]).toMatchObject({ recursive: false });
     expect(glob.mock.calls[1]?.[0]).toMatchObject({ recursive: true });
+  });
+
+  it('原生 glob 失败时向上抛出', async () => {
+    setNativeAddonForTests(
+      makeLoadedNative(
+        makeNativeApi({
+          glob: async () => {
+            throw new Error('native-glob-failed');
+          },
+        }),
+      ),
+    );
+    await expect(tryNativeGlob(globParams(), workingDir)).rejects.toThrow('native-glob-failed');
   });
 });

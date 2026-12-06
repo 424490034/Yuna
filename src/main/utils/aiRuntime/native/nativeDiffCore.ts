@@ -5,12 +5,12 @@
  */
 
 import { getNativeApi } from './nativeAddonLoader';
-import { PiNativesError, type DiffChange, type DiffRun, type PatchHunk } from './nativeTypes';
+import { IdeNativesError, type DiffChange, type DiffRun, type PatchHunk } from './nativeTypes';
 
 /** 校验字符串入参 */
 function requireText(label: string, value: string): void {
   if (typeof value !== 'string') {
-    throw new PiNativesError('BadRequest', `${label} 必须为字符串`);
+    throw new IdeNativesError('BadRequest', `${label} 必须为字符串`);
   }
 }
 
@@ -40,11 +40,11 @@ export function diffLineRunsWithin(oldText: string, newText: string, maxEdits: n
   requireText('oldText', oldText);
   requireText('newText', newText);
   if (!Number.isInteger(maxEdits) || maxEdits < 0) {
-    throw new PiNativesError('BadRequest', 'maxEdits 必须为非负整数');
+    throw new IdeNativesError('BadRequest', 'maxEdits 必须为非负整数');
   }
   const api = getNativeApi('diff');
   if (typeof api.diffLineRunsWithin !== 'function') {
-    throw new PiNativesError('Unavailable', '原生能力缺失：diff.diffLineRunsWithin');
+    throw new IdeNativesError('Unavailable', '原生能力缺失：diff.diffLineRunsWithin');
   }
   return api.diffLineRunsWithin(oldText, newText, maxEdits);
 }

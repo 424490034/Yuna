@@ -1,20 +1,16 @@
 /**
  * glob 原生运行器：把工具 schema 映射到原生 glob，并补做 ignore/maxDepth 后置过滤。
  *
- * 原生不支持 extglob，命中该方言时返回 null 交给 globby 旧实现。
+ * ignore 与 maxDepth 在适配层后置过滤，搜索本身全部由 Rust native 完成。
  */
 
 import path from 'node:path';
 import ignore from 'ignore';
 import { glob as nativeGlob } from '../../../../aiRuntime/native/nativeFsCore';
-import { isNativeEnabled } from '../../../../aiRuntime/native/nativeFeatureFlags';
 import type { NativeGlobMatch, NativeGlobOptions } from '../../../../aiRuntime/native/nativeTypes';
 import { toFileRefText } from '../utils/fileRef';
 import { globCandidateCap } from './candidateCap';
 import type { GlobToolParams } from './tool';
-
-/** extglob 方言探测：globset 不支持，命中即回退 */
-const EXT_GLOB_PATTERN = /[!+@?*]\(/;
 
 /** 单条输出 */
 interface NativeGlobEntry {
@@ -114,32 +110,26 @@ function toEntry(
   };
 }
 
-/** 尝试走原生 glob；不适用或失败返回 null */
+/** 执行原生 glob 并整理结果 */
 export async function tryNativeGlob(
   params: GlobToolParams,
   workingDir: string,
-): Promise<NativeGlobOutcome | null> {
-  if (!isNativeEnabled('fs')) return null;
-  if (EXT_GLOB_PATTERN.test(params.pattern)) return null;
+): Promise<NativeGlobOutcome> {
   const limit = params.limit ?? 1000;
-  try {
-    const result = await nativeGlob(buildOptions(params, workingDir));
-    const selected = selectMatches(params, workingDir, result.matches);
-    if (params.sortBy === 'name') {
-      selected.sort((left, right) => left.absolute.localeCompare(right.absolute));
-    }
-    const total = selected.length;
-    const limited = selected.slice(0, limit);
-    return {
-      success: true,
-      pattern: params.pattern,
-      cwd: workingDir,
-      total,
-      returned: limited.length,
-      truncated: total > limit,
-      results: limited.map((item) => toEntry(params, item.absolute, item.relativePath, item.match)),
-    };
-  } catch {
-    return null;
+  const result = await nativeGlob(buildOptions(params, workingDir));
+  const selected = selectMatches(params, workingDir, result.matches);
+  if (params.sortBy === 'name') {
+    selected.sort((left, right) => left.absolute.localeCompare(right.absolute));
   }
+  const total = selected.length;
+  const limited = selected.slice(0, limit);
+  return {
+    success: true,
+    pattern: params.pattern,
+    cwd: workingDir,
+    total,
+    returned: limited.length,
+    truncated: total > limit,
+    results: limited.map((item) => toEntry(params, item.absolute, item.relativePath, item.match)),
+  };
 }

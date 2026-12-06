@@ -8,15 +8,18 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NATIVE_PLATFORMS, formatMatrixReport, validateNativesMatrix } from './natives-matrix.mjs';
 import { resolveEngineVersion } from './lib/engine-version.mjs';
+import {
+  replaceWorkerNatives,
+  resolveWorkerExternalArgs,
+  validateInternalNatives,
+} from './lib/native-alias-core.ts';
 
 // info 仓库根目录（脚本位于 scripts/ 下）
 const appRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -49,6 +52,9 @@ const stagingRelayV2Dir = path.join(
 const stagingWorkerEntry = 'src/main/utils/ai/tools/ide/worker/ideToolWorker.ts';
 const stagingTabWorkerEntry = 'src/main/utils/ai/tools/ide/worker/ideTabWorkerEntry.ts';
 
+// info 内置 Rust 原生包来源（rust 构建已发布到 vendor，作为 staging 替换输入）
+const vendorNative = path.join(appRoot, 'build', 'ide', 'vendor', '@yuna-platform', 'ide-natives');
+
 // info 捆绑 Bun（binaryResolver 同款平台目录命名：win32-x64 / darwin-arm64 ...）
 const bunExe = path.join(
   appRoot,
@@ -58,19 +64,10 @@ const bunExe = path.join(
   process.platform === 'win32' ? 'bun.exe' : 'bun',
 );
 
-// info 需随产物分发的外置 natives：主包 + 按当前平台动态探测的 pi-natives-* 子包（跨平台打包不硬编码）
-// info pi-natives optionalDependencies 声明 linux/darwin/win32 × x64/arm64 六个平台包，bun install 只装当前平台
+// info 原生包改为内置 Rust addon：staging 安装后移除 npm natives，改用 vendor 内置包 + 兼容别名
+// info vendor 由 rust 构建发布到 build/ide/vendor，本脚本仅负责拷入 staging 与生成别名
 
-/** 探测 staging 实际安装的 natives 包名（主包 + 按当前平台动态探测的 pi-natives-* 子包；跨平台打包不硬编码） */
-function listNativePackages() {
-  const scopeDir = path.join(staging, 'node_modules', '@oh-my-pi');
-  if (!existsSync(scopeDir)) return [];
-  return readdirSync(scopeDir)
-    .filter((name) => name === 'pi-natives' || name.startsWith('pi-natives-'))
-    .sort();
-}
-
-/** 执行 bun install（初次安装与残缺修复共用） */
+/** 执行 bun install（初次安装与依赖清单变更共用） */
 function runBunInstall() {
   const installResult = spawnSync(bunExe, ['install', '--ignore-scripts'], {
     cwd: staging,
@@ -80,33 +77,6 @@ function runBunInstall() {
     console.error('[bundle-ide-tool] bun install 失败');
     process.exit(1);
   }
-}
-
-/** 探测 natives 包名（平台子包缺失时视为残缺安装，自动 bun install 修复一次，仍缺失则 fail-loud） */
-function detectNativePackages() {
-  // info 残缺 node_modules（安装中断/手工清理）会缺平台子包，先补装再复查
-  let packages = listNativePackages();
-  if (!packages.some((name) => name.startsWith('pi-natives-'))) {
-    console.log('[bundle-ide-tool] 未检测到 pi-natives 平台子包，执行 bun install 修复...');
-    runBunInstall();
-    packages = listNativePackages();
-  }
-  // info 平台子包必须与引擎目标版本一致；补装后仍缺失则 fail-loud，不允许跨版本回退
-  if (!packages.some((name) => name.startsWith('pi-natives-'))) {
-    console.error(
-      `[bundle-ide-tool] 未找到 pi-natives 平台子包（当前平台 ${process.platform}-${process.arch}），natives 安装异常`,
-    );
-    process.exit(1);
-  }
-  return packages;
-}
-
-/** 探测结果（build 与 vendor 拷贝共用；调用时机在 node_modules 就绪之后） */
-let detectedNativePackages = null;
-/** 取探测结果（缓存一次） */
-function getNativePackages() {
-  if (!detectedNativePackages) detectedNativePackages = detectNativePackages();
-  return detectedNativePackages;
 }
 
 /** 握手自检超时（毫秒） */
@@ -190,9 +160,24 @@ if (!existsSync(path.join(staging, 'node_modules')) || packageJsonChanged) {
   runBunInstall();
 }
 
-// info 4. bun build 打包 worker（Bun 专属 API 保留 target=bun；natives 全部外置；omp 自打包虚拟模块外置且仅 legacy pi 插件懒加载触发）
+// info 3.1 安装后用内置 Rust 原生包替换 npm natives：移除旧主包/平台 leaf，落盘内置包并生成兼容别名
+if (!existsSync(vendorNative)) {
+  console.error(`[bundle-ide-tool] 内置 Rust 原生包缺失: ${vendorNative}`);
+  console.error('[bundle-ide-tool] 请先执行 rust 构建将 addon 发布到 build/ide/vendor');
+  process.exit(1);
+}
+try {
+  replaceWorkerNatives({ stagingDir: staging, vendorNativeDir: vendorNative });
+  validateInternalNatives(staging);
+} catch (error) {
+  console.error(`[bundle-ide-tool] 内置原生包替换失败: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+console.log('[bundle-ide-tool] 内置原生包与兼容别名已写入 staging');
+
+// info 4. bun build 打包 worker（Bun 专属 API 保留 target=bun；内置包与兼容别名全部外置；omp 自打包虚拟模块外置且仅 legacy pi 插件懒加载触发）
 // info pi-coding-agent 含 text 资源导入（模板/tool-views 等），产物必然多文件，必须 --outdir 而非 --outfile
-const externalArgs = getNativePackages().flatMap((packageName) => ['--external', `@oh-my-pi/${packageName}`]);
+const externalArgs = resolveWorkerExternalArgs();
 const buildResult = spawnSync(
   bunExe,
   [
@@ -251,42 +236,29 @@ writeFileSync(
 );
 console.log(`[bundle-ide-tool] 引擎版本清单已生成 (${engineVersion})`);
 
-// info 5. 拷贝 natives 到 vendor 目录（electron-builder extraResources 默认排除 node_modules 目录名，
+// info 5. 拷贝内置原生包到 vendor 目录（electron-builder extraResources 默认排除 node_modules 目录名，
 // info 因此产物侧用 omp/vendor 承载、extraResources 以 to: omp/node_modules/ 映射；每次全量重拷杜绝残留）
+// info 源取自 staging/node_modules（3.1 已把 vendor 输入落盘为副本），vendor 目录随后重建
 rmSync(path.join(staging, 'vendor'), { recursive: true, force: true });
-for (const packageName of getNativePackages()) {
-  const source = path.join(staging, 'node_modules', '@oh-my-pi', packageName);
+for (const packageDir of [
+  path.join('@yuna-platform', 'ide-natives'),
+  path.join('@oh-my-pi', 'pi-natives'),
+]) {
+  const source = path.join(staging, 'node_modules', packageDir);
   if (!existsSync(source)) {
-    console.error(`[bundle-ide-tool] natives 包缺失: ${packageName}（bun install 产物异常）`);
+    console.error(`[bundle-ide-tool] 原生包缺失: ${packageDir}（staging 替换产物异常）`);
     process.exit(1);
   }
-  const target = path.join(staging, 'vendor', '@oh-my-pi', packageName);
+  const target = path.join(staging, 'vendor', packageDir);
   mkdirSync(path.dirname(target), { recursive: true });
   cpSync(source, target, { recursive: true });
 }
-console.log('[bundle-ide-tool] natives 已拷贝到 staging/vendor');
+console.log('[bundle-ide-tool] 内置原生包已拷贝到 staging/vendor');
 
 // info 5.1 自检解析准备：vendor 临时映射为 dist/node_modules（Bun 从 worker 同级 node_modules 解析 natives）
 const distNodeModules = path.join(distDir, 'node_modules');
 rmSync(distNodeModules, { recursive: true, force: true });
 cpSync(path.join(staging, 'vendor'), distNodeModules, { recursive: true });
-
-// info 5.2 平台原生包矩阵校验：主包/平台 leaf 必须同版本，版本不一致直接失败（不回退）
-const matrixPlatform = `${process.platform}-${process.arch}`;
-if (NATIVE_PLATFORMS.includes(matrixPlatform)) {
-  const matrixReport = validateNativesMatrix({ root: distNodeModules, platforms: [matrixPlatform] });
-  if (!matrixReport.ok) {
-    console.error('[bundle-ide-tool] 平台原生包矩阵校验失败');
-    console.error(formatMatrixReport(matrixReport));
-    process.exit(1);
-  }
-  for (const warning of matrixReport.warnings) {
-    console.warn(`[bundle-ide-tool] 原生包矩阵告警: ${warning}`);
-  }
-  console.log(`[bundle-ide-tool] 原生包矩阵校验通过 (${matrixPlatform})`);
-} else {
-  console.warn(`[bundle-ide-tool] 当前平台 ${matrixPlatform} 不在原生包矩阵内，跳过矩阵校验`);
-}
 
 // info 6. 握手自检：spawn dist 产物，等 ready 帧后 ping，收 ok 即通过
 /** 握手自检：以 dist 为 cwd 启动产物并完成 ready+ping 往返 */
@@ -351,6 +323,41 @@ function handshakeSelfCheck() {
 }
 
 await handshakeSelfCheck();
+// info 6.1 兼容别名加载自检：确认别名指向内置包、关键导出可用且版本与内置包一致
+const internalManifest = JSON.parse(
+  readFileSync(path.join(staging, 'node_modules', '@yuna-platform', 'ide-natives', 'package.json'), 'utf8'),
+);
+const aliasManifest = JSON.parse(
+  readFileSync(path.join(staging, 'node_modules', '@oh-my-pi', 'pi-natives', 'package.json'), 'utf8'),
+);
+if (internalManifest.version !== aliasManifest.version) {
+  console.error(
+    `[bundle-ide-tool] 兼容别名版本不一致: alias=${aliasManifest.version} internal=${internalManifest.version}`,
+  );
+  process.exit(1);
+}
+const expectedVersion = JSON.stringify(internalManifest.version);
+const nativeProbe = spawnSync(
+  bunExe,
+  [
+    '-e',
+    [
+      "import('@oh-my-pi/pi-natives').then((m)=>{",
+      "for (const name of ['countTokens','diffLines','vcsGitDiscover']) {",
+      "if (typeof m[name] !== 'function') { console.error('missing ' + name); process.exit(1); }",
+      '}',
+      `const version = typeof m.__yunaNativesBuildVersion === 'function' ? m.__yunaNativesBuildVersion() : null;`,
+      `if (version !== ${expectedVersion}) { console.error('version mismatch ' + version); process.exit(1); }`,
+      "}).catch((error)=>{ console.error(error); process.exit(1); });",
+    ].join(''),
+  ],
+  { cwd: staging, stdio: 'inherit' },
+);
+if (nativeProbe.status !== 0) {
+  console.error('[bundle-ide-tool] worker 兼容别名加载失败');
+  process.exit(1);
+}
+console.log('[bundle-ide-tool] 兼容别名加载自检通过（导出 + 版本一致）');
 // info 自检后清理临时解析目录，保持 dist 纯净（产物映射由 extraResources vendor → omp/node_modules 完成）
 rmSync(distNodeModules, { recursive: true, force: true });
 // info 同步生成 Yuna Browser Relay 扩展资源（随安装包分发，安装时由主进程写入 userData）
