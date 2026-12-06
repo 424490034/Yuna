@@ -53,6 +53,12 @@ export enum IpcMainKey {
   IdeWindowOpen = 'ide-window-open',
   // info Harness 工作台窗口打开（与 IDE 平级的独立应用窗口）
   HarnessWindowOpen = 'harness-window-open',
+  // info Super-agent（OSA vendored）窗口打开（与 IDE 平级的独立应用窗口）
+  OsaWindowOpen = 'osa-window-open',
+  // info Super-agent 窗口自身的窗框控制（最小化 / 最大化切换 / 关闭）
+  OsaWindowMinimize = 'osa-window-minimize',
+  OsaWindowToggleMaximize = 'osa-window-toggle-maximize',
+  OsaWindowClose = 'osa-window-close',
   // info Harness 工作台窗口自身的窗框控制（最小化 / 最大化切换 / 关闭）
   HarnessWindowMinimize = 'harness-window-minimize',
   HarnessWindowToggleMaximize = 'harness-window-toggle-maximize',

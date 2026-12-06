@@ -41,6 +41,11 @@ export const useSystemStart = () => {
     void window.electron?.harness.openWindow();
   }, []);
 
+  /** 打开 Yuna Super-agent（OSA）窗口（与 IDE/Harness 平级，主进程全局单例复用） */
+  const openOsaApp = useCallback(() => {
+    void window.electron?.osa.openWindow();
+  }, []);
+
   const handleDockInitAppStart = useCallback(
     (appid: DockInitMenuNames | string) => {
       return {
@@ -54,6 +59,7 @@ export const useSystemStart = () => {
         [DockInitMenuNames.EdgeBrowser]: openEdgeBrowser,
         [DockInitMenuNames.IdeApp]: openIdeApp,
         [DockInitMenuNames.HarnessApp]: openHarnessApp,
+        [DockInitMenuNames.OsaApp]: openOsaApp,
         [DockInitMenuNames.ScreenSetting]: () =>
           openSystem({
             data: {
@@ -73,6 +79,7 @@ export const useSystemStart = () => {
       openEdgeBrowser,
       openIdeApp,
       openHarnessApp,
+      openOsaApp,
     ],
   );
   return [

@@ -315,6 +315,14 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke(IpcMainKey.HarnessWindowToggleMaximize),
     closeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.HarnessWindowClose),
   },
+  // info Super-agent（OSA）窗口：与 IDE/Harness 平级的独立应用，主进程全局单例复用
+  osa: {
+    openWindow: () => ipcRenderer.invoke(IpcMainKey.OsaWindowOpen),
+    minimizeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.OsaWindowMinimize),
+    toggleMaximizeCurrentWindow: () =>
+      ipcRenderer.invoke(IpcMainKey.OsaWindowToggleMaximize),
+    closeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.OsaWindowClose),
+  },
   // info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道（port 由 preload 代持）
   extHostNode: {
     // info 请求主进程建立通道（主进程会拉起宿主子进程并下发端口）
