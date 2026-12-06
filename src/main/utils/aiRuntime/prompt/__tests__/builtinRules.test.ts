@@ -1,4 +1,5 @@
 // info builtinRules 单测：内置规则 frontmatter 解析、触发字段与 scope 归一
+import { LinearRegExp } from '../../../regex';
 import {
   buildBuiltinRuleUrlMetas,
   getBuiltinRules,
@@ -23,7 +24,7 @@ describe('builtinRules 内置规则集', () => {
   it('ts-no-any：单行正则条件、工具 scope 与 interruptMode 解析正确', () => {
     const rule = getBuiltinRules().find((item) => item.name === 'ts-no-any');
     expect(rule).toBeDefined();
-    expect(rule?.condition).toEqual([': any|as any']);
+    expect(rule?.condition).toEqual(['(?::\\s*any\\b|\\bas\\s+any\\b)']);
     expect(rule?.scope).toEqual([
       'tool:edit(*.ts)',
       'tool:edit(*.tsx)',
@@ -35,6 +36,36 @@ describe('builtinRules 内置规则集', () => {
     // info 正文剥离 frontmatter：保留规则正文、不残留 frontmatter 分隔行
     expect(rule?.content).toContain('Never use `: any` or `as any`');
     expect(rule?.content.startsWith('---')).toBe(false);
+  });
+
+  it('精修规则只命中目标形态，不误伤同类推荐写法', () => {
+    /** 取单条规则的首个条件正则 */
+    const patternOf = (name: string): string => {
+      const rule = getBuiltinRules().find((item) => item.name === name);
+      expect(rule?.condition).toHaveLength(1);
+      return (rule?.condition ?? [''])[0] as string;
+    };
+    // info ts-set-map 仅命中内联数组字面量构造，不误伤推荐的空构造/已有集合
+    const setMap = patternOf('ts-set-map');
+    expect(new LinearRegExp(setMap, 'g').test('const s = new Set([1, 2]);')).toBe(true);
+    expect(new LinearRegExp(setMap, 'g').test('const m = new Map([["a", 1]]);')).toBe(true);
+    expect(new LinearRegExp(setMap, 'g').test('const seen = new Set<string>();')).toBe(false);
+    expect(new LinearRegExp(setMap, 'g').test('const m = new Map(existing);')).toBe(false);
+    // info ts-no-any 仅命中注解与断言，不误伤 any 前缀标识符
+    const noAny = patternOf('ts-no-any');
+    expect(new LinearRegExp(noAny, 'g').test('function f(x: any) {}')).toBe(true);
+    expect(new LinearRegExp(noAny, 'g').test('const y = z as any;')).toBe(true);
+    expect(new LinearRegExp(noAny, 'g').test('const x: anything = 1;')).toBe(false);
+    // info ts-promise-with-resolvers 覆盖泛型参数形态
+    const promise = patternOf('ts-promise-with-resolvers');
+    expect(new LinearRegExp(promise, 'g').test('new Promise<void>((resolve) => {});')).toBe(true);
+    expect(
+      new LinearRegExp(promise, 'g').test('const { promise } = Promise.withResolvers<void>();'),
+    ).toBe(false);
+    // info ts-import-type 仅命中类型位置的 import('pkg').Type
+    const importType = patternOf('ts-import-type');
+    expect(new LinearRegExp(importType, 'g').test('type X = import("pkg").Type;')).toBe(true);
+    expect(new LinearRegExp(importType, 'g').test('const m = await import("pkg");')).toBe(false);
   });
 
   it('块序列条件保留全部条目（go-exp-promoted 两条导入正则）', () => {

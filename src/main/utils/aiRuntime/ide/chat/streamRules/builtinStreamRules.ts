@@ -63,9 +63,11 @@ function parseRuleScope(tokens: readonly string[] | undefined): ParsedRuleScope 
   return { sources, toolScopes };
 }
 
-/** 解析中断模式为流式动作（never → warn；其余可中断） */
+/** 解析中断模式为流式动作（never → warn；always/tool-only/prose-only → interrupt） */
 function resolveAction(rule: Rule): 'warn' | 'interrupt' {
-  return rule.interruptMode === 'always' || rule.interruptMode === 'tool-only'
+  return rule.interruptMode === 'always' ||
+    rule.interruptMode === 'tool-only' ||
+    rule.interruptMode === 'prose-only'
     ? 'interrupt'
     : 'warn';
 }
