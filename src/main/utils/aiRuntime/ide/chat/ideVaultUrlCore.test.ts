@@ -4,6 +4,7 @@ import * as path from 'node:path';
 
 import { parseInternalUrl } from './ideUrlParseCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { StoreStorageKey } from '../../../../consts';
 import {
 	buildFileOpArgs,
 	buildVaultOpArgs,
@@ -15,9 +16,11 @@ import {
 	setActiveVaultPathForTests,
 } from './ideVaultUrlCore';
 
-/** 打开 vault 设置（electron-store mock 的扁平键） */
+/** 打开 vault 设置（生产写入路径：IDE_YUNA_SETTINGS_STORE.agent） */
 function setVaultEnabled(enabled: boolean): void {
-	getIdeYunaSettingsStore().set('agent.vaultTools', enabled);
+	getIdeYunaSettingsStore().set(StoreStorageKey.IdeYunaSettingsStore, {
+		agent: { vaultTools: enabled },
+	});
 }
 
 describe('parseVaultUrl 六类分派', () => {

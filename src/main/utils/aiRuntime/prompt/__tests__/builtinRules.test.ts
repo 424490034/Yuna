@@ -7,11 +7,13 @@ import {
 } from '../builtinRules';
 
 describe('builtinRules 内置规则集', () => {
-  it('解析出 27 条内置规则且按名排序', () => {
+  it('解析出 26 条内置规则且按名排序', () => {
     const rules = getBuiltinRules();
-    expect(rules).toHaveLength(27);
+    expect(rules).toHaveLength(26);
     const names = rules.map((rule) => rule.name);
     expect(names).toEqual([...names].sort());
+    // info 已废弃的陈旧规则不再保留
+    expect(names).not.toContain('rs-parking-lot');
   });
 
   it('全部规则来源为 builtin-defaults 最低优先级 provider', () => {
@@ -102,8 +104,8 @@ describe('builtinRules 内置规则集', () => {
 
 describe('builtinRules rule:// 元数据', () => {
   it('默认暴露全部内置规则（未知设置按启用处理）', () => {
-    expect(buildBuiltinRuleUrlMetas(undefined)).toHaveLength(27);
-    expect(buildBuiltinRuleUrlMetas({})).toHaveLength(27);
+    expect(buildBuiltinRuleUrlMetas(undefined)).toHaveLength(26);
+    expect(buildBuiltinRuleUrlMetas({})).toHaveLength(26);
   });
 
   it('builtinRules=false 时整体剔除', () => {
@@ -112,7 +114,7 @@ describe('builtinRules rule:// 元数据', () => {
 
   it('disabledRules 命中项剔除（含空白裁剪）', () => {
     const metas = buildBuiltinRuleUrlMetas({ disabledRules: ['ts-no-any', ' ts-bare-catch '] });
-    expect(metas).toHaveLength(25);
+    expect(metas).toHaveLength(24);
     const names = metas.map((meta) => meta.name);
     expect(names).not.toContain('ts-no-any');
     expect(names).not.toContain('ts-bare-catch');

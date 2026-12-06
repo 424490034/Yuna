@@ -14,7 +14,7 @@ describe('流规则设置 · 默认值', () => {
   it('无配置时默认开启并合并内置规则', () => {
     const result = resolveTtsrStreamRuleConfig({ snapshot: {}, env: {} });
     expect(result.config.enabled).toBe(true);
-    expect(result.config.rules?.length).toBe(27);
+    expect(result.config.rules?.length).toBe(26);
     expect(result.warning).toBeUndefined();
   });
 });
@@ -174,13 +174,13 @@ describe('流规则设置 · 环境变量覆盖', () => {
 });
 
 describe('流规则设置 · 内置默认规则合并', () => {
-  it('启用时默认合并 27 条内置规则', () => {
+  it('启用时默认合并 26 条内置规则', () => {
     const result = resolveTtsrStreamRuleConfig({
       snapshot: { streamRules: { enabled: true } },
       env: {},
     });
     const names = (result.config.rules ?? []).map((rule) => rule.name);
-    expect(names).toHaveLength(27);
+    expect(names).toHaveLength(26);
     expect(names).toContain('ts-no-any');
     expect(names).toContain('go-ioutil');
   });
@@ -199,7 +199,7 @@ describe('流规则设置 · 内置默认规则合并', () => {
       env: {},
     });
     const names = (result.config.rules ?? []).map((rule) => rule.name);
-    expect(names).toHaveLength(25);
+    expect(names).toHaveLength(24);
     expect(names).not.toContain('ts-no-any');
     expect(names).not.toContain('ts-bare-catch');
   });

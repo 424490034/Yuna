@@ -19,7 +19,7 @@ import { app } from 'electron';
 import { redactPrivateMetadata } from '../../core/provenanceCore';
 import { resolvePromptText } from '../prompts/builtinPromptCatalog';
 import { lookupSetting } from '../settings/settingsRegistryCore';
-import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { readIdeYunaAgentSettings } from './ideYunaSettingsStore';
 import {
 	getSecurityScanBundle,
 	listSecurityScans,
@@ -705,7 +705,7 @@ function defaultSecurityScanRoot(): string {
 
 /** 读取 security 设置（未注册/非布尔回退默认 false） */
 function readSecurityEnabledSetting(): boolean {
-	const raw = getIdeYunaSettingsStore().get('agent.securityEnabled');
+	const raw = readIdeYunaAgentSettings().securityEnabled;
 	if (typeof raw === 'boolean') return raw;
 	const fallback = lookupSetting('agent.securityEnabled')?.default;
 	return fallback === true;

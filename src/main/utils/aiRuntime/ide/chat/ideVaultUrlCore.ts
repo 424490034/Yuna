@@ -23,7 +23,7 @@ import {
 import { parseInternalUrl } from './ideUrlParseCore';
 import { resolvePromptText } from '../prompts/builtinPromptCatalog';
 import { lookupSetting } from '../settings/settingsRegistryCore';
-import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { readIdeYunaAgentSettings } from './ideYunaSettingsStore';
 import type {
 	InternalResource,
 	InternalUrl,
@@ -225,7 +225,7 @@ export function resolveObsidianBinary(): string | null {
 
 /** 读取 vault 设置（未注册/非布尔回退默认 false） */
 function readVaultEnabledSetting(): boolean {
-	const raw = getIdeYunaSettingsStore().get('agent.vaultTools');
+	const raw = readIdeYunaAgentSettings().vaultTools;
 	if (typeof raw === 'boolean') return raw;
 	return lookupSetting('agent.vaultTools')?.default === true;
 }

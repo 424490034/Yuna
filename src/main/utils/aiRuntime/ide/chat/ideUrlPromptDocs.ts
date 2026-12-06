@@ -12,7 +12,7 @@
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import { resolvePromptText } from '../prompts/builtinPromptCatalog';
 import { lookupSetting } from '../settings/settingsRegistryCore';
-import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { readIdeYunaAgentSettings } from './ideYunaSettingsStore';
 import type { ResolveContext, SchemeHost } from './ideUrlRouterTypes';
 
 /** url.<scheme> 提示词 key 前缀（内置提示词目录的 scheme 文档面命名空间） */
@@ -230,7 +230,7 @@ export function setSchemeHostMemoryBackendReader(reader: (() => string) | undefi
  */
 function readSecurityEnabledSetting(): boolean {
 	try {
-		const raw = getIdeYunaSettingsStore().get('agent.securityEnabled');
+		const raw = readIdeYunaAgentSettings().securityEnabled;
 		if (typeof raw === 'boolean') return raw;
 		return lookupSetting('agent.securityEnabled')?.default === true;
 	} catch {

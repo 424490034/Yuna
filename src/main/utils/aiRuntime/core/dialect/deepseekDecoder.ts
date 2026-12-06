@@ -14,6 +14,7 @@ import type {
   IncrementalToolCallDecoder,
 } from './decoder';
 import type { DialectToolCall } from './types';
+import { invalidToolCallArguments } from './incompleteCall';
 import { advanceCodeState, CODE_OUTSIDE, type TemplateTokenMatch } from './deepseekMarkers';
 import {
   canonicalSuffixHold,
@@ -41,8 +42,8 @@ function parseArgs(rawArgs: string): { args: unknown; valid: boolean } {
   }
   try {
     return { args: JSON.parse(trimmed) as unknown, valid: true };
-  } catch {
-    return { args: trimmed, valid: false };
+  } catch (error) {
+    return { args: invalidToolCallArguments(trimmed, error), valid: false };
   }
 }
 
@@ -56,6 +57,8 @@ export function createDeepSeekToolCallDecoder(): IncrementalToolCallDecoder {
   let state: State = 'outside';
   let inSection = false;
   let name = '';
+  /** 当前调用名字后的分隔标记原文（未闭合诊断重建调用块用） */
+  let lastSep = '';
   let code = CODE_OUTSIDE;
   const segments: DialectSegment[] = [];
   const calls: DialectToolCall[] = [];
@@ -165,6 +168,7 @@ export function createDeepSeekToolCallDecoder(): IncrementalToolCallDecoder {
       return false;
     }
     name = buffer.slice(0, sep.index).trim();
+    lastSep = sep.raw;
     buffer = buffer.slice(sep.index + sep.raw.length);
     state = 'args';
     return true;
@@ -175,8 +179,22 @@ export function createDeepSeekToolCallDecoder(): IncrementalToolCallDecoder {
     const { end, rawArgs } = resolveArgsEnd(buffer);
     if (!end) {
       if (final) {
+        // info 流末截断但名字已定：收敛为诊断哨兵调用，不丢调用
+        if (name) {
+          const call: DialectToolCall = {
+            name,
+            args: invalidToolCallArguments(
+              `${DS_CALL_BEGIN}${name}${lastSep}${buffer}`,
+              new Error('Incomplete in-band tool call'),
+            ),
+            valid: false,
+          };
+          calls.push(call);
+          segments.push({ type: 'call', call });
+        }
         buffer = '';
         name = '';
+        lastSep = '';
       }
       return false;
     }
@@ -199,6 +217,7 @@ export function createDeepSeekToolCallDecoder(): IncrementalToolCallDecoder {
       state = inSection ? 'section' : 'outside';
     }
     name = '';
+    lastSep = '';
   };
 
   /** 按状态推进缓冲，产出本批结论 */

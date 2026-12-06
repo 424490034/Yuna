@@ -9,6 +9,7 @@
  */
 
 import type { DialectProfile, DialectToolCall } from './types';
+import { invalidToolCallArguments } from './incompleteCall';
 
 /** 从调用体解析「名字 + 分隔标记 + JSON」形状（deepseek/kimi 共用） */
 function parseTokenBody(
@@ -30,8 +31,8 @@ function parseTokenBody(
   }
   try {
     return { name, args: JSON.parse(rawArgs) as unknown, valid: true };
-  } catch {
-    return { name, args: rawArgs, valid: false };
+  } catch (error) {
+    return { name, args: invalidToolCallArguments(rawArgs, error), valid: false };
   }
 }
 

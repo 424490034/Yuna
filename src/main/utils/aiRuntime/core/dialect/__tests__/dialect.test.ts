@@ -40,17 +40,68 @@ describe('decoder · yuan 形状', () => {
     expect(decoder.buffered()).toBe('');
   });
 
-  it('未闭合调用块保持 incomplete 并留缓冲', () => {
+  it('未闭合调用块 flush 收敛为诊断哨兵调用', () => {
     const decoder = createIncrementalToolCallDecoder('yuan');
     decoder.push('<tool_call name="read">{"p":');
     const flushed = decoder.flush();
     expect(flushed.incomplete).toBe(true);
-    expect(flushed.calls).toEqual([]);
+    expect(flushed.calls).toHaveLength(1);
+    expect(flushed.calls[0]).toMatchObject({
+      name: 'read',
+      valid: false,
+      args: {
+        __parseError: 'Incomplete in-band tool call',
+        __rawJson: '<tool_call name="read">{"p":',
+      },
+    });
   });
 
   it('safeVisibleCut 保留任意标记的半帧', () => {
     expect(safeVisibleCut('abc</tool_ca')).toBe(3);
     expect(safeVisibleCut('abc<invo')).toBe(3);
+  });
+});
+
+describe('decoder · 未闭合调用兜底（诊断哨兵）', () => {
+  it('qwen JSON 标签截断仍产出带哨兵调用', () => {
+    const decoder = createIncrementalToolCallDecoder('qwen');
+    decoder.push('<tool_call>{"name":"write","arguments":{"path":"a.ts","content":"hel');
+    const flushed = decoder.flush();
+    expect(flushed.calls).toHaveLength(1);
+    expect(flushed.calls[0]).toMatchObject({ name: 'write', valid: false });
+    expect((flushed.calls[0]!.args as { __parseError: string }).__parseError).toBe(
+      'Incomplete in-band tool call',
+    );
+  });
+
+  it('anthropic 未闭合 invoke 仍产出带哨兵调用', () => {
+    const decoder = createIncrementalToolCallDecoder('anthropic');
+    decoder.push('<invoke name="read"><parameter name="path">a.ts</parameter>');
+    const flushed = decoder.flush();
+    expect(flushed.calls).toHaveLength(1);
+    expect(flushed.calls[0]).toMatchObject({ name: 'read', valid: false });
+  });
+
+  it('__rawJson 有界到 512 字符并标注截断', () => {
+    const decoder = createIncrementalToolCallDecoder('yuan');
+    const long = 'x'.repeat(2000);
+    decoder.push(`<tool_call name="write">{"content":"${long}`);
+    const flushed = decoder.flush();
+    const raw = (flushed.calls[0]!.args as { __rawJson: string }).__rawJson;
+    expect(raw.slice(0, 512)).toHaveLength(512);
+    expect(raw).toContain('[truncated');
+  });
+
+  it('流转换 flush 产出工具调用而非丢帧', () => {
+    const decoder = createInlineStreamDecoder({
+      dialectId: 'qwen',
+      toolNames: new Set(['write']),
+    });
+    decoder.feed('<tool_call>{"name":"write","arguments":{"path":"a.ts","content":"hel');
+    const parts = decoder.flush();
+    expect(
+      parts.some((part) => part.type === 'tool-call' && part.toolName === 'write'),
+    ).toBe(true);
   });
 });
 

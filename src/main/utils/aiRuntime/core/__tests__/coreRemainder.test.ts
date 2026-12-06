@@ -91,7 +91,10 @@ describe('行内协议 · 增量解析', () => {
   it('参数 JSON 非法时保留原文并标记无效', () => {
     const result = parseToolCalls('<tool_call name="x">\n{not json}\n</tool_call>');
     expect(result.calls[0].valid).toBe(false);
-    expect(result.calls[0].args).toBe('{not json}');
+    expect(result.calls[0].args).toMatchObject({
+      __parseError: expect.any(String),
+      __rawJson: '{not json}',
+    });
   });
 
   it('安全可见长度保留标记前缀', () => {

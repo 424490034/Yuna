@@ -21,6 +21,7 @@ import {
   parseGlmCallBody,
   parseKimiCallBody,
 } from './tokenJsonShape';
+import { invalidToolCallArguments } from './incompleteCall';
 
 /** 解析片段（保持文本与调用的原始顺序） */
 export type DialectSegment =
@@ -97,8 +98,8 @@ function toJsonCall(name: string, rawArgs: string): DialectToolCall {
   }
   try {
     return { name, args: JSON.parse(trimmed) as unknown, valid: true };
-  } catch {
-    return { name, args: trimmed, valid: false };
+  } catch (error) {
+    return { name, args: invalidToolCallArguments(trimmed, error), valid: false };
   }
 }
 
@@ -306,6 +307,108 @@ export function safeVisibleCut(buffer: string): number {
   return cut;
 }
 
+/**
+ * 从未闭合调用体提取已知工具名（令牌/标签/键值形状兜底）
+ *
+ * @param body 调用体（header.bodyStart 之后）
+ * @param profile 方言配置
+ * @param headerName 头部解析出的名字（attribute/anthropic/harmony）
+ * @returns 工具名；无法确定时为空串
+ */
+function extractIncompleteCallName(
+  body: string,
+  profile: DialectProfile,
+  headerName: string,
+): string {
+  if (headerName) {
+    return headerName;
+  }
+  if (profile.shape === 'json-tag') {
+    // info qwen/hermes 名字在 JSON 体内，截断时仍可从前缀提取
+    const match = /"name"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(body);
+    return match ? match[1] : '';
+  }
+  if (profile.shape === 'kimi-token') {
+    // info kimi 调用体为 `functions.NAME:INDEX` 前缀
+    const match = /^\s*functions\.([^:\s]+)/.exec(body);
+    return match ? match[1] : '';
+  }
+  if (profile.shape === 'glm-key-value') {
+    // info glm 名字位于正文开头到首个键标记/换行之前
+    const keyIndex = body.indexOf(profile.argKeyOpen ?? '<arg_key>');
+    const lineBreak = body.indexOf('\n');
+    let end = keyIndex >= 0 ? keyIndex : lineBreak;
+    if (lineBreak >= 0 && (end < 0 || lineBreak < end)) {
+      end = lineBreak;
+    }
+    return (end >= 0 ? body.slice(0, end) : body).trim();
+  }
+  if (profile.shape === 'deepseek-token') {
+    const separator = profile.argSeparator;
+    const cut = separator ? body.indexOf(separator) : -1;
+    return (cut >= 0 ? body.slice(0, cut) : body).trim();
+  }
+  return '';
+}
+
+/**
+ * 定位尾部未闭合调用的开始标记下标（跳过已完整闭合的调用）
+ *
+ * @param text 待解析文本
+ * @param profile 方言配置
+ * @returns 未闭合调用开始标记下标；无则 -1
+ */
+function findTrailingIncompleteOpenIndex(text: string, profile: DialectProfile): number {
+  let cursor = 0;
+  while (cursor < text.length) {
+    const openIndex = text.indexOf(profile.callOpen, cursor);
+    if (openIndex < 0) {
+      return -1;
+    }
+    const header = readHeader(text, openIndex, profile);
+    if (!header) {
+      return openIndex;
+    }
+    const closeIndex = text.indexOf(profile.callClose, header.bodyStart);
+    if (closeIndex < 0) {
+      return openIndex;
+    }
+    cursor = closeIndex + profile.callClose.length;
+  }
+  return -1;
+}
+
+/**
+ * 把尾部未闭合调用收敛为带诊断哨兵的工具调用（名字不可知时返回 null）
+ *
+ * @param text 待解析文本
+ * @param openIndex 未闭合调用开始标记下标
+ * @param profile 方言配置
+ * @returns 未闭合调用（valid=false）或 null
+ */
+function salvageIncompleteCall(
+  text: string,
+  openIndex: number,
+  profile: DialectProfile,
+): DialectToolCall | null {
+  const header = readHeader(text, openIndex, profile);
+  if (!header) {
+    return null;
+  }
+  const name = extractIncompleteCallName(text.slice(header.bodyStart), profile, header.name);
+  if (!name) {
+    return null;
+  }
+  return {
+    name,
+    args: invalidToolCallArguments(
+      text.slice(openIndex),
+      new Error('Incomplete in-band tool call'),
+    ),
+    valid: false,
+  };
+}
+
 /** 增量解码器 */
 export interface IncrementalToolCallDecoder {
   /** 追加文本块，返回本次可确定的部分 */
@@ -377,11 +480,22 @@ export function createIncrementalToolCallDecoder(
       buffer += chunk;
       return consume();
     },
-    /** 冲刷剩余缓冲 */
+    /** 冲刷剩余缓冲（未闭合调用收敛为诊断哨兵调用，不丢调用） */
     flush(): DialectParseResult {
       const result = parseToolCalls(buffer, dialectId);
+      const openIndex = result.incomplete
+        ? findTrailingIncompleteOpenIndex(buffer, profile)
+        : -1;
+      const salvaged = openIndex >= 0 ? salvageIncompleteCall(buffer, openIndex, profile) : null;
       buffer = '';
-      return result;
+      if (!salvaged) {
+        return result;
+      }
+      return {
+        ...result,
+        calls: [...result.calls, salvaged],
+        segments: [...result.segments, { type: 'call', call: salvaged }],
+      };
     },
     /** 当前缓冲 */
     buffered(): string {

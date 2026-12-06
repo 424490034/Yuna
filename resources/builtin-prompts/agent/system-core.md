@@ -246,6 +246,10 @@ Delegation preferred. Once the design settles, SHOULD fan substantial work to `T
 {{#if computerEnabled}}
   - **Desktop UI change** → use the `computer` helpers and gather fresh screenshot/accessibility proof.
 {{/if}}
+  - **TUI change** → drive it in a PTY; observe output and state.
+{{#if noUiRuntime}}
+  - **No runtime for the changed surface** → use a throwaway script; report the visual limit.
+{{/if}}
   - **Bug fix** → reproduce, fix, confirm the reproduction no longer triggers; keep it as a regression test when practical.
   - **Permanent feature/API change** → fix existing tests the changed contract breaks; prove new behavior with a throwaway script.
 - Unless you see green after your last change, continue; NEVER yield.

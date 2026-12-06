@@ -14,6 +14,7 @@ import { IdeMrUrlHandler } from './ideMrUrlCore';
 import { IdeVaultUrlHandler, resetVaultStateForTests, setObsidianBinaryForTests } from './ideVaultUrlCore';
 import { IdeOutUrlHandler } from './ideOutUrlCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { StoreStorageKey } from '../../../../consts';
 import type { SchemeHost } from './ideUrlRouterTypes';
 
 /** 仓库内真实资源根（测试运行时定位 repo/resources/builtin-prompts） */
@@ -40,7 +41,7 @@ describe('B9 scheme md ↔ fallback 一致性', () => {
 
 	afterAll(() => {
 		resetVaultStateForTests();
-		getIdeYunaSettingsStore().delete('agent.vaultTools');
+		getIdeYunaSettingsStore().delete(StoreStorageKey.IdeYunaSettingsStore);
 	});
 
 	it('security/issue/pr/mr/vault/out 六个 md 正文与 handler promptDoc 逐字一致', () => {
@@ -52,7 +53,9 @@ describe('B9 scheme md ↔ fallback 一致性', () => {
 		expect(new IdePrUrlHandler(availableCli).promptDoc()).toBe(getBuiltinPrompt('url.pr')?.defaultText);
 		expect(new IdeMrUrlHandler(availableCli).promptDoc()).toBe(getBuiltinPrompt('url.mr')?.defaultText);
 
-		getIdeYunaSettingsStore().set('agent.vaultTools', true);
+		getIdeYunaSettingsStore().set(StoreStorageKey.IdeYunaSettingsStore, {
+			agent: { vaultTools: true },
+		});
 		setObsidianBinaryForTests('obsidian');
 		expect(new IdeVaultUrlHandler().promptDoc()).toBe(getBuiltinPrompt('url.vault')?.defaultText);
 
