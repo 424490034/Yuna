@@ -66,12 +66,19 @@ export function registerOsaProxyUpgrade(server: import('node:http').Server): voi
 			socket.destroy();
 			return;
 		}
+		// info osa-server 的 same_origin 检查比对 Origin 与 Host 头；页面 Origin 是 nodeServer/vite 的
+		// info 端口，直接透传会被判跨域拒绝（WS 一直 CONNECTING、发送按钮失效）。改写 Origin 与
+		// info Host 一致后上游视为同源（反代是 osa 部署形态的标准用法，语义等同浏览器直连）。
+		const headers = { ...req.headers, host: `127.0.0.1:${port}` };
+		if (headers.origin) {
+			headers.origin = `http://127.0.0.1:${port}`;
+		}
 		const upstream = http.request({
 			host: '127.0.0.1',
 			port,
 			method: req.method,
 			path: upstreamPathOf(url),
-			headers: req.headers,
+			headers,
 		});
 		// info 上游不可达/重置时直接断开下游 socket，避免未处理 error 事件崩溃主进程
 		upstream.on('error', () => socket.destroy());
@@ -110,13 +117,18 @@ async function proxyOnce(req: Request, res: Response): Promise<void> {
 		res.status(503).json({ detail: 'osa-server 未启动（先构建 rust/ide 的 osa crate）' });
 		return;
 	}
+	// info 同 WS：HTTP 写请求也过 osa 的 same_origin 检查（POST/PUT/PATCH/DELETE），Origin 需与 Host 一致
+	const headers: Record<string, unknown> = { ...req.headers, host: `127.0.0.1:${port}` };
+	if (headers.origin) {
+		headers.origin = `http://127.0.0.1:${port}`;
+	}
 	const upstreamReq = http.request(
 		{
 			host: '127.0.0.1',
 			port,
 			method: req.method,
 			path: upstreamPathOf(req.originalUrl ?? req.url ?? '/'),
-			headers: { ...req.headers, host: `127.0.0.1:${port}` },
+			headers: headers as import('node:http').OutgoingHttpHeaders,
 		},
 		(upRes) => {
 			res.writeHead(upRes.statusCode ?? 502, upRes.headers);

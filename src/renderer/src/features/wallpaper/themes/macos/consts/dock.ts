@@ -86,7 +86,7 @@ export const DockInitMenuNameDict = {
   [DockInitMenuNames.EdgeBrowser]: '浏览器',
   [DockInitMenuNames.IdeApp]: 'Yuna IDE',
   [DockInitMenuNames.HarnessApp]: 'Yuna Harness',
-  [DockInitMenuNames.OsaApp]: 'Yuna Super-agent',
+  [DockInitMenuNames.OsaApp]: 'Super Agent',
   [DockInitMenuNames.ScreenSetting]: '屏幕设置',
   [DockInitMenuNames.ImagePrewApp]: '乐享美图',
 };

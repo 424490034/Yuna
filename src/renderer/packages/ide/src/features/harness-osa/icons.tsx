@@ -1,4 +1,6 @@
 // 界面用的线条图标，取自 Lucide（ISC，https://lucide.dev）
+import appLogoUrl from '../../../../../src/assets/logo.png'
+
 const PATHS: Record<string, string> = {
   sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
   gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
@@ -79,8 +81,7 @@ export function Icon({ name, size = 16, className }: { name: keyof typeof PATHS 
     strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden dangerouslySetInnerHTML={{ __html: PATHS[name] || '' }} />
 }
 
-/** 标志：和 favicon、App 图标同一个实心菱形，颜色跟文字走 */
+/** 标志：宿主软件 logo（Y 形；vite 资产引入，颜色不再跟文字） */
 export function Logo({ size = 18, className }: { size?: number; className?: string }) {
-  return <svg className={'icon logo-mark' + (className ? ' ' + className : '')} viewBox="0 0 24 24" width={size} height={size} aria-hidden>
-    <path d="M12 2.5 21.5 12 12 21.5 2.5 12z" fill="currentColor" /></svg>
+  return <img className={'logo-mark' + (className ? ' ' + className : '')} src={appLogoUrl} width={size} height={size} alt="" aria-hidden />
 }

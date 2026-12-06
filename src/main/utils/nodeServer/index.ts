@@ -284,8 +284,15 @@ export async function openServe(mainWindow: BrowserWindow) {
   void reconcileCliSkills().catch(() => undefined);
 
   // info 开发环境：代理 Vite HMR WebSocket 连接到 Vite Dev Server
+  // info 只代理非 /osa 前缀：osa 的 WS 升级已由 registerOsaProxyUpgrade 透传到 osa-server，
+  // info 两个 upgrade listener 会同时收到同一 socket，若这里不排除，vite 先回 101 抢占管道，
+  // info osa-server 的升级响应写不进去，页面 WS 永远停在 CONNECTING（发送按钮因此失效）
   if (isDevelopment) {
     serverHttp.on('upgrade', (req, socket, _head) => {
+      const url = req.url ?? '';
+      if (url === '/osa' || url.startsWith('/osa/')) {
+        return;
+      }
       const options = {
         hostname: '127.0.0.1',
         port: 3000,

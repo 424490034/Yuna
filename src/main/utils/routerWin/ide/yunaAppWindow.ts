@@ -147,7 +147,7 @@ const resolveWindowTitle = (
 ): string => {
   if (kind === 'browser') return 'Yuna 浏览器';
   if (kind === 'terminal') return 'Yuna 终端';
-  if (surface === 'osa') return 'Yuna Super-agent';
+  if (surface === 'osa') return 'Super Agent';
   if (kind === 'harness' || surface === 'harness') return 'Yuna Harness';
   if (surface === 'editor') return 'Yuna Editor';
   return 'Yuna Agent';

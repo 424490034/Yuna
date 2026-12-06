@@ -64,7 +64,7 @@ const hideSplash = (): void => {
 /** 渲染引导失败面板（避免白屏无任何线索） */
 const renderBootFailure = (err: unknown): void => {
 	hideSplash();
-	document.title = 'Yuna Super-agent（启动失败）';
+	document.title = 'Super Agent（启动失败）';
 	const marker = document.createElement('pre');
 	marker.className = 'osa-boot-failure';
 	marker.textContent = `[osa-entry] 应用引导失败:\n${err instanceof Error ? (err.stack ?? err.message) : String(err)}`;
