@@ -2946,7 +2946,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.plugins.runtimeReadyDesc': '安装后已自动接入聊天与「工具 / MCP」面板。',
   'settings.plugins.runtimeSkillInvokeLabel': '聊天中可直接调用：',
   'settings.plugins.config.open': '配置',
-  'settings.plugins.config.title': '配置 {name}',
+  'settings.plugins.config.title': '配置 {{name}}',
   'settings.plugins.config.empty': '该插件未声明可配置项。',
   'settings.plugins.config.loadFailed': '读取插件配置失败',
   'settings.plugins.config.saveFailed': '保存插件配置失败',

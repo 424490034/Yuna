@@ -2991,7 +2991,7 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.runtimeReadyDesc': 'Available immediately in chat and Tools & MCP.',
   'settings.plugins.runtimeSkillInvokeLabel': 'Invoke in chat with:',
   'settings.plugins.config.open': 'Configure',
-  'settings.plugins.config.title': 'Configure {name}',
+  'settings.plugins.config.title': 'Configure {{name}}',
   'settings.plugins.config.empty': 'This plugin declares no configurable settings.',
   'settings.plugins.config.loadFailed': 'Failed to load plugin config',
   'settings.plugins.config.saveFailed': 'Failed to save plugin config',

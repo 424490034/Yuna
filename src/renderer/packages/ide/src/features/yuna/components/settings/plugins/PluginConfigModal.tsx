@@ -9,6 +9,7 @@
  * 样式：复用 yuna 主题共享类与 --void-* 令牌，无内联样式。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Input, InputNumber, Switch } from 'antd';
 import { useI18n } from '../../../i18n';
 import { EditorThemeModal } from '../../common/editorThemeModal.styles';
 import { VoidSelect } from '../../common/VoidSelect';
@@ -174,20 +175,20 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 			const raw = values[field.key];
 			if (field.type === 'boolean') {
 				return (
-					<label key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+					<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
 						<span className="ref-settings-plugins-config-label">
 							{field.title}
 							{field.required ? <em className="ref-settings-plugins-config-required">*</em> : null}
 						</span>
-						<input
-							type="checkbox"
+						<Switch
 							checked={raw === true}
-							onChange={(event) => updateValue(field.key, event.target.checked)}
+							onChange={(checked) => updateValue(field.key, checked)}
+							aria-label={field.title}
 						/>
 						{field.description ? (
 							<span className="ref-settings-plugins-config-desc">{field.description}</span>
 						) : null}
-					</label>
+					</div>
 				);
 			}
 			if (field.type === 'enum' && Array.isArray(field.enumValues) && field.enumValues.length > 0) {
@@ -196,7 +197,7 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 					label: String(option),
 				}));
 				return (
-					<label key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+					<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
 						<span className="ref-settings-plugins-config-label">
 							{field.title}
 							{field.required ? <em className="ref-settings-plugins-config-required">*</em> : null}
@@ -214,42 +215,40 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 						{field.description ? (
 							<span className="ref-settings-plugins-config-desc">{field.description}</span>
 						) : null}
-					</label>
+					</div>
 				);
 			}
 			if (field.type === 'number') {
 				return (
-					<label key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+					<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
 						<span className="ref-settings-plugins-config-label">
 							{field.title}
 							{field.required ? <em className="ref-settings-plugins-config-required">*</em> : null}
 						</span>
-						<input
-							type="number"
-							value={toInputText(raw)}
+						<InputNumber
+							value={typeof raw === 'number' ? raw : undefined}
 							min={field.min}
 							max={field.max}
-							onChange={(event) => {
-								const text = event.target.value;
-								updateValue(field.key, text === '' ? undefined : Number(text));
-							}}
+							style={{ width: '100%' }}
+							onChange={(next) => updateValue(field.key, typeof next === 'number' ? next : undefined)}
+							aria-label={field.title}
 						/>
 						{field.description ? (
 							<span className="ref-settings-plugins-config-desc">{field.description}</span>
 						) : null}
-					</label>
+					</div>
 				);
 			}
 			// info string/array/object/unknown 统一按文本编辑：复合类型要求合法 JSON
 			const isComposite = field.type === 'array' || field.type === 'object' || field.type === 'unknown';
 			return (
-				<label key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+				<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
 					<span className="ref-settings-plugins-config-label">
 						{field.title}
 						{field.required ? <em className="ref-settings-plugins-config-required">*</em> : null}
 					</span>
 					{isComposite ? (
-						<textarea
+						<Input.TextArea
 							rows={3}
 							value={toInputText(raw)}
 							onChange={(event) => {
@@ -267,16 +266,16 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 							}}
 						/>
 					) : (
-						<input
-							type="text"
+						<Input
 							value={toInputText(raw)}
 							onChange={(event) => updateValue(field.key, event.target.value)}
+							aria-label={field.title}
 						/>
 					)}
 					{field.description ? (
 						<span className="ref-settings-plugins-config-desc">{field.description}</span>
 					) : null}
-				</label>
+				</div>
 			);
 		},
 		[updateValue, values]
