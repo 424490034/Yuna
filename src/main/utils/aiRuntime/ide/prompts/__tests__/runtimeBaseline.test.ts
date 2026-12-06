@@ -263,6 +263,10 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
       'runtime.continuation.budget',
       'runtime.continuation.inlineEdit',
       'runtime.continuation.todo',
+      'runtime.continuation.transportTruncated',
+      'runtime.continuation.pausedTurn',
+      'runtime.continuation.manualContinue',
+      'runtime.seanceSubagent.system',
       'runtime.subagentYieldReminder',
     ];
     for (const key of phase4Keys) {

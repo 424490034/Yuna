@@ -1,7 +1,7 @@
 /**
  * magicWorkerCapabilityCore — 探测 worker 是否具备原生 magic 能力。
  *
- * 原生 magic 需要 OMP 19.1 及以上 worker；当前固定 18.20.2 时明确回退本地完成器，
+ * 原生 magic 需要原生引擎 19.1 及以上 worker；当前固定 18.20.2 时明确回退本地完成器，
  * 把原因交给调用方写入结果详情，避免静默降级。
  */
 

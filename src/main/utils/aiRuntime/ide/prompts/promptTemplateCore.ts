@@ -1,7 +1,7 @@
 /**
  * promptTemplateCore — 极简条件模板渲染核（无 IO、无第三方依赖）。
  *
- * 支持 OMP 蓝本所需的语法子集：
+ * 支持条件模板所需的语法子集：
  * - 变量：{{path}}、{{this}}、{{@index}}（点号取值；缺失或对象返回空串）
  * - 条件：{{#if path}}…{{else}}…{{/if}}、{{#unless path}}…{{/unless}}
  * - 遍历：{{#each path}}…{{/each}}（数组；项内可用 {{this}}/{{@index}}/字段名）

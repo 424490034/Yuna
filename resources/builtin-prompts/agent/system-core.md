@@ -240,6 +240,12 @@ Delegation preferred. Once the design settles, SHOULD fan substantial work to `T
   - **Edge cases the request names** (inputs, orderings, error paths, limits) → MUST run each one after your last edit, as a test, script, or CLI call; reasoning a case through is not running it.
   - **Experiment/investigation** → run it; output is proof; no tests.
   - **UI change** → verify against the actual surface; fresh visual confirmation is proof.
+{{#if browserEnabled}}
+  - **Web UI change** → open it in a browser and capture visual proof.
+{{/if}}
+{{#if computerEnabled}}
+  - **Desktop UI change** → use the `computer` helpers and gather fresh screenshot/accessibility proof.
+{{/if}}
   - **Bug fix** → reproduce, fix, confirm the reproduction no longer triggers; keep it as a regression test when practical.
   - **Permanent feature/API change** → fix existing tests the changed contract breaks; prove new behavior with a throwaway script.
 - Unless you see green after your last change, continue; NEVER yield.

@@ -2,7 +2,7 @@
  * aiRetrievalScopeCore — AI 检索工具生效范围（纯函数）。
  *
  * 开关开启：继承 IDE 搜索设置（排除项/忽略文件快捷开关/编码等）。
- * 开关关闭：使用 oh-my-pi 默认宽口径范围——仅跳过 `.git` 与 `node_modules`，
+ * 开关关闭：使用默认宽口径范围——仅跳过 `.git` 与 `node_modules`，
  * 不额外排除 target/dist/.venv/__pycache__ 等语言构建目录，保证多语言与后端源码可检索；
  * 其余目录过滤交给 `.gitignore`/`.ignore`。
  */
@@ -14,7 +14,7 @@ import {
 	mergeExcludePatterns,
 } from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
 
-/** oh-my-pi 默认检索范围排除项（仅 VCS 元数据与依赖目录） */
+/** 默认检索范围排除项（仅 VCS 元数据与依赖目录） */
 export const OHP_DEFAULT_RETRIEVAL_EXCLUDES: readonly string[] = ['**/.git', '**/node_modules'];
 
 /** AI 检索生效范围 */
@@ -39,11 +39,11 @@ export interface AiRetrievalScope {
 	maxFileSizeMb: number;
 	/** 用户结果上限（null = 不限制） */
 	maxResults: number | null;
-	/** 是否包含隐藏文件（oh-my-pi 默认包含） */
+	/** 是否包含隐藏文件（默认包含） */
 	includeHidden: boolean;
 }
 
-/** 是否关闭 IDE 搜索继承（关闭时优先 omp 原生 grep/glob） */
+/** 是否关闭 IDE 搜索继承（关闭时优先原生 grep/glob） */
 export function shouldPreferNativeSearchTools(settings: SearchSettings): boolean {
 	return settings.aiUseIdeSearchSettings !== true;
 }

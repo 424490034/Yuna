@@ -1,7 +1,7 @@
 /**
  * magicModelSelectionCore — magic 辅助模型选择纯核心。
  *
- * 规则与 OMP 一致：`edit.magic.model` 显式配置优先；未配置时使用 `smol` 角色；
+ * 规则与既有口径一致：`edit.magic.model` 显式配置优先；未配置时使用 `smol` 角色；
  * 两者都没有时返回空选择，由上层明确失败（不静默回退主模型）。
  */
 

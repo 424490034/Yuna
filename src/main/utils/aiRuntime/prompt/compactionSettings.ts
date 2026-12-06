@@ -1,8 +1,8 @@
 /**
  * compactionSettings — 压缩配置类型面 + 阈值解析/匹配/应用纯函数（#12）
  *
- * 口径（蓝本 compaction/compaction.ts 配置类型 + config/compaction-threshold.ts 阈值语义）：
- * - CompactionSettings 配置形状与缺省组按蓝本逐字移植（thresholdPercent/thresholdTokens 以 -1
+ * 口径（压缩配置类型 + 阈值语义）：
+ * - CompactionSettings 配置形状与缺省组保持一致（thresholdPercent/thresholdTokens 以 -1
  *   表「未设置」，baseWindowTokens 为窗口替身，reserveTokens 未设置态是配额派生信号）；
  * - 常量三件：DEFAULT_RESERVE_TOKENS=16384 / COMPACTION_RECOVERY_BAND=0.8 /
  *   MAX_SUMMARY_TOKENS=DEFAULT_RESERVE_TOKENS（摘要上限镜像 reserve，防大窗口摘要膨胀）；
@@ -19,7 +19,7 @@
 /** 压缩策略族（off 关闭压缩链路） */
 export type CompactionStrategy = 'context-full' | 'handoff' | 'shake' | 'snapcompact' | 'off';
 
-/** 压缩配置形状（蓝本 CompactionSettings 项目裁剪子集） */
+/** 压缩配置形状（项目裁剪子集） */
 export interface CompactionSettings {
   /** 压缩总开关 */
   enabled: boolean;

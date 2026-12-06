@@ -26,7 +26,7 @@ export interface MagicCompleterOptions {
   signal?: AbortSignal;
   /** 总超时（默认 120 秒） */
   timeoutMs?: number;
-  /** 单次输出上限（默认与 OMP 一致） */
+  /** 单次输出上限（默认与既有口径一致） */
   maxOutputTokens?: number;
 }
 

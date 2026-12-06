@@ -1,7 +1,7 @@
 /**
  * toolResultEviction — 陈旧工具结果驱逐纯核心（#13）
  *
- * 口径（蓝本 advisor/tool-result-eviction.ts 等价移植，消息形状适配项目历史）：
+ * 口径（工具结果驱逐语义，消息形状适配项目历史）：
  * - 可驱逐白名单：read/grep/glob 等可再推导工具（再次调用即可取回输出）；
  *   不可再推导结果（如记忆召回）永不驱逐；
  * - 保护窗：最新一段评审（最新非合成 user 消息起）全部保护——下一轮改动通常
@@ -16,7 +16,7 @@
  * chatContextCore 的 estimateHistoryTokens 解耦，不触碰压缩触发/摘要链路。
  */
 
-/** 可驱逐工具白名单（可再推导：再次调用即可取回；蓝本 EVICTABLE_TOOL_NAMES 等价） */
+/** 可驱逐工具白名单（可再推导：再次调用即可取回；与可驱逐白名单等价） */
 export const EVICTABLE_TOOL_NAMES: Record<string, true> = { read: true, grep: true, glob: true };
 
 /** 单条结果的最小驱逐 token 门槛（低于此不值得改写缓存） */

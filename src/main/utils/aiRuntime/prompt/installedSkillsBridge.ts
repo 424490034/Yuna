@@ -82,7 +82,7 @@ export function buildSkillsIndexFragment(
   if (indexLines.length > 0) {
     sections.push(
       [
-        // info S8 契约句与蓝本逐字等价：Matching skill → MUST read `skill://<name>` first.
+        // info S8 契约句逐字等价：Matching skill → MUST read `skill://<name>` first.
         'Matching skill → MUST read `skill://<name>` first.【可用技能】（skill://<slug>/<path> 读子资源）',
         '<skills>',
         ...indexLines,

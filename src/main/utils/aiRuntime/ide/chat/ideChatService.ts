@@ -3475,7 +3475,7 @@ function serializeSummaryWindow(items: readonly CompactHistoryItem[]): string {
 
 /**
  * 用当前会话模型对压缩区间的历史生成摘要（L2）：
- * 按消息边界分窗折叠，上一窗真实产出作为下一窗输入；输出预算按 OMP 公式；
+ * 按消息边界分窗折叠，上一窗真实产出作为下一窗输入；输出预算按预算公式；
  * 空历史短路返回 null；连续失败达熔断阈值后跳过 LLM 调用（半开恢复）；
  * 全部失败路径回落 extractive 原文摘录，兜底文本以 isFallback 标记。
  */
@@ -3505,7 +3505,7 @@ async function generateHistorySummary(
       return fallback ? { text: fallback, isFallback: true } : null;
     }
   }
-  // info 折叠预算：显式 summaryMaxTokens 优先，缺省按 OMP 默认 reserve 推导
+  // info 折叠预算：显式 summaryMaxTokens 优先，缺省按默认 reserve 推导
   const effectiveBudget =
     budget ??
     resolveSummaryFoldBudget({
@@ -3631,7 +3631,7 @@ async function extendHistorySummary(
   /** 折叠预算（主链透传；缺省按默认窗口与 reserve 推导） */
   budget?: SummaryFoldBudget,
 ): Promise<string | null> {
-  // info 折叠预算：显式 summaryMaxTokens 优先，缺省按 OMP 默认 reserve 推导
+  // info 折叠预算：显式 summaryMaxTokens 优先，缺省按默认 reserve 推导
   const effectiveBudget =
     budget ??
     resolveSummaryFoldBudget({
@@ -4541,7 +4541,7 @@ export async function compactHistoryForModelSend(
     modelId: config.modelId,
     ...(config.vendorId ? { vendorId: config.vendorId } : {}),
   };
-  // info 摘要分窗折叠预算：显式 summaryMaxTokens 优先，缺省按 OMP 默认 reserve 推导
+  // info 摘要分窗折叠预算：显式 summaryMaxTokens 优先，缺省按默认 reserve 推导
   const summaryModelBudget =
     summaryModelBudgetOverride ??
     resolveSummaryModelBudget({
@@ -7032,7 +7032,7 @@ async function buildTurnSystemAppend(
   systemAppend: string | null;
   /** 稳定索引块（技能/规则；输入不变时字节恒定）→ 并入缓存头跨轮命中 */
   systemAppendStable: string | null;
-  /** 子代理目录（omp 同款：注入 TaskCreate 工具描述，不占 system 静态主体） */
+  /** 子代理目录（同款做法：注入 TaskCreate 工具描述，不占 system 静态主体） */
   subagentsCatalog: string;
   turnContextBlocks: string[];
   preparedUserText: string;
@@ -7391,7 +7391,7 @@ async function buildTurnSystemAppend(
     const stableBlocks = assembled.systemAppendStable ? [assembled.systemAppendStable] : [];
     const volatileBlocks = assembled.systemAppend ? [assembled.systemAppend] : [];
     const { turnContextBlocks } = assembled;
-    // info 子代理目录（omp 同款：随 TaskCreate 工具描述下发，不进入 system 固定前缀）
+    // info 子代理目录（同款做法：随 TaskCreate 工具描述下发，不进入 system 固定前缀）
     const subagentsCatalog = buildSubagentsToolCatalog(subagentPool);
     aiLogger.debug(
       `[ide-agent] prep aux: subagentsTool=${subagentsCatalog.length} pool=${subagentPool.length}`,
@@ -8699,7 +8699,7 @@ export async function buildIdeToolSet(
   webSearch?: boolean,
   /** 渠道专属工具集，仅本轮无头执行注入 */
   channelTools?: ToolSet,
-  /** 子代理目录（omp 同款：进入 TaskCreate 工具描述，不占 system 静态主体） */
+  /** 子代理目录（同款做法：进入 TaskCreate 工具描述，不占 system 静态主体） */
   subagentsCatalog?: string,
   /** 上游 provider 钉住记录（TaskCreate 派发时继承；缺省不钉住） */
   parentProviderPin?: SubagentProviderPin,
@@ -18793,9 +18793,9 @@ async function buildIdeSystemPrompt(
       browserEnabled: ['browser', 'playwright', 'browser_control', 'browserCapture'].some((name) =>
         coreToolSet.has(name),
       ),
-      // info 安全/保险库设备面默认不广告，待对应能力开关接线后再条件开启
-      securityEnabled: false,
-      vaultEnabled: false,
+      // info 安全扫描/保险库设备面按真实开关条件广告（开关关闭时对应 handler 同样拒绝）
+      securityEnabled: getIdeYunaSettingsStore().get('agent.securityEnabled') === true,
+      vaultEnabled: getIdeYunaSettingsStore().get('agent.vaultTools') === true,
       xdevEnabled: readIdeXdevSettings().enabled,
       dynamicUiEnabled: true,
       beginOutcomeEnabled: coreToolSet.has('begin_outcome'),
@@ -18811,7 +18811,7 @@ async function buildIdeSystemPrompt(
   if (agentPromptSection) {
     pushStatic('agentProfile', agentPromptSection);
   }
-  // info 异步准备段并行启动（omp 同款：互不依赖的准备步骤不串行阻塞首轮）
+  // info 异步准备段并行启动（同款做法：互不依赖的准备步骤不串行阻塞首轮）
   const memoryInstructionsPromise: Promise<string> = workspaceRoot
     ? (async () => {
         try {

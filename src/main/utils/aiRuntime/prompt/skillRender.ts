@@ -165,7 +165,7 @@ export interface LoadedSkillPrompt {
 }
 
 /**
- * 读取技能指令正文（项目首版界定：不移植 stale 重发现链路，
+ * 读取技能指令正文（项目首版界定：不做 stale 重发现链路，
  * 文件缺失按读取错误原样上抛）。
  * @param skill 技能
  */

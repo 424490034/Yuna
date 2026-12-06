@@ -95,7 +95,7 @@ function normalizeSubject(raw: string): string {
 	const groups = match?.groups;
 	if (!groups) {
 		throw new Error(
-			'Commit subject must follow `type(scope): description`, e.g. `feat(omp): add hunk validation`.',
+			'Commit subject must follow `type(scope): description`, e.g. `feat(core): add hunk validation`.',
 		);
 	}
 	const type = groups.type.toLowerCase();
