@@ -173,7 +173,7 @@ function normalizeStreamRules(value: unknown): unknown {
         .filter((item) => item.length > 0)
     : undefined;
   return {
-    enabled: value.enabled === true,
+    enabled: value.enabled !== false,
     rules,
     ...(allowRules ? { allowRules } : {}),
     ...(typeof value.builtinRules === 'boolean' ? { builtinRules: value.builtinRules } : {}),
@@ -404,12 +404,12 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     default: false,
     description: '稳定知识块冻结注入开关',
   },
-  // info 流中规则（缺省关闭；开启后在流式正文中匹配并纠偏）
+  // info 流中规则（缺省开启；在流式正文中匹配并纠偏，内置规则随开关生效）
   {
     id: 'agent.streamRules',
     type: 'record',
-    default: { enabled: false, rules: [] },
-    description: '流中规则（默认关闭）',
+    default: { enabled: true, rules: [] },
+    description: '流中规则（默认开启）',
     validate: validateStreamRules,
     normalize: normalizeStreamRules,
   },

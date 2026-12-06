@@ -216,7 +216,7 @@ function parseConfig(value: Record<string, unknown>): { config: TtsrStreamRuleCo
   const disabledRules = parseDisabledRules(value.disabledRules);
   const builtinRules =
     value.builtinRules === false ? false : value.builtinRules === true ? true : undefined;
-  const enabled = value.enabled === true;
+  const enabled = value.enabled !== false;
   // info 内置默认规则随开关合并；用户同名规则优先，禁用名单整体剔除
   const rules = enabled
     ? mergeBuiltinRules(parsedRules.rules, disabledRules, builtinRules)
@@ -285,7 +285,9 @@ export function resolveTtsrStreamRuleConfig(
   }
   const raw = input.snapshot?.streamRules;
   if (raw === undefined) {
-    return { config: { enabled: false, rules: [] } };
+    // info 缺省按开启处理并合并内置规则（与设置默认值一致）
+    const defaults = parseConfig({});
+    return { config: defaults.config };
   }
   if (!isRecord(raw)) {
     return {

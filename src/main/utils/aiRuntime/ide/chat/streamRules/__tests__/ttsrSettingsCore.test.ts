@@ -11,10 +11,10 @@ import {
 } from '../ttsrSettingsCore';
 
 describe('流规则设置 · 默认值', () => {
-  it('无配置时默认关闭', () => {
+  it('无配置时默认开启并合并内置规则', () => {
     const result = resolveTtsrStreamRuleConfig({ snapshot: {}, env: {} });
-    expect(result.config.enabled).toBe(false);
-    expect(result.config.rules).toEqual([]);
+    expect(result.config.enabled).toBe(true);
+    expect(result.config.rules?.length).toBe(27);
     expect(result.warning).toBeUndefined();
   });
 });

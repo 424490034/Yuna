@@ -155,11 +155,11 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('agent.modelDelegationTiers')?.default).toEqual({});
   });
 
-  it('流中规则设置默认关闭并注册归一化与校验', () => {
+  it('流中规则设置默认开启并注册归一化与校验', () => {
     registerCoreSettings();
     const setting = lookupSetting('agent.streamRules');
     expect(setting?.type).toBe('record');
-    expect(setting?.default).toEqual({ enabled: false, rules: [] });
+    expect(setting?.default).toEqual({ enabled: true, rules: [] });
     expect(setting?.definition.normalize?.({ enabled: true, holdbackChars: -5, rules: [] })).toMatchObject({
       enabled: true,
     });
