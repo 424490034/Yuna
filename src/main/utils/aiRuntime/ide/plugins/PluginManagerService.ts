@@ -33,17 +33,26 @@ import {
   reloadPlugin,
   syncPluginActivations,
 } from './pluginRuntimeController';
+import { clearPluginConfig } from './cordis/pluginConfigStore';
+import { evictPluginDependencies } from './pluginDependencyEvict';
+import { removeDshVersionExemptionsByPackage } from './pluginDshExemptionStore';
 import {
   configurePluginInstallProviders,
   installMarketplacePlugin,
   loadMarketplaceManifestFile,
+  materializePluginSourceInput,
+  parsePluginSourceInput,
   pluginViewFromEntry,
+  sanitizeSlug,
   validateMarketplacePluginInstall,
   type MarketplaceManifestData,
   type PluginInstallStage,
 } from './pluginInstall';
 import { aiLogger } from '../../../logger';
-import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
+import { materializeLocalPluginInstallAsync } from './pluginInstallReplaceCore';
+import { resolveInstallCompatibilityError } from './pluginCompatibilityRuntime';
+import { runPluginBuildGate, type PluginBuildApprovalAsker } from './pluginBuildApprovalRuntime';
+import { buildPluginOriginMetadata } from './pluginBuildApprovalCore';
 import { resolveUninstallDeletion, type PluginRegistrySnapshot } from './pluginRegistryReferenceCore';
 import { resolvePluginScopeForInstallDir } from './pluginProjectScopeCore';
 import { computePluginDigestSync, type PluginTrustedKey } from './pluginIntegrityCore';
@@ -85,7 +94,11 @@ import {
   type KnownMarketplaceEntry,
   type LegacyMarketplaceRecord,
 } from './marketplaceStore';
-import { cleanupMarketplaceReplacementResidues, sourceLabelOfMarketplace } from './marketplaceSources';
+import {
+  cleanupMarketplaceReplacementResidues,
+  readRepositoryHeadCommit,
+  sourceLabelOfMarketplace,
+} from './marketplaceSources';
 import {
   findPluginDirCaseMatch,
   formatPluginDirCaseConflict,
@@ -368,6 +381,8 @@ configurePluginMcpToolDelegate(async ({ server, tool, args }) => {
 // info 安装任务接入真实安装管线（市场安装带阶段/取消；本地目录直装复用同一任务表）
 configurePluginInstallJobProviders({
   runner: async (params, ctx) => {
+    // info 构建放行由任务层挂起：确认卡经 RPC 回应后任务继续
+    const askBuildApproval: PluginBuildApprovalAsker = (ask) => ctx.requestBuildApproval(ask);
     if (params.marketplaceName) {
       const result = await installFromMarketplace({
         marketplaceName: params.marketplaceName,
@@ -378,17 +393,21 @@ configurePluginInstallJobProviders({
         ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
         signal: ctx.signal,
         onStage: ctx.onPhase,
+        askBuildApproval,
       });
       if (!result.ok) {
         throw new Error(result.error ?? 'plugin-install-failed');
       }
       return;
     }
-    const result = await installPluginFromDirectoryWithTrust({
-      sourceDir: params.pluginName,
+    const result = await installPluginFromSourceInput({
+      sourceInput: params.pluginName,
       scope: params.scope,
       ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
       ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
+      askBuildApproval,
+      signal: ctx.signal,
+      onStage: ctx.onPhase,
     });
     if (!result.ok) {
       throw new Error(result.error ?? 'plugin-install-failed');
@@ -438,7 +457,21 @@ interface PluginDirSummary {
 
 /** 由目录快照构建插件摘要（多形态清单；不可识别返回 null） */
 function summaryFromSnapshot(snapshot: PluginDirSnapshot): PluginDirSummary | null {
-  if (!snapshot.manifestPath || !snapshot.rawManifest) {
+  // info cordis 插件包（无清单文件）：以 package.json 为声明源
+  if (!snapshot.manifestPath) {
+    const cordis = snapshot.cordisPackage;
+    if (!cordis) {
+      return null;
+    }
+    return {
+      pluginId: cordis.name,
+      name: cordis.name,
+      version: cordis.version,
+      description: cordis.description,
+      manifestPath: path.join(snapshot.dir, 'package.json'),
+    };
+  }
+  if (!snapshot.rawManifest) {
     return null;
   }
   // info 自有格式走 pluginCore 严格解析（贡献字段语义不同）；双生态走宽松摘要
@@ -716,6 +749,8 @@ export interface InstallPluginFromDirectoryParams {
   trustedKeys?: readonly PluginTrustedKey[];
   /** 是否强制要求签名 */
   requireSignature?: boolean;
+  /** 构建放行询问通道（缺失时含构建脚本的插件按拒绝处理） */
+  askBuildApproval?: PluginBuildApprovalAsker;
 }
 
 /**
@@ -737,7 +772,10 @@ export async function installPluginFromDirectoryWithTrust(
   if (!targetRoot) {
     return { ok: false, error: 'project-scope-requires-workspace' };
   }
-  const desiredDirName = path.basename(sourceDir);
+  // info 安装目录名取清单插件名（dsh 原生语义：目录名=包名，不同插件不互相覆盖）；
+  // info 清单名缺失时回退源目录名（本地目录直装的合理缺省）
+  const installDirName = sanitizeSlug(summary.name) || sanitizeSlug(path.basename(sourceDir));
+  const desiredDirName = installDirName;
   // info Windows 下拒绝大小写等价目录：避免 Foo/foo 落到同一安装目录
   if (process.platform === 'win32') {
     let existingNames: string[] = [];
@@ -766,7 +804,7 @@ export async function installPluginFromDirectoryWithTrust(
   // info 完整性校验在提交前执行：失败只丢弃新副本，旧安装保持原样
   const trustedKeys = params.trustedKeys ?? loadTrustedPluginKeys();
   const verifiedResults: PluginIntegrityResult[] = [];
-  const validateStaged = (dir: string): void => {
+  const validateStaged = async (dir: string): Promise<void> => {
     const result = verifyPluginPackageIntegrity({
       pluginDir: dir,
       identity: readPluginIdentityForIntegrity(dir),
@@ -777,25 +815,48 @@ export async function installPluginFromDirectoryWithTrust(
     if (!result.ok) {
       throw new Error(result.errorCode ?? 'plugin-integrity-failed');
     }
+    // info 添加期兼容性校验放在完整性校验之后：读取插件入口会执行其模块代码，
+    // info 必须先确认包内容可信再求值，否则等于让未校验代码在宿主进程内运行
+    const incompatible = resolveInstallCompatibilityError(dir);
+    if (incompatible) {
+      throw new Error(incompatible);
+    }
+    // info 构建门控同样在完整性校验之后：脚本来自包内容，必须先可信再执行
+    await runPluginBuildGate({
+      pluginDir: dir,
+      pluginName: summary.name,
+      marketplaceName: null,
+      ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
+    });
     verifiedResults.push(result);
   };
   try {
     // info 升级重装按原子替换落位：新版本丢弃的技能目录/文件不残留在旧安装目录
-    materializeLocalPluginInstall(sourceDir, targetDir, validateStaged);
+    await materializeLocalPluginInstallAsync(sourceDir, targetDir, validateStaged);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+  // info 锁定源提交（源目录为 git 仓库时记录，便于复现安装内容）
+  // info 读取失败只影响溯源信息，不能影响摘要锁定写入
+  const sourceCommit = await readRepositoryHeadCommit(sourceDir).catch(() => null);
   // info 本地直装也写安装元数据（sourceKind=local；市场归属为空）
   try {
     const { writeJsonAtomic, YUNA_PLUGIN_META_FILE } = await import('./pluginFs');
     const verified = verifiedResults[0];
     // info 校验阶段已对落位目录做过完整摘要，直接复用避免同目录重复全量哈希
     const digest = verified?.digest ?? computePluginDigestSync(targetDir);
+    const origin = buildPluginOriginMetadata({
+      sourceKind: 'local',
+      sourceRef: path.resolve(sourceDir),
+      sourceCommit,
+    });
     writeJsonAtomic(path.join(targetDir, YUNA_PLUGIN_META_FILE), {
       pluginId: summary.pluginId,
       pluginName: summary.name,
-      installedAt: new Date().toISOString(),
-      sourceKind: 'local',
+      sourceKind: origin.sourceKind,
+      sourceRef: origin.sourceRef,
+      installedAt: origin.installedAt,
+      sourceCommit: origin.sourceCommit ?? undefined,
       disabled: wasDisabled,
       digest,
       ...(verified ? { signatureStatus: verified.signatureStatus } : {}),
@@ -831,6 +892,54 @@ export async function installPluginFromDirectory(
     scope,
     ...(yunaWinId ? { yunaWinId } : {}),
   });
+}
+
+/** 直装入参（sourceInput 为 npm 包名 / GitHub 地址 / git 地址 / 本地目录） */
+export interface InstallPluginFromSourceInputParams {
+  /** 直装源输入 */
+  sourceInput: string;
+  /** 安装域 */
+  scope?: 'user' | 'project';
+  /** 调用窗口 id */
+  yunaWinId?: string;
+  /** 用户已确认未信任签名来源 */
+  allowUntrusted?: boolean;
+  /** 构建放行询问通道（缺失时含构建脚本的插件按拒绝处理） */
+  askBuildApproval?: PluginBuildApprovalAsker;
+  /** 取消信号 */
+  signal?: AbortSignal;
+  /** 阶段回调（复用安装任务 phase 词表；直装产出 resolving/materializing） */
+  onStage?: (stage: 'resolving' | 'materializing') => void;
+}
+
+/**
+ * 直装插件（dsh 原生「粘贴包名 / GitHub 地址」安装语义的统一入口）。
+ *
+ * 输入归一（parsePluginSourceInput）→ 物化（materializePluginSourceInput）→
+ * 复用既有本地目录安装管线：完整性校验、构建门控、dsh 版本闸门、原子替换与
+ * 安装元数据全部同一路径，npm/GitHub/git 仅在物化阶段与本地目录分流。
+ */
+export async function installPluginFromSourceInput(
+  params: InstallPluginFromSourceInputParams,
+): Promise<{ ok: boolean; error?: string }> {
+  params.onStage?.('resolving');
+  const source = parsePluginSourceInput(params.sourceInput);
+  let staged: { stageDir: string; cleanup: () => void } | null = null;
+  try {
+    staged = await materializePluginSourceInput(source, { ...(params.signal ? { signal: params.signal } : {}) });
+    params.onStage?.('materializing');
+    return await installPluginFromDirectoryWithTrust({
+      sourceDir: staged.stageDir,
+      scope: params.scope,
+      ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
+      ...(params.allowUntrusted ? { allowUntrusted: params.allowUntrusted } : {}),
+      ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    staged?.cleanup();
+  }
 }
 
 /** 设置启用状态（存储偏好 + 安装元数据双写 + 运行时激活/注销；失败回滚为停用） */
@@ -1119,6 +1228,16 @@ export async function uninstallPlugin(
   if (indexChanged) {
     snapshot.projectRoots = liveRoots;
   }
+  // info 先取目标记录（pluginName 供豁免撤销），再从快照摘除本域记录
+  // info 快照 installed 仅存启停偏好记录：新装插件（未启停过）无记录，回退目录扫描取身份
+  let targetRecord = snapshot.installed.find((record) => path.resolve(record.installDir) === resolved);
+  if (!targetRecord) {
+    try {
+      targetRecord = ((await scanPluginAt(resolved, 'user')) ?? (await scanPluginAt(resolved, 'project'))) ?? undefined;
+    } catch {
+      // info 目录扫描失败不阻断卸载；豁免撤销留待手动清理
+    }
+  }
   snapshot.installed = snapshot.installed.filter((record) => path.resolve(record.installDir) !== resolved);
   if (!decision.delete) {
     writeSnapshot(snapshot);
@@ -1129,6 +1248,20 @@ export async function uninstallPlugin(
   writeSnapshot(snapshot);
   // info 删除前先注销运行时贡献，避免残留设置/命令指向已删除目录
   deactivatePlugin(resolved);
+  // info 真正卸载时清理该插件持久化配置与 schema 登记（停用/启用不影响配置）
+  clearPluginConfig(resolved);
+  // info 依赖残留回收（官方语义：逐步停止、失败不阻断）：先摘依赖键并 reconcile 根，再删目录
+  const siblingDirs = snapshot.installed
+    .map((record) => record.installDir)
+    .filter((dir) => path.resolve(dir) !== resolved && path.dirname(path.resolve(dir)) === path.dirname(resolved));
+  try {
+    await evictPluginDependencies(resolved, siblingDirs);
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-plugin] 依赖残留回收失败（不阻断卸载）: ${err instanceof Error ? err.message : String(err)}`,
+      { path: resolved },
+    );
+  }
   try {
     await fs.rm(resolved, { recursive: true, force: true });
   } catch (err) {
@@ -1136,6 +1269,10 @@ export async function uninstallPlugin(
       `[ide-plugin] 插件目录删除失败，已解除安装记录: ${err instanceof Error ? err.message : String(err)}`,
       { path: resolved },
     );
+  }
+  // info 版本豁免随卸载显式撤销（官方 compatibility.json 语义；重装同版本需重新确认）
+  if (targetRecord?.pluginName) {
+    removeDshVersionExemptionsByPackage(targetRecord.pluginName);
   }
   bumpPluginDiscoveryVersion();
   return { ok: true };
@@ -1169,6 +1306,7 @@ export async function installFromMarketplace(params: {
   requireSignature?: boolean;
   onStage?: (stage: PluginInstallStage) => void;
   signal?: AbortSignal;
+  askBuildApproval?: PluginBuildApprovalAsker;
 }): Promise<{ ok: boolean; error?: string; installDir?: string }> {
   try {
     const r = await installMarketplacePlugin({
@@ -1181,6 +1319,7 @@ export async function installFromMarketplace(params: {
       ...(params.requireSignature === true ? { requireSignature: true } : {}),
       ...(params.onStage ? { onStage: params.onStage } : {}),
       ...(params.signal ? { signal: params.signal } : {}),
+      ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
     });
     // info 项目域安装登记项目根索引（跨项目引用保护数据源）
     if (params.scope === 'project') {

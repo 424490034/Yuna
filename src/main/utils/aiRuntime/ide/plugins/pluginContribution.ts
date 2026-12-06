@@ -17,7 +17,13 @@ import {
   resolvePathWithinRoot,
   stripSimpleFrontmatter,
 } from './pluginMarkdown';
-import type { PluginHookItem, PluginSettingItem, PluginToolItem } from './pluginContributionExtended';
+import type {
+  PluginContributionGate,
+  PluginHookItem,
+  PluginSettingItem,
+  PluginToolItem,
+} from './pluginContributionExtended';
+import type { WorkflowContribution } from './workflow/workflowContributionCore';
 
 /** 插件贡献的 skill 项（形状与渲染层 AgentSkill 契约一致） */
 export interface PluginSkillItem {
@@ -45,6 +51,8 @@ export interface PluginSkillItem {
   pluginRootAbs?: string;
   /** 贡献类型（skill 或 agent） */
   pluginSourceKind?: 'skill' | 'agent';
+  /** 门控标记（缺省 = 无门控，启用即生效） */
+  gate?: PluginContributionGate;
 }
 
 /** 插件贡献的命令项（形状与渲染层 AgentCommand 契约一致） */
@@ -71,6 +79,8 @@ export interface PluginCommandItem {
   pluginSourceRelPath?: string;
   /** 插件真实根目录 */
   pluginRootAbs?: string;
+  /** 门控标记（缺省 = 无门控，启用即生效） */
+  gate?: PluginContributionGate;
 }
 
 /** 插件贡献的 MCP server 项（渲染层契约形状） */
@@ -157,6 +167,8 @@ export interface PluginContributionView {
   hooks?: PluginHookItem[];
   /** 设置贡献（设置注册表条目） */
   settings?: PluginSettingItem[];
+  /** 工作流贡献（contribution.workflow，单插件最多一个） */
+  workflow?: WorkflowContribution;
   /** 贡献声明错误（fail-loud，隔离到单插件） */
   contributionErrors?: string[];
 }

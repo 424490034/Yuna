@@ -88,6 +88,8 @@ const WRITE_TOOLS = new Set([
   // info desktopControl 仅为历史持久化规则兼容保留，线上工具名为 computer
   'desktopControl',
   'computer',
+  // info 插件管理：dsh plugin_manager 变更动作（安装/卸载/启停/豁免）默认逐次审批
+  'plugin_manager',
 ]);
 
 /** 工具名 → 独立审批键（规则匹配时两个键都参与，任一命中即生效） */

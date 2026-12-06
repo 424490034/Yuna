@@ -1,0 +1,334 @@
+/**
+ * PluginConfigModal — 插件配置表单弹窗（Schemastery 字段元数据驱动）。
+ *
+ * 行为：
+ *   1. 打开时拉取后端字段元数据与已保存值（已合并默认值）
+ *   2. 按字段类型渲染控件（boolean/string/number/enum/array/object）
+ *   3. 保存期间按钮 loading；后端校验失败展示错误且不关闭弹窗
+ *
+ * 样式：复用 yuna 主题共享类与 --void-* 令牌，无内联样式。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Input, InputNumber, Switch } from 'antd';
+import { useI18n } from '../../../i18n';
+import { EditorThemeModal } from '../../common/editorThemeModal.styles';
+import { VoidSelect } from '../../common/VoidSelect';
+import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
+
+/** 平台 shell 类型 */
+type ShellApi = NonNullable<Window['yunaShell']>;
+
+/** 后端配置字段元数据（与服务端 PluginConfigField 对应） */
+export interface PluginConfigFieldView {
+	/** 字段键 */
+	key: string;
+	/** 控件类型 */
+	type: 'boolean' | 'string' | 'number' | 'enum' | 'array' | 'object' | 'unknown';
+	/** 展示标题 */
+	title: string;
+	/** 默认值 */
+	defaultValue?: unknown;
+	/** 描述 */
+	description?: string;
+	/** 是否必填 */
+	required: boolean;
+	/** enum 候选值 */
+	enumValues?: unknown[];
+	/** 数值下限 */
+	min?: number;
+	/** 数值上限 */
+	max?: number;
+}
+
+/** 组件入参 */
+export interface PluginConfigModalProps {
+	/** 平台 shell */
+	shell: ShellApi | null;
+	/** 目标插件安装目录（null 表示关闭） */
+	installDir: string | null;
+	/** 插件展示名 */
+	pluginName: string;
+	/** 保存成功回调 */
+	onSaved?: () => void;
+	/** 关闭回调（保存成功或用户取消都会触发） */
+	onClose?: () => void;
+}
+
+/** 配置值类型（表单内部宽类型） */
+type ConfigValues = Record<string, unknown>;
+
+/** 读取配置值并转为字符串（控件输入用） */
+function toInputText(value: unknown): string {
+	if (value === undefined || value === null) {
+		return '';
+	}
+	if (typeof value === 'string') {
+		return value;
+	}
+	if (typeof value === 'number' || typeof value === 'boolean') {
+		return String(value);
+	}
+	try {
+		return JSON.stringify(value);
+	} catch {
+		return '';
+	}
+}
+
+/** 插件配置弹窗 */
+export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onClose }: PluginConfigModalProps) {
+	const { t } = useI18n();
+	const [fields, setFields] = useState<PluginConfigFieldView[]>([]);
+	const [values, setValues] = useState<ConfigValues>({});
+	const [loading, setLoading] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const [errors, setErrors] = useState<string[]>([]);
+
+	const open = installDir != null;
+
+	// info 打开时拉取字段元数据与当前配置
+	useEffect(() => {
+		if (!shell || !installDir) {
+			return;
+		}
+		let cancelled = false;
+		setLoading(true);
+		setErrors([]);
+		void (async () => {
+			try {
+				const result = (await shell.invoke('plugins:getConfig', { installDir })) as {
+					ok?: boolean;
+					error?: string;
+					fields?: PluginConfigFieldView[];
+					values?: ConfigValues;
+					errors?: string[];
+				};
+				if (cancelled) {
+					return;
+				}
+				if (!result?.ok) {
+					setErrors([result?.error ?? t('settings.plugins.config.loadFailed')]);
+					setFields([]);
+					setValues({});
+					return;
+				}
+				setFields(Array.isArray(result.fields) ? result.fields : []);
+				setValues(result.values && typeof result.values === 'object' ? result.values : {});
+				setErrors(Array.isArray(result.errors) ? result.errors : []);
+			} catch (error) {
+				if (!cancelled) {
+					setErrors([error instanceof Error ? error.message : t('settings.plugins.config.loadFailed')]);
+				}
+			} finally {
+				if (!cancelled) {
+					setLoading(false);
+				}
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [installDir, shell, t]);
+
+	/** 更新单字段值 */
+	const updateValue = useCallback((key: string, next: unknown) => {
+		setValues((prev) => ({ ...prev, [key]: next }));
+	}, []);
+
+	/** 提交保存 */
+	const handleSave = useCallback(async () => {
+		if (!shell || !installDir) {
+			return;
+		}
+		setSaving(true);
+		setErrors([]);
+		try {
+			const result = (await shell.invoke('plugins:saveConfig', { installDir, config: values })) as {
+				ok?: boolean;
+				error?: string;
+				errors?: string[];
+				values?: ConfigValues;
+			};
+			if (!result?.ok) {
+				setErrors(
+					Array.isArray(result?.errors) && result.errors.length > 0
+						? result.errors
+						: [result?.error ?? t('settings.plugins.config.saveFailed')]
+				);
+				return;
+			}
+			if (result.values && typeof result.values === 'object') {
+				setValues(result.values);
+			}
+			onSaved?.();
+			onClose?.();
+		} catch (error) {
+			setErrors([error instanceof Error ? error.message : t('settings.plugins.config.saveFailed')]);
+		} finally {
+			setSaving(false);
+		}
+	}, [installDir, onClose, onSaved, shell, t, values]);
+
+	/** enum 选项（字符串化以兼容非字符串候选值） */
+	const renderField = useCallback(
+		(field: PluginConfigFieldView) => {
+			const raw = values[field.key];
+			if (field.type === 'boolean') {
+				return (
+					<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+						<span className="ref-settings-plugins-config-label">
+							{field.title}
+							{field.required ? <em className="ref-settings-plugins-config-required">*</em> : null}
+						</span>
+						<Switch
+							checked={raw === true}
+							onChange={(checked) => updateValue(field.key, checked)}
+							aria-label={field.title}
+						/>
+						{field.description ? (
+							<span className="ref-settings-plugins-config-desc">{field.description}</span>
+						) : null}
+					</div>
+				);
+			}
+			if (field.type === 'enum' && Array.isArray(field.enumValues) && field.enumValues.length > 0) {
+				const options = field.enumValues.map((option) => ({
+					value: String(option),
+					label: String(option),
+				}));
+				return (
+					<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+						<span className="ref-settings-plugins-config-label">
+							{field.title}
+							{field.required ? <em className="ref-settings-plugins-config-required">*</em> : null}
+						</span>
+						<VoidSelect
+							ariaLabel={field.title}
+							value={toInputText(raw)}
+							// info 回写时还原原始候选类型（数值 union 不能以字符串提交，否则校验必失败）
+							onChange={(next) => {
+								const matched = field.enumValues?.find((option) => String(option) === next);
+								updateValue(field.key, matched !== undefined ? matched : next);
+							}}
+							options={options}
+						/>
+						{field.description ? (
+							<span className="ref-settings-plugins-config-desc">{field.description}</span>
+						) : null}
+					</div>
+				);
+			}
+			if (field.type === 'number') {
+				return (
+					<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+						<span className="ref-settings-plugins-config-label">
+							{field.title}
+							{field.required ? <em className="ref-settings-plugins-config-required">*</em> : null}
+						</span>
+						<InputNumber
+							value={typeof raw === 'number' ? raw : undefined}
+							min={field.min}
+							max={field.max}
+							style={{ width: '100%' }}
+							onChange={(next) => updateValue(field.key, typeof next === 'number' ? next : undefined)}
+							aria-label={field.title}
+						/>
+						{field.description ? (
+							<span className="ref-settings-plugins-config-desc">{field.description}</span>
+						) : null}
+					</div>
+				);
+			}
+			// info string/array/object/unknown 统一按文本编辑：复合类型要求合法 JSON
+			const isComposite = field.type === 'array' || field.type === 'object' || field.type === 'unknown';
+			return (
+				<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+					<span className="ref-settings-plugins-config-label">
+						{field.title}
+						{field.required ? <em className="ref-settings-plugins-config-required">*</em> : null}
+					</span>
+					{isComposite ? (
+						<Input.TextArea
+							rows={3}
+							value={toInputText(raw)}
+							onChange={(event) => {
+								const text = event.target.value;
+								if (text.trim() === '') {
+									updateValue(field.key, undefined);
+									return;
+								}
+								try {
+									updateValue(field.key, JSON.parse(text));
+								} catch {
+									// info 非法 JSON 不写入表单值，保留原始文本由用户修正
+									updateValue(field.key, raw);
+								}
+							}}
+						/>
+					) : (
+						<Input
+							value={toInputText(raw)}
+							onChange={(event) => updateValue(field.key, event.target.value)}
+							aria-label={field.title}
+						/>
+					)}
+					{field.description ? (
+						<span className="ref-settings-plugins-config-desc">{field.description}</span>
+					) : null}
+				</div>
+			);
+		},
+		[updateValue, values]
+	);
+
+	// info 槽位上下文：详情槽位不绑定具体会话，工作区与工作流由插件自行按需取用
+	const slotContext = useMemo(
+		() => ({ threadId: null, workspaceRoot: null, activeWorkflowId: null, t }),
+		[t],
+	);
+
+	const body = useMemo(() => {
+		if (loading) {
+			return <p className="ref-settings-proxy-hint">{t('common.loading')}</p>;
+		}
+		if (fields.length === 0) {
+			return <p className="ref-settings-proxy-hint">{t('settings.plugins.config.empty')}</p>;
+		}
+		return <div className="ref-settings-plugins-config-form">{fields.map((field) => renderField(field))}</div>;
+	}, [fields, loading, renderField, t]);
+
+	return (
+		<EditorThemeModal
+			open={open}
+			title={t('settings.plugins.config.title', { name: pluginName })}
+			cancelText={t('common.cancel')}
+			okText={t('common.save')}
+			confirmLoading={saving}
+			okButtonProps={{ disabled: loading || fields.length === 0 }}
+			// info 加宽到 720：插件 detail 槽位自带表单（label+控件同行布局）在 520 默认宽下
+			//      被挤压成两行文字；加宽后单行放得下，仍不够宽时由容器换行约束兜底
+			width={720}
+			zIndex={12000}
+			destroyOnHidden
+			onOk={() => void handleSave()}
+			onCancel={() => {
+				// info 取消仅关闭弹窗，不触发 onSaved（避免无谓的面板重载）
+				if (!saving) {
+					onClose?.();
+				}
+			}}
+		>
+			{/* info 限高滚动容器：字段多的插件（十几个配置项）不再撑爆视口，错误区与详情槽位一并纳入 */}
+			<div className="ref-settings-plugins-config-scroll">
+				{errors.length > 0 ? (
+					<div className="ref-settings-plugins-inline-error" role="alert">
+						{errors.join('；')}
+					</div>
+				) : null}
+				{body}
+				{/* info 插件详情槽位：插件可在此渲染自身补充面板（诊断结果/使用说明等） */}
+				<PluginSlotOutlet slotId="settings.plugins.detail" context={slotContext} />
+			</div>
+		</EditorThemeModal>
+	);
+}

@@ -1,6 +1,7 @@
 import {
 	memo,
 	useCallback,
+	useMemo,
 	useState,
 	type Dispatch,
 	type ReactNode,
@@ -27,6 +28,10 @@ import { EditorLeftSidebarGitPane, type EditorGitPaneProps } from './EditorLeftS
 import { AgentAiChangesPanel } from './AgentAiChangesPanel';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
 import type { AgentRightSidebarView } from '../../hooks/useTeamSessionActions';
+// info 插件槽位：右侧栏插件 tab 面板（sidebar.right.tab 槽位的标题与贡献渲染）
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';
+import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 
 export type AgentRightSidebarProps = {
 	open: boolean;
@@ -111,6 +116,8 @@ export type AgentRightSidebarProps = {
 	onKeepTurnEdits: (relPaths: string[]) => Promise<number>;
 	/** 轮级批量撤销 */
 	onRevertTurnEdits: (relPaths: string[]) => Promise<number>;
+	/** info 选中插件 tab 的插件 id（null/未传回落首个 sidebar.right.tab 注册项） */
+	pluginTabPluginId?: string | null;
 };
 
 /** 右侧栏头部 icon tabs：plan 入口 + 关闭按钮（各 agent 侧栏视图共用） */
@@ -643,8 +650,17 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	turnReviewBusy,
 	onKeepTurnEdits,
 	onRevertTurnEdits,
+	pluginTabPluginId,
 }: AgentRightSidebarProps) {
 	const { t } = useAppShellChromeCore();
+
+	// info 插件 tab 面板数据源：无条件调用（hook 不能进分支），仅 view==='plugin-tab' 分支消费
+	const pluginTabRegistrations = usePluginSlotRegistrations('sidebar.right.tab');
+	// info 插件 tab 槽位上下文：当前线程 id / 工作区根目录由既有 props 组装，工作流 id 缺省 null
+	const pluginTabContext = useMemo<PluginSlotContext>(
+		() => ({ threadId: currentThreadId, workspaceRoot, activeWorkflowId: null, t }),
+		[currentThreadId, workspaceRoot, t]
+	);
 
 	let content: ReactNode;
 
@@ -798,6 +814,40 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				)}
 			</div>
 		);
+	} else if (view === 'plugin-tab') {
+		// info 选中插件：优先取宿主传入的 pluginTabPluginId，未选中/找不到时回落首个注册项
+		const selectedPluginTab =
+			pluginTabRegistrations.find(
+				(registration) => registration.pluginId === pluginTabPluginId,
+			) ?? pluginTabRegistrations[0] ?? null;
+		// info 插件 tab 面板：头部提示取选中注册项的 title，正文仅渲染选中插件贡献（收起时卸载）
+		const pluginTabTitle = selectedPluginTab?.meta?.title?.trim() || '插件';
+		const selectedPluginTabId = selectedPluginTab?.pluginId ?? null;
+		content = open ? (
+			<div className="ref-plugin-tab-shell">
+				{hasAgentPlanSidebarContent ? (
+					<RightSidebarTabs
+						t={t}
+						hasPlan
+						openView={openView}
+						closeSidebar={closeSidebar}
+						hideClose
+					/>
+				) : null}
+				<div className="ref-plugin-tab-head" title={pluginTabTitle}>
+					{pluginTabTitle}
+				</div>
+				<div className="ref-plugin-tab-body">
+					{selectedPluginTabId ? (
+						<PluginSlotOutlet
+							slotId="sidebar.right.tab"
+							context={pluginTabContext}
+							pluginId={selectedPluginTabId}
+						/>
+					) : null}
+				</div>
+			</div>
+		) : null;
 	} else {
 		// info 源代码管理复用 editor 的 GitPane（同一份 scmPaneBridge 桥接 props，避免重复实现）；
 		// open && view==='git' 条件渲染保持卸载语义（右栏收起时不空转订阅）

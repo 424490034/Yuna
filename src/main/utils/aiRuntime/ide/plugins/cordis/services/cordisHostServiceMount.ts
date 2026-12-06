@@ -1,0 +1,802 @@
+/**
+ * cordisHostServiceMount — 把官方能力服务挂到 cordis 根 Context。
+ *
+ * 背景：DSH 生态插件的 `inject` 高频依赖 invariants / sessionProjections / systemPrompt
+ * 三个能力服务（实测统计分别 397 / 35 / 33 次），缺少任一都只会让插件 fiber 停在非激活态。
+ * 本模块直接实例化官方服务实现，使插件无需改写即可在 IDE 内激活。
+ *
+ * 约束：
+ *   - 服务实现来自官方公开包，本仓不复制其内部逻辑
+ *   - 官方包为纯 ESM，缺省用动态 import 加载；jest 沙箱由调用方注入导入器
+ */
+import path from 'node:path';
+import type { Context } from '@deepseek-ai/cordis';
+
+import { aiLogger } from '../../../../../logger';
+import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
+import { asPluginFunctionModule, asServiceConstructor } from '../cordisRuntime.types';
+import type { CordisBundlePatchRow } from '../cordisBaseBundlePatch';
+import { createCordisJobsRegistry } from './cordisJobsService';
+import {
+  createCordisApprovalService,
+  resetCordisApprovalResolver,
+  type CordisEventsContext,
+} from './cordisApprovalService';
+import {
+  createCordisUserQuestionService,
+  resetCordisUserQuestionAnswerer,
+  type CordisQuestionsContext,
+} from './cordisUserQuestionService';
+import {
+  createCordisWorkingDirectoryService,
+  resetCordisSessionDirectoryResolver,
+  type CordisWorkingDirectoryContext,
+  type CordisWorkingDirectoryService,
+} from './cordisWorkingDirectoryService';
+import { createCordisConnectionService, resetCordisConnection } from './cordisConnectionService';
+import { resetCordisSkillsWorkspaceDirectory, configureCordisSkillsWorkspaceDirectory } from './cordisSkillsAdapter';
+import { settleCordisWebServerOrigin } from '../cordisWebServerOrigin';
+import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
+import { listCatalogServiceKeys } from '../cordisServiceCatalog';
+import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
+import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
+import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
+import { composeBundleRows } from './cordisBundleOverlay';
+import { mountBundleRows } from './cordisBundleMount';
+
+/** 宿主服务挂载选项 */
+export interface MountDshHostServicesOptions {
+  /**
+   * bundle 行驱动挂载（官方组合数据面；缺省启用）
+   *
+   * 启用后：官方行经 `loader.create` 挂载（dsh-base patch + 宿主 overlay），
+   * 行覆盖的官方包不再走硬编码直挂清单；仅官方行未覆盖的包（fs/shell
+   * 本地后端、webServer、agentDefaultModel 等）与宿主自研适配器保留直挂。
+   * 置 false 回落旧直挂路径（回滚口）。
+   */
+  bundleRows?: boolean;
+}
+
+/** 官方服务包名（挂载结果按此记录，便于诊断） */
+const HOST_SERVICE_PACKAGES = [
+  '@deepseek-ai/dsh-invariants',
+  '@deepseek-ai/dsh-session-projection',
+  '@deepseek-ai/dsh-system-prompt',
+  '@deepseek-ai/dsh-fs-local',
+  '@deepseek-ai/dsh-subprocess-local',
+  '@deepseek-ai/dsh-bash-local',
+  '@deepseek-ai/dsh-pwsh-local',
+  '@deepseek-ai/dsh-shell-env',
+  '@deepseek-ai/dsh-agent',
+  '@deepseek-ai/dsh-goal',
+  '@deepseek-ai/dsh-session',
+  '@deepseek-ai/dsh-host-webserver',
+  '@deepseek-ai/dsh-agent-default-model',
+] as const;
+
+/** 已挂载的投影注册表实例（诊断读取投影键用） */
+let mountedProjectionRegistry: { registrations?: Map<string, unknown> } | undefined;
+
+/** 已挂载的系统提示词服务实例（插件段读取用） */
+let mountedSystemPrompt: { assemble?: (context?: unknown) => Promise<unknown> } | undefined;
+
+/** 已挂载的会话目录服务实例（宿主工作区根接线用） */
+let mountedWorkingDirectory: CordisWorkingDirectoryService | undefined;
+
+/** 服务构造配置：不注入内建身份段与运行时快照段（IDE 自有身份与上下文体系） */
+const SYSTEM_PROMPT_CONFIG = {
+  includeHarnessIdentity: false,
+  includeRuntimeContext: false,
+} as const;
+
+/**
+ * 缺省导入器：原生动态 import（纯 ESM 官方包）
+ *
+ * 说明：所有包都用非字面量说明符导入，模块形状由挂载处按契约收窄，
+ * 因此这里统一按 `DshHostServiceModules` 断言返回（各包导出形态互不相同）。
+ *
+ * @returns 已导入的官方服务模块集合
+ */
+const defaultImporter: DshHostServiceImporter = async () => {
+  // info connector 家族包不在默认依赖树：按可选导入，缺失时回落 undefined 而不阻断其余服务
+  // info 断言为服务模块形状：可选包（invariants / connector 家族 / PTC 运行时）结构各异，
+  // info 由挂载处按具体契约再收窄
+  const optionalImport = async (specifier: string): Promise<{ default: unknown } | undefined> => {
+    try {
+      return (await import(/* @vite-ignore */ specifier)) as { default: unknown };
+    } catch {
+      return undefined;
+    }
+  };
+  // info 宿主必需服务：导入失败即抛错（缺失说明安装不完整，静默跳过会退化成「插件莫名不激活」）
+  const requiredImport = async (specifier: string): Promise<{ default: unknown }> => {
+    const loaded = (await import(/* @vite-ignore */ specifier)) as { default: unknown };
+    return loaded;
+  };
+  const [
+    sessionProjection,
+    systemPrompt,
+    fsLocal,
+    subprocessLocal,
+    bashLocal,
+    pwshLocal,
+    shellEnv,
+    agents,
+    goals,
+    sessions,
+    llm,
+    subagents,
+    subagentSpawn,
+    subagentFork,
+    attachmentLocal,
+    credentials,
+    credentialsLocal,
+    settings,
+    sessionPersistence,
+    sessionQuery,
+    tokenMeter,
+    compaction,
+    toolResultPruner,
+    sandbox,
+    authorization,
+    deepseekLlmApiExtensions,
+    cliAccounts,
+    upstreamSkills,
+    mcpManager,
+    webServer,
+    agentDefaultModel,
+  ] = await Promise.all([
+    // info 统一用非字面量说明符导入：字面量会把官方包的声明文件拉进本仓类型程序，
+    // info 其模块增强（针对新版线 llm/session）会污染 bridge 侧仍在使用的 rc.1 协议类型
+    requiredImport('@deepseek-ai/dsh-session-projection'),
+    requiredImport('@deepseek-ai/dsh-system-prompt'),
+    requiredImport('@deepseek-ai/dsh-fs-local'),
+    requiredImport('@deepseek-ai/dsh-subprocess-local'),
+    requiredImport('@deepseek-ai/dsh-bash-local'),
+    requiredImport('@deepseek-ai/dsh-pwsh-local'),
+    requiredImport('@deepseek-ai/dsh-shell-env'),
+    requiredImport('@deepseek-ai/dsh-agent'),
+    requiredImport('@deepseek-ai/dsh-goal'),
+    requiredImport('@deepseek-ai/dsh-session'),
+    requiredImport('@deepseek-ai/dsh-llm'),
+    requiredImport('@deepseek-ai/dsh-subagent'),
+    requiredImport('@deepseek-ai/dsh-subagent-spawn-in-process'),
+    requiredImport('@deepseek-ai/dsh-subagent-fork-in-process'),
+    requiredImport('@deepseek-ai/dsh-attachment-local'),
+    requiredImport('@deepseek-ai/dsh-credentials'),
+    optionalImport('@deepseek-ai/dsh-credentials-local'),
+    requiredImport('@deepseek-ai/dsh-settings'),
+    requiredImport('@deepseek-ai/dsh-session-persistence'),
+    requiredImport('@deepseek-ai/dsh-session-query'),
+    requiredImport('@deepseek-ai/dsh-token-meter'),
+    requiredImport('@deepseek-ai/dsh-compaction'),
+    requiredImport('@deepseek-ai/dsh-compaction-tool-result-pruner'),
+    requiredImport('@deepseek-ai/dsh-sandbox'),
+    requiredImport('@deepseek-ai/dsh-authorization'),
+    requiredImport('@deepseek-ai/dsh-deepseek-llm-api-extensions'),
+    optionalImport('@deepseek-ai/dsh-cli-account'),
+    optionalImport('@deepseek-ai/dsh-upstream-skills'),
+    optionalImport('@deepseek-ai/dsh-mcp-manager'),
+    // info 插件高频依赖：webServer 承载插件 HTTP 面板，agentDefaultModel 提供默认模型选择
+    requiredImport('@deepseek-ai/dsh-host-webserver'),
+    requiredImport('@deepseek-ai/dsh-agent-default-model'),
+  ]);
+
+  // info invariants 仅旧版本线提供：缺失时回落 undefined，不阻断其余服务
+  const invariantsModule = await optionalImport('@deepseek-ai/dsh-invariants');
+  // info PTC 代码运行时：新版线为 dsh-ptc-runtime（服务键 ptcRuntime），旧版为 dsh-code-runtime
+  const ptcRuntimeModule = await optionalImport('@deepseek-ai/dsh-ptc-runtime');
+  const codeModule = ptcRuntimeModule
+    ? { serviceKey: 'ptcRuntime' as const, module: ptcRuntimeModule }
+    : await optionalImport('@deepseek-ai/dsh-code-runtime').then((mod) =>
+        mod ? { serviceKey: 'codeRuntime' as const, module: mod } : undefined,
+      );
+
+  return {
+    invariants: invariantsModule,
+    sessionProjection,
+    systemPrompt,
+    fsLocal,
+    subprocessLocal,
+    bashLocal,
+    pwshLocal,
+    shellEnv,
+    agents,
+    goals,
+    sessions,
+    llm,
+    subagents,
+    subagentSpawn,
+    subagentFork,
+    attachmentLocal,
+    credentials,
+    settings,
+    sessionPersistence,
+    sessionQuery,
+    tokenMeter,
+    compaction,
+    toolResultPruner,
+    sandbox,
+    authorization,
+    // info PTC 代码运行时按版本线落到对应服务键：新版为 ptcRuntime，旧版为 codeRuntime
+    ...(codeModule
+      ? codeModule.serviceKey === 'ptcRuntime'
+        ? { ptcRuntime: codeModule.module }
+        : { codeRuntime: codeModule.module }
+      : {}),
+    deepseekLlmApiExtensions,
+    ...(credentialsLocal ? { credentialsLocal } : {}),
+    ...(cliAccounts ? { cliAccounts } : {}),
+    ...(upstreamSkills ? { upstreamSkills } : {}),
+    ...(mcpManager ? { mcpManager } : {}),
+    ...(webServer ? { webServer } : {}),
+    ...(agentDefaultModel ? { agentDefaultModel } : {}),
+  } as unknown as DshHostServiceModules;
+};
+
+/**
+ * 用服务自带的 Schemastery schema 补齐配置默认值
+ *
+ * @param ctor 服务构造函数
+ * @param input 原始配置
+ * @returns 补齐默认值后的配置
+ */
+function resolveServiceConfig(
+  ctor: { Config?: (input: Record<string, unknown>) => object },
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  if (typeof ctor.Config !== 'function') {
+    return input;
+  }
+  try {
+    return ctor.Config(input) as Record<string, unknown>;
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] resolve service config failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return input;
+  }
+}
+
+/**
+ * 在根 Context 上提供官方宿主级服务 dshHomePath
+ *
+ * 官方 boot 的宿主级服务之一：行内 `!!js` 表达式（如
+ * `dshHomePath('sessions')`）经 `with (ctx) eval` 求值时按服务键标识符
+ * 解析到本实现，路径全部落在宿主数据目录下。
+ *
+ * @param ctx cordis 根 Context
+ */
+function provideDshHomePath(ctx: Context): void {
+  reflectProvide(ctx, 'dshHomePath', (...segments: string[]) => path.join(resolveDataHome(), ...segments));
+}
+
+/**
+ * 挂载官方能力服务（invariants / sessionProjections / systemPrompt）
+ *
+ * @param ctx cordis 根 Context
+ * @param importer 服务导入器（缺省原生动态 import）
+ * @param options 挂载选项（bundleRows 启用官方组合行驱动挂载）
+ */
+export async function mountDshHostServices(
+  ctx: Context,
+  importer: DshHostServiceImporter = defaultImporter,
+  options: MountDshHostServicesOptions = {},
+): Promise<void> {
+  // info 官方 settings/行表达式依赖 profileContext：两种模式都先挂等价桥
+  mountCordisProfileBridge(ctx);
+  // info 官方宿主级服务 dshHomePath：行内 !!js 表达式依赖（求值在 Loader 侧）
+  provideDshHomePath(ctx);
+  if (options.bundleRows) {
+    await mountDshHostServicesFromBundleRows(ctx);
+    return;
+  }
+  const modules: DshHostServiceModules = await importer();
+  // info Service 子类在构造时自行 ctx.provide，无需额外交付注册
+  // info invariants 仅旧版本线提供：新版线已移除该服务，缺失时不挂载
+  if (modules.invariants) {
+    new (asServiceConstructor(modules.invariants.default))(ctx, undefined as never);
+  }
+  mountedProjectionRegistry = new modules.sessionProjection.default(ctx) as unknown as {
+    registrations?: Map<string, unknown>;
+  };
+  mountedSystemPrompt = new modules.systemPrompt.default(
+    ctx,
+    { ...SYSTEM_PROMPT_CONFIG },
+  ) as unknown as { assemble?: (context?: unknown) => Promise<unknown> };
+  // info 文件系统与进程能力：官方本地后端，服务构造需要先按 schema 补齐默认配置
+  if (modules.fsLocal) {
+    new modules.fsLocal.default(ctx, resolveServiceConfig(modules.fsLocal.default, {}) as never);
+  }
+  if (modules.subprocessLocal) {
+    new modules.subprocessLocal.default(ctx, undefined as never);
+  }
+  // info shell 执行后端按平台选型：Windows 用 pwsh（系统无 bash），其他平台用 bash
+  const isWindows = process.platform === 'win32';
+  if (isWindows && modules.pwshLocal) {
+    new modules.pwshLocal.default(
+      ctx,
+      resolveServiceConfig(modules.pwshLocal.default, {
+        // info 必填项：工作目录取进程当前目录，PowerShell 可执行由系统 PATH 解析
+        cwd: process.cwd(),
+        pwshPath: 'powershell.exe',
+      }) as never,
+    );
+  } else if (modules.bashLocal) {
+    new modules.bashLocal.default(ctx, resolveServiceConfig(modules.bashLocal.default, {}) as never);
+  }
+  // info shell 环境变量注册表是插件形态（export apply），经 Loader 挂载以取得 fiber 归属
+  // info 新版 cordis 的类型面不再声明 ctx.loader，运行时仍由 Loader 服务提供，故显式断言
+  if (modules.shellEnv?.apply) {
+    const loaderService = (ctx as unknown as {
+      loader?: { create: (entry: unknown) => Promise<unknown> };
+    }).loader;
+    if (loaderService?.create) {
+      await loaderService.create({
+        name: '@deepseek-ai/dsh-shell-env',
+        config: resolveServiceConfig(modules.shellEnv, { dshHome: process.cwd() }),
+      });
+    }
+  }
+  // info 后台任务注册表：官方包只提供抽象类，宿主提供进程内实现
+  reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
+  // info 工具审批面：策略判定 + approval/request 瀑布 + 回落宿主审批卡
+  reflectProvide(ctx, 'approval', createCordisApprovalService(ctx as unknown as CordisEventsContext));
+  // info 用户提问面：入参校验 + user-questions/request 瀑布 + 回落宿主问答门
+  reflectProvide(
+    ctx,
+    'userQuestions',
+    createCordisUserQuestionService(ctx as unknown as CordisQuestionsContext),
+  );
+  // info 会话目录面：按会话登记目录 + working-directory/access 瀑布
+  mountedWorkingDirectory = createCordisWorkingDirectoryService(
+    ctx as unknown as CordisWorkingDirectoryContext,
+  );
+  reflectProvide(ctx, 'workingDirectory', mountedWorkingDirectory);
+  // info 技能发现需要工作目录：新版 filesystem 提供者按 cwd 扫描项目技能根
+  configureCordisSkillsWorkspaceDirectory(() => mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
+  // info HTTP 扩展点：插件注册精确路由 + 请求鉴别器（宿主 Express 承载）
+  reflectProvide(ctx, 'connection', createCordisConnectionService());
+  // info 会话存储：官方事件溯源实现（append-only 日志 + 内存存储），供插件读写会话历史
+  if (modules.sessions) {
+    new modules.sessions.default(ctx, undefined as never);
+  }
+  // info 模型适配器注册表：插件可 registerAdapter 挂自定义 provider 路由
+  if (modules.llm) {
+    new modules.llm.default(ctx, undefined as never);
+    // info 模型目录实时权威读：注入读源 + 事件仅作聚合缓存失效信号（官方语义，无快照副本）
+    setCordisLlmRuntimeSource(ctx);
+    attachCordisLlmModelsWatcher(ctx);
+  }
+  // info 以下按实测依赖顺序挂载（探测结论见 scripts/cordis-mount-probe.ts）：
+  // info 附件后端 → 凭据 → 设置 → 会话持久化 → 会话查询 → 用量计量
+  // info → 压缩 → 结果裁剪 → 沙箱 → 授权 → 代码运行时 → LLM API 扩展 → 子代理
+  // info 本地附件后端继承官方 AttachmentStore 并复用同名服务键（抽象基类不可直接构造）；
+  // info 其配置必须给出数据根目录
+  if (modules.attachmentLocal) {
+    new modules.attachmentLocal.default(
+      ctx,
+      resolveServiceConfig(modules.attachmentLocal.default, {
+        dshHome: process.cwd(),
+      }) as never,
+    );
+  }
+  // info 官方能力服务统一挂载：抽象接缝在类型层不可 `new`，运行时构造函数会注册服务键，
+  // info 故统一走 asServiceConstructor 断言（各包实测可挂结论见 scripts/cordis-mount-probe.ts）
+  // info profileContext/configEditor 等价桥已在函数入口统一挂载（settings 依赖它）
+  // info 凭据本地文件实现优先（显式 path/dshHome）；未装 local 时回落抽象接缝
+  if (modules.credentialsLocal) {
+    const dataHome = resolveDataHome();
+    new modules.credentialsLocal.default(
+      ctx,
+      resolveServiceConfig(modules.credentialsLocal.default, {
+        path: path.join(dataHome, 'dsh-credentials', '.credentials.yaml'),
+        dshHome: dataHome,
+        watch: true,
+      }) as never,
+    );
+  } else if (modules.credentials) {
+    new (asServiceConstructor(modules.credentials.default))(ctx, undefined as never);
+  }
+  const optionalMounts = [
+    modules.settings,
+    modules.sessionPersistence,
+    modules.sessionQuery,
+    modules.tokenMeter,
+    modules.compaction,
+    modules.toolResultPruner,
+    modules.sandbox,
+    modules.authorization,
+    modules.codeRuntime ?? modules.ptcRuntime,
+    modules.deepseekLlmApiExtensions,
+    modules.subagents,
+  ];
+  for (const module of optionalMounts) {
+    if (!module) {
+      continue;
+    }
+    new (asServiceConstructor(module.default))(ctx, undefined as never);
+  }
+  // info connector 家族：CLI 账户、上游技能与 MCP 管理器（官方包不在默认依赖树，装入后才挂载）
+  // info 三者构造都需要按 schema 补齐配置默认值（依赖 subprocess / systemPrompt / skills / tools 已就绪）
+  for (const connectorModule of [modules.cliAccounts, modules.upstreamSkills, modules.mcpManager]) {
+    if (!connectorModule) {
+      continue;
+    }
+    const ctor = asServiceConstructor(connectorModule.default);
+    new ctor(ctx, resolveServiceConfig(ctor, {}) as never);
+  }
+  // info 插件 Web 服务器：host 必须为本机具体 IP，port 0 交由系统分配
+  if (modules.webServer) {
+    const ctor = asServiceConstructor(modules.webServer.default);
+    const webServer = new ctor(ctx, resolveServiceConfig(ctor, { host: '127.0.0.1', port: 0 }) as never) as unknown as {
+      exact?: Map<string, unknown>;
+      prefixes?: Map<string, unknown>;
+    };
+    // info 鉴权面接线：官方 authorize bail 缺监听即全拒 503，插件路由必须放行回环
+    attachCordisWebServerAuthorize(ctx);
+    // info 路由表读取面：反代前缀动态化数据源（插件运行时注册即覆盖）
+    setCordisWebServerRoutes(webServer);
+    // info 端口就绪后记录 origin：nodeServer 反代把页面 origin 的插件路由转到 webServer
+    void settleCordisWebServerOrigin(ctx);
+  }
+  // info 代理默认模型：必填项暂给中性默认值（宿主模型体系深度接线为后续技术债）
+  if (modules.agentDefaultModel) {
+    const ctor = asServiceConstructor(modules.agentDefaultModel.default);
+    new ctor(
+      ctx,
+      resolveServiceConfig(ctor, {
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+      }) as never,
+    );
+  }
+  // info 子代理传输提供者：官方以插件形态向 ctx.subagents 注册（缺省 fork 继承上下文）
+  // info 缺它时 tool-subagent 的 `provider` 配置永远解析不到，工具不会注册
+  for (const rawProvider of [modules.subagentSpawn, modules.subagentFork]) {
+    const providerModule = asPluginFunctionModule(rawProvider);
+    if (!providerModule) {
+      continue;
+    }
+    providerModule.apply(ctx, resolveServiceConfig(providerModule, {}) as never);
+  }
+  // info agent 注册表与目标服务：官方实现类可直接实例化（goals 依赖 agents 与投影就绪）
+  if (modules.agents) {
+    new modules.agents.default(ctx, undefined as never);
+  }
+  if (modules.goals) {
+    new modules.goals.default(ctx, resolveServiceConfig(modules.goals.default, {}) as never);
+  }
+  // info 登记实际提供的服务键：插件面板与诊断据此判断「缺哪个服务」
+  setProvidedServiceKeys(collectProvidedServiceKeys(modules, isWindows));
+  aiLogger.info(`[cordis] host services mounted (${HOST_SERVICE_PACKAGES.join(', ')})`);
+}
+
+/** 共享宿主 Peer（官方 PeerScope 最小等价：回环匿名放行时的鉴权身份） */
+interface CordisHostPeerScope {
+  /** Peer 标识（静态宿主身份） */
+  readonly id: string;
+  /** 连接生命周期注册面（宿主共享根 Context） */
+  readonly ctx: Context;
+  /** 调用者身份（宿主本身） */
+  readonly principal: { readonly kind: 'owner' };
+  /** Peer 生命周期信号（runtime 关闭即中止） */
+  readonly signal: AbortSignal;
+  /** 是否允许转发事件流（本机页面口径恒 answer） */
+  readonly interactions: 'answer';
+  /** 生命周期回收（共享 Peer 随 runtime 统一回收，无独立回收） */
+  dispose: () => Promise<void>;
+}
+
+/**
+ * 接线官方 webServer 鉴权面（authorize bail 事件）
+ *
+ * 官方语义：webServer 对每个请求做 `webserver/authorize` bail 裁决，监听器缺席时
+ * 一切请求 deny 503（fail-closed，"authentication unavailable"）。本宿主口径与
+ * connection 服务一致：IDE 本机回环服务，放行回环来源的匿名访问（共享一个宿主
+ * Peer 身份），非回环请求不裁决、回落默认拒绝。
+ *
+ * @param ctx cordis 根 Context（webServer 已挂载）
+ */
+function attachCordisWebServerAuthorize(ctx: Context): void {
+  const eventsCtx = ctx as unknown as {
+    on: (
+      event: string,
+      listener: (request: unknown, policy: unknown) => unknown,
+    ) => () => void;
+    effect: (callback: () => () => void, name?: string) => unknown;
+  };
+  if (typeof eventsCtx.on !== 'function' || typeof eventsCtx.effect !== 'function') {
+    aiLogger.warn('[cordis] webServer 鉴权接线跳过：ctx 事件面不可用（插件路由将 503）');
+    return;
+  }
+  const runtimeAbort = new AbortController();
+  const peer: CordisHostPeerScope = {
+    id: 'yuna-host-loopback',
+    ctx,
+    principal: { kind: 'owner' },
+    signal: runtimeAbort.signal,
+    interactions: 'answer',
+    dispose: async () => undefined,
+  };
+  // info Peer 生命周期绑定 runtime：dispose 即中止 signal（官方 Peer 随连接回收语义）
+  eventsCtx.effect(
+    () => () => {
+      runtimeAbort.abort(new Error('cordis runtime disposed'));
+    },
+    'cordis: webserver loopback peer',
+  );
+  eventsCtx.on('webserver/authorize', (request) => {
+    const socket = (request as { socket?: { remoteAddress?: string } }).socket;
+    const remote = socket?.remoteAddress ?? '';
+    if (remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1') {
+      return { kind: 'allow' as const, peer };
+    }
+    // info 非回环请求不裁决：返回 undefined 回落默认 deny 503（官方 fail-closed）
+    return undefined;
+  });
+}
+
+/**
+ * bundle 行驱动模式：官方组合行 + 组合外行挂载（官方 boot 语义的宿主等价）
+ *
+ * 顺序对齐官方依赖面：
+ *   1. 组合外前置行（fs/shell 本地后端）——官方 base 行（如 shell-env）依赖 shell 能力
+ *   2. 官方组合行（dsh-base patch + 宿主 overlay）
+ *   3. 组合外后置行（webserver / agent-default-model / mcp-manager——官方 web 层才有的行）
+ *   4. 宿主自研适配器（官方行 overlay 禁用的服务键由宿主实现提供）
+ *
+ * @param ctx cordis 根 Context（须已挂 Loader；profileContext/dshHomePath 已由入口提供）
+ */
+async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
+  const isWindows = process.platform === 'win32';
+  const preRows: CordisBundlePatchRow[] = [
+    // info 本地文件系统后端：官方 base 行未覆盖（官方用 fs-sandbox，宿主保留 fs-local 选择）
+    { id: 'fs-local', name: '@deepseek-ai/dsh-fs-local', config: {} },
+    // info shell 执行后端按平台选型（Windows 用 pwsh）：官方 base 行未覆盖
+    isWindows
+      ? { id: 'shell-local', name: '@deepseek-ai/dsh-pwsh-local', config: { cwd: process.cwd(), pwshPath: 'powershell.exe' } }
+      : { id: 'shell-local', name: '@deepseek-ai/dsh-bash-local', config: {} },
+  ];
+  await mountBundleRows(ctx, preRows);
+  // info 官方组合行：dsh-base patch 数据 + 宿主 overlay 差异集
+  const baseResult = await mountBundleRows(ctx, composeBundleRows());
+  const postRows: CordisBundlePatchRow[] = [
+    // info 插件 Web 服务器：官方 web bundle 层的行；host 127.0.0.1 / port 0 系统分配
+    { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
+    // info 代理默认模型：官方 base 行承载（loader 挂载带 activation record，saveSelection 可持久化；
+    //      IDE 默认模型由 cordisLlmPiAiBridge 投影写入）
+    // info MCP 服务器管理器：官方 web 层带 inject [credentials]；依赖缺席时行保持等待（不挂住装载队列）
+    { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
+  ];
+  await mountBundleRows(ctx, postRows);
+
+  // info 宿主自研适配器：官方行 overlay 禁用，服务键由宿主实现提供（tools/commands/skills
+  // info 已由 cordisRuntime.attachCordisServices 在入口前挂载）
+  reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
+  reflectProvide(ctx, 'approval', createCordisApprovalService(ctx as unknown as CordisEventsContext));
+  reflectProvide(
+    ctx,
+    'userQuestions',
+    createCordisUserQuestionService(ctx as unknown as CordisQuestionsContext),
+  );
+  mountedWorkingDirectory = createCordisWorkingDirectoryService(
+    ctx as unknown as CordisWorkingDirectoryContext,
+  );
+  reflectProvide(ctx, 'workingDirectory', mountedWorkingDirectory);
+  // info 技能发现需要工作目录：新版 filesystem 提供者按 cwd 扫描项目技能根
+  configureCordisSkillsWorkspaceDirectory(() => mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
+  reflectProvide(ctx, 'connection', createCordisConnectionService());
+
+  // info 键级接线：官方行挂载完成后按服务键取实例（不再依赖包名硬编码）
+  if (baseResult.created.includes('llm')) {
+    // info 模型目录实时权威读：注入读源 + 事件仅作聚合缓存失效信号（官方语义，无快照副本）
+    setCordisLlmRuntimeSource(ctx);
+    attachCordisLlmModelsWatcher(ctx);
+  }
+  const webServer = (ctx as unknown as { webServer?: { exact?: Map<string, unknown>; prefixes?: Map<string, unknown> } }).webServer;
+  if (webServer) {
+    // info 鉴权面接线：官方 authorize bail 缺监听即全拒 503，插件路由必须放行回环
+    attachCordisWebServerAuthorize(ctx);
+    // info 路由表读取面：反代前缀动态化数据源（插件运行时注册即覆盖）
+    setCordisWebServerRoutes(webServer);
+    // info 端口就绪后记录 origin：nodeServer 反代把页面 origin 的插件路由转到 webServer
+    void settleCordisWebServerOrigin(ctx);
+  }
+  // info 插件注册的系统提示词段与会话投影：行驱动后从 ctx 取官方服务实例
+  mountedSystemPrompt = (ctx as unknown as { systemPrompt?: { assemble?: (context?: unknown) => Promise<unknown> } }).systemPrompt;
+  mountedProjectionRegistry = (ctx as unknown as { sessionProjections?: { registrations?: Map<string, unknown> } }).sessionProjections;
+
+  // info 服务键登记：bundle 模式下按目录词表对 ctx 动态探测（不再依赖 import 清单）
+  setProvidedServiceKeys(collectBundleProvidedServiceKeys(ctx));
+  aiLogger.info(
+    `[cordis] host services mounted from bundle rows (${baseResult.created.length} base rows, ${baseResult.failed.length} failed)`,
+  );
+}
+
+/**
+ * bundle 模式下汇总实际提供的服务键（目录词表 + 宿主适配器键，按 ctx 动态探测）
+ *
+ * @param ctx cordis 根 Context
+ * @returns 服务键集合
+ */
+function collectBundleProvidedServiceKeys(ctx: Context): string[] {
+  const fixedKeys = [
+    'tools',
+    'commands',
+    'skills',
+    'jobs',
+    'approval',
+    'userQuestions',
+    'workingDirectory',
+    'connection',
+    'logger',
+    'loader',
+    'timer',
+    'dshHomePath',
+  ];
+  const probeTarget = ctx as unknown as Record<string, unknown>;
+  const probed = listCatalogServiceKeys().filter((key) => probeTarget[key] !== undefined);
+  return [...new Set([...fixedKeys, ...probed])];
+}
+
+/**
+ * 汇总本次实际提供的服务键
+ *
+ * @param modules 已导入的服务模块
+ * @param isWindows 是否 Windows 平台
+ * @returns 服务键集合
+ */
+function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: boolean): string[] {
+  const keys = [
+    'tools',
+    'commands',
+    'skills',
+    'sessionProjections',
+    'systemPrompt',
+    'jobs',
+    'approval',
+    'userQuestions',
+    'workingDirectory',
+    'connection',
+    'logger',
+    'loader',
+    'timer',
+  ];
+  if (modules.fsLocal) {
+    keys.push('fs');
+  }
+  if (modules.subprocessLocal) {
+    keys.push('subprocess');
+  }
+  if (isWindows ? modules.pwshLocal : modules.bashLocal) {
+    keys.push('shell');
+  }
+  if (modules.shellEnv) {
+    keys.push('shellEnv');
+  }
+  if (modules.agents) {
+    keys.push('agents');
+  }
+  if (modules.sessions) {
+    keys.push('sessions');
+  }
+  if (modules.llm) {
+    keys.push('llm');
+  }
+  // info 以下键按实测可挂载结果登记（探测脚本 scripts/cordis-mount-probe.ts）
+  const optionalKeys: Array<[keyof DshHostServiceModules, string]> = [
+    ['subagents', 'subagents'],
+    ['attachmentLocal', 'attachments'],
+    ['credentials', 'credentials'],
+    ['settings', 'settings'],
+    ['sessionPersistence', 'sessionPersistence'],
+    ['sessionQuery', 'sessionQuery'],
+    ['tokenMeter', 'tokenMeter'],
+    ['compaction', 'compaction'],
+    ['toolResultPruner', 'toolResultPruner'],
+    ['sandbox', 'sandbox'],
+    ['authorization', 'authorization'],
+    ['deepseekLlmApiExtensions', 'deepseekLlmApiExtensions'],
+    ['cliAccounts', 'cliAccounts'],
+    ['upstreamSkills', 'upstreamSkills'],
+    ['mcpManager', 'mcpManager'],
+  ];
+  for (const [moduleKey, serviceKey] of optionalKeys) {
+    if (modules[moduleKey]) {
+      keys.push(serviceKey);
+    }
+  }
+  if (modules.goals) {
+    keys.push('goals');
+  }
+  if (modules.webServer) {
+    keys.push('webServer');
+  }
+  if (modules.agentDefaultModel) {
+    keys.push('agentDefaultModel');
+  }
+  // info invariants 仅旧版本线提供，缺失时不登记该服务键
+  if (modules.invariants) {
+    keys.push('invariants');
+  }
+  // info PTC 代码运行时：两个版本线服务键不同，按实际装载的模块登记
+  if (modules.ptcRuntime) {
+    keys.push('ptcRuntime');
+  } else if (modules.codeRuntime) {
+    keys.push('codeRuntime');
+  }
+  return keys;
+}
+
+/**
+ * 在根 Context 上提供（或覆盖）一个服务
+ *
+ * @param ctx cordis 根 Context
+ * @param name 服务名
+ * @param value 服务实现
+ */
+function reflectProvide(ctx: Context, name: string, value: unknown): void {
+  const provide = (ctx as unknown as { provide?: (key: string, service: unknown) => unknown }).provide;
+  if (typeof provide !== 'function') {
+    throw new Error('cordis context does not expose provide()');
+  }
+  provide.call(ctx, name, value);
+}
+
+/**
+ * 读取当前插件已注册的投影键（诊断与验收用）
+ *
+ * @returns 投影键列表；服务未挂载时为空
+ */
+export function listSessionProjectionKeys(): string[] {
+  const registrations = mountedProjectionRegistry?.registrations;
+  return registrations ? [...registrations.keys()] : [];
+}
+
+/**
+ * 读取插件注册的系统提示词段文本（供宿主提示词装配并入）
+ *
+ * 只取插件贡献的段落：宿主的身份、人格与运行时上下文由 IDE 自有体系提供，
+ * 因此服务以「不注入内建身份段」配置构造，装配结果里只有插件注册的段落。
+ *
+ * @returns 段落文本数组（按 order 升序）；服务未挂载或装配失败时为空
+ */
+export async function readPluginPromptSections(): Promise<string[]> {
+  const service = mountedSystemPrompt;
+  if (!service?.assemble) {
+    return [];
+  }
+  try {
+    const assembly = (await service.assemble()) as {
+      sections?: Array<{ name?: string; text?: string }>;
+    };
+    const sections = Array.isArray(assembly.sections) ? assembly.sections : [];
+    return sections
+      .map((section) => (typeof section.text === 'string' ? section.text.trim() : ''))
+      .filter((text) => text.length > 0);
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] assemble plugin prompt sections failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return [];
+  }
+}
+
+/**
+ * 清空已挂载服务引用（运行时关闭时调用）
+ */
+export function resetDshHostServices(): void {
+  mountedProjectionRegistry = undefined;
+  mountedSystemPrompt = undefined;
+  mountedWorkingDirectory = undefined;
+  resetCordisWebServerRoutes();
+  resetCordisSkillsWorkspaceDirectory();
+  resetCordisApprovalResolver();
+  resetCordisUserQuestionAnswerer();
+  resetCordisSessionDirectoryResolver();
+  resetCordisConnection();
+  resetServiceCatalog();
+}

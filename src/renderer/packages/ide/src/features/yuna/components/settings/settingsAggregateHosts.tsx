@@ -3,25 +3,27 @@
  * 宿主只订阅相关域，域值未变化时跟随设置页壳层跳过重渲染。
  */
 
-import { Suspense, lazy, memo, useCallback, useMemo } from 'react';
+import { Suspense, memo, useCallback, useMemo } from 'react';
 import { useI18n } from '../../i18n';
 import type { SettingsPageProps } from '../../types/settingsNav';
 import { useAgentsSettingsDomain, useMcpSettingsDomain } from './settingsDomains';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
+import { createLazyRetry } from './lazyRetry';
 import type { EcosystemTabId } from './ecosystem/EcosystemPanel';
 
-const MarketPanel = lazy(() => import('./market/MarketPanel').then((m) => ({ default: m.MarketPanel })));
-const EcosystemPanel = lazy(() => import('./ecosystem/EcosystemPanel').then((m) => ({ default: m.EcosystemPanel })));
-const EcosystemSkillsTab = lazy(() =>
-	import('./ecosystem/EcosystemSkillsTab').then((m) => ({ default: m.EcosystemSkillsTab })),
+// info 挂载时才发起动态 import + 失败退避重试，规避 vite dev 重优化瞬时失效
+const MarketPanel = createLazyRetry(() => import('./market/MarketPanel'), (m) => m.MarketPanel);
+const EcosystemPanel = createLazyRetry(() => import('./ecosystem/EcosystemPanel'), (m) => m.EcosystemPanel);
+const EcosystemSkillsTab = createLazyRetry(
+	() => import('./ecosystem/EcosystemSkillsTab'),
+	(m) => m.EcosystemSkillsTab,
 );
-const SettingsPluginsPanel = lazy(() =>
-	import('./SettingsPluginsPanel').then((m) => ({ default: m.SettingsPluginsPanel })),
+const SettingsPluginsPanel = createLazyRetry(
+	() => import('./SettingsPluginsPanel'),
+	(m) => m.SettingsPluginsPanel,
 );
-const SettingsMcpPanel = lazy(() => import('./SettingsMcpPanel').then((m) => ({ default: m.SettingsMcpPanel })));
-const SettingsAgentPanel = lazy(() =>
-	import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })),
-);
+const SettingsMcpPanel = createLazyRetry(() => import('./SettingsMcpPanel'), (m) => m.SettingsMcpPanel);
+const SettingsAgentPanel = createLazyRetry(() => import('./SettingsAgentPanel'), (m) => m.SettingsAgentPanel);
 
 /** 市场面板宿主的壳层入参 */
 interface MarketPanelHostProps {
@@ -78,8 +80,6 @@ interface EcosystemPanelHostProps {
 	initialTab?: EcosystemTabId;
 	/** 渲染进程 shell */
 	shell: SettingsPageProps['shell'];
-	/** 工作区是否打开 */
-	workspaceOpen: boolean;
 }
 
 /** 生态面板宿主：技能/MCP/规则插槽在本层绑定最新域值 */
@@ -87,7 +87,7 @@ export const EcosystemPanelHost = memo(function EcosystemPanelHost(props: Ecosys
 	const agents = useAgentsSettingsDomain();
 	const mcp = useMcpSettingsDomain();
 	const { locale } = useI18n();
-	const { workspaceOpen, shell } = props;
+	const { shell } = props;
 
 	const renderSkills = useCallback(
 		() => (
@@ -119,8 +119,8 @@ export const EcosystemPanelHost = memo(function EcosystemPanelHost(props: Ecosys
 	);
 
 	const renderPlugins = useCallback(
-		() => <SettingsPluginsPanel shell={shell} workspaceOpen={workspaceOpen} />,
-		[shell, workspaceOpen],
+		() => <SettingsPluginsPanel shell={shell} />,
+		[shell],
 	);
 
 	const renderMcp = useCallback(

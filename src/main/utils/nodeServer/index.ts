@@ -24,9 +24,13 @@ import { registerPublicRouter } from './utils/registerPublicRouter';
 import { registerPageRouter } from './utils/registerPageRouter';
 import { appPath, isDevelopment } from '../../config/config';
 import { registerManageRoutes } from './shareHtml';
+// info 插件扩展路由（cordis ctx.connection.fetch.register 的 Express 承载）
+import { installCordisConnectionRoutes } from './utils/cordisConnectionRoutes';
 import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
+import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
+import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
 
@@ -178,6 +182,10 @@ export async function openServe(mainWindow: BrowserWindow) {
     app.use(express.static(path.join(appPath, 'dist-electron', 'renderer')));
   }
 
+  // info 插件路由反代：把页面 origin 的插件路由（/plugins/... 与插件运行时注册前缀）转发到 cordis webServer
+  //      （必须在 dev 的 vite 反代之前注册，避免被当回页面路由打回 vite 造成回环）
+  app.use(createCordisPluginRouteProxy());
+
   // 开发环境：将非 API 请求代理到 Vite Dev Server（零依赖）
   if (isDevelopment) {
     app.use(
@@ -190,7 +198,12 @@ export async function openServe(mainWindow: BrowserWindow) {
         const isApiRoute =
           /^\/(api|public-api|dlna-remote|manage-api|page|auth\/totp|totp-login)/.test(
             req.path,
-          ) || isSharedFolderRoute(req.path);
+          ) ||
+          isSharedFolderRoute(req.path) ||
+          // info 插件路由已由上游反代中间件处理（未命中 origin 时也应留在本服务，不回打 vite）
+          // info 前缀与反代同源：标准段 + webServer 运行时注册的路由首段
+          req.path === '/plugins' || req.path.startsWith('/plugins/') ||
+          listCordisWebServerRoutePrefixes().some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`));
 
         if (isApiRoute) {
           return next();
@@ -251,6 +264,9 @@ export async function openServe(mainWindow: BrowserWindow) {
   app.use('/manage', totpGateway);
   app.use('/manage-api', totpGateway);
   registerManageRoutes(app);
+
+  // info 插件扩展路由：cordis 插件经 ctx.connection.fetch.register 注册的精确路由
+  installCordisConnectionRoutes(app);
 
   const serverHttp = await createSocketIo(app, mainWindow);
 

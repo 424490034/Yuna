@@ -1,0 +1,149 @@
+/**
+ * @jest-environment node
+ */
+// info DSH 会话兼容层测试：todo/write 投影 / 未知事件回退 / 无会话不注入 / 作用域隔离。
+import {
+  configureDshSessionCwdResolver,
+  configureDshSessionScopeResolver,
+  createDshSessionCompat,
+  createDshToolRunContext,
+  runWithDshSessionScope,
+} from '../dshSessionCompat';
+import {
+  buildHookContextScopeKey,
+  clearHookAdditionalContext,
+  takeHookAdditionalContext,
+} from '../../../../hooks/hookContextCore';
+
+afterEach(() => {
+  configureDshSessionScopeResolver(() => null);
+  clearHookAdditionalContext();
+});
+
+describe('dshSessionCompat', () => {
+  it('todo/write 事件投影为任务清单并进入会话上下文队列', () => {
+    configureDshSessionScopeResolver(() => 'thread-1');
+    const session = createDshSessionCompat();
+    session.append('todo/write', {
+      todos: [
+        { content: '写实现', status: 'completed' },
+        { content: '跑验证', status: 'in_progress' },
+        { content: '补文档', status: 'pending' },
+      ],
+    });
+    const contexts = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-1' }));
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]).toContain('【任务清单】');
+    expect(contexts[0]).toContain('- [x] 写实现');
+    expect(contexts[0]).toContain('- [~] 跑验证');
+    expect(contexts[0]).toContain('- [ ] 补文档');
+  });
+
+  it('未知事件按通用 JSON 投影（不静默丢弃）', () => {
+    configureDshSessionScopeResolver(() => 'thread-2');
+    createDshSessionCompat().append('custom/event', { foo: 'bar' });
+    const contexts = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-2' }));
+    expect(contexts[0]).toContain('【插件事件 custom/event】');
+    expect(contexts[0]).toContain('"foo": "bar"');
+  });
+
+  it('无活动会话时不注入任何上下文', () => {
+    configureDshSessionScopeResolver(() => null);
+    createDshSessionCompat().append('todo/write', { todos: [{ content: 'x', status: 'pending' }] });
+    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'any' }))).toEqual([]);
+  });
+
+  it('不同会话作用域互不串扰', () => {
+    configureDshSessionScopeResolver(() => 'thread-a');
+    createDshSessionCompat().append('todo/write', { todos: [{ content: 'A', status: 'pending' }] });
+    configureDshSessionScopeResolver(() => 'thread-b');
+    createDshSessionCompat().append('todo/write', { todos: [{ content: 'B', status: 'pending' }] });
+
+    const a = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-a' }));
+    const b = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-b' }));
+    expect(a[0]).toContain('A');
+    expect(a[0]).not.toContain('B');
+    expect(b[0]).toContain('B');
+    expect(b[0]).not.toContain('A');
+  });
+
+  it('空 todos 不产生上下文条目', () => {
+    configureDshSessionScopeResolver(() => 'thread-3');
+    createDshSessionCompat().append('todo/write', { todos: [] });
+    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-3' }))).toEqual([]);
+  });
+
+  it('工具执行上下文补齐 agent.session 兼容面', () => {
+    configureDshSessionScopeResolver(() => 'thread-4');
+    const ctx = createDshToolRunContext({}) as {
+      agent?: { session?: { append?: (type: string, data?: unknown) => void } };
+    };
+    expect(typeof ctx.agent?.session?.append).toBe('function');
+    ctx.agent?.session?.append?.('todo/write', { todos: [{ content: 'T', status: 'completed' }] });
+    const contexts = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-4' }));
+    expect(contexts[0]).toContain('- [x] T');
+  });
+
+  it('工具执行上下文透传取消信号', () => {
+    const controller = new AbortController();
+    const ctx = createDshToolRunContext({ signal: controller.signal }) as { signal?: AbortSignal };
+    expect(ctx.signal).toBe(controller.signal);
+  });
+
+  it('未提供信号时给一个永不中止的信号（插件直接读 exec.signal）', () => {
+    const ctx = createDshToolRunContext({}) as { signal?: AbortSignal };
+    expect(ctx.signal).toBeInstanceOf(AbortSignal);
+    expect(ctx.signal?.aborted).toBe(false);
+  });
+
+  it('工具执行上下文含会话 header（id 与 cwd 供插件推断路径基准）', () => {
+    configureDshSessionScopeResolver(() => 'thread-h');
+    configureDshSessionCwdResolver(() => 'D:/workspace');
+    const ctx = createDshToolRunContext({}) as {
+      agent?: { session?: { header?: { id?: string; cwd?: string } } };
+    };
+    expect(ctx.agent?.session?.header).toEqual({ id: 'thread-h', cwd: 'D:/workspace' });
+  });
+
+  it('无会话与工作区时 header 不伪造字段', () => {
+    configureDshSessionScopeResolver(() => null);
+    configureDshSessionCwdResolver(() => null);
+    const ctx = createDshToolRunContext({}) as {
+      agent?: { session?: { header?: Record<string, unknown> } };
+    };
+    expect(ctx.agent?.session?.header).toEqual({});
+  });
+
+  it('ALS 执行期作用域：并行工具调用互不覆盖（各自事件落到各自会话）', async () => {
+    // info 模拟两条并行工具执行：交错 await 下 ALS 各自持有作用域，不发生模块级单例覆盖
+    const runTool = (threadId: string, content: string): Promise<void> =>
+      new Promise((resolve) => {
+        setTimeout(() => {
+          runWithDshSessionScope({ threadId, cwd: null }, () => {
+            const ctx = createDshToolRunContext({}) as {
+              agent?: {
+                session?: { header?: { id?: string }; append?: (type: string, data?: unknown) => void };
+              };
+            };
+            expect(ctx.agent?.session?.header?.id).toBe(threadId);
+            ctx.agent?.session?.append?.('todo/write', {
+              todos: [{ content, status: 'pending' }],
+            });
+            resolve();
+          });
+        }, 5);
+      });
+    await Promise.all([runTool('thread-p1', '并行一'), runTool('thread-p2', '并行二')]);
+
+    const p1 = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-p1' }));
+    const p2 = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-p2' }));
+    expect(p1.join('\n')).toContain('并行一');
+    expect(p1.join('\n')).not.toContain('并行二');
+    expect(p2.join('\n')).toContain('并行二');
+    expect(p2.join('\n')).not.toContain('并行一');
+  });
+});
+
+afterEach(() => {
+  configureDshSessionCwdResolver(() => null);
+});

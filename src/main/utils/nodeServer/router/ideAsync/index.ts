@@ -26,6 +26,7 @@ import {
   handleSecurityScanList,
 } from '../../server/ideAsync/securityScanRpc'
 import idePluginRpc from '../../server/ideAsync/pluginRpc'
+import idePluginFile from '../../server/ideAsync/pluginClientFile'
 import ideUpdateRpc from '../../server/ideAsync/updateRpc'
 import ideSettingsActionsRpc from '../../server/ideAsync/settingsActionsRpc'
 import ideFeishuRpc from '../../server/ideAsync/feishuRpc'
@@ -95,6 +96,7 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeSecurityScanCompare]: handleSecurityScanCompare,
   [NodeIPCServerUrl.IdeSecurityScanList]: handleSecurityScanList,
   [NodeIPCServerUrl.IdePluginRpc]: idePluginRpc,
+  [NodeIPCServerUrl.IdePluginFile]: idePluginFile,
   [NodeIPCServerUrl.IdeUpdateRpc]: ideUpdateRpc,
   [NodeIPCServerUrl.IdeSettingsActionsRpc]: ideSettingsActionsRpc,
   [NodeIPCServerUrl.IdeFeishuRpc]: ideFeishuRpc,

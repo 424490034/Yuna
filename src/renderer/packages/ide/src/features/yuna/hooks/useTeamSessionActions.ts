@@ -11,7 +11,9 @@ export type AgentRightSidebarView =
 	| 'browser'
 	| 'agents'
 	| 'ai-changes'
-	| 'jobs';
+	| 'jobs'
+	/** 插件右侧栏 tab（sidebar.right.tab 槽位贡献） */
+	| 'plugin-tab';
 
 export type UseTeamSessionActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;

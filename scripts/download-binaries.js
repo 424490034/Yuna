@@ -21,6 +21,7 @@ const yauzl = require('yauzl');
 const RG_VERSION = '14.1.1';
 const UV_VERSION = '0.11.16';
 const BUN_VERSION = '1.4.5';
+const GH_VERSION = '2.106.1';
 
 // ── URL 构建函数 ─────────────────────────────────────────────────────────────
 function rgUrl(asset, ext) {
@@ -34,6 +35,9 @@ function miseUrl(file) {
 }
 function mingitUrl(asset) {
   return `https://github.com/git-for-windows/git/releases/download/v2.54.0.windows.1/${asset}`;
+}
+function ghUrl(asset) {
+  return `https://github.com/cli/cli/releases/download/v${GH_VERSION}/${asset}`;
 }
 function bunUrl(asset) {
   // GitHub 直连慢时可设 YUAN_BUN_MIRROR=1 走 npmmirror 镜像（文件内容与官方一致，SHA 校验不变）
@@ -260,6 +264,32 @@ const TOOLS = [
         dir: 'git',
         binaries: ['git/cmd/git.exe'],
         sha256: '68f6bdda5b58f4e40f431c0da48b05ba5596445314d5e491e7b4aebb1ec2e985',
+      },
+    },
+  },
+  {
+    // gh — GitHub CLI，builtin.github MCP server 的执行依赖；仅 Windows 官方 zip 发行
+    // zip 内为 bin/gh.exe，strip 后平铺到 resources/binaries/<platform>/gh.exe
+    name: 'gh',
+    version: GH_VERSION,
+    versionFile: '.gh-version',
+    enabled: true,
+    isWindowsOnly: true,
+    packages: {
+      'win32-x64': {
+        url: ghUrl(`gh_${GH_VERSION}_windows_amd64.zip`),
+        archive: 'zip',
+        strip: 'bin',
+        binaries: ['gh.exe'],
+        // 官方 release API assets digest（sha256），镜像下载后同样校验
+        sha256: '13a7ffb0aee8d0a172a6749916dd6d7b6b5013d4c3b08ef0533c6be769f61425',
+      },
+      'win32-arm64': {
+        url: ghUrl(`gh_${GH_VERSION}_windows_arm64.zip`),
+        archive: 'zip',
+        strip: 'bin',
+        binaries: ['gh.exe'],
+        sha256: 'b52787c41fe94a0b38b33c703e24214fc74b05181f9f64d3c628e720e6867396',
       },
     },
   },

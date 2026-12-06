@@ -14,6 +14,9 @@ import {
 
 import { ComposerGitBranchRow, type ComposerContextMeterState } from './ComposerGitBranchRow';
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
+// info 插件槽位出口：chat.composer.actions（胶囊操作条插件挂载点）
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerRichInput } from './ComposerRichInput';
 import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment, newSegmentId, segmentsToWireText, segmentsTrimmedEmpty } from '../../utils/composerSegments';
@@ -131,6 +134,8 @@ interface ChatComposerProps {
 	senderPrefix?: ReactNode;
 	/** 输入区底部扩展（宿主定制，不传时不渲染） */
 	footer?: ReactNode;
+	/** 插件槽位上下文（未传时操作条不渲染插件出口） */
+	slotContext?: PluginSlotContext;
 }
 
 export function ChatComposer({
@@ -191,6 +196,7 @@ export function ChatComposer({
 	isBrowsingComposerHistory,
 	senderPrefix,
 	footer,
+	slotContext,
 }: ChatComposerProps) {
 	const { t } = useI18n();
 	/** 输入片段槽位：内联编辑使用独立槽，其余共用主槽 */
@@ -591,6 +597,8 @@ export function ChatComposer({
 							<IconMic className="ref-mic-btn-svg" />
 						)}
 					</button>
+					{/* info 插件操作条出口：插件可在发送按钮左侧挂载自定义动作（hero/bottom 共用，未注入上下文时不渲染） */}
+					{slotContext ? <PluginSlotOutlet slotId="chat.composer.actions" context={slotContext} /> : null}
 					<button
 						type="button"
 						className={`ref-send-btn ${awaitingReply ? 'is-stop' : ''}${pendingStop ? ' is-stopping' : ''}`}

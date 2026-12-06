@@ -54,7 +54,8 @@ for (const filePath of walkFiles(mainDir)) {
     return '';
   });
 
-  const importRegex = /(?:from|require|projectRequire(?:\.resolve)?|import)\s*\(?\s*['"]([^'"]+)['"]/g;
+  const importRegex =
+    /(?:from|require|projectRequire(?:\.resolve)?|import|requiredImport|optionalImport)\s*\(?\s*['"]([^'"]+)['"]/g;
   // createRequire(...).resolve('x') 形式（如 LspService 预解析 typescript 入口）
   const resolveRegex = /\.resolve\(\s*['"]([^'"]+)['"]\s*\)/g;
   // 从 specifier 提取包名（深路径如 ssh2/lib/protocol/constants → ssh2；scope 包取两段）
@@ -121,6 +122,52 @@ const RUNTIME_REQUIRED = new Set([
   // 远程扩展安全桥由渲染层与 Headless Server 共用，src/main/ 无直接引用
   '@noble/curves',
   '@noble/hashes',
+  // 插件体系运行时依赖：官方插件包与共享底包由插件加载器按包名解析，
+  // src/main 只以非字面量说明符（requiredImport/optionalImport）加载宿主服务，
+  // 静态扫描看不到具体包名；这些包必须在 dependencies 中才会被 electron-builder 打入 asar。
+  // 其一：官方能力插件（tool 家族 + connector 家族），由用户在插件面板启用后由 Loader 加载
+  '@deepseek-ai/dsh-tool-todo',
+  '@deepseek-ai/dsh-tool-fs',
+  '@deepseek-ai/dsh-tool-bash',
+  '@deepseek-ai/dsh-tool-pwsh',
+  '@deepseek-ai/dsh-tool-jobs',
+  '@deepseek-ai/dsh-tool-skill',
+  '@deepseek-ai/dsh-tool-goal',
+  '@deepseek-ai/dsh-tool-subagent',
+  '@deepseek-ai/dsh-tool-subagent-control',
+  '@deepseek-ai/dsh-feishu',
+  '@deepseek-ai/dsh-notion',
+  '@deepseek-ai/dsh-dingtalk',
+  '@deepseek-ai/dsh-wecom',
+  '@deepseek-ai/dsh-tencent-meeting',
+  '@deepseek-ai/dsh-tencent-docs',
+  '@deepseek-ai/dsh-linear',
+  // 其二：官方共享底包，显式钉 alpha 线版本以覆盖 bridge 子进程 rc.1 的 hoist（否则 ESM 具名导出缺失）
+  '@deepseek-ai/dsh-subprocess',
+  '@deepseek-ai/dsh-fs',
+  '@deepseek-ai/dsh-shell',
+  '@deepseek-ai/dsh-skill',
+  '@deepseek-ai/dsh-tools',
+  '@deepseek-ai/dsh-scope',
+  '@deepseek-ai/dsh-timeout',
+  '@deepseek-ai/dsh-attachment',
+  '@deepseek-ai/dsh-brand',
+  '@deepseek-ai/dsh-util-values',
+  '@deepseek-ai/dsh-typert-protocol',
+  '@deepseek-ai/dsh-home-paths',
+  '@deepseek-ai/dsh-launch-environment',
+  '@deepseek-ai/dsh-output-retention',
+  '@deepseek-ai/dsh-user-questions',
+  '@deepseek-ai/dsh-jobs',
+  '@deepseek-ai/dsh-commands',
+  '@deepseek-ai/dsh-error',
+  '@deepseek-ai/dsh-lazy-require',
+  '@deepseek-ai/dsh-win32-process',
+  '@deepseek-ai/dsh-util-crypto',
+  '@deepseek-ai/dsh-util-time',
+  '@deepseek-ai/dsh-atomic-write',
+  '@deepseek-ai/dsh-mcp-client',
+  '@deepseek-ai/dsh-mcp-resources',
 ]);
 
 // ── 执行检查 ────────────────────────────────────────────────────────

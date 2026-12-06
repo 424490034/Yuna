@@ -1,0 +1,242 @@
+/**
+ * dshSessionCompat — DSH 插件会话面兼容层。
+ *
+ * 背景：DSH 生态插件通过 `exec.agent.session.append(type, data)` 写事件溯源会话日志，
+ * 而 IDE 的会话模型不是事件日志。为了让这些插件不改一行代码即可运行，
+ * 本层提供最小 `agent.session` 兼容面：把已知事件类型投影为宿主可消费的上下文文本，
+ * 交给 IDE 既有「钩子附加上下文」管道在下一 step 注入模型。
+ *
+ * 口径：
+ *   - 已识别事件（todo/write）投影为结构化任务清单文本
+ *   - 未识别事件按通用 JSON 投影（保证插件行为可见，不静默丢弃）
+ *   - 会话作用域由调用方传入（IDE 的 threadId），空作用域时只记录不注入
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+import {
+  buildHookContextScopeKey,
+  enqueueHookAdditionalContext,
+} from '../../../hooks/hookContextCore';
+
+/** DSH 会话事件（type + data） */
+interface DshSessionEvent {
+  /** 事件类型（如 todo/write） */
+  type: string;
+  /** 事件数据 */
+  data?: unknown;
+}
+
+/** 待办条目（todo/write 事件形状） */
+interface DshTodoItem {
+  /** 任务内容 */
+  content?: unknown;
+  /** 任务状态 */
+  status?: unknown;
+}
+
+/** 会话作用域解析器（返回当前 IDE 会话线程 id；无会话时返回 null） */
+export type DshSessionScopeResolver = () => string | null;
+
+/** 会话工作目录解析器（返回当前会话工作区绝对路径；无工作区时返回 null） */
+export type DshSessionCwdResolver = () => string | null;
+
+/** 会话消息投递器（返回是否成功入队） */
+export type DshAgentMessageDeliverer = (
+  mode: 'followup' | 'steer' | 'inject',
+  text: string,
+) => boolean;
+
+/** 模块级作用域解析器 */
+let scopeResolver: DshSessionScopeResolver = () => null;
+
+/** 模块级工作目录解析器 */
+let cwdResolver: DshSessionCwdResolver = () => null;
+
+/** 模块级消息投递器（宿主轮次执行期注入） */
+let deliverer: DshAgentMessageDeliverer = () => false;
+
+/** 工具执行期会话作用域（ALS：并行工具调用各自持有，互不覆盖） */
+const execScope = new AsyncLocalStorage<{ threadId: string | null; cwd: string | null }>();
+
+/**
+ * 在指定会话作用域内执行（插件工具执行期包裹调用，替代模块级单例注入）
+ *
+ * @param scope 会话线程 id 与工作区根
+ * @param task 待执行任务
+ * @returns 任务结果
+ */
+export function runWithDshSessionScope<T>(
+  scope: { threadId: string | null; cwd: string | null },
+  task: () => T,
+): T {
+  return execScope.run(scope, task);
+}
+
+/** 读取当前会话线程 id（ALS 优先，全局 resolver 兜底） */
+function currentSessionThreadId(): string | null {
+  const stored = execScope.getStore();
+  if (stored) {
+    return stored.threadId;
+  }
+  return scopeResolver();
+}
+
+/** 读取当前会话工作目录（ALS 优先，全局 resolver 兜底） */
+function currentSessionCwd(): string | null {
+  const stored = execScope.getStore();
+  if (stored) {
+    return stored.cwd;
+  }
+  return cwdResolver();
+}
+
+/**
+ * 注册会话作用域解析器（宿主初始化时注入）
+ *
+ * @param resolver 作用域解析器
+ */
+export function configureDshSessionScopeResolver(resolver: DshSessionScopeResolver): void {
+  scopeResolver = resolver;
+}
+
+/**
+ * 注册会话工作目录解析器（插件 exec 面需要 header.cwd 推断相对路径基准）
+ *
+ * @param resolver 工作目录解析器
+ */
+export function configureDshSessionCwdResolver(resolver: DshSessionCwdResolver): void {
+  cwdResolver = resolver;
+}
+
+/**
+ * 注册消息投递器（宿主轮次执行期注入；插件 Agent.followup|steer|inject 走此通道）
+ *
+ * @param next 投递器；null 表示卸下
+ */
+export function configureDshAgentMessageDeliverer(
+  next: DshAgentMessageDeliverer | null,
+): void {
+  deliverer = next ?? (() => false);
+}
+
+/**
+ * 把 todo/write 事件投影为任务清单文本
+ *
+ * @param data 事件数据
+ * @returns 投影文本；数据非法时 null
+ */
+function renderTodoWrite(data: unknown): string | null {
+  const todos = (data as { todos?: unknown } | null)?.todos;
+  if (!Array.isArray(todos) || todos.length === 0) {
+    return null;
+  }
+  const lines = todos.map((raw) => {
+    const item = (raw ?? {}) as DshTodoItem;
+    const content = typeof item.content === 'string' ? item.content : '';
+    const status = typeof item.status === 'string' ? item.status : 'pending';
+    const mark = status === 'completed' ? '[x]' : status === 'in_progress' ? '[~]' : '[ ]';
+    return `- ${mark} ${content}`;
+  });
+  return ['【任务清单】', ...lines].join('\n');
+}
+
+/**
+ * 把任意事件投影为文本（已知类型优先，未知类型回退 JSON）
+ *
+ * @param event 会话事件
+ * @returns 投影文本；无法投影时 null
+ */
+function renderSessionEvent(event: DshSessionEvent): string | null {
+  if (event.type === 'todo/write') {
+    return renderTodoWrite(event.data);
+  }
+  try {
+    return [`【插件事件 ${event.type}】`, JSON.stringify(event.data, null, 2)].join('\n');
+  } catch {
+    return `【插件事件 ${event.type}】`;
+  }
+}
+
+/** 兼容的 DSH 会话面 */
+export interface DshSessionCompat {
+  /**
+   * 追加一条会话事件（投影为下一 step 的附加上下文）
+   *
+   * @param type 事件类型
+   * @param data 事件数据
+   */
+  append(type: string, data?: unknown): void;
+}
+
+/**
+ * 创建 DSH 会话兼容面（插件 exec.agent.session 使用）
+ *
+ * @returns 会话兼容对象
+ */
+export function createDshSessionCompat(): DshSessionCompat {
+  return {
+    append(type: string, data?: unknown): void {
+      const rendered = renderSessionEvent({ type, data });
+      if (!rendered) {
+        return;
+      }
+      const threadId = currentSessionThreadId();
+      // info 无活动会话时只记录投影结果（不注入，避免跨会话串扰）
+      if (!threadId) {
+        return;
+      }
+      enqueueHookAdditionalContext(buildHookContextScopeKey({ threadId }), [rendered]);
+    },
+  };
+}
+
+/**
+ * 创建插件工具的 exec 上下文（补齐 agent/session 兼容面）
+ *
+ * @param base 基础 exec 字段（信号等）
+ * @returns 工具执行上下文
+ */
+export function createDshToolRunContext(base: {
+  signal?: AbortSignal;
+}): Record<string, unknown> {
+  const threadId = currentSessionThreadId();
+  const cwd = currentSessionCwd();
+  return {
+    // info DSH 插件普遍直接读 exec.signal，缺失时给一个永不中止的信号避免空引用
+    signal: base.signal ?? new AbortController().signal,
+    // info 兼容 DSH 插件的 exec.agent.session.append 与 session.header 读取
+    agent: {
+      session: {
+        ...createDshSessionCompat(),
+        // info header 供插件推断相对路径基准与会话标识（缺失字段不伪造）
+        header: {
+          ...(threadId ? { id: threadId } : {}),
+          ...(cwd ? { cwd } : {}),
+        },
+      },
+      // info 编程发消息：followup（下一轮）/ steer（下一步并唤醒）/ inject（仅上下文）
+      followup: (message: { text?: unknown } | string): void => {
+        deliverer('followup', readMessageText(message));
+      },
+      steer: (message: { text?: unknown } | string): void => {
+        deliverer('steer', readMessageText(message));
+      },
+      inject: (message: { text?: unknown } | string): void => {
+        deliverer('inject', readMessageText(message));
+      },
+    },
+  };
+}
+
+/**
+ * 从插件消息对象中取正文（兼容字符串与 {text} 两种形状）
+ *
+ * @param message 插件传入的消息
+ * @returns 正文字符串；无法提取时为空串
+ */
+function readMessageText(message: { text?: unknown } | string): string {
+  if (typeof message === 'string') {
+    return message;
+  }
+  return typeof message?.text === 'string' ? message.text : '';
+}

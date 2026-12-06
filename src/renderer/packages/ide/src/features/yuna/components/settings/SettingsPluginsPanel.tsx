@@ -1,9 +1,7 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { PluginInstallScope, PluginPanelState } from '../../types/pluginMarketplaceTypes';
 import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
-import { marketplaceSourceKindI18nKey, pluginSourceKindI18nKey } from '../../utils/pluginSourceKind';
-import { VoidSelect } from '../common/VoidSelect';
 import { settingsOverlayConfirm } from './SettingsOverlayShells';
 import {
 	PluginUpgradePreviewModal,
@@ -11,17 +9,22 @@ import {
 	resolvePreviewRowReason,
 	type PluginUpgradePreviewRow,
 } from './PluginUpgradePreviewModal';
-import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
+import { PluginBundleRowsModal, type PluginBundleRowRow } from './PluginBundleRowsModal';
 import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
+import { PluginConfigModal } from './plugins/PluginConfigModal';
+import { PluginDoctorModal } from './plugins/PluginDoctorModal';
 import { PluginFeatureBadges } from './plugins/PluginFeatureBadges';
 import { summarizePluginFeatures, type PluginFeatureSummary } from './plugins/pluginFeatureSummary';
-import { usePluginInstallJob } from './plugins/usePluginInstallJob';
+import {
+  DshRowConfigView,
+  countRowConfigContributions,
+} from './plugins/DshRowConfigView';
+import { pluginSlotRegistry } from '../../extensions/pluginSlotsCore';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
 type Props = {
 	shell: ShellApi | null;
-	workspaceOpen: boolean;
 };
 
 type BannerKind = 'success' | 'error' | 'info';
@@ -73,14 +76,21 @@ function IconPlug({ className }: { className?: string }) {
 	);
 }
 
-function IconChevron({ open, className }: { open: boolean; className?: string }) {
+function IconSettings({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-			<path
-				d={open ? 'M6 9l6 6 6-6' : 'M9 18l6-6-6-6'}
-				strokeLinecap="round"
-				strokeLinejoin="round"
-			/>
+			<circle cx="12" cy="12" r="3" />
+			<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
+function IconStethoscope({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M6 3v6a4 4 0 0 0 8 0V3" strokeLinecap="round" />
+			<path d="M10 13v4a4 4 0 0 0 8 0v-2" strokeLinecap="round" />
+			<circle cx="18" cy="11" r="2" />
 		</svg>
 	);
 }
@@ -89,18 +99,13 @@ function Badge({ text, tone = 'default' }: { text: string; tone?: 'default' | 's
 	return <span className={`ref-settings-plugins-badge ref-settings-plugins-badge--${tone}`}>{text}</span>;
 }
 
-export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
+export function SettingsPluginsPanel({ shell }: Props) {
 	const { t } = useI18n();
 	const [state, setState] = useState<PluginPanelState | null>(null);
 	const [runtimeState, setRuntimeState] = useState<PluginRuntimeState | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
-	const [sourceInput, setSourceInput] = useState('');
-	const [search, setSearch] = useState('');
-	const deferredSearch = useDeferredValue(search);
 	const [toast, setToast] = useState<ToastState>(null);
-	const [expandedByMarketplace, setExpandedByMarketplace] = useState<Record<string, boolean>>({});
-	const [installScope, setInstallScope] = useState<PluginInstallScope>('user');
 	// info 升级 dry-run 预览弹窗（预览确认后才触发真实升级）
 	const [upgradePreview, setUpgradePreview] = useState<{
 		pluginName: string;
@@ -109,14 +114,32 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 		rows: PluginUpgradePreviewRow[];
 	} | null>(null);
 	const [upgradeBusy, setUpgradeBusy] = useState(false);
+	// info 插件配置弹窗目标（null 表示关闭）
+	const [configTarget, setConfigTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	// info DSH 行配置视图目标（官方 plugins.row.config 槽：包内有注册时点配置切到该视图，null 表示关闭）
+	const [rowConfigTarget, setRowConfigTarget] = useState<{
+		pluginId: string;
+		pluginName: string;
+		rowId: string;
+		description: string | null;
+	} | null>(null);
+	// info 插件诊断弹窗目标（null 表示关闭）
+	const [doctorTarget, setDoctorTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	// info bundle patch 行级开关弹窗（null 表示关闭；行视图来自 plugins:listBundleRows）
+	const [bundleRowsTarget, setBundleRowsTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	const [bundleRows, setBundleRows] = useState<PluginBundleRowRow[]>([]);
+	const [bundleRowsBusyId, setBundleRowsBusyId] = useState<string | null>(null);
 	const toastTimerRef = useRef<number | null>(null);
 	const toastExitTimerRef = useRef<number | null>(null);
 
-	useEffect(() => {
-		if (!workspaceOpen && installScope === 'project') {
-			setInstallScope('user');
-		}
-	}, [workspaceOpen, installScope]);
+	// info 插件客户端槽位装配已移交全局挂载点 PluginSlotActivatorMount（避免双挂载互踩回收）
+	// info 订阅槽位注册表版本：插件异步激活注册 rowConfig 贡献后，配置入口与切页视图自动刷新
+	const slotVersion = useSyncExternalStore(
+		pluginSlotRegistry.subscribe,
+		pluginSlotRegistry.getVersion,
+		pluginSlotRegistry.getVersion,
+	);
+	void slotVersion;
 
 	const clearToastTimer = useCallback(() => {
 		if (toastTimerRef.current !== null) {
@@ -173,15 +196,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 			])) as [PluginPanelState, PluginRuntimeState];
 			setState(next);
 			setRuntimeState(runtime);
-			setExpandedByMarketplace((prev) => {
-				const nextMap = { ...prev };
-				for (const marketplace of next.marketplaces) {
-					if (nextMap[marketplace.name] == null) {
-						nextMap[marketplace.name] = true;
-					}
-				}
-				return nextMap;
-			});
 		} catch (error) {
 			setToastText('error', error instanceof Error ? error.message : t('settings.plugins.loadFailed'));
 		} finally {
@@ -192,41 +206,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	useEffect(() => {
 		void loadState();
 	}, [loadState]);
-
-	// info 安装任务（进度/取消/失败原因；成功后刷新面板）
-	const installJob = usePluginInstallJob({
-		shell,
-		onSucceeded: () => {
-			setToastText('success', t('settings.plugins.pluginInstalled'));
-			void loadState();
-		},
-	});
-
-	// 挂载时幂等导入编码 CLI 已知市场源（本地物化优先零网络接入），有新增才提示并刷新列表
-	useEffect(() => {
-		let cancelled = false;
-		const importCliMarkets = async () => {
-			if (!shell) {
-				return;
-			}
-			try {
-				const result = (await shell.invoke('plugins:importCliMarketplaces')) as {
-					imported?: Array<{ name: string }>;
-				};
-				const count = Array.isArray(result?.imported) ? result.imported.length : 0;
-				if (!cancelled && count > 0) {
-					setToastText('success', t('settings.plugins.cliImported', { count }));
-					void loadState();
-				}
-			} catch {
-				// info 导入失败静默：不影响面板正常加载
-			}
-		};
-		void importCliMarkets();
-		return () => {
-			cancelled = true;
-		};
-	}, [loadState, setToastText, shell, t]);
 
 	useEffect(() => {
 		if (!shell?.subscribePluginsChanged) {
@@ -245,53 +224,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 		[clearToastTimer]
 	);
 
-	const sourceExamples = useMemo(
-		() => ['anthropics/claude-code-plugins', 'https://example.com/marketplace.json', './plugins-marketplace'],
-		[]
-	);
-
-	const searchQuery = deferredSearch.trim().toLowerCase();
-
-	const installedPlugins = useMemo(() => {
-		if (!state) {
-			return [];
-		}
-		if (!searchQuery) {
-			return state.installed;
-		}
-		return state.installed.filter((item) => {
-			const haystack = [item.pluginName, item.marketplaceName ?? '', item.description ?? '', item.scope].join(' ').toLowerCase();
-			return haystack.includes(searchQuery);
-		});
-	}, [state, searchQuery]);
-
-	const marketplaces = useMemo(() => {
-		if (!state) {
-			return [];
-		}
-		if (!searchQuery) {
-			return state.marketplaces;
-		}
-		return state.marketplaces
-			.map((marketplace) => ({
-				...marketplace,
-				plugins: marketplace.plugins.filter((plugin) => {
-					const haystack = [
-						marketplace.name,
-						marketplace.description ?? '',
-						plugin.name,
-						plugin.description ?? '',
-						plugin.category ?? '',
-						plugin.tags.join(' '),
-						plugin.sourceKind,
-					]
-						.join(' ')
-						.toLowerCase();
-					return haystack.includes(searchQuery);
-				}),
-			}))
-			.filter((marketplace) => marketplace.plugins.length > 0 || marketplace.name.toLowerCase().includes(searchQuery));
-	}, [state, searchQuery]);
+	const installedPlugins = useMemo(() => state?.installed ?? [], [state]);
 
 	const runtimeByInstallDir = useMemo(() => {
 		const conflicts = runtimeState?.contributionConflicts ?? [];
@@ -350,101 +283,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 			}
 		},
 		[loadState, shell, t, setToastText]
-	);
-
-	const handleAddMarketplace = useCallback(async () => {
-		// info 请求进行中忽略重复触发（按钮禁用 + 回车提交共用同一守卫）
-		if (busyKey === 'add-marketplace') {
-			return;
-		}
-		const input = sourceInput.trim();
-		if (!input) {
-			setToastText('error', t('settings.plugins.emptySource'));
-			return;
-		}
-		const ok = await invokePluginAction(
-			'add-marketplace',
-			'plugins:addMarketplace',
-			{ input },
-			t('settings.plugins.marketplaceAdded')
-		);
-		if (ok) {
-			setSourceInput('');
-		}
-	}, [busyKey, invokePluginAction, setToastText, sourceInput, t]);
-
-	const handleRefreshMarketplace = useCallback(
-		async (name: string) => {
-			await invokePluginAction(
-				`refresh:${name}`,
-				'plugins:refreshMarketplace',
-				{ name },
-				t('settings.plugins.marketplaceRefreshed')
-			);
-		},
-		[invokePluginAction, t]
-	);
-
-	const handleRefreshAll = useCallback(async () => {
-		if (!state || !shell) {
-			return;
-		}
-		const refreshable = state.marketplaces.filter((item) => item.canRefresh);
-		if (refreshable.length === 0) {
-			setToastText('info', t('settings.plugins.noRefreshableMarketplaces'));
-			return;
-		}
-		setBusyKey('refresh-all');
-		try {
-			for (const marketplace of refreshable) {
-				const result = (await shell.invoke('plugins:refreshMarketplace', { name: marketplace.name })) as {
-					ok?: boolean;
-					error?: string;
-				};
-				if (!result?.ok) {
-					setToastText('error', result?.error || t('settings.plugins.operationFailed'));
-					return;
-				}
-			}
-			setToastText('success', t('settings.plugins.marketplaceRefreshedAll'));
-			await loadState();
-		} catch (error) {
-			setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
-		} finally {
-			setBusyKey(null);
-		}
-	}, [loadState, setToastText, shell, state, t]);
-
-	const handleRemoveMarketplace = useCallback(
-		async (name: string) => {
-			// info 统一确认框（挂窗口根容器），确认后按钮自动进入 loading
-			settingsOverlayConfirm({
-				title: t('settings.plugins.removeMarketplaceTitle'),
-				content: t('settings.plugins.confirmRemoveMarketplace', { name }),
-				okText: t('common.confirm'),
-				cancelText: t('common.cancel'),
-				danger: true,
-				onOk: async () => {
-					await invokePluginAction(
-						`remove:${name}`,
-						'plugins:removeMarketplace',
-						{ name },
-						t('settings.plugins.marketplaceRemoved')
-					);
-				},
-			});
-		},
-		[invokePluginAction, t]
-	);
-
-	const handleInstall = useCallback(
-		async (marketplaceName: string, pluginName: string) => {
-			if (installJob.running) {
-				return;
-			}
-			await installJob.start({ marketplaceName, pluginName, scope: installScope });
-		},
-		[installJob, installScope]
 	);
 
 	const handlePreviewUpgrade = useCallback(
@@ -519,6 +357,65 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 			);
 		},
 		[invokePluginAction, t]
+	);
+
+	// info 打开 bundle patch 行级开关弹窗（无 patch 层的插件提示空集）
+	const handleOpenBundleRows = useCallback(
+		async (installDir: string, pluginName: string) => {
+			if (!shell) {
+				return;
+			}
+			try {
+				const result = (await shell.invoke('plugins:listBundleRows', { installDir })) as {
+					ok?: boolean;
+					error?: string;
+					rows?: PluginBundleRowRow[];
+				};
+				if (!result?.ok) {
+					setToastText('error', result?.error || t('settings.plugins.operationFailed'));
+					return;
+				}
+				const rows = Array.isArray(result.rows) ? result.rows : [];
+				if (rows.length === 0) {
+					setToastText('info', t('settings.plugins.bundleRowsEmpty'));
+					return;
+				}
+				setBundleRows(rows);
+				setBundleRowsTarget({ installDir, pluginName });
+			} catch (error) {
+				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
+			}
+		},
+		[shell, setToastText, t]
+	);
+
+	// info 改写行级开关（主进程写入 disabled 后热重载生效，返回新行视图刷新列表）
+	const handleToggleBundleRow = useCallback(
+		async (installDir: string, rowId: string, disabled: boolean) => {
+			if (!shell) {
+				return;
+			}
+			setBundleRowsBusyId(rowId);
+			try {
+				const result = (await shell.invoke('plugins:setBundleRowDisabled', { installDir, rowId, disabled })) as {
+					ok?: boolean;
+					error?: string;
+					rows?: PluginBundleRowRow[];
+				};
+				if (!result?.ok) {
+					setToastText('error', result?.error || t('settings.plugins.operationFailed'));
+					return;
+				}
+				setBundleRows(Array.isArray(result.rows) ? result.rows : []);
+				setToastText('success', t('settings.plugins.bundleRowToggled'));
+				await loadState();
+			} catch (error) {
+				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
+			} finally {
+				setBundleRowsBusyId(null);
+			}
+		},
+		[shell, setToastText, t, loadState]
 	);
 
 	const handleUninstall = useCallback(
@@ -621,36 +518,36 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 		);
 	}
 
+	// info 官方 Plugin Manager 行配置视图：面板内状态切换（非弹窗），面包屑返回插件列表。
+	//      展现形式对齐官方 RowDetail（标题区 + summary/page detailSections），仅颜色随 IDE 主题。
+	if (rowConfigTarget) {
+		return (
+			<div className="ref-settings-panel ref-settings-panel--plugins">
+				<DshRowConfigView
+					shell={shell}
+					pluginId={rowConfigTarget.pluginId}
+					pluginName={rowConfigTarget.pluginName}
+					rowId={rowConfigTarget.rowId}
+					description={rowConfigTarget.description ?? undefined}
+					onBack={() => setRowConfigTarget(null)}
+				/>
+			</div>
+		);
+	}
+
 	return (
 		<div className="ref-settings-panel ref-settings-panel--plugins">
 			<p className="ref-settings-lead">{t('settings.plugins.lead')}</p>
 
-			<PluginInstallProgressCard
-				job={installJob.job}
-				starting={installJob.starting}
-				cancelling={installJob.cancelling}
-				onCancel={() => void installJob.cancel()}
-				onRetry={() => void installJob.retry()}
-			/>
+			<PluginAutoUpdateCard shell={shell} onApplied={() => void loadState()} />
 
 			<section className="ref-settings-agent-section">
-				<div className="ref-settings-agent-section-head ref-settings-agent-section-head--wrap">
-					<h2 className="ref-settings-agent-section-title">{t('settings.plugins.marketplacesTitle')}</h2>
-					<div className="ref-settings-agent-head-actions">
-						<button
-							type="button"
-							className="ref-settings-agent-new-btn"
-							onClick={() => void handleRefreshAll()}
-							disabled={busyKey === 'refresh-all'}
-						>
-							<IconRefresh />
-							<span>{t('settings.plugins.refreshAll')}</span>
-						</button>
+				<div className="ref-settings-agent-section-head">
+					<div className="ref-settings-agent-section-head ref-settings-agent-section-head--wrap">
+						<h2 className="ref-settings-agent-section-title">{t('settings.plugins.installedTitle')}</h2>
 					</div>
 				</div>
-				<p className="ref-settings-agent-section-desc">{t('settings.plugins.marketplacesDesc')}</p>
-
-				<PluginAutoUpdateCard shell={shell} onApplied={() => void loadState()} />
+				<p className="ref-settings-agent-section-desc">{t('settings.plugins.installedDesc')}</p>
 
 				<div className="ref-settings-plugins-root-grid">
 					<div className="ref-settings-agent-card ref-settings-plugins-root-card">
@@ -727,212 +624,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 					</div>
 				</div>
 
-				<div className="ref-settings-agent-card ref-settings-plugins-source-card">
-					<div className="ref-settings-plugins-add-row">
-						<label className="ref-settings-field ref-settings-plugins-source-field">
-							<span>{t('settings.plugins.sourceLabel')}</span>
-							<input
-								value={sourceInput}
-								onChange={(event) => setSourceInput(event.target.value)}
-								placeholder={t('settings.plugins.sourcePlaceholder')}
-								spellCheck={false}
-								onKeyDown={(event) => {
-									if (event.key === 'Enter') {
-										event.preventDefault();
-										void handleAddMarketplace();
-									}
-								}}
-							/>
-						</label>
-						<button
-							type="button"
-							className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
-							onClick={() => void handleAddMarketplace()}
-							disabled={busyKey === 'add-marketplace'}
-							aria-busy={busyKey === 'add-marketplace'}
-						>
-							<IconPlug />
-							<span>
-								{busyKey === 'add-marketplace'
-									? t('common.loading')
-									: t('settings.plugins.addMarketplace')}
-							</span>
-						</button>
-					</div>
-					<p className="ref-settings-proxy-hint">{t('settings.plugins.examplesLabel')}: {sourceExamples.join('  ·  ')}</p>
-				</div>
-
-				<div className="ref-settings-plugins-search-row">
-					<label className="ref-settings-field ref-settings-plugins-search-field">
-						<span>{t('settings.plugins.searchLabel')}</span>
-						<input
-							value={search}
-							onChange={(event) => setSearch(event.target.value)}
-							placeholder={t('settings.plugins.searchPlaceholder')}
-							spellCheck={false}
-						/>
-					</label>
-					<label className="ref-settings-field ref-settings-plugins-scope-field">
-						<span>{t('settings.plugins.installScope')}</span>
-						<VoidSelect
-							ariaLabel={t('settings.plugins.installScope')}
-							value={installScope}
-							onChange={(value) => setInstallScope(value === 'project' ? 'project' : 'user')}
-							options={[
-								{ value: 'user', label: t('settings.plugins.userScope') },
-								{ value: 'project', label: t('settings.plugins.projectScope'), disabled: !workspaceOpen },
-							]}
-						/>
-					</label>
-				</div>
-
-				<div className="ref-settings-plugins-marketplace-list">
-					{marketplaces.length === 0 ? (
-						<div className="ref-settings-plugins-empty">{t('settings.plugins.marketplacesEmpty')}</div>
-					) : null}
-					{marketplaces.map((marketplace) => {
-						const open = expandedByMarketplace[marketplace.name] !== false;
-						return (
-							<div key={marketplace.name} className="ref-settings-agent-card ref-settings-plugins-marketplace-card">
-								<div className="ref-settings-plugins-marketplace-top">
-									<button
-										type="button"
-										className="ref-settings-plugins-marketplace-toggle"
-										onClick={() =>
-											setExpandedByMarketplace((prev) => ({
-												...prev,
-												[marketplace.name]: !open,
-											}))
-										}
-									>
-										<span className="ref-settings-plugins-marketplace-toggle-icon">
-											<IconChevron open={open} />
-										</span>
-										<div className="ref-settings-plugins-marketplace-summary">
-											<div className="ref-settings-plugins-marketplace-title-row">
-												<strong className="ref-settings-agent-card-title">{marketplace.name}</strong>
-												<Badge text={t(marketplaceSourceKindI18nKey(marketplace.sourceKind))} />
-												<Badge text={t('settings.plugins.pluginCount', { count: String(marketplace.pluginCount) })} />
-											</div>
-											<p className="ref-settings-agent-card-desc">
-												{marketplace.description || marketplace.sourceLabel}
-											</p>
-										</div>
-									</button>
-									<div className="ref-settings-plugins-marketplace-toolbar">
-										<button
-											type="button"
-											className="ref-settings-plugins-marketplace-action-btn"
-											onClick={() => revealPath(marketplace.installLocation)}
-											title={t('settings.plugins.reveal')}
-										>
-											<IconFolder />
-											<span>{t('settings.plugins.reveal')}</span>
-										</button>
-										<button
-											type="button"
-											className="ref-settings-plugins-marketplace-action-btn"
-											onClick={() => void handleRefreshMarketplace(marketplace.name)}
-											disabled={!marketplace.canRefresh || busyKey === `refresh:${marketplace.name}`}
-											title={t('settings.plugins.refresh')}
-										>
-											<IconRefresh />
-											<span>{t('settings.plugins.refresh')}</span>
-										</button>
-										<button
-											type="button"
-											className="ref-settings-plugins-marketplace-action-btn"
-											onClick={() => void handleRemoveMarketplace(marketplace.name)}
-											disabled={busyKey === `remove:${marketplace.name}`}
-											title={t('settings.plugins.remove')}
-										>
-											<IconTrash />
-											<span>{t('settings.plugins.remove')}</span>
-										</button>
-									</div>
-								</div>
-								{open ? (
-									<div className="ref-settings-plugins-marketplace-body">
-										<div className="ref-settings-plugins-path-block">{marketplace.installLocation}</div>
-										{marketplace.error ? (
-											<div className="ref-settings-plugins-inline-error">{marketplace.error}</div>
-										) : null}
-										<div className="ref-settings-plugins-plugin-grid">
-											{marketplace.plugins.length === 0 ? (
-												<div className="ref-settings-plugins-empty ref-settings-plugins-empty--inline">
-													{t('settings.plugins.pluginsEmpty')}
-												</div>
-											) : null}
-											{marketplace.plugins.map((plugin) => {
-												const installInSelectedScope = plugin.installs.find((item) => item.scope === installScope);
-												return (
-													<div key={`${marketplace.name}:${plugin.name}`} className="ref-settings-plugins-plugin-card">
-														<div className="ref-settings-plugins-plugin-head">
-															<div>
-																<div className="ref-settings-plugins-plugin-title-row">
-																	<strong>{plugin.name}</strong>
-																	{plugin.version ? <Badge text={`v${plugin.version}`} /> : null}
-																</div>
-																<p className="ref-settings-agent-card-desc">
-																	{plugin.description || t('settings.plugins.noDescription')}
-																</p>
-															</div>
-															<button
-																type="button"
-																className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
-																onClick={() => void handleInstall(marketplace.name, plugin.name)}
-																disabled={Boolean(installInSelectedScope) || installJob.running}
-															>
-																<span>
-																	{installInSelectedScope
-																		? t('settings.plugins.installedInScope')
-																		: installJob.running &&
-																			  installJob.activeParams?.marketplaceName === marketplace.name &&
-																			  installJob.activeParams?.pluginName === plugin.name
-																			? t('market.card.installing')
-																			: t('settings.plugins.install')}
-																</span>
-															</button>
-														</div>
-														<div className="ref-settings-plugins-badge-row">
-															<Badge text={t(pluginSourceKindI18nKey(plugin.sourceKind))} />
-															{plugin.category ? <Badge text={plugin.category} /> : null}
-															{plugin.tags.slice(0, 3).map((tag) => (
-																<Badge key={tag} text={tag} />
-															))}
-														</div>
-														{plugin.installs.length > 0 ? (
-															<div className="ref-settings-plugins-install-row">
-																{plugin.installs.map((install) => (
-																	<Badge
-																		key={`${install.installDir}:${install.scope}`}
-																		text={`${t(`settings.plugins.scopeShort.${install.scope}`)} · ${
-																			install.enabled
-																				? t('settings.plugins.enabled')
-																				: t('settings.plugins.disabled')
-																		}`}
-																		tone={install.enabled ? 'success' : 'warn'}
-																	/>
-																))}
-															</div>
-														) : null}
-													</div>
-												);
-											})}
-										</div>
-									</div>
-								) : null}
-							</div>
-						);
-					})}
-				</div>
-			</section>
-
-			<section className="ref-settings-agent-section">
-				<div className="ref-settings-agent-section-head">
-					<h2 className="ref-settings-agent-section-title">{t('settings.plugins.installedTitle')}</h2>
-				</div>
-				<p className="ref-settings-agent-section-desc">{t('settings.plugins.installedDesc')}</p>
 				{(state?.caseConflicts.length ?? 0) > 0 ? (
 					<div className="ref-settings-plugins-inline-error">
 						<strong>{t('settings.plugins.caseConflict.title')}</strong>
@@ -1019,6 +710,47 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 									>
 										<span>{plugin.enabled ? t('settings.plugins.disable') : t('settings.plugins.enable')}</span>
 									</button>
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => {
+											// info 官方 plugins.row.config 语义：包内有行配置视图注册时点配置进该视图，
+											//      否则回落 Schemastery schema 弹窗（自有格式插件）
+											const pluginId = `${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`;
+											if (countRowConfigContributions(pluginId) > 0) {
+												setRowConfigTarget({
+													pluginId,
+													pluginName: plugin.displayName,
+													rowId: plugin.pluginName,
+													description: plugin.description,
+												});
+											} else {
+												setConfigTarget({ installDir: plugin.installDir, pluginName: plugin.displayName });
+											}
+										}}
+										title={t('settings.plugins.config.open')}
+									>
+										<IconSettings />
+										<span>{t('settings.plugins.config.open')}</span>
+									</button>
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => void handleOpenBundleRows(plugin.installDir, plugin.displayName)}
+										title={t('settings.plugins.bundleRowsTitle')}
+									>
+										<IconPlug />
+										<span>{t('settings.plugins.bundleRowsTitle')}</span>
+									</button>
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => setDoctorTarget({ installDir: plugin.installDir, pluginName: plugin.displayName })}
+										title={t('settings.plugins.doctor.open')}
+									>
+										<IconStethoscope />
+										<span>{t('settings.plugins.doctor.open')}</span>
+									</button>
 									{plugin.marketplaceName ? (
 										<button
 											type="button"
@@ -1083,6 +815,36 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 					}
 				}}
 			/>
+			{/* 插件配置弹窗：字段由插件 Config schema 投影，保存后热更 */}
+			<PluginConfigModal
+				shell={shell}
+				installDir={configTarget?.installDir ?? null}
+				pluginName={configTarget?.pluginName ?? ''}
+				onSaved={() => void loadState()}
+				onClose={() => setConfigTarget(null)}
+			/>
+
+			{/* 插件诊断弹窗：四类证据（清单/依赖服务/环境前置/激活态）只读展示 */}
+			<PluginDoctorModal
+				shell={shell}
+				installDir={doctorTarget?.installDir ?? null}
+				pluginName={doctorTarget?.pluginName ?? ''}
+				onClose={() => setDoctorTarget(null)}
+			/>
+
+			{/* bundle patch 行级开关弹窗：官方 override 行语义（写入 disabled 即热重载生效） */}
+			<PluginBundleRowsModal
+				open={bundleRowsTarget != null}
+				pluginName={bundleRowsTarget?.pluginName ?? ''}
+				rows={bundleRows}
+				busyRowId={bundleRowsBusyId}
+				onToggle={(rowId, disabled) =>
+					void handleToggleBundleRow(bundleRowsTarget?.installDir ?? '', rowId, disabled)
+				}
+				onClose={() => setBundleRowsTarget(null)}
+			/>
+
+			{/* 危险操作确认：vite 侧统一为 settingsOverlayConfirm（挂窗口根容器），不再使用 EditorThemeModal */}
 		</div>
 	);
 }

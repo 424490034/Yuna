@@ -4,129 +4,40 @@
  * 新副本先复制到目标同级的临时目录，旧目录改名备份后再把新目录切到目标位；
  * 任一步失败都会回滚旧目录，新目录已就位后旧副本删除失败只残留磁盘占用。
  * 崩溃遗留的 `.staging` / `.previous` 目录会在启动清扫或下次替换前回收。
+ *
+ * 同步版用于普通复制；异步版用于提交前需要 await 的场景（安装期构建脚本）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { replacePathAtomicallySync } from '../../core/atomicFile';
 import { safeRemove } from './pluginFs';
+import {
+  cleanupReplacementResiduesForTarget,
+  commitStagedDirectory,
+  commitStagedFile,
+  replaceSuffix,
+  trackResidue,
+  untrackResidue,
+} from './marketplaceReplaceCore';
 
-/** 残留目录回收的默认时限（毫秒） */
-const RESIDUE_MIN_AGE_MS = 10 * 60 * 1000;
+export {
+  cleanupMarketplaceReplacementResidues,
+  cleanupReplacementResiduesForTarget,
+  type CleanupReplacementResiduesOptions,
+} from './marketplaceReplaceCore';
 
-/** 当前进程正在操作的残留路径（避免误删进行中的目录） */
-const activeResiduePaths = new Set<string>();
+/**
+ * 复制过程统一剔除的目录名：.git 是版本库元数据；node_modules 内含包管理器
+ * 符号链接/junction，普通权限复制必然 EPERM，依赖一律由安装期物化器接管。
+ */
+const STAGE_EXCLUDED_DIR_NAMES = new Set(['.git', 'node_modules']);
 
-/** 残留清扫选项 */
-export interface CleanupReplacementResiduesOptions {
-  /** 仅清理早于该时长的残留（毫秒） */
-  minAgeMs?: number;
-  /** 当前时间函数（供测试注入） */
-  now?: () => number;
-}
-
-/** 读取错误码（非对象或无 code 时返回 undefined） */
-function errorCodeOf(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null || !('code' in error)) {
-    return undefined;
-  }
-  const code: unknown = error.code;
-  return typeof code === 'string' ? code : undefined;
-}
-
-/** 生成同级的临时替换路径后缀 */
-function replaceSuffix(): string {
-  return `${process.pid}.${Date.now()}`;
-}
-
-/** 判断条目名是否为目标路径的残留（<目标名>.<pid>.<时间>.staging|previous） */
-function isTargetResidueName(name: string, targetBase: string): boolean {
-  const prefix = `${targetBase}.`;
-  if (!name.startsWith(prefix)) {
-    return false;
-  }
-  return /^\d+\.\d+\.(?:staging|previous)$/.test(name.slice(prefix.length));
-}
-
-/** 判断条目名是否符合本模块的残留命名格式 */
-function isModuleResidueName(name: string): boolean {
-  return /^.+\.\d+\.\d+\.(?:staging|previous)$/.test(name);
-}
-
-/** 判断残留是否超过时限且不在当前操作中 */
-function shouldRemoveResidue(
-  fullPath: string,
-  options: Required<CleanupReplacementResiduesOptions>,
-): boolean {
-  if (activeResiduePaths.has(path.resolve(fullPath))) {
-    return false;
-  }
-  try {
-    const stats = fs.statSync(fullPath);
-    return options.now() - stats.mtimeMs >= options.minAgeMs;
-  } catch {
-    return false;
-  }
-}
-
-/** 清理指定目标路径的陈年残留（只处理本模块命名格式） */
-export function cleanupReplacementResiduesForTarget(
-  targetPath: string,
-  options: CleanupReplacementResiduesOptions = {},
-): number {
-  const resolvedOptions = {
-    minAgeMs: options.minAgeMs ?? RESIDUE_MIN_AGE_MS,
-    now: options.now ?? Date.now,
-  };
-  const parentDir = path.dirname(targetPath);
-  const targetBase = path.basename(targetPath);
-  let removed = 0;
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(parentDir);
-  } catch {
-    return 0;
-  }
-  for (const name of entries) {
-    if (!isTargetResidueName(name, targetBase)) {
-      continue;
-    }
-    const fullPath = path.join(parentDir, name);
-    if (shouldRemoveResidue(fullPath, resolvedOptions)) {
-      safeRemove(fullPath);
-      removed += 1;
-    }
-  }
-  return removed;
-}
-
-/** 清扫目录下所有本模块陈年残留（启动期使用） */
-export function cleanupMarketplaceReplacementResidues(
-  rootDir: string,
-  options: CleanupReplacementResiduesOptions = {},
-): number {
-  const resolvedOptions = {
-    minAgeMs: options.minAgeMs ?? RESIDUE_MIN_AGE_MS,
-    now: options.now ?? Date.now,
-  };
-  let removed = 0;
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(rootDir);
-  } catch {
-    return 0;
-  }
-  for (const name of entries) {
-    if (!isModuleResidueName(name)) {
-      continue;
-    }
-    const fullPath = path.join(rootDir, name);
-    if (shouldRemoveResidue(fullPath, resolvedOptions)) {
-      safeRemove(fullPath);
-      removed += 1;
-    }
-  }
-  return removed;
+/** 复制源目录到 staging（剔除 .git 与 node_modules） */
+function stageDirectory(sourcePath: string, stagingPath: string): void {
+  fs.cpSync(sourcePath, stagingPath, {
+    recursive: true,
+    filter: (src) => !STAGE_EXCLUDED_DIR_NAMES.has(path.basename(src)),
+  });
 }
 
 /**
@@ -146,67 +57,33 @@ function copyPathReplacingInternal(
   const stagingPath = `${targetPath}.${suffix}.staging`;
   if (stats.isDirectory()) {
     const previousPath = `${targetPath}.${suffix}.previous`;
-    const stagingKey = path.resolve(stagingPath);
-    const previousKey = path.resolve(previousPath);
-    activeResiduePaths.add(stagingKey);
-    activeResiduePaths.add(previousKey);
+    trackResidue(stagingPath);
+    trackResidue(previousPath);
     safeRemove(stagingPath);
     try {
       // info 新副本先落临时目录：复制失败不会破坏正在使用的旧目录
-      fs.cpSync(sourcePath, stagingPath, {
-        recursive: true,
-        filter: (src) => path.basename(src) !== '.git',
-      });
+      stageDirectory(sourcePath, stagingPath);
       beforeCommit?.(stagingPath);
-      let movedAside = false;
-      try {
-        // info 旧目录先改名备份：Windows 目标被占用时同样走有界重试
-        replacePathAtomicallySync(targetPath, previousPath);
-        movedAside = true;
-      } catch (error) {
-        if (errorCodeOf(error) !== 'ENOENT') {
-          throw error;
-        }
-      }
-      try {
-        replacePathAtomicallySync(stagingPath, targetPath);
-      } catch (error) {
-        if (movedAside) {
-          try {
-            replacePathAtomicallySync(previousPath, targetPath);
-          } catch (rollbackError) {
-            throw new Error(
-              `Failed to replace ${targetPath} and restore the previous copy: ${String(rollbackError)}`,
-              { cause: error },
-            );
-          }
-        }
-        throw error;
-      }
-      if (movedAside) {
-        // info 新目录已就位：旧目录删除失败只残留磁盘占用
-        safeRemove(previousPath);
-      }
+      commitStagedDirectory(stagingPath, targetPath, previousPath);
       return;
     } catch (error) {
       safeRemove(stagingPath);
       throw error;
     } finally {
-      activeResiduePaths.delete(stagingKey);
-      activeResiduePaths.delete(previousKey);
+      untrackResidue(stagingPath);
+      untrackResidue(previousPath);
     }
   }
-  const stagingKey = path.resolve(stagingPath);
-  activeResiduePaths.add(stagingKey);
+  trackResidue(stagingPath);
   try {
     fs.copyFileSync(sourcePath, stagingPath);
     beforeCommit?.(stagingPath);
-    replacePathAtomicallySync(stagingPath, targetPath);
+    commitStagedFile(stagingPath, targetPath);
   } catch (error) {
     safeRemove(stagingPath);
     throw error;
   } finally {
-    activeResiduePaths.delete(stagingKey);
+    untrackResidue(stagingPath);
   }
 }
 
@@ -227,4 +104,54 @@ export function copyPathReplacingWithValidation(
   validate: (stagingPath: string) => void,
 ): void {
   copyPathReplacingInternal(sourcePath, targetPath, validate);
+}
+
+/**
+ * 复制路径并在提交前执行异步校验；校验失败时丢弃副本、保留旧目录。
+ *
+ * 用于提交前需要等待外部过程完成的场景（插件安装期构建脚本）。
+ *
+ * @param sourcePath 源路径
+ * @param targetPath 目标路径
+ * @param validate 新副本校验（抛错即拒绝提交）
+ */
+export async function copyPathReplacingWithAsyncValidation(
+  sourcePath: string,
+  targetPath: string,
+  validate: (stagingPath: string) => Promise<void>,
+): Promise<void> {
+  cleanupReplacementResiduesForTarget(targetPath);
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const stats = fs.statSync(sourcePath);
+  const suffix = replaceSuffix();
+  const stagingPath = `${targetPath}.${suffix}.staging`;
+  if (stats.isDirectory()) {
+    const previousPath = `${targetPath}.${suffix}.previous`;
+    trackResidue(stagingPath);
+    trackResidue(previousPath);
+    safeRemove(stagingPath);
+    try {
+      stageDirectory(sourcePath, stagingPath);
+      await validate(stagingPath);
+      commitStagedDirectory(stagingPath, targetPath, previousPath);
+      return;
+    } catch (error) {
+      safeRemove(stagingPath);
+      throw error;
+    } finally {
+      untrackResidue(stagingPath);
+      untrackResidue(previousPath);
+    }
+  }
+  trackResidue(stagingPath);
+  try {
+    fs.copyFileSync(sourcePath, stagingPath);
+    await validate(stagingPath);
+    commitStagedFile(stagingPath, targetPath);
+  } catch (error) {
+    safeRemove(stagingPath);
+    throw error;
+  } finally {
+    untrackResidue(stagingPath);
+  }
 }

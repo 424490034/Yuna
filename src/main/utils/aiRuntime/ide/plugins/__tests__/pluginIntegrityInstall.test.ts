@@ -285,3 +285,46 @@ describe('安装后哈希锁定', () => {
     expect(allowed.ok).toBe(true);
   });
 });
+
+describe('新版 dsh.bundle 形态插件安装', () => {
+  it('仅有 dsh.bundle.patch 声明的插件可正常安装并被运行时识别', async () => {
+    // info 该形态不声明 @deepseek-ai/cordis 对等依赖（对等依赖改为按具体能力包声明），
+    // info 此前会被判为非插件目录而拒绝安装；此处验证整条安装入口已贯通
+    const userRoot = await createTempDir('yuna-bundle-user-');
+    setUserPluginsRoot(userRoot);
+    const sourceDir = await createTempDir('yuna-bundle-src-');
+    await fs.mkdir(path.join(sourceDir, 'lib'), { recursive: true });
+    await fs.writeFile(
+      path.join(sourceDir, 'package.json'),
+      JSON.stringify({
+        name: 'dsh-vendor-bundle',
+        version: '0.7.2',
+        main: 'lib/index.js',
+        peerDependencies: { '@deepseek-ai/dsh-mcp-client': '>=0.2.1-rc.2 <0.3.0' },
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+      }),
+      'utf-8',
+    );
+    await fs.writeFile(
+      path.join(sourceDir, 'cordis.patch.yml'),
+      "- insert:\n    - id: demo\n      name: dsh-vendor-bundle\n",
+      'utf-8',
+    );
+    await fs.writeFile(
+      path.join(sourceDir, 'lib', 'index.js'),
+      'export const name = "demo"\nexport function apply() {}\n',
+      'utf-8',
+    );
+
+    const installed = await installPluginFromDirectoryWithTrust({
+      sourceDir,
+      scope: 'user',
+      allowUntrusted: true,
+    });
+    expect(installed.ok).toBe(true);
+
+    invalidatePluginRuntimeCache();
+    const state = await getPluginRuntimeState(null, { userPluginsRoot: userRoot, overrides: {} });
+    expect(state.plugins.some((plugin) => plugin.pluginName === 'dsh-vendor-bundle')).toBe(true);
+  });
+});

@@ -265,11 +265,43 @@ export async function buildStdioTransport(
   // info 构造前最终检查：取消后不再启动子进程
   throwIfAborted(signal);
 
+  // info Windows 上 SDK StdioClientTransport 用裸 spawn + shell:false，Node ≥22 对 .cmd/.bat
+  // info 直接抛 EINVAL（CVE-2024-27980 安全限制）——这里包装为 cmd.exe /c 启动；
+  // info 用户自配的 .cmd 命令同样受益；POSIX 或非脚本命令不受影响
+  if (
+    isWin &&
+    /\.(cmd|bat)$/i.test(effectiveCommand)
+  ) {
+    args.unshift('/c', effectiveCommand);
+    effectiveCommand = process.env.Comspec || 'cmd.exe';
+    aiLogger.debug(`[McpTransport] wrap cmd.exe /c for script command: ${args[1] ?? ''}`);
+  }
+
+  // info 剥离宿主进程注入的 npm registry/代理变量（值与 process.env 相同视为注入）：
+  // info stdio server 的 npx/uvx 子进程应走用户真实 npm 配置；宿主启动命令行注入的
+  // info dev 夹具 registry（如 NPM_CONFIG_REGISTRY 指向本地假源）会让 npx 404 失败。
+  // info 用户在 server env 显式配置的同名变量位于 connectEnv，合并时优先级更高不受影响。
+  const NPM_INJECTED_ENV_KEYS = [
+    'npm_config_registry',
+    'NPM_CONFIG_REGISTRY',
+    'npm_config_proxy',
+    'npm_config_https_proxy',
+    'NPM_CONFIG_PROXY',
+    'NPM_CONFIG_HTTPS_PROXY',
+    'npm_config_userconfig',
+  ];
+  const sanitizedShellEnv: Record<string, string> = { ...loginShellEnv };
+  for (const key of NPM_INJECTED_ENV_KEYS) {
+    if (sanitizedShellEnv[key] !== undefined && sanitizedShellEnv[key] === process.env[key]) {
+      delete sanitizedShellEnv[key];
+    }
+  }
+
   // info 合并 shell 环境、连接 env 与 process.env；
   // info win32 补 PYTHONUTF8=1 兜底（防 Python 系 server 以 GBK
   // 输出 JSON-RPC 导致解析乱码；用户显式配置时不覆盖）
   const env: Record<string, string> = {
-    ...loginShellEnv,
+    ...sanitizedShellEnv,
     ...connectEnv,
     ...(process.platform === 'win32' && !connectEnv.PYTHONUTF8
       ? { PYTHONUTF8: '1' }

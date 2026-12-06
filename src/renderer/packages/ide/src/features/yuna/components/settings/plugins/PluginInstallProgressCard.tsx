@@ -6,6 +6,7 @@
 import { useMemo } from 'react';
 import { useI18n } from '../../../i18n';
 import { describePluginInstallError } from './pluginInstallErrorText';
+import { PluginBuildApprovalCard } from './PluginBuildApprovalCard';
 import type { PluginInstallJobPhase, PluginInstallJobView } from './usePluginInstallJob';
 
 /** 组件入参 */
@@ -20,6 +21,8 @@ export interface PluginInstallProgressCardProps {
 	onCancel: () => void;
 	/** 重试回调 */
 	onRetry: () => void;
+	/** 构建放行回应回调 */
+	onAnswerBuildApproval: (decision: 'allow' | 'deny', remember: boolean) => Promise<void>;
 }
 
 /** 进度阶段顺序 */
@@ -28,6 +31,7 @@ const PHASE_ORDER: PluginInstallJobPhase[] = [
 	'resolving',
 	'materializing',
 	'verifying',
+	'awaiting-build-approval',
 	'writing',
 	'done',
 ];
@@ -43,7 +47,7 @@ function phaseIndex(phase: PluginInstallJobPhase): number {
 
 /** 安装进度卡片 */
 export function PluginInstallProgressCard(props: PluginInstallProgressCardProps) {
-	const { job, starting, cancelling, onCancel, onRetry } = props;
+	const { job, starting, cancelling, onCancel, onRetry, onAnswerBuildApproval } = props;
 	const { t } = useI18n();
 	const currentIndex = useMemo(() => phaseIndex(job?.phase ?? 'queued'), [job?.phase]);
 	const status = job?.status ?? 'running';
@@ -122,6 +126,9 @@ export function PluginInstallProgressCard(props: PluginInstallProgressCardProps)
 				<p className="ref-settings-proxy-hint ref-settings-plugins-progress-hint">
 					{t('settings.plugins.installRollbackKept')}
 				</p>
+			) : null}
+			{job?.buildApproval ? (
+				<PluginBuildApprovalCard ask={job.buildApproval} onAnswer={onAnswerBuildApproval} />
 			) : null}
 		</div>
 	);

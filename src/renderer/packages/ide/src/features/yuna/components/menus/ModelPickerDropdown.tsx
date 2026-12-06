@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { computeClampedPopoverLayout, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
+import { PLUGIN_MODEL_GROUP, PLUGIN_RUNTIME_REFRESH_EVENT } from '../../utils/modelSelectorIndex';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import { THINKING_EFFORT_IDS } from '../../types/ipcTypes';
 
@@ -12,6 +14,8 @@ export type ModelPickerItem = {
 	subtitle?: string;
 	/** 弱化展示：模型所属提供商名称 */
 	providerLabel?: string;
+	/** 分组标识：同组条目间不重复插入分组标题行（仅首个条目前插入） */
+	group?: string;
 };
 
 const OPTIONS_PANEL_W = 276;
@@ -112,6 +116,14 @@ export function ModelPickerDropdown({
 		const id = window.setTimeout(() => setRendered(false), 120);
 		return () => window.clearTimeout(id);
 	}, [open, rendered]);
+
+	// info 打开时请求刷新插件运行态：llm 目录变化不经过插件启停事件，按需拉取最新插件模型
+	useEffect(() => {
+		if (!open) {
+			return;
+		}
+		window.dispatchEvent(new Event(PLUGIN_RUNTIME_REFRESH_EVENT));
+	}, [open]);
 
 	useEffect(() => {
 		if (open || rendered) {
@@ -216,28 +228,34 @@ export function ModelPickerDropdown({
 		}
 	};
 
-	/** 渲染单个模型行 */
+	/** 渲染单个模型行（插件模型行仅展示：不可选中、不提供编辑/思考档位） */
 	const renderPickerRow = (m: ModelPickerItem) => {
 		const isSel = selectedId === m.id;
 		const rowThink = getThinkingLevel(m.id);
+		// info 是否为插件模型行（本阶段仅展示）
+		const isPluginItem = m.group === PLUGIN_MODEL_GROUP;
 		return (
 			<div
 				key={m.id}
 				role="option"
 				aria-selected={isSel}
+				aria-disabled={isPluginItem || undefined}
 				tabIndex={0}
-				className={`ref-model-dd-row ${isSel ? 'is-selected' : ''}`}
+				className={`ref-model-dd-row ${isSel ? 'is-selected' : ''}${isPluginItem ? ' is-plugin' : ''}`}
 				onMouseEnter={() => setHoveredId(m.id)}
 				onKeyDown={(e) => {
-					if (e.key === 'Enter' || e.key === ' ') {
+					if ((e.key === 'Enter' || e.key === ' ') && !isPluginItem) {
 						e.preventDefault();
 						void onSelectModel(m.id);
 						onClose();
 					}
 				}}
 				onClick={() => {
-					void onSelectModel(m.id);
-					onClose();
+					// info 插件模型仅展示：点击不改变默认模型（调用侧仍走插件适配器路由）
+					if (!isPluginItem) {
+						void onSelectModel(m.id);
+						onClose();
+					}
 				}}
 			>
 				<span className="ref-model-dd-globe" aria-hidden>
@@ -261,18 +279,20 @@ export function ModelPickerDropdown({
 					{m.subtitle ? <span className="ref-model-dd-sub">{m.subtitle}</span> : null}
 				</span>
 				<div className="ref-model-dd-trailing">
-					<button
-						type="button"
-						className="ref-model-dd-edit"
-						onClick={(e) => {
-							e.preventDefault();
-							e.stopPropagation();
-							setOptsModelId(m.id);
-							setOptsOpen(true);
-						}}
-					>
-						{t('modelPicker.edit')}
-					</button>
+					{!isPluginItem ? (
+						<button
+							type="button"
+							className="ref-model-dd-edit"
+							onClick={(e) => {
+								e.preventDefault();
+								e.stopPropagation();
+								setOptsModelId(m.id);
+								setOptsOpen(true);
+							}}
+						>
+							{t('modelPicker.edit')}
+						</button>
+					) : null}
 					{isSel ? (
 						<span className="ref-model-dd-check" aria-hidden>
 							<IconCheck />
@@ -282,6 +302,24 @@ export function ModelPickerDropdown({
 			</div>
 		);
 	};
+
+	/** 渲染模型行序列：首个插件模型行前插入「插件模型」分组标题 */
+	const renderRows = () =>
+		items.map((m, index) => {
+			const showPluginGroupHeader =
+				m.group === PLUGIN_MODEL_GROUP &&
+				(index === 0 || items[index - 1]?.group !== PLUGIN_MODEL_GROUP);
+			return (
+				<Fragment key={m.id}>
+					{showPluginGroupHeader ? (
+						<div className="ref-model-dd-group" role="presentation">
+							{t('modelPicker.groupPlugin')}
+						</div>
+					) : null}
+					{renderPickerRow(m)}
+				</Fragment>
+			);
+		});
 
 	const node = (
 		<div
@@ -317,7 +355,7 @@ export function ModelPickerDropdown({
 								<p className="ref-model-dd-empty-text">{t('modelPicker.emptyHint')}</p>
 							</div>
 						) : null}
-						{items.map((m) => renderPickerRow(m))}
+						{renderRows()}
 					</div>
 					<div className="ref-model-dd-sep" role="separator" />
 					<button type="button" className="ref-model-dd-add" onClick={() => { onAddModels(); onClose(); }}>

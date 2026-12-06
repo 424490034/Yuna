@@ -22541,6 +22541,20 @@ button.ref-scm-section-head--toggle:hover {
   white-space: nowrap;
 }
 
+/* info 模型选择器「插件模型」分组标题行（插件 llm 注册表来源条目） */
+.ref-model-dd-group {
+  padding: 8px 12px 4px;
+  font-size: 11px;
+  font-weight: var(--void-font-weight-medium);
+  color: var(--void-fg-3);
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* info 插件模型行：仅展示态弱化（不可选中/编辑，等待调用侧接线） */
+.ref-model-dd-row.is-plugin {
+  opacity: 0.72;
+}
+
 .ref-model-dd-label {
   font-size: 12px;
   font-weight: 500;
@@ -23916,6 +23930,40 @@ button.ref-scm-section-head--toggle:hover {
   word-break: break-all;
 }
 
+/* bundle patch 行级开关弹窗（PluginBundleRowsModal）：行信息 + 开关按钮 */
+.ref-settings-plugins-bundle-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.ref-settings-plugins-bundle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--void-border-soft);
+  background: color-mix(in srgb, var(--void-bg-0) 90%, transparent);
+}
+
+.ref-settings-plugins-bundle-row-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-settings-plugins-bundle-row-info .ref-settings-plugins-path-block {
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
 .ref-settings-plugins-marketplace-top {
   display: flex;
   align-items: center;
@@ -24064,6 +24112,286 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-1);
 }
 
+/* info 插件配置弹窗滚动容器：字段多的插件不再撑爆视口（沿用本仓钳制范式），滚动含错误区与详情槽位 */
+.ref-settings-plugins-config-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(60vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* info 插件配置表单：字段纵向排列，标签与控件分离，避免字间粘连 */
+.ref-settings-plugins-config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ref-settings-plugins-config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+.ref-settings-plugins-config-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-settings-plugins-config-required {
+  margin-left: 4px;
+  font-style: normal;
+  color: var(--void-danger, #ef4444);
+}
+
+.ref-settings-plugins-config-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--void-fg-3);
+}
+
+.ref-settings-plugins-config-field input[type='text'],
+.ref-settings-plugins-config-field input[type='number'],
+.ref-settings-plugins-config-field textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--void-radius-sm, 8px);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-1);
+  font-size: 12px;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.ref-settings-plugins-config-field textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+/* info 插件配置弹窗内插件自带表单（detail 槽位，label+控件同行布局）：
+   空间不足时按整块换行到下一行，标签文字不折行（避免「前台聚焦时也提醒」
+   之类长文案被压成两行）。作用域仅限弹窗容器内，不影响面板页。 */
+.ref-settings-plugins-config-scroll label {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.ref-settings-plugins-config-scroll label > span {
+  white-space: nowrap;
+}
+
+/* info DSH plugins.row.config 宿主容器：官方 Plugin Manager RowDetail 逐值复刻
+   （detailTop/crumb → detailHead → detailMain → detailSections；PluginManagerPage.module.css
+   官方源值：标题 20px/500、面包屑 12.5px tertiary、rowId 12px mono tertiary、
+   描述 14px secondary、分区间距 32px、页面 max-width 960 + 底部 48px 留白）。
+   仅颜色随 IDE（--dsw-alias-* 经既有别名层映射到 --void-*），结构尺寸对齐官方。 */
+.ref-dsh-rowconfig {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 28px 0 48px;
+  gap: 0;
+}
+
+.ref-dsh-rowconfig > * {
+  width: 100%;
+}
+
+/* 官方 crumb：纯文字钮 + 旋转 chevron，tertiary → hover primary */
+.ref-dsh-rowconfig-top {
+  display: flex;
+  flex-direction: column;
+}
+
+.ref-dsh-rowconfig-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--dsw-alias-label-tertiary, var(--void-fg-3));
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.ref-dsh-rowconfig-crumb:hover {
+  color: var(--dsw-alias-label-primary, var(--void-fg-1));
+}
+
+.ref-dsh-rowconfig-crumb:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, var(--void-accent));
+  outline-offset: 2px;
+}
+
+.ref-dsh-rowconfig-crumbIcon {
+  flex: none;
+  transform: rotate(90deg);
+}
+
+/* 官方 detailHead：标题 20px/500，与面包屑间距 32px */
+.ref-dsh-rowconfig-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 32px 0 0;
+}
+
+.ref-dsh-rowconfig-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  color: var(--dsw-alias-label-primary, var(--void-fg-1));
+}
+
+/* 官方 detailMain：rowId + 描述，间距 8px、距标题 20px */
+.ref-dsh-rowconfig-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 20px;
+}
+
+/* 官方 detailName：12px tertiary + mono，无背景块 */
+.ref-dsh-rowconfig-id {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary, var(--void-fg-3));
+}
+
+.ref-dsh-rowconfig-id code {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+/* 官方 detailDesc：14px secondary（行描述有值时） */
+.ref-dsh-rowconfig-desc {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary, var(--void-fg-2));
+}
+
+/* 官方 detailSections：分区间距 32px、距头部 32px */
+.ref-dsh-rowconfig-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  margin-top: 32px;
+  min-width: 0;
+}
+
+/* info 插件贡献经 .ref-plugin-slot-scope 渲染（Outlet 同款容器）：dsw 别名令牌在此生效 */
+.ref-dsh-rowconfig-sections > .ref-dsh-rowconfig-slot > .ref-plugin-slot-scope {
+  display: contents;
+}
+
+/* info 插件诊断弹窗：结论摘要 + 逐项证据（按级别着色），间距 12px 避免字行粘连 */
+.ref-settings-plugins-doctor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ref-settings-plugins-doctor-summary {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--void-radius-sm, 8px);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--void-fg-1);
+}
+
+.ref-settings-plugins-doctor-summary.is-warn {
+  border-color: color-mix(in srgb, var(--void-status-warn, #f59e0b) 32%, var(--void-border-soft));
+}
+
+.ref-settings-plugins-doctor-summary.is-error {
+  border-color: color-mix(in srgb, var(--void-status-error, #ef4444) 32%, var(--void-border-soft));
+}
+
+.ref-settings-plugins-doctor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ref-settings-plugins-doctor-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--void-radius-sm, 8px);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+.ref-settings-plugins-doctor-row.is-warn {
+  border-color: color-mix(in srgb, var(--void-status-warn, #f59e0b) 28%, var(--void-border-soft));
+}
+
+.ref-settings-plugins-doctor-row.is-error {
+  border-color: color-mix(in srgb, var(--void-status-error, #ef4444) 28%, var(--void-border-soft));
+}
+
+.ref-settings-plugins-doctor-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ref-settings-plugins-doctor-row-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-settings-plugins-doctor-row-status {
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+
+.ref-settings-plugins-doctor-row.is-ok .ref-settings-plugins-doctor-row-status {
+  color: var(--void-status-ok, #22c55e);
+}
+
+.ref-settings-plugins-doctor-row.is-warn .ref-settings-plugins-doctor-row-status {
+  color: var(--void-status-warn, #f59e0b);
+}
+
+.ref-settings-plugins-doctor-row.is-error .ref-settings-plugins-doctor-row-status {
+  color: var(--void-status-error, #ef4444);
+}
+
+.ref-settings-plugins-doctor-target {
+  padding: 2px 8px;
+  border-radius: var(--void-radius-sm, 8px);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2, var(--void-bg-1));
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
 .ref-settings-plugins-marketplace-title-row,
 .ref-settings-plugins-plugin-title-row,
 .ref-settings-plugins-badge-row,
@@ -24157,6 +24485,61 @@ button.ref-scm-section-head--toggle:hover {
 
 .ref-settings-plugins-progress-hint {
   margin: 0;
+}
+
+.ref-settings-plugins-build-scripts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-settings-plugins-build-scripts-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--void-fg-2);
+}
+
+.ref-settings-plugins-build-script-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ref-settings-plugins-build-script-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--void-radius-sm, 8px);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+.ref-settings-plugins-build-script-name {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-settings-plugins-build-script-command {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--void-fg-3);
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+
+.ref-settings-plugins-build-remember {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--void-fg-2);
 }
 
 .ref-settings-plugins-update-list {
@@ -47325,6 +47708,107 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   }
 }
 
+/* info 槽位贡献容器：布局透明（display:contents 不产生额外盒子），仅承载令牌别名作用域与调试标记 */
+.ref-plugin-slot-scope {
+  display: contents;
+}
+
+/* info 插件全屏浮层根容器（shell.overlay）：固定铺满窗口、容器不拦截鼠标，插件子元素自开命中区 */
+.ref-app-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  pointer-events: none;
+}
+
+.ref-app-overlay-root > * {
+  pointer-events: auto;
+}
+
+/* info DSH 生态插件主题令牌别名层：dsh 插件按 --dsw-alias-x / --dsw-radius-x 等令牌取色，
+   本层把别名映射到 --void-x 令牌，插件 UI 无需改造即可随明暗主题自适应。
+   作用域：.ref-plugin-slot-scope（Outlet 贡献子树）与 .yuna-scope（宿主共享弹层容器，
+   插件经 portal 挂回该容器时同样命中）。仅追加映射规则，不新增字面色。 */
+.ref-plugin-slot-scope,
+.yuna-scope {
+  --dsw-alias-bg-base: var(--void-bg-0);
+  --dsw-alias-bg-l1: var(--void-bg-1);
+  --dsw-alias-bg-layer-1: var(--void-bg-1);
+  --dsw-alias-bg-layer-2: var(--void-bg-2);
+  --dsw-alias-bg-layer-3: var(--void-bg-3);
+  --dsw-alias-bg-secondary: var(--void-bg-2);
+  --dsw-alias-bg-mask: var(--void-overlay-scrim);
+  --dsw-alias-bg-mask-1: var(--void-overlay-scrim);
+  --dsw-alias-bg-module-platform: var(--void-bg-1);
+  --dsw-alias-bg-multi-select: var(--void-accent-soft);
+  --dsw-alias-border-l1: var(--void-border-soft);
+  --dsw-alias-border-l2: var(--void-border);
+  --dsw-alias-border-l3: var(--void-border);
+  --dsw-alias-brand-primary: var(--void-accent);
+  --dsw-alias-button-info-fill: var(--void-accent-soft);
+  --dsw-alias-button-info-hover: var(--void-accent-glow);
+  --dsw-alias-interactive-bg-hover: var(--void-bg-2);
+  --dsw-alias-interactive-bg-active: var(--void-bg-3);
+  --dsw-alias-interactive-bg-hover-danger: color-mix(
+    in srgb,
+    var(--void-status-danger) 12%,
+    transparent
+  );
+  --dsw-alias-label-primary: var(--void-fg-0);
+  --dsw-alias-label-primary-foreground: var(--void-accent-contrast);
+  --dsw-alias-label-secondary: var(--void-fg-1);
+  --dsw-alias-label-tertiary: var(--void-fg-2);
+  --dsw-alias-label-quaternary: var(--void-fg-3);
+  --dsw-alias-label-dimmed: var(--void-fg-3);
+  --dsw-alias-label-caption: var(--void-fg-3);
+  --dsw-alias-label-error: var(--void-status-danger-text);
+  --dsw-alias-label-success: var(--void-status-success);
+  --dsw-alias-label-warning: var(--void-status-warning);
+  --dsw-alias-label-caution: var(--void-status-warning);
+  --dsw-alias-label-caution-background: var(--void-bg-2);
+  --dsw-alias-state-business-primary: var(--void-accent);
+  --dsw-alias-state-success-primary: var(--void-status-success);
+  --dsw-alias-state-error-primary: var(--void-status-danger);
+  --dsw-alias-state-error-secondary: var(--void-status-danger);
+  --dsw-alias-state-warn-primary: var(--void-status-warning);
+  --dsw-alias-tooltip-bg: var(--void-bg-2);
+  --dsw-focus-ring-color: var(--void-ring);
+  --dsw-elevation-prominent: var(--void-shadow-card);
+  --dsw-specific-bubble: var(--void-bg-1);
+  --dsw-specific-input-major: var(--void-bg-1);
+  --dsw-specific-menu: var(--void-bg-1);
+  --dsw-static-neutral-00: var(--void-bg-3);
+  --dsw-radius-xs: var(--void-radius-xs);
+  --dsw-radius-sm: var(--void-radius-sm);
+  --dsw-radius-md: var(--void-radius-md);
+  --dsw-radius-lg: var(--void-radius-lg);
+  --dsw-radius-xl: var(--void-radius-xl);
+  --dsw-font-xxxs-11: var(--void-font-size-xs);
+  --dsw-font-xxs-12: var(--void-font-size-sm);
+  --dsw-font-s-14: var(--void-font-size-lg);
+  --ds-ease-in-out: var(--void-ease-out-expo);
+  --ds-transition-duration-fast: 0.12s;
+  --dsw-mask-blur: 8px;
+  --dsw-menu-backdrop-filter: blur(8px);
+  /* info dsh 插件自有的语义色（工作负载档位/推广位）映射到主题状态色与强调色 */
+  --dsm-workbuddy-surface: var(--void-bg-1);
+  --dsm-workbuddy-busy-color: var(--void-accent);
+  --dsm-workbuddy-promo-color: var(--void-accent);
+  --dsm-workbuddy-busy-idle: var(--void-status-success);
+  --dsm-workbuddy-busy-normal: var(--void-status-success);
+  --dsm-workbuddy-busy-busy: var(--void-status-warning);
+  --dsm-workbuddy-busy-congested: var(--void-status-danger);
+  --dsm-workbuddy-busy-unavailable: var(--void-fg-3);
+  --dsm-series-sticky-top: var(--void-bg-1);
+}
+
+/* info 会话头部右侧扩展容器：把插件出口推到上下文条行尾，不挤压左侧胶囊 */
+.ref-context-line-extra {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+
 /* 本地模型网关面板 */
 .ref-settings-panel--local-gateway {
   max-width: 720px;
@@ -48641,6 +49125,33 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   min-width: 0;
 }
 
+/* ===== 右侧栏插件 tab 面板（sidebar.right.tab 槽位贡献承载） ===== */
+.ref-plugin-tab-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px 8px;
+}
+
+/* info 头部标题行：弱化展示，避免与插件内容抢层级 */
+.ref-plugin-tab-head {
+  flex: none;
+  padding: 8px 4px;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* info 正文容器：插件贡献纵向铺满并允许滚动 */
+.ref-plugin-tab-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
 .ref-write-path {
   display: inline-flex;
   align-items: center;

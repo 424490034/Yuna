@@ -84,6 +84,7 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			turnReviewBusy: rest.turnReviewBusy,
 			onKeepTurnEdits: rest.onKeepTurnEdits,
 			onRevertTurnEdits: rest.onRevertTurnEdits,
+			pluginTabPluginId: rest.pluginTabPluginId,
 		}),
 		[
 			closeSidebar,
@@ -146,6 +147,7 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			rest.turnReviewBusy,
 			rest.onKeepTurnEdits,
 			rest.onRevertTurnEdits,
+			rest.pluginTabPluginId,
 		]
 	);
 }

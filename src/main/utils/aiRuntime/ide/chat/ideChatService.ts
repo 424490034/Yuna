@@ -109,6 +109,8 @@ import { configureOfficialEndpoint, countTokensAsync } from './tokenizer/tokeniz
 // info 分词表启动预热纯核心（默认模型目标解析 + 短文本触发词表加载）
 import { resolveTokenizerWarmupTarget, warmupTokenizerTable } from './tokenizer/tokenizerWarmupCore';
 import { buildBlockCountMessages } from './tokenizer/anthropicCountBlockMessages';
+// info plugin_manager 模型工具配置（dsh 官方 8 action 语义；执行层动态加载插件管理服务）
+import { buildPluginManagerToolConfig } from './pluginManagerTool';
 // info 溢出错误签名归类（27 正则 + 413 no body + cause 链；DSH 侧同源复用）
 import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
 // info 线程 entries 进程缓存读取（history://current/full 数据源）
@@ -449,6 +451,27 @@ import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { mergeAgentWithPluginRuntime, getPluginRuntimeState, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
 import { executePluginTool } from '../plugins/pluginToolRuntime';
+import { runWithDshSessionScope } from '../plugins/cordis/services/dshSessionCompat';
+// info 插件贡献的系统提示词段（ctx.systemPrompt 注册结果并入静态段）
+import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostServiceMount';
+import { readActivatedWorkflow, readWorkflowPromptBlock } from '../plugins/workflow/workflowActivationRegistry';
+// info 插件工具执行 around 层（RD10：tools/execute 瀑布短路回放）
+import { runCordisToolExecuteAround } from '../plugins/cordis/cordisToolExecuteWaterfall';
+// info 插件工具执行期的审批/提问应答器（ctx.approval / ctx.userQuestions 落到 IDE 交互卡）
+import { runWithCordisInteraction } from '../plugins/cordis/services/cordisInteractionBridge';
+// info 插件 fs 意图瀑布（写/编辑/删除前护栏 + 写后观测）
+import {
+  deriveFsVersion,
+  dispatchFsIntent,
+  emitFsObserved,
+  verifyFsGuard,
+} from '../plugins/cordis/cordisFsIntentBridge';
+// info 插件事件总线（DSH 事件名派发；无监听零开销）
+import {
+  emitCordisAgentLifecycle,
+  emitCordisAssistantStream,
+  emitCordisToolResult,
+} from '../plugins/cordis/cordisEventBus';
 import {
   ensureHooksApproved,
   isWorkspaceHooksApproved,
@@ -7022,6 +7045,8 @@ function stabilizeThreadSkillPresentation(params: {
 async function recollectAssemblySkills(
   workspaceRoot: string,
 ): Promise<Parameters<typeof syncProcessSkillsBase>[0]> {
+  // info 快照统一装配（磁盘 + 设置域 + 插件技能 + 继承 + manual-only + provider）
+  // info 先失效运行态缓存：重发现为管理面全量刷新，必须重建插件贡献
   invalidatePluginRuntimeCache();
   inheritedSkillsCache = null;
   const snapshot = await resolveSkillCapabilitySnapshot(workspaceRoot, { force: true });
@@ -7120,7 +7145,12 @@ async function buildTurnSystemAppend(
     if (pluginSourceEnabled) {
       try {
         // info 技能面由快照统一装配，此处只合并命令贡献
-        const merged = await mergeAgentWithPluginRuntime({ skills: [], commands }, workspaceRoot);
+        // info RD9 门控：按当前会话激活工作流过滤 workflow 类插件贡献（无 threadId 不过滤）
+        const merged = await mergeAgentWithPluginRuntime(
+          { skills: [], commands },
+          workspaceRoot,
+          threadId ? { threadId } : {},
+        );
         commands = merged.commands;
       } catch (err) {
         aiLogger.warn(
@@ -8759,7 +8789,12 @@ export async function buildIdeToolSet(
   // info 插件工具装配：JSON Schema 转模型工具，执行走脚本或 MCP；冲突名不覆盖内置工具
   try {
     const pluginState = await getPluginRuntimeState(workspaceRoot ?? null);
+    // info RD9 门控：workflow 类插件贡献仅在该工作流于当前会话激活时进入模型工具面
+    const activeWorkflowId = threadId ? (readActivatedWorkflow(threadId)?.id ?? null) : null;
     for (const pluginTool of pluginState.tools) {
+      if (pluginTool.gate && pluginTool.gate.id !== activeWorkflowId) {
+        continue;
+      }
       if (pluginTool.name in set) {
         continue;
       }
@@ -8768,15 +8803,83 @@ export async function buildIdeToolSet(
         inputSchema: jsonSchema(
           pluginTool.inputSchema as unknown as Parameters<typeof jsonSchema>[0],
         ),
-        execute: async (args: unknown) => {
-          const outcome = await executePluginTool({
-            tool: pluginTool,
-            args: (args ?? {}) as Record<string, unknown>,
-          });
-          if (!outcome.ok) {
-            throw new Error(outcome.error ?? '插件工具执行失败');
+        execute: async (args: unknown, options?: unknown) => {
+          // info 执行身份：取消信号与调用 id 供插件 around 监听器判断回放安全
+          const executeOptions = (options ?? {}) as {
+            abortSignal?: AbortSignal;
+            toolCallId?: string;
+          };
+          const signal = executeOptions.abortSignal ?? new AbortController().signal;
+          const callId = executeOptions.toolCallId ?? `${pluginTool.name}:${Date.now()}`;
+          // info cordis 插件工具的 agent.session 事件需落到当前会话的附加上下文队列；
+          // info header.cwd 供插件推断相对路径基准（如 bash 的 workdir）；
+          // info 会话作用域经 ALS 绑定本次工具执行：并行工具调用互不覆盖模块级单例
+          // info 插件工具的审批/提问须绑定当前轮次：执行期安装交互应答器，退出即复位
+          const runBody = async (): Promise<unknown> => {
+            const outcome = await executePluginTool({
+              tool: pluginTool,
+              args: (args ?? {}) as Record<string, unknown>,
+              signal,
+            });
+            if (!outcome.ok) {
+              throw new Error(outcome.error ?? '插件工具执行失败');
+            }
+            return outcome.output;
+          };
+          // info RD10：`tools/execute` around 层可在工具本体外短路回放（缓存/改写类插件挂载点）
+          const dispatched = await runWithDshSessionScope(
+            { threadId: threadId ?? null, cwd: workspaceRoot ?? null },
+            async () =>
+              interaction
+                ? await runWithCordisInteraction(
+                    {
+                      threadId: interaction.threadId,
+                      signal,
+                      workspaceRoot: workspaceRoot ?? null,
+                      ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                      ...(interaction.agentTitle ? { agentTitle: interaction.agentTitle } : {}),
+                      emit: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),
+                    },
+                    () =>
+                      runCordisToolExecuteAround({
+                        exec: {
+                          callId,
+                          name: pluginTool.name,
+                          arguments: (args ?? {}) as Record<string, unknown>,
+                          signal,
+                        },
+                        body: runBody,
+                      }),
+                  )
+                : await runCordisToolExecuteAround({
+                    exec: {
+                      callId,
+                      name: pluginTool.name,
+                      arguments: (args ?? {}) as Record<string, unknown>,
+                      signal,
+                    },
+                    body: runBody,
+                  }),
+          );
+          if (!dispatched.ok) {
+            // info 工具结果观测：失败也通知（插件可据此记录/告警）
+            emitCordisToolResult({
+              threadId: interaction?.threadId ?? threadId ?? '',
+              toolName: pluginTool.name,
+              callId,
+              isError: true,
+              summary: dispatched.error ?? '',
+            });
+            throw new Error(dispatched.error ?? '插件工具执行失败');
           }
-          return outcome.output;
+          // info 工具结果观测：成功回放与真实执行一视同仁
+          emitCordisToolResult({
+            threadId: interaction?.threadId ?? threadId ?? '',
+            toolName: pluginTool.name,
+            callId,
+            isError: false,
+          });
+          return dispatched.value;
         },
       });
     }
@@ -8813,6 +8916,11 @@ export async function buildIdeToolSet(
       return runDoctorTool(input, { run: (tier) => doctorService.run(tier) });
     },
   }), { loadMode: 'discoverable' });
+  // info plugin_manager 插件管理工具：dsh 官方单工具 8 action 语义（发现/启用/安装/卸载/豁免）
+  // info 变更动作走审批门控（ToolPolicySnapshot WRITE_TOOLS 登记）；执行层按需动态加载服务
+  set['plugin_manager'] = declareToolTiers(aiTool(buildPluginManagerToolConfig()), {
+    loadMode: 'essential',
+  });
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
     // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态
@@ -12849,6 +12957,22 @@ export async function buildIdeToolSet(
           const writeConventionNote = previousMeta
             ? buildWriteConventionNote(writeConvention)
             : undefined;
+          // info 插件 fs 意图护栏（写前）：插件可要求「仅新建」或「版本未变才覆盖」
+          try {
+            const intent = await dispatchFsIntent({ event: 'fs/write-intent', absPath: abs });
+            if (intent.claimed && intent.guard) {
+              const violation = verifyFsGuard({
+                absPath: abs,
+                guard: intent.guard,
+                currentVersion: deriveFsVersion(abs),
+              });
+              if (violation) {
+                return `error: ${violation}`;
+              }
+            }
+          } catch (error) {
+            return `error: 插件拒绝本次写入：${error instanceof Error ? error.message : String(error)}`;
+          }
           try {
             await fs.mkdir(path.dirname(abs), { recursive: true });
             // info 原子写（临时文件 + rename，防半写损坏）
@@ -12858,6 +12982,11 @@ export async function buildIdeToolSet(
           }
           // info 写成功后主动失效 read_file 指纹缓存（双保险，指纹校验本会兜底）
           invalidateCachedFileText(abs);
+          // info 插件 fs 观测（写后）：把新版本登记为权威观测，供后续护栏比对
+          emitFsObserved({
+            absPath: abs,
+            observation: { kind: 'present', version: deriveFsVersion(abs) ?? '' },
+          });
           // info 写成功后失效工作区枚举缓存（30s 轮次缓存 + 1s 扫描缓存）：新建/覆盖文件即时对 @ 匹配/glob 可见
           invalidateWorkspaceScanCache(abs);
           invalidateTurnWorkspaceFileList(workspaceRoot);
@@ -13120,6 +13249,22 @@ export async function buildIdeToolSet(
               );
             }
           }
+          // info 插件 fs 意图护栏（编辑前）：插件可要求「版本未变才编辑」
+          try {
+            const intent = await dispatchFsIntent({ event: 'fs/edit-intent', absPath: abs });
+            if (intent.claimed && intent.guard) {
+              const violation = verifyFsGuard({
+                absPath: abs,
+                guard: intent.guard,
+                currentVersion: deriveFsVersion(abs),
+              });
+              if (violation) {
+                return `error: ${violation}`;
+              }
+            }
+          } catch (error) {
+            return `error: 插件拒绝本次编辑：${error instanceof Error ? error.message : String(error)}`;
+          }
           try {
             // info 原子写 + 编码保留（按读入时检测到的编码写回）
             writeTextFileAtomicSync(abs, nextContent, meta.encoding);
@@ -13128,6 +13273,11 @@ export async function buildIdeToolSet(
           }
           // info 编辑成功后主动失效 read_file 指纹缓存（双保险，指纹校验本会兜底）
           invalidateCachedFileText(abs);
+          // info 插件 fs 观测（编辑后）：登记新版本，供后续护栏比对
+          emitFsObserved({
+            absPath: abs,
+            observation: { kind: 'present', version: deriveFsVersion(abs) ?? '' },
+          });
           // info 编辑成功后失效工作区枚举缓存（30s 轮次缓存 + 1s 扫描缓存）：改动/删除文件即时对 @ 匹配/glob 可见
           invalidateWorkspaceScanCache(abs);
           invalidateTurnWorkspaceFileList(workspaceRoot);
@@ -19163,6 +19313,26 @@ async function buildIdeSystemPrompt(
   if (behaviorResult.text) {
     pushStatic('behavior', behaviorResult.text);
   }
+  // info 插件贡献的系统提示词段：插件经 ctx.systemPrompt.section 注册的段落并入静态段，
+  // info 插件未注册时为空格零注入（不改变既有提示词字节）
+  try {
+    const pluginPromptSections = await readPluginPromptSections();
+    if (pluginPromptSections.length > 0) {
+      pushStatic('pluginPrompt', pluginPromptSections.join('\n\n'));
+    }
+  } catch {
+    // info 插件段装配失败静默：不阻断系统提示构建
+  }
+  // info 工作流激活段：首轮注入完整提示词，后续轮只保留字节稳定的状态行；
+  // info 未激活工作流时零注入（不改变既有提示词字节）
+  try {
+    const workflowBlock = readWorkflowPromptBlock(threadId);
+    if (workflowBlock) {
+      pushProject(workflowBlock.name, workflowBlock.text);
+    }
+  } catch {
+    // info 工作流段装配失败静默：不阻断系统提示构建
+  }
   // info 端到端总断路器（各段独立护栏之外的最终防线）：超预算裁剪尾部段并附提示，
   // info 防任何未来新增注入块无声膨胀（本次 2MB 事故根源即缺这道闸）
   // info GAP-5 装配层窗口预算（预防超限死路）：窗口派生的 system 份额优先，窗口未知回退固定 96KB
@@ -24383,6 +24553,11 @@ export async function runIdeChatTurn(
       threadId,
       modelId: resolution.config.modelId,
     });
+    // info 插件事件：轮次开始即代理进入活动态（插件据此挂载会话级能力）
+    emitCordisAgentLifecycle('created', {
+      agentId: threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+    });
     // info 电脑操作显示租约：本轮活动持有显示，轮末与对话框等待期间释放
     beginComputerDisplayTurn(threadId);
     const endTurnSpan = beginRuntimeSpan('chat.turn', {
@@ -24700,6 +24875,8 @@ export async function runIdeChatTurn(
         requestLaps.lap('resumedToolsMs');
         // info 进程级暂停门驻留：模型调用前冻结（必须在 steer 出队之前，否则暂停期 steer 会被取走而不注入）
         await waitBeforeModelCall({ threadId, signal: controller.signal });
+        // info 插件事件：每步开始（插件可在此注入上下文或阻断）
+        emitCordisAgentLifecycle('status', { agentId: threadId, status: 'pre-step' });
         requestLaps.lap('pausedMs');
         // info 软预算收尾通知：完成步数达 80%/95% 时于请求尾部追加强制收尾引导
         const budgetNotice = buildMainTurnBudgetNotice(
@@ -25834,6 +26011,8 @@ export async function runIdeChatTurn(
             });
             feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
+            // info 插件事件：助手流文本增量（end 帧另有语义，不是回合终点）
+            emitCordisAssistantStream({ threadId, kind: 'text-delta', text: ttsrText.text });
             // info 增量节流写检查点（1s 一次），kill 后可恢复已产出文本
             flushTurnCheckpoint();
           }

@@ -10,6 +10,7 @@ import {
   cloneRepo,
   copyPathReplacing,
   downloadFile,
+  materializeMarketplaceSourceToTemp,
   parseMarketplaceInput,
 } from '../marketplaceSources';
 
@@ -84,6 +85,18 @@ describe('parseMarketplaceInput 五种源解析', () => {
     expect(src).toMatchObject({ kind: 'url', url: 'https://example.com/marketplace.json' });
   });
 
+  test('git+https 官方 index 地址 → git 源（path/ref 拆解）', async () => {
+    const src = await parseMarketplaceInput('git+https://example.com/repo.git?path=index.json&ref=main');
+    expect(src).toMatchObject({ kind: 'git', url: 'https://example.com/repo.git', path: 'index.json', ref: 'main' });
+    const plain = await parseMarketplaceInput('git+https://example.com/repo.git');
+    expect(plain).toMatchObject({ kind: 'git', url: 'https://example.com/repo.git' });
+    expect(plain.kind === 'git' && plain.path).toBeFalsy();
+  });
+
+  test('git+https index path 越界拒绝', async () => {
+    await expect(parseMarketplaceInput('git+https://example.com/repo.git?path=../escape.json')).rejects.toThrow(/escapes/);
+  });
+
   test('非 .json 的 http(s) 仓库地址（GitLab 等）→ git 源', async () => {
     const src = await parseMarketplaceInput('https://gitlab.com/group/repo');
     expect(src).toMatchObject({ kind: 'git', url: 'https://gitlab.com/group/repo' });
@@ -152,6 +165,60 @@ describe('cloneRepo / downloadFile（副作用 mock）', () => {
   });
 });
 
+describe('materializeMarketplaceSourceToTemp 市场 index 转换', () => {
+  test('直链下载到 format:1 index 就地转换为 marketplace.json', async () => {
+    const indexJson = JSON.stringify({
+      format: 1,
+      title: { 'zh-CN': '演示市场' },
+      plugins: [
+        {
+          name: 'pkg-a',
+          versions: [{ version: '1.0.0', source: { type: 'npm' } }],
+        },
+      ],
+    });
+    (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(indexJson).buffer),
+    });
+
+    const materialized = await materializeMarketplaceSourceToTemp({ kind: 'url', url: 'https://example.com/index.json', raw: 'https://example.com/index.json' });
+    try {
+      expect(fs.existsSync(materialized.manifestPath)).toBe(true);
+      const manifest = JSON.parse(fs.readFileSync(materialized.manifestPath, 'utf8'));
+      expect(manifest.name).toBe('演示市场');
+      expect(manifest.plugins[0]).toMatchObject({ name: 'pkg-a', version: '1.0.0', source: { source: 'npm', spec: 'pkg-a@1.0.0' } });
+    } finally {
+      materialized.cleanup();
+    }
+  });
+
+  test('非法 index 在物化阶段报错（携带 JSON path）', async () => {
+    (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode('{"format":1,"plugins":[{"name":"x","versions":[{"version":"bad","source":{"type":"npm"}}]}]}').buffer),
+    });
+    await expect(
+      materializeMarketplaceSourceToTemp({ kind: 'url', url: 'https://example.com/index.json', raw: 'https://example.com/index.json' }),
+    ).rejects.toThrow(/must be an exact SemVer version/);
+  });
+
+  test('普通 marketplace.json 直链不触发转换', async () => {
+    (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode('{"name":"plain","plugins":[{"name":"demo","source":"./a"}]}').buffer),
+    });
+    const materialized = await materializeMarketplaceSourceToTemp({ kind: 'url', url: 'https://example.com/marketplace.json', raw: 'x' });
+    try {
+      const manifest = JSON.parse(fs.readFileSync(materialized.manifestPath, 'utf8'));
+      expect(manifest.name).toBe('plain');
+      expect(manifest.plugins[0].source).toBe('./a');
+    } finally {
+      materialized.cleanup();
+    }
+  });
+});
+
 describe('copyPathReplacing 原子切换', () => {
   test('目录替换后内容完整且不残留临时目录', () => {
     const source = path.join(tmpDir, 'replace-src');
@@ -166,6 +233,23 @@ describe('copyPathReplacing 原子切换', () => {
     expect(fs.readFileSync(path.join(target, 'plugin.json'), 'utf8')).toBe('{"name":"new"}');
     const leftovers = fs.readdirSync(tmpDir).filter((name) => name.includes('.staging') || name.includes('.previous'));
     expect(leftovers).toHaveLength(0);
+  });
+
+  test('目录复制剔除 node_modules 与 .git（依赖由物化器接管）', () => {
+    const source = path.join(tmpDir, 'replace-deps-src');
+    const target = path.join(tmpDir, 'replace-deps-target');
+    // info 源目录带 node_modules（pnpm 符号链接形态）：复制期间无法普通权限遍历
+    fs.mkdirSync(path.join(source, 'node_modules', '.pnpm'), { recursive: true });
+    fs.mkdirSync(path.join(source, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(source, 'package.json'), '{"name":"dep"}', 'utf8');
+    // info junction 普通权限可建：模拟 pnpm node_modules 内的目录链接形态
+    fs.symlinkSync(path.join(source, 'package.json'), path.join(source, 'node_modules', '.pnpm', 'nested'), 'junction');
+
+    copyPathReplacing(source, target);
+
+    expect(fs.readFileSync(path.join(target, 'package.json'), 'utf8')).toBe('{"name":"dep"}');
+    expect(fs.existsSync(path.join(target, 'node_modules'))).toBe(false);
+    expect(fs.existsSync(path.join(target, '.git'))).toBe(false);
   });
 
   test('文件替换覆盖已有内容', () => {

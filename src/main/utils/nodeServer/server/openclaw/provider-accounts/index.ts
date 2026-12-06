@@ -3,6 +3,7 @@ import { syncSavedProviderToRuntime } from '../../../../openclaw/services/provid
 import { providerAccountToConfig } from '../../../../openclaw/services/providers/provider-store';
 import { getGatewayManager } from '../instance';
 import { refreshOpenClawAccountCache } from '../../../../aiRuntime/ide/chat/openclawAccountCache';
+import { triggerIdeProviderProjectionRefresh } from '../../../../aiRuntime/ide/plugins/cordis/cordisProjectionTrigger';
 import type { LogicFuncProps } from '../../../router';
 import type { ProviderAccount } from '../../../../openclaw/shared/providers/types';
 
@@ -22,6 +23,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       await syncSavedProviderToRuntime(providerAccountToConfig(account), body.apiKey, manager);
       // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
       void refreshOpenClawAccountCache();
+      // info 平台账户变更后重投影 cordis provider（外部插件专用模型跟随账号变化）
+      triggerIdeProviderProjectionRefresh();
       return { success: true, account };
     }
 
