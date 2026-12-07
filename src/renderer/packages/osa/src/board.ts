@@ -44,29 +44,29 @@ export function boardUrl(f: Filter, before?: number) {
   p.set('archived', f.archived ? '1' : '0')
   p.set('limit', String(LIMIT))
   if (before) p.set('before', String(before))
-  return '/api/board?' + p.toString()
+  return '/osa/api/board?' + p.toString()
 }
 
 export const fetchBoard = (f: Filter, before?: number) => api<Board>(boardUrl(f, before))
-export const fetchNeed = (id: number) => api<NeedDetail>(`/api/needs/${id}`)
+export const fetchNeed = (id: number) => api<NeedDetail>(`/osa/api/needs/${id}`)
 export const createNeed = (body: { title: string; body?: string; project_id?: number | null; assignee_bot_id?: number | null; after?: number[]; start: boolean }) =>
-  api<Need>('/api/needs', { method: 'POST', body })
+  api<Need>('/osa/api/needs', { method: 'POST', body })
 export const patchNeed = (id: number, body: Partial<Pick<Need, 'title' | 'body' | 'project_id' | 'assignee_bot_id' | 'after'>>) =>
-  api<Need>(`/api/needs/${id}`, { method: 'PATCH', body })
+  api<Need>(`/osa/api/needs/${id}`, { method: 'PATCH', body })
 export const needAction = (id: number, act: 'start' | 'done' | 'cancel' | 'archive' | 'restore') =>
-  api<Need>(`/api/needs/${id}/${act}`, { method: 'POST', body: {} })
+  api<Need>(`/osa/api/needs/${id}/${act}`, { method: 'POST', body: {} })
 
-export const fetchProjects = () => api<Project[]>('/api/projects')
+export const fetchProjects = () => api<Project[]>('/osa/api/projects')
 export type ProjectInput = { key: string; name: string; brief?: string; dir?: string; repo?: string }
-export const createProject = (body: ProjectInput) => api<Project>('/api/projects', { method: 'POST', body })
-export const patchProject = (id: number, body: Partial<ProjectInput>) => api<Project>(`/api/projects/${id}`, { method: 'PATCH', body })
+export const createProject = (body: ProjectInput) => api<Project>('/osa/api/projects', { method: 'POST', body })
+export const patchProject = (id: number, body: Partial<ProjectInput>) => api<Project>(`/osa/api/projects/${id}`, { method: 'PATCH', body })
 export const deleteProject = (id: number) => api(`/osa/api/projects/${id}`, { method: 'DELETE' })
 export const KEY_RE = /^[A-Z0-9]{2,8}$/
 
 // 项目记忆：只有这个项目的任务读到。改、删用普通记忆的接口（PATCH / DELETE /api/memories/{id}）
-export const fetchProjectMemories = (id: number) => api<Memory[]>(`/api/projects/${id}/memories`)
+export const fetchProjectMemories = (id: number) => api<Memory[]>(`/osa/api/projects/${id}/memories`)
 export const addProjectMemory = (id: number, body: { text: string; until?: string | null }) =>
-  api<Memory>(`/api/projects/${id}/memories`, { method: 'POST', body })
+  api<Memory>(`/osa/api/projects/${id}/memories`, { method: 'POST', body })
 
 // 这张卡下面有任务在跑（标记完成、不用做了会停掉它们，先问一句）
 export const running = (n: Need) => n.tasks.some(x => x.status === 'running')
@@ -123,7 +123,7 @@ let refVer = 0
 function loadRef(id: number) {
   if (loading.has(id)) return
   loading.add(id)
-  api<Need>(`/api/needs/${id}`).then(n => refs.set(id, { id, key: n.key, title: n.title })).catch(() => refs.set(id, null))
+  api<Need>(`/osa/api/needs/${id}`).then(n => refs.set(id, { id, key: n.key, title: n.title })).catch(() => refs.set(id, null))
     .finally(() => { loading.delete(id); refVer++; refSubs.forEach(f => f()) })
 }
 let refWatch = false

@@ -99,7 +99,22 @@ pub fn t_in(zh: &str, in_lang: Option<&str>, kw: Kw) -> String {
             _ => {}
         }
     }
-    fill(&s, kw)
+    let s = fill(&s, kw);
+    // info 中文界面把「Bot」统一显示成「小助手」（产品定名）：只动独立的英文单词 Bot/Bots，不碰用户起的名字、模型名和英文界面；
+    // 翻译查表键仍是含 Bot 的中文原文，en.json 不受影响。rust 的 \b 把汉字也算词字符，边界判断不可靠，
+    // 所以分四段：①中文前缀+尾中文 ②仅中文前缀 ③仅尾中文（都顺带吃掉中英间空格）④纯独立词兜底。
+    if l == "en" {
+        s
+    } else {
+        static BOT_CJK_BOTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\u{4e00}-\u{9fff}])[\s]*Bots?[\s]*([\u{4e00}-\u{9fff}])").unwrap());
+        static BOT_CJK_PRE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\u{4e00}-\u{9fff}])[\s]*Bots?").unwrap());
+        static BOT_CJK_TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bBots?[\s]*([\u{4e00}-\u{9fff}])").unwrap());
+        static BOT_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bBots?\b").unwrap());
+        let s = BOT_CJK_BOTH.replace_all(&s, "${1}小助手${2}").into_owned();
+        let s = BOT_CJK_PRE.replace_all(&s, "${1}小助手").into_owned();
+        let s = BOT_CJK_TAIL.replace_all(&s, "小助手${1}").into_owned();
+        BOT_WORD.replace_all(&s, "小助手").into_owned()
+    }
 }
 
 /// 只标记、不翻译

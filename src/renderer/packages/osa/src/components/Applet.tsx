@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, openLibrary, useStore } from '../store'
+import { api, openLibrary, useStore, osaUrl } from '../store'
 import type { Page } from '../types'
 import { t } from '../i18n'
 import { Icon } from '../icons'
@@ -49,7 +49,7 @@ export function PageEmbed({ href, fallback }: { href: string; fallback: ReactNod
         {bot && <span className="muted small">{bot.name}</span>}
         <button className="ghost-btn" onClick={open}>{t('打开')}</button>
       </div>
-      <AppletFrame key={p.updated} id={id} rawUrl={`/api/pages/${id}/raw`} title={p.title} />
+      <AppletFrame key={p.updated} id={id} rawUrl={osaUrl(`/api/pages/${id}/raw`)} title={p.title} />
     </div>
   )
   return (
@@ -64,7 +64,7 @@ export function PageEmbed({ href, fallback }: { href: string; fallback: ReactNod
 export function McpAppView({ view, botId }: { view: AppView; botId: number | null }) {
   const ref = useRef<HTMLIFrameElement>(null)
   const [h, setH] = useState(0)
-  const src = `/api/mcp-apps/${encodeURIComponent(view.app)}/view?uri=${encodeURIComponent(view.uri)}`
+  const src = osaUrl(`/api/mcp-apps/${encodeURIComponent(view.app)}/view?uri=${encodeURIComponent(view.uri)}`)
   useEffect(() => {
     if (!ref.current) return
     return attachMcpApp(ref.current, view, botId, setH)

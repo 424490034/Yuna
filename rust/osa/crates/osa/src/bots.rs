@@ -506,7 +506,30 @@ pub fn ensure_default() {
         let avatar = if image.is_empty() { json!({"shape": "sparkle", "color": "#7c9cff"}) } else { json!({"shape": "sparkle", "color": "#7c9cff", "image": image}) };
         let _ = create(DEFAULT_BOT_NAME, &avatar, "", true);
     }
+    rebrand_legacy_nova();
     if let Some(p) = primary() {
         db::exec("update messages set chat_id=?, bot_id=? where chat_id is null", params![p["chat_id"].as_i64(), p["id"].as_i64()]);
+    }
+}
+
+/// 旧版默认名 Nova 的一次性改名：升级后自动归位为本软件的 Yuna，并换上软件 logo 头像
+fn rebrand_legacy_nova() {
+    for row in db::rows("select id from bots where name = 'Nova'", []) {
+        let bid = row[0].as_i64().unwrap_or(0);
+        if bid == 0 {
+            continue;
+        }
+        let image = default_logo_image();
+        if !image.is_empty() {
+            db::exec(
+                "update bots set avatar = json_set(avatar, '$.image', ?) where id = ?",
+                params![image, bid],
+            );
+        }
+        db::exec("update bots set name = ? where id = ?", params![DEFAULT_BOT_NAME, bid]);
+        db::exec(
+            "update chats set title = ? where kind = 'direct' and bot_ids = ?",
+            params![DEFAULT_BOT_NAME, ids_json(&[bid])],
+        );
     }
 }

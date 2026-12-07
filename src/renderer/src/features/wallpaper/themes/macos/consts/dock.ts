@@ -47,7 +47,6 @@ export enum DockInitMenuNames {
   WallpaperApp = 'WALLPAPER-APP',
   EdgeBrowser = 'EDGE-BROWSER',
   IdeApp = 'IDE-APP',
-  HarnessApp = 'HARNESS-APP',
   OsaApp = 'OSA-APP',
   ImagePrewApp = 'IMAGE-PREW-APP',
 }
@@ -85,7 +84,6 @@ export const DockInitMenuNameDict = {
   [DockInitMenuNames.WallpaperApp]: '乐享壁纸',
   [DockInitMenuNames.EdgeBrowser]: '浏览器',
   [DockInitMenuNames.IdeApp]: 'Yuna IDE',
-  [DockInitMenuNames.HarnessApp]: 'Yuna Harness',
   [DockInitMenuNames.OsaApp]: 'Super Agent',
   [DockInitMenuNames.ScreenSetting]: '屏幕设置',
   [DockInitMenuNames.ImagePrewApp]: '乐享美图',
@@ -104,7 +102,6 @@ export const DockInitMenuLogo = {
   [DockInitMenuNames.WallpaperApp]: 'desktops',
   [DockInitMenuNames.EdgeBrowser]: 'browser',
   [DockInitMenuNames.IdeApp]: 'win/yuna-code',
-  [DockInitMenuNames.HarnessApp]: 'yuna',
   [DockInitMenuNames.OsaApp]: 'yuna',
   [DockInitMenuNames.ImagePrewApp]: 'imageAndVideo',
 };
@@ -138,21 +135,12 @@ export const DockInitMenuOptions = [
     type: SystemDockType.YuanApp,
   },
   {
-    id: DockInitMenuNames.HarnessApp,
-    name: DockInitMenuNameDict[DockInitMenuNames.HarnessApp],
-    icon: DockInitMenuLogo[DockInitMenuNames.HarnessApp],
-    isRunning: false,
-    isMinimized: false,
-    windowPosition: { x: 720, y: 380 },
-    type: SystemDockType.YuanApp,
-  },
-  {
     id: DockInitMenuNames.OsaApp,
     name: DockInitMenuNameDict[DockInitMenuNames.OsaApp],
     icon: DockInitMenuLogo[DockInitMenuNames.OsaApp],
     isRunning: false,
     isMinimized: false,
-    windowPosition: { x: 760, y: 390 },
+    windowPosition: { x: 720, y: 380 },
     type: SystemDockType.YuanApp,
   },
   {

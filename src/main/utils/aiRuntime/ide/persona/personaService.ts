@@ -474,7 +474,6 @@ export async function setPersonaApplyScopes(
   const next = cloneRegistry(registry);
   next.applyScopes = {
     ide: scopes.ide === true,
-    harness: scopes.harness === true,
     runtimes: scopes.runtimes === true,
   };
   await persistRegistry(deps, next);

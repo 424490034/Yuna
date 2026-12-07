@@ -2,7 +2,7 @@
 // 走 nodeServer /api/ide/settings/rpc（与 OSA 的 api() 同一个基址，注意 nodeServer 路由挂在 /api 前缀下）
 // 读 IDE 的设置快照，选中后建 provider（密钥一起带过去，存进 OSA 的保险库）、设四个角色，回到引导选模型那一步。
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, OSA_BASE, setSettings, useStore } from '../store'
+import { api, OSA_BASE, osaUrl, setSettings, useStore } from '../store'
 import { t } from '../i18n'
 import type { Settings as S } from '../types'
 import { ProviderBadge } from './ModelSettings'
@@ -52,7 +52,7 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
     let live = true
     ;(async () => {
       try {
-        const r = await fetch(OSA_BASE() + '/api/ide/settings/rpc', {
+        const r = await fetch(OSA_BASE() + osaUrl('/api/ide/settings/rpc'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: 'get' }),

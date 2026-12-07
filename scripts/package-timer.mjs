@@ -94,6 +94,7 @@ if (isPreflight) {
     buildConfig: readBuildConfig(ROOT),
     platformId: target.platformId,
     root: ROOT,
+    arch: target.arch,
   });
   console.log(formatValidationReport(layout));
   if (!result.ok || !layout.ok) {
@@ -342,6 +343,16 @@ try {
     ),
   );
 
+  // info OSA 服务端（vendored rust/osa）：release 构建并复制进 extraResources 源目录。
+  // info 生产 osaServerHost 按 resourcesPath/binaries/osa-server/osa-server.exe 解析，
+  // info 缺失时 Super Agent 窗口后端起不来、页面卡启动页，故打包必须显式产出。
+  records.push(
+    runSerial(
+      'OSA 服务端构建',
+      `node scripts/build-osa-server.mjs --platform ${target.platformKey} --arch ${target.arch}`,
+    ),
+  );
+
   // 阶段 2：构建任务并行执行
   const parallelTasks = [
     // SKIP 预装技能：产物已在上方串行生成，Vite 加载配置时仅做指纹校验并复用，避免二次构建与并发写冲突
@@ -398,6 +409,7 @@ try {
     buildConfig: readBuildConfig(ROOT),
     platformId: target.platformId,
     root: ROOT,
+    arch: target.arch,
     requireBuildOutputs: !isTestMode,
   });
   console.log(formatValidationReport(layout));

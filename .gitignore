@@ -30,6 +30,10 @@ output.txt
 output/*
 release/app/dist
 release/build
+
+# 本地工具临时产物（e2e 审计报告、Trae html 分享包）
+.pulse-audit/
+.trae-html-share-packages/
 release/build-bf
 src/build
 .idea

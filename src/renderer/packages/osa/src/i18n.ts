@@ -25,19 +25,30 @@ function pick(keys: string[], vars?: Record<string, unknown>): string | undefine
 
 const fill = (s: string, vars?: Vars) => vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s
 
+// info 中文界面把「Bot」统一显示成「小助手」（产品定名）：只动独立的英文单词 Bot/Bots，不碰用户起的名字（MyBot）和英文界面；
+// 翻译查表键仍是含 Bot 的中文原文，en.json 不受影响。JS 的 \b 汉字不算词字符，带空格的「新 Bot」回溯时绕开可选组，
+// 所以和 Rust 侧一样分四段：①中文前缀+尾中文 ②仅前缀 ③仅尾中文（顺带吃掉中英间空格）④独立词兜底。
+const zhBotName = (s: string): string => {
+  if (lang === 'en') return s
+  let r = s.replace(/([\u4e00-\u9fff])[\s]*Bots?[\s]*([\u4e00-\u9fff])/g, '$1小助手$2')
+  r = r.replace(/([\u4e00-\u9fff])[\s]*Bots?/g, '$1小助手')
+  r = r.replace(/\bBots?[\s]*([\u4e00-\u9fff])/g, '小助手$1')
+  return r.replace(/\bBots?\b/g, '小助手')
+}
+
 /** 翻译一句话。变量写成 {名字}：t('最多 {n} MB', { n: 5 }) */
 export function t(zh: string, vars?: Vars): string {
-  return fill(pick([zh], vars) ?? zh, vars)
+  return zhBotName(fill(pick([zh], vars) ?? zh, vars))
 }
 
 /** 同一句中文在不同地方要翻成不同英文时，加个场景：en.json 里的键写成 “场景::中文” */
 export function tc(ctx: string, zh: string, vars?: Vars): string {
-  return fill(pick([ctx + '::' + zh, zh], vars) ?? zh, vars)
+  return zhBotName(fill(pick([ctx + '::' + zh, zh], vars) ?? zh, vars))
 }
 
 /** 句子里要嵌元素（链接、加粗）时用：tn('点 {b} 保存', { b: <b>…</b> }) */
 export function tn(zh: string, vars: Record<string, ReactNode>): ReactNode {
-  const s = pick([zh], vars) ?? zh
+  const s = zhBotName(pick([zh], vars) ?? zh)   // ReactNode 不能进 fill，占位符原文不含变量值，先换名再拆占位符
   const parts = s.split(/\{(\w+)\}/)
   return createElement(Fragment, null, ...parts.map((p, i) => (i % 2 ? (p in vars ? vars[p] : `{${p}}`) : p)))
 }

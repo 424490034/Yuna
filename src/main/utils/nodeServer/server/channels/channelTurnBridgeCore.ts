@@ -124,7 +124,7 @@ export interface ChannelTurnEventBridgeOptions {
   /**
    * 交互门策略（缺省 reject）。
    * - reject：转发给渠道，未接管时自动拒绝（渠道单轮语义）
-   * - hold：既不转发也不拒绝，保持挂起等待（superagent 无头轮等宿主窗口呈现处理）
+   * - hold：既不转发也不拒绝，保持挂起等待宿主窗口呈现处理
    */
   gatePolicy?: 'reject' | 'hold';
   /** 依赖（缺省使用默认实现） */

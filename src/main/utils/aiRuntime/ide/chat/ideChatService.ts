@@ -1768,7 +1768,6 @@ import {
 import {
   getYunaWindowById,
   getYunaWindowSurfaceById,
-  listYunaWindowIds,
   resolveYunaWindowHostId,
 } from '../../../routerWin/ide/yunaAppWindow';
 // info 交互门事件系统通知拦截（失焦/最小化时提醒用户）
@@ -21383,9 +21382,6 @@ export function addIdeChatEventObserver(observer: IdeChatEventObserver): () => v
   };
 }
 
-/** superagent 无头轮逻辑窗口 id（无真实 BrowserWindow；轮次事件需广播到活动窗口供 harness 消费） */
-const SUPERAGENT_LOGICAL_WIN_IDS = new Set(['superagent-orchestrator', 'superagent-worker']);
-
 /** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；窗口不存在时回退宿主，仍无则静默丢弃） */
 export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   // info 先通知线程事件订阅者（无 UI 渠道按线程消费）；订阅者异常不影响窗口推送
@@ -21421,16 +21417,6 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
       notifyInteractionGateIfNeeded(yunaWinId, payload, win);
     }
     return;
-  }
-  // info superagent 无头轮（orchestrator/worker）没有真实发起窗口：轮次流式/门事件
-  // info 广播给全部活动窗口，harness 对话视图按 threadId 过滤消费，其余窗口自然忽略
-  if (!win && SUPERAGENT_LOGICAL_WIN_IDS.has(yunaWinId) && eventThreadId) {
-    for (const winId of listYunaWindowIds()) {
-      const target = getYunaWindowById(winId);
-      if (target && !target.isDestroyed()) {
-        target.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
-      }
-    }
   }
 }
 

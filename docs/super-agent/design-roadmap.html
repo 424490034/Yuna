@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Super-agent 设计路线图 · 三泳道七阶段</title>
+<style>
+  /* 主题令牌：沿用 IDE void 视觉语言 */
+  :root {
+    --bg-0: #131417;
+    --bg-1: #1b1c21;
+    --bg-2: #222329;
+    --border: #2e2f37;
+    --border-soft: #26272e;
+    --fg-0: #e9eaee;
+    --fg-1: #c3c5cc;
+    --fg-3: #84868f;
+    --accent: #5b8dff;
+    --accent-soft: rgba(91, 141, 255, 0.16);
+    --done: #3fae7c;
+    --done-soft: rgba(63, 174, 124, 0.16);
+    --next: #5b8dff;
+    --next-soft: rgba(91, 141, 255, 0.16);
+    --todo: #55575f;
+    --todo-soft: rgba(85, 87, 95, 0.18);
+    --warn: #d9a13c;
+    --radius: 8px;
+    --radius-sm: 5px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg-0);
+    color: var(--fg-0);
+    font-family: "Segoe UI", "Microsoft YaHei", Inter, system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+    padding: 32px 28px 56px;
+    max-width: 1240px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 20px; font-weight: 600; letter-spacing: 0.01em; }
+  .subtitle { color: var(--fg-3); font-size: 13px; margin-top: 6px; }
+  .subtitle a { color: var(--accent); text-decoration: none; }
+  .subtitle a:hover { text-decoration: underline; }
+
+  /* 图例 */
+  .legend { display: flex; flex-wrap: wrap; gap: 18px; margin: 20px 0 8px; align-items: center; }
+  .legend .item { display: inline-flex; align-items: center; gap: 7px; color: var(--fg-1); font-size: 12px; }
+  .legend .swatch { width: 14px; height: 14px; border-radius: 4px; }
+  .legend .swatch.done { background: var(--done-soft); border: 1px solid var(--done); }
+  .legend .swatch.next { background: var(--next-soft); border: 1px solid var(--next); }
+  .legend .swatch.todo { background: var(--todo-soft); border: 1px solid var(--todo); }
+  .legend .swatch.milestone { background: transparent; width: 12px; height: 12px; transform: rotate(45deg); border: 1px solid var(--warn); }
+
+  /* 网格骨架：首列泳道名 + 7 个阶段列 */
+  .chart { margin-top: 18px; min-width: 980px; }
+  .gridrow { display: grid; grid-template-columns: 96px repeat(7, 1fr); gap: 6px; align-items: stretch; }
+  .lane-name {
+    display: flex; align-items: center; justify-content: flex-end;
+    padding-right: 12px; color: var(--fg-1); font-size: 12px; font-weight: 600;
+  }
+  .lane-name small { display: block; color: var(--fg-3); font-weight: 400; font-size: 11px; }
+
+  /* 阶段表头 */
+  .phase-head {
+    text-align: center; padding: 8px 4px;
+    border-bottom: 1px solid var(--border);
+    color: var(--fg-0); font-size: 12px; font-weight: 600;
+  }
+  .phase-head .wp { color: var(--fg-3); font-weight: 400; font-size: 11px; display: block; }
+  .phase-head.is-done { color: var(--done); }
+  .phase-head.is-next { color: var(--accent); }
+
+  /* 活动条 */
+  .bar {
+    border-radius: var(--radius-sm);
+    padding: 7px 9px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    border: 1px solid;
+    min-height: 46px;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .bar b { font-size: 12px; font-weight: 600; display: block; }
+  .bar.done { background: var(--done-soft); border-color: var(--done); color: var(--fg-0); }
+  .bar.next { background: var(--next-soft); border-color: var(--next); color: var(--fg-0); }
+  .bar.todo { background: var(--todo-soft); border-color: var(--todo); color: var(--fg-1); }
+  .bar.readonly {
+    background: transparent; border-color: var(--border-soft); border-style: dashed;
+    color: var(--fg-3); min-height: 46px;
+  }
+  .bar.idle { background: transparent; border: 1px dashed transparent; color: transparent; min-height: 46px; }
+  .bar.critical { box-shadow: inset 0 0 0 1px var(--warn); }
+  .bar .tag {
+    margin-top: 3px; font-size: 10px; color: var(--fg-3);
+  }
+  .bar.done .tag { color: var(--done); }
+  .bar.next .tag { color: var(--accent); }
+  .bar.critical .tag { color: var(--warn); }
+
+  /* 里程碑行 */
+  .ms-row { position: relative; height: 56px; margin-top: 4px; }
+  .ms {
+    position: absolute; top: 6px; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 4px; width: 130px;
+  }
+  .ms .diamond {
+    width: 11px; height: 11px; transform: rotate(45deg);
+    background: var(--bg-1); border: 1.5px solid var(--warn);
+  }
+  .ms.is-passed .diamond { background: var(--warn); }
+  .ms .label { font-size: 11px; color: var(--fg-1); text-align: center; line-height: 1.4; }
+  .ms .label small { display: block; color: var(--fg-3); font-size: 10px; }
+  .ms.is-passed .label small { color: var(--warn); }
+
+  /* 当前进度标线：位于阶段 2 / 阶段 3 边界 */
+  .progress-line {
+    position: absolute; top: -4px; bottom: -4px; width: 2px;
+    background: repeating-linear-gradient(180deg, var(--accent) 0 6px, transparent 6px 11px);
+  }
+  .progress-chip {
+    position: absolute; top: 46%; left: 8px; transform: translateY(-50%);
+    white-space: nowrap;
+    background: var(--accent);
+    color: #10131a; font-size: 11px; font-weight: 600;
+    padding: 3px 10px; border-radius: 999px;
+  }
+
+  /* 并行度热条 */
+  .heat-cell {
+    display: flex; align-items: center; justify-content: center;
+    border-radius: var(--radius-sm); padding: 6px 4px;
+    font-size: 11.5px; font-weight: 600; border: 1px solid var(--border-soft);
+  }
+  .heat-low  { color: var(--fg-3); background: var(--bg-1); }
+  .heat-mid  { color: var(--warn); background: rgba(217, 161, 60, 0.10); border-color: rgba(217, 161, 60, 0.4); }
+  .heat-high { color: var(--done); background: var(--done-soft); border-color: rgba(63, 174, 124, 0.4); }
+
+  /* 关键路径脚注 */
+  .footnote { margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .panel {
+    background: var(--bg-1); border: 1px solid var(--border-soft);
+    border-radius: var(--radius); padding: 14px 16px;
+  }
+  .panel h2 { font-size: 13px; font-weight: 600; color: var(--fg-0); margin-bottom: 8px; }
+  .panel ol { margin-left: 18px; color: var(--fg-1); font-size: 12.5px; }
+  .panel ol li { margin: 3px 0; }
+  .panel .note { color: var(--fg-3); font-size: 11.5px; margin-top: 8px; }
+  .foot { margin-top: 24px; color: var(--fg-3); font-size: 11.5px; border-top: 1px solid var(--border-soft); padding-top: 12px; }
+  @media (max-width: 1020px) { body { padding: 20px 12px; } .chart { overflow-x: auto; } .footnote { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <h1>Super-agent / Harness 设计路线图</h1>
+  <p class="subtitle">
+    三泳道（A 契约 / B 后端 / C 前端）× 七阶段（0–6）· 共 65 个 WP · 数据来源：
+    <a href="../dev/00-dev-flow.md">00-dev-flow.md</a> ·
+    <a href="../dev/08-parallel-schedule.md">08-parallel-schedule.md</a> ·
+    进度截点：2026-11-29（阶段 0–2 已完成并通过门禁）
+  </p>
+
+  <div class="legend" role="list" aria-label="图例">
+    <span class="item"><span class="swatch done"></span>已完成</span>
+    <span class="item"><span class="swatch next"></span>下一步（阶段 3）</span>
+    <span class="item"><span class="swatch todo"></span>未开始</span>
+    <span class="item"><span class="swatch milestone"></span>里程碑</span>
+    <span class="item"><span class="swatch" style="background:transparent;border:1px dashed var(--border)"></span>契约只读 / 空闲</span>
+    <span class="item"><span style="color:var(--warn);font-weight:600">▸ 黄框</span>&nbsp;关键路径</span>
+  </div>
+
+  <div class="chart" role="img" aria-label="三泳道七阶段路线图：阶段0契约冻结已完成，阶段1与2已完成，阶段3为下一步，里程碑M0至M4，阶段2与3之间为当前进度线">
+
+    <!-- 阶段表头 -->
+    <div class="gridrow">
+      <div class="lane-name"></div>
+      <div class="phase-head is-done">阶段 0<span class="wp">契约冻结 · 5 WP</span></div>
+      <div class="phase-head is-done">阶段 1<span class="wp">Trigger + 外壳 · 10 WP</span></div>
+      <div class="phase-head is-done">阶段 2<span class="wp">订阅 + 骨架 · 10 WP</span></div>
+      <div class="phase-head is-next">阶段 3<span class="wp">Eval + 工单 · 13 WP</span></div>
+      <div class="phase-head">阶段 4<span class="wp">可靠性 · 14 WP</span></div>
+      <div class="phase-head">阶段 5<span class="wp">状态解耦 · 8 WP</span></div>
+      <div class="phase-head">阶段 6<span class="wp">收口 · 5 WP</span></div>
+    </div>
+
+    <!-- 泳道 A：契约 -->
+    <div class="gridrow" style="margin-top:8px">
+      <div class="lane-name">泳道 A<small>契约 · 5 WP</small></div>
+      <div class="bar done"><b>A1–A5 契约冻结</b><span class="tag">22 路由 + DTO + 错误码 · 一次冻结</span></div>
+      <div class="bar readonly">只读</div>
+      <div class="bar readonly">只读</div>
+      <div class="bar readonly">只读</div>
+      <div class="bar readonly">只读</div>
+      <div class="bar readonly">只读</div>
+      <div class="bar idle">·</div>
+    </div>
+
+    <!-- 泳道 B：后端 -->
+    <div class="gridrow" style="margin-top:6px">
+      <div class="lane-name">泳道 B<small>后端 · 39 WP</small></div>
+      <div class="bar idle">·</div>
+      <div class="bar done"><b>B1.1–1.5 · 5</b><span class="tag">确定性 ID · SQLite · Intake · Trigger 落库</span></div>
+      <div class="bar done"><b>B2.1–2.5 · 5</b><span class="tag">订阅表 · 扇出 · handback · Passes</span></div>
+      <div class="bar next critical"><b>B3.1–3.10 · 10</b><span class="tag">gate / assessment / Ticket / Engine / 视图 / 22 条 HTTP 路由</span></div>
+      <div class="bar todo critical"><b>B4.1–4.9 · 9</b><span class="tag">Effects · Outbox · Executor · Report · 恢复</span></div>
+      <div class="bar todo"><b>B5.1–5.5 · 5</b><span class="tag">迁移 · 目录锁 · 进程解耦 · 无头事件</span></div>
+      <div class="bar todo"><b>C1–C5 · 5</b><span class="tag">P0 缺陷 → 视觉 → 走查 → 文档 → 技术债</span></div>
+    </div>
+
+    <!-- 泳道 C：前端 -->
+    <div class="gridrow" style="margin-top:6px">
+      <div class="lane-name">泳道 C<small>前端 · 21 WP</small></div>
+      <div class="bar idle">·</div>
+      <div class="bar done"><b>F1.1–1.5 · 5</b><span class="tag">主题 · 入口 · surface · Dock · 路由壳</span></div>
+      <div class="bar done"><b>F2.1–2.5 · 5</b><span class="tag">共享组件层(瓶颈) · 六页骨架 · API 客户端</span></div>
+      <div class="bar next"><b>F3.1–3.3 · 3</b><span class="tag">动作 Hook 先行 · Overview/Execution 等后端接数据</span></div>
+      <div class="bar todo"><b>F4.1–4.5 · 5</b><span class="tag">Trigger / Eval / Source / Settings 四页 + 本地化</span></div>
+      <div class="bar todo"><b>F5.1–5.3 · 3</b><span class="tag">双向互跳 · 全流程联调 · 重启体验</span></div>
+      <div class="bar idle">·</div>
+    </div>
+
+    <!-- 当前进度标线（横跨泳道区） -->
+    <div style="position:relative; margin-top:6px;">
+      <!-- 覆盖层放阶段2/3边界：左列96px+gap，前3列各占1份 -->
+      <div class="progress-line" style="left: calc(96px + 6px + (100% - 96px - 6px - 6px*0) * 3 / 7);"></div>
+      <div class="progress-chip" style="left: calc(96px + 6px + (100% - 96px - 6px) * 3 / 7);">◀ 当前进度：阶段 0–2 已完成（含 11 项验收缺陷修复）</div>
+    </div>
+
+    <!-- 里程碑行 -->
+    <div class="ms-row">
+      <div class="ms is-passed" style="left: calc(96px + 6px + (100% - 96px - 6px) * 1 / 7);">
+        <span class="diamond"></span>
+        <span class="label">M0 契约就绪<small>已达成 · 前后端可独立开工</small></span>
+      </div>
+      <div class="ms is-passed" style="left: calc(96px + 6px + (100% - 96px - 6px) * 2 / 7);">
+        <span class="diamond"></span>
+        <span class="label">M1 事件可入库<small>已达成 · 渠道消息 → Trigger 可查</small></span>
+      </div>
+      <div class="ms" style="left: calc(96px + 6px + (100% - 96px - 6px) * 4 / 7);">
+        <span class="diamond"></span>
+        <span class="label">M2 工单可创建<small>IM 消息 → 判定 → 建单 → 派工</small></span>
+      </div>
+      <div class="ms" style="left: calc(96px + 6px + (100% - 96px - 6px) * 5 / 7);">
+        <span class="diamond"></span>
+        <span class="label">M3 工单可完成<small>派工 → 执行 → 报告 → 回写 IM</small></span>
+      </div>
+      <div class="ms" style="left: calc(100% - 0.5 * (100% - 96px - 6px) / 7);">
+        <span class="diamond"></span>
+        <span class="label">M4 端到端可用<small>界面全流程 + 重启不丢</small></span>
+      </div>
+    </div>
+
+    <!-- 并行度热条 -->
+    <div class="gridrow" style="margin-top:14px">
+      <div class="lane-name">并行度</div>
+      <div class="heat-cell heat-low">低 · 串行前置</div>
+      <div class="heat-cell heat-high">高 · 双泳道零耦合</div>
+      <div class="heat-cell heat-high">高 · 双泳道零耦合</div>
+      <div class="heat-cell heat-mid">中 · 后端瓶颈</div>
+      <div class="heat-cell heat-high">高 · 五页独立</div>
+      <div class="heat-cell heat-low">低 · 联调期</div>
+      <div class="heat-cell heat-low">低 · 收口串行</div>
+    </div>
+  </div>
+
+  <div class="footnote">
+    <div class="panel">
+      <h2>后端关键路径（决定总工期）</h2>
+      <ol>
+        <li>A1–A5 契约冻结</li>
+        <li>B1.1–B1.3 确定性 ID → SQLite → Intake</li>
+        <li>B3.4–B3.5 Ticket + Engine</li>
+        <li>B3.6–B3.7 Eval 批处理 + accept 事务</li>
+        <li>B3.9–B3.10 视图层 + 22 条 HTTP 路由</li>
+        <li>B4.3–B4.5 Executor + 后台 + Report</li>
+        <li>B5.3 进程解耦</li>
+        <li>C1–C3 收口</li>
+      </ol>
+      <p class="note">阶段 3 的 WP 内部依赖最密集：组1（B3.1/B3.3/B3.4 无依赖可并做）→ 组2（B3.2/B3.5）→ 组3（B3.6–3.8）→ 组4（B3.9 视图）→ 组5（B3.10 HTTP）。</p>
+    </div>
+    <div class="panel">
+      <h2>前端关键路径</h2>
+      <ol>
+        <li>F1.1–F1.2 主题 + 外壳</li>
+        <li>F2.1 共享组件层（瓶颈，六页皆依赖）</li>
+        <li>F2.3 Execution 骨架</li>
+        <li>F3.2 Execution 接真实数据</li>
+        <li>F4.x 其余四页</li>
+      </ol>
+      <p class="note">阶段 3 前端仅 3 个 WP：F3.3 动作 Hook 可先做，F3.1/F3.2 等后端视图与路由就绪后接真实数据——当前六页骨架已按契约挂好，等 L3 HTTP 层落地即从「后端不可达」态切换为真实数据态。</p>
+    </div>
+  </div>
+
+  <p class="foot">
+    并行红利期 = 阶段 1 / 2 / 4（双泳道零耦合）；阶段 3 为后端瓶颈需提前储备；阶段 5 / 6 回归串行。
+    重型检查（typecheck / eslint）必须串行执行，避免 3 并发 OOM。本图为路线快照，无日历日期，阶段为序数轴。
+  </p>
+</body>
+</html>

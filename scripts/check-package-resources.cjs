@@ -29,6 +29,8 @@ const root = rootOption ? path.resolve(rootOption) : path.resolve(__dirname, '..
 const platformId = readOption('--platform') || process.platform;
 // 是否要求构建产物已就位
 const requireBuildOutputs = process.argv.includes('--require-build');
+// 目标架构，默认当前宿主架构（用于展开 extraResources 里的 ${arch} 模板）
+const arch = readOption('--arch') || process.arch;
 
 let buildConfig;
 try {
@@ -38,6 +40,6 @@ try {
   process.exit(1);
 }
 
-const result = validateExtraResources({ buildConfig, platformId, root, requireBuildOutputs });
+const result = validateExtraResources({ buildConfig, platformId, root, requireBuildOutputs, arch });
 console.log(formatValidationReport(result));
 process.exit(result.ok ? 0 : 1);

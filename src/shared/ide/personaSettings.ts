@@ -77,16 +77,13 @@ export interface PersonaSummary {
 export interface PersonaApplyScopes {
   /** IDE 会话 */
   ide: boolean;
-  /** Harness 调度（superagent orchestrator/worker 轮） */
-  harness: boolean;
   /** 其他运行时（openclaw/bot/team 等） */
   runtimes: boolean;
 }
 
-/** 适用范围默认值：IDE 与 Harness 都适用（其他运行时默认关闭） */
+/** 适用范围默认值：IDE 适用（其他运行时默认关闭） */
 export const DEFAULT_PERSONA_APPLY_SCOPES: PersonaApplyScopes = {
   ide: true,
-  harness: true,
   runtimes: false,
 };
 

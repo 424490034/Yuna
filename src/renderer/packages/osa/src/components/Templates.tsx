@@ -1,5 +1,5 @@
 ﻿import { useEffect, useRef, useState } from 'react'
-import { api } from '../store'
+import { api, osaUrl } from '../store'
 import type { Avatar, Bot } from '../types'
 import BotAvatar from './BotAvatar'
 import Markdown from './Markdown'
@@ -132,7 +132,7 @@ export function ShareTemplate({ bot }: { bot: Bot }) {
       <h4>{t('做成模板')}</h4>
       <p className="muted small">{t('把名字、头像、职责、技能、定时任务打包，别人装上就得到一个一样的 Bot。对话、记忆、资料库和应用的密钥不会带上。')}</p>
       <div className="row-actions">
-        <a className="btn" href={`/api/bots/${bot.id}/template`} download>{t('导出模板文件')}</a>
+        <a className="btn" href={osaUrl(`/api/bots/${bot.id}/template`)} download>{t('导出模板文件')}</a>
         {token !== undefined && (url ? <button className="btn" onClick={() => toggle(false)}>{t('取消分享')}</button>
           : <button className="btn" onClick={() => toggle(true)}>{t('生成分享链接')}</button>)}
       </div>
@@ -165,7 +165,7 @@ export function SharedTemplate({ token }: { token: string }) {
           <p className="small">{tn('复制这个页面的链接，在侧栏 ＋ → {new} 里粘贴到“从别人分享的模板装”；或者下载文件后选择它。装之前会先给你看一遍。', { new: <b>{t('新建 Bot')}</b> })}</p>
           <div className="row-actions">
             <button className="btn primary" onClick={copy}>{copied ? t('已复制') : t('复制链接')}</button>
-            <a className="btn" href={`/api/shared/templates/${token}/raw`} download>{t('下载文件')}</a>
+            <a className="btn" href={osaUrl(`/api/shared/templates/${token}/raw`)} download>{t('下载文件')}</a>
           </div>
         </div>
         <Contents p={p} full />

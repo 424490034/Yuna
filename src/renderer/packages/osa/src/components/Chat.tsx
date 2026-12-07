@@ -139,7 +139,7 @@ function ThreadsMenu({ chat, open, setOpen }: { chat: ChatT; open: boolean; setO
     if (!open) return
     let live = true
     setList(null)
-    api<ThreadInfo[]>(`/api/chats/${chat.id}/threads`).then(r => { if (live) setList(r) }).catch(() => { if (live) setList([]) })
+    api<ThreadInfo[]>(`/osa/api/chats/${chat.id}/threads`).then(r => { if (live) setList(r) }).catch(() => { if (live) setList([]) })
     const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false) } }
     window.addEventListener('pointerdown', away)

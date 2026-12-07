@@ -1,4 +1,4 @@
-/** English UI copy */
+﻿/** English UI copy */
 import { scmMessagesEn } from './scmMessages';
 import { settingsProvenanceMessagesEn } from './settingsProvenanceMessages';
 import { settingsFieldAuxMessagesEn } from './settingsFieldAuxMessages';
@@ -1849,7 +1849,6 @@ export const messagesEn: Record<string, string> = {
   'persona.applyScopes': 'Apply scopes',
   'persona.applyScopesHint': 'Checked consumers read the active persona; IDE sessions and Harness dispatch apply by default.',
   'persona.applyScopeIde': 'IDE sessions',
-  'persona.applyScopeHarness': 'Harness dispatch',
   'persona.applyScopeRuntimes': 'Other runtimes',
   'persona.nameLabel': 'Persona name',
   'persona.namePlaceholder': 'e.g. Work assistant',

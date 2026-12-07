@@ -127,7 +127,7 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 			setSwitching(`scope-${key}`);
 			try {
 				await personas.setApplyScopes({
-					...(registry.applyScopes ?? { ide: true, harness: true, runtimes: false }),
+					...(registry.applyScopes ?? { ide: true, runtimes: false }),
 					[key]: next,
 				});
 				onChanged?.();
@@ -265,14 +265,13 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 					<p className="ref-settings-field-hint">{t('persona.stCompatHint')}</p>
 				</div>
 
-				{/* 适用范围：勾选哪些会话/运行时读取当前生效人设（默认 IDE 与 Harness 都适用） */}
+				{/* 适用范围：勾选哪些会话/运行时读取当前生效人设（默认 IDE 适用） */}
 				<div className="ref-settings-field ref-settings-field--toggle">
 					<span>{t('persona.applyScopes')}</span>
 					<div className="ref-persona-scope-row" role="group" aria-label={t('persona.applyScopes')}>
 						{(
 							[
 								['ide', 'persona.applyScopeIde'],
-								['harness', 'persona.applyScopeHarness'],
 								['runtimes', 'persona.applyScopeRuntimes'],
 							] as Array<[keyof PersonaApplyScopes, string]>
 						).map(([key, labelKey]) => (

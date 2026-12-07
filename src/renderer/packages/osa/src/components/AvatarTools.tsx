@@ -58,12 +58,42 @@ export function AvatarImageTools({ prompt, onImage }: { prompt: string; onImage:
   }
   return (
     <div className="avatar-tools">
+      <PresetAvatars onImage={onImage} />
       <div className="avatar-tool-row">
         <button className="btn" disabled={uploading} onClick={() => file.current?.click()}>{uploading ? t('上传中…') : t('上传图片')}</button>
         <button className={'btn' + (ai ? ' on' : '')} onClick={() => setAi(!ai)}><Icon name="sparkles" size={16} className="lead" />{t('AI 生成')}</button>
         <input ref={file} type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
       </div>
       {ai && <AiAvatar prompt={prompt} onImage={onImage} />}
+      {err && <div className="error-line">{err}</div>}
+    </div>
+  )
+}
+
+// info 预设头像：本软件自带的 16 张角色头像（IDE yuna 同源资产，已压到 256px / ≤17KB），点一张直接存为头像。
+// info 构建期内联成 data URL：prod 里页面是 file:// 源且 webSecurity 开着，file:// 的 fetch 和画布导出都靠不住（污染画布抛 SecurityError）；
+// info data URL 没有跨源问题，CSP 的 img-src 也放行，dev / 打包双环境行为一致，服务端 save 只收 PNG/JPG/WebP（webp 正好）。
+const presetFiles = import.meta.glob<string>('../assets/avatars/*.webp', { eager: true, query: '?inline', import: 'default' })
+const PRESET_AVATARS: string[] = Object.keys(presetFiles).sort().map(k => presetFiles[k])
+
+export function PresetAvatars({ onImage }: { onImage: (url: string) => void }) {
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  if (!PRESET_AVATARS.length) return null
+  const pick = async (src: string) => {
+    setBusy(src); setErr('')
+    try { onImage(await store(await squareImage(src))) } catch (e: any) { setErr(e.message) } finally { setBusy('') }
+  }
+  return (
+    <div className="preset-avatars">
+      <div className="shape-row">
+        {PRESET_AVATARS.map(src => (
+          <button key={src} disabled={!!busy} title={t('选这张头像')} onClick={() => pick(src)}>
+            <img src={src} width={30} height={30} alt="" style={{ borderRadius: '50%' }} />
+          </button>
+        ))}
+      </div>
+      {busy && <div className="muted small">{t('保存头像中…')}</div>}
       {err && <div className="error-line">{err}</div>}
     </div>
   )

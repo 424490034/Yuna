@@ -16,9 +16,9 @@ type KindName = 'search' | 'fetch' | 'posts'
 export default function WebSettings() {
   const [w, setW] = useState<Web | null>(null)
   const toast = useToast()
-  useEffect(() => { api<Web>('/api/web').then(setW).catch(e => toast(e.message, true)) }, [])
+  useEffect(() => { api<Web>('/osa/api/web').then(setW).catch(e => toast(e.message, true)) }, [])
   const save = async (body: object, msg = t('已保存')) => {
-    try { setW(await api<Web>('/api/web', { method: 'PUT', body })); toast(msg); return true }
+    try { setW(await api<Web>('/osa/api/web', { method: 'PUT', body })); toast(msg); return true }
     catch (e: any) { toast(e.message, true); return false }
   }
   if (!w) return <p className="muted small">{t('加载中…')}</p>

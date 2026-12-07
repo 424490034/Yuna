@@ -32,6 +32,8 @@ function validateExtraResources(options) {
     root = process.cwd(),
     manifest = REQUIRED_RESOURCE_LAYOUT,
     requireBuildOutputs = false,
+    // info electron-builder 的 from 支持 ${arch} 模板，比较前按目标架构展开
+    arch = process.arch,
   } = options;
 
   const errors = validateManifest(manifest);
@@ -59,6 +61,11 @@ function validateExtraResources(options) {
     if (!item || typeof item.id !== 'string') {
       continue;
     }
+    // info 平台过滤：manifest 条目可声明 platforms（win/mac/linux），未声明则全平台生效
+    if (Array.isArray(item.platforms) && !item.platforms.includes(platformKey)) {
+      skipped.push(item.id);
+      continue;
+    }
     const target = normalizeResourcePath(item.to);
     const source = normalizeResourcePath(item.from);
 
@@ -73,7 +80,7 @@ function validateExtraResources(options) {
       continue;
     }
 
-    const expectedSource = resolveCoveredFrom(covering, target);
+    const expectedSource = resolveCoveredFrom(covering, target).replaceAll('${arch}', arch);
     if (expectedSource !== source) {
       errors.push(
         createError(

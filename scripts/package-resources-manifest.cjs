@@ -77,6 +77,17 @@ const REQUIRED_RESOURCE_LAYOUT = [
     sourceKind: 'static',
     requiredFiles: ['agent/system-base.md', 'tool/browser.md', 'tool/computer.md'],
   },
+  {
+    // info vendored OSA 服务端：build-osa-server.mjs 产出，生产 osaServerHost 唯一解析来源。
+    // info 文件名随平台不同（win 为 osa-server.exe），先按平台各自登记。
+    id: 'osa.server',
+    category: 'osa',
+    platforms: ['win'],
+    from: 'resources/binaries/win32-x64/osa-server',
+    to: 'binaries/osa-server',
+    sourceKind: 'build',
+    requiredFiles: ['osa-server.exe'],
+  },
 ];
 
 module.exports = { REQUIRED_RESOURCE_LAYOUT };

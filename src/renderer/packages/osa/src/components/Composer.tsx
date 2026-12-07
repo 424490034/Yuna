@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { loadSkills, send, useStore } from '../store'
+import { OSA_BASE, osaUrl, loadSkills, send, useStore } from '../store'
 import type { Attachment, Bot } from '../types'
 import { locale, t, tc } from '../i18n'
 import { Icon } from '../icons'
@@ -77,7 +77,7 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
   // 附件：原文件传到共用电脑的 uploads 目录（Bot 派任务时靠路径处理它）；图片另外缩小后存一份到服务端，
   // 对话里显示缩略图，对话模型能看图时直接给它看。发出去时服务端在正文后面接上“[附件] 路径”
   const putFile = async (f: File) => {
-    const r = await fetch(`/api/files/content?dir=uploads&name=${encodeURIComponent(f.name)}`, { method: 'PUT', body: f })
+    const r = await fetch(OSA_BASE() + osaUrl(`/api/files/content?dir=uploads&name=${encodeURIComponent(f.name)}`), { method: 'PUT', body: f })
     const d = await r.json().catch(() => ({}))
     if (!r.ok) throw new Error(d.detail || t('上传失败（{status}）', { status: r.status }))
     return d as { path: string; name: string; size: number }

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 简体中文文案（国内软件常用说法）
  */
 import { scmMessagesZhCN } from './scmMessages';
@@ -1809,7 +1809,6 @@ export const messagesZhCN: Record<string, string> = {
   'persona.applyScopes': '适用范围',
   'persona.applyScopesHint': '勾选哪些范围后，它们将读取当前生效人设；默认 IDE 会话与 Harness 调度都适用。',
   'persona.applyScopeIde': 'IDE 会话',
-  'persona.applyScopeHarness': 'Harness 调度',
   'persona.applyScopeRuntimes': '其他运行时',
   'persona.nameLabel': '人设名称',
   'persona.namePlaceholder': '例如：工作助手',

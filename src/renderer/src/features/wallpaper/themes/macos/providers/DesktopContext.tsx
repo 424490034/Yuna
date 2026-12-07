@@ -111,15 +111,18 @@ export const DesktopProvider: React.FC<DesktopProviderProps> = ({
   // info 快捷方式列表
   const quickDockApps = macOSSettings.quickDockApps;
 
-  // info 快捷方式列表（保留原始应用类型，系统应用保持System类型）
+  // info 快捷方式列表（保留原始应用类型，系统应用保持System类型；过滤已下架的内置应用，清理旧持久化残留）
   const quickDockItems = useMemo(() => {
-    return quickDockApps.map((app, index) => ({
-      id: app.id,
-      app,
-      isPinned: false,
-      order: 1000 + index,
-      type: app.type,
-    }));
+    const knownIds = new Set(DockInitMenuOptions.map((app) => app.id));
+    return quickDockApps
+      .filter((app) => knownIds.has(app.id as DockInitMenuNames) || app.type === SystemDockType.CustomApp)
+      .map((app, index) => ({
+        id: app.id,
+        app,
+        isPinned: false,
+        order: 1000 + index,
+        type: app.type,
+      }));
   }, [quickDockApps]);
 
   // info 任务栏监听已弃用，临时快捷方式和合并列表为空

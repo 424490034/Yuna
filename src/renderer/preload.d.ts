@@ -83,14 +83,12 @@ export type IdeWindowBounds = {
   height: number;
 };
 
-/** 跨界面跳转意图（IDE ↔ Harness 双向互跳） */
+/** 跨窗口跳转意图（会话恢复/联动聚焦共用） */
 export type SurfaceJumpIntent = {
   /** 目标界面 */
-  target: 'ide' | 'harness';
-  /** 目标会话 id（两方向共用） */
+  target: 'ide';
+  /** 目标会话 id */
   threadId?: string;
-  /** 目标工单 id（仅 IDE → Harness） */
-  taskId?: string;
 };
 
 export type IdeOpenWindowParams = {
@@ -189,19 +187,7 @@ export type IdeWindowApi = {
   ) => () => void;
 };
 
-/** Harness 工作台窗口 API（与 IDE 平级的独立应用窗口） */
-export type HarnessWindowApi = {
-  /** 打开或聚焦 Harness 工作台窗口（主进程单例复用；可携带跨界面跳转意图） */
-  openWindow: (params?: { jump?: SurfaceJumpIntent }) => Promise<void>;
-  /** 最小化当前 Harness 窗口 */
-  minimizeCurrentWindow: () => Promise<void>;
-  /** 切换当前 Harness 窗口最大化状态，返回切换后是否最大化 */
-  toggleMaximizeCurrentWindow: () => Promise<boolean>;
-  /** 关闭当前 Harness 窗口 */
-  closeCurrentWindow: () => Promise<void>;
-};
-
-/** Super-agent（OSA）窗口 API（与 IDE/Harness 平级的独立应用窗口） */
+/** Super-agent（OSA）窗口 API（与 IDE 平级的独立应用窗口） */
 export type OsaWindowApi = {
   /** 打开或聚焦 Super-agent 窗口（主进程单例复用） */
   openWindow: () => Promise<void>;
@@ -301,7 +287,6 @@ declare global {
       edge: EdgeWindowApi;
       terminalIntegration: TerminalIntegrationWindowApi;
       ide: IdeWindowApi;
-      harness: HarnessWindowApi;
       osa: OsaWindowApi;
       /** info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道 */
       extHostNode?: {

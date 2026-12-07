@@ -1,4 +1,4 @@
-import { api } from './store'
+import { api, osaUrl } from './store'
 import { desktop } from './desktop'
 import { locale } from './i18n'
 import { isDark, onThemeChange } from './theme'
@@ -24,7 +24,7 @@ type Msg = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: any
 export function attachMcpApp(frame: HTMLIFrameElement, view: AppView, botId: number | null, onHeight: (h: number) => void) {
   let ready = false
   let seq = 0
-  const base = `/api/mcp-apps/${encodeURIComponent(view.app)}`
+  const base = osaUrl(`/api/mcp-apps/${encodeURIComponent(view.app)}`)
   const send = (m: Omit<Msg, 'jsonrpc'>) => frame.contentWindow?.postMessage({ jsonrpc: '2.0', ...m }, '*')
   const notify = (method: string, params: any = {}) => ready && send({ method, params })
   const context = () => ({

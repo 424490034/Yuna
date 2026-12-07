@@ -13,7 +13,7 @@ let cache: Promise<EventSource[]> | null = null
 export function useSources() {
   const [list, setList] = useState<EventSource[] | null>(null)
   useEffect(() => {
-    cache = cache || api<EventSource[]>('/api/event-sources').catch(e => { cache = null; throw e })
+    cache = cache || api<EventSource[]>('/osa/api/event-sources').catch(e => { cache = null; throw e })
     cache.then(setList).catch(() => setList([]))
   }, [])
   return list
@@ -34,7 +34,7 @@ export function EventsPanel({ bot }: { bot: Bot }) {
   const [open, setOpen] = useState<number | null>(null)
   const [msg, setMsg] = useState<{ id: number; text: string } | null>(null)
   const [err, setErr] = useState('')
-  const load = () => api<Routine[]>(`/api/bots/${bot.id}/routines`).then(rs => setList(rs.filter(r => r.category === 'event')))
+  const load = () => api<Routine[]>(`/osa/api/bots/${bot.id}/routines`).then(rs => setList(rs.filter(r => r.category === 'event')))
   useEffect(() => {
     load()
     const h = (e: Event) => { const id = (e as CustomEvent).detail; if (id == null || id === bot.id) load() }
