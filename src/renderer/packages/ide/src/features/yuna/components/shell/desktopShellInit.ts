@@ -1,4 +1,4 @@
-import { writeLocal } from '../../utils/localStore';
+import { hydrateLocalStore, writeLocal } from '../../utils/localStore';
 import { debugLog } from '../../utils/debugLog';
 import type { Dispatch, SetStateAction } from 'react';
 import { hideBootSplash } from '../../utils/bootSplash';
@@ -120,6 +120,8 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 			: (shell.invoke('workspace:get') as Promise<{ root: string | null }>),
 		shell.invoke('app:getPaths') as Promise<{ home?: string }>,
 		shell.invoke('settings:get') as Promise<SettingsGetPayload>,
+		// info 布局偏好先水合，避免 system 首次读取到空缓存回落 agent
+		hydrateLocalStore(),
 	]);
 	_lap('batch1 (ping/workspace/paths/settings)');
 	setIpcOk(p.ok ? t('app.ipcReady', { message: p.message }) : t('app.ipcError'));

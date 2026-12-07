@@ -19,7 +19,6 @@ import {
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentErrorBanner } from './AgentErrorBanner';
-import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
@@ -143,7 +142,7 @@ import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { resolveRetryUserIndex } from '../../utils/turnActionsCore';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
-import { IconArrowDown, IconChevron, IconDoc, IconRefresh, IconSplitHorizontal } from '../common/icons';
+import { IconArrowDown, IconChevron, IconDoc, IconRefresh, IconSplitHorizontal, IconTerminal } from '../common/icons';
 import { AssistantSpeakButton } from './AssistantSpeakButton';
 import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
@@ -242,6 +241,8 @@ export type AgentChatPanelProps = {
 	onRetryFailedAssistant?: (assistantMessageIndex: number, assistantMessageId?: string) => void;
 	/** 侧边对话入口：消息工具栏按钮 + 正文选区浮层「在侧边对话中提问」（未注入时不启用侧边入口） */
 	onAskInSideConversation?: (message: ChatMessage, messageId: string | null) => void;
+	/** 后台任务入口：后台结果触发的回复操作栏按钮，点击打开当前会话后台任务抽屉 */
+	onOpenAsyncJobs?: (jobId: string) => void;
 	/** 侧边对话入口：正文选区浮层「发送到主对话」把选中文本作为引用块填入主输入框（未注入时浮层不挂载） */
 	onAddSelectionToComposer?: (selectedText: string, messageId: string | null) => void;
 	/** 重试本轮：以用户消息为起点原样重发（轮次动作菜单复用） */
@@ -500,6 +501,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onStartInlineResend,
 	onRetryFailedAssistant,
 	onAskInSideConversation,
+	onOpenAsyncJobs,
 	onAddSelectionToComposer,
 	onRetryTurn,
 	onContinueTurn,
@@ -2301,6 +2303,35 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		sharedComposerProps.composerCost,
 	]);
 
+	/**
+	 * 后台结果触发轮关联：由 initiatesTurn 的后台投递消息开启，
+	 * 其后助手消息标注对应 jobId，用于在操作栏展示抽屉入口。
+	 */
+	const asyncJobByAssistantIndex = useMemo(() => {
+		const map = new Map<number, string>();
+		/** 当前后台投递轮关联的任务 id（真实用户消息开启新轮时清空） */
+		let activeJobId: string | null = null;
+		for (let i = 0; i < displayMessages.length; i += 1) {
+			const message = displayMessages[i];
+			if (!message) {
+				continue;
+			}
+			if (message.role === 'user') {
+				const job = message.meta?.asyncJob;
+				if (job?.initiatesTurn) {
+					activeJobId = job.jobId;
+				} else if (!isAsideChatMessage(message)) {
+					activeJobId = null;
+				}
+				continue;
+			}
+			if (message.role === 'assistant' && activeJobId) {
+				map.set(i, activeJobId);
+			}
+		}
+		return map;
+	}, [displayMessages]);
+
 	// info 插件槽位上下文：线程/工作区/文案由面板现有 props 组装，工作流 id 缺省 null
 	const chatSlotContext = useMemo<PluginSlotContext>(
 		() => ({
@@ -2401,14 +2432,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 										: undefined
 								}
 							/>
-						</div>
-					);
-				}
-				// info aside 消息（后台任务结果投递）：渲染任务卡片，不提供 inline-resend 编辑入口
-				if (m.meta?.asyncJob) {
-					return (
-						<div className="ref-msg-slot ref-msg-slot--user">
-							<AsyncJobAsideCard meta={m.meta.asyncJob} content={m.content} />
 						</div>
 					);
 				}
@@ -2513,6 +2536,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				!foldedSubAgentMessage &&
 				!isChatAssistantErrorLine(m.content, t) &&
 				!(isLast && awaitingReply);
+			// info 后台结果触发的回复：操作栏提供后台任务抽屉入口并携带对应任务 id
+			const asyncJobId = m.role === 'assistant' ? asyncJobByAssistantIndex.get(i) : undefined;
+			const canOpenAsyncJob = Boolean(asyncJobId && onOpenAsyncJobs);
 			// info 侧边对话工具栏入口：宿主注入回调且有正文的助手消息展示（朗读按钮左侧）
 			const sideAskAvailable =
 				onAskInSideConversation != null &&
@@ -2612,7 +2638,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || i === reviewBarAnchorIndex || m.id || sessionInfoData ? (
+						{canSpeak || i === reviewBarAnchorIndex || m.id || sessionInfoData || canOpenAsyncJob ? (
 							<div className="ref-msg-actions-row">
 								<TurnActionsBar
 									items={m.id ? turnActions.actionsFor(i) : []}
@@ -2626,8 +2652,24 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 										sessionInfoOpenKey === `assistant-${i}`
 									}
 									extraActions={
-										canSpeak || i === reviewBarAnchorIndex || sideAskAvailable || sessionInfoData ? (
+										canSpeak ||
+										i === reviewBarAnchorIndex ||
+										sideAskAvailable ||
+										sessionInfoData ||
+										canOpenAsyncJob ? (
 											<>
+												{canOpenAsyncJob && asyncJobId ? (
+													<button
+														type="button"
+														className="ref-turn-actions__btn"
+														data-async-job-id={asyncJobId}
+														title={t('agent.asyncJob.viewInDrawer')}
+														aria-label={t('agent.asyncJob.viewInDrawer')}
+														onClick={() => onOpenAsyncJobs?.(asyncJobId)}
+													>
+														<IconTerminal />
+													</button>
+												) : null}
 												{sideAskAvailable ? (
 													<button
 														type="button"
@@ -2958,6 +3000,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 		for (let i = messageStartIndex; i < displayMessages.length; i++) {
 			const m = displayMessages[i]!;
+			// info 后台任务结果只进后台任务抽屉，不再在消息流中渲染投递卡片
+			if (m.meta?.asyncJob) {
+				continue;
+			}
 			// assistant 之前如有 preflight 内容，先插入一条独立 preflight row（贴在前一条 user 下方）
 			if (m.role === 'assistant') {
 				// info 历史团队轮次按 assistant 消息锚点前置（旧记录缺用户消息锚点时使用）

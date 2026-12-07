@@ -219,6 +219,38 @@ it('不传宿主插槽时不渲染头部扩展，会话信息入口落在每条�
 	expect(container.querySelector('.ref-capsule')).not.toBeNull();
 });
 
+it('后台任务结果不渲染内联卡片，入口落在后台结果触发的回复操作栏', () => {
+	const messages: ChatMessage[] = [
+		{ id: 'u-1', role: 'user', content: '开始' },
+		{ id: 'a-1', role: 'assistant', content: '普通回复' },
+		{
+			id: 'u-job',
+			role: 'user',
+			content: '后台任务输出',
+			meta: {
+				asyncJob: {
+					jobId: 'job-1',
+					type: 'bash',
+					status: 'completed',
+					startTime: 1,
+					label: 'pnpm test',
+					initiatesTurn: true,
+				},
+			},
+		},
+		{ id: 'a-2', role: 'assistant', content: '后台结果回复' },
+	];
+	const onOpenAsyncJobs = jest.fn();
+	const { container } = renderPanel({ persistedMessages: messages, onOpenAsyncJobs });
+	expect(container.querySelector('.ref-msg-aside')).toBeNull();
+	const triggers = container.querySelectorAll(
+		'.ref-msg-actions-row [data-async-job-id="job-1"]',
+	);
+	expect(triggers).toHaveLength(1);
+	fireEvent.click(triggers[0] as HTMLElement);
+	expect(onOpenAsyncJobs).toHaveBeenCalledWith('job-1');
+});
+
 // editor-rail 有会话：底部控件行与 Agent 页面保持一致
 it('editor-rail 有会话渲染底部控件行', () => {
 	renderPanel();

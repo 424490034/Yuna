@@ -152,6 +152,11 @@ jest.mock('../../../nodeServer/server/ideAsync/workspaceFileCore', () => ({
 	WORKSPACE_FILE_EXT: '.yuna-workspace',
 }));
 
+// info 上次布局偏好记录（断言窗口工厂的聚焦/关闭接线）
+jest.mock('../lastLayoutPreference', () => ({
+	recordLastLayoutMode: jest.fn(),
+}));
+
 describe('Harness 工作台窗口', () => {
 	/** 当前用例的窗口工厂模块 */
 	let yuna: typeof import('../yunaAppWindow');
@@ -159,6 +164,9 @@ describe('Harness 工作台窗口', () => {
 	beforeEach(async () => {
 		jest.resetModules();
 		loadedUrls.length = 0;
+		(jest.requireMock('../lastLayoutPreference') as {
+			recordLastLayoutMode: jest.Mock;
+		}).recordLastLayoutMode.mockReset();
 		yuna = await import('../yunaAppWindow');
 	});
 
@@ -201,5 +209,21 @@ describe('Harness 工作台窗口', () => {
 		yuna.openYunaHarnessWindow({ hostYunaWinId: 'not-registered' });
 		const ownId = new URL(loadedUrls[0]).searchParams.get('yunaWinId') ?? '';
 		expect(yuna.resolveYunaWindowHostId(ownId)).toBe(ownId);
+	});
+
+	it('独立 Editor 窗口聚焦时记录上次布局', () => {
+		// info 新建独立 Editor 窗口
+		expect(yuna.newAsyncEditorWindow('host-layout')).toBe('created');
+		const editorId = new URL(loadedUrls[0]).searchParams.get('yunaWinId') ?? '';
+		const target = yuna.getYunaWindowById(editorId) as unknown as FakeBrowserWindow;
+		const tracker = jest.requireMock('../lastLayoutPreference') as {
+			recordLastLayoutMode: jest.Mock;
+		};
+
+		// info 聚焦记录 editor，system 启动窗口才能恢复
+		target.emit('focus');
+
+		expect(tracker.recordLastLayoutMode).toHaveBeenCalledWith('editor');
+		expect(tracker.recordLastLayoutMode).toHaveBeenCalledTimes(1);
 	});
 });

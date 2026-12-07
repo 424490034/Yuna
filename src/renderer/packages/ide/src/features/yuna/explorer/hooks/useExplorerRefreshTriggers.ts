@@ -56,15 +56,18 @@ export function useExplorerRefreshTriggers(p: UseExplorerRefreshTriggersParams):
 		refresh();
 	}, [filesExcludePatterns, refresh]);
 
-	// 打开文件集合变化：重拉已加载目录（豁免项出现/消失立即生效）
+	// 打开文件集合变化：仅在存在 files.exclude 自定义规则时重拉（无规则时可见集合不参与目录过滤）
 	useEffect(() => {
 		const sig = JSON.stringify(visibleRelsByRoot ?? {});
 		if (sig === lastVisibleSigRef.current) {
 			return;
 		}
 		lastVisibleSigRef.current = sig;
+		if ((filesExcludePatterns?.length ?? 0) === 0) {
+			return;
+		}
 		refresh();
-	}, [visibleRelsByRoot, refresh]);
+	}, [visibleRelsByRoot, filesExcludePatterns, refresh]);
 
 	// .gitignore 置灰开关变化：重拉已加载目录（ignored 标记请求立即生效）
 	useEffect(() => {

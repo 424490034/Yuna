@@ -4703,7 +4703,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   cursor: not-allowed;
 }
 
-/* 后台任务结果投递卡片（aside 消息）：只读展示，与用户气泡区分的轻量边框样式 */
+/* 旁注消息卡片：只读展示，与用户气泡区分的轻量边框样式 */
 .ref-msg-aside {
   display: block;
   width: 100%;
@@ -4713,23 +4713,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   border: 1px dashed var(--void-border-soft);
   border-radius: 14px;
   background: var(--void-bg-1);
-}
-
-/* 后台任务投递卡定位高亮（toast 点击后的短暂提示动画） */
-.ref-msg-aside--flash {
-  animation: ref-aside-flash 2.4s ease-out;
-}
-
-@keyframes ref-aside-flash {
-  0%,
-  55% {
-    border-color: var(--void-ring);
-    background: var(--surface-tint-soft);
-  }
-  100% {
-    border-color: var(--void-border-soft);
-    background: var(--void-bg-1);
-  }
 }
 
 /* 标题行即展开/收起切换按钮：负 margin 抵消自身 padding，保持原布局位置同时扩大点击热区 */
@@ -4787,28 +4770,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-}
-
-/* 收起态单行摘要：压缩空白后的任务输出开头，弱化展示且不撑破标题行 */
-.ref-msg-aside-summary {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--void-fg-3);
-  font-size: var(--void-font-size-xs, 11px);
-}
-
-/* 投递身份标注：系统事件通知（非用户发言），弱化样式避免与状态徽标抢视觉 */
-.ref-msg-aside-origin {
-  flex: none;
-  padding: 1px 8px;
-  border: 1px solid var(--void-border-soft);
-  border-radius: 999px;
-  color: var(--void-fg-2);
-  font-size: 11px;
-  font-weight: 500;
 }
 
 .ref-msg-aside-badge--ok {
@@ -5321,13 +5282,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   word-break: break-all;
 }
 
-.ref-msg-aside-label {
-  margin-top: 4px;
-  color: var(--void-fg-1);
-  font-size: 12px;
-  word-break: break-word;
-}
-
 .ref-msg-aside-body {
   margin: 6px 0 0;
   padding: 0;
@@ -5350,13 +5304,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 .ref-msg-subagent-digest-body {
   margin-top: 6px;
-}
-
-.ref-msg-aside-foot {
-  margin-top: 6px;
-  color: var(--void-fg-2);
-  font-size: 11px;
-  user-select: text;
 }
 
 /* 压缩死路告警正文：常驻展示（不随展开态隐藏），左侧竖条 + 警示底色 */
@@ -43826,6 +43773,13 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   border: 1px solid var(--void-border-soft);
   border-radius: var(--void-radius-lg);
   background: var(--void-bg-2);
+  scroll-margin-block: 12px;
+}
+
+/* 从回复操作栏定位到的任务行：保持可见高亮，便于快速识别 */
+.ref-async-job-row.is-focused {
+  border-color: color-mix(in srgb, var(--void-accent) 55%, var(--void-border-soft));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--void-accent) 32%, transparent);
 }
 
 .ref-async-job-row-head {

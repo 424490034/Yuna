@@ -346,7 +346,10 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 					setGitBranchListCurrent(currentBranch);
 					setDiffPreviews({});
 					setDiffLoading(false);
-					setTreeEpoch((n) => n + 1);
+					// info 目录树刷新由 fs watcher 独立驱动；普通 status 刷新不再重拉已展开目录
+					if (options?.force) {
+						setTreeEpoch((n) => n + 1);
+					}
 				});
 			} else {
 				startTransition(() => {
@@ -364,7 +367,6 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 					setGitBranchListCurrent('');
 					setDiffPreviews({});
 					setDiffLoading(false);
-					setTreeEpoch((n) => n + 1);
 				});
 			}
 			return;
@@ -422,7 +424,10 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				setGitBranchListCurrent(currentBranch);
 				setDiffPreviews({});
 				setDiffLoading(false);
-				setTreeEpoch((n) => n + 1);
+				// info 目录树刷新由 fs watcher 独立驱动；普通 status 刷新不再重拉已展开目录
+				if (options?.force) {
+					setTreeEpoch((n) => n + 1);
+				}
 			});
 		} else {
 			previewLoadActiveCountRef.current = 0;
@@ -443,7 +448,6 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				setGitBranchListCurrent('');
 				setDiffPreviews({});
 				setDiffLoading(false);
-				setTreeEpoch((n) => n + 1);
 			});
 		}
 	}, [shell, untrackedChanges, t]);

@@ -4728,6 +4728,7 @@ export const messagesEn: Record<string, string> = {
   'agent.modelFallback': 'Model unavailable — switched to fallback model (attempt {{attempt}})',
   'agent.visionFallback': 'Images in this turn were read by {{model}} (vision fallback)',
   'agent.asyncJob.cardTitle': 'Background task',
+  'agent.asyncJob.viewInDrawer': 'View background task',
   'agent.asyncJob.statusCompleted': 'Completed',
   'agent.asyncJob.statusFailed': 'Failed',
   'agent.asyncJob.settled': 'Background task finished ({{label}}), click to view',

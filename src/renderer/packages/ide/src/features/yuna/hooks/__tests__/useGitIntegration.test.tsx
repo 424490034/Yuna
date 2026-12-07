@@ -48,15 +48,15 @@ function buildShell(statusResult: ReturnType<typeof statusResponse>) {
 }
 
 /** 构造聚合通道 shell 桩（返回瘦身 entries，由渲染层派生视图） */
-function buildAggregateShell() {
+function buildAggregateShell(currentBranch: () => string = () => 'main') {
 	const invoke = jest.fn(async (channel: string) => {
 		if (channel === 'git:statusAggregate') {
 			return {
 				ok: true,
 				aggregated: true,
 				isRepo: true,
-				branch: 'main',
-				currentBranch: 'main',
+				branch: currentBranch(),
+				currentBranch: currentBranch(),
 				sync: { branch: 'main', hasUpstream: true, ahead: 3, behind: 1 },
 				branches: ['main', 'dev'],
 				repoState: 'none',
@@ -180,6 +180,22 @@ describe('useGitIntegration 聚合通道', () => {
 			await result.current.refreshGit({ force: true });
 		});
 		expect(result.current.treeEpoch).toBe(baselineEpoch + 1);
+	});
+
+	it('普通 status 变化不重拉目录树（treeEpoch 不变）', async () => {
+		let branch = 'main';
+		const { shell } = buildAggregateShell(() => branch);
+		const { result } = renderHook(() => useGitIntegration(shell, '/workspace'), { wrapper });
+		await waitFor(() => expect(result.current.gitStatusOk).toBe(true));
+		const baselineEpoch = result.current.treeEpoch;
+
+		branch = 'dev';
+		await act(async () => {
+			await result.current.refreshGit();
+		});
+
+		expect(result.current.gitBranch).toBe('dev');
+		expect(result.current.treeEpoch).toBe(baselineEpoch);
 	});
 
 	it('自动预取只请求有界前缀，避免大仓库海量 diff 请求', async () => {

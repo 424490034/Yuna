@@ -5,6 +5,7 @@ import { runDesktopShellInit } from '../desktopShellInit';
 import * as bootSplash from '../../../utils/bootSplash';
 
 jest.mock('../../../utils/localStore', () => ({
+	hydrateLocalStore: jest.fn(async () => undefined),
 	writeLocal: jest.fn(),
 	readLocal: jest.fn(() => null),
 }));

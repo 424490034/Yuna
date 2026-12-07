@@ -102,7 +102,7 @@ export type ShellCenterRightGroupProps = {
 	/** 打开编辑器终端面板并切到终端页（与顶部终端入口共用同一会话） */
 	openEditorTerminal: () => void;
 	/** 打开后台任务抽屉（编辑器对话栏更多菜单入口） */
-	setAsyncJobsDrawerOpen: Dispatch<SetStateAction<boolean>>;
+	openAsyncJobsDrawer: (jobId?: string | null, threadId?: string | null) => void;
 	handleCloseEditorChatMore: () => void;
 	handleOpenSettingsGeneral: () => void;
 };
@@ -141,7 +141,7 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 	setComposerModePersist,
 	onNewThread,
 	openEditorTerminal,
-	setAsyncJobsDrawerOpen,
+	openAsyncJobsDrawer,
 	handleCloseEditorChatMore,
 	handleOpenSettingsGeneral,
 }: ShellCenterRightGroupProps) {
@@ -209,7 +209,7 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 								{
 									key: 'asyncJobs',
 									label: t('agent.asyncJobs.title'),
-									onSelect: () => setAsyncJobsDrawerOpen(true),
+									onSelect: () => openAsyncJobsDrawer(),
 								},
 								{
 									key: 'settings',

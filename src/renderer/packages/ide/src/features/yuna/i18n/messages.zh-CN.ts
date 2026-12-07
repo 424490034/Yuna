@@ -4645,6 +4645,7 @@ export const messagesZhCN: Record<string, string> = {
   'agent.modelFallback': '当前模型不可用，已自动切换到回退模型（第 {{attempt}} 次）',
   'agent.visionFallback': '本轮图片已由 {{model}} 代读（视觉兜底）',
   'agent.asyncJob.cardTitle': '后台任务',
+  'agent.asyncJob.viewInDrawer': '查看后台任务',
   'agent.asyncJob.statusCompleted': '已完成',
   'agent.asyncJob.statusFailed': '失败',
   'agent.asyncJob.settled': '后台任务已完成（{{label}}），点击查看',
