@@ -1797,19 +1797,6 @@ app.on('window-all-closed', () => {
         VideoInfoCacheModel.clearAllTimeoutData();
         app.quit();
       };
-      // info Super-agent 宿主与窗口解耦：有在推进的工单或启用的来源时保持进程存活，
-      // info 这样关掉 IDE 窗口后渠道消息仍会被处理，执行中的工单也会继续推进
-      if (!isIdeOnlyDebugMode()) {
-        /** 驻留判定所需模块（延迟加载，避免启动期拉入 super-agent 依赖图） */
-        const [{ peekSuperAgentRuntime }, { shouldKeepRunningOnAllWindowsClosed }] = await Promise.all([
-          import('./utils/aiRuntime/superagent/runtime'),
-          import('./utils/aiRuntime/superagent/engineHost'),
-        ]);
-        if (shouldKeepRunningOnAllWindowsClosed(peekSuperAgentRuntime)) {
-          log.info('[shutdown] Super-agent 仍有工作可推进，保持进程驻留');
-          return;
-        }
-      }
       await quitNow();
     })().catch((error) => {
       // info 清理失败也必须退出，避免应用无界面驻留

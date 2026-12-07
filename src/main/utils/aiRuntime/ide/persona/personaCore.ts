@@ -232,12 +232,11 @@ export function normalizeApplyScopes(
   legacyFollow: boolean,
 ): PersonaApplyScopes {
   if (legacyFollow === true) {
-    return { ide: true, harness: true, runtimes: true };
+    return { ide: true, runtimes: true };
   }
   const record = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   return {
     ide: record.ide === undefined ? true : record.ide === true,
-    harness: record.harness === undefined ? true : record.harness === true,
     runtimes: record.runtimes === true,
   };
 }
@@ -251,7 +250,7 @@ export function buildDefaultRegistry(now = Date.now()): PersonaRegistry {
   return {
     version: 1,
     activePersonaId: DEFAULT_PERSONA_ID,
-    applyScopes: { ide: true, harness: true, runtimes: false },
+    applyScopes: { ide: true, runtimes: false },
     stCompatEnabled: false,
     revision: 0,
     personas: [buildDefaultPersonaSummary(now)],

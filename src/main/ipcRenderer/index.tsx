@@ -35,7 +35,6 @@ import {
 import {
   getYunaHarnessWindowByWebContentsId,
   getYunaWindowIdByWebContentsId,
-  openYunaHarnessWindow,
   openYunaOsaWindow,
 } from '../utils/routerWin/ide/yunaAppWindow';
 import {
@@ -437,33 +436,10 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
     openIdeWin(params);
   });
 
-  /**
-   * 打开 Harness 工作台窗口（与 IDE 平级）
-   * 调用方窗口作为宿主归属，已开窗口时置前聚焦复用
-   */
-  ipcMainHandle(
-    IpcMainKey.HarnessWindowOpen,
-    async (event, params?: { jump?: { target: 'ide' | 'harness'; threadId?: string; taskId?: string } }) => {
-      const hostYunaWinId = getYunaWindowIdByWebContentsId(event.sender.id);
-      // info 注入首帧主题快照：Harness 与 IDE 共用户外观设置，避免冷启动先闪系统色
-      const extraParams = { initialWindowTheme: buildInitialWindowThemeParam() };
-      openYunaHarnessWindow({
-        hostYunaWinId: hostYunaWinId ?? undefined,
-        extraParams,
-        jump: params?.jump,
-      });
-    },
-  );
-
-  /** 最小化当前 Harness 窗口 */
-  ipcMainHandle(IpcMainKey.HarnessWindowMinimize, async (event) => {
-    getYunaHarnessWindowByWebContentsId(event.sender.id)?.minimize();
-  });
-
-  /** 打开 Super-agent（OSA）窗口（与 IDE/Harness 平级，全局单例复用） */
+  /** 打开 Super-agent（OSA）窗口（与 IDE 平级，全局单例复用） */
   ipcMainHandle(IpcMainKey.OsaWindowOpen, async (event) => {
     const hostYunaWinId = getYunaWindowIdByWebContentsId(event.sender.id);
-    // info 注入首帧主题快照：与 Harness 同源避免冷启动闪色
+    // info 注入首帧主题快照：与 IDE 同源避免冷启动闪色
     const extraParams = { initialWindowTheme: buildInitialWindowThemeParam() };
     openYunaOsaWindow({
       hostYunaWinId: hostYunaWinId ?? undefined,
@@ -471,7 +447,7 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
     });
   });
 
-  /** 最小化当前 Super-agent 窗口（与 Harness 同窗池，复用同一查找） */
+  /** 最小化当前 Super-agent 窗口 */
   ipcMainHandle(IpcMainKey.OsaWindowMinimize, async (event) => {
     getYunaHarnessWindowByWebContentsId(event.sender.id)?.minimize();
   });
@@ -492,25 +468,6 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
 
   /** 关闭当前 Super-agent 窗口 */
   ipcMainHandle(IpcMainKey.OsaWindowClose, async (event) => {
-    getYunaHarnessWindowByWebContentsId(event.sender.id)?.close();
-  });
-
-  /** 切换当前 Harness 窗口最大化状态 */
-  ipcMainHandle(IpcMainKey.HarnessWindowToggleMaximize, async (event) => {
-    const win = getYunaHarnessWindowByWebContentsId(event.sender.id);
-    if (!win) {
-      return false;
-    }
-    if (win.isMaximized()) {
-      win.unmaximize();
-      return false;
-    }
-    win.maximize();
-    return true;
-  });
-
-  /** 关闭当前 Harness 窗口 */
-  ipcMainHandle(IpcMainKey.HarnessWindowClose, async (event) => {
     getYunaHarnessWindowByWebContentsId(event.sender.id)?.close();
   });
 

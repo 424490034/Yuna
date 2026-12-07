@@ -21,14 +21,12 @@ export interface IdeWindowBounds {
   height: number;
 }
 
-/** 跨界面跳转意图（与 preload 的类型保持一致，避免主/渲染两侧漂移） */
+/** 跨窗口跳转意图（与 preload 的类型保持一致，避免主/渲染两侧漂移） */
 export interface SurfaceJumpIntent {
   /** 目标界面 */
-  target: 'ide' | 'harness';
+  target: 'ide';
   /** 目标会话 id */
   threadId?: string;
-  /** 目标工单 id */
-  taskId?: string;
 }
 
 /** IDE 窗口打开参数 */

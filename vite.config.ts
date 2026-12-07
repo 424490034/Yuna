@@ -983,8 +983,6 @@ export default defineConfig({
         fileBrowser: resolve(__dirname, 'src/renderer/file-browser.html'),
         manage: resolve(__dirname, 'src/renderer/manage.html'),
         ide: resolve(__dirname, 'src/renderer/packages/ide/ide.html'),
-        // info Harness 独立入口：只装配主题令牌与 Harness 模块，不加载 monaco/xterm
-        harness: resolve(__dirname, 'src/renderer/packages/ide/harness.html'),
         // info Super-agent（OSA vendored）独立入口：自有样式 + App 原样挂载，网络走 /osa 代理
         osa: resolve(__dirname, 'src/renderer/packages/osa/osa.html'),
       },

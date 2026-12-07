@@ -212,7 +212,6 @@ export async function handlePersonaAction(
       case 'settings:agentPersonaSetApplyScopes': {
         await setPersonaApplyScopes({
           ide: readBoolean(payload.ide),
-          harness: readBoolean(payload.harness),
           runtimes: readBoolean(payload.runtimes),
         });
         return { ok: true };

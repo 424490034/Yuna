@@ -54,9 +54,9 @@ import {
 } from './yunaTerminalWindowSeed';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
-export type YunaWindowSurface = 'agent' | 'editor' | 'browser' | 'harness' | 'osa';
+export type YunaWindowSurface = 'agent' | 'editor' | 'browser' | 'osa';
 
-/** async 独立窗口种类（edgeBrowser / harness：自身为页面宿主） */
+/** async 独立窗口种类（edgeBrowser / osa：自身为页面宿主；osa 沿用历史 kind 名） */
 export type YunaWindowKind =
   | 'host'
   | 'layout'
@@ -89,7 +89,7 @@ const entriesByYunaId = new Map<string, YunaWindowEntry>();
 /** 每 host 子窗口索引（hostYunaWinId → 子窗口 key → yunaWinId） */
 const childIdsByHost = new Map<string, Map<string, string>>();
 
-/** Harness 工作台窗口 id 集合（全局单例复用，与宿主窗口数量无关） */
+/** Harness 工作台窗口 id 集合（全局单例复用；OSA 窗口沿用该窗池与历史命名） */
 const harnessWinIds = new Set<string>();
 
 /** 平台窗口 → yunaWinId 映射（幂等登记；同时用于 IDE 退出时排除平台窗口） */
@@ -130,8 +130,8 @@ const resolveChildKey = (
   surface: YunaWindowSurface | null,
 ): string => (kind === 'layout' ? `layout:${surface ?? ''}` : kind);
 
-/** ide 页面基地址（harness/osa 走同目录下的独立轻量入口） */
-const createIdeBaseUrl = (page: 'ide' | 'harness' | 'osa' = 'ide'): string =>
+/** ide 页面基地址（osa 走同目录下的独立轻量入口） */
+const createIdeBaseUrl = (page: 'ide' | 'osa' = 'ide'): string =>
   isDevelopment
     ? page === 'osa'
       ? `http://127.0.0.1:${process.env.PORT || 3000}/packages/osa/osa.html`
@@ -152,7 +152,6 @@ const resolveWindowTitle = (
   if (kind === 'browser') return 'Yuna 浏览器';
   if (kind === 'terminal') return 'Yuna 终端';
   if (surface === 'osa') return 'Super Agent';
-  if (kind === 'harness' || surface === 'harness') return 'Yuna Harness';
   if (surface === 'editor') return 'Yuna Editor';
   return 'Yuna Agent';
 };
@@ -168,8 +167,8 @@ const createYunaWindowUrl = (opts: {
   /** 开机动画放行标记：本次应用运行仅首个 IDE 窗口为 1 */
   bootAnim?: '1' | '0';
   extraParams?: Record<string, string>;
-  /** 页面入口（ide / harness），缺省 ide */
-  page?: 'ide' | 'harness' | 'osa';
+  /** 页面入口（ide / osa），缺省 ide */
+  page?: 'ide' | 'osa';
 }): string =>
   buildYunaWindowUrl(createIdeBaseUrl(opts.page ?? 'ide'), {
     ...opts,
@@ -497,8 +496,8 @@ const createYunaWindow = (opts: {
   hostYunaWinId: string;
   blank?: boolean;
   extraParams?: Record<string, string>;
-  /** 页面入口（ide / harness / osa），缺省 ide */
-  page?: 'ide' | 'harness' | 'osa';
+  /** 页面入口（ide / osa），缺省 ide */
+  page?: 'ide' | 'osa';
 }): YunaWindowEntry => {
   const yunaWinId = randomUUID();
   const win = new BrowserWindow({
@@ -783,16 +782,6 @@ export const openYunaBrowserWindow = (
     },
   });
 
-/** Harness 工作台窗口打开选项（应用级窗口在调用方未知时自成一档） */
-export interface YunaWindowHarnessOpenOptions {
-  /** 调用方窗口 yunaWinId（未知时不挂宿主，以自身为宿主） */
-  hostYunaWinId?: string;
-  /** 额外 query 参数（如首帧主题快照 initialWindowTheme，避免冷启动闪色） */
-  extraParams?: Record<string, string>;
-  /** 跨界面跳转意图（IDE → Harness 携带 threadId / taskId） */
-  jump?: { target: 'ide' | 'harness'; threadId?: string; taskId?: string };
-}
-
 /** Super-agent（OSA vendored）窗口打开选项 */
 export interface YunaWindowOsaOpenOptions {
   /** 调用方窗口 yunaWinId（未知时不挂宿主，以自身为宿主） */
@@ -803,7 +792,7 @@ export interface YunaWindowOsaOpenOptions {
 
 /**
  * 打开或聚焦 Super-agent 窗口（osa.html；54 号设计 V3）
- * 与 Harness 同模式：全局单例，已存在则聚焦复用。
+ * 全局单例，已存在则聚焦复用。
  */
 export const openYunaOsaWindow = (options: YunaWindowOsaOpenOptions = {}): 'focused' | 'created' => {
   for (const winId of harnessWinIds) {
@@ -818,14 +807,12 @@ export const openYunaOsaWindow = (options: YunaWindowOsaOpenOptions = {}): 'focu
   const host = callerId && entriesByYunaId.has(callerId) ? callerId : '';
   const created = createYunaWindow({
     kind: 'harness',
-    surface: 'harness',
+    surface: 'osa',
     hostYunaWinId: host,
     blank: true,
     page: 'osa',
     extraParams: {
       ...options.extraParams,
-      // info osa 页面按 surface 参数区分标题与入口（resolveWindowTitle 已加 osa 分支）
-      surface: 'osa',
     },
   });
   if (host) {
@@ -837,49 +824,7 @@ export const openYunaOsaWindow = (options: YunaWindowOsaOpenOptions = {}): 'focu
   return 'created';
 };
 
-/**
- * 打开或聚焦 Harness 工作台窗口（surface=harness）
- *
- * 与 IDE 平级的独立应用窗口：全局单例，已存在则聚焦复用，避免重复建窗造成路由状态分裂。
- * 窗口自身即页面宿主（不登记窗口根），无宿主归属时自成一档。
- */
-export const openYunaHarnessWindow = (options: YunaWindowHarnessOpenOptions = {}): 'focused' | 'created' => {
-  for (const winId of harnessWinIds) {
-    const entry = entriesByYunaId.get(winId);
-    if (entry && !entry.win.isDestroyed()) {
-      focusEntry(entry);
-      // info 复用窗口时 URL 参数不生效，跳转意图改走打开参数推送
-      if (options.jump) {
-        entry.win.webContents.send(YUNA_IDE_OPEN_PARAMS_CHANNEL, { jump: options.jump });
-      }
-      return 'focused';
-    }
-    harnessWinIds.delete(winId);
-  }
-  // info 宿主归属：调用方窗口已登记则挂其名下，否则创建后以自身为宿主
-  const callerId = options.hostYunaWinId;
-  const host = callerId && entriesByYunaId.has(callerId) ? callerId : '';
-  const created = createYunaWindow({
-    kind: 'harness',
-    surface: 'harness',
-    hostYunaWinId: host,
-    blank: true,
-    page: 'harness',
-    extraParams: {
-      ...options.extraParams,
-      ...(options.jump ? { jump: JSON.stringify(options.jump) } : {}),
-    },
-  });
-  if (host) {
-    bindChildToHost(host, resolveChildKey('harness', 'harness'), created.yunaWinId);
-  } else {
-    created.hostYunaWinId = created.yunaWinId;
-  }
-  harnessWinIds.add(created.yunaWinId);
-  return 'created';
-};
-
-/** 取 Harness 窗口（按调用方 webContents 反查；非 Harness 窗口返回 null） */
+/** 取 Super-agent（OSA）窗口（按调用方 webContents 反查；沿 Harness 窗池命名） */
 export const getYunaHarnessWindowByWebContentsId = (webContentsId: number): BrowserWindow | null => {
   const yunaWinId = getYunaWindowIdByWebContentsId(webContentsId);
   if (!yunaWinId || !harnessWinIds.has(yunaWinId)) {
