@@ -23,13 +23,27 @@ function makeTask(patch: Partial<FileeTaskSnapshot> = {}): FileeTaskSnapshot {
 }
 
 describe('fileeTaskProgressModel', () => {
-  it('转换任务快照映射为目标格式与文件数', () => {
-    expect(toProgressItem(makeTask({ sources: ['a', 'b'], target: 'png' }))).toEqual({
+  it('转换任务快照映射为目标格式、文件数与创建时间', () => {
+    expect(
+      toProgressItem(makeTask({ sources: ['a', 'b'], target: 'png', progress: { completed: 1, total: 2 } })),
+    ).toEqual({
       taskId: 'ft_1',
       target: 'png',
+      completed: 1,
       total: 2,
       status: 'running',
+      createdAt: 1,
     })
+  })
+
+  it('无实时进度时按逐文件结果推断完成数', () => {
+    const item = toProgressItem(
+      makeTask({
+        sources: ['a', 'b'],
+        results: [{ source: 'a', output: 'a.pdf' }],
+      }),
+    )
+    expect(item.completed).toBe(1)
   })
 
   it('进行中任务新增与更新去重', () => {

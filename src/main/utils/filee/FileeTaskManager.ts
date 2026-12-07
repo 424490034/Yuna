@@ -12,6 +12,7 @@ import { resolveFileeCliPath } from './CliManager'
 import { buildConvertArgs } from './cliArgs'
 import { buildFileeCliEnv } from './cliEnv'
 import { runCliProcess } from './cliProcess'
+import { countCompletedSources } from './cliProgress'
 import { resolveFormatCleanStage } from './formatCleanCore'
 import {
   createCleanTempDir,
@@ -299,12 +300,31 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
       quality: input.quality,
       extraArgs: input.extraArgs,
     })
+    // info 执行期进度：按 CLI 逐文件 ok/fail 行实时回填
+    task.progress = { completed: 0, total: task.sources.length }
+    let streamStdout = ''
+    let streamStderr = ''
+    const updateProgress = (): void => {
+      const completed = countCompletedSources(effectiveSources, streamStdout, streamStderr)
+      if (completed > (task.progress?.completed ?? 0)) {
+        task.progress = { completed, total: task.sources.length }
+        emitFileeTaskChange(task)
+      }
+    }
     // info 先占位运行表，onSpawn 后替换为实际句柄（占位用最小对象，kill 由 cliProcess 兜底）
     const placeholder = { kill: () => false } as unknown as ChildProcess
     runningProcesses.set(task.taskId, placeholder)
     const { code, stdout, stderr } = await runCliProcess(cliPath, args, {
       timeoutMs: 30 * 60 * 1000,
       onSpawn: (child) => runningProcesses.set(task.taskId, child),
+      onStdout: (chunk) => {
+        streamStdout += chunk
+        updateProgress()
+      },
+      onStderr: (chunk) => {
+        streamStderr += chunk
+        updateProgress()
+      },
     })
     runningProcesses.delete(task.taskId)
     const parsed = parseConvertResults(effectiveSources, stdout, stderr, code)
@@ -374,6 +394,10 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
     }
     if (!isTaskCancelled(task)) {
       task.finishedAt = Date.now()
+      task.progress = {
+        completed: task.results.filter((item) => Boolean(item.output) || Boolean(item.error)).length,
+        total: task.sources.length,
+      }
       aiLogger.info(`[filee] task ${task.taskId} finished: ${task.status}`)
       emitFileeTaskChange(task)
     }
@@ -447,6 +471,14 @@ export function submitFileeWatch(input: { folder: string; target: string; output
   return task
 }
 
+// info CLI 输出路径尾部附加的非路径说明（如缺字体告警），需剥离后再作为产物路径
+const OUTPUT_TRAILING_NOTE_RE = /\s+\(missing fonts:[^()]*\)\s*$/i
+
+// info 清洗 ok 行箭头后的输出路径
+function cleanConvertOutput(raw: string): string {
+  return raw.replace(OUTPUT_TRAILING_NOTE_RE, '').trim()
+}
+
 // info 从 CLI 输出解析逐文件结果（纯函数便于测试）
 // info 实测 stdout 口径：`ok    <源> -> <输出>` / `fail  <源>: <原因>`，行级判定而非整体退出码
 export function parseConvertResults(
@@ -467,7 +499,7 @@ export function parseConvertResults(
       const arrowIdx = okLine.indexOf('->')
       results.push({
         source,
-        output: arrowIdx >= 0 ? okLine.slice(arrowIdx + 2).trim() : undefined,
+        output: arrowIdx >= 0 ? cleanConvertOutput(okLine.slice(arrowIdx + 2)) : undefined,
       })
     } else if (failLine) {
       // info 失败原因取冒号之后

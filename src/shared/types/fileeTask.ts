@@ -20,6 +20,14 @@ export interface FileeFileResult {
   }
 }
 
+// info 任务进度（已完成源文件数 / 总数）
+export interface FileeTaskProgress {
+  /** 已完成的源文件数 */
+  completed: number
+  /** 源文件总数 */
+  total: number
+}
+
 // info 转换任务快照
 export interface FileeTaskSnapshot {
   /** 任务 ID */
@@ -36,6 +44,8 @@ export interface FileeTaskSnapshot {
   outputDir?: string
   /** 逐文件结果 */
   results: FileeFileResult[]
+  /** 任务进度（执行期实时回填） */
+  progress?: FileeTaskProgress
   /** 创建时间（epoch ms） */
   createdAt: number
   /** 结束时间（epoch ms） */
