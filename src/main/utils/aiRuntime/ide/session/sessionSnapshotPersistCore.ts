@@ -22,6 +22,68 @@ export interface SessionSnapshotEnvelope<T> {
 // info 临时文件前缀（崩溃恢复时按前缀扫描同目录残留）
 const TEMP_SUFFIX_PREFIX = '.tmp-';
 
+// info 重命名可重试错误码：Windows 上目标文件被杀软扫描/短暂占用时 rename 抛 EPERM/EBUSY/EACCES
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+// info rename 重试次数与线性退避基数（毫秒）
+const RENAME_RETRY_ATTEMPTS = 6;
+const RENAME_RETRY_BASE_DELAY_MS = 20;
+
+/** 判断重命名错误是否属于可重试的瞬时占用（非权限缺失类持久错误） */
+function isRetryableRenameError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && RETRYABLE_RENAME_CODES.has(code);
+}
+
+/** 同步退避（仅 shutdown/flush 同步路径使用，短阻塞可接受） */
+function sleepSync(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    // info 环境不支持 Atomics.wait 时不退避，直接进入下一次尝试
+  }
+}
+
+/** 同步原子替换：瞬时占用（EPERM/EBUSY/EACCES）线性退避重试，耗尽后抛出 */
+export function renameSyncWithRetry(
+  tmp: string,
+  file: string,
+  rename: (from: string, to: string) => void = (from, to) => fs.renameSync(from, to),
+): void {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      rename(tmp, file);
+      return;
+    } catch (error) {
+      if (attempt >= RENAME_RETRY_ATTEMPTS - 1 || !isRetryableRenameError(error)) {
+        throw error;
+      }
+      sleepSync(RENAME_RETRY_BASE_DELAY_MS * (attempt + 1));
+    }
+  }
+}
+
+/** 异步原子替换：瞬时占用线性退避重试，耗尽后抛出 */
+export async function renameWithRetry(
+  tmp: string,
+  file: string,
+  rename: (from: string, to: string) => Promise<void> = (from, to) =>
+    fs.promises.rename(from, to),
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(tmp, file);
+      return;
+    } catch (error) {
+      if (attempt >= RENAME_RETRY_ATTEMPTS - 1 || !isRetryableRenameError(error)) {
+        throw error;
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, RENAME_RETRY_BASE_DELAY_MS * (attempt + 1));
+      });
+    }
+  }
+}
+
 /**
  * 解析快照持久化模式。
  * 显式环境变量优先；测试环境缺省回退旧路径，避免共享临时目录跨用例串味。
@@ -73,7 +135,7 @@ export function writeJsonFileAtomicSync(file: string, payload: unknown): void {
     }
     fs.closeSync(fd);
     fd = undefined;
-    fs.renameSync(tmp, file);
+    renameSyncWithRetry(tmp, file);
   } catch (error) {
     if (fd !== undefined) {
       try {
@@ -112,7 +174,7 @@ export async function writeJsonFileAtomicAsync(file: string, payload: unknown): 
     } finally {
       await handle.close();
     }
-    await fs.promises.rename(tmp, file);
+    await renameWithRetry(tmp, file);
   } catch (error) {
     await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
     throw error;

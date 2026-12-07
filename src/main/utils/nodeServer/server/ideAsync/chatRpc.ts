@@ -140,6 +140,7 @@ import {
 import {
   buildCompactionSummaryMessage,
   countCompactableConversationMessages,
+  describeCompactionFallbackReason,
   hasCompactableRealMessages,
   hasNoMessagesSinceCompaction,
   isCompactCommandMessage,
@@ -9409,8 +9410,16 @@ async function runCompactionForThread(
       };
     }
     const retainedFrom = compacted.retainedFrom;
+    // info 摘要回退（LLM 截断/失败/质量拒绝/增量合并失败）按 fallback 级落库：
+    // info 优先真实摘要，其次 fallbackSummaryText 回退原文，保证手动 /compact 不因无 lastSummary 误报失败
+    const fallbackPersist =
+      compacted.level === 'summary' &&
+      !compacted.lastSummary &&
+      Boolean(compacted.fallbackSummaryText);
     const summaryText =
-      compacted.level === 'summary' ? compacted.lastSummary : compacted.droppedMarker;
+      compacted.level === 'summary'
+        ? (compacted.lastSummary ?? compacted.fallbackSummaryText)
+        : compacted.droppedMarker;
     // info 无操作回传：无压缩区间/已压缩属于良性结果，允许恢复被中止的轮次
     const finishNoOp = (reason: CompactionNoOpReason): CompactionRunResult => {
       if (reason === 'no-compactable-range' || reason === 'already-compacted') {
@@ -9466,7 +9475,8 @@ async function runCompactionForThread(
     const manualDisplaySummary = buildCompactionDisplaySummary(summaryText);
     const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
       {
-        level: compacted.level === 'summary' ? 'summary' : 'fallback',
+        level:
+          compacted.level === 'summary' && !fallbackPersist ? 'summary' : 'fallback',
         compressedCount: retainedFrom,
         keptCount: keptTail.length,
         freedTokens: Math.max(0, beforeTokens - tokensAfter),
@@ -9494,7 +9504,8 @@ async function runCompactionForThread(
     }
     next.messages[threadId] = rewritten;
     // 压缩基线随重写同步（与轮内 onCompactedHistory 同语义：summary 落基线，fallback 清除）
-    if (compacted.level === 'summary') {
+    // info 摘要回退落库（fallbackPersist）不推进基线，下轮重新生成真实摘要
+    if (compacted.level === 'summary' && !fallbackPersist) {
       const snapcompact = buildSnapcompactPersistPayload(
         compacted.snapcompactPreserveData,
         summaryText,
@@ -9539,7 +9550,7 @@ async function runCompactionForThread(
     // info 救援分隔线与节省账目落库（WS-AC 接线：强制臂；失败静默不影响压缩主流程）
     persistCompactionDividerAndSavings({
       threadId,
-      method: compacted.level === 'summary' ? 'summary' : 'fallback',
+      method: compacted.level === 'summary' && !fallbackPersist ? 'summary' : 'fallback',
       ...(compacted.method ? { dividerMethod: compacted.method } : {}),
       trigger: 'manual',
       tokensBefore: beforeTokens,
@@ -9557,7 +9568,7 @@ async function runCompactionForThread(
       summaryText,
       tokensBefore: beforeTokens,
       tokensAfter,
-      method: compacted.level === 'summary' ? 'summary' : 'fallback',
+      method: compacted.level === 'summary' && !fallbackPersist ? 'summary' : 'fallback',
       ...(persistedLine ? { line: persistedLine } : {}),
       ...(compacted.signature ? { signature: compacted.signature } : {}),
       ...(compacted.compactionProvider ? { provider: compacted.compactionProvider } : {}),
@@ -9566,7 +9577,14 @@ async function runCompactionForThread(
         : {}),
       ...(compacted.usage ? { usage: compacted.usage } : {}),
     });
-    const noticeText = `已从模型上下文移除最旧的 ${noticeMeta.compressedCount} 条消息（原文仍可查看），保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`;
+    // info 摘要回退落库的用户说明（真实原因透传，替代「摘要生成失败」笼统文案）
+    const fallbackLabel = fallbackPersist
+      ? describeCompactionFallbackReason(compacted.summaryFallbackReason)
+      : '';
+    const fallbackNote = fallbackPersist
+      ? `\n（摘要模型本次回退为原文摘录${fallbackLabel ? `：${fallbackLabel}` : ''}，已按兜底压缩落库，原文仍可查看）`
+      : '';
+    const noticeText = `已从模型上下文移除最旧的 ${noticeMeta.compressedCount} 条消息（原文仍可查看），保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens${fallbackNote}`;
     echo(noticeText);
     resumeEligible = true;
     return { compacted: true, noticeText };

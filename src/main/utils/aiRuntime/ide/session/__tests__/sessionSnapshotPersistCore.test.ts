@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import {
   createSessionSnapshotPersist,
   readJsonFileWithRecovery,
+  renameSyncWithRetry,
   resolveSessionSnapshotPersistMode,
   writeJsonFileAtomicSync,
   type SessionSnapshotEnvelope,
@@ -38,6 +39,37 @@ describe('sessionSnapshotPersistCore', () => {
     const recovered = readJsonFileWithRecovery(file, isEnvelope);
     expect(recovered?.value.payload.ok).toBe(true);
     expect(recovered?.recoveredFromTemp).toBe(false);
+  });
+
+  it('rename 瞬时 EPERM 重试后成功（Windows 目标文件占用自恢复）', () => {
+    const realRename = fs.renameSync;
+    let calls = 0;
+    const fakeRename = (from: string, to: string): void => {
+      calls += 1;
+      if (calls === 1) {
+        const error = new Error('EPERM: operation not permitted') as NodeJS.ErrnoException;
+        error.code = 'EPERM';
+        throw error;
+      }
+      realRename(from, to);
+    };
+    const tmp = `${file}.tmp-fake`;
+    fs.writeFileSync(tmp, '{"v":1,"savedAt":111,"payload":{"ok":true}}', 'utf8');
+    renameSyncWithRetry(tmp, file, fakeRename);
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(readJsonFileWithRecovery(file, isEnvelope)?.value.payload.ok).toBe(true);
+  });
+
+  it('rename 非瞬时错误（如权限缺失）不重试直接抛出', () => {
+    let calls = 0;
+    const fakeRename = (): void => {
+      calls += 1;
+      const error = new Error('ENOENT: no such file') as NodeJS.ErrnoException;
+      error.code = 'ENOENT';
+      throw error;
+    };
+    expect(() => renameSyncWithRetry(`${file}.tmp-x`, file, fakeRename)).toThrow('ENOENT');
+    expect(calls).toBe(1);
   });
 
   it('主文件损坏时从最新完整临时文件恢复', () => {

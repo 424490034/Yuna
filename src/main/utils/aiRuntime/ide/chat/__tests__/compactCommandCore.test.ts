@@ -2,6 +2,7 @@ import {
   buildCompactionSummaryMessage,
   collectCompactedTaskCallIds,
   countCompactableConversationMessages,
+  describeCompactionFallbackReason,
   hasCompactableRealMessages,
   hasNoMessagesSinceCompaction,
   isCompactCommandText,
@@ -464,5 +465,22 @@ describe('resolveCompactionNoOpMessage 手动压缩无操作文案', () => {
     for (const message of messages) {
       expect(message).not.toContain('未超过压缩阈值');
     }
+  });
+});
+
+describe('describeCompactionFallbackReason 摘要回退原因透传', () => {
+  it('截断/空/质量拒绝/增量合并/熔断映射为可读标签', () => {
+    expect(describeCompactionFallbackReason('历史摘要失败：finishReason: length')).toContain('截断');
+    expect(describeCompactionFallbackReason('历史摘要失败：模型未返回正文')).toContain('未返回正文');
+    expect(describeCompactionFallbackReason('quality-rejected')).toContain('压缩比不足');
+    expect(describeCompactionFallbackReason('merge-failed')).toContain('增量摘要合并失败');
+    expect(describeCompactionFallbackReason('summary-circuit-open')).toContain('熔断');
+  });
+
+  it('空原因返回空串，超长原始错误截断展示', () => {
+    expect(describeCompactionFallbackReason(undefined)).toBe('');
+    expect(describeCompactionFallbackReason('   ')).toBe('');
+    const long = '上游返回 500：'.repeat(40);
+    expect(describeCompactionFallbackReason(long).length).toBeLessThanOrEqual(121);
   });
 });
