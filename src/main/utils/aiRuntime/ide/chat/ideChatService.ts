@@ -418,7 +418,7 @@ import {
   type ReviewPolicy,
   type ReviewState,
 } from './reviewPolicyCore';
-import { buildAdvisorProjectContextBlock, composeAdvisorSystemPrompt } from '../advisors/advisorContextCore';
+import { buildAdvisorMemoryContextBlock, buildAdvisorProjectContextBlock, composeAdvisorSystemPrompt } from '../advisors/advisorContextCore';
 import { matchAdvisorRosterEntry, resolveRosterAdvisorEntries } from '../advisors/advisorRosterCore';
 import { buildAdvisorScopeKey, type AdvisorSessionKind } from '../advisors/advisorScopeCore';
 import type {
@@ -24058,7 +24058,11 @@ export async function runIdeChatTurn(
     // info 线程挂 enabled goal 时拼 <goal-mode-context>（active/budget-limit）；续跑轮追加 <goal-continuation>
     const goalRuntimeRef = getGoalModeRuntimeForThread(threadId);
     const goalSection = goalRuntimeRef
-      ? buildGoalInjectionSection(goalRuntimeRef.peekState(), options.goalContinuation === true)
+      ? buildGoalInjectionSection(
+          goalRuntimeRef.peekState(),
+          options.goalContinuation === true,
+          getTodos(threadId),
+        )
       : '';
     // info 通用续跑 nudge 段（续跑轮非空）：与 goal 段并列注入最后一条 user 消息（transient，不落历史）
     const continuationSection = buildContinuationNudgeSection(options);
@@ -28237,16 +28241,20 @@ export async function runIdeChatTurn(
         if (!advisorConfig || !basePrompt) {
           return;
         }
+        const advisorContextLoader = await import('../advisors/advisorContextLoader');
         const contextBlock = buildAdvisorProjectContextBlock(
-          await (
-            await import('../advisors/advisorContextLoader')
-          ).loadAdvisorContextFiles(workspaceRoot),
+          await advisorContextLoader.loadAdvisorContextFiles(workspaceRoot),
+        );
+        // info 注入项目长期记忆摘要（背景知识、可能过期、以对话为准），让旁审具备项目知识
+        const memoryBlock = buildAdvisorMemoryContextBlock(
+          await advisorContextLoader.loadAdvisorMemorySummary(workspaceRoot),
         );
         const systemPrompt = composeAdvisorSystemPrompt({
           base: basePrompt,
           globalInstructions: reviewRoster?.instructions ?? '',
           entryInstructions: reviewEntry?.instructions ?? '',
           contextBlock,
+          memoryBlock,
         });
         // info advisor 工具名按名册收敛（未声明回落只读白名单，大小写不敏感且只保留实际工具）
         const advisorToolNames = resolveAdvisorToolNames(

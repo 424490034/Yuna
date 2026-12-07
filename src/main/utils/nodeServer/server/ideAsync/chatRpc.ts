@@ -700,7 +700,7 @@ import { writeThreadArchive } from '../../../aiRuntime/ide/chat/threadArchiveCor
 import { loadTodoList } from '../../../aiRuntime/ide/chat/todoPersistenceCore';
 import { restoreTodos } from '../../../aiRuntime/ide/chat/todoCore';
 // info 轮末循环护栏（流多次假死视为原地空转，阻断自动续跑）
-import { evaluateLoopGuard } from '../../../aiRuntime/ide/chat/loopGuardCore';
+import { evaluateLoopGuard, shouldRedirectThinkingLoop, THINKING_LOOP_REDIRECT_NUDGE } from '../../../aiRuntime/ide/chat/loopGuardCore';
 import { getTodos } from '../../../aiRuntime/ide/chat/todoCore';
 // info 正文内联 edit 载荷检测（通用续跑 inline-edit 原因判据）
 import { extractInlineSloppyEditPayloads } from '../../../aiRuntime/ide/chat/inlineSloppyEditCore';
@@ -6471,6 +6471,8 @@ const longTaskProgressByThread = new Map<string, LongTaskProgressState>();
 const unexpectedStopNudgeByThread = new Map<string, UnexpectedStopNudgeState>();
 /** provider 特殊停止（pause_turn / DSML 泄漏）续跑预算状态。 */
 const providerStopRecoveryByThread = new Map<string, ProviderStopRecoveryState>();
+/** 思考循环已注入纠偏重定向的次数（自愈有界；非循环轮清零）。 */
+const thinkingLoopRedirectByThread = new Map<string, number>();
 
 /** 读取线程最近一次用户请求，供意外停 judge 对照任务目标。 */
 function readLatestUserRequest(threadId: string): string | undefined {
@@ -6797,12 +6799,35 @@ async function scheduleGenericContinuationTurn(
     );
     return;
   }
-  // info 轮末循环护栏：思考重复直接阻断；流 stall 交给长任务治理，以便先尝试切模型
+  // info 轮末循环护栏：思考重复优先注入一次纠偏重定向让模型自愈；流 stall 交给长任务治理，以便先尝试切模型
+  const thinkingLoopDetected = signal.thinkingLoopDetected ?? false;
+  // info 非思考循环轮清零重定向计数（新一轮循环重新计数）
+  if (!thinkingLoopDetected) {
+    thinkingLoopRedirectByThread.delete(threadId);
+  }
   const loopGuard = evaluateLoopGuard({
     stallCount: 0,
-    thinkingLoopDetected: signal.thinkingLoopDetected ?? false,
+    thinkingLoopDetected,
   });
   if (loopGuard.terminateContinuation) {
+    // info 思考循环：先注入一次纠偏重定向（有界），让模型换动作；超出次数才终止
+    if (loopGuard.noticeKey === 'thinking-loop') {
+      const redirectAttempts = thinkingLoopRedirectByThread.get(threadId) ?? 0;
+      if (shouldRedirectThinkingLoop(thinkingLoopDetected, redirectAttempts)) {
+        thinkingLoopRedirectByThread.set(threadId, redirectAttempts + 1);
+        aiLogger.warn(
+          `[ide-agent] 思考循环注入纠偏重定向: threadId=${threadId}, attempt=${redirectAttempts + 1}`,
+        );
+        pendingContinuationByThread.set(threadId, {
+          reason: 'unexpected-stop',
+          todoItems: readUnfinishedTodoItems(threadId),
+          extraNudge: THINKING_LOOP_REDIRECT_NUDGE,
+        });
+        scheduleContinuationDispatch(threadId);
+        return;
+      }
+    }
+    thinkingLoopRedirectByThread.delete(threadId);
     resetContinuationSagaState(threadId);
     pushIdeChatEvent(readThreadWin(threadId), {
       type: 'error',
@@ -7031,6 +7056,7 @@ async function scheduleGenericContinuationTurn(
 function resetGenericContinuation(threadId: string): void {
   resetContinuationSagaState(threadId);
   pendingContinuationByThread.delete(threadId);
+  thinkingLoopRedirectByThread.delete(threadId);
   // info 同步取消 goal 续跑待派发重试（用户新消息/中止优先于自动续跑）
   clearGoalContinuationRetry(threadId);
   const timer = continuationRetryTimers.get(threadId);

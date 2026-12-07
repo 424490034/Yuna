@@ -72,6 +72,29 @@ if (evalEntry && typeof evalEntry.description === 'string' && !evalEntry.descrip
   }
 }
 
+// info 跨工具纪律补丁（幂等）：禁止 shell 版 grep/rg/ls/find 改用内置工具；read 并行化与图片问答
+function appendCatalogDesc(name: string, marker: string, text: string): void {
+  const entry = out[name] as { description?: unknown } | undefined;
+  if (entry && typeof entry.description === 'string' && !entry.description.includes(marker)) {
+    entry.description = `${entry.description}${String.fromCharCode(10)}${text}`;
+  }
+}
+appendCatalogDesc(
+  'bash',
+  'NEVER use shell `grep`/`rg`',
+  'NEVER use shell `grep`/`rg`; use built-in `grep`. List directories with `read` and find paths with `glob`; NEVER use `ls`/`find`. Avoid `head`/`tail`/redirection: output is captured, truncated, and saved as an artifact.',
+);
+appendCatalogDesc(
+  'grep',
+  'MUST use instead of shell `grep`/`rg`',
+  'MUST use instead of shell `grep`/`rg`. Broad searches may time out → narrow scope or use `glob` first.',
+);
+appendCatalogDesc(
+  'read',
+  'SHOULD parallelize independent reads',
+  'SHOULD parallelize independent reads. Use `read` (not browser) for web content. `?q=<question>` on an image asks a vision model and returns text (works on any model); prefer a bare image path when the active model supports image input.',
+);
+
 mkdirSync('generated', { recursive: true });
 writeFileSync('generated/ide-tool-catalog.json', `${JSON.stringify(out, null, 2)}\n`);
 console.log(`dumped ${names.length} tools to generated/ide-tool-catalog.json`);

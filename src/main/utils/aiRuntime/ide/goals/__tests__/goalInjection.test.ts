@@ -5,10 +5,12 @@
 import {
   buildGoalInjectionSection,
   buildGoalModeContextBlock,
+  buildGoalTodoContextBlock,
   GOAL_CONTEXT_OPEN,
 } from '../goalInjection';
 import { GoalModeState } from '../goalModeCore';
 import { appendTurnContextToLastUser } from '../../chat/turnContextCore';
+import type { TodoItem } from '../../chat/todoCore';
 
 /** 构造状态基线 */
 function makeState(status: GoalModeState['goal']['status']): GoalModeState {
@@ -90,5 +92,46 @@ describe('buildGoalInjectionSection', () => {
     expect(injected[3].content.split('<goal-mode-context>')).toHaveLength(2);
     // info 纯函数不改写原始历史
     expect(history[3].content).toBe('第二条用户消息');
+  });
+});
+
+/** 构造待办基线（1 完成 / 1 进行中 / 1 待办） */
+function makeTodos(): TodoItem[] {
+  return [
+    { content: '调研登录链路', status: 'completed', activeForm: '调研登录链路' },
+    { content: '实现校验', status: 'in_progress', activeForm: '实现校验中' },
+    { content: '补测试', status: 'pending', activeForm: '补测试' },
+  ];
+}
+
+describe('buildGoalTodoContextBlock', () => {
+  it('空列表返回空串', () => {
+    expect(buildGoalTodoContextBlock([])).toBe('');
+  });
+
+  it('渲染 todo_context 包裹与完成度统计', () => {
+    const block = buildGoalTodoContextBlock(makeTodos());
+    expect(block.startsWith('<todo_context>')).toBe(true);
+    expect(block.endsWith('</todo_context>')).toBe(true);
+    expect(block).toContain('1/3 完成');
+    expect(block).toContain('2 未完成');
+    expect(block).toContain('[in_progress] 实现校验');
+  });
+});
+
+describe('buildGoalInjectionSection 续跑轮 todo_context', () => {
+  it('continuation 轮注入 todo_context', () => {
+    const section = buildGoalInjectionSection(makeState('active'), true, makeTodos());
+    expect(section).toContain('<todo_context>');
+  });
+
+  it('非续跑轮不注入 todo_context', () => {
+    const section = buildGoalInjectionSection(makeState('active'), false, makeTodos());
+    expect(section).not.toContain('<todo_context>');
+  });
+
+  it('续跑轮无待办时不注入空块', () => {
+    const section = buildGoalInjectionSection(makeState('active'), true, []);
+    expect(section).not.toContain('<todo_context>');
   });
 });

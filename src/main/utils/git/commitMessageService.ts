@@ -1,18 +1,18 @@
 /**
  * commitMessageService — 智能 commit 信息生成 Service 层（LLM 调用 + 解析 + 兜底）
- * ：对工作区 diff 调用辅助角色模型（'commit' 角色未配置回落主对话模型）生成
- * conventional 格式提交信息；规则提示词（system）由调用方从内置目录解析传入
- * （resources/builtin-prompts/auxchain/commit-system.md，设置页提示词面板可覆盖）；
- * LLM 失败/解析失败降级启发式类型推断（inferCommitTypeFromDiff）拼装中性描述。
+ * ：对工作区 diff 走两段式流水线（分类 type/scope → 合成摘要），超长 diff 先做
+ * 分块 map→reduce 汇总再分类，替代对 diff 的固定截断；规则提示词（system）由调用方
+ * 从内置目录解析传入（设置页提示词面板可覆盖）。
+ * 流水线失败/为空时降级启发式类型推断（inferCommitTypeFromDiff）拼装中性描述，
+ * 保证提交信息生成可编辑、不阻塞提交流程。
  */
 
-import { generateText } from 'ai';
 import {
-  buildCommitMessagePrompt,
   formatCommitMessage,
   inferCommitTypeFromDiff,
   parseCommitMessageResponse,
 } from './conventionalCommitCore';
+import { runCommitGenerationPipeline } from './commitMessagePipeline';
 import { normalizeParsedCommit } from './conventionalNormalizeCore';
 import {
   validateCommitMessage,
@@ -29,12 +29,6 @@ export interface CommitMessageGeneration {
   validation?: CommitValidationResult;
 }
 
-/** LLM 输出预算（单行提交信息，500 token 富余） */
-const COMMIT_MESSAGE_MAX_OUTPUT_TOKENS = 500;
-
-/** LLM 超时（生成是 UI 交互等待，超时即降级启发式） */
-const COMMIT_MESSAGE_TIMEOUT_MS = 20_000;
-
 /** 规则提示词内置兜底（目录条目缺失时使用；正常路径以目录 md 为准） */
 export const COMMIT_MESSAGE_SYSTEM_FALLBACK = [
   '你是提交信息生成器。基于 git diff 生成一行 conventional 提交信息，遵循以下规则：',
@@ -45,7 +39,7 @@ export const COMMIT_MESSAGE_SYSTEM_FALLBACK = [
 ].join('\n');
 
 /**
- * 生成提交信息：LLM（temperature 0）→ 解析；失败/空响应降级启发式
+ * 生成提交信息：两段式或 map-reduce 流水线 → 归一化/格式化；失败/为空降级启发式
  * （类型由 diff 形态推断，描述为通用短语——兜底信息可编辑，不阻塞提交流程）
  * @param systemText 规则提示词（调用方从内置目录解析；缺省用内置兜底）
  */
@@ -53,25 +47,21 @@ export async function generateCommitMessage(args: {
   model: unknown;
   systemText?: string;
   diffText: string;
-  /** 本次改动文件（供类型一致性校验） */
+  /** 本次改动文件（供类型一致性校验与 scope 候选） */
   changedFiles?: ReadonlyArray<string | CommitChangedFile>;
   /** 项目名（用于拒绝同名 scope） */
   projectName?: string;
 }): Promise<CommitMessageGeneration> {
-  const { model, diffText } = args;
   const system = args.systemText?.trim() || COMMIT_MESSAGE_SYSTEM_FALLBACK;
   try {
-    const res = await generateText({
-      model: model as Parameters<typeof generateText>[0]['model'],
+    const result = await runCommitGenerationPipeline({
+      model: args.model,
       system,
-      prompt: buildCommitMessagePrompt(diffText),
-      maxOutputTokens: COMMIT_MESSAGE_MAX_OUTPUT_TOKENS,
-      temperature: 0,
-      abortSignal: AbortSignal.timeout(COMMIT_MESSAGE_TIMEOUT_MS),
+      diffText: args.diffText,
+      ...(args.changedFiles ? { changedFiles: args.changedFiles } : {}),
     });
-    const parsed = parseCommitMessageResponse(res.text);
-    if (parsed) {
-      const normalized = normalizeParsedCommit(parsed);
+    if (result) {
+      const normalized = normalizeParsedCommit(result);
       return {
         message: formatCommitMessage(normalized),
         source: 'llm',
@@ -79,9 +69,9 @@ export async function generateCommitMessage(args: {
       };
     }
   } catch {
-    /* LLM 失败静默降级启发式 */
+    /* 流水线异常静默降级启发式 */
   }
-  const message = buildHeuristicMessage(diffText);
+  const message = buildHeuristicMessage(args.diffText);
   const parsedHeuristic = parseCommitMessageResponse(message);
   return {
     message,

@@ -9,6 +9,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { AdvisorContextFile } from './advisorContextCore';
+import { readMemoryEntrypoint } from '../memory/memdir';
 
 /** 根级上下文文件候选（相对工作区根） */
 const ROOT_CONTEXT_FILES = ['AGENTS.md', 'CLAUDE.md', '.yuna/AGENTS.md'];
@@ -88,4 +89,21 @@ export async function loadAdvisorContextFiles(workspaceRoot: string): Promise<Ad
     }
   }
   return out;
+}
+
+/**
+ * 加载审查员记忆摘要（`.yuna/memory/MEMORY.md` 入口索引）。
+ * 缺失、空工作区根或读取失败均返回空串（可选注入，不阻断审阅）。
+ * @param workspaceRoot 工作区根目录
+ */
+export async function loadAdvisorMemorySummary(workspaceRoot: string): Promise<string> {
+  if (!workspaceRoot.trim()) {
+    return '';
+  }
+  try {
+    const entrypoint = await readMemoryEntrypoint(path.resolve(workspaceRoot));
+    return (entrypoint ?? '').trim();
+  } catch {
+    return '';
+  }
 }
