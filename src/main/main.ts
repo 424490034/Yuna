@@ -364,6 +364,9 @@ if (!gotTheLock) {
       edgeViews,
     ] = await readyStageLazyModulesPromise;
     observability?.startPerfWatchdog();
+    // info 注册 Filee 转换任务通知：终态系统 toast + 壁纸窗口实时进度推送
+    const { registerFileeTaskNotifier } = await import('./utils/filee/fileeTaskNotifier');
+    registerFileeTaskNotifier();
     // info 初始化 WebView 监听器，必须在 app ready 之后调用，避免 session.defaultSession 不可用
     initializeWebViewListener();
     // info Google 登录强拦截：内嵌 webview 访问 Google 账号页改走系统浏览器（嵌入式登录被 Google 拒绝）

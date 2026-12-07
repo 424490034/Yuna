@@ -21,6 +21,7 @@ import {
   resolveFormatCleanModelConfig,
 } from './formatCleanService'
 import type { FileeTask, FileeTaskStatus, FileeFileResult } from './types'
+import { emitFileeTaskChange } from './taskEvents'
 
 // info 任务并发上限（filee-cli 内部已有 per-engine 并发限制，此处控制进程级并发）
 const MAX_CONCURRENT_TASKS = 2
@@ -92,11 +93,13 @@ export function cancelFileeTask(taskId: string): boolean {
     }
     task.status = 'cancelled'
     task.finishedAt = Date.now()
+    emitFileeTaskChange(task)
     return true
   }
   if (task.status === 'queued') {
     task.status = 'cancelled'
     task.finishedAt = Date.now()
+    emitFileeTaskChange(task)
     return true
   }
   // info 清洗阶段无 CLI 句柄：中止模型调用
@@ -106,6 +109,7 @@ export function cancelFileeTask(taskId: string): boolean {
     task.finishedAt = Date.now()
     cleaning.abort()
     cleaningControllers.delete(taskId)
+    emitFileeTaskChange(task)
     return true
   }
   // info running 态：杀掉运行中的 CLI 进程，close 回调里不再覆盖终态
@@ -115,6 +119,7 @@ export function cancelFileeTask(taskId: string): boolean {
     task.finishedAt = Date.now()
     child.kill()
     runningProcesses.delete(taskId)
+    emitFileeTaskChange(task)
     return true
   }
   return false
@@ -169,6 +174,7 @@ export function submitFileeConvert(input: {
   }
   tasks.set(task.taskId, task)
   pruneFinishedTasks()
+  emitFileeTaskChange(task)
   void convertQueue
     .add(() => runConvertTask(task, input))
     .catch((error: unknown) => {
@@ -177,6 +183,7 @@ export function submitFileeConvert(input: {
       task.error = error instanceof Error ? error.message : String(error)
       task.finishedAt = Date.now()
       aiLogger.error('[filee] convert task crashed:', task.taskId, error)
+      emitFileeTaskChange(task)
     })
   return task
 }
@@ -214,9 +221,11 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
     task.status = 'error'
     task.error = 'filee-cli not installed'
     task.finishedAt = Date.now()
+    emitFileeTaskChange(task)
     return
   }
   task.status = 'running'
+  emitFileeTaskChange(task)
   let cleanModelConfig: Awaited<ReturnType<typeof resolveFormatCleanModelConfig>> = null
   try {
     cleanModelConfig = await resolveFormatCleanModelConfig(task.taskId)
@@ -366,6 +375,7 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
     if (!isTaskCancelled(task)) {
       task.finishedAt = Date.now()
       aiLogger.info(`[filee] task ${task.taskId} finished: ${task.status}`)
+      emitFileeTaskChange(task)
     }
   }
 }
