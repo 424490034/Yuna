@@ -485,10 +485,26 @@ pub fn delete_group(chat_id: i64) {
     }
 }
 
+/// 默认主 Bot：本软件的 Yuna，头像直接用软件 logo（内嵌进二进制，存进 avatars 表）
+pub const DEFAULT_BOT_NAME: &str = "Yuna";
+const DEFAULT_LOGO: &[u8] = include_bytes!("../assets/logo.png");
+
+/// 软件 logo 的头像地址：按内容哈希存进 avatars 表（幂等，同一张图只存一份），没人用时 gc 也会清掉
+fn default_logo_image() -> String {
+    use base64::Engine;
+    let data_url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(DEFAULT_LOGO));
+    match crate::avatars::save(&data_url) {
+        Ok(url) => url,
+        Err(_) => String::new(),
+    }
+}
+
 /// 首次启动：没有 Bot 时创建主 Bot，并把没归属的旧消息迁到它的对话里
 pub fn ensure_default() {
     if !db::exists("select 1 from bots limit 1", []) {
-        let _ = create("Nova", &json!({"shape": "sparkle", "color": "#7c9cff"}), "", true);
+        let image = default_logo_image();
+        let avatar = if image.is_empty() { json!({"shape": "sparkle", "color": "#7c9cff"}) } else { json!({"shape": "sparkle", "color": "#7c9cff", "image": image}) };
+        let _ = create(DEFAULT_BOT_NAME, &avatar, "", true);
     }
     if let Some(p) = primary() {
         db::exec("update messages set chat_id=?, bot_id=? where chat_id is null", params![p["chat_id"].as_i64(), p["id"].as_i64()]);

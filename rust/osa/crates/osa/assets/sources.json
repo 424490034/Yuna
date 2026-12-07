@@ -1525,7 +1525,7 @@
   "fire_first": false,
   "setup": "",
   "sample": {
-   "title": "Nova 的任务 #12 失败了：整理今天的邮件",
+   "title": "Yuna 的任务 #12 失败了：整理今天的邮件",
    "text": "要做的事：\n整理今天的邮件\n\n失败原因：\n任务失败：应用 gmail 没连接"
   },
   "scenarios": [
