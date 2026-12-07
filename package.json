@@ -49,6 +49,7 @@
     "build": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build",
     "gen:ext-engine": "node scripts/gen-ext-engine-version.mjs",
     "gen:browser-relay": "node scripts/generate-browser-relay-extension.mjs",
+    "gen:browser-relay-merged": "node scripts/compose-merged-browser-relay-extension.mjs",
     "build:extension-secure": "node scripts/build-download-extension-secure.mjs",
     "natives:matrix": "node scripts/natives-matrix.mjs",
     "rust:check": "node scripts/rust-toolchain-env.mjs --check",
@@ -82,7 +83,7 @@
     "tokenizer:tables": "node scripts/build-tokenizer-tables.mjs",
     "download:binaries": "node scripts/download-binaries.js && pnpm run install:exe",
     "prepare:filee": "node scripts/prepare-filee.mjs",
-    "prepackage": "node scripts/patch-electron-builder.cjs && node scripts/patch-nsis-win.mjs && node scripts/generate-sbom.mjs",
+    "prepackage": "node scripts/patch-electron-builder.cjs && node scripts/patch-nsis-win.mjs && node scripts/generate-sbom.mjs && node scripts/compose-merged-browser-relay-extension.mjs",
     "sbom": "node scripts/generate-sbom.mjs",
     "package": "node scripts/package-timer.mjs",
     "package:preflight": "node scripts/package-timer.mjs --preflight",
@@ -1063,6 +1064,10 @@
       {
         "from": "./resources/browser-relay/",
         "to": "browser-relay/"
+      },
+      {
+        "from": "./build/browser-relay-extension-merged/",
+        "to": "browser-relay/extension-merged/"
       },
       {
         "from": "./resources/native-host/",

@@ -117,7 +117,9 @@ export function validateRelayManifest(manifest: unknown): RelayManifestValidatio
   }
 
   const action = readRecord(record.action);
-  const legacyPopup = Boolean(action && readString(action, 'default_popup')) || Boolean(record.options_ui);
+  // info 合并扩展会同时保留 popup 入口与 side_panel，只有「有 popup 且无 side_panel」才是旧弹出式结构
+  const hasPopup = Boolean(action && readString(action, 'default_popup')) || Boolean(record.options_ui);
+  const legacyPopup = hasPopup && !sidePanelPath;
   if (legacyPopup) {
     errors.push('清单仍是旧 popup 结构，需要迁移到 side panel');
   }
@@ -171,14 +173,19 @@ export function stampRelayManifest(manifest: unknown, engineVersion: string): Re
   return { ...record, version_name: engineVersion };
 }
 
-/** 构造旧 popup 迁移提示；新旧目录都缺失时不需要提示 */
+/**
+ * 构造旧 popup 迁移提示。
+ * info 仅当弹出式扩展与侧边栏扩展同时存在时才需要提示：二者会同时连接中继并争用标签控制；
+ * info 只有弹出式扩展时属于兼容模式的正常状态，不告警（安装侧边栏作为可选增强）。
+ */
 export function buildLegacyPopupMigrationNotice(input: {
   legacyPopupInstalled: boolean;
   sidePanelInstalled: boolean;
   legacyDir?: string;
   targetDir?: string;
 }): LegacyPopupMigrationNotice {
-  if (!input.legacyPopupInstalled) {
+  const coexisting = input.legacyPopupInstalled && input.sidePanelInstalled;
+  if (!coexisting) {
     return {
       required: false,
       level: 'none',
@@ -189,32 +196,16 @@ export function buildLegacyPopupMigrationNotice(input: {
       ...(input.targetDir ? { targetDir: input.targetDir } : {}),
     };
   }
-  if (input.sidePanelInstalled) {
-    return {
-      required: true,
-      level: 'info',
-      title: '旧版弹出式扩展仍然存在',
-      message: '新侧边栏扩展已安装。请移除旧扩展，避免两个扩展同时连接中继。',
-      steps: [
-        '打开浏览器的扩展管理页。',
-        '移除名称相同或来源为旧安装目录的弹出式扩展。',
-        '重新加载侧边栏扩展并确认连接状态。',
-      ],
-      ...(input.legacyDir ? { legacyDir: input.legacyDir } : {}),
-      ...(input.targetDir ? { targetDir: input.targetDir } : {}),
-    };
-  }
   return {
     required: true,
     level: 'warning',
-    title: '检测到旧的弹出式浏览器扩展',
+    title: '检测到弹出式扩展与侧边栏扩展共存',
     message:
-      '新的浏览器中继使用侧边栏扩展并通过原生消息连接，不再占用固定端口。请先移除旧扩展，再加载新的 side panel 扩展。',
+      '两个浏览器扩展会同时连接中继并争用标签控制。请仅保留一个：需要下载接管时保留弹出式扩展，仅需浏览器控制时保留侧边栏扩展。',
     steps: [
       '打开浏览器的扩展管理页。',
-      '移除名称相同或来源为旧安装目录的弹出式扩展。',
-      '点击“安装侧边栏扩展”写入新版本，再通过“加载已解压的扩展程序”选择新目录。',
-      '在工具栏点击扩展图标打开侧边栏，确认连接状态为已连接。',
+      '仅保留一个扩展：需要下载接管时保留弹出式扩展；仅需浏览器控制时移除弹出式扩展，保留侧边栏扩展。',
+      '重新加载保留的扩展，并确认连接状态为已连接。',
     ],
     ...(input.legacyDir ? { legacyDir: input.legacyDir } : {}),
     ...(input.targetDir ? { targetDir: input.targetDir } : {}),

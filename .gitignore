@@ -4,6 +4,8 @@ dist
 dist-server
 # 浏览器扩展发布产物（由 scripts/package-download-extension.mjs 生成，不入仓库）
 dist-download-extension/
+# Chromium 合并扩展产物（由 scripts/compose-merged-browser-relay-extension.mjs 生成，不入仓库）
+build/browser-relay-extension-merged/
 # Headless Server runtime data
 /downloads/
 /data/

@@ -102,7 +102,7 @@ describe('Browser Relay v2 状态', () => {
     expect(status.rollbackAvailable).toBe(false);
   });
 
-  it('发现端点缺失且旧扩展存在时保留回退并提示迁移', async () => {
+  it('发现端点缺失且仅旧扩展存在时保留回退但不误报迁移', async () => {
     const userDataDir = path.join(tempRoot, 'userData');
     const legacyDir = path.join(tempRoot, 'legacy');
     await mkdir(legacyDir, { recursive: true });
@@ -123,7 +123,6 @@ describe('Browser Relay v2 状态', () => {
     expect(status.sidePanelInstalled).toBe(false);
     expect(status.transport).toBe('legacy-websocket');
     expect(status.legacyFallback).toBe(true);
-    expect(status.legacyMigration?.required).toBe(true);
-    expect(status.legacyMigration?.level).toBe('warning');
+    expect(status.legacyMigration?.required).toBe(false);
   });
 });

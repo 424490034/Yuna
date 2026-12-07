@@ -67,15 +67,15 @@ export function decideRelayTransport(input: RelayTransportInput): RelayTransport
       legacyFallback: true,
       hint: input.sidePanelInstalled
         ? '原生消息主机未注册，暂时使用旧版 WebSocket 中继。'
-        : '仅检测到旧版弹出式扩展，暂时使用旧版 WebSocket 中继。',
+        : '当前使用弹出式扩展（兼容模式）连接中继；可选用侧边栏扩展。',
     };
   }
   if (input.sidePanelInstalled && !input.nativeHostInstalled) {
     return {
-      transport: 'none',
+      transport: 'legacy-websocket',
       reason: 'native-host-missing',
-      legacyFallback: false,
-      hint: '请安装原生消息主机后再连接 side panel 扩展。',
+      legacyFallback: true,
+      hint: '原生消息主机未注册，侧边栏扩展将通过 WebSocket 回退连接。',
     };
   }
   return {

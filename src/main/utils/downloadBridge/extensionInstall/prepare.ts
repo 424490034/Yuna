@@ -1,6 +1,10 @@
+import { existsSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { resolveDownloadExtensionDirectory } from '../../aria2/downloadCliStatus';
+import {
+  resolveDownloadExtensionDirectory,
+  resolveFirefoxDownloadExtensionDirectory,
+} from '../../aria2/downloadCliStatus';
 import type {
   ExtensionInstallBrowser,
   PrepareExtensionManifestResult,
@@ -11,6 +15,28 @@ const MANIFEST_SOURCES: Record<ExtensionInstallBrowser, string> = {
   chrome: 'manifest.chrome.json',
   edge: 'manifest.chrome.json',
   firefox: 'manifest.firefox.json',
+};
+
+/** 解析下载扩展源目录（开发走仓库 resources，生产走 resourcesPath） */
+const resolveDownloadExtensionSourceDir = (): string => {
+  const packaged =
+    typeof process.resourcesPath === 'string' && process.resourcesPath.length > 0
+      ? path.join(process.resourcesPath, 'download-extension')
+      : '';
+  if (packaged && existsSync(packaged)) {
+    return packaged;
+  }
+  return path.join(process.cwd(), 'resources', 'download-extension');
+};
+
+/** 为 Firefox 准备弹出式扩展文件（Firefox 不支持 side_panel，单独目录安装） */
+const ensureFirefoxExtensionFiles = async (directory: string): Promise<void> => {
+  const sourceDir = resolveDownloadExtensionSourceDir();
+  if (!existsSync(path.join(sourceDir, 'manifest.firefox.json'))) {
+    return;
+  }
+  await fs.rm(directory, { recursive: true, force: true });
+  await fs.cp(sourceDir, directory, { recursive: true });
 };
 
 /** 清单字段读取结果 */
@@ -48,17 +74,43 @@ const readManifestIdentity = (raw: string, sourcePath: string): ManifestIdentity
 /**
  * 将分浏览器清单复制为浏览器可加载的标准 manifest.json
  * @param browser 目标浏览器
- * @param directory 扩展目录，默认按运行环境解析
+ * @param directory 扩展目录，默认按浏览器解析（Firefox 独立弹出式目录，Chromium 合并目录）
  * @returns 准备结果
  */
 export const prepareExtensionManifest = async (
   browser: ExtensionInstallBrowser,
-  directory = resolveDownloadExtensionDirectory(),
+  directory?: string,
 ): Promise<PrepareExtensionManifestResult> => {
-  const sourcePath = path.join(directory, MANIFEST_SOURCES[browser]);
-  const manifestPath = path.join(directory, 'manifest.json');
+  const targetDir =
+    directory ??
+    (browser === 'firefox'
+      ? resolveFirefoxDownloadExtensionDirectory()
+      : resolveDownloadExtensionDirectory());
+  if (browser === 'firefox') {
+    await ensureFirefoxExtensionFiles(targetDir);
+  }
+  const sourcePath = path.join(targetDir, MANIFEST_SOURCES[browser]);
+  const manifestPath = path.join(targetDir, 'manifest.json');
   try {
-    const raw = await fs.readFile(sourcePath, 'utf8');
+    let raw: string;
+    try {
+      raw = await fs.readFile(sourcePath, 'utf8');
+    } catch (readError) {
+      // info Chromium 合并扩展只带标准 manifest.json，无需再从分浏览器清单复制
+      if (browser === 'firefox') {
+        throw readError;
+      }
+      const existing = await fs.readFile(manifestPath, 'utf8');
+      const identity = readManifestIdentity(existing, manifestPath);
+      return {
+        ok: true,
+        browser,
+        manifestPath,
+        sourcePath: manifestPath,
+        name: identity.name,
+        version: identity.version,
+      };
+    }
     const identity = readManifestIdentity(raw, sourcePath);
     await fs.writeFile(manifestPath, `${raw.trimEnd()}\n`, 'utf8');
     return {

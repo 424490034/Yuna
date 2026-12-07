@@ -57,7 +57,7 @@ export function resolveBrowserRelayExtensionDir(): string {
   return path.join(app.getPath('userData'), BROWSER_RELAY_EXTENSION_DIR_NAME);
 }
 
-/** 扩展资源目录（开发走仓库 resources，生产走 resourcesPath） */
+/** 扩展资源目录（弹出式源；开发走仓库 resources，生产走 resourcesPath） */
 export function resolveBrowserRelayExtensionSourceDir(): string {
   if (app.isPackaged) {
     return path.join(process.resourcesPath, 'download-extension');
@@ -252,7 +252,7 @@ export async function readBrowserRelayStatus(
 }
 
 /**
- * 安装/更新 Yuna Browser Relay 扩展。
+ * 安装/更新 Yuna Browser Relay 扩展（Chromium 使用合并扩展：侧边栏 + 下载接管）。
  * 扩展文件从随包 resources 读取，清单与脚本用引擎版本盖章，写入原子覆盖。
  */
 export async function installBrowserRelayExtension(

@@ -20,6 +20,7 @@ jest.mock('../browserRelayCore', () => ({
 jest.mock('../browserRelayExtensionFiles', () => ({
   readInstalledRelayExtensionInfo: mockReadInstalled,
   readSourceRelayExtensionName: mockReadSourceName,
+  readInstalledManifestHasSidePanel: () => false,
 }));
 
 import { ensureBrowserRelayExtensionUpgrade } from '../browserRelayUpgradeAssembly';
