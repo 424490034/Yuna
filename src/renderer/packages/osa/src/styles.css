@@ -156,7 +156,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .msg.user { justify-content: flex-end; }
 .msg.user .bubble { background: var(--bg3); padding: 9px 15px; border-radius: var(--r-xl) var(--r-xl) var(--r-xs) var(--r-xl); max-width: 78%; white-space: pre-wrap; word-break: break-word; }
 .msg.bot .bot-avatar { margin-top: 2px; }
-/* 同一个 Bot 连着说的第二条起不再画头像（Chat.tsx 的 MessageList），位置留着，正文还是对齐的 */
+/* 同一个 Bot 连着说的第二条起不再画头像（Chat.tsx 的 MessageList），位置留着，正文位置保持一致 */
 .same-bot > .msg.bot > .bot-avatar { visibility: hidden; height: 0; }
 .same-bot > .msg { margin-top: 4px; }   /* 接着上一条说：上一条底下已经留着操作按钮那一行，不再空一大段 */
 .msg:has(+ .same-bot), .same-bot:has(+ .same-bot) > .msg { margin-bottom: 4px; }
@@ -182,7 +182,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .typing { display: flex; gap: 4px; padding: 10px 0; } .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--fg3); animation: pulse 1s infinite; }
 .typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
 .sys-line { text-align: center; color: var(--fg3); font-size: var(--fs-2); margin: 14px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sys-line .icon { vertical-align: -0.22em; } .sys-line .icon.lead { margin-right: 4px; }   /* 14px 的勾、叉和 12px 的中文居中对齐 */
+.sys-line .icon { vertical-align: -0.22em; } .sys-line .icon.lead { margin-right: 4px; }   /* 14px 的勾、叉与 12px 的中文垂直居中 */
 .sys-line code { font-size: var(--fs-1); }
 .error-line { color: var(--bad); font-size: var(--fs-3); margin: 10px 0; }
 
@@ -251,7 +251,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .composer:focus-within { border-color: var(--fg3); box-shadow: 0 0 0 3px var(--ring); }
 .composer textarea { flex: 1; resize: none; border: 0; background: transparent; box-shadow: none; padding: 6px 4px; min-height: 36px; max-height: 240px; line-height: 1.5; }
 .composer textarea:only-of-type:first-child { padding-left: 10px; }   /* 前面没有附件按钮（任务详情底下那个）：字离边远一点 */
-/* 附件、语音、发送：同一个尺寸（36px 圆）、18px 图标，和一行字的高度一样，贴着底边对齐；发送能点时是实心的 */
+/* 附件、语音、发送：同一个尺寸（36px 圆）、18px 图标，和一行字的高度一样，贴着底边；发送能点时是实心的 */
 .send { width: 36px; height: 36px; border-radius: 50%; background: var(--bg3); color: var(--fg3); flex: none; }
 .send.on { background: var(--acc); color: var(--acc-fg); } .send.on:hover { opacity: .88; }
 .composer-hint { text-align: center; color: var(--fg3); font-size: var(--fs-2); margin-top: 6px; }
@@ -416,7 +416,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .pc-you { color: var(--good); font-weight: 600; font-size: var(--fs-4); flex: 1; }
 .pc-big { width: min(1400px, 96vw); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .pc-big .pc-view { aspect-ratio: auto; height: min(82vh, calc((96vw - 24px) * 0.625)); }
-/* 任务正在做的那一步：等宽字一行，太长截断；前面的小箭头和字的中线对齐 */
+/* 任务正在做的那一步：等宽字一行，太长截断；前面的小箭头与字的中线同高 */
 .task-action { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-2); line-height: 18px; color: var(--fg3); font-family: "SF Mono", ui-monospace, Menlo, monospace; }
 .task-action > .icon { flex: none; } .task-action > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .help-reason { font-size: var(--fs-5); line-height: 1.55; }
@@ -789,7 +789,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .set-item .icon { color: var(--fg3); } .set-item.on .icon { color: var(--fg); }
 .set-nav form { margin-top: 10px; }
 .set-theme, .set-theme:hover { background: none; color: var(--fg2); cursor: default; }
-/* 外观、对话样式：侧栏窄，名字和选项挤在一行时名字会被压成一字一行。名字单独一行，选项在下面和名字对齐、占满 */
+/* 外观、对话样式：侧栏窄，名字和选项挤在一行时名字会被压成一字一行。名字单独一行，选项在下面占满 */
 .set-theme { flex-wrap: wrap; row-gap: 6px; padding-bottom: 8px; white-space: nowrap; }
 .set-theme > .grow { display: none; }
 .set-theme .seg { flex: 1 0 calc(100% - 26px); margin-left: 26px; flex-wrap: nowrap; padding: 1px; align-self: center; }
