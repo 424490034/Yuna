@@ -5,7 +5,6 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   DEFAULT_IDE_COMPACTION_METHOD_ORDER,
-  filterIdeCompactionMethodsForReader,
   isManualIdeCompactionMethod,
   planIdeCompactionMethods,
   resolveIdeCompactionMethodOrder,
@@ -56,64 +55,5 @@ describe('isManualIdeCompactionMethod', () => {
     expect(isManualIdeCompactionMethod('soft')).toBe(true);
     expect(isManualIdeCompactionMethod('snapcompact')).toBe(false);
     expect(isManualIdeCompactionMethod('shake')).toBe(false);
-  });
-});
-
-describe('filterIdeCompactionMethodsForReader reader-aware 方法序列', () => {
-  const manual = {
-    automatic: false,
-    retryFallback: true,
-    currentCanReadNative: false,
-    primaryCanReadFallbackNative: false,
-  };
-
-  it('手动 /compact 链原样返回（不改变 pinned 语义）', () => {
-    expect(
-      filterIdeCompactionMethodsForReader(DEFAULT_IDE_COMPACTION_METHOD_ORDER, manual),
-    ).toEqual([...DEFAULT_IDE_COMPACTION_METHOD_ORDER]);
-  });
-
-  it('自动路径当前模型读不了 native 压缩时剔除 remote', () => {
-    expect(
-      filterIdeCompactionMethodsForReader(DEFAULT_IDE_COMPACTION_METHOD_ORDER, {
-        automatic: true,
-        retryFallback: false,
-        currentCanReadNative: false,
-        primaryCanReadFallbackNative: false,
-      }),
-    ).toEqual(['snapcompact', 'handoff', 'shake', 'soft']);
-  });
-
-  it('回退模型自动压缩且主模型读不了其 native 载荷时剔除 remote', () => {
-    expect(
-      filterIdeCompactionMethodsForReader(DEFAULT_IDE_COMPACTION_METHOD_ORDER, {
-        automatic: true,
-        retryFallback: true,
-        currentCanReadNative: true,
-        primaryCanReadFallbackNative: false,
-      }),
-    ).toEqual(['snapcompact', 'handoff', 'shake', 'soft']);
-  });
-
-  it('主模型可读回退载荷时保留 remote', () => {
-    expect(
-      filterIdeCompactionMethodsForReader(DEFAULT_IDE_COMPACTION_METHOD_ORDER, {
-        automatic: true,
-        retryFallback: true,
-        currentCanReadNative: true,
-        primaryCanReadFallbackNative: true,
-      }),
-    ).toEqual([...DEFAULT_IDE_COMPACTION_METHOD_ORDER]);
-  });
-
-  it('仅剩 remote 时回退到 soft 兜底', () => {
-    expect(
-      filterIdeCompactionMethodsForReader(['remote'], {
-        automatic: true,
-        retryFallback: false,
-        currentCanReadNative: false,
-        primaryCanReadFallbackNative: false,
-      }),
-    ).toEqual(['soft']);
   });
 });

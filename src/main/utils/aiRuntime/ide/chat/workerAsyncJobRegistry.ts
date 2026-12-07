@@ -109,7 +109,8 @@ export function recordWorkerAsyncJobResult(
   now = Date.now(),
 ): void {
   const id = frame.job.id.trim();
-  if (!id) {
+  // info 只接收约定形态 id（bg_ 或 kebab slug），拒绝外来/非法 id 污染登记表
+  if (!id || !isCompatibleWorkerJobId(id)) {
     return;
   }
   const existing = workerJobs.get(id);
@@ -188,9 +189,12 @@ export function restoreWorkerAsyncJobs(
   const now = options.now ?? Date.now();
   const maxRecords = Math.max(1, Math.floor(options.maxRecords ?? DEFAULT_RESTORED_WORKER_JOBS));
   const retentionMs = Math.max(0, options.retentionMs ?? DEFAULT_RESTORED_RETENTION_MS);
-  // info 只处理已结算、未过期且来源为 worker 的记录
+  // info 只处理已结算、未过期且来源为 worker 的记录；id 形态不兼容的记录一并忽略
   const candidates = records.filter((record) => {
     if (record.origin !== 'worker' || record.status === 'running') {
+      return false;
+    }
+    if (!isCompatibleWorkerJobId(record.id)) {
       return false;
     }
     const settledAt = record.endedAt ?? record.createdAt;
