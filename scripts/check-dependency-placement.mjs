@@ -4,11 +4,13 @@
  * 检查项：
  *   1. @types/* 包不应在 dependencies 中（应放 devDependencies）
  *   2. 在 src/main/ 中找不到引用的包可能应放 devDependencies
+ *   3. 宿主供包清单（scripts/dsh-host-runtime-packages.json）与 root
+ *      dependencies 双向一致：清单包必须已声明且版本一致
  *
  * 用法: node scripts/check-dependency-placement.mjs
  * 退出码: 0=通过, 1=有错误
  */
-import { readdirSync, readFileSync } from 'fs';
+import { readdirSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 
 const rootDir = process.cwd();
@@ -17,6 +19,16 @@ const mainDir = join(rootDir, 'src', 'main');
 // ── 读取 package.json ──────────────────────────────────────────────
 const pkg = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf-8'));
 const dependencies = Object.keys(pkg.dependencies || {});
+const dependencyVersions = pkg.dependencies || {};
+
+// ── 宿主供包清单（由 scripts/sync-dsh-host-packages.mjs 生成） ─────
+// 语义：这些包不被 src/main 直接引用，而是 Yuna 作为 dsh 插件宿主向
+// 插件生态提供的运行时 peer 面；必须在 dependencies 中才会被
+// electron-builder 打入 asar，供插件安装闸门解析。
+const hostManifestPath = join(rootDir, 'scripts', 'dsh-host-runtime-packages.json');
+const hostPackages = existsSync(hostManifestPath)
+  ? (JSON.parse(readFileSync(hostManifestPath, 'utf-8')).packages ?? {})
+  : {};
 
 // ── 扫描 src/main/ 中的 import ─────────────────────────────────────
 function* walkFiles(dir) {
@@ -122,54 +134,11 @@ const RUNTIME_REQUIRED = new Set([
   // 远程扩展安全桥由渲染层与 Headless Server 共用，src/main/ 无直接引用
   '@noble/curves',
   '@noble/hashes',
-  // 插件体系运行时依赖：官方插件包与共享底包由插件加载器按包名解析，
-  // src/main 只以非字面量说明符（requiredImport/optionalImport）加载宿主服务，
-  // 静态扫描看不到具体包名；这些包必须在 dependencies 中才会被 electron-builder 打入 asar。
-  // 其一：官方能力插件（tool 家族 + connector 家族），由用户在插件面板启用后由 Loader 加载
-  '@deepseek-ai/dsh-tool-todo',
-  '@deepseek-ai/dsh-tool-fs',
-  '@deepseek-ai/dsh-tool-bash',
-  '@deepseek-ai/dsh-tool-pwsh',
-  '@deepseek-ai/dsh-tool-jobs',
-  '@deepseek-ai/dsh-tool-skill',
-  '@deepseek-ai/dsh-tool-goal',
-  '@deepseek-ai/dsh-tool-subagent',
-  '@deepseek-ai/dsh-tool-subagent-control',
-  '@deepseek-ai/dsh-feishu',
-  '@deepseek-ai/dsh-notion',
-  '@deepseek-ai/dsh-dingtalk',
-  '@deepseek-ai/dsh-wecom',
-  '@deepseek-ai/dsh-tencent-meeting',
-  '@deepseek-ai/dsh-tencent-docs',
-  '@deepseek-ai/dsh-linear',
-  // 官方模型路由插件：由 dsh composition 按包名字符串加载，src/main 无静态 import
-  '@deepseek-ai/dsh-llm-pi-ai',
-  // 其二：官方共享底包，显式钉 alpha 线版本以覆盖 bridge 子进程 rc.1 的 hoist（否则 ESM 具名导出缺失）
-  '@deepseek-ai/dsh-subprocess',
-  '@deepseek-ai/dsh-fs',
-  '@deepseek-ai/dsh-shell',
-  '@deepseek-ai/dsh-skill',
-  '@deepseek-ai/dsh-tools',
-  '@deepseek-ai/dsh-scope',
-  '@deepseek-ai/dsh-timeout',
-  '@deepseek-ai/dsh-attachment',
-  '@deepseek-ai/dsh-brand',
-  '@deepseek-ai/dsh-util-values',
-  '@deepseek-ai/dsh-typert-protocol',
-  '@deepseek-ai/dsh-home-paths',
-  '@deepseek-ai/dsh-launch-environment',
-  '@deepseek-ai/dsh-output-retention',
-  '@deepseek-ai/dsh-user-questions',
-  '@deepseek-ai/dsh-jobs',
-  '@deepseek-ai/dsh-commands',
-  '@deepseek-ai/dsh-error',
-  '@deepseek-ai/dsh-lazy-require',
-  '@deepseek-ai/dsh-win32-process',
-  '@deepseek-ai/dsh-util-crypto',
-  '@deepseek-ai/dsh-util-time',
-  '@deepseek-ai/dsh-atomic-write',
-  '@deepseek-ai/dsh-mcp-client',
-  '@deepseek-ai/dsh-mcp-resources',
+  // @deepseek-ai 宿主供包（官方插件包与共享底包）已外置到
+  // scripts/dsh-host-runtime-packages.json 统一管理（规则 3 校验一致性）
+  // pi-ai：dsh-connect-* 插件直接 peer 的三方模型运行时（非 @deepseek-ai 前缀，
+  // 不在官方闭包口径内），由插件加载器按包名解析宿主副本
+  '@earendil-works/pi-ai',
 ]);
 
 // ── 执行检查 ────────────────────────────────────────────────────────
@@ -184,8 +153,24 @@ for (const dep of dependencies) {
   }
 
   // 规则 2: 如果在 src/main/ 中找不到引用，可能应放 devDependencies
-  if (!mainImports.has(dep) && !RUNTIME_REQUIRED.has(dep)) {
+  //        （宿主供包清单中的包豁免——它们供 dsh 插件生态解析，见规则 3）
+  if (!mainImports.has(dep) && !RUNTIME_REQUIRED.has(dep) && !(dep in hostPackages)) {
     console.error(`[错误] "${dep}" 在 src/main/ 中未找到引用，可能应放在 devDependencies 中`);
+    hasErrors = true;
+  }
+}
+
+// 规则 3: 宿主供包清单与 root dependencies 双向一致
+//   3a. 清单中的包必须在 dependencies 中声明（否则打包后插件 peer 不可解析）
+//   3b. 清单版本必须与 dependencies 钉值一致（防止单边漂移）
+for (const [name, manifestVersion] of Object.entries(hostPackages)) {
+  if (!(name in dependencyVersions)) {
+    console.error(`[错误] 宿主供包 "${name}" 在清单中但未在 dependencies 声明，运行 scripts/sync-dsh-host-packages.mjs 同步`);
+    hasErrors = true;
+  } else if (dependencyVersions[name] !== manifestVersion) {
+    console.error(
+      `[错误] 宿主供包 "${name}" 版本不一致：dependencies=${dependencyVersions[name]} 清单=${manifestVersion}，运行 scripts/sync-dsh-host-packages.mjs 同步`,
+    );
     hasErrors = true;
   }
 }
