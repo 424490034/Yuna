@@ -92,10 +92,35 @@ const rootDeps = pkg.dependencies ?? {};
 // optionalDependencies 已按 os/cpu 自动装对应平台
 const NATIVE_SUFFIX = /-(darwin|linux|win32)-(x64|arm64|arm|ia32)(-glibc|-musl)?$/;
 
+// ── 排除口径：CLI 应用特性包非插件 peer 面，裁剪以控制打包体积 ─────
+// （若某插件确需其中的包，安装闸门会点名，届时加入 ALLOW 后重新 sync）
+const CLIENT_UI_KEEP = new Set(['primitives', 'renderer', 'settings', 'slots', 'plugin-manager']);
+const EXCLUDE = [
+  // CLI Web 前端与应用形态（Yuna 自带 IDE UI，不内嵌官方 Web 壳）
+  /^@deepseek-ai\/dsh-(web|web-app|web-frontend|headless|hmr|cmdline)$/,
+  // 终端/tmux：CLI 应用终端特性
+  /^@deepseek-ai\/dsh-(terminal|tmux-context)/,
+  // 实验特性全家（inspector/forge/liveshare/ralph/voice/speech bundle 等）
+  /^@deepseek-ai\/dsh-experimental-/,
+  // 语音栈：拖入 sherpa-onnx 多平台原生与 espeak-ng（数百 MB）
+  /^@deepseek-ai\/dsh-(speech-to-text|text-to-speech|read-aloud)/,
+  // office 全家：libreoffice-kit 全平台原生 ≈1.15GB，是本次打包膨胀主因
+  /^@deepseek-ai\/dsh-office-kit$/,
+  /^@deepseek-ai\/libreoffice-kit/,
+  // forge（GitHub/GitLab 实验通道）
+  /^@deepseek-ai\/dsh-forge/,
+  // client-ui 全家仅保留插件 peer 过的 5 个（其余为官方 Web 壳组件）
+  // 注意：用 RegExp 构造插值（正则字面量内 ${} 不生效）
+  new RegExp(`^@deepseek-ai/dsh-client-ui-(?!(${[...CLIENT_UI_KEEP].join('|')})$)`),
+  // macOS 专属 cua（win 宿主用不上）
+  /^@deepseek-ai\/dsh-cua-macos$/,
+];
+const isExcluded = (name) => EXCLUDE.some((re) => re.test(name));
+
 const packages = {};
 for (const name of [...visited.keys()].sort()) {
   if (!name.startsWith('@deepseek-ai/') || name === '@deepseek-ai/dsh') continue;
-  if (NATIVE_SUFFIX.test(name)) continue;
+  if (NATIVE_SUFFIX.test(name) || isExcluded(name)) continue;
   // 版本钉值以 root 现值为准（保持版本线一致，避免闭包重算把已钉版本拉走）
   packages[name] = rootDeps[name] ?? visited.get(name);
 }
@@ -104,10 +129,21 @@ const manifestPath = join(rootDir, 'scripts', 'dsh-host-runtime-packages.json');
 const existing = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf-8')) : null;
 
 // 清单累积性：既有清单条目并入（curated 包如 connector 家族可能不在闭包内，
-// 或三方口径包手动登记过），避免重算时丢失
+// 或三方口径包手动登记过），避免重算时丢失；排除口径优先于累积
 if (existing?.packages) {
   for (const [name, version] of Object.entries(existing.packages)) {
-    if (!(name in packages)) packages[name] = rootDeps[name] ?? version;
+    if (!(name in packages) && !isExcluded(name)) packages[name] = rootDeps[name] ?? version;
+  }
+}
+
+// root dependencies 与清单同步裁剪：排除口径命中的已声明条目一并移除
+let removed = 0;
+for (const name of Object.keys(rootDeps)) {
+  if (name in packages) continue;
+  if (!name.startsWith('@deepseek-ai/')) continue;
+  if (NATIVE_SUFFIX.test(name) || isExcluded(name)) {
+    delete rootDeps[name];
+    removed += 1;
   }
 }
 
@@ -119,7 +155,7 @@ for (const [name, version] of Object.entries(packages)) {
     added += 1;
   }
 }
-if (added > 0) {
+if (added > 0 || removed > 0) {
   pkg.dependencies = Object.fromEntries(Object.entries(rootDeps).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf-8');
 }
@@ -133,5 +169,5 @@ const out = {
 writeFileSync(manifestPath, JSON.stringify(out, null, 2) + '\n', 'utf-8');
 
 console.log(`✓ 宿主供包清单已同步（${Object.keys(sortedPackages).length} 包）`);
-console.log(`  口径: @deepseek-ai/dsh@${dshLine} 生产闭包（含 peer）∪ 既有清单`);
-console.log(`  root dependencies 新增: ${added}`);
+console.log(`  口径: @deepseek-ai/dsh@${dshLine} 生产闭包（含 peer）∪ 既有清单 − CLI 应用特性`);
+console.log(`  root dependencies 新增: ${added}，按排除口径移除: ${removed}`);
