@@ -133,10 +133,14 @@ const resolveChildKey = (
 /** ide 页面基地址（harness/osa 走同目录下的独立轻量入口） */
 const createIdeBaseUrl = (page: 'ide' | 'harness' | 'osa' = 'ide'): string =>
   isDevelopment
-    ? `http://127.0.0.1:${process.env.PORT || 3000}/packages/ide/${page}.html`
+    ? page === 'osa'
+      ? `http://127.0.0.1:${process.env.PORT || 3000}/packages/osa/osa.html`
+      : `http://127.0.0.1:${process.env.PORT || 3000}/packages/ide/${page}.html`
     : `file://${path.resolve(
         appPath,
-        'dist-electron/renderer/packages/ide',
+        page === 'osa'
+          ? 'dist-electron/renderer/packages/osa'
+          : 'dist-electron/renderer/packages/ide',
         `${page}.html`,
       )}`;
 

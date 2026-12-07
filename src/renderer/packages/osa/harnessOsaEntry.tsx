@@ -12,17 +12,17 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { subscribeWindowTheme } from './src/features/yuna/utils/themeBootstrap';
-import { AppErrorBoundary } from './src/features/yuna/components/shell/AppErrorBoundary';
+import { subscribeWindowTheme } from '../ide/src/features/yuna/utils/themeBootstrap';
+import { AppErrorBoundary } from '../ide/src/features/yuna/components/shell/AppErrorBoundary';
 // info OSA 原版样式（与 open-super-agent/web/src 逐字节一致；深浅由 data-theme 驱动）
-import './src/features/harness-osa/styles.css';
-import './src/features/harness-osa/board.css';
-import './src/features/harness-osa/icons.css';
-import './src/features/harness-osa/memories.css';
-import './src/features/harness-osa/page.css';
-import './src/features/harness-osa/components/DocHistory.css';
+import './src/styles.css';
+import './src/board.css';
+import './src/icons.css';
+import './src/memories.css';
+import './src/page.css';
+import './src/components/DocHistory.css';
 // info OSA App 原样挂载（其内部 import 相对路径在复制后保持不变）
-import OsaApp from './src/features/harness-osa/App';
+import OsaApp from './src/App';
 
 // info 深浅同步：IDE 主题状态 → OSA 的 data-theme（OSA 原版机制；默认深色与 OSA 一致）。
 // info 不引 IDE 的 theme/tokens CSS：其 body 级背景规则会与 OSA 的 ：root 配色打架（实机验证）。

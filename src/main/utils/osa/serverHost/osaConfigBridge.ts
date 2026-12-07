@@ -13,9 +13,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { StoreStorageKey } from '../../../../consts';
-import { getYuanXProviderStore } from '../../../openclaw/services/providers/store-instance';
-import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
+import { StoreStorageKey } from '../../../consts';
+import { getYuanXProviderStore } from '../../openclaw/services/providers/store-instance';
+import { getIdeYunaSettingsStore } from '../../aiRuntime/ide/chat/ideYunaSettingsStore';
 
 /** IDE 设置快照中提供商形状（与 ideChatService.IdeLlmProviderSnapshot 同构，此处独立声明避免重依赖） */
 interface BridgeProviderSnapshot {

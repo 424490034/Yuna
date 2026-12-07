@@ -1,4 +1,4 @@
-//! macOS 的整个屏幕、真实的鼠标键盘。
+﻿//! macOS 的整个屏幕、真实的鼠标键盘。
 //!
 //! 动手的代码是 osa/computer/macdesk.py（编进程序；ctypes 调 CoreGraphics / 辅助功能接口），由一个常驻的 Python 小进程跑：Rust 这边按行发
 //! {"fn": 函数名, "args": [...]}，它调 macdesk 里的同名函数，按行回 {"ok": 结果} 或 {"error": 原因}（bytes 用 {"__b64__": …}）。
@@ -12,7 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::Mutex;
 
-static SOURCE: &str = include_str!("../../../../../osa/computer/macdesk.py");
+static SOURCE: &str = include_str!("../../../../computer/macdesk.py");
 
 const SERVE: &str = r#"import base64, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

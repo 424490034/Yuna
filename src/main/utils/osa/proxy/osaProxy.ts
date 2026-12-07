@@ -13,7 +13,7 @@ import http from 'node:http';
 
 import type { Express, Request, Response } from 'express';
 
-import { ensureOsaServer, osaServerPort } from '../../../aiRuntime/ide/osaHost/osaServerHost';
+import { ensureOsaServer, osaServerPort } from '../serverHost/osaServerHost';
 
 /** 代理命中前缀（与渲染层 OSA_BASE 一致） */
 const PROXY_PREFIX = '/osa';

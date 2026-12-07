@@ -1,4 +1,4 @@
-//! 界面语言。中文原文就是翻译的键：t("没有这个 Bot") 在英文界面返回 locales/en.json 里对应的英文，没有翻译就返回中文。
+﻿//! 界面语言。中文原文就是翻译的键：t("没有这个 Bot") 在英文界面返回 locales/en.json 里对应的英文，没有翻译就返回中文。
 //!
 //! 只翻用户会看到的文字（接口报错、对话里的系统消息、卡片、推送、聊天软件里的按钮）；写给模型的提示词和工具说明保持中文。
 //! 存进数据库、之后还要按原文比对的标记（比如 “[新话题]”）不要翻，在显示的地方翻。
@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 pub const LANGS: [&str; 2] = ["zh", "en"];
 
 static EN: LazyLock<serde_json::Map<String, Value>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../../../osa/locales/en.json")).expect("en.json"));
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../locales/en.json")).expect("en.json"));
 
 static LANG: Mutex<Option<String>> = Mutex::new(None);
 

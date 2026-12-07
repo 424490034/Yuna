@@ -14,8 +14,8 @@ import path from 'node:path';
 
 import { app } from 'electron';
 
-import { aiLogger } from '../../../logger';
-import { isYunaQuitInProgress } from '../../../routerWin/ide/yunaQuitState';
+import { aiLogger } from '../../logger';
+import { isYunaQuitInProgress } from '../../routerWin/ide/yunaQuitState';
 import {
 	lastOsaKeyEnv,
 	syncOsaConfigFromIde,
@@ -23,9 +23,14 @@ import {
 
 /** osa-server 二进制解析（开发态：cargo target；打包态：resources/binaries） */
 function resolveServerBin(): string | null {
-	const devBin = path.join(app.getAppPath(), 'rust', 'ide', 'target', 'debug', 'osa-server.exe');
+	// info osa 是独立 Rust 工程（rust/osa），产物在其自身 target 下；保留旧路径兜底（历史构建产物）
+	const devBin = path.join(app.getAppPath(), 'rust', 'osa', 'target', 'debug', 'osa-server.exe');
 	if (fsExists(devBin)) {
 		return devBin;
+	}
+	const legacyBin = path.join(app.getAppPath(), 'rust', 'ide', 'target', 'debug', 'osa-server.exe');
+	if (fsExists(legacyBin)) {
+		return legacyBin;
 	}
 	const prodBin = path.join(process.resourcesPath ?? '', 'binaries', 'osa-server', 'osa-server.exe');
 	if (fsExists(prodBin)) {

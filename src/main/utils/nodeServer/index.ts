@@ -30,7 +30,7 @@ import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
 import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
-import { registerOsaProxyRoutes, registerOsaProxyUpgrade } from './server/osa/osaProxy';
+import { registerOsaProxyRoutes, registerOsaProxyUpgrade } from '../osa/proxy/osaProxy';
 import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';

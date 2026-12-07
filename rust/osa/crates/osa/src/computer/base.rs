@@ -1,4 +1,4 @@
-//! 电脑接口。所有 Bot 共用一台电脑；后端只需实现执行命令、读写文件、启动/暂停和 VNC 连接。
+﻿//! 电脑接口。所有 Bot 共用一台电脑；后端只需实现执行命令、读写文件、启动/暂停和 VNC 连接。
 //!
 //! 几个任务可以同时用：每个任务在自己的浏览器窗口里做（登录状态、文件共用），操作都经 CDP 发给自己窗口里的页面（cdp_helper.py，
 //! 在电脑里面跑），不动真实的鼠标键盘。同时用的任务最多 computer.parallel 个，多了排队。
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-pub static HELPER: &[u8] = include_bytes!("../../../../../osa/computer/cdp_helper.py");
+pub static HELPER: &[u8] = include_bytes!("../../../../computer/cdp_helper.py");
 pub static HELPER_PATH: LazyLock<String> = LazyLock::new(|| {
     use sha1::Digest;
     let h: String = sha1::Sha1::digest(HELPER).iter().map(|b| format!("{b:02x}")).collect();

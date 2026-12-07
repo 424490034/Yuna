@@ -310,7 +310,7 @@ app.on('will-quit', () => {
 app.on('will-quit', () => {
   void (async () => {
     try {
-      const { stopOsaServer } = await import('./utils/aiRuntime/ide/osaHost/osaServerHost');
+      const { stopOsaServer } = await import('./utils/osa/serverHost/osaServerHost');
       await stopOsaServer();
     } catch {
       /* osa 未初始化时忽略 */

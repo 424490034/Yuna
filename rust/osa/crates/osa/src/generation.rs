@@ -1,4 +1,4 @@
-//! 画图、生成视频：按“配方”调各家的接口。代码里不写模型名和参数，都在配方里（osa/generation.yaml，config.yaml 的 generation 可以加、改）。
+﻿//! 画图、生成视频：按“配方”调各家的接口。代码里不写模型名和参数，都在配方里（osa/generation.yaml，config.yaml 的 generation 可以加、改）。
 //!
 //! 配方（一条管一家的一类模型）：
 //! - 认模型：kind（image / video）、host（接口地址里的词，正则；也可以写服务的名字）、model（模型名正则，不分大小写）。按顺序找，第一条对上的算数。
@@ -31,7 +31,7 @@ pub const LIST_S: f64 = 600.0;
 pub const LINK_S: i64 = 6 * 3600;
 
 static DEFAULTS: LazyLock<Value> = LazyLock::new(|| {
-    let y: serde_yaml::Value = serde_yaml::from_str(include_str!("../../../../osa/generation.yaml")).expect("generation.yaml");
+    let y: serde_yaml::Value = serde_yaml::from_str(include_str!("../../../generation.yaml")).expect("generation.yaml");
     config::yaml_to_json(y)
 });
 

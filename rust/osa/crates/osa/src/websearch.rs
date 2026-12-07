@@ -40,7 +40,7 @@ pub const BUDGET: f64 = 0.05;
 const UA: &str = "super-agent/0.1";
 
 static DEFAULTS: LazyLock<Value> = LazyLock::new(|| {
-    let y: serde_yaml::Value = serde_yaml::from_str(include_str!("../../../../osa/websearch.yaml")).expect("websearch.yaml");
+    let y: serde_yaml::Value = serde_yaml::from_str(include_str!("../../../websearch.yaml")).expect("websearch.yaml");
     config::yaml_to_json(y)
 });
 static DOMAIN: LazyLock<fancy_regex::Regex> =
