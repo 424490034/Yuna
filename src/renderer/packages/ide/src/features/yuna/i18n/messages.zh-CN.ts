@@ -5798,6 +5798,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.roleModels.memory.desc': '会话记忆抽取与相关性精选',
   'settings.roleModels.summary.label': '历史摘要',
   'settings.roleModels.summary.desc': '上下文超限时的历史压缩摘要',
+  'settings.roleModels.speech.label': '朗读改写',
+  'settings.roleModels.speech.desc': '/speak 与消息朗读的口语化改写（把书面回复改写成可朗读口语）；未配置时回退历史摘要与默认模型',
   'settings.roleModels.commit.label': '提交信息生成',
   'settings.roleModels.commit.desc': '源代码管理面板的 AI 提交信息生成',
   'settings.roleModels.advisor.label': '旁路审阅',

@@ -18,7 +18,8 @@ export type YunaBuiltinSlashCommandName =
   | 'btw'
   | 'review'
   | 'loop'
-  | 'cleanse';
+  | 'cleanse'
+  | 'guided-goal';
 
 /** 内置命令子命令声明（供补全与帮助展示） */
 export interface YunaBuiltinSlashCommandSubcommand {
@@ -107,6 +108,12 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
     ],
   },
   { name: 'cleanse', description: '对当前工作区执行清理修复循环（发现诊断→子代理修复→验证→报告）' },
+  {
+    name: 'guided-goal',
+    aliases: ['引导目标'],
+    description: '五要素访谈引导，创建可判定的目标（成功判据/验证/上限/边界/停止条件）',
+    inlineHint: '[rough goal]',
+  },
 ];
 
 // info Claude Code 内置命令列表

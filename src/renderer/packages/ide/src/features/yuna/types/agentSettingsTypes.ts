@@ -149,6 +149,8 @@ export type RoleModelSettings = {
 	title?: string;
 	memory?: string;
 	summary?: string;
+	/** 朗读口语化改写（/speak 与消息朗读；未配置回退 summary 与默认模型） */
+	speech?: string;
 	/** 智能 commit 信息生成 */
 	commit?: string;
 	/** 旁路审阅 advisor（第二模型逐轮审阅主模型动作，产出分级旁注） */
@@ -175,6 +177,7 @@ export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
 	'title',
 	'memory',
 	'summary',
+	'speech',
 	'commit',
 	'advisor',
 	'judge',

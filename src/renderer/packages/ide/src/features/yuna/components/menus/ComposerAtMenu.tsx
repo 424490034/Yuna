@@ -13,6 +13,7 @@ const ROLE_LABEL_KEYS: Record<string, string> = {
 	title: 'settings.roleModels.title.label',
 	memory: 'settings.roleModels.memory.label',
 	summary: 'settings.roleModels.summary.label',
+	speech: 'settings.roleModels.speech.label',
 	commit: 'settings.roleModels.commit.label',
 	advisor: 'settings.roleModels.advisor.label',
 	judge: 'settings.roleModels.judge.label',

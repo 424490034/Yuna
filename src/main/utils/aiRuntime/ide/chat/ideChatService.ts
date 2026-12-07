@@ -42,6 +42,7 @@ import { resolveProviderApiKey } from '../../core/localBackendUrlCore';
 import { transcribeVoiceFile } from '../voice/voiceFileTranscription';
 import { synthesizeTtsFile } from '../voice/ttsFileSynthesis';
 import { playWavFile } from '../voice/ttsEngines/playAudio';
+import { registerSpeechRewriteConfigResolver } from '../voice/speechRewriteRunner';
 import { ocrModelPaths } from '../../inference/ocrModelPaths';
 import { ocrInferenceService } from '../../inference/OcrInferenceService';
 import { fileProcessingService } from '../../inference/FileProcessingService';
@@ -19934,6 +19935,23 @@ export function resolveIdeAuxiliaryModelConfig(
   return resolution.config;
 }
 
+// info 朗读口语化改写配置解析：辅助服务显式关闭时不改写；优先 speech 专用角色，回退 summary 与默认模型
+registerSpeechRewriteConfigResolver((threadId) => {
+  if (readIdeAuxiliaryModelPolicy().auxiliary === 'off') {
+    return null;
+  }
+  const dedicated = resolveIdeAuxiliaryModelConfig('speech', threadId);
+  if (dedicated) {
+    return dedicated;
+  }
+  const auxiliary = resolveIdeAuxiliaryModelConfig('summary', threadId);
+  if (auxiliary) {
+    return auxiliary;
+  }
+  const fallback = resolveIdeModelRuntimeConfig(undefined, threadId, undefined, 'speech-rewrite');
+  return fallback.ok && 'config' in fallback ? fallback.config : null;
+});
+
 /** 辅助角色模型解析结果（含实际命中的条目 id 与展示名，供需要展示继承结果的消费方使用） */
 export interface IdeAuxiliaryModelSelection {
   /** 实际命中的模型条目 id（显式配置或回退默认/全局模型） */
@@ -21110,7 +21128,44 @@ async function extractMemoriesAfterTurn(params: {
         sourceText,
         sessionId: params.threadKey,
       });
-      await drainDecisionQueue(memoryDir);
+      const drainResult = await drainDecisionQueue(memoryDir);
+      // info 决策三文件巩固（OMP 口径）：本轮有新决策并入 decisions.md 时，重建 architecture/product/style 投影
+      if (drainResult.merged > 0) {
+        try {
+          const { runDecisionConsolidation } = await import(
+            '../memory/memoryDecisionConsolidationService'
+          );
+          const consolidation = await runDecisionConsolidation({
+            memoryDir,
+            generate: async (genInput) => {
+              const generated = await generateText({
+                // info 决策巩固为一次性调用：支持的 provider 关闭写缓存
+                model: createLanguageModel(buildOneshotModelConfig(params.config)),
+                system: genInput.system,
+                prompt: genInput.prompt,
+                maxOutputTokens: genInput.maxOutputTokens,
+                temperature: genInput.temperature,
+                abortSignal: extractionSignal,
+              });
+              return generated.text;
+            },
+          });
+          if (consolidation.ok) {
+            aiLogger.info(
+              `[ide-agent] 决策三文件巩固: files=${consolidation.writtenFiles.join(',')}, conflicts=${consolidation.conflicts}`,
+            );
+          } else {
+            aiLogger.warn(
+              `[ide-agent] 决策三文件巩固未完成: ${consolidation.error ?? 'unknown'}`,
+            );
+          }
+        } catch (err) {
+          // info 巩固失败不阻断抽取结算（decisions.md 保持原状，下轮重试）
+          aiLogger.warn(
+            `[ide-agent] 决策三文件巩固失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
       // info 记忆目录巩固重写：仅在存在相近主题或超长文件时调用模型；失败自动降级规则合并；
       // info 重写走有界重试（预算跨组固定总额，不因换组重置），耗尽后由服务直达确定性降级
       try {

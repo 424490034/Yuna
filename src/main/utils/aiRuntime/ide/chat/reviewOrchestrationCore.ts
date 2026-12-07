@@ -42,6 +42,8 @@ export interface ReviewOrchestrationInput {
   linesPerFile?: number;
   additionalInstructions?: string;
   modeLabel?: string;
+  /** 覆盖派发工具指令首行（缺省沿用上游 task 工具口径；本仓用 TaskCreate） */
+  distributionToolHint?: string;
   /** skipDiff 时的 diff 获取指令 */
   diffInstruction?: string;
   /** 上下文读取指令 */
@@ -101,9 +103,13 @@ export function renderExcludedFiles(excluded: ReadonlyArray<ReviewExcludedEntry>
 }
 
 /** 构建分发指引（单 agent / 多 agent 与 locality 分组骨架） */
-export function buildReviewDistributionGuidelines(input: { agentCount: number; multiAgent?: boolean }): string {
+export function buildReviewDistributionGuidelines(input: {
+  agentCount: number;
+  multiAgent?: boolean;
+  toolHint?: string;
+}): string {
   const count = Math.max(1, Math.floor(input.agentCount));
-  const lines = ['Use the `task` tool with `agent: "reviewer"` and a `tasks` array.'];
+  const lines = [input.toolHint?.trim() || 'Use the `task` tool with `agent: "reviewer"` and a `tasks` array.'];
   lines.push(count === 1 ? 'Create exactly **1 reviewer task**.' : `Spawn **${count} reviewer agents** in parallel.`);
   if (input.multiAgent === true) {
     lines.push(
@@ -202,7 +208,7 @@ export function buildReviewOrchestrationPrompt(input: ReviewOrchestrationInput):
     parts.push('', `### Excluded Files (${excluded.length})`, '', renderExcludedFiles(excluded));
   }
   parts.push(
-    '', '### Distribution Guidelines', '', buildReviewDistributionGuidelines({ agentCount, multiAgent }),
+    '', '### Distribution Guidelines', '', buildReviewDistributionGuidelines({ agentCount, multiAgent, toolHint: input.distributionToolHint }),
     '', '### Reviewer Instructions', '',
     renderReviewerInstructions({ skipDiff, diffInstruction: input.diffInstruction, contextInstruction: input.contextInstruction }),
   );

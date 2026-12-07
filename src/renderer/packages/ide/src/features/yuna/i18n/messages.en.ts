@@ -5915,6 +5915,8 @@ export const messagesEn: Record<string, string> = {
   'settings.roleModels.memory.desc': 'Session memory extraction and relevance selection',
   'settings.roleModels.summary.label': 'History summary',
   'settings.roleModels.summary.desc': 'History compaction summary when context overflows',
+  'settings.roleModels.speech.label': 'Speech rewrite',
+  'settings.roleModels.speech.desc': 'Spoken-style rewrite for /speak and read-aloud (turn written replies into read-aloud speech); falls back to history summary and the default model when unset',
   'settings.roleModels.commit.label': 'Commit message generation',
   'settings.roleModels.commit.desc': 'AI commit message generation in the SCM panel',
   'settings.roleModels.advisor.label': 'Advisor review',

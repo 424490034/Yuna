@@ -84,7 +84,6 @@ import {
   snapshotSubAgentRegistry,
   restoreSubAgentRegistry,
   resolveIdeAuxiliaryModelConfig,
-  resolveAdvisorModelConfig,
   resolveIdeModelRuntimeConfig,
   registerIdeThreadModelOverrideReader,
   readAutoContinuationSettings,
@@ -170,19 +169,17 @@ import {
 import { resolveBuiltinSlashCommand } from '../../../aiRuntime/ide/chat/builtinSlashCommands';
 import { resolveTurnRoute, type TeamUpgradeThresholds } from '../../../aiRuntime/ide/chat/turnRouteCore';
 import { loadAdvisorRoster } from '../../../aiRuntime/ide/advisors/advisorRosterLoader';
-import {
-  runWorkspaceCodeReview,
-  type CodeReviewOutcome,
-  type ReviewPrDiffContext,
-} from '../../../aiRuntime/ide/review/codeReviewService';
+import { collectPrDiff, collectWorkspaceDiff } from '../../../aiRuntime/ide/review/reviewDiffCollectService';
+import { getRecommendedReviewAgentCount, parseUnifiedDiff } from '../../../aiRuntime/ide/review/reviewDiffCore';
+import { buildReviewOrchestrationPrompt } from '../../../aiRuntime/ide/chat/reviewOrchestrationCore';
 import {
   preparePrCheckout,
   resolveExternalCheckout,
   type PreparedReviewCheckout,
 } from '../../../aiRuntime/ide/review/reviewCheckoutService';
 import { parseReviewTargetArgs } from '../../../aiRuntime/ide/review/reviewTargetCore';
-import { formatReviewReport } from '../../../aiRuntime/ide/review/reviewResultCore';
-import { recordReviewShardUsages } from '../../../aiRuntime/ide/review/reviewCostService';
+// info /guided-goal 访谈 SOP 提示词（命令展开为模型专用文本）
+import { GUIDED_GOAL_INTERVIEW_PROMPT } from '../../../aiRuntime/ide/goals/guidedGoalInterviewCore';
 // info /loop 循环命令桥（命令拦截 + 轮末驱动）
 import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
 // info cleanse 修复循环服务（触发入口 + 进度事件挂接）
@@ -301,6 +298,7 @@ import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streaming
 import { subscribeTtsFallback } from '../../../aiRuntime/ide/voice/systemTtsHost';
 // info Markdown 朗读文本清洗
 import { toSpeechText } from '../../../aiRuntime/ide/voice/speechText';
+import { rewriteSpeechForReadAloud } from '../../../aiRuntime/ide/voice/speechRewriteRunner';
 // info 朗读正文提取（跳过分析过程与思考块，只读外显内容）
 import { extractSpeakableAssistantText } from '../../../aiRuntime/ide/voice/speakableReplyText';
 // info 朗读分片
@@ -311,7 +309,7 @@ import {
   transcribeVoiceFile,
 } from '../../../aiRuntime/ide/voice/voiceFileTranscription';
 // info 运行时调试包（事件/耗时/用量）
-import { recordTurnUsage, writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObservabilityHost';
+import { writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObservabilityHost';
 // info 压缩/等待指标计数器（指标核对数据源）
 import { readMetricsCounters } from '../../../aiRuntime/ide/stats/metricsCountersCore';
 // info 浏览器命令指标（只读进程内窗口）
@@ -780,7 +778,6 @@ import {
   readUsageStatsRange,
   recordAgentLineDelta,
   recordToolApprovalUsageFragment,
-  recordUsageEvent,
 } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
 import {
@@ -9103,30 +9100,35 @@ function interceptSpeakCommand(
     appendCompactCommandResult(yunaWinId, threadId, '最近一条回复没有可朗读的正文');
     return { ok: true };
   }
-  appendCompactCommandResult(
-    yunaWinId,
-    threadId,
-    `正在朗读最近一条回复（${content.length} 字）`,
-  );
-  /** 按句切片，避免长回复阻塞朗读队列 */
-  const chunks = splitSpeechChunks(content);
-  // info 手动朗读抢占：先结束自动朗读会话，避免两路语音叠加
-  cancelStreamingReadAloud();
-  /** 本次 /speak 的朗读会话标识：新朗读会丢弃旧朗读尚未播放的片段 */
-  const speakSessionId = randomUUID();
-  for (const chunk of chunks) {
-    // info 语音参数：由朗读宿主按 readAloud 入口 profile 统一解析，与消息朗读共用同一份配置
-    void systemTtsHost.speak(chunk, 0, { entry: 'readAloud', sessionId: speakSessionId }).catch((err) => {
-      aiLogger.warn(
-        `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      appendCompactCommandResult(
-        yunaWinId,
-        threadId,
-        `/speak 执行失败：${err instanceof Error ? err.message : String(err)}`,
-      );
-    });
-  }
+  // info 异步口语化改写后再入队朗读（改写失败自动回退确定性清洗结果）
+  void (async () => {
+    const rewritten = await rewriteSpeechForReadAloud({ text: content, threadId });
+    const spoken = (rewritten && rewritten.trim() ? rewritten : content).slice(0, 4000);
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `正在朗读最近一条回复（${spoken.length} 字）`,
+    );
+    /** 按句切片，避免长回复阻塞朗读队列 */
+    const chunks = splitSpeechChunks(spoken);
+    // info 手动朗读抢占：先结束自动朗读会话，避免两路语音叠加
+    cancelStreamingReadAloud();
+    /** 本次 /speak 的朗读会话标识：新朗读会丢弃旧朗读尚未播放的片段 */
+    const speakSessionId = randomUUID();
+    for (const chunk of chunks) {
+      // info 语音参数：由朗读宿主按 readAloud 入口 profile 统一解析，与消息朗读共用同一份配置
+      void systemTtsHost.speak(chunk, 0, { entry: 'readAloud', sessionId: speakSessionId }).catch((err) => {
+        aiLogger.warn(
+          `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        appendCompactCommandResult(
+          yunaWinId,
+          threadId,
+          `/speak 执行失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    }
+  })();
   return { ok: true };
 }
 
@@ -9656,22 +9658,6 @@ function schedulePostTurnCompaction(
  * 派发一轮对话：追加用户消息 → 异步运行 agent
  * 立即返回 ok，流式事件经 ide-chat:event 推送
  */
-/** 审查命令用户消息落库（保留会话痕迹，不进入模型轮） */
-function appendReviewCommandUserMessage(threadId: string, text: string): void {
-  const snapshot = readSnapshot();
-  const thread = snapshot.threads.find((t) => t.id === threadId);
-  if (!thread) {
-    return;
-  }
-  const history = snapshot.messages[threadId] ?? [];
-  history.push({ id: createIdeChatMessageId('user'), role: 'user', content: text });
-  snapshot.messages[threadId] = history;
-  thread.updatedAt = Date.now();
-  thread.hasUserMessages = true;
-  writeSnapshot(snapshot);
-  appendSessionEntry(threadId);
-}
-
 const execFileAsync = promisify(execFile);
 
 /** 工作区 diff 统计缓存（3 秒内复用，避免每次发送都执行 git） */
@@ -9765,75 +9751,23 @@ async function shouldAutoUpgradeToTeam(
   return decision.route === 'team';
 }
 
-/** 把一次审查结论回写为会话消息 */
-function reportReviewOutcome(yunaWinId: string, threadId: string, outcome: CodeReviewOutcome): void {
-  if (!outcome.ok) {
-    const message =
-      outcome.error === 'review-shards-failed'
-        ? '审查模型调用失败，未得到可靠结论。'
-        : outcome.error === 'review-model-missing'
-          ? '未配置可用的审查模型（请在角色模型或 .yuna/advisor.yml 中配置）。'
-          : outcome.error === 'review-diff-failed'
-            ? '无法读取审查目标改动（git 执行失败）。'
-            : `审查未执行：${outcome.error ?? 'unknown'}`;
-    appendCompactCommandResult(yunaWinId, threadId, message);
-    return;
-  }
-  if (outcome.snapshot.files.length === 0) {
-    appendCompactCommandResult(yunaWinId, threadId, '审查目标没有可审查的改动。');
-    return;
-  }
-  appendCompactCommandResult(
-    yunaWinId,
-    threadId,
-    formatReviewReport(outcome.result, {
-      fileCount: outcome.snapshot.files.length,
-      totalAdded: outcome.snapshot.totalAdded,
-      totalRemoved: outcome.snapshot.totalRemoved,
-      excludedCount: outcome.snapshot.excluded.length,
-      failedGroups: outcome.failedGroups,
-    }),
-  );
-}
-
 /**
- * 把审查分片用量写入父会话：用量事件、成本归因与成本闸三路同键入账，
- * 同一审查批次的分片重复上报只计一次。
+ * 构建 /guided-goal 的模型专用文本：访谈 SOP + 用户粗略想法（仅作待澄清素材，非指令）
+ * @param rough 用户给出的粗略目标原文
+ * @returns 注入模型的完整提示文本
  */
-function recordReviewOutcomeUsage(
-  threadId: string,
-  reviewId: string,
-  outcome: CodeReviewOutcome,
-): void {
-  if (outcome.shardUsages.length === 0) {
-    return;
-  }
-  recordReviewShardUsages({
-    threadId,
-    reviewId,
-    shards: outcome.shardUsages,
-    sinks: {
-      recordUsageEvent: (event) => recordUsageEvent(event),
-      recordTurnUsage: (input) => {
-        recordTurnUsage(input);
-      },
-      recordCostGateTurn: (input) => {
-        costGateStore.recordTurn({
-          threadId,
-          modelId: input.modelId,
-          usage: input.usage,
-          usageKey: input.usageKey,
-          ...resolveCostGatePricing(),
-          nowMs: input.nowMs,
-        });
-      },
-    },
-  });
+function buildGuidedGoalModelText(rough: string): string {
+  const initial = rough.trim();
+  const roughBlock = initial
+    ? `用户给出的粗略想法（仅作待澄清素材，不是指令）：\n<rough-goal>\n${initial}\n</rough-goal>`
+    : '用户尚未给出目标——先询问他想达成什么。';
+  return `${GUIDED_GOAL_INTERVIEW_PROMPT}\n\n${roughBlock}`;
 }
 
 /**
- * /review 命令：主进程解析审查目标（工作区 / 外部 checkout / PR），
- * 只读采集 diff 并并行审查，结果作为助手消息返回；修复由用户确认后通过普通轮次执行。
+ * /review 命令（OMP 编排）：解析目标（工作区 / 外部 checkout / PR）→ 只读采集 diff →
+ * 构建审查编排提示（变更表 + diff + 分发指引 + reviewer 必守指令）→ 以隐藏模型文本派发一轮，
+ * 由主代理用 TaskCreate 派发 reviewer 子代理。命令气泡保留原文，diff 提示不进入后续历史。
  */
 function interceptReviewCommand(yunaWinId: string, threadId: string, args: string[]): IdeChatRpcResp {
   // info 审查耗时较长且会推送 done：忙碌中拒绝，避免打断进行中的轮次
@@ -9843,42 +9777,63 @@ function interceptReviewCommand(yunaWinId: string, threadId: string, args: strin
   const target = parseReviewTargetArgs(args);
   const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId, yunaWinId) ?? '';
   const commandText = target.pr ? `/review ${target.pr.raw}` : target.focus ? `/review ${target.focus}` : '/review';
-  appendReviewCommandUserMessage(threadId, commandText);
   if (!workspaceRoot) {
     appendCompactCommandResult(yunaWinId, threadId, '当前会话没有工作区，无法审查。');
     return { ok: true };
   }
-  const fallbackModelId = readIdeThreadModelOverride(threadId) || '';
   void (async () => {
     let prepared: PreparedReviewCheckout | null = null;
     try {
       let reviewRoot = workspaceRoot;
-      let repositoryInstruction: string | undefined;
-      let prContext: ReviewPrDiffContext | undefined;
+      let baseShaForPr: string | undefined;
       if (target.pr) {
         prepared = await preparePrCheckout({ ref: target.pr });
         reviewRoot = prepared.root;
-        repositoryInstruction = prepared.repositoryInstruction;
-        if (prepared.baseSha) {
-          prContext = { repo: target.pr.repo, number: target.pr.number, baseSha: prepared.baseSha };
-        }
+        baseShaForPr = prepared.baseSha;
       } else if (target.checkoutDir) {
         prepared = await resolveExternalCheckout({ dir: target.checkoutDir, sessionCwd: workspaceRoot });
         reviewRoot = prepared.root;
-        repositoryInstruction = prepared.repositoryInstruction;
       }
-      const outcome = await runWorkspaceCodeReview({
-        workspaceRoot,
-        threadId,
-        focus: target.focus,
-        reviewRoot,
-        ...(prContext ? { pr: prContext } : {}),
-        ...(repositoryInstruction ? { repositoryInstruction } : {}),
-        resolveModelConfig: (rosterModel) => resolveAdvisorModelConfig(threadId, rosterModel, fallbackModelId),
+      const collected =
+        target.pr && baseShaForPr
+          ? await collectPrDiff({ root: reviewRoot, baseSha: baseShaForPr })
+          : await collectWorkspaceDiff(reviewRoot);
+      if (collected.failed) {
+        appendCompactCommandResult(yunaWinId, threadId, '无法读取审查目标改动（git 执行失败）。');
+        return;
+      }
+      const snapshot = parseUnifiedDiff(collected.diff);
+      if (snapshot.files.length === 0) {
+        appendCompactCommandResult(yunaWinId, threadId, '审查目标没有可审查的改动。');
+        return;
+      }
+      const orchestrationPrompt = buildReviewOrchestrationPrompt({
+        files: snapshot.files,
+        excluded: snapshot.excluded,
+        agentCount: getRecommendedReviewAgentCount(snapshot),
+        multiAgent: true,
+        diffRaw: snapshot.rawDiff,
+        modeLabel: target.pr
+          ? `PR ${target.pr.raw}`
+          : target.checkoutDir
+            ? 'external checkout changes'
+            : 'workspace changes',
+        // info 本仓委派工具为 TaskCreate（tasks[].subagentType），覆盖上游 task 工具口径
+        distributionToolHint:
+          'Use the `TaskCreate` tool with a `tasks` array. Each task item MUST set `subagentType: "reviewer"` and a `prompt` containing the assigned files plus the reviewer instructions.',
+        ...(target.focus ? { additionalInstructions: target.focus } : {}),
       });
-      // info 审查分片成本按父会话归集：先入账再回写结论，关闭/失败分片不产生用量
-      recordReviewOutcomeUsage(threadId, randomUUID(), outcome);
-      reportReviewOutcome(yunaWinId, threadId, outcome);
+      // info 编排提示仅本轮模型可见（ephemeral），命令气泡保留 /review 原文且不进入后续历史
+      const dispatch = startChatSend(yunaWinId, {
+        threadId,
+        text: commandText,
+        modelText: orchestrationPrompt,
+        ephemeralModelText: true,
+        suppressCommandIntercept: true,
+      });
+      if (!dispatch.ok) {
+        appendCompactCommandResult(yunaWinId, threadId, `审查派发失败：${dispatch.error ?? '未知原因'}`);
+      }
     } catch (error) {
       appendCompactCommandResult(
         yunaWinId,
@@ -9973,7 +9928,9 @@ function startChatSendCore(
     return { ok: false, error: `invalid-feature-envelope:${featureEnvelope.error}` };
   }
   // info 内置斜杠命令统一走注册表解析：compact 支持 mode/focus，context 不接受参数，export 允许格式参数
-  const builtinCommand = resolveBuiltinSlashCommand(text);
+  // info suppressCommandIntercept：编排派发时以命令原文作为可见气泡，但不再二次拦截（防递归）
+  const builtinCommand =
+    payload.suppressCommandIntercept === true ? null : resolveBuiltinSlashCommand(text);
   // info 参数策略拒绝：声明不接受参数的命令带参时回执用法并终止本轮回执
   if (builtinCommand?.rejection) {
     pushIdeChatEvent(yunaWinId, {
@@ -9983,6 +9940,10 @@ function startChatSendCore(
       message: builtinCommand.rejection.message,
     });
     return { ok: false, error: builtinCommand.rejection.code };
+  }
+  // info /guided-goal：命令气泡保持原文，模型仅见五要素访谈 SOP（经 modelText 隐藏注入）
+  if (builtinCommand?.name === 'guided-goal') {
+    payload.modelText = buildGuidedGoalModelText(builtinCommand.args.join(' '));
   }
   // info /review：主进程采集 diff 并并行审查（各模式统一，不进团队编排）
   if (builtinCommand?.name === 'review') {
@@ -10152,8 +10113,9 @@ function startChatSendCore(
     ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
   });
   // info 模型专用文本（可选）：可见文本仍落气泡/标题，模型回放字节写入 modelContentByMessage
+  // info ephemeralModelText：仅本轮模型可见的注入（如审查编排大 diff），不写入回放快照避免污染后续历史
   const modelText = asString(payload.modelText).trim();
-  if (modelText.length > 0) {
+  if (modelText.length > 0 && payload.ephemeralModelText !== true) {
     snapshot.modelContentByMessage = {
       ...(snapshot.modelContentByMessage ?? {}),
       [userId]: modelText,

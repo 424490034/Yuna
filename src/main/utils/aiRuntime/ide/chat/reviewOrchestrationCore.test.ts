@@ -90,6 +90,15 @@ describe('buildReviewDistributionGuidelines', () => {
   it('非法 agentCount 回落 1', () => {
     expect(buildReviewDistributionGuidelines({ agentCount: 0 })).toContain('**1 reviewer task**');
   });
+
+  it('toolHint 覆盖派发工具首行（本仓 TaskCreate）', () => {
+    const text = buildReviewDistributionGuidelines({
+      agentCount: 1,
+      toolHint: 'Use the `TaskCreate` tool with a `tasks` array.',
+    });
+    expect(text.startsWith('Use the `TaskCreate` tool with a `tasks` array.')).toBe(true);
+    expect(text).not.toContain('Use the `task` tool');
+  });
 });
 
 describe('planReviewAgentGroups', () => {
