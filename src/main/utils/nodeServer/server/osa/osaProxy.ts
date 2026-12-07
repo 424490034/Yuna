@@ -122,6 +122,42 @@ async function proxyOnce(req: Request, res: Response): Promise<void> {
 	if (headers.origin) {
 		headers.origin = `http://127.0.0.1:${port}`;
 	}
+	// info 本代理注册在 express.json() 之后（nodeServer/index.ts），带 body 的请求流已被 body parser
+	//      消费，req.pipe() 只能转出空流，上游等不到 content-length 的字节数会一直挂起（PUT/POST 全挂）。
+	//      改用解析好的 req.body 重新序列化转发：有 body 就按 JSON 文本发并校正 content-length；
+	//      没有（GET/DELETE 等）才回落流式直通
+	const hasBody = ['POST', 'PUT', 'PATCH'].includes(req.method ?? '') && req.body !== undefined && req.body !== null;
+	if (hasBody) {
+		const text = Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
+		headers['content-length'] = String(text.length);
+		// info 原请求的 transfer-encoding/encoding 头与重序列化后的体不再对应，一并去掉避免上游误判
+		delete headers['transfer-encoding'];
+		if (!headers['content-type']) {
+			headers['content-type'] = 'application/json';
+		}
+		const upstreamReq = http.request(
+			{
+				host: '127.0.0.1',
+				port,
+				method: req.method,
+				path: upstreamPathOf(req.originalUrl ?? req.url ?? '/'),
+				headers: headers as import('node:http').OutgoingHttpHeaders,
+			},
+			(upRes) => {
+				res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+				upRes.pipe(res);
+			},
+		);
+		upstreamReq.on('error', (err) => {
+			if (!res.headersSent) {
+				res.status(502).json({ detail: `osa-server 不可达：${String(err)}` });
+			} else {
+				res.end();
+			}
+		});
+		upstreamReq.end(text);
+		return;
+	}
 	const upstreamReq = http.request(
 		{
 			host: '127.0.0.1',

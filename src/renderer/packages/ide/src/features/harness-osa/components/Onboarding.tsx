@@ -11,6 +11,7 @@ import { botPrompt } from './AvatarTools'
 import { BrandIcon } from './BrandIcon'
 import { AppIcon, howOf, Sheet, StateTag } from './Market'
 import { ListsCtx, ModelIcon, ModelPicker, ProviderBadge, ProviderForm, TestButton, useLists, useTest } from './ModelSettings'
+import IdeImport from './IdeImport'
 import { money, ToastHost, useToast } from './settingsKit'
 import { TemplateInstall, TemplatePicker, type TemplatePreview } from './Templates'
 
@@ -84,7 +85,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const s = useStore(x => x.settings) as S
   const r = s.roles.router
   const prov = s.providers.find(p => p.name === r.provider)
-  const [mode, setMode] = useState<'ok' | 'pick' | 'form' | 'model'>(s.problem ? 'pick' : 'ok')
+  const [mode, setMode] = useState<'ok' | 'pick' | 'form' | 'model' | 'ide'>(s.problem ? 'pick' : 'ok')
   const [form, setForm] = useState<{ name: string | null; preset: string }>({ name: null, preset: '' })
   const [chosen, setChosen] = useState('')   // 刚接上的服务
   const pick = (p: Preset) => {
@@ -93,6 +94,9 @@ function ModelStep({ onNext }: { onNext: () => void }) {
     setForm({ name: have?.name || null, preset: p.id }); setMode('form')
   }
 
+  if (mode === 'ide') return (
+    <IdeImport onBack={() => setMode('pick')} onDone={name => { setChosen(name); setMode('model') }} />
+  )
   if (mode === 'form') return (
     <ProviderForm key={form.name || form.preset} name={form.name} presetId={form.preset} backLabel={t('换一个服务商')} onBack={() => setMode('pick')}
       onDone={name => { if (name) { setChosen(name); setMode('model') } else setMode('pick') }} />
@@ -123,6 +127,8 @@ function ModelStep({ onNext }: { onNext: () => void }) {
           <span><b>{p.title}</b><span>{p.desc}</span></span>
         </button>))}
     </div>
+    <p className="muted small">{tn('已经在 IDE 里配好了模型？{link}，连密钥一起搬过来。', {
+      link: <button className="link-btn" onClick={() => setMode('ide')}>{t('从 IDE 导入')}</button> })}</p>
     <Foot>
       {!s.problem && <button className="btn" onClick={() => setMode('ok')}>{t('返回')}</button>}
       <span className="grow" />

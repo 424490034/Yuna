@@ -96,6 +96,7 @@ const osaServePort = (): number => {
   return (process.env.NODE_ENV ?? 'production').toLowerCase() === 'development' ? 13114 : 14520
 }
 const OSA_BASE = () => `http://127.0.0.1:${osaServePort()}`
+export { OSA_BASE }
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
   const r = await fetch(OSA_BASE() + path, {
