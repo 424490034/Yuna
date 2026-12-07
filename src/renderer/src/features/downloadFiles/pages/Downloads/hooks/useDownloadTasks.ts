@@ -14,6 +14,7 @@ import type {
 } from '../../../../../../../main/utils/aria2/types/monitor';
 import { toTaskView } from '../utils';
 import type { DownloadTaskView } from '../types';
+import { groupDownloadTasks } from '../utils/groups';
 
 /** 任务查询字段 */
 const TASK_KEYS = [
@@ -47,6 +48,7 @@ const fromTaskInfo = (task: TaskInfo): Aria2MonitorTask => {
   return {
     gid: task.gid,
     ...(task.source ? { source: task.source } : {}),
+    ...(task.group ? { group: task.group } : {}),
     name,
     status: (task.status as Aria2MonitorTask['status']) ?? 'waiting',
     totalLength: Number(task.totalLength ?? 0),
@@ -210,6 +212,9 @@ export const useDownloadTasks = () => {
     });
   }, [receivedEvent, monitorTasks, snapshotTasks, timeMap]);
 
+  // 批次聚合后的顶层行
+  const groupedTasks = useMemo(() => groupDownloadTasks(tasks), [tasks]);
+
   // 错误文案
   const errorMessage = snapshotError
     ? (snapshotError as Error).message || t("Failed to load downloads")
@@ -230,5 +235,12 @@ export const useDownloadTasks = () => {
   // 加载中：未收到监控事件且快照未完成
   const isLoading = !receivedEvent && !snapshotReady && !errorMessage;
 
-  return { tasks, isLoading, error: errorMessage, offline: !engineOnline, retry };
+  return {
+    tasks,
+    groupedTasks,
+    isLoading,
+    error: errorMessage,
+    offline: !engineOnline,
+    retry,
+  };
 };

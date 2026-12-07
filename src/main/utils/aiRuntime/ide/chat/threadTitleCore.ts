@@ -11,7 +11,7 @@ export const THREAD_TITLE_MAX_CHARS = 30;
 export const THREAD_TITLE_SYSTEM_PROMPT =
   '你是对话标题生成器。根据对话内容输出一个简短中文标题：' +
   `不超过 ${THREAD_TITLE_MAX_CHARS} 字，概括核心任务或主题，` +
-  '不要标点符号结尾，不要引号，不要前缀（如「关于」「标题：」）。只输出标题本身。';
+  '不要标点符号结尾，不要引号，不要前缀（如「关于」「标题：」）。若只是寒暄问候，只输出 NONE。只输出标题本身。';
 
 /** 从模型返回文本解析标题（JSON 形态兜底 + 剥代码围栏/引号/前缀，取首行，截断兜底） */
 export function parseGeneratedThreadTitle(raw: string): string | null {
@@ -49,6 +49,9 @@ export function parseGeneratedThreadTitle(raw: string): string | null {
     .replace(/^["'「『]|["'」』]$/g, '')
     .trim();
   if (!stripped) {
+    return null;
+  }
+  if (stripped.replace(/[.。!！\s]+$/g, '').toUpperCase() === 'NONE') {
     return null;
   }
   return truncateThreadTitle(stripped);

@@ -65,7 +65,7 @@ export const useNotificationActions = (
     isTaskMissing,
     markTaskMissing,
   } = options;
-  const { navigate, setFocusTaskId } = useDownloadCenterNav();
+  const { navigate, setFocusTaskId, setFocusGroupId } = useDownloadCenterNav();
   const message = useMessage();
   // 操作处理中
   const [busy, setBusy] = useState(false);
@@ -165,6 +165,12 @@ export const useNotificationActions = (
         if (!item.isRead) {
           await markRead({ data: { id: item.id } });
         }
+        if (item.group) {
+          setFocusTaskId(null);
+          setFocusGroupId(item.group.id);
+          navigate('downloads');
+          return;
+        }
         if (!item.gid) {
           // 无任务标识的媒体/原生下载通知直接回到下载列表
           if (item.category.startsWith('task-')) {
@@ -194,6 +200,7 @@ export const useNotificationActions = (
       message,
       navigate,
       reload,
+      setFocusGroupId,
       setFocusTaskId,
     ],
   );

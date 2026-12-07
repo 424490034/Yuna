@@ -97,7 +97,7 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
       return { ok: false, active: false, reason };
     }
   }
-  // info entry id 对齐官方口径（settings ns = entry id = 包名；project 域加后缀）
+  // info entry id 保持一致官方口径（settings ns = entry id = 包名；project 域加后缀）
   const packageName = readCordisPackageMetaSync(input.installDir)?.name ?? undefined;
   const pluginId = cordisPluginIdFor(input.installDir, {
     ...(packageName !== undefined ? { packageName } : {}),

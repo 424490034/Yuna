@@ -1,7 +1,7 @@
 /**
- * cordisLlmModelsRegistry — 插件 LLM 模型目录实时读（官方形态对齐）。
+ * cordisLlmModelsRegistry — 插件 LLM 模型目录实时读（官方形态保持一致）。
  *
- * 对齐官方 harness：模型目录的唯一权威是 cordis llm 服务自身，读取时实时直读
+ * 保持一致官方 harness：模型目录的唯一权威是 cordis llm 服务自身，读取时实时直读
  * `ctx.llm.listProviders()` / `listModels()`。不保留副本快照、不维护版本号、
  * 不做事件重建——适配器 invalidate 后的下一次读取即新值，自研快照层
  * 「事件 → 全量重建 → 固化」的同步问题不再存在。

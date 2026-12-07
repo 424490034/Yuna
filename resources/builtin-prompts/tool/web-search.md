@@ -2,7 +2,7 @@
 key: tool.webSearch
 title: 网络搜索工具描述
 category: tool
-version: 3
+version: 4
 description: web__search 工具入口描述
 ---
 
@@ -16,6 +16,7 @@ Query operators (Google-style; every provider supports these):
 - `"phrase"` matches an exact phrase.
 - `-term` excludes a term.
 - `OR` matches either term.
+- X/Twitter: `site:x.com` (add the handle as a keyword). Hacker News: `site:news.ycombinator.com`.
 
 Map each constraint to a provider's native filter when one exists; otherwise apply it leniently to the results. If a constraint matches nothing, relax it and report the relaxation — never return zero results just because a filter was too strict.
 

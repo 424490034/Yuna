@@ -3,6 +3,7 @@
  * 与 aria2 tellStatus 的状态值保持一致
  */
 import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
+import type { DownloadTaskGroupMeta } from '../../../../shared/download/taskGroup'
 
 export type Aria2TaskStatus =
   | 'active'
@@ -21,6 +22,8 @@ export interface Aria2MonitorTask {
   gid: string;
   /** 下载来源（IDE 内部下载） */
   source?: DownloadTaskSourceId;
+  /** IDE 下载批次 */
+  group?: DownloadTaskGroupMeta;
   /** 任务名称 */
   name: string;
   /** 任务状态 */
@@ -155,6 +158,8 @@ export interface Aria2NotificationRecord {
   body: string;
   /** 关联任务标识 */
   gid: string;
+  /** IDE 下载批次 */
+  group?: DownloadTaskGroupMeta;
   /** 是否已读 */
   isRead: boolean;
   /** 创建时间戳（毫秒） */

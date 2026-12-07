@@ -144,6 +144,19 @@ describe('deepseek 专用解码器', () => {
     expect(flushed.text).not.toContain('read');
   });
 
+  it('流末截断的参数收敛为诊断哨兵调用（名字已知）', () => {
+    const decoder = createIncrementalToolCallDecoder('deepseek');
+    decoder.push(
+      '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>write<｜tool▁sep｜>{"path":"a.ts","content":"hel',
+    );
+    const flushed = decoder.flush();
+    expect(flushed.calls).toHaveLength(1);
+    expect(flushed.calls[0]).toMatchObject({ name: 'write', valid: false });
+    expect((flushed.calls[0]!.args as { __parseError: string }).__parseError).toBe(
+      'Incomplete in-band tool call',
+    );
+  });
+
   it('多次调用按序解析', () => {
     const text =
       '<｜tool▁calls▁begin｜>' +

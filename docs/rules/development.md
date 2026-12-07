@@ -126,6 +126,16 @@
 
 1. **调试入口（强制）**：ide yuna 的改动如需调试，统一使用 `pnpm run start:debug:ide` 进行调试。该命令为 ide 专用调试入口（独立 CDP 端口 9223、Inspector 9230、独立 userdata 与 ide 启动参数），禁止与主入口 `pnpm run start:debug`（9222/9229）混用，避免端口与 userdata 串扰。
 2. **上下文缓存实机验证（强制）**：涉及 ide yuna 模型调用内核的改动，如果影响到了模型上下文缓存（上下文装配、压缩配对、缓存命中口径等），必须通过 CDP 实际调用模型进行检查，确认改动是否影响模型的上下文缓存；单测通过不作为免检依据。验证项的生成与证据落档参照 [idea-preflight.md](./idea-preflight.md) §3 的 CDP 验证规则执行。
+3. **多工作区并行实例端口隔离（强制）**：同一机器并行运行多个 worktree 调试实例时，必须为每个实例分配独立的端口与 userData，禁止共享，避免渲染代理/HMR/CDP/userData 串台：
+   - `PORT` 为唯一权威端口：vite dev server、nodeServer 渲染代理与 HMR 代理、页面 URL 判定均读取同一 `PORT`；`vite.config.ts` 设 `strictPort: true`，端口被占用时显式失败（不再静默 +1 导致代理仍指向旧端口）。
+   - 每个实例至少错开：`PORT`（如 3010/3011…）、`YUNA_DEBUG_CDP_PORT`、`YUNA_DEBUG_INSPECT_PORT`、`YUNA_DEBUG_USER_DATA`。
+   - `scripts/start-debug.mjs` 按模式套默认值、外部 env 优先覆盖；`start:debug` / `start:debug:ide` / `start:debug:extension` 均已改为调用它。示例：
+     ```
+     PORT=3010 YUNA_DEBUG_CDP_PORT=9227 YUNA_DEBUG_INSPECT_PORT=9234 \
+       YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata-ide-3010 \
+       pnpm run start:debug:ide
+     ```
+   - 启动前检查目标端口空闲；结束按进程树清理并确认端口释放，禁止遗留实例。
 
 ## 四、开发过程中的文档更新
 

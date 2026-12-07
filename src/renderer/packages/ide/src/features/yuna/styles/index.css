@@ -24190,7 +24190,7 @@ button.ref-scm-section-head--toggle:hover {
    （detailTop/crumb → detailHead → detailMain → detailSections；PluginManagerPage.module.css
    官方源值：标题 20px/500、面包屑 12.5px tertiary、rowId 12px mono tertiary、
    描述 14px secondary、分区间距 32px、页面 max-width 960 + 底部 48px 留白）。
-   仅颜色随 IDE（--dsw-alias-* 经既有别名层映射到 --void-*），结构尺寸对齐官方。 */
+   仅颜色随 IDE（--dsw-alias-* 经既有别名层映射到 --void-*），结构尺寸保持一致官方。 */
 .ref-dsh-rowconfig {
   box-sizing: border-box;
   display: flex;

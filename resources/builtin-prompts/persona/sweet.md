@@ -2,8 +2,8 @@
 key: persona.sweet
 title: 语气档位 · 甜暖
 category: persona
-version: 1
-description: agent.personality=sweet 时注入的结构化人设卡（openclaw 分节范式）
+version: 2
+description: agentBehavior.personality=sweet 时注入的结构化人设卡
 ---
 
 ## 身份

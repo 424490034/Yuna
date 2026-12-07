@@ -21,7 +21,7 @@ export const BROWSER_CAPABILITY_DESCRIPTION = [
 export const BROWSER_CAPABILITY_ACTIONS = ['open', 'close', 'run', 'call', 'tabs', 'targets', 'console', 'errors'] as const;
 
 /** 外置浏览器后端关键字（其余 app 取值按 CDP 端点 URL 或可执行文件路径解释） */
-export const BROWSER_APP_KEYWORDS = ['relay', 'tern', 'webkit', 'chromium', 'own', 'auto'] as const;
+export const BROWSER_APP_KEYWORDS = ['relay', 'webkit', 'chromium', 'own', 'auto'] as const;
 
 /** 外置浏览器参数 wire schema */
 export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
@@ -43,7 +43,7 @@ export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
     app: {
       type: 'string',
       description:
-        'Browser to drive: "relay" (the user\'s Chrome through the relay), "tern" (Tern picture-in-picture), "webkit", "chromium" (managed), "own" (Yuna\'s own browser: WebKit if installed, else Chromium), "auto" (default choice without the relay), a CDP endpoint URL to attach to, or an executable path to spawn.',
+        'Browser to drive: "relay" (the user\'s Chrome through the relay), "webkit", "chromium" (managed), "own" (Yuna\'s own browser: WebKit if installed, else Chromium), "auto" (default choice without the relay), a CDP endpoint URL to attach to, or an executable path to spawn.',
     },
     argv: {
       type: 'array',
@@ -53,7 +53,7 @@ export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
     target: {
       type: 'string',
       description:
-        'URL/title substring picking the page to drive; inside Tern, adopts the user\'s browser block (or its id).',
+        'URL/title substring picking the page to drive; adopts the user\'s page/tab (or its id).',
     },
     viewport: {
       type: 'object',

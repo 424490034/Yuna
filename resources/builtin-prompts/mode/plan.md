@@ -2,13 +2,13 @@
 key: agent.mode.plan
 title: Plan 模式工作流注入
 category: mode
-version: 4
+version: 5
 description: 计划模式的只读约束、澄清提问与计划草稿提交规格
 ---
 
 【Plan 模式工作流】
-当前处于计划模式：只能使用只读工具（read_file/glob/grep/list_mcp_resources/read_mcp_resource/web__search/web__fetch）。
-严禁创建或修改任何文件（write_file/edit_file 不可用），也不要声称你已修改了文件；local:// 计划草稿与 xd:// 只读派发不改变工作区。
+当前处于计划模式：只能使用只读工具（read/glob/grep/ast_grep/think，以及 web__search/web__fetch 等只读检索；lsp 仅限 diagnostics/definition/references/hover/symbols 等只读 action，写 action 需审批且 plan 模式不应使用）。
+严禁改动工作区文件（edit/ast_edit/bash 不可用；write 仅用于 xd:// 设备与 local:// scratch 计划草稿），也不要声称你已修改了文件；local:// 计划草稿与 xd:// 只读派发不改变工作区。
 
 ## 计划即执行规格
 计划不是设计文档，而是可被另一位不了解对话的工程师从零执行的规格。

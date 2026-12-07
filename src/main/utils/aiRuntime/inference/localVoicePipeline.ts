@@ -16,6 +16,10 @@ import {
 import { currentModelSource, mirrorUrlCandidates } from './modelSource'
 import { clearResumeParts, createResumableFetch } from './resilientDownload'
 import { createAria2Fetch } from '../downloadCenter/aria2Fetch'
+import {
+  createDownloadGroup,
+  getDownloadGroup,
+} from '../downloadCenter/downloadGroup'
 import { downloadFetch } from './downloadFetch'
 import { loadKokoroTtsPipeline } from './kokoroPipeline'
 import { disposePiperSessions, loadPiperTtsPipeline } from './piperTtsPipeline'
@@ -120,12 +124,23 @@ async function prepareEnv(cacheDir: string, mirror: string, source: 'ide.local-m
   env.allowRemoteModels = true
   env.cacheDir = cacheDir
   env.remoteHost = mirror
-  // info 可续传 fetch：自动重试 + Range 断点续传 + 镜像候选切换（HF/ModelScope/自定义镜像互备）
+  // 外层已有批次时沿用，独立加载时创建语音模型批次
+  const group =
+    getDownloadGroup() ??
+    createDownloadGroup({
+      kind: 'local-model',
+      source,
+      title:
+        source === 'ide.local-model.stt'
+          ? '本地 STT 模型下载'
+          : '本地 TTS 模型下载',
+    })
+  // info 下载层 fetch：自动重试 + Range 续传 + 镜像候选切换（HF/ModelScope/自定义镜像互联）
   env.fetch = createResumableFetch({
     partDir: resumePartDir(cacheDir),
     mirrorUrls: mirrorUrlCandidates,
-    // info 文件下载走下载中心，进度与下载列表一致；不可用时回退直连
-    fetchImpl: createAria2Fetch(downloadFetch, { source, requireDownloadCenter: true }),
+    // info 文件名沿用下载中心任务命名，便于失败后直连
+    fetchImpl: createAria2Fetch(downloadFetch, { source, group, requireDownloadCenter: true }),
   })
   return { pipeline: transformers.pipeline, AutoModel: transformers.AutoModel }
 }

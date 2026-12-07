@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 /**
- * 官方 SlotCore 语义对齐用例（块3深度）：order 次级排序 / select 选举 / 同 cell 重复告警。
+ * 官方 SlotCore 语义保持一致用例（块3深度）：order 次级排序 / select 选举 / 同 cell 重复告警。
  */
 import { createPluginSlotRegistry, type PluginSlotRegistration } from '../pluginSlotsCore';
 

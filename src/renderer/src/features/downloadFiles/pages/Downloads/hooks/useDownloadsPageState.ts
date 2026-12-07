@@ -5,6 +5,7 @@ import { useDownloadCenterNav } from '../../../providers/useDownloadCenterNav';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { usePurgeTaskResult } from '../../../../../apis/aria2/query';
 import { filterAndSortTasks } from '../utils/filter';
+import type { DownloadTaskView } from '../types';
 import { countPurgeableTasks } from '../utils/purge';
 import { useDownloadTasks } from './useDownloadTasks';
 import { useDownloadStats } from './useDownloadStats';
@@ -30,10 +31,19 @@ export type DownloadsPageState = ReturnType<typeof useDownloadsPageState>;
  */
 export const useDownloadsPageState = () => {
   // 下载中心导航
-  const { filter, setFilter, focusTaskId, setFocusTaskId, openAddTask, navigate } =
-    useDownloadCenterNav();
+  const {
+    filter,
+    setFilter,
+    focusTaskId,
+    setFocusTaskId,
+    focusGroupId,
+    setFocusGroupId,
+    openAddTask,
+    navigate,
+  } = useDownloadCenterNav();
   // 任务数据
-  const { tasks, isLoading, error, offline, retry } = useDownloadTasks();
+  const { tasks, groupedTasks, isLoading, error, offline, retry } =
+    useDownloadTasks();
   // 任务操作
   const taskActions = useTaskActions();
   // 插件操作
@@ -72,6 +82,7 @@ export const useDownloadsPageState = () => {
     statusFilters: preferences.statusFilters,
     typeFilters: preferences.typeFilters,
     focusTaskId,
+    focusGroupId,
     onSearch: setSearch,
     onStatus: (value) => {
       setStatusFilters(value);
@@ -81,13 +92,14 @@ export const useDownloadsPageState = () => {
     },
     onType: setTypeFilters,
     onFocusTask: setFocusTaskId,
+    onFocusGroup: setFocusGroupId,
   });
 
   // 当前筛选与排序后的可见任务，选择与批量操作只能作用于该范围
   const { sorted, counts, typeCounts } = useMemo(
     () =>
       filterAndSortTasks({
-        tasks,
+        tasks: groupedTasks,
         statusFilters: preferences.statusFilters,
         typeFilters: preferences.typeFilters,
         search,
@@ -95,13 +107,24 @@ export const useDownloadsPageState = () => {
         sortDirection: preferences.sortDirection,
       }),
     [
-      tasks,
+      groupedTasks,
       preferences.statusFilters,
       preferences.typeFilters,
       search,
       preferences.sortColumn,
       preferences.sortDirection,
     ],
+  );
+
+  // 当前可见行包含的可选择任务
+  const selectableIds = useMemo(
+    () =>
+      sorted.flatMap((entry) =>
+        entry.isGroup
+          ? (entry.children ?? []).map((child) => child.id)
+          : [entry.id],
+      ),
+    [sorted],
   );
 
   // 可清理的已完成、失败与已移除任务数量
@@ -124,13 +147,73 @@ export const useDownloadsPageState = () => {
     partiallySelected,
     handleRowSelect,
     toggleTask,
+    toggleGroup,
     selectAll,
     clearSelection,
     setSelectedIds,
     setFocusedId,
-  } = useDownloadsSelection(sorted, {
+  } = useDownloadsSelection(tasks, {
+    entries: sorted,
+    selectableIds,
     onFocusedTaskLost: handleFocusedTaskLost,
   });
+
+  // 当前打开的批次
+  const [openGroupId, setOpenGroupId] = useState<string | null>(null);
+  // 当前打开的批次父行
+  const selectedGroup = useMemo(
+    () =>
+      openGroupId
+        ? groupedTasks.find((task) => task.groupId === openGroupId) ?? null
+        : null,
+    [groupedTasks, openGroupId],
+  );
+  // 批次父行消失后关闭抽屉
+  useEffect(() => {
+    if (openGroupId && !selectedGroup) {
+      setOpenGroupId(null);
+    }
+  }, [openGroupId, selectedGroup]);
+
+  // 外部批次聚焦时打开对应抽屉
+  useEffect(() => {
+    if (
+      focusGroupId &&
+      groupedTasks.some((task) => task.groupId === focusGroupId)
+    ) {
+      setOpenGroupId(focusGroupId);
+    }
+  }, [focusGroupId, groupedTasks]);
+
+  // 打开批次抽屉
+  const handleOpenGroup = useCallback(
+    (group: DownloadTaskView) => {
+      setFocusGroupId(null);
+      setOpenGroupId(group.groupId ?? null);
+    },
+    [setFocusGroupId],
+  );
+
+  // 关闭批次抽屉
+  const handleCloseGroup = useCallback(() => {
+    setFocusGroupId(null);
+    setOpenGroupId(null);
+  }, [setFocusGroupId]);
+
+  // 框选父行时展开为子任务标识
+  const expandSelectionIds = useCallback(
+    (ids: string[]) => {
+      const entryMap = new Map(sorted.map((entry) => [entry.id, entry]));
+      return ids.flatMap((id) => {
+        const entry = entryMap.get(id);
+        if (entry?.isGroup) {
+          return (entry.children ?? []).map((child) => child.id);
+        }
+        return entry ? [id] : [];
+      });
+    },
+    [sorted],
+  );
 
   // 清理已完成记录请求
   const [, purge] = usePurgeTaskResult(true);
@@ -167,11 +250,16 @@ export const useDownloadsPageState = () => {
   // 命中深链任务后选中并聚焦，触发虚拟列表滚动与焦点描边
   const handleDeepLinkFocus = useCallback(
     (taskId: string) => {
+      const target = tasks.find((task) => task.id === taskId);
+      if (target?.group) {
+        setOpenGroupId(target.group.id);
+      } else {
+        setInspectorVisible(true);
+      }
       setSelectedIds([taskId]);
       setFocusedId(taskId);
-      setInspectorVisible(true);
     },
-    [setFocusedId, setInspectorVisible, setSelectedIds],
+    [setFocusedId, setInspectorVisible, setSelectedIds, tasks],
   );
 
   // 深链任务已删除时提示并清理参数
@@ -202,6 +290,7 @@ export const useDownloadsPageState = () => {
     openAddTask,
     navigate,
     tasks,
+    groupedTasks,
     isLoading,
     error,
     offline,
@@ -230,9 +319,15 @@ export const useDownloadsPageState = () => {
     toggleTypeFilter,
     inspectorVisible,
     sorted,
+    selectableIds,
     counts,
     typeCounts,
     purgeableCount,
+    openGroupId,
+    selectedGroup,
+    handleOpenGroup,
+    handleCloseGroup,
+    expandSelectionIds,
     selectedIds,
     selected,
     focusedId,
@@ -240,6 +335,7 @@ export const useDownloadsPageState = () => {
     partiallySelected,
     handleRowSelect,
     toggleTask,
+    toggleGroup,
     selectAll,
     clearSelection,
     setSelectedIds,

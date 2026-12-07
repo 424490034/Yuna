@@ -4,6 +4,11 @@ import { broadcastToAllWindows } from '../../nodeServer/utils/ipcBroadcast';
 import WindowClass from '../../nodeServer/mainWindow';
 import { aria2Logger } from '../../logger';
 import { getTaskSourceRegistry } from '../taskSourceRegistry';
+import {
+  buildGroupStartNotification,
+  buildGroupTerminalNotification,
+} from '../notice/groupNotification';
+import type { DownloadTaskGroupMeta } from '../../../../shared/download/taskGroup';
 import { tryWinNotification } from '../../ElectronNotification';
 import { showItemInFolder } from '../utils/index';
 import type EngineClient from '../core/EngineClient';
@@ -147,7 +152,9 @@ class Aria2MonitorClass {
   private previousTasks = new Map<string, Aria2MonitorTask>();
   /** 已发送过开始通知的任务标识（终态或移除时移除，防止集合无限增长） */
   private startedTaskIds = new Set<string>();
-  /** 是否已完成首轮任务快照 */
+  /** 已发送批次开始通知的批次标识 */
+  private startedGroupIds = new Set<string>();
+  /** 是否已完成启动轮询 */
   private bootstrapped = false;
   /** 首轮快照稳定计数 */
   private bootstrapTicks = 0;
@@ -301,6 +308,9 @@ class Aria2MonitorClass {
         navigateToTask: (gid) => {
           this.emit('task-focus', { gid });
         },
+        navigateToGroup: (groupId) => {
+          this.emit('task-focus', { groupId });
+        },
         navigateToDownloads: () => {
           broadcastToAllWindows(null, IpcMainKey.Aria2ProtocolUrl, {
             kind: 'command',
@@ -438,6 +448,7 @@ class Aria2MonitorClass {
     }
 
     this.startedTaskIds.clear();
+    this.startedGroupIds.clear();
     this.timer = setInterval(() => {
       void this.tick();
     }, MONITOR_INTERVAL);
@@ -485,6 +496,7 @@ class Aria2MonitorClass {
     this.client = undefined;
     this.previousTasks.clear();
     this.startedTaskIds.clear();
+    this.startedGroupIds.clear();
     this.bootstrapped = false;
     this.bootstrapTicks = 0;
     this.tasks = [];
@@ -738,11 +750,14 @@ class Aria2MonitorClass {
     const torrentName = task.bittorrent?.info?.name ?? '';
     const name = torrentName || this.extractName(firstPath) || gid;
 
-    const source = getTaskSourceRegistry().get(gid);
+    const entry = getTaskSourceRegistry().getEntry(gid);
+    const source = entry?.source;
+    const group = entry?.group;
 
     return {
       gid,
       ...(source ? { source } : {}),
+      ...(group ? { group } : {}),
       name,
       status: this.normalizeStatus(task.status),
       totalLength: Number(task.totalLength ?? 0),
@@ -891,12 +906,20 @@ class Aria2MonitorClass {
         this.bootstrapped = true;
         // 首轮快照只标记已活动任务，避免升级或重启后补发历史开始通知
         this.startedTaskIds.clear();
+        this.startedGroupIds.clear();
         tasks.forEach((task) => {
           if (task.gid && task.status === 'active') {
-            this.startedTaskIds.add(task.gid);
+            if (task.group) {
+              this.startedGroupIds.add(task.group.id);
+            } else {
+              this.startedTaskIds.add(task.gid);
+            }
           }
         });
       }
+    }
+    if (this.bootstrapped) {
+      this.emitGroupTerminalNotifications(tasks);
     }
   }
 
@@ -960,7 +983,7 @@ class Aria2MonitorClass {
       (input.action === 'complete' && accuracy === 'recovered'
         ? 'recovered'
         : input.action === 'error'
-          ? notification.body
+          ? (notification?.body ?? input.task.errorMessage)
           : '');
     const occurrenceInput: CommitTaskOccurrenceInput = {
       gid: input.task.gid,
@@ -1007,6 +1030,17 @@ class Aria2MonitorClass {
    * @param task 任务快照
    */
   private commitTaskStart(task: Aria2MonitorTask) {
+    if (task.group) {
+      if (this.startedGroupIds.has(task.group.id)) {
+        return;
+      }
+      this.startedGroupIds.add(task.group.id);
+      const record = buildGroupStartNotification(task);
+      if (record) {
+        this.publishNotification(record);
+      }
+      return;
+    }
     if (!task.gid || this.startedTaskIds.has(task.gid)) {
       return;
     }
@@ -1021,6 +1055,28 @@ class Aria2MonitorClass {
   }
 
   /**
+   * 发送批次终态总结通知
+   * @param tasks 当前任务快照
+   */
+  private emitGroupTerminalNotifications(tasks: Aria2MonitorTask[]): void {
+    const groups = new Map<string, Aria2MonitorTask[]>();
+    tasks.forEach((task) => {
+      if (!task.group) {
+        return;
+      }
+      const list = groups.get(task.group.id) ?? [];
+      list.push(task);
+      groups.set(task.group.id, list);
+    });
+    groups.forEach((list) => {
+      const record = buildGroupTerminalNotification(list);
+      if (record) {
+        this.publishNotification(record);
+      }
+    });
+  }
+
+  /**
    * 构建任务终态通知
    * @param action 事件动作
    * @param task 任务
@@ -1029,7 +1085,10 @@ class Aria2MonitorClass {
   private buildTaskOccurrenceNotification(
     action: 'add' | 'complete' | 'error',
     task: Aria2MonitorTask,
-  ): Aria2TaskOccurrenceNotification {
+  ): Aria2TaskOccurrenceNotification | null {
+    if (task.group) {
+      return null;
+    }
     if (action === 'add') {
       return {
         sourceKey: `task:${task.gid}:task-add`,
@@ -1102,10 +1161,16 @@ class Aria2MonitorClass {
     body: string;
     gid: string;
     createTime: number;
+    group?: DownloadTaskGroupMeta;
   }) {
     try {
       const store = getAria2HistoryStore();
-      const record = store.insertNotification(notification);
+      const group =
+        notification.group ?? getTaskSourceRegistry().getGroup(notification.gid);
+      const record = store.insertNotification({
+        ...notification,
+        ...(group ? { group } : {}),
+      });
       // 重复事件不重复写入，也不重复系统弹窗
       if (!record) {
         return;
@@ -1375,6 +1440,7 @@ class Aria2MonitorClass {
     title: string,
     body: string,
     gid: string,
+    group?: DownloadTaskGroupMeta,
   ) {
     const now = Date.now();
     const sourceKey = this.buildNotificationSourceKey(
@@ -1391,6 +1457,7 @@ class Aria2MonitorClass {
       body,
       gid,
       createTime: now,
+      ...(group ? { group } : {}),
     });
   }
 

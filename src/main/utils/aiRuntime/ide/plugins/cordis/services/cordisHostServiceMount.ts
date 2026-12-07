@@ -540,7 +540,7 @@ function attachCordisWebServerAuthorize(ctx: Context): void {
 /**
  * bundle 行驱动模式：官方组合行 + 组合外行挂载（官方 boot 语义的宿主等价）
  *
- * 顺序对齐官方依赖面：
+ * 顺序保持一致官方依赖面：
  *   1. 组合外前置行（fs/shell 本地后端）——官方 base 行（如 shell-env）依赖 shell 能力
  *   2. 官方组合行（dsh-base patch + 宿主 overlay）
  *   3. 组合外后置行（webserver / agent-default-model / mcp-manager——官方 web 层才有的行）

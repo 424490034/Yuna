@@ -31,7 +31,7 @@ import { selectRecentTasks } from './utils/taskOrder';
  * @returns 仪表盘元素
  */
 export const DashboardPage: React.FC = () => {
-  const { tasks } = useDownloadTasks();
+  const { tasks, groupedTasks } = useDownloadTasks();
   const { samples, stats, transfer, engine, nat, activity } =
     useDashboardData();
   const {
@@ -68,8 +68,19 @@ export const DashboardPage: React.FC = () => {
     () => samples.map((sample) => sample.uploadSpeed),
     [samples],
   );
-  // 近期任务
-  const recentTasks = useMemo(() => selectRecentTasks(tasks), [tasks]);
+  // 近期任务按批次聚合
+  const recentTasks = useMemo(
+    () => selectRecentTasks(groupedTasks),
+    [groupedTasks],
+  );
+  // 活跃批次数
+  const activeBatchCount = useMemo(
+    () =>
+      groupedTasks.filter((task) =>
+        ['active', 'waiting', 'paused'].includes(task.status),
+      ).length,
+    [groupedTasks],
+  );
 
   // 紧凑排列后的布局
   const displayLayout = useMemo(
@@ -143,8 +154,8 @@ export const DashboardPage: React.FC = () => {
         id: 'active',
         node: (
           <ActiveTile
-            tasks={tasks}
-            activeCount={stats.activeCount}
+            tasks={groupedTasks}
+            activeCount={activeBatchCount}
             span={spanOf('active')}
           />
         ),
@@ -173,11 +184,13 @@ export const DashboardPage: React.FC = () => {
       },
     ],
     [
+      activeBatchCount,
       activity,
       downValues,
       downloadLimit,
       engine,
       error,
+      groupedTasks,
       limited,
       nat,
       pendingMode,

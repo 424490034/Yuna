@@ -448,8 +448,8 @@ const downloadIngressQueue = new ProtocolIngressQueue();
 /** 判断是否为下载协议参数 */
 const isDownloadProtocolArg = (arg: string): boolean =>
   /^(https?|ftp|magnet|yuna|mo|motrix):/i.test(arg) &&
-  !arg.includes('127.0.0.1:3000') &&
-  !arg.includes('localhost:3000');
+  !arg.includes(`127.0.0.1:${Number(process.env.PORT) || 3000}`) &&
+  !arg.includes(`localhost:${Number(process.env.PORT) || 3000}`);
 
 /** 按命令行原始顺序将下载协议与种子文件入队 */
 const enqueueDownloadIngressArgv = (argv: string[]): void => {

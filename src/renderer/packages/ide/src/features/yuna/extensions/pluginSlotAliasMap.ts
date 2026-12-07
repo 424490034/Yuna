@@ -1,16 +1,16 @@
 /**
- * pluginSlotAliasMap — DSH 官方槽位词汇 → 宿主槽位名对齐层（渲染层）。
+ * pluginSlotAliasMap — DSH 官方槽位词汇 → 宿主槽位名保持一致层（渲染层）。
  *
- * 对齐官方语义（块3）：dsh 客户端插件的槽位词汇是官方 SlotMap 声明面
+ * 保持一致官方语义（块3）：dsh 客户端插件的槽位词汇是官方 SlotMap 声明面
  * （ui-layout/ui-conversation/ui-chat/ui-sidebar-* 等 shell 包 declaration-merge），
  * 插件按官方名注册（`ctx.slots.register({name}, component)`）。本模块把官方名
- * 映射到宿主语义对应的表面——映射表随官方词汇演进（一次对齐），不随单个插件改动。
+ * 映射到宿主语义对应的表面——映射表随官方词汇演进（一次保持一致），不随单个插件改动。
  *
  * 口径：
  *   - 官方名映射不到宿主表面时丢弃（返回 null），由激活层记录原因；宿主后续
  *     增补表面时只需在映射表加一行，插件零改动
  *   - 同名槽位（已在宿主词表内）原样放行
- *   - `listUnmappedOfficialSlotIds` 暴露宿主未对齐的官方词汇（诊断与表面规划用）
+ *   - `listUnmappedOfficialSlotIds` 暴露宿主未保持一致的官方词汇（诊断与表面规划用）
  */
 import { HOST_SLOT_IDS } from './pluginSlotsCore';
 
@@ -22,7 +22,7 @@ const hostSlotIds = new Set<string>(HOST_SLOT_IDS);
  *
  * 数据源：官方 SlotMap 声明面盘点（harness packages/client 各 shell 包
  * declaration-merge；`ctx.slots.register` 形状 `{name, ...kindOptions}`）。
- * 每行是一条「官方词汇语义 = 宿主表面」的对齐声明，属于宿主表面能力
+ * 每行是一条「官方词汇语义 = 宿主表面」的保持一致声明，属于宿主表面能力
  * 而非插件适配。
  */
 const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
@@ -59,7 +59,7 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // info DSH 全屏浮层（桌宠 overlay 等）已由宿主原生收编：shell.overlay 同名直达，无需映射
 };
 
-/** 官方词汇表全集（盘点自官方 SlotMap 声明面；宿主未对齐的子集即表面缺口） */
+/** 官方词汇表全集（盘点自官方 SlotMap 声明面；宿主未保持一致的子集即表面缺口） */
 const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   // shell 框架面（ui-layout）
   'sidebar',
@@ -176,9 +176,9 @@ export function mapPluginSlotId(slotId: string): string | null {
 }
 
 /**
- * 读取宿主未对齐的官方槽位词汇（官方词表 − 已映射集）
+ * 读取宿主未保持一致的官方槽位词汇（官方词表 − 已映射集）
  *
- * @returns 未对齐官方名数组（词表口径稳定，不随单个插件变化）
+ * @returns 未保持一致官方名数组（词表口径稳定，不随单个插件变化）
  */
 export function listUnmappedOfficialSlotIds(): string[] {
   const mapped = new Set(Object.keys(OFFICIAL_SLOT_TO_HOST));

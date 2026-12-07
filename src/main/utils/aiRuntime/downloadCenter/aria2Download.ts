@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
+import type { DownloadTaskGroupMeta } from '../../../../shared/download/taskGroup'
 import {
 	DownloadCenterAbortedError,
 	startAria2Task,
@@ -41,6 +42,7 @@ export async function aria2DownloadToFile(params: {
 	onProgress?: (progress: Aria2DownloadProgress) => void
 	minBytes?: number
 	source?: DownloadTaskSourceId
+	group?: DownloadTaskGroupMeta
 }): Promise<{ url: string; loaded: number; total?: number }> {
 	const dir = path.dirname(params.dest)
 	const out = path.basename(params.dest)
@@ -62,6 +64,7 @@ export async function aria2DownloadToFile(params: {
 				out,
 				headers: params.headers,
 				...(params.source ? { source: params.source } : {}),
+				...(params.group ? { group: params.group } : {}),
 			})
 			// eslint-disable-next-line no-await-in-loop
 			const snapshot = await waitForTask({

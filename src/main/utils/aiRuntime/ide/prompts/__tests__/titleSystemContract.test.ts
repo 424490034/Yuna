@@ -28,10 +28,10 @@ describe('aux.title.system 会话标题生成纪律', () => {
 
   it('正文含会话标题生成关键句与长度占位符', () => {
     const text = readTitleSystemText();
-    expect(text).toContain('Write a ~5 word title using only the task described in the next user message.');
-    expect(text).toContain('You MUST ONLY answer with the title');
-    expect(text).toContain('{{maxChars}}');
+    expect(text).toContain('仅依据本次用户请求的内容生成标题');
     expect(text).toContain('只输出标题本身');
+    expect(text).toContain('{{maxChars}}');
+    expect(text).not.toContain('next user message');
   });
 
   it('正文不含不可用内部标识', () => {

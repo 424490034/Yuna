@@ -1,7 +1,7 @@
 /**
  * dshModuleRegistry — DSH 客户端 bundle 的模块壳（渲染层）。
  *
- * 对齐官方 __DSH_BOOT__ 模块图语义（块2）：宿主先收全模块图，再统一求值——
+ * 保持一致官方 __DSH_BOOT__ 模块图语义（块2）：宿主先收全模块图，再统一求值——
  * `window.__ModuleLoader__.load({id, factory})` 仅注册 factory（不立即求值），
  * 调用方在 bundle 源码求值完毕后调用 `evaluateDshModuleGraph()` 统一求值。
  * 图内 require 解析顺序：宿主共享依赖 → 图内已求值模块 → 图内待求值模块

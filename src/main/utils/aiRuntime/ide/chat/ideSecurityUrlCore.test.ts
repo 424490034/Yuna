@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { StoreStorageKey } from '../../../../consts';
 import { parseInternalUrl } from './ideUrlParseCore';
 import { formatScanFreshnessNote, IdeSecurityUrlHandler } from './ideSecurityUrlCore';
 import { registerSecurityScan } from './ideSecurityScanStoreCore';
@@ -67,19 +68,22 @@ describe('security:// handler', () => {
 
 	it('设置接线：agent.securityEnabled 经设置存储真实生效（缺省解析器）', async () => {
 		const store = getIdeYunaSettingsStore();
-		// info 默认解析器不注入 enabled：直接读 agent.securityEnabled
+		// info 默认解析器不注入 enabled：直接读 IDE_YUNA_SETTINGS_STORE.agent.securityEnabled
 		const handler = new IdeSecurityUrlHandler({ resolveScanDirs: () => [os.tmpdir()] });
+		const write = (securityEnabled: boolean): void => {
+			store.set(StoreStorageKey.IdeYunaSettingsStore, { agent: { securityEnabled } });
+		};
 		try {
-			store.set('agent.securityEnabled', true);
+			write(true);
 			expect(handler.promptDoc(hostWith(true))).toContain('security://scans');
 			await expect(handler.resolve(parseInternalUrl('security://scans'))).resolves.toBeDefined();
-			store.set('agent.securityEnabled', false);
+			write(false);
 			await expect(handler.resolve(parseInternalUrl('security://scans'))).rejects.toThrow(/disabled/);
-			store.delete('agent.securityEnabled');
+			store.delete(StoreStorageKey.IdeYunaSettingsStore);
 			// info 未设置时回退目录默认 false
 			await expect(handler.resolve(parseInternalUrl('security://scans'))).rejects.toThrow(/disabled/);
 		} finally {
-			store.delete('agent.securityEnabled');
+			store.delete(StoreStorageKey.IdeYunaSettingsStore);
 		}
 	});
 

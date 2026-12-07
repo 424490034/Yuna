@@ -933,7 +933,7 @@ function githubRepoFromSourceInputUrl(url: string): string | null {
 }
 
 /**
- * 解析直装源输入（对齐 dsh 原生安装语义：包名 / GitHub 地址 / git 地址 / 本地目录）。
+ * 解析直装源输入（保持一致 dsh 原生安装语义：包名 / GitHub 地址 / git 地址 / 本地目录）。
  *
  * 判定顺序与既有源解析器一致（pluginSourceResolver / parseMarketplaceInput）：
  *   1. npm 形态（`npm:` 前缀、tgz 直链、name@version）——在 http(s) Git 判定之前；

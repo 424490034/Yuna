@@ -1,6 +1,7 @@
 import type { Aria2TaskErrorDiagnosis } from '../../../../../../shared/download/taskErrorDiagnosis';
 import type { Aria2MonitorTask } from '../../../../../../main/utils/aria2/types/monitor';
 import type { DownloadTaskSourceId } from '../../../../../../shared/download/taskSource';
+import type { DownloadTaskGroupMeta } from '../../../../../../shared/download/taskGroup';
 
 /** 任务类型 */
 export type DownloadTaskType = 'http' | 'ftp' | 'bt' | 'magnet' | 'metalink';
@@ -36,6 +37,20 @@ export interface DownloadTaskView {
   id: string;
   /** 下载来源（IDE 内部下载徽标） */
   source?: DownloadTaskSourceId;
+  /** IDE 下载批次 */
+  group?: DownloadTaskGroupMeta;
+  /** 是否批次父行 */
+  isGroup?: boolean;
+  /** 批次标识 */
+  groupId?: string;
+  /** 子任务数量 */
+  childCount?: number;
+  /** 已完成子任务数量 */
+  completedCount?: number;
+  /** 失败子任务数量 */
+  errorCount?: number;
+  /** 子任务列表 */
+  children?: DownloadTaskView[];
   /** 任务名称 */
   name: string;
   /** 任务类型 */

@@ -15,6 +15,7 @@ import {
   removeFileeRuntime,
 } from './paths'
 import { runFileeDownload } from './CliDownloader'
+import { createDownloadGroup, withDownloadGroup } from '../aiRuntime/downloadCenter/downloadGroup'
 import { FILEE_VERSION } from './types'
 import type { FileeCliSnapshot, FileeDownloadProgress } from './types'
 
@@ -113,14 +114,22 @@ export function startFileeDownload(): FileeCliSnapshot {
 
 // info 下载流程编排（代际失效检查 + 进度回写 + 失效清理）
 async function runDownload(signal: AbortSignal, generation: number): Promise<void> {
-  await runFileeDownload(signal, {
-    isStale: () => generation !== downloadGeneration,
-    setProgress: (progress) => {
-      downloadProgress = progress
-    },
-    onStale: () => {
-      // info 下载期间被 remove：清理刚解压的产物，不再写状态
-      fs.rmSync(getFileeAppDir(), { recursive: true, force: true })
-    },
+  // 本次 CLI 安装的下载批次
+  const group = createDownloadGroup({
+    kind: 'filee.cli',
+    source: 'ide.filee.cli',
+    title: '转换 CLI 安装',
   })
+  await withDownloadGroup(group, () =>
+    runFileeDownload(signal, {
+      isStale: () => generation !== downloadGeneration,
+      setProgress: (progress) => {
+        downloadProgress = progress
+      },
+      onStale: () => {
+        // info 下载期间被 remove：清理刚解压的产物，不再写状态
+        fs.rmSync(getFileeAppDir(), { recursive: true, force: true })
+      },
+    }),
+  )
 }

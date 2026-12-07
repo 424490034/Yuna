@@ -19,6 +19,7 @@ import { buildGridTemplate } from '../utils';
 import { useDownloadsMarquee } from '../hooks/useDownloadsMarquee';
 import type { DownloadPluginDescriptor } from '../../../../../../../main/utils/downloadPlugins/types';
 import { DownloadRow, type DownloadRowAction } from './DownloadRow';
+import { DownloadGroupRow } from './DownloadGroupRow';
 
 /** 表格行高（像素） */
 const ROW_HEIGHT = Number.parseInt(DownloaderTheme.rowHeight, 10);
@@ -62,6 +63,12 @@ export interface DownloadTableProps {
   onToggleRow: (taskId: string) => void;
   /** 行操作 */
   onAction: (action: DownloadRowAction, task: DownloadTaskView) => void;
+  /** 打开批次抽屉 */
+  onOpenGroup?: (group: DownloadTaskView) => void;
+  /** 切换批次全部子任务 */
+  onToggleGroup?: (group: DownloadTaskView) => void;
+  /** 批次父行操作 */
+  onGroupAction?: (action: DownloadRowAction, group: DownloadTaskView) => void;
   /** 框选后的任务集合 */
   onMarqueeSelect?: (taskIds: string[]) => void;
   /** 可执行任务操作的插件 */
@@ -240,6 +247,9 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   onRowClick,
   onToggleRow,
   onAction,
+  onOpenGroup,
+  onToggleGroup,
+  onGroupAction,
   onMarqueeSelect,
   pluginOperations,
   onPluginOperation,
@@ -260,9 +270,14 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
     scrollerRef,
     onSelectionChange: onMarqueeSelect,
   });
-  // 焦点任务索引，避免大列表每次渲染重复查找
+  // 焦点任务索引，批次子任务聚焦时定位到所属父行
   const focusedIndex = useMemo(
-    () => tasks.findIndex((task) => task.id === focusedId),
+    () =>
+      tasks.findIndex(
+        (task) =>
+          task.id === focusedId ||
+          task.children?.some((child) => child.id === focusedId),
+      ),
     [focusedId, tasks],
   );
   const [draggingColumn, setDraggingColumn] =
@@ -412,20 +427,45 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
       empty={empty}
       scrollToIndex={focusedIndex}
       scrollerRef={scrollerRef}
-      renderRow={(task) => (
-        <DownloadRow
-          task={task}
-          columns={columns}
-          selected={selectedIds.includes(task.id)}
-          focused={focusedId === task.id}
-          pending={pendingIds.includes(task.id)}
-          onClick={(event) => onRowClick(task, event)}
-          onToggle={() => onToggleRow(task.id)}
-          onAction={onAction}
-          pluginOperations={pluginOperations}
-          onPluginOperation={onPluginOperation}
-        />
-      )}
+      renderRow={(task) => {
+        if (task.isGroup) {
+          const childIds = (task.children ?? []).map((child) => child.id);
+          const selectedCount = childIds.filter((id) =>
+            selectedIds.includes(id),
+          ).length;
+          return (
+            <DownloadGroupRow
+              task={task}
+              columns={columns}
+              selected={childIds.length > 0 && selectedCount === childIds.length}
+              partial={selectedCount > 0 && selectedCount < childIds.length}
+              focused={focusedId === task.id || Boolean(
+                task.children?.some((child) => child.id === focusedId),
+              )}
+              pending={childIds.some((id) => pendingIds.includes(id))}
+              onOpen={() => onOpenGroup?.(task)}
+              onToggleAll={() => onToggleGroup?.(task)}
+              onAction={(action, group) =>
+                onGroupAction?.(action, group)
+              }
+            />
+          );
+        }
+        return (
+          <DownloadRow
+            task={task}
+            columns={columns}
+            selected={selectedIds.includes(task.id)}
+            focused={focusedId === task.id}
+            pending={pendingIds.includes(task.id)}
+            onClick={(event) => onRowClick(task, event)}
+            onToggle={() => onToggleRow(task.id)}
+            onAction={onAction}
+            pluginOperations={pluginOperations}
+            onPluginOperation={onPluginOperation}
+          />
+        );
+      }}
     />
   );
 

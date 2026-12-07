@@ -426,7 +426,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         }
         const metaTitle = resolveMetaTitle(descriptor);
         const metaIcon = resolveMetaIcon(descriptor);
-        // info 排序语义对齐官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
+        // info 排序语义保持一致官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
         const registration: PluginSlotRegistration = {
           slotId: mapped,
           pluginId,

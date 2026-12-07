@@ -78,20 +78,43 @@ export const TasksTile: React.FC<TasksTileProps> = ({
   span,
 }: TasksTileProps) => {
   const { openAddTask } = useDownloadCenterNav();
-  const { pendingIds, runAction, openTask, openDownloads } =
-    useDashboardTaskActions();
+  const {
+    pendingIds,
+    runAction,
+    runGroupAction,
+    openTask,
+    openGroup,
+    openDownloads,
+  } = useDashboardTaskActions();
   const level = getTileContentLevel(span ?? { w: 1, h: 1 });
   const compact = level === 'compact';
   const detailed = level === 'detailed';
   const limit = compact ? 2 : detailed ? 4 : 3;
   const topTasks = useMemo(() => tasks.slice(0, limit), [limit, tasks]);
 
-  // 执行任务操作
+  // 执行任务或批次操作
   const handleAction = useCallback(
-    (action: DashboardTaskAction, taskId: string) => {
-      void runAction(action, taskId);
+    (action: DashboardTaskAction, task: DownloadTaskView) => {
+      if (task.isGroup && task.groupId) {
+        void runGroupAction(action, task);
+        return;
+      }
+      void runAction(action, task.id);
     },
-    [runAction],
+    [runAction, runGroupAction],
+  );
+
+  // 打开任务或批次详情
+  const handleOpen = useCallback(
+    (taskId: string) => {
+      const task = tasks.find((item) => item.id === taskId);
+      if (task?.isGroup && task.groupId) {
+        openGroup(task.groupId);
+        return;
+      }
+      openTask(taskId);
+    },
+    [openGroup, openTask, tasks],
   );
 
   return (
@@ -112,8 +135,12 @@ export const TasksTile: React.FC<TasksTileProps> = ({
               pending={pendingIds.includes(task.id)}
               compact={compact}
               allowRetry
-              onOpen={openTask}
-              onAction={handleAction}
+              onOpen={handleOpen}
+              onAction={(action, taskId) => {
+                const target =
+                  tasks.find((item) => item.id === taskId) ?? task;
+                handleAction(action, target);
+              }}
             />
           </div>
         ))}

@@ -90,7 +90,7 @@ describe('projectIdeProvidersToCordis', () => {
     });
     // info 凭据：官方 credential-ref 命名（POSIX 标识符合法化）
     expect(stub.setCalls).toEqual([{ ref: 'IDE_PROVIDER_custom_e2emock', value: 'sk-test-key' }]);
-    // info section：全量 profiles，形状对齐官方 pi-ai schema 最小集
+    // info section：全量 profiles，形状保持一致官方 pi-ai schema 最小集
     expect(stub.replaceCalls).toHaveLength(1);
     expect(stub.replaceCalls[0]?.ns).toBe('llm-pi-ai');
     const providers = (stub.replaceCalls[0]?.section as { providers: Record<string, unknown> }).providers;

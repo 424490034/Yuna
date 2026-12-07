@@ -185,6 +185,7 @@ export const toTaskView = (
   return {
     id: task.gid,
     ...(task.source ? { source: task.source } : {}),
+    ...(task.group ? { group: task.group } : {}),
     name: task.name || task.gid,
     type: getTaskType(task),
     status,

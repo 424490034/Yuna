@@ -31,6 +31,7 @@ jest.mock('../../../providers/useDownloadCenterNav', () => ({
     navigate: mockNavigate,
     setFilter: mockSetFilter,
     setFocusTaskId: mockSetFocusTaskId,
+    setFocusGroupId: jest.fn(),
     openAddTask: jest.fn(),
   }),
 }));

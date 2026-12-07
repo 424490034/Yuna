@@ -146,7 +146,7 @@ function credentialRefOf(id: string): string {
 }
 
 /**
- * 读取账号 API key（对齐 provider-service 的 fallback 链：openclaw 运行时 key → accountId → vendor 前缀 key）
+ * 读取账号 API key（保持一致 provider-service 的 fallback 链：openclaw 运行时 key → accountId → vendor 前缀 key）
  *
  * @param account 账号投影
  * @returns key；未配置为 null
@@ -275,7 +275,7 @@ async function projectDefaultModelSelection(
 ): Promise<void> {
   const agentDefaultModel = cordisCtx.agentDefaultModel;
   // info 外部插件专用模型优先：命中本次投影集合（账号可投影）才生效，否则回落默认账号链；
-  //      selection 形态对齐官方 ModelSelection（provider/model），插件选择携带 accountId/modelId 键名需转译
+  //      selection 形态保持一致官方 ModelSelection（provider/model），插件选择携带 accountId/modelId 键名需转译
   const pluginSelection =
     input.pluginModelSelection && input.pluginModelSelection.accountId in providers
       ? { provider: input.pluginModelSelection.accountId, model: input.pluginModelSelection.modelId }

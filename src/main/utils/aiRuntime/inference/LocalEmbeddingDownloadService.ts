@@ -9,6 +9,7 @@ import { aiLogger } from '../../logger'
 import { clearResumeParts } from './resilientDownload'
 import { modelSourceCandidates } from './modelSource'
 import { prefetchEmbeddingModel } from './embeddingModelPrefetch'
+import { createDownloadGroup, withDownloadGroup } from '../downloadCenter/downloadGroup'
 import { clearExternalModel } from './localModelExternalImport'
 
 // 日志上下文
@@ -129,45 +130,53 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
   }
 
   protected async performDownload(signal: AbortSignal): Promise<void> {
-    // 第一阶段：确保 onnxruntime 二进制就绪
-    await onnxRuntimeBinaryService.ensure(signal, (fraction) => {
-      this.onProgress({ status: 'downloading', percent: Math.round(fraction * ONNXRUNTIME_PERCENT) })
+    // 本次 Embedding 模型下载批次
+    const group = createDownloadGroup({
+      kind: 'local-model',
+      source: 'ide.local-model.embedding',
+      title: '本地 Embedding 模型下载',
     })
+    await withDownloadGroup(group, async () => {
+      // 第一阶段：确保 onnxruntime 二进制就绪
+      await onnxRuntimeBinaryService.ensure(signal, (fraction) => {
+        this.onProgress({ status: 'downloading', percent: Math.round(fraction * ONNXRUNTIME_PERCENT) })
+      })
 
-    // 第二阶段：加载 embedding 模型权重（通过 Worker），失败按镜像候选回退
-    const { embeddingInferenceService } = await import('./EmbeddingInferenceService')
-    const candidates = modelSourceCandidates()
-    let lastError: unknown
-    for (const source of candidates) {
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        await prefetchEmbeddingModel(source, signal, (percent) => {
-          this.onProgress({ status: 'downloading', percent: Math.round(ONNXRUNTIME_PERCENT + ((100 - ONNXRUNTIME_PERCENT) * percent) / 100) })
-        })
-        // eslint-disable-next-line no-await-in-loop
-        await embeddingInferenceService.loadEmbedding(
-          source,
-          MODEL_REPO,
-          MODEL_DTYPE,
-          (p) => this.broadcastProgress(p),
-          signal,
-        )
-        lastError = undefined
-        break
-      } catch (error) {
-        if (signal.aborted) throw error
-        lastError = error
-        aiLogger.warn('embedding model source failed, trying next', {
-          remoteHost: source.remoteHost,
-          error: String(error),
-        })
+      // 第二阶段：加载 embedding 模型权重（通过 Worker），失败按镜像候选回退
+      const { embeddingInferenceService } = await import('./EmbeddingInferenceService')
+      const candidates = modelSourceCandidates()
+      let lastError: unknown
+      for (const source of candidates) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await prefetchEmbeddingModel(source, signal, (percent) => {
+            this.onProgress({ status: 'downloading', percent: Math.round(ONNXRUNTIME_PERCENT + ((100 - ONNXRUNTIME_PERCENT) * percent) / 100) })
+          })
+          // eslint-disable-next-line no-await-in-loop
+          await embeddingInferenceService.loadEmbedding(
+            source,
+            MODEL_REPO,
+            MODEL_DTYPE,
+            (p) => this.broadcastProgress(p),
+            signal,
+          )
+          lastError = undefined
+          break
+        } catch (error) {
+          if (signal.aborted) throw error
+          lastError = error
+          aiLogger.warn('embedding model source failed, trying next', {
+            remoteHost: source.remoteHost,
+            error: String(error),
+          })
+        }
       }
-    }
-    if (lastError) throw lastError
+      if (lastError) throw lastError
 
-    // 注册到模型表
-    const { registerLocalEmbeddingModel } = await import('./localEmbeddingRegistration')
-    await registerLocalEmbeddingModel()
+      // 注册到模型表
+      const { registerLocalEmbeddingModel } = await import('./localEmbeddingRegistration')
+      await registerLocalEmbeddingModel()
+    })
   }
 
   // info 下载失败保留已缓存的权重与续传边车，避免每次重试从头开始；

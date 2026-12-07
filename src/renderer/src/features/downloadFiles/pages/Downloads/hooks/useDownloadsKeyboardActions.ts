@@ -28,9 +28,14 @@ export const useDownloadsKeyboardActions = ({
 }: UseDownloadsKeyboardActionsOptions) => {
   const { navKey } = useDownloadCenterNav();
 
-  // 列表键盘选中
+  // 列表键盘选中，批次父行展开为子任务
   const handleSelect = useCallback(
     (taskId: string) => {
+      const entry = page.sorted.find((task) => task.id === taskId);
+      if (entry?.isGroup) {
+        page.setSelectedIds((entry.children ?? []).map((child) => child.id));
+        return;
+      }
       page.setSelectedIds([taskId]);
     },
     [page],
@@ -49,6 +54,11 @@ export const useDownloadsKeyboardActions = ({
   // 键盘移除任务
   const handleRemove = useCallback(
     (task: DownloadTaskView) => {
+      if (task.isGroup) {
+        const gids = (task.children ?? []).map((child) => child.id);
+        if (gids.length > 0) dialogs.openBatchRemove(gids, false);
+        return;
+      }
       dialogs.openRemove(task, false);
     },
     [dialogs],
@@ -57,6 +67,11 @@ export const useDownloadsKeyboardActions = ({
   // 键盘移除任务与文件
   const handleRemoveFiles = useCallback(
     (task: DownloadTaskView) => {
+      if (task.isGroup) {
+        const gids = (task.children ?? []).map((child) => child.id);
+        if (gids.length > 0) dialogs.openBatchRemove(gids, true);
+        return;
+      }
       dialogs.openRemove(task, true);
     },
     [dialogs],
@@ -65,7 +80,10 @@ export const useDownloadsKeyboardActions = ({
   // 键盘复制链接
   const handleCopyLink = useCallback(
     (task: DownloadTaskView) => {
-      void row.handleAction('copy-link', task);
+      const target = task.isGroup ? task.children?.[0] : task;
+      if (target) {
+        void row.handleAction('copy-link', target);
+      }
     },
     [row],
   );
@@ -73,25 +91,49 @@ export const useDownloadsKeyboardActions = ({
   // 键盘暂停任务
   const handlePause = useCallback(
     (task: DownloadTaskView) => {
+      if (task.isGroup) {
+        const gids = (task.children ?? [])
+          .filter(
+            (child) =>
+              child.status === 'active' || child.status === 'waiting',
+          )
+          .map((child) => child.id);
+        void page.taskActions.pauseTasks(gids);
+        return;
+      }
       void row.handleAction('pause', task);
     },
-    [row],
+    [page.taskActions, row],
   );
 
   // 键盘恢复任务
   const handleResume = useCallback(
     (task: DownloadTaskView) => {
+      if (task.isGroup) {
+        const gids = (task.children ?? [])
+          .filter((child) => child.status === 'paused')
+          .map((child) => child.id);
+        void page.taskActions.resumeTasks(gids);
+        return;
+      }
       void row.handleAction('resume', task);
     },
-    [row],
+    [page.taskActions, row],
   );
 
   // 键盘重试任务
   const handleRetry = useCallback(
     (task: DownloadTaskView) => {
+      if (task.isGroup) {
+        const gids = (task.children ?? [])
+          .filter((child) => child.status === 'error')
+          .map((child) => child.id);
+        void page.taskActions.retryTasksAsNewGroup(gids);
+        return;
+      }
       void row.handleAction('retry', task);
     },
-    [row],
+    [page.taskActions, row],
   );
 
   // 键盘重新做种
@@ -113,7 +155,12 @@ export const useDownloadsKeyboardActions = ({
   // 键盘打开任务目录
   const handleOpenFolder = useCallback(
     (task: DownloadTaskView) => {
-      void row.handleAction('open-folder', task);
+      const target = task.isGroup
+        ? (task.children ?? []).find((child) => child.filePath || child.dir)
+        : task;
+      if (target) {
+        void row.handleAction('open-folder', target);
+      }
     },
     [row],
   );

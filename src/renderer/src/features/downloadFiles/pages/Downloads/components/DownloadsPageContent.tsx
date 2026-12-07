@@ -1,5 +1,5 @@
 import { t } from '../../../i18n';
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { PanelShell } from '../../../components/Shell/PanelShell';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { DEFAULT_RETRY_MAX_ATTEMPTS } from '../hooks/useRetryQueue';
@@ -11,6 +11,10 @@ import { useDownloadsKeyboardActions } from '../hooks/useDownloadsKeyboardAction
 import { useDownloadTaskCommands } from '../hooks/useDownloadTaskCommands';
 import { useDownloadCommandUi } from '../../../commands/DownloadCommandProvider';
 import { DownloadTable } from './DownloadTable';
+import type { DownloadRowAction } from './DownloadRow';
+import { GroupDrawer } from './GroupDrawer';
+import { useDownloadGroupActions } from '../hooks/useDownloadGroupActions';
+import type { DownloadTaskView } from '../types';
 import { DownloadsEmptyState } from './DownloadsEmptyState';
 import { DownloadsFooter } from './DownloadsFooter';
 import { DownloadsOverlays } from './DownloadsOverlays';
@@ -32,6 +36,8 @@ export const DownloadsPageContent: React.FC = () => {
   const commandUi = useDownloadCommandUi();
   // 页面状态
   const page = useDownloadsPageState();
+  // 批次操作
+  const groupActions = useDownloadGroupActions(page.taskActions);
   // 对话框编排
   const dialogs = useDownloadsDialogs({
     tasks: page.tasks,
@@ -47,6 +53,33 @@ export const DownloadsPageContent: React.FC = () => {
     clearSelection: page.clearSelection,
     refreshTasks: page.retry,
   });
+  // 批次父行操作
+  const handleGroupAction = useCallback(
+    async (action: DownloadRowAction, group: DownloadTaskView) => {
+      try {
+        if (action === 'pause') {
+          await groupActions.pauseGroup(group);
+        } else if (action === 'resume') {
+          await groupActions.resumeGroup(group);
+        } else if (action === 'retry') {
+          await groupActions.retryGroup(group);
+        } else if (action === 'open-folder') {
+          await groupActions.openGroupFolder(group);
+        } else if (action === 'remove') {
+          const gids = (group.children ?? []).map((task) => task.id);
+          if (gids.length > 0) {
+            dialogs.openBatchRemove(gids, false);
+          }
+        }
+      } catch (error) {
+        page.message.error(
+          (error as Error).message || t('Operation failed'),
+        );
+      }
+    },
+    [dialogs, groupActions, page.message],
+  );
+
   // 批量与队列操作
   const batch = useDownloadsBatchActions({ page, dialogs });
   // 行操作与键盘交互
@@ -64,6 +97,14 @@ export const DownloadsPageContent: React.FC = () => {
   const totalBytes = useMemo(
     () => page.sorted.reduce((sum, task) => sum + task.totalBytes, 0),
     [page.sorted],
+  );
+  // 活跃批次数
+  const activeBatchCount = useMemo(
+    () =>
+      page.groupedTasks.filter((task) =>
+        ['active', 'waiting', 'paused'].includes(task.status),
+      ).length,
+    [page.groupedTasks],
   );
 
   return (
@@ -109,7 +150,7 @@ export const DownloadsPageContent: React.FC = () => {
           <DownloadsFooter
             downloadSpeed={page.stats.downloadSpeed}
             uploadSpeed={page.stats.uploadSpeed}
-            activeCount={page.stats.activeCount}
+            activeCount={activeBatchCount}
             statsLoading={page.stats.loading}
             statsError={page.stats.error}
             statsEmpty={page.stats.empty}
@@ -185,7 +226,12 @@ export const DownloadsPageContent: React.FC = () => {
             onRowClick={row.handleRowClick}
             onToggleRow={page.toggleTask}
             onAction={row.handleAction}
-            onMarqueeSelect={page.setSelectedIds}
+            onOpenGroup={page.handleOpenGroup}
+            onToggleGroup={page.toggleGroup}
+            onGroupAction={handleGroupAction}
+            onMarqueeSelect={(ids) =>
+              page.setSelectedIds(page.expandSelectionIds(ids))
+            }
             pluginOperations={page.pluginOperations.plugins}
             onPluginOperation={page.pluginOperations.handleOperation}
             pendingIds={page.taskActions.pendingIds}
@@ -206,6 +252,18 @@ export const DownloadsPageContent: React.FC = () => {
             }
           />
         </TableArea>
+        <GroupDrawer
+          open={Boolean(page.selectedGroup)}
+          group={page.selectedGroup}
+          selectedIds={page.selectedIds}
+          focusedId={page.focusedId}
+          pendingIds={page.taskActions.pendingIds}
+          onClose={page.handleCloseGroup}
+          onToggleChild={page.toggleTask}
+          onChildClick={(task, event) => page.handleRowSelect(task, event)}
+          onAction={row.handleAction}
+          onGroupAction={handleGroupAction}
+        />
         <Inspector
           task={page.selectedTask}
           selectedTasks={page.selected}

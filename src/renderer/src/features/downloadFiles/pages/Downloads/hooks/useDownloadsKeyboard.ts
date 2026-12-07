@@ -118,7 +118,11 @@ export const useDownloadsKeyboard = ({
       }
 
       // 焦点任务不存在时仅支持方向键定位首个任务
-      const currentIndex = tasks.findIndex((task) => task.id === focusedId);
+      const currentIndex = tasks.findIndex(
+        (task) =>
+          task.id === focusedId ||
+          task.children?.some((child) => child.id === focusedId),
+      );
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         if (tasks.length === 0) {
@@ -138,7 +142,15 @@ export const useDownloadsKeyboard = ({
       if (!focusedId) {
         return;
       }
-      const focusedTask = tasks.find((task) => task.id === focusedId);
+      const focusedEntry = tasks.find(
+        (task) =>
+          task.id === focusedId ||
+          task.children?.some((child) => child.id === focusedId),
+      );
+      const focusedTask =
+        focusedEntry?.isGroup && focusedEntry.id !== focusedId
+          ? focusedEntry.children?.find((child) => child.id === focusedId)
+          : focusedEntry;
       if (!focusedTask) {
         return;
       }

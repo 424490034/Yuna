@@ -43,7 +43,7 @@ export async function waitPortFree(port, maxMs = 60_000) {
 
 /** 启动 IDE 调试进程（等价 start:debug:ide 的环境变量） */
 export async function launchIde() {
-  await waitPortFree(3000);
+  await waitPortFree(Number(process.env.PORT) || 3000);
   fs.mkdirSync(OUT_DIR, { recursive: true });
   fs.rmSync(READY_FILE, { force: true });
   const log = fs.openSync(path.join(OUT_DIR, 'vite.log'), 'a');

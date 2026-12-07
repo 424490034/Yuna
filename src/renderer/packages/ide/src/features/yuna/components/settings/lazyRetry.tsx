@@ -22,7 +22,7 @@ const RETRY_DELAYS_MS = [0, 800, 2000] as const;
 
 /**
  * 创建带重试语义的懒加载组件。
- * 入参与 React.lazy 对齐：模块工厂 + 组件选择器（避免泛型上下文与对象字面量联合推断问题）。
+ * 入参与 React.lazy 保持一致：模块工厂 + 组件选择器（避免泛型上下文与对象字面量联合推断问题）。
  */
 export function createLazyRetry<M, P extends object>(
 	importer: () => Promise<M>,

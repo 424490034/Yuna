@@ -519,7 +519,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	}
 
 	// info 官方 Plugin Manager 行配置视图：面板内状态切换（非弹窗），面包屑返回插件列表。
-	//      展现形式对齐官方 RowDetail（标题区 + summary/page detailSections），仅颜色随 IDE 主题。
+	//      展现形式保持一致官方 RowDetail（标题区 + summary/page detailSections），仅颜色随 IDE 主题。
 	if (rowConfigTarget) {
 		return (
 			<div className="ref-settings-panel ref-settings-panel--plugins">

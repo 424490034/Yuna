@@ -1,7 +1,7 @@
 /**
  * cordisBundleOverlay — 官方组合行的宿主 overlay 层（块1b 数据面）。
  *
- * 对齐官方 profile 组装语义：条目列表 = 各 bundle patch 分层叠加
+ * 保持一致官方 profile 组装语义：条目列表 = 各 bundle patch 分层叠加
  * （dsh-base 行 → 下一层 bundle 覆盖 → 用户 patch），后写者按 id 赢。
  * 本模块承载宿主 overlay：声明 IDE 与官方形态的差异——宿主自研等价实现
  * 的行禁用官方行、IDE 特有配置按 id 覆盖官方默认值。
@@ -112,7 +112,7 @@ function buildHostOverlay(): CordisBundleOverlay {
 /**
  * 组装完整有序组合行：官方 dsh-base 行 + 宿主 overlay 覆盖。
  *
- * 语义对齐官方 patch 分层：overlay 按 id 定位行，`config` 整行替换，
+ * 语义保持一致官方 patch 分层：overlay 按 id 定位行，`config` 整行替换，
  * `disabled` 覆盖布尔禁用态；`!!js` 表达式禁用态原样透传（求值归 Loader）。
  *
  * @returns 组合后的行数组（保留官方顺序；布尔禁用行剔除）

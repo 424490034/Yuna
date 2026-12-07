@@ -1,7 +1,7 @@
 /**
  * cordisBaseBundlePatch — 官方 dsh-base bundle 的 patch 数据源解析。
  *
- * 对齐官方组合模型：官方宿主的服务清单不是宿主代码，而是 bundle patch 数据
+ * 保持一致官方组合模型：官方宿主的服务清单不是宿主代码，而是 bundle patch 数据
  * （dsh-base 的 cordis.patch.yml：`- insert: [{id, name, config?, disabled?}]`）。
  * 本模块把该数据读入并解析为组合行。
  *

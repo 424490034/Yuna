@@ -47,6 +47,8 @@ export interface Aria2SystemNotificationBridgeDeps {
   showMainWindow: () => void;
   /** 定位到指定任务 */
   navigateToTask: (gid: string) => void;
+  /** 定位到指定下载批次 */
+  navigateToGroup?: (groupId: string) => void;
   /** 回退到下载页 */
   navigateToDownloads: () => void;
   /** 在文件管理器中定位任务文件 */
@@ -119,6 +121,11 @@ export const createAria2SystemNotificationBridge = (
       return;
     }
     try {
+      if (record.group && deps.navigateToGroup) {
+        deps.showMainWindow();
+        deps.navigateToGroup(record.group.id);
+        return;
+      }
       const task = record.gid ? deps.getTask(record.gid) : null;
       // 完成任务优先定位文件，失败再回退主窗口任务定位
       if (record.category === 'task-complete' && isTaskAvailable(task)) {
@@ -162,7 +169,16 @@ export const createAria2SystemNotificationBridge = (
       void handleClick(records[0]);
       return;
     }
+    const groupIds = new Set(
+      records
+        .map((record) => record.group?.id ?? '')
+        .filter((groupId): groupId is string => Boolean(groupId)),
+    );
     deps.showMainWindow();
+    if (groupIds.size === 1 && deps.navigateToGroup) {
+      deps.navigateToGroup([...groupIds][0]);
+      return;
+    }
     deps.navigateToDownloads();
   };
 

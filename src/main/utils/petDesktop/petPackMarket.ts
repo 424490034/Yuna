@@ -19,6 +19,7 @@ import { promisify } from 'node:util';
 import { app } from 'electron';
 
 import { aria2DownloadToFile, type Aria2DownloadProgress } from '../aiRuntime/downloadCenter/aria2Download';
+import { createDownloadGroup } from '../aiRuntime/downloadCenter/downloadGroup';
 import { resolvePetMarketAssetsRoot } from './petAssetPaths';
 
 /** gunzip 异步化 */
@@ -298,12 +299,19 @@ export async function installPack(
     const cacheDir = packCacheRoot();
     await fsp.mkdir(cacheDir, { recursive: true });
     const dest = path.join(cacheDir, `${item.id}-${item.version}.tgz`);
-    // info 下载中心通道：npmmirror→npmjs 顺序尝试 + 来源徽标 + 断点续传
+    // 本次桌宠资源包下载批次
+    const group = createDownloadGroup({
+      kind: 'pet-pack',
+      source: 'ide.pet-pack.market',
+      title: '桌宠资源包下载',
+    });
+    // info 下载走下载中心：npmmirror 与 npmjs 顺序尝试 + 多源回退 + 断点续传
     await aria2DownloadToFile({
       urls: item.urls,
       dest,
       signal: controller.signal,
       source: 'ide.pet-pack.market',
+      group,
       onProgress: (progress: Aria2DownloadProgress) => {
         onProgress?.({ stage: 'downloading', percent: progress.percent });
       },

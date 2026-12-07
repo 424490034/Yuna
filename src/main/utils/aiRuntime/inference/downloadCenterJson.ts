@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
+import type { DownloadTaskGroupMeta } from '../../../../shared/download/taskGroup'
 import { downloadToFile } from './resilientDownload'
 
 /** 下载文本/JSON 的参数 */
@@ -15,6 +16,8 @@ export interface DownloadMetadataOptions {
   urls: readonly string[]
   /** 下载来源 */
   source: DownloadTaskSourceId
+  /** 下载批次 */
+  group?: DownloadTaskGroupMeta
   /** 取消信号 */
   signal?: AbortSignal
   /** 最小字节数 */
@@ -35,6 +38,7 @@ export async function downloadTextViaCenter(options: DownloadMetadataOptions): P
       dest,
       requireDownloadCenter: true,
       source: options.source,
+      ...(options.group ? { group: options.group } : {}),
       minBytes: options.minBytes ?? 1,
       ...(options.signal ? { signal: options.signal } : {}),
     })

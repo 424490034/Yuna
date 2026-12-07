@@ -2,10 +2,10 @@
  * @jest-environment node
  */
 /**
- * pluginSlotAliasMap 单元测试：官方词汇表对齐、宿主同名放行、未知名丢弃。
+ * pluginSlotAliasMap 单元测试：官方词汇表保持一致、宿主同名放行、未知名丢弃。
  *
  * 口径（块3）：官方 dsh SlotMap 词汇表中的槽位名是插件的权威写法，
- * 宿主表面按语义对齐官方名（映射表随官方词汇演进，不随单个插件改动）。
+ * 宿主表面按语义保持一致官方名（映射表随官方词汇演进，不随单个插件改动）。
  */
 import { HOST_SLOT_IDS } from '../pluginSlotsCore';
 import { mapPluginSlotId, listUnmappedOfficialSlotIds } from '../pluginSlotAliasMap';
@@ -18,7 +18,7 @@ describe('mapPluginSlotId', () => {
   });
 
   it('官方 dsh 槽位名映射到语义对应的宿主槽位', () => {
-    // info 既有对齐（实测插件词汇）
+    // info 既有保持一致（实测插件词汇）
     expect(mapPluginSlotId('settings.section')).toBe('settings.plugins.detail');
     expect(mapPluginSlotId('plugins.row.config')).toBe('settings.plugins.rowConfig');
     expect(mapPluginSlotId('conversation.input.right')).toBe('chat.composer.actions');
@@ -71,7 +71,7 @@ describe('mapPluginSlotId', () => {
 describe('listUnmappedOfficialSlotIds', () => {
   it('宿主无表面对应的官方槽位按词表口径列出（诊断用，不随插件变化）', () => {
     const unmapped = listUnmappedOfficialSlotIds();
-    // info 官方词汇表体量大，宿主只对齐语义对应面；未对齐面在此可查（数据演进，非常量断言）
+    // info 官方词汇表体量大，宿主只保持一致语义对应面；未保持一致面在此可查（数据演进，非常量断言）
     expect(unmapped).not.toContain('settings.section');
     expect(unmapped).not.toContain('shell.overlay');
     expect(unmapped.length).toBeGreaterThan(0);

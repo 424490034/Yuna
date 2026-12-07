@@ -568,7 +568,14 @@ import { getProcessSkills, setSkillReadUsageHook } from './ideSkillUrlCore';
 import type { UrlRuleMeta, UrlToolTier } from './ideUrlRouterTypes';
 import { scopeHistoryProviderToThread } from './ideHistoryUrlCore';
 import type { IdeHistorySnapshotAccessor } from './ideXdevProvidersCore';
-import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { getIdeYunaSettingsStore, readIdeYunaAgentSettings } from './ideYunaSettingsStore';
+import { getToolChoiceQueue, resetToolChoiceQueue } from './toolChoiceQueueRegistry';
+import { buildResolveToolSet } from './resolveTools';
+import {
+  createSoftToolEscalationState,
+  type SoftToolEscalationState,
+} from './providerStopRecoveryCore';
+import { decidePendingResolveToolChoice } from './resolveEscalationCore';
 import {
   buildKnowledgeBaseSection,
   buildKnowledgeDocumentSection,
@@ -8770,6 +8777,15 @@ export async function buildIdeToolSet(
   // info ② kb_search 必填 knowledgeBaseId，模型在无选择面板时无法自行获知 ID；③ 免受 IDE 级 MCP 禁用开关影响。
   // info 不挂 kb__manage：写类工具涉及增删文档与重建索引，须经审批门，不在只读工具面暴露。
   Object.assign(set, getIdeKnowledgeBaseToolSet());
+  // info 暂存预览决议工具：resolve/reject 桥接 worker 的 resolvePending（ast_edit 等预览落地/丢弃）
+  Object.assign(
+    set,
+    buildResolveToolSet({
+      threadId,
+      workspaceRoot,
+      resolvePending: (input) => getIdeToolWorkerClient().resolvePending(input),
+    }),
+  );
   // info 插件工具装配：JSON Schema 转模型工具，执行走脚本或 MCP；冲突名不覆盖内置工具
   try {
     const pluginState = await getPluginRuntimeState(workspaceRoot ?? null);
@@ -9848,7 +9864,9 @@ export async function buildIdeToolSet(
           'references, hover, symbols (file or workspace symbol search), rename/rename_file, code_actions, ' +
           'status, reload, capabilities, request (raw LSP method). ' +
           'Positions are 1-based line/character. Read actions: diagnostics/definition/references/hover/symbols/' +
-          'type_definition/implementation/status/capabilities; other actions may modify files.',
+          'type_definition/implementation/status/capabilities; other actions may modify files. ' +
+          'Symbol-aware work (rename, references, definition, code actions) MUST use lsp whenever a server is available. ' +
+          'NEVER do a cross-file rename with ast_edit/sed/hand edits when lsp rename/rename_file can.',
         inputSchema: lspToolInputSchema,
       })),
       execute: async (input: LspToolInput): Promise<string> => {
@@ -14425,6 +14443,8 @@ export async function buildIdeToolSet(
             let subRoundActive = false;
             // info 子代理强制收尾阶梯计数（步数耗尽无产出时注入收尾提醒，逼出最终报告）
             let subAgentYieldRetries = 0;
+            // info 下一轮强制工具选择（yield 收尾 / 非结构化 none 收尾）；仅在阶梯最后一次重试生效
+            let forceFinalToolChoice: 'yield' | 'none' | null = null;
             // info 子代理失败自动重试计数（最多 2 次，指数退避）
             let subAgentFailureRetries = 0;
             // info 账户池鉴权失败切换重试计数（每个任务最多一次，防冷却账户反复重试）
@@ -15209,7 +15229,10 @@ export async function buildIdeToolSet(
                       : {}),
                 };
               })();
-              const createMainSubStream = () => streamText({
+              // info 消费本轮强制工具选择：阶梯最后一次重试才强制，单轮生效后复位
+              const forceForRound = forceFinalToolChoice;
+              forceFinalToolChoice = null;
+              const createMainSubStream = (forceChoice: 'yield' | 'none' | null = forceForRound) => streamText({
                 model: subModel,
                 system: subCacheSystem,
                 ...(isContinuation
@@ -15224,6 +15247,13 @@ export async function buildIdeToolSet(
                   : { prompt: task.prompt }),
                 // 暂停边界包裹工具；缓存断点已在 subCacheTools 上完成
                 tools: subPauseAwareTools as ToolSet,
+                // info 最终重试强制工具选择：结构化强制 yield 提交；非结构化强制 none 直接文字收尾
+                ...(forceChoice === 'yield' &&
+                resolution.config.capabilities?.supportsForcedToolChoice !== false
+                  ? { toolChoice: { type: 'tool' as const, toolName: 'yield' } }
+                  : forceChoice === 'none'
+                    ? { toolChoice: 'none' as const }
+                    : {}),
                 // info 轮次与主对话共用设置域 maxToolRounds（同源设置，未设置默认 50）；
                 // info 跨轮累计剩余额度：每轮 stopWhen 不再重置，防 yield/续跑轮突破总步数
                 ...(() => {
@@ -15261,8 +15291,16 @@ export async function buildIdeToolSet(
                     }): Promise<{
                       messages?: ModelMessage[];
                       activeTools?: never[];
-                      toolChoice?: 'none';
+                      toolChoice?: 'none' | { type: 'tool'; toolName: string };
                     } | undefined> => {
+                      // info 阶梯最后一次重试的强制工具选择（结构化 yield / 非结构化 none）
+                      const forcedChoice =
+                        forceChoice === 'yield' &&
+                        resolution.config.capabilities?.supportsForcedToolChoice !== false
+                          ? { type: 'tool' as const, toolName: 'yield' }
+                          : forceChoice === 'none'
+                            ? ('none' as const)
+                            : undefined;
                       await waitBeforeModelCall({ threadId, signal: controller.signal });
                       // info 中止后不得继续出队 steer/后台结果（否则消息被消费却不发送）
                       if (controller.signal.aborted) {
@@ -15302,14 +15340,19 @@ export async function buildIdeToolSet(
                         ...(requestNext ?? {}),
                       };
                       if (!subAnthropicCacheEnabled) {
-                        if (!stepNext && !requestNext && hookMessages.length === 0) {
+                        if (!stepNext && !requestNext && hookMessages.length === 0 && forcedChoice === undefined) {
                           return undefined;
                         }
-                        return { ...merged, messages };
+                        return {
+                          ...merged,
+                          ...(forcedChoice !== undefined ? { toolChoice: forcedChoice } : {}),
+                          messages,
+                        };
                       }
                       // 每个 step 重新挂滚动缓存断点，避免工具结果追加后尾部失缓
                       return {
                         ...merged,
+                        ...(forcedChoice !== undefined ? { toolChoice: forcedChoice } : {}),
                         messages: applyAnthropicCacheBreakpoints([...messages], {
                           messageBudget: 2,
                           ttlMode: subPromptCacheTtl,
@@ -15334,11 +15377,14 @@ export async function buildIdeToolSet(
               let subStream: ReturnType<typeof createMainSubStream>;
               const subWorkerSettings = readSubagentWorkerSettings();
               const subWorkerToolNames = Object.keys(subCacheTools);
-              // info 内联工具协议模型不支持原生工具调用，worker 路径不适用
-              const subWorkerEligible = shouldUseSubagentWorkerExecution({
-                settings: subWorkerSettings,
-                supportsNativeTools: resolution.config.capabilities?.supportsTools !== false,
-              });
+              // info 内联工具协议模型不支持原生工具调用，worker 路径不适用；
+              // info 阶梯最后一次重试需进程内强制工具选择，worker 路径不支持，故禁用
+              const subWorkerEligible =
+                forceForRound === null &&
+                shouldUseSubagentWorkerExecution({
+                  settings: subWorkerSettings,
+                  supportsNativeTools: resolution.config.capabilities?.supportsTools !== false,
+                });
               if (subWorkerEligible) {
                 try {
                   const workerToolDefinitions = await collectWorkerToolDefinitions(
@@ -15817,6 +15863,8 @@ export async function buildIdeToolSet(
               // info 机会逼出最终报告（上限 SUB_AGENT_YIELD_MAX_RETRIES），避免硬截断丢产出
               const subFinishReason = await subResult.finishReason;
               const producedOutput = resultText !== '（子 agent 无输出）';
+              // info 结构化产出判定提前：收尾阶梯与续跑阶梯共用，末次重试据此选择强制工具
+              const structuredOutput = (task.outputSchema ?? matchedDef?.output) !== undefined;
               if (
                 subFinishReason === 'tool-calls' &&
                 !producedOutput &&
@@ -15824,6 +15872,13 @@ export async function buildIdeToolSet(
                 subRound < SUB_AGENT_ROUND_MAX
               ) {
                 subAgentYieldRetries += 1;
+                // info 末次重试：结构化强制 yield 提交，非结构化强制 none 直接文字收尾
+                forceFinalToolChoice =
+                  subAgentYieldRetries >= SUB_AGENT_YIELD_MAX_RETRIES
+                    ? structuredOutput
+                      ? 'yield'
+                      : 'none'
+                    : null;
                 const yieldReminder = `${catalogPromptText(
                   'runtime.subagentYieldReminder',
                   '你已用尽工具步数但尚未产出最终结果。请立即停止新的探索与工具调用，直接输出你已完成工作的最终报告（结论 + 关键产出/发现），不要再调用工具。',
@@ -15836,14 +15891,12 @@ export async function buildIdeToolSet(
                 );
                 continue;
               }
-              // info 结构化子代理：本轮无工具调用即结束、且未调用 yield 时补续跑提醒
-              // info （非预算收尾阶梯：每轮须以工具调用结束或以 yield 提交，避免“说要做却又停下”）
-              const structuredOutput = (task.outputSchema ?? matchedDef?.output) !== undefined;
+              // info 结构化子代理：本轮尚未调用 yield 即补续跑提醒（结构化 yield 阶梯）
+              // info 无论本轮有无文本产出、是否以工具调用结束，只要未提交结果就续跑；
+              // info 覆盖“空产出/仅思考结束”与“步数截断但已有部分文本”两类死角
               if (
                 structuredOutput &&
                 subYieldedResult === undefined &&
-                subFinishReason !== 'tool-calls' &&
-                producedOutput &&
                 task.status === 'running' &&
                 !requestBudgetState.wrapUpSent &&
                 !requestBudgetState.hardStopSent &&
@@ -15853,6 +15906,9 @@ export async function buildIdeToolSet(
                 subRound < SUB_AGENT_ROUND_MAX
               ) {
                 subAgentYieldRetries += 1;
+                // info 末次重试：强制 yield，杜绝结构化子代理只以文字结束
+                forceFinalToolChoice =
+                  subAgentYieldRetries >= SUB_AGENT_YIELD_MAX_RETRIES ? 'yield' : null;
                 const continueReminder = `${catalogPromptText(
                   'runtime.subagentContinueNudge',
                   '你上一轮没有调用任何工具就结束了，但任务尚未标记完成。每轮必须以工具调用结束：未完成则继续调用下一步工具，完成则调用 yield 提交最终结果，阻塞则调用 yield 标记 partial/blocked。不要只以文字结束本轮。',
@@ -17881,7 +17937,9 @@ export async function buildIdeToolSet(
       description:
         'Debug a running process through a DAP adapter. ' +
         'Execution actions (launch/attach/continue/steps/pause/evaluate/breakpoint changes/memory writes) require approval; ' +
-        'read-only actions (output/threads/stack_trace/scopes/variables/disassemble/read_memory/loaded_sources/modules/sessions) do not.',
+        'read-only actions (output/threads/stack_trace/scopes/variables/disassemble/read_memory/loaded_sources/modules/sessions) do not. ' +
+        'Prefer over bash for program state, breakpoints, stepping, or thread inspection. ' +
+        'Only one active session at a time; the launch target is a path, not a shell command (directories need a directory-capable adapter such as dlv).',
       inputSchema: z.object({
         action: z.enum([
           'launch',
@@ -18409,6 +18467,48 @@ function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   return { threshold, exemptTools: ['wait', 'vibe_wait'] };
 }
 
+/** 线程暂存预览决议状态（requirementId 非空表示有 pending 预览待决） */
+interface PendingResolveState {
+  /** 当前 pending 需求 id（ast_edit 产出时置位，resolve/reject 产出时清空） */
+  requirementId: string | null;
+  /** 递增序号（生成唯一需求 id） */
+  counter: number;
+  /** 软需求升级计数 */
+  escalation: SoftToolEscalationState;
+}
+
+/** 线程 id → 暂存预览决议状态 */
+const pendingResolveByThread = new Map<string, PendingResolveState>();
+
+/**
+ * 取线程暂存预览决议状态（不存在则创建）
+ *
+ * @param threadId 线程 id
+ * @returns 决议状态
+ */
+function getPendingResolveState(threadId: string): PendingResolveState {
+  const existing = pendingResolveByThread.get(threadId);
+  if (existing) {
+    return existing;
+  }
+  const created: PendingResolveState = {
+    requirementId: null,
+    counter: 0,
+    escalation: createSoftToolEscalationState(),
+  };
+  pendingResolveByThread.set(threadId, created);
+  return created;
+}
+
+/**
+ * 重置线程暂存预览决议状态
+ *
+ * @param threadId 线程 id
+ */
+function resetPendingResolveState(threadId: string): void {
+  pendingResolveByThread.delete(threadId);
+}
+
 /** 线程级跨轮循环防护实例（轮末记录；线程维度隔离） */
 const toolLoopGuardByThread = new Map<string, IdeToolCallLoopGuard>();
 /** 线程级待注入重定向（轮末产出，下一轮 prepareStep 消费；transient 不落历史） */
@@ -18900,7 +19000,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
       `以下是本工作区的记忆使用说明与历史索引（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}）：\n` +
       catalogPromptText('agent.memory.guide', MEMORY_USAGE_GUIDE) +
       '\n历史记忆索引（需要细节时可用 memory_read 工具按文件名读取正文；' +
-      '也可用 write_file 直接保存新记忆文件并更新索引）：\n' +
+      '需要新增记忆时用 memory__save 工具）：\n' +
       safeIndex
     );
   }
@@ -18913,7 +19013,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
     }) +
     catalogPromptText('agent.memory.guide', MEMORY_USAGE_GUIDE) +
     '\n当前还没有任何历史记忆。当你了解到的信息值得长期记住时（用户偏好/项目事实/反馈纠正等），' +
-    '可用 write_file 保存新记忆文件并创建索引。'
+    '可用 memory__save 工具保存。'
   );
 }
 
@@ -18962,19 +19062,24 @@ async function buildIdeSystemPrompt(
     modelPromptPlan?.template.text ??
     catalogPromptText('agent.system.core', IDE_AGENT_SYSTEM_PROMPT);
   const coreToolSet = buildCoreToolSet(toolNames);
+  // info 安全扫描/保险库设备面按真实开关条件广告（开关关闭时对应 handler 同样拒绝）
+  const agentGateSettings = readIdeYunaAgentSettings();
+  const computerEnabled = coreToolSet.has('computer');
+  const browserEnabled = ['browser', 'playwright', 'browser_control', 'browserCapture'].some((name) =>
+    coreToolSet.has(name),
+  );
   pushStatic(
     'core',
     renderPromptTemplate(coreTemplate, {
       tools: [...coreToolSet],
       hasSkillUriAccess: coreToolSet.has('read'),
       delegationBias: behaviorResult.delegationBias,
-      computerEnabled: coreToolSet.has('computer'),
-      browserEnabled: ['browser', 'playwright', 'browser_control', 'browserCapture'].some((name) =>
-        coreToolSet.has(name),
-      ),
-      // info 安全扫描/保险库设备面按真实开关条件广告（开关关闭时对应 handler 同样拒绝）
-      securityEnabled: getIdeYunaSettingsStore().get('agent.securityEnabled') === true,
-      vaultEnabled: getIdeYunaSettingsStore().get('agent.vaultTools') === true,
+      computerEnabled,
+      browserEnabled,
+      // info 浏览器与桌面运行面任一缺失时，UI 变更走一次性脚本取证并如实报告视觉受限
+      noUiRuntime: !(browserEnabled && computerEnabled),
+      securityEnabled: agentGateSettings.securityEnabled === true,
+      vaultEnabled: agentGateSettings.vaultTools === true,
       xdevEnabled: readIdeXdevSettings().enabled,
       dynamicUiEnabled: true,
       beginOutcomeEnabled: coreToolSet.has('begin_outcome'),
@@ -25447,6 +25552,17 @@ export async function runIdeChatTurn(
           output?: unknown;
         }>;
       }) => {
+        // info 暂存预览决议跟踪：ast_edit 产出即登记 pending，resolve/reject 产出即清除
+        for (const toolResult of step.toolResults ?? []) {
+          const toolName = toolResult.toolName;
+          if (toolName === 'ast_edit') {
+            const pendingState = getPendingResolveState(threadId);
+            pendingState.counter += 1;
+            pendingState.requirementId = `resolve:${threadId}:${pendingState.counter}`;
+          } else if (toolName === 'resolve' || toolName === 'reject') {
+            getPendingResolveState(threadId).requirementId = null;
+          }
+        }
         // info profiler 子阶段：闭合本步 span（不再记录 unclosed）
         stepSpanState.end?.({ outcome: 'step-finish' });
         stepSpanState.end = null;
@@ -25539,6 +25655,49 @@ export async function runIdeChatTurn(
         });
       },
     };
+    // info 工具选择队列消费：按步下发生产者压入的指令（空队列零行为变化）
+    {
+      const basePrepareStepForToolChoice = streamBaseParams.prepareStep;
+      (streamBaseParams as { prepareStep: unknown }).prepareStep = async (params: {
+        messages: ModelMessage[];
+        steps?: readonly unknown[];
+      }): Promise<Record<string, unknown> | undefined> => {
+        const base = await (
+          basePrepareStepForToolChoice as unknown as (
+            p: typeof params,
+          ) => Promise<Record<string, unknown> | undefined>
+        )(params);
+        const queuedChoice = getToolChoiceQueue(threadId).nextToolChoice();
+        if (queuedChoice !== undefined) {
+          return { ...(base ?? {}), toolChoice: queuedChoice };
+        }
+        // info 暂存预览待决：上一步未 resolve/reject 时升级为强制 resolve（限次，防空转）
+        const pendingState = getPendingResolveState(threadId);
+        if (pendingState.requirementId !== null) {
+          const lastStep = (
+            params.steps as
+              | ReadonlyArray<{ toolCalls?: ReadonlyArray<{ toolName?: string }> }>
+              | undefined
+          )?.at(-1);
+          const decision = decidePendingResolveToolChoice({
+            requirementId: pendingState.requirementId,
+            lastToolCalls: lastStep?.toolCalls ?? [],
+            escalation: pendingState.escalation,
+            supportsForcedToolChoice:
+              resolution.config.capabilities?.supportsForcedToolChoice !== false,
+          });
+          if (decision.clearRequirement) {
+            pendingState.requirementId = null;
+          } else if (decision.forceToolName !== undefined) {
+            return {
+              ...(base ?? {}),
+              toolChoice: { type: 'tool' as const, toolName: decision.forceToolName },
+            };
+          }
+        }
+        return base;
+      };
+    }
     // info 推测执行会话（实验性，默认关）：read 工具流式参数预判 + 分发接缝认领复用；
     // info 关闭/无线程键/无工具集登记时为 undefined，事件接入与关闭点全部直通零行为差异
     const speculativeSettings = getSpeculativeExecutionSettings();
@@ -29008,6 +29167,10 @@ export async function runIdeChatTurn(
   } finally {
     // info 流式朗读收口：正常完成排空剩余片段，中止/失败清空队列不留残留
     finishStreamingReadAloud(threadId, controller.signal.aborted);
+    // info 工具选择队列随轮次退出清空（跨轮指令由续跑调度在轮末之后重新压入）
+    resetToolChoiceQueue(threadId);
+    // info 暂存预览决议状态随轮次退出清空
+    resetPendingResolveState(threadId);
     // info out:// 回复注入缝随轮次退出注销（仅摘本轮登记：回退重跑轮的在途注册不被误摘）
     releaseOutReplyInjector(threadId, outReplyInjector);
     // info 智能体小模型随轮次退出注销（避免后续无 agent 轮次沿用旧覆盖）

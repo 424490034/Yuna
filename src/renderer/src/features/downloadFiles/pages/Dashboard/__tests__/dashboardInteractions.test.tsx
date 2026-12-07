@@ -21,6 +21,8 @@ const mockNavigate = jest.fn();
 const mockSetFilter = jest.fn();
 /** 设置聚焦任务 */
 const mockSetFocusTaskId = jest.fn();
+/** 设置聚焦批次 */
+const mockSetFocusGroupId = jest.fn();
 /** 打开新增任务 */
 const mockOpenAddTask = jest.fn();
 /** 错误提示 */
@@ -38,6 +40,7 @@ jest.mock('../../../providers/useDownloadCenterNav', () => ({
     navigate: mockNavigate,
     setFilter: mockSetFilter,
     setFocusTaskId: mockSetFocusTaskId,
+    setFocusGroupId: mockSetFocusGroupId,
     openAddTask: mockOpenAddTask,
   }),
 }));

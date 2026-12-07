@@ -10,6 +10,7 @@ import { resolveKokoroVoice, rateToKokoroSpeed } from '../../../../shared/ide/ko
 import { TtsEngineError, toErrorMessage } from '../ide/voice/ttsEngines/types';
 import { currentModelSource } from './modelSource';
 import { createAria2Fetch } from '../downloadCenter/aria2Fetch';
+import { createDownloadGroup, getDownloadGroup } from '../downloadCenter/downloadGroup';
 import { downloadFetch } from './downloadFetch';
 import type { VoiceProgressHandler } from './localVoicePipeline';
 
@@ -120,8 +121,20 @@ function loadKokoroModule(cacheDir: string): KokoroModule {
   transformers.env.allowRemoteModels = true;
   transformers.env.allowLocalModels = false;
   transformers.env.remoteHost = currentModelSource().remoteHost;
+  // 外层已有批次时沿用，独立加载时创建 TTS 批次
+  const group =
+    getDownloadGroup() ??
+    createDownloadGroup({
+      kind: 'local-model',
+      source: 'ide.local-model.tts',
+      title: '本地 TTS 模型下载',
+    });
   // info 下载走下载中心，进度与下载列表一致；不可用时回退直连
-  transformers.env.fetch = createAria2Fetch(downloadFetch, { source: 'ide.local-model.tts', requireDownloadCenter: true });
+  transformers.env.fetch = createAria2Fetch(downloadFetch, {
+    source: 'ide.local-model.tts',
+    group,
+    requireDownloadCenter: true,
+  });
   const loaded = fromKokoro(kokoroEntry) as unknown;
   if (!isKokoroModule(loaded)) {
     throw new TtsEngineError('LOCAL_TTS_FAILED', 'Kokoro 运行时不可用');

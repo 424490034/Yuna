@@ -12,6 +12,10 @@ import path from 'node:path'
 
 import { modelFileUrls } from './modelSource'
 import { downloadToFile } from './resilientDownload'
+import {
+	createDownloadGroup,
+	getDownloadGroup,
+} from '../downloadCenter/downloadGroup'
 import type { VoiceProgressHandler } from './localVoicePipeline'
 
 /** 音色声明的仓库标识（就绪标记与目录名共用） */
@@ -140,6 +144,14 @@ export async function ensurePiperVoiceFiles(params: {
 }): Promise<PiperVoicePaths> {
 	const paths = piperVoicePaths(params.cacheDir)
 	await fs.promises.mkdir(paths.dir, { recursive: true })
+	// 外层已有批次时沿用，独立下载音色时创建 TTS 批次
+	const group =
+		getDownloadGroup() ??
+		createDownloadGroup({
+			kind: 'local-model',
+			source: 'ide.local-model.tts',
+			title: '本地 TTS 音色下载',
+		})
 	let doneWeight = 0
 	for (const file of PIPER_FILES) {
 		const target = path.join(paths.dir, file.local)
@@ -156,6 +168,7 @@ export async function ensurePiperVoiceFiles(params: {
 			signal: params.signal,
 			minBytes: file.minBytes,
 			source: 'ide.local-model.tts',
+			group,
 			requireDownloadCenter: true,
 			onProgress: ({ loaded, total, percent, bytesPerSecond, etaSeconds }) => {
 				const scaled = baseWeight + (file.weight * percent) / 100

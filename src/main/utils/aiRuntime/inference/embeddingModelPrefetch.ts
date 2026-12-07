@@ -8,6 +8,10 @@ import type { InferenceModelSource } from './inferenceProtocol'
 import { EMBEDDING_MODELS_DIR } from './localModelPaths'
 import { modelFileUrls } from './modelSource'
 import { downloadToFile, type DownloadProgressInfo } from './resilientDownload'
+import {
+  createDownloadGroup,
+  getDownloadGroup,
+} from '../downloadCenter/downloadGroup'
 
 /** 模型仓库 */
 const MODEL_REPO = 'onnx-community/Qwen3-Embedding-0.6B-ONNX'
@@ -41,6 +45,14 @@ export async function prefetchEmbeddingModel(
 ): Promise<void> {
   const cacheDir = cacheDirFor(source)
   const totalWeight = MODEL_FILES.reduce((sum, item) => sum + item.weight, 0)
+  // 外层已有批次时沿用，独立预取时创建 Embedding 批次
+  const group =
+    getDownloadGroup() ??
+    createDownloadGroup({
+      kind: 'local-model',
+      source: 'ide.local-model.embedding',
+      title: '本地 Embedding 模型下载',
+    })
   let doneWeight = 0
 
   for (const item of MODEL_FILES) {
@@ -53,6 +65,7 @@ export async function prefetchEmbeddingModel(
       signal,
       minBytes: item.file.endsWith('.json') ? 64 : 1024,
       source: 'ide.local-model.embedding',
+      group,
       requireDownloadCenter: true,
       onProgress: (progress: DownloadProgressInfo) => {
         const fraction = progress.total ? progress.loaded / progress.total : 0

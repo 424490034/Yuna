@@ -1,4 +1,5 @@
 import type { DownloadTaskSourceId } from '../../../../../../shared/download/taskSource'
+import type { DownloadTaskGroupMeta } from '../../../../../../shared/download/taskGroup'
 
 /**
  * Aria2任务信息数据结构
@@ -8,6 +9,8 @@ export interface TaskInfo {
   gid: string;
   /** 下载来源（IDE 内部下载徽标） */
   source?: DownloadTaskSourceId;
+  /** IDE 下载批次 */
+  group?: DownloadTaskGroupMeta;
   status: string;
   totalLength: string;
   completedLength: string;

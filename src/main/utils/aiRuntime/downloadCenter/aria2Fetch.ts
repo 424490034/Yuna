@@ -13,6 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
+import type { DownloadTaskGroupMeta } from '../../../../shared/download/taskGroup'
 import {
 	DownloadCenterAbortedError,
 	DownloadCenterUnavailableError,
@@ -69,7 +70,11 @@ async function removeTempDir(dir: string): Promise<void> {
  */
 export function createAria2Fetch(
 	fallback: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
-	options: { source?: DownloadTaskSourceId; requireDownloadCenter?: boolean } = {},
+	options: {
+		source?: DownloadTaskSourceId
+		group?: DownloadTaskGroupMeta
+		requireDownloadCenter?: boolean
+	} = {},
 ) {
 	return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -109,6 +114,7 @@ export function createAria2Fetch(
 				out,
 				headers: init?.headers,
 				...(options.source ? { source: options.source } : {}),
+				...(options.group ? { group: options.group } : {}),
 			})
 			if (range) {
 				await waitForTask({ engine, gid, signal: init?.signal ?? undefined })

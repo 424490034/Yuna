@@ -177,6 +177,10 @@ interface DownloadCenterNavContextValue {
   focusTaskId: string | null;
   /** 设置聚焦任务 */
   setFocusTaskId: (gid: string | null) => void;
+  /** 需要聚焦的批次 */
+  focusGroupId: string | null;
+  /** 设置聚焦批次 */
+  setFocusGroupId: (groupId: string | null) => void;
 }
 
 /** 导航上下文默认值 */
@@ -222,6 +226,8 @@ export const DownloadCenterNavProvider: React.FC<
   const [addTaskTab, setAddTaskTab] = useState<'links' | 'torrent'>('links');
   // 需要聚焦的任务
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
+  // 需要聚焦的批次
+  const [focusGroupId, setFocusGroupId] = useState<string | null>(null);
   // 下载窗口状态
   const wnapp = useSelector((state: AllReducers) => state.apps.downloadFlat);
   // redux 派发器
@@ -346,6 +352,7 @@ export const DownloadCenterNavProvider: React.FC<
           setFilter('all');
           setNavKey('downloads');
           setFocusTaskId(payload.gid);
+          setFocusGroupId(null);
           break;
         case 'torrent': {
           const entry = { id: crypto.randomUUID(), ...payload.file };
@@ -465,10 +472,19 @@ export const DownloadCenterNavProvider: React.FC<
         const payload = args[0] as
           { type?: string; data?: unknown } | undefined;
         if (payload?.type === 'task-focus') {
-          const focus = payload.data as { gid?: string } | undefined;
+          const focus = payload.data as
+            | { gid?: string; groupId?: string }
+            | undefined;
+          if (focus?.groupId) {
+            setNavKey('downloads');
+            setFocusGroupId(focus.groupId);
+            setFocusTaskId(null);
+            return;
+          }
           if (focus?.gid) {
             setNavKey('downloads');
             setFocusTaskId(focus.gid);
+            setFocusGroupId(null);
           }
           return;
         }
@@ -538,6 +554,8 @@ export const DownloadCenterNavProvider: React.FC<
       addTaskTab,
       focusTaskId,
       setFocusTaskId,
+      focusGroupId,
+      setFocusGroupId,
     }),
     [
       navKey,
@@ -562,6 +580,7 @@ export const DownloadCenterNavProvider: React.FC<
       enqueueTorrents,
       addTaskTab,
       focusTaskId,
+      focusGroupId,
     ],
   );
 
