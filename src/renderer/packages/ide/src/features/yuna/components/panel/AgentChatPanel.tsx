@@ -1508,6 +1508,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		});
 	}, []);
 	const [activeTurnSpacerPx, setActiveTurnSpacerPx] = useState(0);
+	/** 当前打开会话信息的消息键（同一时刻只允许一个浮层） */
+	const [sessionInfoOpenKey, setSessionInfoOpenKey] = useState<string | null>(null);
 	const [stickyUserIndex, setStickyUserIndex] = useState<number | null>(null);
 	const [stickyUserTopPx, setStickyUserTopPx] = useState(0);
 	const [layoutMeasureVersion, setLayoutMeasureVersion] = useState(0);
@@ -1646,6 +1648,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	useLayoutEffect(() => {
 		pendingJumpIndexRef.current = null;
 		setActiveTurnSpacerPx(0);
+		setSessionInfoOpenKey(null);
 		setStickyUserIndex(null);
 		setStickyUserTopPx(0);
 	}, [conversationRenderKey]);
@@ -2274,6 +2277,30 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		return { isLast, agentOrPlanStreaming, liveThoughtMeta, awaitingAsyncWorkHere };
 	};
 
+	/** 会话信息面板数据：身份/消息数/上下文计量/费用均取自当前会话真实快照 */
+	const sessionInfoData = useMemo<SessionInfoData | null>(() => {
+		if (!hasConversation) {
+			return null;
+		}
+		return {
+			threadId: currentId,
+			workspace,
+			model: sharedComposerProps.modelPillLabel || null,
+			messageCount: persistedMessageCount,
+			// info 传入空片段只统计历史与权威用量，得到会话级上下文水位
+			contextMeter: sharedComposerProps.computeContextMeter?.([]) ?? null,
+			cost: sharedComposerProps.composerCost ?? null,
+		};
+	}, [
+		hasConversation,
+		currentId,
+		workspace,
+		sharedComposerProps.modelPillLabel,
+		persistedMessageCount,
+		sharedComposerProps.computeContextMeter,
+		sharedComposerProps.composerCost,
+	]);
+
 	// info 插件槽位上下文：线程/工作区/文案由面板现有 props 组装，工作流 id 缺省 null
 	const chatSlotContext = useMemo<PluginSlotContext>(
 		() => ({
@@ -2585,7 +2612,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || i === reviewBarAnchorIndex || m.id ? (
+						{canSpeak || i === reviewBarAnchorIndex || m.id || sessionInfoData ? (
 							<div className="ref-msg-actions-row">
 								<TurnActionsBar
 									items={m.id ? turnActions.actionsFor(i) : []}
@@ -2595,10 +2622,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 									active={
 										(i === reviewBarAnchorIndex && reviewChangesVisible) ||
 										speechPlayback.stateFor(speakKey) === 'playing' ||
-										speechPlayback.stateFor(speakKey) === 'pending'
+										speechPlayback.stateFor(speakKey) === 'pending' ||
+										sessionInfoOpenKey === `assistant-${i}`
 									}
 									extraActions={
-										canSpeak || i === reviewBarAnchorIndex || sideAskAvailable ? (
+										canSpeak || i === reviewBarAnchorIndex || sideAskAvailable || sessionInfoData ? (
 											<>
 												{sideAskAvailable ? (
 													<button
@@ -2624,6 +2652,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 														inline
 														visible={reviewChangesVisible}
 														onToggle={handleToggleReviewChanges}
+													/>
+												) : null}
+												{sessionInfoData ? (
+													<SessionInfoPanel
+														t={t}
+														data={sessionInfoData}
+														open={sessionInfoOpenKey === `assistant-${i}`}
+														onOpenChange={(next) =>
+															setSessionInfoOpenKey(next ? `assistant-${i}` : null)
+														}
 													/>
 												) : null}
 											</>
@@ -3569,37 +3607,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			messagesEl
 		);
 
-	/** 会话信息面板数据：身份/消息数/上下文计量/费用均取自当前会话真实快照 */
-	const sessionInfoData = useMemo<SessionInfoData | null>(() => {
-		if (!hasConversation) {
-			return null;
-		}
-		return {
-			threadId: currentId,
-			workspace,
-			model: sharedComposerProps.modelPillLabel || null,
-			messageCount: persistedMessageCount,
-			// info 传入空片段只统计历史与权威用量，得到会话级上下文水位
-			contextMeter: sharedComposerProps.computeContextMeter?.([]) ?? null,
-			cost: sharedComposerProps.composerCost ?? null,
-		};
-	}, [
-		hasConversation,
-		currentId,
-		workspace,
-		sharedComposerProps.modelPillLabel,
-		persistedMessageCount,
-		sharedComposerProps.computeContextMeter,
-		sharedComposerProps.composerCost,
-	]);
-	/** 面板头部扩展：会话信息入口与宿主扩展共存，均无时不产生节点 */
+	/** 面板头部扩展：仅宿主扩展，无扩展时不产生节点（会话信息入口已移入助手消息操作栏） */
 	const headerExtraSlot =
-		headerExtra != null || sessionInfoData != null ? (
-			<div className="ref-chat-header-extra">
-				{sessionInfoData ? <SessionInfoPanel t={t} data={sessionInfoData} /> : null}
-				{headerExtra}
-			</div>
-		) : null;
+		headerExtra != null ? <div className="ref-chat-header-extra">{headerExtra}</div> : null;
 	/** 消息区上方条：宿主未传时不产生任何节点 */
 	const aboveMessagesSlot = aboveMessages != null ? (
 		<div className="ref-chat-above-messages">{aboveMessages}</div>

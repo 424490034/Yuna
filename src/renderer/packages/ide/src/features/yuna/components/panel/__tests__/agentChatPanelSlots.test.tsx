@@ -1,12 +1,13 @@
 /**
  * AgentChatPanel 四个通用插槽契约：
  * headerExtra / aboveMessages / senderPrefix / footer 分别落在预期容器内；
- * 未传宿主插槽时不渲染宿主扩展节点，既有 DOM 结构保持不变（头部保留内置会话信息入口）。
+ * 未传宿主插槽时不渲染宿主扩展节点；会话信息入口位于每条助手消息操作栏。
  */
 import { createRef } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AgentChatPanel, type AgentChatPanelProps } from '../AgentChatPanel';
 import { I18nProvider } from '../../../i18n';
+import type { ChatMessage } from '../../../types/threadTypes';
 
 // 富输入依赖 react-dom/server，与插槽契约无关，替换为空壳
 jest.mock('../ComposerRichInput', () => ({
@@ -199,11 +200,17 @@ it('editor-rail 空态：hero 输入区渲染 senderPrefix，header/above 插入
 	expect(prefixWrap?.nextElementSibling?.classList.contains('ref-plus-anchor')).toBe(true);
 });
 
-it('不传宿主插槽时仅保留内置会话信息入口', () => {
-	const { container } = renderPanel();
-	const headerWrap = container.querySelector('.ref-chat-header-extra');
-	// info 有会话时头部固定渲染内置会话信息入口
-	expect(headerWrap?.querySelector('.ref-session-info-trigger')).not.toBeNull();
+it('不传宿主插槽时不渲染头部扩展，会话信息入口落在每条助手消息操作栏', () => {
+	const messages: ChatMessage[] = [
+		{ id: 'a-1', role: 'assistant', content: '回复一' },
+		{ id: 'a-2', role: 'assistant', content: '回复二' },
+	];
+	const { container } = renderPanel({ persistedMessages: messages });
+	expect(container.querySelector('.ref-chat-header-extra')).toBeNull();
+	const triggers = container.querySelectorAll(
+		'.ref-msg-actions-row .ref-turn-actions__btn[aria-label="agent.sessionInfo.trigger"]',
+	);
+	expect(triggers).toHaveLength(2);
 	expect(container.querySelector('.ref-chat-above-messages')).toBeNull();
 	expect(container.querySelector('.ref-composer-sender-prefix')).toBeNull();
 	expect(container.querySelector('.ref-composer-footer')).toBeNull();

@@ -48817,36 +48817,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   }
 }
 
-/* 只读会话信息面板：聊天头部入口 + 浮层 + 统计卡片 */
+/* 只读会话信息面板：消息操作栏 icon 入口 + 浮层 + 统计卡片 */
 .ref-chat-header-extra {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.ref-session-info-trigger {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--void-radius-sm);
-  background: transparent;
-  color: var(--void-fg-2);
-  font-size: var(--void-font-size-sm);
-  cursor: pointer;
-}
-
-.ref-session-info-trigger:hover,
-.ref-session-info-trigger:focus-visible {
-  color: var(--void-fg-0);
-  background: var(--void-bg-3);
-}
-
-.ref-session-info-trigger-icon {
-  flex: none;
 }
 
 .ref-session-info-overlay {
