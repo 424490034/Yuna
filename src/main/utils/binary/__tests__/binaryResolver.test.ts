@@ -12,7 +12,7 @@ jest.mock('fs', () => {
 });
 
 import { existsSync } from 'fs';
-import { resolve } from 'path';
+import { join, resolve } from 'path';
 import {
   getBinaryName,
   getBinaryPath,
@@ -101,6 +101,42 @@ describe('binaryResolver', () => {
       expect(dir).toContain('resources');
       expect(dir).toContain('binaries');
       expect(dir).toContain(process.platform + '-' + process.arch);
+    });
+    it('should prefer complete flattened root over stale platform subdir (packaged legacy layout)', () => {
+      Object.defineProperty(process, 'resourcesPath', {
+        value: resolve('C:/fake/resources'),
+        configurable: true,
+      });
+      const root = resolve('C:/fake/resources/binaries');
+      const stalePlatformed = resolve(join(root, process.platform + '-' + process.arch));
+      (existsSync as jest.Mock).mockImplementation((p: string) => {
+        const target = resolve(String(p));
+        if (target === root) return true;
+        // 旧安装残留平台子目录存在，但不含 bun
+        if (target === stalePlatformed) return true;
+        // 新平铺根目录含 bun 与版本标记
+        return target === resolve(join(root, 'bun.exe')) || target === resolve(join(root, '.bun-version'));
+      });
+      expect(getBundledBinariesDir(['bun.exe', '.bun-version'])).toBe(root);
+    });
+    it('should pick platform subdir when only it satisfies required files (old layout)', () => {
+      Object.defineProperty(process, 'resourcesPath', {
+        value: resolve('C:/fake/resources'),
+        configurable: true,
+      });
+      const root = resolve('C:/fake/resources/binaries');
+      const platformed = resolve(join(root, process.platform + '-' + process.arch));
+      (existsSync as jest.Mock).mockImplementation((p: string) => {
+        const target = resolve(String(p));
+        if (target === root) return true;
+        if (target === platformed) return true;
+        // 仅平台子目录含 bun 与版本标记
+        return (
+          target === resolve(join(platformed, 'bun.exe')) ||
+          target === resolve(join(platformed, '.bun-version'))
+        );
+      });
+      expect(getBundledBinariesDir(['bun.exe', '.bun-version'])).toBe(platformed);
     });
   });
 
