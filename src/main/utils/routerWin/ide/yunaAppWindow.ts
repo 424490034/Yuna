@@ -47,6 +47,7 @@ import {
   writeWorkspaceSnapshotV2,
 } from '../../nodeServer/server/ideAsync/workspaceSnapshot';
 import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
+import { recordLastLayoutMode } from './lastLayoutPreference';
 import { buildYunaWindowUrl } from './yunaWindowUrl';
 import {
   buildTerminalWindowExtraParams,
@@ -536,6 +537,10 @@ const createYunaWindow = (opts: {
   // info async 独立窗口放行本应用页面的麦克风/摄像头与屏幕捕获权限
   ensureMediaPermissionPolicy(win);
   win.once('closed', () => cleanupEntry(entry));
+  // info 独立布局窗口聚焦时记录“上次布局”，供系统默认启动窗口恢复
+  if (opts.kind === 'layout') {
+    win.on('focus', () => recordLastLayoutMode(opts.surface));
+  }
   // info 布局窗口（agent/editor）一律登记窗口根：工作区/会话/git RPC 按窗口自身条目解析，不回落全局快照，
   // info 否则本窗口的提交画布/会话列表会跟随其他窗口切换全局工作区而漂移（画布串味根因）
   if (opts.kind === 'layout') {

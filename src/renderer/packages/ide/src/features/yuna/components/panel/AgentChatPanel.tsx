@@ -19,7 +19,6 @@ import {
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentErrorBanner } from './AgentErrorBanner';
-import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
@@ -101,7 +100,7 @@ import { LiveAssistantTail } from './LiveAssistantTail';
 // info 消息行稳定 key：优先用落库消息 id，避免下标漂移导致重挂载
 import { buildChatRowId } from '../../utils/chatRowKey';
 // info 长会话窗口预算：贴底时回收顶部多余挂载行，限制同时挂载的 DOM 行数
-import { resolveTrimmedWindowStart, shouldUseLazyRowVisibility } from '../../utils/chatVirtualWindow';
+import { resolveTrimmedWindowStart } from '../../utils/chatVirtualWindow';
 import { useAgentTurnFileChanges } from '../../hooks/useAgentTurnFileChanges';
 import { useCompactionDividerResume } from '../../hooks/useCompactionDividerResume';
 import { useTurnActions } from '../../hooks/useTurnActions';
@@ -143,7 +142,7 @@ import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { resolveRetryUserIndex } from '../../utils/turnActionsCore';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
-import { IconArrowDown, IconChevron, IconDoc, IconRefresh, IconSplitHorizontal } from '../common/icons';
+import { IconArrowDown, IconChevron, IconDoc, IconRefresh, IconSplitHorizontal, IconTerminal } from '../common/icons';
 import { AssistantSpeakButton } from './AssistantSpeakButton';
 import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
@@ -242,6 +241,8 @@ export type AgentChatPanelProps = {
 	onRetryFailedAssistant?: (assistantMessageIndex: number, assistantMessageId?: string) => void;
 	/** 侧边对话入口：消息工具栏按钮 + 正文选区浮层「在侧边对话中提问」（未注入时不启用侧边入口） */
 	onAskInSideConversation?: (message: ChatMessage, messageId: string | null) => void;
+	/** 后台任务入口：后台结果触发的回复操作栏按钮，点击打开当前会话后台任务抽屉 */
+	onOpenAsyncJobs?: (jobId: string) => void;
 	/** 侧边对话入口：正文选区浮层「发送到主对话」把选中文本作为引用块填入主输入框（未注入时浮层不挂载） */
 	onAddSelectionToComposer?: (selectedText: string, messageId: string | null) => void;
 	/** 重试本轮：以用户消息为起点原样重发（轮次动作菜单复用） */
@@ -500,6 +501,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onStartInlineResend,
 	onRetryFailedAssistant,
 	onAskInSideConversation,
+	onOpenAsyncJobs,
 	onAddSelectionToComposer,
 	onRetryTurn,
 	onContinueTurn,
@@ -1508,6 +1510,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		});
 	}, []);
 	const [activeTurnSpacerPx, setActiveTurnSpacerPx] = useState(0);
+	/** 当前打开会话信息的消息键（同一时刻只允许一个浮层） */
+	const [sessionInfoOpenKey, setSessionInfoOpenKey] = useState<string | null>(null);
 	const [stickyUserIndex, setStickyUserIndex] = useState<number | null>(null);
 	const [stickyUserTopPx, setStickyUserTopPx] = useState(0);
 	const [layoutMeasureVersion, setLayoutMeasureVersion] = useState(0);
@@ -1646,6 +1650,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	useLayoutEffect(() => {
 		pendingJumpIndexRef.current = null;
 		setActiveTurnSpacerPx(0);
+		setSessionInfoOpenKey(null);
 		setStickyUserIndex(null);
 		setStickyUserTopPx(0);
 	}, [conversationRenderKey]);
@@ -2274,6 +2279,59 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		return { isLast, agentOrPlanStreaming, liveThoughtMeta, awaitingAsyncWorkHere };
 	};
 
+	/** 会话信息面板数据：身份/消息数/上下文计量/费用均取自当前会话真实快照 */
+	const sessionInfoData = useMemo<SessionInfoData | null>(() => {
+		if (!hasConversation) {
+			return null;
+		}
+		return {
+			threadId: currentId,
+			workspace,
+			model: sharedComposerProps.modelPillLabel || null,
+			messageCount: persistedMessageCount,
+			// info 传入空片段只统计历史与权威用量，得到会话级上下文水位
+			contextMeter: sharedComposerProps.computeContextMeter?.([]) ?? null,
+			cost: sharedComposerProps.composerCost ?? null,
+		};
+	}, [
+		hasConversation,
+		currentId,
+		workspace,
+		sharedComposerProps.modelPillLabel,
+		persistedMessageCount,
+		sharedComposerProps.computeContextMeter,
+		sharedComposerProps.composerCost,
+	]);
+
+	/**
+	 * 后台结果触发轮关联：由 initiatesTurn 的后台投递消息开启，
+	 * 其后助手消息标注对应 jobId，用于在操作栏展示抽屉入口。
+	 */
+	const asyncJobByAssistantIndex = useMemo(() => {
+		const map = new Map<number, string>();
+		/** 当前后台投递轮关联的任务 id（真实用户消息开启新轮时清空） */
+		let activeJobId: string | null = null;
+		for (let i = 0; i < displayMessages.length; i += 1) {
+			const message = displayMessages[i];
+			if (!message) {
+				continue;
+			}
+			if (message.role === 'user') {
+				const job = message.meta?.asyncJob;
+				if (job?.initiatesTurn) {
+					activeJobId = job.jobId;
+				} else if (!isAsideChatMessage(message)) {
+					activeJobId = null;
+				}
+				continue;
+			}
+			if (message.role === 'assistant' && activeJobId) {
+				map.set(i, activeJobId);
+			}
+		}
+		return map;
+	}, [displayMessages]);
+
 	// info 插件槽位上下文：线程/工作区/文案由面板现有 props 组装，工作流 id 缺省 null
 	const chatSlotContext = useMemo<PluginSlotContext>(
 		() => ({
@@ -2377,14 +2435,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						</div>
 					);
 				}
-				// info aside 消息（后台任务结果投递）：渲染任务卡片，不提供 inline-resend 编辑入口
-				if (m.meta?.asyncJob) {
-					return (
-						<div className="ref-msg-slot ref-msg-slot--user">
-							<AsyncJobAsideCard meta={m.meta.asyncJob} content={m.content} />
-						</div>
-					);
-				}
 				// info aside 消息（审查建议）：渲染审查卡片，不提供 inline-resend 编辑入口
 				if (m.meta?.advisor) {
 					return (
@@ -2408,8 +2458,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					>
 						<UserMessageBubble
 							segments={userSegs}
-							// info 吸顶用户行保持真实绘制，其余历史气泡启用惰性布局
-							lazy={shouldUseLazyRowVisibility({ isStickyRow: stickyUserIndex === i })}
 							disabled={awaitingReply}
 							title={awaitingReply ? t('app.userMsgGenerating') : t('app.userMsgEditHint')}
 							onClick={() => {
@@ -2488,6 +2536,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				!foldedSubAgentMessage &&
 				!isChatAssistantErrorLine(m.content, t) &&
 				!(isLast && awaitingReply);
+			// info 后台结果触发的回复：操作栏提供后台任务抽屉入口并携带对应任务 id
+			const asyncJobId = m.role === 'assistant' ? asyncJobByAssistantIndex.get(i) : undefined;
+			const canOpenAsyncJob = Boolean(asyncJobId && onOpenAsyncJobs);
 			// info 侧边对话工具栏入口：宿主注入回调且有正文的助手消息展示（朗读按钮左侧）
 			const sideAskAvailable =
 				onAskInSideConversation != null &&
@@ -2521,7 +2572,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							onDismiss={() => dismissErrorBanner(retryKey)}
 						/>
 					) : null}
-					<AssistantMessageBody lazy>
+					<AssistantMessageBody>
 						{agentWorkingEmptyAssistant ? (
 							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
 							// info 文案按活动来源区分：有子 Agent 会话在跑才提示「子任务」，否则为主循环工具执行，避免误导用户去侧栏找子 Agent
@@ -2587,7 +2638,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || i === reviewBarAnchorIndex || m.id ? (
+						{canSpeak || i === reviewBarAnchorIndex || m.id || sessionInfoData || canOpenAsyncJob ? (
 							<div className="ref-msg-actions-row">
 								<TurnActionsBar
 									items={m.id ? turnActions.actionsFor(i) : []}
@@ -2597,11 +2648,28 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 									active={
 										(i === reviewBarAnchorIndex && reviewChangesVisible) ||
 										speechPlayback.stateFor(speakKey) === 'playing' ||
-										speechPlayback.stateFor(speakKey) === 'pending'
+										speechPlayback.stateFor(speakKey) === 'pending' ||
+										sessionInfoOpenKey === `assistant-${i}`
 									}
 									extraActions={
-										canSpeak || i === reviewBarAnchorIndex || sideAskAvailable ? (
+										canSpeak ||
+										i === reviewBarAnchorIndex ||
+										sideAskAvailable ||
+										sessionInfoData ||
+										canOpenAsyncJob ? (
 											<>
+												{canOpenAsyncJob && asyncJobId ? (
+													<button
+														type="button"
+														className="ref-turn-actions__btn"
+														data-async-job-id={asyncJobId}
+														title={t('agent.asyncJob.viewInDrawer')}
+														aria-label={t('agent.asyncJob.viewInDrawer')}
+														onClick={() => onOpenAsyncJobs?.(asyncJobId)}
+													>
+														<IconTerminal />
+													</button>
+												) : null}
 												{sideAskAvailable ? (
 													<button
 														type="button"
@@ -2626,6 +2694,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 														inline
 														visible={reviewChangesVisible}
 														onToggle={handleToggleReviewChanges}
+													/>
+												) : null}
+												{sessionInfoData ? (
+													<SessionInfoPanel
+														t={t}
+														data={sessionInfoData}
+														open={sessionInfoOpenKey === `assistant-${i}`}
+														onOpenChange={(next) =>
+															setSessionInfoOpenKey(next ? `assistant-${i}` : null)
+														}
 													/>
 												) : null}
 											</>
@@ -2749,7 +2827,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataPreflightFor: assistantIdx,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
-					<AssistantMessageBody lazy>
+					<AssistantMessageBody>
 						<ChatMarkdown
 							content={m.content}
 							thinking={m.thinking}
@@ -2816,7 +2894,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 		content: (
 			<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--sub-agents">
-				<AssistantMessageBody lazy>{grid}</AssistantMessageBody>
+				<AssistantMessageBody>{grid}</AssistantMessageBody>
 			</div>
 		),
 	});
@@ -2837,7 +2915,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--tcb">
-					<AssistantMessageBody lazy>
+					<AssistantMessageBody>
 						<ChangeSummaryBar
 							turn={turn}
 							expanded={expandedTurnIds.has(turn.turnId)}
@@ -2922,6 +3000,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 		for (let i = messageStartIndex; i < displayMessages.length; i++) {
 			const m = displayMessages[i]!;
+			// info 后台任务结果只进后台任务抽屉，不再在消息流中渲染投递卡片
+			if (m.meta?.asyncJob) {
+				continue;
+			}
 			// assistant 之前如有 preflight 内容，先插入一条独立 preflight row（贴在前一条 user 下方）
 			if (m.role === 'assistant') {
 				// info 历史团队轮次按 assistant 消息锚点前置（旧记录缺用户消息锚点时使用）
@@ -3070,7 +3152,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataContentBottom: true,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant">
-					<AssistantMessageBody lazy>
+					<AssistantMessageBody>
 						<ChatMarkdown
 							content={content}
 							agentUi
@@ -3571,37 +3653,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			messagesEl
 		);
 
-	/** 会话信息面板数据：身份/消息数/上下文计量/费用均取自当前会话真实快照 */
-	const sessionInfoData = useMemo<SessionInfoData | null>(() => {
-		if (!hasConversation) {
-			return null;
-		}
-		return {
-			threadId: currentId,
-			workspace,
-			model: sharedComposerProps.modelPillLabel || null,
-			messageCount: persistedMessageCount,
-			// info 传入空片段只统计历史与权威用量，得到会话级上下文水位
-			contextMeter: sharedComposerProps.computeContextMeter?.([]) ?? null,
-			cost: sharedComposerProps.composerCost ?? null,
-		};
-	}, [
-		hasConversation,
-		currentId,
-		workspace,
-		sharedComposerProps.modelPillLabel,
-		persistedMessageCount,
-		sharedComposerProps.computeContextMeter,
-		sharedComposerProps.composerCost,
-	]);
-	/** 面板头部扩展：会话信息入口与宿主扩展共存，均无时不产生节点 */
+	/** 面板头部扩展：仅宿主扩展，无扩展时不产生节点（会话信息入口已移入助手消息操作栏） */
 	const headerExtraSlot =
-		headerExtra != null || sessionInfoData != null ? (
-			<div className="ref-chat-header-extra">
-				{sessionInfoData ? <SessionInfoPanel t={t} data={sessionInfoData} /> : null}
-				{headerExtra}
-			</div>
-		) : null;
+		headerExtra != null ? <div className="ref-chat-header-extra">{headerExtra}</div> : null;
 	/** 消息区上方条：宿主未传时不产生任何节点 */
 	const aboveMessagesSlot = aboveMessages != null ? (
 		<div className="ref-chat-above-messages">{aboveMessages}</div>

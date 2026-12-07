@@ -3,7 +3,10 @@
  */
 import {
   STALL_CHAIN_MAX,
+  THINKING_LOOP_REDIRECT_MAX,
+  THINKING_LOOP_REDIRECT_NUDGE,
   evaluateLoopGuard,
+  shouldRedirectThinkingLoop,
 } from '../loopGuardCore';
 
 describe('loopGuardCore 循环护栏', () => {
@@ -46,5 +49,28 @@ describe('loopGuardCore 循环护栏', () => {
 
   it('stall 上限常量为 2', () => {
     expect(STALL_CHAIN_MAX).toBe(2);
+  });
+});
+
+describe('loopGuardCore 思考循环纠偏重定向', () => {
+  it('命中且未达上限时返回 true（允许注入自愈提示）', () => {
+    expect(shouldRedirectThinkingLoop(true, 0)).toBe(true);
+  });
+
+  it('命中但已达上限时返回 false（转为终止）', () => {
+    expect(shouldRedirectThinkingLoop(true, THINKING_LOOP_REDIRECT_MAX)).toBe(false);
+  });
+
+  it('未命中时始终返回 false', () => {
+    expect(shouldRedirectThinkingLoop(false, 0)).toBe(false);
+  });
+
+  it('重定向上限为 1（自愈一次后仍循环即终止）', () => {
+    expect(THINKING_LOOP_REDIRECT_MAX).toBe(1);
+  });
+
+  it('重定向提示非空且要求换动作', () => {
+    expect(THINKING_LOOP_REDIRECT_NUDGE.length).toBeGreaterThan(0);
+    expect(THINKING_LOOP_REDIRECT_NUDGE).toContain('工具调用');
   });
 });

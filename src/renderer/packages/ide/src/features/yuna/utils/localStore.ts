@@ -174,6 +174,11 @@ export function hydrateLocalStore(): Promise<void> {
 	return hydrationPromise;
 }
 
+/** 偏好存储是否已完成首次水合 */
+export function isLocalStoreHydrated(): boolean {
+	return hydrated;
+}
+
 /** 本地存储读取（未写入时返回默认值） */
 export function readLocal<T = string>(key: string, defaultValue?: T): T | undefined {
 	if (cache.has(key)) {

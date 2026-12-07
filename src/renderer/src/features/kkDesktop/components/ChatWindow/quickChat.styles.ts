@@ -42,6 +42,7 @@ export const QuickChatShell = styled.div<{ $left: number; $top: number; $width: 
   line-height: 1.5;
   user-select: none;
   z-index: 130;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
 `;
 

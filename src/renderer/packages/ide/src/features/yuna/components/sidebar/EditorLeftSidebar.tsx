@@ -9,7 +9,7 @@ import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { useAppShellGitActions, useAppShellGitFiles } from '../shell/appShellContexts';
 import { IconChevron, IconExplorer, IconExtensions, IconGitSCM, IconPlugin, IconSearch, IconWarning } from '../common/icons';
 import { useI18n } from '../../i18n';
-import { aggregateActivityBadge } from '../../utils/activityBadge';
+import { aggregateActivityBadge, resolveScmActivityBadge } from '../../utils/activityBadge';
 import type { ActivityBadge } from '../../utils/activityBadge';
 import { useWorkspaceProblems } from '../../hooks/useWorkspaceProblems';
 // info 辅助侧栏状态（活动栏「移动到辅助侧栏」打开对应容器）
@@ -100,10 +100,10 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar(props: EditorLe
 		);
 	}, [gitFiles.gitChangedPaths, gitFiles.referenceChangedPaths, problemsState.counts.error]);
 
-	// 各视图角标（当前仅 SCM 源生效：SCM 图标带角标，其余视图无）
+	// 各视图角标（SCM 图标只承接 SCM 来源，问题/扩展角标不得误挂）
 	const badgeFor = useCallback(
 		(view: SidebarViewId): ActivityBadge | null => {
-			return view === 'git' ? badge : null;
+			return view === 'git' ? resolveScmActivityBadge(badge) : null;
 		},
 		[badge]
 	);

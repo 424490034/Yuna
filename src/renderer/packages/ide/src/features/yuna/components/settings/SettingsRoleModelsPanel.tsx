@@ -17,6 +17,7 @@ const ROLE_ROWS: Array<{ key: keyof RoleModelSettings; labelKey: string; descKey
 	{ key: 'title', labelKey: 'settings.roleModels.title.label', descKey: 'settings.roleModels.title.desc' },
 	{ key: 'memory', labelKey: 'settings.roleModels.memory.label', descKey: 'settings.roleModels.memory.desc' },
 	{ key: 'summary', labelKey: 'settings.roleModels.summary.label', descKey: 'settings.roleModels.summary.desc' },
+	{ key: 'speech', labelKey: 'settings.roleModels.speech.label', descKey: 'settings.roleModels.speech.desc' },
 	{ key: 'commit', labelKey: 'settings.roleModels.commit.label', descKey: 'settings.roleModels.commit.desc' },
 	{ key: 'advisor', labelKey: 'settings.roleModels.advisor.label', descKey: 'settings.roleModels.advisor.desc' },
 	{ key: 'judge', labelKey: 'settings.roleModels.judge.label', descKey: 'settings.roleModels.judge.desc' },

@@ -158,6 +158,28 @@ const TASK_INSTRUCTIONS = [
   '完成后输出简洁结果摘要（结论 + 关键变更/发现列表），不要填充语与工具流水账。',
 ].join('\n');
 
+/** init 指令（生成 AGENTS.md） */
+const INIT_TOOL_NAMES: string[] = [
+  'read',
+  'read_file',
+  'find',
+  'list_dir',
+  'glob',
+  'grep',
+  'ast_grep',
+  'write',
+];
+
+/** init 指令（调研代码库并生成 AGENTS.md） */
+const INIT_INSTRUCTIONS = [
+  '你是仓库文档生成子代理（init），目标是为当前代码库生成一份 AGENTS.md。',
+  '先并行调研（可派生 scout）：核心源码、测试、配置/构建、脚本/文档四类，再汇总成一份 AGENTS.md。',
+  '文档标题必须为「Repository Guidelines」，使用 Markdown 标题。',
+  '必须覆盖：项目概览、架构与数据流、关键目录、开发命令（构建/测试/lint/运行）、代码约定与常见模式、重要文件、运行时/工具链偏好、测试与 QA。',
+  '必须简洁实用，聚焦对 AI 助手有帮助的代码库信息；应给出命令、路径与命名示例；省略代码结构显而易见的信息。',
+  '分析完成后必须把 AGENTS.md 写到项目根目录；不创建其他未要求的文件。',
+].join('\n');
+
 /** IDE 内置子代理定义（最低优先级补位，同名用户/项目/磁盘定义优先） */
 export const IDE_BUILTIN_SUBAGENTS: RuntimeSubagentDefinition[] = [
   {
@@ -215,5 +237,18 @@ export const IDE_BUILTIN_SUBAGENTS: RuntimeSubagentDefinition[] = [
     // info 缺省 tools = 继承默认工具面（全量工具），与空允许清单语义区分
     thinkingLevel: '',
     spawns: false,
+  },
+  {
+    id: 'builtin:init',
+    name: 'init',
+    description: '仓库文档生成器：调研代码库并生成项目根目录 AGENTS.md（只读调研 + 写 AGENTS.md）',
+    instructions: INIT_INSTRUCTIONS,
+    memoryScope: 'none',
+    enabled: true,
+    origin: 'builtin',
+    model: '',
+    tools: INIT_TOOL_NAMES,
+    thinkingLevel: 'medium',
+    spawns: 'scout',
   },
 ];

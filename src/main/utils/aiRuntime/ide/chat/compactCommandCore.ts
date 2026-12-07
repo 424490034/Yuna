@@ -21,6 +21,7 @@ export type CompactionNoOpReason =
   | 'no-manual-method'
   | 'method-order-disabled'
   | 'method-failed'
+  | 'merge-failed'
   | 'compaction-in-progress'
   | 'running';
 
@@ -350,9 +351,40 @@ export function resolveCompactionNoOpMessage(reason: CompactionNoOpReason): stri
       return '压缩方法顺序为空，已禁用自动压缩';
     case 'method-failed':
       return '所选压缩模式执行失败，未改写历史';
+    case 'merge-failed':
+      return '增量摘要合并失败（摘要模型调用失败或输出膨胀），未改写历史；可重试 /compact';
     case 'compaction-in-progress':
       return '当前会话正在压缩，请稍后重试';
     case 'running':
       return '当前会话正在运行，请稍后重试 /compact';
   }
+}
+
+/**
+ * 摘要回退原因 → 用户可读短标签（真实原因透传，替代「摘要生成失败」笼统文案）。
+ * @param reason 回退原因码或摘要模型原始错误
+ * @returns 可读描述；空输入返回空串
+ */
+export function describeCompactionFallbackReason(reason?: string): string {
+  const raw = (reason ?? '').trim();
+  if (!raw) {
+    return '';
+  }
+  if (raw.includes('length') || raw.includes('截断')) {
+    return '摘要输出因长度上限被截断';
+  }
+  if (raw.includes('未返回正文') || raw === 'empty') {
+    return '摘要模型未返回正文';
+  }
+  if (raw === 'quality-rejected') {
+    return '摘要未有效压缩（压缩比不足）';
+  }
+  if (raw === 'merge-failed') {
+    return '增量摘要合并失败';
+  }
+  if (raw === 'summary-circuit-open') {
+    return '摘要模型连续失败已熔断';
+  }
+  // info 其它保留原始错误（截断展示，避免整段接口错误铺满气泡）
+  return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw;
 }

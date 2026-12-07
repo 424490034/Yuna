@@ -17,6 +17,7 @@ import {
 } from '../../../aiRuntime/ide/voice/ttsEngines/ttsCache';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
+import { rewriteSpeechForReadAloud } from '../../../aiRuntime/ide/voice/speechRewriteRunner';
 
 /** 朗读请求体 */
 export interface IdeVoiceSpeakReq {
@@ -160,7 +161,12 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   cancelStreamingReadAloud();
   stopPcmStream();
   try {
-    const chunks = splitSpeechChunks(text);
+    // info 默认朗读入口先做口语化改写（失败回退原文本）；pet/onebot 等短播报不改写
+    const spoken =
+      entry === 'readAloud'
+        ? (await rewriteSpeechForReadAloud({ text })) ?? text
+        : text;
+    const chunks = splitSpeechChunks(spoken);
     if (awaitCompletion) {
       // info 等待模式逐段执行；任一分片失败即停止后续入队并把错误交给调用方
       for (const chunk of chunks) {

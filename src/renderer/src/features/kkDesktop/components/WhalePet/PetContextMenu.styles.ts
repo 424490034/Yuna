@@ -37,24 +37,27 @@ export const MenuOverlay = styled.div`
   position: fixed;
   inset: 0;
   z-index: 900;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
 `;
 
-/** 主菜单面板（限制最大高度，超出内部滚动） */
+/** 主菜单面板（紧凑版：限制最大高度，超出内部滚动；border-box 防止底部被裁切） */
 export const MenuPanel = styled.div<{ $left: number; $top: number; $maxHeight: number }>`
   position: fixed;
   left: ${({ $left }) => $left}px;
   top: ${({ $top }) => $top}px;
   max-height: ${({ $maxHeight }) => $maxHeight}px;
   overflow-y: auto;
-  min-width: 172px;
-  padding: 6px;
+  min-width: 156px;
+  box-sizing: border-box;
+  padding: 4px;
   border: 1px solid ${Color.BorderPrimary};
   border-radius: ${Radius.Large};
   background: ${Color.BackgroundPrimary};
   color: ${Color.TextPrimary};
   box-shadow: 0 12px 32px ${Color.CardHoverShadow};
   z-index: 901;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
   ${menuScrollbarCss}
 `;
@@ -64,19 +67,19 @@ export const MenuItemRow = styled.button`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  min-height: 32px;
+  min-height: 26px;
   box-sizing: border-box;
-  padding: 8px 10px;
+  padding: 5px 8px;
   border: none;
   border-radius: ${Radius.Small};
   background: transparent;
   color: ${Color.TextPrimary};
-  font-size: ${FontSize.Menu};
+  font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  line-height: 18px;
+  line-height: 16px;
   text-align: left;
   cursor: pointer;
   transition:
@@ -100,7 +103,7 @@ export const MenuItemRow = styled.button`
 
 /** 素材包子菜单项 */
 export const PackItemRow = styled(MenuItemRow)<{ $active: boolean }>`
-  padding-left: 24px;
+  padding-left: 20px;
   color: ${({ $active }) => ($active ? Color.TextPrimary : Color.TextSecondary)};
   font-weight: ${({ $active }) => ($active ? FontWeight.SemiBold : FontWeight.Regular)};
 `;
@@ -115,6 +118,6 @@ export const SubmenuArrow = styled.span`
 /** 分隔线 */
 export const MenuDivider = styled.div`
   height: 1px;
-  margin: 6px 8px;
+  margin: 4px 6px;
   background: ${Color.BorderPrimary};
 `;

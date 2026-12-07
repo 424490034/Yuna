@@ -1,6 +1,6 @@
 /** AsyncJobsPanel — 后台任务面板：运行中/最近结算、输出尾、小组件与取消。 */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconCloseSmall } from '../common/icons';
 import { useI18n } from '../../i18n/I18nContext';
 import type { TFunction } from '../../i18n';
@@ -13,6 +13,10 @@ import { AsyncJobWidgetList } from './AsyncJobWidgetList';
 export interface AsyncJobsPanelProps {
   /** 关闭面板（提供时在操作区渲染关闭按钮） */
   onClose?: () => void;
+  /** 会话归属：提供时仅展示该会话任务 */
+  threadId?: string;
+  /** 打开后定位的任务 id（滚动并高亮对应任务行） */
+  focusJobId?: string | null;
 }
 
 /** 状态文案 */
@@ -60,11 +64,47 @@ function formatClock(value: number | undefined): string {
 }
 
 /** 后台任务面板 */
-export function AsyncJobsPanel({ onClose }: AsyncJobsPanelProps) {
+export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanelProps) {
   const { t } = useI18n();
-  const { jobs, loading, error, notice, busyJobId, refresh, cancel } = useAsyncJobs(true);
+  const { jobs, loading, error, notice, busyJobId, refresh, cancel } = useAsyncJobs(
+    true,
+    threadId,
+  );
   /** 展开输出尾的任务 id 集合 */
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set());
+  /** 任务行节点索引：定位指定任务时滚动到对应行 */
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  /** 任务列表容器（定位时只在当前列表内查找） */
+  const listRef = useRef<HTMLDivElement | null>(null);
+  /** 已定位任务 id：避免轮询刷新后反复把用户滚回目标行 */
+  const scrolledFocusRef = useRef<string | null>(null);
+
+  // info 定位请求：自动展开目标任务并滚动到可视区域
+  useEffect(() => {
+    if (!focusJobId) {
+      return;
+    }
+    setExpandedIds((prev) => {
+      if (prev.has(focusJobId)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(focusJobId);
+      return next;
+    });
+  }, [focusJobId]);
+
+  useEffect(() => {
+    if (!focusJobId || scrolledFocusRef.current === focusJobId) {
+      return;
+    }
+    const row = rowRefs.current.get(focusJobId);
+    if (!row || !listRef.current?.contains(row)) {
+      return;
+    }
+    scrolledFocusRef.current = focusJobId;
+    row.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }, [focusJobId, jobs]);
 
   /** 切换输出尾展开 */
   const toggleExpanded = useCallback((jobId: string) => {
@@ -92,7 +132,19 @@ export function AsyncJobsPanel({ onClose }: AsyncJobsPanelProps) {
         const busy = busyJobId === job.id;
         const delivery = deliveryLabel(t, job);
         return (
-          <div key={job.id} className="ref-async-job-row" data-status={job.status}>
+          <div
+            key={job.id}
+            ref={(node) => {
+              if (node) {
+                rowRefs.current.set(job.id, node);
+              } else {
+                rowRefs.current.delete(job.id);
+              }
+            }}
+            className={`ref-async-job-row${job.id === focusJobId ? ' is-focused' : ''}`}
+            data-job-id={job.id}
+            data-status={job.status}
+          >
             <div className="ref-async-job-row-head">
               <span className="ref-async-job-head-main">
                 <span className="ref-async-job-type">{typeLabel(t, job.type)}</span>
@@ -138,7 +190,7 @@ export function AsyncJobsPanel({ onClose }: AsyncJobsPanelProps) {
           </div>
         );
       }),
-    [jobs, expandedIds, busyJobId, t, toggleExpanded, cancel],
+    [jobs, expandedIds, busyJobId, t, toggleExpanded, cancel, focusJobId],
   );
 
   return (
@@ -179,7 +231,7 @@ export function AsyncJobsPanel({ onClose }: AsyncJobsPanelProps) {
       {!loading && jobs.length === 0 && !error ? (
         <div className="ref-async-jobs-empty">{t('agent.asyncJobs.empty')}</div>
       ) : null}
-      <div className="ref-async-jobs-list">{rows}</div>
+      <div ref={listRef} className="ref-async-jobs-list">{rows}</div>
     </div>
   );
 }

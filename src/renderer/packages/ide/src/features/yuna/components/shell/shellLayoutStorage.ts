@@ -1,10 +1,11 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
+import { SHELL_LAYOUT_MODE_PREFERENCE_KEY } from '../../../../../../../../shared/ide/windowLayoutPreference';
 /** 侧栏宽度、Agent/Editor 布局模式在 localStorage / settings 的读写与校验 */
 
 export type ShellLayoutMode = 'agent' | 'editor';
 
 export const DEFAULT_SIDEBAR_LAYOUT_KEY = 'yuna:sidebar-widths-v1';
-export const DEFAULT_SHELL_LAYOUT_MODE_KEY = 'yuna:shell-layout-mode-v1';
+export const DEFAULT_SHELL_LAYOUT_MODE_KEY = SHELL_LAYOUT_MODE_PREFERENCE_KEY;
 
 export const RESIZE_HANDLE_PX = 5;
 export const AGENT_RESIZE_HANDLE_PX = 1;

@@ -85,7 +85,9 @@ describe('EditorTabsControl', () => {
 				onClose={() => undefined}
 			/>
 		);
-		expect(container.querySelector('.ref-tab-dot')).not.toBeNull();
+		const slot = container.querySelector('.ref-tab-dot-slot');
+		expect(slot).not.toBeNull();
+		expect(slot?.querySelector('.ref-tab-dot')).not.toBeNull();
 	});
 
 	it('fixed 模式把标签宽度设置写入 CSS 变量', () => {

@@ -161,5 +161,5 @@ export function buildSyntaxGuardNotice(
   const lines = result.issues
     .slice(0, MAX_SYNTAX_ISSUES)
     .map((issue) => `- line ${issue.line}: ${heuristicPrefix}${issue.message}`);
-  return `[syntax errors detected after edit in ${relPath} — please self-fix in the next step]\n${lines.join('\n')}`;
+  return `[syntax errors detected after edit in ${relPath} — fix ONLY the syntax error in the next step; keep the intended change and do not revert it]\n${lines.join('\n')}`;
 }

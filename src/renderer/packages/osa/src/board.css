@@ -121,7 +121,7 @@
 .bd-ask .bd-opts .tag { background: var(--card); color: var(--fg2); height: auto; min-height: 20px; white-space: normal; }
 .bd-result { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 4px 14px 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .bd-result .md { width: 100%; }
-/* 背后的任务：目标可能很长（整段交代），只露三行；编号、状态和第一行对齐 */
+/* 背后的任务：目标可能很长（整段交代），只露三行；编号、状态与首行同高 */
 .bd-task { align-items: flex-start; }
 .bd-task-goal { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .bd-task-id { line-height: 1.6; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-2); color: var(--fg3); flex: none; }

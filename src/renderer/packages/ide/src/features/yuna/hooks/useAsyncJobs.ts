@@ -8,8 +8,8 @@ import type { AsyncJobSnapshot } from '../types/asyncJobTypes';
 /** 兜底轮询间隔（毫秒）：状态迁移走事件即时刷新，轮询仅兜底丢帧/无事件通道 */
 const REFRESH_INTERVAL_MS = 30_000;
 
-/** 后台任务快照 hook（active=false 时不轮询） */
-export function useAsyncJobs(active: boolean) {
+/** 后台任务快照 hook（active=false 时不轮询；threadId 提供时仅读取该会话任务） */
+export function useAsyncJobs(active: boolean, threadId?: string | null) {
   const { t } = useI18n();
   /** 任务快照列表 */
   const [jobs, setJobs] = useState<AsyncJobSnapshot[]>([]);
@@ -21,6 +21,8 @@ export function useAsyncJobs(active: boolean) {
   const [notice, setNotice] = useState<string | null>(null);
   /** 取消中的任务 id */
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  /** 会话归属键（空串不传，避免全局列表被误裁剪） */
+  const ownerThreadId = threadId?.trim() || undefined;
   /** 快照请求器 */
   const [, snapshotRequest] = useAsyncJobSnapshot();
   /** 取消请求器 */
@@ -34,7 +36,12 @@ export function useAsyncJobs(active: boolean) {
         setNotice(null);
       }
       try {
-        const response = await snapshotRequest({ data: { action: 'snapshot' } });
+        const response = await snapshotRequest({
+          data: {
+            action: 'snapshot',
+            ...(ownerThreadId ? { threadId: ownerThreadId } : {}),
+          },
+        });
         const data = response?.data;
         if (!data?.ok) {
           setError(data?.error ?? '后台任务不可用');
@@ -52,7 +59,7 @@ export function useAsyncJobs(active: boolean) {
         }
       }
     },
-    [snapshotRequest],
+    [snapshotRequest, ownerThreadId],
   );
 
   /** 取消任务并刷新列表；worker 作业返回不支持提示 */
@@ -61,7 +68,13 @@ export function useAsyncJobs(active: boolean) {
       setBusyJobId(jobId);
       setNotice(null);
       try {
-        const response = await cancelRequest({ data: { action: 'cancel', jobId } });
+        const response = await cancelRequest({
+          data: {
+            action: 'cancel',
+            jobId,
+            ...(ownerThreadId ? { threadId: ownerThreadId } : {}),
+          },
+        });
         const data = response?.data;
         if (data?.unsupported) {
           setNotice(t('agent.asyncJobs.cancelUnsupported'));
@@ -78,7 +91,7 @@ export function useAsyncJobs(active: boolean) {
         setBusyJobId(null);
       }
     },
-    [cancelRequest, refresh, t],
+    [cancelRequest, refresh, t, ownerThreadId],
   );
 
   useEffect(() => {

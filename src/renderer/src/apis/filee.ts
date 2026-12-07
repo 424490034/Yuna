@@ -8,6 +8,7 @@ import type {
   FileeConvertBody,
   FileeFormatsResponse,
 } from '../../../shared/types/filee'
+import type { FileeTaskSnapshot } from '../../../shared/types/fileeTask'
 
 // info 空请求体
 type EmptyBody = Record<string, never>
@@ -30,5 +31,12 @@ export const useFileeFormats = () =>
 export const useFileeConvert = () =>
   useRequest<{ taskId: string; status: string }, FileeConvertBody>(
     { url: NodeIPCServerUrl.FileeConvert, method: 'post' },
+    { manual: true },
+  )
+
+// info 查询最近任务列表（用于壁纸窗口恢复进行中任务进度）
+export const useFileeTaskList = () =>
+  useRequest<{ tasks: FileeTaskSnapshot[] }, { limit?: number }>(
+    { url: NodeIPCServerUrl.FileeTaskList, method: 'post' },
     { manual: true },
   )

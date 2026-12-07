@@ -18,6 +18,7 @@ import {
   buildPresetsArgs,
 } from '../cliArgs';
 import { parseConvertResults } from '../FileeTaskManager';
+import { countCompletedSources } from '../cliProgress';
 import { parseFormatsJson } from '../../aiRuntime/mcp/builtins/filee/index';
 import { FILEE_ASSET_NAMES, FILEE_ASSET_MIN_BYTES } from '../types';
 
@@ -220,6 +221,42 @@ describe('filee parseConvertResults（实测 stdout 口径）', () => {
     const results = parseConvertResults(['D:/x/a.png'], 'done', '', 0);
     expect(results[0].error).toBeUndefined();
     expect(results[0].output).toBeUndefined();
+  });
+
+  it('剥离输出路径尾部的 missing fonts 告警', () => {
+    const results = parseConvertResults(
+      ['D:/x/隐私政策.docx'],
+      'ok    D:/x/隐私政策.docx -> D:/x/隐私政策.pdf (missing fonts: Songti SC Bold, Songti SC Regular)\n',
+      '',
+      0,
+    );
+    expect(results[0].output).toBe('D:/x/隐私政策.pdf');
+  });
+
+  it('保留文件名中合法的括号（仅剥离告警后缀）', () => {
+    const results = parseConvertResults(
+      ['D:/x/report (final).docx'],
+      'ok    D:/x/report (final).docx -> D:/x/report (final).pdf\n',
+      '',
+      0,
+    );
+    expect(results[0].output).toBe('D:/x/report (final).pdf');
+  });
+});
+
+describe('filee countCompletedSources（增量进度）', () => {
+  it('按 ok/fail 行统计已完成源文件数', () => {
+    const sources = ['D:/x/a.docx', 'D:/x/b.docx', 'D:/x/c.docx'];
+    const stdout = 'ok    D:/x/a.docx -> D:/x/a.pdf\nfail  D:/x/b.docx: no route\n';
+    expect(countCompletedSources(sources, stdout, '')).toBe(2);
+  });
+
+  it('无结果行返回 0', () => {
+    expect(countCompletedSources(['D:/x/a.docx'], '', '')).toBe(0);
+  });
+
+  it('stderr 中的结果行同样计数', () => {
+    expect(countCompletedSources(['D:/x/a.docx'], '', 'ok    D:/x/a.docx -> D:/x/a.pdf\n')).toBe(1);
   });
 });
 

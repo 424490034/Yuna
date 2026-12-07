@@ -38,7 +38,6 @@ import { useAutoRetryStatus } from '../hooks/autoRetryStore';
 import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
-import { ASIDE_EXPAND_EVENT } from './panel/AsyncJobAsideCard';
 import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
 import { AgentAgentCenterColumn } from './shell/AgentAgentCenterColumn';
 import { AppProvider } from './shell/AppContext';
@@ -53,12 +52,17 @@ import {
   clampSidebarLayout,
   readSidebarLayout,
   readStoredShellLayoutModeFromKey,
+  writeStoredShellLayoutMode,
   type ShellLayoutMode,
 } from './shell/shellLayoutStorage';
 import { readStartupWindowPreference } from '../utils/preferencesSettings';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
-import { readLocal, writeLocal } from '../utils/localStore';
+import {
+  isLocalStoreHydrated,
+  readLocal,
+  writeLocal,
+} from '../utils/localStore';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
 import { revealWithTimeout } from '../utils/revealWithTimeout';
 import { stripPlanFrontmatterForPreview } from '../utils/editorMarkdownView';
@@ -1786,6 +1790,22 @@ function AppMainWorkspaceInner() {
   );
   /** 生效布局（surface 窗口恒为 surface 值，兜底防御渲染路径旁路） */
   const layoutMode: LayoutMode = layoutPinnedBySurface && appSurface ? appSurface : layoutModeState;
+  /** 首启布局决策是否已完成（避免水合前的宿主聚焦覆盖已保存布局） */
+  const shellInitDoneRef = useRef(false);
+  // info 宿主重新获得焦点时同步“上次布局”：独立 Editor 窗口关闭后不继续沿用 Editor
+  useEffect(() => {
+    if (layoutPinnedBySurface) {
+      return;
+    }
+    const recordLayout = () => {
+      if (!shellInitDoneRef.current || !isLocalStoreHydrated()) {
+        return;
+      }
+      writeStoredShellLayoutMode(layoutMode, DEFAULT_SHELL_LAYOUT_MODE_KEY);
+    };
+    window.addEventListener('focus', recordLayout);
+    return () => window.removeEventListener('focus', recordLayout);
+  }, [layoutMode, layoutPinnedBySurface]);
   /** editor 布局分流：打开文件夹/最近文件夹新开独立 editor 窗口（按当前生效布局判定，替代原 surface 判定） */
   const isEditorLayout = isEditorOpenEntryLayout(layoutMode);
   /** 扩展宿主服务编排状态（编辑器区在 initialize 完成前不挂 Monaco 面板） */
@@ -2054,6 +2074,10 @@ function AppMainWorkspaceInner() {
   const [editorChatMoreOpen, setEditorChatMoreOpen] = useState(false);
   /** 编辑器布局后台任务抽屉展开状态 */
   const [asyncJobsDrawerOpen, setAsyncJobsDrawerOpen] = useState(false);
+  /** 后台任务抽屉会话过滤（null 时跟随当前会话） */
+  const [asyncJobsDrawerThreadId, setAsyncJobsDrawerThreadId] = useState<string | null>(null);
+  /** 后台任务抽屉定位任务 id（从回复操作栏或 toast 打开时携带） */
+  const [asyncJobsFocusJobId, setAsyncJobsFocusJobId] = useState<string | null>(null);
   const editorHistoryMenuRef = useRef<HTMLDivElement>(null);
   const editorMoreMenuRef = useRef<HTMLDivElement>(null);
   /** 用户主目录路径 */
@@ -3033,6 +3057,8 @@ function AppMainWorkspaceInner() {
       setAppearanceSettings,
       setMcpServers,
       setMcpStatuses,
+    }).finally(() => {
+      shellInitDoneRef.current = true;
     });
   }, [
     shell,
@@ -3861,11 +3887,21 @@ function AppMainWorkspaceInner() {
   }, []);
   /** 关闭归档会话检索 */
   const handleCloseArchiveSearch = useCallback(() => setArchiveSearchOpen(false), []);
-  /** 关闭后台任务抽屉 */
-  const handleCloseAsyncJobsDrawer = useCallback(
-    () => setAsyncJobsDrawerOpen(false),
+  /** 打开后台任务抽屉：可携带会话过滤与需定位的任务 id */
+  const openAsyncJobsDrawer = useCallback(
+    (jobId?: string | null, threadId?: string | null) => {
+      setAsyncJobsDrawerThreadId(threadId ?? null);
+      setAsyncJobsFocusJobId(jobId ?? null);
+      setAsyncJobsDrawerOpen(true);
+    },
     [],
   );
+  /** 关闭后台任务抽屉并清理定位状态 */
+  const handleCloseAsyncJobsDrawer = useCallback(() => {
+    setAsyncJobsDrawerOpen(false);
+    setAsyncJobsDrawerThreadId(null);
+    setAsyncJobsFocusJobId(null);
+  }, []);
   const handleCloseModelPicker = useCallback(
     () => setModelPickerOpen(false),
     [],
@@ -7222,8 +7258,8 @@ function AppMainWorkspaceInner() {
     [setSelectedAgent, currentIdRef, getAgentSession],
   );
 
-  /** 后台任务/async job toast 跳转（仅 threadId）：切线程并加载消息，不打开子会话侧栏；
-   *  带 jobId 时滚动定位消息流内对应投递卡并短暂高亮（同线程点击也有可见反馈） */
+  /** 后台任务/async job toast 跳转（仅 threadId）：切线程并打开该会话后台任务抽屉；
+   *  带 jobId 时在抽屉内定位对应任务 */
   const onThreadToastClick = useCallback(
     async (threadId: string, jobId?: string) => {
       if (!shell) {
@@ -7234,30 +7270,16 @@ function AppMainWorkspaceInner() {
         setCurrentId(threadId);
         await loadMessages(threadId, onMessagesLoaded);
       }
-      if (!jobId) {
-        return;
-      }
-      // 消息列表异步渲染，等两帧后再定位投递卡并加高亮动画
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          const card = document.querySelector(
-            `[data-job-id="${CSS.escape(jobId)}"]`,
-          );
-          if (!card) {
-            return;
-          }
-          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          card.classList.add('ref-msg-aside--flash');
-          // info 投递卡默认收起：跳转定位时派发展开请求事件，让结果正文可见
-          card.dispatchEvent(new CustomEvent(ASIDE_EXPAND_EVENT, { bubbles: false }));
-          window.setTimeout(
-            () => card.classList.remove('ref-msg-aside--flash'),
-            2400,
-          );
-        });
-      });
+      openAsyncJobsDrawer(jobId ?? null, threadId);
     },
-    [shell, currentIdRef, setCurrentId, loadMessages, onMessagesLoaded],
+    [
+      shell,
+      currentIdRef,
+      setCurrentId,
+      loadMessages,
+      onMessagesLoaded,
+      openAsyncJobsDrawer,
+    ],
   );
 
   /** 窗口尺寸变化时钳制侧栏与终端高度 */
@@ -8194,6 +8216,7 @@ function AppMainWorkspaceInner() {
     onTeamPlanReject,
     // info 侧边对话双入口：消息工具栏「在侧边对话中提问」+ 正文选区浮层「发送到主对话」
     onAskInSideConversation: handleAskInSideConversation,
+    onOpenAsyncJobs: openAsyncJobsDrawer,
     onAddSelectionToComposer: handleSideAddSelectionToComposer,
   });
   /** 打开 Git 日志面板（错误提示动作）：切到 Git 视图并展开日志 dock */
@@ -10374,7 +10397,7 @@ function AppMainWorkspaceInner() {
       setComposerModePersist,
       onNewThread,
       openEditorTerminal: openEditorTerminalPanel,
-      setAsyncJobsDrawerOpen,
+      openAsyncJobsDrawer,
       handleCloseEditorChatMore,
       handleOpenSettingsGeneral,
     }),
@@ -10408,7 +10431,7 @@ function AppMainWorkspaceInner() {
       setComposerModePersist,
       onNewThread,
       openEditorTerminalPanel,
-      setAsyncJobsDrawerOpen,
+      openAsyncJobsDrawer,
       handleCloseEditorChatMore,
       handleOpenSettingsGeneral,
     ],
@@ -10953,6 +10976,8 @@ function AppMainWorkspaceInner() {
             removeWorkspaceFromSidebar={removeWorkspaceFromSidebar}
             onBindReferenceFromMenu={(p) => void onBindReferenceForWorkspace(p)}
             asyncJobsDrawerOpen={asyncJobsDrawerOpen}
+            asyncJobsThreadId={asyncJobsDrawerThreadId ?? currentId ?? null}
+            asyncJobsFocusJobId={asyncJobsFocusJobId}
             handleCloseAsyncJobsDrawer={handleCloseAsyncJobsDrawer}
             workspacePickerOpen={workspacePickerOpen}
             handleCloseWorkspacePicker={handleCloseWorkspacePicker}

@@ -260,4 +260,48 @@ describe('压缩落库臂展示开关（AC5 主进程侧）', () => {
     expect(fs.existsSync(file)).toBe(true);
     await until(() => fs.readFileSync(file, 'utf-8').includes('"kind":"compaction"'));
   });
+
+  it('摘要回退（无 lastSummary）按 fallback 落库且不推进基线，提示真实原因', async () => {
+    jest.mocked(compactHistoryForModelSend).mockResolvedValue({
+      items: [],
+      level: 'summary',
+      retainedFrom: 1,
+      fallbackSummaryText: '兜底原文摘录内容',
+      summaryFallbackReason: '历史摘要失败：finishReason: length',
+    });
+    const threadId = await createThread();
+    seedThreadMessages(threadId);
+    await runCompact(threadId);
+    const messages = readSnapshot().messages[threadId] ?? [];
+    const card = messages.find(
+      (m) => (m.meta as { compaction?: { level?: string } } | undefined)?.compaction,
+    );
+    // info 回退摘要按 fallback 级落库（不再因缺 lastSummary 报「摘要生成失败」）
+    expect(
+      (card?.meta as { compaction?: { level?: string } } | undefined)?.compaction?.level,
+    ).toBe('fallback');
+    expect(card?.content ?? '').toContain('兜底原文摘录内容');
+    // info 回退不推进跨轮摘要基线，下轮重新生成真摘要
+    expect(readSnapshot().compactState[threadId]).toBeUndefined();
+    // info 命令回执为用户可读成功文案 + 真实回退原因
+    const reply = messages
+      .filter(
+        (m) =>
+          m.role === 'assistant' &&
+          (m.meta as { compactCommand?: boolean } | undefined)?.compactCommand,
+      )
+      .map((m) => {
+        try {
+          const parsed = JSON.parse(m.content) as { parts?: Array<{ text?: string }> };
+          return (parsed.parts ?? []).map((part) => part.text ?? '').join('');
+        } catch {
+          return m.content;
+        }
+      })
+      .join('\n');
+    expect(reply).toContain('已从模型上下文移除');
+    expect(reply).toContain('回退为原文摘录');
+    expect(reply).toContain('截断');
+    expect(reply).not.toContain('摘要生成失败');
+  });
 });

@@ -11,6 +11,10 @@ export interface RunCliOptions {
   timeoutMs: number;
   /** 进程启动后回调（暴露句柄供取消与退出收割） */
   onSpawn?: (child: ChildProcess) => void;
+  /** 标准输出增量回调（进度解析用） */
+  onStdout?: (chunk: string) => void;
+  /** 标准错误增量回调（进度解析用） */
+  onStderr?: (chunk: string) => void;
 }
 
 // info 运行结果
@@ -48,10 +52,14 @@ export function runCliProcess(cliPath: string, args: string[], options: RunCliOp
       }
     }, options.timeoutMs);
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+      const text = chunk.toString();
+      stdout += text;
+      options.onStdout?.(text);
     });
     child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
+      const text = chunk.toString();
+      stderr += text;
+      options.onStderr?.(text);
     });
     child.on('error', (error) => {
       if (!settled) {

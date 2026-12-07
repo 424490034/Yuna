@@ -5,9 +5,11 @@
  * 3. 距离底部/贴底判定口径不变。
  */
 import {
+	deriveKeepActualBottomIntent,
 	derivePinnedBottomIntent,
 	measureMessagesScroll,
 	resolveContentBottomFromGeometry,
+	resolveScrollFollowTarget,
 	type MessagesContentBottomGeometry,
 } from '../useMessagesScroll';
 
@@ -73,5 +75,52 @@ describe('derivePinnedBottomIntent', () => {
 	it('布局变化保持原有贴底意图', () => {
 		expect(derivePinnedBottomIntent(true, { nearBottom: false }, 'layout')).toBe(true);
 		expect(derivePinnedBottomIntent(false, { nearBottom: false }, 'programmatic')).toBe(false);
+	});
+});
+
+describe('用户拖到实际底部后的跟随目标', () => {
+	it('实际底部意图生效时，目标不得低于实际可滚动底部', () => {
+		expect(
+			resolveScrollFollowTarget({
+				contentBottomScroll: 700,
+				viewportScrollHeight: 1200,
+				viewportClientHeight: 400,
+				keepActualBottom: true,
+			}),
+		).toBe(800);
+	});
+
+	it('未建立实际底部意图时仍按内容底，避免进入尾部装饰空白', () => {
+		expect(
+			resolveScrollFollowTarget({
+				contentBottomScroll: 700,
+				viewportScrollHeight: 1200,
+				viewportClientHeight: 400,
+				keepActualBottom: false,
+			}),
+		).toBe(700);
+	});
+
+	it('内容底低于实际底部时取内容底', () => {
+		expect(
+			resolveScrollFollowTarget({
+				contentBottomScroll: 900,
+				viewportScrollHeight: 1200,
+				viewportClientHeight: 400,
+				keepActualBottom: true,
+			}),
+		).toBe(900);
+	});
+
+	it('仅用户滚动或程序化落到底部时建立实际底部意图', () => {
+		expect(deriveKeepActualBottomIntent(false, { atActualBottom: true }, 'user')).toBe(true);
+		expect(deriveKeepActualBottomIntent(true, { atActualBottom: false }, 'user')).toBe(false);
+		expect(deriveKeepActualBottomIntent(false, { atActualBottom: true }, 'programmatic')).toBe(
+			true,
+		);
+		expect(deriveKeepActualBottomIntent(false, { atActualBottom: true }, 'layout')).toBe(false);
+		expect(deriveKeepActualBottomIntent(true, { atActualBottom: false }, 'programmatic')).toBe(
+			true,
+		);
 	});
 });

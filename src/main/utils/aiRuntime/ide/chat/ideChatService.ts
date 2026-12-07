@@ -42,6 +42,7 @@ import { resolveProviderApiKey } from '../../core/localBackendUrlCore';
 import { transcribeVoiceFile } from '../voice/voiceFileTranscription';
 import { synthesizeTtsFile } from '../voice/ttsFileSynthesis';
 import { playWavFile } from '../voice/ttsEngines/playAudio';
+import { registerSpeechRewriteConfigResolver } from '../voice/speechRewriteRunner';
 import { ocrModelPaths } from '../../inference/ocrModelPaths';
 import { ocrInferenceService } from '../../inference/OcrInferenceService';
 import { fileProcessingService } from '../../inference/FileProcessingService';
@@ -418,7 +419,7 @@ import {
   type ReviewPolicy,
   type ReviewState,
 } from './reviewPolicyCore';
-import { buildAdvisorProjectContextBlock, composeAdvisorSystemPrompt } from '../advisors/advisorContextCore';
+import { buildAdvisorMemoryContextBlock, buildAdvisorProjectContextBlock, composeAdvisorSystemPrompt } from '../advisors/advisorContextCore';
 import { matchAdvisorRosterEntry, resolveRosterAdvisorEntries } from '../advisors/advisorRosterCore';
 import { buildAdvisorScopeKey, type AdvisorSessionKind } from '../advisors/advisorScopeCore';
 import type {
@@ -3519,7 +3520,7 @@ async function generateHistorySummary(
   customInstructions?: string,
   /** 折叠预算（主链透传；缺省按默认窗口与 reserve 推导） */
   budget?: SummaryFoldBudget,
-): Promise<{ text: string; isFallback: boolean } | null> {
+): Promise<{ text: string; isFallback: boolean; failureReason?: string } | null> {
   // info 空历史短路：摘要区间为空时无内容可摘要，禁止空跑 LLM 生成空摘要
   if (history.length === 0) {
     return null;
@@ -3531,7 +3532,9 @@ async function generateHistorySummary(
       HISTORY_SUMMARY_HALF_OPEN_INTERVAL_MS;
     if (!halfOpen) {
       const fallback = buildExtractiveHistoryFallback(history);
-      return fallback ? { text: fallback, isFallback: true } : null;
+      return fallback
+        ? { text: fallback, isFallback: true, failureReason: 'summary-circuit-open' }
+        : null;
     }
   }
   // info 折叠预算：显式 summaryMaxTokens 优先，缺省按默认 reserve 推导
@@ -3643,7 +3646,13 @@ async function generateHistorySummary(
       `[ide-agent] 历史摘要生成失败: ${err instanceof Error ? err.message : String(err)}；连续失败=${historySummaryConsecutiveFailures}`,
     );
     const fallback = buildExtractiveHistoryFallback(history);
-    return fallback ? { text: fallback, isFallback: true } : null;
+    return fallback
+      ? {
+          text: fallback,
+          isFallback: true,
+          failureReason: err instanceof Error ? err.message : String(err),
+        }
+      : null;
   }
 }
 
@@ -4551,6 +4560,13 @@ export async function compactHistoryForModelSend(
   nonMessagePrefixTokens?: number;
   /** 手动压缩无操作原因（/compact 精确回显） */
   skipReason?: CompactionNoOpReason;
+  /**
+   * 摘要回退原文（LLM 失败/截断/质量拒绝时的 extractive 摘录）。
+   * 仅手动压缩落库兜底用：按 fallback 级落库且不推进跨轮摘要基线。
+   */
+  fallbackSummaryText?: string;
+  /** 摘要回退原因（可观测；透传手动压缩说明） */
+  summaryFallbackReason?: string;
 }> {
   // info token 上限 = 设置域命中覆盖值；覆盖值不低于上下文窗口时视为无效（压缩永不触发），回落窗口公式；
   // info 缺省沿用有效上下文窗口公式（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
@@ -4988,15 +5004,20 @@ export async function compactHistoryForModelSend(
   }
   // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
   const summaryEnabled = summaryCapable;
-  // info 手动 focus 指令要求重新生成摘要，禁止复用旧摘要（否则用户指令被静默忽略）
+  // info 手动 focus 指令要求重新生成摘要，禁止复用旧摘要（否则用户指令被静默忽略）；
+  // info 手动 /compact（manualCommand）同样强制重新生成：显式压缩不复用旧摘要，
+  // info 避免 delta 合并失败/旧摘要不覆盖增量时把用户显式压缩变成「无操作/误报失败」
   const needRegen =
     summaryEnabled &&
-    (focusInstructions.length > 0 ||
+    (manualCommand === true ||
+      focusInstructions.length > 0 ||
       shouldRegenerateSummary(cachedSummary, history, tokenLimit));
   // info L2：缓存复用（含 delta 增量合并）或当前会话模型生成摘要
   // info isFallback：extractive 兜底文本仅本次发送生效，不持久化为跨轮摘要（失败不产出正式摘要）
   let summaryText: string | null = null;
   let summaryIsFallback = false;
+  // info 摘要回退原因（截断/空/质量拒绝/熔断），供手动压缩精确回显
+  let summaryFallbackReason: string | undefined;
   if (summaryEnabled && !needRegen && cachedSummary?.lastSummary) {
     // info 复用路径：对缓存未覆盖的增量区间做 delta 摘要合并（任何情况不丢未摘要区间）；
     // info 无增量或增量过小时直接复用缓存摘要——增量过小就合并会使摘要全文每轮重写
@@ -5026,13 +5047,19 @@ export async function compactHistoryForModelSend(
         summaryText = merged;
       } else {
         // info delta 合并失败或未通过质量评审：旧摘要 + 增量原文 + 保留窗口直组（不丢信息）；
-        // info 基线不推进（不回传 summarizedUpTo/lastSummary），下轮重试 delta 合并
+        // info 基线不推进（不回传 summarizedUpTo/lastSummary），下轮重试 delta 合并。
+        // info 回传 merge-failed 原因而非裸 level=summary：手动压缩据此精确回显，不再误报「摘要生成失败」
         const items: IdeChatHistoryItem[] = [
           { role: 'user', content: `[历史摘要]\n${cachedSummary.lastSummary}` },
           ...increment,
           ...history.slice(recentKeepStart),
         ];
-        return { items, level: 'summary' };
+        return {
+          items,
+          level: 'summary',
+          skipReason: 'merge-failed',
+          summaryFallbackReason: 'merge-failed',
+        };
       }
     } else {
       summaryText = cachedSummary.lastSummary;
@@ -5052,12 +5079,18 @@ export async function compactHistoryForModelSend(
       summaryText = generated.text;
       // info 质量评审门：拒绝的草稿（未有效压缩/反向膨胀）本轮照用但不持久化
       // info （与 fallback 同语义——不推进基线、不回传 lastSummary，下轮重新生成）
-      summaryIsFallback =
-        generated.isFallback ||
+      const qualityRejected =
         reviewSummaryDraft(
           buildSummaryQualitySource(history.slice(0, history.length - recentKeep)),
           generated.text,
         ).verdict === 'rejected';
+      summaryIsFallback = generated.isFallback || qualityRejected;
+      if (summaryIsFallback) {
+        // info 回退原因优先取摘要模型失败原文（截断/空/接口错误），其次质量评审
+        summaryFallbackReason = generated.isFallback
+          ? (generated.failureReason ?? 'summary-llm-failed')
+          : 'quality-rejected';
+      }
     }
   }
   if (plannedMethods.includes('shake') && summaryText === null) {
@@ -5133,6 +5166,13 @@ export async function compactHistoryForModelSend(
       : {}),
     ...(result.level === 'fallback' ? { method: 'compacted' as const } : {}),
     ...(result.level === 'budget' ? { method: 'shake' as const } : {}),
+    // info 摘要回退文本 + 原因：仅手动 /compact 落库兜底消费（按 fallback 级落库、不推进跨轮基线）
+    ...(summaryIsFallback && summaryText
+      ? { fallbackSummaryText: summaryText }
+      : {}),
+    ...(summaryIsFallback && summaryFallbackReason
+      ? { summaryFallbackReason }
+      : {}),
   };
 }
 
@@ -19933,6 +19973,23 @@ export function resolveIdeAuxiliaryModelConfig(
   return resolution.config;
 }
 
+// info 朗读口语化改写配置解析：辅助服务显式关闭时不改写；优先 speech 专用角色，回退 summary 与默认模型
+registerSpeechRewriteConfigResolver((threadId) => {
+  if (readIdeAuxiliaryModelPolicy().auxiliary === 'off') {
+    return null;
+  }
+  const dedicated = resolveIdeAuxiliaryModelConfig('speech', threadId);
+  if (dedicated) {
+    return dedicated;
+  }
+  const auxiliary = resolveIdeAuxiliaryModelConfig('summary', threadId);
+  if (auxiliary) {
+    return auxiliary;
+  }
+  const fallback = resolveIdeModelRuntimeConfig(undefined, threadId, undefined, 'speech-rewrite');
+  return fallback.ok && 'config' in fallback ? fallback.config : null;
+});
+
 /** 辅助角色模型解析结果（含实际命中的条目 id 与展示名，供需要展示继承结果的消费方使用） */
 export interface IdeAuxiliaryModelSelection {
   /** 实际命中的模型条目 id（显式配置或回退默认/全局模型） */
@@ -21109,7 +21166,44 @@ async function extractMemoriesAfterTurn(params: {
         sourceText,
         sessionId: params.threadKey,
       });
-      await drainDecisionQueue(memoryDir);
+      const drainResult = await drainDecisionQueue(memoryDir);
+      // info 决策三文件巩固（OMP 口径）：本轮有新决策并入 decisions.md 时，重建 architecture/product/style 投影
+      if (drainResult.merged > 0) {
+        try {
+          const { runDecisionConsolidation } = await import(
+            '../memory/memoryDecisionConsolidationService'
+          );
+          const consolidation = await runDecisionConsolidation({
+            memoryDir,
+            generate: async (genInput) => {
+              const generated = await generateText({
+                // info 决策巩固为一次性调用：支持的 provider 关闭写缓存
+                model: createLanguageModel(buildOneshotModelConfig(params.config)),
+                system: genInput.system,
+                prompt: genInput.prompt,
+                maxOutputTokens: genInput.maxOutputTokens,
+                temperature: genInput.temperature,
+                abortSignal: extractionSignal,
+              });
+              return generated.text;
+            },
+          });
+          if (consolidation.ok) {
+            aiLogger.info(
+              `[ide-agent] 决策三文件巩固: files=${consolidation.writtenFiles.join(',')}, conflicts=${consolidation.conflicts}`,
+            );
+          } else {
+            aiLogger.warn(
+              `[ide-agent] 决策三文件巩固未完成: ${consolidation.error ?? 'unknown'}`,
+            );
+          }
+        } catch (err) {
+          // info 巩固失败不阻断抽取结算（decisions.md 保持原状，下轮重试）
+          aiLogger.warn(
+            `[ide-agent] 决策三文件巩固失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
       // info 记忆目录巩固重写：仅在存在相近主题或超长文件时调用模型；失败自动降级规则合并；
       // info 重写走有界重试（预算跨组固定总额，不因换组重置），耗尽后由服务直达确定性降级
       try {
@@ -24044,7 +24138,11 @@ export async function runIdeChatTurn(
     // info 线程挂 enabled goal 时拼 <goal-mode-context>（active/budget-limit）；续跑轮追加 <goal-continuation>
     const goalRuntimeRef = getGoalModeRuntimeForThread(threadId);
     const goalSection = goalRuntimeRef
-      ? buildGoalInjectionSection(goalRuntimeRef.peekState(), options.goalContinuation === true)
+      ? buildGoalInjectionSection(
+          goalRuntimeRef.peekState(),
+          options.goalContinuation === true,
+          getTodos(threadId),
+        )
       : '';
     // info 通用续跑 nudge 段（续跑轮非空）：与 goal 段并列注入最后一条 user 消息（transient，不落历史）
     const continuationSection = buildContinuationNudgeSection(options);
@@ -28223,16 +28321,20 @@ export async function runIdeChatTurn(
         if (!advisorConfig || !basePrompt) {
           return;
         }
+        const advisorContextLoader = await import('../advisors/advisorContextLoader');
         const contextBlock = buildAdvisorProjectContextBlock(
-          await (
-            await import('../advisors/advisorContextLoader')
-          ).loadAdvisorContextFiles(workspaceRoot),
+          await advisorContextLoader.loadAdvisorContextFiles(workspaceRoot),
+        );
+        // info 注入项目长期记忆摘要（背景知识、可能过期、以对话为准），让旁审具备项目知识
+        const memoryBlock = buildAdvisorMemoryContextBlock(
+          await advisorContextLoader.loadAdvisorMemorySummary(workspaceRoot),
         );
         const systemPrompt = composeAdvisorSystemPrompt({
           base: basePrompt,
           globalInstructions: reviewRoster?.instructions ?? '',
           entryInstructions: reviewEntry?.instructions ?? '',
           contextBlock,
+          memoryBlock,
         });
         // info advisor 工具名按名册收敛（未声明回落只读白名单，大小写不敏感且只保留实际工具）
         const advisorToolNames = resolveAdvisorToolNames(

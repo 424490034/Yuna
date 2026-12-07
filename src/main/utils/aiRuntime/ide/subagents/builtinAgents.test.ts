@@ -74,4 +74,14 @@ describe('IDE 内置子代理', () => {
   it('按名称匹配且大小写不敏感', () => {
     expect(matchSubagentByType(IDE_BUILTIN_SUBAGENTS, 'REVIEWER')?.name).toBe('reviewer');
   });
+
+  it('内置 init 代理存在、可写 AGENTS.md 且可派生 scout', () => {
+    const init = IDE_BUILTIN_SUBAGENTS.find((def) => def.name === 'init');
+    expect(init?.enabled).toBe(true);
+    expect(init?.origin).toBe('builtin');
+    expect(init?.tools).toContain('write');
+    expect(init?.tools).toContain('grep');
+    expect(init?.spawns).toBe('scout');
+    expect(init?.instructions).toContain('AGENTS.md');
+  });
 });

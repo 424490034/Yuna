@@ -114,8 +114,12 @@ export type AppShellOverlaysProps = {
 	removeWorkspaceFromSidebar: (path: string) => void;
 	/** 从「···」菜单为该工作区绑定子项目（打开目录选择） */
 	onBindReferenceFromMenu: (path: string) => void;
-	/** 后台任务抽屉（编辑器对话栏更多菜单入口） */
+	/** 后台任务抽屉（编辑器对话栏更多菜单与回复操作栏入口） */
 	asyncJobsDrawerOpen: boolean;
+	/** 抽屉会话过滤：null 表示全局 */
+	asyncJobsThreadId: string | null;
+	/** 抽屉定位任务 id */
+	asyncJobsFocusJobId: string | null;
 	handleCloseAsyncJobsDrawer: () => void;
 	/** 打开工作区 */
 	workspacePickerOpen: boolean;
@@ -262,6 +266,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	removeWorkspaceFromSidebar,
 	onBindReferenceFromMenu,
 	asyncJobsDrawerOpen,
+	asyncJobsThreadId,
+	asyncJobsFocusJobId,
 	handleCloseAsyncJobsDrawer,
 	workspacePickerOpen,
 	handleCloseWorkspacePicker,
@@ -452,7 +458,11 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 			{asyncJobsDrawerOpen ? (
 				<section className="ref-drawer ref-drawer--async-jobs">
 					<div className="ref-drawer-async-jobs-body">
-						<AsyncJobsPanel onClose={handleCloseAsyncJobsDrawer} />
+						<AsyncJobsPanel
+							onClose={handleCloseAsyncJobsDrawer}
+							threadId={asyncJobsThreadId ?? undefined}
+							focusJobId={asyncJobsFocusJobId}
+						/>
 					</div>
 				</section>
 			) : null}

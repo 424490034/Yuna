@@ -33,7 +33,13 @@ export function createSpawnSubagentTool(options: SpawnSubagentToolOptions): AnyA
 
   return {
     name: 'spawn_subagent',
-    description: `调用子智能体处理特定子任务。子智能体独立上下文，结果聚合返回。同轮可多次调用实现并行。可调用的子智能体：${listCallableAgentNames()}。`,
+    description: `调用子智能体处理特定子任务。子智能体独立上下文，结果聚合返回。同轮可多次调用实现并行。可调用的子智能体：${listCallableAgentNames()}。
+
+task 必须自包含（子智能体无主对话历史），使用三段式格式，缺任一视为不合格：
+# Target     ← 精确文件与符号；显式非目标
+# Change     ← 逐步增删改；涉及的 API 与模式
+# Acceptance ← 可观测结果；不要写全项目级命令
+一句话任务或缺少验收标准一律不合格；背景、约束、跨任务契约必须写进 task，不要留给子智能体自行协商。`,
     parameters: {
       type: 'object',
       properties: {
@@ -43,7 +49,8 @@ export function createSpawnSubagentTool(options: SpawnSubagentToolOptions): AnyA
         },
         task: {
           type: 'string',
-          description: '子任务描述，必须详细完整（子智能体无主对话上下文）',
+          description:
+            '子任务描述，必须自包含（子智能体无主对话上下文）。使用 # Target / # Change / # Acceptance 三段式；禁止一句话或缺少验收标准。',
         },
       },
       required: ['agentId', 'task'],

@@ -19,6 +19,8 @@ describe('resolveBuiltinSlashCommand', () => {
     expect(resolveBuiltinSlashCommand('/转写 a.wav')?.name).toBe('transcribe');
     expect(resolveBuiltinSlashCommand('/review')?.name).toBe('review');
     expect(resolveBuiltinSlashCommand('/审查 认证模块')?.name).toBe('review');
+    expect(resolveBuiltinSlashCommand('/guided-goal 做一个登录页')?.name).toBe('guided-goal');
+    expect(resolveBuiltinSlashCommand('/引导目标 做一个登录页')?.name).toBe('guided-goal');
   });
 
   it('保留参数并过滤空词元', () => {
@@ -82,6 +84,7 @@ describe('listBuiltinSlashCommands', () => {
       'context',
       'debugbundle',
       'export',
+      'guided-goal',
       'loop',
       'pause',
       'resume',

@@ -15,6 +15,7 @@ import 'dayjs/locale/zh-cn';
 import store from '../src/reducers';
 import { GlobalConfigProvider } from '../src/providers/globalConfig';
 import { WallpaperPage } from '../src/features/wallpaper';
+import { FileeTaskProgressLayer } from '../src/features/wallpaper/themes/macos/components/FileeTaskProgress';
 import { getAllColorRegister } from '../src/utils/color';
 import { UserThemeProvider, useUserThemeContext } from '../src/providers/userThemeConfig';
 
@@ -38,6 +39,7 @@ const ThemedWallpaper = () => {
   return (
     <ThemeVars className={themeClassName}>
       <WallpaperPage />
+      <FileeTaskProgressLayer />
     </ThemeVars>
   );
 };

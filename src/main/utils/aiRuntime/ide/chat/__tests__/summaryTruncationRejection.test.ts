@@ -113,6 +113,11 @@ describe('摘要截断拒绝入口', () => {
     );
     // info 截断摘要不得作为 lastSummary 落库
     expect(compacted.lastSummary).toBeUndefined();
+    // info 但应按 fallback 透出回退原文与原因，供手动 /compact 兜底落库而非误报失败
+    expect(compacted.level).toBe('summary');
+    expect(compacted.fallbackSummaryText).toBeDefined();
+    expect(compacted.retainedFrom).toBeGreaterThan(0);
+    expect(compacted.summaryFallbackReason ?? '').toMatch(/length|截断/);
     expect(compacted.items.map((item) => item.content).join('\n')).not.toContain(
       TRUNCATED_MARKER,
     );
@@ -140,9 +145,41 @@ describe('摘要截断拒绝入口', () => {
     );
     // info 合并失败回退为「旧摘要 + 增量原文 + 保留尾部」，不产出新摘要基线
     expect(compacted.lastSummary).toBeUndefined();
+    // info 增量合并失败回传 merge-failed 原因（不再裸 level=summary 无载荷），供 /compact 精确回显
+    expect(compacted.fallbackSummaryText).toBeUndefined();
+    expect(compacted.retainedFrom).toBeUndefined();
+    expect(compacted.skipReason).toBe('merge-failed');
+    expect(compacted.summaryFallbackReason).toBe('merge-failed');
     expect(compacted.items[0]?.content).toContain(PREVIOUS_SUMMARY);
     expect(compacted.items.map((item) => item.content).join('\n')).not.toContain(
       TRUNCATED_MARKER,
     );
+  });
+
+  it('手动 /compact（manualCommand）强制重新生成摘要，跳过 delta 复用', async () => {
+    generateTextMock().mockResolvedValue({
+      content: [{ type: 'text', text: '新的完整摘要：任务目标与关键决策' }],
+      finishReason: 'stop',
+    });
+    const history = [
+      ...historyWithTurns(2),
+      { role: 'user' as const, content: '增量内容'.repeat(3_000) },
+      { role: 'assistant' as const, content: '已处理增量内容'.repeat(1_000) },
+      ...historyWithTurns(4),
+    ];
+    const compacted = await compactHistoryForModelSend(
+      history,
+      summaryConfig,
+      CONTEXT_WINDOW,
+      { summarizedUpTo: 0, lastSummary: PREVIOUS_SUMMARY, lastSummaryAt: 1 },
+      undefined,
+      MAX_OUTPUT,
+      true,
+      // info manualCommand=true：手动 /compact 不复用旧摘要，强制走新鲜摘要生成
+      true,
+    );
+    expect(generateTextMock()).toHaveBeenCalled();
+    expect(compacted.lastSummary).toBe('新的完整摘要：任务目标与关键决策');
+    expect(compacted.fallbackSummaryText).toBeUndefined();
   });
 });

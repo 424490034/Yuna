@@ -19,6 +19,13 @@ function renderSearch() {
 }
 
 describe('设置页全局搜索框', () => {
+	it('搜索字段使用独立样式类，避免与搜索设置面板字段布局冲突', () => {
+		const { input } = renderSearch();
+
+		expect(input.closest('.ref-settings-global-search-field')).not.toBeNull();
+		expect(input.closest('.ref-settings-search-field')).toBeNull();
+	});
+
 	it('按标题命中并展示页面分组', async () => {
 		const { input } = renderSearch();
 		fireEvent.change(input, { target: { value: '外观' } });

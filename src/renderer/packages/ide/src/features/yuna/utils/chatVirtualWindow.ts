@@ -73,16 +73,3 @@ export function resolveTrimmedWindowStart(params: ChatWindowTrimParams): number 
 	}
 	return Math.max(startIndex, nextStart);
 }
-
-export type ChatRowLazyVisibilityParams = {
-	/** 是否处于当前吸顶的用户行：吸顶需要真实绘制，禁止惰性布局 */
-	isStickyRow: boolean;
-};
-
-/**
- * 历史行正文是否启用 content-visibility 惰性布局。
- * 吸顶用户行必须保持真实绘制；其余行由浏览器按视口距离自动决定是否渲染。
- */
-export function shouldUseLazyRowVisibility(params: ChatRowLazyVisibilityParams): boolean {
-	return !params.isStickyRow;
-}

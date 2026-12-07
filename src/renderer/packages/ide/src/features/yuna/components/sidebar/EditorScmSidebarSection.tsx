@@ -348,11 +348,11 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		}
 		return list;
 	}, [mainRepoHidden, mainRepoName, visibleReferenceFolders, referenceIsRepo]);
-	/** 刷新仓库状态（缺省主项目 + 全部参考根；指定根时仅刷新该根） */
+	/** 刷新仓库状态（缺省主项目 + 全部参考根；指定根时仅刷新该根；force 跳过快照门禁） */
 	const refreshRepoStatus = useCallback(
-		(rootKey?: string) => {
+		(rootKey?: string, force = false) => {
 			if (!rootKey || rootKey === MAIN_ROOT_KEY) {
-				void refreshGit();
+				void refreshGit({ force });
 			}
 			if (!rootKey) {
 				for (const ref of referenceFolders) {
@@ -373,7 +373,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		const onRefreshRoot = (event: Event) => {
 			const rootKey = (event as CustomEvent<{ rootKey?: string }>).detail?.rootKey;
 			if (rootKey) {
-				refreshRepoStatus(rootKey);
+				refreshRepoStatus(rootKey, true);
 			}
 		};
 		window.addEventListener('yuna:scm-refresh-root', onRefreshRoot);
@@ -391,7 +391,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 			message?: string;
 		};
 		if (r?.ok === true) {
-			refreshRepoStatus(MAIN_ROOT_KEY);
+			refreshRepoStatus(MAIN_ROOT_KEY, true);
 			setRepoRefreshSignal((value) => value + 1);
 			return;
 		}
@@ -526,7 +526,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	// 标题动作成功后刷新仓库状态与 Repositories 分节
 	const refreshAfterTitleAction = useCallback(
 		(rootKey: string) => {
-			refreshRepoStatus(rootKey);
+			refreshRepoStatus(rootKey, true);
 			setRepoRefreshSignal((value) => value + 1);
 		},
 		[refreshRepoStatus],
@@ -601,8 +601,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							aria-label={t('app.explorerRefreshAria')}
 							title={t('common.refresh')}
 							onClick={() => {
-								// info 刷新主项目与全部参考根的只读状态，并驱动 Repositories 分节重拉工件
-								refreshRepoStatus();
+								// info 手动刷新必须跳过快照门禁，确保提交后残留改动立即清除
+								refreshRepoStatus(undefined, true);
 								setRepoRefreshSignal((value) => value + 1);
 							}}
 						>
@@ -719,8 +719,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								onCheckoutBranch={(name) => void scmActions.checkoutBranch(name)}
 								actions={scmActions}
 								onRefresh={() => {
-									// info 组头刷新与顶栏同语义：重拉全部状态并驱动 Repositories 分节刷新
-									refreshRepoStatus();
+									// info 组头刷新与顶栏同语义：强制重拉全部状态并驱动 Repositories 分节刷新
+									refreshRepoStatus(undefined, true);
 									setRepoRefreshSignal((value) => value + 1);
 								}}
 								onOpenFile={onExplorerOpenFile}

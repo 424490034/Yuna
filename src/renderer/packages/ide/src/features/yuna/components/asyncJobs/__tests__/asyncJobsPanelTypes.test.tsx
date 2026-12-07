@@ -84,4 +84,22 @@ describe('AsyncJobsPanel 任务类型', () => {
     expect(headMain?.querySelector('.ref-async-job-type')?.textContent).toBe('求值');
     expect(headMain?.querySelector('.ref-async-job-title')?.textContent).toBe('npm test');
   });
+
+  it('focusJobId 高亮并展开对应任务行', () => {
+    useJobs([
+      makeJob({ id: 'job_1', status: 'completed' }),
+      makeJob({ id: 'job_2', status: 'completed', label: '目标任务' }),
+    ]);
+    const { container } = render(
+      <I18nProvider>
+        <AsyncJobsPanel focusJobId="job_2" />
+      </I18nProvider>,
+    );
+    const focused = container.querySelector('[data-job-id="job_2"]');
+    expect(focused?.classList.contains('is-focused')).toBe(true);
+    expect(container.querySelector('[data-job-id="job_1"]')?.classList.contains('is-focused')).toBe(false);
+    expect(
+      focused?.querySelector('.ref-async-job-action')?.getAttribute('aria-expanded'),
+    ).toBe('true');
+  });
 });

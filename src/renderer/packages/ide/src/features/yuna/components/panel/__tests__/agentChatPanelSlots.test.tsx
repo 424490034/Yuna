@@ -1,12 +1,13 @@
 /**
  * AgentChatPanel 四个通用插槽契约：
  * headerExtra / aboveMessages / senderPrefix / footer 分别落在预期容器内；
- * 未传宿主插槽时不渲染宿主扩展节点，既有 DOM 结构保持不变（头部保留内置会话信息入口）。
+ * 未传宿主插槽时不渲染宿主扩展节点；会话信息入口位于每条助手消息操作栏。
  */
 import { createRef } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AgentChatPanel, type AgentChatPanelProps } from '../AgentChatPanel';
 import { I18nProvider } from '../../../i18n';
+import type { ChatMessage } from '../../../types/threadTypes';
 
 // 富输入依赖 react-dom/server，与插槽契约无关，替换为空壳
 jest.mock('../ComposerRichInput', () => ({
@@ -199,17 +200,55 @@ it('editor-rail 空态：hero 输入区渲染 senderPrefix，header/above 插入
 	expect(prefixWrap?.nextElementSibling?.classList.contains('ref-plus-anchor')).toBe(true);
 });
 
-it('不传宿主插槽时仅保留内置会话信息入口', () => {
-	const { container } = renderPanel();
-	const headerWrap = container.querySelector('.ref-chat-header-extra');
-	// info 有会话时头部固定渲染内置会话信息入口
-	expect(headerWrap?.querySelector('.ref-session-info-trigger')).not.toBeNull();
+it('不传宿主插槽时不渲染头部扩展，会话信息入口落在每条助手消息操作栏', () => {
+	const messages: ChatMessage[] = [
+		{ id: 'a-1', role: 'assistant', content: '回复一' },
+		{ id: 'a-2', role: 'assistant', content: '回复二' },
+	];
+	const { container } = renderPanel({ persistedMessages: messages });
+	expect(container.querySelector('.ref-chat-header-extra')).toBeNull();
+	const triggers = container.querySelectorAll(
+		'.ref-msg-actions-row .ref-turn-actions__btn[aria-label="agent.sessionInfo.trigger"]',
+	);
+	expect(triggers).toHaveLength(2);
 	expect(container.querySelector('.ref-chat-above-messages')).toBeNull();
 	expect(container.querySelector('.ref-composer-sender-prefix')).toBeNull();
 	expect(container.querySelector('.ref-composer-footer')).toBeNull();
 	// 既有结构不受影响
 	expect(container.querySelector('.ref-messages')).not.toBeNull();
 	expect(container.querySelector('.ref-capsule')).not.toBeNull();
+});
+
+it('后台任务结果不渲染内联卡片，入口落在后台结果触发的回复操作栏', () => {
+	const messages: ChatMessage[] = [
+		{ id: 'u-1', role: 'user', content: '开始' },
+		{ id: 'a-1', role: 'assistant', content: '普通回复' },
+		{
+			id: 'u-job',
+			role: 'user',
+			content: '后台任务输出',
+			meta: {
+				asyncJob: {
+					jobId: 'job-1',
+					type: 'bash',
+					status: 'completed',
+					startTime: 1,
+					label: 'pnpm test',
+					initiatesTurn: true,
+				},
+			},
+		},
+		{ id: 'a-2', role: 'assistant', content: '后台结果回复' },
+	];
+	const onOpenAsyncJobs = jest.fn();
+	const { container } = renderPanel({ persistedMessages: messages, onOpenAsyncJobs });
+	expect(container.querySelector('.ref-msg-aside')).toBeNull();
+	const triggers = container.querySelectorAll(
+		'.ref-msg-actions-row [data-async-job-id="job-1"]',
+	);
+	expect(triggers).toHaveLength(1);
+	fireEvent.click(triggers[0] as HTMLElement);
+	expect(onOpenAsyncJobs).toHaveBeenCalledWith('job-1');
 });
 
 // editor-rail 有会话：底部控件行与 Agent 页面保持一致

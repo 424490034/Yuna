@@ -6,6 +6,7 @@ import * as shellLayoutStorage from '../shellLayoutStorage';
 import * as preferencesSettings from '../../../utils/preferencesSettings';
 
 jest.mock('../../../utils/localStore', () => ({
+	hydrateLocalStore: jest.fn(async () => undefined),
 	writeLocal: jest.fn(),
 	readLocal: jest.fn(() => null),
 }));

@@ -243,7 +243,9 @@ export function EditorTabItem({
 				/>
 			</div>
 			{showDot ? (
-				<span className="ref-tab-dot ref-tab-dot--action" aria-label={i18n?.t('editor.unsavedAria') ?? 'unsaved'} />
+				<span className="ref-tab-dot-slot" aria-label={i18n?.t('editor.unsavedAria') ?? 'unsaved'}>
+					<span className="ref-tab-dot" aria-hidden />
+				</span>
 			) : null}
 			<button
 				type="button"

@@ -48,4 +48,9 @@ describe('normalizeRoleModelSettings', () => {
 		});
 		expect(normalizeRoleModelSettings({ plugin: '   ' })).toEqual({});
 	});
+
+	it('speech 角色保留并去空白', () => {
+		expect(normalizeRoleModelSettings({ speech: ' m-speech ' })).toEqual({ speech: 'm-speech' });
+		expect(normalizeRoleModelSettings({ speech: '   ' })).toEqual({});
+	});
 });

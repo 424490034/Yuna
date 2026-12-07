@@ -35,6 +35,7 @@ const BoardShell = styled.div<{ $x: number; $y: number }>`
   background: color-mix(in srgb, var(--void-bg-1) 96%, transparent);
   box-shadow: var(--shadow-floating);
   z-index: 100;
+  pointer-events: auto;
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-app-region: no-drag;
 `;

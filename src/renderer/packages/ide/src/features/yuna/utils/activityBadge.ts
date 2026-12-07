@@ -57,3 +57,13 @@ export function aggregateActivityBadge(sources: ActivityBadgeSources): ActivityB
 	}
 	return null;
 }
+
+/**
+ * 解析源代码管理图标角标：仅 SCM 来源允许展示。
+ * 问题/扩展来源的聚合结果不能挂到 SCM 图标，否则无改动时会误显示 999+。
+ * @param badge 三源聚合结果
+ * @returns SCM 角标或 null
+ */
+export function resolveScmActivityBadge(badge: ActivityBadge | null): ActivityBadge | null {
+	return badge?.kind === 'scm' ? badge : null;
+}

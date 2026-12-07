@@ -293,6 +293,40 @@ export function derivePinnedBottomIntent(
 	return previousPinned;
 }
 
+/**
+ * 用户拖到实际滚动底部后，记录“保持实际底部”意图：
+ * 尾部存在 spacer/Brief 等内容时，内容底会高于实际底；若上方图表随后变高，
+ * 仅按内容底计算目标会落在当前 scrollTop 之前，追底循环不再写入，视口便停在历史位置。
+ * 该意图让追底目标至少取实际可滚动底部，只向下补，不向上拉。
+ */
+export function deriveKeepActualBottomIntent(
+	previous: boolean,
+	metrics: { atActualBottom: boolean },
+	source: MessagesScrollSyncSource
+): boolean {
+	if (source === 'user') {
+		return metrics.atActualBottom;
+	}
+	if (source === 'programmatic' && metrics.atActualBottom) {
+		return true;
+	}
+	return previous;
+}
+
+/** 解析追底目标：实际底部意图生效时，不得低于 viewport 的真实可滚动底部 */
+export function resolveScrollFollowTarget(params: {
+	contentBottomScroll: number;
+	viewportScrollHeight: number;
+	viewportClientHeight: number;
+	keepActualBottom: boolean;
+}): number {
+	if (!params.keepActualBottom) {
+		return params.contentBottomScroll;
+	}
+	const actualBottom = Math.max(0, params.viewportScrollHeight - params.viewportClientHeight);
+	return Math.max(params.contentBottomScroll, actualBottom);
+}
+
 export function deriveShowScrollToBottomButton(params: {
 	metrics: Pick<MessagesScrollMetrics, 'canJumpToBottom' | 'distanceFromBottom'>;
 	pinnedBottomIntent: boolean;
@@ -352,6 +386,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	const messagesViewportClientHeightRef = useRef(0);
 	/** 上一次观测到的 scrollTop：用于识别用户主动上滚并立即停止贴底跟随 */
 	const lastObservedScrollTopRef = useRef(0);
+	/** 用户是否已拖到实际滚动底部：图表等异步变高时按实际底部继续跟随 */
+	const keepActualBottomRef = useRef(false);
 	/** 视口 scrollHeight 跟踪（ResizeObserver 内更新，用于内容塌缩检测） */
 	const messagesViewportScrollHeightRef = useRef(0);
 	/** 最近一次内容塌缩记录：null 表示无未决塌缩 */
@@ -482,6 +518,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			if (userScrolledUp) {
 				pinMessagesToBottomRef.current = false;
 			}
+			keepActualBottomRef.current = deriveKeepActualBottomIntent(
+				keepActualBottomRef.current,
+				{ atActualBottom: rawMetrics.clampedTop >= rawMetrics.maxScroll - 1 },
+				effectiveSource
+			);
 			if (suppressScrollToBottomButtonRef.current) {
 				if (metrics.nearBottom || !metrics.canJumpToBottom) {
 					clearScrollToBottomButtonSuppression();
@@ -558,7 +599,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		if (!smooth && (!autoScrollEnabledRef.current || !pinMessagesToBottomRef.current)) {
 			return;
 		}
-		const target = resolveContentBottomFromGeometry(
+		const contentTarget = resolveContentBottomFromGeometry(
 			el,
 			getContentBottomGeometry(el, messagesTrackRef.current),
 			{
@@ -567,6 +608,12 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 					: awaitingReplyRef.current,
 			}
 		);
+		const target = resolveScrollFollowTarget({
+			contentBottomScroll: contentTarget,
+			viewportScrollHeight: el.scrollHeight,
+			viewportClientHeight: el.clientHeight,
+			keepActualBottom: !smooth && keepActualBottomRef.current,
+		});
 		if (smooth) {
 			smooth.frames += 1;
 			const distance = target - el.scrollTop;
@@ -749,6 +796,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		messagesViewportClientHeightRef.current = 0;
 		messagesViewportScrollHeightRef.current = 0;
 		lastObservedScrollTopRef.current = 0;
+		keepActualBottomRef.current = false;
 		scrollShrinkRecoveryRef.current = null;
 		// info 切换会话：清空内容底几何缓存，下一帧按新布局重测
 		contentBottomGeometryCacheRef.current = null;
@@ -792,6 +840,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				}
 				return false;
 			}
+			keepActualBottomRef.current = false;
 			pinMessagesToBottomRef.current = true;
 			// info 恢复贴底同样属于程序化写入：先登记守卫，避免异步 scroll 事件被误判为用户滚动
 			startProgrammaticBottomScrollGuard('auto');
@@ -859,6 +908,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		messagesTrackScrollHeightRef.current = 0;
 		messagesViewportScrollHeightRef.current = 0;
 		lastObservedScrollTopRef.current = 0;
+		keepActualBottomRef.current = false;
 		if (!hasConversation || !autoScrollEnabledRef.current || !pinMessagesToBottomRef.current) {
 			return;
 		}

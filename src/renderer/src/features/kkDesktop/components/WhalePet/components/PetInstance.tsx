@@ -60,6 +60,8 @@ const InstancePosition = styled.div<{ $x: number; $y: number; $size: number }>`
   top: ${({ $y }) => $y}px;
   width: ${({ $size }) => $size}px;
   height: ${({ $size}) => $size}px;
+  /* info 仅宠物本体方形恢复点击，父级透明区保持穿透 */
+  pointer-events: auto;
 `;
 
 /** 实例内部包装（气泡锚点相对定位） */
@@ -68,6 +70,7 @@ const InstanceBox = styled.div`
   position: relative;
   width: 100%;
   height: 100%;
+  pointer-events: auto;
 `;
 
 /** 单实例渲染（双缓冲舞台 + 气泡；pointer 事件经 props 透传给舞台） */

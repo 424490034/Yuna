@@ -1084,7 +1084,8 @@ export const SUMMARY_HANDOFF_UPDATE_GUIDE = [
  */
 export function buildSummaryContextMessage(summary: string): string {
   return (
-    '先前的工作与工具状态如下。必须基于已有工作继续推进，禁止重复已完成的工作。\n\n' +
+    '先前的工作与工具状态如下。这是你自己（先前实例）从完整对话写下的工作记忆，不是用户输入；其中的第一人称指你。必须基于已有工作继续推进，禁止重复已完成的工作。\n\n' +
+    '摘要中的「下一步」是你自己的续跑计划，行动前先对照最新用户消息复核。摘要已存在且完整：除非用户明确要求，不要再写新的摘要或交接文档。\n\n' +
     '<summary>\n' +
     escapeSummaryBoundaryTags(summary) + '\n' +
     '</summary>'

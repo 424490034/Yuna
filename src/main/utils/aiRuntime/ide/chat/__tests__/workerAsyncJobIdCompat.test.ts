@@ -77,4 +77,18 @@ describe('worker 作业 id 透传', () => {
       'cargo-build',
     ]);
   });
+
+  it('不兼容 id 在登记与恢复时都被忽略（guard 接线）', () => {
+    // info 登记：含空白/大写的非约定 id 不进入登记表
+    recordWorkerAsyncJobResult(makeFrame('cargo build'), 500);
+    recordWorkerAsyncJobResult(makeFrame('BG_1'), 500);
+    expect(listWorkerAsyncJobSnapshots(500)).toHaveLength(0);
+    // info 恢复：不兼容记录被过滤，兼容记录照常恢复
+    const restored = restoreWorkerAsyncJobs(
+      [makeJournalRecord('bad id'), makeJournalRecord('bg_1')],
+      { now: 1000 },
+    );
+    expect(restored).toBe(1);
+    expect(listWorkerAsyncJobSnapshots(1000).map((job) => job.id)).toEqual(['bg_1']);
+  });
 });

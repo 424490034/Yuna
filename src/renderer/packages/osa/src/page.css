@@ -25,7 +25,7 @@
 
 @media (max-width: 760px) {
   /* 左边让出菜单按钮（.mobile-menu：离顶 11px、32px 见方），标题和它在同一条线上；说明省掉，操作放不下换到第二行 */
-  .ph { padding: calc(27px - var(--h-md) / 2) 12px 10px 46px; gap: 10px; }   /* 第一行的中线和菜单按钮的中线（离顶 27px）对齐 */
+  .ph { padding: calc(27px - var(--h-md) / 2) 12px 10px 46px; gap: 10px; }   /* 首行中线与菜单按钮中线同在离顶 27px 处 */
   .ph-row { min-height: var(--h-md); }
   .ph-text { flex: 1 1 auto; }
   .ph-title { line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -24,14 +24,23 @@ jest.mock('../../utils/index', () => ({
 
 const mockedExistsSync = existsSync as jest.MockedFunction<typeof existsSync>;
 
+/** 引擎配置覆盖 */
+interface EngineConfigOverrides {
+  /** 系统配置覆盖 */
+  systemConfig?: Partial<SystemConfig>;
+  /** 用户配置覆盖 */
+  userConfig?: Partial<UserConfig>;
+}
+
 /**
  * 创建最小引擎实例
+ * @param overrides 配置覆盖
  * @returns 引擎实例
  */
-const createEngine = (): Engine =>
+const createEngine = (overrides: EngineConfigOverrides = {}): Engine =>
   new Engine({
-    systemConfig: {} as SystemConfig,
-    userConfig: {} as UserConfig,
+    systemConfig: { ...overrides.systemConfig } as SystemConfig,
+    userConfig: { ...overrides.userConfig } as UserConfig,
   });
 
 describe('Engine 启动参数', () => {
@@ -52,5 +61,27 @@ describe('Engine 启动参数', () => {
     expect(() => createEngine().getStartArgs()).toThrow(
       'Aria2 CA 证书缺失：/opt/aria2/ca-bundle.crt',
     );
+  });
+
+  it('普通下载不强制保留完成后控制文件', () => {
+    const args = createEngine().getStartArgs();
+
+    expect(args).toContain('--force-save=false');
+  });
+
+  it('保持做种时保留完成后控制文件', () => {
+    const args = createEngine({
+      userConfig: { 'keep-seeding': true },
+    }).getStartArgs();
+
+    expect(args).toContain('--force-save=true');
+  });
+
+  it('无限分享率时保留完成后控制文件', () => {
+    const args = createEngine({
+      systemConfig: { 'seed-ratio': 0 },
+    }).getStartArgs();
+
+    expect(args).toContain('--force-save=true');
   });
 });

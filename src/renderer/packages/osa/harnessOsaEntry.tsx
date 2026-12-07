@@ -3,9 +3,9 @@
  *
  * OSA 的 App 组件依赖其自有 i18n（src/i18n.ts 的 t()）与主题（data-theme）。
  * 本入口只做三件事：
- * 1. 安装 OSA 原版样式（与上游逐字节一致的复制件，自带完整深浅两套配色）。
- * 2. 把 IDE 的深浅设置同步为 OSA 的 data-theme 属性（OSA 原版主题机制，零 CSS 适配）。
- * 3. 挂载 OSA App（App.tsx 原样，路由/事件总线内部自洽）。
+ * 1. 安装 OSA 样式表（自带完整深浅两套配色）。
+ * 2. 把 IDE 的深浅设置写入 data-theme 属性（由样式表驱动，无需额外 CSS 适配）。
+ * 3. 挂载 OSA App（路由与事件总线内部自洽）。
  *
  * 网络层已在 store.ts 改造：直连 nodeServer 的 /osa 反代。
  */
@@ -14,17 +14,17 @@ import { createRoot } from 'react-dom/client';
 
 import { subscribeWindowTheme } from '../ide/src/features/yuna/utils/themeBootstrap';
 import { AppErrorBoundary } from '../ide/src/features/yuna/components/shell/AppErrorBoundary';
-// info OSA 原版样式（与 open-super-agent/web/src 逐字节一致；深浅由 data-theme 驱动）
+// info OSA 样式表（深浅由 data-theme 驱动）
 import './src/styles.css';
 import './src/board.css';
 import './src/icons.css';
 import './src/memories.css';
 import './src/page.css';
 import './src/components/DocHistory.css';
-// info OSA App 原样挂载（其内部 import 相对路径在复制后保持不变）
+// info 挂载 OSA App（内部相对 import 路径保持不变）
 import OsaApp from './src/App';
 
-// info 深浅同步：IDE 主题状态 → OSA 的 data-theme（OSA 原版机制；默认深色与 OSA 一致）。
+// info 深浅同步：IDE 主题状态 → data-theme（默认深色）。
 // info 不引 IDE 的 theme/tokens CSS：其 body 级背景规则会与 OSA 的 ：root 配色打架（实机验证）。
 const applyOsaTheme = (scheme: string | null | undefined): void => {
   document.documentElement.setAttribute('data-theme', scheme === 'light' ? 'light' : 'dark');

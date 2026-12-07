@@ -110,7 +110,7 @@ export function SettingsGlobalSearch(props: SettingsGlobalSearchProps) {
 
 	return (
 		<div className="ref-settings-search" onBlur={handleBlur} onFocus={() => setFocused(true)}>
-			<div className="ref-settings-search-field">
+			<div className="ref-settings-global-search-field">
 				<span className="ref-settings-search-icon" aria-hidden>
 					<SearchIcon />
 				</span>

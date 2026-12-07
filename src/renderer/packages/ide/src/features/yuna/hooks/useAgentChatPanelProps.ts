@@ -233,6 +233,7 @@ export function useAgentChatPanelProps({
 				onOpenAgentConversationFile: stableOnOpenAgentConversationFile,
 				onRunCommand,
 				onAskInSideConversation: rest.onAskInSideConversation,
+				onOpenAsyncJobs: rest.onOpenAsyncJobs,
 				onAddSelectionToComposer: rest.onAddSelectionToComposer,
 			};
 		},
@@ -256,6 +257,7 @@ export function useAgentChatPanelProps({
 			stableOnOpenAgentConversationFile,
 			onRunCommand,
 			rest.onAskInSideConversation,
+			rest.onOpenAsyncJobs,
 			rest.onAddSelectionToComposer,
 		]
 	);

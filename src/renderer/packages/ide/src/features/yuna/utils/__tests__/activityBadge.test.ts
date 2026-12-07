@@ -1,7 +1,11 @@
 /**
  * activityBadge 单测：活动栏角标聚合与钳制（官方 NumberBadge 语义：0 值不显示）。
  */
-import { aggregateActivityBadge, clampBadgeCount } from '../activityBadge';
+import {
+	aggregateActivityBadge,
+	clampBadgeCount,
+	resolveScmActivityBadge,
+} from '../activityBadge';
 
 describe('clampBadgeCount 角标数值钳制', () => {
 	it('负数回落 0（不显示）', () => {
@@ -58,5 +62,19 @@ describe('aggregateActivityBadge 三源聚合', () => {
 			count: 1000,
 			kind: 'scm',
 		});
+	});
+});
+
+describe('resolveScmActivityBadge 来源隔离', () => {
+	it('问题错误数不会误挂到源代码管理图标', () => {
+		const badge = aggregateActivityBadge({ scmChanges: 0, errorCount: 1200, extensionUpdates: 0 });
+
+		expect(resolveScmActivityBadge(badge)).toBeNull();
+	});
+
+	it('真实 SCM 变更保留 999+ 角标', () => {
+		const badge = aggregateActivityBadge({ scmChanges: 1200, errorCount: 0, extensionUpdates: 0 });
+
+		expect(resolveScmActivityBadge(badge)).toEqual({ count: 1000, kind: 'scm' });
 	});
 });

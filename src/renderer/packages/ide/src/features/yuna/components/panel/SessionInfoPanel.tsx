@@ -37,21 +37,42 @@ export interface SessionInfoPanelProps {
 	t: TFunction;
 	/* 会话快照；无会话时传 null 不渲染入口 */
 	data: SessionInfoData | null;
+	/* 受控打开态；缺省由组件内部管理 */
+	open?: boolean;
+	/* 打开态变更回调（受控用法必传） */
+	onOpenChange?: (open: boolean) => void;
 }
 
 /* 身份行 / 统计项渲染模型 */
 type InfoRow = { key: string; label: string; value: string };
 
-/** 只读会话信息面板：入口按钮 + 浮层，展示身份、上下文与消息/Token/费用统计 */
-export function SessionInfoPanel({ t, data }: SessionInfoPanelProps) {
-	/* 浮层开合态 */
-	const [open, setOpen] = useState(false);
+/** 只读会话信息面板：消息操作栏 icon 入口 + 浮层，展示身份、上下文与消息/Token/费用统计 */
+export function SessionInfoPanel({ t, data, open: controlledOpen, onOpenChange }: SessionInfoPanelProps) {
+	/* 非受控浮层开合态 */
+	const [internalOpen, setInternalOpen] = useState(false);
+	/* 是否受控（外部负责唯一打开实例） */
+	const isControlled = controlledOpen !== undefined;
+	/* 当前浮层开合态 */
+	const open = isControlled ? controlledOpen : internalOpen;
 	/* 入口点击节流时间戳：拦截同一动作的重复触发 */
 	const toggleGuardRef = useRef(0);
 	/* 浮层节点：打开后聚焦以支持 Esc 关闭 */
 	const panelRef = useRef<HTMLDivElement | null>(null);
 	/* 当前线程 id：切换会话时收起浮层，避免展示旧会话数据 */
 	const threadId = data?.threadId ?? null;
+	/* 上一次线程 id：仅在线程真正变化时关闭，避免挂载/重渲染触发无谓 setState */
+	const prevThreadIdRef = useRef(threadId);
+
+	/** 写入开合态：受控时通知外部，非受控时更新内部状态 */
+	const setOpen = useCallback(
+		(next: boolean) => {
+			if (!isControlled) {
+				setInternalOpen(next);
+			}
+			onOpenChange?.(next);
+		},
+		[isControlled, onOpenChange]
+	);
 
 	/** 开合入口：250ms 节流，防止连点造成反复开关 */
 	const toggle = useCallback(() => {
@@ -60,18 +81,22 @@ export function SessionInfoPanel({ t, data }: SessionInfoPanelProps) {
 			return;
 		}
 		toggleGuardRef.current = now;
-		setOpen((prev) => !prev);
-	}, []);
+		setOpen(!open);
+	}, [open, setOpen]);
 
 	/** 关闭浮层（幂等，关闭按钮与遮罩共用） */
 	const close = useCallback(() => {
 		setOpen(false);
-	}, []);
+	}, [setOpen]);
 
-	/** 会话切换时收起旧浮层 */
+	/** 会话切换时收起旧浮层（仅线程真正变化时触发，避免重渲染反复写父级状态） */
 	useEffect(() => {
+		if (prevThreadIdRef.current === threadId) {
+			return;
+		}
+		prevThreadIdRef.current = threadId;
 		setOpen(false);
-	}, [threadId]);
+	}, [setOpen, threadId]);
 
 	/** 打开后聚焦面板，保证键盘可关闭 */
 	useEffect(() => {
@@ -155,15 +180,16 @@ export function SessionInfoPanel({ t, data }: SessionInfoPanelProps) {
 		<>
 			<button
 				type="button"
-				className="ref-session-info-trigger"
+				className="ref-turn-actions__btn"
 				aria-haspopup="dialog"
 				aria-expanded={open}
 				aria-label={t('agent.sessionInfo.trigger')}
 				title={t('agent.sessionInfo.trigger')}
 				onClick={toggle}
 			>
-				<IconDoc className="ref-session-info-trigger-icon" />
-				<span className="ref-session-info-trigger-label">{t('agent.sessionInfo.title')}</span>
+				<span className="ref-turn-actions__icon" aria-hidden>
+					<IconDoc />
+				</span>
 			</button>
 			{open ? (
 				<YunaScopedPortal>

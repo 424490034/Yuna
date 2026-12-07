@@ -12,6 +12,8 @@ export interface IdeAuxiliaryRoleModels {
   memory?: string;
   /** compact / L2 历史摘要 */
   summary?: string;
+  /** 朗读口语化改写（/speak 与消息朗读；未配置回退 summary 与默认模型） */
+  speech?: string;
   /** 智能 commit 信息生成 */
   commit?: string;
   /** 旁路审阅 advisor（第二模型逐轮审阅主模型动作，产出分级旁注） */
@@ -44,6 +46,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'title',
   'memory',
   'summary',
+  'speech',
   'commit',
   'advisor',
   'judge',
