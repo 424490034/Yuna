@@ -1,6 +1,6 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 import RFB from '@novnc/novnc'
-import { api, useStore, setComputer, setMacs, setSettings, setTeachDraft } from '../store'
+import { api, useStore, setComputer, setMacs, setSettings, setTeachDraft, osaUrl } from '../store'
 import type { ComputerState, DesktopState, MacState, Settings, Teach } from '../types'
 import { lang, t, tn } from '../i18n'
 import BotAvatar from './BotAvatar'
@@ -75,14 +75,14 @@ export function ComputerSettings() {
   const [keyOpen, setKeyOpen] = useState(false)
   const [keyVer, setKeyVer] = useState(0)   // 换过 Key：重新列账号里的机器
   const [pcs, setPcs] = useState(s.computer_parallel)
-  useEffect(() => { if (botId !== undefined) api<ComputerState>(`/api/bots/${botId}/computer`).then(setComputer).catch(() => {}) }, [botId])
+  useEffect(() => { if (botId !== undefined) api<ComputerState>(`/osa/api/bots/${botId}/computer`).then(setComputer).catch(() => {}) }, [botId])
   const cur = s.computer_current || st?.backend || ''
   const can = (id: string) => s.computer_backends?.find(b => b.id === id)
   const ids = ['host', 'local', 'instabox'].filter(id => id === cur || !s.computer_choices || s.computer_choices.includes(id))
   const inUse = !!(st?.users?.length || st?.exclusive)
   const key = can('instabox')?.key
   const save = async (body: object, done: string) => {
-    try { setSettings(await api<Settings>('/api/settings', { method: 'PUT', body })); toast(done) }
+    try { setSettings(await api<Settings>('/osa/api/settings', { method: 'PUT', body })); toast(done) }
     catch (e: any) { toast(e.message, true) }
   }
   const choose = async (id: string) => {
@@ -148,7 +148,7 @@ function InstaboxKey({ saved, onDone, onClose }: { saved: boolean; onDone: () =>
   const [err, setErr] = useState('')
   const save = async (k: string) => {
     setBusy(true); setErr('')
-    try { setSettings(await api<Settings>('/api/computer/instabox-key', { method: 'PUT', body: { key: k } })); onDone() }
+    try { setSettings(await api<Settings>('/osa/api/computer/instabox-key', { method: 'PUT', body: { key: k } })); onDone() }
     catch (e: any) { setErr(e.message) }
     finally { setBusy(false) }
   }
@@ -174,7 +174,7 @@ function InstaboxKey({ saved, onDone, onClose }: { saved: boolean; onDone: () =>
 function HostShell({ on }: { on: boolean }) {
   const save = async (v: boolean) => {
     if (v && !(await ask(t('让 Bot 能在这台电脑上执行终端命令？每条命令执行前都会问你，命令能访问这台电脑上你能访问的所有文件。'), { ok: t('打开终端') }))) return
-    try { setSettings(await api<Settings>('/api/settings', { method: 'PUT', body: { computer_host_shell: v } })) }
+    try { setSettings(await api<Settings>('/osa/api/settings', { method: 'PUT', body: { computer_host_shell: v } })) }
     catch (e: any) { notice(e.message) }
   }
   return (
@@ -306,7 +306,7 @@ function Users({ st }: { st: ComputerState }) {
   const users = st.users || []
   if (!users.length && !st.waiting?.length) return null
   const watch = (key: string | null) =>
-    api<ComputerState>('/api/computer/watch', { method: 'POST', body: { key } }).then(setComputer).catch((e: any) => notice(e.message))
+    api<ComputerState>('/osa/api/computer/watch', { method: 'POST', body: { key } }).then(setComputer).catch((e: any) => notice(e.message))
   return (
     <div className="pc-users">
       <span className="muted small">{users.length > 1 ? t('{n} 个任务同时在用', { n: users.length }) : t('在用')}</span>
@@ -376,7 +376,7 @@ export function ComputerPanel({ botId }: { botId: number }) {
   const settings = useStore(s => s.settings)
   useEffect(() => { if (teach) setBig(true) }, [teach?.started])   // 开始录制就放大画面
 
-  useEffect(() => { api<ComputerState>(`/api/bots/${botId}/computer`).then(setComputer).catch(() => {}) }, [botId])
+  useEffect(() => { api<ComputerState>(`/osa/api/bots/${botId}/computer`).then(setComputer).catch(() => {}) }, [botId])
   const act = async (a: string) => {
     setBusy(a); setErr('')
     try { setComputer(await api(`/osa/api/bots/${botId}/computer/${a}`, { method: 'POST' })) } catch (e: any) { setErr(e.message) }
@@ -398,7 +398,7 @@ export function ComputerPanel({ botId }: { botId: number }) {
   const host = st.backend === 'host'   // 用户自己的电脑：桌面 App 所在的这台 Mac
   const live = st.state === 'running' || (host && !!st.desktop?.screen)   // 有画面：浏览器开着，或者能看整个屏幕
   const human = st.controller === 'human'
-  const view = host ? <HostView url={`/api/bots/${botId}/computer/shot`} /> : <ComputerView botId={botId} interactive={human} />
+  const view = host ? <HostView url={osaUrl(`/api/bots/${botId}/computer/shot`)} /> : <ComputerView botId={botId} interactive={human} />
   return (
     <div className="pc-panel">
       <div className="pc-bar">
@@ -435,8 +435,8 @@ export function ComputerPanel({ botId }: { botId: number }) {
         </div>
       )}
       {host && st.desktop?.supported && !(st.desktop.accessibility && st.desktop.screen) &&
-        <DeskPerms desk={st.desktop} here grant={() => api<ComputerState>('/api/computer/desktop/grant', { method: 'POST' }).then(setComputer)}
-          refresh={() => api<ComputerState>(`/api/bots/${botId}/computer`).then(setComputer).catch(() => {})} />}
+        <DeskPerms desk={st.desktop} here grant={() => api<ComputerState>('/osa/api/computer/desktop/grant', { method: 'POST' }).then(setComputer)}
+          refresh={() => api<ComputerState>(`/osa/api/bots/${botId}/computer`).then(setComputer).catch(() => {})} />}
       {st.backend === 'host' && <HostShell on={!!st.shell} />}
       {err && <div className="error-line">{err}</div>}
       {big && live && (

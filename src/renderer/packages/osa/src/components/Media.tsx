@@ -3,6 +3,7 @@ import type { Attachment } from '../types'
 import { t } from '../i18n'
 import { Icon } from '../icons'
 import { useBack } from '../swipe'
+import { OSA_BASE, osaUrl } from '../store'
 
 // 对话里的图片和附件：缩略图、文件卡片、音视频播放、看大图。图片存在服务端的 media 表（/api/media/<id>），
 // 文件在电脑里（/api/files/download?path=…，派到 Mac 上的任务发的带 &mac=）。附件的格式见 server 的 media.rs
@@ -11,10 +12,10 @@ import { useBack } from '../swipe'
 // 开新窗口去下载（target=_blank）在 App 里只会弹出一个空白窗口。
 
 export const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`
-export const mediaUrl = (id: string) => `/api/media/${id}`
+export const mediaUrl = (id: string) => osaUrl(`/api/media/${id}`)
 // download：一律当附件下载（不在浏览器里打开）
 export const fileUrl = (path: string, mac?: number | null, download?: boolean) =>
-  `/api/files/download?path=${encodeURIComponent(path)}${mac ? `&mac=${mac}` : ''}${download ? '&download=1' : ''}`
+  osaUrl(`/api/files/download?path=${encodeURIComponent(path)}${mac ? `&mac=${mac}` : ''}${download ? '&download=1' : ''}`)
 
 export const VIDEO = /\.(mp4|m4v|webm|mov|ogv)$/i
 export const AUDIO = /\.(mp3|m4a|wav|ogg|oga|opus|aac|flac)$/i
@@ -76,7 +77,7 @@ export async function shrinkImage(f: File): Promise<Blob> {
 
 export type MediaInfo = { id: string; mime: string; name: string; size: number; w: number; h: number }
 export async function uploadMedia(blob: Blob, name: string): Promise<MediaInfo> {
-  const r = await fetch(`/api/media?name=${encodeURIComponent(name)}`, { method: 'PUT', body: blob })
+  const r = await fetch(OSA_BASE() + osaUrl(`/api/media?name=${encodeURIComponent(name)}`), { method: 'PUT', body: blob })
   const d = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(d.detail || t('上传失败（{status}）', { status: r.status }))
   return d

@@ -74,10 +74,10 @@ function TaskList({ botId, chatId }: { botId?: number; chatId?: number }) {
   const changed = mine.map(tk => `${tk.id}:${tk.status}`).join(',')   // 有任务开始或结束：重新拉列表
   const now = useNow(mine.some(tk => tk.status === 'running'))
   useEffect(() => {
-    api<TaskInfo[]>(`/api/tasks?${q}&limit=30`).then(r => { setList(r); setMore(r.length === 30) }).catch(e => setErr(e.message))
+    api<TaskInfo[]>(`/osa/api/tasks?${q}&limit=30`).then(r => { setList(r); setMore(r.length === 30) }).catch(e => setErr(e.message))
   }, [q, changed])
   const older = async () => {
-    const r = await api<TaskInfo[]>(`/api/tasks?${q}&before=${list!.at(-1)!.id}&limit=30`)
+    const r = await api<TaskInfo[]>(`/osa/api/tasks?${q}&before=${list!.at(-1)!.id}&limit=30`)
     setList([...list!, ...r]); setMore(r.length === 30)
   }
 

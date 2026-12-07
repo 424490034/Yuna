@@ -327,6 +327,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 /* 图片头像：圆形；上传和 AI 生成 */
 .bot-img { border-radius: 50%; object-fit: cover; background: var(--bg3); }
 .avatar-tools { display: flex; flex-direction: column; gap: 8px; align-items: center; width: 100%; }
+.preset-avatars { display: flex; flex-direction: column; gap: 6px; align-items: center; width: 100%; }
 .avatar-tool-row { display: flex; gap: 8px; justify-content: center; }
 .avatar-tool-row .btn { font-size: var(--fs-3); padding: 5px 12px; } .avatar-tool-row .btn.on { background: var(--bg3); border-color: var(--fg3); }
 .ai-avatar { width: 100%; display: flex; flex-direction: column; gap: 8px; }

@@ -33,7 +33,7 @@ export function useLists(providers: Provider[]) {
     loading.current.add(name)
     if (refresh) setLists(l => ({ ...l, [name]: undefined }))
     try {
-      const r = await api<ModelList>(`/api/providers/${name}/models${refresh ? '?refresh=true' : ''}`)
+      const r = await api<ModelList>(`/osa/api/providers/${name}/models${refresh ? '?refresh=true' : ''}`)
       setLists(l => ({ ...l, [name]: r }))
     } catch (e: any) {
       setLists(l => ({ ...l, [name]: { name, ok: false, error: e.message, note: '', models: [], items: [], ts: 0 } }))
@@ -186,7 +186,7 @@ export function ProviderForm({ name, onDone, presetId, onBack, backLabel }: {
   const body = (extra: object = {}) => ({ preset: preset.id, title: title.trim(), base_url: url.trim(), api_key: key.trim(), ...extra })
   const test = async () => {
     setBusy('test'); setErr(''); setCheck(null)
-    try { setCheck(await api<Check>('/api/providers/check', { method: 'POST', body: { name, base_url: url.trim(), api_key: key.trim() } })) }
+    try { setCheck(await api<Check>('/osa/api/providers/check', { method: 'POST', body: { name, base_url: url.trim(), api_key: key.trim() } })) }
     catch (e: any) { setErr(e.message) }
     setBusy('')
   }
@@ -253,7 +253,7 @@ export function useTest(body: () => object, deps: unknown[]) {
   useEffect(() => setRes(null), deps)
   const run = async () => {
     setBusy(true); setRes(null)
-    try { setRes(await api<TestResult>('/api/models/test', { method: 'POST', body: body() })) }
+    try { setRes(await api<TestResult>('/osa/api/models/test', { method: 'POST', body: body() })) }
     catch (e: any) { setRes({ ok: false, error: e.message }) }
     setBusy(false)
   }

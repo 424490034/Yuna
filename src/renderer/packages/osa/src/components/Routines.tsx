@@ -1,5 +1,5 @@
 ﻿import { useEffect, useRef, useState } from 'react'
-import { api, loadSkills, openApps, setTeachDraft, showTask, useStore } from '../store'
+import { api, loadSkills, openApps, setTeachDraft, showTask, useStore, osaUrl } from '../store'
 import type { Avatar, Bot, MarketSkill, Routine, RoutineRun, Skill, SkillDraft, Trigger } from '../types'
 import { lang, locale, t, tc, tn } from '../i18n'
 import { Icon, Logo } from '../icons'
@@ -153,7 +153,7 @@ function SkillMarket({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const [open, setOpen] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
-  const load = () => api<MarketSkill[]>(`/api/bots/${bot.id}/skills/market`).then(setList).catch((e: any) => setErr(e.message))
+  const load = () => api<MarketSkill[]>(`/osa/api/bots/${bot.id}/skills/market`).then(setList).catch((e: any) => setErr(e.message))
   useEffect(() => { load() }, [bot.id])
   const install = async (m: MarketSkill) => {
     if (m.installed && !(await ask(t('已经有 /{name} 了，重新安装会替换掉它，包括你改过的地方。', { name: m.name }), { ok: t('替换') }))) return
@@ -207,7 +207,7 @@ function ShareSkill({ skill, onChange }: { skill: Partial<Skill>; onChange: (s: 
   return (
     <div className="skill-share">
       <div className="row-actions">
-        <a className="btn" href={`/api/skills/${skill.id}/export`} download>{t('导出文件')}</a>
+        <a className="btn" href={osaUrl(`/api/skills/${skill.id}/export`)} download>{t('导出文件')}</a>
         {url ? <button className="btn" onClick={() => toggle(false)}>{t('取消分享')}</button>
           : <button className="btn" onClick={() => toggle(true)}>{t('生成分享链接')}</button>}
       </div>
@@ -304,7 +304,7 @@ export function SharedSkill({ token }: { token: string }) {
           {s.files?.length > 0 && <p className="small">{t('带的文件：')}{s.files.map((f, i) => <span key={f}>{i > 0 && LIST}<code>{f}</code></span>)}</p>}
           <div className="row-actions">
             <button className="btn primary" onClick={copy}>{copied ? t('已复制') : t('复制链接')}</button>
-            <a className="btn" href={`/api/shared/skills/${token}/raw`} download>{t('下载文件')}</a>
+            <a className="btn" href={osaUrl(`/api/shared/skills/${token}/raw`)} download>{t('下载文件')}</a>
           </div>
         </div>
         <h4>{t('做法')}</h4>
@@ -320,7 +320,7 @@ export function RoutinesPanel({ bot }: { bot: Bot }) {
   const [edit, setEdit] = useState<Partial<Routine> | null>(null)
   const [open, setOpen] = useState<number | null>(null)
   const [err, setErr] = useState('')
-  const load = () => api<Routine[]>(`/api/bots/${bot.id}/routines`).then(rs => setList(rs.filter(r => r.category !== 'event')))
+  const load = () => api<Routine[]>(`/osa/api/bots/${bot.id}/routines`).then(rs => setList(rs.filter(r => r.category !== 'event')))
   useEffect(() => {
     load()
     const h = (e: Event) => { const id = (e as CustomEvent).detail; if (id == null || id === bot.id) load() }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { api, openLibrary, useStore } from '../store'
+import { api, openLibrary, useStore, OSA_BASE, osaUrl } from '../store'
 import type { SearchHit, Avatar, FileEntry, FileListing, Page } from '../types'
 import BotAvatar from './BotAvatar'
 import Markdown from './Markdown'
@@ -154,7 +154,7 @@ function PageView({ id }: { id: number }) {
             ? <><button className="btn" onClick={() => copy(p.share_token!)}>{copied ? t('已复制链接') : t('复制链接')}</button>
                 <button className="btn" onClick={() => share(false)}>{t('取消分享')}</button></>
             : <button className="btn" onClick={() => share(true)}>{t('分享')}</button>}
-          {p.format === 'html' && <a className="btn" href={`/api/pages/${id}/raw`} target="_blank" rel="noreferrer">{t('新窗口')}</a>}
+          {p.format === 'html' && <a className="btn" href={osaUrl(`/api/pages/${id}/raw`)} target="_blank" rel="noreferrer">{t('新窗口')}</a>}
           <button className="btn danger" onClick={del}>{t('删除')}</button>
         </div>}
       </header>
@@ -162,7 +162,7 @@ function PageView({ id }: { id: number }) {
         <div className={'scroller' + (p.format === 'html' ? ' frame-wrap' : '')}>
           {p.format !== 'html' && <div className="page-info muted small"><BotTag id={p.bot_id} /> · {t('更新于 {time}', { time: when(p.updated) })}{p.task_id ? ' · ' + t('来自任务 #{id}', { id: p.task_id }) : ''}
             {p.share_token && <> · {t('任何拿到链接的人都能看')}</>}</div>}
-          <PageBody format={p.format} content={p.content || ''} rawUrl={`/api/pages/${id}/raw`} applet={p.app ? id : undefined} />
+          <PageBody format={p.format} content={p.content || ''} rawUrl={osaUrl(`/api/pages/${id}/raw`)} applet={p.app ? id : undefined} />
         </div>
       )}
     </>
@@ -183,7 +183,7 @@ export function SharedPage({ token }: { token: string }) {
         <b>{p.title}</b>
         <span className="muted small">{p.bot ? `${p.bot.name} · ` : ''}{when(p.updated)}</span>
       </header>
-      <PageBody format={p.format} content={p.content} rawUrl={`/api/shared/${token}/raw`} />
+      <PageBody format={p.format} content={p.content} rawUrl={osaUrl(`/api/shared/${token}/raw`)} />
     </div>
   )
 }
@@ -220,7 +220,7 @@ function Files() {
     if (!files) return
     for (const f of Array.from(files)) {
       setBusy(t('上传 {name}…', { name: f.name }))
-      const r = await fetch(`/api/files/content?dir=${encodeURIComponent(data.path)}&name=${encodeURIComponent(f.name)}`, { method: 'PUT', body: f })
+      const r = await fetch(OSA_BASE() + osaUrl(`/api/files/content?dir=${encodeURIComponent(data.path)}&name=${encodeURIComponent(f.name)}`), { method: 'PUT', body: f })
       if (!r.ok) setErr((await r.json().catch(() => ({}))).detail || t('上传失败（{status}）', { status: r.status }))
     }
     setBusy(''); load()

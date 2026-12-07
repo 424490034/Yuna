@@ -95,16 +95,20 @@ const osaServePort = (): number => {
   if (!Number.isNaN(n) && n > 0) return n
   return (process.env.NODE_ENV ?? 'production').toLowerCase() === 'development' ? 13114 : 14520
 }
+
+/** osa-server 的页面地址：img/href/iframe 这些不走 api() 的直接 URL 也得带上 /osa 前缀（裸 /api/... 会打到 nodeServer 自己的 404 上）。
+ *  从上游 web 版移植时页面和接口同源，路径写的是 /api/...；搬进 Electron 后必须经 nodeServer 的 /osa 反代，这里统一归一化。 */
+export const osaUrl = (path: string): string => path.startsWith('/osa/') ? path : '/osa' + path
 const OSA_BASE = () => `http://127.0.0.1:${osaServePort()}`
 export { OSA_BASE }
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
-  const r = await fetch(OSA_BASE() + path, {
+  const r = await fetch(OSA_BASE() + osaUrl(path), {
     method: opts.method || 'GET',
     headers: opts.body ? { 'content-type': 'application/json' } : undefined,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   })
-  if (r.status === 401 && !path.startsWith('/api/shared/')) toLogin()
+  if (r.status === 401 && !path.startsWith('/osa/api/shared/')) toLogin()
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(data.detail || t('请求失败（{status}）', { status: r.status }))
   return data
@@ -353,14 +357,14 @@ export const canRetry = (status: string) => ['failed', 'cancelled', 'interrupted
 // 给任务发一句话：正在做的在下一步之前交给它，在等你回答的就是回答，做完的带着这句话接着做。
 // 返回任务的最新状态，先盖到 store 里（之后靠 task 事件更新）
 export async function tellTask(id: number, text: string): Promise<TaskInfo> {
-  const r = await api<{ ok: boolean; task: TaskInfo }>(`/api/tasks/${id}/message`, { method: 'POST', body: { text } })
+  const r = await api<{ ok: boolean; task: TaskInfo }>(`/osa/api/tasks/${id}/message`, { method: 'POST', body: { text } })
   liveTask(r.task)
   return r.task
 }
 
 // 失败、取消、中断的任务从停下的地方接着做（没存过程的从头做）
 export async function retryTask(id: number): Promise<TaskInfo> {
-  const r = await api<{ ok: boolean; task: TaskInfo }>(`/api/tasks/${id}/retry`, { method: 'POST' })
+  const r = await api<{ ok: boolean; task: TaskInfo }>(`/osa/api/tasks/${id}/retry`, { method: 'POST' })
   liveTask(r.task)
   return r.task
 }
@@ -611,7 +615,7 @@ export async function openChatOrThread(id: number, messageId?: number) {
       await openChat(id, target)
     } else {
       set({ messageTarget: target })
-      const th = state.threads[id] || await api<ThreadInfo>(`/api/threads/${id}`).catch(() => null)
+      const th = state.threads[id] || await api<ThreadInfo>(`/osa/api/threads/${id}`).catch(() => null)
       if (state.messageTarget !== target || !th || !state.chats.some(c => c.id === th.parent)) return
       await Promise.all([openChat(th.parent, target), openThread(th.parent, th.root, target)])
     }

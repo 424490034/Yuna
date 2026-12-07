@@ -175,7 +175,7 @@ function Triggers({ onClose, category }: { onClose: () => void; category: 'sched
   const bots = useStore(x => x.bots)
   const toast = useToast()
   const ev = category === 'event'
-  const load = () => api<Routine[]>('/api/routines').then(rs => setList(rs.filter(r => r.category === category))).catch((e: any) => toast(e.message, true))
+  const load = () => api<Routine[]>('/osa/api/routines').then(rs => setList(rs.filter(r => r.category === category))).catch((e: any) => toast(e.message, true))
   useEffect(() => {
     load()
     window.addEventListener('osa-routines', load)

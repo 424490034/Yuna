@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, getState, openChat, showTask, useStore } from '../store'
+import { api, getState, openChat, showTask, useStore, osaUrl } from '../store'
 import type { Routine, RoutineRun, Trigger } from '../types'
 import { lang, locale, t, tc } from '../i18n'
 import BotAvatar from './BotAvatar'
@@ -86,7 +86,7 @@ export default function Observe() {
   useEffect(() => { try { localStorage.setItem('osa.obs.range', range) } catch { /* 无痕窗口 */ } }, [range])
   const load = async () => {
     setBusy(true)
-    try { setData(await api<Stats>(`/api/observe?range=${range}&tz=${TZ}${bot !== null ? `&bot=${bot}` : ''}`)); setErr('') }
+    try { setData(await api<Stats>(`/osa/api/observe?range=${range}&tz=${TZ}${bot !== null ? `&bot=${bot}` : ''}`)); setErr('') }
     catch (e: any) { setErr(e.message) }
     setBusy(false)
   }
@@ -510,7 +510,7 @@ function Calls({ range, bot, name, currency }: { range: Range; bot: number | nul
   const [total, setTotal] = useState(0)
   const q = `range=${range}&tz=${TZ}${bot !== null ? `&bot=${bot}` : ''}`
   const load = async (before?: number) => {
-    const r = await api<{ items: Call[]; more: boolean; total: number }>(`/api/observe/calls?${q}${failed ? '&failed=1' : ''}${before ? `&before=${before}` : ''}`)
+    const r = await api<{ items: Call[]; more: boolean; total: number }>(`/osa/api/observe/calls?${q}${failed ? '&failed=1' : ''}${before ? `&before=${before}` : ''}`)
     setList(l => before && l ? [...l, ...r.items] : r.items); setMore(r.more); setTotal(r.total)
   }
   useEffect(() => { if (open) load() }, [open, q, failed])
@@ -521,7 +521,7 @@ function Calls({ range, bot, name, currency }: { range: Range; bot: number | nul
         {open && <span className="muted small">{t('共 {n} 次', { n: total })}</span>}
         <span className="grow" />
         {open && <label className="check small"><input type="checkbox" checked={failed} onChange={e => setFailed(e.target.checked)} /> {t('只看出错的')}</label>}
-        <a className="btn small" href={`/api/observe/calls.csv?${q}`} download>{t('导出 CSV')}</a>
+        <a className="btn small" href={osaUrl(`/api/observe/calls.csv?${q}`)} download>{t('导出 CSV')}</a>
       </div>
       {open && (!list ? <div className="muted small">{t('加载中…')}</div> : !list.length ? <div className="muted small">{t('没有记录')}</div> : <>
         <div className="ob-scroll">
