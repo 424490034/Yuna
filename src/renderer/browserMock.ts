@@ -14,6 +14,7 @@ import type {
   IdeWindowApi,
   IdeWindowBounds,
   IdeOpenWindowParams,
+  OsaWindowApi,
   PetInstanceStateSnapshot,
   SurfaceJumpIntent,
   TerminalIntegrationWindowApi,
@@ -277,6 +278,22 @@ export function injectBrowserMock(): void {
         warn('harness.closeCurrentWindow');
       },
     } satisfies HarnessWindowApi,
+    osa: {
+      // info 浏览器 mock 无主进程窗口能力：仅记录调用保持接口形状
+      openWindow: async () => {
+        warn('osa.openWindow');
+      },
+      minimizeCurrentWindow: async () => {
+        warn('osa.minimizeCurrentWindow');
+      },
+      toggleMaximizeCurrentWindow: async () => {
+        warn('osa.toggleMaximizeCurrentWindow');
+        return false;
+      },
+      closeCurrentWindow: async () => {
+        warn('osa.closeCurrentWindow');
+      },
+    } satisfies OsaWindowApi,
     desktopApp: {
       openRecycleBin: () => {
         warn('desktopApp.openRecycleBin');

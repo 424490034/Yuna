@@ -21,6 +21,7 @@ const { taskbar, desktop, pinned, recent } = {
     '乐享投屏',
     '乐享AI',
     'OpenClaw',
+    'Super Agent',
     '播放器',
     '乐享壁纸',
     '歌词工厂',

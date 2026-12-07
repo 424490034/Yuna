@@ -306,6 +306,18 @@ app.on('will-quit', () => {
   })();
 });
 
+// info osa-server 随 IDE 退出优雅停机（54 号设计 V2；未启动时为空操作）
+app.on('will-quit', () => {
+  void (async () => {
+    try {
+      const { stopOsaServer } = await import('./utils/osa/serverHost/osaServerHost');
+      await stopOsaServer();
+    } catch {
+      /* osa 未初始化时忽略 */
+    }
+  })();
+});
+
 // info 统一守护进程改由启动编排器在首帧后延后拉起（失败可重试，关闭时取消）
 
 // info Filee 子进程收割：退出前终止 watch 常驻与运行中转换进程，防孤儿进程

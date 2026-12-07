@@ -201,6 +201,18 @@ export type HarnessWindowApi = {
   closeCurrentWindow: () => Promise<void>;
 };
 
+/** Super-agent（OSA）窗口 API（与 IDE/Harness 平级的独立应用窗口） */
+export type OsaWindowApi = {
+  /** 打开或聚焦 Super-agent 窗口（主进程单例复用） */
+  openWindow: () => Promise<void>;
+  /** 最小化当前 Super-agent 窗口 */
+  minimizeCurrentWindow: () => Promise<void>;
+  /** 切换当前 Super-agent 窗口最大化状态，返回切换后是否最大化 */
+  toggleMaximizeCurrentWindow: () => Promise<boolean>;
+  /** 关闭当前 Super-agent 窗口 */
+  closeCurrentWindow: () => Promise<void>;
+};
+
 /** 桌宠铺放布局负载（board 为 null 表示宠物模式） */
 export type PetBoardLayoutPayload = {
   /** 看板左上角窗口内坐标（null=宠物模式） */
@@ -290,6 +302,7 @@ declare global {
       terminalIntegration: TerminalIntegrationWindowApi;
       ide: IdeWindowApi;
       harness: HarnessWindowApi;
+      osa: OsaWindowApi;
       /** info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道 */
       extHostNode?: {
         connect: () => void;

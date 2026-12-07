@@ -30,6 +30,7 @@ import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
 import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
+import { registerOsaProxyRoutes, registerOsaProxyUpgrade } from '../osa/proxy/osaProxy';
 import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
@@ -186,6 +187,11 @@ export async function openServe(mainWindow: BrowserWindow) {
   //      （必须在 dev 的 vite 反代之前注册，避免被当回页面路由打回 vite 造成回环）
   app.use(createCordisPluginRouteProxy());
 
+  // info osa-server 反代（54 号设计）：/osa/* → 127.0.0.1:<动态端口>，WS 升级透传。
+  //      HTTP 转发必须在 dev 的 vite 兜底反代之前注册：/osa/api/* 不匹配 vite 兜底的
+  //      API 白名单正则，先注册才能保证前缀优先命中；WS 升级按 URL 自行分流无顺序问题
+  registerOsaProxyRoutes(app);
+
   // 开发环境：将非 API 请求代理到 Vite Dev Server（零依赖）
   if (isDevelopment) {
     app.use(
@@ -270,6 +276,9 @@ export async function openServe(mainWindow: BrowserWindow) {
 
   const serverHttp = await createSocketIo(app, mainWindow);
 
+  // info osa 的 WS 升级透传（serverHttp 就绪后挂；HTTP 转发已在 vite 兜底之前注册）
+  registerOsaProxyUpgrade(serverHttp);
+
   // info 初始化 JobManager 进度事件广播（socket.io）
   initJobProgressBridge();
 
@@ -280,8 +289,15 @@ export async function openServe(mainWindow: BrowserWindow) {
   void reconcileCliSkills().catch(() => undefined);
 
   // info 开发环境：代理 Vite HMR WebSocket 连接到 Vite Dev Server
+  // info 只代理非 /osa 前缀：osa 的 WS 升级已由 registerOsaProxyUpgrade 透传到 osa-server，
+  // info 两个 upgrade listener 会同时收到同一 socket，若这里不排除，vite 先回 101 抢占管道，
+  // info osa-server 的升级响应写不进去，页面 WS 永远停在 CONNECTING（发送按钮因此失效）
   if (isDevelopment) {
     serverHttp.on('upgrade', (req, socket, _head) => {
+      const url = req.url ?? '';
+      if (url === '/osa' || url.startsWith('/osa/')) {
+        return;
+      }
       const options = {
         hostname: '127.0.0.1',
         port: viteDevPort,

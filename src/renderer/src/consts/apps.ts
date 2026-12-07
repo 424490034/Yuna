@@ -131,6 +131,12 @@ const apps = [
     type: 'app',
     action: 'OPENCLAW',
   },
+  {
+    name: 'Super Agent',
+    icon: 'yuna',
+    type: 'app',
+    action: 'OSAAGENT',
+  },
   // {
   //   name: 'Buy me a coffee',
   //   icon: 'buyme',
