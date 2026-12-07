@@ -1392,7 +1392,8 @@
       "fast-uri": "3.1.9",
       "ip-address": "10.7.6",
       "socket.io-parser": "4.2.7",
-      "zod": "4.6.7"
+      "zod": "4.6.7",
+      "@huggingface/transformers": "4.2.0"
     },
     "patchedDependencies": {
       "openclaw@2026.7.1-2": "patches/openclaw@2026.7.1-2.patch",
