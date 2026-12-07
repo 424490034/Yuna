@@ -12,7 +12,8 @@ export type UseScmWriteActionsParams = {
 	t: TFunction;
 	/** 目标根键（缺省主项目；参考组传入对应 rootKey） */
 	rootKey?: string;
-	refreshGit: () => void | Promise<unknown>;
+	/** 刷新主项目 git 状态（写操作收尾强制绕过快照门禁） */
+	refreshGit: (options?: { force?: boolean }) => void | Promise<unknown>;
 };
 
 /** 危险操作确认文案（body 必填，标题/按钮/提示留给调用方按目标类型定制） */
@@ -78,7 +79,8 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 					}
 					return false;
 				}
-				await refreshGit();
+				// info 写操作收尾强制刷新：提交/暂存后状态必须立即反映，不能被旧快照门禁挡住
+				await refreshGit({ force: true });
 				// info 写操作成功后广播仓库变更，Graph 视图据此自动刷新
 				if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
 					window.dispatchEvent(new CustomEvent(REPOSITORY_CHANGED_EVENT, { detail: { rootKey: rk } }));

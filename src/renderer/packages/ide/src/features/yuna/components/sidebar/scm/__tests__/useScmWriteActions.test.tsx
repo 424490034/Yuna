@@ -31,7 +31,7 @@ describe('useScmWriteActions 仓库操作', () => {
 		});
 
 		expect(shell.invoke).toHaveBeenCalledWith('git:continueOperation', 'main');
-		expect(refreshGit).toHaveBeenCalledTimes(1);
+		expect(refreshGit).toHaveBeenCalledWith({ force: true });
 	});
 
 	it('未跟踪文件丢弃调用 git:discardUntracked 并携带路径', async () => {
@@ -43,7 +43,7 @@ describe('useScmWriteActions 仓库操作', () => {
 		});
 
 		expect(shell.invoke).toHaveBeenCalledWith('git:discardUntracked', { rels: ['a.ts', 'b.ts'] }, 'main');
-		expect(refreshGit).toHaveBeenCalledTimes(1);
+		expect(refreshGit).toHaveBeenCalledWith({ force: true });
 	});
 
 	it('添加到 .gitignore 调用 git:addToGitignore 并携带路径与刷新', async () => {
@@ -55,7 +55,7 @@ describe('useScmWriteActions 仓库操作', () => {
 		});
 
 		expect(shell.invoke).toHaveBeenCalledWith('git:addToGitignore', { rels: ['a.ts', 'b.log'] }, 'ref/demo');
-		expect(refreshGit).toHaveBeenCalledTimes(1);
+		expect(refreshGit).toHaveBeenCalledWith({ force: true });
 	});
 
 	it('中止操作先挂起确认，确认后调用 git:abortOperation', async () => {

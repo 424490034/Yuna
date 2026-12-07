@@ -2,7 +2,7 @@
  * 长会话消息窗口测试：
  * 1. 首次渲染按视口高度预算窗口化，不挂载整段历史，末尾消息始终在窗口内；
  * 2. 追加消息时既有行基于稳定 key 复用同一 DOM 实例；
- * 3. 历史消息正文带惰性布局类，长列表下仍可查询到末尾内容。
+ * 3. 历史消息正文保持真实绘制，避免 content-visibility 展开造成滚动跳位。
  */
 import { createRef } from 'react';
 import { render, waitFor } from '@testing-library/react';
@@ -23,7 +23,7 @@ jest.mock('../../../utils/pretextLayout', () => ({
 	countAgentDiffLinesForPreviewPx: () => 1,
 	sliceAgentEditPreviewLines: () => [],
 }));
-// 消息正文只暴露文本，便于断言挂载窗口与惰性布局类
+// 消息正文只暴露文本，便于断言挂载窗口与正文绘制状态
 jest.mock('../ChatMarkdown', () => ({
 	ChatMarkdown: ({ content }: { content: string }) => <span>{content}</span>,
 }));
@@ -218,15 +218,15 @@ describe('AgentChatPanel 长会话窗口', () => {
 		).toBeNull();
 	});
 
-	it('历史消息正文带惰性布局类，稳定 key 保证追加消息不重挂载既有行', () => {
+	it('历史消息正文保持真实绘制，稳定 key 保证追加消息不重挂载既有行', () => {
 		const messages = buildHistoryMessages(2);
 		const { container, rerender } = renderPanel(messages);
 		const firstRowSelector = '[data-row-id="row-thread-1:ask-msg-u-0"]';
 		const firstRow = container.querySelector(firstRowSelector);
 		expect(firstRow).not.toBeNull();
-		expect(firstRow?.querySelector('.ref-msg-user--lazy')).not.toBeNull();
+		expect(firstRow?.querySelector('.ref-msg-user--lazy')).toBeNull();
 		const secondRow = container.querySelector('[data-row-id="row-thread-1:ask-msg-a-0"]');
-		expect(secondRow?.querySelector('.ref-msg-assistant-body--lazy')).not.toBeNull();
+		expect(secondRow?.querySelector('.ref-msg-assistant-body--lazy')).toBeNull();
 
 		// info 追加一条消息后，既有行仍是同一个 DOM 实例（稳定 key 生效）
 		const appended = [...messages, { id: 'u-2', role: 'user' as const, content: '追问' }];

@@ -11,8 +11,6 @@ export interface UserMessageBubbleProps {
 	parts?: UserMessagePart[];
 	/** 预解析 segments（主对话传入缓存结果，避免重复解析） */
 	segments?: ComposerSegment[];
-	/** 启用惰性布局变体（历史消息用，吸顶行不启用） */
-	lazy?: boolean;
 	/** 已知斜杠命令（主对话传入，侧边省略） */
 	knownSlashCommands?: readonly string[];
 	/** 点击文件 chip 打开工作区文件（需 stopPropagation 避免触发气泡点击） */
@@ -30,7 +28,6 @@ export function UserMessageBubble({
 	content,
 	parts,
 	segments,
-	lazy,
 	knownSlashCommands,
 	onFileClick,
 	disabled,
@@ -50,8 +47,7 @@ export function UserMessageBubble({
 	return (
 		<button
 			type="button"
-			// info 惰性变体：历史行启用 --lazy，吸顶行保持真实绘制
-			className={lazy ? 'ref-msg-user ref-msg-user--lazy' : 'ref-msg-user'}
+			className="ref-msg-user"
 			disabled={disabled}
 			title={title}
 			onClick={onClick}

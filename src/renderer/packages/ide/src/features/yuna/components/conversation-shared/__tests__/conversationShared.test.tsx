@@ -72,12 +72,10 @@ it('UserMessageBubble parts 结构化消息渲染知识库 chip', () => {
 	expect(container.textContent).toBe('产品知识库查一下');
 });
 
-/** AssistantMessageBody：默认类与 --lazy 变体 */
+/** AssistantMessageBody：统一外壳类 */
 it('AssistantMessageBody 输出统一外壳类', () => {
-	const { container, rerender } = render(<AssistantMessageBody>正文</AssistantMessageBody>);
+	const { container } = render(<AssistantMessageBody>正文</AssistantMessageBody>);
 	expect(container.firstChild).toHaveClass('ref-msg-assistant-body');
 	expect(container.firstChild).not.toHaveClass('ref-msg-assistant-body--lazy');
-	rerender(<AssistantMessageBody lazy>正文</AssistantMessageBody>);
-	expect(container.firstChild).toHaveClass('ref-msg-assistant-body--lazy');
 	expect(container.textContent).toBe('正文');
 });

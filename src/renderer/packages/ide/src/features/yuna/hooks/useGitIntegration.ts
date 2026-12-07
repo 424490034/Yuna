@@ -56,6 +56,12 @@ type AggregateOk = {
 type AggregateFail = { ok: false; aggregated: true; error?: string; isRepo?: boolean; reason?: string };
 type AggregateResp = AggregateOk | AggregateFail;
 
+/** git 状态刷新选项 */
+export interface RefreshGitOptions {
+	/** 跳过快照门禁强制重拉（手动刷新/写操作收尾必须拿到最新状态） */
+	force?: boolean;
+}
+
 /** 主项目/参考根与上游的领先·落后（incoming/outgoing 计数；驱动仓库头 Sync 展示） */
 export interface GitSyncSummary {
 	/** 当前分支名 */
@@ -268,7 +274,7 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		});
 	}, []);
 
-	const refreshGit = useCallback(async () => {
+	const refreshGit = useCallback(async (options?: RefreshGitOptions) => {
 		if (!shell) {
 			return;
 		}
@@ -300,7 +306,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				aggregate.ok ? hashStatusEntries(entries) : 0,
 				branches,
 			]);
-			if (snapshot === lastGitSnapshotRef.current) {
+			// info 手动刷新/写操作收尾可强制绕过门禁：避免旧快照已写入但界面仍停留在上一帧时刷新无感
+			if (!options?.force && snapshot === lastGitSnapshotRef.current) {
 				return;
 			}
 			lastGitSnapshotRef.current = snapshot;
@@ -377,7 +384,7 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 			branchListR.ok ? branchListR : { ok: false, error: branchListR.error ?? '' },
 			syncR?.ok ? syncR : { ok: false },
 		]);
-		if (snapshot === lastGitSnapshotRef.current) {
+		if (!options?.force && snapshot === lastGitSnapshotRef.current) {
 			return;
 		}
 		lastGitSnapshotRef.current = snapshot;

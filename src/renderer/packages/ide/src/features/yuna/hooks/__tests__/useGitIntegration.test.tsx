@@ -165,6 +165,23 @@ describe('useGitIntegration 聚合通道', () => {
 		expect(result.current.gitBranch).toBe('main');
 	});
 
+	it('手动刷新 force 跳过快照门禁，仍递增树 epoch', async () => {
+		const { shell } = buildAggregateShell();
+		const { result } = renderHook(() => useGitIntegration(shell, '/workspace'), { wrapper });
+		await waitFor(() => expect(result.current.gitStatusOk).toBe(true));
+		const baselineEpoch = result.current.treeEpoch;
+
+		await act(async () => {
+			await result.current.refreshGit();
+		});
+		expect(result.current.treeEpoch).toBe(baselineEpoch);
+
+		await act(async () => {
+			await result.current.refreshGit({ force: true });
+		});
+		expect(result.current.treeEpoch).toBe(baselineEpoch + 1);
+	});
+
 	it('自动预取只请求有界前缀，避免大仓库海量 diff 请求', async () => {
 		const entries = Array.from({ length: 300 }, (_, i) => ({
 			rel: `f${i}.ts`,

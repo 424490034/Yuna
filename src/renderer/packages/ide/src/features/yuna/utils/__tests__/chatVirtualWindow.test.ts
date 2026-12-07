@@ -1,5 +1,5 @@
 /**
- * 长会话窗口预算测试：贴底回收起点、行数上限、内容上限与吸顶行惰性布局开关。
+ * 长会话窗口预算测试：贴底回收起点、行数上限与内容上限。
  */
 import {
 	CHAT_WINDOW_MAX_CONTENT_EXTRA_PX,
@@ -7,7 +7,6 @@ import {
 	CHAT_WINDOW_MAX_MOUNTED_ROWS,
 	resolveChatWindowMaxContentPx,
 	resolveTrimmedWindowStart,
-	shouldUseLazyRowVisibility,
 } from '../chatVirtualWindow';
 
 /** 构造固定行高的行高读取器 */
@@ -138,15 +137,5 @@ describe('resolveTrimmedWindowStart', () => {
 				renderedContentPx: 0,
 			})
 		).toBe(0);
-	});
-});
-
-describe('shouldUseLazyRowVisibility', () => {
-	it('吸顶用户行保持真实绘制', () => {
-		expect(shouldUseLazyRowVisibility({ isStickyRow: true })).toBe(false);
-	});
-
-	it('普通历史行启用惰性布局', () => {
-		expect(shouldUseLazyRowVisibility({ isStickyRow: false })).toBe(true);
 	});
 });

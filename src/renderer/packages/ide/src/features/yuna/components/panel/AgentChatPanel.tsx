@@ -101,7 +101,7 @@ import { LiveAssistantTail } from './LiveAssistantTail';
 // info 消息行稳定 key：优先用落库消息 id，避免下标漂移导致重挂载
 import { buildChatRowId } from '../../utils/chatRowKey';
 // info 长会话窗口预算：贴底时回收顶部多余挂载行，限制同时挂载的 DOM 行数
-import { resolveTrimmedWindowStart, shouldUseLazyRowVisibility } from '../../utils/chatVirtualWindow';
+import { resolveTrimmedWindowStart } from '../../utils/chatVirtualWindow';
 import { useAgentTurnFileChanges } from '../../hooks/useAgentTurnFileChanges';
 import { useCompactionDividerResume } from '../../hooks/useCompactionDividerResume';
 import { useTurnActions } from '../../hooks/useTurnActions';
@@ -2408,8 +2408,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					>
 						<UserMessageBubble
 							segments={userSegs}
-							// info 吸顶用户行保持真实绘制，其余历史气泡启用惰性布局
-							lazy={shouldUseLazyRowVisibility({ isStickyRow: stickyUserIndex === i })}
 							disabled={awaitingReply}
 							title={awaitingReply ? t('app.userMsgGenerating') : t('app.userMsgEditHint')}
 							onClick={() => {
@@ -2521,7 +2519,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							onDismiss={() => dismissErrorBanner(retryKey)}
 						/>
 					) : null}
-					<AssistantMessageBody lazy>
+					<AssistantMessageBody>
 						{agentWorkingEmptyAssistant ? (
 							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
 							// info 文案按活动来源区分：有子 Agent 会话在跑才提示「子任务」，否则为主循环工具执行，避免误导用户去侧栏找子 Agent
@@ -2749,7 +2747,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataPreflightFor: assistantIdx,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
-					<AssistantMessageBody lazy>
+					<AssistantMessageBody>
 						<ChatMarkdown
 							content={m.content}
 							thinking={m.thinking}
@@ -2816,7 +2814,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 		content: (
 			<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--sub-agents">
-				<AssistantMessageBody lazy>{grid}</AssistantMessageBody>
+				<AssistantMessageBody>{grid}</AssistantMessageBody>
 			</div>
 		),
 	});
@@ -2837,7 +2835,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--tcb">
-					<AssistantMessageBody lazy>
+					<AssistantMessageBody>
 						<ChangeSummaryBar
 							turn={turn}
 							expanded={expandedTurnIds.has(turn.turnId)}
@@ -3070,7 +3068,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataContentBottom: true,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant">
-					<AssistantMessageBody lazy>
+					<AssistantMessageBody>
 						<ChatMarkdown
 							content={content}
 							agentUi
