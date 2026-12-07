@@ -111,6 +111,8 @@ const PetRoot = styled.div`
   position: absolute;
   inset: 0;
   overflow: hidden;
+  /* info 根层不响应点击：透明背景与底部空白交给窗口穿透守卫，交互元素各自恢复 auto */
+  pointer-events: none;
   -webkit-app-region: no-drag;
 `;
 
@@ -121,6 +123,7 @@ const PetLayer = styled.div<{
   position: absolute;
   top: 0;
   height: 100%;
+  pointer-events: none;
   -webkit-app-region: no-drag;
   z-index: 10;
   ${({ $peekSide }) =>
@@ -142,6 +145,7 @@ const BoardBackdrop = styled.div`
   position: absolute;
   inset: 0;
   z-index: 5;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
 `;
 
@@ -154,6 +158,7 @@ const PeekHit = styled.div<{ $side: PeekSide; $y: number; $size: number }>`
   height: ${({ $size }) => $size}px;
   cursor: pointer;
   z-index: 30;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
 `;
 
@@ -172,6 +177,7 @@ const MicToggle = styled.button`
   background: ${Color.BackgroundPrimary};
   box-shadow: 0 2px 8px ${Color.CardHoverShadow};
   z-index: 15;
+  pointer-events: auto;
 
   &:hover {
     background: ${Color.BackgroundSecondary};

@@ -23,6 +23,7 @@ const OrbLayer = styled.div<{ $x: number; $y: number }>`
   display: flex;
   align-items: center;
   justify-content: center;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
   z-index: 10;
 `;
@@ -32,6 +33,7 @@ const BoardBackdrop = styled.div`
   position: absolute;
   inset: 0;
   z-index: 5;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
 `;
 

@@ -21,6 +21,7 @@ const PeekBox = styled.div<{ $side: PeekSide }>`
   justify-content: center;
   cursor: pointer;
   z-index: 30;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
 `;
 

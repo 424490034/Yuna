@@ -30,6 +30,7 @@ const PanelShell = styled.div<{ $x: number; $y: number }>`
   flex-direction: column;
   box-sizing: border-box;
   padding: 14px 16px 16px;
+  pointer-events: auto;
   border: 1px solid var(--void-border-soft);
   border-radius: var(--void-radius-lg);
   background: color-mix(in srgb, var(--void-bg-1) 96%, transparent);

@@ -8,10 +8,10 @@ import { Radius } from '../../../../../styles/Radius';
 import { menuScrollbarCss } from '../PetContextMenu.styles';
 import { computeSubMenuPosition, type MenuAnchorRect, type SubMenuPosition } from '../utils/menuPlacement';
 
-/** 子菜单默认宽度 */
-const SUBMENU_WIDTH = 184;
+/** 子菜单默认宽度（紧凑版） */
+const SUBMENU_WIDTH = 164;
 
-/** 子菜单面板 */
+/** 子菜单面板（border-box 防止底部被裁切） */
 const SubMenuPanel = styled.div<{ $left: number; $top: number; $maxHeight: number }>`
   position: fixed;
   left: ${({ $left }) => $left}px;
@@ -19,13 +19,15 @@ const SubMenuPanel = styled.div<{ $left: number; $top: number; $maxHeight: numbe
   max-height: ${({ $maxHeight }) => $maxHeight}px;
   width: ${SUBMENU_WIDTH}px;
   overflow-y: auto;
-  padding: 6px;
+  box-sizing: border-box;
+  padding: 4px;
   border: 1px solid ${Color.BorderPrimary};
   border-radius: ${Radius.Large};
   background: ${Color.BackgroundPrimary};
   color: ${Color.TextPrimary};
   box-shadow: 0 12px 32px ${Color.CardHoverShadow};
   z-index: 902;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
   ${menuScrollbarCss}
 `;
