@@ -422,13 +422,18 @@ export default class Engine {
     const sessionPath = getSessionPath();
     const sessionIsExist = existsSync(sessionPath);
 
+    // 做种任务需要保留控制文件，普通任务完成后交给 aria2 自动清理
+    const keepSeeding = this.userConfig['keep-seeding'];
+    const seedRatio = this.systemConfig['seed-ratio'];
+    const preserveControlFile = keepSeeding || seedRatio === 0;
+
     // 基础启动参数：配置、会话与进程生命周期
     let result = [
       `--conf-path=${confPath}`,
       `--save-session=${sessionPath}`,
       `--stop-with-process=${process.pid}`,
       '--rpc-max-request-size=50M',
-      '--force-save=true',
+      `--force-save=${preserveControlFile ? 'true' : 'false'}`,
     ];
 
     // 按引擎能力构建持久化参数，不支持 sqlite3 时回退文本会话
@@ -449,8 +454,6 @@ export default class Engine {
     };
 
     // 处理种子相关配置
-    const keepSeeding = this.userConfig['keep-seeding'];
-    const seedRatio = this.systemConfig['seed-ratio'];
     if (keepSeeding || seedRatio === 0) {
       extraConfig['seed-ratio'] = 0; // 设置无限制分享率
       if ('seed-time' in extraConfig) {
