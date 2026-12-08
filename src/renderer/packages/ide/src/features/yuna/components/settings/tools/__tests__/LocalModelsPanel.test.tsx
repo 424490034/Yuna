@@ -169,6 +169,7 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     expect(screen.getByText('本地模型整合包')).toBeInTheDocument();
     expect(screen.getByText('v1.0.0')).toBeInTheDocument();
     expect(screen.getByText('D:\\localModels')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /简版下载/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /清\s*除/ })).toBeInTheDocument();
   });
 

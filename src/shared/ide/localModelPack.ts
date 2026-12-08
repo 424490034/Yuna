@@ -9,8 +9,11 @@ export const LOCAL_MODEL_PACK_MANIFEST = 'manifest.json';
 /** 整合包清单版本 */
 export const LOCAL_MODEL_PACK_SCHEMA_VERSION = 1;
 
-/** 整合包下载地址（暂未配置时下载按钮禁用） */
-export const LOCAL_MODEL_PACK_DOWNLOAD_URL = '';
+/** 整合包下载地址（网盘分享链接，含提取码；为空时下载按钮禁用） */
+export const LOCAL_MODEL_PACK_DOWNLOAD_URL = 'https://pan.quark.cn/s/f04aa67be7aa?pwd=BzYp';
+
+/** 简版整合包下载地址（网盘分享链接，含提取码；为空时简版下载按钮禁用） */
+export const LOCAL_MODEL_PACK_LITE_DOWNLOAD_URL = 'https://pan.quark.cn/s/a65db9740768?pwd=wLnF';
 
 /** 整合包发布记录 */
 export interface LocalModelPackRelease {

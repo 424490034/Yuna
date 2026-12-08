@@ -6,11 +6,13 @@ import { Button, Modal, Tooltip, Typography } from 'antd';
 import {
   CloudDownloadOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   FolderOpenOutlined,
   InboxOutlined,
 } from '@ant-design/icons';
 import {
   LOCAL_MODEL_PACK_DOWNLOAD_URL,
+  LOCAL_MODEL_PACK_LITE_DOWNLOAD_URL,
   comparePackVersions,
   latestPackRelease,
   type LocalModelPackStatus,
@@ -78,12 +80,20 @@ export function LocalModelPackCard({ controller, t }: LocalModelPackCardProps) {
       comparePackVersions(latestRelease.version, status.packVersion) > 0,
   );
   const downloadUrl = latestRelease?.downloadUrl ?? LOCAL_MODEL_PACK_DOWNLOAD_URL;
+  /** 简版整合包下载地址（独立网盘分享） */
+  const liteDownloadUrl = LOCAL_MODEL_PACK_LITE_DOWNLOAD_URL;
 
   /** 打开网盘下载地址 */
   const handleDownload = useCallback(() => {
     if (!downloadUrl) return;
     void window.yunaShell?.invoke('shell:openExternalUrl', downloadUrl).catch(() => undefined);
   }, [downloadUrl]);
+
+  /** 打开简版整合包下载地址 */
+  const handleDownloadLite = useCallback(() => {
+    if (!liteDownloadUrl) return;
+    void window.yunaShell?.invoke('shell:openExternalUrl', liteDownloadUrl).catch(() => undefined);
+  }, [liteDownloadUrl]);
 
   /** 清除前确认 */
   const handleClear = useCallback(() => {
@@ -169,6 +179,19 @@ export function LocalModelPackCard({ controller, t }: LocalModelPackCardProps) {
             onClick={handleDownload}
           >
             {t('settings.localModels.pack.download')}
+          </Button>
+        </Tooltip>
+        <Tooltip
+          title={liteDownloadUrl ? t('settings.localModels.pack.downloadLiteHint') : t('settings.localModels.pack.downloadLiteDisabled')}
+        >
+          <Button
+            size="small"
+            icon={<DownloadOutlined />}
+            disabled={!liteDownloadUrl || importing || clearing}
+            title={liteDownloadUrl ? t('settings.localModels.pack.downloadLiteHint') : t('settings.localModels.pack.downloadLiteDisabled')}
+            onClick={handleDownloadLite}
+          >
+            {t('settings.localModels.pack.downloadLite')}
           </Button>
         </Tooltip>
         <Button
