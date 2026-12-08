@@ -35,6 +35,8 @@ import type { StreamTextResult } from 'ai';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
+// info 插件会话模型（plm-*）路由：条目 id 解析与 cordis 语言模型桥改派
+import { parseCordisModelEntryId } from '../../core/cordisLlmBridgeTypes';
 // info 记忆一次性调用缓存策略：支持的 provider 关闭写缓存，主会话不受影响
 import { buildOneshotModelConfig } from '../../core/oneshotCacheRetentionCore';
 import { resolveProxyFetch } from '../../core/proxyFetch';
@@ -20163,6 +20165,34 @@ export function resolveIdeModelRuntimeConfig(
   providerFilter?: ProjectProviderFilter,
   affinityRole?: string,
 ): IdeModelResolution {
+  // info 插件模型分流（plm-<provider>:<modelId>）：条目不在设置 models.entries（由运行态
+  //      聚合口透传），经 cordis llm 桥路由生成；provider 过滤/角色亲和均不适用（插件路由
+  //      自带账号语义）。解析失败按 credential-missing 归类（无候选可回退，直接报错）
+  const pluginParsed = parseCordisModelEntryId((modelId ?? '').trim());
+  if (pluginParsed) {
+    const pluginSnapshot = ideSettingsStore.get(
+      StoreStorageKey.IdeYunaSettingsStore,
+    ) as IdeModelSettingsSnapshot | undefined;
+    return {
+      ok: true,
+      entryId: modelId!,
+      // info 思考档位与用户模型同表（models.thinkingByModelId[条目id]；非法/未配置回退 high）
+      thinkingLevel: coerceIdeThinkingLevel(pluginSnapshot?.models?.thinkingByModelId?.[modelId!]),
+      config: {
+        providerKey: `plm:${pluginParsed.provider}`,
+        accountId: modelId!,
+        modelId: pluginParsed.modelId,
+        modelRef: `${pluginParsed.provider}/${pluginParsed.modelId}`,
+        // info 协议/端点/凭据由插件 adapter 自持：占位值不参与请求（桥内部转 ctx.llm.stream）
+        baseUrl: '',
+        apiKey: '',
+        apiProtocol: 'openai-completions',
+        vendorId: 'custom',
+        // info cordis 标记：createLanguageModel 据此改派 cordis 语言模型桥
+        cordisRoute: { provider: pluginParsed.provider, providerDisplayName: pluginParsed.provider },
+      },
+    };
+  }
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;

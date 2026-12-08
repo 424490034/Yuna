@@ -953,6 +953,10 @@ function AppMainWorkspaceInner() {
     if (rawThreadModelId.startsWith('ocm-')) {
       return rawThreadModelId;
     }
+    // info 插件模型条目由运行态聚合口透传（不在 models.entries），按前缀放行
+    if (rawThreadModelId.startsWith('plm-')) {
+      return rawThreadModelId;
+    }
     return modelEntries.some((e) => e.id === rawThreadModelId) ? rawThreadModelId : '';
   }, [rawThreadModelId, modelEntries]);
 

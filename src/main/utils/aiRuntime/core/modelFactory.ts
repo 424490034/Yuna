@@ -15,6 +15,7 @@ import type {
 import type { AIAssistantRuntimeConfig } from './types';
 import { addAnthropicHeaders } from './anthropicHeaders';
 import { createNativeLanguageModel } from './nativeLanguageModel';
+import { createCordisLanguageModel } from './cordisLanguageModel';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { fetchWithTransportRetry } from './nativeLanguageModel';
 import { withLlmTransportRetry } from './llmTransportCore';
@@ -191,6 +192,15 @@ export function createLanguageModel(
   config: AIAssistantRuntimeConfig,
   traceContext?: NativeModelTraceContext,
 ): LanguageModelV3 {
+  // info cordis 插件模型改派（plm-* 会话路由）：生成请求经 ctx.llm.stream 转插件 adapter，
+  //      占位的 baseUrl/apiKey/apiProtocol 不参与请求（策略断言同样不适用插件路由）
+  if (config.cordisRoute) {
+    return createCordisLanguageModel(
+      config.cordisRoute.provider,
+      config.modelId,
+      config.cordisRoute.providerDisplayName,
+    );
+  }
   const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId, apiKeys } = config;
   // info 请求前统一策略断言：停用 provider 直接返回可读原因，不发网络请求
   assertProviderEnabled(config.providerKey, [config.accountId, config.vendorId]);

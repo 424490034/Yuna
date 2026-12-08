@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Fragment } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { computeClampedPopoverLayout, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
 import { PLUGIN_MODEL_GROUP, PLUGIN_RUNTIME_REFRESH_EVENT } from '../../utils/modelSelectorIndex';
+import { pluginSlotRegistry, type PluginSlotContext } from '../../extensions/pluginSlotsCore';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import { THINKING_EFFORT_IDS } from '../../types/ipcTypes';
 
@@ -19,6 +20,30 @@ export type ModelPickerItem = {
 };
 
 const OPTIONS_PANEL_W = 276;
+
+/** 解析插件模型条目 id（`plm-<provider>:<modelId>`）为路由两段（形态不符回落空段） */
+function parsePluginModelRoute(entryId: string): { provider: string; modelId: string } {
+	const rest = entryId.startsWith('plm-') ? entryId.slice(4) : '';
+	const separator = rest.indexOf(':');
+	if (separator <= 0 || separator === rest.length - 1) {
+		return { provider: '', modelId: '' };
+	}
+	return { provider: rest.slice(0, separator), modelId: rest.slice(separator + 1) };
+}
+
+/** 插件徽标渲染结果归一（同 PluginSlotOutlet 口径：null/boolean/非法形态渲染为空） */
+function normalizePluginLabel(rendered: unknown): ReactNode {
+	if (rendered === null || rendered === undefined || typeof rendered === 'boolean') {
+		return null;
+	}
+	if (typeof rendered === 'string' || typeof rendered === 'number') {
+		return rendered;
+	}
+	if (typeof rendered === 'object') {
+		return rendered as ReactNode;
+	}
+	return null;
+}
 
 function IconGlobe({ className }: { className?: string }) {
 	return (
@@ -81,6 +106,22 @@ export function ModelPickerDropdown({
 }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
+	// info 插件模型徽标（conversation.input.model.label 官方槽位 → chat.model.option.label）：
+	//      按插件取注册的 inline 非交互徽标渲染器（官方 ModelSelect renderModelLabel 语义）
+	const slotVersion = useSyncExternalStore(
+		pluginSlotRegistry.subscribe,
+		pluginSlotRegistry.getVersion,
+	);
+	const labelRenderersByPluginId = useMemo(() => {
+		void slotVersion;
+		const map = new Map<string, (context: PluginSlotContext) => unknown>();
+		for (const entry of pluginSlotRegistry.list('chat.model.option.label')) {
+			if (typeof entry.renderer === 'function' && !map.has(entry.pluginId)) {
+				map.set(entry.pluginId, entry.renderer);
+			}
+		}
+		return map;
+	}, [slotVersion]);
 	const [menuLayout, setMenuLayout] = useState<MenuLayout>({
 		placement: 'below',
 		left: 0,
@@ -228,34 +269,31 @@ export function ModelPickerDropdown({
 		}
 	};
 
-	/** 渲染单个模型行（插件模型行仅展示：不可选中、不提供编辑/思考档位） */
+	/** 渲染单个模型行（插件模型行可选中为会话/默认模型；编辑与思考档位仍限用户模型） */
 	const renderPickerRow = (m: ModelPickerItem) => {
 		const isSel = selectedId === m.id;
 		const rowThink = getThinkingLevel(m.id);
-		// info 是否为插件模型行（本阶段仅展示）
+		// info 是否为插件模型行（可选；右侧编辑入口与思考徽标仍不提供）
 		const isPluginItem = m.group === PLUGIN_MODEL_GROUP;
 		return (
 			<div
 				key={m.id}
 				role="option"
 				aria-selected={isSel}
-				aria-disabled={isPluginItem || undefined}
 				tabIndex={0}
 				className={`ref-model-dd-row ${isSel ? 'is-selected' : ''}${isPluginItem ? ' is-plugin' : ''}`}
 				onMouseEnter={() => setHoveredId(m.id)}
 				onKeyDown={(e) => {
-					if ((e.key === 'Enter' || e.key === ' ') && !isPluginItem) {
+					if (e.key === 'Enter' || e.key === ' ') {
 						e.preventDefault();
 						void onSelectModel(m.id);
 						onClose();
 					}
 				}}
 				onClick={() => {
-					// info 插件模型仅展示：点击不改变默认模型（调用侧仍走插件适配器路由）
-					if (!isPluginItem) {
-						void onSelectModel(m.id);
-						onClose();
-					}
+					// info 插件模型可选中：经调用侧插件适配器路由（主进程 plm-* 分流）
+					void onSelectModel(m.id);
+					onClose();
 				}}
 			>
 				<span className="ref-model-dd-globe" aria-hidden>
@@ -264,12 +302,37 @@ export function ModelPickerDropdown({
 				<span className="ref-model-dd-main">
 					<span className="ref-model-dd-title-row">
 						<span className="ref-model-dd-label" title={m.label}>{m.label}</span>
-						<span
-							className={`ref-model-dd-tag ref-model-dd-tag--think ref-model-dd-tag--think-${rowThink}`}
-							title={t('thinking.badgeTitle')}
-						>
-							{t(`thinking.badge.${rowThink}`)}
-						</span>
+						{isPluginItem ? (
+							<span className="ref-model-dd-plugin-label-host">
+								{[...labelRenderersByPluginId.values()].slice(0, 1).map((render, i) => (
+									<span key={i}>
+										{normalizePluginLabel(
+											render(
+												// info 官方 ModelLabelOwner 契约：provider/model/placement/selected；
+												//      行 id 形如 plm-<provider>:<modelId>，就地解析回路由两段
+												{
+													threadId: null,
+													workspaceRoot: null,
+													activeWorkflowId: null,
+													t,
+													provider: { id: parsePluginModelRoute(m.id).provider, name: m.providerLabel ?? m.label },
+													model: { id: parsePluginModelRoute(m.id).modelId, name: m.label },
+													placement: 'option',
+													selected: isSel,
+												} as PluginSlotContext,
+											),
+										)}
+									</span>
+								))}
+							</span>
+						) : (
+							<span
+								className={`ref-model-dd-tag ref-model-dd-tag--think ref-model-dd-tag--think-${rowThink}`}
+								title={t('thinking.badgeTitle')}
+							>
+								{t(`thinking.badge.${rowThink}`)}
+							</span>
+						)}
 					</span>
 					{m.providerLabel ? (
 						<span className="ref-model-dd-provider-meta" title={m.providerLabel}>

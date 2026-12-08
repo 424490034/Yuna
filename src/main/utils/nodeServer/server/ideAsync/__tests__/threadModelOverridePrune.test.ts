@@ -61,4 +61,13 @@ describe('pruneStaleThreadModelOverrides', () => {
 		expect(threads[0].modelId).toBe('');
 		expect(threads[1].modelId).toBeUndefined();
 	});
+
+	it('平台模型 ocm- 前缀与插件模型 plm- 前缀豁免清理（不在 validIds 也保留）', () => {
+		const threads = [thread('t1', 'ocm-x'), thread('t2', 'plm-trae:glm-5.3'), thread('t3', 'gone-model')];
+		const changed = pruneStaleThreadModelOverrides(threads, ['kept-model']);
+		expect(changed).toBe(true);
+		expect(threads[0].modelId).toBe('ocm-x');
+		expect(threads[1].modelId).toBe('plm-trae:glm-5.3');
+		expect(threads[2].modelId).toBeUndefined();
+	});
 });

@@ -34,11 +34,23 @@ describe('ctx.slots 桥', () => {
   it('映射不到的槽位丢弃并记录', () => {
     const bundle = createDshPluginContext('user:p1');
     (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'conversation.model.label' },
+      () => null,
+    );
+    expect(bundle.unsupportedSlots).toEqual(['conversation.model.label']);
+    expect(bundle.registeredSlots).toEqual([]);
+  });
+
+  it('模型行内徽标槽位映射注册（官方 ui-model-selection 契约）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
       { name: 'conversation.input.model.label' },
       () => null,
     );
-    expect(bundle.unsupportedSlots).toEqual(['conversation.input.model.label']);
-    expect(bundle.registeredSlots).toEqual([]);
+    expect(bundle.registeredSlots).toEqual(['chat.model.option.label']);
+    const list = pluginSlotRegistry.list('chat.model.option.label');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.pluginId).toBe('user:p1');
   });
 
   it('inject 支持 generator 回调（yield 逐条注册驱动到完成）', () => {

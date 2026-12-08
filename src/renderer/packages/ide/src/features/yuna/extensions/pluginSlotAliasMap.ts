@@ -35,6 +35,10 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // ── 输入框区（ui-conversation composer 面） ──
   // info DSH 输入框行内右侧胶囊 → 本项目输入框操作行
   'conversation.input.right': 'chat.composer.actions',
+  // info DSH 模型选择器行内插件徽标（single/session，inline 非交互；官方 ui-model-selection
+  //      ModelSelect 每个模型选项行经 renderSlot 渲染，owner = {provider, model, placement,
+  //      selected}，selection 由宿主 owner 管控）→ 本项目模型行徽标位（keyed：模型条目 id）
+  'conversation.input.model.label': 'chat.model.option.label',
   // info DSH 输入框行内左侧胶囊 → 本项目输入框操作行（同表面，行内两侧同语义）
   'conversation.input.left': 'chat.composer.actions',
   // info DSH 输入框上方扩展区（官方 conversation.input.dock）→ 本项目输入框上方扩展条
@@ -82,6 +86,7 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'conversation.input.plan',
   'conversation.input.permission',
   'conversation.input.model',
+  'conversation.input.model.label',
   'conversation.input.activity',
   'conversation.input.placeholder',
   'conversation.session.header',

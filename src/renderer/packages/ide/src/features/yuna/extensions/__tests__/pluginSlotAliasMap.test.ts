@@ -33,6 +33,8 @@ describe('mapPluginSlotId', () => {
     expect(mapPluginSlotId('conversation.session.header.utilities')).toBe('chat.header.right');
     expect(mapPluginSlotId('conversation.chat.turnTail')).toBe('chat.message.after');
     expect(mapPluginSlotId('conversation.chat.assistant-actions')).toBe('chat.message.after');
+    // info ui-model-selection 模型行内插件徽标（官方 ModelSelect renderModelLabel 契约）
+    expect(mapPluginSlotId('conversation.input.model.label')).toBe('chat.model.option.label');
   });
 
   it('映射结果必须落在宿主词表内', () => {
@@ -43,6 +45,7 @@ describe('mapPluginSlotId', () => {
       'conversation.composer.dock',
       'conversation.input.dock',
       'conversation.input.left',
+      'conversation.input.model.label',
       'conversation.session.header.corner',
       'conversation.session.header.utilities',
       'conversation.chat.turnTail',
@@ -56,7 +59,6 @@ describe('mapPluginSlotId', () => {
   });
 
   it('未知名与空白名返回 null（丢弃）', () => {
-    expect(mapPluginSlotId('conversation.input.model.label')).toBeNull();
     expect(mapPluginSlotId('settings.section.icon')).toBeNull();
     expect(mapPluginSlotId('conversation.model.label')).toBeNull();
     expect(mapPluginSlotId('  ')).toBeNull();

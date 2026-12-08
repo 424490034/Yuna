@@ -207,6 +207,7 @@ export const pluginSlotRegistry = createPluginSlotRegistry();
 export const HOST_SLOT_IDS: readonly string[] = [
   'chat.composer.above',
   'chat.composer.actions',
+  'chat.model.option.label',
   'chat.message.after',
   'chat.header.right',
   'sidebar.right.tab',

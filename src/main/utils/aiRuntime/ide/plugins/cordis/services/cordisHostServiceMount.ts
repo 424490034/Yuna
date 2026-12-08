@@ -39,6 +39,7 @@ import { settleCordisWebServerOrigin } from '../cordisWebServerOrigin';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 import { listCatalogServiceKeys } from '../cordisServiceCatalog';
 import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
+import { setCordisLlmStreamSource } from '../../../../core/cordisLlmBridgeTypes';
 import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
 import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
 import { composeBundleRows } from './cordisBundleOverlay';
@@ -367,6 +368,8 @@ export async function mountDshHostServices(
     // info 模型目录实时权威读：注入读源 + 事件仅作聚合缓存失效信号（官方语义，无快照副本）
     setCordisLlmRuntimeSource(ctx);
     attachCordisLlmModelsWatcher(ctx);
+    // info 会话模型生成桥（plm-* → ctx.llm.stream）：官方唯一生成入口注入
+    setCordisLlmStreamSource(ctx);
   }
   // info 以下按实测依赖顺序挂载（探测结论见 scripts/cordis-mount-probe.ts）：
   // info 附件后端 → 凭据 → 设置 → 会话持久化 → 会话查询 → 用量计量
@@ -593,6 +596,8 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
     // info 模型目录实时权威读：注入读源 + 事件仅作聚合缓存失效信号（官方语义，无快照副本）
     setCordisLlmRuntimeSource(ctx);
     attachCordisLlmModelsWatcher(ctx);
+    // info 会话模型生成桥（plm-* → ctx.llm.stream）：官方行挂载路径同样注入（幂等）
+    setCordisLlmStreamSource(ctx);
   }
   const webServer = (ctx as unknown as { webServer?: { exact?: Map<string, unknown>; prefixes?: Map<string, unknown> } }).webServer;
   if (webServer) {

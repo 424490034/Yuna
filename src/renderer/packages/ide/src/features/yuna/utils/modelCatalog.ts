@@ -180,6 +180,10 @@ export function coerceDefaultModel(
 	if (raw.startsWith('ocm-')) {
 		return raw;
 	}
+	// info 插件模型条目（plm-）同样由运行态聚合口透传，不在本地 models.entries，按前缀放行
+	if (raw.startsWith('plm-')) {
+		return raw;
+	}
 	const en = new Set(enabledIds);
 	const exists = entries.some((e) => e.id === raw && en.has(e.id));
 	return exists ? raw : '';
