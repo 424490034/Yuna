@@ -53,6 +53,8 @@ button, a, summary, [role="button"], .mem-item, .ob-table tr.click td { transiti
 [data-theme="light"] .md pre, [data-theme="light"] .code-wrap pre { background: var(--code-bg) !important; }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
+/* 整页底色跟 --bg（IDE 外观同步的背景色）；#root 透明会露出 osa.html 里 body 的系统 Canvas 兜底，盖住它 */
+#root { background: var(--bg); }
 /* 像 App 一样：整页不会被拖着走、回弹露出背景，也不会双击放大（缩放在 index.html 的 viewport 里关掉）；对话、列表各自照常滚动 */
 html, body { overflow: hidden; overscroll-behavior: none; touch-action: manipulation; }
 html.swiping, html.swiping * { user-select: none; -webkit-user-select: none; }   /* 左边缘右滑返回时不选字 */
@@ -124,6 +126,9 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .side-bottom { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 .side-link { color: var(--fg2); font-size: var(--fs-4); height: 34px; padding: 0 10px; border-radius: var(--r-md); } .side-link:hover { color: var(--fg); background: var(--hover); }
 .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); margin-right: 12px; } .conn.on { background: var(--good); }
+/* 左下角「更多操作」：窗口最小化/最大化/关闭；菜单贴着按钮上沿向上弹 */
+.more-wrap { position: relative; margin-right: 8px; }
+.more-wrap > .menu, .win-menu { position: absolute; right: 0; bottom: calc(var(--h-md) + 8px); top: auto; left: auto; }
 /* 导航（需求、资料库、应用、观测）：34px 高、16px 图标，当前项灰底。.side-nav 原来的规则在“资料库”段，这里收紧 */
 .sidebar .side-nav { height: 34px; flex: none; gap: 10px; margin: 0 8px 2px; padding: 0 10px; border-radius: var(--r-md); font-size: var(--fs-4); }
 .sidebar .side-nav:hover { background: var(--hover); } .sidebar .side-nav.active { background: var(--bg3); color: var(--fg); font-weight: 500; }

@@ -22,6 +22,10 @@
       body {
         background: Canvas;
       }
+      /* App 样式表就绪后由 :root 的 --bg 接管（跟随 IDE 外观）；Canvas 只是启动前的系统兜底 */
+      body:has(#root .app) {
+        background: var(--bg, Canvas);
+      }
       #boot-splash {
         position: fixed;
         inset: 0;
