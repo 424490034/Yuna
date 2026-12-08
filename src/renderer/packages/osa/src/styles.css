@@ -8,6 +8,8 @@
   /* 状态标签的淡色底（.tag.good / .warn / .bad / .info；info 用链接蓝） */
   --good-bg: color-mix(in srgb, var(--good) 16%, transparent); --warn-bg: color-mix(in srgb, var(--warn) 16%, transparent);
   --bad-bg: color-mix(in srgb, var(--bad) 16%, transparent); --info-bg: color-mix(in srgb, var(--link) 16%, transparent);
+  /* 代码块底/字（跟随亮暗：深浅两套编辑器惯例配色，hljs token 也基于这些变量） */
+  --code-bg: #16161a; --code-fg: #e6e6e6;
   /* 字号 8 档（窄屏在下面的 @media 里放大 3–5 档）、圆角 5 档、控件高度 3 档（触屏在下面加高） */
   --fs-1: 11px; --fs-2: 12px; --fs-3: 13px; --fs-4: 14px; --fs-5: 15px; --fs-6: 17px; --fs-7: 20px; --fs-8: 24px;
   --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px; --r-full: 999px;
@@ -46,7 +48,9 @@ button, a, summary, [role="button"], .mem-item, .ob-table tr.click td { transiti
   .modal, .menu, .mp-pop, .mention-list, .new-replies, .new-below, .toast, .update-bar { animation-name: fade-in !important; }
   .m-card:hover, .emb-cover:hover .emb-play { transform: none !important; }
 }
-[data-theme="light"] .md pre, [data-theme="light"] .code-wrap pre { background: #16161a !important; }
+/* 明亮模式代码块：浅底深字（与 IDE 亮色编辑器惯例一致），hljs token 色随变量自动适配 */
+:root[data-theme="light"] { --code-bg: #f6f7f9; --code-fg: #24292e; }
+[data-theme="light"] .md pre, [data-theme="light"] .code-wrap pre { background: var(--code-bg) !important; }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
 /* 像 App 一样：整页不会被拖着走、回弹露出背景，也不会双击放大（缩放在 index.html 的 viewport 里关掉）；对话、列表各自照常滚动 */
@@ -278,10 +282,10 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
 .code-wrap { position: relative; margin: .7em 0; }
-.code-wrap pre { background: #16161a; color: #e6e6e6; border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; overflow-x: auto; font-size: var(--fs-3); margin: 0; }
+.code-wrap pre { background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; overflow-x: auto; font-size: var(--fs-3); margin: 0; }
 .code-wrap pre code { background: none; padding: 0; font-size: inherit; }
-.code-copy { position: absolute; top: 6px; right: 8px; font-size: var(--fs-2); color: #8d8d92; padding: 2px 7px; border-radius: var(--r-sm); opacity: 0; }
-.code-wrap:hover .code-copy { opacity: 1; } .code-copy:hover { background: #26262a; color: #ececec; }
+.code-copy { position: absolute; top: 6px; right: 8px; font-size: var(--fs-2); color: var(--fg3); padding: 2px 7px; border-radius: var(--r-sm); opacity: 0; }
+.code-wrap:hover .code-copy { opacity: 1; } .code-copy:hover { background: var(--bg3); color: var(--fg); }
 
 /* ---------- 右栏 ---------- */
 .panel { border-left: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; min-height: 0; animation: fade-in var(--t-med) ease-out; }
@@ -1531,3 +1535,22 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
   .doc-main { padding: 12px 16px 60px; }
   .oad-host .oad-comments { position: absolute; z-index: 6; right: 0; top: 0; bottom: 0; width: min(100%, 340px); box-shadow: var(--oad-shadow); }
 }
+
+/* ---------- 代码高亮（hljs token 类名） ---------- */
+/* 不用固定主题表（github-dark 等），全部走主题变量：换主题/外观实时跟随。
+   底/字用 --code-bg/--code-fg，关键字/标题用强调色系，字符串绿、数字黄、注释弱化。 */
+.hljs { color: var(--code-fg); background: transparent; }
+.hljs-comment, .hljs-quote { color: var(--fg3); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section, .hljs-doctag, .hljs-type, .hljs-name, .hljs-strong { color: var(--acc); font-weight: 600; }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute, .hljs-meta .hljs-string { color: var(--good); }
+.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable, .hljs-template-variable, .hljs-attr { color: var(--warn); }
+.hljs-title, .hljs-title.function_, .hljs-title.class_, .hljs-built_in, .hljs-class .hljs-title { color: var(--link); }
+.hljs-params { color: var(--fg); }
+.hljs-property, .hljs-selector-class, .hljs-selector-id, .hljs-selector-attr, .hljs-selector-pseudo { color: var(--fg2); }
+.hljs-tag { color: var(--fg2); }
+.hljs-tag .hljs-name { color: var(--acc); }
+.hljs-tag .hljs-attr { color: var(--warn); }
+.hljs-deletion { color: var(--bad); }
+.hljs-emphasis { font-style: italic; }
+.hljs-meta { color: var(--fg3); }
+.hljs-operator, .hljs-punctuation { color: var(--fg2); }
