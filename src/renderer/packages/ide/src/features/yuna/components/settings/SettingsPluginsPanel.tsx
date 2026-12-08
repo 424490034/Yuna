@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ReactNode } from 'react';
 import type { PluginInstallScope, PluginPanelState } from '../../types/pluginMarketplaceTypes';
 import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
@@ -20,8 +19,7 @@ import {
   DshRowConfigView,
   countRowConfigContributions,
 } from './plugins/DshRowConfigView';
-import { pluginSlotRegistry, type PluginSlotContext } from '../../extensions/pluginSlotsCore';
-import { getDshSettingsShellStore } from '../../extensions/dshRuntime/dshSettingsShellStore';
+import { pluginSlotRegistry } from '../../extensions/pluginSlotsCore';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -101,20 +99,6 @@ function Badge({ text, tone = 'default' }: { text: string; tone?: 'default' | 's
 	return <span className={`ref-settings-plugins-badge ref-settings-plugins-badge--${tone}`}>{text}</span>;
 }
 
-/** 插件贡献渲染结果归一（同 PluginSlotOutlet 口径：null/boolean/非法形态渲染为空） */
-function normalizePluginNode(rendered: unknown): ReactNode {
-	if (rendered === null || rendered === undefined || typeof rendered === 'boolean') {
-		return null;
-	}
-	if (typeof rendered === 'string' || typeof rendered === 'number') {
-		return rendered;
-	}
-	if (typeof rendered === 'object') {
-		return rendered as ReactNode;
-	}
-	return null;
-}
-
 export function SettingsPluginsPanel({ shell }: Props) {
 	const { t } = useI18n();
 	const [state, setState] = useState<PluginPanelState | null>(null);
@@ -122,14 +106,6 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	const [loading, setLoading] = useState(true);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	const [toast, setToast] = useState<ToastState>(null);
-	// info 官方 sidebar.settings store seat：插件经 openSection(id) 请求打开设置分区，
-	//      宿主订阅快照把落点映射到对应插件的配置视图（分区 id = 插件包名）
-	const settingsShell = getDshSettingsShellStore();
-	const settingsShellSnapshot = useSyncExternalStore(
-		settingsShell.subscribe,
-		settingsShell.getSnapshot,
-		settingsShell.getSnapshot,
-	);
 	// info 升级 dry-run 预览弹窗（预览确认后才触发真实升级）
 	const [upgradePreview, setUpgradePreview] = useState<{
 		pluginName: string;
@@ -255,62 +231,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 
 	const installedPlugins = useMemo(() => state?.installed ?? [], [state]);
 
-	// info 官方 sidebar.settings store seat 落点消费：插件 openSection(分区 id) 后，
-	//      分区 id（= 插件包名）命中已安装插件时打开该插件配置视图（官方「设置对话框落到
-	//      指定分区」的宿主同语义；面板未挂载或无命中时静默，插件自身有降级路由）
-	useEffect(() => {
-		if (!settingsShellSnapshot.open || !settingsShellSnapshot.activeId) {
-			return;
-		}
-		const target = installedPlugins.find((plugin) => plugin.pluginName === settingsShellSnapshot.activeId);
-		if (target) {
-			setConfigTarget({
-				installDir: target.installDir,
-				pluginName: target.displayName,
-				pluginId: `${target.scope}:${target.installDir.replace(/\\/g, '/')}`,
-			});
-		}
-	}, [settingsShellSnapshot, installedPlugins]);
-
-	// info 插件客户端设置页判定（官方 settings.section 分区页 = 登录/账号配置所在）：
-	//      有 detail 或 rowConfig 贡献的插件，卡片配置入口高亮为「登录 / 设置」
-	const hasClientSettingsPage = useMemo(() => {
-		void slotVersion;
-		const detailEntries = pluginSlotRegistry.list('settings.plugins.detail');
-		return (plugin: { scope: string; installDir: string }): boolean => {
-			const key = `${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`;
-			return detailEntries.some((entry) => entry.pluginId === key) || countRowConfigContributions(key) > 0;
-		};
-	}, [slotVersion]);
-
-	/** 渲染插件设置分区图标（官方 settings.section.icon：按分区 id 过滤，owner {size, active}） */
-	const renderSectionIcon = useCallback(
-		(sectionId: string): ReactNode => {
-			void slotVersion;
-			const first = pluginSlotRegistry
-				.list('settings.plugins.sectionIcon')
-				.find((entry) => entry.entryId === sectionId && typeof entry.renderer === 'function');
-			if (!first) {
-				return null;
-			}
-			try {
-				const context = {
-					threadId: null,
-					workspaceRoot: null,
-					activeWorkflowId: null,
-					t,
-					// info 官方 owner props：settings shell 导航行内 {size, active}（currentColor 上下文）
-					size: 16,
-					active: false,
-				} as PluginSlotContext;
-				return normalizePluginNode(first.renderer(context));
-			} catch {
-				// info 同 PluginSlotOutlet 口径：插件渲染缺陷不拖垮设置面板
-				return null;
-			}
-		},
-		[slotVersion, t],
-	);
+	// info 插件设置分区（官方 settings.section）是设置对话框的导航分区，
+	//      由 SettingsPageContent 侧栏直接呈现；本面板只负责插件管理与配置字段。
 
 	const runtimeByInstallDir = useMemo(() => {
 		const conflicts = runtimeState?.contributionConflicts ?? [];
@@ -435,23 +357,14 @@ export function SettingsPluginsPanel({ shell }: Props) {
 
 	const handleToggleEnabled = useCallback(
 		async (installDir: string, enabled: boolean) => {
-			// info 登录入口引导（官方设置分区语义：插件的登录/账号配置在其 settings.section 分区页）：
-			//      启用带客户端设置页的插件后提示去哪里登录，消除「装完不知道在哪配置」的盲区
-			const target = (state?.installed ?? []).find((plugin) => plugin.installDir === installDir);
-			const hintName = target?.displayName;
-			const showLoginGuide = enabled && target !== undefined && hasClientSettingsPage(target);
 			await invokePluginAction(
 				`toggle:${installDir}`,
 				'plugins:setEnabled',
 				{ installDir, enabled },
-				showLoginGuide
-					? t('settings.plugins.loginGuide', { name: hintName })
-					: enabled
-						? t('settings.plugins.pluginEnabled')
-						: t('settings.plugins.pluginDisabled')
+				enabled ? t('settings.plugins.pluginEnabled') : t('settings.plugins.pluginDisabled')
 			);
 		},
-		[hasClientSettingsPage, invokePluginAction, state, t]
+		[invokePluginAction, t]
 	);
 
 	// info 打开 bundle patch 行级开关弹窗（无 patch 层的插件提示空集）
@@ -738,21 +651,11 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					) : null}
 					{installedPlugins.map((plugin) => {
 						const runtime = runtimeByInstallDir.get(plugin.installDir);
-						const sectionIcon = renderSectionIcon(plugin.pluginName);
-						const hasSettingsPage = hasClientSettingsPage(plugin);
 						return (
 						<div key={plugin.id} className="ref-settings-agent-card ref-settings-plugins-marketplace-card">
 							<div className="ref-settings-plugins-marketplace-top">
 								<div className="ref-settings-plugins-marketplace-summary">
 									<div className="ref-settings-plugins-marketplace-title-row">
-										{sectionIcon ? (
-											<span
-												className="ref-settings-plugins-section-icon"
-												style={{ display: 'inline-flex', verticalAlign: '-3px' }}
-											>
-												{sectionIcon}
-											</span>
-										) : null}
 										<strong className="ref-settings-agent-card-title">{plugin.displayName}</strong>
 										{plugin.version ? <Badge text={`v${plugin.version}`} /> : null}
 										<Badge
@@ -817,7 +720,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 									</button>
 									<button
 										type="button"
-										className={`ref-settings-plugins-marketplace-action-btn${hasSettingsPage ? ' ref-settings-plugins-marketplace-action-btn--primary' : ''}`}
+										className="ref-settings-plugins-marketplace-action-btn"
 										onClick={() => {
 											// info 官方 plugins.row.config 语义：包内有行配置视图注册时点配置进该视图，
 											//      否则回落 Schemastery schema 弹窗（自有格式插件）
@@ -839,10 +742,10 @@ export function SettingsPluginsPanel({ shell }: Props) {
 												});
 											}
 										}}
-										title={hasSettingsPage ? t('settings.plugins.config.openLoginTitle') : t('settings.plugins.config.open')}
+										title={t('settings.plugins.config.open')}
 									>
 										<IconSettings />
-										<span>{hasSettingsPage ? t('settings.plugins.config.openLogin') : t('settings.plugins.config.open')}</span>
+										<span>{t('settings.plugins.config.open')}</span>
 									</button>
 									<button
 										type="button"
