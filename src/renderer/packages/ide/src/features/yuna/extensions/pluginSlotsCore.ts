@@ -39,6 +39,8 @@ export interface PluginSlotRegistration {
   order?: number;
   /** 插件提供的渲染组件（由插件客户端模块导出） */
   renderer: (context: PluginSlotContext) => unknown;
+  /** 注册条目 id（官方 descriptor.id；settings.section.icon 按分区 id 过滤渲染） */
+  entryId?: string;
   /** 槽位附加元数据（sidebar.right.tab 的标签标题/图标等宿主装饰用） */
   meta?: PluginSlotMeta;
 }
@@ -213,8 +215,18 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'sidebar.right.tab',
   'settings.plugins.detail',
   'settings.plugins.rowConfig',
+  'settings.plugins.sectionIcon',
   'shell.overlay',
 ];
+
+/** 设置分区打开请求事件（官方 sidebar.settings store seat openSection 的宿主事件桥） */
+export const PLUGIN_SETTINGS_OPEN_EVENT = 'yuna:plugin-settings-open';
+
+/** 设置分区打开请求事件负载 */
+export interface PluginSettingsOpenDetail {
+  /** 官方分区 id（插件 settings.section/icon 注册的 id，通常为包名） */
+  sectionId: string;
+}
 
 /**
  * 解析插件声明要挂载的槽位（过滤宿主未提供的槽位）

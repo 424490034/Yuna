@@ -6,6 +6,7 @@
  */
 import { createDshPluginContext } from '../dshContextShim';
 import { pluginSlotRegistry } from '../../pluginSlotsCore';
+import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
 
 afterEach(() => {
   pluginSlotRegistry.dispose('user:p1');
@@ -51,6 +52,42 @@ describe('ctx.slots 桥', () => {
     const list = pluginSlotRegistry.list('chat.model.option.label');
     expect(list).toHaveLength(1);
     expect(list[0]?.pluginId).toBe('user:p1');
+  });
+
+  it('设置分区图标槽位注册携带 entryId（官方 settings shell only: section.id 过滤依据）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'settings.section.icon', id: 'dsh-connect-trae' },
+      () => null,
+    );
+    expect(bundle.registeredSlots).toEqual(['settings.plugins.sectionIcon']);
+    const list = pluginSlotRegistry.list('settings.plugins.sectionIcon');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.entryId).toBe('dsh-connect-trae');
+  });
+
+  it('entries sidebar.settings 返回 settings shell store seat（openSection 可驱动）', () => {
+    resetDshSettingsShellForTest();
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as {
+      entries?: (key: string) => Array<{ store?: unknown }>;
+    };
+    const seat = slots.entries?.('sidebar.settings')[0]?.store as
+      | { create: () => { actions: { openSection: (id: string) => void }; getSnapshot: () => { open: boolean; activeId: string | null } } }
+      | undefined;
+    expect(seat).toBeDefined();
+    const instance = seat!.create();
+    instance.actions.openSection('dsh-connect-trae');
+    expect(instance.getSnapshot()).toEqual({ open: true, activeId: 'dsh-connect-trae' });
+    // info 其他槽位无宿主自有登记：官方 entries 未声明语义为 []
+    expect(slots.entries?.('sidebar.panellist')).toEqual([]);
+    resetDshSettingsShellForTest();
+  });
+
+  it('ctx.get slots 与 ctx.slots 同一实例（官方 get("slots") 同源语义）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const ctx = bundle.ctx as unknown as { get: (name: string) => unknown; slots: unknown };
+    expect(ctx.get('slots')).toBe(ctx.slots);
   });
 
   it('inject 支持 generator 回调（yield 逐条注册驱动到完成）', () => {

@@ -22,6 +22,7 @@ import {
 } from '../pluginSlotsCore';
 import { getDshConfigFormsService } from './dshConfigFormsBridge';
 import { followDshPluginEvents } from './dshPluginEvents';
+import { getDshSettingsShellStore } from './dshSettingsShellStore';
 
 /** DSH 槽位描述符（ctx.slots.register 第一参） */
 interface DshSlotDescriptor {
@@ -432,6 +433,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           pluginId,
           priority: nextPriority,
           order: nextOrder,
+          // info 注册条目 id（官方 descriptor.id）：settings.section.icon 宿主按分区 id 过滤渲染
+          ...(typeof descriptor?.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
           ...(metaTitle || metaIcon ? { meta: { ...(metaTitle ? { title: metaTitle } : {}), ...(metaIcon ? { icon: metaIcon } : {}) } } : {}),
           renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
         };
@@ -453,6 +456,16 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           }
         }
         return track(dispose);
+      },
+      // info 官方 entries(key)：读某槽位全部登记（插件用 ctx.get('slots').entries 读取宿主
+      //      自有 seat，如 sidebar.settings 的 settings shell store；'[]' 为未声明语义）
+      entries: (key: string): ReadonlyArray<Record<string, unknown>> => {
+        if (key === 'sidebar.settings') {
+          // info settings shell store seat（官方 dsh-client-ui-settings-general 同位）：
+          //      store.create() 钉住唯一存活实例，actions.openSection(id) 打开设置分区
+          return [{ store: getDshSettingsShellStore() }];
+        }
+        return [];
       },
       spec: (): { kind: string } => ({ kind: 'list' }),
     },
@@ -497,6 +510,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     get: (name: string): unknown => {
       if (name === 'commandUi') {
         return commandUi;
+      }
+      // info slots 服务与 ctx.slots 同一实例（官方 ctx.get('slots') 同源语义；插件
+      //      openThroughStoreSeat 经 ctx.get('slots').entries('sidebar.settings') 读取）
+      if (name === 'slots') {
+        return ctx.slots;
       }
       // info locale 与 ctx.locale 同一实例（官方 dsh-client-locale 语义）
       if (name === 'locale') {

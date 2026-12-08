@@ -32,6 +32,9 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // info DSH 插件行配置视图（keyed：包名#rowId）→ 本项目插件卡配置页视图
   //      （owner props：PluginConfigViewProps {view:'page'|'summary', form?}；宿主在配置页容器注入）
   'plugins.row.config': 'settings.plugins.rowConfig',
+  // info DSH 设置分区导航图标（官方 settings shell 按 only: section.id 过滤渲染，
+  //      owner props {size, active}，缺省回落宿主齿轮）→ 本项目插件卡图标位
+  'settings.section.icon': 'settings.plugins.sectionIcon',
   // ── 输入框区（ui-conversation composer 面） ──
   // info DSH 输入框行内右侧胶囊 → 本项目输入框操作行
   'conversation.input.right': 'chat.composer.actions',
@@ -129,6 +132,10 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   // 设置面
   'settings.section',
   'settings.section.icon',
+  // info sidebar.settings 是官方 settings shell 自有的 store seat 槽（dsh-client-ui-settings-general
+  //      注册，插件经 ctx.slots.entries(key)[0].store 驱动 openSection 等 shell 动作）：
+  //      宿主为 owner，插件不注册组件面，经 dshSettingsShellStore 桥接
+  'sidebar.settings',
   'settings.general.group',
   'settings.launcher',
   'settings.launcher.notice',

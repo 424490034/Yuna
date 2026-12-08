@@ -301,8 +301,10 @@ export function ModelPickerDropdown({
 				</span>
 				<span className="ref-model-dd-main">
 					<span className="ref-model-dd-title-row">
-						<span className="ref-model-dd-label" title={m.label}>{m.label}</span>
-						{isPluginItem ? (
+						{isPluginItem && labelRenderersByPluginId.size > 0 ? (
+							// info 官方让位语义（发行宿主注释原文：the host's own capsule disappears
+							//      from the picker the moment this registers）：model.label 槽注册后
+							//      宿主名胶囊消失，插件 label 渲染整行名（foreign 行回放宿主名+徽标）
 							<span className="ref-model-dd-plugin-label-host">
 								{[...labelRenderersByPluginId.values()].slice(0, 1).map((render, i) => (
 									<span key={i}>
@@ -326,6 +328,9 @@ export function ModelPickerDropdown({
 								))}
 							</span>
 						) : (
+							<span className="ref-model-dd-label" title={m.label}>{m.label}</span>
+						)}
+						{isPluginItem ? null : (
 							<span
 								className={`ref-model-dd-tag ref-model-dd-tag--think ref-model-dd-tag--think-${rowThink}`}
 								title={t('thinking.badgeTitle')}

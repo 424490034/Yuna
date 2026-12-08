@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
 import type { PluginInstallScope, PluginPanelState } from '../../types/pluginMarketplaceTypes';
 import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
@@ -19,7 +20,8 @@ import {
   DshRowConfigView,
   countRowConfigContributions,
 } from './plugins/DshRowConfigView';
-import { pluginSlotRegistry } from '../../extensions/pluginSlotsCore';
+import { pluginSlotRegistry, type PluginSlotContext } from '../../extensions/pluginSlotsCore';
+import { getDshSettingsShellStore } from '../../extensions/dshRuntime/dshSettingsShellStore';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -99,6 +101,20 @@ function Badge({ text, tone = 'default' }: { text: string; tone?: 'default' | 's
 	return <span className={`ref-settings-plugins-badge ref-settings-plugins-badge--${tone}`}>{text}</span>;
 }
 
+/** 插件贡献渲染结果归一（同 PluginSlotOutlet 口径：null/boolean/非法形态渲染为空） */
+function normalizePluginNode(rendered: unknown): ReactNode {
+	if (rendered === null || rendered === undefined || typeof rendered === 'boolean') {
+		return null;
+	}
+	if (typeof rendered === 'string' || typeof rendered === 'number') {
+		return rendered;
+	}
+	if (typeof rendered === 'object') {
+		return rendered as ReactNode;
+	}
+	return null;
+}
+
 export function SettingsPluginsPanel({ shell }: Props) {
 	const { t } = useI18n();
 	const [state, setState] = useState<PluginPanelState | null>(null);
@@ -106,6 +122,14 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	const [loading, setLoading] = useState(true);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	const [toast, setToast] = useState<ToastState>(null);
+	// info 官方 sidebar.settings store seat：插件经 openSection(id) 请求打开设置分区，
+	//      宿主订阅快照把落点映射到对应插件的配置视图（分区 id = 插件包名）
+	const settingsShell = getDshSettingsShellStore();
+	const settingsShellSnapshot = useSyncExternalStore(
+		settingsShell.subscribe,
+		settingsShell.getSnapshot,
+		settingsShell.getSnapshot,
+	);
 	// info 升级 dry-run 预览弹窗（预览确认后才触发真实升级）
 	const [upgradePreview, setUpgradePreview] = useState<{
 		pluginName: string;
@@ -225,6 +249,48 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	);
 
 	const installedPlugins = useMemo(() => state?.installed ?? [], [state]);
+
+	// info 官方 sidebar.settings store seat 落点消费：插件 openSection(分区 id) 后，
+	//      分区 id（= 插件包名）命中已安装插件时打开该插件配置视图（官方「设置对话框落到
+	//      指定分区」的宿主同语义；面板未挂载或无命中时静默，插件自身有降级路由）
+	useEffect(() => {
+		if (!settingsShellSnapshot.open || !settingsShellSnapshot.activeId) {
+			return;
+		}
+		const target = installedPlugins.find((plugin) => plugin.pluginName === settingsShellSnapshot.activeId);
+		if (target) {
+			setConfigTarget({ installDir: target.installDir, pluginName: target.displayName });
+		}
+	}, [settingsShellSnapshot, installedPlugins]);
+
+	/** 渲染插件设置分区图标（官方 settings.section.icon：按分区 id 过滤，owner {size, active}） */
+	const renderSectionIcon = useCallback(
+		(sectionId: string): ReactNode => {
+			void slotVersion;
+			const first = pluginSlotRegistry
+				.list('settings.plugins.sectionIcon')
+				.find((entry) => entry.entryId === sectionId && typeof entry.renderer === 'function');
+			if (!first) {
+				return null;
+			}
+			try {
+				const context = {
+					threadId: null,
+					workspaceRoot: null,
+					activeWorkflowId: null,
+					t,
+					// info 官方 owner props：settings shell 导航行内 {size, active}（currentColor 上下文）
+					size: 16,
+					active: false,
+				} as PluginSlotContext;
+				return normalizePluginNode(first.renderer(context));
+			} catch {
+				// info 同 PluginSlotOutlet 口径：插件渲染缺陷不拖垮设置面板
+				return null;
+			}
+		},
+		[slotVersion, t],
+	);
 
 	const runtimeByInstallDir = useMemo(() => {
 		const conflicts = runtimeState?.contributionConflicts ?? [];
@@ -643,11 +709,20 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					) : null}
 					{installedPlugins.map((plugin) => {
 						const runtime = runtimeByInstallDir.get(plugin.installDir);
+						const sectionIcon = renderSectionIcon(plugin.pluginName);
 						return (
 						<div key={plugin.id} className="ref-settings-agent-card ref-settings-plugins-marketplace-card">
 							<div className="ref-settings-plugins-marketplace-top">
 								<div className="ref-settings-plugins-marketplace-summary">
 									<div className="ref-settings-plugins-marketplace-title-row">
+										{sectionIcon ? (
+											<span
+												className="ref-settings-plugins-section-icon"
+												style={{ display: 'inline-flex', verticalAlign: '-3px' }}
+											>
+												{sectionIcon}
+											</span>
+										) : null}
 										<strong className="ref-settings-agent-card-title">{plugin.displayName}</strong>
 										{plugin.version ? <Badge text={`v${plugin.version}`} /> : null}
 										<Badge
