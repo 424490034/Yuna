@@ -165,6 +165,13 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
         body: { preset: 'custom', title: t('本地模型网关'), base_url: baseUrl, api_key: target.apiKey },
       })
       name = r.name
+    } else if (found!.key_source === 'vault') {
+      // 复用已指向同一网关端口的 provider 时同步刷新 key：网关被删重建后端口可能复用，
+      // 旧 key 校验不过（403），这里以最新网关 key 为准（仅 vault 来源可覆盖，env 来源不动）
+      await api(`/osa/api/providers/${name}`, {
+        method: 'PUT',
+        body: { preset: 'custom', title: t('本地模型网关'), base_url: baseUrl, api_key: target.apiKey },
+      })
     }
     // 写标记：宿主桥接据此在 osa-server 重启时继续投影网关（不读全局密钥）
     await fetch(OSA_BASE() + '/api/ide/settings/rpc', {
