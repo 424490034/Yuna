@@ -35,26 +35,38 @@ const applyOsaTheme = (scheme: string | null | undefined): void => {
 };
 applyOsaTheme(null);
 
-// info 主题色同步：IDE 外观的主题色（accentColor）→ OSA 的 --acc/--acc-fg/--link。
-// info OSA 与 IDE 外观原则上是同一套：用户在 IDE 外观里换主题色/预设，Super Agent 实时跟随。
+// info 主题同步：IDE 外观配色 → OSA 变量（强调色三元组 + 背景/前景中性色板）。
+// info OSA 与 IDE 外观原则上是同一套：用户在 IDE 外观里换主题色/背景/前景/预设，Super Agent 实时跟随。
 // info 从 IDE 的色板函数直接取值（与 IDE 自己的 DOM 变量同源），不在这里重复造色。
-const ACCENT_KEYS: Array<[osaKey: string, voidKey: string]> = [
+// info 层次对应：--void-bg-0/1/2/3 → --bg/--bg2/--bg3/--card，--void-fg-0/1/2/3 → --fg/--fg2/--fg3，
+// info --void-border/-soft → --line2/--line；accent 同前。
+const THEME_KEYS: Array<[osaKey: string, voidKey: string]> = [
   ['--acc', '--void-accent'],
   ['--acc-fg', '--void-accent-contrast'],
   ['--link', '--void-accent-cool'],
+  ['--bg', '--void-bg-0'],
+  ['--bg2', '--void-bg-1'],
+  ['--bg3', '--void-bg-2'],
+  ['--card', '--void-bg-3'],
+  ['--field', '--void-bg-1'],
+  ['--fg', '--void-fg-0'],
+  ['--fg2', '--void-fg-1'],
+  ['--fg3', '--void-fg-2'],
+  ['--line2', '--void-border'],
+  ['--line', '--void-border-soft'],
 ];
 let lastAccentSig = '';
 const applyOsaAccent = (settings: Parameters<typeof appearanceSettingsColorVars>[0] | null): void => {
   const root = document.documentElement;
   if (!settings) {
-    for (const [osaKey] of ACCENT_KEYS) root.style.removeProperty(osaKey);
+    for (const [osaKey] of THEME_KEYS) root.style.removeProperty(osaKey);
     return;
   }
   const vars = appearanceSettingsColorVars(settings);
-  const sig = ACCENT_KEYS.map(([o, v]) => vars[v] ?? '').join('|');
-  if (sig === lastAccentSig) return;   // 主题色没变就不动 DOM（避免每次广播都重写样式）
+  const sig = THEME_KEYS.map(([o, v]) => vars[v] ?? '').join('|');
+  if (sig === lastAccentSig) return;   // 配色没变就不动 DOM（避免每次广播都重写样式）
   lastAccentSig = sig;
-  for (const [osaKey, voidKey] of ACCENT_KEYS) {
+  for (const [osaKey, voidKey] of THEME_KEYS) {
     const val = vars[voidKey];
     if (val) root.style.setProperty(osaKey, val);
   }
