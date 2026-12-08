@@ -1,5 +1,6 @@
 import type { Avatar } from '../types'
 import { t } from '../i18n'
+import { osaUrl } from '../store'
 
 // 形状都画在 100×100 的画布里；眼睛统一画在中间偏上
 const SHAPES: Record<string, string> = {
@@ -15,7 +16,7 @@ const SHAPES: Record<string, string> = {
 const EYES: Record<string, number> = { sparkle: 46, star: 50, heart: 42, house: 56 }
 
 export default function BotAvatar({ avatar, size = 32, busy = false }: { avatar: Avatar; size?: number; busy?: boolean }) {
-  if (avatar.image) return <img className={'bot-avatar bot-img' + (busy ? ' busy' : '')} src={avatar.image} width={size} height={size} alt="" draggable={false} />
+  if (avatar.image) return <img className={'bot-avatar bot-img' + (busy ? ' busy' : '')} src={osaUrl(avatar.image)} width={size} height={size} alt="" draggable={false} />
   const d = SHAPES[avatar.shape] || SHAPES.circle
   const y = EYES[avatar.shape] ?? 46
   return (
