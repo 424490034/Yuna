@@ -61,7 +61,7 @@ describe('filterRunningGatewaysForTool', () => {
 
 // info 模型并集
 describe('collectGatewayModelOptions', () => {
-  it('orders by priority and dedupes model ids', () => {
+  it('orders by priority and keeps every provider/model pair', () => {
     const gateway = makeGateway({
       id: 'g1',
       protocol: 'anthropic-messages',
@@ -83,9 +83,10 @@ describe('collectGatewayModelOptions', () => {
         },
       ],
     });
+    // info value 为地址型 id：同模型多供应商各成一项（不再按裸模型名去重吞掉低优先级供应商）
     expect(collectGatewayModelOptions(gateway)).toEqual([
       {
-        value: 'm1',
+        value: 'provider-a:m1',
         label: 'M1 · A',
         modelId: 'm1',
         modelLabel: 'M1',
@@ -93,7 +94,15 @@ describe('collectGatewayModelOptions', () => {
         providerLabel: 'A',
       },
       {
-        value: 'm2',
+        value: 'provider-b:m1',
+        label: 'M1-dup · B',
+        modelId: 'm1',
+        modelLabel: 'M1-dup',
+        providerId: 'provider-b',
+        providerLabel: 'B',
+      },
+      {
+        value: 'provider-b:m2',
         label: 'M2 · B',
         modelId: 'm2',
         modelLabel: 'M2',

@@ -5,7 +5,7 @@ import {
   buildLocalModelGatewayBaseUrl,
   mapGatewayProtocolToProviderProtocol,
   normalizeLocalModelGatewayRequestedModel,
-  sortLocalModelGatewayProvidersForModel,
+  resolveLocalGatewayProviderBinding,
   type LocalModelGatewayProtocol,
   type LocalModelGatewayProviderProtocol,
 } from '../../../../../shared/ide/localModelGateway';
@@ -41,6 +41,8 @@ export interface ConfiguredGatewayRuntime {
 export interface ResolveConfiguredGatewayOptions {
   // info 是否要求网关正在运行（默认 true；只读展示传 false）
   requireRunning?: boolean;
+  // info 锁定底层供应商 id（providerId:modelId 地址语义；锁定组合不存在时返回 null）
+  lockedProviderId?: string | null;
 }
 
 // info 按网关 id 与模型名解析已配置网关（未运行/模型不允许时返回 null）
@@ -57,9 +59,11 @@ export function resolveConfiguredGatewayRuntime(
     .gateways.find((item) => item.id === id);
   if (!gateway) return null;
   if (options?.requireRunning !== false && !gateway.status.running) return null;
-  const [binding] = sortLocalModelGatewayProvidersForModel(
+  // info 有锁定供应商时精确匹配（组合不存在返回 null），无锁定沿用按优先级挑选首个候选
+  const binding = resolveLocalGatewayProviderBinding(
     gateway.providers,
     requested,
+    options?.lockedProviderId ?? null,
   );
   if (!binding) return null;
   const model = binding.models.find((item) => item.modelId === requested);

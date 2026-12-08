@@ -60,6 +60,8 @@ export interface WriteConfigInput {
   gatewayId?: string;
   // info 已配置网关模型 id（裸模型名，仅 configured 模式）
   gatewayModelId?: string;
+  // info 已配置网关锁定底层供应商 id（仅 configured 模式，缺省按网关优先级挑选）
+  gatewayModelProviderId?: string;
   ownLogin?: boolean;
   // info raw 多文件原样写回（仅允许受管目标路径）
   rawWrite?: boolean;
@@ -93,6 +95,7 @@ export async function writeForProvider(
     gatewaySource,
     gatewayId,
     gatewayModelId,
+    gatewayModelProviderId,
     noPrimaryModel,
     updateCurrent,
   } = input;
@@ -123,8 +126,10 @@ export async function writeForProvider(
       return { ok: false, message: '网关模式需要指定已配置网关 id' };
     if (!targetModel)
       return { ok: false, message: '缺少模型参数，请先在面板中选择模型' };
-    // info 仅运行中的网关可用（与面板可选项保持一致）
-    configuredGateway = resolveConfiguredGatewayRuntime(targetGatewayId, targetModel);
+    // info 仅运行中的网关可用（与面板可选项保持一致）；锁定配置时选定的底层供应商
+    configuredGateway = resolveConfiguredGatewayRuntime(targetGatewayId, targetModel, {
+      lockedProviderId: gatewayModelProviderId?.trim() || null,
+    });
     if (!configuredGateway) {
       return {
         ok: false,
@@ -140,8 +145,19 @@ export async function writeForProvider(
     }
     apiKeyValue = configuredGateway.apiKey;
     baseUrlValue = configuredGateway.baseUrl;
-    // info 新网关按裸模型名路由，不需要 providerId:model 地址前缀
-    modelValue = configuredGateway.modelId;
+    // info 写地址型模型（providerId:modelId）：body.model 即供应商锁定路由，
+    // info 与外部客户端经 /v1/models 拿到的地址型 id 同构（同模型多供应商时不再按优先级静默改路由）
+    try {
+      modelValue = formatGatewayModelId(
+        configuredGateway.providerId,
+        configuredGateway.modelId,
+      );
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
     apiProtocol = configuredGateway.providerProtocol;
   } else {
     // info 空 key（含显式传空串）且带 providerId：一律走 provider 解析，避免 apiKey:'' 绕过空 key 拦截

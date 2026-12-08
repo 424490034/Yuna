@@ -97,7 +97,10 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
         providers: gateway.providers.map((provider) => ({
           providerId: provider.providerId,
           priority: provider.priority,
-          modelIds: provider.models.map((model) => model.modelId),
+          modelBindings: provider.models.map((model) => ({
+            modelId: model.modelId,
+            providerIdentity: model.providerIdentity ?? 'default',
+          })),
         })),
         errorThreshold: gateway.failover.errorThreshold,
         cooldownSeconds: Math.round(gateway.failover.cooldownMs / 1000),
@@ -117,7 +120,7 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
         {
           providerId: account?.id,
           priority: 1,
-          modelIds: models[0] ? [models[0]] : [],
+          modelBindings: models[0] ? [{ modelId: models[0] }] : [],
         },
       ],
       errorThreshold: 3,
@@ -144,8 +147,12 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
   const handleFinish = async (values: LocalModelGatewayFormValues) => {
     const providers: LocalModelGatewayProviderBinding[] = [];
     for (const item of values.providers ?? []) {
-      const modelIds = item.modelIds ?? [];
-      if (!item.providerId || modelIds.length === 0) continue;
+      const bindings = (item.modelBindings ?? []).filter(
+        (binding): binding is NonNullable<
+          LocalModelGatewayProviderFormValue['modelBindings']
+        >[number] & { modelId: string } => !!binding?.modelId,
+      );
+      if (!item.providerId || bindings.length === 0) continue;
       const account = accounts.find((entry) => entry.id === item.providerId);
       // info 保留已有模型展示名，避免编辑时被模型 id 覆盖
       const existingProvider = gateway?.providers.find(
@@ -155,11 +162,15 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
         providerId: item.providerId,
         providerLabel: account?.label ?? item.providerId,
         priority: item.priority ?? 1,
-        models: modelIds.map((modelId) => ({
-          modelId,
+        models: bindings.map((binding) => ({
+          modelId: binding.modelId,
           modelLabel:
-            existingProvider?.models.find((model) => model.modelId === modelId)
-              ?.modelLabel ?? modelId,
+            existingProvider?.models.find((model) => model.modelId === binding.modelId)
+              ?.modelLabel ?? binding.modelId,
+          // info default 不落盘（归一化侧同规则），非 default 保留身份配置
+          ...(binding.providerIdentity && binding.providerIdentity !== 'default'
+            ? { providerIdentity: binding.providerIdentity }
+            : {}),
         })),
       });
     }

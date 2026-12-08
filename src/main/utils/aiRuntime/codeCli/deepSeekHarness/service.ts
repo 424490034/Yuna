@@ -370,6 +370,10 @@ async function resolveProjection(
       const configured = resolveConfiguredGatewayRuntime(
         input.gatewayId ?? '',
         input.gatewayModelId ?? '',
+        {
+          // info 锁定底层供应商（配置时选定的「模型 · 供应商」组合），锁定组合不存在按不可用处理
+          lockedProviderId: input.gatewayModelProviderId?.trim() || null,
+        },
       );
       if (!configured) {
         throw new Error('所选本地模型网关未运行或模型不可用，请先在设置中启动该网关');

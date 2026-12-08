@@ -7,7 +7,11 @@ import { Elysia } from 'elysia';
 
 import {
   collectLocalModelGatewayModelIds,
+  formatLocalGatewayModelAddress,
   isLocalModelGatewayFailoverStatus,
+  normalizeLocalModelGatewayRequestedModel,
+  parseLocalGatewayModelAddress,
+  resolveLocalGatewayProviderBinding,
   type LocalModelGatewayProtocol,
   type LocalModelGatewayProviderBinding,
 } from '../../../../../shared/ide/localModelGateway';
@@ -26,10 +30,34 @@ import {
 } from '../routes/schemas';
 import type { LocalGatewayFailoverState } from './localGatewayFailover';
 import { routeWithFailover } from './localGatewayRouter';
+import { buildGatewayIdentityHeaders } from './identityRecipes';
 import { recordLocalGatewayUsage } from './localGatewayUsage';
 import { screenLanRequestSource } from './localGatewaySourceGuard';
 import { estimateGeminiTokenCount, isSameSecret } from './localGatewayUtils';
 import type { AccumulatedUsage } from '../../core/usageObserver';
+
+// info 网关侧会话派生约定头（客户端每会话稳定携带；网关派生为上游会话身份）
+const GATEWAY_SESSION_HEADER = 'x-yuna-session';
+// info opencode 原生会话头（客户端已带时原样透传，避免二次映射破坏上游亲和）
+const OPENCODE_SESSION_HEADER = 'x-opencode-session';
+
+// info 从入站请求头提取会话上下文：约定头/原生头的存在性与取值（Elysia/Node 头名已小写化）
+// info 原生头原样透传；约定头派生 ses_ 形；两者皆无时由配方按 fallbackSeed 兜底
+function readSessionIdentity(headers: Record<string, string | string[] | undefined>): {
+  sessionKey?: string;
+  sessionIsOpencodeNative?: boolean;
+} {
+  const read = (name: string): string => {
+    const value = headers[name];
+    const normalized = typeof value === 'string' ? value.trim() : '';
+    return normalized;
+  };
+  const native = read(OPENCODE_SESSION_HEADER);
+  if (native) return { sessionKey: native, sessionIsOpencodeNative: true };
+  const agreed = read(GATEWAY_SESSION_HEADER);
+  if (agreed) return { sessionKey: agreed };
+  return {};
+}
 
 // info 固定网关应用入参
 export interface PinnedGatewayAppOptions {
@@ -118,25 +146,35 @@ function buildRouteErrorResponse(
 }
 
 // info 构造模型列表响应
+// info id 为 providerId:modelId 地址形态（外部客户端原样回传即可锁定供应商路由；
+// info display_name 保留裸模型展示名便于人工识别）
 function buildModelsResponse(
   protocol: LocalModelGatewayProtocol,
-  modelIds: string[],
+  providers: readonly LocalModelGatewayProviderBinding[],
 ) {
+  // info 地址型条目按（供应商声明顺序 × 模型声明顺序）展开
+  const entries = providers.flatMap((provider) =>
+    provider.models.map((model) => ({
+      address: formatLocalGatewayModelAddress(provider.providerId, model.modelId),
+      modelLabel: model.modelLabel,
+    })),
+  );
   if (protocol === 'gemini') {
     return {
-      models: modelIds.map((modelId) => ({
-        name: `models/${modelId}`,
-        displayName: modelId,
+      models: entries.map((entry) => ({
+        name: `models/${entry.address}`,
+        displayName: entry.modelLabel,
       })),
     };
   }
   return {
     object: 'list',
-    data: modelIds.map((modelId) => ({
-      id: modelId,
+    data: entries.map((entry) => ({
+      id: entry.address,
       object: 'model',
       created: Math.floor(Date.now() / 1000),
       owned_by: 'yuna',
+      display_name: entry.modelLabel,
     })),
   };
 }
@@ -146,6 +184,26 @@ function readBodyModel(body: unknown): string {
   const model = (body as { model?: unknown } | undefined)?.model;
   return typeof model === 'string' ? model.trim() : '';
 }
+
+// info 本地校验请求模型是否被网关允许（地址形态 providerId:modelId 校验组合存在，裸名校验模型名）
+function isModelAllowedByGateway(
+  providers: readonly LocalModelGatewayProviderBinding[],
+  requestedModel: string,
+): boolean {
+  const normalized = normalizeLocalModelGatewayRequestedModel(requestedModel);
+  const address = parseLocalGatewayModelAddress(normalized);
+  if (!address) {
+    return collectLocalModelGatewayModelIds(providers).includes(normalized);
+  }
+  return resolveLocalGatewayProviderBinding(
+    providers,
+    address.modelId,
+    address.providerId,
+  ) !== null;
+}
+
+// info 路由附加信息挂载键（invoke 在 Response 上标记实际服务的供应商，供 served-by 响应头透出）
+const SERVED_BY_KEY = Symbol('yunaLocalGatewayServedBy');
 
 // info 执行带降级的模型请求
 async function handleRoutedRequest(
@@ -173,14 +231,75 @@ async function handleRoutedRequest(
       'All providers for the requested model are temporarily disabled',
     );
   }
+  // info 透出实际服务的供应商（排查裸名锚定/降级路由；锚点状态另见设置面板网关详情）
+  const servedBy = (outcome.response as unknown as Record<symbol, unknown>)[
+    SERVED_BY_KEY
+  ];
+  if (typeof servedBy === 'string') {
+    try {
+      outcome.response.headers.append('x-yuna-gateway-served-by', servedBy);
+    } catch {
+      // info 响应头不可变（少数实现冻结）时静默跳过，不影响转发
+    }
+  }
   return outcome.response;
+}
+
+// info 按绑定身份构造上游调用入参（协议差异由各路由回调给定，身份头统一收口）
+// info identity：readSessionIdentity 产物（会话键 + 来源）；fallbackSeed 兜底伪会话种子
+function buildUpstreamInvoke(
+  options: PinnedGatewayAppOptions,
+  spec: {
+    inputFormat: 'anthropic' | 'openai' | 'openai-responses' | 'gemini';
+    outputFormat: 'anthropic' | 'openai' | 'openai-responses' | 'gemini';
+    streaming?: boolean;
+    body: unknown;
+    signal: AbortSignal;
+  },
+  identity: {
+    sessionKey?: string | null;
+    sessionIsOpencodeNative?: boolean;
+    fallbackSeed: string;
+  },
+) {
+  return async (providerId: string, modelId: string): Promise<Response> => {
+    // info 按（供应商 + 模型）查绑定行（未绑定模型无条目 → default）
+    const binding = options.providers
+      .find((provider) => provider.providerId === providerId)
+      ?.models.find((model) => model.modelId === modelId);
+    const identityHeaders = buildGatewayIdentityHeaders(
+      binding?.providerIdentity,
+      {
+        sessionKey: identity.sessionKey,
+        sessionIsOpencodeNative: identity.sessionIsOpencodeNative,
+        fallbackSeed: identity.fallbackSeed,
+        // info 会话头默认填充开关（仅 opencode-go 消费；缺省 true）
+        fillSessionHeader: binding?.identityFillSession !== false,
+      },
+    );
+    const response = await processMessage({
+      params: spec.body,
+      modelString: buildModelAddress(providerId, modelId),
+      ...(spec.streaming !== undefined ? { streaming: spec.streaming } : {}),
+      inputFormat: spec.inputFormat,
+      outputFormat: spec.outputFormat,
+      signal: spec.signal,
+      onUsage: buildUsageRecorder(options, providerId, modelId),
+      headers: {},
+      identityHeaders,
+    });
+    // info 标记实际服务的供应商（handleRoutedRequest 据此追加 served-by 响应头）
+    try {
+      (response as unknown as Record<symbol, unknown>)[SERVED_BY_KEY] = providerId;
+    } catch {
+      // info 冻结对象静默跳过
+    }
+    return response;
+  };
 }
 
 // info 构建带鉴权的协议路由实例
 function buildProtocolApi(options: PinnedGatewayAppOptions) {
-  // info 网关允许的模型名（去重）
-  const modelIds = collectLocalModelGatewayModelIds(options.providers);
-
   // info 统一鉴权守卫：三方言凭据均接受
   const guarded = new Elysia().use(bearer()).guard({
     as: 'scoped',
@@ -216,17 +335,23 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
       return guarded
         .post(
           '/v1/messages',
-          ({ body, request }) =>
-            handleRoutedRequest(options, readBodyModel(body), (providerId, modelId) =>
-              processMessage({
-                params: body,
-                modelString: buildModelAddress(providerId, modelId),
-                inputFormat: 'anthropic',
-                outputFormat: 'anthropic',
-                signal: request.signal,
-                onUsage: buildUsageRecorder(options, providerId, modelId),
-                headers: {},
-              }),
+          ({ body, request, headers }) =>
+            handleRoutedRequest(
+              options,
+              readBodyModel(body),
+              buildUpstreamInvoke(
+                options,
+                {
+                  inputFormat: 'anthropic',
+                  outputFormat: 'anthropic',
+                  body,
+                  signal: request.signal,
+                },
+                {
+                  ...readSessionIdentity(headers),
+                  fallbackSeed: normalizeLocalModelGatewayRequestedModel(readBodyModel(body)),
+                },
+              ),
             ),
           { body: MessagesBodySchema },
         )
@@ -234,7 +359,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
           '/v1/messages/count_tokens',
           ({ body, status }) => {
             const modelId = readBodyModel(body);
-            if (!modelId || !modelIds.includes(modelId)) {
+            if (!modelId || !isModelAllowedByGateway(options.providers, modelId)) {
               return status(400, {
                 type: 'error',
                 error: {
@@ -252,31 +377,41 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
           },
           { body: CountTokensBodySchema },
         )
-        .get('/v1/models', () => buildModelsResponse(options.protocol, modelIds));
+        .get('/v1/models', () =>
+          buildModelsResponse(options.protocol, options.providers),
+        );
     case 'openai-responses':
       return guarded
         .post(
           '/v1/responses',
-          ({ body, request }) =>
-            handleRoutedRequest(options, readBodyModel(body), (providerId, modelId) =>
-              processMessage({
-                params: body,
-                modelString: buildModelAddress(providerId, modelId),
-                inputFormat: 'openai-responses',
-                outputFormat: 'openai-responses',
-                signal: request.signal,
-                onUsage: buildUsageRecorder(options, providerId, modelId),
-                headers: {},
-              }),
+          ({ body, request, headers }) =>
+            handleRoutedRequest(
+              options,
+              readBodyModel(body),
+              buildUpstreamInvoke(
+                options,
+                {
+                  inputFormat: 'openai-responses',
+                  outputFormat: 'openai-responses',
+                  body,
+                  signal: request.signal,
+                },
+                {
+                  ...readSessionIdentity(headers),
+                  fallbackSeed: normalizeLocalModelGatewayRequestedModel(readBodyModel(body)),
+                },
+              ),
             ),
           { body: ResponsesBodySchema },
         )
-        .get('/v1/models', () => buildModelsResponse(options.protocol, modelIds));
+        .get('/v1/models', () =>
+          buildModelsResponse(options.protocol, options.providers),
+        );
     case 'gemini':
       return guarded
         .post(
           '/v1beta/models/*',
-          ({ params, body, request, status }) => {
+          ({ params, body, request, status, headers }) => {
             // info 复用 Gemini 路径解析：校验方法并判定流式
             const spec = buildGeminiRequestSpec(params['*']);
             if (!spec) {
@@ -291,7 +426,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
             }
             // info countTokens 仅做本地估算（仍需校验模型允许）
             if (spec.method === 'countTokens') {
-              if (!modelIds.includes(spec.model)) {
+              if (!isModelAllowedByGateway(options.providers, spec.model)) {
                 return buildRouteErrorResponse(
                   options.protocol,
                   400,
@@ -300,42 +435,58 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
               }
               return { totalTokens: estimateGeminiTokenCount(body) };
             }
-            return handleRoutedRequest(options, spec.model, (providerId, modelId) =>
-              processMessage({
-                params: body,
-                modelString: buildModelAddress(providerId, modelId),
-                streaming: spec.streaming,
-                inputFormat: 'gemini',
-                outputFormat: 'gemini',
-                signal: request.signal,
-                onUsage: buildUsageRecorder(options, providerId, modelId),
-                headers: {},
-              }),
+            return handleRoutedRequest(
+              options,
+              spec.model,
+              buildUpstreamInvoke(
+                options,
+                {
+                  inputFormat: 'gemini',
+                  outputFormat: 'gemini',
+                  streaming: spec.streaming,
+                  body,
+                  signal: request.signal,
+                },
+                {
+                  ...readSessionIdentity(headers),
+                  fallbackSeed: normalizeLocalModelGatewayRequestedModel(spec.model),
+                },
+              ),
             );
           },
           { body: GeminiGenerateContentBodySchema },
         )
-        .get('/v1beta/models', () => buildModelsResponse(options.protocol, modelIds));
+        .get('/v1beta/models', () =>
+          buildModelsResponse(options.protocol, options.providers),
+        );
     case 'openai-chat':
     default:
       return guarded
         .post(
           '/v1/chat/completions',
-          ({ body, request }) =>
-            handleRoutedRequest(options, readBodyModel(body), (providerId, modelId) =>
-              processMessage({
-                params: body,
-                modelString: buildModelAddress(providerId, modelId),
-                inputFormat: 'openai',
-                outputFormat: 'openai',
-                signal: request.signal,
-                onUsage: buildUsageRecorder(options, providerId, modelId),
-                headers: {},
-              }),
+          ({ body, request, headers }) =>
+            handleRoutedRequest(
+              options,
+              readBodyModel(body),
+              buildUpstreamInvoke(
+                options,
+                {
+                  inputFormat: 'openai',
+                  outputFormat: 'openai',
+                  body,
+                  signal: request.signal,
+                },
+                {
+                  ...readSessionIdentity(headers),
+                  fallbackSeed: normalizeLocalModelGatewayRequestedModel(readBodyModel(body)),
+                },
+              ),
             ),
           { body: ChatCompletionBodySchema },
         )
-        .get('/v1/models', () => buildModelsResponse(options.protocol, modelIds));
+        .get('/v1/models', () =>
+          buildModelsResponse(options.protocol, options.providers),
+        );
   }
 }
 
@@ -374,7 +525,12 @@ export function buildPinnedGatewayApp(options: PinnedGatewayAppOptions) {
     .get('/', () => ({
       name: 'Yuna Local Model Gateway',
       protocol: options.protocol,
-      models: collectLocalModelGatewayModelIds(options.providers),
+      // info 地址型模型列表（providerId:modelId），与 /v1/models 口径一致
+      models: options.providers.flatMap((provider) =>
+        provider.models.map((model) =>
+          formatLocalGatewayModelAddress(provider.providerId, model.modelId),
+        ),
+      ),
     }))
     .use(buildProtocolApi(options));
 }

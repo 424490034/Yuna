@@ -60,8 +60,14 @@ export function useGatewayConfigForm({
     setSource(savedSource);
     if (savedSource === 'configured') {
       setSelectedGatewayId(typeof config?.gatewayId === 'string' ? config.gatewayId : null);
+      // info 恢复为地址型选项值（providerId:modelId），与下拉 value 口径一致
       setSelectedGatewayModelId(
-        typeof config?.gatewayModelId === 'string' ? config.gatewayModelId : null,
+        typeof config?.gatewayModelId === 'string' &&
+          typeof config?.gatewayModelProviderId === 'string'
+          ? `${config.gatewayModelProviderId}:${config.gatewayModelId}`
+          : typeof config?.gatewayModelId === 'string'
+            ? config.gatewayModelId
+            : null,
       );
       setSelectedProviderId(null);
       setSelectedModelId(null);
@@ -98,14 +104,14 @@ export function useGatewayConfigForm({
     const first = gateways[0];
     if (!first) return;
     setSelectedGatewayId(first.id);
-    setSelectedGatewayModelId(collectGatewayModelOptions(first)[0]?.modelId ?? null);
+    setSelectedGatewayModelId(collectGatewayModelOptions(first)[0]?.value ?? null);
   }, [open, source, gateways, selectedGateway, selectedGatewayId]);
 
   // info 已配置模式：网关切换后补齐默认模型
   useEffect(() => {
     if (!open || source !== 'configured' || !selectedGateway) return;
     if (findGatewayModelOption(gatewayModelOptions, selectedGatewayModelId)) return;
-    setSelectedGatewayModelId(gatewayModelOptions[0]?.modelId ?? null);
+    setSelectedGatewayModelId(gatewayModelOptions[0]?.value ?? null);
   }, [open, source, selectedGateway, gatewayModelOptions, selectedGatewayModelId]);
 
   // info 内置网关：底层供应商选项

@@ -75,12 +75,18 @@ export async function getConnectionHandler({
           ? gatewayConfig.gatewayModelId
           : null;
       if (!gatewayId || !gatewayModelId) return { data: { matches: null } };
+      // info 锁定供应商 id（配置时选定的「模型 · 供应商」组合，缺省按网关优先级挑选）
+      const gatewayModelProviderId =
+        typeof gatewayConfig?.gatewayModelProviderId === 'string'
+          ? gatewayConfig.gatewayModelProviderId
+          : null;
       const targets = getCliConfigTargets(toolId);
       const files = await readAllConfigFiles(targets);
       const onDisk = extractConnectionFromFiles(toolId, files);
       // info 已配置网关端口可能变化：按当前运行时地址对账，磁盘陈旧时提示重新启用
       const runtime = resolveConfiguredGatewayRuntime(gatewayId, gatewayModelId, {
         requireRunning: false,
+        lockedProviderId: gatewayModelProviderId,
       });
       const expectedBaseUrl = runtime
         ? normalizeExpectedBaseUrl(toolId, {
@@ -88,10 +94,16 @@ export async function getConnectionHandler({
             apiProtocol: runtime.providerProtocol,
           })
         : null;
+      // info expected model 用地址型（providerId:modelId），与写盘侧口径一致
+      // info （锁定供应商缺失时回退裸名，兼容存量按优先级写入的磁盘配置）
+      const expectedModel =
+        runtime && gatewayModelProviderId
+          ? formatGatewayModelId(runtime.providerId, runtime.modelId)
+          : gatewayModelId;
       const comparison = buildConnectionComparison(
         {
           providerId: gatewayId,
-          model: gatewayModelId,
+          model: expectedModel,
           gateway: true,
           baseUrl: expectedBaseUrl,
         },

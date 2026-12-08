@@ -287,3 +287,188 @@ describe('本地模型网关 OpenAI Responses 入站', () => {
     expect(json.output[0].content[0].text).toBe('hello');
   });
 });
+
+// info 多供应商双模型网关（同模型名挂在两个供应商下）
+function buildMultiProviderApp() {
+  return buildPinnedGatewayApp({
+    gatewayId: 'gw-3',
+    gatewayName: 'Multi GW',
+    providers: [
+      {
+        providerId: 'high',
+        providerLabel: 'High',
+        priority: 1,
+        models: [{ modelId: 'glm-5', modelLabel: 'GLM-5' }],
+      },
+      {
+        providerId: 'low',
+        providerLabel: 'Low',
+        priority: 2,
+        models: [{ modelId: 'glm-5', modelLabel: 'GLM-5' }],
+      },
+    ],
+    protocol: 'openai-chat',
+    apiKey: API_KEY,
+    lanEnabled: false,
+    failoverState: new LocalGatewayFailoverState({
+      errorThreshold: 3,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    }),
+  });
+}
+
+describe('本地模型网关模型列表与地址路由', () => {
+  // info /v1/models 返回地址型 id（providerId:modelId），外部客户端原样回传即可锁定供应商
+  it('模型列表返回 providerId:modelId 地址型 id', async () => {
+    const app = buildMultiProviderApp();
+    const response = await app.handle(
+      new Request('http://127.0.0.1:23400/v1/models', {
+        headers: { authorization: `Bearer ${API_KEY}` },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      data: Array<{ id: string; display_name?: string }>;
+    };
+    expect(json.data.map((item) => item.id)).toEqual(['high:glm-5', 'low:glm-5']);
+    expect(json.data[0].display_name).toBe('GLM-5');
+  });
+
+  // info 地址型 model 锁定供应商路由（优先级低也按锁定走）
+  it('地址型 model 锁定指定供应商路由', async () => {
+    mockStreamParts.push(
+      { type: 'text-delta', text: 'ok' },
+      { type: 'finish', finishReason: 'stop', totalUsage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } },
+    );
+    const app = buildMultiProviderApp();
+    const response = await app.handle(
+      new Request('http://127.0.0.1:23400/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${API_KEY}`,
+        },
+        body: JSON.stringify({ model: 'low:glm-5', messages: [{ role: 'user', content: 'hi' }] }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const { resolveGatewayModelAddressCached } = (jest.requireMock(
+      '../../utils/modelAddressCache',
+    ) as { resolveGatewayModelAddressCached: jest.Mock });
+    // info 上游按锁定供应商解析（low 而非优先级高的 high）
+    expect(resolveGatewayModelAddressCached).toHaveBeenCalledWith('low:glm-5');
+  });
+
+  // info 锁定组合不存在返回 400
+  it('地址指向未绑定组合返回 400', async () => {
+    const app = buildMultiProviderApp();
+    const response = await app.handle(
+      new Request('http://127.0.0.1:23400/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${API_KEY}`,
+        },
+        body: JSON.stringify({ model: 'high:missing', messages: [{ role: 'user', content: 'hi' }] }),
+      }),
+    );
+    expect(response.status).toBe(400);
+  });
+});
+
+// info 身份注入集成（opencode-go 配方 + 会话头默认填充开关）
+function buildIdentityApp(identityFillSession?: boolean) {
+  return buildPinnedGatewayApp({
+    gatewayId: 'gw-identity',
+    gatewayName: 'Identity GW',
+    providers: [
+      {
+        providerId: 'go',
+        providerLabel: 'Go Provider',
+        priority: 1,
+        models: [
+          {
+            modelId: 'glm-5',
+            modelLabel: 'GLM-5',
+            providerIdentity: 'opencode-go',
+            ...(identityFillSession === false ? { identityFillSession: false } : {}),
+          },
+        ],
+      },
+    ],
+    protocol: 'openai-chat',
+    apiKey: API_KEY,
+    lanEnabled: false,
+    failoverState: new LocalGatewayFailoverState({
+      errorThreshold: 3,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    }),
+  });
+}
+
+// info 发送 chat 请求（可带自定义入站头）
+function sendChat(
+  app: ReturnType<typeof buildIdentityApp>,
+  inboundHeaders: Record<string, string> = {},
+): Promise<Response> {
+  return app.handle(
+    new Request('http://127.0.0.1:23400/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${API_KEY}`,
+        ...inboundHeaders,
+      },
+      body: JSON.stringify({ model: 'glm-5', messages: [{ role: 'user', content: 'hi' }] }),
+    }),
+  );
+}
+
+// info 从上游调用侧捕获 runtimeConfig.headers（经 streamSystemTurn 桩透传）
+function lastRuntimeConfigHeaders(): Record<string, string> {
+  const { streamSystemTurn } = jest.requireMock('../../systemTurnCore') as {
+    streamSystemTurn: jest.Mock;
+  };
+  const params = streamSystemTurn.mock.calls.at(-1)?.[0] as
+    | { runtimeConfig?: { headers?: Record<string, string> } }
+    | undefined;
+  return params?.runtimeConfig?.headers ?? {};
+}
+
+describe('本地模型网关身份注入', () => {
+  beforeEach(() => {
+    mockStreamParts.push(
+      { type: 'text-delta', text: 'ok' },
+      { type: 'finish', finishReason: 'stop', totalUsage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } },
+    );
+  });
+
+  it('opencode-go 绑定默认填充：无会话头请求注入稳定 ses_ 会话头与 UA', async () => {
+    const first = await sendChat(buildIdentityApp());
+    expect(first.status).toBe(200);
+    const firstHeaders = lastRuntimeConfigHeaders();
+    expect(firstHeaders['User-Agent']).toMatch(/^opencode\//);
+    expect(firstHeaders['x-opencode-session']).toMatch(/^ses_/);
+
+    const second = await sendChat(buildIdentityApp());
+    expect(second.status).toBe(200);
+    const secondHeaders = lastRuntimeConfigHeaders();
+    // info 同请求形态派生同一会话头（兜底伪会话稳定）
+    expect(secondHeaders['x-opencode-session']).toBe(firstHeaders['x-opencode-session']);
+  });
+
+  it('客户端携带约定头时按其派生会话头', async () => {
+    const response = await sendChat(buildIdentityApp(), { 'x-yuna-session': 'conv-77' });
+    expect(response.status).toBe(200);
+    expect(lastRuntimeConfigHeaders()['x-opencode-session']).toMatch(/^ses_/);
+  });
+
+  it('显式关闭默认填充且无会话头：不下发身份头', async () => {
+    const response = await sendChat(buildIdentityApp(false));
+    expect(response.status).toBe(200);
+    expect(lastRuntimeConfigHeaders()['x-opencode-session']).toBeUndefined();
+    expect(lastRuntimeConfigHeaders()['User-Agent']).toBeUndefined();
+  });
+});

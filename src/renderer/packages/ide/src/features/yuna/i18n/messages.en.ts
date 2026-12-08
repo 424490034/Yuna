@@ -3891,6 +3891,15 @@ export const messagesEn: Record<string, string> = {
 'settings.localModelGateway.modelsLabel': 'Allowed models',
 'settings.localModelGateway.modelsPlaceholder': 'Select or enter model ids (multiple allowed)',
 'settings.localModelGateway.modelsRequired': 'Select at least one model',
+'settings.localModelGateway.identityLabel': 'Provider identity',
+'settings.localModelGateway.identity.default': 'Default (no identity headers)',
+'settings.localModelGateway.identity.opencodeGo': 'OpenCode Go',
+'settings.localModelGateway.identity.claudeCode': 'Claude Code',
+'settings.localModelGateway.identity.codex': 'Codex CLI',
+'settings.localModelGateway.identityFillSessionHint':
+  'Session header fallback: when enabled and the caller sends no session header (x-yuna-session / x-opencode-session), the gateway fills a stable session header to satisfy the OpenCode Go admission check; when disabled, headerless requests pass through untouched.',
+'settings.localModelGateway.anchorTagTitle':
+  'Bare-name traffic is currently anchored to "{{provider}}" (sticky hysteresis: no failback while the anchor stays healthy).',
 'settings.localModelGateway.coolingTag': 'Cooling down',
 'settings.localModelGateway.resetProvider': 'Re-enable provider',
 'settings.localModelGateway.failoverTitle': 'Failover policy',

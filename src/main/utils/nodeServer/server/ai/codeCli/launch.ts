@@ -112,7 +112,10 @@ export async function launchToolHandler({
     if (!gatewayModel) {
       return { data: { success: false, message: '未指定模型，请先在面板中选择模型' } };
     }
-    const configured = resolveConfiguredGatewayRuntime(gatewayId, gatewayModel);
+    const configured = resolveConfiguredGatewayRuntime(gatewayId, gatewayModel, {
+      // info 锁定底层供应商（配置时选定的「模型 · 供应商」组合），锁定组合不存在按不可用处理
+      lockedProviderId: input.gatewayModelProviderId?.trim() || null,
+    });
     if (!configured) {
       return {
         data: {

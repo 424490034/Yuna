@@ -28,6 +28,9 @@ export class LocalGatewayFailoverState {
     string,
     LocalModelGatewayProviderRuntimeStatus
   >();
+  // info 裸名模型锚点表（modelId → 锚定供应商 id）：锚点健康时粘住不走优先级，
+  // info 锚点故障后按优先级重锚；锚点恢复不自动回切（迟滞，避免缓存抖动）
+  private readonly anchors = new Map<string, string>();
 
   // info 构造并持有网关级降级参数
   constructor(private readonly config: LocalGatewayFailoverOptions) {}
@@ -44,7 +47,25 @@ export class LocalGatewayFailoverState {
     return !!state && state.cooldownUntil > now;
   }
 
-  // info 记录一次成功：清零连续错误与冷却
+  // info 读取裸名模型当前锚定的供应商 id（无锚点返回 null）
+  getAnchor(modelId: string): string | null {
+    return this.anchors.get(modelId) ?? null;
+  }
+
+  // info 设置/重置裸名模型锚点（路由选定供应商后调用）
+  setAnchor(modelId: string, providerId: string): void {
+    this.anchors.set(modelId, providerId);
+  }
+
+  // info 清除指向指定供应商的全部锚点（该供应商进入冷却/手动重置时调用，
+  // info 下次路由按优先级重新锚定）
+  clearAnchorsForProvider(providerId: string): void {
+    for (const [modelId, anchored] of this.anchors) {
+      if (anchored === providerId) this.anchors.delete(modelId);
+    }
+  }
+
+  // info 记录一次成功：清零连续错误与冷却（锚点不变——迟滞回切）
   recordSuccess(providerId: string): void {
     this.states.delete(providerId);
   }
@@ -74,7 +95,7 @@ export class LocalGatewayFailoverState {
     this.states.delete(providerId);
   }
 
-  // info 导出状态快照（过期冷却归一化为 0）
+  // info 导出状态快照（过期冷却归一化为 0）+ 锚点表
   snapshot(
     now: number = Date.now(),
   ): Record<string, LocalModelGatewayProviderRuntimeStatus> {
@@ -86,5 +107,10 @@ export class LocalGatewayFailoverState {
       };
     }
     return result;
+  }
+
+  // info 导出锚点表快照（modelId → providerId，供运行时状态透出）
+  snapshotAnchors(): Record<string, string> {
+    return Object.fromEntries(this.anchors);
   }
 }

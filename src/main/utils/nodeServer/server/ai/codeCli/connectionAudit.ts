@@ -232,9 +232,19 @@ export function extractConnectionFromFiles(
 }
 
 // info 模型比对：剥离 gemini 网关哨兵后比较（写盘与网关解析同源规则）
+// info 地址型升级兼容：expected 为 providerId:modelId 地址时，磁盘裸名（旧版写入）视为等价，
+// info 避免升级后存量配置立即误报漂移（裸名与地址在网关按优先级路由时语义一致）
 function modelsEqual(expected: string, onDisk: string | null): boolean {
   if (!onDisk) return false;
-  return stripGeminiGatewayModelSuffix(expected) === stripGeminiGatewayModelSuffix(onDisk);
+  const normalizedExpected = stripGeminiGatewayModelSuffix(expected);
+  const normalizedOnDisk = stripGeminiGatewayModelSuffix(onDisk);
+  if (normalizedExpected === normalizedOnDisk) return true;
+  const separatorIndex = normalizedExpected.indexOf(':');
+  if (separatorIndex <= 0) return false;
+  return (
+    normalizedExpected.slice(separatorIndex + 1) === normalizedOnDisk &&
+    !normalizedOnDisk.includes(':')
+  );
 }
 
 /**

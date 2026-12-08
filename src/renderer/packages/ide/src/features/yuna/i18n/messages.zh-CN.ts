@@ -3827,6 +3827,15 @@ export const messagesZhCN: Record<string, string> = {
   'settings.localModelGateway.modelsLabel': '允许模型',
   'settings.localModelGateway.modelsPlaceholder': '选择或输入模型 id，可多选',
   'settings.localModelGateway.modelsRequired': '请至少选择一个模型',
+  'settings.localModelGateway.identityLabel': '提供商标识',
+  'settings.localModelGateway.identity.default': '默认（不注入身份头）',
+  'settings.localModelGateway.identity.opencodeGo': 'OpenCode Go',
+  'settings.localModelGateway.identity.claudeCode': 'Claude Code',
+  'settings.localModelGateway.identity.codex': 'Codex CLI',
+  'settings.localModelGateway.identityFillSessionHint':
+    '会话头默认填充：开启后，外部调用未携带会话头（x-yuna-session / x-opencode-session）时，网关自动填充稳定会话头以满足 OpenCode Go 准入校验；关闭后无头请求原样透传。',
+  'settings.localModelGateway.anchorTagTitle':
+    '裸名流量当前锚定在「{{provider}}」（迟滞粘性：锚点健康时不回切首选）。',
   'settings.localModelGateway.coolingTag': '降级冷却中',
   'settings.localModelGateway.resetProvider': '重新启用供应商',
   'settings.localModelGateway.failoverTitle': '降级策略',

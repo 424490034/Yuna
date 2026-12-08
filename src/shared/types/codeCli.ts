@@ -184,6 +184,8 @@ export interface DeepSeekHarnessStartInput {
   gatewayId?: string;
   // info 已配置网关裸模型 id（仅 configured 模式）
   gatewayModelId?: string;
+  // info 已配置网关锁定底层供应商 id（仅 configured 模式，缺省按网关优先级挑选）
+  gatewayModelProviderId?: string;
   agentPreset?: DeepSeekHarnessAgentPreset;
   permissionMode?: DeepSeekHarnessPermissionMode;
   // info 可选工作区目录：给定时以该目录作为 dsh web 的启动 cwd（项目目录作 DSH 工作区）
@@ -585,6 +587,9 @@ export interface LaunchToolInput {
   gatewaySource?: CliGatewaySource;
   // info 已配置本地模型网关 id（仅 configured 模式）
   gatewayId?: string;
+  // info 已配置网关锁定底层供应商 id（仅 configured 模式；providerId:modelId 地址语义，
+  // info 缺省按网关优先级挑选，锁定的供应商+模型组合不存在时按模型不允许处理）
+  gatewayModelProviderId?: string;
   // info 登录流模式：启动命令固定追加 /login（不透传用户 parameters，防注入）
   loginFlow?: boolean;
   // info antigravity 隔离数据目录：以 --gemini_dir 传给 CLI，隔离用户 ~/.gemini
