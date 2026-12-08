@@ -22,7 +22,7 @@ export default function BotAvatar({ avatar, size = 32, busy = false }: { avatar:
   return (
     <svg className={'bot-avatar' + (busy ? ' busy' : '')} width={size} height={size} viewBox="0 0 100 100" aria-hidden>
       <path d={d} fill={avatar.color} fillRule="nonzero" />
-      <g className="eyes" fill="#111">
+      <g className="eyes" fill="var(--bg, #111)">
         <ellipse cx="38" cy={y} rx="5.5" ry="8" />
         <ellipse cx="62" cy={y} rx="5.5" ry="8" />
       </g>
