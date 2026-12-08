@@ -421,3 +421,129 @@ describe('wait / wait_agent 互斥（同批只允许一个等待者）', () => {
     expect(events).toEqual(['agent-wait-start', 'edit-start']);
   });
 });
+
+describe('依赖感知并行（effect 冲突模型）', () => {
+  /** 取包装后工具执行器 */
+  const execOf = (
+    wrapped: Record<string, unknown>,
+    name: string,
+  ): ((input: unknown, options: unknown) => Promise<unknown>) =>
+    (wrapped[name] as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute;
+
+  it('不同文件写入并行执行（时间窗重叠）', async () => {
+    let running = 0;
+    let maxObserved = 0;
+    const slowWrite = async (): Promise<string> => {
+      running += 1;
+      maxObserved = Math.max(maxObserved, running);
+      await flushMicrotasks();
+      running -= 1;
+      return 'ok';
+    };
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      write_file: makeTool(slowWrite),
+    } as never) as unknown as Record<string, unknown>;
+    await Promise.all([
+      execOf(wrapped, 'write_file')({ path: 'a.ts' }, {}),
+      execOf(wrapped, 'write_file')({ path: 'b.ts' }, {}),
+    ]);
+    expect(maxObserved).toBe(2);
+  });
+
+  it('同文件写入串行执行', async () => {
+    let running = 0;
+    let maxObserved = 0;
+    const slowWrite = async (): Promise<string> => {
+      running += 1;
+      maxObserved = Math.max(maxObserved, running);
+      await flushMicrotasks();
+      running -= 1;
+      return 'ok';
+    };
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      write_file: makeTool(slowWrite),
+    } as never) as unknown as Record<string, unknown>;
+    await Promise.all([
+      execOf(wrapped, 'write_file')({ path: 'a.ts' }, {}),
+      execOf(wrapped, 'write_file')({ path: 'a.ts' }, {}),
+    ]);
+    // info 同文件写不重叠
+    expect(maxObserved).toBe(1);
+  });
+
+  it('读与不同文件写并行', async () => {
+    const events: string[] = [];
+    let releaseWrite: () => void = () => {};
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      write_file: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('write-start');
+            releaseWrite = () => resolve('written');
+          }),
+      ),
+      read_file: makeTool(async () => {
+        events.push('read-start');
+        return 'read-ok';
+      }),
+    } as never) as unknown as Record<string, unknown>;
+    const writePromise = execOf(wrapped, 'write_file')({ path: 'b.ts' }, {});
+    const readPromise = execOf(wrapped, 'read_file')({ path: 'a.ts' }, {});
+    await flushMicrotasks();
+    // info 不同文件读不被写阻塞
+    expect(events).toEqual(['write-start', 'read-start']);
+    releaseWrite();
+    await Promise.all([writePromise, readPromise]);
+  });
+
+  it('读与同文件写串行（读等写完成）', async () => {
+    const events: string[] = [];
+    let releaseWrite: () => void = () => {};
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      write_file: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('write-start');
+            releaseWrite = () => resolve('written');
+          }),
+      ),
+      read_file: makeTool(async () => {
+        events.push('read-start');
+        return 'read-ok';
+      }),
+    } as never) as unknown as Record<string, unknown>;
+    const writePromise = execOf(wrapped, 'write_file')({ path: 'a.ts' }, {});
+    const readPromise = execOf(wrapped, 'read_file')({ path: 'a.ts' }, {});
+    await flushMicrotasks();
+    // info 同文件读必须等写完成
+    expect(events).toEqual(['write-start']);
+    releaseWrite();
+    await Promise.all([writePromise, readPromise]);
+    expect(events).toEqual(['write-start', 'read-start']);
+  });
+
+  it('命令与写串行（命令屏障）', async () => {
+    const events: string[] = [];
+    let releaseCommand: () => void = () => {};
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      run_command: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('cmd-start');
+            releaseCommand = () => resolve('cmd-done');
+          }),
+      ),
+      write_file: makeTool(async () => {
+        events.push('write-start');
+        return 'ok';
+      }),
+    } as never) as unknown as Record<string, unknown>;
+    const cmdPromise = execOf(wrapped, 'run_command')({}, {});
+    const writePromise = execOf(wrapped, 'write_file')({ path: 'a.ts' }, {});
+    await flushMicrotasks();
+    expect(events).toEqual(['cmd-start']);
+    releaseCommand();
+    await Promise.all([cmdPromise, writePromise]);
+    expect(events).toEqual(['cmd-start', 'write-start']);
+  });
+});

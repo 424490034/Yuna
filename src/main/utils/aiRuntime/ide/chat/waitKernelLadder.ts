@@ -2,7 +2,7 @@
  * waitKernelLadder — 空闲等待阶梯、单目标顶层窗口与配置上限归一化（纯逻辑）。
  */
 
-/** 空闲等待阶梯（毫秒）：多目标空闲等待上限逐级放宽，顶层小于 5 分钟提示缓存寿命 */
+/** 空闲等待阶梯（毫秒）：多目标空闲等待上限逐级放宽，顶层基础窗口为 4 分钟 */
 export const WAIT_LADDER_MS = [5_000, 240_000] as const;
 
 /** 阶梯顶层下标 */
@@ -17,8 +17,11 @@ export const WAIT_IDLE_NOTICE_RUNG = 1;
 /** 缺省单次等待上限（阶梯起点） */
 export const WAIT_DEFAULT_LIMIT_MS = WAIT_LADDER_MS[0];
 
-/** 单次等待基础上限（阶梯顶层；单目标一次取到） */
+/** 单次等待基础上限（阶梯顶层基础窗口；长缓存时顶层可放宽至 WAIT_TOP_MAX_MS） */
 export const WAIT_MAX_LIMIT_MS = WAIT_LADDER_MS[WAIT_TOP_RUNG];
+
+/** 等待绝对上限（毫秒）：长缓存下顶层最多放宽到 30 分钟 */
+export const WAIT_TOP_MAX_MS = 30 * 60_000;
 
 /** 等待相对提示缓存寿命预留的余量（毫秒） */
 export const WAIT_CACHE_MARGIN_MS = 60_000;
@@ -112,8 +115,9 @@ export function waitLadderNextWindowMs(rung: number): number {
 }
 
 /**
- * 计算等待顶层窗口：不超过阶梯顶层，且不超过缓存寿命减余量。
- * 缓存寿命很短时按阶梯起点兜底，避免出现 0 窗口。
+ * 计算等待顶层窗口：已知缓存寿命时取「寿命减余量」，不低于阶梯顶层 4 分钟下限、
+ * 不超过 30 分钟绝对上限；未知或非法缓存寿命时取阶梯顶层 4 分钟。
+ * 长缓存（如 1 小时）会话下等到更久再返回，返回时仍命中热缓存、每小时请求数更少。
  * @param cacheTtlMs 提示缓存寿命（毫秒；缺省或非法时取基础上限）
  * @returns 顶层窗口（毫秒）
  */
@@ -121,11 +125,10 @@ export function resolveAgentWaitTopMs(cacheTtlMs?: number): number {
 	if (typeof cacheTtlMs !== 'number' || !Number.isFinite(cacheTtlMs) || cacheTtlMs <= 0) {
 		return WAIT_MAX_LIMIT_MS;
 	}
-	const cacheBound = Math.max(
-		Math.round(cacheTtlMs) - WAIT_CACHE_MARGIN_MS,
-		WAIT_LADDER_MS[0],
+	return Math.min(
+		Math.max(Math.round(cacheTtlMs) - WAIT_CACHE_MARGIN_MS, WAIT_MAX_LIMIT_MS),
+		WAIT_TOP_MAX_MS,
 	);
-	return Math.min(WAIT_MAX_LIMIT_MS, cacheBound);
 }
 
 /**

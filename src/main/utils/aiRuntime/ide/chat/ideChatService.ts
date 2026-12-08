@@ -1696,8 +1696,6 @@ import { buildToolRosterNotice, computeToolRosterDelta } from './toolRosterNotic
 import { shouldOfferEagerTodo } from './eagerTodoNoticeCore';
 import { getApprovedPlanReference } from './planReferenceBridge';
 import { buildApprovedPlanReferenceBlock } from './planReferenceBlockCore';
-// info 只读探索收敛提醒：连续多轮 grep/read 无写操作时在 step 边界注入一次
-import { ExplorationConvergenceTracker } from './explorationConvergenceCore';
 // info workpool：keep-alive 子代理工作池（池纯核 + 结果块解析）
 import {
   WorkPoolRegistry,
@@ -1752,6 +1750,7 @@ import {
 import { resolveTtsrStreamRuleConfig } from './streamRules/ttsrSettingsCore';
 import { createTtsrAstMatcher } from './streamRules/ttsrAstMatcher';
 import { createTtsrJudge } from './streamRules/ttsrJudgeRunner';
+import { TtsrToolDeltaPacer } from './streamRules/ttsrToolDeltaPacer';
 // info max_tokens 截断续写单轮判据（无可见文本/工具调用时停止，防思考空转烧 token）
 import {
   classifyMaxTokensRoundKind,
@@ -6682,7 +6681,6 @@ const SUBAGENT_BASE_SYSTEM_PROMPT = [
   '- 开工前先明确范围：允许读取/改动的路径或模块、验收标准、停止条件；prompt 未给定时按最小范围执行，并在结果中写明你的假设。',
   '- 文件发现一律用 glob/grep 并限定目录与文件名模式；禁止 `dir /s`、`find /`、无路径递归 grep、扫描 node_modules/.git/盘根。',
   '- 不要执行「核对每一个 X」这类 O(n) 全量任务：先抽样并声明覆盖率；无法全覆盖时列出已核实项与未核实项，不要无限检索。',
-  '- 连续 6 次只读工具调用仍没有写入或明确结论时，立即停止扩大范围：给出结论、报告阻塞，或交回 partial。',
   '- 收到软预算提醒时开始收尾：已全部完成输出 `[status: done]`，仍有未做项输出 `[status: partial]`；收到强制收尾/步数耗尽指令时才必须输出 `[status: partial]`。',
   '- 结果只写结论、关键路径/证据与未完成项；不复述任务描述，不粘贴大段工具输出。',
   '## 完成纪律',
@@ -24617,8 +24615,6 @@ export async function runIdeChatTurn(
     const consumedLoopRedirectTexts: string[] = [];
     // info 中途待办校准提醒累积（写操作堆积触发一次；同 steer 须逐 step 重注入避免单步丢失）
     const consumedMidRunNudgeTexts: string[] = [];
-    // info 只读探索收敛提醒（连续只读工具调用达到阈值时注入一次）
-    const consumedExplorationNoticeTexts: string[] = [];
     // info 每 step 最终消息规范化：
     // info 1) tool-result 归一到调用序（AI SDK 并行工具按完成序回填，与回放调用序不一致会分叉前缀缓存）；
     // info 2) 滚动缓存断点（每请求重算）：断点选择在轮启动只算一次会让尾断点随工具结果追加沦为中段断点，
@@ -24702,8 +24698,6 @@ export async function runIdeChatTurn(
     // info 主轮中途待办校准提醒：突变计数 + step 消费游标（每轮声明一次，周期语义）
     const midRunNudgeTracker = new MidRunTodoNudgeTracker();
     let midRunNudgeProcessedSteps = 0;
-    // info 连续只读探索收敛跟踪（与待办校准独立，覆盖无 todo 的探索型任务）
-    const explorationTracker = new ExplorationConvergenceTracker();
     // info 进程级暂停门：工具启动前驻留（包装位于并发调度器外层，驻留不占用 shared 槽位）
     const pauseAwareTools = wrapToolSetWithPauseBoundary(sendTools, {
       threadId,
@@ -24730,6 +24724,9 @@ export async function runIdeChatTurn(
     if (ttsrResolution.warning) {
       aiLogger.warn(`[ide-ttsr] 设置降级: ${ttsrResolution.warning}`);
     }
+    // info 流式工具参数 TTSR 局部校验节流：首个增量立即校验，之后按换行 + 最小间隔合并，
+    // info 避免逐增量在累积缓冲上重扫造成 O(n²) 卡死大编辑
+    const ttsrToolDeltaPacer = new TtsrToolDeltaPacer();
     // info 待注入下一步请求尾部的规则纠正提示
     const ttsrPendingNotices: string[] = [];
     // info 各来源是否存在启用规则（缺省关闭时后续投喂直接直通）
@@ -24828,12 +24825,17 @@ export async function runIdeChatTurn(
     /** 投喂思考增量 */
     const pushTtsrThinking = (content: string, final = false): boolean =>
       ttsrThinkingEnabled ? pushTtsrSource('thinking', 'thinking', content, final) : false;
-    /** 投喂工具参数增量（携带工具名供细粒度作用域判定） */
+    /** 投喂工具参数增量（携带工具名供细粒度作用域判定；经节流合并后再校验） */
     const pushTtsrToolDelta = (toolCallId: string, delta: string, toolName?: string): boolean => {
       if (!ttsrToolEnabled || !toolCallId || !delta) {
         return false;
       }
-      return pushTtsrSource(`tool:${toolCallId}`, 'tool', delta, false, toolName);
+      // info 节流：跳过时增量累积在 pacer 内，下一次校验或 final 冲刷时一并投喂
+      const paced = ttsrToolDeltaPacer.pace(toolCallId, delta);
+      if (paced === undefined) {
+        return false;
+      }
+      return pushTtsrSource(`tool:${toolCallId}`, 'tool', paced, false, toolName);
     };
     /** 工具参数结束时冲刷工具流（携带工具名与目标文件，触发跨块与后缀门命中） */
     const flushTtsrToolStream = (
@@ -24844,7 +24846,9 @@ export async function runIdeChatTurn(
       if (!ttsrToolEnabled || !toolCallId) {
         return false;
       }
-      return pushTtsrSource(`tool:${toolCallId}`, 'tool', '', true, toolName, filePath);
+      // info 先取出节流期间滞留的增量，final 校验覆盖完整参数
+      const remainder = ttsrToolDeltaPacer.drain(toolCallId);
+      return pushTtsrSource(`tool:${toolCallId}`, 'tool', remainder ?? '', true, toolName, filePath);
     };
     /** 工具快照结构匹配（ast-grep） */
     const pushTtsrToolSnapshot = async (input: {
@@ -25197,10 +25201,6 @@ export async function runIdeChatTurn(
               const failed = isToolResultFailure(toolResult.output);
               const toolName = toolResult.toolName ?? '';
               midRunNudgeTracker.onToolResult(toolName, failed);
-              // info 执行开始后清除已消费的收敛提醒，避免旧提醒逐 step 重注入
-              if (explorationTracker.onToolResult(toolName, failed) === 'execution-started') {
-                consumedExplorationNoticeTexts.length = 0;
-              }
             }
           }
           midRunNudgeProcessedSteps = stepList.length;
@@ -25215,14 +25215,6 @@ export async function runIdeChatTurn(
               `[ide-agent] 中途待办校准提醒注入: threadId=${threadId}, incomplete=${incompleteTodos}`,
             );
           }
-          const explorationNotice = explorationTracker.takeNotice();
-          if (explorationNotice) {
-            consumedExplorationNoticeTexts.push(explorationNotice);
-            contextEntries = appendPendingSteer(contextEntries, explorationNotice);
-            aiLogger.info(
-              `[ide-agent] 探索收敛提醒注入: threadId=${threadId}`,
-            );
-          }
         }
         // info 已消费的 steer / 后台结果 / advisor 旁注 / 循环重定向 / 中途提醒逐 step 重注入（追加在消息尾部为最新 user 消息）
         const injectedTexts = [
@@ -25231,7 +25223,6 @@ export async function runIdeChatTurn(
           ...consumedAdvisorNoteTexts,
           ...consumedLoopRedirectTexts,
           ...consumedMidRunNudgeTexts,
-          ...consumedExplorationNoticeTexts,
         ];
         const withSteer: ModelMessage[] =
           injectedTexts.length > 0
