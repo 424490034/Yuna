@@ -308,4 +308,9 @@ if (!run('node', ['scripts/bundle-ide-tool.mjs'])) {
   process.exit(1);
 }
 
+/* Chromium 合并扩展合成：v2 侧边栏 + 下载接管，开发与打包共用该产物 */
+if (!run('node', ['scripts/compose-merged-browser-relay-extension.mjs'])) {
+  console.warn('\x1b[33m⚠️ Chromium 合并扩展合成失败，开发模式将回退弹出式源；可稍后执行 pnpm run gen:browser-relay-merged\x1b[0m');
+}
+
 console.log('\x1b[32m✅ install:all 完成\x1b[0m');

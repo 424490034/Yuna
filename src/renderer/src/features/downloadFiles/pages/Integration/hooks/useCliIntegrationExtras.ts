@@ -68,7 +68,7 @@ export const useCliIntegrationExtras = (
     {
       url: NodeIPCServerUrl.IdeBrowserRelayRpc,
       method: 'post',
-      data: { action: 'install' },
+      data: { action: 'installV2' },
     },
     { manual: true },
   );
@@ -77,7 +77,7 @@ export const useCliIntegrationExtras = (
   const handleInstallExtension = useCallback(async () => {
     setPendingAction('install-extension');
     try {
-      const response = await installRelayFetch({ data: { action: 'install' } });
+      const response = await installRelayFetch({ data: { action: 'installV2' } });
       if (response.data.ok) {
         messageRef.current.success(t('Browser extension installed'));
         await refreshRef.current();

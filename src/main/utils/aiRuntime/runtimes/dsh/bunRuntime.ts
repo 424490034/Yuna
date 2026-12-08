@@ -17,7 +17,8 @@ const BUN_VERSION_MARKER = '.bun-version';
 
 // info 解析捆绑 Bun 执行器路径；校验失败时抛错（供应链补齐：pnpm run download:binaries）
 export async function resolveDshBunRuntime(): Promise<string> {
-  const bundledDir = getBundledBinariesDir();
+  // info 传入所需文件：解析时跳过不含 bun 的残留平台子目录，避免遮蔽新平铺目录
+  const bundledDir = getBundledBinariesDir([getBinaryName('bun'), BUN_VERSION_MARKER]);
   const executable = path.join(bundledDir, getBinaryName('bun'));
   // info 版本标记与实测版本必须一致，防止残留旧 Bun 与运行时清单漂移
   const expectedVersion = (await readFile(path.join(bundledDir, BUN_VERSION_MARKER), 'utf8')).trim();

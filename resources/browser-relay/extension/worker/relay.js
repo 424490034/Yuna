@@ -253,7 +253,25 @@
         }
         scheduleReconnect();
       });
-      port.postMessage({ t: 'link', extensionId: chrome.runtime.id });
+      // info 主机未注册时端口已断开，postMessage 会抛错；此时回退旧 WebSocket 中继
+      try {
+        port.postMessage({ t: 'link', extensionId: chrome.runtime.id });
+      } catch (error) {
+        if (nativePort === port) {
+          nativePort = null;
+        }
+        try {
+          port.disconnect();
+        } catch (disconnectError) {
+          // 端口可能已关闭
+        }
+        linked = false;
+        mode = 'none';
+        hostError = error && error.message ? error.message : '原生消息端口不可用';
+        reportStatus();
+        startLegacy();
+        return;
+      }
       chrome.runtime
         .sendMessage({ omp: 'relay-status', status: { connected: false, mode: 'native' } })
         .catch(function () {});
@@ -266,7 +284,8 @@
       }
       var socket;
       try {
-        socket = new WebSocket('ws://127.0.0.1:' + String(legacyPort));
+        // info 中继服务只接受 /ext 升级路径，缺省会连到根路径导致握手失败
+        socket = new WebSocket('ws://127.0.0.1:' + String(legacyPort) + '/ext');
       } catch (error) {
         scheduleReconnect();
         return;

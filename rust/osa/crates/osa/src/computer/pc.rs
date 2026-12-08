@@ -59,8 +59,30 @@ pub fn chrome_path() -> Option<String> {
             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge".into(),
             "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser".into(),
         ]
+    } else if cfg!(target_os = "windows") {
+        // info Windows 默认安装路径不在 PATH：显式探测 Chrome/Edge 的常见位置
+        let program_files = std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into());
+        let program_files_x86 =
+            std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| "C:\\Program Files (x86)".into());
+        let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        let mut paths = vec![
+            format!("{program_files}\\Google\\Chrome\\Application\\chrome.exe"),
+            format!("{program_files_x86}\\Google\\Chrome\\Application\\chrome.exe"),
+            format!("{program_files}\\Microsoft\\Edge\\Application\\msedge.exe"),
+            format!("{program_files_x86}\\Microsoft\\Edge\\Application\\msedge.exe"),
+        ];
+        if !local_app_data.is_empty() {
+            paths.push(format!("{local_app_data}\\Google\\Chrome\\Application\\chrome.exe"));
+        }
+        paths
     } else {
-        vec![]
+        vec![
+            "/usr/bin/google-chrome".into(),
+            "/usr/bin/google-chrome-stable".into(),
+            "/usr/bin/chromium".into(),
+            "/usr/bin/chromium-browser".into(),
+            "/snap/bin/chromium".into(),
+        ]
     };
     if let Some(c) = list.into_iter().find(|c| exists(c)) {
         return Some(c);

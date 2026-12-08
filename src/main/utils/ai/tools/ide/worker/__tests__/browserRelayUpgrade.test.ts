@@ -71,6 +71,20 @@ describe('browserRelayUpgrade 脚本版本戳', () => {
       'const OMP_INSTALL_VERSION = "18.18.9";\nbody();\n',
     );
   });
+
+  it('合并脚本单引号且构建行被注释分隔时原位替换且不重复声明', () => {
+    const script =
+      "importScripts('shared/constants.js');\nconst OMP_INSTALL_VERSION = '0.0.0';\n\n/** build 注释 */\nconst OMP_INSTALL_BUILD = 'dev';\nbody();\n";
+    const stamped = stampRelayExtensionScript(script, '19.4.0', '0.0.5');
+    expect((stamped.match(/OMP_INSTALL_VERSION/g) ?? []).length).toBe(1);
+    expect((stamped.match(/OMP_INSTALL_BUILD/g) ?? []).length).toBe(1);
+    expect(stamped).toContain('const OMP_INSTALL_VERSION = "19.4.0";');
+    expect(stamped).toContain('const OMP_INSTALL_BUILD = "0.0.5";');
+    expect(parseRelayExtensionScriptStamp(stamped)).toEqual({
+      version: '19.4.0',
+      build: '0.0.5',
+    });
+  });
 });
 
 describe('browserRelayUpgrade 版本比较', () => {

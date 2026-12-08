@@ -66,7 +66,7 @@ export function attachWindowDrag() {
   document.addEventListener('pointerup', finish, true)
   document.addEventListener('pointercancel', finish, true)
 
-  // 双击头部空白：最大化/还原（对齐系统标题栏习惯）
+  // 双击头部空白：最大化/还原
   document.addEventListener('dblclick', (e: MouseEvent) => {
     const target = e.target instanceof Element ? e.target : null
     if (!target) return

@@ -103,6 +103,21 @@ export const resolveDownloadExtensionDirectory = (
     BROWSER_RELAY_EXTENSION_DIR_NAME,
   );
 
+/**
+ * 解析 Firefox 弹出式扩展目录
+ * info Chromium 使用合并扩展；Firefox 不支持 side_panel，单独使用弹出式扩展目录
+ */
+export const resolveFirefoxDownloadExtensionDirectory = (
+  options: {
+    userDataDir?: string;
+  } = {},
+): string =>
+  path.join(
+    options.userDataDir ?? app.getPath('userData'),
+    'browser-relay',
+    'extension-firefox',
+  );
+
 /** 检查 PATH 中是否存在全局 CLI 命令 */
 export const hasGlobalDownloadCliCommand = (
   options: {

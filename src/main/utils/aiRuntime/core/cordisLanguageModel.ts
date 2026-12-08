@@ -10,7 +10,7 @@
  * 供 modelFactory.createLanguageModel 的调用方（IDE 对话轮、judge、压缩）零改动消费。
  *
  * 口径：
- *   - 流事件形态对齐 nativeSseParser：stream-start 开场；text/reasoning 懒 start
+ *   - 流事件形态：stream-start 开场；text/reasoning 懒 start
  *     （首个 delta 前发 start，流末补 end）；工具按 tool-input-start/delta/end
  *     三段式 + 收尾完整 tool-call（AI SDK 要求 start/delta/end id 全链路一致）
  *   - 工具调用：tool-call-delta 仅在携带 name 时补名；block-end 提交完整 tool-call；
@@ -223,7 +223,7 @@ export function createCordisLanguageModel(
       const chunks = source.stream(streamOptions);
       /** 工具调用增量（index → 累积；补名与入参聚合） */
       const pendingCalls = new Map<number, PendingToolCall>();
-      /** 文本/思考段懒 start 状态（对齐 nativeSseParser：首个 delta 前发 start） */
+      /** 文本/思考段懒 start 状态：首个 delta 前发 start */
       let textStarted = false;
       let reasoningStarted = false;
       /** 独立 usage chunk 缓存（finish chunk 缺用量时兜底） */

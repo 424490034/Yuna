@@ -13,8 +13,8 @@ import {
 /** 扩展源清单候选（兼容新旧资源目录） */
 const SOURCE_MANIFEST_CANDIDATES = ['manifest.chrome.json', 'manifest.json'] as const;
 
-/** 扩展源脚本候选（相对源目录） */
-const SOURCE_BACKGROUND_CANDIDATES = ['src/background.js', 'background.js'] as const;
+/** 扩展源脚本候选（相对源目录；合并扩展入口在根，弹出式在 src） */
+const SOURCE_BACKGROUND_CANDIDATES = ['background.js', 'src/background.js'] as const;
 
 /** 已安装扩展信息 */
 export interface InstalledRelayExtensionInfo {
@@ -95,6 +95,20 @@ function readManifestString(manifest: unknown, key: string): string | undefined 
   }
   const value = (manifest as Record<string, unknown>)[key];
   return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+/** 判断已安装清单是否为合并扩展（含 side_panel） */
+export async function readInstalledManifestHasSidePanel(dir: string): Promise<boolean> {
+  try {
+    const manifest = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    const sidePanel = manifest.side_panel;
+    return Boolean(sidePanel && typeof sidePanel === 'object' && !Array.isArray(sidePanel));
+  } catch {
+    return false;
+  }
 }
 
 /** 读取已安装扩展信息；缺失或损坏按未安装处理 */

@@ -1,6 +1,7 @@
 // info Browser Relay v2 操作入口：安装 side panel 扩展、安装原生消息主机与回滚
 // info 所有操作都以当前 userData 为根，失败原因原样返回给调用方
 
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { app } from 'electron';
@@ -33,6 +34,34 @@ export function resolveV2ExtensionSourceDir(): string {
     : path.join(process.cwd(), 'resources', 'browser-relay', 'extension');
 }
 
+/** 解析 Chromium 合并扩展源目录（构建期合成产物，缺失时回退 v2 源） */
+export function resolveMergedChromiumExtensionSourceDir(): string {
+  const mergedDir = app.isPackaged
+    ? path.join(process.resourcesPath, 'browser-relay', 'extension-merged')
+    : path.join(process.cwd(), 'build', 'browser-relay-extension-merged');
+  return existsSync(path.join(mergedDir, 'manifest.json')) ? mergedDir : resolveV2ExtensionSourceDir();
+}
+
+/** 下载扩展源目录（含固定 key 的 extension-id.json） */
+function resolveDownloadExtensionSourceDir(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'download-extension')
+    : path.join(process.cwd(), 'resources', 'download-extension');
+}
+
+/** 读取合并扩展固定 Chromium 扩展 ID（来自下载扩展 extension-id.json） */
+export function resolveMergedChromiumExtensionId(): string | undefined {
+  try {
+    const raw = JSON.parse(
+      readFileSync(path.join(resolveDownloadExtensionSourceDir(), 'extension-id.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    const chrome = raw.chrome;
+    return typeof chrome === 'string' && /^[a-p]{32}$/.test(chrome) ? chrome : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 解析原生主机源目录 */
 export function resolveV2NativeHostSourceDir(): string {
   return app.isPackaged
@@ -45,14 +74,14 @@ export function resolveLegacyRelayExtensionDir(): string {
   return path.join(app.getPath('userData'), BROWSER_RELAY_EXTENSION_DIR_NAME);
 }
 
-/** 安装 v2 side panel 扩展（build 与应用构建标识共同盖章） */
+/** 安装 Chromium 合并扩展（v2 侧边栏 + 下载接管，build 与应用构建标识共同盖章） */
 export async function installV2BrowserRelayExtension(
   engineVersion: string,
   engineBuild?: string,
 ): Promise<InstallV2ExtensionResult> {
   const { targetDir, backupRoot } = resolveV2ExtensionPaths(app.getPath('userData'));
   return installV2Extension({
-    sourceDir: resolveV2ExtensionSourceDir(),
+    sourceDir: resolveMergedChromiumExtensionSourceDir(),
     targetDir,
     engineVersion,
     ...(engineBuild ? { build: engineBuild } : {}),
@@ -74,7 +103,9 @@ export async function installV2BrowserRelayNativeHost(): Promise<InstallRelayNat
   if (!installed.installed) {
     return { ok: false, installed: [], reason: 'side-panel-not-installed' };
   }
-  const extensionId = await unpackedExtensionId(targetDir);
+  // info 合并扩展带固定 key，扩展 ID 与加载路径无关；优先用固定 ID 注册原生主机
+  const extensionId =
+    resolveMergedChromiumExtensionId() ?? (await unpackedExtensionId(targetDir));
   if (!extensionId) {
     return { ok: false, installed: [], reason: 'extension-id-unavailable' };
   }

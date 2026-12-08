@@ -120,9 +120,9 @@ export function BrowserRelayGuideCard({ status, busy, error, onAction }: Props) 
           type="button"
           className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
           disabled={busy !== null}
-          onClick={() => onAction('install')}
+          onClick={() => onAction('installV2')}
         >
-          {busy === 'install'
+          {busy === 'installV2'
             ? t('settings.externalCalls.relayInstalling')
             : status?.extension.needsUpdate
               ? t('settings.externalCalls.relayUpdate')
@@ -159,18 +159,6 @@ export function BrowserRelayGuideCard({ status, busy, error, onAction }: Props) 
       </div>
 
       <div className="ref-settings-relay-actions">
-        <button
-          type="button"
-          className="ref-settings-agent-new-btn"
-          disabled={busy !== null}
-          onClick={() => onAction('installV2')}
-        >
-          {busy === 'installV2'
-            ? t('settings.externalCalls.relayV2Installing')
-            : status?.v2?.sidePanelInstalled
-              ? t('settings.externalCalls.relayReinstall')
-              : t('settings.externalCalls.relayV2Install')}
-        </button>
         <button
           type="button"
           className="ref-settings-agent-new-btn"

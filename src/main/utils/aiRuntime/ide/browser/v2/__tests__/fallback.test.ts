@@ -46,11 +46,12 @@ describe('Browser Relay v2 通道决策', () => {
     });
   });
 
-  it('仅安装 side panel 但未注册主机时明确提示', () => {
+  it('仅安装 side panel 但未注册主机时回退 WebSocket', () => {
     expect(
       decideRelayTransport({ ...base, nativeHostInstalled: false, discoveryAvailable: false }),
     ).toMatchObject({
-      transport: 'none',
+      transport: 'legacy-websocket',
+      legacyFallback: true,
       reason: 'native-host-missing',
     });
   });

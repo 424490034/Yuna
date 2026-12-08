@@ -26,9 +26,10 @@ import {
   type UpgradeRelayNativeHostInput,
   type UpgradeRelayNativeHostResult,
 } from './nativeHost';
+import { BROWSER_RELAY_EXTENSION_DIR_NAME } from '../../../../../../shared/ide/browserRelay';
 
-/** v2 扩展安装子目录（相对 userData） */
-export const BROWSER_RELAY_V2_EXTENSION_DIR = path.join('browser-relay', 'v2-extension');
+/** v2 合并扩展安装子目录（与下载中心共用同一有效路径） */
+export const BROWSER_RELAY_V2_EXTENSION_DIR = BROWSER_RELAY_EXTENSION_DIR_NAME;
 
 /** v2 扩展备份子目录（相对 userData） */
 export const BROWSER_RELAY_V2_BACKUP_DIR = path.join('browser-relay', 'v2-backups');

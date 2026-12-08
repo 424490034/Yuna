@@ -66,29 +66,29 @@ describe('Browser Relay v2 清单', () => {
     expect(stamped.version).toBe('2.0.0');
   });
 
-  it('迁移提示覆盖未安装、已安装与无旧扩展三种状态', () => {
+  it('迁移提示仅在弹出式与侧边栏扩展共存时触发', () => {
     const none = buildLegacyPopupMigrationNotice({
       legacyPopupInstalled: false,
       sidePanelInstalled: false,
     });
     expect(none.required).toBe(false);
 
-    const before = buildLegacyPopupMigrationNotice({
+    const onlyLegacy = buildLegacyPopupMigrationNotice({
       legacyPopupInstalled: true,
       sidePanelInstalled: false,
       legacyDir: 'old',
       targetDir: 'new',
     });
-    expect(before.required).toBe(true);
-    expect(before.level).toBe('warning');
-    expect(before.steps.length).toBeGreaterThan(0);
-    expect(before.legacyDir).toBe('old');
+    expect(onlyLegacy.required).toBe(false);
+    expect(onlyLegacy.level).toBe('none');
+    expect(onlyLegacy.legacyDir).toBe('old');
 
-    const after = buildLegacyPopupMigrationNotice({
+    const coexisting = buildLegacyPopupMigrationNotice({
       legacyPopupInstalled: true,
       sidePanelInstalled: true,
     });
-    expect(after.required).toBe(true);
-    expect(after.level).toBe('info');
+    expect(coexisting.required).toBe(true);
+    expect(coexisting.level).toBe('warning');
+    expect(coexisting.steps.length).toBeGreaterThan(0);
   });
 });

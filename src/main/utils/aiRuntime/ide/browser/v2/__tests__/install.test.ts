@@ -159,7 +159,7 @@ describe('Browser Relay v2 安装', () => {
     expect(result.error).toMatch(/备份/);
   });
 
-  it('识别旧 popup 安装并给出迁移提示', async () => {
+  it('识别旧 popup 安装，仅在侧边栏同时存在时给出迁移提示', async () => {
     const legacyDir = path.join(tempRoot, 'legacy');
     await mkdir(legacyDir, { recursive: true });
     await writeFile(
@@ -170,13 +170,20 @@ describe('Browser Relay v2 安装', () => {
     const legacy = await readLegacyPopupInstall(legacyDir);
     expect(legacy.installed).toBe(true);
 
-    const notice = await buildMigrationNotice({
+    const onlyLegacy = await buildMigrationNotice({
       legacyDir,
       targetDir: path.join(tempRoot, 'v2'),
       sidePanelInstalled: false,
     });
-    expect(notice.required).toBe(true);
-    expect(notice.level).toBe('warning');
+    expect(onlyLegacy.required).toBe(false);
+
+    const coexisting = await buildMigrationNotice({
+      legacyDir,
+      targetDir: path.join(tempRoot, 'v2'),
+      sidePanelInstalled: true,
+    });
+    expect(coexisting.required).toBe(true);
+    expect(coexisting.level).toBe('warning');
   });
 
   it('组合升级同时更新扩展与原生主机', async () => {

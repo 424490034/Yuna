@@ -9,12 +9,36 @@ export { MIN_RELAY_EXTENSION_PROTOCOL } from './browserRelayState';
 export const RELAY_EXTENSION_RELOAD_MIN_VERSION = '18.13.0';
 
 /** 匹配脚本顶部的版本与构建戳声明 */
-const SCRIPT_STAMP_PATTERN =
-  /^[ \t]*const[ \t]+OMP_INSTALL_VERSION[ \t]*=[ \t]*("(?:[^"\\]|\\.)*")[ \t]*;?[ \t]*(?:\r?\n[ \t]*const[ \t]+OMP_INSTALL_BUILD[ \t]*=[ \t]*("(?:[^"\\]|\\.)*")[ \t]*;?[ \t]*)?/m;
+/** 字符串字面量（单引号或双引号） */
+const QUOTED_LITERAL = String.raw`(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`;
+
+/** 匹配脚本内版本常量行（任意位置，兼容单/双引号） */
+const SCRIPT_VERSION_LITERAL_PATTERN = new RegExp(
+  String.raw`^[ \t]*const[ \t]+OMP_INSTALL_VERSION[ \t]*=[ \t]*(${QUOTED_LITERAL})[ \t]*;?[ \t]*`,
+  'm',
+);
+
+/** 匹配脚本内构建常量行（任意位置，兼容单/双引号） */
+const SCRIPT_BUILD_LITERAL_PATTERN = new RegExp(
+  String.raw`^[ \t]*const[ \t]+OMP_INSTALL_BUILD[ \t]*=[ \t]*(${QUOTED_LITERAL})[ \t]*;?[ \t]*\r?\n?`,
+  'm',
+);
+
+/** 解析字符串字面量（单引号走轻量解码，双引号走 JSON） */
+function parseStringLiteral(literal: string): string | undefined {
+  if (literal.startsWith('"')) {
+    try {
+      const value: unknown = JSON.parse(literal);
+      return typeof value === 'string' ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return literal.slice(1, -1).replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+}
 
 /** 仅匹配版本戳行（未提供构建标识时保留脚本原有构建行） */
-const SCRIPT_VERSION_LINE_PATTERN =
-  /^[ \t]*const[ \t]+OMP_INSTALL_VERSION[ \t]*=[ \t]*("(?:[^"\\]|\\.)*")[ \t]*;?[ \t]*/m;
+
 
 /** 扩展脚本盖章信息 */
 export interface RelayExtensionStamp {
@@ -75,23 +99,20 @@ export interface RelayExtensionUpgradePlan {
 export function parseRelayExtensionScriptStamp(
   script: string,
 ): RelayExtensionStamp | undefined {
-  const match = SCRIPT_STAMP_PATTERN.exec(script);
-  if (!match) {
+  const versionMatch = SCRIPT_VERSION_LITERAL_PATTERN.exec(script);
+  if (!versionMatch) {
     return undefined;
   }
-  try {
-    const version: unknown = JSON.parse(match[1]);
-    const build: unknown = match[2] === undefined ? undefined : JSON.parse(match[2]);
-    if (typeof version !== 'string' || version.trim().length === 0) {
-      return undefined;
-    }
-    if (build !== undefined && typeof build !== 'string') {
-      return undefined;
-    }
-    return { version: version.trim(), ...(build ? { build: build.trim() } : {}) };
-  } catch {
+  const version = parseStringLiteral(versionMatch[1]);
+  if (version === undefined || version.trim().length === 0) {
     return undefined;
   }
+  const buildMatch = SCRIPT_BUILD_LITERAL_PATTERN.exec(script);
+  const build = buildMatch ? parseStringLiteral(buildMatch[1]) : undefined;
+  return {
+    version: version.trim(),
+    ...(build && build.trim().length > 0 ? { build: build.trim() } : {}),
+  };
 }
 
 /** 解析脚本顶部的引擎版本戳 */
@@ -105,21 +126,17 @@ export function stampRelayExtensionScript(
   engineVersion: string,
   engineBuild?: string,
 ): string {
-  if (engineBuild) {
-    const line =
-      `const OMP_INSTALL_VERSION = ${JSON.stringify(engineVersion)};` +
-      `\nconst OMP_INSTALL_BUILD = ${JSON.stringify(engineBuild)};`;
-    if (SCRIPT_STAMP_PATTERN.test(script)) {
-      return script.replace(SCRIPT_STAMP_PATTERN, line);
-    }
-    return `${line}\n${script}`;
-  }
-  // info 未提供构建标识时只改版本行，保留脚本原有构建行（背景脚本依赖 OMP_INSTALL_BUILD）
   const versionLine = `const OMP_INSTALL_VERSION = ${JSON.stringify(engineVersion)};`;
-  if (SCRIPT_VERSION_LINE_PATTERN.test(script)) {
-    return script.replace(SCRIPT_VERSION_LINE_PATTERN, versionLine);
+  let next = SCRIPT_VERSION_LITERAL_PATTERN.test(script)
+    ? script.replace(SCRIPT_VERSION_LITERAL_PATTERN, versionLine)
+    : `${versionLine}\n${script}`;
+  if (engineBuild) {
+    const buildLine = `const OMP_INSTALL_BUILD = ${JSON.stringify(engineBuild)};`;
+    next = SCRIPT_BUILD_LITERAL_PATTERN.test(next)
+      ? next.replace(SCRIPT_BUILD_LITERAL_PATTERN, `${buildLine}\n`)
+      : next.replace(versionLine, `${versionLine}\n${buildLine}`);
   }
-  return `${versionLine}\n${script}`;
+  return next;
 }
 
 /** 解析点分版本号；非纯数字版本返回 null */

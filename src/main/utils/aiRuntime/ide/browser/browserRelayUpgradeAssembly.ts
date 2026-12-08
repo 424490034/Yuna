@@ -8,6 +8,7 @@ import {
   resolveBrowserRelayExtensionSourceDir,
 } from './browserRelayCore';
 import {
+  readInstalledManifestHasSidePanel,
   readInstalledRelayExtensionInfo,
   readSourceRelayExtensionName,
 } from './browserRelayExtensionFiles';
@@ -143,6 +144,11 @@ export async function ensureBrowserRelayExtensionUpgrade(
 ): Promise<BrowserRelayExtensionUpgradeResult> {
   if (!engineVersion) {
     return { action: 'none', reason: 'engine-version-unknown', wrote: false };
+  }
+
+  // info 合并扩展（含 side_panel）由显式 installV2 维护，禁止旧弹出式升级流程将其覆盖降级
+  if (await readInstalledManifestHasSidePanel(resolveBrowserRelayExtensionDir())) {
+    return { action: 'none', reason: 'merged-side-panel', wrote: false };
   }
 
   const decision = await decideUpgrade(engineVersion, engineBuild);
