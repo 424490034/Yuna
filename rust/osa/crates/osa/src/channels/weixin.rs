@@ -67,16 +67,19 @@ impl std::fmt::Display for WxErr {
 
 impl std::error::Error for WxErr {}
 
-/// ilink 的应答包：ret=0 才算成功；-14 是会话过期（token 失效的一种）
+/// ilink 的应答包：ret=0 才算成功；会话过期（token 失效）走 Auth。
+/// 两种形态都有：getupdates 用 errcode（HTTP 仍是 200），其余接口用 ret
 fn unwrap_ret(d: &Value) -> Result<(), WxErr> {
     let ret = d["ret"].as_i64().unwrap_or(0);
-    if ret == 0 {
+    let errcode = d["errcode"].as_i64().unwrap_or(0);
+    if ret == 0 && errcode == 0 {
         return Ok(());
     }
-    if ret == -14 || d["errcode"].as_i64() == Some(-14) {
+    let code = if ret != 0 { ret } else { errcode };
+    if code == -14 {
         return Err(WxErr::Auth);
     }
-    Err(WxErr::Biz { ret, msg: py::head(&d["errmsg"].as_str().unwrap_or("未知错误"), 160) })
+    Err(WxErr::Biz { ret: code, msg: py::head(&d["errmsg"].as_str().unwrap_or(&d["msg"].as_str().unwrap_or("未知错误")), 160) })
 }
 
 async fn post(c: &reqwest::Client, token: &str, endpoint: &str, body: Value, timeout: u64) -> Result<Value, WxErr> {
@@ -103,14 +106,21 @@ fn base_info() -> Value {
     json!({"channel_version": VERSION, "bot_agent": "Yuna"})
 }
 
-/// 验 token：getconfig 拿一个假用户的 ticket 不合适，用 notifystart（幂等、无副作用）确认 token 可用
+/// 验 token：notifystart 是幂等无副作用的，对无效 token 也可能宽松放行；getupdates 试探一次，
+/// 无效 token 会话校验不过（-14/401），走 Auth 分支就能拦住
 pub async fn check(fields: &Value) -> Result<Value, String> {
     let token = fields["token"].as_str().unwrap_or("").trim().to_string();
     if token.len() < 16 {
         return Err(t!("token 不对：先在设置里扫码登录微信机器人，把拿到的 token 填进来"));
     }
     let c = super::http(20);
-    match post(&c, &token, "ilink/bot/msg/notifystart", json!({"base_info": base_info()}), 30).await {
+    let probe = async {
+        let mut d = serde_json::Map::new();
+        d.insert("get_updates_buf".into(), json!(""));
+        d.insert("base_info".into(), base_info());
+        post(&c, &token, "ilink/bot/getupdates", json!(d), 15).await
+    };
+    match probe.await {
         Ok(_) => Ok(json!({"name": t!("微信"), "config": {"bot_id": token[..8].to_string()}, "secret": token})),
         Err(WxErr::Auth) => Err(t!("token 不对或者已经失效了，重新扫码登录拿一个新 token")),
         Err(WxErr::Biz { ret, msg }) => Err(t!("微信返回错误（ret={ret}）：{msg}", ret = ret, msg = msg)),

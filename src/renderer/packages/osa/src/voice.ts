@@ -9,12 +9,12 @@ import { t } from './i18n'
 /** nodeServer 的 API 基址（与 osa-server 反代同源同端口，只是不带 /osa 前缀） */
 const ideApi = (path: string) => OSA_BASE() + '/api' + path
 
-/** nodeServer 的 RPC 包装：业务字段放在 body 里，失败时 HTTP 非 2xx 或 { message } */
+/** nodeServer 的 HTTP RPC：express.json 解析后 req.body 就是业务字段（不像 socket 链路还有一层 body 包裹） */
 async function idePost<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const r = await fetch(ideApi(path), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ body }),
+    body: JSON.stringify(body),
   })
   if (!r.ok) {
     const d = await r.json().catch(() => ({}))
