@@ -17,6 +17,7 @@ import { appearanceSettingsColorVars } from '../ide/src/features/yuna/utils/appe
 import { AppErrorBoundary } from '../ide/src/features/yuna/components/shell/AppErrorBoundary';
 import { attachWindowDrag } from './src/windowDrag';
 import { handleExternalLinks } from './src/desktop';
+import { setThemePref } from './src/theme';
 // info OSA 样式表（深浅由 data-theme 驱动）
 import './src/styles.css';
 import './src/board.css';
@@ -62,6 +63,9 @@ applyOsaAccent(null);
 subscribeWindowTheme((state) => {
   applyOsaTheme(state.effectiveScheme);
   applyOsaAccent(state.appearanceSettings);
+  // info IDE 侧改了明暗：回写 OSA 的偏好，让设置面板的外观开关显示一致（广播源于本窗口时值相同，幂等）
+  const mode = state.colorMode;
+  if (mode === 'light' || mode === 'dark' || mode === 'system') setThemePref(mode, true);
 });
 // info 跑 IDE 同款主题引导：读 URL 主题快照（打开窗口时主进程注入）落定初始明暗与外观，
 // info 并安装主进程广播监听——此后 IDE 侧改外观（主题色/明暗/预设）本窗口实时跟随
