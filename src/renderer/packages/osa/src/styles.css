@@ -1468,6 +1468,16 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .ev-cats button.on { background: var(--acc); color: var(--acc-fg); border-color: var(--acc); }
 .ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
 .ev-card { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 8px 9px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md); min-width: 0; }
+
+/* ---------- 无边框窗口拖动（Electron frame:false）----------
+ * 顶栏三段（侧栏头、对话头、整页页头）作为拖动区；里面的按钮、输入框、
+ * 可交互件一律 no-drag，不然点不了。浮层（菜单、弹窗、抽屉）不拖动。 */
+.side-top, .chat-head, .ph { -webkit-app-region: drag; }
+.side-top button, .side-top a, .side-top input,
+.chat-head button, .chat-head a, .chat-head input, .chat-head textarea,
+.ph button, .ph a, .ph input, .ph textarea, .ph select, .ph label {
+  -webkit-app-region: no-drag;
+}
 .ev-card .small { font-size: var(--fs-2); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .ev-card:hover:not(:disabled) { border-color: var(--line2); box-shadow: var(--shadow-sm); }
 .ev-card:disabled { opacity: .5; cursor: not-allowed; }

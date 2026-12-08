@@ -452,6 +452,23 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
     getYunaHarnessWindowByWebContentsId(event.sender.id)?.minimize();
   });
 
+  /** Super-agent 窗口手动拖动：渲染层头部按下后，把光标的屏幕坐标差增量应用过来 */
+  ipcMainHandle(
+    IpcMainKey.OsaWindowMove,
+    async (event, delta: { dx: number; dy: number }) => {
+      const win = getYunaHarnessWindowByWebContentsId(event.sender.id);
+      if (!win || win.isMaximized() || win.isFullScreen()) return false;
+      const b = win.getBounds();
+      win.setBounds({
+        x: b.x + Math.round(delta.dx),
+        y: b.y + Math.round(delta.dy),
+        width: b.width,
+        height: b.height,
+      });
+      return true;
+    },
+  );
+
   /** 切换当前 Super-agent 窗口最大化状态 */
   ipcMainHandle(IpcMainKey.OsaWindowToggleMaximize, async (event) => {
     const win = getYunaHarnessWindowByWebContentsId(event.sender.id);

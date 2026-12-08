@@ -4,6 +4,7 @@ import { SharedPage } from './components/Library'
 import { SharedSkill } from './components/Routines'
 import { SharedTemplate } from './components/Templates'
 import { handleExternalLinks } from './desktop'
+import { attachWindowDrag } from './windowDrag'
 import { initTheme } from './theme'
 import './styles.css'
 import './page.css'
@@ -21,3 +22,4 @@ createRoot(document.getElementById('root')!).render(
     : template ? <SharedTemplate token={template[1]} /> : <App />)
 
 handleExternalLinks()   // 桌面 App 里：外站链接用系统浏览器打开
+attachWindowDrag()      // Electron 无边框窗口：头部拖动（app-region 不生效时的兜底）

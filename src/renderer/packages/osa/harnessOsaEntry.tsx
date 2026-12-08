@@ -14,6 +14,8 @@ import { createRoot } from 'react-dom/client';
 
 import { subscribeWindowTheme } from '../ide/src/features/yuna/utils/themeBootstrap';
 import { AppErrorBoundary } from '../ide/src/features/yuna/components/shell/AppErrorBoundary';
+import { attachWindowDrag } from './src/windowDrag';
+import { handleExternalLinks } from './src/desktop';
 // info OSA 样式表（深浅由 data-theme 驱动）
 import './src/styles.css';
 import './src/board.css';
@@ -79,6 +81,9 @@ const root = createRoot(container);
 
 // info 异步引导：OSA 主题已在上方落定（data-theme），直接挂载 OSA App
 void (async () => {
+	// info Electron 无边框窗口：头部拖动兜底 + 外站链接走系统浏览器（独立外壳入口 main.tsx 之外这里也要装）
+	attachWindowDrag();
+	handleExternalLinks();
 	root.render(
 		<AppErrorBoundary>
 			<OsaApp />

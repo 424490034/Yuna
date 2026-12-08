@@ -307,6 +307,9 @@ contextBridge.exposeInMainWorld('electron', {
   // info Super-agent（OSA）窗口：与 IDE 平级的独立应用，主进程全局单例复用
   osa: {
     openWindow: () => ipcRenderer.invoke(IpcMainKey.OsaWindowOpen),
+    // info 无边框窗口拖动兜底：头部 pointer 拖动时按光标屏幕坐标差增量移动窗口
+    moveWindow: (dx: number, dy: number) =>
+      ipcRenderer.invoke(IpcMainKey.OsaWindowMove, { dx, dy }),
     minimizeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.OsaWindowMinimize),
     toggleMaximizeCurrentWindow: () =>
       ipcRenderer.invoke(IpcMainKey.OsaWindowToggleMaximize),
