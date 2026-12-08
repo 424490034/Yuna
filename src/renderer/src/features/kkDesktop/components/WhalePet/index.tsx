@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { PetStageGroup } from './PetStage';
 import type { PetStageController } from './PetStage';
@@ -20,10 +20,7 @@ import type { UsageReportPayload } from './hooks/useIdeWorkEvents';
 import { UsageBoard } from './UsageBoard';
 import { OrbPet } from '../OrbPet';
 
-/** 任务面板懒加载：含 markdown 渲染链路，仅在首次打开任务列表时才拉取 */
-const TaskPanel = lazy(() =>
-  import('./TaskPanel').then((mod) => ({ default: mod.TaskPanel })),
-);
+import { TaskPanelHost } from './TaskPanelHost';
 import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
 import {
   PET_BALANCE_REFRESH_EVENT,
@@ -1648,10 +1645,12 @@ export const WhalePet: React.FC = () => {
         />
       )}
       {/* 🗂 任务列表弹层（跨工作区会话 + 只读详情 + 打开 ide / 终止会话） */}
-      {tasksOpen && panelLayout && (
-        <Suspense fallback={null}>
-          <TaskPanel x={panelLayout.x} y={panelLayout.y} onClose={handleTasksClose} />
-        </Suspense>
+      {tasksOpen && (
+        <TaskPanelHost
+          x={panelLayout?.x ?? 0}
+          y={panelLayout?.y ?? 0}
+          onClose={handleTasksClose}
+        />
       )}
       {/* 💬 对话窗浮层（桌宠窗内挂载，禁止挂 body；坐标取主进程铺放槽并兜底） */}
       <ChatWindow
