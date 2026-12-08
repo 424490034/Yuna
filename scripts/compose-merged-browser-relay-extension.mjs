@@ -29,12 +29,40 @@ const outDir = process.argv[2]
 // info 从下载扩展并入的子目录（保留相对路径，保证 getURL/importScripts 不失效）
 const DOWNLOAD_MERGE_DIRS = ['shared', 'src', 'vendor'];
 
-// info 下载后台里对旧 WebSocket relay 的 import 行，合并后由 v2 relay 接管，需剔除
-const DOWNLOAD_RELAY_IMPORT = "      api.runtime.getURL('src/relay/background.js'),";
+// info 下载运行时脚本（合并入口顶层一次性 importScripts，避免嵌套 importScripts）
+const DOWNLOAD_RUNTIME_SCRIPTS = [
+  'shared/constants.js',
+  'shared/url-policy.js',
+  'shared/media-policy.js',
+  'shared/takeover.js',
+  'shared/download-ledger.js',
+  'shared/takeover-probe.js',
+  'shared/takeover-config.js',
+  'shared/bridge-api.js',
+  'shared/native-client.js',
+  'vendor/secure-bridge.js',
+  'shared/mbp1-envelope.js',
+  'src/submit-service.js',
+  'src/socket-handshake.js',
+  'src/socket-client.js',
+  'src/remote-client.js',
+  'src/interception/hold.js',
+  'src/interception/handoff.js',
+  'src/interception/confirmation.js',
+  'src/interception/chromium.js',
+  'src/interception/firefox.js',
+  'src/interception/early.js',
+  'src/download-handler.js',
+  'src/media-detector.js',
+  'src/pairing-messages.js',
+];
 
-// info 合并后台入口：v2 后台 + 下载 popup 的 relay 兼容 shim + 下载后台
+// info 合并后台入口：顶层先加载下载运行时，再执行 v2 后台，最后加载下载逻辑
 function buildMergedBackground(v2Background) {
-  return `${v2Background}
+  const importList = DOWNLOAD_RUNTIME_SCRIPTS.map((file) => `'${file}'`).join(', ');
+  return `importScripts(${importList});
+
+${v2Background}
 
 // info 合并入口：向下载侧 popup 暴露 relay 状态/设置，再加载下载后台
 globalThis.YunaRelay.status = function () {
@@ -52,14 +80,11 @@ importScripts('src/background.js');
 `;
 }
 
-// info 剔除下载后台对旧 relay 的 import，避免覆盖 globalThis.YunaRelay
+// info 移除下载后台内嵌的 importScripts 块（改由合并入口顶层统一加载）
 function stripDownloadRelayImport(source) {
-  if (source.includes(DOWNLOAD_RELAY_IMPORT)) {
-    return source.replace(DOWNLOAD_RELAY_IMPORT, '');
-  }
   return source.replace(
-    /^\s*api\.runtime\.getURL\('src\/relay\/background\.js'\),\s*$/m,
-    '',
+    /\n\s*if \(typeof globalThis\.importScripts === 'function'\) \{[\s\S]*?\n\s*\}\n/,
+    '\n',
   );
 }
 
