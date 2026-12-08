@@ -22,6 +22,10 @@
       body {
         background: Canvas;
       }
+      /* App 样式表就绪后由 :root 的 --bg 接管（跟随 IDE 外观）；Canvas 只是启动前的系统兜底 */
+      body:has(#root .app) {
+        background: var(--bg, Canvas);
+      }
       #boot-splash {
         position: fixed;
         inset: 0;
@@ -72,7 +76,7 @@
 
   <body>
     <div id="boot-splash" role="status" aria-live="polite">
-      <img src="./src/assets/logo.png" alt="" aria-hidden="true" style="width: 44px; height: 44px; object-fit: contain;" />
+      <img src="../../../src/assets/logo.png" alt="" aria-hidden="true" style="width: 44px; height: 44px; object-fit: contain;" />
       <span class="boot-splash-title">Super Agent</span>
       <span class="boot-splash-hint">正在启动 Super Agent…</span>
     </div>
