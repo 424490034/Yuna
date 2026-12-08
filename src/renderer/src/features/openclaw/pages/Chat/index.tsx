@@ -21,7 +21,7 @@ import {
   normalizeWorkspacePath,
   resolveEffectiveWorkspace,
 } from '../../lib/workspace-context';
-import { useStickToBottomInstant } from '../../hooks/use-stick-to-bottom-instant';
+import { useChatScroll } from '../../hooks/use-chat-scroll';
 import { getAcpUserMessageAnchorId } from '../../lib/acp/timeline-anchors';
 import type { MessageSegmentItem, RenderPart } from '../../lib/acp/timeline-types';
 import { createEmptyAcpTimeline } from '../../lib/acp/reducer';
@@ -285,7 +285,7 @@ export function Chat() {
   const closeArtifactPanel = useArtifactPanelStore((s) => s.closePanel);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const acpLoadInFlightKeyRef = useRef<string | null>(null);
-  const { contentRef, scrollRef, scrollToBottom, isAtBottom } = useStickToBottomInstant(
+  const { contentRef, scrollRef, scrollToBottom, isAtBottom } = useChatScroll(
     currentSessionKey,
     acpSending || acpCancelling,
   );
@@ -524,7 +524,7 @@ export function Chat() {
               {showScrollToLatest && (
                 <button
                   type="button"
-                  onClick={() => void scrollToBottom({ animation: 'smooth', ignoreEscapes: true })}
+                  onClick={() => scrollToBottom({ ignoreFollowLock: true })}
                   className="absolute bottom-4 right-4 z-20 inline-flex items-center gap-2 rounded-full border border-border bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg shadow-black/10 backdrop-blur transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:hover:bg-white/10 dark:shadow-black/30"
                   aria-label={'回到底部'}
                   title={'回到底部'}
@@ -606,7 +606,7 @@ export function Chat() {
                 media,
               });
               requestAnimationFrame(() => {
-                void scrollToBottom({ animation: 'instant', ignoreEscapes: true });
+                scrollToBottom({ ignoreFollowLock: true });
               });
               await sendPromise;
             })();
