@@ -12,7 +12,8 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { subscribeWindowTheme } from '../ide/src/features/yuna/utils/themeBootstrap';
+import { bootstrapWindowTheme, subscribeWindowTheme } from '../ide/src/features/yuna/utils/themeBootstrap';
+import { appearanceSettingsColorVars } from '../ide/src/features/yuna/utils/appearanceSettings';
 import { AppErrorBoundary } from '../ide/src/features/yuna/components/shell/AppErrorBoundary';
 import { attachWindowDrag } from './src/windowDrag';
 import { handleExternalLinks } from './src/desktop';
@@ -32,7 +33,39 @@ const applyOsaTheme = (scheme: string | null | undefined): void => {
   document.documentElement.setAttribute('data-theme', scheme === 'light' ? 'light' : 'dark');
 };
 applyOsaTheme(null);
-subscribeWindowTheme((state) => applyOsaTheme(state.effectiveScheme));
+
+// info 主题色同步：IDE 外观的主题色（accentColor）→ OSA 的 --acc/--acc-fg/--link。
+// info OSA 与 IDE 外观原则上是同一套：用户在 IDE 外观里换主题色/预设，Super Agent 实时跟随。
+// info 从 IDE 的色板函数直接取值（与 IDE 自己的 DOM 变量同源），不在这里重复造色。
+const ACCENT_KEYS: Array<[osaKey: string, voidKey: string]> = [
+  ['--acc', '--void-accent'],
+  ['--acc-fg', '--void-accent-contrast'],
+  ['--link', '--void-accent-cool'],
+];
+let lastAccentSig = '';
+const applyOsaAccent = (settings: Parameters<typeof appearanceSettingsColorVars>[0] | null): void => {
+  const root = document.documentElement;
+  if (!settings) {
+    for (const [osaKey] of ACCENT_KEYS) root.style.removeProperty(osaKey);
+    return;
+  }
+  const vars = appearanceSettingsColorVars(settings);
+  const sig = ACCENT_KEYS.map(([o, v]) => vars[v] ?? '').join('|');
+  if (sig === lastAccentSig) return;   // 主题色没变就不动 DOM（避免每次广播都重写样式）
+  lastAccentSig = sig;
+  for (const [osaKey, voidKey] of ACCENT_KEYS) {
+    const val = vars[voidKey];
+    if (val) root.style.setProperty(osaKey, val);
+  }
+};
+applyOsaAccent(null);
+subscribeWindowTheme((state) => {
+  applyOsaTheme(state.effectiveScheme);
+  applyOsaAccent(state.appearanceSettings);
+});
+// info 跑 IDE 同款主题引导：读 URL 主题快照（打开窗口时主进程注入）落定初始明暗与外观，
+// info 并安装主进程广播监听——此后 IDE 侧改外观（主题色/明暗/预设）本窗口实时跟随
+void bootstrapWindowTheme({ logTag: 'osa-entry' });
 
 /** 引导看门狗超时（毫秒） */
 const BOOT_WATCHDOG_MS = import.meta.env.DEV ? 90_000 : 30_000;
