@@ -41,6 +41,14 @@ export interface PluginSlotRegistration {
   renderer: (context: PluginSlotContext) => unknown;
   /** 注册条目 id（官方 descriptor.id；settings.section.icon 按分区 id 过滤渲染） */
   entryId?: string;
+  /**
+   * chain 选举器（官方 descriptor.select；渲染面按出现时机传 owner 认领）
+   *
+   * 官方语义：select 携带注入依赖并按渲染期 owner 重选（如 shell.quota-notice 按错误码
+   * 认领/弃权）。宿主不在注册期选举，由消费面调用（通用出口传 undefined，插件返回
+   * 非空才渲染；专用面传真实 owner）。返回 undefined/null 视为弃权。
+   */
+  elect?: (owner: unknown) => unknown;
   /** 槽位附加元数据（sidebar.right.tab 的标签标题/图标等宿主装饰用） */
   meta?: PluginSlotMeta;
 }
@@ -216,6 +224,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'settings.plugins.detail',
   'settings.plugins.rowConfig',
   'settings.plugins.sectionIcon',
+  'shell.quotaNotice',
   'shell.overlay',
 ];
 

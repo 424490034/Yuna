@@ -102,4 +102,27 @@ describe('PluginSlotOutlet', () => {
       pluginSlotRegistry.dispose('user:late');
     });
   });
+
+  it('elect 条目在通用出口按 owner=undefined 选举：弃权跳过、当选渲染', () => {
+    // info 弃权（owner undefined 时返回 null，如 quota-notice 按错误码认领）
+    pluginSlotRegistry.register({
+      slotId: 'chat.composer.above',
+      pluginId: 'user:ok',
+      elect: (owner) => (owner ? { claim: true } : null),
+      renderer: () => createElement('span', null, 'should-not-render'),
+    });
+    const first = render(createElement(PluginSlotOutlet, { slotId: 'chat.composer.above', context }));
+    expect(first.container).toBeEmptyDOMElement();
+    first.unmount();
+    // info 当选：elect 透传非空即渲染
+    pluginSlotRegistry.dispose('user:ok');
+    pluginSlotRegistry.register({
+      slotId: 'chat.composer.above',
+      pluginId: 'user:ok',
+      elect: () => ({ claim: true }),
+      renderer: () => createElement('span', null, 'claimed'),
+    });
+    const second = render(createElement(PluginSlotOutlet, { slotId: 'chat.composer.above', context }));
+    expect(second.container.textContent).toContain('claimed');
+  });
 });

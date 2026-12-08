@@ -221,15 +221,21 @@ describe('ctx.slots 桥', () => {
     expect(list.map((entry) => entry.order)).toEqual([0, 2, 5, 0]);
   });
 
-  it('chain 选举语义：select 弃权不注册，当选正常注册', () => {
+  it('chain 选举语义：select 存为 elect 由渲染面按 owner 认领（官方 per-occurrence 语义）', () => {
     const bundle = createDshPluginContext('user:p1');
     const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
-    // info select 返回 null → 弃权（官方 chain 语义：本帧未当选）
+    // info select 弃权不再于注册期丢弃：官方 select 按渲染期 owner 重选（如 quota-notice 按错误码）
     slots.register({ name: 'conversation.composer.dock', select: () => null }, () => null);
-    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
-    // info select 返回非空 → 当选并注册
-    slots.register({ name: 'conversation.composer.dock', select: () => ({ elected: true }) }, () => null);
-    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+    const entries = pluginSlotRegistry.list('chat.composer.above');
+    expect(entries).toHaveLength(1);
+    // info elect 由消费面调用：owner 传入返回非空才渲染
+    const elect = entries[0]?.elect;
+    expect(typeof elect).toBe('function');
+    expect(elect?.(undefined)).toBeNull();
+    // info select 返回非空的条目：elect 透传其返回值
+    slots.register({ name: 'conversation.composer.dock', select: () => ({ claim: true }) }, () => null);
+    const elected = pluginSlotRegistry.list('chat.composer.above')[1]?.elect?.(undefined);
+    expect(elected).toEqual({ claim: true });
   });
 
   it('同 cell 重复注册软告警（官方为冲突抛错；宿主崩溃隔离降级为告警）', () => {

@@ -23979,6 +23979,20 @@ button.ref-scm-section-head--toggle:hover {
   cursor: not-allowed;
 }
 
+/* info 登录/设置主入口（官方 settings.section 分区页承载登录/账号配置，入口需在卡片上醒目可见） */
+.ref-settings-plugins-marketplace-action-btn--primary {
+  border-color: var(--void-accent);
+  background: var(--void-accent);
+  color: var(--void-accent-contrast);
+}
+
+.ref-settings-plugins-marketplace-action-btn--primary:hover:not(:disabled) {
+  border-color: var(--void-accent);
+  background: var(--void-accent);
+  color: var(--void-accent-contrast);
+  filter: brightness(1.08);
+}
+
 .ref-settings-plugins-marketplace-body {
   display: flex;
   flex-direction: column;

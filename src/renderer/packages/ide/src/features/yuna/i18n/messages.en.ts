@@ -2990,6 +2990,10 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.runtimeReadyDesc': 'Available immediately in chat and Tools & MCP.',
   'settings.plugins.runtimeSkillInvokeLabel': 'Invoke in chat with:',
   'settings.plugins.config.open': 'Configure',
+  'settings.plugins.config.openLogin': 'Sign in / Settings',
+  'settings.plugins.config.openLoginTitle': "Open this plugin's sign-in & account settings page",
+  'settings.plugins.loginGuide':
+    '{{name}} enabled: sign-in & account setup live in this plugin\u2019s settings page \u2014 the "Sign in / Settings" button on its card.',
   'settings.plugins.config.title': 'Configure {{name}}',
   'settings.plugins.config.empty': 'This plugin declares no configurable settings.',
   'settings.plugins.config.loadFailed': 'Failed to load plugin config',

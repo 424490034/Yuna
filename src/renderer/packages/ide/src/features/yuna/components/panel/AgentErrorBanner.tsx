@@ -6,11 +6,13 @@
  * 仅做摘要展示，完整错误仍由 transcript 错误气泡承载。
  */
 
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 import { defaultT, useI18nOptional } from '../../i18n';
 import { describeChatError } from '../../i18n/translateChatError';
 import type { ChatMessageErrorInfo } from '../../types/threadTypes';
+import { pluginSlotRegistry, type PluginSlotContext } from '../../extensions/pluginSlotsCore';
+import { normalizePluginNode } from '../../extensions/pluginSlotRenderUtils';
 import { IconCloseSmall, IconPlay, IconRefresh, IconWarning } from '../common/icons';
 import { splitErrorBannerLines } from './errorBubbleLines';
 
@@ -54,6 +56,52 @@ export function AgentErrorBanner({
 		() => (error ? describeChatError({ error, detail: sourceText }, t) : null),
 		[error, sourceText, t],
 	);
+	// info 插件额度通知链（官方 shell.quota-notice → shell.quotaNotice）：按错误码认领的
+	//      插件补充面（官方语义「条目可替换其认领错误码的通用 Toast」，此处以补充面呈现）
+	const slotVersion = useSyncExternalStore(
+		pluginSlotRegistry.subscribe,
+		pluginSlotRegistry.getVersion,
+		pluginSlotRegistry.getVersion,
+	);
+	const quotaNoticeNode = useMemo((): ReactNode => {
+		void slotVersion;
+		const registrations = pluginSlotRegistry.list('shell.quotaNotice');
+		if (registrations.length === 0) {
+			return null;
+		}
+		// info owner = {code, title, detail}（官方认领依据是错误码；title/detail 供插件补充语境）
+		const owner = { code: error?.code ?? null, title: presentation?.title ?? '', detail: sourceText };
+		const nodes: ReactNode[] = [];
+		for (const registration of registrations) {
+			if (typeof registration.elect !== 'function' || typeof registration.renderer !== 'function') {
+				continue;
+			}
+			try {
+				const elected = registration.elect(owner);
+				if (elected === undefined || elected === null) {
+					continue;
+				}
+				const rendered = registration.renderer({
+					threadId: null,
+					workspaceRoot: null,
+					activeWorkflowId: null,
+					t,
+					...owner,
+				} as PluginSlotContext);
+				const node = normalizePluginNode(rendered);
+				if (node !== null) {
+					nodes.push(
+						<div key={`${registration.pluginId}#${nodes.length}`} className="ref-error-banner__quota-notice">
+							{node}
+						</div>,
+					);
+				}
+			} catch {
+				// info 插件选举/渲染缺陷不拖垮错误横幅
+			}
+		}
+		return nodes.length > 0 ? <>{nodes}</> : null;
+	}, [slotVersion, error?.code, presentation?.title, sourceText, t]);
 	// info 已关闭或无任何错误内容时不渲染
 	if (dismissed || (sourceText.trim() === '' && !error)) {
 		return null;
@@ -83,6 +131,7 @@ export function AgentErrorBanner({
 					{presentation?.resetHint ? (
 						<div className="ref-error-banner__reset">{presentation.resetHint}</div>
 					) : null}
+					{quotaNoticeNode}
 				</div>
 			</div>
 			{onRetry || onRetryTurn || onDismiss ? (

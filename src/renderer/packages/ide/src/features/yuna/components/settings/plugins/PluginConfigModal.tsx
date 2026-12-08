@@ -48,6 +48,8 @@ export interface PluginConfigModalProps {
 	installDir: string | null;
 	/** 插件展示名 */
 	pluginName: string;
+	/** 插件贡献键（官方 settings.section 登记归属；传入时详情槽位仅渲染该插件的贡献） */
+	pluginId?: string | null;
 	/** 保存成功回调 */
 	onSaved?: () => void;
 	/** 关闭回调（保存成功或用户取消都会触发） */
@@ -76,7 +78,7 @@ function toInputText(value: unknown): string {
 }
 
 /** 插件配置弹窗 */
-export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onClose }: PluginConfigModalProps) {
+export function PluginConfigModal({ shell, installDir, pluginName, pluginId, onSaved, onClose }: PluginConfigModalProps) {
 	const { t } = useI18n();
 	const [fields, setFields] = useState<PluginConfigFieldView[]>([]);
 	const [values, setValues] = useState<ConfigValues>({});
@@ -326,8 +328,9 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 					</div>
 				) : null}
 				{body}
-				{/* info 插件详情槽位：插件可在此渲染自身补充面板（诊断结果/使用说明等） */}
-				<PluginSlotOutlet slotId="settings.plugins.detail" context={slotContext} />
+				{/* info 插件详情槽位（= 官方 settings.section 分区页，登录/账号配置所在）：
+				        传插件贡献键时仅渲染该插件的分区页（官方设置分区按注册归属呈现） */}
+				<PluginSlotOutlet slotId="settings.plugins.detail" context={slotContext} pluginId={pluginId ?? undefined} />
 			</div>
 		</EditorThemeModal>
 	);

@@ -139,7 +139,12 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	} | null>(null);
 	const [upgradeBusy, setUpgradeBusy] = useState(false);
 	// info 插件配置弹窗目标（null 表示关闭）
-	const [configTarget, setConfigTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	const [configTarget, setConfigTarget] = useState<{
+		installDir: string;
+		pluginName: string;
+		/** 插件贡献键（详情槽位过滤；无客户端分区页的插件为空） */
+		pluginId?: string;
+	} | null>(null);
 	// info DSH 行配置视图目标（官方 plugins.row.config 槽：包内有注册时点配置切到该视图，null 表示关闭）
 	const [rowConfigTarget, setRowConfigTarget] = useState<{
 		pluginId: string;
@@ -259,9 +264,24 @@ export function SettingsPluginsPanel({ shell }: Props) {
 		}
 		const target = installedPlugins.find((plugin) => plugin.pluginName === settingsShellSnapshot.activeId);
 		if (target) {
-			setConfigTarget({ installDir: target.installDir, pluginName: target.displayName });
+			setConfigTarget({
+				installDir: target.installDir,
+				pluginName: target.displayName,
+				pluginId: `${target.scope}:${target.installDir.replace(/\\/g, '/')}`,
+			});
 		}
 	}, [settingsShellSnapshot, installedPlugins]);
+
+	// info 插件客户端设置页判定（官方 settings.section 分区页 = 登录/账号配置所在）：
+	//      有 detail 或 rowConfig 贡献的插件，卡片配置入口高亮为「登录 / 设置」
+	const hasClientSettingsPage = useMemo(() => {
+		void slotVersion;
+		const detailEntries = pluginSlotRegistry.list('settings.plugins.detail');
+		return (plugin: { scope: string; installDir: string }): boolean => {
+			const key = `${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`;
+			return detailEntries.some((entry) => entry.pluginId === key) || countRowConfigContributions(key) > 0;
+		};
+	}, [slotVersion]);
 
 	/** 渲染插件设置分区图标（官方 settings.section.icon：按分区 id 过滤，owner {size, active}） */
 	const renderSectionIcon = useCallback(
@@ -415,14 +435,23 @@ export function SettingsPluginsPanel({ shell }: Props) {
 
 	const handleToggleEnabled = useCallback(
 		async (installDir: string, enabled: boolean) => {
+			// info 登录入口引导（官方设置分区语义：插件的登录/账号配置在其 settings.section 分区页）：
+			//      启用带客户端设置页的插件后提示去哪里登录，消除「装完不知道在哪配置」的盲区
+			const target = (state?.installed ?? []).find((plugin) => plugin.installDir === installDir);
+			const hintName = target?.displayName;
+			const showLoginGuide = enabled && target !== undefined && hasClientSettingsPage(target);
 			await invokePluginAction(
 				`toggle:${installDir}`,
 				'plugins:setEnabled',
 				{ installDir, enabled },
-				enabled ? t('settings.plugins.pluginEnabled') : t('settings.plugins.pluginDisabled')
+				showLoginGuide
+					? t('settings.plugins.loginGuide', { name: hintName })
+					: enabled
+						? t('settings.plugins.pluginEnabled')
+						: t('settings.plugins.pluginDisabled')
 			);
 		},
-		[invokePluginAction, t]
+		[hasClientSettingsPage, invokePluginAction, state, t]
 	);
 
 	// info 打开 bundle patch 行级开关弹窗（无 patch 层的插件提示空集）
@@ -710,6 +739,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					{installedPlugins.map((plugin) => {
 						const runtime = runtimeByInstallDir.get(plugin.installDir);
 						const sectionIcon = renderSectionIcon(plugin.pluginName);
+						const hasSettingsPage = hasClientSettingsPage(plugin);
 						return (
 						<div key={plugin.id} className="ref-settings-agent-card ref-settings-plugins-marketplace-card">
 							<div className="ref-settings-plugins-marketplace-top">
@@ -787,7 +817,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 									</button>
 									<button
 										type="button"
-										className="ref-settings-plugins-marketplace-action-btn"
+										className={`ref-settings-plugins-marketplace-action-btn${hasSettingsPage ? ' ref-settings-plugins-marketplace-action-btn--primary' : ''}`}
 										onClick={() => {
 											// info 官方 plugins.row.config 语义：包内有行配置视图注册时点配置进该视图，
 											//      否则回落 Schemastery schema 弹窗（自有格式插件）
@@ -800,13 +830,19 @@ export function SettingsPluginsPanel({ shell }: Props) {
 													description: plugin.description,
 												});
 											} else {
-												setConfigTarget({ installDir: plugin.installDir, pluginName: plugin.displayName });
+												setConfigTarget({
+													installDir: plugin.installDir,
+													pluginName: plugin.displayName,
+													// info 贡献键随行携带：配置弹窗的详情槽位（官方 settings.section 分区页）
+													//      按注册归属过滤，登录/账号设置页不再混入其他插件
+													pluginId,
+												});
 											}
 										}}
-										title={t('settings.plugins.config.open')}
+										title={hasSettingsPage ? t('settings.plugins.config.openLoginTitle') : t('settings.plugins.config.open')}
 									>
 										<IconSettings />
-										<span>{t('settings.plugins.config.open')}</span>
+										<span>{hasSettingsPage ? t('settings.plugins.config.openLogin') : t('settings.plugins.config.open')}</span>
 									</button>
 									<button
 										type="button"
@@ -895,6 +931,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 				shell={shell}
 				installDir={configTarget?.installDir ?? null}
 				pluginName={configTarget?.pluginName ?? ''}
+				pluginId={configTarget?.pluginId ?? null}
 				onSaved={() => void loadState()}
 				onClose={() => setConfigTarget(null)}
 			/>

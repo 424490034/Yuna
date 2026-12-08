@@ -37,6 +37,8 @@ describe('mapPluginSlotId', () => {
     expect(mapPluginSlotId('conversation.input.model.label')).toBe('chat.model.option.label');
     // info 设置分区导航图标（官方 settings shell 按 only: section.id 过滤渲染，owner {size, active}）
     expect(mapPluginSlotId('settings.section.icon')).toBe('settings.plugins.sectionIcon');
+    // info 帧级额度通知链（官方语义：条目按错误码认领可替换通用 Toast）
+    expect(mapPluginSlotId('shell.quota-notice')).toBe('shell.quotaNotice');
   });
 
   it('映射结果必须落在宿主词表内', () => {

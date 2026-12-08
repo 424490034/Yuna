@@ -396,19 +396,13 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           unsupported.push(slotName);
           return () => undefined;
         }
-        // info chain 选举语义（官方 SlotCore）：select 非空当选，空弃权（不注册不渲染）。
-        //      官方 select 携带注入依赖并在依赖变化时重选；宿主无依赖解析面，取注册期一次选举
-        if (typeof descriptor.select === 'function') {
-          let elected: unknown;
-          try {
-            elected = (descriptor.select as () => unknown)();
-          } catch {
-            elected = undefined;
-          }
-          if (elected === undefined || elected === null) {
-            return () => undefined;
-          }
-        }
+        // info chain 选举语义（官方 SlotCore）：select 携带注入依赖并按渲染期 owner 重选
+        //      （如 shell.quota-notice 按错误码认领/弃权）。宿主不在注册期选举：select 存为
+        //      elect 由消费面调用（通用出口传 undefined，专用面传真实 owner），返回非空才渲染
+        const elect =
+          typeof descriptor.select === 'function'
+            ? (descriptor.select as (owner: unknown) => unknown)
+            : undefined;
         // info 官方同 cell 重复注册会抛错（same id+priority）；宿主以软告警替代抛错（崩溃隔离）
         const nextPriority = typeof descriptor.priority === 'number' ? descriptor.priority : 0;
         const nextOrder = typeof descriptor.order === 'number' ? descriptor.order : 0;
@@ -435,6 +429,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           order: nextOrder,
           // info 注册条目 id（官方 descriptor.id）：settings.section.icon 宿主按分区 id 过滤渲染
           ...(typeof descriptor?.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
+          // info chain 选举器（官方 descriptor.select）：由渲染面按 owner 认领
+          ...(elect ? { elect } : {}),
           ...(metaTitle || metaIcon ? { meta: { ...(metaTitle ? { title: metaTitle } : {}), ...(metaIcon ? { icon: metaIcon } : {}) } } : {}),
           renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
         };

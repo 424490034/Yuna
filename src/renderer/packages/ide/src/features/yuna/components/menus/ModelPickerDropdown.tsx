@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Fragment, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { computeClampedPopoverLayout, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
 import { PLUGIN_MODEL_GROUP, PLUGIN_RUNTIME_REFRESH_EVENT } from '../../utils/modelSelectorIndex';
-import { pluginSlotRegistry, type PluginSlotContext } from '../../extensions/pluginSlotsCore';
+import {
+	normalizePluginNode as normalizePluginLabel,
+	parsePluginModelRoute,
+	usePluginModelLabelRenderers,
+	type PluginSlotContext,
+} from '../../extensions/pluginSlotRenderUtils';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import { THINKING_EFFORT_IDS } from '../../types/ipcTypes';
 
@@ -20,30 +25,6 @@ export type ModelPickerItem = {
 };
 
 const OPTIONS_PANEL_W = 276;
-
-/** 解析插件模型条目 id（`plm-<provider>:<modelId>`）为路由两段（形态不符回落空段） */
-function parsePluginModelRoute(entryId: string): { provider: string; modelId: string } {
-	const rest = entryId.startsWith('plm-') ? entryId.slice(4) : '';
-	const separator = rest.indexOf(':');
-	if (separator <= 0 || separator === rest.length - 1) {
-		return { provider: '', modelId: '' };
-	}
-	return { provider: rest.slice(0, separator), modelId: rest.slice(separator + 1) };
-}
-
-/** 插件徽标渲染结果归一（同 PluginSlotOutlet 口径：null/boolean/非法形态渲染为空） */
-function normalizePluginLabel(rendered: unknown): ReactNode {
-	if (rendered === null || rendered === undefined || typeof rendered === 'boolean') {
-		return null;
-	}
-	if (typeof rendered === 'string' || typeof rendered === 'number') {
-		return rendered;
-	}
-	if (typeof rendered === 'object') {
-		return rendered as ReactNode;
-	}
-	return null;
-}
 
 function IconGlobe({ className }: { className?: string }) {
 	return (
@@ -108,20 +89,7 @@ export function ModelPickerDropdown({
 	const menuRef = useRef<HTMLDivElement>(null);
 	// info 插件模型徽标（conversation.input.model.label 官方槽位 → chat.model.option.label）：
 	//      按插件取注册的 inline 非交互徽标渲染器（官方 ModelSelect renderModelLabel 语义）
-	const slotVersion = useSyncExternalStore(
-		pluginSlotRegistry.subscribe,
-		pluginSlotRegistry.getVersion,
-	);
-	const labelRenderersByPluginId = useMemo(() => {
-		void slotVersion;
-		const map = new Map<string, (context: PluginSlotContext) => unknown>();
-		for (const entry of pluginSlotRegistry.list('chat.model.option.label')) {
-			if (typeof entry.renderer === 'function' && !map.has(entry.pluginId)) {
-				map.set(entry.pluginId, entry.renderer);
-			}
-		}
-		return map;
-	}, [slotVersion]);
+	const labelRenderersByPluginId = usePluginModelLabelRenderers();
 	const [menuLayout, setMenuLayout] = useState<MenuLayout>({
 		placement: 'below',
 		left: 0,
