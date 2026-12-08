@@ -720,6 +720,15 @@ const startUnifiedDaemonTask = async (): Promise<void> => {
   log.info('[daemon] 统一守护进程已就绪');
 };
 
+/** 启动恢复本地模型 FFmpeg 运行时路径（整合包/下载登记不跨进程，重启后需重新登记） */
+const restoreLocalModelFfmpegTask = async (): Promise<void> => {
+  const { applyLocalModelFfmpegRuntime } = await import(
+    './utils/node/ffmpegLocalModelRuntime'
+  );
+  const applied = applyLocalModelFfmpegRuntime();
+  log.info(`[ffmpeg] 运行时路径恢复：${applied.ffmpegPath}`);
+};
+
 /** 网络优化预热（内部容错，失败不影响后续任务） */
 const warmupNetworkTask = async (): Promise<void> => {
   const { warmupNetworkOptimization } = await mainLazyModules.uvEnv.load();
@@ -1069,6 +1078,11 @@ const createWindow = async () => {
       run: initializeAppTrace,
     },
     {
+      name: 'restore-local-model-ffmpeg',
+      phase: 'critical',
+      run: restoreLocalModelFfmpegTask,
+    },
+    {
       name: 'register-scan-progress-ipc',
       phase: 'critical',
       run: async () => {
@@ -1342,6 +1356,11 @@ const createIdeDebugSession = async () => {
       name: 'init-trace',
       phase: 'critical',
       run: initializeAppTrace,
+    },
+    {
+      name: 'restore-local-model-ffmpeg',
+      phase: 'critical',
+      run: restoreLocalModelFfmpegTask,
     },
     {
       name: 'connect-database',

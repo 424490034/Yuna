@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import ffmpeg from 'fluent-ffmpeg';
 import { playWavFile, stopWavPlayback } from './playAudio';
+import { convertToWav } from './edgeTranscode';
 import {
   buildTtsCacheKey,
   findTtsCache,
@@ -99,28 +99,6 @@ export interface EdgeTtsEngineDeps {
     /** 立即停止并清空渲染层队列 */
     stop?: () => void;
   };
-}
-
-/** ffmpeg 转 16kHz 单声道 wav（音量小于 100 时应用 volume 滤镜） */
-function convertToWav(
-  inputPath: string,
-  outputPath: string,
-  volume?: number,
-): Promise<void> {
-  const command = ffmpeg(inputPath)
-    .audioFrequency(16000)
-    .audioChannels(1)
-    .audioCodec('pcm_s16le')
-    .format('wav');
-  if (volume !== undefined && volume < 100) {
-    command.audioFilters(`volume=${Math.max(0, volume) / 100}`);
-  }
-  return new Promise((resolve, reject) => {
-    command
-      .on('end', () => resolve())
-      .on('error', (error) => reject(error))
-      .save(outputPath);
-  });
 }
 
 /** 删除临时文件 */

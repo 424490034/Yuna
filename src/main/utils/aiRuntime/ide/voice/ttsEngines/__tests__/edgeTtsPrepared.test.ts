@@ -6,9 +6,10 @@
 
 jest.mock('fluent-ffmpeg', () => {
   /** 假转码器：直接复制文件内容 */
-  const ffmpegMock = (): { audioFrequency: () => unknown; audioChannels: () => unknown; audioCodec: () => unknown; format: () => unknown; audioFilters: () => unknown; on: (event: string, handler: () => void) => unknown; save: (out: string) => void } => {
+  const ffmpegMock = (): { setFfmpegPath: () => unknown; audioFrequency: () => unknown; audioChannels: () => unknown; audioCodec: () => unknown; format: () => unknown; audioFilters: () => unknown; on: (event: string, handler: () => void) => unknown; save: (out: string) => void } => {
     const chain: Record<string, unknown> = {};
     const self = {
+      setFfmpegPath: () => self,
       audioFrequency: () => self,
       audioChannels: () => self,
       audioCodec: () => self,

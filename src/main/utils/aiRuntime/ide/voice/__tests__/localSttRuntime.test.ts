@@ -42,7 +42,12 @@ jest.mock('fluent-ffmpeg', () => {
     nodeFs.writeFileSync(command.outputPath, Buffer.from(new Float32Array([0.1, -0.2, 0.3]).buffer));
     handlers.get('end')?.();
   });
-  return { __esModule: true, default: jest.fn(() => command), __command: command };
+  // info 补齐真实模块上的全局路径设置静态方法，避免本地存在 ffmpeg 时误报
+  const factory = jest.fn(() => command);
+  (factory as unknown as { setFfmpegPath: jest.Mock }).setFfmpegPath = jest.fn(
+    () => command,
+  );
+  return { __esModule: true, default: factory, __command: command };
 });
 
 /** ffmpeg 命令替身形状 */
