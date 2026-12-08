@@ -6,6 +6,7 @@
  */
 import { createDshPluginContext } from '../dshContextShim';
 import { pluginSlotRegistry } from '../../pluginSlotsCore';
+import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
 
 afterEach(() => {
   pluginSlotRegistry.dispose('user:p1');
@@ -34,11 +35,59 @@ describe('ctx.slots 桥', () => {
   it('映射不到的槽位丢弃并记录', () => {
     const bundle = createDshPluginContext('user:p1');
     (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'conversation.model.label' },
+      () => null,
+    );
+    expect(bundle.unsupportedSlots).toEqual(['conversation.model.label']);
+    expect(bundle.registeredSlots).toEqual([]);
+  });
+
+  it('模型行内徽标槽位映射注册（官方 ui-model-selection 契约）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
       { name: 'conversation.input.model.label' },
       () => null,
     );
-    expect(bundle.unsupportedSlots).toEqual(['conversation.input.model.label']);
-    expect(bundle.registeredSlots).toEqual([]);
+    expect(bundle.registeredSlots).toEqual(['chat.model.option.label']);
+    const list = pluginSlotRegistry.list('chat.model.option.label');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.pluginId).toBe('user:p1');
+  });
+
+  it('设置分区图标槽位注册携带 entryId（官方 settings shell only: section.id 过滤依据）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'settings.section.icon', id: 'dsh-connect-trae' },
+      () => null,
+    );
+    expect(bundle.registeredSlots).toEqual(['settings.plugins.sectionIcon']);
+    const list = pluginSlotRegistry.list('settings.plugins.sectionIcon');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.entryId).toBe('dsh-connect-trae');
+  });
+
+  it('entries sidebar.settings 返回 settings shell store seat（openSection 可驱动）', () => {
+    resetDshSettingsShellForTest();
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as {
+      entries?: (key: string) => Array<{ store?: unknown }>;
+    };
+    const seat = slots.entries?.('sidebar.settings')[0]?.store as
+      | { create: () => { actions: { openSection: (id: string) => void }; getSnapshot: () => { open: boolean; activeId: string | null } } }
+      | undefined;
+    expect(seat).toBeDefined();
+    const instance = seat!.create();
+    instance.actions.openSection('dsh-connect-trae');
+    expect(instance.getSnapshot()).toEqual({ open: true, activeId: 'dsh-connect-trae' });
+    // info 其他槽位无宿主自有登记：官方 entries 未声明语义为 []
+    expect(slots.entries?.('sidebar.panellist')).toEqual([]);
+    resetDshSettingsShellForTest();
+  });
+
+  it('ctx.get slots 与 ctx.slots 同一实例（官方 get("slots") 同源语义）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const ctx = bundle.ctx as unknown as { get: (name: string) => unknown; slots: unknown };
+    expect(ctx.get('slots')).toBe(ctx.slots);
   });
 
   it('inject 支持 generator 回调（yield 逐条注册驱动到完成）', () => {
@@ -172,15 +221,21 @@ describe('ctx.slots 桥', () => {
     expect(list.map((entry) => entry.order)).toEqual([0, 2, 5, 0]);
   });
 
-  it('chain 选举语义：select 弃权不注册，当选正常注册', () => {
+  it('chain 选举语义：select 存为 elect 由渲染面按 owner 认领（官方 per-occurrence 语义）', () => {
     const bundle = createDshPluginContext('user:p1');
     const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
-    // info select 返回 null → 弃权（官方 chain 语义：本帧未当选）
+    // info select 弃权不再于注册期丢弃：官方 select 按渲染期 owner 重选（如 quota-notice 按错误码）
     slots.register({ name: 'conversation.composer.dock', select: () => null }, () => null);
-    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
-    // info select 返回非空 → 当选并注册
-    slots.register({ name: 'conversation.composer.dock', select: () => ({ elected: true }) }, () => null);
-    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+    const entries = pluginSlotRegistry.list('chat.composer.above');
+    expect(entries).toHaveLength(1);
+    // info elect 由消费面调用：owner 传入返回非空才渲染
+    const elect = entries[0]?.elect;
+    expect(typeof elect).toBe('function');
+    expect(elect?.(undefined)).toBeNull();
+    // info select 返回非空的条目：elect 透传其返回值
+    slots.register({ name: 'conversation.composer.dock', select: () => ({ claim: true }) }, () => null);
+    const elected = pluginSlotRegistry.list('chat.composer.above')[1]?.elect?.(undefined);
+    expect(elected).toEqual({ claim: true });
   });
 
   it('同 cell 重复注册软告警（官方为冲突抛错；宿主崩溃隔离降级为告警）', () => {

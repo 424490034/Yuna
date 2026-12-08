@@ -6,13 +6,16 @@ import { Icon } from '../icons'
 import { desktop } from '../desktop'
 import { shrinkImage, uploadMedia } from './Media'
 import { isEnter } from '../keys'
+import { transcribeAudio } from '../voice'
 
 type Pending = Attachment & { key: string; busy: boolean; preview?: string }   // 输入框上面还没发出去的附件
 
-// 浏览器自带的语音识别：Safari（含 iPhone）直接能用；Chrome 要能连上 Google 的语音服务。不支持的浏览器不显示麦克风。
-// 桌面 App 里外壳说能用才显示
+// 浏览器自带的语音识别：Safari（含 iPhone）直接能用；Chrome 要能连上 Google 的语音服务。
+// 浏览器不支持时（桌面 App 常见）回退到宿主 IDE 的语音识别（录音发给 nodeServer 的 /api/ai/audio/stt），
+// 两个都没有才不显示麦克风。桌面 App 里外壳说能用才显示浏览器听写
 const Speech: any = typeof window !== 'undefined' && (!desktop || desktop.speech) &&
   ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
+const MicAvailable = !!Speech || typeof MediaRecorder !== 'undefined'
 const SPEECH_ERR: Record<string, string> = {
   'not-allowed': t('没有麦克风权限，请在浏览器设置里允许'), 'service-not-allowed': t('没有麦克风权限，请在浏览器设置里允许'),
   network: t('语音识别连不上服务（Chrome 要能访问 Google 的语音服务，Safari 可以直接用）'), 'no-speech': t('没听到声音'),
@@ -144,29 +147,62 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
     attach(dt.files)
   }
 
-  // 语音输入：说的话接在已经打的字后面，识别中的部分实时显示，停下来后可以改了再发
+  // 语音输入：浏览器听写（Safari/能连 Google 的 Chrome）优先，说的字接在已打的字后面；
+  // 浏览器不支持时走宿主 IDE 的语音识别：按一下开始录音、再按一下停止并把整段转成文字填进输入框
   const [listening, setListening] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
   const rec = useRef<any>(null)
-  const toggleMic = () => {
-    if (listening) { rec.current?.stop(); return }
-    const r = new Speech()
-    r.lang = locale; r.interimResults = true; r.continuous = true
-    const base = text && !/\s$/.test(text) ? text + ' ' : text
-    let done = ''
-    r.onresult = (e: any) => {
-      let partial = ''
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal) done += e.results[i][0].transcript
-        else partial += e.results[i][0].transcript
-      }
-      setText(base + done + partial)
-    }
-    r.onerror = (e: any) => setUpErr(SPEECH_ERR[e.error] || t('语音识别出错：{error}', { error: e.error }))
-    r.onend = () => { setListening(false); rec.current = null; ref.current?.focus() }
+  const media = useRef<{ rec: MediaRecorder; chunks: Blob[] } | null>(null)
+  const fillVoiceText = (piece: string) => setText(prev => (prev && !/\s$/.test(prev) ? prev + ' ' : prev) + piece)
+  const startIdeRecording = async () => {
     setUpErr('')
-    try { r.start(); rec.current = r; setListening(true) } catch (e: any) { setUpErr(t('语音识别没能启动：{error}', { error: e.message })) }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mr = new MediaRecorder(stream)
+      const chunks: Blob[] = []
+      mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
+      mr.onstop = async () => {
+        stream.getTracks().forEach(tk => tk.stop())
+        const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' })
+        media.current = null
+        setListening(false)
+        if (blob.size < 1200) { ref.current?.focus(); return }   // 太短当没说话
+        setTranscribing(true)
+        try { fillVoiceText((await transcribeAudio(blob)).text); ref.current?.focus() }
+        catch (e: any) { setUpErr(e.message) }
+        finally { setTranscribing(false) }
+      }
+      mr.start()
+      media.current = { rec: mr, chunks }
+      setListening(true)
+    } catch (e: any) {
+      setUpErr(e.name === 'NotAllowedError' ? SPEECH_ERR['not-allowed'] : t('录音没能启动：{error}', { error: e.message }))
+    }
   }
-  useEffect(() => () => rec.current?.abort(), [chatId])
+  const toggleMic = () => {
+    if (listening) { rec.current?.stop(); media.current?.rec.stop(); return }
+    if (Speech) {
+      const r = new Speech()
+      r.lang = locale; r.interimResults = true; r.continuous = true
+      const base = text && !/\s$/.test(text) ? text + ' ' : text
+      let done = ''
+      r.onresult = (e: any) => {
+        let partial = ''
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          if (e.results[i].isFinal) done += e.results[i][0].transcript
+          else partial += e.results[i][0].transcript
+        }
+        setText(base + done + partial)
+      }
+      r.onerror = (e: any) => setUpErr(SPEECH_ERR[e.error] || t('语音识别出错：{error}', { error: e.error }))
+      r.onend = () => { setListening(false); rec.current = null; ref.current?.focus() }
+      setUpErr('')
+      try { r.start(); rec.current = r; setListening(true) } catch (e: any) { setUpErr(t('语音识别没能启动：{error}', { error: e.message })) }
+    } else {
+      void startIdeRecording()
+    }
+  }
+  useEffect(() => () => { rec.current?.abort(); media.current?.rec.stop() }, [chatId])
 
   const submit = () => {
     const msg = text.trim()
@@ -217,11 +253,12 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
             }
             if (isEnter(e) && !e.shiftKey && !composing.current) { e.preventDefault(); submit() }
           }} />
-        {Speech && <button className={'mic' + (listening ? ' on' : '')} onClick={toggleMic} title={listening ? t('停止语音输入') : t('语音输入')}
+        {MicAvailable && <button className={'mic' + (listening ? ' on' : '')} onClick={toggleMic} title={listening ? t('停止语音输入') : Speech ? t('语音输入') : t('语音输入（说完再按一下，自动转文字）')}
           aria-label={t('语音输入')}>{listening ? <Icon name="square" size={14} className="solid" /> : <Icon name="mic" size={18} />}</button>}
         <button className={'send' + (ready ? ' on' : '')} onClick={submit} title={t('发送（Enter）')} aria-label={t('发送')}><Icon name="arrow-up" size={18} /></button>
       </div>
-      {listening && <div className="composer-hint listening">{t('正在听…说完点右边的停止按钮，确认文字后再发送')}</div>}
+      {listening && <div className="composer-hint listening">{Speech ? t('正在听…说完点右边的停止按钮，确认文字后再发送') : t('正在录音…说完再按一下麦克风，自动转成文字')}</div>}
+      {transcribing && <div className="composer-hint listening">{t('正在把录音转成文字…')}</div>}
       {(uploading || upErr) && <div className={'composer-hint' + (upErr ? ' bad' : '')}>{upErr || t('正在上传 {name}…（第一次会先开机）', { name: uploading!.name })}</div>}
       <div className={'composer-hint' + (busy ? '' : ' keys')}>{busy ? t('{name} 正在回复…你可以继续发消息', { name: busy })
         : inThread ? t('Enter 发送 · Shift+Enter 换行 · Esc 关闭') : group ? t('Enter 发送 · Shift+Enter 换行 · @ 指定 Bot 或应用 · @所有人') : t('Enter 发送 · Shift+Enter 换行 · @ 指定应用 · / 调用技能')}</div>

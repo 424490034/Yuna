@@ -102,6 +102,16 @@ export const osaUrl = (path: string): string => path.startsWith('/osa/') ? path 
 const OSA_BASE = () => `http://127.0.0.1:${osaServePort()}`
 export { OSA_BASE }
 
+/** 头像等 osa-server 静态资源地址：<img src> 用。服务端返回的是 /avatars/… 相对路径，
+ *  页面自己跑在 vite/file origin 上，相对路径会解析到 vite/file 去（404 裂图）；
+ *  必须经 nodeServer 的 /osa 反代访问（与 api() 同一规则），补 OSA_BASE + /osa 前缀。
+ *  data URL 和完整 http(s) URL 原样返回。 */
+export const assetUrl = (url: string): string => {
+  if (!url || url.startsWith('data:') || /^[a-z]+:\/\//i.test(url)) return url
+  const p = url.startsWith('/') ? url : '/' + url
+  return OSA_BASE() + osaUrl(p)
+}
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
   const r = await fetch(OSA_BASE() + osaUrl(path), {
     method: opts.method || 'GET',

@@ -32,9 +32,16 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // info DSH 插件行配置视图（keyed：包名#rowId）→ 本项目插件卡配置页视图
   //      （owner props：PluginConfigViewProps {view:'page'|'summary', form?}；宿主在配置页容器注入）
   'plugins.row.config': 'settings.plugins.rowConfig',
+  // info DSH 设置分区导航图标（官方 settings shell 按 only: section.id 过滤渲染，
+  //      owner props {size, active}，缺省回落宿主齿轮）→ 本项目插件卡图标位
+  'settings.section.icon': 'settings.plugins.sectionIcon',
   // ── 输入框区（ui-conversation composer 面） ──
   // info DSH 输入框行内右侧胶囊 → 本项目输入框操作行
   'conversation.input.right': 'chat.composer.actions',
+  // info DSH 模型选择器行内插件徽标（single/session，inline 非交互；官方 ui-model-selection
+  //      ModelSelect 每个模型选项行经 renderSlot 渲染，owner = {provider, model, placement,
+  //      selected}，selection 由宿主 owner 管控）→ 本项目模型行徽标位（keyed：模型条目 id）
+  'conversation.input.model.label': 'chat.model.option.label',
   // info DSH 输入框行内左侧胶囊 → 本项目输入框操作行（同表面，行内两侧同语义）
   'conversation.input.left': 'chat.composer.actions',
   // info DSH 输入框上方扩展区（官方 conversation.input.dock）→ 本项目输入框上方扩展条
@@ -57,6 +64,9 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // info DSH 插件整页面板 → 本项目右侧栏插件 tab（入口与面板同体系）
   main: 'sidebar.right.tab',
   // info DSH 全屏浮层（桌宠 overlay 等）已由宿主原生收编：shell.overlay 同名直达，无需映射
+  // info DSH 帧级额度通知链（官方语义：条目按错误码认领可替换通用 Toast；workbuddy 弃权示例）
+  //      → 本项目失败轮错误横幅的插件补充面（AgentErrorBanner 按认领渲染）
+  'shell.quota-notice': 'shell.quotaNotice',
 };
 
 /** 官方词汇表全集（盘点自官方 SlotMap 声明面；宿主未保持一致的子集即表面缺口） */
@@ -82,6 +92,7 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'conversation.input.plan',
   'conversation.input.permission',
   'conversation.input.model',
+  'conversation.input.model.label',
   'conversation.input.activity',
   'conversation.input.placeholder',
   'conversation.session.header',
@@ -124,6 +135,10 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   // 设置面
   'settings.section',
   'settings.section.icon',
+  // info sidebar.settings 是官方 settings shell 自有的 store seat 槽（dsh-client-ui-settings-general
+  //      注册，插件经 ctx.slots.entries(key)[0].store 驱动 openSection 等 shell 动作）：
+  //      宿主为 owner，插件不注册组件面，经 dshSettingsShellStore 桥接
+  'sidebar.settings',
   'settings.general.group',
   'settings.launcher',
   'settings.launcher.notice',

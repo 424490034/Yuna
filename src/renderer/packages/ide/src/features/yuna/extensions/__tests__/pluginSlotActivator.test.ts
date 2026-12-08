@@ -137,8 +137,9 @@ describe('activatePluginClientSlots', () => {
   });
 
   it('映射不到的 dsh 槽位被丢弃并记录（其余槽位仍注册）', async () => {
+    // info conversation.model.label 为未保持一致的官方名（model.label 的宿主面已在映射表）
     configurePluginClientSourceFetcher(
-      async () => moduleSource(['conversation.input.model.label', 'chat.composer.above']),
+      async () => moduleSource(['conversation.model.label', 'chat.composer.above']),
     );
     const result = await activatePluginClientSlots({
       pluginId: 'user:dsh',
@@ -146,7 +147,7 @@ describe('activatePluginClientSlots', () => {
     });
     expect(result.ok).toBe(true);
     expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
-    expect(result.unsupportedSlots).toEqual(['conversation.input.model.label']);
+    expect(result.unsupportedSlots).toEqual(['conversation.model.label']);
   });
 
   it('声明内未映射的槽位不参与白名单放行', async () => {

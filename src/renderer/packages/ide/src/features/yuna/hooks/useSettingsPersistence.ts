@@ -24,6 +24,7 @@ import type { ThinkingLevel } from '../types/ipcTypes';
 import type { StartupWindowPreference } from '../utils/preferencesSettings';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import { sanitizeAgentNumericFields } from '../utils/agentNumericFieldValidation';
+import { getDshSettingsShellStore } from '../extensions/dshRuntime/dshSettingsShellStore';
 
 export type LayoutWindowAvailability = Record<ShellLayoutMode, boolean>;
 
@@ -410,6 +411,9 @@ export function useSettingsPersistence(
 			await persistSettings();
 		} finally {
 			setSettingsPageOpen(false);
+			// info 官方 shell 语义：设置对话框关闭时清空 sidebar.settings store seat
+			//      （open=false + activeId 清空），插件下次 openSection 才能重新触发落点
+			getDshSettingsShellStore().create().actions.close();
 		}
 	}, [persistSettings, setSettingsPageOpen]);
 

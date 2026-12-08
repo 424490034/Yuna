@@ -4,11 +4,11 @@ import { SharedPage } from './components/Library'
 import { SharedSkill } from './components/Routines'
 import { SharedTemplate } from './components/Templates'
 import { handleExternalLinks } from './desktop'
+import { attachWindowDrag } from './windowDrag'
 import { initTheme } from './theme'
 import './styles.css'
 import './page.css'
 import './icons.css'
-import 'highlight.js/styles/github-dark.css'
 
 // /s/<token> 是分享出去的页面，/skill/<token> 是技能，/template/<token> 是 Bot 模板：只显示它本身，不加载应用
 const page = location.pathname.match(/^\/s\/([\w-]+)$/)
@@ -21,3 +21,4 @@ createRoot(document.getElementById('root')!).render(
     : template ? <SharedTemplate token={template[1]} /> : <App />)
 
 handleExternalLinks()   // 桌面 App 里：外站链接用系统浏览器打开
+attachWindowDrag()      // Electron 无边框窗口：头部拖动（app-region 不生效时的兜底）

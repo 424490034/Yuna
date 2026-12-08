@@ -115,7 +115,12 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	} | null>(null);
 	const [upgradeBusy, setUpgradeBusy] = useState(false);
 	// info 插件配置弹窗目标（null 表示关闭）
-	const [configTarget, setConfigTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	const [configTarget, setConfigTarget] = useState<{
+		installDir: string;
+		pluginName: string;
+		/** 插件贡献键（详情槽位过滤；无客户端分区页的插件为空） */
+		pluginId?: string;
+	} | null>(null);
 	// info DSH 行配置视图目标（官方 plugins.row.config 槽：包内有注册时点配置切到该视图，null 表示关闭）
 	const [rowConfigTarget, setRowConfigTarget] = useState<{
 		pluginId: string;
@@ -225,6 +230,9 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	);
 
 	const installedPlugins = useMemo(() => state?.installed ?? [], [state]);
+
+	// info 插件设置分区（官方 settings.section）是设置对话框的导航分区，
+	//      由 SettingsPageContent 侧栏直接呈现；本面板只负责插件管理与配置字段。
 
 	const runtimeByInstallDir = useMemo(() => {
 		const conflicts = runtimeState?.contributionConflicts ?? [];
@@ -725,7 +733,13 @@ export function SettingsPluginsPanel({ shell }: Props) {
 													description: plugin.description,
 												});
 											} else {
-												setConfigTarget({ installDir: plugin.installDir, pluginName: plugin.displayName });
+												setConfigTarget({
+													installDir: plugin.installDir,
+													pluginName: plugin.displayName,
+													// info 贡献键随行携带：配置弹窗的详情槽位（官方 settings.section 分区页）
+													//      按注册归属过滤，登录/账号设置页不再混入其他插件
+													pluginId,
+												});
 											}
 										}}
 										title={t('settings.plugins.config.open')}
@@ -820,6 +834,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 				shell={shell}
 				installDir={configTarget?.installDir ?? null}
 				pluginName={configTarget?.pluginName ?? ''}
+				pluginId={configTarget?.pluginId ?? null}
 				onSaved={() => void loadState()}
 				onClose={() => setConfigTarget(null)}
 			/>

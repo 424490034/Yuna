@@ -39,6 +39,16 @@ export interface PluginSlotRegistration {
   order?: number;
   /** 插件提供的渲染组件（由插件客户端模块导出） */
   renderer: (context: PluginSlotContext) => unknown;
+  /** 注册条目 id（官方 descriptor.id；settings.section.icon 按分区 id 过滤渲染） */
+  entryId?: string;
+  /**
+   * chain 选举器（官方 descriptor.select；渲染面按出现时机传 owner 认领）
+   *
+   * 官方语义：select 携带注入依赖并按渲染期 owner 重选（如 shell.quota-notice 按错误码
+   * 认领/弃权）。宿主不在注册期选举，由消费面调用（通用出口传 undefined，插件返回
+   * 非空才渲染；专用面传真实 owner）。返回 undefined/null 视为弃权。
+   */
+  elect?: (owner: unknown) => unknown;
   /** 槽位附加元数据（sidebar.right.tab 的标签标题/图标等宿主装饰用） */
   meta?: PluginSlotMeta;
 }
@@ -207,13 +217,25 @@ export const pluginSlotRegistry = createPluginSlotRegistry();
 export const HOST_SLOT_IDS: readonly string[] = [
   'chat.composer.above',
   'chat.composer.actions',
+  'chat.model.option.label',
   'chat.message.after',
   'chat.header.right',
   'sidebar.right.tab',
   'settings.plugins.detail',
   'settings.plugins.rowConfig',
+  'settings.plugins.sectionIcon',
+  'shell.quotaNotice',
   'shell.overlay',
 ];
+
+/** 设置分区打开请求事件（官方 sidebar.settings store seat openSection 的宿主事件桥） */
+export const PLUGIN_SETTINGS_OPEN_EVENT = 'yuna:plugin-settings-open';
+
+/** 设置分区打开请求事件负载 */
+export interface PluginSettingsOpenDetail {
+  /** 官方分区 id（插件 settings.section/icon 注册的 id，通常为包名） */
+  sectionId: string;
+}
 
 /**
  * 解析插件声明要挂载的槽位（过滤宿主未提供的槽位）

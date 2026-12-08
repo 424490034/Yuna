@@ -7,7 +7,7 @@
 
 import { aiLogger } from '../../../logger'
 import { getProviderService } from '../../../openclaw/services/providers/provider-service'
-import { getProviderSecret } from '../../../openclaw/services/secrets/secret-store'
+import { resolveAccountApiKey } from '../../../aiRuntime/core/resolveAIAssistantRuntimeConfig'
 
 export interface ApiModel {
   id: string
@@ -34,14 +34,12 @@ export interface ResolvedGatewayModelAddress {
 }
 
 /**
- * 判断账户是否具备有效的上游密钥（api_key 需 apiKey，oauth 需 accessToken，local 免密钥）。
+ * 判断账户是否具备有效的上游密钥。
+ * 必须与 runtime 解析同口径（resolveAccountApiKey：electron-store 优先，miss 回退 openclaw auth-profiles），
+ * 否则会出现「列表显示已配置、网关校验却报未配置 Key」。
  */
-async function hasValidSecret(accountId: string): Promise<boolean> {
-  const secret = await getProviderSecret(accountId)
-  if (!secret) return false
-  if (secret.type === 'api_key') return !!secret.apiKey
-  if (secret.type === 'oauth') return !!secret.accessToken
-  return true
+async function hasValidSecret(accountId: string, vendorId: string): Promise<boolean> {
+  return !!(await resolveAccountApiKey(accountId, vendorId))
 }
 
 /**
@@ -74,7 +72,7 @@ export async function resolveGatewayModelAddress(
   if (!account || !account.enabled) {
     throw new Error(`Provider "${providerId}" 未找到或已禁用`)
   }
-  if (!(await hasValidSecret(account.id))) {
+  if (!(await hasValidSecret(account.id, account.vendorId))) {
     throw new Error(`Provider "${providerId}" 未配置有效的 API Key`)
   }
 
@@ -130,7 +128,7 @@ export async function getModels(
 
     for (const account of accounts) {
       if (!account.enabled) continue
-      if (!(await hasValidSecret(account.id))) continue
+      if (!(await hasValidSecret(account.id, account.vendorId))) continue
 
       // info 账户主模型 + 用户多模型列表（customModels）均为网关可路由模型
       const modelIds = new Set<string>()

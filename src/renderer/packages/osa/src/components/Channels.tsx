@@ -191,8 +191,34 @@ const KINDS: Record<ChannelKind, Kind> = {
     pairHint: t('还差两步：先把机器人加到你自己的服务器，再私信它配对码。'),
     setup: t('① 把机器人加到你的服务器'), open: t('② 打开机器人，发私信'),
   },
+  weixin: {
+    label: t('微信'),
+    fields: [{ key: 'token', label: t('Bot token'), placeholder: '扫码登录后拿到的 token', secret: true }],
+    steps: [
+      tn('在设置 → {robot} 的微信机器人里{qr}，登录成功后复制页面给出的 bot token', { robot: <b>{t('机器人')}</b>, qr: <b>{t('扫码登录')}</b> }),
+      t('把 token 贴到下面，点连接'),
+      t('用刚才扫码的那个微信给机器人发消息，把配对码发过去（首次添加机器人后腾讯会自动发一条欢迎语，直接回复配对码就行）'),
+    ],
+    note: t('个人号 iLink 机器人：同一个 token 只能一处收消息。和 IDE 机器人面板里连的是两套，各连各的。'),
+    pairHint: t('还差一步：在微信里打开这个机器人的聊天，把配对码发给它。'),
+  },
+  qqbot: {
+    label: 'QQ',
+    fields: [
+      { key: 'app_id', label: 'AppID', placeholder: 'QQ 开放平台的 AppID' },
+      { key: 'client_secret', label: 'ClientSecret', secret: true },
+    ],
+    steps: [
+      tn('打开 {qqopen}，创建机器人，拿到 AppID 和 ClientSecret（管理 → 密钥）', { qqopen: ext('https://q.qq.com/', 'QQ 开放平台 q.qq.com') }),
+      tn('在开放平台{sandbox}里把你的 QQ 加为沙箱成员（没审核过的机器人只能收沙箱成员的消息）', { sandbox: <b>{t('沙箱配置')}</b> }),
+      t('把 AppID 和 ClientSecret 填到下面，点连接'),
+      t('在 QQ 里添加机器人（扫码或搜索），打开单聊发配对码；群聊里 @ 机器人发配对码也可以'),
+    ],
+    note: t('官方机器人 API：回复要在收到消息后的 5 分钟内（被动回复）；群聊要 @ 机器人才收。和 IDE 机器人面板里连的是两套，各连各的。'),
+    pairHint: t('还差一步：在 QQ 里打开这个机器人（或群里 @ 它），把配对码发过去。'),
+  },
 }
-const ORDER: ChannelKind[] = ['telegram', 'feishu', 'dingtalk', 'wecom', 'discord']
+const ORDER: ChannelKind[] = ['telegram', 'feishu', 'dingtalk', 'wecom', 'discord', 'weixin', 'qqbot']
 
 function AddChannel({ first, onAdded }: { first: boolean; onAdded: () => void }) {
   const targets = useTargets()

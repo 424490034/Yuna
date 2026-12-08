@@ -953,6 +953,10 @@ function AppMainWorkspaceInner() {
     if (rawThreadModelId.startsWith('ocm-')) {
       return rawThreadModelId;
     }
+    // info 插件模型条目由运行态聚合口透传（不在 models.entries），按前缀放行
+    if (rawThreadModelId.startsWith('plm-')) {
+      return rawThreadModelId;
+    }
     return modelEntries.some((e) => e.id === rawThreadModelId) ? rawThreadModelId : '';
   }, [rawThreadModelId, modelEntries]);
 
@@ -7476,6 +7480,7 @@ function AppMainWorkspaceInner() {
       plusMenuOpen,
       modelPickerOpen,
       modelPillLabel: effectiveModelPillLabel,
+      modelPillEntryId: currentThreadModelId || null,
       // info 「停止生成」为最高优先级动作：只要还有可停止的工作（生成中 或 在等后台任务）就保持停止键，
       // info 点击即取消该线程后台任务并收敛等待态。等后台期间若显示为「发送」，用户就失去了终止常驻任务的入口。
       awaitingReply: awaitingReply || awaitingAsyncWork,
@@ -7531,6 +7536,7 @@ function AppMainWorkspaceInner() {
       plusMenuOpen,
       modelPickerOpen,
       effectiveModelPillLabel,
+      currentThreadModelId,
       awaitingReply,
       resendFromUserIndex,
       composerGitBranchAnchorRef,

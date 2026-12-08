@@ -22,6 +22,7 @@ import {
 } from '../pluginSlotsCore';
 import { getDshConfigFormsService } from './dshConfigFormsBridge';
 import { followDshPluginEvents } from './dshPluginEvents';
+import { getDshSettingsShellStore } from './dshSettingsShellStore';
 
 /** DSH 槽位描述符（ctx.slots.register 第一参） */
 interface DshSlotDescriptor {
@@ -395,19 +396,13 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           unsupported.push(slotName);
           return () => undefined;
         }
-        // info chain 选举语义（官方 SlotCore）：select 非空当选，空弃权（不注册不渲染）。
-        //      官方 select 携带注入依赖并在依赖变化时重选；宿主无依赖解析面，取注册期一次选举
-        if (typeof descriptor.select === 'function') {
-          let elected: unknown;
-          try {
-            elected = (descriptor.select as () => unknown)();
-          } catch {
-            elected = undefined;
-          }
-          if (elected === undefined || elected === null) {
-            return () => undefined;
-          }
-        }
+        // info chain 选举语义（官方 SlotCore）：select 携带注入依赖并按渲染期 owner 重选
+        //      （如 shell.quota-notice 按错误码认领/弃权）。宿主不在注册期选举：select 存为
+        //      elect 由消费面调用（通用出口传 undefined，专用面传真实 owner），返回非空才渲染
+        const elect =
+          typeof descriptor.select === 'function'
+            ? (descriptor.select as (owner: unknown) => unknown)
+            : undefined;
         // info 官方同 cell 重复注册会抛错（same id+priority）；宿主以软告警替代抛错（崩溃隔离）
         const nextPriority = typeof descriptor.priority === 'number' ? descriptor.priority : 0;
         const nextOrder = typeof descriptor.order === 'number' ? descriptor.order : 0;
@@ -432,6 +427,10 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           pluginId,
           priority: nextPriority,
           order: nextOrder,
+          // info 注册条目 id（官方 descriptor.id）：settings.section.icon 宿主按分区 id 过滤渲染
+          ...(typeof descriptor?.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
+          // info chain 选举器（官方 descriptor.select）：由渲染面按 owner 认领
+          ...(elect ? { elect } : {}),
           ...(metaTitle || metaIcon ? { meta: { ...(metaTitle ? { title: metaTitle } : {}), ...(metaIcon ? { icon: metaIcon } : {}) } } : {}),
           renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
         };
@@ -453,6 +452,16 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           }
         }
         return track(dispose);
+      },
+      // info 官方 entries(key)：读某槽位全部登记（插件用 ctx.get('slots').entries 读取宿主
+      //      自有 seat，如 sidebar.settings 的 settings shell store；'[]' 为未声明语义）
+      entries: (key: string): ReadonlyArray<Record<string, unknown>> => {
+        if (key === 'sidebar.settings') {
+          // info settings shell store seat（官方 dsh-client-ui-settings-general 同位）：
+          //      store.create() 钉住唯一存活实例，actions.openSection(id) 打开设置分区
+          return [{ store: getDshSettingsShellStore() }];
+        }
+        return [];
       },
       spec: (): { kind: string } => ({ kind: 'list' }),
     },
@@ -497,6 +506,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     get: (name: string): unknown => {
       if (name === 'commandUi') {
         return commandUi;
+      }
+      // info slots 服务与 ctx.slots 同一实例（官方 ctx.get('slots') 同源语义；插件
+      //      openThroughStoreSeat 经 ctx.get('slots').entries('sidebar.settings') 读取）
+      if (name === 'slots') {
+        return ctx.slots;
       }
       // info locale 与 ctx.locale 同一实例（官方 dsh-client-locale 语义）
       if (name === 'locale') {

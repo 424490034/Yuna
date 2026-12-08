@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, approve, chatById, clearMessageTarget, loadOlder, markThreadSeen, openChat, openChatOrThread, openLibrary, openThread, pinChat, showTask, taskLabel, taskWaiting, useStore } from '../store'
+import { speakText, stopSpeaking } from '../voice'
 import type { Approval, Bot, Chat as ChatT, Message, Task, ThreadInfo } from '../types'
 import { Preview, plain } from '../plain'
 import { isEnter } from '../keys'
@@ -55,6 +56,28 @@ function Thinking({ text, seconds, live }: { text: string; seconds?: number; liv
 function CopyBtn({ text }: { text: string }) {
   const [ok, setOk] = useState(false)
   return <button className="ghost-btn" onClick={() => { navigator.clipboard?.writeText(text); setOk(true); setTimeout(() => setOk(false), 1200) }}>{ok ? t('已复制') : t('复制')}</button>
+}
+
+// 朗读按钮：复用宿主 IDE 的语音合成（外部调用里的 TTS）。IDE 不在（独立网页）时点了会提示，平时不隐藏。
+// speak 受理即返回（不等播完），这边只标一下“已开始朗读”再自动弹回，再点一次是停止
+function SpeakBtn({ text }: { text: string }) {
+  const [state, setState] = useState<'' | 'busy' | 'on'>('')
+  const plain = useMemo(() => text.replace(/```[\s\S]*?```/g, t('（代码）')).replace(/[#*_>`\[\]()!-]{1,}/g, ' ').replace(/\s+/g, ' ').trim(), [text])
+  if (!plain) return null
+  const say = async () => {
+    if (state === 'on') { stopSpeaking(); setState(''); return }
+    setState('busy')
+    try {
+      await speakText(plain)
+      setState('on')
+      setTimeout(() => setState(s => (s === 'on' ? '' : s)), 3000)
+    } catch (e: any) {
+      notice(e.message)
+      setState('')
+    }
+  }
+  return <button className={'ghost-btn speak-btn' + (state === 'on' ? ' on' : '')} disabled={state === 'busy'} title={state === 'on' ? t('停止朗读') : t('朗读')}
+    onClick={say}>{state === 'busy' ? <span className="spin" /> : state === 'on' ? <Icon name="square" size={14} /> : <Icon name="mic" size={14} />}</button>
 }
 
 // 群聊里每条消息上面标出是哪个 Bot 说的
@@ -375,7 +398,7 @@ function ResultMessage({ bot, m, goal, showName, reply }: { bot?: Bot; m: Messag
         <Attachments items={m.meta.attachments} />
         {(m.meta.apps as AppView[] | undefined)?.map((v, i) => <McpAppView key={i} view={v} botId={m.bot_id} />)}
         <ThreadLink m={m} reply={reply} />
-        <div className="msg-actions"><span>{stamp(m.ts)}</span><CopyBtn text={text} />
+        <div className="msg-actions"><span>{stamp(m.ts)}</span><CopyBtn text={text} /><SpeakBtn text={text} />
           {status === 'done' && <SavePageBtn bot={bot} text={text} goal={goal} taskId={taskId} />}
           {taskId && can !== false && <button className="ghost-btn" title={t('给这个任务再说一句，它会带着这句话接着做')} onClick={() => showTask(taskId, true)}>{t('接着说')}</button>}
           {taskId && <button className="ghost-btn" onClick={() => showTask(taskId)}>{t('查看过程')}</button>}
@@ -759,7 +782,7 @@ function DmReply({ m, bot, to, reply }: { m: Message; bot?: Bot; to?: Bot; reply
         <div className={open ? '' : 'clamp'}><Markdown text={m.content} embeds /></div>
         {!open && <button className="expand" onClick={() => setOpen(true)}>{t('展开全文')}</button>}
         <ThreadLink m={m} reply={reply} />
-        <div className="msg-actions"><span>{stamp(m.ts)}</span><CopyBtn text={m.content} />
+        <div className="msg-actions"><span>{stamp(m.ts)}</span><CopyBtn text={m.content} /><SpeakBtn text={m.content} />
           {bot && <button className="ghost-btn" onClick={() => openChat(bot.chat_id)}>{t('去 {name} 的私聊', { name: bot.name })}</button>}
           {m.meta.task_id && <button className="ghost-btn" onClick={() => showTask(m.meta.task_id)}>{t('查看过程')}</button>}
           <ReplyBtn m={m} reply={reply} /></div>

@@ -12,8 +12,12 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { subscribeWindowTheme } from '../ide/src/features/yuna/utils/themeBootstrap';
+import { bootstrapWindowTheme, subscribeWindowTheme } from '../ide/src/features/yuna/utils/themeBootstrap';
+import { appearanceSettingsColorVars } from '../ide/src/features/yuna/utils/appearanceSettings';
 import { AppErrorBoundary } from '../ide/src/features/yuna/components/shell/AppErrorBoundary';
+import { attachWindowDrag } from './src/windowDrag';
+import { handleExternalLinks } from './src/desktop';
+import { setThemePref } from './src/theme';
 // info OSA 样式表（深浅由 data-theme 驱动）
 import './src/styles.css';
 import './src/board.css';
@@ -30,7 +34,54 @@ const applyOsaTheme = (scheme: string | null | undefined): void => {
   document.documentElement.setAttribute('data-theme', scheme === 'light' ? 'light' : 'dark');
 };
 applyOsaTheme(null);
-subscribeWindowTheme((state) => applyOsaTheme(state.effectiveScheme));
+
+// info 主题同步：IDE 外观配色 → OSA 变量（强调色三元组 + 背景/前景中性色板）。
+// info OSA 与 IDE 外观原则上是同一套：用户在 IDE 外观里换主题色/背景/前景/预设，Super Agent 实时跟随。
+// info 从 IDE 的色板函数直接取值（与 IDE 自己的 DOM 变量同源），不在这里重复造色。
+// info 层次对应：--void-bg-0/1/2/3 → --bg/--bg2/--bg3/--card，--void-fg-0/1/2/3 → --fg/--fg2/--fg3，
+// info --void-border/-soft → --line2/--line；accent 同前。
+const THEME_KEYS: Array<[osaKey: string, voidKey: string]> = [
+  ['--acc', '--void-accent'],
+  ['--acc-fg', '--void-accent-contrast'],
+  ['--link', '--void-accent-cool'],
+  ['--bg', '--void-bg-0'],
+  ['--bg2', '--void-bg-1'],
+  ['--bg3', '--void-bg-2'],
+  ['--card', '--void-bg-3'],
+  ['--field', '--void-bg-1'],
+  ['--fg', '--void-fg-0'],
+  ['--fg2', '--void-fg-1'],
+  ['--fg3', '--void-fg-2'],
+  ['--line2', '--void-border'],
+  ['--line', '--void-border-soft'],
+];
+let lastAccentSig = '';
+const applyOsaAccent = (settings: Parameters<typeof appearanceSettingsColorVars>[0] | null): void => {
+  const root = document.documentElement;
+  if (!settings) {
+    for (const [osaKey] of THEME_KEYS) root.style.removeProperty(osaKey);
+    return;
+  }
+  const vars = appearanceSettingsColorVars(settings);
+  const sig = THEME_KEYS.map(([o, v]) => vars[v] ?? '').join('|');
+  if (sig === lastAccentSig) return;   // 配色没变就不动 DOM（避免每次广播都重写样式）
+  lastAccentSig = sig;
+  for (const [osaKey, voidKey] of THEME_KEYS) {
+    const val = vars[voidKey];
+    if (val) root.style.setProperty(osaKey, val);
+  }
+};
+applyOsaAccent(null);
+subscribeWindowTheme((state) => {
+  applyOsaTheme(state.effectiveScheme);
+  applyOsaAccent(state.appearanceSettings);
+  // info IDE 侧改了明暗：回写 OSA 的偏好，让设置面板的外观开关显示一致（广播源于本窗口时值相同，幂等）
+  const mode = state.colorMode;
+  if (mode === 'light' || mode === 'dark' || mode === 'system') setThemePref(mode, true);
+});
+// info 跑 IDE 同款主题引导：读 URL 主题快照（打开窗口时主进程注入）落定初始明暗与外观，
+// info 并安装主进程广播监听——此后 IDE 侧改外观（主题色/明暗/预设）本窗口实时跟随
+void bootstrapWindowTheme({ logTag: 'osa-entry' });
 
 /** 引导看门狗超时（毫秒） */
 const BOOT_WATCHDOG_MS = import.meta.env.DEV ? 90_000 : 30_000;
@@ -79,6 +130,9 @@ const root = createRoot(container);
 
 // info 异步引导：OSA 主题已在上方落定（data-theme），直接挂载 OSA App
 void (async () => {
+	// info Electron 无边框窗口：头部拖动兜底 + 外站链接走系统浏览器（独立外壳入口 main.tsx 之外这里也要装）
+	attachWindowDrag();
+	handleExternalLinks();
 	root.render(
 		<AppErrorBoundary>
 			<OsaApp />

@@ -137,6 +137,16 @@ describe('resolveDshInstallGateError', () => {
     expect(error).toContain('unresolvable dsh peer dependencies: @deepseek-ai/dsh-missing');
   });
 
+  it('幽灵 peer（官方发行闭包外的历史残留名）跳过校验放行', () => {
+    // info @deepseek-ai/dsh-client-ui-settings-plugins 在官方 82 包与 npm 均不存在，
+    //      真实机制是 settings.section 槽位；inject/peer 残留名不应阻断安装
+    const dir = makePlugin({
+      name: 'pet',
+      peerDependencies: { '@deepseek-ai/dsh-client-ui-settings-plugins': '^0.1.0' },
+    });
+    expect(resolveDshInstallGateError(dir, { hostBase })).toBeNull();
+  });
+
   it('非 @deepseek-ai peer 不参与闸门', () => {
     const dir = makePlugin({ name: 'pet', peerDependencies: { zod: '^4.0.0' } });
     expect(resolveDshInstallGateError(dir, { hostBase })).toBeNull();

@@ -33,16 +33,24 @@ describe('mapPluginSlotId', () => {
     expect(mapPluginSlotId('conversation.session.header.utilities')).toBe('chat.header.right');
     expect(mapPluginSlotId('conversation.chat.turnTail')).toBe('chat.message.after');
     expect(mapPluginSlotId('conversation.chat.assistant-actions')).toBe('chat.message.after');
+    // info ui-model-selection 模型行内插件徽标（官方 ModelSelect renderModelLabel 契约）
+    expect(mapPluginSlotId('conversation.input.model.label')).toBe('chat.model.option.label');
+    // info 设置分区导航图标（官方 settings shell 按 only: section.id 过滤渲染，owner {size, active}）
+    expect(mapPluginSlotId('settings.section.icon')).toBe('settings.plugins.sectionIcon');
+    // info 帧级额度通知链（官方语义：条目按错误码认领可替换通用 Toast）
+    expect(mapPluginSlotId('shell.quota-notice')).toBe('shell.quotaNotice');
   });
 
   it('映射结果必须落在宿主词表内', () => {
     for (const dshName of [
       'settings.section',
+      'settings.section.icon',
       'plugins.row.config',
       'conversation.input.right',
       'conversation.composer.dock',
       'conversation.input.dock',
       'conversation.input.left',
+      'conversation.input.model.label',
       'conversation.session.header.corner',
       'conversation.session.header.utilities',
       'conversation.chat.turnTail',
@@ -56,8 +64,7 @@ describe('mapPluginSlotId', () => {
   });
 
   it('未知名与空白名返回 null（丢弃）', () => {
-    expect(mapPluginSlotId('conversation.input.model.label')).toBeNull();
-    expect(mapPluginSlotId('settings.section.icon')).toBeNull();
+    expect(mapPluginSlotId('settings.section.icons')).toBeNull();
     expect(mapPluginSlotId('conversation.model.label')).toBeNull();
     expect(mapPluginSlotId('  ')).toBeNull();
     expect(mapPluginSlotId('')).toBeNull();

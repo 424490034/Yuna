@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Fragment } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { computeClampedPopoverLayout, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
 import { PLUGIN_MODEL_GROUP, PLUGIN_RUNTIME_REFRESH_EVENT } from '../../utils/modelSelectorIndex';
+import {
+	normalizePluginNode as normalizePluginLabel,
+	parsePluginModelRoute,
+	usePluginModelLabelRenderers,
+	type PluginSlotContext,
+} from '../../extensions/pluginSlotRenderUtils';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import { THINKING_EFFORT_IDS } from '../../types/ipcTypes';
 
@@ -81,6 +87,9 @@ export function ModelPickerDropdown({
 }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
+	// info 插件模型徽标（conversation.input.model.label 官方槽位 → chat.model.option.label）：
+	//      按插件取注册的 inline 非交互徽标渲染器（官方 ModelSelect renderModelLabel 语义）
+	const labelRenderersByPluginId = usePluginModelLabelRenderers();
 	const [menuLayout, setMenuLayout] = useState<MenuLayout>({
 		placement: 'below',
 		left: 0,
@@ -228,34 +237,31 @@ export function ModelPickerDropdown({
 		}
 	};
 
-	/** 渲染单个模型行（插件模型行仅展示：不可选中、不提供编辑/思考档位） */
+	/** 渲染单个模型行（插件模型行可选中为会话/默认模型；编辑与思考档位仍限用户模型） */
 	const renderPickerRow = (m: ModelPickerItem) => {
 		const isSel = selectedId === m.id;
 		const rowThink = getThinkingLevel(m.id);
-		// info 是否为插件模型行（本阶段仅展示）
+		// info 是否为插件模型行（可选；右侧编辑入口与思考徽标仍不提供）
 		const isPluginItem = m.group === PLUGIN_MODEL_GROUP;
 		return (
 			<div
 				key={m.id}
 				role="option"
 				aria-selected={isSel}
-				aria-disabled={isPluginItem || undefined}
 				tabIndex={0}
 				className={`ref-model-dd-row ${isSel ? 'is-selected' : ''}${isPluginItem ? ' is-plugin' : ''}`}
 				onMouseEnter={() => setHoveredId(m.id)}
 				onKeyDown={(e) => {
-					if ((e.key === 'Enter' || e.key === ' ') && !isPluginItem) {
+					if (e.key === 'Enter' || e.key === ' ') {
 						e.preventDefault();
 						void onSelectModel(m.id);
 						onClose();
 					}
 				}}
 				onClick={() => {
-					// info 插件模型仅展示：点击不改变默认模型（调用侧仍走插件适配器路由）
-					if (!isPluginItem) {
-						void onSelectModel(m.id);
-						onClose();
-					}
+					// info 插件模型可选中：经调用侧插件适配器路由（主进程 plm-* 分流）
+					void onSelectModel(m.id);
+					onClose();
 				}}
 			>
 				<span className="ref-model-dd-globe" aria-hidden>
@@ -263,13 +269,43 @@ export function ModelPickerDropdown({
 				</span>
 				<span className="ref-model-dd-main">
 					<span className="ref-model-dd-title-row">
-						<span className="ref-model-dd-label" title={m.label}>{m.label}</span>
-						<span
-							className={`ref-model-dd-tag ref-model-dd-tag--think ref-model-dd-tag--think-${rowThink}`}
-							title={t('thinking.badgeTitle')}
-						>
-							{t(`thinking.badge.${rowThink}`)}
-						</span>
+						{isPluginItem && labelRenderersByPluginId.size > 0 ? (
+							// info 官方让位语义（发行宿主注释原文：the host's own capsule disappears
+							//      from the picker the moment this registers）：model.label 槽注册后
+							//      宿主名胶囊消失，插件 label 渲染整行名（foreign 行回放宿主名+徽标）
+							<span className="ref-model-dd-plugin-label-host">
+								{[...labelRenderersByPluginId.values()].slice(0, 1).map((render, i) => (
+									<span key={i}>
+										{normalizePluginLabel(
+											render(
+												// info 官方 ModelLabelOwner 契约：provider/model/placement/selected；
+												//      行 id 形如 plm-<provider>:<modelId>，就地解析回路由两段
+												{
+													threadId: null,
+													workspaceRoot: null,
+													activeWorkflowId: null,
+													t,
+													provider: { id: parsePluginModelRoute(m.id).provider, name: m.providerLabel ?? m.label },
+													model: { id: parsePluginModelRoute(m.id).modelId, name: m.label },
+													placement: 'option',
+													selected: isSel,
+												} as PluginSlotContext,
+											),
+										)}
+									</span>
+								))}
+							</span>
+						) : (
+							<span className="ref-model-dd-label" title={m.label}>{m.label}</span>
+						)}
+						{isPluginItem ? null : (
+							<span
+								className={`ref-model-dd-tag ref-model-dd-tag--think ref-model-dd-tag--think-${rowThink}`}
+								title={t('thinking.badgeTitle')}
+							>
+								{t(`thinking.badge.${rowThink}`)}
+							</span>
+						)}
 					</span>
 					{m.providerLabel ? (
 						<span className="ref-model-dd-provider-meta" title={m.providerLabel}>

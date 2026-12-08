@@ -124,13 +124,28 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
     pluginId === undefined
       ? registrations
       : registrations.filter((registration: PluginSlotRegistration) => registration.pluginId === pluginId);
-  if (matchedRegistrations.length === 0) {
+  // info chain 选举（官方 select）：带 elect 的条目按渲染期 owner 认领；通用出口无 owner，
+  //      elect 拒绝/抛错时跳过该条（专用认领面如失败横幅会传真实 owner）
+  const renderableRegistrations = matchedRegistrations.filter(
+    (registration: PluginSlotRegistration): boolean => {
+      if (typeof registration.elect !== 'function') {
+        return true;
+      }
+      try {
+        const elected = registration.elect(undefined);
+        return elected !== undefined && elected !== null;
+      } catch {
+        return false;
+      }
+    },
+  );
+  if (renderableRegistrations.length === 0) {
     return null;
   }
   return (
     // info 作用域容器：dsh 令牌别名映射（--dsw-alias-*）只在该子树生效，见 styles/index.css
     <div className="ref-plugin-slot-scope" data-plugin-slot={slotId} data-slot-version={version}>
-      {matchedRegistrations.map((registration: PluginSlotRegistration, index: number) => (
+      {renderableRegistrations.map((registration: PluginSlotRegistration, index: number) => (
         // info 同一插件可对同一槽位注册多条贡献（如 dsh-pet 的 baifan+pet 两个 overlay），
         //      key 须带序位防 React 重复 key 丢弃后续贡献
         <PluginSlotBoundary

@@ -16,6 +16,8 @@ import path from 'node:path';
 import { StoreStorageKey } from '../../../consts';
 import { getYuanXProviderStore } from '../../openclaw/services/providers/store-instance';
 import { getIdeYunaSettingsStore } from '../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import { loadLocalModelGatewayConfigs } from '../../aiRuntime/gateway/localGateway/localGatewayConfigStore';
+import type { LocalModelGatewayConfig } from '../../../../shared/ide/localModelGateway';
 
 /** IDE 设置快照中提供商形状（与 ideChatService.IdeLlmProviderSnapshot 同构，此处独立声明避免重依赖） */
 interface BridgeProviderSnapshot {
@@ -39,11 +41,25 @@ interface BridgeModelEntrySnapshot {
   requestName?: string;
 }
 
+/** SA 导入写入的网关模式标记（IdeImport 经 settingsRpc 写入 settings 顶层域） */
+interface SuperAgentGatewayMarker {
+  /** 绑定的本地模型网关 id */
+  gatewayId?: string;
+  /** 网关展示名（config.yaml title 用） */
+  gatewayName?: string;
+  /** SA 侧生成的 provider 名（vault 密钥键与桥接同名同源） */
+  providerName?: string;
+  /** 用户导入时选的模型名（roles 四角色用） */
+  model?: string;
+}
+
 /** IDE 设置快照最小形状（桥接读取用） */
 interface BridgeSettingsSnapshot {
   defaultModel?: string;
   /** 平台账户密钥表（宿主预取注入；key = 账户 id，即快照 providerId 去 ocp-/oc- 前缀） */
   keyByAccount?: Record<string, string>;
+  /** SA 导入的网关模式标记（存在且网关可用时走网关投影，不读全局密钥） */
+  superAgentGateway?: SuperAgentGatewayMarker;
   models?: {
     providers?: BridgeProviderSnapshot[];
     entries?: BridgeModelEntrySnapshot[];
@@ -324,6 +340,44 @@ async function prefetchPlatformKeys(snapshot: BridgeSettingsSnapshot | undefined
   return keyByAccount;
 }
 
+/** SA 网关模式投影的 provider 名（config.yaml providers 段键名） */
+const GATEWAY_PROVIDER_NAME = 'super_agent_gateway';
+
+/**
+ * 从本地模型网关配置生成 config 工件（SA 网关模式，纯函数）。
+ * providers 段只投影网关一个 provider（base_url 指向 127.0.0.1:<端口>/v1，OSA 客户端直接拼
+ * chat/completions），密钥沿用 LLM_KEY_<NAME> 环境变量注入机制（yaml 不落明文）；
+ * roles 四角色指向用户导入时选的模型（网关按模型名路由到底层供应商）。
+ * 不预取任何平台/全局密钥——上游凭据只存在于宿主 aiRuntime，SA 侧只见网关本机 key。
+ * @param gateway 启用的本地模型网关配置（主进程直读 electron-store）
+ * @param marker SA 导入写入的网关模式标记
+ */
+export function buildGatewayModeConfig(gateway: LocalModelGatewayConfig, marker: SuperAgentGatewayMarker): OsaConfigArtifact {
+  const model = marker.model?.trim() || gateway.providers[0]?.models[0]?.modelId || '';
+  const providerLines = [
+    `  ${GATEWAY_PROVIDER_NAME}:`,
+    `    title: ${JSON.stringify(marker.gatewayName?.trim() || gateway.name || '本地模型网关')}`,
+    `    base_url: ${JSON.stringify(`http://127.0.0.1:${gateway.port}/v1`)}`,
+    `    api_key_env: ${JSON.stringify(osaKeyRefOf(GATEWAY_PROVIDER_NAME))}`,
+  ];
+  let yaml = replaceYamlSection(OSA_CONFIG_TEMPLATE, 'providers', ['providers:', ...providerLines].join('\n'));
+  if (model) {
+    const rolesBlock = [
+      'roles:',
+      `  router:   {provider: ${GATEWAY_PROVIDER_NAME}, model: ${JSON.stringify(model)}}`,
+      `  worker:   {provider: ${GATEWAY_PROVIDER_NAME}, model: ${JSON.stringify(model)}}`,
+      `  reviewer: {provider: ${GATEWAY_PROVIDER_NAME}, model: ${JSON.stringify(model)}}`,
+      `  filter:   {provider: ${GATEWAY_PROVIDER_NAME}, model: ${JSON.stringify(model)}}`,
+    ].join('\n');
+    yaml = replaceYamlSection(yaml, 'roles', rolesBlock);
+  }
+  return {
+    yaml,
+    keyEnv: { [osaKeyRefOf(GATEWAY_PROVIDER_NAME)]: gateway.apiKey },
+    providerModel: { [GATEWAY_PROVIDER_NAME]: model },
+  };
+}
+
 /**
  * 从 IDE 设置实时快照生成并落盘 config.yaml（含平台密钥预取）。
  * @param dataDir osa 数据目录
@@ -333,6 +387,15 @@ export async function syncOsaConfigFromIde(dataDir: string): Promise<string | nu
   try {
     const store = getIdeYunaSettingsStore();
     const snapshot = store.get(StoreStorageKey.IdeYunaSettingsStore) as BridgeSettingsSnapshot | undefined;
+    // info SA 网关模式：导入时写了 superAgentGateway 标记且网关仍启用 → providers 只投影本地网关，
+    //  跳过平台密钥预取（不读全局 key）。网关被删/停用时回落直连桥接（保 osa-server 可用优先）
+    const marker = snapshot?.superAgentGateway;
+    if (marker && typeof marker === 'object' && marker.gatewayId) {
+      const gateway = loadLocalModelGatewayConfigs().find((g) => g.id === marker.gatewayId && g.enabled);
+      if (gateway) {
+        return writeOsaConfig(dataDir, buildGatewayModeConfig(gateway, marker));
+      }
+    }
     const keyByAccount = await prefetchPlatformKeys(snapshot);
     const artifact = buildOsaConfig({ ...snapshot, keyByAccount });
     return writeOsaConfig(dataDir, artifact);

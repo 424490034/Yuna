@@ -1,4 +1,5 @@
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from 'react';
+import { getDshSettingsShellStore } from '../extensions/dshRuntime/dshSettingsShellStore';
 import type { SettingsNavRequest } from '../types/settingsNav';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
 import { defaultEditorSettings, migrateEditorSettingsOnLoad } from '../components/editor/EditorSettingsPanel';
@@ -425,6 +426,23 @@ export function useSettings(
 	// info 设置页初始导航请求（旧导航 id 经 SettingsPage 内重定向映射解析）
 	const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavRequest>('general');
 	const [settingsOpenPending, startSettingsOpenTransition] = useTransition();
+
+	// info 官方 sidebar.settings store seat 对话框开合联动（官方 shell 对 store 的响应语义）：
+	//      插件 openSection(id) 在设置页关闭时同样要求弹出设置对话框（分区落点由
+	//      SettingsPageContent 消费快照 activeId）；用户正常打开（gear）不写 store，不误触发
+	const settingsShellStore = getDshSettingsShellStore();
+	const settingsShellOpen = useSyncExternalStore(
+		settingsShellStore.subscribe,
+		settingsShellStore.getSnapshot,
+		settingsShellStore.getSnapshot,
+	);
+	useEffect(() => {
+		if (settingsShellOpen.open && settingsShellOpen.activeId && !settingsPageOpen && !settingsOpenPending) {
+			startSettingsOpenTransition(() => {
+				setSettingsPageOpen(true);
+			});
+		}
+	}, [settingsShellOpen, settingsPageOpen, settingsOpenPending]);
 
 	// info 磁盘命令（.yuna/commands/*.md 项目级+用户级；并入命令清单，设置域同名优先）
 	const [diskCommands, setDiskCommands] = useState<AgentCommand[]>([]);

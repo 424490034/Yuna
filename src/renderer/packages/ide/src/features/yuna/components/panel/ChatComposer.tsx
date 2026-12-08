@@ -35,6 +35,7 @@ import { useAcpVisibleBound } from '../../utils/acpStreamStore';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../shared/data/presets/codeCliTools';
 import { CodeCli } from '../../../../../../../../shared/types/codeCli';
 import { useI18n } from '../../i18n';
+import { normalizePluginNode, parsePluginModelRoute, usePluginModelLabelRenderers } from '../../extensions/pluginSlotRenderUtils';
 import {
 	IconArrowUp,
 	IconChevron,
@@ -87,6 +88,8 @@ interface ChatComposerProps {
 	plusMenuOpen: boolean;
 	modelPickerOpen: boolean;
 	modelPillLabel: string;
+	/** 当前生效模型条目 id（插件模型 `plm-*` 时胶囊走插件 label 让位面；未传回落纯文本标签） */
+	modelPillEntryId?: string | null;
 	awaitingReply: boolean;
 	/** 新建会话进行中（IDE 不传，默认 false）；期间忽略 Shift+Tab 并标记输入区忙碌 */
 	newThreadPending?: boolean;
@@ -165,6 +168,7 @@ export function ChatComposer({
 	plusMenuOpen,
 	modelPickerOpen,
 	modelPillLabel,
+	modelPillEntryId = null,
 	awaitingReply,
 	newThreadPending = false,
 	modelSaving = false,
@@ -199,6 +203,9 @@ export function ChatComposer({
 	slotContext,
 }: ChatComposerProps) {
 	const { t } = useI18n();
+	// info 插件模型徽标触发面（官方 ModelSelect placement='trigger' 契约）：会话生效模型为
+	//      插件模型（plm-*）且 label 槽有注册时，胶囊名由插件 label 渲染（foreign 行回放宿主名）
+	const pillLabelRenderers = usePluginModelLabelRenderers();
 	/** 输入片段槽位：内联编辑使用独立槽，其余共用主槽 */
 	const segmentSlot: ComposerSlot = slot === 'inline' ? 'inline' : 'main';
 	/** 当前宿主作用域的稳定动作集 */
@@ -542,7 +549,39 @@ export function ChatComposer({
 								setModelPickerOpen((open) => !open);
 							}}
 						>
-							<span className="ref-model-name">{modelPillLabel}</span>
+							{(() => {
+								// info 插件 label 让位（官方：槽位注册后宿主名胶囊消失，插件渲染整行名；
+								//      触发面 owner = {provider, model, placement:'trigger', selected:true}）
+								if (
+									modelPillEntryId
+									&& modelPillEntryId.startsWith('plm-')
+									&& pillLabelRenderers.size > 0
+								) {
+									const route = parsePluginModelRoute(modelPillEntryId);
+									const renderer = pillLabelRenderers.values().next().value;
+									if (renderer) {
+										try {
+											const rendered = renderer({
+												threadId: slotContext?.threadId ?? null,
+												workspaceRoot: slotContext?.workspaceRoot ?? null,
+												activeWorkflowId: slotContext?.activeWorkflowId ?? null,
+												t,
+												provider: { id: route.provider, name: '' },
+												model: { id: route.modelId, name: modelPillLabel },
+												placement: 'trigger',
+												selected: true,
+											} as PluginSlotContext);
+											const node = normalizePluginNode(rendered);
+											if (node !== null) {
+												return <span className="ref-model-name">{node}</span>;
+											}
+										} catch {
+											// info 插件渲染缺陷回落宿主纯文本名
+										}
+									}
+								}
+								return <span className="ref-model-name">{modelPillLabel}</span>;
+							})()}
 							{modelSaving ? (
 								<span className="ref-inline-spinner" aria-hidden />
 							) : (

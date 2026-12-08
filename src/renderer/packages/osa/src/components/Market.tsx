@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, refreshApps, useStore } from '../store'
+import { api, refreshApps, OSA_BASE, useStore } from '../store'
 import type { App, CatalogItem } from '../types'
 import { BrandIcon } from './BrandIcon'
 import { t, tc, tn } from '../i18n'
@@ -37,10 +37,33 @@ const standalone = () => matchMedia('(display-mode: standalone)').matches || (na
 // 登录授权：在弹窗里打开对方的授权页，关掉弹窗后看结果。fresh：这次是新添加的，没连上就撤掉。
 // before：打开授权页之前要先做的事（保存配置之类）。弹窗必须在点击时同步打开，不然会被浏览器拦掉
 async function oauthConnect(name: string, fresh: boolean, done: (err?: string) => void, before?: () => Promise<void>) {
-  const url = `/osa/oauth/start/${encodeURIComponent(name)}`
+  // 授权起始页在 osa-server 上，必须用绝对地址：页面自己在 vite/file origin 上，相对路径到不了
+  const url = OSA_BASE() + '/osa/oauth/start/' + encodeURIComponent(name)
+  const electron = (window as unknown as { electron?: { openExternal?: (u: string) => void } }).electron
   const w = standalone() ? null : window.open(before ? '' : url, 'osa-oauth', 'width=540,height=720')
   if (before) {
     try { await before() } catch (e: any) { w?.close(); return done(e.message) }
+  }
+  // Electron 里弹窗被主进程拦掉（w 为 null 或立即被拒）时，交给系统浏览器开授权页；
+  // 不能 location.href 自导航——整个 Super Agent 窗口会被带离开销页变成白屏。
+  // 没有弹窗可轮询，改为持续查连接结果：用户在系统浏览器里操作可能要几分钟，不能急着判失败
+  if (!w && electron?.openExternal) {
+    try { electron.openExternal(url) } catch { /* 系统浏览器也没开成，只能报错 */ }
+    const deadline = Date.now() + 5 * 60_000
+    const poll = async () => {
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 3000))
+        const a: App | undefined = (await refreshApps()).apps.find((x: App) => x.name === name)
+        if (!a) return done(t('没有完成授权'))
+        if (a.connected || a.state === 'connecting') return done()
+      }
+      // 超时：撤掉等待中的登录，新添加的整个删掉（与 check 的收尾一致）
+      await api(`/osa/api/apps/${name}/cancel`, { method: 'POST' }).catch(() => {})
+      if (fresh) await api(`/osa/api/apps/${name}`, { method: 'DELETE' }).catch(() => {})
+      done(t('没有完成授权'))
+    }
+    void poll()
+    return
   }
   if (!w) { location.href = url; return }
   if (before) w.location.href = url

@@ -158,6 +158,9 @@ export interface AIAssistantRuntimeConfig {
     | 'google-gemini';
   // info Provider 厂商 ID（如 'zai'、'openai'、'deepseek'），用于兼容性检测
   vendorId: string;
+  // info cordis 插件模型路由（会话选中 plm-* 条目时非空）：生成请求转插件 adapter
+  //      （ctx.llm.stream），baseUrl/apiKey/apiProtocol 为占位不参与请求
+  cordisRoute?: { provider: string; providerDisplayName: string };
   // info 自定义请求头
   headers?: Record<string, string>;
   // info Provider 级 HTTP(S) 代理（如 http://127.0.0.1:7890 / socks5://host:port）

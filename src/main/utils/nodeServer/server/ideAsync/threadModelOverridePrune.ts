@@ -30,10 +30,15 @@ export function pruneStaleThreadModelOverrides(
 	);
 	let changed = false;
 	for (const thread of threads) {
-		if (thread.modelId && !validSet.has(thread.modelId)) {
-			delete thread.modelId;
-			changed = true;
+		if (!thread.modelId || validSet.has(thread.modelId)) {
+			continue;
 		}
+		// info 平台（ocm-）/插件（plm-）条目不落本地模型列表：不在这轮 validIds 内属预期，豁免清理
+		if (thread.modelId.startsWith('ocm-') || thread.modelId.startsWith('plm-')) {
+			continue;
+		}
+		delete thread.modelId;
+		changed = true;
 	}
 	return changed;
 }

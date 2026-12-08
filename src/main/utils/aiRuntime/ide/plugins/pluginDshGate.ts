@@ -21,6 +21,22 @@ import { resolveHostBase } from './pluginDependencyMaterialize';
 /** 宿主 dsh 版本线锚点包 */
 const DSH_HOST_LINE_PACKAGE = '@deepseek-ai/dsh-llm';
 
+/**
+ * 幽灵 peer 白名单：插件圈沿袭声明但官方从未发行的 dsh-client 模块名。
+ *
+ * 背景：dsh-connect-* 系插件的 `dsh.client.inject` 与 peerDependencies 沿袭
+ * 声明 `@deepseek-ai/dsh-client-ui-settings-plugins`，而官方 dsh-client 82 包
+ * 中不存在该包（npm 亦无发布）——真实机制是 `settings.section` 槽位，声明属
+ * 历史残留。这类包：
+ *   - 渲染层模块壳已注册空占位（dshModuleRegistry.sharedModules），bundle
+ *     实际零 require（bundle 静态分析实锤），不参与运行时解析；
+ *   - 安装闸门若按包名硬查宿主 node_modules 会误报「缺 peer」拒绝安装。
+ * 故闸门对此白名单跳过 peer 解析（官方宿主语义本就是运行时解析而非安装期硬闸）。
+ */
+const GHOST_PEER_PACKAGES: ReadonlySet<string> = new Set([
+  '@deepseek-ai/dsh-client-ui-settings-plugins',
+]);
+
 /** 宽松对象守卫 */
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -111,10 +127,14 @@ export function resolveDshInstallGateError(
   }
 
   // info 闸门 2：peerDependencies 的 @deepseek-ai/* 必须在宿主树可解析
+  //      （幽灵 peer 白名单除外：官方未发行的声明残留，模块壳占位兜底）
   if (peers) {
     const missing: string[] = [];
     for (const name of Object.keys(peers)) {
       if (!name.startsWith('@deepseek-ai/')) {
+        continue;
+      }
+      if (GHOST_PEER_PACKAGES.has(name)) {
         continue;
       }
       if (!findHostPackageDirSync(name, hostBase)) {

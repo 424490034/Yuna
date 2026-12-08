@@ -1,5 +1,6 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from 'react';
+import type { ReactNode } from 'react';
 import type { SettingsNavId, SettingsNavTabId, SettingsPageProps } from '../../types/settingsNav';
 import { ALL_SETTINGS_NAV_IDS, hasSettingsNavOwnTitle, resolveSettingsNavRequest } from '../../types/settingsNav';
 import type { EcosystemTabId } from './ecosystem/EcosystemPanel';
@@ -19,6 +20,15 @@ import { SettingsGlobalSearch } from './SettingsGlobalSearch';
 import type { SettingsSearchTarget } from './settingsGlobalSearchCore';
 import { orderSettingsNavIds } from './settingsSectionOrder';
 import { SettingsFieldAux } from './SettingsFieldAux';
+import {
+	pluginSlotRegistry,
+	type PluginSlotContext,
+} from '../../extensions/pluginSlotsCore';
+import {
+	getDshSettingsShellStore,
+} from '../../extensions/dshRuntime/dshSettingsShellStore';
+import { normalizePluginNode } from '../../extensions/pluginSlotRenderUtils';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
@@ -110,6 +120,18 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 }
 
 const SETTINGS_SIDEBAR_KEY = 'yuna:settings-sidebar-w-v1';
+
+/** 插件设置分区（官方 settings.section：每条 detail 贡献即设置侧栏的一个分区） */
+type PluginSettingsSection = {
+	/** 插件贡献键（分区正文 detail 出口过滤） */
+	pluginId: string;
+	/** 分区 id（官方 descriptor.id；sidebar.settings store seat openSection 落点） */
+	sectionId: string;
+	/** 分区标题（官方 label） */
+	title: string;
+	/** 排序（官方 order；数值小靠前，官方语义如 account -10 / general 0 / 插件 30） */
+	order: number;
+};
 const SETTINGS_SIDEBAR_DEFAULT = 260;
 const SETTINGS_SIDEBAR_MIN = 200;
 const SETTINGS_SIDEBAR_MAX = 480;
@@ -368,6 +390,69 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 	const { onClose, initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen, isPersistingSettings } = props;
 	const { t } = useI18n();
 	const navItems = useMemo(() => navItemsForT(t), [t]);
+	// info 插件设置分区（官方 settings.section）：插件注册的 detail 贡献即一个侧栏分区，
+	//      标题取官方 label（注册 meta.title），排序按官方 order（数值小靠前）
+	const pluginSlotVersion = useSyncExternalStore(
+		pluginSlotRegistry.subscribe,
+		pluginSlotRegistry.getVersion,
+		pluginSlotRegistry.getVersion,
+	);
+	const pluginSections = useMemo<PluginSettingsSection[]>(() => {
+		void pluginSlotVersion;
+		return pluginSlotRegistry.list('settings.plugins.detail').map((entry) => ({
+			pluginId: entry.pluginId,
+			sectionId: entry.entryId ?? entry.pluginId,
+			title: entry.meta?.title ?? entry.pluginId,
+			order: entry.priority ?? 0,
+		}));
+	}, [pluginSlotVersion]);
+	const [pluginSection, setPluginSection] = useState<string | null>(null);
+	// info 官方 sidebar.settings store seat：插件 openSection(id) 把对话框落到指定分区，
+	//      对话框已开时此处直接切换分区（关闭态弹出由 useSettings 联动）
+	const settingsShellSnapshot = useSyncExternalStore(
+		getDshSettingsShellStore().subscribe,
+		getDshSettingsShellStore().getSnapshot,
+		getDshSettingsShellStore().getSnapshot,
+	);
+	useEffect(() => {
+		if (!settingsShellSnapshot.open || !settingsShellSnapshot.activeId) {
+			return;
+		}
+		const match = pluginSections.find((section) => section.sectionId === settingsShellSnapshot.activeId);
+		if (match) {
+			setPluginSection(match.sectionId);
+		}
+	}, [settingsShellSnapshot, pluginSections]);
+	/** 当前激活的插件分区（渲染判定与标题回落用） */
+	const activePluginSection = pluginSections.find((section) => section.sectionId === pluginSection) ?? null;
+	/** 插件分区导航图标（官方 settings.section.icon：按分区 id 过滤，owner {size, active}） */
+	const renderPluginSectionIcon = useCallback(
+		(sectionId: string, active: boolean): ReactNode => {
+			void pluginSlotVersion;
+			const entry = pluginSlotRegistry
+				.list('settings.plugins.sectionIcon')
+				.find((item) => item.entryId === sectionId && typeof item.renderer === 'function');
+			if (!entry) {
+				return null;
+			}
+			try {
+				const context = {
+					threadId: null,
+					workspaceRoot: null,
+					activeWorkflowId: null,
+					t,
+					// info 官方 owner props：settings shell 导航行内 {size, active}（currentColor 上下文）
+					size: 16,
+					active,
+				} as PluginSlotContext;
+				return normalizePluginNode(entry.renderer(context));
+			} catch {
+				// info 同 PluginSlotOutlet 口径：插件渲染缺陷不拖垮设置页
+				return null;
+			}
+		},
+		[pluginSlotVersion, t],
+	);
 	// info 旧导航 id 经重定向映射解析为一级导航 + 聚合面板初始 tab
 	const resolvedInitial = useMemo(() => resolveSettingsNavRequest(initialNav), [initialNav]);
 	const [nav, setNav] = useState<SettingsNavId>(resolvedInitial.nav);
@@ -456,6 +541,8 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 			setNav(target.nav);
 			setInitialTab(target.tab);
 			setEcosystemTab(target.nav === 'ecosystem' && target.tab === 'sources' ? 'sources' : null);
+			// info 搜索跳转落回宿主分区，清除插件分区激活态避免主区仍渲染插件正文
+			setPluginSection(null);
 		});
 		setSearchHighlight(`${target.nav}:${target.tab ?? ''}`);
 	}, []);
@@ -506,11 +593,12 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								key={item.id}
 								type="button"
 								data-settings-nav-id={item.id}
-								className={`ref-settings-nav-row ${nav === item.id ? 'is-active' : ''}`}
+								className={`ref-settings-nav-row ${nav === item.id && pluginSection === null ? 'is-active' : ''}`}
 								onClick={() => {
 									startNavTransition(() => {
 										setNav(item.id);
 										setEcosystemTab(null);
+										setPluginSection(null);
 									});
 								}}
 							>
@@ -518,6 +606,28 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								<span className="ref-settings-nav-label">{item.label}</span>
 							</button>
 						))}
+						{/* info 插件设置分区（官方 settings.section）：追加在宿主分区之后，按官方 order 排序 */}
+						{[...pluginSections]
+							.sort((a, b) => a.order - b.order)
+							.map((section) => {
+								const isActive = pluginSection === section.sectionId;
+								return (
+									<button
+										key={`plugin:${section.pluginId}`}
+										type="button"
+										data-settings-nav-plugin-section={section.sectionId}
+										className={`ref-settings-nav-row ${isActive ? 'is-active' : ''}`}
+										onClick={() => {
+											startNavTransition(() => setPluginSection(section.sectionId));
+										}}
+									>
+										<span className="ref-settings-nav-ico">
+											{renderPluginSectionIcon(section.sectionId, isActive) ?? navIcon('ecosystem')}
+										</span>
+										<span className="ref-settings-nav-label">{section.title}</span>
+									</button>
+								);
+							})}
 					</nav>
 				</aside>
 
@@ -539,8 +649,8 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 							className={`ref-settings-nav-swap${searchHighlight ? ' is-search-highlight' : ''}`}
 						>
 							<div className="ref-settings-main-head">
-								{/* info 市场页自带标题，壳层不再渲染避免重复 */}
-								{hasSettingsNavOwnTitle(nav) ? null : (
+								{/* info 市场页自带标题，壳层不再渲染避免重复；插件分区标题取官方 label */}
+								{hasSettingsNavOwnTitle(nav) || activePluginSection ? null : (
 									<h1 className="ref-settings-title">{t(NAV_TITLE_KEY[nav])}</h1>
 								)}
 								{navPending ? (
@@ -557,22 +667,37 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								) : null}
 							</div>
 
-							{/* 分组导语：说明当前设置分组的作用范围 */}
-							{navLeadKey ? <SettingsFieldAux lead={t(navLeadKey)} /> : null}
+							{/* 分组导语：说明当前设置分组的作用范围（插件分区正文自带导语，壳层不渲染） */}
+							{navLeadKey && !activePluginSection ? <SettingsFieldAux lead={t(navLeadKey)} /> : null}
 
-							{nav === 'general' ? (
+							{/* info 插件设置分区正文（官方 settings.section 分区页 = 插件登录/账号配置所在）：
+							        按注册归属过滤 detail 出口，等价官方设置 shell 的分区正文列 */}
+							{activePluginSection ? (
+								<PluginSlotOutlet
+									slotId="settings.plugins.detail"
+									context={{
+										threadId: null,
+										workspaceRoot: null,
+										activeWorkflowId: null,
+										t,
+									}}
+									pluginId={activePluginSection.pluginId}
+								/>
+							) : null}
+
+							{!activePluginSection && nav === 'general' ? (
 								<GeneralPanelHost
 									initialTab={initialTab === 'preferences' || initialTab === 'appearance' || initialTab === 'editor' || initialTab === 'autoUpdate' ? initialTab : undefined}
 								/>
 							) : null}
 
-							{nav === 'knowledge' ? (
+							{!activePluginSection && nav === 'knowledge' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<MemoKnowledgeSettingsPanel />
 								</Suspense>
 							) : null}
 
-							{nav === 'models' ? (
+							{!activePluginSection && nav === 'models' ? (
 								<ModelsPanelHost
 									initialTab={
 										initialTab === 'models' || initialTab === 'modelPricing' || initialTab === 'plan'
@@ -583,26 +708,26 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								/>
 							) : null}
 
-							{nav === 'agents' ? (
+							{!activePluginSection && nav === 'agents' ? (
 								<AgentsPanelHost
 									initialTab={initialTab === 'agents' || initialTab === 'prompts' || initialTab === 'team' || initialTab === 'bots' ? initialTab : undefined}
 									threadId={threadId ?? undefined}
 								/>
 							) : null}
 
-							{nav === 'scheduler' ? (
+							{!activePluginSection && nav === 'scheduler' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<MemoSchedulerSettingsPanel />
 								</Suspense>
 							) : null}
 
-							{nav === 'search' ? (
+							{!activePluginSection && nav === 'search' ? (
 								<SearchPanelHost
 									initialTab={initialTab === 'search' || initialTab === 'browser' || initialTab === 'indexing' ? initialTab : undefined}
 								/>
 							) : null}
 
-							{nav === 'marketplace' ? (
+							{!activePluginSection && nav === 'marketplace' ? (
 								<MarketPanelHost
 									shell={shell}
 									workspaceOpen={workspaceOpen}
@@ -610,16 +735,16 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								/>
 							) : null}
 
-							{nav === 'ecosystem' ? (
+							{!activePluginSection && nav === 'ecosystem' ? (
 								<EcosystemPanelHost
 									initialTab={ecosystemTab ?? undefined}
 									shell={shell}
 								/>
 							) : null}
 
-							{nav === 'externalCalls' ? <ExternalCallsPanelHost /> : null}
+							{!activePluginSection && nav === 'externalCalls' ? <ExternalCallsPanelHost /> : null}
 
-							{nav === 'tools' ? (
+							{!activePluginSection && nav === 'tools' ? (
 								<ToolsPanelHost
 									initialTab={
 										initialTab === 'codeCli' || initialTab === 'languageServers'
@@ -629,31 +754,31 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								/>
 							) : null}
 
-							{nav === 'localModels' ? (
+							{!activePluginSection && nav === 'localModels' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<MemoLocalModelsPanel shell={shell} />
 								</Suspense>
 							) : null}
 
-							{nav === 'pet' ? (
+							{!activePluginSection && nav === 'pet' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<MemoPetSettingsPanel />
 								</Suspense>
 							) : null}
 
-							{nav === 'persona' ? (
+							{!activePluginSection && nav === 'persona' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<MemoPersonaSettingsPanel shell={shell} />
 								</Suspense>
 							) : null}
 
-							{nav === 'diagnostics' ? (
+							{!activePluginSection && nav === 'diagnostics' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<MemoDiagnosticsPanel shell={shell} />
 								</Suspense>
 							) : null}
 
-							{nav === 'sessionTransfer' ? (
+							{!activePluginSection && nav === 'sessionTransfer' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<MemoSessionTransferPanel
 										threadId={threadId ?? null}
@@ -663,7 +788,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								</Suspense>
 							) : null}
 
-							{nav === 'phase7' ? (
+							{!activePluginSection && nav === 'phase7' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<MemoPhase7Panel />
 								</Suspense>
