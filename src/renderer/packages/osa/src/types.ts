@@ -233,7 +233,7 @@ export type FileEntry ={ name: string; path: string; dir: boolean; size: number;
 export type FileListing =
   | { running: false; state: string; path: string; root: string }
   | { running: true; path: string; root: string; entries: FileEntry[]; pins: FileEntry[] }
-export type ChannelKind = 'telegram' | 'feishu' | 'dingtalk' | 'wecom' | 'discord'
+export type ChannelKind = 'telegram' | 'feishu' | 'dingtalk' | 'wecom' | 'discord' | 'weixin' | 'qqbot'
 export type Channel = {
   id: number; kind: ChannelKind; title: string; name: string; chat_id: number; enabled: boolean
   state: 'connected' | 'connecting' | 'error' | 'off'; error: string; paired: boolean; peer_name: string; created: number

@@ -19,8 +19,10 @@ pub mod dingtalk;
 pub mod discord;
 pub mod feishu;
 pub mod fmt;
+pub mod qqbot;
 pub mod telegram;
 pub mod wecom;
+pub mod weixin;
 
 use crate::db::{self, RowExt};
 use crate::i18n::Later;
@@ -129,6 +131,8 @@ pub fn title_of(kind: &str) -> &'static str {
         "dingtalk" => "钉钉",
         "wecom" => "企业微信",
         "discord" => "Discord",
+        "weixin" => "微信",
+        "qqbot" => "QQ",
         _ => "",
     }
 }
@@ -145,15 +149,18 @@ async fn check(kind: &str, fields: &Value) -> Result<Value, String> {
         "dingtalk" => dingtalk::check(fields).await,
         "wecom" => wecom::check(fields).await,
         "discord" => discord::check(fields).await,
+        "weixin" => weixin::check(fields).await,
+        "qqbot" => qqbot::check(fields).await,
         _ => Err(t!("不支持的聊天软件：{kind}", kind = kind)),
     }
 }
 
 fn same(kind: &str, r: &Value, info: &Value) -> bool {
     let key = match kind {
-        "telegram" | "wecom" | "discord" => "bot_id",
+        "telegram" | "wecom" | "discord" | "weixin" => "bot_id",
         "feishu" => "app_id",
         "dingtalk" => "app_key",
+        "qqbot" => "app_id",
         _ => return false,
     };
     r["config"].get(key).is_some_and(|v| *v == info["config"][key])
@@ -183,6 +190,8 @@ fn make(kind: &str, r: &Value) -> Arc<dyn Platform> {
         "feishu" => Arc::new(feishu::Feishu::new(r)),
         "dingtalk" => Arc::new(dingtalk::DingTalk::new(r)),
         "wecom" => Arc::new(wecom::WeCom::new()),
+        "weixin" => Arc::new(weixin::Weixin::new()),
+        "qqbot" => Arc::new(qqbot::QqBot::new()),
         _ => Arc::new(discord::Discord::new()),
     }
 }
