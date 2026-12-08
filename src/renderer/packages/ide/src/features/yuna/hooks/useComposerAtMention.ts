@@ -5,12 +5,16 @@ import {
 	buildModelAtMenuItems,
 	buildFileRootMenuItems,
 	buildFileDirMenuItems,
+	buildBrowserTabMenuItems,
 	filterAtMenuItems,
 	getAtMentionRange,
 	parentDirRel,
+	parseBrowserTabInfo,
 	resolveAtMenuArrowNav,
+	STATIC_MENTION_DEFS,
 	type AtMenuViewLevel,
 	type AtMenuItem,
+	type BrowserTabSummary,
 	type ModelAtMenuSource,
 	knowledgeBasesToMenuItems,
 	knowledgeItemsToMenuItems,
@@ -128,6 +132,14 @@ export function useComposerAtMention(
 	const [kbLoading, setKbLoading] = useState(false);
 	// ── 模型子视图（入口行下钻 → 模型/角色列表）──────────────
 	const [atModelView, setAtModelView] = useState(false);
+	// ── 内置浏览器页面子视图（Browser 根项下钻 → 已打开标签页）──────────────
+	const [atBrowserView, setAtBrowserView] = useState(false);
+	/** 内置浏览器当前已打开标签页（菜单打开时预取；空数组=未打开页面） */
+	const [browserTabs, setBrowserTabs] = useState<BrowserTabSummary[]>([]);
+	/** 标签页是否已加载完成（用于副标题区分「未打开页面」与「加载中」） */
+	const [browserTabsLoaded, setBrowserTabsLoaded] = useState(false);
+	/** 标签页预取请求序号（防止旧回执覆盖新状态） */
+	const browserTabsSeqRef = useRef(0);
 	// ── 文件树视图（Files & Folders → 项目根 → 目录逐级）──────────────
 	const [atFileView, setAtFileView] = useState<AtFileView | null>(null);
 	const [fileEntries, setFileEntries] = useState<DirEntry[]>([]);
@@ -165,6 +177,43 @@ export function useComposerAtMention(
 
 	/** 外置浏览器引擎开关（取局部引用，避免 opts 对象整体进入依赖数组） */
 	const browserExternal = opts.browserExternal === true;
+
+	/** 菜单打开且为内置引擎时预取已打开标签页：右键能否下钻与页面列表都依赖它 */
+	useEffect(() => {
+		if (!atOpen || browserExternal) {
+			return;
+		}
+		const seq = ++browserTabsSeqRef.current;
+		void (async () => {
+			try {
+				const resp = await window.yunaShell?.invoke('browser:getActiveTabInfo');
+				if (seq !== browserTabsSeqRef.current) {
+					return;
+				}
+				const info = parseBrowserTabInfo(resp);
+				setBrowserTabs(info.tabs);
+			} catch {
+				if (seq === browserTabsSeqRef.current) {
+					setBrowserTabs([]);
+				}
+			} finally {
+				if (seq === browserTabsSeqRef.current) {
+					setBrowserTabsLoaded(true);
+				}
+			}
+		})();
+	}, [atOpen, browserExternal]);
+
+	/** 切换为外置引擎时清空预取与页面子视图（外置不引用内置页面） */
+	useEffect(() => {
+		if (!browserExternal) {
+			return;
+		}
+		browserTabsSeqRef.current += 1;
+		setAtBrowserView(false);
+		setBrowserTabs([]);
+		setBrowserTabsLoaded(false);
+	}, [browserExternal]);
 
 	/** 进入库列表子视图时拉取知识库列表 */
 	useEffect(() => {
@@ -232,9 +281,19 @@ export function useComposerAtMention(
 				workspaceOpen: opts.workspaceOpen,
 				computerEnabled: opts.computerEnabled === true,
 				browserExternal: opts.browserExternal === true,
+				// info 未加载时传 undefined：保持默认副标题且不显示下钻箭头
+				browserPagesCount: browserTabsLoaded ? browserTabs.length : undefined,
 				modelMenuSource: opts.modelMenuSource,
 			}),
-		[opts.currentThreadTitle, opts.workspaceOpen, opts.computerEnabled, opts.browserExternal, opts.modelMenuSource]
+		[
+			opts.currentThreadTitle,
+			opts.workspaceOpen,
+			opts.computerEnabled,
+			opts.browserExternal,
+			opts.modelMenuSource,
+			browserTabsLoaded,
+			browserTabs.length,
+		]
 	);
 
 	// info 模型与角色菜单项（AH4）：两路数据源合并；数据源缺省时不产生项
@@ -411,6 +470,14 @@ export function useComposerAtMention(
 				...filteredModel,
 			];
 		}
+		// info 内置浏览器页面子视图：返回行 + 已打开标签页（走前端关键词过滤）
+		if (atBrowserView) {
+			const tabs = filterAtMenuItems(buildBrowserTabMenuItems(browserTabs), atQuery);
+			return [
+				{ id: 'browser-back', label: '← 返回', insertText: STATIC_MENTION_DEFS.browser.token, icon: 'browser' as const },
+				...tabs,
+			];
+		}
 		if (!atQuery) {
 			const normPath = (p: string) => p.replace(/\\/g, '/');
 			let pinned: AtMenuItem[] = [];
@@ -438,6 +505,8 @@ export function useComposerAtMention(
 		atFileView,
 		atKnowledgeView,
 		atModelView,
+		atBrowserView,
+		browserTabs,
 		kbItems,
 		atQuery,
 		fileItems,
@@ -463,18 +532,20 @@ export function useComposerAtMention(
 	useEffect(() => {
 		filteredRef.current = filtered;
 		highlightRef.current = atHighlight;
-		knowledgeViewRef.current = atModelView
-			? 'models'
-			: atKnowledgeView
-				? atKnowledgeView.kind
-				: atFileView
-					? atFileView.kind === 'roots'
-						? 'file-roots'
-						: atFileView.kind === 'dir'
-							? 'file-dir'
-							: 'file-search'
-					: 'static';
-	}, [filtered, atHighlight, atKnowledgeView, atModelView, atFileView]);
+		knowledgeViewRef.current = atBrowserView
+			? 'browser-pages'
+			: atModelView
+				? 'models'
+				: atKnowledgeView
+					? atKnowledgeView.kind
+					: atFileView
+						? atFileView.kind === 'roots'
+							? 'file-roots'
+							: atFileView.kind === 'dir'
+								? 'file-dir'
+								: 'file-search'
+						: 'static';
+	}, [filtered, atHighlight, atKnowledgeView, atModelView, atBrowserView, atFileView]);
 
 	/** 重置文件树视图状态与缓存（关闭菜单 / 退出文件树） */
 	const resetFileView = useCallback(() => {
@@ -498,6 +569,11 @@ export function useComposerAtMention(
 		setAtKnowledgeView(null);
 		setKbItems([]);
 		setAtModelView(false);
+		// info 关闭时清空浏览器页面子视图并作废在途预取
+		browserTabsSeqRef.current += 1;
+		setAtBrowserView(false);
+		setBrowserTabs([]);
+		setBrowserTabsLoaded(false);
 		resetFileView();
 	}, [resetFileView]);
 
@@ -505,6 +581,7 @@ export function useComposerAtMention(
 	const enterFileDir = useCallback((rootKey: string, rel: string, rootName: string) => {
 		setAtKnowledgeView(null);
 		setAtModelView(false);
+		setAtBrowserView(false);
 		setAtFileView({ kind: 'dir', rootKey, rootName, rel });
 		setAtHighlight(0);
 		setFileEntries([]);
@@ -513,6 +590,18 @@ export function useComposerAtMention(
 		setFileSearchItems([]);
 		setFileSearchLoading(false);
 	}, []);
+
+	/** 进入内置浏览器页面列表（右键/行尾箭头；无页面或外置引擎时不进入） */
+	const enterBrowserPages = useCallback(() => {
+		if (browserExternal || browserTabs.length === 0) {
+			return;
+		}
+		setAtKnowledgeView(null);
+		setAtModelView(false);
+		resetFileView();
+		setAtBrowserView(true);
+		setAtHighlight(0);
+	}, [browserExternal, browserTabs.length, resetFileView]);
 
 	/** 进入文件树入口：多项目先项目列表，单项目直接根目录 */
 	const enterFiles = useCallback(() => {
@@ -532,6 +621,7 @@ export function useComposerAtMention(
 		}
 		setAtKnowledgeView(null);
 		setAtModelView(false);
+		setAtBrowserView(false);
 		setAtFileView({ kind: 'roots' });
 		setAtHighlight(0);
 		setFileEntries([]);
@@ -875,6 +965,13 @@ export function useComposerAtMention(
 			if (item.disabled) {
 				return;
 			}
+			/** 插入 @Browser 标签并附带页面标题/URL 上下文 */
+			const insertBrowserTag = (title: string, url: string) => {
+				const context = url
+					? `${title ? `「${title}」` : ''}${url} `
+					: '（内置浏览器未打开页面，请先在浏览器布局中打开一个网页） ';
+				applyStaticTagInsert(root, STATIC_MENTION_DEFS.browser.label, STATIC_MENTION_DEFS.browser.token, h, context);
+			};
 			// info 文件树入口：进入项目列表或单项目根目录
 			if (item.id === 'files') {
 				enterFiles();
@@ -917,6 +1014,7 @@ export function useComposerAtMention(
 			}
 			// info 知识库子视图导航与引用
 			if (item.id === 'knowledge') {
+				setAtBrowserView(false);
 				setAtKnowledgeView({ kind: 'bases' });
 				setAtHighlight(0);
 				return;
@@ -928,6 +1026,7 @@ export function useComposerAtMention(
 			}
 			// info 模型子视图导航：入口行进入 / 返回行回到顶层
 			if (item.id === 'models') {
+				setAtBrowserView(false);
 				setAtModelView(true);
 				setAtHighlight(0);
 				return;
@@ -935,6 +1034,20 @@ export function useComposerAtMention(
 			if (item.id === 'model-back') {
 				setAtModelView(false);
 				setAtHighlight(0);
+				return;
+			}
+			// info 内置浏览器页面子视图导航与引用
+			if (item.id === 'browser-back') {
+				setAtBrowserView(false);
+				setAtHighlight(0);
+				return;
+			}
+			if (item.id.startsWith('browsertab:')) {
+				const tab = browserTabs.find((candidate) => `browsertab:${candidate.id}` === item.id);
+				if (tab) {
+					insertBrowserTag(tab.title, tab.url);
+				}
+				closeAtMenu();
 				return;
 			}
 			if (item.id.startsWith('kb:')) {
@@ -985,25 +1098,27 @@ export function useComposerAtMention(
 					closeAtMenu();
 					return;
 				}
-				// info 内置引擎：Browser tag + 页面 url/title 上下文（tag 承载 @Browser wire）
+				// info 内置引擎：回车直接引用当前活动页（页面列表由右键/行尾箭头进入）
 				closeAtMenu();
 				void (async () => {
-					let context: string;
+					let title = '';
+					let url = '';
 					try {
-						const resp = (await window.yunaShell?.invoke('browser:getActiveTabInfo')) as
-							| { ok: true; tab?: { url?: string; title?: string } }
-							| { ok: false }
-							| undefined;
-						const tab = resp?.ok ? resp.tab : undefined;
-						const url = (tab?.url ?? '').trim();
-						const title = (tab?.title ?? '').trim();
-						context = url
-							? `${title ? `「${title}」` : ''}${url} `
-							: '（内置浏览器未打开页面，请先在浏览器布局中打开一个网页） ';
+						// info 回车始终取新鲜回执，避免菜单打开期间页面已切换
+						const resp = await window.yunaShell?.invoke('browser:getActiveTabInfo');
+						const info = parseBrowserTabInfo(resp);
+						title = info.activeTitle;
+						url = info.activeUrl;
 					} catch {
-						context = '（无法获取浏览器状态） ';
+						url = '';
 					}
-					applyStaticTagInsert(root, item.label, item.insertText, h, context);
+					// info 回执不可用（窗口刚关/通道异常）时用菜单打开时的预取兜底
+					if (!url) {
+						const cachedActive = browserTabs.find((tab) => tab.isActive);
+						title = cachedActive?.title ?? '';
+						url = cachedActive?.url ?? '';
+					}
+					insertBrowserTag(title, url);
 				})();
 				return;
 			}
@@ -1050,6 +1165,7 @@ export function useComposerAtMention(
 			fileBack,
 			onKnowledgeBaseChipAdd,
 			browserExternal,
+			browserTabs,
 		]
 	);
 
@@ -1067,6 +1183,10 @@ export function useComposerAtMention(
 				enterFiles();
 				return;
 			}
+			if (item.id === 'browser') {
+				enterBrowserPages();
+				return;
+			}
 			if (item.fileNode?.kind === 'root') {
 				enterFileRoot(item);
 				return;
@@ -1080,6 +1200,7 @@ export function useComposerAtMention(
 				return;
 			}
 			if (item.id === 'models') {
+				setAtBrowserView(false);
 				setAtModelView(true);
 				setAtHighlight(0);
 				return;
@@ -1087,12 +1208,13 @@ export function useComposerAtMention(
 			if (item.id.startsWith('kb:')) {
 				const baseId = Number(item.id.slice(3));
 				if (Number.isInteger(baseId)) {
+					setAtBrowserView(false);
 					setAtKnowledgeView({ kind: 'items', baseId, baseName: item.label });
 					setAtHighlight(0);
 				}
 			}
 		},
-		[enterFileDir, enterFileRoot, enterFiles]
+		[enterFileDir, enterFileRoot, enterFiles, enterBrowserPages]
 	);
 
 	/** + 菜单切换库选中时同步内联 chip（选中=末尾插入，取消=移除） */
@@ -1142,16 +1264,24 @@ export function useComposerAtMention(
 					} else if (nav.kind === 'exit-files') {
 						exitFiles();
 					} else if (nav.kind === 'enter-knowledge') {
+						setAtBrowserView(false);
 						setAtKnowledgeView({ kind: 'bases' });
 						setAtHighlight(0);
 					} else if (nav.kind === 'enter-models') {
+						setAtBrowserView(false);
 						setAtModelView(true);
 						setAtHighlight(0);
+					} else if (nav.kind === 'enter-browser') {
+						enterBrowserPages();
 					} else if (nav.kind === 'enter-submenu') {
 						openAtSubmenu(nav.item);
 					} else if (nav.kind === 'back') {
 						setAtKnowledgeView(nav.to === 'bases' ? { kind: 'bases' } : null);
 						setAtModelView(false);
+						// info 返回顶层时同步退出内置浏览器页面视图
+						if (nav.to === 'static') {
+							setAtBrowserView(false);
+						}
 						setAtHighlight(0);
 					}
 					return true;
@@ -1205,6 +1335,7 @@ export function useComposerAtMention(
 			enterFiles,
 			enterFileRoot,
 			enterFileDir,
+			enterBrowserPages,
 			fileBack,
 			exitFiles,
 		]
@@ -1216,21 +1347,23 @@ export function useComposerAtMention(
 		atMenuHighlight: atHighlight,
 		atMenuFileSearchLoading:
 			atFileSearchLoading || kbLoading || fileLoading || fileSearchLoading,
-		atMenuBreadcrumb: atModelView
-			? t('composer.atMenu.modelTitle')
-			: atKnowledgeView
-				? atKnowledgeView.kind === 'bases'
-					? t('composer.atMenu.knowledgeBaseTitle')
-					: t('composer.atMenu.knowledgeBaseDoc', { name: atKnowledgeView.baseName })
-				: atFileView
-					? atFileView.kind === 'roots'
-						? '选择项目文件夹'
-						: atFileView.kind === 'search'
-							? `搜索结果 · ${atFileView.rootName}`
-							: atFileView.rel
-								? `${atFileView.rootName} / ${atFileView.rel}`
-								: atFileView.rootName
-					: null,
+		atMenuBreadcrumb: atBrowserView
+			? '内置浏览器页面'
+			: atModelView
+				? t('composer.atMenu.modelTitle')
+				: atKnowledgeView
+					? atKnowledgeView.kind === 'bases'
+						? t('composer.atMenu.knowledgeBaseTitle')
+						: t('composer.atMenu.knowledgeBaseDoc', { name: atKnowledgeView.baseName })
+					: atFileView
+						? atFileView.kind === 'roots'
+							? '选择项目文件夹'
+							: atFileView.kind === 'search'
+								? `搜索结果 · ${atFileView.rootName}`
+								: atFileView.rel
+									? `${atFileView.rootName} / ${atFileView.rel}`
+									: atFileView.rootName
+						: null,
 		atCaretRect,
 		syncAtFromRich,
 		setAtMenuHighlight: setAtHighlight,

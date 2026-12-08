@@ -67,12 +67,13 @@ function norm(s: string): string {
 	return s.toLowerCase().trim();
 }
 
-/** @ 菜单所处层级：static=顶层静态列表 / bases=知识库列表 / items=某库文档列表 / models=模型子视图 / file-* 文件树 */
+/** @ 菜单所处层级：static=顶层静态列表 / bases=知识库列表 / items=某库文档列表 / models=模型子视图 / browser-pages=内置浏览器页面 / file-* 文件树 */
 export type AtMenuViewLevel =
 	| 'static'
 	| 'bases'
 	| 'items'
 	| 'models'
+	| 'browser-pages'
 	| 'file-roots'
 	| 'file-dir'
 	| 'file-search';
@@ -85,6 +86,8 @@ export type AtMenuArrowNav =
 	| { kind: 'enter-knowledge' }
 	/** 右键：模型根项 → 进入模型子视图 */
 	| { kind: 'enter-models' }
+	/** 右键：Browser 根项 → 进入内置浏览器页面列表（无页面时 submenu 为假，不会返回该值） */
+	| { kind: 'enter-browser' }
 	/** 右键：知识库行 → 进入该库文档列表 */
 	| { kind: 'enter-submenu'; item: AtMenuItem }
 	/** 右键：项目根行 → 进入该项目根目录 */
@@ -120,6 +123,10 @@ export function resolveAtMenuArrowNav(opts: {
 		if (opts.view === 'static' && opts.item?.id === 'models') {
 			return { kind: 'enter-models' };
 		}
+		// info 内置浏览器已打开页面时才允许右键进入页面列表（无页面不吞键）
+		if (opts.view === 'static' && opts.item?.id === 'browser' && opts.item.submenu) {
+			return { kind: 'enter-browser' };
+		}
 		if (opts.view === 'bases' && opts.item?.id.startsWith('kb:')) {
 			return { kind: 'enter-submenu', item: opts.item };
 		}
@@ -142,6 +149,10 @@ export function resolveAtMenuArrowNav(opts: {
 		return { kind: 'none' };
 	}
 	if (opts.key === 'ArrowLeft') {
+		// info 内置浏览器页面列表左键返回顶层静态列表
+		if (opts.view === 'browser-pages') {
+			return { kind: 'back', to: 'static' };
+		}
 		if (opts.view === 'file-dir' || opts.view === 'file-search') {
 			return { kind: 'file-back' };
 		}
@@ -178,9 +189,13 @@ export function buildStaticAtMenuItems(opts: {
 	computerEnabled: boolean;
 	/** 外置浏览器引擎开关（开启时 Browser 项副标题切为外置语义） */
 	browserExternal: boolean;
+	/** 内置浏览器已打开页面数（undefined=未加载；0=确定未打开，隐藏下钻箭头） */
+	browserPagesCount?: number;
 	/** 模型与角色补全数据源（存在时顶层展示「模型」入口行） */
 	modelMenuSource?: ModelAtMenuSource;
 }): AtMenuItem[] {
+	// info 内置浏览器页面数：加载完成且大于 0 才允许下钻切换页面
+	const browserHasPages = opts.browserPagesCount !== undefined && opts.browserPagesCount > 0;
 	const items: AtMenuItem[] = [
 		{
 			id: 'branch',
@@ -195,9 +210,13 @@ export function buildStaticAtMenuItems(opts: {
 			// info 外置引擎下不再引用内置浏览器页面，副标题改为外置操作语义
 			subtitle: opts.browserExternal
 				? '使用外置浏览器执行网页操作'
-				: '引用内置浏览器当前页面',
+				: opts.browserPagesCount === 0
+					? '内置浏览器未打开页面'
+					: '引用内置浏览器当前页面',
 			insertText: STATIC_MENTION_DEFS.browser.token,
 			icon: 'browser',
+			// info 内置引擎且已打开页面时展示下钻箭头（右键进入页面列表）
+			submenu: opts.browserExternal ? false : browserHasPages,
 		},
 		{
 			id: 'files',
@@ -558,6 +577,98 @@ export function isModelMentionInsertText(text: string): boolean {
 /** 数据源是否至少含一个模型或角色候选（决定顶层是否展示「模型」入口行） */
 export function hasModelMentionCandidates(source: ModelAtMenuSource): boolean {
 	return source.models.some((m) => m.id.trim()) || Object.values(source.roleModels).some((s) => (s ?? '').trim());
+}
+
+/** 内置浏览器标签页摘要（getActiveTabInfo 回执的 tabs 行） */
+export type BrowserTabSummary = {
+	/** 标签页 id */
+	id: string;
+	/** 页面地址 */
+	url: string;
+	/** 页面标题 */
+	title: string;
+	/** 是否当前活动标签页 */
+	isActive: boolean;
+};
+
+/** @Browser 回执归一化结果 */
+export type BrowserTabInfo = {
+	/** 当前活动页地址 */
+	activeUrl: string;
+	/** 当前活动页标题 */
+	activeTitle: string;
+	/** 全部已打开标签页 */
+	tabs: BrowserTabSummary[];
+};
+
+/** 从主进程 getActiveTabInfo 回执提取活动页与标签列表（兼容新 activeTab/tabs 与旧 url/title 形状） */
+export function parseBrowserTabInfo(raw: unknown): BrowserTabInfo {
+	const empty: BrowserTabInfo = { activeUrl: '', activeTitle: '', tabs: [] };
+	if (!raw || typeof raw !== 'object') {
+		return empty;
+	}
+	const resp = raw as { tab?: unknown };
+	const tab = resp.tab;
+	if (!tab || typeof tab !== 'object') {
+		return empty;
+	}
+	const record = tab as Record<string, unknown>;
+	// info 新回执：tab.tabs 为标签摘要数组
+	const tabsRaw = Array.isArray(record.tabs) ? record.tabs : [];
+	const tabs: BrowserTabSummary[] = [];
+	for (const entry of tabsRaw) {
+		if (!entry || typeof entry !== 'object') {
+			continue;
+		}
+		const row = entry as Record<string, unknown>;
+		const id = typeof row.id === 'string' ? row.id : '';
+		if (!id) {
+			continue;
+		}
+		tabs.push({
+			id,
+			url: typeof row.url === 'string' ? row.url : '',
+			title: typeof row.title === 'string' ? row.title : '',
+			isActive: row.isActive === true,
+		});
+	}
+	// info 活动页优先取 tab.activeTab（新形状），回退旧版顶层 url/title，再回退 tabs 中的活动行
+	const activeTab =
+		record.activeTab && typeof record.activeTab === 'object'
+			? (record.activeTab as Record<string, unknown>)
+			: null;
+	const activeRow = tabs.find((item) => item.isActive);
+	const activeUrl =
+		typeof activeTab?.url === 'string'
+			? activeTab.url
+			: typeof record.url === 'string'
+				? record.url
+				: (activeRow?.url ?? '');
+	const activeTitle =
+		typeof activeTab?.title === 'string'
+			? activeTab.title
+			: typeof record.title === 'string'
+				? record.title
+				: (activeRow?.title ?? '');
+	return { activeUrl, activeTitle, tabs };
+}
+
+/** 内置浏览器页面行 → @ 菜单项（id 前缀 browsertab:，插入统一为 @Browser） */
+export function buildBrowserTabMenuItems(tabs: readonly BrowserTabSummary[]): AtMenuItem[] {
+	return tabs.map((tab) => {
+		const url = tab.url.trim();
+		const title = tab.title.trim();
+		const label = title || url || '未命名页面';
+		// info 当前活动页在副标题追加标记，便于键盘选择时区分
+		const subtitle = `${url || 'about:blank'}${tab.isActive ? ' · 当前页面' : ''}`;
+		return {
+			id: `browsertab:${tab.id}`,
+			label,
+			subtitle,
+			insertText: STATIC_MENTION_DEFS.browser.token,
+			icon: 'browser' as const,
+		};
+	});
 }
 
 /**

@@ -7,9 +7,11 @@ import {
 	buildStaticAtMenuItems,
 	buildFileRootMenuItems,
 	buildFileDirMenuItems,
+	buildBrowserTabMenuItems,
 	filterAtMenuItems,
 	getAtMentionRange,
 	parentDirRel,
+	parseBrowserTabInfo,
 	resolveAtMenuArrowNav,
 	type AtMenuItem,
 	type ModelAtMenuSource,
@@ -242,6 +244,108 @@ describe('resolveAtMenuArrowNav', () => {
 		expect(resolveAtMenuArrowNav({ key: 'Enter', view: 'items', item: kbRow })).toEqual({
 			kind: 'none',
 		});
+	});
+});
+
+describe('内置浏览器页面提及', () => {
+	/** Browser 根行夹具（带下钻箭头） */
+	const browserRoot: AtMenuItem = {
+		id: 'browser',
+		label: 'Browser',
+		insertText: '@Browser',
+		icon: 'browser',
+		submenu: true,
+	};
+
+	it('已打开页面时 Browser 行带下钻箭头，未打开时隐藏并提示', () => {
+		const open = buildStaticAtMenuItems({
+			currentThreadTitle: '',
+			workspaceOpen: true,
+			computerEnabled: false,
+			browserExternal: false,
+			browserPagesCount: 2,
+		});
+		expect(open.find((item) => item.id === 'browser')?.submenu).toBe(true);
+
+		// info 未加载（页面数 undefined）：保持默认副标题且不显示下钻箭头
+		const unknown = buildStaticAtMenuItems({
+			currentThreadTitle: '',
+			workspaceOpen: true,
+			computerEnabled: false,
+			browserExternal: false,
+		});
+		const unknownItem = unknown.find((item) => item.id === 'browser');
+		expect(unknownItem?.submenu).toBe(false);
+		expect(unknownItem?.subtitle).toBe('引用内置浏览器当前页面');
+
+		const closed = buildStaticAtMenuItems({
+			currentThreadTitle: '',
+			workspaceOpen: true,
+			computerEnabled: false,
+			browserExternal: false,
+			browserPagesCount: 0,
+		});
+		const closedItem = closed.find((item) => item.id === 'browser');
+		expect(closedItem?.submenu).toBe(false);
+		expect(closedItem?.subtitle).toBe('内置浏览器未打开页面');
+
+		const external = buildStaticAtMenuItems({
+			currentThreadTitle: '',
+			workspaceOpen: true,
+			computerEnabled: false,
+			browserExternal: true,
+			browserPagesCount: 2,
+		});
+		expect(external.find((item) => item.id === 'browser')?.submenu).toBe(false);
+	});
+
+	it('右键仅内置且已打开页面时进入页面列表，左键返回', () => {
+		expect(resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'static', item: browserRoot })).toEqual({
+			kind: 'enter-browser',
+		});
+		const noSubmenu: AtMenuItem = { ...browserRoot, submenu: false };
+		expect(resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'static', item: noSubmenu })).toEqual({
+			kind: 'none',
+		});
+		expect(resolveAtMenuArrowNav({ key: 'ArrowLeft', view: 'browser-pages' })).toEqual({
+			kind: 'back',
+			to: 'static',
+		});
+		expect(
+			resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'browser-pages', item: browserRoot })
+		).toEqual({ kind: 'none' });
+	});
+
+	it('解析新回执 activeTab/tabs 并标记当前页', () => {
+		const info = parseBrowserTabInfo({
+			ok: true,
+			tab: {
+				activeTab: { url: 'https://b.example', title: 'B' },
+				tabs: [
+					{ id: 'a', url: 'https://a.example', title: 'A', isActive: false },
+					{ id: 'b', url: 'https://b.example', title: 'B', isActive: true },
+				],
+			},
+		});
+		expect(info.activeUrl).toBe('https://b.example');
+		expect(info.activeTitle).toBe('B');
+		expect(info.tabs).toHaveLength(2);
+		const items = buildBrowserTabMenuItems(info.tabs);
+		expect(items.map((item) => item.id)).toEqual(['browsertab:a', 'browsertab:b']);
+		expect(items[1].insertText).toBe('@Browser');
+		expect(items[1].subtitle).toBe('https://b.example · 当前页面');
+	});
+
+	it('解析旧回执 url/title 形状', () => {
+		const info = parseBrowserTabInfo({ ok: true, tab: { url: 'https://old.example', title: 'Old' } });
+		expect(info.activeUrl).toBe('https://old.example');
+		expect(info.activeTitle).toBe('Old');
+		expect(info.tabs).toEqual([]);
+	});
+
+	it('无回执或失败时返回空', () => {
+		expect(parseBrowserTabInfo(undefined)).toEqual({ activeUrl: '', activeTitle: '', tabs: [] });
+		expect(parseBrowserTabInfo({ ok: false })).toEqual({ activeUrl: '', activeTitle: '', tabs: [] });
 	});
 });
 

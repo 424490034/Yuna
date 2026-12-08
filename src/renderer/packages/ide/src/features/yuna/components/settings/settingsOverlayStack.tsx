@@ -22,12 +22,16 @@ interface SettingsOverlayLayer {
 	id: number;
 	/** 关闭回调 */
 	onClose: () => void;
+	/** Esc 行为：close=关闭该层；ignore=吞掉 Esc 不关闭 */
+	escape: 'close' | 'ignore';
 }
 
 /** 弹层注册选项 */
 interface SettingsOverlayRegisterOptions {
 	/** 基底弹层：始终位于栈底（设置页自身），后打开的弹层优先关闭 */
 	base?: boolean;
+	/** Esc 行为（缺省 close）：基底设置页可传 ignore，使 Esc 不关闭设置页 */
+	escape?: 'close' | 'ignore';
 }
 
 /** 弹层栈上下文值 */
@@ -78,10 +82,11 @@ export function SettingsOverlayStackProvider({ children }: { children: ReactNode
 		(onClose: () => void, options?: SettingsOverlayRegisterOptions): (() => void) => {
 			const id = nextIdRef.current;
 			nextIdRef.current += 1;
-			// info 基底弹层（设置页）插入栈底：子弹层 effect 先注册也不会抢占栈顶
+			// info 每层携带 Esc 行为（缺省关闭）；基底弹层（设置页）插入栈底，子弹层 effect 先注册也不会抢占栈顶
+			const layer: SettingsOverlayLayer = { id, onClose, escape: options?.escape ?? 'close' };
 			layersRef.current = options?.base === true
-				? [{ id, onClose }, ...layersRef.current]
-				: [...layersRef.current, { id, onClose }];
+				? [layer, ...layersRef.current]
+				: [...layersRef.current, layer];
 			return () => {
 				layersRef.current = layersRef.current.filter((layer) => layer.id !== id);
 			};
@@ -119,7 +124,13 @@ export function SettingsOverlayStackProvider({ children }: { children: ReactNode
 				// info antd/自定义弹层已 stopPropagation 或 preventDefault：交给它关闭
 				if (event.defaultPrevented || event.cancelBubble) return;
 				const top = layersRef.current[layersRef.current.length - 1];
-				if (top) top.onClose();
+				if (!top) return;
+				// info 标记 ignore 的层（设置页自身）：吞掉 Esc 但不关闭
+				if (top.escape === 'ignore') {
+					event.preventDefault();
+					return;
+				}
+				top.onClose();
 			}, 0);
 		};
 		window.addEventListener('keydown', onKeyCapture, true);
@@ -152,8 +163,10 @@ export function useSettingsOverlayEscape(
 	onCloseRef.current = onClose;
 	/** 基底标记（布尔值依赖，避免 options 对象每次渲染触发重注册） */
 	const base = options?.base === true;
+	/** Esc 行为（字符串依赖，避免 options 对象每次渲染触发重注册） */
+	const escape = options?.escape ?? 'close';
 	useEffect(() => {
 		if (!open || !stack) return;
-		return stack.register(() => onCloseRef.current(), { base });
-	}, [open, stack, base]);
+		return stack.register(() => onCloseRef.current(), { base, escape });
+	}, [open, stack, base, escape]);
 }

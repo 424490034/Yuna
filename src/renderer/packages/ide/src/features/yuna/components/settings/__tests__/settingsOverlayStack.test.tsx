@@ -19,6 +19,12 @@ function BaseSettings({ onClose }: { onClose: () => void }): null {
 	return null;
 }
 
+/** 基底设置页（Esc 忽略：不关闭设置页） */
+function IgnoredBaseSettings({ onClose }: { onClose: () => void }): null {
+	useSettingsOverlayEscape(true, onClose, { base: true, escape: 'ignore' });
+	return null;
+}
+
 /** 子弹层（effect 先执行，注册更早） */
 function ChildOverlay({ onClose }: { onClose: () => void }): null {
 	useSettingsOverlayEscape(true, onClose);
@@ -50,5 +56,31 @@ describe('settingsOverlayStack Esc 顺序', () => {
 		fireEvent.keyDown(window, { key: 'Escape' });
 		await flushEscape();
 		expect(onSettingsClose).toHaveBeenCalledTimes(1);
+	});
+
+	it('基底标记 ignore 时 Esc 不关闭设置页，子弹层仍先关闭', async () => {
+		const onSettingsClose = jest.fn();
+		const onOverlayClose = jest.fn();
+		const { rerender } = render(
+			<SettingsOverlayStackProvider>
+				<IgnoredBaseSettings onClose={onSettingsClose} />
+				<ChildOverlay onClose={onOverlayClose} />
+			</SettingsOverlayStackProvider>
+		);
+
+		fireEvent.keyDown(window, { key: 'Escape' });
+		await flushEscape();
+		expect(onOverlayClose).toHaveBeenCalledTimes(1);
+		expect(onSettingsClose).not.toHaveBeenCalled();
+
+		// info 子弹层注销后再次 Esc：基底 ignore，设置页保持打开
+		rerender(
+			<SettingsOverlayStackProvider>
+				<IgnoredBaseSettings onClose={onSettingsClose} />
+			</SettingsOverlayStackProvider>
+		);
+		fireEvent.keyDown(window, { key: 'Escape' });
+		await flushEscape();
+		expect(onSettingsClose).not.toHaveBeenCalled();
 	});
 });

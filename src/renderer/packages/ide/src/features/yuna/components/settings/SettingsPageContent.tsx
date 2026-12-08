@@ -556,9 +556,9 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 		return () => window.clearTimeout(timer);
 	}, [searchHighlight]);
 
-	// info 设置页作为弹层栈底层：无弹层时 Esc 关闭设置页，有弹层时先关弹层
+	// info 设置页作为弹层栈底层：Esc 不关闭设置页（escape=ignore），有子弹层时仍先关子弹层
 	// info base 注册保证子弹层 effect 先执行时也排在设置页之上
-	useSettingsOverlayEscape(true, onClose, { base: true });
+	useSettingsOverlayEscape(true, onClose, { base: true, escape: 'ignore' });
 
 	useEffect(() => {
 		const onResize = () => setSidebarWidth((w) => clampSettingsSidebarWidth(w));
