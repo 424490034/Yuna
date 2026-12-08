@@ -160,7 +160,7 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
       )}
       <div className="side-bottom">
         <button className="side-link" onClick={onSettings}><Icon name="settings" size={16} />{t('设置')}</button>
-        <span className={'conn' + (connected ? ' on' : '')} title={connected ? t('已连接') : t('连接中断，正在重连')} />
+        <span className="grow" />
         {electronOsa && (
           <span className="more-wrap" onPointerDown={e => e.stopPropagation()}>
             <button className="icon-btn" title={t('更多操作')} onClick={() => setWinMenu(!winMenu)}><Icon name="more" size={16} /></button>
@@ -173,6 +173,7 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
             )}
           </span>
         )}
+        <span className={'conn' + (connected ? ' on' : '')} title={connected ? t('已连接') : t('连接中断，正在重连')} />
       </div>
     </aside>
   )
