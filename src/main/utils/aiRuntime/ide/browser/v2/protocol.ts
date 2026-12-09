@@ -443,38 +443,66 @@ export interface RelayExtensionStamp {
   ompBuild: string | null;
 }
 
-/** 匹配脚本顶部的版本戳声明 */
-const SCRIPT_STAMP_PATTERN =
-  /^[ \t]*const[ \t]+OMP_INSTALL_VERSION[ \t]*=[ \t]*("(?:[^"\\]|\\.)*")[ \t]*;[ \t]*(?:\r?\n[ \t]*const[ \t]+OMP_INSTALL_BUILD[ \t]*=[ \t]*("(?:[^"\\]|\\.)*")[ \t]*;[ \t]*)?/m;
+/** 字符串字面量（兼容单引号与双引号） */
+const STAMP_QUOTED_LITERAL = String.raw`(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`;
 
-/** 读取扩展脚本顶部的版本戳 */
-export function readRelayExtensionStamp(script: string): RelayExtensionStamp | null {
-  const match = SCRIPT_STAMP_PATTERN.exec(script);
-  if (!match) {
-    return null;
-  }
-  try {
-    const ompVersion: unknown = JSON.parse(match[1]);
-    const ompBuild: unknown = match[2] === undefined ? null : JSON.parse(match[2]);
-    if (typeof ompVersion !== 'string' || (ompBuild !== null && typeof ompBuild !== 'string')) {
-      return null;
+/** 匹配版本常量行（单/双引号、任意位置；与构建行独立，互不强绑） */
+const SCRIPT_VERSION_LINE = new RegExp(
+  String.raw`^[ \t]*const[ \t]+OMP_INSTALL_VERSION[ \t]*=[ \t]*(${STAMP_QUOTED_LITERAL})[ \t]*;?`,
+  'm',
+);
+
+/** 匹配构建常量行（单/双引号、任意位置；与版本行独立） */
+const SCRIPT_BUILD_LINE = new RegExp(
+  String.raw`^[ \t]*const[ \t]+OMP_INSTALL_BUILD[ \t]*=[ \t]*(${STAMP_QUOTED_LITERAL})[ \t]*;?`,
+  'm',
+);
+
+/** 解析字符串字面量（单引号轻量解码，双引号走 JSON） */
+function parseStampLiteral(literal: string): string | undefined {
+  if (literal.startsWith('"')) {
+    try {
+      const value: unknown = JSON.parse(literal);
+      return typeof value === 'string' ? value : undefined;
+    } catch {
+      return undefined;
     }
-    return { ompVersion, ompBuild };
-  } catch {
-    return null;
   }
+  return literal.slice(1, -1).replace(/\\'/g, "'").replace(/\\\\/g, '\\');
 }
 
-/** 为扩展脚本写入版本与构建戳（已有则原位替换） */
+/** 读取扩展脚本顶部的版本戳（版本行必填、构建行可选，二者可不相邻） */
+export function readRelayExtensionStamp(script: string): RelayExtensionStamp | null {
+  const versionMatch = SCRIPT_VERSION_LINE.exec(script);
+  if (!versionMatch) {
+    return null;
+  }
+  const ompVersion = parseStampLiteral(versionMatch[1]);
+  if (ompVersion === undefined || ompVersion.trim().length === 0) {
+    return null;
+  }
+  const buildMatch = SCRIPT_BUILD_LINE.exec(script);
+  const parsedBuild = buildMatch ? parseStampLiteral(buildMatch[1]) : undefined;
+  const ompBuild =
+    parsedBuild !== undefined && parsedBuild.trim().length > 0 ? parsedBuild.trim() : null;
+  return { ompVersion: ompVersion.trim(), ompBuild };
+}
+
+/** 为扩展脚本写入版本与构建戳（已有则原位替换，缺失才补，保证各仅一条声明） */
 export function stampRelayExtensionScript(
   script: string,
   ompVersion: string,
   ompBuild: string,
 ): string {
-  const header =
-    `const OMP_INSTALL_VERSION = ${JSON.stringify(ompVersion)};\n` +
-    `const OMP_INSTALL_BUILD = ${JSON.stringify(ompBuild)};\n`;
-  return SCRIPT_STAMP_PATTERN.test(script) ? script.replace(SCRIPT_STAMP_PATTERN, header) : `${header}${script}`;
+  const versionLine = `const OMP_INSTALL_VERSION = ${JSON.stringify(ompVersion)};`;
+  const buildLine = `const OMP_INSTALL_BUILD = ${JSON.stringify(ompBuild)};`;
+  let next = SCRIPT_VERSION_LINE.test(script)
+    ? script.replace(SCRIPT_VERSION_LINE, versionLine)
+    : `${versionLine}\n${script}`;
+  next = SCRIPT_BUILD_LINE.test(next)
+    ? next.replace(SCRIPT_BUILD_LINE, buildLine)
+    : next.replace(versionLine, `${versionLine}\n${buildLine}`);
+  return next;
 }
 
 /** 把一条超长 relay 行拆成原生消息帧 */
