@@ -143,7 +143,8 @@ function BubbleSwitch() {
 function Limits() {
   const s = useStore(x => x.settings) as S
   const toast = useToast()
-  const [lim, setLim] = useState(s.limits)
+  // info 输入框清空时暂存空串，失焦校验后再提交数字，故状态允许 number | string
+  const [lim, setLim] = useState<Record<string, number | string>>(s.limits)
   const [heavy, setHeavy] = useState(s.heavy_workers)
   const demo = !!s.security?.demo   // 演示服务器：用量上限不让改
   const save = async (body: object) => {
