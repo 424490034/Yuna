@@ -318,6 +318,11 @@ pub fn root() -> String {
     crate::computer::get(0).workspace()
 }
 
+/// 是不是绝对路径（Unix 的 /、Windows 的盘符、UNC/verbatim 的 \\）
+fn is_abs(p: &str) -> bool {
+    p.starts_with('/') || p.starts_with("\\\\") || p.as_bytes().get(1) == Some(&b':')
+}
+
 /// 把路径规范成工作文件夹下的绝对路径（相对路径从工作文件夹算起）；跑出去就报错
 pub fn norm(path: &str, base: Option<&str>) -> Result<String, String> {
     let base = base.map(String::from).unwrap_or_else(root);
@@ -328,7 +333,9 @@ pub fn norm(path: &str, base: Option<&str>) -> Result<String, String> {
     if base != LEGACY && (p == LEGACY || p.starts_with(&format!("{LEGACY}/"))) {
         p = format!("{base}{}", &p[LEGACY.len()..]);
     }
-    if !p.starts_with('/') {
+    // Windows 的绝对路径不是以 / 开头（盘符或 \\），之前一律当相对路径又拼了一次根，
+    // 空路径会变成「根/根」，文件列表和上传全部失败
+    if !is_abs(&p) {
         p = if base.ends_with('/') { format!("{base}{p}") } else { format!("{base}/{p}") };
     }
     let p = normpath(&p);

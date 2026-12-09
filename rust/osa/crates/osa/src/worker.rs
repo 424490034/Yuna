@@ -328,6 +328,24 @@ async fn run_tool(
                             }
                         }
                     }
+                    if candidates.is_empty() && !name.contains("__") {
+                        // 模型直接写应用工具的本名（如 read_wiki_structure，而注册名是 deepwiki__read_wiki_structure）：
+                        // 按 "__本名" 后缀找，唯一命中才采纳（对齐 omp 的唯一候选规则，歧义不猜）
+                        let names: Vec<String> = registry::schemas(WORKER, env)
+                            .iter()
+                            .filter_map(|s| s["function"]["name"].as_str().map(String::from))
+                            .collect();
+                        let suffix = format!("__{name}");
+                        let hits: Vec<String> = names.into_iter().filter(|n| n.ends_with(&suffix)).collect();
+                        if hits.len() == 1 {
+                            candidates.push(hits[0].clone());
+                        } else if hits.len() > 1 {
+                            return (
+                                format!("未知工具 {name}（{} 都匹配，请写全名，比如 {}）。", hits.join("、"), hits[0]),
+                                "error".into(),
+                            );
+                        }
+                    }
                     match candidates.as_slice() {
                         [one] => {
                             // 唯一命中：按规范名执行（omp：命中后把调用重写为规范名，历史一致）

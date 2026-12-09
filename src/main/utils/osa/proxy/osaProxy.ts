@@ -124,17 +124,19 @@ async function proxyOnce(req: Request, res: Response): Promise<void> {
 	}
 	// info 本代理注册在 express.json() 之后（nodeServer/index.ts），带 body 的请求流已被 body parser
 	//      消费，req.pipe() 只能转出空流，上游等不到 content-length 的字节数会一直挂起（PUT/POST 全挂）。
-	//      改用解析好的 req.body 重新序列化转发：有 body 就按 JSON 文本发并校正 content-length；
-	//      没有（GET/DELETE 等）才回落流式直通
-	const hasBody = ['POST', 'PUT', 'PATCH'].includes(req.method ?? '') && req.body !== undefined && req.body !== null;
-	if (hasBody) {
+	//      只对 JSON 请求用解析好的 req.body 重新序列化转发；其他类型（文件上传的 text/plain、
+	//      application/octet-stream 等）body parser 不消费，必须原样流转发，否则上传内容会变成 "{}"。
+	const contentType = String(req.headers['content-type'] ?? '');
+	const jsonBody =
+		['POST', 'PUT', 'PATCH'].includes(req.method ?? '') &&
+		contentType.includes('application/json') &&
+		req.body !== undefined &&
+		req.body !== null;
+	if (jsonBody) {
 		const text = Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
 		headers['content-length'] = String(text.length);
 		// info 原请求的 transfer-encoding/encoding 头与重序列化后的体不再对应，一并去掉避免上游误判
 		delete headers['transfer-encoding'];
-		if (!headers['content-type']) {
-			headers['content-type'] = 'application/json';
-		}
 		const upstreamReq = http.request(
 			{
 				host: '127.0.0.1',
