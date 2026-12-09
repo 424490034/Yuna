@@ -425,6 +425,31 @@ export const InternalAppWindow = () => {
   const isMinimized = openedInternalApp?.windowState === 'minimized';
   const isZoomed = openedInternalApp?.windowState === 'zoomed';
 
+  // info 窗口激活态：窗口内 pointerdown 激活，桌面/Dock 点击转非激活
+  // （WacOS：激活/非激活只切换阴影参数与标题字色，tahoe.rs:754-763）
+  const [isWindowActive, setIsWindowActive] = useState(true);
+  const winHostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openedInternalApp || isMinimized) return undefined;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      const inWindow = !!(target && winHostRef.current?.contains(target));
+      setIsWindowActive(inWindow);
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+    };
+  }, [openedInternalApp, isMinimized]);
+
+  // info 打开新窗口时重置为激活
+  useEffect(() => {
+    setIsWindowActive(true);
+  }, [displayAppId]);
+
   if (isPureWallpaperMode) return null;
 
   return (
@@ -432,6 +457,7 @@ export const InternalAppWindow = () => {
       {openedInternalApp && !isMinimized && (
         <div className="fixed inset-0 z-[65] pointer-events-none">
           <motion.div
+            ref={winHostRef}
             className="absolute overflow-hidden shadow-2xl"
             data-menu={MacContextMenuKeys.Window}
             data-lnk-path={openedInternalApp.app.id}
@@ -439,7 +465,7 @@ export const InternalAppWindow = () => {
               backgroundColor: 'var(--wacos-window-bg)',
               borderRadius: 26,
               border: '1px solid var(--wacos-window-rim)',
-              boxShadow: isClosing
+              boxShadow: isClosing || !isWindowActive
                 ? 'var(--wacos-shadow-window-inactive)'
                 : 'var(--wacos-shadow-window)',
               /* info 几何初值：打开动画的 from 基准；后续由 animate 目标接管 */
@@ -478,6 +504,7 @@ export const InternalAppWindow = () => {
                 onClose={handleCloseInternalApp}
                 onMinimize={handleMinimizeInternalApp}
                 onZoom={handleZoomInternalApp}
+                active={isWindowActive}
               />
               <div
                 className="absolute left-1/2 -translate-x-1/2 overflow-hidden"
@@ -485,7 +512,11 @@ export const InternalAppWindow = () => {
                   maxWidth: 'calc(100% - 180px)',
                   fontSize: 13,
                   fontWeight: 600,
-                  color: 'var(--wacos-text-primary)',
+                  /* info 非激活标题变灰：暗 白0.42 / 亮 黑0.40（mj1.rs:1594） */
+                  color: isWindowActive
+                    ? 'var(--wacos-text-primary)'
+                    : 'var(--wacos-title-inactive)',
+                  transition: 'color 150ms ease',
                   whiteSpace: 'nowrap',
                   textOverflow: 'ellipsis',
                   pointerEvents: 'none',

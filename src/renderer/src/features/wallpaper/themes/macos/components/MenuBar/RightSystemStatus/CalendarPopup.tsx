@@ -11,6 +11,7 @@ import { useMenubarPopupMutex } from '../../../hooks/useMenubarPopupMutex';
 import styled from 'styled-components';
 import { useMacOSSettings } from '../../../hooks/useMacOSSettings';
 import { useMenuBarPopupLayout } from '../useMenuBarPopupLayout';
+import { MenuBarPill } from '../MenuBarPill';
 import type { Dayjs } from 'dayjs';
 
 dayjs.extend(localeData);
@@ -150,7 +151,7 @@ const CalendarTimeText = React.memo(function CalendarTimeText() {
 
 export const CalendarPopup = () => {
   const { menuBarPosition } = useMacOSSettings();
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLButtonElement>(null);
   const popupLayout = useMenuBarPopupLayout(menuBarPosition, anchorRef);
   const { isOpen, toggle, close, popupRef } = useMenubarPopupMutex(
     'calendar-popup',
@@ -298,17 +299,17 @@ export const CalendarPopup = () => {
 
   return (
     <div className="relative">
-      <div
-        ref={anchorRef}
-        className="text-sm font-medium h-full flex items-center px-2 cursor-pointer rounded transition-colors hover:bg-white/10"
-        style={{ color: 'var(--theme-text-primary)' }}
+      <MenuBarPill
+        anchorRef={anchorRef}
+        active={isOpen}
+        ariaLabel="日期与时间"
         onClick={() => {
           popupLayout.updateAnchorRect();
           toggle();
         }}
       >
         <CalendarTimeText />
-      </div>
+      </MenuBarPill>
 
       <AnimatePresence>
         {isOpen && (

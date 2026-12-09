@@ -38,6 +38,7 @@ import { KKOrbSection } from './KKOrbSection';
 import { DockOverflowTrigger } from './DockOverflowTrigger';
 import { DockOverflowPanel } from './DockOverflowPanel';
 import { DockMeasureContent } from './DockMeasureContent';
+import { DockPoof } from './DockPoof';
 import { DOCK_SAFE_HORIZONTAL_PADDING } from './consts';
 import { useDockOverflowSplit } from './hooks/useDockOverflowSplit';
 import {
@@ -520,8 +521,58 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [width, height, dockBottom, dockPosition]);
 
+  // info WacOS poof：快捷方式被移除时在原图标位置播放烟雾消散（dock.rs:2461-2478）
+  const prevQuickIdsRef = useRef<string>(
+    JSON.stringify(quickDockItems.map((i) => i.app.id)),
+  );
+  const [poofState, setPoofState] = useState<{
+    key: number;
+    appId: string;
+    rect: { x: number; y: number; size: number };
+  } | null>(null);
+
+  useEffect(() => {
+    const prevIds: string[] = JSON.parse(prevQuickIdsRef.current);
+    const nextIds = quickDockItems.map((i) => i.app.id);
+    prevQuickIdsRef.current = JSON.stringify(nextIds);
+
+    const removedId = prevIds.find((id) => !nextIds.includes(id));
+    if (!removedId) return;
+
+    const el = document.getElementById(removedId);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    setPoofState({
+      key: Date.now(),
+      appId: removedId,
+      rect: { x: r.x + r.width / 2, y: r.y + r.height / 2, size: r.width },
+    });
+  }, [quickDockItems]);
+
+  useEffect(() => {
+    if (!poofState) return undefined;
+    const timer = window.setTimeout(() => setPoofState(null), 500);
+    return () => window.clearTimeout(timer);
+  }, [poofState]);
+
   return (
     <DockViewport ref={dockAreaRef}>
+      {/* info poof 覆盖层：fixed 坐标定位在被移除图标上 */}
+      {poofState && (
+        <div
+          style={{
+            position: 'fixed',
+            left: poofState.rect.x - poofState.rect.size / 2,
+            top: poofState.rect.y - poofState.rect.size / 2,
+            width: poofState.rect.size,
+            height: poofState.rect.size,
+            pointerEvents: 'none',
+          }}
+        >
+          <DockPoof poofKey={poofState.key} tile={poofState.rect.size} />
+        </div>
+      )}
+
       <DockHiddenMeasure ref={fullDockMeasureRef} $dockPosition={dockPosition}>
         <DockMeasureContent
           yuanDockCount={yuanDockItems.length}

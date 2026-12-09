@@ -82,6 +82,8 @@
   --wacos-menubar-highlight: rgba(255, 255, 255, 0.55);
   --wacos-menubar-highlight-stroke: rgba(255, 255, 255, 0.45);
   --wacos-dock-glass: rgba(143, 143, 145, 0.39);
+  /* 运行指示点：亮 墨 (0.05,0.07,0.20)@0.85（dock.rs:2436-2438） */
+  --wacos-dock-indicator: rgba(13, 18, 51, 0.85);
   --wacos-popup-glass: rgba(247, 247, 250, 0.62);
   --wacos-menu-glass: rgba(245, 245, 246, 0.77);
   --wacos-cc-glass: rgba(245, 245, 247, 0.42);
@@ -96,6 +98,8 @@
   --wacos-text-primary: rgba(0, 0, 0, 0.85);
   --wacos-text-secondary: rgba(0, 0, 0, 0.5);
   --wacos-text-tertiary: rgba(0, 0, 0, 0.25);
+  /* 非激活窗口标题字色：亮 黑0.40 / 暗 白0.42（mj1.rs:1594） */
+  --wacos-title-inactive: rgba(0, 0, 0, 0.4);
   --wacos-text-disabled: rgba(0, 0, 0, 0.3);
   --wacos-accent: #007aff;
   --wacos-accent-selection: rgb(0, 99, 224);
@@ -187,6 +191,8 @@
   --wacos-menubar-highlight: rgba(255, 255, 255, 0.24);
   --wacos-menubar-highlight-stroke: rgba(255, 255, 255, 0.18);
   --wacos-dock-glass: rgba(71, 71, 74, 0.39);
+  /* 运行指示点：暗 白0.85（dock.rs:2436-2438） */
+  --wacos-dock-indicator: rgba(255, 255, 255, 0.85);
   --wacos-popup-glass: rgba(31, 31, 33, 0.62);
   --wacos-menu-glass: rgba(42, 42, 44, 0.85);
   --wacos-cc-glass: rgba(28, 28, 31, 0.42);
@@ -201,6 +207,8 @@
   --wacos-text-primary: rgba(255, 255, 255, 0.88);
   --wacos-text-secondary: rgba(255, 255, 255, 0.55);
   --wacos-text-tertiary: rgba(255, 255, 255, 0.28);
+  /* 非激活窗口标题字色：暗 白0.42（mj1.rs:1594） */
+  --wacos-title-inactive: rgba(255, 255, 255, 0.42);
   --wacos-text-disabled: rgba(255, 255, 255, 0.3);
   --wacos-accent: #0a84ff;
   --wacos-accent-selection: rgb(0, 99, 224);
@@ -260,6 +268,7 @@
 /* ── 蓝色主题：沿用 index.css 的 --theme-*，仅补 --wacos-* 映射 ────── */
 [data-theme='blue'] {
   --wacos-rim-outer: rgba(0, 82, 213, 0.12);
+  --wacos-dock-indicator: rgba(0, 61, 158, 0.85);
   --wacos-rim-ambient: rgba(255, 255, 255, 0.35);
   --wacos-rim-clear: rgba(255, 255, 255, 0.42);
   --wacos-window-rim: rgba(0, 82, 213, 0.14);
@@ -292,6 +301,8 @@
   --wacos-text-primary: #003d9e;
   --wacos-text-secondary: rgba(0, 61, 158, 0.6);
   --wacos-text-tertiary: rgba(0, 61, 158, 0.35);
+  /* 非激活窗口标题字色：blue 主色 0.40 */
+  --wacos-title-inactive: rgba(0, 61, 158, 0.4);
   --wacos-text-disabled: rgba(0, 61, 158, 0.3);
   --wacos-accent: #0066cc;
   --wacos-accent-selection: rgb(0, 102, 204);

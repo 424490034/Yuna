@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { Slider } from 'antd';
 import { motion } from 'framer-motion';
 import { SunOne } from '@icon-park/react';
@@ -53,8 +53,8 @@ export const ControlCenterBrightnessTile: React.FC<
   ControlCenterBrightnessTileProps
 > = ({ brightness }) => (
   <motion.div
-    whileHover={{ scale: 1.04 }}
-    whileTap={{ scale: 0.98 }}
+    whileHover={{ scale: 1.03 }}
+      whileTap={{ scale: 0.97, transition: { type: 'spring' as const, stiffness: 158, damping: 21 } }}
     onWheel={brightness.onWheel}
     className="p-4 flex flex-col items-center justify-center cursor-pointer h-full"
     style={{

@@ -5,7 +5,14 @@ import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { DOCK_ICON_IMAGE_WIDTH, DOCK_ICON_SIZE_CLASSES } from './consts';
 
-// info 运行状态指示器样式配置
+/* info WacOS 运行指示点（dock.rs:2424-2459，Tahoe）：
+   r = max(tile×0.028, 1.25)，圆心距底板底 tile×0.088；
+   minimized 短横半宽 tile×0.16、高 dr×0.8；
+   颜色 暗 白0.85 / 亮 墨0.85 */
+const INDICATOR_TILE = 64; // medium 容器宽
+const indicatorR = Math.max(INDICATOR_TILE * 0.028, 1.25);
+
+// info 运行状态指示器样式配置（WacOS 度量）
 const INDICATOR_CONFIG: Record<
   DockRunningState,
   { width: number; height: number; opacity: number; radius: string }
@@ -17,22 +24,22 @@ const INDICATOR_CONFIG: Record<
     radius: '0',
   },
   [DockRunningState.Running]: {
-    width: 4,
-    height: 4,
-    opacity: 0.6,
+    width: indicatorR * 2,
+    height: indicatorR * 2,
+    opacity: 0.85,
     radius: '50%',
   },
   [DockRunningState.Minimized]: {
-    width: 6,
-    height: 2,
-    opacity: 0.7,
-    radius: '1px',
+    width: INDICATOR_TILE * 0.16 * 2,
+    height: Math.max(indicatorR * 0.8, 2),
+    opacity: 0.85,
+    radius: `${Math.max(indicatorR * 0.8, 2) / 2}px`,
   },
   [DockRunningState.Focused]: {
-    width: 12,
-    height: 3,
+    width: indicatorR * 2,
+    height: indicatorR * 2,
     opacity: 1.0,
-    radius: '1.5px',
+    radius: '50%',
   },
 };
 
@@ -63,18 +70,15 @@ export const AppIcon = ({
   // info WacOS 标签：reveal>0.9 时立即显示、无淡入（dock.rs:2005-2037）
   const [hovered, setHovered] = useState(false);
 
-  // info 指示器样式
+  // info 指示器样式（WacOS：Tahoe 暗 白0.85 / 亮 墨0.85，全部统一色）
   const indicatorStyle = useMemo(() => {
     if (runningState === DockRunningState.NotRunning) return null;
     const config = INDICATOR_CONFIG[runningState];
-    const isFocused = runningState === DockRunningState.Focused;
     return {
       width: config.width,
       height: config.height,
       borderRadius: config.radius,
-      backgroundColor: isFocused
-        ? 'var(--theme-accent)'
-        : 'var(--theme-text-primary)',
+      backgroundColor: 'var(--wacos-dock-indicator)',
       opacity: config.opacity,
     };
   }, [runningState]);

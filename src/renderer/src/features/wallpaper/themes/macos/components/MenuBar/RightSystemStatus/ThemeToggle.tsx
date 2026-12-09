@@ -6,6 +6,7 @@ import { SunOne, Moon, Platte as PaletteIcon } from '@icon-park/react';
 import { useMenubarPopupMutex } from '../../../hooks/useMenubarPopupMutex';
 import { useMacOSSettings } from '../../../hooks/useMacOSSettings';
 import { useMenuBarPopupLayout } from '../useMenuBarPopupLayout';
+import { MenuBarPill } from '../MenuBarPill';
 
 type Theme = 'light' | 'dark' | 'blue';
 
@@ -51,34 +52,23 @@ export const ThemeToggle = () => {
 
   return (
     <div className="relative">
-      {/* 主题切换按钮 */}
-      <motion.button
-        whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.95 }}
-        ref={anchorRef}
+      {/* 主题切换按钮（WacOS 菜单栏状态胶囊：hover/激活高亮，无卡片底） */}
+      <MenuBarPill
+        anchorRef={anchorRef}
+        active={isOpen}
+        ariaLabel="切换主题"
+        title={`当前主题: ${currentThemeConfig.label}`}
         onClick={() => {
           popupLayout.updateAnchorRect();
           toggle();
         }}
-        className="flex items-center space-x-2 px-3 h-8 rounded-lg transition-colors backdrop-blur-sm"
-        style={{
-          backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
-          border: '1px solid var(--theme-glass-border)',
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.backgroundColor = 'var(--theme-bg-tertiary)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.backgroundColor = 'var(--theme-glass-bg)';
-        }}
       >
         <div
           className={`w-5 h-5 rounded-full ${currentThemeConfig.color} flex items-center justify-center`}
-          title={`当前主题: ${currentThemeConfig.label}`}
         >
           {currentThemeConfig.icon}
         </div>
-      </motion.button>
+      </MenuBarPill>
 
       <AnimatePresence>
         {isOpen && (

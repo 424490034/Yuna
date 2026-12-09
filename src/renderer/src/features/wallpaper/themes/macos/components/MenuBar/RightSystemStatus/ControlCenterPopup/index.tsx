@@ -6,6 +6,7 @@ import { ControlCenterPanel } from './components/ControlCenterPanel';
 import { useControlCenterPopupState } from './hooks/useControlCenterPopupState';
 import { useMacOSSettings } from '../../../../hooks/useMacOSSettings';
 import { useMenuBarPopupLayout } from '../../useMenuBarPopupLayout';
+import { MenuBarPill } from '../../MenuBarPill';
 
 export const ControlCenterPopup = () => {
   const { menuBarPosition } = useMacOSSettings();
@@ -15,23 +16,17 @@ export const ControlCenterPopup = () => {
 
   return (
     <div className="relative">
-      <button
-        ref={anchorRef}
+      <MenuBarPill
+        anchorRef={anchorRef}
+        active={isOpen}
+        ariaLabel="控制中心"
         onClick={() => {
           popupLayout.updateAnchorRect();
           toggle();
         }}
-        className="h-full flex items-center px-2 rounded transition-colors hover:bg-white/10"
-        style={{ color: 'var(--theme-text-secondary)' }}
-        onMouseEnter={(e) =>
-          (e.currentTarget.style.color = 'var(--theme-text-primary)')
-        }
-        onMouseLeave={(e) =>
-          (e.currentTarget.style.color = 'var(--theme-text-secondary)')
-        }
       >
         <IconPack Comp={SettingTwo} size={16} />
-      </button>
+      </MenuBarPill>
 
       <AnimatePresence>
         {isOpen && (

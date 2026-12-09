@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { motion } from 'framer-motion';
 import type { IIconProps } from '@icon-park/react/lib/runtime';
 import { IconPack } from '../../../../../../../../../components/Icon';
@@ -25,8 +25,8 @@ export const ControlCenterToggleTile: React.FC<ControlCenterToggleTileProps> = (
 }) => (
   <Spinner loading={loading} style={{ height: '100%' }}>
     <motion.div
-      whileHover={{ scale: 1.04 }}
-      whileTap={{ scale: 0.98 }}
+      whileHover={{ scale: 1.03 }}
+      whileTap={{ scale: 0.97, transition: { type: 'spring' as const, stiffness: 158, damping: 21 } }}
       className="p-4 flex flex-col items-center justify-center cursor-pointer h-full"
       style={{
         borderRadius: 'var(--wacos-cc-tile-radius)',
