@@ -128,15 +128,7 @@ export const waitAssistantReply = async (
     const response = await chatFetch({
       data: { action: 'threads:messages', args: [threadId], yunaWinId: '' },
     });
-    /** 本轮新增助手消息 */
-    const assistants = readAssistantMessages(response);
-    if (assistants.length > currentBaseline) {
-      /** 落库原文（结构化 JSON 包络或纯文本） */
-      const raw = assistants[assistants.length - 1]?.content ?? '';
-      // info 结构化载荷扁平化为可读正文（工具轨迹不进气泡），纯文本原样返回
-      return flattenAssistantContent(raw);
-    }
-    /** 终态失败原因（失败/中止轮不会产出助手消息，立即上报不空等） */
+    /** 终态失败原因（失败/中止轮不会产出助手消息，且模型错误可能已写入助手消息，必须先于回复判定） */
     const failure = readSessionFailure(response);
     if (failure) {
       if (options.modelId && options.redispatch && !fallenBack) {
@@ -145,6 +137,14 @@ export const waitAssistantReply = async (
         continue;
       }
       throw new Error(failure);
+    }
+    /** 本轮新增助手消息 */
+    const assistants = readAssistantMessages(response);
+    if (assistants.length > currentBaseline) {
+      /** 落库原文（结构化 JSON 包络或纯文本） */
+      const raw = assistants[assistants.length - 1]?.content ?? '';
+      // info 结构化载荷扁平化为可读正文（工具轨迹不进气泡），纯文本原样返回
+      return flattenAssistantContent(raw);
     }
     await sleep(interval);
     elapsed += interval;

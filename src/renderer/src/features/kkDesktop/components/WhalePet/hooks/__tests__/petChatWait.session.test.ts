@@ -5,7 +5,7 @@
  * 只有宿主条目失败才算本轮失败；历史子任务失败必须被忽略。
  */
 
-import { readSessionFailure } from '../petChatWait';
+import { readSessionFailure, waitAssistantReply } from '../petChatWait';
 
 /** 构造 threads:messages 响应外壳 */
 const makeResponse = (agents: Record<string, unknown>) =>
@@ -50,5 +50,28 @@ describe('readSessionFailure 宿主条目判定', () => {
 
   it('无 agents 表返回 null', () => {
     expect(readSessionFailure({ data: {} } as never)).toBeNull();
+  });
+});
+
+/** 构造带助手消息的会话快照响应 */
+const makeFailureWithAssistant = (content: string, lastError?: string) =>
+  ({
+    data: {
+      messages: [{ role: 'assistant', content }],
+      agentSession: {
+        agents: { host: { status: 'failed', lastError, background: false } },
+      },
+    },
+  }) as never;
+
+describe('waitAssistantReply 失败优先于助手消息', () => {
+  it('模型错误已写入助手消息且宿主失败时上报真实原因而非报错正文', async () => {
+    const chatFetch = jest.fn().mockResolvedValue(makeFailureWithAssistant('429 配额超限', '模型不可用'));
+    await expect(waitAssistantReply(chatFetch as never, 'thread-1', 0)).rejects.toThrow('模型不可用');
+  });
+
+  it('宿主失败无错误文案时回落默认失败文案', async () => {
+    const chatFetch = jest.fn().mockResolvedValue(makeFailureWithAssistant('429 配额超限'));
+    await expect(waitAssistantReply(chatFetch as never, 'thread-1', 0)).rejects.toThrow('对话失败');
   });
 });
