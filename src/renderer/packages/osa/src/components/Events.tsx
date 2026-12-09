@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, loadSkills, useStore } from '../store'
+import { api, loadSkills, OSA_BASE, useStore } from '../store'
 import type { Bot, EventSource, EventTrigger, Routine, Scenario, SourceField } from '../types'
 import { t } from '../i18n'
 import { Icon } from '../icons'
@@ -19,7 +19,9 @@ export function useSources() {
   return list
 }
 
-export const hookUrl = (r: Routine) => r.event?.hook ? location.origin + r.event.hook : ''
+// 事件地址要经 nodeServer 的 /osa 反代才到得了 osa-server；页面自己在 vite/file origin 上，
+// 直接用 location.origin 会拼出 vite 或 file:// 的地址（实测 404）。
+export const hookUrl = (r: Routine) => r.event?.hook ? OSA_BASE() + '/osa' + r.event.hook : ''
 
 function Copy({ text }: { text: string }) {
   const [ok, setOk] = useState(false)
