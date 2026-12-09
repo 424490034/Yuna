@@ -51,6 +51,20 @@ describe('petChatMemory 记忆持久化', () => {
     expect(mem.listPetMemory('ghost')).toEqual([]);
   });
 
+  test('助手配图与动作字段随记忆持久化（空白值丢弃）', async () => {
+    const mem = await loadMemory();
+    mem.appendPetMemoryTurn('main', [
+      { ts: 5, role: 'user', text: '来点反应' },
+      { ts: 5, role: 'assistant', text: '好呀', meme: '开心', action: '女仆屈膝礼仪' },
+      { ts: 6, role: 'assistant', text: '纯文字', meme: '  ', action: '' },
+    ]);
+    expect(mem.listPetMemory('main')).toEqual([
+      { ts: 5, role: 'user', text: '来点反应' },
+      { ts: 5, role: 'assistant', text: '好呀', meme: '开心', action: '女仆屈膝礼仪' },
+      { ts: 6, role: 'assistant', text: '纯文字' },
+    ]);
+  });
+
   test('超长正文按上限截断（4000 字符）', async () => {
     const mem = await loadMemory();
     mem.appendPetMemory('main', { ts: 1, role: 'user', text: 'x'.repeat(5000) });

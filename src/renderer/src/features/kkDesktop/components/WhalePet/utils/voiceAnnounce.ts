@@ -4,6 +4,11 @@ import {
 	type PetVoiceCue,
 	type PlayVoiceCueOptions,
 } from './voiceCue';
+import {
+	beginBubbleVoiceHold,
+	endBubbleVoiceHold,
+	failBubbleVoiceHold,
+} from './bubbleVoiceHold';
 
 /** 语音播报内容分类 */
 export type VoiceAnnounceCategory =
@@ -98,11 +103,28 @@ export const announcePetVoice = (
 	/** 是否优先使用 TTS 音色 */
 	const ttsFirst = settings.voiceAnnounceSourcePriority === 'tts';
 	/** 调用当前 TTS（引擎回退由主进程统一处理；TTS 优先时等待结果以决定是否回退预录） */
-	const speak = (): Promise<boolean> =>
-		deps.speak(input.fallbackText, {
+	const speak = (): Promise<boolean> => {
+		// info 合成/播放期间挂起气泡（合成中转圈、播完再收、失败留静音角标）
+		beginBubbleVoiceHold(input.fallbackText);
+		const task = deps.speak(input.fallbackText, {
 			entry: 'pet',
 			awaitCompletion: ttsFirst,
 		});
+		// info 挂起收尾走独立分支，不改变返回 Promise 的时序（调用方的 then/catch 逻辑保持原样）
+		void task.then(
+			(ok) => {
+				if (ok) {
+					endBubbleVoiceHold(input.fallbackText);
+				} else {
+					failBubbleVoiceHold(input.fallbackText);
+				}
+			},
+			() => {
+				failBubbleVoiceHold(input.fallbackText);
+			},
+		);
+		return task;
+	};
 	/** 播放预录；预录优先时失败回退 TTS */
 	const playCue = (): void => {
 		if (!input.cue) {

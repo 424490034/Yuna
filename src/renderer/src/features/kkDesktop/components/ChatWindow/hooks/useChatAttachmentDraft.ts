@@ -11,7 +11,7 @@ import {
 } from '../../WhalePet/hooks/usePetAttachment';
 import type { PetChatAttachment } from '../../WhalePet/hooks/petChatModel';
 
-/** 待发送附件（含展示名） */
+/** 待发送附件（含展示名与像素尺寸） */
 export interface PendingChatAttachment {
   /** 原始文件名（界面展示） */
   name: string;
@@ -19,6 +19,10 @@ export interface PendingChatAttachment {
   ref: PetAttachmentRef;
   /** 本地缩略图预览地址 */
   previewUrl: string;
+  /** 像素宽（读取失败为 0） */
+  width: number;
+  /** 像素高（读取失败为 0） */
+  height: number;
 }
 
 /** hook 返回值 */
@@ -79,7 +83,14 @@ export const useChatAttachmentDraft = (): ChatAttachmentDraftController => {
       const seq = acceptSeqRef.current;
       const previewUrl = URL.createObjectURL(file);
       previewRef.current = previewUrl;
-      void attachment.saveFromFile(file).then((ref) => {
+      // info 读取像素尺寸（预览条展示 W×H；失败按 0 处理，不阻断发送）
+      const size = new Promise<{ width: number; height: number }>((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+        image.onerror = () => resolve({ width: 0, height: 0 });
+        image.src = previewUrl;
+      });
+      void Promise.all([attachment.saveFromFile(file), size]).then(([ref, dims]) => {
         if (seq !== acceptSeqRef.current) {
           return;
         }
@@ -87,7 +98,13 @@ export const useChatAttachmentDraft = (): ChatAttachmentDraftController => {
           revokePreview();
           return;
         }
-        setPending({ name: file.name, ref, previewUrl });
+        setPending({
+          name: file.name,
+          ref,
+          previewUrl,
+          width: dims.width,
+          height: dims.height,
+        });
       });
     },
     [attachment, revokePreview],

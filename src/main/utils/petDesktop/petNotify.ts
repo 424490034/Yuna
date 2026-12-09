@@ -2,10 +2,13 @@
 // info 门禁三档：系统通知总开关 → 前台免打扰（ide 窗口聚焦时静默）→ 展示
 
 import { BrowserWindow } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
 import { winNotification } from '../ElectronNotification';
 import { aiLogger } from '../logger';
 import { getPetSettingsStore } from './petSettingsStore';
 import { isPetChatThreadId } from './petThreadConstants';
+import { resolveAppAssetsRoot } from './petAssetPaths';
 
 export { isPetChatThreadId };
 
@@ -20,6 +23,8 @@ export interface PetNotifySource {
   body: string;
   /** 目标会话线程 id（空时不提供点击跳转） */
   threadId: string;
+  /** 收工是否成功（仅 work-end 使用；决定通知图标） */
+  ok?: boolean;
 }
 
 /** 通知展示内容（已归一与截断） */
@@ -50,6 +55,26 @@ const DEFAULT_TITLE: Record<PetNotifyKind, string> = {
 const DEFAULT_BODY: Record<PetNotifyKind, string> = {
   'work-end': '已收工',
   'waiting-input': '需要你输入或确认',
+};
+
+/** 通知图标文件名（按语义） */
+const NOTIFY_ICON_FILES = {
+  done: 'notify-done.png',
+  error: 'notify-error.png',
+  question: 'notify-question.png',
+} as const;
+
+/** 通知图标语义 */
+type NotifyIconKind = keyof typeof NOTIFY_ICON_FILES;
+
+/** 取通知图标绝对路径（缺失/异常返回 undefined，回退应用图标） */
+const resolveNotifyIcon = (kind: NotifyIconKind): string | undefined => {
+  try {
+    const file = path.join(resolveAppAssetsRoot(), 'pic', NOTIFY_ICON_FILES[kind]);
+    return fs.existsSync(file) ? file : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 /** 标题长度上限（超出追加省略号） */
@@ -166,9 +191,15 @@ const showPetNotification = (kind: PetNotifyKind, source: PetNotifySource): bool
     const content = buildPetNotifyPayload(kind, source);
     const threadId = source.threadId.trim();
     const clickable = settings.clickToIde !== false && threadId.length > 0;
+    /** 通知图标语义（收工按成功/失败、等待输入用问号） */
+    const iconKind: NotifyIconKind =
+      kind === 'waiting-input' ? 'question' : source.ok === false ? 'error' : 'done';
+    /** 图标路径（缺失回退应用图标） */
+    const icon = resolveNotifyIcon(iconKind);
     winNotification({
       title: content.title,
       body: content.body,
+      ...(icon ? { icon } : {}),
       ...(clickable
         ? {
             onClick: () => {

@@ -15,7 +15,6 @@ import type {
   IdeOpenWindowParams,
   OsaWindowApi,
   PetInstanceStateSnapshot,
-  SurfaceJumpIntent,
   TerminalIntegrationWindowApi,
   ElectronStore,
 } from './preload';
@@ -216,7 +215,7 @@ export function injectBrowserMock(): void {
         warn('pet.wakeWindow');
         return { petX: null, petY: null };
       },
-      setWindowSize: async (_payload: { size?: number; board?: boolean; tasks?: boolean }) => {
+      setWindowSize: async (_payload: { size?: number; board?: boolean; tasks?: boolean; chat?: boolean }) => {
         warn('pet.setWindowSize');
         return false;
       },

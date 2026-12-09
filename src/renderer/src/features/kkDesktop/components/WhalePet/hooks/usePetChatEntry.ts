@@ -11,7 +11,6 @@ import type { PetSettings } from '../../../../../../../main/utils/petDesktop/pet
 import { usePetChatMemoryRpc, usePetChatRpc } from '../../../../../apis/ai/petDesktop';
 import { DEFAULT_ANIMATIONS, type PetAnimations } from '../consts/animationConfig';
 import {
-  parseMemeManifest,
   resolvePetPersona,
   type PetChatAttachment,
   type PetChatReply,
@@ -19,7 +18,7 @@ import {
 } from './petChatModel';
 import { usePetChat } from './usePetChat';
 import { runPetChatTurn } from './petChatSession';
-import memeManifestRaw from '../../../assets/memes/memes.json';
+import { resolveMemeManifest } from './packRegistry';
 import { PET_CHAT_REPLY_EVENT, type PetChatReplyDetail } from '../petMenuModel';
 
 /** 忙态轻提示（上一句还没说完时再次触发，不渲染成错误气泡） */
@@ -97,14 +96,8 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
   const [, memoryFetch] = usePetChatMemoryRpc();
   /** 对话 RPC（线程派发/历史读取复用 ide 对话路由） */
   const [, chatFetch] = usePetChatRpc();
-  /** 表情包清单（包内有 memes 索引时优先按包取；否则回落静态 memes.json） */
-  const memes = useMemo<PetMemeManifest>(() => {
-    /** 包内贴纸索引（名称 → 描述） */
-    const packIndex = packMemes ?? {};
-    return Object.keys(packIndex).length > 0
-      ? parseMemeManifest(packIndex)
-      : parseMemeManifest(memeManifestRaw);
-  }, [packMemes]);
+  /** 表情包清单（包内有 memes 索引时优先按包取；否则回落内置 memes 清单） */
+  const memes = useMemo<PetMemeManifest>(() => resolveMemeManifest(packMemes), [packMemes]);
   /** 动作清单（categories 语义池去重；chatAnimationEnabled 时交给模型并解析回复标签） */
   const actions = useMemo<string[]>(() => {
     /** 动作名去重集合（保留声明顺序） */
@@ -139,7 +132,7 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
     envLine,
     memoryRounds: settingsRef.current?.ai?.chatMemoryRounds ?? 10,
     actions,
-    imageEnabled: settingsRef.current?.ai?.chatImageEnabled === true,
+    imageEnabled: settingsRef.current?.ai?.chatImageEnabled !== false,
     imageLimit: settingsRef.current?.ai?.chatImageLimit ?? 20,
     memes,
   });
@@ -205,7 +198,7 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
           memoryRounds: settingsRef.current?.ai?.chatMemoryRounds ?? 10,
           actions,
           animationEnabled: settingsRef.current?.ai?.chatAnimationEnabled !== false,
-          imageEnabled: settingsRef.current?.ai?.chatImageEnabled === true,
+          imageEnabled: settingsRef.current?.ai?.chatImageEnabled !== false,
           imageLimit: settingsRef.current?.ai?.chatImageLimit ?? 20,
           memes,
           storedHistory,

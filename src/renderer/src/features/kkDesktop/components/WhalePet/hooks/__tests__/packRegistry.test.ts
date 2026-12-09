@@ -20,6 +20,8 @@ import {
   resolvePackWorkStatusTexts,
   resolvePackMemes,
   resolvePackMemeUrl,
+  resolveMemeManifest,
+  resolveMemeImageUrl,
   type PetPackView,
 } from '../packRegistry';
 import { DEFAULT_ANIMATIONS } from '../../consts/animationConfig';
@@ -155,5 +157,36 @@ describe('packRegistry 人设与贴纸取用', () => {
       元气问候: '打招呼 元气',
       委屈叹气: '失败 沮丧',
     });
+  });
+});
+
+describe('内置表情清单与图片 URL 兜底', () => {
+  /** 带 memes 的 pack 视图 */
+  const memePack: PetPackView = {
+    ...makePack('sister', true),
+    config: { ...makePack('sister', true).config, memes: { 元气问候: '打招呼' } },
+  };
+
+  it('pack 无 memes 时回落到内置 27 张清单', () => {
+    const manifest = resolveMemeManifest(undefined);
+    expect(manifest.entries).toHaveLength(27);
+    expect(manifest.entries.some((entry) => entry.name === 'Ciallo')).toBe(true);
+  });
+
+  it('pack 有 memes 时优先用 pack 清单', () => {
+    expect(resolveMemeManifest({ 元气问候: '打招呼' }).entries).toEqual([
+      { name: '元气问候', description: '打招呼' },
+    ]);
+  });
+
+  it('图片 URL 包内优先，未收录回落内置 main 贴纸', () => {
+    syncPetPacks([memePack]);
+    expect(resolveMemeImageUrl('sister', '元气问候')).toBe(
+      '/pet-meme/sister/%E5%85%83%E6%B0%94%E9%97%AE%E5%80%99.png',
+    );
+    expect(resolveMemeImageUrl('main', 'Ciallo')).toBe(
+      `/pet-meme/main/${encodeURIComponent('Ciallo')}.png`,
+    );
+    expect(resolveMemeImageUrl('main', '不存在的贴纸')).toBeNull();
   });
 });

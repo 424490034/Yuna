@@ -245,6 +245,8 @@ export interface PetChatMemoryResponse {
   messages?: PetChatMemoryMessage[];
   /** 已删宠物残留实例 id（memory:residual） */
   petIds?: string[];
+  /** 已删宠物残留明细（memory:residual；实例 id + 消息条数） */
+  orphans?: Array<{ petId: string; messages: number }>;
   /** 专属线程 id（thread:get） */
   threadId?: string;
   /** 失败原因 */
@@ -286,6 +288,8 @@ export interface PetAttachmentResponse {
   sha256?: string;
   /** 附件绝对路径（resolve） */
   path?: string;
+  /** 附件 dataURL（dataUrl；历史面板展示用，已按发送预算压缩） */
+  dataUrl?: string;
   /** 失败原因（invalid-extension/too-large/source-unavailable/invalid-request/not-found 等） */
   error?: string;
 }

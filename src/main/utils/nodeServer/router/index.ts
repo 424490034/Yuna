@@ -463,6 +463,7 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   [NodeIPCServerUrl.PetAssetFile]: RequestRequestEnum.Get,
   // info 桌宠表情贴纸静态路由（GET，png 贴纸直接取）
   [NodeIPCServerUrl.PetMemeFile]: RequestRequestEnum.Get,
+  [NodeIPCServerUrl.PetAvatarFile]: RequestRequestEnum.Get,
 
   // info 语音讨论 SSE 事件流：仅 GET（EventSource 只支持 GET），首帧快照 + 经事件总线推增量
   [NodeIPCServerUrl.AiDiscussionEvents]: RequestRequestEnum.Get,

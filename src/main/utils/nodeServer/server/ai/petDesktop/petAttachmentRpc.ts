@@ -8,6 +8,8 @@
 import type { LogicFuncProps } from '../../../router';
 import {
   deletePetAttachment,
+  PET_ATTACHMENT_RELPATH_PREFIX,
+  readPetAttachmentDataUrl,
   resolvePetAttachment,
   savePetAttachment,
 } from '../../../../petDesktop/petAttachments';
@@ -98,14 +100,25 @@ export default async (requestData: PetAttachmentRpcProps) => {
       return { ok: true };
     }
     case 'attachment:resolve': {
-      /** 目标附件 id */
+      /** Ŀ�긽�� id */
       const attachmentId = asText(body.attachmentId);
       if (!attachmentId) {
         return { ok: false, error: 'invalid-request' };
       }
-      /** 绝对路径（不存在为 null） */
+      /** ����·����������Ϊ null�� */
       const absPath = await resolvePetAttachment(attachmentId);
       return absPath ? { ok: true, path: absPath } : { ok: false, error: 'not-found' };
+    }
+    case 'attachment:dataUrl': {
+      // info 历史面板展示用：把附件读成压缩后的 dataURL（含发送前预算压缩，避免大图占内存）
+      const attachmentId = asText(body.attachmentId);
+      if (!attachmentId) {
+        return { ok: false, error: 'invalid-request' };
+      }
+      const { dataUrl } = await readPetAttachmentDataUrl(
+        `${PET_ATTACHMENT_RELPATH_PREFIX}${attachmentId}`,
+      );
+      return dataUrl ? { ok: true, dataUrl } : { ok: false, error: 'not-found' };
     }
     default:
       return { ok: false, error: 'invalid-action' };

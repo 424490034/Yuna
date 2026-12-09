@@ -9,6 +9,8 @@ jest.mock('../../../../../petDesktop/petAttachments', () => ({
   savePetAttachment: jest.fn(),
   deletePetAttachment: jest.fn(),
   resolvePetAttachment: jest.fn(),
+  readPetAttachmentDataUrl: jest.fn(),
+  PET_ATTACHMENT_RELPATH_PREFIX: 'pet-attachments/',
 }));
 
 import petAttachmentRpc from '../petAttachmentRpc';
@@ -121,6 +123,37 @@ describe('petAttachmentRpc 动作分发', () => {
       ok: false,
       error: 'not-found',
     });
+  });
+
+  test('attachment:dataUrl 读取压缩后的 dataURL 供历史面板展示', async () => {
+    (attachments.readPetAttachmentDataUrl as jest.Mock).mockResolvedValueOnce({
+      dataUrl: 'data:image/png;base64,AAAA',
+      stale: false,
+    });
+    expect(await call({ action: 'attachment:dataUrl', attachmentId: 'a1b2c3d4e5f60718.png' })).toEqual({
+      ok: true,
+      dataUrl: 'data:image/png;base64,AAAA',
+    });
+    expect(attachments.readPetAttachmentDataUrl).toHaveBeenCalledWith(
+      'pet-attachments/a1b2c3d4e5f60718.png',
+    );
+
+    (attachments.readPetAttachmentDataUrl as jest.Mock).mockResolvedValueOnce({
+      dataUrl: null,
+      stale: false,
+    });
+    expect(await call({ action: 'attachment:dataUrl', attachmentId: 'missing.png' })).toEqual({
+      ok: false,
+      error: 'not-found',
+    });
+  });
+
+  test('attachment:dataUrl 缺少 id 拒绝', async () => {
+    expect(await call({ action: 'attachment:dataUrl' })).toEqual({
+      ok: false,
+      error: 'invalid-request',
+    });
+    expect(attachments.readPetAttachmentDataUrl).not.toHaveBeenCalled();
   });
 
   test('未知动作显式报错', async () => {

@@ -17,7 +17,7 @@ import {
   deletePetMemoryPairs,
   getPetThreadId,
   listPetMemory,
-  listResidualMemory,
+  listResidualMemoryDetailed,
   setPetThreadId,
   type PetChatMemoryMessage,
 } from '../../../../petDesktop/petChatMemory';
@@ -154,8 +154,13 @@ export default async (requestData: PetChatMemoryRpcProps) => {
     case 'memory:clear':
       clearPetMemory(petId);
       return { ok: true };
-    case 'memory:residual':
-      return { ok: true, petIds: listResidualMemory(asStringList(body.alivePetIds)) };
+    case 'memory:residual': {
+      /** 存活实例清单 */
+      const alivePetIds = asStringList(body.alivePetIds);
+      /** 残留明细（实例 id + 消息条数） */
+      const orphans = listResidualMemoryDetailed(alivePetIds);
+      return { ok: true, petIds: orphans.map((item) => item.petId), orphans };
+    }
     case 'memory:clearResidual':
       clearResidualMemory(asStringList(body.alivePetIds));
       return { ok: true };

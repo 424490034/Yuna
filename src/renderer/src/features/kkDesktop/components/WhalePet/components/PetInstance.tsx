@@ -6,6 +6,8 @@
  */
 import React, { forwardRef, memo, useCallback } from 'react';
 import styled from 'styled-components';
+import cursorGrab from '../../../assets/pic/cursor-grab.png';
+import cursorGrabbing from '../../../assets/pic/cursor-grabbing.png';
 import { PetBubble, type PetBubbleItem } from '../PetBubble';
 import { PetStage, type PetStageController, type PetStageProps } from '../PetStage';
 
@@ -71,6 +73,11 @@ const InstanceBox = styled.div`
   width: 100%;
   height: 100%;
   pointer-events: auto;
+  cursor: url(${cursorGrab}) 16 16, grab;
+
+  &:active {
+    cursor: url(${cursorGrabbing}) 16 16, grabbing;
+  }
 `;
 
 /** 单实例渲染（双缓冲舞台 + 气泡；pointer 事件经 props 透传给舞台） */

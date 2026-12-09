@@ -1515,6 +1515,8 @@ export enum NodeIPCServerUrl {
   PetAssetFile = '/pet-asset/:root/:file',
   // info 桌宠表情贴纸静态路由（GET /pet-meme/:root/:file，仅放行扫描登记的 memes 目录）
   PetMemeFile = '/pet-meme/:root/:file',
+  // info 桌宠头像静态路由（GET /pet-avatar/:root，服务扫描登记的 <root>-avatar.png）
+  PetAvatarFile = '/pet-avatar/:root',
   // info IDE 辅助模型批量翻译（键值文本 → 目标语言译文映射）
   IdeTranslate = '/ide/translate',
   // info IDE 语音朗读（文本入队）

@@ -14,6 +14,10 @@ export interface PetChatMessage {
   text: string;
   /** 附件引用（sha256 / 虚拟 relPath） */
   attachmentId?: string;
+  /** 该轮 AI 配的表情包名称（历史面板回放配图） */
+  meme?: string;
+  /** 该轮 AI 表演的动作名（历史面板重演动作） */
+  action?: string;
 }
 
 /** 发送附件（图片/文件引用；只影响本轮记忆不进气泡） */
@@ -75,10 +79,25 @@ export const resolvePetPersona = (layers: PetPersonaLayers): string => {
   return layers.default?.trim() || PET_DEFAULT_PERSONA;
 };
 
-/** 组装历史摘要（按追加顺序逐条「角色：正文」；空历史返回空串） */
+/** 历史里回填的配图/动作标记（只回填 assistant：让它记得自己前几轮配过哪张图、演过什么动作） */
+const historyMarkersOf = (message: PetChatMessage): string => {
+  if (message.role !== 'assistant') {
+    return '';
+  }
+  const lines: string[] = [];
+  if (message.action) {
+    lines.push(`[动作:${message.action}]`);
+  }
+  if (message.meme) {
+    lines.push(`[图:${message.meme}]`);
+  }
+  return lines.length > 0 ? `\n${lines.join('\n')}` : '';
+};
+
+/** 组装历史摘要（按追加顺序逐条「角色：正文」；助手条目回填配图/动作标记；空历史返回空串） */
 export const buildHistoryDigest = (messages: readonly PetChatMessage[]): string =>
   messages
-    .map((item) => `${item.role === 'user' ? '用户' : '桌宠'}：${item.text}`)
+    .map((item) => `${item.role === 'user' ? '用户' : '桌宠'}：${item.text}${historyMarkersOf(item)}`)
     .join('\n');
 
 /** 组装 systemPromptOverride（人设 + 记忆轮说明 + 历史摘要 + 当下环境行） */
@@ -150,6 +169,97 @@ export const trimMemoryRounds = (
   /** 窗口起点（第 N 个最近用户轮） */
   const start = userIndices[userIndices.length - rounds];
   return history.slice(start);
+};
+
+/** 表情包候选条目 */
+export interface PetMemeEntry {
+  /** 名称（配置键 = 图片文件名去扩展名） */
+  name: string;
+  /** 给模型看的描述 */
+  description: string;
+}
+
+/** 清单 → 候选条目（保留配置顺序） */
+export const memeEntries = (manifest: PetMemeManifest): PetMemeEntry[] =>
+  manifest.entries.map((entry) => ({ name: entry.name, description: entry.description }));
+
+/** 按「对话配图张数上限」截断候选池（0/非法=不限；池序即配置书写顺序） */
+export const limitMemeEntries = (entries: PetMemeEntry[], limit: number): PetMemeEntry[] => {
+  const count = Math.floor(Number(limit));
+  if (!Number.isFinite(count) || count <= 0) {
+    return entries;
+  }
+  return entries.slice(0, count);
+};
+
+/** 模型选图校验：只在池内命中时才认（防幻觉名称） */
+export const matchMeme = (entries: PetMemeEntry[], name: string): PetMemeEntry | undefined => {
+  const key = String(name ?? '').trim();
+  return key ? entries.find((entry) => entry.name === key) : undefined;
+};
+
+/** 配图标记：`[图:名称]` 附在回复末尾（容忍全角冒号与空白） */
+const IMAGE_TAG = /\[图[:：]\s*([^\]\n]+?)\s*\]\s*$/;
+
+/** 从模型回复里取配图（命中池内才采纳并剥离标记；否则正文原样保留） */
+export const extractChatImage = (
+  text: string,
+  entries: PetMemeEntry[],
+): { text: string; image?: string } => {
+  const match = IMAGE_TAG.exec(text);
+  if (!match) {
+    return { text };
+  }
+  const hit = matchMeme(entries, match[1] ?? '');
+  const body = text.slice(0, match.index).trim();
+  if (!hit || !body) {
+    return { text };
+  }
+  return { text: body, image: hit.name };
+};
+
+/** 表情包清单 → 给模型看的候选列表（一行一张：名称 + 描述） */
+export const memeCatalog = (entries: PetMemeEntry[]): string =>
+  entries.map((entry) => `- ${entry.name}：${entry.description}`).join('\n');
+
+/** 配图指令：附在 user 正文之后（模型自己就是宠物，旁白口吻它不会照做） */
+export const buildImageInstruction = (entries: PetMemeEntry[]): string =>
+  '\n\n[配图] 回复结尾可选附一张表情包给用户看，从下列清单里挑最贴合当前语境的：\n' +
+  memeCatalog(entries) +
+  '\n挑中就在回复最后另起一行写 [图:名称]（名称原样照抄）；没有合适的就完全不要写这个标记。';
+
+/** 动作指令：与配图指令并列附在 user 正文之后 */
+export const buildActionInstruction = (names: readonly string[]): string =>
+  '\n\n[动作] 回复结尾可选做一个动作给用户看，从下列清单里挑最贴合当前语境的：\n' +
+  names.map((name) => `- ${name}`).join('\n') +
+  '\n挑中就在回复最后另起一行写 [动作:名称]（名称原样照抄）；没有合适的就完全不要写这个标记。';
+
+/** 动作标记（全局正则带 lastIndex，复用会漏匹配：每次新建） */
+const ACTION_TAG = /\[动作[:：]\s*([^\]\n]+?)\s*\]/g;
+
+/** 从模型回复里取动作：所有标记都剥掉，只在命中白名单时采纳第一个 */
+export const extractChatAction = (
+  text: string,
+  names: readonly string[],
+): { text: string; action?: string } => {
+  let action: string | undefined;
+  let tagged = false;
+  const cleaned = text.replace(ACTION_TAG, (_tag, raw: string) => {
+    tagged = true;
+    const name = raw.trim();
+    if (action === undefined && names.includes(name)) {
+      action = name;
+    }
+    return '';
+  });
+  if (!tagged) {
+    return { text };
+  }
+  const body = cleaned
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+  return action === undefined ? { text: body } : { text: body, action };
 };
 
 /** 从 memes 清单按回复关键词选图（上限 0=不限；无命中回落窗口首图） */

@@ -63,6 +63,7 @@ import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
 import PetChatMemoryRpcFunc from '../../server/ai/petDesktop/petChatMemoryRpc';
 import petAssetFile from '../../server/ai/petDesktop/petAssets';
 import petMemeFile from '../../server/ai/petDesktop/petMemes';
+import petAvatarFile from '../../server/ai/petDesktop/petAvatar';
 import PetEnvironmentFunc from '../../server/ai/petDesktop/petEnvironment';
 import PetAttachmentRpcFunc from '../../server/ai/petDesktop/petAttachmentRpc';
 import PetTodosRpcFunc from '../../server/ai/petDesktop/petTodosRpc';
@@ -183,6 +184,7 @@ export default {
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
   // info 桌宠表情贴纸静态路由（GET）
   [NodeIPCServerUrl.PetMemeFile]: petMemeFile,
+  [NodeIPCServerUrl.PetAvatarFile]: petAvatarFile,
 
   // 本地模型管理
   [NodeIPCServerUrl.LocalModelStatus]: LocalModelFunc.status,

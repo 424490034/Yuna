@@ -70,12 +70,20 @@ describe('isWhisperSkipScene', () => {
 });
 
 describe('buildWhisperInstruction', () => {
-  it('包含人设、碎碎念模式说明与环境行（空环境省略）', () => {
-    const prompt = buildWhisperInstruction('你是小鲸鱼', '上海 晴');
+  it('包含人设、名字、时间背景与环境行（空环境/空名字省略）', () => {
+    const prompt = buildWhisperInstruction(
+      '你是小鲸鱼',
+      '上海 晴',
+      '小鲸鱼',
+      new Date(2026, 0, 1, 10, 5),
+    );
     expect(prompt).toContain('你是小鲸鱼');
-    expect(prompt).toContain('碎碎念');
+    expect(prompt).toContain('你的名字是“小鲸鱼”');
+    expect(prompt).toContain('现在是 2026年1月1日');
     expect(prompt).toContain('当下：上海 晴');
-    expect(buildWhisperInstruction('', '')).not.toContain('当下：');
+    const bare = buildWhisperInstruction('', '', '', new Date(2026, 0, 1, 10, 5));
+    expect(bare).not.toContain('当下：');
+    expect(bare).not.toContain('你的名字是');
   });
 });
 
@@ -141,6 +149,34 @@ describe('usePetWhisper 触发链路', () => {
       await result.current.triggerWhisper(true);
     });
     expect(announce).toHaveBeenCalledWith('碎碎念一句');
+  });
+
+  it('有表情包时随机抽一张配图：气泡带配图标记，念出只念正文', async () => {
+    /** 气泡记录 */
+    const onSay = jest.fn();
+    /** 念出记录 */
+    const announce = jest.fn();
+    /** LLM 替身（记录送给模型的输入） */
+    const engine = makeEngine(true, '配图碎碎念');
+    const options = makeOptions({
+      onSay,
+      announce,
+      chat: engine,
+      memes: [{ name: '开心', description: '开心地笑' }],
+    });
+    const { result } = renderHook(() => usePetWhisper(options));
+
+    await act(async () => {
+      await result.current.triggerWhisper(true);
+    });
+
+    // info 送给模型的输入带该图的名称与描述，便于让正文贴合情绪
+    const prompt = (engine.send as jest.Mock).mock.calls[0][0] as string;
+    expect(prompt).toContain('开心');
+    expect(prompt).toContain('开心地笑');
+    // info 气泡带配图标记（PetBubble 解析为贴纸图），念出只念正文
+    expect(onSay).toHaveBeenCalledWith('配图碎碎念\n（配图：开心）');
+    expect(announce).toHaveBeenCalledWith('配图碎碎念');
   });
 
   it('enabled=false 不启动周期定时器', async () => {

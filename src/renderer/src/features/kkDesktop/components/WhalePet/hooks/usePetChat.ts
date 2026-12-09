@@ -106,7 +106,7 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
   /** 记忆轮数（显式入参优先） */
   const memoryRounds = options.memoryRounds ?? settingsRef.current?.ai?.chatMemoryRounds ?? 10;
   /** 是否允许配图 */
-  const imageEnabled = options.imageEnabled ?? settingsRef.current?.ai?.chatImageEnabled === true;
+  const imageEnabled = options.imageEnabled ?? settingsRef.current?.ai?.chatImageEnabled !== false;
   /** 单轮配图上限 */
   const imageLimit = options.imageLimit ?? settingsRef.current?.ai?.chatImageLimit ?? 20;
 

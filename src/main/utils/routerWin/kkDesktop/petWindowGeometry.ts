@@ -16,6 +16,9 @@ export const PET_BOARD_PANEL = { width: 592, height: 528 };
 /** 任务列表面板尺寸（左列表 + 右只读详情；预留渲染误差缓冲） */
 export const PET_TASKS_PANEL = { width: 880, height: 560 };
 
+/** 对话面板尺寸（宠物标签 + 历史轮次列表 + 输入区；预留渲染误差缓冲） */
+export const PET_CHAT_PANEL = { width: 720, height: 600 };
+
 /** 看板与宠物最小间距（px） */
 export const BOARD_PET_GAP_PX = 8;
 
@@ -259,3 +262,7 @@ export const planBoardLayout = (pet: Rect, workArea: WorkAreaRect): BoardLayoutP
 /** 规划任务列表面板布局（左列表 + 右只读详情） */
 export const planTasksLayout = (pet: Rect, workArea: WorkAreaRect): BoardLayoutPlan =>
   planPanelLayout(pet, workArea, PET_TASKS_PANEL);
+
+/** 规划对话面板布局（宠物标签 + 历史轮次 + 输入区） */
+export const planChatLayout = (pet: Rect, workArea: WorkAreaRect): BoardLayoutPlan =>
+  planPanelLayout(pet, workArea, PET_CHAT_PANEL);

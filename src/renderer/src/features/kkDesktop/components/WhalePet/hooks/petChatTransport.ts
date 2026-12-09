@@ -27,17 +27,13 @@ export const applyChatPolicy = async (
     animationEnabled: boolean;
   },
 ): Promise<string> => {
-  /** 动作清单说明（chatAnimationEnabled 时才交给模型） */
-  const actionLine =
-    params.animationEnabled && params.actions && params.actions.length > 0
-      ? `\n\n需要表演动作时，在回复末尾追加 [动作:名称]，可用名称：${params.actions.join('、')}。`
-      : '';
-  const systemPrompt = `${buildSystemPrompt(
+  // info 动作/配图指令统一附在用户正文之后（由 session 拼装），系统提示只承载人设与历史
+  const systemPrompt = buildSystemPrompt(
     params.persona,
     params.memoryRounds,
     params.envLine,
     params.historyDigest ?? '',
-  )}${actionLine}`;
+  );
   await memoryFetch({
     data: {
       action: 'policy:set',

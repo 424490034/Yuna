@@ -42,6 +42,8 @@ export type PetWindowController = {
   syncBoard: (open: boolean) => void;
   /** 同步任务面板模式窗口边界 */
   syncTasks: (open: boolean) => void;
+  /** 同步对话面板模式窗口边界 */
+  syncChat: (open: boolean) => void;
   /** 主进程铺放布局（null=未收到推送；board 为 null 表示宠物模式） */
   layout: BoardLayout | null;
 };
@@ -100,6 +102,11 @@ export const usePetWindow = (options: PetWindowOptions): PetWindowController => 
     window.electron?.pet.setWindowSize({ tasks: open }).catch(() => undefined);
   }, []);
 
+  /** 同步对话面板模式窗口边界 */
+  const syncChat = useCallback((open: boolean) => {
+    window.electron?.pet.setWindowSize({ chat: open }).catch(() => undefined);
+  }, []);
+
   /** 主进程铺放布局订阅（模式切换/首帧时刷新宠物与看板坐标） */
   const [layout, setLayout] = useState<BoardLayout | null>(null);
   useEffect(() => {
@@ -113,7 +120,7 @@ export const usePetWindow = (options: PetWindowOptions): PetWindowController => 
 
   /** 控制器引用稳定（syncBoard 等方法不变、layout 单独变化，避免调用方 effect 因对象新引用反复触发） */
   return useMemo(
-    () => ({ dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, syncTasks, layout }),
-    [dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, syncTasks, layout],
+    () => ({ dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, syncTasks, syncChat, layout }),
+    [dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, syncTasks, syncChat, layout],
   );
 };

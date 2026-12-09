@@ -35,6 +35,7 @@ jest.mock('../../../../../petDesktop/petChatMemory', () => ({
   getPetThreadId: jest.fn(() => ''),
   listPetMemory: jest.fn(() => []),
   listResidualMemory: jest.fn(() => []),
+  listResidualMemoryDetailed: jest.fn(() => []),
   setPetThreadId: jest.fn(),
 }));
 
@@ -130,10 +131,13 @@ describe('petChatMemoryRpc 动作分发', () => {
   });
 
   test('memory:residual / memory:clearResidual 以存活清单过滤', async () => {
-    (memory.listResidualMemory as jest.Mock).mockReturnValue(['ghost']);
+    (memory.listResidualMemoryDetailed as jest.Mock).mockReturnValue([
+      { petId: 'ghost', messages: 2 },
+    ]);
     expect(await call({ action: 'memory:residual', alivePetIds: ['main'] })).toEqual({
       ok: true,
       petIds: ['ghost'],
+      orphans: [{ petId: 'ghost', messages: 2 }],
     });
     await call({ action: 'memory:clearResidual', alivePetIds: ['main'] });
     expect(memory.clearResidualMemory).toHaveBeenCalledWith(['main']);

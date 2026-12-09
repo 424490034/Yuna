@@ -4,7 +4,16 @@
  * 与 React 解耦：入参为 RPC 调用器与本轮快照，便于单测；hook 只负责状态与卸载防护。
  */
 import type { PetChatMessage, PetChatReply } from './petChatModel';
-import { buildHistoryDigest, parseActionTag, pickMeme, trimMemoryRounds } from './petChatModel';
+import {
+  buildActionInstruction,
+  buildHistoryDigest,
+  buildImageInstruction,
+  extractChatAction,
+  extractChatImage,
+  limitMemeEntries,
+  memeEntries,
+  trimMemoryRounds,
+} from './petChatModel';
 import type { PetChatAttachment, PetMemeManifest } from './petChatModel';
 import type { PetChatFetcher, PetChatMemoryFetcher } from './petChatRpc';
 import {
@@ -86,6 +95,25 @@ export const runPetChatTurn = async (
   });
   /** 派发前助手消息基线（续跑插入消息不计入） */
   const baseline = await readAssistantCount(chatFetch, threadId);
+  // info 配图/动作指令附在用户正文之后（用户正文注入口径），
+  // info 记忆里仍只存用户原文，不把指令写进历史
+  /** 是否启用配图（开关开且池非空） */
+  const wantImage = params.imageEnabled && Boolean(params.memes && params.memes.entries.length > 0);
+  /** 对话选图候选池（按 chatImageLimit 截断） */
+  const pool = wantImage && params.memes
+    ? limitMemeEntries(memeEntries(params.memes), params.imageLimit)
+    : [];
+  /** 是否启用动作联动 */
+  const wantAction = params.animationEnabled && (params.actions?.length ?? 0) > 0;
+  /** 动作白名单 */
+  const actionNames = params.actions ?? [];
+  /** 本轮附加指令（配图在前、动作在后，与既有提示词位置约定一致） */
+  const instruction =
+    (pool.length > 0 ? buildImageInstruction(pool) : '') +
+    (wantAction ? buildActionInstruction(actionNames) : '');
+  /** 真正派发给模型的正文（用户原文 + 指令） */
+  const dispatchText = instruction ? `${params.text}${instruction}` : params.text;
+
   /** 附件引用 parts（随本轮派发；sha256 供主进程指纹校验） */
   const parts = params.attachment
     ? [
@@ -100,7 +128,7 @@ export const runPetChatTurn = async (
   /** 本轮派发参数 */
   const sendParams: { threadId: string; text: string; modelId?: string; parts?: unknown[] } = {
     threadId,
-    text: params.text,
+    text: dispatchText,
   };
   if (params.modelId) {
     sendParams.modelId = params.modelId;
@@ -124,13 +152,16 @@ export const runPetChatTurn = async (
       return readAssistantCount(chatFetch, threadId);
     },
   });
-  /** 动作解析（未给动作清单时标签原样保留） */
-  const parsed = parseActionTag(rawReply, params.actions ?? []);
-  /** 表情包配图 */
-  const image =
-    params.imageEnabled && params.memes
-      ? pickMeme(params.memes, parsed.text, params.imageLimit)
-      : null;
+  // info 先剥动作再剥配图（两种标记互不依赖；无效名称也会被剥，不留在用户可见文本里）
+  /** 动作解析（未开启动作联动时原样保留正文） */
+  const acted: { text: string; action?: string } = wantAction
+    ? extractChatAction(rawReply, actionNames)
+    : { text: rawReply };
+  /** 配图解析（模型选图，仅在池内命中才采纳） */
+  const picked: { text: string; image?: string } =
+    pool.length > 0 ? extractChatImage(acted.text, pool) : { text: acted.text };
+  /** 配图名称 */
+  const image = picked.image ?? null;
   /** 本轮两条记忆（同 ts 成对原子写入） */
   const userMessage: PetChatMessage = {
     ts,
@@ -138,15 +169,22 @@ export const runPetChatTurn = async (
     text: params.text,
     ...(params.attachment ? { attachmentId: params.attachment.attachmentId } : {}),
   };
-  const assistantMessage: PetChatMessage = { ts, role: 'assistant', text: rawReply };
+  // info 记忆存干净正文 + 配图/动作字段：历史面板据 meme 展示配图、据 action 支持动作重演
+  const assistantMessage: PetChatMessage = {
+    ts,
+    role: 'assistant',
+    text: picked.text,
+    ...(image ? { meme: image } : {}),
+    ...(acted.action ? { action: acted.action } : {}),
+  };
   await memoryFetch({
     data: { action: 'memory:appendTurn', petId, messages: [userMessage, assistantMessage] },
   });
   return {
     reply: {
       ok: true,
-      text: parsed.text,
-      ...(parsed.action ? { action: parsed.action } : {}),
+      text: picked.text,
+      ...(acted.action ? { action: acted.action } : {}),
       ...(image ? { image } : {}),
     },
     messages: [userMessage, assistantMessage],

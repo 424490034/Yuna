@@ -29,7 +29,8 @@ import {
   type PetChatOpenDetail,
   type PetRefreshDetail,
 } from './petMenuModel';
-import { ChatWindow } from '../ChatWindow';
+import { ChatPanel } from '../ChatPanel';
+import type { ChatPanelPetView } from '../ChatPanel/types';
 import { TodoPanel } from './TodoPanel';
 import { usePetTodoReminders } from './hooks/usePetTodoReminders';
 import { usePetMenuItems } from './hooks/usePetMenuItems';
@@ -55,6 +56,7 @@ import { usePetApiLockState } from './hooks/usePetApiLockState';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 import {
   resolveInstanceAnimations,
+  resolveMemeManifest,
   resolvePackMemes,
   resolvePackPersonaPrompt,
   resolvePackSleepPhrases,
@@ -311,6 +313,35 @@ export const WhalePet: React.FC = () => {
   /** 主实例 id（编排实例 = 可见列表首只） */
   const primaryPetId = petInstances[0]?.id ?? 'main';
 
+  /** 存活实例 id 清单（对话残留清理依据；内容变化才影响面板重取） */
+  const alivePetIds = useMemo(() => petInstances.map((pet) => pet.id), [petInstances]);
+
+  /** 对话面板宠物视图（标签名/包根/实例人设） */
+  const chatPetViews = useMemo<ChatPanelPetView[]>(
+    () =>
+      petInstances.map((pet) => {
+        /** 实例配置（取展示名/人设） */
+        const config = pets.find((item) => item.id === pet.id);
+        return {
+          id: pet.id,
+          label: config?.name?.trim() || (pet.id === primaryPetId ? '主宠物' : pet.id),
+          packRoot: pet.packRoot ?? 'main',
+          whisperPrompt: config?.whisperPrompt,
+        };
+      }),
+    [petInstances, pets, primaryPetId],
+  );
+
+  /** 对话面板实例 → 包级人设（三层第二层） */
+  const chatPackPersonas = useMemo(() => {
+    /** 输出映射 */
+    const out: Record<string, string> = {};
+    for (const pet of petInstances) {
+      out[pet.id] = resolvePackPersonaPrompt(pet.packRoot ?? 'main', packs);
+    }
+    return out;
+  }, [petInstances, packs]);
+
   /** 主实例素材包根（人设/台词/贴纸按包自动接管；缺省 main 走内置） */
   const primaryPackRoot = useMemo(
     () => pets.find((pet) => pet.id === primaryPetId)?.packRoot ?? 'main',
@@ -344,6 +375,16 @@ export const WhalePet: React.FC = () => {
   const packMemes = useMemo(
     () => resolvePackMemes(primaryPackRoot, packs),
     [primaryPackRoot, packs],
+  );
+
+  /** 碎碎念配图候选池（包内 memes 优先，否则内置 27 张；随机抽一张让模型贴合情绪） */
+  const whisperMemes = useMemo(
+    () =>
+      resolveMemeManifest(packMemes).entries.map((entry) => ({
+        name: entry.name,
+        description: entry.description,
+      })),
+    [packMemes],
   );
 
   /** 主实例包内动画清单（动作标签/睡姿等随包接管；未登记包回落内置清单） */
@@ -512,9 +553,12 @@ export const WhalePet: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [petSize, skin]);
 
-  /** 面板开关（看板/任务列表/待办/对话窗互斥）→ 同步窗口边界（仅开关值触发） */
+  /** 面板开关（看板/任务列表/待办/对话面板互斥）→ 同步窗口边界（仅开关值触发） */
   useEffect(() => {
-    if (tasksOpen) {
+    if (chatOpen) {
+      // info 对话面板独立窗口规格（720x600，容纳标签/历史/输入区）
+      petWindow.syncChat(true);
+    } else if (tasksOpen) {
       petWindow.syncTasks(true);
     } else if (boardOpen || todosOpen) {
       // info 待办面板尺寸接近看板，复用看板窗口规格（任务面板窗口过大）
@@ -522,9 +566,9 @@ export const WhalePet: React.FC = () => {
     } else {
       petWindow.syncBoard(false);
     }
-    // info syncBoard/syncTasks 引用稳定，仅按开关值触发
+    // info syncBoard/syncTasks/syncChat 引用稳定，仅按开关值触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardOpen, tasksOpen, todosOpen]);
+  }, [boardOpen, tasksOpen, todosOpen, chatOpen]);
 
   /** 对话窗打开事件消费（T 键与右键「对话」统一派发，此处落地开关与归属实例） */
   useEffect(() => {
@@ -534,6 +578,7 @@ export const WhalePet: React.FC = () => {
       setChatPetId(detail?.petId || primaryPetId);
       setBoardOpen(false);
       setTasksOpen(false);
+      setTodosOpen(false);
       setChatOpen(true);
     };
     window.addEventListener(PET_CHAT_OPEN_EVENT, handleChatOpen);
@@ -599,11 +644,12 @@ export const WhalePet: React.FC = () => {
     setContextMenu(null);
   }, []);
 
-  /** 看板/任务面板/待办面板外部点击关闭 */
+  /** 看板/任务面板/待办面板/对话面板外部点击关闭 */
   const handleBoardClose = useCallback(() => {
     setBoardOpen(false);
     setTasksOpen(false);
     setTodosOpen(false);
+    setChatOpen(false);
   }, []);
 
   /** 任务面板关闭 */
@@ -720,15 +766,9 @@ export const WhalePet: React.FC = () => {
     return { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge };
   }, [driverSnapshot, petWindow.layout, petEdge]);
 
-  /** 面板铺放坐标（看板/任务列表/待办互斥，共用主进程推送槽） */
+  /** 面板铺放坐标（看板/任务列表/待办/对话面板互斥，共用主进程推送槽） */
   const panelLayout =
-    boardOpen || tasksOpen || todosOpen ? petWindow.layout?.board ?? null : null;
-
-  /** 对话弹框锚点（跟随宠物实时位置避让） */
-  const chatPetAnchor = useMemo(
-    () => ({ x: petLayout.x, y: petLayout.y, size: petEdge }),
-    [petLayout, petEdge],
-  );
+    boardOpen || tasksOpen || todosOpen || chatOpen ? petWindow.layout?.board ?? null : null;
 
   /** 多实例视图数据（driver 快照换算左上角 + 实例边长；未就绪回退主实例 petLayout） */
   const instanceViews = useMemo(
@@ -964,6 +1004,8 @@ export const WhalePet: React.FC = () => {
     // info 自检未完成时音量为 0（门禁内静默），拿到状态后恢复解析音量
     voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
     animations: packAnimations,
+    // info 碎碎念随机抽表情包配图（带图碎碎念；图由气泡标记渲染）
+    memes: whisperMemes,
     onSay: animation.showMessage,
     playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
     // info 三层人设第二层：包内人设优先（随皮肤自动接管），未配包人设时回落设置页全局默认
@@ -1627,7 +1669,7 @@ export const WhalePet: React.FC = () => {
   return (
     <PetRoot>
       {/* 📊 看板/任务面板/待办面板打开时的外部点击遮罩（data-pet-hit：模态化并集窗口，点击面板与宠物以外区域即关闭） */}
-      {(boardOpen || tasksOpen || todosOpen) && (
+      {(boardOpen || tasksOpen || todosOpen || chatOpen) && (
         <BoardBackdrop onClick={handleBoardClose} data-pet-hit />
       )}
       {/* 📊 用量看板弹层（主进程规划铺放坐标：头顶→左右→脚下） */}
@@ -1652,13 +1694,21 @@ export const WhalePet: React.FC = () => {
           onClose={handleTasksClose}
         />
       )}
-      {/* 💬 对话窗浮层（桌宠窗内挂载，禁止挂 body；坐标取主进程铺放槽并兜底） */}
-      <ChatWindow
-        petId={chatPetId}
-        open={chatOpen}
-        onClose={handleChatClose}
-        pet={chatPetAnchor}
-      />
+      {/* 💬 对话面板（桌宠窗内挂载，禁止挂 body；主进程 chat 面板窗口规格 + 铺放坐标） */}
+      {chatOpen && panelLayout && (
+        <ChatPanel
+          open={chatOpen}
+          x={panelLayout.x}
+          y={panelLayout.y}
+          petViews={chatPetViews}
+          initialPetId={chatPetId}
+          alivePetIds={alivePetIds}
+          memoryRounds={settings?.ai?.chatMemoryRounds ?? 10}
+          packPersonas={chatPackPersonas}
+          voiceEnabled={settings?.enabled !== false && settings?.voiceAnnounceEnabled !== false}
+          onClose={handleChatClose}
+        />
+      )}
       {/* ✅ 待办面板弹层（新增 + 两行滚动列表 + 勾选 + 两次确认删除） */}
       {todosOpen && panelLayout && (
         <TodoPanel

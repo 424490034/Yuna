@@ -414,7 +414,10 @@ export function pushCurrentWorkState(): void {
     if (!win || win.isDestroyed()) {
       return;
     }
-    const runningIds = getIdeRunningTurnSummaries().map((t) => t.threadId);
+    // info 桌宠自身对话/碎碎念线程（pet-desktop-*）不是 IDE 工作，不得补发工作态
+    const runningIds = getIdeRunningTurnSummaries()
+      .map((t) => t.threadId)
+      .filter((threadId) => !isPetChatThreadId(threadId));
     if (runningIds.length === 0) {
       return;
     }
@@ -467,7 +470,11 @@ const seedSettledSubTasks = (): void => {
 const pollOnce = (): void => {
   try {
     // info 单 tick 内快照只读一次，运行轮摘要只取一次（防重复读取）
-    const runningTurns = getIdeRunningTurnSummaries();
+    // info 剔除桌宠自身对话/碎碎念线程：其 LLM 轮次不是 IDE 工作，否则会触发工作动画并用
+    // info 工作输出/收工对话覆盖碎碎念/对话气泡
+    const runningTurns = getIdeRunningTurnSummaries().filter(
+      (turn) => !isPetChatThreadId(turn.threadId),
+    );
     const runningIds = runningTurns.map((t) => t.threadId);
 
     // info 无桌宠窗口时仅维护状态基线，不做快照读取与推送
@@ -537,6 +544,7 @@ const pollOnce = (): void => {
           title: workEndTitle,
           body: workEndSummary,
           threadId: lastThreadId,
+          ok: lastEntry ? lastEntry.status === 'completed' : true,
         });
       }
       // info 用量统计启用时随收工推送报表（看板数据源）
@@ -563,6 +571,10 @@ const pollOnce = (): void => {
     if (runningIds.length > 0 || waitingNotifiedThreads.size > 0) {
       const agentSessions = readSnapshot().agentSessions;
       for (const [threadId, entry] of Object.entries(agentSessions)) {
+        // info 桌宠自身对话/碎碎念线程不视为等待 IDE 输入
+        if (isPetChatThreadId(threadId)) {
+          continue;
+        }
         if (entry.status !== 'waiting_input') {
           waitingNotifiedThreads.delete(threadId);
           continue;
@@ -619,6 +631,10 @@ const pollOnce = (): void => {
     try {
       const agentSessions = readSnapshot().agentSessions;
       for (const threadId of Object.keys(agentSessions)) {
+        // info 桌宠自身对话/碎碎念线程不产生子任务完成气泡
+        if (isPetChatThreadId(threadId)) {
+          continue;
+        }
         const views = listSubAgentSnapshotViews(threadId);
         for (const view of views) {
           if (!isSettledSubTask(view.status) || settledSubTasks.has(view.id)) {
@@ -665,7 +681,10 @@ export function initPetIdeEventBridge(): void {
     return;
   }
   started = true;
-  prevRunningIds = getIdeRunningTurnSummaries().map((t) => t.threadId);
+  // info 基线同样剔除桌宠自身对话线程，避免其收尾被误判为「收工」
+  prevRunningIds = getIdeRunningTurnSummaries()
+    .map((t) => t.threadId)
+    .filter((threadId) => !isPetChatThreadId(threadId));
   // info 先把历史终态子任务写入基线，避免 IDE 刚启动就补发旧完成气泡
   seedSettledSubTasks();
   pollTimer = setInterval(pollOnce, POLL_INTERVAL_MS);

@@ -197,6 +197,16 @@ describe('表情贴纸目录登记与取图', () => {
     expect(resolveMemeFilePath('pig', '开心.png')).toBeNull();
   });
 
+  it('存在 main-memes/ 时登记为 main 根（内置默认表情）', () => {
+    fs.mkdirSync(path.join(builtinRoot, 'main-memes'), { recursive: true });
+    fs.writeFileSync(path.join(builtinRoot, 'main-memes', 'Ciallo.png'), 'png', 'utf-8');
+    scanPetPacks(userDataRoot, builtinRoot);
+    expect(hasMemeDir('main')).toBe(true);
+    const memePath = resolveMemeFilePath('main', 'Ciallo.png');
+    expect(memePath).not.toBeNull();
+    expect(fs.existsSync(memePath as string)).toBe(true);
+  });
+
   it('贴纸取图同样拒绝穿越与非存在文件', () => {
     writePack(userDataRoot, 'pig', buildConfig(['pig']), ['idle.webm']);
     fs.mkdirSync(path.join(userDataRoot, 'pig-memes'));

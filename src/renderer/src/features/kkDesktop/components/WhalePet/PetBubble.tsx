@@ -3,8 +3,9 @@ import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { resolvePetAssetUrl } from './utils/assetUrl';
-import { resolvePackMemeUrl } from './hooks/packRegistry';
+import { resolveMemeImageUrl } from './hooks/packRegistry';
 import { splitMemeMarker } from './utils/memeMarker';
+import { useBubbleVoicePhase, type BubbleVoicePhase } from './utils/bubbleVoiceHold';
 
 /** 气泡显示时长（毫秒） */
 const BUBBLE_DURATION_MS = 3200;
@@ -71,13 +72,55 @@ const BubbleContent = styled.div`
   align-items: flex-start;
 `;
 
-/** 贴纸图片（限宽防撑破气泡；保持比例） */
-const BubbleMemeImage = styled.img`
+/** 贴纸图片（尺寸锚定气泡字号：宽 ≈ 7.47×字号，圆角/下边距随字号缩放） */
+const BubbleMemeImage = styled.img<{ $m: number }>`
   display: block;
-  max-width: 180px;
-  max-height: 180px;
-  border-radius: 8px;
-  object-fit: contain;
+  width: ${({ $m }) => $m * 7.4725}px;
+  max-width: 100%;
+  height: auto;
+  border-radius: ${({ $m }) => $m * 0.5714}px;
+  margin: 0 auto ${({ $m }) => $m * 0.3736}px;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+`;
+
+/** 语音状态角标（合成中转圈 / 失败静音；不参与文字排版、不撑高气泡） */
+const VoiceBadge = styled.span<{ $size: number; $phase: BubbleVoicePhase }>`
+  position: absolute;
+  right: ${({ $size }) => $size * 0.25}px;
+  bottom: ${({ $size }) => $size * 0.15}px;
+  width: ${({ $size }) => $size * 0.66}px;
+  height: ${({ $size }) => $size * 0.66}px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: ${({ $size }) => $size * 0.5}px;
+  line-height: 1;
+  opacity: ${({ $phase }) => ($phase === 'failed' ? 0.5 : 0.65)};
+  pointer-events: none;
+
+  ${({ $phase, $size }) =>
+    $phase === 'loading'
+      ? `
+        &::before {
+          content: '';
+          box-sizing: border-box;
+          width: ${$size * 0.5}px;
+          height: ${$size * 0.5}px;
+          border: 1.5px solid ${Color.BorderPrimary};
+          border-top-color: ${Color.TextColor};
+          border-radius: 50%;
+          animation: pet-bubble-voice-spin 0.8s linear infinite;
+        }
+      `
+      : ''}
+
+  @keyframes pet-bubble-voice-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
 `;
 
 /** 气泡组件入参（message 改为 FIFO 队列消费语义） */
@@ -130,6 +173,8 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
 
   /** 气泡文案（正文 + 贴纸标记） */
   const displayMessage = displayItem?.message ?? '';
+  // info 语音挂起态：合成中/失败时暂停自动收起（播完再收）
+  const voicePhase = useBubbleVoicePhase(displayMessage);
 
   /** 拆分配图标记后的气泡内容（正文 + 贴纸名） */
   const split = useMemo(() => splitMemeMarker(displayMessage), [displayMessage]);
@@ -137,7 +182,7 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
   const displayText = split.text;
   // info 贴纸地址每次渲染现算：注册表随快照异步刷新，memo 会锁住首帧的空结果
   const relativeMemeUrl = split.memeName
-    ? resolvePackMemeUrl(packRoot ?? 'main', split.memeName)
+    ? resolveMemeImageUrl(packRoot ?? 'main', split.memeName)
     : null;
   /** 改写为 nodeServer 绝对地址（取不到贴纸图时为空串，走文字标识兜底） */
   const memeUrl = relativeMemeUrl ? resolvePetAssetUrl(relativeMemeUrl) : '';
@@ -165,9 +210,9 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
     }
   }, [displayMessage]);
 
-  /** 展示项驻留计时（可点击 8s / 普通 3.2s）到点出队；override 只抢显示不打断队列老化节奏 */
+  /** 展示项驻留计时（可点击 8s / 普通 3.2s）到点出队；语音挂起期间暂停，播完再收 */
   useEffect(() => {
-    if (!displayItem) {
+    if (!displayItem || voicePhase) {
       return;
     }
     /** 驻留时长（可点击气泡阅读更久） */
@@ -176,7 +221,7 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
       setQueue((prev) => prev.slice(1));
     }, duration);
     return () => clearTimeout(timer);
-  }, [displayItem, onClick]);
+  }, [displayItem, onClick, voicePhase]);
 
   /** 文案/方位/配图变化时测量气泡实际尺寸 */
   useLayoutEffect(() => {
@@ -257,19 +302,24 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
       data-pet-hit
     >
       <BubbleContent>
-        {displayText}
-        {/* 贴纸真实渲染（包内无该图时退回文字标识，不出现空白行） */}
+        {/* 带图回复：图在正文上方；包内无该图时退回文字标识 */}
         {memeUrl ? (
           <BubbleMemeImage
             src={memeUrl}
             alt={split.memeName}
             draggable={false}
+            $m={scaledFont}
             onLoad={handleMemeLoad}
           />
-        ) : (
-          split.memeName && <span>{`（配图：${split.memeName}）`}</span>
-        )}
+        ) : null}
+        {displayText}
+        {!memeUrl && split.memeName ? <span>{`（配图：${split.memeName}）`}</span> : null}
       </BubbleContent>
+      {voicePhase ? (
+        <VoiceBadge $size={scaledFont} $phase={voicePhase} aria-hidden="true">
+          {voicePhase === 'failed' ? '🔇' : null}
+        </VoiceBadge>
+      ) : null}
     </BubbleShell>
   );
 };

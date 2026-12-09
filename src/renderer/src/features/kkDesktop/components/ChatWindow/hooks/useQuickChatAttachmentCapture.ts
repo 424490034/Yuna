@@ -28,8 +28,8 @@ export interface QuickChatAttachmentOptions {
 
 /** 附件与截屏控制器 */
 export interface QuickChatAttachmentController {
-  /** 待发送图片 */
-  pendingAttachment: { name: string; previewUrl: string } | null;
+  /** 待发送图片（含像素尺寸） */
+  pendingAttachment: { name: string; previewUrl: string; width: number; height: number } | null;
   /** 附件错误 */
   error: string;
   /** 是否截屏中 */
@@ -126,7 +126,12 @@ export const useQuickChatAttachmentCapture = (
   return useMemo(
     () => ({
       pendingAttachment: attachment.pending
-        ? { name: attachment.pending.name, previewUrl: attachment.pending.previewUrl }
+        ? {
+            name: attachment.pending.name,
+            previewUrl: attachment.pending.previewUrl,
+            width: attachment.pending.width,
+            height: attachment.pending.height,
+          }
         : null,
       error: attachment.error,
       capturing,

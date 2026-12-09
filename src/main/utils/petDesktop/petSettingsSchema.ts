@@ -143,8 +143,8 @@ export const DEFAULT_PET_AI: PetAiConfig = {
   chatModel: { provider: '', model: '' },
   whisperPromptDefault: '',
   chatMemoryRounds: 10,
-  chatImageEnabled: false,
-  whisperImageEnabled: false,
+  chatImageEnabled: true,
+  whisperImageEnabled: true,
   chatAnimationEnabled: true,
   chatImageLimit: 20,
 };

@@ -17,6 +17,10 @@ export interface PetChatMemoryMessage {
   text: string;
   /** 附件引用（sha256 / 虚拟 relPath；记忆只存 id 不存本体） */
   attachmentId?: string;
+  /** 该轮 AI 配的表情包名称（回放历史时用于展示对话气泡配图） */
+  meme?: string;
+  /** 该轮 AI 表演的动作名（回放历史时用于重演动作） */
+  action?: string;
 }
 
 /** 单只宠物记忆条目 */
@@ -86,10 +90,16 @@ const normalizeMessage = (raw: unknown): PetChatMemoryMessage | null => {
   if (!role || ts <= 0) {
     return null;
   }
-  /** 单条消息（附件引用可选） */
+  /** 单条消息（附件引用/配图/动作可选） */
   const message: PetChatMemoryMessage = { ts, role, text };
   if (typeof rec.attachmentId === 'string' && rec.attachmentId.trim()) {
     message.attachmentId = rec.attachmentId;
+  }
+  if (typeof rec.meme === 'string' && rec.meme.trim()) {
+    message.meme = rec.meme.trim();
+  }
+  if (typeof rec.action === 'string' && rec.action.trim()) {
+    message.action = rec.action.trim();
   }
   return message;
 };
@@ -172,6 +182,14 @@ export function clearPetMemory(petId: string): void {
   getStore().set('memories', memories);
 }
 
+/** 残留记忆条目（实例 id + 消息条数） */
+export interface PetResidualMemory {
+  /** 残留记忆键（实例 id 或派生命名空间） */
+  petId: string;
+  /** 消息条数 */
+  messages: number;
+}
+
 /** 列出已删除宠物的残留记忆实例 id（存活清单之外的实例；派生命名空间随宿主实例存活） */
 export function listResidualMemory(alivePetIds: string[]): string[] {
   /** 存活实例集合 */
@@ -181,6 +199,17 @@ export function listResidualMemory(alivePetIds: string[]): string[] {
   return Object.keys(memories).filter(
     (key) => !alive.has(memoryOwnerOf(key)) && (memories[key] ?? []).length > 0,
   );
+}
+
+/** 列出已删除宠物的残留记忆（附消息条数，供对话面板提示条展示） */
+export function listResidualMemoryDetailed(alivePetIds: string[]): PetResidualMemory[] {
+  /** 存活实例集合 */
+  const alive = new Set(alivePetIds.map((id) => id.trim()).filter(Boolean));
+  /** 记忆表快照 */
+  const memories = readMemories();
+  return Object.entries(memories)
+    .filter(([key, list]) => !alive.has(memoryOwnerOf(key)) && (list ?? []).length > 0)
+    .map(([key, list]) => ({ petId: key, messages: (list ?? []).length }));
 }
 
 /** 清理已删除宠物的残留记忆（保留存活实例及其派生命名空间） */

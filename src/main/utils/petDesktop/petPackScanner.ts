@@ -78,8 +78,10 @@ export interface PetPackEntry {
   root: string;
   config: PackConfig;
   animUrlBase: string;
-  /** 表情贴纸 URL 基址（/pet-meme/<root>；无 memes 目录时仍给出约定基址，取图 404） */
+  /** 表情贴纸 URL 基址（/pet-meme/<root>；无 memes 目录时以该约定地址取图 404） */
   memeUrlBase: string;
+  /** 头像 URL 基址（/pet-avatar/<root>；仅存在 `<root>-avatar.png` 时携带） */
+  avatarUrlBase?: string;
 }
 
 /** 扫描失败条目（root + 失败原因码） */
@@ -102,6 +104,9 @@ const animDirRegistry = new Map<string, string>();
 
 /** root → 表情贴纸目录绝对路径 注册表（存在 `<root>-memes/` 才登记；贴纸静态路由消费） */
 const memeDirRegistry = new Map<string, string>();
+
+/** root → 头像文件绝对路径 注册表（存在 `<root>-avatar.png` 才登记；头像静态路由消费） */
+const avatarFileRegistry = new Map<string, string>();
 
 /** 校验配置是否满足 PackConfig 最低结构（关键字段存在且类型正确） */
 function isValidPackConfig(value: unknown): value is PackConfig {
@@ -155,6 +160,11 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
   if (!fs.existsSync(baseDir) || !fs.statSync(baseDir).isDirectory()) {
     return;
   }
+  // info 内置 main 表情插图目录（assets/pet/main-memes）：注册为 main 根，供 /pet-meme/main/* 路由取图
+  const mainMemesDir = path.join(baseDir, 'main-memes');
+  if (fs.existsSync(mainMemesDir) && fs.statSync(mainMemesDir).isDirectory()) {
+    memeDirRegistry.set('main', mainMemesDir);
+  }
   for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
     const match = /^(.+)-animation$/.exec(entry.name);
     if (!match || !entry.isDirectory()) {
@@ -201,7 +211,19 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
     if (fs.existsSync(memeDir) && fs.statSync(memeDir).isDirectory()) {
       memeDirRegistry.set(root, memeDir);
     }
-    result.packs.push({ root, config: parsed, animUrlBase: `/pet-asset/${root}`, memeUrlBase: `/pet-meme/${root}` });
+    // info 头像文件（`<root>-avatar.png`）存在才登记；面板按 /pet-avatar/<root> 取图
+    const avatarFile = path.join(baseDir, `${root}-avatar.png`);
+    const hasAvatarFile = fs.existsSync(avatarFile) && fs.statSync(avatarFile).isFile();
+    if (hasAvatarFile) {
+      avatarFileRegistry.set(root, avatarFile);
+    }
+    result.packs.push({
+      root,
+      config: parsed,
+      animUrlBase: `/pet-asset/${root}`,
+      memeUrlBase: `/pet-meme/${root}`,
+      ...(hasAvatarFile ? { avatarUrlBase: `/pet-avatar/${root}` } : {}),
+    });
   }
   // info 第二遍：孤立 config 文件（缺 -animation/ 目录）显式报错
   for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
@@ -220,6 +242,7 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
 export function scanPetPacks(userDataRoot: string, builtinRoot: string): PetPackScanResult {
   animDirRegistry.clear();
   memeDirRegistry.clear();
+  avatarFileRegistry.clear();
   const result: PetPackScanResult = { packs: [], errors: [] };
   const takenIds = new Set<string>();
   scanBaseDir(builtinRoot, takenIds, result);
@@ -254,6 +277,24 @@ export function resolveAssetUrl(root: string, file: string): string | null {
 /** 表情贴纸目录是否已登记（贴纸静态路由放行判定） */
 export function hasMemeDir(root: string): boolean {
   return memeDirRegistry.has(root);
+}
+
+/** 头像文件是否已登记（头像静态路由放行判定） */
+export function hasAvatar(root: string): boolean {
+  return avatarFileRegistry.has(root);
+}
+
+/** root 已登记头像时返回头像文件绝对路径（不存在返回 null） */
+export function resolveAvatarFilePath(root: string): string | null {
+  const filePath = avatarFileRegistry.get(root);
+  if (!filePath) {
+    return null;
+  }
+  try {
+    return fs.statSync(filePath).isFile() ? filePath : null;
+  } catch {
+    return null;
+  }
 }
 
 /** root 已登记且文件名合法时，返回贴纸目录内目标文件的绝对路径（不存在返回 null） */

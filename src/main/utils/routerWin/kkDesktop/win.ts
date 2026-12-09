@@ -20,8 +20,10 @@ import {
   petWindowSize,
   planBoardLayout,
   planTasksLayout,
+  planChatLayout,
   PET_BOARD_PANEL,
   PET_TASKS_PANEL,
+  PET_CHAT_PANEL,
 } from './petWindowGeometry';
 import type { BoardLayoutPlan, WindowRect, WorkAreaRect } from './petWindowGeometry';
 import type { PetDesktopStatus } from './types';
@@ -60,8 +62,8 @@ let currentPetInWindow = { x: 0, y: 0 };
 /** 当前看板窗口内坐标（null=宠物模式；跳过重规划时重推用） */
 let currentPetBoard: { x: number; y: number } | null = null;
 
-/** 当前面板种类（board=用量看板 / tasks=任务列表；null=宠物模式） */
-let currentPetPanelKind: 'board' | 'tasks' | null = null;
+/** 当前面板种类（board=用量看板 / tasks=任务列表 / chat=对话面板；null=宠物模式） */
+let currentPetPanelKind: 'board' | 'tasks' | 'chat' | null = null;
 
 /** 主实例上次睡眠态（托盘「睡觉/起来」文案刷新判定） */
 let lastPetSleeping = false;
@@ -362,7 +364,7 @@ function registerPetWindowIpc(): void {
   // 窗口尺寸同步：宠物尺寸变化 / 看板或任务面板切换（同状态重复请求直接跳过，防渲染层 effect 抖动引发振荡）
   ipcMain.handle(
     IpcMainKey.PetSetWindowSize,
-    (_event, payload: { size?: number; board?: boolean; tasks?: boolean }): boolean => {
+    (_event, payload: { size?: number; board?: boolean; tasks?: boolean; chat?: boolean }): boolean => {
       if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
         return false;
       }
@@ -372,14 +374,21 @@ function registerPetWindowIpc(): void {
       /** 当前窗口边界；工作区按宠物所在显示器选择，避免面板/尺寸变化固定回主屏 */
       const currentBounds = kkDesktopWin.getBounds();
       const workArea = workAreaForPoint(currentPetScreenPoint(currentBounds));
-      /** 目标面板种类（task 优先；两者互斥） */
-      const panelKind: 'board' | 'tasks' | null = payload?.tasks
-        ? 'tasks'
-        : payload?.board
-          ? 'board'
-          : null;
+      /** 目标面板种类（对话/任务/看板互斥；同时只会有一种为真） */
+      const panelKind: 'board' | 'tasks' | 'chat' | null = payload?.chat
+        ? 'chat'
+        : payload?.tasks
+          ? 'tasks'
+          : payload?.board
+            ? 'board'
+            : null;
       if (panelKind) {
-        const panelSize = panelKind === 'tasks' ? PET_TASKS_PANEL : PET_BOARD_PANEL;
+        const panelSize =
+          panelKind === 'chat'
+            ? PET_CHAT_PANEL
+            : panelKind === 'tasks'
+              ? PET_TASKS_PANEL
+              : PET_BOARD_PANEL;
         const petModeSize = petWindowSize(petEdge);
         // info 同面板模式已生效时跳过重复规划，仅重推当前布局（渲染层可能刚挂载或状态已复位）
         if (
@@ -399,9 +408,11 @@ function registerPetWindowIpc(): void {
           height: petEdge,
         };
         const plan =
-          panelKind === 'tasks'
-            ? planTasksLayout(petRect, workArea)
-            : planBoardLayout(petRect, workArea);
+          panelKind === 'chat'
+            ? planChatLayout(petRect, workArea)
+            : panelKind === 'tasks'
+              ? planTasksLayout(petRect, workArea)
+              : planBoardLayout(petRect, workArea);
         applyBoardPlan(plan, panelKind);
         return true;
       }
@@ -415,7 +426,11 @@ function registerPetWindowIpc(): void {
           height: petEdge,
         };
         const plan =
-          kind === 'tasks' ? planTasksLayout(petRect, workArea) : planBoardLayout(petRect, workArea);
+          kind === 'chat'
+            ? planChatLayout(petRect, workArea)
+            : kind === 'tasks'
+              ? planTasksLayout(petRect, workArea)
+              : planBoardLayout(petRect, workArea);
         applyBoardPlan(plan, kind);
         return true;
       }
@@ -443,7 +458,7 @@ function registerPetWindowIpc(): void {
 }
 
 /** 应用面板布局：窗口切到并集边界并记录宠物/面板窗口内坐标，推送渲染层铺放 */
-function applyBoardPlan(plan: BoardLayoutPlan, kind: 'board' | 'tasks'): void {
+function applyBoardPlan(plan: BoardLayoutPlan, kind: 'board' | 'tasks' | 'chat'): void {
   if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
     return;
   }

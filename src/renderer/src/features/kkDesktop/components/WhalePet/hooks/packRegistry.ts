@@ -7,6 +7,8 @@
  */
 import { getAnimationUrl, type AnimationName } from '../consts/animations';
 import type { PetAnimations, SleepPhrasePools } from '../consts/animationConfig';
+import { parseMemeManifest, type PetMemeManifest } from './petChatModel';
+import memeManifestRaw from '../../../assets/memes/memes.json';
 
 /** pack 人设扩展（社区包台词层；字段缺失即回落默认层） */
 export interface PetPackPersona {
@@ -40,6 +42,8 @@ export interface PetPackView {
   animUrlBase: string;
   /** 表情贴纸 URL 基址（/pet-meme/<root>） */
   memeUrlBase?: string;
+  /** 头像 URL 基址（/pet-avatar/<root>；仅存在头像文件时携带） */
+  avatarUrlBase?: string;
 }
 
 /** root → pack 注册表（快照推送整表刷新） */
@@ -195,6 +199,16 @@ export const resolvePackMemes = (
   return out;
 };
 
+/** 按实例 packRoot 取头像 URL（包内无头像文件返回 null，调用方回落内置头像） */
+export const resolvePackAvatarUrl = (
+  packRoot: string,
+  packs?: PetPackView[],
+): string | null => {
+  /** 实例所属 pack（未登记即无头像） */
+  const pack = pickPack(packRoot, packs);
+  return pack?.avatarUrlBase ?? null;
+};
+
 /** 按实例 packRoot 取贴纸图片 URL（/pet-meme/<root>/<名称>.png；包内无该贴纸返回 null） */
 export const resolvePackMemeUrl = (
   packRoot: string,
@@ -209,4 +223,31 @@ export const resolvePackMemeUrl = (
     return null;
   }
   return `/pet-meme/${packRoot}/${encodeURIComponent(name)}.png`;
+};
+
+/** 静态内置表情清单（pack 无 memes 时的默认池） */
+const STATIC_MEME_MANIFEST = parseMemeManifest(memeManifestRaw);
+
+/** 静态内置表情名称集合（图片 URL 兜底判定） */
+const STATIC_MEME_NAMES = new Set(STATIC_MEME_MANIFEST.entries.map((entry) => entry.name));
+
+/** 解析表情候选清单：pack 条目有 memes 优先，否则回落到内置清单 */
+export const resolveMemeManifest = (
+  packMemes?: Record<string, string> | null,
+): PetMemeManifest => {
+  const packIndex = packMemes ?? {};
+  return Object.keys(packIndex).length > 0 ? parseMemeManifest(packIndex) : STATIC_MEME_MANIFEST;
+};
+
+/** 按实例 packRoot 取表情图片 URL：包内贴纸优先，否则回落到内置 main 贴纸；都无返回 null */
+export const resolveMemeImageUrl = (
+  packRoot: string,
+  name: string,
+  packs?: PetPackView[],
+): string | null => {
+  const packUrl = resolvePackMemeUrl(packRoot, name, packs);
+  if (packUrl) {
+    return packUrl;
+  }
+  return STATIC_MEME_NAMES.has(name) ? `/pet-meme/main/${encodeURIComponent(name)}.png` : null;
 };

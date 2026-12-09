@@ -7,6 +7,7 @@ import { runtimeEvents } from '../aiRuntime/ide/chat/runtimeObservabilityHost';
 import { addIdeChatEventObserver } from '../aiRuntime/ide/chat/ideChatService';
 import { readSnapshot } from '../nodeServer/server/ideAsync/chatRpc';
 import type { PetIdeEvent } from './petIdeEventBridge';
+import { isPetChatThreadId } from './petThreadConstants';
 
 /** 事件转发目标（桌宠窗口推送；由 petIdeEventBridge 注入避免循环依赖） */
 let emitPetEvent: ((event: PetIdeEvent) => void) | null = null;
@@ -114,6 +115,11 @@ export function initPetDeepBridge(emit: (event: PetIdeEvent) => void): void {
       return;
     }
     const threadId = threadIdOf(event);
+    // info 桌宠自身对话/碎碎念线程（pet-desktop-*）不是 IDE 工作：
+    // info 其工具/交互门/失败事件不得映射为工作联动，避免覆盖对话/碎碎念气泡
+    if (threadId && isPetChatThreadId(threadId)) {
+      return;
+    }
     switch (event.type) {
       case 'tool_call': {
         // info 工具开始（记录开始时间；派子任务工具不播细节避免与子代理气泡重复）
