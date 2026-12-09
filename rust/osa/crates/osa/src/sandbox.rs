@@ -453,6 +453,11 @@ fn macos_stub(p: &str) -> bool {
             .is_ok_and(|s| s.success())
 }
 
+/// Windows 商店的 python.exe 只是个跳转 App 的壳（执行会弹商店或直接失败）：识别它，别当成真 Python
+fn windows_store_stub(p: &str) -> bool {
+    cfg!(target_os = "windows") && p.to_lowercase().contains("windowsapps")
+}
+
 fn uv_find() -> Option<String> {
     let uv = which("uv")?;
     let o = std::process::Command::new(uv).args(["python", "find"]).stderr(std::process::Stdio::null()).output().ok()?;
@@ -469,7 +474,10 @@ fn python_known() -> Option<String> {
         .ok()
         .filter(|p| !p.is_empty())
         .and_then(|p| which(&p))
+        // info Windows 上命令叫 python / py，没有 python3（py 启动器还要 -3 才稳）
         .or_else(|| which("python3").filter(|p| !macos_stub(p)))
+        .or_else(|| if cfg!(target_os = "windows") { which("python").filter(|p| !windows_store_stub(p)) } else { None })
+        .or_else(|| if cfg!(target_os = "windows") { which("py") } else { None })
         .or_else(uv_find);
     if let Some(p) = &found {
         *PYTHON.lock() = Some(p.clone());

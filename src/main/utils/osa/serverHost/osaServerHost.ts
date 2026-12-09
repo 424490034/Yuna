@@ -49,6 +49,37 @@ function fsExists(p: string): boolean {
 	}
 }
 
+/**
+ * 探测本机 Python 可执行文件（osa 电脑控制的 Chrome 由 Python 小脚本驱动）。
+ * Windows 常见安装只提供 python.exe / py.exe（无 python3），osa 端 uv 下载在 Windows 上不可用，
+ * 因此这里显式解析后经 OSA_PYTHON 注入。探测失败返回 undefined（osa 侧自行兜底）。
+ */
+async function resolveOsaPython(): Promise<string | undefined> {
+	if (process.env.OSA_PYTHON) {
+		return process.env.OSA_PYTHON;
+	}
+	const { execFile } = await import('node:child_process');
+	const tryWhere = (name: string) =>
+		new Promise<string | undefined>((resolve) => {
+			execFile('where.exe', [name], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+				if (err || !stdout) {
+					resolve(undefined);
+					return;
+				}
+				const first = String(stdout).split(/\r?\n/).find((l) => l.trim().length > 0);
+				// WindowsApps 下的 python.exe 是商店跳转壳，不能当真解释器
+				resolve(first && !/windowsapps/i.test(first) ? first.trim() : undefined);
+			});
+		});
+	for (const name of ['python3.exe', 'python.exe', 'py.exe']) {
+		const hit = await tryWhere(name);
+		if (hit) {
+			return hit;
+		}
+	}
+	return undefined;
+}
+
 /** 守护状态 */
 interface HostState {
 	/** 子进程（null = 未启动） */
@@ -155,6 +186,9 @@ export async function ensureOsaServer(): Promise<number | null> {
 	// OSA_ROOT 缺省为进程 CWD；因此把 OSA_ROOT 指到数据目录、OSA_CONFIG 只给文件名。
 	// OSA_RUNTIME_DIR：uv/Python 运行时自举下载目录（runtime.rs：设了才下载，PATH 最前插入 bin）。
 	const runtimeDir = path.join(osaDataDir(), 'runtime');
+	// info Windows 上 osa 的 sandbox::python_known 只探测 python3 / uv，本机 Python 常以 python.exe 存在：
+	// 这里用 where 兜底探测（python3 → python → py），显式注入 OSA_PYTHON，免去 uv 下载链路。
+	const osaPython = await resolveOsaPython();
 	const env: Record<string, string | undefined> = {
 		...process.env,
 		OSA_ROOT: osaDataDir(),
@@ -163,6 +197,7 @@ export async function ensureOsaServer(): Promise<number | null> {
 		OSA_RUNTIME_DIR: runtimeDir,
 		// info 宿主标识：解锁 osa 的 host（本机）电脑后端（pc.rs host_allowed 只认 OSA_DESKTOP 或 macOS）
 		OSA_DESKTOP: '1',
+		...(osaPython ? { OSA_PYTHON: osaPython } : {}),
 		...keyEnv,
 	};
 	const child = spawn(
