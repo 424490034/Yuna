@@ -177,7 +177,6 @@ export function GeneralPetBehaviorFields({ settings, saving, makeToggleHandler, 
 					</button>
 				</ActionsRow>
 			</ToggleRow>
-			{renderToggle('theaterEnabled', 'settings.general.petTheater', 'settings.general.petTheaterHint')}
 			</PetBlock>
 
 			<PetBlock>

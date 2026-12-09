@@ -152,13 +152,13 @@ export interface PetSettings {
   voiceAnnounceLongWork: boolean;
   /** 播报里程碑（提交/测试） */
   voiceAnnounceMilestone: boolean;
-  /** 播报桌宠交互与小剧场 */
+  /** 播报桌宠交互 */
   voiceAnnounceInteraction: boolean;
   /** 工作输出气泡（打字机逐字打出当前动作） */
   workOutputBubble: boolean;
   /** 子代理/后台任务气泡 */
   subagentBubble: boolean;
-  /** 提醒气泡总开关（番茄钟/深夜关怀/小剧场等） */
+  /** 提醒气泡总开关（番茄钟/深夜关怀等） */
   bubbleNotice: boolean;
   /** 下载通知开关（完成/失败/操作结果/引擎异常） */
   downloadNotice: boolean;
@@ -170,8 +170,6 @@ export interface PetSettings {
   nightCareEnabled: boolean;
   /** 深夜关怀间隔（分钟） */
   nightCareMinutes: number;
-  /** 随机小剧场开关 */
-  theaterEnabled: boolean;
   /** 尺寸（px） */
   size: number;
   /** 固定位置（两项均有值才生效；空=跟随角落） */

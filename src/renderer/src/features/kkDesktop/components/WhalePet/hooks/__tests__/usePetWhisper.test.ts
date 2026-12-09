@@ -1,8 +1,8 @@
 /**
- * usePetWhisper.test — 碎碎念周期/手动触发与跳过规则。
+ * usePetWhisper.test — 单实例碎碎念执行器触发与跳过规则。
  *
- * 覆盖：LLM 失败回落静态池、manual 决定是否念出、enabled=false 不启动定时器、
- * 睡觉/锁占用/页面隐藏跳过本轮、events.whisper 演出动画点播与气泡入队。
+ * 覆盖：LLM 成功气泡/动画、失败不伪造（周期静默、手动提示）、manual 决定是否念出、
+ * 睡觉/锁占用/页面隐藏跳过本轮、表情包配图、事件与菜单手动入口。
  */
 jest.mock('../../../../../../apis/ai/petDesktop', () => {
   const memory = jest.fn(async () => ({ data: { ok: true, messages: [], threadId: 'thread-x' } }));
@@ -25,7 +25,6 @@ jest.mock('../../consts/animations', () => ({
 
 import { act, renderHook } from '@testing-library/react';
 import { makeTestPetSettings } from '../../../../../../../../main/utils/petDesktop/petSettings';
-import { PET_PHRASES } from '../../consts/phrases';
 import { DEFAULT_ANIMATIONS } from '../../consts/animationConfig';
 import {
   buildWhisperInstruction,
@@ -35,17 +34,15 @@ import {
   type UsePetWhisperOptions,
 } from '../usePetWhisper';
 
-/** 设置快照（whisper 周期 1 秒便于推进） */
-const makeSettings = (intervalSec = 1) =>
-  makeTestPetSettings({ eventsRefreshSec: { balance: 1800, whisper: intervalSec, sleepTalk: 60 } });
+/** 设置快照 */
+const makeSettings = () => makeTestPetSettings();
 
-/** 构造 hook 入参（默认周期 1 秒、启用） */
+/** 构造 hook 入参（默认启用） */
 const makeOptions = (overrides: Partial<UsePetWhisperOptions> = {}): UsePetWhisperOptions => {
   /** 设置快照 */
   const settings = overrides.settings ?? makeSettings();
   return {
     petId: 'main',
-    intervalSec: 1,
     settings,
     settingsRef: { current: settings },
     voiceVolume: 80,
@@ -88,30 +85,6 @@ describe('buildWhisperInstruction', () => {
 });
 
 describe('usePetWhisper 触发链路', () => {
-  beforeEach(() => {
-    jest.useFakeTimers();
-  });
-
-  afterEach(() => {
-    jest.useRealTimers();
-  });
-
-  it('LLM 失败回落静态池：气泡入队原文来自静态池且不报错', async () => {
-    /** 气泡记录 */
-    const onSay = jest.fn();
-    const options = makeOptions({ onSay, chat: makeEngine(false) });
-    const { result } = renderHook(() => usePetWhisper(options));
-
-    await act(async () => {
-      await result.current.triggerWhisper(false);
-    });
-
-    expect(onSay).toHaveBeenCalledTimes(1);
-    /** 入队文案（静态池原文） */
-    const saidText = onSay.mock.calls[0][0] as string;
-    expect(PET_PHRASES.theater).toContain(saidText);
-  });
-
   it('LLM 成功时气泡入队模型正文并点播 events.whisper 动画', async () => {
     /** 气泡记录 */
     const onSay = jest.fn();
@@ -132,6 +105,33 @@ describe('usePetWhisper 触发链路', () => {
     expect(playAnimation).toHaveBeenCalledTimes(1);
     // info 断言点播动画来自 events.whisper 演出池（池随资产扩容自适应，不硬编码名单）
     expect(DEFAULT_ANIMATIONS.events.whisper).toContain(playAnimation.mock.calls[0][0] as string);
+  });
+
+  it('LLM 失败不伪造台词：周期静默跳过', async () => {
+    /** 气泡记录 */
+    const onSay = jest.fn();
+    const options = makeOptions({ onSay, chat: makeEngine(false, '429 配额超限') });
+    const { result } = renderHook(() => usePetWhisper(options));
+
+    await act(async () => {
+      await result.current.triggerWhisper(false);
+    });
+
+    expect(onSay).not.toHaveBeenCalled();
+  });
+
+  it('LLM 失败手动触发：气泡提示失败原因', async () => {
+    /** 气泡记录 */
+    const onSay = jest.fn();
+    const options = makeOptions({ onSay, chat: makeEngine(false) });
+    const { result } = renderHook(() => usePetWhisper(options));
+
+    await act(async () => {
+      await result.current.triggerWhisper(true);
+    });
+
+    expect(onSay).toHaveBeenCalledTimes(1);
+    expect(onSay.mock.calls[0][0] as string).toContain('碎碎念失败了');
   });
 
   it('manual=true 才念出；周期自动不念', async () => {
@@ -179,36 +179,7 @@ describe('usePetWhisper 触发链路', () => {
     expect(announce).toHaveBeenCalledWith('配图碎碎念');
   });
 
-  it('enabled=false 不启动周期定时器', async () => {
-    /** 气泡记录 */
-    const onSay = jest.fn();
-    const options = makeOptions({ onSay, enabled: false, chat: makeEngine(true, '自动碎碎念') });
-    renderHook(() => usePetWhisper(options));
-
-    await act(async () => {
-      jest.advanceTimersByTime(5000);
-    });
-
-    expect(onSay).not.toHaveBeenCalled();
-  });
-
-  it('启用态下周期到点自动触发（不念出）', async () => {
-    /** 气泡记录 */
-    const onSay = jest.fn();
-    /** 念出记录 */
-    const announce = jest.fn();
-    const options = makeOptions({ onSay, announce, chat: makeEngine(true, '周期碎碎念') });
-    renderHook(() => usePetWhisper(options));
-
-    await act(async () => {
-      jest.advanceTimersByTime(1000);
-    });
-
-    expect(onSay).toHaveBeenCalledWith('周期碎碎念');
-    expect(announce).not.toHaveBeenCalled();
-  });
-
-  it('睡觉/锁占用/页面隐藏时跳过本轮（手动静默）', async () => {
+  it('睡觉/锁占用时跳过本轮（手动静默）', async () => {
     /** 气泡记录 */
     const onSay = jest.fn();
     /** 念出记录 */
@@ -227,13 +198,13 @@ describe('usePetWhisper 触发链路', () => {
     expect(announce).not.toHaveBeenCalled();
   });
 
-  it('睡觉中（阶段引用）跳过本轮', async () => {
+  it('睡觉中（逐实例判定）跳过本轮', async () => {
     /** 气泡记录 */
     const onSay = jest.fn();
     const options = makeOptions({
       onSay,
       chat: makeEngine(true, '睡中不该出现'),
-      phaseRef: { current: 'sleep-loop' },
+      isSleeping: () => true,
     });
     const { result } = renderHook(() => usePetWhisper(options));
 
@@ -244,22 +215,16 @@ describe('usePetWhisper 触发链路', () => {
     expect(onSay).not.toHaveBeenCalled();
   });
 
-  it('卸载后周期定时器被清理', async () => {
-    /** 气泡记录 */
+  it('enabled=false 时手动触发也静默', async () => {
     const onSay = jest.fn();
-    const options = makeOptions({ onSay, chat: makeEngine(true, '卸载前') });
-    const { unmount } = renderHook(() => usePetWhisper(options));
+    const options = makeOptions({ onSay, enabled: false, chat: makeEngine(true, '不该出现') });
+    const { result } = renderHook(() => usePetWhisper(options));
 
     await act(async () => {
-      jest.advanceTimersByTime(1000);
+      await result.current.triggerWhisper(true);
     });
-    expect(onSay).toHaveBeenCalledTimes(1);
 
-    unmount();
-    await act(async () => {
-      jest.advanceTimersByTime(5000);
-    });
-    expect(onSay).toHaveBeenCalledTimes(1);
+    expect(onSay).not.toHaveBeenCalled();
   });
 
   it('专用触发事件与 whisper 菜单动作均可手动触发', async () => {

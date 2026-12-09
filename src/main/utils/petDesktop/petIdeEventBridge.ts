@@ -113,11 +113,11 @@ export type PetSubTaskSettledPayload = {
   usage: ThreadUsageSummary | null;
 };
 
-/** 通用提醒事件负载（番茄钟/深夜关怀/小剧场等本地提醒经桥推送） */
+/** 通用提醒事件负载（番茄钟/深夜关怀等本地提醒经桥推送） */
 export type PetNoticePayload = {
   type: 'notice';
   /** 提醒类别 */
-  kind: 'pomodoro' | 'night-care' | 'theater';
+  kind: 'pomodoro' | 'night-care';
   /** 提醒文案 */
   text: string;
 };

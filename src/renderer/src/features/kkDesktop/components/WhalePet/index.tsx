@@ -46,7 +46,13 @@ import { usePetPhysicsDriver } from './hooks/usePetPhysicsDriver';
 import { usePetHotkeys } from './hooks/usePetHotkeys';
 import { usePetLocalLoop, type PetLocalPhase } from './hooks/usePetLocalLoop';
 import { usePetBubbleRouter } from './hooks/usePetBubbleRouter';
-import { usePetWhisper } from './hooks/usePetWhisper';
+import type { PetWhisperController } from './hooks/usePetWhisper';
+import {
+  usePetWhisperScheduler,
+  type WhisperSchedulerEntry,
+} from './hooks/usePetWhisperScheduler';
+import { DEFAULT_WHISPER_INTERVAL_SEC } from './hooks/petWhisperSchedule';
+import { WhisperRunner } from './components/WhisperRunner';
 import { usePetApiEventBridge } from './hooks/usePetApiEventBridge';
 import { usePetApiActionBridge } from './hooks/usePetApiActionBridge';
 import { publishPetApiFacade } from './hooks/usePetApi';
@@ -469,7 +475,6 @@ export const WhalePet: React.FC = () => {
     handleDownloadNotice,
     handlePomodoro,
     handleNightCare,
-    handleTheater,
     handleToolEvent,
     handleMilestone,
     handleInteraction,
@@ -996,26 +1001,110 @@ export const WhalePet: React.FC = () => {
     }, [interaction]),
   });
 
-  /** 碎碎念（周期 LLM 优先 + 静态池兜底 + whisper 演出 + 手动念出；睡觉/锁占用/页面隐藏跳过） */
-  const whisper = usePetWhisper({
-    petId: primaryPetId,
-    settings,
-    settingsRef,
-    // info 自检未完成时音量为 0（门禁内静默），拿到状态后恢复解析音量
-    voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
-    animations: packAnimations,
-    // info 碎碎念随机抽表情包配图（带图碎碎念；图由气泡标记渲染）
-    memes: whisperMemes,
-    onSay: animation.showMessage,
-    playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
-    // info 三层人设第二层：包内人设优先（随皮肤自动接管），未配包人设时回落设置页全局默认
-    persona: packPersonaPrompt || (settings?.ai?.whisperPromptDefault ?? ''),
-    // info 环境行（城市/天气）随查询结果注入提示词，未查到时为空串不污染人设
-    envLine: weather.envLine,
-    phaseRef,
-    // info 第三方占用锁期间自动事件让路（用户手动入口不受锁限）
-    isLocked: useCallback(() => apiLock.isLocked(primaryPetId), [apiLock, primaryPetId]),
-  });
+  /** 碎碎念执行器注册表（逐实例；固定拍调度器与对外 API 共用） */
+  const whisperControllersRef = useRef(new Map<string, PetWhisperController>());
+  /** 注册/注销实例碎碎念控制器 */
+  const handleWhisperRegister = useCallback(
+    (petId: string, controller: PetWhisperController | null) => {
+      if (controller) {
+        whisperControllersRef.current.set(petId, controller);
+      } else {
+        whisperControllersRef.current.delete(petId);
+      }
+    },
+    [],
+  );
+  /** 取实例碎碎念控制器（未注册返回 null） */
+  const getWhisperController = useCallback(
+    (petId: string) => whisperControllersRef.current.get(petId) ?? null,
+    [],
+  );
+  /** 逐实例睡眠判定（主实例编排阶段 / 次实例本地阶段） */
+  const isPetSleeping = useCallback(
+    (petId: string): boolean => {
+      const phase =
+        petId === primaryPetId
+          ? phaseRef.current
+          : localPhaseRegistry.get(petId)?.current ?? 'idle';
+      return phase === 'sleep-enter' || phase === 'sleep-loop';
+    },
+    [phaseRef, primaryPetId],
+  );
+  /** 碎碎念气泡路由（主实例编排气泡 / 次实例路由队列） */
+  const sayWhisper = useCallback(
+    (petId: string, text: string) => {
+      if (petId === primaryPetId) {
+        animation.showMessage(text);
+        return;
+      }
+      bubbleRouter.say(petId, text);
+    },
+    [primaryPetId, animation, bubbleRouter],
+  );
+  /** 碎碎念演出动画路由（主实例编排 / 次实例舞台注册表） */
+  const playWhisperAnimation = useCallback(
+    (petId: string, name: string) => {
+      if (petId === primaryPetId) {
+        animation.playSpecial(name);
+        return;
+      }
+      localStageRegistry.get(petId)?.play(name);
+    },
+    [primaryPetId, animation],
+  );
+  /** 调度条目（可见且有配置的实例；周期优先实例覆盖、缺省回落全局） */
+  const whisperEntries = useMemo<WhisperSchedulerEntry[]>(
+    () =>
+      petInstances.flatMap((pet) => {
+        /** 该实例设置配置（缺失视为不参与调度） */
+        const config = pets.find((item) => item.id === pet.id);
+        if (!config || config.display === 'none' || config.display === 'web') {
+          return [];
+        }
+        return [
+          {
+            petId: pet.id,
+            enabled: settings.enabled !== false && config.whisperEnabled !== false,
+            periodSec:
+              config.whisperIntervalSec ??
+              settings.eventsRefreshSec.whisper ??
+              DEFAULT_WHISPER_INTERVAL_SEC,
+            visible: true,
+            isSleeping: () => isPetSleeping(pet.id),
+            isLocked: () => apiLock.isLocked(pet.id),
+          },
+        ];
+      }),
+    [petInstances, pets, settings, isPetSleeping, apiLock],
+  );
+  /** 固定拍碎碎念调度（逐实例末次时刻 + 错峰队列） */
+  usePetWhisperScheduler({ entries: whisperEntries, getController: getWhisperController });
+  /** 逐实例执行器视图（可见实例；动画/人设按包解析） */
+  const whisperRunnerViews = useMemo(
+    () =>
+      petInstances.flatMap((pet) => {
+        /** 该实例设置配置（缺失视为不参与） */
+        const config = pets.find((item) => item.id === pet.id);
+        if (!config || config.display === 'none' || config.display === 'web') {
+          return [];
+        }
+        return [
+          {
+            petId: pet.id,
+            animations: resolveInstanceAnimations(pet.packRoot ?? 'main', packAnimations, packs),
+            persona:
+              resolvePackPersonaPrompt(pet.packRoot ?? 'main', packs) ||
+              (settings?.ai?.whisperPromptDefault ?? ''),
+          },
+        ];
+      }),
+    [petInstances, pets, packAnimations, packs, settings?.ai?.whisperPromptDefault],
+  );
+  /** 对外 API 取碎碎念正文（默认主实例） */
+  const generateWhisperText = useCallback(
+    () => getWhisperController(primaryPetId)?.generateWhisperText() ?? Promise.resolve(''),
+    [getWhisperController, primaryPetId],
+  );
 
   /** 对外 API 事件消费（主进程 pet-api:event → 气泡/动画/对话执行 → 回执） */
   usePetApiEventBridge({
@@ -1045,7 +1134,7 @@ export const WhalePet: React.FC = () => {
     ),
     playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
     announce: handlePetInteractSpeech,
-    generateWhisper: whisper.generateWhisperText,
+    generateWhisper: generateWhisperText,
     chatTurn: executeChatTurn,
   });
 
@@ -1468,7 +1557,6 @@ export const WhalePet: React.FC = () => {
     callbacks: {
       onPomodoro: handlePomodoro,
       onNightCare: handleNightCare,
-      onTheater: handleTheater,
     },
     settingsRef: reminderSettingsRef,
     workingState: { isWorking: () => isWorkingRef.current },
@@ -1739,6 +1827,26 @@ export const WhalePet: React.FC = () => {
             cornerSlot={micCorner}
             cornerSlotPetId={primaryPetId}
           />
+          {/* 碎碎念执行器挂载（每只可见实例一个执行器；渲染 null 不产出 DOM） */}
+          {whisperRunnerViews.map((view) => (
+            <WhisperRunner
+              key={`whisper-${view.petId}`}
+              petId={view.petId}
+              settings={settings}
+              settingsRef={settingsRef}
+              // info 自检未完成时音量为 0（门禁内静默），拿到状态后恢复解析音量
+              voiceVolume={voiceInput.voiceStatus?.tts.volume ?? 0}
+              animations={view.animations}
+              memes={whisperMemes}
+              persona={view.persona}
+              envLine={weather.envLine}
+              isSleeping={isPetSleeping}
+              isLocked={apiLock.isLocked}
+              onSay={sayWhisper}
+              playAnimation={playWhisperAnimation}
+              onRegister={handleWhisperRegister}
+            />
+          ))}
           {/* 次实例自主循环挂载（每只一个 binder；渲染 null 不产出 DOM） */}
           {petInstances.filter((pet) => pet.id !== primaryPetId).map((pet) => (
             <LocalLoopBinder

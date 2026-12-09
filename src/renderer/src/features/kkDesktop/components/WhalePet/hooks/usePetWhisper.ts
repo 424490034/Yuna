@@ -10,7 +10,6 @@ import type { MutableRefObject } from 'react';
 import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
 import { useIdeVoiceSpeak } from '../../../../../apis/ai/ideVoice';
 import type { PetAnimations } from '../consts/animationConfig';
-import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { PET_MENU_ACTION_EVENT, type PetMenuActionDetail } from '../petMenuModel';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { playVoiceCue } from '../utils/voiceCue';
@@ -23,8 +22,7 @@ import { usePetChat } from './usePetChat';
 export const PET_WHISPER_TRIGGER_EVENT = 'pet-whisper:trigger';
 /** 手动触发负载 */
 export type PetWhisperTriggerDetail = { petId?: string };
-/** 缺省周期（秒；设置未就绪时兜底）/ 正文上限 / 送给模型的输入 */
-const DEFAULT_WHISPER_INTERVAL_SEC = 300;
+/** 正文上限 / 送给模型的输入 */
 const WHISPER_MAX_CHARS = 120;
 const WHISPER_PROMPT_TEXT = '随便说一句日常碎碎念，一句就好，20 字以内。';
 
@@ -97,8 +95,6 @@ export interface UsePetWhisperOptions {
   petId: string;
   /** 启用态（缺省读实例 whisperEnabled + 总开关） */
   enabled?: boolean;
-  /** 周期秒（缺省读 eventsRefreshSec.whisper） */
-  intervalSec?: number;
   /** 当前素材包动画清单（碎碎念演出池按包选择） */
   animations?: PetAnimations | null;
   /** 表情包候选池（非空时随机抽一张作为碎碎念配图） */
@@ -116,7 +112,8 @@ export interface UsePetWhisperOptions {
   onSay: (text: string) => void;
   playAnimation: (name: string) => void;
   announce?: (text: string) => void;
-  /** 睡眠判定 / 锁占用 / LLM 通道注入 */
+  /** 睡眠判定（逐实例；缺省读 phaseRef） / 锁占用 / LLM 通道注入 */
+  isSleeping?: () => boolean;
   phaseRef?: MutableRefObject<string>;
   isLocked?: () => boolean;
   chat?: PetWhisperEngine;
@@ -133,7 +130,9 @@ export type PetWhisperController = {
 /** 默认跳过判定（睡觉/锁占用/页面隐藏） */
 const resolveSkip = (options: UsePetWhisperOptions): boolean =>
   isWhisperSkipScene({
-    sleeping: (options.phaseRef?.current ?? 'idle').startsWith('sleep'),
+    sleeping: options.isSleeping
+      ? options.isSleeping()
+      : (options.phaseRef?.current ?? 'idle').startsWith('sleep'),
     hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
     locked: options.isLocked ? options.isLocked() : false,
   });
@@ -148,10 +147,6 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
   /** 目标实例配置、启用态、周期秒、生效人设与提示词 */
   const instance = settings.pets.find((item) => item.id === petId);
   const enabled = options.enabled ?? (instance?.whisperEnabled !== false && settings.enabled !== false);
-  const intervalSec = Math.max(
-    1,
-    options.intervalSec ?? settings.eventsRefreshSec.whisper ?? DEFAULT_WHISPER_INTERVAL_SEC,
-  );
   const persona = resolvePetPersona({ instance: instance?.whisperPrompt, pack: options.persona ?? '' });
   /** 宠物名（人设追加「你的名字是…」，缺省用实例 id） */
   const petName = instance?.name?.trim() || petId;
@@ -217,8 +212,8 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
     };
   }, []);
 
-  /** 生成一句碎碎念正文（LLM 优先，失败回落静态池；随机抽图后单行 + 截断） */
-  const generateContent = useCallback(async (): Promise<{ text: string; memeName: string }> => {
+  /** 生成一句碎碎念正文（LLM 单通道；失败返回结构化原因，不伪造文案；随机抽图后单行 + 截断） */
+  const generateContent = useCallback(async (): Promise<{ text: string; memeName: string; error: string }> => {
     /** 本轮表情包候选池（whisperImageEnabled 关闭时不配图） */
     const memesEnabled = optionsRef.current.settingsRef?.current?.ai?.whisperImageEnabled !== false;
     const memes = memesEnabled ? optionsRef.current.memes ?? [] : [];
@@ -226,34 +221,35 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
     const picked = memes.length > 0 ? memes[Math.floor(Math.random() * memes.length)] : null;
     /** 送给模型的输入（带图时附带该图内容说明） */
     const prompt = picked ? buildWhisperMemePrompt(WHISPER_PROMPT_TEXT, picked) : WHISPER_PROMPT_TEXT;
-    /** LLM 生成正文（失败不打扰，回落静态池） */
+    /** LLM 生成正文（失败保留原因，由调用方决定静默或提示） */
     let generated = '';
+    let error = '';
     try {
       const reply = await engine.send(prompt);
       generated = reply.ok ? reply.text.trim() : '';
-    } catch {
-      generated = '';
+      if (!reply.ok) {
+        error = reply.text.trim() || '未生成内容';
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
     }
-    const text = (generated || pickPhrase(PET_PHRASES.theater))
-      .replace(/\s+/g, ' ')
-      .slice(0, WHISPER_MAX_CHARS)
-      .trim();
-    return { text, memeName: picked?.name ?? '' };
+    const text = generated.replace(/\s+/g, ' ').slice(0, WHISPER_MAX_CHARS).trim();
+    return { text, memeName: text ? picked?.name ?? '' : '', error: text ? '' : error || '未生成内容' };
   }, [engine]);
 
-  /** 仅取正文（对外 API 用；睡觉/锁占用/页面隐藏时返回空串） */
+  /** 仅取正文（对外 API 用；失败/睡觉/锁占用/页面隐藏时返回空串） */
   const generateWhisperText = useCallback(async (): Promise<string> => {
-    if (resolveSkip(optionsRef.current)) {
+    if (!enabled || resolveSkip(optionsRef.current)) {
       return '';
     }
     const { text } = await generateContent();
     return text;
-  }, [generateContent]);
+  }, [enabled, generateContent]);
 
   /** 触发一次碎碎念（manual=true 时念出；周期自动静默） */
   const triggerWhisper = useCallback(
     async (manual = false): Promise<void> => {
-      if (busyRef.current) {
+      if (!enabled || busyRef.current) {
         return;
       }
       // info 睡觉/锁占用/页面隐藏跳过本轮（手动同样跳过，避免睡中出声）
@@ -262,9 +258,13 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
       }
       busyRef.current = true;
       try {
-        /** 归一化正文（含随机抽中的配图名） */
-        const { text: content, memeName } = await generateContent();
+        /** 归一化正文（含随机抽中的配图名与失败原因） */
+        const { text: content, memeName, error } = await generateContent();
         if (!content) {
+          // info 生成失败不伪造台词：手动触发给出失败原因，周期触发静默跳过
+          if (manual) {
+            optionsRef.current.onSay(`碎碎念失败了…${error}`);
+          }
           return;
         }
         // info 卸载后不再触发出演/气泡/念出（在途轮次静默丢弃）
@@ -287,23 +287,10 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
         busyRef.current = false;
       }
     },
-    [generateContent, announceVoice],
+    [enabled, generateContent, announceVoice],
   );
 
-  /** 周期触发（enabled=false 不启动；周期变更重启；卸载清理） */
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    const timer = setInterval(() => {
-      void triggerWhisper(false);
-    }, intervalSec * 1000);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [enabled, intervalSec, triggerWhisper]);
-
-  /** 手动入口（专用触发事件 + 菜单动作总线 whisper 动作） */
+  /** 手动入口（专用触发事件 + 菜单动作总线 whisper 动作；周期由外部固定拍调度器驱动） */
   useEffect(() => {
     /** 专用触发事件 */
     const handleTrigger = (event: Event): void => {

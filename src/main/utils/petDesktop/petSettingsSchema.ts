@@ -26,6 +26,8 @@ export interface PetInstanceConfig {
   balanceEnabled: boolean;
   /** 轻语（whisper）开关 */
   whisperEnabled: boolean;
+  /** 轻语周期（秒，可选；缺省回落全局 eventsRefreshSec.whisper） */
+  whisperIntervalSec?: number;
   /** 工作状态展示开关 */
   workStatusEnabled: boolean;
   /** 固定位置开关 */
