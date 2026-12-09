@@ -42,10 +42,11 @@ function NeedPage({ id }: { id: number }) {
   const [busy, setBusy] = useState(false)
 
   const load = async () => {
-    try { setN(await fetchNeed(id)); setErr('') } catch (e: any) { setErr(e.message) }
+    try { setN(await fetchNeed(id)); setErr('') } catch (e) { setErr((e as Error).message) }
   }
   const latest = useRef(load)
   latest.current = load
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); fetchProjects().then(setProjects).catch(() => {}) }, [])
   useEffect(() => onBoard(nid => { if (nid === null || nid === id) latest.current() }), [id])
   useEffect(() => {
@@ -58,7 +59,7 @@ function NeedPage({ id }: { id: number }) {
   const got = (x: Need) => { setN(cur => cur ? { ...cur, ...x } : cur); needChanged(x); refreshWaiting() }
   const run = async (f: () => Promise<Need>) => {
     setBusy(true)
-    try { got(await f()); setErr('') } catch (e: any) { setErr(e.message) }
+    try { got(await f()); setErr('') } catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
   const saveTitle = async () => {
@@ -226,6 +227,7 @@ function AfterPicker({ self, picked, onChange, onCancel, onSave, busy }: {
       const all = Object.values(b.columns).flat()
       setList(all.filter(x => x.id !== self && (picked.includes(x.id) || x.column === 'todo' || x.column === 'doing' || x.column === 'waiting')))
     }).catch(e => setErr(e.message))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return <>
     {err && <div className="error-line">{err}</div>}
@@ -276,6 +278,7 @@ export function NewNeed({ projects, project, open, onClose, onCreated }: {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const create = async (start: boolean) => {
     if (!title.trim()) return
@@ -285,7 +288,7 @@ export function NewNeed({ projects, project, open, onClose, onCreated }: {
         title: title.trim(), body: body.trim() || undefined, project_id: proj,
         assignee_bot_id: who === primary?.id ? null : who, after, start,
       }))
-    } catch (e: any) { setErr(e.message); setBusy(false) }
+    } catch (e) { setErr((e as Error).message); setBusy(false) }
   }
   return (
     <div className="modal-bg" ref={root} onMouseDown={onClose}>

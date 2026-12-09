@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { api, openChat, refreshLists, showTask, useStore } from '../store'
-import type { Avatar, Bot } from '../types'
+import type { Avatar, Bot, Task } from '../types'
 import { t, tc } from '../i18n'
 import { Icon } from '../icons'
 import BotAvatar, { SHAPE_NAMES } from './BotAvatar'
@@ -34,7 +34,7 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
 
   const create = async () => {
     try { await done(await api('/osa/api/bots', { method: 'POST', body: { name: name.trim() || t('新 Bot'), avatar } })) }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
   }
 
   return (
@@ -110,7 +110,7 @@ export function BotPanel({ onClose, tab, setTab }: { onClose: () => void; tab: s
   )
 }
 
-function BotPanelInner({ bot, tasks, onClose }: { bot: Bot; tasks: any[]; onClose: () => void }) {
+function BotPanelInner({ bot, tasks, onClose }: { bot: Bot; tasks: Task[]; onClose: () => void }) {
   const [name, setName] = useState(bot.name)
   const [instr, setInstr] = useState(bot.instructions)
   const [avatar, setAvatar] = useState(bot.avatar)
@@ -125,7 +125,7 @@ function BotPanelInner({ bot, tasks, onClose }: { bot: Bot; tasks: any[]; onClos
   }
   const del = async () => {
     if (!(await ask(t('删除「{name}」？它的对话记录也会一起删除，无法恢复。', { name: bot.name }), { ok: t('删除'), danger: true }))) return
-    try { await api(`/osa/api/bots/${bot.id}`, { method: 'DELETE' }); onClose() } catch (e: any) { setMsg(e.message) }
+    try { await api(`/osa/api/bots/${bot.id}`, { method: 'DELETE' }); onClose() } catch (e) { setMsg((e as Error).message) }
   }
 
   return (

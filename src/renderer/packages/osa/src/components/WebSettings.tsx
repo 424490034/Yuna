@@ -16,10 +16,11 @@ type KindName = 'search' | 'fetch' | 'posts'
 export default function WebSettings() {
   const [w, setW] = useState<Web | null>(null)
   const toast = useToast()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { api<Web>('/osa/api/web').then(setW).catch(e => toast(e.message, true)) }, [])
   const save = async (body: object, msg = t('已保存')) => {
     try { setW(await api<Web>('/osa/api/web', { method: 'PUT', body })); toast(msg); return true }
-    catch (e: any) { toast(e.message, true); return false }
+    catch (e) { toast((e as Error).message, true); return false }
   }
   if (!w) return <p className="muted small">{t('加载中…')}</p>
   const reset = (kind: KindName) => !w[kind].auto &&
@@ -132,7 +133,7 @@ function ServiceRow({ kind, s, order, first, last, movable, onToggle, onMove, sa
   const run = async () => {
     setTest({ busy: true })
     try { setTest(await api('/osa/api/web/test', { method: 'POST', body: { kind, name: s.name } })) }
-    catch (e: any) { setTest({ ok: false, error: e.message }) }
+    catch (e) { setTest({ ok: false, error: (e as Error).message }) }
   }
   const f0 = s.fields[0]
   const needsField = !!s.missing && s.fields.length > 0   // 缺的是要填的值；否则是缺模型服务（下面一行说明）
@@ -171,6 +172,7 @@ function ServiceRow({ kind, s, order, first, last, movable, onToggle, onMove, sa
 
 function FieldInput({ s, f, save }: { s: Service; f: Field; save: (body: object, msg?: string) => Promise<boolean> }) {
   const [v, setV] = useState(f.secret ? '' : f.value)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (!f.secret) setV(f.value) }, [f.value])
   const dirty = f.secret ? !!v.trim() : v.trim() !== f.value
   const put = async (value: string) => {

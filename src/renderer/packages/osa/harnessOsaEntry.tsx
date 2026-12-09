@@ -63,7 +63,7 @@ const applyOsaAccent = (settings: Parameters<typeof appearanceSettingsColorVars>
     return;
   }
   const vars = appearanceSettingsColorVars(settings);
-  const sig = THEME_KEYS.map(([o, v]) => vars[v] ?? '').join('|');
+  const sig = THEME_KEYS.map(([, v]) => vars[v] ?? '').join('|');
   if (sig === lastAccentSig) return;   // 配色没变就不动 DOM（避免每次广播都重写样式）
   lastAccentSig = sig;
   for (const [osaKey, voidKey] of THEME_KEYS) {

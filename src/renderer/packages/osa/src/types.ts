@@ -15,9 +15,45 @@ export type Chat = {
 // 消息的附件（meta.attachments，见 server 的 media.rs）：path 是电脑里的文件，media 是存在服务端的图片（缩略图、给模型看）
 // mac：path 在你的哪台 Mac 上（派到 Mac 上的任务发的文件），没有就在共用电脑里
 export type Attachment = { name: string; size?: number; path?: string; media?: string; mime?: string; w?: number; h?: number; mac?: number }
+// 消息的 meta：内容随消息类型不同，列出界面实际读取的常见字段，其余用索引签名收口
+export type MessageMeta = {
+  kind?: string
+  task_id?: number
+  thinking?: string
+  thought_s?: number
+  attachments?: Attachment[]
+  prompt?: string
+  model?: string
+  price?: number
+  refs?: { name: string }[]
+  seconds?: number
+  status?: string
+  started?: number
+  error?: string
+  mode?: string
+  need_id?: number
+  mac?: string
+  round?: number
+  elapsed?: number
+  apps?: unknown             // AppView[]，由界面按需断言
+  chat?: number
+  source_message_id?: number
+  tasks?: number[]
+  handoff_to?: number
+  reply_to?: number
+  via?: string
+  applet?: { app?: string; id?: number | string; title?: string }
+  quiet?: boolean
+  to?: number
+  note?: string
+  sent?: boolean
+  new_bot?: number
+  bot?: number
+  [key: string]: unknown
+}
 export type Message = {
   id: number; ts: number; role: 'user' | 'assistant' | 'task'; content: string
-  meta: Record<string, any>; bot_id: number | null
+  meta: MessageMeta; bot_id: number | null
   thread?: ThreadSummary   // 这条消息下面有讨论串
 }
 // 讨论串：针对某条消息的回复，是挂在原对话下面的一个子对话（id 是它的对话 id）。bots：回复过的 Bot；unread：你还没看过的 Bot 回复数
@@ -97,7 +133,7 @@ export type Approval = {
   mac?: number; mac_name?: string   // 派到你的 Mac 上的任务（请你帮忙时去那台 Mac 上处理）
   question?: string; options?: string[]
   // 服务重启时这一步（写操作）正在做、说不准做没做成，Bot 要再做一次：started 那一步开始的时间（秒），checked Bot 查过什么（可能是空的）
-  doubt?: { started: number; tool: string; args: any; checked: string; why?: 'stall' | 'stopped' | 'restart' }
+  doubt?: { started: number; tool: string; args: unknown; checked: string; why?: 'stall' | 'stopped' | 'restart' }
   answer?: string   // 这个页面上你在卡片上选的：问题的回答，说不准的那一步选的 done / stop（服务端的事件里没有，卡片有了结果后显示）
 }
 export type Stream = { sid: string; text: string; thinking: string; started: number; bot_id: number }
@@ -180,7 +216,7 @@ export type SkillDraft = {
 }
 export type MarketSkill = { id: string; name: string; description: string; body: string; files: string[]; apps: string[]; installed: boolean }
 export type EventTrigger = {
-  kind: 'event'; source: string; params: Record<string, any>; every?: number
+  kind: 'event'; source: string; params: Record<string, unknown>; every?: number
   include: string[]; exclude: string[]; llm_filter: string; key?: string; path?: string
 }
 export type Trigger =
@@ -205,11 +241,11 @@ export type Routine = {
 }
 export type SourceField = {
   key: string; label: string; type: 'text' | 'textarea' | 'url' | 'number' | 'select' | 'multi' | 'bool' | 'secret' | 'list'
-  required?: boolean; placeholder?: string; default?: any; help?: string; min?: number; max?: number
+  required?: boolean; placeholder?: string; default?: unknown; help?: string; min?: number; max?: number
   options?: { value: string; label: string }[]
 }
 export type Scenario = {
-  source: string; title: string; description: string; name: string; params: Record<string, any>; prompt: string
+  source: string; title: string; description: string; name: string; params: Record<string, unknown>; prompt: string
   include: string[]; exclude: string[]; llm_filter: string; every?: number
 }
 export type EventSource = {

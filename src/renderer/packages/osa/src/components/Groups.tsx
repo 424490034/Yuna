@@ -45,7 +45,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
     try {
       const g: Chat = await api('/osa/api/groups', { method: 'POST', body: { bot_ids: picked, title, lead: leadId } })
       await refreshLists(); openChat(g.id); onClose()
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
   }
   return (
     <div className="modal-bg" ref={root} onMouseDown={onClose}>
@@ -99,9 +99,9 @@ function GroupSettings({ chat, onClose }: { chat: Chat; onClose: () => void }) {
   const [err, setErr] = useState('')
   const members = chat.bot_ids.map(i => bots.find(b => b.id === i)).filter((b): b is Bot => !!b)
   const others = bots.filter(b => !chat.bot_ids.includes(b.id))
-  const patch = async (body: any) => {
+  const patch = async (body: unknown) => {
     setErr('')
-    try { await api(`/osa/api/chats/${chat.id}`, { method: 'PATCH', body }); await refreshLists() } catch (e: any) { setErr(e.message) }
+    try { await api(`/osa/api/chats/${chat.id}`, { method: 'PATCH', body }); await refreshLists() } catch (e) { setErr((e as Error).message) }
   }
   const del = async () => {
     if (!(await ask(t('删除群聊「{name}」？群里的消息会一起删除，Bot 和它们的私聊不受影响。', { name: chat.title }), { ok: t('删除'), danger: true }))) return

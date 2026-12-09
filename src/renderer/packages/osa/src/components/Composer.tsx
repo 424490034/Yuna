@@ -13,8 +13,24 @@ type Pending = Attachment & { key: string; busy: boolean; preview?: string }   /
 // 浏览器自带的语音识别：Safari（含 iPhone）直接能用；Chrome 要能连上 Google 的语音服务。
 // 浏览器不支持时（桌面 App 常见）回退到宿主 IDE 的语音识别（录音发给 nodeServer 的 /api/ai/audio/stt），
 // 两个都没有才不显示麦克风。桌面 App 里外壳说能用才显示浏览器听写
-const Speech: any = typeof window !== 'undefined' && (!desktop || desktop.speech) &&
-  ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
+type SpeechAlternative = { transcript: string }
+type SpeechResult = { isFinal: boolean; [index: number]: SpeechAlternative }
+type SpeechResultEvent = { resultIndex: number; results: ArrayLike<SpeechResult> }
+type SpeechErrorEvent = { error: string }
+type SpeechRecognitionLike = {
+  lang: string; interimResults: boolean; continuous: boolean
+  onresult: ((e: SpeechResultEvent) => void) | null
+  onerror: ((e: SpeechErrorEvent) => void) | null
+  onend: (() => void) | null
+  start: () => void; stop: () => void; abort: () => void
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike
+const speechWin = typeof window !== 'undefined'
+  ? (window as Window & { SpeechRecognition?: SpeechRecognitionCtor; webkitSpeechRecognition?: SpeechRecognitionCtor })
+  : undefined
+const Speech: SpeechRecognitionCtor | undefined = typeof window !== 'undefined' && (!desktop || desktop.speech)
+  ? (speechWin?.SpeechRecognition || speechWin?.webkitSpeechRecognition)
+  : undefined
 const MicAvailable = !!Speech || typeof MediaRecorder !== 'undefined'
 const SPEECH_ERR: Record<string, string> = {
   'not-allowed': t('没有麦克风权限，请在浏览器设置里允许'), 'service-not-allowed': t('没有麦克风权限，请在浏览器设置里允许'),
@@ -40,6 +56,7 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
   const [atts, setAtts] = useState<Pending[]>([])
   const [upErr, setUpErr] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (bot && !skills) loadSkills(bot.id) }, [bot?.id, skills])
   // 光标前面是 @xxx 时弹出成员（群聊）和应用；私聊开头是 /xxx 时弹出技能列表
   const at = text.match(/(?:^|\s)@([^\s@]*)$/)
@@ -70,6 +87,7 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
     const fill = (e: Event) => { setText((e as CustomEvent).detail); ref.current?.focus() }
     window.addEventListener('osa-fill', fill)
     return () => window.removeEventListener('osa-fill', fill)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => {  // 自动增高
     const el = ref.current
@@ -132,6 +150,7 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
       window.removeEventListener('dragleave', leave)
       window.removeEventListener('drop', drop)
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // 粘贴截图：剪贴板里的图片都叫 image.png，换成带时间的名字，免得后一张把前一张覆盖掉
   const paste = (e: React.ClipboardEvent) => {
@@ -151,7 +170,7 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
   // 浏览器不支持时走宿主 IDE 的语音识别：按一下开始录音、再按一下停止并把整段转成文字填进输入框
   const [listening, setListening] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
-  const rec = useRef<any>(null)
+  const rec = useRef<SpeechRecognitionLike | null>(null)
   const media = useRef<{ rec: MediaRecorder; chunks: Blob[] } | null>(null)
   const fillVoiceText = (piece: string) => setText(prev => (prev && !/\s$/.test(prev) ? prev + ' ' : prev) + piece)
   const startIdeRecording = async () => {
@@ -169,14 +188,14 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
         if (blob.size < 1200) { ref.current?.focus(); return }   // 太短当没说话
         setTranscribing(true)
         try { fillVoiceText((await transcribeAudio(blob)).text); ref.current?.focus() }
-        catch (e: any) { setUpErr(e.message) }
+        catch (e) { setUpErr((e as Error).message) }
         finally { setTranscribing(false) }
       }
       mr.start()
       media.current = { rec: mr, chunks }
       setListening(true)
-    } catch (e: any) {
-      setUpErr(e.name === 'NotAllowedError' ? SPEECH_ERR['not-allowed'] : t('录音没能启动：{error}', { error: e.message }))
+    } catch (e) {
+      setUpErr((e as Error).name === 'NotAllowedError' ? SPEECH_ERR['not-allowed'] : t('录音没能启动：{error}', { error: (e as Error).message }))
     }
   }
   const toggleMic = () => {
@@ -186,7 +205,7 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
       r.lang = locale; r.interimResults = true; r.continuous = true
       const base = text && !/\s$/.test(text) ? text + ' ' : text
       let done = ''
-      r.onresult = (e: any) => {
+      r.onresult = e => {
         let partial = ''
         for (let i = e.resultIndex; i < e.results.length; i++) {
           if (e.results[i].isFinal) done += e.results[i][0].transcript
@@ -194,10 +213,10 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
         }
         setText(base + done + partial)
       }
-      r.onerror = (e: any) => setUpErr(SPEECH_ERR[e.error] || t('语音识别出错：{error}', { error: e.error }))
+      r.onerror = e => setUpErr(SPEECH_ERR[e.error] || t('语音识别出错：{error}', { error: e.error }))
       r.onend = () => { setListening(false); rec.current = null; ref.current?.focus() }
       setUpErr('')
-      try { r.start(); rec.current = r; setListening(true) } catch (e: any) { setUpErr(t('语音识别没能启动：{error}', { error: e.message })) }
+      try { r.start(); rec.current = r; setListening(true) } catch (e) { setUpErr(t('语音识别没能启动：{error}', { error: (e as Error).message })) }
     } else {
       void startIdeRecording()
     }

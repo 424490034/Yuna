@@ -71,6 +71,7 @@ export function useExplorerTreeReadonlyGate(p: UseExplorerTreeReadonlyGateParams
 			}
 			return destRel !== '' && isReadonlyByGlob(destRel, true);
 		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[readOnlyRootSet, p.isReadonlyRel, isReadonlyByGlob],
 	);
 

@@ -23,10 +23,10 @@ export function TemplatePicker({ onPreview, onBlank, compact }: { onPreview: (p:
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   const file = useRef<HTMLInputElement>(null)
-  useEffect(() => { api('/osa/api/templates').then(setList) }, [])
-  const open = async (body: any, what: string) => {
+  useEffect(() => { api<TemplateCard[]>('/osa/api/templates').then(setList) }, [])
+  const open = async (body: unknown, what: string) => {
     setBusy(what); setErr('')
-    try { onPreview(await api('/osa/api/templates/preview', { method: 'POST', body })) } catch (e: any) { setErr(e.message) }
+    try { onPreview(await api<TemplatePreview>('/osa/api/templates/preview', { method: 'POST', body })) } catch (e) { setErr((e as Error).message) }
     setBusy('')
   }
   const pick = async (f?: File) => {
@@ -98,8 +98,8 @@ export function TemplateInstall({ p, onBack, onInstalled }: { p: TemplatePreview
   const [err, setErr] = useState('')
   const install = async () => {
     setBusy(true); setErr('')
-    try { onInstalled(await api('/osa/api/templates/install', { method: 'POST', body: { text: p.text, name, enable_routines: enable } })) }
-    catch (e: any) { setErr(e.message); setBusy(false) }
+    try { onInstalled(await api<Bot>('/osa/api/templates/install', { method: 'POST', body: { text: p.text, name, enable_routines: enable } })) }
+    catch (e) { setErr((e as Error).message); setBusy(false) }
   }
   return (
     <div className="tpl-install">
@@ -123,8 +123,8 @@ export function TemplateInstall({ p, onBack, onInstalled }: { p: TemplatePreview
 export function ShareTemplate({ bot }: { bot: Bot }) {
   const [token, setToken] = useState<string | null | undefined>(undefined)
   const [copied, setCopied] = useState(false)
-  useEffect(() => { api(`/osa/api/bots/${bot.id}/template/share`).then(r => setToken(r.token)) }, [bot.id])
-  const toggle = async (on: boolean) => setToken((await api(`/osa/api/bots/${bot.id}/template/share`, { method: 'POST', body: { on } })).token)
+  useEffect(() => { api<{ token: string }>(`/osa/api/bots/${bot.id}/template/share`).then(r => setToken(r.token)) }, [bot.id])
+  const toggle = async (on: boolean) => setToken((await api<{ token: string }>(`/osa/api/bots/${bot.id}/template/share`, { method: 'POST', body: { on } })).token)
   const url = token ? `${location.origin}/template/${token}` : ''
   const copy = async () => { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500) }
   return (
@@ -150,7 +150,7 @@ export function SharedTemplate({ token }: { token: string }) {
   const [p, setP] = useState<TemplatePreview | null>(null)
   const [err, setErr] = useState('')
   const [copied, setCopied] = useState(false)
-  useEffect(() => { api(`/osa/api/shared/templates/${token}`).then(x => { setP(x); document.title = t('Bot 模板：{name}', { name: x.name }) }).catch((e: any) => setErr(e.message)) }, [token])
+  useEffect(() => { api<TemplatePreview>(`/osa/api/shared/templates/${token}`).then(x => { setP(x); document.title = t('Bot 模板：{name}', { name: x.name }) }).catch((e: Error) => setErr(e.message)) }, [token])
   if (err) return <div className="shared"><div className="shared-empty">{err}</div></div>
   if (!p) return <div className="loading"><Logo size={28} /></div>
   const copy = async () => { await navigator.clipboard.writeText(location.href); setCopied(true); setTimeout(() => setCopied(false), 1500) }

@@ -26,7 +26,7 @@ const getMe = () => (meP ??= client.me().catch(e => { meP = null; throw e }))
 function useMe() {
   const [me, setMe] = useState<Me | null>(null)
   const [err, setErr] = useState('')
-  useEffect(() => { getMe().then(setMe).catch((e: any) => setErr(e.message || String(e))) }, [])
+  useEffect(() => { getMe().then(setMe).catch((e: Error) => setErr(e.message || String(e))) }, [])
   return { me, err }
 }
 
@@ -94,7 +94,7 @@ export function DocList() {
 const unfurls = new Map<string, Unfurl>()
 function mediaServices(ws: string, pageId: string): Partial<MediaServices> {
   return {
-    upload: (file, onProgress) => client.upload(ws, file, { name: file.name, onProgress }) as any,
+    upload: (file, onProgress) => client.upload(ws, file, { name: file.name, onProgress }) as ReturnType<NonNullable<MediaServices['upload']>>,
     unfurl: url => unfurls.has(url) ? Promise.resolve(unfurls.get(url)!) : client.unfurl(url).then(d => { if (d) unfurls.set(url, d as Unfurl); return d as Unfurl | null }, () => null),
     peek: url => unfurls.get(url) ?? null,
     remember: (url, d) => { unfurls.set(url, d) },
@@ -127,7 +127,7 @@ export function DocView({ id }: { id: string }) {
   const [openCount, setOpenCount] = useState(0)
   useEffect(() => {
     setPage(null); setMissing(''); setPanel(null); setVersion(null)
-    client.page(id).then(setPage).catch((e: any) => setMissing(e.message || String(e)))
+    client.page(id).then(setPage).catch((e: Error) => setMissing(e.message || String(e)))
   }, [id])
   const ws = me?.workspaces[0]?.id
   const isDoc = page && page.kind !== 'database'
@@ -223,8 +223,8 @@ function DocBody({ page, me, ws, panel, setPanel, version, setVersion, onOpenCou
   // 正文里画出评论的底色；正在写的新评论也画上（不然点进评论框，选中的那段就看不出来了）
   useEffect(() => {
     if (!editor || editor.isDestroyed || !doc.ready) return
-    const marks = threads.map(th => ({ id: th.id, anchor: threadAnchor(th as any), resolved: !!th.resolved_at }))
-    if (draft) marks.push({ id: '__draft', anchor: draft as any, resolved: false })
+    const marks = threads.map(th => ({ id: th.id, anchor: threadAnchor(th as Parameters<typeof threadAnchor>[0]), resolved: !!th.resolved_at }))
+    if (draft) marks.push({ id: '__draft', anchor: draft as CommentAnchor, resolved: false })
     setCommentThreads(editor, marks, draft ? '__draft' : active)
   }, [editor, doc.ready, threads, active, draft])
   useEffect(() => { if (panel !== 'comments') { setDraft(null); setActive(null) } }, [panel])

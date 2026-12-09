@@ -237,6 +237,7 @@ function ActivityRow({
 	/** 网页搜索详情：存在时展开体内渲染来源专用卡 */
 	const hasWebSearch = Boolean(item.webSearch);
 	const hasExpandableBody = Boolean(item.detail || hasResultCard || hasWebSearch);
+	// eslint-disable-next-line react-hooks/exhaustive-deps
 	const resultLines = item.resultLines ?? [];
 	const resultKind = item.resultKind ?? 'plain';
 	/** grep 结果由结果卡自行按文件/行折叠，活动组不再预截断 */

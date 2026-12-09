@@ -58,7 +58,7 @@ export function SkillsPanel({ bot }: { bot: Bot }) {
   const startTeach = async () => {
     setErr('')
     try { await api(`/osa/api/bots/${bot.id}/teach/start`, { method: 'POST', body: { note } }); setTeaching(false); setNote('') }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
   }
   if (edit) return <SkillEditor bot={bot} skill={edit} steps={edit.source === 'teach' ? draft?.steps : undefined}
     onDone={() => { setEdit(null); setTeachDraft(null); loadSkills(bot.id) }} />
@@ -109,9 +109,9 @@ function ImportSkill({ bot, onDraft, onCancel }: { bot: Bot; onDraft: (d: SkillD
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const file = useRef<HTMLInputElement>(null)
-  const parse = async (body: any) => {
+  const parse = async (body: unknown) => {
     setBusy(true); setErr('')
-    try { onDraft(await api(`/osa/api/bots/${bot.id}/skills/parse`, { method: 'POST', body })) } catch (e: any) { setErr(e.message) }
+    try { onDraft(await api<SkillDraft>(`/osa/api/bots/${bot.id}/skills/parse`, { method: 'POST', body })) } catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
   const pick = async (f: File | undefined) => {
@@ -153,13 +153,14 @@ function SkillMarket({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const [open, setOpen] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
-  const load = () => api<MarketSkill[]>(`/osa/api/bots/${bot.id}/skills/market`).then(setList).catch((e: any) => setErr(e.message))
+  const load = () => api<MarketSkill[]>(`/osa/api/bots/${bot.id}/skills/market`).then(setList).catch((e: Error) => setErr(e.message))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [bot.id])
   const install = async (m: MarketSkill) => {
     if (m.installed && !(await ask(t('已经有 /{name} 了，重新安装会替换掉它，包括你改过的地方。', { name: m.name }), { ok: t('替换') }))) return
     setBusy(m.id); setErr('')
     try { await api(`/osa/api/bots/${bot.id}/skills/market/${m.id}`, { method: 'POST' }); await load(); loadSkills(bot.id) }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
     setBusy('')
   }
   return (
@@ -202,7 +203,7 @@ function SkillFiles({ files, onRemove }: { files: Record<string, string>; onRemo
 function ShareSkill({ skill, onChange }: { skill: Partial<Skill>; onChange: (s: Skill) => void }) {
   const [copied, setCopied] = useState(false)
   const url = skill.share_token ? `${location.origin}/skill/${skill.share_token}` : ''
-  const toggle = async (on: boolean) => onChange(await api(`/osa/api/skills/${skill.id}/share`, { method: 'POST', body: { on } }))
+  const toggle = async (on: boolean) => onChange(await api<Skill>(`/osa/api/skills/${skill.id}/share`, { method: 'POST', body: { on } }))
   const copy = async () => { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500) }
   return (
     <div className="skill-share">
@@ -239,7 +240,7 @@ function SkillEditor({ bot, skill: initial, steps, onDone }: { bot: Bot; skill: 
       if (skill.id) await api(`/osa/api/skills/${skill.id}`, { method: 'PUT', body: data })
       else await api(`/osa/api/bots/${bot.id}/skills`, { method: 'POST', body: data })
       onDone()
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
   }
   const del = async () => {
     if (!(await ask(t('删除技能 /{name}？', { name: skill.name || '' }), { ok: t('删除'), danger: true }))) return
@@ -284,7 +285,7 @@ export function SharedSkill({ token }: { token: string }) {
   const [s, setS] = useState<{ name: string; description: string; body: string; apps: string[]; files: string[]; updated: number; bot?: { name: string; avatar: Avatar } } | null>(null)
   const [err, setErr] = useState('')
   const [copied, setCopied] = useState(false)
-  useEffect(() => { api(`/osa/api/shared/skills/${token}`).then(x => { setS(x); document.title = t('技能 /{name}', { name: x.name }) }).catch((e: any) => setErr(e.message)) }, [token])
+  useEffect(() => { api<{ name: string; description: string; body: string; apps: string[]; files: string[]; updated: number; bot?: { name: string; avatar: Avatar } }>(`/osa/api/shared/skills/${token}`).then(x => { setS(x); document.title = t('技能 /{name}', { name: x.name }) }).catch((e: Error) => setErr(e.message)) }, [token])
   if (err) return <div className="shared"><div className="shared-empty">{err}</div></div>
   if (!s) return <div className="loading"><Logo size={28} /></div>
   const copy = async () => { await navigator.clipboard.writeText(location.href); setCopied(true); setTimeout(() => setCopied(false), 1500) }
@@ -326,10 +327,11 @@ export function RoutinesPanel({ bot }: { bot: Bot }) {
     const h = (e: Event) => { const id = (e as CustomEvent).detail; if (id == null || id === bot.id) load() }
     window.addEventListener('osa-routines', h)
     return () => window.removeEventListener('osa-routines', h)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id])
   const act = async (r: Routine, action: string) => {
     setErr('')
-    try { await api(`/osa/api/routines/${r.id}/${action}`, { method: 'POST' }); load() } catch (e: any) { setErr(e.message) }
+    try { await api(`/osa/api/routines/${r.id}/${action}`, { method: 'POST' }); load() } catch (e) { setErr((e as Error).message) }
   }
   if (edit) return <RoutineEditor bot={bot} routine={edit} onDone={() => { setEdit(null); load() }} />
   return (
@@ -364,7 +366,7 @@ export function RoutinesPanel({ bot }: { bot: Bot }) {
 export function Runs({ id }: { id: number }) {
   const [runs, setRuns] = useState<RoutineRun[] | null>(null)
   useEffect(() => {
-    const load = () => api(`/osa/api/routines/${id}/runs`).then(setRuns)
+    const load = () => api<RoutineRun[]>(`/osa/api/routines/${id}/runs`).then(setRuns)
     load()
     window.addEventListener('osa-routines', load)
     return () => window.removeEventListener('osa-routines', load)
@@ -391,11 +393,14 @@ const tomorrow = () => {
 }
 
 type ScheduleKind = 'once' | 'daily' | 'monthly' | 'every'
+// 定时任务的触发方式在编辑器里按字段读取，统一成这个宽类型
+type TriggerParts = { kind: ScheduleKind; at?: string; times?: string[]; days?: number[]; month_days?: number[]; minutes?: number }
 
 function RoutineEditor({ bot, routine, onDone }: { bot: Bot; routine: Partial<Routine>; onDone: () => void }) {
   const skills = useStore(s => s.skills[bot.id])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (!skills) loadSkills(bot.id) }, [bot.id])
-  const t0: any = routine.trigger || { kind: 'daily', times: ['09:00'], days: [] }
+  const t0 = (routine.trigger || { kind: 'daily', times: ['09:00'], days: [] }) as unknown as TriggerParts
   const [name, setName] = useState(routine.name || '')
   const [prompt, setPrompt] = useState(routine.prompt || '')
   const [skill, setSkill] = useState(routine.skill || '')
@@ -417,7 +422,7 @@ function RoutineEditor({ bot, routine, onDone }: { bot: Bot; routine: Partial<Ro
       if (routine.id) await api(`/osa/api/routines/${routine.id}`, { method: 'PUT', body: data })
       else await api(`/osa/api/bots/${bot.id}/routines`, { method: 'POST', body: data })
       onDone()
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
   }
   const del = async () => {
     if (!(await ask(t('删除定时任务「{name}」？运行记录也会删除。', { name: routine.name || '' }), { ok: t('删除'), danger: true }))) return

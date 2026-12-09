@@ -1,10 +1,71 @@
 import { useSyncExternalStore } from 'react'
 import { syncLang, t } from './i18n'
-import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, Message, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState } from './types'
+import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState } from './types'
 import { notice } from './components/Dialog'
 import { desktop } from './desktop'
 
 type MessageTarget = { chat: number; messageId?: number; ready?: boolean }
+
+// WebSocket 推来的事件：字段随 type 不同，收口成宽类型并全部可选，替代 any
+type WsEvent = {
+  type: string
+  chat_id?: number
+  id?: number
+  need_id?: number | null
+  message?: unknown
+  thread?: ThreadInfo
+  unread?: number
+  meta?: MessageMeta
+  task?: Task
+  task_id?: number
+  sid?: string
+  delta?: string
+  thinking?: string
+  bot_id?: number
+  status?: string
+  computer?: ComputerState
+  macs?: MacState[]
+  teach?: Teach | null
+  draft?: TeachDraft['draft']
+  steps?: string[]
+  error?: string
+  page_id?: number
+  data?: unknown
+  step?: TaskStep
+  append?: string
+  at?: number
+}
+
+// 任务过程事件（task_step）：过程队列里先排着，加载回来后按顺序补上
+type StepEvent = { task_id?: number; id?: number; step?: TaskStep; append?: string; at?: number }
+
+// bootstrap / refreshLists 返回的首屏快照
+type Bootstrap = {
+  bots: Bot[]
+  chats: Chat[]
+  settings: Settings | null
+  shapes: string[]
+  colors: string[]
+  threads?: ThreadInfo[]
+  tasks: Task[]
+  approvals: Approval[]
+  apps?: App[]
+  catalog?: CatalogItem[]
+  categories?: [string, string][]
+  oauth_callback?: string
+  teach?: Teach | null
+  auth?: boolean
+  onboarding?: boolean
+  build?: string
+}
+
+// /api/apps 返回的应用市场快照
+type AppsPayload = {
+  apps: App[]
+  catalog: CatalogItem[]
+  categories?: [string, string][]
+  oauth_callback?: string
+}
 
 type State = {
   ready: boolean
@@ -116,7 +177,7 @@ export const assetUrl = (url: string): string => {
   return osaUrl(url)
 }
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
+export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const r = await fetch(path.startsWith('http://') || path.startsWith('https://') ? path : osaUrl(path), {
     method: opts.method || 'GET',
     headers: opts.body ? { 'content-type': 'application/json' } : undefined,
@@ -129,7 +190,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
 }
 
 export async function bootstrap() {
-  const b = await api('/osa/api/bootstrap')
+  const b = await api<Bootstrap>('/osa/api/bootstrap')
   if (syncLang(b.settings?.language)) return new Promise<void>(() => {})   // 语言和服务端的不一样：重新加载中
   const tasks: Record<number, Task> = {}
   b.tasks.forEach((t: Task) => (tasks[t.id] = t))
@@ -139,7 +200,7 @@ export async function bootstrap() {
   const params = new URLSearchParams(location.search)
   const fromUrl = Number(params.get('chat')), threadRoot = Number(params.get('thread'))   // 讨论串里的消息推送：?chat=12&thread=34
   if (fromUrl) history.replaceState(null, '', location.pathname)
-  const saved = fromUrl || Number(localStorage.getItem('osa.active'))
+  const saved = fromUrl || Number(window.localStorage.getItem('osa.active'))
   const active = b.chats.some((c: Chat) => c.id === saved) ? saved : b.bots[0]?.chat_id ?? null
   set({ bots: b.bots, chats: b.chats, unread: unreadOf(b.chats), settings: b.settings, shapes: b.shapes, colors: b.colors, threads: byId(b.threads),
         tasks, approvals, apps: b.apps || [], catalog: b.catalog || [], categories: b.categories || [], oauthCallback: b.oauth_callback || '', teach: b.teach || null, auth: !!b.auth, onboarding: !!b.onboarding, ready: true })
@@ -204,7 +265,7 @@ function watchAppUpdate() {
 }
 
 export async function refreshLists() {
-  const b = await api('/osa/api/bootstrap')
+  const b = await api<Bootstrap>('/osa/api/bootstrap')
   // info 本地刚 seeActive 过的对话，bootstrap 的快照可能还带着旧 unread（seen 还在路上），
   //      直接整表覆盖会让角标复活；本地已清零的以本地为准，其余用服务端的（断线补的未读不能丢）
   const unread = { ...unreadOf(b.chats), ...Object.fromEntries(Object.entries(state.unread).filter(([, n]) => n === 0)) }
@@ -212,13 +273,13 @@ export async function refreshLists() {
 }
 
 export async function refreshApps() {
-  const r = await api('/osa/api/apps')
+  const r = await api<AppsPayload>('/osa/api/apps')
   set({ apps: r.apps, catalog: r.catalog, categories: r.categories || [], oauthCallback: r.oauth_callback || '' })
   return r
 }
 
 export async function loadSkills(botId: number) {
-  const list: Skill[] = await api(`/osa/api/bots/${botId}/skills`)
+  const list = await api<Skill[]>(`/osa/api/bots/${botId}/skills`)
   set(s => ({ skills: { ...s.skills, [botId]: list } }))
   return list
 }
@@ -227,11 +288,11 @@ export async function loadSkills(botId: number) {
 export async function pinChat(chatId: number, pinned: boolean) {
   set(s => ({ chats: s.chats.map(c => c.id === chatId ? { ...c, pinned: pinned ? Date.now() / 1000 : 0 } : c) }))
   try { await api(`/osa/api/chats/${chatId}/pin`, { method: 'POST', body: { pinned } }) }
-  catch (e: any) { notice(e.message); refreshLists() }
+  catch (e) { notice((e as Error).message); refreshLists() }
 }
 
 export async function openChat(chatId: number, target: MessageTarget | null = null) {
-  localStorage.setItem('osa.active', String(chatId))
+  window.localStorage.setItem('osa.active', String(chatId))
   set(s => ({ active: chatId, view: 'chat', messageTarget: target,
     thread: s.active === chatId ? s.thread : null }))
   await loadChat(chatId, target)
@@ -254,8 +315,8 @@ export async function openThread(chatId: number, rootId: number, target: Message
   const root = state.messages[chatId]?.find(m => m.id === rootId) || null
   set({ messageTarget: target, thread: { chat: chatId, rootId, root, id: root?.thread?.id ?? null } })
   let r: { root: Message; id: number | null }
-  try { r = await api(`/osa/api/chats/${chatId}/threads/${rootId}`) } catch (e: any) {
-    if (same(chatId, rootId)) { closeThread(); notice(e.message) }
+  try { r = await api<{ root: Message; id: number | null }>(`/osa/api/chats/${chatId}/threads/${rootId}`) } catch (e) {
+    if (same(chatId, rootId)) { closeThread(); notice((e as Error).message) }
     return
   }
   if (!same(chatId, rootId)) return
@@ -280,7 +341,7 @@ export async function sendInThread(text: string, attachments: Attachment[] = [])
   if (!th) return
   let id = th.id
   if (!id) {
-    const r: { root: Message; id: number } = await api(`/osa/api/chats/${th.chat}/threads`, { method: 'POST', body: { root: th.rootId } })
+    const r = await api<{ root: Message; id: number }>(`/osa/api/chats/${th.chat}/threads`, { method: 'POST', body: { root: th.rootId } })
     id = r.id
     set(s => ({ messages: { ...s.messages, [r.id]: s.messages[r.id] || [] },
                 thread: same(th.chat, th.rootId) ? { ...s.thread!, id: r.id, root: r.root } : s.thread }))
@@ -291,7 +352,7 @@ export async function sendInThread(text: string, attachments: Attachment[] = [])
 // 对话还没加载过就拉最近 60 条（不切换主区显示什么）
 async function loadChat(chatId: number, target: MessageTarget | null = null) {
   if (!state.messages[chatId]) {
-    const list: Message[] = await api(`/osa/api/chats/${chatId}/messages?limit=60`)
+    const list = await api<Message[]>(`/osa/api/chats/${chatId}/messages?limit=60`)
     if (!state.messages[chatId]) {   // 另一个请求可能已经取回并翻过页
       set(s => ({ messages: { ...s.messages, [chatId]: list }, hasMore: { ...s.hasMore, [chatId]: list.length === 60 } }))
     }
@@ -313,19 +374,24 @@ export function clearMessageTarget(target: MessageTarget) {
 
 // ---------- 任务过程 ----------
 // 加载过程的请求还没回来时，收到的过程事件先排着，回来以后按顺序补上，不丢也不重复
-const stepQueue = new Map<number, any[]>()
+const stepQueue = new Map<number, StepEvent[]>()
 
-function applyStep(list: TaskStep[], d: any): TaskStep[] {
+function applyStep(list: TaskStep[], d: StepEvent): TaskStep[] {
   if (d.step) {
-    const i = list.findIndex(x => x.id === d.step.id)
-    if (i >= 0) return list.map((x, j) => (j === i ? d.step : x))
-    return [...list, d.step].sort((a, b) => a.id - b.id)
+    const step = d.step
+    const i = list.findIndex(x => x.id === step.id)
+    if (i >= 0) return list.map((x, j) => (j === i ? step : x))
+    return [...list, step].sort((a, b) => a.id - b.id)
   }
-  if (d.append) return list.map(x => {
-    // at：这段从第几个字开始。已经有的部分跳过；中间缺了一段就先不接，这一步写完时会整段补上
-    if (x.id !== d.id || d.at > x.body.length) return x
-    return { ...x, body: x.body + d.append.slice(x.body.length - d.at) }
-  })
+  if (d.append) {
+    const append = d.append
+    const at = d.at ?? 0
+    return list.map(x => {
+      // at：这段从第几个字开始。已经有的部分跳过；中间缺了一段就先不接，这一步写完时会整段补上
+      if (x.id !== d.id || at > x.body.length) return x
+      return { ...x, body: x.body + append.slice(x.body.length - at) }
+    })
+  }
   return list
 }
 
@@ -334,15 +400,15 @@ export async function loadTask(id: number): Promise<TaskInfo | undefined> {
   if (stepQueue.has(id)) return
   stepQueue.set(id, [])
   try {
-    const r = await api(`/osa/api/tasks/${id}`)
+    const r = await api<{ steps: TaskStep[]; task?: TaskInfo }>(`/osa/api/tasks/${id}`)
     const queued = stepQueue.get(id) || []
-    set(s => ({ taskSteps: { ...s.taskSteps, [id]: queued.reduce(applyStep, r.steps as TaskStep[]) } }))
+    set(s => ({ taskSteps: { ...s.taskSteps, [id]: queued.reduce(applyStep, r.steps) } }))
     return r.task
   } finally { stepQueue.delete(id) }
 }
 
 // 只要任务详情（状态、结果、花费），过程不动
-export const fetchTask = async (id: number): Promise<TaskInfo> => (await api(`/osa/api/tasks/${id}`)).task
+export const fetchTask = async (id: number): Promise<TaskInfo> => (await api<{ task: TaskInfo }>(`/osa/api/tasks/${id}`)).task
 
 export function dropTask(id: number) {
   set(s => { const t = { ...s.taskSteps }; delete t[id]; return { taskSteps: t } })
@@ -422,7 +488,7 @@ export function openApps() {
 export async function loadOlder(chatId: number, target?: MessageTarget) {
   const cur = state.messages[chatId] || []
   if (!cur.length || !state.hasMore[chatId]) return
-  const list: Message[] = await api(`/osa/api/chats/${chatId}/messages?before=${cur[0].id}&limit=60`)
+  const list = await api<Message[]>(`/osa/api/chats/${chatId}/messages?before=${cur[0].id}&limit=60`)
   // 切走后再切回来，也不要把上一次定位取的页插进正在看的列表
   if (target && state.messageTarget !== target) return
   // 手动上翻和定位私信可能同时取同一页，只接在当时的第一页前面一次
@@ -460,7 +526,7 @@ export function connect() {
 async function resync() {
   // 断线重连后：刷新列表，丢掉已缓存的消息，重新加载当前对话
   await refreshLists()
-  const b = await api('/osa/api/bootstrap')
+  const b = await api<Bootstrap>('/osa/api/bootstrap')
   if (syncLang(b.settings?.language)) return new Promise<void>(() => {})   // 语言和服务端的不一样：重新加载中
   sawBuild(b.build)   // 服务器重启过（比如升级）：看看界面换没换
   const tasks: Record<number, Task> = {}
@@ -489,15 +555,15 @@ export function approve(id: number, ok: boolean, note = '', always = false, edit
 }
 
 // 别的模块（需求看板）直接看收到的 WebSocket 事件；返回取消订阅的函数
-const eventSubs = new Set<(d: any) => void>()
-export function onEvent(f: (d: any) => void) { eventSubs.add(f); return () => { eventSubs.delete(f) } }
+const eventSubs = new Set<(d: WsEvent) => void>()
+export function onEvent(f: (d: WsEvent) => void) { eventSubs.add(f); return () => { eventSubs.delete(f) } }
 
-function handle(d: any) {
+function handle(d: WsEvent) {
   eventSubs.forEach(f => f(d))
-  const cid: number = d.chat_id
+  const cid = d.chat_id as number
   switch (d.type) {
     case 'message': {
-      const m: Message = d.message
+      const m = d.message as Message
       // 讨论串里的消息：更新原对话里那条消息下面的“N 条回复”；未读和通知都算在原对话上
       const th: (ThreadSummary & { parent: number; root: number }) | undefined = d.thread
       const home = th ? th.parent : cid
@@ -531,17 +597,19 @@ function handle(d: any) {
     case 'message_meta':   // 一条消息的状态变了（正在生成的视频：好了、失败了）
       set(s => {
         const list = s.messages[cid]
-        return list ? { messages: { ...s.messages, [cid]: list.map(x => x.id === d.id ? { ...x, meta: d.meta } : x) } } : {}
+        return list ? { messages: { ...s.messages, [cid]: list.map(x => x.id === d.id ? { ...x, meta: d.meta ?? {} } : x) } } : {}
       })
       break
-    case 'thread_seen':   // 别的页面或手机上看过了这个讨论串
-      set(s => ({ threads: { ...s.threads, [d.thread.id]: { ...s.threads[d.thread.id], ...d.thread, parent: d.thread.parent, root: d.thread.root } } }))
+    case 'thread_seen': {   // 别的页面或手机上看过了这个讨论串
+      const th = d.thread as ThreadInfo
+      set(s => ({ threads: { ...s.threads, [th.id]: { ...s.threads[th.id], ...th, parent: th.parent, root: th.root } } }))
       break
+    }
     case 'chat_seen':   // 别的页面或手机上看过了这个对话
-      set(s => ({ unread: { ...s.unread, [cid]: d.unread } }))
+      set(s => ({ unread: { ...s.unread, [cid]: d.unread as number } }))
       break
     case 'stream_start':
-      set(s => ({ streams: { ...s.streams, [cid]: { sid: d.sid, text: '', thinking: '', started: Date.now(), bot_id: d.bot_id } } }))
+      set(s => ({ streams: { ...s.streams, [cid]: { sid: d.sid as string, text: '', thinking: '', started: Date.now(), bot_id: d.bot_id as number } } }))
       break
     case 'stream':
       set(s => {
@@ -550,27 +618,32 @@ function handle(d: any) {
         return { streams: { ...s.streams, [cid]: { ...st, text: st.text + (d.delta || ''), thinking: st.thinking + (d.thinking || '') } } }
       })
       break
-    case 'task':
-      set(s => ({ tasks: { ...s.tasks, [d.task.id]: d.task } }))
-      break
-    case 'task_step': {
-      const q = stepQueue.get(d.task_id)
-      if (q) q.push(d)
-      else if (state.taskSteps[d.task_id]) set(s => ({ taskSteps: { ...s.taskSteps, [d.task_id]: applyStep(s.taskSteps[d.task_id], d) } }))
+    case 'task': {
+      const tk = d.task as Task
+      set(s => ({ tasks: { ...s.tasks, [tk.id]: tk } }))
       break
     }
-    case 'approval':
-      set(s => ({ approvals: { ...s.approvals, [d.id]: { ...(s.approvals[d.id] || {}), ...d } } }))
+    case 'task_step': {
+      const tid = d.task_id as number
+      const q = stepQueue.get(tid)
+      if (q) q.push(d)
+      else if (state.taskSteps[tid]) set(s => ({ taskSteps: { ...s.taskSteps, [tid]: applyStep(s.taskSteps[tid], d) } }))
+      break
+    }
+    case 'approval': {
+      const aid = d.id as number
+      set(s => ({ approvals: { ...s.approvals, [aid]: { ...(s.approvals[aid] || {}), ...d } } }))
       if (d.status === 'pending' && (document.hidden || desktop)) notifyOS(cid, null, t('有一个操作需要你确认'))
       break
+    }
     case 'error':
-      set(s => ({ errors: { ...s.errors, [cid]: d.message }, streams: { ...s.streams, [cid]: undefined } }))
+      set(s => ({ errors: { ...s.errors, [cid]: d.message as string }, streams: { ...s.streams, [cid]: undefined } }))
       break
     case 'computer':
-      setComputer(d.computer)
+      setComputer(d.computer as ComputerState)
       break
     case 'macs':
-      setMacs(d.macs)
+      setMacs(d.macs as MacState[])
       break
     case 'apps_changed':
       refreshApps()
@@ -597,7 +670,7 @@ function handle(d: any) {
       window.dispatchEvent(new CustomEvent('osa-channels'))
       break
     case 'teach':   // 录制开始 / 结束；到时自动结束时会带上草稿
-      set({ teach: d.teach || null, ...(d.draft ? { teachDraft: { bot_id: d.bot_id, draft: d.draft, steps: d.steps || [] } } : {}) })
+      set({ teach: d.teach || null, ...(d.draft ? { teachDraft: { bot_id: d.bot_id as number, draft: d.draft, steps: d.steps || [] } } : {}) })
       if (d.error) notice(d.error)
       break
   }
@@ -619,7 +692,7 @@ function notifyDesktop(chatId: number, m: Message | null, text?: string, threadI
   if (m && m.role !== 'assistant' && m.meta?.kind !== 'result' && m.meta?.kind !== 'image') return
   const chat = state.chats.find(c => c.id === chatId)
   const title = (chat?.title || 'Super Agent') + (threadId ? ' · ' + t('讨论串') : '')
-  desktop!.notify(title, text || (m?.content || '').replace(/[#*`>_~\[\]]/g, '').slice(0, 120), threadId ?? chatId, chatId === state.active)
+  desktop!.notify(title, text || (m?.content || '').replace(/[#*`>_~[\]]/g, '').slice(0, 120), threadId ?? chatId, chatId === state.active)
 }
 
 // 打开一个对话或讨论串：是对话就打开对话，是讨论串就打开它所在的对话和这个讨论串。
@@ -636,8 +709,8 @@ export async function openChatOrThread(id: number, messageId?: number) {
       if (state.messageTarget !== target || !th || !state.chats.some(c => c.id === th.parent)) return
       await Promise.all([openChat(th.parent, target), openThread(th.parent, th.root, target)])
     }
-  } catch (e: any) {
-    if (state.messageTarget === target) notice(e.message)
+  } catch (e) {
+    if (state.messageTarget === target) notice((e as Error).message)
   } finally { clearMessageTarget(target) }
 }
 

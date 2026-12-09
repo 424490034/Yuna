@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, bootstrap, chatById, closeThread, connect, getState, openApps, openChat, openLibrary, openChatOrThread, setSettings, useStore } from './store'
+import { api, bootstrap, chatById, closeThread, connect, getState, openApps, openChat, openLibrary, openChatOrThread, useStore } from './store'
 import { Icon, Logo } from './icons'
 import { t } from './i18n'
 import Chat from './components/Chat'
@@ -28,11 +28,11 @@ export default function App() {
   const [settings, setSettings] = useState<string | false>(false)   // 打开时是哪一页（空字符串：上次看的那页）
   const [onboard, setOnboard] = useState(false)                     // 第一次打开时的引导
   // 右栏开没开记在这台设备上。手机上右栏占满整个屏幕，刷新后不再自己打开（不然一打开就看不到对话）
-  const [details, setDetails] = useState(() => !matchMedia('(max-width: 760px)').matches && localStorage.getItem('osa.details') === '1')
+  const [details, setDetails] = useState(() => !matchMedia('(max-width: 760px)').matches && window.localStorage.getItem('osa.details') === '1')
   const [side, setSide] = useState(false)   // 手机上的侧栏抽屉
   useDrawer(() => setSide(true), side)      // 左边缘右滑：没有别的层时把它拉出来
-  const [tab, setTab] = useState(() => localStorage.getItem('osa.tab') || 'computer')
-  useEffect(() => localStorage.setItem('osa.tab', tab), [tab])
+  const [tab, setTab] = useState(() => window.localStorage.getItem('osa.tab') || 'computer')
+  useEffect(() => window.localStorage.setItem('osa.tab', tab), [tab])
   // 文件拖到没有接收的地方（比如资料库页面）时，别让浏览器直接打开它、离开这个页面
   useEffect(() => {
     const keep = (e: DragEvent) => { if (Array.from(e.dataTransfer?.types || []).includes('Files')) e.preventDefault() }
@@ -79,6 +79,7 @@ export default function App() {
     if (b && (getState().active !== b.chat_id || getState().view !== 'chat')) openChat(b.chat_id)
     closeThread(); setDetails(true); setTab(t)
   }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (teach) showBot(teach.bot_id, 'computer') }, [teach?.started])
   // 别处（设置里的定时任务、观测页）要打开某个 Bot 右栏的某一页
   useEffect(() => {
@@ -131,7 +132,7 @@ export default function App() {
       window.addEventListener('click', ask)
     }
   }, [])
-  useEffect(() => localStorage.setItem('osa.details', details ? '1' : '0'), [details])
+  useEffect(() => window.localStorage.setItem('osa.details', details ? '1' : '0'), [details])
 
   if (!ready) return <div className="loading"><Logo size={28} /></div>
   const panel = view === 'chat' && (thread || details)

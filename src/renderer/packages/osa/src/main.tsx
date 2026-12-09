@@ -14,7 +14,6 @@ import './icons.css'
 const page = location.pathname.match(/^\/s\/([\w-]+)$/)
 const skill = location.pathname.match(/^\/skill\/([\w-]+)$/)
 const template = location.pathname.match(/^\/template\/([\w-]+)$/)
-const shared = page || skill || template
 initTheme()   // 明亮还是夜间：按设置或跟随系统
 createRoot(document.getElementById('root')!).render(
   page ? <SharedPage token={page[1]} /> : skill ? <SharedSkill token={skill[1]} />

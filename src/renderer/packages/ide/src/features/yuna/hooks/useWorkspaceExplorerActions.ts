@@ -284,6 +284,7 @@ export function useWorkspaceExplorerActions(
 	const deps = params as WorkspaceExplorerActionDeps;
 	return useMemo(
 		() => (deps.shell && deps.workspace ? buildWorkspaceExplorerActions(deps) : null),
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[
 			deps.shell,
 			deps.workspace,

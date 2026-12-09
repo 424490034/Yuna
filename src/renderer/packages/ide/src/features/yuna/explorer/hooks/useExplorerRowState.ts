@@ -72,6 +72,7 @@ export function useExplorerRowState(p: UseExplorerRowStateParams): ExplorerRowSt
 				p.setSelection({ focusKey: row.key, selected: new Set([row.key]), anchorKey: row.key });
 			}
 		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[p.visibleRows, p.setSelection],
 	);
 
@@ -110,6 +111,7 @@ export function useExplorerRowState(p: UseExplorerRowStateParams): ExplorerRowSt
 				p.toggleExpandedKey(p.fileNestingExpand ? nestCollapsedKey(row.key) : row.key);
 			}
 		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[p.toggleDir, p.toggleExpandedKey, p.fileNestingExpand, p.expanded, p.markPendingDir],
 	);
 

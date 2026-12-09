@@ -78,24 +78,26 @@ function niceMax(v: number): number {
 
 export default function Observe() {
   const bots = useStore(s => s.bots)
-  const [range, setRange] = useState<Range>(() => (localStorage.getItem('osa.obs.range') as Range) || '7d')
+  const [range, setRange] = useState<Range>(() => (window.localStorage.getItem('osa.obs.range') as Range) || '7d')
   const [bot, setBot] = useState<number | null>(null)
   const [data, setData] = useState<Stats | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => { try { localStorage.setItem('osa.obs.range', range) } catch { /* 无痕窗口 */ } }, [range])
+  useEffect(() => { try { window.localStorage.setItem('osa.obs.range', range) } catch { /* 无痕窗口 */ } }, [range])
   const load = async () => {
     setBusy(true)
     try { setData(await api<Stats>(`/osa/api/observe?range=${range}&tz=${TZ}${bot !== null ? `&bot=${bot}` : ''}`)); setErr('') }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [range, bot])
   // 开着的时候每 30 秒刷新一次（页面在后台时不刷）
   useEffect(() => {
     const timer = setInterval(() => { if (document.visibilityState === 'visible') load() }, 30000)
     window.addEventListener('osa-routines', load)
     return () => { clearInterval(timer); window.removeEventListener('osa-routines', load) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, bot])
 
   // 每个 Bot 一个固定的颜色：按建立的先后排，前 7 个各有一个，其余的（和没记录是谁的）归“其他”
@@ -207,10 +209,10 @@ function Tiles({ s }: { s: Stats }) {
 const METRICS: [Metric, string][] = [['cost', t('费用')], ['tokens', 'Token'], ['tasks', tc('tab', '任务')], ['calls', t('模型调用')]]
 
 function Trend({ s, color, name, single }: { s: Stats; color: (id: number | null) => string; name: (id: number | null) => string; single: boolean }) {
-  const [metric, setMetric] = useState<Metric>(() => (localStorage.getItem('osa.obs.metric') as Metric) || 'cost')
+  const [metric, setMetric] = useState<Metric>(() => (window.localStorage.getItem('osa.obs.metric') as Metric) || 'cost')
   const [hover, setHover] = useState<number | null>(null)
   const plot = useRef<HTMLDivElement>(null)
-  useEffect(() => { try { localStorage.setItem('osa.obs.metric', metric) } catch { /* 无痕窗口 */ } }, [metric])
+  useEffect(() => { try { window.localStorage.setItem('osa.obs.metric', metric) } catch { /* 无痕窗口 */ } }, [metric])
   const fmt = (v: number) => metric === 'cost' ? money(v, s.currency) : compact(v)
   // 叠的顺序和图例：按颜色分组，“其他”在最上面
   const order = useMemo(() => {
@@ -398,7 +400,7 @@ function Routines({ s, name, onChange }: { s: Stats; name: (id: number | null) =
     try {
       const n: Routine = await api(`/osa/api/routines/${r.id}/${on ? 'resume' : 'pause'}`, { method: 'POST' })
       onChange(s.routines.map(x => x.id === r.id ? { ...x, enabled: n.enabled, next_run: n.next_run } : x))
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
     setBusy(null)
   }
   return (
@@ -513,6 +515,7 @@ function Calls({ range, bot, name, currency }: { range: Range; bot: number | nul
     const r = await api<{ items: Call[]; more: boolean; total: number }>(`/osa/api/observe/calls?${q}${failed ? '&failed=1' : ''}${before ? `&before=${before}` : ''}`)
     setList(l => before && l ? [...l, ...r.items] : r.items); setMore(r.more); setTotal(r.total)
   }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (open) load() }, [open, q, failed])
   return (
     <section className="ob-card">

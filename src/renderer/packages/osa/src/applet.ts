@@ -5,10 +5,10 @@ import { api } from './store'
 // 页面那边的 SDK（window.osa）由服务器注入，见 server 的 applets.rs。
 // iframe 的 origin 是 null（sandbox 没给 allow-same-origin），所以回消息的 targetOrigin 只能是 '*'，但目标窗口是确定的。
 
-type Req = { osa: 1; id?: number; method?: string; params?: any; event?: string; height?: number }
+type Req = { osa: 1; id?: number; method?: string; params?: Record<string, unknown>; event?: string; height?: number }
 
 export function attachApplet(frame: HTMLIFrameElement, pageId: number, onHeight?: (h: number) => void) {
-  const reply = (id: number, r: { result?: any; error?: string }) => frame.contentWindow?.postMessage({ osa: 1, id, ...r }, '*')
+  const reply = (id: number, r: { result?: unknown; error?: string }) => frame.contentWindow?.postMessage({ osa: 1, id, ...r }, '*')
   const onMessage = async (e: MessageEvent) => {
     if (!frame.contentWindow || e.source !== frame.contentWindow) return
     const d = e.data as Req
@@ -18,20 +18,20 @@ export function attachApplet(frame: HTMLIFrameElement, pageId: number, onHeight?
     if (!d.id) return
     try {
       const p = d.params || {}
-      let result: any
+      let result: unknown
       switch (d.method) {
-        case 'call': result = (await api(`/osa/api/pages/${pageId}/call`, { method: 'POST', body: { tool: p.tool, args: p.args || {} } })).result; break
+        case 'call': result = (await api<{ result: unknown }>(`/osa/api/pages/${pageId}/call`, { method: 'POST', body: { tool: p.tool, args: p.args || {} } })).result; break
         case 'say': await api(`/osa/api/pages/${pageId}/say`, { method: 'POST', body: { text: p.text } }); result = true; break
-        case 'data.get': { const all = await api(`/osa/api/pages/${pageId}/data`); result = p.key == null ? all : all[p.key]; break }
+        case 'data.get': { const all = await api<Record<string, unknown>>(`/osa/api/pages/${pageId}/data`); result = p.key == null ? all : all[p.key as string]; break }
         case 'data.set': result = await api(`/osa/api/pages/${pageId}/data`, { method: 'PUT', body: p.data || {} }); break
         default: throw new Error(`unknown method ${d.method}`)
       }
       reply(d.id, { result })
-    } catch (err: any) {
-      reply(d.id, { error: err?.message || String(err) })
+    } catch (err) {
+      reply(d.id, { error: (err as Error)?.message || String(err) })
     }
   }
-  const push = (event: string, data: any) => frame.contentWindow?.postMessage({ osa: 1, event, data }, '*')
+  const push = (event: string, data: unknown) => frame.contentWindow?.postMessage({ osa: 1, event, data }, '*')
   // Bot 或别的窗口改了数据：转给页面（osa.on('data')）
   const onData = (e: Event) => {
     const { page_id, data } = (e as CustomEvent).detail || {}

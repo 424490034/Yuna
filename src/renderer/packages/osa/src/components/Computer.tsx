@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 import RFB from '@novnc/novnc'
-import { api, useStore, setComputer, setMacs, setSettings, setTeachDraft, osaUrl } from '../store'
-import type { ComputerState, DesktopState, MacState, Settings, Teach } from '../types'
+import { api, useStore, setComputer, setSettings, setTeachDraft, osaUrl } from '../store'
+import type { ComputerState, DesktopState, Settings, Teach, TeachDraft } from '../types'
 import { lang, t, tn } from '../i18n'
 import BotAvatar from './BotAvatar'
 import { ask, notice } from './Dialog'
@@ -24,9 +24,9 @@ function TeachBar({ teach }: { teach: Teach }) {
     if (a === 'cancel' && !(await ask(t('放弃这段录制？录到的操作不会保存。'), { ok: t('放弃'), danger: true }))) return
     setBusy(a)
     try {
-      const r = await api(`/osa/api/teach/${a}`, { method: 'POST' })
+      const r = await api<TeachDraft>(`/osa/api/teach/${a}`, { method: 'POST' })
       if (a === 'stop') setTeachDraft({ bot_id: r.bot_id, draft: r.draft, steps: r.steps })
-    } catch (e: any) { notice(e.message) }
+    } catch (e) { notice((e as Error).message) }
     setBusy('')
   }
   const left = Math.max(0, teach.max_s - (now / 1000 - teach.started))
@@ -44,7 +44,7 @@ function TeachBar({ teach }: { teach: Teach }) {
 /** 接手时在手机上输入：点画面弹不出键盘，就在这里打字再发给电脑。 */
 function TypeBar({ botId }: { botId: number }) {
   const [text, setText] = useState('')
-  const send = (body: any) => api(`/osa/api/bots/${botId}/computer/type`, { method: 'POST', body }).catch((e: any) => notice(e.message))
+  const send = (body: unknown) => api(`/osa/api/bots/${botId}/computer/type`, { method: 'POST', body }).catch((e: Error) => notice(e.message))
   return (
     <div className="type-bar">
       <input value={text} placeholder={t('输入文字发到电脑（先在画面上点一下输入框）')} onChange={e => setText(e.target.value)}
@@ -83,7 +83,7 @@ export function ComputerSettings() {
   const key = can('instabox')?.key
   const save = async (body: object, done: string) => {
     try { setSettings(await api<Settings>('/osa/api/settings', { method: 'PUT', body })); toast(done) }
-    catch (e: any) { toast(e.message, true) }
+    catch (e) { toast((e as Error).message, true) }
   }
   const choose = async (id: string) => {
     if (id === cur || busy) return
@@ -149,7 +149,7 @@ function InstaboxKey({ saved, onDone, onClose }: { saved: boolean; onDone: () =>
   const save = async (k: string) => {
     setBusy(true); setErr('')
     try { setSettings(await api<Settings>('/osa/api/computer/instabox-key', { method: 'PUT', body: { key: k } })); onDone() }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
     finally { setBusy(false) }
   }
   return (
@@ -175,7 +175,7 @@ function HostShell({ on }: { on: boolean }) {
   const save = async (v: boolean) => {
     if (v && !(await ask(t('让 Bot 能在这台电脑上执行终端命令？每条命令执行前都会问你，命令能访问这台电脑上你能访问的所有文件。'), { ok: t('打开终端') }))) return
     try { setSettings(await api<Settings>('/osa/api/settings', { method: 'PUT', body: { computer_host_shell: v } })) }
-    catch (e: any) { notice(e.message) }
+    catch (e) { notice((e as Error).message) }
   }
   return (
     <label className="pc-shell muted small">
@@ -197,6 +197,7 @@ function DeskPerms({ desk, here, grant, refresh }: {
     const i = setInterval(tick, 3000)
     window.addEventListener('focus', tick)
     return () => { clearInterval(i); window.removeEventListener('focus', tick) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   if (desk.accessibility === undefined && desk.screen === undefined)   // 没问到（那台 Mac 没回应之类）：直接说原因
     return desk.problem ? <div className="pc-perm"><div className="pc-perm-head"><Icon name="alert" size={15} /><span>{desk.problem}</span></div></div> : null
@@ -207,7 +208,7 @@ function DeskPerms({ desk, here, grant, refresh }: {
   const missing = items.filter(x => !x[2]).length
   const go = async () => {
     setBusy(true)
-    try { await grant() } catch (e: any) { notice(e.message) }
+    try { await grant() } catch (e) { notice((e as Error).message) }
     setBusy(false); refresh()
   }
   return (
@@ -248,7 +249,7 @@ export function HostView({ url: shot }: { url: string }) {
         if (url) URL.revokeObjectURL(url)
         url = next
         setSrc(next); setErr('')
-      } catch (e: any) { if (!stop) setErr(e.message) }
+      } catch (e) { if (!stop) setErr((e as Error).message) }
       finally { busy = false }
     }
     tick()
@@ -282,7 +283,8 @@ export function ComputerView({ botId, interactive }: { botId: number; interactiv
     r.addEventListener('connect', () => setConn('connected'))
     r.addEventListener('disconnect', () => { setConn('closed'); setTimeout(() => setRetry(x => x + 1), 3000) })
     rfb.current = r
-    return () => { try { r.disconnect() } catch {} }
+    return () => { try { r.disconnect() } catch { /* 断开时连接可能已经关闭，忽略 */ } }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [botId, retry])
 
   useEffect(() => {
@@ -306,7 +308,7 @@ function Users({ st }: { st: ComputerState }) {
   const users = st.users || []
   if (!users.length && !st.waiting?.length) return null
   const watch = (key: string | null) =>
-    api<ComputerState>('/osa/api/computer/watch', { method: 'POST', body: { key } }).then(setComputer).catch((e: any) => notice(e.message))
+    api<ComputerState>('/osa/api/computer/watch', { method: 'POST', body: { key } }).then(setComputer).catch((e: Error) => notice(e.message))
   return (
     <div className="pc-users">
       <span className="muted small">{users.length > 1 ? t('{n} 个任务同时在用', { n: users.length }) : t('在用')}</span>
@@ -335,15 +337,16 @@ function MachinePicker({ botId, onErr, always }: { botId: number; onErr: (e: str
   const [fixed, setFixed] = useState(false)
   const [open, setOpen] = useState(!!always)
   useEffect(() => {
-    api('/osa/api/computer/machines').then(r => {
+    api<{ machines: Machine[]; fixed: boolean }>('/osa/api/computer/machines').then(r => {
       setList(r.machines); setFixed(r.fixed)
       if (r.machines.length && !r.machines.some((m: Machine) => m.current)) setOpen(true)
     }).catch(e => onErr(e.message))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const use = async (id: string) => {
     onErr('')
-    try { setComputer(await api('/osa/api/computer/use', { method: 'POST', body: { machine_id: id, bot_id: botId } })); setOpen(false) }
-    catch (e: any) { onErr(e.message) }
+    try { setComputer(await api<ComputerState>('/osa/api/computer/use', { method: 'POST', body: { machine_id: id, bot_id: botId } })); setOpen(false) }
+    catch (e) { onErr((e as Error).message) }
   }
   if (always && list && fixed) return <p className="muted small">{t('服务器的配置里定了用哪台机器（computer.instabox_machine），这里不能换。')}</p>
   if (always && list && !list.length) return <p className="muted small">{t('账号里还没有机器：第一次用电脑时会自动新建一台。')}</p>
@@ -374,12 +377,13 @@ export function ComputerPanel({ botId }: { botId: number }) {
   const bigRef = useRef<HTMLDivElement>(null)
   useBack(() => setBig(false), bigRef, big)
   const settings = useStore(s => s.settings)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (teach) setBig(true) }, [teach?.started])   // 开始录制就放大画面
 
   useEffect(() => { api<ComputerState>(`/osa/api/bots/${botId}/computer`).then(setComputer).catch(() => {}) }, [botId])
   const act = async (a: string) => {
     setBusy(a); setErr('')
-    try { setComputer(await api(`/osa/api/bots/${botId}/computer/${a}`, { method: 'POST' })) } catch (e: any) { setErr(e.message) }
+    try { setComputer(await api<ComputerState>(`/osa/api/bots/${botId}/computer/${a}`, { method: 'POST' })) } catch (e) { setErr((e as Error).message) }
     setBusy('')
   }
   useEffect(() => {
@@ -387,7 +391,7 @@ export function ComputerPanel({ botId }: { botId: number }) {
       const d = (e as CustomEvent).detail
       if (d.botId !== botId) return
       setBusy('takeover'); setErr('')   // 从“请你帮忙”卡片接手：先把那个任务的窗口放到前面
-      try { setComputer(await api(`/osa/api/bots/${botId}/computer/takeover`, { method: 'POST', body: { task_id: d.taskId } })) } catch (e: any) { setErr(e.message) }
+      try { setComputer(await api<ComputerState>(`/osa/api/bots/${botId}/computer/takeover`, { method: 'POST', body: { task_id: d.taskId } })) } catch (e) { setErr((e as Error).message) }
       setBusy(''); setBig(true)
     }
     window.addEventListener('osa-takeover', h)

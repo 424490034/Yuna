@@ -33,7 +33,7 @@ export async function squareImage(src: string, size = 256): Promise<string> {
 }
 
 // 传上去，拿到头像地址（/avatars/…）
-const store = async (data: string): Promise<string> => (await api('/osa/api/avatars', { method: 'POST', body: { data } })).image
+const store = async (data: string): Promise<string> => (await api<{ image: string }>('/osa/api/avatars', { method: 'POST', body: { data } })).image
 
 const STYLE = () => t('扁平插画风格，正脸，居中，背景是干净的纯色，画面里不要有文字。')
 export const botPrompt = (name: string, about = '') => {
@@ -53,7 +53,7 @@ export function AvatarImageTools({ prompt, onImage }: { prompt: string; onImage:
     if (!f) return
     setErr(''); setUploading(true)
     const url = URL.createObjectURL(f)
-    try { onImage(await store(await squareImage(url))) } catch (e: any) { setErr(e.message) }
+    try { onImage(await store(await squareImage(url))) } catch (e) { setErr((e as Error).message) }
     finally { URL.revokeObjectURL(url); setUploading(false) }
   }
   return (
@@ -82,7 +82,7 @@ export function PresetAvatars({ onImage }: { onImage: (url: string) => void }) {
   if (!PRESET_AVATARS.length) return null
   const pick = async (src: string) => {
     setBusy(src); setErr('')
-    try { onImage(await store(await squareImage(src))) } catch (e: any) { setErr(e.message) } finally { setBusy('') }
+    try { onImage(await store(await squareImage(src))) } catch (e) { setErr((e as Error).message) } finally { setBusy('') }
   }
   return (
     <div className="preset-avatars">
@@ -109,7 +109,7 @@ function AiAvatar({ prompt: initial, onImage }: { prompt: string; onImage: (url:
   const key = (m: ImageModel) => m.provider + '\n' + m.model
 
   useEffect(() => {
-    api('/osa/api/avatars/models').then(r => { setModels(r.models); if (r.default) setPick(key(r.default)) })
+    api<{ models: ImageModel[]; default?: ImageModel }>('/osa/api/avatars/models').then(r => { setModels(r.models); if (r.default) setPick(key(r.default)) })
       .catch(e => { setModels([]); setErr(e.message) })
   }, [])
 
@@ -118,13 +118,13 @@ function AiAvatar({ prompt: initial, onImage }: { prompt: string; onImage: (url:
     if (!m) return
     setBusy('draw'); setErr('')
     try {
-      const r = await api('/osa/api/avatars/generate', { method: 'POST', body: { prompt, provider: m.provider, model: m.model } })
+      const r = await api<{ data: string }>('/osa/api/avatars/generate', { method: 'POST', body: { prompt, provider: m.provider, model: m.model } })
       setResult(await squareImage(r.data))
-    } catch (e: any) { setErr(e.message) } finally { setBusy('') }
+    } catch (e) { setErr((e as Error).message) } finally { setBusy('') }
   }
   const use = async () => {
     setBusy('use'); setErr('')
-    try { onImage(await store(result)); setResult('') } catch (e: any) { setErr(e.message) } finally { setBusy('') }
+    try { onImage(await store(result)); setResult('') } catch (e) { setErr((e as Error).message) } finally { setBusy('') }
   }
 
   if (models === null) return <div className="ai-avatar muted small">{t('正在找能画图的模型…')}</div>

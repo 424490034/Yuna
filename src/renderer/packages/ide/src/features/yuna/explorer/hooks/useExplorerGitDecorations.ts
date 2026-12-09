@@ -68,6 +68,7 @@ export function useExplorerGitDecorations(p: UseExplorerGitDecorationsParams): E
 			map.set(r.rootKey, aggregateDirStatus(merged));
 		});
 		return map;
+	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [p.roots, p.statusOfRoot, p.visibleRows, p.excludeGitIgnore]);
 
 	/** git 状态字母 → 本地化状态名（徽标/气泡 title；未知字母返回空串不设 title） */
@@ -76,6 +77,7 @@ export function useExplorerGitDecorations(p: UseExplorerGitDecorationsParams): E
 			const key = GIT_STATUS_I18N_KEYS[label.toUpperCase()];
 			return key ? p.t(key) : '';
 		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[p.t],
 	);
 
@@ -96,6 +98,7 @@ export function useExplorerGitDecorations(p: UseExplorerGitDecorationsParams): E
 			}
 			return '';
 		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[p.statusOfRoot, aggregatedByRoot, p.excludeGitIgnore],
 	);
 
@@ -106,6 +109,7 @@ export function useExplorerGitDecorations(p: UseExplorerGitDecorationsParams): E
 			!row.node.ignored &&
 			!p.statusOfRoot(row.node.rootKey)[row.node.rel] &&
 			Boolean(dirStatusOf(aggregatedByRoot.get(row.node.rootKey) ?? EMPTY_AGGREGATED, row.node.rel)),
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[p.statusOfRoot, aggregatedByRoot],
 	);
 

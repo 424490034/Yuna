@@ -51,6 +51,7 @@ function useLinkName(o: Output) {
     let live = true
     nameLater(o.url!).then(n => { if (live && n) setName(n) })
     return () => { live = false }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o.url])
   return name
 }
@@ -71,15 +72,17 @@ export function BotLibraryPanel({ bot }: { bot: Bot }) {
   const [shown, setShown] = useState(PAGE)
   // 它所在的对话有新消息（回复、任务结果、画好的图）时重新取一次
   const touched = useStore(s => Math.max(0, ...s.chats.filter(c => c.bot_ids.includes(bot.id)).map(c => c.updated)))
-  const load = () => api<Output[]>(`/osa/api/bots/${bot.id}/outputs`).then(x => { setItems(x); setErr('') }).catch((e: any) => setErr(e.message))
+  const load = () => api<Output[]>(`/osa/api/bots/${bot.id}/outputs`).then(x => { setItems(x); setErr('') }).catch((e: Error) => setErr(e.message))
   useEffect(() => {
     window.addEventListener('osa-pages', load)
     return () => window.removeEventListener('osa-pages', load)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id])
   useEffect(() => {
     if (!items) { load(); return }
     const timer = setTimeout(load, 800)   // 一轮回复里接连几条消息，等它们都到了再取
     return () => clearTimeout(timer)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id, touched])
   useEffect(() => setShown(PAGE), [kind, q])
 

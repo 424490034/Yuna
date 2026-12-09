@@ -15,7 +15,7 @@
     if (!d || d.osa !== 1 || e.source !== parent) return;
     if (d.id && waits[d.id]) {
       var w = waits[d.id]; delete waits[d.id];
-      d.error ? w.rej(new Error(d.error)) : w.res(d.result);
+      if (d.error) { w.rej(new Error(d.error)); } else { w.res(d.result); }
     } else if (d.event) {
       (handlers[d.event] || []).forEach(function (f) { try { f(d.data); } catch (err) { console.error(err); } });
     }
@@ -43,5 +43,5 @@
     }
     setInterval(function () { window.osa.resize(); }, 1500);
   }
-  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start();
+  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', start); } else { start(); }
 })();

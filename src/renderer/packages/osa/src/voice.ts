@@ -17,8 +17,8 @@ async function idePost<T>(path: string, body: Record<string, unknown>): Promise<
     body: JSON.stringify(body),
   })
   if (!r.ok) {
-    const d = await r.json().catch(() => ({}))
-    throw new Error((d as any).message || t('语音服务请求失败（{status}）', { status: r.status }))
+    const d: unknown = await r.json().catch(() => ({}))
+    throw new Error((d as { message?: string }).message || t('语音服务请求失败（{status}）', { status: r.status }))
   }
   return (await r.json()) as T
 }

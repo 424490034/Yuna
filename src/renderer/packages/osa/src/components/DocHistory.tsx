@@ -42,13 +42,13 @@ export function HistoryPanel({ client, pageId, selected, onSelect, onClose }: {
   const [label, setLabel] = useState('')
   const load = () => client.versions(pageId).then(
     v => { setVersions([...(v.versions as Version[])].sort((a, b) => b.created_at - a.created_at)); setError('') },
-    (e: any) => { setVersions([]); setError(e?.message || String(e)) },
+    (e: Error) => { setVersions([]); setError(e?.message || String(e)) },
   )
   useEffect(() => { load() }, [pageId]) // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => {
     const l = label.trim()
     if (!l) return
-    try { await client.saveVersion(pageId, l); setNaming(false); setLabel(''); load() } catch (e: any) { setError(e?.message || String(e)) }
+    try { await client.saveVersion(pageId, l); setNaming(false); setLabel(''); load() } catch (e) { setError((e as Error)?.message || String(e)) }
   }
   return (
     <aside className="hist" aria-label={t('历史版本')}>
@@ -197,7 +197,7 @@ export function VersionView({ client, pageId, version, onClose, onRestored }: {
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     setDiff(null); setError('')
-    client.versionDiff(pageId, version.id).then(d => setDiff((d.blocks ?? []) as DiffBlock[]), (e: any) => setError(e?.message || String(e)))
+    client.versionDiff(pageId, version.id).then(d => setDiff((d.blocks ?? []) as DiffBlock[]), (e: Error) => setError(e?.message || String(e)))
   }, [client, pageId, version.id])
   const changed = diff?.filter(b => b.op !== 'same').length ?? 0
   const shown = only ? diff?.filter(b => b.op !== 'same') : diff
@@ -205,7 +205,7 @@ export function VersionView({ client, pageId, version, onClose, onRestored }: {
   const restore = async () => {
     if (!(await ask(t('把文档恢复到「{name}」的样子？恢复是一次新的改动，之后的历史都还在。', { name }), { ok: t('恢复这一版') }))) return
     setBusy(true)
-    try { await client.restoreVersion(pageId, version.id); onRestored() } catch (e: any) { setError(e?.message || String(e)); setBusy(false) }
+    try { await client.restoreVersion(pageId, version.id); onRestored() } catch (e) { setError((e as Error)?.message || String(e)); setBusy(false) }
   }
   return (
     <div className="hv">

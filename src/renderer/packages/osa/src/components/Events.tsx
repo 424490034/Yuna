@@ -40,6 +40,7 @@ export function EventsPanel({ bot }: { bot: Bot }) {
     const h = (e: Event) => { const id = (e as CustomEvent).detail; if (id == null || id === bot.id) load() }
     window.addEventListener('osa-routines', h)
     return () => window.removeEventListener('osa-routines', h)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id])
   const act = async (r: Routine, action: string) => {
     setErr(''); setMsg(null)
@@ -47,7 +48,7 @@ export function EventsPanel({ bot }: { bot: Bot }) {
       const n: Routine = await api(`/osa/api/routines/${r.id}/${action}`, { method: 'POST' })
       if (n.note) setMsg({ id: r.id, text: n.note })
       load()
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
   }
   const src = (r: Routine) => sources?.find(s => s.id === (r.trigger as EventTrigger).source)
   if (edit) return <EventEditor bot={bot} routine={edit} sources={sources} onDone={() => { setEdit(null); load() }} />
@@ -139,30 +140,30 @@ function Picker({ sources, onPick, onCancel }: { sources: EventSource[]; onPick:
 }
 
 // ---------- 参数表单 ----------
-function FieldInput({ f, value, onChange, saved }: { f: SourceField; value: any; onChange: (v: any) => void; saved: boolean }) {
+function FieldInput({ f, value, onChange, saved }: { f: SourceField; value: unknown; onChange: (v: unknown) => void; saved: boolean }) {
   const label = f.label + (f.required || /可选|optional/i.test(f.label) ? '' : t('（可选）'))   // i18n-ignore：认出标签里已经写了“可选”
   if (f.type === 'bool') return <label className="check"><input type="checkbox" checked={!!value} onChange={e => onChange(e.target.checked)} /> {f.label}
     {f.help && <span className="muted small">{f.help}</span>}</label>
   let input
-  if (f.type === 'select') input = <select value={value ?? ''} onChange={e => onChange(e.target.value)}>
+  if (f.type === 'select') input = <select value={(value ?? '') as string} onChange={e => onChange(e.target.value)}>
     {!f.required && !f.default && <option value="">—</option>}
     {f.options!.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
   else if (f.type === 'multi') {
-    const v: string[] = value || []
+    const v: string[] = (value as string[]) || []
     input = <div className="ev-multi">{f.options!.map(o => <label key={o.value} className="check">
       <input type="checkbox" checked={v.includes(o.value)} onChange={e => onChange(e.target.checked ? [...v, o.value] : v.filter(x => x !== o.value))} /> {o.label}</label>)}</div>
   }
-  else if (f.type === 'textarea' || f.type === 'list') input = <textarea rows={f.type === 'list' ? 3 : 4} value={f.type === 'list' ? (value || []).join('\n') : value ?? ''}
+  else if (f.type === 'textarea' || f.type === 'list') input = <textarea rows={f.type === 'list' ? 3 : 4} value={f.type === 'list' ? ((value as string[]) || []).join('\n') : (value ?? '') as string}
     placeholder={f.placeholder || (f.type === 'list' ? t('一行一个') : '')} onChange={e => onChange(f.type === 'list' ? e.target.value.split('\n') : e.target.value)} />
-  else if (f.type === 'secret') input = <input type="password" autoComplete="new-password" value={value ?? ''}
+  else if (f.type === 'secret') input = <input type="password" autoComplete="new-password" value={(value ?? '') as string}
     placeholder={saved ? t('已存进保险库，留空不改') : f.placeholder || ''} onChange={e => onChange(e.target.value)} />
-  else input = <input type={f.type === 'number' ? 'number' : f.type === 'url' ? 'url' : 'text'} min={f.min} max={f.max} value={value ?? ''}
+  else input = <input type={f.type === 'number' ? 'number' : f.type === 'url' ? 'url' : 'text'} min={f.min} max={f.max} value={(value ?? '') as string}
     placeholder={f.placeholder || ''} onChange={e => onChange(e.target.value)} />
   return <label className="field">{label}{input}{f.help && <span className="muted small">{f.help}</span>}</label>
 }
 
-function initialParams(src: EventSource, given: Record<string, any> = {}) {
-  const out: Record<string, any> = {}
+function initialParams(src: EventSource, given: Record<string, unknown> = {}) {
+  const out: Record<string, unknown> = {}
   for (const f of src.fields) {
     const v = given[f.key] ?? f.default
     if (v !== undefined && v !== null) out[f.key] = v
@@ -172,13 +173,14 @@ function initialParams(src: EventSource, given: Record<string, any> = {}) {
 
 function EventEditor({ bot, routine, sources, onDone }: { bot: Bot; routine: Partial<Routine>; sources: EventSource[] | null; onDone: () => void }) {
   const skills = useStore(s => s.skills[bot.id])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (!skills) loadSkills(bot.id) }, [bot.id])
   const tr = routine.trigger as EventTrigger | undefined
   const [src, setSrc] = useState<EventSource | null>(null)
   const [name, setName] = useState(routine.name || '')
   const [prompt, setPrompt] = useState(routine.prompt || '')
   const [skill, setSkill] = useState(routine.skill || '')
-  const [params, setParams] = useState<Record<string, any>>(tr?.params || {})
+  const [params, setParams] = useState<Record<string, unknown>>(tr?.params || {})
   const [every, setEvery] = useState(tr?.every ? String(tr.every) : '')
   const [include, setInclude] = useState((tr?.include || []).join(', '))
   const [exclude, setExclude] = useState((tr?.exclude || []).join(', '))
@@ -188,6 +190,7 @@ function EventEditor({ bot, routine, sources, onDone }: { bot: Bot; routine: Par
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   // 编辑已有的：来源定了，直接进表单
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (tr && sources && !src) setSrc(sources.find(s => s.id === tr.source) || null) }, [sources])
   if (!sources) return <div className="muted">{t('加载中…')}</div>
   if (tr && !src) return <div>
@@ -216,12 +219,12 @@ function EventEditor({ bot, routine, sources, onDone }: { bot: Bot; routine: Par
       // 新建的 webhook 类：留在这里给你复制地址；别的回列表
       if (!cur.id && src.mode === 'push') { setCur(r); setBusy(false); return }
       onDone()
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
   const rekey = async () => {
     if (!(await ask(t('换一个新地址？旧地址马上失效，要在对方那里改成新地址。'), { ok: t('换地址') }))) return
-    try { setCur(await api(`/osa/api/routines/${cur.id}/rekey`, { method: 'POST' })) } catch (e: any) { setErr(e.message) }
+    try { setCur(await api(`/osa/api/routines/${cur.id}/rekey`, { method: 'POST' })) } catch (e) { setErr((e as Error).message) }
   }
   const url = cur.id ? hookUrl(cur as Routine) : ''
   return (
