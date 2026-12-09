@@ -109,8 +109,9 @@ describe('setupAxios 惰性初始化', () => {
     expect(getAxiosMock().default.create).toHaveBeenCalledTimes(1);
     expect(instance.interceptors.response.use).toHaveBeenCalledTimes(1);
     expect(instance.interceptors.request.use).toHaveBeenCalledTimes(1);
-    expect(probe.once).toHaveBeenCalledTimes(1);
-    expect(probe.invokeMessage).toHaveBeenCalledTimes(1);
+    // info 就绪门禁已移除：初始化不再注册 backend:ready / 查询 backend:is-ready
+    expect(probe.once).not.toHaveBeenCalled();
+    expect(probe.invokeMessage).not.toHaveBeenCalled();
 
     // info 第二次访问不再创建新实例
     void setup.axiosInstance.get;

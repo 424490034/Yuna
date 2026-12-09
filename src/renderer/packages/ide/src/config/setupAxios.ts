@@ -5,7 +5,6 @@ import { message } from 'antd';
 import axios, { AxiosError, AxiosInstance } from 'axios';
 import { configure } from 'axios-hooks';
 import { StoreStorageKey } from '../consts/storage';
-import { ensureBackendReady, waitBackendReady } from '../utils/backendReady';
 
 /** 预加载脚本注入的 electron 桥接（本地最小声明，避免依赖全局类型注入） */
 type ElectronWindowBridge = {
@@ -117,13 +116,11 @@ const createAxiosInstance = (): AxiosInstance => {
     },
   );
 
-  /** 请求拦截器：冷启动门控 + 最新端口 + GET 参数转换 */
+  /** 请求拦截器：最新端口 + GET 参数转换 */
   instance.interceptors.request.use(
     async (config) => {
-      // info 冷启动门控：Electron 环境下等待后端就绪，避免请求撞上后端未初始化
-      if (getElectronBridge()?.ipcRenderer) {
-        await waitBackendReady();
-      }
+      // info 请求不再阻塞等待后端就绪：就绪门控曾导致漏收就绪信号的窗口逐请求空等超时，
+      // info 改为即时发送，冷启动早期请求由调用方与 nodeServer 实际就绪时序兜底
       // 确保每次请求都使用最新 baseURL（端口可能在启动时动态变化）
       config.baseURL = getBaseURL();
 
@@ -143,9 +140,6 @@ const createAxiosInstance = (): AxiosInstance => {
 /** 确保 axios 实例与拦截器已初始化（幂等：多次调用只创建一次实例） */
 export function ensureAxios(): AxiosInstance {
   if (axiosSingleton) return axiosSingleton;
-
-  // info 首次初始化时接入后端就绪信号（避免模块加载期产生 IPC 副作用）
-  ensureBackendReady();
 
   const instance = createAxiosInstance();
   axiosSingleton = instance;

@@ -26,11 +26,11 @@ const REVIEWED_EFFECT_FILES = [
  * - ChatMarkdown / devEnv / useSettings 等模块的 `import.meta.env`；
  * - react-markdown、@chenglou/pretext 等未进入 transformIgnorePatterns 的 ESM 包。
  * 不修改 jest 配置的前提下无法导入整闭包，故整闭包保留静态断言；
- * backendReady / setupAxios 的窄口径动态断言见下方独立用例。
+ * setupAxios 的窄口径动态断言见下方独立用例。
  */
 describe('panelEntry 副作用基线', () => {
   // 静态断言：I/O 类必须为 0
-  it('静态扫描 io 类副作用为 0，且 setupAxios/backendReady 不再产生真实副作用', () => {
+  it('静态扫描 io 类副作用为 0，且 setupAxios 不再产生真实副作用', () => {
     // 面板门面扫描与分类结果
     const run = scanRun(PANEL_ENTRY);
     // io 类必须为空
@@ -41,16 +41,16 @@ describe('panelEntry 副作用基线', () => {
     );
     expect(unexpectedReview).toHaveLength(0);
     // 旧 I/O 模块不得再出现在真实副作用中
-    const legacy = [...run.summary.io, ...run.summary.acceptedGlobal, ...run.summary.review].filter((effect) => /(setupAxios|backendReady)\.ts$/.test(effect.file));
+    const legacy = [...run.summary.io, ...run.summary.acceptedGlobal, ...run.summary.review].filter((effect) => /setupAxios\.ts$/.test(effect.file));
     expect(legacy).toHaveLength(0);
   });
 
-  // 静态断言：setupAxios/backendReady 不得出现在真实副作用明细中
-  it('静态扫描 realSideEffects 不含 setupAxios/backendReady', () => {
+  // 静态断言：setupAxios 不得出现在真实副作用明细中
+  it('静态扫描 realSideEffects 不含 setupAxios', () => {
     // 门面闭包明细
     const details = scan(PANEL_ENTRY);
     // 命中旧模块且有真实副作用
-    const legacy = details.filter((detail) => /(setupAxios|backendReady)\.ts$/.test(detail.file) && detail.realSideEffects.length > 0);
+    const legacy = details.filter((detail) => /setupAxios\.ts$/.test(detail.file) && detail.realSideEffects.length > 0);
     expect(legacy).toHaveLength(0);
   });
 
@@ -91,28 +91,8 @@ describe('panelEntry 副作用基线', () => {
   });
 });
 
-// 后端就绪与 axios 配置模块的窄口径动态断言
-describe('backendReady / setupAxios 加载期无 I/O', () => {
-  // IPC 调用记录
-  const once = jest.fn();
-  const invokeMessage = jest.fn();
-
-  // 每个用例前注入 electron 桥接并清理调用记录
-  beforeEach(() => {
-    once.mockClear();
-    invokeMessage.mockClear();
-    (window as unknown as { electron?: unknown }).electron = { ipcRenderer: { once, invokeMessage }, store: { get: jest.fn() } };
-  });
-
-  // 加载 backendReady 不得注册 IPC 监听或查询
-  it('require backendReady 不调用 ipcRenderer.once / invokeMessage', () => {
-    jest.isolateModules(() => {
-      jest.requireActual('../../../utils/backendReady');
-    });
-    expect(once).not.toHaveBeenCalled();
-    expect(invokeMessage).not.toHaveBeenCalled();
-  });
-
+// axios 配置模块的窄口径动态断言
+describe('setupAxios 加载期无 I/O', () => {
   // 加载 setupAxios 不得创建 axios 实例
   it('require setupAxios 不调用 axios.create', () => {
     // 监听 axios.create

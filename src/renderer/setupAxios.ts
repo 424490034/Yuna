@@ -2,7 +2,6 @@ import { message } from 'antd';
 import axios, { AxiosError } from 'axios';
 import { configure } from 'axios-hooks';
 import { StoreStorageKey } from './src/consts/storage';
-import { waitBackendReady } from './src/utils/backendReady';
 
 export const getServePort = (): number => {
   const portUnknown = window.electron?.store?.get(
@@ -89,10 +88,8 @@ axiosInstance.interceptors.response.use(
 
 axiosInstance.interceptors.request.use(
   async (config) => {
-    // info 冷启动门控：Electron 环境下等待后端就绪，避免请求撞上后端未初始化窗口
-    if (typeof window !== 'undefined' && window.electron?.ipcRenderer) {
-      await waitBackendReady();
-    }
+    // info 请求不再阻塞等待后端就绪：就绪门控曾导致漏收就绪信号的窗口逐请求空等超时，
+    // info 改为即时发送，冷启动早期请求由调用方与 nodeServer 实际就绪时序兜底
     // 确保每次请求都使用最新 baseURL（端口可能在启动时动态变化）
     config.baseURL = getBaseURL();
 

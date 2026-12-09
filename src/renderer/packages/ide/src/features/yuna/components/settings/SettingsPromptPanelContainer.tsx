@@ -51,8 +51,8 @@ export function SettingsPromptPanelContainer({ shell }: Props) {
 		void loadList();
 	}, [loadList]);
 
-	// info 兜底重试：冷启动 waitBackendReady 门控可能吞掉首次请求（请求挂起无响应），
-	// info 延迟二次拉取；幂等且仅在仍为空态时触发
+	// info 兜底重试：首帧拉取可能因后端初始化时序失败或为空，延迟二次拉取；
+	// info 幂等且仅在仍为空态时触发
 	useEffect(() => {
 		const timer = setTimeout(() => {
 			if (!loading && items.length === 0 && !error) {

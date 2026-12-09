@@ -5,7 +5,6 @@ import { BootScreen } from '../../../../components/containers/background';
 import { SystemInfoConfigProvider } from '../../../../providers/systemInfo';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
 import { globalShortcut } from '../../../../utils/globalShortcut';
-import { markBackendReady } from '../../../../utils/backendReady';
 
 let removeFunc: () => void;
 
@@ -45,8 +44,6 @@ export const HomePage = () => {
     const markReady = () => {
       if (cancelled) return;
       setBackendReady(true);
-      // 通知全局请求门控：后续 axios / IPC 请求可立即放行
-      markBackendReady();
 
       // 移除 index.html 中的静态开机动画 DOM（已被 React BootScreen 或真实界面覆盖）
       const bootEl = document.getElementById('bootscreen');

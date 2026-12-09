@@ -4,7 +4,6 @@
  * 仅使用 fetch + 预加载桥接读取端口，避免把 axios/antd 依赖带入启动早期水合路径。
  */
 import { StoreStorageKey } from '../../../consts/storage';
-import { waitBackendReady } from '../../../utils/backendReady';
 
 /** 预加载桥接最小形状 */
 type ElectronBridgeShape = {
@@ -51,7 +50,6 @@ async function postPreferencesRpc(
 	if (!hasPreferencesBackend()) {
 		return { ok: true, values: {} };
 	}
-	await waitBackendReady(5000);
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 10000);
 	try {
