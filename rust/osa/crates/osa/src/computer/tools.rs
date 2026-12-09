@@ -12,6 +12,7 @@ use crate::task::Task;
 use crate::{approvals, assets, i18n, py, watchdog, websearch};
 use regex::Regex;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 tokio::task_local! {
@@ -56,6 +57,11 @@ static DESKTOP: LazyLock<Vec<String>> = LazyLock::new(|| names_in("desk_schemas"
 
 pub fn is_name(name: &str) -> bool {
     NAMES.iter().any(|n| n == name)
+}
+
+/// 电脑工具的全部名字（给未知工具报错时列可用工具用）
+pub fn names() -> Vec<String> {
+    NAMES.clone()
 }
 
 pub fn is_desktop(name: &str) -> bool {
@@ -199,8 +205,35 @@ fn label_of(task: &Task, key: &str) -> String {
     out
 }
 
+/// 模型偶尔用中文写参数名（schema 是英文，但模型没照写）：这里认一遍，认出来就当成英文名。
+/// 只做显示兜底，不进 helper 的 payload——真正传给 helper 前各工具已按英文名取好了值。
+static ARG_ALIASES: LazyLock<HashMap<&'static str, &[&'static str]>> = LazyLock::new(|| {
+    HashMap::from([
+        ("url", &["网址", "链接"] as &[&str]),
+        ("ref", &["元素", "编号"] as &[&str]),
+        ("text", &["文本", "内容", "文字"] as &[&str]),
+        ("key", &["按键", "键"] as &[&str]),
+        ("query", &["查询", "搜索词"] as &[&str]),
+        ("direction", &["方向"] as &[&str]),
+        ("path", &["路径", "文件"] as &[&str]),
+        ("cmd", &["命令"] as &[&str]),
+        ("save", &["保存"] as &[&str]),
+    ])
+});
+
 fn a(args: &Value, k: &str) -> Value {
-    args.get(k).cloned().unwrap_or(Value::Null)
+    if let Some(v) = args.get(k) {
+        return v.clone();
+    }
+    // 参数名给了别的类型（数字键等）或英文键没有：试试中文别名
+    if let Some(aliases) = ARG_ALIASES.get(k) {
+        for alias in aliases.iter() {
+            if let Some(v) = args.get(*alias) {
+                return v.clone();
+            }
+        }
+    }
+    Value::Null
 }
 
 fn as_s(v: &Value) -> String {
@@ -298,7 +331,17 @@ pub async fn call(task: &Arc<Task>, name: &str, args: &Value, progress: &(dyn Fn
     }
     if is_window(name) && !key.starts_with("chat-") {
         let tid = if task.fake_id.is_some() { Value::Null } else { json!(task.id) };
-        c.claim(&key, &label_of(task, &key), Some(progress), tid, json!(task.bot_id)).await;
+        // info RAII 占槽：guard 一 Drop 就释放电脑槽位。之前靠调用方手动 release，
+        // 任务被取消时 Worker future 被 tokio::select! 直接丢弃，release 永远不执行 → 槽位泄漏，
+        // 后续所有任务的浏览器工具排队等一个永远空不出来的位置，全被 Watchdog 当“没有进展”杀掉
+        let _guard = c.claim_guard(&key, &label_of(task, &key), Some(progress), tid, json!(task.bot_id)).await;
+        progress(progress_label(name, args));
+        let r = run(task, &c, name, args, &key).await;
+        drop(_guard);
+        return match r {
+            Ok(r) => r,
+            Err(e) => (format!("电脑操作失败：{e}"), None),
+        };
     }
     progress(progress_label(name, args));
     match run(task, &c, name, args, &key).await {
@@ -329,15 +372,6 @@ async fn run(task: &Arc<Task>, c: &Arc<Computer>, name: &str, args: &Value, key:
     }
     if BROWSER.contains(&name) {
         let op = name.strip_prefix("browser_").unwrap_or(name);
-        if op == "open" {
-            let url = as_s(&a(&args, "url"));
-            if !url.starts_with("http://") && !url.starts_with("https://") {
-                return Ok(("只能打开 http / https 网址".into(), None));
-            }
-            if websearch::blocked_domain(&url).is_some() {
-                return Ok((websearch::refuse_text(&url, false), None));
-            }
-        }
         let mut kw = serde_json::Map::new();
         if let Some(o) = args.as_object() {
             for (k, v) in o {
@@ -346,6 +380,32 @@ async fn run(task: &Arc<Task>, c: &Arc<Computer>, name: &str, args: &Value, key:
                 }
                 kw.insert(if k == "key" { "name".into() } else { k.clone() }, v.clone());
             }
+        }
+        if op == "open" {
+            let mut url = as_s(&a(&args, "url"));
+            if url.is_empty() {
+                // 模型把网址放进了别的键（link、目标…）：从参数值里自救一个像 URL 的出来
+                if let Some(u) =
+                    args.as_object().and_then(|o| o.values().filter_map(|v| v.as_str()).find(|s| s.starts_with("http://") || s.starts_with("https://")).map(String::from))
+                {
+                    url = u;
+                }
+            }
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                // 报错带上实际收到的参数名和值，模型才知道错在哪、下次怎么传
+                let keys: Vec<String> = args.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+                let got = if url.is_empty() {
+                    format!("没有收到 url 参数（收到的参数：{}）", if keys.is_empty() { "无".into() } else { keys.join("、") })
+                } else {
+                    format!("url 应该以 http:// 或 https:// 开头，收到的是「{}」", py::head(&url, 120))
+                };
+                return Ok((format!("打开失败：{got}。请带上 url=http://… 或 https://… 重试。"), None));
+            }
+            if websearch::blocked_domain(&url).is_some() {
+                return Ok((websearch::refuse_text(&url, false), None));
+            }
+            // 无论 url 来自标准键还是自救，都按标准键传给 helper
+            kw.insert("url".into(), json!(url));
         }
         return Ok((page_text(&c.browser(op, Some(key), false, Value::Object(kw)).await?), None));
     }

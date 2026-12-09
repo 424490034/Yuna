@@ -50,6 +50,9 @@ pub struct TaskState {
     pub long_calls: HashMap<u64, f64>,
     pub steps: i64,
     pub recent_calls: Vec<String>,
+    /// 每个 Worker（CLAIM）最近一次调用和连续相同次数：死循环检测按 Worker 各自算，
+    /// 不然 heavy 几个研究员交错调用会互相稀释窗口，真死循环永远凑不齐“连续 4 条”
+    pub loop_counts: HashMap<String, (String, u32)>,
     pub waiting_approval: Option<i64>,
     pub paused_s: f64,
     pub last_action: String,
@@ -154,6 +157,7 @@ impl Task {
                 long_calls: HashMap::new(),
                 steps: 0,
                 recent_calls: vec![],
+                loop_counts: HashMap::new(),
                 waiting_approval: None,
                 paused_s: 0.0,
                 last_action: String::new(),

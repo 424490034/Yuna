@@ -334,6 +334,10 @@ impl Router {
     ) -> anyhow::Result<(String, String, Vec<(String, String, String)>)> {
         let tools = self.tools(ctx);
         let cid = ctx.chat["id"].as_i64();
+        // glm 系模型不回看原生 tool 消息历史（会重复 dispatch / 重复调用）：历史改写成文本（IDE 同款方言思路）
+        if providers::glm_dialect(model) {
+            providers::flatten_tool_history(msgs);
+        }
         let make = |msgs: &[Value]| {
             let mut body = json!({"model": model, "messages": msgs, "stream": true, "stream_options": {"include_usage": true}});
             if use_tools {
@@ -727,20 +731,21 @@ impl Router {
                     None => String::new(),
                 };
                 if handoff.is_some() {
-                    return format!("已派发任务 #{}{on_card}，做完后结果会自动交给 {to_name}", task.id).into();
+                    return format!("已派发任务 #{}{on_card}，做完后结果会自动交给 {to_name}。本轮已派发 {} 个任务；没有别的要做的就用文字向用户交代，不要重复派发同一个任务。", task.id, ctx.turn_tasks.len()).into();
                 }
                 if let Some(r) = task.st.lock().reply.clone() {
-                    return format!("已派发任务 #{}{on_card}，做完后结果会自动发给 {}", task.id, dm::name_of(Some(r.bot))).into();
+                    return format!("已派发任务 #{}{on_card}，做完后结果会自动发给 {}。本轮已派发 {} 个任务；没有别的要做的就用文字向用户交代，不要重复派发同一个任务。", task.id, dm::name_of(Some(r.bot)), ctx.turn_tasks.len()).into();
                 }
                 if let Some(m) = mac {
                     return format!(
-                        "已派发任务 #{}{on_card}，在用户的 Mac「{}」上做（开始前会先请用户确认）",
+                        "已派发任务 #{}{on_card}，在用户的 Mac「{}」上做（开始前会先请用户确认）。本轮已派发 {} 个任务；没有别的要做的就用文字向用户交代，不要重复派发同一个任务。",
                         task.id,
-                        py::str_of(&m["name"])
+                        py::str_of(&m["name"]),
+                        ctx.turn_tasks.len()
                     )
                     .into();
                 }
-                format!("已派发任务 #{}{on_card}", task.id).into()
+                format!("已派发任务 #{}{on_card}。本轮已派发 {} 个任务；没有别的要做的就用文字向用户交代，不要重复派发同一个任务。", task.id, ctx.turn_tasks.len()).into()
             }
             "message_bot" => {
                 let to = bots::by_name(&s("to"));

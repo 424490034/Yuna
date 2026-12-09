@@ -441,6 +441,58 @@ pub fn client_for(role: &str) -> anyhow::Result<(Client, String)> {
     Ok((Client::for_provider(&p)?, m))
 }
 
+/// glm / zhipu 系模型：对 OpenAI 原生 tool 消息历史不回看（实测多轮工具链里模型“看不到”之前的
+/// 工具结果，重发同一个调用直到被杀）。IDE 侧早已用方言机制绕过：历史 tool_calls 以文本回放、
+/// tool 消息转成 user 文本（见 src/main/utils/aiRuntime/core/dialect）。SA 后端对这类模型做同样的历史改写。
+pub fn glm_dialect(model: &str) -> bool {
+    let m = model.to_lowercase();
+    m.contains("glm") || m.contains("zhipu")
+}
+
+/// 把历史里的 tool_calls / tool 消息改写成文本（幂等：改写后不再有这些字段）。
+/// 工具定义（tools）保留在请求里，模型照常走 function calling 输出调用；
+/// 只有历史消息换一种模型回得看的说法。工具结果标上工具名（从配对的 assistant 调用里查）。
+pub fn flatten_tool_history(msgs: &mut [Value]) {
+    let mut names: HashMap<String, String> = HashMap::new();
+    for m in msgs.iter() {
+        if m["role"] == "assistant" && let Some(calls) = m["tool_calls"].as_array() {
+            for c in calls {
+                let id = c["id"].as_str().unwrap_or("").to_string();
+                let n = c["function"]["name"].as_str().unwrap_or("").to_string();
+                if !id.is_empty() {
+                    names.insert(id, n);
+                }
+            }
+        }
+    }
+    for m in msgs.iter_mut() {
+        let role = m["role"].as_str().unwrap_or("").to_string();
+        if role == "assistant" {
+            let Some(calls) = m["tool_calls"].as_array().cloned() else { continue };
+            let mut text = m["content"].as_str().unwrap_or("").to_string();
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            for c in &calls {
+                let n = c["function"]["name"].as_str().unwrap_or("");
+                let a = c["function"]["arguments"].as_str().unwrap_or("{}");
+                text.push_str(&format!("[已调用工具 {n}，参数 {a}]\n"));
+            }
+            m["content"] = json!(text);
+            if let Some(o) = m.as_object_mut() {
+                o.remove("tool_calls");
+                o.remove("reasoning_content");
+            }
+        } else if role == "tool" {
+            let id = m["tool_call_id"].as_str().unwrap_or("").to_string();
+            let n = names.get(&id).cloned().unwrap_or_default();
+            let body = m["content"].as_str().unwrap_or("").to_string();
+            let label = if n.is_empty() { "工具".to_string() } else { format!("工具 {n}") };
+            *m = json!({"role": "user", "content": format!("[{label} 的执行结果]\n{body}")});
+        }
+    }
+}
+
 /// 不流式的一次调用的结果
 pub struct Completion {
     pub content: String,
