@@ -25,6 +25,7 @@ pub mod catalog;
 pub mod channels;
 pub mod computer;
 pub mod consolidate;
+pub mod dialect;
 pub mod dm;
 pub mod docs;
 pub mod dsml;

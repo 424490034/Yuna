@@ -4,12 +4,11 @@ use crate::computer::tools as ctools;
 use crate::registry::{self, Call, Out, WORKER};
 use crate::task::Task;
 use crate::tasklog::{self, Log, StepRef};
-use crate::{approvals, bots, config, dsml, i18n, memories, memory, providers, py, router, taskstore, watchdog};
+use crate::{approvals, bots, config, dialect, dsml, i18n, memories, memory, providers, py, router, taskstore, watchdog};
 use futures::future::join_all;
-use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Semaphore;
 
@@ -128,6 +127,7 @@ pub async fn reply(
         if !dc.is_empty() {
             content.push_str(dc);
             let n = dsml::visible(&content);
+            let n = dialect::resolve(model).map_or(n, |d| n.min(dialect::visible(&content, d)));
             if n > sent {
                 let piece = content[sent..n].to_string();
                 say(&piece, &think, &mut text);
@@ -160,13 +160,25 @@ pub async fn reply(
         },
     );
     let (content, leaked) = dsml::split(&content);
+    // 方言形状的正文泄漏调用（模型模仿历史改写格式）：认出来当真的调用
+    let (content, leaked) = match dialect::resolve(model) {
+        Some(d) => {
+            let (clean, more) = dialect::split(&content, d);
+            let mut all = leaked;
+            all.extend(more);
+            (clean, all)
+        }
+        None => (content, leaked),
+    };
     if content.len() > sent {
         let piece = content[sent..].to_string();
         say(&piece, &think, &mut text);
     }
     let has_tools = tools.is_some_and(|t| !t.is_empty());
     if calls.is_empty() && has_tools {
-        for (k, l) in leaked.into_iter().enumerate() {
+        // 只认当前真实可用的工具名，避免把正文里讲的示例标记当成调用
+        let known: Vec<&str> = tools.into_iter().flatten().filter_map(|s| s["function"]["name"].as_str()).collect();
+        for (k, l) in leaked.into_iter().filter(|l| known.contains(&l.name.as_str())).enumerate() {
             calls.insert(k as i64, (l.id, l.name, l.args));
         }
     }
@@ -620,9 +632,10 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             if use_pc {
                 system += &format!("\n\n{}", ctools::system_hint());
             }
-            // glm 系：历史里的调用记录被改写成了文本（[已调用工具 …]），提醒模型自己发调用仍走 function calling
-            if providers::glm_dialect(&model) {
-                system += "\n\n注意：工具调用必须通过 function calling 机制发起（消息里的 tool_calls 字段）。历史消息里「[已调用工具 …]」和「[工具 … 的执行结果]」是系统改写的调用记录，你只管读取里面的结果；自己发起调用时不要模仿这个文本格式，也不要把调用写进回复正文。";
+            // 方言模型：历史里的调用记录被改写成方言文本，提醒模型自己发调用仍走 function calling
+            if let Some(d) = dialect::resolve(&model) {
+                system += "\n\n";
+                system += dialect::hint(d);
             }
             let known = memories::worker_block(task.bot_id);
             if !known.is_empty() {
@@ -662,13 +675,13 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             return Err(taskstore::Parked.into());
         }
         let mark = msgs.len();
-        // glm 系模型看不懂/不回看原生的 tool 消息历史（历史里的工具结果读不到，会重发已做过的调用）：
-        // 把历史 tool_calls / tool 消息改写成文本（IDE 同款方言思路）；tools 定义保留，模型照常走 function calling
-        if providers::glm_dialect(&model) {
-            providers::flatten_tool_history(&mut msgs);
+        // 方言模型看不懂/不回看原生的 tool 消息历史（历史里的工具结果读不到，会重发已做过的调用）：
+        // 把历史 tool_calls / tool 消息按方言形状改写成文本；tools 定义保留，模型照常走 function calling
+        if let Some(d) = dialect::resolve(&model) {
+            dialect::flatten_tool_history(&mut msgs, d);
         }
         ctools::prune_images(&mut msgs, 2);
-        let Some(mut m) = model_step(&task, &log, &client, &model, &msgs, Some(&schemas)).await? else {
+        let Some(m) = model_step(&task, &log, &client, &model, &msgs, Some(&schemas)).await? else {
             stalled(&task, &log, &mut msgs, mark);
             continue;
         };
@@ -677,16 +690,8 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             s.steps += 1;
             s.last_progress = py::now();
         }
-        let mut calls = m["tool_calls"].as_array().cloned().filter(|c| !c.is_empty());
-        // glm 方言的副作用：模型看到历史里「[已调用工具 X，参数 …]」的文本记录，有时自己也把调用写成文本
-        // 而不走 function calling。兜底解析出来照常执行，不然这一步就丢了（实测 browser_snapshot 被写成文本、任务直接交差）
-        if calls.is_none() {
-            let text_calls = extract_text_calls(m["content"].as_str().unwrap_or(""), &schemas);
-            if !text_calls.is_empty() {
-                m["tool_calls"] = json!(text_calls);
-                calls = Some(text_calls);
-            }
-        }
+        // 正文里模仿方言格式写出来的调用，model_step 已经认出来并放进 tool_calls
+        let calls = m["tool_calls"].as_array().cloned().filter(|c| !c.is_empty());
         let Some(calls) = calls else {
             task.st.lock().stall_retried = false;
             let answer = m["content"].as_str().unwrap_or("").to_string();
@@ -750,8 +755,8 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
     log.note(&t!("步数用完了，根据已有信息写结果"), "done");
     take_inbox(&task, &log, &mut msgs);
     msgs.push(json!({"role": "user", "content": "步数用完了，请根据已有信息给出最终答案。"}));
-    if providers::glm_dialect(&model) {
-        providers::flatten_tool_history(&mut msgs);
+    if let Some(d) = dialect::resolve(&model) {
+        dialect::flatten_tool_history(&mut msgs, d);
     }
     let m = loop {
         match model_step(&task, &log, &client, &model, &msgs, None).await? {
@@ -883,23 +888,6 @@ fn stalled(task: &Arc<Task>, log: &Log, msgs: &mut Vec<Value>, mark: usize) {
     tasklog::end_open(task, "error");
     log.note(&t!("这一步一直没有进展，从上一步重试"), "error");
     task.touch();
-}
-
-/// 从模型回复文本里解析「[已调用工具 X，参数 {…}]」形式的工具调用（glm 方言历史回放的模仿副作用）。
-/// 只认 schemas 里真实存在的工具名，参数必须是合法 JSON（解析不出就 {}）
-fn extract_text_calls(content: &str, schemas: &[Value]) -> Vec<Value> {
-    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[已调用工具\s*([A-Za-z_][\w]*)(?:\s*[，,]\s*参数\s*(\{.*?\}))?\s*\]").unwrap());
-    let known: Vec<String> = schemas.iter().filter_map(|s| s["function"]["name"].as_str().map(String::from)).collect();
-    let mut out = vec![];
-    for (i, c) in RE.captures_iter(content).enumerate() {
-        let name = c.get(1).unwrap().as_str().to_string();
-        if !known.contains(&name) {
-            continue;
-        }
-        let args = c.get(2).map(|a| a.as_str().to_string()).unwrap_or_else(|| "{}".into());
-        out.push(json!({"id": format!("call_text_{i}"), "type": "function", "function": {"name": name, "arguments": args}}));
-    }
-    out
 }
 
 /// Heavy 模式：N 个 Worker 独立并行解题，Reviewer 互审后汇总
