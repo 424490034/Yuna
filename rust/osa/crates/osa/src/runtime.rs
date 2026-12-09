@@ -60,16 +60,69 @@ pub fn bin_dir() -> Option<PathBuf> {
     dir().map(|d| d.join("bin"))
 }
 
-/// 启动时调（main 一开始、还没起别的线程）：把 $OSA_RUNTIME_DIR/bin 放到 PATH 最前面，下载过的 uv、uvx 应用和沙箱都能直接找到；
-/// OSA_MIRROR=cn 时给 uv、npm 换上国内镜像（已经单独设了的不动）。子进程（应用、沙箱、setup）都继承这些环境变量。
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 项目内置的工具目录（IDE 解包的 uv / mise / gh / rg，以及 mise 管理的工具 shims）。
+/// 路径：~/.yuan-platform/bin、~/.yuan-platform/bin/mise/shims（和 IDE 的 binaryEnv 一致）。
+/// 应用市场里的 npx / uvx 类应用优先用这里的版本，不依赖用户系统 PATH。
+pub fn bundled_dirs() -> Vec<PathBuf> {
+    let Some(h) = home() else { return vec![] };
+    let bin = h.join(".yuan-platform").join("bin");
+    vec![bin.clone(), bin.join("mise").join("shims")]
+}
+
+/// 内置 mise 的隔离目录环境（让 mise 及其 shims 只认项目自己的工具，不碰用户的系统 mise）；
+/// 目录不存在（没解包 mise）就返回空
+fn bundled_mise_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    let Some(h) = home() else { return vec![] };
+    let mise = h.join(".yuan-platform").join("bin").join("mise");
+    if !mise.is_dir() {
+        return vec![];
+    }
+    let d = |k: &str| mise.join(k);
+    for k in ["config", "cache", "state", "shims"] {
+        let _ = std::fs::create_dir_all(d(k));
+    }
+    vec![
+        ("MISE_DATA_DIR", mise.clone().into_os_string()),
+        ("MISE_CONFIG_DIR", d("config").into_os_string()),
+        ("MISE_CACHE_DIR", d("cache").into_os_string()),
+        ("MISE_STATE_DIR", d("state").into_os_string()),
+        ("MISE_SHIMS_DIR", d("shims").into_os_string()),
+        ("MISE_YES", "1".into()),
+        ("MISE_NO_ANALYTICS", "1".into()),
+    ]
+}
+
+/// 启动时调（main 一开始、还没起别的线程）：把内置工具目录和 $OSA_RUNTIME_DIR/bin 放到 PATH 最前面，
+/// 应用、沙箱、setup 都能直接找到 uv / mise / npx；
+/// OSA_MIRROR=cn 时给 uv、npm 换上国内镜像（已经单独设了的不动）。子进程都继承这些环境变量。
 pub fn init_env() {
     let mut set: Vec<(&str, std::ffi::OsString)> = vec![];
+    let mut parts: Vec<PathBuf> = bundled_dirs();
     if let Some(bin) = bin_dir() {
+        parts.push(bin);
+    }
+    if !parts.is_empty() {
         let old = std::env::var_os("PATH").unwrap_or_default();
-        let mut parts: Vec<PathBuf> = vec![bin.clone()];
-        parts.extend(std::env::split_paths(&old).filter(|p| *p != bin));
-        if let Ok(p) = std::env::join_paths(parts) {
+        for p in std::env::split_paths(&old) {
+            if !parts.contains(&p) {
+                parts.push(p);
+            }
+        }
+        if let Ok(p) = std::env::join_paths(&parts) {
             set.push(("PATH", p));
+        }
+    }
+    // 内置 mise 的目录指向项目自己的隔离目录（已经显式设了的不覆盖）
+    for (k, v) in bundled_mise_env() {
+        if std::env::var_os(k).is_none() {
+            set.push((k, v));
         }
     }
     if china() {
@@ -90,8 +143,12 @@ pub fn init_env() {
 }
 
 fn which(cmd: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(cmd)).find(|p| {
+    // 先找项目内置目录（uv / mise / npx shims），再找系统 PATH
+    let mut dirs = bundled_dirs();
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    dirs.into_iter().map(|d| d.join(cmd)).find(|p| {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -170,7 +227,9 @@ pub async fn uv() -> Option<String> {
     uv_with(|_, _| {}).await.ok()
 }
 
-/// uvx 的绝对路径（uvx 应用要它）。PATH 上没有 uvx 就找 uv 旁边的 uvx；uv 也没有就下载一份
+/// uvx 的绝对路径（uvx 应用要它）。优先项目内置的 uvx；没有就找 uv 旁边的 uvx；
+/// uv 也没有才下载（PyPI 的 wheel 里 uv 和 uvx 一起）。都没有返回 None，
+/// 调用方可以退回 `uv tool run`（内置的 uv 包里只放了 uv.exe，没有 uvx）。
 pub async fn uvx() -> Option<String> {
     if let Some(p) = resolve_command("uvx") {
         return Some(p.to_string_lossy().into_owned());
@@ -178,10 +237,7 @@ pub async fn uvx() -> Option<String> {
     let uv = uv_with(|_, _| {}).await.ok()?;
     let name = if cfg!(windows) { "uvx.exe" } else { "uvx" };
     let cand = PathBuf::from(&uv).with_file_name(name);
-    if cand.is_file() {
-        return Some(cand.to_string_lossy().into_owned());
-    }
-    resolve_command("uvx").map(|p| p.to_string_lossy().into_owned())
+    cand.is_file().then(|| cand.to_string_lossy().into_owned())
 }
 
 /// 同上，下载时报进度（已下载、总共的字节数）；失败时返回原因

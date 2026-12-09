@@ -173,10 +173,18 @@ impl Session {
         match t {
             Transport::Stdio { command, args, env } => {
                 let mut bin = command.clone();
+                let mut args = args;
                 if command == "uvx" {
-                    // 桌面 App 里没有 uvx：第一次装 uvx 应用时下载（下载不了照旧报找不到命令）
-                    if let Some(p) = crate::runtime::uvx().await {
-                        bin = p;
+                    // 优先用项目内置的 uvx；内置 uv 包里只有 uv.exe 时退回 `uv tool run`
+                    match crate::runtime::uvx().await {
+                        Some(p) => bin = p,
+                        None => {
+                            if let Some(p) = crate::runtime::uv().await {
+                                bin = p;
+                                args.insert(0, "run".into());
+                                args.insert(0, "tool".into());
+                            }
+                        }
                     }
                 } else if command == "uv" {
                     if let Some(p) = crate::runtime::uv().await {
