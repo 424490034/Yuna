@@ -16,34 +16,41 @@ type ControlCenterVolumeTileProps = {
   volume: ControlCenterVolumeModel;
 };
 
+/* info WacOS CC 滑条（central.rs:2463-2517）：轨道高 5 圆角 2.5，
+   填充白；knob 20×16 胶囊圆角 8，按压放大 ×1.25 */
 const StyledSlider = styled(Slider)`
   &.ant-slider {
     .ant-slider-rail {
-      height: 4px;
-      background: rgba(255, 255, 255, 0.15);
-      border-radius: 10px;
+      height: 5px;
+      background: var(--wacos-cc-track);
+      border-radius: 2.5px;
     }
     .ant-slider-track {
-      height: 4px;
-      background: var(--theme-accent);
-      border-radius: 10px;
+      height: 5px;
+      background: var(--wacos-cc-tile-on);
+      border-radius: 2.5px;
     }
     .ant-slider-handle {
-      width: 16px;
+      width: 20px;
       height: 16px;
-      border-radius: 50%;
-      border: 3px solid var(--theme-accent);
-      background-color: var(--theme-glass-bg);
-      box-shadow: 0 0 4px rgba(0, 0, 0, 0.3);
-      margin-top: -4px;
+      border-radius: 8px;
+      border: none;
+      background-color: #ffffff;
+      box-shadow:
+        0 0.5px 1px rgba(0, 0, 0, 0.2),
+        0 1px 2px rgba(0, 0, 0, 0.12);
+      margin-top: -5.5px;
+      transition: box-shadow 120ms ease;
     }
-    .ant-slider-handle:hover {
-      border-width: 2px;
-      box-shadow: 0 0 6px rgba(0, 0, 0, 0.4);
-    }
+    .ant-slider-handle:hover,
     .ant-slider-handle:active {
-      border-width: 4px;
-      box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+      transform: scale(1.25);
+      box-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.24),
+        0 2px 4px rgba(0, 0, 0, 0.16);
+    }
+    .ant-slider-handle::after {
+      display: none;
     }
   }
 `;
@@ -78,9 +85,16 @@ export const ControlCenterVolumeTile: React.FC<
   return (
     <Spinner loading={volume.loading} style={{ height: '100%' }}>
       <motion.div
-        whileHover={{ scale: 1.05 }}
+        whileHover={{ scale: 1.04 }}
+        whileTap={{ scale: 0.98 }}
         onWheel={volume.onWheel}
-        className="bg-white/10 rounded-xl p-4 flex flex-col items-center justify-center cursor-pointer hover:bg-white/20 transition-colors h-full"
+        className="p-4 flex flex-col items-center justify-center cursor-pointer h-full"
+        style={{
+          borderRadius: 'var(--wacos-cc-tile-radius)',
+          background: 'var(--wacos-cc-tile)',
+          border: '1px solid var(--wacos-cc-tile-line)',
+          transition: 'background 150ms ease',
+        }}
       >
         <div
           onClick={volume.onToggleMute}

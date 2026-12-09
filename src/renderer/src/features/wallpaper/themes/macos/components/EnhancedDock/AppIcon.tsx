@@ -1,7 +1,7 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { Icon } from '../../../../../../components/General';
 import { DockItem, DockRunningState, IconSize } from '../../consts/dock';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { DOCK_ICON_IMAGE_WIDTH, DOCK_ICON_SIZE_CLASSES } from './consts';
 
@@ -60,6 +60,9 @@ export const AppIcon = ({
     );
   }, [app.icon]);
 
+  // info WacOS 标签：reveal>0.9 时立即显示、无淡入（dock.rs:2005-2037）
+  const [hovered, setHovered] = useState(false);
+
   // info 指示器样式
   const indicatorStyle = useMemo(() => {
     if (runningState === DockRunningState.NotRunning) return null;
@@ -79,8 +82,16 @@ export const AppIcon = ({
   return (
     <IconContainer
       className={`${DOCK_ICON_SIZE_CLASSES[size]} relative group transition-all duration-300 ease-in-out`}
-      title={app.name}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
     >
+      {/* info WacOS Dock 标签：高 26、宽 textW+22、圆角 6、距图标 14、下指针 7（dock.rs:2005-2038） */}
+      {hovered && (
+        <DockLabelWrap aria-hidden>
+          <DockLabel>{app.name}</DockLabel>
+          <DockLabelPointer />
+        </DockLabelWrap>
+      )}
       <IconWrapper className="absolute inset-0 bg-gradient-to-br rounded-2xl shadow-lg">
         <Icon
           className="dskIcon prtclk"
@@ -126,6 +137,48 @@ export const AppIcon = ({
 // info 图标容器
 const IconContainer = styled.div`
   transition: all 0.3s ease-in-out;
+`;
+
+/* info WacOS Dock 标签：填充 暗(0.17,0.17,0.18,.92) / 亮(0.94,0.94,0.95,.95)，
+   描边 0.8px 白.14/黑.10，文字 13pt 白.92/黑.85（dock.rs:2005-2038,3820） */
+const DockLabelWrap = styled.div`
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 60;
+  pointer-events: none;
+`;
+
+const DockLabel = styled.div`
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 11px;
+  max-width: 250px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--wacos-tooltip-fg);
+  background: var(--wacos-tooltip-bg);
+  border: 0.8px solid var(--wacos-rim-outer);
+  box-shadow: var(--wacos-shadow-tooltip);
+`;
+
+const DockLabelPointer = styled.div`
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 7px solid var(--wacos-tooltip-bg);
+  margin-top: -1px;
 `;
 
 // info 图标内容包裹

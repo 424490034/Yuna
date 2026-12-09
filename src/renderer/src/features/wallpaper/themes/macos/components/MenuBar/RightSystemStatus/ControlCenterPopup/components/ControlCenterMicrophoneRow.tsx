@@ -11,34 +11,37 @@ type ControlCenterMicrophoneRowProps = {
   microphone: ControlCenterMicModel;
 };
 
+/* info WacOS CC 滑条（central.rs:2463-2517）：轨道 5px + 白填充 + 20×16 胶囊 knob */
 const StyledSlider = styled(Slider)`
   &.ant-slider {
     .ant-slider-rail {
-      height: 4px;
-      background: rgba(255, 255, 255, 0.15);
-      border-radius: 10px;
+      height: 5px;
+      background: var(--wacos-cc-track);
+      border-radius: 2.5px;
     }
     .ant-slider-track {
-      height: 4px;
-      background: var(--theme-accent);
-      border-radius: 10px;
+      height: 5px;
+      background: var(--wacos-cc-tile-on);
+      border-radius: 2.5px;
     }
     .ant-slider-handle {
-      width: 16px;
+      width: 20px;
       height: 16px;
-      border-radius: 50%;
-      border: 3px solid var(--theme-accent);
-      background-color: var(--theme-glass-bg);
-      box-shadow: 0 0 4px rgba(0, 0, 0, 0.3);
-      margin-top: -4px;
+      border-radius: 8px;
+      border: none;
+      background-color: #ffffff;
+      box-shadow:
+        0 0.5px 1px rgba(0, 0, 0, 0.2),
+        0 1px 2px rgba(0, 0, 0, 0.12);
+      margin-top: -5.5px;
+      transition: box-shadow 120ms ease;
     }
-    .ant-slider-handle:hover {
-      border-width: 2px;
-      box-shadow: 0 0 6px rgba(0, 0, 0, 0.4);
-    }
+    .ant-slider-handle:hover,
     .ant-slider-handle:active {
-      border-width: 4px;
-      box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+      transform: scale(1.25);
+    }
+    .ant-slider-handle::after {
+      display: none;
     }
   }
 `;
@@ -59,7 +62,13 @@ export const ControlCenterMicrophoneRow: React.FC<
         <motion.div
           whileHover={{ scale: 1.02 }}
           onWheel={microphone.onWheel}
-          className="bg-white/10 rounded-xl p-3 flex flex-row items-center justify-between cursor-pointer hover:bg-white/20 transition-colors h-full"
+          className="p-3 flex flex-row items-center justify-between cursor-pointer h-full"
+          style={{
+            borderRadius: 'var(--wacos-cc-tile-radius)',
+            background: 'var(--wacos-cc-tile)',
+            border: '1px solid var(--wacos-cc-tile-line)',
+            transition: 'background 150ms ease',
+          }}
         >
           <div className="flex flex-row items-center space-x-3 pl-2">
             <div className="flex items-center justify-center">{MicIcon}</div>
@@ -91,17 +100,22 @@ export const ControlCenterMicrophoneRow: React.FC<
                 e.stopPropagation();
                 microphone.onToggleMute();
               }}
-              className={`p-2 rounded-full transition-colors ${
-                microphone.isMute
-                  ? 'bg-blue-500 text-white'
-                  : 'bg-white/10 hover:bg-white/20'
-              }`}
+              className="p-2 rounded-full transition-colors"
+              style={{
+                background: microphone.isMute
+                  ? 'var(--wacos-cc-tile-on)'
+                  : 'var(--wacos-cc-tile-off)',
+              }}
               title={microphone.isMute ? '解除静音' : '快捷静音'}
             >
               <IconPack
                 Comp={microphone.isMute ? VoiceOff : Microphone}
                 size={16}
-                color={microphone.isMute ? 'white' : 'var(--theme-text-primary)'}
+                color={
+                  microphone.isMute
+                    ? '#1d1d1f'
+                    : 'var(--wacos-text-primary)'
+                }
               />
             </div>
           </div>

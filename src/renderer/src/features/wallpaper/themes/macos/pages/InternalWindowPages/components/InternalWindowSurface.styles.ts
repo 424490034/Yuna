@@ -31,7 +31,7 @@ const variantGlowStyles: Record<InternalWindowSurfaceVariant, ReturnType<typeof 
   `,
 };
 
-// info 内部窗口根容器
+// info 内部窗口根容器（Tahoe：窗口底色 + rim 描边 + Tahoe 阴影；禁 backdrop-filter 采样壁纸）
 export const SurfaceRoot = styled.div<{
   $variant: InternalWindowSurfaceVariant;
   $motionReady: boolean;
@@ -41,18 +41,15 @@ export const SurfaceRoot = styled.div<{
   height: 100%;
   min-height: 560px;
   overflow: hidden;
-  color: var(--theme-window-text-primary);
-  background:
-    linear-gradient(180deg, var(--theme-window-highlight), transparent 46%),
-    var(--theme-window-surface);
-  border: 1px solid var(--theme-window-border);
+  color: var(--wacos-text-primary);
+  background: var(--wacos-window-bg);
+  border: 1px solid var(--wacos-window-rim);
   box-shadow:
-    inset 0 1px 0 var(--theme-window-highlight),
-    inset 0 -1px 0 var(--theme-window-border),
+    inset 0 1px 0 rgba(255, 255, 255, var(--wacos-spec-hi)),
     ${({ $motionReady }) =>
       $motionReady
-        ? '0 26px 80px var(--theme-window-shadow)'
-        : '0 12px 36px var(--theme-window-shadow)'};
+        ? 'var(--wacos-shadow-window)'
+        : 'var(--wacos-shadow-window-inactive)'};
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 

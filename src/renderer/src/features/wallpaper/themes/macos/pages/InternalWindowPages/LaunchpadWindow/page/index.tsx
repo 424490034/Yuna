@@ -276,9 +276,11 @@ export const LaunchpadWindowPage = () => {
 };
 
 const LaunchpadShell = styled(InternalWindowSurface)`
-  color: var(--theme-window-text-primary);
+  color: var(--wacos-text-primary);
 `;
 
+/* info WacOS Launchpad（launchpad.rs:909-932）：壁纸模糊后叠黑色 0.22 veil；
+   这里位于窗口内，用主 surface 上的半透明 veil 近似 */
 const ContentWrap = styled.div`
   position: relative;
   z-index: 1;
@@ -292,11 +294,8 @@ const ContentWrap = styled.div`
     var(--theme-window-surface-soft),
     transparent
   );
-  border: 1px solid var(--theme-window-border);
-  border-top-color: var(--theme-window-highlight);
-  box-shadow:
-    inset 0 1px 0 var(--theme-window-highlight),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  border-top: 1px solid var(--wacos-separator);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, var(--wacos-spec-hi));
 `;
 
 const GridViewport = styled.div`
@@ -316,6 +315,6 @@ const GridViewport = styled.div`
 `;
 
 const StatusText = styled.div`
-  color: var(--theme-window-text-secondary);
+  color: var(--wacos-text-secondary);
   font-size: ${FontSize.Medium};
 `;

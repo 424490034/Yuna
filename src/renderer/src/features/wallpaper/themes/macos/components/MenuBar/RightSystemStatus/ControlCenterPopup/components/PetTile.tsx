@@ -12,20 +12,17 @@ type PetTileProps = {
   pet: PetControlTileModel;
 };
 
-/* 卡片容器 */
+/* 卡片容器（WacOS cc-tile：12px 圆角 + tile 底色） */
 const TileShell = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 12px;
-  border-radius: 12px;
-  background: ${Color.EdgeWhiteAlpha10};
+  border-radius: var(--wacos-cc-tile-radius);
+  background: var(--wacos-cc-tile);
+  border: 1px solid var(--wacos-cc-tile-line);
   transition: background 0.2s ease;
-
-  &:hover {
-    background: ${Color.EdgeWhiteAlpha18};
-  }
 `;
 
 /* 标题左侧 */
@@ -71,11 +68,13 @@ export const PetTile: React.FC<PetTileProps> = ({ pet }) => {
     return pet.loading ? '操作中...' : pet.enabled ? '运行中' : '未启动';
   }, [pet.enabled, pet.loading]);
 
-  /* 开关按钮样式 */
-  const toggleButtonClassName = useMemo(() => {
-    return `p-2 rounded-full transition-colors cursor-pointer ${
-      pet.enabled ? 'bg-blue-500 text-white' : 'bg-white/10 hover:bg-white/20'
-    }`;
+  /* 开关按钮样式（WacOS tile-on 白底深字 / tile-off） */
+  const toggleButtonStyle = useMemo<React.CSSProperties>(() => {
+    return {
+      background: pet.enabled
+        ? 'var(--wacos-cc-tile-on)'
+        : 'var(--wacos-cc-tile-off)',
+    };
   }, [pet.enabled]);
 
   /* 开关按钮点击 */
@@ -101,14 +100,15 @@ export const PetTile: React.FC<PetTileProps> = ({ pet }) => {
       <ActionRow>
         <div
           onClick={onToggle}
-          className={`${toggleButtonClassName}${pet.loading ? ' pointer-events-none opacity-50' : ''}`}
+          className={`p-2 rounded-full transition-colors cursor-pointer${pet.loading ? ' pointer-events-none opacity-50' : ''}`}
+          style={toggleButtonStyle}
           title={toggleText}
           aria-label={toggleText}
         >
           <IconPack
             Comp={MonitorOne}
             size={16}
-            color={pet.enabled ? 'white' : 'var(--theme-text-primary)'}
+            color={pet.enabled ? '#1d1d1f' : 'var(--theme-text-primary)'}
           />
         </div>
       </ActionRow>

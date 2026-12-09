@@ -351,14 +351,13 @@ export const InternalAppWindow = () => {
             >
               <button
                 onClick={handleCloseInternalApp}
-                className="w-10 h-10 flex items-center justify-center rounded-full transition-all active:scale-95 hover:bg-white/10"
+                className="w-10 h-10 flex items-center justify-center rounded-full transition-all active:scale-95 hover:brightness-95"
                 style={{
-                  color: 'var(--theme-window-text-primary)',
-                  backgroundColor: 'var(--theme-window-control-bg)',
-                  backdropFilter: 'blur(8px) saturate(1.2)',
-                  WebkitBackdropFilter: 'blur(8px) saturate(1.2)',
-                  border: '1px solid var(--theme-window-border)',
-                  boxShadow: '0 8px 20px var(--theme-window-shadow)',
+                  /* info WacOS 玻璃按钮（app2d.rs:339-357）：亮 0.985 白、描边 0.09、三层玻璃阴影 */
+                  color: 'var(--wacos-text-primary)',
+                  backgroundColor: 'var(--wacos-control-bg)',
+                  border: '1px solid var(--wacos-rim-outer)',
+                  boxShadow: 'var(--wacos-shadow-tooltip)',
                 }}
               >
                 <CloseOutlined style={{ fontSize: 18 }} />

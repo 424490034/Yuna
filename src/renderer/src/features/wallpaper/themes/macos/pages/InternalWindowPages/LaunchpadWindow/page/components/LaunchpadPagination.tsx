@@ -57,14 +57,18 @@ const PaginationWrap = styled.div`
   min-height: 18px;
 `;
 
+/* info WacOS 页点（launchpad.rs:1194-1198）：radius 4、pitch 24、
+   alpha 0.35 + 0.55·active；当前页实心 */
 const PageDot = styled.button<{ $active: boolean }>`
-  width: ${(props) => (props.$active ? '18px' : '6px')};
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border: 0;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, ${(props) => (props.$active ? 0.86 : 0.38)});
+  border-radius: 50%;
+  background: rgba(255, 255, 255, ${(props) => (props.$active ? 0.9 : 0.35)});
   cursor: pointer;
-  transition: width 0.18s ease, background 0.18s ease;
+  transition: background 0.18s ease, transform 0.18s ease;
+
+  ${(props) => (props.$active ? 'transform: scale(1.25);' : '')}
 
   &:focus-visible {
     outline: 2px solid rgba(255, 255, 255, 0.68);

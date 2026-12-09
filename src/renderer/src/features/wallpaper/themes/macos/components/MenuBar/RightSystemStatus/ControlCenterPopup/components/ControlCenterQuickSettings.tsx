@@ -17,37 +17,27 @@ type ControlCenterQuickSettingsProps = {
 export const ControlCenterQuickSettings: React.FC<
   ControlCenterQuickSettingsProps
 > = ({ awake, monitor, pet, quickDockSync, onOpenSystem }) => {
-  // 专注模式按钮样式
+  // 专注模式按钮样式（WacOS cc-tile on/off：开=白底深字，关=半透明；背景走 style）
   const awakeButtonClassName = useMemo(
     () =>
-      `flex items-center justify-center transition-colors border-none ${
-        awake.enabled
-          ? 'bg-blue-500 hover:bg-blue-600 text-white'
-          : 'bg-white/10 hover:bg-white/20'
-      }`,
-    [awake.enabled],
+      `flex items-center justify-center transition-colors border-none`,
+    [],
   );
 
   // 关闭显示器按钮样式
-  const monitorButtonClassName = useMemo(
-    () =>
-      `flex items-center justify-center transition-colors border-none ${
-        monitor.enabled
-          ? 'bg-blue-500 hover:bg-blue-600 text-white'
-          : 'bg-white/10 hover:bg-white/20'
-      }`,
-    [monitor.enabled],
-  );
+  const monitorButtonClassName = awakeButtonClassName;
 
   // info 快捷应用同步按钮样式
-  const quickDockSyncButtonClassName = useMemo(
-    () =>
-      `flex items-center justify-center transition-colors border-none ${
-        quickDockSync.enabled
-          ? 'bg-blue-500 hover:bg-blue-600 text-white'
-          : 'bg-white/10 hover:bg-white/20'
-      }`,
-    [quickDockSync.enabled],
+  const quickDockSyncButtonClassName = awakeButtonClassName;
+
+  /** WacOS 磁贴开/关底色（central.rs:1413-1421） */
+  const tileOnStyle = useCallback(
+    (enabled: boolean): React.CSSProperties => ({
+      background: enabled ? 'var(--wacos-cc-tile-on)' : 'var(--wacos-cc-tile)',
+      border: '1px solid var(--wacos-cc-tile-line)',
+      color: enabled ? '#1d1d1f' : 'var(--wacos-text-primary)',
+    }),
+    [],
   );
 
   // 点击专注模式
@@ -85,12 +75,19 @@ export const ControlCenterQuickSettings: React.FC<
   return (
     <>
       <div className="space-y-2">
-        <div className="flex items-center justify-between p-3 bg-white/10 rounded-xl hover:bg-white/20 transition-colors cursor-pointer">
+        <div
+          className="flex items-center justify-between p-3 cursor-pointer transition-colors"
+          style={{
+            borderRadius: 'var(--wacos-cc-tile-radius)',
+            background: 'var(--wacos-cc-tile)',
+            border: '1px solid var(--wacos-cc-tile-line)',
+          }}
+        >
           <div className="flex items-center space-x-3">
             <IconPack
               Comp={SunOne}
               size={16}
-              color="var(--theme-text-primary)"
+              color="var(--wacos-text-primary)"
             />
             <span
               className="text-sm font-medium"
@@ -105,27 +102,37 @@ export const ControlCenterQuickSettings: React.FC<
             loading={awake.loading}
             onClick={onClickAwake}
             className={awakeButtonClassName}
+            style={tileOnStyle(awake.enabled)}
             title="开启后,电脑不会进入休眠"
             icon={
               <IconPack
                 Comp={SunOne}
                 size={16}
-                color={awake.enabled ? 'white' : 'var(--theme-text-primary)'}
+                color={
+                  awake.enabled ? '#1d1d1f' : 'var(--wacos-text-primary)'
+                }
               />
             }
           />
         </div>
 
-        <div className="flex items-center justify-between p-3 bg-white/10 rounded-xl hover:bg-white/20 transition-colors cursor-pointer">
+        <div
+          className="flex items-center justify-between p-3 cursor-pointer transition-colors"
+          style={{
+            borderRadius: 'var(--wacos-cc-tile-radius)',
+            background: 'var(--wacos-cc-tile)',
+            border: '1px solid var(--wacos-cc-tile-line)',
+          }}
+        >
           <div className="flex items-center space-x-3">
             <IconPack
               Comp={Monitor}
               size={16}
-              color="var(--theme-text-primary)"
+              color="var(--wacos-text-primary)"
             />
             <span
               className="text-sm font-medium"
-              style={{ color: 'var(--theme-text-primary)' }}
+              style={{ color: 'var(--wacos-text-primary)' }}
             >
               关闭显示器
             </span>
@@ -136,12 +143,15 @@ export const ControlCenterQuickSettings: React.FC<
             loading={monitor.loading}
             onClick={onClickMonitor}
             className={monitorButtonClassName}
+            style={tileOnStyle(monitor.enabled)}
             title="关闭显示器"
             icon={
               <IconPack
                 Comp={MonitorOne}
                 size={16}
-                color={monitor.enabled ? 'white' : 'var(--theme-text-primary)'}
+                color={
+                  monitor.enabled ? '#1d1d1f' : 'var(--wacos-text-primary)'
+                }
               />
             }
           />
@@ -150,12 +160,19 @@ export const ControlCenterQuickSettings: React.FC<
         <PetTile pet={pet} />
 
         {/* info 快捷应用同步开关 */}
-        <div className="flex items-center justify-between p-3 bg-white/10 rounded-xl hover:bg-white/20 transition-colors cursor-pointer">
+        <div
+          className="flex items-center justify-between p-3 cursor-pointer transition-colors"
+          style={{
+            borderRadius: 'var(--wacos-cc-tile-radius)',
+            background: 'var(--wacos-cc-tile)',
+            border: '1px solid var(--wacos-cc-tile-line)',
+          }}
+        >
           <div className="flex items-center space-x-3">
-            <IconPack Comp={Sync} size={16} color="var(--theme-text-primary)" />
+            <IconPack Comp={Sync} size={16} color="var(--wacos-text-primary)" />
             <span
               className="text-sm font-medium"
-              style={{ color: 'var(--theme-text-primary)' }}
+              style={{ color: 'var(--wacos-text-primary)' }}
             >
               多显示器快捷应用共享
             </span>
@@ -166,13 +183,16 @@ export const ControlCenterQuickSettings: React.FC<
             loading={quickDockSync.loading}
             onClick={onClickQuickDockSync}
             className={quickDockSyncButtonClassName}
+            style={tileOnStyle(quickDockSync.enabled)}
             title="开启后所有窗口快捷应用同步"
             icon={
               <IconPack
                 Comp={Sync}
                 size={16}
                 color={
-                  quickDockSync.enabled ? 'white' : 'var(--theme-text-primary)'
+                  quickDockSync.enabled
+                    ? '#1d1d1f'
+                    : 'var(--wacos-text-primary)'
                 }
               />
             }
@@ -182,11 +202,16 @@ export const ControlCenterQuickSettings: React.FC<
 
       <div
         className="mt-4 pt-3 border-t"
-        style={{ borderColor: 'var(--theme-glass-border)' }}
+        style={{ borderColor: 'var(--wacos-cc-tile-line)' }}
       >
         <button
-          className="w-full bg-white/20 hover:bg-white/30 py-2 px-4 rounded-lg transition-colors text-sm font-medium"
-          style={{ color: 'var(--theme-text-primary)' }}
+          className="w-full py-2 px-4 transition-colors text-sm font-medium"
+          style={{
+            color: 'var(--wacos-text-primary)',
+            background: 'var(--wacos-cc-tile)',
+            border: '1px solid var(--wacos-cc-tile-line)',
+            borderRadius: 'var(--wacos-control-radius)',
+          }}
           onClick={onClickOpenSystem}
         >
           系统设置...
