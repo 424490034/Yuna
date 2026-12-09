@@ -576,7 +576,8 @@ pub fn connect(name: &str, timeout: f64) -> BoxFuture<'static, Result<String, St
         let (done_tx, done_rx) = watch::channel(false);
         let generation = GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         ST.lock().running.insert(name.clone(), Running { stop: stop_tx, done: done_rx, generation });
-        tokio::spawn(serve(name.clone(), a, rtx, stop_rx, if interactive { timeout - 10.0 } else { 120.0 }, done_tx, generation));
+        // npx / uvx 类应用第一次要下载包，内部等待不能比外层短，否则外层还没超时这里先放弃了
+        tokio::spawn(serve(name.clone(), a, rtx, stop_rx, if interactive { timeout - 10.0 } else { timeout }, done_tx, generation));
         if let Err(_) = tokio::time::timeout(Duration::from_secs_f64(timeout), rrx).await {
             set_status(&name, Later::plain("连接超时"));
             disconnect(&name, false).await;

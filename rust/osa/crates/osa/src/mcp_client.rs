@@ -172,10 +172,18 @@ impl Session {
         let mut child_slot = None;
         match t {
             Transport::Stdio { command, args, env } => {
-                if command == "uvx" || command == "uv" {
-                    crate::runtime::uv().await; // 桌面 App 里没有 uv：第一次装 uvx 应用时下载（下载不了照旧报找不到命令）
+                let mut bin = command.clone();
+                if command == "uvx" {
+                    // 桌面 App 里没有 uvx：第一次装 uvx 应用时下载（下载不了照旧报找不到命令）
+                    if let Some(p) = crate::runtime::uvx().await {
+                        bin = p;
+                    }
+                } else if command == "uv" {
+                    if let Some(p) = crate::runtime::uv().await {
+                        bin = p;
+                    }
                 }
-                let mut cmd = tokio::process::Command::new(&command);
+                let mut cmd = crate::runtime::shell_command(&bin);
                 cmd.args(&args)
                     .env_clear()
                     .envs(env)

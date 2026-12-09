@@ -59,11 +59,17 @@ async fn install_app(Path(item_id): Path<String>, Body(d): Body) -> Res {
     catalog::check(&item_id, &values).await?;
     let mut cfg = catalog::build(&item_id, &values)?;
     cfg["enabled"] = json!(true);
+    let is_oauth = catalog::items().get(&item_id).is_some_and(|it| it["kind"] == "oauth");
     mcp_hub::save(&item_id, &cfg)?;
-    if catalog::items().get(&item_id).is_some_and(|it| it["kind"] == "oauth") {
+    if is_oauth {
+        // 账号登录类应用：添加后还没登录，状态应是「等你授权」，不能落到默认的 error（显示成红「出错」）
+        mcp_hub::mark_needs_login(&item_id, true);
+        mcp_hub::set_status(&item_id, Later::plain("还没有登录授权"));
+        broadcast(json!({"type": "apps_changed"}));
         return app_out(&item_id);
     }
-    let _ = mcp_hub::connect(&item_id, 150.0).await;
+    // 300 秒：npx / uvx 类应用第一次要下载包，150 秒经常不够
+    let _ = mcp_hub::connect(&item_id, 300.0).await;
     if !mcp_hub::is_connected(&item_id) {
         let mut msg = mcp_hub::status_text(&item_id);
         if msg.is_empty() {
@@ -138,7 +144,7 @@ async fn save_app(Path(name): Path<String>, Body(mut d): Body) -> Res {
     d["owned"] = json!(owned);
     let a = mcp_hub::save(&name, &d)?;
     if a["enabled"] == true {
-        let _ = mcp_hub::connect(&name, 150.0).await;
+        let _ = mcp_hub::connect(&name, 300.0).await;
     } else {
         mcp_hub::disconnect(&name, false).await;
         mcp_hub::set_status(&name, Later::plain("未启用"));
@@ -153,7 +159,7 @@ async fn app_action(Path((name, action)): Path<(String, String)>) -> Res {
     match action.as_str() {
         "enable" | "reconnect" => {
             mcp_hub::save(&name, &json!({"enabled": true}))?;
-            let _ = mcp_hub::connect(&name, 150.0).await;
+            let _ = mcp_hub::connect(&name, 300.0).await;
         }
         "disable" => {
             mcp_hub::save(&name, &json!({"enabled": false}))?;

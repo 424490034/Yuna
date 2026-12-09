@@ -27,6 +27,16 @@ fn wheel() -> Option<(&'static str, &'static str, u64)> {
             "95f042b95e67ef8c3d3569bb6e9d895e592002c5e871cf3f1afe407c9d77a294",
             17172613,
         )),
+        ("windows", "x86_64") => Some((
+            "7c/9d/714523188aea3054644d8e69ae8089aac70325a3cee2d3d05509d4f23398/uv-0.13.6-py3-none-win_amd64.whl",
+            "7c9bc35ccb65932d8dc10a0669f9c805eaa3c9827ce18ecbecb1bd67944b2cdf",
+            15334118,
+        )),
+        ("windows", "aarch64") => Some((
+            "6a/7d/5ebb4cccbb11ae9e10f6cda704ce382722ab9dc68c9280a5b810378aee3e/uv-0.13.6-py3-none-win_arm64.whl",
+            "722c7f96803f115e53918b8ee8858d1680ea6077c614b6db750747d709ab8d9a",
+            15533875,
+        )),
         _ => None,
     }
 }
@@ -94,6 +104,65 @@ fn which(cmd: &str) -> Option<PathBuf> {
     })
 }
 
+/// 把命令名解析成 PATH 上真实的可执行文件。
+///
+/// Windows 上 npx / npm / pnpm 之类都是 `.cmd`（没有 .exe），`Command::new("npx")` 只会补
+/// `.exe` 后缀，于是报「找不到 npx」。这里按 PATHEXT 的顺序把 .cmd/.bat/.exe 都试一遍，
+/// 拿到绝对路径再启动（.cmd 通过 cmd.exe /c 调起，否则 CreateProcess 也不认）。
+pub fn resolve_command(command: &str) -> Option<PathBuf> {
+    let c = command.trim();
+    if c.is_empty() {
+        return None;
+    }
+    // 已经是路径（含分隔符）就直接用
+    if c.contains('/') || c.contains('\\') {
+        let p = PathBuf::from(c);
+        return p.is_file().then_some(p);
+    }
+    #[cfg(windows)]
+    {
+        // npm 在 Windows 上同时装三份：无扩展的 shell 脚本、npx.cmd、npx.ps1。
+        // 无扩展名的那份是 sh 脚本，CreateProcess 会报「不是有效的 Win32 应用程序（os error 193）」；
+        // 所以必须按 .exe > .cmd > .bat > .ps1 的顺序挑，且不直接返回无扩展名文件。
+        for ext in [".exe", ".cmd", ".bat", ".com", ".ps1"] {
+            if let Some(p) = which(&format!("{c}{ext}")) {
+                return Some(p);
+            }
+        }
+        return None;
+    }
+    #[cfg(not(windows))]
+    {
+        which(c)
+    }
+}
+
+/// 启动一个命令：Windows 的 .cmd/.bat 必须经 cmd.exe /c 调起
+pub fn shell_command(command: &str) -> tokio::process::Command {
+    let path = resolve_command(command);
+    #[cfg(windows)]
+    {
+        let raw = path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| command.to_string());
+        let lower = raw.to_lowercase();
+        if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.arg("/c").arg(&raw);
+            return cmd;
+        }
+        if lower.ends_with(".ps1") {
+            let mut cmd = tokio::process::Command::new("powershell");
+            cmd.arg("-NoProfile").arg("-ExecutionPolicy").arg("Bypass").arg("-File").arg(&raw);
+            return cmd;
+        }
+        return tokio::process::Command::new(raw);
+    }
+    #[cfg(not(windows))]
+    {
+        tokio::process::Command::new(path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| command.to_string()))
+    }
+}
+
+
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 找 uv，没有就下载（几秒到几十秒）。找不到也下载不了返回 None
@@ -101,14 +170,28 @@ pub async fn uv() -> Option<String> {
     uv_with(|_, _| {}).await.ok()
 }
 
+/// uvx 的绝对路径（uvx 应用要它）。PATH 上没有 uvx 就找 uv 旁边的 uvx；uv 也没有就下载一份
+pub async fn uvx() -> Option<String> {
+    if let Some(p) = resolve_command("uvx") {
+        return Some(p.to_string_lossy().into_owned());
+    }
+    let uv = uv_with(|_, _| {}).await.ok()?;
+    let name = if cfg!(windows) { "uvx.exe" } else { "uvx" };
+    let cand = PathBuf::from(&uv).with_file_name(name);
+    if cand.is_file() {
+        return Some(cand.to_string_lossy().into_owned());
+    }
+    resolve_command("uvx").map(|p| p.to_string_lossy().into_owned())
+}
+
 /// 同上，下载时报进度（已下载、总共的字节数）；失败时返回原因
 pub async fn uv_with(progress: impl Fn(u64, u64)) -> Result<String, String> {
-    if let Some(p) = which("uv") {
+    if let Some(p) = resolve_command("uv") {
         return Ok(p.to_string_lossy().into_owned());
     }
     let bin = bin_dir().ok_or("PATH 上没有 uv")?;
     let _g = LOCK.lock().await;
-    let exe = bin.join("uv");
+    let exe = bin.join(if cfg!(windows) { "uv.exe" } else { "uv" });
     if !exe.is_file() {
         download(&bin, &progress).await.map_err(|e| {
             tracing::warn!("下载 uv 失败：{e}");
@@ -148,10 +231,13 @@ async fn download(bin: &Path, progress: &impl Fn(u64, u64)) -> anyhow::Result<()
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
         std::fs::create_dir_all(&bin)?;
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
-        // 安装包里是 uv-<版本>.data/scripts/uv、uvx；先放 uvx，最后放 uv（有 uv 就算装好了），都是先写临时文件再改名
+        // 安装包里是 uv-<版本>.data/scripts/uv、uvx（Windows 上是 uv.exe、uvx.exe）；
+        // 先放 uvx，最后放 uv（有 uv 就算装好了），都是先写临时文件再改名
+        let ext = if cfg!(windows) { ".exe" } else { "" };
         for name in ["uvx", "uv"] {
-            let mut f = z.by_name(&format!("uv-{UV_VERSION}.data/scripts/{name}"))?;
-            let tmp = bin.join(format!(".{name}.{}", std::process::id()));
+            let mut f = z.by_name(&format!("uv-{UV_VERSION}.data/scripts/{name}{ext}"))?;
+            let file = format!("{name}{ext}");
+            let tmp = bin.join(format!(".{file}.{}", std::process::id()));
             let mut out = std::fs::File::create(&tmp)?;
             std::io::copy(&mut f, &mut out)?;
             drop(out);
@@ -160,7 +246,7 @@ async fn download(bin: &Path, progress: &impl Fn(u64, u64)) -> anyhow::Result<()
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
             }
-            std::fs::rename(&tmp, bin.join(name))?;
+            std::fs::rename(&tmp, bin.join(file))?;
         }
         Ok(())
     })
