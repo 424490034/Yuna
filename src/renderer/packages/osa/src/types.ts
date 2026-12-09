@@ -140,6 +140,8 @@ export type Settings = {
   prices: { source: string; updated: number; error: string; rate: number; currency: string; models: number }
   problem: string                         // 对话或后台任务的模型没法用的原因；能用是空
   language: 'zh' | 'en'                   // 界面语言
+  approval_timeout_action?: 'reject' | 'approve'   // 确认卡片超时后的动作；旧版服务没有这一项
+  approval_timeout_scope?: 'once' | 'task' | 'always' // 超时自动同意时套用的作用域；旧版服务没有这一项
   // 服务器锁（local_exec 为 false：网页上不能让服务器执行任意命令）和演示模式，只能在服务器的 config.yaml 里改。旧版服务没有这一项
   // exec / apps：策略表（server 的 security.rs），没写新键时按 local_exec / demo 推出来
   security?: { local_exec: boolean; demo: boolean; exec?: 'host' | 'sandbox' | 'off'; apps?: 'any' | 'market' }
