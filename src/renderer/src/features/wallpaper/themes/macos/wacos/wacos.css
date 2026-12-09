@@ -1,0 +1,323 @@
+/**
+ * WacOS 材质令牌（默认主题：Tahoe / Liquid Glass，对应 macOS 26）。
+ *
+ * 数值来自参考项目 `renzyxreal/WacOS`：
+ * - 颜色 / 玻璃 / 形状 / 阴影 / 细线 / 排印：`material.md`
+ * - 菜单栏 / Dock / 窗口 / 菜单度量：`chrome.md`
+ * - 面板 / 控件：`panels.md`
+ *
+ * 约定：
+ * 1. `--wacos-*` 是新组件使用的令牌；`--theme-*` 是既有组件仍在使用的令牌，
+ *    这里按 Tahoe 调色板整体重定义，旧组件无需改名即可获得新观感。
+ * 2. 主题无关令牌（形状 / 模糊 / 排印）放基础 `:root` 块；颜色按
+ *    `data-theme` 分块。`blue` 主题沿用 index.css 的 `--theme-*`，
+ *    仅补 `--wacos-*` 颜色映射。
+ * 3. 阴影 blur = 2σ；`backdrop-filter` 的 `blur()` 半径同样对应 2σ。
+ */
+
+/* ── 主题无关令牌（形状 / 玻璃 / 细线 / 排印）────────────────────── */
+:root {
+  /* 形状（tahoe.rs:430 / ctxmenu.rs:918 / central.rs:465 / alertas.rs:157 / dica.rs:135） */
+  --wacos-window-radius: 26px;
+  --wacos-popup-radius: 12px;
+  --wacos-menu-item-radius: 8px;
+  --wacos-cc-panel-radius: 26px;
+  --wacos-cc-tile-radius: 12px;
+  --wacos-alert-radius: 26px;
+  --wacos-tooltip-radius: 6px;
+  --wacos-control-radius: 999px;
+  /* Dock 底板圆角 = tile(48) × 0.40（dock.rs:492-498） */
+  --wacos-dock-plate-radius: 19.2px;
+
+  /* 玻璃材质：σ=16 DIP → CSS blur 32px，饱和 1.65（backdrop.rs:104-106） */
+  --wacos-glass-blur: 32px;
+  --wacos-glass-saturate: 1.65;
+  --wacos-glass-veil: rgba(255, 255, 255, 0.05);
+  --wacos-glass-noise: 0.025;
+
+  /* 细线：外侧暗边 + 内侧亮高光（vidro.rs:32-122 / tahoe.rs:507-512） */
+  --wacos-spec-hi: 0.42;
+  --wacos-spec-lo: 0.12;
+
+  /* 排印（app2d.rs:142-154 / desenho.rs:103 / ctxmenu.rs:855） */
+  --wacos-font-ui:
+    'SF Pro Text', 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui,
+    sans-serif;
+  --wacos-font-display:
+    'SF Pro Display', 'SF Pro Text', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --wacos-menubar-height: 30px;
+  --wacos-menubar-size: 13.5px;
+  --wacos-menu-item-size: 13px;
+  --wacos-menu-header-size: 11px;
+  --wacos-menu-item-height: 24px;
+  --wacos-menu-sep-height: 11px;
+  --wacos-body-size: 13px;
+  --wacos-caption-size: 11px;
+  --wacos-title-size: 15px;
+}
+
+/* ── 浅色（Tahoe Light）────────────────────────────────────────────── */
+:root[data-theme='light'],
+:root:not([data-theme]) {
+  --wacos-rim-outer: rgba(0, 0, 0, 0.1);
+  --wacos-rim-ambient: rgba(255, 255, 255, 0.22);
+  --wacos-rim-clear: rgba(255, 255, 255, 0.42);
+  --wacos-window-rim: rgba(0, 0, 0, 0.16);
+
+  /* 阴影（blur = 2σ）：tahoe.rs:761 / alertas.rs:712 / ctxmenu.rs:1136 / dica.rs:126 */
+  --wacos-shadow-window: 0 17px 40px rgba(0, 0, 0, 0.43);
+  --wacos-shadow-window-inactive: 0 10px 30px rgba(0, 0, 0, 0.42);
+  --wacos-shadow-popup: 0 12px 44px rgba(0, 0, 0, 0.3);
+  --wacos-shadow-menu: 0 2px 13px rgba(0, 0, 0, 0.39);
+  --wacos-shadow-tooltip: 0 1.8px 4px rgba(0, 0, 0, 0.05);
+
+  /* 颜色（main.rs:863 / tahoe.rs:412 / dock.rs:1664 / ctxmenu.rs:1820 等） */
+  --wacos-window-bg: rgb(236, 236, 236);
+  --wacos-window-sidebar: rgba(242, 242, 242, 0.25);
+  --wacos-window-glass: rgba(242, 242, 244, 0.71);
+  --wacos-menubar-fg: rgba(0, 0, 0, 0.85);
+  --wacos-menubar-fg-glass: rgba(0, 0, 0, 0.9);
+  --wacos-menubar-veil: rgba(255, 255, 255, 0.26);
+  --wacos-menubar-glass: rgba(245, 245, 245, 0.33);
+  --wacos-menubar-highlight: rgba(255, 255, 255, 0.55);
+  --wacos-menubar-highlight-stroke: rgba(255, 255, 255, 0.45);
+  --wacos-dock-glass: rgba(143, 143, 145, 0.39);
+  --wacos-popup-glass: rgba(247, 247, 250, 0.62);
+  --wacos-menu-glass: rgba(245, 245, 246, 0.77);
+  --wacos-cc-glass: rgba(245, 245, 247, 0.42);
+  --wacos-cc-tile: rgba(255, 255, 255, 0.55);
+  --wacos-cc-tile-line: rgba(0, 0, 0, 0.06);
+  --wacos-cc-tile-on: #ffffff;
+  --wacos-cc-tile-off: rgba(0, 0, 0, 0.1);
+  --wacos-cc-track: rgba(0, 0, 0, 0.09);
+  --wacos-separator: rgba(0, 0, 0, 0.08);
+  --wacos-separator-menu: rgba(0, 0, 0, 0.1);
+  --wacos-divider: rgba(0, 0, 0, 0.12);
+  --wacos-text-primary: rgba(0, 0, 0, 0.85);
+  --wacos-text-secondary: rgba(0, 0, 0, 0.5);
+  --wacos-text-tertiary: rgba(0, 0, 0, 0.25);
+  --wacos-text-disabled: rgba(0, 0, 0, 0.3);
+  --wacos-accent: #007aff;
+  --wacos-accent-selection: rgb(0, 99, 224);
+  --wacos-accent-selection-soft: rgb(10, 115, 237);
+  --wacos-destructive: rgb(255, 69, 59);
+  --wacos-success: rgb(0, 122, 255);
+  --wacos-warning: rgb(254, 188, 46);
+  --wacos-tooltip-bg: rgba(246, 246, 246, 0.98);
+  --wacos-tooltip-fg: rgba(0, 0, 0, 0.86);
+  --wacos-control-bg: #ffffff;
+  --wacos-field-bg: rgb(249, 250, 251);
+  --wacos-capsule-bg: rgba(255, 255, 255, 0.94);
+  --wacos-glass-tile: rgba(255, 255, 255, 0.42);
+  --wacos-fallback-solid: rgb(235, 235, 237);
+  --wacos-tl-red: rgb(255, 95, 87);
+  --wacos-tl-yellow: rgb(254, 188, 46);
+  --wacos-tl-green: rgb(40, 200, 64);
+  --wacos-tl-glyph-red: rgb(77, 0, 0);
+  --wacos-tl-glyph-yellow: rgb(153, 87, 0);
+  --wacos-tl-glyph-green: rgb(0, 101, 0);
+  --wacos-tl-inactive: rgba(0, 0, 0, 0.18);
+
+  /* ── 既有 `--theme-*` 令牌按 Tahoe 调色板重定义 ─────────────────── */
+  --theme-bg-primary: rgb(236, 236, 236);
+  --theme-bg-secondary: #ffffff;
+  --theme-bg-tertiary: rgba(0, 0, 0, 0.06);
+  --theme-text-primary: rgba(0, 0, 0, 0.85);
+  --theme-text-secondary: rgba(0, 0, 0, 0.5);
+  --theme-text-tertiary: rgba(0, 0, 0, 0.25);
+  --theme-border-primary: rgba(0, 0, 0, 0.08);
+  --theme-border-secondary: rgba(0, 0, 0, 0.055);
+  --theme-accent: #007aff;
+  --theme-on-accent: #ffffff;
+  --theme-accent-red: rgb(255, 95, 87);
+  --theme-accent-yellow: rgb(254, 188, 46);
+  --theme-accent-green: rgb(40, 200, 64);
+  --theme-shadow: rgba(0, 0, 0, 0.3);
+  --theme-overlay: rgba(0, 0, 0, 0.28);
+  --theme-donut-surface: rgba(245, 245, 246, 0.77);
+  --theme-glass-bg: rgba(247, 247, 250, 0.62);
+  --theme-glass-border: rgba(0, 0, 0, 0.1);
+  --theme-glass-backdrop: blur(32px) saturate(1.65);
+  --theme-menubar-bar-bg: rgba(245, 245, 245, 0.33);
+  --theme-status-upload: #007aff;
+  --theme-status-download: rgb(40, 200, 64);
+  --theme-status-warning: rgb(254, 188, 46);
+  --theme-status-danger: rgb(255, 69, 59);
+  --theme-status-purple: #af52de;
+  --theme-component-bg: rgba(0, 0, 0, 0.028);
+  --theme-component-divider: rgba(0, 0, 0, 0.1);
+  --theme-component-hover: rgba(0, 0, 0, 0.09);
+  --theme-progress-bg: rgba(0, 0, 0, 0.09);
+  --theme-window-surface: rgba(236, 236, 236, 0.94);
+  --theme-window-surface-strong: rgba(245, 245, 246, 0.77);
+  --theme-window-surface-soft: rgba(0, 0, 0, 0.028);
+  --theme-window-border: rgba(0, 0, 0, 0.16);
+  --theme-window-highlight: rgba(255, 255, 255, 0.6);
+  --theme-window-shadow: rgba(0, 0, 0, 0.43);
+  --theme-window-text-primary: rgba(0, 0, 0, 0.85);
+  --theme-window-text-secondary: rgba(0, 0, 0, 0.5);
+  --theme-window-glow-primary: rgba(0, 122, 255, 0.16);
+  --theme-window-glow-secondary: rgba(255, 255, 255, 0.28);
+  --theme-window-control-bg: #ffffff;
+  --theme-window-noise-opacity: 0.025;
+}
+
+/* ── 深色（Tahoe Dark）────────────────────────────────────────────── */
+:root[data-theme='dark'] {
+  --wacos-rim-outer: rgba(0, 0, 0, 0.3);
+  --wacos-rim-ambient: rgba(255, 255, 255, 0.16);
+  --wacos-rim-clear: rgba(255, 255, 255, 0.24);
+  --wacos-window-rim: rgba(255, 255, 255, 0.16);
+  --wacos-spec-hi: 0.24;
+  --wacos-spec-lo: 0.06;
+
+  --wacos-shadow-window: 0 18px 39px rgba(0, 0, 0, 0.69);
+  --wacos-shadow-window-inactive: 0 12px 32px rgba(0, 0, 0, 0.62);
+  --wacos-shadow-popup: 0 12px 44px rgba(0, 0, 0, 0.55);
+  --wacos-shadow-menu: 0 4px 15px rgba(0, 0, 0, 0.29);
+  --wacos-shadow-tooltip: 0 1.8px 4px rgba(0, 0, 0, 0.1);
+
+  --wacos-window-bg: rgb(31, 32, 35);
+  --wacos-window-sidebar: rgba(0, 0, 0, 0.22);
+  --wacos-window-glass: rgba(45, 45, 47, 0.74);
+  --wacos-menubar-fg: rgba(255, 255, 255, 0.92);
+  --wacos-menubar-fg-glass: rgba(255, 255, 255, 0.96);
+  --wacos-menubar-veil: rgba(15, 15, 18, 0.18);
+  --wacos-menubar-glass: rgba(20, 20, 20, 0.25);
+  --wacos-menubar-highlight: rgba(255, 255, 255, 0.24);
+  --wacos-menubar-highlight-stroke: rgba(255, 255, 255, 0.18);
+  --wacos-dock-glass: rgba(71, 71, 74, 0.39);
+  --wacos-popup-glass: rgba(31, 31, 33, 0.62);
+  --wacos-menu-glass: rgba(42, 42, 44, 0.85);
+  --wacos-cc-glass: rgba(28, 28, 31, 0.42);
+  --wacos-cc-tile: rgba(255, 255, 255, 0.09);
+  --wacos-cc-tile-line: rgba(255, 255, 255, 0.1);
+  --wacos-cc-tile-on: rgba(255, 255, 255, 0.95);
+  --wacos-cc-tile-off: rgba(255, 255, 255, 0.16);
+  --wacos-cc-track: rgba(255, 255, 255, 0.14);
+  --wacos-separator: rgba(255, 255, 255, 0.08);
+  --wacos-separator-menu: rgba(255, 255, 255, 0.12);
+  --wacos-divider: rgba(0, 0, 0, 0.55);
+  --wacos-text-primary: rgba(255, 255, 255, 0.88);
+  --wacos-text-secondary: rgba(255, 255, 255, 0.55);
+  --wacos-text-tertiary: rgba(255, 255, 255, 0.28);
+  --wacos-text-disabled: rgba(255, 255, 255, 0.3);
+  --wacos-accent: #0a84ff;
+  --wacos-accent-selection: rgb(0, 99, 224);
+  --wacos-accent-selection-soft: rgb(10, 102, 219);
+  --wacos-tooltip-bg: rgba(43, 43, 46, 0.98);
+  --wacos-tooltip-fg: rgba(255, 255, 255, 0.92);
+  --wacos-control-bg: rgba(255, 255, 255, 0.16);
+  --wacos-field-bg: rgba(255, 255, 255, 0.08);
+  --wacos-capsule-bg: rgba(255, 255, 255, 0.075);
+  --wacos-glass-tile: rgba(255, 255, 255, 0.1);
+  --wacos-fallback-solid: rgb(36, 36, 38);
+  --wacos-tl-inactive: rgba(255, 255, 255, 0.22);
+
+  --theme-bg-primary: rgb(31, 32, 35);
+  --theme-bg-secondary: rgba(255, 255, 255, 0.16);
+  --theme-bg-tertiary: rgba(255, 255, 255, 0.1);
+  --theme-text-primary: rgba(255, 255, 255, 0.88);
+  --theme-text-secondary: rgba(255, 255, 255, 0.55);
+  --theme-text-tertiary: rgba(255, 255, 255, 0.28);
+  --theme-border-primary: rgba(255, 255, 255, 0.08);
+  --theme-border-secondary: rgba(255, 255, 255, 0.07);
+  --theme-accent: #0a84ff;
+  --theme-on-accent: #ffffff;
+  --theme-accent-red: rgb(255, 95, 87);
+  --theme-accent-yellow: rgb(254, 188, 46);
+  --theme-accent-green: rgb(40, 200, 64);
+  --theme-shadow: rgba(0, 0, 0, 0.55);
+  --theme-overlay: rgba(0, 0, 0, 0.28);
+  --theme-donut-surface: rgba(42, 42, 44, 0.85);
+  --theme-glass-bg: rgba(31, 31, 33, 0.62);
+  --theme-glass-border: rgba(0, 0, 0, 0.3);
+  --theme-glass-backdrop: blur(32px) saturate(1.65);
+  --theme-menubar-bar-bg: rgba(20, 20, 20, 0.25);
+  --theme-status-upload: #0a84ff;
+  --theme-status-download: rgb(40, 200, 64);
+  --theme-status-warning: rgb(254, 188, 46);
+  --theme-status-danger: rgb(255, 69, 59);
+  --theme-status-purple: #bf5af2;
+  --theme-component-bg: rgba(255, 255, 255, 0.035);
+  --theme-component-divider: rgba(255, 255, 255, 0.12);
+  --theme-component-hover: rgba(255, 255, 255, 0.12);
+  --theme-progress-bg: rgba(255, 255, 255, 0.14);
+  --theme-window-surface: rgba(31, 32, 35, 0.94);
+  --theme-window-surface-strong: rgba(42, 42, 44, 0.85);
+  --theme-window-surface-soft: rgba(255, 255, 255, 0.035);
+  --theme-window-border: rgba(255, 255, 255, 0.16);
+  --theme-window-highlight: rgba(255, 255, 255, 0.16);
+  --theme-window-shadow: rgba(0, 0, 0, 0.69);
+  --theme-window-text-primary: rgba(255, 255, 255, 0.88);
+  --theme-window-text-secondary: rgba(255, 255, 255, 0.55);
+  --theme-window-glow-primary: rgba(10, 132, 255, 0.14);
+  --theme-window-glow-secondary: rgba(255, 255, 255, 0.06);
+  --theme-window-control-bg: rgba(255, 255, 255, 0.16);
+  --theme-window-noise-opacity: 0.025;
+}
+
+/* ── 蓝色主题：沿用 index.css 的 --theme-*，仅补 --wacos-* 映射 ────── */
+[data-theme='blue'] {
+  --wacos-rim-outer: rgba(0, 82, 213, 0.12);
+  --wacos-rim-ambient: rgba(255, 255, 255, 0.35);
+  --wacos-rim-clear: rgba(255, 255, 255, 0.42);
+  --wacos-window-rim: rgba(0, 82, 213, 0.14);
+  --wacos-shadow-window: 0 17px 40px rgba(0, 82, 213, 0.16);
+  --wacos-shadow-window-inactive: 0 10px 30px rgba(0, 82, 213, 0.14);
+  --wacos-shadow-popup: 0 12px 44px rgba(0, 82, 213, 0.16);
+  --wacos-shadow-menu: 0 2px 13px rgba(0, 82, 213, 0.2);
+  --wacos-shadow-tooltip: 0 1.8px 4px rgba(0, 82, 213, 0.1);
+  --wacos-window-bg: rgb(232, 244, 255);
+  --wacos-window-sidebar: rgba(209, 231, 255, 0.4);
+  --wacos-window-glass: rgba(232, 244, 255, 0.72);
+  --wacos-menubar-fg: #003d9e;
+  --wacos-menubar-fg-glass: #003d9e;
+  --wacos-menubar-veil: rgba(255, 255, 255, 0.4);
+  --wacos-menubar-glass: rgba(232, 244, 255, 0.33);
+  --wacos-menubar-highlight: rgba(255, 255, 255, 0.62);
+  --wacos-menubar-highlight-stroke: rgba(255, 255, 255, 0.5);
+  --wacos-dock-glass: rgba(200, 226, 250, 0.45);
+  --wacos-popup-glass: rgba(255, 255, 255, 0.72);
+  --wacos-menu-glass: rgba(255, 255, 255, 0.85);
+  --wacos-cc-glass: rgba(255, 255, 255, 0.5);
+  --wacos-cc-tile: rgba(255, 255, 255, 0.62);
+  --wacos-cc-tile-line: rgba(0, 82, 213, 0.12);
+  --wacos-cc-tile-on: #ffffff;
+  --wacos-cc-tile-off: rgba(0, 82, 213, 0.1);
+  --wacos-cc-track: rgba(0, 82, 213, 0.1);
+  --wacos-separator: rgba(0, 82, 213, 0.12);
+  --wacos-separator-menu: rgba(0, 82, 213, 0.14);
+  --wacos-divider: rgba(0, 82, 213, 0.18);
+  --wacos-text-primary: #003d9e;
+  --wacos-text-secondary: rgba(0, 61, 158, 0.6);
+  --wacos-text-tertiary: rgba(0, 61, 158, 0.35);
+  --wacos-text-disabled: rgba(0, 61, 158, 0.3);
+  --wacos-accent: #0066cc;
+  --wacos-accent-selection: rgb(0, 102, 204);
+  --wacos-accent-selection-soft: rgb(0, 122, 255);
+  --wacos-destructive: rgb(255, 71, 87);
+  --wacos-success: rgb(46, 213, 115);
+  --wacos-warning: rgb(255, 165, 2);
+  --wacos-tooltip-bg: rgba(255, 255, 255, 0.96);
+  --wacos-tooltip-fg: #003d9e;
+  --wacos-control-bg: #ffffff;
+  --wacos-field-bg: rgb(244, 250, 255);
+  --wacos-capsule-bg: rgba(255, 255, 255, 0.92);
+  --wacos-glass-tile: rgba(255, 255, 255, 0.55);
+  --wacos-fallback-solid: rgb(236, 244, 253);
+  --wacos-tl-red: rgb(255, 71, 87);
+  --wacos-tl-yellow: rgb(255, 165, 2);
+  --wacos-tl-green: rgb(46, 213, 115);
+  --wacos-tl-glyph-red: rgb(77, 0, 0);
+  --wacos-tl-glyph-yellow: rgb(153, 87, 0);
+  --wacos-tl-glyph-green: rgb(0, 101, 0);
+  --wacos-tl-inactive: rgba(0, 61, 158, 0.16);
+}
+
+/* ── 全局排印（WacOS 字体族解析顺序，覆盖 index.css 的 :root 字体）── */
+:root[data-theme],
+:root:not([data-theme]) {
+  font-family: var(--wacos-font-ui);
+  letter-spacing: normal;
+}

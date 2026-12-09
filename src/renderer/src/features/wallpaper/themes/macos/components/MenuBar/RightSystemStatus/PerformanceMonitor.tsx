@@ -1,4 +1,4 @@
-import { motion, AnimatePresence } from 'framer-motion';
+﻿import { motion, AnimatePresence } from 'framer-motion';
 import React, { useEffect, useMemo, useCallback, useRef } from 'react';
 import { useMenubarPopupMutex } from '../../../hooks/useMenubarPopupMutex';
 import {
@@ -222,10 +222,10 @@ export const PerformanceMonitor = () => {
               animate={popupLayout.animate}
               exit={popupLayout.exit}
               transition={popupLayout.transition}
-              className={`${popupLayout.popupClassName} w-64 backdrop-blur-2xl rounded-2xl shadow-2xl border p-4 flex flex-col gap-3`}
+              className={`${popupLayout.popupClassName} w-64 backdrop-blur-2xl shadow-2xl border p-4 flex flex-col gap-3`}
               style={{
                 ...popupLayout.popupStyle,
-                backgroundColor: 'var(--theme-glass-bg)',
+                backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
                 borderColor: 'var(--theme-glass-border)',
                 color: 'var(--theme-text-primary)',
               }}

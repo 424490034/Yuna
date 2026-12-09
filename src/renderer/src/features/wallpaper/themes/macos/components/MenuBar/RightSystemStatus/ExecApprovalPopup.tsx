@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 执行审批弹出框组件
  * macOS 菜单栏风格，与 CalendarPopup 等组件互斥，优先级最高
  * 收到审批请求时自动弹出，3秒无操作自动确认
@@ -410,10 +410,10 @@ export const ExecApprovalPopup = () => {
               animate={popupLayout.animate}
               exit={popupLayout.exit}
               transition={popupLayout.transition}
-              className={`${popupLayout.popupClassName} w-[420px] backdrop-blur-2xl rounded-2xl shadow-2xl border p-5`}
+              className={`${popupLayout.popupClassName} w-[420px] backdrop-blur-2xl shadow-2xl border p-5`}
               style={{
                 ...popupLayout.popupStyle,
-                backgroundColor: 'var(--theme-glass-bg)',
+                backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
                 borderColor: 'var(--theme-glass-border)',
                 color: 'var(--theme-text-primary)',
               }}

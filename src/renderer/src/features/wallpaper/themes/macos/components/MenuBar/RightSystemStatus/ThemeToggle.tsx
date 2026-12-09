@@ -1,4 +1,4 @@
-import { motion, AnimatePresence } from 'framer-motion';
+﻿import { motion, AnimatePresence } from 'framer-motion';
 import React, { useRef } from 'react';
 import { useTheme } from '../../../providers';
 import { IconPack } from '../../../../../../../components/Icon';
@@ -62,7 +62,7 @@ export const ThemeToggle = () => {
         }}
         className="flex items-center space-x-2 px-3 h-8 rounded-lg transition-colors backdrop-blur-sm"
         style={{
-          backgroundColor: 'var(--theme-glass-bg)',
+          backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
           border: '1px solid var(--theme-glass-border)',
         }}
         onMouseEnter={(e) => {
@@ -98,10 +98,10 @@ export const ThemeToggle = () => {
               animate={popupLayout.animate}
               exit={popupLayout.exit}
               transition={popupLayout.transition}
-              className={`${popupLayout.popupClassName} w-64 backdrop-blur-2xl rounded-2xl shadow-2xl border p-4`}
+              className={`${popupLayout.popupClassName} w-64 backdrop-blur-2xl shadow-2xl border p-4`}
               style={{
                 ...popupLayout.popupStyle,
-                backgroundColor: 'var(--theme-glass-bg)',
+                backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
                 borderColor: 'var(--theme-glass-border)',
                 color: 'var(--theme-text-primary)',
               }}

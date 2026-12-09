@@ -34,12 +34,12 @@ const ContentWrapper = styled.div`
   }
 `;
 
-// info MenuBar水平方向高度
-const MENU_BAR_HORIZONTAL_HEIGHT = 32;
-// info MenuBar垂直方向宽度
-const MENU_BAR_VERTICAL_WIDTH = 72;
-// info Dock与屏幕边缘间距
-const DOCK_EDGE_GAP = 12;
+// info 桌面布局常量收口（菜单栏 30pt / 竖排 72 / Dock 边距 12）
+import {
+  MENU_BAR_HORIZONTAL_HEIGHT,
+  MENU_BAR_VERTICAL_WIDTH,
+  DOCK_EDGE_GAP,
+} from '../../consts/layout';
 
 export const InternalAppWindow = () => {
   const { openedInternalApp, closeInternalApp, isPureWallpaperMode } =
@@ -226,21 +226,19 @@ export const InternalAppWindow = () => {
           x: originX,
           y: originY,
           scale: originScale,
-          borderRadius: 36,
+          borderRadius: 26,
         },
         animate: {
           opacity: 1,
           x: 0,
           y: 0,
           scale: 1,
-          borderRadius: 0,
-          borderBottomLeftRadius: 32,
-          borderBottomRightRadius: 32,
+          borderRadius: 26,
           transition: {
-            type: 'spring' as const,
-            damping: isLaunchpadWindow ? 30 : 28,
-            stiffness: isLaunchpadWindow ? 240 : 320,
-            mass: isLaunchpadWindow ? 0.78 : 0.72,
+            /* info Tahoe 窗口打开：170ms，scale 0.985→1 spring(0.20,0.54)，opacity u/0.5（abrir.rs:44,52-57） */
+            duration: 0.17,
+            opacity: { duration: 0.085 },
+            scale: { type: 'spring' as const, stiffness: 987, damping: 34 },
           },
         },
         exit: {
@@ -248,10 +246,11 @@ export const InternalAppWindow = () => {
           x: originX,
           y: originY,
           scale: originScale,
-          borderRadius: 36,
+          borderRadius: 26,
           transition: {
-            duration: isLaunchpadWindow ? 0.16 : 0.18,
-            ease: [0.22, 1, 0.36, 1] as const,
+            /* info Tahoe 窗口关闭：210ms，scale→0.98，bezier(.25,1,.5,1)（ampliar.rs:795-809） */
+            duration: 0.21,
+            ease: [0.25, 1, 0.5, 1] as const,
           },
         },
       },
@@ -322,11 +321,12 @@ export const InternalAppWindow = () => {
             data-menu={MacContextMenuKeys.Window}
             data-lnk-path={openedInternalApp.app.id}
             style={{
-              backgroundColor: 'var(--theme-window-surface)',
-              borderColor: 'var(--theme-window-border)',
+              backgroundColor: 'var(--wacos-window-bg)',
+              borderRadius: 26,
+              border: '1px solid var(--wacos-window-rim)',
               boxShadow: isClosing
-                ? '0 12px 36px var(--theme-window-shadow)'
-                : '0 26px 80px var(--theme-window-shadow)',
+                ? 'var(--wacos-shadow-window-inactive)'
+                : 'var(--wacos-shadow-window)',
               top: windowMotion.layout.top,
               left: windowMotion.layout.left,
               width: windowMotion.layout.width,

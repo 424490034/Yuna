@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useMemo } from 'react';
 import { XProvider } from '@ant-design/x';
 import { ConfigProvider, theme } from 'antd';
 import './index.css';
+import './wacos/wacos.css';
 import {
   DesktopProvider,
   ThemeProvider,
@@ -199,32 +200,33 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
     };
   }, [settingsLoading]);
 
+  /* info 桌面外壳入场：WacOS 系统 ease（.25,.1,.25,1，anim.rs:88） */
   const topFade = React.useMemo(
     () => ({
       initial: { opacity: 0, y: -6 },
       animate: { opacity: 1, y: 0 },
       exit: { opacity: 0, y: -6 },
-      transition: { type: 'spring' as const, stiffness: 260, damping: 22 },
+      transition: { duration: 0.32, ease: [0.25, 0.1, 0.25, 1] as const },
     }),
     [],
   );
 
   const winFade = React.useMemo(
     () => ({
-      initial: { opacity: 0, scale: 0.98 },
+      initial: { opacity: 0, scale: 0.985 },
       animate: { opacity: 1, scale: 1 },
-      exit: { opacity: 0, scale: 0.98 },
-      transition: { type: 'spring' as const, stiffness: 240, damping: 24 },
+      exit: { opacity: 0, scale: 0.985 },
+      transition: { duration: 0.17, ease: [0.33, 1, 0.68, 1] as const },
     }),
     [],
   );
 
   const dockFade = React.useMemo(
     () => ({
-      initial: { opacity: 0, y: 6 },
+      initial: { opacity: 0, y: 8 },
       animate: { opacity: 1, y: 0 },
-      exit: { opacity: 0, y: 6 },
-      transition: { type: 'spring' as const, stiffness: 260, damping: 22 },
+      exit: { opacity: 0, y: 8 },
+      transition: { duration: 0.32, ease: [0.25, 0.1, 0.25, 1] as const },
     }),
     [],
   );

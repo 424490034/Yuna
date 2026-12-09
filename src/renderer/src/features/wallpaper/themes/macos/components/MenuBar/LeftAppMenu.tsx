@@ -12,11 +12,12 @@ import {
   createCommonFilesInternalDockItem,
   createLaunchpadInternalDockItem,
 } from '../../utils/internalAppDockItem';
-import { FontSize } from '../../../../../../styles/FontSize';
-import { FontWeight } from '../../../../../../styles/FontWeight';
 import { CommonFilesRootType } from '../../../../../../apis/commonFiles';
 import { CommonFilesPopover } from './CommonFilesPopover';
 import { getNavMenuComponent } from './NavMenu/Registry';
+import {
+  MenuBarHighlight,
+} from './MenuBarLayout';
 import {
   MenuBarPosition,
   isMenuBarHorizontalPosition,
@@ -79,14 +80,15 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
       </BrandIcon>
 
       <EntryGroup $position={menuBarPosition}>
-        <EntryButton
+        <MenuBarHighlight
+          $position={menuBarPosition}
           type="button"
           title="桌面应用"
           aria-label="桌面应用"
           onClick={handleOpenLaunchpad}
         >
           <IconPack Comp={ApplicationMenu} size={16} />
-        </EntryButton>
+        </MenuBarHighlight>
 
         <Popover
           open={activeSection === '常用文件'}
@@ -112,14 +114,15 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
           content={<CommonFilesPopover onSelect={handleOpenCommonFiles} />}
           zIndex={10001}
         >
-          <EntryButton
+          <MenuBarHighlight
+            $position={menuBarPosition}
             type="button"
             title="常用文件"
             aria-label="常用文件"
             onMouseEnter={() => handleSectionMouseEnter('常用文件')}
           >
             <IconPack Comp={FolderCode} size={16} />
-          </EntryButton>
+          </MenuBarHighlight>
         </Popover>
 
         <Popover
@@ -176,14 +179,15 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
           }
           zIndex={10001}
         >
-          <EntryButton
+          <MenuBarHighlight
+            $position={menuBarPosition}
             type="button"
             title="剪贴板"
             aria-label="剪贴板"
             onMouseEnter={() => handleSectionMouseEnter('剪贴板')}
           >
             <IconPack Comp={Clipboard} size={16} />
-          </EntryButton>
+          </MenuBarHighlight>
         </Popover>
       </EntryGroup>
     </Container>
@@ -193,14 +197,14 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
 const Container = styled.div<{ $position: MenuBarPosition }>`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 
   ${(p) =>
     !isMenuBarHorizontalPosition(p.$position)
       ? `
     width: 100%;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
   `
       : ''}
 `;
@@ -214,70 +218,59 @@ const BrandIcon = styled.div`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--theme-text-primary);
+  color: var(--wacos-menubar-fg-glass);
 `;
 
 const EntryGroup = styled.div<{ $position: MenuBarPosition }>`
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
 
   ${(p) =>
     !isMenuBarHorizontalPosition(p.$position)
       ? `
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
     width: 100%;
   `
       : ''}
 `;
 
-const EntryButton = styled.button`
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  color: var(--theme-text-secondary);
-  transition: background-color 0.2s ease, color 0.2s ease;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--theme-text-primary);
-  }
-`;
-
+/** 弹出菜单：Tahoe 卡片 12pt 圆角 + 无模糊玻璃着色（ctxmenu.rs:918-924） */
 const MenuPopoverWrapper = styled.div`
   display: flex;
   flex-direction: column;
-  padding: 8px 0;
-  backdrop-filter: var(--theme-glass-backdrop);
-  background: var(--theme-glass-bg);
-  color: var(--theme-text-primary);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px var(--theme-shadow);
+  padding: 5px;
+  background: var(--wacos-menu-glass);
+  color: var(--wacos-text-primary);
+  border-radius: 12px;
+  border: 1px solid var(--wacos-rim-outer);
+  box-shadow: var(--wacos-shadow-menu);
   overflow-y: auto;
 `;
 
+/** 菜单行：行高 24、hover 圆角 8 + accent 高亮（ctxmenu.rs:876-916） */
 const MenuItem = styled.div<{ $disabled: boolean }>`
-  height: 28px;
-  padding: 0 16px;
+  height: 24px;
+  margin: 1px 0;
+  padding: 0 9px;
   display: flex;
   align-items: center;
-  font-size: ${FontSize.Medium};
-  font-weight: ${FontWeight.Regular};
+  border-radius: 8px;
+  font-size: var(--wacos-menu-item-size);
+  font-weight: 400;
   color: ${({ $disabled }) =>
-    $disabled ? 'var(--theme-text-secondary)' : 'var(--theme-text-primary)'};
-  opacity: ${({ $disabled }) => ($disabled ? 0.6 : 1)};
+    $disabled ? 'var(--wacos-text-disabled)' : 'var(--wacos-text-primary)'};
   cursor: ${({ $disabled }) => ($disabled ? 'not-allowed' : 'pointer')};
-  transition: all 0.2s ease;
+  transition: none;
 
   &:hover {
-    background: var(--theme-bg-tertiary);
+    background: var(--wacos-accent-selection);
+    color: #fff;
+  }
+
+  &:hover .label {
+    color: #fff;
   }
 
   .label {
@@ -287,22 +280,22 @@ const MenuItem = styled.div<{ $disabled: boolean }>`
 
 const MenuSeparator = styled.div`
   height: 1px;
-  margin: 6px 8px;
-  background: var(--theme-border-primary);
+  margin: 5px 10px;
+  background: var(--wacos-separator-menu);
 `;
 
 const CheckDot = styled.div`
   width: 10px;
   height: 10px;
   border-radius: 2px;
-  background: var(--theme-accent);
+  background: var(--wacos-accent);
 `;
 
 const SmallDot = styled.div`
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--theme-text-secondary);
+  background: var(--wacos-text-secondary);
 `;
 
 const Spacer = styled.div`

@@ -60,7 +60,10 @@ export const DockOverflowPanel = ({
                   ? -8
                   : 0,
           }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] as const }}
+          transition={{
+            opacity: { duration: 0.08, ease: [0, 0, 0.58, 1] as const },
+            scale: { duration: 0.3, ease: [0.16, 1, 0.3, 1] as const },
+          }}
         >
           <PanelGlassBackground />
           <PanelReflection />
@@ -110,16 +113,18 @@ const PanelContainer = styled(motion.div)<{ $dockPosition: DockPosition }>`
   }}
 `;
 
-// info 溢出浮框玻璃背景
+// info 溢出浮框玻璃背景（同 Dock 底板：Tahoe 玻璃 + rim）
 const PanelGlassBackground = styled.div`
   position: absolute;
   inset: 0;
-  backdrop-filter: blur(40px);
-  -webkit-backdrop-filter: blur(40px);
-  border-radius: 24px;
-  border: 1px solid var(--theme-glass-border);
-  box-shadow: 0 20px 60px var(--theme-shadow);
-  background-color: var(--theme-glass-bg);
+  backdrop-filter: blur(32px) saturate(1.65);
+  -webkit-backdrop-filter: blur(32px) saturate(1.65);
+  border-radius: var(--wacos-dock-plate-radius, 19.2px);
+  border: 1px solid var(--wacos-rim-outer);
+  box-shadow:
+    inset 0 0 0 1px var(--wacos-rim-ambient),
+    var(--wacos-shadow-popup);
+  background-color: var(--wacos-dock-glass);
 `;
 
 // info 溢出浮框反射效果
@@ -129,10 +134,10 @@ const PanelReflection = styled.div`
   background: linear-gradient(
     to top,
     transparent,
-    rgba(255, 255, 255, 0.05),
-    rgba(255, 255, 255, 0.1)
+    rgba(255, 255, 255, 0.04),
+    rgba(255, 255, 255, 0.08)
   );
-  border-radius: 24px;
+  border-radius: var(--wacos-dock-plate-radius, 19.2px);
   pointer-events: none;
 `;
 

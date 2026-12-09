@@ -1,6 +1,6 @@
-import React from 'react';
+﻿import React from 'react';
 import { motion } from 'framer-motion';
-import type { Easing } from 'framer-motion';
+import type { Transition } from 'framer-motion';
 import type { ControlCenterPopupPanelModel } from '../types';
 import { ControlCenterQuickSettings } from './ControlCenterQuickSettings';
 import { ControlCenterTopGrid } from './ControlCenterTopGrid';
@@ -11,7 +11,8 @@ type PopupLayout = {
   initial: { opacity: number; scale: number; x?: number; y?: number };
   animate: { opacity: number; scale: number; x?: number; y?: number };
   exit: { opacity: number; scale: number; x?: number; y?: number };
-  transition: { duration: number; ease: Easing };
+  transition: Transition;
+  updateAnchorRect?: () => void;
 };
 
 type ControlCenterPanelProps = {
@@ -19,19 +20,37 @@ type ControlCenterPanelProps = {
   popupLayout: PopupLayout;
 };
 
+/* info WacOS 控制中心专用动效（anim.rs:167-180）：
+   cc_in：fade ease_out 250ms + scale bezier(.2,.9,.3,1) 100ms（0.95→1）；
+   cc_out：220ms，scale→0.88。缩放原点 = 面板顶部 80% 宽度处（central.rs:2295-2296）。 */
+const CC_INITIAL = { opacity: 0, scale: 0.95 };
+const CC_ANIMATE = {
+  opacity: 1,
+  scale: 1,
+  transition: {
+    opacity: { duration: 0.25, ease: [0, 0, 0.58, 1] as const },
+    scale: { duration: 0.1, ease: [0.2, 0.9, 0.3, 1] as const },
+  },
+};
+const CC_EXIT = {
+  opacity: 0,
+  scale: 0.88,
+  transition: { duration: 0.22, ease: [0.42, 0, 0.58, 1] as const },
+};
+
 export const ControlCenterPanel: React.FC<ControlCenterPanelProps> = ({
   panel,
   popupLayout,
 }) => (
   <motion.div
-    initial={popupLayout.initial}
-    animate={popupLayout.animate}
-    exit={popupLayout.exit}
-    transition={popupLayout.transition}
-    className={`${popupLayout.popupClassName} w-80 backdrop-blur-2xl rounded-2xl shadow-2xl border p-4`}
+    initial={CC_INITIAL}
+    animate={CC_ANIMATE}
+    exit={CC_EXIT}
+    className={`${popupLayout.popupClassName} w-80 backdrop-blur-2xl shadow-2xl border p-4`}
     style={{
       ...popupLayout.popupStyle,
-      backgroundColor: 'var(--theme-glass-bg)',
+      transformOrigin: '80% 0%',
+      backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
       borderColor: 'var(--theme-glass-border)',
       color: 'var(--theme-text-primary)',
     }}

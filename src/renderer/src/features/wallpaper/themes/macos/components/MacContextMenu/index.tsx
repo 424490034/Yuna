@@ -19,11 +19,11 @@ const getElementRect = (element: HTMLElement): MacMenuItemRect => {
   };
 };
 
-// info 计算菜单内容高度
+// info 计算菜单内容高度（行高 24 + 分隔线 11 + pad_y 5×2，WacOS Tahoe 度量）
 const getMenuHeight = (menuItems: MacMenuItem[]): number => {
   return menuItems.reduce(
-    (total, item) => total + (item.type === 'hr' ? 9 : 40),
-    8,
+    (total, item) => total + (item.type === 'hr' ? 11 : 26),
+    10,
   );
 };
 

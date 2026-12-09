@@ -1,4 +1,4 @@
-import { motion, AnimatePresence } from 'framer-motion';
+﻿import { motion, AnimatePresence } from 'framer-motion';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { IconPack } from '../../../../../../../components/Icon';
 import {
@@ -150,10 +150,10 @@ export const WallpaperSwitchPopup: React.FC = () => {
               animate={popupLayout.animate}
               exit={popupLayout.exit}
               transition={popupLayout.transition}
-              className={`${popupLayout.popupClassName} w-80 backdrop-blur-2xl rounded-2xl shadow-2xl border p-4`}
+              className={`${popupLayout.popupClassName} w-80 backdrop-blur-2xl shadow-2xl border p-4`}
               style={{
                 ...popupLayout.popupStyle,
-                backgroundColor: 'var(--theme-glass-bg)',
+                backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
                 borderColor: 'var(--theme-glass-border)',
                 color: 'var(--theme-text-primary)',
               }}

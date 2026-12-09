@@ -1,4 +1,4 @@
-import { motion, AnimatePresence } from 'framer-motion';
+﻿import { motion, AnimatePresence } from 'framer-motion';
 import React, { useRef, useState } from 'react';
 import { Calendar, Col, Row, Select } from 'antd';
 import type { CalendarProps } from 'antd';
@@ -327,10 +327,10 @@ export const CalendarPopup = () => {
               animate={popupLayout.animate}
               exit={popupLayout.exit}
               transition={popupLayout.transition}
-              className={`${popupLayout.popupClassName} w-80 backdrop-blur-2xl rounded-2xl shadow-2xl border p-4`}
+              className={`${popupLayout.popupClassName} w-80 backdrop-blur-2xl shadow-2xl border p-4`}
               style={{
                 ...popupLayout.popupStyle,
-                backgroundColor: 'var(--theme-glass-bg)',
+                backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
                 borderColor: 'var(--theme-glass-border)',
                 color: 'var(--theme-text-primary)',
               }}

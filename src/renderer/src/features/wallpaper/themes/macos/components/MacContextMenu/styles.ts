@@ -1,8 +1,17 @@
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import styled from 'styled-components';
 
-// info 菜单行高
-export const MacContextMenuRowHeight = 28;
+/**
+ * WacOS Tahoe 菜单度量（comum/src/ctxmenu.rs:850-924）：
+ * - 条目高 24、分隔高 11、上下内边距 pad_y 5、左右内缩 inset 5
+ * - 菜单卡片圆角 12、菜单项高亮圆角 8
+ * - 高亮 = 强调色 rgb(0,99,224)（ctxmenu.rs:1910），hover 无淡入
+ * - 文本 13pt；禁用/快捷键 0.30；分隔线左右各内缩 inset+5
+ * - 背景 Tahoe 玻璃：暗 rgba(42,42,44,0.85) / 亮 rgba(245,245,246,0.77)
+ */
+
+// info 菜单行高（item_h=24，含上下 2px 呼吸后仍以 24 为准）
+export const MacContextMenuRowHeight = 24;
 
 // info 菜单内容容器
 export const MenuContent = styled.div<{ $left: number; $top: number; $width: number; $maxHeight?: number; $zIndex?: number }>`
@@ -22,13 +31,14 @@ export const MenuContent = styled.div<{ $left: number; $top: number; $width: num
   align-items: stretch;
   overflow-y: ${({ $maxHeight }) => ($maxHeight ? 'auto' : 'visible')};
   overflow-x: visible;
-  padding: 4px;
-  border: 1px solid var(--theme-glass-border);
-  border-radius: 8px;
-  color: var(--theme-text-primary);
+  /* pad_y 5 + inset 5（ctxmenu.rs:883-898） */
+  padding: 5px;
+  border: 1px solid var(--wacos-rim-outer);
+  border-radius: 12px;
+  color: var(--wacos-text-primary);
   /* info 不用 backdrop-filter：菜单每次新建都会采样壁纸视频做模糊，低配 GPU 会整窗假死 1-3s */
-  background: var(--theme-window-surface-strong);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+  background: var(--wacos-menu-glass);
+  box-shadow: var(--wacos-shadow-menu);
   -webkit-app-region: no-drag;
   user-select: none;
 
@@ -39,30 +49,38 @@ export const MenuContent = styled.div<{ $left: number; $top: number; $width: num
     display: flex;
     align-items: center;
     border: 0;
-    border-radius: 4px;
-    margin: 6px 0;
-    padding: 4px 6px;
-    color: var(--theme-text-primary);
+    border-radius: 8px;
+    margin: 1px 0;
+    padding: 0 9px;
+    color: var(--wacos-text-primary);
     background: transparent;
-    font-size: 12px;
-    font-weight: 500;
+    font-size: var(--wacos-menu-item-size);
+    font-weight: 400;
     line-height: 1;
     text-align: left;
     cursor: pointer;
     outline: none;
+    /* WacOS：菜单项 hover 无淡入，瞬时高亮（ctxmenu.rs:1686-1687） */
+    transition: none;
   }
 
   .menuopt:hover {
-    background: var(--theme-component-hover);
+    background: var(--wacos-accent-selection);
+    color: #fff;
   }
 
   .menuopt:disabled {
     cursor: not-allowed;
-    opacity: 0.48;
+    opacity: 0.3;
+  }
+
+  .menuopt:disabled:hover {
+    background: transparent;
+    color: var(--wacos-text-primary);
   }
 
   .ckopt {
-    width: 16px;
+    width: 21px;
     flex-shrink: 0;
     text-align: center;
     opacity: 0.9;
@@ -84,8 +102,8 @@ export const MenuContent = styled.div<{ $left: number; $top: number; $width: num
 
   .menuhr {
     height: 1px;
-    margin: 4px 0;
-    background: var(--theme-component-divider);
+    margin: 5px 10px;
+    background: var(--wacos-separator-menu);
   }
 `;
 
@@ -97,13 +115,13 @@ export const MenuSubContent = styled(ContextMenu.SubContent)<{ $width: number; $
   max-height: ${({ $maxHeight }) => ($maxHeight ? `${$maxHeight}px` : '320px')};
   overflow-y: auto;
   overflow-x: visible;
-  padding: 4px;
-  border: 1px solid var(--theme-glass-border);
-  border-radius: 8px;
-  color: var(--theme-text-primary);
+  padding: 5px;
+  border: 1px solid var(--wacos-rim-outer);
+  border-radius: 12px;
+  color: var(--wacos-text-primary);
   /* info 同上：避免模糊采样壁纸导致菜单打开时卡顿 */
-  background: var(--theme-window-surface-strong);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+  background: var(--wacos-menu-glass);
+  box-shadow: var(--wacos-shadow-menu);
   -webkit-app-region: no-drag;
 `;
 
@@ -115,25 +133,26 @@ export const menuItemStyles = `
   display: flex;
   align-items: center;
   border: 0;
-  border-radius: 4px;
-  margin: 6px 0;
-  padding: 4px 6px;
-  color: var(--theme-text-primary);
+  border-radius: 8px;
+  margin: 1px 0;
+  padding: 0 9px;
+  color: var(--wacos-text-primary);
   background: transparent;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--wacos-menu-item-size);
+  font-weight: 400;
   line-height: 1;
   text-align: left;
   cursor: pointer;
   outline: none;
 
   &[data-highlighted] {
-    background: var(--theme-component-hover);
+    background: var(--wacos-accent-selection);
+    color: #fff;
   }
 
   &[data-disabled] {
     cursor: not-allowed;
-    opacity: 0.48;
+    opacity: 0.3;
   }
 `;
 
@@ -155,13 +174,13 @@ export const MenuSubTrigger = styled(ContextMenu.SubTrigger)`
 // info 菜单分割线
 export const MenuSeparator = styled(ContextMenu.Separator)`
   height: 1px;
-  margin: 4px 0;
-  background: var(--theme-component-divider);
+  margin: 5px 10px;
+  background: var(--wacos-separator-menu);
 `;
 
 // info 菜单选中标记槽位
 export const MenuItemIndicator = styled(ContextMenu.ItemIndicator)`
-  width: 16px;
+  width: 21px;
   flex-shrink: 0;
   text-align: center;
 `;
@@ -179,7 +198,7 @@ export const MenuItemContent = styled.span`
 
 // info 菜单选中标记
 export const CheckMark = styled.span`
-  width: 16px;
+  width: 21px;
   flex-shrink: 0;
   text-align: center;
   opacity: 0.9;
@@ -214,11 +233,11 @@ export const ComponentPanelWrap = styled.div<{ $left?: number; $right?: number; 
   max-width: 360px;
   max-height: calc(100vh - 16px);
   overflow-y: auto;
-  border: 1px solid var(--theme-glass-border);
-  border-radius: 8px;
-  padding: 6px;
+  border: 1px solid var(--wacos-rim-outer);
+  border-radius: 12px;
+  padding: 5px;
   /* info 同上：避免模糊采样壁纸导致菜单打开时卡顿 */
-  background: var(--theme-window-surface-strong);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+  background: var(--wacos-menu-glass);
+  box-shadow: var(--wacos-shadow-menu);
   -webkit-app-region: no-drag;
 `;

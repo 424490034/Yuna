@@ -1,6 +1,7 @@
 import { CSSProperties, RefObject, useMemo, useState } from 'react';
-import type { Easing } from 'framer-motion';
+import type { Transition } from 'framer-motion';
 import { MenuBarPosition } from '../../consts/menuBar';
+import { MENU_BAR_HORIZONTAL_HEIGHT } from '../../consts/layout';
 import { useDockMetrics } from '../../providers';
 
 type MenuBarPopupLayout = {
@@ -10,7 +11,7 @@ type MenuBarPopupLayout = {
   initial: { opacity: number; scale: number; x?: number; y?: number };
   animate: { opacity: number; scale: number; x?: number; y?: number };
   exit: { opacity: number; scale: number; x?: number; y?: number };
-  transition: { duration: number; ease: Easing };
+  transition: Transition;
   updateAnchorRect: () => void;
 };
 
@@ -18,6 +19,18 @@ const MENU_BAR_SIDE_OFFSET = 88;
 const POPUP_SIDE_GAP = 16;
 const POPUP_BOTTOM_GAP = 40;
 
+/**
+ * WacOS Tahoe `panel_in` / `panel_out`（anim.rs:140-161）：
+ * 入场 fade ease_out 80ms + scale out_expo 300ms（0.98→1）；
+ * 出场 120ms（1→0.98）。
+ */
+const PANEL_INITIAL = { opacity: 0, scale: 0.98 };
+const PANEL_ANIMATE = { opacity: 1, scale: 1 };
+const PANEL_EXIT = { opacity: 0, scale: 0.98 };
+const PANEL_TRANSITION: Transition = {
+  opacity: { duration: 0.08, ease: [0, 0, 0.58, 1] as const },
+  scale: { duration: 0.3, ease: [0.16, 1, 0.3, 1] as const },
+};
 export const useMenuBarPopupLayout = (
   position: MenuBarPosition,
   anchorRef?: RefObject<HTMLElement | null>,
@@ -41,13 +54,10 @@ export const useMenuBarPopupLayout = (
             ? { bottom: POPUP_BOTTOM_GAP + taskbarBottom }
             : { top: anchorRect?.top ?? POPUP_BOTTOM_GAP }),
         },
-        initial: { opacity: 0, scale: 0.9, x: -10 },
-        animate: { opacity: 1, scale: 1, x: 0 },
-        exit: { opacity: 0, scale: 0.9, x: -10 },
-        transition: {
-          duration: 0.2,
-          ease: [0.32, 0.72, 0, 1] as const,
-        },
+        initial: { ...PANEL_INITIAL, x: -10 },
+        animate: { ...PANEL_ANIMATE, x: 0 },
+        exit: { ...PANEL_EXIT, x: -10 },
+        transition: PANEL_TRANSITION,
         updateAnchorRect,
       };
     }
@@ -63,13 +73,10 @@ export const useMenuBarPopupLayout = (
             ? { bottom: POPUP_BOTTOM_GAP + taskbarBottom }
             : { top: anchorRect?.top ?? POPUP_BOTTOM_GAP }),
         },
-        initial: { opacity: 0, scale: 0.9, x: 10 },
-        animate: { opacity: 1, scale: 1, x: 0 },
-        exit: { opacity: 0, scale: 0.9, x: 10 },
-        transition: {
-          duration: 0.2,
-          ease: [0.32, 0.72, 0, 1] as const,
-        },
+        initial: { ...PANEL_INITIAL, x: 10 },
+        animate: { ...PANEL_ANIMATE, x: 0 },
+        exit: { ...PANEL_EXIT, x: 10 },
+        transition: PANEL_TRANSITION,
         updateAnchorRect,
       };
     }
@@ -80,15 +87,12 @@ export const useMenuBarPopupLayout = (
         popupClassName: 'fixed z-[80]',
         popupStyle: {
           right: POPUP_SIDE_GAP,
-          bottom: 32 + POPUP_SIDE_GAP + taskbarBottom,
+          bottom: MENU_BAR_HORIZONTAL_HEIGHT + POPUP_SIDE_GAP + taskbarBottom,
         },
-        initial: { opacity: 0, scale: 0.9, y: 10 },
-        animate: { opacity: 1, scale: 1, y: 0 },
-        exit: { opacity: 0, scale: 0.9, y: 10 },
-        transition: {
-          duration: 0.2,
-          ease: [0.32, 0.72, 0, 1] as const,
-        },
+        initial: { ...PANEL_INITIAL, y: 10 },
+        animate: { ...PANEL_ANIMATE, y: 0 },
+        exit: { ...PANEL_EXIT, y: 10 },
+        transition: PANEL_TRANSITION,
         updateAnchorRect,
       };
     }
@@ -98,16 +102,13 @@ export const useMenuBarPopupLayout = (
       overlayClassName: 'fixed inset-0 z-[70]',
       popupClassName: 'fixed z-[80]',
       popupStyle: {
-        top: 32 + POPUP_SIDE_GAP,
+        top: MENU_BAR_HORIZONTAL_HEIGHT + POPUP_SIDE_GAP,
         right: POPUP_SIDE_GAP,
       },
-      initial: { opacity: 0, scale: 0.9, y: -10 },
-      animate: { opacity: 1, scale: 1, y: 0 },
-      exit: { opacity: 0, scale: 0.9, y: -10 },
-      transition: {
-        duration: 0.2,
-        ease: [0.32, 0.72, 0, 1] as const,
-      },
+      initial: { ...PANEL_INITIAL, y: -10 },
+      animate: { ...PANEL_ANIMATE, y: 0 },
+      exit: { ...PANEL_EXIT, y: -10 },
+      transition: PANEL_TRANSITION as MenuBarPopupLayout['transition'],
       updateAnchorRect,
     };
   }, [anchorRef, anchorRect, position, taskbarBottom]);

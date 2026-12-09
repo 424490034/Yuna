@@ -97,13 +97,14 @@ const DockButton: React.FC<DockButtonProps> = ({
 
       lastOpenTimeRef.current = now;
       const rect = e.currentTarget.getBoundingClientRect();
+      // info WacOS Dock 启动弹跳：620ms 抛物线 4u(1-u)，幅度 0.5·tile（dock.rs:1454,1461-1467）
       controls.start({
-        scale: [1, 1.3, 0.9, 1.1, 1],
-        y: [0, -15, 0, -5, 0],
+        scale: [1, 1.06, 1],
+        y: [0, -24, 0],
         transition: {
-          duration: 0.6,
-          times: [0, 0.2, 0.4, 0.8, 1],
-          ease: 'easeOut',
+          duration: 0.62,
+          times: [0, 0.5, 1],
+          ease: ['linear', 'linear'] as const,
         },
       });
       onOpen(undefined, rect);
@@ -156,7 +157,8 @@ const DockButton: React.FC<DockButtonProps> = ({
   return (
     <DockButtonWrapper
       id={item.app.id}
-      whileHover={{ scale: 1.2, y: -8 }}
+      whileHover={{ scale: 1.24, y: -6 }}
+      whileTap={{ scale: 1.18, y: -4 }}
       animate={controls}
       onDoubleClick={handleDoubleClick}
       onDragOver={enableFileDrop ? handleDragOver : undefined}
@@ -846,55 +848,57 @@ const DockBackgroundWrapper = styled.div`
   position: relative;
 `;
 
+// info 快捷栏玻璃态背景（Tahoe：blur32/饱和1.65 + 着色 rgba(71,71,74,.39)暗 / (143,143,145,.39)亮，圆角 = tile×0.40）
+const DockGlassBackground = styled.div`
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(32px) saturate(1.65);
+  -webkit-backdrop-filter: blur(32px) saturate(1.65);
+  border-radius: var(--wacos-dock-plate-radius, 19px);
+  border: 1px solid var(--wacos-rim-outer);
+  box-shadow:
+    inset 0 0 0 1px var(--wacos-rim-ambient),
+    var(--wacos-shadow-popup);
+  background-color: var(--wacos-dock-glass);
+`;
+
 // info Dock位置切换动画容器（收缩→切换→扩展）
 const DockPositionTransition = styled(motion.div)<{
   $overflow: 'hidden' | 'visible';
 }>`
   overflow: ${(p) => p.$overflow};
-  border-radius: 24px;
+  border-radius: var(--wacos-dock-plate-radius, 19px);
   transform-origin: center center;
 `;
 
-// info 快捷栏玻璃态背景
-const DockGlassBackground = styled.div`
-  position: absolute;
-  inset: 0;
-  backdrop-filter: blur(40px);
-  -webkit-backdrop-filter: blur(40px);
-  border-radius: 24px;
-  border: 1px solid var(--theme-glass-border);
-  box-shadow: 0 20px 60px var(--theme-shadow);
-  background-color: var(--theme-glass-bg);
-`;
-
-// info 快捷栏反射渐变效果
+// info 快捷栏反射渐变效果（顶部光丝：backdrop.rs:475-485）
 const DockReflection = styled.div`
   position: absolute;
   inset: 0;
   background: linear-gradient(
     to top,
     transparent,
-    rgba(255, 255, 255, 0.05),
-    rgba(255, 255, 255, 0.1)
+    rgba(255, 255, 255, 0.04),
+    rgba(255, 255, 255, 0.08)
   );
-  border-radius: 24px;
+  border-radius: var(--wacos-dock-plate-radius, 19px);
   pointer-events: none;
 `;
 
-// info 快捷栏内容区域
+// info 快捷栏内容区域（Tahoe pad：pad_x = tile×0.125 = 6、上下 pad_top/bottom ≈ 7，图标间距 = slot 自然留白）
 const DockContent = styled.div<{ $dockPosition: DockPosition }>`
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px 16px;
-  gap: 8px;
+  padding: 8px 8px;
+  gap: 4px;
 
   ${(p) =>
     !isHorizontalDockPosition(p.$dockPosition)
       ? `
     flex-direction: column;
-    padding: 16px 12px;
+    padding: 8px 8px;
   `
       : ''}
 `;
