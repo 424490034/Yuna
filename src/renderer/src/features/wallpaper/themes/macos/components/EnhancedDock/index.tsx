@@ -229,6 +229,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     launchApp,
     reorderQuickApps,
     openInternalApp,
+    restoreInternalApp,
+    internalWindowState,
     addQuickDockItem,
     kkOrbEnabled,
   } = useDesktop();
@@ -612,6 +614,16 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                           item.id === DockInitMenuNames.IdeApp
                         ) {
                           launchApp(item.id);
+                          return;
+                        }
+
+                        // info 已打开的内窗：最小化→还原；已还原→不重复打开（macOS 行为）
+                        const state = internalWindowState(item.id);
+                        if (state === 'minimized') {
+                          restoreInternalApp();
+                          return;
+                        }
+                        if (state === 'normal' || state === 'zoomed') {
                           return;
                         }
 

@@ -119,6 +119,7 @@ export const TrafficLights: React.FC<TrafficLightsProps> = ({
   return (
     <Group
       className={className}
+      data-traffic-light-group
       $pitch={pitch}
       $r={r}
       onMouseEnter={() => setHovered(true)}

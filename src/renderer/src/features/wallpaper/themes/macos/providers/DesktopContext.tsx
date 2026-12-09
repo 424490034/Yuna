@@ -25,6 +25,8 @@ export type InternalAppParams<T = unknown> = Record<
   string | string[] | T
 >;
 
+export type InternalWindowState = 'normal' | 'zoomed' | 'minimized';
+
 export interface DesktopContextType {
   apps: App[];
   dockItems: DockItem[];
@@ -36,9 +38,11 @@ export interface DesktopContextType {
   quickDockSyncEnabled: boolean;
 
   openedInternalApp: {
-    app: DockItem;
+    app: App;
     originRect: DOMRect | null;
     params?: InternalAppParams;
+    /** 窗口状态：normal 常规 / zoomed 填满安全区 / minimized 已最小化到 Dock */
+    windowState: InternalWindowState;
   } | null;
   openInternalApp: (
     app: DockItem,
@@ -46,6 +50,15 @@ export interface DesktopContextType {
     params?: InternalAppParams,
   ) => void;
   closeInternalApp: () => void;
+  /** 最小化内窗（缩回 Dock 图标，可从 Dock 再次打开） */
+  minimizeInternalApp: () => void;
+  /** 还原最小化的内窗 */
+  restoreInternalApp: () => void;
+  /** 在 normal / zoomed 之间切换（绿灯 / 缩放菜单） */
+  zoomInternalApp: () => void;
+  /** 查询内窗状态：未打开 null / normal / zoomed / minimized */
+  internalWindowState: (appId: string) =>
+    InternalWindowState | null;
 
   addAppToDock: (appId: AppId) => void;
   removeAppFromDock: (appId: AppId) => void;
@@ -92,9 +105,10 @@ export const DesktopProvider: React.FC<DesktopProviderProps> = ({
   const [dockItems, setDockItems] = useState<DockItem[]>(initialDockItems);
   const [activeApp, setActiveApp] = useState<string | null>(null);
   const [openedInternalApp, setOpenedInternalApp] = useState<{
-    app: DockItem;
+    app: App;
     originRect: DOMRect | null;
     params?: InternalAppParams;
+    windowState: InternalWindowState;
   } | null>(null);
 
   const [isDarkMode, setIsDarkMode] = useState(false);
@@ -133,10 +147,18 @@ export const DesktopProvider: React.FC<DesktopProviderProps> = ({
     return [...quickDockItems, ...temporaryDockItems];
   }, [quickDockItems, temporaryDockItems]);
 
-  // info 获取指定项的运行状态（已弃用，始终返回未运行）
-  const dockRunningState = useCallback((_itemId: string): DockRunningState => {
-    return DockRunningState.NotRunning;
-  }, []);
+  // info 内置窗口运行状态：打开=Focused、最小化=Minimized，其余未运行
+  const dockRunningState = useCallback(
+    (itemId: string): DockRunningState => {
+      if (!openedInternalApp || openedInternalApp.app.id !== itemId) {
+        return DockRunningState.NotRunning;
+      }
+      return openedInternalApp.windowState === 'minimized'
+        ? DockRunningState.Minimized
+        : DockRunningState.Focused;
+    },
+    [openedInternalApp],
+  );
 
   // info 将临时项固定为永久快捷方式（已弃用，无操作）
   const pinTemporaryItem = useCallback((_itemId: string) => {}, []);
@@ -311,10 +333,15 @@ export const DesktopProvider: React.FC<DesktopProviderProps> = ({
     [macOSSettings],
   );
 
-  // info 打开内置应用窗口
+  // info 打开内置应用窗口（dockItem 是 DockItem；归一化存其 .app，保证 name/icon 可读）
   const openInternalApp = useCallback(
-    (app: DockItem, originRect?: DOMRect, params?: InternalAppParams) => {
-      setOpenedInternalApp({ app, originRect: originRect || null, params });
+    (dockItem: DockItem, originRect?: DOMRect, params?: InternalAppParams) => {
+      setOpenedInternalApp({
+        app: dockItem.app,
+        originRect: originRect || null,
+        params,
+        windowState: 'normal',
+      });
     },
     [],
   );
@@ -323,6 +350,46 @@ export const DesktopProvider: React.FC<DesktopProviderProps> = ({
   const closeInternalApp = useCallback(() => {
     setOpenedInternalApp(null);
   }, []);
+
+  // info 最小化内置应用窗口（保留状态，Dock 图标可还原）
+  const minimizeInternalApp = useCallback(() => {
+    setOpenedInternalApp((prev) =>
+      prev ? { ...prev, windowState: 'minimized' } : prev,
+    );
+  }, []);
+
+  // info 还原最小化的内置应用窗口
+  const restoreInternalApp = useCallback(() => {
+    setOpenedInternalApp((prev) =>
+      prev && prev.windowState === 'minimized'
+        ? { ...prev, windowState: 'normal' }
+        : prev,
+    );
+  }, []);
+
+  // info 缩放内置应用窗口（normal ↔ zoomed）
+  const zoomInternalApp = useCallback(() => {
+    setOpenedInternalApp((prev) => {
+      if (!prev) return prev;
+      // 最小化状态下先还原再缩放
+      if (prev.windowState === 'minimized') {
+        return { ...prev, windowState: 'zoomed' };
+      }
+      return {
+        ...prev,
+        windowState: prev.windowState === 'zoomed' ? 'normal' : 'zoomed',
+      };
+    });
+  }, []);
+
+  // info 查询内窗状态
+  const internalWindowState = useCallback(
+    (appId: string): InternalWindowState | null => {
+      if (!openedInternalApp || openedInternalApp.app.id !== appId) return null;
+      return openedInternalApp.windowState;
+    },
+    [openedInternalApp],
+  );
 
   const value: DesktopContextType = useMemo(
     () => ({
@@ -351,6 +418,10 @@ export const DesktopProvider: React.FC<DesktopProviderProps> = ({
       reorderQuickApps,
       openInternalApp,
       closeInternalApp,
+      minimizeInternalApp,
+      restoreInternalApp,
+      zoomInternalApp,
+      internalWindowState,
       mergedQuickDockItems,
       temporaryDockItems,
       dockRunningState,
@@ -382,6 +453,10 @@ export const DesktopProvider: React.FC<DesktopProviderProps> = ({
       reorderQuickApps,
       openInternalApp,
       closeInternalApp,
+      minimizeInternalApp,
+      restoreInternalApp,
+      zoomInternalApp,
+      internalWindowState,
       mergedQuickDockItems,
       temporaryDockItems,
       dockRunningState,

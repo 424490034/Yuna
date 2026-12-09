@@ -60,6 +60,9 @@ export const useMacContextAction = () => {
     addQuickDockItem,
     removeQuickDockItem,
     openInternalApp,
+    closeInternalApp,
+    minimizeInternalApp,
+    zoomInternalApp,
     dockItems,
     pinTemporaryItem,
   } = useDesktop();
@@ -299,6 +302,21 @@ export const useMacContextAction = () => {
           return { type: 'handled' };
         }
 
+        case MacContextActionKeys.WindowMinimize: {
+          minimizeInternalApp();
+          return { type: 'handled' };
+        }
+
+        case MacContextActionKeys.WindowZoom: {
+          zoomInternalApp();
+          return { type: 'handled' };
+        }
+
+        case MacContextActionKeys.WindowClose: {
+          closeInternalApp();
+          return { type: 'handled' };
+        }
+
         case MacContextActionKeys.LaunchpadAppOpen: {
           const launchValue = item.params?.launchValue;
           const source = item.params?.source;
@@ -521,6 +539,9 @@ export const useMacContextAction = () => {
       setMacOSAudioVisualizationAudioSource,
       setMacOSKKOrbFixedPositionEnabled,
       openInternalApp,
+      closeInternalApp,
+      minimizeInternalApp,
+      zoomInternalApp,
       dockItems,
       openCmd,
       openPowerShell,

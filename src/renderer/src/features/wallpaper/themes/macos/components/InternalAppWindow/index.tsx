@@ -9,10 +9,10 @@ import {
   isHorizontalDockPosition,
 } from '../../consts/dock';
 import { CommonFilesWindowPageProps } from '../../pages/InternalWindowPages/CommonFilesWindow/page';
-import { CloseOutlined } from '@ant-design/icons';
 import { InternalWindowPagesComp } from '../../pages/InternalWindowPages';
 import { DockInitMenuNames } from '../../consts/dock';
 import { MacContextMenuKeys } from '../../consts/contextMenu';
+import { TrafficLights } from '../../wacos/TrafficLights';
 import styled from 'styled-components';
 
 const ContentWrapper = styled.div`
@@ -41,9 +41,22 @@ import {
   DOCK_EDGE_GAP,
 } from '../../consts/layout';
 
+/** Tahoe 统一工具栏高度（panels.md：tool_h = 52） */
+const TITLEBAR_HEIGHT = 52;
+/** 窗口最小尺寸（mj1.rs 自绘栏条件 w≥300 h≥200；这里取可用下限） */
+const MIN_WINDOW_W = 320;
+const MIN_WINDOW_H = 200;
+/** Zoom 动效：240ms ease_out_zoom（ampliar.rs:34,624-655） */
+const ZOOM_TRANSITION = { duration: 0.24, ease: [0.33, 1, 0.68, 1] as const };
+
 export const InternalAppWindow = () => {
-  const { openedInternalApp, closeInternalApp, isPureWallpaperMode } =
-    useDesktop();
+  const {
+    openedInternalApp,
+    closeInternalApp,
+    minimizeInternalApp,
+    zoomInternalApp,
+    isPureWallpaperMode,
+  } = useDesktop();
 
   const { menuBarPosition } = useMacOSSettings();
   const {
@@ -136,6 +149,10 @@ export const InternalAppWindow = () => {
       return;
     }
 
+    if (openedInternalApp.windowState === 'minimized') {
+      return;
+    }
+
     setIsClosing(false);
 
     if (displayAppIdRef.current === openedInternalApp.app.id) {
@@ -147,6 +164,76 @@ export const InternalAppWindow = () => {
     setDisplayAppId(openedInternalApp.app.id);
     setIsContentReady(false);
   }, [openedInternalApp]);
+
+  // info 常规模式下的拖动偏移（px，相对 safeArea 布局位）
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  // info 拖动进行中标志：让 top/left 走零时长补间（跟手，无惯性）
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    baseX: number;
+    baseY: number;
+  } | null>(null);
+
+  // info 打开应用时重置拖动偏移
+  useEffect(() => {
+    setDragOffset({ x: 0, y: 0 });
+  }, [displayAppId]);
+
+  const handleTitlebarPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      // 仅主键；缩放状态窗口不可拖动（与 macOS 一致）
+      if (!openedInternalApp || openedInternalApp.windowState !== 'normal') {
+        return;
+      }
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement;
+      // 交通灯上按下不启动拖动
+      if (target.closest('[data-traffic-light-group]')) return;
+
+      dragStateRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        baseX: dragOffset.x,
+        baseY: dragOffset.y,
+      };
+      setIsDragging(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    [dragOffset.x, dragOffset.y, openedInternalApp],
+  );
+
+  const handleTitlebarPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = dragStateRef.current;
+      if (!st || st.pointerId !== e.pointerId) return;
+
+      const nextX = st.baseX + (e.clientX - st.startX);
+      const nextY = st.baseY + (e.clientY - st.startY);
+
+      // 钳制在视口内（保留 64px 标题栏可见即可拖回）
+      const layout = windowMotionLayoutRef.current;
+      const maxX = viewportSize.width - 64 - (layout?.left ?? 0);
+      const maxY =
+        viewportSize.height - (TITLEBAR_HEIGHT + 8) - (layout?.top ?? 0);
+
+      setDragOffset({
+        x: Math.min(Math.max(nextX, -(layout?.left ?? 0)), Math.max(maxX, 0)),
+        y: Math.min(Math.max(nextY, -(layout?.top ?? 0)), Math.max(maxY, 0)),
+      });
+    },
+    [viewportSize.height, viewportSize.width],
+  );
+
+  const handleTitlebarPointerUp = useCallback((e: React.PointerEvent) => {
+    if (dragStateRef.current?.pointerId === e.pointerId) {
+      dragStateRef.current = null;
+      setIsDragging(false);
+    }
+  }, []);
 
   const handleCloseInternalApp = useCallback(() => {
     setIsClosing(true);
@@ -162,83 +249,104 @@ export const InternalAppWindow = () => {
     });
   }, [closeInternalApp]);
 
-  // info 计算内部应用窗口最终布局和合成层动画参数
+  const handleMinimizeInternalApp = useCallback(() => {
+    minimizeInternalApp();
+  }, [minimizeInternalApp]);
+
+  const handleZoomInternalApp = useCallback(() => {
+    zoomInternalApp();
+  }, [zoomInternalApp]);
+
+  // info 布局（normal / zoomed 两种几何）与合成层动画参数
   const windowMotion = useMemo(() => {
-    // info 最终窗口顶部位置
-    const finalTop = Math.max(0, effectiveSafeArea.top);
-    // info 最终窗口左侧位置
-    const finalLeft = Math.max(0, effectiveSafeArea.left);
-    // info 最终窗口宽度
-    const finalWidth = Math.max(
-      320,
+    // info 安全区全幅几何（zoomed 与打开动画目标）
+    const fullTop = Math.max(0, effectiveSafeArea.top);
+    const fullLeft = Math.max(0, effectiveSafeArea.left);
+    const fullWidth = Math.max(
+      MIN_WINDOW_W,
       viewportSize.width - effectiveSafeArea.left - effectiveSafeArea.right,
     );
-    // info 最终窗口高度
-    const finalHeight = Math.max(
-      320,
+    const fullHeight = Math.max(
+      MIN_WINDOW_H,
       viewportSize.height - effectiveSafeArea.top - effectiveSafeArea.bottom,
     );
+
+    const windowState = openedInternalApp?.windowState ?? 'normal';
+    const isMinimized = windowState === 'minimized';
+    const isZoomed = windowState === 'zoomed';
+    // info 常规模式：safeArea 内 88% 居中窗口（不超过安全区）
+    const normalWidth = Math.min(fullWidth, Math.max(MIN_WINDOW_W, Math.round(fullWidth * 0.88)));
+    const normalHeight = Math.min(fullHeight, Math.max(MIN_WINDOW_H, Math.round(fullHeight * 0.88)));
+    const normalTop = fullTop + Math.round((fullHeight - normalHeight) / 2);
+    const normalLeft = fullLeft + Math.round((fullWidth - normalWidth) / 2);
+
+    const layout = isZoomed
+      ? { top: fullTop, left: fullLeft, width: fullWidth, height: fullHeight }
+      : {
+          top: normalTop + dragOffset.y,
+          left: normalLeft + dragOffset.x,
+          width: normalWidth,
+          height: normalHeight,
+        };
+
     // info 是否启动台窗口
     const isLaunchpadWindow =
       openedInternalApp?.app.id === DockInitMenuNames.Launchpad;
-    // info 来源位置矩形
-    let rect = openedInternalApp?.originRect;
 
+    // info 动画来源：优先 Dock 图标（最小化还原），否则 originRect
+    let rect: DOMRect | undefined | null = openedInternalApp?.originRect;
     if (!rect && openedInternalApp?.app?.id) {
-      // info 兜底从应用图标元素读取来源位置
       const element = document.getElementById(openedInternalApp.app.id);
       if (element) {
         rect = element.getBoundingClientRect();
       }
     }
 
-    // info 来源中心点 X 坐标
+    const targetCenterX = layout.left + layout.width / 2;
+    const targetCenterY = layout.top + layout.height / 2;
     const originCenterX = rect
       ? rect.left + rect.width / 2
       : viewportSize.width / 2;
-    // info 来源中心点 Y 坐标
     const originCenterY = rect
       ? rect.top + rect.height / 2
       : viewportSize.height - (effectiveSafeArea.bottom || 60) / 2;
-    // info 最终窗口中心点 X 坐标
-    const finalCenterX = finalLeft + finalWidth / 2;
-    // info 最终窗口中心点 Y 坐标
-    const finalCenterY = finalTop + finalHeight / 2;
-    // info 来源相对最终窗口中心的 X 偏移
-    const originX = isLaunchpadWindow ? 0 : originCenterX - finalCenterX;
-    // info 来源相对最终窗口中心的 Y 偏移
-    const originY = isLaunchpadWindow ? 12 : originCenterY - finalCenterY;
-    // info 来源缩放比例
+    const originX = isLaunchpadWindow ? 0 : originCenterX - targetCenterX;
+    const originY = isLaunchpadWindow ? 12 : originCenterY - targetCenterY;
     const originScale = isLaunchpadWindow
       ? 0.94
-      : Math.max(0.08, Math.min((rect?.width ?? 72) / finalWidth, 0.18));
+      : Math.max(0.08, Math.min((rect?.width ?? 72) / layout.width, 0.18));
 
     return {
-      layout: {
-        top: finalTop,
-        left: finalLeft,
-        width: finalWidth,
-        height: finalHeight,
-      },
+      layout,
+      fullLayout: { top: fullTop, left: fullLeft, width: fullWidth, height: fullHeight },
       variants: {
         initial: {
           opacity: 0,
           x: originX,
           y: originY,
           scale: originScale,
-          borderRadius: 26,
         },
         animate: {
           opacity: 1,
           x: 0,
           y: 0,
           scale: 1,
-          borderRadius: 26,
+          /* info 几何（top/left/width/height）进入 animate 目标：
+             打开从 style 初值 / 缩放从上态几何，均走 240ms ease_out_zoom（ampliar.rs:34,624-655）；
+             拖动进行中 top/left 零时长补间（跟手） */
+          top: layout.top,
+          left: layout.left,
+          width: layout.width,
+          height: layout.height,
           transition: {
             /* info Tahoe 窗口打开：170ms，scale 0.985→1 spring(0.20,0.54)，opacity u/0.5（abrir.rs:44,52-57） */
             duration: 0.17,
             opacity: { duration: 0.085 },
             scale: { type: 'spring' as const, stiffness: 987, damping: 34 },
+            top: isDragging ? { duration: 0 } : ZOOM_TRANSITION,
+            left: isDragging ? { duration: 0 } : ZOOM_TRANSITION,
+            width: ZOOM_TRANSITION,
+            height: ZOOM_TRANSITION,
           },
         },
         exit: {
@@ -246,7 +354,6 @@ export const InternalAppWindow = () => {
           x: originX,
           y: originY,
           scale: originScale,
-          borderRadius: 26,
           transition: {
             /* info Tahoe 窗口关闭：210ms，scale→0.98，bezier(.25,1,.5,1)（ampliar.rs:795-809） */
             duration: 0.21,
@@ -255,7 +362,11 @@ export const InternalAppWindow = () => {
         },
       },
     };
-  }, [openedInternalApp, effectiveSafeArea, viewportSize]);
+  }, [openedInternalApp, effectiveSafeArea, viewportSize, dragOffset, isDragging]);
+
+  // info 供拖动钳制读取最新布局
+  const windowMotionLayoutRef = useRef(windowMotion.layout);
+  windowMotionLayoutRef.current = windowMotion.layout;
 
   const contentVariants = {
     initial: { opacity: 0 },
@@ -310,11 +421,15 @@ export const InternalAppWindow = () => {
     }
   }, [openedInternalApp]);
 
+  // info 显示条件：最小化时不渲染窗口本体（Dock 图标负责还原入口）
+  const isMinimized = openedInternalApp?.windowState === 'minimized';
+  const isZoomed = openedInternalApp?.windowState === 'zoomed';
+
   if (isPureWallpaperMode) return null;
 
   return (
     <AnimatePresence>
-      {openedInternalApp && (
+      {openedInternalApp && !isMinimized && (
         <div className="fixed inset-0 z-[65] pointer-events-none">
           <motion.div
             className="absolute overflow-hidden shadow-2xl"
@@ -327,6 +442,7 @@ export const InternalAppWindow = () => {
               boxShadow: isClosing
                 ? 'var(--wacos-shadow-window-inactive)'
                 : 'var(--wacos-shadow-window)',
+              /* info 几何初值：打开动画的 from 基准；后续由 animate 目标接管 */
               top: windowMotion.layout.top,
               left: windowMotion.layout.left,
               width: windowMotion.layout.width,
@@ -341,37 +457,58 @@ export const InternalAppWindow = () => {
               setIsContentReady(true);
             }}
           >
-            {/* Header / Controls */}
-            <motion.div
-              className="absolute top-0 right-0 p-4 z-10 pointer-events-auto"
-              variants={contentVariants}
-              initial="initial"
-              animate="animate"
-              exit="exit"
+            {/* info WacOS 统一工具栏标题栏（mj1.rs/panels.md：Tahoe tool_h 52、交通灯 16/23/7、标题 13pt semibold 居中） */}
+            <div
+              data-macos-titlebar
+              onPointerDown={handleTitlebarPointerDown}
+              onPointerMove={handleTitlebarPointerMove}
+              onPointerUp={handleTitlebarPointerUp}
+              onPointerCancel={handleTitlebarPointerUp}
+              onDoubleClick={handleZoomInternalApp}
+              className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between select-none"
+              style={{
+                height: TITLEBAR_HEIGHT,
+                paddingLeft: 12,
+                paddingRight: 12,
+                cursor: isZoomed ? 'default' : 'grab',
+                touchAction: 'none',
+              }}
             >
-              <button
-                onClick={handleCloseInternalApp}
-                className="w-10 h-10 flex items-center justify-center rounded-full transition-all active:scale-95 hover:brightness-95"
+              <TrafficLights
+                onClose={handleCloseInternalApp}
+                onMinimize={handleMinimizeInternalApp}
+                onZoom={handleZoomInternalApp}
+              />
+              <div
+                className="absolute left-1/2 -translate-x-1/2 overflow-hidden"
                 style={{
-                  /* info WacOS 玻璃按钮（app2d.rs:339-357）：亮 0.985 白、描边 0.09、三层玻璃阴影 */
+                  maxWidth: 'calc(100% - 180px)',
+                  fontSize: 13,
+                  fontWeight: 600,
                   color: 'var(--wacos-text-primary)',
-                  backgroundColor: 'var(--wacos-control-bg)',
-                  border: '1px solid var(--wacos-rim-outer)',
-                  boxShadow: 'var(--wacos-shadow-tooltip)',
+                  whiteSpace: 'nowrap',
+                  textOverflow: 'ellipsis',
+                  pointerEvents: 'none',
                 }}
               >
-                <CloseOutlined style={{ fontSize: 18 }} />
-              </button>
-            </motion.div>
+                {openedInternalApp.app.name}
+              </div>
+              <div style={{ width: 72 }} />
+            </div>
 
             {/* Content */}
             <AnimatePresence mode="wait">
               {isContentReady && !isClosing ? (
                 <motion.div
                   key={displayAppId}
-                  className="w-full h-full flex items-center justify-center pointer-events-auto"
+                  className="w-full flex items-center justify-center pointer-events-auto"
                   style={{
-                    color: 'var(--theme-text-primary)',
+                    position: 'absolute',
+                    top: TITLEBAR_HEIGHT,
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    color: 'var(--wacos-text-primary)',
                   }}
                   variants={contentVariants}
                   initial="initial"
