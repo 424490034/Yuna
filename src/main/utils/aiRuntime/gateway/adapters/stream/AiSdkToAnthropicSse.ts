@@ -57,6 +57,9 @@ const NULL_OUTPUT_TOKENS_DETAILS = null
 // info SDK 升级后 Message/Delta 新增 stop_details 必填字段（结构化拒绝信息）
 // info 网关不产生 refusal 终止，统一以 null 表示无拒绝详情
 const NULL_STOP_DETAILS = null
+// info SDK 升级后 Message 新增 diagnostics 必填字段（请求级缓存诊断）
+// info 网关不提供请求级诊断，统一以 null 表示无诊断信息
+const NULL_DIAGNOSTICS = null
 
 /**
  * Adapter that converts AI SDK fullStream events to Anthropic SSE events
@@ -102,6 +105,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       stop_reason: null,
       stop_sequence: null,
       stop_details: NULL_STOP_DETAILS,
+      diagnostics: NULL_DIAGNOSTICS,
       usage
     } as Message & Record<string, unknown>
 
@@ -519,6 +523,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
       stop_sequence: null,
       stop_details: NULL_STOP_DETAILS,
+      diagnostics: NULL_DIAGNOSTICS,
       usage: {
         input_tokens: this.state.inputTokens,
         output_tokens: this.state.outputTokens,

@@ -47,7 +47,12 @@ export function mapAnthropicThinkingToProviderOptions(
         // full type checking without coupling to AnthropicProviderOptions' unrelated `fallbacks`
         // field, whose non-JSON type would otherwise break the ProviderOptions (JSONObject) value.
         thinking:
-          config.type === 'enabled' ? { type: 'enabled', budgetTokens: config.budget_tokens } : { type: config.type }
+          config.type === 'enabled'
+            ? { type: 'enabled', budgetTokens: config.budget_tokens }
+            : config.type === 'between_tools'
+              // info 当前 provider 选项不暴露 between_tools，回落最接近的 adaptive 模式
+              ? { type: 'adaptive' }
+              : { type: config.type }
       } satisfies Pick<AnthropicProviderOptions, 'thinking'>
     } satisfies ProviderOptions
   }
