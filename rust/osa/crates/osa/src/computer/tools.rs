@@ -6,8 +6,7 @@
 //! 本机（或者任务派到的你的 Mac）给了屏幕权限时还有 desktop_* 工具：看整个屏幕、用真实的鼠标键盘操作别的 App（_desktop，见 host.rs）。
 //! 派到你的 Mac 上的任务用那台 Mac（computer.current()），别的用共用电脑。
 
-use super::base::{Computer, ComputerError, HOSTS, SHELL_MAX_S};
-use super::current;
+use super::base::{Computer, ComputerError, HOSTS, SHELL_MAX_S};use super::current;
 use crate::task::Task;
 use crate::{approvals, assets, i18n, py, watchdog, websearch};
 use regex::Regex;
@@ -461,6 +460,11 @@ async fn run(task: &Arc<Task>, c: &Arc<Computer>, name: &str, args: &Value, key:
         "computer_write_file" => {
             let path = as_s(&a(&args, "path"));
             let content = as_s(&a(&args, "content"));
+            // 内容为空多半是参数没传对（实测出现过写了 0 字还回「已完成」）：
+            // 明确报错让模型把正文放进 content 再调一次，别让空文件冒充成功
+            if content.trim().is_empty() {
+                return Err(ComputerError(t!("没写入 {path}：content 是空的。把要写的完整正文放进 content 参数（path + content 两个参数），再调用一次。", path = path)));
+            }
             c.write_bytes(&path, content.as_bytes()).await?;
             return Ok((format!("已写入 {path}（{} 字）", py::char_len(&content)), None));
         }
