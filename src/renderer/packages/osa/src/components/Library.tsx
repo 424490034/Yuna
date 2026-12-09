@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { api, openLibrary, useStore, OSA_BASE, osaUrl } from '../store'
+import { api, openLibrary, useStore, osaUrl } from '../store'
 import type { SearchHit, Avatar, FileEntry, FileListing, Page } from '../types'
 import BotAvatar from './BotAvatar'
 import Markdown from './Markdown'
@@ -220,7 +220,7 @@ function Files() {
     if (!files) return
     for (const f of Array.from(files)) {
       setBusy(t('上传 {name}…', { name: f.name }))
-      const r = await fetch(OSA_BASE() + osaUrl(`/api/files/content?dir=${encodeURIComponent(data.path)}&name=${encodeURIComponent(f.name)}`), { method: 'PUT', body: f })
+      const r = await fetch(osaUrl(`/api/files/content?dir=${encodeURIComponent(data.path)}&name=${encodeURIComponent(f.name)}`), { method: 'PUT', body: f })
       if (!r.ok) setErr((await r.json().catch(() => ({}))).detail || t('上传失败（{status}）', { status: r.status }))
     }
     setBusy(''); load()

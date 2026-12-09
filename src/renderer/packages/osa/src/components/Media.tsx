@@ -3,7 +3,7 @@ import type { Attachment } from '../types'
 import { t } from '../i18n'
 import { Icon } from '../icons'
 import { useBack } from '../swipe'
-import { OSA_BASE, osaUrl } from '../store'
+import { osaUrl } from '../store'
 
 // 对话里的图片和附件：缩略图、文件卡片、音视频播放、看大图。图片存在服务端的 media 表（/api/media/<id>），
 // 文件在电脑里（/api/files/download?path=…，派到 Mac 上的任务发的带 &mac=）。附件的格式见 server 的 media.rs
@@ -77,7 +77,7 @@ export async function shrinkImage(f: File): Promise<Blob> {
 
 export type MediaInfo = { id: string; mime: string; name: string; size: number; w: number; h: number }
 export async function uploadMedia(blob: Blob, name: string): Promise<MediaInfo> {
-  const r = await fetch(OSA_BASE() + osaUrl(`/api/media?name=${encodeURIComponent(name)}`), { method: 'PUT', body: blob })
+  const r = await fetch(osaUrl(`/api/media?name=${encodeURIComponent(name)}`), { method: 'PUT', body: blob })
   const d = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(d.detail || t('上传失败（{status}）', { status: r.status }))
   return d

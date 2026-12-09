@@ -97,8 +97,13 @@ const osaServePort = (): number => {
 }
 
 /** osa-server 的页面地址：img/href/iframe 这些不走 api() 的直接 URL 也得带上 /osa 前缀（裸 /api/... 会打到 nodeServer 自己的 404 上）。
- *  从上游 web 版移植时页面和接口同源，路径写的是 /api/...；搬进 Electron 后必须经 nodeServer 的 /osa 反代，这里统一归一化。 */
-export const osaUrl = (path: string): string => path.startsWith('/osa/') ? path : '/osa' + path
+ *  从上游 web 版移植时页面和接口同源，路径写的是 /api/...；搬进 Electron 后必须经 nodeServer 的 /osa 反代，这里统一归一化。
+ *  返回绝对地址：页面 origin（vite :3000 / file://）与 nodeServer 端口不一致，相对 /osa/... 会被
+ *  vite 兜底成 HTML（下载/iframe 全坏），必须像 assetUrl 一样带上 OSA_BASE。 */
+export const osaUrl = (path: string): string => {
+  const p = path.startsWith('/osa/') ? path : '/osa' + path
+  return OSA_BASE() + p
+}
 const OSA_BASE = () => `http://127.0.0.1:${osaServePort()}`
 export { OSA_BASE }
 
@@ -108,12 +113,11 @@ export { OSA_BASE }
  *  data URL 和完整 http(s) URL 原样返回。 */
 export const assetUrl = (url: string): string => {
   if (!url || url.startsWith('data:') || /^[a-z]+:\/\//i.test(url)) return url
-  const p = url.startsWith('/') ? url : '/' + url
-  return OSA_BASE() + osaUrl(p)
+  return osaUrl(url)
 }
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
-  const r = await fetch(OSA_BASE() + osaUrl(path), {
+  const r = await fetch(path.startsWith('http://') || path.startsWith('https://') ? path : osaUrl(path), {
     method: opts.method || 'GET',
     headers: opts.body ? { 'content-type': 'application/json' } : undefined,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -180,7 +184,7 @@ async function checkBuild() {
   if (!BUILD || state.newBuild || Date.now() - buildCheckedAt < 5 * 60_000) return
   buildCheckedAt = Date.now()
   try {
-    const r = await fetch(OSA_BASE() + '/osa/api/build')
+    const r = await fetch(osaUrl('/api/build'))
     if (r.ok) sawBuild((await r.json()).build)
   } catch { /* 连不上：重连后会再看 */ }
 }
@@ -201,7 +205,10 @@ function watchAppUpdate() {
 
 export async function refreshLists() {
   const b = await api('/osa/api/bootstrap')
-  set({ bots: b.bots, chats: b.chats, unread: unreadOf(b.chats), settings: b.settings, apps: b.apps || [] })
+  // info 本地刚 seeActive 过的对话，bootstrap 的快照可能还带着旧 unread（seen 还在路上），
+  //      直接整表覆盖会让角标复活；本地已清零的以本地为准，其余用服务端的（断线补的未读不能丢）
+  const unread = { ...unreadOf(b.chats), ...Object.fromEntries(Object.entries(state.unread).filter(([, n]) => n === 0)) }
+  set({ bots: b.bots, chats: b.chats, unread, settings: b.settings, apps: b.apps || [] })
 }
 
 export async function refreshApps() {
