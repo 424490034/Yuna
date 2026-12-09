@@ -28,6 +28,7 @@ import {
   yunaAiRootPath,
 } from './yunaFeatureWorkspaces';
 import { openWorkspaceFileByPath } from './workspaceOpenCore';
+import { notifyWorkspaceRootChanged } from './workspaceRootChangeNotifier';
 import { WORKSPACE_FILE_EXT } from './workspaceFileCore';
 
 /** 工作区挂载与打开类动作 */
@@ -129,6 +130,8 @@ export const mountHandlers: WorkspaceHandlerMap = {
     // info 窗口级工作区：登记本窗口根；读取侧一律按窗口条目解析，不回落全局
     if (hasWindowScope(yunaWinId)) {
       registerWindowRoot(yunaWinId, picked.path);
+      // info 项目级插件贡献随窗口根变化：根变更广播插件刷新（槽位装配/运行态重拉）
+      notifyWorkspaceRootChanged(picked.path);
       if (isEditorSurfaceWindow(yunaWinId)) {
         // info editor 窗口不写全局工作区，仅把该目录置顶全局最近列表（recents 跨窗口共享）
         recordRecentPath(picked.path);
@@ -167,6 +170,8 @@ export const mountHandlers: WorkspaceHandlerMap = {
     // info 窗口级工作区：登记本窗口根；读取侧一律按窗口条目解析，不回落全局
     if (hasWindowScope(yunaWinId)) {
       registerWindowRoot(yunaWinId, target);
+      // info 项目级插件贡献随窗口根变化：根变更广播插件刷新（槽位装配/运行态重拉）
+      notifyWorkspaceRootChanged(target);
       if (isEditorSurfaceWindow(yunaWinId)) {
         // info editor 窗口（编辑器页面）不写全局工作区，仅把该目录置顶全局最近列表
         recordRecentPath(target);

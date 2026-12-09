@@ -9,6 +9,9 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 pub const EDITABLE_LIMITS: [&str; 4] = ["daily_token_budget", "worker_max_steps", "task_timeout_s", "approval_timeout_s"];
+/// 确认卡片超时的动作与自动同意的作用域（字符串型 limits，存取不走 int_of）
+pub const APPROVAL_ACTIONS: [&str; 2] = ["reject", "approve"];
+pub const APPROVAL_SCOPES: [&str; 3] = ["once", "task", "always"];
 
 pub fn role_names() -> HashMap<&'static str, &'static str> {
     HashMap::from([
@@ -53,6 +56,11 @@ pub fn apply() {
             for (k, v) in l {
                 if EDITABLE_LIMITS.contains(&k.as_str()) {
                     c["limits"][k] = v.clone();
+                }
+            }
+            for k in ["approval_timeout_action", "approval_timeout_scope"] {
+                if let Some(v) = l.get(k).and_then(|v| v.as_str()) {
+                    c["limits"][k] = json!(v);
                 }
             }
         }
@@ -137,6 +145,8 @@ pub fn public() -> Value {
         "presets": providers::presets(),
         "roles": config::get("roles"),
         "limits": limits,
+        "approval_timeout_action": config::get_str("limits.approval_timeout_action"),
+        "approval_timeout_scope": config::get_str("limits.approval_timeout_scope"),
         "heavy_workers": config::get("heavy.workers"),
         "computer_parallel": pc_cfg.get("parallel").cloned().unwrap_or(json!(3)),
         "computer_backend": pc_cfg.get("backend").cloned().unwrap_or(json!("auto")),
@@ -221,6 +231,18 @@ pub fn save(data: &Value) -> Result<Value, String> {
         for (k, v) in data["limits"].as_object().cloned().unwrap_or_default() {
             if EDITABLE_LIMITS.contains(&k.as_str()) {
                 l.insert(k, json!(int_of(&v)?));
+            } else if k == "approval_timeout_action" {
+                let a = py::str_of(&v);
+                if !APPROVAL_ACTIONS.contains(&a.as_str()) {
+                    return Err(crate::t!("超时动作只能是 reject 或 approve"));
+                }
+                l.insert(k, json!(a));
+            } else if k == "approval_timeout_scope" {
+                let a = py::str_of(&v);
+                if !APPROVAL_SCOPES.contains(&a.as_str()) {
+                    return Err(crate::t!("超时同意的作用域只能是 once、task 或 always"));
+                }
+                l.insert(k, json!(a));
             }
         }
         let e = o.entry("limits").or_insert(json!({}));

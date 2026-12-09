@@ -1267,6 +1267,10 @@ export function useSettings(
 			setPluginRuntimeState(EMPTY_PLUGIN_RUNTIME_STATE);
 			return;
 		}
+		// info 项目级插件贡献（skills/commands/models/MCP）按窗口工作区解析：
+		//      切项目先清空旧项目贡献（模型选择器立即回落），空闲期再拉新项目运行态，
+		//      防止上个项目的插件模型列表跨项目残留
+		setPluginRuntimeState(EMPTY_PLUGIN_RUNTIME_STATE);
 		let cancelled = false;
 		const cancelIdle = scheduleIdleWorkspaceLoad(() => {
 			void (async () => {
@@ -1289,7 +1293,7 @@ export function useSettings(
 			cancelled = true;
 			cancelIdle();
 		};
-	}, [shell, pluginRuntimeRefreshTicker]);
+	}, [shell, workspace, pluginRuntimeRefreshTicker]);
 
 	useEffect(() => {
 		if (!shell?.subscribePluginsChanged) {

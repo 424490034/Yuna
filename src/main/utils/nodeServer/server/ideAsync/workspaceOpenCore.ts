@@ -16,6 +16,7 @@ import {
   registerWindowRoot,
   recordRecentPath,
 } from './workspaceWindowRoots';
+import { notifyWorkspaceRootChanged } from './workspaceRootChangeNotifier';
 import { buildFolder } from '../../types/ide/workspaceFolders';
 import { parseWorkspaceFileContent } from './workspaceFileCore';
 import { applyWorkspaceFileFolders } from './workspaceReferenceCore';
@@ -77,6 +78,8 @@ export async function openWorkspaceFileByPath(
     };
     writeSnapshot(winSnapshot);
     registerWindowRoot(windowScopedWinId, parsed.mainRoot, abs);
+    // info 项目级插件贡献随窗口根变化：组合工作区打开也广播（槽位装配/运行态重拉）
+    notifyWorkspaceRootChanged(parsed.mainRoot);
     recordRecentPath(abs);
     // info 非 editor 窗口沿用既有全局语义：全局根/身份跟随本窗口挂载（未迁移的全局读者与重启种子依赖）
     if (!isEditorSurfaceWindow(windowScopedWinId)) {

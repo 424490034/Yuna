@@ -347,7 +347,22 @@ pub async fn request_with(task: &Arc<Task>, tool: &str, args: &Value, req: Req<'
     }
     let aid = next_id();
     let (tx, rx) = oneshot::channel();
-    let timeout = if task.background { Some(config::get_i64("limits.approval_timeout_s", 1800)) } else { None };
+    // 超时：后台任务一直有；对话里的任务按设置来（0 = 一直等）
+    let cfg_secs = config::get_i64("limits.approval_timeout_s", 1800);
+    let timeout = if task.background {
+        Some(cfg_secs)
+    } else if cfg_secs > 0 {
+        Some(cfg_secs)
+    } else {
+        None
+    };
+    // 超时后的动作：reject（默认，现状）/ approve（自动同意，scope 按 approval_timeout_scope）
+    let timeout_action = config::get_str("limits.approval_timeout_action");
+    let timeout_action = if timeout_action.is_empty() { "reject".to_string() } else { timeout_action };
+    let mut timeout_scope = config::get_str("limits.approval_timeout_scope");
+    if timeout_scope.is_empty() {
+        timeout_scope = "once".to_string();
+    }
     let chat_id = if task.approval_chat_id != 0 { task.approval_chat_id } else { task.chat_id };
     let th = memory::thread_of(task.chat_id);
     let now = py::now();
@@ -399,8 +414,17 @@ pub async fn request_with(task: &Arc<Task>, tool: &str, args: &Value, req: Req<'
         Some(t) => match tokio::time::timeout(std::time::Duration::from_secs(t.max(0) as u64), rx).await {
             Ok(r) => r.ok(),
             Err(_) => {
-                server::broadcast(json!({"type": "approval", "id": aid, "status": "expired", "chat_id": chat_id}));
-                Some((false, format!("{} 分钟内没有确认，按拒绝处理", t / 60)))
+                if timeout_action == "approve" {
+                    // 超时自动同意：走 resolve 复用作用域（once/task/always）与事件广播；聊天软件里的卡片也同步收尾
+                    let scope = match timeout_scope.as_str() {
+                        "always" | "task" => Some(timeout_scope.as_str()),
+                        _ => None,
+                    };                    let out = resolve(aid, true, &t!("超过 {n} 分钟没确认，按设置自动同意", n = t / 60), false, &Value::Null, scope, None);
+                    Some((true, out))
+                } else {
+                    server::broadcast(json!({"type": "approval", "id": aid, "status": "expired", "chat_id": chat_id}));
+                    Some((false, format!("{} 分钟内没有确认，按拒绝处理", t / 60)))
+                }
             }
         },
         None => rx.await.ok(),

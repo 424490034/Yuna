@@ -38,7 +38,7 @@ const LIMIT_NAMES: Record<string, [string, string]> = {
   daily_token_budget: [t('每天最多用多少 token'), t('超过以后不再派新的任务，第二天恢复')],
   worker_max_steps: [t('每个任务最多走几步'), t('一步 = 一次模型调用。电脑操作一步一个动作，要多给一些')],
   task_timeout_s: [t('任务最长跑多久（秒）'), t('超时后 Watchdog 自动取消')],
-  approval_timeout_s: [t('后台任务等确认多久（秒）'), t('定时任务等你确认的时限，超时按拒绝处理')],
+  approval_timeout_s: [t('等确认最长多久（秒）'), t('0 = 一直等；超过时限按下面的「确认卡片超时动作」处理')],
 }
 
 export default function Settings({ onClose, initial }: { onClose: () => void; initial?: string }) {
@@ -156,14 +156,33 @@ function Limits() {
       {Object.entries(LIMIT_NAMES).map(([k, [name, hint]]) => (
         <label key={k} className="set-row">
           <span><b>{name}</b><span>{hint}</span></span>
-          <input type="number" min={1} disabled={demo} value={lim[k] ?? ''} onChange={e => setLim({ ...lim, [k]: Number(e.target.value) })}
-            onBlur={() => { if (lim[k] && lim[k] !== s.limits[k]) save({ limits: { [k]: lim[k] } }) }} />
+          <input type="number" min={0} disabled={demo} value={lim[k] ?? ''} onChange={e => setLim({ ...lim, [k]: e.target.value === '' ? '' : Number(e.target.value) })}
+            onBlur={() => { if (lim[k] !== '' && lim[k] !== s.limits[k]) save({ limits: { [k]: lim[k] } }) }} />
         </label>))}
       <label className="set-row">
         <span><b>{t('Heavy 模式同时跑几个任务')}</b><span>{t('同一个问题交给几个后台任务分头做，再汇总。越多越全面，也越贵（1–8）')}</span></span>
         <input type="number" min={1} max={8} disabled={demo} value={heavy} onChange={e => setHeavy(Number(e.target.value))}
           onBlur={() => { if (heavy && heavy !== s.heavy_workers) save({ heavy_workers: heavy }) }} />
       </label>
+      <label className="set-row">
+        <span><b>{t('确认卡片超时动作')}</b><span>{t('等你确认超时后是拒绝还是自动同意。默认拒绝：什么都不做也不会误执行')}</span></span>
+        <select disabled={demo} value={s.approval_timeout_action || 'reject'}
+          onChange={e => save({ limits: { approval_timeout_action: e.target.value } })}>
+          <option value="reject">{t('超时拒绝')}</option>
+          <option value="approve">{t('超时自动同意')}</option>
+        </select>
+      </label>
+      {s.approval_timeout_action === 'approve' && (
+        <label className="set-row">
+          <span><b>{t('超时同意的作用范围')}</b><span>{t('这一次 / 这个任务内 / 以后都允许同类操作。选「以后都允许」前请想清楚')}</span></span>
+          <select disabled={demo} value={s.approval_timeout_scope || 'once'}
+            onChange={e => save({ limits: { approval_timeout_scope: e.target.value } })}>
+            <option value="once">{t('只这一次')}</option>
+            <option value="task">{t('这个任务里不再问')}</option>
+            <option value="always">{t('以后同类操作都允许')}</option>
+          </select>
+        </label>
+      )}
     </div>
   )
 }
