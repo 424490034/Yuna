@@ -443,6 +443,43 @@ export function buildWidgetSrcDoc(args: {
 }
 
 /**
+ * 组装供系统浏览器外部查看的独立文档：
+ * 内联初始主题与 IDE 色板、沿用同一 CSP、放开滚动以适配全屏浏览。
+ * @param args.html 围栏 body（模型输出的 widget HTML）
+ * @param args.theme 初始主题
+ * @param args.palette IDE 主题色板（可选）
+ * @returns 可写入 .html 文件的完整文档字符串
+ */
+export function buildWidgetExternalHtml(args: {
+	html: string;
+	theme: 'light' | 'dark';
+	palette?: WidgetHostPalette;
+}): string {
+	const { theme, palette } = args;
+	// info 动效基线兜底与沙箱内一致，保证外部查看动画表现相同
+	const html = ensureWidgetMotionBaseline(args.html);
+	// info 与沙箱同口径 CSP：仅允许内联脚本与白名单 CDN
+	const csp = [
+		`script-src 'unsafe-inline' ${WIDGET_SCRIPT_CDN_ALLOWLIST.join(' ')}`,
+		"style-src 'unsafe-inline'",
+		'img-src data: blob: https:',
+		'font-src data: https:',
+		'connect-src https: data: blob:',
+		'media-src data: blob: https:',
+		'worker-src blob:',
+		"base-uri 'none'",
+		"form-action 'none'",
+	].join('; ');
+	// info 色板以 :root 自定义属性内联，widget 的 var(--surface) 等 token 直接命中当前主题
+	const paletteCss = palette
+		? Object.entries(palette)
+				.map(([key, value]) => `--${key}:${value};`)
+				.join('')
+		: '';
+	return `<!DOCTYPE html><html lang="zh-CN" data-widget-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>Dynamic UI</title><style>:root{${paletteCss}}html,body{margin:0;padding:0;min-height:100%;background:var(--surface,transparent);font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}body{display:flow-root;}</style></head><body>${html}</body></html>`;
+}
+
+/**
  * iframe 内流式引导脚本：主题/色板初始化 + content 消息驱动渐进渲染 + 高度上报。
  * 流式阶段不注入任何 widget 脚本（宿主侧已剥离），闭合后由完整 WidgetBlock 沙箱接管。
  * @param nonce 挂载实例 nonce

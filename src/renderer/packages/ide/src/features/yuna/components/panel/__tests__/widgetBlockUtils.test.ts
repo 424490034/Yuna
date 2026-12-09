@@ -4,6 +4,7 @@
  */
 import {
 	buildStreamingSrcDoc,
+	buildWidgetExternalHtml,
 	buildWidgetSrcDoc,
 	clampWidgetHeight,
 	clampWidgetPrompt,
@@ -90,6 +91,26 @@ it('buildWidgetSrcDoc 支持宿主色板注入', () => {
 it('buildWidgetSrcDoc 无色板时传 null', () => {
 	const doc = buildWidgetSrcDoc({ html: '<div>x</div>', theme: 'light', nonce: 'n9' });
 	expect(doc).toContain('window.__DYNAMIC_UI_PALETTE__=null');
+});
+
+/** 外部查看文档：内联主题/色板、沿用 CSP、放开滚动且不含宿主引导脚本 */
+it('buildWidgetExternalHtml 组装可外部查看的独立文档', () => {
+	const doc = buildWidgetExternalHtml({
+		html: '<div data-dynamic-ui-widget>x</div>',
+		theme: 'dark',
+		palette: { surface: '#1A1513', brand: '#FF9D5C' },
+	});
+	// info 主题与色板直接落到 html/root，无需宿主引导脚本
+	expect(doc).toContain('data-widget-theme="dark"');
+	expect(doc).toContain('--surface:#1A1513;');
+	expect(doc).toContain('--brand:#FF9D5C;');
+	expect(doc).not.toContain('window.__DYNAMIC_UI_THEME__');
+	// info 沿用同一 CSP 与 widget 原文
+	expect(doc).toContain('http-equiv="Content-Security-Policy"');
+	expect(doc).toContain('https://cdn.jsdelivr.net');
+	expect(doc).toContain('<div data-dynamic-ui-widget>x</div>');
+	// info 外部全屏浏览允许滚动，不再 overflow:hidden
+	expect(doc).not.toContain('overflow:hidden');
 });
 
 /** 色板读取：jsdom 无 --void-* 变量时返回空对象（空安全） */

@@ -3,6 +3,7 @@ import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';
 import { Radius } from '../../../../styles/Radius';
 import {
+	buildWidgetExternalHtml,
 	buildWidgetSrcDoc,
 	clampWidgetHeight,
 	clampWidgetPrompt,
@@ -18,6 +19,9 @@ import {
 	type WidgetThemeMessage,
 } from './widgetBlockUtils';
 import { subscribeThemeSurfaceChange } from '../../utils/themeChangeBus';
+import { showStatusToast } from '../../utils/statusToastStore';
+import { useI18nOptional } from '../../i18n';
+import { useCreateTempFile, useOpenDesktopFile } from '../../apis/dynamicUiPreview';
 
 interface WidgetBlockProps {
 	/** dynamic-ui 围栏内容（完整 widget HTML） */
@@ -305,13 +309,98 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 	// info iframe 加载完成回调：隐藏遮罩
 	const onFrameLoad = useCallback(() => setLoaded(true), []);
 
+	// info 可选 i18n：无 Provider 的测试环境回退中文文案
+	const i18n = useI18nOptional();
+	// info 外部查看进行中标记：禁用按钮防重复触发
+	const [openingExternal, setOpeningExternal] = useState(false);
+	// info 临时文件创建通道（取 fetch，忽略结果值与取消句柄）
+	const [, createTempFile] = useCreateTempFile();
+	// info 系统默认应用打开通道（取 fetch，忽略结果值与取消句柄）
+	const [, openDesktopFile] = useOpenDesktopFile();
+
+	// info 外部查看：组装独立文档 → 写临时 .html → 系统浏览器打开
+	const handleOpenExternal = useCallback(async () => {
+		if (openingExternal) {
+			return;
+		}
+		setOpeningExternal(true);
+		try {
+			const html = buildWidgetExternalHtml({
+				html: content,
+				theme,
+				palette: readHostPalette(),
+			});
+			const created = await createTempFile({
+				data: {
+					content: html,
+					extension: '.html',
+					fileName: `dynamic-ui-${Date.now()}`,
+				},
+			});
+			const result = created?.data?.data;
+			if (!result?.success || !result.filePath) {
+				throw new Error(result?.error ?? i18n?.t('agent.widget.openExternalFailed', { reason: '' }) ?? '');
+			}
+			await openDesktopFile({ data: { path: result.filePath } });
+			showStatusToast({
+				message: i18n?.t('agent.widget.openExternalDone') ?? '已在浏览器中打开',
+				tone: 'success',
+			});
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : '';
+			showStatusToast({
+				message:
+					i18n?.t('agent.widget.openExternalFailed', { reason }) ??
+					`打开失败：${reason}`,
+				tone: 'error',
+			});
+		} finally {
+			setOpeningExternal(false);
+		}
+	}, [openingExternal, content, theme, createTempFile, openDesktopFile, i18n]);
+
 	// info 空围栏防御：无内容时不渲染空卡片
 	if (!content.trim()) {
 		return null;
 	}
 
 	return (
-		<Wrapper>
+		<Wrapper className="ref-widget-block">
+			<button
+				type="button"
+				className="ref-widget-external-btn"
+				onClick={handleOpenExternal}
+				disabled={openingExternal}
+				title={
+					openingExternal
+						? i18n?.t('agent.widget.openingExternal') ?? '正在浏览器中打开…'
+						: i18n?.t('agent.widget.openExternal') ?? '在浏览器中打开'
+				}
+				aria-label={
+					openingExternal
+						? i18n?.t('agent.widget.openingExternal') ?? '正在浏览器中打开…'
+						: i18n?.t('agent.widget.openExternal') ?? '在浏览器中打开'
+				}
+				aria-busy={openingExternal}
+			>
+				{openingExternal ? (
+					<span className="ref-widget-external-spinner" aria-hidden />
+				) : (
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="2"
+						strokeLinecap="round"
+						strokeLinejoin="round"
+						aria-hidden
+					>
+						<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+						<path d="M15 3h6v6" />
+						<path d="M10 14 21 3" />
+					</svg>
+				)}
+			</button>
 			<WidgetFrame
 				ref={frameRef}
 				$loaded={loaded}

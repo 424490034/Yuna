@@ -5,6 +5,20 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { WidgetBlock } from '../WidgetBlock';
 import type { WidgetResizeMessage } from '../widgetBlockUtils';
 
+/** 临时文件创建桩：默认成功返回固定路径 */
+const mockCreateTempFile = jest.fn();
+/** 系统打开文件桩 */
+const mockOpenDesktopFile = jest.fn();
+
+jest.mock('../../../utils/statusToastStore', () => ({
+	showStatusToast: jest.fn(),
+}));
+
+jest.mock('../../../apis/dynamicUiPreview', () => ({
+	useCreateTempFile: () => [undefined, mockCreateTempFile],
+	useOpenDesktopFile: () => [undefined, mockOpenDesktopFile],
+}));
+
 /** 构造 message 事件：该 jsdom 环境无 MessageEvent 构造器，用基础 Event 附加 data 字段模拟 */
 const buildMessageEvent = (data: WidgetResizeMessage): MessageEvent => {
 	const event = new Event('message');
@@ -49,6 +63,31 @@ it('iframe 加载完成后隐藏加载遮罩', async () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	});
 	expect(container.textContent).not.toContain('正在加载可视化组件');
+});
+
+/** 外部查看：写入临时 HTML 后交给系统默认应用打开 */
+it('外部查看按钮写临时文件并以系统应用打开', async () => {
+	mockCreateTempFile.mockResolvedValueOnce({
+		data: { data: { success: true, filePath: 'C:/tmp/dynamic-ui.html' } },
+	});
+	mockOpenDesktopFile.mockResolvedValueOnce({ data: 'success' });
+	const { container } = render(<WidgetBlock content="<div data-dynamic-ui-widget>x</div>" />);
+	const button = container.querySelector('.ref-widget-external-btn');
+	expect(button).not.toBeNull();
+	// info 纯图标按钮使用原生 title 提示（无 Provider 时中文回退）
+	expect(button?.getAttribute('title')).toBe('在浏览器中打开');
+	await act(async () => {
+		fireEvent.click(button as Element);
+		await Promise.resolve();
+	});
+	expect(mockCreateTempFile).toHaveBeenCalledWith(
+		expect.objectContaining({
+			data: expect.objectContaining({ extension: '.html' }),
+		}),
+	);
+	expect(mockOpenDesktopFile).toHaveBeenCalledWith({
+		data: { path: 'C:/tmp/dynamic-ui.html' },
+	});
 });
 
 /** 汇总当前文档 styled-components 注入的全部样式文本 */
