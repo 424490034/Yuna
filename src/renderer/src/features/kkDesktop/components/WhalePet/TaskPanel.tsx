@@ -33,9 +33,9 @@ const PanelShell = styled.div<{ $x: number; $y: number }>`
   pointer-events: auto;
   border: 1px solid var(--void-border-soft);
   border-radius: var(--void-radius-lg);
-  background: color-mix(in srgb, var(--void-bg-1) 96%, transparent);
+  /* 桌宠窗为全透明置顶窗，面板必须实底，否则会透出背后窗口/桌面内容 */
+  background: var(--void-bg-1);
   box-shadow: var(--shadow-floating);
-  backdrop-filter: blur(18px) saturate(140%);
   z-index: 100;
   -webkit-app-region: no-drag;
 `;
@@ -109,7 +109,8 @@ const PanelBody = styled.div`
   overflow: hidden;
   border: 1px solid var(--void-border-soft);
   border-radius: ${Radius.Medium};
-  background: color-mix(in srgb, var(--void-bg-0) 42%, transparent);
+  /* 实底：列表/详情区域不得透明，避免透出背后窗口 */
+  background: var(--void-bg-0);
 `;
 
 /** 任务面板入参 */

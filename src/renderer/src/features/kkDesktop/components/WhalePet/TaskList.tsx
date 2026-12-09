@@ -18,6 +18,8 @@ const ListShell = styled.div`
   border-right: 1px solid var(--void-border-soft);
   padding: 4px 6px 8px;
   box-sizing: border-box;
+  /* 实底：透明置顶窗下不得透出背后内容 */
+  background: var(--void-bg-0);
   scrollbar-width: thin;
   scrollbar-color: var(--void-scrollbar-thumb) transparent;
 

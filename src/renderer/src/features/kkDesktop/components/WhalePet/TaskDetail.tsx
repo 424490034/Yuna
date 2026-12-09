@@ -14,6 +14,8 @@ const DetailShell = styled.div`
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
+  /* 实底：对话区不得透明，避免透出背后窗口/桌面内容 */
+  background: var(--void-bg-0);
 `;
 
 /** 详情头部 */
