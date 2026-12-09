@@ -176,9 +176,10 @@ pub async fn reply(
     }
     let has_tools = tools.is_some_and(|t| !t.is_empty());
     if calls.is_empty() && has_tools {
-        // 只认当前真实可用的工具名，避免把正文里讲的示例标记当成调用
-        let known: Vec<&str> = tools.into_iter().flatten().filter_map(|s| s["function"]["name"].as_str()).collect();
-        for (k, l) in leaked.into_iter().filter(|l| known.contains(&l.name.as_str())).enumerate() {
+        // 泄漏调用照常执行：名字不认识时执行层会回「未知工具 + 可用清单」，模型能自纠；
+        // 静默丢弃会让模型以为调用已成功（实测出现过编造「已派发」的情况）
+        for (k, l) in leaked.into_iter().enumerate() {
+            eprintln!("[方言] 正文泄漏调用 {}（参数 {}）→ 按真实调用执行", l.name, py::head(&l.args, 120));
             calls.insert(k as i64, (l.id, l.name, l.args));
         }
     }
@@ -616,7 +617,11 @@ fn take_inbox(task: &Arc<Task>, log: &Log, msgs: &mut Vec<Value>) -> bool {
 
 async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<String> {
     let (client, model) = providers::client_for("worker")?;
-    let use_pc = config::get_bool("computer.enabled", true);
+    // heavy 的几个研究员共用同一个浏览器（同一台电脑）：同时操作会互相抢页面、
+    // 互相把对方的页面导航走（实测 h1 的 browser_open 直接超时），随后各自重试触发死循环检测。
+    // 电脑/浏览器操作只交给第一位研究员，其余研究员纯推理（任务交代里已经有目标信息）。
+    let heavy_side = label.starts_with('h') && label != "h0";
+    let use_pc = config::get_bool("computer.enabled", true) && !heavy_side;
     let pages = label.is_empty();
     let seed = if pages { task.seed.lock().take() } else { None };
     let mut msgs = match seed {
@@ -631,6 +636,9 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             }
             if use_pc {
                 system += &format!("\n\n{}", ctools::system_hint());
+            }
+            if heavy_side {
+                system += "\n\n说明：这次任务由另一位研究员统一操作电脑和浏览器，你这边没有电脑工具。不要调用（或假装调用）电脑、浏览器、Python 等工具；直接基于任务交代与已有信息，从你负责的角度给出独立、完整的分析与方案，结论要具体可落地。";
             }
             // 方言模型：历史里的调用记录被改写成方言文本，提醒模型自己发调用仍走 function calling
             if let Some(d) = dialect::resolve(&model) {
@@ -658,6 +666,24 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
         schemas.extend(ctools::schemas());
     }
     let log = Log::new(&task, label);
+    // Heavy 的纯推理研究员（h1/h2）：一次性出结论，完全不给工具。
+    // 否则模型会自己发明工具名乱调（实测连发 4 次 memory__search），被死循环检测连坐取消整个任务。
+    if heavy_side {
+        let m = loop {
+            match model_step(&task, &log, &client, &model, &msgs, None).await? {
+                Some(m) => break m,
+                None => {
+                    let n = msgs.len();
+                    stalled(&task, &log, &mut msgs, n);
+                }
+            }
+        };
+        let answer = m["content"].as_str().unwrap_or("").trim().to_string();
+        if answer.is_empty() {
+            return Err(anyhow::anyhow!(t!("这一份只给了思考没给正文")));
+        }
+        return Ok(answer);
+    }
     // 只有正式的 Worker（不是 Heavy 的草稿）存过程
     let store = pages && task.store;
     let max = config::get_i64("limits.worker_max_steps", 30);
@@ -665,6 +691,8 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
     if let Some(plan) = resume {
         resume_tail(&task, &log, &mut msgs, plan, &env).await;
     }
+    // 模型只给思考不给正文的次数（最多提醒两次，避免空转）
+    let mut empty_rounds = 0u32;
     for _ in 0..max {
         take_inbox(&task, &log, &mut msgs);
         if store {
@@ -694,14 +722,25 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
         let calls = m["tool_calls"].as_array().cloned().filter(|c| !c.is_empty());
         let Some(calls) = calls else {
             task.st.lock().stall_retried = false;
-            let answer = m["content"].as_str().unwrap_or("").to_string();
+            let answer = m["content"].as_str().unwrap_or("").trim().to_string();
             msgs.push(m);
+            // 只有思考没有正文：不能当成功交出去（实测会让审稿人拿到空方案，任务“完成”却什么都没产出）
+            if answer.is_empty() && empty_rounds < 2 {
+                empty_rounds += 1;
+                log.note(&t!("模型只给了思考没给正文，提醒它写最终答案"), "error");
+                msgs.push(json!({"role": "user", "content": "你上一条回复是空的：只有思考，没有正文。请把最终答案完整写出来（用户要的是正文），不要只给思考。"}));
+                continue;
+            }
             // 回答的时候用户又说了话：接着做，不急着交
             if !task.inbox.lock().is_empty() {
                 continue;
             }
             if store {
                 taskstore::save(&task, &msgs);
+            }
+            if answer.is_empty() {
+                let last = task.last_say.lock().clone();
+                return Ok(last);
             }
             return Ok(answer);
         };
@@ -747,6 +786,11 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
         // 治本靠纠错回流（IDE repairToolCall 的思路）：不注入时模型会一直循环到被死循环检测杀掉
         let who = ctools::CLAIM.try_with(|k| k.clone()).unwrap_or_default();
         let repeat = task.st.lock().loop_counts.get(&who).map(|(_, n)| *n).unwrap_or(0);
+        if repeat >= 4 {
+            // 单个研究员死循环：只让自己退出，不连坐整个 heavy 任务（别的研究员的成果还要汇总）
+            log.note(&t!("连续重复同一个工具调用，这个研究员放弃本次"), "error");
+            return Err(anyhow::anyhow!(t!("连续重复同一个工具调用")));
+        }
         if repeat >= 2 {
             log.note(&t!("检测到重复调用第 {n} 次：提醒模型继续下一步", n = repeat), "error");
             msgs.push(json!({"role": "user", "content": "系统提醒：上面这组工具调用你已经连续提交过多次，结果就在上面的工具消息里。如果是重复调用就不要再提交：依据已有结果继续任务的下一步；只有当上一次的结果说明调用失败时才可以换方式重做一次。"}));
@@ -767,10 +811,15 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             }
         }
     };
-    let answer = m["content"].as_str().unwrap_or("").to_string();
+    let answer = m["content"].as_str().unwrap_or("").trim().to_string();
     msgs.push(m);
     if store {
         taskstore::save(&task, &msgs);
+    }
+    // 只有思考没有正文：退回最后一次过程说明，绝不把空答案当结果交出去
+    if answer.is_empty() {
+        let last = task.last_say.lock().clone();
+        return Ok(if last.trim().is_empty() { t!("任务跑完了，但没有产出正文（模型只给了思考）。可以把任务再发一次，或换个模型试试。").to_string() } else { last });
     }
     Ok(answer)
 }
@@ -905,11 +954,18 @@ pub async fn run_heavy(task: Arc<Task>) -> anyhow::Result<String> {
     let mut ok = vec![];
     for (i, d) in drafts.into_iter().enumerate() {
         match d {
+            // 空草稿不参与汇总（只给思考没给正文的，当没产出）
+            Ok(s) if s.trim().is_empty() => {
+                Log::new(&task, &format!("h{i}")).note(&t!("这份草稿没有正文，跳过"), "error");
+            }
             Ok(s) => ok.push(s),
             Err(e) => {
                 Log::new(&task, &format!("h{i}")).note(&t!("出错：{error}", error = e.to_string()), "error");
             }
         }
+    }
+    if ok.is_empty() {
+        return Ok(t!("任务跑完了，但没有产出正文（几个研究员都没给出答案）。可以把任务再发一次，或换个模型试试。").to_string());
     }
     let (client, model) = providers::client_for("reviewer")?;
     let joined = ok.iter().enumerate().map(|(i, d)| format!("=== 方案 {} ===\n{d}", i + 1)).collect::<Vec<_>>().join("\n\n");
@@ -919,5 +975,11 @@ pub async fn run_heavy(task: Arc<Task>) -> anyhow::Result<String> {
         json!({"role": "user", "content": format!("问题：{goal}\n\n{joined}")}),
     ];
     let m = reply(&task, &Log::new(&task, "review"), "reviewer", &client, &model, &msgs, None).await?;
-    Ok(m["content"].as_str().unwrap_or("").to_string())
+    let answer = m["content"].as_str().unwrap_or("").trim().to_string();
+    if answer.is_empty() {
+        // 审稿人只给了思考没给正文：退回研究员原始答案，绝不交空结果
+        Log::new(&task, "review").note(&t!("审稿人没有给出汇总，直接采用研究员的答案"), "error");
+        return Ok(joined);
+    }
+    Ok(answer)
 }

@@ -33,8 +33,12 @@ pub const BOTADMIN_TURN: &str = include_str!("prompts/botadmin_turn.txt");
 pub const BOTADMIN_OWED: &str = "\n这是 {owed} 私信请你做的：你这一轮的回复会自动作为回信发给它，把结果写清楚，它看不到这里的系统通知。";
 pub const BOTADMIN_EDITED: &str = "\n用户在卡片上改过{fields}才同意的，以改过的为准：要知道现在是怎么写的，用 get_bot 看。";
 
-pub const DIRECT_PC: [&str; 13] = [
-    "computer_screenshot",
+/// 回复里是不是在声称「已派发任务」（用于识别只写文字、没真调 dispatch 的假汇报）
+fn claims_dispatch(content: &str) -> bool {
+    content.contains("已派发") || content.contains("已派出") || content.contains("已经派出")
+}
+
+pub const DIRECT_PC: [&str; 13] = [    "computer_screenshot",
     "computer_click",
     "computer_type",
     "computer_key",
@@ -450,12 +454,14 @@ impl Router {
         let out = if !calls.is_empty() {
             calls
         } else if use_tools {
-            // 只认当前真实可用的工具名，避免把正文里讲的示例标记当成调用
-            let known: Vec<&str> = tools.iter().filter_map(|s| s["function"]["name"].as_str()).collect();
+            // 泄漏调用照常执行：名字不认识时执行层回「未知工具 + 可用清单」，模型能自纠；
+            // 静默丢弃会让模型以为调用已成功（实测出现过编造「已派发」的情况）
             leaked
                 .into_iter()
-                .filter(|l| known.contains(&l.name.as_str()))
-                .map(|l| (l.id, l.name, l.args))
+                .map(|l| {
+                    eprintln!("[方言] 正文泄漏调用 {}（参数 {}）→ 按真实调用执行", l.name, py::head(&l.args, 120));
+                    (l.id, l.name, l.args)
+                })
                 .collect()
         } else {
             vec![]
@@ -576,7 +582,7 @@ impl Router {
         } else {
             String::new()
         };
-        let system = fmt(
+        let mut system = fmt(
             ROUTER_PROMPT,
             &[
                 ("name", b["name"].as_str().unwrap_or("")),
@@ -592,6 +598,13 @@ impl Router {
                 ("attach_rule", if see { ATTACH_SEE } else { ATTACH_BLIND }),
             ],
         ) + i18n::model_hint();
+        // 方言模型：历史里的工具调用/结果被改写成文本，必须提醒模型自己仍要走 function calling，
+        // 否则它会把「已派发任务 #…」这类历史记录当模板，直接写一句话冒充派发（实测发生过）
+        let (_, router_model) = config::role("router");
+        if let Some(d) = dialect::resolve(&router_model) {
+            system += "\n\n";
+            system += dialect::hint(d);
+        }
         let recent = memories::turn_block(self.bot_id, &related);
         let tool_names: Vec<String> = self.tools(ctx).iter().map(|t| py::str_of(&t["function"]["name"])).collect();
         let state = fmt(
@@ -614,12 +627,26 @@ impl Router {
         let mut shots: Vec<(Vec<u8>, Option<String>, bool)> = vec![];
         self.emit(json!({"type": "stream_start", "sid": sid}), Some(cid));
         let body = async {
+            // 用户这条消息是不是明确要求派后台任务（要派却没真调 dispatch 时纠正一次）
+            let wants_dispatch = ctx
+                .user_msg
+                .as_ref()
+                .is_some_and(|(_, t)| t.contains('派') && (t.contains("任务") || t.contains("后台")));
+            let mut repaired_dispatch = false;
             for _ in 0..10 {
                 let (content, r, calls) = self.stream(ctx, &client, &model, &mut msgs, &sid, true).await?;
                 reasoning = r.clone();
                 shown.push_str(&content);
                 thinking.push_str(&r);
                 if calls.is_empty() {
+                    // 模型只写一句「已派发任务 #…」却没真正调用 dispatch（实测 glm 会模仿历史里被改写的记录，
+                    // 编造一个不存在的任务号）。给一次明确纠正：真正调用 dispatch，别用文字冒充派发。
+                    if !repaired_dispatch && wants_dispatch && ctx.turn_tasks.is_empty() && claims_dispatch(&content) {
+                        repaired_dispatch = true;
+                        msgs.push(json!({"role": "assistant", "content": content}));
+                        msgs.push(json!({"role": "user", "content": "（系统纠正：你刚才只是写了一句「已派发任务…」，并没有真正调用 dispatch 工具，后台任务没有创建。请现在真正调用 dispatch 工具派发任务；确实不需要派发就如实说明没有派发。）"}));
+                        continue;
+                    }
                     break;
                 }
                 msgs.push(json!({"role": "assistant", "content": content, "reasoning_content": r,
@@ -892,7 +919,12 @@ impl Router {
                         Err(_) => "工具出错：内部错误".into(),
                     }
                 }
-                None => "未知工具".into(),
+                None => {
+                    // 名字不认识：把可用清单回给模型，才能自纠（静默失败会让模型编造「已完成」）
+                    let names: Vec<String> =
+                        self.tools(ctx).iter().filter_map(|s| s["function"]["name"].as_str().map(String::from)).collect();
+                    format!("未知工具 {n}。可用的工具有：{}", names.join("、")).into()
+                }
             },
         }
     }

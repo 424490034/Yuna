@@ -409,6 +409,19 @@ pub fn split(text: &str, d: Dialect) -> (String, Vec<Leaked>) {
         Shape::HarmonyChannel => scan_harmony(text, &p, &mut ranges, &mut leaks),
         Shape::GeminiCode => scan_gemini(text, &mut ranges, &mut leaks),
     }
+    // 兜底：模型有时不按自己的方言形状写，改用别的通用形状写调用（实测 glm 会把参数写成 JSON）。
+    // 主形状一无所获时，按其余通用形状再认一遍，别让调用块被当正文删掉、动作却丢了。
+    if leaks.is_empty() {
+        if p.shape != Shape::AttributeXml {
+            scan_tag(text, "<tool_call name=\"", "</tool_call>", &mut ranges, &mut leaks, false);
+        }
+        if leaks.is_empty() && p.shape != Shape::JsonTag {
+            scan_json_tag(text, &mut ranges, &mut leaks);
+        }
+        if leaks.is_empty() && p.shape != Shape::AnthropicXml {
+            scan_tag(text, "<invoke name=\"", "</invoke>", &mut ranges, &mut leaks, true);
+        }
+    }
     // 旧版本历史改写遗留的方括号格式，总是识别
     scan_bracket(text, &mut ranges, &mut leaks);
     // 包装等非可见标记
@@ -530,7 +543,10 @@ fn scan_glm(text: &str, p: &Profile, ranges: &mut Vec<(usize, usize)>, leaks: &m
         let body = &text[body_at..body_at + crel];
         let end = body_at + crel + p.call_close.len();
         ranges.push((start, end));
-        let name_end = body.find(|c: char| c == '\n' || c == '<').unwrap_or(body.len());
+        // 名字到首个键标记、换行、JSON 对象或空白为止（有的模型写成 `名字{"参数":…}`）
+        let name_end = body
+            .find(|c: char| c == '\n' || c == '<' || c == '{' || c == '[' || c.is_whitespace())
+            .unwrap_or(body.len());
         let name = body[..name_end].trim().to_string();
         let pairs = &body[name_end..];
         let mut args = Map::new();
@@ -547,12 +563,20 @@ fn scan_glm(text: &str, p: &Profile, ranges: &mut Vec<(usize, usize)>, leaks: &m
             args.insert(key, json_or_str(raw));
             j = v_text_at + vc + p.arg_value.1.len();
         }
-        if !name.is_empty() && !args.is_empty() {
-            leaks.push(Leaked {
-                id: format!("call_text_{}", leaks.len()),
-                name,
-                args: py::dumps_u(&Value::Object(args)),
-            });
+        if !name.is_empty() {
+            // 没有键值对时参数可能是 JSON（模型混用了别的形状）；再不行就按空参数交给执行层报错引导
+            let args_json = if args.is_empty() {
+                let rest = pairs.trim();
+                match rest.starts_with('{') {
+                    true => serde_json::from_str::<Value>(rest).ok().filter(|v| v.is_object()),
+                    false => None,
+                }
+                .map(|v| py::dumps_u(&v))
+                .unwrap_or_else(|| "{}".into())
+            } else {
+                py::dumps_u(&Value::Object(args))
+            };
+            leaks.push(Leaked { id: format!("call_text_{}", leaks.len()), name, args: args_json });
         }
         i = end;
     }
@@ -1080,6 +1104,33 @@ mod tests {
             assert_eq!(args["url"], "https://a.com", "{d:?} 参数：{}", leaks[0].args);
             assert_eq!(args["index"], 2, "{d:?} 参数：{}", leaks[0].args);
         }
+    }
+
+    #[test]
+    fn parse_mixed_shapes_and_empty_args() {
+        // glm 方言但参数写成 JSON：照样认出来
+        let t = "<tool_call>dispatch\n{\"goal\":\"x\",\"mode\":\"heavy\"}</tool_call>";
+        let (clean, leaks) = split(t, Dialect::Glm);
+        assert_eq!(clean, "");
+        assert_eq!(leaks.len(), 1);
+        assert_eq!(leaks[0].name, "dispatch");
+        assert!(leaks[0].args.contains("\"goal\""));
+        // glm 方言但整块是属性式形状：兜底识别
+        let t = "<tool_call name=\"dispatch\">{\"goal\":\"y\"}</tool_call>";
+        let (_, leaks) = split(t, Dialect::Glm);
+        assert_eq!(leaks.len(), 1);
+        assert_eq!(leaks[0].name, "dispatch");
+        // glm 方言但整块是 json 标签形状：兜底识别
+        let t = "<tool_call>{\"name\":\"dispatch\",\"arguments\":{\"goal\":\"z\"}}</tool_call>";
+        let (_, leaks) = split(t, Dialect::Glm);
+        assert_eq!(leaks.len(), 1);
+        assert_eq!(leaks[0].name, "dispatch");
+        // 只有名字没有参数：调用不能丢，交给执行层报缺失参数
+        let t = "<tool_call>browser_open</tool_call>";
+        let (_, leaks) = split(t, Dialect::Glm);
+        assert_eq!(leaks.len(), 1);
+        assert_eq!(leaks[0].name, "browser_open");
+        assert_eq!(leaks[0].args, "{}");
     }
 
     #[test]
