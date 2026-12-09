@@ -23,6 +23,7 @@ import {
   resolveWorkspaceOpenTarget,
   resolveFileOpenTarget,
 } from './workspaceWindowRoots';
+import { notifyWorkspaceRootChanged } from './workspaceRootChangeNotifier';
 
 /** 跨窗口打开决策与关闭工作区动作 */
 export const windowTargetHandlers: WorkspaceHandlerMap = {
@@ -98,6 +99,8 @@ export const windowTargetHandlers: WorkspaceHandlerMap = {
         disposeSettingsScopedRuntime(closingRoot);
       }
       registerWindowRoot(yunaWinId, null);
+      // info 项目级插件贡献随窗口根变化：关闭工作区也广播（运行态回落全局插件集）
+      notifyWorkspaceRootChanged(null);
       // info 非 editor 窗口沿用既有全局语义：全局根同步清空（未迁移的全局读者与重启种子依赖）
       if (!isEditorSurfaceWindow(yunaWinId)) {
         const seed = readSnapshot();

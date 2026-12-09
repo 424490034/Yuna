@@ -944,6 +944,8 @@ function AppMainWorkspaceInner() {
   /**
    * 会话覆盖失效回落（显示/发送/胶囊同源）：覆盖的模型已不在全量模型列表
    * （被删除/平台账户已移除）时视为空，自动回落全局默认，设置变更即时生效。
+   * 插件模型（plm-*）按当前插件模型目录校验：插件禁用或切换项目后目录已变，
+   * 旧项目的插件模型覆盖回落全局默认，防止跨项目/跨启停残留。
    */
   const currentThreadModelId = useMemo(() => {
     if (!rawThreadModelId) {
@@ -953,12 +955,17 @@ function AppMainWorkspaceInner() {
     if (rawThreadModelId.startsWith('ocm-')) {
       return rawThreadModelId;
     }
-    // info 插件模型条目由运行态聚合口透传（不在 models.entries），按前缀放行
+    // info 插件模型条目由运行态聚合口透传：按选择器插件模型分组校验，
+    //      目录缺席（插件禁用/项目已切换）视为失效，回落全局默认
     if (rawThreadModelId.startsWith('plm-')) {
-      return rawThreadModelId;
+      return modelPickerItems.some(
+        (item) => item.id === rawThreadModelId && item.group === 'plugin',
+      )
+        ? rawThreadModelId
+        : '';
     }
     return modelEntries.some((e) => e.id === rawThreadModelId) ? rawThreadModelId : '';
-  }, [rawThreadModelId, modelEntries]);
+  }, [rawThreadModelId, modelEntries, modelPickerItems]);
 
   /** 会话级模型选择：乐观更新本地线程行并持久化（threads:setModelId）；无线程时回落全局默认 */
   const handleSelectThreadModel = useCallback(
