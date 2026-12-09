@@ -47,7 +47,7 @@ export type PetIdeEvent =
       usage: ThreadUsageSummary | null;
     }
   | { type: 'work-output'; threadId: string; text: string }
-  | { type: 'notice'; kind: 'pomodoro' | 'night-care' | 'theater'; text: string }
+  | { type: 'notice'; kind: 'pomodoro' | 'night-care'; text: string }
   | {
       type: 'download-notice';
       kind: 'task' | 'operation' | 'engine';
@@ -152,8 +152,8 @@ export type IdeWorkEventCallbacks = {
   onSubTaskSettled: (payload: SubTaskSettledPayload) => void;
   /** 工作输出打字机文本 */
   onWorkOutput: (text: string) => void;
-  /** 本地提醒（番茄钟/深夜关怀/小剧场） */
-  onNotice: (kind: 'pomodoro' | 'night-care' | 'theater', text: string) => void;
+  /** 本地提醒（番茄钟/深夜关怀） */
+  onNotice: (kind: 'pomodoro' | 'night-care', text: string) => void;
   /** 下载通知（任务/操作/引擎） */
   onDownloadNotice?: (payload: DownloadNoticePayload) => void;
   /** 用量报表（📊 看板数据源） */

@@ -42,7 +42,6 @@ export const DEFAULT_PET_SETTINGS: PetSettings = {
   pomodoroMinutes: 25,
   nightCareEnabled: true,
   nightCareMinutes: 20,
-  theaterEnabled: true,
   size: 260,
   posX: null,
   posY: null,

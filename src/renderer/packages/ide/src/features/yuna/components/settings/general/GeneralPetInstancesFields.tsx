@@ -34,6 +34,9 @@ import {
 const DISPLAY_MODES: PetDisplayMode[] = ['both', 'desktop', 'web', 'none'];
 /** 贴角选项 */
 const CORNERS: PetDisplayCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+/** 实例碎碎念周期区间（分钟；留空表示沿用全局默认） */
+const WHISPER_MINUTES_MIN = 5;
+const WHISPER_MINUTES_MAX = 120;
 
 /** 每实例开关字段（键 → 文案键） */
 const INSTANCE_TOGGLES = [
@@ -161,6 +164,29 @@ export function GeneralPetInstancesFields({
 		[patchInstance],
 	);
 
+	/** 实例碎碎念周期变更（留空清除覆盖，回落全局周期） */
+	const handleWhisperIntervalChange = useCallback(
+		(index: number) => (event: ChangeEvent<HTMLInputElement>) => {
+			/** 原始输入（空串表示清除覆盖） */
+			const raw = event.target.value.trim();
+			if (raw === '') {
+				patchInstance(index, { whisperIntervalSec: undefined }, `pets.${index}.whisperIntervalSec`);
+				return;
+			}
+			const minutes = Number(raw);
+			if (!Number.isFinite(minutes)) {
+				return;
+			}
+			const clamped = Math.min(WHISPER_MINUTES_MAX, Math.max(WHISPER_MINUTES_MIN, Math.round(minutes)));
+			patchInstance(
+				index,
+				{ whisperIntervalSec: clamped * 60 },
+				`pets.${index}.whisperIntervalSec`,
+			);
+		},
+		[patchInstance],
+	);
+
 	return (
 		<PetBlock>
 			<PetBlockTitle>{t('settings.general.petInstancesGroup')}</PetBlockTitle>
@@ -245,6 +271,21 @@ export function GeneralPetInstancesFields({
 								</option>
 							))}
 						</SelectInput>
+					</SliderRow>
+
+					<SliderRow>
+						<ToggleLabel>{t('settings.general.petInstanceWhisperInterval')}</ToggleLabel>
+						<NumberInput
+							type="number"
+							min={WHISPER_MINUTES_MIN}
+							max={WHISPER_MINUTES_MAX}
+							step={1}
+							// info 留空表示沿用全局默认周期
+							value={pet.whisperIntervalSec ? Math.round(pet.whisperIntervalSec / 60) : ''}
+							aria-label={t('settings.general.petInstanceWhisperInterval')}
+							disabled={saving || pet.whisperEnabled === false}
+							onChange={handleWhisperIntervalChange(index)}
+						/>
 					</SliderRow>
 
 					{INSTANCE_TOGGLES.map((field) => (

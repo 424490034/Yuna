@@ -6,8 +6,6 @@ export type LocalReminderCallbacks = {
   onPomodoro: () => void;
   /** 深夜关怀到点 */
   onNightCare: () => void;
-  /** 随机小剧场到点 */
-  onTheater: () => void;
 };
 
 /** 调度所需设置（气泡总开关 + 各提醒开关与间隔） */
@@ -22,8 +20,6 @@ export type LocalReminderSettings = {
   nightCareEnabled: boolean;
   /** 深夜关怀间隔（分钟） */
   nightCareMinutes: number;
-  /** 随机小剧场开关 */
-  theaterEnabled: boolean;
 };
 
 /** 工作状态探测（由 WhalePet 注入，番茄钟仅空闲阶段触发） */
@@ -51,22 +47,11 @@ const POMODORO_DEFAULT_MINUTES = 25;
 /** 深夜关怀默认间隔（分钟，设置缺失时兜底） */
 const NIGHT_CARE_DEFAULT_MINUTES = 20;
 
-/** 小剧场随机区间下界（毫秒，8 分钟） */
-const THEATER_MIN_MS = 8 * 60 * 1000;
-
-/** 小剧场随机区间上界（毫秒，16 分钟） */
-const THEATER_MAX_MS = 16 * 60 * 1000;
-
 /** 深夜关怀时段：起始小时（23:00） */
 const NIGHT_CARE_START_HOUR = 23;
 
 /** 深夜关怀时段：结束小时（05:00） */
 const NIGHT_CARE_END_HOUR = 5;
-
-/** 区间随机毫秒 */
-const randomBetween = (minMs: number, maxMs: number): number => {
-  return minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
-};
 
 /** 当前小时是否落在深夜关怀窗口（23:00-次日 05:00，跨零点） */
 const isNightCareWindow = (now: Date): boolean => {
@@ -75,7 +60,7 @@ const isNightCareWindow = (now: Date): boolean => {
 };
 
 /**
- * 本地提醒调度（番茄钟/深夜关怀/随机小剧场）
+ * 本地提醒调度（番茄钟/深夜关怀）
  * setInterval + 时间戳判定，避免 setTimeout 链漂移；全部受 bubbleNotice 总开关控制。
  */
 export const useLocalReminders = ({
@@ -95,9 +80,6 @@ export const useLocalReminders = ({
     let pomodoroLastAt = 0;
     /** 深夜关怀上次触发时间戳 */
     let nightCareLastAt = 0;
-    /** 小剧场下一次触发时间戳（随机排程） */
-    let theaterNextAt =
-      Date.now() + randomBetween(THEATER_MIN_MS, THEATER_MAX_MS);
 
     /** 单次轮询：逐项做开关与间隔判定 */
     const tick = (): void => {
@@ -135,11 +117,6 @@ export const useLocalReminders = ({
         callbacksRef.current.onNightCare();
       }
 
-      // info 小剧场：到点即触发并重排下一次随机时间
-      if (settings.theaterEnabled && now >= theaterNextAt) {
-        theaterNextAt = now + randomBetween(THEATER_MIN_MS, THEATER_MAX_MS);
-        callbacksRef.current.onTheater();
-      }
     };
 
     const timer = setInterval(tick, TICK_INTERVAL_MS);

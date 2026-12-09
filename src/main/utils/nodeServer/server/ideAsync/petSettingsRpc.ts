@@ -46,7 +46,6 @@ const PET_SETTING_BOOL_KEYS = [
   'downloadNotice',
   'pomodoroEnabled',
   'nightCareEnabled',
-  'theaterEnabled',
   'clickToIde',
   'launchWithIde',
   'costEnabled',

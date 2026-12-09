@@ -261,7 +261,6 @@ class PetSettingsStore {
       pomodoroMinutes: clampInt(raw?.pomodoroMinutes, 1, 120, d.pomodoroMinutes),
       nightCareEnabled: raw?.nightCareEnabled !== false,
       nightCareMinutes: clampInt(raw?.nightCareMinutes, 5, 60, d.nightCareMinutes),
-      theaterEnabled: raw?.theaterEnabled !== false,
       size: clampInt(raw?.size, 40, 400, d.size),
       posX: typeof raw?.posX === 'number' && Number.isFinite(raw.posX) ? raw.posX : null,
       posY: typeof raw?.posY === 'number' && Number.isFinite(raw.posY) ? raw.posY : null,
@@ -321,7 +320,6 @@ class PetSettingsStore {
       pomodoroMinutes: clampInt(patch.pomodoroMinutes ?? current.pomodoroMinutes, 1, 120, current.pomodoroMinutes),
       nightCareEnabled: patch.nightCareEnabled ?? current.nightCareEnabled,
       nightCareMinutes: clampInt(patch.nightCareMinutes ?? current.nightCareMinutes, 5, 60, current.nightCareMinutes),
-      theaterEnabled: patch.theaterEnabled ?? current.theaterEnabled,
       size: clampInt(patch.size ?? current.size, 40, 400, current.size),
       posX:
         patch.posX === null || (typeof patch.posX === 'number' && Number.isFinite(patch.posX))

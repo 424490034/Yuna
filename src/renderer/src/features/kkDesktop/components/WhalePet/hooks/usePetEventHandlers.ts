@@ -112,15 +112,13 @@ export type PetEventHandlers = {
   /** 工作输出打字机喂入 */
   handleWorkOutput: (text: string) => void;
   /** 本地提醒事件（'notice' 负载统一入口） */
-  handleNotice: (kind: 'pomodoro' | 'night-care' | 'theater', text: string) => void;
+  handleNotice: (kind: 'pomodoro' | 'night-care', text: string) => void;
   /** 下载通知（气泡 + 音效 + 语音） */
   handleDownloadNotice: (payload: DownloadNoticePayload) => void;
   /** 番茄钟到点 */
   handlePomodoro: () => void;
   /** 深夜关怀到点 */
   handleNightCare: () => void;
-  /** 随机小剧场到点 */
-  handleTheater: () => void;
   /** 工具级事件（深度联动） */
   handleToolEvent: (payload: {
     threadId: string;
@@ -587,9 +585,9 @@ export const usePetEventHandlers = ({
     [animation, settingsRef, announce],
   );
 
-  /** 本地提醒事件（番茄钟/深夜关怀/小剧场统一入口） */
+  /** 本地提醒事件（番茄钟/深夜关怀统一入口） */
   const handleNotice = useCallback(
-    (kind: 'pomodoro' | 'night-care' | 'theater', text: string) => {
+    (kind: 'pomodoro' | 'night-care', text: string) => {
       // info 提醒气泡总开关未开启时静默
       if (!settingsRef.current.bubbleNotice) {
         return;
@@ -599,8 +597,7 @@ export const usePetEventHandlers = ({
         return;
       }
       /** 互动短句（按来源区分，均不朗读详细内容） */
-      const noticeSpeech =
-        kind === 'pomodoro' ? '休息一下' : kind === 'night-care' ? '早点休息' : '陪你聊会儿';
+      const noticeSpeech = kind === 'pomodoro' ? '休息一下' : '早点休息';
       announce({ category: 'interaction', fallbackText: noticeSpeech });
       animation.playSpecial(pickRandomAvoidRepeat(selectIdleTheaterPool(chatPackAnimations), null), text);
     },
@@ -642,11 +639,6 @@ export const usePetEventHandlers = ({
     handleNotice('night-care', pickPhrase(PET_PHRASES.nightCare));
   }, [handleNotice]);
 
-  /** 随机小剧场到点（本地调度入口，复用统一提醒通道） */
-  const handleTheater = useCallback(() => {
-    handleNotice('theater', pickPhrase(PET_PHRASES.theater));
-  }, [handleNotice]);
-
   /** 提醒调度设置切片引用（settings 就绪后同步） */
   reminderSettingsRef.current = useMemo(
     () => {
@@ -661,7 +653,6 @@ export const usePetEventHandlers = ({
         pomodoroMinutes: current.pomodoroMinutes,
         nightCareEnabled: current.nightCareEnabled,
         nightCareMinutes: current.nightCareMinutes,
-        theaterEnabled: current.theaterEnabled,
       };
     },
     [settings.settings],
@@ -678,7 +669,6 @@ export const usePetEventHandlers = ({
     handleDownloadNotice,
     handlePomodoro,
     handleNightCare,
-    handleTheater,
     handleToolEvent,
     handleMilestone,
     handleInteraction,

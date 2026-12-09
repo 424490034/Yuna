@@ -94,6 +94,10 @@ export const normalizePetInstance = (raw: unknown): PetInstanceConfig => {
   if (typeof rec.whisperPrompt === 'string' && rec.whisperPrompt.trim()) {
     instance.whisperPrompt = rec.whisperPrompt;
   }
+  // info 轻语周期覆盖（有限数值才写入并夹取到 5 秒—1 天；缺省沿用全局周期）
+  if (typeof rec.whisperIntervalSec === 'number' && Number.isFinite(rec.whisperIntervalSec)) {
+    instance.whisperIntervalSec = clampInt(rec.whisperIntervalSec, 5, 86400, 300);
+  }
   // info 睡觉台词覆盖池（实例级三层文案来源；非法条目剔除，空池视同未覆盖）
   const phrases = normalizeSleepPhrases(rec.sleepPhrases);
   if (phrases) {
