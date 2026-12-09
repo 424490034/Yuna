@@ -485,11 +485,11 @@ pub fn delete_group(chat_id: i64) {
     }
 }
 
-/// 默认主 Bot：本软件的 Yuna，头像直接用软件 logo（内嵌进二进制，存进 avatars 表）
+/// 默认主 Bot：本软件的 Yuna，头像用 Super Agent 标志（内嵌进二进制，存进 avatars 表）
 pub const DEFAULT_BOT_NAME: &str = "Yuna";
 const DEFAULT_LOGO: &[u8] = include_bytes!("../assets/logo.png");
 
-/// 软件 logo 的头像地址：按内容哈希存进 avatars 表（幂等，同一张图只存一份），没人用时 gc 也会清掉
+/// Super Agent 标志的头像地址：按内容哈希存进 avatars 表（幂等，同一张图只存一份），没人用时 gc 也会清掉
 fn default_logo_image() -> String {
     use base64::Engine;
     let data_url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(DEFAULT_LOGO));
