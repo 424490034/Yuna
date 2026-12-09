@@ -13,14 +13,20 @@ export type Bridge = {
   }
 }
 
-export const desktop: Bridge | undefined = typeof window !== 'undefined' ? (window as any).osaDesktop : undefined
+// 外壳注入到 window 上的能力：桌面 App 的 osaDesktop、Electron preload 的 electron
+type OsaWindow = Window & {
+  osaDesktop?: Bridge
+  electron?: { openExternal?: (url: string) => void }
+}
+
+export const desktop: Bridge | undefined = typeof window !== 'undefined' ? (window as OsaWindow).osaDesktop : undefined
 
 // Electron 外壳的桥：preload 暴露的 openExternal 用系统浏览器打开链接。
 // 独立桌面外壳（osaDesktop）与 Electron 二者都没有时（纯网页），链接按浏览器默认行为走。
-const electronBridge = (): { openExternal: (url: string) => void } | undefined =>
-  (typeof window !== 'undefined' && (window as any).electron?.openExternal)
-    ? (window as any).electron
-    : undefined
+const electronBridge = (): { openExternal: (url: string) => void } | undefined => {
+  const electron = typeof window !== 'undefined' ? (window as OsaWindow).electron : undefined
+  return electron?.openExternal ? { openExternal: electron.openExternal } : undefined
+}
 
 // 点到别的网站的链接：用系统浏览器打开，不在 App 的窗口里跳走。
 // 外壳分不清是页面跳转还是页面里的 iframe 在加载，所以由页面自己在点击时处理。

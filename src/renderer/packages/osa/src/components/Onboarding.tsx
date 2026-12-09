@@ -75,7 +75,7 @@ function Foot({ children }: { children: ReactNode }) {
 function LangSwitch() {
   const toast = useToast()
   const other = lang === 'zh' ? 'en' : 'zh'
-  const change = () => api('/osa/api/settings', { method: 'PUT', body: { language: other } })
+  const change = () => api<{ language?: string }>('/osa/api/settings', { method: 'PUT', body: { language: other } })
     .then(r => syncLang(r.language)).catch(e => toast(e.message, true))
   return <button className="ghost-btn" title={t('界面语言')} onClick={change}><Icon name="globe" size={13} /> {other === 'en' ? 'English' : '中文'}</button>   // i18n-ignore：语言自己的名字
 }
@@ -156,6 +156,7 @@ function ModelChoose({ name, onBack, onDone }: { name: string; onBack: () => voi
     // 自己搭的转发（“其他”）列出了别家推荐的模型，也用上
     const rec = [...(preset?.models || []), ...s.presets.flatMap(p => p.models || [])].find(m => ids.has(m))
     setModel(r.provider === name && r.model ? r.model : rec || '')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [l])
   const item = l?.items.find(m => m.id === model)
   const vision = test.res?.ok ? test.res.vision : item?.vision === undefined ? undefined : item.vision ? 'yes' : 'no'
@@ -165,8 +166,8 @@ function ModelChoose({ name, onBack, onDone }: { name: string; onBack: () => voi
   const save = async () => {
     setBusy(true)
     const v = { provider: name, model }
-    try { setSettings(await api('/osa/api/settings', { method: 'PUT', body: { roles: { router: v, worker: v, reviewer: v, filter: v } } })); onDone() }
-    catch (e: any) { toast(e.message, true); setBusy(false) }
+    try { setSettings(await api<S>('/osa/api/settings', { method: 'PUT', body: { roles: { router: v, worker: v, reviewer: v, filter: v } } })); onDone() }
+    catch (e) { toast((e as Error).message, true); setBusy(false) }
   }
   return <>
     <h2>{t('选一个模型')}</h2>
@@ -208,8 +209,8 @@ function BotStep({ bot, onBack, onNext }: { bot: Bot; onBack: () => void; onNext
   const next = async () => {
     if (!dirty) return onNext(bot)
     setBusy(true); setErr('')
-    try { onNext(await api(`/osa/api/bots/${bot.id}`, { method: 'PATCH', body: { name: name.trim() || bot.name, instructions: instr, avatar } })) }
-    catch (e: any) { setErr(e.message); setBusy(false) }
+    try { onNext(await api<Bot>(`/osa/api/bots/${bot.id}`, { method: 'PATCH', body: { name: name.trim() || bot.name, instructions: instr, avatar } })) }
+    catch (e) { setErr((e as Error).message); setBusy(false) }
   }
   return <>
     <h2>{t('认识一下你的 Bot')}</h2>

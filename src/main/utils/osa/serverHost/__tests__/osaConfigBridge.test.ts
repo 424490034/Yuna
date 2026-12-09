@@ -94,7 +94,7 @@ describe('buildOsaConfig', () => {
 		);
 		// info providers 段已整体替换、模板的 deepseek 已不存在，roles 必须指向仍存在的桥接提供商
 		expect(r.yaml).toContain('router:   {provider: ds, model: "ds-model"}');
-		expect(r.yaml).toMatch(/roles:\n  router:\s+\{provider: ds/);
+		expect(r.yaml).toMatch(/roles:\n {2}router:\s+\{provider: ds/);
 	});
 
 	it('requestName 缺失时回落条目 id 作为模型名', () => {

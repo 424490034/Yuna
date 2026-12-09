@@ -81,7 +81,7 @@ export function Linkify({ text }: { text: string }) {
 export type Card = { url: string; title: string; description: string; image: string; site: string; icon: string; embed?: string }
 const cards = new Map<string, Promise<Card | null>>()
 export const fetchCard = (url: string) => {
-  if (!cards.has(url)) cards.set(url, api(`/osa/api/unfurl?url=${encodeURIComponent(url)}`).then(d => (d.ok ? d as Card : null)).catch(() => null))
+  if (!cards.has(url)) cards.set(url, api<Card & { ok?: boolean }>(`/osa/api/unfurl?url=${encodeURIComponent(url)}`).then(d => (d.ok ? d as Card : null)).catch(() => null))
   return cards.get(url)!
 }
 // undefined：还在取；null：取不到

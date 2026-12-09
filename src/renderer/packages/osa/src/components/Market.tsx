@@ -32,17 +32,17 @@ export function StateTag({ app }: { app: App }) {
 }
 
 // ---------- 连接 ----------
-const standalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone
+const standalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone
 
 // 登录授权：在弹窗里打开对方的授权页，关掉弹窗后看结果。fresh：这次是新添加的，没连上就撤掉。
 // before：打开授权页之前要先做的事（保存配置之类）。弹窗必须在点击时同步打开，不然会被浏览器拦掉
-async function oauthConnect(name: string, fresh: boolean, done: (err?: string) => void, before?: () => Promise<void>) {
+async function oauthConnect(name: string, fresh: boolean, done: (err?: string) => void, before?: () => Promise<unknown>) {
   // 授权起始页在 osa-server 上，必须用绝对地址：页面自己在 vite/file origin 上，相对路径到不了
   const url = OSA_BASE() + '/osa/oauth/start/' + encodeURIComponent(name)
   const electron = (window as unknown as { electron?: { openExternal?: (u: string) => void } }).electron
   const w = standalone() ? null : window.open(before ? '' : url, 'osa-oauth', 'width=540,height=720')
   if (before) {
-    try { await before() } catch (e: any) { w?.close(); return done(e.message) }
+    try { await before() } catch (e) { w?.close(); return done((e as Error).message) }
   }
   // Electron 里弹窗被主进程拦掉（w 为 null 或立即被拒）时，交给系统浏览器开授权页；
   // 不能 location.href 自导航——整个 Super Agent 窗口会被带离开销页变成白屏。
@@ -192,10 +192,11 @@ export function Sheet({ item, app, initErr, onClose, onEdit }: { item?: CatalogI
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     addEventListener('keydown', h)
     return () => removeEventListener('keydown', h)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const run = async (key: string, f: () => Promise<any>) => {
+  const run = async (key: string, f: () => Promise<unknown>) => {
     setBusy(key); setErr('')
-    try { await f(); await refreshApps() } catch (e: any) { setErr(e.message) } finally { setBusy('') }
+    try { await f(); await refreshApps() } catch (e) { setErr((e as Error).message) } finally { setBusy('') }
   }
   // values：先把填的内容存好（换内容时先删掉旧的），再打开授权弹窗；没登录成功就撤掉
   const login = (fresh: boolean, values?: Record<string, string>) => {
@@ -288,7 +289,7 @@ function ConnectForm({ item, busy, rekey, values, setValues, onLogin, onSubmit }
   )
   const ready = item.fields.every(f => f.optional || values[f.key]?.trim())
   return (
-    <form className="m-connect" onSubmit={e => { e.preventDefault(); ready && (oauth ? onLogin(values) : onSubmit(values)) }}>
+    <form className="m-connect" onSubmit={e => { e.preventDefault(); if (ready) { if (oauth) onLogin(values); else onSubmit(values) } }}>
       {item.steps.length > 0 && <ol className="m-steps">{item.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>}
       {item.link && <a className="btn m-link" href={item.link} target="_blank" rel="noreferrer">{item.link_label || t('打开 {title} 设置', { title: item.title })}<Icon name="external" size={14} className="trail" /></a>}
       {item.copy && <CopyBox label={item.copy.label} text={item.copy.text} rows={8} />}
@@ -341,10 +342,10 @@ function Advanced({ app, onEdit }: { app: App; onEdit: () => void }) {
   const demo = useStore(s => !!s.settings?.security?.demo)
   const [deny, setDeny] = useState(app.deny.join(', '))
   const [msg, setMsg] = useState('')
-  const patch = async (body: any) => {
+  const patch = async (body: unknown) => {
     setMsg('')
     try { await api(`/osa/api/apps/${app.name}`, { method: 'PATCH', body }); await refreshApps(); setMsg(t('已保存')) }
-    catch (e: any) { setMsg(e.message) }
+    catch (e) { setMsg((e as Error).message) }
   }
   const confirmRule = typeof app.confirm === 'string' ? app.confirm : 'auto'
   return (
@@ -387,20 +388,20 @@ function CustomEditor({ app, onDone }: { app?: App; onDone: () => void }) {
   const save = async () => {
     setBusy(true); setErr('')
     const n = name.trim()
-    const body: any = remote
+    const body: Record<string, unknown> = remote
       ? { type, url: url.trim(), oauth: authKind === 'oauth', ...(authKind === 'token' && token ? { token } : {}),
           ...(authKind !== 'token' ? { headers: {} } : {}), enabled: true }
       : { type, command, args: args.split('\n').map(x => x.trim()).filter(Boolean), env: Object.fromEntries(env.filter(([k]) => k.trim())), enabled: true }
-    const put = () => api(`/osa/api/apps/${n}`, { method: 'PUT', body })
+    const put = () => api<App>(`/osa/api/apps/${n}`, { method: 'PUT', body })
     if (remote && authKind === 'oauth') {   // 保存后在弹窗里登录授权
-      return oauthConnect(n, false, async e => { setBusy(false); await refreshApps(); e ? setErr(e) : onDone() }, put)
+      return oauthConnect(n, false, async e => { setBusy(false); await refreshApps(); if (e) setErr(e); else onDone() }, put)
     }
     try {
-      const r: App = await put()
+      const r = await put()
       await refreshApps()
       if (!r.connected) { setErr(r.status || t('没连上')); return }
       onDone()
-    } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   const remove = async () => {
     if (!app || !(await ask(t('删除应用 @{name}？', { name: app.name }), { ok: t('删除'), danger: true }))) return

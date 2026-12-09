@@ -51,8 +51,8 @@ const emptyText = (c: Column, archived: boolean) => archived ? t('这一列没�
   todo: t('没有排着队的事。'), doing: t('现在没有在做的。'), waiting: t('没有要你处理的事。'), done: t('还没有做完的。'), cancelled: '',
 } as Record<Column, string>)[c]
 
-const load = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
-const save = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* 无痕窗口 */ } }
+const load = (k: string) => { try { return window.localStorage.getItem(k) } catch { return null } }
+const save = (k: string, v: string) => { try { window.localStorage.setItem(k, v) } catch { /* 无痕窗口 */ } }
 
 export default function Board() {
   const bots = useStore(s => s.bots)
@@ -97,20 +97,22 @@ export default function Board() {
       setData(b); setErr('')
       // 选着的项目被删了：回到全部
       if (typeof project === 'number' && !b.projects.some(p => p.id === project)) setProject(null)
-    } catch (e: any) { if (my === seq.current) setErr(e.message) }
+    } catch (e) { if (my === seq.current) setErr((e as Error).message) }
     if (my === seq.current) setBusy(false)
   }
   const latest = useRef(reload)
   latest.current = reload
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { pages.current = 1; reload() }, [key])
   useEffect(() => onBoard(() => latest.current()), [])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (connected && data) latest.current() }, [connected])
 
   const more = async () => {
     if (!data) return
     setBusy(true)
     try { const b = await fetchBoard(filter, oldest(data)); pages.current++; setData(merge(data, b)) }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
 
@@ -126,11 +128,12 @@ export default function Board() {
     const h = (e: Event) => place((e as CustomEvent).detail as Need)
     window.addEventListener('osa-need', h)
     return () => window.removeEventListener('osa-need', h)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [archived])
   const act = async (n: Need, a: 'start' | 'done') => {
     if (a === 'done' && running(n) && !await ask(t('“{title}”下面还有任务在做，标记完成会停掉它们。', { title: n.title }), { ok: t('标记完成'), danger: true })) return
     try { place(await needAction(n.id, a)); refreshWaiting() }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
   }
 
   // 拖放：只认两种

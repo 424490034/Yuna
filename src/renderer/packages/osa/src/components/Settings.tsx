@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, setSettings, useStore } from '../store'
-import { desktop } from '../desktop'
 import { Icon } from '../icons'
 import { lang, syncLang, t, tc, tn } from '../i18n'
 import type { Routine, Rule, Settings as S } from '../types'
@@ -42,9 +41,9 @@ const LIMIT_NAMES: Record<string, [string, string]> = {
 }
 
 export default function Settings({ onClose, initial }: { onClose: () => void; initial?: string }) {
-  const [tab, setTab] = useState(() => initial || localStorage.getItem('osa.settings') || 'models')
+  const [tab, setTab] = useState(() => initial || window.localStorage.getItem('osa.settings') || 'models')
   const auth = useStore(s => s.auth)
-  useEffect(() => localStorage.setItem('osa.settings', tab), [tab])
+  useEffect(() => window.localStorage.setItem('osa.settings', tab), [tab])
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', h)
@@ -100,7 +99,7 @@ export default function Settings({ onClose, initial }: { onClose: () => void; in
 function LangSwitch() {
   const toast = useToast()
   const other = lang === 'zh' ? 'en' : 'zh'
-  const change = () => api('/osa/api/settings', { method: 'PUT', body: { language: other } })
+  const change = () => api<{ language?: string }>('/osa/api/settings', { method: 'PUT', body: { language: other } })
     .then(r => syncLang(r.language)).catch(e => toast(e.message, true))
   return <button className="set-item" title={t('界面语言')} onClick={change}><Icon name="globe" />{other === 'en' ? 'English' : '中文'}</button>   // i18n-ignore：语言自己的名字
 }
@@ -148,8 +147,8 @@ function Limits() {
   const [heavy, setHeavy] = useState(s.heavy_workers)
   const demo = !!s.security?.demo   // 演示服务器：用量上限不让改
   const save = async (body: object) => {
-    try { setSettings(await api('/osa/api/settings', { method: 'PUT', body })); toast(t('已保存，马上生效')) }
-    catch (e: any) { toast(e.message, true) }
+    try { setSettings(await api<S>('/osa/api/settings', { method: 'PUT', body })); toast(t('已保存，马上生效')) }
+    catch (e) { toast((e as Error).message, true) }
   }
   return (
     <div className="set-rows">
@@ -195,19 +194,20 @@ function Triggers({ onClose, category }: { onClose: () => void; category: 'sched
   const bots = useStore(x => x.bots)
   const toast = useToast()
   const ev = category === 'event'
-  const load = () => api<Routine[]>('/osa/api/routines').then(rs => setList(rs.filter(r => r.category === category))).catch((e: any) => toast(e.message, true))
+  const load = () => api<Routine[]>('/osa/api/routines').then(rs => setList(rs.filter(r => r.category === category))).catch((e: Error) => toast(e.message, true))
   useEffect(() => {
     load()
     window.addEventListener('osa-routines', load)
     return () => window.removeEventListener('osa-routines', load)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const toggle = async (r: Routine, on: boolean) => {
     setBusy(r.id)
     try {
-      const n: Routine = await api(`/osa/api/routines/${r.id}/${on ? 'resume' : 'pause'}`, { method: 'POST' })
+      const n = await api<Routine>(`/osa/api/routines/${r.id}/${on ? 'resume' : 'pause'}`, { method: 'POST' })
       setList(l => l && l.map(x => x.id === n.id ? n : x))
       toast(on ? t('已开启「{name}」', { name: r.name }) : t('已暂停「{name}」', { name: r.name }))
-    } catch (e: any) { toast(e.message, true) }
+    } catch (e) { toast((e as Error).message, true) }
     setBusy(null)
   }
   const manage = (botId: number) => { onClose(); window.dispatchEvent(new CustomEvent('osa-open-bot', { detail: { botId, tab: ev ? 'events' : 'routines' } })) }
@@ -257,11 +257,11 @@ function Rules() {
   const [pattern, setPattern] = useState('')
   const [action, setAction] = useState<'allow' | 'ask'>('allow')
   const [err, setErr] = useState('')
-  const load = () => api('/osa/api/rules').then(setRules)
+  const load = () => api<Rule[]>('/osa/api/rules').then(setRules)
   useEffect(() => { load() }, [])
   const add = async () => {
     setErr('')
-    try { await api('/osa/api/rules', { method: 'POST', body: { pattern, action } }); setPattern(''); load() } catch (e: any) { setErr(e.message) }
+    try { await api('/osa/api/rules', { method: 'POST', body: { pattern, action } }); setPattern(''); load() } catch (e) { setErr((e as Error).message) }
   }
   const del = async (id: number) => { await api(`/osa/api/rules/${id}`, { method: 'DELETE' }); load() }
   const tools = apps.flatMap(a => a.tools.map(tool => `${a.name}__${tool}`))
@@ -285,7 +285,7 @@ function Rules() {
       <datalist id="tool-names">{tools.map(name => <option key={name} value={name} />)}{apps.map(a => <option key={a.name} value={`${a.name}__*`} />)}</datalist>
       <div className="env-row">
         <input list="tool-names" value={pattern} onChange={e => setPattern(e.target.value)} placeholder="filesystem__write_file" />
-        <select value={action} onChange={e => setAction(e.target.value as any)}><option value="allow">{t('自动允许')}</option><option value="ask">{t('先问我')}</option></select>
+        <select value={action} onChange={e => setAction(e.target.value as 'allow' | 'ask')}><option value="allow">{t('自动允许')}</option><option value="ask">{t('先问我')}</option></select>
         <button className="btn primary" disabled={!pattern.trim()} onClick={add}>{t('添加')}</button>
       </div>
       {err && <div className="error-line">{err}</div>}
@@ -298,11 +298,11 @@ function Vault() {
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
   const [err, setErr] = useState('')
-  const load = () => api('/osa/api/vault').then(setItems)
+  const load = () => api<{ name: string; created: number; ok: boolean }[]>('/osa/api/vault').then(setItems)
   useEffect(() => { load() }, [])
   const add = async () => {
     setErr('')
-    try { await api(`/osa/api/vault/${name}`, { method: 'PUT', body: { value } }); setName(''); setValue(''); load() } catch (e: any) { setErr(e.message) }
+    try { await api(`/osa/api/vault/${name}`, { method: 'PUT', body: { value } }); setName(''); setValue(''); load() } catch (e) { setErr((e as Error).message) }
   }
   return (
     <div>

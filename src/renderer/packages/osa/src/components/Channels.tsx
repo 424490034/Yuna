@@ -26,7 +26,7 @@ export default function Channels() {
   const [url, setUrl] = useState('')
   const [saved, setSaved] = useState('')
   const [err, setErr] = useState('')
-  const load = () => api('/osa/api/channels').then(r => { setList(r.channels); setUrl(u => u || r.public_url); setSaved(r.public_url) })
+  const load = () => api<{ channels: Channel[]; public_url: string }>('/osa/api/channels').then(r => { setList(r.channels); setUrl(u => u || r.public_url); setSaved(r.public_url) })
   useEffect(() => {
     load()
     const f = () => load()
@@ -35,8 +35,8 @@ export default function Channels() {
   }, [])
   const saveUrl = async () => {
     setErr('')
-    try { const r = await api('/osa/api/channels/settings', { method: 'PUT', body: { public_url: url } }); setSaved(r.public_url); setUrl(r.public_url) }
-    catch (e: any) { setErr(e.message) }
+    try { const r = await api<{ public_url: string }>('/osa/api/channels/settings', { method: 'PUT', body: { public_url: url } }); setSaved(r.public_url); setUrl(r.public_url) }
+    catch (e) { setErr((e as Error).message) }
   }
   if (!list) return <div className="muted">{t('加载中…')}</div>
   return (
@@ -58,11 +58,11 @@ export default function Channels() {
 function ChannelCard({ c, onChange }: { c: Channel; onChange: () => void }) {
   const targets = useTargets()
   const [err, setErr] = useState('')
-  const act = async (fn: () => Promise<any>) => {
+  const act = async (fn: () => Promise<unknown>) => {
     setErr('')
-    try { await fn(); onChange() } catch (e: any) { setErr(e.message) }
+    try { await fn(); onChange() } catch (e) { setErr((e as Error).message) }
   }
-  const patch = (body: any) => act(() => api(`/osa/api/channels/${c.id}`, { method: 'PATCH', body }))
+  const patch = (body: unknown) => act(() => api(`/osa/api/channels/${c.id}`, { method: 'PATCH', body }))
   const [label, cls] = STATE[c.state] || [c.state, '']
   const meta = KINDS[c.kind]
   return (
@@ -238,7 +238,7 @@ function AddChannel({ first, onAdded }: { first: boolean; onAdded: () => void })
     try {
       await api('/osa/api/channels', { method: 'POST', body: { kind, fields, chat_id: target, public_url: location.origin } })
       setFields({ domain: 'feishu' }); setOpen(false); onAdded()
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
   if (!open) return <button className="btn" onClick={() => setOpen(true)}><Icon name="plus" size={16} className="lead" />{t('连接聊天软件')}</button>

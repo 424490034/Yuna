@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, approve, chatById, clearMessageTarget, loadOlder, markThreadSeen, openChat, openChatOrThread, openLibrary, openThread, pinChat, showTask, taskLabel, taskWaiting, useStore } from '../store'
 import { speakText, stopSpeaking } from '../voice'
-import type { Approval, Bot, Chat as ChatT, Message, Task, ThreadInfo } from '../types'
+import type { Approval, Avatar, Bot, Chat as ChatT, Message, Task, ThreadInfo } from '../types'
 import { Preview, plain } from '../plain'
 import { isEnter } from '../keys'
 import BotAvatar from './BotAvatar'
@@ -62,7 +62,7 @@ function CopyBtn({ text }: { text: string }) {
 // speak 受理即返回（不等播完），这边只标一下“已开始朗读”再自动弹回，再点一次是停止
 function SpeakBtn({ text }: { text: string }) {
   const [state, setState] = useState<'' | 'busy' | 'on'>('')
-  const plain = useMemo(() => text.replace(/```[\s\S]*?```/g, t('（代码）')).replace(/[#*_>`\[\]()!-]{1,}/g, ' ').replace(/\s+/g, ' ').trim(), [text])
+  const plain = useMemo(() => text.replace(/```[\s\S]*?```/g, t('（代码）'))      .replace(/[#*_>`[\]()!-]{1,}/g, ' ').replace(/\s+/g, ' ').trim(), [text])
   if (!plain) return null
   const say = async () => {
     if (state === 'on') { stopSpeaking(); setState(''); return }
@@ -71,8 +71,8 @@ function SpeakBtn({ text }: { text: string }) {
       await speakText(plain)
       setState('on')
       setTimeout(() => setState(s => (s === 'on' ? '' : s)), 3000)
-    } catch (e: any) {
-      notice(e.message)
+    } catch (e) {
+      notice((e as Error).message)
       setState('')
     }
   }
@@ -168,7 +168,9 @@ function ThreadsMenu({ chat, open, setOpen }: { chat: ChatT; open: boolean; setO
     window.addEventListener('pointerdown', away)
     window.addEventListener('keydown', esc)
     return () => { live = false; window.removeEventListener('pointerdown', away); window.removeEventListener('keydown', esc) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, chat.id])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { setOpen(false) }, [chat.id])
   if (!chat.threads && !fresh.length) return null
   return (
@@ -224,7 +226,7 @@ function BotMessage({ bot, m, children, showName, reply }: { bot?: Bot; m: Messa
       {bot && <BotAvatar avatar={bot.avatar} size={28} />}
       <div className="msg-body">
         <Speaker bot={bot} show={showName} />
-        <Thinking text={m.meta.thinking} seconds={m.meta.thought_s} />
+        <Thinking text={m.meta.thinking || ''} seconds={m.meta.thought_s} />
         <Markdown text={m.content} embeds />
         <Attachments items={m.meta.attachments} />
         {children}
@@ -242,7 +244,7 @@ function ImageMessage({ bot, m, chat, showName, reply }: { bot?: Bot; m: Message
   const att = (m.meta.attachments || [])[0]
   const avatar = async (target: Parameters<typeof setAsAvatar>[1], label: string) => {
     if (!att?.media) return
-    try { await setAsAvatar(mediaUrl(att.media), target); setDone(label) } catch (e: any) { setDone(e.message) }
+    try { await setAsAvatar(mediaUrl(att.media), target); setDone(label) } catch (e) { setDone((e as Error).message) }
   }
   const actions: ViewerItem['actions'] = [
     ...(bot ? [{ label: t('设为 {name} 的头像', { name: bot.name }), run: () => avatar({ bot }, t('已设为 {name} 的头像', { name: bot.name })) }] : []),
@@ -349,7 +351,7 @@ function TaskCard({ m, task, owner, handoffTo, replyTo }: { m: Message; task?: T
         </span>
       </div>
       <div className="task-goal">{goal}</div>
-      {(m.meta.mac || task?.mac) && <div className="task-note">{t('在你的 Mac「{name}」上做', { name: m.meta.mac || task?.mac })}</div>}
+      {(m.meta.mac || task?.mac) && <div className="task-note">{t('在你的 Mac「{name}」上做', { name: m.meta.mac || task?.mac || '' })}</div>}
       {handoffTo && <div className="task-note">{t('做完交给 {name}', { name: handoffTo.name })}</div>}
       {replyTo && <div className="task-note">{t('做完把结果回给 {name}', { name: replyTo.name })}</div>}
       {(need || action) && <div className="task-foot">
@@ -370,7 +372,7 @@ function SavePageBtn({ bot, text, goal, taskId }: { bot?: Bot; text: string; goa
     try {
       const h1 = text.match(/^#\s+(.+)$/m)?.[1]
       const title = (h1 || goal.split('\n').find(l => l.trim()) || t('任务 #{id} 的结果', { id: taskId ?? '' })).replace(/^\[(定时任务|事件) [^\]]+\]\s*/, '').slice(0, 60)   // i18n-ignore：去掉存在消息里的标记
-      const p = await api('/osa/api/pages', { method: 'POST', body: { bot_id: bot?.id, title, content: text, task_id: taskId } })
+      const p = await api<{ id: number }>('/osa/api/pages', { method: 'POST', body: { bot_id: bot?.id, title, content: text, task_id: taskId } })
       setSaved(p.id)
     } finally { setBusy(false) }
   }
@@ -457,7 +459,7 @@ function HelpCard({ a }: { a: Approval }) {
       <div className="approval-actions">
         <button className="btn" onClick={() => approve(a.id, false, '用户表示处理不了')}>{t('我处理不了')}</button>{/* i18n-ignore：拒绝理由是给模型看的 */}
         <span className="grow" />
-        {a.mac ? <button className="btn primary" onClick={() => api(`/osa/api/computer/macs/${a.mac}/handback`, { method: 'POST' }).catch((e: any) => notice(e.message))}>{t('处理完了')}</button> : <>
+        {a.mac ? <button className="btn primary" onClick={() => api(`/osa/api/computer/macs/${a.mac}/handback`, { method: 'POST' }).catch((e: Error) => notice(e.message))}>{t('处理完了')}</button> : <>
           <button className="btn" onClick={() => window.dispatchEvent(new CustomEvent('osa-open-computer', { detail: { botId: a.bot_id, takeover: true, taskId: a.task_id } }))}>{t('接手电脑')}</button>
           <button className="btn primary" onClick={() => api(`/osa/api/bots/${a.bot_id}/computer/handback`, { method: 'POST' })}>{t('处理完了，交还')}</button>
         </>}
@@ -491,7 +493,26 @@ function DrawCard({ a }: { a: Approval }) {
 // 新建、修改、删除 Bot（create_bot / update_bot / delete_bot，见 botadmin.py）：每次都要确认，没有“总是允许”。
 // 参数的键是中文：新建 {名字, 职责, 技能, 头像}；修改 {Bot, 编号, 新名字, 职责, 职责改动, 头像, 新技能, 改技能, 删技能}；
 // 删除 {Bot, 编号, 原因, 会删掉, 群聊, 在做的任务}；别的 Bot 托它做的还有 请求方
-type BotCardArgs = Record<string, any>
+type BotLoss = { 消息?: number; 技能?: number; 定时任务和事件?: number; 定时任务?: number; 记忆?: number }
+type BotCardArgs = {
+  名字?: string
+  Bot?: string
+  编号?: number
+  职责?: string
+  职责改动?: [number, string][]
+  头像?: Avatar
+  新名字?: string
+  技能?: string[]
+  新技能?: string[]
+  改技能?: string[]
+  删技能?: string[]
+  请求方?: string
+  原因?: string
+  会删掉?: BotLoss
+  不再用图片头像?: boolean
+  群聊?: string[]
+  在做的任务?: number
+}
 type Named = (name: string) => string
 const BOT_DONE: Record<string, [Named, Named]> = {   // 卡片有了结果：(同意了, 没同意)
   create_bot: [name => t('已同意新建 Bot「{name}」', { name }), name => t('没新建 Bot「{name}」', { name })],
@@ -528,10 +549,10 @@ function BotAdminCard({ a }: { a: Approval }) {
     <textarea className="newbot-role edit" value={draft} maxLength={4000} autoFocus onChange={e => setDraft(e.target.value)}
       rows={Math.min(14, Math.max(4, draft.split('\n').length + Math.ceil(draft.length / 40)))} />
   )
-  const lost = d['会删掉'] || {}   // i18n-ignore：工具参数的键
+  const lost: BotLoss = d['会删掉'] || {}   // i18n-ignore：工具参数的键
   const what = [lost['消息'] ? t('私聊里的 {n} 条消息', { n: lost['消息'] }) : '', lost['技能'] ? t('{n} 个技能', { n: lost['技能'] }) : '',   // i18n-ignore：工具参数的键
-    lost['定时任务和事件'] ?? lost['定时任务'] ? t('{n} 个定时任务和事件', { n: lost['定时任务和事件'] ?? lost['定时任务'] }) : '', lost['记忆'] ? t('它自己的 {n} 条记忆', { n: lost['记忆'] }) : ''].filter(Boolean)   // i18n-ignore：工具参数的键
-  const skillRows: [string, string[]][] = [[t('新技能：'), d['新技能']], [t('改技能：'), d['改技能']], [t('删技能：'), d['删技能']]]   // i18n-ignore：工具参数的键
+    lost['定时任务和事件'] ?? lost['定时任务'] ? t('{n} 个定时任务和事件', { n: lost['定时任务和事件'] ?? lost['定时任务'] ?? 0 }) : '', lost['记忆'] ? t('它自己的 {n} 条记忆', { n: lost['记忆'] }) : ''].filter(Boolean)   // i18n-ignore：工具参数的键
+  const skillRows: [string, string[]][] = [[t('新技能：'), d['新技能'] || []], [t('改技能：'), d['改技能'] || []], [t('删技能：'), d['删技能'] || []]]   // i18n-ignore：工具参数的键
   const actions: Record<string, [string, string]> = { create_bot: [t('不建了'), t('新建')], update_bot: [t('不改了'), t('修改')], delete_bot: [t('不删了'), t('删除')] }
   const [no, yes] = actions[a.tool]
   return (
@@ -694,6 +715,8 @@ export function DoubtCard({ a, inTask }: { a: Approval; inTask?: boolean }) {
 
 // inTask：放在任务面板里（不再写“来自任务 #N”）
 export function ApprovalCard({ a, inTask }: { a: Approval; inTask?: boolean }) {
+  const [note, setNote] = useState('')
+  const [prefix, setPrefix] = useState(a.prefix || '')
   if (a.doubt) return <DoubtCard a={a} />
   if (a.kind === 'question') return <QuestionCard a={a} />
   if (a.kind === 'help') return <HelpCard a={a} />
@@ -701,8 +724,6 @@ export function ApprovalCard({ a, inTask }: { a: Approval; inTask?: boolean }) {
   if (a.tool in BOT_DONE) return <BotAdminCard a={a} />
   if (a.tool === 'desktop') return <DesktopCard a={a} />
   if (a.tool === 'use_mac') return <MacCard a={a} />
-  const [note, setNote] = useState('')
-  const [prefix, setPrefix] = useState(a.prefix || '')
   const done = a.status && a.status !== 'pending'
   const label: Record<string, string> = { approved: a.always ? t('已允许，以后自动允许') : a.scope === 'task' ? t('已允许，这个任务里不再询问') : t('已允许'), rejected: t('已拒绝'), expired: t('超时未确认，按拒绝处理'), cancelled: t('任务已取消') }
   if (done) return <div className="sys-line">{mark(a.status === 'approved')}{label[a.status!] || a.status} <code>{a.tool}</code>{t('（任务 #{id}）', { id: a.task_id })}</div>
@@ -784,7 +805,7 @@ function DmReply({ m, bot, to, reply }: { m: Message; bot?: Bot; to?: Bot; reply
         <ThreadLink m={m} reply={reply} />
         <div className="msg-actions"><span>{stamp(m.ts)}</span><CopyBtn text={m.content} /><SpeakBtn text={m.content} />
           {bot && <button className="ghost-btn" onClick={() => openChat(bot.chat_id)}>{t('去 {name} 的私聊', { name: bot.name })}</button>}
-          {m.meta.task_id && <button className="ghost-btn" onClick={() => showTask(m.meta.task_id)}>{t('查看过程')}</button>}
+          {m.meta.task_id && <button className="ghost-btn" onClick={() => showTask(m.meta.task_id!)}>{t('查看过程')}</button>}
           <ReplyBtn m={m} reply={reply} /></div>
       </div>
     </div>
@@ -843,7 +864,7 @@ export function MessageList({ chat, list, reply, since }: { chat: ChatT; list: M
             {items.length > 0 && <Attachments items={items} />}
             {(text || !items.length) && <div className="user-line">{m.meta.via && <span className="via">{VIA[m.meta.via] || m.meta.via}</span>}
               {m.meta.applet?.app ? <span className="via">{t('来自应用 @{name} 的界面', { name: m.meta.applet.app })}</span>
-                : m.meta.applet && <button className="via link-btn" onClick={() => openLibrary(m.meta.applet.id)}>{t('来自小应用「{title}」', { title: m.meta.applet.title })}</button>}
+                : m.meta.applet && <button className="via link-btn" onClick={() => openLibrary(m.meta.applet!.id!)}>{t('来自小应用「{title}」', { title: m.meta.applet!.title || '' })}</button>}
               <div className="bubble"><Linkify text={text} /></div></div>}
             {!text && items.length > 0 && m.meta.via && <span className="via">{VIA[m.meta.via] || m.meta.via}</span>}
             {m.meta.need_id && <div className="user-need"><NeedTag id={m.meta.need_id} from /></div>}
@@ -892,7 +913,7 @@ registerCard('handoff', ({ m, botOf }) => <HandoffLine from={botOf(m.bot_id)} to
 registerCard('dm', ({ m, botOf, chat }) => <DmLine m={m} from={botOf(m.bot_id)} to={botOf(m.meta.to)} here={chat.id} />)
 registerCard('dm_reply', ({ m, botOf, chat, reply }) => m.meta.sent
   ? <div className="sys-line"><Icon name="reply" size={14} className="lead" />{t('已把回信发给 {name}', { name: botOf(m.meta.to)?.name || t('已删除的 Bot') })}
-      {m.meta.chat && m.meta.chat !== chat.id && <> · <button className="link-btn" onClick={() => openChatOrThread(m.meta.chat)}>{t('去看')}</button></>}</div>
+      {m.meta.chat && m.meta.chat !== chat.id && <> · <button className="link-btn" onClick={() => openChatOrThread(m.meta.chat!)}>{t('去看')}</button></>}</div>
   : <DmReply m={m} bot={botOf(m.bot_id)} to={botOf(m.meta.to)} reply={reply} />)
 const botAdmin = ({ m, kind, botOf, chat }: CardProps) => {
   const nb = kind !== 'bot_deleted' ? botOf(m.meta.new_bot ?? m.meta.bot) : undefined
@@ -1006,6 +1027,7 @@ export default function Chat({ onToggleDetails }: { onToggleDetails: () => void 
       if (n) setBelow(b => b + n)
     }
     lastSeen.current = { chat: active, id: last }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, stream?.text, stream?.thinking, floating])
   useEffect(() => { stick.current = true; setBelow(0) }, [active])
   useMessageTarget(active, scroller, stick)

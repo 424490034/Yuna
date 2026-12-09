@@ -130,6 +130,7 @@ function TaskDetail({ id, group }: { id: number; group: boolean }) {
   // 刚做完：再拉一次详情，拿到用时和花费
   useEffect(() => {
     if (info?.status === 'running' && live && live.status !== 'running') fetchTask(id).then(setInfo).catch(() => {})
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live?.status, info?.status])
 
   const tk = info ? withLive(info, live) : null
@@ -147,6 +148,7 @@ function TaskDetail({ id, group }: { id: number; group: boolean }) {
     if (!el || !loaded) return
     if (stick.current === null) stick.current = running
     if (stick.current) el.scrollTop = el.scrollHeight
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [steps, loaded, asks.length])
   const onScroll = () => {
     const el = box.current
@@ -161,7 +163,7 @@ function TaskDetail({ id, group }: { id: number; group: boolean }) {
   }
   const retry = async () => {
     setRetrying(true)
-    try { resumed(await retryTask(id)) } catch (e: any) { notice(e.message) } finally { setRetrying(false) }
+    try { resumed(await retryTask(id)) } catch (e) { notice((e as Error).message) } finally { setRetrying(false) }
   }
 
   // 从卡片页点进来的：回到那张卡（原来在看板上就回看板；手机上右栏占满屏幕，先关掉）
@@ -191,7 +193,7 @@ function TaskDetail({ id, group }: { id: number; group: boolean }) {
       <div className="panel-body task-detail" ref={box} onScroll={onScroll}>
         <div className="td-nav">{back}
           <span className="td-btns">
-            {running && <button className="btn small" onClick={() => api(`/osa/api/tasks/${id}/cancel`, { method: 'POST' }).catch((e: any) => notice(e.message))}>{t('停止')}</button>}
+            {running && <button className="btn small" onClick={() => api(`/osa/api/tasks/${id}/cancel`, { method: 'POST' }).catch((e: Error) => notice(e.message))}>{t('停止')}</button>}
             {canRetry(tk.status) && <button className="btn small" disabled={retrying} onClick={retry}
               title={tk.can_continue ? t('从停下的地方接着做') : t('从头再做一遍')}>{t('重试')}</button>}
           </span></div>
@@ -257,7 +259,7 @@ function TaskInput({ tk, asking, onSent }: { tk: TaskInfo; asking: boolean; onSe
     const s = text.trim()
     if (!s || sending) return
     setSending(true); setErr('')
-    try { onSent(await tellTask(tk.id, s)); setText('') } catch (e: any) { setErr(e.message) } finally { setSending(false) }
+    try { onSent(await tellTask(tk.id, s)); setText('') } catch (e) { setErr((e as Error).message) } finally { setSending(false) }
   }
   return (
     <div className="td-input">

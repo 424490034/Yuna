@@ -35,10 +35,11 @@ export function useLists(providers: Provider[]) {
     try {
       const r = await api<ModelList>(`/osa/api/providers/${name}/models${refresh ? '?refresh=true' : ''}`)
       setLists(l => ({ ...l, [name]: r }))
-    } catch (e: any) {
-      setLists(l => ({ ...l, [name]: { name, ok: false, error: e.message, note: '', models: [], items: [], ts: 0 } }))
+    } catch (e) {
+      setLists(l => ({ ...l, [name]: { name, ok: false, error: (e as Error).message, note: '', models: [], items: [], ts: 0 } }))
     } finally { loading.current.delete(name) }
   }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { providers.forEach(p => { if (!lists[p.name]) load(p.name) }) }, [providers.map(p => p.name).join()])
   return { lists, load }
 }
@@ -108,8 +109,8 @@ function PriceNote() {
   const p = s.prices
   const refresh = async () => {
     setBusy(true)
-    try { const r = await api('/osa/api/prices/refresh', { method: 'POST' }); setSettings(r.settings); toast(r.error ? t('更新失败：{error}', { error: r.error }) : t('单价已更新'), !!r.error) }
-    catch (e: any) { toast(e.message, true) }
+    try { const r = await api<{ settings: S; error?: string }>('/osa/api/prices/refresh', { method: 'POST' }); setSettings(r.settings); toast(r.error ? t('更新失败：{error}', { error: r.error }) : t('单价已更新'), !!r.error) }
+    catch (e) { toast((e as Error).message, true) }
     setBusy(false)
   }
   const when = p.updated ? new Date(p.updated * 1000).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : tc('price', '还没有')
@@ -187,22 +188,22 @@ export function ProviderForm({ name, onDone, presetId, onBack, backLabel }: {
   const test = async () => {
     setBusy('test'); setErr(''); setCheck(null)
     try { setCheck(await api<Check>('/osa/api/providers/check', { method: 'POST', body: { name, base_url: url.trim(), api_key: key.trim() } })) }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
     setBusy('')
   }
   const save = async (extra: object = {}) => {
     setBusy('save'); setErr('')
     try {
-      const r = name ? await api(`/osa/api/providers/${name}`, { method: 'PUT', body: body(extra) }) : await api('/osa/api/providers', { method: 'POST', body: body() })
+      const r = name ? await api<{ settings: S; name: string }>(`/osa/api/providers/${name}`, { method: 'PUT', body: body(extra) }) : await api<{ settings: S; name: string }>('/osa/api/providers', { method: 'POST', body: body() })
       setSettings(r.settings)
       toast(name ? t('已保存') : t('已添加 {name}', { name: title.trim() || preset.title }))
       onDone(r.name)
-    } catch (e: any) { setErr(e.message); setBusy('') }
+    } catch (e) { setErr((e as Error).message); setBusy('') }
   }
   const remove = async () => {
     if (!(await ask(t('删除模型服务“{name}”？它的 API Key 也一起删掉。', { name: old!.title }), { ok: t('删除'), danger: true }))) return
-    try { const r = await api(`/osa/api/providers/${name}`, { method: 'DELETE' }); setSettings(r.settings); toast(t('已删除')); onDone() }
-    catch (e: any) { setErr(e.message) }
+    try { const r = await api<{ settings: S }>(`/osa/api/providers/${name}`, { method: 'DELETE' }); setSettings(r.settings); toast(t('已删除')); onDone() }
+    catch (e) { setErr((e as Error).message) }
   }
   const placeholder = old?.key_source === 'vault' ? t('已保存 {hint}，不改就留空', { hint: old.key_hint })
     : old?.key_source === 'env' ? t('正在用环境变量 {env}，在这里填了优先用这里的', { env: old.key_env })
@@ -250,11 +251,12 @@ type TestResult = { ok: boolean; error?: string; ms?: number; vision?: 'yes' | '
 export function useTest(body: () => object, deps: unknown[]) {
   const [res, setRes] = useState<TestResult | null>(null)
   const [busy, setBusy] = useState(false)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setRes(null), deps)
   const run = async () => {
     setBusy(true); setRes(null)
     try { setRes(await api<TestResult>('/osa/api/models/test', { method: 'POST', body: body() })) }
-    catch (e: any) { setRes({ ok: false, error: e.message }) }
+    catch (e) { setRes({ ok: false, error: (e as Error).message }) }
     setBusy(false)
   }
   return { res, busy, run }
@@ -269,8 +271,8 @@ function RoleCard({ role }: { role: RoleDef }) {
   const info = s.model_info[`${v.provider}/${v.model}`]
   const test = useTest(() => ({ provider: v.provider, model: v.model, role: role.key }), [v.provider, v.model, v.thinking, v.reasoning_effort])
   const save = async (patch: Partial<Role>) => {
-    try { setSettings(await api('/osa/api/settings', { method: 'PUT', body: { roles: { [role.key]: patch } } })); toast(t('已保存，马上生效')) }
-    catch (e: any) { toast(e.message, true) }
+    try { setSettings(await api<S>('/osa/api/settings', { method: 'PUT', body: { roles: { [role.key]: patch } } })); toast(t('已保存，马上生效')) }
+    catch (e) { toast((e as Error).message, true) }
   }
   const vision = test.res?.ok ? test.res.vision : info?.vision === undefined ? undefined : info.vision ? 'yes' : 'no'
   const think = v.thinking === false ? 'off' : v.reasoning_effort || ''
@@ -310,7 +312,8 @@ function ImageModelCard() {
   const s = useStore(x => x.settings) as S
   const [list, setList] = useState<ImageModel[] | null>(null)
   const [edit, setEdit] = useState<ImageModel[]>([])
-  const load = () => api('/osa/api/avatars/models').then(r => { setList(r.models); setEdit(r.edit_models || []) }).catch(() => setList([]))
+  const load = () => api<{ models: ImageModel[]; edit_models?: ImageModel[] }>('/osa/api/avatars/models').then(r => { setList(r.models); setEdit(r.edit_models || []) }).catch(() => setList([]))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [s.providers.map(p => p.name).join()])
   return (
     <div className="role-card">
@@ -331,7 +334,8 @@ type VideoModel = ImageModel & { frames: number; videos: number; seconds: number
 function VideoModelCard() {
   const s = useStore(x => x.settings) as S
   const [list, setList] = useState<VideoModel[] | null>(null)
-  useEffect(() => { api('/osa/api/videos/models').then(r => setList(r.models)).catch(() => setList([])) }, [s.providers.map(p => p.name).join()])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { api<{ models: VideoModel[] }>('/osa/api/videos/models').then(r => setList(r.models)).catch(() => setList([])) }, [s.providers.map(p => p.name).join()])
   return (
     <div className="role-card">
       <ImagePick label={t('视频模型')} field="video_model" cur={s.video_model} list={list} video
@@ -356,7 +360,7 @@ function ImagePick({ label, field, cur, list, note, video }: {
     try {
       setSettings(await api('/osa/api/settings', { method: 'PUT', body: { [field]: { provider, model } } }))
       toast(t('已保存'))
-    } catch (err: any) { toast(err.message, true) }
+    } catch (err) { toast((err as Error).message, true) }
   }
   const chosen = list?.find(m => key(m) === k) || (!k ? auto : null)
   const edit = field === 'image_edit_model'
@@ -392,14 +396,14 @@ function EmbeddingCard() {
   const [idx, setIdx] = useState<{ chunks: number; embedded: number; error: string; embedding: unknown } | null>(null)
   const test = useTest(() => ({ provider: e.provider, model: e.model, kind: 'embedding' }), [e.provider, e.model])
   useEffect(() => {
-    const f = () => api('/osa/api/search/info').then(setIdx).catch(() => {})
+    const f = () => api<{ chunks: number; embedded: number; error: string; embedding: unknown }>('/osa/api/search/info').then(setIdx).catch(() => {})
     f(); const timer = setInterval(f, 4000); return () => clearInterval(timer)
   }, [])
   const save = async (provider: string, model: string) => {
     try {
       setSettings(await api('/osa/api/settings', { method: 'PUT', body: { embedding: { provider, model } } }))
       toast(provider ? t('已保存，后台开始算向量') : t('已关闭，只按关键词找'))
-    } catch (err: any) { toast(err.message, true) }
+    } catch (err) { toast((err as Error).message, true) }
   }
   return (
     <div className="role-card">

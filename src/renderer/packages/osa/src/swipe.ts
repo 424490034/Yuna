@@ -25,6 +25,7 @@ function push(layer: Layer) {
 export function useBack(back: () => void, el?: RefObject<HTMLElement | null>, on = true) {
   const fn = useRef(back)
   fn.current = back
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => on ? push({ back: () => fn.current(), el }) : undefined, [on])
 }
 

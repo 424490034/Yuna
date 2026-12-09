@@ -289,6 +289,7 @@ export function QuickOpenPalette({
 			push(p, recentSet.has(p.replace(/\\/g, '/')));
 		}
 		return out;
+	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [workspaceFiles, recentFilePaths.join('\n'), (gitChangedPaths ?? []).join('\n')]);
 
 	/** 空查询时本地兜底：recent 优先 + 字典序（主进程返回为空时用） */
@@ -662,6 +663,7 @@ export function QuickOpenPalette({
 				fileSearchAbortRef.current = null;
 			}
 		};
+	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open, parsed.mode, parsed.filter, workspaceOpen, searchFiles, (gitChangedPaths ?? []).join('\n'), recentFilePaths.join('\n')]);
 
 	useEffect(() => {

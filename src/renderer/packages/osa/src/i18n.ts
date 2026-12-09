@@ -7,7 +7,7 @@ import en from './locales/en.json'
 export type Lang = 'zh' | 'en'
 
 const detect = (): Lang => (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
-const saved = localStorage.getItem('osa.lang')
+const saved = window.localStorage.getItem('osa.lang')
 export const lang: Lang = saved === 'zh' || saved === 'en' ? saved : detect()
 export const locale = lang === 'en' ? 'en-US' : 'zh-CN'   // 给 toLocaleString 和语音识别用
 document.documentElement.lang = locale
@@ -56,7 +56,7 @@ export function tn(zh: string, vars: Record<string, ReactNode>): ReactNode {
 /** 服务端的语言和这里不一样（换了设备、在设置里改了）：记下来重新加载，所有文字一起换 */
 export function syncLang(server: string | undefined) {
   if ((server === 'zh' || server === 'en') && server !== lang) {
-    localStorage.setItem('osa.lang', server)
+    window.localStorage.setItem('osa.lang', server)
     location.reload()
     return true
   }

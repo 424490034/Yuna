@@ -6,7 +6,7 @@
  */
 
 import type { ToolSet } from 'ai';
-import type { ChannelConfig, InboundMessage } from './types';
+import type { InboundMessage } from './types';
 import type { BotRuntimeProfile } from '../../../aiRuntime/ide/chat/botRuntimeCore';
 import {
   buildBotOrchestrationPromptFragment,

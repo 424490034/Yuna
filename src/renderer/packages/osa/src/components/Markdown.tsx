@@ -7,8 +7,16 @@ import { AUDIO, VIDEO, canPreview, openImage } from './Media'
 import { LinkEmbed, MAX_EMBEDS, isMedia, parseEmbed } from './Embeds'
 import { PageEmbed } from './Applet'
 
-function CodeBlock(props: any) {
-  const { children, ...rest } = props
+// react-markdown 传进来的富文本 AST 节点：只声明这里用到的字段
+type AstNode = {
+  type: string
+  value?: string
+  tagName?: string
+  properties?: Record<string, unknown>
+  children?: AstNode[]
+}
+
+function CodeBlock({ node: _node, children, ...rest }: React.HTMLAttributes<HTMLPreElement> & { node?: AstNode }) {
   const copy = (e: React.MouseEvent) => {
     const pre = (e.currentTarget as HTMLElement).parentElement?.querySelector('code')
     navigator.clipboard?.writeText(pre?.textContent || '')
@@ -20,21 +28,22 @@ function CodeBlock(props: any) {
 
 // 模型常在表格单元格里写 <br> 换行。网页里的 HTML 一律不当真（防注入），只把单独的 <br> 换成真的换行
 function brTags() {
-  const walk = (node: any) => {
+  const walk = (node: AstNode) => {
     if (!node.children) return
-    node.children = node.children.map((c: any) => (c.type === 'html' && /^<br\s*\/?>$/i.test(c.value.trim()) ? { type: 'break' } : c))
+    node.children = node.children.map(c => (c.type === 'html' && !!c.value && /^<br\s*\/?>$/i.test(c.value.trim()) ? { type: 'break' } : c))
     node.children.forEach(walk)
   }
-  return (tree: any) => walk(tree)
+  return (tree: AstNode) => walk(tree)
 }
 
 // 站内的资料库链接（/library/pages/12）在应用里打开；电脑里文件的链接，浏览器看不了的直接下载
 // （App 里开新窗口去下载只会弹出空白窗口，见 Media.tsx）；其余链接开新标签页
 const FILE_LINK = /^\/(api\/)?files\/download$/
-function Link({ node, href, ...p }: any) {
-  const page = href?.match(/^\/library\/pages\/(\d+)$/)
-  const doc = href?.match(/^(?:https?:\/\/[^/]+)?\/p\/([\w-]+)$/)   // 文档（Open Agent Docs 的页面地址）
-  if (page || (doc && (!/^https?:/.test(href) || new URL(href).origin === location.origin))) return <a {...p} href={href} onClick={e => {
+function Link({ node: _node, href, ...p }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { node?: AstNode }) {
+  const h = href || ''
+  const page = h.match(/^\/library\/pages\/(\d+)$/)
+  const doc = h.match(/^(?:https?:\/\/[^/]+)?\/p\/([\w-]+)$/)   // 文档（Open Agent Docs 的页面地址）
+  if (page || (doc && (!/^https?:/.test(h) || new URL(h).origin === location.origin))) return <a {...p} href={href} onClick={e => {
     if (e.metaKey || e.ctrlKey) return
     e.preventDefault(); window.dispatchEvent(new CustomEvent('osa-open-page', { detail: page ? Number(page[1]) : doc![1] }))
   }} />
@@ -55,16 +64,17 @@ const pathOf = (href: string) => {
 const preload = (href: string) => { try { return FILE_LINK.test(new URL(href, location.href).pathname) ? 'none' : 'metadata' } catch { return 'metadata' } }
 
 // 图片限宽限高，点开看大图；![](x.mp4) 这样写的视频直接播放
-function Img({ node, src, alt, ...p }: any) {
+function Img({ node: _node, src, alt, ...p }: React.ImgHTMLAttributes<HTMLImageElement> & { node?: AstNode }) {
   if (typeof src === 'string' && VIDEO.test(pathOf(src))) return <video className="md-video" controls playsInline preload={preload(src)} src={src} />
   return <img {...p} src={src} alt={alt || ''} loading="lazy" onClick={() => src && openImage({ src, name: alt || undefined })} />
 }
 
 // 段落里只有一个链接（一个裸网址，或者一个 [文字](网址)）时返回它，句子里的链接不算
-export function soleLink(node: any): { href: string } | null {
-  const kids = (node?.children || []).filter((c: any) => !(c.type === 'text' && !c.value.trim()))
+export function soleLink(node: AstNode | undefined): { href: string } | null {
+  const kids = (node?.children || []).filter(c => !(c.type === 'text' && !(c.value ?? '').trim()))
   const a = kids.length === 1 && kids[0].type === 'element' && kids[0].tagName === 'a' ? kids[0] : null
-  return a && typeof a.properties?.href === 'string' ? { href: a.properties.href } : null
+  const href = a?.properties?.href
+  return typeof href === 'string' ? { href } : null
 }
 
 // 要展开的链接（按顺序，前 MAX_EMBEDS 个，同一个只展开一次）标上 dataEmbed，显示成卡片或播放器：
@@ -73,12 +83,12 @@ export function soleLink(node: any): { href: string } | null {
 // 代码块、表格里的不管
 const SKIP = ['pre', 'table', 'code']
 function markEmbeds() {
-  return (tree: any) => {
+  return (tree: AstNode) => {
     const seen = new Set<string>()
     const take = (href: string) => (seen.size < MAX_EMBEDS && !seen.has(href) ? (seen.add(href), true) : false)
-    const sole = (node: any) => {
+    const sole = (node: AstNode) => {
       for (const c of node.children || []) {
-        if (c.type !== 'element' || SKIP.includes(c.tagName)) continue
+        if (c.type !== 'element' || SKIP.includes(c.tagName ?? '')) continue
         if (c.tagName !== 'p') { sole(c); continue }
         const one = soleLink(c)
         const path = one ? pathOf(one.href) : ''
@@ -86,21 +96,21 @@ function markEmbeds() {
           c.properties = { ...c.properties, dataEmbed: one.href }
       }
     }
-    const inline = (node: any, out: string[]) => {
+    const inline = (node: AstNode, out: string[]) => {
       for (const c of node.children || []) {
-        if (c.type !== 'element' || SKIP.includes(c.tagName) || c.properties?.dataEmbed) continue
+        if (c.type !== 'element' || SKIP.includes(c.tagName ?? '') || c.properties?.dataEmbed) continue
         const href = c.tagName === 'a' ? c.properties?.href : null
         if (typeof href === 'string' && (isMedia(href) || isPage(href))) out.push(href)   // 站内页面写在句子里也展开（小应用要能直接用）
         else inline(c, out)
       }
       return out
     }
-    const kids: any[] = []
+    const kids: AstNode[] = []
     for (const top of tree.children || []) {
       kids.push(top)
-      if (top.type !== 'element' || SKIP.includes(top.tagName)) continue
-      sole({ children: [top] })
-      for (const href of inline({ children: [top] }, []))
+      if (top.type !== 'element' || SKIP.includes(top.tagName ?? '')) continue
+      sole({ type: 'root', children: [top] })
+      for (const href of inline({ type: 'root', children: [top] }, []))
         if (take(href)) kids.push({ type: 'element', tagName: 'p', properties: { dataEmbed: href }, children: [] })
     }
     tree.children = kids
@@ -108,9 +118,9 @@ function markEmbeds() {
 }
 
 // 单独一段的音频、视频链接换成播放器，链接留在下面；标了 dataEmbed 的换成卡片或嵌入
-function Para({ node, children, ...p }: any) {
+function Para({ node, children, ...p }: React.HTMLAttributes<HTMLParagraphElement> & { node?: AstNode }) {
   if (node?.properties?.dataEmbed) {
-    const href = node.properties.dataEmbed
+    const href = node.properties.dataEmbed as string
     if (isPage(href)) return <PageEmbed href={href} fallback={<p {...p}>{children}</p>} />
     return <LinkEmbed href={href} fallback={<p {...p}>{children}</p>} />
   }
@@ -122,7 +132,7 @@ function Para({ node, children, ...p }: any) {
 }
 
 // 表格比正文宽时横向滑动。还有没露出来的列，就把那一侧渐隐（styles.css 的 .md-table），不然看不出能滑
-function Table({ node, ...p }: any) {
+function Table({ node: _node, ...p }: React.TableHTMLAttributes<HTMLTableElement> & { node?: AstNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState('')
   const check = () => {

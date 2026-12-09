@@ -33,9 +33,9 @@ export function PageBody({ format, content, rawUrl, applet }: { format: string; 
 export default function Library() {
   const pageId = useStore(s => s.libraryPage)
   const docs = useStore(s => !!s.settings?.docs?.configured)
-  const [saved, setTab] = useState(() => localStorage.getItem('osa.libtab') || 'docs')
+  const [saved, setTab] = useState(() => window.localStorage.getItem('osa.libtab') || 'docs')
   const tab = saved === 'docs' && !docs ? 'pages' : saved
-  useEffect(() => localStorage.setItem('osa.libtab', saved), [saved])
+  useEffect(() => window.localStorage.setItem('osa.libtab', saved), [saved])
   const page = useRef<HTMLElement>(null)
   useBack(() => openLibrary(), page, !!pageId)   // 页面 → 资料库列表
   if (typeof pageId === 'string') return <main className="chat library doc-page" ref={page}><Suspense fallback={loading}><DocView id={pageId} /></Suspense></main>
@@ -69,7 +69,7 @@ export function useSearch(kind: 'page' | 'memory', botId?: number) {
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   useEffect(() => {
     if (!q.trim()) { setHits(null); return }
-    const timer = setTimeout(() => api(`/osa/api/search?kind=${kind}&q=${encodeURIComponent(q)}${botId ? `&bot_id=${botId}` : ''}`)
+    const timer = setTimeout(() => api<{ hits: SearchHit[] }>(`/osa/api/search?kind=${kind}&q=${encodeURIComponent(q)}${botId ? `&bot_id=${botId}` : ''}`)
       .then(r => setHits(r.hits)).catch(() => setHits([])), 250)
     return () => clearTimeout(timer)
   }, [q, kind, botId])
@@ -79,7 +79,7 @@ export function useSearch(kind: 'page' | 'memory', botId?: number) {
 function Pages() {
   const [list, setList] = useState<Page[] | null>(null)
   const { q, setQ, hits } = useSearch('page')
-  const load = () => api('/osa/api/pages').then(setList)
+  const load = () => api<Page[]>('/osa/api/pages').then(setList)
   useEffect(() => {
     load()
     window.addEventListener('osa-pages', load)
@@ -121,17 +121,18 @@ function PageView({ id }: { id: number }) {
   const [rename, setRename] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   // 以前的 Markdown 页面搬进文档了：服务端回 {moved: 文档编号}
-  const load = () => api(`/osa/api/pages/${id}`).then(x => (x.moved ? openLibrary(x.moved) : setP(x))).catch((e: any) => setErr(e.message))
+  const load = () => api<Page & { moved?: number }>(`/osa/api/pages/${id}`).then(x => (x.moved ? openLibrary(x.moved) : setP(x))).catch((e: Error) => setErr(e.message))
   useEffect(() => {
     load()
     window.addEventListener('osa-pages', load)
     return () => window.removeEventListener('osa-pages', load)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
-  const patch = async (body: any) => { setP(await api(`/osa/api/pages/${id}`, { method: 'PATCH', body }).then(x => ({ ...p!, ...x }))) }
+  const patch = async (body: Partial<Page>) => { setP(await api<Partial<Page>>(`/osa/api/pages/${id}`, { method: 'PATCH', body }).then(x => ({ ...p!, ...x }))) }
   const share = async (on: boolean) => {
-    const x = await api(`/osa/api/pages/${id}/share`, { method: 'POST', body: { on } })
+    const x = await api<Page>(`/osa/api/pages/${id}/share`, { method: 'POST', body: { on } })
     setP({ ...p!, ...x })
-    if (on) copy(x.share_token)
+    if (on) copy(x.share_token!)
   }
   const copy = (token: string) => { navigator.clipboard?.writeText(shareUrl(token)); setCopied(true); setTimeout(() => setCopied(false), 1500) }
   const del = async () => {
@@ -173,7 +174,7 @@ function PageView({ id }: { id: number }) {
 export function SharedPage({ token }: { token: string }) {
   const [p, setP] = useState<{ title: string; format: string; content: string; updated: number; bot?: { name: string; avatar: Avatar } } | null>(null)
   const [err, setErr] = useState('')
-  useEffect(() => { api(`/osa/api/shared/${token}`).then(x => { setP(x); document.title = x.title }).catch((e: any) => setErr(e.message)) }, [token])
+  useEffect(() => { api<{ title: string; format: string; content: string; updated: number; bot?: { name: string; avatar: Avatar } }>(`/osa/api/shared/${token}`).then(x => { setP(x); document.title = x.title }).catch((e: Error) => setErr(e.message)) }, [token])
   if (err) return <div className="shared"><div className="shared-empty">{err}</div></div>
   if (!p) return <div className="loading"><Logo size={28} /></div>
   return (
@@ -198,9 +199,10 @@ function Files() {
   const input = useRef<HTMLInputElement>(null)
   const load = async (p = path, start = false) => {
     setErr('')
-    try { const d: FileListing = await api(`/osa/api/files?path=${encodeURIComponent(p)}${start ? '&start=1' : ''}`); setData(d); setPath(d.path) }
-    catch (e: any) { setErr(e.message) }
+    try { const d = await api<FileListing>(`/osa/api/files?path=${encodeURIComponent(p)}${start ? '&start=1' : ''}`); setData(d); setPath(d.path) }
+    catch (e) { setErr((e as Error).message) }
   }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [])
   const intro = t('文件是 Bot 用的那台电脑（{pc}）工作文件夹里的东西：它下载、生成的文件，你上传给它的文件。换了电脑，这里看到的也跟着换。', { pc: PC_NAMES[pc] || t('电脑') })
 
@@ -227,7 +229,7 @@ function Files() {
   }
   const del = async (e: FileEntry) => {
     if (!(await ask(e.dir ? t('删除文件夹「{name}」？里面的东西会一起删掉。', { name: e.name }) : t('删除文件「{name}」？', { name: e.name }), { ok: t('删除'), danger: true }))) return
-    try { await api(`/osa/api/files?path=${encodeURIComponent(e.path)}`, { method: 'DELETE' }); load() } catch (x: any) { setErr(x.message) }
+    try { await api(`/osa/api/files?path=${encodeURIComponent(e.path)}`, { method: 'DELETE' }); load() } catch (x) { setErr((x as Error).message) }
   }
   const pin = async (e: FileEntry, on: boolean) => { await api('/osa/api/files/pin', { method: 'POST', body: { path: e.path, on } }); load() }
   const pinned = new Set(data.pins.map(x => x.path))

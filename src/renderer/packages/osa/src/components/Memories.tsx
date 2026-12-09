@@ -30,11 +30,12 @@ export function MemoryPanel({ bot }: { bot: Bot }) {
   const [showDigest, setShowDigest] = useState(false)
   const [err, setErr] = useState('')
   const { q, setQ, hits } = useSearch('memory', bot.id)
-  const load = () => api(`/osa/api/bots/${bot.id}/memories`).then(setList).catch((e: any) => setErr(e.message))
+  const load = () => api<MemoryList>(`/osa/api/bots/${bot.id}/memories`).then(setList).catch((e: Error) => setErr(e.message))
   useEffect(() => {
     load()
     window.addEventListener('osa-memories', load)
     return () => window.removeEventListener('osa-memories', load)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id])
 
   if (adding) return <MemoryEditor bot={bot} onDone={() => { setAdding(false); load() }} />
@@ -81,7 +82,7 @@ function Consolidate({ onChange }: { onChange: () => void }) {
   const [note, setNote] = useState('')
   const [err, setErr] = useState('')
   const poll = useRef<number | undefined>(undefined)
-  const refresh = () => api('/osa/api/memories/consolidate').then(setSt).catch(() => {})
+  const refresh = () => api<RunStatus>('/osa/api/memories/consolidate').then(setSt).catch(() => {})
   useEffect(() => {
     refresh()
     window.addEventListener('osa-memories', refresh)
@@ -91,9 +92,9 @@ function Consolidate({ onChange }: { onChange: () => void }) {
     setBusy(true); setErr(''); setNote('')
     poll.current = window.setInterval(refresh, 400)
     try {
-      const r = await api('/osa/api/memories/consolidate', { method: 'POST' })
+      const r = await api<{ changed?: number; digest?: boolean }>('/osa/api/memories/consolidate', { method: 'POST' })
       setNote(r.changed ? t('整理完了，改了 {n} 条', { n: r.changed }) : r.digest ? t('整理完了，没有要改的；写了一条每日摘要') : t('整理完了，没有要改的'))
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
     clearInterval(poll.current); setBusy(false); refresh(); onChange()
   }
   const undo = async () => {
@@ -101,7 +102,7 @@ function Consolidate({ onChange }: { onChange: () => void }) {
     try {
       await api('/osa/api/memories/consolidate/undo', { method: 'POST' })
       setNote(t('已撤销，记忆回到整理前的样子'))
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
     setBusy(false); refresh(); onChange()
   }
   const running = busy || !!st?.running
@@ -149,12 +150,12 @@ export function MemoryItem({ m, bot, onChange }: { m: Memory; bot?: Bot; onChang
       if (m.kind === 'note') Object.assign(body, { until: until || null, pinned })
       await api(`/osa/api/memories/${m.id}`, { method: 'PATCH', body })
       setEdit(false); onChange()
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
   }
   const pin = async (e: React.MouseEvent) => {
     e.stopPropagation()
     try { await api(`/osa/api/memories/${m.id}`, { method: 'PATCH', body: { pinned: !m.pinned } }); onChange() }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
   }
   const del = async (e?: React.MouseEvent) => {
     e?.stopPropagation()
@@ -203,7 +204,7 @@ function MemoryEditor({ bot, onDone }: { bot: Bot; onDone: () => void }) {
   const [err, setErr] = useState('')
   const save = async () => {
     try { await api(`/osa/api/bots/${bot.id}/memories`, { method: 'POST', body: { text, shared } }); onDone() }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
   }
   return (
     <div>
@@ -226,8 +227,8 @@ function ImportMemories({ bot, onDone }: { bot: Bot; onDone: () => void }) {
   const [copied, setCopied] = useState(false)
   const run = async () => {
     setBusy(true); setErr('')
-    try { setDone(await api(`/osa/api/bots/${bot.id}/memories/import`, { method: 'POST', body: { text } })) }
-    catch (e: any) { setErr(e.message) }
+    try { setDone(await api<Memory[]>(`/osa/api/bots/${bot.id}/memories/import`, { method: 'POST', body: { text } })) }
+    catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
   const shared = done?.filter(m => m.shared).length

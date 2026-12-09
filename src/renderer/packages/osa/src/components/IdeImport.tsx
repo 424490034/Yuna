@@ -67,8 +67,8 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
         })
         const data = await r.json().catch(() => null)
         if (live) setSnap(data)
-      } catch (e: any) {
-        if (live) setSnap({ ok: false, error: e.message })
+      } catch (e) {
+        if (live) setSnap({ ok: false, error: (e as Error).message })
       }
     })()
     return () => { live = false }
@@ -193,10 +193,10 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
     try {
       const name = useGateway ? await importViaGateway(p) : await importDirect(p)
       const v = { provider: name, model }
-      setSettings(await api('/osa/api/settings', { method: 'PUT', body: { roles: { router: v, worker: v, reviewer: v, filter: v } } }))
+      setSettings(await api<S>('/osa/api/settings', { method: 'PUT', body: { roles: { router: v, worker: v, reviewer: v, filter: v } } }))
       onDone(name)
-    } catch (e: any) {
-      toast(e.message, true)
+    } catch (e) {
+      toast((e as Error).message, true)
       setBusy(false)
     }
   }

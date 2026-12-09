@@ -19,14 +19,14 @@ export type AppView = {
 
 const PROTOCOL = '2026-01-26'
 
-type Msg = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: any; result?: any; error?: any }
+type Msg = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown }
 
 export function attachMcpApp(frame: HTMLIFrameElement, view: AppView, botId: number | null, onHeight: (h: number) => void) {
   let ready = false
   let seq = 0
   const base = osaUrl(`/api/mcp-apps/${encodeURIComponent(view.app)}`)
   const send = (m: Omit<Msg, 'jsonrpc'>) => frame.contentWindow?.postMessage({ jsonrpc: '2.0', ...m }, '*')
-  const notify = (method: string, params: any = {}) => ready && send({ method, params })
+  const notify = (method: string, params: Record<string, unknown> = {}) => ready && send({ method, params })
   const context = () => ({
     toolInfo: { tool: { name: view.tool, inputSchema: { type: 'object' } } },
     theme: isDark() ? 'dark' : 'light',
@@ -38,7 +38,7 @@ export function attachMcpApp(frame: HTMLIFrameElement, view: AppView, botId: num
   })
 
   // 界面发来的请求：只做这几件事，别的一律“没有这个方法”
-  const handle = async (method: string, p: any): Promise<any> => {
+  const handle = async (method: string, p: Record<string, unknown> | undefined): Promise<unknown> => {
     switch (method) {
       case 'ui/initialize':
         return {
@@ -52,7 +52,8 @@ export function attachMcpApp(frame: HTMLIFrameElement, view: AppView, botId: num
       case 'resources/read':
         return api(`${base}/read`, { method: 'POST', body: { uri: p?.uri } })
       case 'ui/message': {   // 替用户给 Bot 发消息：只取文字
-        const text = (Array.isArray(p?.content) ? p.content : [p?.content]).filter((c: any) => c?.type === 'text').map((c: any) => c.text).join('\n')
+        const content = Array.isArray(p?.content) ? p.content : [p?.content]
+        const text = (content as Array<{ type?: string; text?: string }>).filter(c => c?.type === 'text').map(c => c.text).join('\n')
         await api(`${base}/say`, { method: 'POST', body: { text, bot_id: botId } })
         return {}
       }
@@ -79,7 +80,7 @@ export function attachMcpApp(frame: HTMLIFrameElement, view: AppView, botId: num
         notify('ui/notifications/tool-input', { arguments: view.input || {} })
         notify('ui/notifications/tool-result', view.result || { content: [] })
       } else if (d.method === 'ui/notifications/size-changed' && typeof d.params?.height === 'number') {
-        onHeight(d.params.height)
+        onHeight(d.params.height as number)
       } else if (d.method === 'notifications/message') {
         console.debug(`[${view.app}]`, d.params?.data ?? d.params)
       }
@@ -87,8 +88,8 @@ export function attachMcpApp(frame: HTMLIFrameElement, view: AppView, botId: num
     }
     try {
       send({ id: d.id, result: await handle(d.method, d.params) })
-    } catch (err: any) {
-      send({ id: d.id, error: { code: err?.code ?? -32000, message: err?.message || String(err) } })
+    } catch (err) {
+      send({ id: d.id, error: { code: (err as { code?: number })?.code ?? -32000, message: (err as Error)?.message || String(err) } })
     }
   }
   window.addEventListener('message', onMessage)

@@ -17,19 +17,20 @@ export function Projects({ onClose, onChanged }: { onClose: () => void; onChange
   const [err, setErr] = useState('')
   const [edit, setEdit] = useState<Project | 'new' | null>(null)
   const [mem, setMem] = useState<number | null>(null)   // 展开了哪个项目的记忆
-  const load = async () => { try { setList(await fetchProjects()); setErr('') } catch (e: any) { setErr(e.message) } }
+  const load = async () => { try { setList(await fetchProjects()); setErr('') } catch (e) { setErr((e as Error).message) } }
   useEffect(() => { load() }, [])
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') edit ? setEdit(null) : onClose() }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (edit) setEdit(null); else onClose() } }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [edit])
   const remove = async (p: Project) => {
     const text = p.count
       ? t('删除项目“{name}”？它下面的 {n} 张卡会留下，变成不属于项目；项目记忆一起删掉。', { name: p.name, n: p.count })
       : t('删除项目“{name}”？项目记忆一起删掉。', { name: p.name })
     if (!await ask(text, { ok: t('删除'), danger: true })) return
-    try { await deleteProject(p.id); await load(); onChanged() } catch (e: any) { setErr(e.message) }
+    try { await deleteProject(p.id); await load(); onChanged() } catch (e) { setErr((e as Error).message) }
   }
   const saved = async () => { setEdit(null); await load(); onChanged() }
 
@@ -92,7 +93,7 @@ function ProjectForm({ p, onCancel, onSaved }: { p: Project | null; onCancel: ()
       if (p) { const { key: _, ...rest } = body; await patchProject(p.id, rest) }
       else await createProject(body)
       onSaved()
-    } catch (e: any) { setErr(e.message); setBusy(false) }
+    } catch (e) { setErr((e as Error).message); setBusy(false) }
   }
   return <>
     <div className="bd-new-row">
@@ -122,17 +123,18 @@ function ProjectMemories({ p }: { p: Project }) {
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   // 项目记忆都是“记下的事”：旧数据没有 kind 的按 note 算，才能设截止日、置顶
-  const load = () => fetchProjectMemories(p.id).then(r => setList(r.map(m => ({ ...m, kind: m.kind || 'note' })))).catch((e: any) => setErr(e.message))
+  const load = () => fetchProjectMemories(p.id).then(r => setList(r.map(m => ({ ...m, kind: m.kind || 'note' })))).catch((e: Error) => setErr(e.message))
   useEffect(() => {
     load()
     window.addEventListener('osa-memories', load)
     return () => window.removeEventListener('osa-memories', load)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.id])
   const add = async () => {
     if (!text.trim()) return
     setBusy(true); setErr('')
     try { await addProjectMemory(p.id, { text: text.trim(), ...(until ? { until } : {}) }); setText(''); setUntil(''); await load() }
-    catch (e: any) { setErr(e.message) }
+    catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
   const pinned = (list || []).filter(m => m.pinned), rest = (list || []).filter(m => !m.pinned)

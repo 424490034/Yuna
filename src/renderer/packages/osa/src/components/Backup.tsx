@@ -19,7 +19,7 @@ const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(
 export default function Backup() {
   const [info, setInfo] = useState<Info | null>(null)
   const demo = useStore(s => !!s.settings?.security?.demo)
-  const load = () => api('/osa/api/backup').then(setInfo)
+  const load = () => api<Info>('/osa/api/backup').then(setInfo)
   useEffect(() => { load() }, [])
   if (demo) return <p className="muted">{t('演示服务器上不能导出或恢复备份')}</p>
   if (!info) return <div className="muted">{t('加载中…')}</div>
@@ -53,7 +53,7 @@ function Export({ info }: { info: Info }) {
       setDone(t('已下载 {name}（{size} MB）。口令请另外记好，忘了就打不开。', { name, size: (blob.size / 1024 / 1024).toFixed(1) }) +
         (bad ? ' ' + t('有 {n} 个密钥解不开（主密钥换过），没有带上。', { n: bad }) : ''))
       setP1(''); setP2('')
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
   return (
@@ -90,7 +90,7 @@ function Restore({ info, onChange }: { info: Info; onChange: () => void }) {
       const r = await fetch('/osa/api/backup/restore', { method: 'PUT', headers: { 'x-passphrase': b64(pass) }, body: file })
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || t('上传失败（{status}）', { status: r.status }))
       setPass(''); setFile(null); onChange()
-    } catch (e: any) { setErr(e.message) }
+    } catch (e) { setErr((e as Error).message) }
     setBusy('')
   }
   const cancel = async () => { await api('/osa/api/backup/restore', { method: 'DELETE' }); onChange() }
@@ -102,13 +102,13 @@ function Restore({ info, onChange }: { info: Info; onChange: () => void }) {
       const t0 = Date.now()
       for (;;) {   // 等服务重启回来：started 变了就是新进程
         await new Promise(r => setTimeout(r, 1500))
-        try { const x = await api('/osa/api/backup'); if (x.started !== info.started) break } catch { /* 还在重启 */ }
+        try { const x = await api<Info>('/osa/api/backup'); if (x.started !== info.started) break } catch { /* 还在重启 */ }
         if (Date.now() - t0 > 90_000) {
           setBusy(''); setErr(t('服务没有自动起来：手动启动它，启动时会换上备份。')); return
         }
       }
       location.href = '/'
-    } catch (e: any) { setErr(e.message); setBusy('') }
+    } catch (e) { setErr((e as Error).message); setBusy('') }
   }
   return (
     <section className="bk-box">

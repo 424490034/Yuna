@@ -2293,6 +2293,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			contextMeter: sharedComposerProps.computeContextMeter?.([]) ?? null,
 			cost: sharedComposerProps.composerCost ?? null,
 		};
+	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [
 		hasConversation,
 		currentId,

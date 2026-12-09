@@ -9,7 +9,7 @@ const KEY = 'osa.theme'
 const system = matchMedia('(prefers-color-scheme: dark)')
 
 export function themePref(): ThemePref {
-  try { const v = localStorage.getItem(KEY); if (v === 'light' || v === 'dark') return v } catch { /* 无痕窗口 */ }
+  try { const v = window.localStorage.getItem(KEY); if (v === 'light' || v === 'dark') return v } catch { /* 无痕窗口 */ }
   return 'system'
 }
 
@@ -28,7 +28,7 @@ function apply() {
 }
 
 export function setThemePref(pref: ThemePref, fromIde = false) {
-  try { pref === 'system' ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, pref) } catch { /* 无痕窗口 */ }
+  try { if (pref === 'system') window.localStorage.removeItem(KEY); else window.localStorage.setItem(KEY, pref) } catch { /* 无痕窗口 */ }
   desktop?.setTheme?.(pref === 'system' ? null : pref)
   apply()
   if (!fromIde) syncColorModeToIde(pref)   // Electron 里和 IDE 外观是同一套：改这边，IDE 那边跟着变
@@ -67,7 +67,7 @@ export type BubblePref = 'flat' | 'bubbles'
 const BUBBLE_KEY = 'osa.bubbles'
 
 export function bubblePref(): BubblePref {
-  try { if (localStorage.getItem(BUBBLE_KEY) === 'bubbles') return 'bubbles' } catch { /* 无痕窗口 */ }
+  try { if (window.localStorage.getItem(BUBBLE_KEY) === 'bubbles') return 'bubbles' } catch { /* 无痕窗口 */ }
   return 'flat'
 }
 
@@ -78,6 +78,6 @@ function applyBubbles() {
 }
 
 export function setBubblePref(pref: BubblePref) {
-  try { pref === 'flat' ? localStorage.removeItem(BUBBLE_KEY) : localStorage.setItem(BUBBLE_KEY, pref) } catch { /* 无痕窗口 */ }
+  try { if (pref === 'flat') window.localStorage.removeItem(BUBBLE_KEY); else window.localStorage.setItem(BUBBLE_KEY, pref) } catch { /* 无痕窗口 */ }
   applyBubbles()
 }
