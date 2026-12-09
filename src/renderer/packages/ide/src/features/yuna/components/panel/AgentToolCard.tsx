@@ -330,7 +330,11 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 			{expanded && (
 				<div className="ref-tool-card-body">
 					{segment.name === 'ask' ? (
-						<AskToolResult result={resultText} pending={!hasResult} />
+						<AskToolResult
+							result={resultText}
+							pending={!hasResult}
+							html={typeof segment.args.html === 'string' ? segment.args.html : undefined}
+						/>
 					) : writeContent !== undefined ? (
 						<AgentWriteCard
 							path={writePath}

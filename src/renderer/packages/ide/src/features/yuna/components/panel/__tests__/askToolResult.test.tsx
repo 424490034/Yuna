@@ -70,6 +70,48 @@ describe('AskToolResult', () => {
 	});
 });
 
+describe('AskToolResult with original form', () => {
+	it('按原始表单回显题目与选中项标签', () => {
+		render(
+			<I18nProvider>
+				<AskToolResult
+					pending={false}
+					html={`
+						<form>
+							<fieldset><legend>数据库</legend>
+								<label><input type="radio" name="db" value="sqlite"> SQLite</label>
+								<label><input type="radio" name="db" value="pg"> PostgreSQL</label>
+							</fieldset>
+							<label>部署环境 <input type="text" name="env"></label>
+						</form>
+					`}
+					result={'User answers:\n{\n  "db": "sqlite",\n  "env": "prod"\n}'}
+				/>
+			</I18nProvider>,
+		);
+		expect(screen.getByText('数据库')).toBeInTheDocument();
+		expect(screen.getByText('SQLite')).toBeInTheDocument();
+		expect(screen.getByText('部署环境')).toBeInTheDocument();
+		expect(screen.getByText('prod')).toBeInTheDocument();
+		// info 题目还原后不再回显原始字段名
+		expect(screen.queryByText('db')).not.toBeInTheDocument();
+	});
+
+	it('表单无法还原时回退字段名回显', () => {
+		render(
+			<I18nProvider>
+				<AskToolResult
+					pending={false}
+					html={'<p>no form here</p>'}
+					result={'User answers:\n{\n  "db": "sqlite"\n}'}
+				/>
+			</I18nProvider>,
+		);
+		expect(screen.getByText('db')).toBeInTheDocument();
+		expect(screen.getByText('sqlite')).toBeInTheDocument();
+	});
+});
+
 describe('buildAskQuestionText', () => {
 	it('按命名字段顺序拼接问题', () => {
 		const request = makeRequest(`
