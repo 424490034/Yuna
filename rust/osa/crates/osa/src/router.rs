@@ -6,8 +6,8 @@ use crate::dm::{self, Turn};
 use crate::registry::{self, Call, Out, PostFn, ROUTER};
 use crate::task::{Handoff, NewTask, Task};
 use crate::{
-    approvals, assets, board, botadmin, bots, catalog, config, dsml, groups, i18n, mcp_hub, media, memories, memory, providers, py,
-    routines, security, server, skills, tasklog, taskstore, worker,
+    approvals, assets, board, botadmin, bots, catalog, config, dialect, dsml, groups, i18n, mcp_hub, media, memories, memory,
+    providers, py, routines, security, server, skills, tasklog, taskstore, worker,
 };
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
@@ -334,6 +334,12 @@ impl Router {
     ) -> anyhow::Result<(String, String, Vec<(String, String, String)>)> {
         let tools = self.tools(ctx);
         let cid = ctx.chat["id"].as_i64();
+        // 部分模型家族不回看原生 tool 消息历史（会重复 dispatch / 重复调用）：
+        // 历史按方言形状改写成文本（IDE 同款方言表，见 dialect 模块）
+        let dialect = dialect::resolve(model);
+        if let Some(d) = dialect {
+            dialect::flatten_tool_history(msgs, d);
+        }
         let make = |msgs: &[Value]| {
             let mut body = json!({"model": model, "messages": msgs, "stream": true, "stream_options": {"include_usage": true}});
             if use_tools {
@@ -395,6 +401,7 @@ impl Router {
             if !dc.is_empty() {
                 content.push_str(dc);
                 let n = dsml::visible(&content);
+                let n = dialect.map_or(n, |d| n.min(dialect::visible(&content, d)));
                 if n > sent {
                     self.emit(json!({"type": "stream", "sid": sid, "delta": &content[sent..n]}), cid);
                     sent = n;
@@ -426,6 +433,16 @@ impl Router {
             },
         );
         let (content, leaked) = dsml::split(&content);
+        // 方言形状的正文泄漏调用（模型模仿历史改写格式）：认出来当真的调用
+        let (content, leaked) = match dialect {
+            Some(d) => {
+                let (clean, more) = dialect::split(&content, d);
+                let mut all = leaked;
+                all.extend(more);
+                (clean, all)
+            }
+            None => (content, leaked),
+        };
         if content.len() > sent {
             self.emit(json!({"type": "stream", "sid": sid, "delta": &content[sent..]}), cid);
         }
@@ -433,7 +450,13 @@ impl Router {
         let out = if !calls.is_empty() {
             calls
         } else if use_tools {
-            leaked.into_iter().map(|l| (l.id, l.name, l.args)).collect()
+            // 只认当前真实可用的工具名，避免把正文里讲的示例标记当成调用
+            let known: Vec<&str> = tools.iter().filter_map(|s| s["function"]["name"].as_str()).collect();
+            leaked
+                .into_iter()
+                .filter(|l| known.contains(&l.name.as_str()))
+                .map(|l| (l.id, l.name, l.args))
+                .collect()
         } else {
             vec![]
         };
@@ -727,20 +750,21 @@ impl Router {
                     None => String::new(),
                 };
                 if handoff.is_some() {
-                    return format!("已派发任务 #{}{on_card}，做完后结果会自动交给 {to_name}", task.id).into();
+                    return format!("已派发任务 #{}{on_card}，做完后结果会自动交给 {to_name}。本轮已派发 {} 个任务；没有别的要做的就用文字向用户交代，不要重复派发同一个任务。", task.id, ctx.turn_tasks.len()).into();
                 }
                 if let Some(r) = task.st.lock().reply.clone() {
-                    return format!("已派发任务 #{}{on_card}，做完后结果会自动发给 {}", task.id, dm::name_of(Some(r.bot))).into();
+                    return format!("已派发任务 #{}{on_card}，做完后结果会自动发给 {}。本轮已派发 {} 个任务；没有别的要做的就用文字向用户交代，不要重复派发同一个任务。", task.id, dm::name_of(Some(r.bot)), ctx.turn_tasks.len()).into();
                 }
                 if let Some(m) = mac {
                     return format!(
-                        "已派发任务 #{}{on_card}，在用户的 Mac「{}」上做（开始前会先请用户确认）",
+                        "已派发任务 #{}{on_card}，在用户的 Mac「{}」上做（开始前会先请用户确认）。本轮已派发 {} 个任务；没有别的要做的就用文字向用户交代，不要重复派发同一个任务。",
                         task.id,
-                        py::str_of(&m["name"])
+                        py::str_of(&m["name"]),
+                        ctx.turn_tasks.len()
                     )
                     .into();
                 }
-                format!("已派发任务 #{}{on_card}", task.id).into()
+                format!("已派发任务 #{}{on_card}。本轮已派发 {} 个任务；没有别的要做的就用文字向用户交代，不要重复派发同一个任务。", task.id, ctx.turn_tasks.len()).into()
             }
             "message_bot" => {
                 let to = bots::by_name(&s("to"));

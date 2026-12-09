@@ -174,7 +174,9 @@ impl Host {
             (s.width, s.height)
         };
         let mut cmd = tokio::process::Command::new(py_exe);
-        cmd.arg("-I").arg(&f).env_clear().envs(clean_env());
+        // info -X utf8：中文 Windows 上管道默认 GBK，页面文本有 GBK 外字符时 print 直接 UnicodeEncodeError；
+        // -I 隔离模式会忽略 PYTHONUTF8 环境变量，所以必须用命令行旗标
+        cmd.arg("-X").arg("utf8").arg("-I").arg(&f).env_clear().envs(clean_env());
         cmd.env("OSA_CDP_PROFILE", &self.profile)
             .env("OSA_CDP_CHROME", chrome_path().unwrap_or_default())
             .env("OSA_CDP_SIZE", format!("{w},{}", h + 90))

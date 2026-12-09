@@ -4,7 +4,7 @@ use crate::computer::tools as ctools;
 use crate::registry::{self, Call, Out, WORKER};
 use crate::task::Task;
 use crate::tasklog::{self, Log, StepRef};
-use crate::{approvals, bots, config, dsml, i18n, memories, memory, providers, py, router, taskstore, watchdog};
+use crate::{approvals, bots, config, dialect, dsml, i18n, memories, memory, providers, py, router, taskstore, watchdog};
 use futures::future::join_all;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -127,6 +127,7 @@ pub async fn reply(
         if !dc.is_empty() {
             content.push_str(dc);
             let n = dsml::visible(&content);
+            let n = dialect::resolve(model).map_or(n, |d| n.min(dialect::visible(&content, d)));
             if n > sent {
                 let piece = content[sent..n].to_string();
                 say(&piece, &think, &mut text);
@@ -159,13 +160,25 @@ pub async fn reply(
         },
     );
     let (content, leaked) = dsml::split(&content);
+    // 方言形状的正文泄漏调用（模型模仿历史改写格式）：认出来当真的调用
+    let (content, leaked) = match dialect::resolve(model) {
+        Some(d) => {
+            let (clean, more) = dialect::split(&content, d);
+            let mut all = leaked;
+            all.extend(more);
+            (clean, all)
+        }
+        None => (content, leaked),
+    };
     if content.len() > sent {
         let piece = content[sent..].to_string();
         say(&piece, &think, &mut text);
     }
     let has_tools = tools.is_some_and(|t| !t.is_empty());
     if calls.is_empty() && has_tools {
-        for (k, l) in leaked.into_iter().enumerate() {
+        // 只认当前真实可用的工具名，避免把正文里讲的示例标记当成调用
+        let known: Vec<&str> = tools.into_iter().flatten().filter_map(|s| s["function"]["name"].as_str()).collect();
+        for (k, l) in leaked.into_iter().filter(|l| known.contains(&l.name.as_str())).enumerate() {
             calls.insert(k as i64, (l.id, l.name, l.args));
         }
     }
@@ -221,7 +234,12 @@ async fn call_tool(
         Err(e) => return (format!("工具出错：{e}"), "error".into()),
     };
     let progress = |text: String| {
-        task.st.lock().last_action = text.clone();
+        {
+            let mut s = task.st.lock();
+            s.last_action = text.clone();
+            // 排队等电脑、等浏览器窗口这类“有动静”的状态也算进展：Watchdog 只该杀真正卡死的任务
+            s.last_progress = py::now();
+        }
         log.update(step, Some(&text), None);
         router::progress(task);
     };
@@ -289,7 +307,70 @@ async fn run_tool(
             }
             match registry::available(name, WORKER, env) {
                 Some(t) => t,
-                None => return ("未知工具".into(), "error".into()),
+                None => {
+                    // 模型有时给工具名加不存在的前缀（mcp__、memory__、应用__；受 system prompt 的“应用__工具”约定影响）。
+                    // 对齐 omp 的做法：按 __ 边界逐段重铸候选名，唯一命中才采纳（歧义不猜），命中后按规范名执行。
+                    let mut candidates: Vec<String> = vec![];
+                    if name.contains("__") {
+                        let parts: Vec<&str> = name.split("__").collect();
+                        for i in 1..parts.len() {
+                            let candidate = parts[i..].join("__");
+                            if !candidate.is_empty() && registry::available(&candidate, WORKER, env).is_some() {
+                                candidates.push(candidate);
+                            }
+                        }
+                        // 电脑工具不在 registry（走 ctools）：也认作候选
+                        for i in 1..parts.len() {
+                            let candidate = parts[i..].join("__");
+                            if !candidate.is_empty() && ctools::is_name(&candidate) && !candidates.contains(&candidate) {
+                                candidates.push(candidate);
+                            }
+                        }
+                    }
+                    match candidates.as_slice() {
+                        [one] => {
+                            // 唯一命中：按规范名执行（omp：命中后把调用重写为规范名，历史一致）
+                            if ctools::is_name(one) {
+                                progress(t!("{name}（模型写的是 {given}）", name = one, given = name));
+                                let (out, shot) = ctools::call(task, one, &args, progress, None).await;
+                                if let Some(s) = shot {
+                                    shots.push(s);
+                                }
+                                return (out, "done".into());
+                            }
+                            return Box::pin(run_tool(task, log, step, one, args, env, shots, progress, confirmed)).await;
+                        }
+                        [] => {
+                            // 没命中：报错带建议（omp suggestToolNames：按 __/_ 边界取尾段做后缀匹配，最多 3 个）+ 可用工具清单，模型才能自纠
+                            let mut names: Vec<String> =
+                                registry::schemas(WORKER, env).iter().filter_map(|s| s["function"]["name"].as_str().map(String::from)).collect();
+                            names.extend(ctools::names());
+                            names.sort();
+                            names.dedup();
+                            let lower = name.to_lowercase();
+                            let suggestions: Vec<String> = names
+                                .iter()
+                                .filter(|n| {
+                                    lower.rsplit(['_', '-']).take(2).any(|seg| seg.len() >= 3 && n.to_lowercase().contains(seg))
+                                        || n.to_lowercase().ends_with(&lower)
+                                        || lower.ends_with(&n.to_lowercase())
+                                })
+                                .take(3)
+                                .cloned()
+                                .collect();
+                            let hint = names.join("、");
+                            let suggest = if suggestions.is_empty() {
+                                String::new()
+                            } else {
+                                format!("你是想用 {} 吗？", suggestions.join(" 或 "))
+                            };
+                            return (format!("未知工具 {name}。{suggest}可用的工具有：{hint}"), "error".into());
+                        }
+                        _ => {
+                            return (format!("未知工具 {name}（{} 都匹配，不确定用哪个，请写全名）。", candidates.join("、")), "error".into());
+                        }
+                    }
+                }
             }
         }
     };
@@ -376,12 +457,26 @@ async fn run_calls(task: &Arc<Task>, log: &Log, calls: &[Value], env: &Value) ->
         }
         let group = &calls[i..i + lanes.len()];
         let mut steps = vec![];
+        // heavy 的几个研究员共用一个 Task：给每条调用记上是谁调的（CLAIM）。
+        // 死循环计数也按 Worker 各自维护（loop_counts）：交错调用互相不打断对方的重复计数，
+        // 不然真死循环（同一研究员反复发同一调用）会被别的研究员的调用稀释，永远凑不齐“连续 4 条”
+        let who = ctools::CLAIM.try_with(|k| k.clone()).unwrap_or_default();
+        {
+            let mut s = task.st.lock();
+            let same = format!("{who}|{}", calls.iter().map(|c| format!("{}:{}", c["function"]["name"].as_str().unwrap_or(""), c["function"]["arguments"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("&"));
+            let e = s.loop_counts.entry(who.clone()).or_insert((String::new(), 0));
+            if e.0 == same {
+                e.1 += 1;
+            } else {
+                *e = (same, 1);
+            }
+        }
         for call in group {
             let name = call["function"]["name"].as_str().unwrap_or("").to_string();
             let raw = call["function"]["arguments"].as_str().unwrap_or("").to_string();
             {
                 let mut s = task.st.lock();
-                s.recent_calls.push(format!("{name}:{raw}"));
+                s.recent_calls.push(format!("{who}|{name}:{raw}"));
                 let n = s.recent_calls.len();
                 if n > 6 {
                     s.recent_calls.drain(..n - 6);
@@ -537,6 +632,11 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             if use_pc {
                 system += &format!("\n\n{}", ctools::system_hint());
             }
+            // 方言模型：历史里的调用记录被改写成方言文本，提醒模型自己发调用仍走 function calling
+            if let Some(d) = dialect::resolve(&model) {
+                system += "\n\n";
+                system += dialect::hint(d);
+            }
             let known = memories::worker_block(task.bot_id);
             if !known.is_empty() {
                 system += &format!("\n\n关于用户（长期记忆，做事时遵守其中的偏好）：\n{known}");
@@ -575,6 +675,11 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             return Err(taskstore::Parked.into());
         }
         let mark = msgs.len();
+        // 方言模型看不懂/不回看原生的 tool 消息历史（历史里的工具结果读不到，会重发已做过的调用）：
+        // 把历史 tool_calls / tool 消息按方言形状改写成文本；tools 定义保留，模型照常走 function calling
+        if let Some(d) = dialect::resolve(&model) {
+            dialect::flatten_tool_history(&mut msgs, d);
+        }
         ctools::prune_images(&mut msgs, 2);
         let Some(m) = model_step(&task, &log, &client, &model, &msgs, Some(&schemas)).await? else {
             stalled(&task, &log, &mut msgs, mark);
@@ -585,7 +690,9 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             s.steps += 1;
             s.last_progress = py::now();
         }
-        let Some(calls) = m["tool_calls"].as_array().cloned().filter(|c| !c.is_empty()) else {
+        // 正文里模仿方言格式写出来的调用，model_step 已经认出来并放进 tool_calls
+        let calls = m["tool_calls"].as_array().cloned().filter(|c| !c.is_empty());
+        let Some(calls) = calls else {
             task.st.lock().stall_retried = false;
             let answer = m["content"].as_str().unwrap_or("").to_string();
             msgs.push(m);
@@ -635,10 +742,22 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
         if let Some(s) = shots.last() {
             msgs.push(ctools::image_message(&s.png, s.caption.as_deref(), true));
         }
+        // 同一 Worker 连续重发同一组调用 ≥2 次：注入纠错提醒把模型拉回下一步。
+        // 实测 glm 这类模型在多步工具链里会“忘记”刚做成的第 1 步、重发同一个调用（工具结果明明就在上面）；
+        // 治本靠纠错回流（IDE repairToolCall 的思路）：不注入时模型会一直循环到被死循环检测杀掉
+        let who = ctools::CLAIM.try_with(|k| k.clone()).unwrap_or_default();
+        let repeat = task.st.lock().loop_counts.get(&who).map(|(_, n)| *n).unwrap_or(0);
+        if repeat >= 2 {
+            log.note(&t!("检测到重复调用第 {n} 次：提醒模型继续下一步", n = repeat), "error");
+            msgs.push(json!({"role": "user", "content": "系统提醒：上面这组工具调用你已经连续提交过多次，结果就在上面的工具消息里。如果是重复调用就不要再提交：依据已有结果继续任务的下一步；只有当上一次的结果说明调用失败时才可以换方式重做一次。"}));
+        }
     }
     log.note(&t!("步数用完了，根据已有信息写结果"), "done");
     take_inbox(&task, &log, &mut msgs);
     msgs.push(json!({"role": "user", "content": "步数用完了，请根据已有信息给出最终答案。"}));
+    if let Some(d) = dialect::resolve(&model) {
+        dialect::flatten_tool_history(&mut msgs, d);
+    }
     let m = loop {
         match model_step(&task, &log, &client, &model, &msgs, None).await? {
             Some(m) => break m,

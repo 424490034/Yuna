@@ -325,6 +325,23 @@ pub struct Computer {
     pub on_change: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
+/// claim_guard 返回的占槽凭证：Drop 即释放电脑槽位（RAII）。
+/// 任务被 Watchdog 取消时 Worker future 被 tokio::select! 丢弃，栈展开会 Drop 这里的局部变量——
+/// 之前靠调用方正常返回路径手动 release，future 被丢就永远不跑，槽位泄漏导致后续任务全部排队等死
+pub struct ClaimGuard {
+    c: Arc<Computer>,
+    key: String,
+    /// claim_inner 失败或重复占槽（guard 语义上没占到）时不释放，避免误删别人占的槽
+    done: bool,
+}
+impl Drop for ClaimGuard {
+    fn drop(&mut self) {
+        if self.done {
+            self.c.release_sync(&self.key);
+        }
+    }
+}
+
 fn s(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
@@ -389,7 +406,25 @@ impl Computer {
     }
 
     /// 占一个位置；满了（或者在演示录制）就排队。同一个 key 重复占没关系
-    pub async fn claim(&self, key: &str, label: &str, on_wait: Option<&(dyn Fn(String) + Sync)>, task_id: Value, bot_id: Value) {
+    pub async fn claim(self: &Arc<Self>, key: &str, label: &str, on_wait: Option<&(dyn Fn(String) + Sync)>, task_id: Value, bot_id: Value) {
+        self.claim_guard(key, label, on_wait, task_id, bot_id).await;
+    }
+
+    /// 占一个位置，返回 RAII guard：guard 一 Drop（正常结束、被取消、panic 都算）就释放槽位。
+    /// 之前任务被 Watchdog 取消时 Worker future 被 tokio::select! 丢弃，手动 release 不执行 → 槽位泄漏
+    pub async fn claim_guard(
+        self: &Arc<Self>,
+        key: &str,
+        label: &str,
+        on_wait: Option<&(dyn Fn(String) + Sync)>,
+        task_id: Value,
+        bot_id: Value,
+    ) -> ClaimGuard {
+        self.claim_inner(key, label, on_wait, task_id, bot_id).await;
+        ClaimGuard { c: self.clone(), key: key.to_string(), done: true }
+    }
+
+    async fn claim_inner(&self, key: &str, label: &str, on_wait: Option<&(dyn Fn(String) + Sync)>, task_id: Value, bot_id: Value) {
         if self.st.lock().users.contains_key(key) {
             return;
         }
@@ -413,6 +448,11 @@ impl Computer {
                 n.as_mut().enable();
                 if self.can_take(key) {
                     break;
+                }
+                // 排队等槽位是“有动静”的状态，不是卡死：再叫一次 on_wait（Worker 的 progress
+                // 回调会刷新任务的 last_progress），Watchdog 不该杀排队中的任务
+                if let Some(w) = on_wait {
+                    w(t!("排队等电脑（{who} 正在用）", who = self.busy()));
                 }
                 n.await;
             }
@@ -440,6 +480,11 @@ impl Computer {
     }
 
     pub async fn release(self: &Arc<Self>, key: &str) {
+        self.release_key(key).await;
+    }
+
+    /// 释放一个槽位（claim_guard 的 Drop 也走这里）
+    async fn release_key(self: &Arc<Self>, key: &str) {
         let u = {
             let mut s = self.st.lock();
             let u = s.users.shift_remove(key);
@@ -461,6 +506,14 @@ impl Computer {
         }
         self.backend.on_release(self, key).await;
         self.changed();
+    }
+
+    /// Drop 时同步释放槽位：remove + 叫醒排队 + on_release（其实现全是锁操作与 notify，可安全放 spawn 里跑）。
+    /// 不 Drop 里 await：异步 Drop 不可用，spawn 出去的 future 不依赖当前任务，任务被取消也能跑完
+    fn release_sync(self: &Arc<Self>, key: &str) {
+        let me = self.clone();
+        let key = key.to_string();
+        tokio::spawn(async move { me.release_key(&key).await });
     }
 
     /// 并行数改大了：叫醒排队的

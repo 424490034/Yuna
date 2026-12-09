@@ -77,8 +77,9 @@ pub fn check(t: &Task, now: f64) -> Option<String> {
         return Some(r);
     }
     let s = t.st.lock();
-    let n = s.recent_calls.len();
-    if n >= 4 && s.recent_calls[n - 4..].iter().all(|c| *c == s.recent_calls[n - 1]) {
+    // 死循环按 Worker 各自的连续相同调用数算（loop_counts 由 run_calls 维护）：
+    // heavy 几个研究员交错调用，按“全局最近 4 条”算会互相稀释——同一个研究员重复了 12 次也凑不齐连续 4 条
+    if s.loop_counts.values().any(|(_, n)| *n >= 4) {
         return Some(t!("连续重复同一个工具调用，疑似死循环"));
     }
     drop(s);

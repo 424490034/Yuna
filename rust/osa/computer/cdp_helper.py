@@ -32,6 +32,12 @@ try:
 except ImportError:   # Windows
     fcntl = None
 
+# 中文 Windows 上管道默认 GBK：页面文本有 GBK 外字符（emoji、图标）时输出直接崩，强制 UTF-8
+if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if sys.stderr and hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 HOST = os.environ.get("OSA_CDP_PROFILE", "")   # 本机模式：Chrome 的配置目录
 
 
