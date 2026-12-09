@@ -49,10 +49,7 @@ export function mapAnthropicThinkingToProviderOptions(
         thinking:
           config.type === 'enabled'
             ? { type: 'enabled', budgetTokens: config.budget_tokens }
-            : config.type === 'between_tools'
-              // info 当前 provider 选项不暴露 between_tools，回落最接近的 adaptive 模式
-              ? { type: 'adaptive' }
-              : { type: config.type }
+            : { type: config.type }
       } satisfies Pick<AnthropicProviderOptions, 'thinking'>
     } satisfies ProviderOptions
   }

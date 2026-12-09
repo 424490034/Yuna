@@ -103,4 +103,32 @@ describe('Browser Relay v2 协议', () => {
     expect(readRelayExtensionStamp(replaced)).toEqual({ ompVersion: '19.2.0', ompBuild: 'build-2' });
     expect(readRelayExtensionStamp('console.log(1);')).toBeNull();
   });
+
+  it('单引号且版本与构建行被注释分隔的脚本盖章不产生重复声明', () => {
+    // info 真实合并后台的形状：单引号常量、版本与构建行之间有注释与空行
+    const script =
+      "importScripts('worker/a.js');\n" +
+      "const OMP_INSTALL_VERSION = '0.0.0';\n\n" +
+      '/** 安装构建标识 */\n' +
+      "const OMP_INSTALL_BUILD = 'dev';\n" +
+      'run();\n';
+    const stamped = stampRelayExtensionScript(script, '19.4.0', '0.0.5');
+    expect((stamped.match(/const OMP_INSTALL_VERSION/g) ?? []).length).toBe(1);
+    expect((stamped.match(/const OMP_INSTALL_BUILD/g) ?? []).length).toBe(1);
+    expect(readRelayExtensionStamp(stamped)).toEqual({ ompVersion: '19.4.0', ompBuild: '0.0.5' });
+    // info 重复 const 会在编译期抛 SyntaxError，这里确保盖章结果语法合法
+    expect(() => new Function(stamped)).not.toThrow();
+  });
+
+  it('仅单引号版本行、缺构建行时补入构建声明且各仅一条', () => {
+    const stamped = stampRelayExtensionScript(
+      "const OMP_INSTALL_VERSION = '0.0.0';\nbody();\n",
+      '19.4.0',
+      '0.0.5',
+    );
+    expect((stamped.match(/const OMP_INSTALL_VERSION/g) ?? []).length).toBe(1);
+    expect((stamped.match(/const OMP_INSTALL_BUILD/g) ?? []).length).toBe(1);
+    expect(readRelayExtensionStamp(stamped)).toEqual({ ompVersion: '19.4.0', ompBuild: '0.0.5' });
+    expect(() => new Function(stamped)).not.toThrow();
+  });
 });
