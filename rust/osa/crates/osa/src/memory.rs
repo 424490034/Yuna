@@ -561,17 +561,25 @@ pub fn record_error(role: &str, model: &str, error: &str, mut rec: UsageRec) {
     add_usage(role, model, rec);
 }
 
+/// 今天 0 点（本地时区）的时间戳
+fn day_start(now: f64) -> f64 {
+    use chrono::TimeZone;
+    let d = chrono::Local::now().date_naive().and_hms_opt(0, 0, 0).unwrap();
+    chrono::Local.from_local_datetime(&d).earliest().map(|t| t.timestamp() as f64).unwrap_or(now)
+}
+
+/// 今天（自然日，和界面上「今天」的口径一致）用掉的 token。
+/// 注意不能用「最近 24 小时」：刚过零点时会把昨天的算进来，任务一启动就被预算拦住。
 pub fn tokens_today() -> i64 {
-    db::scalar_i64("select coalesce(sum(cache_hit+cache_miss+output),0) from llm_calls where ts > ?", params![py::now() - 86400.0])
+    db::scalar_i64(
+        "select coalesce(sum(cache_hit+cache_miss+output),0) from llm_calls where ts >= ?",
+        params![day_start(py::now())],
+    )
 }
 
 pub fn usage_stats() -> Value {
     let now = py::now();
-    let day0 = {
-        use chrono::TimeZone;
-        let d = chrono::Local::now().date_naive().and_hms_opt(0, 0, 0).unwrap();
-        chrono::Local.from_local_datetime(&d).earliest().map(|t| t.timestamp() as f64).unwrap_or(now)
-    };
+    let day0 = day_start(now);
     let total = |since: f64| -> Value {
         let r = db::row(
             "select coalesce(sum(cost),0), coalesce(sum(cache_hit),0), coalesce(sum(cache_miss),0),

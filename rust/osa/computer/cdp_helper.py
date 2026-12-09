@@ -762,14 +762,40 @@ def rec_start(path: str, max_s: float) -> dict:
     return {"ok": True}
 
 
+def _alive(pid: int) -> bool:
+    """进程还在不在。Windows 上没有可靠的 os.kill(pid, 0)：进程刚退出时会抛 OSError，
+    甚至被 CPython 包成 SystemError，不能用它判断存活。"""
+    if os.name == "nt":
+        try:
+            import ctypes
+            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return False
+            code = ctypes.c_ulong()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+            ctypes.windll.kernel32.CloseHandle(h)
+            return bool(ok) and code.value == 259  # STILL_ACTIVE
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def rec_stop(path: str, keep: bool = True) -> dict:
     """停掉录制进程，返回录到的操作，然后删掉临时文件。"""
     try:
         pid = int(open(path + ".pid").read())
-        os.kill(pid, 15)
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass   # 已经退出了
         for _ in range(20):
             time.sleep(0.1)
-            os.kill(pid, 0)
+            if not _alive(pid):
+                break
     except (OSError, ValueError):
         pass   # 进程已经结束（比如到了时长上限）
     events = []

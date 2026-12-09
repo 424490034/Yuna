@@ -601,10 +601,16 @@ pub async fn disconnect(name: &str, keep_login: bool) {
 
 pub async fn start() {
     seed();
+    // 本机应用（stdio）启动时可能同时拉 npx / uvx 的包，并发太多会互相抢网络和 npm 锁，
+    // 全都在 150 秒里超时（实测 3 个 npx 应用同时启动会失败）。这里限制并发，并给本机应用更长的等待。
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
     for (name, a) in all_apps_map() {
         if a["enabled"] == true {
+            let sem = sem.clone();
+            let local = a["type"].as_str().unwrap_or("stdio") == "stdio";
             tokio::spawn(async move {
-                let _ = connect(&name, 150.0).await;
+                let _permit = sem.acquire_owned().await;
+                let _ = connect(&name, if local { 300.0 } else { 150.0 }).await;
             });
         } else {
             set_status(&name, Later::plain("未启用"));
