@@ -16,6 +16,7 @@ import { imagePrice, setAsAvatar } from './AvatarTools'
 import { LinkEmbed, Linkify, textEmbeds } from './Embeds'
 import { cardFor, registerCard, taskTone, type CardProps } from '../cards'
 import { McpAppView } from './Applet'
+import { MAC_FEATURES_ENABLED } from '../features'
 import { HeadStatus, names, role } from './BotStatus'
 import type { AppView } from '../mcpapp'
 
@@ -351,7 +352,7 @@ function TaskCard({ m, task, owner, handoffTo, replyTo }: { m: Message; task?: T
         </span>
       </div>
       <div className="task-goal">{goal}</div>
-      {(m.meta.mac || task?.mac) && <div className="task-note">{t('在你的 Mac「{name}」上做', { name: m.meta.mac || task?.mac || '' })}</div>}
+      {MAC_FEATURES_ENABLED && (m.meta.mac || task?.mac) && <div className="task-note">{t('在你的 Mac「{name}」上做', { name: m.meta.mac || task?.mac || '' })}</div>}
       {handoffTo && <div className="task-note">{t('做完交给 {name}', { name: handoffTo.name })}</div>}
       {replyTo && <div className="task-note">{t('做完把结果回给 {name}', { name: replyTo.name })}</div>}
       {(need || action) && <div className="task-foot">
@@ -454,12 +455,12 @@ function HelpCard({ a }: { a: Approval }) {
     <div className="approval-card help">
       <CardHead icon="hand" label={t('请你接手')}>{t('需要你帮忙')}</CardHead>
       <div className="help-reason">{reason}</div>
-      {a.mac ? <div className="approval-note">{tn('任务 #{id} 已暂停{origin}。它在你的 Mac「{name}」上做：在那台 Mac 上处理好后点“处理完了”，Bot 会接着做。', { id: a.task_id, origin: <Origin a={a} />, name: a.mac_name || '' })}</div>
+      {MAC_FEATURES_ENABLED && a.mac ? <div className="approval-note">{tn('任务 #{id} 已暂停{origin}。它在你的 Mac「{name}」上做：在那台 Mac 上处理好后点“处理完了”，Bot 会接着做。', { id: a.task_id, origin: <Origin a={a} />, name: a.mac_name || '' })}</div>
         : <div className="approval-note">{tn('任务 #{id} 已暂停{origin}。接手电脑处理完后点“交还”，Bot 会接着做。', { id: a.task_id, origin: <Origin a={a} /> })}</div>}
       <div className="approval-actions">
         <button className="btn" onClick={() => approve(a.id, false, '用户表示处理不了')}>{t('我处理不了')}</button>{/* i18n-ignore：拒绝理由是给模型看的 */}
         <span className="grow" />
-        {a.mac ? <button className="btn primary" onClick={() => api(`/osa/api/computer/macs/${a.mac}/handback`, { method: 'POST' }).catch((e: Error) => notice(e.message))}>{t('处理完了')}</button> : <>
+        {MAC_FEATURES_ENABLED && a.mac ? <button className="btn primary" onClick={() => api(`/osa/api/computer/macs/${a.mac}/handback`, { method: 'POST' }).catch((e: Error) => notice(e.message))}>{t('处理完了')}</button> : <>
           <button className="btn" onClick={() => window.dispatchEvent(new CustomEvent('osa-open-computer', { detail: { botId: a.bot_id, takeover: true, taskId: a.task_id } }))}>{t('接手电脑')}</button>
           <button className="btn primary" onClick={() => api(`/osa/api/bots/${a.bot_id}/computer/handback`, { method: 'POST' })}>{t('处理完了，交还')}</button>
         </>}
@@ -723,7 +724,7 @@ export function ApprovalCard({ a, inTask }: { a: Approval; inTask?: boolean }) {
   if (a.tool === 'generate_image') return <DrawCard a={a} />
   if (a.tool in BOT_DONE) return <BotAdminCard a={a} />
   if (a.tool === 'desktop') return <DesktopCard a={a} />
-  if (a.tool === 'use_mac') return <MacCard a={a} />
+  if (a.tool === 'use_mac') return MAC_FEATURES_ENABLED ? <MacCard a={a} /> : null
   const done = a.status && a.status !== 'pending'
   const label: Record<string, string> = { approved: a.always ? t('已允许，以后自动允许') : a.scope === 'task' ? t('已允许，这个任务里不再询问') : t('已允许'), rejected: t('已拒绝'), expired: t('超时未确认，按拒绝处理'), cancelled: t('任务已取消') }
   if (done) return <div className="sys-line">{mark(a.status === 'approved')}{label[a.status!] || a.status} <code>{a.tool}</code>{t('（任务 #{id}）', { id: a.task_id })}</div>
@@ -962,7 +963,7 @@ export function PendingApprovals({ here, from }: { here: (a: Approval) => boolea
             : a.kind === 'question' ? t('{name} 的任务 #{id} 有个问题要问你，卡片在它的私聊里', { name: b?.name || '', id: a.task_id })
             : a.doubt ? t('{name} 的任务 #{id} 有一步说不准做没做成，等你决定，卡片在它的私聊里', { name: b?.name || '', id: a.task_id })
             : a.tool === 'generate_image' ? t('{name} 想画一张图，等你确认，卡片在它的私聊里', { name: b?.name || '' })
-            : a.tool === 'use_mac' ? t('{name} 想把任务 #{id} 派到你的 Mac 上做，等你确认，卡片在它的私聊里', { name: b?.name || '', id: a.task_id })
+            : a.tool === 'use_mac' && MAC_FEATURES_ENABLED ? t('{name} 想把任务 #{id} 派到你的 Mac 上做，等你确认，卡片在它的私聊里', { name: b?.name || '', id: a.task_id })
             : a.tool === 'create_bot' ? t('{name} 想新建一个 Bot，等你确认，卡片在它的私聊里', { name: b?.name || '' })
             : a.tool === 'update_bot' ? t('{name} 想修改一个 Bot，等你确认，卡片在它的私聊里', { name: b?.name || '' })
             : a.tool === 'delete_bot' ? t('{name} 想删除一个 Bot，等你确认，卡片在它的私聊里', { name: b?.name || '' })
