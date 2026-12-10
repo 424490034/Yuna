@@ -25,6 +25,12 @@ export interface PluginSlotContext {
   messageId?: string | null;
   /** 消息槽上下文：本条消息在会话消息序列中的下标（仅 chat.message.after 出口注入） */
   messageIndex?: number;
+  /** 工具视图槽上下文：工具名（仅 chat.message.toolview 出口注入，其余槽位为 undefined） */
+  toolName?: string;
+  /** 工具视图槽上下文：调用参数（仅 chat.message.toolview 出口注入） */
+  toolArgs?: unknown;
+  /** 工具视图槽上下文：执行结果（仅 chat.message.toolview 出口注入） */
+  toolResult?: unknown;
 }
 
 /** 槽位注册项 */
@@ -222,6 +228,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'chat.header.right',
   'sidebar.right.tab',
   'settings.plugins.detail',
+  'settings.plugins.detailActions',
   'settings.plugins.rowConfig',
   'settings.plugins.sectionIcon',
   'settings.plugins.tab',

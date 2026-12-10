@@ -70,6 +70,15 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // info DSH 插件页 tab（官方 PluginManagerPage tab 体系：id 为 tab 键、label 为 tab 名，
   //      官方发现页 dsh-market 经此注册「发现」tab）→ 本项目插件管理面板的 tab 表面
   'plugins.tab': 'settings.plugins.tab',
+  // info DSH bundle 自身配置区（keyed：包名；owner PluginConfigViewProps，与 row.config 同形态，
+  //      官方渲染在 bundle 页描述与行列表之间）→ 本项目行配置页表面（同容器复用，keyed 键即插件贡献键）
+  'plugins.bundle.config': 'settings.plugins.rowConfig',
+  // info DSH 插件详情页头部操作控件（list；owner PluginDetailProps {subject}）→
+  //      本项目插件配置弹窗头部操作区
+  'plugins.detail.actions': 'settings.plugins.detailActions',
+  // info DSH 工具调用卡片自定义视图（官方 ui-chat 面按 toolKey 认领渲染）→ 本项目消息出口
+  //      同表面收编（context 携带 toolName/toolArgs/toolResult，插件按需渲染；消息出口接线时消费）
+  'tool.call.toolview': 'chat.message.after',
 };
 
 /** 官方词汇表全集（盘点自官方 SlotMap 声明面；宿主未保持一致的子集即表面缺口） */

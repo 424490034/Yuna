@@ -322,6 +322,12 @@ export function PluginConfigModal({ shell, installDir, pluginName, pluginId, onS
 		>
 			{/* info 限高滚动容器：字段多的插件（十几个配置项）不再撑爆视口，错误区与详情槽位一并纳入 */}
 			<div className="ref-settings-plugins-config-scroll">
+				{/* info 官方 plugins.detail.actions 宿主表面：详情页头部操作控件（如 qqbot 配对按钮） */}
+				<PluginSlotOutlet
+					slotId="settings.plugins.detailActions"
+					context={slotContext}
+					pluginId={pluginId ?? undefined}
+				/>
 				{errors.length > 0 ? (
 					<div className="ref-settings-plugins-inline-error" role="alert">
 						{errors.join('；')}
