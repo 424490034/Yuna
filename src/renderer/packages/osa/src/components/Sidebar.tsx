@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { openApps, openBoard, openChat, openLibrary, openObserve, pinChat, useStore } from '../store'
 import { t } from '../i18n'
@@ -24,10 +24,30 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
   const view = useStore(s => s.view)
   const waiting = useWaiting()   // 在“等你处理”的卡
   const [menu, setMenu] = useState(false)
+  const plusRef = useRef<HTMLDivElement>(null)
   const [ctx, setCtx] = useState<{ chat: Chat; x: number; y: number } | null>(null)   // 右键菜单
   // 左下角「更多操作」：窗口最小化/最大化/关闭（Electron 无边框窗口；网页里没有 electron 桥不渲染）
   const [winMenu, setWinMenu] = useState(false)
   const electronOsa = (window as unknown as { electron?: { osa?: { minimizeCurrentWindow?: () => void; toggleMaximizeCurrentWindow?: () => void; closeCurrentWindow?: () => void } } }).electron?.osa
+  // 「新建」菜单：点击外面、按 Esc、窗口变化才关。不能跟鼠标离开按钮走，按钮和浮框之间有间隙，鼠标一挪就关
+  useEffect(() => {
+    if (!menu) return
+    const close = (e: Event) => {
+      if (plusRef.current && e.target instanceof Node && plusRef.current.contains(e.target)) return
+      setMenu(false)
+    }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false) }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', key)
+    window.addEventListener('resize', close)
+    window.addEventListener('blur', close)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('blur', close)
+    }
+  }, [menu])
   useEffect(() => {
     if (!winMenu) return
     const close = () => setWinMenu(false)
@@ -91,10 +111,10 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
     <aside className="sidebar">
       <div className="side-top">
         <span className="logo" title="Super Agent"><Logo size={18} /></span>
-        <div className="plus-wrap">
+        <div className="plus-wrap" ref={plusRef}>
           <button className="icon-btn round" title={t('新建')} onClick={() => setMenu(!menu)}><Icon name="plus" size={16} /></button>
           {menu && (
-            <div className="menu" onMouseLeave={() => setMenu(false)}>
+            <div className="menu">
               <button onClick={() => { setMenu(false); onNewBot() }}><Icon name="bot" size={16} className="lead" />{t('新建 Bot')}</button>
               <button onClick={() => { setMenu(false); onNewGroup() }}><Icon name="users" size={16} className="lead" />{t('新建群聊')}</button>
             </div>
