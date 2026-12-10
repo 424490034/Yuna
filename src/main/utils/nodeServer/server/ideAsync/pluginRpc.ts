@@ -24,6 +24,7 @@ import {
   installPluginFromSourceInput,
   listMarketplaceUpdates,
   previewPluginUpgrade,
+  readIndexedProjectPluginRoots,
   readPluginMcpOverrides,
   refreshMarketplaces,
   removeMarketplace,
@@ -153,7 +154,13 @@ async function resolveUninstallDir(
   const resolved = path.resolve(installDir);
   const insideUserRoot = isPathInsidePluginRoot(resolved, userRoot);
   const insideProjectRoot = projectRoot ? isPathInsidePluginRoot(resolved, projectRoot) : false;
-  if (!insideUserRoot && !insideProjectRoot) {
+  // info 已卸载索引的登记项目根同样合法：项目关闭/切换后，当前窗口项目根不再命中，
+  //      但 uninstallPlugin 本身按登记索引汇总各项目 registry——校验域与操作域保持一致，
+  //      否则项目级插件在项目关闭后永远卸载不掉（install-dir-outside-plugins-root）
+  const insideIndexedRoot = readIndexedProjectPluginRoots().some((root) =>
+    isPathInsidePluginRoot(resolved, root),
+  );
+  if (!insideUserRoot && !insideProjectRoot && !insideIndexedRoot) {
     return { ok: false, error: 'install-dir-outside-plugins-root' };
   }
   return { ok: true, dir: resolved };
