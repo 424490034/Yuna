@@ -151,4 +151,71 @@ describe('dshConfigFormsBridge', () => {
     expect(a).toBe(b);
     expect(service!.get('user:/other')).not.toBe(a);
   });
+
+  it('并发 mutate 串行执行：draft 基于前一笔已提交状态（官方 enqueue 语义）', async () => {
+    getConfigResponses.push({ ok: true, values: { count: 0 } });
+    const service = getDshConfigFormsService();
+    const form = service!.get(PLUGIN_KEY);
+    form.subscribe(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // info 两笔写同时排队：第二笔的整包提交必须含第一笔的结果（串行非并发快照）
+    const first = form.mutate([{ op: 'set', path: ['first'], value: 1 }]);
+    const second = form.mutate([{ op: 'set', path: ['second'], value: 2 }]);
+    await expect(first).resolves.toBe(true);
+    await expect(second).resolves.toBe(true);
+    const value = form.getSnapshot().value as Record<string, unknown>;
+    expect(value.first).toBe(1);
+    expect(value.second).toBe(2);
+    // info 两次提交各触发一次 saveConfig，第二次 draft 同时携带 first+second
+    const saves = invocations.filter((item) => item.channel === 'plugins:saveConfig');
+    expect(saves).toHaveLength(2);
+    const secondDraft = (saves[1].args[0] as { config: Record<string, unknown> }).config;
+    expect(secondDraft.first).toBe(1);
+    expect(secondDraft.second).toBe(2);
+  });
+
+  it('保存被拒绝后重读权威状态（官方 recover 语义）：下笔写基于宿主真实值', async () => {
+    getConfigResponses.push({ ok: true, values: { name: 'a' } });
+    // info 第一次保存拒绝（schema 校验），随后 getConfig 重读返回宿主真实值
+    saveConfigHandler = () => ({ ok: false, error: 'schema-invalid', errors: ['invalid'] });
+    getConfigResponses.push({ ok: true, values: { name: 'host-truth' } });
+    const service = getDshConfigFormsService();
+    const form = service!.get(PLUGIN_KEY);
+    form.subscribe(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await expect(form.set('name', 'b')).resolves.toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // info 恢复读生效：快照回落宿主权威值（而非停留在被拒绝的本地草稿）
+    expect(form.getSnapshot().value?.name).toBe('host-truth');
+    // info 下一笔写基于恢复后的权威状态提交
+    saveConfigHandler = null;
+    await expect(form.set('name', 'c')).resolves.toBe(true);
+    const saves = invocations.filter((item) => item.channel === 'plugins:saveConfig');
+    const lastDraft = (saves[saves.length - 1].args[0] as { config: Record<string, unknown> }).config;
+    expect(lastDraft.name).toBe('c');
+    expect(invocations.filter((item) => item.channel === 'plugins:getConfig')).toHaveLength(2);
+  });
+
+  it('disposeDshConfigFormsFor 回收后取到全新 controller：停用期间落盘变更不被旧值遮蔽', async () => {
+    const { disposeDshConfigFormsFor } = await import('../dshConfigFormsBridge');
+    getConfigResponses.push({ ok: true, values: { mode: 'old' } });
+    const service = getDshConfigFormsService();
+    const form = service!.get(PLUGIN_KEY);
+    form.subscribe(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(form.getSnapshot().value?.mode).toBe('old');
+
+    // info 插件停用：dispose 旧 controller；停用期间宿主侧配置已变为 host-updated
+    disposeDshConfigFormsFor(PLUGIN_KEY);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    getConfigResponses.push({ ok: true, values: { mode: 'host-updated' } });
+    const fresh = service!.get(PLUGIN_KEY);
+    expect(fresh).not.toBe(form);
+    fresh.subscribe(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // info 新 controller 重读权威配置（不残留停用前的旧值）
+    expect(fresh.getSnapshot().value?.mode).toBe('host-updated');
+  });
 });

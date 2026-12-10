@@ -17,6 +17,7 @@ import {
   listDshPluginModuleIds,
 } from './dshModuleRegistry';
 import { createDshPluginContext } from './dshContextShim';
+import { disposeDshConfigFormsFor } from './dshConfigFormsBridge';
 import { loadPluginClientModule } from '../pluginClientLoader';
 
 /** 激活结果 */
@@ -112,6 +113,9 @@ export async function activateDshClientModule(
     };
   }
   const bundle = createDshPluginContext(pluginId);
+  // info 官方 ConfigForms ctx.effect 语义：configForms controller 随插件上下文回收。
+  //      并入 bundle disposers（apply 成功路径随插件注销成组回收；apply 抛错路径同步回收）
+  bundle.disposers.push(() => disposeDshConfigFormsFor(pluginId));
   try {
     (exports.apply as (context: unknown) => void)(bundle.ctx);
   } catch (error) {

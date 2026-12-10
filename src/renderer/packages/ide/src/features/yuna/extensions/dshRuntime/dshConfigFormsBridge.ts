@@ -133,6 +133,11 @@ function writeAt(root: Record<string, unknown>, path: readonly string[], value: 
  * 单个插件的 ConfigForm controller（官方 ConfigFormController 语义）
  *
  * 内部值以首次读取的 RPC 结果为基准，mutate 在本地副本上应用 ops 后整包提交。
+ * 官方对齐（config-form.ts）：
+ *   - 写入经串行队列（enqueue）：并发 mutate 按排队序执行，draft 基于最新已提交状态；
+ *     已被后继写取代的写（generation 落后）不再回写快照
+ *   - 写被拒绝后恢复读（recover）：重读权威状态，本地与宿主重新对齐
+ *   - dispose：停止队列与派生，等待在途提交落定（官方 dispose 契约）
  */
 class DshConfigFormController implements DshConfigForm {
   /** 平台 shell */
@@ -151,6 +156,12 @@ class DshConfigFormController implements DshConfigForm {
   private initialLoad: Promise<void> | null = null;
   /** 快照缓存（useSyncExternalStore 契约：getSnapshot 须返回稳定引用，状态变化才重建） */
   private snapshotCache: DshConfigFormSnapshot | null = null;
+  /** 官方对齐：写队列尾部（串行化全部 mutate；保持 fulfilled 防单个失败卡死队列） */
+  private tail: Promise<void> = Promise.resolve();
+  /** 官方对齐：写代际计数（仅最新代际的写允许回写快照） */
+  private writeGeneration = 0;
+  /** 官方对齐：dispose 标记（置位后拒绝新写并停止派生） */
+  private disposed = false;
 
   constructor(shell: ShellApi, installDir: string) {
     this.shell = shell;
@@ -229,47 +240,89 @@ class DshConfigFormController implements DshConfigForm {
     };
   }
 
+  /**
+   * 官方对齐 enqueue：串行队列提交一次写入
+   *
+   * 队列尾保持 fulfilled（task 自带结算给调用方），单个失败不卡死后续写；
+   * dispose 后拒绝排队（官方 enqueue 契约：disposed → false）。
+   */
+  private enqueue(operation: () => Promise<boolean>): Promise<boolean> {
+    if (this.disposed) {
+      return Promise.resolve(false);
+    }
+    const task = this.tail.then(async () => {
+      if (this.disposed) {
+        return false;
+      }
+      return operation();
+    });
+    this.tail = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
+  /** 官方对齐 recover：写被拒绝后重读权威状态，本地与宿主重新对齐 */
+  private async recover(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    this.initialLoad = null;
+    await this.ensureLoaded();
+  }
+
   async mutate(ops: readonly DshConfigPathOp[], expectedRevision?: number): Promise<boolean> {
-    if (this.state === 'loading') {
-      await this.ensureLoaded();
-    }
-    // info 写入围栏：expectedRevision 与当前不符即拒绝（官方 mutate 契约：返回 false 不抛错）
-    if (typeof expectedRevision === 'number' && expectedRevision !== this.revision) {
-      return false;
-    }
-    if (this.state !== 'ready' || !this.current) {
-      return false;
-    }
-    // info 本地副本应用 ops 后整包提交：宿主保存面是整包 config（无路径 ops 端点）
-    const draft: Record<string, unknown> = { ...this.current };
-    for (const op of ops) {
-      if (!op || (op.op !== 'set' && op.op !== 'unset') || !Array.isArray(op.path)) {
+    // info 官方对齐：排队时克隆 ops（官方 structuredClone——排队值不受调用方后续突变影响）
+    const ownedOps: DshConfigPathOp[] = ops.map((op) => ({ ...op }));
+    const generation = ++this.writeGeneration;
+    return this.enqueue(async () => {
+      if (this.state === 'loading') {
+        await this.ensureLoaded();
+      }
+      // info 写入围栏：expectedRevision 与当前不符即拒绝（官方 mutate 契约：返回 false 不抛错）
+      if (typeof expectedRevision === 'number' && expectedRevision !== this.revision) {
+        await this.recover();
         return false;
       }
-      if (op.op === 'set') {
-        writeAt(draft, op.path, op.value);
-      } else {
-        writeAt(draft, op.path, undefined);
-      }
-    }
-    try {
-      const result = (await this.shell.invoke('plugins:saveConfig', {
-        installDir: this.installDir,
-        config: draft,
-      })) as SaveConfigResp;
-      if (!result?.ok) {
-        // info 保存失败（schema 校验拒绝等）：官方语义返回 false，插件 SaveBar 自行展示
+      if (this.state !== 'ready' || !this.current) {
         return false;
       }
-      this.current =
-        result.values && typeof result.values === 'object' ? { ...result.values } : draft;
-      this.revision += 1;
-      this.invalidateSnapshot();
-      this.notify();
-      return true;
-    } catch {
-      return false;
-    }
+      // info 本地副本应用 ops 后整包提交：宿主保存面是整包 config（无路径 ops 端点）
+      const draft: Record<string, unknown> = { ...this.current };
+      for (const op of ownedOps) {
+        if (!op || (op.op !== 'set' && op.op !== 'unset') || !Array.isArray(op.path)) {
+          return false;
+        }
+        if (op.op === 'set') {
+          writeAt(draft, op.path, op.value);
+        } else {
+          writeAt(draft, op.path, undefined);
+        }
+      }
+      try {
+        const result = (await this.shell.invoke('plugins:saveConfig', {
+          installDir: this.installDir,
+          config: draft,
+        })) as SaveConfigResp;
+        if (!result?.ok) {
+          // info 官方对齐：保存失败（schema 校验拒绝等）重读权威状态再返回 false，
+          //      插件 SaveBar 自行展示；本地与宿主对齐防止后续写基于被拒绝的 draft
+          await this.recover();
+          return false;
+        }
+        // info 官方对齐：仅最新代际的写回写快照（被后继写取代的写不再覆盖）
+        if (generation !== this.writeGeneration) {
+          return true;
+        }
+        this.current =
+          result.values && typeof result.values === 'object' ? { ...result.values } : draft;
+        this.revision += 1;
+        this.invalidateSnapshot();
+        this.notify();
+        return true;
+      } catch {
+        await this.recover();
+        return false;
+      }
+    });
   }
 
   async set(field: string, value: unknown): Promise<boolean> {
@@ -278,6 +331,20 @@ class DshConfigFormController implements DshConfigForm {
 
   async unset(field: string): Promise<boolean> {
     return this.mutate([{ op: 'unset', path: [field] }]);
+  }
+
+  /**
+   * 官方对齐 dispose：停止队列与派生，等待在途提交落定
+   *
+   * 插件停用/卸载时由服务层按贡献键回收 controller，
+   * 防止复用旧 controller 把已失效的旧配置整包盖回。
+   */
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    this.writeGeneration += 1;
+    this.listeners.clear();
+    this.invalidateSnapshot();
+    await this.tail;
   }
 
   /** 官方 ConfigPageForm 形态（{state, mutate}：插件行配置视图的 form props） */
@@ -355,8 +422,33 @@ export function getDshConfigFormsService(shellFallback?: ShellApi | null): DshCo
   };
 }
 
+/**
+ * 回收某插件贡献键的全部共享 controller（官方 ConfigForms ctx.effect 语义）
+ *
+ * 插件停用/卸载/重装时由 dshClientActivator 的注销链调用：dispose 旧 controller
+ * 并从共享表移除，下次激活取到全新 controller、重读权威配置。
+ * 不回收的后果（官方注释明示的失效场景）：旧 controller 的 current 停留在停用前
+ * 的配置值，停用期间落盘的变更（启用状态联动写盘等）被旧值遮蔽，下次保存把
+ * 旧配置整包盖回——即「配置保存报错/丢配置」的根因之一。
+ *
+ * @param pluginId 插件贡献键（scope:installDir）
+ */
+export function disposeDshConfigFormsFor(pluginId: string): void {
+  const key = pluginId.trim();
+  const controller = controllers.get(key);
+  if (!controller) {
+    return;
+  }
+  controllers.delete(key);
+  void controller.dispose();
+}
+
 /** 测试用：清空共享 controller 与 shell 绑定 */
 export function resetDshConfigFormsForTest(): void {
+  // info dispose 即弃（不 await）：测试进程内在途提交已随 fake shell 落定
+  for (const controller of controllers.values()) {
+    void controller.dispose();
+  }
   controllers.clear();
   boundShell = null;
 }
