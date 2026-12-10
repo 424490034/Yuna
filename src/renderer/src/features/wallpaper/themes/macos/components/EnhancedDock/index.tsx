@@ -201,6 +201,7 @@ const DockButton: React.FC<DockButtonProps> = ({
         size={size}
         runningState={runningState}
         pressed={pressed}
+        magnifyScale={magnifyScale}
       />
     </DockButtonWrapper>
   );
@@ -635,8 +636,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
   }, [poofState]);
 
   // info ─── WacOS Dock 放大（dock.rs:882-1040,3527-3530）──────────────────────
-  // m = large/tile = 128/48 ≈ 2.667；reach = 3.5 槽（Tahoe）；曲线 cos²；
-  // 放大量按 τ=0.05s 指数逼近目标（≈150ms 到位），离开即衰减。
+  // 放大上限 = WacOS large 尺寸 128px（m = 128/tile，见 magnifyScaleOf）；
+  // reach = 3.5 槽（Tahoe）；曲线 cos²；放大量按 τ=0.05s 指数逼近（≈150ms 到位）。
   // info reduce-motion：放大目标强制 0（dock.rs:3535-3537 reveal snaps 同源降级）
   const shouldReduceMotionMag = useWacosReducedMotion();
   const isVerticalDockForMag = !isHorizontalDockPosition(effectiveDockPosition);
@@ -738,6 +739,9 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
   }, [updateMagTarget]);
 
   // info 每个图标的放大系数：s = 1 + (m-1)·f·magAmt，f = cos²(|mouse-c|/reach)
+  // info 放大上限统一收敛到 WacOS large 图标尺寸 128px（m = 128/tile）：
+  // tile 48 → 2.667（与 dock.rs:375 large/tile 一致），medium 64 → 2.0，large 80 → 1.6；
+  // 避免 medium/large 基底下放大溢出到 171/213px 遮挡桌面内容
   const magnifyScaleOf = useCallback(
     (element: HTMLElement | null): number => {
       if (magAmount <= 0.002 || !element) return 1;
@@ -746,7 +750,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
       const tile = DOCK_ICON_CONTAINER_WIDTH[iconSize];
       const slot = tile * 1.0625 + 4;
       const reach = 3.5 * slot;
-      const m = 128 / 48;
+      const m = 128 / tile;
       const r = element.getBoundingClientRect();
       const center = isVerticalDockForMag
         ? r.top + r.height / 2

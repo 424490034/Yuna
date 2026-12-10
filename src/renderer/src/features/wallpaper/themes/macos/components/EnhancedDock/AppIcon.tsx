@@ -52,6 +52,8 @@ type AppIconProps = {
   runningState?: DockRunningState;
   // info WacOS 按压黑罩（dock.rs:2417-2420）：黑 α0.35、圆角 art×0.22，即时切换
   pressed?: boolean;
+  // info WacOS 放大系数（父级注入）：标签用它反向缩放保持固定尺寸
+  magnifyScale?: number;
 };
 
 export const AppIcon = ({
@@ -59,6 +61,7 @@ export const AppIcon = ({
   size = IconSize.Medium,
   runningState = DockRunningState.NotRunning,
   pressed = false,
+  magnifyScale = 1,
 }: AppIconProps) => {
   // info 判断是否为外部图标
   const isExternalIcon = useMemo(() => {
@@ -92,9 +95,17 @@ export const AppIcon = ({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      {/* info WacOS Dock 标签：高 26、宽 textW+22、圆角 6、距图标 14、下指针 7（dock.rs:2005-2038） */}
+      {/* info WacOS Dock 标签：高 26、宽 textW+22、圆角 6、距图标 14、下指针 7（dock.rs:2005-2038）
+          标签为固定尺寸：以 scale(1/放大) 反向抵消父级图标放大，间距同步反缩放保持 14px 视觉距离 */}
       {hovered && (
-        <DockLabelWrap aria-hidden>
+        <DockLabelWrap
+          aria-hidden
+          style={{
+            bottom: `calc(100% + ${14 / magnifyScale}px)`,
+            transform: `translateX(-50%) scale(${1 / magnifyScale})`,
+            transformOrigin: 'bottom center',
+          }}
+        >
           <DockLabel>{app.name}</DockLabel>
           <DockLabelPointer />
         </DockLabelWrap>
