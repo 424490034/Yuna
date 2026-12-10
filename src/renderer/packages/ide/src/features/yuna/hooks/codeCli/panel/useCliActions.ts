@@ -91,6 +91,7 @@ export function useCliActions(deps: UseCliActionsDeps) {
       gatewaySource?: CliGatewaySource;
       gatewayId?: string;
       gatewayModelId?: string;
+      gatewayModelProviderId?: string;
       apiKey?: string;
       baseUrl?: string;
       model?: string;
@@ -189,6 +190,7 @@ export function useCliActions(deps: UseCliActionsDeps) {
               gatewaySource: 'configured',
               gatewayId,
               gatewayModelId,
+              gatewayModelProviderId,
             });
           } else {
             setGatewayConfigOpen(true);

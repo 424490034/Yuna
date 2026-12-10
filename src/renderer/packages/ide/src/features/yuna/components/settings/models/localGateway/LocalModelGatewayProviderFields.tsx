@@ -1,13 +1,41 @@
-// info 本地模型网关供应商绑定编辑行：供应商、优先级、模型多选与移除
+// info 本地模型网关供应商绑定编辑行：供应商、优先级、模型多选（含提供商标识）与移除
 
-import { Button, Form, InputNumber, Select } from 'antd';
+import { Button, Form, InputNumber, Select, Switch } from 'antd';
 import type { FormInstance, FormListFieldData } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 
+import {
+  LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITY_LABEL_KEYS,
+  LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITIES,
+} from '../../../../../../../../../../shared/ide/localModelGateway';
 import { useI18n } from '../../../../i18n';
 import type { ProviderAccount } from '../../../../types/codeCli';
 import { resolveGatewayAccountModels } from './localModelGatewayAccountModels';
 import type { LocalModelGatewayFormValues } from './localModelGatewayFormTypes';
+
+// info 供应商行模型绑定草稿类型（来自表单值定义，数组元素字段均可选）
+type ProviderFormValue = LocalModelGatewayFormValues['providers'][number];
+type ModelBindingDraft = NonNullable<ProviderFormValue['modelBindings']>[number];
+
+// info 模型多选受控组件：Form.Item 不直管（value 映射自 modelBindings），仅承载 tags 交互
+function ModelBindingsSelect(props: {
+  value: string[];
+  modelOptions: { label: string; value: string }[];
+  placeholder: string;
+  onChange: (modelIds: string[]) => void;
+}) {
+  const { value, modelOptions, placeholder, onChange } = props;
+  return (
+    <Select
+      mode="tags"
+      tokenSeparators={[',']}
+      value={value}
+      options={modelOptions}
+      placeholder={placeholder}
+      onChange={(next) => onChange([...next])}
+    />
+  );
+}
 
 // info 供应商编辑行入参
 export interface LocalModelGatewayProviderFieldsProps {
@@ -49,6 +77,20 @@ export function LocalModelGatewayProviderFields(
     .map((item) => ({ label: item.label, value: item.id }));
   // info 模型选项
   const modelOptions = models.map((model) => ({ label: model, value: model }));
+  // info 当前行模型绑定列表（含身份）
+  const modelBindings = Form.useWatch(
+    ['providers', field.name, 'modelBindings'],
+    form,
+  ) as ModelBindingDraft[] | undefined;
+  // info 按下标读取绑定行身份（开关显隐判定；Form.useWatch 整表已在 modelBindings 内）
+  const watchedIdentity = (index: number) => modelBindings?.[index]?.providerIdentity;
+  // info 提供商标识选项（default/预置配方）
+  const identityOptions = LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITIES.map(
+    (identity) => ({
+      label: t(LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITY_LABEL_KEYS[identity]),
+      value: identity,
+    }),
+  );
 
   // info 切换供应商时重置该行模型
   const handleProviderChange = (value: string) => {
@@ -56,8 +98,8 @@ export function LocalModelGatewayProviderFields(
       accounts.find((item) => item.id === value),
     );
     form.setFieldValue(
-      ['providers', field.name, 'modelIds'],
-      nextModels[0] ? [nextModels[0]] : [],
+      ['providers', field.name, 'modelBindings'],
+      nextModels[0] ? [{ modelId: nextModels[0] }] : [],
     );
   };
 
@@ -109,23 +151,71 @@ export function LocalModelGatewayProviderFields(
         </div>
       ) : null}
 
+      {/* info 模型多选不挂 Form.Item name：value 由 modelBindings 派生、勾选变化写回 modelBindings（保留身份配置） */}
       <Form.Item
-        name={[field.name, 'modelIds']}
         label={t('settings.localModelGateway.modelsLabel')}
-        rules={[
-          {
-            required: true,
-            message: t('settings.localModelGateway.modelsRequired'),
-          },
-        ]}
+        required
+        validateStatus={(modelBindings ?? []).length > 0 ? undefined : 'error'}
+        help={
+          (modelBindings ?? []).length > 0
+            ? undefined
+            : t('settings.localModelGateway.modelsRequired')
+        }
       >
-        <Select
-          mode="tags"
-          tokenSeparators={[',']}
-          options={modelOptions}
+        <ModelBindingsSelect
+          value={(modelBindings ?? []).map((binding) => binding?.modelId ?? '')}
+          modelOptions={modelOptions}
           placeholder={t('settings.localModelGateway.modelsPlaceholder')}
+          onChange={(modelIds) => {
+            // info 以已有绑定为基础同步勾选集（保留身份配置），新增项补默认绑定
+            const previous = modelBindings ?? [];
+            const next = modelIds.map((modelId) => {
+              const existing = previous.find(
+                (binding) => binding?.modelId === modelId,
+              );
+              return existing ?? { modelId, providerIdentity: 'default' as const };
+            });
+            form.setFieldValue(['providers', field.name, 'modelBindings'], next);
+          }}
         />
       </Form.Item>
+
+      {/* info 已选模型的提供商标识（身份配方注入上游头；default 不注入） */}
+      {(modelBindings ?? []).length > 0 ? (
+        <div className="ref-local-gateway-model-identities">
+          {(modelBindings ?? []).map((binding, index) => (
+            <div
+              key={binding?.modelId ?? index}
+              className="ref-local-gateway-model-identity-row"
+            >
+              <span className="ref-local-gateway-model-identity-model">
+                {binding?.modelId}
+              </span>
+              <Form.Item
+                name={[field.name, 'modelBindings', index, 'providerIdentity']}
+                initialValue="default"
+                noStyle
+              >
+                <Select size="small" options={identityOptions} />
+              </Form.Item>
+              {/* info 会话头默认填充开关：仅 opencode-go 显示（上游强制会话头，关闭后无头请求原样透传） */}
+              {watchedIdentity(index) === 'opencode-go' ? (
+                <Form.Item
+                  name={[field.name, 'modelBindings', index, 'identityFillSession']}
+                  valuePropName="checked"
+                  initialValue={true}
+                  noStyle
+                >
+                  <Switch
+                    size="small"
+                    title={t('settings.localModelGateway.identityFillSessionHint')}
+                  />
+                </Form.Item>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

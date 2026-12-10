@@ -79,7 +79,18 @@ export function useDeepSeekHarnessController({
       typeof config?.gatewayId === 'string' ? config.gatewayId : '';
     const gatewayModelId =
       typeof config?.gatewayModelId === 'string' ? config.gatewayModelId : '';
-    return gatewayId && gatewayModelId ? { gatewayId, gatewayModelId } : null;
+    // info 锁定供应商 id（配置时选定的「模型 · 供应商」组合，缺省按网关优先级挑选）
+    const gatewayModelProviderId =
+      typeof config?.gatewayModelProviderId === 'string'
+        ? config.gatewayModelProviderId
+        : '';
+    return gatewayId && gatewayModelId
+      ? {
+          gatewayId,
+          gatewayModelId,
+          gatewayModelProviderId: gatewayModelProviderId || undefined,
+        }
+      : null;
   }, [currentProviderId, currentProviderConfig?.config]);
 
   // info 启动 / 停止 / 状态查询 / 外部浏览器打开请求句柄
@@ -122,6 +133,7 @@ export function useDeepSeekHarnessController({
                 gatewaySource: 'configured' as const,
                 gatewayId: configuredGateway.gatewayId,
                 gatewayModelId: configuredGateway.gatewayModelId,
+                gatewayModelProviderId: configuredGateway.gatewayModelProviderId,
               }
             : {}),
           ...settings,

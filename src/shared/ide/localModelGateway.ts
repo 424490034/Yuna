@@ -51,12 +51,54 @@ export const LOCAL_MODEL_GATEWAY_MIN_COOLDOWN_MS = 1_000;
 // info 冷却时间上限（毫秒，24 小时）
 export const LOCAL_MODEL_GATEWAY_MAX_COOLDOWN_MS = 24 * 60 * 60 * 1_000;
 
+// info 模型绑定提供商标识（决定网关转发上游时注入的身份头配方；缺省不注入）
+// info 预置配方与上游客户端指纹对齐：opencode-go=OpenCode Go 套餐、claude-code/codex=对应 CLI 指纹
+export const LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITIES = [
+  'default',
+  'opencode-go',
+  'claude-code',
+  'codex',
+] as const;
+
+// info 提供商标识类型
+export type LocalModelGatewayProviderIdentity =
+  (typeof LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITIES)[number];
+
+// info 标识展示文案 key（交由渲染层 i18n 翻译）
+export const LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITY_LABEL_KEYS: Record<
+  LocalModelGatewayProviderIdentity,
+  string
+> = {
+  default: 'settings.localModelGateway.identity.default',
+  'opencode-go': 'settings.localModelGateway.identity.opencodeGo',
+  'claude-code': 'settings.localModelGateway.identity.claudeCode',
+  codex: 'settings.localModelGateway.identity.codex',
+};
+
+// info 判断是否合法提供商标识
+export function isLocalModelGatewayProviderIdentity(
+  value: unknown,
+): value is LocalModelGatewayProviderIdentity {
+  return (
+    typeof value === 'string' &&
+    (LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITIES as readonly string[]).includes(
+      value,
+    )
+  );
+}
+
 // info 单个供应商下的模型绑定
 export interface LocalModelGatewayModelBinding {
   // info 底层模型 id（上游真实模型名）
   modelId: string;
   // info 底层模型展示名（缓存用于列表展示）
   modelLabel: string;
+  // info 提供商标识（缺省/非法回退 default = 不注入身份头，行为与无配置一致）
+  providerIdentity?: LocalModelGatewayProviderIdentity;
+  // info 会话头默认填充开关（仅 opencode-go 配方消费）：缺省 true = 客户端未传会话头时
+  // info 网关兜底生成稳定伪会话（保证过上游 MissingSessionID 校验）；显式 false = 不填充，
+  // info 无头请求原样透传（上游按自身策略拒绝或放行）
+  identityFillSession?: boolean;
 }
 
 // info 供应商绑定（优先级 + 多模型）
@@ -129,6 +171,9 @@ export interface LocalModelGatewayRuntimeStatus {
   error?: string;
   // info 各供应商连续错误与冷却状态
   providers: Record<string, LocalModelGatewayProviderRuntimeStatus>;
+  // info 裸名模型锚点表（modelId → 锚定供应商 id）：裸名流量实际路由的供应商，
+  // info 锚点健康时粘住不回切（迟滞），供面板展示与排障
+  anchors: Record<string, string>;
 }
 
 // info 列表项：配置 + 实时状态 + 全量可用网卡
@@ -348,6 +393,13 @@ export function normalizeLocalModelGatewayModels(
         typeof source.modelLabel === 'string' && source.modelLabel.trim()
           ? source.modelLabel.trim()
           : modelId,
+      // info 提供商标识：default/非法值不落盘（缺省语义即不注入身份头）
+      ...(isLocalModelGatewayProviderIdentity(source.providerIdentity) &&
+      source.providerIdentity !== 'default'
+        ? { providerIdentity: source.providerIdentity }
+        : {}),
+      // info 会话头默认填充：缺省 true 不落盘；仅显式 false（关闭填充）落盘
+      ...(source.identityFillSession === false ? { identityFillSession: false } : {}),
     });
   }
   return models;
@@ -462,4 +514,60 @@ export function isLocalModelGatewayFailoverStatus(status: number): boolean {
 // info 归一化客户端请求的模型名（剥离 Gemini 哨兵后缀）
 export function normalizeLocalModelGatewayRequestedModel(model: string): string {
   return stripGeminiGatewayModelSuffix(model.trim());
+}
+
+// info 网关模型地址分隔符（providerId:modelId，与全局 API 网关 formatGatewayModelId 同构）
+const LOCAL_GATEWAY_MODEL_ADDRESS_SEPARATOR = ':';
+
+// info 网关模型地址：providerId:modelId（外部客户端经 /v1/models 拉到地址型 id 后原样回传，
+// info 网关按地址锁定供应商路由；providerId 本身含冒号时无法唯一拆分，此类 id 不生成地址）
+export interface LocalModelGatewayModelAddress {
+  // info 锁定的底层供应商账户 id
+  providerId: string;
+  // info 裸模型 id
+  modelId: string;
+}
+
+// info 拼装网关模型地址（providerId:modelId）
+export function formatLocalGatewayModelAddress(
+  providerId: string,
+  modelId: string,
+): string {
+  if (providerId.includes(LOCAL_GATEWAY_MODEL_ADDRESS_SEPARATOR)) {
+    throw new Error(
+      `Provider id "${providerId}" contains ":" and cannot be addressed through the local model gateway`,
+    );
+  }
+  return `${providerId}${LOCAL_GATEWAY_MODEL_ADDRESS_SEPARATOR}${modelId}`;
+}
+
+// info 拆分网关模型地址（首个冒号前为 providerId）；非地址形态（无冒号）返回 null
+export function parseLocalGatewayModelAddress(
+  value: string,
+): LocalModelGatewayModelAddress | null {
+  const trimmed = value.trim();
+  const index = trimmed.indexOf(LOCAL_GATEWAY_MODEL_ADDRESS_SEPARATOR);
+  if (index <= 0 || index === trimmed.length - 1) return null;
+  const providerId = trimmed.slice(0, index).trim();
+  const modelId = trimmed.slice(index + 1).trim();
+  if (!providerId || !modelId) return null;
+  return { providerId, modelId };
+}
+
+// info 按模型名解析网关供应商绑定（可选 providerId 精确锁定）
+// info 有锁定时仅在命中的供应商内查找；无锁定时沿用按优先级挑选候选的既有行为
+export function resolveLocalGatewayProviderBinding(
+  providers: readonly LocalModelGatewayProviderBinding[],
+  modelId: string,
+  lockedProviderId?: string | null,
+): LocalModelGatewayProviderBinding | null {
+  if (lockedProviderId) {
+    const provider = providers.find(
+      (item) => item.providerId === lockedProviderId,
+    );
+    return provider?.models.some((model) => model.modelId === modelId)
+      ? provider
+      : null;
+  }
+  return sortLocalModelGatewayProvidersForModel(providers, modelId)[0] ?? null;
 }

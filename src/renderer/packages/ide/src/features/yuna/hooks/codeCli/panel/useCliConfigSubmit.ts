@@ -131,6 +131,8 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
                   gatewaySource: 'configured' as const,
                   gatewayId: input.gatewayId,
                   gatewayModelId: input.gatewayModelId,
+                  // info 锁定配置时选定的底层供应商（providerId:modelId 地址语义）
+                  gatewayModelProviderId: input.gatewayModelProviderId,
                 }
               : {}),
             model: isConfigured

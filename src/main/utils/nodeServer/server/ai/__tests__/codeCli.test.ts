@@ -1274,7 +1274,8 @@ describe('writeConfigFilesHandler', () => {
       expect.objectContaining({
         apiKey: 'lgw-key',
         baseUrl: 'http://127.0.0.1:23400',
-        model: 'glm-5',
+        // info 写地址型模型（providerId:modelId）：body.model 即供应商锁定路由
+        model: 'provider-a:glm-5',
       }),
     );
     expect(ctx.apiProtocol).toBe('anthropic-messages');

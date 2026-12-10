@@ -204,4 +204,213 @@ describe('routeWithFailover', () => {
     expect(outcome).toEqual({ kind: 'unavailable' });
     expect(invoke).not.toHaveBeenCalled();
   });
+
+  // info 地址锁定路由（providerId:modelId）：外部客户端经 /v1/models 拿到地址型 id 原样回传
+  it('locks the addressed provider instead of the highest priority', async () => {
+    const invoke = jest.fn().mockResolvedValue(json(200, { ok: true }));
+    const outcome = await routeWithFailover('low:glm-5', {
+      providers: makeProviders(),
+      failoverState: new LocalGatewayFailoverState({
+        errorThreshold: 3,
+        cooldownMs: 60_000,
+        disableProviderOnFailover: true,
+      }),
+      invoke,
+      isFailoverResponse,
+    });
+    expect(invoke).toHaveBeenCalledWith('low', 'glm-5');
+    expect(outcome.kind).toBe('response');
+  });
+
+  it('rejects an address whose provider/model combination is not bound', async () => {
+    const invoke = jest.fn();
+    const outcome = await routeWithFailover('high:missing-model', {
+      providers: makeProviders(),
+      failoverState: new LocalGatewayFailoverState({
+        errorThreshold: 3,
+        cooldownMs: 60_000,
+        disableProviderOnFailover: true,
+      }),
+      invoke,
+      isFailoverResponse,
+    });
+    expect(outcome).toEqual({ kind: 'model_not_allowed' });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('rejects an address pointing to an unknown provider', async () => {
+    const invoke = jest.fn();
+    const outcome = await routeWithFailover('ghost:glm-5', {
+      providers: makeProviders(),
+      failoverState: new LocalGatewayFailoverState({
+        errorThreshold: 3,
+        cooldownMs: 60_000,
+        disableProviderOnFailover: true,
+      }),
+      invoke,
+      isFailoverResponse,
+    });
+    expect(outcome).toEqual({ kind: 'model_not_allowed' });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('does not fail over past the locked provider', async () => {
+    const failoverState = new LocalGatewayFailoverState({
+      errorThreshold: 1,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
+    const invoke = jest.fn().mockResolvedValue(json(503, { error: 'upstream' }));
+    const outcome = await routeWithFailover('high:glm-5', {
+      providers: makeProviders(),
+      failoverState,
+      invoke,
+      isFailoverResponse,
+    });
+    // info 锁定供应商降级后候选耗尽：不跨供应商降级，返回 unavailable
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('high', 'glm-5');
+    expect(outcome).toEqual({ kind: 'unavailable' });
+  });
+});
+
+// info 裸名锚定粘性路由（迟滞不回切）
+describe('routeWithFailover anchor stickiness', () => {
+  it('anchors bare-name traffic to the first successful provider', async () => {
+    const failoverState = new LocalGatewayFailoverState({
+      errorThreshold: 3,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
+    const invoke = jest.fn().mockResolvedValue(json(200, { ok: true }));
+    await routeWithFailover('glm-5', {
+      providers: makeProviders(),
+      failoverState,
+      invoke,
+      isFailoverResponse,
+    });
+    expect(failoverState.getAnchor('glm-5')).toBe('high');
+  });
+
+  it('sticks to the anchor even when a higher priority provider exists', async () => {
+    const failoverState = new LocalGatewayFailoverState({
+      errorThreshold: 3,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
+    // info 预锚定到低优先级供应商（模拟降级后的粘性状态）
+    failoverState.setAnchor('glm-5', 'low');
+    const invoke = jest.fn().mockResolvedValue(json(200, { ok: true }));
+    await routeWithFailover('glm-5', {
+      providers: makeProviders(),
+      failoverState,
+      invoke,
+      isFailoverResponse,
+    });
+    // info 迟滞：锚点健康时不回切首选
+    expect(invoke).toHaveBeenCalledWith('low', 'glm-5');
+    expect(invoke).not.toHaveBeenCalledWith('high', 'glm-5');
+  });
+
+  it('re-anchors by priority after the anchor degrades', async () => {
+    const failoverState = new LocalGatewayFailoverState({
+      errorThreshold: 1,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
+    failoverState.setAnchor('glm-5', 'high');
+    const invoke = jest
+      .fn()
+      .mockResolvedValueOnce(json(503, { error: 'upstream' }))
+      .mockResolvedValueOnce(json(200, { ok: true }));
+    const outcome = await routeWithFailover('glm-5', {
+      providers: makeProviders(),
+      failoverState,
+      invoke,
+      isFailoverResponse,
+    });
+    expect(invoke.mock.calls).toEqual([
+      ['high', 'glm-5'],
+      ['low', 'glm-5'],
+    ]);
+    // info 重锚到新供应商
+    expect(failoverState.getAnchor('glm-5')).toBe('low');
+    expect(outcome.kind).toBe('response');
+  });
+
+  it('clears anchors pointing to a provider on degrade and manual reset', () => {
+    const failoverState = new LocalGatewayFailoverState({
+      errorThreshold: 1,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
+    failoverState.setAnchor('glm-5', 'high');
+    failoverState.setAnchor('qwen-max', 'high');
+    failoverState.setAnchor('other', 'low');
+    failoverState.clearAnchorsForProvider('high');
+    expect(failoverState.getAnchor('glm-5')).toBeNull();
+    expect(failoverState.getAnchor('qwen-max')).toBeNull();
+    expect(failoverState.getAnchor('other')).toBe('low');
+    expect(failoverState.snapshotAnchors()).toEqual({ other: 'low' });
+  });
+
+  it('re-anchors when the anchored provider is cooling down', async () => {
+    const failoverState = new LocalGatewayFailoverState({
+      errorThreshold: 1,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
+    failoverState.setAnchor('glm-5', 'low');
+    // info 锚点供应商进入冷却
+    failoverState.recordFailure('low', NOW);
+    const invoke = jest.fn().mockResolvedValue(json(200, { ok: true }));
+    await routeWithFailover('glm-5', {
+      providers: makeProviders(),
+      failoverState,
+      invoke,
+      isFailoverResponse,
+    });
+    // info 锚点冷却失效：按优先级重锚到 high
+    expect(invoke).toHaveBeenCalledWith('high', 'glm-5');
+    expect(failoverState.getAnchor('glm-5')).toBe('high');
+  });
+
+  it('does not anchor address-locked requests', async () => {
+    const failoverState = new LocalGatewayFailoverState({
+      errorThreshold: 3,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
+    const invoke = jest.fn().mockResolvedValue(json(200, { ok: true }));
+    await routeWithFailover('low:glm-5', {
+      providers: makeProviders(),
+      failoverState,
+      invoke,
+      isFailoverResponse,
+    });
+    // info 显式地址不写入锚点表（地址即锁定，无需粘性）
+    expect(failoverState.getAnchor('glm-5')).toBeNull();
+  });
+
+  it('returns unavailable when the anchored provider is the only candidate and cooling', async () => {
+    const failoverState = new LocalGatewayFailoverState({
+      errorThreshold: 1,
+      cooldownMs: 60_000,
+      disableProviderOnFailover: true,
+    });
+    failoverState.setAnchor('glm-5', 'high');
+    failoverState.recordFailure('high', NOW);
+    // info 首选也在冷却：无可用候选
+    failoverState.recordFailure('low', NOW);
+    const invoke = jest.fn();
+    const outcome = await routeWithFailover('glm-5', {
+      providers: makeProviders(),
+      failoverState,
+      invoke,
+      isFailoverResponse,
+    });
+    // info 锚点冷却 → 清锚按优先级重锚 → 全部冷却 → unavailable
+    expect(outcome).toEqual({ kind: 'unavailable' });
+    expect(invoke).not.toHaveBeenCalled();
+  });
 });

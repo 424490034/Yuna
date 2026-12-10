@@ -4,6 +4,7 @@ import { Button, Tag } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 
 import type { LocalModelGatewayView } from '../../../../../../../../../../shared/ide/localModelGateway';
+import { LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITY_LABEL_KEYS } from '../../../../../../../../../../shared/ide/localModelGateway';
 import { useI18n } from '../../../../i18n';
 
 // info 供应商区入参
@@ -58,9 +59,31 @@ export function LocalModelGatewayProvidersSection(
                 ) : null}
               </div>
               <div className="ref-local-gateway-provider-models">
-                {provider.models.map((model) => (
-                  <Tag key={model.modelId}>{model.modelLabel}</Tag>
-                ))}
+                {provider.models.map((model) => {
+                  // info 裸名锚点：该模型当前锚定的供应商（迟滞粘性路由的实际去向）
+                  const anchorId = gateway.status.anchors?.[model.modelId];
+                  const isAnchored = anchorId === provider.providerId;
+                  return (
+                    <Tag
+                      key={model.modelId}
+                      color={isAnchored ? 'green' : undefined}
+                      title={
+                        isAnchored
+                          ? t('settings.localModelGateway.anchorTagTitle', {
+                              provider: provider.providerLabel,
+                            })
+                          : undefined
+                      }
+                    >
+                      {model.modelLabel}
+                      {/* info 身份徽标：非 default 绑定展示提供商标识（转发时注入对应身份头） */}
+                      {model.providerIdentity && model.providerIdentity !== 'default'
+                        ? ` · ${t(LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITY_LABEL_KEYS[model.providerIdentity])}`
+                        : ''}
+                      {isAnchored ? ' · ⚓' : ''}
+                    </Tag>
+                  );
+                })}
               </div>
             </div>
           );

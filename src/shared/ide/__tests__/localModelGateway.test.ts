@@ -15,6 +15,9 @@ import {
   normalizeLocalModelGatewayProviders,
   normalizeLocalModelGatewayRequestedModel,
   pickLocalModelGatewayPort,
+  formatLocalGatewayModelAddress,
+  parseLocalGatewayModelAddress,
+  resolveLocalGatewayProviderBinding,
   resolveDefaultGatewayProtocol,
   sortLocalModelGatewayProvidersForModel,
   type LocalModelGatewayProviderBinding,
@@ -214,5 +217,73 @@ describe('normalizeLocalModelGatewayRequestedModel', () => {
   it('trims and strips the gemini sentinel suffix', () => {
     expect(normalizeLocalModelGatewayRequestedModel(' glm-5 ')).toBe('glm-5');
     expect(normalizeLocalModelGatewayRequestedModel('glm-5@yuan')).toBe('glm-5');
+  });
+});
+
+// info 网关模型地址（providerId:modelId）
+describe('gateway model address helpers', () => {
+  it('formats and parses addresses round-trip', () => {
+    expect(formatLocalGatewayModelAddress('provider-a', 'glm-5')).toBe('provider-a:glm-5');
+    expect(parseLocalGatewayModelAddress('provider-a:glm-5')).toEqual({
+      providerId: 'provider-a',
+      modelId: 'glm-5',
+    });
+  });
+
+  it('splits on the first colon only', () => {
+    expect(parseLocalGatewayModelAddress('provider-a:model:with:colons')).toEqual({
+      providerId: 'provider-a',
+      modelId: 'model:with:colons',
+    });
+  });
+
+  it('returns null for bare or malformed ids', () => {
+    expect(parseLocalGatewayModelAddress('glm-5')).toBeNull();
+    expect(parseLocalGatewayModelAddress(':glm-5')).toBeNull();
+    expect(parseLocalGatewayModelAddress('provider-a:')).toBeNull();
+    expect(parseLocalGatewayModelAddress('')).toBeNull();
+  });
+
+  it('rejects provider ids containing colons', () => {
+    expect(() => formatLocalGatewayModelAddress('a:b', 'glm-5')).toThrow(/contains ":"/);
+  });
+
+  it('resolves the locked provider binding only for valid combinations', () => {
+    const providers: LocalModelGatewayProviderBinding[] = [
+      { providerId: 'a', providerLabel: 'A', priority: 1, models: [{ modelId: 'm1', modelLabel: 'm1' }] },
+      { providerId: 'b', providerLabel: 'B', priority: 2, models: [{ modelId: 'm1', modelLabel: 'm1' }] },
+    ];
+    expect(resolveLocalGatewayProviderBinding(providers, 'm1', 'b')?.providerId).toBe('b');
+    expect(resolveLocalGatewayProviderBinding(providers, 'm1', 'ghost')).toBeNull();
+    expect(resolveLocalGatewayProviderBinding(providers, 'm2', 'a')).toBeNull();
+    // info 无锁定时沿用按优先级挑选首个候选的既有行为
+    expect(resolveLocalGatewayProviderBinding(providers, 'm1', null)?.providerId).toBe('a');
+  });
+});
+
+// info 模型绑定提供商标识与会话头填充归一化
+describe('model binding identity normalization', () => {
+  it('keeps known non-default identities and drops default/unknown ones', () => {
+    const models = normalizeLocalModelGatewayModels([
+      { modelId: 'm1', providerIdentity: 'opencode-go' },
+      { modelId: 'm2', providerIdentity: 'default' },
+      { modelId: 'm3', providerIdentity: 'ghost' },
+      { modelId: 'm4' },
+    ]);
+    expect(models[0].providerIdentity).toBe('opencode-go');
+    expect(models[1].providerIdentity).toBeUndefined();
+    expect(models[2].providerIdentity).toBeUndefined();
+    expect(models[3].providerIdentity).toBeUndefined();
+  });
+
+  it('keeps explicit identityFillSession=false only', () => {
+    const models = normalizeLocalModelGatewayModels([
+      { modelId: 'm1', providerIdentity: 'opencode-go', identityFillSession: false },
+      { modelId: 'm2', providerIdentity: 'opencode-go', identityFillSession: true },
+      { modelId: 'm3', providerIdentity: 'opencode-go' },
+    ]);
+    expect(models[0].identityFillSession).toBe(false);
+    expect(models[1].identityFillSession).toBeUndefined();
+    expect(models[2].identityFillSession).toBeUndefined();
   });
 });

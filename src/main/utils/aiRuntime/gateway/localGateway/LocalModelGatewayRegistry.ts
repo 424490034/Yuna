@@ -53,8 +53,8 @@ export class LocalModelGatewayRegistry {
     availableHosts: string[],
   ): LocalModelGatewayView {
     const running = this.servers.get(config.id)?.isRunning() ?? false;
-    const providerStates =
-      this.failoverStates.get(config.id)?.snapshot() ?? {};
+    const failover = this.failoverStates.get(config.id);
+    const providerStates = failover?.snapshot() ?? {};
     const status = this.statuses.get(config.id);
     return buildGatewayView(
       config,
@@ -64,6 +64,8 @@ export class LocalModelGatewayRegistry {
         starting: status?.starting ?? false,
         error: status?.error,
         providers: providerStates,
+        // info 裸名锚点表（迟滞粘性路由的可观测面）
+        anchors: failover?.snapshotAnchors() ?? {},
       },
       availableHosts,
     );
@@ -242,7 +244,12 @@ export class LocalModelGatewayRegistry {
       // info 已运行则忽略
       if (this.servers.get(id)?.isRunning()) return;
 
-      this.statuses.set(id, { running: false, starting: true, providers: {} });
+      this.statuses.set(id, {
+        running: false,
+        starting: true,
+        providers: {},
+        anchors: {},
+      });
       try {
         const used = collectUsedPorts(this.readConfigs(), config.id);
         // info 每次启动重建降级状态机（冷却与计数不跨重启保留）
@@ -258,13 +265,19 @@ export class LocalModelGatewayRegistry {
         if (started.port !== config.port) {
           this.patchPort(id, started.port);
         }
-        this.statuses.set(id, { running: true, starting: false, providers: {} });
+        this.statuses.set(id, {
+          running: true,
+          starting: false,
+          providers: {},
+          anchors: {},
+        });
       } catch (error) {
         this.failoverStates.delete(id);
         this.statuses.set(id, {
           running: false,
           starting: false,
           providers: {},
+          anchors: {},
           error: error instanceof Error ? error.message : String(error),
         });
         throw error;
@@ -276,20 +289,32 @@ export class LocalModelGatewayRegistry {
   private stopById(id: string): Promise<void> {
     return this.enqueue(id, async () => {
       const server = this.servers.get(id);
-      this.statuses.set(id, { running: false, starting: true, providers: {} });
+      this.statuses.set(id, {
+        running: false,
+        starting: true,
+        providers: {},
+        anchors: {},
+      });
       try {
         await server?.stop();
       } finally {
         this.servers.delete(id);
         this.failoverStates.delete(id);
-        this.statuses.set(id, { running: false, starting: false, providers: {} });
+        this.statuses.set(id, {
+          running: false,
+          starting: false,
+          providers: {},
+          anchors: {},
+        });
       }
     });
   }
 
-  // info 手动恢复供应商：清零连续错误并解除冷却
+  // info 手动恢复供应商：清零连续错误并解除冷却 + 清除指向该供应商的锚点（下次路由按优先级重锚）
   resetProvider(id: string, providerId: string): LocalModelGatewayListPayload {
-    this.failoverStates.get(id)?.reset(providerId);
+    const failover = this.failoverStates.get(id);
+    failover?.reset(providerId);
+    failover?.clearAnchorsForProvider(providerId);
     return this.list();
   }
 

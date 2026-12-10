@@ -110,6 +110,9 @@ export interface MessageConfig {
   onUsage?: (usage: AccumulatedUsage) => void;
   // info HTTP 请求头（用于从自定义 header 提取 providerKey 等信息）
   headers?: Record<string, string | string[] | undefined>;
+  // info 上游身份头（本地模型网关按模型绑定的提供商标识注入：UA/x-opencode-session 等）
+  // info 合并序：identityHeaders 先展开，客户端显式 headers 同名后置覆盖
+  identityHeaders?: Record<string, string>;
 }
 
 /**
@@ -153,7 +156,9 @@ function isNetworkLikeError(error: unknown, depth = 0): boolean {
   if (source.name === 'AbortError' || source.name === 'TimeoutError') return true;
   if (
     typeof source.message === 'string' &&
-    /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|timed out|timeout/i.test(
+    // info Electron net.fetch 错误形态为 net::ERR_*（如 net::ERR_CONNECTION_REFUSED），
+    // info 与 Node 的 ECONNREFUSED 形态并存；漏识别会导致网络故障不计入降级、锚点不迁移
+    /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|TIMED_OUT|socket hang up|fetch failed|timed out|timeout/i.test(
       source.message,
     )
   ) {
@@ -416,6 +421,8 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     apiKey: providerRuntimeConfig.apiKey,
     apiProtocol: providerRuntimeConfig.apiProtocol,
     vendorId: providerRuntimeConfig.vendorId,
+    // info 上游身份头（本地模型网关身份配方注入）：身份头在前，账户显式 headers 后置覆盖
+    headers: { ...(config.identityHeaders ?? {}), ...(providerRuntimeConfig.headers ?? {}) },
   };
 
   // info 仅透传客户端工具，内置工具由系统轮次装配层在核心适配器代理中合并

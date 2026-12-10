@@ -5,7 +5,18 @@ import type {
   LocalModelGatewayMode,
   LocalModelGatewayProtocol,
   LocalModelGatewayProviderBinding,
+  LocalModelGatewayProviderIdentity,
 } from '../../../../../../../../../../shared/ide/localModelGateway';
+
+// info 模型绑定编辑项（模型 id + 提供商标识 + 会话头默认填充）
+export interface LocalModelGatewayModelFormValue {
+  // info 允许模型 id
+  modelId?: string;
+  // info 提供商标识（缺省 default = 不注入身份头）
+  providerIdentity?: LocalModelGatewayProviderIdentity;
+  // info 会话头默认填充开关（仅 opencode-go 消费；缺省 true，显式 false 表示关闭填充）
+  identityFillSession?: boolean;
+}
 
 // info 供应商编辑草稿
 export interface LocalModelGatewayProviderFormValue {
@@ -13,8 +24,8 @@ export interface LocalModelGatewayProviderFormValue {
   providerId?: string;
   // info 优先级（越小越优先）
   priority?: number;
-  // info 允许模型 id 列表
-  modelIds?: string[];
+  // info 允许模型绑定列表（含 per-model 提供商标识）
+  modelBindings?: LocalModelGatewayModelFormValue[];
 }
 
 // info 表单值

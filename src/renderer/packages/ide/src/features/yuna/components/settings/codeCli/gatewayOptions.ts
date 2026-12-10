@@ -37,7 +37,8 @@ export interface GatewayModelOption {
   providerLabel: string;
 }
 
-// info 汇总网关全部供应商模型（按优先级排序、按模型 id 去重）
+// info 汇总网关全部供应商模型（按优先级排序、按「供应商+模型」地址去重）
+// info value 为 providerId:modelId 地址型 id：同模型多供应商各成一项不再被按模型名去重吞掉
 export function collectGatewayModelOptions(
   gateway: LocalModelGatewayView,
 ): GatewayModelOption[] {
@@ -48,10 +49,11 @@ export function collectGatewayModelOptions(
   const options: GatewayModelOption[] = [];
   for (const provider of ordered) {
     for (const model of provider.models) {
-      if (seen.has(model.modelId)) continue;
-      seen.add(model.modelId);
+      const address = `${provider.providerId}:${model.modelId}`;
+      if (seen.has(address)) continue;
+      seen.add(address);
       options.push({
-        value: model.modelId,
+        value: address,
         label: `${model.modelLabel} · ${provider.providerLabel}`,
         modelId: model.modelId,
         modelLabel: model.modelLabel,
@@ -63,11 +65,11 @@ export function collectGatewayModelOptions(
   return options;
 }
 
-// info 按模型 id 查找选项
+// info 按选项值（providerId:modelId 地址）查找
 export function findGatewayModelOption(
   options: readonly GatewayModelOption[],
-  modelId: string | null | undefined,
+  value: string | null | undefined,
 ): GatewayModelOption | undefined {
-  if (!modelId) return undefined;
-  return options.find((option) => option.modelId === modelId);
+  if (!value) return undefined;
+  return options.find((option) => option.value === value);
 }

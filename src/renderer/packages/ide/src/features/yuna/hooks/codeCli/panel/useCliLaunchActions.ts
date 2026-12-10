@@ -144,6 +144,12 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
       typeof gatewayConfig?.config?.gatewayModelId === 'string'
         ? gatewayConfig.config.gatewayModelId
         : null;
+    // info 已配置网关锁定供应商 id（providerId:modelId 地址语义；缺省按网关优先级挑选）
+    const configuredGatewayModelProviderId =
+      isConfiguredGateway &&
+      typeof gatewayConfig?.config?.gatewayModelProviderId === 'string'
+        ? gatewayConfig.config.gatewayModelProviderId
+        : null;
     // info 内置网关：底层供应商 id（真实 key 不落盘，model 转 providerId:model 地址）
     const gatewayProviderId =
       isCurrentGateway &&
@@ -178,6 +184,7 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
           ? {
               gatewaySource: 'configured' as const,
               gatewayId: configuredGatewayId ?? undefined,
+              gatewayModelProviderId: configuredGatewayModelProviderId ?? undefined,
             }
           : {}),
         // info 启动副指令：非空才携带（空串表示不追加）

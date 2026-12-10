@@ -39,7 +39,7 @@ function createProviderDraft(
   return {
     providerId: account?.id,
     priority: existing.length + 1,
-    modelIds: models[0] ? [models[0]] : [],
+    modelBindings: models[0] ? [{ modelId: models[0] }] : [],
   };
 }
 
@@ -66,7 +66,7 @@ export function LocalModelGatewayProvidersFormList(
                 if (!item?.providerId) {
                   throw new Error(t('settings.localModelGateway.providerRequired'));
                 }
-                if (!item.modelIds || item.modelIds.length === 0) {
+                if (!item.modelBindings || item.modelBindings.length === 0) {
                   throw new Error(t('settings.localModelGateway.modelsRequired'));
                 }
               }
