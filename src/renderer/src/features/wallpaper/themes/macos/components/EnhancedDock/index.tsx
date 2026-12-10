@@ -666,12 +666,17 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
         return;
       }
       const rect = content.getBoundingClientRect();
-      // info 触发范围：垂直于 Dock 主轴的方向须落在底板外 1.5×tile 以内。
-      // 此前 pad=24 只校验了主轴，另一轴完全不限，导致鼠标在屏幕任意
-      // 位置都会触发放大（用户反馈：蔓延到屏幕顶部）；主轴方向由 cos²
-      // 曲线接管。1.5×tile 同时覆盖放大后图标向外的伸展量，避免边界抖动
+      // info 触发范围：垂直于 Dock 主轴的方向须邻近底板。两级容差：
+      // - 触发（当前未放大）：仅底板外 8px，避免悬停任务栏/菜单栏等
+      //   邻近区域就触发放大（用户反馈：底部/顶部同样蔓延）
+      // - 保持（放大进行中）：放宽到 1.5×tile，覆盖放大后图标向外
+      //   伸展量，悬停放大图标上半部不抖动；magAmount 衰减到阈值以下
+      //   自动回落紧容差，远离后稳定归零，不会来回振荡
+      // 此前只校验主轴导致另一轴不限，触发蔓延全屏（dock.rs:882-1040
+      // 主轴 cos² 曲线不变）
       const tile = DOCK_ICON_CONTAINER_WIDTH[iconSize];
-      const perpPad = tile * 1.5;
+      const perpPad =
+        magAmountRef.current > 0.05 ? tile * 1.5 : 8;
       const inside = isVerticalDockForMag
         ? clientX >= rect.left - perpPad && clientX <= rect.right + perpPad
         : clientY >= rect.top - perpPad && clientY <= rect.bottom + perpPad;
