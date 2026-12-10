@@ -36,6 +36,10 @@ export interface LocalModelGatewayFormValues {
   mode: LocalModelGatewayMode;
   // info 供应商分组
   providers: LocalModelGatewayProviderFormValue[];
+  // info 提供商标识（网关级全局配置，写入全部模型绑定；default = 不注入身份头）
+  providerIdentity: LocalModelGatewayProviderIdentity;
+  // info 会话头默认填充开关（仅 opencode-go 消费；缺省 true，显式 false 表示关闭填充）
+  identityFillSession: boolean;
   // info 连续错误阈值
   errorThreshold: number;
   // info 冷却时间（秒）

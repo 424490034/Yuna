@@ -74,8 +74,9 @@ describe('LocalModelGatewayEditDrawer modelBindings 回填与交互', () => {
     const shown = document.body.textContent ?? '';
     expect(shown).toContain('glm-5.3-flash');
     expect(shown).toContain('glm-4.7');
-    // info 每模型一个身份选择行
-    expect(document.querySelectorAll('.ref-local-gateway-model-identity-row').length).toBe(2);
+    // info 全局身份区块渲染（Divider 标题 + 全局 Select，无 per-model 身份行）
+    expect(shown).toContain('settings.localModelGateway.identityTitle');
+    expect(document.querySelectorAll('.ref-local-gateway-model-identity-row').length).toBe(0);
     // info 不出现「必选」校验错误
     expect(shown).not.toContain('settings.localModelGateway.modelsRequired');
   });
@@ -94,7 +95,7 @@ describe('LocalModelGatewayEditDrawer modelBindings 回填与交互', () => {
     await settle();
 
     expect(document.body.textContent).toContain('glm-5.3-flash');
-    expect(document.querySelectorAll('.ref-local-gateway-model-identity-row').length).toBe(1);
+    expect(document.querySelectorAll('.ref-local-gateway-model-identity-row').length).toBe(0);
   });
 
   it('编辑模式：提交值保留 modelBindings 与身份配置', async () => {

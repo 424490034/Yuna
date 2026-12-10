@@ -48061,6 +48061,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   flex: 1;
 }
 
+/* info 移除按钮固定右侧不收缩（贴底层供应商行尾） */
+.ref-local-gateway-provider-remove {
+  flex-shrink: 0;
+  margin-bottom: 0;
+}
+
 .ref-local-gateway-failover-row {
   display: flex;
   gap: 12px;
