@@ -195,7 +195,7 @@ const SubMenuLayer = ({
 
 // info 统一右键菜单组件
 export const MacContextMenu = () => {
-  const { visible, lastClick, items, hide, config, animKey, actionHandler } =
+  const { visible, closing, lastClick, items, hide, config, animKey, actionHandler } =
     useContextMenu();
   const { handleAction } = useMacContextAction();
   const [componentItem, setComponentItem] = useState<MacMenuItem | null>(null);
@@ -279,35 +279,46 @@ export const MacContextMenu = () => {
     closeSubMenuTimerRef.current = null;
   }, []);
 
-  // info 子菜单打开处理
+  // info 子菜单打开处理：WacOS 悬停 140ms 才展开（ctxmenu.rs:1698）
+  const openSubMenuTimerRef = useRef<number | null>(null);
+  const cancelOpenSubMenu = useCallback(() => {
+    if (!openSubMenuTimerRef.current) return;
+    window.clearTimeout(openSubMenuTimerRef.current);
+    openSubMenuTimerRef.current = null;
+  }, []);
   const handleSubMenuOpen = useCallback(
     (item: MacMenuItem, element: HTMLElement) => {
       if (!item.children?.length || item.disabled) return;
 
+      cancelOpenSubMenu();
       cancelSubMenuClose();
       setComponentItem(null);
       setComponentAnchor(null);
-      setSubMenuItem(item);
-      setSubMenuAnchor(getElementRect(element));
+      openSubMenuTimerRef.current = window.setTimeout(() => {
+        openSubMenuTimerRef.current = null;
+        setSubMenuItem(item);
+        setSubMenuAnchor(getElementRect(element));
+      }, 140);
     },
-    [cancelSubMenuClose],
+    [cancelOpenSubMenu, cancelSubMenuClose],
   );
 
   // info 子菜单关闭处理
   const handleSubMenuClose = useCallback(() => {
+    cancelOpenSubMenu();
     cancelSubMenuClose();
     setSubMenuItem(null);
     setSubMenuAnchor(null);
-  }, [cancelSubMenuClose]);
+  }, [cancelOpenSubMenu, cancelSubMenuClose]);
 
-  // info 子菜单延迟关闭处理
+  // info 子菜单延迟关闭处理：离开父项 260ms 后收层（ctxmenu.rs:1700）
   const scheduleSubMenuClose = useCallback(() => {
     cancelSubMenuClose();
     closeSubMenuTimerRef.current = window.setTimeout(() => {
       setSubMenuItem(null);
       setSubMenuAnchor(null);
       closeSubMenuTimerRef.current = null;
-    }, 120);
+    }, 260);
   }, [cancelSubMenuClose]);
 
   // info 阻断菜单内部右键事件触发外层菜单
@@ -321,13 +332,14 @@ export const MacContextMenu = () => {
 
   // info 重新打开菜单时清理旧面板
   useEffect(() => {
+    cancelOpenSubMenu();
     cancelSubMenuClose();
     setComponentItem(null);
     setComponentAnchor(null);
     setSubMenuItem(null);
     setSubMenuAnchor(null);
     setMeasuredMenuTop(null);
-  }, [animKey, cancelSubMenuClose, visible]);
+  }, [animKey, cancelOpenSubMenu, cancelSubMenuClose, visible]);
 
   // info 根据实际渲染高度修正菜单顶部
   useLayoutEffect(() => {
@@ -340,8 +352,11 @@ export const MacContextMenu = () => {
   }, [menuPosition.top, visible, items]);
 
   useEffect(() => {
-    return () => cancelSubMenuClose();
-  }, [cancelSubMenuClose]);
+    return () => {
+      cancelSubMenuClose();
+      cancelOpenSubMenu();
+    };
+  }, [cancelSubMenuClose, cancelOpenSubMenu]);
 
   if (!visible || !lastClick) return null;
 
@@ -353,6 +368,14 @@ export const MacContextMenu = () => {
         $top={measuredMenuTop ?? menuPosition.top}
         $width={config.width}
         $maxHeight={menuPosition.maxHeight}
+        /* info WacOS 关闭淡出 160ms bezier(.3,0,.6,1)（ctxmenu.rs:156,2059-2096） */
+        style={{
+          opacity: closing ? 0 : 1,
+          transition: closing
+            ? 'opacity 160ms cubic-bezier(0.3, 0, 0.6, 1)'
+            : 'none',
+          pointerEvents: closing ? 'none' : undefined,
+        }}
         data-macos-context-menu
         onContextMenu={handleContentContextMenu}
         onMouseLeave={scheduleSubMenuClose}

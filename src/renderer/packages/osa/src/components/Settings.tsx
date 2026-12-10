@@ -29,7 +29,7 @@ const DESC: Record<string, string> = {
   models: t('Bot 用哪些大模型。先添加模型服务，再给每项工作选一个模型。'),
   web: t('Bot 查资料、读网页、看大家在社交平台上怎么说时用。'),
   limits: t('防止任务跑太久、花太多。改完离开输入框就保存。'),
-  computer: t('Bot 上网、跑命令、处理文件用的那台电脑。你的 Mac 不在这里：它们是派任务的去处，在 Bot 右栏的“电脑”里管。'),
+  computer: t('Bot 上网、跑命令、处理文件用的那台电脑。'),
   triggers: t('所有 Bot 的定时任务，在这里就能开关。'),
   events: t('所有 Bot 的事件：某件事发生时（收到 webhook、订阅源有新文章、网页变了……）Bot 处理一次。在这里就能开关。'),
 }

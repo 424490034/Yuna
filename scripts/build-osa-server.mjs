@@ -109,3 +109,29 @@ copyFileSync(built, join(destDir, binName));
 
 const size = statSync(join(destDir, binName)).size;
 console.log(`✅ osa-server 已就位: ${join(destDir, binName)}（${(size / 1024 / 1024).toFixed(1)} MB）`);
+
+// info 文档服务 Open Agent Docs：osa-server 启动时按「和自己同目录」找 open-agent-docs（docs.rs find_bin），
+// 所以和 osa-server 放一起就会随安装包分发。产物由 scripts/build-open-agent-docs.mjs 准备。
+const oadName = platformKey === 'win' ? 'open-agent-docs.exe' : 'open-agent-docs';
+const oadSrc = join(ROOT, 'resources', 'vendor', 'open-agent-docs', `${platform.platformId}-${arch}`, oadName);
+if (!existsSync(oadSrc)) {
+  // info 不存在就现场准备：macOS/Linux 下载官方产物，Windows 从固定 tag 源码编译
+  console.log(`▶️  准备 open-agent-docs（${platformKey}-${arch}）...`);
+  const prep = spawnSync(
+    process.execPath,
+    [join(ROOT, 'scripts', 'build-open-agent-docs.mjs'), '--platform', platformKey, '--arch', arch],
+    { cwd: ROOT, stdio: 'inherit' },
+  );
+  if (prep.status !== 0) {
+    console.error(`❌ open-agent-docs 准备失败（退出码 ${prep.status}），安装包会缺少文档功能`);
+    process.exit(prep.status || 1);
+  }
+}
+if (!existsSync(oadSrc)) {
+  console.error(`❌ open-agent-docs 仍然不存在: ${oadSrc}`);
+  process.exit(1);
+}
+copyFileSync(oadSrc, join(destDir, oadName));
+const oadSize = statSync(join(destDir, oadName)).size;
+console.log(`✅ open-agent-docs 已就位: ${join(destDir, oadName)}（${(oadSize / 1024 / 1024).toFixed(1)} MB）`);
+

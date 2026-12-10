@@ -9,6 +9,7 @@ import { isEnter } from '../keys'
 import { useBack } from '../swipe'
 import { Icon } from '../icons'
 import { Section, useToast } from './settingsKit'
+import { MAC_FEATURES_ENABLED } from '../features'
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
@@ -63,9 +64,9 @@ export const PC_NAMES: Record<string, string> = { host: t('本机'), local: t('D
 const openPcSettings = () => window.dispatchEvent(new CustomEvent('osa-open-settings', { detail: 'computer' }))
 
 /** 设置 → 电脑：Bot 用哪台电脑干活（所有 Bot 共用一台），选好以后一直用它；电脑面板里只显示是哪台。
- *  App 自己独立运行时三种：本机（这台 Mac 上 Bot 自己的 Chrome，能操作整个屏幕）、Docker 沙盒、云电脑（Instabox）。
+ *  App 自己独立运行时三种：本机（这台电脑上 Bot 自己的 Chrome，能操作整个屏幕）、Docker 沙盒、云电脑（Instabox）。
  *  服务器上只有 Docker 沙盒和云电脑（给哪几种由服务器定，computer_choices）：不用服务器自己当电脑。
- *  你的 Mac 不在这里：它们是派任务的去处，见电脑面板里的“你的 Mac”。云电脑还没填 API Key 时先填 Key。 */
+ *  云电脑与「你的 Mac」入口暂时隐藏（见 features.ts 的 MAC_FEATURES_ENABLED），后端代码保留。 */
 export function ComputerSettings() {
   const s = useStore(x => x.settings) as Settings
   const botId = useStore(x => (x.bots.find(b => b.is_primary) || x.bots[0])?.id)
@@ -78,7 +79,7 @@ export function ComputerSettings() {
   useEffect(() => { if (botId !== undefined) api<ComputerState>(`/osa/api/bots/${botId}/computer`).then(setComputer).catch(() => {}) }, [botId])
   const cur = s.computer_current || st?.backend || ''
   const can = (id: string) => s.computer_backends?.find(b => b.id === id)
-  const ids = ['host', 'local', 'instabox'].filter(id => id === cur || !s.computer_choices || s.computer_choices.includes(id))
+  const ids = ['host', 'local', ...(MAC_FEATURES_ENABLED ? ['instabox'] : [])].filter(id => id === cur || !s.computer_choices || s.computer_choices.includes(id))
   const inUse = !!(st?.users?.length || st?.exclusive)
   const key = can('instabox')?.key
   const save = async (body: object, done: string) => {
@@ -93,7 +94,7 @@ export function ComputerSettings() {
     setBusy('')
   }
   const desc: Record<string, string> = {
-    host: t('就是这台 Mac：Bot 用它自己的一个 Chrome（和你的 Chrome 分开），给了权限还能看屏幕、操作别的 App。'),
+    host: t('就是这台电脑：Bot 用它自己的一个 Chrome（和你的 Chrome 分开），给了权限还能看屏幕、操作别的 App。'),
     local: t('这台机器上的一个 Docker 容器，里面有浏览器和终端，碰不到容器外面的东西。浏览器开着时要占几百 MB 内存。'),
     instabox: t('Instabox 上的一台云端机器，里面有浏览器和终端，不占这台机器的内存。要 Instabox 的 API Key。'),
   }
@@ -105,7 +106,7 @@ export function ComputerSettings() {
         <div className="pc-choices" role="radiogroup">
           {ids.map(id => {
             const b = can(id)
-            const why = id === 'local' ? b?.why : id === 'host' && !b?.ok ? t('这台 Mac 上没找到 Chrome') : ''
+            const why = id === 'local' ? b?.why : id === 'host' && !b?.ok ? t('这台电脑上没找到 Chrome') : ''
             const off = (id !== cur && !!why) || inUse
             return (
               <label key={id} className={'pc-choice' + (id === cur ? ' on' : '') + (off && id !== cur ? ' off' : '')}>
@@ -114,7 +115,7 @@ export function ComputerSettings() {
                   <b>{PC_NAMES[id]}{id === cur && <span className="tag">{t('正在用')}</span>}{busy === id && <span className="muted small"> · {t('切换中…')}</span>}</b>
                   <span className="muted small">{desc[id]}</span>
                   {why && <span className="pc-choice-why small">{why}</span>}
-                  {id === 'instabox' && (
+                  {MAC_FEATURES_ENABLED && id === 'instabox' && (
                     <span className="pc-choice-key small">
                       <span className="muted">{key === 'saved' ? t('API Key：在这里填过') : key === 'env' ? t('API Key：来自环境变量 INSTABOX_API_KEY') : t('还没填 API Key')}</span>
                       {!keyOpen && <button type="button" className="ghost-btn" onClick={e => { e.preventDefault(); setKeyOpen(true) }}>{key ? t('换 API Key') : t('填 API Key')}</button>}
@@ -123,13 +124,13 @@ export function ComputerSettings() {
               </label>)
           })}
         </div>
-        {keyOpen && <InstaboxKey saved={key === 'saved'} onClose={() => setKeyOpen(false)} onDone={async () => {
+        {MAC_FEATURES_ENABLED && keyOpen && <InstaboxKey saved={key === 'saved'} onClose={() => setKeyOpen(false)} onDone={async () => {
           setKeyOpen(false); setKeyVer(v => v + 1)
           if (cur !== 'instabox') await save({ computer_backend: 'instabox' }, t('已换成{name}，之后的任务都用它', { name: PC_NAMES.instabox }))
           else toast(t('已保存'))
         }} />}
       </Section>
-      {cur === 'instabox' && botId !== undefined && can('instabox')?.ok &&
+      {MAC_FEATURES_ENABLED && cur === 'instabox' && botId !== undefined && can('instabox')?.ok &&
         <Section title={t('云电脑用哪台机器')} desc={t('Instabox 账号里已经有机器的话，可以直接用，不用新建（免费版只能有一台）。')}>
           <MachinePicker key={keyVer} botId={botId} onErr={e => { if (e) toast(e, true) }} always />
         </Section>}

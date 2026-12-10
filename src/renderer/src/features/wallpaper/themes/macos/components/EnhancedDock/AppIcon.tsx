@@ -50,12 +50,15 @@ type AppIconProps = {
   size?: IconSize;
   // info 运行状态
   runningState?: DockRunningState;
+  // info WacOS 按压黑罩（dock.rs:2417-2420）：黑 α0.35、圆角 art×0.22，即时切换
+  pressed?: boolean;
 };
 
 export const AppIcon = ({
   app,
   size = IconSize.Medium,
   runningState = DockRunningState.NotRunning,
+  pressed = false,
 }: AppIconProps) => {
   // info 判断是否为外部图标
   const isExternalIcon = useMemo(() => {
@@ -109,6 +112,9 @@ export const AppIcon = ({
 
       {/* info 悬停光效 */}
       <HoverOverlay className="absolute inset-0 bg-gradient-to-br from-white/30 to-transparent rounded-2xl" />
+
+      {/* info WacOS 按压黑罩：黑 α0.35、圆角 art×0.22，即时切换无动画（dock.rs:2417-2420） */}
+      <PressOverlay $pressed={pressed} className="absolute inset-0 rounded-2xl" />
 
       {/* info 运行状态指示器 */}
       <AnimatePresence>
@@ -201,4 +207,12 @@ const HoverOverlay = styled.div`
   .group:hover & {
     opacity: 1;
   }
+`;
+
+// info WacOS 按压黑罩：即时切换（无过渡），drop 目标 α0.25（dock.rs:2417-2420）
+const PressOverlay = styled.div<{ $pressed: boolean }>`
+  background: rgba(0, 0, 0, 0.35);
+  opacity: ${({ $pressed }) => ($pressed ? 1 : 0)};
+  transition: none;
+  pointer-events: none;
 `;

@@ -17,7 +17,9 @@ type ControlCenterVolumeTileProps = {
 };
 
 /* info WacOS CC 滑条（central.rs:2463-2517）：轨道高 5 圆角 2.5，
-   填充白；knob 20×16 胶囊圆角 8，按压放大 ×1.25 */
+   填充白；knob 20×16 胶囊圆角 8；
+   按压 ×1.25（25×20）变玻璃镜片 τ55ms 入/80ms 出（central.rs:360,2490-2491），
+   hover 仅加深阴影 */
 const StyledSlider = styled(Slider)`
   &.ant-slider {
     .ant-slider-rail {
@@ -40,14 +42,30 @@ const StyledSlider = styled(Slider)`
         0 0.5px 1px rgba(0, 0, 0, 0.2),
         0 1px 2px rgba(0, 0, 0, 0.12);
       margin-top: -5.5px;
-      transition: box-shadow 120ms ease;
+      /* WacOS knob 按压：τ55 入 / τ80 出（central.rs:354,360） */
+      transition:
+        transform 55ms cubic-bezier(0.3, 0, 0.6, 1),
+        box-shadow 55ms cubic-bezier(0.3, 0, 0.6, 1);
     }
-    .ant-slider-handle:hover,
-    .ant-slider-handle:active {
-      transform: scale(1.25);
+    .ant-slider-handle:hover {
       box-shadow:
         0 1px 2px rgba(0, 0, 0, 0.24),
         0 2px 4px rgba(0, 0, 0, 0.16);
+    }
+    .ant-slider-handle:active {
+      transform: scale(1.25);
+      /* 玻璃镜片：半透明白 + 高光描边（central.rs:2490-2491 KN_LENS） */
+      background: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.92),
+        rgba(235, 238, 245, 0.78)
+      );
+      box-shadow:
+        inset 0 0 0 0.8px rgba(255, 255, 255, 0.65),
+        0 1px 3px rgba(0, 0, 0, 0.28);
+      transition:
+        transform 55ms cubic-bezier(0.3, 0, 0.6, 1),
+        box-shadow 55ms cubic-bezier(0.3, 0, 0.6, 1);
     }
     .ant-slider-handle::after {
       display: none;

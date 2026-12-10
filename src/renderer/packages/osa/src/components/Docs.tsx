@@ -8,13 +8,20 @@ import {
 import '@open-agent-docs/editor/style.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HistoryPanel, VersionView, type Version } from './DocHistory'
-import { openLibrary } from '../store'
+import { OSA_BASE, openLibrary } from '../store'
 import { lang, locale, t } from '../i18n'
 import { Icon } from '../icons'
 import { ask } from './Dialog'
 
-const client = createClient({ baseUrl: '', locale: lang })
+// 浏览器只连 nodeServer：文档接口要带 /osa 前缀才会被反代到 osa-server，直接用页面自身的 origin
+// （vite / file://）会拿到 vite 的 HTML，报 “Unexpected token '<' … is not valid JSON”（实测）。
+// credentials 必须 omit：nodeServer 的 CORS 回的是 `Access-Control-Allow-Origin: *`，
+// 带 cookie 的跨源请求会被浏览器直接拒掉（Failed to fetch）；OSA 这一侧也不需要 cookie。
+const client = createClient({ baseUrl: `${OSA_BASE()}/osa`, locale: lang, credentials: 'omit' })
 setOadLocale(lang)
+
+/** 文档相关地址（分享页、页内链接）都要经 /osa 反代 */
+const docUrl = (path: string) => `${OSA_BASE()}/osa${path}`
 
 const when = (ms: number) => new Date(ms).toLocaleString(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 // 桌面 App 在这台电脑上运行时，地址是 127.0.0.1：分享出去的链接别人打不开
@@ -98,7 +105,7 @@ function mediaServices(ws: string, pageId: string): Partial<MediaServices> {
     unfurl: url => unfurls.has(url) ? Promise.resolve(unfurls.get(url)!) : client.unfurl(url).then(d => { if (d) unfurls.set(url, d as Unfurl); return d as Unfurl | null }, () => null),
     peek: url => unfurls.get(url) ?? null,
     remember: (url, d) => { unfurls.set(url, d) },
-    pageUrl: () => `${location.origin}/p/${pageId}`,
+    pageUrl: () => docUrl(`/p/${pageId}`),
   }
 }
 
@@ -106,10 +113,11 @@ function mediaServices(ws: string, pageId: string): Partial<MediaServices> {
 // 别的交给编辑器（新标签页）。桌面 App 里新标签页就是另开一个 App 窗口，所以站内地址一定要在这里接住
 function openLink(href: string) {
   let u: URL
-  try { u = new URL(href, location.origin) } catch { return false }
-  if (u.origin !== location.origin) return false
-  const doc = u.pathname.match(/^\/p\/([\w-]+)\/?$/)
-  const lib = u.pathname.match(/^\/library(?:\/pages\/(\d+))?\/?$/)
+  try { u = new URL(href, `${OSA_BASE()}/osa/`) } catch { return false }
+  // 站内文档/资料库的地址可能带 /osa 前缀（经反代），也可能是不带的相对地址
+  const path = u.pathname.replace(/^\/osa(?=\/)/, '')
+  const doc = path.match(/^\/p\/([\w-]+)\/?$/)
+  const lib = path.match(/^\/library(?:\/pages\/(\d+))?\/?$/)
   if (doc) openLibrary(decodeURIComponent(doc[1]))
   else if (lib) openLibrary(lib[1] ? Number(lib[1]) : null)
   else return false
@@ -159,7 +167,7 @@ function DocActions({ page }: { page: Page }) {
   const [share, setShare] = useState<{ token: string } | null | undefined>(undefined)
   const [copied, setCopied] = useState(false)
   useEffect(() => { client.getShare(page.id).then(setShare).catch(() => setShare(null)) }, [page.id])
-  const url = (tok: string) => `${location.origin}/s/${tok}`
+  const url = (tok: string) => docUrl(`/s/${tok}`)
   const copy = (tok: string) => { navigator.clipboard?.writeText(url(tok)); setCopied(true); setTimeout(() => setCopied(false), 1500) }
   const on = async () => {
     if (localOnly && !(await ask(t('现在是在这台电脑上运行，分享链接只有这台电脑能打开。要让别人也能看，用连到服务器的方式。仍然生成链接？'), { ok: t('生成') }))) return

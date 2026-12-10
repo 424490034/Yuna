@@ -326,6 +326,47 @@
   --wacos-tl-inactive: rgba(0, 61, 158, 0.16);
 }
 
+/* ── WacOS panel 动效（rc-motion 类名，anim.rs:140-164 Tahoe panel_in/out）────
+   菜单栏下拉面板：入场 fade ease_out 80ms + scale out_expo 300ms（0.98→1，
+   原点面板顶部）；出场 120ms（1→0.98 + 淡出）。antd Popover motion={{motionName}} */
+.wacos-panel-enter {
+  opacity: 0;
+  transform: scale(0.98);
+  transform-origin: 50% 0%;
+}
+.wacos-panel-enter-active {
+  animation: wacos-panel-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 50% 0%;
+}
+.wacos-panel-leave {
+  opacity: 1;
+  transform: none;
+}
+.wacos-panel-leave-active {
+  animation: wacos-panel-out 120ms cubic-bezier(0.45, 0, 0.55, 1) both;
+  transform-origin: 50% 0%;
+}
+@keyframes wacos-panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes wacos-panel-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
 /* ── 全局排印（WacOS 字体族解析顺序，覆盖 index.css 的 :root 字体）── */
 :root[data-theme],
 :root:not([data-theme]) {
