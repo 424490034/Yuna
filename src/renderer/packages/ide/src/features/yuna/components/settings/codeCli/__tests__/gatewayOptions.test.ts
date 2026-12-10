@@ -37,6 +37,7 @@ function makeGateway(
       running: partial.running ?? true,
       starting: false,
       providers: {},
+      anchors: {},
     },
   };
 }

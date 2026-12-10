@@ -6,7 +6,7 @@
  * 宿主模块壳无法解析官方包（不在渲染层依赖树），此处按官方契约（contract.d.ts /
  * index.d.ts）提供等价实现：同样的导出面、同样的方法语义。
  *
- * 契约对齐（官方 types/index.d.ts）：
+ * 导出契约（types/index.d.ts）：
  *   - createSnapshotStore<T>(init, opts?) → SnapshotStore<T>
  *     { getSnapshot / subscribe / update(immer draft) / set(wholesale) }
  *   - notifySubscribers(listeners, label, ...args)：拷贝派发，单订阅者异常不阻断其余
