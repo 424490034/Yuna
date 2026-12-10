@@ -17,6 +17,7 @@ import { SettingsOverlayDrawer } from '../../SettingsOverlayShells';
 import { resolveGatewayAccountModels } from './localModelGatewayAccountModels';
 import { LocalModelGatewayBasicFields } from './LocalModelGatewayBasicFields';
 import { LocalModelGatewayFailoverFields } from './LocalModelGatewayFailoverFields';
+import { LocalModelGatewayIdentityFields } from './LocalModelGatewayIdentityFields';
 import type {
   LocalModelGatewayFormValues,
   LocalModelGatewayProviderFormValue,
@@ -91,6 +92,16 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
     if (!open) return;
     setSubmitError('');
     if (gateway) {
+      // info 网关级身份回填：取第一个非 default 绑定身份（全局配置写入时同值），全 default 则 default
+      const gatewayIdentity =
+        gateway.providers
+          .flatMap((provider) => provider.models)
+          .find((model) => model.providerIdentity)?.providerIdentity ?? 'default';
+      const gatewayFillSession =
+        gateway.providers
+          .flatMap((provider) => provider.models)
+          .find((model) => model.identityFillSession === false)?.identityFillSession !==
+        false;
       form.setFieldsValue({
         name: gateway.name,
         mode: gateway.mode,
@@ -99,9 +110,10 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
           priority: provider.priority,
           modelBindings: provider.models.map((model) => ({
             modelId: model.modelId,
-            providerIdentity: model.providerIdentity ?? 'default',
           })),
         })),
+        providerIdentity: gatewayIdentity,
+        identityFillSession: gatewayFillSession,
         errorThreshold: gateway.failover.errorThreshold,
         cooldownSeconds: Math.round(gateway.failover.cooldownMs / 1000),
         disableProviderOnFailover: gateway.failover.disableProviderOnFailover,
@@ -123,6 +135,8 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
           modelBindings: models[0] ? [{ modelId: models[0] }] : [],
         },
       ],
+      providerIdentity: 'default',
+      identityFillSession: true,
       errorThreshold: 3,
       cooldownSeconds: 60,
       disableProviderOnFailover: true,
@@ -167,9 +181,13 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
           modelLabel:
             existingProvider?.models.find((model) => model.modelId === binding.modelId)
               ?.modelLabel ?? binding.modelId,
-          // info default 不落盘（归一化侧同规则），非 default 保留身份配置
-          ...(binding.providerIdentity && binding.providerIdentity !== 'default'
-            ? { providerIdentity: binding.providerIdentity }
+          // info 网关级全局身份写入每个绑定；default 不落盘（归一化侧同规则）
+          ...(values.providerIdentity && values.providerIdentity !== 'default'
+            ? { providerIdentity: values.providerIdentity }
+            : {}),
+          // info 会话头填充开关仅 opencode-go 且显式 false 落盘（缺省 true 同归一化规则）
+          ...(values.providerIdentity === 'opencode-go' && values.identityFillSession === false
+            ? { identityFillSession: false }
             : {}),
         })),
       });
@@ -232,7 +250,14 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
       <Form<LocalModelGatewayFormValues>
         form={form}
         layout="vertical"
-        initialValues={{ mode: 'single', errorThreshold: 3, cooldownSeconds: 60, disableProviderOnFailover: true }}
+        initialValues={{
+          mode: 'single',
+          providerIdentity: 'default',
+          identityFillSession: true,
+          errorThreshold: 3,
+          cooldownSeconds: 60,
+          disableProviderOnFailover: true,
+        }}
         onFinish={handleFinish}
         onValuesChange={handleValuesChange}
         disabled={noProviders}
@@ -246,6 +271,8 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
           providerForms={providerForms}
           selectedProviderIds={selectedProviderIds}
         />
+
+        <LocalModelGatewayIdentityFields />
 
         <Form.Item
           name="protocol"

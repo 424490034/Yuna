@@ -4541,16 +4541,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   flex-shrink: 0;
 }
 
-/* 历史消息正文惰性布局与绘制（长会话滚动优化）：
-   视口外的正文跳过排版与绘制；contain-intrinsic-size 的 auto 关键字会记住最近一次
-   真实高度，向上懒加载的行高预算与滚动测量仍按真实尺寸工作。
-   浮层（右键菜单等）挂在正文之外的行容器上，不受 paint 包含影响。 */
-.ref-msg-assistant-body--lazy,
-.ref-msg-user--lazy {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 160px;
-}
-
 .ref-turn-container {
   display: flex;
   flex-direction: column;
@@ -4713,7 +4703,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   cursor: not-allowed;
 }
 
-/* 后台任务结果投递卡片（aside 消息）：只读展示，与用户气泡区分的轻量边框样式 */
+/* 旁注消息卡片：只读展示，与用户气泡区分的轻量边框样式 */
 .ref-msg-aside {
   display: block;
   width: 100%;
@@ -4723,23 +4713,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   border: 1px dashed var(--void-border-soft);
   border-radius: 14px;
   background: var(--void-bg-1);
-}
-
-/* 后台任务投递卡定位高亮（toast 点击后的短暂提示动画） */
-.ref-msg-aside--flash {
-  animation: ref-aside-flash 2.4s ease-out;
-}
-
-@keyframes ref-aside-flash {
-  0%,
-  55% {
-    border-color: var(--void-ring);
-    background: var(--surface-tint-soft);
-  }
-  100% {
-    border-color: var(--void-border-soft);
-    background: var(--void-bg-1);
-  }
 }
 
 /* 标题行即展开/收起切换按钮：负 margin 抵消自身 padding，保持原布局位置同时扩大点击热区 */
@@ -4797,28 +4770,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-}
-
-/* 收起态单行摘要：压缩空白后的任务输出开头，弱化展示且不撑破标题行 */
-.ref-msg-aside-summary {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--void-fg-3);
-  font-size: var(--void-font-size-xs, 11px);
-}
-
-/* 投递身份标注：系统事件通知（非用户发言），弱化样式避免与状态徽标抢视觉 */
-.ref-msg-aside-origin {
-  flex: none;
-  padding: 1px 8px;
-  border: 1px solid var(--void-border-soft);
-  border-radius: 999px;
-  color: var(--void-fg-2);
-  font-size: 11px;
-  font-weight: 500;
 }
 
 .ref-msg-aside-badge--ok {
@@ -5331,13 +5282,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   word-break: break-all;
 }
 
-.ref-msg-aside-label {
-  margin-top: 4px;
-  color: var(--void-fg-1);
-  font-size: 12px;
-  word-break: break-word;
-}
-
 .ref-msg-aside-body {
   margin: 6px 0 0;
   padding: 0;
@@ -5360,13 +5304,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 .ref-msg-subagent-digest-body {
   margin-top: 6px;
-}
-
-.ref-msg-aside-foot {
-  margin-top: 6px;
-  color: var(--void-fg-2);
-  font-size: 11px;
-  user-select: text;
 }
 
 /* 压缩死路告警正文：常驻展示（不随展开态隐藏），左侧竖条 + 警示底色 */
@@ -24059,6 +23996,36 @@ button.ref-scm-section-head--toggle:hover {
   background: color-mix(in srgb, var(--void-bg-0) 84%, transparent);
 }
 
+/* 插件页 tab 条：宿主「已安装」与插件贡献 tab（官方 plugins.tab 槽位）共用 */
+.ref-settings-plugins-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 10px 0 14px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-settings-plugins-tab-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: 13px;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.ref-settings-plugins-tab-btn:hover {
+  color: var(--void-fg-0);
+}
+
+.ref-settings-plugins-tab-btn.is-active {
+  color: var(--void-fg-0);
+  border-bottom-color: var(--void-accent);
+}
+
 .ref-settings-plugins-badge {
   display: inline-flex;
   align-items: center;
@@ -24190,7 +24157,7 @@ button.ref-scm-section-head--toggle:hover {
    （detailTop/crumb → detailHead → detailMain → detailSections；PluginManagerPage.module.css
    官方源值：标题 20px/500、面包屑 12.5px tertiary、rowId 12px mono tertiary、
    描述 14px secondary、分区间距 32px、页面 max-width 960 + 底部 48px 留白）。
-   仅颜色随 IDE（--dsw-alias-* 经既有别名层映射到 --void-*），结构尺寸对齐官方。 */
+   仅颜色随 IDE（--dsw-alias-* 经既有别名层映射到 --void-*），结构尺寸保持一致官方。 */
 .ref-dsh-rowconfig {
   box-sizing: border-box;
   display: flex;
@@ -31596,6 +31563,17 @@ select.ref-settings-native-select:focus {
   font-size: 11px;
   font-style: italic;
   opacity: 0.85;
+}
+
+/* info 脏点动作槽：与关闭钮同宽同高，保证圆点在 tab 右侧操作区水平/垂直居中 */
+.ref-tab-dot-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: auto 6px auto 0;
+  flex-shrink: 0;
 }
 
 .ref-tab-dot {
@@ -43825,6 +43803,13 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   border: 1px solid var(--void-border-soft);
   border-radius: var(--void-radius-lg);
   background: var(--void-bg-2);
+  scroll-margin-block: 12px;
+}
+
+/* 从回复操作栏定位到的任务行：保持可见高亮，便于快速识别 */
+.ref-async-job-row.is-focused {
+  border-color: color-mix(in srgb, var(--void-accent) 55%, var(--void-border-soft));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--void-accent) 32%, transparent);
 }
 
 .ref-async-job-row-head {
@@ -48076,6 +48061,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   flex: 1;
 }
 
+/* info 移除按钮固定右侧不收缩（贴底层供应商行尾） */
+.ref-local-gateway-provider-remove {
+  flex-shrink: 0;
+  margin-bottom: 0;
+}
+
 .ref-local-gateway-failover-row {
   display: flex;
   gap: 12px;
@@ -48816,36 +48807,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   }
 }
 
-/* 只读会话信息面板：聊天头部入口 + 浮层 + 统计卡片 */
+/* 只读会话信息面板：消息操作栏 icon 入口 + 浮层 + 统计卡片 */
 .ref-chat-header-extra {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.ref-session-info-trigger {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--void-radius-sm);
-  background: transparent;
-  color: var(--void-fg-2);
-  font-size: var(--void-font-size-sm);
-  cursor: pointer;
-}
-
-.ref-session-info-trigger:hover,
-.ref-session-info-trigger:focus-visible {
-  color: var(--void-fg-0);
-  background: var(--void-bg-3);
-}
-
-.ref-session-info-trigger-icon {
-  flex: none;
 }
 
 .ref-session-info-overlay {
@@ -49617,8 +49584,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   -webkit-app-region: no-drag;
 }
 
-.ref-settings-search-field {
+/* info 全局搜索框使用独立类名，避免与搜索设置面板字段的纵向布局互相覆盖 */
+.ref-settings-global-search-field {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
   height: 34px;
@@ -49629,7 +49598,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   box-sizing: border-box;
 }
 
-.ref-settings-search-field:focus-within {
+.ref-settings-global-search-field:focus-within {
   border-color: var(--void-ring);
   background: var(--void-bg-1);
 }
@@ -49837,4 +49806,64 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-3);
   font-size: var(--void-font-size-xs);
   line-height: 1.3;
+}
+
+/* dynamic-ui 卡片外部查看按钮：悬停/聚焦时浮出，纯图标 + 原生 title */
+.ref-widget-block:hover .ref-widget-external-btn,
+.ref-widget-block:focus-within .ref-widget-external-btn {
+  opacity: 1;
+}
+
+.ref-widget-external-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-2);
+  color: var(--void-fg-1);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.ref-widget-external-btn:hover {
+  background: var(--void-bg-3);
+}
+
+.ref-widget-external-btn:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--void-accent);
+  outline-offset: 2px;
+}
+
+.ref-widget-external-btn:disabled {
+  cursor: default;
+}
+
+.ref-widget-external-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ref-widget-external-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--void-border-soft);
+  border-top-color: var(--void-fg-2);
+  border-radius: 50%;
+  animation: ref-widget-external-spin 0.8s linear infinite;
+}
+
+@keyframes ref-widget-external-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
