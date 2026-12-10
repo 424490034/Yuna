@@ -6,6 +6,7 @@ import { t } from '../i18n'
 import { AUDIO, VIDEO, canPreview, openImage } from './Media'
 import { LinkEmbed, MAX_EMBEDS, isMedia, parseEmbed } from './Embeds'
 import { PageEmbed } from './Applet'
+import { OSA_BASE } from '../store'
 
 // react-markdown 传进来的富文本 AST 节点：只声明这里用到的字段
 type AstNode = {
@@ -42,8 +43,10 @@ const FILE_LINK = /^\/(api\/)?files\/download$/
 function Link({ node: _node, href, ...p }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { node?: AstNode }) {
   const h = href || ''
   const page = h.match(/^\/library\/pages\/(\d+)$/)
-  const doc = h.match(/^(?:https?:\/\/[^/]+)?\/p\/([\w-]+)$/)   // 文档（Open Agent Docs 的页面地址）
-  if (page || (doc && (!/^https?:/.test(h) || new URL(h).origin === location.origin))) return <a {...p} href={href} onClick={e => {
+  const doc = h.match(/^(?:https?:\/\/[^/]+)?\/(?:osa\/)?p\/([\w-]+)$/)   // 文档（Open Agent Docs 的页面地址；可能带 /osa 反代前缀）
+  // 站内文档：相对地址，或指向 nodeServer（OSA_BASE）的绝对地址；页面自身跑在 vite/file origin 上，不能用 location.origin 判断
+  const inAppDoc = !!doc && (!/^https?:/.test(h) || (() => { try { return new URL(h).origin === new URL(OSA_BASE()).origin } catch { return false } })())
+  if (page || inAppDoc) return <a {...p} href={href} onClick={e => {
     if (e.metaKey || e.ctrlKey) return
     e.preventDefault(); window.dispatchEvent(new CustomEvent('osa-open-page', { detail: page ? Number(page[1]) : doc![1] }))
   }} />
