@@ -518,15 +518,16 @@ async fn listen(admin_token: String) -> oad::Result<()> {
 // ---------- 启动 ----------
 /// 自带的 open-agent-docs 程序：OSA_DOCS_BIN，或者和 osa-server 放在一起的（桌面 App 的 Contents/MacOS、Docker 镜像的 /usr/local/bin），或者 PATH 上的
 fn find_bin() -> Option<std::path::PathBuf> {
-    let name = "open-agent-docs";
+    // Windows 的可执行文件带 .exe；上游只发 macOS / Linux，原来写死的名字在 Windows 上永远找不到
+    let name = format!("open-agent-docs{}", std::env::consts::EXE_SUFFIX);
     if let Some(p) = std::env::var_os("OSA_DOCS_BIN").filter(|p| !p.is_empty()) {
         return Some(p.into());
     }
-    let next = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(name)));
+    let next = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(&name)));
     if let Some(p) = next.filter(|p| p.is_file()) {
         return Some(p);
     }
-    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file()))
+    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(&name)).find(|p| p.is_file()))
 }
 
 /// 自己起的文档服务的 header 密钥：第一次生成，存在数据目录里（只有自己能读）

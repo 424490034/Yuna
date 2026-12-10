@@ -16,6 +16,8 @@
  *   11. pnpm run tokenizer:tables（国产四族 tokenizer 词表下载 + SHA-256 校验，已就位时自动跳过）
  *   12. node scripts/prepare-filee.mjs（Filee 内置 CLI 下载解压到 resources/filee/，已就位自动跳过）
  *   13. node scripts/bundle-ide-tool.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
+ *   14. node scripts/build-open-agent-docs.mjs（文档服务 open-agent-docs：macOS/Linux 下载官方产物并校验，
+ *       Windows 无官方产物从固定 tag 源码编译；产物已就位时跳过）
  *
  * 用法：
  *   pnpm run install:all               # 默认代理端口 10808
@@ -311,6 +313,13 @@ if (!run('node', ['scripts/bundle-ide-tool.mjs'])) {
 /* Chromium 合并扩展合成：v2 侧边栏 + 下载接管，开发与打包共用该产物 */
 if (!run('node', ['scripts/compose-merged-browser-relay-extension.mjs'])) {
   console.warn('\x1b[33m⚠️ Chromium 合并扩展合成失败，开发模式将回退弹出式源；可稍后执行 pnpm run gen:browser-relay-merged\x1b[0m');
+}
+
+/* 文档服务 open-agent-docs（资料库-文档；osa-server 启动时按同目录找它）
+ * macOS/Linux 下载官方产物并校验 SHA256；Windows 上游没有产物，从固定 tag 源码编译（已就位时跳过）。 */
+if (!run('node', ['scripts/build-open-agent-docs.mjs'])) {
+  console.error('\x1b[31m❌ 文档服务 open-agent-docs 准备失败\x1b[0m');
+  process.exit(1);
 }
 
 console.log('\x1b[32m✅ install:all 完成\x1b[0m');

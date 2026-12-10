@@ -59,6 +59,8 @@ dist-electron
 vendor/ext-host-node
 resources/bin
 resources/binaries
+# 文档服务 Open Agent Docs 的源码缓存与本地产物（由 scripts/build-open-agent-docs.mjs 生成）
+resources/vendor/open-agent-docs
 # 内置团队专家目录（agency-agents 全量 md 不入库；打包前由 before-pack 自动拉取校验）
 resources/builtin-team
 docs/*.png
