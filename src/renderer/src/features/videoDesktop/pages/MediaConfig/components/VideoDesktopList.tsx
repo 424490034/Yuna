@@ -21,6 +21,12 @@ export const VideoDesktopList = ({
     handleRefresh(current, pageSize);
   };
 
+  // info 当前页码与每页数量（用于删除后保持当前页）
+  const currentPage = Number(response?.page) || 1;
+  const currentPageSize = Number(response?.pageSize) || 30;
+  // info 当前页是否仅剩一条（删除后需回退上一页）
+  const isSoleOnPage = (response?.list?.length ?? 0) <= 1;
+
   return (
     <>
       <VideoListWrapper>
@@ -34,6 +40,9 @@ export const VideoDesktopList = ({
                       handleRefresh={handleRefresh}
                       key={item.id}
                       data={item}
+                      page={currentPage}
+                      pageSize={currentPageSize}
+                      isSoleOnPage={isSoleOnPage}
                     />
                   );
                 })}
@@ -50,9 +59,9 @@ export const VideoDesktopList = ({
             <Pagination
               align="end"
               onChange={onShowSizeChange}
-              current={+response.page}
+              current={currentPage}
               total={response.total}
-              pageSize={30}
+              pageSize={currentPageSize}
               showTotal={(total) => `共 ${total} 条`}
               showSizeChanger={false}
             />
