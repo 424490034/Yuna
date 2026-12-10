@@ -39,7 +39,7 @@ import { DockOverflowTrigger } from './DockOverflowTrigger';
 import { DockOverflowPanel } from './DockOverflowPanel';
 import { DockMeasureContent } from './DockMeasureContent';
 import { DockPoof } from './DockPoof';
-import { DOCK_SAFE_HORIZONTAL_PADDING } from './consts';
+import { DOCK_ICON_CONTAINER_WIDTH, DOCK_SAFE_HORIZONTAL_PADDING } from './consts';
 import { useDockOverflowSplit } from './hooks/useDockOverflowSplit';
 import {
   LAUNCHPAD_APP_DRAG_MIME,
@@ -70,6 +70,10 @@ type DockButtonProps = {
   runningState?: DockRunningState;
   // info 移入回收站回调
   onTrashFiles: (paths: string[]) => Promise<void>;
+  // info WacOS 放大：外层注入的缩放系数（1 = 原始大小）
+  magnifyScale?: number;
+  // info WacOS 放大：鼠标按住时的黑罩（dock.rs:2417-2420）
+  pressed?: boolean;
 };
 
 // info 快捷栏按钮组件
@@ -82,6 +86,8 @@ const DockButton: React.FC<DockButtonProps> = ({
   onDropFiles,
   runningState = DockRunningState.NotRunning,
   onTrashFiles,
+  magnifyScale = 1,
+  pressed = false,
 }) => {
   const controls = useAnimation();
   const lastOpenTimeRef = useRef(0);
@@ -158,9 +164,10 @@ const DockButton: React.FC<DockButtonProps> = ({
   return (
     <DockButtonWrapper
       id={item.app.id}
-      whileHover={{ scale: 1.24, y: -6 }}
-      whileTap={{ scale: 1.18, y: -4 }}
+      /* info WacOS 放大：scale 由父级按 cos² 曲线统一驱动（dock.rs:882-1040），
+         底部锚定（origin bottom），邻位推移交给外层 flex 布局 */
       animate={controls}
+      style={{ scale: magnifyScale, transformOrigin: 'bottom center' }}
       onDoubleClick={handleDoubleClick}
       onDragOver={enableFileDrop ? handleDragOver : undefined}
       onDrop={enableFileDrop ? handleDrop : undefined}
@@ -168,7 +175,12 @@ const DockButton: React.FC<DockButtonProps> = ({
       data-lnk-path={String(item.app.id)}
       data-icon-path={item.app.icon}
     >
-      <AppIcon app={item.app} size={size} runningState={runningState} />
+      <AppIcon
+        app={item.app}
+        size={size}
+        runningState={runningState}
+        pressed={pressed}
+      />
     </DockButtonWrapper>
   );
 };
@@ -555,6 +567,144 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     return () => window.clearTimeout(timer);
   }, [poofState]);
 
+  // info ─── WacOS Dock 放大（dock.rs:882-1040,3527-3530）──────────────────────
+  // m = large/tile = 128/48 ≈ 2.667；reach = 3.5 槽（Tahoe）；曲线 cos²；
+  // 放大量按 τ=0.05s 指数逼近目标（≈150ms 到位），离开即衰减。
+  const isVerticalDockForMag = !isHorizontalDockPosition(effectiveDockPosition);
+  const [magAmount, setMagAmount] = useState(0);
+  const [pressedId, setPressedId] = useState<string | null>(null);
+  const magFrameRef = useRef<number>(0);
+  const magTargetRef = useRef(0);
+  const magAmountRef = useRef(0);
+  const lastMagTimeRef = useRef<number>(0);
+  const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
+
+  // info 主轴几何：以 DockContent 实测中心定位每个图标
+  const dockContentRef = useRef<HTMLDivElement | null>(null);
+
+  // info 目标放大系数：鼠标在底板内时计算 cos² 曲线，否则 0
+  const updateMagTarget = useCallback(
+    (clientX: number, clientY: number) => {
+      const content = dockContentRef.current;
+      if (!content) {
+        magTargetRef.current = 0;
+        return;
+      }
+      const rect = content.getBoundingClientRect();
+      const pad = 24; // 容差：底板外 24px 内仍计入
+      const inside = isVerticalDockForMag
+        ? clientY >= rect.top - pad && clientY <= rect.bottom + pad
+        : clientX >= rect.left - pad && clientX <= rect.right + pad;
+      if (!inside) {
+        magTargetRef.current = 0;
+        return;
+      }
+
+      const tile = DOCK_ICON_CONTAINER_WIDTH[iconSize];
+      const slot = tile * 1.0625 + 4; // slot + gap
+      const reach = 3.5 * slot;
+      const mouse = isVerticalDockForMag ? clientY : clientX;
+
+      // 取所有图标中心，找最近距离
+      let nearest = Infinity;
+      const buttons = content.querySelectorAll<HTMLElement>('[data-icon-path]');
+      buttons.forEach((b) => {
+        const r = b.getBoundingClientRect();
+        const c = isVerticalDockForMag
+          ? r.top + r.height / 2
+          : r.left + r.width / 2;
+        const d = Math.abs(mouse - c);
+        if (d < nearest) nearest = d;
+      });
+      if (nearest === Infinity || nearest >= reach) {
+        magTargetRef.current = 0;
+        return;
+      }
+      // cos² 曲线（dock.rs:1436-1445 classic）：k=cos(min(|d|,1)·π/2)，f=k²
+      const dSlot = Math.min(nearest / reach, 1);
+      const k = Math.cos(dSlot * (Math.PI / 2));
+      magTargetRef.current = k * k;
+    },
+    [iconSize, isVerticalDockForMag],
+  );
+
+  // info 全局 mousemove：驱动目标量 + rAF 指数逼近循环
+  useEffect(() => {
+    const handleMove = (event: MouseEvent) => {
+      lastMouseRef.current = { x: event.clientX, y: event.clientY };
+      updateMagTarget(event.clientX, event.clientY);
+    };
+    window.addEventListener('mousemove', handleMove, { passive: true });
+
+    const tick = (now: number) => {
+      const dt = lastMagTimeRef.current
+        ? Math.min((now - lastMagTimeRef.current) / 1000, 0.1)
+        : 0.016;
+      lastMagTimeRef.current = now;
+      // amt += (t-amt)(1-e^(-dt/τ))，snap < 0.002（dock.rs:3527-3530）
+      const tau = 0.05;
+      const amt = magAmountRef.current;
+      const next = amt + (magTargetRef.current - amt) * (1 - Math.exp(-dt / tau));
+      const snapped =
+        Math.abs(next - magTargetRef.current) < 0.002
+          ? magTargetRef.current
+          : next;
+      magAmountRef.current = snapped;
+      if (snapped !== amt) {
+        setMagAmount(snapped);
+      }
+      magFrameRef.current = window.requestAnimationFrame(tick);
+    };
+    magFrameRef.current = window.requestAnimationFrame(tick);
+
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.cancelAnimationFrame(magFrameRef.current);
+    };
+  }, [updateMagTarget]);
+
+  // info 每个图标的放大系数：s = 1 + (m-1)·f·magAmt，f = cos²(|mouse-c|/reach)
+  const magnifyScaleOf = useCallback(
+    (element: HTMLElement | null): number => {
+      if (magAmount <= 0.002 || !element) return 1;
+      const mouse = lastMouseRef.current;
+      if (!mouse) return 1;
+      const tile = DOCK_ICON_CONTAINER_WIDTH[iconSize];
+      const slot = tile * 1.0625 + 4;
+      const reach = 3.5 * slot;
+      const m = 128 / 48;
+      const r = element.getBoundingClientRect();
+      const center = isVerticalDockForMag
+        ? r.top + r.height / 2
+        : r.left + r.width / 2;
+      const mousePos = isVerticalDockForMag ? mouse.y : mouse.x;
+      const dd = Math.abs(mousePos - center) / reach;
+      if (dd >= 1) return 1;
+      const k = Math.cos(dd * (Math.PI / 2));
+      return 1 + (m - 1) * k * k * magAmount;
+    },
+    [iconSize, isVerticalDockForMag, magAmount],
+  );
+
+  // info 按压黑罩：mousedown 记录、mouseup/pointercancel 清除（dock.rs:2417-2420）
+  const handleDockPress = useCallback((event: React.MouseEvent) => {
+    const target = (event.target as HTMLElement).closest('[data-icon-path]');
+    // info DockButtonWrapper 的 id = item.app.id
+    setPressedId(target ? target.id : null);
+  }, []);
+  useEffect(() => {
+    if (!pressedId) return undefined;
+    const clear = () => setPressedId(null);
+    window.addEventListener('pointerup', clear);
+    window.addEventListener('pointercancel', clear);
+    window.addEventListener('mouseup', clear);
+    return () => {
+      window.removeEventListener('pointerup', clear);
+      window.removeEventListener('pointercancel', clear);
+      window.removeEventListener('mouseup', clear);
+    };
+  }, [pressedId]);
+
   return (
     <DockViewport ref={dockAreaRef}>
       {/* info poof 覆盖层：fixed 坐标定位在被移除图标上 */}
@@ -636,7 +786,11 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
             <DockReflection />
 
             {/* info 快捷栏内容区域 */}
-            <DockContent $dockPosition={effectiveDockPosition}>
+            <DockContent
+              $dockPosition={effectiveDockPosition}
+              ref={dockContentRef}
+              onMouseDown={handleDockPress}
+            >
               {/* info YuanApp内置应用 */}
               <AnimatePresence mode="popLayout">
                 {yuanDockItems.map((item) => (
@@ -684,6 +838,10 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                       size={iconSize}
                       runningState={dockRunningState(item.id)}
                       onTrashFiles={handleTrashFiles}
+                      magnifyScale={magnifyScaleOf(
+                        document.getElementById(item.id),
+                      )}
+                      pressed={pressedId === item.app.id}
                     />
                   </motion.div>
                 ))}
@@ -735,6 +893,10 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                               size={iconSize}
                               runningState={dockRunningState(item.id)}
                               onTrashFiles={handleTrashFiles}
+                              magnifyScale={magnifyScaleOf(
+                                document.getElementById(item.id),
+                              )}
+                              pressed={pressedId === item.app.id}
                             />
                           </div>
                         ))}
@@ -763,6 +925,10 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                           size={iconSize}
                           runningState={dockRunningState(item.id)}
                           onTrashFiles={handleTrashFiles}
+                          magnifyScale={magnifyScaleOf(
+                            document.getElementById(item.id),
+                          )}
+                          pressed={pressedId === item.app.id}
                         />
                       </motion.div>
                     ))}
@@ -799,6 +965,10 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                               size={iconSize}
                               runningState={dockRunningState(item.id)}
                               onTrashFiles={handleTrashFiles}
+                              magnifyScale={magnifyScaleOf(
+                                document.getElementById(item.id),
+                              )}
+                              pressed={pressedId === item.app.id}
                             />
                           </div>
                         ))}
@@ -815,6 +985,10 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                             size={iconSize}
                             runningState={dockRunningState(item.id)}
                             onTrashFiles={handleTrashFiles}
+                            magnifyScale={magnifyScaleOf(
+                              document.getElementById(item.id),
+                            )}
+                            pressed={pressedId === item.app.id}
                           />
                         ))}
                       </DockOverflowPanel>

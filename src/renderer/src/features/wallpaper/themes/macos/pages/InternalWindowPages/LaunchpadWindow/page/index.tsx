@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import styled from 'styled-components';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { MacContextActionKeys } from '../../../../consts/contextMenu/contextMenuKeys';
 import {
   MacContextMenuConfigs,
@@ -62,10 +62,6 @@ export const LaunchpadWindowPage = () => {
   const safePageIndex = useMemo(() => {
     return Math.min(pageIndex, Math.max(pages.length - 1, 0));
   }, [pageIndex, pages.length]);
-
-  const currentApps = useMemo(() => {
-    return pages[safePageIndex] ?? [];
-  }, [pages, safePageIndex]);
 
   // info 桌面应用查看方式菜单
   const viewModeMenu = useMemo<MacMenuItem>(() => {
@@ -232,37 +228,39 @@ export const LaunchpadWindowPage = () => {
           onWheel={handleGridWheel}
           onScroll={handleGridScroll}
         >
-          <AnimatePresence mode="wait">
-            {isLoading ? (
-              <StatusText key="loading">正在加载应用</StatusText>
-            ) : hasResult ? (
-              <motion.div
-                key={safePageIndex}
-                initial={
-                  shouldReduceMotion
-                    ? { opacity: 1 }
-                    : { opacity: 0, scale: 0.985 }
-                }
-                animate={{ opacity: 1, scale: 1 }}
-                exit={
-                  shouldReduceMotion
-                    ? { opacity: 1 }
-                    : { opacity: 0, scale: 0.985 }
-                }
-                transition={{ duration: shouldReduceMotion ? 0 : 0.16 }}
-              >
-                <LaunchpadGrid
-                  apps={currentApps}
-                  viewMode={desktopAppViewMode}
-                  onOpen={handleOpen}
-                  onContextMenu={handleContextMenu}
-                  onDragStart={handleDragStart}
-                />
-              </motion.div>
-            ) : (
-              <LaunchpadEmpty key="empty" />
-            )}
-          </AnimatePresence>
+          {isLoading ? (
+            <StatusText key="loading">正在加载应用</StatusText>
+          ) : hasResult ? (
+            /* info WacOS Launchpad 翻页：整屏横向滑动 spring(0.32,0.90)（launchpad.rs:250-258,1103），
+               每页占满视口宽，x = -pageIndex·100%；reduce-motion 直接跳变 */
+            <PageTrack
+              animate={{ x: `-${safePageIndex * 100}%` }}
+              transition={
+                shouldReduceMotion
+                  ? { duration: 0 }
+                  : {
+                      type: 'spring' as const,
+                      stiffness: 386,
+                      damping: 35,
+                      mass: 1,
+                    }
+              }
+            >
+              {pages.map((pageApps, index) => (
+                <PageTrackItem key={index} aria-hidden={index !== safePageIndex}>
+                  <LaunchpadGrid
+                    apps={pageApps}
+                    viewMode={desktopAppViewMode}
+                    onOpen={handleOpen}
+                    onContextMenu={handleContextMenu}
+                    onDragStart={handleDragStart}
+                  />
+                </PageTrackItem>
+              ))}
+            </PageTrack>
+          ) : (
+            <LaunchpadEmpty key="empty" />
+          )}
         </GridViewport>
 
         <LaunchpadPagination
@@ -317,4 +315,20 @@ const GridViewport = styled.div`
 const StatusText = styled.div`
   color: var(--wacos-text-secondary);
   font-size: ${FontSize.Medium};
+`;
+
+/* info WacOS 翻页轨道：横向并排整页，x 平移换页（launchpad.rs:1103 pages slide） */
+const PageTrack = styled(motion.div)`
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  width: 100%;
+  height: 100%;
+`;
+
+const PageTrackItem = styled.div`
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
 `;

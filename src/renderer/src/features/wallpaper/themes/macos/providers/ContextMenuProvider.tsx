@@ -52,6 +52,8 @@ export type MacMenuActionHandler = (
 
 interface ContextMenuContextType {
   visible: boolean;
+  /** info 关闭淡出进行中（160ms 内 true） */
+  closing: boolean;
   lastClick: ContextClickPayload | null;
   items: MacMenuItem[];
   config: {
@@ -107,6 +109,9 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
   // info 从MacOSSettingsContext获取设置数据
   const macOSSettings = useMacOSSettings();
   const [visible, setVisible] = useState<boolean>(false);
+  // info WacOS 关闭淡出：hide 先置 closing 播 160ms 淡出，再真正卸载（ctxmenu.rs:156,2059-2096）
+  const [closing, setClosing] = useState<boolean>(false);
+  const closeTimerRef = useRef<number | null>(null);
   const [lastClick, setLastClick] = useState<ContextClickPayload | null>(null);
   const [items, setItemsState] = useState<MacMenuItem[]>([]);
   const [config, setConfig] = useState<{
@@ -229,6 +234,11 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
       },
       nextActionHandler?: MacMenuActionHandler,
     ) => {
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setClosing(false);
       setLastClick(payload);
       setActionHandler(() => nextActionHandler);
       if (nextItems) setItemsState(nextItems);
@@ -240,8 +250,17 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
   );
 
   const hide = useCallback(() => {
-    setVisible(false);
-    setActionHandler(undefined);
+    // info 已在淡出中则不重复启动
+    setClosing((current) => {
+      if (current) return current;
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        setVisible(false);
+        setActionHandler(undefined);
+        setClosing(false);
+      }, 160);
+      return true;
+    });
   }, []);
 
   const setItems = useCallback((nextItems: MacMenuItem[]) => {
@@ -251,6 +270,7 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
   const value: ContextMenuContextType = useMemo(
     () => ({
       visible,
+      closing,
       lastClick,
       items,
       config,
@@ -282,6 +302,7 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
     }),
     [
       visible,
+      closing,
       lastClick,
       items,
       config,
@@ -315,6 +336,16 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
 
   const hideRef = useRef(hide);
   hideRef.current = hide;
+
+  // info 卸载时清理淡出定时器
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!visible) return;
