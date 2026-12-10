@@ -132,11 +132,11 @@ function writeAt(root: Record<string, unknown>, path: readonly string[], value: 
 /**
  * 单个插件的 ConfigForm controller（官方 ConfigFormController 语义）
  *
- * 内部值以首次读取的 RPC 结果为基准，mutate 在本地副本上应用 ops 后整包提交。
- * 官方对齐（config-form.ts）：
+ * 内部值以首次读取的 RPC 结果为准，mutate 在本地副本上应用 ops 后整包提交。
+ * 配置表单语义（config-form.ts）：
  *   - 写入经串行队列（enqueue）：并发 mutate 按排队序执行，draft 基于最新已提交状态；
  *     已被后继写取代的写（generation 落后）不再回写快照
- *   - 写被拒绝后恢复读（recover）：重读权威状态，本地与宿主重新对齐
+ *   - 写被拒绝后恢复读（recover）：重读权威状态，本地状态随权威快照刷新
  *   - dispose：停止队列与派生，等待在途提交落定（官方 dispose 契约）
  */
 class DshConfigFormController implements DshConfigForm {
@@ -156,11 +156,11 @@ class DshConfigFormController implements DshConfigForm {
   private initialLoad: Promise<void> | null = null;
   /** 快照缓存（useSyncExternalStore 契约：getSnapshot 须返回稳定引用，状态变化才重建） */
   private snapshotCache: DshConfigFormSnapshot | null = null;
-  /** 官方对齐：写队列尾部（串行化全部 mutate；保持 fulfilled 防单个失败卡死队列） */
+  /** 写队列尾部（串行化全部 mutate；保持 fulfilled 防单个失败卡死队列） */
   private tail: Promise<void> = Promise.resolve();
-  /** 官方对齐：写代际计数（仅最新代际的写允许回写快照） */
+  /** 写代际计数（仅最新代际的写允许回写快照） */
   private writeGeneration = 0;
-  /** 官方对齐：dispose 标记（置位后拒绝新写并停止派生） */
+  /** dispose 标记（置位后拒绝新写并停止派生） */
   private disposed = false;
 
   constructor(shell: ShellApi, installDir: string) {
@@ -241,7 +241,7 @@ class DshConfigFormController implements DshConfigForm {
   }
 
   /**
-   * 官方对齐 enqueue：串行队列提交一次写入
+   * enqueue：串行队列提交一次写入
    *
    * 队列尾保持 fulfilled（task 自带结算给调用方），单个失败不卡死后续写；
    * dispose 后拒绝排队（官方 enqueue 契约：disposed → false）。
@@ -260,7 +260,7 @@ class DshConfigFormController implements DshConfigForm {
     return task;
   }
 
-  /** 官方对齐 recover：写被拒绝后重读权威状态，本地与宿主重新对齐 */
+  /** recover：写被拒绝后重读权威状态，本地状态随权威快照刷新 */
   private async recover(): Promise<void> {
     if (this.disposed) {
       return;
@@ -270,7 +270,7 @@ class DshConfigFormController implements DshConfigForm {
   }
 
   async mutate(ops: readonly DshConfigPathOp[], expectedRevision?: number): Promise<boolean> {
-    // info 官方对齐：排队时克隆 ops（官方 structuredClone——排队值不受调用方后续突变影响）
+    // info 排队时克隆 ops（structuredClone 语义——排队值不受调用方后续突变影响）
     const ownedOps: DshConfigPathOp[] = ops.map((op) => ({ ...op }));
     const generation = ++this.writeGeneration;
     return this.enqueue(async () => {
@@ -303,12 +303,12 @@ class DshConfigFormController implements DshConfigForm {
           config: draft,
         })) as SaveConfigResp;
         if (!result?.ok) {
-          // info 官方对齐：保存失败（schema 校验拒绝等）重读权威状态再返回 false，
-          //      插件 SaveBar 自行展示；本地与宿主对齐防止后续写基于被拒绝的 draft
+          // info 保存失败（schema 校验拒绝等）重读权威状态再返回 false，
+          //      插件 SaveBar 自行展示；本地状态随权威快照刷新，防止后续写基于被拒绝的 draft
           await this.recover();
           return false;
         }
-        // info 官方对齐：仅最新代际的写回写快照（被后继写取代的写不再覆盖）
+        // info 仅最新代际的写回写快照（被后继写取代的写不再覆盖）
         if (generation !== this.writeGeneration) {
           return true;
         }
@@ -334,7 +334,7 @@ class DshConfigFormController implements DshConfigForm {
   }
 
   /**
-   * 官方对齐 dispose：停止队列与派生，等待在途提交落定
+   * dispose：停止队列与派生，等待在途提交落定
    *
    * 插件停用/卸载时由服务层按贡献键回收 controller，
    * 防止复用旧 controller 把已失效的旧配置整包盖回。

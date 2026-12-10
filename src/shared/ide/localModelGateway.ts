@@ -52,7 +52,7 @@ export const LOCAL_MODEL_GATEWAY_MIN_COOLDOWN_MS = 1_000;
 export const LOCAL_MODEL_GATEWAY_MAX_COOLDOWN_MS = 24 * 60 * 60 * 1_000;
 
 // info 模型绑定提供商标识（决定网关转发上游时注入的身份头配方；缺省不注入）
-// info 预置配方与上游客户端指纹对齐：opencode-go=OpenCode Go 套餐、claude-code/codex=对应 CLI 指纹
+// info 预置配方按上游客户端指纹区分：opencode-go=OpenCode Go 套餐、claude-code/codex=对应 CLI 指纹
 export const LOCAL_MODEL_GATEWAY_PROVIDER_IDENTITIES = [
   'default',
   'opencode-go',

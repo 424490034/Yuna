@@ -40,6 +40,46 @@ export enum PublicNodeIPCServerUrl {
   DesktopWallpaperVolume = '/public/desktop/wallpaper/volume',
   // info 桌面壁纸模块 - 切换播放模式
   DesktopWallpaperPlayPattern = '/public/desktop/wallpaper/playPattern',
+  // info 桌面壁纸模块 - 批量新增壁纸
+  DesktopWallpaperBatchAdd = '/public/desktop/wallpaper/batch/add',
+  // info 桌面壁纸模块 - 编辑壁纸
+  DesktopWallpaperEdit = '/public/desktop/wallpaper/edit',
+  // info 桌面壁纸模块 - 删除壁纸
+  DesktopWallpaperDel = '/public/desktop/wallpaper/del',
+  // info 桌面壁纸模块 - 编辑播放控制器
+  DesktopWallpaperControlEdit = '/public/desktop/wallpaper/control/edit',
+  // info 桌面壁纸模块 - 快退/快进视频（上一个/下一个）
+  DesktopWallpaperBackOrForward = '/public/desktop/wallpaper/backOrForward',
+  // info 桌面壁纸模块 - 指定显示器播放
+  DesktopWallpaperAssignPlay = '/public/desktop/wallpaper/assign/play',
+  // info 桌面壁纸模块 - 播放合辑新增
+  DesktopWallpaperPlayListAdd = '/public/desktop/wallpaper/playList/add',
+  // info 桌面壁纸模块 - 播放合辑编辑
+  DesktopWallpaperPlayListEdit = '/public/desktop/wallpaper/playList/edit',
+  // info 桌面壁纸模块 - 播放合辑删除
+  DesktopWallpaperPlayListDel = '/public/desktop/wallpaper/playList/del',
+  // info 桌面壁纸模块 - 播放合辑查询
+  DesktopWallpaperPlayListQuery = '/public/desktop/wallpaper/playList/query',
+  // info 桌面壁纸模块 - 播放合辑绑定壁纸
+  DesktopWallpaperPlayListBind = '/public/desktop/wallpaper/playList/bind',
+  // info 桌面壁纸模块 - 播放合辑解绑壁纸
+  DesktopWallpaperPlayListDelBind = '/public/desktop/wallpaper/playList/delBind',
+  // info 桌面壁纸模块 - 挂载配置查询
+  DesktopWallpaperAttachConfigQuery = '/public/desktop/wallpaper/attachConfig/query',
+  // info 桌面壁纸模块 - 挂载配置编辑
+  DesktopWallpaperAttachConfigEdit = '/public/desktop/wallpaper/attachConfig/edit',
+  // info 桌面壁纸模块 - 挂载配置诊断
+  DesktopWallpaperAttachConfigDiagnostic = '/public/desktop/wallpaper/attachConfig/diagnostic',
+  // info 桌面壁纸模块 - 挂载配置重建窗口
+  DesktopWallpaperAttachConfigRebuildWindow = '/public/desktop/wallpaper/attachConfig/rebuildWindow',
+  // info 桌面壁纸模块 - 挂载配置查询 Windows 版本
+  DesktopWallpaperWindowsVersion = '/public/desktop/wallpaper/attachConfig/windowsVersion',
+  // info 桌面壁纸模块 - 视频截图
+  DesktopWallpaperScreenshot = '/public/desktop/wallpaper/screenshot',
+  // info 桌面壁纸模块 - 批量视频截图
+  DesktopWallpaperScreenshotBatch = '/public/desktop/wallpaper/screenshot/batch',
+  // info 桌面壁纸模块 - 壁纸窗口查询
+  DesktopWallpaperWindowsQuery = '/public/desktop/wallpaper/windows/query',
   // info DLNA 模块 - 发现设备
   DLNADiscoverDevices = '/public/dlna/discover/devices',
   // info DLNA 模块 - 获取设备列表

@@ -20,11 +20,20 @@ import { useProjectOpenExplorer } from '../../../../../apis/basicsOrder';
 
 type VideoDesktopCardProps = {
   data: DesktopWallpaperModel;
-  handleRefresh: () => void;
+  // info 当前页码（删除后用于保持当前页）
+  page: number;
+  // info 当前每页数量（删除后用于保持当前页）
+  pageSize: number;
+  // info 当前页是否仅此一条（删除后需回退上一页）
+  isSoleOnPage: boolean;
+  handleRefresh: (page?: number, pageSize?: number) => void;
 };
 
 export const VideoDesktopCard = ({
   data,
+  page,
+  pageSize,
+  isSoleOnPage,
   handleRefresh,
 }: VideoDesktopCardProps) => {
   const [, openExplorer] = useProjectOpenExplorer();
@@ -61,17 +70,29 @@ export const VideoDesktopCard = ({
       okType: 'danger',
       zIndex: 15,
       onOk: async () => {
-        del({
+        await del({
           data: {
             id: data.id,
           },
         });
 
         success('操作成功!');
-        handleRefresh();
+
+        // info 删除后保持当前页；若删空本页则回退上一页
+        const targetPage = isSoleOnPage && page > 1 ? page - 1 : page;
+        handleRefresh(targetPage, pageSize);
       },
     });
-  }, [confirm, data.id, del, handleRefresh, success]);
+  }, [
+    confirm,
+    data.id,
+    del,
+    handleRefresh,
+    isSoleOnPage,
+    page,
+    pageSize,
+    success,
+  ]);
 
   const handlePlayer = useDebouncedCallback(
     async () => {

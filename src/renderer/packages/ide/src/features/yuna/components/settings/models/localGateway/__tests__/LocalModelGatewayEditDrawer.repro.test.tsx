@@ -9,8 +9,8 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { LocalModelGatewayEditDrawer } from '../LocalModelGatewayEditDrawer';
-import type { ProviderAccount } from '../../../../types/codeCli';
-import type { LocalModelGatewayView } from '../../../../../../../../../../shared/ide/localModelGateway';
+import type { ProviderAccount } from '../../../../../types/codeCli';
+import type { LocalModelGatewayView } from '../../../../../../../../../../../shared/ide/localModelGateway';
 
 // info 测试账户（与实机 SA·Custom-customb2 场景同构；夹具仅含本用例消费字段）
 const accounts = [

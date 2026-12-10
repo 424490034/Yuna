@@ -61,6 +61,15 @@ const Light = styled.button<{ $color: string; $glyph: string; $r: number; $showG
   outline: none;
   -webkit-app-region: no-drag;
 
+  /* 命中区扩展：圆点直径很小，用透明伪元素把可点击区域
+     水平向两侧各扩 4px（填补灯间距，std 9px / utility 8px 相邻不重叠），
+     垂直上下各扩 9px，避免必须精确瞄准圆点才能关闭/最小化/最大化 */
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -9px -4px;
+  }
+
   &::after {
     content: '';
     position: absolute;
