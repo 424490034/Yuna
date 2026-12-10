@@ -655,7 +655,9 @@ export const InternalAppWindow = () => {
         <div className="fixed inset-0 z-[65] pointer-events-none">
           <motion.div
             ref={winHostRef}
-            className="absolute overflow-hidden shadow-2xl"
+            /* info pointer-events-auto：父覆盖层为 none（可继承），
+               窗体必须恢复命中，否则标题栏交通灯/拖动/resize 热区收不到真实鼠标事件 */
+            className="absolute overflow-hidden shadow-2xl pointer-events-auto"
             data-menu={MacContextMenuKeys.Window}
             data-lnk-path={openedInternalApp.app.id}
             style={{
