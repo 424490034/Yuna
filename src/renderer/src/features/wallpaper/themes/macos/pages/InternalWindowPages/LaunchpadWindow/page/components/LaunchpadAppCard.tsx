@@ -1,4 +1,4 @@
-import { KeyboardEvent, MouseEvent, memo, useCallback, useState } from 'react';
+import { KeyboardEvent, MouseEvent, memo, useCallback, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Icon } from '../../../../../../../../../components/General';
 import { DesktopAppViewMode } from '../../../../../providers';
@@ -19,6 +19,9 @@ type LaunchpadAppCardProps = {
     event: React.DragEvent<HTMLElement>;
     app: LaunchpadAppItem;
   }) => void;
+  /** info WacOS 编辑模式（launchpad.rs:1616）：长按进入，图标 jiggle */
+  editMode?: boolean;
+  onEnterEditMode?: () => void;
 };
 
 const isExternalIcon = (icon: string): boolean => {
@@ -43,6 +46,8 @@ export const LaunchpadAppCard = memo(function LaunchpadAppCard({
   onOpen,
   onContextMenu,
   onDragStart,
+  editMode = false,
+  onEnterEditMode,
 }: LaunchpadAppCardProps) {
   const [isDragging, setIsDragging] = useState(false);
   const iconSize = getLaunchpadIconSize(viewMode);
@@ -50,6 +55,29 @@ export const LaunchpadAppCard = memo(function LaunchpadAppCard({
   const handleDoubleClick = useCallback(() => {
     onOpen({ app });
   }, [app, onOpen]);
+
+  // info WacOS：长按 650ms 进入编辑模式（jiggle）
+  const longPressRef = useRef<number | null>(null);
+  const cancelLongPress = useCallback(() => {
+    if (longPressRef.current !== null) {
+      window.clearTimeout(longPressRef.current);
+      longPressRef.current = null;
+    }
+  }, []);
+  const handlePointerDown = useCallback(() => {
+    if (!onEnterEditMode || editMode) return;
+    cancelLongPress();
+    longPressRef.current = window.setTimeout(() => {
+      longPressRef.current = null;
+      onEnterEditMode();
+    }, 650);
+  }, [cancelLongPress, editMode, onEnterEditMode]);
+
+  // info 编辑模式：每卡固定一个 ±2° 内的抖角（parity 交替方向）
+  const jiggleAngle = useMemo(() => {
+    const a = 1.1 + (index % 5) * 0.18;
+    return index % 2 === 0 ? a : -a;
+  }, [index]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -86,15 +114,23 @@ export const LaunchpadAppCard = memo(function LaunchpadAppCard({
       type="button"
       draggable
       aria-label={`打开 ${app.name}`}
-      style={{ animationDelay: `${Math.min(index * 10, 70)}ms` }}
+      style={
+        editMode
+          ? { animationDelay: '0ms', ['--jiggle-angle' as string]: `${jiggleAngle}deg` }
+          : { animationDelay: `${Math.min(index * 10, 70)}ms` }
+      }
       $dragging={isDragging}
       $viewMode={viewMode}
       $animate={index < 8}
+      $jiggle={editMode}
       onDoubleClick={handleDoubleClick}
       onKeyDown={handleKeyDown}
       onContextMenu={handleContextMenu}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
+      onPointerDown={handlePointerDown}
+      onPointerUp={cancelLongPress}
+      onPointerLeave={cancelLongPress}
     >
       <IconFrame $pinned={app.isPinnedToDock} $viewMode={viewMode}>
         <Icon
@@ -112,7 +148,7 @@ export const LaunchpadAppCard = memo(function LaunchpadAppCard({
   );
 });
 
-const AppButton = styled.button<{ $dragging: boolean; $viewMode: DesktopAppViewMode; $animate: boolean }>`
+const AppButton = styled.button<{ $dragging: boolean; $viewMode: DesktopAppViewMode; $animate: boolean; $jiggle: boolean }>`
   position: relative;
   width: ${({ $viewMode }) => {
     if ($viewMode === 'extraLarge') return '156px';
@@ -148,6 +184,29 @@ const AppButton = styled.button<{ $dragging: boolean; $viewMode: DesktopAppViewM
   &:focus-visible {
     border-radius: 18px;
     box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.5);
+  }
+
+  /* info WacOS 编辑模式 jiggle：±2° 内抖动，帧间隔跳帧（launchpad.rs:1616） */
+  ${({ $jiggle }) =>
+    $jiggle
+      ? `
+    animation: launchpad-jiggle 0.26s ease-in-out infinite alternate;
+    &:hover {
+      transform: none;
+    }
+    &:active {
+      transform: none;
+    }
+  `
+      : ''}
+
+  @keyframes launchpad-jiggle {
+    from {
+      transform: rotate(calc(var(--jiggle-angle, 1deg) * -0.6));
+    }
+    to {
+      transform: rotate(var(--jiggle-angle, 1deg));
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

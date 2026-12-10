@@ -220,6 +220,14 @@ export const LaunchpadWindowPage = () => {
     });
   }, [safePageIndex, shouldReduceMotion]);
 
+  // info WacOS 编辑模式（launchpad.rs:1616）：长按图标进入 jiggle，点空白/翻页退出
+  const [editMode, setEditMode] = useState(false);
+  useEffect(() => {
+    if (!editMode) return undefined;
+    // 翻页时退出编辑态
+    return () => setEditMode(false);
+  }, [safePageIndex, editMode]);
+
   return (
     <LaunchpadShell variant="launchpad">
       <ContentWrap>
@@ -227,6 +235,9 @@ export const LaunchpadWindowPage = () => {
           ref={gridViewportRef}
           onWheel={handleGridWheel}
           onScroll={handleGridScroll}
+          onClick={() => {
+            if (editMode) setEditMode(false);
+          }}
         >
           {isLoading ? (
             <StatusText key="loading">正在加载应用</StatusText>
@@ -254,6 +265,8 @@ export const LaunchpadWindowPage = () => {
                     onOpen={handleOpen}
                     onContextMenu={handleContextMenu}
                     onDragStart={handleDragStart}
+                    editMode={editMode}
+                    onEnterEditMode={() => setEditMode(true)}
                   />
                 </PageTrackItem>
               ))}

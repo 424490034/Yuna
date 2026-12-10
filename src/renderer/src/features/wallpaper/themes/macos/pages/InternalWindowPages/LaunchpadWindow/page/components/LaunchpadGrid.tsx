@@ -16,6 +16,9 @@ type LaunchpadGridProps = {
     event: React.DragEvent<HTMLElement>;
     app: LaunchpadAppItem;
   }) => void;
+  /** info WacOS 编辑模式（launchpad.rs:1616）：长按进入，图标 jiggle */
+  editMode?: boolean;
+  onEnterEditMode?: () => void;
 };
 
 /** 应用网格展示组件，使用 memo 避免父组件状态变化时的不必要重渲染 */
@@ -25,6 +28,8 @@ export const LaunchpadGrid = memo(({
   onOpen,
   onContextMenu,
   onDragStart,
+  editMode = false,
+  onEnterEditMode,
 }: LaunchpadGridProps) => {
   const renderApp = useCallback(
     (app: LaunchpadAppItem, index: number) => {
@@ -37,10 +42,12 @@ export const LaunchpadGrid = memo(({
           onOpen={onOpen}
           onContextMenu={onContextMenu}
           onDragStart={onDragStart}
+          editMode={editMode}
+          onEnterEditMode={onEnterEditMode}
         />
       );
     },
-    [onContextMenu, onDragStart, onOpen, viewMode],
+    [onContextMenu, onDragStart, onOpen, viewMode, editMode, onEnterEditMode],
   );
 
   return <Grid role="list" $viewMode={viewMode}>{apps.map(renderApp)}</Grid>;

@@ -69,6 +69,24 @@ export const MenuContent = styled.div<{ $left: number; $top: number; $width: num
     color: #fff;
   }
 
+  /* info WacOS 选中行 blink：50ms 灭 + 50ms 亮闪一次（ctxmenu.rs:2034-2048） */
+  .menuopt-blink {
+    animation: wacos-menu-blink 100ms linear both;
+  }
+
+  @keyframes wacos-menu-blink {
+    0%,
+    49.9% {
+      background: transparent;
+      color: var(--wacos-text-primary);
+    }
+    50%,
+    100% {
+      background: var(--wacos-accent-selection);
+      color: #fff;
+    }
+  }
+
   .menuopt:disabled {
     cursor: not-allowed;
     opacity: 0.3;

@@ -208,6 +208,36 @@ export const MacContextMenu = () => {
   const [measuredMenuTop, setMeasuredMenuTop] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const closeSubMenuTimerRef = useRef<number | null>(null);
+  // info WacOS 打开后 500ms 防误点（ctxmenu.rs:1707-1713）：
+  // 打开时刻 + 打开位置；500ms 内、位移 ≤3px 的松开被忽略
+  const openedAtRef = useRef<number>(0);
+  const openedAtPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  useEffect(() => {
+    if (!visible) return;
+    openedAtRef.current = Date.now();
+    openedAtPosRef.current = { x: lastClick?.x ?? 0, y: lastClick?.y ?? 0 };
+  }, [visible, animKey, lastClick?.x, lastClick?.y]);
+
+  // info WacOS 菜单项点击 blink（ctxmenu.rs:2034-2048）：
+  // 选中行 50ms 灭 + 50ms 亮闪一次再执行；返回 blink Promise 供 handleClick 等待
+  const blinkItem = useCallback((element?: HTMLElement) => {
+    if (!element) return Promise.resolve();
+    element.classList.add('menuopt-blink');
+    return new Promise<void>((resolve) => {
+      window.setTimeout(() => {
+        element.classList.remove('menuopt-blink');
+        resolve();
+      }, 100);
+    });
+  }, []);
+
+  // info 防误点判定：菜单打开 500ms 内、指针位移 ≤3px 的点击吞掉
+  const shouldSuppressClick = useCallback((event: React.MouseEvent) => {
+    if (Date.now() - openedAtRef.current > 500) return false;
+    const dx = event.clientX - openedAtPosRef.current.x;
+    const dy = event.clientY - openedAtPosRef.current.y;
+    return Math.hypot(dx, dy) <= 3;
+  }, []);
 
   // info 菜单数据异步刷新后同步当前二级菜单，避免编码 CLI 占位内容停留在旧对象
   useEffect(() => {
@@ -249,6 +279,9 @@ export const MacContextMenu = () => {
     async (item: MacMenuItem, element?: HTMLElement) => {
       if (item.disabled || item.type === 'hr' || item.children?.length) return;
 
+      // info WacOS：选中行 blink 一次后再执行（ctxmenu.rs:2034-2048）
+      await blinkItem(element);
+
       const localResult = actionHandler ? await actionHandler(item) : 'ignore';
 
       if (localResult === 'handled' || localResult === 'close') {
@@ -268,7 +301,18 @@ export const MacContextMenu = () => {
         hide();
       }
     },
-    [actionHandler, handleAction, hide],
+    [actionHandler, blinkItem, handleAction, hide],
+  );
+
+  // info 根菜单点击吞咽：打开 500ms 内且位移 ≤3px 的点击忽略（ctxmenu.rs:1707-1713）
+  const handleRootClickCapture = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (shouldSuppressClick(event)) {
+        event.stopPropagation();
+        event.preventDefault();
+      }
+    },
+    [shouldSuppressClick],
   );
 
   // info 取消子菜单延迟关闭
@@ -349,6 +393,8 @@ export const MacContextMenu = () => {
     const safeBottom = window.innerHeight - MenuBottomSafeGap;
     const nextTop = Math.max(MenuSafeMargin, Math.min(menuPosition.top, safeBottom - rect.height));
     setMeasuredMenuTop((currentTop) => (currentTop === nextTop ? currentTop : nextTop));
+    // info 键盘导航：打开即聚焦菜单容器（ctxmenu.rs:1750-1810）
+    menuRef.current.focus({ preventScroll: true });
   }, [menuPosition.top, visible, items]);
 
   useEffect(() => {
@@ -357,6 +403,50 @@ export const MacContextMenu = () => {
       cancelOpenSubMenu();
     };
   }, [cancelSubMenuClose, cancelOpenSubMenu]);
+
+  // info WacOS 键盘导航（ctxmenu.rs:1750-1810）：
+  // ↑/↓ 跳过不可选项并循环；→/Enter/Space 打开子菜单（选中首个可选）；←/Esc 关闭当前层
+  const handleMenuKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      const menu = menuRef.current;
+      if (!menu) return;
+      const opts = [
+        ...menu.querySelectorAll<HTMLButtonElement>('button.menuopt:not(:disabled)'),
+      ];
+      if (opts.length === 0) return;
+
+      const active = document.activeElement as HTMLButtonElement | null;
+      const idx = active && opts.includes(active) ? opts.indexOf(active) : -1;
+
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const dir = event.key === 'ArrowDown' ? 1 : -1;
+        // 无焦点时 ↓ 到第一项、↑ 到最后一项；否则循环跳过禁用项
+        const next =
+          idx < 0
+            ? opts[dir === 1 ? 0 : opts.length - 1]
+            : opts[(idx + dir + opts.length) % opts.length];
+        next?.focus();
+        return;
+      }
+
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        const current = idx >= 0 ? active : null;
+        if (current) {
+          current.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+        }
+        return;
+      }
+
+      if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+        // Esc 由 Provider 全局处理关闭；← 在根菜单不动作、子菜单内由浏览器焦点返回
+        if (event.key === 'ArrowLeft') event.preventDefault();
+        return;
+      }
+    },
+    [],
+  );
 
   if (!visible || !lastClick) return null;
 
@@ -377,8 +467,11 @@ export const MacContextMenu = () => {
           pointerEvents: closing ? 'none' : undefined,
         }}
         data-macos-context-menu
+        tabIndex={-1}
+        onKeyDown={handleMenuKeyDown}
         onContextMenu={handleContentContextMenu}
         onMouseLeave={scheduleSubMenuClose}
+        onClickCapture={handleRootClickCapture}
       >
         {items.map((item, index) => {
           const key = item.key ?? `${item.action ?? item.label}-${index}`;
