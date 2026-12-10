@@ -1241,11 +1241,21 @@
       },
       {
         "from": "./resources/browser-relay/",
-        "to": "browser-relay/"
+        "to": "browser-relay/",
+        "filter": [
+          "!**/__tests__/**",
+          "!**/*.test.*",
+          "!**/*.spec.*"
+        ]
       },
       {
         "from": "./build/browser-relay-extension-merged/",
-        "to": "browser-relay/extension-merged/"
+        "to": "browser-relay/extension-merged/",
+        "filter": [
+          "!**/__tests__/**",
+          "!**/*.test.*",
+          "!**/*.spec.*"
+        ]
       },
       {
         "from": "./resources/native-host/",

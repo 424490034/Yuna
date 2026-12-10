@@ -3,7 +3,7 @@
  */
 // info Browser Relay v2 安装测试：side panel 写盘、版本戳、备份回滚与旧 popup 识别
 
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -11,6 +11,7 @@ import {
   buildMigrationNotice,
   installV2Extension,
   listV2ExtensionBackups,
+  purgeNonLoadableExtensionEntries,
   readInstalledV2Extension,
   readLegacyPopupInstall,
   resolveV2ExtensionPaths,
@@ -18,6 +19,16 @@ import {
   rollbackV2Extension,
   upgradeV2BrowserRelay,
 } from '../install';
+
+/** 判断文件或目录是否存在 */
+async function exists(target: string): Promise<boolean> {
+  try {
+    await access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
 import { installRelayNativeHost } from '../nativeHost';
 
 /** side panel 清单 */
@@ -150,6 +161,42 @@ describe('Browser Relay v2 安装', () => {
 
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/side panel/);
+  });
+
+  it('安装时过滤下划线保留目录与测试文件，保留 _locales', async () => {
+    const sourceDir = await createSource(path.join(tempRoot, 'source'), sidePanelManifest());
+    await mkdir(path.join(sourceDir, '__tests__'), { recursive: true });
+    await writeFile(path.join(sourceDir, '__tests__', 'overlayHost.test.ts'), 'test\n', 'utf8');
+    await mkdir(path.join(sourceDir, 'worker'), { recursive: true });
+    await writeFile(path.join(sourceDir, 'worker', 'unit.test.js'), 'test\n', 'utf8');
+    await mkdir(path.join(sourceDir, '_locales', 'en'), { recursive: true });
+    await writeFile(path.join(sourceDir, '_locales', 'en', 'messages.json'), '{}\n', 'utf8');
+    const { targetDir, backupRoot } = resolveV2ExtensionPaths(path.join(tempRoot, 'userData'));
+
+    const result = await installV2Extension({
+      sourceDir,
+      targetDir,
+      backupRoot,
+      engineVersion: '19.1.0',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(await exists(path.join(targetDir, '__tests__'))).toBe(false);
+    expect(await exists(path.join(targetDir, 'worker', 'unit.test.js'))).toBe(false);
+    expect(await exists(path.join(targetDir, '_locales', 'en', 'messages.json'))).toBe(true);
+  });
+
+  it('清除已安装扩展中浏览器拒绝加载的残留条目', async () => {
+    const targetDir = path.join(tempRoot, 'userData', 'browser-relay', 'extension');
+    await mkdir(path.join(targetDir, '__tests__'), { recursive: true });
+    await writeFile(path.join(targetDir, '__tests__', 'overlayHost.test.ts'), 'test\n', 'utf8');
+    await writeFile(path.join(targetDir, 'background.js'), 'console.log("relay");\n', 'utf8');
+
+    const removed = await purgeNonLoadableExtensionEntries(targetDir);
+
+    expect(removed).toEqual(['__tests__']);
+    expect(await exists(path.join(targetDir, '__tests__'))).toBe(false);
+    expect(await exists(path.join(targetDir, 'background.js'))).toBe(true);
   });
 
   it('没有备份时回滚返回明确失败', async () => {

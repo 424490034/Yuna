@@ -150,6 +150,26 @@ function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, 'utf8'));
 }
 
+// info 浏览器拒绝加载下划线保留名与测试文件，合成时过滤掉
+function isNonLoadableExtensionEntry(sourcePath) {
+  const base = path.basename(sourcePath);
+  if (base === '_locales' || base === '_metadata') {
+    return false;
+  }
+  if (base.startsWith('_')) {
+    return true;
+  }
+  if (base === '.DS_Store' || base === 'Thumbs.db') {
+    return true;
+  }
+  return /\.(test|spec)\.[cm]?[jt]sx?$/i.test(base);
+}
+
+// info 复制扩展资源时跳过不可加载条目
+function extensionCopyFilter(sourcePath) {
+  return !isNonLoadableExtensionEntry(sourcePath);
+}
+
 // info 校验合成产物结构，缺失即失败
 function verifyOutput() {
   const manifestPath = path.join(outDir, 'manifest.json');
@@ -193,12 +213,12 @@ function compose() {
 
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
-  cpSync(v2SourceDir, outDir, { recursive: true });
+  cpSync(v2SourceDir, outDir, { recursive: true, filter: extensionCopyFilter });
 
   for (const dir of DOWNLOAD_MERGE_DIRS) {
     const from = path.join(downloadSourceDir, dir);
     if (!existsSync(from)) continue;
-    cpSync(from, path.join(outDir, dir), { recursive: true });
+    cpSync(from, path.join(outDir, dir), { recursive: true, filter: extensionCopyFilter });
   }
 
   // info 旧 relay 由 v2 relay 取代，产物中彻底移除

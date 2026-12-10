@@ -12,6 +12,7 @@ import {
   readInstalledRelayExtensionInfo,
   readSourceRelayExtensionName,
 } from './browserRelayExtensionFiles';
+import { purgeNonLoadableExtensionEntries } from './v2/install';
 // info 扩展写盘后的重载出口（桥接服务注册的轻量发送器）
 import { requestDownloadExtensionReload } from '../../../downloadBridge/extensionReload';
 // info 待生效重载标记：状态层读取，用于提示“重载扩展/重启 Chrome 后生效”
@@ -147,7 +148,10 @@ export async function ensureBrowserRelayExtensionUpgrade(
   }
 
   // info 合并扩展（含 side_panel）由显式 installV2 维护，禁止旧弹出式升级流程将其覆盖降级
-  if (await readInstalledManifestHasSidePanel(resolveBrowserRelayExtensionDir())) {
+  const installedDir = resolveBrowserRelayExtensionDir();
+  if (await readInstalledManifestHasSidePanel(installedDir)) {
+    // info 原地清除浏览器拒绝加载的条目（如 __tests__），修复历史安装被污染无法加载的问题
+    await purgeNonLoadableExtensionEntries(installedDir);
     return { action: 'none', reason: 'merged-side-panel', wrote: false };
   }
 

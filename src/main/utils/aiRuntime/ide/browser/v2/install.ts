@@ -115,6 +115,56 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
+/** 判断条目是否会被浏览器拒绝加载（下划线前缀保留名或测试文件） */
+function isNonLoadableExtensionEntry(target: string): boolean {
+  const base = path.basename(target);
+  // info Chrome 保留以下划线开头的文件名/目录名，_locales/_metadata 为允许的例外
+  if (base === '_locales' || base === '_metadata') {
+    return false;
+  }
+  if (base.startsWith('_')) {
+    return true;
+  }
+  if (base === '.DS_Store' || base === 'Thumbs.db') {
+    return true;
+  }
+  return /\.(test|spec)\.[cm]?[jt]sx?$/i.test(base);
+}
+
+/** 复制扩展目录时跳过浏览器不可加载的条目 */
+function copyExtensionFilter(source: string): boolean {
+  return !isNonLoadableExtensionEntry(source);
+}
+
+/**
+ * 清除已安装扩展目录中浏览器拒绝加载的条目（下划线保留名、测试文件等）。
+ * info 已存在污染目录（如历史版本带入 __tests__）时可原地自愈，返回被移除的相对路径。
+ */
+export async function purgeNonLoadableExtensionEntries(dir: string): Promise<string[]> {
+  const removed: string[] = [];
+  const walk = async (current: string): Promise<void> => {
+    let entries;
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (isNonLoadableExtensionEntry(full)) {
+        await rm(full, { recursive: true, force: true });
+        removed.push(path.relative(dir, full));
+        continue;
+      }
+      if (entry.isDirectory()) {
+        await walk(full);
+      }
+    }
+  };
+  await walk(dir);
+  return removed;
+}
+
 /** 从候选路径中挑选第一个存在的文件 */
 async function pickExistingRelative(dir: string, candidates: readonly string[]): Promise<string | undefined> {
   for (const relative of candidates) {
@@ -241,7 +291,8 @@ export async function installV2Extension(input: InstallV2ExtensionInput): Promis
 
   try {
     await rm(stagingDir, { recursive: true, force: true });
-    await cp(sourceDir, stagingDir, { recursive: true });
+    // info 过滤下划线保留名与测试文件，避免浏览器报“文件名以下划线开头被系统保留”
+    await cp(sourceDir, stagingDir, { recursive: true, filter: copyExtensionFilter });
 
     const stampedManifest = stampRelayManifest(sourceManifest.value, engineVersion);
     await writeFile(
