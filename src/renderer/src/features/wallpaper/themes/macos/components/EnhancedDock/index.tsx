@@ -115,7 +115,7 @@ const DockButton: React.FC<DockButtonProps> = ({
 
   // info 双击处理（仅弹跳动画；动作由 click 完成）
   const handleDoubleClick = useCallback(
-    (e: React.MouseEvent) => {
+    () => {
       const now = Date.now();
 
       if (now - lastOpenTimeRef.current < DOCK_OPEN_DEBOUNCE_MS) {
@@ -922,10 +922,11 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                           : undefined
                       }
                       onOpen={(_filePath, rect) => {
-                        // info Edge浏览器/Yuna IDE 使用独立Electron窗口打开
+                        // info Edge浏览器/Yuna IDE/Super Agent 使用独立Electron窗口打开
                         if (
                           item.id === DockInitMenuNames.EdgeBrowser ||
-                          item.id === DockInitMenuNames.IdeApp
+                          item.id === DockInitMenuNames.IdeApp ||
+                          item.id === DockInitMenuNames.OsaApp
                         ) {
                           launchApp(item.id);
                           return;
