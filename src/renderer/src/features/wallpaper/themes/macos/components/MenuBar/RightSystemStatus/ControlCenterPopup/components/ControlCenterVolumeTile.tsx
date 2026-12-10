@@ -1,4 +1,4 @@
-﻿import React, { useMemo } from 'react';
+﻿import React, { useMemo, useRef } from 'react';
 import { Slider } from 'antd';
 import { motion } from 'framer-motion';
 import {
@@ -11,6 +11,7 @@ import { IconPack } from '../../../../../../../../../components/Icon';
 import { Spinner } from '../../../../../../../../../components/Spinner';
 import type { ControlCenterVolumeModel } from '../types';
 import styled from 'styled-components';
+import { useKnobStretch } from './useKnobStretch';
 
 type ControlCenterVolumeTileProps = {
   volume: ControlCenterVolumeModel;
@@ -76,6 +77,10 @@ const StyledSlider = styled(Slider)`
 export const ControlCenterVolumeTile: React.FC<
   ControlCenterVolumeTileProps
 > = ({ volume }) => {
+  // info WacOS knob 拖伸形变（central.rs:3399,364）
+  const tileRef = useRef<HTMLDivElement | null>(null);
+  useKnobStretch(tileRef);
+
   const VolumeIcon = useMemo(() => {
     const color = 'var(--theme-text-primary)';
     if (volume.isMute || volume.value === 0)
@@ -103,6 +108,7 @@ export const ControlCenterVolumeTile: React.FC<
   return (
     <Spinner loading={volume.loading} style={{ height: '100%' }}>
       <motion.div
+        ref={tileRef}
         whileHover={{ scale: 1.03 }}
       whileTap={{ scale: 0.97, transition: { type: 'spring' as const, stiffness: 158, damping: 21 } }}
         onWheel={volume.onWheel}

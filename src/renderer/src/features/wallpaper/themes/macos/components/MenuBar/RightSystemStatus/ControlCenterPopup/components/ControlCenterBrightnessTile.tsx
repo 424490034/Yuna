@@ -1,10 +1,11 @@
-﻿import React from 'react';
+﻿import React, { useRef } from 'react';
 import { Slider } from 'antd';
 import { motion } from 'framer-motion';
 import { SunOne } from '@icon-park/react';
 import { IconPack } from '../../../../../../../../../components/Icon';
 import type { ControlCenterSliderModel } from '../types';
 import styled from 'styled-components';
+import { useKnobStretch } from './useKnobStretch';
 
 type ControlCenterBrightnessTileProps = {
   brightness: ControlCenterSliderModel;
@@ -69,8 +70,14 @@ const StyledSlider = styled(Slider)`
 
 export const ControlCenterBrightnessTile: React.FC<
   ControlCenterBrightnessTileProps
-> = ({ brightness }) => (
+> = ({ brightness }) => {
+  // info WacOS knob 拖伸形变（central.rs:3399,364）
+  const tileRef = useRef<HTMLDivElement | null>(null);
+  useKnobStretch(tileRef);
+
+  return (
   <motion.div
+    ref={tileRef}
     whileHover={{ scale: 1.03 }}
       whileTap={{ scale: 0.97, transition: { type: 'spring' as const, stiffness: 158, damping: 21 } }}
     onWheel={brightness.onWheel}
@@ -107,4 +114,5 @@ export const ControlCenterBrightnessTile: React.FC<
       />
     </div>
   </motion.div>
-);
+  );
+};

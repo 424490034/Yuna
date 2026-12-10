@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { useWacosReducedMotion } from '../../hooks/useWacosReducedMotion';
 import { useDesktop, useDockMetrics } from '../../providers';
 import { InternalAppParams } from '../../providers/DesktopContext';
 import { useMacOSSettings } from '../../hooks/useMacOSSettings';
@@ -59,6 +60,8 @@ export const InternalAppWindow = () => {
   } = useDesktop();
 
   const { menuBarPosition } = useMacOSSettings();
+  // info reduce-motion：genie/打开动画降级（genio.rs:1207-1209 / abrir.rs:207-210）
+  const shouldReduceMotion = useWacosReducedMotion();
   const {
     safeArea,
     dockPosition,
@@ -176,11 +179,117 @@ export const InternalAppWindow = () => {
     baseX: number;
     baseY: number;
   } | null>(null);
+  // info 供 resize 读取最新拖动偏移（避免闭包过期）
+  const dragOffsetRef = useRef(dragOffset);
+  dragOffsetRef.current = dragOffset;
 
   // info 打开应用时重置拖动偏移
   useEffect(() => {
     setDragOffset({ x: 0, y: 0 });
   }, [displayAppId]);
+
+  // info ─── WacOS 窗口自由 resize（mj5.rs:341-343）：边 6pt / 角 14pt 热区 ──
+  // 用户拖拽后的窗口尺寸（normal 模式）；zoomed 不可 resize（与 macOS 一致）
+  const [userSize, setUserSize] = useState<{ w: number; h: number } | null>(
+    null,
+  );
+  const [isResizing, setIsResizing] = useState(false);
+  const resizeStateRef = useRef<{
+    pointerId: number;
+    dir: string; // n / s / e / w / ne / nw / se / sw
+    startX: number;
+    startY: number;
+    base: { top: number; left: number; width: number; height: number };
+  } | null>(null);
+  useEffect(() => {
+    setUserSize(null);
+  }, [displayAppId]);
+
+  const handleResizePointerDown = useCallback(
+    (dir: string) => (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!openedInternalApp || openedInternalApp.windowState !== 'normal') {
+        return;
+      }
+      if (e.button !== 0) return;
+      const layout = windowMotionLayoutRef.current;
+      if (!layout) return;
+      resizeStateRef.current = {
+        pointerId: e.pointerId,
+        dir,
+        startX: e.clientX,
+        startY: e.clientY,
+        base: { ...layout },
+      };
+      setIsResizing(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.stopPropagation();
+    },
+    [openedInternalApp],
+  );
+
+  const handleResizePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = resizeStateRef.current;
+      if (!st || st.pointerId !== e.pointerId) return;
+      const full = {
+        top: Math.max(0, effectiveSafeArea.top),
+        left: Math.max(0, effectiveSafeArea.left),
+        right: viewportSize.width - Math.max(0, effectiveSafeArea.right),
+        bottom: viewportSize.height - Math.max(0, effectiveSafeArea.bottom),
+      };
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      let { top, left, width, height } = st.base;
+
+      if (st.dir.includes('e')) {
+        width = Math.min(
+          Math.max(MIN_WINDOW_W, st.base.width + dx),
+          full.right - st.base.left,
+        );
+      }
+      if (st.dir.includes('s')) {
+        height = Math.min(
+          Math.max(MIN_WINDOW_H, st.base.height + dy),
+          full.bottom - st.base.top,
+        );
+      }
+      if (st.dir.includes('w')) {
+        const right = st.base.left + st.base.width;
+        left = Math.min(
+          Math.max(full.left, st.base.left + dx),
+          right - MIN_WINDOW_W,
+        );
+        width = right - left;
+      }
+      if (st.dir.includes('n')) {
+        const bottom = st.base.top + st.base.height;
+        top = Math.min(
+          Math.max(full.top, st.base.top + dy),
+          bottom - MIN_WINDOW_H,
+        );
+        height = bottom - top;
+      }
+
+      // info 同步窗口几何：尺寸入 userSize（后续 layout 用），位移并入 dragOffset
+      setUserSize({ w: Math.round(width), h: Math.round(height) });
+      if (st.dir.includes('w') || st.dir.includes('n')) {
+        setDragOffset({
+          x: left - st.base.left + dragOffsetRef.current.x,
+          y: top - st.base.top + dragOffsetRef.current.y,
+        });
+      }
+    },
+    [dragOffsetRef, effectiveSafeArea, viewportSize],
+  );
+
+  const handleResizePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (resizeStateRef.current?.pointerId !== e.pointerId) return;
+      resizeStateRef.current = null;
+      setIsResizing(false);
+    },
+    [],
+  );
 
   const handleTitlebarPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -259,6 +368,11 @@ export const InternalAppWindow = () => {
 
   const handleMinimizeInternalApp = useCallback(() => {
     if (!openedInternalApp) return;
+    // info reduce-motion：genie 禁用直接最小化（genio.rs:1207-1209）
+    if (shouldReduceMotion) {
+      minimizeInternalApp();
+      return;
+    }
     // from：当前窗口实际几何（animate 目标 + 拖动偏移已在 layout 内）
     const layout = windowMotionLayoutRef.current;
     if (!layout) {
@@ -284,7 +398,7 @@ export const InternalAppWindow = () => {
     setGenieState({ key: Date.now(), from: { ...layout }, to });
     // 先切最小化（本体卸载），overlay 在同帧接管动画
     minimizeInternalApp();
-  }, [minimizeInternalApp, openedInternalApp]);
+  }, [minimizeInternalApp, openedInternalApp, shouldReduceMotion]);
 
   useEffect(() => {
     if (!genieState) return undefined;
@@ -313,9 +427,15 @@ export const InternalAppWindow = () => {
     const windowState = openedInternalApp?.windowState ?? 'normal';
     const isMinimized = windowState === 'minimized';
     const isZoomed = windowState === 'zoomed';
-    // info 常规模式：safeArea 内 88% 居中窗口（不超过安全区）
-    const normalWidth = Math.min(fullWidth, Math.max(MIN_WINDOW_W, Math.round(fullWidth * 0.88)));
-    const normalHeight = Math.min(fullHeight, Math.max(MIN_WINDOW_H, Math.round(fullHeight * 0.88)));
+    // info 常规模式：用户 resize 过用 userSize，否则 safeArea 内 88% 居中
+    const normalWidth = Math.min(
+      fullWidth,
+      Math.max(MIN_WINDOW_W, userSize?.w ?? Math.round(fullWidth * 0.88)),
+    );
+    const normalHeight = Math.min(
+      fullHeight,
+      Math.max(MIN_WINDOW_H, userSize?.h ?? Math.round(fullHeight * 0.88)),
+    );
     const normalTop = fullTop + Math.round((fullHeight - normalHeight) / 2);
     const normalLeft = fullLeft + Math.round((fullWidth - normalWidth) / 2);
 
@@ -384,8 +504,8 @@ export const InternalAppWindow = () => {
             scale: { type: 'spring' as const, stiffness: 987, damping: 34 },
             top: isDragging ? { duration: 0 } : ZOOM_TRANSITION,
             left: isDragging ? { duration: 0 } : ZOOM_TRANSITION,
-            width: ZOOM_TRANSITION,
-            height: ZOOM_TRANSITION,
+            width: isResizing ? { duration: 0 } : ZOOM_TRANSITION,
+            height: isResizing ? { duration: 0 } : ZOOM_TRANSITION,
           },
         },
         exit: {
@@ -401,7 +521,7 @@ export const InternalAppWindow = () => {
         },
       },
     };
-  }, [openedInternalApp, effectiveSafeArea, viewportSize, dragOffset, isDragging]);
+  }, [openedInternalApp, effectiveSafeArea, viewportSize, dragOffset, isDragging, userSize]);
 
   // info 供拖动钳制读取最新布局
   const windowMotionLayoutRef = useRef(windowMotion.layout);
@@ -631,6 +751,37 @@ export const InternalAppWindow = () => {
                 </motion.div>
               ) : null}
             </AnimatePresence>
+
+            {/* info WacOS resize 热区：边 6pt / 角 14pt（mj5.rs:341-343），仅 normal 模式 */}
+            {!isZoomed
+              ? (
+                  [
+                    { dir: 'n', style: { top: -3, left: 14, right: 14, height: 6, cursor: 'ns-resize' } },
+                    { dir: 's', style: { bottom: -3, left: 14, right: 14, height: 6, cursor: 'ns-resize' } },
+                    { dir: 'w', style: { left: -3, top: 14, bottom: 14, width: 6, cursor: 'ew-resize' } },
+                    { dir: 'e', style: { right: -3, top: 14, bottom: 14, width: 6, cursor: 'ew-resize' } },
+                    { dir: 'nw', style: { top: -4, left: -4, width: 14, height: 14, cursor: 'nwse-resize' } },
+                    { dir: 'ne', style: { top: -4, right: -4, width: 14, height: 14, cursor: 'nesw-resize' } },
+                    { dir: 'sw', style: { bottom: -4, left: -4, width: 14, height: 14, cursor: 'nesw-resize' } },
+                    { dir: 'se', style: { bottom: -4, right: -4, width: 14, height: 14, cursor: 'nwse-resize' } },
+                  ] as const
+                ).map(({ dir, style }) => (
+                  <div
+                    key={dir}
+                    onPointerDown={handleResizePointerDown(dir)}
+                    onPointerMove={handleResizePointerMove}
+                    onPointerUp={handleResizePointerUp}
+                    onPointerCancel={handleResizePointerUp}
+                    style={{
+                      position: 'absolute',
+                      zIndex: 30,
+                      touchAction: 'none',
+                      ...style,
+                    }}
+                    data-resize-handle={dir}
+                  />
+                ))
+            : null}
           </motion.div>
         </div>
       )}

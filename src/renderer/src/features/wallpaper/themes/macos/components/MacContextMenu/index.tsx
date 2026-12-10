@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MacMenuItem, useContextMenu } from '../../providers';
+import { useWacosReducedMotion } from '../../hooks/useWacosReducedMotion';
 import { useMacContextAction } from '../../hooks/useMacContextAction';
 import { ComponentPanel } from './ComponentPanel';
 import { MacContextMenuRowHeight, MenuContent } from './styles';
@@ -197,6 +198,8 @@ const SubMenuLayer = ({
 export const MacContextMenu = () => {
   const { visible, closing, lastClick, items, hide, config, animKey, actionHandler } =
     useContextMenu();
+  // info reduce-motion：菜单关闭淡出跳过（menus.rs:567 fade skipped）
+  const shouldReduceMotion = useWacosReducedMotion();
   const { handleAction } = useMacContextAction();
   const [componentItem, setComponentItem] = useState<MacMenuItem | null>(null);
   const [componentAnchor, setComponentAnchor] =
@@ -458,12 +461,13 @@ export const MacContextMenu = () => {
         $top={measuredMenuTop ?? menuPosition.top}
         $width={config.width}
         $maxHeight={menuPosition.maxHeight}
-        /* info WacOS 关闭淡出 160ms bezier(.3,0,.6,1)（ctxmenu.rs:156,2059-2096） */
+        /* info WacOS 关闭淡出 160ms bezier(.3,0,.6,1)（ctxmenu.rs:156,2059-2096）；reduce-motion 跳过 */
         style={{
           opacity: closing ? 0 : 1,
-          transition: closing
-            ? 'opacity 160ms cubic-bezier(0.3, 0, 0.6, 1)'
-            : 'none',
+          transition:
+            closing && !shouldReduceMotion
+              ? 'opacity 160ms cubic-bezier(0.3, 0, 0.6, 1)'
+              : 'none',
           pointerEvents: closing ? 'none' : undefined,
         }}
         data-macos-context-menu

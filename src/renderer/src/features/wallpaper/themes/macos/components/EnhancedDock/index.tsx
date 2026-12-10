@@ -1,4 +1,5 @@
 import { motion, useAnimation, AnimatePresence } from 'framer-motion';
+import { useWacosReducedMotion } from '../../hooks/useWacosReducedMotion';
 import { useContextMenu, useDesktop, useDockMetrics } from '../../providers';
 import React, {
   Suspense,
@@ -92,6 +93,8 @@ const DockButton: React.FC<DockButtonProps> = ({
   const controls = useAnimation();
   const lastOpenTimeRef = useRef(0);
   const isRecycleBin = item.app.id === DockInitMenuNames.Garbage;
+  // info reduce-motion：弹跳禁用（dock.rs animar_abertura 降级源）
+  const shouldReduceMotion = useWacosReducedMotion();
 
   // info 双击处理（弹跳动画 + 启动应用）
   const handleDoubleClick = useCallback(
@@ -106,17 +109,19 @@ const DockButton: React.FC<DockButtonProps> = ({
       const rect = e.currentTarget.getBoundingClientRect();
       // info WacOS Dock 启动弹跳：620ms 纯位移抛物线 4u(1-u)，幅度 0.5·tile（dock.rs:1454,1461-1467）
       // medium tile 64 → hop 32px；无 scale 分量（WacOS 弹跳不改尺寸）
-      controls.start({
-        y: [0, -32, 0],
-        transition: {
-          duration: 0.62,
-          times: [0, 0.5, 1],
-          ease: ['linear', 'linear'] as const,
-        },
-      });
+      if (!shouldReduceMotion) {
+        controls.start({
+          y: [0, -32, 0],
+          transition: {
+            duration: 0.62,
+            times: [0, 0.5, 1],
+            ease: ['linear', 'linear'] as const,
+          },
+        });
+      }
       onOpen(undefined, rect);
     },
-    [controls, onOpen],
+    [controls, onOpen, shouldReduceMotion],
   );
 
   // info 拖拽经过处理
@@ -570,6 +575,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
   // info ─── WacOS Dock 放大（dock.rs:882-1040,3527-3530）──────────────────────
   // m = large/tile = 128/48 ≈ 2.667；reach = 3.5 槽（Tahoe）；曲线 cos²；
   // 放大量按 τ=0.05s 指数逼近目标（≈150ms 到位），离开即衰减。
+  // info reduce-motion：放大目标强制 0（dock.rs:3535-3537 reveal snaps 同源降级）
+  const shouldReduceMotionMag = useWacosReducedMotion();
   const isVerticalDockForMag = !isHorizontalDockPosition(effectiveDockPosition);
   const [magAmount, setMagAmount] = useState(0);
   const [pressedId, setPressedId] = useState<string | null>(null);
@@ -585,6 +592,11 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
   // info 目标放大系数：鼠标在底板内时计算 cos² 曲线，否则 0
   const updateMagTarget = useCallback(
     (clientX: number, clientY: number) => {
+      // info reduce-motion：放大禁用（目标恒 0）
+      if (shouldReduceMotionMag) {
+        magTargetRef.current = 0;
+        return;
+      }
       const content = dockContentRef.current;
       if (!content) {
         magTargetRef.current = 0;
@@ -625,7 +637,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
       const k = Math.cos(dSlot * (Math.PI / 2));
       magTargetRef.current = k * k;
     },
-    [iconSize, isVerticalDockForMag],
+    [iconSize, isVerticalDockForMag, shouldReduceMotionMag],
   );
 
   // info 全局 mousemove：驱动目标量 + rAF 指数逼近循环
