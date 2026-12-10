@@ -7,6 +7,7 @@
  * 用途：`plugins:getClientEntries` RPC 供渲染层启动时批量拉取并激活槽位。
  */
 import path from 'node:path';
+import { createRequire } from 'node:module';
 
 import {
   readJsonFile,
@@ -20,6 +21,7 @@ import {
   type PluginClientDeclaration,
 } from './pluginClientManifestCore';
 import { buildContributionKey } from './pluginContribution';
+import { listMountedBundleRows } from './cordis/services/cordisBundleMount';
 
 /** 客户端入口描述符（渲染层输入） */
 export interface PluginClientEntryView {
@@ -137,4 +139,82 @@ export function buildPluginClientEntryView(params: {
     entryUrl,
     declaredSlots: declaration.slots,
   };
+}
+
+/** createRequire 锚点（CJS 构建下按本模块定位；官方组合行包在宿主 node_modules 解析） */
+const requireForBundleRows = createRequire(__filename);
+
+/**
+ * 已挂载 bundle 组合行的 client 包目录清单（源码分发端点放行判定用）
+ *
+ * 行包落在宿主 node_modules 内（不在插件根内），分发端点对 getClientEntries
+ * 下发的 bundle 行入口必须同样放行，否则 client 源码取不到（403）。
+ * 与 buildBundleRowClientEntries 共用同一解析口径，避免两处判定漂移。
+ *
+ * @returns 行包目录绝对路径清单（不可解析行跳过）
+ */
+export function listBundleRowPackageDirs(): string[] {
+  const dirs: string[] = [];
+  for (const row of listMountedBundleRows()) {
+    if (!row.name || typeof row.name !== 'string') {
+      continue;
+    }
+    try {
+      dirs.push(path.dirname(requireForBundleRows.resolve(`${row.name}/package.json`)));
+    } catch {
+      // info 行包未落到宿主依赖树（如仅 Host 服务行）时跳过：该行本无 client 源码面
+    }
+  }
+  return dirs;
+}
+
+/**
+ * 组装已挂载 bundle 组合行的 client 入口（官方 client-modules「扫描 Loader 条目」语义）
+ *
+ * bundle patch 行（如 dsh-market 的 ui-plugin-market 行）是 cordis loader 条目而非
+ * 独立安装目录：其 client 包按行包名从宿主 node_modules 解析，读包内 `dsh.client`
+ * 声明（platform:'web'，入口缺省 lib/client.js）后并入渲染层激活清单。
+ * 解析失败/无声明/入口缺失的行跳过（纯 Host 服务行没有 client 面，属常态）。
+ *
+ * @param params nodeServer 基址与调用窗口 id
+ * @returns 行 client 入口清单（pluginId 为 `bundle:<行 id>` 贡献键）
+ */
+export function buildBundleRowClientEntries(params: {
+  baseUrl: string;
+  yunaWinId?: string;
+}): PluginClientEntryView[] {
+  const entries: PluginClientEntryView[] = [];
+  for (const row of listMountedBundleRows()) {
+    if (!row.name || typeof row.name !== 'string' || row.name.startsWith('@deepseek-ai/dsh-base')) {
+      continue;
+    }
+    let packageJsonPath: string;
+    try {
+      packageJsonPath = requireForBundleRows.resolve(`${row.name}/package.json`);
+    } catch {
+      continue;
+    }
+    const packageDir = path.dirname(packageJsonPath);
+    const declaration = readPluginClientDeclaration(packageDir);
+    if (!declaration) {
+      continue;
+    }
+    const entryUrl = buildPluginClientEntryUrl({
+      baseUrl: params.baseUrl,
+      installDir: packageDir,
+      entry: declaration.entry,
+      ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
+    });
+    if (!entryUrl) {
+      continue;
+    }
+    entries.push({
+      pluginId: `bundle:${row.id}`,
+      pluginName: row.id,
+      installDir: packageDir,
+      entryUrl,
+      declaredSlots: declaration.slots,
+    });
+  }
+  return entries;
 }

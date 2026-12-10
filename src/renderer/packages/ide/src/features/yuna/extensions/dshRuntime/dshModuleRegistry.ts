@@ -19,6 +19,7 @@ import * as ReactDOMClient from 'react-dom/client';
 import { jsx, jsxs, Fragment } from 'react/jsx-runtime';
 
 import { dshPrimitivesModule } from './dshPrimitives';
+import * as dshClientStoreModule from './dshClientStoreBridge';
 
 /** DSH bundle 的 load 参数形态 */
 interface DshModuleLoadSpec {
@@ -63,6 +64,9 @@ const sharedModules: Readonly<Record<string, unknown>> = {
   'react-dom/client': ReactDOMClient,
   // info 平台种子模块：dsh-pet 可选依赖（缺失仅丢图标），此处提供等价实现
   '@deepseek-ai/dsh-client-ui-primitives': dshPrimitivesModule,
+  // info 官方快照 store 引擎的宿主等价实现（官方包不在渲染层依赖树；
+  //      发现页等 client bundle 经模块图 require，契约面见 dshClientStoreBridge）
+  '@deepseek-ai/dsh-client-store': dshClientStoreModule,
   // info 以下模块在当前版本 dsh bundle 中声明但零消费，占位防宿主校验报错
   '@deepseek-ai/dsh-client-ui-settings': {},
   '@deepseek-ai/dsh-client-ui-slots': {},

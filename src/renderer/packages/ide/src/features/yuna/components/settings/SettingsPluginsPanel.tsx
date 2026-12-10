@@ -20,6 +20,7 @@ import {
   countRowConfigContributions,
 } from './plugins/DshRowConfigView';
 import { pluginSlotRegistry } from '../../extensions/pluginSlotsCore';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -144,7 +145,40 @@ export function SettingsPluginsPanel({ shell }: Props) {
 		pluginSlotRegistry.getVersion,
 		pluginSlotRegistry.getVersion,
 	);
-	void slotVersion;
+
+	// info 插件贡献 tab（官方 plugins.tab 槽位，如 dsh-market 的「发现」页）：
+	//      贡献按插件去重，tab 名取注册 meta.title（官方 label 经 locale 解析后的字符串）
+	const pluginTabRegistrations = useMemo(
+		() => pluginSlotRegistry.list('settings.plugins.tab'),
+		[slotVersion],
+	);
+	const pluginTabs = useMemo(() => {
+		const tabs = new Map<string, string>();
+		for (const registration of pluginTabRegistrations) {
+			if (tabs.has(registration.pluginId)) {
+				continue;
+			}
+			const title =
+				typeof registration.meta?.title === 'string' && registration.meta.title.trim()
+					? registration.meta.title.trim()
+					: registration.pluginId;
+			tabs.set(registration.pluginId, title);
+		}
+		return [...tabs.entries()].map(([id, title]) => ({ id, title }));
+	}, [pluginTabRegistrations]);
+	// info 激活 tab：缺省宿主「已安装」视图；无贡献时 tab 条不渲染，面板与原状一致
+	const [activePluginTab, setActivePluginTab] = useState<string>('installed');
+	useEffect(() => {
+		if (activePluginTab !== 'installed' && !pluginTabs.some((tab) => tab.id === activePluginTab)) {
+			setActivePluginTab('installed');
+		}
+	}, [activePluginTab, pluginTabs]);
+
+	// info 贡献 tab 正文槽位上下文：不绑定具体会话，与插件详情槽位口径一致
+	const pluginTabSlotContext = useMemo(
+		() => ({ threadId: null, workspaceRoot: null, activeWorkflowId: null, t }),
+		[t],
+	);
 
 	const clearToastTimer = useCallback(() => {
 		if (toastTimerRef.current !== null) {
@@ -547,6 +581,35 @@ export function SettingsPluginsPanel({ shell }: Props) {
 		<div className="ref-settings-panel ref-settings-panel--plugins">
 			<p className="ref-settings-lead">{t('settings.plugins.lead')}</p>
 
+			{/* info 插件贡献 tab 条（官方 plugins.tab 槽位）：无贡献时不渲染，UI 与原状一致 */}
+			{pluginTabs.length > 0 ? (
+				<div className="ref-settings-plugins-tabs" role="tablist">
+					<button
+						type="button"
+						className={`ref-settings-plugins-tab-btn${activePluginTab === 'installed' ? ' is-active' : ''}`}
+						role="tab"
+						aria-selected={activePluginTab === 'installed'}
+						onClick={() => setActivePluginTab('installed')}
+					>
+						{t('settings.plugins.installedTitle')}
+					</button>
+					{pluginTabs.map((tab) => (
+						<button
+							key={tab.id}
+							type="button"
+							className={`ref-settings-plugins-tab-btn${activePluginTab === tab.id ? ' is-active' : ''}`}
+							role="tab"
+							aria-selected={activePluginTab === tab.id}
+							onClick={() => setActivePluginTab(tab.id)}
+						>
+							{tab.title}
+						</button>
+					))}
+				</div>
+			) : null}
+
+			{activePluginTab === 'installed' ? (
+			<>
 			<PluginAutoUpdateCard shell={shell} onApplied={() => void loadState()} />
 
 			<section className="ref-settings-agent-section">
@@ -805,6 +868,15 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					})}
 				</div>
 			</section>
+			</>
+			) : (
+				// info 贡献 tab 正文：仅渲染选中插件的注册贡献（如 dsh-market 发现页）
+				<PluginSlotOutlet
+					slotId="settings.plugins.tab"
+					context={pluginTabSlotContext}
+					pluginId={activePluginTab}
+				/>
+			)}
 
 			{toast ? (
 				<div

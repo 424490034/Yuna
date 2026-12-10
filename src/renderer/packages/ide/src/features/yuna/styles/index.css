@@ -23996,6 +23996,36 @@ button.ref-scm-section-head--toggle:hover {
   background: color-mix(in srgb, var(--void-bg-0) 84%, transparent);
 }
 
+/* 插件页 tab 条：宿主「已安装」与插件贡献 tab（官方 plugins.tab 槽位）共用 */
+.ref-settings-plugins-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 10px 0 14px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-settings-plugins-tab-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: 13px;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.ref-settings-plugins-tab-btn:hover {
+  color: var(--void-fg-0);
+}
+
+.ref-settings-plugins-tab-btn.is-active {
+  color: var(--void-fg-0);
+  border-bottom-color: var(--void-accent);
+}
+
 .ref-settings-plugins-badge {
   display: inline-flex;
   align-items: center;

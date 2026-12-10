@@ -2364,6 +2364,13 @@ const invokeHandler = async (
     case channel === 'plugins:getClientEntries':
       // info 浏览器演示态无真实插件：返回空清单
       return { ok: true, entries: [] };
+    case channel === 'cordis:remoteCall':
+      // info 浏览器演示态无主进程 cordis runtime：按官方远端错误形态返回不可用
+      //      （主进程 nodeServer RPC 插件通道在平台环境直通真壳；本 case 仅供 mock 兜底）
+      return {
+        ok: false,
+        error: { code: 'gateway/unavailable', message: 'cordis runtime not available in browser mock' },
+      };
 
     // info 主题
     case channel === 'theme:applyChrome':

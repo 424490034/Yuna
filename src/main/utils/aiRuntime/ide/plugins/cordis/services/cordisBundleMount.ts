@@ -36,6 +36,32 @@ export interface CordisBundleMountResult {
   failed: Array<{ id: string; reason: string }>;
 }
 
+/** 已挂载组合行（官方「扫描 Loader 条目」口径的 client 面发现数据源） */
+export interface MountedBundleRow {
+  /** 行 id（cordis 条目 id，如 ui-plugin-market） */
+  id: string;
+  /** 行包名（loader.create 的 name，如 @deepseek-ai/dsh-client-ui-plugin-market） */
+  name: string;
+}
+
+/** 已挂载组合行注册表（id → 行；卸载时移除，进程内诊断与 client 面发现共用） */
+const mountedRows = new Map<string, MountedBundleRow>();
+
+/**
+ * 列出当前已挂载的组合行（官方 client-modules「宿主半侧扫描已启用的 Loader
+ * 条目」语义的数据源；client 面发现按行包名解析 dsh.client 声明）
+ *
+ * @returns 已挂载行清单（挂载顺序）
+ */
+export function listMountedBundleRows(): MountedBundleRow[] {
+  return [...mountedRows.values()];
+}
+
+/** 清空行注册表（cordis runtime dispose 时调用） */
+export function resetMountedBundleRows(): void {
+  mountedRows.clear();
+}
+
 /**
  * 读取根 Context 上的 Loader 服务
  *
@@ -74,6 +100,9 @@ export async function mountBundleRows(
       });
       await loader.await();
       result.created.push(row.id);
+      // info 行注册表：client 面发现（plugins:getClientEntries 的 bundle 行并入）与
+      //      源码端点放行共用；卸载时成对移除
+      mountedRows.set(row.id, { id: row.id, name: row.name });
     } catch (error) {
       // info 崩溃隔离：单行失败不阻断其余行（缺包/配置非法是常态，属数据演进）
       const reason = error instanceof Error ? error.message : String(error);
@@ -106,6 +135,7 @@ export async function unmountBundleRows(ctx: Context, ids: readonly string[]): P
     try {
       await loader.remove(id);
       await loader.await();
+      mountedRows.delete(id);
       removed += 1;
     } catch (error) {
       // info 崩溃隔离：单行卸载失败只记录（行可能已被宿主主链回收）

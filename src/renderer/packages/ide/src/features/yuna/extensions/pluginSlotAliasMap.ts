@@ -67,6 +67,9 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // info DSH 帧级额度通知链（官方语义：条目按错误码认领可替换通用 Toast；workbuddy 弃权示例）
   //      → 本项目失败轮错误横幅的插件补充面（AgentErrorBanner 按认领渲染）
   'shell.quota-notice': 'shell.quotaNotice',
+  // info DSH 插件页 tab（官方 PluginManagerPage tab 体系：id 为 tab 键、label 为 tab 名，
+  //      官方发现页 dsh-market 经此注册「发现」tab）→ 本项目插件管理面板的 tab 表面
+  'plugins.tab': 'settings.plugins.tab',
 };
 
 /** 官方词汇表全集（盘点自官方 SlotMap 声明面；宿主未保持一致的子集即表面缺口） */

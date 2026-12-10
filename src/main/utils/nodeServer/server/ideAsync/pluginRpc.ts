@@ -60,7 +60,7 @@ import {
 } from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
-import { buildPluginClientEntryView } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
+import { buildBundleRowClientEntries, buildPluginClientEntryView } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
 import { listInitializedWorkflowViews, listWorkflowViews, markWorkflowInitialized, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
 import { executeWorkflowSetup } from '../../../aiRuntime/ide/plugins/workflow/workflowSetupRuntime';
 import { applyWorkflowGitToggle } from '../../../aiRuntime/ide/plugins/workflow/workflowGitToggle';
@@ -84,7 +84,8 @@ export type IdePluginRpcReq = {
 
 export type IdePluginRpcResp = {
   ok: boolean;
-  error?: string;
+  // info remote 桥应答的 error 为官方 RemoteError 形态（{code,message} 对象）；其余通道为字符串
+  error?: string | { code: string; message: string };
   [key: string]: unknown;
 };
 
@@ -203,7 +204,11 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           }),
         )
         .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-      return { ok: true, entries };
+      // info bundle 组合行的 client 包（如官方 plugin-market bundle 的 ui-plugin-market 行）
+      //      按官方 client-modules「扫描 Loader 条目」语义并入激活清单：行包是 cordis
+      //      loader 条目而非独立安装目录，不并入则发现页等组合行 UI 永远不会激活
+      const bundleEntries = buildBundleRowClientEntries({ baseUrl, ...(yunaWinId ? { yunaWinId } : {}) });
+      return { ok: true, entries: [...entries, ...bundleEntries] };
     }
 
     // info 添加市场（github/git/url/file/directory 五种源）
@@ -564,6 +569,48 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         return { ok: false, error: resolved.error };
       }
       return { ok: true, ...getPluginConfigPanel(resolved.dir) };
+    }
+
+    // info 宿主 Host 服务 remote 桥（官方 gateway remote.<namespace> 语义的宿主等价）：
+    //      渲染层 client 插件对 Host 服务的 remote 端点调用（如 pluginMarket.search）
+    //      转发到 cordis root ctx 上已挂载的服务实例；应答 {ok,value}/{ok:false,error}
+    case 'cordis:remoteCall': {
+      const namespace = String(payloadField(payload, 'namespace') ?? '').trim();
+      const method = String(payloadField(payload, 'method') ?? '').trim();
+      const args = Array.isArray(payloadField(payload, 'args')) ? (payloadField(payload, 'args') as unknown[]) : [];
+      if (!namespace || !method || !/^[A-Za-z][\w-]*$/.test(namespace)) {
+        return { ok: false, error: { code: 'gateway/invalid-call', message: 'invalid remote namespace or method' } };
+      }
+      const { getRootCtx } = await import('../../../aiRuntime/ide/plugins/cordis/cordisRuntime');
+      const ctx = getRootCtx();
+      if (!ctx) {
+        return { ok: false, error: { code: 'gateway/unavailable', message: 'cordis runtime not started' } };
+      }
+      let service: unknown;
+      try {
+        service = ctx.get(namespace);
+      } catch {
+        service = undefined;
+      }
+      const fn = (service as Record<string, unknown> | undefined)?.[method];
+      if (typeof fn !== 'function') {
+        return {
+          ok: false,
+          error: { code: 'gateway/not-found', message: `remote endpoint not available: ${namespace}/${method}` },
+        };
+      }
+      try {
+        const value = await (fn as (...callArgs: unknown[]) => unknown).apply(service, args);
+        return { ok: true, value: value ?? null };
+      } catch (error) {
+        return {
+          ok: false,
+          error: {
+            code: 'gateway/remote-threw',
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
     }
 
     // info 保存插件配置（校验通过才落盘与热更）

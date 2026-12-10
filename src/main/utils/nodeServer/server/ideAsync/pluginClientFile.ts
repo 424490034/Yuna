@@ -15,6 +15,7 @@ import {
   getProjectPluginsRoot,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { isPathInsideRoot } from '../../../aiRuntime/ide/plugins/pluginFs';
+import { listBundleRowPackageDirs } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
 import { isLoopbackHost } from './loopbackHost';
 
 type Props = LogicFuncProps<unknown, unknown>;
@@ -47,8 +48,12 @@ async function resolvePluginClientFile(
   const userRoot = getUserPluginsRoot();
   const projectRoot = await getProjectPluginsRoot(winId);
   const roots = [userRoot, projectRoot].filter((root): root is string => Boolean(root));
-  // info 安装目录本身必须位于已登记插件根内，避免把任意目录当插件分发源码
-  const insideRoot = roots.some((root) => isPathInsideRoot(resolvedInstall, root));
+  // info 安装目录本身必须位于已登记源码面内：用户/项目插件根，或当前挂载的
+  //      bundle 组合行 client 包目录（宿主 node_modules 内，如官方 ui-plugin-market），
+  //      避免把任意目录当插件分发源码
+  const insideRoot =
+    roots.some((root) => isPathInsideRoot(resolvedInstall, root)) ||
+    listBundleRowPackageDirs().some((dir) => path.resolve(dir) === resolvedInstall);
   if (!insideRoot) {
     return null;
   }

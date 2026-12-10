@@ -224,6 +224,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'settings.plugins.detail',
   'settings.plugins.rowConfig',
   'settings.plugins.sectionIcon',
+  'settings.plugins.tab',
   'shell.quotaNotice',
   'shell.overlay',
 ];

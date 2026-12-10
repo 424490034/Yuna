@@ -420,8 +420,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           );
         }
         const metaTitle = resolveMetaTitle(descriptor);
-        const metaIcon = resolveMetaIcon(descriptor);
-        // info 排序语义保持一致官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
+        const metaIcon = resolveMetaIcon(descriptor);        // info 排序语义保持一致官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
         const registration: PluginSlotRegistration = {
           slotId: mapped,
           pluginId,
@@ -550,6 +549,14 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         const namespace = remoteNamespaces.get(name.slice(7));
         if (namespace) {
           return namespace;
+        }
+        // info 宿主 Host 服务 remote 桥（官方 gateway 语义的宿主等价）：client 插件未 $mount
+        //      的命名空间经主进程 cordis root ctx 调用 Host 服务行的方法——pluginMarket 等
+        //      Host 服务的 remote 端点由此到达渲染层。方法调用返回 {ok,value}/{ok:false,error}
+        const hostNamespace = name.slice(7);
+        const stub = createHostRemoteNamespaceStub(hostNamespace);
+        if (stub) {
+          return stub;
         }
       }
       // info 其余软依赖（sessions/uiWorkspace/shortcuts 等）缺省不提供
@@ -689,6 +696,57 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
 
 /** 插件 provide 登记表（进程级，调试可见） */
 const providedServices = new Map<string, unknown>();
+
+/** 宿主 Host 服务 remote 命名空间 stub（官方 remote.<namespace> 语义的宿主桥） */
+interface HostRemoteShell {
+  invoke(channel: string, ...args: unknown[]): Promise<unknown>;
+}
+
+/**
+ * 宿主 Host 服务 remote 命名空间 stub（官方 remote.<namespace> 语义的宿主桥）
+ *
+ * 官方 gateway 面：client 经 ctx.remote.<ns>.<method>(...) 调用 Host 服务的
+ * remote 端点，应答为 {ok:true, value} / {ok:false, error:{code,message}}。
+ * 宿主无 gateway：方法调用经 nodeServer RPC（cordis:remoteCall）转发到主进程
+ * cordis root ctx 上已挂载的 Host 服务——任意组合行服务由此获得 remote 面，
+ * 不随插件清单改动。无 shell（非平台环境）时返回 undefined，插件自行降级。
+ *
+ * @param namespace 命名空间（如 pluginMarket）
+ * @returns 命名空间方法面；无平台 shell 时 undefined
+ */
+function createHostRemoteNamespaceStub(namespace: string): Record<string, unknown> | undefined {
+  if (!namespace || !/^[A-Za-z][\w-]*$/.test(namespace)) {
+    return undefined;
+  }
+  const shell = (typeof window !== 'undefined' ? window.yunaShell : undefined) as
+    | HostRemoteShell
+    | undefined;
+  if (!shell) {
+    return undefined;
+  }
+  return new Proxy({}, {
+    get: (_target, method): unknown => {
+      if (typeof method !== 'string' || method === 'then') {
+        // info 'then' 挡掉：防止 stub 被误判 thenable；Symbol 键不代理
+        return undefined;
+      }
+      return async (...args: unknown[]): Promise<unknown> => {
+        try {
+          return await shell.invoke('cordis:remoteCall', { namespace, method, args });
+        } catch (error) {
+          // info 传输层失败按官方远端错误形态返回（不抛——官方 RemoteError 同语义）
+          return {
+            ok: false,
+            error: {
+              code: 'gateway/transport-failed',
+              message: error instanceof Error ? error.message : String(error),
+            },
+          };
+        }
+      };
+    },
+  });
+}
 
 /** 读取插件 provide 登记表（宿主排查用） */
 export function listProvidedServices(): ReadonlyMap<string, unknown> {
