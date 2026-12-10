@@ -100,6 +100,7 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
           modelBindings: provider.models.map((model) => ({
             modelId: model.modelId,
             providerIdentity: model.providerIdentity ?? 'default',
+            identityFillSession: model.identityFillSession ?? true,
           })),
         })),
         errorThreshold: gateway.failover.errorThreshold,
@@ -170,6 +171,10 @@ export function LocalModelGatewayEditDrawer(props: LocalModelGatewayEditDrawerPr
           // info default 不落盘（归一化侧同规则），非 default 保留身份配置
           ...(binding.providerIdentity && binding.providerIdentity !== 'default'
             ? { providerIdentity: binding.providerIdentity }
+            : {}),
+          // info 会话头填充开关仅显式 false 落盘（缺省 true 同归一化规则）
+          ...(binding.providerIdentity === 'opencode-go' && binding.identityFillSession === false
+            ? { identityFillSession: false }
             : {}),
         })),
       });

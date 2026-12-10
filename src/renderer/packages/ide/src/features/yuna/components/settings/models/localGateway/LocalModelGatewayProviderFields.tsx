@@ -11,28 +11,39 @@ import {
 import { useI18n } from '../../../../i18n';
 import type { ProviderAccount } from '../../../../types/codeCli';
 import { resolveGatewayAccountModels } from './localModelGatewayAccountModels';
-import type { LocalModelGatewayFormValues } from './localModelGatewayFormTypes';
+import type {
+  LocalModelGatewayFormValues,
+  LocalModelGatewayModelFormValue,
+} from './localModelGatewayFormTypes';
 
 // info 供应商行模型绑定草稿类型（来自表单值定义，数组元素字段均可选）
 type ProviderFormValue = LocalModelGatewayFormValues['providers'][number];
 type ModelBindingDraft = NonNullable<ProviderFormValue['modelBindings']>[number];
 
-// info 模型多选受控组件：Form.Item 不直管（value 映射自 modelBindings），仅承载 tags 交互
-function ModelBindingsSelect(props: {
-  value: string[];
+// info 模型绑定受控组件：Form.Item 注册 modelBindings 字段（value=绑定数组），内部映射为 tags 多选
+// info 注意必须注册字段：未注册路径在 Form.useWatch/getFieldsValue 里会被过滤，导致回填与联动全部失效
+function ModelBindingsControl(props: {
+  value?: LocalModelGatewayModelFormValue[];
+  onChange?: (next: LocalModelGatewayModelFormValue[]) => void;
   modelOptions: { label: string; value: string }[];
   placeholder: string;
-  onChange: (modelIds: string[]) => void;
 }) {
-  const { value, modelOptions, placeholder, onChange } = props;
+  const { value = [], onChange, modelOptions, placeholder } = props;
   return (
     <Select
       mode="tags"
       tokenSeparators={[',']}
-      value={value}
+      value={value.map((binding) => binding?.modelId ?? '')}
       options={modelOptions}
       placeholder={placeholder}
-      onChange={(next) => onChange([...next])}
+      onChange={(modelIds: string[]) => {
+        // info 以已有绑定为基础同步勾选集（保留身份配置），新增项补默认绑定
+        const next = modelIds.map((modelId) => {
+          const existing = value.find((binding) => binding?.modelId === modelId);
+          return existing ?? { modelId, providerIdentity: 'default' as const };
+        });
+        onChange?.(next);
+      }}
     />
   );
 }
@@ -151,32 +162,24 @@ export function LocalModelGatewayProviderFields(
         </div>
       ) : null}
 
-      {/* info 模型多选不挂 Form.Item name：value 由 modelBindings 派生、勾选变化写回 modelBindings（保留身份配置） */}
+      {/* info 模型绑定挂注册字段（Form.Item name）：value 为绑定数组，勾选变化经受控组件写回并保留身份配置 */}
       <Form.Item
+        name={[field.name, 'modelBindings']}
         label={t('settings.localModelGateway.modelsLabel')}
         required
-        validateStatus={(modelBindings ?? []).length > 0 ? undefined : 'error'}
-        help={
-          (modelBindings ?? []).length > 0
-            ? undefined
-            : t('settings.localModelGateway.modelsRequired')
-        }
+        rules={[
+          {
+            validator: async (_, value: LocalModelGatewayModelFormValue[] | undefined) => {
+              if (!value || value.length === 0) {
+                throw new Error(t('settings.localModelGateway.modelsRequired'));
+              }
+            },
+          },
+        ]}
       >
-        <ModelBindingsSelect
-          value={(modelBindings ?? []).map((binding) => binding?.modelId ?? '')}
+        <ModelBindingsControl
           modelOptions={modelOptions}
           placeholder={t('settings.localModelGateway.modelsPlaceholder')}
-          onChange={(modelIds) => {
-            // info 以已有绑定为基础同步勾选集（保留身份配置），新增项补默认绑定
-            const previous = modelBindings ?? [];
-            const next = modelIds.map((modelId) => {
-              const existing = previous.find(
-                (binding) => binding?.modelId === modelId,
-              );
-              return existing ?? { modelId, providerIdentity: 'default' as const };
-            });
-            form.setFieldValue(['providers', field.name, 'modelBindings'], next);
-          }}
         />
       </Form.Item>
 

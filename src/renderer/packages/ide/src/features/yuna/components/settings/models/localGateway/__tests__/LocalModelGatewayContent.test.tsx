@@ -36,7 +36,7 @@ const GATEWAY: LocalModelGatewayView = {
   visibleHosts: ['127.0.0.1'],
   createdAt: 0,
   updatedAt: 0,
-  status: { running: true, starting: false, providers: {} },
+  status: { running: true, starting: false, providers: {}, anchors: {} },
   availableHosts: ['127.0.0.1'],
 };
 
