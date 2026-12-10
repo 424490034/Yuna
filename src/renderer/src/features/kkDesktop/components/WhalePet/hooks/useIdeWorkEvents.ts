@@ -196,8 +196,11 @@ const isSettingsPayload = (
   return 'settings' in event;
 };
 
-/** 订阅主进程 ide 工作事件（preload pet 频道；浏览器环境静默） */
-export const useIdeWorkEvents = (callbacks: IdeWorkEventCallbacks): void => {
+/** 订阅主进程 ide 工作事件（preload pet 频道；浏览器环境静默；enabled=false 时不订阅，用于多窗口去重） */
+export const useIdeWorkEvents = (
+  callbacks: IdeWorkEventCallbacks,
+  enabled = true,
+): void => {
   /** 回调引用（避免监听器闭包过期） */
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
@@ -310,13 +313,16 @@ export const useIdeWorkEvents = (callbacks: IdeWorkEventCallbacks): void => {
     }
   }, []);
 
-  /** 挂载订阅，卸载退订 */
+  /** 挂载订阅，卸载退订（多窗口仅主实例窗口订阅，避免各窗重复响应全局事件） */
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     const unsubscribe = window.electron?.pet?.onEvent(dispatch);
     // info 订阅建立后请求主进程补推进行中任务：桌宠启动晚于 IDE 会话时轮询基线已吞掉首个 work-start
     window.electron?.pet?.syncWorkState?.();
     return () => {
       unsubscribe?.();
     };
-  }, [dispatch]);
+  }, [dispatch, enabled]);
 };

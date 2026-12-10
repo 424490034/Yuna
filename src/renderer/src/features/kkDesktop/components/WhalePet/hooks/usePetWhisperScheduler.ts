@@ -27,6 +27,8 @@ export interface UsePetWhisperSchedulerOptions {
   entries: readonly WhisperSchedulerEntry[];
   /** 按实例取执行器（未注册返回 null） */
   getController: (petId: string) => PetWhisperController | null;
+  /** 按实例取触发函数（优先于 getController；远程实例经主进程转发到目标窗口执行） */
+  getTrigger?: (petId: string) => (() => Promise<void> | void) | null;
   /** 页面是否隐藏（缺省读 document.visibilityState） */
   isPageHidden?: () => boolean;
 }
@@ -72,6 +74,16 @@ export const usePetWhisperScheduler = (options: UsePetWhisperSchedulerOptions): 
       return entry.isSleeping() || entry.isLocked() || isHidden();
     };
 
+    /** 解析实例触发函数（远程实例经 getTrigger 走主进程转发；本地回退执行器） */
+    const resolveTrigger = (petId: string): (() => Promise<void> | void) | null => {
+      const remote = optionsRef.current.getTrigger?.(petId);
+      if (remote) {
+        return remote;
+      }
+      const controller = optionsRef.current.getController(petId);
+      return controller ? () => controller.triggerWhisper(false) : null;
+    };
+
     /** 从队列取下一只发布，等它写完再隔一个错峰发下一只 */
     const pump = async (): Promise<void> => {
       if (disposed || pumping || drainTimer !== null) {
@@ -83,7 +95,7 @@ export const usePetWhisperScheduler = (options: UsePetWhisperSchedulerOptions): 
       }
       pumping = true;
       try {
-        await optionsRef.current.getController(petId)?.triggerWhisper(false);
+        await resolveTrigger(petId)?.();
       } catch {
         // info 单只失败不挡住后续实例：原因由执行器内部处理
       } finally {
@@ -119,8 +131,8 @@ export const usePetWhisperScheduler = (options: UsePetWhisperSchedulerOptions): 
         fallbackPeriodSec: DEFAULT_WHISPER_INTERVAL_SEC,
       });
       for (const petId of result.due) {
-        // info 执行器尚未挂载时不计入本轮（不推进末次时刻，下一拍补说）
-        if (!optionsRef.current.getController(petId)) {
+        // info 执行器/远程触发尚未就绪时不计入本轮（不推进末次时刻，下一拍补说）
+        if (!resolveTrigger(petId)) {
           continue;
         }
         // info 只在真正入队时推进末次时刻：跳过者留待下一拍补说

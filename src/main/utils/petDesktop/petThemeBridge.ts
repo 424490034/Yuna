@@ -11,6 +11,9 @@ let currentScheme: PetThemeScheme = 'dark';
 /** 桌宠窗口读取器（窗口创建/销毁时由窗口模块注入） */
 let windowGetter: (() => BrowserWindow | null) | null = null;
 
+/** 全部桌宠窗口提供者（多窗口广播；由窗口模块注入） */
+let windowsProvider: (() => Iterable<BrowserWindow>) | null = null;
+
 /** IPC 是否已注册（幂等） */
 let registered = false;
 
@@ -51,10 +54,19 @@ export const registerPetThemeIpc = (): void => {
       return;
     }
     currentScheme = scheme;
-    /** 桌宠窗口存在时立即同步 */
-    const win = windowGetter?.();
-    if (win && !win.isDestroyed()) {
-      sendScheme(win.webContents);
+    /** 全部桌宠窗口存在时立即同步（多窗口广播；回退主实例读取器） */
+    const windows = windowsProvider ? [...windowsProvider()] : [];
+    if (windows.length > 0) {
+      for (const win of windows) {
+        if (win && !win.isDestroyed()) {
+          sendScheme(win.webContents);
+        }
+      }
+    } else {
+      const win = windowGetter?.();
+      if (win && !win.isDestroyed()) {
+        sendScheme(win.webContents);
+      }
     }
   });
   ipcMain.on(IpcMainKey.PetDesktopThemeSync, (event) => {
@@ -67,6 +79,13 @@ export const setPetThemeWindowGetter = (
   getter: (() => BrowserWindow | null) | null,
 ): void => {
   windowGetter = getter;
+};
+
+/** 注入全部桌宠窗口提供者（多窗口主题广播） */
+export const setPetThemeWindowsProvider = (
+  provider: (() => Iterable<BrowserWindow>) | null,
+): void => {
+  windowsProvider = provider;
 };
 
 /** 读取当前主题方案 */

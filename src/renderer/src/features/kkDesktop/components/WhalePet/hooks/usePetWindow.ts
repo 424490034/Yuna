@@ -24,6 +24,8 @@ export type PetWindowOptions = {
   onDragStart: () => void;
   /** 拖动落定回调（携带贴边判定与宠物屏幕坐标） */
   onDragSettle: (settle: PetDragSettle) => void;
+  /** 是否为跟随式拖动（鲸鱼娘：窗口由跟随通道驱动，主进程不移动窗口；缺省 false 整窗拖动） */
+  follow?: boolean;
 };
 
 /** 窗口位置代理控制器 */
@@ -60,7 +62,7 @@ export const usePetWindow = (options: PetWindowOptions): PetWindowController => 
   const dragStart = useCallback((point: { x: number; y: number }) => {
     settlingRef.current = false;
     optionsRef.current.onDragStart();
-    window.electron?.pet.beginDrag(point);
+    window.electron?.pet.beginDrag(point, { follow: optionsRef.current.follow === true });
   }, []);
 
   /** 拖动位移（屏幕光标坐标透传，主进程按目标显示器换算） */

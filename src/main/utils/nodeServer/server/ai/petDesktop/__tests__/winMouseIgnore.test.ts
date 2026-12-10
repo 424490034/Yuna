@@ -27,6 +27,7 @@ jest.mock('../../../../../../utils/petDesktop/petIdeEventBridge', () => ({
   initPetIdeEventBridge: jest.fn(),
   pushPetSettingsSnapshot: jest.fn(),
   pushCurrentWorkState: jest.fn(),
+  setPetWindowsProvider: jest.fn(),
 }));
 
 /** 工作区桩（1920×1040，任务栏预留 40px） */

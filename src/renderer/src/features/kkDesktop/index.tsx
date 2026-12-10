@@ -79,8 +79,14 @@ class PetPageBoundary extends Component<PetPageBoundaryProps, PetPageBoundarySta
   }
 }
 
-/** 桌宠窗口页面（实体小窗宿主；宠物区域内可交互，空白区点击穿透） */
-export const KKDesktopPage = () => {
+/** 桌宠窗口页面入参 */
+export type KKDesktopPageProps = {
+  /** 本窗口承载的实例 id（多窗口一窗一宠；缺省回退首个可见实例） */
+  petId?: string;
+};
+
+/** 桌宠窗口页面（实体小窗宿主；每窗只承载一个实例，宠物区域内可交互，空白区点击穿透） */
+export const KKDesktopPage: React.FC<KKDesktopPageProps> = ({ petId }) => {
 
   /** 透明窗口标记 */
   useEffect(() => {
@@ -96,7 +102,7 @@ export const KKDesktopPage = () => {
     <PetDesktopStage>
       <TransparentWindowStyle />
       <PetPageBoundary>
-        <WhalePet />
+        <WhalePet petId={petId} />
       </PetPageBoundary>
     </PetDesktopStage>
   );

@@ -24,6 +24,10 @@ export type PetDriverSnapshot = {
   scaleY: number;
   /** 是否贴边收起中 */
   peeked: boolean;
+  /** 水平速度（世界坐标 px/s；跨窗碰撞动量上报） */
+  vx: number;
+  /** 竖直速度（世界坐标 px/s） */
+  vy: number;
 };
 
 /** 帧后半段入参 */
@@ -87,6 +91,8 @@ export function writebackAndSnapshot(input: FrameWritebackInput): PetDriverSnaps
       facing: inst.facing,
       scaleY,
       peeked: inst.peekSide !== null,
+      vx: next.vx,
+      vy: next.vy,
     });
   }
   return snapshots;

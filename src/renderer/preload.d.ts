@@ -207,7 +207,7 @@ export type PetBoardLayoutPayload = {
   pet: { x: number; y: number };
 };
 
-/** 单实例状态快照（窗口内坐标；与主进程 petDesktopStateCache 缓存结构一致） */
+/** 单实例状态快照（世界坐标；与主进程 petDesktopStateCache 缓存结构一致） */
 export type PetInstanceStateSnapshot = {
   /** 实例唯一 id */
   id: string;
@@ -225,27 +225,98 @@ export type PetInstanceStateSnapshot = {
   bubble: string | null;
 };
 
+/** 窗口跟随负载（世界坐标：窗口内容区边界 + 本体包围盒与速度） */
+export type PetWindowFollowBounds = {
+  /** 窗口内容区左上角 x（世界坐标） */
+  x: number;
+  /** 窗口内容区左上角 y（世界坐标） */
+  y: number;
+  /** 窗口内容区宽（px） */
+  width: number;
+  /** 窗口内容区高（px） */
+  height: number;
+  /** 本体包围盒左上角 x（世界坐标） */
+  boxX: number;
+  /** 本体包围盒左上角 y（世界坐标） */
+  boxY: number;
+  /** 本体边长（px） */
+  size: number;
+  /** 本体底部余量（px；碰撞检测基准） */
+  bottomPad: number;
+  /** 本体水平速度（px/s；碰撞动量用） */
+  vx: number;
+  /** 本体竖直速度（px/s） */
+  vy: number;
+};
+
+/** 跨窗碰撞站场单实例（世界坐标包围盒与速度） */
+export type PetFlightState = {
+  /** 包围盒左上角 x */
+  x: number;
+  /** 包围盒左上角 y */
+  y: number;
+  /** 水平速度 */
+  vx: number;
+  /** 竖直速度 */
+  vy: number;
+  /** 本体边长 */
+  size: number;
+  /** 底部余量 */
+  bottomPad: number;
+};
+
+/** 屏幕几何（显示器工作区并集 + 逐屏列表） */
+export type PetScreenGeometry = {
+  /** 工作区并集（世界坐标物理边界） */
+  workArea: { x: number; y: number; width: number; height: number };
+  /** 逐屏列表 */
+  displays: Array<{
+    /** 显示器 id */
+    id: number;
+    /** 屏幕边界 */
+    bounds: { x: number; y: number; width: number; height: number };
+    /** 工作区 */
+    workArea: { x: number; y: number; width: number; height: number };
+    /** 缩放比 */
+    scaleFactor: number;
+  }>;
+};
+
 /** 桌宠事件与窗口控制 API（主进程 petIdeEventBridge 推送 + 窗口控制 IPC） */
 export type PetSafeEventApi = {
   onEvent: (func: (payload: unknown) => void) => () => void;
   /** 工作事件订阅就绪后请求主进程补推当前工作态（消除启动竞态） */
   syncWorkState: () => void;
-  /** 拖动开始：记录光标与窗口起点并锁定穿透守卫 */
-  beginDrag: (point: { x: number; y: number }) => void;
+  /** 拖动开始：记录光标与窗口起点并锁定穿透守卫（follow=跟随式拖动，窗口由跟随通道驱动） */
+  beginDrag: (point: { x: number; y: number }, options?: { follow?: boolean }) => void;
   /** 拖动位移：按光标累计位移移动实体小窗 */
   moveWindow: (point: { x: number; y: number }) => void;
   /** 拖动落定：返回宠物屏幕坐标（可回传物理甩抛后的最终位置） */
   finishDrag: (
     finalPoint?: { x: number; y: number },
-  ) => Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }>;
+  ) => Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null; petId?: string | null }>;
   /** 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标 */
-  wakeWindow: () => Promise<{ petX: number | null; petY: number | null }>;
+  wakeWindow: () => Promise<{ petX: number | null; petY: number | null; petId?: string | null }>;
   /** 窗口尺寸同步：宠物尺寸变化或看板/任务面板切换 */
   setWindowSize: (payload: { size?: number; board?: boolean; tasks?: boolean; chat?: boolean }) => Promise<boolean>;
   /** 订阅铺放布局推送（宠物/看板窗口内坐标） */
   onBoardLayout: (func: (payload: PetBoardLayoutPayload) => void) => () => void;
   /** 状态快照上报：500ms 周期推送实例状态到主进程缓存 */
   reportState: (payload: { instances: PetInstanceStateSnapshot[] }) => void;
+  /** 窗口跟随：按本体屏幕坐标设置本实例窗口内容区边界（世界坐标） */
+  setContentBounds: (payload: PetWindowFollowBounds) => void;
+  /** 屏幕几何（显示器工作区并集 + 逐屏列表；物理世界坐标基准） */
+  getScreenGeometry: () => Promise<PetScreenGeometry>;
+  /** 跨窗碰撞结果转发（飞行方把动量转给目标窗口） */
+  collideResult: (payload: { targetId: string; vx: number; vy: number }) => void;
+  /** 订阅跨窗碰撞站场（全部实例世界坐标状态广播） */
+  onFlightStates: (func: (states: Record<string, PetFlightState>) => void) => () => void;
+  /** 订阅被撞通知（目标窗口接收动量） */
+  onHit: (func: (payload: { vx: number; vy: number }) => void) => () => void;
+  /** 碎碎念跨窗触发（主实例调度器请求目标实例窗口执行一次碎碎念） */
+  triggerWhisper: (petId: string) => void;
+  /** 订阅碎碎念触发（主进程转发到本实例窗口） */
+  onWhisperTrigger: (func: (payload: { petId: string }) => void) => () => void;
 };
 
 declare global {

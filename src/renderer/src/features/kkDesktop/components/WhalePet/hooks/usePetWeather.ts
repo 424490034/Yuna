@@ -30,6 +30,8 @@ export interface UsePetWeatherOptions {
   say: (petId: string, text: string) => void;
   /** 当前阶段引用（sleep 前缀视为睡觉中，跳过播报但仍缓存环境行） */
   phaseRef?: MutableRefObject<string>;
+  /** 是否启用启动静默预热（多窗口仅主实例预热，缺省 true；右键查询仍可用） */
+  enabled?: boolean;
 }
 
 /** hook 控制器 */
@@ -109,10 +111,13 @@ export const usePetWeather = (options: UsePetWeatherOptions): PetWeatherControll
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
 
-  /** 启动静默预热环境行（失败不影响主流程，右键查询会再试） */
+  /** 启动静默预热环境行（多窗口仅主实例预热；失败不影响主流程，右键查询会再试） */
   useEffect(() => {
+    if (options.enabled === false) {
+      return;
+    }
     void refreshRef.current(true);
-  }, []);
+  }, [options.enabled]);
 
   /** 订阅右键「查询天气」事件（定向到本实例，且每次点击强刷缓存） */
   useEffect(() => {

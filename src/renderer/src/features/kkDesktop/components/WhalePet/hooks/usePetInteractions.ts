@@ -367,24 +367,25 @@ export const usePetInteractions = ({
     [animation, handleInteraction, driver, windowDrag, dragAnimation],
   );
 
-  /** 拖动位移（实体小窗跟随光标移动，宠物保持窗口内原位不二次位移） */
+  /** 拖动位移（世界坐标喂物理弹簧目标：本体屏幕坐标由光标决定，窗口逐帧跟随；精灵球仍整窗拖动） */
   const handleDragMove = useCallback(
     (_point: { x: number; y: number }, screen: { x: number; y: number }) => {
+      driver.moveDrag(screen);
       windowDrag?.move(screen);
     },
-    [windowDrag],
+    [driver, windowDrag],
   );
 
   /** 拖动结束（甩抛结算；结束主进程拖动会话并回到工作/待机轮播） */
   const handleDragEnd = useCallback(() => {
     driver.endDrag();
-    /** 当前拖动实例快照（中心坐标 + 边长） */
+    /** 当前拖动实例快照（世界坐标中心 + 边长） */
     const snapshot = driver.getSnapshot?.(activePetRef.current ?? undefined);
-    /** 最终宠物左上角屏幕坐标，主进程据此保存自定义位置 */
+    /** 最终宠物左上角屏幕坐标（世界坐标），主进程据此保存自定义位置；精灵球无物理快照走整窗落点 */
     const finalPoint = snapshot
       ? {
-          x: Math.round(window.screenX + snapshot.x - snapshot.size / 2),
-          y: Math.round(window.screenY + snapshot.y - snapshot.size / 2),
+          x: Math.round(snapshot.x - snapshot.size / 2),
+          y: Math.round(snapshot.y - snapshot.size / 2),
         }
       : undefined;
     windowDrag?.end(finalPoint);

@@ -16,6 +16,18 @@ export enum IpcMainKey {
   PetSetWindowSize = 'pet:set-window-size',
   // info 桌宠铺放布局推送（主进程 -> 渲染层；宠物/看板窗口内坐标）
   PetBoardLayout = 'pet:board-layout',
+  // info 桌宠窗口跟随（渲染层 -> 主进程；按本体屏幕坐标设置该实例窗口内容区边界）
+  PetSetContentBounds = 'pet:set-content-bounds',
+  // info 桌宠跨窗碰撞站场（主进程 -> 渲染层；全部实例屏幕坐标/速度广播）
+  PetFlightStates = 'pet:flight-states',
+  // info 桌宠碰撞结果转发（渲染层 -> 主进程；命中方把动量转给目标窗口）
+  PetCollideResult = 'pet:collide-result',
+  // info 桌宠被撞通知（主进程 -> 渲染层；目标窗口接收动量）
+  PetHit = 'pet:hit',
+  // info 桌宠屏幕几何（渲染层 invoke -> 主进程；显示器工作区并集/逐屏列表）
+  PetScreenGeometry = 'pet:screen-geometry',
+  // info 桌宠碎碎念跨窗触发（主实例调度 -> 主进程转发 -> 目标实例窗口执行）
+  PetWhisperTrigger = 'pet:whisper-trigger',
   // info 桌宠可交互矩形上报（渲染层 -> 主进程；光标轮询穿透判定数据源）
   PetHitArea = 'pet:hit-area',
   // info 桌宠设置补拉（渲染层订阅就绪后请求主进程补推快照，消除 ready-to-show 竞态丢推）

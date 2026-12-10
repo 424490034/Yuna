@@ -337,8 +337,11 @@ const truncate = (text: string, max: number): string => {
   return normalized.length > max ? `${normalized.slice(0, max)}…` : normalized;
 };
 
-/** 桌宠窗口引用（由 routerWin/kkDesktop/win.ts 注册/注销） */
+/** 桌宠窗口引用（主实例；由 routerWin/kkDesktop/win.ts 注册/注销） */
 let petWindow: BrowserWindow | null = null;
+
+/** 全部桌宠窗口提供者（多窗口广播；由窗口模块注入，避免循环依赖） */
+let windowsProvider: (() => BrowserWindow[]) | null = null;
 
 /** 注册桌宠窗口引用（创建时调用；传 null 注销；globalThis 跨 chunk 共享） */
 export function registerPetWindow(win: BrowserWindow | null): void {
@@ -346,6 +349,11 @@ export function registerPetWindow(win: BrowserWindow | null): void {
   (globalThis as Record<string, unknown>)[PET_WINDOW_GLOBAL_KEY] = {
     get: () => (petWindow && !petWindow.isDestroyed() ? petWindow : null),
   };
+}
+
+/** 注入全部窗口提供者（多窗口广播；传 null 回退主实例窗口） */
+export function setPetWindowsProvider(provider: (() => BrowserWindow[]) | null): void {
+  windowsProvider = provider;
 }
 
 /** 跨 chunk 共享键（打包器代码分割下 win.ts 与 nodeServer handler 可能各持模块副本，经 globalThis 统一） */
@@ -363,13 +371,24 @@ const readPetWindow = (): BrowserWindow | null => {
   return petWindow && !petWindow.isDestroyed() ? petWindow : null;
 };
 
-/** 推送事件到桌宠窗口 */
-const pushEvent = (event: PetIdeEvent): void => {
-  const win = readPetWindow();
-  if (!win || win.isDestroyed()) {
-    return;
+/** 读取需接收事件的存活窗口列表（provider 优先，回退主实例窗口） */
+const readPetWindows = (): BrowserWindow[] => {
+  const fromProvider = windowsProvider?.() ?? [];
+  const alive = fromProvider.filter((win) => win && !win.isDestroyed());
+  if (alive.length > 0) {
+    return alive;
   }
-  win.webContents.send(PET_DESKTOP_EVENT_CHANNEL, event);
+  const primary = readPetWindow();
+  return primary ? [primary] : [];
+};
+
+/** 推送事件到全部桌宠窗口（全局事件各实例各自反应） */
+const pushEvent = (event: PetIdeEvent): void => {
+  for (const win of readPetWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(PET_DESKTOP_EVENT_CHANNEL, event);
+    }
+  }
 };
 
 /** 推送语音设置变更（TTS 参数改动后桌宠重取引擎/音量自检） */
@@ -410,8 +429,7 @@ export function pushDownloadNotice(
  */
 export function pushCurrentWorkState(): void {
   try {
-    const win = readPetWindow();
-    if (!win || win.isDestroyed()) {
+    if (readPetWindows().length === 0) {
       return;
     }
     // info 桌宠自身对话/碎碎念线程（pet-desktop-*）不是 IDE 工作，不得补发工作态
@@ -478,7 +496,7 @@ const pollOnce = (): void => {
     const runningIds = runningTurns.map((t) => t.threadId);
 
     // info 无桌宠窗口时仅维护状态基线，不做快照读取与推送
-    if (!petWindow || petWindow.isDestroyed()) {
+    if (readPetWindows().length === 0) {
       prevRunningIds = runningIds;
       return;
     }

@@ -47,6 +47,8 @@ const resolveWanted = (
 export type PetPhysicsDriverOptions = DriverLoopOptions & {
   /** 贴边状态回调（驱动器贴边/唤回时通知） */
   onPeek: (side: PeekSide | null) => void;
+  /** 每帧快照回调（窗口跟随：按本体世界坐标设置窗口内容区边界） */
+  onTick?: (snapshots: PetDriverSnapshot[]) => void;
 };
 
 /** 交互层消费的驱动器切片 */
@@ -90,6 +92,18 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
   /** 最新入参引用（rAF 闭包读取免重建循环） */
   const optionsRef = useRef(options);
   optionsRef.current = options;
+
+  /** 读取世界坐标边界（缺省回退窗口内界） */
+  const worldEdges = useCallback(() => {
+    return (
+      optionsRef.current.worldBounds ?? {
+        minX: 0,
+        minY: 0,
+        maxX: window.innerWidth,
+        maxY: window.innerHeight,
+      }
+    );
+  }, []);
 
   /** 实例内部状态（rAF 直写） */
   const instancesRef = useRef<DriverInstance[]>([]);
@@ -185,16 +199,16 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     if (!last) {
       return;
     }
-    // 贴边偷看：松手指针贴近左右屏幕边缘即贴边收起（露出可见条热区）
-    const width = window.innerWidth;
-    if (last.x <= PEEK_TRIGGER_PX) {
-      enterPeekOnInstance(inst, 'left', width, window.innerHeight);
+    // 贴边偷看：松手指针贴近左右世界边缘即贴边收起（露出可见条热区）
+    const world = worldEdges();
+    if (last.x <= world.minX + PEEK_TRIGGER_PX) {
+      enterPeekOnInstance(inst, 'left', world);
       optionsRef.current.onPeek('left');
-    } else if (last.x >= width - PEEK_TRIGGER_PX) {
-      enterPeekOnInstance(inst, 'right', width, window.innerHeight);
+    } else if (last.x >= world.maxX - PEEK_TRIGGER_PX) {
+      enterPeekOnInstance(inst, 'right', world);
       optionsRef.current.onPeek('right');
     }
-  }, []);
+  }, [worldEdges]);
 
   /** 双击弹弓：向上初速弹起并落回（睡觉/贴边/拖拽中忽略；petId 缺省取首个） */
   const slingshot = useCallback((petId?: string): void => {
@@ -219,9 +233,9 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     if (!inst || !inst.peekSide) {
       return;
     }
-    wakeInstance(inst, window.innerWidth);
+    wakeInstance(inst, worldEdges());
     optionsRef.current.onPeek(null);
-  }, [instanceById, primaryInstance]);
+  }, [instanceById, primaryInstance, worldEdges]);
 
   /**
    * 对外 API 位置移动（归一化坐标已由调用方换算为窗口内像素）
@@ -230,10 +244,11 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
   const moveToApi = useCallback(
     (input: PetDriverApiMoveInput): { x: number; y: number } => {
       const inst = instanceById(input.petId);
-      /** 目标中心（按刚体半边长夹取到窗口内） */
+      const world = worldEdges();
+      /** 目标中心（按刚体半边长夹取到世界边界内） */
       const half = inst ? inst.body.size / 2 : 0;
-      const x = Math.min(Math.max(input.x, half), Math.max(half, window.innerWidth - half));
-      const y = Math.min(Math.max(input.y, half), Math.max(half, window.innerHeight - half));
+      const x = Math.min(Math.max(input.x, world.minX + half), Math.max(world.minX + half, world.maxX - half));
+      const y = Math.min(Math.max(input.y, world.minY + half), Math.max(world.minY + half, world.maxY - half));
       if (!inst) {
         return { x, y };
       }
@@ -253,7 +268,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
       }
       return { x, y };
     },
-    [instanceById],
+    [instanceById, worldEdges],
   );
 
   /** 对外 API 抛掷：按角度与力度给初速度（物理接管；拖拽/贴边中忽略） */
@@ -276,6 +291,22 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
       inst.body.vx = Math.cos(rad) * speed;
       inst.body.vy = Math.sin(rad) * speed;
       return true;
+    },
+    [instanceById],
+  );
+
+  /** 被撞动量注入（跨窗碰撞：目标窗口接收发起方回传的初速） */
+  const applyImpulse = useCallback(
+    (petId: string, vx: number, vy: number): void => {
+      const inst = instanceById(petId);
+      if (!inst || inst.peekSide) {
+        return;
+      }
+      inst.apiTarget = null;
+      inst.squash = null;
+      inst.body.resting = false;
+      inst.body.vx += vx;
+      inst.body.vy += vy;
     },
     [instanceById],
   );
@@ -358,6 +389,8 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
       if (!unchanged) {
         setSnapshots(next);
       }
+      // info 窗口跟随：每帧把本体世界坐标交给上层换算窗口内容区边界
+      optionsRef.current.onTick?.(next);
     };
     /** 单帧推进闭包 */
     const tickFrame = createDriverTickFrame(refs, optionsRef as MutableRefObject<DriverLoopOptions>, publish);
@@ -388,7 +421,20 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
       resetToInitial,
       moveToApi,
       throwApi,
+      applyImpulse,
     }),
-    [snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake, resetToInitial, moveToApi, throwApi],
+    [
+      snapshots,
+      getSnapshot,
+      beginDrag,
+      moveDrag,
+      endDrag,
+      slingshot,
+      wake,
+      resetToInitial,
+      moveToApi,
+      throwApi,
+      applyImpulse,
+    ],
   );
 };

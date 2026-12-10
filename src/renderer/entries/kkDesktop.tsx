@@ -45,9 +45,12 @@ const AppThemeRoot: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 const container = document.getElementById('root') as HTMLElement;
 const root = createRoot(container);
 
-// info 桌宠窗口根组件：仅装配桌宠页面，不加载主应用入口
+// info 窗口身份：主进程按 ?petId= 建窗，一窗一宠；缺省回退首个可见实例
+const petId = new URLSearchParams(window.location.search).get('petId') || undefined;
+
+// info 桌宠窗口根组件：仅装配单个实例页面，不加载主应用入口
 root.render(
   <AppThemeRoot>
-    <KKDesktopPage />
+    <KKDesktopPage petId={petId} />
   </AppThemeRoot>,
 );

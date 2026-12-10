@@ -60,6 +60,7 @@ import { usePetBalance } from './hooks/usePetBalance';
 import { usePetWeather } from './hooks/usePetWeather';
 import { usePetApiLockState } from './hooks/usePetApiLockState';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
+import { petWindowSize } from '../../../../../../main/utils/routerWin/kkDesktop/petWindowGeometry';
 import {
   resolveInstanceAnimations,
   resolveMemeManifest,
@@ -78,6 +79,35 @@ const PET_SIZE_MIN = 40;
 const PET_SIZE_MAX = 400;
 /** 设置缺失时的兜底尺寸（px） */
 const PET_SIZE_FALLBACK = 260;
+
+/** 逐屏工作区形状（贴边锚定与最近显示器定位） */
+type PetWorkDisplay = {
+  id: number;
+  bounds: { x: number; y: number; width: number; height: number };
+  workArea: { x: number; y: number; width: number; height: number };
+  scaleFactor: number;
+};
+
+/** 取离指定世界坐标最近的显示器（贴边时按宠物所在屏取边缘） */
+const findNearestDisplay = (
+  x: number,
+  y: number,
+  displays: readonly PetWorkDisplay[],
+): PetWorkDisplay | null => {
+  let best: PetWorkDisplay | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const display of displays) {
+    const wa = display.workArea;
+    const dx = Math.max(wa.x - x, 0, x - (wa.x + wa.width));
+    const dy = Math.max(wa.y - y, 0, y - (wa.y + wa.height));
+    const dist = dx * dx + dy * dy;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = display;
+    }
+  }
+  return best;
+};
 
 /** 实例配置最小切片（渲染侧多实例遍历消费；完整类型见 petSettingsSchema） */
 type PetInstanceConfigLike = {
@@ -235,8 +265,14 @@ const LocalLoopBinder: React.FC<LocalLoopBinderProps> = ({
   return null;
 };
 
-/** DeepSeek 娘桌宠（全屏点击穿透 + 视口漫游 + 贴边偷看） */
-export const WhalePet: React.FC = () => {
+/** WhalePet 入参（一窗一宠：每窗只承载一个实例） */
+export type WhalePetProps = {
+  /** 本窗口承载的实例 id（主进程按 ?petId= 建窗；缺省回退首个可见实例） */
+  petId?: string;
+};
+
+/** DeepSeek 娘桌宠（独立窗口点击穿透 + 世界坐标漫游 + 贴边偷看） */
+export const WhalePet: React.FC<WhalePetProps> = ({ petId: selfPetIdOption }) => {
   /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
   const petSettingsState = usePetSettings();
   const { settings, settingsRef, pets, packs } = petSettingsState;
@@ -292,18 +328,97 @@ export const WhalePet: React.FC = () => {
     [settings],
   );
 
-  /** 桌宠可见实例列表（display 含 desktop 渲染；首只为编排主实例，余为自主次实例） */
-  const petInstances = useMemo<PetInstanceConfigLike[]>(() => {
-    /** 设置侧实例列表（响应式快照，主进程推送增删即重算） */
-    const list = pets;
-    /** 隐藏实例过滤（display none/web 不渲染） */
-    const visible = list.filter((pet) => pet.display !== 'none' && pet.display !== 'web');
-    if (visible.length > 0) {
-      return visible;
+  /** 桌面世界坐标工作区（显示器工作区并集；多屏物理边界，一窗一宠共享） */
+  const [worldWorkArea, setWorldWorkArea] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>({
+    x: 0,
+    y: 0,
+    width: window.screen.availWidth || window.innerWidth,
+    height: window.screen.availHeight || window.innerHeight,
+  });
+
+  /** 屏幕几何是否已拉取（物理启动门控：避免几何到达前用当前屏兜底边界夹取错位） */
+  const [geometryReady, setGeometryReady] = useState(false);
+
+  /** 逐屏工作区（贴边锚定按宠物所在显示器取边） */
+  const [worldDisplays, setWorldDisplays] = useState<
+    Array<{
+      id: number;
+      bounds: { x: number; y: number; width: number; height: number };
+      workArea: { x: number; y: number; width: number; height: number };
+      scaleFactor: number;
+    }>
+  >([]);
+
+  /** 拉取屏幕几何（多屏工作区并集；物理世界坐标基准） */
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve(window.electron?.pet?.getScreenGeometry?.())
+      .then((geo) => {
+        if (!cancelled && geo?.workArea) {
+          setWorldWorkArea(geo.workArea);
+          setWorldDisplays(Array.isArray(geo.displays) ? geo.displays : []);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setGeometryReady(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** 世界坐标物理边界（多显示器工作区并集） */
+  const worldBounds = useMemo(
+    () => ({
+      minX: worldWorkArea.x,
+      minY: worldWorkArea.y,
+      maxX: worldWorkArea.x + worldWorkArea.width,
+      maxY: worldWorkArea.y + worldWorkArea.height,
+    }),
+    [worldWorkArea],
+  );
+
+  /** 世界边界引用（对外 API 归一化坐标换算实时读取，避免回调依赖抖动） */
+  const worldBoundsRef = useRef(worldBounds);
+  worldBoundsRef.current = worldBounds;
+
+  /** 本窗口实例 id（URL 指定优先；不存在时回退首个可见实例） */
+  const selfPetId = useMemo(() => {
+    /** 桌面可见实例（display 含 desktop 渲染） */
+    const visible = pets.filter((pet) => pet.display !== 'none' && pet.display !== 'web');
+    if (selfPetIdOption && visible.some((pet) => pet.id === selfPetIdOption)) {
+      return selfPetIdOption;
     }
-    // info 兜底：列表空或全隐藏时回退全局 size 单实例（单实例行为零回退）
-    return [{ id: 'main', size: petSize }];
-  }, [pets, petSize]);
+    return visible[0]?.id ?? pets[0]?.id ?? 'main';
+  }, [pets, selfPetIdOption]);
+
+  /** 本窗实例列表（仅本实例；一窗一宠，物理与状态均单实例化） */
+  const petInstances = useMemo<PetInstanceConfigLike[]>(() => {
+    /** 本窗实例配置（响应式快照，主进程推送增删即重算） */
+    const config = pets.find((pet) => pet.id === selfPetId);
+    if (config && config.display !== 'none' && config.display !== 'web') {
+      return [config];
+    }
+    // info 兜底：配置缺失/隐藏时回退全局 size 单实例（单实例行为零回退）
+    return [{ id: selfPetId, size: petSize }];
+  }, [pets, selfPetId, petSize]);
+
+  /** 本窗是否主实例窗口（首个桌面可见实例；全局行为/碎碎念编排/天气/提醒仅主实例执行，避免多窗重复） */
+  const isPrimaryWindow = useMemo(() => {
+    /** 桌面可见实例 */
+    const visible = pets.filter((pet) => pet.display !== 'none' && pet.display !== 'web');
+    /** 主实例 id（首个可见实例，缺省首只/ main） */
+    const firstId = visible[0]?.id ?? pets[0]?.id ?? 'main';
+    return selfPetId === firstId;
+  }, [pets, selfPetId]);
 
   /** 移除实例气泡清理（实例删除后清空路由队列残留，防上报与渲染残留过期文案） */
   useEffect(() => {
@@ -425,6 +540,8 @@ export const WhalePet: React.FC = () => {
       [primaryPetId, animation, bubbleRouter],
     ),
     phaseRef,
+    // info 多窗口仅主实例窗口预热天气，避免各窗各查一份
+    enabled: isPrimaryWindow,
   });
 
   /** 贴边偷看状态（本体隐藏、动画暂停；与拖动互斥） */
@@ -504,8 +621,9 @@ export const WhalePet: React.FC = () => {
   /** 位置记忆写入（形态/开关等设置写入，fire-and-forget） */
   const [, updatePetSettings] = usePetSettingsUpdate();
 
-  /** 窗口位置代理（尺寸/面板经 IPC 由主进程执行；鲸鱼娘拖拽改走渲染层物理，窗口拖动仅 orb 形态消费） */
+  /** 窗口位置代理（鲸鱼娘拖拽改走渲染层世界坐标物理 + 窗口跟随；精灵球整窗拖动） */
   const petWindow = usePetWindow({
+    follow: (settings?.skin ?? 'whale') !== 'orb',
     onDragStart: useCallback(() => {
       setPeekSide(null);
       // info 拖动开始收起弹层，避免面板模式窗口与拖动会话状态互相覆盖
@@ -675,19 +793,99 @@ export const WhalePet: React.FC = () => {
   /** 形态宠物边长（精灵球固定 112（与主进程 ORB_PET_SIZE 一致），鲸鱼娘取设置尺寸） */
   const petEdge = isOrb ? 112 : petSize;
 
-  /** 兜底初始中心（窗口内；主进程铺放推送优先——(0,0) 为合法贴角铺放非未推送） */
+  /** 兜底初始中心（世界坐标；主进程铺放窗口 + 窗口内坐标换算；(0,0) 为合法贴角铺放非未推送） */
   const initialCenter = useMemo(() => {
     const pushed = petWindow.layout?.pet;
     if (pushed) {
-      return { x: pushed.x + petEdge / 2, y: pushed.y + petEdge / 2 };
+      return {
+        x: window.screenX + pushed.x + petEdge / 2,
+        y: window.screenY + pushed.y + petEdge / 2,
+      };
     }
-    return { x: window.innerWidth / 2, y: window.innerHeight - petEdge / 2 };
+    return {
+      x: window.screenX + window.innerWidth / 2,
+      y: window.screenY + window.innerHeight - petEdge / 2,
+    };
   }, [petWindow.layout, petEdge]);
 
   /** 驱动器挂起条件（看板/任务列表/对话窗打开时暂停物理，避免宠物跑动遮挡浮层） */
   const driverSuspend = boardOpen || tasksOpen || chatOpen;
 
-  /** 物理驱动器（rAF 循环 + 拖拽弹簧/甩抛/弹弓/贴边收起；orb 形态禁用；多实例注册） */
+  /** 上次下发的窗口内容区（去重：位置未变不重复 IPC，降低 60fps 跟随开销） */
+  const lastSentContentRef = useRef<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  /** 窗口跟随：每帧把本体世界坐标换算为本窗内容区边界，经 IPC 让窗口贴合本体（贴边时贴屏幕缘） */
+  const handleDriverTick = useCallback(
+    (snapshots: { id: string; x: number; y: number; size: number; vx?: number; vy?: number }[]) => {
+      // info 面板模式/精灵球形态不跟随（面板由主进程规划窗口，精灵球整窗拖动）
+      if (driverSuspend) {
+        return;
+      }
+      const snap = snapshots.find((item) => item.id === primaryPetId);
+      if (!snap) {
+        return;
+      }
+      const edge = snap.size;
+      // info 目标窗口尺寸按宠物边长推导（与主进程建窗公式一致），不依赖 window.innerWidth（首帧可能未稳定）
+      const { width: winW, height: winH } = petWindowSize(edge);
+      const boxX = snap.x - edge / 2;
+      const boxY = snap.y - edge / 2;
+      /** 目标窗口左上角（默认窗口居中贴合本体；贴边时贴屏缘只露 40px 条） */
+      let winX: number;
+      if (peekSide) {
+        /** 宠物所在显示器（贴边按该屏取边缘） */
+        const display = findNearestDisplay(snap.x, snap.y, worldDisplays);
+        const wa = display?.workArea ?? worldWorkArea;
+        winX = peekSide === 'left' ? wa.x : wa.x + wa.width - winW;
+      } else {
+        winX = boxX - (winW - edge) / 2;
+      }
+      const winY = boxY - (winH - edge);
+      const next = {
+        x: Math.round(winX),
+        y: Math.round(winY),
+        width: winW,
+        height: winH,
+      };
+      // info 内容区未变则跳过 IPC（静止/贴边冻结时不再每帧空刷）
+      const last = lastSentContentRef.current;
+      if (
+        last &&
+        last.x === next.x &&
+        last.y === next.y &&
+        last.width === next.width &&
+        last.height === next.height
+      ) {
+        return;
+      }
+      lastSentContentRef.current = next;
+      window.electron?.pet?.setContentBounds?.({
+        x: next.x,
+        y: next.y,
+        width: next.width,
+        height: next.height,
+        boxX: Math.round(boxX),
+        boxY: Math.round(boxY),
+        size: edge,
+        bottomPad: winH - edge,
+        vx: Math.round(snap.vx ?? 0),
+        vy: Math.round(snap.vy ?? 0),
+      });
+    },
+    [driverSuspend, primaryPetId, peekSide, worldDisplays, worldWorkArea],
+  );
+
+  /** 远端实例碰撞站场（其他窗口上报的世界坐标包围盒与速度；跨窗碰撞数据源） */
+  const remoteStatesRef = useRef<
+    Record<string, { x: number; y: number; vx: number; vy: number; size: number; bottomPad: number }>
+  >({});
+
+  /** 物理驱动器（rAF 循环 + 拖拽弹簧/甩抛/弹弓/贴边收起；orb 形态禁用；世界坐标 + 窗口跟随） */
   const driver = usePetPhysicsDriver({
     instances: isOrb
       ? null
@@ -697,14 +895,69 @@ export const WhalePet: React.FC = () => {
           fixed: pet.fixedEnabled !== false,
         })),
     initialCenter,
-    ready: petWindow.layout !== null,
+    worldBounds,
+    ready: petWindow.layout !== null && geometryReady,
     // info 待办面板不冻结物理：面板独立于拖拽，拖宠物时面板保持打开
     suspend: driverSuspend,
     getPhysics: useCallback(() => settingsRef.current?.physics, [settingsRef]),
     phaseRef,
     onLocomotion: animation.setLocomotionSpeed,
     onPeek: setPeekSide,
+    onTick: handleDriverTick,
+    // info 跨窗碰撞：读取其他窗口站场 + 发起方回传动量
+    remoteStates: useCallback(() => remoteStatesRef.current, []),
+    onCollide: useCallback((targetId: string, vx: number, vy: number) => {
+      window.electron?.pet?.collideResult?.({ targetId, vx, vy });
+    }, []),
   });
+
+  /** 跨窗碰撞站场订阅 + 被撞动量注入 */
+  const applyImpulseRef = useRef(driver.applyImpulse);
+  applyImpulseRef.current = driver.applyImpulse;
+  useEffect(() => {
+    const offStates = window.electron?.pet?.onFlightStates?.((states) => {
+      /** 过滤掉自身，避免自撞 */
+      const next: Record<
+        string,
+        { x: number; y: number; vx: number; vy: number; size: number; bottomPad: number }
+      > = {};
+      for (const [id, state] of Object.entries(states ?? {})) {
+        if (id === selfPetId) {
+          continue;
+        }
+        const raw = state as
+          | {
+              x?: unknown;
+              y?: unknown;
+              vx?: unknown;
+              vy?: unknown;
+              size?: unknown;
+              bottomPad?: unknown;
+            }
+          | undefined;
+        const size = Number(raw?.size);
+        if (!raw || !Number.isFinite(size) || size <= 0) {
+          continue;
+        }
+        next[id] = {
+          x: Number(raw.x) || 0,
+          y: Number(raw.y) || 0,
+          vx: Number(raw.vx) || 0,
+          vy: Number(raw.vy) || 0,
+          size,
+          bottomPad: Number(raw.bottomPad) || 0,
+        };
+      }
+      remoteStatesRef.current = next;
+    });
+    const offHit = window.electron?.pet?.onHit?.((payload) => {
+      applyImpulseRef.current(selfPetId, Number(payload?.vx) || 0, Number(payload?.vy) || 0);
+    });
+    return () => {
+      offStates?.();
+      offHit?.();
+    };
+  }, [selfPetId]);
 
   /** 主进程窗口拖动切片（鲸鱼娘物理拖拽与精灵球共用跨屏迁移） */
   const windowDrag = useMemo(
@@ -729,10 +982,11 @@ export const WhalePet: React.FC = () => {
     const edge = petInstances.find((pet) => pet.id === primaryPetId)?.size ?? petEdge;
     /** 主进程规划的主实例左上角窗口内坐标 */
     const { pet } = petWindow.layout;
+    // info 世界坐标 = 窗口屏幕原点 + 窗口内坐标；窗口由跟随通道贴合本体
     driverRef.current.moveToApi({
       petId: primaryPetId,
-      x: pet.x + edge / 2,
-      y: pet.y + edge / 2,
+      x: window.screenX + pet.x + edge / 2,
+      y: window.screenY + pet.y + edge / 2,
       mode: 'direct',
     });
   }, [isOrb, petInstances, petEdge, petWindow.layout, primaryPetId]);
@@ -740,14 +994,14 @@ export const WhalePet: React.FC = () => {
   /** 驱动器首实例渲染快照（贴边冻结几何与主实例坐标事实源） */
   const driverSnapshot = !isOrb ? driver.getSnapshot() : null;
 
-  /** 贴边冻结坐标（快照为窗口绝对坐标，换算为露出条容器内相对坐标——容器宽 40 锚定屏幕缘） */
+  /** 贴边冻结坐标（driverSnapshot 为世界坐标，换算为窗口内相对坐标——容器宽 40 锚定屏幕缘） */
   const peekLayout = useMemo<{ x: number; y: number }>(() => {
     // 容器左缘的窗口 x（right 贴边容器锚定窗口右缘，left 锚定 0）
     const originX = peekSide === 'right' ? window.innerWidth - PEEK_VISIBLE_PX : 0;
     if (driverSnapshot) {
       return {
-        x: Math.round(driverSnapshot.x - petEdge / 2) - originX,
-        y: Math.round(driverSnapshot.y - petEdge / 2),
+        x: Math.round(driverSnapshot.x - window.screenX - petEdge / 2) - originX,
+        y: Math.round(driverSnapshot.y - window.screenY - petEdge / 2),
       };
     }
     return {
@@ -756,46 +1010,66 @@ export const WhalePet: React.FC = () => {
     };
   }, [driverSnapshot, peekSide, petEdge]);
 
-  /** 宠物左上角窗口内坐标（物理实况优先，未就绪时兜底铺放推送；(0,0) 贴角为合法坐标） */
+  /** 宠物左上角窗口内坐标（跟随模式本体固定在窗口底部居中；面板/精灵球取主进程规划坐标） */
   const petLayout = useMemo<{ x: number; y: number }>(() => {
-    if (driverSnapshot) {
-      return {
-        x: Math.round(driverSnapshot.x - petEdge / 2),
-        y: Math.round(driverSnapshot.y - petEdge / 2),
-      };
-    }
+    /** 铺放布局（面板模式给窗口内坐标；宠物模式 board 为 null） */
     const pushed = petWindow.layout?.pet;
+    /** 是否面板模式（窗口临时扩大） */
+    const panelOpen = petWindow.layout?.board != null;
+    // info 鲸鱼娘宠物模式窗口跟随：本体固定窗口底部居中（窗口移动即本体在屏幕移动）
+    if (!isOrb && !panelOpen) {
+      // info 窗口尺寸按宠物边长推导（与主进程建窗公式一致），避免用可能未稳定的 innerWidth
+      const { width: winW, height: winH } = petWindowSize(petEdge);
+      return { x: Math.round((winW - petEdge) / 2), y: winH - petEdge };
+    }
     if (pushed) {
       return { x: pushed.x, y: pushed.y };
     }
-    return { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge };
-  }, [driverSnapshot, petWindow.layout, petEdge]);
+    const { width: winW, height: winH } = petWindowSize(petEdge);
+    return { x: Math.round((winW - petEdge) / 2), y: winH - petEdge };
+  }, [isOrb, petWindow.layout, petEdge]);
 
   /** 面板铺放坐标（看板/任务列表/待办/对话面板互斥，共用主进程推送槽） */
   const panelLayout =
     boardOpen || tasksOpen || todosOpen || chatOpen ? petWindow.layout?.board ?? null : null;
 
-  /** 多实例视图数据（driver 快照换算左上角 + 实例边长；未就绪回退主实例 petLayout） */
+  /** 实例视图数据（窗口跟随下本体固定在窗口内坐标；贴边时按 40px 条裁切露出边缘；朝向/挤压来自世界坐标物理快照） */
   const instanceViews = useMemo(
     () =>
       petInstances.map((pet) => {
         /** 该实例边长 */
         const edge = pet.size ?? petEdge;
-        /** 该实例驱动器快照 */
+        /** 该实例驱动器快照（世界坐标；用于朝向/挤压，位置由窗口跟随承载） */
         const snap = driver.getSnapshot(pet.id);
         // info packRoot 为 main 等内置种类时不传（走内置资源表），非内置且已登记 pack 时透传
         const packRoot = pet.packRoot && pet.packRoot !== 'main' ? pet.packRoot : undefined;
+        /** 朝向 */
+        const facing = (snap?.facing ?? 'left') as 'left' | 'right';
+        /** 挤压 */
+        const scaleY = snap?.scaleY ?? 1;
+        // info 贴边：PetLayer 收为 40px 条（左贴露右缘、右贴露左缘），本体按条内局部坐标摆放
+        if (peekSide && !isOrb) {
+          return {
+            id: pet.id,
+            x: peekSide === 'left' ? PEEK_VISIBLE_PX - edge : 0,
+            y: petLayout.y,
+            size: edge,
+            facing,
+            scaleY,
+            packRoot,
+          };
+        }
         return {
           id: pet.id,
-          x: snap ? Math.round(snap.x - edge / 2) : petLayout.x,
-          y: snap ? Math.round(snap.y - edge / 2) : petLayout.y,
+          x: petLayout.x,
+          y: petLayout.y,
           size: edge,
-          facing: (snap?.facing ?? 'left') as 'left' | 'right',
-          scaleY: snap?.scaleY ?? 1,
+          facing,
+          scaleY,
           packRoot,
         };
       }),
-    [petInstances, driver, petLayout, petEdge],
+    [petInstances, driver, petLayout, petEdge, peekSide, isOrb],
   );
 
   /** 多实例气泡文案 map（主实例合成编排/打字机文本，次实例读路由 map） */
@@ -837,8 +1111,9 @@ export const WhalePet: React.FC = () => {
         : localPhase === 'sleep-enter' || localPhase === 'sleep-loop';
       out.push({
         id: pet.id,
-        x: snap ? Math.round(snap.x - edge / 2) : petLayout.x,
-        y: snap ? Math.round(snap.y - edge / 2) : petLayout.y,
+        // info 对外状态上报世界坐标（多窗口可统一换算）；未就绪用窗口屏幕原点 + 窗口内坐标兜底
+        x: snap ? Math.round(snap.x - edge / 2) : Math.round(window.screenX + petLayout.x),
+        y: snap ? Math.round(snap.y - edge / 2) : Math.round(window.screenY + petLayout.y),
         facing: snap?.facing ?? 'left',
         anim: isPrimary
           ? animation.stageRef.current?.getAnim() ?? ''
@@ -878,20 +1153,15 @@ export const WhalePet: React.FC = () => {
    */
   usePetHitArea({
     // info 贴边时本体隐藏（peekSide 置位），矩形仅保留 data-pet-hit 热区与弹层
+    // info 命中区为窗口内坐标：窗口跟随时本体固定窗口内位置，直接用 petLayout
     getPetRects: useCallback(
       () =>
-        petInstances.map((pet) => {
-          /** 该实例边长 */
-          const edge = pet.size ?? petEdge;
-          /** 该实例驱动器快照（未就绪回退主实例铺放坐标） */
-          const snap = driver.getSnapshot(pet.id);
-          return {
-            x: snap ? Math.round(snap.x - edge / 2) : petLayout.x,
-            y: snap ? Math.round(snap.y - edge / 2) : petLayout.y,
-            size: edge,
-          };
-        }),
-      [petInstances, driver, petEdge, petLayout],
+        petInstances.map((pet) => ({
+          x: petLayout.x,
+          y: petLayout.y,
+          size: pet.size ?? petEdge,
+        })),
+      [petInstances, petEdge, petLayout],
     ),
     peekSide,
     boardOpen,
@@ -1052,33 +1322,62 @@ export const WhalePet: React.FC = () => {
     },
     [primaryPetId, animation],
   );
-  /** 调度条目（可见且有配置的实例；周期优先实例覆盖、缺省回落全局） */
-  const whisperEntries = useMemo<WhisperSchedulerEntry[]>(
-    () =>
-      petInstances.flatMap((pet) => {
-        /** 该实例设置配置（缺失视为不参与调度） */
-        const config = pets.find((item) => item.id === pet.id);
-        if (!config || config.display === 'none' || config.display === 'web') {
-          return [];
-        }
-        return [
-          {
-            petId: pet.id,
-            enabled: settings.enabled !== false && config.whisperEnabled !== false,
-            periodSec:
-              config.whisperIntervalSec ??
-              settings.eventsRefreshSec.whisper ??
-              DEFAULT_WHISPER_INTERVAL_SEC,
-            visible: true,
-            isSleeping: () => isPetSleeping(pet.id),
-            isLocked: () => apiLock.isLocked(pet.id),
-          },
-        ];
-      }),
-    [petInstances, pets, settings, isPetSleeping, apiLock],
+  /** 调度条目：仅主实例窗口编排全部桌面实例（其余窗口不跑调度）；周期优先实例覆盖、缺省回落全局 */
+  const whisperEntries = useMemo<WhisperSchedulerEntry[]>(() => {
+    if (!isPrimaryWindow) {
+      return [];
+    }
+    return pets.flatMap((config) => {
+      if (config.display === 'none' || config.display === 'web') {
+        return [];
+      }
+      return [
+        {
+          petId: config.id,
+          enabled: settings.enabled !== false && config.whisperEnabled !== false,
+          periodSec:
+            config.whisperIntervalSec ??
+            settings.eventsRefreshSec.whisper ??
+            DEFAULT_WHISPER_INTERVAL_SEC,
+          visible: true,
+          isSleeping: () => isPetSleeping(config.id),
+          isLocked: () => apiLock.isLocked(config.id),
+        },
+      ];
+    });
+  }, [isPrimaryWindow, pets, settings, isPetSleeping, apiLock]);
+
+  /** 逐实例触发：本实例走本地执行器，远程实例经主进程转发到目标窗口执行 */
+  const getWhisperTrigger = useCallback(
+    (petId: string): (() => Promise<void> | void) | null => {
+      if (petId === selfPetId) {
+        const controller = getWhisperController(petId);
+        return controller ? () => controller.triggerWhisper(false) : null;
+      }
+      return () => window.electron?.pet?.triggerWhisper?.(petId);
+    },
+    [selfPetId, getWhisperController],
   );
-  /** 固定拍碎碎念调度（逐实例末次时刻 + 错峰队列） */
-  usePetWhisperScheduler({ entries: whisperEntries, getController: getWhisperController });
+
+  /** 固定拍碎碎念调度（主实例窗口编排全部实例，远程经 IPC 转发；次实例窗口 entries 为空不调度） */
+  usePetWhisperScheduler({
+    entries: whisperEntries,
+    getController: getWhisperController,
+    getTrigger: getWhisperTrigger,
+  });
+
+  /** 接收主实例调度器转发的碎碎念触发（次实例窗口执行本实例碎碎念） */
+  useEffect(() => {
+    const unsubscribe = window.electron?.pet?.onWhisperTrigger?.((payload) => {
+      if (!payload || payload.petId !== selfPetId) {
+        return;
+      }
+      getWhisperController(selfPetId)?.triggerWhisper(false);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, [selfPetId, getWhisperController]);
   /** 逐实例执行器视图（可见实例；动画/人设按包解析） */
   const whisperRunnerViews = useMemo(
     () =>
@@ -1338,11 +1637,12 @@ export const WhalePet: React.FC = () => {
         return stage?.getPlayback() ?? null;
       },
       position: (petId, x, y, mode) => {
-        /** 归一化坐标换算为窗口内像素 */
+        /** 归一化坐标换算为世界坐标像素（跨显示器并集） */
+        const world = worldBoundsRef.current;
         return deps().driver.moveToApi({
           petId,
-          x: Math.min(1, Math.max(0, x)) * window.innerWidth,
-          y: Math.min(1, Math.max(0, y)) * window.innerHeight,
+          x: world.minX + Math.min(1, Math.max(0, x)) * (world.maxX - world.minX),
+          y: world.minY + Math.min(1, Math.max(0, y)) * (world.maxY - world.minY),
           mode,
         });
       },
@@ -1518,9 +1818,12 @@ export const WhalePet: React.FC = () => {
     ),
   });
 
-  /** 订阅主进程 ide 工作事件（含打字机/提醒/设置分发） */
+  /** 订阅主进程 ide 工作事件：全部窗口订阅（设置/用量/语音状态需同步），但工作反应仅主实例窗口执行，避免多窗重复冒泡/语音 */
   useIdeWorkEvents({
     onWorkStart: (title: string) => {
+      if (!isPrimaryWindow) {
+        return;
+      }
       // info 总开关关闭时静默工作链路表达（动画轮播仍由本地状态驱动，不播气泡/语音）
       if (settingsRef.current && !settingsRef.current.enabled) {
         return;
@@ -1529,30 +1832,73 @@ export const WhalePet: React.FC = () => {
       handleWorkStart(title);
     },
     onWorkEnd: (result: WorkEndResult) => {
+      if (!isPrimaryWindow) {
+        return;
+      }
       if (settingsRef.current && !settingsRef.current.enabled) {
         return;
       }
       workOutput.stop();
       handleWorkEnd(result);
     },
-    onWorkLong: handleWorkLong,
-    onWaitingInput: handleWaitingInput,
-    onSubTaskSettled: handleSubTaskSettled,
-    onWorkOutput: handleWorkOutput,
-    onNotice: handleNotice,
-    onDownloadNotice: handleDownloadNotice,
+    onWorkLong: (payload) => {
+      if (isPrimaryWindow) {
+        handleWorkLong(payload);
+      }
+    },
+    onWaitingInput: (payload) => {
+      if (isPrimaryWindow) {
+        handleWaitingInput(payload);
+      }
+    },
+    onSubTaskSettled: (payload) => {
+      if (isPrimaryWindow) {
+        handleSubTaskSettled(payload);
+      }
+    },
+    onWorkOutput: (text) => {
+      if (isPrimaryWindow) {
+        handleWorkOutput(text);
+      }
+    },
+    onNotice: (kind, text) => {
+      if (isPrimaryWindow) {
+        handleNotice(kind, text);
+      }
+    },
+    onDownloadNotice: (payload) => {
+      if (isPrimaryWindow) {
+        handleDownloadNotice(payload);
+      }
+    },
     onUsageReport: useCallback((report: UsageReportPayload) => {
       setUsageReport(report);
     }, []),
     onSettings: () => undefined,
     onVoiceSettingsChanged: voiceInput.refreshVoiceStatus,
-    onToolEvent: handleToolEvent,
-    onMilestone: handleMilestone,
-    onInteraction: handleInteraction,
-    onTurnFailed: handleTurnFailed,
+    onToolEvent: (payload) => {
+      if (isPrimaryWindow) {
+        handleToolEvent(payload);
+      }
+    },
+    onMilestone: (payload) => {
+      if (isPrimaryWindow) {
+        handleMilestone(payload);
+      }
+    },
+    onInteraction: (payload) => {
+      if (isPrimaryWindow) {
+        handleInteraction(payload);
+      }
+    },
+    onTurnFailed: (payload) => {
+      if (isPrimaryWindow) {
+        handleTurnFailed(payload);
+      }
+    },
   });
 
-  /** 本地提醒调度（interval + 时间戳判定） */
+  /** 本地提醒调度（interval + 时间戳判定；仅主实例窗口调度，避免多窗重复提醒） */
   useLocalReminders({
     callbacks: {
       onPomodoro: handlePomodoro,
@@ -1560,6 +1906,7 @@ export const WhalePet: React.FC = () => {
     },
     settingsRef: reminderSettingsRef,
     workingState: { isWorking: () => isWorkingRef.current },
+    enabled: isPrimaryWindow,
   });
 
   /** 挂载启动待机轮播（非内置包等 packs 快照到达后再启动） */
@@ -1705,9 +2052,9 @@ export const WhalePet: React.FC = () => {
     [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb, settings, packs.length],
   );
 
-  /** 🎤 麦克风角标插槽内容（挂主实例本体盒内左上角随实例移动；贴边/STT 不可用/空闲隐藏时不挂载） */
+  /** 🎤 麦克风角标插槽内容（仅主实例窗口挂载；贴边/STT 不可用/空闲隐藏时不挂载） */
   const micCorner =
-    !peekSide && voiceInput.sttAvailable && voiceInput.micVisible ? (
+    isPrimaryWindow && !peekSide && voiceInput.sttAvailable && voiceInput.micVisible ? (
       <MicToggle
         key="pet-mic"
         onClick={(e) => {

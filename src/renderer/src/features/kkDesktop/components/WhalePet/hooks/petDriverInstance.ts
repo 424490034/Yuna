@@ -70,12 +70,23 @@ export const createDriverInstance = (
   fixed,
 });
 
-/** 进入贴边收起：实例冻结于边缘可见条位置（本体大部移出窗口缘被裁切，露条即热区） */
+/** 世界坐标边界（贴边锚定用） */
+export interface PetWorldEdges {
+  /** 左界 */
+  minX: number;
+  /** 上界 */
+  minY: number;
+  /** 右界 */
+  maxX: number;
+  /** 下界 */
+  maxY: number;
+}
+
+/** 进入贴边收起：实例冻结于世界边缘可见条位置（本体大部移出屏幕缘被裁切，露条即热区） */
 export const enterPeekOnInstance = (
   inst: DriverInstance,
   side: PeekSide,
-  windowWidth: number,
-  windowHeight: number,
+  world: PetWorldEdges,
 ): void => {
   inst.peekSide = side;
   inst.dragging = false;
@@ -85,13 +96,14 @@ export const enterPeekOnInstance = (
   inst.body.resting = true;
   // 刚体半边长
   const half = inst.body.size / 2;
-  // 左贴边：本体大部移出窗口左缘（PetRoot overflow hidden 裁切，右条可见）
-  inst.body.x = side === 'left' ? PEEK_VISIBLE_PX - half : windowWidth - PEEK_VISIBLE_PX + half;
-  inst.body.y = Math.min(Math.max(inst.body.y, half), windowHeight - half);
+  // 左贴边：本体大部移出世界左缘（露右条）；右贴边：大部移出世界右缘（露左条）
+  inst.body.x =
+    side === 'left' ? world.minX + PEEK_VISIBLE_PX - half : world.maxX - PEEK_VISIBLE_PX + half;
+  inst.body.y = Math.min(Math.max(inst.body.y, world.minY + half), world.maxY - half);
 };
 
-/** 贴边唤回：实例回到窗口边缘内侧位置并恢复物理运动 */
-export const wakeInstance = (inst: DriverInstance, windowWidth: number): void => {
+/** 贴边唤回：实例回到世界边缘内侧位置并恢复物理运动 */
+export const wakeInstance = (inst: DriverInstance, world: PetWorldEdges): void => {
   // 唤回前贴边方向
   const side = inst.peekSide;
   inst.peekSide = null;
@@ -100,7 +112,8 @@ export const wakeInstance = (inst: DriverInstance, windowWidth: number): void =>
   inst.body.vx = 0;
   inst.body.vy = 0;
   const half = inst.body.size / 2;
-  inst.body.x = side === 'left' ? PEEK_VISIBLE_PX + half : windowWidth - PEEK_VISIBLE_PX - half;
+  inst.body.x =
+    side === 'left' ? world.minX + PEEK_VISIBLE_PX + half : world.maxX - PEEK_VISIBLE_PX - half;
 };
 
 /** 写入固定位置开关；从固定切回自由时解除 resting，让重力重新接管 */

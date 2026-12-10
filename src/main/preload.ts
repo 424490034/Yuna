@@ -362,8 +362,8 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.send(IpcMainKey.PetWorkStateSync);
     },
     // info 拖动开始：记录光标与窗口起点并锁定穿透守卫
-    beginDrag: (point: { x: number; y: number }) => {
-      ipcRenderer.send(IpcMainKey.PetDragStart, point);
+    beginDrag: (point: { x: number; y: number }, options?: { follow?: boolean }) => {
+      ipcRenderer.send(IpcMainKey.PetDragStart, { ...point, follow: options?.follow === true });
     },
     // info 拖动位移：按光标累计位移移动实体小窗
     moveWindow: (point: { x: number; y: number }) => {
@@ -394,6 +394,72 @@ contextBridge.exposeInMainWorld('electron', {
     // info 状态快照上报：500ms 周期推送实例状态（位置/朝向/动画/睡觉/气泡）到主进程缓存
     reportState: (payload: { instances: PetInstanceSnapshot[] }) => {
       ipcRenderer.send(IpcMainKey.PetStateReport, payload);
+    },
+    // info 窗口跟随：按本体屏幕坐标设置本实例窗口内容区边界（世界坐标）
+    setContentBounds: (payload: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      boxX: number;
+      boxY: number;
+      size: number;
+      bottomPad: number;
+      vx: number;
+      vy: number;
+    }) => {
+      ipcRenderer.send(IpcMainKey.PetSetContentBounds, payload);
+    },
+    // info 屏幕几何（显示器工作区并集 + 逐屏列表；物理世界坐标基准）
+    getScreenGeometry: (): Promise<{
+      workArea: { x: number; y: number; width: number; height: number };
+      displays: Array<{
+        id: number;
+        bounds: { x: number; y: number; width: number; height: number };
+        workArea: { x: number; y: number; width: number; height: number };
+        scaleFactor: number;
+      }>;
+    }> => ipcRenderer.invoke(IpcMainKey.PetScreenGeometry),
+    // info 跨窗碰撞结果转发（飞行方把动量转给目标窗口）
+    collideResult: (payload: { targetId: string; vx: number; vy: number }) => {
+      ipcRenderer.send(IpcMainKey.PetCollideResult, payload);
+    },
+    // info 订阅跨窗碰撞站场（全部实例世界坐标状态广播）
+    onFlightStates: (func: (states: Record<string, unknown>) => void) => {
+      const subscription = (
+        _event: IpcRendererEvent,
+        payload: Record<string, unknown>,
+      ) => func(payload);
+      ipcRenderer.on(IpcMainKey.PetFlightStates, subscription);
+      return () => {
+        ipcRenderer.removeListener(IpcMainKey.PetFlightStates, subscription);
+      };
+    },
+    // info 订阅被撞通知（目标窗口接收动量）
+    onHit: (func: (payload: { vx: number; vy: number }) => void) => {
+      const subscription = (
+        _event: IpcRendererEvent,
+        payload: { vx: number; vy: number },
+      ) => func(payload);
+      ipcRenderer.on(IpcMainKey.PetHit, subscription);
+      return () => {
+        ipcRenderer.removeListener(IpcMainKey.PetHit, subscription);
+      };
+    },
+    // info 碎碎念跨窗触发：主实例调度器请求目标实例窗口执行一次碎碎念
+    triggerWhisper: (petId: string) => {
+      ipcRenderer.send(IpcMainKey.PetWhisperTrigger, { petId });
+    },
+    // info 订阅碎碎念触发（主进程转发到本实例窗口）
+    onWhisperTrigger: (func: (payload: { petId: string }) => void) => {
+      const subscription = (
+        _event: IpcRendererEvent,
+        payload: { petId: string },
+      ) => func(payload);
+      ipcRenderer.on(IpcMainKey.PetWhisperTrigger, subscription);
+      return () => {
+        ipcRenderer.removeListener(IpcMainKey.PetWhisperTrigger, subscription);
+      };
     },
   },
   // remote,

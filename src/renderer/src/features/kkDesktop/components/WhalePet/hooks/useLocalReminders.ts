@@ -36,6 +36,8 @@ export type LocalRemindersOptions = {
   settingsRef: React.MutableRefObject<LocalReminderSettings | null>;
   /** 工作状态探测 */
   workingState: WorkingStateProbe;
+  /** 是否启用（多窗口仅主实例窗口调度，缺省 true） */
+  enabled?: boolean;
 };
 
 /** 轮询间隔（毫秒，时间戳判定基于此粒度） */
@@ -67,6 +69,7 @@ export const useLocalReminders = ({
   callbacks,
   settingsRef,
   workingState,
+  enabled = true,
 }: LocalRemindersOptions): void => {
   /** 回调引用（避免定时器闭包过期） */
   const callbacksRef = useRef(callbacks);
@@ -76,6 +79,10 @@ export const useLocalReminders = ({
   workingStateRef.current = workingState;
 
   useEffect(() => {
+    // info 多窗口仅主实例窗口调度，避免各窗重复弹番茄钟/深夜关怀
+    if (!enabled) {
+      return;
+    }
     /** 番茄钟上次触发时间戳（0=未触发过，首 tick 即满足间隔判定） */
     let pomodoroLastAt = 0;
     /** 深夜关怀上次触发时间戳 */
@@ -123,5 +130,5 @@ export const useLocalReminders = ({
     return () => {
       clearInterval(timer);
     };
-  }, [settingsRef]);
+  }, [settingsRef, enabled]);
 };
