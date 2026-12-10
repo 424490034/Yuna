@@ -940,7 +940,8 @@ function githubRepoFromSourceInputUrl(url: string): string | null {
  *   2. 本地目录（绝对路径 / ~ 展开，且实际存在）；
  *   3. http(s)（github.com 归 github 源；其余按 git 地址）；
  *   4. SSH / `git:` 前缀 git 地址；
- *   5. owner/repo 简写（@scope 除外）。
+ *   5. owner/repo 简写（@scope 除外）；
+ *   6. 裸 scope 包名（@scope/name，无版本）归 npm latest——官方 dsh 原生语义。
  * 其余输入保持本地目录语义（由安装管线给出明确的 manifest-not-found）。
  */
 export function parsePluginSourceInput(input: string): PluginSourceInput {
@@ -998,6 +999,13 @@ export function parsePluginSourceInput(input: string): PluginSourceInput {
   // info （`dsh plugin add <pkg>` 即装 npm latest）。registrySpecError 白名单校验非法字符，
   // info 不合法仍保持目录语义（由安装管线给出明确的 manifest-not-found）。
   if (!/[/\\@:]/.test(trimmed) && /^[\w.-]+$/.test(trimmed) && registrySpecError(trimmed) === null) {
+    return { kind: 'npm', spec: trimmed };
+  }
+
+  // info 裸 scope 包名（`@scope/name`，无版本、无其他路径分隔）同样归 npm latest——
+  // info 官方 `dsh plugin add @tencent-connect/dsh-qqbot` 原生语义；此前裸 scope 名落
+  // info 目录语义导致 manifest-not-found（官方生态热门插件普遍是 scope 包）。
+  if (/^@[\w.-]+\/[\w.-]+$/.test(trimmed) && registrySpecError(trimmed) === null) {
     return { kind: 'npm', spec: trimmed };
   }
 
