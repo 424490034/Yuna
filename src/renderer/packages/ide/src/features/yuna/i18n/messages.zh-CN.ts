@@ -2825,6 +2825,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.plugins.error.network': '网络请求失败：{{detail}}',
   'settings.plugins.error.incompatibleServices':
     '该插件依赖 IDE 未提供的服务（{{detail}}），已拒绝添加。',
+  'settings.plugins.error.notAPluginPackage':
+    '该包未声明 dsh.bundle，不是可管理的插件。请安装 DSH 插件包（bundle）——带 cordis.patch.yml 声明的插件形态。',
   'settings.plugins.autoUpdateTitle': '市场自动更新',
   'settings.plugins.autoUpdateDesc': '启动时检查插件市场更新，并决定是否自动升级。',
   'settings.plugins.autoUpdateModeLabel': '更新策略',
@@ -3835,12 +3837,16 @@ export const messagesZhCN: Record<string, string> = {
   'settings.localModelGateway.modelsPlaceholder': '选择或输入模型 id，可多选',
   'settings.localModelGateway.modelsRequired': '请至少选择一个模型',
   'settings.localModelGateway.identityLabel': '提供商标识',
+  'settings.localModelGateway.identityTitle': '提供商标识',
+  'settings.localModelGateway.identityHint':
+    '网关级全局配置：对网关内全部模型生效。按所选预设向上游注入身份请求头（如 OpenCode Go 的会话头与 User-Agent），满足外部软件准入校验。',
   'settings.localModelGateway.identity.default': '默认（不注入身份头）',
   'settings.localModelGateway.identity.opencodeGo': 'OpenCode Go',
   'settings.localModelGateway.identity.claudeCode': 'Claude Code',
   'settings.localModelGateway.identity.codex': 'Codex CLI',
+  'settings.localModelGateway.identityFillSessionLabel': '会话头默认填充',
   'settings.localModelGateway.identityFillSessionHint':
-    '会话头默认填充：开启后，外部调用未携带会话头（x-yuna-session / x-opencode-session）时，网关自动填充稳定会话头以满足 OpenCode Go 准入校验；关闭后无头请求原样透传。',
+    '开启后，外部调用未携带会话头（x-yuna-session / x-opencode-session）时，网关自动填充稳定会话头以满足 OpenCode Go 准入校验；关闭后无头请求原样透传。',
   'settings.localModelGateway.anchorTagTitle':
     '裸名流量当前锚定在「{{provider}}」（迟滞粘性：锚点健康时不回切首选）。',
   'settings.localModelGateway.coolingTag': '降级冷却中',

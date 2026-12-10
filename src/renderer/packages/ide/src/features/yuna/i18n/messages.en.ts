@@ -2868,6 +2868,8 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.error.network': 'Network request failed: {{detail}}',
   'settings.plugins.error.incompatibleServices':
     'This plugin requires services the IDE does not provide ({{detail}}); install was rejected.',
+  'settings.plugins.error.notAPluginPackage':
+    "The package declares no dsh.bundle and cannot be managed as a plugin; install a DSH plugin bundle instead.",
   'settings.plugins.autoUpdateTitle': 'Marketplace auto-update',
   'settings.plugins.autoUpdateDesc': 'Check marketplace updates on startup and decide whether to upgrade automatically.',
   'settings.plugins.autoUpdateModeLabel': 'Update policy',
@@ -3899,10 +3901,14 @@ export const messagesEn: Record<string, string> = {
 'settings.localModelGateway.modelsPlaceholder': 'Select or enter model ids (multiple allowed)',
 'settings.localModelGateway.modelsRequired': 'Select at least one model',
 'settings.localModelGateway.identityLabel': 'Provider identity',
+'settings.localModelGateway.identityTitle': 'Provider identity',
+'settings.localModelGateway.identityHint':
+  'Gateway-level global setting applied to all models in this gateway. Injects upstream identity headers per the selected preset (e.g. OpenCode Go session header and User-Agent) to satisfy external client admission checks.',
 'settings.localModelGateway.identity.default': 'Default (no identity headers)',
 'settings.localModelGateway.identity.opencodeGo': 'OpenCode Go',
 'settings.localModelGateway.identity.claudeCode': 'Claude Code',
 'settings.localModelGateway.identity.codex': 'Codex CLI',
+'settings.localModelGateway.identityFillSessionLabel': 'Session header fallback',
 'settings.localModelGateway.identityFillSessionHint':
   'Session header fallback: when enabled and the caller sends no session header (x-yuna-session / x-opencode-session), the gateway fills a stable session header to satisfy the OpenCode Go admission check; when disabled, headerless requests pass through untouched.',
 'settings.localModelGateway.anchorTagTitle':
