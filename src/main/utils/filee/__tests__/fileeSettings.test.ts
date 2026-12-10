@@ -103,6 +103,17 @@ describe('fileeSettings 持久化', () => {
     expect(getFileeSettings()).toEqual(DEFAULT_FILEE_SETTINGS)
   })
 
+  it('默认优先使用 LibreOffice 转 PDF', () => {
+    expect(getFileeSettings().pdfPreferLibreOffice).toBe(true)
+  })
+
+  it('可关闭并恢复 LibreOffice 优先', () => {
+    updateFileeSettings({ pdfPreferLibreOffice: false })
+    expect(getFileeSettings().pdfPreferLibreOffice).toBe(false)
+    updateFileeSettings({ pdfPreferLibreOffice: true })
+    expect(getFileeSettings().pdfPreferLibreOffice).toBe(true)
+  })
+
   it('写入后读回同一安装目录', () => {
     const target = path.join(tmpRoot, 'custom')
     updateFileeSettings({ installDir: target })

@@ -9,6 +9,7 @@ import { FileeCliCard } from './components/FileeCliCard'
 import { FileeEngineList } from './components/FileeEngineList'
 import { FileeConvertForm } from './components/FileeConvertForm'
 import { FileeCleanCard } from './components/FileeCleanCard'
+import { FileePdfPreferCard } from './components/FileePdfPreferCard'
 import { FileeWatchForm } from './components/FileeWatchForm'
 import { FileeTaskList } from './components/FileeTaskList'
 import { FileeMcpCard } from './components/FileeMcpCard'
@@ -62,6 +63,16 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
     [settingsController, t],
   )
 
+  // info 切换 PDF 优先 LibreOffice 开关（保存失败提示）
+  const handleTogglePdfPrefer = useCallback(
+    (next: boolean) => {
+      void settingsController
+        .save({ pdfPreferLibreOffice: next })
+        .catch(() => message.error(t('settings.filee.pdfEngine.saveFailed')))
+    },
+    [settingsController, t],
+  )
+
   return (
     <div className="ref-settings-panel ref-filee-panel">
       <p className="ref-settings-lead">{t('settings.filee.lead')}</p>
@@ -110,6 +121,13 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
         saving={settingsController.saving}
         t={t}
         onToggle={handleToggleClean}
+      />
+
+      <FileePdfPreferCard
+        enabled={settingsController.settings?.pdfPreferLibreOffice === true}
+        saving={settingsController.saving}
+        t={t}
+        onToggle={handleTogglePdfPrefer}
       />
 
       <FileeWatchForm

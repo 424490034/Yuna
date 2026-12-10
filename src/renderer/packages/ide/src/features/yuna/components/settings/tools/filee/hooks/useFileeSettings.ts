@@ -16,7 +16,7 @@ export interface FileeSettingsController {
   /** 重新读取设置 */
   refresh: () => Promise<void>
   /** 保存设置（安装目录或清洗开关） */
-  save: (patch: string | { installDir?: string; cleanEnabled?: boolean }) => Promise<FileeSettingsResponse>
+  save: (patch: string | { installDir?: string; cleanEnabled?: boolean; pdfPreferLibreOffice?: boolean }) => Promise<FileeSettingsResponse>
 }
 
 // info Filee 设置 Hook
@@ -54,7 +54,7 @@ export function useFileeSettings(active = true): FileeSettingsController {
 
   // info 保存设置（字符串视为安装目录，对象按字段保存）
   const save = useCallback(
-    async (patch: string | { installDir?: string; cleanEnabled?: boolean }): Promise<FileeSettingsResponse> => {
+    async (patch: string | { installDir?: string; cleanEnabled?: boolean; pdfPreferLibreOffice?: boolean }): Promise<FileeSettingsResponse> => {
       setSaving(true)
       try {
         const body = typeof patch === 'string' ? { installDir: patch } : patch

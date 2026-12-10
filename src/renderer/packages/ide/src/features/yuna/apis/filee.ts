@@ -81,7 +81,7 @@ export const useFileeSettingsGet = () =>
 
 // info 保存安装目录
 export const useFileeSettingsSave = () =>
-  useRequest<FileeSettingsResponse, { installDir?: string; cleanEnabled?: boolean }>(
+  useRequest<FileeSettingsResponse, { installDir?: string; cleanEnabled?: boolean; pdfPreferLibreOffice?: boolean }>(
     { url: NodeIPCServerUrl.FileeSettingsSave, method: 'post' },
     { manual: true },
   )

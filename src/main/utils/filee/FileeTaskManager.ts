@@ -3,6 +3,7 @@
 // info stdout/stderr 原样透传到任务的 log 字段，解析策略集中在 cliArgs.ts（适配层隔离）
 
 import path from 'node:path'
+import os from 'node:os'
 import fs from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import PQueue from 'p-queue'
@@ -13,6 +14,10 @@ import { buildConvertArgs } from './cliArgs'
 import { buildFileeCliEnv } from './cliEnv'
 import { runCliProcess } from './cliProcess'
 import { countCompletedSources } from './cliProgress'
+import { getFileeSettings } from './fileeSettings'
+import { partitionOfficePdfSources } from './officeFormats'
+import { resolveSofficePath, runSofficePdfBatch } from './officePdfService'
+import { startOfficePdfWatch } from './officeWatch'
 import { resolveFormatCleanStage } from './formatCleanCore'
 import {
   createCleanTempDir,
@@ -41,6 +46,9 @@ const convertQueue = new PQueue({ concurrency: MAX_CONCURRENT_TASKS })
 
 // info watch 常驻进程表（不走队列，独立管理生命周期）
 const watchProcesses = new Map<string, ChildProcess>()
+
+// info 原生 watch（Office→PDF）停止句柄表
+const watchStoppers = new Map<string, () => void>()
 
 // info 运行中转换进程表（running 取消与退出收割用）
 const runningProcesses = new Map<string, ChildProcess>()
@@ -87,6 +95,16 @@ export function cancelFileeTask(taskId: string): boolean {
   const task = tasks.get(taskId)
   if (!task) return false
   if (task.kind === 'watch') {
+    // info 原生 Office→PDF 监听：清停轮询
+    const stopper = watchStoppers.get(taskId)
+    if (stopper) {
+      stopper()
+      watchStoppers.delete(taskId)
+      task.status = 'cancelled'
+      task.finishedAt = Date.now()
+      emitFileeTaskChange(task)
+      return true
+    }
     const child = watchProcesses.get(taskId)
     if (child) {
       child.kill()
@@ -136,6 +154,15 @@ export function killAllFileeProcesses(): void {
     }
   }
   watchProcesses.clear()
+  // info 停止原生 Office→PDF 监听
+  for (const [taskId, stopper] of watchStoppers) {
+    try {
+      stopper()
+    } catch (error) {
+      aiLogger.warn(`[filee] stop office watch ${taskId} failed:`, error)
+    }
+  }
+  watchStoppers.clear()
   for (const [taskId, child] of runningProcesses) {
     try {
       child.kill()
@@ -198,6 +225,24 @@ async function moveConvertedFile(sourcePath: string, targetPath: string): Promis
   } catch {
     await fs.copyFile(sourcePath, targetPath)
     await fs.rm(sourcePath, { force: true })
+  }
+}
+
+// info 生成目录内不冲突的目标路径（重名追加序号，不覆盖已有文件）
+async function uniqueTargetPath(dir: string, fileName: string): Promise<string> {
+  await fs.mkdir(dir, { recursive: true })
+  const ext = path.extname(fileName)
+  const base = path.basename(fileName, ext)
+  let candidate = path.join(dir, fileName)
+  let seq = 1
+  for (;;) {
+    try {
+      await fs.access(candidate)
+      candidate = path.join(dir, `${base} (${seq})${ext}`)
+      seq += 1
+    } catch {
+      return candidate
+    }
   }
 }
 
@@ -293,55 +338,124 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
         sourceMap.set(path.resolve(effectiveSources[index]).toLowerCase(), task.sources[index])
       }
     }
-    const args = buildConvertArgs({
+    // info 分流：Office→PDF 且启用设置时优先走 LibreOffice，其余/回退走 filee-cli
+    const preferOffice = getFileeSettings().pdfPreferLibreOffice
+    const sofficePath = preferOffice ? resolveSofficePath() : null
+    const { officeIndices, otherIndices: cliIndices } = partitionOfficePdfSources({
       sources: effectiveSources,
       target: task.target,
-      outputDir: effectiveOutputDir,
-      quality: input.quality,
-      extraArgs: input.extraArgs,
+      enabled: Boolean(sofficePath),
     })
-    // info 执行期进度：按 CLI 逐文件 ok/fail 行实时回填
-    task.progress = { completed: 0, total: task.sources.length }
-    let streamStdout = ''
-    let streamStderr = ''
-    const updateProgress = (): void => {
-      const completed = countCompletedSources(effectiveSources, streamStdout, streamStderr)
-      if (completed > (task.progress?.completed ?? 0)) {
-        task.progress = { completed, total: task.sources.length }
-        emitFileeTaskChange(task)
+    // info 各源最终产物/错误（按 effectiveSources 下标）
+    const finalOutputs = new Map<number, string>()
+    const finalErrors = new Map<number, string>()
+    // info 无用户输出目录时，转换产物需搬回源目录（保持原文件名）
+    const relocateToSource = !task.outputDir
+    // info LibreOffice 分支：命中项批量转换，失败项回退 filee-cli
+    if (officeIndices.length > 0 && sofficePath) {
+      const officeOutDir = effectiveOutputDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-soffice-')))
+      await fs.mkdir(officeOutDir, { recursive: true }).catch(() => undefined)
+      const officeSources = officeIndices.map((i) => effectiveSources[i])
+      // info 先占位运行表，onSpawn 后替换为实际句柄，支持取消杀进程
+      const placeholderOffice = { kill: () => false } as unknown as ChildProcess
+      runningProcesses.set(task.taskId, placeholderOffice)
+      const batch = await runSofficePdfBatch({
+        exePath: sofficePath,
+        sources: officeSources,
+        outDir: officeOutDir,
+        onSpawn: (child) => runningProcesses.set(task.taskId, child),
+      })
+      runningProcesses.delete(task.taskId)
+      if (isTaskCancelled(task)) return
+      for (let offset = 0; offset < officeIndices.length; offset += 1) {
+        const index = officeIndices[offset]
+        const item = batch.items[offset]
+        if (item.output) {
+          // info 暂存产物统一重命名为干净文件名（有输出目录放输出目录，否则搬回源目录），重名加序号
+          const mapped = sourceMap.get(path.resolve(effectiveSources[index]).toLowerCase()) ?? task.sources[index]
+          const base = path.basename(mapped, path.extname(mapped))
+          const targetDir = relocateToSource ? path.dirname(mapped) : (effectiveOutputDir as string)
+          const finalPath = await uniqueTargetPath(targetDir, `${base}.pdf`)
+          await moveConvertedFile(item.output, finalPath)
+          finalOutputs.set(index, finalPath)
+        } else {
+          // info soffice 失败：回退 filee-cli
+          cliIndices.push(index)
+        }
+      }
+      cliIndices.sort((a, b) => a - b)
+      task.progress = { completed: finalOutputs.size, total: task.sources.length }
+      emitFileeTaskChange(task)
+    }
+    // info filee-cli 分支（未命中 Office 或 LibreOffice 回退项）
+    let cliCode = 0
+    if (cliIndices.length > 0) {
+      const cliSources = cliIndices.map((i) => effectiveSources[i])
+      const args = buildConvertArgs({
+        sources: cliSources,
+        target: task.target,
+        outputDir: effectiveOutputDir,
+        quality: input.quality,
+        extraArgs: input.extraArgs,
+      })
+      // info 执行期进度：已算入 LibreOffice 完成数，叠加 CLI 逐文件 ok/fail
+      task.progress = { completed: finalOutputs.size, total: task.sources.length }
+      let streamStdout = ''
+      let streamStderr = ''
+      const updateProgress = (): void => {
+        const completed = countCompletedSources(cliSources, streamStdout, streamStderr)
+        if (finalOutputs.size + completed > (task.progress?.completed ?? 0)) {
+          task.progress = { completed: finalOutputs.size + completed, total: task.sources.length }
+          emitFileeTaskChange(task)
+        }
+      }
+      // info 先占位运行表，onSpawn 后替换为实际句柄（占位用最小对象，kill 由 cliProcess 兜底）
+      const placeholder = { kill: () => false } as unknown as ChildProcess
+      runningProcesses.set(task.taskId, placeholder)
+      const { code, stdout, stderr } = await runCliProcess(cliPath, args, {
+        timeoutMs: 30 * 60 * 1000,
+        onSpawn: (child) => runningProcesses.set(task.taskId, child),
+        onStdout: (chunk) => {
+          streamStdout += chunk
+          updateProgress()
+        },
+        onStderr: (chunk) => {
+          streamStderr += chunk
+          updateProgress()
+        },
+      })
+      runningProcesses.delete(task.taskId)
+      cliCode = code
+      const parsed = parseConvertResults(cliSources, stdout, stderr, code)
+      for (let offset = 0; offset < parsed.length; offset += 1) {
+        if (isTaskCancelled(task)) return
+        const index = cliIndices[offset]
+        const item = parsed[offset]
+        let output = item.output
+        const mapped = sourceMap.get(path.resolve(effectiveSources[index]).toLowerCase()) ?? task.sources[index] ?? item.source
+        // info 临时输出搬回源目录（保持原文件名）
+        if (useTempOutput && output) {
+          const finalPath = resolveDefaultOutputPath(mapped, output)
+          await moveConvertedFile(output, finalPath)
+          output = finalPath
+        }
+        if (item.error) {
+          finalErrors.set(index, item.error)
+        } else if (output) {
+          finalOutputs.set(index, output)
+          finalErrors.delete(index)
+        }
       }
     }
-    // info 先占位运行表，onSpawn 后替换为实际句柄（占位用最小对象，kill 由 cliProcess 兜底）
-    const placeholder = { kill: () => false } as unknown as ChildProcess
-    runningProcesses.set(task.taskId, placeholder)
-    const { code, stdout, stderr } = await runCliProcess(cliPath, args, {
-      timeoutMs: 30 * 60 * 1000,
-      onSpawn: (child) => runningProcesses.set(task.taskId, child),
-      onStdout: (chunk) => {
-        streamStdout += chunk
-        updateProgress()
-      },
-      onStderr: (chunk) => {
-        streamStderr += chunk
-        updateProgress()
-      },
-    })
-    runningProcesses.delete(task.taskId)
-    const parsed = parseConvertResults(effectiveSources, stdout, stderr, code)
-    const results: FileeFileResult[] = []
-    for (let index = 0; index < parsed.length; index += 1) {
+    // info 汇总逐文件结果（保持源顺序），按需做后置清洗
+    task.results = []
+    for (let index = 0; index < task.sources.length; index += 1) {
       if (isTaskCancelled(task)) return
-      const item = parsed[index]
-      const mapped = sourceMap.get(path.resolve(item.source).toLowerCase()) ?? task.sources[index] ?? item.source
-      let output = item.output
-      // info 临时输出搬回源目录（保持原文件名）
-      if (useTempOutput && output) {
-        const finalPath = resolveDefaultOutputPath(mapped, output)
-        await moveConvertedFile(output, finalPath)
-        output = finalPath
-      }
+      const mapped = sourceMap.get(path.resolve(effectiveSources[index]).toLowerCase()) ?? task.sources[index]
+      const output = finalOutputs.get(index)
+      const errorMessage = finalErrors.get(index)
       let clean: FileeFileResult['clean'] = preCleanState.get(path.resolve(mapped).toLowerCase())
-      if (cleanModelConfig && tempDir && output && !item.error && !isTaskCancelled(task)) {
+      if (cleanModelConfig && tempDir && output && !errorMessage && !isTaskCancelled(task)) {
         const decision = resolveFormatCleanStage({ sourcePath: mapped, target: task.target })
         if (decision.stage === 'post') {
           try {
@@ -364,21 +478,23 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
           }
         }
       }
-      results.push({
-        ...item,
-        source: mapped,
-        ...(output ? { output } : {}),
-        ...(clean ? { clean } : {}),
-      })
+      const result: FileeFileResult = { source: mapped }
+      if (output) result.output = output
+      if (errorMessage) result.error = errorMessage
+      if (clean) result.clean = clean
+      task.results.push(result)
     }
-    task.results = results
     // info 取消竞态防护：进程被杀后取消方先行标记，此处不再覆盖
     if (isTaskCancelled(task)) return
-    if (code === 0) {
+    const failedResults = task.results.filter((item) => Boolean(item.error))
+    if (failedResults.length === 0) {
       task.status = 'done'
     } else {
       task.status = 'error'
-      task.error = `filee-cli exit ${code}`
+      task.error =
+        cliIndices.length > 0 && cliCode !== 0
+          ? `filee-cli exit ${cliCode}`
+          : (failedResults[0].error ?? 'conversion failed')
     }
   } catch (error: unknown) {
     runningProcesses.delete(task.taskId)
@@ -421,6 +537,26 @@ export function submitFileeWatch(input: { folder: string; target: string; output
   if (!cliPath) {
     task.status = 'error'
     task.error = 'filee-cli not installed'
+    return task
+  }
+  // info 目标为 PDF 且启用 LibreOffice 优先时，接管为原生监听（Office→soffice，其余→filee-cli）
+  if (
+    input.target.trim().toLowerCase() === 'pdf' &&
+    getFileeSettings().pdfPreferLibreOffice &&
+    resolveSofficePath()
+  ) {
+    const handle = startOfficePdfWatch({
+      ...(input.outputDir ? { outputDir: input.outputDir } : {}),
+      folder: input.folder,
+      moveOriginals: input.moveOriginals === true,
+      onResult: (result) => {
+        task.results.push(result)
+        task.progress = { completed: task.results.length, total: task.results.length }
+        emitFileeTaskChange(task)
+      },
+      isCancelled: () => task.status === 'cancelled',
+    })
+    watchStoppers.set(task.taskId, handle.stop)
     return task
   }
   const args = buildConvertArgs({

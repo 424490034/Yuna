@@ -38,6 +38,8 @@ export interface FileeSettingsResponse {
   configDir: string
   /** 是否启用模型格式清洗 */
   cleanEnabled: boolean
+  /** 文档类（Office）转 PDF 时是否优先使用 LibreOffice 直转 */
+  pdfPreferLibreOffice: boolean
   /** 格式清洗实际生效的模型条目 id（显式配置或回退默认模型；不可用为空串） */
   formatCleanModelId: string
   /** 格式清洗实际生效的模型展示名（不可用为空串） */
@@ -52,6 +54,7 @@ export interface FileeSettingsResponse {
 interface FileeSettingsSaveBody {
   installDir?: unknown
   cleanEnabled?: unknown
+  pdfPreferLibreOffice?: unknown
 }
 
 // info 请求体：格式查询
@@ -121,6 +124,7 @@ async function buildSettingsResponse(): Promise<FileeSettingsResponse> {
     engineDir: getFileeEngineDir(),
     configDir: getFileeConfigDir(),
     cleanEnabled,
+    pdfPreferLibreOffice: settings.pdfPreferLibreOffice,
     formatCleanModelId: formatCleanModel?.entryId ?? '',
     formatCleanModelLabel: formatCleanModel?.displayName ?? '',
     formatCleanInherited: formatCleanModel?.inherited ?? false,
@@ -156,9 +160,15 @@ export async function settingsSave(
   if (cleanRaw === true && !(await resolveFormatCleanModelInfo())) {
     throw new Error('format-clean-model-not-configured')
   }
+  // info PDF 优先 LibreOffice 开关：仅接受布尔值
+  const pdfPreferRaw = body.pdfPreferLibreOffice
+  if (pdfPreferRaw !== undefined && typeof pdfPreferRaw !== 'boolean') {
+    throw new Error('pdfPreferLibreOffice must be a boolean')
+  }
   updateFileeSettings({
     ...(hasInstallDir ? { installDir: normalized } : {}),
     ...(typeof cleanRaw === 'boolean' ? { cleanEnabled: cleanRaw } : {}),
+    ...(typeof pdfPreferRaw === 'boolean' ? { pdfPreferLibreOffice: pdfPreferRaw } : {}),
   })
   return buildSettingsResponse()
 }

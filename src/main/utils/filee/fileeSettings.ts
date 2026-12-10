@@ -13,12 +13,15 @@ export interface FileeSettings {
   installDir: string
   /** 转换前/后是否启用模型格式清洗（需先配置 formatClean 辅助模型） */
   cleanEnabled: boolean
+  /** 文档类（Office）转 PDF 时是否优先使用 LibreOffice 直转（默认开） */
+  pdfPreferLibreOffice: boolean
 }
 
 // info 默认 Filee 设置
 export const DEFAULT_FILEE_SETTINGS: FileeSettings = {
   installDir: '',
   cleanEnabled: false,
+  pdfPreferLibreOffice: true,
 }
 
 // info 规范化安装目录：空串表示恢复默认；非空必须是合法绝对路径
@@ -75,7 +78,12 @@ export function getFileeSettings(): FileeSettings {
     } catch {
       installDir = ''
     }
-    return { installDir, cleanEnabled: (saved as Record<string, unknown>).cleanEnabled === true }
+    return {
+      installDir,
+      cleanEnabled: (saved as Record<string, unknown>).cleanEnabled === true,
+      // info 仅显式 false 才关闭，缺省按开启处理
+      pdfPreferLibreOffice: (saved as Record<string, unknown>).pdfPreferLibreOffice !== false,
+    }
   } catch {
     return { ...DEFAULT_FILEE_SETTINGS }
   }
@@ -90,6 +98,9 @@ export function updateFileeSettings(patch: Partial<FileeSettings>): FileeSetting
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'cleanEnabled')) {
     next.cleanEnabled = patch.cleanEnabled === true
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'pdfPreferLibreOffice')) {
+    next.pdfPreferLibreOffice = patch.pdfPreferLibreOffice === true
   }
   store.set(StoreStorageKey.FileeSettingsStore, next)
   return next

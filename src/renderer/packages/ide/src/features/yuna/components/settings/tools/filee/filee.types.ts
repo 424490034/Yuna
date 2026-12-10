@@ -130,6 +130,8 @@ export interface FileeSettingsResponse {
   configDir: string
   /** 是否启用模型格式清洗 */
   cleanEnabled: boolean
+  /** 文档类（Office）转 PDF 时是否优先使用 LibreOffice 直转 */
+  pdfPreferLibreOffice: boolean
   /** 格式清洗实际生效的模型条目 id（显式配置或回退默认模型；不可用为空串） */
   formatCleanModelId: string
   /** 格式清洗实际生效的模型展示名（不可用为空串） */
