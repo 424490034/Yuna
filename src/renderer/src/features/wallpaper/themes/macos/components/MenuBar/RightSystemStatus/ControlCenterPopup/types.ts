@@ -6,6 +6,8 @@ export type ControlCenterToggleModel = {
   text: string;
   loading: boolean;
   onToggle: () => Promise<void>;
+  /** info CC 详情面板设备行（central.rs:2571-2582）；无详情面板时省略 */
+  devices?: { name: string; connected: boolean }[];
 };
 
 export type ControlCenterSliderModel = {

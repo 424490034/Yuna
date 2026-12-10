@@ -686,6 +686,28 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     [iconSize, isVerticalDockForMag, magAmount],
   );
 
+  // info 分隔线放大：同 cos² 曲线，倍率上限 40/31（dock.rs:921-927 Tahoe）
+  const sepRef = useRef<HTMLDivElement | null>(null);
+  const sepScale = useMemo(() => {
+    if (magAmount <= 0.002) return 1;
+    const el = sepRef.current;
+    if (!el) return 1;
+    const mouse = lastMouseRef.current;
+    if (!mouse) return 1;
+    const tile = DOCK_ICON_CONTAINER_WIDTH[iconSize];
+    const slot = tile * 1.0625 + 4;
+    const reach = 3.5 * slot;
+    const r = el.getBoundingClientRect();
+    const center = isVerticalDockForMag
+      ? r.top + r.height / 2
+      : r.left + r.width / 2;
+    const mousePos = isVerticalDockForMag ? mouse.y : mouse.x;
+    const dd = Math.abs(mousePos - center) / reach;
+    if (dd >= 1) return 1;
+    const k = Math.cos(dd * (Math.PI / 2));
+    return 1 + (40 / 31 - 1) * k * k * magAmount;
+  }, [iconSize, isVerticalDockForMag, magAmount]);
+
   // info 按压黑罩：mousedown 记录、mouseup/pointercancel 清除（dock.rs:2417-2420）
   const handleDockPress = useCallback((event: React.MouseEvent) => {
     const target = (event.target as HTMLElement).closest('[data-icon-path]');
@@ -849,7 +871,12 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
 
               {/* info 分隔符 + 可见快捷应用 + 可见临时应用 + 溢出收纳入口 */}
               {(hasOverflowArea || kkOrbEnabled) && (
-                <DockSeparator dockPosition={effectiveDockPosition} />
+                <div ref={sepRef} className="flex items-center self-center">
+                  <DockSeparator
+                    dockPosition={effectiveDockPosition}
+                    magnifyScale={sepScale}
+                  />
+                </div>
               )}
 
               {hasOverflowArea && (

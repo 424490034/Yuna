@@ -108,18 +108,39 @@ export const useNetworkModels = (isOpen: boolean): NetworkModels => {
     [btEnabledLoading, btConnectedLoading, setBtLoading],
   );
 
+  // info CC 详情面板设备行（central.rs:2571-2582）：已连接设备列表
+  const wlanDevices = useMemo(
+    () =>
+      (wlanConnected ?? []).map((item) => ({
+        name: item?.ssid || '未知网络',
+        connected: true,
+      })),
+    [wlanConnected],
+  );
+
+  const btDevices = useMemo(
+    () =>
+      (btConnected ?? []).map((item) => ({
+        name: item?.name || '未知设备',
+        connected: true,
+      })),
+    [btConnected],
+  );
+
   return {
     wlan: {
       enabled: wlanEnabled ?? false,
       text: wlanText,
       loading: wlanLoading,
       onToggle: onToggleWifi,
+      devices: wlanDevices,
     },
     bluetooth: {
       enabled: btEnabled ?? false,
       text: btText,
       loading: btLoading,
       onToggle: onToggleBluetooth,
+      devices: btDevices,
     },
   };
 };
