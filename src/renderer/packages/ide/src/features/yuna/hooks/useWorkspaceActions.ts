@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { TFunction } from '../i18n';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
+import { WORKSPACE_BINDING_BLOCKED_EVENT } from './useWorkspaceManager';
 
 function workspacePathDisplayName(full: string): string {
 	const norm = full.replace(/\\/g, '/');
@@ -136,7 +137,21 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
 			}
 			if (shell) {
 				try {
-					await shell.invoke('workspace:removeRecent', path);
+					const r = (await shell.invoke('workspace:removeRecent', path)) as {
+						ok?: boolean;
+						error?: string;
+						bots?: string[];
+					};
+					if (r?.ok === false && r.error === 'bound-by-bots') {
+						// info 硬拦截：被 SA 助手绑定的工作区先解绑才能移除；事件由 AppMainWorkspace 弹提示
+						window.dispatchEvent(
+							new CustomEvent(WORKSPACE_BINDING_BLOCKED_EVENT, {
+								detail: { path, bots: r.bots || [] },
+							})
+						);
+						closeWorkspaceMenu();
+						return;
+					}
 				} catch {
 					/* ignore */
 				}

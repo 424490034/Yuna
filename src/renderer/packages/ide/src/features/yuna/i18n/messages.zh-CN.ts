@@ -657,6 +657,7 @@ export const messagesZhCN: Record<string, string> = {
   'app.workspaceRenamedToast': '\u5de5\u4f5c\u533a\u540d\u79f0\u5df2\u66f4\u65b0\u4e3a {{name}}',
   'app.workspaceNameResetToast': '\u5de5\u4f5c\u533a\u540d\u79f0\u5df2\u91cd\u7f6e',
   'app.workspaceRemovedToast': '\u5df2\u4ece\u4fa7\u8fb9\u680f\u79fb\u9664\u8be5\u5de5\u4f5c\u533a',
+  'workspace.boundByBotsBlocked': '工作区「{name}」被 Super Agent 助手（{bots}）绑定。先在助手的详情里解绑，再移除。',
   'app.you': '我',
   'app.resizeLeftAria': '调整左侧栏宽度',
   'app.resizeLeftTitle': '拖拽调整宽度，双击恢复为左右各约 ¼ 视口',

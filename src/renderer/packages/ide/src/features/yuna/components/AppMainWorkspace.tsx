@@ -319,7 +319,7 @@ import { useEditorDragOutWindow } from '../hooks/useEditorDragOutWindow';
 // info 辅助侧栏宿主与内置容器 props 注入（编辑器布局右缘）
 import { AuxBarHost } from './auxbar/AuxBarHost';
 import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
-import { useWorkspaceManager, type WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
+import { useWorkspaceManager, WORKSPACE_BINDING_BLOCKED_EVENT, type WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
 import { useThreads } from '../hooks/useThreads';
 import { type ChatMessage, type ThreadInfo } from '../types/threadTypes';
 // info 侧边对话组合容器与命令式句柄（agent 三栏 / editor 覆盖层共用）
@@ -1151,6 +1151,21 @@ function AppMainWorkspaceInner() {
   const awaitingAsyncWork = currentId ? awaitingAsyncWorkByThread[currentId] === true : false;
   /** 当前线程通用续跑提示（续跑轮进行中）：输入栏上方流内系统提示数据源 */
   const continuationNotice = currentId ? continuationNoticeByThread[currentId] ?? null : null;
+  // info Super Agent 工作区硬拦截：删除被绑定的最近工作区被拒时弹提示（hooks 里 dispatchEvent 到这里统一 toast）
+  useEffect(() => {
+    const onBlocked = (e: Event): void => {
+      const detail = (e as CustomEvent<{ path?: string; bots?: string[] }>).detail || {};
+      const name = detail.path?.split(/[\\/]/).pop() || detail.path || '';
+      showTransientToast(
+        false,
+        detail.bots?.length
+          ? t('workspace.boundByBotsBlocked', { name, bots: detail.bots.join('、') })
+          : t('workspace.boundByBotsBlocked', { name, bots: 'Super Agent 助手' })
+      );
+    };
+    window.addEventListener(WORKSPACE_BINDING_BLOCKED_EVENT, onBlocked);
+    return () => window.removeEventListener(WORKSPACE_BINDING_BLOCKED_EVENT, onBlocked);
+  }, [showTransientToast, t]);
   const {
     applyTeamPayload,
     getTeamSession,

@@ -73,10 +73,29 @@ export class AgentPauseGate {
   #holdSeq = 0;
   /** 暂停持有者（窗口/入口标识；缺省表示系统级） */
   #holder: string | undefined;
+  /** 豁免线程集合：命中 threadId 的驻留直接放行（Super Agent 委派线程不受 IDE 暂停影响） */
+  #exemptThreads = new Set<string>();
 
   /** 当前是否处于暂停 */
   get paused(): boolean {
     return this.#gate !== undefined;
+  }
+
+  /** 标记一条线程豁免暂停（origin 为 osa 的委派线程注册） */
+  exemptThread(threadId: string): void {
+    if (threadId) {
+      this.#exemptThreads.add(threadId);
+    }
+  }
+
+  /** 取消豁免（线程结束/删除时清理） */
+  unexemptThread(threadId: string): void {
+    this.#exemptThreads.delete(threadId);
+  }
+
+  /** threadId 是否豁免 */
+  isExempt(threadId?: string): boolean {
+    return !!threadId && this.#exemptThreads.has(threadId);
   }
 
   /** 暂停持有者；未暂停时为 undefined */
@@ -202,6 +221,10 @@ export class AgentPauseGate {
     const normalized: PauseWaitOptions = isAbortSignal(options) ? { signal: options } : options;
     const { signal, boundary = 'model-call', threadId } = normalized;
     while (this.#gate) {
+      // info 豁免线程（SA 委派）不驻留：IDE 侧暂停不打断 Super Agent 派来的任务
+      if (this.isExempt(threadId)) {
+        return;
+      }
       if (signal?.aborted) {
         return;
       }

@@ -70,13 +70,13 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
     const r = await callChat({ action: 'threads:createScoped', args: [p] });
     return r;
   },
-  /** 委派发消息：args[0] = {threadId, text, modelId?}；原样透传 chat:send */
+  /** 委派发消息：args[0] = {threadId, text, modelId?}；打 osa 标记（暂停豁免 + IDE 侧只读观察） */
   'chat.send': async (body) => {
     const payload = (body.args?.[0] ?? {}) as Record<string, unknown>;
     if (!String(payload.threadId || '').trim() || !String(payload.text || '').trim()) {
       return { ok: false, error: 'invalid-payload' };
     }
-    return callChat({ action: 'chat:send', args: [payload] });
+    return callChat({ action: 'chat:send', args: [{ ...payload, osa: true }] });
   },
   /** 等待完成：args[0] = {threadId, timeoutMs?}；透传 agent:wait（agentIds=[threadId]） */
   'chat.wait': async (body) => {

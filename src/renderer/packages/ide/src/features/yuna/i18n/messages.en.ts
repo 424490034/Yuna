@@ -671,6 +671,7 @@ export const messagesEn: Record<string, string> = {
   'app.workspaceRenamedToast': 'Workspace renamed to {{name}}',
   'app.workspaceNameResetToast': 'Workspace name reset',
   'app.workspaceRemovedToast': 'Workspace removed from sidebar',
+  'workspace.boundByBotsBlocked': 'Workspace "{name}" is bound by Super Agent assistants ({bots}). Unbind it in the assistant details first.',
   'app.you': 'You',
   'app.resizeLeftAria': 'Resize left sidebar',
   'app.resizeLeftTitle': 'Drag to resize; double-click to reset to ~¼ viewport each side',

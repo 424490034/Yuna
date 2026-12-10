@@ -25,6 +25,11 @@ pub fn available() -> bool {
     !BRIDGE_URL.is_empty() && !BRIDGE_TOKEN.is_empty()
 }
 
+/// 当前桥令牌（auth.rs 的宿主豁免比对用）
+pub fn token() -> &'static str {
+    &BRIDGE_TOKEN
+}
+
 /// 归一化路径：统一反斜杠、去尾、盘符大写（与宿主 osaIdeBridge.ts 同口径）
 fn norm_path(p: &str) -> String {
     let s = p.trim().replace('/', "\\");
@@ -122,13 +127,33 @@ pub async fn tool_delegate(c: Call) -> Out {
         let why = py::str_of(&sent["error"]);
         return Out::Text(t!("任务发不进 IDE（{why}）", why = why));
     }
-    // 3. 轮询等完成：agent:wait 单次最多 120s，总上限 30 分钟
+    // 3. 轮询等完成：agent:wait 单次 20s，总上限 30 分钟；等待中发现审批请求就领走给助手确认
     let deadline = std::time::Instant::now() + Duration::from_secs(30 * 60);
+    let mut seen: Vec<String> = vec![];
     loop {
         if std::time::Instant::now() > deadline {
             return Out::Text(t!("委派超时（30 分钟没跑完）。IDE 线程 {thread} 还在跑，可以让用户去 IDE 里看进度，或稍后用 ide_result 取结果", thread = thread));
         }
-        let w = match call("chat.wait", json!([{"threadId": thread, "timeoutMs": 100_000}])).await { Ok(x) => x, Err(e) => return Out::Text(e) };
+        // info 审批透出：IDE 审批策略为每次询问时，请求在这里领走，由助手在 SA 对话里向用户确认（ide_approve 应答）
+        if let Ok(p) = call("chat.pending", json!([{"threadId": thread}])).await {
+            if let Some(items) = p["items"].as_array() {
+                for it in items {
+                    if it["kind"].as_str() == Some("tool_approval") {
+                        let id = py::str_of(&it["request"]["approvalId"]);
+                        if !id.is_empty() && !seen.contains(&id) {
+                            seen.push(id.clone());
+                            let tool = py::str_of(&it["request"]["toolName"]);
+                            let cmd = py::str_of(&it["request"]["command"]);
+                            return Out::Text(t!(
+                                "IDE 在委派线程 {thread} 里要执行 {tool}，等你确认。请求号 {id}（内容：{cmd}）。向用户复述后用 ide_approve 应答，然后用 ide_result 接着取结果。",
+                                thread = thread, tool = tool, id = id, cmd = cmd
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let w = match call("chat.wait", json!([{"threadId": thread, "timeoutMs": 20_000}])).await { Ok(x) => x, Err(e) => return Out::Text(e) };
         if !py::truthy(&w["ok"]) {
             return Out::Text(t!("等待委派结果出错（{w}）", w = py::str_of(&w["error"])));
         }

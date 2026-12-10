@@ -24,6 +24,7 @@ import {
   resolveFileOpenTarget,
 } from './workspaceWindowRoots';
 import { notifyWorkspaceRootChanged } from './workspaceRootChangeNotifier';
+import { bindingBlock } from './osaBindingGuard';
 
 /** 跨窗口打开决策与关闭工作区动作 */
 export const windowTargetHandlers: WorkspaceHandlerMap = {
@@ -89,8 +90,16 @@ export const windowTargetHandlers: WorkspaceHandlerMap = {
     return { ok: true, action: 'current', relPath: decision.relPath };
   },
 
-  // info 关闭工作区（保留最近列表；联动清理该根的 git 上下文快照缓存）
-  'workspace:closeFolder': ({ yunaWinId }) => {
+  // info 关闭工作区（保留最近列表；联动清理该根的 git 上下文快照缓存）；被 SA 助手绑定的工作区硬拦截
+  'workspace:closeFolder': async ({ yunaWinId }) => {
+    // info 先查绑定（窗口级与全局两种根都拦）；被绑定时拒绝并给出名单
+    const closingPath = hasWindowScope(yunaWinId) ? readIdeRootForWindow(yunaWinId) : readSnapshot().root;
+    if (closingPath) {
+      const bots = await bindingBlock(closingPath);
+      if (bots) {
+        return { ok: false, error: 'bound-by-bots', paths: [closingPath], bots: bots.map((b) => b.name) };
+      }
+    }
     // info 窗口级工作区：仅清本窗口根（不动其他窗口）；全局「上次工作区」种子同步清空（仅供重启恢复）
     if (hasWindowScope(yunaWinId)) {
       const closingRoot = readIdeRootForWindow(yunaWinId);

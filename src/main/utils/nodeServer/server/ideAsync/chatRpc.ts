@@ -380,6 +380,7 @@ import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistry
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
 // info 进程级暂停门动作（pause / resume / pauseStatus；独立模块承载，避免膨胀本文件）
 import { handlePauseRpcAction } from './chatPauseRpc';
+import { agentPauseGate } from '../../../aiRuntime/core/pause/agentPauseGate';
 import {
   countLiveSteered,
   readRpcAsyncSettlement,
@@ -9911,6 +9912,11 @@ function startChatSend(
 ): IdeChatRpcResp {
   const threadId = asString(payload.threadId);
   const text = asString(payload.text);
+  // info Super Agent 委派轮：payload.osa === true 时把线程登记进暂停门豁免表，
+  // info IDE 侧的全局暂停（用户点暂停）不再冻结 SA 派来的任务（语义按决策：IDE 不能暂停 SA）
+  if (payload.osa === true && threadId) {
+    agentPauseGate.exemptThread(threadId);
+  }
   const collector = createTurnLatencyCollector({
     threadId: threadId || 'unknown',
     modelId: asString(payload.modelId) || '',
