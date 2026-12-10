@@ -25,6 +25,17 @@ fn sandbox_quick(_: &Value) -> bool {
     !crate::sandbox::place(true).is_empty()
 }
 
+/// IDE 桥可用才给的工具（没跑在宿主里时给了也只会报错）
+fn bridge_on(_: &Value) -> bool {
+    crate::ide_bridge::available()
+}
+
+/// ide_delegate 的过程提示（委派给 IDE 的任务，让用户知道卡在哪个环节）
+fn ide_progress(a: &Value) -> String {
+    let what = crate::builtin::arg_s(a, "task");
+    t!("交给 IDE 做：{what}", what = py::head(&what, 60))
+}
+
 /// 参数里的文字（没给是空的）
 pub fn arg_s(a: &Value, k: &str) -> String {
     if py::truthy(&a[k]) { py::str_of(&a[k]) } else { String::new() }
@@ -120,6 +131,9 @@ pub fn load() {
         reg("delete_routine", |c| Box::pin(crate::routines::tool_delete(c)), None, None);
         reg("run_code", |c| Box::pin(crate::sandbox::tool_run(c)), Some(crate::sandbox::progress), Some(sandbox_any));
         reg("quick_code", |c| Box::pin(crate::sandbox::tool_quick(c)), None, Some(sandbox_quick));
+        reg("ide_delegate", |c| Box::pin(crate::ide_bridge::tool_delegate(c)), Some(ide_progress), None);
+        reg("ide_result", |c| Box::pin(crate::ide_bridge::tool_result(c)), None, None);
+        reg("ide_approve", |c| Box::pin(crate::ide_bridge::tool_approve(c)), None, Some(bridge_on));
         crate::taskstore::register(&CTX); // ask_user：任务问用户一个问题（schema 在 taskstore.rs）
         crate::sources::register(&CTX);
     });

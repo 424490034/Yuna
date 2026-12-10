@@ -31,6 +31,7 @@ import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
 import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
 import { registerOsaProxyRoutes, registerOsaProxyUpgrade } from '../osa/proxy/osaProxy';
+import { osaIdeBridgeMiddleware } from './server/ideAsync/osaIdeBridge';
 import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
@@ -258,6 +259,10 @@ export async function openServe(mainWindow: BrowserWindow) {
   app.use(totpGateway, registerPageRouter(express.Router()));
 
   app.use('/api', localNetworkCheck, registerRouter(express.Router()));
+
+  // info Super Agent（osa-server）↔ IDE 能力桥：独立 token 鉴权（不经 /api 的 localNetworkCheck）
+  app.post('/osa-bridge/:action', express.json({ limit: '8mb' }), osaIdeBridgeMiddleware());
+  app.post('/osa-bridge', express.json({ limit: '8mb' }), osaIdeBridgeMiddleware());
 
   // info 公开 API — totpGateway 保护（外部设备需先通过 TOTP 验证）
   app.use(
