@@ -104,10 +104,10 @@ const DockButton: React.FC<DockButtonProps> = ({
 
       lastOpenTimeRef.current = now;
       const rect = e.currentTarget.getBoundingClientRect();
-      // info WacOS Dock 启动弹跳：620ms 抛物线 4u(1-u)，幅度 0.5·tile（dock.rs:1454,1461-1467）
+      // info WacOS Dock 启动弹跳：620ms 纯位移抛物线 4u(1-u)，幅度 0.5·tile（dock.rs:1454,1461-1467）
+      // medium tile 64 → hop 32px；无 scale 分量（WacOS 弹跳不改尺寸）
       controls.start({
-        scale: [1, 1.06, 1],
-        y: [0, -24, 0],
+        y: [0, -32, 0],
         transition: {
           duration: 0.62,
           times: [0, 0.5, 1],

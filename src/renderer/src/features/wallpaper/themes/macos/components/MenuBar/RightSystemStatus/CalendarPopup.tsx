@@ -331,6 +331,8 @@ export const CalendarPopup = () => {
               className={`${popupLayout.popupClassName} w-80 backdrop-blur-2xl shadow-2xl border p-4`}
               style={{
                 ...popupLayout.popupStyle,
+                /* info 菜单栏面板锚点在菜单栏：缩放原点顶部（central.rs:636 面板锚定规格） */
+                transformOrigin: '50% 0%',
                 backgroundColor: 'var(--theme-glass-bg)', borderRadius: 'var(--wacos-cc-panel-radius)',
                 borderColor: 'var(--theme-glass-border)',
                 color: 'var(--theme-text-primary)',

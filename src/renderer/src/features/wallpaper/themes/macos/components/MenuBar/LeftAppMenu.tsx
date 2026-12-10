@@ -98,6 +98,8 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
           color={'var(--theme-glass-bg)'}
           destroyOnHidden
           arrow={false}
+          /* info WacOS panel_in/out（anim.rs:140-164），见 wacos.css .wacos-panel-* */
+          motion={{ motionName: 'wacos-panel' }}
           styles={{
             root: {
               marginTop: 6,
@@ -133,6 +135,8 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
           color={'var(--theme-glass-bg)'}
           destroyOnHidden
           arrow={false}
+          /* info WacOS panel_in/out（anim.rs:140-164），见 wacos.css .wacos-panel-* */
+          motion={{ motionName: 'wacos-panel' }}
           styles={{
             root: {
               marginTop: 6,

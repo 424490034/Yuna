@@ -249,9 +249,48 @@ export const InternalAppWindow = () => {
     });
   }, [closeInternalApp]);
 
+  // info WacOS genie 最小化（genio.rs:34-35,200-218,1116）：
+  // 580ms「scale 效果」——窗口矩形均匀收缩到 Dock 图标槽（scaleRect），尾部淡出
+  const [genieState, setGenieState] = useState<{
+    key: number;
+    from: { top: number; left: number; width: number; height: number };
+    to: { top: number; left: number; width: number; height: number };
+  } | null>(null);
+
   const handleMinimizeInternalApp = useCallback(() => {
+    if (!openedInternalApp) return;
+    // from：当前窗口实际几何（animate 目标 + 拖动偏移已在 layout 内）
+    const layout = windowMotionLayoutRef.current;
+    if (!layout) {
+      minimizeInternalApp();
+      return;
+    }
+    // to：Dock 图标槽（取图标 rect；找不到则缩到窗口中心点）
+    const el = document.getElementById(openedInternalApp.app.id);
+    const dock = el?.getBoundingClientRect();
+    const to = dock
+      ? {
+          top: dock.top,
+          left: dock.left,
+          width: dock.width,
+          height: dock.height,
+        }
+      : {
+          top: layout.top + layout.height / 2 - 8,
+          left: layout.left + layout.width / 2 - 8,
+          width: 16,
+          height: 16,
+        };
+    setGenieState({ key: Date.now(), from: { ...layout }, to });
+    // 先切最小化（本体卸载），overlay 在同帧接管动画
     minimizeInternalApp();
-  }, [minimizeInternalApp]);
+  }, [minimizeInternalApp, openedInternalApp]);
+
+  useEffect(() => {
+    if (!genieState) return undefined;
+    const timer = window.setTimeout(() => setGenieState(null), 620);
+    return () => window.clearTimeout(timer);
+  }, [genieState]);
 
   const handleZoomInternalApp = useCallback(() => {
     zoomInternalApp();
@@ -453,7 +492,45 @@ export const InternalAppWindow = () => {
   if (isPureWallpaperMode) return null;
 
   return (
-    <AnimatePresence>
+    <>
+      {/* info WacOS genie 最小化动画层：与窗口本体分离，最小化卸载后继续播收缩 */}
+      {genieState ? (
+        <motion.div
+          key={genieState.key}
+          className="fixed z-[64] pointer-events-none overflow-hidden"
+          style={{
+            backgroundColor: 'var(--wacos-window-bg)',
+            borderRadius: 26,
+            border: '1px solid var(--wacos-window-rim)',
+            boxShadow: 'var(--wacos-shadow-window-inactive)',
+            willChange: 'transform, opacity',
+          }}
+          initial={{
+            top: genieState.from.top,
+            left: genieState.from.left,
+            width: genieState.from.width,
+            height: genieState.from.height,
+            opacity: 1,
+          }}
+          animate={{
+            /* info scaleRect 均匀收缩到 Dock 槽（genio.rs:200-218）：
+               framer 对显式数值补间；时长 580ms、ease smoothstep（genio.rs:134-137,1116） */
+            top: genieState.to.top,
+            left: genieState.to.left,
+            width: genieState.to.width,
+            height: genieState.to.height,
+            /* info 整窗透明度：1-smooth(0.55,1,p)（genio.rs:191-197 escala） */
+            opacity: 0,
+          }}
+          transition={{
+            duration: 0.58,
+            ease: [0.45, 0, 0.55, 1] as const,
+            opacity: { duration: 0.58, ease: [0.45, 0, 0.55, 1] as const, times: [0, 0.55, 1] },
+          }}
+        />
+      ) : null}
+
+      <AnimatePresence>
       {openedInternalApp && !isMinimized && (
         <div className="fixed inset-0 z-[65] pointer-events-none">
           <motion.div
@@ -558,5 +635,6 @@ export const InternalAppWindow = () => {
         </div>
       )}
     </AnimatePresence>
+    </>
   );
 };
