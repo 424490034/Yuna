@@ -1,7 +1,8 @@
 # Third-Party Asset Notices
 
-The built-in pet illustrations (meme images, character portrait, logo, cursor icons, notification icons
-and "baifan" gameplay images) are derived from the DeepSeek "大肥鱼 / 鲸鱼娘" desktop pet character.
+The built-in pet illustrations (meme images, character portrait, logo, cursor icons, notification icons,
+"baifan" gameplay images and the click sound effect `voice/click-duck.wav`) are derived from the DeepSeek
+"大肥鱼 / 鲸鱼娘" desktop pet character.
 
 - Original character 溟月: © Bilibili [@上善无形](https://space.bilibili.com/4456176)
 - DeepSeek (maid whale) design: © Bilibili [@ZipZipPipe](https://space.bilibili.com/4168597)

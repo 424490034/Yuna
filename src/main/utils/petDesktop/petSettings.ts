@@ -136,6 +136,8 @@ export interface PetSettings {
   soundVolume: number;
   /** 提示音自定义音频（dataURL；空=内置合成音） */
   soundDataUrl: string;
+  /** 点击音效开关（点击桌宠播放内置鸭子音；默认开，独立于提示音） */
+  clickSoundEnabled: boolean;
   /** 语音播报开关（审批/完成/失败等固定短句） */
   voiceAnnounceEnabled: boolean;
   /** 播报音源优先级（cue=预录短句优先；tts=当前朗读音色优先；音量跟随 TTS 设置） */

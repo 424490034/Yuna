@@ -226,6 +226,52 @@ export function injectBrowserMock(): void {
       reportState: (_payload: { instances: PetInstanceStateSnapshot[] }) => {
         warn('pet.reportState');
       },
+      setContentBounds: (_payload: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        boxX: number;
+        boxY: number;
+        size: number;
+        bottomPad: number;
+        vx: number;
+        vy: number;
+      }) => {
+        warn('pet.setContentBounds');
+      },
+      getScreenGeometry: async () => {
+        warn('pet.getScreenGeometry');
+        return {
+          workArea: { x: 0, y: 0, width: 0, height: 0 },
+          displays: [],
+        };
+      },
+      collideResult: (_payload: { targetId: string; vx: number; vy: number }) => {
+        warn('pet.collideResult');
+      },
+      onFlightStates: (
+        _func: (
+          states: Record<
+            string,
+            { x: number; y: number; vx: number; vy: number; size: number; bottomPad: number }
+          >,
+        ) => void,
+      ) => {
+        warn('pet.onFlightStates');
+        return () => {};
+      },
+      onHit: (_func: (payload: { vx: number; vy: number }) => void) => {
+        warn('pet.onHit');
+        return () => {};
+      },
+      triggerWhisper: (_petId: string) => {
+        warn('pet.triggerWhisper');
+      },
+      onWhisperTrigger: (_func: (payload: { petId: string }) => void) => {
+        warn('pet.onWhisperTrigger');
+        return () => {};
+      },
     },
     edge: mockEdge,
     terminalIntegration: mockTerminalIntegration,

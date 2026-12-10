@@ -39,6 +39,7 @@ import type { PetMenuActionHooks } from './hooks/usePetEventHandlers';
 import { ANIMATION_GROUPS } from './consts/animations';
 import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
+import { setClickSoundEnabled } from './utils/clickSound';
 import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings, usePetDesktopUsageReport } from '../../../../apis/ai/petDesktop';
 import { usePetVoiceInput } from './hooks/usePetVoiceInput';
 import { usePetHitArea, type PetInstanceState } from './hooks/usePetHitArea';
@@ -276,6 +277,11 @@ export const WhalePet: React.FC<WhalePetProps> = ({ petId: selfPetIdOption }) =>
   /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
   const petSettingsState = usePetSettings();
   const { settings, settingsRef, pets, packs } = petSettingsState;
+
+  /** 同步点击音效开关到音效模块（点击本体时按此决定是否播放内置鸭子音） */
+  useEffect(() => {
+    setClickSoundEnabled(settings?.clickSoundEnabled !== false);
+  }, [settings?.clickSoundEnabled]);
 
   /** 动画编排（待机轮播/单次插播/工作轮播；显式消费 packs 快照避免晚到时停留内置皮肤） */
   const animation = usePetAnimation(packs);

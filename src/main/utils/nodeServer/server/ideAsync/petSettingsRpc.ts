@@ -32,6 +32,7 @@ import {
 const PET_SETTING_BOOL_KEYS = [
   'enabled',
   'soundEnabled',
+  'clickSoundEnabled',
   'voiceAnnounceEnabled',
   'voiceAnnounceApproval',
   'voiceAnnounceWorkStart',

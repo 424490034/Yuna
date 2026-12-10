@@ -242,6 +242,7 @@ class PetSettingsStore {
       soundEnabled: raw?.soundEnabled !== false,
       soundVolume: clampInt(raw?.soundVolume, 0, 100, d.soundVolume),
       soundDataUrl: typeof raw?.soundDataUrl === 'string' ? raw.soundDataUrl : '',
+      clickSoundEnabled: raw?.clickSoundEnabled !== false,
       voiceAnnounceEnabled: raw?.voiceAnnounceEnabled !== false,
       voiceAnnounceSourcePriority: normalizeVoiceAnnounceSourcePriority(
         raw?.voiceAnnounceSourcePriority,
@@ -300,6 +301,7 @@ class PetSettingsStore {
       soundEnabled: patch.soundEnabled ?? current.soundEnabled,
       soundVolume: clampInt(patch.soundVolume ?? current.soundVolume, 0, 100, current.soundVolume),
       soundDataUrl: typeof patch.soundDataUrl === 'string' ? patch.soundDataUrl : current.soundDataUrl,
+      clickSoundEnabled: patch.clickSoundEnabled ?? current.clickSoundEnabled,
       voiceAnnounceEnabled: patch.voiceAnnounceEnabled ?? current.voiceAnnounceEnabled,
       voiceAnnounceSourcePriority:
         patch.voiceAnnounceSourcePriority === 'cue' || patch.voiceAnnounceSourcePriority === 'tts'

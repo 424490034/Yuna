@@ -25,6 +25,7 @@ export const DEFAULT_PET_SETTINGS: PetSettings = {
   soundEnabled: true,
   soundVolume: 60,
   soundDataUrl: '',
+  clickSoundEnabled: true,
   voiceAnnounceEnabled: true,
   voiceAnnounceSourcePriority: 'tts',
   voiceAnnounceApproval: true,

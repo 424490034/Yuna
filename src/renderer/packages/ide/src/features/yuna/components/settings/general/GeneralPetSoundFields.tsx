@@ -62,6 +62,14 @@ export function GeneralPetSoundFields({
 		persistField({ soundEnabled: !settings.soundEnabled }, 'soundEnabled');
 	}, [settings.soundEnabled, persistField]);
 
+	/** 点击音效开关切换（点击桌宠本体时的内置鸭子音） */
+	const handleClickSoundToggle = useCallback(() => {
+		persistField(
+			{ clickSoundEnabled: settings.clickSoundEnabled !== false ? false : true },
+			'clickSoundEnabled',
+		);
+	}, [settings.clickSoundEnabled, persistField]);
+
 	/** 音量滑杆变更（数值即改即存） */
 	const handleVolumeChange = useCallback(
 		(event: ChangeEvent<HTMLInputElement>) => {
@@ -156,6 +164,23 @@ export function GeneralPetSoundFields({
 						aria-label={t('settings.general.petSoundToggle')}
 						disabled={saving}
 						onClick={handleSoundToggle}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</ToggleRow>
+				<ToggleRow>
+					<ToggleTextCol>
+						<ToggleLabel>{t('settings.general.petClickSoundToggle')}</ToggleLabel>
+						<FieldHint>{t('settings.general.petClickSoundToggleHint')}</FieldHint>
+					</ToggleTextCol>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${settings.clickSoundEnabled !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={settings.clickSoundEnabled !== false}
+						aria-label={t('settings.general.petClickSoundToggle')}
+						disabled={saving}
+						onClick={handleClickSoundToggle}
 					>
 						<span className="ref-settings-toggle-knob" />
 					</button>

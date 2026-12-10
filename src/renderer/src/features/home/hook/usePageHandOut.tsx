@@ -22,7 +22,7 @@ export const usePageHandOut = function (): (() => JSX.Element) | undefined {
     [WindowRoute.WallpaperRoute]: WallpaperPage,
     [WindowRoute.ScreenshotsRoute]: ScreenshotsPage,
     [WindowRoute.RecorderFullRoute]: RecorderFullPage,
-    [WindowRoute.KKDesktopRoute]: KKDesktopPage,
+    [WindowRoute.KKDesktopRoute]: () => <KKDesktopPage />,
     [WindowRoute.EdgeBrowserRoute]: EdgeElectronPage,
     [WindowRoute.TerminalIntegrationRoute]: TerminalIntegrationPage,
   };

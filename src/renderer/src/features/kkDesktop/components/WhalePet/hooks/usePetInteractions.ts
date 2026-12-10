@@ -23,6 +23,7 @@ import {
   selectDragAnimation,
   selectFeedPool,
 } from '../utils/packAnimationPools';
+import { playClickSound } from '../utils/clickSound';
 
 /** 喂食冷却（毫秒） */
 const FEED_COOLDOWN_MS = 30 * 1000;
@@ -268,6 +269,8 @@ export const usePetInteractions = ({
 
   /** 单击回应（睡中被扰走三层拒绝递进（第 3 次反抗唤醒）；工作中转为"被打扰"） */
   const handleSingleClick = useCallback(() => {
+    // info 点击本体播放内置点击音效（可被 clickSoundEnabled 关闭；100ms 节流）
+    playClickSound();
     // info 睡中被扰：三层拒绝消化该次点击（不唤醒）；反抗层唤醒时 disturbInSleep 返回 true 后走收尾
     if (
       animation.phaseRef.current === 'sleep-loop' ||
