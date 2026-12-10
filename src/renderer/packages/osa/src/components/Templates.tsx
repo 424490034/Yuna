@@ -6,6 +6,8 @@ import Markdown from './Markdown'
 import { t, tn } from '../i18n'
 import { Icon, Logo } from '../icons'
 import { isEnter } from '../keys'
+import { AvatarPicker } from './BotEditor'
+import { botPrompt } from './AvatarTools'
 
 // Bot 模板：新建 Bot 时从模板装；Bot 详情里导出、分享；/template/<token> 是分享出去的公开页
 export type TemplateCard = { id: string; name: string; description: string; avatar: Avatar; apps: string[]; skills: number; routines: number }
@@ -93,20 +95,23 @@ function Contents({ p, full = false }: { p: TemplatePreview; full?: boolean }) {
 
 export function TemplateInstall({ p, onBack, onInstalled }: { p: TemplatePreview; onBack: () => void; onInstalled: (b: Bot) => void }) {
   const [name, setName] = useState(p.name)
+  const [avatar, setAvatar] = useState<Avatar>(p.avatar)
+  const [editAvatar, setEditAvatar] = useState(false)
   const [enable, setEnable] = useState(true)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const install = async () => {
     setBusy(true); setErr('')
-    try { onInstalled(await api<Bot>('/osa/api/templates/install', { method: 'POST', body: { text: p.text, name, enable_routines: enable } })) }
+    try { onInstalled(await api<Bot>('/osa/api/templates/install', { method: 'POST', body: { text: p.text, name, avatar, enable_routines: enable } })) }
     catch (e) { setErr((e as Error).message); setBusy(false) }
   }
   return (
     <div className="tpl-install">
-      <div className="tpl-head"><BotAvatar avatar={p.avatar} size={52} />
+      <div className="tpl-head"><button className="tpl-avatar" onClick={() => setEditAvatar(!editAvatar)} title={t('修改头像')}><BotAvatar avatar={avatar} size={52} /></button>
         <div><label className="field">{t('名字')}<input value={name} maxLength={40} onChange={e => setName(e.target.value)} /></label>
           {p.description && <div className="muted small">{p.description}</div>}</div>
       </div>
+      {editAvatar && <AvatarPicker avatar={avatar} onChange={setAvatar} prompt={botPrompt(name)} />}
       <Contents p={p} />
       <p className="muted small">{t('模板里的人设、技能和定时任务都是给 Bot 的指令。别人分享的模板，装之前点开看一遍。装好以后都能在右栏里改。')}</p>
       {p.routines.length > 0 && <label className="check"><input type="checkbox" checked={enable} onChange={e => setEnable(e.target.checked)} /> {t('装好就开始定时运行（不勾的话先暂停，在右栏“定时”里开启）')}</label>}

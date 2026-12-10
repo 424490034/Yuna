@@ -567,7 +567,13 @@ async fn preview_template(Body(d): Body) -> Res {
 }
 
 async fn install_template(Body(d): Body) -> Res {
-    let t = parse(&s_of(&d["text"]), None)?;
+    let mut t = parse(&s_of(&d["text"]), None)?;
+    // info 安装时可以换头像（预设模板也一样），前端传了就以传入的为准
+    if let Some(a) = d.get("avatar") {
+        if a.is_object() {
+            t["avatar"] = a.clone();
+        }
+    }
     let enable = d.get("enable_routines").map(py::truthy).unwrap_or(true);
     let b = install(&t, enable, &s_of(&d["name"]))?;
     for ev in ["bots_changed", "skills_changed", "routines_changed"] {

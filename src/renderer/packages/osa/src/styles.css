@@ -773,6 +773,8 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .tpl-meta { font-size: var(--fs-2); color: var(--fg2); margin-top: auto; }
 .tpl-pick .field { margin-top: 14px; }
 .tpl-head { display: flex; gap: 14px; align-items: flex-start; }
+.tpl-avatar { flex: none; padding: 4px; border-radius: var(--r-lg); }
+.tpl-avatar:hover { background: var(--hover); }
 .tpl-head > div { flex: 1; }
 .tpl-sec { margin: 10px 0; }
 .tpl-apps { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
