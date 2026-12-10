@@ -5,6 +5,7 @@ const mockEnsure = jest.fn();
 const mockInstalled = jest.fn(async () => true);
 const mockStatus = jest.fn(async () => ({ service: { connected: false } }));
 const mockUpgrade = jest.fn(async () => ({ action: 'none', reason: 'in-sync', wrote: false }));
+const mockEnsureNativeHost = jest.fn(async () => ({ ok: true, repaired: false }));
 
 jest.mock('../../../../ai/tools/ide/IdeToolWorkerClient', () => ({
   getIdeToolWorkerClient: () => ({
@@ -31,6 +32,10 @@ jest.mock('../browserRelayUpgradeAssembly', () => ({
   ensureBrowserRelayExtensionUpgrade: mockUpgrade,
 }));
 
+jest.mock('../v2/actions', () => ({
+  ensureV2BrowserRelayNativeHost: mockEnsureNativeHost,
+}));
+
 describe('browserRelayBoot', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -39,7 +44,9 @@ describe('browserRelayBoot', () => {
     mockInstalled.mockReset();
     mockStatus.mockReset();
     mockUpgrade.mockReset();
+    mockEnsureNativeHost.mockReset();
     mockInstalled.mockResolvedValue(true);
+    mockEnsureNativeHost.mockResolvedValue({ ok: true, repaired: false });
     mockStatus.mockResolvedValue({ service: { connected: false } });
     mockEnsure.mockResolvedValue({ running: true, connected: false });
     mockUpgrade.mockResolvedValue({ action: 'none', reason: 'in-sync', wrote: false });
@@ -55,6 +62,10 @@ describe('browserRelayBoot', () => {
     await jest.advanceTimersByTimeAsync(12_000);
     expect(mockEnsure).toHaveBeenCalledTimes(1);
     expect(mockUpgrade.mock.invocationCallOrder[0]).toBeLessThan(
+      mockEnsure.mock.invocationCallOrder[0],
+    );
+    expect(mockEnsureNativeHost).toHaveBeenCalled();
+    expect(mockEnsureNativeHost.mock.invocationCallOrder[0]).toBeLessThan(
       mockEnsure.mock.invocationCallOrder[0],
     );
 

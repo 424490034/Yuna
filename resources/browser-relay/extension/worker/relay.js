@@ -63,8 +63,9 @@
     /** 发送消息到当前错误现场之外不会抛错 */
     function post(message) {
       try {
+        // info 原生消息主机只转发 {t:'relay', line} 帧，其余类型会被丢弃；原生链路必须按 relay 行包装
         if (nativePort) {
-          nativePort.postMessage(message);
+          nativePort.postMessage({ t: 'relay', line: JSON.stringify(message) });
           return true;
         }
         if (websocket && websocket.readyState === WebSocket.OPEN) {

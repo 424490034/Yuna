@@ -25,7 +25,11 @@ import {
   type InstallRelayNativeHostResult,
   type RollbackRelayNativeHostResult,
 } from './nativeHost';
-import { resolveRelayNativeHostInstallDir, resolveRelaySharedDir } from './runtime';
+import {
+  detectRelayNativeHostInstalled,
+  resolveRelayNativeHostInstallDir,
+  resolveRelaySharedDir,
+} from './runtime';
 
 /** 解析 v2 扩展源目录 */
 export function resolveV2ExtensionSourceDir(): string {
@@ -80,13 +84,50 @@ export async function installV2BrowserRelayExtension(
   engineBuild?: string,
 ): Promise<InstallV2ExtensionResult> {
   const { targetDir, backupRoot } = resolveV2ExtensionPaths(app.getPath('userData'));
-  return installV2Extension({
+  const result = await installV2Extension({
     sourceDir: resolveMergedChromiumExtensionSourceDir(),
     targetDir,
     engineVersion,
     ...(engineBuild ? { build: engineBuild } : {}),
     backupRoot,
   });
+  if (!result.ok) {
+    return result;
+  }
+  // info 扩展必须配套原生消息主机才能接入 relay；安装扩展后自动补装/注册，避免扩展绿色但中继始终未连接
+  const nativeHost = await installV2BrowserRelayNativeHost();
+  if (!nativeHost.ok) {
+    return {
+      ...result,
+      ok: false,
+      error: `原生消息主机安装失败：${nativeHost.reason ?? 'unknown'}`,
+    };
+  }
+  return result;
+}
+
+/**
+ * 确保 v2 扩展配套的原生消息主机已安装并注册：扩展已装但主机缺失时自动补装。
+ * info 用于启动自愈，修复历史安装只装了扩展、未注册原生主机导致中继始终未连接的问题。
+ */
+export async function ensureV2BrowserRelayNativeHost(): Promise<{
+  ok: boolean;
+  repaired: boolean;
+  reason?: string;
+}> {
+  const userDataDir = app.getPath('userData');
+  const { targetDir } = resolveV2ExtensionPaths(userDataDir);
+  const installed = await readInstalledV2Extension(targetDir);
+  if (!installed.installed) {
+    return { ok: false, repaired: false, reason: 'side-panel-not-installed' };
+  }
+  if (await detectRelayNativeHostInstalled({ userDataDir })) {
+    return { ok: true, repaired: false };
+  }
+  const result = await installV2BrowserRelayNativeHost();
+  return result.ok
+    ? { ok: true, repaired: true }
+    : { ok: false, repaired: false, reason: result.reason ?? 'native-host-install-failed' };
 }
 
 /** 回滚 v2 扩展到最近一次备份 */

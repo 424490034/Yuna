@@ -10,6 +10,7 @@ import {
   resolveBrowserRelayEngineBuild,
 } from './browserRelayCore';
 import { ensureBrowserRelayExtensionUpgrade } from './browserRelayUpgradeAssembly';
+import { ensureV2BrowserRelayNativeHost } from './v2/actions';
 
 /** 首次尝试延迟（毫秒；让主窗口与 IDE 初始化先完成） */
 const INITIAL_DELAY_MS = 12_000;
@@ -106,6 +107,12 @@ async function ensureConnectionOnce(): Promise<boolean> {
     }
   } catch {
     // info 引擎未就绪或升级装配失败：继续原有连接流程，不阻断启动
+  }
+  try {
+    // info 自愈：扩展已装但原生主机缺失/未注册时补装，否则扩展无法接入 relay
+    await ensureV2BrowserRelayNativeHost();
+  } catch {
+    // info 补装原生主机失败不阻断后续连接流程
   }
   try {
     const result = await getIdeToolWorkerClient().ensureBrowserRelay();
