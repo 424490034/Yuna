@@ -20,6 +20,8 @@ const ERROR_MESSAGE_KEYS: Record<string, string> = {
 	'plugin-not-in-marketplace': 'settings.plugins.error.pluginNotInMarketplace',
 	'install-job-not-running': 'settings.plugins.error.jobNotRunning',
 	'plugin-install-job-provider-not-configured': 'settings.plugins.error.jobUnavailable',
+	// info 官方 not-bundle 同义码：包下载成功但未声明 dsh.bundle/任一插件形态清单
+	'not-a-plugin-package': 'settings.plugins.error.notAPluginPackage',
 };
 
 /** 不兼容错误码前缀（后接宿主缺失的服务键，逗号分隔） */

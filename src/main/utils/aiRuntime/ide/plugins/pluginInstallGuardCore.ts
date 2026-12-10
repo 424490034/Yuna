@@ -103,6 +103,9 @@ const PLUGIN_INSTALL_ERROR_REASONS: Readonly<Record<string, string>> = {
   'plugin-name-traversal': '插件名包含路径穿越，旧版本已保留',
   'plugin-name-absolute': '插件名不能是绝对路径，旧版本已保留',
   'untrusted-marketplace-source': '市场来源未受信任，已跳过自动更新',
+  // info 官方 not-bundle 同义码（包已下载但不是插件形态）与 npm 包不存在（全源 404）
+  'not-a-plugin-package': '该包未声明 dsh.bundle，不是可管理的插件；请安装 DSH 插件包（bundle），旧版本已保留',
+  'plugin-npm-package-not-found': 'npm 上不存在该包（npmmirror 与 npmjs 均无），旧版本已保留',
 };
 
 /** 安装错误解析结论 */

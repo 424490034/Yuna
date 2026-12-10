@@ -186,6 +186,7 @@ export async function materializeNpmPackageToTemp(
         ),
       ];
       let lastError: Error | null = null;
+      const errorDigests: string[] = [];
       for (const args of attempts) {
         throwIfAborted(params.signal);
         const attempt = await runNpmPack(args);
@@ -193,9 +194,25 @@ export async function materializeNpmPackageToTemp(
           tarballName = resolvePackedTarballName(packDir, attempt.stdout);
           break;
         }
+        // info 多源尝试失败时聚合各源错误摘要行（npm error code/summary），避免
+        //      warn 噪声淹没根因（404 = 包在该源不存在，是「包不存在」的强信号）
+        errorDigests.push(
+          attempt.stderr
+            .split(/\r?\n/)
+            .filter((line) => /^npm error/.test(line.trim()))
+            .slice(0, 4)
+            .join(' | ') || (attempt.stderr.trim().split(/\r?\n/)[0] ?? ''),
+        );
         lastError = new Error(attempt.stderr.trim() || `npm pack ${spec} failed (exit ${attempt.exitCode}).`);
       }
       if (!tarballName) {
+        // info 全源失败：404 类错误收敛为「包不存在」可读结论 + 各源摘要；其余原样透出
+        const allNotFound = errorDigests.length > 0 && errorDigests.every((d) => /E404|Not found|not found/i.test(d));
+        if (allNotFound) {
+          throw new Error(
+            `plugin-npm-package-not-found: ${spec}（npmmirror 与 npmjs 均无此包）| ${errorDigests.join(' | ')}`,
+          );
+        }
         throw lastError ?? new Error(`npm pack ${spec} produced no tarball.`);
       }
     }
