@@ -96,8 +96,9 @@ const DockButton: React.FC<DockButtonProps> = ({
   // info reduce-motion：弹跳禁用（dock.rs animar_abertura 降级源）
   const shouldReduceMotion = useWacosReducedMotion();
 
-  // info 双击处理（弹跳动画 + 启动应用）
-  const handleDoubleClick = useCallback(
+  // info 单击=打开/还原（dock.rs:2962-3045：macOS Dock 单击激活/启动；
+  // 动作放 click，双击只补弹跳，避免 click+dblclick 双触发）
+  const handleClick = useCallback(
     (e: React.MouseEvent) => {
       const now = Date.now();
 
@@ -107,6 +108,21 @@ const DockButton: React.FC<DockButtonProps> = ({
 
       lastOpenTimeRef.current = now;
       const rect = e.currentTarget.getBoundingClientRect();
+      onOpen(undefined, rect);
+    },
+    [onOpen],
+  );
+
+  // info 双击处理（仅弹跳动画；动作由 click 完成）
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      const now = Date.now();
+
+      if (now - lastOpenTimeRef.current < DOCK_OPEN_DEBOUNCE_MS) {
+        return;
+      }
+
+      lastOpenTimeRef.current = now;
       // info WacOS Dock 启动弹跳：620ms 纯位移抛物线 4u(1-u)，幅度 0.5·tile（dock.rs:1454,1461-1467）
       // medium tile 64 → hop 32px；无 scale 分量（WacOS 弹跳不改尺寸）
       if (!shouldReduceMotion) {
@@ -119,9 +135,8 @@ const DockButton: React.FC<DockButtonProps> = ({
           },
         });
       }
-      onOpen(undefined, rect);
     },
-    [controls, onOpen, shouldReduceMotion],
+    [controls, shouldReduceMotion],
   );
 
   // info 拖拽经过处理
@@ -173,6 +188,7 @@ const DockButton: React.FC<DockButtonProps> = ({
          底部锚定（origin bottom），邻位推移交给外层 flex 布局 */
       animate={controls}
       style={{ scale: magnifyScale, transformOrigin: 'bottom center' }}
+      onClick={handleClick}
       onDoubleClick={handleDoubleClick}
       onDragOver={enableFileDrop ? handleDragOver : undefined}
       onDrop={enableFileDrop ? handleDrop : undefined}
@@ -250,6 +266,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     restoreInternalApp,
     internalWindowState,
     addQuickDockItem,
+    removeQuickDockItem,
     kkOrbEnabled,
   } = useDesktop();
   const {
@@ -500,6 +517,51 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
       reorderQuickApps(newApps);
     },
     [collapsedQuickDockItems, reorderQuickApps],
+  );
+
+  // info WacOS 拖出 Dock 移除快捷方式（dock.rs:3375-3405：落点超出底板
+  // 1.2×tile 判定拖出）→ removeQuickDockItem 触发 poof。
+  // info forceFallback 模式下 onEnd 的 evt.originalEvent 是 MouseEvent，
+  // 直接取落点坐标判定即可；拖出时 Sortable 已把项还原回原位，
+  // 删除后 quickDockItems ID 消失由既有 poof 机制接管。
+  const handleQuickDockDragEnd = useCallback(
+    (evt: { originalEvent?: Event; item: HTMLElement }) => {
+      const original = evt.originalEvent as MouseEvent | undefined;
+
+      if (!original || !dockContentRef.current) return;
+
+      const rect = dockContentRef.current.getBoundingClientRect();
+      // 容差：底板外 1.2×tile（tile 48 → ≈58px，dock.rs:3375-3405）
+      const threshold = 58;
+      const draggedOut = isVerticalDock
+        ? original.clientX < rect.left - threshold ||
+          original.clientX > rect.right + threshold
+        : original.clientY < rect.top - threshold ||
+          original.clientY > rect.bottom + threshold;
+
+      if (!draggedOut) return;
+
+      // info evt.item 是排序包裹层（无 id），从 data-app-id 取应用标识
+      const appId = evt.item?.dataset?.appId;
+
+      if (!appId) return;
+
+      // info poof 定位直接取拖拽元素落定位置：此时元素仍在 DOM；
+      // 若等既有 ID 消失检测再定位，元素已卸载会拿不到 rect
+      const itemRect = evt.item.getBoundingClientRect();
+      setPoofState({
+        key: Date.now(),
+        appId,
+        rect: {
+          x: itemRect.x + itemRect.width / 2,
+          y: itemRect.y + itemRect.height / 2,
+          size: itemRect.width,
+        },
+      });
+
+      removeQuickDockItem(appId);
+    },
+    [isVerticalDock, removeQuickDockItem],
   );
 
   useEffect(() => {
@@ -914,10 +976,12 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                         }
                         forceFallback={true}
                         fallbackTolerance={3}
+                        onEnd={handleQuickDockDragEnd}
                       >
                         {visibleQuickDockItems.map((item) => (
                           <div
                             key={item.id}
+                            data-app-id={item.app.id}
                             onContextMenu={(e) =>
                               handleQuickDockContextMenu(e, item)
                             }

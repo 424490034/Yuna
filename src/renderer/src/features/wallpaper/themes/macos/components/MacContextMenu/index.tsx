@@ -155,7 +155,12 @@ const SubMenuLayer = ({
             <button
               key={key}
               type="button"
-              className="menuopt"
+              className={`menuopt${
+                activeItem &&
+                getMenuItemIdentity(child) === getMenuItemIdentity(activeItem)
+                  ? ' menuopt-open'
+                  : ''
+              }`}
               disabled={child.disabled}
               data-macos-context-menu
               onMouseEnter={(event) => {
@@ -488,7 +493,12 @@ export const MacContextMenu = () => {
             <button
               key={key}
               type="button"
-              className="menuopt"
+              className={`menuopt${
+                subMenuItem &&
+                getMenuItemIdentity(item) === getMenuItemIdentity(subMenuItem)
+                  ? ' menuopt-open'
+                  : ''
+              }`}
               disabled={item.disabled}
               data-macos-context-menu
               onMouseEnter={(event) => {

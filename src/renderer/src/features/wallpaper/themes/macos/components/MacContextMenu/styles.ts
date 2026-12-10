@@ -69,6 +69,12 @@ export const MenuContent = styled.div<{ $left: number; $top: number; $width: num
     color: #fff;
   }
 
+  /* info WacOS 子菜单展开时父项保持高亮（ctxmenu.rs:1674-1681） */
+  .menuopt.menuopt-open {
+    background: var(--wacos-accent-selection);
+    color: #fff;
+  }
+
   /* info WacOS 选中行 blink：50ms 灭 + 50ms 亮闪一次（ctxmenu.rs:2034-2048） */
   .menuopt-blink {
     animation: wacos-menu-blink 100ms linear both;
