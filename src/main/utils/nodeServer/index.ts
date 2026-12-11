@@ -206,6 +206,8 @@ export async function openServe(mainWindow: BrowserWindow) {
           /^\/(api|public-api|dlna-remote|manage-api|page|auth\/totp|totp-login)/.test(
             req.path,
           ) ||
+          // info Super Agent（osa-server）↔ IDE 能力桥：走本服务独立 token 鉴权，不代理到 Vite
+          req.path === '/osa-bridge' || req.path.startsWith('/osa-bridge/') ||
           isSharedFolderRoute(req.path) ||
           // info 插件路由已由上游反代中间件处理（未命中 origin 时也应留在本服务，不回打 vite）
           // info 前缀与反代同源：标准段 + webServer 运行时注册的路由首段

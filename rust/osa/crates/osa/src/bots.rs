@@ -126,10 +126,25 @@ pub fn clean_avatar(avatar: &Value, n: i64) -> Result<Value, String> {
 }
 
 // ---------- 工作区绑定 ----------
-/// 规范化路径：统一分隔符、去尾部斜杠。Windows 不区分大小写盘符以外部分，这里只做安全归一，不做语义合并
+/// 规范化路径：统一分隔符、折叠连续分隔符、去尾部斜杠。Windows 不区分大小写盘符以外部分，这里只做安全归一，不做语义合并
 pub fn normalize_path(p: &str) -> String {
     let s = p.trim().replace('/', "\\");
-    let s = s.trim_end_matches(['\\', '/']).to_string();
+    // 折叠连续反斜杠（UNC 前缀 \\\\ 除外）：`D:\\code` 与 `D:\code` 视为同一路径
+    let is_unc = s.starts_with("\\\\");
+    let mut folded = String::with_capacity(s.len());
+    let mut prev_bs = false;
+    for ch in s.chars() {
+        if ch == '\\' {
+            if !prev_bs || (is_unc && folded.len() < 2) {
+                folded.push(ch);
+            }
+            prev_bs = true;
+        } else {
+            folded.push(ch);
+            prev_bs = false;
+        }
+    }
+    let s = folded.trim_end_matches(['\\', '/']).to_string();
     // 盘符统一大写（C: 与 c: 视为同一路径）
     if s.len() >= 2 && s.as_bytes()[1] == b':' {
         let mut c: Vec<char> = s.chars().collect();

@@ -7,6 +7,7 @@
  */
 
 import { ideBridgeToken } from './osaIdeBridge';
+import { osaServerPort } from '../../../osa/serverHost/osaServerHost';
 
 /** 归一化（与 osa 侧 normalize_path / osaIdeBridge normPath 同口径） */
 export function normPath(p: string): string {
@@ -16,15 +17,7 @@ export function normPath(p: string): string {
 
 /** osa-server 端口（osaServerHost 回填；未启动为 null） */
 function osaPort(): number | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- 避免与 osaServerHost 循环依赖，动态取
-    const { osaServerPort } = require('../../osa/serverHost/osaServerHost') as {
-      osaServerPort: () => number | null;
-    };
-    return osaServerPort();
-  } catch {
-    return null;
-  }
+  return osaServerPort();
 }
 
 export type OsaBinding = { id: number; name: string };

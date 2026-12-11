@@ -32,14 +32,7 @@ pub fn token() -> &'static str {
 
 /// 归一化路径：统一反斜杠、去尾、盘符大写（与宿主 osaIdeBridge.ts 同口径）
 fn norm_path(p: &str) -> String {
-    let s = p.trim().replace('/', "\\");
-    let s = s.trim_end_matches(['\\', '/']).to_string();
-    if s.len() >= 2 && s.as_bytes()[1] == b':' {
-        let mut c: Vec<char> = s.chars().collect();
-        c[0] = c[0].to_ascii_uppercase();
-        return c.into_iter().collect();
-    }
-    s
+    crate::bots::normalize_path(p)
 }
 
 /// 调桥：POST {action, args}，返回 JSON；HTTP/网络错误转成中文报错
