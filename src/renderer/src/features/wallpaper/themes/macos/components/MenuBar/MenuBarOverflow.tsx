@@ -10,7 +10,11 @@ import { More } from '@icon-park/react';
 import { IconPack } from '../../../../../../components/Icon';
 import { Popover } from '../../../../../../components/Popover';
 import { MenuBarHighlight } from './MenuBarLayout';
-import { MenuBarPosition, isMenuBarHorizontalPosition } from '../../consts/menuBar';
+import {
+  MenuBarPosition,
+  isMenuBarHorizontalPosition,
+  isMenuBarVerticalPosition,
+} from '../../consts/menuBar';
 
 type MenuBarOverflowProps = {
   menuBarPosition: MenuBarPosition;
@@ -108,6 +112,7 @@ export const MenuBarOverflow: React.FC<MenuBarOverflowProps> = ({
           key={index}
           ref={registerItem(index)}
           $hidden={index >= visibleCount}
+          $vertical={isMenuBarVerticalPosition(menuBarPosition)}
           aria-hidden={index >= visibleCount}
         >
           {node}
@@ -176,8 +181,10 @@ const Container = styled.div<{ $position: MenuBarPosition }>`
 `;
 
 /* info 折叠项保留占位参与布局测量但不可见不可点；
-   visibility:hidden 保持宽度，溢出语义与 WacOS「停止绘制」一致 */
-const ItemSlot = styled.div<{ $hidden: boolean }>`
+   visibility:hidden 保持宽度，溢出语义与 WacOS「停止绘制」一致。
+   竖排时槽位 stretch 拉满行宽：内部胶囊 width:calc(100%-4px) 的百分比
+   需要确定宽度的父级，否则 fit-content 循环解析导致图标不居中 */
+const ItemSlot = styled.div<{ $hidden: boolean; $vertical: boolean }>`
   display: inline-flex;
   align-items: center;
   ${({ $hidden }) =>
@@ -187,6 +194,13 @@ const ItemSlot = styled.div<{ $hidden: boolean }>`
     pointer-events: none;
     position: absolute;
     left: -9999px;
+  `
+      : ''}
+  ${({ $vertical }) =>
+    $vertical
+      ? `
+    align-self: stretch;
+    justify-content: center;
   `
       : ''}
 `;

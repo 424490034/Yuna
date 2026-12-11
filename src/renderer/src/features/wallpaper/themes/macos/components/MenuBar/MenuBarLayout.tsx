@@ -193,6 +193,8 @@ export const MenuBarHighlight = styled.button<{
     margin: 2px auto;
     height: auto;
     min-height: 26px;
+    /* info 竖排胶囊全宽，图标需在胶囊内水平居中（外层槽位已 stretch） */
+    justify-content: center;
   `
       : ''}
 `;
