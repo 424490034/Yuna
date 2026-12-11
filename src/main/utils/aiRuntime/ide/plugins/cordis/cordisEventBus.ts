@@ -48,6 +48,44 @@ function hasListeners(ctx: CordisEventContext, name: string): boolean {
 }
 
 /**
+ * 记录监听器异常（保留堆栈，便于定位是哪个插件的监听器抛出）
+ *
+ * @param name 事件名
+ * @param error 监听器抛出的异常
+ */
+function logListenerFailure(name: string, error: unknown): void {
+  const detail =
+    error instanceof Error ? error.stack ?? error.message : String(error);
+  aiLogger.warn(`[cordis] event "${name}" listener failed: ${detail}`);
+}
+
+/** 永不中止的兜底信号（DSH 契约要求 exec.signal 始终存在） */
+const IDLE_SIGNAL = new AbortController().signal;
+
+/**
+ * 创建 DSH 形状的工具执行对象（`tools/*` 事件观测面）
+ *
+ * @param params 工具名、调用 id、入参、取消信号、线程 id
+ * @returns 冻结前的执行对象
+ */
+function buildToolExecution(params: {
+  threadId: string;
+  toolName: string;
+  callId?: string;
+  args?: Record<string, unknown>;
+  signal?: AbortSignal;
+}): Record<string, unknown> {
+  return {
+    name: params.toolName,
+    ...(params.callId ? { callId: params.callId } : {}),
+    // info DSH 契约中 exec.arguments 与 exec.signal 始终存在：插件监听器普遍直接读取
+    arguments: params.args ?? {},
+    signal: params.signal ?? IDLE_SIGNAL,
+    agent: { id: params.threadId },
+  };
+}
+
+/**
  * 判断事件当前是否应派发（运行时已启动且有监听器）
  *
  * @param name 事件名
@@ -72,11 +110,7 @@ export function emitCordisEvent(name: string, ...args: unknown[]): void {
   try {
     ctx.emit(name, ...args);
   } catch (error) {
-    aiLogger.warn(
-      `[cordis] event "${name}" listener failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
+    logListenerFailure(name, error);
   }
 }
 
@@ -94,11 +128,7 @@ export async function parallelCordisEvent(name: string, ...args: unknown[]): Pro
   try {
     await ctx.parallel(name, ...args);
   } catch (error) {
-    aiLogger.warn(
-      `[cordis] event "${name}" listener failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
+    logListenerFailure(name, error);
   }
 }
 
@@ -142,11 +172,7 @@ export function emitCordisAgentLifecycle(
       void ctx.serial(eventName, payload).catch(() => undefined);
     }
   } catch (error) {
-    aiLogger.warn(
-      `[cordis] event "${eventName}" listener failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
+    logListenerFailure(eventName, error);
   }
 }
 
@@ -180,28 +206,42 @@ export function emitCordisAssistantStream(params: {
 /**
  * 派发工具结果事件（`tools/result` 观测语义）
  *
- * @param params 工具名、调用 id、是否失败、结果摘要
+ * 说明：载荷按 DSH `ToolExecution` / `ToolExecutionResult` 口径补齐
+ * （`arguments` 与 `signal` 始终存在），插件监听器不得因缺字段抛错。
+ *
+ * @param params 工具名、调用 id、入参、取消信号、是否失败、结果摘要与结果值
  */
 export function emitCordisToolResult(params: {
   threadId: string;
   toolName: string;
   callId?: string;
+  args?: Record<string, unknown>;
+  signal?: AbortSignal;
   isError: boolean;
   summary?: string;
+  value?: unknown;
 }): void {
   if (!shouldEmitCordisEvent('tools/result')) {
     return;
   }
   emitCordisEvent(
     'tools/result',
-    {
-      name: params.toolName,
+    buildToolExecution({
+      threadId: params.threadId,
+      toolName: params.toolName,
       ...(params.callId ? { callId: params.callId } : {}),
-      agent: { id: params.threadId },
-    },
+      ...(params.args ? { args: params.args } : {}),
+      ...(params.signal ? { signal: params.signal } : {}),
+    }),
     {
       isError: params.isError,
+      content: [
+        { type: 'text', text: params.summary ?? '' },
+      ],
       ...(params.summary !== undefined ? { summary: params.summary } : {}),
+      // info DSH 失败结果以 error.message 承载原因（插件按此判定审批拒绝/执行期错误）
+      ...(params.isError ? { error: { message: params.summary ?? '工具执行失败' } } : {}),
+      ...(params.value !== undefined ? { value: params.value } : {}),
     },
   );
 }
