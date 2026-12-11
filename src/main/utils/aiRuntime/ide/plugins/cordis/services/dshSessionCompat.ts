@@ -196,6 +196,8 @@ export type DshAgentStatus = 'idle' | 'running';
 
 /** 会话兼容面（append + header；header 供插件推断会话标识与相对路径基准） */
 export interface DshAgentSessionFacade extends DshSessionCompat {
+  /** 会话 id（等于 IDE 线程 id；插件按 session.id 做登记/比对） */
+  id: string;
   /** 会话头（缺失字段不伪造） */
   header: { id?: string; cwd?: string };
 }
@@ -242,6 +244,8 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
   return {
     id: threadId,
     session: {
+      // info 官方 Session 带 id：插件常以 session.id 登记/比对（缺失会传成 "undefined"）
+      id: threadId,
       ...createDshSessionCompat(),
       header: {
         ...(threadId ? { id: threadId } : {}),

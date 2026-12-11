@@ -63,7 +63,8 @@ function hasListeners(ctx: CordisEventContext, name: string): boolean {
 function logListenerFailure(name: string, error: unknown): void {
   const detail =
     error instanceof Error ? error.stack ?? error.message : String(error);
-  aiLogger.warn(`[cordis] event "${name}" listener failed: ${detail}`);
+  // info 日志按单行落盘：堆栈换行压成 " | "，保留插件文件/行号供定位
+  aiLogger.warn(`[cordis] event "${name}" listener failed: ${detail.replace(/\r?\n/g, ' | ')}`);
 }
 
 /** 永不中止的兜底信号（DSH 契约要求 exec.signal 始终存在） */

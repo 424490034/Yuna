@@ -127,7 +127,9 @@ function hasListeners(ctx: CordisPolicyContext, name: string): boolean {
  * @returns 描述文本
  */
 function describeError(error: unknown): string {
-  return error instanceof Error ? (error.stack ?? error.message) : String(error);
+  const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  // info 日志按单行落盘：堆栈换行压成 " | "，保留插件文件/行号供定位
+  return detail.replace(/\r?\n/g, ' | ');
 }
 
 /**
