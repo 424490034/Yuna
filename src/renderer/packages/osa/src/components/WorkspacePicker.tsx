@@ -4,7 +4,7 @@ import { OSA_BASE } from '../store'
 import { t } from '../i18n'
 import { Icon } from '../icons'
 
-// nodeServer 直连调用（裸 /api，参照 IdeImport.tsx 的 nodePost）：
+// nodeServer 直连调用（裸 /api，POST 直连，不使用统一请求封装）：
 // /osa 前缀会被反代给 osa-server，工作区 RPC 只在 nodeServer 上
 const nodePost = async <T,>(path: string, body: unknown): Promise<T> => {
   const r = await fetch(OSA_BASE() + path, {
