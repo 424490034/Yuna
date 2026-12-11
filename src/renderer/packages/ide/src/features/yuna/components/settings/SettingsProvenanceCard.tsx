@@ -1,4 +1,4 @@
-// info 设置来源卡片：展示指定分组的来源徽标与已改计数
+// info 设置来源卡片：展示指定分组的来源徽标
 import { useMemo } from 'react';
 import { useI18n } from '../../i18n';
 import { useSettingsProvenance, type UseSettingsProvenanceResult } from '../../hooks/useSettingsProvenance';
@@ -53,7 +53,6 @@ export function SettingsProvenanceCard({ keys, revision }: Props) {
 export function SettingsProvenanceCardView({
   keys,
   entries,
-  modifiedCount,
   loading,
   error,
   reload,
@@ -70,9 +69,6 @@ export function SettingsProvenanceCardView({
           <p className="ref-settings-agent-card-desc">{t('settingsProvenance.desc')}</p>
         </div>
         <div className="ref-settings-provenance-head-actions">
-          <span className="ref-settings-provenance-count">
-            {t('settingsProvenance.modifiedCount', { count: String(modifiedCount) })}
-          </span>
           <button
             type="button"
             className="ref-settings-icon-btn ref-settings-provenance-refresh"

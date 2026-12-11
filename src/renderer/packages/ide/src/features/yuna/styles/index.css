@@ -26340,12 +26340,6 @@ select.ref-settings-native-select:focus {
   gap: 8px;
 }
 
-.ref-settings-provenance-count {
-  font-size: var(--void-font-size-sm);
-  color: var(--void-fg-2);
-  white-space: nowrap;
-}
-
 .ref-settings-provenance-refresh {
   color: var(--void-fg-2);
 }
@@ -26428,41 +26422,12 @@ select.ref-settings-native-select:focus {
   color: var(--void-accent);
 }
 
-/* info 设置字段辅助信息：面板导语、已改/默认值徽标、环境变量与风险提示 */
+/* info 设置字段辅助信息：面板导语、环境变量与风险提示 */
 .ref-settings-field-aux {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin-top: 6px;
-}
-
-.ref-settings-field-aux-badges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.ref-settings-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--void-radius-sm);
-  border: 1px solid var(--void-border-soft);
-  background: var(--void-bg-2);
-  font-size: var(--void-font-size-xs);
-  font-weight: var(--void-font-weight-semibold);
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.ref-settings-badge--modified {
-  color: var(--void-accent);
-  border-color: var(--void-accent);
-}
-
-.ref-settings-badge--default {
-  color: var(--void-fg-3);
 }
 
 .ref-settings-env-badge {

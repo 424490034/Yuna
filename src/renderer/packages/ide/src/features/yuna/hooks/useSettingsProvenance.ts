@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NodeIPCServerUrl } from '../../../consts/request';
 import { useRequest } from '../../../hooks/useRequest';
 import {
-  countModifiedSettings,
   normalizeSettingsProvenance,
   type SettingsProvenanceValue,
 } from '../utils/settingsProvenance';
@@ -47,8 +46,6 @@ export interface UseSettingsProvenanceOptions {
 export interface UseSettingsProvenanceResult {
   // info 点分键 → 来源值
   entries: Record<string, SettingsProvenanceValue>;
-  // info 已改项数量
-  modifiedCount: number;
   // info 是否正在请求
   loading: boolean;
   // info 失败原因（空表示成功）
@@ -75,8 +72,6 @@ export function useSettingsProvenance(
 ): UseSettingsProvenanceResult {
   // info 来源映射
   const [entries, setEntries] = useState<Record<string, SettingsProvenanceValue>>({});
-  // info 已改项数量
-  const [modifiedCount, setModifiedCount] = useState(0);
   // info 请求进行中（有键时首帧即视为加载中，避免先闪默认徽标）
   const [loading, setLoading] = useState(options.keys.length > 0);
   // info 失败原因
@@ -104,7 +99,6 @@ export function useSettingsProvenance(
     const keys = [...keysRef.current];
     if (keys.length === 0) {
       setEntries({});
-      setModifiedCount(0);
       setError(null);
       return;
     }
@@ -130,11 +124,6 @@ export function useSettingsProvenance(
       }
       const normalized = normalizeSettingsProvenance(payload.provenance);
       setEntries(normalized);
-      setModifiedCount(
-        typeof payload.modifiedCount === 'number'
-          ? payload.modifiedCount
-          : countModifiedSettings(normalized),
-      );
     } catch {
       if (requestId === requestIdRef.current) {
         setError('request-failed');
@@ -178,5 +167,5 @@ export function useSettingsProvenance(
     void load();
   }, [load]);
 
-  return { entries, modifiedCount, loading, error, reload };
+  return { entries, loading, error, reload };
 }

@@ -1,17 +1,13 @@
 /**
- * 设置字段辅助信息文案：已改/默认值徽标、风险提示、环境变量说明与分组导语。
+ * 设置字段辅助信息文案：环境变量说明、风险提示与分组导语。
  *
  * 由 messages.zh-CN / messages.en 展开合并，避免继续膨胀主字典。
  */
 
 /** 简体中文设置字段辅助信息文案 */
 export const settingsFieldAuxMessagesZhCN: Record<string, string> = {
-  'settingsFieldAux.modified': '已改',
-  'settingsFieldAux.defaultValue': '默认 {{value}}',
   'settingsFieldAux.envLabel': '环境变量',
   'settingsFieldAux.envHint': '设置项 {{name}} 环境变量优先于界面配置',
-  'settingsFieldAux.valueOn': '开启',
-  'settingsFieldAux.valueOff': '关闭',
   'settingsFieldAux.warn.envOverride': '环境变量 {{name}} 正在覆盖该设置，界面修改不会生效。',
   'settingsFieldAux.warn.shellAlways': '当前为始终允许模式，Shell 命令将不再逐条确认。',
   'settingsFieldAux.warn.avoidPrompts': '已开启避免权限提示，敏感操作可能不再询问。',
@@ -34,12 +30,8 @@ export const settingsFieldAuxMessagesZhCN: Record<string, string> = {
 
 /** 英文设置字段辅助信息文案 */
 export const settingsFieldAuxMessagesEn: Record<string, string> = {
-  'settingsFieldAux.modified': 'Modified',
-  'settingsFieldAux.defaultValue': 'Default {{value}}',
   'settingsFieldAux.envLabel': 'Env var',
   'settingsFieldAux.envHint': 'Setting {{name}} env var takes priority over the UI value',
-  'settingsFieldAux.valueOn': 'On',
-  'settingsFieldAux.valueOff': 'Off',
   'settingsFieldAux.warn.envOverride':
     'Env var {{name}} overrides this setting; UI changes will not take effect.',
   'settingsFieldAux.warn.shellAlways':
