@@ -60,6 +60,21 @@ function isExistingDir(p: string): boolean {
   }
 }
 
+/**
+ * 委派前确保存在 IDE 窗口：用户关闭 IDE 后由 SA 发起委派时自行拉起，
+ * 让用户能观察 agent 在该工作区里的执行过程（已有窗口则复用置前，不改变视图状态）。
+ */
+async function ensureIdeWindow(): Promise<void> {
+  try {
+    const { getIdeWin, openIdeWin } = await import('../../../routerWin/ide/win');
+    if (!getIdeWin()) {
+      openIdeWin({ jump: { target: 'ide' } });
+    }
+  } catch {
+    /* 窗口拉起失败不阻塞委派（线程本身无窗口依赖） */
+  }
+}
+
 const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
   /** 委派建线程：args[0] = {workspacePath, botName?}；返回 {ok, id, title} */
   'chat.createThread': async (body) => {
@@ -67,6 +82,7 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
     if (!isExistingDir(p)) {
       return { ok: false, error: 'workspace-not-found', path: p };
     }
+    await ensureIdeWindow();
     const r = await callChat({ action: 'threads:createScoped', args: [p] });
     return r;
   },
