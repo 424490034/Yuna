@@ -5837,6 +5837,9 @@ export const messagesEn: Record<string, string> = {
   'agentSettings.subInstrPh': 'Behavior and output requirements…',
   'agentSettings.subEmpty': 'No subagents yet.',
   'agentSettings.newSub': 'New subagent',
+  'agentSettings.subTemplateQuickAdd': 'Add from builtin team expert templates',
+  'agentSettings.subTemplateQuickAddHint': 'Pick one to autofill name, description, and instructions; all fields stay editable.',
+  'agentSettings.subTemplatePickPlaceholder': 'Pick an expert template…',
   'agentSettings.cmdTitle': 'Commands',
   'agentSettings.cmdInfo': 'Expand /slash templates',
   'agentSettings.cmdDesc':

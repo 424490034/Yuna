@@ -406,7 +406,11 @@ export function SettingsAgentPanel({
 							</div>
 							<label className="ref-settings-field ref-settings-field--compact">
 								<span>{t('agentSettings.ruleBody')}</span>
-								<textarea rows={3} value={autoReplyLanguageRule.content} readOnly />
+								<textarea
+									rows={Math.min(10, Math.max(3, autoReplyLanguageRule.content.split('\n').length))}
+									value={autoReplyLanguageRule.content}
+									readOnly
+								/>
 							</label>
 						</li>
 					</ul>
@@ -462,6 +466,7 @@ export function SettingsAgentPanel({
 									</button>
 								</div>
 								<p className="ref-settings-agent-card-desc">
+									{(r.origin ?? 'user') === 'project' ? `${t('agentSettings.originProject')} · ` : `${t('agentSettings.originUser')} · `}
 									{scopeLabel}
 									{r.scope === 'glob' && r.globPattern ? ` · ${r.globPattern}` : ''}
 								</p>
