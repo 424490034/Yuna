@@ -10,7 +10,11 @@ import { More } from '@icon-park/react';
 import { IconPack } from '../../../../../../components/Icon';
 import { Popover } from '../../../../../../components/Popover';
 import { MenuBarHighlight } from './MenuBarLayout';
-import { MenuBarPosition, isMenuBarHorizontalPosition } from '../../consts/menuBar';
+import {
+  MenuBarPosition,
+  isMenuBarHorizontalPosition,
+  isMenuBarVerticalPosition,
+} from '../../consts/menuBar';
 
 type MenuBarOverflowProps = {
   menuBarPosition: MenuBarPosition;
@@ -179,7 +183,11 @@ export const MenuBarOverflow: React.FC<MenuBarOverflowProps> = ({
     <Container ref={containerRef} $position={menuBarPosition}>
       {/* 仅渲染可见项；折叠项仅在溢出面板展开时挂载，避免重复实例 */}
       {childrenArray.slice(0, shownCount).map((node, index) => (
-        <ItemSlot key={index} ref={registerItem(index)}>
+        <ItemSlot
+          key={index}
+          ref={registerItem(index)}
+          $vertical={isMenuBarVerticalPosition(menuBarPosition)}
+        >
           {node}
         </ItemSlot>
       ))}
@@ -245,10 +253,19 @@ const Container = styled.div<{ $position: MenuBarPosition }>`
       : ''}
 `;
 
-/* info 单项占位：保持自身宽度，供溢出测量与折叠切片复用 */
-const ItemSlot = styled.div`
+/* info 单项占位：保持自身宽度，供溢出测量与折叠切片复用。
+   竖排时槽位 stretch 拉满行宽：内部胶囊 width:calc(100%-4px) 的百分比
+   需要确定宽度的父级，否则 fit-content 循环解析导致图标不居中 */
+const ItemSlot = styled.div<{ $vertical: boolean }>`
   display: inline-flex;
   align-items: center;
+  ${({ $vertical }) =>
+    $vertical
+      ? `
+    align-self: stretch;
+    justify-content: center;
+  `
+      : ''}
 `;
 
 /* info 溢出面板：Golden Gate » 弹出菜单容器（menubar.rs:1817 同源），

@@ -8906,6 +8906,8 @@ export async function buildIdeToolSet(
               threadId: interaction?.threadId ?? threadId ?? '',
               toolName: pluginTool.name,
               callId,
+              args: (args ?? {}) as Record<string, unknown>,
+              signal,
               isError: true,
               summary: dispatched.error ?? '',
             });
@@ -8916,6 +8918,8 @@ export async function buildIdeToolSet(
             threadId: interaction?.threadId ?? threadId ?? '',
             toolName: pluginTool.name,
             callId,
+            args: (args ?? {}) as Record<string, unknown>,
+            signal,
             isError: false,
           });
           return dispatched.value;
