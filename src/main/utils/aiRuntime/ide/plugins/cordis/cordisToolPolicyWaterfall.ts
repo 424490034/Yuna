@@ -121,13 +121,13 @@ function hasListeners(ctx: CordisPolicyContext, name: string): boolean {
 }
 
 /**
- * 提取错误描述文本（记录日志用）
+ * 提取错误描述文本（记录日志用，保留堆栈便于定位插件监听器行号）
  *
  * @param error 异常对象
  * @returns 描述文本
  */
 function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
 /**
@@ -355,6 +355,36 @@ function toPostResult(result: CordisToolExecuteOutcome): CordisToolPostResult {
 }
 
 /**
+ * 把宿主执行结果投影为官方 `ToolExecutionResult` 形状（post-execute 监听器按此读取）
+ *
+ * @param result 宿主工具执行结果
+ * @returns 含 content 的结果对象
+ */
+function buildPostExecutePayload(result: CordisToolExecuteOutcome): Record<string, unknown> {
+  if (result.isError) {
+    const message = result.error?.message ?? '工具执行失败';
+    return {
+      isError: true,
+      error: result.error ?? { message },
+      content: [{ type: 'text', text: message }],
+    };
+  }
+  // info 成功结果投影文本摘要：插件常读 result.content.some(block => block.type === ...)
+  let text = '';
+  try {
+    const serialized = JSON.stringify(result.value);
+    text = typeof serialized === 'string' ? serialized.slice(0, 4000) : '';
+  } catch {
+    text = '';
+  }
+  return {
+    isError: false,
+    value: result.value,
+    content: [{ type: 'text', text }],
+  };
+}
+
+/**
  * 派发 `tools/post-execute` 瀑布，归一最终结果
  *
  * @param params.exec 工具执行身份
@@ -376,7 +406,7 @@ export async function runCordisToolPostExecute(params: {
     raw = await ctx.waterfall(
       'tools/post-execute',
       params.exec,
-      params.result,
+      buildPostExecutePayload(params.result),
       async () => ({ kind: 'accept' }),
     );
   } catch (error) {
