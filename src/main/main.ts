@@ -401,7 +401,11 @@ if (!gotTheLock) {
       await createIdeDebugSession();
     } else {
       // info 直接进入主窗口；下载中心使用须知与语言选择在下载中心内联展示
-      createWindow();
+      // info 启动链异常必须可见：未捕获时会静默丢弃，表现为「窗口在但后台服务全没起来」
+      void createWindow().catch((error) => {
+        log.error('[startup] 主窗口初始化失败:', error);
+        console.error('[startup] 主窗口初始化失败:', error);
+      });
     }
     // info 延迟拉起 GPT-SoVITS 本地服务，避免启动阶段抢占 GPU 显存
     void import('./utils/aiRuntime/inference/gptsovits/gptsovitsAutoStart')
@@ -709,6 +713,23 @@ const initializeBinaryManager = async (): Promise<void> => {
 const DEFERRED_TASK_RETRY: StartupRetryPolicy = {
   maxAttempts: 2,
   delayMs: 800,
+};
+
+/**
+ * 窗口尾部可选初始化：单步失败只记录并跳过。
+ * 托盘/剪贴板/菜单/更新器这类装饰性初始化失败，不应连带影响
+ * 已经启动的延后阶段（本地模型网关、下载桥、知识库恢复等后台服务）。
+ */
+const runOptionalBootStep = async (
+  name: string,
+  run: () => Promise<void>,
+): Promise<void> => {
+  try {
+    await run();
+  } catch (error) {
+    log.error(`[startup] 窗口初始化失败（已跳过）: ${name}`, error);
+    console.error(`[startup] 窗口初始化失败（已跳过）: ${name}`, error);
+  }
 };
 
 /** 统一守护进程启动（失败抛出，交由编排器重试） */
@@ -1127,6 +1148,7 @@ const createWindow = async () => {
       // info 应用启动自动拉起已启用的本地模型网关
       name: 'start-local-model-gateways',
       phase: 'deferred',
+      retry: DEFERRED_TASK_RETRY,
       run: async () => {
         const { startAllEnabledLocalModelGateways } = await import(
           './utils/aiRuntime/gateway/localGateway/LocalModelGatewayRegistry'
@@ -1190,13 +1212,26 @@ const createWindow = async () => {
   });
   activeStartupCoordinators.push(startup);
 
-  // info 关键链路就绪后立即放行渲染层；后台恢复在函数末尾统一启动
+  // info 关键链路就绪后立即放行渲染层；后台恢复紧随其后启动
   await startup.runCritical();
 
+  // info 首帧已放行：立即启动延后阶段（内部仍等窗口可见 + 空闲闸门）。
+  // info 放到窗口尾部初始化之前启动，避免托盘/剪贴板/菜单等可选步骤抛错或阻塞时，
+  // info 把本地模型网关、下载桥、知识库恢复等后台服务一起拖死。
+  /** 延后阶段启动时间（埋点用） */
+  const mainDeferredStartedAt = Date.now();
+  void startup.runDeferred().finally(() => {
+    log.info(
+      `[startup] 主窗口延后服务完成，用时 ${Date.now() - mainDeferredStartedAt}ms`,
+    );
+  });
+
   // info 进行注册快捷键
-  const { mainGlobalShortcut } =
-    await mainLazyModules.mainGlobalShortcut.load();
-  mainGlobalShortcut(win);
+  await runOptionalBootStep('register-global-shortcut', async () => {
+    const { mainGlobalShortcut } =
+      await mainLazyModules.mainGlobalShortcut.load();
+    mainGlobalShortcut(win);
+  });
 
   // info 桌宠联动启动：后端就绪后按配置自动拉起桌宠窗口（配置默认关闭，不改变既有行为）
   try {
@@ -1213,17 +1248,23 @@ const createWindow = async () => {
   }
 
   // 下载引擎在开发与生产环境统一初始化，确保下载中心打开即可用
-  const aria2Module = await ensureAria2ApplicationLoaded();
-  aria2Module?.Aria2Application.init();
-  const { ClipboardManager } =
-    await mainLazyModules.clipboardManager.load();
-  ClipboardManager.getInstance();
+  await runOptionalBootStep('init-aria2', async () => {
+    const aria2Module = await ensureAria2ApplicationLoaded();
+    aria2Module?.Aria2Application.init();
+  });
 
-  const { handleRegisterTray } = await mainLazyModules.tray.load();
-  await handleRegisterTray({
-    mainWindow: mainWindow as BrowserWindow,
-    assetsPath: RESOURCES_PATH,
-    isBasics: true,
+  await runOptionalBootStep('init-clipboard', async () => {
+    const { ClipboardManager } = await mainLazyModules.clipboardManager.load();
+    ClipboardManager.getInstance();
+  });
+
+  await runOptionalBootStep('register-tray', async () => {
+    const { handleRegisterTray } = await mainLazyModules.tray.load();
+    await handleRegisterTray({
+      mainWindow: mainWindow as BrowserWindow,
+      assetsPath: RESOURCES_PATH,
+      isBasics: true,
+    });
   });
 
   // info 应用关闭行为：最小化到托盘或退出，并在需要时确认
@@ -1266,9 +1307,11 @@ const createWindow = async () => {
     mainWindow = null;
   });
 
-  const { default: MenuBuilder } = await mainLazyModules.menuBuilder.load();
-  const menuBuilder = new MenuBuilder(mainWindow);
-  menuBuilder.buildMenu();
+  await runOptionalBootStep('build-menu', async () => {
+    const { default: MenuBuilder } = await mainLazyModules.menuBuilder.load();
+    const menuBuilder = new MenuBuilder(win);
+    menuBuilder.buildMenu();
+  });
 
   // Open urls in the user's browser
   mainWindow.webContents.setWindowOpenHandler((data) => {
@@ -1276,21 +1319,12 @@ const createWindow = async () => {
     return { action: 'deny' };
   });
 
-  // Remove this if your app does not use auto updates
-  // eslint-disable-next-line
-  const { createAppUpdater } = await mainLazyModules.openclawUpdater.load();
-  const updater = createAppUpdater();
-  updater.setMainWindow(mainWindow);
-
-  Store.initRenderer();
-
-  // info 首帧与交互壳已就绪：启动后台恢复/扫描（窗口可见后按序执行，失败不影响就绪）
-  /** 延后阶段启动时间（埋点用） */
-  const mainDeferredStartedAt = Date.now();
-  void startup.runDeferred().finally(() => {
-    log.info(
-      `[startup] 主窗口延后服务完成，用时 ${Date.now() - mainDeferredStartedAt}ms`,
-    );
+  await runOptionalBootStep('init-updater', async () => {
+    // Remove this if the app does not use auto updates
+    const { createAppUpdater } = await mainLazyModules.openclawUpdater.load();
+    const updater = createAppUpdater();
+    updater.setMainWindow(win);
+    Store.initRenderer();
   });
 
   // remote.enable(mainWindow.webContents);
@@ -1379,6 +1413,7 @@ const createIdeDebugSession = async () => {
       // info IDE 调试会话同样在启动时拉起已启用的本地模型网关
       name: 'start-local-model-gateways',
       phase: 'deferred',
+      retry: DEFERRED_TASK_RETRY,
       run: async () => {
         const { startAllEnabledLocalModelGateways } = await import(
           './utils/aiRuntime/gateway/localGateway/LocalModelGatewayRegistry'
@@ -1427,8 +1462,18 @@ const createIdeDebugSession = async () => {
   });
   activeStartupCoordinators.push(startup);
 
-  // info 关键链路就绪后立即放行 IDE 渲染层；后台恢复在末尾统一启动
+  // info 关键链路就绪后立即放行 IDE 渲染层；后台恢复紧随其后启动
   await startup.runCritical();
+
+  // info 首帧已放行：立即启动延后阶段（内部仍等窗口可见 + 空闲闸门），
+  // info 避免后续可选步骤抛错时把本地模型网关等后台服务一起拖死
+  /** IDE 延后阶段启动时间（埋点用） */
+  const ideDeferredStartedAt = Date.now();
+  void startup.runDeferred().finally(() => {
+    log.info(
+      `[startup] IDE 延后服务完成，用时 ${Date.now() - ideDeferredStartedAt}ms`,
+    );
+  });
 
   // info 桌宠联动启动：IDE 调试会话后端就绪后按配置自动拉起桌宠窗口（配置默认关闭）
   try {
@@ -1444,9 +1489,11 @@ const createIdeDebugSession = async () => {
     log.warn('[PetLaunch] 联动启动失败:', err instanceof Error ? err.message : String(err));
   }
 
-  Store.initRenderer();
+  await runOptionalBootStep('init-renderer-store', async () => {
+    Store.initRenderer();
+  });
 
-  // IDE 窗口关闭时释放 Express 端口（IDE 菜单"退出"仅关 IDE 窗口时由 yunaQuitState 标记避免整应用退出）
+  // info IDE 窗口关闭时释放 Express 端口（IDE 菜单"退出"仅关 IDE 窗口时由 yunaQuitState 标记避免整应用退出）
   ideWin.on('closed', () => {
     // info 关闭窗口时取消尚未执行的延后任务，避免孤儿后台工作
     startup.cancel();
@@ -1467,15 +1514,6 @@ const createIdeDebugSession = async () => {
       .load()
       .then(({ stopDownloadBridge }) => stopDownloadBridge())
       .catch((error) => log.warn('[DownloadBridge] 停止跳过:', error));
-  });
-
-  // info IDE 首帧壳已就绪：后台恢复/扫描在窗口可见后按序执行，失败不影响就绪
-  /** IDE 延后阶段启动时间（埋点用） */
-  const ideDeferredStartedAt = Date.now();
-  void startup.runDeferred().finally(() => {
-    log.info(
-      `[startup] IDE 延后服务完成，用时 ${Date.now() - ideDeferredStartedAt}ms`,
-    );
   });
 };
 
