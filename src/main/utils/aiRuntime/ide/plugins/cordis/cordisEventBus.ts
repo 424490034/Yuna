@@ -268,11 +268,31 @@ export async function emitCordisAgentPreStep(params: {
   step: number;
   signal: AbortSignal;
 }): Promise<unknown[] | null> {
+  // info 官方 pre-step 的 messages 是 UserMessage（带 source.kind）：插件普遍直接读
+  // info message.source.kind；宿主消息无该字段时投影一层，派发后按需还原，绝不回写宿主消息
+  const injected = new WeakSet<object>();
+  const origins = new WeakMap<object, unknown>();
+  const projected = params.messages.map((message) => {
+    if (!message || typeof message !== 'object') {
+      return message;
+    }
+    const record = message as Record<string, unknown>;
+    if (record.source && typeof record.source === 'object') {
+      return message;
+    }
+    const projectedMessage: Record<string, unknown> = {
+      ...record,
+      source: record.role === 'user' ? { kind: 'user' } : { kind: 'plugin', plugin: 'yuna-ide' },
+    };
+    injected.add(projectedMessage);
+    origins.set(projectedMessage, message);
+    return projectedMessage;
+  });
   const decision = await waterfallCordisEvent(
     'agent/pre-step',
     {
       agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
-      messages: params.messages,
+      messages: projected,
       turn: params.turn,
       step: params.step,
       signal: params.signal,
@@ -280,7 +300,7 @@ export async function emitCordisAgentPreStep(params: {
     // info 官方默认决策：next() 即进入本步并沿用原消息
     async (): Promise<CordisAgentPreStepDecision> => ({
       kind: 'enter',
-      messages: params.messages,
+      messages: projected,
     }),
   );
   // info 无监听器（或监听器异常）时原样放行
@@ -292,7 +312,21 @@ export async function emitCordisAgentPreStep(params: {
     return null;
   }
   if (normalized?.kind === 'enter' && Array.isArray(normalized.messages)) {
-    return normalized.messages;
+    // info 还原宿主消息：插件原样放回投影对象时直接交还原引用（宿主零拷贝、零字段污染）
+    let changed = normalized.messages.length !== params.messages.length;
+    const restored = normalized.messages.map((message, index) => {
+      if (message && typeof message === 'object' && injected.has(message as object)) {
+        const origin = origins.get(message as object);
+        if (origin !== undefined) {
+          return origin;
+        }
+      }
+      if (message !== params.messages[index]) {
+        changed = true;
+      }
+      return message;
+    });
+    return changed ? restored : params.messages;
   }
   return params.messages;
 }
