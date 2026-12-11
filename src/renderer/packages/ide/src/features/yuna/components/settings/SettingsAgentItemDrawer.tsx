@@ -3,6 +3,7 @@
  * 规则与命令走 agent 域即时落盘（编辑时字段变更立即回写），新增条目在抽屉内暂存草稿，
  * 确认后才写入列表，避免取消时留下占位脏条目。
  */
+import { useMemo } from 'react';
 import type {
 	AgentCommand,
 	AgentItemOrigin,
@@ -11,6 +12,10 @@ import type {
 	AgentSubagent,
 } from '../../types/agentSettingsTypes';
 import { useI18n } from '../../i18n';
+import {
+	TEAM_PRESET_LIBRARY,
+	type TeamPresetExpertTemplate,
+} from '../../utils/teamPresetCatalog';
 import { VoidSelect } from '../common/VoidSelect';
 import { SettingsOverlayDrawer } from './SettingsOverlayShells';
 
@@ -89,6 +94,43 @@ export function SettingsAgentItemDrawer({
 		onDraftChange({ ...current, draft: { ...current.draft, ...patch } });
 	};
 
+	// info 内置专家团模板目录（三套预设的全部专家，按「预设名 / 专家名」平铺；仅新建子代理时提供快捷填充）
+	const subagentTemplateOptions = useMemo(() => {
+		if (current.kind !== 'subagent' || current.mode !== 'create') {
+			return [];
+		}
+		const options: Array<{ value: string; label: string }> = [];
+		for (const preset of TEAM_PRESET_LIBRARY) {
+			for (const expert of preset.experts) {
+				options.push({
+					value: `${preset.id}:${expert.id}`,
+					label: `${t(preset.titleKey)} · ${expert.name}`,
+				});
+			}
+		}
+		return options;
+	}, [current, t]);
+
+	/** 选中专家团模板：回填名称/描述/指示正文（均可继续手动改） */
+	const applySubagentTemplate = (value: string) => {
+		if (current.kind !== 'subagent' || !value) return;
+		const [presetId, expertId] = value.split(':');
+		const preset = TEAM_PRESET_LIBRARY.find((p) => p.id === presetId);
+		const expert: TeamPresetExpertTemplate | undefined = preset?.experts.find((e) => e.id === expertId);
+		if (!preset || !expert) return;
+		// info 名称仍为默认占位时才用模板名替换，用户已命名则保留
+		const isPlaceholderName = !current.draft.name.trim() || current.draft.name === '新 Subagent';
+		onDraftChange({
+			...current,
+			draft: {
+				...current.draft,
+				name: isPlaceholderName ? expert.name : current.draft.name,
+				description: expert.summary,
+				instructions: expert.systemPrompt,
+			},
+		});
+	};
+
 	return (
 		<SettingsOverlayDrawer open title={title} width={520} onClose={onClose}>
 			{state.kind === 'rule' ? (
@@ -144,6 +186,20 @@ export function SettingsAgentItemDrawer({
 
 			{state.kind === 'subagent' ? (
 				<>
+					{subagentTemplateOptions.length > 0 ? (
+						<label className="ref-settings-field ref-settings-field--compact">
+							<span>{t('agentSettings.subTemplateQuickAdd')}</span>
+							<VoidSelect
+								value=""
+								onChange={applySubagentTemplate}
+								options={[
+									{ value: '', label: t('agentSettings.subTemplatePickPlaceholder') },
+									...subagentTemplateOptions,
+								]}
+							/>
+							<small className="ref-settings-field-hint">{t('agentSettings.subTemplateQuickAddHint')}</small>
+						</label>
+					) : null}
 					<label className="ref-settings-field ref-settings-field--compact">
 						<span>{t('agentSettings.subNameAria')}</span>
 						<input

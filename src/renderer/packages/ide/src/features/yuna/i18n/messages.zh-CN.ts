@@ -5697,6 +5697,9 @@ export const messagesZhCN: Record<string, string> = {
   'agentSettings.subInstrPh': '该角色应遵守的行为与输出要求…',
   'agentSettings.subEmpty': '还没有 Subagent。可为专注任务创建子角色说明。',
   'agentSettings.newSub': '新建 Subagent',
+  'agentSettings.subTemplateQuickAdd': '从内置专家团模板添加',
+  'agentSettings.subTemplateQuickAddHint': '选择后自动填充名称、描述与指令，均可继续修改。',
+  'agentSettings.subTemplatePickPlaceholder': '选择专家模板…',
   'agentSettings.cmdTitle': 'Commands',
   'agentSettings.cmdInfo': '/slash 展开为模板',
   'agentSettings.cmdDesc':
