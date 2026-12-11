@@ -1,9 +1,18 @@
-import React, { memo, useCallback, useMemo, useState } from 'react';
-import { Col, Empty, Row, Spin } from 'antd';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Empty, Spin } from 'antd';
 import styled from 'styled-components';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { useDebouncedCallback } from 'use-debounce';
 import { DesktopWallpaperModel } from '../consts/types';
 import { WallpaperCard } from './WallpaperCard';
-import { InfiniteScroll } from '../../../../../../../../../components/InfiniteScroll';
+import { useWallpaperAssignPlayVideo } from '../../../../../../../../videoDesktop/apis/control';
+import { useWallpaperMediaConfigContext } from '../../../../../../../providers/useWallpaperMediaConfig';
+import {
+  GRID_PADDING_X,
+  ROW_ESTIMATE_HEIGHT,
+  ROW_GAP,
+  resolveGridColumns,
+} from '../utils/gridLayout';
 
 interface WallpaperGridProps {
   wallpapers: DesktopWallpaperModel[];
@@ -11,27 +20,92 @@ interface WallpaperGridProps {
   selectedId: string;
 }
 
-/** 壁纸网格组件，使用 memo 避免父组件状态变化时不必要的重渲染 */
+/** 虚拟行上下预渲染数量（兼顾顺滑与内存） */
+const OVERSCAN_ROWS = 4;
+/** 切换壁纸防抖延迟（与既有交互一致，避免重复提交） */
+const ASSIGN_DEBOUNCE_MS = 300;
+
+/** 壁纸网格：行虚拟化，仅挂载可视区域附近的卡片，避免大数据量下 DOM 膨胀拖慢滚动 */
 export const WallpaperGrid = memo(function WallpaperGrid({
   wallpapers,
   loading,
   selectedId,
 }: WallpaperGridProps) {
-  const [displayCount, setDisplayCount] = useState(() =>
-    window.innerWidth >= 2560 ? 12 : 8,
+  /** 滚动容器（同时作为虚拟滚动测量基准） */
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  /** 当前列数（按容器可用宽度自适应） */
+  const [columns, setColumns] = useState<number>(() =>
+    resolveGridColumns(typeof window === 'undefined' ? 1200 : window.innerWidth),
   );
 
-  // info 当前可见壁纸
-  const visibleWallpapers = useMemo(() => {
-    return wallpapers.slice(0, displayCount);
-  }, [wallpapers, displayCount]);
+  /** 壁纸窗口标识（切换投放请求需要） */
+  const { wallpaperId } = useWallpaperMediaConfigContext();
+  /** 投放切换请求（上移到网格层，避免每张卡各持一个请求 hook） */
+  const [, assignPlayVideoFetch] = useWallpaperAssignPlayVideo();
 
-  // info 加载更多壁纸
-  const loadMore = useCallback(() => {
-    setDisplayCount((prev) => Math.min(prev + 20, wallpapers.length));
-  }, [wallpapers.length]);
+  /** 统一防抖的投放切换（整个网格只保留一个计时器） */
+  const assignPlayDebounced = useDebouncedCallback(
+    useCallback(
+      async (videoId: number, listId: string) => {
+        await assignPlayVideoFetch({
+          data: {
+            wallpaperWindowId: wallpaperId,
+            videoId,
+            wallpaperPlayerListPattern: listId !== 'all' ? +listId : undefined,
+          },
+        });
+      },
+      [assignPlayVideoFetch, wallpaperId],
+    ),
+    ASSIGN_DEBOUNCE_MS,
+    { leading: false, trailing: true },
+  );
 
-  const hasMore = displayCount < wallpapers.length;
+  /** 点击卡片切换壁纸（携带当前页签） */
+  const handleSelect = useCallback(
+    (videoId: number) => {
+      assignPlayDebounced(videoId, selectedId);
+    },
+    [assignPlayDebounced, selectedId],
+  );
+
+  /** 按容器宽度计算列数：内嵌窗口可缩放，容器宽度比窗口宽度更准确 */
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      return undefined;
+    }
+    /** 依据容器可用宽度刷新列数 */
+    const updateColumns = () => {
+      const width = el.clientWidth - GRID_PADDING_X * 2;
+      setColumns(resolveGridColumns(width));
+    };
+    updateColumns();
+    const observer = new ResizeObserver(updateColumns);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  /** 虚拟行数量（按列数切分；列数下限 1） */
+  const rowCount = Math.ceil(wallpapers.length / Math.max(1, columns));
+
+  /** 行虚拟器：只挂载可视区域附近的若干行 */
+  const rowVirtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_ESTIMATE_HEIGHT,
+    overscan: OVERSCAN_ROWS,
+  });
+
+  /** 页签变化时回到顶部 */
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [selectedId]);
+
+  /** 列数变化时重新测量行高（列宽变化会影响卡片高度基准） */
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [columns, rowVirtualizer]);
 
   if (loading) {
     return (
@@ -54,28 +128,31 @@ export const WallpaperGrid = memo(function WallpaperGrid({
   }
 
   return (
-    <GridScroll id="scrollableDiv">
-      <Row gutter={[24, 24]}>
-        {visibleWallpapers.map((wallpaper) => (
-          <Col
-            xs={24}
-            sm={12}
-            md={8}
-            lg={6}
-            xl={6}
-            xxl={4}
-            key={wallpaper.id}
-          >
-            <WallpaperCard selectedTabId={selectedId} wallpaper={wallpaper} />
-          </Col>
-        ))}
-      </Row>
-      <InfiniteScroll
-        loadMore={loadMore}
-        hasMore={hasMore}
-        loader={<ScrollMessage><Spin /> 加载更多...</ScrollMessage>}
-        endMessage={<ScrollMessage>已经到底了</ScrollMessage>}
-      />
+    <GridScroll ref={scrollRef} id="scrollableDiv">
+      <VirtualCanvas $height={rowVirtualizer.getTotalSize()}>
+        {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+          const start = virtualRow.index * columns;
+          const rowItems = wallpapers.slice(start, start + columns);
+          return (
+            <VirtualRow
+              key={virtualRow.index}
+              data-index={virtualRow.index}
+              ref={rowVirtualizer.measureElement}
+              $offset={virtualRow.start}
+            >
+              <RowGrid $columns={columns} $gap={ROW_GAP}>
+                {rowItems.map((wallpaper) => (
+                  <WallpaperCard
+                    key={wallpaper.id}
+                    wallpaper={wallpaper}
+                    onSelect={handleSelect}
+                  />
+                ))}
+              </RowGrid>
+            </VirtualRow>
+          );
+        })}
+      </VirtualCanvas>
     </GridScroll>
   );
 });
@@ -96,11 +173,31 @@ const GridScroll = styled.div`
   width: 100%;
   height: 100%;
   overflow-y: auto;
-  padding: 0 24px 24px;
+  overscroll-behavior: contain;
+  padding: 0 ${GRID_PADDING_X}px ${GRID_PADDING_X}px;
 `;
 
-const ScrollMessage = styled.div`
-  padding: 20px;
-  color: var(--theme-window-text-secondary);
-  text-align: center;
+/** 虚拟滚动画布：撑起总高度，内部绝对定位虚拟行 */
+const VirtualCanvas = styled.div<{ $height: number }>`
+  position: relative;
+  width: 100%;
+  height: ${({ $height }) => $height}px;
+`;
+
+/** 虚拟行：绝对定位 + transform 平移，配合 measureElement 校正行高 */
+const VirtualRow = styled.div<{ $offset: number }>`
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  transform: translateY(${({ $offset }) => $offset}px);
+`;
+
+/** 行内网格：按列数均分，底部留出行间距 */
+const RowGrid = styled.div<{ $columns: number; $gap: number }>`
+  display: grid;
+  grid-template-columns: repeat(${({ $columns }) => $columns}, minmax(0, 1fr));
+  column-gap: ${({ $gap }) => $gap}px;
+  padding-bottom: ${({ $gap }) => $gap}px;
+  contain: layout paint;
 `;
