@@ -125,9 +125,11 @@ export async function runCordisToolExecuteAround(params: {
       await ctx.waterfall('tools/execute', params.exec, next),
     );
   } catch (error) {
-    // info 监听器缺陷不阻断工具调用：记录后回退工具本体
+    // info 监听器缺陷不阻断工具调用：记录（保留堆栈）后回退工具本体
     aiLogger.warn(
-      `[cordis] tools/execute listener failed: ${error instanceof Error ? error.message : String(error)}`,
+      `[cordis] tools/execute listener failed: ${
+        error instanceof Error ? error.stack ?? error.message : String(error)
+      }`,
     );
     outcome = await next();
   }

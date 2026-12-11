@@ -17,6 +17,7 @@ import {
   buildHookContextScopeKey,
   enqueueHookAdditionalContext,
 } from '../../../hooks/hookContextCore';
+import { aiLogger } from '../../../../../logger';
 
 /** DSH 会话事件（type + data） */
 interface DshSessionEvent {
@@ -236,6 +237,8 @@ const agentFacades = new Map<string, DshAgentFacade>();
  * @returns 代理门面
  */
 function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFacade {
+  /** 本代理注册的清理回调（effect 语义：dispose 时统一执行） */
+  const disposers = new Set<() => void>();
   return {
     id: threadId,
     session: {
@@ -256,8 +259,68 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
       deliverer('inject', readMessageText(message));
     },
     status: 'idle',
-    // info 最小 cordis 上下文占位：插件常读 agent.ctx.tools，字段存在但值可为 undefined
-    ctx: { tools: undefined },
+    // info 代理作用域上下文的最小兼容面：插件常用的 effect/on/get/logger 必须有实现，
+    // info 否则在 agent/created 等监听器里直接抛 TypeError（存储型插件尤其依赖 effect 注册清理）
+    ctx: {
+      tools: undefined,
+      /**
+       * cordis 语义：执行回调并收集其返回的清理函数（dispose 时统一调用）
+       *
+       * @param callback 注册回调
+       * @returns 取消本次注册的函数
+       */
+      effect: (callback: () => unknown): (() => void) => {
+        if (typeof callback !== 'function') {
+          return () => undefined;
+        }
+        let cleanup: (() => void) | undefined;
+        try {
+          const returned = callback();
+          if (typeof returned === 'function') {
+            cleanup = returned as () => void;
+          }
+        } catch {
+          // info 插件回调缺陷不影响宿主：注册失败按无清理处理
+        }
+        const disposer = (): void => {
+          if (!cleanup) {
+            return;
+          }
+          const run = cleanup;
+          cleanup = undefined;
+          try {
+            run();
+          } catch {
+            // info 清理回调异常一律吞掉
+          }
+        };
+        disposers.add(disposer);
+        return () => {
+          disposers.delete(disposer);
+          disposer();
+        };
+      },
+      /**
+       * 代理作用域事件注册（宿主暂无独立 agent scope，返回可用的 no-op 取消函数）
+       *
+       * @returns 取消注册函数
+       */
+      on: (): (() => void) => () => undefined,
+      /**
+       * cordis 服务读取（未挂载的服务按 undefined 返回）
+       *
+       * @returns undefined
+       */
+      get: (): undefined => undefined,
+      logger: aiLogger,
+      /** 清理回调集合（dispose 时由宿主统一执行） */
+      dispose: (): void => {
+        for (const disposer of [...disposers].reverse()) {
+          disposer();
+        }
+        disposers.clear();
+      },
+    },
   };
 }
 
@@ -301,6 +364,16 @@ export function setDshAgentFacadeStatus(threadId: string, status: DshAgentStatus
  * @param threadId 会话线程 id
  */
 export function disposeDshAgentFacade(threadId: string): void {
+  const facade = agentFacades.get(threadId);
+  // info 先执行插件注册的清理回调（effect 语义），再移除门面
+  const dispose = (facade?.ctx as { dispose?: () => void } | undefined)?.dispose;
+  if (typeof dispose === 'function') {
+    try {
+      dispose();
+    } catch {
+      // info 插件清理缺陷不影响门面销毁
+    }
+  }
   agentFacades.delete(threadId);
 }
 
