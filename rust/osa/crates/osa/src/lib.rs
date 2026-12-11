@@ -28,6 +28,7 @@ pub mod consolidate;
 pub mod dialect;
 pub mod dm;
 pub mod docs;
+pub mod ide_bridge;
 pub mod dsml;
 pub mod events;
 pub mod generation;

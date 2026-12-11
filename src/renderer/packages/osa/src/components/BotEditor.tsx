@@ -16,6 +16,7 @@ import { AvatarImageTools, botPrompt } from './AvatarTools'
 import { useBack } from '../swipe'
 import { isEnter } from '../keys'
 import PanelTabs from './PanelTabs'
+import WorkspacePicker from './WorkspacePicker'
 
 // 新建 Bot：从模板装（带好技能和定时任务），或者空白的：只问名字和头像，职责在第一条消息里交代
 export function NewBotDialog({ onClose }: { onClose: () => void }) {
@@ -26,6 +27,7 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
   const [preview, setPreview] = useState<TemplatePreview | null>(null)
   const [name, setName] = useState('')
   const [avatar, setAvatar] = useState<Avatar>({ shape: shapes[count % shapes.length], color: colors[(count + 2) % colors.length] })
+  const [workspaces, setWorkspaces] = useState<{ path: string; name: string }[]>([])
   const [err, setErr] = useState('')
   const done = async (b: Bot) => { await refreshLists(); openChat(b.chat_id); onClose() }
   const root = useRef<HTMLDivElement>(null)
@@ -33,7 +35,7 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
   useBack(() => preview ? setPreview(null) : setMode('pick'), undefined, !!preview || mode === 'blank')   // 上一步
 
   const create = async () => {
-    try { await done(await api('/osa/api/bots', { method: 'POST', body: { name: name.trim() || t('新 Bot'), avatar } })) }
+    try { await done(await api('/osa/api/bots', { method: 'POST', body: { name: name.trim() || t('新 Bot'), avatar, instructions: '', workspaces: workspaces.map(w => w.path) } })) }
     catch (e) { setErr((e as Error).message) }
   }
 
@@ -51,6 +53,7 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
             <AvatarPicker avatar={avatar} onChange={setAvatar} prompt={botPrompt(name)} />
             <label className="field">{t('名字')}<input autoFocus value={name} maxLength={40} placeholder={t('例如：Scout、研究员、邮件管家')}
               onChange={e => setName(e.target.value)} onKeyDown={e => isEnter(e) && create()} /></label>
+            <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} /></label>
             <p className="muted small">{t('建好之后，在第一条消息里告诉它要做什么工作。')}</p>
             {err && <div className="error-line">{err}</div>}
             <div className="modal-actions"><button className="btn" onClick={() => setMode('pick')}><Icon name="arrow-left" size={16} className="lead" />{t('从模板选')}</button>
@@ -114,13 +117,16 @@ function BotPanelInner({ bot, tasks, onClose }: { bot: Bot; tasks: Task[]; onClo
   const [name, setName] = useState(bot.name)
   const [instr, setInstr] = useState(bot.instructions)
   const [avatar, setAvatar] = useState(bot.avatar)
+  const [workspaces, setWorkspaces] = useState<{ path: string; name: string }[]>(bot.workspaces || [])
   const [editAvatar, setEditAvatar] = useState(false)
   const [msg, setMsg] = useState('')
   const dirty = name !== bot.name || instr !== bot.instructions || JSON.stringify(avatar) !== JSON.stringify(bot.avatar)
+    || JSON.stringify(workspaces.map(w => w.path)) !== JSON.stringify((bot.workspaces || []).map(w => w.path))
   const running = tasks.filter(x => x.status === 'running')
 
   const save = async () => {
-    await api(`/osa/api/bots/${bot.id}`, { method: 'PATCH', body: { name, instructions: instr, avatar } })
+    await api(`/osa/api/bots/${bot.id}`, { method: 'PATCH', body: { name, instructions: instr, avatar, workspaces: workspaces.map(w => w.path) } })
+    await refreshLists()
     setMsg(t('已保存')); setEditAvatar(false); setTimeout(() => setMsg(''), 1500)
   }
   const del = async () => {
@@ -136,6 +142,7 @@ function BotPanelInner({ bot, tasks, onClose }: { bot: Bot; tasks: Task[]; onClo
         <label className="field">{t('职责与要求')}
           <textarea rows={5} value={instr} placeholder={t('可以留空，直接在对话里交代。这里写的内容每次都会告诉 Bot。')} onChange={e => setInstr(e.target.value)} />
         </label>
+        <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} /></label>
         <div className="row-actions">
           <button className="btn primary" disabled={!dirty} onClick={save}>{t('保存')}</button>
           {msg && <span className="muted small">{msg}</span>}

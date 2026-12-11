@@ -267,9 +267,22 @@ pub fn parse(text: &str, lang: Option<&str>) -> Result<Value, String> {
             uniq.push(a);
         }
     }
+    // 工作区：本地路径列表，只在安装时给 Bot 预绑（用户安装时还能改）。不进 en（路径不该翻译/分享）
+    let mut ws: Vec<String> = vec![];
+    for x in t["workspaces"].as_array().cloned().unwrap_or_default() {
+        if let Some(p) = x.as_str() {
+            let n = bots::normalize_path(p);
+            if !n.is_empty() && !ws.contains(&n) {
+                ws.push(n);
+            }
+        }
+    }
+    if ws.len() > 20 {
+        return Err(t!("workspaces 最多 {n} 个路径", n = 20));
+    }
     let desc = s_of(&t["description"]).split_whitespace().collect::<Vec<_>>().join(" ");
     Ok(json!({"name": name, "description": py::head(&desc, 300), "avatar": avatar, "instructions": instructions,
-        "apps": uniq, "skills": out_skills, "routines": out_routines}))
+        "apps": uniq, "skills": out_skills, "routines": out_routines, "workspaces": ws}))
 }
 
 /// 给安装前的预览用：应用连没连、定时任务什么时候跑
@@ -505,6 +518,11 @@ pub fn install(t: &Value, enable_routines: bool, name: &str) -> Result<Value, St
     )?;
     let bid = b["id"].as_i64().unwrap_or(0);
     let r: Result<(), String> = (|| {
+        // 工作区绑定：模板带了就绑；路径已不存在时安装失败（整单回滚），提示用户解掉再装
+        let paths: Vec<String> = t["workspaces"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        if !paths.is_empty() {
+            bots::set_workspaces(bid, &paths)?;
+        }
         for s in t["skills"].as_array().cloned().unwrap_or_default() {
             let files = if py::truthy(&s["files"]) { s["files"].clone() } else { json!({}) };
             skills::save_full(

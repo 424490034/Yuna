@@ -26,6 +26,7 @@ import {
 	type TerminalSessionScopeView,
 } from './terminalSessionScopeCore';
 import { selectOrphanTerminalSessionIds } from './terminalSessionReapCore';
+import { selectIdleTerminalSessionIds } from './terminalIdleReapCore';
 import { buildNonInteractiveEnv } from './nonInteractiveEnvCore';
 import {
 	createTerminalLifecycle,
@@ -129,6 +130,8 @@ type Session = {
 	lifecycle: TerminalSessionLifecycle;
 	/** 一次性命令会话：退出后进入 detached 输出保留窗口 */
 	detachedOnExit: boolean;
+	/** 最近活动时间（epoch 毫秒；输出/写入/订阅变化时刷新；空闲回收判定源） */
+	lastActivity: number;
 	/** 收尾定时器（强杀升级 / 延迟释放与硬截止） */
 	teardownTimers: {
 		escalation: NodeJS.Timeout | null;
@@ -138,6 +141,9 @@ type Session = {
 
 // 全部活跃会话表
 const sessions = new Map<string, Session>();
+
+/** 空闲回收周期扫描定时器（会话表为空时停摆，首会话创建时重启） */
+let idleReapTimer: NodeJS.Timeout | null = null;
 
 // 向 webContents 安全发送消息，销毁或异常时静默忽略
 function safeSend(contents: WebContents, channel: string, ...args: unknown[]): void {
@@ -499,11 +505,15 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		ownerWinId: opts.ownerWinId ?? null,
 		lifecycle: createTerminalLifecycle(),
 		detachedOnExit: false,
+		lastActivity: Date.now(),
 		teardownTimers: { escalation: null, dispose: null },
 	};
 	sessions.set(id, session);
+	// info 首会话/新会话即确保空闲回收扫描在跑
+	scheduleIdleReapTimer();
 	proc.onData((data) => {
 		session.seq += 1;
+		session.lastActivity = Date.now();
 		appendBuffer(session, data);
 		const authPrompt = maybeHandleAuthPrompt(session, data);
 		queueDataBroadcast(session, data);
@@ -557,6 +567,7 @@ export function writeTerminalSession(id: string, data: string): boolean {
 	}
 	try {
 		resetSessionAuthPromptState(s);
+		s.lastActivity = Date.now();
 		s.pty.write(data);
 		return true;
 	} catch {
@@ -664,6 +675,67 @@ export function reapIdleTerminalSessions(aliveWinIds?: ReadonlySet<string>): num
 	return killed;
 }
 
+/** 空闲回收默认阈值（毫秒）：用户设置「终端会话空闲回收」默认 10 分钟 */
+export const TERMINAL_IDLE_REAP_DEFAULT_MS = 10 * 60 * 1000;
+
+/**
+ * 读取空闲回收阈值（毫秒）：terminal.idleReapMinutes（复用 terminalSettingsCore 同一归一）。
+ * 0 或负数表示禁用空闲回收。
+ */
+function readIdleReapMs(): number {
+	try {
+		// info 惰性 require：settingsRpc 携带主进程完整启动链，静态引入会拖垮纯 Node 测试环境
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const { readTerminalSettings } = require('./terminalSettingsCore') as {
+			readTerminalSettings: () => { idleReapMinutes: number };
+		};
+		return readTerminalSettings().idleReapMinutes * 60 * 1000;
+	} catch {
+		/* 设置不可读时用默认值 */
+	}
+	return TERMINAL_IDLE_REAP_DEFAULT_MS;
+}
+
+/** 周期扫描：按设置阈值回收无订阅者的空闲会话；无会话时停摆 */
+function idleReapTick(): void {
+	idleReapTimer = null;
+	if (sessions.size === 0) {
+		return;
+	}
+	const idleMs = readIdleReapMs();
+	if (idleMs > 0) {
+		const views = [...sessions.values()].map((s) => ({
+			id: s.id,
+			subscribers: s.subscribers,
+			origin: s.origin,
+			ownerWinId: s.ownerWinId,
+			lastActivity: s.lastActivity,
+		}));
+		const idleIds = selectIdleTerminalSessionIds(views, idleMs, Date.now());
+		for (const id of idleIds) {
+			killTerminalSession(id);
+		}
+	}
+	scheduleIdleReapTimer();
+}
+
+/**
+ * 安排下一次空闲扫描（unref 不阻止退出）。
+ * 间隔取阈值 1/4（夹取 5s~60s）：会话创建后 shell 启动输出会刷新 lastActivity，
+ * 若扫描间隔等于阈值，首个 tick 常差几十毫秒未达阈值而整体延后一个周期。
+ */
+function scheduleIdleReapTimer(): void {
+	if (idleReapTimer) {
+		return;
+	}
+	if (sessions.size === 0) {
+		return;
+	}
+	const idleMs = Math.max(readIdleReapMs(), 0);
+	const interval = idleMs > 0 ? Math.min(Math.max(Math.floor(idleMs / 4), 5_000), 60_000) : 60_000;
+	idleReapTimer = scheduleUnrefTimer(idleReapTick, interval);
+}
+
 // 列出全部会话信息；传入 ownerWinId 时按窗口过滤（仅 agent 会话与归属窗口会话可见）
 export function listTerminalSessions(
 	filter?: { ownerWinId?: string },
@@ -751,6 +823,7 @@ export function subscribeToSession(id: string, contents: WebContents): TerminalB
 		return null;
 	}
 	s.subscribers.add(contents);
+	s.lastActivity = Date.now();
 	if (!destroyedHandlersByContents.has(contents)) {
 		const cleanup = () => {
 			for (const session of sessions.values()) {

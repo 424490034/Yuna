@@ -174,6 +174,14 @@ fn is_public(path: &str) -> bool {
         || PUBLIC_PREFIXES.iter().any(|p| path.starts_with(p))
 }
 
+/// 宿主（IDE 主进程）调桥接口的令牌豁免：OSA_IDE_BRIDGE_TOKEN 注入后，
+/// 带对得上的 x-osa-bridge 头的 /api/workspaces/bindings 不用登录（宿主没有 osa 的登录 cookie）
+fn bridge_ok(path: &str, h: &HeaderMap) -> bool {
+    path == "/api/workspaces/bindings"
+        && crate::ide_bridge::available()
+        && h.get("x-osa-bridge").and_then(|v| v.to_str().ok()).is_some_and(|t| t == crate::ide_bridge::token())
+}
+
 fn safe_next(n: Option<&str>) -> String {
     let n = n.filter(|s| !s.is_empty()).unwrap_or("/");
     if !n.starts_with('/') || n.starts_with("//") || n.contains('\\') || n.starts_with("/login") { "/".into() } else { n.to_string() }
@@ -235,7 +243,7 @@ pub async fn middleware(req: Request, next: Next) -> Response {
         }
         return next.run(req).await;
     }
-    if is_public(&path) {
+    if is_public(&path) || bridge_ok(&path, &h) {
         return next.run(req).await;
     }
     let exp = check_token(cookies(&h).get(&*COOKIE).map(|s| s.as_str()));

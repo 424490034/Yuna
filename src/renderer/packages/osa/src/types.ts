@@ -1,8 +1,11 @@
 // image：自己的头像图片（/avatars/…，上传的或 AI 画的）。有图片时显示图片，形状和颜色留着备用
 export type Avatar = { shape: string; color: string; image?: string }
+// 助手绑定的工作区（开发助手用）：path 是绝对路径，name 是目录名
+export type BotWorkspace = { path: string; name: string }
 export type Bot = {
   id: number; name: string; avatar: Avatar; instructions: string
   is_primary: boolean; created: number; chat_id: number
+  workspaces?: BotWorkspace[]   // 绑定的工作区；旧版服务没有这一项
 }
 export type Chat = {
   id: number; kind: 'direct' | 'group'; title: string; bot_ids: number[]

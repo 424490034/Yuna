@@ -493,8 +493,13 @@ impl Router {
             if let Some(m) = bots::get(i) {
                 let ins = m["instructions"].as_str().unwrap_or("");
                 let role = py::head(&(if ins.is_empty() { "职责没写明，看群里的对话" } else { ins }).replace('\n', " "), 120);
+                // 成员绑定的工作区（开发助手团队）：写进成员介绍，协调者好按人派活
+                let ws: Vec<String> = m["workspaces"].as_array()
+                    .map(|a| a.iter().filter_map(|w| w["name"].as_str().filter(|n| !n.is_empty()).or(w["path"].as_str()).map(String::from)).collect())
+                    .unwrap_or_default();
+                let ws_s = if ws.is_empty() { String::new() } else { format!("（工作区：{}）", ws.join("、")) };
                 lines.push(format!(
-                    "- {}{}{}：{role}",
+                    "- {}{}{}{ws_s}：{role}",
                     py::str_of(&m["name"]),
                     if i == self.bot_id { "（你）" } else { "" },
                     if Some(i) == lead_id { "（协调者）" } else { "" }

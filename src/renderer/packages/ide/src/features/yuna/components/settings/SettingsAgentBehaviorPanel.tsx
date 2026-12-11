@@ -21,6 +21,7 @@ import {
 import { AgentNumericInputField } from './AgentNumericSettingField';
 import { AgentNumericSelectField } from './AgentNumericSelectField';
 import { SettingsGitAutofetchCard } from './SettingsGitAutofetchCard';
+import { SettingsTerminalCard } from './SettingsTerminalCard';
 import { ScmSettingsSection } from './ScmSettingsSection';
 import { SettingsCostGateCard } from './SettingsCostGateCard';
 import { SettingsBlobExternalizationCard } from './SettingsBlobExternalizationCard';
@@ -1013,6 +1014,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 
 			{/* Git 自动抓取：后台行为类设置，与执行策略同页 */}
 			<SettingsGitAutofetchCard workspaceOpen={workspaceOpen} />
+
+			{/* 终端：会话空闲回收（SA 委派终端不再随面板关闭立即丢失） */}
+			<SettingsTerminalCard />
 
 			{/* 源代码管理：视图、提交输入与提交行为偏好 */}
 			<ScmSettingsSection />

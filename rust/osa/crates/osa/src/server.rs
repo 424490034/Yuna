@@ -186,8 +186,17 @@ pub fn apps_out(h: &HeaderMap) -> Vec<(&'static str, Value)> {
 
 async fn create_bot(Body(d): Body) -> Res {
     let b = bots::create(d["name"].as_str().unwrap_or(""), &d["avatar"], d["instructions"].as_str().unwrap_or(""), false)?;
+    // 建的时候就可以绑工作区（开发助手）。绑定失败不回滚建 Bot：名字头像已生效，报错让用户在详情里改
+    if let Some(ws) = d.get("workspaces").filter(|v| v.is_array()) {
+        let paths: Vec<String> = ws.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        if !paths.is_empty() {
+            if let Err(e) = bots::set_workspaces(b["id"].as_i64().unwrap_or(0), &paths) {
+                return Err(ApiError::bad(e));
+            }
+        }
+    }
     broadcast(json!({"type": "bots_changed"}));
-    ok(b)
+    ok(bots::get(b["id"].as_i64().unwrap_or(0)).unwrap_or(b))
 }
 
 async fn update_bot(Path(bot_id): Path<i64>, Body(d): Body) -> Res {
@@ -203,6 +212,29 @@ async fn make_primary(Path(bot_id): Path<i64>) -> Res {
     bots::set_primary(bot_id);
     broadcast(json!({"type": "bots_changed"}));
     ok(json!({"ok": true}))
+}
+
+/// 一个 Bot 的工作区绑定列表
+async fn bot_workspaces(Path(bot_id): Path<i64>) -> Res {
+    if bots::get(bot_id).is_none() {
+        return Err(ApiError::not_found(t!("没有这个 Bot")));
+    }
+    ok(json!({ "workspaces": bots::workspaces_of(bot_id) }))
+}
+
+/// 整组替换一个 Bot 的工作区绑定：{"paths": ["D:\\proj\\a", ...]}
+async fn set_bot_workspaces(Path(bot_id): Path<i64>, Body(d): Body) -> Res {
+    let paths: Vec<String> =
+        d["paths"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let ws = bots::set_workspaces(bot_id, &paths)?;
+    broadcast(json!({"type": "bots_changed"}));
+    ok(json!({ "workspaces": ws }))
+}
+
+/// 反查：某个路径被哪些助手绑定（IDE 删除保护用）。?path=D:\proj\a
+async fn workspace_bindings(q: Q) -> Res {
+    let path = q.0.get("path").cloned().unwrap_or_default();
+    ok(json!({ "bots": bots::bots_of_workspace(&path) }))
 }
 
 async fn delete_bot(Path(bot_id): Path<i64>) -> Res {
@@ -529,6 +561,8 @@ pub fn app() -> Router {
         .route("/api/bots", post(create_bot))
         .route("/api/bots/{bot_id}", patch(update_bot).delete(delete_bot))
         .route("/api/bots/{bot_id}/primary", post(make_primary))
+        .route("/api/bots/{bot_id}/workspaces", get(bot_workspaces).put(set_bot_workspaces))
+        .route("/api/workspaces/bindings", get(workspace_bindings))
         .route("/api/chats/{chat_id}/messages", get(messages))
         .route("/api/chats/{chat_id}/seen", post(chat_seen))
         .route("/api/chats/{chat_id}/threads", get(list_threads).post(open_thread))
