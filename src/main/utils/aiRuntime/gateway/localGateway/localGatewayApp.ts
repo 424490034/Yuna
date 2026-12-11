@@ -7,7 +7,6 @@ import { Elysia } from 'elysia';
 
 import {
   collectLocalModelGatewayModelIds,
-  formatLocalGatewayModelAddress,
   isLocalModelGatewayFailoverStatus,
   normalizeLocalModelGatewayRequestedModel,
   parseLocalGatewayModelAddress,
@@ -146,34 +145,38 @@ function buildRouteErrorResponse(
 }
 
 // info 构造模型列表响应
-// info id 为 providerId:modelId 地址形态（外部客户端原样回传即可锁定供应商路由；
-// info display_name 保留裸模型展示名便于人工识别）
+// info id 为裸模型名（客户端原样回传走裸名路由：按供应商优先级 + 锚定粘性 + 降级；
+// info 显式构造 providerId:modelId 地址仍可锁定单一供应商）。
+// info 多供应商声明同名模型时去重（同一裸名无论哪个供应商服务，回传行为一致）；
+// info owned_by 标记首个声明该模型的供应商 id 供排障。
 function buildModelsResponse(
   protocol: LocalModelGatewayProtocol,
   providers: readonly LocalModelGatewayProviderBinding[],
 ) {
-  // info 地址型条目按（供应商声明顺序 × 模型声明顺序）展开
-  const entries = providers.flatMap((provider) =>
-    provider.models.map((model) => ({
-      address: formatLocalGatewayModelAddress(provider.providerId, model.modelId),
-      modelLabel: model.modelLabel,
-    })),
-  );
+  // info 条目按（供应商声明顺序 × 模型声明顺序）展开，裸名去重
+  const entries = new Map<string, { modelLabel: string; owner: string }>();
+  for (const provider of providers) {
+    for (const model of provider.models) {
+      if (!entries.has(model.modelId)) {
+        entries.set(model.modelId, { modelLabel: model.modelLabel, owner: provider.providerId });
+      }
+    }
+  }
   if (protocol === 'gemini') {
     return {
-      models: entries.map((entry) => ({
-        name: `models/${entry.address}`,
+      models: [...entries.entries()].map(([modelId, entry]) => ({
+        name: `models/${modelId}`,
         displayName: entry.modelLabel,
       })),
     };
   }
   return {
     object: 'list',
-    data: entries.map((entry) => ({
-      id: entry.address,
+    data: [...entries.entries()].map(([modelId, entry]) => ({
+      id: modelId,
       object: 'model',
       created: Math.floor(Date.now() / 1000),
-      owned_by: 'yuna',
+      owned_by: entry.owner,
       display_name: entry.modelLabel,
     })),
   };
@@ -525,12 +528,10 @@ export function buildPinnedGatewayApp(options: PinnedGatewayAppOptions) {
     .get('/', () => ({
       name: 'Yuna Local Model Gateway',
       protocol: options.protocol,
-      // info 地址型模型列表（providerId:modelId），与 /v1/models 口径一致
-      models: options.providers.flatMap((provider) =>
-        provider.models.map((model) =>
-          formatLocalGatewayModelAddress(provider.providerId, model.modelId),
-        ),
-      ),
+      // info 裸模型名列表（与 /v1/models 口径一致；显式 providerId:modelId 地址仍可锁定路由）
+      models: [...new Set(options.providers.flatMap((provider) =>
+        provider.models.map((model) => model.modelId),
+      ))],
     }))
     .use(buildProtocolApi(options));
 }

@@ -319,8 +319,8 @@ function buildMultiProviderApp() {
 }
 
 describe('本地模型网关模型列表与地址路由', () => {
-  // info /v1/models 返回地址型 id（providerId:modelId），外部客户端原样回传即可锁定供应商
-  it('模型列表返回 providerId:modelId 地址型 id', async () => {
+  // info /v1/models 返回裸模型名（客户端原样回传走裸名路由：优先级锚定 + 降级）
+  it('模型列表返回裸模型名（同名去重）', async () => {
     const app = buildMultiProviderApp();
     const response = await app.handle(
       new Request('http://127.0.0.1:23400/v1/models', {
@@ -329,13 +329,40 @@ describe('本地模型网关模型列表与地址路由', () => {
     );
     expect(response.status).toBe(200);
     const json = (await response.json()) as {
-      data: Array<{ id: string; display_name?: string }>;
+      data: Array<{ id: string; display_name?: string; owned_by?: string }>;
     };
-    expect(json.data.map((item) => item.id)).toEqual(['high:glm-5', 'low:glm-5']);
+    // info 两个供应商声明同名模型：裸名去重只出一个，owned_by 记首个声明供应商
+    expect(json.data.map((item) => item.id)).toEqual(['glm-5']);
     expect(json.data[0].display_name).toBe('GLM-5');
+    expect(json.data[0].owned_by).toBe('high');
   });
 
-  // info 地址型 model 锁定供应商路由（优先级低也按锁定走）
+  // info 裸名 model 走锚定/优先级路由（不锁定供应商）
+  it('裸名 model 按优先级路由', async () => {
+    mockStreamParts.push(
+      { type: 'text-delta', text: 'ok' },
+      { type: 'finish', finishReason: 'stop', totalUsage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } },
+    );
+    const app = buildMultiProviderApp();
+    const response = await app.handle(
+      new Request('http://127.0.0.1:23400/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${API_KEY}`,
+        },
+        body: JSON.stringify({ model: 'glm-5', messages: [{ role: 'user', content: 'hi' }] }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const { resolveGatewayModelAddressCached } = (jest.requireMock(
+      '../../utils/modelAddressCache',
+    ) as { resolveGatewayModelAddressCached: jest.Mock });
+    // info 上游按优先级最高的供应商解析（high）
+    expect(resolveGatewayModelAddressCached).toHaveBeenCalledWith('high:glm-5');
+  });
+
+  // info 地址型 model 锁定供应商路由（显式构造 providerId:modelId，优先级低也按锁定走）
   it('地址型 model 锁定指定供应商路由', async () => {
     mockStreamParts.push(
       { type: 'text-delta', text: 'ok' },

@@ -205,7 +205,7 @@ describe('routeWithFailover', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  // info 地址锁定路由（providerId:modelId）：外部客户端经 /v1/models 拿到地址型 id 原样回传
+  // info 地址锁定路由（providerId:modelId）：客户端显式构造地址型 id 回传（/v1/models 现返回裸名）
   it('locks the addressed provider instead of the highest priority', async () => {
     const invoke = jest.fn().mockResolvedValue(json(200, { ok: true }));
     const outcome = await routeWithFailover('low:glm-5', {
