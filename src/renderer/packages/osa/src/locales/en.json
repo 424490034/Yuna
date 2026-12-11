@@ -209,6 +209,8 @@
   "从其他助手导入": "Import from another assistant",
   "从 IDE 导入": "Import from the IDE",
   "从 IDE 导入模型": "Import a model from the IDE",
+  "IDE 里还没有可导入的模型服务": "No importable model services in the IDE yet",
+  "IDE 里已经配好了模型？{link}，推荐走本地模型网关接入，也可以直连带密钥搬过来。": "Models already configured in the IDE? {link} — the local model gateway is recommended; direct import with keys also works.",
   "从别人分享的模板装": "Install from a shared template",
   "从备份恢复": "Restore from backup",
   "从文件或分享链接装一个技能": "Install a skill from a file or a share link",
