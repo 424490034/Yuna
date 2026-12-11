@@ -193,6 +193,10 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
     // 3. 轮询等完成：agent:wait 单次 20s，总上限 30 分钟；等待中发现审批请求就领走给助手确认
     let deadline = std::time::Instant::now() + Duration::from_secs(30 * 60);
     let mut seen: Vec<String> = vec![];
+    // info 连续失败上限门（mistake_limit）：IDE 侧自动停下等决策，委派循环里没人应答就会空转到超时，
+    // info 因此由桥自动「继续」并把纠偏提示带进去；次数封顶避免无限重试，超出即结束并给用户可执行建议
+    let mut recoveries: u32 = 0;
+    const MAX_RECOVERIES: u32 = 3;
     loop {
         if std::time::Instant::now() > deadline {
             return Out::Text(t!("委派超时（30 分钟没跑完）。IDE 线程 {thread} 还在跑，可以让用户去 IDE 里看进度，或稍后用 ide_result 取结果", thread = thread));
@@ -211,6 +215,34 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
                                 "IDE 在委派线程 {thread} 里要执行 {tool}，等你确认。请求号 {id}（内容：{cmd}）。向用户复述后用 ide_approve 应答，然后用 ide_result 接着取结果。",
                                 thread = thread, tool = tool, id = id, cmd = cmd
                             ));
+                        }
+                    }
+                    if it["kind"].as_str() == Some("mistake_limit") {
+                        let id = py::str_of(&it["request"]["recoveryId"]);
+                        if id.is_empty() || seen.contains(&id) {
+                            continue;
+                        }
+                        seen.push(id.clone());
+                        if recoveries >= MAX_RECOVERIES {
+                            return Out::Text(t!(
+                                "IDE 在委派线程 {thread} 里连续失败太多次，已停下。建议把任务拆小一点重派，或去 IDE 里看这两个文件的现状再决定下一步",
+                                thread = thread
+                            ));
+                        }
+                        recoveries += 1;
+                        let hint = t!("连续失败多半是路径或命令写错了。请用工作区的绝对路径（正斜杠）重试，写文件前先列一次目录确认当前位置");
+                        if let Ok(r) = call(
+                            "chat.recover",
+                            json!([{"recoveryId": id, "action": "continue", "hint": hint}]),
+                        )
+                        .await
+                        {
+                            if !py::truthy(&r["ok"]) {
+                                return Out::Text(t!(
+                                    "IDE 第 {n} 次连续失败后没能自动恢复（{why}）。可以让用户去 IDE 里继续这个线程",
+                                    n = recoveries, why = py::str_of(&r["error"])
+                                ));
+                            }
                         }
                     }
                 }

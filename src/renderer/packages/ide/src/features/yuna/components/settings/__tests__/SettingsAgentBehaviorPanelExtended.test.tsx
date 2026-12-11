@@ -136,3 +136,12 @@ describe('AF5 稳定知识块设置卡', () => {
 		expectSwitch(new RegExp('稳定知识块'), false);
 	});
 });
+
+describe('终端会话回收设置卡（集成到行为面板）', () => {
+	it('行为面板内挂载终端会话回收卡片', async () => {
+		await renderHost();
+		expect(await screen.findByTestId('settings-terminal-card')).toBeInTheDocument();
+		expect(screen.getByText('终端会话回收')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: '空闲回收时长' })).toBeInTheDocument();
+	});
+});
