@@ -200,6 +200,18 @@ export interface DshAgentSessionFacade extends DshSessionCompat {
   id: string;
   /** 会话头（缺失字段不伪造） */
   header: { id?: string; cwd?: string };
+  /**
+   * 当前生效的请求头（官方口径：无 header 折叠时为 undefined）
+   *
+   * @returns undefined
+   */
+  requestHeader: () => undefined;
+  /**
+   * 落盘刷新（宿主会话非事件日志模型，按空操作处理）
+   *
+   * @returns 完成信号
+   */
+  flush: () => Promise<void>;
 }
 
 /** 稳定代理门面（同一 threadId 复用同一对象） */
@@ -251,6 +263,10 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
         ...(threadId ? { id: threadId } : {}),
         ...(cwd ? { cwd } : {}),
       },
+      // info 压缩引擎在 pre-step 读 session.requestHeader()，缺失会直接抛 TypeError
+      requestHeader: (): undefined => undefined,
+      // info 插件落盘刷新：宿主会话不是事件日志模型，按空操作完成
+      flush: (): Promise<void> => Promise.resolve(),
     },
     // info 编程发消息：followup（下一轮）/ steer（下一步并唤醒）/ inject（仅上下文）
     followup: (message: { text?: unknown } | string): void => {
