@@ -190,8 +190,27 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
         let why = py::str_of(&sent["error"]);
         return Out::Text(t!("任务发不进 IDE（{why}）", why = why));
     }
-    // 3. 轮询等完成：agent:wait 单次 20s，总上限 30 分钟；等待中发现审批请求就领走给助手确认
-    let deadline = std::time::Instant::now() + Duration::from_secs(30 * 60);
+    // 3. 轮询等完成：agent:wait 单次 20s；总上限 limits.ide_delegate_timeout_s（默认 30 分钟）；
+    //    等待期间定时落一条「IDE 执行中」的过程记录，群聊/任务面板能看出卡在等 IDE 而不是没反应
+    let timeout_s = crate::config::get_i64("limits.ide_delegate_timeout_s", 1800).clamp(60, 7200);
+    let started_at = std::time::Instant::now();
+    let deadline = started_at + Duration::from_secs(timeout_s as u64);
+    // info 过程记录：工具自己写 tasklog，UI 与群聊里能看到「已等 N 秒」
+    let note_log = c.task.as_ref().map(|t| crate::tasklog::Log::new(t, "ide"));
+    let mut last_note = started_at;
+    const NOTE_EVERY: Duration = Duration::from_secs(90);
+    if let Some(l) = &note_log {
+        l.note(
+            &t!("已交给 IDE（线程 {thread}），最多等 {n} 秒", thread = thread, n = timeout_s),
+            "done",
+        );
+    } else {
+        // info 对话轮次里没有 tasklog 可挂：往会话里留一条可见记录，用户能看到「在等 IDE」而不是没反应
+        crate::groups::note(
+            c.chat_id,
+            &t!("已交给 IDE 执行（线程 {thread}），最长等 {n} 秒", thread = thread, n = timeout_s),
+        );
+    }
     let mut seen: Vec<String> = vec![];
     // info 连续失败上限门（mistake_limit）：IDE 侧自动停下等决策，委派循环里没人应答就会空转到超时，
     // info 因此由桥自动「继续」并把纠偏提示带进去；次数封顶避免无限重试，超出即结束并给用户可执行建议
@@ -199,7 +218,11 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
     const MAX_RECOVERIES: u32 = 3;
     loop {
         if std::time::Instant::now() > deadline {
-            return Out::Text(t!("委派超时（30 分钟没跑完）。IDE 线程 {thread} 还在跑，可以让用户去 IDE 里看进度，或稍后用 ide_result 取结果", thread = thread));
+            return Out::Text(t!(
+                "委派超时（超过 {n} 秒没跑完）。IDE 线程 {thread} 还在跑，可以让用户去 IDE 里看进度，或稍后用 ide_result 取结果；也可以调大 limits.ide_delegate_timeout_s",
+                n = timeout_s,
+                thread = thread
+            ));
         }
         // info 审批透出：IDE 审批策略为每次询问时，请求在这里领走，由助手在 SA 对话里向用户确认（ide_approve 应答）
         if let Ok(p) = call("chat.pending", json!([{"threadId": thread}])).await {
@@ -253,7 +276,20 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
             return Out::Text(t!("等待委派结果出错（{w}）", w = py::str_of(&w["error"])));
         }
         if !py::truthy(&w["timedOut"]) {
+            if let Some(l) = &note_log {
+                l.note(&t!("IDE 已完成（线程 {thread}，用了 {n} 秒）", thread = thread, n = started_at.elapsed().as_secs()), "done");
+            }
             break;
+        }
+        // info 心跳：每 90 秒留一条「已等 N 秒」，便于在任务面板/群里看到进度
+        if last_note.elapsed() >= NOTE_EVERY {
+            last_note = std::time::Instant::now();
+            if let Some(l) = &note_log {
+                l.note(
+                    &t!("IDE 执行中：已等 {n} 秒（线程 {thread}）", n = started_at.elapsed().as_secs(), thread = thread),
+                    "done",
+                );
+            }
         }
     }
     // 4. 取最终消息（最后一条 assistant 回复）

@@ -152,6 +152,11 @@ pub async fn on_user(chat: &Value, text: &str, via: &str, attachments: &[Value])
     }
     message(cid, "user", text, None, meta);
     let g = get(cid);
+    // info 上一轮还在跑（常见于在等 ide_delegate 这类长工具）：先给一条可见的排队反馈，
+    // info 否则用户会觉得「发了消息没人理」，而消息其实在排队等锁
+    if g.lock.try_lock().is_err() {
+        note(cid, &t!("收到，上一条还在处理中，我排队等它说完再接着回"));
+    }
     let _l = g.lock.lock().await;
     let chat = bots::chat(cid).unwrap_or(chat.clone());
     let ids = bots::ids_of(&chat);
