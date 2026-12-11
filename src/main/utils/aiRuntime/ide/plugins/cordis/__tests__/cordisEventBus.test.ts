@@ -5,7 +5,11 @@
  * cordisEventBus 单元测试：无运行时零派发 / 监听器判定 / 异常吞掉 / 事件形状。
  */
 import {
+  emitCordisAgentError,
   emitCordisAgentLifecycle,
+  emitCordisAgentPreStep,
+  emitCordisAgentRequestError,
+  emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
   emitCordisCommandsChange,
   emitCordisEvent,
@@ -13,8 +17,11 @@ import {
   emitCordisToolResult,
   emitCordisToolsChange,
   parallelCordisEvent,
+  serialCordisEvent,
   shouldEmitCordisEvent,
+  waterfallCordisEvent,
 } from '../cordisEventBus';
+import { getDshAgentFacade, resetDshAgentFacades } from '../services/dshSessionCompat';
 
 /** 测试用伪造 cordis 上下文（undefined 表示运行时未启动） */
 let mockCtx: unknown;
@@ -23,28 +30,63 @@ jest.mock('../cordisRuntime', () => ({
   getRootCtx: () => mockCtx,
 }));
 
-/** 构造只带若干监听器的最小上下文 */
-function makeCtx(hooks: Record<string, Array<(...args: unknown[]) => void>>): {
+/** 伪造监听器 */
+type MockListener = (...args: unknown[]) => unknown;
+
+/** 构造只带若干监听器的最小上下文（serial/waterfall 按 cordis 语义执行监听器） */
+function makeCtx(hooks: Record<string, MockListener[]>): {
   ctx: unknown;
   emitted: Array<{ name: string; args: unknown[] }>;
 } {
   const emitted: Array<{ name: string; args: unknown[] }> = [];
+  const listenersOf = (name: string): MockListener[] => hooks[name] ?? [];
   const ctx = {
     emit: (name: string, ...args: unknown[]) => {
       emitted.push({ name, args });
-      for (const listener of hooks[name] ?? []) {
+      for (const listener of listenersOf(name)) {
         listener(...args);
       }
     },
     parallel: async (name: string, ...args: unknown[]) => {
-      for (const listener of hooks[name] ?? []) {
-        await (listener as (...a: unknown[]) => Promise<void>)(...args);
+      for (const listener of listenersOf(name)) {
+        await listener(...args);
       }
     },
-    serial: async () => undefined,
+    serial: async (name: string, ...args: unknown[]) => {
+      emitted.push({ name, args });
+      for (const listener of listenersOf(name)) {
+        const result = await listener(...args);
+        // info serial 语义：首个非空返回即停
+        if (result !== undefined) {
+          return result;
+        }
+      }
+      return undefined;
+    },
+    waterfall: async (name: string, ...args: unknown[]) => {
+      emitted.push({ name, args });
+      // info 与 cordis 一致：末位参数为终止续延，监听器按序串成 next 链
+      const continuation = args[args.length - 1];
+      const payloadArgs = args.slice(0, -1);
+      const run = async (index: number): Promise<unknown> => {
+        const listener = listenersOf(name)[index];
+        if (!listener) {
+          return typeof continuation === 'function'
+            ? (continuation as () => Promise<unknown>)()
+            : undefined;
+        }
+        return listener(...payloadArgs, () => run(index + 1));
+      };
+      return run(0);
+    },
     events: { _hooks: hooks },
   };
   return { ctx, emitted };
+}
+
+/** 等待 fire-and-forget 的 serial 派发落地 */
+function flushAsync(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 describe('cordisEventBus（无 cordis 运行时）', () => {
@@ -71,6 +113,37 @@ describe('cordisEventBus（无 cordis 运行时）', () => {
 
   it('并行派发在无运行时下 resolve', async () => {
     await expect(parallelCordisEvent('feedback/committed')).resolves.toBeUndefined();
+  });
+
+  it('串行/瀑布派发在无运行时下返回 undefined', async () => {
+    await expect(serialCordisEvent('agent/turn-stopping', {})).resolves.toBeUndefined();
+    await expect(
+      waterfallCordisEvent('agent/pre-step', {}, async () => ({ kind: 'enter' })),
+    ).resolves.toBeUndefined();
+  });
+
+  it('agent 事件派发在无运行时下安全回落默认值', async () => {
+    const messages = [{ role: 'user' }];
+    const signal = new AbortController().signal;
+    await expect(
+      emitCordisAgentPreStep({ threadId: 't', messages, turn: 1, step: 0, signal }),
+    ).resolves.toBe(messages);
+    await expect(
+      emitCordisAgentRequestError({
+        threadId: 't',
+        turn: 1,
+        step: 0,
+        provider: 'p',
+        failure: new Error('x'),
+        signal,
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      emitCordisAgentTurnStopping({ threadId: 't', turn: 1, signal }),
+    ).resolves.toBeUndefined();
+    expect(() =>
+      emitCordisAgentError({ threadId: 't', turn: 1, step: 0, error: new Error('x') }),
+    ).not.toThrow();
   });
 
   it('助手流 end 帧不携带回合终点语义', () => {
@@ -140,5 +213,273 @@ describe('cordisEventBus（接入运行时）', () => {
     mockCtx = ctx;
 
     expect(() => emitCordisToolResult({ threadId: 't', toolName: 'x', isError: false })).not.toThrow();
+  });
+});
+
+describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
+  beforeEach(() => {
+    resetDshAgentFacades();
+  });
+
+  afterEach(() => {
+    mockCtx = undefined;
+    resetDshAgentFacades();
+  });
+
+  it('agent/created 载荷为 { agent, source }，agent 为稳定门面', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { ctx } = makeCtx({
+      'agent/created': [
+        (payload) => {
+          seen.push(payload as Record<string, unknown>);
+          return undefined;
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    emitCordisAgentLifecycle('created', { agentId: 'thread-c1', cwd: 'D:/repo' });
+    await flushAsync();
+
+    expect(seen).toHaveLength(1);
+    // info 身份稳定：同一 threadId 取到的门面是同一对象（插件可做 WeakMap / === 比较）
+    expect(seen[0].agent).toBe(getDshAgentFacade('thread-c1'));
+    expect(getDshAgentFacade('thread-c1')).toBe(getDshAgentFacade('thread-c1'));
+    expect(seen[0].source).toBe('startup');
+    const facade = seen[0].agent as {
+      id: string;
+      status: string;
+      session: { header: Record<string, unknown> };
+    };
+    expect(facade.id).toBe('thread-c1');
+    expect(facade.status).toBe('idle');
+    expect(facade.session.header).toEqual({ id: 'thread-c1', cwd: 'D:/repo' });
+  });
+
+  it('agent/status 载荷为 { agent, status } 且门面状态同步', () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { ctx } = makeCtx({
+      'agent/status': [
+        (payload) => {
+          seen.push(payload as Record<string, unknown>);
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    emitCordisAgentLifecycle('status', { agentId: 'thread-s1', status: 'running' });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].status).toBe('running');
+    expect(seen[0].agent).toBe(getDshAgentFacade('thread-s1'));
+    expect((seen[0].agent as { status: string }).status).toBe('running');
+  });
+
+  it('agent/disposed 载荷只带 agent', () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { ctx } = makeCtx({
+      'agent/disposed': [
+        (payload) => {
+          seen.push(payload as Record<string, unknown>);
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    emitCordisAgentLifecycle('disposed', { agentId: 'thread-d1' });
+
+    expect(Object.keys(seen[0])).toEqual(['agent']);
+    expect(seen[0].agent).toBe(getDshAgentFacade('thread-d1'));
+  });
+
+  it('agent/pre-step 收到 reject 决策时返回 null（调用方跳过本步）', async () => {
+    const { ctx } = makeCtx({
+      'agent/pre-step': [
+        (payload) => {
+          expect((payload as { turn: number }).turn).toBe(2);
+          return { kind: 'reject' };
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    await expect(
+      emitCordisAgentPreStep({
+        threadId: 'thread-p1',
+        messages: [{ role: 'user' }],
+        turn: 2,
+        step: 3,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it('agent/pre-step 无监听器时原样返回入参 messages', async () => {
+    const { ctx } = makeCtx({});
+    mockCtx = ctx;
+    const messages = [{ role: 'user' }];
+
+    await expect(
+      emitCordisAgentPreStep({
+        threadId: 'thread-p2',
+        messages,
+        turn: 1,
+        step: 0,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBe(messages);
+  });
+
+  it('agent/pre-step 的 enter 决策可替换本步 messages', async () => {
+    const extra = { role: 'system', content: '注入' };
+    const { ctx } = makeCtx({
+      'agent/pre-step': [
+        (payload, next) => {
+          if (!(payload as { messages: unknown[] }).messages.includes(extra)) {
+            return { kind: 'enter', messages: [...(payload as { messages: unknown[] }).messages, extra] };
+          }
+          return (next as () => Promise<unknown>)();
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    await expect(
+      emitCordisAgentPreStep({
+        threadId: 'thread-p3',
+        messages: [{ role: 'user' }],
+        turn: 1,
+        step: 0,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual([{ role: 'user' }, extra]);
+  });
+
+  it('agent/request-error 插件认领重试时返回 true', async () => {
+    const { ctx } = makeCtx({
+      'agent/request-error': [
+        (payload, next) => {
+          const failure = (payload as { failure: { status?: number } }).failure;
+          return failure?.status === 429 ? { kind: 'retry' } : (next as () => Promise<unknown>)();
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    await expect(
+      emitCordisAgentRequestError({
+        threadId: 'thread-r1',
+        turn: 1,
+        step: 0,
+        provider: 'openai',
+        failure: { status: 429 },
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it('agent/request-error 无人认领时返回 false', async () => {
+    const { ctx } = makeCtx({});
+    mockCtx = ctx;
+
+    await expect(
+      emitCordisAgentRequestError({
+        threadId: 'thread-r2',
+        turn: 1,
+        step: 0,
+        provider: 'openai',
+        failure: new Error('boom'),
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBe(false);
+  });
+
+  it('agent/turn-stopping 走 serial 且载荷含 agent/turn/signal', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const signal = new AbortController().signal;
+    const { ctx } = makeCtx({
+      'agent/turn-stopping': [
+        (payload) => {
+          seen.push(payload as Record<string, unknown>);
+          return undefined;
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    await emitCordisAgentTurnStopping({ threadId: 'thread-t1', turn: 4, signal });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].agent).toBe(getDshAgentFacade('thread-t1'));
+    expect(seen[0].turn).toBe(4);
+    expect(seen[0].signal).toBe(signal);
+  });
+
+  it('agent/error 载荷含 agent/turn/step/error', () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const error = new Error('boom');
+    const { ctx } = makeCtx({
+      'agent/error': [
+        (payload) => {
+          seen.push(payload as Record<string, unknown>);
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    emitCordisAgentError({ threadId: 'thread-e1', turn: 3, step: 1, error });
+
+    expect(seen[0].agent).toBe(getDshAgentFacade('thread-e1'));
+    expect(seen[0].turn).toBe(3);
+    expect(seen[0].step).toBe(1);
+    expect(seen[0].error).toBe(error);
+  });
+
+  it('监听器抛错时各派发函数回落默认值且不抛出', async () => {
+    const boom = (): never => {
+      throw new Error('observer boom');
+    };
+    const { ctx } = makeCtx({
+      'agent/status': [boom],
+      'agent/pre-step': [boom],
+      'agent/request-error': [boom],
+      'agent/turn-stopping': [boom],
+      'agent/error': [boom],
+    });
+    mockCtx = ctx;
+    const messages = [{ role: 'user' }];
+
+    expect(() =>
+      emitCordisAgentLifecycle('status', { agentId: 'thread-x1', status: 'running' }),
+    ).not.toThrow();
+    await expect(
+      emitCordisAgentPreStep({
+        threadId: 'thread-x1',
+        messages,
+        turn: 1,
+        step: 0,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBe(messages);
+    await expect(
+      emitCordisAgentRequestError({
+        threadId: 'thread-x1',
+        turn: 1,
+        step: 0,
+        provider: 'openai',
+        failure: new Error('boom'),
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      emitCordisAgentTurnStopping({
+        threadId: 'thread-x1',
+        turn: 1,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBeUndefined();
+    expect(() =>
+      emitCordisAgentError({ threadId: 'thread-x1', turn: 1, step: 0, error: new Error('boom') }),
+    ).not.toThrow();
   });
 });

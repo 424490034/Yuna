@@ -190,6 +190,127 @@ export function createDshSessionCompat(): DshSessionCompat {
   };
 }
 
+/** DSH 代理活动状态（官方载荷口径：仅 idle / running 两态） */
+export type DshAgentStatus = 'idle' | 'running';
+
+/** 会话兼容面（append + header；header 供插件推断会话标识与相对路径基准） */
+export interface DshAgentSessionFacade extends DshSessionCompat {
+  /** 会话头（缺失字段不伪造） */
+  header: { id?: string; cwd?: string };
+}
+
+/** 稳定代理门面（同一 threadId 复用同一对象） */
+export interface DshAgentFacade extends Record<string, unknown> {
+  /** 代理 id（等于 IDE 线程 id） */
+  id: string;
+  /** 会话兼容面 */
+  session: DshAgentSessionFacade;
+  /**
+   * 投递一条消息到下一轮
+   *
+   * @param message 字符串或 `{ text }`
+   */
+  followup: (message: { text?: unknown } | string) => void;
+  /**
+   * 投递一条消息到下一步并唤醒
+   *
+   * @param message 字符串或 `{ text }`
+   */
+  steer: (message: { text?: unknown } | string) => void;
+  /** 只注入上下文不唤醒的投递 */
+  inject: (message: { text?: unknown } | string) => void;
+  /** 当前活动状态 */
+  status: DshAgentStatus;
+  /** 与代理绑定的 cordis 上下文（先用最小占位，宿主后续注入 tools 等） */
+  ctx: Record<string, unknown>;
+}
+
+/** 稳定代理门面缓存（threadId → facade；插件用 WeakMap/`===` 做身份比较） */
+const agentFacades = new Map<string, DshAgentFacade>();
+
+/**
+ * 新建代理门面（内部只建一次，对外经 getDshAgentFacade 复用）
+ *
+ * @param threadId 会话线程 id
+ * @param cwd 会话工作区根
+ * @returns 代理门面
+ */
+function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFacade {
+  return {
+    id: threadId,
+    session: {
+      ...createDshSessionCompat(),
+      header: {
+        ...(threadId ? { id: threadId } : {}),
+        ...(cwd ? { cwd } : {}),
+      },
+    },
+    // info 编程发消息：followup（下一轮）/ steer（下一步并唤醒）/ inject（仅上下文）
+    followup: (message: { text?: unknown } | string): void => {
+      deliverer('followup', readMessageText(message));
+    },
+    steer: (message: { text?: unknown } | string): void => {
+      deliverer('steer', readMessageText(message));
+    },
+    inject: (message: { text?: unknown } | string): void => {
+      deliverer('inject', readMessageText(message));
+    },
+    status: 'idle',
+    // info 最小 cordis 上下文占位：插件常读 agent.ctx.tools，字段存在但值可为 undefined
+    ctx: { tools: undefined },
+  };
+}
+
+/**
+ * 取会话对应的稳定代理门面（同一 threadId 返回同一对象）
+ *
+ * @param threadId 会话线程 id
+ * @param cwd 会话工作区根（首次创建时可能缺失，后续补齐到 header.cwd）
+ * @returns 代理门面
+ */
+export function getDshAgentFacade(
+  threadId: string,
+  cwd?: string | null,
+): DshAgentFacade {
+  const cached = agentFacades.get(threadId);
+  if (cached) {
+    // info 工作区根可能在门面创建后才确定：补齐一次，已有值不覆盖
+    if (cwd && !cached.session.header.cwd) {
+      cached.session.header.cwd = cwd;
+    }
+    return cached;
+  }
+  const facade = createDshAgentFacade(threadId, cwd);
+  agentFacades.set(threadId, facade);
+  return facade;
+}
+
+/**
+ * 更新代理门面的活动状态（`agent/status` 同步用）
+ *
+ * @param threadId 会话线程 id
+ * @param status 官方状态值
+ */
+export function setDshAgentFacadeStatus(threadId: string, status: DshAgentStatus): void {
+  getDshAgentFacade(threadId).status = status;
+}
+
+/**
+ * 销毁某会话的代理门面（会话结束/代理释放时调用）
+ *
+ * @param threadId 会话线程 id
+ */
+export function disposeDshAgentFacade(threadId: string): void {
+  agentFacades.delete(threadId);
+}
+
+/**
+ * 清空全部代理门面（插件运行时重启时调用，避免把旧门面发给新运行时）
+ */
+export function resetDshAgentFacades(): void {
+  agentFacades.clear();
+}
+
 /**
  * 创建插件工具的 exec 上下文（补齐 agent/session 兼容面）
  *
@@ -204,27 +325,8 @@ export function createDshToolRunContext(base: {
   return {
     // info DSH 插件普遍直接读 exec.signal，缺失时给一个永不中止的信号避免空引用
     signal: base.signal ?? new AbortController().signal,
-    // info 兼容 DSH 插件的 exec.agent.session.append 与 session.header 读取
-    agent: {
-      session: {
-        ...createDshSessionCompat(),
-        // info header 供插件推断相对路径基准与会话标识（缺失字段不伪造）
-        header: {
-          ...(threadId ? { id: threadId } : {}),
-          ...(cwd ? { cwd } : {}),
-        },
-      },
-      // info 编程发消息：followup（下一轮）/ steer（下一步并唤醒）/ inject（仅上下文）
-      followup: (message: { text?: unknown } | string): void => {
-        deliverer('followup', readMessageText(message));
-      },
-      steer: (message: { text?: unknown } | string): void => {
-        deliverer('steer', readMessageText(message));
-      },
-      inject: (message: { text?: unknown } | string): void => {
-        deliverer('inject', readMessageText(message));
-      },
-    },
+    // info 复用稳定门面：同一会话内插件拿到的 agent 与事件载荷中的 agent 是同一对象
+    agent: getDshAgentFacade(threadId ?? '', cwd),
   };
 }
 

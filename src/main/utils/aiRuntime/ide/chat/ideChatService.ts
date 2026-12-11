@@ -454,12 +454,19 @@ import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { mergeAgentWithPluginRuntime, getPluginRuntimeState, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
 import { executePluginTool } from '../plugins/pluginToolRuntime';
-import { runWithDshSessionScope } from '../plugins/cordis/services/dshSessionCompat';
+import { getDshAgentFacade, runWithDshSessionScope } from '../plugins/cordis/services/dshSessionCompat';
 // info 插件贡献的系统提示词段（ctx.systemPrompt 注册结果并入静态段）
 import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostServiceMount';
 import { readActivatedWorkflow, readWorkflowPromptBlock } from '../plugins/workflow/workflowActivationRegistry';
 // info 插件工具执行 around 层（RD10：tools/execute 瀑布短路回放）
 import { runCordisToolExecuteAround } from '../plugins/cordis/cordisToolExecuteWaterfall';
+// info 插件工具策略瀑布（tools/pre-execute 裁决 + tools/post-execute 结果改写）
+import {
+  readCordisToolContentText,
+  runCordisToolPostExecute,
+  runCordisToolPreExecute,
+  type CordisToolPreDecision,
+} from '../plugins/cordis/cordisToolPolicyWaterfall';
 // info 插件工具执行期的审批/提问应答器（ctx.approval / ctx.userQuestions 落到 IDE 交互卡）
 import { runWithCordisInteraction } from '../plugins/cordis/services/cordisInteractionBridge';
 // info 插件 fs 意图瀑布（写/编辑/删除前护栏 + 写后观测）
@@ -471,7 +478,10 @@ import {
 } from '../plugins/cordis/cordisFsIntentBridge';
 // info 插件事件总线（DSH 事件名派发；无监听零开销）
 import {
+  emitCordisAgentError,
   emitCordisAgentLifecycle,
+  emitCordisAgentPreStep,
+  emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
   emitCordisToolResult,
 } from '../plugins/cordis/cordisEventBus';
@@ -2735,6 +2745,24 @@ const promptCacheReadTracker = new Map<string, number>();
 
 /** 线程上一轮起跳时刻（缓存空闲判定数据源：空闲超 TTL 视为缓存已冷，允许激进裁剪） */
 const threadLastTurnAt = new Map<string, number>();
+
+/** 线程轮次序号计数（DSH agent 事件 payload.turn 的单调编号） */
+const cordisTurnCounters = new Map<string, number>();
+
+/** 线程当前 step 号（异常路径派发 agent/error 时需要最近一步位置） */
+const cordisTurnSteps = new Map<string, number>();
+
+/**
+ * 取本线程下一轮次编号（从 1 起，单调递增）
+ *
+ * @param threadId 线程 id
+ * @returns 本轮次编号
+ */
+function nextCordisTurnNumber(threadId: string): number {
+  const next = (cordisTurnCounters.get(threadId) ?? 0) + 1;
+  cordisTurnCounters.set(threadId, next);
+  return next;
+}
 
 /** Anthropic prompt cache lookback 位置数（保守按消息数近似；仅 Anthropic 协议约束裁剪边界） */
 const ANTHROPIC_CACHE_LOOKBACK_POSITIONS = 20;
@@ -8850,9 +8878,29 @@ export async function buildIdeToolSet(
           };
           const signal = executeOptions.abortSignal ?? new AbortController().signal;
           const callId = executeOptions.toolCallId ?? `${pluginTool.name}:${Date.now()}`;
+          // info 工具执行身份：pre/execute/post 三个工具瀑布共用同一份快照
+          const exec = {
+            callId,
+            name: pluginTool.name,
+            arguments: (args ?? {}) as Record<string, unknown>,
+            signal,
+            // info 官方契约要求 exec.agent 存在：取与会话事件同一份稳定代理门面
+            agent: getDshAgentFacade(threadId ?? '', workspaceRoot ?? null),
+          };
+          // info 工具结果观测：只在最终结果上派发一次（前置拒绝/后置改写/短路回放同口径）
+          const emitResult = (outcome: { isError: boolean; summary?: string }): void => {
+            emitCordisToolResult({
+              threadId: interaction?.threadId ?? threadId ?? '',
+              toolName: pluginTool.name,
+              callId,
+              args: exec.arguments,
+              signal,
+              isError: outcome.isError,
+              ...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
+            });
+          };
           // info cordis 插件工具的 agent.session 事件需落到当前会话的附加上下文队列；
           // info header.cwd 供插件推断相对路径基准（如 bash 的 workdir）；
-          // info 会话作用域经 ALS 绑定本次工具执行：并行工具调用互不覆盖模块级单例
           // info 插件工具的审批/提问须绑定当前轮次：执行期安装交互应答器，退出即复位
           const runBody = async (): Promise<unknown> => {
             const outcome = await executePluginTool({
@@ -8865,64 +8913,57 @@ export async function buildIdeToolSet(
             }
             return outcome.output;
           };
-          // info RD10：`tools/execute` around 层可在工具本体外短路回放（缓存/改写类插件挂载点）
-          const dispatched = await runWithDshSessionScope(
+          // info 交互门包裹：前置 ask 审批与工具内审批/提问共用同一轮次应答器
+          const runWithInteractionScope = async <T>(task: () => Promise<T>): Promise<T> =>
+            interaction
+              ? await runWithCordisInteraction(
+                  {
+                    threadId: interaction.threadId,
+                    signal,
+                    workspaceRoot: workspaceRoot ?? null,
+                    ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                    ...(interaction.agentTitle ? { agentTitle: interaction.agentTitle } : {}),
+                    emit: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),
+                  },
+                  task,
+                )
+              : await task();
+          // info 会话作用域经 ALS 绑定本次工具执行：并行工具调用互不覆盖模块级单例
+          return await runWithDshSessionScope(
             { threadId: threadId ?? null, cwd: workspaceRoot ?? null },
             async () =>
-              interaction
-                ? await runWithCordisInteraction(
-                    {
-                      threadId: interaction.threadId,
-                      signal,
-                      workspaceRoot: workspaceRoot ?? null,
-                      ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
-                      ...(interaction.agentTitle ? { agentTitle: interaction.agentTitle } : {}),
-                      emit: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),
-                    },
-                    () =>
-                      runCordisToolExecuteAround({
-                        exec: {
-                          callId,
-                          name: pluginTool.name,
-                          arguments: (args ?? {}) as Record<string, unknown>,
-                          signal,
-                        },
-                        body: runBody,
-                      }),
-                  )
-                : await runCordisToolExecuteAround({
-                    exec: {
-                      callId,
-                      name: pluginTool.name,
-                      arguments: (args ?? {}) as Record<string, unknown>,
-                      signal,
-                    },
-                    body: runBody,
-                  }),
+              await runWithInteractionScope(async () => {
+                // info 工具策略前置瀑布：deny/cancel 在工具本体执行前裁决（ask 走宿主审批服务）
+                const pre: CordisToolPreDecision = await runCordisToolPreExecute({ exec });
+                if (pre.kind !== 'allow') {
+                  const message =
+                    pre.kind === 'deny' ? pre.reason : `插件工具 "${pluginTool.name}" 已取消`;
+                  emitResult({ isError: true, summary: message });
+                  throw new Error(message);
+                }
+                // info RD10：`tools/execute` around 层可在工具本体外短路回放（缓存/改写类插件挂载点）
+                const dispatched = await runCordisToolExecuteAround({ exec, body: runBody });
+                // info 结果后置瀑布：block 转失败，accept 可替换 value（content 仅入观测摘要）
+                const post = await runCordisToolPostExecute({
+                  exec,
+                  result: dispatched.ok
+                    ? { isError: false, value: dispatched.value }
+                    : {
+                        isError: true,
+                        error: { message: dispatched.error ?? '插件工具执行失败' },
+                      },
+                });
+                if (post.isError) {
+                  const message = post.error ?? '插件工具执行失败';
+                  emitResult({ isError: true, summary: message });
+                  throw new Error(message);
+                }
+                // info content 替换只影响观测摘要；返回值以（可能被替换的）value 为准
+                const summary = post.content ? readCordisToolContentText(post.content) : '';
+                emitResult({ isError: false, ...(summary !== '' ? { summary } : {}) });
+                return post.value;
+              }),
           );
-          if (!dispatched.ok) {
-            // info 工具结果观测：失败也通知（插件可据此记录/告警）
-            emitCordisToolResult({
-              threadId: interaction?.threadId ?? threadId ?? '',
-              toolName: pluginTool.name,
-              callId,
-              args: (args ?? {}) as Record<string, unknown>,
-              signal,
-              isError: true,
-              summary: dispatched.error ?? '',
-            });
-            throw new Error(dispatched.error ?? '插件工具执行失败');
-          }
-          // info 工具结果观测：成功回放与真实执行一视同仁
-          emitCordisToolResult({
-            threadId: interaction?.threadId ?? threadId ?? '',
-            toolName: pluginTool.name,
-            callId,
-            args: (args ?? {}) as Record<string, unknown>,
-            signal,
-            isError: false,
-          });
-          return dispatched.value;
         },
       });
     }
@@ -24698,10 +24739,15 @@ export async function runIdeChatTurn(
       modelId: resolution.config.modelId,
     });
     // info 插件事件：轮次开始即代理进入活动态（插件据此挂载会话级能力）
+    // info 载荷对齐官方 `agent/created`：{ agent, source }；轮次编号供 agent/* 事件复用
+    const cordisTurnNumber = nextCordisTurnNumber(threadId);
     emitCordisAgentLifecycle('created', {
       agentId: threadId,
       ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+      source: 'startup',
     });
+    // info 官方状态口径：唤醒即 running（同一状态不重复派发，避免插件侧不变量断言）
+    emitCordisAgentLifecycle('status', { agentId: threadId, status: 'running' });
     // info 电脑操作显示租约：本轮活动持有显示，轮末与对话框等待期间释放
     beginComputerDisplayTurn(threadId);
     const endTurnSpan = beginRuntimeSpan('chat.turn', {
@@ -25017,6 +25063,8 @@ export async function runIdeChatTurn(
         // info profiler 子阶段：记录本步发起（上一步未闭合时先行闭合，防泄漏）
         stepSpanState.end?.({ outcome: 'unclosed' });
         stepIndex += 1;
+        // info 记录最近一步号：本轮异常路径派发 agent/error 时作为 step 字段
+        cordisTurnSteps.set(threadId, stepIndex);
         stepSpanState.end = beginRuntimeSpan('chat.step', {
           step: stepIndex,
           // info 每步 span 记录实际服务模型，供 span 面板核对
@@ -25027,8 +25075,23 @@ export async function runIdeChatTurn(
         requestLaps.lap('resumedToolsMs');
         // info 进程级暂停门驻留：模型调用前冻结（必须在 steer 出队之前，否则暂停期 steer 会被取走而不注入）
         await waitBeforeModelCall({ threadId, signal: controller.signal });
-        // info 插件事件：每步开始（插件可在此注入上下文或阻断）
-        emitCordisAgentLifecycle('status', { agentId: threadId, status: 'pre-step' });
+        // info 插件事件：每步模型请求前派发 `agent/pre-step`（官方口径：可改写进入本步的消息）
+        const cordisPreStepMessages = await emitCordisAgentPreStep({
+          threadId,
+          ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+          messages: stepMessages as unknown[],
+          turn: cordisTurnNumber,
+          step: stepIndex,
+          signal: controller.signal,
+        });
+        if (cordisPreStepMessages === null) {
+          // info 宿主暂无「跳过整步」原语：reject 记录后按宿主原策略继续本步
+          aiLogger.warn(
+            `[ide-agent] 插件拒绝本步（agent/pre-step reject）：threadId=${threadId}, step=${stepIndex}`,
+          );
+        } else if (cordisPreStepMessages !== stepMessages) {
+          stepMessages = cordisPreStepMessages as ModelMessage[];
+        }
         requestLaps.lap('pausedMs');
         // info 软预算收尾通知：完成步数达 80%/95% 时于请求尾部追加强制收尾引导
         const budgetNotice = buildMainTurnBudgetNotice(
@@ -28285,6 +28348,14 @@ export async function runIdeChatTurn(
       },
       { threadId },
     );
+    // info 插件事件：回合收尾（serial，插件可在收尾前落盘/整理）+ 状态回落 idle（官方口径）
+    await emitCordisAgentTurnStopping({
+      threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+      turn: cordisTurnNumber,
+      signal: controller.signal,
+    });
+    emitCordisAgentLifecycle('status', { agentId: threadId, status: 'idle' });
     // info 会话结束钩子：已启用且已审批时执行，异常仅记录不影响轮次收尾
     await runTurnSessionEndHooks({ workspaceRoot, threadId, interaction });
     // info 自动重置建议：上下文接近窗口压力或轮次过多时轻提示（不删除会话）
@@ -28793,6 +28864,15 @@ export async function runIdeChatTurn(
     }
   } catch (err) {
     timeoutManager.stop();
+    // info 插件事件：回合内异常的可观测面 + 状态回落 idle（异常路径无 turn-stopping）
+    emitCordisAgentError({
+      threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+      turn: cordisTurnCounters.get(threadId) ?? 0,
+      step: cordisTurnSteps.get(threadId) ?? 0,
+      error: err,
+    });
+    emitCordisAgentLifecycle('status', { agentId: threadId, status: 'idle' });
     // info 中止异常（AbortError）：静默收尾，保留部分输出由渲染层刷新读取
     if (controller.signal.aborted && !abortDonePushed) {
       // info 与正常路径的 abort 短路同语义：仍需推 done（部分产出 + 审阅卡）供渲染层收尾，

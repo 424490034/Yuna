@@ -13,6 +13,11 @@
 
 import { aiLogger } from '../../../../logger';
 import { getRootCtx } from './cordisRuntime';
+import {
+  getDshAgentFacade,
+  setDshAgentFacadeStatus,
+  type DshAgentStatus,
+} from './services/dshSessionCompat';
 
 /** cordis 事件派发的最小结构契约 */
 interface CordisEventContext {
@@ -22,6 +27,8 @@ interface CordisEventContext {
   parallel: (name: string, ...args: unknown[]) => Promise<void>;
   /** 串行派发（serial，首个非空返回即停） */
   serial: (name: string, ...args: unknown[]) => Promise<unknown>;
+  /** 瀑布派发（waterfall，末位参数为终止续延） */
+  waterfall: (name: string, ...args: unknown[]) => Promise<unknown>;
   /** 事件钩子表（判断是否有人监听） */
   events?: { _hooks?: Record<string, unknown[]> };
 }
@@ -81,7 +88,8 @@ function buildToolExecution(params: {
     // info DSH 契约中 exec.arguments 与 exec.signal 始终存在：插件监听器普遍直接读取
     arguments: params.args ?? {},
     signal: params.signal ?? IDLE_SIGNAL,
-    agent: { id: params.threadId },
+    // info agent 一律取稳定门面：与 agent/* 事件及插件工具 exec 中的对象是同一个实例
+    agent: getDshAgentFacade(params.threadId, null),
   };
 }
 
@@ -132,24 +140,71 @@ export async function parallelCordisEvent(name: string, ...args: unknown[]): Pro
   }
 }
 
+/**
+ * 串行派发 cordis 事件（无运行时/无监听器返回 undefined；监听器异常吞掉）
+ *
+ * @param name 事件名
+ * @param args 事件参数
+ * @returns 首个非空返回值；无监听或异常时 undefined
+ */
+export async function serialCordisEvent(name: string, ...args: unknown[]): Promise<unknown> {
+  const ctx = readCtx();
+  if (!ctx || !hasListeners(ctx, name)) {
+    return undefined;
+  }
+  try {
+    return await ctx.serial(name, ...args);
+  } catch (error) {
+    logListenerFailure(name, error);
+    return undefined;
+  }
+}
+
+/**
+ * 瀑布派发 cordis 事件（无运行时/无监听器返回 undefined；监听器异常吞掉）
+ *
+ * 说明：末位参数须由调用方传入终止续延（`next`），监听器通过它取默认决策。
+ *
+ * @param name 事件名
+ * @param args 事件参数（末位为终止续延）
+ * @returns 决策值；无监听或异常时 undefined
+ */
+export async function waterfallCordisEvent(name: string, ...args: unknown[]): Promise<unknown> {
+  const ctx = readCtx();
+  if (!ctx || !hasListeners(ctx, name)) {
+    return undefined;
+  }
+  try {
+    return await ctx.waterfall(name, ...args);
+  } catch (error) {
+    logListenerFailure(name, error);
+    return undefined;
+  }
+}
+
 /** 代理生命周期阶段 */
 export type CordisAgentLifecyclePhase = 'created' | 'status' | 'disposed';
 
-/** 代理事件载荷（插件可见的最小面） */
+/** 代理事件载荷（插件可见的最小面，agentId 为 IDE 线程 id） */
 export interface CordisAgentEventPayload {
   /** 代理/线程 id */
   agentId: string;
   /** 工作区根 */
   cwd?: string;
-  /** 状态描述（status 事件携带） */
-  status?: string;
+  /** 状态取值（status 事件携带，官方口径 idle/running） */
+  status?: DshAgentStatus;
+  /** 代理来源（created 事件携带，缺省 startup） */
+  source?: string;
 }
 
 /**
- * 派发代理生命周期事件
+ * 派发代理生命周期事件（载荷对齐官方 DSH 形状：`{ agent }` / `{ agent, status }`）
+ *
+ * - `agent/created` 走 serial：同步监听器抛错/返回非空可否决发布（与官方语义一致）
+ * - `agent/status`、`agent/disposed` 走 emit
  *
  * @param phase 生命周期阶段
- * @param payload 事件载荷
+ * @param payload 事件载荷（agentId/cwd/status/source）
  */
 export function emitCordisAgentLifecycle(
   phase: CordisAgentLifecyclePhase,
@@ -164,16 +219,152 @@ export function emitCordisAgentLifecycle(
   if (!ctx) {
     return;
   }
+  // info agent 一律取稳定门面：事件载荷与 exec.agent 中的对象身份一致
+  const agent = getDshAgentFacade(payload.agentId, payload.cwd ?? null);
   try {
-    // info created/status 走 serial 语义（首个非空返回可拦截），disposed 走 emit
     if (phase === 'disposed') {
-      ctx.emit(eventName, payload);
-    } else {
-      void ctx.serial(eventName, payload).catch(() => undefined);
+      ctx.emit(eventName, { agent });
+      return;
     }
+    if (phase === 'created') {
+      void ctx
+        .serial(eventName, { agent, source: payload.source ?? 'startup' })
+        .catch((error: unknown) => {
+          logListenerFailure(eventName, error);
+        });
+      return;
+    }
+    const status = payload.status ?? 'idle';
+    // info 门面状态与事件载荷同步，插件读 agent.status 与监听 status 事件结论一致
+    setDshAgentFacadeStatus(payload.agentId, status);
+    ctx.emit(eventName, { agent, status });
   } catch (error) {
     logListenerFailure(eventName, error);
   }
+}
+
+/** 代理 pre-step 决策（官方形状） */
+export interface CordisAgentPreStepDecision {
+  /** 决策类型：reject 跳过本步，enter 进入本步 */
+  kind: 'reject' | 'enter';
+  /** 本步消息（enter 时可被插件替换） */
+  messages?: unknown[];
+  /** 是否开启新的请求序列（可选，宿主按需消费） */
+  startsRequestSeries?: boolean;
+}
+
+/**
+ * 派发 `agent/pre-step`（waterfall：插件可改写本步消息或直接拒绝本步）
+ *
+ * @param params 线程 id、工作区根、消息、轮次、步号与取消信号
+ * @returns 本步应使用的消息；插件拒绝本步时 null（调用方据此跳过）
+ */
+export async function emitCordisAgentPreStep(params: {
+  threadId: string;
+  cwd?: string;
+  messages: unknown[];
+  turn: number;
+  step: number;
+  signal: AbortSignal;
+}): Promise<unknown[] | null> {
+  const decision = await waterfallCordisEvent(
+    'agent/pre-step',
+    {
+      agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+      messages: params.messages,
+      turn: params.turn,
+      step: params.step,
+      signal: params.signal,
+    },
+    // info 官方默认决策：next() 即进入本步并沿用原消息
+    async (): Promise<CordisAgentPreStepDecision> => ({
+      kind: 'enter',
+      messages: params.messages,
+    }),
+  );
+  // info 无监听器（或监听器异常）时原样放行
+  if (decision === undefined) {
+    return params.messages;
+  }
+  const normalized = decision as CordisAgentPreStepDecision | null;
+  if (normalized?.kind === 'reject') {
+    return null;
+  }
+  if (normalized?.kind === 'enter' && Array.isArray(normalized.messages)) {
+    return normalized.messages;
+  }
+  return params.messages;
+}
+
+/**
+ * 派发 `agent/request-error`（waterfall：插件可认领重试）
+ *
+ * @param params 线程 id、工作区根、轮次、步号、供应方、失败原因、重试策略与取消信号
+ * @returns 是否有插件认领重试（`{ kind: 'retry' }`）
+ */
+export async function emitCordisAgentRequestError(params: {
+  threadId: string;
+  cwd?: string;
+  turn: number;
+  step: number;
+  provider: string;
+  failure: unknown;
+  retryPolicy?: unknown;
+  signal: AbortSignal;
+}): Promise<boolean> {
+  const decision = await waterfallCordisEvent(
+    'agent/request-error',
+    {
+      agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+      turn: params.turn,
+      step: params.step,
+      provider: params.provider,
+      failure: params.failure,
+      retryPolicy: params.retryPolicy,
+      signal: params.signal,
+    },
+    // info 官方默认决策：不认领重试
+    async (): Promise<undefined> => undefined,
+  );
+  return (decision as { kind?: unknown } | null | undefined)?.kind === 'retry';
+}
+
+/**
+ * 派发 `agent/turn-stopping`（serial：插件可在回合收尾前落盘/收尾）
+ *
+ * @param params 线程 id、工作区根、轮次与取消信号
+ */
+export async function emitCordisAgentTurnStopping(params: {
+  threadId: string;
+  cwd?: string;
+  turn: number;
+  signal: AbortSignal;
+}): Promise<void> {
+  await serialCordisEvent('agent/turn-stopping', {
+    agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+    turn: params.turn,
+    signal: params.signal,
+  });
+}
+
+/**
+ * 派发 `agent/error`（emit：回合内异常的可观测面）
+ *
+ * @param params 线程 id、工作区根、轮次、步号与错误
+ */
+export function emitCordisAgentError(params: {
+  threadId: string;
+  cwd?: string;
+  turn: number;
+  step: number;
+  error: unknown;
+}): void {
+  emitCordisEvent('agent/error', {
+    agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+    turn: params.turn,
+    step: params.step,
+    error: params.error,
+  });
 }
 
 /** 助手流帧类型（只投影文本增量与非文本标记） */
