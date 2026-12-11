@@ -16,7 +16,7 @@ function makeShell() {
 		}
 		return { ok: true };
 	});
-	return { invoke };
+	return { invoke, subscribeChat: jest.fn(() => () => {}) };
 }
 
 /** 渲染卡片并挂上 shell 通道 */
