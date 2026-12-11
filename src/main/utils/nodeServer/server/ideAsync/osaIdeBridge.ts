@@ -123,6 +123,12 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
     if (!String(payload.approvalId || '')) return { ok: false, error: 'invalid-payload' };
     return callChat({ action: 'agent:toolApprovalRespond', args: [payload] });
   },
+  /** 恢复决策（连续失败上限门）：args[0] = {recoveryId, action: continue|stop|hint, hint?}；透传 agent:mistakeLimitRespond */
+  'chat.recover': async (body) => {
+    const payload = (body.args?.[0] ?? {}) as Record<string, unknown>;
+    if (!String(payload.recoveryId || '')) return { ok: false, error: 'invalid-payload' };
+    return callChat({ action: 'agent:mistakeLimitRespond', args: [payload] });
+  },
   /** 桥健康/能力声明 */
   'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),
   /** 拉起 IDE 窗口（osa 委派时 IDE 未开的自愈路径；宿主活着即可执行） */

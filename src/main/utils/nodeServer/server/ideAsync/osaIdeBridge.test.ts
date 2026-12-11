@@ -103,3 +103,23 @@ it('令牌不匹配时返回 401 且不建线程', async () => {
 	expect((res as unknown as { statusCode: number }).statusCode).toBe(401);
 	expect(runChatRpcActionMock).not.toHaveBeenCalled();
 });
+
+it('chat.recover 透传恢复决策（连续失败上限门的自动继续）', async () => {
+	const token = newIdeBridgeToken();
+	const payload = { recoveryId: 'ml:t:1:0', action: 'continue', hint: '用绝对路径重试' };
+	const { req, res } = makeReqRes(token, { action: 'chat.recover', args: [payload] });
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	expect(runChatRpcActionMock).toHaveBeenCalledWith('agent:mistakeLimitRespond', [payload], '');
+});
+
+it('chat.recover 缺 recoveryId 时拒绝且不派发', async () => {
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, { action: 'chat.recover', args: [{ action: 'continue' }] });
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	expect(runChatRpcActionMock).not.toHaveBeenCalled();
+	expect((res as unknown as { payload?: { error?: string } }).payload?.error).toBe('invalid-payload');
+});
