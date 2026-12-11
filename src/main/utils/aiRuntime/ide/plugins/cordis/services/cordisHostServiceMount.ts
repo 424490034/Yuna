@@ -9,6 +9,7 @@
  *   - 服务实现来自官方公开包，本仓不复制其内部逻辑
  *   - 官方包为纯 ESM，缺省用动态 import 加载；jest 沙箱由调用方注入导入器
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 
@@ -605,8 +606,16 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
     attachCordisWebServerAuthorize(ctx);
     // info 路由表读取面：反代前缀动态化数据源（插件运行时注册即覆盖）
     setCordisWebServerRoutes(webServer);
+    // info 接线留痕：反代前缀来自本表，为空意味着插件 HTTP 路由全部 404（排障第一现场）
+    aiLogger.info(
+      `[cordis] webServer 路由表已接线（exact=${webServer.exact?.size ?? 0}, prefixes=${webServer.prefixes?.size ?? 0}）`,
+    );
     // info 端口就绪后记录 origin：nodeServer 反代把页面 origin 的插件路由转到 webServer
     void settleCordisWebServerOrigin(ctx);
+  } else {
+    aiLogger.warn(
+      '[cordis] ctx.webServer 缺失：插件 HTTP 路由反代前缀为空，插件面板请求将 404',
+    );
   }
   // info 插件注册的系统提示词段与会话投影：行驱动后从 ctx 取官方服务实例
   mountedSystemPrompt = (ctx as unknown as { systemPrompt?: { assemble?: (context?: unknown) => Promise<unknown> } }).systemPrompt;
@@ -614,9 +623,188 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
 
   // info 服务键登记：bundle 模式下按目录词表对 ctx 动态探测（不再依赖 import 清单）
   setProvidedServiceKeys(collectBundleProvidedServiceKeys(ctx));
+  // info Typert Remote 注册面兼容归一（生态插件按新版 codec 形态编译，见辅助函数注释）
+  ensureTypertCodecCompat(ctx);
+  // info 设置命名空间句柄兼容（插件按新版 `settings.register` 写法编译）
+  ensureSettingsRegisterCompat(ctx);
   aiLogger.info(
     `[cordis] host services mounted from bundle rows (${baseResult.created.length} base rows, ${baseResult.failed.length} failed)`,
   );
+}
+
+/**
+ * 归一 strict codec：缺 create() 工厂时按 schema 合成（返回同一 schema）
+ *
+ * 已发布 typert 协议（0.2.3-alpha.x）要求 strict codec 必须带 `create()`；
+ * 生态插件（如 dsh-marketplace 0.1.3）按主干未发布形态只带 `schema`
+ * （标准 schema，`parse` 恒等）。这里做等价归一：校验通过、解析语义不变。
+ *
+ * @param codec 描述符中的 codec
+ * @returns 归一后的 codec（无需改动时原样返回）
+ */
+function normalizeTypertStrictCodec(codec: unknown): unknown {
+  if (!codec || typeof codec !== 'object') {
+    return codec;
+  }
+  const record = codec as Record<string, unknown>;
+  if (record.mode === 'src-json' || typeof record.create === 'function' || !('schema' in record)) {
+    return codec;
+  }
+  return { ...record, create: () => record.schema };
+}
+
+/**
+ * 归一一条 Remote 描述符里全部 codec 位置
+ *
+ * @param descriptor Remote 描述符
+ * @returns 归一后的描述符（无 codec 需改动时原样返回）
+ */
+function normalizeTypertDescriptor(descriptor: unknown): unknown {
+  if (!descriptor || typeof descriptor !== 'object') {
+    return descriptor;
+  }
+  const record = descriptor as Record<string, unknown>;
+  const parameters = Array.isArray(record.parameters)
+    ? record.parameters.map((parameter) =>
+        parameter && typeof parameter === 'object'
+          ? { ...(parameter as Record<string, unknown>), codec: normalizeTypertStrictCodec((parameter as Record<string, unknown>).codec) }
+          : parameter,
+      )
+    : record.parameters;
+  const uplink = record.uplink && typeof record.uplink === 'object'
+    ? { ...(record.uplink as Record<string, unknown>), codec: normalizeTypertStrictCodec((record.uplink as Record<string, unknown>).codec) }
+    : record.uplink;
+  const invocation = record.invocation && typeof record.invocation === 'object'
+    ? {
+        ...(record.invocation as Record<string, unknown>),
+        codec: normalizeTypertStrictCodec((record.invocation as Record<string, unknown>).codec),
+      }
+    : record.invocation;
+  return {
+    ...record,
+    parameters,
+    uplink,
+    invocation,
+    result: normalizeTypertStrictCodec(record.result),
+  };
+}
+
+/**
+ * 归一 typert 注册入参（两种官方形态：单条 Remote 描述符 / 包级注册对象）
+ *
+ * 包级注册形态（`{ package, face, schemas, model, invocations }`）是生态插件
+ * 常用的手写注册面，codec 兼容归一必须下沉到 invocations 内层才生效。
+ *
+ * @param input 注册入参
+ * @returns 归一后的入参（无需改动时原样返回）
+ */
+function normalizeTypertRegistration(input: unknown): unknown {
+  if (!input || typeof input !== 'object') {
+    return input;
+  }
+  const record = input as Record<string, unknown>;
+  if (Array.isArray(record.invocations)) {
+    return {
+      ...record,
+      invocations: record.invocations.map((invocation) => normalizeTypertDescriptor(invocation)),
+    };
+  }
+  return normalizeTypertDescriptor(record);
+}
+
+/**
+ * 兼容 settings.register：官方新增的「命名空间设置句柄」API（已发布版本尚未提供）
+ *
+ * 生态插件（如 dsh-at-file）按新版写法：
+ *   const settings = ctx.settings.register(ns, Schema, { applies: 'live' })
+ *   settings.get() / await settings.update(patch)
+ * 已发布的 dsh-settings（0.2.3-alpha.x）只有 configure/describe/update/replace/write。
+ *
+ * 宿主按官方句柄语义补一层等价实现：按命名空间落盘 JSON、按插件 Schema 校验与补默认值，
+ * 写入后通知同命名空间订阅者（`applies: 'live'` 即热生效）。
+ *
+ * @param ctx 根 Context（须已挂载官方 settings 行）
+ */
+export function ensureSettingsRegisterCompat(ctx: Context): void {
+  const settings = (ctx as unknown as { settings?: Record<string, unknown> }).settings;
+  if (!settings) {
+    aiLogger.warn('[cordis] ctx.settings 缺失：插件 settings.register 不可用');
+    return;
+  }
+  const marker = '__yunaSettingsRegisterCompat';
+  if (settings[marker] === true || typeof settings.register === 'function') {
+    return;
+  }
+  settings.register = (namespace: unknown, schema: unknown): unknown => {
+    const ns = typeof namespace === 'string' ? namespace : String(namespace);
+    const file = path.join(resolveDataHome(), 'plugin-settings', `${ns}.json`);
+    let values: Record<string, unknown>;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+      values = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    } catch {
+      values = {};
+    }
+    const parse = (candidate: Record<string, unknown>): Record<string, unknown> => {
+      if (typeof schema !== 'function') {
+        return candidate;
+      }
+      try {
+        const parsed = (schema as (value: unknown) => unknown)(candidate);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : candidate;
+      } catch {
+        // info 校验失败按未归一值返回：更新入口先行校验，非法值不会落盘
+        return candidate;
+      }
+    };
+    return {
+      get: () => parse({ ...values }),
+      update: async (patch: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const next = { ...values, ...patch };
+        // info 先校验：Schema 抛错即拒绝写入（与官方 update 一致）
+        if (typeof schema === 'function') {
+          (schema as (value: unknown) => unknown)(next);
+        }
+        values = next;
+        try {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, JSON.stringify(values, null, 2), 'utf8');
+        } catch (error) {
+          aiLogger.warn(
+            `[cordis] settings 命名空间 "${ns}" 落盘失败: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+        return parse({ ...values });
+      },
+    };
+  };
+  settings[marker] = true;
+  aiLogger.info('[cordis] settings.register 兼容句柄已接线');
+}
+
+/**
+ * 接线 typert 服务边界的 codec 兼容归一（幂等）
+ *
+ * @param ctx 根 Context（须已挂载官方 typert 行）
+ */
+export function ensureTypertCodecCompat(ctx: Context): void {
+  const typert = (ctx as unknown as { typert?: Record<string, unknown> }).typert;
+  if (!typert || typeof typert.register !== 'function') {
+    aiLogger.warn('[cordis] ctx.typert 缺失：Typert Remote 注册面不可用（插件 typert 调用将失败）');
+    return;
+  }
+  const marker = '__yunaTypertCodecCompat';
+  if (typert[marker] === true) {
+    return;
+  }
+  const original = (typert.register as (descriptor: unknown) => unknown).bind(typert);
+  typert.register = (descriptor: unknown) => original(normalizeTypertRegistration(descriptor));
+  typert[marker] = true;
+  aiLogger.info('[cordis] typert strict codec 兼容归一已接线');
 }
 
 /**

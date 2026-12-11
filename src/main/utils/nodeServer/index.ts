@@ -31,6 +31,7 @@ import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
 import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
 import { registerOsaProxyRoutes, registerOsaProxyUpgrade } from '../osa/proxy/osaProxy';
+import { osaIdeBridgeMiddleware } from './server/ideAsync/osaIdeBridge';
 import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
@@ -205,6 +206,8 @@ export async function openServe(mainWindow: BrowserWindow) {
           /^\/(api|public-api|dlna-remote|manage-api|page|auth\/totp|totp-login)/.test(
             req.path,
           ) ||
+          // info Super Agent（osa-server）↔ IDE 能力桥：走本服务独立 token 鉴权，不代理到 Vite
+          req.path === '/osa-bridge' || req.path.startsWith('/osa-bridge/') ||
           isSharedFolderRoute(req.path) ||
           // info 插件路由已由上游反代中间件处理（未命中 origin 时也应留在本服务，不回打 vite）
           // info 前缀与反代同源：标准段 + webServer 运行时注册的路由首段
@@ -258,6 +261,10 @@ export async function openServe(mainWindow: BrowserWindow) {
   app.use(totpGateway, registerPageRouter(express.Router()));
 
   app.use('/api', localNetworkCheck, registerRouter(express.Router()));
+
+  // info Super Agent（osa-server）↔ IDE 能力桥：独立 token 鉴权（不经 /api 的 localNetworkCheck）
+  app.post('/osa-bridge/:action', express.json({ limit: '8mb' }), osaIdeBridgeMiddleware());
+  app.post('/osa-bridge', express.json({ limit: '8mb' }), osaIdeBridgeMiddleware());
 
   // info 公开 API — totpGateway 保护（外部设备需先通过 TOTP 验证）
   app.use(

@@ -1,14 +1,19 @@
 // info 外置浏览器能力的 IDE 接管测试：占位参数归一、端点缺失报错与普通参数透传。
 
-/** Relay 连接状态替身（固定未连接，走专用 profile 分支） */
-const mockRelayState = { connected: false };
+/** Relay 探活替身（固定未连接，走专用 profile 分支） */
+const mockRelayState = { connected: false, endpointUrl: 'http://127.0.0.1:42521' };
 
 jest.mock('../browserRelayHost', () => ({
   ensureYunaBrowserRelay: jest.fn(async () => ({
     running: true,
     connected: mockRelayState.connected,
   })),
-  isYunaBrowserRelayConnected: jest.fn(async () => mockRelayState.connected),
+  probeYunaBrowserRelay: jest.fn(async () => ({
+    reachable: true,
+    running: true,
+    connected: mockRelayState.connected,
+    endpointUrl: mockRelayState.endpointUrl,
+  })),
 }));
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

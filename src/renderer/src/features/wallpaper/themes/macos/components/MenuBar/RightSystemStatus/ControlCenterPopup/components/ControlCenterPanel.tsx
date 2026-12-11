@@ -4,6 +4,7 @@ import { Bluetooth, Wifi } from '@icon-park/react';
 import type { IIconProps } from '@icon-park/react/lib/runtime';
 import type { ControlCenterPopupPanelModel } from '../types';
 import { ControlCenterDetail } from './ControlCenterDetail';
+import { ControlCenterEditMode } from './ControlCenterEditMode';
 import { ControlCenterQuickSettings } from './ControlCenterQuickSettings';
 import { ControlCenterTopGrid } from './ControlCenterTopGrid';
 
@@ -105,22 +106,24 @@ export const ControlCenterPanel: React.FC<ControlCenterPanelProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       <div ref={bodyRef} className="relative">
-        <ControlCenterTopGrid
-          wlan={panel.wlan}
-          bluetooth={panel.bluetooth}
-          brightness={panel.brightness}
-          volume={panel.volume}
-          microphone={panel.microphone}
-          onOpenDetail={openDetail}
-        />
+        <ControlCenterEditMode>
+          <ControlCenterTopGrid
+            wlan={panel.wlan}
+            bluetooth={panel.bluetooth}
+            brightness={panel.brightness}
+            volume={panel.volume}
+            microphone={panel.microphone}
+            onOpenDetail={openDetail}
+          />
 
-        <ControlCenterQuickSettings
-          awake={panel.awake}
-          monitor={panel.monitor}
-          pet={panel.pet}
-          quickDockSync={panel.quickDockSync}
-          onOpenSystem={panel.onOpenSystem}
-        />
+          <ControlCenterQuickSettings
+            awake={panel.awake}
+            monitor={panel.monitor}
+            pet={panel.pet}
+            quickDockSync={panel.quickDockSync}
+            onOpenSystem={panel.onOpenSystem}
+          />
+        </ControlCenterEditMode>
 
         {/* info WacOS 详情展开：rect from tile → full panel（central.rs:2533-2546） */}
         <AnimatePresence>

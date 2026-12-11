@@ -74,11 +74,20 @@ export async function detectPackageManager(
 }
 
 /**
- * 生成指定包管理器的安装参数（npm 需关闭审计与资助提示）
+ * 生成指定包管理器的安装参数
+ *
+ * pnpm 额外要求 `--ignore-workspace`：插件根位于宿主应用 node_modules 之下，
+ * 属于宿主 pnpm workspace 的目录范围；不带该参数时 pnpm 会把「安装」执行到宿主
+ * workspace（装的是宿主依赖），插件根 node_modules 依旧缺失依赖，表现为插件
+ * 导入第三方包时报 Cannot find package（如 dsh-web-search-pro 的 node-html-parser）。
+ *
+ * npm 需关闭审计与资助提示（无 workspace 语义差异）。
  *
  * @param kind 包管理器种类
  * @returns 安装参数列表
  */
 export function installArgsFor(kind: PackageManagerKind): string[] {
-  return kind === 'npm' ? ['install', '--no-audit', '--no-fund'] : ['install'];
+  return kind === 'npm'
+    ? ['install', '--no-audit', '--no-fund']
+    : ['install', '--ignore-workspace'];
 }

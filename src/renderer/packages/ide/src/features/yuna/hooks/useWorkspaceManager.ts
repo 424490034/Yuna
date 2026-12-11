@@ -11,6 +11,9 @@ const AGENT_WORKSPACE_COLLAPSED_KEY = 'yuna:agent-workspace-collapsed-v2';
 /** 参考项目增删结果（error 为主进程错误码，供 UI toast 归类提示） */
 export type ReferenceActionResult = { ok: boolean; error?: string };
 
+/** 硬拦截事件：被 SA 助手绑定的工作区删除被拒（AppMainWorkspace 监听后弹 toast） */
+export const WORKSPACE_BINDING_BLOCKED_EVENT = 'yuna:workspace-binding-blocked';
+
 function readJsonStorage<T>(key: string, fallback: T): T {
 	try {
 		if (typeof window === 'undefined') return fallback;
@@ -483,24 +486,37 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		}
 	}, [shell]);
 
-	/** 从最近列表移除单条（目录或工作区文件路径精确匹配） */
-	const removeRecentByPath = useCallback(
-		(target: string): void => {
+/** 从最近列表移除单条（目录或工作区文件路径精确匹配）；被 SA 助手绑定时硬拦截并通知 */
+const removeRecentByPath = useCallback(
+	(target: string): void => {
+		if (!shell) return;
+		void (async () => {
+			try {
+				const r = (await shell.invoke('workspace:removeRecent', target)) as {
+					ok?: boolean;
+					error?: string;
+					bots?: string[];
+				};
+				if (r?.ok === false && r.error === 'bound-by-bots') {
+					// info 硬拦截：先在 Super Agent 里解绑才能移除；本地列表不动（服务端为准）
+					window.dispatchEvent(
+						new CustomEvent(WORKSPACE_BINDING_BLOCKED_EVENT, {
+							detail: { path: target, bots: r.bots || [] },
+						})
+					);
+					return;
+				}
+			} catch {
+				// info 主进程移除失败不打断 UI（下次拉取会以持久层为准）
+			}
 			setRecentEntries((prev) => prev.filter((e) => e.path !== target));
 			setFolderRecents((prev) => prev.filter((p) => p !== target));
 			setWorkspaceFileRecents((prev) => prev.filter((p) => p !== target));
 			setHomeRecents((prev) => prev.filter((p) => p !== target));
-			if (!shell) return;
-			void (async () => {
-				try {
-					await shell.invoke('workspace:removeRecent', target);
-				} catch {
-					// info 主进程移除失败不打断 UI（下次拉取会以持久层为准）
-				}
-			})();
-		},
-		[shell],
-	);
+		})();
+	},
+	[shell],
+);
 
 	return {
 		workspace,

@@ -11,6 +11,7 @@ import {
   readRefsForIdentityWithFile,
 } from './workspaceSnapshot';
 import { WORKSPACE_FILE_EXT } from './workspaceFileCore';
+import { bindingBlock } from './osaBindingGuard';
 
 /** 最近工作区列表动作 */
 export const recentsHandlers: WorkspaceHandlerMap = {
@@ -89,17 +90,33 @@ export const recentsHandlers: WorkspaceHandlerMap = {
     return { ok: true, paths, workspaceFiles, recents, refsByPath };
   },
 
-  // info 清空最近打开列表（Clear Recently Opened 语义）
-  'workspace:clearRecents': () => {
+  // info 清空最近打开列表（Clear Recently Opened 语义）；被 SA 助手绑定的工作区硬拦截
+  'workspace:clearRecents': async () => {
     const snapshot = readSnapshot();
+    const blockers: string[] = [];
+    const boundNames: string[] = [];
+    for (const p of snapshot.recents) {
+      const bots = await bindingBlock(p);
+      if (bots) {
+        blockers.push(p);
+        boundNames.push(...bots.map((b) => b.name));
+      }
+    }
+    if (blockers.length > 0) {
+      return { ok: false, error: 'bound-by-bots', paths: blockers, bots: boundNames };
+    }
     snapshot.recents = [];
     writeSnapshot(snapshot);
     return { ok: true };
   },
 
-  // info 移除最近列表项
-  'workspace:removeRecent': ({ args }) => {
+  // info 移除最近列表项；被 SA 助手绑定的工作区硬拦截（先解绑）
+  'workspace:removeRecent': async ({ args }) => {
     const target = asString(argAt(args, 0));
+    const bots = await bindingBlock(target);
+    if (bots) {
+      return { ok: false, error: 'bound-by-bots', paths: [target], bots: bots.map((b) => b.name) };
+    }
     const snapshot = readSnapshot();
     snapshot.recents = snapshot.recents.filter((p) => p !== target);
     writeSnapshot(snapshot);

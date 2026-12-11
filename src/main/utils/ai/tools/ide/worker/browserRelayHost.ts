@@ -38,12 +38,6 @@ function getDefaultHost(): BrowserRelayHost {
   return defaultHost;
 }
 
-/** 单次探测扩展是否已连接（不等待、不启动服务） */
-export async function isYunaBrowserRelayConnected(): Promise<boolean> {
-  const snapshot = await probeYunaBrowserRelay();
-  return snapshot.connected;
-}
-
 /** 确保 Yuna Browser Relay 可用（结果携带可查询的生命周期状态） */
 export function ensureYunaBrowserRelay(): Promise<BrowserRelayEnsureResult> {
   return getDefaultHost().ensure();

@@ -54,48 +54,187 @@ export function isBareModuleSpecifier(specifier: string): boolean {
 }
 
 /**
- * 读取包目录 package.json 的 main 入口（并校验落在包目录内且存在）
+ * 按 Node 条件优先级从 exports 值中取入口路径
  *
- * @param pkgDir 包目录
- * @returns 入口文件绝对路径；无声明或不存在时 null
+ * @param value exports 的某个节点（字符串 / 条件映射 / 子路径映射）
+ * @param depth 递归深度（防御异常深嵌套）
+ * @returns 入口相对路径；无法取值时 null
  */
-function readPackageMainEntry(pkgDir: string): string | null {
-  try {
-    const raw = fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { main?: unknown };
-    const main = typeof parsed.main === 'string' ? parsed.main.trim() : '';
-    if (!main) {
+function pickExportsTarget(value: unknown, depth = 0): string | null {
+  if (typeof value === 'string') {
+    return value.trim() || null;
+  }
+  if (!value || typeof value !== 'object' || depth > 4) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  // info 与 Node 一致：条件映射按 default → import → require → node 顺序取值
+  for (const condition of ['default', 'import', 'require', 'node']) {
+    if (condition in record) {
+      const picked = pickExportsTarget(record[condition], depth + 1);
+      if (picked) {
+        return picked;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 读取 package.json exports 字段声明的根入口（"." 子路径）
+ *
+ * @param exportsField package.json 的 exports 字段
+ * @returns 入口相对路径；未声明根入口时 null
+ */
+function readExportsRootEntry(exportsField: unknown): string | null {
+  if (typeof exportsField === 'string') {
+    return exportsField.trim() || null;
+  }
+  if (!exportsField || typeof exportsField !== 'object') {
+    return null;
+  }
+  const record = exportsField as Record<string, unknown>;
+  if ('.' in record) {
+    return pickExportsTarget(record['.']);
+  }
+  // info 无 "." 键且键名都不是子路径（不以 "." 开头）时，整个对象即根入口条件映射
+  const keys = Object.keys(record);
+  if (keys.length > 0 && keys.every((key) => !key.startsWith('.'))) {
+    return pickExportsTarget(record);
+  }
+  return null;
+}
+
+/** 包 specifier 拆分结果 */
+interface PackageSpecifier {
+  /** 包名（含作用域，如 `dsh-mnemon` / `@scope/name`） */
+  packageName: string;
+  /** 子路径（`.` 或 `./bundle`） */
+  subpath: string;
+}
+
+/**
+ * 拆分包 specifier 为包名与子路径（`dsh-mnemon/bundle` → dsh-mnemon + `./bundle`）
+ *
+ * @param specifier 入口声明
+ * @returns 拆分结果；非包形态（本地路径/带脚本扩展名的文件）时 null
+ */
+function splitPackageSpecifier(specifier: string): PackageSpecifier | null {
+  if (!specifier || isPathLikeSpecifier(specifier)) {
+    return null;
+  }
+  // info 带脚本扩展名的声明按相对路径处理（如 lib/index.js、dist/agent/x.js）
+  if (/\.(?:[cm]?js|ts|json)$/i.test(specifier)) {
+    return null;
+  }
+  const segments = specifier.split('/');
+  let packageName: string;
+  let rest: string[];
+  if (specifier.startsWith('@')) {
+    if (segments.length < 2 || !segments[1]) {
       return null;
     }
-    const resolved = path.resolve(pkgDir, main);
-    return isPathInsidePluginRoot(resolved, pkgDir) && fs.existsSync(resolved) ? resolved : null;
+    packageName = `${segments[0]}/${segments[1]}`;
+    rest = segments.slice(2);
+  } else {
+    packageName = segments[0] ?? '';
+    rest = segments.slice(1);
+  }
+  if (!packageName || rest.some((segment) => segment === '..')) {
+    return null;
+  }
+  return { packageName, subpath: rest.length > 0 ? `./${rest.join('/')}` : '.' };
+}
+
+/**
+ * 读取包目录 package.json 的 name
+ *
+ * @param pkgDir 包目录
+ * @returns 包名；不可读时 null
+ */
+function readPackageName(pkgDir: string): string | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
+      name?: unknown;
+    };
+    return typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : null;
   } catch {
     return null;
   }
 }
 
 /**
- * 按裸包名在插件目录内解析入口文件
+ * 按 package.json exports / main 解析包内子路径入口
  *
- * @param installDir 插件安装目录
- * @param specifier 裸包名
+ * 解析顺序与 Node 一致：exports 子路径（按条件取值）优先，其次 main（根入口）
+ * 或包根相对文件（子路径 export 未声明时）。
+ *
+ * @param pkgDir 包目录
+ * @param subpath 子路径（`.` 或 `./x`）
  * @returns 入口文件绝对路径；无法解析时 null
  */
-function resolveBareModuleEntry(installDir: string, specifier: string): string | null {
-  // info 形态一：插件自带依赖（<installDir>/node_modules/<pkg>）
-  const nestedEntry = readPackageMainEntry(path.join(installDir, 'node_modules', specifier));
-  if (nestedEntry) {
-    return nestedEntry;
-  }
-  // info 形态二：插件包本身就是该包（安装目录即包根）
+function resolvePackageSubpathEntry(pkgDir: string, subpath: string): string | null {
+  let parsed: { main?: unknown; exports?: unknown };
   try {
-    const raw = fs.readFileSync(path.join(installDir, 'package.json'), 'utf8');
-    const selfName = (JSON.parse(raw) as { name?: unknown }).name;
-    if (typeof selfName === 'string' && selfName.trim() === specifier) {
-      return readPackageMainEntry(installDir);
-    }
+    parsed = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
+      main?: unknown;
+      exports?: unknown;
+    };
   } catch {
-    // info 无 package.json 或非法：按不可解析处理
+    return null;
+  }
+  const candidates: string[] = [];
+  const exportsField = parsed.exports;
+  const exportsTarget =
+    subpath === '.'
+      ? readExportsRootEntry(exportsField)
+      : exportsField && typeof exportsField === 'object'
+        ? pickExportsTarget((exportsField as Record<string, unknown>)[subpath])
+        : null;
+  if (exportsTarget) {
+    candidates.push(exportsTarget);
+  }
+  if (subpath === '.') {
+    const main = typeof parsed.main === 'string' ? parsed.main.trim() : '';
+    if (main) {
+      candidates.push(main);
+    }
+  } else {
+    candidates.push(subpath);
+  }
+  for (const candidate of candidates) {
+    const resolved = path.resolve(pkgDir, candidate);
+    if (isPathInsidePluginRoot(resolved, pkgDir) && fs.existsSync(resolved)) {
+      return resolved;
+    }
+  }
+  return null;
+}
+
+/**
+ * 按包 specifier 解析入口文件（插件自带依赖优先，其次安装目录即包根）
+ *
+ * @param installDir 插件安装目录
+ * @param specifier 包 specifier（可带子路径）
+ * @returns 入口文件绝对路径；无法解析时 null
+ */
+function resolvePackageEntry(installDir: string, specifier: string): string | null {
+  const parsed = splitPackageSpecifier(specifier);
+  if (!parsed) {
+    return null;
+  }
+  // info 形态一：插件自带依赖（插件根 node_modules，含宿主 peer 链接副本）
+  const nestedDir = path.join(installDir, 'node_modules', parsed.packageName);
+  if (fs.existsSync(path.join(nestedDir, 'package.json'))) {
+    const nested = resolvePackageSubpathEntry(nestedDir, parsed.subpath);
+    if (nested) {
+      return nested;
+    }
+  }
+  // info 形态二：插件包本身就是该包（安装目录即包根，官方 patch 行常见自引用写法）
+  const selfName = readPackageName(installDir);
+  if (selfName && selfName === parsed.packageName) {
+    return resolvePackageSubpathEntry(installDir, parsed.subpath);
   }
   return null;
 }
@@ -108,10 +247,17 @@ function resolveBareModuleEntry(installDir: string, specifier: string): string |
  * @returns 入口文件绝对路径；无法解析时 null
  */
 export function resolvePluginEntryModulePath(installDir: string, entryModule: string): string | null {
-  if (!isBareModuleSpecifier(entryModule)) {
+  if (isPathLikeSpecifier(entryModule)) {
     return path.resolve(installDir, entryModule);
   }
-  return resolveBareModuleEntry(installDir, entryModule);
+  // info 包 specifier（含子路径导出，如 `dsh-mnemon/bundle`）按 Node 语义解析
+  const fromPackage = resolvePackageEntry(installDir, entryModule);
+  if (fromPackage) {
+    return fromPackage;
+  }
+  // info 相对文件声明（lib/index.js 等）：存在即返回，否则视为不可解析
+  const direct = path.resolve(installDir, entryModule);
+  return fs.existsSync(direct) ? direct : null;
 }
 
 /**

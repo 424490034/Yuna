@@ -1,5 +1,5 @@
 /**
- * 设置字段辅助信息测试：已改/默认值徽标、风险提示、环境变量覆盖、缺数据隐藏与分组导语。
+ * 设置字段辅助信息测试：风险提示、环境变量覆盖、缺数据隐藏与分组导语。
  */
 
 import { render, screen } from '@testing-library/react';
@@ -15,12 +15,6 @@ function renderAux(node: ReactNode) {
 }
 
 describe('SettingsFieldAux', () => {
-	it('展示已改与默认值徽标', () => {
-		renderAux(<SettingsFieldAux modified defaultValueText="关闭" />);
-		expect(screen.getByText('已改')).toBeInTheDocument();
-		expect(screen.getByText('默认 关闭')).toBeInTheDocument();
-	});
-
 	it('展示风险 warning', () => {
 		renderAux(<SettingsFieldAux warning="存在风险" />);
 		expect(screen.getByRole('alert')).toHaveTextContent('存在风险');
@@ -51,7 +45,7 @@ describe('SettingsFieldAuxFromProvenance', () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
-	it('按真实来源渲染已改、默认值与 env 覆盖', () => {
+	it('按真实来源渲染 env 覆盖与风险提示', () => {
 		renderAux(
 			<SettingsFieldAuxFromProvenance
 				settingId="agent.hideSecrets"
@@ -63,8 +57,6 @@ describe('SettingsFieldAuxFromProvenance', () => {
 				}}
 			/>,
 		);
-		expect(screen.getByText('已改')).toBeInTheDocument();
-		expect(screen.getByText('默认 关闭')).toBeInTheDocument();
 		expect(screen.getByText('$YUAN_HIDE_SECRETS')).toBeInTheDocument();
 		expect(screen.getByRole('alert')).toHaveTextContent(
 			'环境变量 YUAN_HIDE_SECRETS 正在覆盖该设置',
@@ -77,18 +69,14 @@ describe('resolveSettingsFieldAux', () => {
 		expect(resolveSettingsFieldAux('agent.hideSecrets', undefined, defaultT)).toBeNull();
 	});
 
-	it('仅默认来源时返回默认值徽标', () => {
-		const data = resolveSettingsFieldAux(
-			'agent.hideSecrets',
-			{ value: false, provenance: 'default', defaultValue: false },
-			defaultT,
-		);
-		expect(data).toEqual({
-			modified: false,
-			defaultValueText: '关闭',
-			envName: null,
-			warning: null,
-		});
+	it('默认来源且无 env 与风险时隐藏', () => {
+		expect(
+			resolveSettingsFieldAux(
+				'agent.hideSecrets',
+				{ value: false, provenance: 'default', defaultValue: false },
+				defaultT,
+			),
+		).toBeNull();
 	});
 
 	it('高风险生效值时返回风险提示', () => {
@@ -100,15 +88,5 @@ describe('resolveSettingsFieldAux', () => {
 		expect(data?.warning).toBe(
 			'当前为始终允许模式，Shell 命令将不再逐条确认。',
 		);
-	});
-
-	it('无默认值、无 env、默认来源时隐藏', () => {
-		expect(
-			resolveSettingsFieldAux(
-				'agent.hideSecrets',
-				{ value: undefined, provenance: 'default' },
-				defaultT,
-			),
-		).toBeNull();
 	});
 });

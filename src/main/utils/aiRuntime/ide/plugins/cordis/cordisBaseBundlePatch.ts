@@ -32,8 +32,8 @@ export interface CordisBundlePatchRow {
   id: string;
   /** 模块地址（裸包名，可带子路径） */
   name: string;
-  /** 配置（官方默认值随数据给出；`!!js` 为标记对象） */
-  config?: Record<string, unknown>;
+  /** 配置（官方默认值随数据给出；`!!js` 为标记对象；组行可为子行数组） */
+  config?: Record<string, unknown> | unknown[];
   /** 是否禁用（布尔或 `!!js` 标记，求值归 Loader） */
   disabled?: boolean | CordisJsExprMarker;
 }

@@ -59,19 +59,6 @@ export function normalizeSettingsProvenance(
   return normalized;
 }
 
-/** 已改计数：来源非 default 即视为已配置 */
-export function countModifiedSettings(
-  entries: Record<string, Pick<SettingsProvenanceValue, 'provenance'>>,
-): number {
-  let count = 0;
-  for (const entry of Object.values(entries)) {
-    if (entry.provenance !== 'default') {
-      count += 1;
-    }
-  }
-  return count;
-}
-
 /** 来源层对应的 i18n 键 */
 export function settingsProvenanceLabelKey(source: SettingsProvenanceSource): string {
   switch (source) {

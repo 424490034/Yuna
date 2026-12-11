@@ -23,7 +23,7 @@ import { convertPluginManifest } from './cordis/pluginManifestConvert';
 import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisActivation';
 import { readPluginConfig } from './cordis/pluginConfigStore';
 import { ensurePluginDependenciesMaterializedAsync } from './pluginDependencyMaterialize';
-import { mountPluginBundleRows, unmountPluginBundleRows } from './pluginBundleRowsMount';
+import { mountPluginBundleRows, unmountPluginBundleRows, readEntryRowConfig } from './pluginBundleRowsMount';
 import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import {
@@ -109,7 +109,7 @@ function unregisterSettings(settingIds: readonly string[]): void {
 /** cordis 接入任务串行链（启用与停用严格按序，避免卸载晚到清空新贡献） */
 let cordisSyncChain: Promise<unknown> = Promise.resolve();
 /** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件接入 */
-const CORDIS_SYNC_TASK_TIMEOUT_MS = 60_000;
+const CORDIS_SYNC_TASK_TIMEOUT_MS = 180_000;
 
 /**
  * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
@@ -199,11 +199,31 @@ async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeSc
     aiLogger.warn(`[ide-plugin] 依赖物化未完成（激活继续，hook 兜底） ${installDir}: ${materialized.installError}`);
   }
   aiLogger.info(`[ide-plugin] cordis 接入开始 ${installDir}: entry=${converted.entryModule}`);
+  // info 官方层栈语义：主入口行的 config 是该插件的部署默认值（如 memory 的
+  //      `path: !!js dshHomePath('memory/memory.db')`），用户已保存配置叠加其上。
+  //      主入口行在子行挂载中被去重跳过，若不在此回填，默认配置会被永久丢弃。
+  const entryRow = readEntryRowConfig(installDir, entryModulePath);
+  const savedConfig = readPluginConfig(installDir);
+  const rowConfig = entryRow?.config ?? {};
+  const savedIsObject = Boolean(savedConfig) && typeof savedConfig === 'object' && !Array.isArray(savedConfig);
+  // info 组行（如 dsh-mnemon/bundle）的 config 是子行数组：必须原样透传，
+  //      展开成对象会破坏 Loader 的数组装配语义（Group 侧读 config.map 报错）
+  const config: unknown = Array.isArray(rowConfig)
+    ? rowConfig
+    : savedIsObject
+      ? { ...rowConfig, ...(savedConfig as Record<string, unknown>) }
+      : Object.keys(rowConfig).length > 0
+        ? rowConfig
+        : savedConfig;
+  if (entryRow && Object.keys(rowConfig).length > 0) {
+    aiLogger.info(
+      `[ide-plugin] 主入口行默认配置已回填 ${installDir}: row=${entryRow.id} keys=${Object.keys(rowConfig).join(',')}`,
+    );
+  }
   const result = await activateCordisPlugin({
     installDir,
     entryModulePath,
-    // info 使用已保存配置（首次为空对象，由插件 Config 默认值补齐）
-    config: readPluginConfig(installDir),
+    config,
     baseDir: installDir,
     configFileName: path.join(installDir, 'cordis.yml'),
     scope,

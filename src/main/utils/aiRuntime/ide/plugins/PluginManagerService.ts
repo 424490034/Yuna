@@ -749,6 +749,12 @@ export interface InstallPluginFromDirectoryParams {
   trustedKeys?: readonly PluginTrustedKey[];
   /** 是否强制要求签名 */
   requireSignature?: boolean;
+  /**
+   * 来源是否为 npm registry 包（官方 dsh 语义：registry 包零构建）。
+   * npm tarball 的发布物应已含 dist，npm 不安装 devDependencies，
+   * `prepare` 源码构建在 tarball 上必然失败——build gate 对此类来源跳过 prepare。
+   */
+  fromRegistryTarball?: boolean;
   /** 构建放行询问通道（缺失时含构建脚本的插件按拒绝处理） */
   askBuildApproval?: PluginBuildApprovalAsker;
 }
@@ -826,6 +832,7 @@ export async function installPluginFromDirectoryWithTrust(
       pluginDir: dir,
       pluginName: summary.name,
       marketplaceName: null,
+      ...(params.fromRegistryTarball === true ? { fromRegistryTarball: true } : {}),
       ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
     });
     verifiedResults.push(result);
@@ -933,6 +940,8 @@ export async function installPluginFromSourceInput(
       scope: params.scope,
       ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
       ...(params.allowUntrusted ? { allowUntrusted: params.allowUntrusted } : {}),
+      // info 官方 registry 包零构建语义：npm tarball 源跳过 prepare（见 fromRegistryTarball 注释）
+      ...(source.kind === 'npm' ? { fromRegistryTarball: true } : {}),
       ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
     });
   } catch (error) {

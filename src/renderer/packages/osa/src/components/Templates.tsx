@@ -8,6 +8,7 @@ import { Icon, Logo } from '../icons'
 import { isEnter } from '../keys'
 import { AvatarPicker } from './BotEditor'
 import { botPrompt } from './AvatarTools'
+import WorkspacePicker from './WorkspacePicker'
 
 // Bot 模板：新建 Bot 时从模板装；Bot 详情里导出、分享；/template/<token> 是分享出去的公开页
 export type TemplateCard = { id: string; name: string; description: string; avatar: Avatar; apps: string[]; skills: number; routines: number }
@@ -16,6 +17,7 @@ type Routine = { name: string; prompt: string; skill: string; when: string }
 export type TemplatePreview = {
   name: string; description: string; avatar: Avatar; instructions: string; apps: App[]
   skills: { name: string; description: string; body: string }[]; routines: Routine[]; text?: string
+  workspaces?: string[]   // 模板预绑的工作区路径；本地路径不分享，分享模板里通常没有
 }
 
 // compact：只列内置模板，不要“空白 Bot”和从链接、文件装（第一次打开的引导里用）
@@ -96,13 +98,16 @@ function Contents({ p, full = false }: { p: TemplatePreview; full?: boolean }) {
 export function TemplateInstall({ p, onBack, onInstalled }: { p: TemplatePreview; onBack: () => void; onInstalled: (b: Bot) => void }) {
   const [name, setName] = useState(p.name)
   const [avatar, setAvatar] = useState<Avatar>(p.avatar)
+  const [workspaces, setWorkspaces] = useState<{ path: string; name: string }[]>(
+    (p.workspaces || []).map((w: string) => ({ path: w, name: w.split(/[\\/]/).filter(Boolean).pop() || w })),
+  )
   const [editAvatar, setEditAvatar] = useState(false)
   const [enable, setEnable] = useState(true)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const install = async () => {
     setBusy(true); setErr('')
-    try { onInstalled(await api<Bot>('/osa/api/templates/install', { method: 'POST', body: { text: p.text, name, avatar, enable_routines: enable } })) }
+    try { onInstalled(await api<Bot>('/osa/api/templates/install', { method: 'POST', body: { text: p.text, name, avatar, workspaces: workspaces.map(w => w.path), enable_routines: enable } })) }
     catch (e) { setErr((e as Error).message); setBusy(false) }
   }
   return (
@@ -113,6 +118,7 @@ export function TemplateInstall({ p, onBack, onInstalled }: { p: TemplatePreview
       </div>
       {editAvatar && <AvatarPicker avatar={avatar} onChange={setAvatar} prompt={botPrompt(name)} />}
       <Contents p={p} />
+      <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} /></label>
       <p className="muted small">{t('模板里的人设、技能和定时任务都是给 Bot 的指令。别人分享的模板，装之前点开看一遍。装好以后都能在右栏里改。')}</p>
       {p.routines.length > 0 && <label className="check"><input type="checkbox" checked={enable} onChange={e => setEnable(e.target.checked)} /> {t('装好就开始定时运行（不勾的话先暂停，在右栏“定时”里开启）')}</label>}
       {err && <div className="error-line">{err}</div>}

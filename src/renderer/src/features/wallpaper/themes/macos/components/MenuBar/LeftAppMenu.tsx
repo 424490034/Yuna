@@ -14,6 +14,7 @@ import {
 } from '../../utils/internalAppDockItem';
 import { CommonFilesRootType } from '../../../../../../apis/commonFiles';
 import { CommonFilesPopover } from './CommonFilesPopover';
+import { MenuBarOverflow } from './MenuBarOverflow';
 import { getNavMenuComponent } from './NavMenu/Registry';
 import {
   MenuBarHighlight,
@@ -79,16 +80,20 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
         <Icon src="yuna" pr width={36} menu="app" />
       </BrandIcon>
 
-      <EntryGroup $position={menuBarPosition}>
-        <MenuBarHighlight
-          $position={menuBarPosition}
-          type="button"
-          title="桌面应用"
-          aria-label="桌面应用"
-          onClick={handleOpenLaunchpad}
-        >
-          <IconPack Comp={ApplicationMenu} size={16} />
-        </MenuBarHighlight>
+      <MenuBarOverflow
+        menuBarPosition={menuBarPosition}
+        popupPlacement={popupPlacement}
+      >
+        <EntryGroup $position={menuBarPosition}>
+          <MenuBarHighlight
+            $position={menuBarPosition}
+            type="button"
+            title="桌面应用"
+            aria-label="桌面应用"
+            onClick={handleOpenLaunchpad}
+          >
+            <IconPack Comp={ApplicationMenu} size={16} />
+          </MenuBarHighlight>
 
         <Popover
           open={activeSection === '常用文件'}
@@ -193,7 +198,8 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
             <IconPack Comp={Clipboard} size={16} />
           </MenuBarHighlight>
         </Popover>
-      </EntryGroup>
+        </EntryGroup>
+      </MenuBarOverflow>
     </Container>
   );
 };

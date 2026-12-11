@@ -5,6 +5,8 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { Settings } from '@oh-my-pi/pi-coding-agent';
+// info relay 端点注入面（browser.relayUrl 运行时 override；探活命中后由能力处理器写入）
+import { cfgBrowserRelayUrl } from '@oh-my-pi/pi-coding-agent/tools/browser/settings';
 
 import type { CapabilityToolSession } from './capabilityToolTypes';
 
@@ -100,9 +102,9 @@ export interface CapabilitySessionParams {
 export function createCapabilitySession(params: CapabilitySessionParams): CapabilityToolSession {
   const settings = Settings.isolated({
     'browser.headless': false,
-    // info 外置引擎默认允许 relay；dedicated/回退路径由能力处理器按调用注入字符串 app（"auto"）
+    // info 外置引擎默认允许 relay；relayUrl 不写死——端点由能力处理器探活命中后经
+    // setRelayEndpointUrl 注入（动态端口），settings 写死会让真实端口永远连不上
     'browser.relay': true,
-    'browser.relayUrl': 'http://127.0.0.1:9224',
     'browser.tern': false,
     'browser.cmux': false,
     'computer.enabled': true,
@@ -122,6 +124,10 @@ export function createCapabilitySession(params: CapabilitySessionParams): Capabi
     getActiveModelString: () => params.getActiveModel?.(),
     // info 登录态策略实时读取（设置页切换后下一轮调用生效）
     getExternalBrowserMode: () => params.getExternalBrowserMode?.() ?? 'auto',
+    // info relay 端点注入（探活命中后调用；运行时 override 层，不持久化、不落用户配置）
+    setRelayEndpointUrl: (url: string) => {
+      cfgBrowserRelayUrl.override(settings, url);
+    },
     allocateOutputArtifact: (toolType: string) =>
       allocateOutputArtifact(params.cwd, toolType),
   };

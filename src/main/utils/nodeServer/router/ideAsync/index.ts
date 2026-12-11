@@ -4,6 +4,7 @@ import ideMcpRpc from '../../server/ideAsync/ideMcpRpc'
 import ideBrowserRpc from '../../server/ideAsync/browserRpc'
 import ideBrowserRelayRpc from '../../server/ideAsync/browserRelayRpc'
 import ideSettingsRpc from '../../server/ideAsync/settingsRpc'
+import osaImportSourcesRpc from '../../server/ideAsync/osaImportSourcesRpc'
 import idePreferencesRpc from '../../server/ideAsync/preferencesRpc'
 import ideChatRpc from '../../server/ideAsync/chatRpc'
 import ideUrlCompletionRpc from '../../server/ideAsync/urlCompletionRpc'
@@ -68,6 +69,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeBrowserRpc]: ideBrowserRpc,
   [NodeIPCServerUrl.IdeBrowserRelayRpc]: ideBrowserRelayRpc,
   [NodeIPCServerUrl.IdeSettingsRpc]: ideSettingsRpc,
+  // info SA 从 IDE 导入模型的数据源聚合（上游同源账户 id + 明文 key + 模型清单）
+  [NodeIPCServerUrl.IdeOsaImportSourcesRpc]: osaImportSourcesRpc,
   [NodeIPCServerUrl.IdePreferencesRpc]: idePreferencesRpc,
   [NodeIPCServerUrl.IdeChatRpc]: ideChatRpc,
   [NodeIPCServerUrl.IdeUrlCompletionRpc]: ideUrlCompletionRpc,

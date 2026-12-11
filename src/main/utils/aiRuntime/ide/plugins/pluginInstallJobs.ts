@@ -25,6 +25,7 @@ export type PluginInstallJobPhase =
 	| 'materializing'
 	| 'verifying'
 	| 'awaiting-build-approval'
+	| 'building'
 	| 'writing'
 	| 'activating'
 	| 'done';
@@ -209,6 +210,11 @@ export function startPluginInstallJob(params: PluginInstallJobParams): PluginIns
 					}
 					const answer = await requestPluginBuildApproval(id, ask);
 					delete job.buildApproval;
+					// info 应答后切到构建阶段：UI/驱动据此区分「等确认」与「构建执行中」，
+					//      否则构建耗时期间快照仍停留 awaiting-build-approval，确认卡被误判为未应答
+					if (!controller.signal.aborted) {
+						job.phase = 'building';
+					}
 					return answer;
 				},
 			});

@@ -14,7 +14,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include';
-import { parse as parseYaml } from 'yaml';
+
+import { parseBundlePatchDocument } from './cordisBaseBundlePatch';
 
 import {
   isRecognizedPluginDirectorySync,
@@ -109,7 +110,8 @@ function firstInsertedModuleName(patchPath: string): string | null {
   const raw = fs.readFileSync(patchPath, 'utf8');
   let parsed: unknown;
   try {
-    parsed = parseYaml(raw);
+    // info 与运行时同一套解析（含 `!!js` 自定义 tag）：避免 `!!js` 触发 UnresolvedTag 告警
+    parsed = parseBundlePatchDocument(raw).toJS();
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`无法解析 cordis.patch.yml ${patchPath}: ${reason}`);

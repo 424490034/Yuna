@@ -1,6 +1,5 @@
-// info 设置来源格式化：归一化非法响应、已改计数与来源文案映射
+// info 设置来源格式化：归一化非法响应与来源文案映射
 import {
-  countModifiedSettings,
   formatSettingsProvenanceLabel,
   normalizeSettingsProvenance,
 } from '../settingsProvenance';
@@ -16,18 +15,6 @@ describe('normalizeSettingsProvenance', () => {
     expect(normalized['agent.flag']).toEqual({ value: true, provenance: 'project' });
     expect(normalized.unknown).toEqual({ value: 1, provenance: 'default' });
     expect(normalized.invalid).toBeUndefined();
-  });
-});
-
-describe('countModifiedSettings', () => {
-  it('只统计来源非 default 的条目', () => {
-    expect(
-      countModifiedSettings({
-        a: { provenance: 'default' },
-        b: { provenance: 'env' },
-        c: { provenance: 'project' },
-      }),
-    ).toBe(2);
   });
 });
 

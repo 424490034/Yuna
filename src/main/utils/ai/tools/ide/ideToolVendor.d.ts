@@ -550,6 +550,21 @@ declare module '@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files' {
   export function unpackedExtensionId(dir: string): Promise<string | null>;
 }
 
+// info 上游引擎 relay 发现端点发布声明（~/.omp/browser-relay/endpoints/<pid>-<port> 空标记文件）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser/relay/discovery' {
+  /** 发布引擎侧 relay 发现标记（进程存活校验用）；返回撤销函数 */
+  export function publishRelayEndpoint(port: number): Promise<() => Promise<void>>;
+}
+
+// info 上游浏览器域设置声明（relay 端点运行时 override 注入面）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser/settings' {
+  /** browser.relayUrl 设置句柄（get 读会话设置；override 写运行时层，不持久化） */
+  export const cfgBrowserRelayUrl: {
+    get(settings: unknown): string | undefined;
+    override(settings: unknown, value: string | undefined): void;
+  };
+}
+
 declare module '@oh-my-pi/pi-ai' {
   /**
    * 把 IDE 工具参数（ArkType 可调用校验器）转为 JSON wire schema（与 LLM 请求同源）

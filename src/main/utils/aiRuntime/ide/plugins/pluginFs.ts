@@ -134,6 +134,22 @@ export function isRecognizedPluginDirectorySync(pluginDir: string): boolean {
   );
 }
 
+/**
+ * 目录是否为「已落盘的 npm 包但非插件形态」——即包内存在 package.json（包已真实下载/复制），
+ * 但既无任一形态清单、也无 LSP 声明、也不满足 cordis 插件包判据。
+ *
+ * 官方 dsh 语义（plugin-manager operations.ts / tools.ts）：无 `dsh.bundle` 声明的包
+ * 以 `not-bundle` 拒绝管理（"The package declares no dsh.bundle and cannot be managed
+ * as a plugin; install a DSH plugin bundle instead."）。此判定用于安装终判处把
+ * 「包下载成功但不是插件」与「来源目录不存在/空目录」区分开，报出官方同义错误码。
+ */
+export function isNonPluginPackageDirectorySync(pluginDir: string): boolean {
+  if (!fs.existsSync(path.join(pluginDir, 'package.json'))) {
+    return false;
+  }
+  return !isRecognizedPluginDirectorySync(pluginDir);
+}
+
 /** cordis 插件包识别结果（无清单文件的能力插件形态） */
 export interface CordisPackageMeta {
   /** 包名 */

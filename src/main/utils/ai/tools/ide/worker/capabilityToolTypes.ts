@@ -56,6 +56,8 @@ export interface CapabilityToolSession {
   getActiveModelString?(): string | undefined;
   /** 外置浏览器登录态策略（auto=常用浏览器优先；dedicated=仅 Yuna profile） */
   getExternalBrowserMode?(): 'auto' | 'dedicated';
+  /** relay 端点注入（探活命中动态端口后调用；写会话设置运行时层供引擎选择浏览器） */
+  setRelayEndpointUrl?(url: string): void;
   /** 浏览器截图产物目录（设置后上游保存全分辨率原图到该目录；缺省落系统临时目录） */
   browserScreenshotDir?: string;
   /** 输出产物分配（长输出溢出的全文落盘位置；可经 artifact:// 引用回读） */

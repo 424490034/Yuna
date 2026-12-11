@@ -113,6 +113,44 @@ export function collectPluginBundleRows(installDir: string, skipModulePath?: str
   return result;
 }
 
+/** 主入口行解析结果 */
+export interface PluginEntryRow {
+  /** 行 id（settings ns = entry id） */
+  id: string;
+  /** 行配置（`!!js` 仍为标记对象，求值归 Loader；组行为子行数组） */
+  config: Record<string, unknown> | unknown[];
+}
+
+/**
+ * 读取 patch 层中「主入口所在行」的配置（官方层栈语义：该行的 config 就是部署默认值）
+ *
+ * 主入口由既有 insertPlugin 链单独挂载，其行默认被去重跳过；但行上的 config
+ * （如 dsh-memory 的 `path: !!js dshHomePath('memory/memory.db')`）是插件必需的
+ * 部署配置——官方按层栈装配时它一定生效，宿主必须把它回填成激活配置的默认值。
+ *
+ * @param installDir 插件安装目录
+ * @param entryModulePath 主入口模块绝对路径
+ * @returns 主入口行；patch 层缺失或无匹配行时 null
+ */
+export function readEntryRowConfig(
+  installDir: string,
+  entryModulePath: string,
+): PluginEntryRow | null {
+  const patchPath = readDshBundlePatchPath(installDir);
+  if (!patchPath) {
+    return null;
+  }
+  const normalizedEntry = path.resolve(entryModulePath).toLowerCase();
+  for (const row of readBundlePatchRowsFromFile(patchPath)) {
+    const resolved = resolvePluginEntryModulePath(installDir, row.name);
+    if (!resolved || path.resolve(resolved).toLowerCase() !== normalizedEntry) {
+      continue;
+    }
+    return { id: row.id, config: row.config ?? {} };
+  }
+  return null;
+}
+
 /** 行挂载结果（复用组合行挂载引擎的统计口径） */
 export type PluginBundleRowsMountResult = ReturnType<typeof mountBundleRows>;
 

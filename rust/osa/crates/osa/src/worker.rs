@@ -675,6 +675,22 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
                     system += &format!("\n\n这个任务属于项目 {name}，项目的记忆（做事时遵守）：\n{pm}");
                 }
             }
+            // 绑定的工作区（开发助手）：只在绑定目录里干活；路径已不存在的标出来提醒
+            let ws = crate::bots::workspaces_of(task.bot_id);
+            if !ws.is_empty() {
+                let mut lines = vec![];
+                for w in &ws {
+                    let p = w["path"].as_str().unwrap_or_default();
+                    if !p.is_empty() {
+                        let ok = std::path::Path::new(p).is_dir();
+                        lines.push(format!("- {p}{}{}", if ok { "" } else { "（注意：这个目录现在不存在，调用前先确认，不要在里面写文件）" },
+                            w["name"].as_str().filter(|n| !n.is_empty()).map(|n| format!("（{n}）")).unwrap_or_default()));
+                    }
+                }
+                if !lines.is_empty() {
+                    system += &format!("\n\n你绑定的工作区（只能在这些目录里读写文件、跑命令，别的目录不要碰）：\n{}", lines.join("\n"));
+                }
+            }
             vec![json!({"role": "system", "content": system}), json!({"role": "user", "content": goal})]
         }
     };

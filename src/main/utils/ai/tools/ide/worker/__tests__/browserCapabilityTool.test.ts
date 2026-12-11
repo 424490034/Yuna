@@ -1,14 +1,22 @@
 // info 外置浏览器能力处理器测试：工具元数据、参数 schema 与宿主动作桥。
 
-/** Relay 连接状态替身（默认未连接，按用例切换） */
-const mockRelayState = { connected: false };
+/** Relay 探活替身（默认未连接，按用例切换；endpointUrl 模拟动态端口命中） */
+const mockRelayState = {
+  connected: false,
+  endpointUrl: 'http://127.0.0.1:42521',
+};
 
 jest.mock('../browserRelayHost', () => ({
   ensureYunaBrowserRelay: jest.fn(async () => ({
     running: true,
     connected: mockRelayState.connected,
   })),
-  isYunaBrowserRelayConnected: jest.fn(async () => mockRelayState.connected),
+  probeYunaBrowserRelay: jest.fn(async () => ({
+    reachable: true,
+    running: true,
+    connected: mockRelayState.connected,
+    endpointUrl: mockRelayState.endpointUrl,
+  })),
 }));
 
 import {
@@ -33,6 +41,7 @@ function makeSession(): CapabilityToolSession {
 describe('browserCapabilityTool', () => {
   beforeEach(() => {
     mockRelayState.connected = false;
+    mockRelayState.endpointUrl = 'http://127.0.0.1:42521';
   });
 
   it('工具名与描述可被模型读取', () => {
@@ -280,6 +289,137 @@ describe('browserCapabilityTool', () => {
     for (const call of calls as Array<Record<string, unknown>>) {
       expect(call.app === undefined || typeof call.app === 'string').toBe(true);
     }
+  });
+
+  it('探活命中动态端点时注入会话（browser.relayUrl 运行时层）', async () => {
+    const injected: string[] = [];
+    const session = {
+      ...makeSession(),
+      setRelayEndpointUrl: (url: string) => {
+        injected.push(url);
+      },
+    };
+    const tool = createBrowserCapabilityTool(session, () => ({
+      name: 'browser',
+      invoke: async () => ({ content: [] }),
+    }));
+    await tool.invoke({ action: 'targets' });
+    expect(injected).toEqual(['http://127.0.0.1:42521']);
+  });
+
+  it('探活端点变化时以最新端点注入（relay 重启换端口场景）', async () => {
+    const injected: string[] = [];
+    const session = {
+      ...makeSession(),
+      setRelayEndpointUrl: (url: string) => {
+        injected.push(url);
+      },
+    };
+    const tool = createBrowserCapabilityTool(session, () => ({
+      name: 'browser',
+      invoke: async () => ({ content: [] }),
+    }));
+    mockRelayState.endpointUrl = 'http://127.0.0.1:44100';
+    await tool.invoke({ action: 'targets' });
+    expect(injected).toEqual(['http://127.0.0.1:44100']);
+  });
+
+  it('open + insecure 命中 relay 时给出明确错误（relay 未转发 Security 域）', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(
+      { ...makeSession(), getExternalBrowserMode: () => 'auto' },
+      factory,
+    );
+    mockRelayState.connected = true;
+    const result = await tool.invoke({
+      action: 'open',
+      url: 'https://self-signed.example',
+      insecure: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
+    const text = result.content[0];
+    expect(text.type === 'text' && /Security\.setIgnoreCertificateErrors/.test(text.text)).toBe(true);
+    expect(text.type === 'text' && /app: "chromium"/.test(text.text)).toBe(true);
+  });
+
+  it('open + insecure + 显式 relay 关键字同样命中错误', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    mockRelayState.connected = true;
+    const result = await tool.invoke({
+      action: 'open',
+      url: 'https://self-signed.example',
+      app: 'relay',
+      insecure: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it('open + insecure 在 relay 未连接时放行（auto 兜底自有浏览器）', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    const result = await tool.invoke({
+      action: 'open',
+      url: 'https://self-signed.example',
+      insecure: true,
+    });
+    expect(result.isError).toBe(false);
+    expect(calls[0]).toEqual({
+      action: 'open',
+      url: 'https://self-signed.example',
+      app: 'auto',
+      insecure: true,
+    });
+  });
+
+  it('open + insecure 在 dedicated 模式放行（自有浏览器可用）', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(
+      { ...makeSession(), getExternalBrowserMode: () => 'dedicated' },
+      factory,
+    );
+    const result = await tool.invoke({
+      action: 'open',
+      url: 'https://self-signed.example',
+      insecure: true,
+    });
+    expect(result.isError).toBe(false);
+    expect(calls[0]).toEqual({
+      action: 'open',
+      url: 'https://self-signed.example',
+      app: 'auto',
+      insecure: true,
+    });
   });
 
   it('宿主动作结果经转译后产出内容块', async () => {

@@ -32,6 +32,7 @@ import {
 import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import {
   isLegacyYunaManifestPath,
+  isNonPluginPackageDirectorySync,
   isPathInsideRoot,
   isRecognizedPluginDirectorySync,
   pluginContentRootFromManifestPath,
@@ -379,6 +380,13 @@ function assertLegacyManifestValid(dir: string): void {
 /** 校验目录内是否具备可安装的插件元数据 */
 function assertInstallablePluginDir(dir: string, params: MaterializePluginSourceParams, label: string): void {
   if (!isRecognizedPluginDirectorySync(dir) && !canSynthesizePluginMetadata(params.entry)) {
+    // info 官方 not-bundle 语义（plugin-manager operations.ts:516 / tools.ts:20）：
+    //      包已真实落盘（有 package.json）但未声明 dsh.bundle/任一插件形态清单，
+    //      与「来源不存在」区分开——报官方同义错误码 not-a-plugin-package，
+    //      渲染层映射为「该包不是插件」的可读指引而非裸失败。
+    if (isNonPluginPackageDirectorySync(dir)) {
+      throw new Error('not-a-plugin-package');
+    }
     throw new Error(`${label} is missing plugin metadata: ${dir}`);
   }
   assertLegacyManifestValid(dir);
@@ -942,7 +950,7 @@ function githubRepoFromSourceInputUrl(url: string): string | null {
  *   4. SSH / `git:` 前缀 git 地址；
  *   5. owner/repo 简写（@scope 除外）；
  *   6. 裸 scope 包名（@scope/name，无版本）归 npm latest——官方 dsh 原生语义。
- * 其余输入保持本地目录语义（由安装管线给出明确的 manifest-not-found）。
+ * 其余输入保持本地目录语义（由安装管线给出明确的 not-a-plugin-package）。
  */
 export function parsePluginSourceInput(input: string): PluginSourceInput {
   const trimmed = String(input ?? '').trim();
@@ -997,19 +1005,19 @@ export function parsePluginSourceInput(input: string): PluginSourceInput {
 
   // info 裸包名（无 @version、无路径分隔）按 npm registry 包归源——dsh 原生粘贴安装语义
   // info （`dsh plugin add <pkg>` 即装 npm latest）。registrySpecError 白名单校验非法字符，
-  // info 不合法仍保持目录语义（由安装管线给出明确的 manifest-not-found）。
+  // info 不合法仍保持目录语义（由安装管线给出明确的 not-a-plugin-package）。
   if (!/[/\\@:]/.test(trimmed) && /^[\w.-]+$/.test(trimmed) && registrySpecError(trimmed) === null) {
     return { kind: 'npm', spec: trimmed };
   }
 
   // info 裸 scope 包名（`@scope/name`，无版本、无其他路径分隔）同样归 npm latest——
   // info 官方 `dsh plugin add @tencent-connect/dsh-qqbot` 原生语义；此前裸 scope 名落
-  // info 目录语义导致 manifest-not-found（官方生态热门插件普遍是 scope 包）。
+  // info 目录语义导致清单不可识别（官方生态热门插件普遍是 scope 包）。
   if (/^@[\w.-]+\/[\w.-]+$/.test(trimmed) && registrySpecError(trimmed) === null) {
     return { kind: 'npm', spec: trimmed };
   }
 
-  // info 未识别输入保持目录语义：安装管线给出明确的 manifest-not-found
+  // info 未识别输入保持目录语义：安装管线给出明确的 not-a-plugin-package
   return { kind: 'directory', dir: path.resolve(trimmed) };
 }
 
@@ -1022,6 +1030,10 @@ export interface MaterializedSourceInput {
 /** 直装远程源可安装性校验（存在任一形态清单/LSP/cordis 声明 + 自有格式清单字段合法） */
 function assertDirectInstallablePluginDir(dir: string): void {
   if (!isRecognizedPluginDirectorySync(dir)) {
+    // info 官方 not-bundle 语义：包已落盘但未声明 dsh.bundle/任一插件形态（同市场管线终判）
+    if (isNonPluginPackageDirectorySync(dir)) {
+      throw new Error('not-a-plugin-package');
+    }
     throw new Error(`Plugin source is missing plugin metadata: ${dir}`);
   }
   const manifestPath = resolvePluginManifestPathSync(dir);

@@ -742,6 +742,9 @@ const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'workspaceAgent:resetYunaDir',
   'settings:agentBehaviorGet',
   'settings:agentBehaviorSet',
+  // info 终端会话空闲回收设置：读写主进程 IdeYunaSettingsStore（空闲回收扫描读同一份）
+  'settings:terminalGet',
+  'settings:terminalSet',
   'settings:agentPersonaList',
   'settings:agentPersonaGet',
   'settings:agentPersonaEffective',

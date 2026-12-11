@@ -37,6 +37,15 @@ export interface PluginBuildGateParams {
   marketplaceName: string | null;
   /** 询问通道（缺失时按拒绝处理） */
   askBuildApproval?: PluginBuildApprovalAsker;
+  /**
+   * 来源是否为 npm registry 包（官方 dsh 语义：registry 包零构建）。
+   * npm tarball 的发布物应已含 dist，npm 本就不安装 devDependencies——
+   * `prepare`（tsdown/husky 等源码构建）在 tarball 上必然失败，官方 pnpm
+   * 安装流程对此类包根本不执行该脚本；仅 git/path 源码安装才需要构建放行。
+   * 此标记为 true 时跳过 `prepare`（保留 preinstall/install/postinstall 审批——
+   * 原生模块下载脚本在 registry 包上仍合法）。
+   */
+  fromRegistryTarball?: boolean;
 }
 
 /** 门控结论 */
@@ -59,8 +68,14 @@ export interface PluginBuildGateResult {
 export async function runPluginBuildGate(params: PluginBuildGateParams): Promise<PluginBuildGateResult> {
   const pkg = readJsonFile<unknown>(path.join(params.pluginDir, 'package.json'));
   const requirement = detectPluginBuildRequirement(pkg);
-  if (!requirement.hasBuildScripts) {
-    return { hasBuildScripts: false, decision: 'not-needed', executedScripts: [] };
+  // info 官方 registry 包零构建语义：npm tarball 不跑 prepare（devDeps 缺失必炸）；
+  //      preinstall/install/postinstall 保留——原生模块下载脚本在 registry 包上仍合法
+  const scripts =
+    params.fromRegistryTarball === true
+      ? requirement.scripts.filter((script) => script.name !== 'prepare')
+      : requirement.scripts;
+  if (scripts.length === 0) {
+    return { hasBuildScripts: requirement.hasBuildScripts, decision: 'not-needed', executedScripts: [] };
   }
   const remembered = readPluginBuildDecision(params.marketplaceName, params.pluginName);
   const verdict = resolveBuildApproval({
@@ -74,7 +89,7 @@ export async function runPluginBuildGate(params: PluginBuildGateParams): Promise
   if (verdict.awaitingApproval) {
     // info 无询问通道时按拒绝：含构建脚本的插件不得在无人确认下执行代码
     const answer = params.askBuildApproval
-      ? await params.askBuildApproval({ pluginName: params.pluginName, scripts: requirement.scripts })
+      ? await params.askBuildApproval({ pluginName: params.pluginName, scripts })
       : { decision: 'deny' as const, remember: false };
     decision = answer.decision;
     if (answer.remember) {
@@ -87,7 +102,7 @@ export async function runPluginBuildGate(params: PluginBuildGateParams): Promise
   }
   const result = await runPluginBuildScripts({
     pluginDir: params.pluginDir,
-    scripts: requirement.scripts,
+    scripts,
   });
   if (!result.ok) {
     throw new Error(`plugin-build-failed:${result.failedScript ?? 'unknown'}`);
@@ -95,6 +110,6 @@ export async function runPluginBuildGate(params: PluginBuildGateParams): Promise
   return {
     hasBuildScripts: true,
     decision: 'allow',
-    executedScripts: requirement.scripts.map((script) => script.name),
+    executedScripts: scripts.map((script) => script.name),
   };
 }

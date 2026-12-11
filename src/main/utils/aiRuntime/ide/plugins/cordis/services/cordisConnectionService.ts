@@ -53,6 +53,17 @@ export interface CordisConnectionAuthentication {
   register: (verifier: CordisConnectionAuthenticator) => () => void;
 }
 
+/** 官方 admit 裁决（拒绝时携带 rejection，放行时无该键） */
+export interface CordisAdmitVerdict {
+  /** 拒绝响应（官方语义：verdict 带 rejection 键即拒绝） */
+  rejection?: { status: number; message: string };
+}
+
+/** 官方 fence 面的请求形状（插件传原生 http.IncomingMessage，仅用 remoteAddress） */
+export interface CordisConnectionRequestLike {
+  socket?: { remoteAddress?: string };
+}
+
 /** connection 服务对象形状 */
 export interface CordisConnectionService {
   /** 精确路由注册表 */
@@ -61,6 +72,19 @@ export interface CordisConnectionService {
   readonly authentication: CordisConnectionAuthentication;
   /** 是否允许非回环来源（IDE 默认 false） */
   readonly allowsRemoteAuthorities: boolean;
+  /**
+   * 官方 fence 语义：裁决一个请求。放行返回不带 rejection 的 verdict，
+   * 拒绝返回 `{ rejection }`。dsh 生态插件（better-sidebar / vision-router 等）
+   * 以 `connection.admit` 存在性探测宿主鉴权面，缺席时插件路由全部不可用。
+   */
+  readonly admit: (request: CordisConnectionRequestLike) => CordisAdmitVerdict;
+  /**
+   * 官方 fence 语义的 rejection 形式：放行返回 undefined，拒绝返回 rejection。
+   * 与 admit 同一裁决，仅供偏好该形状的插件调用。
+   */
+  readonly requestRejection: (
+    request: CordisConnectionRequestLike,
+  ) => CordisAdmitVerdict['rejection'] | undefined;
 }
 
 /** 宿主 Express 路由挂载点（由 nodeServer 注入） */
@@ -118,6 +142,21 @@ function normalizeRoutePath(rawPath: string): string {
 }
 
 /**
+ * 回环地址判定（IPv4/IPv6/IPv4-mapped IPv6）
+ *
+ * @param remote 请求来源地址
+ * @returns 是否回环
+ */
+function isLoopbackRemote(remote: string): boolean {
+  return (
+    remote === '127.0.0.1' ||
+    remote === '::1' ||
+    remote === '::ffff:127.0.0.1' ||
+    remote === 'localhost'
+  );
+}
+
+/**
  * 创建 connection 服务实例
  *
  * @param options 是否允许非回环来源
@@ -126,8 +165,21 @@ function normalizeRoutePath(rawPath: string): string {
 export function createCordisConnectionService(
   options: { allowsRemoteAuthorities?: boolean } = {},
 ): CordisConnectionService {
+  const allowsRemoteAuthorities = options.allowsRemoteAuthorities === true;
+  // info 官方 fence 裁决：回环放行（verdict 无 rejection 键）；非回环拒绝（403）。
+  //      allowsRemoteAuthorities 时非回环也放行（官方 remote authorities 语义）
+  const admit = (request: CordisConnectionRequestLike): CordisAdmitVerdict => {
+    if (allowsRemoteAuthorities) return {};
+    const remote = request?.socket?.remoteAddress ?? '';
+    if (isLoopbackRemote(remote)) return {};
+    return { rejection: { status: 403, message: 'forbidden' } };
+  };
   return {
-    allowsRemoteAuthorities: options.allowsRemoteAuthorities === true,
+    allowsRemoteAuthorities,
+
+    admit,
+
+    requestRejection: (request) => admit(request).rejection,
 
     fetch: {
       register(route: CordisFetchRoute): () => Promise<void> {

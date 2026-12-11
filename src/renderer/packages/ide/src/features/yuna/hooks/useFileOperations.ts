@@ -4,6 +4,7 @@ import { tabIdFromPath, type EditorTab } from '../components/editor/EditorTabBar
 import { initialMarkdownViewForTab } from '../utils/editorMarkdownView';
 import { deriveOriginalContentFromUnifiedDiff } from '../utils/editorInlineDiff';
 import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
+import { WORKSPACE_BINDING_BLOCKED_EVENT } from './useWorkspaceManager';
 import { voidShellDebugLog } from '../utils/tabCloseDebug';
 import {
 	getEditorDiskBaseline,
@@ -1296,7 +1297,20 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setWorkspacePickerOpen(true);
 			return;
 		}
-		await shell.invoke('workspace:closeFolder');
+		const cr = (await shell.invoke('workspace:closeFolder')) as {
+			ok?: boolean;
+			error?: string;
+			bots?: string[];
+		};
+		if (cr?.ok === false && cr.error === 'bound-by-bots') {
+			// info 硬拦截：被 SA 助手绑定的工作区先解绑才能关闭；工作区状态保持不变
+			window.dispatchEvent(
+				new CustomEvent(WORKSPACE_BINDING_BLOCKED_EVENT, {
+					detail: { path: workspace || '', bots: cr.bots || [] },
+				})
+			);
+			return;
+		}
 		clearWorkspaceConversationState();
 		closeEditorTerminalPanel();
 		// info 编辑器标签/模型/分组由 AppMainWorkspace 的工作区切换清理统一处理（保留旧 tab 供模型释放）

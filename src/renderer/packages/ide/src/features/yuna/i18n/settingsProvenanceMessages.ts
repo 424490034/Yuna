@@ -9,7 +9,6 @@ export const settingsProvenanceMessagesZhCN: Record<string, string> = {
   'settingsProvenance.title': '设置来源',
   'settingsProvenance.desc':
     '展示当前分组设置项的生效来源层；用户层对应全局设置，项目/路径层来自工作区设置文件，环境变量优先级最高。',
-  'settingsProvenance.modifiedCount': '已修改 {{count}} 项',
   'settingsProvenance.refresh': '刷新设置来源',
   'settingsProvenance.loading': '正在读取设置来源…',
   'settingsProvenance.loadFailed': '读取设置来源失败，请稍后重试。',
@@ -25,7 +24,6 @@ export const settingsProvenanceMessagesEn: Record<string, string> = {
   'settingsProvenance.title': 'Settings provenance',
   'settingsProvenance.desc':
     'Shows the effective source layer for settings in this group: User maps to the global settings store, Project/Path come from the workspace settings file, and Env has the highest priority.',
-  'settingsProvenance.modifiedCount': '{{count}} modified',
   'settingsProvenance.refresh': 'Refresh settings provenance',
   'settingsProvenance.loading': 'Loading settings provenance…',
   'settingsProvenance.loadFailed': 'Failed to load settings provenance. Try again later.',

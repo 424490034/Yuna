@@ -16,10 +16,13 @@ import { app } from 'electron';
 
 import { aiLogger } from '../../logger';
 import { isYunaQuitInProgress } from '../../routerWin/ide/yunaQuitState';
+import { store } from '../../nodeServer/io';
+import { StoreStorageKey } from '../../../consts';
 import {
 	lastOsaKeyEnv,
 	syncOsaConfigFromIde,
 } from './osaConfigBridge';
+import { ideBridgeToken, newIdeBridgeToken } from '../../nodeServer/server/ideAsync/osaIdeBridge';
 
 /** osa-server 二进制解析（开发态：cargo target；打包态：resources/binaries） */
 function resolveServerBin(): string | null {
@@ -166,6 +169,14 @@ export function osaDataDir(): string {
 }
 
 /**
+ * nodeServer 实际监听端口（openServe 启动成功后写入 electron-store；端口被占自动 +1 也以 store 为准）。
+ * @returns 端口；还没启动过返回 0（桥 URL 无效，osa 侧按「桥未连接」处理）
+ */
+function nodeServerPort(): number {
+	return Number(store.get(StoreStorageKey.LocalServePort)) || 0;
+}
+
+/**
  * 启动 osa-server（已运行则直接返回）。
  * @returns 端口；启动失败返回 null
  */
@@ -173,6 +184,8 @@ export async function ensureOsaServer(): Promise<number | null> {
 	if (state.child && state.port) {
 		return state.port;
 	}
+	// info 每次启动换新桥令牌：旧子进程的令牌立即失效，避免残留进程继续调桥
+	newIdeBridgeToken();
 	const bin = resolveServerBin();
 	if (!bin) {
 		aiLogger.warn('[osa-host] osa-server 二进制不存在（先构建 rust/ide 的 osa crate）');
@@ -197,6 +210,9 @@ export async function ensureOsaServer(): Promise<number | null> {
 		OSA_RUNTIME_DIR: runtimeDir,
 		// info 宿主标识：解锁 osa 的 host（本机）电脑后端（pc.rs host_allowed 只认 OSA_DESKTOP 或 macOS）
 		OSA_DESKTOP: '1',
+		// info IDE 能力桥：nodeServer 实际端口 + 双方共享的桥令牌（osa 侧 ide_bridge.rs 读这两个变量）
+		OSA_IDE_BRIDGE_URL: `http://127.0.0.1:${nodeServerPort()}/osa-bridge`,
+		OSA_IDE_BRIDGE_TOKEN: ideBridgeToken(),
 		...(osaPython ? { OSA_PYTHON: osaPython } : {}),
 		...keyEnv,
 	};

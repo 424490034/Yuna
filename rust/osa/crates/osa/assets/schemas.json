@@ -418,6 +418,110 @@
    "owner": "builtin"
   },
   {
+   "name": "ide_delegate",
+   "schema": {
+    "type": "function",
+    "function": {
+     "name": "ide_delegate",
+     "description": "把一个开发任务委派给 IDE（用户电脑上的代码编辑器）执行：在绑定的工作区里开一条 IDE 会话，IDE 用它自己的全部工具（读写文件、编辑、终端、搜索、git）完成任务，返回结果。只有绑定了工作区的助手能用；改动前后的检查由 IDE 自己把关。",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "task": {
+        "type": "string",
+        "description": "要做什么，写成给 IDE 的完整交代：目标、涉及的文件或模块（知道的话）、怎么验证。IDE 会自己读代码再动手"
+       },
+       "workspace": {
+        "type": "string",
+        "description": "用哪个工作区（绑定了多个时必填，写工作区路径或名字；只绑一个时可省略）"
+       }
+      },
+      "required": [
+       "task"
+      ]
+     }
+    }
+   },
+   "where": [
+    "router",
+    "worker"
+   ],
+   "gated": false,
+   "parallel": 1,
+   "describe": "把开发任务委派给 IDE 执行（在绑定的工作区里）",
+   "group": "",
+   "has_when": true,
+   "owner": "builtin"
+  },
+  {
+   "name": "ide_result",
+   "schema": {
+    "type": "function",
+    "function": {
+     "name": "ide_result",
+     "description": "取一条委派线程的最新回复。ide_delegate 超时返回线程号后，用它接着取结果（不用重新委派）。",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "thread": {
+        "type": "string",
+        "description": "委派时返回的线程号"
+       }
+      },
+      "required": [
+       "thread"
+      ]
+     }
+    }
+   },
+   "where": [
+    "router",
+    "worker"
+   ],
+   "gated": false,
+   "parallel": 2,
+   "describe": "取委派线程的最新回复",
+   "group": "",
+   "has_when": true,
+   "owner": "builtin"
+  },
+  {
+   "name": "ide_approve",
+   "schema": {
+    "type": "function",
+    "function": {
+     "name": "ide_approve",
+     "description": "应答委派线程里的一个 IDE 审批请求（IDE 设置为每次询问时出现）。先向用户复述请求内容并征得同意，再调用本工具；用户同意传 approved: true，拒绝传 false。",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "approval": {
+        "type": "string",
+        "description": "审批请求的 id（ide_delegate 的过程输出里给出）"
+       },
+       "approved": {
+        "type": "boolean",
+        "description": "true 允许执行，false 拒绝"
+       }
+      },
+      "required": [
+       "approval",
+       "approved"
+      ]
+     }
+    }
+   },
+   "where": [
+    "worker"
+   ],
+   "gated": false,
+   "parallel": 1,
+   "describe": "应答 IDE 委派线程里的审批请求",
+   "group": "",
+   "has_when": true,
+   "owner": "builtin"
+  },
+  {
    "name": "use_skill",
    "schema": {
     "type": "function",

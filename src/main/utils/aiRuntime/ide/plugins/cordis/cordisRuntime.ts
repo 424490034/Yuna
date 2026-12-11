@@ -21,7 +21,7 @@ import { aiLogger } from '../../../../logger';
 import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHost, runInPluginScope } from './services/cordisServiceHost';
 import { mountCordisLogger } from './cordisLoggerAdapter';
 import { clearDshPetRuntimeState } from './cordisWebServerOrigin';
-import { registerCordisResolveHook } from './cordisResolveHook';
+import { registerCordisResolveHook, createCordisHostModuleLoader, ensureCordisCompatModules } from './cordisResolveHook';
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
 import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
@@ -140,6 +140,99 @@ function readFiberError(entry: unknown): Error | undefined {
 const FIBER_ACTIVE = 2;
 
 /**
+ * 描述 Loader 条目的内部形态（未激活诊断用）
+ *
+ * @param entry Loader 条目
+ * @returns 条目关键字段的可读描述
+ */
+function describeEntry(entry: unknown): string {
+  if (!entry || typeof entry !== 'object') {
+    return `non-object: ${String(entry)}`;
+  }
+  const record = entry as Record<string, unknown>;
+  const fiber = record.fiber as { state?: unknown; uid?: unknown; _error?: unknown } | undefined;
+  return `keys=[${Object.keys(record).join(',')}] fiber=${
+    fiber
+      ? `present state=${String(fiber.state)} uid=${String(fiber.uid)} err=${String(fiber._error)}`
+      : 'absent'
+  } initTask=${String(record._initTask)}`;
+}
+
+/**
+ * 直接导入插件模块并读取其导出面（未激活诊断用）
+ *
+ * @param modulePath 插件模块地址（file URL）
+ * @returns 导入结果：成功给导出键与 inject，失败给错误文本
+ */
+async function probeModuleSurface(
+  modulePath: string,
+): Promise<{ ok: boolean; keys: string[]; inject: string[]; error?: string }> {
+  try {
+    const module = (await import(/* @vite-ignore */ modulePath)) as Record<string, unknown>;
+    const plugin = ((module.default ?? module) as { inject?: unknown }) ?? {};
+    const inject = Array.isArray(plugin.inject)
+      ? plugin.inject.filter((name): name is string => typeof name === 'string')
+      : plugin.inject && typeof plugin.inject === 'object'
+        ? Object.keys(plugin.inject as Record<string, unknown>)
+        : [];
+    return { ok: true, keys: Object.keys(module), inject };
+  } catch (error) {
+    return { ok: false, keys: [], inject: [], error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * 读取插件模块声明的 inject 服务键
+ *
+ * 未激活（PENDING）的 fiber 在 Loader 条目上读不到 runtime.callback，因此这里
+ * 直接按模块地址取导出（模块已被 Loader 导入，命中模块缓存，无额外开销）。
+ *
+ * @param modulePath 插件模块地址（file URL）
+ * @returns 依赖声明的服务键（数组或对象形态均归一）
+ */
+async function readDeclaredInject(modulePath: string): Promise<string[]> {
+  try {
+    const module = (await import(/* @vite-ignore */ modulePath)) as { default?: unknown };
+    const plugin = (module.default ?? module) as { inject?: unknown };
+    const inject = plugin?.inject;
+    if (Array.isArray(inject)) {
+      return inject.filter((name): name is string => typeof name === 'string');
+    }
+    if (inject && typeof inject === 'object') {
+      return Object.keys(inject as Record<string, unknown>);
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 列出条目插件声明但当前尚未提供的服务键（未激活原因诊断）
+ *
+ * PENDING 的 fiber 通常是在等 inject 声明的服务；官方宿主不会给出缺失清单，
+ * 这里按运行时真实属性探测补上，避免「装上但不可用」只能靠猜。
+ *
+ * @param entry Loader 条目
+ * @param modulePath 插件模块地址（条目上读不到 callback 时的兜底来源）
+ * @returns 缺失服务键
+ */
+async function listMissingInjectedServices(entry: unknown, modulePath: string): Promise<string[]> {
+  const callback = (entry as { fiber?: { runtime?: { callback?: unknown } } })?.fiber?.runtime?.callback;
+  const inject = (callback as { inject?: unknown } | undefined)?.inject;
+  const names = Array.isArray(inject)
+    ? inject.filter((name): name is string => typeof name === 'string')
+    : inject && typeof inject === 'object'
+      ? Object.keys(inject as Record<string, unknown>)
+      : await readDeclaredInject(modulePath);
+  if (names.length === 0 || !rootCtx) {
+    return [];
+  }
+  const probe = rootCtx as unknown as Record<string, unknown>;
+  return names.filter((name) => probe[name] === undefined);
+}
+
+/**
  * cordis Loader 服务面（运行时由 Loader 插件提供，新版类型面不再声明 ctx.loader）
  */
 interface CordisLoaderService {
@@ -165,6 +258,48 @@ interface CordisLoaderService {
  */
 function getLoader(ctx: Context): CordisLoaderService | undefined {
   return (ctx as unknown as { loader?: CordisLoaderService }).loader;
+}
+
+/**
+ * 注册官方 Loader 内置载体（`cordis:group` / `cordis:include`）
+ *
+ * 官方 dsh 启动器把两者作为 Loader 的 builtins 直接注入（dsh-app-boot 的
+ * `builtins = { group: Group, include: Include }`）；缺口会让 group 型 bundle
+ * （如 dsh-mnemon/bundle：`new Group(ctx, entries)`）在 init 阶段直接抛错。
+ *
+ * 失败只告警：缺 group 只影响 group 型插件，不影响其余运行时。
+ *
+ * @param ctx 根 Context（须已挂载 Loader）
+ */
+async function registerLoaderBuiltins(ctx: Context): Promise<void> {
+  const loader = getLoader(ctx) as
+    | (CordisLoaderService & { builtins?: Record<string, unknown> })
+    | undefined;
+  if (!loader) {
+    return;
+  }
+  const builtins = loader.builtins ?? (loader.builtins = Object.create(null) as Record<string, unknown>);
+  const carriers: Array<[string, string]> = [
+    ['group', '@deepseek-ai/cordis-plugin-group'],
+    ['include', '@deepseek-ai/cordis-plugin-include'],
+  ];
+  for (const [name, specifier] of carriers) {
+    if (builtins[name]) {
+      continue;
+    }
+    try {
+      const module = (await import(/* @vite-ignore */ specifier)) as { default?: unknown };
+      const carrier = module.default ?? module;
+      if (carrier) {
+        builtins[name] = carrier;
+      }
+    } catch (error) {
+      aiLogger.warn(
+        `[cordis] Loader builtin "${name}" 注册失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  aiLogger.info(`[cordis] Loader builtins 就绪: ${Object.keys(builtins).join(',') || '空'}`);
 }
 
 /**
@@ -221,6 +356,8 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     // info 挂载 Loader 作为 Service（await 后 ctx.loader 才可用）
     // info Loader.Config 只接受 baseUrl：作为相对 specifier 的解析基址
     await ctx.plugin(Loader, { baseUrl: options.baseDir });
+    // info 官方 Loader 内置载体（cordis:group / cordis:include）：group 型 bundle 依赖
+    await registerLoaderBuiltins(ctx);
     // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
     attachCordisServices(ctx);
     // info 官方能力服务：bundle 行驱动挂载为缺省主路径（官方组合数据面，真机验证与直挂等价）；
@@ -236,6 +373,11 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     // info 宿主可替换模块加载器（测试沙箱无原生动态 import 时必须注入）
     if (options.moduleLoader) {
       attachModuleLoader(ctx, options.moduleLoader);
+    } else {
+      // info 官方 Loader 默认优先走 Node 内部 ESM loader：该路径绕过 resolve hook（宿主
+      //      兼容模块不生效），且与公共 import 混用会留下 Status=0 的半初始化模块。
+      //      宿主改用公共 import 驱动的等价加载器（兼容映射优先，解析语义与 Node 一致）。
+      attachModuleLoader(ctx, createCordisHostModuleLoader(ensureCordisCompatModules()));
     }
     if (batch !== startBatch) {
       // info 启动期间已被 dispose：丢弃本次结果并回收刚建好的 fiber
@@ -386,7 +528,21 @@ async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPlugi
     // info 未激活：依赖缺席或配置非法，回收条目避免残留
     await loader.remove(createdId);
     releaseCordisPluginServices(entry.id);
-    const reason = fiberError?.message ?? `fiber state=${String(state)} (not active)`;
+    const missingServices = fiberError ? [] : await listMissingInjectedServices(resolved, entry.modulePath);
+    // info 未激活诊断：条目内部形态 + 模块导入面留痕（PENDING / 导入期异常的根本原因只在条目里）
+    const surface = fiberError ? undefined : await probeModuleSurface(entry.modulePath);
+    const surfaceText = surface
+      ? surface.ok
+        ? `ok exports=[${surface.keys.join(',')}] inject=[${surface.inject.join(',')}]`
+        : `FAIL ${surface.error ?? 'unknown'}`
+      : 'skipped';
+    aiLogger.info(
+      `[cordis] plugin "${entry.id}" 未激活诊断: ${describeEntry(resolved)}; import=${surfaceText}`,
+    );
+    const reason = fiberError?.message
+      ?? `fiber state=${String(state)} (not active)${
+        missingServices.length > 0 ? `; 等待服务: ${missingServices.join(',')}` : ''
+      }`;
     aiLogger.warn(`[cordis] plugin "${entry.id}" not active: ${reason}`);
     return { id: entry.id, active: false, reason };
   } catch (error) {

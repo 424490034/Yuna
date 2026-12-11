@@ -186,4 +186,43 @@ describe('createCordisConnectionService', () => {
     const service = createCordisConnectionService();
     expect(service.allowsRemoteAuthorities).toBe(false);
   });
+
+  describe('官方 fence 面（admit / requestRejection）', () => {
+    it('回环请求放行：admit 无 rejection 键、requestRejection 返回 undefined', () => {
+      const service = createCordisConnectionService();
+      for (const remote of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+        const verdict = service.admit({ socket: { remoteAddress: remote } });
+        expect('rejection' in verdict).toBe(false);
+        expect(service.requestRejection({ socket: { remoteAddress: remote } })).toBeUndefined();
+      }
+    });
+
+    it('非回环请求拒绝：admit 带 rejection、requestRejection 返回 403', () => {
+      const service = createCordisConnectionService();
+      const verdict = service.admit({ socket: { remoteAddress: '192.168.1.9' } });
+      expect(verdict.rejection).toBeDefined();
+      expect(verdict.rejection?.status).toBe(403);
+      expect(service.requestRejection({ socket: { remoteAddress: '10.0.0.2' } })?.status).toBe(403);
+    });
+
+    it('allowsRemoteAuthorities 时非回环也放行', () => {
+      const service = createCordisConnectionService({ allowsRemoteAuthorities: true });
+      const verdict = service.admit({ socket: { remoteAddress: '192.168.1.9' } });
+      expect('rejection' in verdict).toBe(false);
+    });
+
+    it('无 socket 信息的请求按拒绝处理（fail-closed）', () => {
+      const service = createCordisConnectionService();
+      expect(service.admit({}).rejection).toBeDefined();
+      expect(service.admit({ socket: {} }).rejection).toBeDefined();
+    });
+
+    it('fence 两形态共存：dsh 生态插件的探测路径全部可用', () => {
+      const service = createCordisConnectionService();
+      // better-sidebar fence 第一优先 requestRejection，其次 inject 侧 admit，
+      // 最后 ctx.connection.admit——三个成员都必须是函数
+      expect(typeof service.requestRejection).toBe('function');
+      expect(typeof service.admit).toBe('function');
+    });
+  });
 });

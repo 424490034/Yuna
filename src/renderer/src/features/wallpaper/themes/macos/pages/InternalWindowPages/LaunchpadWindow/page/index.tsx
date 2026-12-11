@@ -27,9 +27,9 @@ import { useLaunchpadApps } from './hooks/useLaunchpadApps';
 import { useLaunchpadCapacity } from './hooks/useLaunchpadCapacity';
 import { useLaunchpadDrag } from './hooks/useLaunchpadDrag';
 import { useLaunchpadLauncher } from './hooks/useLaunchpadLauncher';
-import { LaunchpadEmpty } from './components/LaunchpadEmpty';
 import { LaunchpadGrid } from './components/LaunchpadGrid';
 import { LaunchpadPagination } from './components/LaunchpadPagination';
+import { LaunchpadSearch } from './components/LaunchpadSearch';
 import { LaunchpadAppItem } from './types';
 import { getLaunchpadPages } from './utils/pagination';
 import { InternalWindowSurface } from '../../components/InternalWindowSurface';
@@ -53,11 +53,27 @@ export const LaunchpadWindowPage = () => {
     viewMode: desktopAppViewMode,
   });
 
-  const pages = useMemo(() => {
-    return getLaunchpadPages({ apps, pageSize: capacity });
-  }, [apps, capacity]);
+  // info WacOS Launchpad 搜索（launchpad.rs:1034）：输入即过滤，隐藏分页
+  const [searchText, setSearchText] = useState('');
+  const filteredApps = useMemo(() => {
+    const keyword = searchText.trim().toLowerCase();
+    if (!keyword) return apps;
+    return apps.filter((app) => app.name.toLowerCase().includes(keyword));
+  }, [apps, searchText]);
+  const isSearching = searchText.trim().length > 0;
 
-  const hasResult = apps.length > 0;
+  const pages = useMemo(() => {
+    // info 搜索态不分页：全部命中项排一页（macOS Launchpad 行为）
+    if (isSearching) return [filteredApps];
+    return getLaunchpadPages({ apps, pageSize: capacity });
+  }, [apps, capacity, filteredApps, isSearching]);
+
+  const hasResult = isSearching ? filteredApps.length > 0 : apps.length > 0;
+
+  // info 搜索词变化时复位到第一页
+  useEffect(() => {
+    setPageIndex(0);
+  }, [isSearching]);
 
   const safePageIndex = useMemo(() => {
     return Math.min(pageIndex, Math.max(pages.length - 1, 0));
@@ -231,6 +247,8 @@ export const LaunchpadWindowPage = () => {
   return (
     <LaunchpadShell variant="launchpad">
       <ContentWrap>
+        {/* info WacOS 搜索框：顶部居中胶囊（launchpad.rs:1034-1036） */}
+        <LaunchpadSearch value={searchText} onChange={setSearchText} />
         <GridViewport
           ref={gridViewportRef}
           onWheel={handleGridWheel}
@@ -272,15 +290,20 @@ export const LaunchpadWindowPage = () => {
               ))}
             </PageTrack>
           ) : (
-            <LaunchpadEmpty key="empty" />
+            <StatusText key="empty">
+              {isSearching ? '没有找到相关应用' : '暂无应用'}
+            </StatusText>
           )}
         </GridViewport>
 
-        <LaunchpadPagination
-          pageCount={pages.length}
-          currentPage={safePageIndex}
-          onPageChange={handlePageChange}
-        />
+        {/* info 搜索态隐藏分页圆点（macOS Launchpad 行为） */}
+        {!isSearching && (
+          <LaunchpadPagination
+            pageCount={pages.length}
+            currentPage={safePageIndex}
+            onPageChange={handlePageChange}
+          />
+        )}
       </ContentWrap>
     </LaunchpadShell>
   );

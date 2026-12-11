@@ -20,6 +20,15 @@ pub const GROUP_MAX: usize = 6;
 pub const MAX_GROUPS: i64 = 50;
 
 pub fn migrate() {
+    db::batch(
+        "create table if not exists bot_workspaces(
+            bot_id integer not null,
+            path text not null,
+            name text not null default '',
+            created real,
+            primary key(bot_id, path)
+        )",
+    );
     let cols = db::columns("chats");
     let has = |c: &str| cols.iter().any(|x| x == c);
     if !has("lead") {
@@ -56,7 +65,8 @@ fn bot_out(r: &[Value]) -> Value {
     let i = r.i(0);
     let chat = db::row("select id from chats where kind='direct' and bot_ids=?", params![ids_json(&[i])]);
     json!({"id": i, "name": r[1], "avatar": r.j(2), "instructions": r.s(3), "is_primary": r.i(4) != 0,
-           "created": r[5], "chat_id": chat.map(|c| c[0].clone()).unwrap_or(Value::Null)})
+           "created": r[5], "chat_id": chat.map(|c| c[0].clone()).unwrap_or(Value::Null),
+           "workspaces": workspaces_of(i)})
 }
 
 const BOT_COLS: &str = "select id, name, avatar, instructions, is_primary, created from bots";
@@ -113,6 +123,94 @@ pub fn clean_avatar(avatar: &Value, n: i64) -> Result<Value, String> {
         out["image"] = Value::String(img);
     }
     Ok(out)
+}
+
+// ---------- 工作区绑定 ----------
+/// 规范化路径：统一分隔符、折叠连续分隔符、去尾部斜杠。Windows 不区分大小写盘符以外部分，这里只做安全归一，不做语义合并
+pub fn normalize_path(p: &str) -> String {
+    let s = p.trim().replace('/', "\\");
+    // 折叠连续反斜杠（UNC 前缀 \\\\ 除外）：`D:\\code` 与 `D:\code` 视为同一路径
+    let is_unc = s.starts_with("\\\\");
+    let mut folded = String::with_capacity(s.len());
+    let mut prev_bs = false;
+    for ch in s.chars() {
+        if ch == '\\' {
+            if !prev_bs || (is_unc && folded.len() < 2) {
+                folded.push(ch);
+            }
+            prev_bs = true;
+        } else {
+            folded.push(ch);
+            prev_bs = false;
+        }
+    }
+    let s = folded.trim_end_matches(['\\', '/']).to_string();
+    // 盘符统一大写（C: 与 c: 视为同一路径）
+    if s.len() >= 2 && s.as_bytes()[1] == b':' {
+        let mut c: Vec<char> = s.chars().collect();
+        c[0] = c[0].to_ascii_uppercase();
+        return c.into_iter().collect();
+    }
+    s
+}
+
+fn ws_name_of(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// 一个 Bot 绑定的工作区列表
+pub fn workspaces_of(bot_id: i64) -> Vec<Value> {
+    db::rows("select path, name from bot_workspaces where bot_id=? order by created, path", params![bot_id])
+        .iter()
+        .map(|r| json!({"path": r.s(0), "name": r.s(1)}))
+        .collect()
+}
+
+/// 整组替换绑定（PUT 语义）。任一路径不存在则整单失败。
+/// 校验存在后仍可能写库失败前目录被删，写库不复查——绑定是声明，运行时工具调用还会校验。
+pub fn set_workspaces(bot_id: i64, paths: &[String]) -> Result<Vec<Value>, String> {
+    if get(bot_id).is_none() {
+        return Err(t!("没有这个 Bot"));
+    }
+    let mut norm: Vec<String> = vec![];
+    for p in paths {
+        let n = normalize_path(p);
+        if n.is_empty() {
+            continue;
+        }
+        if !std::path::Path::new(&n).is_dir() {
+            return Err(t!("工作区不存在：{path}", path = n));
+        }
+        if !norm.contains(&n) {
+            norm.push(n);
+        }
+    }
+    if norm.len() > 20 {
+        return Err(t!("最多绑定 {n} 个工作区", n = 20));
+    }
+    db::exec("delete from bot_workspaces where bot_id=?", params![bot_id]);
+    for (k, n) in norm.iter().enumerate() {
+        db::exec(
+            "insert or replace into bot_workspaces(bot_id, path, name, created) values(?,?,?,?)",
+            params![bot_id, n, ws_name_of(n), py::now() + k as f64 * 0.001],
+        );
+    }
+    Ok(workspaces_of(bot_id))
+}
+
+/// 某个路径被哪些助手绑定（IDE 删除保护反查）
+pub fn bots_of_workspace(path: &str) -> Vec<Value> {
+    let n = normalize_path(path);
+    db::rows(
+        "select w.bot_id, b.name from bot_workspaces w join bots b on b.id=w.bot_id where w.path=? order by w.bot_id",
+        params![n],
+    )
+    .iter()
+    .map(|r| json!({"id": r.i(0), "name": r.s(1)}))
+    .collect()
 }
 
 fn next_id() -> i64 {
@@ -172,6 +270,14 @@ pub fn update(bot_id: i64, fields: &Value) -> Result<Value, String> {
         let a = clean_avatar(&fields["avatar"], bot_id)?;
         db::exec("update bots set avatar=? where id=?", params![py::dumps(&a, true), bot_id]);
     }
+    // 工作区绑定：给了数组就整组替换；null/缺省不动
+    if fields.get("workspaces").is_some_and(|v| v.is_array()) {
+        let paths: Vec<String> = fields["workspaces"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        set_workspaces(bot_id, &paths)?;
+    }
     crate::avatars::gc();
     Ok(get(bot_id).unwrap_or(Value::Null))
 }
@@ -189,6 +295,7 @@ pub fn delete(bot_id: i64) -> Result<(), String> {
         delete_chat(c);
     }
     db::exec("delete from bots where id=?", params![bot_id]);
+    db::exec("delete from bot_workspaces where bot_id=?", params![bot_id]);
     docs_later(crate::docs::forget(bot_id));
     for g in list_chats().into_iter().filter(|c| c["kind"] == "group" && ids_of(c).contains(&bot_id)) {
         let ids: Vec<i64> = ids_of(&g).into_iter().filter(|i| *i != bot_id).collect();

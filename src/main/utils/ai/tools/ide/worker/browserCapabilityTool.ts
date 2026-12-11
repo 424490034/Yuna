@@ -15,7 +15,7 @@ import {
 } from './capabilityToolTypes';
 import {
   ensureYunaBrowserRelay,
-  isYunaBrowserRelayConnected,
+  probeYunaBrowserRelay,
 } from './browserRelayHost';
 import { reapOrphanBrowsers } from './orphanBrowserReaper';
 import { appendIdeCdpHint } from './ideCdpEndpoint';
@@ -102,8 +102,8 @@ async function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<
 /** 需要按登录态策略分流的动作（其余动作沿用当前浏览器实例） */
 const BROWSER_ROUTE_ACTIONS = new Set(['open', 'targets']);
 
-/** 内建 relay 端点（与 capabilitySession 注入的 browser.relayUrl 一致） */
-const BROWSER_RELAY_ENDPOINT = 'http://127.0.0.1:9224';
+/** 旧固定 relay 端点（动态端口不可用时的回退端口；与 capabilitySession 历史注入一致） */
+const LEGACY_RELAY_ENDPOINT = 'http://127.0.0.1:9224';
 
 /** 读取模型显式传入的 app（仅字符串形态有效，去掉首尾空白后返回） */
 function readBrowserApp(params: Record<string, unknown>): string | undefined {
@@ -115,22 +115,49 @@ function readBrowserApp(params: Record<string, unknown>): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-/** 判定 app 是否指向 relay（关键字或内建 relay 端点） */
-function isRelayBrowserApp(app: string): boolean {
-  return app === 'relay' || app.replace(/\/+$/, '') === BROWSER_RELAY_ENDPOINT;
+/** 判定 app 是否指向 relay（关键字、探活命中的端点或旧固定端点） */
+function isRelayBrowserApp(app: string, relayEndpointUrl: string | undefined): boolean {
+  const normalized = app.replace(/\/+$/, '');
+  if (normalized === 'relay' || normalized === LEGACY_RELAY_ENDPOINT) {
+    return true;
+  }
+  return !!relayEndpointUrl && normalized === relayEndpointUrl.replace(/\/+$/, '');
+}
+
+/** open 的 insecure 是否会命中 relay（relay 未转发 CDP Security 域，无法忽略证书） */
+function openInsecureHitsRelay(
+  params: Record<string, unknown>,
+  explicit: string | undefined,
+  mode: 'auto' | 'dedicated',
+  relayConnected: boolean,
+  relayEndpointUrl: string | undefined,
+): boolean {
+  if ((params as { insecure?: unknown }).insecure !== true) {
+    return false;
+  }
+  if (mode === 'dedicated') {
+    // info dedicated 连显式 relay 都会改写为 auto（走自有浏览器），insecure 可用
+    return false;
+  }
+  if (explicit !== undefined) {
+    return relayConnected && isRelayBrowserApp(explicit, relayEndpointUrl);
+  }
+  return relayConnected;
 }
 
 /**
  * 按登录态策略补全本次浏览器动作的 app（上游自 18.19 起 app 只接受字符串）：
  * - 其余情况模型显式指定的 app 优先（与上游「显式 app 覆盖一切」的语义一致）；
  * - dedicated：绝不走 relay（显式 relay 关键字/端点同样改写为 "auto"）；
- * - auto：未显式指定时，relay 已连接则交给上游 browser.relay 设置，
- *   未连接则用 "auto" 兜底，避免上游等待或报错导致动作不可用。
+ * - auto：未显式指定时，relay 已连接则交给上游 browser.relay 设置（端点 URL 已由
+ *   探活注入 settings，下游无需再猜端口），未连接则用 "auto" 兜底，避免上游
+ *   等待或报错导致动作不可用。
  */
 function applyBrowserMode(
   params: unknown,
   mode: 'auto' | 'dedicated',
   relayConnected: boolean,
+  relayEndpointUrl: string | undefined,
 ): unknown {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
     return params;
@@ -143,7 +170,7 @@ function applyBrowserMode(
   const explicit = readBrowserApp(record);
   const withExplicit = explicit === record.app ? params : { ...record, app: explicit };
   if (mode === 'dedicated') {
-    if (explicit !== undefined && !isRelayBrowserApp(explicit)) {
+    if (explicit !== undefined && !isRelayBrowserApp(explicit, relayEndpointUrl)) {
       return withExplicit;
     }
     return { ...record, app: 'auto' };
@@ -186,6 +213,7 @@ export function createBrowserCapabilityTool(
       const action = (params as { action?: unknown } | null)?.action;
       const mode = session.getExternalBrowserMode?.() ?? 'auto';
       let relayConnected = false;
+      let relayEndpointUrl: string | undefined;
       if (
         mode === 'auto' &&
         typeof action === 'string' &&
@@ -193,14 +221,48 @@ export function createBrowserCapabilityTool(
       ) {
         try {
           await ensureYunaBrowserRelay();
-          relayConnected = await isYunaBrowserRelayConnected();
+          // info 探活取完整快照：connected 之外还回传命中端点，动态端口由此接入引擎
+          const snapshot = await probeYunaBrowserRelay();
+          relayConnected = snapshot.connected;
+          relayEndpointUrl = snapshot.endpointUrl;
+          // info 命中端点即写入会话设置（browser.relayUrl 运行时层），上游选择浏览器时直接使用
+          if (relayEndpointUrl) {
+            session.setRelayEndpointUrl?.(relayEndpointUrl);
+          }
         } catch {
           // info relay 不可用按未连接处理，落到专用 profile，不阻断浏览器能力
           relayConnected = false;
+          relayEndpointUrl = undefined;
         }
       }
+      const routeRecord =
+        params && typeof params === 'object' && !Array.isArray(params)
+          ? (params as Record<string, unknown>)
+          : undefined;
+      // info open + insecure 命中 relay 时给明确错误：relay 未转发 CDP Security 域，原始报错没有指向性
+      if (
+        routeRecord &&
+        action === 'open' &&
+        openInsecureHitsRelay(
+          routeRecord,
+          readBrowserApp(routeRecord),
+          mode,
+          relayConnected,
+          relayEndpointUrl,
+        )
+      ) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'insecure is not supported through the relay: the relay does not forward the CDP Security domain (Security.setIgnoreCertificateErrors). Use app: "chromium" when certificates must be ignored.',
+            },
+          ],
+          isError: true,
+        };
+      }
       const normalizedParams = normalizeCapabilityChainArgs(
-        applyBrowserMode(params, mode, relayConnected),
+        applyBrowserMode(params, mode, relayConnected, relayEndpointUrl),
       );
       const prelude = await ensurePrelude();
       // info console/errors 是扩展动作：上游能力只暴露 call，需要先翻译为方法链再执行

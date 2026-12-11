@@ -17724,12 +17724,21 @@ export async function buildIdeToolSet(
     // info 避免 50+ 工具 schema 常驻固定前缀；xdev 设备仍可挂载非 MCP 工具。
     const mcpDeferred = deferredMcpTools(set, { threshold: 10, discovered });
     if (mcpDeferred.deferred) {
+      // info 延迟装配留痕：跨轮保留集是否命中决定「已登记工具本轮能否直调」，排障第一现场
+      const retainedMcp = Object.keys(mcpDeferred.tools).filter((name) =>
+        name.startsWith('mcp__'),
+      );
+      aiLogger.info(
+        `[ide-agent] MCP 延迟装配：保留 ${retainedMcp.length} 个已登记工具` +
+          `（discovered ${discovered.length} 个）`,
+      );
       set = mcpDeferred.tools as typeof set;
       set['tool_search'] = aiTool({
         description:
           '按关键词搜索可用的 MCP 工具（名称/描述匹配，按相关度排序），返回工具清单及其参数概要。' +
-          '重要：未在工具列表中列出的 mcp__ 工具本轮不可直接调用——凭记忆猜测工具名必然失败；' +
-          '需要 MCP 能力时先用本工具搜索；搜到的工具对外登记，将自下一轮对话起可用。',
+          '注意：结果会标注每个工具在当前轮是否可直接调用——已在工具列表中的工具直接调用即可，' +
+          '勿重复搜索；仅本轮新登记的工具自下一轮对话起可用。' +
+          '未在工具列表中且未被本工具登记过的 mcp__ 工具调用必然失败。',
         inputSchema: z.object({
           query: z
             .string()
@@ -17793,6 +17802,9 @@ export async function buildIdeToolSet(
             )
             .slice(0, limit);
           const hits = scored.map((s) => s.m);
+          // info 本轮是否已在工具列表中：discovered 名单内的工具由延迟装配保留在初始集，
+          //     本轮即可直接调用；据此在结果里如实标注，防模型把「已在列表」误读成「等下一轮」
+          const callableNow = new Set(discovered);
           // info 登记发现（跨轮直接可用）：去重后回调持久化并更新本轮名单。
           // info 轮内不改 live 工具集（tool_search 命中不立即改 record）：工具集在 wire 序最前，
           // info 任何轮内变更都会使 system 与全部历史缓存前缀失效，故新工具自下一轮对话起才可用
@@ -17809,17 +17821,31 @@ export async function buildIdeToolSet(
             return `未找到匹配 "${input.query}" 的 MCP 工具（当前可发现工具共 ${registeredMcpMeta.length} 个，可换关键词重试）`;
           }
           // info 命中同样附池总数（availableDeferredTools 字段）：模型可感知池规模；
-          // info 明确告知本轮不可直接调用（工具集自下一轮起才纳入），防模型本轮误发调用
-          return (
-            `（当前可发现工具共 ${registeredMcpMeta.length} 个）\n` +
-            hits
-              .map(
-                (h) =>
-                  `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`,
-              )
-              .join('\n') +
-            `\n以上 ${hits.length} 个工具已登记，将自下一轮对话起可用（本轮工具列表保持不变以护前缀缓存）。本轮请勿直接调用未列出的 mcp__ 工具。`
-          );
+          // info 按工具本轮实际可用性分两组标注（已在列表=可直接调用；新登记=下一轮可用），
+          // info 防「一律下一轮」的错误文案让模型放弃本轮真实调用
+          const directlyCallable = hits.filter((h) => callableNow.has(h.name));
+          const newlyRegistered = hits.filter((h) => !callableNow.has(h.name));
+          const sections: string[] = [
+            `（当前可发现工具共 ${registeredMcpMeta.length} 个）`,
+            ...hits.map(
+              (h) =>
+                `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）` +
+                (callableNow.has(h.name) ? ' [本轮可直接调用]' : ' [本轮新登记，下一轮可用]'),
+            ),
+          ];
+          if (directlyCallable.length > 0) {
+            sections.push(
+              `本轮已在工具列表中、可直接调用：${directlyCallable.map((h) => h.name).join(', ')}`,
+            );
+          }
+          if (newlyRegistered.length > 0) {
+            sections.push(
+              `本轮新登记、自下一轮对话起可用：${newlyRegistered
+                .map((h) => h.name)
+                .join(', ')}（本轮工具列表保持不变以护前缀缓存）`,
+            );
+          }
+          return sections.join('\n');
         },
       });
     }

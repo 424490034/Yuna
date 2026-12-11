@@ -9,6 +9,7 @@ import { BRANDS } from '../brandIcons'
 import { ask } from './Dialog'
 import { imagePrice, type ImageModel } from './AvatarTools'
 import { isEnter } from '../keys'
+import IdeImport from './IdeImport'
 
 // 设置 → 模型：先加模型服务（地址 + API Key），再给每项工作选模型
 
@@ -71,12 +72,13 @@ export function ModelIcon({ prov, model, size = 20 }: { prov?: Provider; model: 
 export default function ModelSettings() {
   const s = useStore(x => x.settings) as S
   const ctx = useLists(s.providers)
-  const [editing, setEditing] = useState<string | null>(null)   // 'new' 或者服务的名字
+  // 'new' 走服务商选择表单；'ide' 走从 IDE 导入；其余是服务名（编辑）
+  const [editing, setEditing] = useState<string | null>(null)
   const done = (name?: string) => { setEditing(null); if (name) ctx.load(name, true) }
   const extra = Object.keys(s.roles).filter(k => !ROLES.some(r => r.key === k)).map(k => ({ key: k, name: k, desc: '' }))
   return (
     <ListsCtx.Provider value={ctx}>
-      {editing ? <ProviderForm name={editing === 'new' ? null : editing} onDone={done} /> : <>
+      {editing === 'ide' ? <IdeImport onBack={() => setEditing('new')} onDone={done} /> : editing ? <ProviderForm name={editing === 'new' ? null : editing} onDone={done} onIdeImport={() => setEditing('ide')} /> : <>
         {s.problem && <div className="set-alert"><Icon name="alert" size={16} />
           <span><b>{t('{problem}，Bot 现在没法回复。', { problem: s.problem })}</b>{t('点下面的服务填上 API Key，或者添加别的服务，再在“各项工作用哪个模型”里换过去。')}</span></div>}
         <Section title={t('模型服务')} desc={t('提供模型的平台。填好地址和 API Key 就能用它的模型，密钥加密存在保险库里。')}
@@ -153,8 +155,10 @@ function ProviderRow({ p, onEdit }: { p: Provider; onEdit: () => void }) {
 type Check = { ok: boolean; models: string[]; error: string; note: string }
 
 // presetId：已经选好服务商（引导里用）；onBack、backLabel：返回到哪里，不传就是回到设置页的模型
-export function ProviderForm({ name, onDone, presetId, onBack, backLabel }: {
+// onIdeImport：设置页“添加”入口传入——服务商选择页展示“从 IDE 导入”，点它切换到导入界面
+export function ProviderForm({ name, onDone, presetId, onBack, backLabel, onIdeImport }: {
   name: string | null; onDone: (name?: string) => void; presetId?: string; onBack?: () => void; backLabel?: string
+  onIdeImport?: () => void
 }) {
   const s = useStore(x => x.settings) as S
   const toast = useToast()
@@ -181,6 +185,8 @@ export function ProviderForm({ name, onDone, presetId, onBack, backLabel }: {
             <span><b>{p.title}</b><span>{p.desc}</span></span>
           </button>))}
       </div>
+      {onIdeImport && <p className="muted small">{tn('IDE 里已经配好了模型？{link}，推荐走本地模型网关接入，也可以直连带密钥搬过来。', {
+        link: <button className="link-btn" onClick={onIdeImport}>{t('从 IDE 导入')}</button> })}</p>}
     </div>
   )
 
