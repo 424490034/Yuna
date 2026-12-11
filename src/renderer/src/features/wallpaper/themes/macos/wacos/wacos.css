@@ -220,7 +220,18 @@
   --wacos-capsule-bg: rgba(255, 255, 255, 0.075);
   --wacos-glass-tile: rgba(255, 255, 255, 0.1);
   --wacos-fallback-solid: rgb(36, 36, 38);
+  /* info 交通灯三色与亮色同源（macOS 暗色模式不换色）；
+     此前缺失导致暗色下 var() 解析为空、圆点全透明不可见 */
+  --wacos-tl-red: rgb(255, 95, 87);
+  --wacos-tl-yellow: rgb(254, 188, 46);
+  --wacos-tl-green: rgb(40, 200, 64);
+  --wacos-tl-glyph-red: rgb(77, 0, 0);
+  --wacos-tl-glyph-yellow: rgb(153, 87, 0);
+  --wacos-tl-glyph-green: rgb(0, 101, 0);
   --wacos-tl-inactive: rgba(255, 255, 255, 0.22);
+  --wacos-destructive: rgb(255, 69, 59);
+  --wacos-success: rgb(0, 122, 255);
+  --wacos-warning: rgb(254, 188, 46);
 
   --theme-bg-primary: rgb(31, 32, 35);
   --theme-bg-secondary: rgba(255, 255, 255, 0.16);
