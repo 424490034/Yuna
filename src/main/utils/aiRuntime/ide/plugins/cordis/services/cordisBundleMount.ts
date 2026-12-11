@@ -26,7 +26,12 @@ interface BundleLoaderService {
   await(): Promise<void>;
   /** 移除条目 */
   remove(id: string): Promise<void>;
+  /** 解析条目（读取 fiber 状态；缺省视为不可读） */
+  resolve?(id: string): unknown;
 }
+
+/** cordis fiber 激活态（2 = ACTIVE） */
+const FIBER_ACTIVE = 2;
 
 /** 行挂载结果统计（诊断与验收用） */
 export interface CordisBundleMountResult {
@@ -111,6 +116,26 @@ export async function mountBundleRows(
     }
   }
   await loader.await().catch(() => undefined);
+  // info 行级激活态留痕：PENDING（等 inject 服务）与 FAILED 必须可见，
+  //      否则「行挂载成功但服务没提供」只能靠下游插件报错反推
+  const pendingRows: string[] = [];
+  for (const id of result.created) {
+    try {
+      const entry = loader.resolve?.(id) as { fiber?: { state?: unknown; _error?: unknown } } | undefined;
+      const state = entry?.fiber?.state;
+      if (typeof state === 'number' && state === FIBER_ACTIVE) {
+        continue;
+      }
+      const error = entry?.fiber?._error;
+      const reason = error instanceof Error ? error.message : error !== undefined ? String(error) : '';
+      pendingRows.push(`${id}(state=${String(state)}${reason ? `: ${reason}` : ''})`);
+    } catch {
+      // info 条目读取失败不影响挂载结果统计
+    }
+  }
+  if (pendingRows.length > 0) {
+    aiLogger.warn(`[cordis] bundle rows 未激活 ${pendingRows.length}/${result.created.length}: ${pendingRows.join(', ')}`);
+  }
   aiLogger.info(
     `[cordis] bundle rows mounted (${result.created.length} ok, ${result.failed.length} failed)`
     + (result.failed.length ? `: ${result.failed.map((f) => f.id).join(', ')}` : ''),

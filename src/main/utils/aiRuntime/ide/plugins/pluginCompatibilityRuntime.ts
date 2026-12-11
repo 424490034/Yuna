@@ -6,7 +6,7 @@
  *   2. 判定宿主服务面是否满足（客户端 UI 键按「不适用」处理）
  *   3. 供安装入口在落位前调用，不兼容即拒绝添加
  */
-import { createRequire } from 'node:module';
+import fs from 'node:fs';
 
 import { aiLogger } from '../../../logger';
 import { convertPluginManifest } from './cordis/pluginManifestConvert';
@@ -21,21 +21,34 @@ import {
 } from './pluginCompatibilityCore';
 import { isEntryInsidePluginRoot, resolvePluginEntryModulePath } from './pluginEntryResolve';
 
-/** 本模块的 require 构造器（按绝对路径加载插件入口模块） */
-const requireFromFile = createRequire(__filename);
-
 /**
- * 从模块导出中归一 inject 声明为服务键数组
+ * 从入口源码静态提取 inject 声明（**不执行**插件模块）
  *
- * @param raw 模块导出的 inject 值（数组或名称→配置映射）
- * @returns 服务键数组；不可读时 null
+ * 关键约束：不能在此对插件模块做 `require()`。Node 24 支持 `require(ESM)`，但被
+ * require 过的模块会停留在「已 require」状态，Loader 之后真正 `import` 同一模块会抛
+ * “Unexpected status of a module that is imported again after being required. Status = 0”，
+ * 结果是插件永久无法激活（且错误被 Loader 吞掉，只表现为 fiber 不存在）。
+ *
+ * `inject` 是纯静态声明，源码扫描既能覆盖生态常见写法（数组 / 对象字面量），
+ * 也不引入任何加载副作用；扫描不到时按「无声明」处理（激活期诊断兜底）。
+ *
+ * @param entryPath 入口文件绝对路径
+ * @returns 服务键数组；扫描不到时 null
  */
-function normalizeInjectExport(raw: unknown): string[] | null {
-  if (Array.isArray(raw)) {
-    return raw.filter((item): item is string => typeof item === 'string');
+function readInjectFromSource(entryPath: string): string[] | null {
+  let source: string;
+  try {
+    source = fs.readFileSync(entryPath, 'utf8');
+  } catch {
+    return null;
   }
-  if (raw && typeof raw === 'object') {
-    return Object.keys(raw as Record<string, unknown>);
+  const arrayMatch = /(?:export\s+)?(?:const|let|var)\s+inject\s*=\s*\[([^\]]*)\]/.exec(source);
+  if (arrayMatch) {
+    return [...arrayMatch[1].matchAll(/['"`]([^'"`]+)['"`]/g)].map((match) => match[1] ?? '').filter(Boolean);
+  }
+  const objectMatch = /(?:export\s+)?(?:const|let|var)\s+inject\s*=\s*\{([^}]*)\}/.exec(source);
+  if (objectMatch) {
+    return [...objectMatch[1].matchAll(/([A-Za-z_$][\w$]*)\s*:/g)].map((match) => match[1] ?? '').filter(Boolean);
   }
   return null;
 }
@@ -64,14 +77,9 @@ export function readPluginInjectSync(pluginDir: string): string[] | null {
     return null;
   }
   try {
-    // info 主进程为 CJS 构建，Node 24 支持 require 加载 ESM；仅取静态 inject 声明
-    const mod = requireFromFile(entryPath) as {
-      inject?: unknown;
-      default?: { inject?: unknown };
-    };
-    return normalizeInjectExport(mod?.inject ?? mod?.default?.inject);
+    // info 只读源码提取 inject：不得 require 插件模块（会污染 ESM 模块状态，见上方说明）
+    return readInjectFromSource(entryPath);
   } catch (error) {
-    // info 入口不可求值（缺依赖/含顶层 await）：按无声明处理，交由激活期诊断兜底
     aiLogger.warn(
       `[ide-plugin] 读取插件依赖声明失败 ${pluginDir}: ${
         error instanceof Error ? error.message : String(error)

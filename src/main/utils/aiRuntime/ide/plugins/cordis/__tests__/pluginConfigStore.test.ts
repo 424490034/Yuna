@@ -37,13 +37,13 @@ afterEach(() => {
 });
 
 describe('pluginConfigStore', () => {
-  it('未登记 schema 时面板返回空字段且无错误', () => {
-    const panel = getPluginConfigPanel(INSTALL_DIR);
+  it('未登记 schema 时面板返回空字段且无错误', async () => {
+    const panel = await getPluginConfigPanel(INSTALL_DIR);
     expect(panel.fields).toEqual([]);
     expect(panel.errors).toEqual([]);
   });
 
-  it('登记 schema 后面板返回字段元数据与默认值合并结果', () => {
+  it('登记 schema 后面板返回字段元数据与默认值合并结果', async () => {
     registerPluginConfigSchema(
       INSTALL_DIR,
       Schema.object({
@@ -51,7 +51,7 @@ describe('pluginConfigStore', () => {
         limit: Schema.number().default(3),
       }),
     );
-    const panel = getPluginConfigPanel(INSTALL_DIR);
+    const panel = await getPluginConfigPanel(INSTALL_DIR);
     expect(panel.fields.map((field) => field.key).sort()).toEqual(['allowParallel', 'limit']);
     expect(panel.values).toMatchObject({ allowParallel: true, limit: 3 });
   });
@@ -85,6 +85,6 @@ describe('pluginConfigStore', () => {
     await savePluginConfig(INSTALL_DIR, { count: 2 });
     clearPluginConfig(INSTALL_DIR);
     expect(readPluginConfig(INSTALL_DIR)).toEqual({});
-    expect(getPluginConfigPanel(INSTALL_DIR).fields).toEqual([]);
+    expect((await getPluginConfigPanel(INSTALL_DIR)).fields).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@
  *   - 保存成功立即触发 Loader 配置更新，无需重启进程
  */
 import path from 'node:path';
-import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import Store from 'electron-store';
 
 import { StoreStorageKey } from '../../../../../consts';
@@ -20,9 +20,6 @@ import { updatePluginConfig } from './cordisRuntime';
 import { listActivationEntries } from './cordisActivationRegistry';
 import { convertPluginManifest } from './pluginManifestConvert';
 import { isEntryInsidePluginRoot, resolvePluginEntryModulePath } from '../pluginEntryResolve';
-
-/** 本模块文件的 require 构造器（用于按绝对路径加载插件入口模块） */
-const requireFromFile = createRequire(__filename);
 import {
   describePluginConfig,
   diffPluginConfig,
@@ -106,10 +103,15 @@ export function isConfigSchema(value: unknown): boolean {
 /**
  * 尝试从插件磁盘入口模块读取 Config schema（插件未启用时也能配置）
  *
+ * 必须使用 ESM 动态 import：Node 24 的 `require(ESM)` 会把模块留在「已 require」
+ * 状态，Loader 之后真正 import 同一模块会抛 “module imported again after being
+ * required. Status = 0”，表现为插件永久无法激活（拖入依赖 schema 的配置面板
+ * 读取即触发）。
+ *
  * @param installDir 插件安装目录
  * @returns schema；无法读取时 undefined
  */
-function loadSchemaFromDisk(installDir: string): unknown {
+async function loadSchemaFromDisk(installDir: string): Promise<unknown> {
   let converted: ReturnType<typeof convertPluginManifest>;
   try {
     converted = convertPluginManifest(installDir);
@@ -127,9 +129,10 @@ function loadSchemaFromDisk(installDir: string): unknown {
     return undefined;
   }
   try {
-    // info 主进程为 CJS 构建，Node 24 支持 require 加载 ESM；仅取静态 Config 声明
-    // info 用 createRequire 显式创建加载器（避免在函数体直接写 require 语句）
-    const mod = requireFromFile(entryPath) as { Config?: unknown; default?: { Config?: unknown } };
+    const mod = (await import(/* @vite-ignore */ pathToFileURL(entryPath).href)) as {
+      Config?: unknown;
+      default?: { Config?: unknown };
+    };
     const schema = mod?.Config ?? mod?.default?.Config;
     return isConfigSchema(schema) ? schema : undefined;
   } catch {
@@ -143,13 +146,13 @@ function loadSchemaFromDisk(installDir: string): unknown {
  * @param installDir 插件安装目录
  * @returns schema；两者都不可用时 undefined
  */
-function resolveSchema(installDir: string): Parameters<typeof resolvePluginConfig>[0] {
+async function resolveSchema(installDir: string): Promise<Parameters<typeof resolvePluginConfig>[0]> {
   const key = configKey(installDir);
   const registered = schemaByInstallDir.get(key) as Parameters<typeof resolvePluginConfig>[0];
   if (registered) {
     return registered;
   }
-  const fromDisk = loadSchemaFromDisk(installDir);
+  const fromDisk = await loadSchemaFromDisk(installDir);
   if (fromDisk) {
     schemaByInstallDir.set(key, fromDisk);
     return fromDisk as Parameters<typeof resolvePluginConfig>[0];
@@ -163,13 +166,13 @@ function resolveSchema(installDir: string): Parameters<typeof resolvePluginConfi
  * @param installDir 插件安装目录
  * @returns 面板数据
  */
-export function getPluginConfigPanel(installDir: string): {
+export async function getPluginConfigPanel(installDir: string): Promise<{
   fields: PluginConfigField[];
   values: Record<string, unknown>;
   errors: string[];
-} {
+}> {
   // info 插件未激活时回落到磁盘模块读取，保证「先配置再启用」可用
-  const schema = resolveSchema(installDir);
+  const schema = await resolveSchema(installDir);
   const saved = readPluginConfig(installDir);
   const resolution = resolvePluginConfig(schema, saved);
   return {
@@ -191,7 +194,7 @@ export async function savePluginConfig(
   rawConfig: unknown,
 ): Promise<{ ok: boolean; errors: string[]; config: Record<string, unknown> }> {
   const key = configKey(installDir);
-  const schema = resolveSchema(installDir);
+  const schema = await resolveSchema(installDir);
   const resolution = resolvePluginConfig(schema, rawConfig);
   if (resolution.errors.length > 0) {
     return { ok: false, errors: resolution.errors, config: resolution.config };

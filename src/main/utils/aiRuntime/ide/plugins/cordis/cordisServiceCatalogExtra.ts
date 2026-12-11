@@ -58,8 +58,8 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'remoteAccess', level: 'L3', providedBy: 'api/remote-access', summary: '远程访问（需跨设备连接面）' },
   { key: 'ssh', level: 'L3', providedBy: 'ssh/ssh', summary: 'SSH 连接' },
   { key: 'liveshareShares', level: 'L3', providedBy: 'experimental/liveshare', summary: '实时共享' },
-  { key: 'typert', level: 'L3', providedBy: 'typert/registry', summary: '远端类型化服务注册表' },
-  { key: 'typertGateway', level: 'L3', providedBy: 'api/gateway', summary: '类型化服务网关' },
+  // info typert / typertGateway 已由官方行（dsh-typert-registry / dsh-api-gateway）实际挂载，
+  //      归入主表 L1 目录，避免与主表重复登记
   // info 账号与连接器（cliAccounts / upstreamSkills / mcpManager 由宿主可选导入并按 schema 构造）
   { key: 'cliAccounts', level: 'L1', providedBy: '@deepseek-ai/dsh-cli-account', summary: 'CLI 账户登记与调用（装入官方包后自动挂载）' },
   { key: 'connectorAccounts', level: 'L3', providedBy: 'connector/connector-account', summary: '连接器账户（官方包不在依赖树）' },

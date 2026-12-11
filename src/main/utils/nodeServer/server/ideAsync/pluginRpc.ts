@@ -575,7 +575,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       if (!resolved.ok) {
         return { ok: false, error: resolved.error };
       }
-      return { ok: true, ...getPluginConfigPanel(resolved.dir) };
+      return { ok: true, ...(await getPluginConfigPanel(resolved.dir)) };
     }
 
     // info 宿主 Host 服务 remote 桥（官方 gateway remote.<namespace> 语义的宿主等价）：

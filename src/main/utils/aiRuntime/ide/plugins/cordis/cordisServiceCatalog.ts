@@ -90,6 +90,18 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'credentials', level: 'L1', providedBy: '@deepseek-ai/dsh-credentials', summary: '凭据记录与引用' },
   { key: 'settings', level: 'L1', providedBy: '@deepseek-ai/dsh-settings', summary: '设置命名空间与文档' },
   {
+    key: 'typert',
+    level: 'L1',
+    providedBy: '@deepseek-ai/dsh-typert-registry',
+    summary: 'Typert 反射注册表与 Remote 调用面',
+  },
+  {
+    key: 'typertGateway',
+    level: 'L1',
+    providedBy: '@deepseek-ai/dsh-api-gateway',
+    summary: 'Typert 方法网关（远程调用分发）',
+  },
+  {
     key: 'sessionPersistence',
     level: 'L1',
     providedBy: '@deepseek-ai/dsh-session-persistence',
