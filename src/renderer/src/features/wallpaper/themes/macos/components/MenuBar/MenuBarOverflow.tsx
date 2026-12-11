@@ -1,8 +1,8 @@
 /**
  * 菜单栏溢出折叠（WacOS menubar.rs:1839,1817）：
- * 菜单项 `x + w > min(r − 8, lim_e)` 时停止绘制后续项；Golden Gate 以 `»`
- * （宽 14，menubar.rs:1817）承载放不下的项。这里用 ResizeObserver 测量
- * 左区可用宽度，放不下的子项折叠进 `»` 弹出面板。
+ * 逐项测量自然宽度并缓存，按稳定的可用宽度（右侧区域左缘）决定可见项数量，
+ * 放不下的项折叠进 `»` 弹出面板。宽度缓存保证「隐藏项不改变可用宽度」，
+ * 避免「隐藏→变宽→再隐藏」的自激振荡。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
@@ -23,77 +23,47 @@ type MenuBarOverflowProps = {
   children: React.ReactNode;
 };
 
-type MeasuredChild = {
-  key: string;
-  node: React.ReactNode;
-};
-
+/** 横向子项间距（与 Container 横向 gap 一致） */
+const ITEM_GAP = 2;
 /** 溢出触发器保留的最小右缘空隙（menubar.rs:1839 r−8 同源收紧） */
 const EDGE_RESERVE = 8;
-/** 溢出按钮自身宽度预算（图标 14 + padding） */
-const OVERFLOW_BTN_RESERVE = 34;
+/** 溢出按钮自身宽度预算（图标 14 + 左右 padding 8×2） */
+const OVERFLOW_BTN_WIDTH = 34;
 
 export const MenuBarOverflow: React.FC<MenuBarOverflowProps> = ({
   menuBarPosition,
   popupPlacement,
   children,
 }) => {
+  /** 折叠容器（可用宽度基准的起点） */
   const containerRef = useRef<HTMLDivElement | null>(null);
+  /** 可见项元素引用（仅用于首次测量自然宽度） */
   const itemRefsRef = useRef<Map<string, HTMLElement>>(new Map());
+  /** 子项自然宽度缓存（隐藏后仍可复算，避免反馈回路） */
+  const itemWidthsRef = useRef<number[]>([]);
+
+  /** 子项数组（保持声明顺序，供测量与折叠切片复用） */
   const childrenArray = useMemo(
-    () => React.Children.toArray(children) as MeasuredChild['node'][],
+    () => React.Children.toArray(children),
     [children],
   );
-  const [overflowFrom, setOverflowFrom] = useState<number>(Infinity);
+  /** 子项总数 */
+  const total = childrenArray.length;
 
-  // info 测量：各子项右缘超出可用右界的位置 → 折叠起点
-  const measure = useCallback(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const parent = container.parentElement;
-    if (!parent) return;
+  /** 当前可见项数量（首帧全部可见，测量后再折叠） */
+  const [visibleCount, setVisibleCount] = useState<number>(total);
+  /** 溢出面板开合 */
+  const [overflowOpen, setOverflowOpen] = useState(false);
 
-    // 可用右界 = 父容器（MenuBarSection）右缘 − 余量
-    const parentRect = parent.getBoundingClientRect();
-    const limit = parentRect.right - EDGE_RESERVE;
-    let nextFrom = Infinity;
-
-    itemRefsRef.current.forEach((el) => {
-      const r = el.getBoundingClientRect();
-      // info 折叠起点：第一个自身右缘（含溢出按钮预算）越过 limit 的项
-      if (r.right + OVERFLOW_BTN_RESERVE > limit) {
-        const idx = Number(el.dataset.overflowIndex ?? '');
-        if (Number.isFinite(idx) && idx < nextFrom) nextFrom = idx;
-      }
-    });
-
-    setOverflowFrom((prev) => (prev === nextFrom ? prev : nextFrom));
+  /** 可见数量写入（无变化时跳过，避免无谓重渲染） */
+  const updateVisibleCount = useCallback((next: number) => {
+    setVisibleCount((prev) => (prev === next ? prev : next));
   }, []);
 
-  useEffect(() => {
-    measure();
-    const container = containerRef.current;
-    const parent = container?.parentElement;
-    if (!parent) return undefined;
-
-    const ro = new ResizeObserver(() => measure());
-    ro.observe(parent);
-    childrenArray.forEach((_, i) => {
-      const el = itemRefsRef.current.get(String(i));
-      if (el) ro.observe(el);
-    });
-
-    return () => ro.disconnect();
-  }, [childrenArray, measure]);
-
-  const visibleCount =
-    Number.isFinite(overflowFrom) ? overflowFrom : childrenArray.length;
-  const overflowCount = childrenArray.length - visibleCount;
-
+  /** 登记可见项 DOM 引用（隐藏项被卸载时移除） */
   const registerItem = useCallback(
     (index: number) => (el: HTMLElement | null) => {
       if (el) {
-        el.dataset.overflowIndex = String(index);
         itemRefsRef.current.set(String(index), el);
       } else {
         itemRefsRef.current.delete(String(index));
@@ -102,18 +72,121 @@ export const MenuBarOverflow: React.FC<MenuBarOverflowProps> = ({
     [],
   );
 
-  const [overflowOpen, setOverflowOpen] = useState(false);
+  /** 重新计算可见项：可用宽度取「右侧区域左缘」，与左侧项显隐无关 */
+  const recompute = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) {
+      return;
+    }
+
+    // info 竖向菜单栏宽度固定，3 项不会横向溢出，全部展示
+    if (!isMenuBarHorizontalPosition(menuBarPosition)) {
+      updateVisibleCount(total);
+      return;
+    }
+
+    const contentEl = container.closest(
+      '[data-menu-bar-content="true"]',
+    ) as HTMLElement | null;
+    const rightEl = contentEl?.querySelector(
+      '[data-menu-bar-right-section="true"]',
+    ) as HTMLElement | null;
+    if (!contentEl || !rightEl) {
+      updateVisibleCount(total);
+      return;
+    }
+
+    // info 首次（或子项数量变化）在全部可见时测量一次自然宽度并缓存
+    if (itemWidthsRef.current.length !== total) {
+      const widths: number[] = [];
+      for (let i = 0; i < total; i += 1) {
+        const el = itemRefsRef.current.get(String(i));
+        if (!el) {
+          // info 尚有项未挂载，先全部展示，待下一轮测量
+          updateVisibleCount(total);
+          return;
+        }
+        const width = el.getBoundingClientRect().width;
+        if (width <= 0) {
+          updateVisibleCount(total);
+          return;
+        }
+        widths.push(width);
+      }
+      itemWidthsRef.current = widths;
+    }
+
+    const widths = itemWidthsRef.current;
+    if (widths.length !== total) {
+      updateVisibleCount(total);
+      return;
+    }
+
+    // info 可用宽度 = 右侧区域左缘 − 容器左缘 − 安全余量，右侧区域不受左侧显隐影响
+    const containerLeft = container.getBoundingClientRect().left;
+    const rightLeft = rightEl.getBoundingClientRect().left;
+    const available = rightLeft - containerLeft - EDGE_RESERVE;
+
+    const totalWidth =
+      widths.reduce((sum, width) => sum + width, 0) +
+      ITEM_GAP * Math.max(total - 1, 0);
+
+    // info 全部放得下 → 不折叠
+    if (totalWidth <= available) {
+      updateVisibleCount(total);
+      return;
+    }
+
+    // info 需要溢出按钮：逐项累加，预留按钮宽度与间距
+    let used = 0;
+    let count = 0;
+    for (let i = 0; i < total; i += 1) {
+      const next = used + (i > 0 ? ITEM_GAP : 0) + widths[i];
+      if (next + ITEM_GAP + OVERFLOW_BTN_WIDTH <= available) {
+        used = next;
+        count = i + 1;
+      } else {
+        break;
+      }
+    }
+    updateVisibleCount(count);
+  }, [menuBarPosition, total, updateVisibleCount]);
+
+  useEffect(() => {
+    recompute();
+
+    const container = containerRef.current;
+    const contentEl = container?.closest(
+      '[data-menu-bar-content="true"]',
+    ) as HTMLElement | null;
+    const rightEl = contentEl?.querySelector(
+      '[data-menu-bar-right-section="true"]',
+    ) as HTMLElement | null;
+    if (!contentEl || !rightEl) {
+      return undefined;
+    }
+
+    // info 只观察稳定基准（内容区与右侧区域），不观察自身以免触发振荡
+    const ro = new ResizeObserver(() => recompute());
+    ro.observe(contentEl);
+    ro.observe(rightEl);
+
+    return () => ro.disconnect();
+  }, [recompute]);
+
+  /** 折叠项数量 */
+  const overflowCount = total - visibleCount;
+  /** 是否全部放得下（首次渲染前尚未测量时按全部可见处理，避免闪烁） */
+  const shownCount = itemWidthsRef.current.length === total ? visibleCount : total;
 
   return (
     <Container ref={containerRef} $position={menuBarPosition}>
-      {/* 全量子项：折叠项隐藏占位（保持测量真实性） */}
-      {childrenArray.map((node, index) => (
+      {/* 仅渲染可见项；折叠项仅在溢出面板展开时挂载，避免重复实例 */}
+      {childrenArray.slice(0, shownCount).map((node, index) => (
         <ItemSlot
           key={index}
           ref={registerItem(index)}
-          $hidden={index >= visibleCount}
           $vertical={isMenuBarVerticalPosition(menuBarPosition)}
-          aria-hidden={index >= visibleCount}
         >
           {node}
         </ItemSlot>
@@ -141,7 +214,7 @@ export const MenuBarOverflow: React.FC<MenuBarOverflowProps> = ({
           zIndex={10001}
           content={
             <OverflowPanel>
-              {childrenArray.slice(visibleCount).map((node, i) => (
+              {childrenArray.slice(shownCount).map((node, i) => (
                 <OverflowRow key={i}>{node}</OverflowRow>
               ))}
             </OverflowPanel>
@@ -180,22 +253,12 @@ const Container = styled.div<{ $position: MenuBarPosition }>`
       : ''}
 `;
 
-/* info 折叠项保留占位参与布局测量但不可见不可点；
-   visibility:hidden 保持宽度，溢出语义与 WacOS「停止绘制」一致。
+/* info 单项占位：保持自身宽度，供溢出测量与折叠切片复用。
    竖排时槽位 stretch 拉满行宽：内部胶囊 width:calc(100%-4px) 的百分比
    需要确定宽度的父级，否则 fit-content 循环解析导致图标不居中 */
-const ItemSlot = styled.div<{ $hidden: boolean; $vertical: boolean }>`
+const ItemSlot = styled.div<{ $vertical: boolean }>`
   display: inline-flex;
   align-items: center;
-  ${({ $hidden }) =>
-    $hidden
-      ? `
-    visibility: hidden;
-    pointer-events: none;
-    position: absolute;
-    left: -9999px;
-  `
-      : ''}
   ${({ $vertical }) =>
     $vertical
       ? `
@@ -221,4 +284,3 @@ const OverflowRow = styled.div`
   align-items: center;
   width: 100%;
 `;
-

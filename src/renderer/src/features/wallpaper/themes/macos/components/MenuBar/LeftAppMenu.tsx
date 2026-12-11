@@ -84,16 +84,15 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
         menuBarPosition={menuBarPosition}
         popupPlacement={popupPlacement}
       >
-        <EntryGroup $position={menuBarPosition}>
-          <MenuBarHighlight
-            $position={menuBarPosition}
-            type="button"
-            title="桌面应用"
-            aria-label="桌面应用"
-            onClick={handleOpenLaunchpad}
-          >
-            <IconPack Comp={ApplicationMenu} size={16} />
-          </MenuBarHighlight>
+        <MenuBarHighlight
+          $position={menuBarPosition}
+          type="button"
+          title="桌面应用"
+          aria-label="桌面应用"
+          onClick={handleOpenLaunchpad}
+        >
+          <IconPack Comp={ApplicationMenu} size={16} />
+        </MenuBarHighlight>
 
         <Popover
           open={activeSection === '常用文件'}
@@ -198,7 +197,6 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
             <IconPack Comp={Clipboard} size={16} />
           </MenuBarHighlight>
         </Popover>
-        </EntryGroup>
       </MenuBarOverflow>
     </Container>
   );
@@ -229,21 +227,6 @@ const BrandIcon = styled.div`
   align-items: center;
   justify-content: center;
   color: var(--wacos-menubar-fg-glass);
-`;
-
-const EntryGroup = styled.div<{ $position: MenuBarPosition }>`
-  display: flex;
-  align-items: center;
-  gap: 2px;
-
-  ${(p) =>
-    !isMenuBarHorizontalPosition(p.$position)
-      ? `
-    flex-direction: column;
-    gap: 4px;
-    width: 100%;
-  `
-      : ''}
 `;
 
 /** 弹出菜单：Tahoe 卡片 12pt 圆角 + 无模糊玻璃着色（ctxmenu.rs:918-924） */

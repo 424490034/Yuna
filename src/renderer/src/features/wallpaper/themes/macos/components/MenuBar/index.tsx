@@ -56,11 +56,12 @@ export const MenuBar = () => {
         <MenuBarContent
           $position={menuBarPosition}
           $taskbarInsets={taskbarInsets}
+          data-menu-bar-content="true"
         >
           <MenuBarSection $position={menuBarPosition}>
             <LeftAppMenu menuBarPosition={menuBarPosition} />
           </MenuBarSection>
-          <MenuBarSection $position={menuBarPosition}>
+          <MenuBarSection $position={menuBarPosition} data-menu-bar-right-section="true">
             <RightSystemStatus menuBarPosition={menuBarPosition} />
           </MenuBarSection>
         </MenuBarContent>

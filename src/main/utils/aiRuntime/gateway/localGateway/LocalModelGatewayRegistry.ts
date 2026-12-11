@@ -220,7 +220,23 @@ export class LocalModelGatewayRegistry {
   // info 应用启动时拉起所有启用网关
   async startAllEnabled(): Promise<void> {
     const enabled = this.readConfigs().filter((config) => config.enabled);
-    await Promise.allSettled(enabled.map((config) => this.startById(config.id)));
+    console.info(
+      `[LocalModelGateway] 自动拉起：${enabled.length} 个启用网关（${enabled.map((c) => `${c.id}@${c.port}`).join('、') || '无'}）`,
+    );
+    const results = await Promise.allSettled(
+      enabled.map((config) => this.startById(config.id)),
+    );
+    results.forEach((result, index) => {
+      const config = enabled[index];
+      if (result.status === 'rejected') {
+        console.warn(
+          `[LocalModelGateway] 自动拉起失败 ${config?.id}@${config?.port}:`,
+          result.reason instanceof Error ? result.reason.message : result.reason,
+        );
+        return;
+      }
+      console.info(`[LocalModelGateway] 已就绪 ${config?.id}@${config?.port}`);
+    });
   }
 
   // info 串行化单网关任务

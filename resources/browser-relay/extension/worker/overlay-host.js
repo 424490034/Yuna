@@ -19,6 +19,56 @@
   /** 已注入标签记录，减少探测次数 */
   var injected = { overlay: new Set(), teach: new Set() };
 
+  /** 扩展无法注入脚本的浏览器内部协议（chrome://、devtools:// 等） */
+  var RESTRICTED_SCHEMES = {
+    chrome: true,
+    'chrome-search': true,
+    'chrome-extension': true,
+    'moz-extension': true,
+    edge: true,
+    about: true,
+    devtools: true,
+    'view-source': true,
+    opera: true,
+    brave: true,
+    vivaldi: true,
+  };
+
+  /**
+   * 读取 URL 协议头（小写，不含冒号）
+   * @param {string} url 页面地址
+   * @returns {string} 协议
+   */
+  function schemeOf(url) {
+    if (typeof url !== 'string') {
+      return '';
+    }
+    var match = /^([a-z0-9+.-]+):/i.exec(url);
+    return match ? match[1].toLowerCase() : '';
+  }
+
+  /**
+   * 注入前校验标签页可注入性：内部页面直接给出中文提示，避免暴露 Chrome 原始报错
+   * @param {number} tabId 标签 id
+   * @param {'overlay'|'teach'} kind 类型
+   */
+  async function assertInjectable(tabId, kind) {
+    var action = kind === 'overlay' ? '操作此页面' : '录制此页面';
+    var tab;
+    try {
+      tab = await chrome.tabs.get(tabId);
+    } catch (error) {
+      throw new Error('无法' + action + '：标签页已关闭或不可访问');
+    }
+    var scheme = schemeOf(tab && tab.url);
+    if (!scheme || RESTRICTED_SCHEMES[scheme]) {
+      var prefix = scheme ? scheme + '://' : '未知页面';
+      throw new Error(
+        '无法' + action + '：当前页面是浏览器内部页面（' + prefix + '），请切换到普通网页后重试',
+      );
+    }
+  }
+
   /**
    * 注入脚本到标签主框架
    * @param {number} tabId 标签 id
@@ -37,6 +87,7 @@
    * @param {'overlay'|'teach'} kind 类型
    */
   async function ensureInjected(tabId, kind) {
+    await assertInjectable(tabId, kind);
     var files = kind === 'overlay' ? OVERLAY_FILES : TEACH_FILES;
     if (injected[kind].has(tabId)) {
       return;

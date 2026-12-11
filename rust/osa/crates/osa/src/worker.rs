@@ -13,6 +13,7 @@ use std::time::Instant;
 use tokio::sync::Semaphore;
 
 pub const WORKER_PROMPT: &str = "你是执行任务的 Worker。用工具查证事实，给出结论时附上来源链接。
+工具名只能从本轮给你的工具清单里原样选。清单里没有的名字（例如 mcp__filesystem_read、read、write、edit、bash、ls）在你这里不存在，调用只会返回「未知工具」，不要重试同一个名字；要读写文件时用清单内的工具（开发任务用 ide_delegate 交给 IDE）。
 需要读写用户的外部服务（应用）时，使用名字带“应用名__”前缀的工具；任务里写了“@应用名”就必须用那个应用。
 任务里写了按技能 /名字 做、却没附上做法或要用技能带的文件时，先用 use_skill 取。
 写操作会先请用户确认；被拒绝时不要换个工具绕过去，按用户的意见调整或说明无法完成。
@@ -383,7 +384,27 @@ async fn run_tool(
                             } else {
                                 format!("你是想用 {} 吗？", suggestions.join(" 或 "))
                             };
-                            return (format!("未知工具 {name}。{suggest}可用的工具有：{hint}"), "error".into());
+                            // 同一个未知工具被反复调用：把「清单外不存在」说硬一点，让它换用清单内的工具，
+                            // 而不是换个写法继续撞（watchdog 已不再因未知工具的重复调用杀任务，这里负责纠偏）
+                            let repeats = {
+                                let s = task.st.lock();
+                                s.recent_calls
+                                    .iter()
+                                    .rev()
+                                    .skip(1)
+                                    .take_while(|x| {
+                                        x.split_once('|')
+                                            .map(|(_, rest)| rest.starts_with(&format!("{name}:")))
+                                            .unwrap_or(false)
+                                    })
+                                    .count()
+                            };
+                            let prefix = if repeats >= 1 {
+                                format!("再提醒一次：{name} 不在你的工具清单里，不要再用这个名字。")
+                            } else {
+                                String::new()
+                            };
+                            return (format!("{prefix}未知工具 {name}。{suggest}可用的工具有：{hint}"), "error".into());
                         }
                         _ => {
                             return (format!("未知工具 {name}（{} 都匹配，不确定用哪个，请写全名）。", candidates.join("、")), "error".into());
@@ -463,6 +484,16 @@ fn lane(call: &Value, env: &Value) -> Option<(String, usize)> {
     Some((if tool.group.is_empty() { tool.name.clone() } else { tool.group.clone() }, tool.parallel))
 }
 
+/// 这批调用的工具名是否都在本轮清单里。
+/// 未知工具（模型幻觉出的 mcp__filesystem_read、read、bash 等）必然报错且没有副作用，
+/// 不能计入「连续重复同一个工具调用」的死循环计数，否则 watchdog 会先杀任务、模型没机会自纠。
+fn calls_are_known(calls: &[Value], env: &Value) -> bool {
+    calls.iter().all(|c| {
+        let n = c["function"]["name"].as_str().unwrap_or("");
+        !n.is_empty() && (ctools::is_name(n) || registry::available(n, WORKER, env).is_some())
+    })
+}
+
 async fn run_calls(task: &Arc<Task>, log: &Log, calls: &[Value], env: &Value) -> Vec<(String, Vec<ctools::Shot>)> {
     let mut results = vec![];
     let mut i = 0;
@@ -480,14 +511,22 @@ async fn run_calls(task: &Arc<Task>, log: &Log, calls: &[Value], env: &Value) ->
         // 死循环计数也按 Worker 各自维护（loop_counts）：交错调用互相不打断对方的重复计数，
         // 不然真死循环（同一研究员反复发同一调用）会被别的研究员的调用稀释，永远凑不齐“连续 4 条”
         let who = ctools::CLAIM.try_with(|k| k.clone()).unwrap_or_default();
+        // 未知工具（模型幻觉出来的 mcp__filesystem_read 之类）不计入死循环计数：
+        // 这类调用必然报错、也不会产生副作用，继续累加会让 watchdog 在模型读着错误清单自纠之前就把任务杀掉。
+        let all_known = calls_are_known(calls, env);
         {
             let mut s = task.st.lock();
-            let same = format!("{who}|{}", calls.iter().map(|c| format!("{}:{}", c["function"]["name"].as_str().unwrap_or(""), c["function"]["arguments"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("&"));
-            let e = s.loop_counts.entry(who.clone()).or_insert((String::new(), 0));
-            if e.0 == same {
-                e.1 += 1;
+            if !all_known {
+                // 清掉该 Worker 的重复计数：别让「已知调用 + 未知调用报错」被误连成连续重复
+                s.loop_counts.remove(&who);
             } else {
-                *e = (same, 1);
+                let same = format!("{who}|{}", calls.iter().map(|c| format!("{}:{}", c["function"]["name"].as_str().unwrap_or(""), c["function"]["arguments"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("&"));
+                let e = s.loop_counts.entry(who.clone()).or_insert((String::new(), 0));
+                if e.0 == same {
+                    e.1 += 1;
+                } else {
+                    *e = (same, 1);
+                }
             }
         }
         for call in group {
@@ -1016,4 +1055,35 @@ pub async fn run_heavy(task: Arc<Task>) -> anyhow::Result<String> {
         return Ok(joined);
     }
     Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试用 worker 环境：启用电脑工具
+    fn env() -> Value {
+        json!({"scope": WORKER, "pages": false, "use_pc": true})
+    }
+
+    #[test]
+    fn unknown_tool_is_not_known_call() {
+        let calls = vec![json!({"function": {"name": "mcp__filesystem_read", "arguments": "{}"}})];
+        assert!(!calls_are_known(&calls, &env()), "幻觉工具名不能算已知调用");
+    }
+
+    #[test]
+    fn computer_tool_is_known_call() {
+        let calls = vec![json!({"function": {"name": "computer_shell", "arguments": "{}"}})];
+        assert!(calls_are_known(&calls, &env()), "电脑工具在清单里，应算已知调用");
+    }
+
+    #[test]
+    fn mixed_batch_with_unknown_name_is_unknown() {
+        let calls = vec![
+            json!({"function": {"name": "computer_shell", "arguments": "{}"}}),
+            json!({"function": {"name": "read", "arguments": "{}"}}),
+        ];
+        assert!(!calls_are_known(&calls, &env()), "批次里混入未知工具即整批不计入死循环");
+    }
 }

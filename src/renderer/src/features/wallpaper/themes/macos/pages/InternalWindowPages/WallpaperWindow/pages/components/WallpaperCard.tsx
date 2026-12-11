@@ -1,11 +1,8 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useCallback, useMemo } from 'react';
 import { Avatar } from 'antd';
 import { PlayCircleOutlined, PictureOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { DesktopWallpaperModel } from '../consts/types';
-import { useWallpaperAssignPlayVideo } from '../../../../../../../../videoDesktop/apis/control';
-import { useWallpaperMediaConfigContext } from '../../../../../../../providers/useWallpaperMediaConfig';
-import { useDebouncedCallback } from 'use-debounce';
 import { IconPack } from '../../../../../../../../../components/Icon';
 import { Pic, Power, VideoTwo } from '@icon-park/react';
 import { FontSize } from '../../../../../../../../../styles/FontSize';
@@ -13,20 +10,18 @@ import { FontWeight } from '../../../../../../../../../styles/FontWeight';
 
 interface WallpaperCardProps {
   wallpaper: DesktopWallpaperModel;
-  selectedTabId: string;
+  /** 点击切换壁纸（由网格层统一防抖处理） */
+  onSelect: (videoId: number) => void;
 }
 
 /** Avatar 组件样式常量，避免每次渲染创建新对象 */
 const AVATAR_STYLE: React.CSSProperties = { backgroundColor: 'var(--theme-accent-green)' };
 
-/** 壁纸卡片 */
+/** 壁纸卡片（纯展示组件；请求与防抖由网格层统一处理） */
 export const WallpaperCard = memo(function WallpaperCard({
   wallpaper,
-  selectedTabId,
+  onSelect,
 }: WallpaperCardProps) {
-  const { wallpaperId } = useWallpaperMediaConfigContext();
-  const [, assignPlayVideoFetch] = useWallpaperAssignPlayVideo();
-
   // info 是否为视频壁纸
   const isVideo = useMemo(() => {
     return wallpaper.wallpaperType === 'video' || !!wallpaper.videoPath;
@@ -37,24 +32,10 @@ export const WallpaperCard = memo(function WallpaperCard({
     return wallpaper.videoPreviewPath || wallpaper.imagePath || '';
   }, [wallpaper.videoPreviewPath, wallpaper.imagePath]);
 
-  // info 切换当前壁纸
-  const handleClick = useDebouncedCallback(
-    async () => {
-      await assignPlayVideoFetch({
-        data: {
-          wallpaperWindowId: wallpaperId,
-          videoId: wallpaper.id,
-          wallpaperPlayerListPattern:
-            selectedTabId !== 'all' ? +selectedTabId : undefined,
-        },
-      });
-    },
-    300,
-    {
-      leading: false,
-      trailing: true,
-    },
-  );
+  // info 点击卡片切换当前壁纸
+  const handleClick = useCallback(() => {
+    onSelect(wallpaper.id);
+  }, [onSelect, wallpaper.id]);
 
   return (
     <CardWrap onClick={handleClick}>
@@ -65,6 +46,8 @@ export const WallpaperCard = memo(function WallpaperCard({
             alt={wallpaper.name}
             loading="lazy"
             decoding="async"
+            draggable={false}
+            fetchPriority="low"
           />
         ) : (
           <EmptyPreview>暂无预览</EmptyPreview>
@@ -103,6 +86,7 @@ const CardWrap = styled.div`
   position: relative;
   width: 100%;
   overflow: hidden;
+  contain: layout paint;
   border: 1px solid var(--theme-window-border);
   border-radius: 20px;
   background: var(--theme-window-surface-soft);

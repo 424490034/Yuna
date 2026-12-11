@@ -28,6 +28,11 @@ import './src/components/DocHistory.css';
 // info 挂载 OSA App（内部相对 import 路径保持不变）
 import OsaApp from './src/App';
 
+// info 只有当前文档确实是 OSA 页面（osa.html）时才执行入口副作用。
+// info 该入口 bundle 可能因拆包被其它窗口（桌宠/IDE/桌面）import；一旦被 import 即会执行下面
+// info 的 createRoot(#root).render(<OsaApp/>) 与 90s 引导看门狗，把 OSA 挂进别的窗口并触发重载。
+const isOsaDocument = /(^|\/)osa\.html$/.test(window.location.pathname);
+
 // info 深浅同步：IDE 主题状态 → data-theme（默认深色）。
 // info 不引 IDE 的 theme/tokens CSS：其 body 级背景规则会与 OSA 的 ：root 配色打架（实机验证）。
 const applyOsaTheme = (scheme: string | null | undefined): void => {
@@ -92,8 +97,8 @@ const BOOT_RELOADED_KEY = 'yuna-osa-boot-reloaded';
 /** 引导是否已落定 */
 let bootSettled = false;
 
-/** 引导看门狗定时器 */
-const bootWatchdog = window.setTimeout(() => {
+/** 引导看门狗定时器（非 OSA 文档不启动，避免被其它窗口 import 后误触发重载） */
+const bootWatchdog = !isOsaDocument ? 0 : window.setTimeout(() => {
 	if (bootSettled || sessionStorage.getItem(BOOT_RELOADED_KEY)) {
 		return;
 	}
@@ -125,11 +130,14 @@ const renderBootFailure = (err: unknown): void => {
 /** Harness-OSA 根节点 */
 const container = document.getElementById('root') as HTMLElement;
 
-/** React 根实例 */
-const root = createRoot(container);
-
 // info 异步引导：OSA 主题已在上方落定（data-theme），直接挂载 OSA App
 void (async () => {
+	// info 非 OSA 文档（被其它窗口 import）直接跳过，避免 createRoot 抢占其它窗口的 #root
+	if (!isOsaDocument) {
+		return;
+	}
+	/** React 根实例 */
+	const root = createRoot(container);
 	// info Electron 无边框窗口：头部拖动兜底 + 外站链接走系统浏览器（独立外壳入口 main.tsx 之外这里也要装）
 	attachWindowDrag();
 	handleExternalLinks();
