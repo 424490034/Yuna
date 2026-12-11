@@ -35,6 +35,10 @@ import {
   readAgentBehaviorState,
   writeAgentBehaviorState,
 } from './agentBehaviorSettingsCore';
+import {
+  readTerminalSettings,
+  writeTerminalSettings,
+} from '../../../aiRuntime/ide/terminal/terminalSettingsCore';
 import { handlePersonaAction } from './personaRpc';
 import { aiLogger } from '../../../logger';
 import { invalidateJsonFileCache } from './settingsDiskCache';
@@ -645,6 +649,16 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
     // info agent 行为档位写入（归一后落盘；失效线程级提示词快照 + 广播，新轮生效）
     case 'settings:agentBehaviorSet': {
       return await writeAgentBehaviorState(payload.behavior);
+    }
+
+    // info 终端设置读取（空闲回收分钟数；0=禁用；缺省回落默认 10 分钟）
+    case 'settings:terminalGet': {
+      return { ok: true, terminal: readTerminalSettings() };
+    }
+
+    // info 终端设置写入（归一后落盘；空闲回收扫描按周期即时读取，无需重启）
+    case 'settings:terminalSet': {
+      return { ok: true, terminal: writeTerminalSettings(payload.terminal) };
     }
 
     // info 重置 IDE 数据目录（备份 .yuna 后清空：目录 + 全部 IDE_YUNA store + 运行态联动中止）

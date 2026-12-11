@@ -109,6 +109,16 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
   },
   /** 桥健康/能力声明 */
   'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),
+  /** 拉起 IDE 窗口（osa 委派时 IDE 未开的自愈路径；宿主活着即可执行） */
+  'ide.launch': async () => {
+    try {
+      const { openIdeWin } = await import('../../../routerWin/ide/win');
+      openIdeWin({ jump: { target: 'ide' } });
+      return { ok: true, launched: true };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
 };
 
 /** 注册桥路由（挂在 /osa-bridge 下；独立于 /api 的 localNetworkCheck） */

@@ -128,6 +128,8 @@ limits:
   task_retry_s: [15, 30, 60]
   task_stall_s: 180
   shutdown_wait_s: 30
+  # 同一工作区并行委派上限（IDE 开发助手：同一目录同时最多几条委派线程；超出会提示等前一个完成）
+  parallel_delegations_per_workspace: 2
 
 memory:
   db: data/osa.db

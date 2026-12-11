@@ -10,7 +10,8 @@
 use crate::py;
 use crate::registry::{Call, Out};
 use serde_json::{json, Value};
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 /// 桥地址（宿主注入）；空 = 不可用
@@ -63,10 +64,53 @@ async fn call(action: &str, args: Value) -> Result<Value, String> {
     Ok(v)
 }
 
+/// 同一工作区并行委派登记（规范化路径 → 正在执行的委派数）
+static ACTIVE_DELEGATIONS: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 委派名额守卫：Drop 时归还（任何提前返回路径都会释放）
+struct DelegationSlot {
+    path: String,
+}
+
+impl DelegationSlot {
+    /// 申请名额：达到 limits.parallel_delegations_per_workspace（默认 2）时返回 None
+    fn acquire(path: &str) -> Option<Self> {
+        Self::acquire_with_limit(path, delegation_limit())
+    }
+
+    /// 按显式上限申请名额（配置缺省/单测用）
+    fn acquire_with_limit(path: &str, limit: usize) -> Option<Self> {
+        let limit = limit.max(1);
+        let mut map = ACTIVE_DELEGATIONS.lock().unwrap();
+        let cur = *map.get(path).unwrap_or(&0);
+        if cur >= limit {
+            return None;
+        }
+        map.insert(path.to_string(), cur + 1);
+        Some(Self { path: path.to_string() })
+    }
+}
+
+impl Drop for DelegationSlot {
+    fn drop(&mut self) {
+        let mut map = ACTIVE_DELEGATIONS.lock().unwrap();
+        if let Some(n) = map.get_mut(&self.path) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                map.remove(&self.path);
+            }
+        }
+    }
+}
+
+/// 同一工作区并行委派上限（limits.parallel_delegations_per_workspace，默认 2）
+fn delegation_limit() -> usize {
+    crate::config::get_i64("limits.parallel_delegations_per_workspace", 2).max(1) as usize
+}
+
 /// 工具：把开发任务委派给 IDE 内核做（在绑定的工作区里）。
 /// 单绑一个工作区时不用指定；绑多个时必须写 workspace。
-pub async fn tool_delegate(c: Call) -> Out {
-    let bot_id = c.bot_id();
+pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
     let ws = crate::bots::workspaces_of(bot_id);
     if ws.is_empty() {
         return Out::Text(t!("这个助手没有绑定工作区（在助手详情的「工作区」里绑定后才能委派）"));
@@ -94,6 +138,16 @@ pub async fn tool_delegate(c: Call) -> Out {
     if !std::path::Path::new(&chosen).is_dir() {
         return Out::Text(t!("工作区不存在：{p}（目录被删或改名了；在助手详情里解绑或换路径）", p = chosen));
     }
+    // 同一工作区并行上限：防同一目录被多条委派线程同时改写（默认 2 条）
+    let _slot = match DelegationSlot::acquire(&chosen) {
+        Some(s) => s,
+        None => {
+            return Out::Text(t!(
+                "这个工作区已经有 {limit} 个委派在跑，等其中一个完成再派新的（可在 config.yaml 调 limits.parallel_delegations_per_workspace）",
+                limit = delegation_limit()
+            ));
+        }
+    };
     if !available() {
         return Out::Text(t!("IDE 桥未连接（IDE 没在运行或版本不带桥）。打开 IDE 后再试"));
     }
@@ -101,10 +155,26 @@ pub async fn tool_delegate(c: Call) -> Out {
     if goal.is_empty() {
         return Out::Text("没写 task（要做什么）。写清楚任务再委派".to_string());
     }
-    // 1. 建线程
+    // 1. 建线程（桥连不上时先尝试拉起 IDE 窗口再重试一次；宿主活着即可自愈）
     let made = match call("chat.createThread", json!([{"workspacePath": chosen}])).await {
         Ok(x) => x,
-        Err(e) => return Out::Text(e),
+        Err(first_err) => {
+            let connect_failed = first_err.contains("IDE 桥没连上");
+            if connect_failed {
+                // 尽力拉起 IDE（失败不阻塞：错误吞掉），给宿主一点初始化时间后重试一次
+                let _ = call("ide.launch", json!([])).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                match call("chat.createThread", json!([{"workspacePath": chosen}])).await {
+                    Ok(x) => x,
+                    Err(e) => return Out::Text(t!(
+                        "IDE 没在运行，已尝试自动打开但仍连不上（{e}）。等 IDE 打开后再试一次",
+                        e = e
+                    )),
+                }
+            } else {
+                return Out::Text(first_err);
+            }
+        }
     };
     if !py::truthy(&made["ok"]) {
         let why = py::str_of(&made["error"]);
@@ -211,5 +281,21 @@ pub async fn tool_approve(c: Call) -> Out {
         Out::Text(if pass { t!("已允许 {a}", a = approval) } else { t!("已拒绝 {a}", a = approval) })
     } else {
         Out::Text(t!("应答失败（{w}）", w = py::str_of(&r["error"])))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delegation_slot_caps_per_workspace() {
+        let p = "Z:\\__osa_test_ws__";
+        let a = DelegationSlot::acquire_with_limit(p, 2).expect("first slot");
+        let b = DelegationSlot::acquire_with_limit(p, 2).expect("second slot");
+        assert!(DelegationSlot::acquire_with_limit(p, 2).is_none(), "third slot must be rejected");
+        drop(a);
+        assert!(DelegationSlot::acquire_with_limit(p, 2).is_some(), "slot freed after drop");
+        drop(b);
+        assert!(DelegationSlot::acquire_with_limit("Z:\\__osa_test_ws2__", 1).is_some(), "other workspace unaffected");
     }
 }
