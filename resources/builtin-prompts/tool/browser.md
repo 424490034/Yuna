@@ -2,7 +2,7 @@
 key: tool.browser
 title: 外置浏览器提示
 category: tool
-version: 6
+version: 7
 description: 外置浏览器能力的动作、参数、方法目录与安全边界（模型可见工具描述）
 readonly: true
 ---
@@ -19,7 +19,9 @@ When to use this tool:
 Actions (action):
 - open: open a URL in a named tab (defaults to "main").
 - close: release one managed tab, all managed tabs (all), or the browser processes this session spawned (kill).
-- run: execute a script in the page (code or fn, optional args).
+- run: execute a script with tab/page handles (code or fn, optional args); the script runs in the engine
+  runtime, not inside the page, so page globals like document are not defined — read or change the page
+  via tab.evaluate(() => ...) or call chains.
 - call: invoke a method chain on the tab (chain).
 - tabs: list the managed tabs. Read-only actions are tabs and targets; every other action asks the user first.
 - targets: list the relay's attachable Chrome pages without navigating; read-only. Only relay connections have
@@ -115,10 +117,13 @@ Operating notes:
   a selector in the key position is rejected.
 - Without a dialog policy, alerts and beforeunload prompts are accepted automatically, while confirms and
   prompts stay pending for handleDialog. Pass dialogs to decide explicitly.
-- run executes in an isolated page runtime with raw page and browser handles plus tool bridge access. It is
-  not sandboxed: treat any code you pass as your own. The script scope provides tab, page, browser, wait and
-  assert. The IDE tool bridge is not wired in this build, so a page script cannot call IDE tools; use the
-  browser methods above for everything.
+- run executes a script in the engine's runtime (Bun side), not inside the page. Its scope provides
+  tab, page, browser, wait and assert handles, plus tool bridge access. It is not sandboxed: treat any
+  code you pass as your own. Page globals such as document/window are NOT in scope — page JavaScript
+  goes through tab.evaluate(() => ...) or call chains. The IDE tool bridge is not wired in this build,
+  so a page script cannot call IDE tools; use the browser methods above for everything.
+- extract applies readability extraction and can return no readable content on SPA or JS-rendered
+  pages. Fall back to the text/html methods (call) or ariaSnapshot instead of retrying extract.
 - The timeout parameter applies to the whole action. Without it, reads and interactions use the built-in
   per operation budgets, and a query that matches nothing fails fast instead of waiting for the full budget.
 - Closing releases the managed tab. It never closes relay or CDP attached pages, and kill only terminates

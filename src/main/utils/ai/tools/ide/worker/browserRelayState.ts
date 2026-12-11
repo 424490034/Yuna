@@ -12,6 +12,8 @@ export interface RelayProbeSnapshot {
   running: boolean;
   /** 扩展是否已连接（200） */
   connected: boolean;
+  /** 探活命中的端点地址（http://127.0.0.1:<port>；不可达时无此字段） */
+  endpointUrl?: string;
   /** relay 引擎版本 */
   relayVersion?: string;
   /** 已连接扩展版本 */

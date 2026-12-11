@@ -52,7 +52,7 @@ export function resolveEngineRelayRegistryFile(
   return path.join(resolveEngineRelayStagingDir(userDataDir), ENGINE_RELAY_REGISTRY_FILE);
 }
 
-/** 探活 relay 端点：优先动态发现端点，不可达时回退旧固定端口 */
+/** 探活 relay 端点：优先动态发现端点，不可达时回退旧固定端口；快照携带命中端点地址 */
 export async function probeYunaBrowserRelay(): Promise<RelayProbeSnapshot> {
   const targets = await resolveRelayEndpointTargets({
     discoveryPath: resolveRelayDiscoveryPath(resolveRelaySharedDir()),
@@ -62,7 +62,8 @@ export async function probeYunaBrowserRelay(): Promise<RelayProbeSnapshot> {
   if (!selected) {
     return UNREACHABLE_RELAY_PROBE;
   }
-  return classifyRelayProbeResponse(selected.response.status, selected.response.body);
+  const snapshot = classifyRelayProbeResponse(selected.response.status, selected.response.body);
+  return { ...snapshot, endpointUrl: selected.target.url.replace(/\/+$/, '') };
 }
 
 /** 在指定端口启动上游 relay 服务 */
@@ -107,6 +108,19 @@ export async function startYunaBrowserRelayServer(): Promise<BrowserRelayServerH
       `[browserRelay] 发布 relay 发现端点失败: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  // info 统一引擎侧发现目录：同步发布 omp 引擎发现端点（discoverRelayEndpoints 读取），
+  // info 引擎会话无需 browser.relayUrl 设置也能找到本 relay；stop 时撤销
+  let releaseEngineDiscovery: (() => Promise<void>) | undefined;
+  try {
+    const { publishRelayEndpoint: publishEngineDiscovery } = await import(
+      '@oh-my-pi/pi-coding-agent/tools/browser/relay/discovery'
+    );
+    releaseEngineDiscovery = await publishEngineDiscovery(started.port);
+  } catch (error) {
+    console.warn(
+      `[browserRelay] 发布引擎发现端点失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   let stopped = false;
   return {
     stop: () => {
@@ -114,6 +128,9 @@ export async function startYunaBrowserRelayServer(): Promise<BrowserRelayServerH
         return;
       }
       stopped = true;
+      if (releaseEngineDiscovery) {
+        void releaseEngineDiscovery().catch(() => {});
+      }
       if (releaseLease) {
         void releaseLease();
       }

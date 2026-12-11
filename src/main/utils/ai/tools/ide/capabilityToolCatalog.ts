@@ -9,7 +9,8 @@
 export const BROWSER_CAPABILITY_DESCRIPTION = [
   'Control an external browser instance (a separate browser window, independent from the IDE built-in browser).',
   'Actions: open (open a URL in a named tab), close (close one tab or all), call (invoke a tab method chain),',
-  'run (execute a script in the page), tabs (list open tabs), targets (list attachable pages of an attached browser), console (read captured page console messages),',
+  'run (execute a script with tab/page handles; page globals like document are not in scope — use tab.evaluate or call for page JS),',
+  'tabs (list open tabs), targets (list attachable pages of an attached browser), console (read captured page console messages),',
   'errors (read uncaught exceptions and failed requests).',
   'The browser window is visible on the user desktop; the user may watch and take over at any time.',
   'By default Yuna prefers the user everyday Chromium session through the relay, and falls back to a persistent Yuna-only profile when the relay extension is not connected.',

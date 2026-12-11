@@ -11,6 +11,27 @@ jest.mock(
   }),
   { virtual: true },
 );
+// info browser.relayUrl 设置句柄替身：override 直写替身实例的 overrides（真实引擎为运行时层）
+jest.mock(
+  '@oh-my-pi/pi-coding-agent/tools/browser/settings',
+  () => ({
+    cfgBrowserRelayUrl: {
+      get: (settings: unknown) =>
+        (settings as { overrides?: Record<string, unknown> } | null)?.overrides?.[
+          'browser.relayUrl'
+        ],
+      override: (settings: unknown, value: string | undefined) => {
+        const record = settings as { overrides: Record<string, unknown> };
+        if (value === undefined) {
+          delete record.overrides['browser.relayUrl'];
+        } else {
+          record.overrides['browser.relayUrl'] = value;
+        }
+      },
+    },
+  }),
+  { virtual: true },
+);
 import { capabilityBrowserScreenshotDir, createCapabilitySession } from '../capabilitySession';
 
 describe('createCapabilitySession 截图产物目录', () => {
@@ -30,5 +51,21 @@ describe('createCapabilitySession 截图产物目录', () => {
     const b = createCapabilitySession({ cwd: resolve('fixtures/ws-b'), sessionKey: 'b' });
     expect(a.browserScreenshotDir).not.toBe(b.browserScreenshotDir);
     expect(a.browserScreenshotDir).toBe(capabilityBrowserScreenshotDir(resolve('fixtures/ws-a')));
+  });
+});
+
+describe('createCapabilitySession relay 端点注入', () => {
+  it('settings 不预置写死的 relayUrl（动态端点由探活注入）', () => {
+    const session = createCapabilitySession({ cwd: 'fixtures/unit-workspace', sessionKey: 's' });
+    const overrides = (session.settings as { overrides: Record<string, unknown> }).overrides;
+    expect(overrides['browser.relayUrl']).toBeUndefined();
+    expect(overrides['browser.relay']).toBe(true);
+  });
+
+  it('setRelayEndpointUrl 把探活端点写进会话设置', () => {
+    const session = createCapabilitySession({ cwd: 'fixtures/unit-workspace', sessionKey: 's' });
+    session.setRelayEndpointUrl?.('http://127.0.0.1:42521');
+    const overrides = (session.settings as { overrides: Record<string, unknown> }).overrides;
+    expect(overrides['browser.relayUrl']).toBe('http://127.0.0.1:42521');
   });
 });
