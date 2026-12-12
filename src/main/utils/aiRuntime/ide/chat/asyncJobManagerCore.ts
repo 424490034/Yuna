@@ -163,6 +163,11 @@ export interface IdeAsyncJob {
   modelId?: string;
   /** 保留的管道流（注册时由 spawn 站点挂载；proc://<id>/streams 读取） */
   streams?: IdeJobPipeStreams;
+  /**
+   * 仅观察的后台作业（如命令自带的 `&`/`nohup` 后台进程）：
+   * 计入 proc:// 列举与可终止，但不自动投递结果、不阻塞后续轮齐活判定。
+   */
+  observeOnly?: boolean;
 }
 
 /**
@@ -451,6 +456,8 @@ export class IdeAsyncJobManagerCore {
     modelId?: string;
     /** 保留的管道流（可选；转后台时由 spawn 站点挂载 stdout/stderr 记录器） */
     streams?: IdeJobPipeStreams;
+    /** 仅观察作业标记（后台自起进程；不自动投递、不阻塞齐活判定） */
+    observeOnly?: boolean;
     /** 命令超时毫秒（null 表示无超时；有限值写入截止时间用于进度展示） */
     timeoutMs?: number | null;
     run: IdeAsyncJobRunner;
@@ -483,6 +490,7 @@ export class IdeAsyncJobManagerCore {
         : {}),
       ...(input.modelId ? { modelId: input.modelId } : {}),
       ...(input.streams ? { streams: input.streams } : {}),
+      ...(input.observeOnly ? { observeOnly: true } : {}),
     };
     // info 同 id 新行覆盖旧墓碑，避免已复活任务仍被当作已驱逐
     this.evicted.delete(job.id);
@@ -490,14 +498,17 @@ export class IdeAsyncJobManagerCore {
     // info 起跑也是一次状态迁移：宿主据此把新任务加入运行中列表
     this.notifyJobTransition(job);
     // info 落盘记录（宿主注入 journal 时；不落命令正文与输出）
-    this.opts.journal?.start({
-      id: job.id,
-      threadId: job.threadId,
-      type: job.type,
-      label: job.label,
-      ...(job.modelId ? { modelId: job.modelId } : {}),
-      createdAt: job.startTime,
-    });
+    // info 仅观察作业不落盘：进程跨重启不可回收，恢复时无需补投结果
+    if (!job.observeOnly) {
+      this.opts.journal?.start({
+        id: job.id,
+        threadId: job.threadId,
+        type: job.type,
+        label: job.label,
+        ...(job.modelId ? { modelId: job.modelId } : {}),
+        createdAt: job.startTime,
+      });
+    }
     this.ensureHeartbeatTimer();
     // info 工作体独立成 Promise：转后台后仍继续运行；异常映射为 failed/cancelled 结算。
     // info 结算 Promise 登记入表：consumeJobResultWhenSettled 需在其结算后消费结果
@@ -548,7 +559,10 @@ export class IdeAsyncJobManagerCore {
           ? 'cancelled'
           : 'failed';
     // info 结算落盘；最后一个运行任务结束时停心跳
-    this.opts.journal?.settle(job.id, settledStatus, Date.now());
+    // info 仅观察作业未登盘，结算不落盘（防恢复对账误补）
+    if (!job.observeOnly) {
+      this.opts.journal?.settle(job.id, settledStatus, Date.now());
+    }
     // info 终态迁移推送（cancelled 由 cancel 先推一次，settle 不重复推）
     this.notifyJobTransition(job);
     if (![...this.jobs.values()].some((item) => item.status === 'running')) {
@@ -1019,9 +1033,9 @@ export class IdeAsyncJobManagerCore {
 
   /**
    * 查询线程是否有「仍可能唤醒后续轮」的运行中任务：出队齐活判定与回合 awaitingAsyncWork 标记共用。
-   * 语义：仅「投递已被抑制」的任务不计入（模型已确认 / 正在盯 / 结果已消费，不会再唤醒本轮）。
-   * 常驻判定已收敛为「模型显式声明」：长活服务走常驻服务通道，不进本表；
-   * 后台任务一律计入齐活判定，不再按命令文本形态或运行时长豁免。
+   * 语义：投递已被抑制的任务不计入（模型已确认 / 正在盯 / 结果已消费 / 仅观察不投递），不会再唤醒本轮。
+   * 仅观察作业（命令自起的 `&`/`nohup` 后台进程）不阻塞齐活判定；
+   * 其余后台任务一律计入齐活判定，不按命令文本形态或运行时长豁免。
    */
   hasRunningJobsForThread(threadId: string): boolean {
     for (const job of this.jobs.values()) {
@@ -1062,10 +1076,11 @@ export class IdeAsyncJobManagerCore {
     return this.findDelivery(jobId) !== undefined;
   }
 
-  /** 投递是否被抑制（已消费 / 已确认 / 模型正在盯） */
+  /** 投递是否被抑制（已消费 / 已确认 / 模型正在盯 / 仅观察不投递） */
   isDeliverySuppressed(jobId: string): boolean {
     return (
       this.jobs.get(jobId)?.delivered === true ||
+      this.jobs.get(jobId)?.observeOnly === true ||
       this.acknowledgedJobs.has(jobId) ||
       this.watchedJobs.has(jobId)
     );
