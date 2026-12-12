@@ -32,7 +32,7 @@ const REBIND_GRACE: Duration = Duration::from_millis(500);
 /// CARDINAL triples (owner window, keycode, keysym); the owner window lives
 /// as long as the owner's X connection. MPX device maps are their pair's own
 /// and are not marked.
-const MARKS: &[u8] = b"_YUNA_TEXT_KEYCODES";
+const MARKS: &[u8] = b"_OMP_TEXT_KEYCODES";
 /// Marks read at most; any after these are ignored.
 const MAX_MARKS: u32 = 1024;
 

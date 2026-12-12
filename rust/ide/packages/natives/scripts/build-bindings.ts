@@ -11,8 +11,11 @@
 
 import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
+import { createRequire } from "node:module";
 import * as path from "node:path";
 import { $ } from "bun";
+import { resolveLocalHostAddon } from "../../../scripts/host-detect";
+import { stampNativeVersion } from "../../../scripts/stamp-native-version";
 import { generateEnumExports } from "./gen-enums";
 
 // pcre2-sys prefers a system libpcre2 when pkg-config finds one. Keep the
@@ -52,43 +55,10 @@ if (process.platform === "win32" && (!Bun.which("cmake") || !Bun.which("ninja"))
 	}
 }
 
-const repoRoot = path.join(import.meta.dir, "../../../../..");
-const rustDir = path.join(repoRoot, "rust/ide/crates/natives");
-const nativeDir = path.join(
-	repoRoot,
-	"rust/ide/dist",
-	`${process.platform}-${process.arch}`,
-	"@yuna-platform/ide-natives/native",
-);
-const packageJsonPath = path.join(repoRoot, "rust/ide/packages/natives/package.json");
-const packageName = "@yuna-platform/ide-natives";
-const binaryName = "yuna_natives";
-
-/** 当前平台本机 addon 的标准文件名。 */
-function resolveLocalHostAddon(input: { platform: string; arch: string }): { filename: string } {
-	return { filename: `${binaryName}.${input.platform}-${input.arch}.node` };
-}
-
-/** 链接完成后把版本号写入 addon 的预留 stamp 槽位。 */
-async function stampNativeVersion(addonPath: string, version: string): Promise<void> {
-	// 与 Rust 侧保持一致的 stamp magic 与槽位长度
-	const magic = Buffer.from("YUNA_NATIVES_VERSION_STAMP:", "utf8");
-	const slotLength = 64;
-	const data = await fs.readFile(addonPath);
-	const index = data.indexOf(magic);
-	if (index < 0) {
-		throw new Error(`version stamp magic not found in ${addonPath}`);
-	}
-	// 预留区除 magic 外全部清零后写入版本号
-	const payload = Buffer.alloc(slotLength - magic.length, 0);
-	const versionBytes = Buffer.from(version, "utf8");
-	if (versionBytes.length > payload.length) {
-		throw new Error(`version ${version} exceeds native stamp slot`);
-	}
-	versionBytes.copy(payload, 0);
-	data.set(payload, index + magic.length);
-	await fs.writeFile(addonPath, data);
-}
+const repoRoot = path.join(import.meta.dir, "../../..");
+const rustDir = path.join(repoRoot, "crates/natives");
+const nativeDir = path.join(import.meta.dir, "../native");
+const packageJsonPath = path.join(import.meta.dir, "../package.json");
 
 const localAddon = resolveLocalHostAddon({ platform: process.platform, arch: process.arch });
 
@@ -170,7 +140,7 @@ async function resolveBuiltAddonPath(outputDir: string, canonicalFilename: strin
 	}
 
 	const generatedCandidates = entries.filter(
-		entry => entry.startsWith(`${binaryName}.${process.platform}-${process.arch}`) && entry.endsWith(".node"),
+		entry => entry.startsWith(`yuna_natives.${process.platform}-${process.arch}`) && entry.endsWith(".node"),
 	);
 
 	if (generatedCandidates.length === 1) {
@@ -203,21 +173,39 @@ async function installGeneratedBindings(outputDir: string): Promise<void> {
 const canonicalAddonFilename = localAddon.filename;
 const canonicalAddonPath = path.join(nativeDir, canonicalAddonFilename);
 
-// Profiles live in the root Cargo.toml; `local` trades size for iteration
-// speed, `ci` strips and drops incremental state.
-const cargoProfile = Bun.env.YUNA_NATIVE_CARGO_PROFILE?.trim() || "local";
-
-console.log(`Building ${packageName} bindings for ${process.platform}-${process.arch} (${cargoProfile})…`);
+console.log(`Building yuna-ide-natives bindings for ${process.platform}-${process.arch} (local)…`);
 
 await fs.mkdir(nativeDir, { recursive: true });
 await cleanupStaleTemps(nativeDir);
 await fs.mkdir(path.join(nativeDir, ".build"), { recursive: true });
-const buildOutputDir = await fs.mkdtemp(
-	path.join(nativeDir, ".build", `${process.platform}-${process.arch}-${cargoProfile}-`),
-);
+const buildOutputDir = await fs.mkdtemp(path.join(nativeDir, ".build", `${process.platform}-${process.arch}-local-`));
 
-// 固定 napi CLI 版本，通过 bun x 按需拉取，避免把 @napi-rs/cli 加入仓库依赖。
-const napiCliSpec = "@napi-rs/cli@3.11.1";
+// Resolve the CLI's JS entry from the package manifest rather than the
+// `node_modules/.bin` shim: `bunx @napi-rs/cli` can pick up the wrong bin on
+// systems where `cli` exists on PATH (e.g. Mono's /usr/bin/cli on Ubuntu), and
+// on Windows the shim is a `napi.exe` launcher that Bun would try to parse as
+// JavaScript.
+const require_ = createRequire(import.meta.url);
+const napiManifestPath = require_.resolve("@napi-rs/cli/package.json");
+const napiManifest: unknown = require_(napiManifestPath);
+const napiBinEntry =
+	typeof napiManifest === "object" &&
+	napiManifest !== null &&
+	"bin" in napiManifest &&
+	typeof napiManifest.bin === "object" &&
+	napiManifest.bin !== null &&
+	"napi" in napiManifest.bin &&
+	typeof napiManifest.bin.napi === "string"
+		? napiManifest.bin.napi
+		: null;
+if (!napiBinEntry) {
+	throw new Error(`@napi-rs/cli manifest at ${napiManifestPath} declares no string \`bin.napi\` entry`);
+}
+const napiBin = path.join(path.dirname(napiManifestPath), napiBinEntry);
+
+// Profiles live in the root Cargo.toml; `local` trades size for iteration
+// speed, `ci` strips and drops incremental state.
+const cargoProfile = Bun.env.YUNA_NATIVE_CARGO_PROFILE?.trim() || "local";
 
 const napiArgs = [
 	"build",
@@ -253,7 +241,7 @@ try {
 	// The package declares Bun as its build runtime. Invoke napi's JavaScript
 	// entry through this Bun process instead of its `#!/usr/bin/env node` shim so
 	// an old host Node installation cannot make an otherwise supported Bun build fail.
-	const buildResult = await $`${process.execPath} x ${napiCliSpec} ${napiArgs}`.nothrow();
+	const buildResult = await $`${process.execPath} ${napiBin} ${napiArgs}`.nothrow();
 	if (buildResult.exitCode !== 0) {
 		const stdout = buildResult.stdout?.toString("utf-8") ?? "";
 		const stderr = buildResult.stderr?.toString("utf-8") ?? "";

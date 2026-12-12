@@ -282,7 +282,7 @@ const fn monitor_mask() -> u64 {
 static SEEN: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
 
 /// Where an event the tap sees goes in [`SEEN`]: only hardware input (no
-/// source pid) and the host's own tagged events, which yuna posts only to the HID
+/// source pid) and yuna's own tagged events, which yuna posts only to the HID
 /// event tap, so every seen event is one the HID counters count too. Another
 /// process's event may have been posted to the session, which the tap sees
 /// but the HID counters skip; counting it would let it stand in for a user
@@ -753,7 +753,7 @@ impl UserInputMonitor {
 	pub(super) fn start(inputs: Arc<UserInputs>) -> CoreResult<Self> {
 		// Read before the tap exists, so no press is missed between the two, but
 		// recorded only once it does: a tap that keeps failing to start must not
-		// seed a press, counting the host's own posted input, on every retry.
+		// seed a press, counting yuna's own posted input, on every retry.
 		let (started, idle) = (Instant::now(), since_last_press());
 		let tap = TapThread::start(
 			"desktop-user-input",
@@ -987,7 +987,7 @@ mod tests {
 		assert_eq!(user_input(KEY_DOWN, 0, 0x2_0000, 0, 0), Some(UserInput::Typing));
 		assert_eq!(user_input(KEY_DOWN, 0, 0, 0, 0), Some(UserInput::Typing));
 		assert_eq!(user_input(FLAGS_CHANGED, 56, 0x2_0000, 0, 0), Some(UserInput::Typing));
-		// the host's own keys and those another process posts are not the user's.
+		// yuna's own keys and those another process posts are not the user's.
 		assert_eq!(user_input(KEY_DOWN, 48, COMMAND_FLAG, 0, SYNTHETIC_EVENT_TAG), None);
 		assert_eq!(user_input(KEY_DOWN, 0, 0, 42, 0), None);
 		// Releases mean nothing on their own.
@@ -1051,7 +1051,7 @@ mod tests {
 	#[test]
 	fn the_monitor_counts_only_events_the_hid_counters_count() {
 		for kind in [LEFT_MOUSE_DOWN, RIGHT_MOUSE_DOWN, OTHER_MOUSE_DOWN, 10, 12] {
-			// Hardware input and the host's own HID-tap posts.
+			// Hardware input and yuna's own HID-tap posts.
 			let index = seen_index(kind, 0, 0);
 			assert!(index.is_some(), "{kind}");
 			assert_eq!(seen_index(kind, 4242, SYNTHETIC_EVENT_TAG), index);

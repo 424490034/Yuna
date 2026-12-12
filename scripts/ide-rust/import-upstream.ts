@@ -22,6 +22,9 @@ const entries = [
   'bazel',
   'crates',
   'packages/natives',
+  'scripts/host-detect.ts',
+  'scripts/stamp-native-version.ts',
+  'scripts/bazel-natives.ts',
 ];
 
 /** 必须原样保留的许可证与声明文件名。 */
@@ -98,5 +101,21 @@ function copyEntry(relative: string): void {
   writeFileSync(target, sanitizeMetadata(applyRename(data.toString('utf8'))), 'utf8');
 }
 
+/** 修正版本戳 magic 长度常量，使其与重命名后的 magic 字面量一致。 */
+function fixVersionStampMagicLen(libRsPath: string): void {
+  if (!existsSync(libRsPath)) return;
+  const source = readFileSync(libRsPath, 'utf8');
+  // 匹配重命名后的 magic 字面量（含冒号），据此校正长度常量
+  const magicMatch = source.match(/b"([A-Z_]*VERSION_STAMP):"/);
+  if (!magicMatch) return;
+  const magicLen = magicMatch[1].length + 1;
+  const fixed = source.replace(
+    /(const VERSION_STAMP_MAGIC_LEN:\s*usize\s*=\s*)\d+(;)/,
+    `$1${magicLen}$2`,
+  );
+  if (fixed !== source) writeFileSync(libRsPath, fixed, 'utf8');
+}
+
 mkdirSync(targetRoot, { recursive: true });
 for (const entry of entries) copyEntry(entry);
+fixVersionStampMagicLen(path.join(targetRoot, 'crates', 'natives', 'src', 'lib.rs'));

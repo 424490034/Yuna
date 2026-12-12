@@ -4,7 +4,7 @@
 // `LanguageModelExecutor` API (macOS 27+): every generation request carries the
 // full transcript (instructions + tool definitions, prompts, responses, tool
 // calls, tool outputs) and streams exactly one model turn back. Tool calls are
-// surfaced to the caller instead of being executed, so the host's agent loop owns
+// surfaced to the caller instead of being executed, so yuna's agent loop owns
 // tool execution and resumes by sending the tool outputs in the next request.
 //
 // C ABI (declared in `mod.rs`):

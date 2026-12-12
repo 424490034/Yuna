@@ -3,7 +3,7 @@
 //! the target holds the keyboard, and the user's keys would land in it.
 //!
 //! XI2 raw events report every press with the slave device it came from.
-//! the host's virtual (MPX) devices carry background input and are never the
+//! YUNA's virtual (MPX) devices carry background input and are never the
 //! user's. The core XTEST devices carry takeover's own presses, and also
 //! those of tools that type for a remote or scripted user (x11vnc, xdotool):
 //! a press there beyond the ones this session sent is someone else's.
