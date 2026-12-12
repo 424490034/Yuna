@@ -16,6 +16,7 @@ import {
 } from './types';
 import { createDeepSeekToolCallDecoder } from './deepseekDecoder';
 import { createGeminiToolCallDecoder, parseGeminiToolCalls } from './geminiDecoder';
+import { hasQwenFunctionBlock, parseQwenFunctionBlocks } from './qwenFunctionBlock';
 import {
   parseDeepSeekCallBody,
   parseGlmCallBody,
@@ -103,22 +104,33 @@ function toJsonCall(name: string, rawArgs: string): DialectToolCall {
   }
 }
 
-/** 解析 JSON 标签形状（qwen/hermes：`<tool_call>{"name":..,"arguments":..}</tool_call>`） */
-function parseJsonTagBody(rawArgs: string): DialectToolCall | null {
+/**
+ * 解析 JSON 标签形状（qwen/hermes：`<tool_call>{"name":..,"arguments":..}</tool_call>`）。
+ * 命中 Qwen 聊天模板函数块时先自愈为调用，再回落 JSON。
+ */
+function parseJsonTagBody(rawArgs: string): DialectToolCall[] {
+  // info 聊天模板泄漏的 `<function=…><parameter=…>` 函数块优先自愈（可多个）
+  if (hasQwenFunctionBlock(rawArgs)) {
+    return parseQwenFunctionBlocks(rawArgs).map((call) => ({
+      name: call.name,
+      args: call.args,
+      valid: true,
+    }));
+  }
   const trimmed = rawArgs.trim();
   if (!trimmed) {
-    return null;
+    return [];
   }
   try {
     const parsed = JSON.parse(trimmed) as Record<string, unknown>;
     const name = typeof parsed.name === 'string' ? parsed.name : '';
     if (!name) {
-      return null;
+      return [];
     }
     const args = parsed.arguments ?? parsed.parameters ?? {};
-    return { name, args, valid: true };
+    return [{ name, args, valid: true }];
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -127,29 +139,34 @@ function unescapeXml(text: string): string {
   return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
-/** 按方言形状解析调用体（声明驱动分发） */
+/** 按方言形状解析调用体（声明驱动分发，json-tag 可返回多个） */
 function parseCallBody(
   body: string,
   headerName: string,
   profile: DialectProfile,
-): DialectToolCall | null {
+): DialectToolCall[] {
   switch (profile.shape) {
     case 'json-tag':
       return parseJsonTagBody(body);
     case 'anthropic-xml':
-      return parseAnthropicInvoke(headerName, body);
+      return [parseAnthropicInvoke(headerName, body)];
     case 'deepseek-token':
-      return parseDeepSeekCallBody(body, profile);
+      return toCallArray(parseDeepSeekCallBody(body, profile));
     case 'kimi-token':
-      return parseKimiCallBody(body, profile);
+      return toCallArray(parseKimiCallBody(body, profile));
     case 'glm-key-value':
-      return parseGlmCallBody(body, profile);
+      return toCallArray(parseGlmCallBody(body, profile));
     case 'harmony-channel':
       // info harmony 调用体是单行 JSON 参数对象
-      return toJsonCall(headerName, body);
+      return [toJsonCall(headerName, body)];
     default:
-      return toJsonCall(headerName, body);
+      return [toJsonCall(headerName, body)];
   }
+}
+
+/** 单调用可空结果收敛为数组 */
+function toCallArray(call: DialectToolCall | null): DialectToolCall[] {
+  return call ? [call] : [];
 }
 
 /** anthropic 形状：`<invoke name="X"><parameter name="k">v</parameter>...</invoke>` */
@@ -273,10 +290,17 @@ export function parseToolCalls(text: string, dialectId: DialectId = 'yuan'): Dia
       return { calls, text: stripWrappers(visible), incomplete: true, segments };
     }
     const body = text.slice(header.bodyStart, closeIndex);
-    const call = parseCallBody(body, header.name, profile);
-    if (call) {
-      calls.push(call);
-      segments.push({ type: 'call', call });
+    const parsedCalls = parseCallBody(body, header.name, profile);
+    if (parsedCalls.length > 0) {
+      for (const call of parsedCalls) {
+        calls.push(call);
+        segments.push({ type: 'call', call });
+      }
+    } else if (profile.shape === 'json-tag') {
+      // info 解析不出调用的 json 标签区段是模型原文，按可见文本保留，避免静默吞掉
+      const literal = profile.callOpen + body + profile.callClose;
+      visible += literal;
+      pushText(segments, literal);
     }
     cursor = closeIndex + profile.callClose.length;
   }
@@ -487,10 +511,19 @@ export function createIncrementalToolCallDecoder(
         ? findTrailingIncompleteOpenIndex(buffer, profile)
         : -1;
       const salvaged = openIndex >= 0 ? salvageIncompleteCall(buffer, openIndex, profile) : null;
-      buffer = '';
       if (!salvaged) {
+        // info json 标签区段无法收敛为调用（如未闭合的函数块）时按可见文本保留，不静默吞掉
+        if (result.incomplete && profile.shape === 'json-tag' && openIndex >= 0) {
+          const leftover = buffer.slice(openIndex);
+          buffer = '';
+          const segments = [...result.segments];
+          pushText(segments, leftover);
+          return { ...result, text: stripWrappers(result.text + leftover), segments };
+        }
+        buffer = '';
         return result;
       }
+      buffer = '';
       return {
         ...result,
         calls: [...result.calls, salvaged],

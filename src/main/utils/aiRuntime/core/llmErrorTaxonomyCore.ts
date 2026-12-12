@@ -49,6 +49,16 @@ const CONTEXT_OVERFLOW_CODES_NEED_EVIDENCE: ReadonlySet<string> = new Set([
   'request_too_large',
 ]);
 
+/**
+ * 网关请求体读取失败文案：部分 OpenAI 兼容网关以通用 400「read body failed」
+ * 拒绝超大请求体且不带 token 数。仅在显式 400 时判上下文溢出——
+ * 溢出恢复会收缩重试并跳过原样重放的 handoff，可收敛到网关真实上限。
+ */
+const REQUEST_BODY_READ_FAILURE_PATTERN = /\bread body failed\b/i;
+
+/** 文案内的显式 400 状态（状态码未结构化时兜底识别） */
+const MESSAGE_400_STATUS_PATTERN = /\b400\b/;
+
 /** 模型级限流文案（只锁模型，不锁整登录） */
 const MODEL_SCOPED_LIMIT_PATTERN =
   /\blimit\b[^\n]{0,40}\b(?:for|on)\s+(?:this|the)\s+model\b|\bthis\s+model'?s?\b[^\n]{0,40}\b(?:rate\s*)?limit\b|\bmodel[- ]specific\s+(?:rate\s*)?limit\b/i;
@@ -95,6 +105,27 @@ export function isContextOverflowByCode(
     );
   }
   return false;
+}
+
+/**
+ * 判定是否为网关 400「read body failed」请求体读取拒绝（应判上下文溢出）。
+ *
+ * @param status HTTP 状态码（缺失时尝试从文案识别显式 400）
+ * @param message 错误文案
+ * @returns 是否命中
+ */
+export function isGatewayRequestBodyReadFailure(
+  status: number | undefined,
+  message: string | undefined,
+): boolean {
+  if (!message || !REQUEST_BODY_READ_FAILURE_PATTERN.test(message)) {
+    return false;
+  }
+  // info 仅在显式 400 时判溢出：其他状态携带同样文案并非请求体过大
+  if (status === 400) {
+    return true;
+  }
+  return status === undefined && MESSAGE_400_STATUS_PATTERN.test(message);
 }
 
 /** 判定文案是否为模型级限流（只锁模型） */
