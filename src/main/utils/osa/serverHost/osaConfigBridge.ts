@@ -60,6 +60,8 @@ interface BridgeSettingsSnapshot {
   keyByAccount?: Record<string, string>;
   /** SA 导入的网关模式标记（存在且网关可用时走网关投影，不读全局密钥） */
   superAgentGateway?: SuperAgentGatewayMarker;
+  /** SA 侧删除直连导入提供商时写入的投影排除表（账户 id 列表；排除后不投影进 config.yaml） */
+  osaExcludedProviders?: string[];
   models?: {
     providers?: BridgeProviderSnapshot[];
     entries?: BridgeModelEntrySnapshot[];
@@ -212,8 +214,14 @@ async function readPlatformApiKey(accountId: string): Promise<string> {
  * @returns yaml 文本与密钥环境变量
  */
 export function buildOsaConfig(snapshot: BridgeSettingsSnapshot | undefined): OsaConfigArtifact {
-  const providers = snapshot?.models?.providers ?? [];
-  const entries = snapshot?.models?.entries ?? [];
+  /** SA 删除直连导入时写入的排除表（账户 id；被排除的账户不再投影进 config.yaml） */
+  const excluded = new Set(snapshot?.osaExcludedProviders ?? []);
+  const providers = (snapshot?.models?.providers ?? []).filter(
+    (p) => !excluded.has(accountKeyOf(p.id)),
+  );
+  const entries = (snapshot?.models?.entries ?? []).filter(
+    (e) => !excluded.has(accountKeyOf(e.providerId)),
+  );
   const defaultModelId = snapshot?.defaultModel ?? '';
   /** 密钥环境变量表（注入子进程用） */
   const keyEnv: Record<string, string> = {};
@@ -327,7 +335,10 @@ export function writeOsaConfig(dataDir: string, artifact: OsaConfigArtifact): st
  * @returns 账户 id → 密钥明文（只含有密钥的账户）
  */
 async function prefetchPlatformKeys(snapshot: BridgeSettingsSnapshot | undefined): Promise<Record<string, string>> {
-  const providers = snapshot?.models?.providers ?? [];
+  const excluded = new Set(snapshot?.osaExcludedProviders ?? []);
+  const providers = (snapshot?.models?.providers ?? []).filter(
+    (p) => !excluded.has(accountKeyOf(p.id)),
+  );
   const keyByAccount: Record<string, string> = {};
   for (const p of providers) {
     if (!p.baseURL?.trim() || p.apiKey) {

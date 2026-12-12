@@ -5,6 +5,7 @@ import ideBrowserRpc from '../../server/ideAsync/browserRpc'
 import ideBrowserRelayRpc from '../../server/ideAsync/browserRelayRpc'
 import ideSettingsRpc from '../../server/ideAsync/settingsRpc'
 import osaImportSourcesRpc from '../../server/ideAsync/osaImportSourcesRpc'
+import osaImportRemoveRpc from '../../server/ideAsync/osaImportRemoveRpc'
 import idePreferencesRpc from '../../server/ideAsync/preferencesRpc'
 import ideChatRpc from '../../server/ideAsync/chatRpc'
 import ideUrlCompletionRpc from '../../server/ideAsync/urlCompletionRpc'
@@ -71,6 +72,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeSettingsRpc]: ideSettingsRpc,
   // info SA 从 IDE 导入模型的数据源聚合（上游同源账户 id + 明文 key + 模型清单）
   [NodeIPCServerUrl.IdeOsaImportSourcesRpc]: osaImportSourcesRpc,
+  // info SA 删除从 IDE 导入的模型服务（宿主侧治本：清标记/投影排除 + 重写 config + 重启 osa-server）
+  [NodeIPCServerUrl.IdeOsaImportRemoveRpc]: osaImportRemoveRpc,
   [NodeIPCServerUrl.IdePreferencesRpc]: idePreferencesRpc,
   [NodeIPCServerUrl.IdeChatRpc]: ideChatRpc,
   [NodeIPCServerUrl.IdeUrlCompletionRpc]: ideUrlCompletionRpc,

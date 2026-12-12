@@ -414,8 +414,10 @@ async fn update_provider(Path(name): Path<String>, Body(d): Body) -> Res {
 }
 
 async fn delete_provider(Path(name): Path<String>) -> Res {
-    providers::delete(&name, &role_names())?;
-    ok(json!({"settings": public()}))
+    // Ok(Some(notice))：已删但带提示（config 来源只删了 settings 覆盖层，宿主桥接随后
+    // 重写 config 并重启 osa-server），notice 随响应带给界面提示「已断开」
+    let notice = providers::delete(&name, &role_names())?;
+    ok(json!({"settings": public(), "notice": notice}))
 }
 
 async fn test_model(Body(d): Body) -> Res {

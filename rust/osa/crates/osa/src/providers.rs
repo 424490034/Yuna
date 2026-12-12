@@ -680,11 +680,11 @@ pub fn users(name: &str) -> Vec<String> {
     out
 }
 
-pub fn delete(name: &str, role_names: &HashMap<&str, &str>) -> Result<(), String> {
+/// 删一个模型服务（settings 覆盖层 + vault 密钥 + 模型缓存）。
+/// 返回 Ok(Some(提示)) 表示已删但界面要多说一句：config 来源（宿主桥接投影）删掉的只是
+/// settings 覆盖层，宿主桥接会按排除表重新生成 config.yaml 并重启本进程，提示里说清楚。
+pub fn delete(name: &str, role_names: &HashMap<&str, &str>) -> Result<Option<String>, String> {
     let p = provider(name).ok_or_else(|| t!("没有这个模型服务：{name}", name = name))?;
-    if p["source"] == "config" {
-        return Err(t!("这个是 config.yaml 里写的，要在那里删"));
-    }
     let u = users(name);
     if !u.is_empty() {
         let roles: Vec<String> = u.iter().map(|x| t!(role_names.get(x.as_str()).copied().unwrap_or(x.as_str()))).collect();
@@ -696,7 +696,7 @@ pub fn delete(name: &str, role_names: &HashMap<&str, &str>) -> Result<(), String
     vault::delete(&key_ref(name));
     MODELS.lock().remove(name);
     apply();
-    Ok(())
+    Ok((p["source"] == "config").then(|| t!("已断开这个模型服务（它是从 IDE 桥接过来的）")))
 }
 
 // ---------- 测试一个模型 ----------

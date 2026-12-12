@@ -106,4 +106,27 @@ describe('buildOsaConfig', () => {
 		);
 		expect(r.providerModel.ds).toBe('glm-5');
 	});
+
+	it('osaExcludedProviders 排除表：被排除账户不投影、不预取密钥、默认模型回落', () => {
+		// 快照 provider id 是 ocp-<uuid> 形态；排除表按账户 id（剥前缀）匹配
+		const snap = makeSnapshot({
+			defaultModel: 'ds-chat',
+			providers: [
+				{ id: 'ocp-abc', baseURL: 'https://a/v1', apiKey: 'ka' },
+				{ id: 'ocp-def', baseURL: 'https://d/v1', apiKey: 'kd' },
+			],
+			entries: [
+				{ id: 'ds-chat', providerId: 'ocp-abc', requestName: 'model-a' },
+				{ id: 'm2', providerId: 'ocp-def', requestName: 'model-d' },
+			],
+		})!;
+		snap.osaExcludedProviders = ['abc'];
+		const r = buildOsaConfig(snap);
+		expect(r.yaml).not.toContain('https://a/v1');
+		expect(r.yaml).toContain('https://d/v1');
+		expect(r.keyEnv.LLM_KEY_OCP_ABC).toBeUndefined();
+		expect(r.keyEnv.LLM_KEY_OCP_DEF).toBe('kd');
+		// 默认模型属于被排除账户：roles 回落到仍在桥接的提供商
+		expect(r.yaml).toContain('router:   {provider: ocp-def, model: "model-d"}');
+	});
 });
