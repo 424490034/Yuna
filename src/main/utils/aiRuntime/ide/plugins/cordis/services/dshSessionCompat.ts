@@ -245,8 +245,34 @@ export interface DshAgentFacade extends Record<string, unknown> {
   ctx: Record<string, unknown>;
 }
 
+/**
+ * 稳定代理门面缓存挂载键（跨 chunk 打包场景下定位共享单例）
+ *
+ * 背景：主进程产物按 chunk 切分，本模块可能被复制进多份（实测 3 份 cordisRuntime-*），
+ * 各副本的模块级 Map 互相独立——门面在 chunk A 创建、官方插件在 chunk B 读到不同实例，
+ * agent-scoped 事件按 facade === 过滤失配、官方 SessionStore 登记也只在单一副本生效。
+ * 与 ideYunaSettingsStore 同模式：挂 globalThis 保证跨 chunk 唯一。
+ */
+const DSH_AGENT_FACADES_GLOBAL_KEY = '__yuna_dsh_agent_facades__';
+const DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY = '__yuna_dsh_agent_scoped_listeners__';
+
+interface DshCompatGlobalContainer {
+  [DSH_AGENT_FACADES_GLOBAL_KEY]?: Map<string, DshAgentFacade>;
+  [DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY]?: Map<string, AgentScopedListener[]>;
+}
+
+function readCompatGlobal(): DshCompatGlobalContainer {
+  return globalThis as unknown as DshCompatGlobalContainer;
+}
+
 /** 稳定代理门面缓存（threadId → facade；插件用 WeakMap/`===` 做身份比较） */
-const agentFacades = new Map<string, DshAgentFacade>();
+const agentFacades: Map<string, DshAgentFacade> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_AGENT_FACADES_GLOBAL_KEY]) {
+    container[DSH_AGENT_FACADES_GLOBAL_KEY] = new Map<string, DshAgentFacade>();
+  }
+  return container[DSH_AGENT_FACADES_GLOBAL_KEY]!;
+})();
 
 /** agent 作用域事件监听器（facade 侧注册的一条监听） */
 interface AgentScopedListener {
@@ -256,8 +282,14 @@ interface AgentScopedListener {
   listener: (...args: unknown[]) => unknown;
 }
 
-/** agent 作用域事件注册表（事件名 → 监听器列表；派发侧按 facade 过滤） */
-const agentScopedListeners = new Map<string, AgentScopedListener[]>();
+/** agent 作用域事件注册表（事件名 → 监听器列表；派发侧按 facade 过滤；跨 chunk 单例） */
+const agentScopedListeners: Map<string, AgentScopedListener[]> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY]) {
+    container[DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY] = new Map<string, AgentScopedListener[]>();
+  }
+  return container[DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY]!;
+})();
 
 /**
  * 取某事件名的 agent 作用域监听器（只读快照）
@@ -444,7 +476,50 @@ export function getDshAgentFacade(
   }
   const facade = createDshAgentFacade(threadId, cwd);
   agentFacades.set(threadId, facade);
+  // info 官方 store 登记：官方 API（ctx.sessions.flush/announce 等）经 WeakMap 识别
+  // info 门面 session；未登记时 dsh-session-checkpoint-policy 等官方插件在 pre-step/
+  // info tools-execute 里调 ctx.sessions.flush(agent.session) 直接抛 "not live"。
+  attachFacadeSessionToOfficialStore(facade);
   return facade;
+}
+
+/** 官方 sessions 服务面（SessionStore.flush 等所需的最小读取面） */
+interface OfficialSessionsService {
+  enter?: (session: unknown) => (() => void) | void;
+  get?: (id: string) => unknown;
+}
+
+/**
+ * 把门面 session 对象登记进官方 SessionStore（幂等；失败静默）
+ *
+ * 官方 enter() 校验 `session.id` 且未 attached——门面 session 均满足。
+ * 登记后官方 API（flush/announce/list/get）与官方插件链路（checkpoint-policy
+ * 的 pre-step / tools-execute 冲刷）全部可用。announce 不在此调用（宿主
+ * session/created 由事件总线投影派发，重复 announce 会抛 already announced）。
+ *
+ * @param facade 代理门面
+ */
+function attachFacadeSessionToOfficialStore(facade: DshAgentFacade): void {
+  try {
+    // info 动态读 cordisRuntime 避免加载期循环依赖；未启动/未挂载时静默跳过
+    void Promise.resolve().then(() => import('../cordisRuntime')).then(({ getRootCtx }) => {
+      const sessions = (getRootCtx() as { sessions?: OfficialSessionsService } | undefined)
+        ?.sessions;
+      if (!sessions || typeof sessions.get !== 'function' || typeof sessions.enter !== 'function') {
+        return;
+      }
+      // info 同 id 已在 store（旧门面残留）时不重复 enter（官方对重复 id 抛错）
+      if (sessions.get(facade.id)) {
+        return;
+      }
+      const detach = sessions.enter(facade.session);
+      if (typeof detach === 'function') {
+        facadeSessionDetachers.set(facade.session as unknown as object, detach);
+      }
+    }).catch(() => undefined);
+  } catch {
+    // info 登记失败不影响门面创建（官方 API 不可用时插件链路保持既有容错）
+  }
 }
 
 /**
@@ -456,6 +531,21 @@ export function getDshAgentFacade(
 export function setDshAgentFacadeStatus(threadId: string, status: DshAgentStatus): void {
   getDshAgentFacade(threadId).status = status;
 }
+
+/**
+ * 从官方 SessionStore 摘除门面 session（detach 返回的闭包由 enter 生成时保存）
+ *
+ * 说明：enter() 返回一次性 detach 闭包；宿主在此统一保存以便门面销毁时对齐摘除。
+ * WeakMap 同样挂 globalThis（跨 chunk 副本共享，detach 与 enter 可能不在同一副本）。
+ */
+const facadeSessionDetachers: WeakMap<object, () => void> = (() => {
+  const KEY = '__yuna_dsh_session_detachers__';
+  const container = globalThis as unknown as Record<string, WeakMap<object, () => void> | undefined>;
+  if (!container[KEY]) {
+    container[KEY] = new WeakMap<object, () => void>();
+  }
+  return container[KEY]!;
+})();
 
 /**
  * 销毁某会话的代理门面（会话结束/代理释放时调用）
@@ -473,6 +563,18 @@ export function disposeDshAgentFacade(threadId: string): void {
       // info 插件清理缺陷不影响门面销毁
     }
   }
+  if (facade) {
+    // info 官方 store 对齐摘除：detach 后官方 API 对该 session 恢复 "not live" 拒绝（防死会话复活）
+    const detach = facadeSessionDetachers.get(facade.session as unknown as object);
+    if (detach) {
+      try {
+        detach();
+      } catch {
+        // info 摘除失败静默（store 未挂载时本来就没登记）
+      }
+      facadeSessionDetachers.delete(facade.session as unknown as object);
+    }
+  }
   agentFacades.delete(threadId);
 }
 
@@ -488,6 +590,16 @@ export function resetDshAgentFacades(): void {
       } catch {
         // info 插件清理缺陷不影响重置
       }
+    }
+    // info 官方 store 对齐摘除（与 disposeDshAgentFacade 同语义）
+    const detach = facadeSessionDetachers.get(facade.session as unknown as object);
+    if (detach) {
+      try {
+        detach();
+      } catch {
+        // info 摘除失败静默
+      }
+      facadeSessionDetachers.delete(facade.session as unknown as object);
     }
   }
   agentFacades.clear();
