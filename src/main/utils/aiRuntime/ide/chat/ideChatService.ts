@@ -1333,6 +1333,12 @@ import {
 	resolveCommandTimeoutSec,
 	resolveExecChannel,
 } from './execChannelCore';
+// info 后台自起意图判定（`&`/`nohup`/`setsid`）与进程组追踪（仅观察作业登记）
+import { detectShellBackgroundIntent, isObserveOnlyBackground } from '../exec/shellBackgroundJobCore';
+import {
+	createShellBackgroundGroupDeps,
+	registerObserveOnlyBackgroundJob,
+} from '../exec/shellBackgroundJobTracker';
 // info 命令执行通道：工作目录解析与前导 cd 归一
 import { resolveEffectiveCommand } from './workspaceCwdCore';
 // info run_command 输入 schema 构建（能力门控下参数不暴露）
@@ -10282,6 +10288,10 @@ export async function buildIdeToolSet(
         }
         // info 改写产物：下游 pty 写行/shell spawn/后台任务闭包统一消费 preparedCommand
         const preparedCommand = urlShellPrepared.command;
+        // info 后台自起意图：`&`/`nohup` 可主进程按组追踪，`setsid` 脱离进程组不可靠追踪
+        const shellBackgroundIntent = detectShellBackgroundIntent(preparedCommand);
+        // info 仅观察登记需 POSIX：Windows 的 `&` 非后台运算符且无进程组语义
+        const shellBackgroundObserveOnly = isObserveOnlyBackground(shellBackgroundIntent, process.platform);
         // info 命令通道收尾（幂等）：投递 out:// 回复槽（中止不投递）+ 面向模型提示行 + 清理临时目录
         let urlShellFinished = false;
         const finalizeUrlShell = async (cancelled: boolean): Promise<string> => {
@@ -10465,10 +10475,14 @@ export async function buildIdeToolSet(
           kill: () => void;
           /** 读取进程退出码（close 后有效；后台任务失败结算判定数据源） */
           getExitCode: () => number | null;
+          /** 读取进程组号（POSIX detached shell 的 pid 即组号；未启动时 undefined） */
+          getPid: () => number | undefined;
         } => {
           // info kill/计时器句柄（promise 执行体同步赋值；供后台路由转接控制权）
           let killChildTree = (): void => undefined;
           let cancelTimer = (): void => undefined;
+          // info 真实 shell 进程号（POSIX detached 时即进程组号；后台残留追踪用）
+          let shellPid: number | undefined;
           // info 退出码记录（close 事件写入；后台 run 闭包据此映射 failed 结算）
           let exitCode: number | null = null;
           // info 超时/输出封顶等强制终止标记：close 不得把失败退出码覆盖回成功
@@ -10603,6 +10617,8 @@ export async function buildIdeToolSet(
                 windowsHide: true,
                 ...(process.platform !== 'win32' ? { detached: true } : {}),
               });
+              // info 记录进程号（POSIX detached 即进程组号；后台残留追踪依据）
+              shellPid = child.pid;
               // info 用户中止联动：abort 后杀进程树（commandExecutor abort 即 kill），
               // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
               const onAbortKill = (): void => {
@@ -10720,6 +10736,7 @@ export async function buildIdeToolSet(
             cancelTimeout: () => cancelTimer(),
             kill: () => killChildTree(),
             getExitCode: () => exitCode,
+            getPid: () => shellPid,
           };
         };
         // info 后台路由前置判定：无线程归属/未装配管理器/容量满 → 全程前台直跑；
@@ -10768,8 +10785,26 @@ export async function buildIdeToolSet(
         if (typeof settlement === 'string') {
           // info 前台先完成：notify 不再有后台投递价值，直接停止
           notifier?.stop();
+          // info 后台自起残留：前台 shell 已退出但进程组仍有后台成员（如重定向输出的 `&`），
+          // info 登记为仅观察作业：proc:// 可见、可 wait、可终止，但结果不自动投递
+          const trackedJobId =
+            shellBackgroundObserveOnly && shellBackgroundIntent.trackableOnPosix && jobThreadId
+              ? registerObserveOnlyBackgroundJob({
+                  manager: jobManager,
+                  threadId: jobThreadId,
+                  label: effectiveCommand.replace(/\s+/g, ' ').slice(0, 80),
+                  intent: effectiveCommand.replace(/\s+/g, ' ').trim(),
+                  pgid: started.getPid() ?? -1,
+                  streams: jobStreams,
+                  deps: createShellBackgroundGroupDeps(),
+                })
+              : null;
+          // info 追踪成功时回附作业 id 指引（供模型 proc:// 查询/终止）
+          const trackedNotice = trackedJobId
+            ? `\n[background job tracked: id=${trackedJobId}; inspect or stop via proc://${trackedJobId}]`
+            : '';
           // info 前台先完成：直接返回结果（正常路径，行为与改造前一致）+ URL 文件系统收尾
-          return withUrlShellFinalize(settlement, false);
+          return withUrlShellFinalize(settlement + trackedNotice, false);
         }
         if (settlement.kind === 'aborted') {
           started.kill();
@@ -10795,6 +10830,8 @@ export async function buildIdeToolSet(
           modelId: threadModelId,
           // info 管道流挂载：proc://<id>/streams 可读（stdout/stderr 有界尾部保留）
           streams: jobStreams,
+          // info 后台自起命令按仅观察登记：不自动投递结果、不阻塞后续轮齐活判定
+          observeOnly: shellBackgroundObserveOnly,
           run: async (jobSignal) => {
             if (jobSignal.aborted) {
               started.kill();
