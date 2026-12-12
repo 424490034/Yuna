@@ -123,3 +123,70 @@ it('chat.recover 缺 recoveryId 时拒绝且不派发', async () => {
 	expect(runChatRpcActionMock).not.toHaveBeenCalled();
 	expect((res as unknown as { payload?: { error?: string } }).payload?.error).toBe('invalid-payload');
 });
+
+it('chat.abort 透传中止（自愈时先停掉起不来的线程）', async () => {
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, { action: 'chat.abort', args: [{ threadId: 't-9' }] });
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	expect(runChatRpcActionMock).toHaveBeenCalledWith('chat:abort', [{ threadId: 't-9' }], '');
+	expect((res as unknown as { payload?: unknown }).payload).toEqual({ ok: true, threadId: 't-9' });
+});
+
+it('chat.abort 缺 threadId 时拒绝且不派发', async () => {
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, { action: 'chat.abort', args: [{}] });
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	expect(runChatRpcActionMock).not.toHaveBeenCalled();
+	expect((res as unknown as { payload?: { error?: string } }).payload?.error).toBe('invalid-payload');
+});
+
+it('chat.activity 汇总产出与待办，并给出工作区指纹', async () => {
+	const token = newIdeBridgeToken();
+	(runChatRpcActionMock as unknown as jest.Mock).mockImplementation(async (action: string) => {
+		if (action === 'threads:messages') {
+			return { ok: true, messages: [{ role: 'user' }, { role: 'assistant' }] };
+		}
+		if (action === 'chat:pendingInteractions') return { ok: true, items: [] };
+		if (action === 'agent:getSession') {
+			return { ok: true, session: { agents: { a: { status: 'running', lastError: null } } } };
+		}
+		return { ok: true };
+	});
+	const { req, res } = makeReqRes(token, {
+		action: 'chat.activity',
+		args: [{ threadId: 't-1', workspacePath: process.cwd() }],
+	});
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	const payload = (res as unknown as {
+		payload?: { ok: boolean; assistant: number; pending: number; status: string; fp: string };
+	}).payload;
+	expect(payload?.ok).toBe(true);
+	expect(payload?.assistant).toBe(1);
+	expect(payload?.pending).toBe(0);
+	expect(payload?.status).toBe('running');
+	// 指纹必须非空：握手靠它判断「工作区是否发生变化」
+	expect(typeof payload?.fp).toBe('string');
+	expect((payload?.fp ?? '').length).toBeGreaterThan(0);
+});
+
+it('chat.activity 只给工作区时回指纹基线（不查线程）', async () => {
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, {
+		action: 'chat.activity',
+		args: [{ workspacePath: process.cwd() }],
+	});
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	const payload = (res as unknown as { payload?: { ok: boolean; assistant: number; fp: string } }).payload;
+	expect(payload?.ok).toBe(true);
+	expect(payload?.assistant).toBe(0);
+	expect((payload?.fp ?? '').length).toBeGreaterThan(0);
+	expect(runChatRpcActionMock).not.toHaveBeenCalled();
+});
