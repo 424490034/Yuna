@@ -1,0 +1,86 @@
+# dsh 插件加载逻辑差异审计（2026-12-12）
+
+> 审计方式：官方 cordis@4.2.0 / cordis-plugin-loader / cordis-plugin-include / dsh-app-boot /
+> dsh-tools / dsh-agent 源码逐行核对 × 宿主 `.worktrees/dsh-event-surface` 现状逐行核验。
+> 本文件取代对话中早期子代理报告（该报告有 3 处失实，已在下文标注）。
+
+## 一、子代理报告失实项（核验后剔除）
+
+| 早期论断 | 核验证据 | 结论 |
+|---|---|---|
+| 「volatile 热更未实现，任何配置保存都重启插件」 | 宿主 `updatePluginConfig`（cordisRuntime.ts:646）走官方 `loader.update({config})`；官方 loader（cordis-plugin-loader/lib/index.js:761-763）本身实现 `volatileOnly → rawConfig 直写不重启`。宿主调用链完整落到官方逻辑。 | **已同步** ✅ |
+| 「engines.dsh 版本门未实现」 | `pluginDshGate.ts:89-153`：闸门 1 = engines.dsh semver（includePrerelease + pkg@version 豁免），闸门 2 = @deepseek-ai/* peer 可解析性 | **已同步** ✅ |
+| 「inject pending 无诊断」 | `cordisRuntime.ts:220-233 listMissingInjectedServices`（缺失键清单）+ `pluginDoctorRuntime.ts:60-119`（Doctor 报告含 missingServices/激活失败原因）+ `pluginCompatibilityCore.ts:68-89`（安装期拦截） | **已同步** ✅（诊断甚至比官方更完善） |
+
+## 二、确认未同步的真实差异（按兼容性影响排序）
+
+### 高危
+
+1. **事件 scope 过滤缺失（scopeTarget + Context.filter）**
+   - 官方：`tools/*`、`agent/*` 派发以 `scopeTarget(tools, exec.agent)` 为 thisArg，hook 按 `hook.global || filter(hook.ctx)` 过滤（cordis/lib/index.js:853-863；dsh-tools shared-B6s8-yfD.js:1392,1509,1614,1688）
+   - 宿主：全仓 grep `scopeTarget|Context.filter` 零命中；根 Context 单例广播
+   - 影响：agent-scoped 监听（`agent.ctx.on(...)`）收到全局事件；插件间事件串台。当前 bench 12 款插件实际用 agent 门面拿到的 `ctx.on` 是宿主 no-op 垫片（dshSessionCompat），等价于「收不到」而非「收错」——mnemon 的 per-agent 记忆门控、subagent 的 structured_output 捕获依赖此语义。
+
+2. **agent/request-error 已声明未接线**
+   - 官方：模型请求失败 → waterfall 认领 `{kind:'retry'}`（dsh-agent runtime-types.d.ts:279-287；mnemon L9561-9577 用它做 request-error 恢复）
+   - 宿主：`emitCordisAgentRequestError`（cordisEventBus.ts:340）实现完整但全仓无调用点（grep 仅测试文件命中）
+   - 影响小但修复成本低：ideChatService 失败路径（断流自愈判定前 L29111 / 回退链前 L29277）插一次 waterfall，插件认领即跳过宿主恢复链。
+
+3. **官方 tool-* 工具行全族禁用**
+   - 官方：dsh 插件预期 bash/fs/todo/subagent/web 等工具经 tool-* 行注册进 tools 注册表
+   - 宿主：cordisBundleOverlay.ts:88-108 禁用 tool-bash/pwsh/jobs/fs/fs-search/goal/todo/web/subagent×3/workflow
+   - 影响：官方 dsh 插件之间互相调用对方贡献的工具（如 mnemon guard 检查 `tools.get('run_code')`）时行为缺失；但 IDE 自有工具面替代了这些行，属**设计取舍**而非纯缺口——需要逐行评估哪些该恢复。
+
+### 中危
+
+4. **settings.register 三层语义垫片不完整**
+   - 官方：schema default → composition base → 用户 section + `watch()` 订阅 + revision 防陈旧写（dsh-settings types/index.d.ts:20-134）
+   - 宿主：cordisHostServiceMount.ts:728-787 垫片只落盘 JSON；无 watch 订阅
+   - 影响：依赖 `settings.watch` 的官方插件收不到变更通知。
+
+5. **bundle 子行 config 无独立热更**
+   - 官方：Include journal → reconcile 差量 create/remove/update（cordis-plugin-include index.js:664-781）
+   - 宿主：子行启停走 `setPluginBundleRowDisabled`（写回 patch 文件，pluginBundleRowToggle.ts:135-179 ✅），但子行 config 改动只能整插件重载；子行 config 也不进 pluginConfigStore 面板
+   - 影响：dsh-marketplace 等多行插件改子行配置体验降级（功能可用、热更缺失）。
+
+6. **`system-prompt/assemble` 未派发事件**
+   - 官方：waterfall，插件按 agent 过滤改写组装结果（dsh-agent runtime-types.d.ts:273-286）
+   - 宿主：宿主在**服务层**直接调 `service.assemble()`（cordisHostServiceMount.ts:958-979，ideChatService.ts:19433 消费）——插件经 `systemPrompt.section()` 注册的段落**生效**，但插件直接监听 `system-prompt/assemble` 事件的（mnemon L11691/13928/15229 用它做 per-agent 记忆视图引导）**收不到**。
+   - 注意：这是「服务贡献面已通、事件面未通」的中间态。
+
+### 低危（长尾）
+
+7. **事件面覆盖率 ~21%**：`llm/stream`、`session/*`、`connection/request`、`workflow/*`、`hmr/*`、`schedule/*`、`agent/request`(配置选择 waterfall) 等未派发。bench 12 款核心插件未踩到，但新装深度集成插件可能静默失效。
+8. **卸载写回 disabled:true**：官方 loader 在 fiber 意外结束时自动写回 patch 持久化（loader index.js:1049-1072）；宿主崩溃插件重启后可能反复崩（宿主有 Doctor 诊断兜底，但无自动持久化）。
+9. **agentDefaultModel 中性默认**：deepseek/deepseek-chat 默认与 IDE 模型体系不一致（官方语义是宿主接线项，宿主有 agentDefaultModel 行但值偏中性）。
+10. **双轨服务挂载**：宿主自研 tools/commands/skills + 官方 dsh-base 行双轨（官方单轨 boot）；已用 overlay 处理冲突，但服务 provide 顺序与官方 boot 存在语义漂移空间。
+
+## 三、修复建议顺序
+
+（2026-12-12 全量同步后更新：1-5 已实施，见 §五）
+
+## 四、验证锚点（修复后必验）
+
+- bench 实机：mnemon 空闲复盘（依赖 agent-scoped pre-step）、subagent structured_output（依赖 tools/result agent-scoped）、goal-round driver（已清零项回归）
+- 日志锚点：`[cordis] event ... listener failed` 应保持零增长；`session "..." is not live in this store` 是遗留项（见对话记录），scope 过滤落地后预期一并消失大半
+
+## 五、全量同步实施记录（2026-12-12）
+
+| # | 差异 | 实施方式 | 关键落点 |
+|---|---|---|---|
+| 1 | 事件 scope 过滤 | agent 门面 `ctx.on` 真实注册进 agent 作用域注册表；根 ctx 派发函数（emit/parallel/serial/waterfall）按载荷中的 facade 过滤转发；waterfall 中 agent-scoped 以外层包裹参与（官方 prepend 语义）；门面 dispose 随之回收监听 | dshSessionCompat.ts（agentScopedListeners 注册表）、cordisEventBus.ts（dispatchToAgentScopedListeners） |
+| 2 | request-error 接线 | ideChatService 模型请求失败路径（断流自愈判定前）派发 waterfall；插件认领 `{kind:'retry'}` 时跳过宿主恢复链原样上抛 | ideChatService.ts（emitCordisAgentRequestError 调用点） |
+| 3 | assemble 事件化 | readPluginPromptSections 在官方服务 assemble 结果上按当前会话门面转发 agent-scoped 监听器（官方服务内部已派发根级），改写后的 sections 反映回宿主消费 | cordisHostServiceMount.ts（readPluginPromptSections） |
+| 4 | settings.watch | 兼容句柄补 `watch(listener)` 注册面 + update 后逐个通知（监听器异常吞掉） | cordisHostServiceMount.ts（ensureSettingsRegisterCompat） |
+| 5 | 子行 config 热更 | 新增 `updateBundleRowConfig`（loader.update 官方语义）+ `setPluginBundleRowConfig`（patch 文件写回 + 热更）+ RPC `plugins:setBundleRowConfig` | cordisBundleMount.ts、pluginBundleRowToggle.ts、pluginRpc.ts |
+| 6 | tool-* 行评估 | **维持禁用**（设计取舍确认）：IDE 自有工具面（bash/fs/todo/web/subagent 等）已替代官方行且语义更完整；恢复官方行会造成双工具注册表冲突（同名 fail-loud）。官方插件跨行依赖（如 tools.get('run_code')）在 PTC 通道仍有宿主等价实现 | cordisBundleOverlay.ts 维持现状 |
+
+### scope 过滤匹配规则（#1 实现细节）
+
+- `agent/*` 事件：载荷第一位 `{ agent }`（官方 `agentEvents.fused` 向所有 agent/* 载荷注入 agent）→ 按 `payload.agent` 与监听器登记 facade **同一实例**过滤
+- `tools/*` 事件：exec 即首参（官方 `tools/result` 派发 `[exec, result]`、`tools/pre-execute` 瀑布 `[..., exec, next]`，exec 契约要求 `exec.agent` 存在）→ 统一按首参 `agent` 过滤
+- `system-prompt/assemble`：由 readPluginPromptSections 单独转发（载荷 context.agent）
+- 其余事件（fs/*、session/* 等）：无 agent 载荷时 scoped 监听器不投递（官方语义：未 scope 到任何 agent）
+- 早退门豁免：`emitCordisAgentLifecycle` / `emitCordisAssistantStream` / `emitCordisToolResult` 的「根级无监听即跳过」判定在 agent 作用域有监听时不再短路（scoped 监听器独立可达）
+- `agent/assistant-stream` 载荷补齐 `agent` 字段（官方 fused 注入语义，此前缺失导致 scoped 永不可达）
+- waterfall 监听器官方惯例：`async (payload, next) => { const decision = await next(); ... }`（同步调用 next 只能拿到 Promise）

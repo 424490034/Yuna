@@ -47,7 +47,7 @@ import {
 } from '../../../aiRuntime/ide/plugins/pluginInstallJobs';
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
-import { listPluginBundleRowViews, setPluginBundleRowDisabled } from '../../../aiRuntime/ide/plugins/pluginBundleRowToggle';
+import { listPluginBundleRowViews, setPluginBundleRowConfig, setPluginBundleRowDisabled } from '../../../aiRuntime/ide/plugins/pluginBundleRowToggle';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
 import { getPluginConfigPanel, savePluginConfig } from '../../../aiRuntime/ide/plugins/cordis/pluginConfigStore';
 import {
@@ -531,6 +531,30 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true, rows: listPluginBundleRowViews(resolved.dir) };
+    }
+
+    // info 热更 bundle patch 子行配置（官方 override config 整段替换语义：写盘 + loader.update 热更）
+    case 'plugins:setBundleRowConfig': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      const rowId = String(payloadField(payload, 'rowId') ?? '');
+      const config = payloadField(payload, 'config');
+      if (!installDir || !rowId || !config || typeof config !== 'object' || Array.isArray(config)) {
+        return { ok: false, error: 'invalid-input' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const result = await setPluginBundleRowConfig(
+        resolved.dir,
+        rowId,
+        config as Record<string, unknown>,
+      );
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
+      broadcastPluginsChanged();
+      return { ok: true, hotUpdated: result.hotUpdated, rows: listPluginBundleRowViews(resolved.dir) };
     }
 
     // info dsh 版本豁免（官方 set_version_exemption 语义）：acceptRisk 登记/撤销 pkg@version

@@ -483,3 +483,115 @@ describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
     ).not.toThrow();
   });
 });
+
+describe('agent 作用域事件（官方 Scoped 语义）', () => {
+  afterEach(() => {
+    resetDshAgentFacades();
+    mockCtx = undefined;
+  });
+
+  it('门面 ctx.on 注册后仅本 agent 收到 agent/* 事件', () => {
+    const facadeA = getDshAgentFacade('thread-a');
+    const facadeB = getDshAgentFacade('thread-b');
+    const receivedA: string[] = [];
+    const receivedB: string[] = [];
+    const offA = facadeA.ctx.on('agent/status', (payload) => {
+      receivedA.push((payload as { status: string }).status);
+    }) as () => void;
+    facadeB.ctx.on('agent/status', (payload) => {
+      receivedB.push((payload as { status: string }).status);
+    });
+
+    emitCordisAgentLifecycle('status', { agentId: 'thread-a', status: 'running' });
+    expect(receivedA).toEqual(['running']);
+    expect(receivedB).toEqual([]);
+    offA();
+    emitCordisAgentLifecycle('status', { agentId: 'thread-a', status: 'idle' });
+    expect(receivedA).toEqual(['running']);
+  });
+
+  it('tools/* 事件按 exec.agent 过滤', () => {
+    const facadeA = getDshAgentFacade('thread-ta');
+    const facadeB = getDshAgentFacade('thread-tb');
+    const gotA: unknown[] = [];
+    const gotB: unknown[] = [];
+    facadeA.ctx.on('tools/result', (exec) => {
+      gotA.push(exec);
+    });
+    facadeB.ctx.on('tools/result', (exec) => {
+      gotB.push(exec);
+    });
+
+    emitCordisToolResult({ threadId: 'thread-ta', toolName: 'x', isError: false });
+    expect(gotA).toHaveLength(1);
+    expect(gotB).toHaveLength(0);
+  });
+
+  it('waterfall 中 agent-scoped 监听器可改写决策（外层包裹）', async () => {
+    const facade = getDshAgentFacade('thread-wf');
+    // info 官方惯例（dsh-agent installModelSelection）：监听器 await next() 后改写决策
+    facade.ctx.on('agent/pre-step', async (_payload, next) => {
+      const decision = (await next()) as { messages?: unknown[] };
+      return { ...decision, messages: [] };
+    });
+
+    const messages = [{ role: 'user' }];
+    const result = await emitCordisAgentPreStep({
+      threadId: 'thread-wf',
+      messages,
+      turn: 1,
+      step: 0,
+      signal: new AbortController().signal,
+    });
+    expect(result).toEqual([]);
+  });
+
+  it('scoped 监听器抛错不影响根级链与宿主', async () => {
+    const facade = getDshAgentFacade('thread-err');
+    facade.ctx.on('agent/pre-step', () => {
+      throw new Error('scoped boom');
+    });
+    let rootCalled = false;
+    const { ctx } = makeCtx({
+      'agent/pre-step': [
+        async (_payload: unknown, next: () => Promise<unknown>) => {
+          rootCalled = true;
+          return await next();
+        },
+      ],
+    });
+    mockCtx = ctx;
+    const messages = [{ role: 'user' }];
+    const result = await emitCordisAgentPreStep({
+      threadId: 'thread-err',
+      messages,
+      turn: 1,
+      step: 0,
+      signal: new AbortController().signal,
+    });
+    expect(rootCalled).toBe(true);
+    expect(result).toBe(messages);
+  });
+
+  it('无 agent 载荷的事件不投递 scoped 监听器', () => {
+    const facade = getDshAgentFacade('thread-noagent');
+    const got: unknown[] = [];
+    facade.ctx.on('tools/change', (payload) => {
+      got.push(payload);
+    });
+    emitCordisToolsChange();
+    expect(got).toHaveLength(0);
+  });
+
+  it('门面 dispose 回收其全部 scoped 监听', () => {
+    const facade = getDshAgentFacade('thread-dispose');
+    const got: string[] = [];
+    facade.ctx.on('agent/status', () => {
+      got.push('hit');
+    });
+    resetDshAgentFacades();
+    getDshAgentFacade('thread-dispose');
+    emitCordisAgentLifecycle('status', { agentId: 'thread-dispose', status: 'running' });
+    expect(got).toEqual([]);
+  });
+});
