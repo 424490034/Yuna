@@ -146,3 +146,57 @@ describe('压缩前缀切分与签名回放', () => {
     expect(isByteIdentical('a\tb', 'a b')).toBe(false);
   });
 });
+
+describe('压缩前缀不切断并行工具批次', () => {
+  /** 从内容块中按类型收集 id */
+  function collectIds(blocks: unknown, key: 'id' | 'tool_use_id'): string[] {
+    if (!Array.isArray(blocks)) {
+      return [];
+    }
+    const ids: string[] = [];
+    for (const block of blocks) {
+      if (!block || typeof block !== 'object') {
+        continue;
+      }
+      const record = block as { type?: unknown; id?: unknown; tool_use_id?: unknown };
+      if (record.type !== 'tool_use' && record.type !== 'tool_result') {
+        continue;
+      }
+      const raw = key === 'id' ? record.id : record.tool_use_id;
+      if (typeof raw === 'string' && raw.length > 0) {
+        ids.push(raw);
+      }
+    }
+    return ids;
+  }
+
+  it('整条历史进入前缀：同一响应发起的并行调用与其结果都保留且成对', () => {
+    const messages = [
+      { role: 'user', content: '请读取两个文件' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '准备并行读取' },
+          { type: 'tool_use', id: 'call-1', name: 'read', input: { path: 'a.ts' } },
+          { type: 'tool_use', id: 'call-2', name: 'read', input: { path: 'b.ts' } },
+        ],
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'call-1', content: 'A' },
+          { type: 'tool_result', tool_use_id: 'call-2', content: 'B' },
+        ],
+      },
+      { role: 'assistant', content: '完成' },
+    ];
+    const split = splitCompactionPrefix({ messages });
+    // info 前缀不按长度截断：消息条数与输入一致（保留批次的首轮不会被截走或遗漏）
+    expect(split.history).toHaveLength(messages.length);
+    const callIds = split.history.flatMap((message) => collectIds(message.content, 'id'));
+    const resultIds = split.history.flatMap((message) => collectIds(message.content, 'tool_use_id'));
+    // info 并行批次成对：两个调用与两个结果都在前缀内，顺序一致
+    expect(callIds).toEqual(['call-1', 'call-2']);
+    expect(resultIds).toEqual(['call-1', 'call-2']);
+  });
+});
