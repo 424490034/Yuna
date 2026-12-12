@@ -158,6 +158,16 @@ src/
 - 默认同一时刻只允许一个调试实例：启动前必须检查并清理目标 CDP/Inspector 端口与旧 electron/node 进程树；如需并行多个 worktree 实例，必须按「多实例端口隔离」为每个实例分配独立 `PORT`/`YUNA_DEBUG_*`，禁止共享端口导致代理/CDP/userData 串台
 - 启停必须登记 PID、端口与进程数，结束按进程树清理并确认端口释放；除 codegraph/MCP 等既有常驻进程外，不得遗留任何 node/electron 后台程序
 
+### dsh 插件实机测试规则（强制，历史事故）
+
+> 背景：宿主门面 `createDshAgentFacade` 缺 `agent.inbox` 字段，用户机器上官方行包 `dsh-agent-instructions` 在 agent/pre-step 读 `agent.inbox.nextStep` 时抛 TypeError，plm-* 模型整轮流 1 秒内空停（零上游流量、无错误载荷）；本机 bench 因该行包未激活从未暴露，实机才炸。修复见 fc60382e5。
+
+- **bench 行包激活面 ≠ 用户机器，门面契约面必须按官方源码全量补齐**：宿主门面/兼容层（`createDshAgentFacade` 等）新增或修改契约字段前，必须扫描全部官方行包（`node_modules/@deepseek-ai/*/lib/index.js`）对该契约的消费面（历史基线：10 个行包消费 `agent.inbox`、9 个消费 `session.surface`），按官方源码规范全量补齐（inbox 按 dsh-agent-loop 的 ReactLoopInbox 完整方法面），禁止只补 bench 当时踩到的字段
+- **实机验证必须覆盖官方行包全激活场景**：bench 前先核对日志 `[cordis] bundle rows 未激活` 清单——未激活行包的代码路径在本机从未执行，其契约消费在 bench 上不可见；本机行包激活态与用户机器不一致时，bench 通过不能作为契约面完整的依据
+- **瞬时空停的黄金诊断锚点**：模型轮次「1 秒内失败、零上游流量、无错误文本」时，禁止只凭单条错误行下结论；必须回传 ai.log 按 `turn.empty-stop` JSON 事件（provider/modelId/stopReason）与 `[cordis] event ... listener failed` 堆栈行逐条对照时间线；同一日志不同时间的错误可能属于无关线程（如另一直连网关的 400），需按 provider 与时间戳切分后再归因
+- **官方行包消费面扫描脚本注意 PowerShell 5 兼容**：遍历 `node_modules/@deepseek-ai/*/lib/index.js` 全文正则统计时，禁用 `??` 运算符、三元表达式与 `$matches` 保留变量名，用 `ContainsKey` + 手动计数替代
+- **用户机器诊断流程（固定五步）**：① 探测 userData 目录、插件清单、安装目录实体、Trae 凭据文件、运行态模型目录五项；② 用户复现后回传 ai.log；③ 按时间戳 + provider 关键词筛选最新错误段；④ 对照官方行包源码定位其消费的契约字段；⑤ 在宿主门面补齐对应契约面并附 jest 回归测试
+
 **功能实现**
 
 - 严禁 mock 功能，严禁占位实现，必须是切实可行的功能并集成到业务流程中而不是孤儿功能
