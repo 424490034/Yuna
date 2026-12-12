@@ -5,7 +5,7 @@
  *   - 资产随插件包落盘（npm files: lib/assets + exports: ./assets/*），
  *     路由只做「读包内文件 → 回响应」，不携带任何资产字节
  *   - media type 白名单 9 种（svg/png/webp/jpg/jpeg/woff2/woff/ttf/otf），
- *     逐字对齐官方 PACKAGE_ASSET_MEDIA_TYPES；未命中白名单即 404（官方同构）
+ *     与插件资产 media type 白名单一致（PACKAGE_ASSET_MEDIA_TYPES）；未命中白名单即 404
  *   - 响应头：nosniff + SVG 加 script-src 'none' CSP + etag（资产路径）304 协商
  *   - 资产路径不得逃出插件目录（官方按 createRequire exports 解析，宿主以
  *     路径包含校验等价）
@@ -14,7 +14,7 @@
 /** 资产路由段（官方 PACKAGE_ASSET_SEGMENT） */
 export const PACKAGE_ASSET_SEGMENT = 'assets';
 
-/** 支持的资产扩展名 → media type（官方 PACKAGE_ASSET_MEDIA_TYPES 逐字对齐） */
+/** 支持的资产扩展名 → media type（PACKAGE_ASSET_MEDIA_TYPES） */
 export const PACKAGE_ASSET_MEDIA_TYPES: ReadonlyMap<string, string> = new Map([
   ['.svg', 'image/svg+xml'],
   ['.png', 'image/png'],

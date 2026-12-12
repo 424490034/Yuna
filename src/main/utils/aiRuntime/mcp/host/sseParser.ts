@@ -12,6 +12,12 @@ export interface SseEvent {
   retry?: number;
 }
 
+// info 解析选项
+export interface ReadSseOptions {
+  // info 为 true 时，仅携带 id/retry 而无 data 的事件也会产出，供监听重连读取游标与退避
+  emitMetadataOnly?: boolean;
+}
+
 // info 行缓冲状态
 interface LineState {
   buffer: string;
@@ -69,6 +75,7 @@ function readChunk(
 export async function* readSseEvents(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
+  options?: ReadSseOptions,
 ): AsyncGenerator<SseEvent> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -78,9 +85,12 @@ export async function* readSseEvents(
   let id: string | undefined;
   let retry: number | undefined;
 
-  // info 分发当前累积的事件；没有 data 时不分发
+  // info 分发当前累积的事件；无 data 时仅在需要时产出元数据事件
   const flush = (): SseEvent | undefined => {
-    const ready = data.length === 0 ? undefined : { event, data: data.join('\n'), id, retry };
+    const metadataOnly =
+      options?.emitMetadataOnly === true && (id !== undefined || retry !== undefined);
+    const ready =
+      data.length === 0 && !metadataOnly ? undefined : { event, data: data.join('\n'), id, retry };
     event = undefined;
     data = [];
     id = undefined;

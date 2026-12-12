@@ -16,8 +16,10 @@ parking_lot.workspace = true
 yuna-ast.workspace = true
 yuna-diff.workspace = true
 yuna-xfs.workspace = true
-serde_json.workspace = true
+# Parse notebook metadata decimals without losing precision to double rounding.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
+uuid.workspace = true
 xutf.workspace = true
 xxhash-rust.workspace = true
 

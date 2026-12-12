@@ -1,5 +1,7 @@
 import type { StreamTextResult, ToolSet } from 'ai';
 import type { EdgeChatSseEvent } from '../agents/edge/types';
+// info 转发事件类型供上层聊天服务复用（适配层对外即为该形状）
+export type { EdgeChatSseEvent };
 import { aiLogger } from '../../logger';
 import type { FinalMessageAccumulator } from './stream/finalMessageAccumulator';
 import { AiRuntimeError } from './types';

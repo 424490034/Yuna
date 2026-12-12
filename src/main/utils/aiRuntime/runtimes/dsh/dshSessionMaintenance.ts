@@ -5,7 +5,10 @@
 // info 阈值公式：与渲染层计量条同源（shared computeCompactTokenLimit：有效窗口−预留，≈85% 窗口触发）
 
 import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
-import { isContextOverflowByCode } from '../../core/llmErrorTaxonomyCore';
+import {
+  isContextOverflowByCode,
+  isGatewayRequestBodyReadFailure,
+} from '../../core/llmErrorTaxonomyCore';
 import { isSignedContentRejection } from '../../core/llmErrorClassifyCore';
 import type { DshCompactionRuntimeEvent } from './dshStreamAdapter';
 
@@ -108,7 +111,11 @@ export function isContextOverflowError(error: unknown): boolean {
   while (link !== undefined && link !== null) {
     // info 裸字符串直接按文本判定
     if (typeof link !== 'object') {
-      if (typeof link === 'string' && isContextOverflowErrorText(link)) return true;
+      if (typeof link === 'string') {
+        if (isContextOverflowErrorText(link)) return true;
+        // info 裸字符串含网关 400 read body failed 亦判溢出
+        if (isGatewayRequestBodyReadFailure(undefined, link)) return true;
+      }
       break;
     }
     if (seen.has(link)) break;
@@ -136,6 +143,15 @@ export function isContextOverflowError(error: unknown): boolean {
     }
     // info 429/402 是限流/账单语义，跳过本层文本判定，避免 prompt is too long 等误判
     if (status !== 429 && status !== 402) {
+      // info 网关显式 400 read body failed 视为超大请求体拒绝，判上下文溢出
+      if (
+        isGatewayRequestBodyReadFailure(
+          status,
+          typeof candidate.message === 'string' ? candidate.message : undefined,
+        )
+      ) {
+        return true;
+      }
       if (
         typeof candidate.message === 'string' &&
         isContextOverflowErrorText(candidate.message)

@@ -19,6 +19,10 @@ import {
   isSignedContentRejection,
   parseRateLimitReason,
 } from '../../core/llmErrorClassifyCore';
+import {
+  buildReasoningRefusalTerminalMessage,
+  isReasoningExtractionRefusal,
+} from '../chat/reasoningRefusalRecoveryCore';
 
 /** provider 失败大类 */
 export type ProviderFailureKind =
@@ -95,6 +99,8 @@ const RATE_LIMIT_REASONS: ReadonlySet<string> = new Set([
 
 /** 构造内容拒绝结论 */
 function contentRefusal(category?: string): ProviderFailureClassification {
+  // info 推理抽取拒答：追加「本地交接新会话继续」建议，避免同模型反复重试
+  const reasoningExtraction = isReasoningExtractionRefusal(category);
   return {
     kind: 'content_refusal',
     isRefusal: true,
@@ -102,7 +108,12 @@ function contentRefusal(category?: string): ProviderFailureClassification {
     usageLimit: false,
     label: 'provider.content-refusal',
     message: '模型服务以内容安全策略拒绝了本次请求',
-    suggestions: ['调整或删除触发策略的内容后重发', '不要用相同请求重试，同一模型会再次拒绝'],
+    suggestions: reasoningExtraction
+      ? [
+          '同模型重采样一次后仍被拒，请勿继续用相同请求重试',
+          buildReasoningRefusalTerminalMessage(''),
+        ]
+      : ['调整或删除触发策略的内容后重发', '不要用相同请求重试，同一模型会再次拒绝'],
     confidence: 0.99,
     ...(category ? { category } : {}),
   };
@@ -194,6 +205,10 @@ export function classifyProviderFailure(
   const category = input.category?.trim() || undefined;
   // 显式拒答明细优先级最高
   if (REFUSAL_STOP_TYPES.has(stopType)) {
+    return contentRefusal(category);
+  }
+  // provider 显式给出推理抽取拒答分类：属内容拒绝（推理抽取被安全策略拦截）
+  if (isReasoningExtractionRefusal(category)) {
     return contentRefusal(category);
   }
   // 签名内容拒绝先于账单/额度：夹带 quota 措辞也必须判签名拒绝，避免误触发回退/轮换

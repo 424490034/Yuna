@@ -410,3 +410,23 @@
 > **第七轮再发现（R7-01~R7-11）**：已在 `evidence/phase11-r7-*.md` 落档，汇总见 [68-剩余可搬运功能清单](./68-第十一期剩余可搬运功能清单.md)。11 轨约 **95 项候选**、建议立即 **约 29 项**；专项确认上游无“模型自主安装并持久化 MCP”的现成工具（仅 `o2ctl mcp mount` 运行时段可经 bash 调用），推荐 **builtin MCP server 方案 + PR-16**，首版审批档、后续灰度全自主。其余高价值项：技能脚本审批门禁、目标续跑抑制、Fork 计费基线、AIU NULL≠0、fork 成本去重、commit 归一化/校验、跨 checkout 解析、relay 退避抖动。N/A 复核修正 6 处过时结论（web reader、collab、desktop、voice、shell/edit/AST、Bazel）。
 > **第八轮排版搬运（R8-01~R8-11）**：已在 `evidence/phase11-r8-*.md` 落档，汇总见 [69-排版与UI搬运设计](./69-第十一期排版与UI搬运设计.md)。共 **164 项排版映射**、**114 项新候选（去重 111）**、**46 项立即**、Top20；覆盖工具卡/Markdown/计划待办/审批错误/设置/MCP市场/会话压缩/状态主题。规则：**结构按 OMP、视觉按 yuna**（`--void-*` + 共享类，禁内联/硬编码），并列出 **T1–T10 令牌整改**（状态色重复、开关/徽标/toast 硬编码、完成态语义错位、diff 卡私色、token 双实现等）。另再扫描出 packages 13 项、crates 16 项，Top3 为 PTY 能力应答、容错 JSON、进程树终止。
 
+## 13. 第十二期（OMP `ec6b512c` 同步，19.4.1 → 19.5.1；分析 HEAD 19.5.1+34）
+
+| 文档 | 说明 |
+|---|---|
+| [70-第十二期OMP同步清单](./70-第十二期OMP同步清单.md) | 以 `2c974c4c29`（v19.4.1）→ `ec6b512c22`（v19.5.1+34，2802 commits / 3839 files）为基线，10 路只读分析汇总：P0 14 / P1 ≈53 / P2 ≈75，含破坏性变更、版本升级前置、未发版登记与待决 |
+| [71-第十二期并行搬运计划](./71-第十二期并行搬运计划.md) | 10 功能 worktree + 00 升级前置 + sync 集成（`D:\code\me\yuan-platform-wt12`）；W0~W3 波次、文件所有权、任务卡模板、门禁与合并顺序 |
+| [72-第十二期剩余可搬运功能清单](./72-第十二期剩余可搬运功能清单.md) | 5 路遗漏再扫描：新增候选 ≈74 项（P1 7 / P2 ≈40 / P3 ≈28 / N-A ≈27），与 70 号 P0/P1 去重后的增量清单与待决 |
+| [phase12-01-agent-core.md](./evidence/phase12-01-agent-core.md) | T01 Agent 核心与会话运行时（effect 排序/重试 saga/rewind/yield/TTSR） |
+| [phase12-02-tools-edit.md](./evidence/phase12-02-tools-edit.md) | T02 工具/编辑/执行/Web/内部URL（bash 去 async、sloppy `@@:`、`git://` 协议族） |
+| [phase12-03-ext-mcp.md](./evidence/phase12-03-ext-mcp.md) | T03 扩展/MCP/技能/钩子/插件/斜杠命令（legacy SSE 重连、双 era stdio、审批 broker） |
+| [phase12-04-auth-provider.md](./evidence/phase12-04-auth-provider.md) | T04 认证/凭据/密钥/用量/账户池（setSource 安全、AI Ultra、plan-cap lane、命名密钥） |
+| [phase12-05-ai-transport.md](./evidence/phase12-05-ai-transport.md) | T05 packages/ai 传输与 provider（Qwen/Ollama 工具调用、错误分类补强） |
+| [phase12-06-catalog-omptype.md](./evidence/phase12-06-catalog-omptype.md) | T06 Catalog/omptype（1089 计费、Astra persistent/922K、service tier/plan cap） |
+| [phase12-07-memory-compaction.md](./evidence/phase12-07-memory-compaction.md) | T07 记忆/压缩/Snapcompact/Eval（大工具输入折叠、kept 边界、帧布局、空闲压缩） |
+| [phase12-08-infra-collab.md](./evidence/phase12-08-infra-collab.md) | T08 基础设施/统计/wire/协作/中继/daemon/LSP（venv、SessionState、退避、perf） |
+| [phase12-09-tui-ui.md](./evidence/phase12-09-tui-ui.md) | T09 TUI/UI/CLI/Prompt（thinking timeline 合并、用户气泡媒体、persistent ∞） |
+| [phase12-10-rust-delivery.md](./evidence/phase12-10-rust-delivery.md) | T10 Rust crates/natives/交付/SDK（worker 19.5.1、双变体、vcs 能力、Chromium） |
+
+> 第十二期结论：上游 19.4.1→19.5.1 跨 14 个发版、2802 提交；**worker 升级（19.4.0→19.5.1）+ natives 双变体重建 + catalog 重生成**为一切工具/协议/native 搬运的统一前置（W0）。工具面出现模型级破坏性变更（bash 去 `async`、编辑默认 `sloppy @@:`、`read` 去 `rev` 改 `git://show`）。关键正确性缺口：多工具 effect 依赖排序、重试 saga 取消、reasoning 拒答重试、远端压缩 kept 边界、MCP legacy SSE 重连。安全项：外部托管 OAuth 不变量。**状态（2026-12-12）**：10 路只读分析与清单/计划已完成，未改业务代码、未建 worktree；待 Sir 下达启动指令后按 71 号执行。
+

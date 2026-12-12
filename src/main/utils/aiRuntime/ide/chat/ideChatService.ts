@@ -435,6 +435,7 @@ import {
   resolveHeadlessSystemPrompt,
 } from './headlessTurnCore';
 import { emitIdeChatThreadEvent } from './ideChatThreadEventBus';
+import { beginCompactionActivity, clearThreadActivity, observeChatActivity } from './threadActivityCore';
 import {
   appendMemoryNotes,
   forgetMemoryFiles,
@@ -886,6 +887,19 @@ import {
   describeAutoRetryReason,
   shouldAutoRetryTurn,
 } from './autoRetryGateCore';
+// info 自动重试 saga：取消标记/续跑身份/幂等收口，杜绝取消后仍在途派发与指示器悬挂
+import {
+  armRetryWait,
+  createRetrySaga,
+  endCancelledRetry,
+  nextRetryContinuation,
+  openRetrySagaAttempt,
+  releaseRetryWait,
+  requestRetryCancel,
+  resolveRetrySaga,
+  shouldRunRetryContinuation,
+  type RetrySagaState,
+} from './retrySagaCore';
 // info 上下文溢出统一尝试链：计划/候选选择/尝试链记录全链路共享纯核心
 import {
   appendOverflowAttempt,
@@ -1299,7 +1313,6 @@ import { describeWindowsShellChoice } from './windowsShellChoiceCore';
 import { detectRunawayScanCommand } from './commandRunawayGuard';
 // info 命令执行通道：通道判定与超时契约
 import {
-	describeChannelConflict,
 	formatTimeoutClampNotice,
 	resolveCommandTimeoutSec,
 	resolveExecChannel,
@@ -4495,7 +4508,20 @@ async function attachSnapcompactArchiveToHistory(input: {
   };
 }
 
-export async function compactHistoryForModelSend(
+/**
+ * 压缩上下文（在压缩活动期内执行，结束后释放协作侧可见的压缩态）。
+ * 参数与内部实现一致；未提供线程 id 时仍执行压缩，只是不登记协作活动态。
+ */
+export function compactHistoryForModelSend(
+  ...args: Parameters<typeof compactHistoryForModelSendWithActivity>
+): ReturnType<typeof compactHistoryForModelSendWithActivity> {
+  // info 线程 id 位于第 11 个形参（索引 10）；非字符串按无线程处理
+  const threadId = typeof args[10] === 'string' ? args[10] : '';
+  const releaseActivity = beginCompactionActivity(threadId);
+  return compactHistoryForModelSendWithActivity(...args).finally(releaseActivity);
+}
+
+async function compactHistoryForModelSendWithActivity(
   history: IdeChatHistoryItem[],
   config: AIAssistantRuntimeConfig,
   contextWindowTokens: number,
@@ -10045,9 +10071,9 @@ export async function buildIdeToolSet(
           'Recursive scans outside the workspace or at a drive root (dir /s, find /, findstr /s without a scoped path) are rejected — use glob/grep with a scoped path instead. ' +
           'Use the cwd parameter to work inside the main project; a reference project lives outside the workspace, so reach it with an absolute `cd` inside the command. ' +
           (execCapabilities.backgroundEnabled
-            ? 'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
+            ? 'Commands running longer than the foreground window are automatically moved to a tracked background job (returns id=job_...); ' +
               'the full result is delivered as a new message when done — do not re-run it and do not poll for it. ' +
-              'Pass async:true to background immediately; the result is delivered automatically when it finishes. '
+              'Background work left by `&`, `nohup` or `setsid` is tracked the same way. '
             : 'Backgrounding is disabled in this session, so every command runs in the foreground until it finishes. ') +
           (execCapabilities.ptyEnabled
             ? 'Pass pty:true for long-lived or interactive commands: it runs in a persistent terminal session and returns the session id immediately; ' +
@@ -10083,12 +10109,7 @@ export async function buildIdeToolSet(
         // info 工具命令：纯单条命令且首词为挂载工具时，绕过外层 shell 与粗粒度审批；
         // info 每个工具仍按自身 tier 与规则门审批，执行记录写入 toolCommands 暂存。
         const toolCommandState = getThreadXdevRuntime(threadId)?.state;
-        if (
-          toolCommandState &&
-          input.pty !== true &&
-          input.async !== true &&
-          input.name === undefined
-        ) {
+        if (toolCommandState && input.pty !== true && input.name === undefined) {
           const toolCommandResult = await runToolCommandLine({
             command: input.command,
             state: toolCommandState,
@@ -10103,9 +10124,6 @@ export async function buildIdeToolSet(
         // info 能力关闭时显式传入被拒绝（不静默忽略）；仅「显式请求开启」算违规
         if (!execCapabilities.ptyEnabled && input.pty === true) {
           return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
-        }
-        if (!execCapabilities.backgroundEnabled && input.async === true) {
-          return 'error: 后台化命令能力未启用（设置项 agent.backgroundCommandEnabled 已关闭）。';
         }
         // info 旧参数名（毫秒）已废弃：显式传入时明确报错，不静默按缺省处理
         const legacyTimeoutMs = (input as { timeoutMs?: unknown }).timeoutMs;
@@ -10270,14 +10288,8 @@ export async function buildIdeToolSet(
         const timeoutSec = timeoutResolution.deadlineSec;
         const timeoutMs = timeoutSec === null ? null : timeoutSec * 1000;
         const timeoutNotice = formatTimeoutClampNotice(timeoutResolution);
-        // info 通道判定：pty 优先于后台化请求
-        const channel = resolveExecChannel({ pty: input.pty, async: input.async });
-        // info pty 与 async 同时指定时给出明确说明（pty 通道本身已在持久会话中执行）
-        const channelConflict = describeChannelConflict({ pty: input.pty, async: input.async });
-        if (channelConflict) {
-          await urlShellSession.dispose();
-          return `error: ${channelConflict}`;
-        }
+        // info 通道判定：显式 pty 走持久终端，其余一律前台按窗口自动转受跟踪作业
+        const channel = resolveExecChannel({ pty: input.pty });
         // info 常驻服务模式：按名注册持久服务（跨对话边界存活，由守护进程监管）
         if (!execCapabilities.serviceEnabled && input.name !== undefined) {
           await urlShellSession.dispose();
@@ -10717,15 +10729,12 @@ export async function buildIdeToolSet(
             withUrlShellFinalize(text, interaction?.signal?.aborted === true),
           );
         }
-        // info 显式 async 参数立即转后台；否则按阈值前台等待（受工具超时预算约束，防临界抖动）
-        // info 无截止时间（timeoutMs 为 null）时前台等待只受自动转后台阈值约束
-        const waitMs =
-          input.async === true
-            ? 0
-            : resolveAutoBackgroundWaitMs(
-                getAutoBackgroundThresholdMs(),
-                timeoutMs ?? undefined,
-              );
+        // info 前台等待窗口：受工具超时预算约束（防临界抖动）
+        // info 无截止时间（timeoutMs 为 null）时前台等待只受自动转后台窗口约束
+        const waitMs = resolveAutoBackgroundWaitMs(
+          getAutoBackgroundThresholdMs(),
+          timeoutMs ?? undefined,
+        );
         // info steer 信号：等待期用户消息到来时立即转后台
         const steerSignal = interaction
           ? acquireSteerSignal(jobThreadId)
@@ -17938,9 +17947,8 @@ export async function buildIdeToolSet(
       // info 本轮活跃模型：IDE describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
       // info 渲染层 modelId 为条目 id，须换裸请求模型名（IDE classifyModel 仅识别裸名）
       model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
-      // info native bash 与 run_command 同源执行能力开关（后台/PTY/持久服务）
+      // info native bash 与 run_command 同源执行能力开关（PTY/持久服务）
       ptyEnabled: nativeExecCapabilities.ptyEnabled,
-      backgroundEnabled: nativeExecCapabilities.backgroundEnabled,
       serviceEnabled: nativeExecCapabilities.serviceEnabled,
       // info URL 写审批回调：设备写门按 policyKey（xd://<device>）走既有审批卡链
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
@@ -17950,7 +17958,7 @@ export async function buildIdeToolSet(
     };
     // info magic 编辑模式：显式开启且解析到辅助模型时把 edit 工具切换为逐文件段落输入
     const editSettings = readAgentSettingsSnapshot();
-    const editMode = typeof editSettings.editMode === 'string' ? editSettings.editMode : 'hashline';
+    const editMode = typeof editSettings.editMode === 'string' ? editSettings.editMode : 'sloppy';
     if (editMode === 'magic') {
       const selection = resolveMagicModelSelection({
         magicModel: editSettings.editMagicModel,
@@ -21430,6 +21438,34 @@ export interface IdeRunningTurnEntry {
 /** 运行中对话轮注册表（threadId → 条目） */
 const runningTurns = new Map<string, IdeRunningTurnEntry>();
 
+/** 自动重试 saga 状态表（threadId → 状态；跨递归续跑共享，收口/新链时清理） */
+const retrySagas = new Map<string, RetrySagaState>();
+
+/**
+ * 取得线程当前自动重试 saga，缺失时创建。
+ * @param threadId 线程 id
+ */
+function getRetrySaga(threadId: string): RetrySagaState {
+  let saga = retrySagas.get(threadId);
+  if (!saga) {
+    saga = createRetrySaga();
+    retrySagas.set(threadId, saga);
+  }
+  return saga;
+}
+
+/**
+ * 结束线程自动重试 saga（成功/终态/新 prompt 时调用），后续失败重新开启。
+ * @param threadId 线程 id
+ */
+function settleRetrySaga(threadId: string): void {
+  const saga = retrySagas.get(threadId);
+  if (saga) {
+    resolveRetrySaga(saga);
+    retrySagas.delete(threadId);
+  }
+}
+
 /** 线程轮次代次状态（代次单调递增，轮次结束不回退） */
 const runEpochStates = new Map<string, RunEpochState>();
 
@@ -21493,6 +21529,8 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   if (eventThreadId) {
     emitIdeChatThreadEvent(eventThreadId, payload);
   }
+  // info 旁路登记线程活动态（自动重试进行态），供协作共享读取，异常不外溢
+  observeChatActivity(payload);
   // info 通知全局观察者（桌宠联动等旁路消费；异常隔离）
   for (const observer of ideChatEventObservers) {
     try {
@@ -21541,6 +21579,8 @@ export function onIdeThreadEnded(threadId: string): void {
   sessionTopToolNames.delete(threadId);
   // info 压缩残余记录与死路告警去重随线程删除回收（防进程级注册表累积）
   forgetThreadCompactionProgress(threadId);
+  // info 线程活动态（压缩/重试）随线程删除清理，避免协作侧读到残留
+  clearThreadActivity(threadId);
   // info 回收无工作区会话的内存产物（编号与条目一并失效）
   inMemoryArtifactStore.clearSession(threadId);
   onThreadEnded(threadId);
@@ -22347,6 +22387,10 @@ async function tryInlineTurnAutoRetry(params: {
       });
       return true;
     }
+    // info 门拒绝即本轮自动重试链终止：收口 saga，避免取消标记/续跑身份残留影响下次 prompt
+    if (autoRetryAttempt > 0) {
+      settleRetrySaga(threadId);
+    }
     return false;
   }
   const autoRetryDelayMs = computeTurnAutoRetryDelayMs(autoRetryAttempt);
@@ -22367,29 +22411,55 @@ async function tryInlineTurnAutoRetry(params: {
     delayMs: autoRetryDelayMs,
     deadlineEpochMs: Date.now() + autoRetryDelayMs,
   });
-  // info 退避等待可被中止打断（中止优先于重试）：abort 先到即提前结束等待
+  // info 自动重试 saga：开启本次尝试并武装可取消的退避等待；取消标记先到则等待以「已取消」开始
+  const saga = getRetrySaga(threadId);
+  openRetrySagaAttempt(saga, autoRetryAttempt + 1);
+  const waitSignal = armRetryWait(saga);
+  // info 退避等待可被中止打断（中止优先于重试）：abort 先到即置取消标记并提前结束等待
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, autoRetryDelayMs);
     const onAbort = (): void => {
+      requestRetryCancel(saga);
       clearTimeout(timer);
       resolve();
     };
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || waitSignal.aborted) {
       onAbort();
       return;
     }
     controller.signal.addEventListener('abort', onAbort, { once: true });
+    waitSignal.addEventListener('abort', onAbort, { once: true });
   });
-  // info 中止优先：放弃重跑，按中止语义收尾（重跑轮无可见产出，无 partial 可留）
-  if (controller.signal.aborted) {
-    pushIdeChatEvent(options.yunaWinId, {
-      type: 'done',
-      threadId,
-      text: '',
-      // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
-      terminalStatus: 'aborted',
-      ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
-    });
+  releaseRetryWait(saga, waitSignal);
+  // info 中止/取消优先：收口 saga 后按中止语义收尾（重跑轮无可见产出，无 partial 可留）
+  if (controller.signal.aborted || saga.cancelRequested) {
+    const cancelledAttempt = endCancelledRetry(saga);
+    if (cancelledAttempt > 0) {
+      pushIdeChatEvent(options.yunaWinId, {
+        type: 'done',
+        threadId,
+        text: '',
+        // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
+        terminalStatus: 'aborted',
+        ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
+      });
+    }
+    onSettled?.('aborted', '');
+    return true;
+  }
+  // info 续跑身份校验：退避期间若被新 saga/其它路径作废，丢弃本次派发并收口（杜绝取消后再发一次尝试）
+  const continuation = nextRetryContinuation(saga);
+  if (!shouldRunRetryContinuation(saga, continuation)) {
+    const cancelledAttempt = endCancelledRetry(saga);
+    if (cancelledAttempt > 0) {
+      pushIdeChatEvent(options.yunaWinId, {
+        type: 'done',
+        threadId,
+        text: '',
+        terminalStatus: 'aborted',
+        ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
+      });
+    }
     onSettled?.('aborted', '');
     return true;
   }
@@ -22432,6 +22502,10 @@ export async function runIdeChatTurn(
   // info 本轮请求标识：失败轮、空停与 fallback 共用，便于日志/事件关联同一请求
   const turnRequestId =
     options.requestId ?? createRuntimeRequestId(threadId, streamNonce);
+  // info 全新一轮（非重试续跑）开始时收口上一轮遗留的重试 saga，避免取消标记/身份跨轮残留
+  if ((options.autoRetryAttempt ?? 0) === 0) {
+    settleRetrySaga(threadId);
+  }
   // info 最近一次模型请求的阶段耗时快照（prepareStep 写入，轮末信号透出）
   let lastRequestLaps: Record<string, number> | undefined;
   // info 本轮代次引用（登记运行轮时赋值；登记前失败路径无代次约束）
@@ -29075,30 +29149,57 @@ export async function runIdeChatTurn(
           delayMs: autoRetryDelayMs,
           deadlineEpochMs: Date.now() + autoRetryDelayMs,
         });
-        // info 退避等待可被中止打断（中止优先于重试）：abort 先到即提前结束等待
+        // info 自动重试 saga：开启本次尝试并武装可取消的退避等待；取消标记先到则等待以「已取消」开始
+        const retrySaga = getRetrySaga(threadId);
+        openRetrySagaAttempt(retrySaga, autoRetryAttempt + 1);
+        const retryWaitSignal = armRetryWait(retrySaga);
+        // info 退避等待可被中止打断（中止优先于重试）：abort 先到即置取消标记并提前结束等待
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, autoRetryDelayMs);
           const onAbort = (): void => {
+            requestRetryCancel(retrySaga);
             clearTimeout(timer);
             resolve();
           };
-          if (controller.signal.aborted) {
+          if (controller.signal.aborted || retryWaitSignal.aborted) {
             onAbort();
             return;
           }
           controller.signal.addEventListener('abort', onAbort, { once: true });
+          retryWaitSignal.addEventListener('abort', onAbort, { once: true });
         });
-        // info 中止优先：放弃重跑，按中止语义收尾（重跑轮无可见产出，无 partial 可留）
-        if (controller.signal.aborted) {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'done',
-            threadId,
-            text: '',
-            // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
-            terminalStatus: 'aborted',
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+        releaseRetryWait(retrySaga, retryWaitSignal);
+        // info 中止/取消优先：收口 saga 后按中止语义收尾（重跑轮无可见产出，无 partial 可留）
+        if (controller.signal.aborted || retrySaga.cancelRequested) {
+          const cancelledAttempt = endCancelledRetry(retrySaga);
+          if (cancelledAttempt > 0) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'done',
+              threadId,
+              text: '',
+              // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
+              terminalStatus: 'aborted',
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+          recordTurnErrorUsage();
+          onSettled?.('aborted', '');
+          return;
+        }
+        // info 续跑身份校验：退避期间若被新 saga/其它路径作废，丢弃本次派发并收口（杜绝取消后再发一次尝试）
+        const retryContinuation = nextRetryContinuation(retrySaga);
+        if (!shouldRunRetryContinuation(retrySaga, retryContinuation)) {
+          const cancelledAttempt = endCancelledRetry(retrySaga);
+          if (cancelledAttempt > 0) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'done',
+              threadId,
+              text: '',
+              terminalStatus: 'aborted',
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           recordTurnErrorUsage();
           onSettled?.('aborted', '');
           return;

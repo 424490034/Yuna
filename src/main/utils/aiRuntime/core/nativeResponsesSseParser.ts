@@ -11,6 +11,7 @@ import {
 import { buildInBandStreamError } from './inBandStreamErrorCore';
 import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
 import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
+import { summarizeHtmlErrorBody } from './htmlBodyCore';
 import { buildResponsesLanguageUsage } from './responsesUsageCore';
 import { buildThinkingDurationMetadata } from './thinkingDurationCore';
 
@@ -581,8 +582,12 @@ export async function* parseResponsesSseStream(
     aiLogger.error(
       `[ResponsesSSE] HTTP ${response.status}: ${errorBody.substring(0, 500)}`,
     );
+    // info HTML 错误页压成单行摘要；普通正文按原文截断
+    const summary =
+      summarizeHtmlErrorBody(errorBody, response.status, response.headers.get('content-type')) ??
+      errorBody;
     const error = new Error(
-      `HTTP ${response.status}: ${errorBody.substring(0, 200)}`,
+      `HTTP ${response.status}: ${summary.substring(0, 200)}`,
     );
     // info 429 零额度头不随持久化轮次保留，写入消息供重试裁决与用户提示识别
     const zeroAllowanceHeader =

@@ -1,9 +1,9 @@
 {
   "name": "@yuna-platform/ide-natives",
-  "version": "19.4.1",
+  "version": "19.5.1",
   "description": "Native Rust bindings for PDF conversion, audio, WebRTC, grep, clipboard, image processing, syntax highlighting, PTY, and shell operations via N-API",
   "type": "module",
-  "homepage": "https://github.com/424490034/yuan-platform",
+  "homepage": "https://yuna.sh",
   "author": { "name": "yuan-platform", "url": "https://github.com/424490034/yuan-platform" },
   "license": "MIT",
   "repository": {

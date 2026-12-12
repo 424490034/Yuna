@@ -19,20 +19,26 @@ export interface DiscoveredModelPricing {
   cacheWritePerMillion?: number;
 }
 
-/** 发现到的长上下文分档单价（达到阈值后整单切换） */
+/** 发现到的长上下文分档单价（达到阈值后整单切换；绝对价形或倍率形二选一） */
 export interface DiscoveredLongContextTier {
   /** 触发分档的输入 token 阈值 */
   inputThreshold: number;
   /** 阈值是否含边界（缺省不含） */
   inputThresholdInclusive?: boolean;
-  /** 分档输入单价 */
-  inputPerMillion: number;
-  /** 分档输出单价 */
-  outputPerMillion: number;
+  /** 分档输入单价（绝对价形必填） */
+  inputPerMillion?: number;
+  /** 分档输出单价（绝对价形必填） */
+  outputPerMillion?: number;
   /** 分档缓存读取单价 */
   cacheReadPerMillion?: number;
   /** 分档缓存写入单价 */
   cacheWritePerMillion?: number;
+  /** 分档输入与缓存读取倍率（倍率形必填） */
+  inputMultiplier?: number;
+  /** 分档输出倍率（倍率形缺省同输入倍率） */
+  outputMultiplier?: number;
+  /** 分档缓存写入倍率（倍率形缺省同输入倍率） */
+  cacheWriteMultiplier?: number;
 }
 
 /** 发现到的服务档成本倍率（catalog 覆盖 API 默认 0.5/2/6） */
@@ -608,6 +614,20 @@ function readStringFromSources(
   return undefined;
 }
 
+/** 按候选键取首个非负有限数 */
+function firstNonNegativeNumber(
+  source: Record<string, unknown>,
+  keys: readonly string[],
+): number | undefined {
+  for (const key of keys) {
+    const value = readNonNegativeNumber(fieldOf(source, key));
+    if (value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
 /** 读取长上下文分档原始对象（优先 pricing 内嵌） */
 function readRawLongContext(record: Record<string, unknown>): Record<string, unknown> | undefined {
   const pricing = asRecord(fieldOf(record, 'pricing'));
@@ -615,7 +635,40 @@ function readRawLongContext(record: Record<string, unknown>): Record<string, unk
   return fromPricing ?? firstRecord(record, LONG_CONTEXT_KEYS);
 }
 
-/** 解析长上下文分档（阈值与输入/输出腿必需） */
+/** 解析长上下文倍率档（阈值 + 输入倍率必需） */
+function parseLongContextMultiplier(
+  raw: Record<string, unknown>,
+  inputThreshold: number,
+): DiscoveredLongContextTier | undefined {
+  const inputMultiplier = firstNonNegativeNumber(raw, [
+    'input_multiplier',
+    'inputMultiplier',
+    'multiplier',
+  ]);
+  // info 倍率必须为正，0 视为非法（不产生无意义的零价档）
+  if (inputMultiplier === undefined || inputMultiplier <= 0) {
+    return undefined;
+  }
+  const tier: DiscoveredLongContextTier = { inputThreshold, inputMultiplier };
+  const outputMultiplier = firstNonNegativeNumber(raw, ['output_multiplier', 'outputMultiplier']);
+  if (outputMultiplier !== undefined) {
+    tier.outputMultiplier = outputMultiplier;
+  }
+  const cacheWriteMultiplier = firstNonNegativeNumber(raw, [
+    'cache_write_multiplier',
+    'cacheWriteMultiplier',
+  ]);
+  if (cacheWriteMultiplier !== undefined) {
+    tier.cacheWriteMultiplier = cacheWriteMultiplier;
+  }
+  const inclusive = firstBoolean(raw, LONG_CONTEXT_INCLUSIVE_KEYS);
+  if (inclusive !== undefined) {
+    tier.inputThresholdInclusive = inclusive;
+  }
+  return tier;
+}
+
+/** 解析长上下文分档（绝对价形或倍率形二选一） */
 function parseLongContextTier(
   record: Record<string, unknown>,
 ): DiscoveredLongContextTier | undefined {
@@ -624,6 +677,9 @@ function parseLongContextTier(
     return undefined;
   }
   const inputThreshold = firstPositiveInt(raw, LONG_CONTEXT_THRESHOLD_KEYS);
+  if (inputThreshold === undefined) {
+    return undefined;
+  }
   const input = readRatePerMillion(
     raw,
     ['input_per_million', 'inputPerMillion', 'input_per_million_usd'],
@@ -634,35 +690,37 @@ function parseLongContextTier(
     ['output_per_million', 'outputPerMillion', 'output_per_million_usd'],
     ['output', 'completion', 'output_cost_per_token'],
   );
-  if (inputThreshold === undefined || input === undefined || output === undefined) {
-    return undefined;
+  // info 绝对价形：输入/输出腿齐全
+  if (input !== undefined && output !== undefined) {
+    const tier: DiscoveredLongContextTier = {
+      inputThreshold,
+      inputPerMillion: input,
+      outputPerMillion: output,
+    };
+    const cacheRead = readRatePerMillion(
+      raw,
+      ['cache_read_per_million', 'cacheReadPerMillion'],
+      ['cache_read', 'input_cache_read', 'cache_read_per_token'],
+    );
+    if (cacheRead !== undefined) {
+      tier.cacheReadPerMillion = cacheRead;
+    }
+    const cacheWrite = readRatePerMillion(
+      raw,
+      ['cache_write_per_million', 'cacheWritePerMillion'],
+      ['cache_write', 'input_cache_write', 'cache_write_per_token'],
+    );
+    if (cacheWrite !== undefined) {
+      tier.cacheWritePerMillion = cacheWrite;
+    }
+    const inclusive = firstBoolean(raw, LONG_CONTEXT_INCLUSIVE_KEYS);
+    if (inclusive !== undefined) {
+      tier.inputThresholdInclusive = inclusive;
+    }
+    return tier;
   }
-  const tier: DiscoveredLongContextTier = {
-    inputThreshold,
-    inputPerMillion: input,
-    outputPerMillion: output,
-  };
-  const cacheRead = readRatePerMillion(
-    raw,
-    ['cache_read_per_million', 'cacheReadPerMillion'],
-    ['cache_read', 'input_cache_read', 'cache_read_per_token'],
-  );
-  if (cacheRead !== undefined) {
-    tier.cacheReadPerMillion = cacheRead;
-  }
-  const cacheWrite = readRatePerMillion(
-    raw,
-    ['cache_write_per_million', 'cacheWritePerMillion'],
-    ['cache_write', 'input_cache_write', 'cache_write_per_token'],
-  );
-  if (cacheWrite !== undefined) {
-    tier.cacheWritePerMillion = cacheWrite;
-  }
-  const inclusive = firstBoolean(raw, LONG_CONTEXT_INCLUSIVE_KEYS);
-  if (inclusive !== undefined) {
-    tier.inputThresholdInclusive = inclusive;
-  }
-  return tier;
+  // info 倍率形：以上游 multiplier 表达，展开时再乘基础单价
+  return parseLongContextMultiplier(raw, inputThreshold);
 }
 
 /** 读取服务档成本原始对象（优先 pricing 内嵌） */
@@ -1013,27 +1071,29 @@ function normalizePricing(value: unknown): DiscoveredModelPricing | undefined {
   return Object.keys(pricing).length > 0 ? pricing : undefined;
 }
 
-/** 归一化长上下文分档（阈值与输入/输出腿必需） */
+/** 归一化长上下文分档（绝对价形或倍率形二选一） */
 function normalizeLongContextTier(value: unknown): DiscoveredLongContextTier | undefined {
   const record = asRecord(value);
   if (!record) {
     return undefined;
   }
   const inputThreshold = readPositiveInt(fieldOf(record, 'inputThreshold'));
-  const inputPerMillion = readNonNegativeNumber(fieldOf(record, 'inputPerMillion'));
-  const outputPerMillion = readNonNegativeNumber(fieldOf(record, 'outputPerMillion'));
-  if (
-    inputThreshold === undefined ||
-    inputPerMillion === undefined ||
-    outputPerMillion === undefined
-  ) {
+  if (inputThreshold === undefined) {
     return undefined;
   }
-  const tier: DiscoveredLongContextTier = {
-    inputThreshold,
-    inputPerMillion,
-    outputPerMillion,
-  };
+  const inputPerMillion = readNonNegativeNumber(fieldOf(record, 'inputPerMillion'));
+  const outputPerMillion = readNonNegativeNumber(fieldOf(record, 'outputPerMillion'));
+  const inputMultiplier = readNonNegativeNumber(fieldOf(record, 'inputMultiplier'));
+  // info 绝对价形优先：输入/输出腿齐全时按绝对价归一
+  const tier: DiscoveredLongContextTier =
+    inputPerMillion !== undefined && outputPerMillion !== undefined
+      ? { inputThreshold, inputPerMillion, outputPerMillion }
+      : inputMultiplier !== undefined && inputMultiplier > 0
+        ? { inputThreshold, inputMultiplier }
+        : { inputThreshold };
+  if (tier.inputPerMillion === undefined && tier.inputMultiplier === undefined) {
+    return undefined;
+  }
   const cacheRead = readNonNegativeNumber(fieldOf(record, 'cacheReadPerMillion'));
   if (cacheRead !== undefined) {
     tier.cacheReadPerMillion = cacheRead;
@@ -1041,6 +1101,14 @@ function normalizeLongContextTier(value: unknown): DiscoveredLongContextTier | u
   const cacheWrite = readNonNegativeNumber(fieldOf(record, 'cacheWritePerMillion'));
   if (cacheWrite !== undefined) {
     tier.cacheWritePerMillion = cacheWrite;
+  }
+  const outputMultiplier = readNonNegativeNumber(fieldOf(record, 'outputMultiplier'));
+  if (outputMultiplier !== undefined) {
+    tier.outputMultiplier = outputMultiplier;
+  }
+  const cacheWriteMultiplier = readNonNegativeNumber(fieldOf(record, 'cacheWriteMultiplier'));
+  if (cacheWriteMultiplier !== undefined) {
+    tier.cacheWriteMultiplier = cacheWriteMultiplier;
   }
   const inclusive = fieldOf(record, 'inputThresholdInclusive');
   if (typeof inclusive === 'boolean') {

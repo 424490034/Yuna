@@ -18,9 +18,10 @@ export type TurnTokenUsage = {
 	cacheWriteTokens?: number;
 };
 
-/** 与 main-src/settingsStore 一致（auto = 主模型分类器自适应档） */
-export type ThinkingLevel = 'auto' | 'off' | 'low' | 'medium' | 'high' | 'max';
+/** 与 main-src/settingsStore 一致（auto = 主模型分类器自适应档；persistent = 持久思考档，∞ 表示） */
+export type ThinkingLevel = 'auto' | 'off' | 'low' | 'medium' | 'high' | 'max' | 'persistent';
 
+// info 固定可选档位保持既有阶梯；persistent 由模型阶梯数据下发（面板/徽标按 level 渲染 ∞）
 export const THINKING_EFFORT_IDS: Exclude<ThinkingLevel, 'off'>[] = [
 	'auto',
 	'low',
@@ -29,7 +30,7 @@ export const THINKING_EFFORT_IDS: Exclude<ThinkingLevel, 'off'>[] = [
 	'max',
 ];
 
-const ALL_THINKING: ThinkingLevel[] = ['auto', 'off', 'low', 'medium', 'high', 'max'];
+const ALL_THINKING: ThinkingLevel[] = ['auto', 'off', 'low', 'medium', 'high', 'max', 'persistent'];
 
 export function coerceThinkingLevel(v: unknown): ThinkingLevel {
 	// info 非法/缺失回退 high（默认开启思考且强度为高），与主进程 coerceIdeThinkingLevel 缺省一致

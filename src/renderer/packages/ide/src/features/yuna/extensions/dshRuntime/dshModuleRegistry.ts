@@ -38,7 +38,7 @@ interface DshModuleLoadSpec {
   };
 }
 
-/** 官方 CLIENT_CHUNK_FILE：包内 chunk 文件名正则（与官方逐字对齐） */
+/** CLIENT_CHUNK_FILE：包内 chunk 文件名正则 */
 const CLIENT_CHUNK_FILE = /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/;
 
 /** chunk 注册键（官方 chunkId：`<ownerId>/<fileName>`） */

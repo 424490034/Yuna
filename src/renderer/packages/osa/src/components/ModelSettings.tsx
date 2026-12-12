@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import { api, OSA_BASE, setSettings, useStore } from '../store'
 import { Icon } from '../icons'
 import { lang, locale, t, tc, tn } from '../i18n'
@@ -154,7 +154,7 @@ function ProviderRow({ p, onEdit, onRemoved }: { p: Provider; onEdit: () => void
     : [p.needs_key && !p.key_source ? 'warn' : 'bad', l.error]
   // 删除：ui 来源走 OSA 原生 DELETE；config 来源是宿主桥接投影，先删源头（清网关标记/
   // 投影排除 + 重写 config + 重启 osa-server）再删 OSA 覆盖层，否则下次启动又回来
-  const del = async (e: MouseEvent) => {
+  const del = async (e: ReactMouseEvent<HTMLButtonElement>) => {
     e.stopPropagation()
     const viaIde = p.source === 'config'
     if (!(await ask(viaIde
@@ -244,7 +244,7 @@ export function ProviderForm({ name, onDone, presetId, onBack, backLabel, onIdeI
       : t('删除模型服务“{name}”？它的 API Key 也一起删掉。', { name: old!.title }),
       { ok: viaIde ? t('断开') : t('删除'), danger: true }))) return
     try {
-      if (viaIde) await ideImportRemove(name)
+      if (viaIde && name !== null) await ideImportRemove(name)
       const r = await api<{ settings: S; notice?: string }>(`/osa/api/providers/${name}`, { method: 'DELETE' })
       setSettings(r.settings)
       if (r.notice) toast(r.notice)

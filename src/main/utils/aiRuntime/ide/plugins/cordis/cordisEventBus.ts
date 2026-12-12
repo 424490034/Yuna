@@ -283,7 +283,7 @@ export async function waterfallCordisEvent(name: string, ...args: unknown[]): Pr
     return undefined;
   }
   // info agent-scoped 外层包裹：从最外监听器向内，每层收到 (...args, next)
-  const chain = scopedListeners.reduceRight<(extraArgs: unknown[]) => unknown>(
+  const chain = scopedListeners.reduceRight<(...extraArgs: unknown[]) => unknown>(
     (inner, entry) =>
       (...extraArgs: unknown[]) => {
         try {
@@ -329,7 +329,7 @@ export interface CordisAgentEventPayload {
 }
 
 /**
- * 派发代理生命周期事件（载荷对齐官方 DSH 形状：`{ agent }` / `{ agent, status }`）
+ * 派发代理生命周期事件（载荷为官方 DSH 形状：`{ agent }` / `{ agent, status }`）
  *
  * - `agent/created` 走 serial：同步监听器抛错/返回非空可否决发布（与官方语义一致）
  * - `agent/status`、`agent/disposed` 走 emit
@@ -365,11 +365,11 @@ export function emitCordisAgentLifecycle(
         })
         .finally(() => {
           // info serial 只走根级链：agent-scoped 监听器按 emit 语义补发
-          dispatchToAgentScopedListeners(eventName, [payloadArg], 0);
+          dispatchToAgentScopedListeners(eventName, [payloadArg]);
         });
       return;
     }
-    dispatchToAgentScopedListeners(eventName, [payloadArg], 0);
+    dispatchToAgentScopedListeners(eventName, [payloadArg]);
     return;
   }
   const status = payload.status ?? 'idle';
@@ -695,7 +695,7 @@ export function emitCordisAgentInboxInserted(params: {
  * 派发 subagent 供应方注册变更事件（官方 `subagent/provider-added|removed`，emit）
  *
  * 说明：官方 subagents 服务挂载 provider 时已自带派发（dsh-subagent registerProvider），
- * 本函数仅供宿主自研子代理面手动广播，载荷对齐官方 `[provider]` 形状。
+ * 本函数仅供宿主自研子代理面手动广播，载荷为官方 `[provider]` 形状。
  *
  * @param provider 供应方对象（官方载荷为 provider 本体，带 name）
  * @param added true 注册 / false 移除

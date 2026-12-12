@@ -57,6 +57,28 @@ describe('midTurnCompactionCore 轮内压缩选段', () => {
     expect(selection?.boundary).toBe('user');
   });
 
+  it('并行工具批次：单次响应多条结果整体落在切点同一侧，绝不切在工具结果处', () => {
+    const messages = [
+      { role: 'user' as const, textLength: 900 },
+      { role: 'assistant' as const, textLength: 900, hasToolCall: true },
+      { role: 'tool' as const, textLength: 900 },
+      { role: 'tool' as const, textLength: 900 },
+      { role: 'user' as const, textLength: 900 },
+      ...Array.from({ length: 8 }, () => ({ role: 'assistant' as const, textLength: 100 })),
+    ];
+    const selection = selectMidTurnCompactionRange(messages, { keepRecent: 4 });
+    expect(selection).not.toBeNull();
+    const end = selection!.endIndex;
+    // info 首个保留消息绝不是工具结果：只允许 user / assistant 处切分
+    const nextRole = messages[end + 1].role;
+    expect(nextRole === 'user' || nextRole === 'assistant').toBe(true);
+    // info 并行批次两条结果整体同侧：要么都进摘要，要么都留在保留区
+    const batchIndexes = [2, 3];
+    const allSummarized = batchIndexes.every((index) => index <= end);
+    const allRetained = batchIndexes.every((index) => index > end);
+    expect(allSummarized || allRetained).toBe(true);
+  });
+
   it('没有可用 user 切点时回落 assistant 边界（工具结果仍整组保留）', () => {
     const messages = [
       { role: 'user' as const, textLength: 900 },

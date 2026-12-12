@@ -90,14 +90,14 @@ pub(crate) fn process_user_name(uid: u32) -> String {
 
 #[cfg(all(test, target_os = "macos", any(feature = "util.ps", feature = "util.top")))]
 pub(crate) async fn process_test_output(argv: &[&str]) -> String {
-	use std::io::{self, Read as _};
+	use std::{ffi::OsString, io::{self, Read as _}};
 
 	use crate::extras::{Fd, Invocation, run};
 
 	let (mut stdout, out) = io::pipe().expect("stdout pipe");
 	let (mut stderr, err) = io::pipe().expect("stderr pipe");
 	let mut invocation = Invocation::new(
-		argv.iter().map(ToString::to_string).collect(),
+		argv.iter().map(OsString::from).collect(),
 		std::env::current_dir().expect("current dir"),
 		yuna_vfs::Fs::native(),
 	);
@@ -2278,7 +2278,7 @@ mod tests {
 	fn procargs2_env_skips_argv_and_stops_before_apple_strings() {
 		let buffer = [
 			&3i32.to_ne_bytes()[..],
-			b"/bin/sh\0\0\0sh\0\0-c\0A=1\0YUNA_X=y\0\0\0executable_path=/bin/sh\0",
+			b"/bin/sh\0\0\0sh\0\0-c\0A=1\0OMP_X=y\0\0\0executable_path=/bin/sh\0",
 		]
 		.concat();
 		assert_eq!(procargs2_env(&buffer).collect::<Vec<_>>(), [&b"A=1"[..], b"YUNA_X=y"]);

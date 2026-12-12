@@ -60,6 +60,7 @@ import {
 // info 429 零额度响应头：套餐级额度墙，跳过建连重试并写入错误消息
 import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
 import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
+import { summarizeHtmlErrorBody } from './htmlBodyCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
 import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
@@ -303,6 +304,9 @@ export function buildModelHttpError(
   // info 429 零额度：套餐级额度墙不可等待，标记不可重试并把响应头写入消息
   const zeroAllowanceHeader =
     status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+  // info HTML 错误页（云厂商 520-524 等）压成单行摘要，避免原样暴露大段标签
+  const displayBody =
+    summarizeHtmlErrorBody(errorBody, status, response.headers.get('content-type')) ?? errorBody;
   // info 网关耗尽上游凭证属持久性失败：不进入调用层重试
   const gatewayExhausted =
     status === 502 && isGatewayCredentialsExhaustedBody(errorBody);
@@ -325,8 +329,8 @@ export function buildModelHttpError(
     : '';
   return new AiRuntimeError(
     `native_http_${status}`,
-    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
-    `${errorBody.substring(0, 500)}${zeroAllowanceNotice}${gatewayExhaustedNotice}${transportExhaustedNotice}`,
+    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${displayBody.substring(0, 200)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
+    `${displayBody.substring(0, 500)}${zeroAllowanceNotice}${gatewayExhaustedNotice}${transportExhaustedNotice}`,
     retryable,
     status,
     parseRetryAfterMs(response.headers),

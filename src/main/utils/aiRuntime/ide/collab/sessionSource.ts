@@ -4,17 +4,20 @@
  */
 import { getCachedSessionEntries } from '../session/sessionStoreCore';
 import { subscribeIdeChatThreadEvents } from '../chat/ideChatThreadEventBus';
+import { onThreadActivityChange, readThreadActivity } from '../chat/threadActivityCore';
 import {
   isStructuredAssistantMessage,
   parseAgentAssistantPayload,
 } from '../chat/structuredAssistantCore';
-import type { CollabEntry } from './types';
+import { COLLAB_CONTINUE_SHORTCUTS, type CollabEntry, type CollabSessionState } from './types';
 
 /** 会话数据源 */
 export interface CollabSessionSource {
   /** 读取会话条目；未加载时返回 undefined */
   readEntries(sessionId: string): readonly CollabEntry[] | undefined;
-  /** 订阅会话变化；返回取消函数 */
+  /** 读取宿主会话活动态；老实现可缺省 */
+  readState?(sessionId: string): CollabSessionState | undefined;
+  /** 订阅会话变化（含条目与活动态）；返回取消函数 */
   subscribe(sessionId: string, sink: () => void): () => void;
 }
 
@@ -148,8 +151,26 @@ export function createIdeSessionSource(): CollabSessionSource {
       }
       return cached.map((entry) => projectSessionEntry(entry as unknown as CollabEntry));
     },
+    readState(sessionId: string): CollabSessionState {
+      const activity = readThreadActivity(sessionId);
+      return {
+        continueShortcuts: [...COLLAB_CONTINUE_SHORTCUTS],
+        isCompacting: activity.isCompacting,
+        isRetrying: activity.isRetrying,
+      };
+    },
     subscribe(sessionId: string, sink: () => void): () => void {
-      return subscribeIdeChatThreadEvents(sessionId, () => sink());
+      const offChat = subscribeIdeChatThreadEvents(sessionId, () => sink());
+      // info 活动态变化同样驱动增量同步，保证压缩/重试状态能被 guest 及时感知
+      const offActivity = onThreadActivityChange((threadId) => {
+        if (threadId === sessionId) {
+          sink();
+        }
+      });
+      return () => {
+        offChat();
+        offActivity();
+      };
     },
   };
 }

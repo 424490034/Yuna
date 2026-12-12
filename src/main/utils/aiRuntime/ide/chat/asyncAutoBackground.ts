@@ -5,11 +5,11 @@
  */
 
 /**
- * 前台等待默认阈值：超过该时长仍未完成则自动转后台。
- * info 5 秒：前台阻塞会延迟一切后续消息处理（Super-agent 派工与路由尤甚），
- * info 超过 5 秒的工具调用交给后台作业，模型拿到 job id 继续往下走。
+ * 前台等待窗口：超过该时长仍未完成则自动转受跟踪后台作业。
+ * info 统一取 60 秒前台窗口，命令在前台独占期间不阻塞后续消息处理，
+ * info 超窗后登记为受跟踪 job，模型拿到 job id 继续往下走。
  */
-export const DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS = 5_000;
+export const DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS = 60_000;
 
 /** 手工 withResolvers 垫片（目标运行时未启用 ES2024 Promise.withResolvers） */
 interface Deferred<T> {

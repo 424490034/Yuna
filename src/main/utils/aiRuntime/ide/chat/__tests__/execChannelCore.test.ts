@@ -1,7 +1,7 @@
 /**
  * execChannelCore 单测 — 执行通道判定与命令截止时间契约。
  *
- * 覆盖：pty 优先于后台化；未声明走前台；超时缺省 / 0 表示无截止时间 /
+ * 覆盖：pty 通道与前台通道判定；超时缺省 / 0 表示无截止时间 /
  * 全局上限封顶 / 上下界钳制 / 区间内原值生效 / 非法值回落；钳制回显措辞。
  */
 
@@ -9,24 +9,19 @@ import {
 	COMMAND_TIMEOUT_DEFAULT_SEC,
 	COMMAND_TIMEOUT_MAX_SEC,
 	COMMAND_TIMEOUT_MIN_SEC,
-	describeChannelConflict,
 	formatTimeoutClampNotice,
 	resolveCommandTimeoutSec,
 	resolveExecChannel,
 } from '../execChannelCore';
 
 describe('resolveExecChannel', () => {
-	it('pty 优先于后台化', () => {
-		expect(resolveExecChannel({ pty: true, async: true })).toBe('pty');
+	it('声明 pty 时走持久终端通道', () => {
+		expect(resolveExecChannel({ pty: true })).toBe('pty');
 	});
 
-	it('后台化请求走后台通道', () => {
-		expect(resolveExecChannel({ async: true })).toBe('background');
-	});
-
-	it('未声明时走前台通道', () => {
+	it('未声明 pty 时走前台通道', () => {
 		expect(resolveExecChannel({})).toBe('foreground');
-		expect(resolveExecChannel({ pty: false, async: false })).toBe('foreground');
+		expect(resolveExecChannel({ pty: false })).toBe('foreground');
 	});
 });
 
@@ -98,14 +93,3 @@ describe('resolveCommandTimeoutSec', () => {
 	});
 });
 
-describe('describeChannelConflict', () => {
-	it('pty 与 async 同时指定时给出冲突说明', () => {
-		expect(describeChannelConflict({ pty: true, async: true })).toContain('cannot be combined');
-	});
-
-	it('单独指定 pty 或 async 时无冲突', () => {
-		expect(describeChannelConflict({ pty: true })).toBeNull();
-		expect(describeChannelConflict({ async: true })).toBeNull();
-		expect(describeChannelConflict({})).toBeNull();
-	});
-});

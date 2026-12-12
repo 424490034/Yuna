@@ -17,12 +17,6 @@
 
 import { installDshModuleLoader } from './dshModuleRegistry';
 
-/** DSH 模块壳形态（与 dshModuleRegistry 同形；此处避免循环依赖只取 load 面） */
-interface DshModuleLoaderBinding {
-  /** 注册一个插件客户端模块（官方图语义：仅注册不立即求值） */
-  load: (spec: unknown) => void;
-}
-
 /** realm 执行结果 */
 export interface DshScriptRealmHandle {
   /** 是否执行成功（注册面已就绪） */
@@ -104,7 +98,7 @@ export async function executeDshScriptRealm(packageId: string, source: string): 
   //      （官方 expose 只读绑定等价）——bundle 的 window.__ModuleLoader__.load
   //      直接落到宿主 pendingFactories，物化与差集检测沿用宿主激活链
   installDshModuleLoader();
-  const loader: DshModuleLoaderBinding | undefined = window.__ModuleLoader__;
+  const loader = window.__ModuleLoader__;
   try {
     Object.defineProperty(frameWindow, '__ModuleLoader__', {
       value: loader,

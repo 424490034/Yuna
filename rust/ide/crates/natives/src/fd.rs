@@ -311,6 +311,35 @@ impl TopMatches {
 	}
 }
 
+/// OS-generated metadata (Finder, Spotlight, Explorer, trash folders): never
+/// a path a user means to mention. Mirrored for directory listings by
+/// `isOsJunkName` in `packages/coding-agent/src/autocomplete/os-junk.ts`.
+const OS_JUNK_NAMES: &[&[u8]] = &[
+	b".DS_Store",
+	b".AppleDouble",
+	b".LSOverride",
+	b".localized",
+	b".Spotlight-V100",
+	b".Trashes",
+	b".fseventsd",
+	b".TemporaryItems",
+	b".DocumentRevisions-V100",
+	b"Icon\r",
+	b"Thumbs.db",
+	b"ehthumbs.db",
+	b"desktop.ini",
+	b"$RECYCLE.BIN",
+];
+
+/// Whether `name` is OS metadata: an [`OS_JUNK_NAMES`] entry (ASCII
+/// case-insensitive) or a macOS `._*` `AppleDouble` sidecar.
+fn is_os_junk(name: &[u8]) -> bool {
+	name.starts_with(b"._")
+		|| OS_JUNK_NAMES
+			.iter()
+			.any(|junk| junk.eq_ignore_ascii_case(name))
+}
+
 struct FuzzyFindConfig {
 	query:       String,
 	path:        String,
@@ -369,6 +398,9 @@ async fn fuzzy_find_async(
 	};
 	let entries =
 		yuna_xfs::walk::collect(&yuna_xfs::Fs::new(fs, &root), &root, &opts, false, |_, entry| {
+			if is_os_junk(entry.name()) {
+				return yuna_xfs::walk::Action::SkipDir;
+			}
 			match entry.file_type {
 				yuna_xfs::FileType::File | yuna_xfs::FileType::Dir => yuna_xfs::walk::Action::Continue,
 				yuna_xfs::FileType::Symlink => yuna_xfs::walk::Action::Skip,

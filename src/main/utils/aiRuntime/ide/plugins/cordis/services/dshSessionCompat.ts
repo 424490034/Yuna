@@ -619,7 +619,7 @@ export function setDshAgentFacadeStatus(threadId: string, status: DshAgentStatus
 /**
  * 从官方 SessionStore 摘除门面 session（detach 返回的闭包由 enter 生成时保存）
  *
- * 说明：enter() 返回一次性 detach 闭包；宿主在此统一保存以便门面销毁时对齐摘除。
+ * 说明：enter() 返回一次性 detach 闭包；宿主在此统一保存以便门面销毁时统一摘除。
  * WeakMap 同样挂 globalThis（跨 chunk 副本共享，detach 与 enter 可能不在同一副本）。
  */
 const facadeSessionDetachers: WeakMap<object, () => void> = (() => {
@@ -648,7 +648,7 @@ export function disposeDshAgentFacade(threadId: string): void {
     }
   }
   if (facade) {
-    // info 官方 store 对齐摘除：detach 后官方 API 对该 session 恢复 "not live" 拒绝（防死会话复活）
+    // info 官方 store 摘除：detach 后官方 API 对该 session 恢复 "not live" 拒绝（防死会话复活）
     const detach = facadeSessionDetachers.get(facade.session as unknown as object);
     if (detach) {
       try {
@@ -675,7 +675,7 @@ export function resetDshAgentFacades(): void {
         // info 插件清理缺陷不影响重置
       }
     }
-    // info 官方 store 对齐摘除（与 disposeDshAgentFacade 同语义）
+    // info 官方 store 摘除（与 disposeDshAgentFacade 同语义）
     const detach = facadeSessionDetachers.get(facade.session as unknown as object);
     if (detach) {
       try {
