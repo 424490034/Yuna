@@ -190,6 +190,12 @@
       "local": true,
       "autoEnable": true,
       "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "dsh-plugin-ops",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     }
   ]
 }

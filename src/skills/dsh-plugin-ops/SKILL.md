@@ -1,0 +1,119 @@
+---
+name: dsh-plugin-ops
+description: |
+  Install DSH (DeepSeek Harness) plugins into this IDE and troubleshoot activation or
+  runtime failures. Use when the user asks to install/enable a DSH plugin, a plugin
+  shows as inactive/rejected, plugin tools or commands do not appear, plugin runtime
+  logs show listener failures, or the user asks why a plugin is not working. Covers
+  the install pipeline, the service-surface gate, fiber-state diagnosis, and the
+  event-surface compatibility layer.
+---
+
+# DSH plugin install and troubleshooting
+
+## Scope
+
+This skill operates the IDE's DSH plugin pipeline end to end: install, activation
+diagnosis, runtime troubleshooting, and safe removal. It does not convert plugin
+source code (see the `dsh-plugin-convert` skill for conversion/auditing), does not
+modify IDE source, and does not disable fail-loud gates.
+
+## Mental model — three layers
+
+1. **Install gate** — the package is validated at install time: `engines.dsh`
+   semver gate, `@deepseek-ai/*` peer resolvability, then the `inject` service
+   surface check. A rejection reads `incompatible-services:<keys>`.
+2. **Activation (cordis fiber)** — `loader.create` imports the module and mounts
+   it. Success requires fiber state `ACTIVE`. Non-active states mean missing
+   inject services (PENDING) or a module/config error.
+3. **Runtime (event surface)** — mounted plugins receive host events through the
+   cordis event bus (emit/parallel/serial/waterfall) plus agent-scoped dispatch
+   filtered by facade identity. Listener failures are logged, never fatal.
+
+## Step 1 — Install a plugin
+
+1. Identify the package form: a directory with `package.json` + entry module
+   (`name`/`inject`/`Config`/`apply` static exports), optionally a
+   `dsh.bundle.patch` for multi-row bundles.
+2. Install through the plugin panel, or the install RPC
+   (`plugins:install` family over the nodeServer ideAsync channel). The gate
+   runs automatically; do not bypass it.
+3. After install, confirm the row is enabled and re-check runtime state
+   (Step 3).
+
+If the install is rejected for missing services, report the exact keys. Check
+`references/support-matrix.md` for the current provided-surface list before
+declaring a key missing — the surface grows as adapters land.
+
+## Step 2 — Diagnose a plugin that will not activate
+
+Run diagnostics in this order; each level narrows the cause:
+
+1. **Install rejection** — `incompatible-services:<keys>`: the inject keys are
+   not provided. Verify against the support matrix; if the key is genuinely
+   absent, the plugin stays rejected. Do not suggest editing the plugin's peer
+   dependencies.
+2. **Fiber PENDING (waiting on services)** — the entry exists but fiber state
+   is not ACTIVE and the diagnose dialog lists waiting keys. This is the same
+   root cause as a rejection, observed post-install. Check the plugin's
+   `inject` declaration against the provided surface.
+3. **Fiber error** — the diagnose report carries the fiber error message
+   (module import failure, config schema violation). Fix belongs to the plugin
+   package: required `Config` fields can be supplied at activation time via the
+   plugin's config UI; schema violations cannot be patched.
+4. **engines gate** — `engines.dsh` must be satisfied by the host's DSH API
+   version (prerelease ranges allowed). A gate failure is reported at install.
+
+Evidence to collect before concluding: the plugin panel row state, the diagnose
+report (missing services / fiber state / fiber error), and the `ai.log` lines
+around the load attempt (`[cordis] plugin "<id>" ...` lines).
+
+## Step 3 — Verify runtime health
+
+1. Query runtime state (`plugins:getRuntimeState` RPC or the plugin panel):
+   plugin count, active flags, tool count, per-plugin contributions.
+2. Confirm contributions appear: tools in the session tool list, commands under
+   `/`, skills in the catalog, bundle rows in the manager.
+3. Invoke one contribution end-to-end (one tool call or one command). A
+   registered-but-unusable contribution counts as a failure.
+4. Grep `ai.log` for `[cordis] event "<name>" listener failed` and
+   `[cordis] tools/* listener failed`. Listener failures are contained (the
+   host never breaks), but repeated failures on the same event point at a
+   plugin bug worth reporting to the plugin author.
+
+## Step 4 — Runtime troubleshooting playbook
+
+| Symptom | Likely cause | Action |
+| --- | --- | --- |
+| Plugin active but tool missing from sessions | tool registered under a disabled bundle row, or overlay disables that row | check the bundle row toggle and the host overlay list |
+| Agent-scoped listeners never fire | listener registered after the event fired, or facade identity changed by runtime restart | re-check with a fresh conversation turn; scoped dispatch filters by facade identity |
+| `session "... is not live in this store"` warnings | resolved historically (facade sessions are entered into the official store); if it reappears, a facade was created before the sessions service mounted | collect the log lines and the plugin id, then escalate |
+| Listener failures on `agent/pre-step` or `tools/execute` from official plugins | plugin bug (it threw inside its listener) | read the stack in `ai.log`; the host continues regardless; report to plugin author |
+| Plugin config changes not taking effect | volatile-only configs apply without restart; structural changes reload the plugin | use the plugin config panel, then re-verify Step 3 |
+| Bundle row cannot be toggled | row carries an expression-valued `disabled` (not a boolean) | expression rows are fail-loud by design; edit the patch file manually |
+
+## Step 5 — Enable/disable/remove
+
+- Toggle a bundle row: patch-file write-back (`disabled: true/false`) plus
+  hot reload; row config can be updated independently
+  (`plugins:setBundleRowConfig` RPC).
+- Remove a plugin through the panel (uninstall RPC); install dir and snapshot
+  entries are cleaned up. Built-in overlay-disabled rows are host decisions and
+  stay disabled.
+- Never hand-edit the install snapshot while the runtime is running.
+
+## Step 6 — Report
+
+Deliver: (1) what was installed/diagnosed, (2) the gate/fiber/runtime evidence
+verbatim, (3) actions taken, (4) remaining risks. If a surface key is genuinely
+missing, say so and stop — do not fabricate support, and do not propose
+disabling the gate.
+
+## Don'ts
+
+- Don't bypass the install gate or hand-edit activation snapshots.
+- Don't patch a plugin's `Config` schema or `peerDependencies`.
+- Don't count client-UI keys as missing (they are out of scope by design; see
+  `dsh-plugin-convert` for the exclusion list).
+- Don't treat listener warnings as host failures — they are contained by
+  design; correlate them to the owning plugin before reporting.
