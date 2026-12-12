@@ -267,4 +267,53 @@
 
 **宿主差距清单（至本轮）**：**归零**。全部官方 dsh.client 契约面（slot 五 kind/scope/store/inject/children/hoc/abdicate/Factory/dsh.client 五字段/combo/chunk/HMR-lite/rev/isolation script+style/包资产路由）均已同步，仅存的语义差异（realm 失败降级、资产缓存策略 no-store）均已记录于代码注释与本表。
 
+## 九、第六轮：harness 0.2.3-alpha.3 → 0.3.0-rc.1 前后端逻辑对比（2026-12-12）
+
+> 方式：拉取 deepseek-harness 源码仓至最新（`D:\code\dsh-src-tmp`，841f76d3c5 → bb6cdc3826），双子代理并行扫描前端半（client/web）与后端半（Host/node），主任务对照宿主实际消费面逐项裁决。区间内触达 packages/client 的提交 7656 个，结论以核心契约文件全文对比 + 定向 diff 为准。
+
+### 前端半差异（对照宿主已同步面）
+
+| # | 差异 | 上游变化 | 宿主影响裁决 |
+|---|---|---|---|
+| F1 | **provided 模块表 + ui-react 包**（高危链） | `DshClientModuleManifest` 新增 `provides?: Record<string, ClientModuleFactory>`（仅 immediately 行 entry 可带，非法携带拒绝整个注册）；新包 dsh-client-ui-react 以 provides 供给 react/jsx-runtime/react-dom/@tanstack/react-virtual；dsh-client-web seed React 全部移除（getStaticModules 只剩 cordis/zod/client-store） | **维持分叉（裁决）**：宿主 0.2.3 形态自供 React（dshModuleRegistry.sharedModules 宿主等价面），不消费官方 roster。何时翻案：宿主若切「官方 ui-react 行 roster」组合时必须实现 provides 表（assertMayProvide/provided Map/invalidate 按 ownerId） |
+| F2 | **session-panel 大改**（高危组） | 删 `conversation.session.panel.indicator` 槽；新增 5 个 activity keyed 槽（icon/item.status/item.details/item.content/item.actions）；新 cordis 服务 `sessionPanelActivities`（register {id,order,title,observe}，status 八态）；注入面 +hooks.island/watchIsland/watchActivityItems；PanelDetailsStatus{state?,label,time?} | **触发即修**：官方 ui-subagent/ui-jobs/ui-agent-team/sidechat 新版插件的 panel 全部迁到 activity API，`inject:['sessionPanelActivities']` 不满足即激活失败。宿主需：服务键目录加 `sessionPanelActivities`（L1/L2）+ 词表加 5 个 activity 槽 + shim 提供 observe 面 |
+| F3 | ui-chat 中危 | 新槽 `conversation.chat.user-actions`（list/session）；ChatNodeHookContext.hooks +`presentation` SlotHookFactory；删 `PresentationInjected` | 触发即修：宿主词表加 user-actions 槽；hookContext 复刻面补 presentation |
+| F4 | ui-layout 中危 | `AppFrameInjected.hooks` +`sidebarOccupied: HostObservable<boolean>`；布局宽度 localStorage 持久化 | 低适用（宿主 yuna 布局自有），词表可不动 |
+| F5 | ui-plugin-manager 中危 | 删 settings.section 的 Plugins 入口（官方提交 aadb3c2c97） | 宿主设置页插件入口自有，无影响 |
+| F6 | ui-renderer 稳定化 中危 | GuardedEntry/FactoryOutletBody/RootEntryOutlet 拆分；onEntryError 全改 useCallback 稳定引用；abdicate 语义不变（kind!=='chain'） | 宿主 PluginSlotOutlet 已自建（chain 选举 + abdicate），建议对齐回调稳定化经验：onCrash/elect 回调确保 useCallback，防错误边界不必要重挂 |
+| F7 | ui-conversation 低危 | `ConversationSnapshot` +`inheritedHistoryFolded?`；`isSurfaceEvent` 导入子路径迁移（/surface → /types） | 宿主 shim 不引用该子路径，无影响 |
+| F8 | cordis-client-runner slot-catalog 中危 | 快照 +activity.*/session-drop/ExecHost/IM connector/devices 等新目录行；删 Command/MarkdownDelegate/Message/Workspace/Git/旧 indicator 行 | 宿主 `cordis_inspect` 等价查询面的期望快照若对照官方目录需更新（非阻塞） |
+| F9 | 其余低危 | ui-directory-picker 新槽 2、ui-model-selection 控制器导入迁移、ui-message-feedback +inject sessions、ui-workspace +sessions-archived 事件、connection.followsBrowserNetwork、新包 ui-device-info、experimental 增删（app-cast/exec-host/im-connector/session-auto-resume 等） | 按需驱动：插件装上且激活失败时对照补 |
+
+**前端半结论**：宿主已同步面（slots 五 kind/scope、WebBoot wire、dsh.client 声明、asset 白名单、chunk 正则、HMR 帧、script-realm）在 rc.1 **全部零变化**——第五轮同步面依然有效。新增面集中在 provided 模块表（F1，宿主分叉不适用）与 session-panel activity 体系（F2，新版插件激活的硬前提）。
+
+### 后端半差异（对照宿主已实现面）
+
+| # | 差异 | 上游变化 | 宿主影响裁决 |
+|---|---|---|---|
+| B1 | agent-loop 破坏组（高危） | Config.agents → `never`（配置即校验失败）；AgentLoop 不再 implements AgentFactory（createAgent/resume 转 private，改 ctx.agents.setFactory(含 createFromData)）；static inject 新增 `sessionData` | **宿主无影响（裁决）**：宿主目录 `agentLoop` 为 L2（宿主自有轮次体系），官方 loop 不在宿主运行时激活；宿主未复刻 config.agents/createAgent 直调 |
+| B2 | dsh-session 不再提供服务（高危） | 「provides no service: the Session Store plugin provides ctx.sessions」；Session.create/fromRestore 等删除 → SessionConstructionOptions{mode}；`sessions.prepare(id, options)` → `prepare(data, {mode})`；SessionPreparation/foldSurface/SurfaceManager/validateSessionLog 迁出或更名；bundle base session row 改挂 dsh-session-store | **触发即修**：宿主目录 `sessions` 键标 L1 providedBy dsh-session——rc.1 起须改挂 `dsh-session-store`（新包 sessionData/sessionDataPersisted 同批入目录）；宿主若直用官方 Session 构造面需迁移 SessionConstructionOptions |
+| B3 | sessionData 新服务键（高危） | AgentLoop inject 新增 sessionData；core/session-data + session/session-data-persisted 新包；AgentRegistry 新增第三方法 `createFromData`；resume 的 interruptedTurnClosers 职责下沉 SessionDataService.open | 宿主自有轮次不激活 loop → 无即崩面；但**新装官方插件若 inject sessionData 将缺服务**——目录需加键（L2 桥接宿主会话存储） |
+| B4 | 工具 parent 形态（高危） | `ToolExecutionInput.parent`：ToolExecutionToken → `ToolCallParent{token, host}`；ToolDefinition +`host?`(bound/explicit/independent)/origin/resolveHost；新错误码 HOST_UNSUPPORTED/HOST_UNAVAILABLE；ToolsService.setHosts | **宿主无影响（裁决）**：宿主瀑布自建最小面（CordisToolExecuteExec：callId/name/arguments/signal/agent），不透传官方 exec.parent；官方工具包不在宿主激活树 |
+| B5 | cordis 4.2.0 emit 语义（高危） | listener 同步 throw 不再短路后续监听 → 全部执行后聚合抛 AggregateError；rejected promise 经 logger；serial/bail/waterfall 跳过已注销 hook | **宿主需核（唯一高危适用项）**：宿主 cordisEventBus/水falls 若依赖旧短路语义或未捕获 AggregateError 需适配；上游多包已随之改（permission-presets failureMessage、agent dispatch） |
+| B6 | 加载器（高危组） | `readPluginInventory(ctx)` → `(ctx, metaOf)` 第二参必填；PluginManager.listBundles +ListBundlesOptions 按名过滤；bundle rows 组合语义破坏性变化（1c3c02b9b6「从 bundle 选定的包加载行」app-boot profile/resolver 大改）；dsh.client +provides 字段校验 | 宿主 loader 自建（bundle rows 组合是宿主等价实现）→ 官方签名不适用；但 **rows 行来源语义变化需记录**：宿主按 0.2.3「bundle 包本身提供行」口径，rc.1 官方改为「从选定包提供」——宿主行清单与官方新行清单（session-data-persisted/working-directory-context 新 row、agent-loop row 删 agents config）对齐时以此为准 |
+| B7 | session origin +rewind（中危） | SessionOrigin 三值 +`'rewind'`；sqlite schema origin enum 同步；sessionProjections.snapshot deprecated → `getProjections(subject, keys)`（ProjectionSnapshot +error） | 宿主会话校验自有 → 无即崩面；宿主投影消费（若用官方 projection 包）需跟进 getProjections + error 字段 |
+| B8 | agent-instructions 中危 | pre-step 读取面不变（agent.inbox.nextStep/surface.nodes 门面仍有效）；新软依赖 execHosts/toolExecHosts/workingDirectory.host(session)；项目指令链跟随 host checkout；新文件 snapshot.ts | **宿主门面无变化（好）**——第三轮修复的 inbox/surface 契约在 rc.1 原样保留；exec-host 软依赖缺省回退本地行为（宿主未实现时旧行为仍工作） |
+| B9 | 环境包改名（高危→不适用） | experimental/environment(-local/-ssh/-ssh-config) 删除 → exec-host(-local/-ssh/-ssh-config)；cordis-host-runner api-catalog 删 `environments` 键加 `execHosts/toolExecHosts` 等 | 宿主目录本就无 `environments` 键 → 不适用；按需加 execHosts 系键 |
+| B10 | api 控制器 RPC 删除（高危→不适用） | session-controller 删 modelCatalog/canOpenWorkspacePath/openWorkspacePath/initializeDefaultModel 等 Remote 面 → desktopFiles（workspace-files）+ ModelController（settings-controller models namespace）；wire 错误码删 2 个 | 宿主以 chatRpc 等价提供（L2）→ 不适用；目录 providedBy 建议更新为新归属 |
+| B11 | 其余低危 | create_worktree 并入 enter_worktree；personaPrefix/Suffix 改 Volatile；agent-preset select 锁定条件改按投影状态 + 新投影键 agentPresetSelectable；sandbox-policy contextPolicy 按 host cwd；cua 系 new rows；sdk server 待核 | 按需驱动；宿主未复刻对应面 |
+
+### 裁决汇总（宿主行动清单）
+
+**无即崩面**（宿主未消费官方已删面）：B1/B4/B9/B10 均因宿主自有等价体系（自有轮次/自建瀑布/目录无 environments/chatRpc 等价）豁免；前端已同步面零变化。
+
+**建议跟进（非阻塞，按需驱动）**：
+1. `sessions` 服务键 L1 归属改 `dsh-session-store`（B2）+ 目录新增 `sessionData/sessionDataPersisted`（B3，官方新插件 inject 硬键）+ `sessionPanelActivities`（F2，新版面板插件硬键）；
+2. cordis emit AggregateError 聚合语义核对宿主事件总线/瀑布观察者（B5，唯一可能踩坑的高危适用项）；
+3. F2 activity 五槽 + F3 user-actions 槽进宿主词表（新版官方插件激活前提）；
+4. bundle rows 行清单对齐 rc.1（session row 改挂 session-store、新增 session-data-persisted/working-directory-context row）（B6）；
+5. PluginSlotOutlet 回调稳定化对齐（F6 经验）。
+
+**明确维持分叉**：F1 provided 模块表（宿主自供 React 形态）；何时翻案已记录触发条件。
+
 ### 原始触发条件（按需驱动，供后续新缺口参考）
