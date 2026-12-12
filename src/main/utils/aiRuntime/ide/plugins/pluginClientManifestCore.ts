@@ -12,6 +12,7 @@
  *   - 无 client 段或 entry 非法时返回 null（纯后端插件不参与 UI 挂载）
  */
 import { statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 /** 客户端声明（归一后） */
@@ -30,6 +31,12 @@ export interface PluginClientDeclaration {
   external?: string[];
   /** 官方 dsh.client.immediately：一阶段预取（bundle 引导层） */
   immediately?: boolean;
+  /**
+   * 官方 dsh.client.isolation（ClientIsolation）：'script' | 'style' | 'scriptandstyle'
+   * style 域 → 渲染层对该 bundle 的样式注入加 scoped 隔离；script 域宿主以告警降级
+   * （渲染层无独立 JS Realm，主页面求值是既有安全边界）
+   */
+  isolation?: 'script' | 'style' | 'scriptandstyle';
 }
 
 /**
@@ -91,12 +98,17 @@ export function parsePluginClientDeclaration(raw: unknown): PluginClientDeclarat
   const inject = normalizeStringList(record.inject);
   const external = normalizeStringList(record.external);
   const immediately = record.immediately === true;
+  // info 官方 dsh.client.isolation（U-isolation）：合法枚举才透传，非法值丢弃不抛错
+  const isolationRaw = record.isolation;
+  const isolationValid =
+    isolationRaw === 'script' || isolationRaw === 'style' || isolationRaw === 'scriptandstyle';
   return {
     entry,
     slots,
     ...(inject.length > 0 ? { inject } : {}),
     ...(external.length > 0 ? { external } : {}),
     ...(immediately ? { immediately } : {}),
+    ...(isolationValid ? { isolation: isolationRaw as PluginClientDeclaration['isolation'] } : {}),
   };
 }
 
@@ -127,11 +139,38 @@ function normalizeStringList(raw: unknown): string[] {
 }
 
 /**
+ * 计算插件工件内容修订号（官方 artifactRevision 语义）
+ *
+ * 官方 dsh-client-modules 的 rev = framedHash('plugin-artifact',
+ * [mtimeMs, ctimeMs, size])：sha1 按域分隔后截 12 位 hex。宿主对齐同一三元组
+ * 口径，文件任何可执行变化（内容/重建/大小）都会翻新 rev，驱动渲染层缓存失效。
+ *
+ * @param filePath 入口文件绝对路径
+ * @returns 12 位 hex 修订号；stat 失败为 undefined（URL 回退恒定键）
+ */
+export function computePluginArtifactRev(filePath: string): string | undefined {
+  try {
+    const stat = statSync(filePath);
+    const hash = createHash('sha1');
+    hash.update('plugin-artifact');
+    hash.update('\0');
+    const parts = [String(stat.mtimeMs), String(stat.ctimeMs), String(stat.size)];
+    for (const part of parts) {
+      hash.update(`${String(Buffer.byteLength(part))}:`);
+      hash.update(part);
+    }
+    return hash.digest('hex').slice(0, 12);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * 构造插件客户端源码分发地址
  *
- * rev 参数取入口文件 mtime（U6-lite 内容修订语义）：文件更新后 URL 变化，
- * 渲染层模块缓存按 URL 键自然失效（Blob 重求值），无需手动清缓存。
- * stat 失败（极端竞态）时省略 rev，回退恒定 URL（缓存命中语义不变）。
+ * rev 参数对齐官方 artifactRevision（mtime+ctime+size 的 sha1 截 12 hex，U6 全套）：
+ * 文件更新后 URL 变化，渲染层模块缓存按 URL 键自然失效（Blob 重求值），无需手动
+ * 清缓存；stat 失败（极端竞态）时省略 rev，回退恒定 URL（缓存命中语义不变）。
  *
  * @param params 基址、安装目录、入口与调用窗口 id
  * @returns http(s) 源码地址；参数不合法为 null
@@ -154,16 +193,8 @@ export function buildPluginClientEntryUrl(params: {
   if (!entry) {
     return null;
   }
-  // info rev = 入口文件 mtime（毫秒）：官方 client-modules rev/组合脚本语义的宿主 lite 版
-  let rev: string | undefined;
-  try {
-    const stat = statSync(path.join(params.installDir, entry));
-    if (Number.isFinite(stat.mtimeMs)) {
-      rev = String(Math.floor(stat.mtimeMs));
-    }
-  } catch {
-    // info stat 失败省略 rev（文件缺失/竞态），回退恒定 URL
-  }
+  // info rev = 官方 artifactRevision 等价（mtime+ctime+size sha1 截 12 hex；U6 全套）
+  const rev = computePluginArtifactRev(path.join(params.installDir, entry));
   const query = new URLSearchParams({
     installDir: params.installDir,
     path: entry,

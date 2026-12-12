@@ -41,6 +41,8 @@ export interface PluginClientEntryView {
   external?: string[];
   /** 官方 dsh.client.immediately 一阶段预取 */
   immediately?: boolean;
+  /** 官方 dsh.client.isolation（style 域 → 渲染层 scoped style；script 域宿主告警降级） */
+  isolation?: 'script' | 'style' | 'scriptandstyle';
 }
 
 /**
@@ -70,10 +72,11 @@ export function readPluginClientDeclaration(
         const dshDeclaration = parsePluginClientDeclaration({
           entry: typeof dshRecord.entry === 'string' ? dshRecord.entry : 'lib/client.js',
           slots: [],
-          // info 官方 dsh.client 四字段透传（inject/external/immediately；U7 消费）
+          // info 官方 dsh.client 字段透传（inject/external/immediately/isolation）
           ...(Array.isArray(dshRecord.inject) ? { inject: dshRecord.inject } : {}),
           ...(Array.isArray(dshRecord.external) ? { external: dshRecord.external } : {}),
           ...(dshRecord.immediately === true ? { immediately: true } : {}),
+          ...(typeof dshRecord.isolation === 'string' ? { isolation: dshRecord.isolation } : {}),
         });
         if (dshDeclaration) {
           return dshDeclaration;
@@ -104,10 +107,11 @@ export function readPluginClientDeclaration(
         return parsePluginClientDeclaration({
           entry: typeof dshRecord.entry === 'string' ? dshRecord.entry : 'lib/client.js',
           slots: [],
-          // info 官方 dsh.client 四字段透传（inject/external/immediately；U7 消费）
+          // info 官方 dsh.client 字段透传（inject/external/immediately/isolation）
           ...(Array.isArray(dshRecord.inject) ? { inject: dshRecord.inject } : {}),
           ...(Array.isArray(dshRecord.external) ? { external: dshRecord.external } : {}),
           ...(dshRecord.immediately === true ? { immediately: true } : {}),
+          ...(typeof dshRecord.isolation === 'string' ? { isolation: dshRecord.isolation } : {}),
         });
       }
     }
@@ -156,6 +160,8 @@ export function buildPluginClientEntryView(params: {
     ...(declaration.inject?.length ? { inject: declaration.inject } : {}),
     ...(declaration.external?.length ? { external: declaration.external } : {}),
     ...(declaration.immediately ? { immediately: true } : {}),
+    // info isolation 透传（U-isolation）：渲染层按 style 域做 scoped style
+    ...(declaration.isolation ? { isolation: declaration.isolation } : {}),
   };
 }
 
@@ -236,6 +242,8 @@ export function buildBundleRowClientEntries(params: {
       ...(declaration.inject?.length ? { inject: declaration.inject } : {}),
       ...(declaration.external?.length ? { external: declaration.external } : {}),
       ...(declaration.immediately ? { immediately: true } : {}),
+      // info isolation 透传（U-isolation）：渲染层按 style 域做 scoped style
+      ...(declaration.isolation ? { isolation: declaration.isolation } : {}),
     });
   }
   return entries;

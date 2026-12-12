@@ -8,6 +8,7 @@
  * require 解析顺序 = 宿主共享依赖 → 图内已求值模块 → 图内待求值模块（按需递归求值）。
  */
 import {
+  collectDshModuleStylesheets,
   installDshModuleLoader,
   evaluateDshModuleGraph,
   getDshPluginModule,
@@ -207,5 +208,137 @@ describe('dsh require 表', () => {
     const exports = getDshPluginModule('primitive-consumer') as Record<string, unknown>;
     // info 宿主等价实现（Proxy 占位组件面）不被空对象覆盖
     expect(exports.primitives).toBe(dshPrimitivesModule);
+  });
+});
+
+// ── 第五轮 U6 全套：chunk 注册 / 包内 chunk require / meta stylesheets / require.asset ──
+
+describe('chunk 注册与包内 require（U6 全套）', () => {
+  it('chunk 注册键为 <ownerId>/<fileName>，包内 ./client.<name>.js 可解析（官方 requireChunk）', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'big-pkg',
+      chunk: 'client.lang-c.js',
+      factory: () => ({ lang: 'c' }),
+    });
+    window.__ModuleLoader__!.load({
+      id: 'big-pkg',
+      factory: (require) => ({ c: require('./client.lang-c.js') }),
+    });
+    evaluateDshModuleGraph();
+    const entry = getDshPluginModule('big-pkg') as { c?: { lang?: string } };
+    expect(entry.c?.lang).toBe('c');
+  });
+
+  it('chunk 在入口物化前可被先求值模块按需解析（注册即达）', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'pkg-chunky',
+      chunk: 'client.part.js',
+      factory: () => ({ part: 7 }),
+    });
+    window.__ModuleLoader__!.load({
+      id: 'other',
+      factory: (require) => ({ borrowed: require('pkg-chunky/client.part.js') }),
+    });
+    evaluateDshModuleGraph();
+    const other = getDshPluginModule('other') as { borrowed?: { part?: number } };
+    expect(other.borrowed?.part).toBe(7);
+  });
+
+  it('未注册的 chunk 请求抛错（官方 "required chunk before it was registered"）', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'pkg-x',
+      factory: (require) => ({ missing: require('./client.absent.js') }),
+    });
+    const failures = evaluateDshModuleGraph();
+    expect(failures).toHaveLength(1);
+    expect(failures[0].reason).toContain('required chunk client.absent.js before it was registered');
+  });
+
+  it('非法 chunk 文件名注册抛错（官方 CLIENT_CHUNK_FILE 门禁）', () => {
+    installDshModuleLoader();
+    expect(() =>
+      window.__ModuleLoader__!.load({
+        id: 'pkg-y',
+        chunk: 'evil.js',
+        factory: () => ({}),
+      }),
+    ).toThrow('invalid package-local chunk');
+    expect(() =>
+      window.__ModuleLoader__!.load({
+        id: 'pkg-y',
+        chunk: 'client..js',
+        factory: () => ({}),
+      }),
+    ).toThrow('invalid package-local chunk');
+  });
+
+  it('非法 deps 描述注册抛错（官方 chunkFilesOf 门禁）', () => {
+    installDshModuleLoader();
+    expect(() =>
+      window.__ModuleLoader__!.load({
+        id: 'pkg-z',
+        chunk: 'client.a.js',
+        deps: ['./not-a-chunk.js'],
+        factory: () => ({}),
+      }),
+    ).toThrow('invalid chunk dependency');
+  });
+
+  it('require.asset 恒等返回引用（宿主无资产路由的官方契约等价）', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'asset-user',
+      factory: (require) => {
+        const typedRequire = require as { asset?: (reference: string) => string };
+        return { ref: typedRequire.asset?.('./logo.png') };
+      },
+    });
+    evaluateDshModuleGraph();
+    const exports = getDshPluginModule('asset-user') as { ref?: string };
+    expect(exports.ref).toBe('./logo.png');
+  });
+});
+
+describe('meta stylesheets 收集（U-isolation 输入面）', () => {
+  it('collectDshModuleStylesheets 产出 text() 延迟求值的样式', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'styled-pkg',
+      factory: () => ({}),
+      meta: () => ({
+        stylesheets: {
+          'src/client/app.css': { text: () => '.a { color: red; }' },
+        },
+      }),
+    });
+    evaluateDshModuleGraph();
+    const sheets = collectDshModuleStylesheets();
+    const mine = sheets.filter((sheet) => sheet.ownerId === 'styled-pkg');
+    expect(mine).toHaveLength(1);
+    expect(mine[0].path).toBe('src/client/app.css');
+    expect(mine[0].css).toBe('.a { color: red; }');
+  });
+
+  it('meta 本体求值失败只跳过该模块样式，不抛错', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'bad-meta',
+      factory: () => ({}),
+      meta: () => {
+        throw new Error('meta blew up');
+      },
+    });
+    evaluateDshModuleGraph();
+    expect(collectDshModuleStylesheets().filter((sheet) => sheet.ownerId === 'bad-meta')).toEqual([]);
+  });
+
+  it('无 meta 的模块不产出样式条目', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({ id: 'plain', factory: () => ({}) });
+    evaluateDshModuleGraph();
+    expect(collectDshModuleStylesheets().filter((sheet) => sheet.ownerId === 'plain')).toEqual([]);
   });
 });

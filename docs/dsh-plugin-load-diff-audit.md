@@ -212,6 +212,32 @@
 
 **验证**：定向测试全绿（pluginSlotsCore/pluginSlotAliasMap/dshContextShim/dshModuleRegistry/pluginSlotActivator/agentChatPanelSlots/pluginClientManifestCore）+ ESLint 清零；tsc 全量 OOM（宿主既有问题，按既有经验以 jest 定向替代）。
 
-**维持不实施**（同 §八 原裁决）：U6 HMR/chunk 全套（rev 轮询已覆盖热更场景）；isolation（宿主插件均为已安装信任源）。
+**维持不实施**（同 §八 原裁决）：~~U6 HMR/chunk 全套~~（2026-12-12 第五轮用户拍板补齐，见 §八·五）；~~isolation~~（同轮补齐 style 域）。
+
+### 八·五 第五轮：U6 全套 + isolation 补齐（2026-12-12 用户拍板「补齐吧」）
+
+> 官方语义源码取证：dsh-client-modules（combo/chunk/rev/invalidate）、dsh-client-hmr（stat 三元组轮询）、dsh-client-ui-renderer（scopeStylesheet/DocumentStyles）、dsh-package-manifest（ClientModuleMeta/DshClientModuleManifest）。
+
+**U6 全套（官方 combo/chunk/rev 语义的宿主等价）**：
+
+| 项 | 官方语义 | 宿主实施 | 落点 |
+|---|---|---|---|
+| rev 内容寻址 | artifactRevision = framedHash('plugin-artifact',[mtimeMs,ctimeMs,size]) sha1 截 12 hex | 同口径 computePluginArtifactRev；entryUrl rev 从 mtime 升级 | pluginClientManifestCore.ts |
+| combo 组合脚本 | GET /plugins/??pkg/client.js,...&rev=；prepareSource 剥 sourceMappingURL/sourceURL trailer + 分节 sourceURL 重标；全有全无 | GET /ide/plugin/combo?items=<base64url JSON>（寻址键+installDir+path），同 trailer 剥除 + 节头重标；响应头 X-Combo-Rev；复用 file 端点同款回环 Host/插件根/扩展名门禁 | pluginClientComboCore.ts（纯核心）+ nodeServer pluginClientCombo.ts + NodeIPCServerUrl.IdePluginCombo |
+| 渲染层 combo 消费 | combo 单请求注册全部 factory | prefetchViaCombo：≥2 入口时单请求拉取，按各入口单文件 URL 预写源码缓存（putPluginClientSource），激活层 loadPluginClientModule 命中不再往返；combo 失败回退逐个单文件链路 | usePluginClientSlots.ts、pluginClientLoader.ts |
+| chunk | load({id,chunk:'client.<name>.js',deps,factory}) 注册键 chunkId=<ownerId>/<fileName>；CLIENT_CHUNK_FILE 正则门禁 + deps 校验；require('./client.<name>.js') 经 makeRequire 闭包按 ownerId 解析（requireChunk） | 同口径：DshModuleLoadSpec 增 chunk/deps/meta；PendingFactoryEntry 携带 ownerId（chunk 内 ./ 请求同归包面）；makeDshRequire 附 require.asset（恒等返回，宿主无资产路由） | dshModuleRegistry.ts |
+| HMR | dsh-client-hmr：主进程 stat 轮询 mtime/ctime/size 三元组 → rebuilt(id,rev) → 浏览器 invalidate(id,rev) 后走单包 combo（ClientEntries.reload） | rev 轮询已覆盖（HMR-lite 既有面）：三元组哈希翻新 URL → 8s 快照对比 → 重装配；invalidate 等价 = 按新 URL 键重建缓存 | 既有 PluginSlotActivatorMount.tsx（无改动，rev 口径升级自动生效） |
+
+**isolation（U-isolation）**：
+
+| 项 | 官方语义 | 宿主实施 | 落点 |
+|---|---|---|---|
+| 声明 | dsh.client.isolation ∈ 'script'/'style'/'scriptandstyle'（parseClientIsolation 门禁） | parsePluginClientDeclaration 合法枚举透传、非法丢弃；dsh.client 段两处合成声明 + EntryView 三处组装点透传 | pluginClientManifestCore.ts、pluginClientRuntime.ts |
+| script 域 | 隔离行不进 combo batch，走独立 iframe Realm（PackageRealms） | 宿主以告警降级：渲染层无独立 JS Realm，主页面 Blob 求值是既有安全边界（声明面保留，不阻加载） | （无独立 Realm；语义记录于本表） |
+| style 域 | meta().stylesheets 延迟 text() 产出 → isolation.style 时 scopeStylesheet 包装 @scope ([data-plugin=<owner>]) to ([data-plugin]:not(<owner>)) → DocumentStyles 按 owner+path 键挂 <style> 并随模块图刷新 | 同口径：load({meta}) 登记延迟元数据；collectDshModuleStylesheets 收集；useDshDocumentStyles 按 style 隔离集合包装安装（data-dsh-style + data-plugin-owner 标注），图收缩自动回收 | dshModuleRegistry.ts、dshDocumentStyles.ts（新建）、PluginSlotActivatorMount.tsx 接线 |
+
+**验证**：定向测试全绿（pluginClientComboCore 8 例新增 / pluginClientManifestCore 32 例 / dshModuleRegistry 82 例含 chunk·meta·asset 新增 11 例 / pluginClientLoader 82 合并含预写 3 例新增 / dshClientActivator + goldenExternalPlugin 64 例合并）+ ESLint 清零（含测试文件 require→import 修正）。
+
+**仍未实施（官方有而宿主无，记录边界）**：iframe Script Realm（script 域完整隔离，宿主以单页面求值 + 信任源边界替代）；`/plugins/<pkg>/assets/<path>` 包资产路由（宿主 require.asset 恒等返回，插件资产暂无消费样本）；多 combo 分片（MAX_COMBO_URL_BYTES 3KB 分区——宿主 items 上限 24 条已覆盖现实规模）。
 
 ### 原始触发条件（按需驱动，供后续新缺口参考）

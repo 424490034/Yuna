@@ -1499,6 +1499,8 @@ export enum NodeIPCServerUrl {
   IdePluginRpc = '/ide/plugin/rpc',
   // info IDE 插件客户端 bundle 源码分发（渲染层 fetch → Blob → import）
   IdePluginFile = '/ide/plugin/file',
+  // info IDE 插件客户端组合脚本（U6 全套：多入口单请求 + 内容寻址 rev）
+  IdePluginCombo = '/ide/plugin/combo',
   // info IDE 自动更新 RPC（检查/下载/安装/状态）
   IdeUpdateRpc = '/ide/update/rpc',
   // info IDE 设置域扩展 RPC（模型发现/bot 工具/项目 agent 配置）

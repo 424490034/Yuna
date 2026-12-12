@@ -37,6 +37,8 @@ export interface PluginClientDescriptor {
   external?: string[];
   /** 官方 dsh.client.immediately 一阶段预取（本轮激活优先于常规序） */
   immediately?: boolean;
+  /** 官方 dsh.client.isolation（U-isolation：style 域样式 scoped 安装面） */
+  isolation?: 'script' | 'style' | 'scriptandstyle';
 }
 
 /** 激活结果 */

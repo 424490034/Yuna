@@ -10,11 +10,13 @@
  *   - HMR-lite（U6-lite）：周期轮询 getClientEntries，entryUrl 带 rev=mtime；
  *     文件更新后 URL 变化 → 与上次快照不一致 → 触发重新装配（激活层缓存按 URL 键自然失效）
  *   - 非平台环境（无 yunaShell）静默跳过
+ *   - U-isolation：style 隔离域插件包的样式经 dshDocumentStyles scoped 安装
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { getServePort } from '../../../config/setupAxios';
 import { usePluginClientSlots } from './usePluginClientSlots';
+import { useDshDocumentStyles } from './dshRuntime/dshDocumentStyles';
 
 /** rev 轮询周期（毫秒；HMR-lite 语义：文件更新到 UI 生效的最大延迟） */
 const REV_POLL_INTERVAL_MS = 8000;
@@ -27,6 +29,10 @@ export const PluginSlotActivatorMount = (): null => {
   const [revision, setRevision] = useState(0);
   /** 上次入口清单快照（pluginId → entryUrl；rev 变化检测用） */
   const lastSnapshotRef = useRef<Map<string, string>>(new Map());
+  // info U6 全套：装配产出 style 隔离插件集合（引用稳定，仅在集合内容变化时更新）
+  const { styleIsolatedOwners } = usePluginClientSlots({ shell, revision });
+  // info U-isolation：style 隔离样式 scoped 安装（跟随模块图变化刷新）
+  useDshDocumentStyles(styleIsolatedOwners);
 
   useEffect(() => {
     if (!shell) {
@@ -41,8 +47,8 @@ export const PluginSlotActivatorMount = (): null => {
     };
   }, [shell]);
 
-  // info HMR-lite（U6-lite）：轮询对比 entryUrl（含 rev=mtime），变化即重装配。
-  //      主进程 buildPluginClientEntryUrl 按 mtime 出 rev；文件更新 → URL 变 → 快照失配
+  // info HMR-lite（U6-lite）：轮询对比 entryUrl（含 rev=artifactRevision），变化即重装配。
+  //      主进程按 mtime+ctime+size 三元组哈希出 rev（官方 artifactRevision 口径）；文件更新 → URL 变 → 快照失配
   useEffect(() => {
     if (!shell) {
       return;

@@ -4,6 +4,9 @@
 /**
  * pluginClientManifestCore 用例：client 段解析、路径安全、源码地址构造。
  */
+import os from 'os';
+import path from 'path';
+import fs from 'fs';
 import {
   buildPluginClientEntryUrl,
   parsePluginClientDeclaration,
@@ -99,10 +102,7 @@ describe('buildPluginClientEntryUrl', () => {
     expect(declaration?.immediately).toBeUndefined();
   });
 
-  it('入口文件存在时 URL 带 rev=mtime（U6-lite），不存在时省略', () => {
-    const os = require('os') as typeof import('os');
-    const path = require('path') as typeof import('path');
-    const fs = require('fs') as typeof import('fs');
+  it('入口文件存在时 URL 带 rev=artifactRevision（12 位 hex），不存在时省略', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-client-url-'));
     const entryPath = path.join(dir, 'client.js');
     fs.writeFileSync(entryPath, '// demo');
@@ -111,8 +111,8 @@ describe('buildPluginClientEntryUrl', () => {
       installDir: dir,
       entry: 'client.js',
     });
-    const stat = fs.statSync(entryPath);
-    expect(url).toContain(`rev=${String(Math.floor(stat.mtimeMs))}`);
+    // info U6 全套：rev = mtime+ctime+size 三元组 framedHash（官方 artifactRevision 口径）
+    expect(url).toMatch(/rev=[0-9a-f]{12}$/);
     // info 不存在的文件 stat 失败省略 rev，回退恒定 URL
     const missing = buildPluginClientEntryUrl({
       baseUrl: 'http://127.0.0.1:14520',
@@ -121,5 +121,14 @@ describe('buildPluginClientEntryUrl', () => {
     });
     expect(missing).not.toContain('rev=');
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('isolation 声明解析：合法枚举透传，非法值丢弃', () => {
+    expect(parsePluginClientDeclaration({ entry: 'lib/client.js', isolation: 'style' })?.isolation).toBe('style');
+    expect(
+      parsePluginClientDeclaration({ entry: 'lib/client.js', isolation: 'scriptandstyle' })?.isolation,
+    ).toBe('scriptandstyle');
+    expect(parsePluginClientDeclaration({ entry: 'lib/client.js', isolation: 'bogus' })?.isolation).toBeUndefined();
+    expect(parsePluginClientDeclaration({ entry: 'lib/client.js' })?.isolation).toBeUndefined();
   });
 });

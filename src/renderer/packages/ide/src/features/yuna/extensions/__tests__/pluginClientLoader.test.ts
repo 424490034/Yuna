@@ -6,9 +6,11 @@
  */
 import {
   clearPluginClientCache,
+  configurePluginClientModuleEvaluator,
   configurePluginClientSourceFetcher,
   isLoadablePluginClientUrl,
   loadPluginClientModule,
+  putPluginClientSource,
 } from '../pluginClientLoader';
 
 /** 默认导出桩（动态 import 结果） */
@@ -90,5 +92,39 @@ describe('缓存行为', () => {
   it('mockExports 结构可被识别为客户端模块形状', () => {
     expect(Array.isArray(mockExports.slots)).toBe(true);
     expect(typeof mockExports.activate).toBe('function');
+  });
+});
+
+describe('putPluginClientSource（U6 全套 combo 预写分发）', () => {
+  it('预写源码后加载跳过 fetch、直接求值', async () => {
+    const fetcher = jest.fn(async () => 'should-not-be-fetched');
+    configurePluginClientSourceFetcher(fetcher);
+    const evaluator = jest.fn(async (source: string) => ({ fromSource: source }));
+    configurePluginClientModuleEvaluator(evaluator);
+    putPluginClientSource('https://example.com/combo-entry.js', 'COMBO_BODY();');
+    const result = await loadPluginClientModule('https://example.com/combo-entry.js');
+    expect(result.ok).toBe(true);
+    expect((result.module as { fromSource?: string }).fromSource).toBe('COMBO_BODY();');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('非法 URL 预写被忽略', async () => {
+    const fetcher = jest.fn(async () => 'x');
+    configurePluginClientSourceFetcher(fetcher);
+    putPluginClientSource('file:///etc/passwd', 'evil');
+    const result = await loadPluginClientModule('file:///etc/passwd');
+    expect(result.ok).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('clearPluginClientCache 连带清预写源码', async () => {
+    const fetcher = jest.fn(async () => 'fetched();');
+    configurePluginClientSourceFetcher(fetcher);
+    configurePluginClientModuleEvaluator(async (source) => ({ fromSource: source }));
+    putPluginClientSource('https://example.com/wipe.js', 'prefetched();');
+    clearPluginClientCache('https://example.com/wipe.js');
+    const result = await loadPluginClientModule('https://example.com/wipe.js');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect((result.module as { fromSource?: string }).fromSource).toBe('fetched();');
   });
 });
