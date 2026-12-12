@@ -45,6 +45,12 @@ import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge
 import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
 import { composeBundleRows } from './cordisBundleOverlay';
 import { mountBundleRows } from './cordisBundleMount';
+import {
+  currentDshSessionThreadId,
+  getDshAgentFacade,
+  hasAgentScopedListeners,
+  readAgentScopedListeners,
+} from './dshSessionCompat';
 
 /** 宿主服务挂载选项 */
 export interface MountDshHostServicesOptions {
@@ -738,6 +744,8 @@ export function ensureSettingsRegisterCompat(ctx: Context): void {
   settings.register = (namespace: unknown, schema: unknown): unknown => {
     const ns = typeof namespace === 'string' ? namespace : String(namespace);
     const file = path.join(resolveDataHome(), 'plugin-settings', `${ns}.json`);
+    /** watch 订阅者（官方语义：值变更时逐个通知） */
+    const watchers = new Set<(value: unknown) => unknown>();
     let values: Record<string, unknown>;
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
@@ -767,6 +775,7 @@ export function ensureSettingsRegisterCompat(ctx: Context): void {
         if (typeof schema === 'function') {
           (schema as (value: unknown) => unknown)(next);
         }
+        const previous = values;
         values = next;
         try {
           fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -778,7 +787,34 @@ export function ensureSettingsRegisterCompat(ctx: Context): void {
             }`,
           );
         }
+        // info 官方语义：值变更后通知 watch 订阅者（监听器异常吞掉，不影响其余订阅者）
+        if (next !== previous) {
+          for (const listener of [...watchers]) {
+            try {
+              const returned = listener(parse({ ...values }));
+              if (returned && typeof (returned as Promise<unknown>).then === 'function') {
+                (returned as Promise<unknown>).catch(() => undefined);
+              }
+            } catch (error) {
+              aiLogger.warn(
+                `[cordis] settings 命名空间 "${ns}" watch 监听器失败: ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+              );
+            }
+          }
+        }
         return parse({ ...values });
+      },
+      // info 官方语义：注册 watch 回调，返回取消订阅函数；登记的 namespace 变更时收到新值
+      watch: (listener: unknown): (() => void) => {
+        if (typeof listener !== 'function') {
+          return () => undefined;
+        }
+        watchers.add(listener as (value: unknown) => unknown);
+        return () => {
+          watchers.delete(listener as (value: unknown) => unknown);
+        };
       },
     };
   };
@@ -953,6 +989,11 @@ export function listSessionProjectionKeys(): string[] {
  * 只取插件贡献的段落：宿主的身份、人格与运行时上下文由 IDE 自有体系提供，
  * 因此服务以「不注入内建身份段」配置构造，装配结果里只有插件注册的段落。
  *
+ * 官方语义补齐：`system-prompt/assemble` 是 waterfall（插件监听器可改写 assembly）。
+ * 官方服务内部已对根级监听器派发；这里再把结果转发给 agent 作用域监听器
+ * （插件经 `agent.ctx.on('system-prompt/assemble', ...)` 注册，如 mnemon 的
+ * 记忆视图引导），按当前会话门面过滤，改写后的 sections 反映回宿主消费结果。
+ *
  * @returns 段落文本数组（按 order 升序）；服务未挂载或装配失败时为空
  */
 export async function readPluginPromptSections(): Promise<string[]> {
@@ -962,8 +1003,38 @@ export async function readPluginPromptSections(): Promise<string[]> {
   }
   try {
     const assembly = (await service.assemble()) as {
-      sections?: Array<{ name?: string; text?: string }>;
+      sections?: Array<{ name?: string; text?: string; order?: number }>;
+      contexts?: unknown[];
+      variables?: unknown;
     };
+    // info agent 作用域监听器转发：当前会话门面匹配的监听器可改写 sections
+    const threadId = currentDshSessionThreadId();
+    if (threadId && hasAgentScopedListeners('system-prompt/assemble')) {
+      const facade = getDshAgentFacade(threadId, null);
+      const payload = { ...assembly, context: { agent: facade } };
+      for (const entry of readAgentScopedListeners('system-prompt/assemble')) {
+        if (entry.facade !== facade) {
+          continue;
+        }
+        try {
+          const returned = entry.listener(payload, payload.context, async () => payload);
+          const awaited =
+            returned && typeof (returned as Promise<unknown>).then === 'function'
+              ? await returned
+              : returned;
+          if (awaited && typeof awaited === 'object' && Array.isArray((awaited as { sections?: unknown }).sections)) {
+            payload.sections = (awaited as { sections: Array<{ name?: string; text?: string }> }).sections;
+          }
+        } catch (error) {
+          aiLogger.warn(
+            `[cordis] system-prompt/assemble agent listener failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+      assembly.sections = payload.sections;
+    }
     const sections = Array.isArray(assembly.sections) ? assembly.sections : [];
     return sections
       .map((section) => (typeof section.text === 'string' ? section.text.trim() : ''))

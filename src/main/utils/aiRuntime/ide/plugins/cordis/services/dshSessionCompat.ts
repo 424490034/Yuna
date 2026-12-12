@@ -74,6 +74,11 @@ export function runWithDshSessionScope<T>(
 }
 
 /** 读取当前会话线程 id（ALS 优先，全局 resolver 兜底） */
+export function currentDshSessionThreadId(): string | null {
+  return currentSessionThreadId();
+}
+
+/** 读取当前会话线程 id（模块内部用） */
 function currentSessionThreadId(): string | null {
   const stored = execScope.getStore();
   if (stored) {
@@ -243,6 +248,38 @@ export interface DshAgentFacade extends Record<string, unknown> {
 /** 稳定代理门面缓存（threadId → facade；插件用 WeakMap/`===` 做身份比较） */
 const agentFacades = new Map<string, DshAgentFacade>();
 
+/** agent 作用域事件监听器（facade 侧注册的一条监听） */
+interface AgentScopedListener {
+  /** 所属代理门面（派发按此过滤） */
+  facade: DshAgentFacade;
+  /** 插件监听器 */
+  listener: (...args: unknown[]) => unknown;
+}
+
+/** agent 作用域事件注册表（事件名 → 监听器列表；派发侧按 facade 过滤） */
+const agentScopedListeners = new Map<string, AgentScopedListener[]>();
+
+/**
+ * 取某事件名的 agent 作用域监听器（只读快照）
+ *
+ * @param name 事件名
+ * @returns 监听器数组（可能为空）
+ */
+export function readAgentScopedListeners(name: string): readonly AgentScopedListener[] {
+  return agentScopedListeners.get(name) ?? [];
+}
+
+/**
+ * 判断某事件是否存在 agent 作用域监听器（派发侧零开销判定用）
+ *
+ * @param name 事件名
+ * @returns 是否有监听
+ */
+export function hasAgentScopedListeners(name: string): boolean {
+  const list = agentScopedListeners.get(name);
+  return Array.isArray(list) && list.length > 0;
+}
+
 /**
  * 新建代理门面（内部只建一次，对外经 getDshAgentFacade 复用）
  *
@@ -253,7 +290,7 @@ const agentFacades = new Map<string, DshAgentFacade>();
 function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFacade {
   /** 本代理注册的清理回调（effect 语义：dispose 时统一执行） */
   const disposers = new Set<() => void>();
-  return {
+  const facade: DshAgentFacade = {
     id: threadId,
     session: {
       // info 官方 Session 带 id：插件常以 session.id 登记/比对（缺失会传成 "undefined"）
@@ -321,11 +358,43 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
         };
       },
       /**
-       * 代理作用域事件注册（宿主暂无独立 agent scope，返回可用的 no-op 取消函数）
+       * 代理作用域事件注册（官方 `Scoped<Agent>` 语义：派发时按本 agent 过滤）
        *
+       * 本实现把监听器登记进 agent 作用域注册表；根上下文派发侧（cordisEventBus）
+       * 在真实事件发生时转发给匹配 facade 的监听器。dispose（门面销毁）随 effect 语义回收。
+       *
+       * @param name 事件名
+       * @param listener 插件监听器
        * @returns 取消注册函数
        */
-      on: (): (() => void) => () => undefined,
+      on: (name: string, listener: (...args: unknown[]) => unknown): (() => void) => {
+        if (typeof name !== 'string' || typeof listener !== 'function') {
+          return () => undefined;
+        }
+        const self = facade;
+        const entry: AgentScopedListener = { facade: self, listener };
+        const list = agentScopedListeners.get(name) ?? [];
+        list.push(entry);
+        agentScopedListeners.set(name, list);
+        let removed = false;
+        return () => {
+          if (removed) {
+            return;
+          }
+          removed = true;
+          const current = agentScopedListeners.get(name);
+          if (!current) {
+            return;
+          }
+          const index = current.indexOf(entry);
+          if (index >= 0) {
+            current.splice(index, 1);
+          }
+          if (current.length === 0) {
+            agentScopedListeners.delete(name);
+          }
+        };
+      },
       /**
        * cordis 服务读取（未挂载的服务按 undefined 返回）
        *
@@ -333,15 +402,25 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
        */
       get: (): undefined => undefined,
       logger: aiLogger,
-      /** 清理回调集合（dispose 时由宿主统一执行） */
+      /** 清理回调集合（dispose 时由宿主统一执行；agent 作用域监听一并回收） */
       dispose: (): void => {
         for (const disposer of [...disposers].reverse()) {
           disposer();
         }
         disposers.clear();
+        // info 官方 scope 语义：agent 销毁时其作用域监听全部失效
+        for (const [name, list] of [...agentScopedListeners]) {
+          const remaining = list.filter((entry) => entry.facade !== facade);
+          if (remaining.length === 0) {
+            agentScopedListeners.delete(name);
+          } else {
+            agentScopedListeners.set(name, remaining);
+          }
+        }
       },
     },
   };
+  return facade;
 }
 
 /**
@@ -401,7 +480,19 @@ export function disposeDshAgentFacade(threadId: string): void {
  * 清空全部代理门面（插件运行时重启时调用，避免把旧门面发给新运行时）
  */
 export function resetDshAgentFacades(): void {
+  for (const facade of agentFacades.values()) {
+    const dispose = (facade.ctx as { dispose?: () => void } | undefined)?.dispose;
+    if (typeof dispose === 'function') {
+      try {
+        dispose();
+      } catch {
+        // info 插件清理缺陷不影响重置
+      }
+    }
+  }
   agentFacades.clear();
+  // info dispose 已逐门面回收监听；此处兜底清空注册表（防止外层直接改表导致残留）
+  agentScopedListeners.clear();
 }
 
 /**

@@ -481,6 +481,7 @@ import {
   emitCordisAgentError,
   emitCordisAgentLifecycle,
   emitCordisAgentPreStep,
+  emitCordisAgentRequestError,
   emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
   emitCordisToolResult,
@@ -28955,6 +28956,29 @@ export async function runIdeChatTurn(
         /* 记账失败静默 */
       }
       return;
+    }
+    // info 插件事件：模型请求失败 → `agent/request-error` 瀑布（插件可认领重试）。
+    // info 认领时跳过宿主恢复链（断流自愈/溢出恢复/回退链均不进入），原样上抛由上层重试。
+    // info 无监听器时零开销（waterfall 无监听返回 false），不影响宿主恢复语义。
+    if (!controller.signal.aborted) {
+      const pluginClaimedRetry = await emitCordisAgentRequestError({
+        threadId,
+        ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+        turn: cordisTurnCounters.get(threadId) ?? 0,
+        step: cordisTurnSteps.get(threadId) ?? 0,
+        provider: resolution.config.providerKey ?? '',
+        failure: {
+          message: err instanceof Error ? err.message : String(err),
+          ...(err instanceof Error && err.name ? { name: err.name } : {}),
+        },
+        signal: controller.signal,
+      });
+      if (pluginClaimedRetry) {
+        aiLogger.info(
+          `[ide-agent] 插件认领请求错误重试: thread=${threadId} step=${cordisTurnSteps.get(threadId) ?? 0}`,
+        );
+        throw err;
+      }
     }
     // info 媒体型载荷拒绝死路：图片数量/尺寸超限是 provider 硬性媒体预算，
     // info 压缩上下文无法提高该上限，进溢出恢复链必然无效空转——跳过恢复直接终态收尾

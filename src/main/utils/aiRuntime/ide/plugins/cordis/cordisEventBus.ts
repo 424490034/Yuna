@@ -14,8 +14,11 @@
 import { aiLogger } from '../../../../logger';
 import { getRootCtx } from './cordisRuntime';
 import {
+  hasAgentScopedListeners,
+  readAgentScopedListeners,
   getDshAgentFacade,
   setDshAgentFacadeStatus,
+  type DshAgentFacade,
   type DshAgentStatus,
 } from './services/dshSessionCompat';
 
@@ -106,21 +109,82 @@ export function shouldEmitCordisEvent(name: string): boolean {
 }
 
 /**
+ * 从事件载荷中提取 agent 门面（第一个参数携带 agent：`{ agent, ... }`）
+ *
+ * 官方契约：`agent/*` 事件载荷经 `agentEvents.fused` 注入 `agent`；
+ * `tools/*` 事件 exec 即首参（`tools/result` 派发 `[exec, result]`）且
+ * exec 契约要求 `exec.agent` 存在——两类事件统一从首参提取。
+ *
+ * @param args 事件参数
+ * @returns 匹配的门面；载荷不带 agent 时 undefined
+ */
+function readPayloadFacade(args: unknown[]): DshAgentFacade | undefined {
+  const first = args[0] as { agent?: unknown } | undefined;
+  if (!first || typeof first !== 'object') {
+    return undefined;
+  }
+  const agent = first.agent;
+  return agent && typeof agent === 'object' && typeof (agent as { id?: unknown }).id === 'string'
+    ? (agent as DshAgentFacade)
+    : undefined;
+}
+
+/**
+ * 转发事件给 agent 作用域监听器（官方 `Scoped<Agent>` 派发语义）
+ *
+ * 匹配规则：载荷携带的门面与监听器登记的门面同一实例才投递；
+ * 监听器异常吞掉并记录（与根级监听器一致），绝不影响其他监听器与宿主流程。
+ * 支持 async 监听器：返回 promise 挂 no-op catch（与官方 parallel 语义等价的容错面）。
+ *
+ * @param name 事件名
+ * @param args 事件参数
+ */
+function dispatchToAgentScopedListeners(name: string, args: unknown[]): void {
+  if (!hasAgentScopedListeners(name)) {
+    return;
+  }
+  const facade = readPayloadFacade(args);
+  if (!facade) {
+    return;
+  }
+  for (const entry of readAgentScopedListeners(name)) {
+    if (entry.facade !== facade) {
+      continue;
+    }
+    try {
+      const returned = entry.listener(...args);
+      if (returned && typeof (returned as Promise<unknown>).then === 'function') {
+        // info async 监听器异常不冒泡：挂 no-op catch 防未处理 rejection
+        (returned as Promise<unknown>).catch((error: unknown) => {
+          logListenerFailure(name, error);
+        });
+      }
+    } catch (error) {
+      logListenerFailure(name, error);
+    }
+  }
+}
+
+/**
  * 同步派发 cordis 事件（无运行时/无监听器零开销；监听器异常吞掉）
+ *
+ * 说明：根级监听器经 ctx.emit 派发；agent 作用域监听器（插件经 `agent.ctx.on`
+ * 注册）按官方 Scoped 语义按门面过滤后转发。
  *
  * @param name 事件名
  * @param args 事件参数
  */
 export function emitCordisEvent(name: string, ...args: unknown[]): void {
   const ctx = readCtx();
-  if (!ctx || !hasListeners(ctx, name)) {
-    return;
+  if (ctx && hasListeners(ctx, name)) {
+    try {
+      ctx.emit(name, ...args);
+    } catch (error) {
+      logListenerFailure(name, error);
+    }
   }
-  try {
-    ctx.emit(name, ...args);
-  } catch (error) {
-    logListenerFailure(name, error);
-  }
+  // info agent/* 载荷第一位携带 agent；tools/* 事件 exec 即首参（官方 [exec, result]）
+  dispatchToAgentScopedListeners(name, args);
 }
 
 /**
@@ -131,14 +195,14 @@ export function emitCordisEvent(name: string, ...args: unknown[]): void {
  */
 export async function parallelCordisEvent(name: string, ...args: unknown[]): Promise<void> {
   const ctx = readCtx();
-  if (!ctx || !hasListeners(ctx, name)) {
-    return;
+  if (ctx && hasListeners(ctx, name)) {
+    try {
+      await ctx.parallel(name, ...args);
+    } catch (error) {
+      logListenerFailure(name, error);
+    }
   }
-  try {
-    await ctx.parallel(name, ...args);
-  } catch (error) {
-    logListenerFailure(name, error);
-  }
+  dispatchToAgentScopedListeners(name, args);
 }
 
 /**
@@ -150,33 +214,84 @@ export async function parallelCordisEvent(name: string, ...args: unknown[]): Pro
  */
 export async function serialCordisEvent(name: string, ...args: unknown[]): Promise<unknown> {
   const ctx = readCtx();
-  if (!ctx || !hasListeners(ctx, name)) {
-    return undefined;
+  let result: unknown;
+  if (ctx && hasListeners(ctx, name)) {
+    try {
+      result = await ctx.serial(name, ...args);
+    } catch (error) {
+      logListenerFailure(name, error);
+      return undefined;
+    }
   }
-  try {
-    return await ctx.serial(name, ...args);
-  } catch (error) {
-    logListenerFailure(name, error);
-    return undefined;
-  }
+  dispatchToAgentScopedListeners(name, args);
+  return result;
 }
 
 /**
  * 瀑布派发 cordis 事件（无运行时/无监听器返回 undefined；监听器异常吞掉）
  *
  * 说明：末位参数须由调用方传入终止续延（`next`），监听器通过它取默认决策。
+ * agent 作用域监听器以「包裹根级监听器」的顺序参与瀑布：外层为 agent-scoped
+ * （与官方 prepend 语义一致，监听器可短路或改写后再进根级链）。
  *
  * @param name 事件名
  * @param args 事件参数（末位为终止续延）
  * @returns 决策值；无监听或异常时 undefined
  */
 export async function waterfallCordisEvent(name: string, ...args: unknown[]): Promise<unknown> {
+  const facade = readPayloadFacade(args);
+  const scopedListeners = facade
+    ? [...readAgentScopedListeners(name)].filter((entry) => entry.facade === facade)
+    : [];
   const ctx = readCtx();
-  if (!ctx || !hasListeners(ctx, name)) {
+  const hasRoot = Boolean(ctx && hasListeners(ctx, name));
+  if (!hasRoot && scopedListeners.length === 0) {
     return undefined;
   }
+  // info 组装派发链：最内层为根 ctx waterfall（或直接调用终止续延）
+  const terminalNext = args[args.length - 1] as (() => unknown) | undefined;
+  const rootNext = hasRoot && ctx
+    ? (): unknown => {
+        const waterfallArgs = [...args];
+        if (typeof terminalNext === 'function') {
+          waterfallArgs[waterfallArgs.length - 1] = terminalNext;
+        }
+        try {
+          return ctx.waterfall(name, ...waterfallArgs);
+        } catch (error) {
+          logListenerFailure(name, error);
+          return undefined;
+        }
+      }
+    : (terminalNext as (() => unknown) | undefined);
+  if (!rootNext) {
+    return undefined;
+  }
+  // info agent-scoped 外层包裹：从最外监听器向内，每层收到 (...args, next)
+  const chain = scopedListeners.reduceRight<(extraArgs: unknown[]) => unknown>(
+    (inner, entry) =>
+      (...extraArgs: unknown[]) => {
+        try {
+          const returned = entry.listener(...extraArgs, inner);
+          if (returned && typeof (returned as Promise<unknown>).then === 'function') {
+            return (returned as Promise<unknown>).catch((error: unknown) => {
+              logListenerFailure(name, error);
+              return inner(...extraArgs);
+            });
+          }
+          return returned;
+        } catch (error) {
+          // info 监听器缺陷不阻断瀑布：跳过该层继续内层
+          logListenerFailure(name, error);
+          return inner(...extraArgs);
+        }
+      },
+    rootNext,
+  );
   try {
-    return await ctx.waterfall(name, ...args);
+    // info 去掉末位 next（由链路接管），从最外层发起
+    const dispatchArgs = args.slice(0, -1);
+    return await chain(dispatchArgs);
   } catch (error) {
     logListenerFailure(name, error);
     return undefined;
@@ -213,35 +328,39 @@ export function emitCordisAgentLifecycle(
 ): void {
   const eventName =
     phase === 'created' ? 'agent/created' : phase === 'disposed' ? 'agent/disposed' : 'agent/status';
-  if (!shouldEmitCordisEvent(eventName)) {
-    return;
-  }
-  const ctx = readCtx();
-  if (!ctx) {
+  // info 根级无监听但 agent 作用域有监听时仍需派发（scoped 监听器独立可达）
+  if (!shouldEmitCordisEvent(eventName) && !hasAgentScopedListeners(eventName)) {
     return;
   }
   // info agent 一律取稳定门面：事件载荷与 exec.agent 中的对象身份一致
   const agent = getDshAgentFacade(payload.agentId, payload.cwd ?? null);
-  try {
-    if (phase === 'disposed') {
-      ctx.emit(eventName, { agent });
-      return;
-    }
-    if (phase === 'created') {
+  if (phase === 'disposed') {
+    emitCordisEvent(eventName, { agent });
+    return;
+  }
+  if (phase === 'created') {
+    // info created 走 serial：同步监听器失败可否决发布（官方语义）
+    const ctx = readCtx();
+    const payloadArg = { agent, source: payload.source ?? 'startup' };
+    if (ctx) {
       void ctx
-        .serial(eventName, { agent, source: payload.source ?? 'startup' })
+        .serial(eventName, payloadArg)
         .catch((error: unknown) => {
           logListenerFailure(eventName, error);
+        })
+        .finally(() => {
+          // info serial 只走根级链：agent-scoped 监听器按 emit 语义补发
+          dispatchToAgentScopedListeners(eventName, [payloadArg], 0);
         });
       return;
     }
-    const status = payload.status ?? 'idle';
-    // info 门面状态与事件载荷同步，插件读 agent.status 与监听 status 事件结论一致
-    setDshAgentFacadeStatus(payload.agentId, status);
-    ctx.emit(eventName, { agent, status });
-  } catch (error) {
-    logListenerFailure(eventName, error);
+    dispatchToAgentScopedListeners(eventName, [payloadArg], 0);
+    return;
   }
+  const status = payload.status ?? 'idle';
+  // info 门面状态与事件载荷同步，插件读 agent.status 与监听 status 事件结论一致
+  setDshAgentFacadeStatus(payload.agentId, status);
+  emitCordisEvent(eventName, { agent, status });
 }
 
 /** 代理 pre-step 决策（官方形状） */
@@ -417,10 +536,12 @@ export function emitCordisAssistantStream(params: {
   kind: CordisAssistantStreamKind;
   text?: string;
 }): void {
-  if (!shouldEmitCordisEvent('agent/assistant-stream')) {
+  if (!shouldEmitCordisEvent('agent/assistant-stream') && !hasAgentScopedListeners('agent/assistant-stream')) {
     return;
   }
   emitCordisEvent('agent/assistant-stream', {
+    // info 官方 fused(payload) 向所有 agent/* 载荷注入 agent：scoped 监听器按此过滤
+    agent: getDshAgentFacade(params.threadId, null),
     agentId: params.threadId,
     kind: params.kind,
     ...(params.text !== undefined ? { text: params.text } : {}),
@@ -447,7 +568,7 @@ export function emitCordisToolResult(params: {
   summary?: string;
   value?: unknown;
 }): void {
-  if (!shouldEmitCordisEvent('tools/result')) {
+  if (!shouldEmitCordisEvent('tools/result') && !hasAgentScopedListeners('tools/result')) {
     return;
   }
   emitCordisEvent(

@@ -57,14 +57,30 @@
 
 ## 三、修复建议顺序
 
-1. **#2 request-error 接线**（半天级：一处调用点 + 参数快照现成）
-2. **#1 scope 过滤**（核心工程：宿主事件派发带 thisArg carrier + hook.filter 匹配 agent 门面；收益是 mnemon/subagent per-agent 语义真正生效）
-3. **#6 system-prompt/assemble 事件化**（把服务层 assemble 改为经事件 waterfall 派发，插件监听器即可生效；与 #1 同框架）
-4. **#4 settings.watch 补齐**（垫片加订阅通知）
-5. **#5 子行 config 热更**（读 configEditor.edit 链路扩展到子行）
-6. **#3 逐行评估 tool-\* 恢复**（需要产品决策：哪些官方工具面该回来）
+（2026-12-12 全量同步后更新：1-5 已实施，见 §五）
 
 ## 四、验证锚点（修复后必验）
 
 - bench 实机：mnemon 空闲复盘（依赖 agent-scoped pre-step）、subagent structured_output（依赖 tools/result agent-scoped）、goal-round driver（已清零项回归）
 - 日志锚点：`[cordis] event ... listener failed` 应保持零增长；`session "..." is not live in this store` 是遗留项（见对话记录），scope 过滤落地后预期一并消失大半
+
+## 五、全量同步实施记录（2026-12-12）
+
+| # | 差异 | 实施方式 | 关键落点 |
+|---|---|---|---|
+| 1 | 事件 scope 过滤 | agent 门面 `ctx.on` 真实注册进 agent 作用域注册表；根 ctx 派发函数（emit/parallel/serial/waterfall）按载荷中的 facade 过滤转发；waterfall 中 agent-scoped 以外层包裹参与（官方 prepend 语义）；门面 dispose 随之回收监听 | dshSessionCompat.ts（agentScopedListeners 注册表）、cordisEventBus.ts（dispatchToAgentScopedListeners） |
+| 2 | request-error 接线 | ideChatService 模型请求失败路径（断流自愈判定前）派发 waterfall；插件认领 `{kind:'retry'}` 时跳过宿主恢复链原样上抛 | ideChatService.ts（emitCordisAgentRequestError 调用点） |
+| 3 | assemble 事件化 | readPluginPromptSections 在官方服务 assemble 结果上按当前会话门面转发 agent-scoped 监听器（官方服务内部已派发根级），改写后的 sections 反映回宿主消费 | cordisHostServiceMount.ts（readPluginPromptSections） |
+| 4 | settings.watch | 兼容句柄补 `watch(listener)` 注册面 + update 后逐个通知（监听器异常吞掉） | cordisHostServiceMount.ts（ensureSettingsRegisterCompat） |
+| 5 | 子行 config 热更 | 新增 `updateBundleRowConfig`（loader.update 官方语义）+ `setPluginBundleRowConfig`（patch 文件写回 + 热更）+ RPC `plugins:setBundleRowConfig` | cordisBundleMount.ts、pluginBundleRowToggle.ts、pluginRpc.ts |
+| 6 | tool-* 行评估 | **维持禁用**（设计取舍确认）：IDE 自有工具面（bash/fs/todo/web/subagent 等）已替代官方行且语义更完整；恢复官方行会造成双工具注册表冲突（同名 fail-loud）。官方插件跨行依赖（如 tools.get('run_code')）在 PTC 通道仍有宿主等价实现 | cordisBundleOverlay.ts 维持现状 |
+
+### scope 过滤匹配规则（#1 实现细节）
+
+- `agent/*` 事件：载荷第一位 `{ agent }`（官方 `agentEvents.fused` 向所有 agent/* 载荷注入 agent）→ 按 `payload.agent` 与监听器登记 facade **同一实例**过滤
+- `tools/*` 事件：exec 即首参（官方 `tools/result` 派发 `[exec, result]`、`tools/pre-execute` 瀑布 `[..., exec, next]`，exec 契约要求 `exec.agent` 存在）→ 统一按首参 `agent` 过滤
+- `system-prompt/assemble`：由 readPluginPromptSections 单独转发（载荷 context.agent）
+- 其余事件（fs/*、session/* 等）：无 agent 载荷时 scoped 监听器不投递（官方语义：未 scope 到任何 agent）
+- 早退门豁免：`emitCordisAgentLifecycle` / `emitCordisAssistantStream` / `emitCordisToolResult` 的「根级无监听即跳过」判定在 agent 作用域有监听时不再短路（scoped 监听器独立可达）
+- `agent/assistant-stream` 载荷补齐 `agent` 字段（官方 fused 注入语义，此前缺失导致 scoped 永不可达）
+- waterfall 监听器官方惯例：`async (payload, next) => { const decision = await next(); ... }`（同步调用 next 只能拿到 Promise）

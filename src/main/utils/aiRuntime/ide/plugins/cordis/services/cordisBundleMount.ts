@@ -28,6 +28,8 @@ interface BundleLoaderService {
   remove(id: string): Promise<void>;
   /** 解析条目（读取 fiber 状态；缺省视为不可读） */
   resolve?(id: string): unknown;
+  /** 更新条目（配置热更；volatile-only 直写不重启） */
+  update?(id: string, patch: { config?: unknown }): Promise<void>;
 }
 
 /** cordis fiber 激活态（2 = ACTIVE） */
@@ -75,6 +77,37 @@ export function resetMountedBundleRows(): void {
  */
 function getBundleLoader(ctx: Context): BundleLoaderService | undefined {
   return (ctx as unknown as { loader?: BundleLoaderService }).loader;
+}
+
+/**
+ * 热更单个已挂载组合行的配置（官方 `loader.update` 语义：volatile-only 直写不重启）
+ *
+ * @param ctx cordis 根 Context（须已挂 Loader）
+ * @param rowId 行 id（cordis 条目 id）
+ * @param config 新配置（undefined 表示无配置）
+ * @returns 是否成功（行未挂载时 false）
+ */
+export async function updateBundleRowConfig(
+  ctx: Context,
+  rowId: string,
+  config: unknown,
+): Promise<boolean> {
+  const loader = getBundleLoader(ctx);
+  if (!loader || typeof loader.update !== 'function' || !mountedRows.has(rowId)) {
+    return false;
+  }
+  try {
+    await loader.update(rowId, { ...(config !== undefined ? { config } : {}) });
+    await loader.await();
+    return true;
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] bundle row "${rowId}" config update failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return false;
+  }
 }
 
 /**

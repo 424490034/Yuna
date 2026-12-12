@@ -177,3 +177,64 @@ export function setPluginBundleRowDisabled(
   }
   return { ok: true };
 }
+
+/**
+ * 热更子行配置（官方 override config 语义：最后一条匹配 id 的行写入 config 整段替换）。
+ *
+ * 与 disabled 改写同源：节点级改写保留格式；写盘成功后尝试对已挂载的 Loader 条目
+ * 做配置热更（`loader.update`，volatile-only 字段直写不重启、普通字段重挂）。
+ *
+ * @param installDir 插件安装目录
+ * @param rowId 行 id
+ * @param config 新配置（整段替换语义，官方口径）
+ * @returns 写入结果（错误码供面板透出）
+ */
+export async function setPluginBundleRowConfig(
+  installDir: string,
+  rowId: string,
+  config: Record<string, unknown>,
+): Promise<{ ok: true; hotUpdated: boolean } | { ok: false; error: string }> {
+  const patchPath = readDshBundlePatchPath(installDir);
+  if (!patchPath) {
+    return { ok: false, error: 'bundle-patch-not-found' };
+  }
+  let raw: string;
+  try {
+    raw = fs.readFileSync(patchPath, 'utf8');
+  } catch {
+    return { ok: false, error: 'bundle-patch-unreadable' };
+  }
+  const doc = parseBundlePatchDocument(raw, { keepTaggedScalarRaw: true });
+  const rowNode = findLastRowNodeById(doc, rowId);
+  if (!rowNode) {
+    return { ok: false, error: 'bundle-row-not-found' };
+  }
+  // info 模块名断言：与开关改写同口径（可解析 + 插件目录内）
+  const name = rowValueOf(rowNode, 'name');
+  if (typeof name !== 'string' || !name.trim()) {
+    return { ok: false, error: 'bundle-row-module-unresolved' };
+  }
+  const resolved = resolvePluginEntryModulePath(installDir, name);
+  if (!resolved) {
+    return { ok: false, error: 'bundle-row-module-unresolved' };
+  }
+  if (!path.resolve(resolved).toLowerCase().startsWith(path.resolve(installDir).toLowerCase())) {
+    return { ok: false, error: 'bundle-row-module-outside' };
+  }
+  rowNode.set('config', config);
+  try {
+    fs.writeFileSync(patchPath, doc.toString(), 'utf8');
+  } catch {
+    return { ok: false, error: 'bundle-patch-unwritable' };
+  }
+  // info 热更已挂载条目（行未挂载/运行时未启动时跳过：下次激活按新配置装配）
+  try {
+    const { getRootCtx } = await import('./cordis/cordisRuntime');
+    const { updateBundleRowConfig } = await import('./cordis/services/cordisBundleMount');
+    const ctx = getRootCtx();
+    const hotUpdated = ctx ? await updateBundleRowConfig(ctx, rowId, config) : false;
+    return { ok: true, hotUpdated };
+  } catch {
+    return { ok: true, hotUpdated: false };
+  }
+}
