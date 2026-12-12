@@ -65,6 +65,8 @@ import { installChatLatencyCacheStatsWiring } from './chatLatencyCacheStatsWirin
 import { resolveAutoReset } from '../session/autoResetCore';
 import { buildDialectSystemSection } from '../../core/dialect/encoder';
 import { wrapModelWithInlineTools } from '../../core/dialect/streamTransformCore';
+// info 计划并发租约中间件：带 plan-cap 的 provider 按凭证串行，无 plan 直通零变化
+import { wrapModelWithProviderPlanCap } from './providerPlanCapMiddleware';
 import {
   resolveDialectIdForModel,
   type DialectToolDefinition,
@@ -15220,15 +15222,18 @@ export async function buildIdeToolSet(
               // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
               // info 建连重试已下沉到 native model fetchWithTransportRetry（agentLoop 重试位置）
               const inlineSubEnabled = resolution.config.capabilities?.supportsTools === false;
-              const subModel = inlineSubEnabled
-                ? wrapModelWithInlineTools(createLanguageModel(resolution.config), {
-                    dialectId: resolveDialectIdForModel(
-                      resolution.config.vendorId,
-                      resolution.config.modelId,
-                    ),
-                    toolNames: new Set(Object.keys(subToolSet)),
-                  })
-                : createLanguageModel(resolution.config);
+              const subModel = wrapModelWithProviderPlanCap(
+                inlineSubEnabled
+                  ? wrapModelWithInlineTools(createLanguageModel(resolution.config), {
+                      dialectId: resolveDialectIdForModel(
+                        resolution.config.vendorId,
+                        resolution.config.modelId,
+                      ),
+                      toolNames: new Set(Object.keys(subToolSet)),
+                    })
+                  : createLanguageModel(resolution.config),
+                resolution.config,
+              );
               // 子代理与主对话共用 Anthropic 缓存口径：system/tools/历史分别挂断点
               const subPromptCacheTtl: PromptCacheTtlMode =
                 readAgentSettingsSnapshot().promptCacheTtl === 'long'
@@ -25064,16 +25069,19 @@ export async function runIdeChatTurn(
     };
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     // info 内联工具协议：在模型中间件层把文本协议还原为原生工具调用（SDK 步进循环内执行）
-    const streamModel = inlineToolEnabled
-      ? wrapModelWithInlineTools(createLanguageModel(resolution.config), {
-          dialectId: inlineDialectId,
-          toolNames: new Set(Object.keys(turnTools)),
-          onDrop: (info) =>
-            aiLogger.warn(
-              `[ide-agent] 内联工具调用观测: kind=${info.kind} detail=${info.detail}`,
-            ),
-        })
-      : createLanguageModel(resolution.config);
+    const streamModel = wrapModelWithProviderPlanCap(
+      inlineToolEnabled
+        ? wrapModelWithInlineTools(createLanguageModel(resolution.config), {
+            dialectId: inlineDialectId,
+            toolNames: new Set(Object.keys(turnTools)),
+            onDrop: (info) =>
+              aiLogger.warn(
+                `[ide-agent] 内联工具调用观测: kind=${info.kind} detail=${info.detail}`,
+              ),
+          })
+        : createLanguageModel(resolution.config),
+      resolution.config,
+    );
     // info 端点单图字节上限（协议/厂商口径；未登记为 undefined 表示不施加限制）
     const imagePayloadLimitBytes = resolveImageLimitAxes(imageBudgetIdentity).maxImagePayloadBytes;
     // info blob 引用还原装配（AB6）：功能开关关闭时直通零开销（bit-identical）；
