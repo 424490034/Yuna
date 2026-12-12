@@ -148,3 +148,53 @@
 | 8 | 卸载写回 disabled:true（官方 fiber 意外结束自动持久化） | **维持现状**：宿主 IDE 长驻模型下运行期监听器异常已被事件总线吞掉；激活失败已有回收+Doctor+诊断三重兜底；复刻需 hook 官方 loader 内部 fiber 状态（违反「不复制官方内部逻辑」约束），收益不抵风险 |
 | 9 | agentDefaultModel 中性默认 | **维持现状**：deepseek/deepseek-chat 仅是官方行配置默认值，IDE 模型体系（IDE_YUNA_SETTINGS_STORE）为真实权威源；改默认值反而引入两套模型体系漂移 |
 | 10 | 双轨服务挂载 | **维持现状**：overlay 已处理同名冲突（fail-loud 面）；provide 顺序漂移未在 bench 12 款插件中产生实际差异 |
+
+## 八、第四轮扫描：前端 UI 支持面（2026-12-12）
+
+> 扫描方式：官方 `dsh-client-ui-*` 11 包（0.2.3-alpha.3）types/lib 逐包核对 × IDE 渲染层
+> `src\renderer\packages\ide\src\features\yuna\extensions\` 现状盘点 × 双样板插件
+> （dsh-connect-workbuddy / dsh-connect-trae）client.js 实消费面比对。
+> 沿用 §三按需驱动策略：以下清单是「新装插件 UI 失效时的对照表」，不预防性铺开。
+
+### 官方 UI 体系三层结构
+
+1. **Slot 契约**（dsh-client-ui-slots）：`ctx.slots.register({name, kind, id/key, order, priority, store, inject, children, locale}, component)`；五种 kind（single/list/keyed/chain/hoc）+ scope 三档（root/session-maybe/session）+ Store seats + inject hooks compartment + children 声明即授权；崩溃 abdicate（single/keyed/list 弃位让幸存者顶上）。
+2. **Shell 域包**：ui-layout（root/sidebar/main/rightbar/shell.*）、ui-conversation（composer/input/session.header/hero）、ui-chat（chat.flow/turnTail/assistant-actions/approval/plan-review）、ui-sidebar-*（panellist/right.pane.tab/settings）、settings（16 槽 + settings.section.view Factory）、plugin-manager（9 槽 + pluginChanges/pluginNavigation 服务）——槽位清单以各 shell 包 declaration-merge 为准，slots 包本身是空表。
+3. **分发**（dsh-client-modules）：Node 半扫 Loader entries 中声明 `dsh.client {platform:'web', inject, immediately, external}` 的包 → 内容寻址组合脚本 + `/plugins` 路由 + HMR（rev/invalidate）；浏览器半 ClientModuleLoader（lazy CJS factory + `window.__ModuleLoader__`）。
+
+### IDE 现状（已通的部分）
+
+- 主进程发现面已对齐官方：`readPluginClientDeclaration` 消费官方 `dsh.client`（platform==='web' → 合成 `lib/client.js`）；`buildBundleRowClientEntries` 对 bundle 行包按 Loader entries 语义并入。
+- 渲染层自建槽位体系：`pluginSlotsCore.ts` 13 个 HOST_SLOT_IDS + `PluginSlotOutlet`（chain 选举 + error boundary）+ 10 处已接线挂载点（composer.above/message.after/header.right/right.tab/plugins 设置五槽/quotaNotice/overlay/model.option.label）。
+- 官方词汇映射：`pluginSlotAliasMap.ts` 17 条映射 + ~90 词官方词表（`listUnmappedOfficialSlotIds()` 即缺口诊断口）；workbuddy 样板 8 个高频槽位可吃下。
+
+### 差距清单（按优先级）
+
+**P0 框架语义（样板已踩到，触发即修）**
+
+| # | 缺口 | 官方语义 | IDE 现状 | 触发样板 |
+|---|---|---|---|---|
+| U1 | scope 标准套件 | session/session-maybe 槽组件收 SessionStandardProps（session hooks + branded sessionId） | 自造 PluginSlotContext.threadId | workbuddy `conversation.composer.dock`（session scope） |
+| U2 | store seats + inject hooks | register `{store}` → useStore + actions；`inject:(sessionId,actions)=>({hooks})` → `use<Name>` selector | shim 无此二机制（sidebar.settings seat 硬编码特例） | workbuddy `sidebar.settings` 探测 + openSection |
+| U3 | children 声明授权 | register children 声明子槽 → renderSlot/renderSlotChain props | 无对应（`conversation.input.model.label` 是 model 的 child） | workbuddy 模型行徽标 |
+| U4 | keyed/hoc kind + 同格冲突 | keyed cell shadowing；hoc 层叠（同 id 精确键替换通配层）；同格同 priority 抛错 | 无 hoc；keyed 靠 alias 特判吸收；冲突软告警 | 多插件同格 |
+| U5 | chain fallback/overlay | ChainRenderOpts{fallback, fallbackOnly, overlay 保活} | elect 只做认领过滤，无 fallback 挂载点 | quota-notice 认领失败兜底 |
+
+**P1 表面缺口（插件 UI 被丢弃，映射表加行即可吃下）**
+
+词表 ~90 − 13 宿主槽 − 17 映射 ≈ 60 词未收编，集中区：会话内容面（chat.flow/node/user.before/aside/text-interaction/commandview/images、approval.card/detail、plan-review、session.panel.*）、输入面余量（input.overlay/attachments/plan/permission/activity/placeholder）、头部余量（header.leading/actions/lineage、hero.*）、设置面全套（settings.general.group+5 item 组、onboarding、notice/action/header/close/launcher）、插件页余量（plugins.add.actions、plugins.item、plugins.bundle.activation、plugins.detail.badge/section）、侧栏余量（sidebar.workspaces/footer.action/brand.*/panel.*）、工具面（tool.call.images、tool.view.cordis）、deliverables.file.actions、contextMenu.*。
+
+**P2 分发基础设施（单插件可跑，多插件/大包降级）**
+
+| # | 缺口 | 官方 | IDE |
+|---|---|---|---|
+| U6 | 内容寻址/组合脚本/chunk 路由/HMR | rev + `/plugins` 路由 + invalidate | 单文件全量源码 + Blob import，无 rev/HMR |
+| U7 | dsh.client 四字段 | inject（依赖到达顺序）/external（精确模块表）/immediately（引导预取）/isolation（realm/iframe/scoped style） | 全部不消费；inject 用空占位模块 + 宿主手写等价物 |
+| U8 | Factory 体系 | registerFactory/useFactorySlot/renderFactorySlot（settings.section.view 即首例） | 无 |
+| U9 | 崩溃 abdicate | single/keyed/list 崩溃弃位，幸存者顶上 | error boundary 只隔离不弃位，坏插件每次渲染重试 |
+
+### 裁决与触发条件
+
+- **按需驱动**（§三同款）：新装插件出现「槽位注册被丢」（日志「无法映射」）或 UI 静默不渲染时，先查 `listUnmappedOfficialSlotIds()` 对照本表，P1 加映射行、P0 按 §六 模式补语义。
+- **不实施**：U6 HMR/chunk 全套（开发体验项，宿主 Blob 全量加载功能等价）；isolation（宿主插件均为已安装信任源）。
+- 官方 client-modules 浏览器半 `window.__ModuleLoader__` 契约 IDE 已实现壳（dshModuleRegistry），`dsh.client.inject` 到达顺序语义与官方差异仅在多 bundle 互依赖场景暴露。
