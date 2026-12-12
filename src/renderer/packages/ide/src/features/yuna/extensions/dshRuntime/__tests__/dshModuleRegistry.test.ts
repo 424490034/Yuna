@@ -13,6 +13,7 @@ import {
   getDshPluginModule,
   listDshPluginModuleIds,
   listPendingDshModuleIds,
+  registerDshPlaceholderModules,
   resetDshModulesForTest,
 } from '../dshModuleRegistry';
 import { dshPrimitivesModule } from '../dshPrimitives';
@@ -169,5 +170,42 @@ describe('dsh require 表', () => {
     expect(failures).toEqual([{ id: 'bad-require', reason: 'dsh-module-not-found: no/such/module' }]);
     // info 失败模块不登记导出（激活层差集自然跳过）
     expect(getDshPluginModule('bad-require')).toBeUndefined();
+  });
+
+  // ── 第四轮 U7：dsh.client.inject/external 占位注册 ──
+
+  it('registerDshPlaceholderModules：声明包名 require 不再 not-found（U7）', () => {
+    registerDshPlaceholderModules([
+      '@deepseek-ai/dsh-client-ui-action-cards',
+      '@deepseek-ai/dsh-client-locale/client',
+    ]);
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'inject-consumer',
+      factory: (require) => ({
+        cards: require('@deepseek-ai/dsh-client-ui-action-cards'),
+        localeClient: require('@deepseek-ai/dsh-client-locale/client'),
+      }),
+    });
+    const failures = evaluateDshModuleGraph();
+    // info 图内可能累积其他用例的待求值模块：只断言本用例模块求值成功
+    expect(failures.filter((item) => item.id === 'inject-consumer')).toEqual([]);
+    const exports = getDshPluginModule('inject-consumer') as Record<string, unknown>;
+    expect(exports.cards).toEqual({});
+    // info <pkg>/client 子路径归一到裸名键后同样可解析
+    expect(exports.localeClient).toEqual({});
+  });
+
+  it('registerDshPlaceholderModules：已有宿主等价实现的键不覆盖（primitives/store 保真）', () => {
+    registerDshPlaceholderModules(['@deepseek-ai/dsh-client-ui-primitives']);
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'primitive-consumer',
+      factory: (require) => ({ primitives: require('@deepseek-ai/dsh-client-ui-primitives') }),
+    });
+    evaluateDshModuleGraph();
+    const exports = getDshPluginModule('primitive-consumer') as Record<string, unknown>;
+    // info 宿主等价实现（Proxy 占位组件面）不被空对象覆盖
+    expect(exports.primitives).toBe(dshPrimitivesModule);
   });
 });

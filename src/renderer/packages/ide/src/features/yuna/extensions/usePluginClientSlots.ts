@@ -34,6 +34,12 @@ export interface PluginClientEntryPayload {
   entryUrl: string;
   /** 声明槽位 */
   declaredSlots: string[];
+  /** 官方 dsh.client.inject 包名依赖边 */
+  inject?: string[];
+  /** 官方 dsh.client.external 精确模块表请求 */
+  external?: string[];
+  /** 官方 dsh.client.immediately 一阶段预取 */
+  immediately?: boolean;
 }
 
 /** hook 入参 */
@@ -77,7 +83,12 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): void
       } catch {
         return;
       }
-      for (const entry of entries) {
+      // info 官方 immediately 一阶段预取语义（U7）：声明了 immediately 的 bundle 先行激活
+      //      （引导层先于常规序；官方语义是模块图预取，宿主以激活顺序 lite 等价）
+      const ordered = [...entries].sort(
+        (a, b) => Number(b.immediately === true) - Number(a.immediately === true),
+      );
+      for (const entry of ordered) {
         if (cancelled) {
           return;
         }
@@ -85,6 +96,10 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): void
           pluginId: entry.pluginId,
           entryUrl: entry.entryUrl,
           declaredSlots: entry.declaredSlots,
+          // info 官方 dsh.client 四字段透传（模块图占位注册/预取排序；U7）
+          ...(entry.inject?.length ? { inject: entry.inject } : {}),
+          ...(entry.external?.length ? { external: entry.external } : {}),
+          ...(entry.immediately ? { immediately: true } : {}),
         });
         if (activation.ok) {
           activated.push(entry.pluginId);

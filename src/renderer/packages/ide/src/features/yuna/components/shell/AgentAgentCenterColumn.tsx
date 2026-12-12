@@ -113,6 +113,8 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 			<div className="ref-context-block ref-context-block--agent">
 				<div className="ref-context-line">
 					<div className="ref-agent-context-pill">
+						{/* info 官方 conversation.session.header.leading 槽（第四轮 P1）：头部前置插件面（list） */}
+						<PluginSlotOutlet slotId="conversation.session.header.leading" context={headerSlotContext} />
 						<span className="ref-agent-context-heading" title={currentThreadTitle}>
 							{headerTitle}
 						</span>

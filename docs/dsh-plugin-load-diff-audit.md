@@ -193,8 +193,25 @@
 | U8 | Factory 体系 | registerFactory/useFactorySlot/renderFactorySlot（settings.section.view 即首例） | 无 |
 | U9 | 崩溃 abdicate | single/keyed/list 崩溃弃位，幸存者顶上 | error boundary 只隔离不弃位，坏插件每次渲染重试 |
 
-### 裁决与触发条件
+### 裁决与触发条件（2026-12-12 修订：用户拍板全量补齐，第四轮当日实施完毕）
 
-- **按需驱动**（§三同款）：新装插件出现「槽位注册被丢」（日志「无法映射」）或 UI 静默不渲染时，先查 `listUnmappedOfficialSlotIds()` 对照本表，P1 加映射行、P0 按 §六 模式补语义。
-- **不实施**：U6 HMR/chunk 全套（开发体验项，宿主 Blob 全量加载功能等价）；isolation（宿主插件均为已安装信任源）。
-- 官方 client-modules 浏览器半 `window.__ModuleLoader__` 契约 IDE 已实现壳（dshModuleRegistry），`dsh.client.inject` 到达顺序语义与官方差异仅在多 bundle 互依赖场景暴露。
+**实施记录（2026-12-12 第四轮全量补齐）**：
+
+| 项 | 实施方式 | 关键落点 |
+|---|---|---|
+| P0-U1 scope | 注册项携带 scope（root/session-maybe/session）；会话词汇缺省 session；出口按 isSessionScopedSlot 注入会话标准套件（context 即会话面） | pluginSlotsCore.ts（PluginSlotScope）、dshContextShim.ts（inferSlotScope） |
+| P0-U2 store/inject | register {store} → Outlet createStoreSelectorHook 注入 useStore；inject(sessionId)→{hooks} 注册期解名表 → 组件 props use<Name> | pluginSlotsCore.ts（PluginSlotStoreDeclaration/injectHooks）、PluginSlotOutlet.tsx（composeEntryContext） |
+| P0-U3 children | children 声明表注册期解析为宿主子槽名映射 → 组件 props renderSlot/renderSlotChain（声明即授权） | dshContextShim.ts（resolveChildrenSlotNames）、PluginSlotOutlet.tsx |
+| P0-U4 keyed/hoc/冲突 | listKeyed（同格 shadowing）/listHoc（低 order 外层 + 精确 hocKey 替换通配层）/list 条目 id 同 priority 冲突告警（官方抛错降级） | pluginSlotsCore.ts（listKeyed/listHoc/register 冲突检测） |
+| P0-U5 chain 完整语义 | elect 选举链 + fallback/fallbackOnly/overlay 保活；chain/hoc 崩溃不弃位 | PluginSlotOutlet.tsx（kind==='chain' 分支） |
+| P0-U9 abdicate | single/keyed/list 崩溃经 registry.abdicate 弃位（WeakSet 标记 + 版本广播），幸存者顶上 | pluginSlotsCore.ts（abdicate）、PluginSlotOutlet.tsx（onCrash） |
+| P0-U8 Factory | registerFactory/listFactory 独立轴；ctx.slots.registerFactory 桥 | pluginSlotsCore.ts（byFactory 轴）、dshContextShim.ts |
+| P1 表面 | HOST_SLOT_IDS 13→55 词（会话内容/输入/头部/hero/侧栏/设置/插件页/工具面）；通配词 4 前缀（sidebar.brand.*/panel.*/settings.models.*/remoteConnection.*）；16 处新出口接线（settings.notice/action/close、plugins.add.actions/detail.badge、chat.flow/user.before/text-interaction/approval.card/detail/input.permission/input.activity/input.attachments/input.plan/hero.workspace/header.leading/sidebar.workspaces/footer.action/tool.call.images/deliverables.file.actions/plan-review.actions） | pluginSlotsCore.ts、pluginSlotAliasMap.ts、PluginSlotOutlet 接线的 12 个宿主组件 |
+| P2-U7 | dsh.client inject/external/immediately 主进程透传（PluginClientDeclaration/EntryView 四字段）；渲染层 registerDshPlaceholderModules 占位（已有宿主等价物不覆盖）+ <pkg>/client 子路径归一 require + immediately 预取排序 | pluginClientManifestCore.ts、pluginClientRuntime.ts、dshModuleRegistry.ts、usePluginClientSlots.ts |
+| P2-U6-lite | entryUrl 带 rev=mtime（文件更新 URL 变 → 渲染层缓存按 URL 键自然失效）；PluginSlotActivatorMount 8s 轮询快照对比触发重装配（HMR-lite） | pluginClientManifestCore.ts（buildPluginClientEntryUrl）、PluginSlotActivatorMount.tsx |
+
+**验证**：定向测试全绿（pluginSlotsCore/pluginSlotAliasMap/dshContextShim/dshModuleRegistry/pluginSlotActivator/agentChatPanelSlots/pluginClientManifestCore）+ ESLint 清零；tsc 全量 OOM（宿主既有问题，按既有经验以 jest 定向替代）。
+
+**维持不实施**（同 §八 原裁决）：U6 HMR/chunk 全套（rev 轮询已覆盖热更场景）；isolation（宿主插件均为已安装信任源）。
+
+### 原始触发条件（按需驱动，供后续新缺口参考）

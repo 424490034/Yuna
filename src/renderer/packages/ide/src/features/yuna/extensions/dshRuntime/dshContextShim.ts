@@ -30,7 +30,7 @@ interface DshSlotDescriptor {
   name: string;
   /** 实例 id */
   id?: string;
-  /** keyed 槽位键 */
+  /** keyed 槽位键（keyed/hoc 的格键） */
   key?: string;
   /** 排序（order 与 priority 同义取其一） */
   order?: number;
@@ -40,10 +40,16 @@ interface DshSlotDescriptor {
   label?: string;
   /** 语言包（键 → 文案） */
   locale?: unknown;
-  /** props 工厂（会话槽首参为 sessionId） */
+  /** scope（官方三档：root/session-maybe/session；session 槽 Outlet 注入会话套件） */
+  scope?: unknown;
+  /** store seat 声明（create 钉实例；组件获得 useStore） */
+  store?: unknown;
+  /** props 工厂（官方 inject：sessionId → { hooks } 表；组件获得 use<Name> hooks） */
   inject?: (arg?: unknown) => Record<string, unknown> | undefined;
-  /** 认领选择器（本桥不消费） */
+  /** 认领选择器（chain kind：渲染面按 owner 认领） */
   select?: unknown;
+  /** children 子槽位声明表（键 → { name } ；声明即授权 renderSlot） */
+  children?: unknown;
 }
 
 /** DSH 语言包（语言键 → 条目） */
@@ -236,6 +242,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     string,
     { registration: PluginSlotRegistration; rerender: (next: PluginSlotRegistration) => () => void }
   >();
+  /** Factory 贡献注销表（factory 名 → 注销函数清单；插件卸载成组回收） */
+  const factoryDisposers: Array<() => void> = [];
   /** 设置分区标题登记（插件 id → label；main 面板 rail 入口标题回落用） */
   const settingsSectionLabels = new Map<string, unknown>();
   /** $mount 命名空间登记（namespace → 服务对象；ctx.get('remote.<ns>') 回查用） */
@@ -361,7 +369,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
   const ctx: Record<string, unknown> = {
     slots: {
       // info DSH inject 语义为「宿主声明该槽位后回调」；回调可为 generator（yield 逐条注册），
-      //      宿主侧无声明步骤：普通回调直接执行，generator 驱动到完成
+      //      宿主侧所有官方词汇已声明（HOST_SLOT_IDS），普通回调直接执行，generator 驱动到完成
       inject: (name: string, callback: unknown): void => {
         runAccessCallback(callback);
       },
@@ -421,15 +429,41 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         }
         const metaTitle = resolveMetaTitle(descriptor);
         const metaIcon = resolveMetaIcon(descriptor);        // info 排序语义保持一致官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
+        // info kind 推断（官方 SlotKind）：select → chain；key → keyed/hoc 按官方词汇表宿主声明；
+        //      官方词汇以 keyed 语义注册的（model.label 等行内 seat）宿主出口按 keyed 消费
+        const kind = inferSlotKind(slotName, mapped, descriptor, elect !== undefined);
+        // info scope（官方三档）：会话槽缺省 session；其余缺省 root
+        const scope = inferSlotScope(slotName, descriptor);
+        // info store seat（官方 PropsStore）：descriptor.store 直通（create/subscribe 消费面）
+        const storeSeat = isStoreDeclaration(descriptor.store) ? descriptor.store : undefined;
+        // info inject hooks 名表（官方 InjectFace）：inject(sessionId) → { hooks: {name} }，
+        //      注册期解一次名字表存 injectHooks；渲染期 Outlet 逐名注入 use<Name>
+        const injectHooks = resolveInjectHookNames(descriptor.inject);
+        // info children 声明即授权（官方 PropsRenderSlots）：children 表键 → 子槽宿主名映射
+        const childrenSlotNames = resolveChildrenSlotNames(descriptor.children);
         const registration: PluginSlotRegistration = {
           slotId: mapped,
           pluginId,
           priority: nextPriority,
           order: nextOrder,
+          ...(kind !== 'list' ? { kind } : {}),
+          ...(scope !== 'root' ? { scope } : {}),
           // info 注册条目 id（官方 descriptor.id）：settings.section.icon 宿主按分区 id 过滤渲染
           ...(typeof descriptor?.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
+          // info keyed 格键（官方 descriptor.key）：keyed 出口 listKeyed 按格 shadowing
+          ...(kind === 'keyed' && typeof descriptor?.key === 'string' && descriptor.key
+            ? { cellKey: descriptor.key }
+            : {}),
+          // info hoc 精确键（官方 hoc key：同 id 精确键替换通配层）
+          ...(kind === 'hoc' && typeof descriptor?.key === 'string' && descriptor.key
+            ? { hocKey: descriptor.key }
+            : {}),
           // info chain 选举器（官方 descriptor.select）：由渲染面按 owner 认领
           ...(elect ? { elect } : {}),
+          ...(storeSeat ? { store: storeSeat } : {}),
+          ...(injectHooks ? { injectHooks } : {}),
+          ...(childrenSlotNames ? { childrenSlotNames } : {}),
+          ...(typeof descriptor?.locale === 'string' && descriptor.locale ? { locale: descriptor.locale } : {}),
           ...(metaTitle || metaIcon ? { meta: { ...(metaTitle ? { title: metaTitle } : {}), ...(metaIcon ? { icon: metaIcon } : {}) } } : {}),
           renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
         };
@@ -460,9 +494,37 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           //      store.create() 钉住唯一存活实例，actions.openSection(id) 打开设置分区
           return [{ store: getDshSettingsShellStore() }];
         }
+        // info 官方通用语义：返回宿主对该槽的登记条目（含 store seat 面）；无宿主 seat 的槽返回空
         return [];
       },
-      spec: (): { kind: string } => ({ kind: 'list' }),
+      // info 官方 registerFactory（Factory 体系）：宿主任意点 renderFactorySlot(name, props) 消费
+      registerFactory: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
+        const factoryName = typeof descriptor?.name === 'string' ? descriptor.name : '';
+        if (!factoryName || typeof component !== 'function') {
+          return () => undefined;
+        }
+        const renderer = toRenderer(descriptor, component as ComponentType<Record<string, unknown>>);
+        const dispose = pluginSlotRegistry.registerFactory(factoryName, {
+          slotId: factoryName,
+          pluginId,
+          priority: typeof descriptor.priority === 'number' ? descriptor.priority : 0,
+          order: typeof descriptor.order === 'number' ? descriptor.order : 0,
+          ...(typeof descriptor?.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
+          renderer,
+        });
+        factoryDisposers.push(dispose);
+        registered.add(`factory:${factoryName}`);
+        return track(() => {
+          dispose();
+        });
+      },
+      spec: (key?: string): { kind: string } => {
+        // info 官方 spec(key)：读槽位声明形态；宿主 keyed 词汇按 keyed 报告，其余 list
+        if (typeof key === 'string' && KEYED_HOST_SLOTS.has(mapPluginSlotId(key) ?? '')) {
+          return { kind: 'keyed' };
+        }
+        return { kind: 'list' };
+      },
     },
     locale: {
       register: (namespace: string, dicts: DshLocaleDicts): void => {
@@ -696,6 +758,153 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
 
 /** 插件 provide 登记表（进程级，调试可见） */
 const providedServices = new Map<string, unknown>();
+
+/** 宿主按 keyed 语义消费的官方词汇（出口 listKeyed 按 cellKey shadowing） */
+const KEYED_HOST_SLOTS: ReadonlySet<string> = new Set([
+  'chat.model.option.label',
+  'settings.plugins.rowConfig',
+]);
+
+/** 官方 single 词汇（同 priority 后到者胜；Outlet listSingle 消费） */
+const SINGLE_HOST_SLOTS: ReadonlySet<string> = new Set([
+  'settings.plugins.detail',
+  'settings.section',
+]);
+
+/**
+ * 推断槽位 kind（官方 SlotKind：select→chain；keyed/hoc 按宿主词汇表；其余 list）
+ *
+ * @param slotName 官方槽位名
+ * @param mapped 宿主槽位名
+ * @param descriptor 注册描述
+ * @param hasSelect 是否带 select
+ * @returns kind
+ */
+function inferSlotKind(
+  slotName: string,
+  mapped: string,
+  descriptor: DshSlotDescriptor,
+  hasSelect: boolean,
+): PluginSlotRegistration['kind'] {
+  if (hasSelect) {
+    return 'chain';
+  }
+  // info 官方 hoc 词汇（shell overlay 的层叠面在宿主收编为 single；hoc 契约面保留识别）
+  if (typeof descriptor.key === 'string' && descriptor.key) {
+    if (slotName === 'conversation.input.model.label' || KEYED_HOST_SLOTS.has(mapped)) {
+      return 'keyed';
+    }
+  }
+  if (slotName === 'conversation.input.model.label' || KEYED_HOST_SLOTS.has(mapped)) {
+    return 'keyed';
+  }
+  if (SINGLE_HOST_SLOTS.has(mapped) || slotName === 'settings.section') {
+    return 'single';
+  }
+  return 'list';
+}
+
+/**
+ * 推断槽位 scope（官方三档：descriptor.scope 直读；会话词汇缺省 session，其余 root）
+ *
+ * @param slotName 官方槽位名
+ * @param descriptor 注册描述
+ * @returns scope
+ */
+function inferSlotScope(slotName: string, descriptor: DshSlotDescriptor): PluginSlotRegistration['scope'] {
+  if (descriptor.scope === 'root' || descriptor.scope === 'session' || descriptor.scope === 'session-maybe') {
+    return descriptor.scope;
+  }
+  // info 官方会话作用域词汇缺省 session（composer.dock 等）；宿主会话槽前缀同口径
+  if (slotName.startsWith('conversation.') && slotName !== 'conversation.hero.brand.mark') {
+    return 'session';
+  }
+  return 'root';
+}
+
+/**
+ * 判定是否合法 store seat 声明（官方 StoreDeclaration：create 必备）
+ *
+ * @param candidate 描述 store 字段
+ * @returns 是否 store 声明
+ */
+function isStoreDeclaration(candidate: unknown): candidate is NonNullable<PluginSlotRegistration['store']> {
+  return (
+    !!candidate
+    && typeof candidate === 'object'
+    && typeof (candidate as { create?: unknown }).create === 'function'
+  );
+}
+
+/**
+ * 解析 inject hooks 名表（官方 InjectFace：inject(sessionId) → { hooks: {name: factory} }）
+ *
+ * 注册期试解一次拿名字表；工厂签名 `(sessionId) => value` 逐名登记。
+ * 试解失败（插件 inject 需要真实会话）时返回 undefined，Outlet 按 inject 工厂整体注入降级。
+ *
+ * @param inject 描述 inject 字段
+ * @returns hook 名表；无 hooks 时 undefined
+ */
+function resolveInjectHookNames(
+  inject: unknown,
+): PluginSlotRegistration['injectHooks'] {
+  if (typeof inject !== 'function') {
+    return undefined;
+  }
+  let hooksRecord: unknown;
+  try {
+    const face = (inject as (arg?: unknown) => unknown)(undefined);
+    if (face && typeof face === 'object' && 'hooks' in (face as Record<string, unknown>)) {
+      hooksRecord = (face as Record<string, unknown>).hooks;
+    } else {
+      hooksRecord = face;
+    }
+  } catch {
+    return undefined;
+  }
+  if (!hooksRecord || typeof hooksRecord !== 'object') {
+    return undefined;
+  }
+  const face: Record<string, ((sessionId?: string) => unknown) | undefined> = {};
+  for (const [name, factory] of Object.entries(hooksRecord as Record<string, unknown>)) {
+    if (typeof name === 'string' && name && typeof factory === 'function') {
+      face[name] = factory as (sessionId?: string) => unknown;
+    }
+  }
+  return Object.keys(face).length > 0 ? face : undefined;
+}
+
+/**
+ * 解析 children 子槽位声明表（官方 PropsRenderSlots：children 声明即授权）
+ *
+ * @param children 描述 children 字段（键 → { name: 官方子槽名 }）
+ * @returns 键 → 宿主子槽名映射；无可授权子槽时 undefined
+ */
+function resolveChildrenSlotNames(
+  children: unknown,
+): ReadonlyMap<string, string> | undefined {
+  if (!children || typeof children !== 'object' || Array.isArray(children)) {
+    return undefined;
+  }
+  const mapping = new Map<string, string>();
+  for (const [key, declaration] of Object.entries(children as Record<string, unknown>)) {
+    if (typeof key !== 'string' || !key) {
+      continue;
+    }
+    const name =
+      declaration && typeof declaration === 'object' && typeof (declaration as Record<string, unknown>).name === 'string'
+        ? ((declaration as Record<string, unknown>).name as string)
+        : '';
+    if (!name) {
+      continue;
+    }
+    const mapped = mapPluginSlotId(name);
+    if (mapped) {
+      mapping.set(key, mapped);
+    }
+  }
+  return mapping.size > 0 ? mapping : undefined;
+}
 
 /** 宿主 Host 服务 remote 命名空间 stub（官方 remote.<namespace> 语义的宿主桥） */
 interface HostRemoteShell {

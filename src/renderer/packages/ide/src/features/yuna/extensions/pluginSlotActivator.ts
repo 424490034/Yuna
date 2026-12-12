@@ -19,7 +19,7 @@ import {
 import { mapPluginSlotId } from './pluginSlotAliasMap';
 import { loadPluginClientModule, type PluginClientModule } from './pluginClientLoader';
 import { activateDshClientModule, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
-import { installDshModuleLoader, listDshPluginModuleIds } from './dshRuntime/dshModuleRegistry';
+import { installDshModuleLoader, listDshPluginModuleIds, registerDshPlaceholderModules } from './dshRuntime/dshModuleRegistry';
 
 /** 单插件客户端清单（宿主侧读取后下发） */
 export interface PluginClientDescriptor {
@@ -31,6 +31,12 @@ export interface PluginClientDescriptor {
   declaredSlots?: string[];
   /** 排序优先级 */
   priority?: number;
+  /** 官方 dsh.client.inject 包名依赖边（渲染层模块图共享依赖表消费） */
+  inject?: string[];
+  /** 官方 dsh.client.external 精确模块表请求 */
+  external?: string[];
+  /** 官方 dsh.client.immediately 一阶段预取（本轮激活优先于常规序） */
+  immediately?: boolean;
 }
 
 /** 激活结果 */
@@ -91,6 +97,10 @@ export async function activatePluginClientSlots(
   // info dsh bundle 在求值期自注册（window.__ModuleLoader__.load），模块壳必须在求值前就绪；
   //      同时快照求值前模块 id：activateDshClientModule 依赖该差集定位 bundle 模块
   installDshModuleLoader();
+  // info 官方 dsh.client.inject/external 消费（U7）：声明的官方 client 模块按占位入共享依赖表
+  //      （宿主等价物或空占位），bundle 的 require 不再因「未声明的官方模块」抛 dsh-module-not-found。
+  //      裸名与 <pkg>/client 两种形态都注册（官方 external 允许子路径请求）
+  registerDshPlaceholderModules([...(descriptor.inject ?? []), ...(descriptor.external ?? [])]);
   const dshKnownBefore = new Set(listDshPluginModuleIds());
 
   const loaded = await loadPluginClientModule(descriptor.entryUrl);

@@ -7,11 +7,17 @@
  * 口径：
  *   - 全局唯一挂载点：设置面板不再重复装配（双挂载会互踩回收对方贡献）
  *   - 插件安装/启停经 subscribePluginsChanged 触发重新装配
+ *   - HMR-lite（U6-lite）：周期轮询 getClientEntries，entryUrl 带 rev=mtime；
+ *     文件更新后 URL 变化 → 与上次快照不一致 → 触发重新装配（激活层缓存按 URL 键自然失效）
  *   - 非平台环境（无 yunaShell）静默跳过
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { getServePort } from '../../../config/setupAxios';
 import { usePluginClientSlots } from './usePluginClientSlots';
+
+/** rev 轮询周期（毫秒；HMR-lite 语义：文件更新到 UI 生效的最大延迟） */
+const REV_POLL_INTERVAL_MS = 8000;
 
 /** 插件客户端槽位全局装配挂载（返回 null 的纯逻辑组件） */
 export const PluginSlotActivatorMount = (): null => {
@@ -19,6 +25,8 @@ export const PluginSlotActivatorMount = (): null => {
   const shell = useMemo(() => (typeof window !== 'undefined' ? window.yunaShell ?? null : null), []);
   /** 插件变更版本号（变化时重新装配全部槽位贡献） */
   const [revision, setRevision] = useState(0);
+  /** 上次入口清单快照（pluginId → entryUrl；rev 变化检测用） */
+  const lastSnapshotRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (!shell) {
@@ -30,6 +38,46 @@ export const PluginSlotActivatorMount = (): null => {
     });
     return () => {
       unsubscribe?.();
+    };
+  }, [shell]);
+
+  // info HMR-lite（U6-lite）：轮询对比 entryUrl（含 rev=mtime），变化即重装配。
+  //      主进程 buildPluginClientEntryUrl 按 mtime 出 rev；文件更新 → URL 变 → 快照失配
+  useEffect(() => {
+    if (!shell) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const result = (await shell.invoke('plugins:getClientEntries', {
+            baseUrl: `http://127.0.0.1:${getServePort()}/api`,
+          })) as { ok?: boolean; entries?: Array<{ pluginId: string; entryUrl: string }> };
+          if (!result?.ok || !Array.isArray(result.entries)) {
+            return;
+          }
+          const next = new Map(result.entries.map((entry) => [entry.pluginId, entry.entryUrl]));
+          const previous = lastSnapshotRef.current;
+          let changed = next.size !== previous.size;
+          if (!changed) {
+            for (const [pluginId, entryUrl] of next) {
+              if (previous.get(pluginId) !== entryUrl) {
+                changed = true;
+                break;
+              }
+            }
+          }
+          if (changed) {
+            lastSnapshotRef.current = next;
+            setRevision((value) => value + 1);
+          }
+        } catch {
+          // info 轮询失败静默（nodeServer 未就绪等）；下个周期重试
+        }
+      })();
+    }, REV_POLL_INTERVAL_MS);
+    return () => {
+      clearInterval(timer);
     };
   }, [shell]);
 

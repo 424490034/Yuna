@@ -3,6 +3,7 @@ import { ChatMarkdown } from './ChatMarkdown';
 import type { ParsedPlan, PlanTodoItem } from '../../utils/planParser';
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 
 type Props = {
@@ -187,6 +188,16 @@ export function PlanReviewPanel({
 						<kbd className="ref-kbd">Ctrl+&#x21B5;</kbd>
 					</button>
 				)}
+				{/* info 官方 conversation.plan-review.actions 槽（第四轮 P1）：计划评审操作区插件扩展面（list） */}
+				<PluginSlotOutlet
+					slotId="conversation.plan-review.actions"
+					context={{
+						threadId: null,
+						workspaceRoot: null,
+						activeWorkflowId: null,
+						t,
+					}}
+				/>
 			</div>
 		</div>
 	);

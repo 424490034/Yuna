@@ -4,19 +4,30 @@
  * 把插件注册到某个槽位的 UI 贡献渲染出来，宿主页面只需在固定位置放一个 Outlet：
  *   <PluginSlotOutlet slotId="chat.composer.above" context={...} />
  *
+ * 官方契约保持一致（dsh-client-ui-slots renderer，第四轮审计 §八 P0）：
+ *   - kind 分派：single shadowing（listSingle）/ keyed（listKeyed 按 cellKey）
+ *     / list（全部条目）/ chain（elect 选举 + fallback + overlay 保活）/ hoc（外层到内层包装）
+ *   - store seats：声明 store → 组件 props 获得 useStore(selector) hook
+ *   - inject hooks：声明 inject → 组件 props 获得 use<Name>(selector) hooks
+ *   - children 声明即授权：组件 props 获得 renderSlot/renderSlotChain
+ *   - 崩溃 abdicate：single/keyed/list 条目崩溃弃位（registry.abdicate），幸存者顶上；
+ *     chain/hoc 崩溃仅上报不弃位（官方语义）
+ *   - scope：session 槽（isSessionScopedSlot）注入会话标准套件（threadId 已在 context）
+ *
  * 口径：
  *   - 注册表为空时不渲染任何包裹元素（不产生空占位，避免布局抖动）
  *   - 有贡献时包一层 .ref-plugin-slot-scope 容器：dsh 主题令牌别名（--dsw-alias-*）在此作用域生效
- *   - 单个插件组件渲染抛错时只跳过它，带 error boundary 语义，不拖垮宿主页面
  *   - 组件由插件 bundle 导出（React 从宿主模块表共享，此处仅消费其返回值）
  *   - 注册表变更经 useSyncExternalStore 响应式刷新（异步激活后无需宿主主动重渲染）
  */
-import { Component, useSyncExternalStore, type ReactNode } from 'react';
+import { Component, useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 import {
   pluginSlotRegistry,
   type PluginSlotContext,
   type PluginSlotRegistration,
+  type PluginSlotRenderSlotProps,
+  type PluginSlotStoreDeclaration,
 } from '../extensions/pluginSlotsCore';
 
 /** 单插件渲染失败的错误边界（隔离到该槽位贡献） */
@@ -27,6 +38,12 @@ interface PluginSlotBoundaryProps {
   renderer: (context: PluginSlotContext) => unknown;
   /** 槽位上下文 */
   context: PluginSlotContext;
+  /** 崩溃弃位回调（single/keyed/list abdicate；chain/hoc 不弃位） */
+  onCrash?: (registration: PluginSlotRegistration) => void;
+  /** 崩溃归属注册项（abdicate 上报用） */
+  registration?: PluginSlotRegistration;
+  /** 是否弃位（官方：single/keyed/list 弃位，chain/hoc 只上报） */
+  abdicateOnCrash: boolean;
 }
 
 /** 错误边界状态 */
@@ -77,6 +94,15 @@ class PluginSlotBoundary extends Component<PluginSlotBoundaryProps, PluginSlotBo
   }
 
   /**
+   * 崩溃上报（官方 reportEntryError + abdicate 语义）
+   */
+  componentDidCatch(): void {
+    if (this.props.abdicateOnCrash && this.props.registration) {
+      this.props.onCrash?.(this.props.registration);
+    }
+  }
+
+  /**
    * 渲染插件贡献；失败后不渲染任何内容
    *
    * @returns 插件节点或空
@@ -94,6 +120,34 @@ class PluginSlotBoundary extends Component<PluginSlotBoundaryProps, PluginSlotBo
   }
 }
 
+/**
+ * useStore selector hook 工厂（官方 PropsStore：组件获得 useStore(selector)）
+ *
+ * @param store store seat 声明
+ * @returns useStore hook（selector 缺省返回全量快照）
+ */
+function createStoreSelectorHook(
+  store: PluginSlotStoreDeclaration,
+): (selector?: (snapshot: unknown) => unknown) => unknown {
+  // info 官方 create() 钉住唯一存活实例：共享 handle 多次 create 同一引用
+  let instance: ReturnType<PluginSlotStoreDeclaration['create']> | undefined;
+  const useStore = (selector?: (snapshot: unknown) => unknown): unknown => {
+    if (!instance) {
+      instance = store.create();
+    }
+    const getSnapshot = (): unknown => {
+      const snapshot = instance?.getSnapshot();
+      return selector ? selector(snapshot) : snapshot;
+    };
+    return useSyncExternalStore(
+      instance.subscribe.bind(instance),
+      getSnapshot,
+      getSnapshot,
+    );
+  };
+  return useStore;
+}
+
 /** 组件入参 */
 export interface PluginSlotOutletProps {
   /** 槽位 id（须为宿主内置槽位） */
@@ -102,59 +156,324 @@ export interface PluginSlotOutletProps {
   context: PluginSlotContext;
   /** 按插件 id 过滤：仅渲染该插件的贡献（缺省渲染全部贡献） */
   pluginId?: string;
+  /** chain 选举 owner 载荷（专用认领面传入，如错误码；缺省 undefined 弃权判定） */
+  owner?: unknown;
+}
+
+/**
+ * 组装单条目的增强 props（官方 ComposedProps 消费面）
+ *
+ * store seats → useStore；inject hooks → use<Name>；children → renderSlot/renderSlotChain。
+ * 所有增强都收敛进一个对象，注入到插件渲染器的 context 上（插件组件按需取用）。
+ *
+ * @param params 槽位 id、注册项与基础上下文
+ * @returns 增强后的上下文（原 context 浅拷贝 + 官方 seat props）
+ */
+function composeEntryContext(params: {
+  slotId: string;
+  registration: PluginSlotRegistration;
+  context: PluginSlotContext;
+  owner?: unknown;
+}): PluginSlotContext & Partial<PluginSlotRenderSlotProps> & Record<string, unknown> {
+  const { registration, context, owner } = params;
+  const enhanced: PluginSlotContext & Partial<PluginSlotRenderSlotProps> & Record<string, unknown> = {
+    ...context,
+  };
+  // info 官方 PropsRuntime：chain/hoc 渲染期产出（matched 载荷等）随 context 注入
+  if (owner !== undefined) {
+    enhanced.slotOwner = owner;
+  }
+  // info 官方 PropsStore：声明 store 的条目组件获得 useStore(selector) hook
+  if (registration.store) {
+    enhanced.useStore = createStoreSelectorHook(registration.store);
+  }
+  // info 官方 InjectFace：声明 inject 的条目组件获得 use<Name> selector hooks
+  //      （hooks 名表在注册期由 shim 解析存入 registration.injectHooks）
+  const injectHooks = registration.injectHooks;
+  if (injectHooks) {
+    for (const [hookName, hookFactory] of Object.entries(injectHooks)) {
+      const useNamed = (selector?: (value: unknown) => unknown): unknown => {
+        const value = typeof hookFactory === 'function' ? hookFactory(context.threadId ?? undefined) : undefined;
+        return selector && typeof selector === 'function' ? selector(value) : value;
+      };
+      enhanced[`use${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`] = useNamed;
+    }
+  }
+  // info 官方 PropsRenderSlots：children 声明即授权（renderSlot/renderSlotChain props）
+  const childNames = registration.childrenSlotNames;
+  if (childNames && childNames.length > 0) {
+    enhanced.renderSlot = (key: string, childOwner?: unknown): unknown => {
+      const childSlotId = childNames.get(key);
+      if (!childSlotId) {
+        return null;
+      }
+      const childRegistration = pluginSlotRegistry.listSingle(childSlotId);
+      if (!childRegistration) {
+        return null;
+      }
+      try {
+        return normalizeRendered(
+          childRegistration.renderer({ ...context, ...(childOwner !== undefined ? { slotOwner: childOwner } : {}) }),
+        );
+      } catch {
+        return null;
+      }
+    };
+    enhanced.renderSlotChain = (keys: readonly string[], childOwner?: unknown): unknown => {
+      for (const key of keys) {
+        const childSlotId = childNames.get(key);
+        if (!childSlotId) {
+          continue;
+        }
+        const childRegistration = pluginSlotRegistry.listSingle(childSlotId);
+        if (!childRegistration) {
+          continue;
+        }
+        try {
+          const elected =
+            typeof childRegistration.elect === 'function' ? childRegistration.elect(childOwner) : true;
+          if (elected === undefined || elected === null) {
+            continue;
+          }
+          return normalizeRendered(
+            childRegistration.renderer({ ...context, ...(childOwner !== undefined ? { slotOwner: childOwner } : {}) }),
+          );
+        } catch {
+          continue;
+        }
+      }
+      return null;
+    };
+  }
+  return enhanced;
 }
 
 /**
  * 槽位渲染出口
  *
- * @param props 槽位 id、上下文与可选插件过滤
+ * @param props 槽位 id、上下文、可选插件过滤与 chain owner 载荷
  * @returns 槽位内（命中过滤的）插件贡献；无贡献时为 null
  */
 export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
-  const { slotId, context, pluginId } = props;
+  const { slotId, context, pluginId, owner } = props;
   // info 订阅注册表版本号：插件异步激活/注销后本出口自动刷新
   const version = useSyncExternalStore(
     pluginSlotRegistry.subscribe,
     pluginSlotRegistry.getVersion,
     pluginSlotRegistry.getVersion,
   );
-  const registrations = pluginSlotRegistry.list(slotId);
-  // info 按插件 id 过滤：宿主仅需展示某一插件贡献时使用（如选中插件 tab 面板）
-  const matchedRegistrations =
-    pluginId === undefined
-      ? registrations
-      : registrations.filter((registration: PluginSlotRegistration) => registration.pluginId === pluginId);
-  // info chain 选举（官方 select）：带 elect 的条目按渲染期 owner 认领；通用出口无 owner，
-  //      elect 拒绝/抛错时跳过该条（专用认领面如失败横幅会传真实 owner）
-  const renderableRegistrations = matchedRegistrations.filter(
-    (registration: PluginSlotRegistration): boolean => {
-      if (typeof registration.elect !== 'function') {
-        return true;
-      }
-      try {
-        const elected = registration.elect(undefined);
-        return elected !== undefined && elected !== null;
-      } catch {
-        return false;
-      }
+  // info 崩溃弃位回调（官方 abdicate）：single/keyed/list 条目崩溃从可见面消失
+  const handleCrash = useCallback(
+    (registration: PluginSlotRegistration) => {
+      pluginSlotRegistry.abdicate(slotId, registration);
     },
+    [slotId],
   );
-  if (renderableRegistrations.length === 0) {
-    return null;
-  }
-  return (
-    // info 作用域容器：dsh 令牌别名映射（--dsw-alias-*）只在该子树生效，见 styles/index.css
-    <div className="ref-plugin-slot-scope" data-plugin-slot={slotId} data-slot-version={version}>
-      {renderableRegistrations.map((registration: PluginSlotRegistration, index: number) => (
+
+  const content = useMemo(() => {
+    void version;
+    const registrations = pluginSlotRegistry.list(slotId);
+    // info 按插件 id 过滤：宿主仅需展示某一插件贡献时使用（如选中插件 tab 面板）
+    const matchedRegistrations =
+      pluginId === undefined
+        ? registrations
+        : registrations.filter(
+            (registration: PluginSlotRegistration) => registration.pluginId === pluginId,
+          );
+    if (matchedRegistrations.length === 0) {
+      return null;
+    }
+    const kind = matchedRegistrations[0]!.kind ?? 'list';
+    if (kind === 'single') {
+      // info single shadowing：listSingle 取同 priority 后到者；仍过 elect 门槛与插件过滤
+      const winner = pluginSlotRegistry.listSingle(slotId);
+      if (!winner || (pluginId !== undefined && winner.pluginId !== pluginId)) {
+        return null;
+      }
+      if (typeof winner.elect === 'function') {
+        try {
+          const elected = winner.elect(owner);
+          if (elected === undefined || elected === null) {
+            return null;
+          }
+        } catch {
+          return null;
+        }
+      }
+      const enhanced = composeEntryContext({ slotId, registration: winner, context, owner });
+      return (
+        <PluginSlotBoundary
+          pluginId={winner.pluginId}
+          renderer={winner.renderer}
+          context={enhanced}
+          abdicateOnCrash
+          registration={winner}
+          onCrash={handleCrash}
+        />
+      );
+    }
+    if (kind === 'chain') {
+      // info chain 选举（官方选举链）：按序跑 elect，首个非空当选；fallback 兜底 / overlay 保活
+      const chainReg = matchedRegistrations[0]!;
+      const chainOpts = chainReg.chain;
+      const fallbackRender = chainOpts?.fallback;
+      const renderable: PluginSlotRegistration[] = [];
+      let electedOwner: unknown = undefined;
+      if (chainOpts?.fallbackOnly !== true) {
+        for (const registration of matchedRegistrations) {
+          if (typeof registration.elect !== 'function') {
+            // info 无 elect 的 chain 条目视为常驻底座（官方 owner fallback 语义）
+            renderable.push(registration);
+            continue;
+          }
+          try {
+            const elected = registration.elect(owner);
+            if (elected !== undefined && elected !== null) {
+              renderable.push(registration);
+              electedOwner = elected;
+              break;
+            }
+          } catch {
+            // info chain 条目 elect 抛错：跳过继续（官方 chain 崩溃不弃位）
+          }
+        }
+      }
+      const nodes: ReactNode[] = [];
+      const renderEntry = (registration: PluginSlotRegistration, entryOwner: unknown, key: string): ReactNode => {
+        const enhanced = composeEntryContext({ slotId, registration, context, owner: entryOwner });
+        return (
+          <PluginSlotBoundary
+            key={key}
+            pluginId={registration.pluginId}
+            renderer={registration.renderer}
+            context={enhanced}
+            // info 官方语义：chain 崩溃不弃位只上报
+            abdicateOnCrash={false}
+          />
+        );
+      };
+      if (renderable.length > 0) {
+        nodes.push(renderEntry(renderable[0]!, electedOwner, `${renderable[0]!.pluginId}#elected`));
+      } else if (typeof fallbackRender === 'function') {
+        nodes.push(
+          <PluginSlotBoundary
+            key="fallback"
+            pluginId="host-fallback"
+            renderer={() => fallbackRender(owner)}
+            context={context}
+            abdicateOnCrash={false}
+          />,
+        );
+      }
+      // info overlay 保活：fallback 常驻在选举结果之下（DOM 层叠由插件样式负责）
+      if (chainOpts?.overlay === true && typeof fallbackRender === 'function') {
+        nodes.push(
+          <PluginSlotBoundary
+            key="fallback-overlay"
+            pluginId="host-fallback"
+            renderer={() => fallbackRender(owner)}
+            context={context}
+            abdicateOnCrash={false}
+          />,
+        );
+      }
+      if (nodes.length === 0) {
+        return null;
+      }
+      return <>{nodes}</>;
+    }
+    if (kind === 'hoc') {
+      // info hoc 层叠（官方语义）：listHoc 外层到内层；逐层包装 children（至多渲染一次）
+      const hocRegistrations = pluginSlotRegistry.listHoc(slotId).filter(
+        (registration) => pluginId === undefined || registration.pluginId === pluginId,
+      );
+      if (hocRegistrations.length === 0) {
+        return null;
+      }
+      const wrap = (index: number): ReactNode => {
+        if (index >= hocRegistrations.length) {
+          return null;
+        }
+        const registration = hocRegistrations[index]!;
+        const enhanced = composeEntryContext({ slotId, registration, context, owner });
+        // info hoc 组件收到 children：渲染下一层（官方 hoc 至多渲染一次 children）
+        const hocRenderer = (hocContext: PluginSlotContext): unknown => {
+          const element = registration.renderer(hocContext);
+          if (element !== null && element !== undefined && typeof element === 'object' && 'props' in (element as Record<string, unknown>)) {
+            const existing = (element as { props?: Record<string, unknown> }).props ?? {};
+            return normalizeRendered({
+              ...(element as Record<string, unknown>),
+              props: { ...existing, children: wrap(index + 1) },
+            });
+          }
+          return normalizeRendered(element);
+        };
+        return (
+          <PluginSlotBoundary
+            pluginId={registration.pluginId}
+            renderer={hocRenderer}
+            context={enhanced}
+            // info 官方语义：hoc 崩溃不弃位只上报
+            abdicateOnCrash={false}
+          />
+        );
+      };
+      return wrap(0);
+    }
+    // info list（缺省）与 keyed：keyed 走 listKeyed 按 cellKey shadowing（出口传 context.slotKey）
+    let renderableRegistrations = matchedRegistrations;
+    if (kind === 'keyed') {
+      const cellKey = typeof context.slotKey === 'string' && context.slotKey ? context.slotKey : '';
+      if (!cellKey) {
+        return null;
+      }
+      const winner = pluginSlotRegistry.listKeyed(slotId, cellKey);
+      renderableRegistrations = winner && (pluginId === undefined || winner.pluginId === pluginId) ? [winner] : [];
+    } else {
+      // info chain 之外的通用出口：带 elect 的条目按渲染期 owner 认领（官方 per-occurrence 语义）
+      renderableRegistrations = matchedRegistrations.filter(
+        (registration: PluginSlotRegistration): boolean => {
+          if (typeof registration.elect !== 'function') {
+            return true;
+          }
+          try {
+            const elected = registration.elect(owner);
+            return elected !== undefined && elected !== null;
+          } catch {
+            return false;
+          }
+        },
+      );
+    }
+    if (renderableRegistrations.length === 0) {
+      return null;
+    }
+    return renderableRegistrations.map((registration: PluginSlotRegistration, index: number) => {
+      const enhanced = composeEntryContext({ slotId, registration, context, owner });
+      return (
         // info 同一插件可对同一槽位注册多条贡献（如 dsh-pet 的 baifan+pet 两个 overlay），
         //      key 须带序位防 React 重复 key 丢弃后续贡献
         <PluginSlotBoundary
           key={`${registration.pluginId}#${index}`}
           pluginId={registration.pluginId}
           renderer={registration.renderer}
-          context={context}
+          context={enhanced}
+          // info 官方 abdicate：list/keyed 条目崩溃弃位，幸存者顶上
+          abdicateOnCrash
+          registration={registration}
+          onCrash={handleCrash}
         />
-      ))}
+      );
+    });
+  }, [slotId, pluginId, context, owner, version, handleCrash]);
+
+  if (content === null || content === undefined) {
+    return null;
+  }
+  return (
+    // info 作用域容器：dsh 令牌别名映射（--dsw-alias-*）只在该子树生效，见 styles/index.css
+    <div className="ref-plugin-slot-scope" data-plugin-slot={slotId} data-slot-version={version}>
+      {content}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
 import { resolveToolMediaPath } from '../../utils/toolMediaPreviewCore';
 import { isReadToolName, resolveReadResultView } from '../../utils/readResultViewCore';
 import { useI18n } from '../../i18n/I18nContext';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentFindCard } from './AgentFindCard';
@@ -320,6 +321,19 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 				{...(readImage && readImage.width !== undefined ? { width: readImage.width } : {})}
 				{...(readImage && readImage.height !== undefined ? { height: readImage.height } : {})}
 				onOpenFile={onOpenFile}
+			/>
+			{/* info 官方 tool.call.images 槽（第四轮 P1）：工具调用媒体区插件扩展面（list；context 带 toolName/toolArgs） */}
+			<PluginSlotOutlet
+				slotId="tool.call.images"
+				context={{
+					threadId: null,
+					workspaceRoot: null,
+					activeWorkflowId: null,
+					t,
+					toolName: segment.name,
+					toolArgs: segment.args,
+					toolResult: resultText,
+				}}
 			/>
 			{/* 失败错误预览：常驻标题行下方，折叠时也能看到错误开头 */}
 			{isFailure && errorPreview ? (

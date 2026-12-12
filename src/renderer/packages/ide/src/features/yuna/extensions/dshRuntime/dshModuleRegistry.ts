@@ -56,8 +56,8 @@ const dshModules = new Map<string, unknown>();
 /** 待求值的模块图（id → factory，注册顺序保持） */
 const pendingFactories = new Map<string, DshModuleLoadSpec['factory']>();
 
-/** 宿主共享依赖 require 表 */
-const sharedModules: Readonly<Record<string, unknown>> = {
+/** 宿主共享依赖 require 表（声明面固定 + 插件 inject 占位运行期扩充） */
+const sharedModules: Record<string, unknown> = {
   react: React,
   'react/jsx-runtime': { jsx, jsxs, Fragment },
   'react-dom': ReactDOM,
@@ -79,6 +79,13 @@ const sharedModules: Readonly<Record<string, unknown>> = {
 const dshRequire = (moduleId: string): unknown => {
   if (Object.prototype.hasOwnProperty.call(sharedModules, moduleId)) {
     return sharedModules[moduleId];
+  }
+  // info 官方 external 允许 <pkg>/client 子路径请求（U7）：共享表按裸名登记时子路径归一重查
+  if (moduleId.endsWith('/client')) {
+    const bare = moduleId.slice(0, -'/client'.length);
+    if (Object.prototype.hasOwnProperty.call(sharedModules, bare)) {
+      return sharedModules[bare];
+    }
   }
   if (dshModules.has(moduleId)) {
     return dshModules.get(moduleId);
@@ -166,6 +173,30 @@ export function installDshModuleLoader(): void {
       notifyGraphChanged();
     },
   };
+}
+
+/**
+ * 按插件声明注册官方 client 模块占位（U7：dsh.client.inject/external 消费）
+ *
+ * 官方契约：dsh.client.inject 是包名依赖边（informational package-name dependencies），
+ * external 是精确模块表请求（可含 <pkg>/client 子路径）。宿主按声明把官方模块排入
+ * 共享依赖表：已有宿主等价实现的直取（primitives/store），其余注册空占位——bundle
+ * 的 require 不再因「声明的官方模块」抛 dsh-module-not-found（未声明的仍抛，保持诊断面）。
+ *
+ * @param packageNames 包名清单（裸名或 <pkg>/client 子路径）
+ */
+export function registerDshPlaceholderModules(packageNames: readonly string[]): void {
+  for (const raw of packageNames) {
+    if (typeof raw !== 'string') {
+      continue;
+    }
+    // info 裸名与 <pkg>/client 子路径两种形态都归一到裸名键
+    const name = raw.trim().replace(/\/client$/, '');
+    if (!name || sharedModules[name] !== undefined) {
+      continue;
+    }
+    sharedModules[name] = {};
+  }
 }
 
 /**

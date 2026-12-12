@@ -2457,6 +2457,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							setTurnActionsMenuIndex(i);
 						}}
 					>
+						{/* info 官方 conversation.chat.user.before 槽（第四轮 P1）：用户消息前置插件面 */}
+						<PluginSlotOutlet
+							slotId="conversation.chat.user.before"
+							context={{
+								...chatSlotContext,
+								messageId: m.id ?? null,
+								messageIndex: i,
+							}}
+						/>
 						<UserMessageBubble
 							segments={userSegs}
 							disabled={awaitingReply}
@@ -2641,6 +2650,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						)}
 						{canSpeak || i === reviewBarAnchorIndex || m.id || sessionInfoData || canOpenAsyncJob ? (
 							<div className="ref-msg-actions-row">
+								{/* info 官方 conversation.chat.text-interaction 槽（第四轮 P1）：助手消息文本交互前置插件面 */}
+								<PluginSlotOutlet
+									slotId="conversation.chat.text-interaction"
+									context={{
+										...chatSlotContext,
+										messageId: m.id ?? null,
+										messageIndex: i,
+									}}
+								/>
 								<TurnActionsBar
 									items={m.id ? turnActions.actionsFor(i) : []}
 									ariaLabel={turnActionsMenuLabel}
@@ -3613,6 +3631,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					/>
 				) : null}
 				{renderTurnContainers()}
+				{/* info 官方 conversation.chat.flow 槽（第四轮 P1）：消息流容器尾部插件扩展面（hoc 语义层叠） */}
+				<PluginSlotOutlet slotId="conversation.chat.flow" context={chatSlotContext} />
 				{/* info 编码 CLI ACP 流式区（T22：内部订阅 acpStreamStore，无草稿时整块不渲染） */}
 				<AgentChatAcpStream />
 				{/* info 编码 CLI ACP 回合卡死提示条（无提示不渲染；提供强制停止逃生入口） */}
@@ -3724,6 +3744,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			</span>
 			{/* info 编码 CLI ACP 会话徽标（T23：内部订阅 store，无绑定会话不渲染） */}
 			<AgentChatAcpBadge />
+			{/* info 官方 conversation.hero.workspace 槽（第四轮 P1）：hero 工作区条插件扩展面（list） */}
+			<PluginSlotOutlet slotId="conversation.hero.workspace" context={chatSlotContext} />
 		</div>
 	) : null;
 
@@ -3878,6 +3900,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 
 	const commandStack = (
 		<div className="ref-command-stack">
+			{/* info 官方 conversation.input.permission / conversation.approval.card / detail 槽（第四轮 P1）：
+			        权限审批区插件扩展面（card/detail 按官方语义由插件按 owner 认领） */}
+			<PluginSlotOutlet slotId="conversation.approval.card" context={chatSlotContext} />
+			<PluginSlotOutlet slotId="conversation.approval.detail" context={chatSlotContext} />
+			<PluginSlotOutlet slotId="conversation.input.permission" context={chatSlotContext} />
 			{toolApprovalRequest ? (
 				<ToolApprovalInlineCard
 					payload={toolApprovalRequest}
@@ -3957,6 +3984,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			) : null}
 			{/* info 编码 CLI ACP 上下文用量条（T22：内部订阅 store，缺数据整块隐藏） */}
 			<AgentChatUsageBar />
+			{/* info 官方 conversation.input.activity 槽（第四轮 P1）：输入框上方活动状态插件扩展面（list） */}
+			<PluginSlotOutlet slotId="conversation.input.activity" context={chatSlotContext} />
 			{hasConversation && bottomQueuePanel.visible ? (
 				<AgentBottomQueuePanel
 					t={t}

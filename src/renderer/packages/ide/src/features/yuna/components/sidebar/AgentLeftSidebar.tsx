@@ -1,6 +1,7 @@
 import { memo, useCallback, useState, type ReactNode, type RefObject } from 'react';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import {
 	IconChevron,
 	IconDotsHorizontal,
@@ -425,6 +426,16 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 								})
 							)}
 						</div>
+						{/* info 官方 sidebar.workspaces 槽（第四轮 P1）：工作区栈底部插件扩展面（list） */}
+						<PluginSlotOutlet
+							slotId="sidebar.workspaces"
+							context={{
+								threadId: null,
+								workspaceRoot: agentSidebarWorkspaces.find((ws) => ws.isCurrent)?.path ?? null,
+								activeWorkflowId: null,
+								t,
+							}}
+						/>
 					</div>
 				</div>
 			</div>
@@ -433,6 +444,16 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 					<IconSettings className="ref-agent-settings-link-icon" />
 					<span>{t('app.settings')}</span>
 				</button>
+				{/* info 官方 sidebar.footer.action 槽（第四轮 P1）：左栏底部插件扩展操作区（list） */}
+				<PluginSlotOutlet
+					slotId="sidebar.footer.action"
+					context={{
+						threadId: null,
+						workspaceRoot: agentSidebarWorkspaces.find((ws) => ws.isCurrent)?.path ?? null,
+						activeWorkflowId: null,
+						t,
+					}}
+				/>
 			</div>
 		</div>
 	);

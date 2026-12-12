@@ -70,4 +70,56 @@ describe('buildPluginClientEntryUrl', () => {
       buildPluginClientEntryUrl({ baseUrl: 'http://127.0.0.1:1', installDir: '/p', entry: '  ' }),
     ).toBeNull();
   });
+
+  // ── 第四轮 P2：U7 四字段 + U6-lite rev ──
+
+  it('dsh.client 四字段归一：inject/external 去重去空白，immediately 布尔', () => {
+    expect(
+      parsePluginClientDeclaration({
+        entry: 'lib/client.js',
+        slots: [],
+        inject: ['@deepseek-ai/dsh-client-ui-slots', ' @deepseek-ai/dsh-client-ui-slots ', '', 42],
+        external: ['@deepseek-ai/dsh-client-locale/client'],
+        immediately: true,
+      }),
+    ).toEqual({
+      entry: 'lib/client.js',
+      slots: [],
+      inject: ['@deepseek-ai/dsh-client-ui-slots'],
+      external: ['@deepseek-ai/dsh-client-locale/client'],
+      immediately: true,
+    });
+  });
+
+  it('四字段缺省时不出现在声明里', () => {
+    const declaration = parsePluginClientDeclaration({ entry: 'lib/client.js' });
+    expect(declaration).toEqual({ entry: 'lib/client.js', slots: [] });
+    expect(declaration?.inject).toBeUndefined();
+    expect(declaration?.external).toBeUndefined();
+    expect(declaration?.immediately).toBeUndefined();
+  });
+
+  it('入口文件存在时 URL 带 rev=mtime（U6-lite），不存在时省略', () => {
+    const os = require('os') as typeof import('os');
+    const path = require('path') as typeof import('path');
+    const fs = require('fs') as typeof import('fs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-client-url-'));
+    const entryPath = path.join(dir, 'client.js');
+    fs.writeFileSync(entryPath, '// demo');
+    const url = buildPluginClientEntryUrl({
+      baseUrl: 'http://127.0.0.1:14520',
+      installDir: dir,
+      entry: 'client.js',
+    });
+    const stat = fs.statSync(entryPath);
+    expect(url).toContain(`rev=${String(Math.floor(stat.mtimeMs))}`);
+    // info 不存在的文件 stat 失败省略 rev，回退恒定 URL
+    const missing = buildPluginClientEntryUrl({
+      baseUrl: 'http://127.0.0.1:14520',
+      installDir: dir,
+      entry: 'missing.js',
+    });
+    expect(missing).not.toContain('rev=');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
