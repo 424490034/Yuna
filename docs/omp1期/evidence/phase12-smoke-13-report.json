@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "startedAt": "2026-12-12T15:03:49.557Z",
+  "finishedAt": "2026-12-12T15:04:56.135Z",
+  "status": "skipped",
+  "ports": {
+    "dev": 3013,
+    "cdp": 9226,
+    "inspect": 9233
+  },
+  "workspaceRoot": "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\workspace-1797087829558",
+  "modelId": "e2e-mock",
+  "results": [
+    {
+      "id": 1,
+      "name": "启动",
+      "status": "pass",
+      "summary": "就绪 cdp=9226 serve=13114 thread=thread-1797087847241-085d83",
+      "details": [
+        "workspace=D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\workspace-1797087829558"
+      ],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 2355
+    },
+    {
+      "id": 2,
+      "name": "首轮",
+      "status": "pass",
+      "summary": "首轮回复正常: SMOKE13-FIRST-OK",
+      "details": [],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 5102
+    },
+    {
+      "id": 3,
+      "name": "流式",
+      "status": "pass",
+      "summary": "流式增量可观测: messageDistinct=1 domDistinct=3",
+      "details": [],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 4298
+    },
+    {
+      "id": 4,
+      "name": "搜索",
+      "status": "pass",
+      "summary": "搜索命中 1 条，夹具文件已定位",
+      "details": [],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 101
+    },
+    {
+      "id": 5,
+      "name": "Git",
+      "status": "pass",
+      "summary": "仓库正常 branch=master 改动=2",
+      "details": [],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 104
+    },
+    {
+      "id": 6,
+      "name": "设置",
+      "status": "pass",
+      "summary": "设置读写一致，设置页可见并已关闭",
+      "details": [],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 695
+    },
+    {
+      "id": 7,
+      "name": "LSP",
+      "status": "skip",
+      "summary": "未安装/启用可用的 TypeScript 语言服务",
+      "details": [],
+      "artifacts": [
+        "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\step-07-LSP.png",
+        "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\step-07-console.log"
+      ],
+      "manualSteps": [
+        "打开 设置 -> 语言服务，确认已安装并启用 TypeScript 语言服务",
+        "在夹具工作区打开 src/lsp-error.ts，确认问题面板出现类型错误诊断"
+      ],
+      "error": "",
+      "durationMs": 74
+    },
+    {
+      "id": 8,
+      "name": "终端",
+      "status": "pass",
+      "summary": "终端会话 4c5263c6-55aa-4adf-b344-67eff6d363cd 回显正常",
+      "details": [
+        "NAL-OK\r\nSMOKE13-TERMINAL-OK\r\nPS D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\workspace-1797087829558> "
+      ],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 1209
+    },
+    {
+      "id": 9,
+      "name": "relay",
+      "status": "skip",
+      "summary": "浏览器 relay 扩展未安装",
+      "details": [],
+      "artifacts": [
+        "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\step-09-relay.png",
+        "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\step-09-console.log"
+      ],
+      "manualSteps": [
+        "在外置浏览器安装并启用 Yuna 浏览器扩展",
+        "等待约 12 秒，确认设置 -> 浏览器助手状态为 connected=true 且 versionMismatch=false"
+      ],
+      "error": "",
+      "durationMs": 124
+    },
+    {
+      "id": 10,
+      "name": "审批",
+      "status": "skip",
+      "summary": "写工具未触发审批卡，可能被自动放行策略覆盖",
+      "details": [],
+      "artifacts": [
+        "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\step-10-step.png",
+        "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\step-10-console.log"
+      ],
+      "manualSteps": [
+        "在设置中关闭工具自动放行策略",
+        "发起一次写工具调用，确认审批卡出现，分别验证允许与拒绝两条路径"
+      ],
+      "error": "",
+      "durationMs": 3494
+    },
+    {
+      "id": 11,
+      "name": "压缩",
+      "status": "pass",
+      "summary": "压缩标记已落盘，压缩后会话可用（消息 17 条）",
+      "details": [],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 13595
+    },
+    {
+      "id": 12,
+      "name": "长会话",
+      "status": "pass",
+      "summary": "6 轮长会话完成，线程消息 31 条",
+      "details": [],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 17855
+    },
+    {
+      "id": 13,
+      "name": "退出",
+      "status": "pass",
+      "summary": "窗口已关闭，CDP 端口 9226 已释放",
+      "details": [],
+      "artifacts": [],
+      "manualSteps": [],
+      "error": "",
+      "durationMs": 1007
+    }
+  ],
+  "cleanup": {
+    "ok": true,
+    "devReleased": true,
+    "cdpReleased": true
+  },
+  "artifacts": {
+    "report": "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\report.json",
+    "launchLog": "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\vite.log",
+    "mockRequests": "D:\\code\\me\\yuan-platform-wt12\\e2e\\node_modules\\.cache\\smoke-13\\mock-requests.log"
+  }
+}
