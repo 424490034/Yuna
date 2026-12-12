@@ -67,7 +67,12 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
     summary: '会话工作目录与访问瀑布',
   },
   { key: 'agents', level: 'L1', providedBy: '@deepseek-ai/dsh-agent', summary: 'agent 注册表与发起者归属' },
-  { key: 'sessions', level: 'L1', providedBy: '@deepseek-ai/dsh-session', summary: '事件溯源会话存储' },
+  {
+    key: 'sessions',
+    level: 'L1',
+    providedBy: '@deepseek-ai/dsh-session-store',
+    summary: '会话存储（rc.1 起 dsh-session 不再提供服务，改由 session-store 提供）',
+  },
   { key: 'goals', level: 'L1', providedBy: '@deepseek-ai/dsh-goal', summary: '目标创建与推进' },
   { key: 'logger', level: 'L1', providedBy: 'cordis 原生', summary: '日志派生' },
   { key: 'loader', level: 'L1', providedBy: 'cordis 原生', summary: '插件装载' },

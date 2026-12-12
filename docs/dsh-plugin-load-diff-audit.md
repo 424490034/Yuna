@@ -316,4 +316,16 @@
 
 **明确维持分叉**：F1 provided 模块表（宿主自供 React 形态）；何时翻案已记录触发条件。
 
+### 九·跟进实施记录（2026-12-12 用户拍板「持续推进同步」当日完成）
+
+| 跟进项 | 实施 | 落点 |
+|---|---|---|
+| 1. 服务键目录 | `sessions` L1 归属改 `dsh-session-store`（rc.1 起原归属不再提供服务）；Extra 表新增 `sessionData`/`sessionDataPersisted`/`sessionStore`/`sessionPanelActivities` 四键（L2 桥接口径） | cordisServiceCatalog.ts、cordisServiceCatalogExtra.ts |
+| 2. AggregateError 语义 | 核对结论：宿主事件总线/瀑布/agent-scoped 全路径均为「吞错 + 记录」面，rc.1 聚合抛出天然兼容，无行为改动；logListenerFailure 增强——AggregateError 逐条展开落日志（`listener failed (aggregated)`），保留各失败监听器独立堆栈 | cordisEventBus.ts |
+| 3. 词表 + activity 面 | 词表新增 6 词：activity 五槽（icon/item.status/item.details/item.content/item.actions）+ `conversation.chat.user-actions`；`ctx.get('sessionPanelActivities')` 提供 SessionPanelActivityHub 等价面（register {id,order,title,observe}/entries/subscribe；per-plugin register 包装使注销函数自动进插件 disposers 成组回收） | pluginSlotAliasMap.ts、dshContextShim.ts |
+| 4. bundle rows 对齐 | 裁决修正：宿主 rows 为官方组合数据驱动（cordisBundleMount 消费官方行），无硬编码行清单——rc.1 行变化（session row 改挂 session-store、新增 session-data-persisted/working-directory-context row）在官方包升级时自动生效；宿主在 `dsh-session` 直挂处加升级前瞻注释（升级时 requiredImport 同步改 session-store，否则 ctx.sessions 缺失） | cordisHostServiceMount.ts |
+| 5. 回调稳定化 | 核验结论：宿主 `handleCrash` 已是 useCallback 稳定引用（依赖 [slotId]），且是 Boundary 唯一函数型 prop——官方 renderer 稳定化经验已达标，零改动 | PluginSlotOutlet.tsx |
+
+**验证**：定向测试 218/218 全绿（cordisServiceCatalog/cordisEventBus/pluginSlotAliasMap/dshContextShim 及关联套件）+ ESLint 清零。
+
 ### 原始触发条件（按需驱动，供后续新缺口参考）

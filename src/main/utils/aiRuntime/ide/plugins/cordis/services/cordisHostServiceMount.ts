@@ -166,6 +166,9 @@ const defaultImporter: DshHostServiceImporter = async () => {
     requiredImport('@deepseek-ai/dsh-shell-env'),
     requiredImport('@deepseek-ai/dsh-agent'),
     requiredImport('@deepseek-ai/dsh-goal'),
+    // info 会话存储（0.2.3 现状：dsh-session 提供 ctx.sessions）。rc.1 起该包不再提供服务，
+    //      bundle session row 改挂 dsh-session-store（ctx.sessions 由它提供）——升级官方包时
+    //      此 requiredImport 须同步改为 '@deepseek-ai/dsh-session-store'，否则 ctx.sessions 缺失
     requiredImport('@deepseek-ai/dsh-session'),
     requiredImport('@deepseek-ai/dsh-llm'),
     requiredImport('@deepseek-ai/dsh-subagent'),
