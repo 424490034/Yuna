@@ -25,6 +25,18 @@ describe('classifyProviderFailure 分类矩阵', () => {
     expect(result.category).toBe('reasoning_extraction');
   });
 
+  it('仅给出 reasoning_extraction 分类也归为内容拒绝并带本地交接建议', () => {
+    const result = classifyProviderFailure({
+      message: 'stopped during reasoning',
+      category: 'reasoning_extraction',
+    });
+    expect(result.kind).toBe('content_refusal');
+    expect(result.isRefusal).toBe(true);
+    expect(result.retryable).toBe(false);
+    expect(result.category).toBe('reasoning_extraction');
+    expect(result.suggestions.join(' ')).toContain('本地交接');
+  });
+
   it('sensitive 结束明细归为内容拒绝', () => {
     const result = classifyProviderFailure({ stopType: 'sensitive' });
     expect(result.kind).toBe('content_refusal');

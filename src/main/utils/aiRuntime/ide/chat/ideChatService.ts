@@ -886,6 +886,19 @@ import {
   describeAutoRetryReason,
   shouldAutoRetryTurn,
 } from './autoRetryGateCore';
+// info 自动重试 saga：取消标记/续跑身份/幂等收口，杜绝取消后仍在途派发与指示器悬挂
+import {
+  armRetryWait,
+  createRetrySaga,
+  endCancelledRetry,
+  nextRetryContinuation,
+  openRetrySagaAttempt,
+  releaseRetryWait,
+  requestRetryCancel,
+  resolveRetrySaga,
+  shouldRunRetryContinuation,
+  type RetrySagaState,
+} from './retrySagaCore';
 // info 上下文溢出统一尝试链：计划/候选选择/尝试链记录全链路共享纯核心
 import {
   appendOverflowAttempt,
@@ -21411,6 +21424,34 @@ export interface IdeRunningTurnEntry {
 /** 运行中对话轮注册表（threadId → 条目） */
 const runningTurns = new Map<string, IdeRunningTurnEntry>();
 
+/** 自动重试 saga 状态表（threadId → 状态；跨递归续跑共享，收口/新链时清理） */
+const retrySagas = new Map<string, RetrySagaState>();
+
+/**
+ * 取得线程当前自动重试 saga，缺失时创建。
+ * @param threadId 线程 id
+ */
+function getRetrySaga(threadId: string): RetrySagaState {
+  let saga = retrySagas.get(threadId);
+  if (!saga) {
+    saga = createRetrySaga();
+    retrySagas.set(threadId, saga);
+  }
+  return saga;
+}
+
+/**
+ * 结束线程自动重试 saga（成功/终态/新 prompt 时调用），后续失败重新开启。
+ * @param threadId 线程 id
+ */
+function settleRetrySaga(threadId: string): void {
+  const saga = retrySagas.get(threadId);
+  if (saga) {
+    resolveRetrySaga(saga);
+    retrySagas.delete(threadId);
+  }
+}
+
 /** 线程轮次代次状态（代次单调递增，轮次结束不回退） */
 const runEpochStates = new Map<string, RunEpochState>();
 
@@ -22328,6 +22369,10 @@ async function tryInlineTurnAutoRetry(params: {
       });
       return true;
     }
+    // info 门拒绝即本轮自动重试链终止：收口 saga，避免取消标记/续跑身份残留影响下次 prompt
+    if (autoRetryAttempt > 0) {
+      settleRetrySaga(threadId);
+    }
     return false;
   }
   const autoRetryDelayMs = computeTurnAutoRetryDelayMs(autoRetryAttempt);
@@ -22348,29 +22393,55 @@ async function tryInlineTurnAutoRetry(params: {
     delayMs: autoRetryDelayMs,
     deadlineEpochMs: Date.now() + autoRetryDelayMs,
   });
-  // info 退避等待可被中止打断（中止优先于重试）：abort 先到即提前结束等待
+  // info 自动重试 saga：开启本次尝试并武装可取消的退避等待；取消标记先到则等待以「已取消」开始
+  const saga = getRetrySaga(threadId);
+  openRetrySagaAttempt(saga, autoRetryAttempt + 1);
+  const waitSignal = armRetryWait(saga);
+  // info 退避等待可被中止打断（中止优先于重试）：abort 先到即置取消标记并提前结束等待
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, autoRetryDelayMs);
     const onAbort = (): void => {
+      requestRetryCancel(saga);
       clearTimeout(timer);
       resolve();
     };
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || waitSignal.aborted) {
       onAbort();
       return;
     }
     controller.signal.addEventListener('abort', onAbort, { once: true });
+    waitSignal.addEventListener('abort', onAbort, { once: true });
   });
-  // info 中止优先：放弃重跑，按中止语义收尾（重跑轮无可见产出，无 partial 可留）
-  if (controller.signal.aborted) {
-    pushIdeChatEvent(options.yunaWinId, {
-      type: 'done',
-      threadId,
-      text: '',
-      // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
-      terminalStatus: 'aborted',
-      ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
-    });
+  releaseRetryWait(saga, waitSignal);
+  // info 中止/取消优先：收口 saga 后按中止语义收尾（重跑轮无可见产出，无 partial 可留）
+  if (controller.signal.aborted || saga.cancelRequested) {
+    const cancelledAttempt = endCancelledRetry(saga);
+    if (cancelledAttempt > 0) {
+      pushIdeChatEvent(options.yunaWinId, {
+        type: 'done',
+        threadId,
+        text: '',
+        // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
+        terminalStatus: 'aborted',
+        ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
+      });
+    }
+    onSettled?.('aborted', '');
+    return true;
+  }
+  // info 续跑身份校验：退避期间若被新 saga/其它路径作废，丢弃本次派发并收口（杜绝取消后再发一次尝试）
+  const continuation = nextRetryContinuation(saga);
+  if (!shouldRunRetryContinuation(saga, continuation)) {
+    const cancelledAttempt = endCancelledRetry(saga);
+    if (cancelledAttempt > 0) {
+      pushIdeChatEvent(options.yunaWinId, {
+        type: 'done',
+        threadId,
+        text: '',
+        terminalStatus: 'aborted',
+        ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
+      });
+    }
     onSettled?.('aborted', '');
     return true;
   }
@@ -22413,6 +22484,10 @@ export async function runIdeChatTurn(
   // info 本轮请求标识：失败轮、空停与 fallback 共用，便于日志/事件关联同一请求
   const turnRequestId =
     options.requestId ?? createRuntimeRequestId(threadId, streamNonce);
+  // info 全新一轮（非重试续跑）开始时收口上一轮遗留的重试 saga，避免取消标记/身份跨轮残留
+  if ((options.autoRetryAttempt ?? 0) === 0) {
+    settleRetrySaga(threadId);
+  }
   // info 最近一次模型请求的阶段耗时快照（prepareStep 写入，轮末信号透出）
   let lastRequestLaps: Record<string, number> | undefined;
   // info 本轮代次引用（登记运行轮时赋值；登记前失败路径无代次约束）
@@ -29056,30 +29131,57 @@ export async function runIdeChatTurn(
           delayMs: autoRetryDelayMs,
           deadlineEpochMs: Date.now() + autoRetryDelayMs,
         });
-        // info 退避等待可被中止打断（中止优先于重试）：abort 先到即提前结束等待
+        // info 自动重试 saga：开启本次尝试并武装可取消的退避等待；取消标记先到则等待以「已取消」开始
+        const retrySaga = getRetrySaga(threadId);
+        openRetrySagaAttempt(retrySaga, autoRetryAttempt + 1);
+        const retryWaitSignal = armRetryWait(retrySaga);
+        // info 退避等待可被中止打断（中止优先于重试）：abort 先到即置取消标记并提前结束等待
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, autoRetryDelayMs);
           const onAbort = (): void => {
+            requestRetryCancel(retrySaga);
             clearTimeout(timer);
             resolve();
           };
-          if (controller.signal.aborted) {
+          if (controller.signal.aborted || retryWaitSignal.aborted) {
             onAbort();
             return;
           }
           controller.signal.addEventListener('abort', onAbort, { once: true });
+          retryWaitSignal.addEventListener('abort', onAbort, { once: true });
         });
-        // info 中止优先：放弃重跑，按中止语义收尾（重跑轮无可见产出，无 partial 可留）
-        if (controller.signal.aborted) {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'done',
-            threadId,
-            text: '',
-            // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
-            terminalStatus: 'aborted',
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+        releaseRetryWait(retrySaga, retryWaitSignal);
+        // info 中止/取消优先：收口 saga 后按中止语义收尾（重跑轮无可见产出，无 partial 可留）
+        if (controller.signal.aborted || retrySaga.cancelRequested) {
+          const cancelledAttempt = endCancelledRetry(retrySaga);
+          if (cancelledAttempt > 0) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'done',
+              threadId,
+              text: '',
+              // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
+              terminalStatus: 'aborted',
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+          recordTurnErrorUsage();
+          onSettled?.('aborted', '');
+          return;
+        }
+        // info 续跑身份校验：退避期间若被新 saga/其它路径作废，丢弃本次派发并收口（杜绝取消后再发一次尝试）
+        const retryContinuation = nextRetryContinuation(retrySaga);
+        if (!shouldRunRetryContinuation(retrySaga, retryContinuation)) {
+          const cancelledAttempt = endCancelledRetry(retrySaga);
+          if (cancelledAttempt > 0) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'done',
+              threadId,
+              text: '',
+              terminalStatus: 'aborted',
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           recordTurnErrorUsage();
           onSettled?.('aborted', '');
           return;
