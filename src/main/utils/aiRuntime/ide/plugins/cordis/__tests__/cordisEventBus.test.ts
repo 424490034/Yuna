@@ -749,4 +749,34 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
     }
     expect(out2).toEqual(['d']);
   });
+
+  it('门面 session 经官方 sessions 服务登记（enter 调用与幂等）', async () => {
+    // info 官方 SessionStore 契约：enter 注册 WeakMap + store；flush 等经 liveEntryFor 查表
+    const entered: unknown[] = [];
+    const storeIds = new Set<string>();
+    const sessions = {
+      get: (id: string) => (storeIds.has(id) ? { id } : undefined),
+      enter: (session: unknown) => {
+        entered.push(session);
+        storeIds.add((session as { id?: string }).id ?? '');
+        return () => storeIds.delete((session as { id?: string }).id ?? '');
+      },
+    };
+    mockCtx = { sessions };
+    resetDshAgentFacades();
+    getDshAgentFacade('thread-store');
+    // info enter 是异步触发的（Promise.resolve().then）：等一拍
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(entered).toHaveLength(1);
+    expect((entered[0] as { id?: string }).id).toBe('thread-store');
+    // info 同一门面重复取不重复 enter
+    getDshAgentFacade('thread-store');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(entered).toHaveLength(1);
+    // info 销毁门面对齐 detach
+    const { disposeDshAgentFacade } = await import('../services/dshSessionCompat');
+    disposeDshAgentFacade('thread-store');
+    expect(storeIds.has('thread-store')).toBe(false);
+    mockCtx = undefined;
+  });
 });

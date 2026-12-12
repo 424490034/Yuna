@@ -117,3 +117,26 @@
 | settingsRpc.ts | models/roleModels 域变更后派发 llm/adapters-updated + llm/models-updated |
 
 新增单测 6 例（32/32 通过）：session/event 双参载荷、session created/disposed、settings 双参、inbox 载荷、agent/request 固定字段锁定、llm/stream 包装与异常回落。
+
+## 七、第三轮深度对比：运行时错误根因修复与遗留项裁决（2026-12-12）
+
+### 根因修复：`session "..." is not live in this store`
+
+- **现象**：每轮对话 3 条 warn（agent/pre-step ×2 + tools/execute ×1），调用链 mnemon → dsh-compaction-basic → dsh-session-checkpoint-policy `ctx.sessions.flush(agent.session)` → SessionStore.liveEntryFor 抛错
+- **根因**：官方 SessionStore 经 WeakMap（attachments）跟踪 attached 会话；官方插件把 `agent.session`（宿主门面的自造对象）传给官方 API 时查表落空
+- **修复**：门面创建时把 `facade.session` 经官方 `ctx.sessions.enter()` 登记进 store（官方公开 API，WeakMap 注册后 flush/announce/get/list 全链路可用）；门面销毁/重置时对齐 detach。宿主 session/created 仍走事件总线投影（不调官方 announce，防重复派发）
+- **落点**：dshSessionCompat.ts（attachFacadeSessionToOfficialStore + facadeSessionDetachers）
+
+### 服务方法面核验（21 个消费服务键逐一比对）
+
+官方实现类直接挂载的键（方法面天然齐备）：sessions/llm/settings/sessionProjections/credentials/authorization/typert/webServer/pluginManager/systemPrompt/skills/web/configEditor/profileContext 等。
+宿主等价面：`agents`（官方 dsh-agent 包挂载，get/create/isOwnedBy/currentInitiator 齐）、`connection`（宿主连接服务）、`shell`（官方 shell 行）。
+数组方法（filter/map/push 等）为扫描正则误报，非服务调用。
+
+### 遗留项裁决（§二 8/9/10）
+
+| # | 遗留项 | 裁决 |
+|---|---|---|
+| 8 | 卸载写回 disabled:true（官方 fiber 意外结束自动持久化） | **维持现状**：宿主 IDE 长驻模型下运行期监听器异常已被事件总线吞掉；激活失败已有回收+Doctor+诊断三重兜底；复刻需 hook 官方 loader 内部 fiber 状态（违反「不复制官方内部逻辑」约束），收益不抵风险 |
+| 9 | agentDefaultModel 中性默认 | **维持现状**：deepseek/deepseek-chat 仅是官方行配置默认值，IDE 模型体系（IDE_YUNA_SETTINGS_STORE）为真实权威源；改默认值反而引入两套模型体系漂移 |
+| 10 | 双轨服务挂载 | **维持现状**：overlay 已处理同名冲突（fail-loud 面）；provide 顺序漂移未在 bench 12 款插件中产生实际差异 |
