@@ -197,6 +197,15 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'conversation.plan-review.actions',
   'conversation.session.panel.section',
   'conversation.session.panel.indicator',
+  // info rc.1 session-panel activity 体系：indicator 槽已删但保留映射（旧插件静默丢弃面），
+  //      新增 5 个 activity keyed 槽（官方 slots.ts head 17-57；宿主同名直达）
+  'conversation.session.panel.activity.icon',
+  'conversation.session.panel.activity.item.status',
+  'conversation.session.panel.activity.item.details',
+  'conversation.session.panel.activity.item.content',
+  'conversation.session.panel.activity.item.actions',
+  // info rc.1 ui-chat 新槽（UserActionOwnerProps{messageId}；list/session）
+  'conversation.chat.user-actions',
   'deliverables.file.actions',
   'conversation.trajectory.images',
   'sidebar.chat.conversation',

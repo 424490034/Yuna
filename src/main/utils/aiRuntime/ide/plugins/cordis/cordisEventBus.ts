@@ -60,12 +60,25 @@ function hasListeners(ctx: CordisEventContext, name: string): boolean {
 /**
  * 记录监听器异常（保留堆栈，便于定位是哪个插件的监听器抛出）
  *
+ * rc.1 cordis 语义：listener 抛错不再短路后续监听，全部执行后聚合抛
+ * AggregateError——宿主「吞掉 + 记录」面不变；此处展开聚合错误逐条落日志，
+ * 保留各失败监听器的独立堆栈（单错误时形态与旧版一致）。
+ *
  * @param name 事件名
  * @param error 监听器抛出的异常
  */
 function logListenerFailure(name: string, error: unknown): void {
-  const detail =
-    error instanceof Error ? error.stack ?? error.message : String(error);
+  // info rc.1 AggregateError 聚合：逐条展开（errors 子项各自带堆栈）
+  if (error instanceof AggregateError && Array.isArray(error.errors) && error.errors.length > 0) {
+    for (const item of error.errors) {
+      const detail = item instanceof Error ? item.stack ?? item.message : String(item);
+      aiLogger.warn(
+        `[cordis] event "${name}" listener failed (aggregated): ${detail.replace(/\r?\n/g, ' | ')}`,
+      );
+    }
+    return;
+  }
+  const detail = error instanceof Error ? error.stack ?? error.message : String(error);
   // info 日志按单行落盘：堆栈换行压成 " | "，保留插件文件/行号供定位
   aiLogger.warn(`[cordis] event "${name}" listener failed: ${detail.replace(/\r?\n/g, ' | ')}`);
 }

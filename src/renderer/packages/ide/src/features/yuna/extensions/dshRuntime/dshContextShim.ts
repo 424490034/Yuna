@@ -606,6 +606,19 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         //      shell 未绑定（非平台环境）时返回 undefined，插件自行降级只读
         return getDshConfigFormsService();
       }
+      if (name === 'sessionPanelActivities') {
+        // info rc.1 session-panel activity 服务等价面（官方 SessionPanelActivityHub）：
+        //      register {id, order, title, observe} 登记，重复 id 先回收旧项（宿主同构）；
+        //      本插件视角的注销函数同步进插件 disposers（随插件卸载成组回收）
+        return {
+          register: (activity: DshSessionPanelActivity): (() => void) => {
+            const dispose = sessionPanelActivityHub.register(activity);
+            return track(dispose);
+          },
+          entries: sessionPanelActivityHub.entries,
+          subscribe: sessionPanelActivityHub.subscribe,
+        };
+      }
       // info $mount 命名空间回查（官方 remote.<namespace> 服务键；ctx.get('remote.pluginEvents')）
       if (name.startsWith('remote.')) {
         const namespace = remoteNamespaces.get(name.slice(7));
@@ -960,4 +973,73 @@ function createHostRemoteNamespaceStub(namespace: string): Record<string, unknow
 /** 读取插件 provide 登记表（宿主排查用） */
 export function listProvidedServices(): ReadonlyMap<string, unknown> {
   return providedServices;
+}
+
+/** session-panel activity 登记（官方 SessionPanelActivityHub.register 形态） */
+export interface DshSessionPanelActivity {
+  /** 唯一 id（重复登记先回收旧项） */
+  id: string;
+  /** 排序权重（宿主面板按升序渲染） */
+  order: number;
+  /** 标题（字符串或 locale 函数） */
+  title: () => string;
+  /** 观察器：activity 项模型的可观察推送（官方 observe 同名语义） */
+  observe: (listener: (items: unknown) => void) => (() => void);
+}
+
+/** 全局 activity 登记表（id → 登记项；宿主面板与插件回查共用） */
+const sessionPanelActivityRegistry = new Map<string, DshSessionPanelActivity>();
+
+/** activity 登记变化监听（宿主面板刷新面） */
+const sessionPanelActivityListeners = new Set<() => void>();
+
+/** session-panel activity 服务等价面（ctx.get('sessionPanelActivities') 返回值） */
+const sessionPanelActivityHub = {
+  /** 登记一个 activity 源（重复 id 先回收旧项；返回注销函数） */
+  register: (activity: DshSessionPanelActivity): (() => void) => {
+    const id = typeof activity?.id === 'string' ? activity.id.trim() : '';
+    if (!id || typeof activity.observe !== 'function') {
+      throw new Error('session-panel-activity-invalid');
+    }
+    const previous = sessionPanelActivityRegistry.get(id);
+    if (previous) {
+      // info 官方同构：重复登记拒绝（幂等面由插件自行保证）——这里取回收旧项语义更贴宿主注销链
+      sessionPanelActivityRegistry.delete(id);
+    }
+    sessionPanelActivityRegistry.set(id, activity);
+    notifySessionPanelActivitiesChanged();
+    return () => {
+      if (sessionPanelActivityRegistry.get(id) === activity) {
+        sessionPanelActivityRegistry.delete(id);
+        notifySessionPanelActivitiesChanged();
+      }
+    };
+  },
+  /** 全部登记项（order 升序；宿主面板渲染输入） */
+  entries: (): DshSessionPanelActivity[] =>
+    [...sessionPanelActivityRegistry.values()].sort((a, b) => a.order - b.order),
+  /** 订阅登记变化（宿主面板刷新面；返回退订函数） */
+  subscribe: (listener: () => void): (() => void) => {
+    sessionPanelActivityListeners.add(listener);
+    return () => {
+      sessionPanelActivityListeners.delete(listener);
+    };
+  },
+};
+
+/** 通知一次 activity 登记变化（同步扇出；监听抛错不阻断） */
+function notifySessionPanelActivitiesChanged(): void {
+  for (const listener of [...sessionPanelActivityListeners]) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[dsh] sessionPanelActivities 变化监听抛错', error);
+    }
+  }
+}
+
+/** 测试用：清空 activity 登记 */
+export function resetSessionPanelActivitiesForTest(): void {
+  sessionPanelActivityRegistry.clear();
+  sessionPanelActivityListeners.clear();
 }
