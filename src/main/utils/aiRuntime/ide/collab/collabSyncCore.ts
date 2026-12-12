@@ -97,8 +97,31 @@ export function deliverFrame(
   return result.accepted;
 }
 
+/** 同步宿主活动态：变化时向全部 guest 广播状态帧 */
+function syncSessionState(ctx: CollabSyncContext, room: CollabRoomRecord): void {
+  const readState = ctx.source.readState;
+  if (!readState) {
+    return;
+  }
+  const next = readState(room.sessionId);
+  if (!next) {
+    return;
+  }
+  const json = JSON.stringify(next);
+  if (json === room.sessionStateJson) {
+    return;
+  }
+  room.sessionState = next;
+  room.sessionStateJson = json;
+  const frame = buildStateFrame(room);
+  for (const guest of room.guests.values()) {
+    deliverFrame(ctx, room, guest, frame, 'state');
+  }
+}
+
 /** 读取最新会话并 diff 出增量；前缀变化时整段重同步 */
 export function syncRoom(ctx: CollabSyncContext, room: CollabRoomRecord): void {
+  syncSessionState(ctx, room);
   const raw = ctx.source.readEntries(room.sessionId);
   if (!raw) {
     return;

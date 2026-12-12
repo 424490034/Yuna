@@ -237,6 +237,7 @@ export class CollabRegistry {
     this.fillSnapshot(record, raw);
     this.attachRelay(record, input);
     this.registerRoom(record);
+    this.seedSessionState(record);
     const guest = createHostPseudoGuest(record);
     const frames = buildInitialFrames(record, guest);
     this.mirrorFrames(record, frames);
@@ -268,6 +269,7 @@ export class CollabRegistry {
     const guest = joined.value;
     resetGuestReplica(guest, room.entries, room.log.nextSeq - 1);
     this.guestRooms.set(guest.guestId, room.roomId);
+    this.seedSessionState(room);
     const frames = buildInitialFrames(room, guest);
     this.mirrorFrames(room, frames);
     const connectionToken = this.connections.issue(room.roomId, 'guest', guest.guestId);
@@ -431,6 +433,7 @@ export class CollabRegistry {
       ...(relayConfig.token ? { relayToken: relayConfig.token } : {}),
     });
     this.registerRoom(next);
+    this.seedSessionState(next);
     const guest = createHostPseudoGuest(next);
     const frames = buildInitialFrames(next, guest);
     this.mirrorFrames(next, frames);
@@ -520,6 +523,7 @@ export class CollabRegistry {
     if (options?.forceSnapshot || !guest.snapshotSent || guest.resyncRequired || needsResync(room.log, effectiveAfter)) {
       guest.queue.clear();
       resetGuestReplica(guest, room.entries, room.log.nextSeq - 1);
+      this.seedSessionState(room);
       this.enqueueFrames(guest, buildInitialFrames(room, guest));
       guest.snapshotSent = true;
       guest.deliveredCursor = guest.queue.nextCursor;
@@ -960,6 +964,20 @@ export class CollabRegistry {
   }
 
   /** 防抖调度会话同步 */
+  /** 在生成初始帧前写入宿主活动态快照（老数据源缺省时保持空） */
+  private seedSessionState(room: CollabRoomRecord): void {
+    const readState = this.source.readState;
+    if (!readState) {
+      return;
+    }
+    const state = readState(room.sessionId);
+    if (!state) {
+      return;
+    }
+    room.sessionState = state;
+    room.sessionStateJson = JSON.stringify(state);
+  }
+
   private scheduleSync(roomId: string): void {
     if (this.syncTimers.has(roomId)) {
       return;

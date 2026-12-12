@@ -435,6 +435,7 @@ import {
   resolveHeadlessSystemPrompt,
 } from './headlessTurnCore';
 import { emitIdeChatThreadEvent } from './ideChatThreadEventBus';
+import { beginCompactionActivity, clearThreadActivity, observeChatActivity } from './threadActivityCore';
 import {
   appendMemoryNotes,
   forgetMemoryFiles,
@@ -4495,7 +4496,20 @@ async function attachSnapcompactArchiveToHistory(input: {
   };
 }
 
-export async function compactHistoryForModelSend(
+/**
+ * 压缩上下文（在压缩活动期内执行，结束后释放协作侧可见的压缩态）。
+ * 参数与内部实现一致；未提供线程 id 时仍执行压缩，只是不登记协作活动态。
+ */
+export function compactHistoryForModelSend(
+  ...args: Parameters<typeof compactHistoryForModelSendWithActivity>
+): ReturnType<typeof compactHistoryForModelSendWithActivity> {
+  // info 线程 id 位于第 11 个形参（索引 10）；非字符串按无线程处理
+  const threadId = typeof args[10] === 'string' ? args[10] : '';
+  const releaseActivity = beginCompactionActivity(threadId);
+  return compactHistoryForModelSendWithActivity(...args).finally(releaseActivity);
+}
+
+async function compactHistoryForModelSendWithActivity(
   history: IdeChatHistoryItem[],
   config: AIAssistantRuntimeConfig,
   contextWindowTokens: number,
@@ -21493,6 +21507,8 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   if (eventThreadId) {
     emitIdeChatThreadEvent(eventThreadId, payload);
   }
+  // info 旁路登记线程活动态（自动重试进行态），供协作共享读取，异常不外溢
+  observeChatActivity(payload);
   // info 通知全局观察者（桌宠联动等旁路消费；异常隔离）
   for (const observer of ideChatEventObservers) {
     try {
@@ -21541,6 +21557,8 @@ export function onIdeThreadEnded(threadId: string): void {
   sessionTopToolNames.delete(threadId);
   // info 压缩残余记录与死路告警去重随线程删除回收（防进程级注册表累积）
   forgetThreadCompactionProgress(threadId);
+  // info 线程活动态（压缩/重试）随线程删除清理，避免协作侧读到残留
+  clearThreadActivity(threadId);
   // info 回收无工作区会话的内存产物（编号与条目一并失效）
   inMemoryArtifactStore.clearSession(threadId);
   onThreadEnded(threadId);

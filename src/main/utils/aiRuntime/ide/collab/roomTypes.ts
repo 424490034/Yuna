@@ -4,7 +4,7 @@
 import type { CollabOpLog } from './opLogCore';
 import type { CollabFrameQueue } from './queueCore';
 import type { CollabRelayClient, CollabRelayStatus } from './relayClientCore';
-import type { CollabEntry, CollabShareScope } from './types';
+import type { CollabEntry, CollabSessionState, CollabShareScope } from './types';
 import type { CollabRoomSecrets } from './cryptoCore';
 
 /** guest 记录 */
@@ -65,7 +65,11 @@ export interface CollabRoomRecord {
   entries: CollabEntry[];
   /** host 当前条目 id 集合（增量 diff 用） */
   entryIds: Set<string>;
-  /** guest 表 */
+  /** 宿主会话活动态快照（压缩/重试/续跑快捷键） */
+  sessionState?: CollabSessionState;
+  /** 活动态序列化快照，仅用于变化比较 */
+  sessionStateJson?: string;
+  /** guest 池 */
   guests: Map<string, CollabGuestRecord>;
   /** 可选 relay 客户端 */
   relay?: CollabRelayClient;

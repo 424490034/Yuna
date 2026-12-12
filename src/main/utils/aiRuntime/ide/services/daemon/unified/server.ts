@@ -33,6 +33,7 @@ import {
 	writeDaemonPid,
 } from './paths';
 import { EventBatchQueue } from './eventBatch';
+import { clearStartFailure, recordStartFailure, resolveDaemonAddress } from './startFailureCore';
 import { acquireDaemonLock, type DaemonLock } from './lock';
 import { openDaemonStore, type DaemonStore } from './store';
 import type { UnitConnection } from './unitEntry';
@@ -224,6 +225,8 @@ class DaemonRunner {
 		removeStaleEndpoint(endpoint);
 		this.#listener = await listenOnEndpoint(endpoint, (connection) => this.#accept(connection));
 		writeDaemonPid(this.#dir, process.pid);
+		// info 已成功监听：清除启动失败记录，允许后续客户端正常拉起
+		await clearStartFailure(this.#dir);
 		this.#log(`listening on ${describeEndpoint(endpoint)}`);
 	}
 
@@ -515,11 +518,18 @@ export async function startDaemonFromEnvironment(build: string): Promise<void> {
 	const userDataDir = process.env.YUNA_DAEMON_USER_DATA_DIR;
 	const dir = userDataDir ? resolveDaemonDir(userDataDir) : process.env.YUNA_DAEMON_DIR;
 	if (!dir) throw new Error('missing daemon runtime directory');
-	const daemon = await startUnifiedDaemon({
-		dir,
-		build,
-		log: (message) => process.stderr.write(`[daemon] ${message}\n`),
-	});
+	let daemon: UnifiedDaemon | undefined;
+	try {
+		daemon = await startUnifiedDaemon({
+			dir,
+			build,
+			log: (message) => process.stderr.write(`[daemon] ${message}\n`),
+		});
+	} catch (error) {
+		// info 启动前失败（目录/凭据/锁等）：仍持锁阶段写入失败记录，供客户端跨调用退避
+		await recordStartFailure(dir, error, resolveDaemonAddress(dir)).catch(() => undefined);
+		throw error;
+	}
 	if (!daemon) {
 		// 已有实例：本进程无需驻留。
 		return;
@@ -529,7 +539,14 @@ export async function startDaemonFromEnvironment(build: string): Promise<void> {
 	};
 	process.on('SIGINT', stop);
 	process.on('SIGTERM', stop);
-	await daemon.run();
+	try {
+		await daemon.run();
+	} catch (error) {
+		// info 监听失败：先释放锁与存储，再记录失败，避免后续实例被残留锁挡住
+		await daemon.shutdown().catch(() => undefined);
+		await recordStartFailure(dir, error, resolveDaemonAddress(dir)).catch(() => undefined);
+		throw error;
+	}
 }
 
 /** 校验 hello */
