@@ -25,6 +25,7 @@ import type {
 import { compareDaemonBuilds, DAEMON_PROTOCOL_VERSION, DAEMON_WORKER_ARG } from './protocol';
 import { clearTimedCache, createTimedCache, readTimedCache, writeTimedCache } from '../daemonCacheCore';
 import { ensureDaemonDir, readOrCreateDaemonToken, resolveDaemonEndpoint } from './paths';
+import { readStartFailure, resolveDaemonAddress, startBackoffError, startRetryAt } from './startFailureCore';
 import { CompletionAckQueue } from './subscriptionAcks';
 import {
 	connectToEndpoint,
@@ -492,6 +493,15 @@ class UnifiedDaemonClient implements DaemonClient {
 			if (Date.now() >= deadline) break;
 			if (!spawned) {
 				spawned = true;
+				// info 最近一次失败仍在退避窗口内：拒绝本次 spawn，避免每次拨号都拉起守护进程
+				const failure = await readStartFailure(this.#options.dir).catch(() => undefined);
+				if (
+					failure &&
+					failure.address === resolveDaemonAddress(this.#options.dir) &&
+					Date.now() < startRetryAt(failure)
+				) {
+					throw startBackoffError(failure, this.#options.dir);
+				}
 				this.#spawnDaemon();
 			}
 			await delay(CONNECT_RETRY_MS);

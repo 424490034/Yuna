@@ -36,6 +36,19 @@ export const COLLAB_DIGEST_CHARS = 64;
 /** 协作角色 */
 export type CollabRole = 'host' | 'guest';
 
+/** 续跑快捷键默认值：单独提交该文本即续跑而非发送普通消息 */
+export const COLLAB_CONTINUE_SHORTCUTS: readonly string[] = ['.', 'c'];
+
+/** 宿主会话活动态（随状态帧广播给 guest） */
+export interface CollabSessionState {
+  /** 单独提交即可续跑的文本（`.` / `c`） */
+  continueShortcuts: string[];
+  /** 宿主是否正在压缩上下文 */
+  isCompacting: boolean;
+  /** 宿主是否处于自动重试进行态 */
+  isRetrying: boolean;
+}
+
 /** 共享范围：仅当前会话或整房默认范围（范围变更仅 host 可执行） */
 export type CollabShareScope = 'session' | 'room';
 
@@ -144,6 +157,12 @@ export type CollabHostFrame =
       participants: number;
       /** 共享范围 */
       scope: CollabShareScope;
+      /** 续跑快捷键（老宿主缺省为空） */
+      continueShortcuts?: string[];
+      /** 宿主是否正在压缩（老宿主缺省，按 false 处理） */
+      isCompacting?: boolean;
+      /** 宿主是否自动重试中（老宿主缺省，按 false 处理） */
+      isRetrying?: boolean;
     })
   | (CollabFrameBase & {
       /** 结束帧 */

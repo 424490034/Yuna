@@ -12,6 +12,7 @@ import type { Readable, Writable } from 'node:stream';
 // info 直接用全局实现会因缺少 unref 抛错（曾导致子进程成为孤儿）
 import { setTimeout as nodeSetTimeout } from 'node:timers';
 import { aiLogger } from '../../../logger';
+import { buildVirtualEnvOverlay } from './lspVirtualEnv';
 
 /** 空闲回收阈值（毫秒；语言服务器冷启动代价高，与 TS 通道同样放宽至 10 分钟） */
 export const LSP_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -192,6 +193,16 @@ export class LspServerProcess {
 		this.killTree(this.child);
 	}
 
+	/** 组装子进程环境：激活项目 Python 虚拟环境并覆盖优先于配置环境 */
+	private spawnEnv(): NodeJS.ProcessEnv {
+		// info 生效工作目录缺失时子进程沿用宿主 cwd，虚拟环境探测同样以它为锚点
+		const overlay = buildVirtualEnvOverlay(this.spec.cwd ?? process.cwd());
+		if (overlay) {
+			return { ...process.env, ...this.spec.env, ...overlay };
+		}
+		return this.spec.env ? { ...process.env, ...this.spec.env } : process.env;
+	}
+
 	/** 启动子进程并挂接退出 / 错误 / stderr 事件 */
 	private spawnChild(): ChildProcess {
 		const child = spawn(this.spec.command, this.spec.args, {
@@ -200,7 +211,7 @@ export class LspServerProcess {
 			windowsHide: true,
 			stdio: ['pipe', 'pipe', 'pipe'],
 			cwd: this.spec.cwd,
-			env: this.spec.env ? { ...process.env, ...this.spec.env } : process.env,
+			env: this.spawnEnv(),
 		});
 		child.on('error', (err) => {
 			this.logger.error(`[ide-lsp] ${this.spec.serverId} 进程启动失败: ${err.message}`);
