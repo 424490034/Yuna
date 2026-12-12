@@ -1,4 +1,5 @@
 import type { OpenClawSkill } from '../../core/types';
+import type { ProviderStopDetails } from '../../core/providerStopDetailsCore';
 
 // info Edge AI 意图识别结果类型
 export type IntentKind = 'url' | 'search' | 'fallback';
@@ -103,6 +104,8 @@ export type EdgeChatSseEvent =
       rpcDetails?: unknown[];
       /** 上游响应头（x-should-retry 等，供统一重试裁决） */
       headers?: Headers;
+      /** provider 结束明细（拒答分类/解释；供回合重试层编排恢复） */
+      stopDetails?: ProviderStopDetails;
     };
 
 // info Edge 元素语义属性

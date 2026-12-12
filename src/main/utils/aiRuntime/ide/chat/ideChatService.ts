@@ -887,6 +887,20 @@ import {
   describeAutoRetryReason,
   shouldAutoRetryTurn,
 } from './autoRetryGateCore';
+// info 推理抽取拒答回合级三段式恢复：首拒同模型重采样 → 二次降 effort 门 → 终态本地交接
+import {
+  decideReasoningRefusalTurn,
+  type ReasoningRefusalTurnDecision,
+} from './reasoningRefusalTurnCore';
+import {
+  buildReasoningRefusalTerminalMessage,
+  type ReasoningRefusalRecoveryState,
+} from './reasoningRefusalRecoveryCore';
+// info provider 结束明细读取（reasoning_extraction 分类随错误 cause 链透出）
+import {
+  readProviderStopDetails,
+  type ProviderStopDetails,
+} from '../../core/providerStopDetailsCore';
 // info 自动重试 saga：取消标记/续跑身份/幂等收口，杜绝取消后仍在途派发与指示器悬挂
 import {
   armRetryWait,
@@ -2042,6 +2056,7 @@ function formatIdeStreamErrorMessage(evt: {
   errorStatus?: string;
   rpcDetails?: unknown[];
   headers?: Headers;
+  stopDetails?: ProviderStopDetails;
 }): string {
   if (
     evt.code &&
@@ -20946,6 +20961,10 @@ export interface IdeChatTurnOptions {
   fallbackTriedModelIds?: string[];
   /** 同模型自动重试计数（内部递归透传；重放安全门预算 IDE_TURN_AUTO_RETRY_MAX） */
   autoRetryAttempt?: number;
+  /** 推理抽取拒答跨尝试恢复状态（内部递归透传；同一 saga 内跨 resample/降档传递） */
+  reasoningRefusalState?: ReasoningRefusalRecoveryState;
+  /** 仅本次首请求生效的思考档覆写（推理抽取拒答降档；请求发出即失效，不改进程/会话配置） */
+  firstRequestEffort?: { model: string; effort: string };
   /** 本轮请求标识（内部递归透传；缺省按线程与流批次生成） */
   requestId?: string;
   /** 模型回退通知（宿主落盘 model_change 条目；内部递归透传） */
@@ -22255,12 +22274,57 @@ function readGatewayCooldownMessage(baseUrl: string | undefined): string | null 
 // ============================ 网关健康记忆结束 ============================
 
 /**
+ * 计算推理抽取拒答的回合级恢复决策。
+ *
+ * hasFallback 以「回退链确有未尝试候选，且当前失败类别会被回退链接管」为准：
+ * 内容拒绝当前不触发回退链，故即使配置了回退模型也不会顶替降 effort 阶段。
+ */
+function resolveReasoningRefusalTurnDecision(input: {
+  /** provider 结束明细 */
+  stopDetails?: ProviderStopDetails;
+  /** 当前模型条目标识 */
+  modelId?: string;
+  /** 已作为回退尝试过的模型条目 */
+  excludedModelIds?: readonly string[];
+  /** 本轮是否已有可见产出 */
+  hasVisibleOutput: boolean;
+  /** 跨尝试恢复状态 */
+  state?: ReasoningRefusalRecoveryState;
+  /** 当前已解析的思考档 */
+  currentEffort?: string;
+}): ReasoningRefusalTurnDecision {
+  const fallbackSettings = readIdeRetryFallbackSettings();
+  const chain = resolveFallbackChain({ chains: {}, globalChain: fallbackSettings.globalChain });
+  const candidate = pickFallbackModel(
+    orderFallbackCandidates(chain, input.modelId),
+    input.excludedModelIds ?? [],
+  );
+  const fallbackTakesOver =
+    candidate !== undefined &&
+    shouldTriggerFallback({
+      fallbackOn: fallbackSettings.fallbackOn,
+      retryable: false,
+      usageLimit: false,
+    });
+  return decideReasoningRefusalTurn({
+    ...(input.stopDetails ? { stopDetails: input.stopDetails } : {}),
+    modelKey: input.modelId ?? '<default>',
+    hasFallback: fallbackTakesOver,
+    hasVisibleOutput: input.hasVisibleOutput,
+    ...(input.state ? { state: input.state } : {}),
+    ...(input.currentEffort ? { currentEffort: input.currentEffort } : {}),
+    reasoningEnabled: input.currentEffort !== 'off',
+  });
+}
+
+/**
  * settle 层瞬态流错误自动重试（重放安全门，与外层 catch 门同源判定）：
- * 流事件循环走到内联终态收尾前调用；门通过则退避后重跑整轮并返回 true
+ * 流事件循环走到内联终态收尾前调用；门通过则退避后重跑整轮并返回 retried=true
  * （调用方直接 return，不落库失败、不推 error——重跑轮自行收尾）；
- * 门拒绝返回 false（调用方走既有终态落库 + error 推送）。
+ * 门拒绝返回 retried=false（调用方走既有终态落库 + error 推送）。
  * 仅「本轮无任何可见产出」（无正文、无工具调用）且错误可重试且预算未耗尽时重跑；
  * 中止语义优先（退避期间中止即放弃重跑，按中止收尾）。
+ * 推理抽取拒答走三段式恢复：resample/lower-effort 允许有界重放，终态给出本地交接文案。
  */
 async function tryInlineTurnAutoRetry(params: {
   /** 会话线程 id（日志与重跑共用） */
@@ -22282,11 +22346,16 @@ async function tryInlineTurnAutoRetry(params: {
     rpcDetails?: unknown[];
     headers?: Headers;
     detail?: string;
+    stopDetails?: ProviderStopDetails;
   };
   /** 当前协议（签名内容拒绝判定；缺省不判定） */
   apiProtocol?: string;
   /** 本轮完整选项（重跑透传；autoRetryAttempt 驱动预算计数） */
   options: IdeChatTurnOptions;
+  /** 本轮生效模型条目标识（推理抽取拒答恢复按模型键隔离） */
+  modelId?: string;
+  /** 本轮已解析的思考档（降 effort 门判定） */
+  currentEffort?: string;
   /** 同轮 system 前缀锚点（重跑透传；不重写静态前缀） */
   systemPrefixAnchor?: SystemPromptPrefixAnchor;
   /** 是否携带流序号（中止收尾 done 事件透传） */
@@ -22295,7 +22364,7 @@ async function tryInlineTurnAutoRetry(params: {
   onSettled: IdeChatTurnOptions['onSettled'];
   /** 失败 attempt 的 token 入账回调（自愈收尾前调用，防静默丢账） */
   onTurnErrorUsage?: () => void;
-}): Promise<boolean> {
+}): Promise<{ retried: boolean; terminalMessage?: string }> {
   const {
     threadId,
     controller,
@@ -22331,6 +22400,27 @@ async function tryInlineTurnAutoRetry(params: {
   const transportRetriesExhausted = `${evt.detail ?? ''} ${evt.message}`.includes(
     'transport_retry_exhausted',
   );
+  // info 推理抽取拒答：读取结束明细做回合级决策（resample / 降 effort / 终态本地交接）
+  const stopDetails = evt.stopDetails ?? readProviderStopDetails(retryError);
+  const reasoningDecision = resolveReasoningRefusalTurnDecision({
+    ...(stopDetails ? { stopDetails } : {}),
+    ...(params.modelId ? { modelId: params.modelId } : {}),
+    ...(options.fallbackTriedModelIds
+      ? { excludedModelIds: options.fallbackTriedModelIds }
+      : {}),
+    hasVisibleOutput: !turnBuilder.isEmpty() || openToolCalls.length > 0,
+    ...(options.reasoningRefusalState ? { state: options.reasoningRefusalState } : {}),
+    ...(params.currentEffort ? { currentEffort: params.currentEffort } : {}),
+  });
+  // info 仅 resample/lower-effort 允许绕过内容拒绝的同模型重放否决
+  const reasoningGateStage: 'resample' | 'lower-effort' | undefined =
+    reasoningDecision.matched && reasoningDecision.retry && reasoningDecision.stage === 'resample'
+      ? 'resample'
+      : reasoningDecision.matched &&
+          reasoningDecision.retry &&
+          reasoningDecision.stage === 'lower-effort'
+        ? 'lower-effort'
+        : undefined;
   if (
     !shouldAutoRetryTurn({
       aborted: controller.signal.aborted,
@@ -22340,6 +22430,7 @@ async function tryInlineTurnAutoRetry(params: {
       attempt: autoRetryAttempt,
       ...(signedContentRejection ? { signedContentRejection: true } : {}),
       ...(transportRetriesExhausted ? { transportRetriesExhausted: true } : {}),
+      ...(reasoningGateStage ? { reasoningRefusalStage: reasoningGateStage } : {}),
     })
   ) {
     // info 门拒绝留痕：中止/已有可见产出/不可重试/用量上限/预算耗尽——
@@ -22385,13 +22476,23 @@ async function tryInlineTurnAutoRetry(params: {
         assistantText: healedText,
         transportTruncated: true,
       });
-      return true;
+      return { retried: true };
+    }
+    // info 推理抽取拒答终态：不再重试，收口后回传带本地交接提示的终态文案
+    if (reasoningDecision.matched && !reasoningDecision.retry) {
+      if (autoRetryAttempt > 0) {
+        settleRetrySaga(threadId);
+      }
+      return {
+        retried: false,
+        terminalMessage: buildReasoningRefusalTerminalMessage(formatIdeStreamErrorMessage(evt)),
+      };
     }
     // info 门拒绝即本轮自动重试链终止：收口 saga，避免取消标记/续跑身份残留影响下次 prompt
     if (autoRetryAttempt > 0) {
       settleRetrySaga(threadId);
     }
-    return false;
+    return { retried: false };
   }
   const autoRetryDelayMs = computeTurnAutoRetryDelayMs(autoRetryAttempt);
   aiLogger.warn(
@@ -22445,7 +22546,7 @@ async function tryInlineTurnAutoRetry(params: {
       });
     }
     onSettled?.('aborted', '');
-    return true;
+    return { retried: true };
   }
   // info 续跑身份校验：退避期间若被新 saga/其它路径作废，丢弃本次派发并收口（杜绝取消后再发一次尝试）
   const continuation = nextRetryContinuation(saga);
@@ -22461,7 +22562,7 @@ async function tryInlineTurnAutoRetry(params: {
       });
     }
     onSettled?.('aborted', '');
-    return true;
+    return { retried: true };
   }
   // info 退避结束、重跑轮即将开跑：清除重试进行态（若再失败会重新推送）
   pushIdeChatEvent(options.yunaWinId, {
@@ -22478,9 +22579,14 @@ async function tryInlineTurnAutoRetry(params: {
   await runIdeChatTurn({
     ...options,
     autoRetryAttempt: autoRetryAttempt + 1,
+    // info 推理抽取拒答：跨尝试传递恢复状态，lower-effort 附带仅首请求生效的降档意图
+    ...(reasoningDecision.matched ? { reasoningRefusalState: reasoningDecision.state } : {}),
+    ...(reasoningDecision.firstRequestEffort
+      ? { firstRequestEffort: reasoningDecision.firstRequestEffort }
+      : {}),
     ...(systemPrefixAnchor ? { systemPrefixAnchor } : {}),
   });
-  return true;
+  return { retried: true };
 }
 
 /**
@@ -24628,6 +24734,17 @@ export async function runIdeChatTurn(
         `[ide-agent] auto-thinking 分类: threadId=${threadId}, level=${effectiveThinkingLevel}`,
       );
     }
+    // info 推理抽取拒答降档：仅当覆写目标仍是本请求模型时，把本次首请求思考档降到该模型下限；
+    // info 覆写不写入进程/会话配置，下一次请求自然回到原档位
+    if (
+      options.firstRequestEffort &&
+      options.firstRequestEffort.model === resolution.config.modelId
+    ) {
+      effectiveThinkingLevel = coerceIdeThinkingLevel(options.firstRequestEffort.effort);
+      aiLogger.info(
+        `[ide-agent] 推理抽取拒答首请求降档: threadId=${threadId}, model=${resolution.config.modelId}, level=${effectiveThinkingLevel}`,
+      );
+    }
     // info 窗口感知降级：窗口与 system+历史估算齐备时，空间不足压 budget/关闭 thinking（参数缺省行为不变）
     // info 估算口径与实际发送一致：协议未标定思考回放且能力位未声明时，历史 reasoning 发送即剥离，
     // info 估算同步排除（模型切换后旧模型思考不再虚占窗口预算；排除差值打点，防刷屏）。
@@ -26733,28 +26850,32 @@ export async function runIdeChatTurn(
           speculativeSession?.close('stream failed');
           // info settle 层瞬态自动重试：无可见产出且错误可重试时退避后重跑整轮
           // info （salvage/续跑均不适用的终态失败；门通过则不落库失败、不推 error）
-          const inlineRetried = await tryInlineTurnAutoRetry({
+          const inlineRetry = await tryInlineTurnAutoRetry({
             threadId,
             controller,
             turnBuilder,
             openToolCalls,
             evt,
             options,
+            ...(resolution.config.modelId ? { modelId: resolution.config.modelId } : {}),
+            ...(effectiveThinkingLevel ? { currentEffort: effectiveThinkingLevel } : {}),
             ...(resolution.config.apiProtocol ? { apiProtocol: resolution.config.apiProtocol } : {}),
             hasNonce,
             onSettled,
             ...(systemPrefixAnchor ? { systemPrefixAnchor } : {}),
             onTurnErrorUsage: recordTurnErrorUsage,
           });
-          if (inlineRetried) {
+          if (inlineRetry.retried) {
             return;
           }
+          // info 推理抽取拒答终态：用带本地交接提示的文案替换通用分类文案
+          const finalStreamErrMessage = inlineRetry.terminalMessage ?? streamErrMessage;
           // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
-          persistFailedTurn(streamErrMessage, evt.detail);
+          persistFailedTurn(finalStreamErrMessage, evt.detail);
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
-            message: streamErrMessage,
+            message: finalStreamErrMessage,
             // info 结构化字段与日志同源：状态码 / 错误码 / 可重试 / 服务端原文，供界面独立错误块展开
             ...(evt.statusCode !== undefined ? { statusCode: evt.statusCode } : {}),
             ...(evt.code ? { errorCode: evt.code } : {}),
@@ -27175,23 +27296,27 @@ export async function runIdeChatTurn(
           }
           // info settle 层瞬态自动重试：恢复轮终态失败与主循环同语义
           // info （门通过则退避后重跑整轮，不落库失败、不推 error）
-          const inlineRetriedResume = await tryInlineTurnAutoRetry({
+          const inlineRetryResume = await tryInlineTurnAutoRetry({
             threadId,
             controller,
             turnBuilder,
             openToolCalls,
             evt,
             options,
+            ...(resolution.config.modelId ? { modelId: resolution.config.modelId } : {}),
+            ...(effectiveThinkingLevel ? { currentEffort: effectiveThinkingLevel } : {}),
             ...(resolution.config.apiProtocol ? { apiProtocol: resolution.config.apiProtocol } : {}),
             hasNonce,
             onSettled,
             ...(systemPrefixAnchor ? { systemPrefixAnchor } : {}),
             onTurnErrorUsage: recordTurnErrorUsage,
           });
-          if (inlineRetriedResume) {
+          if (inlineRetryResume.retried) {
             return;
           }
-          const reSalvageErrMessage = formatIdeStreamErrorMessage(evt);
+          // info 推理抽取拒答终态：用带本地交接提示的文案替换通用分类文案
+          const reSalvageErrMessage =
+            inlineRetryResume.terminalMessage ?? formatIdeStreamErrorMessage(evt);
           // info 恢复轮流级首事件超时（该流从头到尾零可见 chunk）= 网关零字节挂死特征：
           // info 计入网关健康连续失败（rearm 后 watchdog 以 first-chunk 判决，与首轮流同口径）
           if (
@@ -29109,6 +29234,8 @@ export async function runIdeChatTurn(
     // info 同模型自动重试（重放安全门）：仅「本轮无任何可见产出」的瞬态失败退避后重跑整轮；
     // info 已有可见文本/工具产出绝不重放（防重复内容）——保留 partial 落库 + 手动「重试本轮」；
     // info 用量上限类不重跑（同模型必复现，交给后续回退链切换模型）
+    // info 推理抽取拒答终态文案（匹配且不再重试时赋值，覆盖后续通用失败文案）
+    let reasoningTerminalMessage: string | undefined;
     {
       const autoRetryDesc = describeStreamError(err, resolution.config.apiProtocol);
       const autoRetryAttempt = options.autoRetryAttempt ?? 0;
@@ -29120,6 +29247,28 @@ export async function runIdeChatTurn(
         autoRetryDesc.flags?.signedContentRejection === true;
       const transportRetriesExhausted =
         autoRetryDesc.flags?.transportRetriesExhausted === true;
+      // info 推理抽取拒答：读取结束明细做回合级三段式决策（resample / 降 effort / 终态）
+      const reasoningDecision = resolveReasoningRefusalTurnDecision({
+        ...(autoRetryDesc.stopDetails ? { stopDetails: autoRetryDesc.stopDetails } : {}),
+        ...(resolution.config.modelId ? { modelId: resolution.config.modelId } : {}),
+        ...(options.fallbackTriedModelIds
+          ? { excludedModelIds: options.fallbackTriedModelIds }
+          : {}),
+        hasVisibleOutput: !turnBuilder.isEmpty(),
+        ...(options.reasoningRefusalState ? { state: options.reasoningRefusalState } : {}),
+        ...(resolution.thinkingLevel ? { currentEffort: resolution.thinkingLevel } : {}),
+      });
+      // info 仅 resample/lower-effort 允许绕过内容拒绝的同模型重放否决
+      const reasoningGateStage: 'resample' | 'lower-effort' | undefined =
+        reasoningDecision.matched &&
+        reasoningDecision.retry &&
+        reasoningDecision.stage === 'resample'
+          ? 'resample'
+          : reasoningDecision.matched &&
+              reasoningDecision.retry &&
+              reasoningDecision.stage === 'lower-effort'
+            ? 'lower-effort'
+            : undefined;
       if (
         shouldAutoRetryTurn({
           aborted: controller.signal.aborted,
@@ -29129,6 +29278,7 @@ export async function runIdeChatTurn(
           attempt: autoRetryAttempt,
           ...(signedContentRejection ? { signedContentRejection: true } : {}),
           ...(transportRetriesExhausted ? { transportRetriesExhausted: true } : {}),
+          ...(reasoningGateStage ? { reasoningRefusalStage: reasoningGateStage } : {}),
         })
       ) {
         const autoRetryDelayMs = computeTurnAutoRetryDelayMs(autoRetryAttempt);
@@ -29215,9 +29365,20 @@ export async function runIdeChatTurn(
         return runIdeChatTurn({
           ...options,
           autoRetryAttempt: autoRetryAttempt + 1,
+          // info 推理抽取拒答：跨尝试传递恢复状态，lower-effort 附带仅首请求生效的降档意图
+          ...(reasoningDecision.matched ? { reasoningRefusalState: reasoningDecision.state } : {}),
+          ...(reasoningDecision.firstRequestEffort
+            ? { firstRequestEffort: reasoningDecision.firstRequestEffort }
+            : {}),
           requestId: turnRequestId,
           systemPrefixAnchor,
         });
+      }
+      // info 推理抽取拒答终态：门不放行且决策为终态时，记录带本地交接提示的文案供统一失败收尾
+      if (reasoningDecision.matched && !reasoningDecision.retry) {
+        reasoningTerminalMessage = buildReasoningRefusalTerminalMessage(
+          autoRetryDesc.message,
+        );
       }
     }
     // info 载荷拒绝区分：已知窗口下本地估算仍有 ≥10% 余量、且错误带 413/请求体过大证据时，
@@ -29434,6 +29595,8 @@ export async function runIdeChatTurn(
     if (
       // info 溢出统一尝试链已耗尽时不再走通用回退链：候选与失败原因已在溢出链内统一处理
       !overflowExhaustedWarning &&
+      // info 推理抽取拒答已收敛终态：不再切换模型（终态提示本地交接）
+      reasoningTerminalMessage === undefined &&
       canAttemptFallback(fallbackAttempt) &&
       shouldTriggerFallback({
         fallbackOn: fallbackSettings.fallbackOn,
@@ -29497,10 +29660,13 @@ export async function runIdeChatTurn(
     }
     // info 错误友好化：分类后中文消息推送，原始信息留 detail/日志
     const errorDesc = describeStreamError(err);
+    // info 推理抽取拒答终态：使用带本地交接提示的文案
     // info 溢出兜底耗尽：最终错误文案附带完整尝试链，用户可看到每个候选的失败原因
-    const message = overflowExhaustedWarning
-      ? `${errorDesc.message}\n\n${overflowExhaustedWarning}`
-      : errorDesc.message;
+    const message =
+      reasoningTerminalMessage ??
+      (overflowExhaustedWarning
+        ? `${errorDesc.message}\n\n${overflowExhaustedWarning}`
+        : errorDesc.message);
     aiLogger.error(
       `[ide-agent] 对话轮失败: threadId=${threadId}, requestId=${turnRequestId}, error=${err instanceof Error ? err.message : String(err)} stack=${err instanceof Error ? err.stack?.replace(/\s+/g, ' | ') : ''}`,
     );

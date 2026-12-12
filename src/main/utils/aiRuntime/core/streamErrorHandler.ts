@@ -20,6 +20,11 @@ import {
   isTlsFailureText,
 } from './streamErrorFlags';
 import {
+  isReasoningExtractionStop,
+  readProviderStopDetails,
+  type ProviderStopDetails,
+} from './providerStopDetailsCore';
+import {
   buildNetworkFailureMessage,
   CHROMIUM_NET_ERROR_CODE_PATTERN,
   CHROMIUM_NET_ERROR_NON_TRANSIENT_PATTERN,
@@ -690,9 +695,16 @@ export function describeStreamError(
   detail?: string;
   /** 结构化处置标志（供回退链判定与界面分类消费） */
   flags?: StreamErrorFlags;
+  /** provider 结束明细（拒答分类/解释；供回合重试层编排推理抽取恢复） */
+  stopDetails?: ProviderStopDetails;
 } {
   const classified = buildClassifiedError(error);
   const flags = buildStreamErrorFlags(classified.detail ?? classified.message);
+  // info 结束明细从错误 cause 链读取：provider 拒答分类（如 reasoning_extraction）随明细透出
+  const stopDetails = readProviderStopDetails(error) ?? readProviderStopDetails(classified);
+  if (isReasoningExtractionStop(stopDetails)) {
+    flags.reasoningExtraction = true;
+  }
   // info 签名内容拒绝需要协议上下文：传入 api 时以协议判定覆盖文本级启发式，避免非 Anthropic 误吞
   const signedRejection = isSignedContentRejection(api, {
     status: classified.statusCode,
@@ -710,5 +722,6 @@ export function describeStreamError(
     statusCode: classified.statusCode,
     detail: classified.detail,
     flags,
+    ...(stopDetails ? { stopDetails } : {}),
   };
 }

@@ -39,6 +39,8 @@ export interface StreamErrorFlags {
 	signedContentRejection?: boolean;
 	/** 传输层重试已耗尽（禁止同模型重放，允许回退链） */
 	transportRetriesExhausted?: boolean;
+	/** 推理抽取拒答（category=reasoning_extraction，走有界三段式恢复） */
+	reasoningExtraction?: boolean;
 }
 
 /** 判定文本含任一关键词（大小写不敏感） */

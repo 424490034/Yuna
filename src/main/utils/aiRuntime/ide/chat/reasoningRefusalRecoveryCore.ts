@@ -13,6 +13,17 @@
 /** 恢复阶段 */
 export type ReasoningRefusalStage = 'resample' | 'lower-effort' | 'terminal';
 
+/** 降 effort 档位下限（本仓最低思考档，与旁路轮最低 effort 控制同口径） */
+export const REASONING_REFUSAL_FLOOR_EFFORT = 'low';
+
+/** 阶段判定输入（不含 effort 能力，供回合层与请求层分别消费） */
+export interface ReasoningRefusalStageInput {
+  /** 当前模型键（provider/id） */
+  modelKey: string;
+  /** 配置的回退链是否能接管当前模型 */
+  hasFallback: boolean;
+}
+
 /** 恢复状态（按重试 saga 维护，跨尝试传递） */
 export interface ReasoningRefusalRecoveryState {
   /** 本次 saga 已对哪个模型做过同模型重采样 */
@@ -87,6 +98,44 @@ function canLowerEffort(input: ReasoningRefusalRecoveryInput): boolean {
 }
 
 /**
+ * 仅按「是否已重采样 / 是否有回退」判定恢复阶段（纯函数，不校验 effort 能力）。
+ *
+ * 回合重试层用它决定是否再发一次尝试；请求层再用 {@link planReasoningRefusalRecovery}
+ * 的 effort 门确认降档是否真正可应用，两层职责分离。
+ *
+ * @param state 当前恢复状态
+ * @param input 模型键与回退可用性
+ * @returns 阶段与更新后的状态（lower-effort 时已置 loweredEffort）
+ */
+export function planReasoningRefusalStage(
+  state: ReasoningRefusalRecoveryState,
+  input: ReasoningRefusalStageInput,
+): { stage: ReasoningRefusalStage; reason: string; state: ReasoningRefusalRecoveryState } {
+  // info 首次拒答：同模型重采样一次
+  if (state.retriedModel !== input.modelKey) {
+    return {
+      stage: 'resample',
+      reason: 'first-refusal',
+      state: { ...state, retriedModel: input.modelKey },
+    };
+  }
+  // info 再拒且回退链无法接管：进入降 effort 阶段（能否真正降档由请求层门确认）
+  if (!input.hasFallback && !state.loweredEffort) {
+    return {
+      stage: 'lower-effort',
+      reason: 'repeat-refusal-no-fallback',
+      state: { ...state, loweredEffort: true },
+    };
+  }
+  // info 其余收敛为终态（不再重试）
+  return {
+    stage: 'terminal',
+    reason: input.hasFallback ? 'fallback-available' : 'recovery-exhausted',
+    state: { ...state },
+  };
+}
+
+/**
  * 规划下一步恢复动作（纯函数：返回新状态，不修改入参）。
  *
  * @param state 当前恢复状态
@@ -101,35 +150,29 @@ export function planReasoningRefusalRecovery(
   if (!isReasoningExtractionRefusal(input.category)) {
     return { stage: 'terminal', reason: 'not-reasoning-extraction', state: { ...state } };
   }
-  // info 首次拒答：同模型重采样一次
-  if (state.retriedModel !== input.modelKey) {
-    return {
-      stage: 'resample',
-      reason: 'first-refusal',
-      state: { ...state, retriedModel: input.modelKey },
-    };
+  const staged = planReasoningRefusalStage(state, {
+    modelKey: input.modelKey,
+    hasFallback: input.hasFallback,
+  });
+  // info 重采样与终态无需额外 effort 校验，直接返回阶段结论
+  if (staged.stage !== 'lower-effort') {
+    return staged;
   }
-  // info 再拒且回退链无法接管：仅降一次 effort（尾上下文未变才生效）
+  // info 再拒且回退链无法接管：仅降一次 effort（尾上下文未变、思考开启且未到下限才生效）
   if (
-    !input.hasFallback &&
-    !state.loweredEffort &&
     canLowerEffort(input) &&
     input.currentEffort !== undefined &&
     input.floorEffort !== undefined
   ) {
     return {
       stage: 'lower-effort',
-      reason: 'repeat-refusal-no-fallback',
+      reason: staged.reason,
       firstRequestEffort: { model: input.modelKey, effort: input.floorEffort },
-      state: { ...state, loweredEffort: true },
+      state: staged.state,
     };
   }
-  // info 其余收敛为终态，附本地交接提示（不再重试）
-  return {
-    stage: 'terminal',
-    reason: input.hasFallback ? 'fallback-available' : 'recovery-exhausted',
-    state: { ...state },
-  };
+  // info 降档前提不满足：收敛终态，且不记 loweredEffort（未真正降档）
+  return { stage: 'terminal', reason: 'recovery-exhausted', state: { ...state } };
 }
 
 /**
