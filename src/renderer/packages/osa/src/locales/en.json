@@ -1063,6 +1063,8 @@
   "「{name}」没存到电脑里（{error}）：Bot 能看到图，但不能用它处理文件": "“{name}” was not saved to the computer ({error}): the Bot can see the image but cannot work with the file",
   "移除": "Remove",
   "还没绑定工作区": "No workspaces bound yet",
+  "已有工作区": "Existing workspaces",
+  "最近使用": "Recently used",
   "输入工作区的绝对路径，回车添加": "Type a workspace absolute path and press Enter to add",
   "检查中…": "Checking…",
   "添加": "Add",

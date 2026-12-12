@@ -19,9 +19,9 @@ const nodePost = async <T,>(path: string, body: unknown): Promise<T> => {
 
 const base_name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p
 
-// 工作区选择器：候选 = IDE 最近工作区；也可以手填绝对路径加进来。
+// 工作区选择器：候选 = IDE 最近工作区 + 其他 Bot 已绑定的既有工作区；也可以手填绝对路径加进来。
 // 值是绑定列表（Bot 的 workspaces），增删都在本地做，保存时随表单一起提交
-export default function WorkspacePicker({ value, onChange }: { value: BotWorkspace[]; onChange: (v: BotWorkspace[]) => void }) {
+export default function WorkspacePicker({ value, onChange, extraCandidates = [] }: { value: BotWorkspace[]; onChange: (v: BotWorkspace[]) => void; extraCandidates?: { path: string; name: string }[] }) {
   const [cands, setCands] = useState<string[]>([])   // 候选路径（最近的文件夹）
   const [text, setText] = useState('')
   const [err, setErr] = useState('')
@@ -41,6 +41,10 @@ export default function WorkspacePicker({ value, onChange }: { value: BotWorkspa
   }, [])
 
   const has = (p: string) => value.some(w => w.path.replace(/\\/g, '/').toLowerCase() === p.replace(/\\/g, '/').toLowerCase())
+  // 候选去重键：IDE 最近工作区与既有工作区可能重叠，统一按归一化路径合并，既有工作区优先（带 Bot 维护过的名字）
+  const samePath = (a: string, b: string) => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
+  const extra = extraCandidates.filter((e, i) => extraCandidates.findIndex(x => samePath(x.path, e.path)) === i)
+  const ideLeftover = cands.filter(p => !extra.some(e => samePath(e.path, p)))
 
   const add = () => {
     const p = text.trim()
@@ -68,9 +72,21 @@ export default function WorkspacePicker({ value, onChange }: { value: BotWorkspa
         <button className="btn" disabled={!text.trim()} onClick={add}>{t('添加')}</button>
       </div>
       {err && <div className="error-line">{err}</div>}
-      {cands.length > 0 && (
+      {extra.length > 0 && (
         <div className="ws-cands">
-          {cands.filter(p => !has(p)).map(p => (
+          <div className="muted small ws-cand-group">{t('已有工作区')}</div>
+          {extra.filter(e => !has(e.path)).map(e => (
+            <button key={e.path} className="ws-cand" title={e.path} onClick={() => onChange([...value, { path: e.path, name: e.name || base_name(e.path) }])}>
+              {e.name || base_name(e.path)}
+              <span className="muted small ws-cand-path">{e.path}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {ideLeftover.length > 0 && (
+        <div className="ws-cands">
+          <div className="muted small ws-cand-group">{t('最近使用')}</div>
+          {ideLeftover.filter(p => !has(p)).map(p => (
             <button key={p} className="ws-cand" title={p} onClick={() => onChange([...value, { path: p, name: base_name(p) }])}>
               {base_name(p)}
               <span className="muted small ws-cand-path">{p}</span>

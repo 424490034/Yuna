@@ -23,6 +23,7 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
   const shapes = useStore(s => s.shapes)
   const colors = useStore(s => s.colors)
   const count = useStore(s => s.bots.length)
+  const existingWs = useStore(s => s.bots.flatMap(b => b.workspaces || []))
   const [mode, setMode] = useState<'pick' | 'blank'>('pick')
   const [preview, setPreview] = useState<TemplatePreview | null>(null)
   const [name, setName] = useState('')
@@ -53,7 +54,7 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
             <AvatarPicker avatar={avatar} onChange={setAvatar} prompt={botPrompt(name)} />
             <label className="field">{t('名字')}<input autoFocus value={name} maxLength={40} placeholder={t('例如：Scout、研究员、邮件管家')}
               onChange={e => setName(e.target.value)} onKeyDown={e => isEnter(e) && create()} /></label>
-            <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} /></label>
+            <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} extraCandidates={existingWs} /></label>
             <p className="muted small">{t('建好之后，在第一条消息里告诉它要做什么工作。')}</p>
             {err && <div className="error-line">{err}</div>}
             <div className="modal-actions"><button className="btn" onClick={() => setMode('pick')}><Icon name="arrow-left" size={16} className="lead" />{t('从模板选')}</button>
@@ -118,6 +119,8 @@ function BotPanelInner({ bot, tasks, onClose }: { bot: Bot; tasks: Task[]; onClo
   const [instr, setInstr] = useState(bot.instructions)
   const [avatar, setAvatar] = useState(bot.avatar)
   const [workspaces, setWorkspaces] = useState<{ path: string; name: string }[]>(bot.workspaces || [])
+  // 既有工作区候选：其他 Bot 绑定的（排除自己），可一键复用
+  const otherWs = useStore(s => s.bots.filter(b => b.id !== bot.id).flatMap(b => b.workspaces || []))
   const [editAvatar, setEditAvatar] = useState(false)
   const [msg, setMsg] = useState('')
   const dirty = name !== bot.name || instr !== bot.instructions || JSON.stringify(avatar) !== JSON.stringify(bot.avatar)
@@ -142,7 +145,7 @@ function BotPanelInner({ bot, tasks, onClose }: { bot: Bot; tasks: Task[]; onClo
         <label className="field">{t('职责与要求')}
           <textarea rows={5} value={instr} placeholder={t('可以留空，直接在对话里交代。这里写的内容每次都会告诉 Bot。')} onChange={e => setInstr(e.target.value)} />
         </label>
-        <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} /></label>
+        <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} extraCandidates={otherWs} /></label>
         <div className="row-actions">
           <button className="btn primary" disabled={!dirty} onClick={save}>{t('保存')}</button>
           {msg && <span className="muted small">{msg}</span>}
