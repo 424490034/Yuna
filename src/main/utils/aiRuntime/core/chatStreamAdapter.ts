@@ -5,6 +5,7 @@ export type { EdgeChatSseEvent };
 import { aiLogger } from '../../logger';
 import type { FinalMessageAccumulator } from './stream/finalMessageAccumulator';
 import { AiRuntimeError } from './types';
+import { readProviderStopDetails } from './providerStopDetailsCore';
 import {
   StreamStallError,
   iterateWithIdleTimeout,
@@ -583,6 +584,8 @@ export async function* adaptChatStream(
           typeof errRecord?.errorStatus === 'string' ? errRecord.errorStatus : undefined;
         const rpcDetails = Array.isArray(errRecord?.rpcDetails) ? errRecord.rpcDetails : undefined;
         const headers = errRecord?.headers instanceof Headers ? errRecord.headers : undefined;
+        // info provider 结束明细（含 reasoning_extraction 分类）从错误 cause 链读取并随事件透出
+        const stopDetails = readProviderStopDetails(err);
         yield {
           type: 'error',
           message: msg,
@@ -595,6 +598,7 @@ export async function* adaptChatStream(
           ...(errorStatus ? { errorStatus } : {}),
           ...(rpcDetails ? { rpcDetails } : {}),
           ...(headers ? { headers } : {}),
+          ...(stopDetails ? { stopDetails } : {}),
         };
         return;
       }

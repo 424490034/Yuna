@@ -45,6 +45,11 @@ export interface AutoRetryGateInput {
   signedContentRejection?: boolean;
   /** 传输层重试已耗尽：禁止同模型重放，但允许回退链 */
   transportRetriesExhausted?: boolean;
+  /**
+   * 推理抽取拒答的三段式恢复阶段：resample / lower-effort 时允许本次同模型重放，
+   * 绕过内容拒绝的同模型重跑否决；其余阶段（缺省）行为完全不变。
+   */
+  reasoningRefusalStage?: 'resample' | 'lower-effort';
 }
 
 /** 重放安全门结论：是否执行同模型自动重跑 */
@@ -54,6 +59,13 @@ export function shouldAutoRetryTurn(input: AutoRetryGateInput): boolean {
   }
   if (input.hasVisibleOutput) {
     return false;
+  }
+  // info 推理抽取拒答恢复：内容拒绝本禁止同模型重跑，但三段式恢复允许有界重采样/降档重放
+  if (
+    input.reasoningRefusalStage === 'resample' ||
+    input.reasoningRefusalStage === 'lower-effort'
+  ) {
+    return input.attempt < (input.maxAttempts ?? IDE_TURN_AUTO_RETRY_MAX);
   }
   // info 签名拒绝与传输耗尽均禁止同模型重放（耗尽后交给回退链）
   if (input.signedContentRejection || input.transportRetriesExhausted) {

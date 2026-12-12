@@ -7,6 +7,8 @@
  * 共用同一入口，而不是按帧形态各写一套分支。
  */
 
+import type { ProviderStopDetails } from './providerStopDetailsCore';
+
 /** 流内错误帧构造选项 */
 export interface InBandErrorOptions {
   // info 原始响应头（x-should-retry / retry-after-* 随错误对象传递）
@@ -115,6 +117,8 @@ export interface StreamErrorEventFields {
   rpcDetails?: unknown[];
   // info 上游响应头（x-should-retry / retry-after-*）
   headers?: Headers;
+  // info provider 结束明细（拒答分类/解释；回合重试层据此编排恢复）
+  stopDetails?: ProviderStopDetails;
 }
 
 /**
@@ -140,6 +144,9 @@ export function rebuildErrorFromStreamEvent(fields: StreamErrorEventFields): Err
   }
   if (fields.headers) {
     carrier.headers = fields.headers;
+  }
+  if (fields.stopDetails) {
+    carrier.stopDetails = fields.stopDetails;
   }
   return error;
 }

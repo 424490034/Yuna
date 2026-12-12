@@ -494,3 +494,26 @@ describe('签名内容拒绝（P0-04）', () => {
     expect(desc.flags?.signedContentRejection).toBe(false);
   });
 });
+
+describe('推理抽取拒答结束明细透出（P0-03）', () => {
+  it('从错误 stopDetails 读取 reasoning_extraction 分类并置结构化标志', () => {
+    const error = new AiRuntimeError(
+      'AIRUNTIME_CONTENT_BLOCKED',
+      '内容被安全策略拦截，请调整提问内容后重试',
+      'upstream stop details',
+      false,
+      400,
+      undefined,
+      { stopDetails: { type: 'refusal', category: 'reasoning_extraction' } },
+    );
+    const desc = describeStreamError(error, 'anthropic-messages');
+    expect(desc.stopDetails?.category).toBe('reasoning_extraction');
+    expect(desc.flags?.reasoningExtraction).toBe(true);
+  });
+
+  it('无结束明细时不置推理抽取标志', () => {
+    const desc = describeStreamError(new Error('plain failure'));
+    expect(desc.stopDetails).toBeUndefined();
+    expect(desc.flags?.reasoningExtraction).toBeUndefined();
+  });
+});
