@@ -23,14 +23,14 @@ function requireText(label: string, value: string): void {
   }
 }
 
-/** 磁盘 grep：默认包含隐藏文件并尊重 gitignore */
+/** 磁盘 grep：默认包含隐藏文件并尊重 gitignore（级联 .gitignore / .ignore / .git/info/exclude） */
 export async function grep(options: NativeGrepOptions): Promise<NativeGrepResult> {
   requireText('pattern', options.pattern);
   requireText('path', options.path);
   return getNativeApi('fs').grep({ hidden: true, gitignore: true, ...options });
 }
 
-/** 磁盘 glob：默认递归、排除隐藏文件并尊重 gitignore */
+/** 磁盘 glob：默认递归、排除隐藏文件并尊重 gitignore（级联 .gitignore / .ignore / .git/info/exclude） */
 export async function glob(options: NativeGlobOptions): Promise<NativeGlobResult> {
   requireText('pattern', options.pattern);
   requireText('path', options.path);

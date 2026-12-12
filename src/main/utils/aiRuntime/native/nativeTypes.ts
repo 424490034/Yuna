@@ -2,6 +2,7 @@
  * 原生产物类型面：与 ide-natives 的 JS 声明同构。
  *
  * 全部字段显式声明，禁止 any；适配层只在这里做类型收窄。
+ * 导出面仅保留 diff/token/fs；TtyWriter / TouchScope 等内部类型不对外暴露。
  */
 
 /** 行级 diff 片段（行保留结尾换行） */
@@ -79,7 +80,9 @@ export interface NativeGrepOptions {
   type?: string;
   ignoreCase?: boolean;
   multiline?: boolean;
+  /** 包含隐藏文件（默认 true） */
   hidden?: boolean;
+  /** 尊重 gitignore（默认 true；级联 .gitignore / .ignore / .git/info/exclude） */
   gitignore?: boolean;
   followLinks?: boolean;
   maxCount?: number;
@@ -101,6 +104,7 @@ export interface NativeGrepResult {
   filesWithMatches: number;
   filesSearched: number;
   limitReached?: boolean;
+  /** 因超过大小上限被跳过的文件数 */
   skippedOversized?: number;
   binaryMatches?: string[];
 }
@@ -123,8 +127,10 @@ export interface NativeGlobOptions {
   fileType?: NativeFileType;
   recursive?: boolean;
   followLinks?: boolean;
+  /** 包含隐藏文件（默认 false） */
   hidden?: boolean;
   maxResults?: number;
+  /** 尊重 gitignore（默认 true；级联 .gitignore / .ignore / .git/info/exclude） */
   gitignore?: boolean;
   cache?: boolean;
   sortByMtime?: boolean;

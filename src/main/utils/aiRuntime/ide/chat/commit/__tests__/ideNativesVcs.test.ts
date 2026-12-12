@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
 	assertRepoCapabilities,
+	assertVcsDiffCapabilities,
+	assertVcsReadCapabilities,
 	loadIdeNatives,
 	mapNativeError,
 	openPiVcsRepo,
@@ -17,6 +19,7 @@ import {
 	setIdeNativesModuleForTests,
 	type PiCommitOptions,
 	type PiReconciledCommit,
+	type PiVcsGitDiscoverOptions,
 	type PiVcsRepo,
 } from '../ideNativesVcs';
 
@@ -32,6 +35,26 @@ function writeEntry(root: string): string {
 	fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}\n', 'utf8');
 	fs.writeFileSync(entry, 'export const vcsGitDiscover = () => null;\n', 'utf8');
 	return entry;
+}
+
+/** 构造带增量读取能力的最小仓库 */
+function readRepoStub(overrides: Partial<PiVcsRepo> = {}): PiVcsRepo {
+	return repoStub({
+		logCommits: async () => [],
+		treeEntryInfo: async () => null,
+		readTreeDir: async () => [],
+		readTreeBlob: async () => ({ data: Buffer.alloc(0), truncated: false }),
+		...overrides,
+	});
+}
+
+/** 构造带差异能力的最小仓库 */
+function diffRepoStub(overrides: Partial<PiVcsRepo> = {}): PiVcsRepo {
+	return repoStub({
+		diffText: async () => '',
+		numstat: async () => [],
+		...overrides,
+	});
 }
 
 /** 构造最小仓库能力 */
@@ -138,6 +161,63 @@ describe('ideNativesVcs 加载与探测', () => {
 			else process.env.YUNA_IDE_NATIVES_DIR = previous;
 			fs.rmSync(userData, { recursive: true, force: true });
 		}
+	});
+});
+
+describe('ideNativesVcs 增量读取能力', () => {
+	afterEach(() => {
+		resetIdeNativesForTests();
+	});
+
+	it('读取能力缺失时硬失败并指名缺失项', () => {
+		expect(() => assertVcsReadCapabilities(repoStub())).toThrow(/能力缺失（logCommits）/);
+		expect(() => assertVcsReadCapabilities(readRepoStub())).not.toThrow();
+	});
+
+	it('差异能力缺失时硬失败并指名缺失项', () => {
+		expect(() => assertVcsDiffCapabilities(repoStub())).toThrow(/能力缺失（diffText）/);
+		expect(() => assertVcsDiffCapabilities(diffRepoStub())).not.toThrow();
+	});
+
+	it('openPiVcsRepo 透传 vcsGitDiscover 选项', async () => {
+		const seen: Array<{ dir: string; options?: PiVcsGitDiscoverOptions }> = [];
+		setIdeNativesModuleForTests({
+			vcsGitDiscover: (dir, options) => {
+				seen.push({ dir, options });
+				return readRepoStub();
+			},
+		});
+		const opened = await openPiVcsRepo('/repo', { gitDirs: true });
+		expect(opened).not.toBeNull();
+		expect(seen).toEqual([{ dir: '/repo', options: { gitDirs: true } }]);
+	});
+
+	it('读取方法透传入参并返回原生结果', async () => {
+		const calls: unknown[] = [];
+		const repo = readRepoStub({
+			logCommits: async (options) => {
+				calls.push(options);
+				return [{ sha: 'a'.repeat(40), shortSha: 'aaaaaaa', authorName: 'Ada', date: '2026-01-01', subject: '首条' }];
+			},
+		});
+		setIdeNativesModuleForTests({ vcsGitDiscover: () => repo });
+		const opened = await openPiVcsRepo('/repo');
+		const log = await opened?.logCommits?.({ rev: 'HEAD', limit: 5 });
+		expect(log?.[0]?.subject).toBe('首条');
+		expect(calls[0]).toEqual({ rev: 'HEAD', limit: 5 });
+	});
+
+	it('读取方法原生错误经适配层映射', async () => {
+		setIdeNativesModuleForTests({
+			vcsGitDiscover: () =>
+				readRepoStub({
+					treeEntryInfo: async () => {
+						throw { name: 'VcsError', code: 'RefNotFound', message: 'rev missing' };
+					},
+				}),
+		});
+		const opened = await openPiVcsRepo('/repo');
+		await expect(opened?.treeEntryInfo?.('bad', 'x')).rejects.toMatchObject({ code: 'RefNotFound' });
 	});
 });
 
