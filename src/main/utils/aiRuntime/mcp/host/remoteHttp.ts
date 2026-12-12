@@ -4,6 +4,7 @@
 
 import { isRecord, isRequestId, type McpRemoteSpec, type McpUpstreamExit } from './contract';
 import {
+  abortReason,
   createMCPJsonRpcError,
   jsonRpcErrorOf,
   MCPTransportError,
@@ -32,6 +33,35 @@ import { readSseEvents } from './sseParser';
 const SSE_CONNECT_TIMEOUT_MS = 1000;
 // info 会话 DELETE 的兜底上限
 const SESSION_DELETE_TIMEOUT_MS = 5000;
+// info 监听流无消息连续重连上限
+const MAX_IDLE_SSE_RECONNECTS = 3;
+// info 监听流默认重连退避（毫秒）
+const DEFAULT_SSE_RETRY_MS = 3000;
+// info 重连退避下限与上限
+const MIN_LISTENER_RETRY_MS = 25;
+const MAX_LISTENER_RETRY_MS = 30000;
+
+// info SSE 续传状态：服务端分配的事件游标与重连退避
+interface SseResumeState {
+  lastEventId: string | null;
+  retryMs: number;
+}
+
+// info 可取消的等待：到点 resolve，signal 取消时以取消原因 reject
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 // info Streamable HTTP 的两种代际
 export type HttpUpstreamMode = 'modern' | 'legacy';
@@ -342,19 +372,79 @@ export class HttpUpstream implements McpUpstream {
     this.#trackDrain(task);
   }
 
-  // info 监听循环
-  async #listenLoop(body: ReadableStream<Uint8Array>, connection: AbortController): Promise<void> {
-    try {
-      for await (const event of readSseEvents(body, this.#operationSignal(connection.signal))) {
-        if (event.data === '') continue;
+  // info 监听循环：流结束不等于会话结束；有游标续传、否则新开，退避与无消息重连上限
+  // info 任一有 id 或 data 的事件证明流仍活跃并重置重连预算，裸 retry 不算
+  async #listenLoop(initialBody: ReadableStream<Uint8Array>, connection: AbortController): Promise<void> {
+    const signal = this.#operationSignal(connection.signal);
+    const resume: SseResumeState = { lastEventId: null, retryMs: DEFAULT_SSE_RETRY_MS };
+    let body: ReadableStream<Uint8Array> | null = initialBody;
+    let idleReconnects = 0;
+    while (this.#connected && !signal.aborted) {
+      try {
+        // info 需要感知仅携带 id/retry 的空 data 事件以续传并采用服务端退避
+        for await (const event of readSseEvents(body, signal, { emitMetadataOnly: true })) {
+          if (event.id !== undefined || event.data !== '') idleReconnects = 0;
+          if (event.id !== undefined) resume.lastEventId = event.id === '' ? null : event.id;
+          if (event.retry !== undefined) resume.retryMs = event.retry;
+          if (event.data === '') continue;
+          if (!this.#connected) return;
+          try {
+            this.#dispatchMessage(JSON.parse(event.data));
+          } catch {
+            // info 忽略坏事件，保持监听
+          }
+        }
+      } catch {
+        // info 关闭或流错误：进入重连，由重连预算结算
+        if (signal.aborted) return;
+      }
+      body = null;
+      while (this.#connected && !signal.aborted && idleReconnects < MAX_IDLE_SSE_RECONNECTS) {
+        idleReconnects += 1;
         try {
-          this.#dispatchMessage(JSON.parse(event.data));
+          body = await this.#reopenListener(resume, signal);
+          // info 端点不再提供 GET 监听时彻底停止
+          if (body === null) return;
+          break;
         } catch {
-          // info 忽略坏事件，保持监听
+          if (signal.aborted) return;
         }
       }
-    } catch {
-      // info 关闭或流错误：由 finally 结算
+      if (body === null) return;
+    }
+    await body?.cancel().catch(() => undefined);
+  }
+
+  // info 重连 GET 监听：有游标带 Last-Event-ID 续传，否则新开；5xx 视为暂时故障继续重连
+  async #reopenListener(
+    resume: SseResumeState,
+    signal: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array> | null> {
+    const retryMs = Math.max(MIN_LISTENER_RETRY_MS, Math.min(MAX_LISTENER_RETRY_MS, resume.retryMs));
+    await sleepAbortable(retryMs, signal);
+    const connectMs =
+      this.#spec.timeoutMs > 0
+        ? Math.max(1, Math.min(SSE_CONNECT_TIMEOUT_MS, Math.floor(this.#spec.timeoutMs / 4)))
+        : 0;
+    const expiry = new AbortController();
+    const timer = connectMs > 0 ? setTimeout(() => expiry.abort(), connectMs) : undefined;
+    try {
+      const generated: Record<string, string> = { Accept: 'text/event-stream' };
+      if (resume.lastEventId !== null) generated['Last-Event-ID'] = resume.lastEventId;
+      if (this.#sessionId) generated['Mcp-Session-Id'] = this.#sessionId;
+      const response = await this.#send(
+        { method: 'GET', signal: AbortSignal.any([signal, expiry.signal]) },
+        generated,
+      );
+      if (response.ok && response.body && (response.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
+        return response.body;
+      }
+      await response.body?.cancel().catch(() => undefined);
+      if (response.status >= 500) throw new Error(`HTTP ${response.status} reopening MCP SSE listener`);
+      // info 4xx 表示端点不再提供监听（含会话已失效），由下一次 POST 404 暴露会话生死
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

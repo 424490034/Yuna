@@ -773,7 +773,7 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
     getDshAgentFacade('thread-store');
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(entered).toHaveLength(1);
-    // info 销毁门面对齐 detach
+    // info 销毁门面对应 detach
     const { disposeDshAgentFacade } = await import('../services/dshSessionCompat');
     disposeDshAgentFacade('thread-store');
     expect(storeIds.has('thread-store')).toBe(false);

@@ -7,8 +7,11 @@
  *
  * 本模块实现内联区域定位所需的最小解析链：行头识别 / 信封噪声剥离 / 段落编译 / 载荷校验，
  * 不做操作级匹配与应用（那部分由 IDE edit 工具自身完成）。
+ * 兼容两代方言：旧 `***` 行头与本模块内联处理，新 `@@:open` 方言委托 inlineSloppyDialectCore。
  * 零运行时依赖，供上层与单测共享。
  */
+
+import { extractInlineDialectRegions } from './inlineSloppyDialectCore';
 
 /** 内联载荷区域（UTF-16 偏移，可直接用于 JS 字符串切片） */
 export interface InlineSloppyRegion {
@@ -310,8 +313,10 @@ export function splitSloppySections(input: string): Array<{ path: string; body: 
  * 围栏代码块内的载荷忽略；区域以 `*** End …` 信封或正文边界/文末为界。
  */
 export function extractInlineSloppyRegions(text: string): InlineSloppyRegion[] {
+  // info 新一代 `@@:open` 方言单独定位；两代并存时按起始偏移合并
+  const dialectRegions = extractInlineDialectRegions(text);
   if (!text.includes('***')) {
-    return [];
+    return dialectRegions;
   }
   const lines = text.split('\n');
   const starts: number[] = [];
@@ -367,7 +372,11 @@ export function extractInlineSloppyRegions(text: string): InlineSloppyRegion[] {
     }
     index = Math.max(scan, last + 1);
   }
-  return regions;
+  if (dialectRegions.length === 0) {
+    return regions;
+  }
+  // info 两代方言按起始偏移排序合并，供上层统一切除/提示
+  return [...regions, ...dialectRegions].sort((left, right) => left.start - right.start);
 }
 
 /**

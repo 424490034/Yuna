@@ -5,10 +5,13 @@
 
 import {
   THINKING_EFFORT_ORDER,
+  THINKING_PERSISTENT_EFFORT,
   bridgeGlobalThinkingLevel,
   clampThinkingEffort,
   defaultSupportedEffort,
   getSupportedEfforts,
+  getSupportedStandardEfforts,
+  isPersistentThinkingEffort,
   normalizeThinkingEfforts,
   resolveWireModelId,
   withoutUnverifiedThinking,
@@ -42,6 +45,62 @@ describe('getSupportedEfforts', () => {
   it('非推理模型与缺失阶梯返回空集', () => {
     expect(getSupportedEfforts(ladder, false)).toEqual([]);
     expect(getSupportedEfforts(undefined, true)).toEqual([]);
+  });
+});
+
+describe('persistent 长程思考模式', () => {
+  const ladder: ThinkingLadderConfig = {
+    mode: 'effort',
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'persistent'],
+  };
+
+  it('persistent 保留在可用集但被标准深度集剔除', () => {
+    expect(getSupportedEfforts(ladder, true)).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+      'persistent',
+    ]);
+    expect(getSupportedStandardEfforts(ladder, true)).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+    expect(isPersistentThinkingEffort('persistent')).toBe(true);
+    expect(isPersistentThinkingEffort('high')).toBe(false);
+    expect(THINKING_PERSISTENT_EFFORT).toBe('persistent');
+  });
+
+  it('请求 persistent 且模型支持时原样返回', () => {
+    expect(clampThinkingEffort(ladder, true, 'persistent')).toBe('persistent');
+  });
+
+  it('模型不支持 persistent 时只回退声明的默认档', () => {
+    const withoutPersistent: ThinkingLadderConfig = {
+      mode: 'effort',
+      efforts: ['low', 'high'],
+      defaultLevel: 'high',
+    };
+    expect(clampThinkingEffort(withoutPersistent, true, 'persistent')).toBe('high');
+    expect(
+      clampThinkingEffort({ mode: 'effort', efforts: ['low', 'high'] }, true, 'persistent'),
+    ).toBeUndefined();
+  });
+
+  it('深度降档绝不把 persistent 当作目标', () => {
+    // info 请求 xhigh 时标准档位最高 high，应钳到 high 而非 persistent
+    expect(clampThinkingEffort(ladder, true, 'xhigh')).toBe('xhigh');
+    const noXhigh: ThinkingLadderConfig = {
+      mode: 'effort',
+      efforts: ['low', 'persistent'],
+    };
+    expect(clampThinkingEffort(noXhigh, true, 'xhigh')).toBe('low');
+    // info 仅 persistent 时没有可钳制的标准深度
+    expect(clampThinkingEffort({ mode: 'effort', efforts: ['persistent'] }, true, 'high')).toBeUndefined();
   });
 });
 
@@ -104,6 +163,10 @@ describe('defaultSupportedEffort', () => {
 
   it('缺失阶梯返回 undefined', () => {
     expect(defaultSupportedEffort(undefined)).toBeUndefined();
+  });
+
+  it('仅 persistent 时默认深度为 undefined', () => {
+    expect(defaultSupportedEffort({ mode: 'effort', efforts: ['persistent'] })).toBeUndefined();
   });
 });
 

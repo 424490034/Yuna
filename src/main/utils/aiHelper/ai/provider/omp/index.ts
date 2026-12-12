@@ -31,6 +31,23 @@ export type {
   OmpOAuthCredential,
 } from './credentialGate';
 
+export { CredentialSources } from './credentialSources';
+export { SourcedCredentialStore } from './sourcedCredentialStore';
+export type { OmpCredentialStore, StoredOmpCredential } from './sourcedCredentialStore';
+export { createLentCredentialView } from './lentCredentialView';
+export { isLentId, redactForRemote } from './credentialSourceUtils';
+export { LentCredentialUnavailableError, LENT_REFRESH_SENTINEL } from './credentialSourceTypes';
+export type {
+  CredentialSource,
+  LentCredentialBlock,
+  LentCredentialRow,
+  LentOAuthCredential,
+  OmpLentCredentialView,
+  SourcedCredential,
+  SourcedOAuthCredential,
+  StoredLentBlock,
+} from './credentialSourceTypes';
+
 export {
   buildOmpSeedCatalog,
   mergeOmpProviderCatalog,

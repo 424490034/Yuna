@@ -7,6 +7,7 @@ import {
   type CollabFrame,
   type CollabHostFrame,
   type CollabOp,
+  type CollabSessionState,
   type CollabShareScope,
   type CollabSnapshotChunk,
 } from './types';
@@ -70,13 +71,21 @@ export function buildOpFrame(room: CollabRoomRecord, op: CollabOp): CollabHostFr
   return { ...base(room.sessionId, op.seq), t: 'op', op };
 }
 
-/** 构造房间状态帧 */
+/** 构造房间状态帧（活动态字段存在时随帧下发） */
 export function buildStateFrame(room: CollabRoomRecord): CollabHostFrame {
+  const state: CollabSessionState | undefined = room.sessionState;
   return {
     ...base(room.sessionId, room.log.nextSeq - 1),
     t: 'state',
     participants: room.guests.size + 1,
     scope: room.scope,
+    ...(state
+      ? {
+          continueShortcuts: state.continueShortcuts,
+          isCompacting: state.isCompacting,
+          isRetrying: state.isRetrying,
+        }
+      : {}),
   };
 }
 

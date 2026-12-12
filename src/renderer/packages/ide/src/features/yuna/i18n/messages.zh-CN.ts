@@ -1685,6 +1685,7 @@ export const messagesZhCN: Record<string, string> = {
   'thinking.effort.medium': '中',
   'thinking.effort.high': '高',
   'thinking.effort.max': '最高',
+  'thinking.effort.persistent': '∞',
   'thinking.badgeTitle': '该条模型的思考等级，与其他模型独立',
   'thinking.badge.auto': '自动',
   'thinking.badge.off': '关',
@@ -1692,6 +1693,7 @@ export const messagesZhCN: Record<string, string> = {
   'thinking.badge.medium': '中',
   'thinking.badge.high': '高',
   'thinking.badge.max': '最高',
+  'thinking.badge.persistent': '∞',
 
   // git badges
   'git.badge.new': '新建',

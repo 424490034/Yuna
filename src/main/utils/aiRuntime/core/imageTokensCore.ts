@@ -28,6 +28,8 @@ export interface ImageTokenTarget {
   vendorId?: string;
   /** 线路协议（厂商与模型均缺省时用于回退识别） */
   apiProtocol?: string;
+  /** 是否官方直连端点（缺省视为直连；自定义 baseUrl 应显式传 false） */
+  officialEndpoint?: boolean;
 }
 
 /** 图片计价规则 */
@@ -164,6 +166,32 @@ const GEMINI_FIXED_RULE: ImageTokenizationRule = {
   tokens: 1120,
 };
 
+/** 计划直连 Interactions 端点每图固定 1089 视觉 token（用户计划按此口径出账） */
+const GOOGLE_INTERACTIONS_FIXED_TOKENS = 1089;
+
+/** 计划直连端点按 1089 计费的模型前缀（Gemini 4 全系与 3.5 Flash-Lite） */
+const GOOGLE_INTERACTIONS_FIXED_MODEL_PREFIXES: readonly string[] = [
+  'gemini-4-',
+  'gemini-3.5-flash-lite',
+];
+
+/**
+ * 解析端点作用域的固定计费规则：仅计划直连 Interactions 端点上的指定模型
+ * 按每图 1089 计费；自定义端点或其他模型返回 undefined，由通用厂商规则回退，
+ * 避免把计划直连口径错套到网关/其他线路。
+ */
+function resolveEndpointScopedFixedRule(
+  protocol: string,
+  model: string,
+  officialEndpoint: boolean,
+): ImageTokenizationRule | undefined {
+  if (!officialEndpoint || protocol !== 'google-interactions') {
+    return undefined;
+  }
+  const matched = GOOGLE_INTERACTIONS_FIXED_MODEL_PREFIXES.some((prefix) => model.startsWith(prefix));
+  return matched ? { regime: 'fixed', tokens: GOOGLE_INTERACTIONS_FIXED_TOKENS } : undefined;
+}
+
 /** 归一化身份标识（小写去空白，避免大小写导致规则失配） */
 function normalizeIdentity(value: string | undefined): string {
   return value?.trim().toLowerCase() ?? '';
@@ -187,6 +215,15 @@ export function resolveImageTokenizationRule(
   const vendor = normalizeIdentity(target.vendorId);
   const model = normalizeIdentity(target.modelId);
   const protocol = normalizeIdentity(target.apiProtocol);
+  // info 端点作用域优先：计划直连 Interactions 端点按每图 1089 计费
+  const endpointRule = resolveEndpointScopedFixedRule(
+    protocol,
+    model,
+    target.officialEndpoint !== false,
+  );
+  if (endpointRule) {
+    return endpointRule;
+  }
   // info DeepSeek：V4.1 Flash 视觉规则已确认；同厂视觉线沿用同一编码族
   if (vendor === 'deepseek' || model.startsWith('deepseek')) {
     return DEEPSEEK_PATCH_RULE;

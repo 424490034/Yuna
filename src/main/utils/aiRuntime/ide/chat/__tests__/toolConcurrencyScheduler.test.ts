@@ -285,6 +285,100 @@ describe('createIdeConcurrencyScheduler tool_search 动态回填支撑', () => {
   });
 });
 
+describe('effect 文件感知并行（声明 touchedFiles 时按文件收窄）', () => {
+  /** 构造声明了 touchedFiles 的假写/读工具（文件键取自入参 path） */
+  const makeFileTool = (
+    execute: (input: unknown, options: unknown) => Promise<unknown>,
+  ): {
+    description: string;
+    inputSchema: Record<string, string>;
+    execute: (input: unknown, options: unknown) => Promise<unknown>;
+    touchedFiles: (input: unknown) => readonly string[];
+  } => ({
+    description: 'stub',
+    inputSchema: { kind: 'stub' },
+    execute,
+    touchedFiles: (input: unknown): readonly string[] => {
+      const path = (input as { path?: unknown } | undefined)?.path;
+      return typeof path === 'string' ? [path] : [];
+    },
+  });
+
+  /** 带重叠计数的执行体工厂 */
+  const overlappingTask = (): {
+    execute: () => Promise<string>;
+    maxObserved: () => number;
+  } => {
+    let running = 0;
+    let peak = 0;
+    return {
+      execute: async (): Promise<string> => {
+        running += 1;
+        peak = Math.max(peak, running);
+        await flushMicrotasks();
+        running -= 1;
+        return 'ok';
+      },
+      maxObserved: (): number => peak,
+    };
+  };
+
+  it('不同文件写入并行执行', async () => {
+    const task = overlappingTask();
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      write_file: makeFileTool(task.execute),
+    } as never) as unknown as Record<string, { execute: (i: unknown, o: unknown) => Promise<unknown> }>;
+    await Promise.all([
+      wrapped.write_file.execute({ path: 'a.ts' }, {}),
+      wrapped.write_file.execute({ path: 'b.ts' }, {}),
+    ]);
+    expect(task.maxObserved()).toBe(2);
+  });
+
+  it('同文件写入串行执行', async () => {
+    const task = overlappingTask();
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      write_file: makeFileTool(task.execute),
+    } as never) as unknown as Record<string, { execute: (i: unknown, o: unknown) => Promise<unknown> }>;
+    await Promise.all([
+      wrapped.write_file.execute({ path: 'a.ts' }, {}),
+      wrapped.write_file.execute({ path: 'a.ts' }, {}),
+    ]);
+    expect(task.maxObserved()).toBe(1);
+  });
+
+  it('读与不同文件写并行、与同文件写串行', async () => {
+    const events: string[] = [];
+    let releaseWrite: () => void = () => {};
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      write_file: makeFileTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('write-start');
+            releaseWrite = () => resolve('written');
+          }),
+      ),
+      read_file: makeFileTool(async (input: unknown) => {
+        events.push('read-start');
+        return (input as { path?: string }).path ?? 'read-ok';
+      }),
+    } as never) as unknown as Record<string, { execute: (i: unknown, o: unknown) => Promise<unknown> }>;
+    const write = wrapped.write_file.execute({ path: 'b.ts' }, {});
+    const readDifferent = wrapped.read_file.execute({ path: 'a.ts' }, {});
+    await flushMicrotasks();
+    // info 不同文件：读不被写阻塞
+    expect(events).toEqual(['write-start', 'read-start']);
+    await readDifferent;
+    const readSame = wrapped.read_file.execute({ path: 'b.ts' }, {});
+    await flushMicrotasks();
+    // info 同文件：读必须等写完成
+    expect(events).toEqual(['write-start', 'read-start']);
+    releaseWrite();
+    await Promise.all([write, readSame]);
+    expect(events).toEqual(['write-start', 'read-start', 'read-start']);
+  });
+});
+
 describe('wait / wait_agent 互斥（同批只允许一个等待者）', () => {
   /** 取包装后工具执行器 */
   const executorOf = (

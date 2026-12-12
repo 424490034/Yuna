@@ -1,12 +1,12 @@
 /**
  * execChannelCore — agent 命令执行通道判定与超时契约核心。
  *
- * 纯函数模块：通道由工具参数显式选择（pty > 后台 > 前台），不由命令文本或运行时长猜测；
+ * 纯函数模块：通道由工具参数显式选择（pty 或前台自动转后台），不由命令文本或运行时长猜测；
  * 超时单位秒，区间 1–3600，缺省 300，0 表示不设命令截止时间，超界钳制并回显。
  */
 
 /** 执行通道 */
-export type ExecChannel = 'pty' | 'background' | 'foreground';
+export type ExecChannel = 'pty' | 'foreground';
 
 /** 超时下限（秒） */
 export const COMMAND_TIMEOUT_MIN_SEC = 1;
@@ -17,28 +17,12 @@ export const COMMAND_TIMEOUT_MAX_SEC = 3600;
 /** 超时缺省值（秒） */
 export const COMMAND_TIMEOUT_DEFAULT_SEC = 300;
 
-/** 按工具参数解析执行通道（pty 优先于后台化请求） */
-export function resolveExecChannel(input: { pty?: boolean; async?: boolean }): ExecChannel {
-	if (input.pty === true) {
-		return 'pty';
-	}
-	if (input.async === true) {
-		return 'background';
-	}
-	return 'foreground';
-}
-
 /**
- * 通道参数组合校验：pty 与 async 同时指定时给出明确说明。
- *
- * @param input 工具参数
- * @returns 冲突说明；无冲突时为 null
+ * 按工具参数解析执行通道。
+ * 独立命令不再有显式后台化参数：未选 pty 时一律前台执行，超窗后由调用方转受跟踪作业。
  */
-export function describeChannelConflict(input: { pty?: boolean; async?: boolean }): string | null {
-	if (input.pty === true && input.async === true) {
-		return 'pty:true and async:true cannot be combined: a pty command already runs in a persistent session, so it is not backgrounded.';
-	}
-	return null;
+export function resolveExecChannel(input: { pty?: boolean }): ExecChannel {
+	return input.pty === true ? 'pty' : 'foreground';
 }
 
 /** 超时解析结果（deadlineSec 为 null 表示不设命令截止时间） */

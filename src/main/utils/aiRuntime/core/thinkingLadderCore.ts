@@ -22,6 +22,9 @@ export const THINKING_EFFORT_ORDER: readonly string[] = [
   'max',
 ];
 
+/** 长程持续思考模式：独立于标准深度的可选开关，不参与自动深度推断与降档 */
+export const THINKING_PERSISTENT_EFFORT = 'persistent';
+
 /** 非档位标记（关闭/自动/继承等，不参与可用集） */
 const NON_EFFORT_TOKENS: ReadonlySet<string> = new Set([
   'off',
@@ -127,6 +130,16 @@ export function normalizeThinkingEfforts(raw: unknown): string[] {
 }
 
 /**
+ * 判定档位是否为长程持续思考模式
+ *
+ * @param value 原始档位值
+ * @returns 归一后是否为 persistent
+ */
+export function isPersistentThinkingEffort(value: string | undefined): boolean {
+  return normalizeThinkingEffortToken(value) === THINKING_PERSISTENT_EFFORT;
+}
+
+/**
  * 读取模型可用档位（非推理模型恒空）
  *
  * @param ladder 思考阶梯
@@ -141,6 +154,22 @@ export function getSupportedEfforts(
     return [];
   }
   return normalizeThinkingEfforts(ladder.efforts);
+}
+
+/**
+ * 读取模型可用标准深度档位（剔除 persistent 等非深度开关，供自动推断使用）
+ *
+ * @param ladder 思考阶梯
+ * @param reasoning 是否推理模型
+ * @returns 标准深度档位集
+ */
+export function getSupportedStandardEfforts(
+  ladder: ThinkingLadderConfig | undefined,
+  reasoning: boolean,
+): readonly string[] {
+  return getSupportedEfforts(ladder, reasoning).filter(
+    (effort) => effort !== THINKING_PERSISTENT_EFFORT,
+  );
 }
 
 /**
@@ -170,6 +199,15 @@ export function clampThinkingEffort(
   if (requestedToken === undefined) {
     return ladder?.requiresEffort ? defaultSupportedEffort(ladder) : undefined;
   }
+  // info persistent 是独立开关而非深度：支持时原样返回（后续按 effortMap 映射 wire 值），
+  // info 不支持时只回退声明的默认档，绝不把它当作可向下钳制的普通深度
+  if (requestedToken === THINKING_PERSISTENT_EFFORT) {
+    if (levels.includes(THINKING_PERSISTENT_EFFORT)) {
+      return THINKING_PERSISTENT_EFFORT;
+    }
+    const declared = normalizeThinkingEffortToken(ladder?.defaultLevel);
+    return declared !== undefined && levels.includes(declared) ? declared : undefined;
+  }
   if (levels.includes(requestedToken)) {
     return requestedToken;
   }
@@ -180,11 +218,13 @@ export function clampThinkingEffort(
       return aliased;
     }
   }
+  // info 深度钳制只在标准档位内进行，persistent 不作为降档目标
+  const standardLevels = levels.filter((level) => level !== THINKING_PERSISTENT_EFFORT);
   const requestedIndex = THINKING_EFFORT_ORDER.indexOf(requestedToken);
   if (requestedIndex === -1) {
-    return levels[0];
+    return standardLevels[0] ?? defaultSupportedEffort(ladder);
   }
-  const sortedLevels = [...levels].sort((left, right) => effortRank(left) - effortRank(right));
+  const sortedLevels = [...standardLevels].sort((left, right) => effortRank(left) - effortRank(right));
   let clamped: string | undefined;
   for (const level of sortedLevels) {
     if (effortRank(level) > requestedIndex) {
@@ -192,7 +232,7 @@ export function clampThinkingEffort(
     }
     clamped = level;
   }
-  return clamped ?? sortedLevels[0];
+  return clamped ?? sortedLevels[0] ?? defaultSupportedEffort(ladder);
 }
 
 /**
@@ -217,7 +257,8 @@ export function defaultSupportedEffort(
       return effort;
     }
   }
-  return levels[0];
+  // info persistent 不参与默认深度推断：仅当没有其他档位时才可能被显式 defaultLevel 选中
+  return levels.find((effort) => effort !== THINKING_PERSISTENT_EFFORT);
 }
 
 /**

@@ -1,7 +1,7 @@
 /**
  * run_command 能力门控测试 — 能力关闭时参数不暴露、显式传入被拒绝。
  *
- * 覆盖：pty 能力关闭时显式传入 pty 被明确报错；后台化能力关闭时显式传入 async 被明确报错；
+ * 覆盖：pty 能力关闭时显式传入 pty 被明确报错；显式 async 参数已移除；
  * 能力开启时参数正常暴露在 schema 中。
  */
 
@@ -94,11 +94,11 @@ describe('run_command 能力门控', () => {
 		writeAgentSettings({ ptyChannelEnabled: true, backgroundCommandEnabled: true });
 	});
 
-	it('能力开启时 pty 与 async 参数均暴露在 schema 中', async () => {
+	it('能力开启时 pty 参数暴露，async 参数恒不暴露', async () => {
 		const set = (await buildIdeToolSet(workspaceRoot, 'thread-cap-on')) as Record<string, unknown>;
 		const shape = getTool(set, 'run_command').inputSchema?.shape ?? {};
 		expect(Object.keys(shape)).toContain('pty');
-		expect(Object.keys(shape)).toContain('async');
+		expect(Object.keys(shape)).not.toContain('async');
 	});
 
 	it('pty 能力关闭时 schema 不含 pty 且显式传入被拒绝', async () => {
@@ -109,16 +109,6 @@ describe('run_command 能力门控', () => {
 		const out = await tool.execute({ command: 'ls', pty: true });
 		expect(out).toContain('error');
 		expect(out).toContain('pty');
-	});
-
-	it('后台化能力关闭时 schema 不含 async 且显式传入被拒绝', async () => {
-		writeAgentSettings({ backgroundCommandEnabled: false });
-		const set = (await buildIdeToolSet(workspaceRoot, 'thread-cap-off2')) as Record<string, unknown>;
-		const tool = getTool(set, 'run_command');
-		expect(Object.keys(tool.inputSchema?.shape ?? {})).not.toContain('async');
-		const out = await tool.execute({ command: 'ls', async: true });
-		expect(out).toContain('error');
-		expect(out).toContain('backgroundCommandEnabled');
 	});
 
 	it('截止时间参数以秒为单位暴露', async () => {
@@ -132,9 +122,8 @@ describe('run_command 能力门控', () => {
 		writeAgentSettings({ ptyChannelEnabled: false, backgroundCommandEnabled: false });
 		const set = (await buildIdeToolSet(workspaceRoot, 'thread-cap-false')) as Record<string, unknown>;
 		const tool = getTool(set, 'run_command');
-		const out = await tool.execute({ command: 'echo hi', pty: false, async: false });
+		const out = await tool.execute({ command: 'echo hi', pty: false });
 		expect(out).not.toContain('pty 通道能力未启用');
-		expect(out).not.toContain('后台化命令能力未启用');
 	});
 
 	it('旧参数 timeoutMs 显式传入时明确报错', async () => {
@@ -144,13 +133,5 @@ describe('run_command 能力门控', () => {
 		expect(out).toContain('error');
 		expect(out).toContain('timeoutMs');
 		expect(out).toContain('timeout');
-	});
-
-	it('pty 与 async 同时指定时给出冲突说明', async () => {
-		const set = (await buildIdeToolSet(workspaceRoot, 'thread-cap-conflict')) as Record<string, unknown>;
-		const tool = getTool(set, 'run_command');
-		const out = await tool.execute({ command: 'echo hi', pty: true, async: true });
-		expect(out).toContain('error');
-		expect(out).toContain('cannot be combined');
 	});
 });

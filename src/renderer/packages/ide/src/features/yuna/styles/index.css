@@ -47556,6 +47556,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   margin-top: 6px;
 }
 
+/* 用户气泡媒体条：位于气泡上方，仅调整与气泡的间距（布局/间距复用 .ref-msg-media-strip） */
+.ref-msg-user-media {
+  margin: 0 0 6px;
+}
+
 .ref-msg-media-thumb {
   display: inline-flex;
   flex-direction: column;

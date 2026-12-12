@@ -246,8 +246,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关', env: 'YUAN_XDEV_TOOLS' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },
   { id: 'agent.xdevInlineDevices', type: 'array', default: [], description: '内联设备名单' },
-  // info edit 模式：magic 需配置 smol 角色或 agent.editMagicModel；缺省保持 hashline
-  { id: 'agent.editMode', type: 'enum', default: 'hashline', enumValues: ['hashline', 'magic'], description: '编辑模式' },
+  // info edit 模式：缺省 sloppy（@@:open/@@:find/@@:rep），保留 hashline 兼容开关；magic 需配置 smol 角色或 agent.editMagicModel
+  { id: 'agent.editMode', type: 'enum', default: 'sloppy', enumValues: ['sloppy', 'hashline', 'magic'], description: '编辑模式' },
   { id: 'agent.editMagicModel', type: 'string', default: '', description: 'magic 编辑辅助模型（条目 id）' },
   // info security:// 扫描结果读取开关（默认关闭；开启后可读本地预检扫描产物）
   { id: 'agent.securityEnabled', type: 'boolean', default: false, description: 'security:// 扫描结果开关' },

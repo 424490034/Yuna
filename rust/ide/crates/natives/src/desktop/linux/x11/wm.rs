@@ -45,7 +45,7 @@ pub(super) struct Atoms {
 	pub time_probe:          Atom,
 	/// `_NET_WM_WINDOW_TYPE`s of override-redirect windows that hold no grab.
 	pub passive_popup_types: [Atom; 3],
-	/// `_YUNA_MPX_HOLDER`, the master pointer property naming the pair's holder.
+	/// `_OMP_MPX_HOLDER`, the master pointer property naming the pair's holder.
 	pub mpx_holder:          Atom,
 }
 
@@ -58,11 +58,11 @@ impl Atoms {
 			"_NET_WM_WINDOW_TYPE",
 			"UTF8_STRING",
 			"WM_STATE",
-			"_YUNA_TIME_PROBE",
+			"_OMP_TIME_PROBE",
 			"_NET_WM_WINDOW_TYPE_TOOLTIP",
 			"_NET_WM_WINDOW_TYPE_NOTIFICATION",
 			"_NET_WM_WINDOW_TYPE_DND",
-			"_YUNA_MPX_HOLDER",
+			"_OMP_MPX_HOLDER",
 		];
 		let cookies = NAMES
 			.iter()

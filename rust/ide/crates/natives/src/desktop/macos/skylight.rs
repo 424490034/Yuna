@@ -471,7 +471,7 @@ pub(super) fn after_cleanup<T>(result: CoreResult<T>, cleanup: CoreResult<()>) -
 /// How many presses of `event_type` the HID system has counted. Hardware
 /// mouse presses ([`control::POINTER_PRESS_TYPES`]) are how a user picks a
 /// window, while typing in their own window is not. Presses posted to the HID
-/// event tap advance these counters, the host's own included; events posted to a
+/// event tap advance these counters, yuna's own included; events posted to a
 /// pid do not.
 fn hid_counter(event_type: u32) -> u32 {
 	// SAFETY: HIDSystemState (1) and these public CGEventType values are
@@ -489,7 +489,7 @@ fn activation_activity() -> [u32; 5] {
 }
 
 /// `WindowServer`'s HID counters for the types the takeover monitor watches,
-/// next to how many of each the monitor has seen. Both count the host's own HID
+/// next to how many of each the monitor has seen. Both count yuna's own HID
 /// posts too.
 #[derive(Clone, Copy, Debug)]
 struct MonitorProgress {
@@ -551,8 +551,8 @@ enum UserChoice {
 /// or a shortcut the monitor classified as a choice. With Input Monitoring
 /// the monitor sees every key and press, and its count is complete once it
 /// has caught up with all `WindowServer` counted (`settled`), whichever of
-/// the host's own presses are still on their way. Without it the tap sees nothing,
-/// which leaves the HID press counters net of the host's own presses
+/// yuna's own presses are still on their way. Without it the tap sees nothing,
+/// which leaves the HID press counters net of yuna's own presses
 /// (`counters_show_press`); keys are then known only to `WindowServer`, which
 /// refuses the hand-back for those after its timestamp.
 fn takeover_user_choice(
@@ -579,7 +579,7 @@ fn takeover_user_choice(
 /// Pointer presses yuna posted to the HID event tap ([`note_hid_post`]).
 static OWN_POINTER_PRESSES: AtomicU32 = AtomicU32::new(0);
 
-/// Counts `event_type` as the host's own pointer press when it is one; called just
+/// Counts `event_type` as yuna's own pointer press when it is one; called just
 /// before the event is posted to the HID event tap, so a reader never sees
 /// the HID counter move ahead of this count.
 pub(super) fn note_hid_post(event_type: CGEventType) {
@@ -588,8 +588,8 @@ pub(super) fn note_hid_post(event_type: CGEventType) {
 	}
 }
 
-/// The HID pointer-press counters next to the host's own presses posted to the HID
-/// event tap, so a baseline taken before the host's own clicks still tells the
+/// The HID pointer-press counters next to yuna's own presses posted to the HID
+/// event tap, so a baseline taken before yuna's own clicks still tells the
 /// user's presses apart from them.
 #[derive(Clone, Copy, Debug)]
 struct PointerPresses {
@@ -599,7 +599,7 @@ struct PointerPresses {
 
 impl PointerPresses {
 	fn now() -> Self {
-		// Own first: a press of the host's posted between the two reads then looks
+		// Own first: a press of yuna's posted between the two reads then looks
 		// like the user's, which only stands the hand-back down.
 		let own = OWN_POINTER_PRESSES.load(Ordering::Acquire);
 		Self { hid: control::POINTER_PRESS_TYPES.map(hid_counter), own }
@@ -633,7 +633,7 @@ const CLICK_PLACE: Duration = Duration::from_millis(30);
 const OPTION_MODIFIER: u64 = 0x0008_0000;
 /// How long after [`front_app`] reads the user's app the [`PickLog`] keeps
 /// watching for the user picking an app: the relay holds the app in front
-/// only for a window that the host's input opens within a second.
+/// only for a window that yuna's input opens within a second.
 const PICK_WATCH: Duration = Duration::from_secs(1);
 /// How often [`FrontApp::keep_in_front`] checks the front app; a keystroke
 /// typed between an activation and the next check goes to the activated app.
@@ -4695,7 +4695,7 @@ mod tests {
 		let behind = MonitorProgress { counted: [5, 0, 0, 93, 31], seen: [3, 0, 0, 1, 8] };
 		assert!(!behind.caught_up_since(baseline));
 		// Takeover's own press and the user's click: the HID counters show one
-		// more press, the user's, counted ahead of the host's still pending press,
+		// more press, the user's, counted ahead of yuna's still pending press,
 		// and the monitor has not classified it yet.
 		let click = MonitorProgress { counted: [5, 0, 0, 92, 31], seen: [2, 0, 0, 1, 8] };
 		assert!(!click.caught_up_since(baseline));
@@ -4713,7 +4713,7 @@ mod tests {
 		assert_eq!(takeover_user_choice(true, || false, || panic!(), || panic!()), Pending);
 		assert_eq!(takeover_user_choice(true, || true, || true, || panic!()), Made);
 		assert_eq!(takeover_user_choice(true, || true, || false, || panic!()), None);
-		// Without it the tap sees nothing; the HID counters net of the host's own
+		// Without it the tap sees nothing; the HID counters net of yuna's own
 		// presses are all there is.
 		assert_eq!(takeover_user_choice(false, || panic!(), || panic!(), || false), None);
 		assert_eq!(takeover_user_choice(false, || panic!(), || panic!(), || true), Made);
@@ -5065,7 +5065,7 @@ mod tests {
 
 	#[test]
 	fn an_app_picked_from_a_launcher_panel_stays_in_front() {
-		// Spotlight held the keyboard over the user's app when the host's input read
+		// Spotlight held the keyboard over the user's app when yuna's input read
 		// it; the user picks the browser from it with Return.
 		let before = PickEvidence { panels: [Some(HOLD_THIRD), None], ..PickEvidence::default() };
 		let mut hold = FrontHold::new(HOLD_USER, before);

@@ -1,6 +1,7 @@
 // 用户消息气泡：主对话与侧边对话同源的已发送 user 消息外壳（button.ref-msg-user + UserMessageRich）
 import { useMemo } from 'react';
 import { UserMessageRich } from '../panel/UserMessageRich';
+import { UserMessageMediaStrip, stripUserMediaSegments } from './UserMessageMediaStrip';
 import { userMessageToSegments, type ComposerLineRange, type ComposerSegment } from '../../utils/composerSegments';
 import { partsToSegments, type UserMessagePart } from '../../utils/messageParts';
 
@@ -44,15 +45,20 @@ export function UserMessageBubble({
 		}
 		return userMessageToSegments(content ?? '', undefined, knownSlashCommands);
 	}, [segments, parts, content, knownSlashCommands]);
+	// info 媒体文件段（图片/音频/视频）改由气泡上方媒体条展示，文本 chip 去掉以免重复
+	const textSegments = useMemo(() => stripUserMediaSegments(resolved), [resolved]);
 	return (
-		<button
-			type="button"
-			className="ref-msg-user"
-			disabled={disabled}
-			title={title}
-			onClick={onClick}
-		>
-			<UserMessageRich segments={resolved} onFileClick={onFileClick} />
-		</button>
+		<>
+			<UserMessageMediaStrip segments={resolved} onOpenFile={(path) => onFileClick(path)} />
+			<button
+				type="button"
+				className="ref-msg-user"
+				disabled={disabled}
+				title={title}
+				onClick={onClick}
+			>
+				<UserMessageRich segments={textSegments} onFileClick={onFileClick} />
+			</button>
+		</>
 	);
 }

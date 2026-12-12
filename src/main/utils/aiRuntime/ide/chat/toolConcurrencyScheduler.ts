@@ -1,23 +1,26 @@
-// info toolConcurrencyScheduler — IDE 工具并发调度层（shared/exclusive 两级屏障 + shared 并发限流）
-// info 调度语义采用 shared/exclusive 两级屏障（限流思路）：
-// info - shared（白名单）：同一轮多个调用并行执行，仅等待前序 exclusive 完成，带并发上限防大批量读打盘
-// info - exclusive（默认）：独占运行 —— 启动前等待前序 exclusive 与全部已排队 shared 完成，期间后续工具全部排队
-// info - 结果顺序与错误传播不受调度影响：仅重排启动时机，execute 的入参/返回/异常原样透传给 AI SDK
-// info - 状态随本轮 ToolSet 包装闭包创建，生命周期与对话轮一致（buildIdeToolSet 每轮重建工具集），跨轮天然隔离无残留
-// info - 白名单外工具一律 exclusive（fail-safe：新增工具默认串行，杜绝意外并行副作用）
+// info toolConcurrencyScheduler — IDE 工具副作用（effect）依赖调度层。
+// info 调度语义（依赖感知模型，替代 shared/exclusive 粗粒度分类决定调度）：
+// info - 同批调用默认全部立即启动；每个调用只等待「更早发起且与它冲突」的前序调用结算
+// info - 读读不冲突（多路 read/glob/grep 并行）；读写/写写在声明了文件键时按文件重叠收窄
+// info - exec（命令/求值/交互/未知）为保守屏障，与任何前序调用串行（含 exec 自身）
+// info - 结果顺序与错误传播不受调度影响：仅重排启动时机，execute 的入参/返回/异常原样透传
+// info - 状态随本轮 ToolSet 包装闭包创建，生命周期与对话轮一致（buildIdeToolSet 每轮重建），跨轮天然隔离
 
 import type { ToolSet } from 'ai';
+import {
+  effectWaitsFor,
+  fileOrderWaitsFor,
+  resolveToolEffect,
+  type EarlierToolCallEffect,
+  type ToolEffect,
+} from './toolEffectCore';
 
-/** shared 类工具并发上限（与 MAX_TOOL_CONCURRENCY 一致：防大批量 Read/Glob 同时打盘） */
+/** 同时执行工具数上限（防大批量读/写在途打盘；默认 10） */
 export const IDE_MAX_SHARED_TOOL_CONCURRENCY = 10;
 
 /**
- * shared 类工具白名单：可安全并行的只读/观察类工具（名称与 buildIdeToolSet 的注册名一致）
- * 写类/副作用类/交互类工具（write_file/edit_file/run_command/terminal/browser 系/TodoWrite/
- * TaskStop/close_agent/resume_agent/send_input/ask/ask_plan_question/
- * plan_submit_draft 等）不进白名单，走默认 exclusive 串行屏障。
- * wait/wait_agent 消费等待语义要求同批前置调用先结算，因此同样走 exclusive：
- * 同批 [TaskCreate, wait] 时 wait 必须能等到本批新注册任务，不能与其并行。
+ * 只读类工具白名单：仅供 live steering 竞速与断流续跑判定「可安全让位」的只读工具。
+ * 调度分类改用 effect 冲突判定，本集合不再决定调度类别。
  */
 const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   // info 工作区只读
@@ -50,21 +53,57 @@ const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
 ]);
 
 /**
- * 工具并发类别判定：白名单内 shared，其余 exclusive（fail-safe 默认串行）
+ * 工具只读判定：白名单内视为 shared（供 live steering 竞速/断流续跑用），其余视为 exclusive。
  * @param name 工具注册名
- * @returns 'shared' 可并行 | 'exclusive' 独占
+ * @returns 'shared' 只读可竞速 | 'exclusive' 其他
  */
-export function classifyIdeToolConcurrency(
-  name: string,
-): 'shared' | 'exclusive' {
+export function classifyIdeToolConcurrency(name: string): 'shared' | 'exclusive' {
   return IDE_SHARED_CONCURRENCY_TOOLS.has(name) ? 'shared' : 'exclusive';
 }
 
+/** 在途调用登记项：发起序号 + 副作用视图 + 结算信号 */
+interface InFlightToolCall extends EarlierToolCallEffect {
+  /** 发起序号（严格递增，决定「更早」方向） */
+  readonly seq: number;
+  /** 结算信号（执行完成或失败后 resolve） */
+  readonly done: Promise<void>;
+}
+
+/** 声明了副作用/文件键的工具对象形状（可选字段，缺省走名称归类） */
+interface EffectAwareTool {
+  /** 工具显式声明的副作用类别 */
+  effect?: ToolEffect;
+  /** 从入参返回读写文件键（已归一）；返回 undefined 表示未知 */
+  touchedFiles?: (input: unknown) => readonly string[] | undefined;
+}
+
 /**
- * 创建并发调度器实例（屏障状态随闭包存活，生命周期与一轮对话一致）。
- * 单独导出以便 tool_search 动态回填场景复用同一调度状态：
- * 回填的新 MCP 工具经 wrapTool 包装后并入最终工具集，并发语义与初始工具一致。
- * @param options.maxSharedConcurrency shared 并发上限（默认 10）
+ * 判定后序调用是否等待某一前序调用：exec 为保守屏障；否则按 effect 规则 + 文件重叠收窄。
+ * @param earlier 前序调用登记项
+ * @param laterEffect 后序副作用
+ * @param laterFiles 后序文件键（undefined 未知）
+ * @returns 需要等待时为 true
+ */
+function scheduleWaitsFor(
+  earlier: InFlightToolCall,
+  laterEffect: ToolEffect,
+  laterFiles: readonly string[] | undefined,
+): boolean {
+  // info exec 作为保守屏障：命令/未知与任何前序调用串行，避免同批命令交错
+  if (earlier.effect === 'exec' || laterEffect === 'exec') {
+    return true;
+  }
+  if (!effectWaitsFor(laterEffect, earlier.effect)) {
+    return false;
+  }
+  // info 读写在声明了文件键时按重叠收窄；任一方未知则保守等待
+  return fileOrderWaitsFor(laterEffect, laterFiles, earlier);
+}
+
+/**
+ * 创建副作用依赖调度器实例（在途登记随闭包存活，生命周期与一轮对话一致）。
+ * 单独导出以便 tool_search 动态回填场景复用同一调度状态。
+ * @param options.maxSharedConcurrency 同时执行上限（默认 10）
  * @returns wrapTool 单工具包装函数（保持原工具描述/schema，仅调度 execute）
  */
 export function createIdeConcurrencyScheduler(options?: {
@@ -72,25 +111,26 @@ export function createIdeConcurrencyScheduler(options?: {
 }): { wrapTool: (name: string, tool: unknown) => unknown } {
   const limit = options?.maxSharedConcurrency ?? IDE_MAX_SHARED_TOOL_CONCURRENCY;
 
-  // info 屏障状态：tailExclusive 为最后一个 exclusive 的完成信号；sharedTails 为其后排队的 shared 完成信号
-  let tailExclusive: Promise<void> = Promise.resolve();
-  let sharedTails: Promise<void>[] = [];
+  // info 在途调用登记：仅登记尚未结算的调用，结算即移除（含发起序号用于方向判定）
+  const inFlight: InFlightToolCall[] = [];
+  // info 发起序号：严格递增，保证等待只指向更早调用（无环）
+  let seqCounter = 0;
 
-  // info shared 限流信号量状态：可用槽位计数 + 满载时的等待队列
+  // info 全局限流信号量状态：可用槽位计数 + 满载时的等待队列
   let slots = limit;
   const slotWaiters: Array<() => void> = [];
 
-  /** 获取 shared 槽位（满载时排队等待移交） */
+  /** 获取执行槽位（满载时排队等待移交） */
   const acquireSlot = async (): Promise<void> => {
     if (slots > 0) {
       slots -= 1;
       return;
     }
-    // info 等待唤醒：槽位由 releaseSlot 直接移交（不先增再减），恢复后无需自减，避免唤醒间隙被新调用抢占造成瞬时超额
+    // info 槽位由 releaseSlot 直接移交（不先增再减），恢复后无需自减，避免唤醒间隙瞬时超额
     await new Promise<void>((resolve) => slotWaiters.push(resolve));
   };
 
-  /** 释放 shared 槽位（有等待者时直接移交槽位，否则归还计数） */
+  /** 释放执行槽位（有等待者时直接移交槽位，否则归还计数） */
   const releaseSlot = (): void => {
     const next = slotWaiters.shift();
     if (next) {
@@ -101,48 +141,64 @@ export function createIdeConcurrencyScheduler(options?: {
   };
 
   /**
-   * 按屏障语义调度一次工具执行
-   * @param exclusive 是否独占（exclusive 等待前序 exclusive + 全部已排队 shared；shared 仅等前序 exclusive）
+   * 按依赖冲突语义调度一次工具执行
+   * @param effect 本次调用副作用
+   * @param files 本次调用文件键（undefined 未知）
    * @param task 实际执行体（原工具 execute）
    * @returns 工具执行结果 Promise（错误原样传播给 AI SDK）
    */
   const runScheduled = (
-    exclusive: boolean,
+    name: string,
+    effect: ToolEffect,
+    files: readonly string[] | undefined,
+    args: Readonly<Record<string, unknown>>,
     task: () => Promise<unknown>,
   ): Promise<unknown> => {
-    // info 屏障门：shared 只等前序 exclusive；exclusive 等前序 exclusive + 全部已排队 shared
-    const gate = exclusive
-      ? Promise.all([tailExclusive, ...sharedTails])
-      : tailExclusive;
-    // info 本任务的完成信号：exclusive 成为新屏障，shared 进入排队清单供后续 exclusive 等待
-    let releaseGate!: () => void;
-    const gateDone = new Promise<void>((resolve) => {
-      releaseGate = resolve;
-    });
-    if (exclusive) {
-      tailExclusive = gateDone;
-      sharedTails = [];
-    } else {
-      sharedTails.push(gateDone);
+    const seq = seqCounter;
+    seqCounter += 1;
+    // info 同步快照需要等待的更早冲突调用（此后不再新增等待目标，避免与后发调用成环）
+    const waits: Promise<void>[] = [];
+    for (const entry of inFlight) {
+      if (entry.seq < seq && scheduleWaitsFor(entry, effect, files)) {
+        waits.push(entry.done);
+      }
     }
-    return gate
-      .then(() => (exclusive ? task() : acquireSlot().then(task)))
+    // info 登记自身结算信号并加入在途表：后续冲突调用会等待本调用的 done
+    let settle!: () => void;
+    const done = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const self: InFlightToolCall = {
+      seq,
+      name,
+      effect,
+      args,
+      ...(files !== undefined ? { touchedFiles: files } : {}),
+      done,
+    };
+    inFlight.push(self);
+    return Promise.all(waits)
+      .then(acquireSlot)
+      .then(task)
       .finally(() => {
-        releaseGate();
-        if (!exclusive) {
-          releaseSlot();
+        // info 先放行等待者与槽位，再从在途表移除，保证等待者与登记视图一致
+        settle();
+        const index = inFlight.indexOf(self);
+        if (index >= 0) {
+          inFlight.splice(index, 1);
         }
+        releaseSlot();
       });
   };
 
   /**
    * 包装单个工具：仅替换 execute 为调度版本，其余字段原样保留
-   * @param name 工具注册名（决定并发类别）
+   * @param name 工具注册名（决定 effect 归类）
    * @param tool 原始工具定义
    * @returns 调度包装后的工具定义（无 execute 时原样返回）
    */
   const wrapTool = (name: string, tool: unknown): unknown => {
-    const entry = tool as { execute?: unknown } | undefined;
+    const entry = tool as ({ execute?: unknown } & EffectAwareTool) | undefined;
     if (!entry || typeof entry.execute !== 'function') {
       return tool;
     }
@@ -150,11 +206,23 @@ export function createIdeConcurrencyScheduler(options?: {
       input: unknown,
       options: unknown,
     ) => Promise<unknown>;
-    const exclusive = classifyIdeToolConcurrency(name) === 'exclusive';
+    const declaredEffect = entry.effect;
+    const touchedFiles = entry.touchedFiles;
     return {
       ...entry,
-      execute: (input: unknown, options: unknown): Promise<unknown> =>
-        runScheduled(exclusive, () => originalExecute(input, options)),
+      execute: (input: unknown, executeOptions: unknown): Promise<unknown> => {
+        // info 入参可能在钩子后改写，effect/文件键在真正执行时求值
+        const effect = resolveToolEffect(name, declaredEffect);
+        const files =
+          typeof touchedFiles === 'function' ? touchedFiles(input) : undefined;
+        const args =
+          input && typeof input === 'object'
+            ? (input as Record<string, unknown>)
+            : {};
+        return runScheduled(name, effect, files, args, () =>
+          originalExecute(input, executeOptions),
+        );
+      },
     };
   };
 
@@ -162,10 +230,10 @@ export function createIdeConcurrencyScheduler(options?: {
 }
 
 /**
- * 为 ToolSet 中每个带 execute 的工具包装并发调度（返回新对象，原工具描述/schema 等字段保留）
+ * 为 ToolSet 中每个带 execute 的工具包装副作用依赖调度（返回新对象，原字段保留）
  * @param toolSet AI SDK 工具集（buildIdeToolSet 产物）
- * @param options.maxSharedConcurrency shared 并发上限（默认 10）
- * @returns 包装后的 ToolSet（屏障/限流状态随闭包存活，生命周期同本轮对话）
+ * @param options.maxSharedConcurrency 同时执行上限（默认 10）
+ * @returns 包装后的 ToolSet（在途登记/限流状态随闭包存活，生命周期同本轮对话）
  */
 export function wrapToolsWithConcurrencySchedule(
   toolSet: ToolSet,
