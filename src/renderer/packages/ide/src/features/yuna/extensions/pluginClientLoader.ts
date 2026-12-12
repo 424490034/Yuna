@@ -149,6 +149,31 @@ export async function loadPluginClientModule(url: string): Promise<PluginClientL
 }
 
 /**
+ * 拉取插件客户端源码文本（不做求值；script 隔离域 realm 预执行用）
+ *
+ * 走与 loadPluginClientModule 同一获取器（combo 预写优先，缺失走单文件端点），
+ * 结果不写入任何缓存——求值仍由 loadPluginClientModule 或 realm 各自负责。
+ *
+ * @param url 入口源码地址
+ * @returns 源码文本；非法地址或拉取失败为 null（调用方降级）
+ */
+export async function fetchPluginClientSource(url: string): Promise<string | null> {
+  const key = url.trim();
+  if (!isLoadablePluginClientUrl(key)) {
+    return null;
+  }
+  const prefetched = sourcePrefetch.get(key);
+  if (prefetched !== undefined) {
+    return prefetched;
+  }
+  try {
+    return await sourceFetcher(key);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 预写单个 URL 的源码缓存（combo 批量拉取后按入口分发；U6 全套）
  *
  * 命中后 loadPluginClientModule 跳过 fetch、直接求值该源码（仍走求值器与模块缓存）。

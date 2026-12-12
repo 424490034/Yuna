@@ -238,6 +238,20 @@
 
 **验证**：定向测试全绿（pluginClientComboCore 8 例新增 / pluginClientManifestCore 32 例 / dshModuleRegistry 82 例含 chunk·meta·asset 新增 11 例 / pluginClientLoader 82 合并含预写 3 例新增 / dshClientActivator + goldenExternalPlugin 64 例合并）+ ESLint 清零（含测试文件 require→import 修正）。
 
-**仍未实施（官方有而宿主无，记录边界）**：iframe Script Realm（script 域完整隔离，宿主以单页面求值 + 信任源边界替代）；`/plugins/<pkg>/assets/<path>` 包资产路由（宿主 require.asset 恒等返回，插件资产暂无消费样本）；多 combo 分片（MAX_COMBO_URL_BYTES 3KB 分区——宿主 items 上限 24 条已覆盖现实规模）。
+**仍未实施（官方有而宿主无，记录边界）**：~~iframe Script Realm~~（2026-12-12 第五轮·B 用户拍板补齐，见下）；~~多 combo 分片~~（同轮补齐）；`/plugins/<pkg>/assets/<path>` 包资产路由（宿主 require.asset 恒等返回，插件资产暂无消费样本）。
+
+### 八·五·B 第五轮·B：iframe Script Realm + 多 combo 分片（2026-12-12 用户问「除包资产外还能同步吗」→ 全部同步）
+
+> 官方语义源码取证：dsh-client-script-realm-iframe（hidden 同源 iframe + `<script src=blob>` 执行 + expose 只读绑定 + dispose）、dsh-client-modules partitionComboRecords（MAX_COMBO_URL_BYTES 3KB URL 分区）。
+
+| 项 | 官方语义 | 宿主实施 | 落点 |
+|---|---|---|---|
+| iframe Script Realm | PackageRealms：isolation.script 行建 hidden iframe（name=`realm-iframe-<id>` + data-realm）；bundle 经 `<script src=url>` 在 iframe 文档执行；expose(bindings) 只读不可配置；dispose 按 abort/close 清理 | 同构：hidden 同源 iframe（name=`dsh-realm-<pkg>` + data-realm）+ Blob URL script 注入；共享注册面 `window.__ModuleLoader__` 以 defineProperty 只读不可配置绑进 frame window（官方 expose 等价）——bundle 求值只做 factory 注册落宿主 pendingFactories，物化仍归宿主激活链；dispose 回收 iframe+blob，重复执行先回收旧域 | dshScriptRealm.ts（新建） |
+| script 域接线 | 隔离行不进 combo batch，走独立 realm | activatePluginClientSlots 对 isolation∈{script,scriptandstyle} 包先 realm 预执行源码（fetchPluginClientSource 同获取器），realm 失败降级主页面求值并告警（官方不回退语义已记录为宿主差异：功能正常性优先）；realm dispose 并入插件注销清单 + deactivate 兜底 | pluginSlotActivator.ts、pluginClientLoader.ts（fetchPluginClientSource） |
+| 多 combo 分片 | partitionComboRecords：贪心累计至生成 URL 超 MAX_COMBO_URL_BYTES（3KB）即切下一片 | 同构：partitionComboItems 按「/ide/plugin/combo?items=<base64url> 全 URL ≤ 3KB」贪心分区逐片请求；单片失败静默回退该片单文件链路；编码改 btoa+TextEncoder 桥（渲染层无 Buffer） | usePluginClientSlots.ts（partitionComboItems/encodeComboItems 导出） |
+
+**验证**：定向测试全绿（dshScriptRealm 5 例新增：生命周期/只读绑定/幂等回收/失败清理；pluginComboPartition 4 例新增：单片/超预算切分/预算上界/空清单；回归 dshModuleRegistry+pluginClientLoader+dshClientActivator+comboCore+manifestCore 142 例）+ ESLint 清零。
+
+**宿主差异记录（官方语义 vs 宿主，均已留痕代码注释）**：① realm 失败宿主降级主页面求值（官方「never falls back to Main」）——功能正常性优先；② iframe 求值仅完成 factory 注册，物化统一归宿主（官方 materialize 同构，非差异）；③ 分片以 items JSON 编码字节计（官方以 combo URL 路径字节计），预算数值一致。
 
 ### 原始触发条件（按需驱动，供后续新缺口参考）

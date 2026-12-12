@@ -157,11 +157,12 @@ function pluginIdOfEntry(entry: PluginClientEntryPayload): string {
 }
 
 /**
- * combo 批量预取（U6 全套）：把全部入口编码成 items 单请求拉源码。
+ * combo 批量预取（U6 全套）：把全部入口编码成 items 按 URL 字节预算分片单请求拉取。
  *
- * 源码经 pluginClientLoader 的 URL 键缓存：这里用合成 combo URL 作缓存键预写，
- * 后续 activatePluginClientSlots 对单文件 URL 的加载会另拉一次——为让激活层
- * 直接吃到 combo 结果，combo 响应文本按每个入口的单文件 URL 分发缓存。
+ * 官方分区语义（partitionComboRecords）：生成 URL 不得超过 MAX_COMBO_URL_BYTES
+ * （3KB）保守上限，超预算即切下一片。宿主等价：items 是 base64url JSON，按
+ * 「URL 总字节 ≤ 预算」贪心分区逐片请求；单片失败不阻断其余片（各自回退单文件）。
+ * 源码经 pluginClientLoader 的 URL 键缓存预写，激活层命中不再逐个往返。
  *
  * @param entries 入口清单
  * @param baseUrl nodeServer API 基址
@@ -183,21 +184,82 @@ async function prefetchViaCombo(entries: PluginClientEntryPayload[], baseUrl: st
   if (items.some((item) => !item.path)) {
     return;
   }
-  // info combo 内容寻址 rev：与官方 comboRevision 同口径（各入口 rev 按序哈希在端点侧重算）
-  const comboUrl = `${baseUrl}/ide/plugin/combo?items=${Buffer.from(
-    JSON.stringify(
-      items.map(({ key, installDir, path }) => ({ key, installDir, path })),
-    ),
-  ).toString('base64url')}`;
-  const response = await fetch(comboUrl);
-  if (!response.ok) {
-    throw new Error(`plugin-client-combo-failed: ${response.status}`);
+  for (const batch of partitionComboItems(items)) {
+    try {
+      // info combo 内容寻址 rev：与官方 comboRevision 同口径（各入口 rev 按序哈希在端点侧重算）
+      const comboUrl = `${baseUrl}/ide/plugin/combo?items=${encodeComboItems(
+        batch.map(({ key, installDir, path }) => ({ key, installDir, path })),
+      )}`;
+      const response = await fetch(comboUrl);
+      if (!response.ok) {
+        throw new Error(`plugin-client-combo-failed: ${response.status}`);
+      }
+      const script = await response.text();
+      // info 官方 combo 语义：组合脚本整体求值一次完成全部 factory 注册。宿主求值面
+      //      （Blob import）按单 URL 键缓存，这里把组合文本按各入口单文件 URL 预写缓存，
+      //      激活层 loadPluginClientModule 即命中，不再逐个往返
+      for (const item of batch) {
+        const entry = entries.find((candidate) => candidate.pluginId === item.key);
+        if (entry) {
+          putPluginClientSource(entry.entryUrl, script);
+        }
+      }
+    } catch {
+      // info 单片失败静默：该片各入口回退单文件链路（loadPluginClientModule 原路径）
+    }
   }
-  const script = await response.text();
-  // info 官方 combo 语义：组合脚本整体求值一次完成全部 factory 注册。宿主求值面
-  //      （Blob import）按单 URL 键缓存，这里把组合文本按各入口单文件 URL 预写缓存，
-  //      激活层 loadPluginClientModule 即命中，不再逐个往返
-  for (const entry of entries) {
-    putPluginClientSource(entry.entryUrl, script);
+}
+
+/**
+ * combo items 编码（base64url；渲染层无 Buffer，用 btoa + UTF-8 桥）
+ *
+ * @param items 编码条目
+ * @returns base64url 文本
+ */
+function encodeComboItems(items: Array<{ key: string; installDir: string; path: string }>): string {
+  const json = JSON.stringify(items);
+  const bytes = new TextEncoder().encode(json);
+  let binary = '';
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
   }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** combo URL 字节预算（官方 MAX_COMBO_URL_BYTES：3KB 保守上限的宿主条目化等价） */
+export const MAX_COMBO_URL_BYTES = 3 * 1024;
+
+/**
+ * 按生成 URL 总字节贪心分区（官方 partitionComboRecords 同构）
+ *
+ * @param items 全部 combo 条目
+ * @returns 分片清单（保持原序；单片 items 编码后 URL 不超预算）
+ */
+export function partitionComboItems(
+  items: Array<{ key: string; installDir: string; path: string }>,
+): Array<Array<{ key: string; installDir: string; path: string }>> {
+  const batches: Array<Array<{ key: string; installDir: string; path: string }>> = [];
+  let current: Array<{ key: string; installDir: string; path: string }> = [];
+  const projectedBytes = (batch: Array<{ key: string; installDir: string; path: string }>): number =>
+    `/ide/plugin/combo?items=${encodeComboItems(batch.map(({ key, installDir, path }) => ({ key, installDir, path })))}`
+      .length;
+  for (const item of items) {
+    const candidate = [...current, item];
+    if (projectedBytes(candidate) <= MAX_COMBO_URL_BYTES) {
+      current = candidate;
+      continue;
+    }
+    if (current.length > 0) {
+      batches.push(current);
+      current = [item];
+    } else {
+      // info 单条目即超预算：仍独立成片（端点侧接受任意长度 items；预算只约束分片粒度）
+      batches.push([item]);
+      current = [];
+    }
+  }
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
 }

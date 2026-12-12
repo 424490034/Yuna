@@ -17,9 +17,12 @@ import {
   type PluginSlotRegistration,
 } from './pluginSlotsCore';
 import { mapPluginSlotId } from './pluginSlotAliasMap';
-import { loadPluginClientModule, type PluginClientModule } from './pluginClientLoader';
+import { loadPluginClientModule, fetchPluginClientSource, type PluginClientModule } from './pluginClientLoader';
 import { activateDshClientModule, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
 import { installDshModuleLoader, listDshPluginModuleIds, registerDshPlaceholderModules } from './dshRuntime/dshModuleRegistry';
+import {
+  executeDshScriptRealm,
+} from './dshRuntime/dshScriptRealm';
 
 /** 单插件客户端清单（宿主侧读取后下发） */
 export interface PluginClientDescriptor {
@@ -37,7 +40,7 @@ export interface PluginClientDescriptor {
   external?: string[];
   /** 官方 dsh.client.immediately 一阶段预取（本轮激活优先于常规序） */
   immediately?: boolean;
-  /** 官方 dsh.client.isolation（U-isolation：style 域样式 scoped 安装面） */
+  /** 官方 dsh.client.isolation（U-isolation：script 域 realm 求值；style 域样式 scoped） */
   isolation?: 'script' | 'style' | 'scriptandstyle';
 }
 
@@ -55,6 +58,9 @@ export interface PluginSlotActivationResult {
 
 /** 已激活插件的注销函数（插件 id → 注销全部槽位贡献） */
 const disposers = new Map<string, Array<() => void>>();
+
+/** script 隔离域资源回收（插件 id → realm dispose；激活成功并入插件注销清单） */
+const realmDisposableByPlugin = new Map<string, () => void>();
 
 /**
  * 读取模块导出的槽位组件映射
@@ -105,11 +111,35 @@ export async function activatePluginClientSlots(
   registerDshPlaceholderModules([...(descriptor.inject ?? []), ...(descriptor.external ?? [])]);
   const dshKnownBefore = new Set(listDshPluginModuleIds());
 
+  // info U-isolation script 域（官方 PackageRealms 同构）：隔离包 bundle 在独立
+  //      iframe realm 内求值（factory 注册落共享 __ModuleLoader__），主页面不执行
+  //      其脚本；realm 失败降级主页面求值（功能正常性优先，官方不回退语义已记录差异）。
+  //      隔离包经 realm 求值后 loadPluginClientModule 仍会 Blob 重求值同源码——注册幂等
+  //      （重复注册同 id 抛错会被差集判定吞掉），故隔离包此处求值仅为隔离语义存在性
+  const wantsRealm = descriptor.isolation === 'script' || descriptor.isolation === 'scriptandstyle';
+  if (wantsRealm) {
+    const realmSource = await fetchPluginClientSource(descriptor.entryUrl);
+    if (realmSource !== null) {
+      const realm = await executeDshScriptRealm(pluginId, realmSource);
+      if (!realm.ok) {
+        console.warn(`[dsh-realm] ${pluginId} 隔离执行失败，降级主页面求值`, realm.error);
+      } else if (realm.dispose) {
+        realmDisposableByPlugin.set(pluginId, realm.dispose);
+      }
+    }
+  }
+
   const loaded = await loadPluginClientModule(descriptor.entryUrl);
   if (!loaded.ok || !loaded.module) {
     return { ok: false, registeredSlots: [], error: loaded.error ?? 'plugin-client-load-failed' };
   }
   const pluginDisposers: Array<() => void> = [];
+  // info realm 资源并入插件注销清单（隔离域随插件卸载成组回收）
+  const realmDispose = realmDisposableByPlugin.get(pluginId);
+  if (realmDispose) {
+    pluginDisposers.push(realmDispose);
+    realmDisposableByPlugin.delete(pluginId);
+  }
 
   const renderers = readSlotRenderers(loaded.module);
   if (renderers.size === 0) {
@@ -181,15 +211,22 @@ export async function activatePluginClientSlots(
  * @returns 是否确有贡献被注销
  */
 export function deactivatePluginClientSlots(pluginId: string): boolean {
-  const list = disposers.get(pluginId.trim());
+  const key = pluginId.trim();
+  // info script 隔离域随插件回收（未并入注销清单的残留 realm 兜底清理）
+  const realmDispose = realmDisposableByPlugin.get(key);
+  if (realmDispose) {
+    realmDispose();
+    realmDisposableByPlugin.delete(key);
+  }
+  const list = disposers.get(key);
   if (!list) {
     // info 未登记过也回收一次注册表，兜底插件自行注册的贡献
-    return pluginSlotRegistry.dispose(pluginId.trim()) > 0;
+    return pluginSlotRegistry.dispose(key) > 0;
   }
   for (const dispose of list) {
     dispose();
   }
-  disposers.delete(pluginId.trim());
+  disposers.delete(key);
   return true;
 }
 
@@ -199,5 +236,10 @@ export function resetPluginClientSlotActivationsForTest(): void {
     deactivatePluginClientSlots(pluginId);
   }
   disposers.clear();
+  // info 隔离域残留兜底回收（激活失败路径可能遗留）
+  for (const dispose of realmDisposableByPlugin.values()) {
+    dispose();
+  }
+  realmDisposableByPlugin.clear();
   resetDshClientActivationsForTest();
 }
