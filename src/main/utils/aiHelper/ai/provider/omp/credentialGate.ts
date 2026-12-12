@@ -2,6 +2,7 @@
 
 import { findOmpProviderEnvApiKey, type OmpEnv } from './registry';
 import type { OmpProviderAuthMode, OmpProviderDefinition } from './types';
+import type { OmpLentCredentialView } from './credentialSourceTypes';
 
 // info OAuth 凭据快照（access/refresh/过期时间）
 export interface OmpOAuthCredential {
@@ -53,6 +54,8 @@ export interface OmpCredentialGateInput {
   env?: OmpEnv;
   // info 当前时间（缺省 Date.now）
   now?: number;
+  // info 借用登录同步只读视图（显式 OAuth 缺省时回落到借用登录）
+  lent?: OmpLentCredentialView;
 }
 
 // info 脱敏密钥：保留首尾 4 位，短密钥全掩码
@@ -135,7 +138,11 @@ export function evaluateOmpProviderCredential(
     };
   }
 
-  const oauthDecision = evaluateOAuth(definition, input.source?.oauth, now);
+  const oauthDecision = evaluateOAuth(
+    definition,
+    input.source?.oauth ?? input.lent?.resolve(definition.id, now),
+    now,
+  );
   if (oauthDecision) {
     return oauthDecision;
   }
