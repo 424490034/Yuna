@@ -201,7 +201,7 @@ function composeEntryContext(params: {
   }
   // info 官方 PropsRenderSlots：children 声明即授权（renderSlot/renderSlotChain props）
   const childNames = registration.childrenSlotNames;
-  if (childNames && childNames.length > 0) {
+  if (childNames && childNames.size > 0) {
     enhanced.renderSlot = (key: string, childOwner?: unknown): unknown => {
       const childSlotId = childNames.get(key);
       if (!childSlotId) {

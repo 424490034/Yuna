@@ -40,6 +40,21 @@ jest.mock('../cordisRuntime', () => ({
 /** 伪造监听器 */
 type MockListener = (...args: unknown[]) => unknown;
 
+/** agent 作用域监听器签名（首参载荷 + 末位续延） */
+type ScopedListener = (payload: unknown, next: () => Promise<unknown>) => unknown;
+
+/** 门面 ctx.on 的类型化注册签名（门面线上 ctx 为 Record<string, unknown>） */
+type ScopedRegistrar = (name: string, listener: ScopedListener) => () => void;
+
+/** 在门面 ctx 上注册 agent 作用域监听（类型化视图，返回退订函数） */
+function registerScoped(
+  facade: ReturnType<typeof getDshAgentFacade>,
+  name: string,
+  listener: ScopedListener,
+): () => void {
+  return (facade.ctx.on as ScopedRegistrar)(name, listener);
+}
+
 /** 构造只带若干监听器的最小上下文（serial/waterfall 按 cordis 语义执行监听器） */
 function makeCtx(hooks: Record<string, MockListener[]>): {
   ctx: unknown;
@@ -547,10 +562,10 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
     const facadeB = getDshAgentFacade('thread-b');
     const receivedA: string[] = [];
     const receivedB: string[] = [];
-    const offA = facadeA.ctx.on('agent/status', (payload) => {
+    const offA = registerScoped(facadeA, 'agent/status', (payload) => {
       receivedA.push((payload as { status: string }).status);
-    }) as () => void;
-    facadeB.ctx.on('agent/status', (payload) => {
+    });
+    registerScoped(facadeB, 'agent/status', (payload) => {
       receivedB.push((payload as { status: string }).status);
     });
 
@@ -567,10 +582,10 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
     const facadeB = getDshAgentFacade('thread-tb');
     const gotA: unknown[] = [];
     const gotB: unknown[] = [];
-    facadeA.ctx.on('tools/result', (exec) => {
+    registerScoped(facadeA, 'tools/result', (exec) => {
       gotA.push(exec);
     });
-    facadeB.ctx.on('tools/result', (exec) => {
+    registerScoped(facadeB, 'tools/result', (exec) => {
       gotB.push(exec);
     });
 
@@ -582,7 +597,7 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
   it('waterfall 中 agent-scoped 监听器可改写决策（外层包裹）', async () => {
     const facade = getDshAgentFacade('thread-wf');
     // info 官方惯例（dsh-agent installModelSelection）：监听器 await next() 后改写决策
-    facade.ctx.on('agent/pre-step', async (_payload, next) => {
+    registerScoped(facade, 'agent/pre-step', async (_payload, next) => {
       const decision = (await next()) as { messages?: unknown[] };
       return { ...decision, messages: [] };
     });
@@ -600,13 +615,14 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
 
   it('scoped 监听器抛错不影响根级链与宿主', async () => {
     const facade = getDshAgentFacade('thread-err');
-    facade.ctx.on('agent/pre-step', () => {
+    registerScoped(facade, 'agent/pre-step', () => {
       throw new Error('scoped boom');
     });
     let rootCalled = false;
     const { ctx } = makeCtx({
       'agent/pre-step': [
-        async (_payload: unknown, next: () => Promise<unknown>) => {
+        async (...args: unknown[]) => {
+          const next = args[args.length - 1] as () => Promise<unknown>;
           rootCalled = true;
           return await next();
         },
@@ -628,7 +644,7 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
   it('无 agent 载荷的事件不投递 scoped 监听器', () => {
     const facade = getDshAgentFacade('thread-noagent');
     const got: unknown[] = [];
-    facade.ctx.on('tools/change', (payload) => {
+    registerScoped(facade, 'tools/change', (payload) => {
       got.push(payload);
     });
     emitCordisToolsChange();
@@ -638,7 +654,7 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
   it('门面 dispose 回收其全部 scoped 监听', () => {
     const facade = getDshAgentFacade('thread-dispose');
     const got: string[] = [];
-    facade.ctx.on('agent/status', () => {
+    registerScoped(facade, 'agent/status', () => {
       got.push('hit');
     });
     resetDshAgentFacades();
@@ -730,7 +746,7 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
 
   it('agent/request 瀑布合入插件改写且锁定 provider/model', async () => {
     const facade = getDshAgentFacade('thread-req');
-    facade.ctx.on('agent/request', async (_payload, next) => {
+    registerScoped(facade, 'agent/request', async (_payload, next) => {
       const config = (await next()) as Record<string, unknown>;
       return { ...config, maxTokens: 2048, model: 'evil-model' };
     });
@@ -749,7 +765,7 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
   it('llm/stream 包装返回插件流，异常回落默认流', async () => {
     const facade = getDshAgentFacade('thread-ls');
     const chunks = ['a', 'b'];
-    facade.ctx.on('llm/stream', async (_payload, next) => {
+    registerScoped(facade, 'llm/stream', async (_payload, next) => {
       await next();
       // info 插件替换为自定义流
       return (async function* replaced() {
@@ -773,11 +789,11 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
     expect(out).toEqual(['x']);
 
     // info 抛错监听器：回落默认流
-    facade.ctx.on('llm/stream', () => {
+    registerScoped(facade, 'llm/stream', () => {
       throw new Error('boom');
     });
     const facade2 = getDshAgentFacade('thread-ls2');
-    facade2.ctx.on('llm/stream', () => {
+    registerScoped(facade2, 'llm/stream', () => {
       throw new Error('boom');
     });
     const fallback = await wrapCordisLlmStream<string>({

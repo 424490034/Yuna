@@ -283,7 +283,7 @@ export async function waterfallCordisEvent(name: string, ...args: unknown[]): Pr
     return undefined;
   }
   // info agent-scoped 外层包裹：从最外监听器向内，每层收到 (...args, next)
-  const chain = scopedListeners.reduceRight<(extraArgs: unknown[]) => unknown>(
+  const chain = scopedListeners.reduceRight<(...extraArgs: unknown[]) => unknown>(
     (inner, entry) =>
       (...extraArgs: unknown[]) => {
         try {
@@ -365,11 +365,11 @@ export function emitCordisAgentLifecycle(
         })
         .finally(() => {
           // info serial 只走根级链：agent-scoped 监听器按 emit 语义补发
-          dispatchToAgentScopedListeners(eventName, [payloadArg], 0);
+          dispatchToAgentScopedListeners(eventName, [payloadArg]);
         });
       return;
     }
-    dispatchToAgentScopedListeners(eventName, [payloadArg], 0);
+    dispatchToAgentScopedListeners(eventName, [payloadArg]);
     return;
   }
   const status = payload.status ?? 'idle';

@@ -29,7 +29,6 @@ import {
 } from '../../extensions/dshRuntime/dshSettingsShellStore';
 import { normalizePluginNode } from '../../extensions/pluginSlotRenderUtils';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
-import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),

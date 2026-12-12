@@ -53,7 +53,9 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
   it('credentials 行携带宿主数据目录落盘路径', () => {
     const row = rows.find((entry) => entry.id === 'credentials');
     expect(row?.config).toMatchObject({ watch: true });
-    expect(String(row?.config?.path)).toContain('dsh-credentials');
+    const config = row?.config;
+    const credentialPath = config && !Array.isArray(config) ? config.path : undefined;
+    expect(String(credentialPath)).toContain('dsh-credentials');
   });
 
   it('官方数据源真实可读（dsh-base 已安装）', () => {

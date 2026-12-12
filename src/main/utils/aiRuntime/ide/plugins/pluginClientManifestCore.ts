@@ -142,7 +142,7 @@ function normalizeStringList(raw: unknown): string[] {
  * 计算插件工件内容修订号（官方 artifactRevision 语义）
  *
  * 官方 dsh-client-modules 的 rev = framedHash('plugin-artifact',
- * [mtimeMs, ctimeMs, size])：sha1 按域分隔后截 12 位 hex。宿主对齐同一三元组
+ * [mtimeMs, ctimeMs, size])：sha1 按域分隔后截 12 位 hex。宿主采用同一三元组
  * 口径，文件任何可执行变化（内容/重建/大小）都会翻新 rev，驱动渲染层缓存失效。
  *
  * @param filePath 入口文件绝对路径
@@ -168,7 +168,7 @@ export function computePluginArtifactRev(filePath: string): string | undefined {
 /**
  * 构造插件客户端源码分发地址
  *
- * rev 参数对齐官方 artifactRevision（mtime+ctime+size 的 sha1 截 12 hex，U6 全套）：
+ * rev 参数采用 artifactRevision 口径（mtime+ctime+size 的 sha1 截 12 hex，U6 全套）：
  * 文件更新后 URL 变化，渲染层模块缓存按 URL 键自然失效（Blob 重求值），无需手动
  * 清缓存；stat 失败（极端竞态）时省略 rev，回退恒定 URL（缓存命中语义不变）。
  *
