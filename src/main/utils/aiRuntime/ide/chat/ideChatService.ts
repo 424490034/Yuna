@@ -130,6 +130,7 @@ import {
 import { readModelMentions } from '../session/sessionEntriesCore';
 import {
   adaptChatStream,
+  type EdgeChatSseEvent,
   type TextAccumulator,
 } from '../../core/chatStreamAdapter';
 import { describeStreamError } from '../../core/streamErrorHandler';
@@ -481,10 +482,13 @@ import {
   emitCordisAgentError,
   emitCordisAgentLifecycle,
   emitCordisAgentPreStep,
+  emitCordisAgentRequest,
   emitCordisAgentRequestError,
   emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
+  emitCordisSessionCreated,
   emitCordisToolResult,
+  wrapCordisLlmStream,
 } from '../plugins/cordis/cordisEventBus';
 import {
   ensureHooksApproved,
@@ -24747,6 +24751,8 @@ export async function runIdeChatTurn(
       ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
       source: 'startup',
     });
+    // info 插件事件：会话进入活动态广播（官方 `session/created` `[session]` 载荷）
+    emitCordisSessionCreated({ threadId, ...(workspaceRoot ? { cwd: workspaceRoot } : {}) });
     // info 官方状态口径：唤醒即 running（同一状态不重复派发，避免插件侧不变量断言）
     emitCordisAgentLifecycle('status', { agentId: threadId, status: 'running' });
     // info 电脑操作显示租约：本轮活动持有显示，轮末与对话框等待期间释放
@@ -25981,9 +25987,27 @@ export async function runIdeChatTurn(
     let streamStage: ChatStageHandle | undefined;
     // info 工具轮 span（按 toolCallId 配对，结果/错误时闭合）
     const latencyToolStages = new Map<string, ChatStageHandle>();
+    // info 插件事件：`agent/request` 瀑布（官方每步请求配置提出后插件可改写 controls 字段）。
+    // info provider/model/reasoningEffort 为官方固定字段（step 准备阶段已锁定），插件改写不生效。
+    // info 宿主轮级语义：整轮参数定型后派发一次，插件可补充 temperature/maxOutputTokens。
+    const cordisRequestControls = await emitCordisAgentRequest({
+      threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+      turn: cordisTurnCounters.get(threadId) ?? 0,
+      step: 0,
+      signal: controller.signal,
+      seed: {},
+    });
     let streamResult: StreamTextResult<ToolSet, never> = streamText({
       ...streamBaseParams,
       messages: turnMessages,
+      // info 插件改写的 controls 合入（仅官方允许面：温度与输出上限；undefined 保持宿主值）
+      ...(typeof cordisRequestControls.temperature === 'number'
+        ? { temperature: cordisRequestControls.temperature }
+        : {}),
+      ...(typeof cordisRequestControls.maxOutputTokens === 'number'
+        ? { maxOutputTokens: cordisRequestControls.maxOutputTokens }
+        : {}),
     });
     // info 各轮流结果收集（续写时末轮 collectStreamResult 只含末轮，正文/工具记录需跨轮合并）
     const allStreamResults: StreamTextResult<ToolSet, never>[] = [streamResult];
@@ -26173,6 +26197,14 @@ export async function runIdeChatTurn(
       },
       textAcc,
     );
+    // info 插件事件：`llm/stream` 瀑布（官方：包装 token chunk 流，插件可观测/替换）。
+    // info 宿主语义：默认流 = adaptChatStream 事件流；插件返回 AsyncIterable 时按其产出消费。
+    events = (await wrapCordisLlmStream<EdgeChatSseEvent>({
+      threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+      signal: controller.signal,
+      defaultStream: () => events,
+    })) as typeof events;
     currentStreamStartTextLen = textAcc.text.length;
     streamLoop: for await (const evt of events) {
       timeoutManager.onChunk();

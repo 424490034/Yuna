@@ -98,6 +98,21 @@ function buildToolExecution(params: {
 }
 
 /**
+ * 构造 DSH 形状的会话门面（`session/*` 事件观测面）
+ *
+ * 官方 Session 对象带 `id` 与 `header`；插件普遍读 session.id 做去重/路由。
+ * 复用代理门面的 session 兼容面（含 requestHeader/flush 垫片）。
+ *
+ * @param threadId 会话线程 id
+ * @param cwd 工作区根
+ * @returns 会话门面（与代理门面共享同一 session 对象）
+ */
+function buildSessionFacade(threadId: string, cwd?: string): Record<string, unknown> {
+  const facade = getDshAgentFacade(threadId, cwd ?? null);
+  return facade as unknown as Record<string, unknown>;
+}
+
+/**
  * 判断事件当前是否应派发（运行时已启动且有监听器）
  *
  * @param name 事件名
@@ -612,4 +627,166 @@ export function emitCordisCommandsChange(): void {
  */
 export function emitCordisSkillsChange(): void {
   emitCordisEvent('skills/change');
+}
+
+/**
+ * 派发会话日志追加事件（官方 `session/event`：`[session, event]`，emit）
+ *
+ * 官方语义：dsh-session 每次 append 日志事件（消息/请求头/工具记录等）时以
+ * 会话对象为首参广播；插件（billion-context/cost-meter/mnemon 等）据此做
+ * 持久化订阅与成本追踪。宿主在 IDE 会话事件出口处投影派发。
+ *
+ * @param params 会话门面与日志事件载荷
+ */
+export function emitCordisSessionEvent(params: {
+  threadId: string;
+  cwd?: string;
+  event: { type?: unknown; seq?: unknown; data?: unknown };
+}): void {
+  // info 官方载荷 [session, event]：session 对象可带 seq/type/data 事件包络
+  emitCordisEvent('session/event', buildSessionFacade(params.threadId, params.cwd), params.event);
+}
+
+/**
+ * 派发会话创建事件（官方 `session/created`：`[session]`，emit）
+ *
+ * @param params 会话线程 id 与工作区根
+ */
+export function emitCordisSessionCreated(params: { threadId: string; cwd?: string }): void {
+  emitCordisEvent('session/created', buildSessionFacade(params.threadId, params.cwd));
+}
+
+/**
+ * 派发会话销毁事件（官方 `session/disposed`：`[session]`，emit）
+ *
+ * @param params 会话线程 id 与工作区根
+ */
+export function emitCordisSessionDisposed(params: { threadId: string; cwd?: string }): void {
+  emitCordisEvent('session/disposed', buildSessionFacade(params.threadId, params.cwd));
+}
+
+/**
+ * 派发 settings 文档变更事件（官方 `settings/document-updated`：`(namespace, revision)`，emit）
+ *
+ * @param namespace settings 命名空间 id
+ * @param revision 文档修订号（宿主按更新时间戳派生）
+ */
+export function emitCordisSettingsDocumentUpdated(namespace: string, revision: number): void {
+  emitCordisEvent('settings/document-updated', namespace, revision);
+}
+
+/**
+ * 派发代理收件箱插入事件（官方 `agent/inbox/inserted`：`{ message }`，emit）
+ *
+ * @param params 线程 id、cwd 与消息载荷
+ */
+export function emitCordisAgentInboxInserted(params: {
+  threadId: string;
+  cwd?: string;
+  message: Record<string, unknown>;
+}): void {
+  emitCordisEvent('agent/inbox/inserted', {
+    agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+    message: params.message,
+  });
+}
+
+/**
+ * 派发 subagent 供应方注册变更事件（官方 `subagent/provider-added|removed`，emit）
+ *
+ * 说明：官方 subagents 服务挂载 provider 时已自带派发（dsh-subagent registerProvider），
+ * 本函数仅供宿主自研子代理面手动广播，载荷对齐官方 `[provider]` 形状。
+ *
+ * @param provider 供应方对象（官方载荷为 provider 本体，带 name）
+ * @param added true 注册 / false 移除
+ */
+export function emitCordisSubagentProviderChanged(
+  provider: Record<string, unknown>,
+  added: boolean,
+): void {
+  emitCordisEvent(added ? 'subagent/provider-added' : 'subagent/provider-removed', provider);
+}
+
+/**
+ * 派发 LLM 适配器/模型拓扑变更事件（官方 payload-free，emit）
+ *
+ * 说明：官方在适配器注册/移除后广播；宿主在模型服务配置变更后派发，
+ * 供 cost-meter/vision-router 等插件失效缓存。
+ */
+export function emitCordisLlmAdaptersUpdated(): void {
+  emitCordisEvent('llm/adapters-updated');
+  emitCordisEvent('llm/models-updated');
+}
+
+/**
+ * 派发 `agent/request` 瀑布（官方：每步请求配置提出后插件可改写 provider/model/effort 等）
+ *
+ * 官方约束：插件不得改 provider/model/reasoningEffort（准备阶段已固定，改了会抛错），
+ * 宿主同口径：监听器改写只允许合并进 controls（maxTokens 等），provider/model 白名单剔除。
+ *
+ * @param params 线程 id、cwd、轮次、步号、取消信号与种子配置
+ * @returns 归一后的请求配置（provider/model/effort 保持宿主解析值）
+ */
+export async function emitCordisAgentRequest(params: {
+  threadId: string;
+  cwd?: string;
+  turn: number;
+  step: number;
+  signal: AbortSignal;
+  seed: Record<string, unknown>;
+}): Promise<Record<string, unknown>> {
+  // info provider/model/reasoningEffort 官方固定字段：插件改写无效（防止与 step 准备阶段不一致）
+  const FIXED_KEYS = new Set(['provider', 'model', 'reasoningEffort']);
+  const seed = { ...params.seed };
+  const decision = (await waterfallCordisEvent(
+    'agent/request',
+    {
+      agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+      turn: params.turn,
+      step: params.step,
+      signal: params.signal,
+    },
+    async (): Promise<Record<string, unknown>> => seed,
+  )) as Record<string, unknown> | null | undefined;
+  if (!decision || typeof decision !== 'object') {
+    return seed;
+  }
+  const merged: Record<string, unknown> = { ...seed };
+  for (const [key, value] of Object.entries(decision)) {
+    if (!FIXED_KEYS.has(key)) {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+/**
+ * 包装模型流（官方 `llm/stream` waterfall：插件可观测/包装 token 流）
+ *
+ * 宿主语义：把 IDE 主对话流（AI SDK StreamTextResult.fullStream）作为
+ * 默认流交给瀑布链；插件监听器收到 `(..., options, next)`，返回替代流
+ * （AsyncIterable）或原样 `await next()`。任一监听器异常回落默认流。
+ *
+ * @param params 线程 id、cwd、取消信号与默认流工厂
+ * @returns 经插件链包装后的流（无监听时即默认流）
+ */
+export async function wrapCordisLlmStream<T>(params: {
+  threadId: string;
+  cwd?: string;
+  signal: AbortSignal;
+  defaultStream: () => AsyncIterable<T>;
+}): Promise<AsyncIterable<T>> {
+  const decision = await waterfallCordisEvent(
+    'llm/stream',
+    {
+      agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+      signal: params.signal,
+    },
+    // info 默认决策：返回宿主默认流
+    async (): Promise<AsyncIterable<T>> => params.defaultStream(),
+  );
+  if (decision && typeof (decision as AsyncIterable<T>)[Symbol.asyncIterator] === 'function') {
+    return decision as AsyncIterable<T>;
+  }
+  return params.defaultStream();
 }
