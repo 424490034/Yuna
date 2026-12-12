@@ -51,6 +51,7 @@ import {
   hasAgentScopedListeners,
   readAgentScopedListeners,
 } from './dshSessionCompat';
+import { emitCordisSettingsDocumentUpdated } from '../cordisEventBus';
 
 /** 宿主服务挂载选项 */
 export interface MountDshHostServicesOptions {
@@ -746,6 +747,8 @@ export function ensureSettingsRegisterCompat(ctx: Context): void {
     const file = path.join(resolveDataHome(), 'plugin-settings', `${ns}.json`);
     /** watch 订阅者（官方语义：值变更时逐个通知） */
     const watchers = new Set<(value: unknown) => unknown>();
+    /** 文档修订号（官方 revision 语义：每次值变更递增） */
+    let settingsRevisionCounter = 0;
     let values: Record<string, unknown>;
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
@@ -789,6 +792,9 @@ export function ensureSettingsRegisterCompat(ctx: Context): void {
         }
         // info 官方语义：值变更后通知 watch 订阅者（监听器异常吞掉，不影响其余订阅者）
         if (next !== previous) {
+          // info 官方语义：文档变更广播 `settings/document-updated` `(namespace, revision)`（revision 按更新计数派生）
+          settingsRevisionCounter += 1;
+          emitCordisSettingsDocumentUpdated(ns, settingsRevisionCounter);
           for (const listener of [...watchers]) {
             try {
               const returned = listener(parse({ ...values }));

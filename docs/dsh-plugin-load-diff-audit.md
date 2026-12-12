@@ -84,3 +84,36 @@
 - 早退门豁免：`emitCordisAgentLifecycle` / `emitCordisAssistantStream` / `emitCordisToolResult` 的「根级无监听即跳过」判定在 agent 作用域有监听时不再短路（scoped 监听器独立可达）
 - `agent/assistant-stream` 载荷补齐 `agent` 字段（官方 fused 注入语义，此前缺失导致 scoped 永不可达）
 - waterfall 监听器官方惯例：`async (payload, next) => { const decision = await next(); ... }`（同步调用 next 只能拿到 Promise）
+
+## 六、第二轮深度扫描：bench 实装插件消费面缺口（2026-12-12）
+
+> 扫描方式：bench 12 款实装插件的 `.on(...)` 监听清单 × 官方包派发点逐项核对 × 宿主派发面交叉比对。
+> 结论落盘后全部实施（见 §六实施记录）。
+
+### 扫描发现（监听插件数 × 官方语义）
+
+| 事件 | 监听插件 | 官方派发点与载荷 | 宿主实施 |
+|---|---|---|---|
+| `session/event` | 6 款（billion-context/better-sidebar/context/cost-meter/mnemon/vision-router） | dsh-session append 时 `[session, event]` emit | ✅ 助手消息落库（onFinish/onPersistPartial）投影 `message.append` |
+| `session/created`/`disposed` | 3 款 | SessionStore enter/leave `[session]` | ✅ 轮次开始 created；threads:delete disposed |
+| `llm/stream` | 2 款（cost-meter/vision-router） | waterfall 包装 adapterStream | ✅ wrapCordisLlmStream 包装 IDE 主对话流；官方 ctx.llm.stream 服务自身已带 |
+| `settings/document-updated` | 3 款 | `(namespace, revision)` emit | ✅ settings 垫片 update 后派发（revision 按变更计数） |
+| `agent/request` | 2 款（mnemon/vision-router） | waterfall 改写请求配置 | ✅ 轮级瀑布；provider/model/reasoningEffort 锁定（官方语义） |
+| `agent/inbox/inserted` | 1 款（vision-router） | `{ message }` emit | ✅ chat:send 用户消息落库投影 |
+| `llm/adapters-updated`/`llm/models-updated` | 2 款 | payload-free emit | ✅ settingsRpc models/roleModels 域变更后派发 |
+| `subagent/provider-*` | 1 款（mnemon） | provider 注册/移除 emit | ✅ 官方 subagents 服务挂载时自带（无需宿主接线） |
+| `connection/reset` | 4 款 | dsh-api-gateway **客户端**连接重连广播（非宿主域） | ⛔ 不实施：宿主 IDE 无 client 网关重连场景 |
+| `settings/updated` | 1 款 | 非官方目录键（防御性监听） | ⛔ 不实施：官方键为 settings/document-updated，已覆盖 |
+| `webserver/index-inject` | 1 款（vision-router） | 官方 webServer 服务 emit | ✅ 已由官方 webServer 行挂载自带（modules.webServer） |
+
+### 实施记录（2026-12-12 第二轮）
+
+| 落点 | 改动 |
+|---|---|
+| cordisEventBus.ts | 新增 `emitCordisSessionEvent/Created/Disposed`、`emitCordisSettingsDocumentUpdated`、`emitCordisAgentInboxInserted`、`emitCordisSubagentProviderChanged`、`emitCordisLlmAdaptersUpdated`、`emitCordisAgentRequest`（固定字段锁定）、`wrapCordisLlmStream`（默认流回落） |
+| ideChatService.ts | 轮次开始派发 session/created；streamText 前派发 agent/request 合入 temperature/maxOutputTokens；adaptChatStream 后 llm/stream 包装 |
+| chatRpc.ts | threads:delete 派发 session/disposed；onFinish/onPersistPartial 落库投影 session/event；chat:send 用户消息投影 agent/inbox/inserted |
+| cordisHostServiceMount.ts | settings 垫片 update 后派发 settings/document-updated |
+| settingsRpc.ts | models/roleModels 域变更后派发 llm/adapters-updated + llm/models-updated |
+
+新增单测 6 例（32/32 通过）：session/event 双参载荷、session created/disposed、settings 双参、inbox 载荷、agent/request 固定字段锁定、llm/stream 包装与异常回落。

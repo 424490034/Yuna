@@ -6,13 +6,19 @@
  */
 import {
   emitCordisAgentError,
+  emitCordisAgentInboxInserted,
   emitCordisAgentLifecycle,
   emitCordisAgentPreStep,
+  emitCordisAgentRequest,
   emitCordisAgentRequestError,
   emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
   emitCordisCommandsChange,
   emitCordisEvent,
+  emitCordisSessionCreated,
+  emitCordisSessionDisposed,
+  emitCordisSessionEvent,
+  emitCordisSettingsDocumentUpdated,
   emitCordisSkillsChange,
   emitCordisToolResult,
   emitCordisToolsChange,
@@ -20,6 +26,7 @@ import {
   serialCordisEvent,
   shouldEmitCordisEvent,
   waterfallCordisEvent,
+  wrapCordisLlmStream,
 } from '../cordisEventBus';
 import { getDshAgentFacade, resetDshAgentFacades } from '../services/dshSessionCompat';
 
@@ -593,5 +600,153 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
     getDshAgentFacade('thread-dispose');
     emitCordisAgentLifecycle('status', { agentId: 'thread-dispose', status: 'running' });
     expect(got).toEqual([]);
+  });
+});
+
+describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', () => {
+  afterEach(() => {
+    resetDshAgentFacades();
+    mockCtx = undefined;
+  });
+
+  it('session/event 派发 [session, event] 双参载荷', () => {
+    let seenArgs: unknown[] = [];
+    const { ctx } = makeCtx({
+      'session/event': [
+        (...args: unknown[]) => {
+          seenArgs = args;
+        },
+      ],
+    });
+    mockCtx = ctx;
+    emitCordisSessionEvent({
+      threadId: 'thread-sev',
+      event: { type: 'message.append', seq: 3, data: { role: 'assistant' } },
+    });
+    expect(seenArgs).toHaveLength(2);
+    const session = seenArgs[0] as { id?: string };
+    expect(session.id).toBe('thread-sev');
+    const event = seenArgs[1] as { type?: string; seq?: number };
+    expect(event.type).toBe('message.append');
+    expect(event.seq).toBe(3);
+  });
+
+  it('session/created 与 session/disposed 派发 [session] 载荷', () => {
+    const created: string[] = [];
+    const disposed: string[] = [];
+    const { ctx } = makeCtx({
+      'session/created': [(session: unknown) => {
+        created.push((session as { id?: string }).id ?? '');
+      }],
+      'session/disposed': [(session: unknown) => {
+        disposed.push((session as { id?: string }).id ?? '');
+      }],
+    });
+    mockCtx = ctx;
+    emitCordisSessionCreated({ threadId: 'thread-sc' });
+    emitCordisSessionDisposed({ threadId: 'thread-sd' });
+    expect(created).toEqual(['thread-sc']);
+    expect(disposed).toEqual(['thread-sd']);
+  });
+
+  it('settings/document-updated 派发 (namespace, revision) 双参', () => {
+    let seenNs = '';
+    let seenRevision = -1;
+    const { ctx } = makeCtx({
+      'settings/document-updated': [
+        (ns: unknown, revision: unknown) => {
+          seenNs = String(ns);
+          seenRevision = Number(revision);
+        },
+      ],
+    });
+    mockCtx = ctx;
+    emitCordisSettingsDocumentUpdated('mnemon', 7);
+    expect(seenNs).toBe('mnemon');
+    expect(seenRevision).toBe(7);
+  });
+
+  it('agent/inbox/inserted 载荷携带 agent 与 message', () => {
+    let seen: Record<string, unknown> = {};
+    const { ctx } = makeCtx({
+      'agent/inbox/inserted': [(payload: unknown) => {
+        seen = payload as Record<string, unknown>;
+      }],
+    });
+    mockCtx = ctx;
+    emitCordisAgentInboxInserted({
+      threadId: 'thread-inbox',
+      message: { id: 'm1', role: 'user', content: 'hi' },
+    });
+    const agent = seen.agent as { id?: string };
+    expect(agent.id).toBe('thread-inbox');
+    expect((seen.message as { role?: string }).role).toBe('user');
+  });
+
+  it('agent/request 瀑布合入插件改写且锁定 provider/model', async () => {
+    const facade = getDshAgentFacade('thread-req');
+    facade.ctx.on('agent/request', async (_payload, next) => {
+      const config = (await next()) as Record<string, unknown>;
+      return { ...config, maxTokens: 2048, model: 'evil-model' };
+    });
+    const merged = await emitCordisAgentRequest({
+      threadId: 'thread-req',
+      turn: 1,
+      step: 0,
+      signal: new AbortController().signal,
+      seed: { maxTokens: 4096, temperature: 0.7 },
+    });
+    expect(merged.maxTokens).toBe(2048);
+    expect(merged.model).toBeUndefined();
+    expect(merged.temperature).toBe(0.7);
+  });
+
+  it('llm/stream 包装返回插件流，异常回落默认流', async () => {
+    const facade = getDshAgentFacade('thread-ls');
+    const chunks = ['a', 'b'];
+    facade.ctx.on('llm/stream', async (_payload, next) => {
+      await next();
+      // info 插件替换为自定义流
+      return (async function* replaced() {
+        yield 'x';
+      })();
+    });
+    const wrapped = await wrapCordisLlmStream<string>({
+      threadId: 'thread-ls',
+      signal: new AbortController().signal,
+      defaultStream: () =>
+        (async function* () {
+          for (const c of chunks) {
+            yield c;
+          }
+        })(),
+    });
+    const out: string[] = [];
+    for await (const c of wrapped) {
+      out.push(c);
+    }
+    expect(out).toEqual(['x']);
+
+    // info 抛错监听器：回落默认流
+    facade.ctx.on('llm/stream', () => {
+      throw new Error('boom');
+    });
+    const facade2 = getDshAgentFacade('thread-ls2');
+    facade2.ctx.on('llm/stream', () => {
+      throw new Error('boom');
+    });
+    const fallback = await wrapCordisLlmStream<string>({
+      threadId: 'thread-ls2',
+      signal: new AbortController().signal,
+      defaultStream: () =>
+        (async function* () {
+          yield 'd';
+        })(),
+    });
+    const out2: string[] = [];
+    for await (const c of fallback) {
+      out2.push(c);
+    }
+    expect(out2).toEqual(['d']);
   });
 });

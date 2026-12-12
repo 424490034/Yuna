@@ -39,6 +39,12 @@ import {
   executeCordisCommand,
   findCordisCommand,
 } from '../../../aiRuntime/ide/plugins/cordis/services/cordisCommandsAdapter';
+// info cordis 会话生命周期事件：线程删除时向插件广播 session/disposed（官方 `[session]` 载荷）
+import {
+  emitCordisAgentInboxInserted,
+  emitCordisSessionDisposed,
+  emitCordisSessionEvent,
+} from '../../../aiRuntime/ide/plugins/cordis/cordisEventBus';
 // info 无头渠道历史窗口裁剪（纯函数，仅影响本轮送入模型的历史轮次）
 import { trimHistoryByRounds } from './headlessHistoryWindow';
 // info 首条消息落库即播种会话标题（纯判定逻辑，便于单测）
@@ -7720,6 +7726,16 @@ function dispatchTurn(
         });
         try {
           writeSnapshot(next);
+          // info 插件事件：助手消息追加广播（官方 `session/event` `[session, event]` 载荷）
+          emitCordisSessionEvent({
+            threadId,
+            ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+            event: {
+              type: 'message.append',
+              seq: assistantMessages.length,
+              data: { role: 'assistant', ...(turnUsageAnchor ? { usage: turnUsageAnchor } : {}) },
+            },
+          });
           // info 统一 append 入口：助手消息镜像到磁盘 JSONL
           appendSessionEntry(threadId);
           persistStage?.end();
@@ -7770,6 +7786,16 @@ function dispatchTurn(
         target.previewCount = assistantMessages.length;
         target.hasUserMessages = true;
         writeSnapshot(next);
+        // info 插件事件：部分落盘（中止/失败轮）助手消息追加广播（官方 `session/event` 载荷）
+        emitCordisSessionEvent({
+          threadId,
+          ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+          event: {
+            type: 'message.append',
+            seq: assistantMessages.length,
+            data: { role: 'assistant', ...(status ? { status } : {}) },
+          },
+        });
         // info 统一 append 入口：部分落盘助手消息镜像到磁盘 JSONL
         appendSessionEntry(threadId);
       }
@@ -10147,6 +10173,13 @@ function startChatSendCore(
   }
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
+  // info 插件事件：用户消息进入待处理收件箱广播（官方 `agent/inbox/inserted` `{ message }` 载荷；
+  // info 官方载荷 message 为 UserMessage 形状，宿主投影 role/id/content 最小面）
+  emitCordisAgentInboxInserted({
+    threadId,
+    ...(thread.workspaceRoot ? { cwd: thread.workspaceRoot } : {}),
+    message: { id: userId, role: 'user', content: userVisible },
+  });
   // info 用户消息落库即置位（列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
   // info 导致侧栏 hasUserMessages 过滤把活动线程整行丢掉
   thread.hasUserMessages = true;
@@ -11296,6 +11329,8 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-delete-payload' };
       }
       abortIdeChat(threadId);
+      // info 插件事件：会话销毁广播（官方 `session/disposed` `[session]` 载荷；有监听时零开销派发）
+      emitCordisSessionDisposed({ threadId });
       // info 侧路问答联动取消并清理侧路历史（防删除线程后仍在途推送）
       cancelBtwQuestion(threadId);
       clearBtwHistory(threadId);

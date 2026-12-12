@@ -1060,6 +1060,13 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       )
     ) {
       triggerIdeProviderProjectionRefresh();
+      // info 插件事件：模型拓扑变更广播（官方 `llm/adapters-updated` + `llm/models-updated` payload-free；
+      // info cost-meter/vision-router 等插件据此失效模型缓存）
+      void import('../../../aiRuntime/ide/plugins/cordis/cordisEventBus')
+        .then(({ emitCordisLlmAdaptersUpdated }) => {
+          emitCordisLlmAdaptersUpdated();
+        })
+        .catch(() => undefined);
     }
     // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
     const ui = (globalSettingsPatch as { ui?: unknown }).ui;
