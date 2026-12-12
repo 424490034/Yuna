@@ -60,6 +60,52 @@ function isExistingDir(p: string): boolean {
   }
 }
 
+/** 指纹遍历的最大深度与条目数（防大仓库把桥拖慢） */
+const FP_MAX_DEPTH = 6;
+const FP_MAX_ENTRIES = 3000;
+/** 指纹跳过的目录（依赖/版本库/缓存，不属于委派产出） */
+const FP_SKIP = new Set(['node_modules', '.git', '.yuna', '.cache', 'coverage']);
+
+/**
+ * 工作区指纹：文件数 + 总字节 + 最新 mtime。
+ * 委派启动握手用它判断「IDE 是否真的在干活」——只读任务没有新消息，但读文件不会改指纹，
+ * 因此它只作为正向证据（变了就一定在干活），不变化不作为卡死依据。
+ */
+function workspaceFingerprint(root: string): string {
+  let count = 0;
+  let bytes = 0;
+  let maxMtime = 0;
+  let visited = 0;
+  const walk = (dir: string, depth: number): void => {
+    if (depth > FP_MAX_DEPTH || visited > FP_MAX_ENTRIES) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (++visited > FP_MAX_ENTRIES) return;
+      if (FP_SKIP.has(e.name)) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        walk(p, depth + 1);
+        continue;
+      }
+      try {
+        const s = fs.statSync(p);
+        count += 1;
+        bytes += s.size;
+        if (s.mtimeMs > maxMtime) maxMtime = s.mtimeMs;
+      } catch {
+        /* 文件在遍历中被删：忽略 */
+      }
+    }
+  };
+  walk(root, 0);
+  return `${count}:${bytes}:${Math.round(maxMtime)}`;
+}
+
 /**
  * 委派前确保存在 IDE 窗口：用户关闭 IDE 后由 SA 发起委派时自行拉起，
  * 让用户能观察 agent 在该工作区里的执行过程（已有窗口则复用置前，不改变视图状态）。
@@ -129,9 +175,81 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
     if (!String(payload.recoveryId || '')) return { ok: false, error: 'invalid-payload' };
     return callChat({ action: 'agent:mistakeLimitRespond', args: [payload] });
   },
+  /** 中止委派线程（自愈：起不来的线程先停掉，避免它在后台继续抢占同一工作区） */
+  'chat.abort': async (body) => {
+    const threadId = String((body.args?.[0] as Record<string, unknown> | undefined)?.threadId ?? '');
+    if (!threadId) return { ok: false, error: 'invalid-payload' };
+    try {
+      await callChat({ action: 'chat:abort', args: [{ threadId }] });
+      return { ok: true, threadId };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+  /**
+   * 委派进度快照：assistant 消息数 / 待办数 / 会话状态 / 工作区指纹。
+   * osa 侧用它做「委派启动握手」：assistant>0 或 pending>0 或指纹变化 → 线程确实跑起来了；
+   * 到超时仍全为初始值 → 判为没启动，abort 后换新线程重发（自愈）。
+   */
+  'chat.activity': async (body) => {
+    const payload = (body.args?.[0] ?? {}) as Record<string, unknown>;
+    const threadId = String(payload.threadId ?? '');
+    const root = normPath(String(payload.workspacePath ?? ''));
+    // info 只给工作区时只回指纹（委派启动前取基线用，不需要线程）
+    if (!threadId) {
+      if (!root || !isExistingDir(root)) return { ok: false, error: 'workspace-not-found' };
+      return { ok: true, messages: 0, assistant: 0, toolCalls: 0, pending: 0, status: null, error: null, fp: workspaceFingerprint(root) };
+    }
+    try {
+      const [msgs, pending, session] = await Promise.all([
+        callChat({ action: 'threads:messages', args: [threadId, 40] }),
+        callChat({ action: 'chat:pendingInteractions', args: [threadId] }),
+        callChat({ action: 'agent:getSession', args: [threadId] }),
+      ]);
+      // info 消息清单：assistant 条数是「模型已产出」的最直接证据
+      const list = Array.isArray((msgs as { messages?: unknown[] })?.messages)
+        ? ((msgs as { messages: Array<Record<string, unknown>> }).messages ?? [])
+        : [];
+      const assistant = list.filter((m) => m?.role === 'assistant').length;
+      // info 工具活动：委派任务里 agent 的工具调用记录在 assistant 消息的 content JSON（_asyncAssistant）
+      // info 的 parts[].type==='tool' 上。只读任务可能长时间没有文本产出，工具成功调用同样是「已在干活」的信号，
+      // info 否则会被启动握手误判成没启动（实测：阅读密集型任务 90s 内只有 read 调用）。
+      let toolCalls = 0;
+      for (const m of list) {
+        if (m?.role !== 'assistant') continue;
+        const content = typeof m.content === 'string' ? m.content : '';
+        if (!content.includes('_asyncAssistant')) continue;
+        try {
+          const parsed = JSON.parse(content) as { parts?: Array<{ type?: string; success?: boolean }> };
+          for (const p of parsed.parts ?? []) {
+            if (p?.type === 'tool' && p.success === true) toolCalls += 1;
+          }
+        } catch {
+          /* 非委派 JSON 形态的 assistant 内容：跳过 */
+        }
+      }
+      const pendingCount = Array.isArray((pending as { items?: unknown[] })?.items)
+        ? ((pending as { items: unknown[] }).items ?? []).length
+        : 0;
+      // info 会话快照：取首个 agent 的 status/lastError（没有就是 null）
+      const agents = (session as { session?: { agents?: Record<string, Record<string, unknown>> } })?.session?.agents;
+      const first = agents ? Object.values(agents)[0] : undefined;
+      return {
+        ok: true,
+        messages: list.length,
+        assistant,
+        toolCalls,
+        pending: pendingCount,
+        status: first?.status ?? null,
+        error: first?.lastError ?? null,
+        fp: root && isExistingDir(root) ? workspaceFingerprint(root) : '',
+      };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
   /** 桥健康/能力声明 */
-  'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),
-  /** 拉起 IDE 窗口（osa 委派时 IDE 未开的自愈路径；宿主活着即可执行） */
+  'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),  /** 拉起 IDE 窗口（osa 委派时 IDE 未开的自愈路径；宿主活着即可执行） */
   'ide.launch': async () => {
     try {
       const { openIdeWin } = await import('../../../routerWin/ide/win');

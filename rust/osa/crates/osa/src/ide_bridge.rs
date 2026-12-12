@@ -108,6 +108,86 @@ fn delegation_limit() -> usize {
     crate::config::get_i64("limits.parallel_delegations_per_workspace", 2).max(1) as usize
 }
 
+/// 建委派线程 + 把任务发进去，返回线程号。桥连不上时先尽力拉起 IDE 再重试一次。
+async fn create_and_send(workspace: &str, goal: &str) -> Result<String, String> {
+    let made = match call("chat.createThread", json!([{"workspacePath": workspace}])).await {
+        Ok(x) => x,
+        Err(first_err) => {
+            if first_err.contains("IDE 桥没连上") {
+                // 尽力拉起 IDE（失败不阻塞：错误吞掉），给宿主一点初始化时间后重试一次
+                let _ = call("ide.launch", json!([])).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                match call("chat.createThread", json!([{"workspacePath": workspace}])).await {
+                    Ok(x) => x,
+                    Err(e) => {
+                        return Err(t!(
+                            "IDE 没在运行，已尝试自动打开但仍连不上（{e}）。等 IDE 打开后再试一次",
+                            e = e
+                        ))
+                    }
+                }
+            } else {
+                return Err(first_err);
+            }
+        }
+    };
+    if !py::truthy(&made["ok"]) {
+        return Err(t!("IDE 里建不了委派线程（{why}）", why = py::str_of(&made["error"])));
+    }
+    let thread = py::str_of(&made["id"]);
+    let sent = call("chat.send", json!([{"threadId": thread.clone(), "text": goal}])).await?;
+    if !py::truthy(&sent["ok"]) {
+        return Err(t!("任务发不进 IDE（{why}）", why = py::str_of(&sent["error"])));
+    }
+    Ok(thread)
+}
+
+/// 启动握手超时：limits.ide_delegate_start_timeout_s（默认 90 秒，夹取 20~300）
+fn start_timeout_s() -> i64 {
+    crate::config::get_i64("limits.ide_delegate_start_timeout_s", 90).clamp(20, 300)
+}
+
+/// 委派是否已经真的跑起来：有 assistant 文本产出 / 有成功的工具调用 / 有待办（审批、提问）/ 会话运行中 / 工作区指纹变化。
+/// 只读任务可能 90 秒以上都在静默 read（无文本产出、工作区不变），所以成功的工具调用同样算启动；
+/// 轮次开始时 IDE 侧就登记 running 会话条目（早于任何消息落库），running 也是最直接的「已启动」信号。
+/// 只作为正向证据：没有这些信号不等于卡死，但等到超时还没有，就可以判定线程没启动。
+fn delegation_started(act: &Value, base_fp: &str) -> bool {
+    if act["assistant"].as_i64().unwrap_or(0) > 0
+        || act["toolCalls"].as_i64().unwrap_or(0) > 0
+        || act["pending"].as_i64().unwrap_or(0) > 0
+    {
+        return true;
+    }
+    if matches!(
+        act["status"].as_str(),
+        Some("running") | Some("waiting_input")
+    ) {
+        return true;
+    }
+    let fp = act["fp"].as_str().unwrap_or("");
+    !base_fp.is_empty() && !fp.is_empty() && fp != base_fp
+}
+
+/// 等委派启动（每 5 秒查一次进度）。会话已结束（completed/failed）也算「跑过了」，交给主循环取结果。
+async fn wait_delegation_started(thread: &str, workspace: &str, base_fp: &str) -> bool {
+    let timeout = start_timeout_s();
+    let start = std::time::Instant::now();
+    loop {
+        if let Ok(a) = call("chat.activity", json!([{"threadId": thread, "workspacePath": workspace}])).await {
+            if delegation_started(&a, base_fp) {
+                return true;
+            }
+            if matches!(a["status"].as_str(), Some("completed") | Some("failed")) {
+                return true;
+            }
+        }
+        if start.elapsed().as_secs() as i64 >= timeout {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+}
+
 /// 工具：把开发任务委派给 IDE 内核做（在绑定的工作区里）。
 /// 单绑一个工作区时不用指定；绑多个时必须写 workspace。
 pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
@@ -155,40 +235,42 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
     if goal.is_empty() {
         return Out::Text("没写 task（要做什么）。写清楚任务再委派".to_string());
     }
-    // 1. 建线程（桥连不上时先尝试拉起 IDE 窗口再重试一次；宿主活着即可自愈）
-    let made = match call("chat.createThread", json!([{"workspacePath": chosen}])).await {
-        Ok(x) => x,
-        Err(first_err) => {
-            let connect_failed = first_err.contains("IDE 桥没连上");
-            if connect_failed {
-                // 尽力拉起 IDE（失败不阻塞：错误吞掉），给宿主一点初始化时间后重试一次
-                let _ = call("ide.launch", json!([])).await;
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                match call("chat.createThread", json!([{"workspacePath": chosen}])).await {
-                    Ok(x) => x,
-                    Err(e) => return Out::Text(t!(
-                        "IDE 没在运行，已尝试自动打开但仍连不上（{e}）。等 IDE 打开后再试一次",
-                        e = e
-                    )),
-                }
-            } else {
-                return Out::Text(first_err);
-            }
+    // 1. 启动基线：工作区指纹（建线程前取一次，握手时用它判断「IDE 是不是真的在干活」）
+    let base_fp = match call("chat.activity", json!([{"workspacePath": chosen}])).await {
+        Ok(x) => py::str_of(&x["fp"]),
+        Err(_) => String::new(),
+    };
+    // 2. 建线程 + 发任务；IDE 侧偶尔出现「消息进了线程但 agent 不启动」，这里做启动握手自愈：
+    //    超时仍无产出/无待办/工作区没变化 → 中止该线程，换新线程重发（最多 MAX_THREAD_RESTARTS 次）
+    const MAX_THREAD_RESTARTS: u32 = 2;
+    let mut restarts: u32 = 0;
+    let mut thread = String::new();
+    loop {
+        match create_and_send(&chosen, &goal).await {
+            Ok(t) => thread = t,
+            Err(e) => return Out::Text(e),
         }
-    };
-    if !py::truthy(&made["ok"]) {
-        let why = py::str_of(&made["error"]);
-        return Out::Text(t!("IDE 里建不了委派线程（{why}）", why = why));
-    }
-    let thread = py::str_of(&made["id"]);
-    // 2. 发任务
-    let sent = match call("chat.send", json!([{"threadId": thread, "text": goal}])).await {
-        Ok(x) => x,
-        Err(e) => return Out::Text(e),
-    };
-    if !py::truthy(&sent["ok"]) {
-        let why = py::str_of(&sent["error"]);
-        return Out::Text(t!("任务发不进 IDE（{why}）", why = why));
+        if wait_delegation_started(&thread, &chosen, &base_fp).await {
+            break;
+        }
+        // info 线程没起来：先 abort 掉，避免它在后台突然醒来、与重试线程抢同一工作区
+        let _ = call("chat.abort", json!([{"threadId": thread}])).await;
+        if restarts >= MAX_THREAD_RESTARTS {
+            return Out::Text(t!(
+                "IDE 委派线程连续 {n} 次没启动起来（消息进了线程但没有产出，可能是 IDE 侧模型请求卡住）。已中止这些线程；建议在 IDE 里确认模型可用后重试，或把任务拆小",
+                n = restarts + 1
+            ));
+        }
+        restarts += 1;
+        let why = t!(
+            "第 {k} 次委派线程没启动起来，已中止并换新线程重试",
+            k = restarts
+        );
+        if let Some(task) = &c.task {
+            crate::tasklog::Log::new(task, "ide").note(&why, "error");
+        } else {
+            crate::groups::note(c.chat_id, &why);
+        }
     }
     // 3. 轮询等完成：agent:wait 单次 20s；总上限 limits.ide_delegate_timeout_s（默认 30 分钟）；
     //    等待期间定时落一条「IDE 执行中」的过程记录，群聊/任务面板能看出卡在等 IDE 而不是没反应
@@ -365,5 +447,53 @@ mod tests {
         assert!(DelegationSlot::acquire_with_limit(p, 2).is_some(), "slot freed after drop");
         drop(b);
         assert!(DelegationSlot::acquire_with_limit("Z:\\__osa_test_ws2__", 1).is_some(), "other workspace unaffected");
+    }
+
+    #[test]
+    fn delegation_started_by_assistant_output() {
+        let act = json!({"assistant": 1, "pending": 0, "fp": ""});
+        assert!(delegation_started(&act, "10:20:30"));
+    }
+
+    #[test]
+    fn delegation_started_by_pending() {
+        let act = json!({"assistant": 0, "pending": 1, "fp": ""});
+        assert!(delegation_started(&act, String::new().as_str()));
+    }
+
+    #[test]
+    fn delegation_started_by_tool_calls() {
+        // 只读型委派长时间没有文本产出、也没有 pending，但已有成功的工具调用 —— 必须算已启动
+        let act = json!({"assistant": 0, "toolCalls": 3, "pending": 0, "fp": ""});
+        assert!(delegation_started(&act, "10:20:30"));
+        let act2 = json!({"assistant": 0, "toolCalls": 1, "pending": 0, "fp": "10:20:30"});
+        assert!(delegation_started(&act2, "10:20:30"));
+    }
+
+    #[test]
+    fn delegation_started_by_running_session() {
+        // 轮次一开始 IDE 侧就登记 running 会话（早于任何消息落库），running 必须直接算已启动
+        let act = json!({"assistant": 0, "toolCalls": 0, "pending": 0, "status": "running", "fp": ""});
+        assert!(delegation_started(&act, "10:20:30"));
+        let act2 = json!({"assistant": 0, "toolCalls": 0, "pending": 0, "status": "waiting_input", "fp": ""});
+        assert!(delegation_started(&act2, ""));
+        // 终态（stopped/failed 等）不算启动信号，交由其他证据或主循环判断
+        let act3 = json!({"assistant": 0, "toolCalls": 0, "pending": 0, "status": "stopped", "fp": "10:20:30"});
+        assert!(!delegation_started(&act3, "10:20:30"), "已停止不算在跑");
+    }
+
+    #[test]
+    fn delegation_started_by_workspace_change() {
+        let act = json!({"assistant": 0, "pending": 0, "fp": "11:20:30"});
+        assert!(delegation_started(&act, "10:20:30"));
+    }
+
+    #[test]
+    fn no_signal_means_not_started() {
+        let act = json!({"assistant": 0, "pending": 0, "fp": "10:20:30"});
+        assert!(!delegation_started(&act, "10:20:30"), "完全没变化不能算启动");
+        // 基线为空（建线程前取指纹失败）时，指纹差异不能当证据，避免误判成已启动
+        let act2 = json!({"assistant": 0, "pending": 0, "fp": "10:20:30"});
+        assert!(!delegation_started(&act2, ""), "没有基线时指纹不参与判定");
     }
 }
