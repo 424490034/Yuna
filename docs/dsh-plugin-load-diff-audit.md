@@ -62,7 +62,7 @@
 ## 四、验证锚点（修复后必验）
 
 - bench 实机：mnemon 空闲复盘（依赖 agent-scoped pre-step）、subagent structured_output（依赖 tools/result agent-scoped）、goal-round driver（已清零项回归）
-- 日志锚点：`[cordis] event ... listener failed` 应保持零增长；`session "..." is not live in this store` 是遗留项（见对话记录），scope 过滤落地后预期一并消失大半
+- 日志锚点：`[cordis] event ... listener failed` 应保持零增长；~~`session "..." is not live in this store`~~ **已解决**（§七：门面 session 经官方 enter 登记 + 注册表挂 globalThis 跨 chunk 单例，2026-12-12 14:2x bench 实测清零）
 
 ## 五、全量同步实施记录（2026-12-12）
 
