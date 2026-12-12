@@ -23,6 +23,7 @@ import {
   buildIdeNativeToolEntries,
   clearIdeNativeDescribeCache,
   resolveOmpTierModelName,
+  translateReadRevPath,
   unwrapHashlineDisplayPath,
 } from '../ideNativeTools';
 
@@ -414,22 +415,18 @@ describe('ideNativeTools', () => {
     expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
   });
 
-  it('bash 能力开关：pty/后台/服务关闭时显式拒绝且不进入 worker', async () => {
+  it('bash 能力开关：pty/服务关闭时显式拒绝且不进入 worker；async 参数已移除', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
     const { options } = buildOptions({
       client: mock,
       interaction: { threadId: 'thread-1' },
       ptyEnabled: false,
-      backgroundEnabled: false,
       // info serviceEnabled 缺省视为关闭（与设置默认 false 一致）
     });
     const entries = await buildIdeNativeToolEntries(options);
     // PTY 关闭
     const ptyOut = await entries.bash.execute({ command: 'ls', pty: true });
     expect(String(ptyOut)).toContain('agent.ptyChannelEnabled');
-    // 后台命令关闭
-    const asyncOut = await entries.bash.execute({ command: 'ls', async: true });
-    expect(String(asyncOut)).toContain('agent.backgroundCommandEnabled');
     // 持久服务关闭
     const serviceOut = await entries.bash.execute({ command: 'serve', name: 'api' });
     expect(String(serviceOut)).toContain('agent.serviceChannelEnabled');
@@ -1184,5 +1181,17 @@ describe('ideNativeTools 原生检索截断提示接线', () => {
     const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.grep.execute({ pattern: 'import', path: 'src' });
     expect(String(output)).not.toContain('match limit reached');
+  });
+});
+
+describe('read rev 翻译为 git://show', () => {
+  it('相对路径翻译并在选择器前后保持可解析', () => {
+    expect(translateReadRevPath('src/a.ts', 'HEAD')).toBe('git://show/HEAD:src/a.ts');
+    expect(translateReadRevPath('src/a.ts:10-20', 'main')).toBe('git://show/main:src/a.ts:10-20');
+  });
+
+  it('绝对路径或内部 URL 不翻译', () => {
+    expect(translateReadRevPath('/abs/a.ts', 'HEAD')).toBeUndefined();
+    expect(translateReadRevPath('local://x.txt', 'HEAD')).toBeUndefined();
   });
 });

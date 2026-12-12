@@ -19,7 +19,6 @@ import { createBrowserCapabilityTool } from './browserCapabilityTool';
 import { createCapabilitySession } from './capabilitySession';
 import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
-import { mergeSessionSettingsOverrides, type EvalAutoBackgroundOverrides } from './evalAutoBackgroundSettings';
 import { createEvalAsyncJobRuntime, createEvalSessionShim } from './evalAsyncJobRuntime';
 import { createFrameHandlers } from './ideToolWorkerFrames';
 import {
@@ -53,8 +52,6 @@ export function createWorkerRuntime(
   send: (frame: IdeToolWorkerToMainFrame) => void,
   /** yuna lsp overrides 读取器（设置变更后返回新值；缺省为 omp 默认值） */
   getLspOverrides: () => YunaLspOverrides | undefined = () => undefined,
-  /** yuna eval 自动转后台 overrides 读取器（预留设置接线点；缺省用内置默认值） */
-  getEvalAutoBackgroundOverrides: () => EvalAutoBackgroundOverrides | undefined = () => undefined,
 ): WorkerRuntime {
   /** 内核 LSP 能力域（管理操作/共享开关/事件回推） */
   const lspCapability = createLspCapability({ send, getOverrides: getLspOverrides });
@@ -79,8 +76,8 @@ export function createWorkerRuntime(
         hasUI: false,
         getSessionFile: () => null,
         getSessionSpawns: () => null,
-        // info 描述面与执行会话同源：overrides 注入 lsp.* 与 eval 自动转后台键
-        settings: Settings.isolated(mergeSessionSettingsOverrides(lspCapability.getOmpOverrides(), getEvalAutoBackgroundOverrides())),
+        // info 描述面与执行会话同源：overrides 仅注入 lsp.*（后台窗口由内核统一管理）
+        settings: Settings.isolated(lspCapability.getOmpOverrides()),
         // info 闭包捕获本桶模型：IDE resolveEditMode/classifyModel 据此分档，与真实 agent 的 per-session 语义一致
         getActiveModelString: () => model,
       },
@@ -147,8 +144,8 @@ export function createWorkerRuntime(
         getSessionFile: () => null,
         getSessionSpawns: () => null,
         // info 内核 LSP：overrides 注入 lsp.* 设置键（enabled/lazy/formatOnWrite 等 8 项）
-        // info eval 自动转后台默认开启并注入约 30s 阈值；task.perCallModel 保持上游默认 off
-        settings: Settings.isolated(mergeSessionSettingsOverrides(lspCapability.getOmpOverrides(), getEvalAutoBackgroundOverrides())),
+        // info 后台窗口由内核统一管理，不再注入 eval 自动转后台键
+        settings: Settings.isolated(lspCapability.getOmpOverrides()),
         // info 内核 LSP 工具与 edit/write writethrough 的总开关（与能力域同源判定）
         enableLsp: isYunaLspEnabled(getLspOverrides()),
         // info 延迟诊断入队：omp writethrough 延迟通道 → lsp-event 帧回推主进程（携带会话键供线程路由）
