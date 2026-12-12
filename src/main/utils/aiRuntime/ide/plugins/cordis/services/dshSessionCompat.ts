@@ -245,8 +245,34 @@ export interface DshAgentFacade extends Record<string, unknown> {
   ctx: Record<string, unknown>;
 }
 
+/**
+ * 稳定代理门面缓存挂载键（跨 chunk 打包场景下定位共享单例）
+ *
+ * 背景：主进程产物按 chunk 切分，本模块可能被复制进多份（实测 3 份 cordisRuntime-*），
+ * 各副本的模块级 Map 互相独立——门面在 chunk A 创建、官方插件在 chunk B 读到不同实例，
+ * agent-scoped 事件按 facade === 过滤失配、官方 SessionStore 登记也只在单一副本生效。
+ * 与 ideYunaSettingsStore 同模式：挂 globalThis 保证跨 chunk 唯一。
+ */
+const DSH_AGENT_FACADES_GLOBAL_KEY = '__yuna_dsh_agent_facades__';
+const DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY = '__yuna_dsh_agent_scoped_listeners__';
+
+interface DshCompatGlobalContainer {
+  [DSH_AGENT_FACADES_GLOBAL_KEY]?: Map<string, DshAgentFacade>;
+  [DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY]?: Map<string, AgentScopedListener[]>;
+}
+
+function readCompatGlobal(): DshCompatGlobalContainer {
+  return globalThis as unknown as DshCompatGlobalContainer;
+}
+
 /** 稳定代理门面缓存（threadId → facade；插件用 WeakMap/`===` 做身份比较） */
-const agentFacades = new Map<string, DshAgentFacade>();
+const agentFacades: Map<string, DshAgentFacade> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_AGENT_FACADES_GLOBAL_KEY]) {
+    container[DSH_AGENT_FACADES_GLOBAL_KEY] = new Map<string, DshAgentFacade>();
+  }
+  return container[DSH_AGENT_FACADES_GLOBAL_KEY]!;
+})();
 
 /** agent 作用域事件监听器（facade 侧注册的一条监听） */
 interface AgentScopedListener {
@@ -256,8 +282,14 @@ interface AgentScopedListener {
   listener: (...args: unknown[]) => unknown;
 }
 
-/** agent 作用域事件注册表（事件名 → 监听器列表；派发侧按 facade 过滤） */
-const agentScopedListeners = new Map<string, AgentScopedListener[]>();
+/** agent 作用域事件注册表（事件名 → 监听器列表；派发侧按 facade 过滤；跨 chunk 单例） */
+const agentScopedListeners: Map<string, AgentScopedListener[]> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY]) {
+    container[DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY] = new Map<string, AgentScopedListener[]>();
+  }
+  return container[DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY]!;
+})();
 
 /**
  * 取某事件名的 agent 作用域监听器（只读快照）
@@ -504,8 +536,16 @@ export function setDshAgentFacadeStatus(threadId: string, status: DshAgentStatus
  * 从官方 SessionStore 摘除门面 session（detach 返回的闭包由 enter 生成时保存）
  *
  * 说明：enter() 返回一次性 detach 闭包；宿主在此统一保存以便门面销毁时对齐摘除。
+ * WeakMap 同样挂 globalThis（跨 chunk 副本共享，detach 与 enter 可能不在同一副本）。
  */
-const facadeSessionDetachers = new WeakMap<object, () => void>();
+const facadeSessionDetachers: WeakMap<object, () => void> = (() => {
+  const KEY = '__yuna_dsh_session_detachers__';
+  const container = globalThis as unknown as Record<string, WeakMap<object, () => void> | undefined>;
+  if (!container[KEY]) {
+    container[KEY] = new WeakMap<object, () => void>();
+  }
+  return container[KEY]!;
+})();
 
 /**
  * 销毁某会话的代理门面（会话结束/代理释放时调用）
