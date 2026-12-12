@@ -256,8 +256,6 @@ export interface IdeNativeToolOptions {
   magicEdit?: IdeMagicEditOptions;
   /** PTY 通道开关（native bash pty；显式 false 时拒绝） */
   ptyEnabled?: boolean;
-  /** 后台命令开关（native bash async；显式 false 时拒绝） */
-  backgroundEnabled?: boolean;
   /** 持久服务开关（native bash name/ready；未显式开启时拒绝） */
   serviceEnabled?: boolean;
   /** 可写额外根（多根工作区参考项目根，referencesEditable 放行语义） */
@@ -330,6 +328,19 @@ function rewriteEditPathCandidate(params: Record<string, unknown>, located: stri
     }
   }
   return { ...params, path: located };
+}
+
+/**
+ * 将 read 的 `rev` 参数翻译为 `git://show/<rev>:<path>` 路径。
+ * 仅对相对、非内部 URL 路径生效；尾部读选择器留在 URL 末尾由路由剥离。
+ * @param pathValue 原始 path 参数
+ * @param rev Git 修订标识
+ * @returns 翻译后的路径；不适用时 undefined
+ */
+export function translateReadRevPath(pathValue: string, rev: string): string | undefined {
+  if (!rev || !pathValue) return undefined;
+  if (pathValue.includes('://') || path.isAbsolute(pathValue)) return undefined;
+  return `git://show/${rev}:${pathValue}`;
 }
 
 /** IDE 结果转模型可见文本（content[].text 拼接；isError 结果原样返回错误文本） */
@@ -718,19 +729,31 @@ function buildIdeNativeTool(
       // info URL 检索段与本地结果的合并
       const withUrlSection = (value: string): string =>
         urlSectionPrefix ? `${urlSectionPrefix}\n\n${value}` : value;
+      // info read rev 兼容：修订读取改写为 git://show/<rev>:<path>（URL 分流可用时），并去掉 rev 参数
+      if (
+        proxyTool.name === 'read' &&
+        options.urlSession &&
+        typeof params.rev === 'string' &&
+        typeof params.path === 'string'
+      ) {
+        const translated = translateReadRevPath(params.path, params.rev.trim());
+        if (translated) {
+          const next = { ...params };
+          delete next.rev;
+          next.path = translated;
+          params = next;
+          rawPath = translated;
+        }
+      }
       // info native bash 能力开关：与 run_command 同源设置，关闭时显式拒绝（不静默忽略）
       if (proxyTool.name === 'bash') {
         const bashParams = params as {
           pty?: unknown;
-          async?: unknown;
           name?: unknown;
           ready?: unknown;
         };
         if (bashParams.pty === true && options.ptyEnabled === false) {
           return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
-        }
-        if (bashParams.async === true && options.backgroundEnabled === false) {
-          return 'error: 后台化命令能力未启用（设置项 agent.backgroundCommandEnabled 已关闭）。';
         }
         if (
           (bashParams.name !== undefined || bashParams.ready !== undefined) &&

@@ -1299,7 +1299,6 @@ import { describeWindowsShellChoice } from './windowsShellChoiceCore';
 import { detectRunawayScanCommand } from './commandRunawayGuard';
 // info 命令执行通道：通道判定与超时契约
 import {
-	describeChannelConflict,
 	formatTimeoutClampNotice,
 	resolveCommandTimeoutSec,
 	resolveExecChannel,
@@ -10045,9 +10044,9 @@ export async function buildIdeToolSet(
           'Recursive scans outside the workspace or at a drive root (dir /s, find /, findstr /s without a scoped path) are rejected — use glob/grep with a scoped path instead. ' +
           'Use the cwd parameter to work inside the main project; a reference project lives outside the workspace, so reach it with an absolute `cd` inside the command. ' +
           (execCapabilities.backgroundEnabled
-            ? 'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
+            ? 'Commands running longer than the foreground window are automatically moved to a tracked background job (returns id=job_...); ' +
               'the full result is delivered as a new message when done — do not re-run it and do not poll for it. ' +
-              'Pass async:true to background immediately; the result is delivered automatically when it finishes. '
+              'Background work left by `&`, `nohup` or `setsid` is tracked the same way. '
             : 'Backgrounding is disabled in this session, so every command runs in the foreground until it finishes. ') +
           (execCapabilities.ptyEnabled
             ? 'Pass pty:true for long-lived or interactive commands: it runs in a persistent terminal session and returns the session id immediately; ' +
@@ -10083,12 +10082,7 @@ export async function buildIdeToolSet(
         // info 工具命令：纯单条命令且首词为挂载工具时，绕过外层 shell 与粗粒度审批；
         // info 每个工具仍按自身 tier 与规则门审批，执行记录写入 toolCommands 暂存。
         const toolCommandState = getThreadXdevRuntime(threadId)?.state;
-        if (
-          toolCommandState &&
-          input.pty !== true &&
-          input.async !== true &&
-          input.name === undefined
-        ) {
+        if (toolCommandState && input.pty !== true && input.name === undefined) {
           const toolCommandResult = await runToolCommandLine({
             command: input.command,
             state: toolCommandState,
@@ -10103,9 +10097,6 @@ export async function buildIdeToolSet(
         // info 能力关闭时显式传入被拒绝（不静默忽略）；仅「显式请求开启」算违规
         if (!execCapabilities.ptyEnabled && input.pty === true) {
           return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
-        }
-        if (!execCapabilities.backgroundEnabled && input.async === true) {
-          return 'error: 后台化命令能力未启用（设置项 agent.backgroundCommandEnabled 已关闭）。';
         }
         // info 旧参数名（毫秒）已废弃：显式传入时明确报错，不静默按缺省处理
         const legacyTimeoutMs = (input as { timeoutMs?: unknown }).timeoutMs;
@@ -10270,14 +10261,8 @@ export async function buildIdeToolSet(
         const timeoutSec = timeoutResolution.deadlineSec;
         const timeoutMs = timeoutSec === null ? null : timeoutSec * 1000;
         const timeoutNotice = formatTimeoutClampNotice(timeoutResolution);
-        // info 通道判定：pty 优先于后台化请求
-        const channel = resolveExecChannel({ pty: input.pty, async: input.async });
-        // info pty 与 async 同时指定时给出明确说明（pty 通道本身已在持久会话中执行）
-        const channelConflict = describeChannelConflict({ pty: input.pty, async: input.async });
-        if (channelConflict) {
-          await urlShellSession.dispose();
-          return `error: ${channelConflict}`;
-        }
+        // info 通道判定：显式 pty 走持久终端，其余一律前台按窗口自动转受跟踪作业
+        const channel = resolveExecChannel({ pty: input.pty });
         // info 常驻服务模式：按名注册持久服务（跨对话边界存活，由守护进程监管）
         if (!execCapabilities.serviceEnabled && input.name !== undefined) {
           await urlShellSession.dispose();
@@ -10717,15 +10702,12 @@ export async function buildIdeToolSet(
             withUrlShellFinalize(text, interaction?.signal?.aborted === true),
           );
         }
-        // info 显式 async 参数立即转后台；否则按阈值前台等待（受工具超时预算约束，防临界抖动）
-        // info 无截止时间（timeoutMs 为 null）时前台等待只受自动转后台阈值约束
-        const waitMs =
-          input.async === true
-            ? 0
-            : resolveAutoBackgroundWaitMs(
-                getAutoBackgroundThresholdMs(),
-                timeoutMs ?? undefined,
-              );
+        // info 前台等待窗口：受工具超时预算约束（防临界抖动）
+        // info 无截止时间（timeoutMs 为 null）时前台等待只受自动转后台窗口约束
+        const waitMs = resolveAutoBackgroundWaitMs(
+          getAutoBackgroundThresholdMs(),
+          timeoutMs ?? undefined,
+        );
         // info steer 信号：等待期用户消息到来时立即转后台
         const steerSignal = interaction
           ? acquireSteerSignal(jobThreadId)
@@ -17938,9 +17920,8 @@ export async function buildIdeToolSet(
       // info 本轮活跃模型：IDE describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
       // info 渲染层 modelId 为条目 id，须换裸请求模型名（IDE classifyModel 仅识别裸名）
       model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
-      // info native bash 与 run_command 同源执行能力开关（后台/PTY/持久服务）
+      // info native bash 与 run_command 同源执行能力开关（PTY/持久服务）
       ptyEnabled: nativeExecCapabilities.ptyEnabled,
-      backgroundEnabled: nativeExecCapabilities.backgroundEnabled,
       serviceEnabled: nativeExecCapabilities.serviceEnabled,
       // info URL 写审批回调：设备写门按 policyKey（xd://<device>）走既有审批卡链
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
@@ -17950,7 +17931,7 @@ export async function buildIdeToolSet(
     };
     // info magic 编辑模式：显式开启且解析到辅助模型时把 edit 工具切换为逐文件段落输入
     const editSettings = readAgentSettingsSnapshot();
-    const editMode = typeof editSettings.editMode === 'string' ? editSettings.editMode : 'hashline';
+    const editMode = typeof editSettings.editMode === 'string' ? editSettings.editMode : 'sloppy';
     if (editMode === 'magic') {
       const selection = resolveMagicModelSelection({
         magicModel: editSettings.editMagicModel,

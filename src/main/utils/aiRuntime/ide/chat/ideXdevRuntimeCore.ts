@@ -27,6 +27,7 @@ import { IdeBuiltinDocsUrlHandler } from './ideBuiltinDocsUrlCore';
 import { IdeSshUrlHandler } from './ideSshUrlCore';
 import { IdeCfgUrlHandler } from './ideCfgUrlCore';
 import { IdeConflictUrlHandler } from './ideConflictUrlCore';
+import { IdeGitUrlHandler } from './ideGitUrlCore';
 import { IdeSecurityUrlHandler } from './ideSecurityUrlCore';
 import { IdeIssueUrlHandler, IdePrUrlHandler } from './ideIssuePrUrlCore';
 import { IdeMrUrlHandler } from './ideMrUrlCore';
@@ -186,6 +187,8 @@ export function ensureRouterRegistered(): void {
 	router.register(new IdeCfgUrlHandler());
 	// info 冲突块（conflict:// 读整块/单侧 + splice 写解析）
 	router.register(new IdeConflictUrlHandler());
+	// info 只读 Git 资源（status/log/diff/show；大 patch 溢出 local://）
+	router.register(new IdeGitUrlHandler());
 	router.register(new IdeXdevProtocolHandler());
 	// info 工具文档协议（help://<tool>/<topic> 只读；系统提示与工具描述的按需文档入口）
 	router.register(new IdeHelpUrlHandler());
