@@ -135,4 +135,27 @@ describe('queryModelPricingCard 发现单价接入', () => {
       outputPerMillion: 4.4,
     });
   });
+
+  it('长上下文倍率档：>272K 输入/缓存 ×2、输出 ×1.5', () => {
+    registerDiscoveredPricing('gpt-6.3-astra', {
+      inputPerMillion: 8,
+      outputPerMillion: 40,
+      cacheReadPerMillion: 0.4,
+    });
+    registerDiscoveredModelMetadata('gpt-6.3-astra', {
+      longContext: { inputThreshold: 272_000, inputMultiplier: 2, outputMultiplier: 1.5 },
+    });
+    // info 未达阈值保持基础单价
+    expect(queryModelPricingCard('gpt-6.3-astra', 200_000)).toMatchObject({
+      inputPerMillion: 8,
+      outputPerMillion: 40,
+      cacheReadPerMillion: 0.4,
+    });
+    // info 超过阈值整单切换：输入/缓存 ×2，输出 ×1.5
+    expect(queryModelPricingCard('gpt-6.3-astra', 300_000)).toMatchObject({
+      inputPerMillion: 16,
+      outputPerMillion: 60,
+      cacheReadPerMillion: 0.8,
+    });
+  });
 });

@@ -425,3 +425,57 @@ describe('元数据归一与合并（长上下文/服务档/能力标志/思考�
     expect(merged?.contextWindowAuthoritative).toBe(true);
   });
 });
+
+describe('long context multiplier tier', () => {
+  it('parse multiplier form', () => {
+    const metadata = parseDiscoveredModelMetadata({
+      pricing: {
+        long_context: {
+          input_threshold: 272_000,
+          multiplier: 2,
+          output_multiplier: 1.5,
+        },
+      },
+    });
+    expect(metadata.longContext).toEqual({
+      inputThreshold: 272_000,
+      inputMultiplier: 2,
+      outputMultiplier: 1.5,
+    });
+  });
+
+  it('normalize multiplier form', () => {
+    const normalized = normalizeDiscoveredModelMetadata({
+      longContext: {
+        inputThreshold: 272_000,
+        inputMultiplier: 2,
+        outputMultiplier: 1.5,
+      },
+    });
+    expect(normalized?.longContext).toEqual({
+      inputThreshold: 272_000,
+      inputMultiplier: 2,
+      outputMultiplier: 1.5,
+    });
+  });
+
+  it('drop multiplier tier without threshold', () => {
+    expect(
+      normalizeDiscoveredModelMetadata({ longContext: { inputMultiplier: 2 } })?.longContext,
+    ).toBeUndefined();
+  });
+});
+
+describe('persistent thinking effort data', () => {
+  it('keeps persistent in efforts and maps it to disabled wire value', () => {
+    const metadata = parseDiscoveredModelMetadata({
+      thinking: {
+        mode: 'effort',
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'persistent'],
+        effort_map: { persistent: 'disabled' },
+      },
+    });
+    expect(metadata.thinking?.efforts).toContain('persistent');
+    expect(metadata.thinking?.effortMap?.persistent).toBe('disabled');
+  });
+});

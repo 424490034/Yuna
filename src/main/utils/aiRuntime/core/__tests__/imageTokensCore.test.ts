@@ -116,6 +116,61 @@ describe('estimateImageTokens provider 规则', () => {
     expect(resolveUnknownImageTokens({ vendorId: 'google' })).toBe(1120);
   });
 
+  it('计划直连 Interactions 端点按每图 1089 计费（仅指定模型）', () => {
+    const hydrogen = estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+      vendorId: 'google',
+      apiProtocol: 'google-interactions',
+      modelId: 'gemini-4-hydrogen',
+    });
+    expect(hydrogen).toBe(1089);
+    // info Flash-Lite 同为 1089，且与尺寸/细节档无关
+    expect(
+      estimateImageTokens({ width: 8000, height: 8000 }, 'low', undefined, {
+        vendorId: 'google',
+        apiProtocol: 'google-interactions',
+        modelId: 'gemini-3.5-flash-lite',
+      }),
+    ).toBe(1089);
+  });
+
+  it('计划直连的端点/模型作用域外仍回退 1120', () => {
+    // info 自定义 baseUrl（非官方直连）不套计划口径
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+        vendorId: 'google',
+        apiProtocol: 'google-interactions',
+        modelId: 'gemini-4-neon',
+        officialEndpoint: false,
+      }),
+    ).toBe(1120);
+    // info 同端点非计划模型回退通用 Gemini 固定档
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+        vendorId: 'google',
+        apiProtocol: 'google-interactions',
+        modelId: 'gemini-2.5-pro',
+      }),
+    ).toBe(1120);
+    // info 计划模型走非直连协议同样回退
+    expect(
+      estimateImageTokens({ width: 1024, height: 1024 }, undefined, undefined, {
+        vendorId: 'google',
+        apiProtocol: 'google-generative-ai',
+        modelId: 'gemini-4-neon',
+      }),
+    ).toBe(1120);
+  });
+
+  it('计划直连未知尺寸图片按每图 1089 计', () => {
+    expect(
+      resolveUnknownImageTokens({
+        vendorId: 'google',
+        apiProtocol: 'google-interactions',
+        modelId: 'gemini-4-carbon',
+      }),
+    ).toBe(1089);
+  });
+
   it('未知 provider 回退默认规则（结果与无 target 一致）', () => {
     const defaultTokens = estimateImageTokens({ width: 1024, height: 1024 });
     expect(
