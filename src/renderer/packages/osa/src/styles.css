@@ -859,6 +859,9 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .prov-sub { font-size: var(--fs-2); color: var(--fg3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prov-row .m-state { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .prov-go { color: var(--fg3); transform: rotate(-90deg); }
+.prov-del { display: none; flex: none; padding: 6px; border-radius: var(--r-md); color: var(--fg3); }
+.prov-del:hover { color: var(--bad); background: var(--bad-bg); }
+.prov-row:hover .prov-del { display: inline-flex; }
 
 /* 添加、编辑模型服务 */
 .prov-form { display: flex; flex-direction: column; gap: 14px; padding-top: 6px; }

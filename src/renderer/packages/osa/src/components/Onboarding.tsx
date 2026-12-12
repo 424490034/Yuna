@@ -127,7 +127,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
           <span><b>{p.title}</b><span>{p.desc}</span></span>
         </button>))}
     </div>
-    <p className="muted small">{tn('已经在 IDE 里配好了模型？{link}，连密钥一起搬过来。', {
+    <p className="muted small">{tn('已经在 IDE 里配好了模型？{link}，推荐走本地模型网关，也可以直连带密钥搬过来。', {
       link: <button className="link-btn" onClick={() => setMode('ide')}>{t('从 IDE 导入')}</button> })}</p>
     <Foot>
       {!s.problem && <button className="btn" onClick={() => setMode('ok')}>{t('返回')}</button>}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { api, setSettings, useStore } from '../store'
+import { api, OSA_BASE, setSettings, useStore } from '../store'
 import { Icon } from '../icons'
 import { lang, locale, t, tc, tn } from '../i18n'
 import type { ModelItem, ModelList, Preset, Provider, Role, Settings as S } from '../types'
@@ -132,13 +132,44 @@ function keyText(p: Provider) {
   return p.needs_key ? t('还没填 API Key') : t('不用 API Key')
 }
 
-function ProviderRow({ p, onEdit }: { p: Provider; onEdit: () => void }) {
+// 断开从 IDE 导入的服务：宿主侧治本（清网关标记/投影排除 + 重写 config + 重启 osa-server），
+// 返回是否断开成功。account-not-found = 该 config 来源不是导入链路的（默认模板投影），删了也会回来
+async function ideImportRemove(name: string) {
+  const r = await fetch(`${OSA_BASE()}/api/ide/osa-import/remove`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ providerName: name }),
+  }).then(r => r.json()).catch(() => null)
+  if (r?.ok) return true
+  if (r?.error === 'account-not-found') throw new Error(t('这个服务来自默认模板，不是从 IDE 导入的，删了也会自动回来'))
+  throw new Error(r?.error || t('断开失败'))
+}
+
+function ProviderRow({ p, onEdit, onRemoved }: { p: Provider; onEdit: () => void; onRemoved?: () => void }) {
   const s = useStore(x => x.settings) as S
   const { lists } = useContext(ListsCtx)
   const l = lists[p.name]
   const used = usedBy(s, p.name)
+  const toast = useToast()
   const [cls, text] = !l ? ['busy', t('检查中…')] : l.ok ? ['ok', l.models.length ? t('能用 · {n} 个模型', { n: l.models.length }) : t('能用')]
     : [p.needs_key && !p.key_source ? 'warn' : 'bad', l.error]
+  // 删除：ui 来源走 OSA 原生 DELETE；config 来源是宿主桥接投影，先删源头（清网关标记/
+  // 投影排除 + 重写 config + 重启 osa-server）再删 OSA 覆盖层，否则下次启动又回来
+  const del = async (e: MouseEvent) => {
+    e.stopPropagation()
+    const viaIde = p.source === 'config'
+    if (!(await ask(viaIde
+      ? t('断开从 IDE 导入的「{name}」？IDE 里它的配置不受影响，只是不再接到 Super Agent。', { name: p.title })
+      : t('删除模型服务“{name}”？它的 API Key 也一起删掉。', { name: p.title }),
+      { ok: viaIde ? t('断开') : t('删除'), danger: true }))) return
+    try {
+      if (viaIde) await ideImportRemove(p.name)
+      const rr = await api<{ settings: S; notice?: string }>(`/osa/api/providers/${p.name}`, { method: 'DELETE' })
+      setSettings(rr.settings)
+      if (rr.notice) toast(rr.notice)
+      else toast(t('已删除'))
+      onRemoved?.()
+    } catch (err) { toast((err as Error).message, true) }
+  }
   return (
     <button className="prov-row" onClick={onEdit}>
       <ProviderBadge preset={p.preset} url={p.base_url} title={p.title} />
@@ -147,6 +178,7 @@ function ProviderRow({ p, onEdit }: { p: Provider; onEdit: () => void }) {
         <span className="prov-sub">{host(p.base_url)} · {keyText(p)}{used.length ? ' · ' + t('{roles}在用', { roles: used.join(lang === 'en' ? ', ' : '、') }) : ''}</span>
       </span>
       <span className={'m-state ' + cls} title={text}><i />{text}</span>
+      <button className="prov-del" title={p.source === 'config' ? t('断开') : t('删除')} onClick={del}><Icon name="trash" size={14} /></button>
       <Icon name="chevron" size={16} className="prov-go" />
     </button>
   )
@@ -189,7 +221,6 @@ export function ProviderForm({ name, onDone, presetId, onBack, backLabel, onIdeI
         link: <button className="link-btn" onClick={onIdeImport}>{t('从 IDE 导入')}</button> })}</p>}
     </div>
   )
-
   const body = (extra: object = {}) => ({ preset: preset.id, title: title.trim(), base_url: url.trim(), api_key: key.trim(), ...extra })
   const test = async () => {
     setBusy('test'); setErr(''); setCheck(null)
@@ -207,9 +238,19 @@ export function ProviderForm({ name, onDone, presetId, onBack, backLabel, onIdeI
     } catch (e) { setErr((e as Error).message); setBusy('') }
   }
   const remove = async () => {
-    if (!(await ask(t('删除模型服务“{name}”？它的 API Key 也一起删掉。', { name: old!.title }), { ok: t('删除'), danger: true }))) return
-    try { const r = await api<{ settings: S }>(`/osa/api/providers/${name}`, { method: 'DELETE' }); setSettings(r.settings); toast(t('已删除')); onDone() }
-    catch (e) { setErr((e as Error).message) }
+    const viaIde = old?.source === 'config'
+    if (!(await ask(viaIde
+      ? t('断开从 IDE 导入的「{name}」？IDE 里它的配置不受影响，只是不再接到 Super Agent。', { name: old!.title })
+      : t('删除模型服务“{name}”？它的 API Key 也一起删掉。', { name: old!.title }),
+      { ok: viaIde ? t('断开') : t('删除'), danger: true }))) return
+    try {
+      if (viaIde) await ideImportRemove(name)
+      const r = await api<{ settings: S; notice?: string }>(`/osa/api/providers/${name}`, { method: 'DELETE' })
+      setSettings(r.settings)
+      if (r.notice) toast(r.notice)
+      else toast(t('已删除'))
+      onDone()
+    } catch (e) { setErr((e as Error).message) }
   }
   const placeholder = old?.key_source === 'vault' ? t('已保存 {hint}，不改就留空', { hint: old.key_hint })
     : old?.key_source === 'env' ? t('正在用环境变量 {env}，在这里填了优先用这里的', { env: old.key_env })
@@ -245,7 +286,7 @@ export function ProviderForm({ name, onDone, presetId, onBack, backLabel, onIdeI
         <button className="btn" disabled={!url.trim() || !!busy} onClick={test}>{busy === 'test' ? t('测试中…') : t('测试连接')}</button>
         <button className="btn primary" disabled={!url.trim() || !!busy} onClick={() => save()}>{busy === 'save' ? t('保存中…') : name ? t('保存') : t('添加')}</button>
         <span className="grow" />
-        {old?.source === 'ui' && <button className="btn danger" onClick={remove}><Icon name="trash" size={14} />{t('删除')}</button>}
+        {name && <button className="btn danger" onClick={remove}><Icon name="trash" size={14} />{old?.source === 'config' ? t('断开') : t('删除')}</button>}
       </div>
     </div>
   )
