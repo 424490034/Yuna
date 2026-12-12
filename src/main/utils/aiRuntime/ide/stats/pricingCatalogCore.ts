@@ -12,6 +12,10 @@ import type {
   DiscoveredLongContextTier,
   DiscoveredModelPricing,
 } from '../../../aiHelper/ai/provider/discoveredModelMetadataCore';
+import {
+  applyLongContextMultiplierRates,
+  isLongContextThresholdReached,
+} from '../../core/longContextCostCore';
 import type { CostUsageSample } from './costAttributionCore';
 
 /** 单价卡（每百万 token 金额） */
@@ -247,22 +251,70 @@ export function selectDiscoveredPricingForInput(input: {
   if (!longContext) {
     return discovered;
   }
-  const reaches =
-    input.inputTokens > longContext.inputThreshold ||
-    (longContext.inputThresholdInclusive === true &&
-      input.inputTokens === longContext.inputThreshold);
+  const reaches = isLongContextThresholdReached({
+    inputTokens: input.inputTokens,
+    inputThreshold: longContext.inputThreshold,
+    inputThresholdInclusive: longContext.inputThresholdInclusive,
+  });
   if (!reaches) {
     return discovered;
   }
-  const cacheReadPerMillion = longContext.cacheReadPerMillion ?? discovered.cacheReadPerMillion;
-  const cacheWritePerMillion =
-    longContext.cacheWritePerMillion ?? discovered.cacheWritePerMillion;
-  return {
-    inputPerMillion: longContext.inputPerMillion,
-    outputPerMillion: longContext.outputPerMillion,
-    ...(cacheReadPerMillion !== undefined ? { cacheReadPerMillion } : {}),
-    ...(cacheWritePerMillion !== undefined ? { cacheWritePerMillion } : {}),
-  };
+  // info 绝对价形：输入/输出腿齐全，直接整单切换
+  if (longContext.inputPerMillion !== undefined && longContext.outputPerMillion !== undefined) {
+    const cacheReadPerMillion = longContext.cacheReadPerMillion ?? discovered.cacheReadPerMillion;
+    const cacheWritePerMillion =
+      longContext.cacheWritePerMillion ?? discovered.cacheWritePerMillion;
+    return {
+      inputPerMillion: longContext.inputPerMillion,
+      outputPerMillion: longContext.outputPerMillion,
+      ...(cacheReadPerMillion !== undefined ? { cacheReadPerMillion } : {}),
+      ...(cacheWritePerMillion !== undefined ? { cacheWritePerMillion } : {}),
+    };
+  }
+  // info 倍率形：以基础发现单价 × 倍率展开；基础腿缺失时保持原单价
+  if (
+    longContext.inputMultiplier !== undefined &&
+    discovered.inputPerMillion !== undefined &&
+    discovered.outputPerMillion !== undefined
+  ) {
+    const rates = applyLongContextMultiplierRates({
+      base: {
+        inputPerMillion: discovered.inputPerMillion,
+        outputPerMillion: discovered.outputPerMillion,
+        ...(discovered.cacheReadPerMillion !== undefined
+          ? { cacheReadPerMillion: discovered.cacheReadPerMillion }
+          : {}),
+        ...(discovered.cacheWritePerMillion !== undefined
+          ? { cacheWritePerMillion: discovered.cacheWritePerMillion }
+          : {}),
+      },
+      spec: {
+        inputThreshold: longContext.inputThreshold,
+        ...(longContext.inputThresholdInclusive !== undefined
+          ? { inputThresholdInclusive: longContext.inputThresholdInclusive }
+          : {}),
+        inputMultiplier: longContext.inputMultiplier,
+        ...(longContext.outputMultiplier !== undefined
+          ? { outputMultiplier: longContext.outputMultiplier }
+          : {}),
+        ...(longContext.cacheWriteMultiplier !== undefined
+          ? { cacheWriteMultiplier: longContext.cacheWriteMultiplier }
+          : {}),
+      },
+      inputTokens: input.inputTokens,
+    });
+    return {
+      inputPerMillion: rates.inputPerMillion,
+      outputPerMillion: rates.outputPerMillion,
+      ...(rates.cacheReadPerMillion !== undefined
+        ? { cacheReadPerMillion: rates.cacheReadPerMillion }
+        : {}),
+      ...(rates.cacheWritePerMillion !== undefined
+        ? { cacheWritePerMillion: rates.cacheWritePerMillion }
+        : {}),
+    };
+  }
+  return discovered;
 }
 
 /**
