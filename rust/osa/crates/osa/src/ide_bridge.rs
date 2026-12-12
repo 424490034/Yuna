@@ -147,10 +147,21 @@ fn start_timeout_s() -> i64 {
     crate::config::get_i64("limits.ide_delegate_start_timeout_s", 90).clamp(20, 300)
 }
 
-/// 委派是否已经真的跑起来：有 assistant 产出 / 有待办（审批、提问）/ 工作区指纹变化。
+/// 委派是否已经真的跑起来：有 assistant 文本产出 / 有成功的工具调用 / 有待办（审批、提问）/ 会话运行中 / 工作区指纹变化。
+/// 只读任务可能 90 秒以上都在静默 read（无文本产出、工作区不变），所以成功的工具调用同样算启动；
+/// 轮次开始时 IDE 侧就登记 running 会话条目（早于任何消息落库），running 也是最直接的「已启动」信号。
 /// 只作为正向证据：没有这些信号不等于卡死，但等到超时还没有，就可以判定线程没启动。
 fn delegation_started(act: &Value, base_fp: &str) -> bool {
-    if act["assistant"].as_i64().unwrap_or(0) > 0 || act["pending"].as_i64().unwrap_or(0) > 0 {
+    if act["assistant"].as_i64().unwrap_or(0) > 0
+        || act["toolCalls"].as_i64().unwrap_or(0) > 0
+        || act["pending"].as_i64().unwrap_or(0) > 0
+    {
+        return true;
+    }
+    if matches!(
+        act["status"].as_str(),
+        Some("running") | Some("waiting_input")
+    ) {
         return true;
     }
     let fp = act["fp"].as_str().unwrap_or("");
@@ -448,6 +459,27 @@ mod tests {
     fn delegation_started_by_pending() {
         let act = json!({"assistant": 0, "pending": 1, "fp": ""});
         assert!(delegation_started(&act, String::new().as_str()));
+    }
+
+    #[test]
+    fn delegation_started_by_tool_calls() {
+        // 只读型委派长时间没有文本产出、也没有 pending，但已有成功的工具调用 —— 必须算已启动
+        let act = json!({"assistant": 0, "toolCalls": 3, "pending": 0, "fp": ""});
+        assert!(delegation_started(&act, "10:20:30"));
+        let act2 = json!({"assistant": 0, "toolCalls": 1, "pending": 0, "fp": "10:20:30"});
+        assert!(delegation_started(&act2, "10:20:30"));
+    }
+
+    #[test]
+    fn delegation_started_by_running_session() {
+        // 轮次一开始 IDE 侧就登记 running 会话（早于任何消息落库），running 必须直接算已启动
+        let act = json!({"assistant": 0, "toolCalls": 0, "pending": 0, "status": "running", "fp": ""});
+        assert!(delegation_started(&act, "10:20:30"));
+        let act2 = json!({"assistant": 0, "toolCalls": 0, "pending": 0, "status": "waiting_input", "fp": ""});
+        assert!(delegation_started(&act2, ""));
+        // 终态（stopped/failed 等）不算启动信号，交由其他证据或主循环判断
+        let act3 = json!({"assistant": 0, "toolCalls": 0, "pending": 0, "status": "stopped", "fp": "10:20:30"});
+        assert!(!delegation_started(&act3, "10:20:30"), "已停止不算在跑");
     }
 
     #[test]

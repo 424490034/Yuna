@@ -198,7 +198,7 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
     // info 只给工作区时只回指纹（委派启动前取基线用，不需要线程）
     if (!threadId) {
       if (!root || !isExistingDir(root)) return { ok: false, error: 'workspace-not-found' };
-      return { ok: true, messages: 0, assistant: 0, pending: 0, status: null, error: null, fp: workspaceFingerprint(root) };
+      return { ok: true, messages: 0, assistant: 0, toolCalls: 0, pending: 0, status: null, error: null, fp: workspaceFingerprint(root) };
     }
     try {
       const [msgs, pending, session] = await Promise.all([
@@ -211,6 +211,23 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
         ? ((msgs as { messages: Array<Record<string, unknown>> }).messages ?? [])
         : [];
       const assistant = list.filter((m) => m?.role === 'assistant').length;
+      // info 工具活动：委派任务里 agent 的工具调用记录在 assistant 消息的 content JSON（_asyncAssistant）
+      // info 的 parts[].type==='tool' 上。只读任务可能长时间没有文本产出，工具成功调用同样是「已在干活」的信号，
+      // info 否则会被启动握手误判成没启动（实测：阅读密集型任务 90s 内只有 read 调用）。
+      let toolCalls = 0;
+      for (const m of list) {
+        if (m?.role !== 'assistant') continue;
+        const content = typeof m.content === 'string' ? m.content : '';
+        if (!content.includes('_asyncAssistant')) continue;
+        try {
+          const parsed = JSON.parse(content) as { parts?: Array<{ type?: string; success?: boolean }> };
+          for (const p of parsed.parts ?? []) {
+            if (p?.type === 'tool' && p.success === true) toolCalls += 1;
+          }
+        } catch {
+          /* 非委派 JSON 形态的 assistant 内容：跳过 */
+        }
+      }
       const pendingCount = Array.isArray((pending as { items?: unknown[] })?.items)
         ? ((pending as { items: unknown[] }).items ?? []).length
         : 0;
@@ -221,6 +238,7 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
         ok: true,
         messages: list.length,
         assistant,
+        toolCalls,
         pending: pendingCount,
         status: first?.status ?? null,
         error: first?.lastError ?? null,
