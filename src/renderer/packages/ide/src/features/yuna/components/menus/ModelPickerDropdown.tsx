@@ -12,6 +12,8 @@ import {
 } from '../../extensions/pluginSlotRenderUtils';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import { THINKING_EFFORT_IDS } from '../../types/ipcTypes';
+import { ThinkingLevelBadge } from '../common/ThinkingLevelBadge';
+import { STANDARD_THINKING_EFFORTS } from '../../utils/thinkingBadgeGlyph';
 
 export type ModelPickerItem = {
 	id: string;
@@ -299,12 +301,7 @@ export function ModelPickerDropdown({
 							<span className="ref-model-dd-label" title={m.label}>{m.label}</span>
 						)}
 						{isPluginItem ? null : (
-							<span
-								className={`ref-model-dd-tag ref-model-dd-tag--think ref-model-dd-tag--think-${rowThink}`}
-								title={t('thinking.badgeTitle')}
-							>
-								{t(`thinking.badge.${rowThink}`)}
-							</span>
+							<ThinkingLevelBadge level={rowThink} supportedStandardEfforts={STANDARD_THINKING_EFFORTS} />
 						)}
 					</span>
 					{m.providerLabel ? (

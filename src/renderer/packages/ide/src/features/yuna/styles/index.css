@@ -22596,6 +22596,46 @@ button.ref-scm-section-head--toggle:hover {
   color: #be123c;
 }
 
+/* 自动档双图标：自动待定字形 + 已解析等级字形，显式 6px 间距防粘连 */
+.ref-model-dd-tag--think-auto {
+  background: var(--void-accent-soft);
+  color: var(--void-fg-2);
+}
+
+.ref-think-badge-glyphs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ref-think-glyph {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.ref-think-glyph--auto {
+  color: var(--void-fg-3);
+}
+
+.ref-think-glyph--resolved--low {
+  color: var(--void-status-success);
+}
+
+.ref-think-glyph--resolved--medium {
+  color: var(--void-status-warning);
+}
+
+.ref-think-glyph--resolved--high {
+  color: var(--void-accent);
+}
+
+/* 持久思考档：∞ 单字符，沿用主题令牌着色 */
+.ref-model-dd-tag--think-persistent {
+  background: var(--void-accent-soft);
+  color: var(--void-accent);
+}
+
 .ref-model-dd-trailing {
   display: flex;
   align-items: center;

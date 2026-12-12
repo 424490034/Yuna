@@ -1736,6 +1736,7 @@ export const messagesEn: Record<string, string> = {
   'thinking.badge.high': 'High',
   'thinking.badge.max': 'Max',
   'thinking.badge.persistent': '∞',
+  'thinking.badge.autoResolved': 'Auto · resolved {{level}}',
 
   'git.badge.new': 'New',
   'git.badge.modified': 'Modified',

@@ -1694,6 +1694,7 @@ export const messagesZhCN: Record<string, string> = {
   'thinking.badge.high': '高',
   'thinking.badge.max': '最高',
   'thinking.badge.persistent': '∞',
+  'thinking.badge.autoResolved': '自动 · 已解析 {{level}}',
 
   // git badges
   'git.badge.new': '新建',
