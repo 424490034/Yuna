@@ -4,6 +4,7 @@
 import { memo } from 'react';
 import styled from 'styled-components';
 import { useAcpVisibleDraft } from '../../utils/acpStreamStore';
+import { groupAcpThinkingRuns } from '../../utils/acpThinkingRuns';
 import { FontFamily } from '../../../../styles/FontFamily';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
@@ -100,25 +101,30 @@ export const AgentChatAcpStream = memo(function AgentChatAcpStream() {
   if (!draft || draft.blocks.length === 0) {
     return null;
   }
+  // info 相邻思考块先合并为单一 run（共享一条计时），非思考块作为切分边界
+  const items = groupAcpThinkingRuns(draft.blocks, Date.now());
   return (
     <Wrap>
-      {draft.blocks.map((block) => {
+      {items.map((item) => {
+        // info 合并后的思考 run：复用既有思考折叠块（多分片共享计时，避免逐块独立成卡）
+        if (item.type === 'thinking') {
+          return (
+            <ComposerThoughtBlock
+              key={item.run.key}
+              phase={item.run.phase}
+              elapsedSeconds={item.run.elapsedSeconds}
+              chunks={item.run.chunks}
+            />
+          );
+        }
+        const block = item.block;
         switch (block.type) {
           case 'text':
             // info 正文块：剥离正文内嵌思考标签后渲染；流式草稿区可视化围栏强制占位卡（避免 iframe 闪动）
             return <ChatMarkdown key={block.id} content={stripThinkTags(block.text)} dynamicUiMode="placeholder" />;
-          case 'thinking': {
-            // info 思考块：复用既有思考折叠块（未闭合=thinking，闭合=done）
-            const elapsed = Math.max(0, ((block.endedAt ?? Date.now()) - block.startedAt) / 1000);
-            return (
-              <ComposerThoughtBlock
-                key={block.id}
-                phase={block.endedAt != null ? 'done' : 'thinking'}
-                elapsedSeconds={elapsed}
-                chunks={[{ id: block.id, text: block.text }]}
-              />
-            );
-          }
+          case 'thinking':
+            // info 思考块已在上面合并处理，此处不应到达
+            return null;
           case 'tool':
             // info 工具块：纯 diff → 富工具卡（差异卡）；其余 → 终端卡
             return <AgentChatAcpToolCard key={block.id} block={block} />;
