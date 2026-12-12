@@ -244,12 +244,13 @@ describe('ctx.slots 桥', () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
     slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
-    // info 同 priority+order 重复 → 告警一次
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('已有注册');
+    // info 同 priority+id 重复 → 告警（shim priority/order 层 + registry entryId 层各一次，官方语义为抛错）
+    expect(warnSpy).toHaveBeenCalled();
+    expect(warnSpy.mock.calls.some((call) => String(call[0]).includes('已有注册'))).toBe(true);
     // info 不同 priority 是官方允许的遮蔽（不告警）
+    const callsAfterFirst = warnSpy.mock.calls.length;
     slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 2 }, () => null);
-    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls.length).toBe(callsAfterFirst);
     warnSpy.mockRestore();
   });
 });
@@ -313,5 +314,118 @@ describe('ctx.remote.commands.execute 桥', () => {
     window.removeEventListener('yuna:plugin-slash-command', listener);
     expect(result).toBeNull();
     expect(seen).toEqual([{ sessionId: 'thread-1', text: '/pet cat-1', args: ['cat-1'] }]);
+  });
+});
+
+describe('第四轮 P0：官方槽位契约桥', () => {
+  it('chain kind：select 推断为 chain 且 scope 会话词汇缺省 session', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'shell.quota-notice', select: (owner: unknown) => owner },
+      () => null,
+    );
+    const entry = pluginSlotRegistry.list('shell.quotaNotice')[0];
+    expect(entry?.kind).toBe('chain');
+    // info scope 缺省 root 时宿主不写字段（缺省即 root，官方语义）
+    expect(entry?.scope).toBeUndefined();
+  });
+
+  it('session scope：会话词汇缺省 session，descriptor.scope 显式覆盖', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    slots.register({ name: 'conversation.composer.dock' }, () => null);
+    slots.register({ name: 'sidebar.workspaces', scope: 'session' }, () => null);
+    const dockEntry = pluginSlotRegistry.list('chat.composer.above')[0];
+    const wsEntry = pluginSlotRegistry.list('sidebar.workspaces')[0];
+    expect(dockEntry?.scope).toBe('session');
+    expect(wsEntry?.scope).toBe('session');
+  });
+
+  it('keyed kind：model.label 词汇推断 keyed 且 key 进 cellKey', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'conversation.input.model.label', key: 'plm-trae:m1' },
+      () => null,
+    );
+    const entry = pluginSlotRegistry.list('chat.model.option.label')[0];
+    expect(entry?.kind).toBe('keyed');
+    expect(entry?.cellKey).toBe('plm-trae:m1');
+    expect(pluginSlotRegistry.listKeyed('chat.model.option.label', 'plm-trae:m1')?.pluginId).toBe('user:p1');
+  });
+
+  it('store seat：descriptor.store 直通注册（create 消费面）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const storeSeat = {
+      create: () => ({
+        getSnapshot: () => ({ open: false }),
+        subscribe: () => () => undefined,
+        actions: {},
+      }),
+    };
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'sidebar.workspaces', store: storeSeat },
+      () => null,
+    );
+    const entry = pluginSlotRegistry.list('sidebar.workspaces')[0];
+    expect(entry?.store).toBe(storeSeat);
+  });
+
+  it('inject hooks：inject 工厂 hooks 名表解析进 injectHooks', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      {
+        name: 'conversation.composer.dock',
+        inject: () => ({ hooks: { credits: () => 42 } }),
+      },
+      () => null,
+    );
+    const entry = pluginSlotRegistry.list('chat.composer.above')[0];
+    expect(entry?.injectHooks?.credits).toBeDefined();
+    expect(entry?.injectHooks?.credits?.()).toBe(42);
+  });
+
+  it('children 声明授权：children 表键解析为宿主子槽名映射', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      {
+        name: 'conversation.input.dock',
+        children: { label: { name: 'conversation.input.model.label' } },
+      },
+      () => null,
+    );
+    // info conversation.input.dock → chat.composer.above；children 键 label → 宿主 model.label 词
+    const entry = pluginSlotRegistry.list('chat.composer.above')[0];
+    expect(entry?.childrenSlotNames?.get('label')).toBe('chat.model.option.label');
+  });
+
+  it('registerFactory：Factory 贡献进独立轴并随插件回收', () => {
+    const bundle = createDshPluginContext('user:p1');
+    (bundle.ctx.slots as {
+      registerFactory: (d: unknown, c: unknown) => () => void;
+    }).registerFactory({ name: 'settings.section.view', id: 'view-1' }, () => null);
+    expect(bundle.registeredSlots).toContain('factory:settings.section.view');
+    expect(pluginSlotRegistry.listFactory('settings.section.view')).toHaveLength(1);
+    pluginSlotRegistry.dispose('user:p1');
+    expect(pluginSlotRegistry.listFactory('settings.section.view')).toHaveLength(0);
+  });
+
+  it('spec(key)：keyed 词汇按 keyed 报告，其余 list', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { spec: (key?: string) => { kind: string } };
+    expect(slots.spec('conversation.input.model.label')).toEqual({ kind: 'keyed' });
+    expect(slots.spec('conversation.composer.dock')).toEqual({ kind: 'list' });
+    expect(slots.spec()).toEqual({ kind: 'list' });
+  });
+
+  it('官方新词汇同名直达：conversation.chat.flow 等第四轮收编词汇可注册', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    slots.register({ name: 'conversation.chat.flow' }, () => null);
+    slots.register({ name: 'conversation.input.placeholder' }, () => null);
+    slots.register({ name: 'plugins.detail.badge' }, () => null);
+    expect(pluginSlotRegistry.list('conversation.chat.flow')).toHaveLength(1);
+    expect(pluginSlotRegistry.list('conversation.input.placeholder')).toHaveLength(1);
+    expect(pluginSlotRegistry.list('plugins.detail.badge')).toHaveLength(1);
+    expect(bundle.unsupportedSlots).toEqual([]);
   });
 });

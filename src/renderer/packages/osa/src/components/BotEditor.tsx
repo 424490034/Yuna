@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { api, openChat, refreshLists, showTask, useStore } from '../store'
 import type { Avatar, Bot, Task } from '../types'
 import { t, tc } from '../i18n'
@@ -22,8 +22,15 @@ import WorkspacePicker from './WorkspacePicker'
 export function NewBotDialog({ onClose }: { onClose: () => void }) {
   const shapes = useStore(s => s.shapes)
   const colors = useStore(s => s.colors)
+  const bots = useStore(s => s.bots)
   const count = useStore(s => s.bots.length)
-  const existingWs = useStore(s => s.bots.flatMap(b => b.workspaces || []))
+  // info 既有工作区候选（所有 Bot 绑定的工作区）：useStore 的快照必须引用稳定，
+  // flatMap/filter 每次产生新数组会让 useSyncExternalStore 判定快照变化 → 无限重渲染（React 崩溃）。
+  // 因此订阅原数组，派生用 useMemo 缓存。
+  const existingWs = useMemo(
+    () => bots.flatMap(b => b.workspaces || []),
+    [bots],
+  )
   const [mode, setMode] = useState<'pick' | 'blank'>('pick')
   const [preview, setPreview] = useState<TemplatePreview | null>(null)
   const [name, setName] = useState('')
@@ -119,8 +126,13 @@ function BotPanelInner({ bot, tasks, onClose }: { bot: Bot; tasks: Task[]; onClo
   const [instr, setInstr] = useState(bot.instructions)
   const [avatar, setAvatar] = useState(bot.avatar)
   const [workspaces, setWorkspaces] = useState<{ path: string; name: string }[]>(bot.workspaces || [])
-  // 既有工作区候选：其他 Bot 绑定的（排除自己），可一键复用
-  const otherWs = useStore(s => s.bots.filter(b => b.id !== bot.id).flatMap(b => b.workspaces || []))
+  // 既有工作区候选：其他 Bot 绑定的（排除自己），可一键复用。
+  // info 同 NewBotDialog：订阅原数组 + useMemo 派生，避免 useStore 快照引用不稳定导致无限重渲染
+  const otherBots = useStore(s => s.bots)
+  const otherWs = useMemo(
+    () => otherBots.filter(b => b.id !== bot.id).flatMap(b => b.workspaces || []),
+    [otherBots, bot.id],
+  )
   const [editAvatar, setEditAvatar] = useState(false)
   const [msg, setMsg] = useState('')
   const dirty = name !== bot.name || instr !== bot.instructions || JSON.stringify(avatar) !== JSON.stringify(bot.avatar)

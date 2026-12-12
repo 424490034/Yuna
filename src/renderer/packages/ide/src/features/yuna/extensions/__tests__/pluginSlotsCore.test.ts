@@ -29,16 +29,17 @@ describe('createPluginSlotRegistry', () => {
     expect(registry.list('other.slot')).toEqual([]);
   });
 
-  it('按优先级升序排列，同优先级按注册序', () => {
+  it('按优先级升序排列，同优先级按注册序（官方缺省 priority=0）', () => {
     const registry = createPluginSlotRegistry();
     registry.register(makeRegistration({ pluginId: 'p-default' }));
     registry.register(makeRegistration({ pluginId: 'p-late', priority: 200 }));
     registry.register(makeRegistration({ pluginId: 'p-early', priority: 10 }));
     registry.register(makeRegistration({ pluginId: 'p-default-2' }));
+    // info 官方 SlotCore 缺省 priority=0：无显式 priority 的条目排最前（0 < 10 < 200）
     expect(registry.list('chat.composer.above').map((item) => item.pluginId)).toEqual([
-      'p-early',
       'p-default',
       'p-default-2',
+      'p-early',
       'p-late',
     ]);
   });
@@ -103,6 +104,80 @@ describe('createPluginSlotRegistry', () => {
     expect(registry.getVersion()).toBe(before);
     expect(registry.dispose('p1')).toBe(1);
     expect(registry.getVersion()).toBeGreaterThan(before);
+  });
+
+  // ── 第四轮 P0 官方契约 ──
+
+  it('listSingle shadowing：同 priority 后到者胜', () => {
+    const registry = createPluginSlotRegistry();
+    registry.register(makeRegistration({ pluginId: 'p-first', kind: 'single' }));
+    registry.register(makeRegistration({ pluginId: 'p-second', kind: 'single' }));
+    registry.register(makeRegistration({ pluginId: 'p-low-priority', kind: 'single', priority: -5 }));
+    const winner = registry.listSingle('chat.composer.above');
+    // info 官方 single：同格同 priority 后到 shadowing（-5 更优排序但格内胜者是 p-second）
+    expect(winner?.pluginId).toBe('p-second');
+  });
+
+  it('listKeyed shadowing：同格后到者胜，异格互不影响', () => {
+    const registry = createPluginSlotRegistry();
+    const slotId = 'chat.model.option.label';
+    registry.register(makeRegistration({ slotId, pluginId: 'p1', kind: 'keyed', cellKey: 'model-a' }));
+    registry.register(makeRegistration({ slotId, pluginId: 'p2', kind: 'keyed', cellKey: 'model-a' }));
+    registry.register(makeRegistration({ slotId, pluginId: 'p3', kind: 'keyed', cellKey: 'model-b' }));
+    expect(registry.listKeyed(slotId, 'model-a')?.pluginId).toBe('p2');
+    expect(registry.listKeyed(slotId, 'model-b')?.pluginId).toBe('p3');
+    expect(registry.listKeyed(slotId, 'model-c')).toBeUndefined();
+  });
+
+  it('listHoc：低 order 在外层，精确 hocKey 替换同 id 全部通配层', () => {
+    const registry = createPluginSlotRegistry();
+    registry.register(
+      makeRegistration({ pluginId: 'p-outer', kind: 'hoc', order: 0, entryId: 'shared' }),
+    );
+    registry.register(
+      makeRegistration({ pluginId: 'p-inner', kind: 'hoc', order: 5, entryId: 'shared' }),
+    );
+    // info 精确 hocKey 条目替换同 entryId 的全部通配层（官方 hoc key 精确替换语义）
+    registry.register(
+      makeRegistration({ pluginId: 'p-precise', kind: 'hoc', order: 2, hocKey: 'shared', entryId: 'shared' }),
+    );
+    const layers = registry.listHoc('chat.composer.above');
+    expect(layers.map((item) => item.pluginId)).toEqual(['p-precise']);
+    // info 无精确层时通配层全保留
+    const plain = createPluginSlotRegistry();
+    plain.register(makeRegistration({ pluginId: 'a', kind: 'hoc', order: 0, entryId: 'x' }));
+    plain.register(makeRegistration({ pluginId: 'b', kind: 'hoc', order: 5, entryId: 'x' }));
+    expect(plain.listHoc('chat.composer.above').map((item) => item.pluginId)).toEqual(['a', 'b']);
+  });
+
+  it('abdicate 后条目从可见面消失（幸存者顶上），恢复需重新注册', () => {
+    const registry = createPluginSlotRegistry();
+    const second = makeRegistration({ pluginId: 'p-fallback', entryId: 'row-2' });
+    registry.register(makeRegistration({ pluginId: 'p-crash', entryId: 'row-1' }));
+    registry.register(second);
+    // info abdicate 用 list 返回的注册项引用上报（官方 reportEntryError 传 entry 对象；
+    //      registry.register 内部做了浅拷贝，原始入参对象与表内条目不是同一引用）
+    const crashed = registry.list('chat.composer.above').find((item) => item.pluginId === 'p-crash')!;
+    registry.abdicate('chat.composer.above', crashed);
+    expect(registry.list('chat.composer.above').map((item) => item.pluginId)).toEqual(['p-fallback']);
+  });
+
+  it('Factory 轴：registerFactory/listFactory 独立于槽位轴', () => {
+    const registry = createPluginSlotRegistry();
+    registry.registerFactory('settings.section.view', makeRegistration({ pluginId: 'p1' }));
+    expect(registry.listFactory('settings.section.view')).toHaveLength(1);
+    expect(registry.list('settings.section.view')).toEqual([]);
+    registry.dispose('p1');
+    expect(registry.listFactory('settings.section.view')).toEqual([]);
+  });
+
+  it('list 条目 id 同 priority 冲突软告警（官方为抛错；宿主降级告警）', () => {
+    const registry = createPluginSlotRegistry();
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    registry.register(makeRegistration({ pluginId: 'p1', entryId: 'dup', priority: 0 }));
+    registry.register(makeRegistration({ pluginId: 'p2', entryId: 'dup', priority: 0 }));
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
   });
 });
 

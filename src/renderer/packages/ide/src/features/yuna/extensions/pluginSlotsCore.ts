@@ -6,10 +6,27 @@
  *   2. 注册表按槽位收集插件贡献，按优先级排序，支持注销
  *   3. 标准 props（槽位上下文）由宿主统一注入，插件组件只需消费
  *
+ * 官方契约保持一致（dsh-client-ui-slots SlotCore，第四轮审计 §八 P0）：
+ *   - kind 五种：single（单占格 shadowing）/ list（有序列表）/ keyed（按键分格）
+ *     / chain（选举链 + fallback + overlay 保活）/ hoc（层叠包装）
+ *   - scope 三档：root / session-maybe / session（标准套件随 Outlet 注入）
+ *   - store seats：声明 store → 组件获 useStore hook + actions（entry×scope 实例化）
+ *   - inject hooks：inject 工厂 → 组件获 use<Name> selector hooks
+ *   - children 声明即授权：声明的子槽位由组件的 renderSlot/renderSlotChain props 渲染
+ *   - 同格冲突官方语义：single 同格后到 shadowing；list 同 id 同 priority 抛错
+ *   - 崩溃 abdicate：single/keyed/list 崩溃弃位，幸存者顶上（Outlet 消费）
+ *   - Factory：registerFactory + renderFactorySlot（宿主任意点按名取贡献渲染）
+ *
  * 约束：
  *   - 本模块不触碰 DOM、不加载远程代码（加载由 pluginClientLoader 负责）
  *   - 注册顺序稳定：同优先级按注册先后，保证渲染结果可预测
  */
+
+/** 槽位注册 kind（官方 SlotKind 五种） */
+export type PluginSlotKind = 'single' | 'list' | 'keyed' | 'chain' | 'hoc';
+
+/** 槽位 scope（官方三档；session 槽组件必收会话标准套件） */
+export type PluginSlotScope = 'root' | 'session-maybe' | 'session';
 
 /** 槽位标准 props：宿主注入的会话上下文（插件组件按需取用） */
 export interface PluginSlotContext {
@@ -31,6 +48,52 @@ export interface PluginSlotContext {
   toolArgs?: unknown;
   /** 工具视图槽上下文：执行结果（仅 chat.message.toolview 出口注入） */
   toolResult?: unknown;
+  /** keyed 槽上下文：本格 key（仅 keyed 出口注入，官方 keyProps） */
+  slotKey?: string;
+  /** chain/hoc 渲染期产出：选举/层叠注入的 owner 载荷（official matched/fallback 面） */
+  slotOwner?: unknown;
+}
+
+/** store seat 声明面（官方 StoreDeclaration 消费子集） */
+export interface PluginSlotStoreDeclaration {
+  /** 取实例（共享 handle：返回同一实例；工厂：按 entry×scopeKey 铸实例） */
+  create: () => PluginSlotStoreInstanceLike;
+  /** 快照直读（可选：共享 handle 直通） */
+  getSnapshot?: () => unknown;
+  /** 快照订阅（可选：共享 handle 直通） */
+  subscribe?: (listener: () => void) => () => void;
+}
+
+/** store 存活实例消费面（官方 StoreInstanceLike：getSnapshot/subscribe/actions） */
+export interface PluginSlotStoreInstanceLike {
+  /** 快照读取 */
+  getSnapshot: () => unknown;
+  /** 快照订阅 */
+  subscribe: (listener: () => void) => () => void;
+  /** 动作集（插件 actions 直通） */
+  readonly actions: Record<string, (...args: never[]) => unknown>;
+}
+
+/** inject hooks 工厂（官方 inject.hooks：sessionId → hooks 名表） */
+export type PluginSlotInjectFactory = (
+  sessionId?: string,
+) => { hooks?: Record<string, unknown> } | Record<string, unknown> | undefined;
+
+/** slot 渲染授权 props（children 声明即授权后组件获得） */
+export interface PluginSlotRenderSlotProps {
+  /** 渲染已声明的子槽位（key 对应 register 的 children 表键） */
+  renderSlot: (key: string, owner?: unknown) => ReactChildSlotNode;
+  /** 链式渲染（按声明序逐槽选举，首个非空当选） */
+  renderSlotChain: (keys: readonly string[], owner?: unknown) => ReactChildSlotNode;
+}
+
+/** 子槽渲染节点（React 元素或 null；类型面以 unknown 承载防宿主依赖 React 类型） */
+export type ReactChildSlotNode = unknown;
+
+/** inject hooks 名表（注册期由 shim 从 inject 工厂解析；渲染期组件获得 use<Name>） */
+export interface PluginSlotInjectHooksFace {
+  /** hook 名 → 工厂（sessionId → hook 值） */
+  readonly [hookName: string]: ((sessionId?: string) => unknown) | undefined;
 }
 
 /** 槽位注册项 */
@@ -39,6 +102,10 @@ export interface PluginSlotRegistration {
   slotId: string;
   /** 插件 id（卸载时按此回收） */
   pluginId: string;
+  /** 槽位 kind（官方 SlotKind；缺省 list —— 纯列表语义与既有出口兼容） */
+  kind?: PluginSlotKind;
+  /** 槽位 scope（官方三档；session 槽 Outlet 注入会话标准套件） */
+  scope?: PluginSlotScope;
   /** 排序优先级（数值越小越靠前；官方语义缺省 0） */
   priority?: number;
   /** 次级排序（官方 list/hoc 语义：同 priority 内按 order 升序） */
@@ -47,6 +114,10 @@ export interface PluginSlotRegistration {
   renderer: (context: PluginSlotContext) => unknown;
   /** 注册条目 id（官方 descriptor.id；settings.section.icon 按分区 id 过滤渲染） */
   entryId?: string;
+  /** keyed 槽位键（官方 descriptor.key；keyed 出口按格渲染） */
+  cellKey?: string;
+  /** hoc 精确键（官方 descriptor.key on hoc：替换同 id 通配层） */
+  hocKey?: string;
   /**
    * chain 选举器（官方 descriptor.select；渲染面按出现时机传 owner 认领）
    *
@@ -55,6 +126,27 @@ export interface PluginSlotRegistration {
    * 非空才渲染；专用面传真实 owner）。返回 undefined/null 视为弃权。
    */
   elect?: (owner: unknown) => unknown;
+  /** chain 选项（官方 ChainRenderOpts）：fallback 兜底渲染 / overlay 保活 */
+  chain?: {
+    /** 全员弃权时的兜底渲染（owner 载荷传入） */
+    fallback?: (owner: unknown) => unknown;
+    /** 仅渲染 fallback（跳过选举） */
+    fallbackOnly?: boolean;
+    /** 兜底保活（fallback 常驻不卸载，选举结果覆盖其上） */
+    overlay?: boolean;
+  };
+  /** store seat 声明（声明后组件 props 获得 useStore selector） */
+  store?: PluginSlotStoreDeclaration;
+  /** inject hooks 工厂（声明后组件 props 获得 use<Name> selector hooks） */
+  inject?: PluginSlotInjectFactory;
+  /** inject hooks 名表（注册期解析；渲染期注入 use<Name>，PluginSlotOutlet 消费） */
+  injectHooks?: PluginSlotInjectHooksFace;
+  /** children 子槽位声明表（键 → 子槽注册描述；声明即授权 renderSlot） */
+  children?: Readonly<Record<string, { name: string; [field: string]: unknown }>>;
+  /** children 键 → 宿主子槽位 id 映射（注册期由 shim 解析；Outlet renderSlot 消费） */
+  childrenSlotNames?: ReadonlyMap<string, string>;
+  /** locale 字典命名空间（组件 t seat 绑定用；shim 侧消费） */
+  locale?: string;
   /** 槽位附加元数据（sidebar.right.tab 的标签标题/图标等宿主装饰用） */
   meta?: PluginSlotMeta;
 }
@@ -84,6 +176,50 @@ export interface PluginSlotRegistry {
    */
   list: (slotId: string) => PluginSlotRegistration[];
   /**
+   * 读取 keyed 槽位某格的贡献（shadowing 语义：同 key 同 priority 后到者胜）
+   *
+   * @param slotId 槽位 id
+   * @param cellKey 格键
+   * @returns 胜出的注册项；无贡献为 undefined
+   */
+  listKeyed: (slotId: string, cellKey: string) => PluginSlotRegistration | undefined;
+  /**
+   * 读取 single 槽位的胜出贡献（shadowing：同 priority 后到者胜，无 elect 门槛）
+   *
+   * @param slotId 槽位 id
+   * @returns 胜出的注册项；无贡献为 undefined
+   */
+  listSingle: (slotId: string) => PluginSlotRegistration | undefined;
+  /**
+   * 读取 hoc 层叠（官方语义：低 order 在外层；同 id 精确 hocKey 替换通配层）
+   *
+   * @param slotId 槽位 id
+   * @returns 外层到内层排序的注册项
+   */
+  listHoc: (slotId: string) => PluginSlotRegistration[];
+  /**
+   * 注册 Factory 贡献（官方 registerFactory：宿主任意点按名渲染的贡献）
+   *
+   * @param name factory 名（如 settings.section.view）
+   * @param registration 注册项（renderer 收 {id, ...props}）
+   * @returns 注销函数（幂等）
+   */
+  registerFactory: (name: string, registration: PluginSlotRegistration) => () => void;
+  /**
+   * 读取 Factory 贡献（官方 renderFactorySlot 消费面）
+   *
+   * @param name factory 名
+   * @returns 注册项列表（按优先级与注册序排序）
+   */
+  listFactory: (name: string) => PluginSlotRegistration[];
+  /**
+   * 标记某条目崩溃弃位（官方 abdicate：single/keyed/list 崩溃让幸存者顶上）
+   *
+   * @param slotId 槽位 id
+   * @param registration 崩溃的注册项
+   */
+  abdicate: (slotId: string, registration: PluginSlotRegistration) => void;
+  /**
    * 按插件回收全部贡献
    *
    * @param pluginId 插件 id
@@ -105,8 +241,8 @@ export interface PluginSlotRegistry {
   subscribe: (listener: () => void) => () => void;
 }
 
-/** 缺省优先级 */
-const DEFAULT_PRIORITY = 100;
+/** 缺省优先级（官方 SlotCore：priority 缺省 0） */
+const DEFAULT_PRIORITY = 0;
 
 /** 单个槽位的注册项（含注册序号，用于同优先级稳定排序） */
 interface SlotEntry {
@@ -123,6 +259,10 @@ interface SlotEntry {
  */
 export function createPluginSlotRegistry(): PluginSlotRegistry {
   const bySlot = new Map<string, SlotEntry[]>();
+  /** Factory 贡献（factory 名 → 条目；独立轴，不与槽位混表） */
+  const byFactory = new Map<string, SlotEntry[]>();
+  /** 已弃位条目集合（abdicate 后出口跳过；官方 abdicate 语义） */
+  const abdicated = new WeakSet<PluginSlotRegistration>();
   let seq = 0;
   /** 注册表版本号（注册/注销时递增） */
   let version = 0;
@@ -153,6 +293,41 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
       return a.seq - b.seq;
     });
 
+  /** 条目是否可用（未被弃位） */
+  const isLive = (entry: SlotEntry): boolean => !abdicated.has(entry.registration);
+
+  /** 通用注册进表（槽位轴或 Factory 轴共用；返回注销闭包） */
+  const registerInto = (
+    table: Map<string, SlotEntry[]>,
+    key: string,
+    registration: PluginSlotRegistration,
+  ): (() => void) => {
+    seq += 1;
+    const entry: SlotEntry = { registration, seq };
+    const list = table.get(key) ?? [];
+    list.push(entry);
+    table.set(key, list);
+    notify();
+    let disposed = false;
+    return () => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      const current = table.get(key);
+      if (!current) {
+        return;
+      }
+      const next = current.filter((item) => item !== entry);
+      if (next.length === 0) {
+        table.delete(key);
+      } else {
+        table.set(key, next);
+      }
+      notify();
+    };
+  };
+
   return {
     register: (registration) => {
       const slotId = registration.slotId.trim();
@@ -160,45 +335,108 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
         // info 非法注册不抛错：插件缺陷不应中断宿主渲染
         return () => undefined;
       }
-      seq += 1;
-      const entry: SlotEntry = { registration: { ...registration, slotId }, seq };
-      const list = bySlot.get(slotId) ?? [];
-      list.push(entry);
-      bySlot.set(slotId, list);
-      notify();
-      let disposed = false;
-      return () => {
-        if (disposed) {
-          return;
+      // info 官方 list 语义：同槽同条目 id 同 priority 冲突抛错（same id+priority）。
+      //      宿主维持崩溃隔离口径：检测到即软告警（shim 注册侧已有一层，此处兜底原生注册）
+      const kind = registration.kind ?? 'list';
+      if (kind === 'list' && typeof registration.entryId === 'string' && registration.entryId) {
+        const existing = bySlot.get(slotId) ?? [];
+        const conflict = existing.some(
+          (entry) =>
+            entry.registration.entryId === registration.entryId
+            && (entry.registration.priority ?? DEFAULT_PRIORITY) === (registration.priority ?? DEFAULT_PRIORITY),
+        );
+        if (conflict) {
+          console.warn(
+            `[plugin-slots] 槽位 ${slotId} 条目 id "${registration.entryId}" 在同 priority 已有注册（官方语义为冲突抛错；宿主降级为告警）`,
+          );
         }
-        disposed = true;
-        const current = bySlot.get(slotId);
-        if (!current) {
-          return;
-        }
-        const next = current.filter((item) => item !== entry);
-        if (next.length === 0) {
-          bySlot.delete(slotId);
-        } else {
-          bySlot.set(slotId, next);
-        }
-        notify();
-      };
+      }
+      return registerInto(bySlot, slotId, { ...registration, slotId });
     },
     list: (slotId) => {
       const entries = bySlot.get(slotId.trim());
-      return entries ? sortEntries(entries).map((entry) => entry.registration) : [];
+      return entries ? sortEntries(entries).filter(isLive).map((entry) => entry.registration) : [];
+    },
+    listKeyed: (slotId, cellKey) => {
+      const entries = bySlot.get(slotId.trim());
+      if (!entries) {
+        return undefined;
+      }
+      // info keyed shadowing：同格后到者胜（官方 cell shadowing 语义，格键 = cellKey/entryId）
+      const sorted = sortEntries(entries).filter(isLive);
+      const sameCell = sorted.filter(
+        (entry) => (entry.registration.cellKey ?? entry.registration.entryId) === cellKey,
+      );
+      if (sameCell.length === 0) {
+        return undefined;
+      }
+      return sameCell[sameCell.length - 1]!.registration;
+    },
+    listSingle: (slotId) => {
+      const entries = bySlot.get(slotId.trim());
+      if (!entries) {
+        return undefined;
+      }
+      // info single shadowing：同 priority 后到者胜；带 elect 的条目仍由出口按 owner 门槛过滤
+      const sorted = sortEntries(entries).filter(isLive);
+      if (sorted.length === 0) {
+        return undefined;
+      }
+      return sorted[sorted.length - 1]!.registration;
+    },
+    listHoc: (slotId) => {
+      const entries = bySlot.get(slotId.trim());
+      if (!entries) {
+        return [];
+      }
+      // info hoc 层叠（官方语义：低 order 在外层；同 id 精确 hocKey 条目替换同 id 通配层）
+      const sorted = sortEntries(entries).filter(isLive);
+      const preciseIds = new Set(
+        sorted
+          .filter((entry) => typeof entry.registration.hocKey === 'string')
+          .map((entry) => entry.registration.hocKey as string),
+      );
+      return sorted
+        .filter(
+          (entry) =>
+            typeof entry.registration.hocKey === 'string'
+            || !preciseIds.has(entry.registration.entryId ?? ''),
+        )
+        .map((entry) => entry.registration);
+    },
+    registerFactory: (name, registration) => {
+      const trimmed = name.trim();
+      if (!trimmed || !registration.pluginId.trim()) {
+        return () => undefined;
+      }
+      return registerInto(byFactory, trimmed, registration);
+    },
+    listFactory: (name) => {
+      const entries = byFactory.get(name.trim());
+      return entries ? sortEntries(entries).filter(isLive).map((entry) => entry.registration) : [];
+    },
+    abdicate: (_slotId, registration) => {
+      // info 弃位即从出口可见面消失（WeakSet 标记 + 版本广播触发重渲染），条目本体保留可恢复
+      abdicated.add(registration);
+      notify();
     },
     dispose: (pluginId) => {
       const target = pluginId.trim();
       let removed = 0;
-      for (const [slotId, entries] of [...bySlot.entries()]) {
-        const kept = entries.filter((entry) => entry.registration.pluginId !== target);
-        removed += entries.length - kept.length;
-        if (kept.length === 0) {
-          bySlot.delete(slotId);
-        } else {
-          bySlot.set(slotId, kept);
+      for (const table of [bySlot, byFactory]) {
+        for (const [key, entries] of [...table.entries()]) {
+          const kept = entries.filter((entry) => {
+            const keep = entry.registration.pluginId !== target;
+            if (!keep) {
+              removed += 1;
+            }
+            return keep;
+          });
+          if (kept.length === 0) {
+            table.delete(key);
+          } else {
+            table.set(key, kept);
+          }
         }
       }
       if (removed > 0) {
@@ -219,8 +457,9 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
 /** 进程级槽位注册表（渲染层单例） */
 export const pluginSlotRegistry = createPluginSlotRegistry();
 
-/** 宿主内置槽位 id（插件清单声明 client.slots 时按此校验；shell.overlay 沿用 dsh 命名收编） */
+/** 宿主内置槽位 id（插件清单声明 client.slots 时按此校验；官方词汇与宿主命名混编） */
 export const HOST_SLOT_IDS: readonly string[] = [
+  // ── 既有 13 槽（第一轮起） ──
   'chat.composer.above',
   'chat.composer.actions',
   'chat.model.option.label',
@@ -234,7 +473,79 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'settings.plugins.tab',
   'shell.quotaNotice',
   'shell.overlay',
+  // ── 第四轮 P1 收编：会话内容面（官方 ui-chat / ui-conversation 同名直达） ──
+  // info conversation.chat.turnTail / assistant-actions 走映射表到 chat.message.after，
+  //      不进宿主词表同名直达（既有两条映射语义保持不变）
+  'conversation.chat.flow',
+  'conversation.chat.node',
+  'conversation.chat.user.before',
+  'conversation.chat.aside',
+  'conversation.chat.text-interaction',
+  'conversation.chat.commandview',
+  'conversation.chat.message.images',
+  'conversation.chat.user.images',
+  'conversation.approval.card',
+  'conversation.approval.detail',
+  'conversation.plan-review.actions',
+  'conversation.session.panel.section',
+  'conversation.session.panel.indicator',
+  'conversation.trajectory.images',
+  // ── 输入面余量 ──
+  'conversation.input.overlay',
+  'conversation.input.attachments',
+  'conversation.input.plan',
+  'conversation.input.permission',
+  'conversation.input.activity',
+  'conversation.input.placeholder',
+  // ── 头部/hero 余量 ──
+  'conversation.session.header',
+  'conversation.session.header.leading',
+  'conversation.session.header.actions',
+  'conversation.session.header.lineage',
+  'conversation.session.header.views.actions',
+  'conversation.hero.workspace',
+  'conversation.hero.frame',
+  'conversation.hero.brand.mark',
+  'conversation.hero.agentPreset',
+  'conversation.hero.options',
+  // ── 侧栏余量 ──
+  'sidebar.workspaces',
+  'sidebar.footer.action',
+  'sidebar.chat.conversation',
+  // ── 设置面（官方 dsh-client-ui-settings 契约；settings.section/section.icon 走映射表
+  //      到宿主插件分区面，不进宿主词表同名直达——既有两条映射语义保持不变） ──
+  'settings.notice',
+  'settings.trigger',
+  'settings.header',
+  'settings.action',
+  'settings.close',
+  'settings.onboarding',
+  'settings.general.group',
+  'settings.general.item',
+  'settings.general.group.display.item',
+  'settings.general.group.interaction.item',
+  'settings.general.group.notifications.item',
+  'settings.general.group.data.item',
+  'settings.general.group.updates.item',
+  // ── 插件页余量（官方 plugin-manager 契约） ──
+  'plugins.add.actions',
+  'plugins.item',
+  'plugins.bundle.activation',
+  'plugins.detail.badge',
+  'plugins.detail.section',
+  // ── 工具/杂项面（tool.call.toolview 走映射表到 chat.message.after，不进词表） ──
+  'tool.call.images',
+  'tool.view.cordis',
+  'contextMenu.icon',
+  'contextMenu.content',
+  'deliverables.file.actions',
 ];
+
+/** Factory 宿主承认名（官方 Factory 体系首例 + 宿主扩展点） */
+export const HOST_FACTORY_IDS: readonly string[] = ['settings.section.view'];
+
+/** 需要会话标准套件注入的槽位前缀（官方 session/session-maybe scope 的宿主判定面） */
+const SESSION_SCOPED_SLOT_PREFIXES: readonly string[] = ['conversation.', 'chat.', 'shell.quotaNotice'];
 
 /** 设置分区打开请求事件（官方 sidebar.settings store seat openSection 的宿主事件桥） */
 export const PLUGIN_SETTINGS_OPEN_EVENT = 'yuna:plugin-settings-open';
@@ -243,6 +554,16 @@ export const PLUGIN_SETTINGS_OPEN_EVENT = 'yuna:plugin-settings-open';
 export interface PluginSettingsOpenDetail {
   /** 官方分区 id（插件 settings.section/icon 注册的 id，通常为包名） */
   sectionId: string;
+}
+
+/**
+ * 判定槽位是否需要会话标准套件（官方 session scope 宿主判定面）
+ *
+ * @param slotId 槽位 id
+ * @returns 是否会话作用域
+ */
+export function isSessionScopedSlot(slotId: string): boolean {
+  return SESSION_SCOPED_SLOT_PREFIXES.some((prefix) => slotId.startsWith(prefix));
 }
 
 /**

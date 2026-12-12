@@ -11,6 +11,9 @@
  *   - slots 只保留非空字符串，去重；空数组视为「不限制槽位」由注册期校验
  *   - 无 client 段或 entry 非法时返回 null（纯后端插件不参与 UI 挂载）
  */
+import { statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
 
 /** 客户端声明（归一后） */
 export interface PluginClientDeclaration {
@@ -18,6 +21,22 @@ export interface PluginClientDeclaration {
   entry: string;
   /** 声明要挂载的槽位 id（可能为空数组） */
   slots: string[];
+  /**
+   * 官方 dsh.client.inject 包名依赖边（官方 dsh-package-manifest：informational
+   * package-name dependencies，NOT Cordis service injection）。宿主消费语义：
+   * 渲染层按此把官方 client 模块排入共享依赖表（到达顺序），模块图求值前可见
+   */
+  inject?: string[];
+  /** 官方 dsh.client.external：精确模块表请求（含 <pkg>/client 子路径） */
+  external?: string[];
+  /** 官方 dsh.client.immediately：一阶段预取（bundle 引导层） */
+  immediately?: boolean;
+  /**
+   * 官方 dsh.client.isolation（ClientIsolation）：'script' | 'style' | 'scriptandstyle'
+   * style 域 → 渲染层对该 bundle 的样式注入加 scoped 隔离；script 域宿主以告警降级
+   * （渲染层无独立 JS Realm，主页面求值是既有安全边界）
+   */
+  isolation?: 'script' | 'style' | 'scriptandstyle';
 }
 
 /**
@@ -75,11 +94,83 @@ export function parsePluginClientDeclaration(raw: unknown): PluginClientDeclarat
     seen.add(slotId);
     slots.push(slotId);
   }
-  return { entry, slots };
+  // info 官方 dsh.client 四字段（inject/external/immediately）：字符串数组归一去重
+  const inject = normalizeStringList(record.inject);
+  const external = normalizeStringList(record.external);
+  const immediately = record.immediately === true;
+  // info 官方 dsh.client.isolation（U-isolation）：合法枚举才透传，非法值丢弃不抛错
+  const isolationRaw = record.isolation;
+  const isolationValid =
+    isolationRaw === 'script' || isolationRaw === 'style' || isolationRaw === 'scriptandstyle';
+  return {
+    entry,
+    slots,
+    ...(inject.length > 0 ? { inject } : {}),
+    ...(external.length > 0 ? { external } : {}),
+    ...(immediately ? { immediately } : {}),
+    ...(isolationValid ? { isolation: isolationRaw as PluginClientDeclaration['isolation'] } : {}),
+  };
+}
+
+/**
+ * 归一字符串数组字段（官方 dsh.client.inject/external 契约面）
+ *
+ * @param raw 原始值
+ * @returns 非空字符串去重清单
+ */
+function normalizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      continue;
+    }
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/**
+ * 计算插件工件内容修订号（官方 artifactRevision 语义）
+ *
+ * 官方 dsh-client-modules 的 rev = framedHash('plugin-artifact',
+ * [mtimeMs, ctimeMs, size])：sha1 按域分隔后截 12 位 hex。宿主对齐同一三元组
+ * 口径，文件任何可执行变化（内容/重建/大小）都会翻新 rev，驱动渲染层缓存失效。
+ *
+ * @param filePath 入口文件绝对路径
+ * @returns 12 位 hex 修订号；stat 失败为 undefined（URL 回退恒定键）
+ */
+export function computePluginArtifactRev(filePath: string): string | undefined {
+  try {
+    const stat = statSync(filePath);
+    const hash = createHash('sha1');
+    hash.update('plugin-artifact');
+    hash.update('\0');
+    const parts = [String(stat.mtimeMs), String(stat.ctimeMs), String(stat.size)];
+    for (const part of parts) {
+      hash.update(`${String(Buffer.byteLength(part))}:`);
+      hash.update(part);
+    }
+    return hash.digest('hex').slice(0, 12);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
  * 构造插件客户端源码分发地址
+ *
+ * rev 参数对齐官方 artifactRevision（mtime+ctime+size 的 sha1 截 12 hex，U6 全套）：
+ * 文件更新后 URL 变化，渲染层模块缓存按 URL 键自然失效（Blob 重求值），无需手动
+ * 清缓存；stat 失败（极端竞态）时省略 rev，回退恒定 URL（缓存命中语义不变）。
  *
  * @param params 基址、安装目录、入口与调用窗口 id
  * @returns http(s) 源码地址；参数不合法为 null
@@ -102,10 +193,13 @@ export function buildPluginClientEntryUrl(params: {
   if (!entry) {
     return null;
   }
+  // info rev = 官方 artifactRevision 等价（mtime+ctime+size sha1 截 12 hex；U6 全套）
+  const rev = computePluginArtifactRev(path.join(params.installDir, entry));
   const query = new URLSearchParams({
     installDir: params.installDir,
     path: entry,
     ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
+    ...(rev ? { rev } : {}),
   });
   return `${base}/ide/plugin/file?${query.toString()}`;
 }

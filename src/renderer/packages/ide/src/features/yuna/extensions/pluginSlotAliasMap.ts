@@ -162,6 +162,19 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'settings.launcher.notifications',
   'settings.models.*',
   'settings.remoteConnection.*',
+  // info 第四轮 P1 补全：官方 settings shell 完整契约面（dsh-client-ui-settings slots.d.ts）
+  'settings.notice',
+  'settings.trigger',
+  'settings.header',
+  'settings.action',
+  'settings.close',
+  'settings.onboarding',
+  'settings.general.item',
+  'settings.general.group.display.item',
+  'settings.general.group.interaction.item',
+  'settings.general.group.notifications.item',
+  'settings.general.group.data.item',
+  'settings.general.group.updates.item',
   // 插件管理面
   'plugins.tab',
   'plugins.add.actions',
@@ -169,6 +182,10 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'plugins.bundle.config',
   'plugins.row.config',
   'plugins.bundle.activation',
+  // info 第四轮 P1 补全：插件详情徽标与分区（官方 plugin-manager slot-contract）
+  'plugins.detail.actions',
+  'plugins.detail.badge',
+  'plugins.detail.section',
   // 其他面
   'tool.call.toolview',
   'tool.call.images',
@@ -185,6 +202,24 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'sidebar.chat.conversation',
 ];
 
+/** 官方通配词汇前缀（词表中 `prefix.*` 形态的展开面：同名直达宿主，其余丢弃） */
+const OFFICIAL_WILDCARD_PREFIXES: readonly string[] = [
+  'sidebar.brand.',
+  'sidebar.panel.',
+  'settings.models.',
+  'settings.remoteConnection.',
+];
+
+/**
+ * 判断官方名是否命中通配词汇（`prefix.*` 语义：前缀相同即映射为宿主同名）
+ *
+ * @param slotId 官方槽位名
+ * @returns 是否命中通配词
+ */
+function matchesWildcard(slotId: string): boolean {
+  return OFFICIAL_WILDCARD_PREFIXES.some((prefix) => slotId.startsWith(prefix));
+}
+
 /**
  * 映射插件声明的槽位名到宿主槽位名
  *
@@ -199,15 +234,25 @@ export function mapPluginSlotId(slotId: string): string | null {
   if (hostSlotIds.has(trimmed)) {
     return trimmed;
   }
-  return OFFICIAL_SLOT_TO_HOST[trimmed] ?? null;
+  const mapped = OFFICIAL_SLOT_TO_HOST[trimmed];
+  if (mapped) {
+    return mapped;
+  }
+  // info 通配词汇（`prefix.*`）：命中前缀的官方名按宿主同名直达（第四轮 P1 收编）
+  if (matchesWildcard(trimmed)) {
+    return trimmed;
+  }
+  return null;
 }
 
 /**
- * 读取宿主未保持一致的官方槽位词汇（官方词表 − 已映射集）
+ * 读取宿主未保持一致的官方槽位词汇（官方词表 − 已映射集 − 通配面）
  *
  * @returns 未保持一致官方名数组（词表口径稳定，不随单个插件变化）
  */
 export function listUnmappedOfficialSlotIds(): string[] {
   const mapped = new Set(Object.keys(OFFICIAL_SLOT_TO_HOST));
-  return OFFICIAL_SLOT_VOCABULARY.filter((name) => !hostSlotIds.has(name) && !mapped.has(name));
+  return OFFICIAL_SLOT_VOCABULARY.filter(
+    (name) => !hostSlotIds.has(name) && !mapped.has(name) && !matchesWildcard(name),
+  );
 }

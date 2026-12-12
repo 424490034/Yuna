@@ -73,6 +73,36 @@ describe('mapPluginSlotId', () => {
   it('首尾空白被归一后映射', () => {
     expect(mapPluginSlotId(' settings.section ')).toBe('settings.plugins.detail');
   });
+
+  it('第四轮 P1：官方新词汇同名直达宿主词表', () => {
+    // info 会话内容面/输入面/头部/侧栏/设置/插件页官方词汇收编（同名直达）
+    expect(mapPluginSlotId('conversation.chat.flow')).toBe('conversation.chat.flow');
+    expect(mapPluginSlotId('conversation.chat.node')).toBe('conversation.chat.node');
+    expect(mapPluginSlotId('conversation.chat.user.before')).toBe('conversation.chat.user.before');
+    expect(mapPluginSlotId('conversation.input.attachments')).toBe('conversation.input.attachments');
+    expect(mapPluginSlotId('conversation.input.placeholder')).toBe('conversation.input.placeholder');
+    expect(mapPluginSlotId('conversation.approval.card')).toBe('conversation.approval.card');
+    expect(mapPluginSlotId('conversation.session.header.leading')).toBe('conversation.session.header.leading');
+    expect(mapPluginSlotId('conversation.hero.workspace')).toBe('conversation.hero.workspace');
+    expect(mapPluginSlotId('sidebar.workspaces')).toBe('sidebar.workspaces');
+    expect(mapPluginSlotId('sidebar.footer.action')).toBe('sidebar.footer.action');
+    expect(mapPluginSlotId('settings.notice')).toBe('settings.notice');
+    expect(mapPluginSlotId('settings.general.group.display.item')).toBe('settings.general.group.display.item');
+    expect(mapPluginSlotId('plugins.add.actions')).toBe('plugins.add.actions');
+    expect(mapPluginSlotId('plugins.item')).toBe('plugins.item');
+    expect(mapPluginSlotId('plugins.detail.badge')).toBe('plugins.detail.badge');
+    expect(mapPluginSlotId('tool.call.images')).toBe('tool.call.images');
+    expect(mapPluginSlotId('deliverables.file.actions')).toBe('deliverables.file.actions');
+  });
+
+  it('第四轮 P1：通配词汇前缀命中即宿主同名直达', () => {
+    expect(mapPluginSlotId('sidebar.brand.logo')).toBe('sidebar.brand.logo');
+    expect(mapPluginSlotId('sidebar.panel.notes')).toBe('sidebar.panel.notes');
+    expect(mapPluginSlotId('settings.models.temperature')).toBe('settings.models.temperature');
+    expect(mapPluginSlotId('settings.remoteConnection.endpoints')).toBe('settings.remoteConnection.endpoints');
+    // info 通配词表外的前缀不命中
+    expect(mapPluginSlotId('sidebar.otherthing')).toBeNull();
+  });
 });
 
 describe('listUnmappedOfficialSlotIds', () => {
@@ -81,6 +111,10 @@ describe('listUnmappedOfficialSlotIds', () => {
     // info 官方词汇表体量大，宿主只保持一致语义对应面；未保持一致面在此可查（数据演进，非常量断言）
     expect(unmapped).not.toContain('settings.section');
     expect(unmapped).not.toContain('shell.overlay');
+    // info 第四轮 P1：收编词汇不再出现在未映射清单；通配面同样豁免
+    expect(unmapped).not.toContain('conversation.chat.flow');
+    expect(unmapped).not.toContain('settings.notice');
+    expect(unmapped).not.toContain('sidebar.brand.*');
     expect(unmapped.length).toBeGreaterThan(0);
   });
 });

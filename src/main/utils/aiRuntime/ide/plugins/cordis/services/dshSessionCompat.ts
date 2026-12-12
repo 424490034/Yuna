@@ -217,6 +217,59 @@ export interface DshAgentSessionFacade extends DshSessionCompat {
    * @returns 完成信号
    */
   flush: () => Promise<void>;
+  /**
+   * 会话事件溯源面（官方 session.surface.nodes 只读视图）
+   *
+   * dsh-agent-instructions 等官方行包在 pre-step 回读 surface.nodes 找 baseline
+   * source（index.js:1274）；宿主会话非事件日志模型，恒为空数组（缺字段即 TypeError）
+   */
+  surface: { nodes: readonly number[] };
+  /**
+   * 会话事件读取（官方 eventAt(seq) 消费面）
+   *
+   * surface.nodes 为空时不会被调用；保面防其它官方行包按 seq 回读
+   *
+   * @param _seq 事件序号
+   * @returns undefined（宿主无事件日志）
+   */
+  eventAt: (_seq: number) => undefined;
+}
+
+/**
+ * 代理收件箱最小契约面（官方 agent.inbox；ReactLoopInbox 全方法面）
+ *
+ * 10 个官方行包消费（agent-instructions/cua/goal-round-driver/schedule/subagent/
+ * timeline/api-session-controller/tool-jobs/tool-subagent-control/user-questions）。
+ * 宿主投递语义走 followup/steer 通道，两条队列恒为空数组——官方行包在空队列下的
+ * 路径全部安全（filter 空转 / hasPending false / claim 空批 / compose 快速返回）。
+ */
+export interface DshAgentInboxFacade {
+  /** 下一步投递队列（官方 queues["next-step"]；恒为空） */
+  nextStep: readonly never[];
+  /** 下轮投递队列（官方 queues["next-turn"]；恒为空） */
+  readonly nextTurn: readonly never[];
+  /** 是否有待处理输入（空队列恒 false；goal-round-driver 空转判定用） */
+  readonly hasPending: boolean;
+  /** 按 id 移除（空队列无操作） */
+  remove: (_messageId: string) => void;
+  /** 前插一条队列消息（空实现防插件写丢失） */
+  prepend: (_target: string, _message: unknown) => void;
+  /** 追加一条队列消息（同上） */
+  append: (_target: string, _message: unknown) => void;
+  /** 按 id 替换消息（同上） */
+  replace: (_messageId: string, _newMessage: unknown) => void;
+  /** 区间删插（同上） */
+  splice: (_target: string, _start: number, _deleteCount: number, ..._inserted: unknown[]) => void;
+  /** 按 id 定位（空队列恒 -1，官方 locate 消费面） */
+  locate: (_messageId: string) => number;
+  /** 认领下一批输入（空队列返回空批） */
+  claim: (_target?: string, _turn?: unknown) => { readonly items: readonly never[] };
+  /** 归还未消费的认领批（空实现） */
+  returnClaims: () => void;
+  /** 恢复被中断轮次认领的输入（空实现） */
+  restoreInterrupted: () => void;
+  /** 丢弃当前认领批（空实现） */
+  clear: () => void;
 }
 
 /** 稳定代理门面（同一 threadId 复用同一对象） */
@@ -225,6 +278,8 @@ export interface DshAgentFacade extends Record<string, unknown> {
   id: string;
   /** 会话兼容面 */
   session: DshAgentSessionFacade;
+  /** 收件箱兼容面（官方 agent.inbox；缺失时 dsh-agent-instructions pre-step 直接 TypeError） */
+  inbox: DshAgentInboxFacade;
   /**
    * 投递一条消息到下一轮
    *
@@ -336,6 +391,35 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
       requestHeader: (): undefined => undefined,
       // info 插件落盘刷新：宿主会话不是事件日志模型，按空操作完成
       flush: (): Promise<void> => Promise.resolve(),
+      // info 官方 session.surface.nodes 只读视图（dsh-agent-instructions pre-step 回读
+      //      baseline source，缺失字段即 TypeError 带崩整轮）；宿主无事件日志，恒为空数组
+      surface: { nodes: [] },
+      // info 官方 eventAt(seq)：surface.nodes 为空时不会被调用，保面防其它行包按 seq 回读
+      eventAt: (_seq: number): undefined => undefined,
+    },
+    // info 官方 agent.inbox 全契约面（ReactLoopInbox 语义；dsh-agent-instructions 在
+    //      pre-step 消费 inbox.nextStep/remove/prepend/replace，缺失即 TypeError 带崩整轮——
+    //      用户打包版实测：每步 pre-step 抛 undefined.nextStep，模型请求从未发出）。
+    //      宿主投递语义走 followup/steer 通道，两条队列恒为空队列（官方语义：
+    //      nextStep 为空 → compose 快速返回 undefined → syncInbox 无操作）。
+    inbox: {
+      nextStep: [],
+      get nextTurn(): readonly never[] {
+        return [];
+      },
+      get hasPending(): boolean {
+        return false;
+      },
+      remove: (_messageId: string): void => undefined,
+      prepend: (_target: string, _message: unknown): void => undefined,
+      append: (_target: string, _message: unknown): void => undefined,
+      replace: (_messageId: string, _newMessage: unknown): void => undefined,
+      splice: (_target: string, _start: number, _deleteCount: number, ..._inserted: unknown[]): void => undefined,
+      locate: (_messageId: string): number => -1,
+      claim: (): { items: readonly never[] } => ({ items: [] }),
+      returnClaims: (): void => undefined,
+      restoreInterrupted: (): void => undefined,
+      clear: (): void => undefined,
     },
     // info 编程发消息：followup（下一轮）/ steer（下一步并唤醒）/ inject（仅上下文）
     followup: (message: { text?: unknown } | string): void => {

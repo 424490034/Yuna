@@ -4,6 +4,9 @@
 /**
  * pluginClientManifestCore 用例：client 段解析、路径安全、源码地址构造。
  */
+import os from 'os';
+import path from 'path';
+import fs from 'fs';
 import {
   buildPluginClientEntryUrl,
   parsePluginClientDeclaration,
@@ -69,5 +72,63 @@ describe('buildPluginClientEntryUrl', () => {
     expect(
       buildPluginClientEntryUrl({ baseUrl: 'http://127.0.0.1:1', installDir: '/p', entry: '  ' }),
     ).toBeNull();
+  });
+
+  // ── 第四轮 P2：U7 四字段 + U6-lite rev ──
+
+  it('dsh.client 四字段归一：inject/external 去重去空白，immediately 布尔', () => {
+    expect(
+      parsePluginClientDeclaration({
+        entry: 'lib/client.js',
+        slots: [],
+        inject: ['@deepseek-ai/dsh-client-ui-slots', ' @deepseek-ai/dsh-client-ui-slots ', '', 42],
+        external: ['@deepseek-ai/dsh-client-locale/client'],
+        immediately: true,
+      }),
+    ).toEqual({
+      entry: 'lib/client.js',
+      slots: [],
+      inject: ['@deepseek-ai/dsh-client-ui-slots'],
+      external: ['@deepseek-ai/dsh-client-locale/client'],
+      immediately: true,
+    });
+  });
+
+  it('四字段缺省时不出现在声明里', () => {
+    const declaration = parsePluginClientDeclaration({ entry: 'lib/client.js' });
+    expect(declaration).toEqual({ entry: 'lib/client.js', slots: [] });
+    expect(declaration?.inject).toBeUndefined();
+    expect(declaration?.external).toBeUndefined();
+    expect(declaration?.immediately).toBeUndefined();
+  });
+
+  it('入口文件存在时 URL 带 rev=artifactRevision（12 位 hex），不存在时省略', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-client-url-'));
+    const entryPath = path.join(dir, 'client.js');
+    fs.writeFileSync(entryPath, '// demo');
+    const url = buildPluginClientEntryUrl({
+      baseUrl: 'http://127.0.0.1:14520',
+      installDir: dir,
+      entry: 'client.js',
+    });
+    // info U6 全套：rev = mtime+ctime+size 三元组 framedHash（官方 artifactRevision 口径）
+    expect(url).toMatch(/rev=[0-9a-f]{12}$/);
+    // info 不存在的文件 stat 失败省略 rev，回退恒定 URL
+    const missing = buildPluginClientEntryUrl({
+      baseUrl: 'http://127.0.0.1:14520',
+      installDir: dir,
+      entry: 'missing.js',
+    });
+    expect(missing).not.toContain('rev=');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('isolation 声明解析：合法枚举透传，非法值丢弃', () => {
+    expect(parsePluginClientDeclaration({ entry: 'lib/client.js', isolation: 'style' })?.isolation).toBe('style');
+    expect(
+      parsePluginClientDeclaration({ entry: 'lib/client.js', isolation: 'scriptandstyle' })?.isolation,
+    ).toBe('scriptandstyle');
+    expect(parsePluginClientDeclaration({ entry: 'lib/client.js', isolation: 'bogus' })?.isolation).toBeUndefined();
+    expect(parsePluginClientDeclaration({ entry: 'lib/client.js' })?.isolation).toBeUndefined();
   });
 });

@@ -23,10 +23,44 @@ import * as dshClientStoreModule from './dshClientStoreBridge';
 
 /** DSH bundle 的 load 参数形态 */
 interface DshModuleLoadSpec {
-  /** 模块 id（bundle 自报） */
+  /** 模块 id（bundle 自报；chunk 注册时为所属包 id） */
   id: string;
+  /** 包内 chunk 文件名（官方 `client.<name>.js`；缺省为入口注册） */
+  chunk?: string;
+  /** chunk 依赖的兄弟 chunk（官方 deps：`./client.<name>.js` 相对形态） */
+  deps?: string[];
   /** CJS 风格工厂：返回模块导出 */
   factory: (require: (moduleId: string) => unknown) => unknown;
+  /** 延迟元数据工厂（官方 meta：stylesheets 等，求值不触发） */
+  meta?: () => {
+    /** 样式表（路径 → text() 延迟产出；官方 ClientModuleMeta.stylesheets 形态） */
+    stylesheets?: Record<string, { text: (context: { asset: (reference: string) => string }) => string }>;
+  };
+}
+
+/** 官方 CLIENT_CHUNK_FILE：包内 chunk 文件名正则（与官方逐字对齐） */
+const CLIENT_CHUNK_FILE = /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/;
+
+/** chunk 注册键（官方 chunkId：`<ownerId>/<fileName>`） */
+function chunkIdOf(ownerId: string, fileName: string): string {
+  return `${ownerId}/${fileName}`;
+}
+
+/**
+ * 归一 chunk deps 描述（官方 chunkFilesOf：`./client.<name>.js` → 文件名）
+ *
+ * @param specifiers deps 原始描述
+ * @param subject 诊断前缀（注册键）
+ * @returns chunk 文件名清单
+ */
+function chunkFilesOf(specifiers: readonly string[], subject: string): string[] {
+  return specifiers.map((specifier) => {
+    const fileName = specifier.slice(2);
+    if (!specifier.startsWith('./') || !CLIENT_CHUNK_FILE.test(fileName)) {
+      throw new Error(`invalid chunk dependency ${JSON.stringify(specifier)} of "${subject}"`);
+    }
+    return fileName;
+  });
 }
 
 /** DSH 模块壳形态（window.__ModuleLoader__） */
@@ -53,11 +87,24 @@ declare global {
 /** 已求值的插件客户端模块（id → 导出；求值期间预置部分导出 holder 作循环依赖引用） */
 const dshModules = new Map<string, unknown>();
 
-/** 待求值的模块图（id → factory，注册顺序保持） */
-const pendingFactories = new Map<string, DshModuleLoadSpec['factory']>();
+/** 待求值的模块图条目（注册键 → factory + 所属包 id + meta） */
+interface PendingFactoryEntry {
+  /** CJS 风格工厂 */
+  factory: DshModuleLoadSpec['factory'];
+  /** 所属包 id（chunk 键为 `<ownerId>/<fileName>`；入口注册与 ownerId 同名） */
+  ownerId: string;
+  /** 延迟元数据工厂（stylesheets；求值不触发，样式收集时调用） */
+  meta?: DshModuleLoadSpec['meta'];
+}
 
-/** 宿主共享依赖 require 表 */
-const sharedModules: Readonly<Record<string, unknown>> = {
+/** 待求值的模块图（注册键 → 条目，注册顺序保持） */
+const pendingFactories = new Map<string, PendingFactoryEntry>();
+
+/** 已求值模块的延迟元数据（注册键 → meta 工厂；样式收集面） */
+const moduleMetaFactories = new Map<string, NonNullable<DshModuleLoadSpec['meta']>>();
+
+/** 宿主共享依赖 require 表（声明面固定 + 插件 inject 占位运行期扩充） */
+const sharedModules: Record<string, unknown> = {
   react: React,
   'react/jsx-runtime': { jsx, jsxs, Fragment },
   'react-dom': ReactDOM,
@@ -80,19 +127,113 @@ const dshRequire = (moduleId: string): unknown => {
   if (Object.prototype.hasOwnProperty.call(sharedModules, moduleId)) {
     return sharedModules[moduleId];
   }
+  // info 官方 external 允许 <pkg>/client 子路径请求（U7）：共享表按裸名登记时子路径归一重查
+  if (moduleId.endsWith('/client')) {
+    const bare = moduleId.slice(0, -'/client'.length);
+    if (Object.prototype.hasOwnProperty.call(sharedModules, bare)) {
+      return sharedModules[bare];
+    }
+  }
   if (dshModules.has(moduleId)) {
     return dshModules.get(moduleId);
   }
-  const factory = pendingFactories.get(moduleId);
-  if (factory) {
-    evaluateModule(moduleId, factory);
+  const pending = pendingFactories.get(moduleId);
+  if (pending) {
+    evaluateModule(moduleId, pending);
     return dshModules.get(moduleId);
   }
   throw new Error(`dsh-module-not-found: ${moduleId}`);
 };
 
+/**
+ * 构造绑定所属包的 require（官方 makeRequire 语义，U6 全套 chunk + U-assets 面）：
+ * `./client.<name>.js` 相对请求解析到所属包的 chunk 注册键；`require.asset`
+ * 把包内资产引用翻译成宿主资产分发 URL（官方 resolveAsset 同构）
+ *
+ * @param ownerId 工厂所属包 id（chunk 归属）
+ * @returns CJS 风格 require（附 asset）
+ */
+function makeDshRequire(ownerId: string): ((moduleId: string) => unknown) & {
+  /** 包资产引用解析（官方 require.asset：引用 → 可加载 URL） */
+  asset: (reference: string) => string;
+} {
+  const requireFn = (moduleId: string): unknown => {
+    // info 官方 requireChunk：`./` 前缀 + 合法 chunk 文件名 → 包内 chunk 注册键
+    if (moduleId.startsWith('./')) {
+      const fileName = moduleId.slice(2);
+      if (CLIENT_CHUNK_FILE.test(fileName)) {
+        const chunkKey = chunkIdOf(ownerId, fileName);
+        if (dshModules.has(chunkKey)) {
+          return dshModules.get(chunkKey);
+        }
+        const chunkFactory = pendingFactories.get(chunkKey);
+        if (chunkFactory) {
+          evaluateModule(chunkKey, chunkFactory);
+          return dshModules.get(chunkKey);
+        }
+        throw new Error(`"${ownerId}" required chunk ${fileName} before it was registered`);
+      }
+    }
+    return dshRequire(moduleId);
+  };
+  requireFn.asset = (reference: string): string => resolveDshAssetReference(ownerId, reference);
+  return requireFn;
+}
+
+/** 包资产解析上下文（ownerId → installDir；激活链注入） */
+const assetContextByOwner = new Map<string, { installDir: string; baseUrl: string }>();
+
+/**
+ * 注入包资产解析上下文（激活链在求值前调用；重复注入覆盖）
+ *
+ * @param ownerId 包 id（贡献键）
+ * @param context 安装目录与 nodeServer API 基址
+ */
+export function setDshAssetContext(
+  ownerId: string,
+  context: { installDir: string; baseUrl: string },
+): void {
+  assetContextByOwner.set(ownerId.trim(), { ...context });
+}
+
+/**
+ * 清空资产解析上下文（测试用）
+ */
+export function resetDshAssetContextsForTest(): void {
+  assetContextByOwner.clear();
+}
+
+/**
+ * 解析包资产引用为宿主分发 URL（官方 resolveAsset 同构，U-assets）
+ *
+ * 官方引用形态 `plugins/<pkg>/assets/<path>`；宿主接受任意包内相对路径引用，
+ * 经 assetContext 回查 installDir 后拼 nodeServer 查询 URL。无上下文（未注入
+ * 或非包资产引用如 http 绝对地址）时恒等返回——保持可选资产的无害降级。
+ *
+ * @param ownerId 包 id
+ * @param reference 资产引用（包内相对路径或绝对 URL）
+ * @returns 可加载 URL
+ */
+function resolveDshAssetReference(ownerId: string, reference: string): string {
+  if (typeof reference !== 'string' || reference.trim().length === 0) {
+    return reference;
+  }
+  // info 绝对 URL/数据引用不经宿主分发（官方 resolveAsset 默认直返同语义）
+  if (/^(?:[a-zA-Z][a-zA-Z\d+.-]*:|\/\/|\/)/.test(reference.trim())) {
+    return reference;
+  }
+  const context = assetContextByOwner.get(ownerId);
+  if (!context) {
+    // info 无上下文回退恒等返回：资产解析是可选能力，缺注入不阻断求值
+    return reference;
+  }
+  const assetPath = reference.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  const query = new URLSearchParams({ installDir: context.installDir, path: assetPath });
+  return `${context.baseUrl.replace(/\/+$/, '')}/ide/plugin/asset?${query.toString()}`;
+}
+
 /** 求值单个模块（CJS 循环依赖语义：求值前预置部分导出 holder，进行中的 require 返回同一引用） */
-function evaluateModule(id: string, factory: DshModuleLoadSpec['factory']): void {
+function evaluateModule(id: string, entry: PendingFactoryEntry): void {
   if (dshModules.has(id)) {
     return;
   }
@@ -100,11 +241,16 @@ function evaluateModule(id: string, factory: DshModuleLoadSpec['factory']): void
   const holder: Record<string, unknown> = {};
   dshModules.set(id, holder);
   try {
-    const exports = factory(dshRequire);
+    // info 工厂 require 绑定所属包 id（非注册键）：chunk 内 `./` 请求同样归到包面
+    const exports = entry.factory(makeDshRequire(entry.ownerId));
     if (exports !== null && typeof exports === 'object') {
       Object.assign(holder, exports);
     } else if (exports !== undefined) {
       holder.default = exports;
+    }
+    // info 延迟元数据登记（stylesheets 收集面；求值不触发 meta 本体）
+    if (entry.meta) {
+      moduleMetaFactories.set(id, entry.meta);
     }
   } catch (error) {
     // info 求值失败：撤回 holder（激活层差集自然跳过该模块），错误上抛给图求值统计
@@ -162,10 +308,47 @@ export function installDshModuleLoader(): void {
         // info 非法 load 调用直接抛错：插件缺陷应显式暴露而非静默吞掉
         throw new Error('dsh-module-load-invalid');
       }
-      pendingFactories.set(id, spec.factory);
+      // info 官方 chunk 注册语义（U6 全套）：chunk 键 = <ownerId>/<fileName>；
+      //      deps 必须是合法 chunk 相对描述，先于注册校验（官方同序）
+      const meta = typeof spec.meta === 'function' ? spec.meta : undefined;
+      if (spec.chunk !== undefined) {
+        if (typeof spec.chunk !== 'string' || !CLIENT_CHUNK_FILE.test(spec.chunk)) {
+          throw new Error(`invalid package-local chunk ${JSON.stringify(spec.chunk)}`);
+        }
+        if (Array.isArray(spec.deps)) {
+          chunkFilesOf(spec.deps.map(String), chunkIdOf(id, spec.chunk));
+        }
+        pendingFactories.set(chunkIdOf(id, spec.chunk), { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
+      } else {
+        pendingFactories.set(id, { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
+      }
       notifyGraphChanged();
     },
   };
+}
+
+/**
+ * 按插件声明注册官方 client 模块占位（U7：dsh.client.inject/external 消费）
+ *
+ * 官方契约：dsh.client.inject 是包名依赖边（informational package-name dependencies），
+ * external 是精确模块表请求（可含 <pkg>/client 子路径）。宿主按声明把官方模块排入
+ * 共享依赖表：已有宿主等价实现的直取（primitives/store），其余注册空占位——bundle
+ * 的 require 不再因「声明的官方模块」抛 dsh-module-not-found（未声明的仍抛，保持诊断面）。
+ *
+ * @param packageNames 包名清单（裸名或 <pkg>/client 子路径）
+ */
+export function registerDshPlaceholderModules(packageNames: readonly string[]): void {
+  for (const raw of packageNames) {
+    if (typeof raw !== 'string') {
+      continue;
+    }
+    // info 裸名与 <pkg>/client 子路径两种形态都归一到裸名键
+    const name = raw.trim().replace(/\/client$/, '');
+    if (!name || sharedModules[name] !== undefined) {
+      continue;
+    }
+    sharedModules[name] = {};
+  }
 }
 
 /**
@@ -177,10 +360,10 @@ export function installDshModuleLoader(): void {
  */
 export function evaluateDshModuleGraph(): Array<{ id: string; reason: string }> {
   const failures: Array<{ id: string; reason: string }> = [];
-  for (const [id, factory] of [...pendingFactories.entries()]) {
+  for (const [id, entry] of [...pendingFactories.entries()]) {
     pendingFactories.delete(id);
     try {
-      evaluateModule(id, factory);
+      evaluateModule(id, entry);
     } catch (error) {
       // info 单模块失败不阻断其余模块（缺依赖等插件缺陷，激活层按差集跳过）
       failures.push({ id, reason: error instanceof Error ? error.message : String(error) });
@@ -222,5 +405,55 @@ export function listPendingDshModuleIds(): string[] {
 export function resetDshModulesForTest(): void {
   dshModules.clear();
   pendingFactories.clear();
+  moduleMetaFactories.clear();
   notifyGraphChanged();
+}
+
+/** 已求值模块的样式表条目（官方 DocumentStyles.collectStyles 消费面） */
+export interface DshModuleStylesheet {
+  /** 模块注册键（ownerId 同包面） */
+  ownerId: string;
+  /** 样式表路径（包内相对路径） */
+  path: string;
+  /** CSS 文本（meta.stylesheets[path].text() 产出） */
+  css: string;
+}
+
+/**
+ * 收集全部已求值模块的样式表（官方 DocumentStyles.collectStyles 等价）
+ *
+ * meta.stylesheets 的 text() 在此处才求值（官方同序：collect 而非求值期）；
+ * 单条失败仅告警跳过，不阻断其余样式（官方 console.error 同语义）。
+ *
+ * @returns 样式表条目清单（按求值顺序）
+ */
+export function collectDshModuleStylesheets(): DshModuleStylesheet[] {
+  const out: DshModuleStylesheet[] = [];
+  for (const [id, metaFactory] of moduleMetaFactories) {
+    let meta: { stylesheets?: Record<string, { text: (context: { asset: (reference: string) => string }) => string }> };
+    try {
+      meta = metaFactory();
+    } catch (error) {
+      console.warn(`[dsh-modules] ${JSON.stringify(id)} meta 求值失败，样式未安装`, error);
+      continue;
+    }
+    const stylesheets = meta?.stylesheets;
+    if (!stylesheets || typeof stylesheets !== 'object') {
+      continue;
+    }
+    for (const [path, descriptor] of Object.entries(stylesheets)) {
+      if (!descriptor || typeof descriptor.text !== 'function') {
+        continue;
+      }
+      try {
+        const css = descriptor.text({ asset: (reference: string) => reference });
+        if (typeof css === 'string' && css.trim()) {
+          out.push({ ownerId: id, path, css });
+        }
+      } catch (error) {
+        console.warn(`[dsh-modules] ${JSON.stringify(path)} of ${JSON.stringify(id)} 样式产出失败，未安装`, error);
+      }
+    }
+  }
+  return out;
 }

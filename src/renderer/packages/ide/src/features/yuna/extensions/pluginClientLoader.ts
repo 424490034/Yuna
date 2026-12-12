@@ -29,6 +29,8 @@ export interface PluginClientLoadResult {
 const moduleCache = new Map<string, PluginClientModule>();
 /** 进行中的加载（并发去重） */
 const inflight = new Map<string, Promise<PluginClientLoadResult>>();
+/** 预写源码缓存（combo 批量拉取分发；U6 全套。命中后跳过 fetch、仍走求值） */
+const sourcePrefetch = new Map<string, string>();
 
 /** 可注入的源码获取器（测试替换；缺省用 fetch） */
 export type PluginClientSourceFetcher = (url: string) => Promise<string>;
@@ -126,7 +128,8 @@ export async function loadPluginClientModule(url: string): Promise<PluginClientL
   }
   const task = (async (): Promise<PluginClientLoadResult> => {
     try {
-      const source = await sourceFetcher(key);
+      // info U6 全套：combo 预写源码优先（单请求已拉全），缺失再走单文件 fetch
+      const source = sourcePrefetch.get(key) ?? (await sourceFetcher(key));
       // info 求值策略可注入：生产走 Blob + 动态 import（插件代码不进入宿主打包产物）
       const module = await moduleEvaluator(source, key);
       moduleCache.set(key, module);
@@ -146,16 +149,61 @@ export async function loadPluginClientModule(url: string): Promise<PluginClientL
 }
 
 /**
+ * 拉取插件客户端源码文本（不做求值；script 隔离域 realm 预执行用）
+ *
+ * 走与 loadPluginClientModule 同一获取器（combo 预写优先，缺失走单文件端点），
+ * 结果不写入任何缓存——求值仍由 loadPluginClientModule 或 realm 各自负责。
+ *
+ * @param url 入口源码地址
+ * @returns 源码文本；非法地址或拉取失败为 null（调用方降级）
+ */
+export async function fetchPluginClientSource(url: string): Promise<string | null> {
+  const key = url.trim();
+  if (!isLoadablePluginClientUrl(key)) {
+    return null;
+  }
+  const prefetched = sourcePrefetch.get(key);
+  if (prefetched !== undefined) {
+    return prefetched;
+  }
+  try {
+    return await sourceFetcher(key);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 预写单个 URL 的源码缓存（combo 批量拉取后按入口分发；U6 全套）
+ *
+ * 命中后 loadPluginClientModule 跳过 fetch、直接求值该源码（仍走求值器与模块缓存）。
+ * 仅预写成功态；已缓存模块或已有预写的 URL 跳过（首写优先，与加载时序无关）。
+ *
+ * @param url 入口源码地址
+ * @param source combo 组合文本（各入口 bundle 已按序拼接，求值期各自 load 注册）
+ */
+export function putPluginClientSource(url: string, source: string): void {
+  const key = url.trim();
+  if (!isLoadablePluginClientUrl(key) || moduleCache.has(key) || sourcePrefetch.has(key)) {
+    return;
+  }
+  sourcePrefetch.set(key, source);
+}
+
+/**
  * 清空加载缓存（插件更新或测试用）
  *
  * @param url 指定地址；缺省清空全部
  */
 export function clearPluginClientCache(url?: string): void {
   if (url) {
-    moduleCache.delete(url.trim());
-    inflight.delete(url.trim());
+    const key = url.trim();
+    moduleCache.delete(key);
+    sourcePrefetch.delete(key);
+    inflight.delete(key);
     return;
   }
   moduleCache.clear();
+  sourcePrefetch.clear();
   inflight.clear();
 }

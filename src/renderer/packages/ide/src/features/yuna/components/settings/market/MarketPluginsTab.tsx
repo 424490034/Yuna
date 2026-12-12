@@ -8,6 +8,8 @@ import type { PluginInstallScope, PluginPanelState } from '../../../types/plugin
 import { useI18n } from '../../../i18n';
 import { pluginSourceKindI18nKey } from '../../../utils/pluginSourceKind';
 import { VoidSelect } from '../../common/VoidSelect';
+import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
+import type { PluginSlotContext } from '../../../extensions/pluginSlotsCore';
 import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './MarketGridCard';
 import type { MarketChipOption } from './MarketGridCard';
@@ -68,6 +70,16 @@ function IconTrash({ className }: { className?: string }) {
 /** 插件市场 tab 组件 */
 export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir, localInstallSignal }: MarketPluginsTabProps) {
 	const { t } = useI18n();
+	// info 市场页槽位上下文（官方 plugins.add.actions 槽；非会话槽，引用稳定）
+	const marketSlotContext = useMemo<PluginSlotContext>(
+		() => ({
+			threadId: null,
+			workspaceRoot: null,
+			activeWorkflowId: null,
+			t,
+		}),
+		[t],
+	);
 	// info 面板状态（marketplace 清单）
 	const [state, setState] = useState<PluginPanelState | null>(null);
 	// info 首次加载中
@@ -448,6 +460,8 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 					>
 						{t('market.plugins.refreshAll')}
 					</button>
+					{/* info 官方 plugins.add.actions 槽（第四轮 P1）：市场页头部插件扩展操作区（list） */}
+					<PluginSlotOutlet slotId="plugins.add.actions" context={marketSlotContext} />
 				</div>
 			</div>
 			<label className="ref-settings-field ref-settings-field--compact">

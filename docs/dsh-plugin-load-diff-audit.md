@@ -193,8 +193,78 @@
 | U8 | Factory 体系 | registerFactory/useFactorySlot/renderFactorySlot（settings.section.view 即首例） | 无 |
 | U9 | 崩溃 abdicate | single/keyed/list 崩溃弃位，幸存者顶上 | error boundary 只隔离不弃位，坏插件每次渲染重试 |
 
-### 裁决与触发条件
+### 裁决与触发条件（2026-12-12 修订：用户拍板全量补齐，第四轮当日实施完毕）
 
-- **按需驱动**（§三同款）：新装插件出现「槽位注册被丢」（日志「无法映射」）或 UI 静默不渲染时，先查 `listUnmappedOfficialSlotIds()` 对照本表，P1 加映射行、P0 按 §六 模式补语义。
-- **不实施**：U6 HMR/chunk 全套（开发体验项，宿主 Blob 全量加载功能等价）；isolation（宿主插件均为已安装信任源）。
-- 官方 client-modules 浏览器半 `window.__ModuleLoader__` 契约 IDE 已实现壳（dshModuleRegistry），`dsh.client.inject` 到达顺序语义与官方差异仅在多 bundle 互依赖场景暴露。
+**实施记录（2026-12-12 第四轮全量补齐）**：
+
+| 项 | 实施方式 | 关键落点 |
+|---|---|---|
+| P0-U1 scope | 注册项携带 scope（root/session-maybe/session）；会话词汇缺省 session；出口按 isSessionScopedSlot 注入会话标准套件（context 即会话面） | pluginSlotsCore.ts（PluginSlotScope）、dshContextShim.ts（inferSlotScope） |
+| P0-U2 store/inject | register {store} → Outlet createStoreSelectorHook 注入 useStore；inject(sessionId)→{hooks} 注册期解名表 → 组件 props use<Name> | pluginSlotsCore.ts（PluginSlotStoreDeclaration/injectHooks）、PluginSlotOutlet.tsx（composeEntryContext） |
+| P0-U3 children | children 声明表注册期解析为宿主子槽名映射 → 组件 props renderSlot/renderSlotChain（声明即授权） | dshContextShim.ts（resolveChildrenSlotNames）、PluginSlotOutlet.tsx |
+| P0-U4 keyed/hoc/冲突 | listKeyed（同格 shadowing）/listHoc（低 order 外层 + 精确 hocKey 替换通配层）/list 条目 id 同 priority 冲突告警（官方抛错降级） | pluginSlotsCore.ts（listKeyed/listHoc/register 冲突检测） |
+| P0-U5 chain 完整语义 | elect 选举链 + fallback/fallbackOnly/overlay 保活；chain/hoc 崩溃不弃位 | PluginSlotOutlet.tsx（kind==='chain' 分支） |
+| P0-U9 abdicate | single/keyed/list 崩溃经 registry.abdicate 弃位（WeakSet 标记 + 版本广播），幸存者顶上 | pluginSlotsCore.ts（abdicate）、PluginSlotOutlet.tsx（onCrash） |
+| P0-U8 Factory | registerFactory/listFactory 独立轴；ctx.slots.registerFactory 桥 | pluginSlotsCore.ts（byFactory 轴）、dshContextShim.ts |
+| P1 表面 | HOST_SLOT_IDS 13→55 词（会话内容/输入/头部/hero/侧栏/设置/插件页/工具面）；通配词 4 前缀（sidebar.brand.*/panel.*/settings.models.*/remoteConnection.*）；16 处新出口接线（settings.notice/action/close、plugins.add.actions/detail.badge、chat.flow/user.before/text-interaction/approval.card/detail/input.permission/input.activity/input.attachments/input.plan/hero.workspace/header.leading/sidebar.workspaces/footer.action/tool.call.images/deliverables.file.actions/plan-review.actions） | pluginSlotsCore.ts、pluginSlotAliasMap.ts、PluginSlotOutlet 接线的 12 个宿主组件 |
+| P2-U7 | dsh.client inject/external/immediately 主进程透传（PluginClientDeclaration/EntryView 四字段）；渲染层 registerDshPlaceholderModules 占位（已有宿主等价物不覆盖）+ <pkg>/client 子路径归一 require + immediately 预取排序 | pluginClientManifestCore.ts、pluginClientRuntime.ts、dshModuleRegistry.ts、usePluginClientSlots.ts |
+| P2-U6-lite | entryUrl 带 rev=mtime（文件更新 URL 变 → 渲染层缓存按 URL 键自然失效）；PluginSlotActivatorMount 8s 轮询快照对比触发重装配（HMR-lite） | pluginClientManifestCore.ts（buildPluginClientEntryUrl）、PluginSlotActivatorMount.tsx |
+
+**验证**：定向测试全绿（pluginSlotsCore/pluginSlotAliasMap/dshContextShim/dshModuleRegistry/pluginSlotActivator/agentChatPanelSlots/pluginClientManifestCore）+ ESLint 清零；tsc 全量 OOM（宿主既有问题，按既有经验以 jest 定向替代）。
+
+**维持不实施**（同 §八 原裁决）：~~U6 HMR/chunk 全套~~（2026-12-12 第五轮用户拍板补齐，见 §八·五）；~~isolation~~（同轮补齐 style 域）。
+
+### 八·五 第五轮：U6 全套 + isolation 补齐（2026-12-12 用户拍板「补齐吧」）
+
+> 官方语义源码取证：dsh-client-modules（combo/chunk/rev/invalidate）、dsh-client-hmr（stat 三元组轮询）、dsh-client-ui-renderer（scopeStylesheet/DocumentStyles）、dsh-package-manifest（ClientModuleMeta/DshClientModuleManifest）。
+
+**U6 全套（官方 combo/chunk/rev 语义的宿主等价）**：
+
+| 项 | 官方语义 | 宿主实施 | 落点 |
+|---|---|---|---|
+| rev 内容寻址 | artifactRevision = framedHash('plugin-artifact',[mtimeMs,ctimeMs,size]) sha1 截 12 hex | 同口径 computePluginArtifactRev；entryUrl rev 从 mtime 升级 | pluginClientManifestCore.ts |
+| combo 组合脚本 | GET /plugins/??pkg/client.js,...&rev=；prepareSource 剥 sourceMappingURL/sourceURL trailer + 分节 sourceURL 重标；全有全无 | GET /ide/plugin/combo?items=<base64url JSON>（寻址键+installDir+path），同 trailer 剥除 + 节头重标；响应头 X-Combo-Rev；复用 file 端点同款回环 Host/插件根/扩展名门禁 | pluginClientComboCore.ts（纯核心）+ nodeServer pluginClientCombo.ts + NodeIPCServerUrl.IdePluginCombo |
+| 渲染层 combo 消费 | combo 单请求注册全部 factory | prefetchViaCombo：≥2 入口时单请求拉取，按各入口单文件 URL 预写源码缓存（putPluginClientSource），激活层 loadPluginClientModule 命中不再往返；combo 失败回退逐个单文件链路 | usePluginClientSlots.ts、pluginClientLoader.ts |
+| chunk | load({id,chunk:'client.<name>.js',deps,factory}) 注册键 chunkId=<ownerId>/<fileName>；CLIENT_CHUNK_FILE 正则门禁 + deps 校验；require('./client.<name>.js') 经 makeRequire 闭包按 ownerId 解析（requireChunk） | 同口径：DshModuleLoadSpec 增 chunk/deps/meta；PendingFactoryEntry 携带 ownerId（chunk 内 ./ 请求同归包面）；makeDshRequire 附 require.asset（恒等返回，宿主无资产路由） | dshModuleRegistry.ts |
+| HMR | dsh-client-hmr：主进程 stat 轮询 mtime/ctime/size 三元组 → rebuilt(id,rev) → 浏览器 invalidate(id,rev) 后走单包 combo（ClientEntries.reload） | rev 轮询已覆盖（HMR-lite 既有面）：三元组哈希翻新 URL → 8s 快照对比 → 重装配；invalidate 等价 = 按新 URL 键重建缓存 | 既有 PluginSlotActivatorMount.tsx（无改动，rev 口径升级自动生效） |
+
+**isolation（U-isolation）**：
+
+| 项 | 官方语义 | 宿主实施 | 落点 |
+|---|---|---|---|
+| 声明 | dsh.client.isolation ∈ 'script'/'style'/'scriptandstyle'（parseClientIsolation 门禁） | parsePluginClientDeclaration 合法枚举透传、非法丢弃；dsh.client 段两处合成声明 + EntryView 三处组装点透传 | pluginClientManifestCore.ts、pluginClientRuntime.ts |
+| script 域 | 隔离行不进 combo batch，走独立 iframe Realm（PackageRealms） | 宿主以告警降级：渲染层无独立 JS Realm，主页面 Blob 求值是既有安全边界（声明面保留，不阻加载） | （无独立 Realm；语义记录于本表） |
+| style 域 | meta().stylesheets 延迟 text() 产出 → isolation.style 时 scopeStylesheet 包装 @scope ([data-plugin=<owner>]) to ([data-plugin]:not(<owner>)) → DocumentStyles 按 owner+path 键挂 <style> 并随模块图刷新 | 同口径：load({meta}) 登记延迟元数据；collectDshModuleStylesheets 收集；useDshDocumentStyles 按 style 隔离集合包装安装（data-dsh-style + data-plugin-owner 标注），图收缩自动回收 | dshModuleRegistry.ts、dshDocumentStyles.ts（新建）、PluginSlotActivatorMount.tsx 接线 |
+
+**验证**：定向测试全绿（pluginClientComboCore 8 例新增 / pluginClientManifestCore 32 例 / dshModuleRegistry 82 例含 chunk·meta·asset 新增 11 例 / pluginClientLoader 82 合并含预写 3 例新增 / dshClientActivator + goldenExternalPlugin 64 例合并）+ ESLint 清零（含测试文件 require→import 修正）。
+
+**仍未实施（官方有而宿主无，记录边界）**：~~iframe Script Realm~~（2026-12-12 第五轮·B 用户拍板补齐，见下）；~~多 combo 分片~~（同轮补齐）；`/plugins/<pkg>/assets/<path>` 包资产路由（宿主 require.asset 恒等返回，插件资产暂无消费样本）。
+
+### 八·五·B 第五轮·B：iframe Script Realm + 多 combo 分片（2026-12-12 用户问「除包资产外还能同步吗」→ 全部同步）
+
+> 官方语义源码取证：dsh-client-script-realm-iframe（hidden 同源 iframe + `<script src=blob>` 执行 + expose 只读绑定 + dispose）、dsh-client-modules partitionComboRecords（MAX_COMBO_URL_BYTES 3KB URL 分区）。
+
+| 项 | 官方语义 | 宿主实施 | 落点 |
+|---|---|---|---|
+| iframe Script Realm | PackageRealms：isolation.script 行建 hidden iframe（name=`realm-iframe-<id>` + data-realm）；bundle 经 `<script src=url>` 在 iframe 文档执行；expose(bindings) 只读不可配置；dispose 按 abort/close 清理 | 同构：hidden 同源 iframe（name=`dsh-realm-<pkg>` + data-realm）+ Blob URL script 注入；共享注册面 `window.__ModuleLoader__` 以 defineProperty 只读不可配置绑进 frame window（官方 expose 等价）——bundle 求值只做 factory 注册落宿主 pendingFactories，物化仍归宿主激活链；dispose 回收 iframe+blob，重复执行先回收旧域 | dshScriptRealm.ts（新建） |
+| script 域接线 | 隔离行不进 combo batch，走独立 realm | activatePluginClientSlots 对 isolation∈{script,scriptandstyle} 包先 realm 预执行源码（fetchPluginClientSource 同获取器），realm 失败降级主页面求值并告警（官方不回退语义已记录为宿主差异：功能正常性优先）；realm dispose 并入插件注销清单 + deactivate 兜底 | pluginSlotActivator.ts、pluginClientLoader.ts（fetchPluginClientSource） |
+| 多 combo 分片 | partitionComboRecords：贪心累计至生成 URL 超 MAX_COMBO_URL_BYTES（3KB）即切下一片 | 同构：partitionComboItems 按「/ide/plugin/combo?items=<base64url> 全 URL ≤ 3KB」贪心分区逐片请求；单片失败静默回退该片单文件链路；编码改 btoa+TextEncoder 桥（渲染层无 Buffer） | usePluginClientSlots.ts（partitionComboItems/encodeComboItems 导出） |
+
+**验证**：定向测试全绿（dshScriptRealm 5 例新增：生命周期/只读绑定/幂等回收/失败清理；pluginComboPartition 4 例新增：单片/超预算切分/预算上界/空清单；回归 dshModuleRegistry+pluginClientLoader+dshClientActivator+comboCore+manifestCore 142 例）+ ESLint 清零。
+
+**宿主差异记录（官方语义 vs 宿主，均已留痕代码注释）**：① realm 失败宿主降级主页面求值（官方「never falls back to Main」）——功能正常性优先；② iframe 求值仅完成 factory 注册，物化统一归宿主（官方 materialize 同构，非差异）；③ 分片以 items JSON 编码字节计（官方以 combo URL 路径字节计），预算数值一致。
+
+### 八·五·C 第五轮·C：包资产路由（2026-12-12 用户拍板补齐 → 宿主差距清单归零）
+
+> 官方语义源码取证：dsh-client-modules/src/assets（PACKAGE_ASSET_MEDIA_TYPES 9 种白名单 / packageAssetMediaType 末段扩展名判定 / packageAssetReference 文档相对引用）+ index.js assetResponse（createRequire exports 解析 / nosniff / SVG script-src 'none' CSP / etag 304）。资产字节随插件包落盘（files: lib/assets + exports: ./assets/*），路由只读盘回包——宿主打包体积增量 ≈0。
+
+| 项 | 官方语义 | 宿主实施 | 落点 |
+|---|---|---|---|
+| 资产路由 | GET /plugins/<pkg>/assets/<path>：exports 解析 + 白名单外 404 + nosniff + SVG CSP + etag 304 协商 | GET /ide/plugin/asset?installDir=&path=：同五道门禁（回环 Host/插件根/路径包含/media type 白名单/解码归一拒越级）+ 同响应头语义；二进制读盘 | pluginClientAssetCore.ts（纯核心）+ nodeServer pluginClientAsset.ts + NodeIPCServerUrl.IdePluginAsset |
+| require.asset | resolveAsset：引用 → 文档相对 URL `plugins/<pkg>/assets/<path>` | 激活链注入资产上下文（installDir + nodeServer 基址）→ require.asset 把包内相对引用翻译成宿主分发 URL；绝对 URL/根路径/无上下文恒等返回（可选能力无害降级） | dshModuleRegistry.ts（resolveDshAssetReference/setDshAssetContext）、pluginSlotActivator.ts（注入）、usePluginClientSlots.ts（baseUrl 透传） |
+
+**验证**：定向测试全绿（pluginClientAssetCore 11 例新增：白名单对齐/路径归一拒越级/响应头/引用 URL；dshAssetReference 4 例新增：翻译/归一/绝对引用降级/无上下文降级；回归 registry/activator/realm/loader/comboCore 115 例）+ ESLint 清零。
+
+**宿主差距清单（至本轮）**：**归零**。全部官方 dsh.client 契约面（slot 五 kind/scope/store/inject/children/hoc/abdicate/Factory/dsh.client 五字段/combo/chunk/HMR-lite/rev/isolation script+style/包资产路由）均已同步，仅存的语义差异（realm 失败降级、资产缓存策略 no-store）均已记录于代码注释与本表。
+
+### 原始触发条件（按需驱动，供后续新缺口参考）

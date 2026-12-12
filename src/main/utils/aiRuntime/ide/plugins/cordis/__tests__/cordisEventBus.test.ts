@@ -263,6 +263,51 @@ describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
     expect(facade.session.header).toEqual({ id: 'thread-c1', cwd: 'D:/repo' });
   });
 
+  it('门面携带官方 agent.inbox 与 session.surface 契约面（dsh-agent-instructions pre-step 依赖）', () => {
+    // info 回归锚点（用户打包版实测缺陷）：官方 dsh-agent-instructions 在 agent/pre-step 读
+    //      agent.inbox.nextStep / agent.session.surface.nodes，门面缺任一字段即 TypeError
+    //      带崩整轮（表现为 plm-* 模型 1 秒内空停、零上游流量）
+    const facade = getDshAgentFacade('thread-inbox') as {
+      inbox: {
+        nextStep: readonly unknown[];
+        nextTurn: readonly unknown[];
+        hasPending: boolean;
+        remove: (id: string) => void;
+        prepend: (target: string, message: unknown) => void;
+        append: (target: string, message: unknown) => void;
+        replace: (id: string, message: unknown) => void;
+        splice: (target: string, start: number, deleteCount: number, ...inserted: unknown[]) => void;
+        locate: (id: string) => number;
+        claim: () => { items: readonly unknown[] };
+        returnClaims: () => void;
+        restoreInterrupted: () => void;
+        clear: () => void;
+      };
+      session: { surface: { nodes: readonly unknown[] }; eventAt: (seq: number) => unknown };
+    };
+    // info 两条队列恒为空（宿主投递走 followup/steer 通道）
+    expect(facade.inbox.nextStep).toEqual([]);
+    expect(facade.inbox.nextTurn).toEqual([]);
+    expect(facade.inbox.hasPending).toBe(false);
+    // info 官方 dsh-agent-instructions pre-step 的四方法消费面（空队列下全部安全无操作）
+    expect(() => {
+      facade.inbox.remove('m1');
+      facade.inbox.prepend('next-step', {});
+      facade.inbox.append('next-turn', {});
+      facade.inbox.replace('m1', {});
+      facade.inbox.splice('next-step', 0, 1);
+      facade.inbox.returnClaims();
+      facade.inbox.restoreInterrupted();
+      facade.inbox.clear();
+    }).not.toThrow();
+    expect(facade.inbox.locate('m1')).toBe(-1);
+    expect(facade.inbox.claim().items).toEqual([]);
+    // info surface.nodes 空数组（官方 visibleBaselineSource 调 toReversed 不炸）
+    expect(facade.session.surface.nodes).toEqual([]);
+    expect(facade.session.surface.nodes).toHaveLength(0);
+    expect(facade.session.eventAt(0)).toBeUndefined();
+  });
+
   it('agent/status 载荷为 { agent, status } 且门面状态同步', () => {
     const seen: Array<Record<string, unknown>> = [];
     const { ctx } = makeCtx({

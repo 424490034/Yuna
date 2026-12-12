@@ -3,6 +3,7 @@ import { FileTypeIcon } from '../common/fileTypeIcons';
 import { buildFileEditPreviewDiff, type FileEditSegment } from '../../utils/agentChatSegments';
 import { classifyUnifiedDiffLines } from '../../utils/unifiedDiffLines';
 import { useI18n } from '../../i18n';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import { sliceAgentEditPreviewLines } from '../../utils/pretextLayout';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import { DiagnosticsSection } from './DiagnosticsSection';
@@ -266,6 +267,18 @@ export const AgentEditCard = memo(function AgentEditCard({ edit, isReverted = fa
 			) : null}
 		</div>
 		<DiagnosticsSection diagnostics={edit.diagnostics} onOpenFile={onOpenFile} />
+		{/* info 官方 deliverables.file.actions 槽（第四轮 P1）：文件交付卡插件扩展操作面（list；按文件认领由插件 elect 实现） */}
+		<PluginSlotOutlet
+			slotId="deliverables.file.actions"
+			context={{
+				threadId: null,
+				workspaceRoot: null,
+				activeWorkflowId: null,
+				t,
+				toolName: 'edit',
+				toolArgs: { path: displayPath || name },
+			}}
+		/>
 		</>
 	);
 });

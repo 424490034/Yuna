@@ -29,6 +29,7 @@ import {
 } from '../../extensions/dshRuntime/dshSettingsShellStore';
 import { normalizePluginNode } from '../../extensions/pluginSlotRenderUtils';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
@@ -455,6 +456,16 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 	);
 	// info 旧导航 id 经重定向映射解析为一级导航 + 聚合面板初始 tab
 	const resolvedInitial = useMemo(() => resolveSettingsNavRequest(initialNav), [initialNav]);
+	// info 设置壳槽位上下文（官方 settings.notice/action 等非会话槽共用；引用稳定防 Outlet 反复重渲染）
+	const settingsSlotContext = useMemo<PluginSlotContext>(
+		() => ({
+			threadId: null,
+			workspaceRoot: null,
+			activeWorkflowId: null,
+			t,
+		}),
+		[t],
+	);
 	const [nav, setNav] = useState<SettingsNavId>(resolvedInitial.nav);
 	// info 当前分组导语键；未配置的导航不渲染导语
 	const navLeadKey = NAV_LEAD_KEY[nav];
@@ -550,8 +561,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 	// info 搜索定位高亮短暂展示后自动清除，避免长期占据视觉
 	useEffect(() => {
 		if (!searchHighlight) {
-			return;
-		}
+			return;		}
 		const timer = window.setTimeout(() => setSearchHighlight(null), 1800);
 		return () => window.clearTimeout(timer);
 	}, [searchHighlight]);
@@ -585,6 +595,8 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 							<IconBack />
 							<span className="ref-settings-back-btn-label">{t('common.back')}</span>
 						</button>
+						{/* info 官方 settings.close 槽（第四轮 P1）：关闭区插件扩展面（single） */}
+						<PluginSlotOutlet slotId="settings.close" context={settingsSlotContext} />
 					</div>
 					<SettingsGlobalSearch onNavigate={handleSearchNavigate} />
 					<nav className="ref-settings-nav" aria-label={t('settings.navAria')}>
@@ -665,10 +677,21 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 										<span>{t('settings.persistence.saving')}</span>
 									</div>
 								) : null}
+								{/* info 官方 settings.action 槽（第四轮 P1）：头部操作区（list） */}
+								<PluginSlotOutlet
+									slotId="settings.action"
+									context={settingsSlotContext}
+								/>
 							</div>
 
 							{/* 分组导语：说明当前设置分组的作用范围（插件分区正文自带导语，壳层不渲染） */}
 							{navLeadKey && !activePluginSection ? <SettingsFieldAux lead={t(navLeadKey)} /> : null}
+
+							{/* info 官方 settings.notice 槽（第四轮 P1）：常驻通知面（single；紧随导语） */}
+							<PluginSlotOutlet
+								slotId="settings.notice"
+								context={settingsSlotContext}
+							/>
 
 							{/* info 插件设置分区正文（官方 settings.section 分区页 = 插件登录/账号配置所在）：
 							        按注册归属过滤 detail 出口，等价官方设置 shell 的分区正文列 */}

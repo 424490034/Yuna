@@ -496,6 +496,10 @@ export function ChatComposer({
 					onKeyDown={onComposerKeyDown}
 				/>
 			</div>
+			{/* info 官方 conversation.input.attachments 槽（第四轮 P1）：附件区插件扩展面（list；紧随输入体） */}
+			{slotContext ? (
+				<PluginSlotOutlet slotId="conversation.input.attachments" context={slotContext} />
+			) : null}
 			<div className={isHero ? 'ref-capsule-bar ref-capsule-bar--editor-rail' : 'ref-capsule-bar ref-capsule-bar--stacked'}>
 				<div className={isHero ? 'ref-editor-rail-bar-left' : 'ref-capsule-bar-start'}>
 					{senderPrefix != null ? (
@@ -531,6 +535,10 @@ export function ChatComposer({
 							<IconChevron className="ref-mode-chip-menu-chev" />
 						</button>
 					</div>
+					{/* info 官方 conversation.input.plan 槽（第四轮 P1）：计划模式指示插件扩展面（single） */}
+					{slotContext ? (
+						<PluginSlotOutlet slotId="conversation.input.plan" context={slotContext} />
+					) : null}
 					{showModelPicker ? (
 					<div className="ref-model-pill-anchor" ref={modelRef}>
 						<button

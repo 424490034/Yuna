@@ -21,6 +21,7 @@ import {
 } from './plugins/DshRowConfigView';
 import { pluginSlotRegistry } from '../../extensions/pluginSlotsCore';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -102,6 +103,16 @@ function Badge({ text, tone = 'default' }: { text: string; tone?: 'default' | 's
 
 export function SettingsPluginsPanel({ shell }: Props) {
 	const { t } = useI18n();
+	// info 插件面板槽位上下文（官方 plugins.detail.badge 等非会话槽共用；引用稳定）
+	const pluginsPanelSlotContext = useMemo<PluginSlotContext>(
+		() => ({
+			threadId: null,
+			workspaceRoot: null,
+			activeWorkflowId: null,
+			t,
+		}),
+		[t],
+	);
 	const [state, setState] = useState<PluginPanelState | null>(null);
 	const [runtimeState, setRuntimeState] = useState<PluginRuntimeState | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -743,6 +754,12 @@ export function SettingsPluginsPanel({ shell }: Props) {
 										{runtime && runtime.mcpServers > 0 ? (
 											<Badge text={t('settings.plugins.runtimeMcp', { count: String(runtime.mcpServers) })} />
 										) : null}
+										{/* info 官方 plugins.detail.badge 槽（第四轮 P1）：插件卡徽标行插件扩展面 */}
+										<PluginSlotOutlet
+											slotId="plugins.detail.badge"
+											context={pluginsPanelSlotContext}
+											pluginId={`${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`}
+										/>
 									</div>
 									{runtime && (runtime.skills > 0 || runtime.commands > 0 || runtime.mcpServers > 0) ? (
 										<p className="ref-settings-proxy-hint ref-settings-b1a-hint-top10">
