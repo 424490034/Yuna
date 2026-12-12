@@ -254,4 +254,17 @@
 
 **宿主差异记录（官方语义 vs 宿主，均已留痕代码注释）**：① realm 失败宿主降级主页面求值（官方「never falls back to Main」）——功能正常性优先；② iframe 求值仅完成 factory 注册，物化统一归宿主（官方 materialize 同构，非差异）；③ 分片以 items JSON 编码字节计（官方以 combo URL 路径字节计），预算数值一致。
 
+### 八·五·C 第五轮·C：包资产路由（2026-12-12 用户拍板补齐 → 宿主差距清单归零）
+
+> 官方语义源码取证：dsh-client-modules/src/assets（PACKAGE_ASSET_MEDIA_TYPES 9 种白名单 / packageAssetMediaType 末段扩展名判定 / packageAssetReference 文档相对引用）+ index.js assetResponse（createRequire exports 解析 / nosniff / SVG script-src 'none' CSP / etag 304）。资产字节随插件包落盘（files: lib/assets + exports: ./assets/*），路由只读盘回包——宿主打包体积增量 ≈0。
+
+| 项 | 官方语义 | 宿主实施 | 落点 |
+|---|---|---|---|
+| 资产路由 | GET /plugins/<pkg>/assets/<path>：exports 解析 + 白名单外 404 + nosniff + SVG CSP + etag 304 协商 | GET /ide/plugin/asset?installDir=&path=：同五道门禁（回环 Host/插件根/路径包含/media type 白名单/解码归一拒越级）+ 同响应头语义；二进制读盘 | pluginClientAssetCore.ts（纯核心）+ nodeServer pluginClientAsset.ts + NodeIPCServerUrl.IdePluginAsset |
+| require.asset | resolveAsset：引用 → 文档相对 URL `plugins/<pkg>/assets/<path>` | 激活链注入资产上下文（installDir + nodeServer 基址）→ require.asset 把包内相对引用翻译成宿主分发 URL；绝对 URL/根路径/无上下文恒等返回（可选能力无害降级） | dshModuleRegistry.ts（resolveDshAssetReference/setDshAssetContext）、pluginSlotActivator.ts（注入）、usePluginClientSlots.ts（baseUrl 透传） |
+
+**验证**：定向测试全绿（pluginClientAssetCore 11 例新增：白名单对齐/路径归一拒越级/响应头/引用 URL；dshAssetReference 4 例新增：翻译/归一/绝对引用降级/无上下文降级；回归 registry/activator/realm/loader/comboCore 115 例）+ ESLint 清零。
+
+**宿主差距清单（至本轮）**：**归零**。全部官方 dsh.client 契约面（slot 五 kind/scope/store/inject/children/hoc/abdicate/Factory/dsh.client 五字段/combo/chunk/HMR-lite/rev/isolation script+style/包资产路由）均已同步，仅存的语义差异（realm 失败降级、资产缓存策略 no-store）均已记录于代码注释与本表。
+
 ### 原始触发条件（按需驱动，供后续新缺口参考）

@@ -1501,6 +1501,8 @@ export enum NodeIPCServerUrl {
   IdePluginFile = '/ide/plugin/file',
   // info IDE 插件客户端组合脚本（U6 全套：多入口单请求 + 内容寻址 rev）
   IdePluginCombo = '/ide/plugin/combo',
+  // info IDE 插件包资产静态分发（U-assets：media type 白名单 + nosniff/SVG CSP/etag 304）
+  IdePluginAsset = '/ide/plugin/asset',
   // info IDE 自动更新 RPC（检查/下载/安装/状态）
   IdeUpdateRpc = '/ide/update/rpc',
   // info IDE 设置域扩展 RPC（模型发现/bot 工具/项目 agent 配置）

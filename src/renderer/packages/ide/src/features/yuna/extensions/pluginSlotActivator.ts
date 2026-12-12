@@ -20,9 +20,8 @@ import { mapPluginSlotId } from './pluginSlotAliasMap';
 import { loadPluginClientModule, fetchPluginClientSource, type PluginClientModule } from './pluginClientLoader';
 import { activateDshClientModule, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
 import { installDshModuleLoader, listDshPluginModuleIds, registerDshPlaceholderModules } from './dshRuntime/dshModuleRegistry';
-import {
-  executeDshScriptRealm,
-} from './dshRuntime/dshScriptRealm';
+import { executeDshScriptRealm } from './dshRuntime/dshScriptRealm';
+import { setDshAssetContext } from './dshRuntime/dshModuleRegistry';
 
 /** 单插件客户端清单（宿主侧读取后下发） */
 export interface PluginClientDescriptor {
@@ -42,6 +41,8 @@ export interface PluginClientDescriptor {
   immediately?: boolean;
   /** 官方 dsh.client.isolation（U-isolation：script 域 realm 求值；style 域样式 scoped） */
   isolation?: 'script' | 'style' | 'scriptandstyle';
+  /** nodeServer API 基址（U-assets：require.asset 解析宿主资产分发 URL 用） */
+  baseUrl?: string;
 }
 
 /** 激活结果 */
@@ -109,6 +110,11 @@ export async function activatePluginClientSlots(
   //      （宿主等价物或空占位），bundle 的 require 不再因「未声明的官方模块」抛 dsh-module-not-found。
   //      裸名与 <pkg>/client 两种形态都注册（官方 external 允许子路径请求）
   registerDshPlaceholderModules([...(descriptor.inject ?? []), ...(descriptor.external ?? [])]);
+  // info U-assets：注入包资产解析上下文（require.asset 把包内引用翻译成宿主分发 URL）
+  const entryInstallDir = new URL(descriptor.entryUrl).searchParams.get('installDir');
+  if (entryInstallDir && descriptor.baseUrl) {
+    setDshAssetContext(pluginId, { installDir: entryInstallDir, baseUrl: descriptor.baseUrl });
+  }
   const dshKnownBefore = new Set(listDshPluginModuleIds());
 
   // info U-isolation script 域（官方 PackageRealms 同构）：隔离包 bundle 在独立

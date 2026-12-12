@@ -124,6 +124,8 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
           pluginId: entry.pluginId,
           entryUrl: entry.entryUrl,
           declaredSlots: entry.declaredSlots,
+          // info U-assets：nodeServer API 基址（require.asset 解析宿主资产 URL 用）
+          baseUrl,
           // info 官方 dsh.client 字段透传（模块图占位注册/预取排序；U7）
           ...(entry.inject?.length ? { inject: entry.inject } : {}),
           ...(entry.external?.length ? { external: entry.external } : {}),

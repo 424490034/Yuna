@@ -146,15 +146,15 @@ const dshRequire = (moduleId: string): unknown => {
 };
 
 /**
- * 构造绑定所属包的 require（官方 makeRequire 语义，U6 全套 chunk 面）：
+ * 构造绑定所属包的 require（官方 makeRequire 语义，U6 全套 chunk + U-assets 面）：
  * `./client.<name>.js` 相对请求解析到所属包的 chunk 注册键；`require.asset`
- * 提供包资产引用解析（宿主恒等返回引用本身）
+ * 把包内资产引用翻译成宿主资产分发 URL（官方 resolveAsset 同构）
  *
  * @param ownerId 工厂所属包 id（chunk 归属）
  * @returns CJS 风格 require（附 asset）
  */
 function makeDshRequire(ownerId: string): ((moduleId: string) => unknown) & {
-  /** 包资产引用解析（官方 require.asset；宿主插件无资产路由，恒等返回） */
+  /** 包资产引用解析（官方 require.asset：引用 → 可加载 URL） */
   asset: (reference: string) => string;
 } {
   const requireFn = (moduleId: string): unknown => {
@@ -176,8 +176,60 @@ function makeDshRequire(ownerId: string): ((moduleId: string) => unknown) & {
     }
     return dshRequire(moduleId);
   };
-  requireFn.asset = (reference: string): string => reference;
+  requireFn.asset = (reference: string): string => resolveDshAssetReference(ownerId, reference);
   return requireFn;
+}
+
+/** 包资产解析上下文（ownerId → installDir；激活链注入） */
+const assetContextByOwner = new Map<string, { installDir: string; baseUrl: string }>();
+
+/**
+ * 注入包资产解析上下文（激活链在求值前调用；重复注入覆盖）
+ *
+ * @param ownerId 包 id（贡献键）
+ * @param context 安装目录与 nodeServer API 基址
+ */
+export function setDshAssetContext(
+  ownerId: string,
+  context: { installDir: string; baseUrl: string },
+): void {
+  assetContextByOwner.set(ownerId.trim(), { ...context });
+}
+
+/**
+ * 清空资产解析上下文（测试用）
+ */
+export function resetDshAssetContextsForTest(): void {
+  assetContextByOwner.clear();
+}
+
+/**
+ * 解析包资产引用为宿主分发 URL（官方 resolveAsset 同构，U-assets）
+ *
+ * 官方引用形态 `plugins/<pkg>/assets/<path>`；宿主接受任意包内相对路径引用，
+ * 经 assetContext 回查 installDir 后拼 nodeServer 查询 URL。无上下文（未注入
+ * 或非包资产引用如 http 绝对地址）时恒等返回——保持可选资产的无害降级。
+ *
+ * @param ownerId 包 id
+ * @param reference 资产引用（包内相对路径或绝对 URL）
+ * @returns 可加载 URL
+ */
+function resolveDshAssetReference(ownerId: string, reference: string): string {
+  if (typeof reference !== 'string' || reference.trim().length === 0) {
+    return reference;
+  }
+  // info 绝对 URL/数据引用不经宿主分发（官方 resolveAsset 默认直返同语义）
+  if (/^(?:[a-zA-Z][a-zA-Z\d+.-]*:|\/\/|\/)/.test(reference.trim())) {
+    return reference;
+  }
+  const context = assetContextByOwner.get(ownerId);
+  if (!context) {
+    // info 无上下文回退恒等返回：资产解析是可选能力，缺注入不阻断求值
+    return reference;
+  }
+  const assetPath = reference.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  const query = new URLSearchParams({ installDir: context.installDir, path: assetPath });
+  return `${context.baseUrl.replace(/\/+$/, '')}/ide/plugin/asset?${query.toString()}`;
 }
 
 /** 求值单个模块（CJS 循环依赖语义：求值前预置部分导出 holder，进行中的 require 返回同一引用） */
