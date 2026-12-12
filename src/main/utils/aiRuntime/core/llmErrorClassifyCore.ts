@@ -439,9 +439,10 @@ export function decideTransportRetry(
   }
 
   // info 传输类连接错误沿用指数退避（有界抖动），与既有行为保持一致；
+  // info 补强 EPROTO/TLS 握手、520-524 网关抖动、MALFORMED_RESPONSE 后端故障判瞬态；
   // info Chromium net::ERR_* 判定与 isRetryableTransportError 同口径（白名单 + 家族兜底）
   const transportMatch =
-    /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|NetworkError|socket|premature close|Connection error|Request timed out|timeout/i.test(
+    /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EPROTO|fetch failed|NetworkError|socket|premature close|connection reset|Connection error|tls handshake|Request timed out|timeout|\b(?:520|521|522|523|524)\b|\bMALFORMED_RESPONSE\b/i.test(
       message,
     ) || isChromiumTransientNetError(message);
   // info 显式 5xx/408/409 属瞬态服务端抖动，沿用既有指数退避（避免短抖动被拉长到分级退避的秒级等待）
