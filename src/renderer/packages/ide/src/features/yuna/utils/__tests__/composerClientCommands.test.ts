@@ -21,6 +21,7 @@ describe('COMPOSER_CLIENT_COMMANDS', () => {
       'tools',
       'knowledge',
       'diagnostics',
+      'jobs',
       'plan',
     ]);
   });
@@ -42,6 +43,7 @@ describe('clientCommandsToSlashMenuEntries', () => {
       'tools',
       'knowledge',
       'diagnostics',
+      'jobs',
     ]);
     expect(entries.every((entry) => entry.insert.type === 'action')).toBe(true);
   });
