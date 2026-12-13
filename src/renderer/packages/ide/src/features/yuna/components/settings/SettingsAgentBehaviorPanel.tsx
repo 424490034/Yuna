@@ -34,6 +34,7 @@ import { SettingsAgentSubagentExecutionCard } from './SettingsAgentSubagentExecu
 import { SettingsAccountPoolCard } from './SettingsAccountPoolCard';
 import { SettingsAuxiliaryModelPolicyCard } from './SettingsAuxiliaryModelPolicyCard';
 import { SettingsWaitWindowCard } from './SettingsWaitWindowCard';
+import { isPlanMaxInFlightExceeded, lookupProviderPlanMaxInFlight } from '../../../../../../../../shared/ide/providerPlanLimit';
 import { SettingsProvenanceCardView } from './SettingsProvenanceCard';
 import { SettingsFieldAuxFromProvenance } from './SettingsFieldAux';
 import { useSettingsProvenance } from '../../hooks/useSettingsProvenance';
@@ -95,6 +96,21 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 		revision: value,
 	});
 	const provenanceEntries = provenance.entries;
+
+	// info 已配置 provider 中最严格的计划并发上限：用于 provider 并发字段联动提示
+	const tightestPlan = useMemo(() => {
+		let best: { providerId: string; plan: number } | null = null;
+		for (const provider of modelProviders) {
+			const plan = lookupProviderPlanMaxInFlight(provider.id);
+			if (plan !== undefined && (best === null || plan < best.plan)) {
+				best = { providerId: provider.id, plan };
+			}
+		}
+		return best;
+	}, [modelProviders]);
+	// info 当前全局并发是否超过该计划上限（超出时运行时按计划收敛）
+	const providerConcurrencyOverPlan =
+		tightestPlan !== null && isPlanMaxInFlightExceeded(tightestPlan.plan, v.providerMaxConcurrency);
 
 	/** 写入前清洗数值字段：非法值回退未设置态，禁止污染保存链路 */
 	const patch = (p: Partial<AgentCustomization>) => {
@@ -683,6 +699,24 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section"
 					descClassName="ref-settings-agent-card-desc ref-settings-a-desc-inline"
 				/>
+				{/* info provider 计划并发上限联动：超限时提示运行时将按计划收敛 */}
+				{tightestPlan ? (
+					<p
+						className={providerConcurrencyOverPlan ? 'ref-settings-plan-alert' : 'ref-settings-plan-meta'}
+						role={providerConcurrencyOverPlan ? 'alert' : undefined}
+					>
+						{providerConcurrencyOverPlan
+							? t('settings.planLimits.overAlert', {
+									provider: tightestPlan.providerId,
+									configured: String(v.providerMaxConcurrency ?? 0),
+									plan: String(tightestPlan.plan),
+								})
+							: t('settings.planLimits.hint', {
+									provider: tightestPlan.providerId,
+									plan: String(tightestPlan.plan),
+								})}
+					</p>
+				) : null}
 				{/* info 重启后台子代理复活策略：默认丢弃，resume 时按转录冷恢复（隐式模型调用） */}
 				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.backgroundTaskReviveLabel')}</span>

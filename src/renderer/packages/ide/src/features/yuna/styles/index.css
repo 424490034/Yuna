@@ -34078,6 +34078,60 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   cursor: not-allowed;
 }
 
+/* provider 计划上限只读卡片：区块分隔 + 表格、超限徽标与提示（仅用 --void-* 令牌） */
+.ref-settings-plan-limits {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--void-border-soft);
+  display: grid;
+  gap: 6px;
+}
+
+.ref-settings-plan-table {
+  margin-top: 8px;
+}
+
+.ref-settings-plan-limits > .ref-settings-plan-table {
+  margin-top: 0;
+}
+
+.ref-settings-plan-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 8px;
+  border-radius: var(--void-pill);
+  border: 1px solid var(--void-border-soft);
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-2);
+}
+
+.ref-settings-plan-badge.is-over {
+  color: var(--void-status-warning);
+  border-color: var(--void-status-warning);
+}
+
+.ref-settings-plan-alert {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--void-status-warning);
+}
+
+.ref-settings-plan-meta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--void-fg-3);
+}
+
+/* 模型前沿降级提示：评分缺失时显式声明列表降级 */
+.ref-settings-frontier-notice {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--void-status-warning);
+}
+
 .ref-md-root pre,
 .ref-md-root code,
 .ref-thought-panel-pre,
