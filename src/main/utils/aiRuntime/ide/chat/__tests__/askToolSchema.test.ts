@@ -104,6 +104,25 @@ describe('resolveAskFormMedia', () => {
 		await fs.rm(dir, { recursive: true, force: true });
 	});
 
+	it('保留 SVG 渐变/裁剪/滤镜的驼峰标签名', async () => {
+		const form = parseAskForm(
+			'<form><svg viewBox="0 0 20 20">' +
+				'<defs><linearGradient id="g"><stop offset="0"/></linearGradient>' +
+				'<clipPath id="c"><rect width="10" height="10"/></clipPath>' +
+				'<filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs>' +
+				'<rect fill="url(#g)" clip-path="url(#c)" filter="url(#f)"/></svg></form>',
+		);
+		const resolved = await resolveAskFormMedia(form, { cwd: process.cwd() });
+		const svg = resolved.sections[0]?.blocks.find((block) => block.kind === 'svg');
+		const decoded = Buffer.from(
+			String(svg?.kind === 'svg' ? svg.dataUrl : '').split(',')[1] ?? '',
+			'base64',
+		).toString('utf8');
+		expect(decoded).toContain('<linearGradient');
+		expect(decoded).toContain('<clipPath');
+		expect(decoded).toContain('<feGaussianBlur');
+	});
+
 	it('非法图片保留区块并写入错误', async () => {
 		const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ask-media-'));
 		await fs.writeFile(path.join(dir, 'a.txt'), 'not an image');

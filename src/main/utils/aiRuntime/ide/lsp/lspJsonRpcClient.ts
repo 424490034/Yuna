@@ -36,6 +36,7 @@ import {
 } from '../../perf/perfDimensions';
 import { LspRegistrationBus } from './lspRegistrationBus';
 import { registerLspReverseHandlers } from './lspReverseRequestHandlers';
+import { applyWorkProgress, describeActiveProgress, type LspWorkProgress } from './lspWorkProgress';
 import {
 	createProtocolLogger,
 	disposeAll,
@@ -75,7 +76,16 @@ interface LspProgressParams {
 	/** 进度 token */
 	token?: string | number;
 	/** 进度值 */
-	value?: { kind?: string };
+	value?: {
+		/** 阶段：begin / report / end */
+		kind?: string;
+		/** 进度标题 */
+		title?: unknown;
+		/** 进度消息 */
+		message?: unknown;
+		/** 完成百分比 */
+		percentage?: unknown;
+	};
 }
 
 /** 进度通知类型（$/progress） */
@@ -119,8 +129,8 @@ export class LspJsonRpcClient {
 	private firstDidOpenSeen = false;
 	/** 服务器是否已上报过进度 */
 	private progressSeen = false;
-	/** 仍在进行的进度 token */
-	private readonly progressTokens = new Set<string>();
+	/** 仍在进行的进度 token（token → 标题/消息/百分比） */
+	private readonly progressTokens = new Map<string, LspWorkProgress>();
 	/** 首个 didOpen 静默窗口定时器 */
 	private silentTimer: NodeJS.Timeout | null = null;
 	/** 进度结束后的安静窗口定时器 */
@@ -303,6 +313,11 @@ export class LspJsonRpcClient {
 	/** 等待项目加载完成；首个 didOpen 之前立即返回，避免无文档查询被拖住 */
 	waitForProjectLoaded(): Promise<void> {
 		return this.firstDidOpenSeen ? this.projectLoaded : Promise.resolve();
+	}
+
+	/** 仍在进行的索引进度描述，如「importing Gradle project (45%)」；无进度返回 undefined */
+	get activeProgress(): string | undefined {
+		return describeActiveProgress(this.progressTokens.values());
 	}
 
 	/**
@@ -518,8 +533,12 @@ export class LspJsonRpcClient {
 			this.progressSeen = true;
 			this.clearSilentWindow();
 			this.clearQuietWindow();
-			if (kind === 'begin' && params.token !== undefined) {
-				this.progressTokens.add(String(params.token));
+			if (params.token !== undefined) {
+				// info 按 token 记录标题/消息/百分比；report 阶段在已有条目上增量更新
+				const token = String(params.token);
+				const progress = this.progressTokens.get(token) ?? {};
+				applyWorkProgress(progress, params.value ?? {});
+				this.progressTokens.set(token, progress);
 			}
 			return;
 		}
@@ -579,6 +598,10 @@ export class LspJsonRpcClient {
 			return;
 		}
 		this.projectLoadSettled = true;
+		// info 项目加载结算时仍有索引进度：记录观测日志，提示此轮诊断可能不完整
+		if (!this.closed && this.progressTokens.size > 0) {
+			this.logger.info(`[ide-lsp] ${this.spec.serverId} 项目加载结束仍有索引进度: ${this.activeProgress ?? ''}`);
+		}
 		this.resolveProjectLoaded();
 	}
 

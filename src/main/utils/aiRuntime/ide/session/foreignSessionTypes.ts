@@ -19,7 +19,9 @@ export type ForeignSkipReason =
   | 'sidechain'
   | 'meta-record'
   | 'empty-content'
-  | 'missing-required-field';
+  | 'missing-required-field'
+  | 'injected-context'
+  | 'orphan-bash-output';
 
 /** 跳过记录明细 */
 export interface ForeignSkippedRecord {

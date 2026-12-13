@@ -11,6 +11,7 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 import { buildChatCompletionsBody } from './nativeRequestBody';
 import { parseSseStream } from './nativeSseParser';
+import { normalizeFinishReason } from './finishReasonCore';
 import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
@@ -395,23 +396,11 @@ export function buildModelHttpError(
   );
 }
 
+// info finish_reason 归一化收口到共享纯核心（大小写折叠 + 长度停语义）
 function mapFinishReason(
   raw: string | null | undefined,
 ): LanguageModelV3FinishReason {
-  switch (raw) {
-    case 'stop':
-      return { unified: 'stop', raw };
-    case 'length':
-      return { unified: 'length', raw };
-    case 'content_filter':
-      return { unified: 'content-filter', raw };
-    case 'tool_calls':
-      return { unified: 'tool-calls', raw };
-    case 'error':
-      return { unified: 'error', raw };
-    default:
-      return { unified: 'other', raw: raw ?? undefined };
-  }
+  return normalizeFinishReason(raw);
 }
 
 function buildUsage(data: Record<string, unknown>): LanguageModelV3Usage {

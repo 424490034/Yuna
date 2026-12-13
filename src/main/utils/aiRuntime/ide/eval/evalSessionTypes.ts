@@ -66,6 +66,12 @@ export interface EvalSessionOptions {
   prelude?: string;
   // 挂载的 prelude 能力
   preludes?: EvalPreludeBinding[];
+  // 用户 prompt 文本：解析 help://eval/<name> 提及开启对应 prelude
+  mentionText?: string;
+  // 显式指定启用的 prelude 名称（优先于提及解析）
+  preludeEnabledNames?: readonly string[];
+  // 提及开启 prelude 时的可用性判定
+  isPreludeAvailable?: (name: string) => boolean;
   // 单单元格超时
   perCellTimeoutMs?: number;
   // 空闲超时阈值，0 表示关闭

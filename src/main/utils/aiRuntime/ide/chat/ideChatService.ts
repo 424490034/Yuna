@@ -812,6 +812,12 @@ import {
   STEP_SUMMARY_MAX_OUTPUT_TOKENS,
   STEP_SUMMARY_TIMEOUT_MS,
 } from '../tiny/stepSummaryCore';
+// info 角色链：廉价模型调用按候选逐个尝试
+import {
+  DEFAULT_ROLE_CANDIDATE,
+  buildRoleChainCandidates,
+  runSideRequestRoleChain,
+} from './sideRequestRoleChainCore';
 // info 压缩前缀装配：system/tools 与常规轮线上形状同源（压缩请求不自行补字段或重排）
 import {
   buildCompactionPrefixContext,
@@ -1738,8 +1744,10 @@ import {
 import {
   ensureSubagentStatus,
   formatSubagentResultForModel,
+  formatSubagentRetryText,
   stripSubagentProgressNoise,
   SUBAGENT_STATUS_INSTRUCTION,
+  summarizeRetryError,
 } from './subagentStatusCore';
 import {
   formatSubagentWaitStatusLine,
@@ -2214,6 +2222,8 @@ export function listSubAgentTaskJobViews(threadId: string): IdeSubAgentJobView[]
           : {}),
         startTime: task.createdAt,
         ...(task.finishedAt !== undefined ? { endTime: task.finishedAt } : {}),
+        // info 自动重试进行态透传（运行行展示；终态任务无 retry 字段）
+        ...(task.retry ? { retryText: formatSubagentRetryText(task.retry) } : {}),
         agentId: task.id,
         ...(task.spawnerAgentId ? { parentAgentId: task.spawnerAgentId } : {}),
       }),
@@ -5948,22 +5958,39 @@ export async function generateIdeSideSummaryText(input: IdeSideSummaryInput): Pr
 export async function generateStepSummaryCaption(digest: string): Promise<string> {
   // info 暂停期间不发起摘要调用
   await waitBeforeModelCall({});
-  // info 辅助摘要角色优先（复用设置页 roleModels.summary/title 链）
-  const resolution = resolveIdeModelRuntimeConfig(
-    resolveIdeAuxiliaryModelId('summary') ?? resolveIdeAuxiliaryModelId('title'),
-  );
-  if (!resolution.ok) {
+  // info 角色链：摘要角色 → 标题角色 → 主对话默认模型，逐个尝试
+  const candidates = buildRoleChainCandidates([
+    resolveIdeAuxiliaryModelId('summary'),
+    resolveIdeAuxiliaryModelId('title'),
+  ]);
+  const text = await runSideRequestRoleChain({
+    candidates,
+    attempt: async (candidateId) => {
+      const resolution = resolveIdeModelRuntimeConfig(
+        candidateId === DEFAULT_ROLE_CANDIDATE ? undefined : candidateId,
+      );
+      if (!resolution.ok) {
+        return { ok: false, error: new Error('aux-model-unavailable') };
+      }
+      try {
+        const res = await generateText({
+          model: createLanguageModel(resolution.config),
+          prompt: `${STEP_SUMMARY_SYSTEM_PROMPT}\n\n${digest}`,
+          maxOutputTokens: STEP_SUMMARY_MAX_OUTPUT_TOKENS,
+          // info 摘要确定性输出（temp 0，与其它摘要同口径）
+          temperature: 0,
+          abortSignal: AbortSignal.timeout(STEP_SUMMARY_TIMEOUT_MS),
+        });
+        return { ok: true as const, value: res.text };
+      } catch (error) {
+        return { ok: false as const, error };
+      }
+    },
+  });
+  if (text === undefined) {
     throw new Error('aux-model-unavailable');
   }
-  const res = await generateText({
-    model: createLanguageModel(resolution.config),
-    prompt: `${STEP_SUMMARY_SYSTEM_PROMPT}\n\n${digest}`,
-    maxOutputTokens: STEP_SUMMARY_MAX_OUTPUT_TOKENS,
-    // info 摘要确定性输出（temp 0，与其它摘要同口径）
-    temperature: 0,
-    abortSignal: AbortSignal.timeout(STEP_SUMMARY_TIMEOUT_MS),
-  });
-  return res.text;
+  return text;
 }
 
 /** 轮次上下文块总大小上限（技能正文 80k；单条规则文件 120k） */
@@ -15865,6 +15892,10 @@ export async function buildIdeToolSet(
               subRoundActive = true;
               for await (const part of subStream.fullStream) {
                 subTimeoutManager.onChunk();
+                // info 重试轮首个流事件到达即结束重试展示（进入正常流式进度）
+                if (task.retry) {
+                  subAgentRegistry.setRetry(task.id, null);
+                }
                 switch (part.type) {
                   case 'text-delta': {
                     // info AI SDK 字段兼容：text-delta 增量优先读 delta，兼容 provider 差异回退 text
@@ -16566,6 +16597,13 @@ export async function buildIdeToolSet(
                   `[ide-agent] 子代理失败重试: task=${task.id} attempt=${subAgentFailureRetries}/2 backoff=${backoffMs}ms`,
                 );
                 subAgentRegistry.clearLive(task.id);
+                // info 写入自动重试进行态：运行行展示重试次数与剩余退避
+                subAgentRegistry.setRetry(task.id, {
+                  attempt: subAgentFailureRetries,
+                  maxAttempts: 2,
+                  until: Date.now() + backoffMs,
+                  ...(rawMessage ? { errorMessage: summarizeRetryError(rawMessage) } : {}),
+                });
                 // info 退避可中止：用户中止后不再等待并重跑
                 await new Promise<void>((resolve) => {
                   if (controller.signal.aborted) {
@@ -16584,8 +16622,7 @@ export async function buildIdeToolSet(
                 });
                 if (!controller.signal.aborted) {
                   continue;
-                }
-              }
+                }              }
               // info interrupt 型中止识别（send_input 抢占）：队列非空且任务仍 running（未被 TaskStop/
               // stopThread 落终态）→ 保留排队消息进入续跑轮，不误报 failed（abort 抢占语义）
               if (

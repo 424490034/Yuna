@@ -1,3 +1,5 @@
+import { resolveEnabledPreludeNames } from './evalMentionablePreludesCore';
+
 // eval prelude 桥函数名，语言侧与宿主侧共用
 export const EVAL_PRELUDE_BRIDGE_NAME = '__yuna_prelude__';
 
@@ -67,9 +69,38 @@ function collectSources(
   return sources;
 }
 
+// eval prelude 宿主选项
+export interface EvalPreludeHostOptions {
+  // 显式指定的 prelude 名称（优先于提及解析）
+  enabledNames?: readonly string[];
+  // 用户 prompt 文本：解析 help://eval/<name> 提及开启对应 prelude
+  mentionText?: string;
+  // 提及开启 prelude 时的可用性判定
+  isAvailable?: (name: string) => boolean;
+}
+
+// 按名称过滤绑定
+function selectBindings(
+  bindings: readonly EvalPreludeBinding[],
+  enabledNames: readonly string[],
+): EvalPreludeBinding[] {
+  const enabled = new Set(enabledNames.map((name) => name.trim()));
+  return bindings.filter((binding) => enabled.has(binding.name.trim()));
+}
+
 // 创建 eval prelude 宿主，按命名空间分发到对应能力
-export function createEvalPreludeHost(bindings: readonly EvalPreludeBinding[]): EvalPreludeHost {
-  const index = indexBindings(bindings);
+export function createEvalPreludeHost(
+  bindings: readonly EvalPreludeBinding[],
+  options: EvalPreludeHostOptions = {},
+): EvalPreludeHost {
+  const enabledNames = resolveEnabledPreludeNames({
+    availableNames: bindings.map((binding) => binding.name),
+    mentionText: options.mentionText,
+    explicitNames: options.enabledNames,
+    isAvailable: options.isAvailable,
+  });
+  const selected = selectBindings(bindings, enabledNames);
+  const index = indexBindings(selected);
 
   // 分发调用并包装为统一响应
   const invoke = async (namespace: string, parameters: unknown): Promise<EvalPreludeResponse> => {
@@ -84,8 +115,8 @@ export function createEvalPreludeHost(bindings: readonly EvalPreludeBinding[]): 
   return {
     namespaces: [...index.keys()],
     invoke,
-    javascriptSources: () => collectSources(bindings, 'javascript'),
-    pythonSources: () => collectSources(bindings, 'python'),
+    javascriptSources: () => collectSources(selected, 'javascript'),
+    pythonSources: () => collectSources(selected, 'python'),
   };
 }
 

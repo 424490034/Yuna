@@ -102,6 +102,52 @@ describe('applyWorkspaceEditToDisk', () => {
     }
   });
 
+  // info 目录 rename 按路径整体移动，内部文件随之迁移
+  it('目录 rename 整体移动目录项', () => {
+    const { dir } = makeTempFile('seed.ts', 'seed\n');
+    const srcDir = path.join(dir, 'src');
+    const dstDir = path.join(dir, 'dst');
+    fs.mkdirSync(srcDir);
+    fs.writeFileSync(path.join(srcDir, 'a.ts'), 'a\n', 'utf-8');
+    try {
+      const result = applyWorkspaceEditToDisk({
+        documentChanges: [
+          { kind: 'rename', oldUri: pathToFileURL(srcDir).toString(), newUri: pathToFileURL(dstDir).toString() },
+        ],
+      });
+      expect(result).toEqual({ applied: true });
+      expect(fs.existsSync(srcDir)).toBe(false);
+      expect(fs.readFileSync(path.join(dstDir, 'a.ts'), 'utf-8')).toBe('a\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // info 目录 rename 命中已存在目标时覆盖，失败可回滚恢复原目标
+  it('目录 rename 覆盖已存在目标并在失败时回滚', () => {
+    const { dir } = makeTempFile('seed.ts', 'seed\n');
+    const srcDir = path.join(dir, 'src');
+    const dstDir = path.join(dir, 'dst');
+    fs.mkdirSync(srcDir);
+    fs.mkdirSync(dstDir);
+    fs.writeFileSync(path.join(srcDir, 'a.ts'), 'a\n', 'utf-8');
+    fs.writeFileSync(path.join(dstDir, 'old.ts'), 'old\n', 'utf-8');
+    try {
+      const result = applyWorkspaceEditToDisk({
+        documentChanges: [
+          { kind: 'rename', oldUri: pathToFileURL(srcDir).toString(), newUri: pathToFileURL(dstDir).toString() },
+          { kind: 'delete', uri: 'untitled:Invalid-dir' },
+        ],
+      });
+      expect(result.applied).toBe(false);
+      expect(result.rolledBack).toBe(true);
+      expect(fs.readFileSync(path.join(srcDir, 'a.ts'), 'utf-8')).toBe('a\n');
+      expect(fs.readFileSync(path.join(dstDir, 'old.ts'), 'utf-8')).toBe('old\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // info 非 file 协议 uri 拒绝落盘并给出原因
   it('非 file 协议 uri 拒绝落盘', () => {
     const result = applyWorkspaceEditToDisk({

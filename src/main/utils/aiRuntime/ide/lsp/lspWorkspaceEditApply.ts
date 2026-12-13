@@ -109,6 +109,16 @@ function filePathOf(uri: string | undefined): string {
   return fileURLToPath(uri);
 }
 
+/** 目录项本身是否存在（不跟随符号链接，悬空链接按存在处理） */
+function entryExists(target: string): boolean {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 应用文本编辑到单个文件。
  * 有打开缓冲时以缓冲全文为基线，并比对编辑基准版本，避免覆盖未保存内容。
@@ -158,24 +168,45 @@ function applyResourceChange(change: ResourceChange, transaction: LspWorkspaceEd
   if (change.kind === 'rename') {
     const from = filePathOf(change.oldUri);
     const to = filePathOf(change.newUri);
-    const fromContent = fs.readFileSync(from);
-    const destinationExisted = fs.existsSync(to);
-    const destinationContent = destinationExisted && fs.statSync(to).isFile() ? fs.readFileSync(to) : null;
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    if (destinationExisted) {
-      fs.rmSync(to, { force: true, recursive: true });
-    }
-    fs.renameSync(from, to);
-    // info 回滚时移除新位置，并按快照恢复源文件与被覆盖的目标文件
-    transaction.record(() => {
-      if (fs.existsSync(to)) {
-        fs.rmSync(to, { force: true, recursive: true });
+    // info 重命名移动最终目录项：文件、目录、符号链接（含悬空链接）均按路径整体移动，
+    // info 祖先目录差异由 rename 语义吸收，不额外跟随；目标已存在时先移入同目录临时名以便回滚
+    let backup: string | null = null;
+    if (entryExists(to)) {
+      let sameEntry = false;
+      try {
+        const fromStat = fs.statSync(from);
+        const toStat = fs.statSync(to);
+        // info 大小写不敏感文件系统上仅改大小写时两个路径指向同一 inode，原地改名即可
+        sameEntry = fromStat.dev === toStat.dev && fromStat.ino === toStat.ino;
+      } catch {
+        // info 源缺失或目标不可 stat：按独立条目处理，走备份路径
       }
-      fs.mkdirSync(path.dirname(from), { recursive: true });
-      fs.writeFileSync(from, fromContent);
-      if (destinationContent) {
-        fs.mkdirSync(path.dirname(to), { recursive: true });
-        fs.writeFileSync(to, destinationContent);
+      if (!sameEntry) {
+        backup = `${to}.lsp-rename-backup-${process.pid}-${Date.now()}`;
+        fs.renameSync(to, backup);
+      }
+    }
+    try {
+      fs.renameSync(from, to);
+    } catch (error) {
+      // info 移动失败：先把被移走的目标恢复原位，再向上抛出，由事务整体回滚
+      if (backup && entryExists(backup)) {
+        try {
+          fs.renameSync(backup, to);
+        } catch {
+          // info 目标恢复失败时保留备份文件，事务回滚会再次尝试
+        }
+      }
+      throw error;
+    }
+    // info 回滚：把新位置移回旧位置，再恢复被覆盖的目标
+    transaction.record(() => {
+      if (entryExists(to)) {
+        fs.renameSync(to, from);
+      }
+      if (backup && entryExists(backup)) {
+        fs.renameSync(backup, to);
       }
     });
     return;

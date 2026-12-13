@@ -95,6 +95,8 @@ export interface IdeSubAgentJobView {
   agentId: string;
   /** 父代理 id（派发者；顶层任务缺省） */
   parentAgentId?: string;
+  /** 自动重试进行态文案（运行中任务携带） */
+  retryText?: string;
 }
 
 /** 宿主环境注入接口（chatRpc 初始化时装配） */

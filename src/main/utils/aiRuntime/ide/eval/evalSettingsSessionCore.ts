@@ -29,6 +29,12 @@ export interface EvalSessionFromSettingsOptions {
   prelude?: string;
   // 挂载的 prelude 能力
   preludes?: EvalPreludeBinding[];
+  // 用户 prompt 文本：解析 help://eval/<name> 提及开启对应 prelude
+  mentionText?: string;
+  // 显式指定启用的 prelude 名称（优先于提及解析）
+  preludeEnabledNames?: readonly string[];
+  // 提及开启 prelude 时的可用性判定
+  isPreludeAvailable?: (name: string) => boolean;
   // Python 专属选项
   python?: EvalSessionPythonOptions;
 }
@@ -69,6 +75,9 @@ export function buildEvalSessionOptionsFromSettings(
     resources: createEvalResourceOptionsFromSettings(settings),
     prelude: options.prelude,
     preludes: options.preludes,
+    mentionText: options.mentionText,
+    preludeEnabledNames: options.preludeEnabledNames,
+    isPreludeAvailable: options.isPreludeAvailable,
     python: resolvePythonOptions(settings, options.python),
   };
   if (options.registry) {

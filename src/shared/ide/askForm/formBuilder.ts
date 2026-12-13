@@ -282,7 +282,7 @@ export class FormBuilder {
 				this.#flush(false);
 				this.#section.blocks.push({
 					kind: 'svg',
-					markup: node.outerHTML,
+					markup: restoreSvgElementCase(node.outerHTML),
 					alt: svgTitle(node),
 				});
 				return;
@@ -652,6 +652,50 @@ function numberAttr(
 	}
 	const value = Number(raw);
 	return Number.isFinite(value) ? value : undefined;
+}
+
+/** SVG 元素名大小写映射：解析器会把驼峰标签名压成小写，需按规范恢复 */
+const SVG_ELEMENT_CASE: Record<string, string> = {
+	lineargradient: 'linearGradient',
+	radialgradient: 'radialGradient',
+	clippath: 'clipPath',
+	foreignobject: 'foreignObject',
+	textpath: 'textPath',
+	animatemotion: 'animateMotion',
+	animatetransform: 'animateTransform',
+	feblend: 'feBlend',
+	fecolormatrix: 'feColorMatrix',
+	fecomponenttransfer: 'feComponentTransfer',
+	fecomposite: 'feComposite',
+	feconvolvematrix: 'feConvolveMatrix',
+	fediffuselighting: 'feDiffuseLighting',
+	fedisplacementmap: 'feDisplacementMap',
+	fedistantlight: 'feDistantLight',
+	fedropshadow: 'feDropShadow',
+	feflood: 'feFlood',
+	fefunca: 'feFuncA',
+	fefuncb: 'feFuncB',
+	fefuncg: 'feFuncG',
+	fefuncr: 'feFuncR',
+	fegaussianblur: 'feGaussianBlur',
+	feimage: 'feImage',
+	femerge: 'feMerge',
+	femergenode: 'feMergeNode',
+	femorphology: 'feMorphology',
+	feoffset: 'feOffset',
+	fepointlight: 'fePointLight',
+	fespecularlighting: 'feSpecularLighting',
+	fespotlight: 'feSpotLight',
+	fetile: 'feTile',
+	feturbulence: 'feTurbulence',
+};
+
+/** 恢复 SVG 标签名大小写（渐变/裁剪/滤镜等驼峰元素，SVG 大小写敏感） */
+function restoreSvgElementCase(markup: string): string {
+	return markup.replace(/<(\/?)([a-zA-Z][\w:-]*)/g, (match, slash: string, name: string) => {
+		const canonical = SVG_ELEMENT_CASE[name.toLowerCase()];
+		return canonical ? `<${slash}${canonical}` : match;
+	});
 }
 
 /** SVG 的可访问名称：aria-label，其次 <title> */

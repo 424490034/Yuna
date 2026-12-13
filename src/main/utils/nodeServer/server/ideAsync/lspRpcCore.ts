@@ -179,9 +179,12 @@ export async function runGenericLspAction(
 		case 'diagnostics': {
 			// info 拉取诊断合并推送缓存；未报告、未变化与失败分别回传，避免把失败当干净
 			const result = await service.pullDiagnostics(absRoot, filePath);
+			// info 服务器仍在索引时，诊断可能不完整：回传索引进度供上游提示
+			const indexing = service.describeDocumentProgress?.(absRoot, filePath);
 			return {
 				ok: true,
 				diagnostics: toMonacoDiagnostics(result.diagnostics),
+				...(indexing ? { indexing } : {}),
 				...(result.unreported.length > 0 ? { unreported: result.unreported } : {}),
 				...(result.unchanged.length > 0 ? { unchanged: result.unchanged } : {}),
 				...(result.failed.length > 0 ? { failed: result.failed } : {}),
@@ -248,6 +251,11 @@ export async function runGenericLspAction(
 		result,
 	});
 	Object.assign(response, extras);
+	// info 服务器仍在索引时，查询结果可能不完整：回传索引进度供上游提示
+	const indexing = service.describeDocumentProgress?.(absRoot, filePath);
+	if (indexing) {
+		response.indexing = indexing;
+	}
 	if (result === null && !position.symbolName) {
 		// info 无结果且无符号定位时，补充根标记缺失说明（不能把配置缺失当成干净结果）
 		const hint = describeMissingRootMarkers(unresolvedServersByRoot.get(absRoot) ?? {}, filePath);

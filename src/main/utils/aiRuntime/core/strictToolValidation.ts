@@ -208,3 +208,23 @@ export function quarantineInvalidTools<T>(tools: T[]): {
 	}
 	return { tools: kept, quarantined };
 }
+
+/**
+ * 列出工具根参数并标注必需/可选：参数名缺失或未知时回灌给模型一次纠正。
+ * @param names 参数名全集（allowedKeys；缺省时退化为必需项集合）
+ * @param requiredKeys 必需参数名
+ * @returns 形如 `path (required), limit (optional)` 的文本；无可列项时返回 undefined
+ */
+export function formatExpectedToolParameters(
+	names: readonly string[] | undefined,
+	requiredKeys: readonly string[] | undefined,
+): string | undefined {
+	const required = new Set(requiredKeys ?? []);
+	const all = names && names.length > 0 ? names : (requiredKeys ?? []);
+	if (all.length === 0) {
+		return undefined;
+	}
+	return all
+		.map((name) => (required.has(name) ? `${name} (required)` : `${name} (optional)`))
+		.join(', ');
+}
