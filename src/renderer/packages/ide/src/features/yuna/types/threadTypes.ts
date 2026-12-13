@@ -287,12 +287,14 @@ export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>):
  * 判定异步通知消息（notify 命中批次的系统事件投递）。
  * 新数据按 meta.asyncNotify 识别；历史数据（meta 落库机制引入前写入）以
  * `<system-notice>` 信封为身份标记回读识别——信封由系统注入，用户消息不会携带。
+ * 带 asyncJob 旁注的是后台结果投递（同用信封但身份不同），优先排除。
  */
 export function isSystemNoticeMessage(
 	message: Pick<ChatMessage, 'role' | 'content' | 'meta'>
 ): boolean {
 	return (
 		message.role === 'user' &&
+		message.meta?.asyncJob == null &&
 		(message.meta?.asyncNotify != null || message.content.startsWith('<system-notice>'))
 	);
 }
