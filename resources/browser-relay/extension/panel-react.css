@@ -39,3 +39,17 @@
 .relay-status-error {
   color: var(--relay-danger);
 }
+
+.relay-capture-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.relay-capture-thumb {
+  max-width: 120px;
+  max-height: 80px;
+  border-radius: var(--relay-radius);
+  border: 1px solid var(--relay-border);
+}

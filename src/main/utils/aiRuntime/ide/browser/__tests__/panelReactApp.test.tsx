@@ -18,14 +18,25 @@ interface FakeChrome {
   connectedNames: string[];
 }
 
-/** 安装假 chrome 运行时 */
-function installChrome(): FakeChrome {
+/** 安装假 chrome 运行时（respond 可选：按请求体自动回执） */
+function installChrome(respond?: (body: Record<string, unknown>) => unknown): FakeChrome {
   const posted: Record<string, unknown>[] = [];
   const listeners: Array<(message: unknown) => void> = [];
   const connectedNames: string[] = [];
   const port = {
     postMessage: (message: unknown) => {
-      posted.push(message as Record<string, unknown>);
+      const record = message as Record<string, unknown>;
+      posted.push(record);
+      if (respond && record.kind === 'request' && typeof record.id === 'number') {
+        const result = respond(record.request as Record<string, unknown>);
+        if (result !== undefined) {
+          act(() => {
+            listeners.forEach((listener) =>
+              listener({ kind: 'response', id: record.id, ok: true, result }),
+            );
+          });
+        }
+      }
     },
     onMessage: {
       addListener: (listener: (message: unknown) => void) => {
@@ -42,6 +53,9 @@ function installChrome(): FakeChrome {
         connectedNames.push(info.name);
         return port;
       },
+    },
+    windows: {
+      getCurrent: () => Promise.resolve({ id: 1 }),
     },
   };
   return {
@@ -113,5 +127,31 @@ describe('侧栏 React 面板接线', () => {
     await waitFor(() =>
       expect(chrome.requests().some((body) => body.op === 'send' && body.model === 'p/m1')).toBe(true),
     );
+  });
+
+  it('截图后随消息发送图片', async () => {
+    const chrome = installChrome((body) => {
+      if (body.op === 'activeTab') {
+        return { tabId: 1, url: 'u', title: 't' };
+      }
+      if (body.op === 'capture') {
+        return { image: { type: 'image', data: 'ZZ', mimeType: 'image/png' } };
+      }
+      return undefined;
+    });
+    render(<App />);
+    fireEvent.click(screen.getByText('截图'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'capture')).toBe(true));
+    await waitFor(() => expect(screen.getByText('移除截图')).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '看图' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
+    await waitFor(() => {
+      const send = chrome.requests().find((body) => body.op === 'send');
+      const images = send?.images as Array<{ data?: string }> | undefined;
+      expect(images?.[0]?.data).toBe('ZZ');
+    });
   });
 });

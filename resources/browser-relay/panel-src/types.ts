@@ -25,3 +25,21 @@ export type PanelFrame =
   | { op: 'error'; sessionKey: string; message: string }
   | { op: 'models'; models: PanelModel[] }
   | { op: 'tool'; sessionKey: string; status: 'call' | 'result' | 'progress' };
+
+/** 活动标签响应 */
+export interface ActiveTabInfo {
+  tabId: number;
+  url?: string;
+  title?: string;
+}
+
+/** 截图图片字节 */
+export interface CapturedImage {
+  data: string;
+  mimeType: string;
+}
+
+/** 截图响应 */
+export interface CaptureResult {
+  image?: Partial<CapturedImage>;
+}

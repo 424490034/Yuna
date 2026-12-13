@@ -13,6 +13,9 @@ declare const chrome: {
   runtime: {
     connect(info: { name: string }): ChromePort;
   };
+  windows: {
+    getCurrent(): Promise<{ id?: number }>;
+  };
 };
 
 /** 请求超时（毫秒） */
@@ -47,6 +50,16 @@ export class WorkerPort {
     port.onDisconnect.addListener(() => this.handleDisconnect());
     port.postMessage({ kind: 'hello' });
     this.onConnectionChange?.(true);
+  }
+
+  /** 读取当前窗口 id（无则返回 null） */
+  async currentWindowId(): Promise<number | null> {
+    try {
+      const current = await chrome.windows.getCurrent();
+      return typeof current.id === 'number' ? current.id : null;
+    } catch {
+      return null;
+    }
   }
 
   /** 发送请求 */

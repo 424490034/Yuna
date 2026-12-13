@@ -1,6 +1,13 @@
 // info 侧栏 React 版根组件：连接 worker 端口、维护会话状态、渲染头部/记录/输入
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatMessage, PanelFrame, PanelModel } from './types';
+import type {
+  ActiveTabInfo,
+  CaptureResult,
+  CapturedImage,
+  ChatMessage,
+  PanelFrame,
+  PanelModel,
+} from './types';
 import { WorkerPort } from './port';
 
 /** 建立会话等待超时（毫秒） */
@@ -20,6 +27,10 @@ export function App() {
   const [models, setModels] = useState<PanelModel[]>([]);
   /** 选中的模型键（空串表示会话默认） */
   const [modelKey, setModelKey] = useState('');
+  /** 暂存截图（随下条消息发送） */
+  const [pendingImage, setPendingImage] = useState<CapturedImage | null>(null);
+  /** 截图进行中 */
+  const [capturing, setCapturing] = useState(false);
   /** 错误提示 */
   const [error, setError] = useState('');
   /** 输入草稿 */
@@ -167,12 +178,48 @@ export function App() {
         sessionKey,
         text,
         ...(modelKey ? { model: modelKey } : {}),
+        ...(pendingImage ? { images: [pendingImage] } : {}),
       });
+      // info 截图随消息一次性消费：发送成功后清空
+      setPendingImage(null);
     } catch (sendError) {
       setWorking(false);
       setError(sendError instanceof Error ? sendError.message : String(sendError));
     }
-  }, [draft, working, ensureSession, modelKey, nextId]);
+  }, [draft, working, ensureSession, modelKey, pendingImage, nextId]);
+
+  /** 截取当前标签并暂存 */
+  const capture = useCallback(async () => {
+    const port = portRef.current;
+    if (!port) {
+      setError('后台服务未连接');
+      return;
+    }
+    setCapturing(true);
+    setError('');
+    try {
+      const windowId = await port.currentWindowId();
+      const tab = (await port.request({ op: 'activeTab', windowId })) as ActiveTabInfo | null;
+      const tabId = tab && typeof tab.tabId === 'number' ? tab.tabId : null;
+      if (tabId === null) {
+        setError('当前窗口没有活动标签');
+        return;
+      }
+      const result = (await port.request({
+        op: 'capture',
+        tabId,
+        mode: 'viewport',
+      })) as CaptureResult | null;
+      const image = result?.image;
+      if (image && typeof image.data === 'string' && typeof image.mimeType === 'string') {
+        setPendingImage({ data: image.data, mimeType: image.mimeType });
+      }
+    } catch (captureError) {
+      setError(captureError instanceof Error ? captureError.message : String(captureError));
+    } finally {
+      setCapturing(false);
+    }
+  }, []);
 
   /** 停止当前回合 */
   const cancel = useCallback(() => {
@@ -208,6 +255,18 @@ export function App() {
         </ol>
       </section>
       <section className="relay-card">
+        {pendingImage ? (
+          <div className="relay-capture-chip">
+            <img
+              className="relay-capture-thumb"
+              src={`data:${pendingImage.mimeType};base64,${pendingImage.data}`}
+              alt="待发送截图"
+            />
+            <button type="button" className="relay-button" onClick={() => setPendingImage(null)}>
+              移除截图
+            </button>
+          </div>
+        ) : null}
         <textarea
           className="relay-textarea"
           value={draft}
@@ -230,6 +289,14 @@ export function App() {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            className="relay-button"
+            onClick={() => void capture()}
+            disabled={capturing || working}
+          >
+            {capturing ? '截图中…' : '截图'}
+          </button>
           {working ? (
             <button type="button" className="relay-button" onClick={cancel}>
               停止
