@@ -635,6 +635,7 @@ import {
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore, readIdeSettingsFromDisk } from './settingsRpc';
 import { resolvePromptContextSettings } from '../../../aiRuntime/ide/settings/promptSettingsResolveCore';
+import { formatWorkspaceDirectoriesReport } from '../../../aiRuntime/ide/chat/workspaceDirsReport';
 import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
 import { parseWorkspaceFileContent, WORKSPACE_FILE_EXT } from './workspaceFileCore';
 import { pruneStaleThreadModelOverrides } from './threadModelOverridePrune';
@@ -8683,6 +8684,41 @@ function interceptContextCommand(
   return { ok: true };
 }
 
+/**
+ * /dirs 内置命令：以报告形式回显本会话工作区目录（工作目录 + 附加目录），不进 LLM 流
+ */
+function interceptDirsCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  // info 用户消息先行落库（与 /context 同款语义，命令原文可见于会话流）
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  // info 工作目录按线程归属解析；附加目录取 prompt 上下文设置归并结果
+  const workingDirectory = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  const { additionalDirectories } = resolvePromptContextSettings(workingDirectory);
+  appendCompactCommandResult(
+    yunaWinId,
+    threadId,
+    formatWorkspaceDirectoriesReport({ workingDirectory, additionalDirectories }),
+  );
+  return { ok: true };
+}
+
 /** HTML 导出默认体积上限（2 MiB） */
 const HTML_EXPORT_DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -10157,6 +10193,10 @@ function startChatSendCore(
   }
   if (builtinCommand?.name === 'context' && builtinCommand.args.length === 0) {
     return interceptContextCommand(yunaWinId, threadId, text);
+  }
+  // info /dirs：以报告形式回显工作区目录（工作目录 + 附加目录）
+  if (builtinCommand?.name === 'dirs') {
+    return interceptDirsCommand(yunaWinId, threadId, text);
   }
   if (builtinCommand?.name === 'export') {
     const exportCommand = parseExportCommand(text);

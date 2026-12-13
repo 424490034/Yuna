@@ -19,6 +19,7 @@ export type YunaBuiltinSlashCommandName =
   | 'review'
   | 'loop'
   | 'cleanse'
+  | 'dirs'
   | 'guided-goal';
 
 /** 内置命令子命令声明（供补全与帮助展示） */
@@ -108,6 +109,11 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
     ],
   },
   { name: 'cleanse', description: '对当前工作区执行清理修复循环（发现诊断→子代理修复→验证→报告）' },
+  {
+    name: 'dirs',
+    description: '以报告形式列出本会话工作区目录（工作目录 + 附加目录）',
+    allowArgs: false,
+  },
   {
     name: 'guided-goal',
     aliases: ['引导目标'],

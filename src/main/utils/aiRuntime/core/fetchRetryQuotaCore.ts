@@ -32,8 +32,9 @@ const TRY_AGAIN_PATTERN =
 // info "Resets in 3 days" / "will reset in 2h"
 const WILL_RESET_IN_PATTERN =
   /(?:will\s+)?resets?\s+in\s+~?\s*([0-9.]+)\s*(ms|sec|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/i;
-// info "Resets in 2hr 15min"（复合余数）
-const RESET_IN_HR_MIN_PATTERN = /resets?\s+in\s+~?\s*(\d+(?:\.\d+)?)\s*hr\s*(\d+(?:\.\d+)?)\s*min\b/i;
+// info "Resets in 2hr 15min" / "reset in 9 hours 45 minutes"（复合余数，小时+分钟均计入）
+const RESET_IN_HR_MIN_PATTERN =
+  /resets?\s+in\s+~?\s*(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\s*(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)\b/i;
 // info "retry-after-ms=98497000" / "retry-after-ms: 7200000"
 const RETRY_AFTER_MS_BODY_PATTERN = /\bretry-after-ms\s*[:=]\s*([0-9]+)\b/i;
 
