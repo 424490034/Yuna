@@ -4,13 +4,12 @@ import * as path from 'node:path';
 import {
   MAX_MEMORY_FILES,
   MEMORY_DIR,
-  appendMemoryNotes,
   forgetMemoryFiles,
   readMemoryEntrypoint,
-  rebuildUserProfile,
   scanMemoryTopicFiles,
 } from './memdir';
 import { scanMemoryTopicFilesOffMain } from './memoryScanWorker';
+import { appendMemoryNotesOffMain, rebuildUserProfileOffMain } from './memoryWriteWorker';
 import type {
   MemoryBackend,
   MemoryBackendOperationContext,
@@ -102,9 +101,9 @@ export function createLocalBackend(): MemoryBackend {
         headers.map((header) => header.filename),
       );
     },
-    // info 立即固化：重建用户画像入口
+    // info 立即固化：重建用户画像入口（整库读改写下沉 worker，失败回退主线程）
     enqueue: async (_agentDir: string, cwd: string) => {
-      await rebuildUserProfile(cwd);
+      await rebuildUserProfileOffMain(cwd);
     },
     status: async (context: MemoryBackendOperationContext): Promise<MemoryBackendStatus> => {
       // info 扫描下沉 worker，避免大目录读取阻塞主线程
@@ -145,7 +144,8 @@ export function createLocalBackend(): MemoryBackend {
       context: MemoryBackendOperationContext,
       input: MemoryBackendSaveInput,
     ): Promise<MemoryBackendSaveResult> => {
-      const ids = await appendMemoryNotes(context.cwd, [
+      // info 追加写入与入口重建下沉 worker，失败回退主线程（同标题幂等合并）
+      const ids = await appendMemoryNotesOffMain(context.cwd, [
         {
           title: input.context ?? '记忆',
           description: input.content.slice(0, 200),

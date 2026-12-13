@@ -1609,6 +1609,12 @@ import {
   normalizeOutputSchema,
   normalizeSchemaMode,
 } from '../subagents/subagentSchemaCore';
+// info 无头结构输出决策：轮首约束注入与最终 yield 校验/提醒阶梯（无 schema 时零影响）
+import {
+  buildHeadlessSchemaInstruction,
+  decideHeadlessSchemaFinal,
+  resetHeadlessSchemaTurn,
+} from '../../../nodeServer/server/ideAsync/headlessOutputSchemaTurn';
 import {
   buildSubagentSystemPrompt,
   filterToolsForProfile,
@@ -1973,7 +1979,16 @@ import {
   mergeProviderOptions,
 } from '../../core/serviceTierSettingsCore';
 import { buildInheritedServiceTierProviderOptions } from '../../core/serviceTierInheritCore';
-import { splitModelSpeedSelector, type ModelSpeed } from '../../core/serviceTierSpeedCore';
+import {
+  splitModelSpeedSelector,
+  supportedModelSpeeds,
+  type ModelSpeed,
+} from '../../core/serviceTierSpeedCore';
+import {
+  resolveModelSpeedFamily,
+  resolveProviderApiProtocol,
+  resolveProviderOauthKind,
+} from '../../../../../shared/ai/modelSpeedCapability';
 import { readServiceTierRuntimeSettings } from './serviceTierRuntimeSettings';
 // info 设置注册表：能力开关缺省值单一真源
 import { lookupSetting } from '../settings/settingsRegistryCore';
@@ -7189,10 +7204,24 @@ function readIdeMentionableModels(): ModelMentionCandidate[] {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
-  return (snapshot?.models?.entries ?? []).map((entry) => ({
-    id: entry.id,
-    ...(entry.displayName?.trim() ? { displayName: entry.displayName } : {}),
-  }));
+  const providers = snapshot?.models?.providers ?? [];
+  const providerById = new Map(providers.map((provider) => [provider.id, provider]));
+  return (snapshot?.models?.entries ?? []).map((entry) => {
+    const provider = providerById.get(entry.providerId);
+    // info 模型速度能力：族 → 可用速度（来源未知时缺省，按全允许处理）
+    const family = resolveModelSpeedFamily(
+      resolveProviderApiProtocol({
+        paradigm: provider?.paradigm,
+        oauthKind: provider ? resolveProviderOauthKind(provider) : undefined,
+      }),
+    );
+    const supportedSpeeds = family ? supportedModelSpeeds({ family }) : undefined;
+    return {
+      id: entry.id,
+      ...(entry.displayName?.trim() ? { displayName: entry.displayName } : {}),
+      ...(supportedSpeeds ? { supportedSpeeds } : {}),
+    };
+  });
 }
 
 /** 读取模型回退链设置（agent 域单链配置；归一化清洗，坏数据不进入判定链） */
@@ -21060,6 +21089,14 @@ export interface IdeChatTurnOptions {
   channelTools?: ToolSet;
   /** 系统提示词覆盖（渠道无 UI 场景；非空时替换 IDE 基座提示） */
   systemPromptOverride?: string;
+  /** 输出结构约束 schema（存在时轮首注入约束块并对最终文本做 JSON 校验） */
+  outputSchema?: Record<string, unknown>;
+  /** 输出结构校验模式（缺省 strict；宽松模式接受非 JSON 回退文本） */
+  schemaMode?: 'strict' | 'permissive';
+  /** 输出结构校验已失败次数（递归重跑轮透传；缺省 0） */
+  schemaAttempt?: number;
+  /** 输出结构校验提醒（递归重跑轮注入到末条 user；缺省不注入） */
+  schemaReminder?: string;
   /** 渲染层流序号（事件透传，迟到事件由渲染层丢弃） */
   streamNonce?: number;
   /** 当前工作区根（记忆注入/读取与抽取依赖；无工作区时相关能力关闭） */
@@ -24104,6 +24141,16 @@ export async function runIdeChatTurn(
         finalDynamicTail = finalDynamicTail ? `${finalDynamicTail}\n\n${section}` : section;
       }
     }
+    // info 无头 output-schema 约束注入：轮首把目标 schema 约束块并入动态尾（无 schema 时零注入）
+    const outputSchemaSection = buildHeadlessSchemaInstruction({
+      ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
+      ...(options.schemaMode ? { schemaMode: options.schemaMode } : {}),
+    });
+    if (outputSchemaSection) {
+      finalDynamicTail = finalDynamicTail
+        ? `${finalDynamicTail}\n\n${outputSchemaSection}`
+        : outputSchemaSection;
+    }
     // DISABLE_PROMPT_CACHING 真值时 system 与消息断点全部关闭（第三方网关不支持 cache_control 的降级通道）
     // info prompt cache TTL 档位（short=5m 默认；long=1h 需端点支持 extended-cache-ttl）
     // info prompt cache 保留策略：provider 级 cacheRetention 优先；auto/未配置回退既有 TTL 设置
@@ -24731,7 +24778,9 @@ export async function runIdeChatTurn(
     const resumeTranscriptSection = options.resumeTranscript
       ? buildTranscriptResumeContext(options.resumeTranscript)
       : null;
-    const turnInjectSection = [goalSection, continuationSection, resumeTranscriptSection]
+    // info 无头 output-schema 提醒：重跑轮把阶梯提醒注入末条 user（transient，不落历史）
+    const schemaReminderSection = options.schemaReminder ?? '';
+    const turnInjectSection = [goalSection, continuationSection, resumeTranscriptSection, schemaReminderSection]
       .filter(Boolean)
       .join('\n\n');
     const goalInjectedHistory = turnInjectSection
@@ -29145,6 +29194,33 @@ export async function runIdeChatTurn(
         );
       }
     };
+
+    // info 无头 output-schema 最终 yield 校验：严格模式下最终文本非合规 JSON 时按提醒阶梯重跑本回合；
+    // info 不合规轮不落库不推 done（直接递归重跑），无 schema 时跳过、行为完全不变
+    const schemaVerdict = decideHeadlessSchemaFinal(turnBuilder.flattenText(), {
+      ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
+      ...(options.schemaMode ? { schemaMode: options.schemaMode } : {}),
+      ...(options.schemaAttempt !== undefined ? { schemaAttempt: options.schemaAttempt } : {}),
+    });
+    if (schemaVerdict.kind === 'retry') {
+      aiLogger.warn(
+        `[ide-agent] 无头 output-schema 校验未通过，提醒重跑: thread=${threadId} attempt=${schemaVerdict.attempt}`,
+      );
+      return runIdeChatTurn({
+        ...options,
+        schemaAttempt: schemaVerdict.attempt,
+        schemaReminder: schemaVerdict.reminder,
+      });
+    }
+    if (schemaVerdict.kind === 'accepted' || schemaVerdict.kind === 'exhausted') {
+      // info 回合结束重置提醒计数（阶梯到顶时接受当前文本，避免无意义空转）
+      resetHeadlessSchemaTurn();
+      if (schemaVerdict.kind === 'exhausted') {
+        aiLogger.warn(
+          `[ide-agent] 无头 output-schema 校验达上限，接受当前文本: thread=${threadId}`,
+        );
+      }
+    }
 
     // info 先落库再推 done：渲染层收到 done 后会立即回读 threads:messages，
     // info 顺序倒挂会让回读命中落库前的旧转录，把刚追加的终答覆盖为空白（切出切回才恢复）

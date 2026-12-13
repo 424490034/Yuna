@@ -171,7 +171,8 @@ import {
   mergeContextEstimates,
   resolveContextWindowForMeter,
 } from '../utils/contextMeterFormat';
-import { getAtMentionRange } from '../utils/composerAtMention';
+import { getAtMentionRange, type ModelAtMenuSource } from '../utils/composerAtMention';
+import { projectModelSupportedSpeeds } from '../../../../../../../shared/ai/modelSpeedCapability';
 import { domPlainPrefixForAt, textBeforeCaretForAt } from '../utils/composerRichDom';
 import { insertComposerFileReference } from '../utils/composerInsertion';
 import {
@@ -6787,6 +6788,22 @@ function AppMainWorkspaceInner() {
     [mergedAgentCustomization.skills],
   );
 
+  /** 模型提及补全数据源：模型条目 + 角色分配；按提供商范式投影可用速度（未知=全允许） */
+  const modelMentionSource = useMemo<ModelAtMenuSource>(() => {
+    const providerById = new Map(modelProviders.map((provider) => [provider.id, provider]));
+    return {
+      models: modelEntries.map((entry) => {
+        const supportedSpeeds = projectModelSupportedSpeeds(providerById.get(entry.providerId));
+        return {
+          id: entry.id,
+          displayName: entry.displayName,
+          ...(supportedSpeeds ? { supportedSpeeds } : {}),
+        };
+      }),
+      roleModels: roleModelSettings,
+    };
+  }, [modelEntries, modelProviders, roleModelSettings]);
+
   const atMention = useComposerAtMention(
     getComposerSegmentsSetter,
     composerRichSurface,
@@ -6851,13 +6868,7 @@ function AppMainWorkspaceInner() {
       // info 外置浏览器引擎下 @Browser 跳过内置浏览器查询，直接提示模型走外置浏览器
       browserExternal: capabilitySettings.browserEngine === 'external',
       // info 模型与角色补全数据源（AH4）：设置快照模型条目 + 辅助角色模型分配两路合并
-      modelMenuSource: {
-        models: modelEntries.map((entry) => ({
-          id: entry.id,
-          displayName: entry.displayName,
-        })),
-        roleModels: roleModelSettings,
-      },
+      modelMenuSource: modelMentionSource,
     },
   );
   /** 合并菜单分组标题（memo 化避免击穿 slashCommand 内部 memo 链） */

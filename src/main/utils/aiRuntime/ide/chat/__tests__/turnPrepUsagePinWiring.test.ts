@@ -33,6 +33,14 @@ describe('WS-AH 模型提及接线', () => {
     expect(block).toContain('IdeModelSettingsSnapshot');
   });
 
+  it('可提及条目携带速度能力（族 → supportedSpeeds，来源未知保持全允许）', () => {
+    const fnStart = indexOfOrThrow('function readIdeMentionableModels()');
+    const block = chatServiceSource.slice(fnStart, fnStart + 1200);
+    expect(block).toContain('resolveProviderApiProtocol(');
+    expect(block).toContain('supportedModelSpeeds({ family })');
+    expect(block).toContain('supportedSpeeds');
+  });
+
   it('既有授权自会话分支条目回放（readModelMentions + 进程缓存条目）', () => {
     expect(chatServiceSource).toContain("from '../session/sessionEntriesCore'");
     expect(chatServiceSource).toContain('readModelMentions(getCachedSessionEntries(threadId) ?? [])');
