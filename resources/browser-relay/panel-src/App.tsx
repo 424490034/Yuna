@@ -18,6 +18,8 @@ export function App() {
   const [workspace, setWorkspace] = useState('');
   /** 可用模型 */
   const [models, setModels] = useState<PanelModel[]>([]);
+  /** 选中的模型键（空串表示会话默认） */
+  const [modelKey, setModelKey] = useState('');
   /** 错误提示 */
   const [error, setError] = useState('');
   /** 输入草稿 */
@@ -160,12 +162,17 @@ export function App() {
     setMessages((prev) => [...prev, { id: nextId('u'), role: 'user', text }]);
     try {
       const sessionKey = await ensureSession();
-      await port.request({ op: 'send', sessionKey, text });
+      await port.request({
+        op: 'send',
+        sessionKey,
+        text,
+        ...(modelKey ? { model: modelKey } : {}),
+      });
     } catch (sendError) {
       setWorking(false);
       setError(sendError instanceof Error ? sendError.message : String(sendError));
     }
-  }, [draft, working, ensureSession, nextId]);
+  }, [draft, working, ensureSession, modelKey, nextId]);
 
   /** 停止当前回合 */
   const cancel = useCallback(() => {
@@ -209,7 +216,20 @@ export function App() {
           aria-label="消息输入"
         />
         <div className="relay-actions">
-          <span className="relay-status">{models.length} 个模型</span>
+          <select
+            className="relay-select"
+            aria-label="选择模型"
+            value={modelKey}
+            onChange={(event) => setModelKey(event.target.value)}
+            disabled={working}
+          >
+            <option value="">默认模型</option>
+            {models.map((model) => (
+              <option key={model.key} value={model.key}>
+                {model.name}
+              </option>
+            ))}
+          </select>
           {working ? (
             <button type="button" className="relay-button" onClick={cancel}>
               停止

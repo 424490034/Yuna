@@ -3,7 +3,7 @@
  */
 // info 侧栏 React 面板接线单测：挂载连接、open→ready、发送、流式增量、收尾
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../../../../../../../resources/browser-relay/panel-src/App';
 
 /** 假 chrome 端口句柄 */
@@ -51,7 +51,11 @@ function installChrome(): FakeChrome {
         .filter((message) => message.kind === 'request')
         .map((message) => message.request as Record<string, unknown>),
     emit: (frame) => {
-      listeners.forEach((listener) => listener({ kind: 'event', event: { event: 'panel', frame } }));
+      act(() => {
+        listeners.forEach((listener) =>
+          listener({ kind: 'event', event: { event: 'panel', frame } }),
+        );
+      });
     },
     connectedNames,
   };
@@ -94,5 +98,20 @@ describe('侧栏 React 面板接线', () => {
     render(<App />);
     chrome.emit({ op: 'error', sessionKey: 'k1', message: '回合失败' });
     await waitFor(() => expect(screen.getByText('回合失败')).toBeTruthy());
+  });
+
+  it('选择模型后发送携带模型键', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    const models = [{ id: 'm1', provider: 'p', name: 'M1', key: 'p/m1' }];
+    chrome.emit({ op: 'models', models });
+    fireEvent.change(screen.getByLabelText('选择模型'), { target: { value: 'p/m1' } });
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'hi' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models });
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'send' && body.model === 'p/m1')).toBe(true),
+    );
   });
 });
