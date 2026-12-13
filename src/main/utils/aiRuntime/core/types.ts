@@ -8,6 +8,22 @@ import type { AccumulatedUsage } from './usageObserver';
 // info 提示缓存保留策略：none 关闭写缓存；short/long 为保留档位；缺省跟随 provider 行为
 export type CacheRetentionMode = 'none' | 'short' | 'long';
 
+// info 一次由 provider 自行发起的重试（失败尝试 + 下一次等待）
+export interface ProviderRetry {
+  // info 等待开始的 epoch ms
+  at: number;
+  // info 失败的尝试序号（1 起）
+  attempt: number;
+  // info provider 有界重试的上限（无界时缺省）
+  maxAttempts?: number;
+  // info 失败尝试的 HTTP 状态码（拿到响应时）
+  status?: number;
+  // info 失败摘要（首行，最多 200 字符）
+  reason?: string;
+  // info 下一次尝试前的等待（ms）
+  delayMs: number;
+}
+
 // info 用户消息内容类型（支持多模态：文本 + 图片 + 文件）
 export type UserMessageContent = string | Array<TextPart | ImagePart | FilePart>;
 
@@ -334,6 +350,20 @@ export interface AiRuntimeStreamParams {
   // info P0-OTel: OTel telemetry 配置（dev-only 启用，由 AiRuntimeCore.streamChat 注入）
   // info 未提供时禁用 tracing（AI SDK 行为不变）
   telemetry?: TelemetrySettings;
+
+  // info 显示模型在工具调用间写的进度更新而非思考摘要（Anthropic thinking.display）
+  // info 缺省关闭，关闭时零开销
+  thinkingProgressUpdates?: boolean;
+
+  // info 隐藏思考摘要（与 thinkingProgressUpdates 互斥，本项优先）
+  hideThinkingSummary?: boolean;
+
+  // info 观察 provider 自行发起的重试：在退避等待前回调（诊断用，回调异常被忽略）
+  onProviderRetry?: (retry: ProviderRetry) => void;
+
+  // info 中止时把在飞请求标记为流停滞（可重试），而非调用方中止；
+  // info 供宿主自动重试重发，缺省关闭时零开销
+  stallSignal?: AbortSignal;
 }
 
 // info 流式对话结果

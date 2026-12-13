@@ -55,6 +55,10 @@ export interface ChatStreamAdapterOptions {
   transformDeltaText?: (text: string) => string;
   // info 心跳续期回调：确认为保活语义且在预算内的帧触发（供外层超时管理器同源续期）
   onKeepalive?: () => void;
+  // info 停滞信号：触发时把在飞请求标记为流停滞（可重试），而非调用方中止
+  stallSignal?: AbortSignal;
+  // info 停滞收口错误消息（缺省沿用流超时文案）
+  stallErrorMessage?: string;
   // info 思考环护栏档位（缺省 semantic 保持既有行为；off 关闭，exact 仅精确环）
   loopGuardLevel?: ThinkingLoopGuardLevel;
   // info Gemini 标题 runaway 提醒：开启时命中改发 thinking-reminder 事件，不再硬失败
@@ -305,6 +309,8 @@ export async function* adaptChatStream(
           // info 合成标记 part 不算进度：不满足首事件也不续期空闲截止
           isProgressItem: progressPredicate,
           abortSignal: options.signal,
+          ...(options.stallSignal ? { stallSignal: options.stallSignal } : {}),
+          ...(options.stallErrorMessage ? { stallErrorMessage: options.stallErrorMessage } : {}),
           onIdle: () => {
             stallStage.current = 'idle';
           },

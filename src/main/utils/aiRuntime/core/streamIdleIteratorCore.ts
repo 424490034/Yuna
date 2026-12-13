@@ -35,6 +35,10 @@ export interface IdleTimeoutIteratorOptions<TItem> {
   localWork?: LocalWorkSource;
   // info 取消信号
   abortSignal?: AbortSignal;
+  // info 停滞信号：触发时按流停滞（可重试）收口，而非调用方中止
+  stallSignal?: AbortSignal;
+  // info 停滞收口的错误消息（缺省沿用 errorMessage）
+  stallErrorMessage?: string;
   // info 空闲超时回调
   onIdle?: () => void;
   // info 首事件超时回调
@@ -68,7 +72,8 @@ type RaceOutcome<TItem> =
   | { kind: 'next'; result: IteratorResult<TItem> }
   | { kind: 'error'; error: unknown }
   | { kind: 'timeout' }
-  | { kind: 'abort' };
+  | { kind: 'abort' }
+  | { kind: 'stall' };
 
 // info 手动 deferred（避免依赖 Promise.withResolvers）
 export function deferred<TValue>(): { promise: Promise<TValue>; resolve: (value: TValue) => void } {
@@ -108,6 +113,9 @@ export async function* iterateWithIdleTimeout<TItem>(
   // info 首事件预算缺省取 300s 下限与空闲预算的较大值：从未产出任何 chunk 的流按首事件预算判决而非等满空闲
   const firstMs = options.firstItemTimeoutMs ?? resolveFirstEventTimeoutMs(undefined, idleMs);
   const abortSignal = options.abortSignal;
+  // info 停滞信号与错误消息：触发时按可重试的流停滞收口，区别于调用方中止
+  const stallSignal = options.stallSignal;
+  const stallMessage = options.stallErrorMessage ?? options.errorMessage;
   let firstItemDeadline = firstMs !== undefined && firstMs > 0 ? Date.now() + firstMs : undefined;
   let lastProgressAt = Date.now();
   let awaitingFirst = true;
@@ -137,12 +145,20 @@ export async function* iterateWithIdleTimeout<TItem>(
     close();
     throw abortReason(abortSignal);
   }
+  if (stallSignal?.aborted) {
+    close();
+    throw new StreamStallError(stallMessage);
+  }
 
   try {
     while (true) {
       if (abortSignal?.aborted) {
         close();
         throw abortReason(abortSignal);
+      }
+      if (stallSignal?.aborted) {
+        close();
+        throw new StreamStallError(stallMessage);
       }
       // info provider 侧截止（本地工作未结算时向后滑一整个预算）
       let remainingMs: number | undefined;
@@ -182,6 +198,12 @@ export async function* iterateWithIdleTimeout<TItem>(
         abortSignal.addEventListener('abort', onAbort, { once: true });
         racers.push(abortDeferred.promise);
       }
+      const stallDeferred = deferred<RaceOutcome<TItem>>();
+      const onStall = (): void => stallDeferred.resolve({ kind: 'stall' });
+      if (stallSignal) {
+        stallSignal.addEventListener('abort', onStall, { once: true });
+        racers.push(stallDeferred.promise);
+      }
 
       let outcome: RaceOutcome<TItem>;
       try {
@@ -189,12 +211,17 @@ export async function* iterateWithIdleTimeout<TItem>(
       } finally {
         if (timerId !== undefined) clearTimeout(timerId);
         if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
+        if (stallSignal) stallSignal.removeEventListener('abort', onStall);
       }
 
       if (outcome.kind === 'next' || outcome.kind === 'error') pendingNext = undefined;
       if (outcome.kind === 'abort') {
         close();
         throw abortReason(abortSignal ?? new AbortController().signal);
+      }
+      if (outcome.kind === 'stall') {
+        close();
+        throw new StreamStallError(stallMessage);
       }
       if (outcome.kind === 'timeout') continue;
       if (outcome.kind === 'error') {

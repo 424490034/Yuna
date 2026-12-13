@@ -76,6 +76,8 @@ export interface ThinkingLadderConfig {
   requiresEffort?: boolean;
   /** 阶梯尚未验证（无 effort 请求按非推理发送） */
   unverified?: boolean;
+  /** 关思考方言尚未验证（关思考请求可并发探测编码并学习） */
+  dialectUnverified?: boolean;
 }
 
 /** 计算规范档位权重（未知档位统一排后） */

@@ -190,3 +190,51 @@ describe('fetchWithTransportRetry 建连阶段重试（反转语义）', () => {
     expect(isTransportRetryExhaustedResponse(response)).toBe(false);
   });
 });
+
+describe('fetchWithTransportRetry onProviderRetry 观察者', () => {
+  it('429 重试前回调 attempt/status/backoff，成功轮不回调', async () => {
+    const impl = jest
+      .fn()
+      .mockResolvedValueOnce(makeResponse(429))
+      .mockResolvedValueOnce(makeResponse(200));
+    const onProviderRetry = jest.fn();
+    const res = await fetchWithTransportRetry(
+      'Test',
+      'https://example.test/v1/chat',
+      { body: '{"a":1}' },
+      impl as unknown as FetchFunction,
+      { onProviderRetry },
+    );
+    expect(res.ok).toBe(true);
+    expect(onProviderRetry).toHaveBeenCalledTimes(1);
+    const retry = onProviderRetry.mock.calls[0]?.[0] as {
+      attempt: number;
+      maxAttempts?: number;
+      status?: number;
+      delayMs: number;
+    };
+    expect(retry.attempt).toBe(1);
+    expect(retry.maxAttempts).toBe(3);
+    expect(retry.status).toBe(429);
+    expect(retry.delayMs).toBeGreaterThan(0);
+  });
+
+  it('观察者抛错不影响重试', async () => {
+    const impl = jest
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(makeResponse(200));
+    const onProviderRetry = jest.fn(() => {
+      throw new Error('observer boom');
+    });
+    const res = await fetchWithTransportRetry(
+      'Test',
+      'https://example.test/v1/chat',
+      { body: '{"a":1}' },
+      impl as unknown as FetchFunction,
+      { onProviderRetry },
+    );
+    expect(res.ok).toBe(true);
+    expect(impl).toHaveBeenCalledTimes(2);
+  });
+});

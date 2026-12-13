@@ -14,7 +14,7 @@ import { parseSseStream } from './nativeSseParser';
 import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
-import { AiRuntimeError, type ModelCapabilities } from './types';
+import { AiRuntimeError, type ModelCapabilities, type ProviderRetry } from './types';
 // info 网关耗尽上游凭证判定：该类 502 不做传输重试与调用层重试
 import {
   GATEWAY_CREDENTIALS_EXHAUSTED_CODE,
@@ -106,6 +106,14 @@ export interface NativeLanguageModelConfig {
   streamIncludeUsage?: boolean;
   // info 出站凭证脱敏开关（缺省关闭）
   credentialRedaction?: boolean;
+  // info 观察传输层自行发起的重试（在退避等待前回调；诊断用）
+  onProviderRetry?: (retry: ProviderRetry) => void;
+}
+
+// info 传输重试观察者（诊断用，回调异常被忽略）
+export interface TransportRetryObserver {
+  // info 重试前回调
+  onProviderRetry?: (retry: ProviderRetry) => void;
 }
 
 function asyncIterableToStream(
@@ -188,6 +196,27 @@ function isRetryableBackoffStatus(status: number): boolean {
   );
 }
 
+// info 截取失败首行作为原因摘要（最多 200 字符）
+function retryReason(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const line = text.trim().split(/\r?\n/, 1)[0]?.trim();
+  return line ? line.slice(0, 200) : undefined;
+}
+
+// info 通知传输重试观察者（诊断用，回调异常不影响重试）
+function notifyProviderRetry(
+  observer: TransportRetryObserver | undefined,
+  retry: ProviderRetry,
+): void {
+  const callback = observer?.onProviderRetry;
+  if (!callback) return;
+  try {
+    callback(retry);
+  } catch {
+    /* 观察者异常静默 */
+  }
+}
+
 /** 传输重试耗尽标记：最后一次可重试响应（响应对象未冻结，按对象身份跨函数传递） */
 const transportExhaustedResponses = new WeakSet<Response>();
 
@@ -210,6 +239,7 @@ export async function fetchWithTransportRetry(
   url: string,
   init: RequestInit,
   fetchFn: FetchFunction,
+  observer?: TransportRetryObserver,
 ): Promise<Response> {
   const maxAttempts = parseTransportMaxAttempts();
   // info 请求体可重放预判：流式 body 重放必然二次失败并掩盖原始错误 → 单次尝试
@@ -265,7 +295,16 @@ export async function fetchWithTransportRetry(
       aiLogger.warn(
         `[${label}] 传输重试 ${attempt}/${effectiveMaxAttempts}: status=${response.status}, backoff=${Math.round(backoff)}ms`,
       );
-      await response.text().catch(() => '');
+      const errorText = await response.text().catch(() => '');
+      const reason = retryReason(errorText);
+      notifyProviderRetry(observer, {
+        at: Date.now(),
+        attempt,
+        maxAttempts: effectiveMaxAttempts,
+        status: response.status,
+        ...(reason ? { reason } : {}),
+        delayMs: Math.round(backoff),
+      });
       await sleepBackoff(backoff, signal);
     } catch (err) {
       // info 反转默认：建连阶段 reject 一律有界重试（响应未受理，重放安全），
@@ -274,9 +313,17 @@ export async function fetchWithTransportRetry(
         throw err;
       }
       const backoff = Math.min(8000, 400 * 2 ** (attempt - 1)) + Math.random() * 250;
+      const reason = retryReason(err instanceof Error ? err.message : String(err));
       aiLogger.warn(
         `[${label}] 传输重试 ${attempt}/${effectiveMaxAttempts}: ${err instanceof Error ? err.message : String(err)}, backoff=${Math.round(backoff)}ms`,
       );
+      notifyProviderRetry(observer, {
+        at: Date.now(),
+        attempt,
+        maxAttempts: effectiveMaxAttempts,
+        ...(reason ? { reason } : {}),
+        delayMs: Math.round(backoff),
+      });
       await sleepBackoff(backoff, signal);
     }
   }
@@ -789,6 +836,7 @@ export function createNativeLanguageModel(
           signal: options.abortSignal,
         },
         compressionFetch,
+        { onProviderRetry: config.onProviderRetry },
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
@@ -890,6 +938,7 @@ export function createNativeLanguageModel(
           signal: options.abortSignal,
         },
         compressionFetch,
+        { onProviderRetry: config.onProviderRetry },
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
