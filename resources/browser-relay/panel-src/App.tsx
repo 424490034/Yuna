@@ -11,7 +11,7 @@ import type {
   PanelTheme,
 } from './types';
 import { WorkerPort, loadPanelStore, savePanelStore } from './port';
-import { composePrompt, filterModels, tabContextTag, type TabChip } from './composer';
+import { composePrompt, filterModels, groupModels, tabContextTag, type TabChip } from './composer';
 import { describeStep, generateTutorial, type TeachStep } from './tutorial';
 
 /** 建立会话等待超时（毫秒） */
@@ -890,10 +890,14 @@ export function App() {
             disabled={working}
           >
             <option value="">默认模型</option>
-            {filterModels(models, modelQuery).map((model) => (
-              <option key={model.key} value={model.key}>
-                {model.name}
-              </option>
+            {groupModels(filterModels(models, modelQuery)).map((group) => (
+              <optgroup key={group.provider} label={group.provider}>
+                {group.models.map((model) => (
+                  <option key={model.key} value={model.key}>
+                    {model.name}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
           <input

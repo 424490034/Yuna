@@ -73,3 +73,21 @@ export function filterModels(models: PanelModel[], query: string): PanelModel[] 
       model.provider.toLowerCase().includes(text),
   );
 }
+
+/** 按提供方分组（保持提供方首次出现顺序） */
+export function groupModels(
+  models: PanelModel[],
+): Array<{ provider: string; models: PanelModel[] }> {
+  const order: string[] = [];
+  const buckets = new Map<string, PanelModel[]>();
+  for (const model of models) {
+    const bucket = buckets.get(model.provider);
+    if (bucket) {
+      bucket.push(model);
+    } else {
+      buckets.set(model.provider, [model]);
+      order.push(model.provider);
+    }
+  }
+  return order.map((provider) => ({ provider, models: buckets.get(provider) ?? [] }));
+}
