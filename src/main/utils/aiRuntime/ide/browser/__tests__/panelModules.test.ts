@@ -9,6 +9,7 @@ import {
   transcriptMarkdown,
   type TimelineEvent,
 } from '../../../../../../../resources/browser-relay/panel-src/timeline';
+import { buildChatMessages, messageText } from '../../../../../../../resources/browser-relay/panel-src/chatMessages';
 import {
   nextRunAt,
   parseTime,
@@ -94,6 +95,46 @@ describe('时间线折叠', () => {
   it('中止事件单独成项', () => {
     const items = buildTimeline([{ id: 'stop', kind: 'stopped', reason: 'aborted' }]);
     expect(items[0].kind).toBe('stopped');
+  });
+});
+
+describe('事件流到共享消息模型', () => {
+  it('把用户、思考、步骤与正文折叠为助手消息', () => {
+    const events: TimelineEvent[] = [
+      { id: 'u', kind: 'user', text: '打开页面' },
+      { id: 'th', kind: 'thinking', text: '想一想' },
+      { id: 's1', kind: 'step', name: 'bash', args: { command: 'ls' }, status: 'running' },
+      { id: 's2', kind: 'step', name: 'read', args: { path: 'a.ts' }, status: 'done' },
+      { id: 'r', kind: 'reply', text: '完成', streaming: false },
+      { id: 'd', kind: 'divider', label: '已恢复历史会话' },
+    ];
+    const messages = buildChatMessages(events);
+    expect(messages.map((message) => message.kind)).toEqual(['user', 'assistant', 'divider']);
+    const assistant = messages[1];
+    if (assistant.kind !== 'assistant') {
+      throw new Error('应为助手消息');
+    }
+    expect(assistant.parts.map((part) => part.kind)).toEqual(['thinking', 'tool-group', 'text']);
+    const group = assistant.parts[1];
+    if (group.kind !== 'tool-group') {
+      throw new Error('应为工具分组');
+    }
+    expect(group.steps).toHaveLength(2);
+    expect(group.steps[0].status).toBe('running');
+    expect(messageText(assistant)).toContain('完成');
+  });
+
+  it('中止事件写入助手消息的停止原因', () => {
+    const messages = buildChatMessages([
+      { id: 'u', kind: 'user', text: 'hi' },
+      { id: 'r', kind: 'reply', text: '部分', streaming: false },
+      { id: 'stop', kind: 'stopped', reason: 'aborted' },
+    ]);
+    const assistant = messages[1];
+    if (assistant.kind !== 'assistant') {
+      throw new Error('应为助手消息');
+    }
+    expect(assistant.stopped).toBe('aborted');
   });
 });
 

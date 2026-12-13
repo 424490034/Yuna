@@ -10,5 +10,15 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": []
   },
-  "include": ["**/*.ts", "**/*.tsx"]
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    "../../../src/shared/chat-ui/types.ts",
+    "../../../src/shared/chat-ui/index.ts",
+    "../../../src/shared/chat-ui/Markdown.tsx",
+    "../../../src/shared/chat-ui/MessageList.tsx",
+    "../../../src/shared/chat-ui/TurnActions.tsx",
+    "../../../src/shared/chat-ui/Composer.tsx",
+    "../../../src/shared/chat-ui/ModelPicker.tsx"
+  ]
 }
