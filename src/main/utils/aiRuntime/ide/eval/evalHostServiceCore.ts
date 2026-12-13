@@ -1,4 +1,9 @@
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import { createEvalHostApprovalControl } from './evalHostServiceApprovalCore';
+import { collectEvalTouchedFiles } from './evalTouchCollector';
+import { prepareEvalTouch } from './evalTouchHookEnv';
 import type {
   EvalHostApprovalSnapshot,
   EvalHostAuditSnapshot,
@@ -84,6 +89,8 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
   let queue: Promise<void> = Promise.resolve();
   // 当前会话
   let session: EvalSession | null = null;
+  // 本会话写入日志文件（未启用追踪时为 null）
+  let touchLogFile: string | null = null;
 
   // 惰性创建并复用唯一会话
   const ensureSession = async (): Promise<EvalSession> => {
@@ -109,6 +116,19 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
         ledger: approvals.lease(),
         defaultTimeoutMs: approvalTimeoutMs,
       };
+    }
+    // info Python 会话准备写入追踪：钩子落盘 + 日志文件，失败静默不阻断
+    touchLogFile = null;
+    if (settings.language === 'python' && options.evalTouch?.enabled !== false) {
+      try {
+        const hookBase = options.evalTouch?.baseDir ?? path.join(os.tmpdir(), 'yuna-eval-touch');
+        const logFile = path.join(hookBase, 'logs', `${process.pid}-${Date.now().toString(36)}.jsonl`);
+        const touch = prepareEvalTouch(hookBase, logFile);
+        sessionOptions.python = { ...(sessionOptions.python ?? {}), evalTouch: touch };
+        touchLogFile = logFile;
+      } catch {
+        // info 追踪准备失败保持本地无追踪，eval 仍可运行
+      }
     }
     const created = await createEvalSession(sessionOptions);
     if (disposed) {
@@ -151,6 +171,15 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
   const deny = (requestId: string, reason?: string): EvalHostApprovalSnapshot | null =>
     approvals.deny(requestId, reason);
 
+  // 读取本会话 eval 写入追踪的被改文件（仓库相对路径）
+  const touchedFiles = async (): Promise<string[]> => {
+    const root = options.baseDir;
+    if (!root || !touchLogFile) {
+      return [];
+    }
+    return collectEvalTouchedFiles(root, touchLogFile);
+  };
+
   // 读取待审批记录快照
   const pendingApprovals = (): EvalHostApprovalSnapshot[] => approvals.pending();
 
@@ -189,6 +218,7 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
     }
     const active = session;
     session = null;
+    touchLogFile = null;
     active?.dispose();
     approvals.reset();
   };
@@ -201,9 +231,10 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
     disposed = true;
     const active = session;
     session = null;
+    touchLogFile = null;
     active?.dispose();
     approvals.dispose();
   };
 
-  return { settings, run, approve, deny, pendingApprovals, audit, status, reset, dispose };
+  return { settings, run, approve, deny, pendingApprovals, audit, touchedFiles, status, reset, dispose };
 }

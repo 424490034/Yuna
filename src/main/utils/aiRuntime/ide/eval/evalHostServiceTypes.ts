@@ -67,6 +67,14 @@ export type EvalHostAuditSnapshot = EvalToolAuditRecord;
 // 宿主运行请求
 export type EvalHostRunRequest = EvalCellRequest;
 
+// 宿主写入追踪选项
+export interface EvalHostTouchOptions {
+  // 是否启用（默认启用；准备失败不阻断 eval）
+  enabled?: boolean;
+  // 钩子与日志根目录（默认系统临时目录）
+  baseDir?: string;
+}
+
 // 宿主服务创建选项
 export interface EvalHostServiceOptions {
   // 已解析的 Eval 设置
@@ -83,6 +91,8 @@ export interface EvalHostServiceOptions {
   python?: EvalSessionPythonOptions;
   // 审批等待超时
   approvalTimeoutMs?: number;
+  // 写入追踪（Python 生效）
+  evalTouch?: EvalHostTouchOptions;
   // 当前时间函数
   now?: () => number;
 }
@@ -101,6 +111,8 @@ export interface EvalHostService {
   pendingApprovals: () => EvalHostApprovalSnapshot[];
   // 读取审计快照
   audit: () => EvalHostAuditSnapshot[];
+  // 读取本会话 eval 写入追踪的被改文件（仓库相对路径）
+  touchedFiles: () => Promise<string[]>;
   // 读取状态快照
   status: () => EvalHostStatusSnapshot;
   // 重置会话与审批账本

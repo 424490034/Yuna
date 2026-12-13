@@ -6,6 +6,8 @@ import { EVAL_PRELUDE_BRIDGE_NAME } from './evalPreludeHostCore';
 import { probeCandidates, runBoundedProbe } from './evalProbeCore';
 import type { ProbeSpawn } from './evalProbeCore';
 import type { EnvPassthrough } from './pythonEnvPassthroughCore';
+import { buildEvalTouchEnv } from './evalTouchHookEnv';
+import type { EvalTouchKernelOptions } from './evalTouchHookEnv';
 import {
   buildPythonEnv,
   forgetInterpreterAvailability,
@@ -33,6 +35,8 @@ export interface PythonKernelOptions extends EvalKernelOptions {
   env?: NodeJS.ProcessEnv;
   // 额外允许继承的环境变量白名单
   envPassthrough?: EnvPassthrough;
+  // 写入追踪钩子（可选；缺失时不追踪）
+  evalTouch?: EvalTouchKernelOptions;
   pythonPath?: string;
   interpreterCandidates?: string[];
   // 解释器探针单次上限
@@ -116,10 +120,16 @@ function spawnInterpreter(
   spawnProcess: PythonSpawn,
 ): Promise<PythonChild> {
   return new Promise<PythonChild>((resolve, reject) => {
+    // 基础环境（白名单继承 + 引擎标记）
+    const baseEnv = buildPythonEnv(options);
+    // info 配置了写入追踪时注入钩子环境（PYTHONPATH/NODE_OPTIONS/BUN_OPTIONS + 日志）
+    const env = options.evalTouch
+      ? buildEvalTouchEnv(options.evalTouch.hookDir, options.evalTouch.logFile, baseEnv)
+      : baseEnv;
     // 以无 shell 的方式启动解释器，避免命令注入；环境补写引擎进程标记
     const child = spawnProcess(command, ['-u', '-c', PYTHON_WORKER_SOURCE], {
       cwd: options.cwd,
-      env: buildPythonEnv(options),
+      env,
       shell: false,
       windowsHide: true,
       // POSIX 下新建进程组，便于整棵进程树终止
