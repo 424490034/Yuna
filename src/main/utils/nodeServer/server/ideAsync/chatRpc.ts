@@ -441,6 +441,11 @@ import {
   collectEntriesForBranchSummary,
   generateBranchSummary,
 } from '../../../aiRuntime/ide/session/branchTreeCore';
+// info 会话分支图投影：把条目树压缩为渲染层布局数据（分支计数 + 活动 leaf）
+import {
+  buildSessionGraph,
+  type SessionGraphPayload,
+} from '../../../aiRuntime/ide/session/sessionGraphCore';
 // info 日期/工作目录 journal：仅变化时注入，恢复后沿用历史记录
 import {
   DATE_CWD_JOURNAL_CUSTOM_TYPE,
@@ -3075,6 +3080,44 @@ async function loadThreadTranscriptMessages(
     }
   }
   return excludePendingDiscardedMessages(threadId, fallback);
+}
+
+/**
+ * 读取线程会话条目（分支图投影数据源）：内存缓存 → 磁盘 JSONL。
+ * @param threadId 线程 id
+ * @returns 会话条目；无会话文件时为空数组
+ */
+async function loadThreadSessionEntries(threadId: string): Promise<readonly SessionEntry[]> {
+  // info 读前冲刷该线程挂起的 JSONL 写队列，避免分支图滞后于最新落库
+  await jsonlWriteChains.get(threadId);
+  const cached = getCachedSessionEntries(threadId);
+  if (cached && cached.length > 0) {
+    return cached;
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return [];
+  }
+  try {
+    const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+    const entries = await readSessionEntries(file);
+    if (entries.length > 0) {
+      cacheThreadSessionEntries(threadId, entries);
+    }
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 读取线程分支图投影（渲染层会话树 / 回退面板数据源）。
+ * @param threadId 线程 id
+ * @returns 分支图；无会话文件时为空图
+ */
+async function loadThreadSessionGraph(threadId: string): Promise<SessionGraphPayload> {
+  const entries = await loadThreadSessionEntries(threadId);
+  return buildSessionGraph(entries);
 }
 
 // info 分页缺省条数（调用方只给游标或未给 limit 时的首页大小）
@@ -11441,6 +11484,15 @@ async function dispatchChatRpcAction(
         })
         .catch(() => undefined);
       return { ok: true };
+    }
+    // info 读取线程分支图投影（回退面板 / 会话分叉树；POST 入参 threadId）
+    case 'threads:sessionGraph': {
+      const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const graph = await loadThreadSessionGraph(threadId);
+      return { ok: true, graph };
     }
     // info 读取线程消息
     case 'threads:messages': {

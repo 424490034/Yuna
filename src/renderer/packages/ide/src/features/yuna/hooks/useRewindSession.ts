@@ -5,6 +5,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { TFunction } from '../i18n';
 import type { ChatMessage } from '../types/threadTypes';
+import type { SessionGraphPayload } from '../types/sessionGraphTypes';
 import type { ComposerSegment } from '../utils/composerSegments';
 import {
   cloneComposerSegments,
@@ -64,12 +65,16 @@ export interface UseRewindSessionResult {
   panel: RewindPanelState | null;
   /** 落库中 */
   busy: boolean;
+  /** 线程分支图投影（读取中或失败时为 null） */
+  graph: SessionGraphPayload | null;
+  /** 分支图读取中 */
+  graphLoading: boolean;
   /** 在指定消息上打开面板 */
   open: (messageId: string) => void;
   /** 关闭面板 */
   close: () => void;
-  /** 确认回退到指定下标（保留该消息） */
-  confirm: (targetIndex: number) => Promise<void>;
+  /** 确认回退到指定下标或指定消息（保留该消息） */
+  confirm: (targetIndex: number, messageId?: string) => Promise<void>;
   /** 从指定消息分叉为新会话 */
   forkFrom: (messageId: string) => Promise<void>;
 }
@@ -89,10 +94,16 @@ export function useRewindSession({
   const [panel, setPanel] = useState<RewindPanelState | null>(null);
   // info 落库中标记：驱动面板按钮 loading 与重复点击拦截
   const [busy, setBusy] = useState(false);
+  // info 线程分支图：打开面板时按需读取，关闭后释放
+  const [graph, setGraph] = useState<SessionGraphPayload | null>(null);
+  // info 分支图读取中标记
+  const [graphLoading, setGraphLoading] = useState(false);
   // info 并发锁：同一时刻只允许一个回退/撤销/分叉落库
   const lockRef = useRef(createTurnActionLock());
   // info 撤销登记表：令牌取出即消费，保证重复点击撤销只执行一次
   const undoRegistryRef = useRef(createRewindUndoRegistry());
+  // info 分支图请求序号：关闭或重新打开后丢弃迟到响应
+  const graphRequestRef = useRef(0);
 
   /** 打开回退面板并定位到目标消息 */
   const open = useCallback(
@@ -102,13 +113,43 @@ export function useRewindSession({
         return;
       }
       setPanel({ startIndex: index });
+      setGraph(null);
+      const requestId = graphRequestRef.current + 1;
+      graphRequestRef.current = requestId;
+      if (!threadId || !shell) {
+        setGraphLoading(false);
+        return;
+      }
+      setGraphLoading(true);
+      void shell
+        .invoke('threads:sessionGraph', threadId)
+        .then((result) => {
+          if (graphRequestRef.current !== requestId) {
+            return;
+          }
+          const payload = (result as { graph?: SessionGraphPayload | null } | null)?.graph;
+          setGraph(payload && Array.isArray(payload.nodes) ? payload : null);
+        })
+        .catch(() => {
+          if (graphRequestRef.current === requestId) {
+            setGraph(null);
+          }
+        })
+        .finally(() => {
+          if (graphRequestRef.current === requestId) {
+            setGraphLoading(false);
+          }
+        });
     },
-    [messages]
+    [messages, shell, threadId]
   );
 
   /** 关闭回退面板 */
   const close = useCallback(() => {
+    graphRequestRef.current += 1;
     setPanel(null);
+    setGraph(null);
+    setGraphLoading(false);
   }, []);
 
   /** 执行撤销：恢复被截断的 leaf 与回退前草稿 */
@@ -143,9 +184,10 @@ export function useRewindSession({
 
   /** 确认回退：截断目标消息之后的轮次并展示可撤销提示 */
   const confirm = useCallback(
-    async (targetIndex: number) => {
-      const message = messages[targetIndex];
-      if (!threadId || !shell || !message?.id) {
+    async (targetIndex: number, messageId?: string) => {
+      // info 侧分支条目不在当前展示列表：直接使用节点 id 作为回退目标
+      const targetMessageId = messageId ?? messages[targetIndex]?.id;
+      if (!threadId || !shell || !targetMessageId) {
         return;
       }
       if (!lockRef.current.tryAcquire()) {
@@ -154,10 +196,10 @@ export function useRewindSession({
       setBusy(true);
       try {
         const draft = cloneComposerSegments(getDraftSegments());
-        const turns = countTurnsAfter(messages, targetIndex);
+        const turns = targetIndex >= 0 ? countTurnsAfter(messages, targetIndex) : 0;
         const result = (await shell.invoke('thread:rewind', {
           threadId,
-          targetMessageId: message.id,
+          targetMessageId,
         })) as RewindRpcResult | null;
         if (!result?.ok) {
           showStatusToast({ message: t('agent.rewind.failed', { reason: result?.error ?? '' }), tone: 'error' });
@@ -217,5 +259,5 @@ export function useRewindSession({
     [onOpenThread, shell, t, threadId]
   );
 
-  return { panel, busy, open, close, confirm, forkFrom };
+  return { panel, busy, graph, graphLoading, open, close, confirm, forkFrom };
 }

@@ -114,6 +114,62 @@ describe('useRewindSession', () => {
     expect(restoreDraft).toHaveBeenCalledWith(draft);
   });
 
+  it('打开面板读取线程分支图，关闭后释放', async () => {
+    const graph = {
+      currentLeafId: 'a1',
+      nodes: [
+        { id: 'u1', parentId: null, kind: 'message', role: 'user', text: '问题', branchCount: 1, timestamp: 1 },
+        { id: 'a1', parentId: 'u1', kind: 'message', role: 'assistant', text: '回复', branchCount: 1, timestamp: 2 },
+      ],
+    };
+    const invoke = jest.fn((channel: string) =>
+      channel === 'threads:sessionGraph' ? Promise.resolve({ ok: true, graph }) : Promise.resolve({ ok: true })
+    );
+    const { result } = renderHook(() =>
+      useRewindSession({
+        threadId: 't1',
+        messages: [message({ role: 'user', id: 'u1' }), message({ role: 'assistant', id: 'a1' })],
+        getDraftSegments: () => [],
+        restoreDraft: jest.fn(),
+        t: (key) => key,
+        shell: buildShell(invoke),
+      })
+    );
+
+    await act(async () => {
+      result.current.open('a1');
+    });
+    expect(invoke).toHaveBeenCalledWith('threads:sessionGraph', 't1');
+    expect(result.current.graph?.nodes.map((node) => node.id)).toEqual(['u1', 'a1']);
+
+    act(() => result.current.close());
+    expect(result.current.panel).toBeNull();
+    expect(result.current.graph).toBeNull();
+  });
+
+  it('侧分支条目回退直接使用节点 id', async () => {
+    const invoke = jest.fn().mockResolvedValue({ ok: true, leafEntryId: 'leaf-1' });
+    const messages = [message({ role: 'user', id: 'u1' })];
+    const { result } = renderHook(() =>
+      useRewindSession({
+        threadId: 't1',
+        messages,
+        getDraftSegments: () => [],
+        restoreDraft: jest.fn(),
+        t: (key) => key,
+        shell: buildShell(invoke),
+      })
+    );
+
+    await act(async () => {
+      await result.current.confirm(-1, 'side-entry');
+    });
+    expect(invoke).toHaveBeenCalledWith('thread:rewind', {
+      threadId: 't1',
+      targetMessageId: 'side-entry',
+    });
+  });
+
   it('回退执行中再次确认被并发锁拦截', async () => {
     let resolveRewind: (value: unknown) => void = () => undefined;
     const invoke = jest.fn().mockReturnValue(

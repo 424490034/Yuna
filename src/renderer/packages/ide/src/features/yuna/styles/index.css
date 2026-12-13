@@ -40857,6 +40857,143 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	cursor: default;
 }
 
+/* ── 会话分支树 ───────────────────────────────────────────────── */
+
+.ref-session-graph-panel {
+	width: min(100%, 760px);
+	max-height: min(78vh, 680px);
+}
+
+.ref-session-graph-heading {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.ref-session-graph-total {
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+	line-height: 1.4;
+}
+
+.ref-session-graph-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 0 0 auto;
+}
+
+.ref-session-graph-toggle {
+	appearance: none;
+	padding: 4px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-2);
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-xs);
+	line-height: 1.4;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.ref-session-graph-toggle:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-session-graph-body {
+	gap: 2px;
+	padding: 8px;
+}
+
+.ref-session-graph-row {
+	flex-direction: row;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.ref-session-graph-row.is-marker {
+	background: transparent;
+}
+
+.ref-session-graph-row.is-marker .ref-rewind-item__text {
+	color: var(--void-fg-3);
+}
+
+.ref-session-graph-lane {
+	display: inline-flex;
+	align-items: flex-start;
+	flex: 0 0 auto;
+	color: var(--void-fg-3);
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: var(--void-font-size-sm);
+	line-height: 1.5;
+	white-space: pre;
+	user-select: none;
+}
+
+.ref-session-graph-lane__cell,
+.ref-session-graph-lane__elided {
+	display: inline-block;
+	width: 1.1ch;
+	text-align: center;
+}
+
+.ref-session-graph-lane__elided {
+	color: var(--void-fg-3);
+	opacity: 0.75;
+}
+
+.ref-session-graph-row__content {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.ref-session-graph-fork {
+	margin-left: 6px;
+	padding: 0 5px;
+	border-radius: var(--void-radius-xs);
+	background: var(--void-bg-3);
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	font-weight: var(--void-font-weight-medium);
+}
+
+.ref-session-graph-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.ref-session-graph-badge {
+	padding: 0 6px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-pill);
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+	line-height: 18px;
+}
+
+.ref-session-graph-badge.is-accent {
+	border-color: color-mix(in srgb, var(--void-accent) 48%, transparent);
+	color: var(--void-accent);
+}
+
+@media (max-width: 720px) {
+	.ref-session-graph-panel {
+		width: 100%;
+		max-height: min(86vh, 720px);
+	}
+
+	.ref-session-graph-lane {
+		font-size: var(--void-font-size-xs);
+	}
+}
+
 /* ── 状态提示（可复用宿主） ───────────────────────────────────── */
 
 .ref-status-toast-host {

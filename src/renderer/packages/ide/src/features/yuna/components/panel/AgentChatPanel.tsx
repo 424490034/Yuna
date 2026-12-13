@@ -3756,7 +3756,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			startIndex={rewindSession.panel.startIndex}
 			t={t}
 			busy={rewindSession.busy}
-			onConfirm={(index) => void rewindSession.confirm(index)}
+			graph={rewindSession.graph}
+			graphLoading={rewindSession.graphLoading}
+			onConfirm={(index, messageId) => void rewindSession.confirm(index, messageId)}
 			onCancel={rewindSession.close}
 		/>
 	) : null;

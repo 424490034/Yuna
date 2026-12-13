@@ -4,6 +4,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { RewindPanel } from '../RewindPanel';
 import type { ChatMessage } from '../../../types/threadTypes';
+import type { SessionGraphPayload } from '../../../types/sessionGraphTypes';
 
 /** 构造消息 */
 function message(partial: Partial<ChatMessage> & Pick<ChatMessage, 'role'>): ChatMessage {
@@ -71,5 +72,54 @@ describe('RewindPanel', () => {
 
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  /** 分叉图样例：b1 为侧分支，b2 为当前分支末端 */
+  const branchGraph: SessionGraphPayload = {
+    currentLeafId: 'b2',
+    nodes: [
+      { id: 'a', parentId: null, kind: 'message', role: 'user', text: '问题', branchCount: 2, timestamp: 1 },
+      { id: 'b1', parentId: 'a', kind: 'message', role: 'assistant', text: '侧分支', branchCount: 1, timestamp: 2 },
+      { id: 'b2', parentId: 'a', kind: 'message', role: 'assistant', text: '当前分支', branchCount: 1, timestamp: 3 },
+    ],
+  };
+
+  it('分支图展示分支计数，Alt+B 切到列表视图仅保留当前分支', () => {
+    render(
+      <RewindPanel
+        messages={[message({ role: 'user', id: 'a' }), message({ role: 'assistant', id: 'b2' })]}
+        startIndex={1}
+        graph={branchGraph}
+        t={(key) => key}
+        onConfirm={jest.fn()}
+        onCancel={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText('agent.sessionGraph.branchCount')).toBeInTheDocument();
+    expect(document.querySelector('[data-node-id="b1"]')).not.toBeNull();
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'b', altKey: true });
+    expect(screen.getByRole('dialog').getAttribute('data-view')).toBe('list');
+    expect(document.querySelector('[data-node-id="b1"]')).toBeNull();
+    expect(document.querySelector('[data-node-id="b2"]')).not.toBeNull();
+  });
+
+  it('选中侧分支条目确认时以 messageId 下发回退目标', () => {
+    const onConfirm = jest.fn();
+    render(
+      <RewindPanel
+        messages={[message({ role: 'user', id: 'a' }), message({ role: 'assistant', id: 'b2' })]}
+        startIndex={1}
+        graph={branchGraph}
+        t={(key) => key}
+        onConfirm={onConfirm}
+        onCancel={jest.fn()}
+      />
+    );
+
+    fireEvent.click(document.querySelector('[data-node-id="b1"]') as HTMLElement);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' });
+    expect(onConfirm).toHaveBeenCalledWith(-1, 'b1');
   });
 });
