@@ -265,3 +265,34 @@ export interface ChatUiMarkdownRenderers<TBlock extends ChatUiMarkdownBlockBase 
 
 /** markdown 元素映射覆盖项：宿主可替换链接、表格等默认元素渲染 */
 export type ChatUiMarkdownComponents = Components;
+
+/** 输入区外壳变体：堆叠、追问栏、编辑器主栏 */
+export type ChatUiComposerVariant = 'stacked' | 'followup' | 'hero';
+
+/** 受控输入根渲染上下文：外壳补齐输入框需要的展示属性 */
+export interface ChatUiComposerInputContext {
+	/** 占位文案 */
+	placeholder: string;
+	/** 是否整体禁用 */
+	disabled: boolean;
+	/** 输入根类名（含变体样式） */
+	className: string;
+}
+
+/** 发送按钮渲染状态：外壳补齐发送与停止的展示态与动作 */
+export interface ChatUiComposerSendState {
+	/** 是否正在生成 */
+	streaming: boolean;
+	/** 是否处于停止请求中 */
+	stopping: boolean;
+	/** 是否处于发送请求中 */
+	sending: boolean;
+	/** 是否可发送 */
+	canSend: boolean;
+	/** 按钮标题 */
+	title: string;
+	/** 触发发送 */
+	send: () => void;
+	/** 触发停止 */
+	stop: () => void;
+}
