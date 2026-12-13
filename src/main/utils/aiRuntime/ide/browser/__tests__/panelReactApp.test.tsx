@@ -446,4 +446,30 @@ describe('侧栏 React 面板接线', () => {
     await waitFor(() => expect(textarea.value).toContain('second'));
     expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(false);
   });
+
+  it('框选截图走 pick→capture 区域', async () => {
+    const chrome = installChrome((body) => {
+      if (body.op === 'activeTab') {
+        return { tabId: 1, url: 'u', title: 't' };
+      }
+      if (body.op === 'pick') {
+        return { kind: 'region', rect: { x: 0, y: 0, width: 10, height: 10 }, viewport: { width: 100, height: 100 } };
+      }
+      if (body.op === 'capture') {
+        return { image: { data: 'RR', mimeType: 'image/png' } };
+      }
+      return undefined;
+    });
+    render(<App />);
+    fireEvent.click(screen.getByText('框选截图'));
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'pick' && body.mode === 'region')).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        chrome.requests().some((body) => body.op === 'capture' && body.mode === 'region' && !!body.rect),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.getByAltText('待发送截图')).toBeTruthy());
+  });
 });

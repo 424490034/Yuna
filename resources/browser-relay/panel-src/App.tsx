@@ -460,6 +460,49 @@ export function App() {
     }
   }, []);
 
+  /** 框选/元素截图（拾取后按区域截图） */
+  const regionCapture = useCallback(async (mode: 'region' | 'element') => {
+    const port = portRef.current;
+    if (!port) {
+      setError('后台服务未连接');
+      return;
+    }
+    setCapturing(true);
+    setError('');
+    try {
+      const windowId = await port.currentWindowId();
+      const tab = (await port.request({ op: 'activeTab', windowId })) as ActiveTabInfo | null;
+      const tabId = tab && typeof tab.tabId === 'number' ? tab.tabId : null;
+      if (tabId === null) {
+        setError('当前窗口没有活动标签');
+        return;
+      }
+      const picked = (await port.request({ op: 'pick', tabId, mode })) as {
+        rect?: { x: number; y: number; width: number; height: number };
+        viewport?: { width: number; height: number };
+      } | null;
+      if (!picked || !picked.rect) {
+        // info 用户取消拾取
+        return;
+      }
+      const result = (await port.request({
+        op: 'capture',
+        tabId,
+        mode: 'region',
+        rect: picked.rect,
+        ...(picked.viewport ? { viewport: picked.viewport } : {}),
+      })) as CaptureResult | null;
+      const image = result?.image;
+      if (image && typeof image.data === 'string' && typeof image.mimeType === 'string') {
+        setPendingImage({ data: image.data, mimeType: image.mimeType });
+      }
+    } catch (captureError) {
+      setError(captureError instanceof Error ? captureError.message : String(captureError));
+    } finally {
+      setCapturing(false);
+    }
+  }, []);
+
   /** 读取上传图片文件为附件 */
   const uploadFiles = useCallback((files: FileList | null) => {
     if (!files || files.length === 0) {
@@ -930,6 +973,22 @@ export function App() {
             disabled={capturing || working}
           >
             {capturing ? '截图中…' : '截图'}
+          </button>
+          <button
+            type="button"
+            className="relay-button"
+            onClick={() => void regionCapture('region')}
+            disabled={capturing || working}
+          >
+            框选截图
+          </button>
+          <button
+            type="button"
+            className="relay-button"
+            onClick={() => void regionCapture('element')}
+            disabled={capturing || working}
+          >
+            元素截图
           </button>
           {working ? (
             <>
