@@ -2,7 +2,8 @@
  * 只返回 Readability 结果，不做内置回退，供 reader 回退链观测每一级
  */
 import { sanitizeHtml, stripInvisibleUnicode } from '../utils/webFetchVisibility';
-import { htmlToMarkdown, type ExtractMode } from '../utils/webFetchUtils';
+import { type ExtractMode } from '../utils/webFetchUtils';
+import { htmlToMarkdownFidelity } from './htmlMarkdownFidelity';
 
 // 允许进入 Readability 的 HTML 体积上限
 const READABILITY_MAX_HTML_CHARS = 1_000_000;
@@ -69,7 +70,7 @@ export async function extractReadabilityOnly(params: {
       const text = stripInvisibleUnicode(normalizeWhitespace(parsed.textContent ?? ''));
       return text ? { text, title } : null;
     }
-    const rendered = htmlToMarkdown(parsed.content);
+    const rendered = await htmlToMarkdownFidelity(parsed.content);
     const text = stripInvisibleUnicode(rendered.text);
     return text.trim() ? { text, title: title ?? rendered.title } : null;
   } catch {
