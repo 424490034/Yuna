@@ -103,7 +103,14 @@ export function MediaAttachmentView({
         onClick={() => onOpenFile?.(item.path)}
         disabled={!onOpenFile}
       >
-        <img className="ref-msg-media-thumb-img" src={src} alt={item.path} />
+        {/* info 按真实宽高占位，流式图片加载前后按最终尺寸稳定呈现、不跳动 */}
+        <img
+          className="ref-msg-media-thumb-img"
+          src={src}
+          alt={item.path}
+          {...(item.width !== undefined ? { width: item.width } : {})}
+          {...(item.height !== undefined ? { height: item.height } : {})}
+        />
         <span className="ref-msg-media-thumb-label">{item.label}</span>
         {/* info 图片尺寸：仅在结果字段提供有效宽高时展示 */}
         {item.width !== undefined && item.height !== undefined ? (
