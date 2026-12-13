@@ -2,6 +2,7 @@
 
 import * as fs from 'node:fs/promises';
 
+import { releaseSessionColdStore } from './sessionColdStowCore';
 import { applySessionStrip, planSessionStripFile } from './sessionStripHost';
 import { removeViewBreakIndex } from './sessionViewBreakIndex';
 
@@ -92,6 +93,8 @@ export async function runSessionMaintenanceTask(
   if (options.removable.includes(target.threadId)) {
     try {
       await fs.rm(target.file, { force: true });
+      // info 会话文件已删除：释放其冷存储 spill 与常驻句柄，避免 Windows 句柄与文件残留
+      releaseSessionColdStore(target.file);
       // info 会话文件删除后同步清理视图破坏索引，避免残留偏移被后续复用
       await removeViewBreakIndex(target.file);
       outcome.removed = true;

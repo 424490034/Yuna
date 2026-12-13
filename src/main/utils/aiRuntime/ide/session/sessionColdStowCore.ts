@@ -99,12 +99,25 @@ export function stowSessionColdEntries(input: StowSessionColdInput): void {
 }
 
 /**
- * 释放会话文件的 spill 映射（缓存清理时调用）。
- * 仅解除复用关系；仍有 entry 外置字段时，存储由引用关系维持，读回不受影响。
+ * 释放会话文件的 spill：关闭读写句柄并删除 spill 文件，同时解除复用关系。
+ * 会话被驱逐/GC 删除后调用，确定性回收句柄与文件残余（Windows 无法打开即删，需此显式清理）。
+ * 未登记该文件时无操作；释放异常仅告警，不影响后续外置重建。
  * @param file 会话文件路径
+ * @returns 是否释放了已登记的存储
  */
-export function releaseSessionColdStore(file: string): void {
+export function releaseSessionColdStore(file: string): boolean {
+  const store = storesByFile.get(file);
+  if (!store) {
+    return false;
+  }
   storesByFile.delete(file);
+  try {
+    store.dispose();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    aiLogger.warn(`[ide-agent] 会话冷存储释放失败: ${reason}`);
+  }
+  return true;
 }
 
 // info 关闭并清空全部 spill（仅测试收尾使用，避免遗留句柄与文件）
