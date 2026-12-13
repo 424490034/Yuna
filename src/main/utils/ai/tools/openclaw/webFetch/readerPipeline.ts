@@ -9,9 +9,9 @@ import {
 } from './readerChainCore';
 import { extractReadabilityOnly } from './readabilityCore';
 import { applySiteReader } from './siteReadersCore';
+import { htmlToMarkdownFidelity } from './htmlMarkdownFidelity';
 import {
   extractBasicHtmlContent,
-  htmlToMarkdown,
   markdownToText,
   type ExtractMode,
 } from '../utils/webFetchUtils';
@@ -36,6 +36,8 @@ export interface ReaderPipelineParams {
   overallTimeoutMs?: number;
   // 远端提取器单级预算（毫秒）
   remoteTimeoutMs?: number;
+  // 整页保真渲染开关（默认开启）
+  fullPage?: boolean;
 }
 
 // 站点规则提取器
@@ -77,13 +79,23 @@ function createBasicExtractor(): ReaderExtractor {
   };
 }
 
-// 原文转纯文本提取器
+// 原文转纯文本提取器（整页保真渲染）
 function createPlainExtractor(): ReaderExtractor {
   return async (context) => {
-    const rendered = htmlToMarkdown(context.html);
+    const rendered = await htmlToMarkdownFidelity(context.html);
     const text =
       context.extractMode === 'text' ? markdownToText(rendered.text) : rendered.text;
     return { method: 'plain', text, title: rendered.title };
+  };
+}
+
+// 整页保真提取器：不裁剪主内容，按整页渲染公式/表格/代码
+function createFullPageExtractor(): ReaderExtractor {
+  return async (context) => {
+    const rendered = await htmlToMarkdownFidelity(context.html);
+    const text =
+      context.extractMode === 'text' ? markdownToText(rendered.text) : rendered.text;
+    return text.trim() ? { method: 'fullpage', text, title: rendered.title } : null;
   };
 }
 
@@ -106,6 +118,8 @@ export interface LocalReaderPipelineParams {
   streamText?: string;
   // 流式提取标题
   streamTitle?: string;
+  // 整页保真渲染开关（默认开启）
+  fullPage?: boolean;
 }
 
 // 用流式正文代替整页清洗提取器
@@ -133,10 +147,13 @@ export async function extractWithLocalReaderChain(
       siteReadersEnabled: params.siteReadersEnabled,
       readabilityEnabled: params.readabilityEnabled,
       firecrawlEnabled: false,
+      fullPage: params.fullPage ?? true,
     },
     {
       site: createSiteExtractor(),
       readability: createReadabilityExtractor(),
+      firecrawl: undefined,
+      fullpage: createFullPageExtractor(),
       basic: streamText
         ? createStreamBackedBasicExtractor(streamText, params.streamTitle)
         : createBasicExtractor(),
@@ -157,6 +174,7 @@ export async function extractWithReaderChain(
       siteReadersEnabled: params.siteReadersEnabled,
       readabilityEnabled: params.readabilityEnabled,
       firecrawlEnabled: params.firecrawlEnabled,
+      fullPage: params.fullPage ?? true,
       overallTimeoutMs: params.overallTimeoutMs,
       remoteTimeoutMs: params.remoteTimeoutMs,
     },
@@ -167,6 +185,7 @@ export async function extractWithReaderChain(
         params.firecrawlEnabled && params.firecrawl
           ? createFirecrawlExtractor(params.firecrawl)
           : undefined,
+      fullpage: createFullPageExtractor(),
       basic: createBasicExtractor(),
       plain: createPlainExtractor(),
     },

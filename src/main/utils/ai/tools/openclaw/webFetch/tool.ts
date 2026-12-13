@@ -23,10 +23,12 @@ import { extractHtmlOffMain } from './webExtractWorkerClient';
 import {
   DEFAULT_CACHE_TTL_MINUTES,
   DEFAULT_TIMEOUT_SECONDS,
+  navigationHeaders,
   normalizeCacheKey,
   readCache,
   readResponseText,
   resolveCacheTtlMs,
+  resolveFetchUserAgent,
   withTimeout,
   writeCache,
   type CacheEntry,
@@ -62,8 +64,6 @@ const DEFAULT_ERROR_MAX_CHARS = 4_000;
 const DEFAULT_ERROR_MAX_BYTES = 64_000;
 const DEFAULT_FIRECRAWL_BASE_URL = 'https://api.firecrawl.dev';
 const DEFAULT_FIRECRAWL_MAX_AGE_MS = 172_800_000;
-const DEFAULT_FETCH_USER_AGENT =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7_2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
 const FETCH_CACHE = new Map<string, CacheEntry<Record<string, unknown>>>();
 
@@ -168,10 +168,8 @@ export const webFetchTool: AnyAgentTool<WebFetchParams> = {
       cacheTtlMinutes,
       DEFAULT_CACHE_TTL_MINUTES,
     );
-    const resolvedUserAgent =
-      typeof userAgent === 'string' && userAgent.trim()
-        ? userAgent.trim()
-        : DEFAULT_FETCH_USER_AGENT;
+    // 动态 UA：显式覆盖优先，否则按发布节奏推导当前 Chrome 稳定版
+    const resolvedUserAgent = resolveFetchUserAgent(userAgent);
     const readabilityEnabled =
       typeof readability === 'boolean' ? readability : true;
     // 站点特化规则默认开启，可显式关闭
@@ -451,6 +449,7 @@ const READER_METHOD_LABELS: Record<ReaderMethod, string> = {
   site: 'site-reader',
   readability: 'readability',
   firecrawl: 'firecrawl',
+  fullpage: 'full-page',
   basic: 'raw-html',
   plain: 'plain-text',
 };
@@ -714,6 +713,7 @@ async function runWebFetch(
                 Accept: 'text/markdown, text/html;q=0.9, */*;q=0.1',
                 'User-Agent': params.userAgent,
                 'Accept-Language': 'en-US,en;q=0.9',
+                ...navigationHeaders(params.userAgent),
               },
             },
           });

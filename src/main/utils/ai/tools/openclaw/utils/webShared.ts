@@ -10,6 +10,61 @@ export const DEFAULT_TIMEOUT_SECONDS = 30;
 export const DEFAULT_CACHE_TTL_MINUTES = 15;
 const DEFAULT_CACHE_MAX_ENTRIES = 100;
 
+// Chrome 131 稳定版发布日（2024-11-12，毫秒）
+const CHROME_131_MS = 1_731_369_600_000;
+// Chrome 稳定版每四周一个主版本
+const CHROME_RELEASE_MS = 28 * 86_400_000;
+
+// 由时间推导当前 Chrome 主版本号（不早于 131）
+export function chromeMajorAt(nowMs: number): number {
+  if (!Number.isFinite(nowMs) || nowMs <= CHROME_131_MS) {
+    return 131;
+  }
+  return 131 + Math.floor((nowMs - CHROME_131_MS) / CHROME_RELEASE_MS);
+}
+
+// 构造指定主版本的 Chrome 浏览器 UA
+export function chromeUserAgent(major: number): string {
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
+
+// UA 阶梯：curl → 文本机器人 → 当前 Chrome 稳定版（末级为浏览器）
+export function agentLadder(nowMs: number = Date.now()): string[] {
+  return [
+    'curl/8.0',
+    'Mozilla/5.0 (compatible; TextBot/1.0)',
+    chromeUserAgent(chromeMajorAt(nowMs)),
+  ];
+}
+
+// 解析实际发送的 UA：显式覆盖优先，否则取阶梯的当前浏览器级
+export function resolveFetchUserAgent(
+  override: string | undefined,
+  nowMs: number = Date.now(),
+): string {
+  const trimmed = override?.trim();
+  return trimmed || chromeUserAgent(chromeMajorAt(nowMs));
+}
+
+// 是否为声明浏览器内核的 UA
+function claimsBrowser(agent: string): boolean {
+  return agent.includes('AppleWebKit/') || agent.includes('Gecko/');
+}
+
+// 浏览器 UA 随导航请求发送的首部；非浏览器 UA 不发送，避免指纹矛盾
+export function navigationHeaders(agent: string): Record<string, string> {
+  if (!claimsBrowser(agent)) {
+    return {};
+  }
+  return {
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'none',
+    'Sec-Fetch-User': '?1',
+    'Upgrade-Insecure-Requests': '1',
+  };
+}
+
 export function resolveTimeoutSeconds(value: unknown, fallback: number): number {
   const parsed = typeof value === "number" && Number.isFinite(value) ? value : fallback;
   return Math.max(1, Math.floor(parsed));

@@ -5,7 +5,13 @@ import { detectRenderedWall } from './botWallCore';
 import type { ExtractMode } from '../utils/webFetchUtils';
 
 // 提取器名称
-export type ReaderMethod = 'site' | 'readability' | 'firecrawl' | 'basic' | 'plain';
+export type ReaderMethod =
+  | 'site'
+  | 'readability'
+  | 'firecrawl'
+  | 'fullpage'
+  | 'basic'
+  | 'plain';
 
 // 提取器返回结果
 export interface ReaderCandidate {
@@ -32,6 +38,8 @@ export interface ReaderChainDeps {
   site?: ReaderExtractor;
   readability?: ReaderExtractor;
   firecrawl?: ReaderExtractor;
+  // 整页保真渲染级（主内容选择失败后启用）
+  fullpage?: ReaderExtractor;
   basic: ReaderExtractor;
   plain: ReaderExtractor;
 }
@@ -44,6 +52,8 @@ export interface ReaderChainOptions {
   siteReadersEnabled?: boolean;
   readabilityEnabled?: boolean;
   firecrawlEnabled?: boolean;
+  // 整页保真渲染开关（默认关闭；reader 管线默认开启）
+  fullPage?: boolean;
   // 整条链的总预算（毫秒，缺省不限；本地提取器在预算耗尽后仍可兜底）
   overallTimeoutMs?: number;
   // 远端提取器单级预算（毫秒，缺省且上限 10 秒）
@@ -92,6 +102,9 @@ function buildStages(
   }
   if (options.firecrawlEnabled && deps.firecrawl) {
     stages.push({ method: 'firecrawl', run: deps.firecrawl });
+  }
+  if (options.fullPage && deps.fullpage) {
+    stages.push({ method: 'fullpage', run: deps.fullpage });
   }
   stages.push({ method: 'basic', run: deps.basic });
   stages.push({ method: 'plain', run: deps.plain });
