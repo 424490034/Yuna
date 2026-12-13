@@ -67,4 +67,18 @@ export const EXTENDED_PANEL_SPECS: readonly PanelSpec[] = [
     // 覆盖：渲染流式尾部承载区
     checks: ['streamingTail'],
   },
+  {
+    id: 'externalCallsRelay',
+    kind: 'settings',
+    nav: 'externalCalls',
+    selectors: [
+      '.ref-settings-relay-card',
+      '.ref-settings-relay-actions',
+      '.ref-settings-capability-block',
+    ],
+    // 中继偏好/引导卡仅在 externalBrowserMode=auto 时渲染；非 auto 环境跳过
+    optional: true,
+    timeoutMs: 4000,
+    // 覆盖：浏览器中继目标偏好 + 引导卡（明暗双主题布局与文案）
+  },
 ];
