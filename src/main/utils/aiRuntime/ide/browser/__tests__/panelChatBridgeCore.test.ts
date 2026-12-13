@@ -64,6 +64,33 @@ describe('parsePanelInboundFrame', () => {
     ).toEqual({ op: 'send', sessionKey: 'k', text: 'hi', model: 'p/m' });
   });
 
+  it('解析 send 的图片附件并丢弃非法项', () => {
+    expect(
+      parsePanelInboundFrame({
+        op: 'send',
+        sessionKey: 'k',
+        text: 'hi',
+        images: [
+          { data: 'AAAA', mimeType: 'image/png' },
+          { data: '', mimeType: 'image/png' },
+          { data: 'BBBB', mimeType: 'text/plain' },
+          { nope: true },
+        ],
+      }),
+    ).toEqual({
+      op: 'send',
+      sessionKey: 'k',
+      text: 'hi',
+      images: [{ data: 'AAAA', mimeType: 'image/png' }],
+    });
+  });
+
+  it('无合法图片时不带 images 字段', () => {
+    expect(
+      parsePanelInboundFrame({ op: 'send', sessionKey: 'k', text: 'hi', images: [{ data: '' }] }),
+    ).toEqual({ op: 'send', sessionKey: 'k', text: 'hi' });
+  });
+
   it('拒绝空文本 send', () => {
     expect(parsePanelInboundFrame({ op: 'send', sessionKey: 'k', text: '' })).toBeNull();
   });

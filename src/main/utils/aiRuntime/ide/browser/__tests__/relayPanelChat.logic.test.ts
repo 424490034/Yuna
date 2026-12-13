@@ -82,6 +82,7 @@ describe('侧栏对话：提交接线', () => {
   function buildActions(store: ChatStore, chips: unknown[] = []) {
     const requests: Record<string, unknown>[] = [];
     const composerEl = { value: '你好' };
+    const state: Record<string, unknown> = { chips, teachSteps: [], recording: false };
     const view = {
       byId: (id: string) => (id === 'relay-composer' ? composerEl : {}),
       setBusy: () => undefined,
@@ -103,10 +104,10 @@ describe('侧栏对话：提交接线', () => {
       activeTab: async () => null,
       refreshTabs: async () => undefined,
       toggleModelMenu: () => undefined,
-      state: { chips, teachSteps: [], recording: false },
+      state,
       ensureSession: async () => 'k1',
     });
-    return { actions, requests, composerEl };
+    return { actions, requests, composerEl, state };
   }
 
   it('submit 先确保会话再发送，并置 working', async () => {
@@ -137,6 +138,51 @@ describe('侧栏对话：提交接线', () => {
     expect(sentText).toContain('chrome-tab');
     expect(sentText).toContain('PAGEab12.7');
     expect(sentText).toContain('你好');
+  });
+
+  it('submit 携带暂存截图并在发送后清空', async () => {
+    const store = (panel.session as SessionModule).createPanelStore({ now: () => 1000, seed: 1 });
+    const { actions, requests, state } = buildActions(store);
+    state.pendingImage = { data: 'AAAA', mimeType: 'image/png' };
+    await actions.submit();
+    const send = requests.find((r) => r.op === 'send') as Record<string, unknown> | undefined;
+    expect(send?.images).toEqual([{ data: 'AAAA', mimeType: 'image/png' }]);
+    expect(state.pendingImage).toBeNull();
+  });
+
+  it('captureActive 暂存截图供下条消息携带', async () => {
+    const store = (panel.session as SessionModule).createPanelStore({ now: () => 1000, seed: 1 });
+    const requests: Record<string, unknown>[] = [];
+    const state: Record<string, unknown> = { chips: [], teachSteps: [], recording: false };
+    const actions = (panel.actions as ActionsModule).createActions({
+      view: {
+        byId: () => ({}),
+        setBusy: () => undefined,
+        showError: () => undefined,
+        renderChips: () => undefined,
+        renderCapture: () => undefined,
+        renderTeachSteps: () => undefined,
+        renderTutorial: () => undefined,
+      },
+      store,
+      composer: panel.composer,
+      tutorial: { generateTutorial: () => '' },
+      request: (body: Record<string, unknown>) => {
+        requests.push(body);
+        return Promise.resolve(
+          body.op === 'capture'
+            ? { image: { type: 'image', data: 'ZZ', mimeType: 'image/png' }, width: 2, height: 2 }
+            : null,
+        );
+      },
+      activeTab: async () => ({ tabId: 1, url: 'https://x', title: 'X' }),
+      refreshTabs: async () => undefined,
+      toggleModelMenu: () => undefined,
+      state,
+      ensureSession: async () => 'k1',
+    });
+    await (actions as unknown as { captureActive(): Promise<void> }).captureActive();
+    expect(state.pendingImage).toEqual({ data: 'ZZ', mimeType: 'image/png' });
   });
 });
 

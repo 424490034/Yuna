@@ -23,6 +23,14 @@ export interface PanelTabContext {
   title?: string;
 }
 
+/** 面板发送携带的图片附件（base64，无 data: 前缀） */
+export interface PanelSendImage {
+  /** base64 编码的图片字节（不含 data URL 前缀） */
+  data: string;
+  /** MIME 类型（image/*） */
+  mimeType: string;
+}
+
 /** 打开会话入参 */
 export interface PanelOpenInput {
   /** 工作目录 */
@@ -44,7 +52,7 @@ export interface PanelSendInput {
   /** 指定模型键（provider/id），缺省沿用会话默认 */
   model?: string;
   /** 图片附件 */
-  images?: unknown[];
+  images?: PanelSendImage[];
   /** 标签上下文 */
   tabContext?: PanelTabContext;
 }
@@ -145,6 +153,38 @@ function readTabContext(value: unknown): PanelTabContext | undefined {
   return context;
 }
 
+/** 单张图片 base64 字符上限（约 12MB 原始字节） */
+const PANEL_IMAGE_MAX_BASE64_CHARS = 16 * 1024 * 1024;
+
+/**
+ * 解析并校验图片附件列表
+ * @param value 原始值
+ * @returns 合法图片列表；无合法项返回 undefined
+ */
+function readImages(value: unknown): PanelSendImage[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const out: PanelSendImage[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const data = typeof record.data === 'string' ? record.data : '';
+    const mimeType = typeof record.mimeType === 'string' ? record.mimeType : '';
+    if (
+      data.length === 0 ||
+      data.length > PANEL_IMAGE_MAX_BASE64_CHARS ||
+      !mimeType.startsWith('image/')
+    ) {
+      continue;
+    }
+    out.push({ data, mimeType });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /**
  * 校验并解析入站帧
  * @param raw 原始帧
@@ -189,8 +229,9 @@ export function parsePanelInboundFrame(raw: unknown): PanelInboundFrame | null {
       if (model) {
         frame.model = model;
       }
-      if (Array.isArray(record.images)) {
-        frame.images = record.images;
+      const images = readImages(record.images);
+      if (images) {
+        frame.images = images;
       }
       const tabContext = readTabContext(record.tabContext);
       if (tabContext) {

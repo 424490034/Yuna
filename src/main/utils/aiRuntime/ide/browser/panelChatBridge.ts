@@ -8,6 +8,7 @@ import {
   type PanelChatPorts,
   type PanelOpenInput,
   type PanelOutboundFrame,
+  type PanelSendImage,
   type PanelSendInput,
 } from './panelChatBridgeCore';
 import os from 'node:os';
@@ -16,6 +17,10 @@ import { createPanelChatThread, startChatSend } from '../../../nodeServer/server
 import { abortIdeChat, addIdeChatEventObserver } from '../chat/ideChatService';
 import { readModelsCatalog } from '../../../nodeServer/server/openclaw/models/catalog';
 import { listRegisteredWindowRoots } from '../../../nodeServer/server/ideAsync/workspaceWindowRootRegistry';
+import {
+  getYunaAttachmentDir,
+  writeYunaAttachmentBuffer,
+} from '../../../nodeServer/server/ideAsync/yunaImageAttachmentCore';
 
 /** 面板对话桥实例 */
 export interface PanelChatBridge {
@@ -73,6 +78,49 @@ function resolvePanelWorkspaceRoot(): string {
 }
 
 /**
+ * 由 MIME 推断截图扩展名
+ * @param mimeType 图片 MIME
+ * @returns 文件扩展名（未知回落 png）
+ */
+function extensionForMime(mimeType: string): string {
+  if (mimeType === 'image/jpeg') {
+    return 'jpg';
+  }
+  if (mimeType === 'image/webp') {
+    return 'webp';
+  }
+  if (mimeType === 'image/gif') {
+    return 'gif';
+  }
+  return 'png';
+}
+
+/**
+ * 将首张面板截图落盘为 yuna 附件，返回虚拟路径
+ * @param images 面板随消息发送的图片附件
+ * @returns 截图虚拟路径；无图片或落盘失败返回 undefined
+ */
+async function persistPanelScreenshot(images?: PanelSendImage[]): Promise<string | undefined> {
+  const first = images && images[0];
+  if (!first) {
+    return undefined;
+  }
+  try {
+    const buffer = Buffer.from(first.data, 'base64');
+    if (buffer.length === 0) {
+      return undefined;
+    }
+    return await writeYunaAttachmentBuffer(
+      getYunaAttachmentDir(),
+      buffer,
+      `panel-capture.${extensionForMime(first.mimeType)}`,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * 创建面板对话桥并订阅 IDE 线程事件
  * @param options 出站发送与窗口标识
  * @returns 对话桥实例
@@ -91,10 +139,15 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
       return { sessionKey: created.sessionKey, workspaceRoot };
     },
     async send(input: PanelSendInput): Promise<void> {
+      // info 截图随消息：落盘为 yuna 附件后按特性信封 screenshotId 附带
+      const screenshotId = await persistPanelScreenshot(input.images);
       startChatSend(yunaWinId, {
         threadId: input.sessionKey,
         text: input.text,
         ...(input.model ? { modelId: input.model } : {}),
+        ...(screenshotId
+          ? { featureType: 'browser', featureContext: { screenshotId } }
+          : {}),
       });
     },
     async abort(sessionKey: string): Promise<void> {
