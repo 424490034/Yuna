@@ -97,6 +97,9 @@ import {
 } from '../../utils/streamingStore';
 // info live 助手尾部独立订阅组件：流式 chunk 只重渲染自身，历史列表不重建
 import { LiveAssistantTail } from './LiveAssistantTail';
+// info 流式请求连接线：无进度相位与落定静默提示，尾部独立挂载
+import { RequestConnectionLine } from './RequestConnectionLine';
+import { useRequestLineMounted } from '../../hooks/requestTraceStore';
 // info 消息行稳定 key：优先用落库消息 id，避免下标漂移导致重挂载
 import { buildChatRowId } from '../../utils/chatRowKey';
 // info 长会话窗口预算：贴底时回收顶部多余挂载行，限制同时挂载的 DOM 行数
@@ -575,6 +578,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 }: AgentChatPanelProps) {
 	// info live 助手是否可见：仅返回布尔，delta 期间保持不变，父级不随 chunk 重渲染
 	const liveAssistantActive = useLiveAssistantActive(awaitingReply);
+	// info 请求连接线是否挂载：存活追踪或带异常记录的落定追踪（保留静默提示）
+	const requestLineMounted = useRequestLineMounted(currentId);
 	// info team 模式实时回复由团队快照渲染，不挂 live 助手尾部
 	const hasLiveTail = composerMode !== 'team' && liveAssistantActive;
 	// info 实时 TODO：从 live blocks 派生，仅在 TODO 变化时返回新引用
@@ -3421,6 +3426,27 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 			dataContentBottom: true,
 			content: <LiveAssistantTail variant="assistant" {...liveTailProps} />,
+		});
+	}
+	// info 流式请求连接线：挂在 live 助手尾部之后；落定后仍保留异常静默提示
+	if (requestLineMounted && currentId && composerMode !== 'team') {
+		const requestLineRowId = `row-${conversationRenderKey}-request-line`;
+		renderedChatRows.push({
+			key: requestLineRowId,
+			rowId: requestLineRowId,
+			messageIndex: null,
+			turnOwnerUserIndex: latestUserMessageIndex,
+			isTurnStart: false,
+			stickyUserIndex: null,
+			className: 'ref-msg-row-measure ref-msg-row-measure--request-line',
+			dataContentBottom: false,
+			content: (
+				<RequestConnectionLine
+					t={t}
+					threadId={currentId}
+					awaitingReply={awaitingReply}
+				/>
+			),
 		});
 	}
 	renderRowsRef.current = renderedChatRows;

@@ -64,6 +64,7 @@ import {
 import { useCodeCliAcpDeleteSession } from '../apis/codeCliAcp';
 import { clearLoopRunState, setLoopRunState } from './loopRunStore';
 import { clearAutoRetryStatus, setAutoRetryStatus } from './autoRetryStore';
+import { endRequestTrace, setRequestTrace } from './requestTraceStore';
 import { readCleanseRunState, setCleanseRunState } from './cleanseRunStore';
 import {
 	completeCleanseSnapshot,
@@ -1190,6 +1191,10 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				handleAcpEvent(payload as unknown as AcpEventPayload);
 				return;
 			}
+			// info 请求诊断收尾：done/error 终态即标记结束（结束的追踪供连接线收起后保留静默提示）
+			if (payload.type === 'done' || payload.type === 'error') {
+				endRequestTrace(payload.threadId, Date.now());
+			}
 			if (payload.type === 'thread_title_updated') {
 				refreshThreadsThrottled();
 				return;
@@ -1350,6 +1355,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 							: {}),
 					});
 				}
+				return;
+			}
+			if (payload.type === 'request_trace') {
+				// info 请求实时诊断：写入连接线数据源（新请求以更大 id 覆盖旧追踪）
+				setRequestTrace(payload.threadId, payload.trace);
 				return;
 			}
 			if (payload.type === 'cleanse_started') {
