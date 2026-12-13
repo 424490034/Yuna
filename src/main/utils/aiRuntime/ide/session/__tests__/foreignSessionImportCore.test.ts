@@ -60,6 +60,47 @@ describe('外部会话记录转换', () => {
     );
   });
 
+  it('还原 Claude `!` 命令为 bash 卡并隐藏注入上下文', () => {
+    const text = [
+      JSON.stringify({ type: 'user', uuid: 'b1', message: { role: 'user', content: '<bash-input>ls -la</bash-input>' } }),
+      JSON.stringify({ type: 'user', uuid: 'b2', message: { role: 'user', content: '<bash-stdout>a\nb</bash-stdout>' } }),
+      JSON.stringify({
+        type: 'user',
+        uuid: 's1',
+        message: { role: 'user', content: '<system-reminder>注入提醒</system-reminder>' },
+      }),
+      JSON.stringify({
+        type: 'user',
+        uuid: 'c1',
+        message: {
+          role: 'user',
+          content: '<command-name>/model</command-name><command-message>model</command-message><command-args>fast</command-args>',
+        },
+      }),
+      JSON.stringify({ type: 'user', uuid: 'u9', message: { role: 'user', content: '真人提问' } }),
+    ].join('\n');
+
+    const result = parseForeignSession({ source: 'claude', text, sourceId: 's1' });
+    const messages = result.entries.filter((entry) => entry.kind === 'message');
+
+    // bash 命令与输出配对为调用卡与结果卡
+    const call = messages.find((entry) => entry.role === 'assistant');
+    expect(call?.blocks?.[0]).toMatchObject({
+      type: 'tool-call',
+      toolName: 'bash',
+      input: { command: 'ls -la' },
+    });
+    const out = messages.find((entry) => entry.role === 'tool');
+    expect(out?.blocks?.[0]).toMatchObject({ type: 'tool-result', toolName: 'bash', output: 'a\nb' });
+    // 注入上下文不显示为用户提问
+    expect(result.skipped.some((item) => item.reason === 'injected-context')).toBe(true);
+    expect(messages.some((entry) => entry.content.includes('注入提醒'))).toBe(false);
+    // 带参斜杠命令还原为用户键入文本
+    expect(messages.some((entry) => entry.role === 'user' && entry.content === '/model fast')).toBe(true);
+    // 真人提问照常导入
+    expect(messages.some((entry) => entry.role === 'user' && entry.content === '真人提问')).toBe(true);
+  });
+
   it('清洗 Claude 标题中的控制字符与多余空白', () => {
     const text = [
       JSON.stringify({ type: 'custom-title', customTitle: '  买\n咖啡 \u0007 ' }),

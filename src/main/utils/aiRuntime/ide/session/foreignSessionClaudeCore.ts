@@ -17,6 +17,8 @@ import {
   isForeignRecord,
   type ForeignJsonRecord,
 } from './foreignSessionRecordCore';
+import { claudeBashModePart, claudeUserText } from './foreignSessionClaudeTextCore';
+import { pushClaudeBashPart, uniqueId, type ClaudeBashState } from './foreignSessionClaudeEntryCore';
 
 /** 转换后的内容 */
 interface ConvertedContent {
@@ -30,6 +32,7 @@ interface ConvertedContent {
 function convertBlock(
   value: unknown,
   toolNames: Map<string, string>,
+  filterInjected: boolean,
 ): MessageContentBlock | undefined {
   if (!isForeignRecord(value)) {
     return undefined;
@@ -37,7 +40,14 @@ function convertBlock(
   const type = foreignString(value, 'type');
   if (type === 'text') {
     const text = foreignString(value, 'text');
-    return text ? { type: 'text', text } : undefined;
+    if (!text) {
+      return undefined;
+    }
+    // info 外部工具注入的上下文不导入为可见文本
+    if (filterInjected && claudeUserText(text) === undefined) {
+      return undefined;
+    }
+    return { type: 'text', text };
   }
   if (type === 'thinking') {
     const text = foreignString(value, 'thinking');
@@ -77,7 +87,11 @@ function convertBlock(
 }
 
 /** 转换消息内容 */
-function convertContent(value: unknown, toolNames: Map<string, string>): ConvertedContent {
+function convertContent(
+  value: unknown,
+  toolNames: Map<string, string>,
+  filterInjected: boolean,
+): ConvertedContent {
   const blocks: MessageContentBlock[] = [];
   if (typeof value === 'string') {
     const text = value.trim();
@@ -85,7 +99,7 @@ function convertContent(value: unknown, toolNames: Map<string, string>): Convert
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      const block = convertBlock(item, toolNames);
+      const block = convertBlock(item, toolNames, filterInjected);
       if (block) {
         blocks.push(block);
       }
@@ -98,18 +112,6 @@ function convertContent(value: unknown, toolNames: Map<string, string>): Convert
   return { blocks, text };
 }
 
-/** 生成不重复的条目 id */
-function uniqueId(base: string, used: Set<string>): string {
-  let id = base;
-  let suffix = 2;
-  while (used.has(id)) {
-    id = `${base}-${suffix}`;
-    suffix += 1;
-  }
-  used.add(id);
-  return id;
-}
-
 /** 解析一行消息记录 */
 function parseMessageRecord(input: {
   record: ForeignJsonRecord;
@@ -120,8 +122,9 @@ function parseMessageRecord(input: {
   fallbackTimestamp: number;
   parentId: string | null;
   lastModel?: string;
+  bashState: ClaudeBashState;
 }): { parentId: string | null; lastModel?: string; messageCount: number } {
-  const { record, entries, skipped, used, toolNames } = input;
+  const { record, entries, skipped, used, toolNames, bashState } = input;
   const value = record.value;
   if (value.isSidechain === true) {
     skipped.push({ line: record.line, reason: 'sidechain', detail: '侧链记录不导入' });
@@ -149,7 +152,33 @@ function parseMessageRecord(input: {
       lastModel = model;
     }
   }
-  const content = convertContent(value.message.content, toolNames);
+  // info `!` 命令与外部工具注入的用户轮：还原为 bash 卡或跳过，不当作真人提问导入
+  if (role === 'user' && typeof value.message.content === 'string') {
+    const raw = value.message.content;
+    const bash = claudeBashModePart(raw);
+    if (bash) {
+      return pushClaudeBashPart({ record, entries, skipped, used, bashState, bash, parentId, timestamp, sourceUuid, lastModel });
+    }
+    const shown = claudeUserText(raw);
+    if (shown === undefined) {
+      skipped.push({ line: record.line, reason: 'injected-context', detail: '注入上下文不导入为用户消息' });
+      return { parentId, lastModel, messageCount: 0 };
+    }
+    if (shown !== raw) {
+      const cmdEntryId = uniqueId(`claude-${sourceUuid}-${record.line}`, used);
+      entries.push({
+        id: cmdEntryId,
+        parentId,
+        timestamp,
+        kind: 'message',
+        role: 'user',
+        content: shown,
+        blocks: [{ type: 'text', text: shown }],
+      });
+      return { parentId: cmdEntryId, lastModel, messageCount: 1 };
+    }
+  }
+  const content = convertContent(value.message.content, toolNames, role === 'user');
   if (content.blocks.length === 0) {
     skipped.push({ line: record.line, reason: 'empty-content', detail: '消息无可导入内容' });
     return { parentId, lastModel, messageCount: 0 };
@@ -183,6 +212,7 @@ export function parseClaudeRecords(
   const entries: SessionEntry[] = [];
   const used = new Set<string>();
   const toolNames = new Map<string, string>();
+  const bashState: ClaudeBashState = { pendingCallId: null };
   let customTitle: string | undefined;
   let aiTitle: string | undefined;
   let cwd: string | undefined;
@@ -215,6 +245,7 @@ export function parseClaudeRecords(
       fallbackTimestamp,
       parentId,
       ...(lastModel ? { lastModel } : {}),
+      bashState,
     });
     parentId = result.parentId;
     lastModel = result.lastModel;

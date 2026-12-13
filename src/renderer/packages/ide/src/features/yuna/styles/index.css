@@ -47939,6 +47939,37 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	margin-bottom: 0;
 }
 
+/* 外部会话范围切换：当前项目 / 全部项目 */
+.ref-settings-session-transfer-scope {
+	display: inline-flex;
+	gap: 4px;
+	margin-bottom: 12px;
+	padding: 2px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md, 10px);
+	background: var(--void-bg-0);
+}
+
+.ref-settings-session-transfer-scope-btn {
+	padding: 3px 10px;
+	border: none;
+	border-radius: var(--void-radius-md, 10px);
+	background: transparent;
+	color: var(--void-fg-3);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ref-settings-session-transfer-scope-btn:hover {
+	color: var(--void-fg-1);
+}
+
+.ref-settings-session-transfer-scope-btn.is-active {
+	background: var(--void-bg-1);
+	color: var(--void-fg-1);
+	box-shadow: inset 0 0 0 1px var(--void-border-soft);
+}
+
 .ref-settings-session-transfer-empty {
 	padding: 20px 12px;
 	border: 1px dashed var(--void-border-soft);
