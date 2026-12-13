@@ -135,6 +135,8 @@ import {
   type EdgeChatSseEvent,
   type TextAccumulator,
 } from '../../core/chatStreamAdapter';
+// info 主循环请求实时诊断：每次 provider 请求建追踪，里程碑快照经 IPC 推送渲染层连接线
+import { beginRequestTrace, noteRequestRetry } from './requestTraceHost';
 import { describeStreamError } from '../../core/streamErrorHandler';
 import {
   buildRpcEnvelopeText,
@@ -22646,6 +22648,17 @@ async function tryInlineTurnAutoRetry(params: {
     delayMs: autoRetryDelayMs,
     deadlineEpochMs: Date.now() + autoRetryDelayMs,
   });
+  // info 诊断：本次重试登记到线程待承接队列，下一次请求建追踪时并入（落定后可提示共重试次数）
+  noteRequestRetry(threadId, {
+    attempt: autoRetryAttempt + 1,
+    maxAttempts: IDE_TURN_AUTO_RETRY_MAX,
+    at: Date.now(),
+    delayMs: autoRetryDelayMs,
+    reason: describeAutoRetryReason({
+      code: evt.code,
+      statusCode: evt.statusCode ?? classified.statusCode,
+    }),
+  });
   // info 自动重试 saga：开启本次尝试并武装可取消的退避等待；取消标记先到则等待以「已取消」开始
   const saga = getRetrySaga(threadId);
   openRetrySagaAttempt(saga, autoRetryAttempt + 1);
@@ -26337,6 +26350,34 @@ export async function runIdeChatTurn(
         ? { maxOutputTokens: cordisRequestControls.maxOutputTokens }
         : {}),
     });
+    // info 请求实时诊断：每次 provider 请求建追踪，里程碑快照经 IPC 推送渲染层连接线
+    // info 基址主机从 baseUrl 解析（无基址时省略），供诊断行展示端点
+    let requestTraceHost: string | undefined;
+    try {
+      requestTraceHost = resolution.config.baseUrl
+        ? new URL(resolution.config.baseUrl).host || undefined
+        : undefined;
+    } catch {
+      requestTraceHost = undefined;
+    }
+    const requestTrace = beginRequestTrace({
+      threadId,
+      provider: resolution.config.vendorId,
+      model: resolution.config.modelId,
+      ...(requestTraceHost ? { host: requestTraceHost } : {}),
+      emit: (state) =>
+        pushIdeChatEvent(yunaWinId, { type: 'request_trace', threadId, trace: state }),
+    });
+    // info 响应头到达为里程碑（异步接入，不阻塞主流消费）
+    void Promise.resolve(streamResult.response)
+      .then((meta) =>
+        requestTrace.noteResponse({
+          at: Date.now(),
+          requestId: meta.id,
+          headers: meta.headers,
+        }),
+      )
+      .catch(() => undefined);
     // info 各轮流结果收集（续写时末轮 collectStreamResult 只含末轮，正文/工具记录需跨轮合并）
     const allStreamResults: StreamTextResult<ToolSet, never>[] = [streamResult];
 
@@ -26521,7 +26562,11 @@ export async function runIdeChatTurn(
         // info Gemini 标题 runaway：命中不硬失败，改为提醒续跑一次
         geminiHeaderRunReminder: geminiReminderEnabled,
         // info 心跳续期：保活帧预算内回调外层超时管理器同源续期（内层空闲截止由适配器自续）
-        onKeepalive: () => timeoutManager.onChunk(),
+        // info 同时登记为诊断心跳：连接线据此区分「无数据但有心跳」与真正断流
+        onKeepalive: () => {
+          timeoutManager.onChunk();
+          requestTrace.notePing();
+        },
       },
       textAcc,
     );
@@ -26534,8 +26579,22 @@ export async function runIdeChatTurn(
       defaultStream: () => events,
     })) as typeof events;
     currentStreamStartTextLen = textAcc.text.length;
+    // info 诊断：是否已见过首个 step-start（首请求不额外进位）
+    let requestTraceStepStarted = false;
     streamLoop: for await (const evt of events) {
       timeoutManager.onChunk();
+      // info 诊断帧计数：每个产出事件记一帧（正文带字符数）；工具步边界进入下一尝试
+      requestTrace.noteFrame(
+        evt.type,
+        evt.type === 'text-delta' ? evt.content.length : 0,
+      );
+      // info 首个 step-start 即首请求（尝试 1），此后每个 step-start 进入下一尝试
+      if (evt.type === 'step-start') {
+        if (requestTraceStepStarted) {
+          requestTrace.beginAttempt();
+        }
+        requestTraceStepStarted = true;
+      }
       // info 首事件/TTFT 与流式阶段（think 不计 TTFT）：
       // info tool-call/error 先收口 request，但不抢先占 TTFT；后续首个 text-delta 仍记录真实 TTFT
       if (!firstVisibleTokenSeen && evt.type === 'text-delta') {
@@ -29435,6 +29494,17 @@ export async function runIdeChatTurn(
           }),
           delayMs: autoRetryDelayMs,
           deadlineEpochMs: Date.now() + autoRetryDelayMs,
+        });
+        // info 诊断：本次重试登记到线程待承接队列，下一次请求建追踪时并入（落定后可提示共重试次数）
+        noteRequestRetry(threadId, {
+          attempt: autoRetryAttempt + 1,
+          maxAttempts: IDE_TURN_AUTO_RETRY_MAX,
+          at: Date.now(),
+          delayMs: autoRetryDelayMs,
+          reason: describeAutoRetryReason({
+            code: autoRetryDesc.code,
+            statusCode: autoRetryDesc.statusCode,
+          }),
         });
         // info 自动重试 saga：开启本次尝试并武装可取消的退避等待；取消标记先到则等待以「已取消」开始
         const retrySaga = getRetrySaga(threadId);

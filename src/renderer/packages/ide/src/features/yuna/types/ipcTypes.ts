@@ -142,6 +142,75 @@ export type IdeDapStateKind =
 /** 自动重试原因码（与主进程 describeAutoRetryReason 输出一致；渲染层据此映射本地化文案） */
 export type AutoRetryReason = 'rate-limit' | 'network' | 'server' | 'timeout' | 'transient';
 
+/** 请求诊断的响应头快照 */
+export type RequestTraceResponse = {
+	/** 响应头到达时刻（epoch 毫秒） */
+	at: number;
+	/** HTTP 状态码（缺失时未知） */
+	status?: number;
+	/** 响应 id */
+	requestId?: string;
+	/** 传输类型 */
+	transport: 'http' | 'websocket';
+	/** 响应头（键小写） */
+	headers?: Record<string, string>;
+};
+
+/** 请求诊断的重试记录 */
+export type RequestTraceRetry = {
+	/** 第几次重试（1 起） */
+	attempt: number;
+	/** 重试上限（未知则省略） */
+	maxAttempts?: number;
+	/** 重试发生时刻（epoch 毫秒） */
+	at: number;
+	/** 退避时长（毫秒） */
+	delayMs: number;
+	/** 失败状态码 */
+	status?: number;
+	/** 失败原因文案 */
+	reason?: string;
+};
+
+/** 主进程 provider 请求实时诊断快照（连接线数据源） */
+export type RequestTraceSnapshot = {
+	/** 追踪 id（自增；新请求替换旧追踪） */
+	id: number;
+	/** provider 标识 */
+	provider: string;
+	/** 模型标识 */
+	model: string;
+	/** 基址主机 */
+	host?: string;
+	/** 请求发出时刻（epoch 毫秒） */
+	startedAt: number;
+	/** 当前尝试序号（1 起） */
+	attempt: number;
+	/** 已发生的重试（按序） */
+	retries: RequestTraceRetry[];
+	/** 当前尝试响应头 */
+	response?: RequestTraceResponse;
+	/** 当前尝试首个数据帧时刻 */
+	firstFrameAt?: number;
+	/** 当前尝试最近数据帧时刻 */
+	lastFrameAt?: number;
+	/** 当前尝试最近心跳时刻 */
+	lastPingAt?: number;
+	/** 最近数据帧事件名 */
+	lastEvent?: string;
+	/** 累计数据帧 */
+	frames: number;
+	/** 累计心跳 */
+	pings: number;
+	/** 累计字符 */
+	chars: number;
+	/** 最长帧间静默（毫秒） */
+	longestGapMs: number;
+	/** 结束时刻（存活时省略） */
+	endedAt?: number;
+};
+
+
 type ChatStreamPayloadCore =
 	| ({ threadId: string; type: 'delta'; text: string; teamRoleScope?: TeamRoleScope } & ChatStreamNest)
 	| {
@@ -397,6 +466,12 @@ type ChatStreamPayloadCore =
 			delayMs?: number;
 			/** 预计恢复时间（epoch 毫秒；倒计时数据源，缺失时只显示次数/原因） */
 			deadlineEpochMs?: number;
+	  }
+	| {
+			threadId: string;
+			type: 'request_trace';
+			/** provider 请求实时诊断快照（新请求以更大 id 替换旧快照） */
+			trace: RequestTraceSnapshot;
 	  }
 	| {
 			threadId: string;

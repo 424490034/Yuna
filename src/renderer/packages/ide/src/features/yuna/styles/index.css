@@ -5941,6 +5941,53 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   }
 }
 
+/* info 流式请求连接线：pending 回复无进度时的相位行，与落定后的静默提示 */
+.ref-request-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  margin: 2px 0 6px;
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-3);
+}
+
+.ref-request-line__spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--void-radius-xl);
+  border: 1.5px solid var(--void-border-soft);
+  border-top-color: var(--void-accent);
+  animation: ref-request-orbit 0.9s linear infinite;
+}
+
+.ref-request-line__text {
+  color: var(--void-fg-3);
+}
+
+.ref-request-line--warning .ref-request-line__text {
+  color: var(--void-status-warning);
+}
+
+.ref-request-line--warning .ref-request-line__spinner {
+  border-top-color: var(--void-status-warning);
+}
+
+.ref-request-line--note {
+  color: var(--void-status-warning);
+}
+
+.ref-request-line__note {
+  color: var(--void-status-warning);
+}
+
+@keyframes ref-request-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .ref-md-root {
   font-size: 13px;
   line-height: 1.55;
