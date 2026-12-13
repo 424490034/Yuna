@@ -7,6 +7,7 @@ import type { FeatureAgentType } from '../../core/agentLifecycle';
 import { getAiRuntimeCore } from '../../core/AiRuntimeCore';
 import { createToolAdapter } from '../../core/toolAdapter';
 import { buildInheritedServiceTierProviderOptions } from '../../core/serviceTierInheritCore';
+import { splitModelSpeedSelector, type ModelSpeed } from '../../core/serviceTierSpeedCore';
 import type { ServiceTierByFamily } from '../../core/serviceTierTypes';
 import type { AgentConfig } from './types';
 import {
@@ -84,6 +85,7 @@ export interface SubagentTurnResult {
 async function resolveSubagentServiceTierOptions(
   settings: SubagentTurnOptions['serviceTier'],
   apiProtocol: string | undefined,
+  modelSpeed?: ModelSpeed,
 ): Promise<ProviderOptions | undefined> {
   if (!settings) {
     return undefined;
@@ -100,6 +102,7 @@ async function resolveSubagentServiceTierOptions(
     apiProtocol: protocol,
     setting: settings.setting ?? 'inherit',
     inherited: settings.inherited ?? {},
+    ...(modelSpeed ? { modelSpeed } : {}),
   });
   if (applied.degraded) {
     aiLogger.info(
@@ -116,9 +119,12 @@ export async function runSubagentTurn(
   const { config, task, callerAgentType, inheritedModel, disabledTools, conversationId, signal, onChunk } = options;
   const systemPrompt = await buildSubagentSystemPrompt(config, callerAgentType);
   const tools = resolveSubagentTools(config, callerAgentType, disabledTools ?? []);
-  const runtimeConfigOverride = await resolveSubagentRuntimeConfig(
-    config.modelRef ?? inheritedModel ?? null,
-  );
+  // info 模型引用可携带 `:<speed>` 后缀：拆分后基础引用用于解析模型，速度供服务等级覆盖（无后缀行为不变）
+  const rawModelRef = config.modelRef ?? inheritedModel ?? null;
+  const modelSpeedSplit = rawModelRef ? splitModelSpeedSelector(rawModelRef) : undefined;
+  const dispatchModelRef = modelSpeedSplit ? modelSpeedSplit.base : rawModelRef;
+  const modelSpeed = modelSpeedSplit?.speed;
+  const runtimeConfigOverride = await resolveSubagentRuntimeConfig(dispatchModelRef);
   const toolSet = createToolAdapter(tools, undefined, undefined, conversationId, 'auto');
   // info 记忆工具始终可用（与既有子智能体能力保持一致）
   const activeToolNames = tools.map((tool) => tool.name);
@@ -128,6 +134,7 @@ export async function runSubagentTurn(
   const serviceTierProviderOptions = await resolveSubagentServiceTierOptions(
     options.serviceTier,
     runtimeConfigOverride?.apiProtocol,
+    modelSpeed,
   );
   const { streamResult } = await core.streamChat({
     systemPrompt,

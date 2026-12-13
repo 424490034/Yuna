@@ -15,6 +15,7 @@ import {
   type ServiceTierFamily,
   type ServiceTierOmitReason,
 } from './serviceTierCore';
+import type { ModelSpeed } from './serviceTierSpeedCore';
 
 /** providerOptions 组装入参 */
 export interface BuildServiceTierProviderOptionsInput {
@@ -26,6 +27,8 @@ export interface BuildServiceTierProviderOptionsInput {
   advertisedTiers?: readonly string[];
   /** 模型是否声明支持最低延迟档（可选） */
   modelSupportsUltrafast?: boolean;
+  /** 模型选择器携带的速度后缀（存在时覆盖设置档位并做 ultrafast→priority 降级） */
+  modelSpeed?: ModelSpeed;
 }
 
 /** providerOptions 组装结果 */
@@ -62,6 +65,7 @@ export function buildServiceTierProviderOptions(
     ...(input.modelSupportsUltrafast !== undefined
       ? { modelSupportsUltrafast: input.modelSupportsUltrafast }
       : {}),
+    ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}),
   });
   if (!decision.tier) {
     return {
