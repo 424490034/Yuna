@@ -2,6 +2,7 @@
 import * as path from 'node:path';
 
 import {
+  MAX_MEMORY_FILES,
   MEMORY_DIR,
   appendMemoryNotes,
   forgetMemoryFiles,
@@ -9,6 +10,7 @@ import {
   rebuildUserProfile,
   scanMemoryTopicFiles,
 } from './memdir';
+import { scanMemoryTopicFilesOffMain } from './memoryScanWorker';
 import type {
   MemoryBackend,
   MemoryBackendOperationContext,
@@ -105,7 +107,8 @@ export function createLocalBackend(): MemoryBackend {
       await rebuildUserProfile(cwd);
     },
     status: async (context: MemoryBackendOperationContext): Promise<MemoryBackendStatus> => {
-      const headers = await scanMemoryTopicFiles(memoryDirOf(context.cwd));
+      // info 扫描下沉 worker，避免大目录读取阻塞主线程
+      const headers = await scanMemoryTopicFilesOffMain(memoryDirOf(context.cwd), MAX_MEMORY_FILES);
       return {
         backend: 'local',
         active: true,
@@ -121,7 +124,8 @@ export function createLocalBackend(): MemoryBackend {
       query: string,
       options?: MemoryBackendSearchOptions,
     ): Promise<MemoryBackendSearchResult> => {
-      const headers = await scanMemoryTopicFiles(memoryDirOf(context.cwd));
+      // info 召回扫描下沉 worker，避免大目录读取阻塞主线程
+      const headers = await scanMemoryTopicFilesOffMain(memoryDirOf(context.cwd), MAX_MEMORY_FILES);
       const lower = query.toLowerCase();
       const matched = headers.filter(
         (header) =>

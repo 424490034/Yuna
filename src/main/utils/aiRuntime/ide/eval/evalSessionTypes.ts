@@ -10,6 +10,7 @@ import type { EvalToolPolicy } from './evalToolPolicyCore';
 import type { EvalResourceOptions, EvalResourceReport, EvalResourceViolation } from './evalResourceCore';
 import type { EvalCellRequest, EvalCellResult, EvalOutputLimits } from './evalTypes';
 import type { EnvPassthrough } from './pythonEnvPassthroughCore';
+import type { EvalTouchKernelOptions } from './evalTouchHookEnv';
 
 // 会话语言
 export type EvalSessionLanguage = 'js' | 'python';
@@ -25,6 +26,8 @@ export interface EvalSessionPythonOptions {
   env?: NodeJS.ProcessEnv;
   // 额外允许继承的环境变量白名单
   envPassthrough?: EnvPassthrough;
+  // 写入追踪钩子（可选；缺失时不追踪）
+  evalTouch?: EvalTouchKernelOptions;
   // 指定解释器
   pythonPath?: string;
   // 解释器候选顺序

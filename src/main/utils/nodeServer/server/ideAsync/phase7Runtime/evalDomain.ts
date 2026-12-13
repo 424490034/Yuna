@@ -6,6 +6,7 @@ import {
   createEvalHostService,
   type EvalHostService,
 } from '../../../../aiRuntime/ide/eval/evalHostServiceCore';
+import { recordAgentCall } from '../../../../aiRuntime/ide/chat/commit/changeJournalService';
 import type { EvalSettings } from '../../../../aiRuntime/ide/eval/evalSettingsCore';
 import {
   resolveEvalSettings,
@@ -128,6 +129,8 @@ async function runEval(context: Phase7DomainContext): Promise<Record<string, unk
   const filename = readOptionalString(context.payload, 'filename');
   /** 可选单次超时 */
   const timeoutMs = readBoundedNumber(context.payload, 'timeoutMs', 1, 600_000);
+  /** 运行起点（选择性提交按调用时间窗归因 eval 改动） */
+  const startedAt = Date.now();
   /** 运行结果 */
   const result = await service.run({
     code,
@@ -135,7 +138,24 @@ async function runEval(context: Phase7DomainContext): Promise<Record<string, unk
     ...(filename ? { filename } : {}),
     ...(timeoutMs ? { timeoutMs } : {}),
   });
-  return { domain: 'eval', result, runtime: service.status() };
+  /** eval 写入追踪的被改文件（采集失败返回空，不阻断运行结果） */
+  const touchedFiles = await service.touchedFiles().catch(() => []);
+  // info 有会话线程时登记调用时间窗，使 eval 期间的改动并入选择性提交归属
+  const threadId = readOptionalString(context.payload, 'threadId');
+  if (threadId) {
+    try {
+      recordAgentCall(threadId, {
+        agent: readOptionalString(context.payload, 'agent') ?? 'main',
+        tool: 'eval',
+        start: startedAt,
+        end: Date.now(),
+        label: filename ?? cellId ?? 'eval cell',
+      });
+    } catch {
+      // info 归因写入失败不阻断 eval 运行结果
+    }
+  }
+  return { domain: 'eval', result, touchedFiles, runtime: service.status() };
 }
 
 /** 重置当前宿主会话与审批账本 */
