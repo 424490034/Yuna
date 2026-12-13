@@ -1,9 +1,15 @@
 /**
- * 会话分支树浮层：lane/fork 图渲染、键盘导航、Alt+B 切换列表视图与按项回退。
+ * 会话分支树浮层：lane/fork 图渲染、键盘导航、Alt+B 切换列表视图、按项回退、
+ * 分支并排比较、右侧可点击概览与 assistant 子项展开。
  */
 import type { TFunction } from '../../../i18n';
 import type { SessionGraphLayout } from '../../../utils/sessionGraphLayout';
+import { SessionGraphCompareView } from './SessionGraphCompareView';
+import { SessionGraphHeader } from './SessionGraphHeader';
+import { SessionGraphOverview } from './SessionGraphOverview';
 import { SessionGraphRow as GraphRowView } from './SessionGraphRow';
+import { useSessionGraphCompare } from './useSessionGraphCompare';
+import { useSessionGraphExpanded } from './useSessionGraphExpanded';
 import { useSessionGraphNavigation } from './useSessionGraphNavigation';
 
 /** 浮层参数 */
@@ -41,10 +47,18 @@ export function SessionGraphPanel({
     onConfirm,
     onCancel,
   });
+  const compare = useSessionGraphCompare({
+    rows: layout.rows,
+    selectedId: navigation.effectiveId,
+  });
+  const expanded = useSessionGraphExpanded();
   const viewLabel =
     navigation.view === 'graph'
       ? t('agent.sessionGraph.viewList')
       : t('agent.sessionGraph.viewGraph');
+  const totalLabel = loading
+    ? t('agent.sessionGraph.loading')
+    : t('agent.sessionGraph.totalBranches', { count: navigation.totalBranches });
   return (
     <div className="ref-rewind-overlay" role="presentation" onMouseDown={onCancel}>
       <div
@@ -61,52 +75,62 @@ export function SessionGraphPanel({
           node?.focus();
         }}
       >
-        <div className="ref-rewind-header">
-          <div className="ref-session-graph-heading">
-            <span className="ref-rewind-title">{t('agent.sessionGraph.title')}</span>
-            <span className="ref-session-graph-total">
-              {loading
-                ? t('agent.sessionGraph.loading')
-                : t('agent.sessionGraph.totalBranches', { count: navigation.totalBranches })}
-            </span>
-          </div>
-          <div className="ref-session-graph-header-actions">
-            <button
-              type="button"
-              className="ref-session-graph-toggle"
-              title={viewLabel}
-              aria-label={viewLabel}
-              onClick={navigation.toggleView}
-            >
-              {navigation.view === 'graph'
-                ? t('agent.sessionGraph.listShort')
-                : t('agent.sessionGraph.graphShort')}
-            </button>
-            <button
-              type="button"
-              className="ref-rewind-close"
-              aria-label={t('agent.rewind.cancel')}
-              onClick={onCancel}
-            >
-              ×
-            </button>
-          </div>
-        </div>
-        <div className="ref-rewind-list ref-session-graph-body" role="listbox" aria-label={t('agent.sessionGraph.title')}>
-          {navigation.visibleRows.length === 0 ? (
-            <div className="ref-rewind-empty">{t('agent.sessionGraph.empty')}</div>
+        <SessionGraphHeader
+          title={t('agent.sessionGraph.title')}
+          totalLabel={totalLabel}
+          view={navigation.view}
+          viewLabel={viewLabel}
+          comparing={compare.comparing}
+          canOpenCompare={compare.canOpen}
+          t={t}
+          onToggleView={navigation.toggleView}
+          onOpenCompare={compare.openCompare}
+          onCancel={onCancel}
+        />
+        <div className="ref-session-graph-body">
+          {compare.comparing && compare.comparison ? (
+            <SessionGraphCompareView
+              comparison={compare.comparison}
+              t={t}
+              onBack={compare.closeCompare}
+            />
           ) : (
-            navigation.visibleRows.map((row) => (
-              <GraphRowView
-                key={row.id}
-                row={row}
-                selected={row.id === navigation.effectiveId}
-                laneWindow={navigation.laneWindow}
-                t={t}
-                onSelect={navigation.handleSelect}
-                onConfirm={navigation.handleRowConfirm}
-              />
-            ))
+            <div className="ref-session-graph-workspace">
+              <div
+                className="ref-session-graph-list"
+                role="listbox"
+                aria-label={t('agent.sessionGraph.title')}
+              >
+                {navigation.visibleRows.length === 0 ? (
+                  <div className="ref-rewind-empty">{t('agent.sessionGraph.empty')}</div>
+                ) : (
+                  navigation.visibleRows.map((row) => (
+                    <GraphRowView
+                      key={row.id}
+                      row={row}
+                      selected={row.id === navigation.effectiveId}
+                      laneWindow={navigation.laneWindow}
+                      expanded={expanded.expandedRows.has(row.id)}
+                      compareAnchor={compare.anchorId === row.id}
+                      t={t}
+                      onSelect={navigation.handleSelect}
+                      onConfirm={navigation.handleRowConfirm}
+                      onToggleExpand={expanded.toggle}
+                      onToggleCompare={compare.markAnchor}
+                      onRewindItem={navigation.handleRowConfirm}
+                    />
+                  ))
+                )}
+              </div>
+              {navigation.visibleRows.length > 0 ? (
+                <SessionGraphOverview
+                  rows={navigation.visibleRows}
+                  selectedId={navigation.effectiveId}
+                  t={t}
+                  onJump={navigation.handleSelect}
+                />
+              ) : null}
+            </div>
           )}
         </div>
         <div className="ref-rewind-footer">
