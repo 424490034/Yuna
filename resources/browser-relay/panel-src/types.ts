@@ -1,0 +1,27 @@
+// info 侧栏 React 版公共类型与最小 chrome 运行时声明（扩展内无 @types/chrome）
+
+/** 面板模型 */
+export interface PanelModel {
+  id: string;
+  provider: string;
+  name: string;
+  key: string;
+}
+
+/** 对话气泡 */
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  status?: 'streaming' | 'done' | 'aborted';
+  thinking?: boolean;
+}
+
+/** 主进程回推帧 */
+export type PanelFrame =
+  | { op: 'ready'; sessionKey: string; models?: PanelModel[]; workspaceRoot?: string }
+  | { op: 'delta'; sessionKey: string; text: string; kind: 'text' | 'thinking' }
+  | { op: 'done'; sessionKey: string; status: 'completed' | 'aborted' }
+  | { op: 'error'; sessionKey: string; message: string }
+  | { op: 'models'; models: PanelModel[] }
+  | { op: 'tool'; sessionKey: string; status: 'call' | 'result' | 'progress' };
