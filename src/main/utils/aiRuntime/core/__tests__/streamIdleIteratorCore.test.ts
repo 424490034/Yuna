@@ -181,3 +181,38 @@ describe('iterateWithTerminalGrace', () => {
     expect(await drain(generator)).toEqual([1, 2]);
   });
 });
+
+describe('iterateWithIdleTimeout stallSignal', () => {
+  it('停滞信号触发 → 抛 StreamStallError 而非调用方中止错误', async () => {
+    const controller = new AbortController();
+    const generator = iterateWithIdleTimeout(silent<number>(), {
+      idleTimeoutMs: 1000,
+      errorMessage: 'idle',
+      stallSignal: controller.signal,
+      stallErrorMessage: 'stalled',
+    });
+    const running = drain(generator);
+    setTimeout(() => controller.abort(), 10);
+    await expect(running).rejects.toThrow(StreamStallError);
+  });
+
+  it('信号已中止 → 首轮即抛 StreamStallError', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const generator = iterateWithIdleTimeout(silent<number>(), {
+      idleTimeoutMs: 1000,
+      errorMessage: 'idle',
+      stallSignal: controller.signal,
+    });
+    await expect(drain(generator)).rejects.toThrow(StreamStallError);
+  });
+
+  it('未提供停滞信号时零行为变化', async () => {
+    async function* ticks(): AsyncGenerator<number> {
+      yield 1;
+      yield 2;
+    }
+    const generator = iterateWithIdleTimeout(ticks(), { idleTimeoutMs: 1000, errorMessage: 'idle' });
+    expect(await drain(generator)).toEqual([1, 2]);
+  });
+});

@@ -147,6 +147,22 @@ export type {
 } from './thinkingProbe';
 
 export {
+  OMP_THINKING_OFF_CANDIDATES,
+  resolveOmpThinkingOffEncodings,
+  runOmpThinkingOffProbe,
+  shouldProbeOmpThinkingOff,
+  resolveOmpThinkingOff,
+} from './thinkingOffProbe';
+export type {
+  OmpThinkingOffAttempt,
+  OmpThinkingOffCapability,
+  OmpThinkingOffEncoding,
+  OmpThinkingOffGateInput,
+  OmpThinkingOffProbeInput,
+  OmpThinkingOffRunner,
+} from './thinkingOffProbe';
+
+export {
   prewarmOmpProviderConnection,
   resetOmpPrewarmForTesting,
 } from './prewarm';
