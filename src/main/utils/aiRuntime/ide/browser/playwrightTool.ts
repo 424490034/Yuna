@@ -16,6 +16,14 @@ import {
   takeQueuedDialog,
 } from "./pageDialogQueue";
 import {
+  fillFormFields,
+  resolveFormFillEntries,
+  submitForm,
+  summarizeForms,
+} from "./browserForms";
+import { listPageDialogs, pageDialogNotice } from "./browserPageDialogs";
+import { clickMenuPath, scanMenuPath } from "./browserMenuPath";
+import {
   humanClick,
   humanClickAt,
   humanHover,
@@ -122,6 +130,11 @@ export const PLAYWRIGHT_TOOL_ACTIONS = [
   "drag",
   "dialog",
   "frame_list",
+  "form",
+  "form_fill",
+  "page_dialogs",
+  "menu_path",
+  "menu_click",
 ] as const;
 
 /** act 可嵌套执行的动作（执行后按 expect 校验真实 DOM/URL） */
@@ -1382,6 +1395,89 @@ export async function executePlaywrightTool(
           timeoutMs,
         });
         return jsonResult(call, { ok: true, ...outcome });
+      }
+      case "form": {
+        // info 读取表单结构：selector 缺省返回页面全部表单与表单外控件
+        const selector = readStringArg(call.arguments, "selector", "form_selector", "formSelector");
+        const forms = await summarizeForms(page, selector);
+        return jsonResult(call, { ok: true, forms });
+      }
+      case "form_fill": {
+        // info 按字段填值：fields 支持按字段名/标签/选择器索引的对象，或 {selector,value} 数组；可选触发提交
+        const selector = readStringArg(call.arguments, "selector", "form_selector", "formSelector");
+        const summary = await summarizeForms(page, selector);
+        const summaries = Array.isArray(summary) ? summary : summary ? [summary] : [];
+        const entries = resolveFormFillEntries(summaries, call.arguments.fields);
+        if (entries.length === 0) {
+          return errorResult(
+            call,
+            "fields is required for form_fill (object keyed by field name/label/selector, or an array of {selector, value})",
+          );
+        }
+        const fillOutcome = await raceActionWithDialog(page, fillFormFields(page, entries));
+        if (isDialogPendingInfo(fillOutcome)) {
+          return jsonResult(call, { ok: true, filled: [], dialogPending: fillOutcome, note: DIALOG_PENDING_NOTE });
+        }
+        let submit: unknown;
+        if (readBoolArg(call.arguments, "submit") === true) {
+          const submitted = await raceActionWithDialog(page, submitForm(page, selector));
+          if (isDialogPendingInfo(submitted)) {
+            return jsonResult(call, { ok: true, filled: fillOutcome, dialogPending: submitted, note: DIALOG_PENDING_NOTE });
+          }
+          submit = submitted;
+        }
+        const failed = fillOutcome.filter((entry) => !entry.ok);
+        return jsonResult(call, {
+          ok: failed.length === 0,
+          filled: fillOutcome,
+          ...(submit ? { submit } : {}),
+          ...(failed.length > 0 ? { failed } : {}),
+        });
+      }
+      case "page_dialogs": {
+        // info 列出页面内 DOM 对话框（原生 alert/confirm/prompt 走 dialog 动作）
+        const dialogs = await listPageDialogs(page);
+        return jsonResult(call, {
+          ok: true,
+          total: dialogs.length,
+          dialogs,
+          notices: dialogs.map(pageDialogNotice),
+        });
+      }
+      case "menu_path": {
+        // info 读取菜单层级路径；selector 缺省时列出可由可见菜单项展开的隐藏菜单项
+        const selector = readStringArg(call.arguments, "selector");
+        const scan = await scanMenuPath(page, selector ? { selector } : {});
+        return jsonResult(call, { ok: true, ...scan });
+      }
+      case "menu_click": {
+        // info 逐级展开并点击隐藏菜单项：tag 取自 menu_path，path 为最外层优先的标签序列
+        const tag = readStringArg(call.arguments, "tag", "menu_tag", "menuTag");
+        const rawPath = call.arguments.path;
+        const path = Array.isArray(rawPath)
+          ? rawPath.filter((part): part is string => typeof part === "string")
+          : undefined;
+        if (!tag && (!path || path.length === 0)) {
+          return errorResult(call, "menu_click requires tag (from menu_path) or path (outermost-first labels)");
+        }
+        const clickedOutcome = await raceActionWithDialog(
+          page,
+          clickMenuPath(page, {
+            ...(tag ? { tag } : {}),
+            ...(path ? { path } : {}),
+            timeoutMs: readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 10_000,
+          }),
+        );
+        if (isDialogPendingInfo(clickedOutcome)) {
+          return jsonResult(call, { ok: true, dialogPending: clickedOutcome, note: DIALOG_PENDING_NOTE });
+        }
+        if (!clickedOutcome) {
+          return errorResult(
+            call,
+            `menu item not found (tag=${tag ?? "-"}, path=${(path ?? []).join(" > ") || "-"})`,
+          );
+        }
+        return jsonResult(call, { ok: true, clicked: clickedOutcome });
       }
       default:
         return errorResult(call, `unknown action "${action}"`);

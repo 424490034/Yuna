@@ -71,6 +71,8 @@ export interface BrowserRelayServiceInfo {
   staleBlankTabCount?: number;
   /** 本次状态查询真实关闭的陈旧空白标签数量 */
   staleBlankReclaimedTabCount?: number;
+  /** relay 中停在扣留页面（PDF 查看器/其他扩展页等）的标签数量 */
+  withheldTabCount?: number;
 }
 
 /** 扩展升级动作 */
