@@ -14,6 +14,7 @@ import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
 import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
 import { summarizeHtmlErrorBody } from './htmlBodyCore';
 import { buildThinkingDurationMetadata } from './thinkingDurationCore';
+import { normalizeFinishReason } from './finishReasonCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -87,21 +88,9 @@ interface StreamState {
   usage: LanguageModelV3Usage;
 }
 
+// info finish_reason 归一化收口到共享纯核心（大小写折叠 + 长度停语义）
 function mapFinishReason(raw: string | null | undefined): LanguageModelV3FinishReason {
-  switch (raw) {
-    case 'stop':
-      return { unified: 'stop', raw };
-    case 'length':
-      return { unified: 'length', raw };
-    case 'content_filter':
-      return { unified: 'content-filter', raw };
-    case 'tool_calls':
-      return { unified: 'tool-calls', raw };
-    case 'error':
-      return { unified: 'error', raw };
-    default:
-      return { unified: 'other', raw: raw ?? undefined };
-  }
+  return normalizeFinishReason(raw);
 }
 
 function createEmptyUsage(): LanguageModelV3Usage {

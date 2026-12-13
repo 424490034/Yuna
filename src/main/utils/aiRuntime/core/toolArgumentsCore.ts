@@ -13,6 +13,8 @@
  * 零运行时依赖（不感知 SDK 类型），供 ideChatService 派发面与单测共享。
  */
 
+import { formatExpectedToolParameters } from './strictToolValidation';
+
 /** 工具调用载荷最小形状（与 SDK ToolCall 解耦） */
 export interface ToolCallPayload {
   /** 调用 id */
@@ -42,6 +44,36 @@ export type ToolArgumentSource = 'parsed' | 'payload';
 
 /** 内部哨兵键集合 */
 const SENTINEL_KEYS = ['__parseError', '__rawJson'] as const;
+
+/**
+ * 解析工具参数 JSON 字符串，容忍完整值后多余的收尾括号。
+ * 弱模型常把完整对象再闭合一次（如 `{"a":1}}`、`[1,2]]`），标准解析会判失败；
+ * 逐层剥掉尾部 `}`/`]` 后重试，命中首个可解析前缀即返回，无法修复时抛原始解析错误。
+ *
+ * @param raw 参数 JSON 文本
+ * @returns 解析后的值（对象/数组/标量均可）
+ * @throws 无法修复时的原始 SyntaxError
+ */
+export function parseToolArgumentsJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch (originalError) {
+    // info 仅在完整值尾部多余收尾括号时保守重试，避免掩盖真正的结构错误
+    let candidate = raw.trimEnd();
+    while (candidate.length > 0 && (candidate.endsWith('}') || candidate.endsWith(']'))) {
+      candidate = candidate.slice(0, -1).trimEnd();
+      if (!candidate) {
+        break;
+      }
+      try {
+        return JSON.parse(candidate) as unknown;
+      } catch {
+        // info 继续剥离下一层收尾括号
+      }
+    }
+    throw originalError;
+  }
+}
 
 /** 判定值是否为普通对象（排除数组与 null） */
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -112,7 +144,7 @@ export function validateAgentToolArguments(
   const cleaned = withoutSentinels(args);
   const missing = (spec.requiredKeys ?? []).filter((key) => !(key in cleaned));
   if (missing.length > 0) {
-    throw validationError(spec, `missing required key(s): ${missing.join(', ')}`);
+    throw validationError(spec, `missing required key(s): ${missing.join(', ')}${expectedSuffix(spec)}`);
   }
 
   // info 键白名单违规：lenient 保留未知根键放行（剥离哨兵），strict 抛错
@@ -121,12 +153,22 @@ export function validateAgentToolArguments(
     const unknownKeys = Object.keys(cleaned).filter((key) => !allowed.has(key));
     if (unknownKeys.length > 0) {
       if (!lenient) {
-        throw validationError(spec, `unknown key(s): ${unknownKeys.join(', ')}`);
+        throw validationError(spec, `unknown key(s): ${unknownKeys.join(', ')}${expectedSuffix(spec)}`);
       }
       return cleaned;
     }
   }
   return lenient ? cleaned : args;
+}
+
+/**
+ * 构造「期望参数清单」错误后缀：参数名问题（缺失/未知）时一次性列出全部根参数，
+ * 让模型一次重试即可纠正；无可列项时返回空串。
+ * @param spec 工具校验规格
+ */
+function expectedSuffix(spec: AgentToolArgumentSpec): string {
+  const expected = formatExpectedToolParameters(spec.allowedKeys, spec.requiredKeys);
+  return expected ? `; expected parameters: ${expected}` : '';
 }
 
 /**

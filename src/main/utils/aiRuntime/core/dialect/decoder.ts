@@ -23,6 +23,7 @@ import {
   parseKimiCallBody,
 } from './tokenJsonShape';
 import { invalidToolCallArguments } from './incompleteCall';
+import { parseToolArgumentsJson } from '../toolArgumentsCore';
 
 /** 解析片段（保持文本与调用的原始顺序） */
 export type DialectSegment =
@@ -98,7 +99,7 @@ function toJsonCall(name: string, rawArgs: string): DialectToolCall {
     return { name, args: {}, valid: true };
   }
   try {
-    return { name, args: JSON.parse(trimmed) as unknown, valid: true };
+    return { name, args: parseToolArgumentsJson(trimmed), valid: true };
   } catch (error) {
     return { name, args: invalidToolCallArguments(trimmed, error), valid: false };
   }
@@ -122,7 +123,7 @@ function parseJsonTagBody(rawArgs: string): DialectToolCall[] {
     return [];
   }
   try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const parsed = parseToolArgumentsJson(trimmed) as Record<string, unknown>;
     const name = typeof parsed.name === 'string' ? parsed.name : '';
     if (!name) {
       return [];
