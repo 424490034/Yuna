@@ -1,0 +1,310 @@
+// 消息列表：按注入模型渲染用户气泡、助手正文、思考块、工具分组、中止标记与分隔行
+import { useState, type ReactNode } from 'react';
+import { Markdown } from './Markdown';
+import { TurnActions } from './TurnActions';
+import type {
+	ChatTurnAction,
+	ChatTurnActionId,
+	ChatUiAssistantMessage,
+	ChatUiAttachment,
+	ChatUiMessage,
+	ChatUiMessageRef,
+	ChatUiT,
+	ChatUiThinkingPart,
+	ChatUiToolGroupPart,
+	ChatUiToolStep,
+	ChatUiUserMessage,
+} from './types';
+
+/** 消息列表属性 */
+export interface MessageListProps {
+	/** 文案注入 */
+	t: ChatUiT;
+	/** 消息列表 */
+	messages: ChatUiMessage[];
+	/** 按消息计算可用动作 */
+	actionsFor?: (message: ChatUiMessage, index: number) => ChatTurnAction[];
+	/** 执行轮次动作 */
+	onTurnAction?: (action: ChatTurnActionId, ref: ChatUiMessageRef) => void;
+	/** 打开图片（点击用户附件） */
+	onOpenImage?: (attachment: ChatUiAttachment) => void;
+	/** 思考块自定义渲染器 */
+	renderThinking?: (part: ChatUiThinkingPart) => ReactNode;
+	/** 工具分组自定义渲染器 */
+	renderToolCard?: (group: ChatUiToolGroupPart) => ReactNode;
+	/** 空态标题 */
+	emptyTitle?: string;
+	/** 空态提示 */
+	emptyHint?: string;
+	/** 是否正在流式输出（展示等待点） */
+	streaming?: boolean;
+	/** 追加类名 */
+	className?: string;
+}
+
+/** 折叠箭头 */
+function Chevron({ open }: { open: boolean }): ReactNode {
+	return (
+		<svg
+			viewBox="0 0 16 16"
+			width="12"
+			height="12"
+			fill="none"
+			aria-hidden
+			className={`yuna-chat-chevron${open ? ' is-open' : ''}`}
+		>
+			<path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
+/** 工具步骤状态文案 */
+function stepStatusLabel(t: ChatUiT, step: ChatUiToolStep): string {
+	if (step.statusLabel) {
+		return step.statusLabel;
+	}
+	if (step.status === 'running') {
+		return t('chatUi.tool.running', '执行中');
+	}
+	if (step.status === 'done') {
+		return t('chatUi.tool.done', '完成');
+	}
+	if (step.status === 'error') {
+		return t('chatUi.tool.error', '失败');
+	}
+	return t('chatUi.tool.pending', '等待中');
+}
+
+/** 思考块：可折叠，默认展开 */
+function ThinkingBlock({ t, part }: { t: ChatUiT; part: ChatUiThinkingPart }): ReactNode {
+	const [open, setOpen] = useState(!part.defaultCollapsed);
+	const label = part.label ?? t('chatUi.thinking', '思考过程');
+	return (
+		<div className="ref-thought-block" data-state={open ? 'expanded' : 'collapsed'}>
+			<button type="button" className="ref-thought-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+				<span className="ref-thought-head-indicator" aria-hidden />
+				<span className="ref-thought-head-label">{label}</span>
+				<Chevron open={open} />
+			</button>
+			{open ? (
+				<div className="ref-thought-panel">
+					<Markdown content={part.content} className="ref-thought-md-root" />
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+/** 工具分组卡：可折叠，标题缺省展示「N 步」 */
+function ToolGroupCard({ t, group }: { t: ChatUiT; group: ChatUiToolGroupPart }): ReactNode {
+	const [open, setOpen] = useState(!group.defaultCollapsed);
+	const label = group.label ?? t('chatUi.tool.steps', `${group.steps.length} 步`);
+	return (
+		<div className="ref-tool-group" data-open={open}>
+			<button type="button" className="ref-tool-group-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+				<span className="ref-tool-group-title">{label}</span>
+				<Chevron open={open} />
+			</button>
+			{open ? (
+				<ul className="ref-tool-group-steps">
+					{group.steps.map((step) => (
+						<li key={step.id} className={`ref-tool-group-step is-${step.status}`}>
+							<span className="ref-tool-group-dot" aria-hidden />
+							<span className="ref-tool-group-step-title">{step.title}</span>
+							<span className="ref-tool-group-step-status">{stepStatusLabel(t, step)}</span>
+						</li>
+					))}
+				</ul>
+			) : null}
+		</div>
+	);
+}
+
+/** 用户附件条：缩略图或文件名，点击打开 */
+function UserAttachments({
+	attachments,
+	onOpenImage,
+}: {
+	attachments: ChatUiAttachment[];
+	onOpenImage?: (attachment: ChatUiAttachment) => void;
+}): ReactNode {
+	return (
+		<div className="ref-msg-user-media">
+			{attachments.map((attachment) => (
+				<button
+					key={attachment.id}
+					type="button"
+					className={`ref-msg-user-media-item is-${attachment.kind}`}
+					title={attachment.name}
+					aria-label={attachment.name}
+					onClick={() => onOpenImage?.(attachment)}
+				>
+					{attachment.thumbnailUrl ? (
+						<img className="ref-msg-user-media-thumb" src={attachment.thumbnailUrl} alt={attachment.name} />
+					) : (
+						<span className="ref-msg-user-media-file">{attachment.name}</span>
+					)}
+				</button>
+			))}
+		</div>
+	);
+}
+
+/** 用户消息视图：sticky 靠右气泡 + 附件条 + 轮次动作 */
+function UserMessageView({
+	message,
+	onOpenImage,
+	actions,
+}: {
+	message: ChatUiUserMessage;
+	onOpenImage?: (attachment: ChatUiAttachment) => void;
+	actions: ReactNode;
+}): ReactNode {
+	const hasAttachments = Array.isArray(message.attachments) && message.attachments.length > 0;
+	return (
+		<div className="ref-msg-sticky-user-wrap">
+			<div className="ref-msg-slot ref-msg-slot--user">
+				{hasAttachments ? <UserAttachments attachments={message.attachments ?? []} onOpenImage={onOpenImage} /> : null}
+				<button type="button" className={`ref-msg-user${message.editable ? ' is-editable' : ''}`}>
+					<span className="ref-msg-user-rich">
+						<span className="ref-msg-user-rich-text">{message.content}</span>
+					</span>
+				</button>
+				{actions}
+			</div>
+		</div>
+	);
+}
+
+/** 助手消息视图：按内容块渲染正文 / 思考 / 工具分组，并展示中止标记与动作 */
+function AssistantMessageView({
+	t,
+	message,
+	renderThinking,
+	renderToolCard,
+	actions,
+}: {
+	t: ChatUiT;
+	message: ChatUiAssistantMessage;
+	renderThinking?: (part: ChatUiThinkingPart) => ReactNode;
+	renderToolCard?: (group: ChatUiToolGroupPart) => ReactNode;
+	actions: ReactNode;
+}): ReactNode {
+	return (
+		<div className="ref-msg-slot ref-msg-slot--assistant">
+			<div className="ref-msg-assistant-body">
+				{message.parts.map((part, index) => {
+					if (part.kind === 'thinking') {
+						return (
+							<div key={part.id ?? `part-${index}`}>
+								{renderThinking ? renderThinking(part) : <ThinkingBlock t={t} part={part} />}
+							</div>
+						);
+					}
+					if (part.kind === 'tool-group') {
+						return (
+							<div key={part.id ?? `part-${index}`}>
+								{renderToolCard ? renderToolCard(part) : <ToolGroupCard t={t} group={part} />}
+							</div>
+						);
+					}
+					return <Markdown key={part.id ?? `part-${index}`} content={part.content} />;
+				})}
+			</div>
+			{message.stopped ? (
+				<div className={message.stopped === 'error' ? 'ref-msg-stopped is-error' : 'ref-msg-aborted-tag'}>
+					{message.statusLabel ??
+						(message.stopped === 'error'
+							? t('chatUi.stopped.error', '生成失败')
+							: t('chatUi.stopped.aborted', '已停止生成'))}
+				</div>
+			) : null}
+			{actions}
+		</div>
+	);
+}
+
+/** 分隔行视图 */
+function DividerRow({ label }: { label: string }): ReactNode {
+	return (
+		<div className="ref-side-conversation-divider" role="separator">
+			<span className="ref-side-conversation-divider-label">{label}</span>
+		</div>
+	);
+}
+
+/** 消息列表组件：纯展示，所有状态与动作由宿主注入 */
+export function MessageList({
+	t,
+	messages,
+	actionsFor,
+	onTurnAction,
+	onOpenImage,
+	renderThinking,
+	renderToolCard,
+	emptyTitle,
+	emptyHint,
+	streaming = false,
+	className,
+}: MessageListProps) {
+	const rootClass = `ref-side-conversation-panel-body yuna-chat-messages${className ? ` ${className}` : ''}`;
+	// 无可展示消息且非流式时展示空态卡
+	if (messages.length === 0 && !streaming) {
+		return (
+			<div className={rootClass} role="log" aria-live="polite">
+				<div className="ref-side-conversation-empty">
+					<p className="ref-side-conversation-empty-title">
+						{emptyTitle ?? t('chatUi.empty.title', '开始新的对话')}
+					</p>
+					<p className="ref-side-conversation-empty-hint">
+						{emptyHint ?? t('chatUi.empty.hint', '在下方输入内容，随时开始提问')}
+					</p>
+				</div>
+			</div>
+		);
+	}
+	return (
+		<div className={rootClass} role="log" aria-live="polite">
+			{messages.map((message, index) => {
+				if (message.kind === 'divider') {
+					return <DividerRow key={message.id ?? `divider-${index}`} label={message.label} />;
+				}
+				// 轮次动作：仅用户与助手消息可注入
+				const actions = actionsFor?.(message, index) ?? [];
+				const ref: ChatUiMessageRef = { index, id: message.id, role: message.kind };
+				// 动作节点：存在注入回调且动作非空时渲染
+				const actionsNode =
+					actions.length > 0 && onTurnAction ? (
+						<TurnActions
+							items={actions}
+							ariaLabel={t('chatUi.turnActions', '轮次操作')}
+							className={message.kind === 'assistant' ? 'ref-side-conversation-actions' : undefined}
+							onRun={(action) => onTurnAction(action, ref)}
+						/>
+					) : null;
+				const key = message.id ?? `${message.kind}-${index}`;
+				return message.kind === 'user' ? (
+					<UserMessageView key={key} message={message} onOpenImage={onOpenImage} actions={actionsNode} />
+				) : (
+					<AssistantMessageView
+						key={key}
+						t={t}
+						message={message}
+						renderThinking={renderThinking}
+						renderToolCard={renderToolCard}
+						actions={actionsNode}
+					/>
+				);
+			})}
+			{streaming ? (
+				<div className="ref-msg-slot ref-msg-slot--assistant yuna-chat-pending-row">
+					<span className="ref-bubble-pending" aria-hidden>
+						<span className="ref-bubble-pending-dot" />
+						<span className="ref-bubble-pending-dot" />
+						<span className="ref-bubble-pending-dot" />
+					</span>
+				</div>
+			) : null}
+		</div>
+	);
+}
