@@ -1973,7 +1973,16 @@ import {
   mergeProviderOptions,
 } from '../../core/serviceTierSettingsCore';
 import { buildInheritedServiceTierProviderOptions } from '../../core/serviceTierInheritCore';
-import { splitModelSpeedSelector, type ModelSpeed } from '../../core/serviceTierSpeedCore';
+import {
+  splitModelSpeedSelector,
+  supportedModelSpeeds,
+  type ModelSpeed,
+} from '../../core/serviceTierSpeedCore';
+import {
+  resolveModelSpeedFamily,
+  resolveProviderApiProtocol,
+  resolveProviderOauthKind,
+} from '../../../../../shared/ai/modelSpeedCapability';
 import { readServiceTierRuntimeSettings } from './serviceTierRuntimeSettings';
 // info 设置注册表：能力开关缺省值单一真源
 import { lookupSetting } from '../settings/settingsRegistryCore';
@@ -7189,10 +7198,24 @@ function readIdeMentionableModels(): ModelMentionCandidate[] {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
-  return (snapshot?.models?.entries ?? []).map((entry) => ({
-    id: entry.id,
-    ...(entry.displayName?.trim() ? { displayName: entry.displayName } : {}),
-  }));
+  const providers = snapshot?.models?.providers ?? [];
+  const providerById = new Map(providers.map((provider) => [provider.id, provider]));
+  return (snapshot?.models?.entries ?? []).map((entry) => {
+    const provider = providerById.get(entry.providerId);
+    // info 模型速度能力：族 → 可用速度（来源未知时缺省，按全允许处理）
+    const family = resolveModelSpeedFamily(
+      resolveProviderApiProtocol({
+        paradigm: provider?.paradigm,
+        oauthKind: provider ? resolveProviderOauthKind(provider) : undefined,
+      }),
+    );
+    const supportedSpeeds = family ? supportedModelSpeeds({ family }) : undefined;
+    return {
+      id: entry.id,
+      ...(entry.displayName?.trim() ? { displayName: entry.displayName } : {}),
+      ...(supportedSpeeds ? { supportedSpeeds } : {}),
+    };
+  });
 }
 
 /** 读取模型回退链设置（agent 域单链配置；归一化清洗，坏数据不进入判定链） */
