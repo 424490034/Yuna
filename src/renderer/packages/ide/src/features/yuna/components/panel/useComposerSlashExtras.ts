@@ -45,12 +45,20 @@ export function useComposerSlashExtras(
   const mcpAssets = useComposerMcpAssets(true);
   const { composerMode, onSelectMode } = params;
 
-  /** 客户端动作：设置页走窗口事件，计划模式走输入区回调 */
+  /** 客户端动作：设置页/后台任务走窗口事件，计划模式走输入区回调 */
   const runClientCommand = useCallback(
     (action: ComposerClientCommandAction) => {
       if (action.kind === 'open-settings') {
         window.dispatchEvent(
           new CustomEvent('yuna-shell:openSettings', { detail: { nav: action.nav } })
+        );
+        return;
+      }
+      if (action.kind === 'open-jobs') {
+        window.dispatchEvent(
+          new CustomEvent('yuna-shell:openAsyncJobs', {
+            detail: action.threadId ? { threadId: action.threadId } : {},
+          })
         );
         return;
       }

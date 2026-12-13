@@ -14,6 +14,8 @@ interface Props {
 	text: string;
 	/** 无障碍标签 */
 	ariaLabel?: string;
+	/** 是否实时跟随（增量追加新行时自动滚到底部） */
+	follow?: boolean;
 }
 
 /** 读取 CSS 主题变量（缺失时回退默认色） */
@@ -77,13 +79,16 @@ function pickFontSettings(settings: TerminalAppSettings) {
 }
 
 /** 后台任务输出只读终端：挂载 xterm、跟随主题与设置、增量写入输出 */
-export function AsyncJobOutputTerminal({ text, ariaLabel }: Props) {
+export function AsyncJobOutputTerminal({ text, ariaLabel, follow = true }: Props) {
 	/** xterm 挂载容器 */
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	/** xterm 实例 */
 	const termRef = useRef<XTerm | null>(null);
 	/** 已写入的上一份文本（用于增量追加） */
 	const writtenRef = useRef('');
+	/** 实时跟随开关的最新值（供写入回调读取，避免重复订阅） */
+	const followRef = useRef(follow);
+	followRef.current = follow;
 
 	// 挂载：创建只读 xterm、适配容器尺寸、跟随全局配色变化
 	useLayoutEffect(() => {
@@ -145,13 +150,29 @@ export function AsyncJobOutputTerminal({ text, ariaLabel }: Props) {
 		}
 		const previous = writtenRef.current;
 		if (previous.length > 0 && text.startsWith(previous)) {
-			term.write(text.slice(previous.length));
+			// 增量追加：跟随开启时滚到底部，否则保持用户当前位置
+			term.write(text.slice(previous.length), () => {
+				if (followRef.current) {
+					term.scrollToBottom();
+				}
+			});
 		} else {
 			term.reset();
-			term.write(text, () => term.scrollToBottom());
+			term.write(text, () => {
+				if (followRef.current) {
+					term.scrollToBottom();
+				}
+			});
 		}
 		writtenRef.current = text;
 	}, [text]);
+
+	// 重新打开跟随时立即滚到底部（用户切回实时跟随）
+	useEffect(() => {
+		if (follow) {
+			termRef.current?.scrollToBottom();
+		}
+	}, [follow]);
 
 	return (
 		<div

@@ -33822,6 +33822,28 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-size: 11px;
 }
 
+/* 各模型份额行：进度条 + 百分比文本 */
+.ref-settings-usage-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 120px;
+}
+
+.ref-settings-usage-share-bar {
+  width: 80px;
+  height: 6px;
+  border: none;
+  border-radius: var(--void-pill);
+  accent-color: var(--void-accent);
+}
+
+.ref-settings-usage-share-text {
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .ref-settings-usage-chart-tooltip {
   padding: 10px 12px;
   background: var(--ref-usage-tooltip-bg);
@@ -44227,6 +44249,80 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-size: var(--void-font-size-sm);
 }
 
+/* 实时跟随开关行：与任务列表同宽，小按钮靠左 */
+.ref-async-jobs-followbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 6px;
+}
+
+.ref-async-job-follow {
+  padding: 2px 8px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-pill);
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+  cursor: pointer;
+}
+
+.ref-async-job-follow.is-active {
+  border-color: color-mix(in srgb, var(--void-accent) 55%, var(--void-border-soft));
+  background: var(--void-accent-soft);
+  color: var(--void-accent);
+}
+
+.ref-async-job-follow:hover {
+  color: var(--void-fg-0);
+}
+
+/* 任务行右键菜单：绝对定位于行右上，沿用卡片视觉 */
+.ref-async-job-row {
+  position: relative;
+}
+
+.ref-async-job-ctxmenu {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 96px;
+  padding: 4px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-1);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--void-bg-0) 55%, transparent);
+}
+
+.ref-async-job-ctxmenu-item {
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-async-job-ctxmenu-item:hover:not(:disabled) {
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+.ref-async-job-ctxmenu-item:disabled {
+  color: var(--void-fg-3);
+  cursor: default;
+}
+
+.ref-async-job-ctxmenu-item--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--void-status-danger) 16%, transparent);
+  color: var(--void-status-danger-text);
+}
+
 /* 子代理结构化结果卡片 */
 .ref-agent-structured-result {
   display: flex;
@@ -50117,4 +50213,28 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* 工具步一行摘要：位于用量行上方，引用 yuna 主题令牌 */
+.ref-agent-step-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 16px 0;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-agent-step-summary-marker {
+  flex: none;
+  color: var(--void-accent);
+}
+
+.ref-agent-step-summary-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

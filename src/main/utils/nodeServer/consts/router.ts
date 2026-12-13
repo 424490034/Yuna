@@ -1469,6 +1469,8 @@ export enum NodeIPCServerUrl {
   IdeServiceRpc = '/ide/service/rpc',
   // info IDE 后台任务 RPC（快照列举/取消）
   IdeAsyncJobRpc = '/ide/async-job/rpc',
+  // info IDE 工具步一行摘要 RPC
+  IdeStepSummaryRpc = '/ide/step-summary/rpc',
   // info IDE 七期运行时 RPC（eval/webkit/专业工具/下载/启动/OVNFS/预测/小模型/聚光）
   IdePhase7RuntimeRpc = '/ide/phase7-runtime/rpc',
   // info IDE 可观测性 RPC（审批记录回放 / 用量账本范围统计）

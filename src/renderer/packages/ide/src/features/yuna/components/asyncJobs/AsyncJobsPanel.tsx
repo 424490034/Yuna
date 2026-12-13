@@ -1,6 +1,6 @@
 /** AsyncJobsPanel — 后台任务面板：运行中/最近结算、输出尾、小组件与取消。 */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { IconCloseSmall } from '../common/icons';
 import { useI18n } from '../../i18n/I18nContext';
 import type { TFunction } from '../../i18n';
@@ -67,12 +67,17 @@ function formatClock(value: number | undefined): string {
 /** 后台任务面板 */
 export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanelProps) {
   const { t } = useI18n();
+  /** 是否实时跟随运行中任务（缩短轮询并让终端滚到底部） */
+  const [followLive, setFollowLive] = useState(true);
   const { jobs, loading, error, notice, busyJobId, refresh, cancel } = useAsyncJobs(
     true,
     threadId,
+    followLive,
   );
   /** 展开输出尾的任务 id 集合 */
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set());
+  /** 右键菜单打开的任务 id（空表示关闭） */
+  const [ctxMenuJobId, setCtxMenuJobId] = useState<string | null>(null);
   /** 任务行节点索引：定位指定任务时滚动到对应行 */
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   /** 任务列表容器（定位时只在当前列表内查找） */
@@ -120,6 +125,40 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
     });
   }, []);
 
+  /** 切换实时跟随 */
+  const toggleFollowLive = useCallback(() => {
+    setFollowLive((prev) => !prev);
+  }, []);
+
+  /** 打开任务行右键菜单 */
+  const openContextMenu = useCallback((jobId: string, event: ReactMouseEvent) => {
+    event.preventDefault();
+    setCtxMenuJobId(jobId);
+  }, []);
+
+  /** 关闭任务行右键菜单 */
+  const closeContextMenu = useCallback(() => {
+    setCtxMenuJobId(null);
+  }, []);
+
+  // info 右键菜单打开时：点击别处或按 Esc 关闭
+  useEffect(() => {
+    if (!ctxMenuJobId) {
+      return;
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeContextMenu();
+      }
+    };
+    window.addEventListener('mousedown', closeContextMenu);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', closeContextMenu);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxMenuJobId, closeContextMenu]);
+
   /** 刷新按钮 */
   const handleRefresh = useCallback(() => {
     void refresh(true);
@@ -145,6 +184,7 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
             className={`ref-async-job-row${job.id === focusJobId ? ' is-focused' : ''}`}
             data-job-id={job.id}
             data-status={job.status}
+            onContextMenu={(event) => openContextMenu(job.id, event)}
           >
             <div className="ref-async-job-row-head">
               <span className="ref-async-job-head-main">
@@ -171,7 +211,7 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
                 stepKind={job.stepKind}
               />
             ) : null}
-            <AsyncJobWidgetList inputs={job.widgetInputs} />
+            <AsyncJobWidgetList inputs={job.widgetInputs} follow={followLive} />
             <div className="ref-async-job-actions">
               <button
                 type="button"
@@ -195,10 +235,58 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
             {expanded && job.truncated ? (
               <div className="ref-async-job-truncated">{t('agent.asyncJobs.truncated')}</div>
             ) : null}
+            {ctxMenuJobId === job.id ? (
+              <div
+                className="ref-async-job-ctxmenu"
+                role="menu"
+                aria-label={t('agent.asyncJobs.ctxMenuAria')}
+                onMouseDown={(event) => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ref-async-job-ctxmenu-item"
+                  onClick={() => {
+                    closeContextMenu();
+                    if (!expanded) {
+                      toggleExpanded(job.id);
+                    }
+                  }}
+                >
+                  {t('agent.asyncJobs.menuDetails')}
+                </button>
+                {job.status === 'running' ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ref-async-job-ctxmenu-item ref-async-job-ctxmenu-item--danger"
+                    disabled={busy}
+                    onClick={() => {
+                      closeContextMenu();
+                      void cancel(job.id);
+                    }}
+                  >
+                    {t('agent.asyncJobs.menuCancel')}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         );
       }),
-    [jobs, expandedIds, busyJobId, t, toggleExpanded, cancel, focusJobId],
+    [
+      jobs,
+      expandedIds,
+      busyJobId,
+      t,
+      toggleExpanded,
+      cancel,
+      focusJobId,
+      ctxMenuJobId,
+      closeContextMenu,
+      openContextMenu,
+      followLive,
+    ],
   );
 
   return (
@@ -226,6 +314,17 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
             </button>
           ) : null}
         </div>
+      </div>
+      <div className="ref-async-jobs-followbar">
+        <button
+          type="button"
+          className={`ref-async-job-follow${followLive ? ' is-active' : ''}`}
+          aria-pressed={followLive}
+          title={t('agent.asyncJobs.followLiveHint')}
+          onClick={toggleFollowLive}
+        >
+          {followLive ? t('agent.asyncJobs.followLiveOn') : t('agent.asyncJobs.followLiveOff')}
+        </button>
       </div>
       {notice ? (
         <div className="ref-async-jobs-notice" role="status">

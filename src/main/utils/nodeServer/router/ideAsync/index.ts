@@ -13,6 +13,7 @@ import ideWorkspaceRpc from '../../server/ideAsync/workspaceRpc'
 import ideGitRpc from '../../server/ideAsync/gitRpc'
 import ideServiceRpc from '../../server/ideAsync/serviceRpc'
 import ideAsyncJobRpc from '../../server/ideAsync/asyncJobRpc'
+import ideStepSummaryRpc from '../../server/ideAsync/stepSummaryRpc'
 import ideGoalStateRpc from '../../server/ideAsync/goalStateRpc'
 // info 代理运行时观测（账户池配额 / worker 池统计）
 import ideAgentRuntimeRpc from '../../server/ideAsync/agentRuntimeRpc'
@@ -83,6 +84,7 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeGitRpc]: ideGitRpc,
   [NodeIPCServerUrl.IdeServiceRpc]: ideServiceRpc,
   [NodeIPCServerUrl.IdeAsyncJobRpc]: ideAsyncJobRpc,
+  [NodeIPCServerUrl.IdeStepSummaryRpc]: ideStepSummaryRpc,
   // info 七期运行时统一 RPC
   ...phase7RuntimeRoute,
   // info 可观测性统一 RPC

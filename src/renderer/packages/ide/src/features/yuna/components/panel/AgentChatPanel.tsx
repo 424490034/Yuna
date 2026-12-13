@@ -43,6 +43,7 @@ import { AgentChatAcpElicitationCard } from './AgentChatAcpElicitationCard';
 import { AgentChatAcpStatusCard } from './AgentChatAcpStatusCard';
 import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
+import { AgentChatStepSummary } from './AgentChatStepSummary';
 // info 只读会话信息入口（身份 / 上下文计量 / 消息与费用统计）
 import { SessionInfoPanel, type SessionInfoData } from './SessionInfoPanel';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
@@ -3984,6 +3985,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					isLeaving={bottomTodoLeaving}
 				/>
 			) : null}
+			{/* info 最近一步工具的一行摘要（位于用量行上方，小模型生成，失败静默） */}
+			<AgentChatStepSummary />
 			{/* info 编码 CLI ACP 上下文用量条（T22：内部订阅 store，缺数据整块隐藏） */}
 			<AgentChatUsageBar />
 			{/* info 官方 conversation.input.activity 槽（第四轮 P1）：输入框上方活动状态插件扩展面（list） */}

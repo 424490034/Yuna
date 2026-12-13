@@ -803,6 +803,12 @@ import {
   type ThreadCompactionReuseState,
 } from './nativeCompaction/compactionReusePersistCore';
 import { splitCompactionPrefix } from './nativeCompaction/anthropicCompactionPrefixCore';
+// info 工具步一行摘要：提示词与预算常量（清洗在路由侧复用）
+import {
+  STEP_SUMMARY_SYSTEM_PROMPT,
+  STEP_SUMMARY_MAX_OUTPUT_TOKENS,
+  STEP_SUMMARY_TIMEOUT_MS,
+} from '../tiny/stepSummaryCore';
 // info 压缩前缀装配：system/tools 与常规轮线上形状同源（压缩请求不自行补字段或重排）
 import {
   buildCompactionPrefixContext,
@@ -5862,6 +5868,33 @@ export async function generateIdeSideSummaryText(input: IdeSideSummaryInput): Pr
     abortSignal: AbortSignal.timeout(SIDE_SUMMARY_TIMEOUT_MS),
   });
   return res.text.trim().slice(0, 500);
+}
+
+/**
+ * 生成工具步一行摘要：辅助摘要角色模型优先，未配置回退全局默认解析链。
+ * 失败/超时抛错，由路由返回失败，渲染层静默保底（不阻塞主流）。
+ * @param digest 工具步记录（助手发言 + 工具调用与结果）
+ * @returns 清洗后的一行摘要正文
+ */
+export async function generateStepSummaryCaption(digest: string): Promise<string> {
+  // info 暂停期间不发起摘要调用
+  await waitBeforeModelCall({});
+  // info 辅助摘要角色优先（复用设置页 roleModels.summary/title 链）
+  const resolution = resolveIdeModelRuntimeConfig(
+    resolveIdeAuxiliaryModelId('summary') ?? resolveIdeAuxiliaryModelId('title'),
+  );
+  if (!resolution.ok) {
+    throw new Error('aux-model-unavailable');
+  }
+  const res = await generateText({
+    model: createLanguageModel(resolution.config),
+    prompt: `${STEP_SUMMARY_SYSTEM_PROMPT}\n\n${digest}`,
+    maxOutputTokens: STEP_SUMMARY_MAX_OUTPUT_TOKENS,
+    // info 摘要确定性输出（temp 0，与其它摘要同口径）
+    temperature: 0,
+    abortSignal: AbortSignal.timeout(STEP_SUMMARY_TIMEOUT_MS),
+  });
+  return res.text;
 }
 
 /** 轮次上下文块总大小上限（技能正文 80k；单条规则文件 120k） */

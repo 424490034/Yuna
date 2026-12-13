@@ -4576,6 +4576,18 @@ function AppMainWorkspaceInner() {
     };
   }, [openSettingsPage]);
 
+  /** 订阅打开后台任务抽屉事件（composer `/jobs` 等内嵌入口发起） */
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ threadId?: string }>).detail;
+      openAsyncJobsDrawer(null, detail?.threadId ?? null);
+    };
+    window.addEventListener('yuna-shell:openAsyncJobs', handler);
+    return () => {
+      window.removeEventListener('yuna-shell:openAsyncJobs', handler);
+    };
+  }, [openAsyncJobsDrawer]);
+
   /** 订阅截屏分析派发：创建会话并自动发送分析提示词 */
   useEffect(() => {
     const unsub = window.yunaShell?.subscribeCaptureAnalysisDispatch?.(
