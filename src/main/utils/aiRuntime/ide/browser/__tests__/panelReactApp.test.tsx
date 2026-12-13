@@ -322,4 +322,19 @@ describe('侧栏 React 面板接线', () => {
       expect(chrome.requests().some((body) => body.op === 'open' && body.resume === 't9')).toBe(true),
     );
   });
+
+  it('点击缩略图打开并关闭图片预览', async () => {
+    installChrome();
+    const { container } = render(<App />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([1])], 'a.png', { type: 'image/png' })] },
+    });
+    const thumb = await screen.findByAltText('待发送图片 1');
+    fireEvent.click(thumb);
+    const dialog = await screen.findByRole('dialog', { name: '图片预览' });
+    expect(dialog).toBeTruthy();
+    fireEvent.click(dialog);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '图片预览' })).toBeNull());
+  });
 });

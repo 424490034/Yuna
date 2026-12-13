@@ -40,6 +40,8 @@ export function App() {
   const [pendingUploads, setPendingUploads] = useState<CapturedImage[]>([]);
   /** 截图进行中 */
   const [capturing, setCapturing] = useState(false);
+  /** 图片预览地址（lightbox） */
+  const [lightboxSrc, setLightboxSrc] = useState('');
   /** 教学录制步骤 */
   const [teachSteps, setTeachSteps] = useState<TeachStep[]>([]);
   /** 是否录制中 */
@@ -555,6 +557,7 @@ export function App() {
               className="relay-capture-thumb"
               src={`data:${pendingImage.mimeType};base64,${pendingImage.data}`}
               alt="待发送截图"
+              onClick={() => setLightboxSrc(`data:${pendingImage.mimeType};base64,${pendingImage.data}`)}
             />
             <button type="button" className="relay-button" onClick={() => setPendingImage(null)}>
               移除截图
@@ -569,6 +572,7 @@ export function App() {
                   className="relay-capture-thumb"
                   src={`data:${upload.mimeType};base64,${upload.data}`}
                   alt={`待发送图片 ${index + 1}`}
+                  onClick={() => setLightboxSrc(`data:${upload.mimeType};base64,${upload.data}`)}
                 />
                 <button
                   type="button"
@@ -703,6 +707,20 @@ export function App() {
         ) : null}
         {tutorial ? <pre className="relay-tutorial">{tutorial}</pre> : null}
       </section>
+      {lightboxSrc ? (
+        <div
+          className="relay-lightbox"
+          role="dialog"
+          aria-label="图片预览"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setLightboxSrc('');
+            }
+          }}
+        >
+          <img className="relay-lightbox-img" src={lightboxSrc} alt="图片预览" />
+        </div>
+      ) : null}
     </main>
   );
 }
