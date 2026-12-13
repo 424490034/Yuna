@@ -53,3 +53,43 @@
   border-radius: var(--relay-radius);
   border: 1px solid var(--relay-border);
 }
+
+.relay-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.relay-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.relay-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--relay-radius);
+  background: var(--relay-bg-soft);
+  border: 1px solid var(--relay-border);
+  font-size: 12px;
+  color: var(--relay-fg-muted);
+}
+
+.relay-chip-remove {
+  border: none;
+  background: transparent;
+  color: var(--relay-fg-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0;
+}
+
+.relay-input {
+  width: 100%;
+  margin-bottom: 6px;
+}

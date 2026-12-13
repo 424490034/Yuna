@@ -9,6 +9,7 @@ import type {
   PanelModel,
 } from './types';
 import { WorkerPort } from './port';
+import { composePrompt, filterModels, tabContextTag, type TabChip } from './composer';
 
 /** 建立会话等待超时（毫秒） */
 const SESSION_TIMEOUT_MS = 15000;
@@ -27,6 +28,10 @@ export function App() {
   const [models, setModels] = useState<PanelModel[]>([]);
   /** 选中的模型键（空串表示会话默认） */
   const [modelKey, setModelKey] = useState('');
+  /** 模型搜索词 */
+  const [modelQuery, setModelQuery] = useState('');
+  /** 标签上下文 chips */
+  const [chips, setChips] = useState<TabChip[]>([]);
   /** 暂存截图（随下条消息发送） */
   const [pendingImage, setPendingImage] = useState<CapturedImage | null>(null);
   /** 截图进行中 */
@@ -170,13 +175,15 @@ export function App() {
     setError('');
     setWorking(true);
     setDraft('');
+    const tags = chips.map((chip) => tabContextTag(chip)).filter((tag) => tag.length > 0);
+    const sendText = composePrompt(tags, text);
     setMessages((prev) => [...prev, { id: nextId('u'), role: 'user', text }]);
     try {
       const sessionKey = await ensureSession();
       await port.request({
         op: 'send',
         sessionKey,
-        text,
+        text: sendText,
         ...(modelKey ? { model: modelKey } : {}),
         ...(pendingImage ? { images: [pendingImage] } : {}),
       });
@@ -186,7 +193,7 @@ export function App() {
       setWorking(false);
       setError(sendError instanceof Error ? sendError.message : String(sendError));
     }
-  }, [draft, working, ensureSession, modelKey, pendingImage, nextId]);
+  }, [draft, working, ensureSession, modelKey, pendingImage, chips, nextId]);
 
   /** 截取当前标签并暂存 */
   const capture = useCallback(async () => {
@@ -221,6 +228,53 @@ export function App() {
     }
   }, []);
 
+  /** 添加当前标签为上下文 */
+  const addTab = useCallback(async () => {
+    const port = portRef.current;
+    if (!port) {
+      setError('后台服务未连接');
+      return;
+    }
+    try {
+      const windowId = await port.currentWindowId();
+      const tab = (await port.request({ op: 'activeTab', windowId })) as ActiveTabInfo | null;
+      if (!tab || typeof tab.tabId !== 'number') {
+        setError('当前窗口没有活动标签');
+        return;
+      }
+      const chip: TabChip = {
+        target: `yuna-tab-${tab.tabId}`,
+        url: tab.url,
+        title: tab.title,
+        viewport: null,
+      };
+      setChips((prev) => [...prev, chip]);
+      setError('');
+    } catch (tabError) {
+      setError(tabError instanceof Error ? tabError.message : String(tabError));
+    }
+  }, []);
+
+  /** 移除一个标签 chip */
+  const removeChip = useCallback((target: string) => {
+    setChips((prev) => prev.filter((chip) => chip.target !== target));
+  }, []);
+
+  /** 新建会话（重置记录并开新线程） */
+  const newConversation = useCallback(() => {
+    sessionKeyRef.current = '';
+    setMessages([]);
+    setPendingImage(null);
+    setError('');
+    setWorking(false);
+    const port = portRef.current;
+    if (port) {
+      port.request({ op: 'open', title: '浏览器对话' }).catch((openError: unknown) => {
+        setError(openError instanceof Error ? openError.message : String(openError));
+      });
+    }
+  }, []);
+
   /** 停止当前回合 */
   const cancel = useCallback(() => {
     const port = portRef.current;
@@ -240,7 +294,12 @@ export function App() {
           <h1 className="relay-title">Yuna 侧栏</h1>
           <p className="relay-subtitle">{workspace ? `工作区：${workspace}` : '浏览器当前页面随手记'}</p>
         </div>
-        <span className={connected ? 'relay-dot is-on' : 'relay-dot'} aria-hidden="true" />
+        <div className="relay-header-right">
+          <button type="button" className="relay-button" onClick={newConversation}>
+            新对话
+          </button>
+          <span className={connected ? 'relay-dot is-on' : 'relay-dot'} aria-hidden="true" />
+        </div>
       </header>
       {error ? <p className="relay-status relay-status-error">{error}</p> : null}
       <section className="relay-card relay-transcript-card" aria-label="对话记录">
@@ -255,6 +314,23 @@ export function App() {
         </ol>
       </section>
       <section className="relay-card">
+        {chips.length > 0 ? (
+          <div className="relay-chips">
+            {chips.map((chip) => (
+              <span key={chip.target} className="relay-chip">
+                {chip.title || chip.url || chip.target}
+                <button
+                  type="button"
+                  className="relay-chip-remove"
+                  aria-label={`移除标签 ${chip.target}`}
+                  onClick={() => removeChip(chip.target)}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
         {pendingImage ? (
           <div className="relay-capture-chip">
             <img
@@ -275,6 +351,15 @@ export function App() {
           aria-label="消息输入"
         />
         <div className="relay-actions">
+          <input
+            className="relay-input"
+            type="search"
+            aria-label="搜索模型"
+            placeholder="搜索模型"
+            value={modelQuery}
+            onChange={(event) => setModelQuery(event.target.value)}
+            disabled={working}
+          />
           <select
             className="relay-select"
             aria-label="选择模型"
@@ -283,12 +368,15 @@ export function App() {
             disabled={working}
           >
             <option value="">默认模型</option>
-            {models.map((model) => (
+            {filterModels(models, modelQuery).map((model) => (
               <option key={model.key} value={model.key}>
                 {model.name}
               </option>
             ))}
           </select>
+          <button type="button" className="relay-button" onClick={() => void addTab()} disabled={working}>
+            添加当前标签
+          </button>
           <button
             type="button"
             className="relay-button"

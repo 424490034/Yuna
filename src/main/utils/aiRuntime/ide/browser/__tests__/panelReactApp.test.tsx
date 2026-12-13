@@ -154,4 +154,56 @@ describe('侧栏 React 面板接线', () => {
       expect(images?.[0]?.data).toBe('ZZ');
     });
   });
+
+  it('添加当前标签后发送拼接 chrome-tab 上下文', async () => {
+    const chrome = installChrome((body) => {
+      if (body.op === 'activeTab') {
+        return { tabId: 9, url: 'https://x', title: 'X' };
+      }
+      return undefined;
+    });
+    render(<App />);
+    fireEvent.click(screen.getByText('添加当前标签'));
+    await waitFor(() => expect(screen.getByLabelText('移除标签 yuna-tab-9')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '你好' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
+    await waitFor(() => {
+      const send = chrome.requests().find((body) => body.op === 'send');
+      expect(String(send?.text)).toContain('chrome-tab');
+      expect(String(send?.text)).toContain('yuna-tab-9');
+      expect(String(send?.text)).toContain('你好');
+    });
+  });
+
+  it('模型搜索过滤候选', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    chrome.emit({
+      op: 'models',
+      models: [
+        { id: 'm1', provider: 'p', name: 'Alpha', key: 'p/m1' },
+        { id: 'm2', provider: 'q', name: 'Beta', key: 'q/m2' },
+      ],
+    });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Alpha' })).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'beta' } });
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Alpha' })).toBeNull());
+    expect(screen.getByRole('option', { name: 'Beta' })).toBeTruthy();
+  });
+
+  it('新对话开新线程并清空记录', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'hi' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
+    fireEvent.click(screen.getByText('新对话'));
+    await waitFor(() =>
+      expect(chrome.requests().filter((body) => body.op === 'open').length).toBe(2),
+    );
+    await waitFor(() => expect(screen.queryByText('hi')).toBeNull());
+  });
 });
