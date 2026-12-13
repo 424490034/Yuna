@@ -25,6 +25,13 @@ class FakeService {
 	unchanged: string[] = [];
 	/** 失败服务器 */
 	failed: string[] = [];
+	/** 索引进度描述（缺省无进度） */
+	indexing?: string;
+
+	/** 取索引进度描述 */
+	describeDocumentProgress(): string | undefined {
+		return this.indexing;
+	}
 
 	/** 记录并返回是否被接管 */
 	private record(op: string, absRoot: string, filePath: string): boolean {
@@ -186,6 +193,14 @@ describe('runGenericLspAction 查询换算', () => {
 		expect(resp.contents).toBe('hi');
 	});
 
+	it('查询命中仍在索引的服务器时回传索引进度', async () => {
+		const service = new FakeService();
+		service.indexing = 'indexing (50%)';
+		service.queryResult = { contents: { kind: 'markdown', value: 'hi' } };
+		const resp = await run({ op: 'hover', relPath: 'a.py' }, service);
+		expect(resp.indexing).toBe('indexing (50%)');
+	});
+
 	it('definition 返回位置集合（区间 1 起始）', async () => {
 		const service = new FakeService();
 		service.queryResult = [
@@ -270,6 +285,13 @@ describe('runGenericLspAction 诊断', () => {
 		service.failed = ['c'];
 		const resp = await run({ op: 'diagnostics', relPath: 'a.py' }, service);
 		expect(resp).toMatchObject({ ok: true, unreported: ['a'], unchanged: ['b'], failed: ['c'] });
+	});
+
+	it('服务器仍在索引时回传索引进度', async () => {
+		const service = new FakeService();
+		service.indexing = 'importing Gradle project (45%)';
+		const resp = await run({ op: 'diagnostics', relPath: 'a.py' }, service);
+		expect(resp).toMatchObject({ ok: true, indexing: 'importing Gradle project (45%)' });
 	});
 });
 

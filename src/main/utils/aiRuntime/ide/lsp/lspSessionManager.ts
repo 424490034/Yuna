@@ -246,6 +246,15 @@ export class LspSessionManager {
 		this.documents.markUsed(uri);
 		return requestPrimaryForDocument({ pool: this.pool, route: routesForUri(this.pool.getServers(), uri)[0], type, params, timeoutMs });
 	}
+
+	/** 文档主服务器的索引进度描述；无归属或会话未启动返回 undefined */
+	describeDocumentProgress(uri: string): string | undefined {
+		const route = routesForUri(this.pool.getServers(), uri)[0];
+		if (!route) {
+			return undefined;
+		}
+		return this.pool.getSession(route.serverId)?.describeActiveProgress?.();
+	}
 	/** 向文档全部归属会话分发请求（失败隔离；可选会话过滤） */
 	async requestEachForDocument<P>(uri: string, options: LspRequestEachOptions<P>): Promise<LspSessionRequestOutcome[]> {
 		return requestEachForDocument({ pool: this.pool, routes: routesForUri(this.pool.getServers(), uri), options });

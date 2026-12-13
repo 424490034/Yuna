@@ -56,6 +56,8 @@ export interface LspSessionHandle {
 	notifyWatchedFiles?: (changes: FileEvent[]) => Promise<void>;
 	/** 等待首个 didOpen 触发的项目加载完成（静默/进度窗口兜底） */
 	waitForProjectLoaded?: () => Promise<void>;
+	/** 仍在进行的索引进度描述（如 importing Gradle project (45%)）；无进度返回 undefined */
+	describeActiveProgress?: () => string | undefined;
 }
 
 /** 会话构造器：由调用方桥接真实客户端与握手参数 */

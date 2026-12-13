@@ -196,6 +196,15 @@ export class LspLanguageService {
 		return executeLspQuery(manager, input);
 	}
 
+	/** 文档仍在进行的索引进度描述；工作区未初始化或会话未启动返回 undefined */
+	describeDocumentProgress(workspaceRoot: string, filePath: string): string | undefined {
+		const manager = this.entries.get(workspaceRoot)?.manager;
+		if (!manager) {
+			return undefined;
+		}
+		return manager.describeDocumentProgress(fileUriOf(filePath));
+	}
+
 	/** 执行服务器命令（代码操作等以 command 形式返回时使用） */
 	async executeCommand(
 		workspaceRoot: string,

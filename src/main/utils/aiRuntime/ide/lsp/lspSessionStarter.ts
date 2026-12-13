@@ -130,6 +130,7 @@ export function createLspSessionStarter(options: LspSessionStarterOptions = {}):
 			onUnregistration: (listener) => client.onUnregistration(listener),
 			notifyWatchedFiles: (changes) => client.notifyWatchedFiles(changes),
 			waitForProjectLoaded: () => client.waitForProjectLoaded(),
+			describeActiveProgress: () => client.activeProgress,
 		};
 	};
 }
