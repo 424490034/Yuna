@@ -111,6 +111,25 @@
             context.postPanel(request);
           }
           return null;
+        case 'panelData': {
+          // info 侧栏设置/快捷指令/建议词的读写，仅允许已知键，写入后由 storage.onChanged 触发定时重算
+          var allowed = [
+            root.YunaRelay.protocol.PANEL_STORAGE.settings,
+            root.YunaRelay.protocol.PANEL_STORAGE.shortcuts,
+            root.YunaRelay.protocol.PANEL_STORAGE.suggestions,
+          ];
+          if (allowed.indexOf(request.key) < 0) {
+            throw new Error('不支持的存储键: ' + String(request.key));
+          }
+          if (request.action === 'set') {
+            var patch = {};
+            patch[request.key] = request.value;
+            await chrome.storage.local.set(patch);
+            return null;
+          }
+          var stored = await chrome.storage.local.get(request.key);
+          return stored[request.key] === undefined ? null : stored[request.key];
+        }
         case 'reload':
           chrome.runtime.reload();
           return null;

@@ -34,6 +34,10 @@
     state: 'yuna.panel.state',
     models: 'yuna.panel.models',
     teachSteps: 'yuna.panel.teachSteps',
+    settings: 'yuna.panel.settings',
+    suggestions: 'yuna.panel.suggestions',
+    // info 快捷指令键需与 worker/schedules.js 的 SHORTCUTS_KEY 保持一致，后台据此调度
+    shortcuts: 'yuna.shortcuts',
   };
 
   /** 判断是否为普通对象 */
