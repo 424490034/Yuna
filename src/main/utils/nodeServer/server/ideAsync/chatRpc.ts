@@ -7663,6 +7663,11 @@ function dispatchTurn(
     ...(headlessPolicy?.systemPromptOverride
       ? { systemPromptOverride: headlessPolicy.systemPromptOverride }
       : {}),
+    // info 无头输出结构约束透传：轮首注入 schema 约束并对最终 yield 做 JSON 校验与提醒重跑
+    ...(headlessPolicy?.outputSchema
+      ? { outputSchema: headlessPolicy.outputSchema }
+      : {}),
+    ...(headlessPolicy?.schemaMode ? { schemaMode: headlessPolicy.schemaMode } : {}),
     // info 渠道专属工具集透传，仅本轮无头执行注入
     ...(headlessPolicy?.channelTools
       ? { channelTools: headlessPolicy.channelTools }
