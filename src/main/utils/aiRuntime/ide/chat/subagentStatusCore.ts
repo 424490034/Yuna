@@ -9,6 +9,48 @@
 /** 子代理完成状态（轻量三态） */
 export type SubagentResultStatus = 'done' | 'partial' | 'blocked';
 
+/** 子代理自动重试进行态（运行行展示数据源） */
+export interface SubagentRetryState {
+  /** 当前第几次重试（1 起） */
+  attempt: number;
+  /** 重试上限 */
+  maxAttempts: number;
+  /** 本次重试恢复截止时刻（epoch 毫秒） */
+  until: number;
+  /** 触发重试的错误摘要（单行，可选） */
+  errorMessage?: string;
+}
+
+/** 重试错误摘要最大展示宽度 */
+const RETRY_ERROR_MAX_WIDTH = 80;
+
+/**
+ * 归一重试错误摘要：单行化并截断，供运行行展示。
+ * @param text 原始错误文本
+ * @returns 单行摘要
+ */
+export function summarizeRetryError(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').slice(0, RETRY_ERROR_MAX_WIDTH);
+}
+
+/**
+ * 生成运行行重试文案：等待期显示剩余秒数，到期显示重试进行中。
+ * @param retry 重试状态
+ * @param now 当前时刻（测试注入）
+ */
+export function formatSubagentRetryText(
+  retry: SubagentRetryState,
+  now = Date.now(),
+): string {
+  const remainingSeconds = Math.max(0, Math.ceil((retry.until - now) / 1000));
+  const head =
+    remainingSeconds > 0
+      ? `重试 ${retry.attempt}/${retry.maxAttempts}（${remainingSeconds} 秒后）`
+      : `重试 ${retry.attempt}/${retry.maxAttempts} 中`;
+  const detail = retry.errorMessage ? summarizeRetryError(retry.errorMessage) : '';
+  return detail ? `${head}：${detail}` : head;
+}
+
 /** 回传主线程的字符硬上限（与子任务输出上限同量级；无 artifact 指针时的兜底） */
 export const SUBAGENT_RESULT_MAX_CHARS = 500_000;
 

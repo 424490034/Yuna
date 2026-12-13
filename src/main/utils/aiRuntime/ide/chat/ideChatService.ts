@@ -1744,8 +1744,10 @@ import {
 import {
   ensureSubagentStatus,
   formatSubagentResultForModel,
+  formatSubagentRetryText,
   stripSubagentProgressNoise,
   SUBAGENT_STATUS_INSTRUCTION,
+  summarizeRetryError,
 } from './subagentStatusCore';
 import {
   formatSubagentWaitStatusLine,
@@ -2220,6 +2222,8 @@ export function listSubAgentTaskJobViews(threadId: string): IdeSubAgentJobView[]
           : {}),
         startTime: task.createdAt,
         ...(task.finishedAt !== undefined ? { endTime: task.finishedAt } : {}),
+        // info 自动重试进行态透传（运行行展示；终态任务无 retry 字段）
+        ...(task.retry ? { retryText: formatSubagentRetryText(task.retry) } : {}),
         agentId: task.id,
         ...(task.spawnerAgentId ? { parentAgentId: task.spawnerAgentId } : {}),
       }),
@@ -15888,6 +15892,10 @@ export async function buildIdeToolSet(
               subRoundActive = true;
               for await (const part of subStream.fullStream) {
                 subTimeoutManager.onChunk();
+                // info 重试轮首个流事件到达即结束重试展示（进入正常流式进度）
+                if (task.retry) {
+                  subAgentRegistry.setRetry(task.id, null);
+                }
                 switch (part.type) {
                   case 'text-delta': {
                     // info AI SDK 字段兼容：text-delta 增量优先读 delta，兼容 provider 差异回退 text
@@ -16589,6 +16597,13 @@ export async function buildIdeToolSet(
                   `[ide-agent] 子代理失败重试: task=${task.id} attempt=${subAgentFailureRetries}/2 backoff=${backoffMs}ms`,
                 );
                 subAgentRegistry.clearLive(task.id);
+                // info 写入自动重试进行态：运行行展示重试次数与剩余退避
+                subAgentRegistry.setRetry(task.id, {
+                  attempt: subAgentFailureRetries,
+                  maxAttempts: 2,
+                  until: Date.now() + backoffMs,
+                  ...(rawMessage ? { errorMessage: summarizeRetryError(rawMessage) } : {}),
+                });
                 // info 退避可中止：用户中止后不再等待并重跑
                 await new Promise<void>((resolve) => {
                   if (controller.signal.aborted) {
@@ -16607,8 +16622,7 @@ export async function buildIdeToolSet(
                 });
                 if (!controller.signal.aborted) {
                   continue;
-                }
-              }
+                }              }
               // info interrupt 型中止识别（send_input 抢占）：队列非空且任务仍 running（未被 TaskStop/
               // stopThread 落终态）→ 保留排队消息进入续跑轮，不误报 failed（abort 抢占语义）
               if (
