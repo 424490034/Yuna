@@ -370,4 +370,23 @@ describe('侧栏 React 面板接线', () => {
       expect(chrome.requests().filter((body) => body.op === 'models').length).toBeGreaterThan(before),
     );
   });
+
+  it('ready 携带主题时应用 data-theme 并支持主题更新', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'hi' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({
+      op: 'ready',
+      sessionKey: 'k1',
+      models: [],
+      theme: { mode: 'light', accent: '#123456' },
+    });
+    await waitFor(() => expect(document.documentElement.getAttribute('data-theme')).toBe('light'));
+    expect(document.documentElement.style.getPropertyValue('--void-accent')).toBe('#123456');
+
+    chrome.emit({ op: 'theme', mode: 'dark' });
+    await waitFor(() => expect(document.documentElement.getAttribute('data-theme')).toBe('dark'));
+  });
 });

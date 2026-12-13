@@ -1,6 +1,8 @@
 // info 浏览器侧栏对话桥纯逻辑核心：入站帧校验、op 派发、IDE 线程事件映射
 // info 通过 ports 注入线程/发送/中断/模型能力，便于单测且不直接依赖 Electron 或原生消息通道
 
+import type { PanelTheme } from './panelTheme';
+
 /** 面板可选模型 */
 export interface PanelChatModel {
   /** 模型 id */
@@ -83,7 +85,14 @@ export type PanelInboundFrame =
 
 /** 主进程回推面板的出站帧 */
 export type PanelOutboundFrame =
-  | { op: 'ready'; sessionKey: string; models: PanelChatModel[]; workspaceRoot?: string }
+  | {
+      op: 'ready';
+      sessionKey: string;
+      models: PanelChatModel[];
+      workspaceRoot?: string;
+      theme?: PanelTheme;
+    }
+  | ({ op: 'theme' } & PanelTheme)
   | { op: 'delta'; sessionKey: string; text: string; kind: 'text' | 'thinking' }
   | { op: 'done'; sessionKey: string; status: 'completed' | 'aborted' }
   | { op: 'error'; sessionKey: string; message: string }
@@ -103,6 +112,8 @@ export interface PanelChatPorts {
   listModels(): Promise<PanelChatModel[]>;
   /** 列出历史会话 */
   listPastSessions(input: { cwds: string[] }): Promise<PanelPastSession[]>;
+  /** 读取当前外观主题（可选） */
+  getTheme?(): PanelTheme;
 }
 
 /** 出站帧发送回调 */
@@ -116,6 +127,8 @@ export interface PanelChatBridgeCore {
   onChatEvent(payload: unknown): void;
   /** 是否为本次桥接拥有的会话 */
   hasSession(sessionKey: string): boolean;
+  /** 推送主题变更到面板 */
+  pushTheme(theme: PanelTheme): void;
   /** 释放状态 */
   dispose(): void;
 }
@@ -364,11 +377,13 @@ export function createPanelChatBridgeCore(
     const created = await ports.createThread(input);
     ownedSessions.add(created.sessionKey);
     const models = await ports.listModels();
+    const theme = ports.getTheme?.();
     emit({
       op: 'ready',
       sessionKey: created.sessionKey,
       models,
       ...(created.workspaceRoot ? { workspaceRoot: created.workspaceRoot } : {}),
+      ...(theme ? { theme } : {}),
     });
   }
 
@@ -434,6 +449,9 @@ export function createPanelChatBridgeCore(
     },
     hasSession(sessionKey: string): boolean {
       return ownedSessions.has(sessionKey);
+    },
+    pushTheme(theme: PanelTheme): void {
+      emit({ op: 'theme', ...theme });
     },
     dispose(): void {
       disposed = true;

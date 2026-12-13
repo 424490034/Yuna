@@ -19,13 +19,28 @@ export interface ChatMessage {
 
 /** 主进程回推帧 */
 export type PanelFrame =
-  | { op: 'ready'; sessionKey: string; models?: PanelModel[]; workspaceRoot?: string }
+  | {
+      op: 'ready';
+      sessionKey: string;
+      models?: PanelModel[];
+      workspaceRoot?: string;
+      theme?: PanelTheme;
+    }
+  | ({ op: 'theme' } & PanelTheme)
   | { op: 'delta'; sessionKey: string; text: string; kind: 'text' | 'thinking' }
   | { op: 'done'; sessionKey: string; status: 'completed' | 'aborted' }
   | { op: 'error'; sessionKey: string; message: string }
   | { op: 'models'; models: PanelModel[] }
   | { op: 'pastSessions'; sessions: PanelPastSession[] }
   | { op: 'tool'; sessionKey: string; status: 'call' | 'result' | 'progress' };
+
+/** 面板主题（跟随 IDE 外观） */
+export interface PanelTheme {
+  mode: 'light' | 'dark';
+  accent?: string;
+  background?: string;
+  foreground?: string;
+}
 
 /** 历史会话摘要 */
 export interface PanelPastSession {

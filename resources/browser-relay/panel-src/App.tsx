@@ -8,6 +8,7 @@ import type {
   PanelFrame,
   PanelModel,
   PanelPastSession,
+  PanelTheme,
 } from './types';
 import { WorkerPort, loadPanelStore, savePanelStore } from './port';
 import { composePrompt, filterModels, tabContextTag, type TabChip } from './composer';
@@ -93,6 +94,8 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /** 队列排空进行中标志（防重入） */
   const queueDrainingRef = useRef(false);
+  /** 最近应用的主题（用于持久化与首帧） */
+  const lastThemeRef = useRef<PanelTheme | null>(null);
 
   /** 生成下一条气泡 id */
   const nextId = useCallback((prefix: string): string => {
@@ -135,6 +138,31 @@ export function App() {
     setWorking(false);
   }, []);
 
+  /** 应用主题到文档（明暗 + 强调/背景/前景覆写） */
+  const applyTheme = useCallback((theme: PanelTheme | undefined) => {
+    if (!theme) {
+      return;
+    }
+    lastThemeRef.current = theme;
+    const root = document.documentElement;
+    root.setAttribute('data-theme', theme.mode);
+    if (theme.accent) {
+      root.style.setProperty('--void-accent', theme.accent);
+    } else {
+      root.style.removeProperty('--void-accent');
+    }
+    if (theme.background) {
+      root.style.setProperty('--void-bg-0', theme.background);
+    } else {
+      root.style.removeProperty('--void-bg-0');
+    }
+    if (theme.foreground) {
+      root.style.setProperty('--void-fg-0', theme.foreground);
+    } else {
+      root.style.removeProperty('--void-fg-0');
+    }
+  }, []);
+
   /** 处理一条主进程回推帧 */
   const applyFrame = useCallback(
     (frame: PanelFrame) => {
@@ -147,7 +175,11 @@ export function App() {
           if (Array.isArray(frame.models)) {
             setModels(frame.models);
           }
+          applyTheme(frame.theme);
           readyWaitersRef.current.splice(0).forEach((resolve) => resolve(frame.sessionKey));
+          return;
+        case 'theme':
+          applyTheme(frame);
           return;
         case 'models':
           setModels(frame.models);
@@ -169,7 +201,7 @@ export function App() {
           return;
       }
     },
-    [appendDelta, finishAssistant],
+    [appendDelta, finishAssistant, applyTheme],
   );
 
   /** 建立连接并拉取模型目录 */
@@ -209,6 +241,9 @@ export function App() {
         if (typeof stored.modelKey === 'string') {
           setModelKey(stored.modelKey);
         }
+        if (stored.theme && typeof stored.theme === 'object') {
+          applyTheme(stored.theme as PanelTheme);
+        }
       })
       .catch(() => undefined)
       .finally(() => {
@@ -227,7 +262,7 @@ export function App() {
       return;
     }
     const timer = setTimeout(() => {
-      void savePanelStore({ messages, modelKey });
+      void savePanelStore({ messages, modelKey, theme: lastThemeRef.current });
     }, 200);
     return () => clearTimeout(timer);
   }, [messages, modelKey, hydrated]);

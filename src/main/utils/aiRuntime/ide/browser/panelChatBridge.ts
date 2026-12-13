@@ -28,6 +28,10 @@ import {
 } from '../../../nodeServer/server/ideAsync/yunaImageAttachmentCore';
 import { buildImageRefPart, type ImageRefPart } from './panelImageParts';
 import { createHash } from 'node:crypto';
+import { nativeTheme } from 'electron';
+import { resolvePanelTheme, type PanelTheme } from './panelTheme';
+import { subscribePanelTheme } from './panelThemeBus';
+import { readIdeSettingsFromDisk } from '../../../nodeServer/server/ideAsync/settingsRpc';
 
 /** 面板对话桥实例 */
 export interface PanelChatBridge {
@@ -164,6 +168,22 @@ async function buildPanelUploadParts(uploads?: PanelSendImage[]): Promise<ImageR
   return parts;
 }
 
+/** 读取 IDE 外观配置并解析为面板主题 */
+function readPanelTheme(): PanelTheme {
+  const settings = readIdeSettingsFromDisk();
+  const ui =
+    settings && typeof settings.ui === 'object' && settings.ui !== null
+      ? (settings.ui as Record<string, unknown>)
+      : {};
+  return resolvePanelTheme({
+    colorMode: ui.colorMode,
+    accentColor: ui.accentColor,
+    backgroundColor: ui.backgroundColor,
+    foregroundColor: ui.foregroundColor,
+    systemDark: nativeTheme.shouldUseDarkColors,
+  });
+}
+
 /**
  * 创建面板对话桥并订阅 IDE 线程事件
  * @param options 出站发送与窗口标识
@@ -225,13 +245,18 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
         modified: item.modified,
       }));
     },
+    getTheme(): PanelTheme {
+      return readPanelTheme();
+    },
   };
   const core = createPanelChatBridgeCore(ports, options.sink);
   const unsubscribe = addIdeChatEventObserver((payload) => core.onChatEvent(payload));
+  const unsubscribeTheme = subscribePanelTheme(() => core.pushTheme(readPanelTheme()));
   return {
     core,
     dispose(): void {
       unsubscribe();
+      unsubscribeTheme();
       core.dispose();
     },
   };

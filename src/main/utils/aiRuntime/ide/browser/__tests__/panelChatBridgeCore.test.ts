@@ -207,6 +207,21 @@ describe('createPanelChatBridgeCore', () => {
     expect(ports.createThread).toHaveBeenCalledWith({ cwd: '', title: 'T', resume: 'thread-1' });
   });
 
+  it('open 回传主题', async () => {
+    const out: PanelOutboundFrame[] = [];
+    const ports = makePorts({ getTheme: () => ({ mode: 'light' }) });
+    const core = createPanelChatBridgeCore(ports, (f) => out.push(f));
+    await core.handleInboundFrame({ op: 'open', cwd: '/w', title: 'T' });
+    expect(out).toEqual([{ op: 'ready', sessionKey: 't1', models: models(), theme: { mode: 'light' } }]);
+  });
+
+  it('pushTheme 推送主题帧', () => {
+    const out: PanelOutboundFrame[] = [];
+    const core = createPanelChatBridgeCore(makePorts(), (f) => out.push(f));
+    core.pushTheme({ mode: 'dark', accent: '#111' });
+    expect(out).toEqual([{ op: 'theme', mode: 'dark', accent: '#111' }]);
+  });
+
   it('pastSessions 请求回历史会话列表', async () => {
     const out: PanelOutboundFrame[] = [];
     const sessions = [{ id: 't1', cwd: '/w', title: 'T', prompt: 'p', modified: 1 }];
