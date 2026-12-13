@@ -35,6 +35,7 @@ import {
 import { loadValidatedSessionEntries } from './sessionMigrationCore';
 import { resolveContinuationForThread } from './sessionContinuationStore';
 import { aiLogger } from '../../../logger';
+import { stowSessionColdEntries } from './sessionColdStowCore';
 
 // info 迁移/回退使用的消息最小形状（含渲染层附加字段，保证历史回放保真）
 export interface SessionStoreMessage {
@@ -438,6 +439,8 @@ export async function loadSession(input: {
       sizeBytes: read.sizeBytes,
       updatedAt: read.updatedAt,
     });
+    // info 装载后把上下文之外消息的大字段外置，读取透明回载
+    stowSessionColdEntries({ sessionFile: file, entries: pipeline.entries });
     await maybeRewriteMigratedSession({ file, header: read.header, expectedSize: read.sizeBytes, entries: pipeline.entries });
     return { messages: entriesToStoreMessages(pipeline.entries), entries: pipeline.entries, source: 'jsonl' };
   } catch {
@@ -702,6 +705,8 @@ export async function appendCompactionEntry(input: {
       length: result.length,
       updatedAt: result.updatedAt,
     });
+    // info 压缩后把被压缩覆盖的消息大字段外置，读取透明回载
+    stowSessionColdEntries({ sessionFile: file, entries: [...entries, entry] });
     return { id: entry.id, parentId, ok: result.ok };
   }
   return fallback;

@@ -12,6 +12,8 @@ import {
 import { prepareEntriesForPersistence } from './sessionPersistTrimCore';
 // info 落盘序列化容错：抛错 getter 降级投影，单条失败不阻断同批其余 entry
 import { stringifySessionEntry } from './sessionEntrySerializeCore';
+// info 整卷重写按瞬态读取外置字段：序列化后不把历史拉回内存
+import { readColdTransiently } from './sessionColdStoreCore';
 // info 持久化可观测告警：前置处理失败与 header 损坏均降级并告警
 import {
   describeErrorReason,
@@ -371,20 +373,22 @@ export async function writeSessionFileWithPersisted(
   entries: readonly object[],
 ): Promise<readonly object[]> {
   // info 整份会话文件重写归入 session.rewrite 相位：长会话序列化阻塞可归因
-  const outcome = withLoopPhase(SESSION_REWRITE_PHASE, () => {
-    const prepared = prepareEntriesForWrite(file, entries);
-    const body = [encodeHeaderLine(meta)];
-    const persisted: object[] = [];
-    for (const entry of prepared) {
-      const line = stringifySessionEntry(entry);
-      // info 单条无法序列化时跳过该条，不阻断其余 entry 与 header 落盘
-      if (line !== null) {
-        body.push(`${line}\n`);
-        persisted.push(entry);
+  const outcome = withLoopPhase(SESSION_REWRITE_PHASE, () =>
+    readColdTransiently(() => {
+      const prepared = prepareEntriesForWrite(file, entries);
+      const body = [encodeHeaderLine(meta)];
+      const persisted: object[] = [];
+      for (const entry of prepared) {
+        const line = stringifySessionEntry(entry);
+        // info 单条无法序列化时跳过该条，不阻断其余 entry 与 header 落盘
+        if (line !== null) {
+          body.push(`${line}\n`);
+          persisted.push(entry);
+        }
       }
-    }
-    return { body, persisted };
-  });
+      return { body, persisted };
+    }),
+  );
   await fs.writeFile(file, outcome.body.join(''), 'utf-8');
   const baseline = await statCacheBaseline(file);
   setSessionEntriesCache(file, {
