@@ -1971,6 +1971,7 @@ import {
   mergeProviderOptions,
 } from '../../core/serviceTierSettingsCore';
 import { buildInheritedServiceTierProviderOptions } from '../../core/serviceTierInheritCore';
+import { splitModelSpeedSelector, type ModelSpeed } from '../../core/serviceTierSpeedCore';
 import { readServiceTierRuntimeSettings } from './serviceTierRuntimeSettings';
 // info 设置注册表：能力开关缺省值单一真源
 import { lookupSetting } from '../settings/settingsRegistryCore';
@@ -6756,6 +6757,26 @@ function readConfiguredIdeModelIds(): string[] {
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
   return (snapshot?.models?.entries ?? []).map((entry) => entry.id);
+}
+
+/**
+ * 解析模型选择器携带的 `:<speed>` 后缀：整串命中条目 id 时字面优先不剥离；
+ * 否则仅当剥离后的基础选择器命中已配置条目时才拆分，避免误判插件/含冒号 id。
+ * 无后缀时返回原选择器（派发模型不变）。
+ */
+function resolveIdeModelSpeedSelector(modelId?: string): {
+  modelId: string | undefined;
+  speed?: ModelSpeed;
+} {
+  const raw = modelId?.trim();
+  if (!raw) return { modelId };
+  const knownIds = readConfiguredIdeModelIds();
+  if (knownIds.includes(raw)) return { modelId };
+  const split = splitModelSpeedSelector(raw, (base) => knownIds.includes(base));
+  return {
+    modelId: split.speed ? split.base : modelId,
+    ...(split.speed ? { speed: split.speed } : {}),
+  };
 }
 
 
@@ -22974,7 +22995,10 @@ export async function runIdeChatTurn(
       `[ide-agent] prewalk 实现即交接${ignoredReason}: thread=${threadId}, target=${implementModelId ?? '(未配置，保持会话模型)'}`,
     );
   }
-  const modelId = implementModelId ?? planResolvedModelId;
+  // info 模型选择器速度后缀：派发模型取剥离后的基础选择器（无后缀时保持原值），速度供服务等级覆盖
+  const modelSpeedSelector = resolveIdeModelSpeedSelector(implementModelId ?? planResolvedModelId);
+  const modelId = modelSpeedSelector.modelId;
+  const turnModelSpeed = modelSpeedSelector.speed;
 
   // info OAuth 凭证临期时先刷新（失败不阻断轮次，沿用旧 token）
   await ensureFreshIdeProviderToken(modelId);
@@ -25024,10 +25048,12 @@ export async function runIdeChatTurn(
       resolution.maxOutputTokens,
       thinkingWindowInfo,
     );
-    // info 服务等级：读取 agent.serviceTier，按协议族解析（降级仅记录，不改变默认请求）
+    // info 服务等级：读取 agent.serviceTier，按协议族解析（降级仅记录，不改变默认请求）；
+    // info 模型选择器携带 `:<speed>` 时按目标模型能力覆盖档位并做 ultrafast→priority 降级（无后缀行为不变）
     const serviceTierApply = buildServiceTierProviderOptions({
       apiProtocol: resolution.config.apiProtocol,
       rawSettings: readAgentSettingsSnapshot().serviceTier,
+      ...(turnModelSpeed ? { modelSpeed: turnModelSpeed } : {}),
     });
     if (serviceTierApply.degraded) {
       aiLogger.info(

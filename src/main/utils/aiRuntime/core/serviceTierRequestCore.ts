@@ -10,6 +10,12 @@ import {
   type ServiceTier,
   type ServiceTierFamily,
 } from './serviceTierTypes';
+import {
+  MODEL_SPEED_TIERS,
+  resolveModelSpeedTier,
+  type ModelSpeed,
+  type ModelSpeedCapability,
+} from './serviceTierSpeedCore';
 
 /** 等级对应成本倍率（flex 半价、priority 两倍、ultrafast 六倍，其余常规价） */
 export function serviceTierCostMultiplier(tier: ServiceTier | undefined): number {
@@ -108,7 +114,8 @@ export type ServiceTierOmitReason =
   | 'inherit'
   | 'auto'
   | 'family-unsupported'
-  | 'not-advertised';
+  | 'not-advertised'
+  | 'speed-unsupported';
 
 /** 请求级服务等级决策（tier 缺省表示不写字段） */
 export interface ServiceTierRequestDecision {
@@ -130,6 +137,8 @@ export interface ServiceTierRequestInput {
   modelSupportsUltrafast?: boolean;
   /** 目录声明的成本倍率覆盖（缺省按 API 默认） */
   serviceTierCost?: ServiceTierCostSource['overrides'];
+  /** 模型选择器携带的速度后缀（存在时覆盖设置档位，仅实现 priority 的 ultrafast 降级为 priority） */
+  modelSpeed?: ModelSpeed;
 }
 
 /** 构造省略字段的决策 */
@@ -146,7 +155,40 @@ function omitDecision(
 }
 
 /**
+ * 模型速度后缀 → 请求级档位决策：
+ * 以目标模型能力（供应商族、ultrafast 声明、端点声明）解析速度档位，
+ * 仅实现 priority 的模型把 ultrafast 降级为 priority；std 省略；
+ * 族不支持该速度时省略并标记降级（不写入与用户显式选择相悖的档位）。
+ */
+function resolveModelSpeedDecision(
+  speed: ModelSpeed,
+  input: ServiceTierRequestInput,
+): ServiceTierRequestDecision {
+  const capability: ModelSpeedCapability = {
+    family: input.family,
+    ...(input.advertisedTiers !== undefined ? { advertisedTiers: input.advertisedTiers } : {}),
+    ...(input.modelSupportsUltrafast !== undefined
+      ? { modelSupportsUltrafast: input.modelSupportsUltrafast }
+      : {}),
+  };
+  const resolved = resolveModelSpeedTier(capability, speed);
+  if (!resolved.tier) {
+    const standing = MODEL_SPEED_TIERS[speed] === 'none';
+    return omitDecision(standing ? 'none' : 'speed-unsupported', !standing);
+  }
+  return {
+    tier: resolved.tier,
+    degraded: resolved.downgraded,
+    costMultiplier: serviceTierCostMultiplierWithSource(resolved.tier, {
+      overrides: input.serviceTierCost,
+    }),
+    premiumRequests: countPremiumServiceTierRequests(resolved.tier),
+  };
+}
+
+/**
  * 请求级服务等级解析：
+ * - 携带模型速度后缀时按模型能力解析档位（见 {@link resolveModelSpeedDecision}）；
  * - 未设置 / none / inherit 直接省略；
  * - auto 由供应商默认决定，同样省略；
  * - 族不支持或端点未声明 ultrafast 时降级为省略（供应商默认档），标记 degraded；
@@ -155,6 +197,7 @@ function omitDecision(
 export function resolveServiceTierForRequest(
   input: ServiceTierRequestInput,
 ): ServiceTierRequestDecision {
+  if (input.modelSpeed) return resolveModelSpeedDecision(input.modelSpeed, input);
   const raw = typeof input.requested === 'string' ? input.requested.trim() : '';
   if (raw === '' || raw === 'none') return omitDecision('none', false);
   if (raw === 'inherit') return omitDecision('inherit', false);

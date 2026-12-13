@@ -23,6 +23,7 @@ import {
   type ServiceTierOmitReason,
 } from './serviceTierCore';
 import { buildServiceTierProviderOptions } from './serviceTierSettingsCore';
+import type { ModelSpeed } from './serviceTierSpeedCore';
 
 /** 继承解析入参 */
 export interface InheritedServiceTierInput {
@@ -34,6 +35,8 @@ export interface InheritedServiceTierInput {
   inherited: ServiceTierByFamily;
   /** 端点声明的可选等级（可选） */
   advertisedTiers?: readonly string[];
+  /** 目标模型选择器携带的速度后缀（存在时覆盖设置档位并做 ultrafast→priority 降级） */
+  modelSpeed?: ModelSpeed;
 }
 
 /** 继承解析结论 */
@@ -71,6 +74,7 @@ export function buildInheritedServiceTierProviderOptions(
     apiProtocol: input.apiProtocol,
     rawSettings: requested ? { [family]: requested } : {},
     ...(input.advertisedTiers !== undefined ? { advertisedTiers: input.advertisedTiers } : {}),
+    ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}),
   });
   return {
     ...(built.providerOptions ? { providerOptions: built.providerOptions } : {}),

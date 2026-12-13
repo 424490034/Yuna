@@ -47,6 +47,33 @@ export function parseModelSpeed(value: string): ModelSpeed | undefined {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/** 速度后缀拆分结论（无后缀时 base 为原串） */
+export interface SplitModelSpeedResult {
+  /** 剥离速度后缀后的基础模型选择器 */
+  base: string;
+  /** 解析出的速度后缀（缺省表示无后缀） */
+  speed?: ModelSpeed;
+}
+
+/**
+ * 从模型选择器尾部拆分 `:<speed>` 后缀（`opus:fast` → base `opus`、speed `fast`）。
+ * 复用 {@link parseModelSpeed} 的归一化；传入 isKnownBase 时仅当基础选择器命中才剥离，
+ * 避免把含冒号的字面条目 id 误判为速度后缀。无后缀时 base 原样返回、speed 缺省。
+ */
+export function splitModelSpeedSelector(
+  selector: string,
+  isKnownBase?: (base: string) => boolean,
+): SplitModelSpeedResult {
+  const trimmed = selector.trim();
+  const index = trimmed.lastIndexOf(':');
+  if (index <= 0) return { base: selector };
+  const speed = parseModelSpeed(trimmed.slice(index + 1));
+  if (!speed) return { base: selector };
+  const base = trimmed.slice(0, index);
+  if (isKnownBase && !isKnownBase(base)) return { base: selector };
+  return { base, speed };
+}
+
 /** 端点 / 模型是否实现 ultrafast（声明缺失按支持处理） */
 function shouldSendUltrafast(capability: ModelSpeedCapability): boolean {
   const advertised = capability.advertisedTiers;
