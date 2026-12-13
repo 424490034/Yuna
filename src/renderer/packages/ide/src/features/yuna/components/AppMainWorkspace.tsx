@@ -38,6 +38,7 @@ import { useAutoRetryStatus } from '../hooks/autoRetryStore';
 import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
+import { useComposerSlashExtras } from './panel/useComposerSlashExtras';
 import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
 import { AgentAgentCenterColumn } from './shell/AgentAgentCenterColumn';
 import { AppProvider } from './shell/AppContext';
@@ -6893,6 +6894,11 @@ function AppMainWorkspaceInner() {
     }),
     [t],
   );
+  /** 斜杠菜单扩展动作：客户端命令（/settings 等）/MCP 提示模板与资源，与面板路径同源 */
+  const slashExtras = useComposerSlashExtras({
+    composerMode,
+    onSelectMode: setComposerModePersist,
+  });
   const slashCommand = useComposerSlashCommand(
     getComposerSegmentsSetter,
     composerRichSurface,
@@ -6902,7 +6908,10 @@ function AppMainWorkspaceInner() {
       promptTemplates,
       skills: composerPlusSkills,
       sectionLabels: slashMenuSectionLabels,
+      onRunClientCommand: slashExtras.runClientCommand,
       onRunInlineCommand: composerInvokeSendText,
+      mcpEntries: slashExtras.mcpEntries,
+      onResolveMcpAsset: slashExtras.resolveMcpAsset,
     },
   );
   /** internal-URL 补全 scheme 列表（菜单门禁；装配时拉取一次，失败则不启用） */

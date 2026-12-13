@@ -342,7 +342,13 @@ export function useComposerSlashCommand(
 			}
 			const insert = picked.row.insert;
 			if (insert.type === 'action') {
-				// info 客户端动作命令：选择即执行，不写入输入框
+				// info 客户端动作命令：先从草稿删除命令 token（防残留误发模型），再执行动作；不写入输入框
+				const fullText = domPlainPrefixForAt(root);
+				const beforeCaret = textBeforeCaretForAt(root);
+				const trigger = getSlashCommandTriggerAtCaret(fullText, beforeCaret.length);
+				if (trigger) {
+					applyComposerTextInsert(root, trigger.start, trigger.end, '', handlers);
+				}
 				onRunClientCommandRef.current?.(insert.action);
 			} else if (insert.type === 'mcp-prompt' || insert.type === 'mcp-resource') {
 				// info MCP 提示模板/资源：先取回内容，成功后替换令牌，失败提示且不插入
