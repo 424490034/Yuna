@@ -5,13 +5,14 @@
  */
 
 import type { Terminal } from '@xterm/xterm';
-import { DisposableStore, type IDisposable } from './localEmitter';
+import { DisposableStore, type Event, type IDisposable } from './localEmitter';
 import {
 	createCommandDetectionCapability,
 	type CreateCommandDetectionOptions,
 } from './commandDetectionCapability';
 import { createLocalCommandDriver } from './localCommandDriver';
 import type { ITerminalCommand } from './terminalCommand';
+import type { PromptInputModelState, PromptInputState } from './promptInputTypes';
 import type { TerminalCommandSnapshot } from './types';
 
 /** 命令检测能力句柄 */
@@ -24,6 +25,16 @@ export interface TerminalCommandDetection extends IDisposable {
 	getSnapshotForLine(line: number): TerminalCommandSnapshot | undefined;
 	/** 按序号取已完成命令（支持负序号，-1 为最新一条）；越界返回 undefined */
 	getCommandByIndex(index: number): ITerminalCommand | undefined;
+	/** 当前是否处于命令行输入态 */
+	isInputState(): boolean;
+	/** 提示符输入模型状态（上游 promptInputModel.state；运行最近命令的等待逻辑消费） */
+	getPromptInputState(): PromptInputState;
+	/** 提示符输入模型当前输入文本（上游 promptInputModel.value） */
+	getPromptInputValue(): string;
+	/** 提示符输入模型变化事件（上游 promptInputModel.onDidChangePromptInput） */
+	onDidChangePromptInput: Event<PromptInputModelState>;
+	/** 进行中命令文本（上游 cmdDetection.executingCommand 等价；无进行中命令返回 undefined） */
+	currentCommandText(): string | undefined;
 	/** 设置续行提示符（多行命令拼接用） */
 	setContinuationPrompt(value: string): void;
 	/** 设置 shell 类型（仅 fish 影响换行拼接） */
@@ -116,6 +127,11 @@ export function createTerminalCommandDetection(
 		getCommandForLine: (line) => capability.getCommandForLine(line),
 		getSnapshotForLine: (line) => capability.getSnapshotForLine(line),
 		getCommandByIndex: (index) => capability.getCommandByIndex(index),
+		isInputState: () => capability.isInputState(),
+		getPromptInputState: () => capability.getPromptInputState(),
+		getPromptInputValue: () => capability.getPromptInputValue(),
+		onDidChangePromptInput: capability.onDidChangePromptInput,
+		currentCommandText: () => capability.currentCommandText(),
 		setContinuationPrompt: (value) => capability.setContinuationPrompt(value),
 		setShellType: (value) => capability.setShellType(value),
 		setPromptTerminator: (value, lastLine) => capability.setPromptTerminator(value, lastLine),

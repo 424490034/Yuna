@@ -5,8 +5,9 @@
  */
 
 import type { IMarker, Terminal } from '@xterm/xterm';
-import { DisposableStore, Emitter, type IDisposable } from './localEmitter';
+import { DisposableStore, Emitter, type Event, type IDisposable } from './localEmitter';
 import { PromptInputModel, PromptInputState } from './promptInputModel';
+import type { PromptInputModelState } from './promptInputTypes';
 import { isFullTerminalCommand, type ITerminalCommand } from './terminalCommand';
 import { PartialTerminalCommand, cloneMarker } from './partialTerminalCommand';
 import { buildCommandSnapshot, resolveCommandForLine } from './commandQuery';
@@ -28,6 +29,14 @@ export interface CommandDetectionCapability extends IDisposable {
 	getCommandByIndex(index: number): ITerminalCommand | undefined;
 	/** 当前是否处于命令行输入态 */
 	isInputState(): boolean;
+	/** 提示符输入模型状态（上游 promptInputModel.state） */
+	getPromptInputState(): PromptInputState;
+	/** 提示符输入模型当前输入文本（上游 promptInputModel.value） */
+	getPromptInputValue(): string;
+	/** 提示符输入模型变化事件（上游 promptInputModel.onDidChangePromptInput） */
+	onDidChangePromptInput: Event<PromptInputModelState>;
+	/** 进行中命令文本（上游 cmdDetection.executingCommand 等价；无进行中命令返回 undefined） */
+	currentCommandText(): string | undefined;
 	/** 当前光标绝对行 */
 	absCursorLine(): number;
 	/** 进行中命令的起始行；无进行中命令返回 undefined */
@@ -259,6 +268,17 @@ export function createCommandDetectionCapability(
 		},
 		isInputState(): boolean {
 			return model.stateValue === PromptInputState.Input;
+		},
+		getPromptInputState(): PromptInputState {
+			return model.stateValue;
+		},
+		getPromptInputValue(): string {
+			return model.value;
+		},
+		onDidChangePromptInput: model.onDidChangePromptInput,
+		currentCommandText(): string | undefined {
+			// info 进行中命令文本可能为空串（尚未识别到命令行）：按上游 executingCommand 语义回退 undefined
+			return current.command || undefined;
 		},
 		absCursorLine,
 		currentStartLine(): number | undefined {

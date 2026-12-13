@@ -6,12 +6,18 @@ import {
 	prepareTerminalPasteText,
 } from '../terminalShared/terminalRuntime';
 
-// 右键菜单运行时控制桥接结构（复制 / 粘贴 / 全选 / 选区判断）
+// 右键菜单运行时控制桥接结构（复制 / 粘贴 / 全选 / 选区判断；可选能力未接线时缺失）
 export type PtyTerminalControls = {
 	copySelection(): Promise<boolean>;
 	pasteFromClipboard(): Promise<boolean>;
 	selectAll(): void;
 	hasSelection(): boolean;
+	/** 清屏（VS Code: workbench.action.terminal.clear） */
+	clear?(): void;
+	/** 运行选中文本（VS Code: workbench.action.terminal.runSelectedText） */
+	runSelectedText?(): Promise<void>;
+	/** 打开终端查找（VS Code: workbench.action.terminal.find） */
+	openFind?(): void;
 };
 
 // 输入装配依赖：终端、壳、设置读取器、多行确认与右键菜单回调
@@ -187,5 +193,41 @@ export function wirePtyTerminalInput(deps: PtyTerminalInputDeps): () => void {
 		el.removeEventListener('contextmenu', onContextMenu);
 		el.removeEventListener('auxclick', onAuxClick);
 		el.removeEventListener('paste', onPasteCapture, true);
+	};
+}
+
+// 运行选中文本能力（VS Code: workbench.action.terminal.runSelectedText / TerminalInstance.runSelectedText）
+// write 为会话写通道（term:sessionWrite 封装），由引擎装配时注入；无活动会话时写入失败即静默忽略（1:1）
+export function createPtyTerminalRunSelectedText(deps: {
+	term: Terminal;
+	write: (data: string) => Promise<void> | void;
+}): () => Promise<void> {
+	const { term, write } = deps;
+	return async () => {
+		// VS Code 先聚焦终端再执行
+		term.focus();
+		const selection = term.getSelection();
+		if (!selection) {
+			// 无选区：提交当前输入行（回车）
+			try {
+				await write('\r');
+			} catch {
+				/* ignore */
+			}
+			return;
+		}
+		// 有选区：按行逐条发送并执行（每行紧跟回车）；尾随空行不发送，避免多执行一次空命令
+		const lines = selection.split(/\r?\n/);
+		while (lines.length > 0 && lines[lines.length - 1] === '') {
+			lines.pop();
+		}
+		for (const line of lines) {
+			try {
+				await write(`${line}\r`);
+			} catch {
+				/* ignore */
+			}
+		}
+		term.clearSelection();
 	};
 }

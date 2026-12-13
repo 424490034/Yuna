@@ -1,3 +1,5 @@
+import { readLocal, writeLocal, removeLocal } from '../../utils/localStore';
+
 const STORAGE_KEY = 'void-shell:terminal:recent-profile-ids-v1';
 const MAX_RECENT = 12;
 
@@ -39,5 +41,5 @@ export function clearRecentTerminalProfileIds(): void {
 	} catch {
 		/* ignore */
 	}
-}import { readLocal, writeLocal, removeLocal } from '../../utils/localStore';
+}
 

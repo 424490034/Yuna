@@ -47,6 +47,11 @@ export type EditorMainPanelProps = {
 	workspace?: string | null;
 	/** 点击 Problems 行跳转编辑器（缺省不写跳转） */
 	onOpenProblem?: (rel: string, rootKey: string, line: number) => void;
+	/**
+	 * 终端会话拖出为独立终端窗口时从面板会话列表移除（可选接线；
+	 * 缺省时会话保留在面板列表，独立窗口经全局会话表同样可见）。
+	 */
+	onDetachSession?: (sessionId: string) => void;
 };
 
 export const EditorMainPanel = memo(function EditorMainPanel({
@@ -64,6 +69,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	onNewMiseTerminal,
 	closeEditorTerminalPanel,
 	onEditorTerminalSessionExit,
+	onDetachSession,
 	folders,
 	workspace,
 	onOpenProblem,
@@ -90,6 +96,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 						onNewMiseTerminal={onNewMiseTerminal}
 						closePanel={closeEditorTerminalPanel}
 						onSessionExit={onEditorTerminalSessionExit}
+						onDetachSession={onDetachSession}
 						folders={folders}
 						workspace={workspace}
 						onOpenProblem={onOpenProblem}

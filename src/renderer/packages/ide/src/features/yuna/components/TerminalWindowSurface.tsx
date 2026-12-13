@@ -66,6 +66,17 @@ import { dispatchTerminalHotkey } from './terminalWindow/terminalHotkeyDispatch'
 import { installXtermHotkeyRouting } from './terminalWindow/terminalHotkeyXtermInstall';
 import { showTerminalCopiedNotice } from './terminalWindow/terminalNoticeToast';
 import {
+  buildTerminalSplitSnapshot,
+  computeSplitRatioFromPointer,
+  createDefaultSplitLayout,
+  restoreTerminalSplitFromSnapshot,
+  stepSplitRatio,
+  TERMINAL_SPLIT_DEFAULT_RATIO,
+  type TerminalSplitLayoutState,
+  type TerminalSplitOrientation,
+  type TerminalSplitSnapshot,
+} from './terminalShared/terminalSplitLayout';
+import {
   isTerminalAlternateScreen,
   playAudibleTerminalBell,
   prepareTerminalPasteText,
@@ -155,15 +166,6 @@ type TabHeaderContextMenuState = {
 /** 标签重命名弹窗目标（sessionId + 初始标题） */
 type TerminalTabRenameTarget = { sessionId: string; initial: string };
 
-type TerminalSplitOrientation = 'horizontal' | 'vertical';
-
-type TerminalSplitLayout = {
-  enabled: boolean;
-  orientation: TerminalSplitOrientation;
-  secondaryId: string | null;
-  ratio: number;
-};
-
 type RestorableTerminalTab = {
   profileId: string;
 };
@@ -171,12 +173,8 @@ type RestorableTerminalTab = {
 type RestorableTerminalSnapshot = {
   tabs: RestorableTerminalTab[];
   activeIndex?: number;
-  split?: {
-    enabled: boolean;
-    orientation: TerminalSplitOrientation;
-    secondaryIndex: number;
-    ratio: number;
-  };
+  /** 两栏分栏快照段（结构由共享拆分布局模块定义） */
+  split?: TerminalSplitSnapshot;
 };
 
 const TERMINAL_TAB_SNAPSHOT_KEY = 'void-shell:terminal:window-tabs';
@@ -552,12 +550,19 @@ function useTerminalSessionData(opts: {
     if (!term || !shell?.subscribeTerminalSessionData) {
       return;
     }
-    // 输出合批：回放与实时数据统一入队，同一帧合并一次 write，顺序保持不变
+    // 输出合批：回放与实时数据统一入队，同一帧合并一次 write，顺序保持不变；
+    // 启用 VS Code 同款流控（高/低水位 + xterm 解析完成回调 ack，1:1 FlowControlConstants）
     const writeBatcher = createTerminalWriteBatcher({
-      write: (data) => {
-        // 终端销毁后不再写出，避免访问已释放实例
-        termRef.current?.write(data);
+      write: (data, callback) => {
+        // 终端销毁后不再写出，避免访问已释放实例；数据丢弃时立即回调 ack，避免流控永久暂停
+        const target = termRef.current;
+        if (!target) {
+          callback?.();
+          return;
+        }
+        target.write(data, callback);
       },
+      flowControl: true,
     });
     const loginScriptsState =
       profileRef.current?.loginScripts.map((script) => ({ ...script })) ?? [];
@@ -954,6 +959,30 @@ function useTerminalHotkeys(opts: {
             controls?.pasteFromClipboard() ?? Promise.resolve(false),
           selectAll: () => term.selectAll(),
           clear: () => term.clear(),
+          // 运行选中文本（VS Code runSelectedText）：有选区逐行发送执行；无选区提交当前输入行
+          runSelectedText: async () => {
+            const selection = term.getSelection();
+            if (!selection) {
+              try {
+                await shell.invoke('term:sessionWrite', sessionId, '\r');
+              } catch {
+                /* ignore */
+              }
+              return;
+            }
+            const lines = selection.split(/\r?\n/);
+            while (lines.length > 0 && lines[lines.length - 1] === '') {
+              lines.pop();
+            }
+            for (const line of lines) {
+              try {
+                await shell.invoke('term:sessionWrite', sessionId, `${line}\r`);
+              } catch {
+                /* ignore */
+              }
+            }
+            term.clearSelection();
+          },
           getCwd: () => sessionCwdRef.current.trim(),
           writeClipboardText: async (text) => {
             await shell.invoke('clipboard:writeText', text);
@@ -1010,12 +1039,9 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
   const shell = window.yunaShell;
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [splitLayout, setSplitLayout] = useState<TerminalSplitLayout>({
-    enabled: false,
-    orientation: 'horizontal',
-    secondaryId: null,
-    ratio: 0.5,
-  });
+  const [splitLayout, setSplitLayout] = useState<TerminalSplitLayoutState>(
+    createDefaultSplitLayout,
+  );
   const [exitByTab, setExitByTab] = useState<Record<string, number | null>>({});
   const [sessionProfiles, setSessionProfiles] = useState<
     Record<string, string>
@@ -1235,15 +1261,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
       }
     }
     if (snapshot.split?.enabled) {
-      const secondaryId = restoredIds[snapshot.split.secondaryIndex];
-      if (secondaryId) {
-        setSplitLayout({
-          enabled: true,
-          orientation: snapshot.split.orientation,
-          secondaryId,
-          ratio: snapshot.split.ratio,
-        });
-      }
+      setSplitLayout(restoreTerminalSplitFromSnapshot(snapshot.split, restoredIds));
     }
     return true;
   }, []);
@@ -1527,7 +1545,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
         enabled: true,
         orientation,
         secondaryId: id,
-        ratio: 0.5,
+        ratio: TERMINAL_SPLIT_DEFAULT_RATIO,
       });
     },
     [duplicateSession],
@@ -1535,12 +1553,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
 
   // 取消拆分：仅收起分栏布局并保留两个标签页会话（不结束副面板进程），等价合并回单面板
   const closeSplit = useCallback(() => {
-    setSplitLayout({
-      enabled: false,
-      orientation: 'horizontal',
-      secondaryId: null,
-      ratio: 0.5,
-    });
+    setSplitLayout(createDefaultSplitLayout());
   }, []);
   const beginSplitResize = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1551,11 +1564,13 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
       event.preventDefault();
       const rect = panes.getBoundingClientRect();
       const update = (clientX: number, clientY: number) => {
-        const raw =
-          splitLayout.orientation === 'horizontal'
-            ? (clientX - rect.left) / rect.width
-            : (clientY - rect.top) / rect.height;
-        const ratio = Math.max(0.2, Math.min(0.8, raw));
+        // 比例计算与钳制统一走共享布局模块（横分按 X、纵分按 Y）
+        const ratio = computeSplitRatioFromPointer(
+          splitLayout.orientation,
+          rect,
+          clientX,
+          clientY,
+        );
         setSplitLayout((current) => ({ ...current, ratio }));
       };
       const onPointerMove = (moveEvent: PointerEvent) =>
@@ -1572,25 +1587,18 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
   // 分隔条键盘调节：横分用左右方向键、纵分用上下方向键，按 2% 步进并钳制在 [0.2, 0.8]
   const onSplitResizerKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
-      const horizontal = splitLayout.orientation === 'horizontal';
-      const decreaseKey = horizontal ? 'ArrowLeft' : 'ArrowUp';
-      const increaseKey = horizontal ? 'ArrowRight' : 'ArrowDown';
-      const delta =
-        event.key === decreaseKey
-          ? -0.02
-          : event.key === increaseKey
-            ? 0.02
-            : 0;
-      if (delta === 0) {
+      const { ratio, changed } = stepSplitRatio(
+        splitLayout.ratio,
+        splitLayout.orientation,
+        event.key,
+      );
+      if (!changed) {
         return;
       }
       event.preventDefault();
-      setSplitLayout((current) => ({
-        ...current,
-        ratio: Math.max(0.2, Math.min(0.8, current.ratio + delta)),
-      }));
+      setSplitLayout((current) => ({ ...current, ratio }));
     },
-    [splitLayout.orientation],
+    [splitLayout.orientation, splitLayout.ratio],
   );
 
   // 窗口挂载：先加载内置 Profile（含 codeCli 动态枚举，解除 loading 门）再拉会话列表，
@@ -1651,24 +1659,18 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     const activeIndex = activeId
       ? sessions.findIndex((session) => session.id === activeId)
       : undefined;
-    const secondaryIndex = splitLayout.secondaryId
-      ? sessions.findIndex((session) => session.id === splitLayout.secondaryId)
-      : -1;
+    // split 快照段构建统一走共享布局模块（副面板会话缺失时不出快照）
+    const split = buildTerminalSplitSnapshot(
+      splitLayout,
+      sessions.map((session) => session.id),
+    );
     const snapshot: RestorableTerminalSnapshot = {
       tabs,
       activeIndex:
         typeof activeIndex === 'number' && activeIndex >= 0
           ? activeIndex
           : undefined,
-      split:
-        splitLayout.enabled && secondaryIndex >= 0
-          ? {
-              enabled: true,
-              orientation: splitLayout.orientation,
-              secondaryIndex,
-              ratio: splitLayout.ratio,
-            }
-          : undefined,
+      split,
     };
     snapshotSaveTimerRef.current = window.setTimeout(() => {
       saveTerminalTabSnapshot(snapshot);
@@ -1684,10 +1686,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     activeId,
     sessions,
     sessionProfiles,
-    splitLayout.enabled,
-    splitLayout.orientation,
-    splitLayout.ratio,
-    splitLayout.secondaryId,
+    splitLayout,
     terminalSettings.defaultProfileId,
     terminalSettings.restoreTabs,
   ]);

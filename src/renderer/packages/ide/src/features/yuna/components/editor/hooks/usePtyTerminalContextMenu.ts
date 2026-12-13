@@ -11,6 +11,12 @@ export function usePtyTerminalContextMenu(params: { active: boolean }): {
 	onContextMenuCopy: () => void;
 	onContextMenuPaste: () => void;
 	onContextMenuSelectAll: () => void;
+	/** 清屏（VS Code: workbench.action.terminal.clear；能力未接线时不响应） */
+	onContextMenuClear: () => void;
+	/** 运行选中文本（VS Code: workbench.action.terminal.runSelectedText；能力未接线时不响应） */
+	onContextMenuRunSelectedText: () => void;
+	/** 打开查找（VS Code: workbench.action.terminal.find；能力未接线时不响应） */
+	onContextMenuFind: () => void;
 } {
 	const { active } = params;
 	// 右键菜单打开位置（null 表示关闭）
@@ -44,6 +50,24 @@ export function usePtyTerminalContextMenu(params: { active: boolean }): {
 		setContextMenu(null);
 	}, []);
 
+	// 右键菜单：清屏并关闭菜单（能力未接线时不响应，仍关闭菜单）
+	const onContextMenuClear = useCallback(() => {
+		controlsRef.current?.clear?.();
+		setContextMenu(null);
+	}, []);
+
+	// 右键菜单：运行选中文本并关闭菜单（能力未接线时不响应，仍关闭菜单）
+	const onContextMenuRunSelectedText = useCallback(() => {
+		void controlsRef.current?.runSelectedText?.();
+		setContextMenu(null);
+	}, []);
+
+	// 右键菜单：打开查找并关闭菜单（能力未接线时不响应，仍关闭菜单）
+	const onContextMenuFind = useCallback(() => {
+		controlsRef.current?.openFind?.();
+		setContextMenu(null);
+	}, []);
+
 	// 终端切为非激活标签时关闭右键菜单，避免残留菜单遮挡
 	useEffect(() => {
 		if (!active) {
@@ -59,5 +83,8 @@ export function usePtyTerminalContextMenu(params: { active: boolean }): {
 		onContextMenuCopy,
 		onContextMenuPaste,
 		onContextMenuSelectAll,
+		onContextMenuClear,
+		onContextMenuRunSelectedText,
+		onContextMenuFind,
 	};
 }
