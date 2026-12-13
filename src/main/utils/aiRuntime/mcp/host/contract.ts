@@ -135,6 +135,8 @@ export interface McpUpstreamStatus {
   pid?: number;
   // info 当前 attach 的会话数（含自己）
   links: number;
+  // info 最近一次 SSE keep-alive 注释（连接心跳）到达时刻（毫秒）
+  lastPingAt?: number;
   exit?: McpUpstreamExit;
 }
 

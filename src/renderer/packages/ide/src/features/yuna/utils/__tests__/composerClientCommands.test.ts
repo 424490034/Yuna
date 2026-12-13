@@ -11,6 +11,8 @@ describe('COMPOSER_CLIENT_COMMANDS', () => {
       'settings',
       'mcp',
       'models',
+      'model',
+      'switch',
       'usage',
       'skills',
       'agents',
@@ -30,6 +32,8 @@ describe('clientCommandsToSlashMenuEntries', () => {
     expect(entries.map((entry) => entry.name)).toEqual([
       'mcp',
       'models',
+      'model',
+      'switch',
       'usage',
       'skills',
       'agents',
@@ -64,9 +68,12 @@ describe('resolveClientCommandAction', () => {
       nav: 'general',
     });
     expect(resolveClientCommandAction('plan')).toEqual({ kind: 'toggle-plan-mode' });
+    expect(resolveClientCommandAction('/model')).toEqual({ kind: 'open-model-picker' });
+    expect(resolveClientCommandAction('switch')).toEqual({ kind: 'open-model-picker' });
   });
 
   it('非客户端命令返回 null', () => {
     expect(resolveClientCommandAction('/compact')).toBeNull();
   });
 });
+

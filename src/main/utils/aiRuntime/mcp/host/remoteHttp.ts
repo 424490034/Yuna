@@ -27,7 +27,7 @@ import {
   statusErrorOf,
   withProgressToken,
 } from './remoteShared';
-import { readSseEvents } from './sseParser';
+import { readSseEvents, type ReadSseOptions } from './sseParser';
 
 // info 等待 legacy GET 监听建立的上限
 const SSE_CONNECT_TIMEOUT_MS = 1000;
@@ -104,6 +104,8 @@ export class HttpUpstream implements McpUpstream {
   #lastId = 0;
   #connected = false;
   #exitSettled = false;
+  // info 最近一次 keep-alive 注释行到达时刻（毫秒；无注释为 undefined）
+  #lastPingAt: number | undefined;
   readonly #exitPromise: Promise<McpUpstreamExit>;
   #resolveExit: (exit: McpUpstreamExit) => void = () => undefined;
 
@@ -129,6 +131,11 @@ export class HttpUpstream implements McpUpstream {
   // info 远程上游没有 pid
   get pid(): number | undefined {
     return undefined;
+  }
+
+  // info 最近一次连接心跳时刻（SSE keep-alive 注释）
+  get lastPingAt(): number | undefined {
+    return this.#lastPingAt;
   }
 
   // info 上游消失
@@ -237,16 +244,25 @@ export class HttpUpstream implements McpUpstream {
     }
   }
 
+  // info SSE 读取选项：统一记录 keep-alive 注释为连接心跳
+  #sseOptions(extra?: ReadSseOptions): ReadSseOptions {
+    return {
+      ...extra,
+      onComment: () => {
+        this.#lastPingAt = Date.now();
+      },
+    };
+  }
+
   // info modern：读取 POST 的 SSE 应答；listen 流保持到取消
-  async #readModernStream(
-    response: Response,
+  async #readModernStream(    response: Response,
     expectedId: string | number,
     signal: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const body = response.body;
     if (!body) throw malformedResponse('SSE response did not include a body');
     try {
-      for await (const event of readSseEvents(body, signal)) {
+      for await (const event of readSseEvents(body, signal, this.#sseOptions())) {
         if (event.data === '') continue;
         let raw: unknown;
         try {
@@ -286,7 +302,7 @@ export class HttpUpstream implements McpUpstream {
     let captured = false;
     const task = (async () => {
       try {
-        for await (const event of readSseEvents(body, signal)) {
+        for await (const event of readSseEvents(body, signal, this.#sseOptions())) {
           if (event.data === '') continue;
           let raw: unknown;
           try {
@@ -382,7 +398,7 @@ export class HttpUpstream implements McpUpstream {
     while (this.#connected && !signal.aborted) {
       try {
         // info 需要感知仅携带 id/retry 的空 data 事件以续传并采用服务端退避
-        for await (const event of readSseEvents(body, signal, { emitMetadataOnly: true })) {
+        for await (const event of readSseEvents(body, signal, this.#sseOptions({ emitMetadataOnly: true }))) {
           if (event.id !== undefined || event.data !== '') idleReconnects = 0;
           if (event.id !== undefined) resume.lastEventId = event.id === '' ? null : event.id;
           if (event.retry !== undefined) resume.retryMs = event.retry;
@@ -606,7 +622,7 @@ export class HttpUpstream implements McpUpstream {
   #drainInBackground(body: ReadableStream<Uint8Array>): void {
     const task = (async () => {
       try {
-        for await (const event of readSseEvents(body, this.#lifecycle.signal)) {
+        for await (const event of readSseEvents(body, this.#lifecycle.signal, this.#sseOptions())) {
           if (event.data === '' || event.data === '[DONE]') continue;
           try {
             this.#dispatchMessage(JSON.parse(event.data));

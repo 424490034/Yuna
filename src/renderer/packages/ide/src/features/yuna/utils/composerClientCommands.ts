@@ -12,6 +12,7 @@ import type { SlashMenuEntry } from './composerSlashCommands';
 /** 客户端命令动作 */
 export type ComposerClientCommandAction =
   | { kind: 'open-settings'; nav: SettingsNavId }
+  | { kind: 'open-model-picker' }
   | { kind: 'toggle-plan-mode' };
 
 /** 客户端命令定义 */
@@ -40,6 +41,16 @@ export const COMPOSER_CLIENT_COMMANDS: readonly ComposerClientCommandDefinition[
     name: 'models',
     descriptionKey: 'slashCmd.clientModelsDesc',
     action: { kind: 'open-settings', nav: 'models' },
+  },
+  {
+    name: 'model',
+    descriptionKey: 'slashCmd.clientModelDesc',
+    action: { kind: 'open-model-picker' },
+  },
+  {
+    name: 'switch',
+    descriptionKey: 'slashCmd.clientSwitchDesc',
+    action: { kind: 'open-model-picker' },
   },
   {
     name: 'usage',

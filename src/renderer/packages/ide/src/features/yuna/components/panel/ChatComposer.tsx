@@ -228,6 +228,12 @@ export function ChatComposer({
 	useEffect(() => {
 		onInputHeight?.();
 	}, [segments, onInputHeight]);
+	/** 斜杠命令 /model /switch：打开当前窗口的模型选择面板 */
+	useEffect(() => {
+		const openPicker = (): void => setModelPickerOpen(true);
+		window.addEventListener('yuna-shell:openModelPicker', openPicker);
+		return () => window.removeEventListener('yuna-shell:openModelPicker', openPicker);
+	}, [setModelPickerOpen]);
 	const injected = useContext(ComposerActionsContext);
 	const onSendFn = injected?.onSend ?? onSend;
 	const onAbortFn = injected?.onAbort ?? onAbort;

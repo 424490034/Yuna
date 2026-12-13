@@ -26,6 +26,8 @@ import {
 import type { ComposerMcpAssetSelection } from '../components/panel/useComposerMcpAssets';
 import { parseMcpPromptTokens } from '../utils/composerMcpAssets';
 import { filterSkillInvokeMenuItems, type SkillInvokeMenuItem } from '../utils/composerSkillInvocations';
+import { sortSlashMenuEntriesByFrecency } from '../utils/composerCommandFrecency';
+import { useSlashCommandFrecency } from './useSlashCommandFrecency';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
 import {
@@ -85,6 +87,8 @@ export function useComposerSlashCommand(
 	const subcommandCtxRef = useRef<SubcommandCompletionContext | null>(null);
 	subcommandCtxRef.current = subcommandCtx;
 	const lastSlashQueryRef = useRef('');
+	// info 命令使用统计：同层按 frecency 排序，选中后记录
+	const frecency = useSlashCommandFrecency();
 
 	const mergedEntries = useMemo(
 		() =>
@@ -98,8 +102,10 @@ export function useComposerSlashCommand(
 
 	const commandRows = useMemo(() => {
 		const filtered = filterSlashMenuEntries(mergedEntries, slashQuery);
-		return filtered.map((c) => resolveSlashMenuRow(c, opts.t));
-	}, [mergedEntries, slashQuery, opts.t]);
+		return sortSlashMenuEntriesByFrecency(filtered, slashQuery, frecency.usage).map((c) =>
+			resolveSlashMenuRow(c, opts.t)
+		);
+	}, [mergedEntries, slashQuery, opts.t, frecency.usage]);
 
 	const skillItems = useMemo(
 		() => filterSkillInvokeMenuItems(opts.skills, slashQuery),
@@ -373,9 +379,11 @@ export function useComposerSlashCommand(
 						: insert.text;
 				applySlashTokenInsert(root, () => document.createTextNode(text), handlers);
 			}
+			// info 记录命令使用（供同层补全按 frecency 排序）
+			frecency.record(picked.row.name);
 			closeSlashMenu();
 		},
-		[closeSlashMenu, getRich, getSegmentsSetter]
+		[closeSlashMenu, getRich, getSegmentsSetter, frecency]
 	);
 
 	/** 避免 applySlashSelection 抖动 → handleSlashKeyDown 重建 → sharedComposerProps 连带失效 */

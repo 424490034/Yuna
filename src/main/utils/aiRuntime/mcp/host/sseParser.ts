@@ -16,6 +16,8 @@ export interface SseEvent {
 export interface ReadSseOptions {
   // info 为 true 时，仅携带 id/retry 而无 data 的事件也会产出，供监听重连读取游标与退避
   emitMetadataOnly?: boolean;
+  // info 收到 `:` 开头的 keep-alive 注释行时回调（按连接心跳使用，不产出事件）
+  onComment?: (comment: string) => void;
 }
 
 // info 行缓冲状态
@@ -101,7 +103,11 @@ export async function* readSseEvents(
   // info 消费一行字段
   const consume = (line: string): SseEvent | undefined => {
     if (line === '') return flush();
-    if (line.startsWith(':')) return undefined;
+    // info keep-alive 注释行：回调心跳后忽略，不污染事件字段
+    if (line.startsWith(':')) {
+      options?.onComment?.(line.slice(1).trim());
+      return undefined;
+    }
     const colon = line.indexOf(':');
     const field = colon < 0 ? line : line.slice(0, colon);
     let value = colon < 0 ? '' : line.slice(colon + 1);

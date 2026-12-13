@@ -744,3 +744,40 @@ describe('runExtensionsAction · 扩展路径信息（宿主文件系统按需�
 		).resolves.toEqual({ ok: false, error: 'invalid-id' });
 	});
 });
+
+describe('runExtensionsAction · 扩展启停分层', () => {
+	/** 分层结果：demo.demo-ext 被项目禁用并由项目层接管 */
+	const enablement = {
+		disabledIds: ['demo.demo-ext'],
+		enabledIds: [],
+		owners: new Map([['demo.demo-ext', 'project' as const]]),
+	};
+
+	it('列表按分层结果标为禁用并附带接管层', async () => {
+		const { deps } = createDeps({
+			resolveExtensionEnablement: async () => enablement,
+		});
+		const resp = await runExtensionsAction(
+			{ action: 'extensions:list', payload: { workspaceRoot: '/w' } },
+			deps,
+			CONTEXT
+		);
+		expect(resp.ok).toBe(true);
+		const items = resp.items as Array<{ enabled: boolean; overriddenBy?: string }>;
+		expect(items[0]).toMatchObject({ enabled: false, overriddenBy: 'project' });
+	});
+
+	it('被项目配置接管的扩展拒绝面板全局启停', async () => {
+		const { deps, calls } = createDeps({
+			resolveExtensionEnablement: async () => enablement,
+		});
+		const resp = await runExtensionsAction(
+			{ action: 'extensions:setEnabled', payload: { id: 'demo.demo-ext', enabled: true } },
+			deps,
+			CONTEXT
+		);
+		expect(resp.ok).toBe(false);
+		expect(String(resp.error)).toContain('项目');
+		expect(calls.setExtensionEnabled).toBeUndefined();
+	});
+});

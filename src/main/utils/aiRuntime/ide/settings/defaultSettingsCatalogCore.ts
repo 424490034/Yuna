@@ -473,6 +473,21 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 项目层 provider 启停过滤（默认关闭；仅项目/路径作用域显式启用时生效）
   { id: 'models.projectProviderFilterEnabled', type: 'boolean', default: false, description: '项目层 provider 过滤开关' },
   { id: 'models.projectDisabledProviders', type: 'array', default: [], description: '项目层禁用 provider 列表' },
+  // info 扩展启停分层列表：禁用跨层追加，启用从禁用集合扣除（项目可重新启用全局禁用项）
+  {
+    id: 'extensions.disabledExtensions',
+    type: 'array',
+    default: [],
+    merge: 'append',
+    description: '禁用扩展 id 列表（全局/项目/路径层追加合并）',
+  },
+  {
+    id: 'extensions.enabledExtensions',
+    type: 'array',
+    default: [],
+    merge: 'append',
+    description: '重新启用扩展 id 列表（优先于禁用列表，供项目重新启用全局禁用项）',
+  },
   // info 辅助服务策略（judge / 辅助角色模型：允许 / 仅当前 provider / 关闭；缺省全部允许）
   {
     id: IDE_AUXILIARY_MODEL_POLICY_SETTING_ID,

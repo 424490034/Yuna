@@ -26,6 +26,11 @@ import type { ExtRegistryEntry } from '../../../aiRuntime/ide/extensions/extRegi
 import type { DownloadProgress } from '../../../aiRuntime/ide/lsp/lspDownload';
 import type { ExtVscodeSyncOptions, ExtVscodeSyncResult } from '../../../aiRuntime/ide/extensions/extVscodeSync';
 import type { ExtCompatStatus } from '../../../aiRuntime/ide/extensions/extCompatStatus';
+import type { ExtensionEnablement } from '../../../aiRuntime/ide/extensions/extEnableListCore';
+import {
+	extensionEnableOwnerOf,
+	isExtensionDisabledByLayers,
+} from '../../../aiRuntime/ide/extensions/extEnableListCore';
 
 /** 扩展 RPC 请求体（与渲染层契约一致） */
 export interface ExtensionsRpcReq {
@@ -107,6 +112,10 @@ export interface ExtensionsRpcDeps {
 	getDefaultVscodeExtensionsDir: () => string;
 	/** 从 VS Code 扩展目录同步已装扩展（返回含跳过原因的同步结论） */
 	syncExtensionsFromVscode: (options: ExtVscodeSyncOptions) => Promise<ExtVscodeSyncResult>;
+	/** 解析扩展启停分层列表（可选；缺省表示不做分层应用） */
+	resolveExtensionEnablement?: (options: {
+		workspaceRoot?: string;
+	}) => Promise<ExtensionEnablement>;
 }
 
 /** 动作上下文 */
@@ -129,6 +138,12 @@ function payloadOf(body: ExtensionsRpcReq): Record<string, unknown> {
 function requiredString(payload: Record<string, unknown>, key: string): string | null {
 	const value = payload[key];
 	return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+/** 取载荷中的工作区根目录（可选；缺失或非法返回 undefined） */
+function workspaceRootOf(payload: Record<string, unknown>): string | undefined {
+	const value = payload.workspaceRoot;
+	return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 /** 错误转可读消息 */
@@ -210,7 +225,27 @@ export async function runExtensionsAction(
 					userDataDir: context.userDataDir,
 					withEntryPoints: payload.withEntryPoints === true,
 				});
-				return { ok: true, items };
+				const workspaceRoot = workspaceRootOf(payload);
+				const enablement = await deps.resolveExtensionEnablement?.({
+					...(workspaceRoot ? { workspaceRoot } : {}),
+				});
+				if (!enablement) {
+					return { ok: true, items };
+				}
+				// info 分层列表生效：禁用项标为未启用，被项目/路径层接管的条目附带 owner
+				const merged = items.map((item) => {
+					const disabled = isExtensionDisabledByLayers(enablement, item.id);
+					const owner = extensionEnableOwnerOf(enablement, item.id);
+					if (!disabled && !owner) {
+						return item;
+					}
+					return {
+						...item,
+						...(disabled ? { enabled: false, status: 'disabled' as const } : {}),
+						...(owner ? { overriddenBy: owner } : {}),
+					};
+				});
+				return { ok: true, items: merged };
 			}
 			case 'extensions:activationIndex': {
 				const index = await deps.buildActivationIndex({ userDataDir: context.userDataDir });
@@ -326,6 +361,18 @@ export async function runExtensionsAction(
 				}
 				if (typeof payload.enabled !== 'boolean') {
 					return { ok: false, error: 'invalid-enabled' };
+				}
+				// info 项目/路径层已接管该 id：面板全局写入不生效，直接拒绝并说明原因
+				const workspaceRoot = workspaceRootOf(payload);
+				const enablement = await deps.resolveExtensionEnablement?.({
+					...(workspaceRoot ? { workspaceRoot } : {}),
+				});
+				const owner = extensionEnableOwnerOf(enablement, id);
+				if (owner) {
+					return {
+						ok: false,
+						error: `扩展 ${id} 的启停由${owner === 'project' ? '项目' : '路径作用域'}配置接管，请在对应配置中修改`,
+					};
 				}
 				const entry = await deps.setExtensionEnabled(id, payload.enabled, {
 					userDataDir: context.userDataDir,
