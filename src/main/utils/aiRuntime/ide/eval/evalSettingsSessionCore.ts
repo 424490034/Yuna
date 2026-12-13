@@ -38,6 +38,17 @@ export function resolveEvalSettingsIdleTimeoutMs(settings: EvalSettings): number
   return resolveEvalIdleTimeoutMs(readEvalIdleTimeoutEnv() ?? settings.idleTimeoutMs);
 }
 
+// 合并设置与显式 Python 选项，显式透传白名单优先
+function resolvePythonOptions(
+  settings: EvalSettings,
+  python: EvalSessionPythonOptions | undefined,
+): EvalSessionPythonOptions {
+  if (python?.envPassthrough) {
+    return python;
+  }
+  return { ...python, envPassthrough: settings.envPassthrough };
+}
+
 // 将设置转换为会话启动选项
 export function buildEvalSessionOptionsFromSettings(
   options: EvalSessionFromSettingsOptions,
@@ -58,7 +69,7 @@ export function buildEvalSessionOptionsFromSettings(
     resources: createEvalResourceOptionsFromSettings(settings),
     prelude: options.prelude,
     preludes: options.preludes,
-    python: options.python,
+    python: resolvePythonOptions(settings, options.python),
   };
   if (options.registry) {
     sessionOptions.tools = {

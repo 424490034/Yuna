@@ -148,6 +148,24 @@ describe('evalSettingsCore', () => {
     });
   });
 
+  it('环境变量透传白名单去空白去重并回落空', () => {
+    // 合法与非法的混合白名单
+    const settings = normalizeEvalSettings({
+      envPassthrough: {
+        names: [' ST_AGENT ', '', 'ST_AGENT', 1],
+        prefixes: ['ATRIUM_', '   '],
+      },
+    });
+    // 非法白名单
+    const invalid = normalizeEvalSettings({ envPassthrough: 'all' });
+
+    expect(settings.envPassthrough).toEqual({
+      names: ['ST_AGENT'],
+      prefixes: ['ATRIUM_'],
+    });
+    expect(invalid.envPassthrough).toEqual(DEFAULT_EVAL_SETTINGS.envPassthrough);
+  });
+
   it('语言归一化仅接受 python，其余回落 js', () => {
     expect(normalizeEvalSettingsLanguage('python')).toBe('python');
     expect(normalizeEvalSettingsLanguage('js')).toBe('js');
