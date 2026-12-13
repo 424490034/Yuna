@@ -141,7 +141,7 @@ export function parseChildPolicy(value: unknown): SubSessionChildPolicy | undefi
 /** 解析外部会话来源 */
 export function parseForeignSource(value: unknown): ForeignSessionSource {
   const source = asString(value);
-  if (source === 'claude' || source === 'codex') {
+  if (source === 'claude' || source === 'codex' || source === 'agy') {
     return source;
   }
   throw new ForeignSessionError('UNKNOWN_SOURCE', `不支持的外部会话来源：${source || '(empty)'}`);

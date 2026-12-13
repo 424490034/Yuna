@@ -1,7 +1,7 @@
 /** 会话包 RPC 渲染层契约（与主进程 sessionPackRpc 请求/响应形状保持一致） */
 
 /** 外部会话来源 */
-export type SessionPackForeignSource = 'claude' | 'codex';
+export type SessionPackForeignSource = 'claude' | 'codex' | 'agy';
 
 /** 归档命中来源：标题 / 用户消息 / 助手消息 */
 export type ArchiveSearchMatchSource = 'title' | 'user' | 'assistant';

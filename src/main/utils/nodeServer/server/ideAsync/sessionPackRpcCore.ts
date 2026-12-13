@@ -128,6 +128,7 @@ async function handleForeignList(
     source,
     claudeRoot: deps.foreignClaudeRoot,
     codexRoot: deps.foreignCodexRoot,
+    ...(deps.foreignAgyRoot ? { agyRoot: deps.foreignAgyRoot } : {}),
     sessionRoot: deps.sessionRoot,
     ...(maxSessions !== undefined ? { maxSessions } : {}),
   });
@@ -151,6 +152,7 @@ async function handleForeignImport(
     workspaceKey,
     claudeRoot: deps.foreignClaudeRoot,
     codexRoot: deps.foreignCodexRoot,
+    ...(deps.foreignAgyRoot ? { agyRoot: deps.foreignAgyRoot } : {}),
     sessionRoot: deps.sessionRoot,
     ...(asString(body.title) ? { title: asString(body.title) } : {}),
     ...(asString(body.threadId) ? { threadId: asString(body.threadId) } : {}),

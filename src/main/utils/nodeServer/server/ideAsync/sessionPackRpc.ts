@@ -13,6 +13,7 @@ import { app } from 'electron';
 
 import type { LogicFuncProps } from '../../router';
 import { createFsSessionPackStorage } from '../../../aiRuntime/ide/session/sessionPackStorage';
+import { defaultAgyRoot } from '../../../aiRuntime/ide/session/foreignSessionAgyDiscoveryCore';
 import { handleSessionPackRpc } from './sessionPackRpcCore';
 import type {
   SessionPackRpcDeps,
@@ -37,6 +38,7 @@ function createDefaultDeps(): SessionPackRpcDeps {
     sessionRoot: path.join(userData, 'yuna-sessions'),
     foreignClaudeRoot: path.join(os.homedir(), '.claude'),
     foreignCodexRoot: path.join(os.homedir(), '.codex'),
+    foreignAgyRoot: defaultAgyRoot(),
     transcriptsRoot: path.join(userData, 'subagent_transcripts'),
   };
 }

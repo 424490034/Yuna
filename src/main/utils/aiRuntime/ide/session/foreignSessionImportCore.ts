@@ -8,9 +8,11 @@
  */
 
 import type { CustomEntry, SessionEntry } from './sessionEntriesCore';
+import { parseAgyRecords } from './foreignSessionAgyCore';
 import { parseClaudeRecords } from './foreignSessionClaudeCore';
 import { parseCodexRecords } from './foreignSessionCodexCore';
 import { foreignPreview, parseForeignJsonl } from './foreignSessionRecordCore';
+import { translateForeignSessionTools } from './foreignSessionToolTranslationCore';
 import {
   ForeignSessionError,
   type ForeignImportBreadcrumb,
@@ -31,6 +33,8 @@ export interface ParseForeignSessionInput {
   fallbackTimestamp?: number;
   /** 标题覆盖（来自来源侧栏） */
   title?: string;
+  /** 是否为紧凑转录（agy 参数被重编码） */
+  compact?: boolean;
 }
 
 /**
@@ -49,13 +53,16 @@ export function parseForeignSession(input: ParseForeignSessionInput): ForeignPar
   const parsed =
     input.source === 'claude'
       ? parseClaudeRecords(records, skipped, fallback)
-      : parseCodexRecords(records, skipped, fallback);
+      : input.source === 'codex'
+        ? parseCodexRecords(records, skipped, fallback)
+        : parseAgyRecords(records, skipped, fallback, input.compact === true);
   if (parsed.entries.length === 0) {
     throw new ForeignSessionError('NO_IMPORTABLE_ENTRIES', '外部会话没有可导入的消息');
   }
   const title = foreignPreview(input.title);
   return {
     ...parsed,
+    entries: translateForeignSessionTools(input.source, parsed.entries),
     sourceId: input.sourceId ?? parsed.sourceId,
     ...(title ? { title } : {}),
   };
