@@ -16,6 +16,7 @@ describe('YUNA_LSP_DEFAULTS', () => {
       diagnosticsOnWrite: true,
       diagnosticsOnEdit: false,
       diagnosticsDeduplicate: true,
+      workspaceDiagnostics: true,
       requestTimeout: 10,
       servers: {},
     });

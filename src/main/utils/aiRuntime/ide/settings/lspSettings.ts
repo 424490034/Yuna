@@ -47,6 +47,8 @@ export interface YunaLspSettings {
   diagnosticsOnEdit: boolean;
   /** 诊断去重 */
   diagnosticsDeduplicate: boolean;
+  /** 工作区诊断（file="*"）开关；仅操作者层可设，项目不可覆写 */
+  workspaceDiagnostics: boolean;
   /** 请求超时（秒） */
   requestTimeout: number;
   /** 自定义服务器映射（同名覆盖内核 LSP 缺省） */
@@ -62,6 +64,7 @@ export const YUNA_LSP_DEFAULTS: YunaLspSettings = {
   diagnosticsOnWrite: true,
   diagnosticsOnEdit: false,
   diagnosticsDeduplicate: true,
+  workspaceDiagnostics: true,
   requestTimeout: 10,
   servers: {},
 };
@@ -149,6 +152,7 @@ export function resolveYunaLspSettings(
     'diagnosticsOnWrite',
     'diagnosticsOnEdit',
     'diagnosticsDeduplicate',
+    'workspaceDiagnostics',
   ] as const) {
     const value = overrides?.[key] ?? readSettingValue(`lsp.${key}`);
     if (typeof value === 'boolean') {
@@ -174,6 +178,8 @@ export function lspSettingDefinitions(): readonly SettingDefinition[] {
     { id: 'lsp.diagnosticsOnWrite', type: 'boolean', default: true, description: '写后 LSP 诊断回注' },
     { id: 'lsp.diagnosticsOnEdit', type: 'boolean', default: false, description: '编辑后 LSP 诊断回注' },
     { id: 'lsp.diagnosticsDeduplicate', type: 'boolean', default: true, description: '延迟诊断去重' },
+    // info 工作区诊断安全门：仅操作者层可设，项目配置不可覆写
+    { id: 'lsp.workspaceDiagnostics', type: 'boolean', default: true, description: '允许 file="*" 运行项目检查器（仅操作者层可设）' },
     {
       id: 'lsp.requestTimeout',
       type: 'number',

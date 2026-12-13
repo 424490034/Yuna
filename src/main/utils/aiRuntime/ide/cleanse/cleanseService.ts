@@ -11,6 +11,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { isOperatorWorkspaceDiagnosticsEnabled } from '../settings/operatorWorkspaceDiagnosticsGate';
 import { buildCleanseReportText } from './cleanseSessionTextCore';
 import { registerCleanseControl, releaseCleanseControl } from './cleanseRunControl';
 import { resolveCleanseDiscovery } from './discoveryResolve';
@@ -68,6 +69,8 @@ export interface CleanseServiceDeps {
   buildExecutor?: (context: { workspaceRoot: string; threadId: string; discovered: DiscoveredChecker[] }) => CleanseRepairExecutor;
   /** 验证执行器构造（缺省用 executorAdapter 命令接线） */
   buildVerifyRunner?: (context: { projectCwd: string; discovered: DiscoveredChecker[] }) => CleanseVerifyRunner;
+  /** 工作区诊断安全门（缺省读操作者全局设置；测试可注入） */
+  isWorkspaceDiagnosticsEnabled?: () => boolean;
 }
 
 /** 启动入参 */
@@ -137,6 +140,12 @@ export async function startCleanseRun(
   }
   if (!deps.threadExists(params.threadId)) {
     return { ok: false, error: 'thread-not-found' };
+  }
+  // info 工作区诊断安全门：项目检查器执行需操作者层开启（项目配置不可覆写）
+  const workspaceDiagnosticsEnabled =
+    (deps.isWorkspaceDiagnosticsEnabled ?? isOperatorWorkspaceDiagnosticsEnabled)();
+  if (!workspaceDiagnosticsEnabled) {
+    return { ok: false, error: 'workspace-diagnostics-disabled' };
   }
   if (runningByThread.has(params.threadId)) {
     return { ok: false, error: 'cleanse-run-in-flight' };

@@ -5,6 +5,10 @@ import { z } from 'zod';
 
 import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 import {
+  isOperatorWorkspaceDiagnosticsEnabled,
+  WORKSPACE_DIAGNOSTICS_DISABLED_TEXT,
+} from '../settings/operatorWorkspaceDiagnosticsGate';
+import {
   registerLspWrite,
   shouldFlushImmediately,
   takeLspWriteBatch,
@@ -117,6 +121,14 @@ export async function executeLspAction(params: {
   /** lsp 工具入参 */
   input: LspToolInput;
 }): Promise<string> {
+  // info 工作区诊断安全门：file="*" 会执行项目受控检查器，仅操作者层可开启
+  if (
+    params.input.action === 'diagnostics' &&
+    params.input.file === '*' &&
+    !isOperatorWorkspaceDiagnosticsEnabled()
+  ) {
+    return WORKSPACE_DIAGNOSTICS_DISABLED_TEXT;
+  }
   const output = await getIdeToolWorkerClient().call({
     sessionKey: params.sessionKey,
     cwd: params.cwd,

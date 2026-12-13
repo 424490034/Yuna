@@ -52,6 +52,7 @@ import { detectCriticalShellCommand } from './commandCriticalGuard';
 // info 每代理编辑日志：写前/写后快照登记（选择性提交的行归属数据源）
 import { callLabel, readJournalSnapshot, type FileSnapshot } from './commit/changeJournalCore';
 import { recordAgentCall, recordAgentChange } from './commit/changeJournalService';
+import { getFileChangePrivacy, isPrivateFileChangePath } from './commit/fileChangePrivacy';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
 	executeInternalUrlRead,
@@ -274,6 +275,17 @@ export interface IdeNativeToolOptions {
   imageTextOnly?: boolean;
   /** 图片描述生成器（纯文本模型读图用；缺省走本机图片转文字） */
   describeImage?: ImageDescribeFn;
+}
+
+/** 文件变更隐私根本地缓存：进程内惰性构建一次 */
+let cachedFileChangePrivacy: ReturnType<typeof getFileChangePrivacy> | undefined;
+
+/** 取文件变更隐私根（惰性构建后复用） */
+function fileChangePrivacyRoots(): ReturnType<typeof getFileChangePrivacy> {
+  if (!cachedFileChangePrivacy) {
+    cachedFileChangePrivacy = getFileChangePrivacy();
+  }
+  return cachedFileChangePrivacy;
 }
 
 /** 判定路径值是否为非本地路径（内部 URI/URL 放行白名单，本地路径才校验） */
@@ -1443,7 +1455,11 @@ function buildIdeNativeTool(
       // info 编辑日志写前快照：仅写类文件工具登记（bash 用调用时间窗归因）
       let journalBefore: FileSnapshot | undefined;
       const journalsFileTool = proxyTool.name === 'write' || proxyTool.name === 'edit' || proxyTool.name === 'ast_edit';
-      if (journalsFileTool && options.threadId && abs) {
+      // info 隐私边界：敏感路径不读快照、不落编辑日志（按路径位置判定，工作区外普通文本仍记录）
+      const journalPathPrivate = journalsFileTool && abs
+        ? isPrivateFileChangePath(abs, fileChangePrivacyRoots())
+        : false;
+      if (journalsFileTool && options.threadId && abs && !journalPathPrivate) {
         journalBefore = await readJournalSnapshot(abs);
       }
       // info bash 调用时间窗起点：脚本类改动落在窗口内时归因到该代理
@@ -1493,7 +1509,7 @@ function buildIdeNativeTool(
       }
       // info 编辑日志落记录：写类工具成功后登记写前/写后快照，bash 登记调用时间窗
       const journalResult = result as { isError?: boolean } | null;
-      if (!journalResult?.isError && journalsFileTool && journalBefore !== undefined && options.threadId && abs) {
+      if (!journalResult?.isError && journalsFileTool && !journalPathPrivate && journalBefore !== undefined && options.threadId && abs) {
         const afterSnapshot = await readJournalSnapshot(abs);
         if (afterSnapshot !== undefined) {
           recordAgentChange(options.threadId, {
