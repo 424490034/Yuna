@@ -242,6 +242,11 @@ describe('resolveTokenizerFamily · 族判定', () => {
     expect(resolveTokenizerFamily('some-model', 'zhipu')).toBe('glm');
   });
 
+  it('MiniMax 按模型关键字与厂商识别', () => {
+    expect(resolveTokenizerFamily('minimax-m3')).toBe('minimax');
+    expect(resolveTokenizerFamily('some-model', 'minimax-portal-cn')).toBe('minimax');
+  });
+
   it('OpenAI 与 Anthropic 族可被识别', () => {
     expect(resolveTokenizerFamily('gpt-4o')).toBe('openai');
     expect(resolveTokenizerFamily('claude-opus-4-6')).toBe('anthropic');

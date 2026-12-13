@@ -48,9 +48,13 @@ describe('tokenizerEncodingForModel（native 编码映射）', () => {
   });
 
   it('新增 tokenizer 族显式降级 o200k（无 native rank 表，按近似计量）', () => {
-    for (const family of ['gemini4', 'gemma3', 'gemma4', 'llama4', 'minimax', 'muse']) {
+    for (const family of ['gemini4', 'gemma3', 'gemma4', 'llama4', 'muse']) {
       expect(tokenizerEncodingForModel(family)).toBe('o200k');
     }
+  });
+
+  it('MiniMax 映射到自身编码标识，不回退 o200k', () => {
+    expect(tokenizerEncodingForModel('minimax')).toBe('minimax');
   });
 });
 

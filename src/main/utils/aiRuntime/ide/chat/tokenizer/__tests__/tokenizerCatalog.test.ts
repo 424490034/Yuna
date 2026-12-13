@@ -29,6 +29,14 @@ describe('编码族判定', () => {
     expect(resolveFamily('glm-5.3')).toBe('glm');
   });
 
+  it('MiniMax M1–M3.x 识别为 minimax（前缀、路径前缀与厂商均覆盖）', () => {
+    expect(resolveFamily('minimax-m1')).toBe('minimax');
+    expect(resolveFamily('MiniMax-M2.7')).toBe('minimax');
+    expect(resolveFamily('minimax-m3.1-flash')).toBe('minimax');
+    expect(resolveFamily('minimaxai/minimax-m3')).toBe('minimax');
+    expect(resolveFamily('some-model', 'minimax-portal-cn')).toBe('minimax');
+  });
+
   it('厂商 id 优先于模型 id 推断', () => {
     expect(resolveFamily('my-proxy-model', 'anthropic')).toBe('anthropic');
     expect(resolveFamily('gpt-4o', 'custom')).toBe('openai');
@@ -76,6 +84,16 @@ describe('计量路由', () => {
     expect(route.fallbackLevels).toEqual(['local-approx', 'calibrated']);
   });
 
+  it('MiniMax 族走本地精确原生词表，不回退 OpenAI', () => {
+    const route = resolveTokenizerRoute('minimax-m3');
+    expect(route.family).toBe('minimax');
+    expect(route.level).toBe('local-exact');
+    expect(route.backendId).toBe('native-minimax');
+    expect(route.requiresNetwork).toBe(false);
+    expect(route.tableId).toBeUndefined();
+    expect(route.fallbackLevels).toEqual(['local-approx', 'calibrated']);
+  });
+
   it('Claude 族路由按版本声明表 id（claude-3 与 claude-4 区分）', () => {
     expect(resolveTokenizerRoute('claude-3-5-sonnet').tableId).toBe('anthropic-claude3');
     expect(resolveTokenizerRoute('claude-3-7-haiku').tableId).toBe('anthropic-claude3');
@@ -114,7 +132,7 @@ describe('计量路由', () => {
   it('路由表覆盖全部族', () => {
     const routes = listTokenizerRoutes();
     expect(Object.keys(routes).sort()).toEqual(
-      ['anthropic', 'deepseek', 'glm', 'kimi', 'openai', 'qwen', 'unknown'].sort(),
+      ['anthropic', 'deepseek', 'glm', 'kimi', 'minimax', 'openai', 'qwen', 'unknown'].sort(),
     );
   });
 });

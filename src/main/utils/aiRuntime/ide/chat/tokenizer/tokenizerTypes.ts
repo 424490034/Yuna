@@ -27,6 +27,7 @@ export type TokenizerFamily =
   | 'deepseek'
   | 'kimi'
   | 'glm'
+  | 'minimax'
   | 'unknown';
 
 /** 计量层级优先级（数值越大越精确；用于路由与降级判定） */

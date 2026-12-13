@@ -5,6 +5,7 @@
  * - OpenAI 族 → 本地精确（`gpt-tokenizer`，词表随包分发，零网络）
  * - 国产族 → 本地精确：qwen / deepseek / glm 走 HF `tokenizer.json`；
  *   kimi 走字节域 BPE（`kimi-byte-bpe`，官方仅发布 tiktoken.model）
+ * - MiniMax 族 → 本地精确（原生 token 模块的 MiniMax 词表，随产物分发）
  * - Claude 族 → 官方 `count_tokens` 端点（按需联网），本地近似兜底
  * - 未知族 → 校准层（保守估算，不做乐观假设）
  *
@@ -28,6 +29,7 @@ const MODEL_CATALOG_ENTRIES: readonly { prefix: string; family: TokenizerFamily 
   { prefix: 'moonshot-', family: 'kimi' },
   { prefix: 'glm-', family: 'glm' },
   { prefix: 'chatglm-', family: 'glm' },
+  { prefix: 'minimax', family: 'minimax' },
 ];
 
 /** 模型目录（长前缀优先匹配） */
@@ -110,6 +112,12 @@ const ROUTE_TABLE: Record<
     level: 'local-hf-exact',
     backendId: 'hf-tokenizers',
     tableId: 'glm',
+    requiresNetwork: false,
+    fallbackLevels: ['local-approx', 'calibrated'],
+  },
+  minimax: {
+    level: 'local-exact',
+    backendId: 'native-minimax',
     requiresNetwork: false,
     fallbackLevels: ['local-approx', 'calibrated'],
   },

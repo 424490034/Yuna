@@ -17,6 +17,7 @@ import {
 import { hfTokenizerCounter } from './hfTokenizerCounter';
 import { kimiBpeCounter } from './kimiBpeCounter';
 import { localApproximationCore } from './localApproximationCore';
+import { minimaxTokenizerCounter } from './minimaxTokenizerCounter';
 import { resolveTokenizerRoute, type TokenizerRoute } from './tokenizerCatalog';
 import { warnTokenizerDegradeOnce } from './tokenizerDegradeLog';
 import { invalidateEstimateCache } from './tokenizerEstimateCache';
@@ -25,13 +26,14 @@ import {
   planFragmentCounts,
   writeFragmentTokens,
 } from './tokenizerFragmentCache';
-import { isTokenizerTableProvidedForTableId, resolveTokenizerFamily } from './tokenizerTableCore';
+import { isTokenizerTableProvidedForTableId } from './tokenizerTableCore';
 import {
   TokenDegradeReason,
   TOKEN_METER_LEVEL_PRECEDENCE,
   type TokenCountContext,
   type TokenCountOutcome,
   type TokenCounterBackend,
+  type TokenizerFamily,
   type TokenMeterLevel,
 } from './tokenizerTypes';
 
@@ -135,13 +137,17 @@ export function getOfficialEndpointBackend(): AnthropicCountTokensBackend | null
   return officialBackend;
 }
 
-/** 按层级取同步后端（`local-hf-exact` 层内 kimi 族由字节域 BPE 后端承接） */
-function resolveSyncBackend(level: TokenMeterLevel, modelId?: string, vendorId?: string): TokenCounterBackend | null {
+/** 按层级与已解析族取同步后端（同层内按族分派到专用后端） */
+function resolveSyncBackend(level: TokenMeterLevel, family: TokenizerFamily): TokenCounterBackend | null {
   if (level === 'local-exact') {
+    // info MiniMax 族用原生 MiniMax 词表，其余本地精确族沿用 OpenAI 词表后端
+    if (family === 'minimax') {
+      return minimaxTokenizerCounter;
+    }
     return gptTokenizerCounter;
   }
   if (level === 'local-hf-exact') {
-    if (modelId !== undefined && resolveTokenizerFamily(modelId, vendorId) === 'kimi') {
+    if (family === 'kimi') {
       return kimiBpeCounter;
     }
     return hfTokenizerCounter;
@@ -288,7 +294,7 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
         minLevel,
       );
     }
-    const backend = resolveSyncBackend(level, input.modelId, input.vendorId);
+    const backend = resolveSyncBackend(level, route.family);
     if (!backend) {
       continue;
     }

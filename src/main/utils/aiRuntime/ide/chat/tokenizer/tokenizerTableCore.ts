@@ -97,6 +97,13 @@ const VENDOR_FAMILY_MAP: Readonly<Record<string, TokenizerFamily>> = {
   zhipuai: 'glm',
   bigmodel: 'glm',
   'z-ai': 'glm',
+  minimax: 'minimax',
+  'minimax-cn': 'minimax',
+  'minimax-code': 'minimax',
+  'minimax-code-cn': 'minimax',
+  'minimax-portal': 'minimax',
+  'minimax-portal-cn': 'minimax',
+  minimaxi: 'minimax',
 };
 
 /** 模型 id 关键字到编码族的映射（按数组顺序匹配，国产族优先于通用族） */
@@ -108,6 +115,7 @@ const MODEL_FAMILY_RULES: ReadonlyArray<{
   { family: 'deepseek', pattern: /deepseek/i },
   { family: 'kimi', pattern: /kimi|moonshot/i },
   { family: 'glm', pattern: /glm|chatglm|zhipu/i },
+  { family: 'minimax', pattern: /minimax/i },
   { family: 'anthropic', pattern: /claude/i },
   {
     family: 'openai',

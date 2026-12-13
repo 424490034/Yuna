@@ -4,7 +4,7 @@
  * 口径（蓝本 tokenizer.ts + output-budget.ts 等价移植；项目无 native addon，
  * 计数层为「编码族路由 + 三模式语义 + 近似折算」纯函数面）：
  * - native 编码映射：目录已知 tokenizer 族 → 编码标识（claude/qwen3/deepseek/kimi/glm5/
- *   cl100k/o200k 族）；未知族一律 o200k 兜底（蓝本口径）；
+ *   minimax/cl100k/o200k 族）；未知族一律 o200k 兜底（蓝本口径）；
  * - 三模式：strict/approximate/upperbound——addon（本项目的精确计数层）已识别时走
  *   native 结果；未识别时 strict/upperbound 用原始字节长（**永不低估**）、approximate
  *   用 bytes÷4 估算；provider usage 仅定价不计数（不进本核心）；
@@ -29,11 +29,12 @@ export const TOKENIZER_FAMILY_ENCODINGS: Record<string, string> = {
   cl100k: 'cl100k',
   o200k: 'o200k',
   // info 新族在本仓无 native rank 表：显式登记并降级 o200k（近似），避免落入「未知族」而不可观测
+  // info MiniMax 由原生 token 模块提供自有词表，映射到自身编码标识，不再回落 o200k
   gemini4: 'o200k',
   gemma3: 'o200k',
   gemma4: 'o200k',
   llama4: 'o200k',
-  minimax: 'o200k',
+  minimax: 'minimax',
   muse: 'o200k',
 };
 
