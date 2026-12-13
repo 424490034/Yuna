@@ -17,8 +17,12 @@ importScripts(
   'worker/side-panel.js',
   'worker/content-bridge.js',
   'worker/panel-handlers.js',
-  'worker/relay-rpc.js',
+  'download-pairing.js',
+  'foreign-frames.js',
+  'debugger-ownership.js',
+  'worker/gif.js',
   'worker/relay-events.js',
+  'worker/relay-rpc.js',
   'worker/relay.js',
 );
 
@@ -248,6 +252,10 @@ function initialize() {
       return false;
     },
   });
+  // info 归属校正：中继 hello 上报的附加标签只保留本扩展真正附加的那些
+  globalThis.YunaRelay.tabs.getAttachedTabIds =
+    globalThis.YunaRelay.debuggerOwnership.readOwnedAttachedTabIds;
+  globalThis.YunaRelay.gif.installGifExport();
   installPanelHub();
   globalThis.YunaRelay.contentBridge.installContentBridge({
     broadcastPanelEvent: broadcastPanelEvent,
