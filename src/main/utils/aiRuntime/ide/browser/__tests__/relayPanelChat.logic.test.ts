@@ -79,7 +79,7 @@ describe('侧栏对话：提交接线', () => {
   const panel = panelOf(sandbox);
 
   /** 构建带记录能力的 actions */
-  function buildActions(store: ChatStore) {
+  function buildActions(store: ChatStore, chips: unknown[] = []) {
     const requests: Record<string, unknown>[] = [];
     const composerEl = { value: '你好' };
     const view = {
@@ -103,7 +103,7 @@ describe('侧栏对话：提交接线', () => {
       activeTab: async () => null,
       refreshTabs: async () => undefined,
       toggleModelMenu: () => undefined,
-      state: { chips: [], teachSteps: [], recording: false },
+      state: { chips, teachSteps: [], recording: false },
       ensureSession: async () => 'k1',
     });
     return { actions, requests, composerEl };
@@ -124,6 +124,19 @@ describe('侧栏对话：提交接线', () => {
     const { actions, requests } = buildActions(store);
     await actions.submit();
     expect(requests).toContainEqual({ op: 'send', sessionKey: 'k1', text: '你好', model: 'p/m1' });
+  });
+
+  it('submit 携带标签上下文（组装 chrome-tab 标签）', async () => {
+    const store = (panel.session as SessionModule).createPanelStore({ now: () => 1000, seed: 1 });
+    const chip = { target: 'PAGEab12.7', url: 'https://example.com', title: '示例', viewport: null };
+    const { actions, requests } = buildActions(store, [chip]);
+    await actions.submit();
+    const send = requests.find((r) => r.op === 'send') as Record<string, unknown> | undefined;
+    expect(send).toBeDefined();
+    const sentText = String(send?.text);
+    expect(sentText).toContain('chrome-tab');
+    expect(sentText).toContain('PAGEab12.7');
+    expect(sentText).toContain('你好');
   });
 });
 

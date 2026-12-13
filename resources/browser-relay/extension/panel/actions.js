@@ -45,7 +45,17 @@
           store.appendMessage({ role: 'user', text: text });
           setInput('');
           store.setWorking(true);
-          var sendBody = { op: 'send', sessionKey: sessionKey, text: text };
+          var tags = [];
+          if (Array.isArray(ctx.state.chips)) {
+            for (var chipIndex = 0; chipIndex < ctx.state.chips.length; chipIndex += 1) {
+              var chipTag = composer.tabContextTag(ctx.state.chips[chipIndex]);
+              if (chipTag) {
+                tags.push(chipTag);
+              }
+            }
+          }
+          var sendText = tags.length > 0 ? composer.composePrompt(tags, text) : text;
+          var sendBody = { op: 'send', sessionKey: sessionKey, text: sendText };
           var modelKey = store.getSnapshot().modelKey;
           if (modelKey) {
             sendBody.model = modelKey;
