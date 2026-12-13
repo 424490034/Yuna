@@ -5,6 +5,7 @@ importScripts(
   'worker/protocol.js',
   'worker/identity.js',
   'worker/tabs.js',
+  'worker/attachments.js',
   'worker/calls.js',
   'worker/capture.js',
   'worker/select-options.js',

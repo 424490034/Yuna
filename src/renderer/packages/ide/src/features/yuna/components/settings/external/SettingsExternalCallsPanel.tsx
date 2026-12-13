@@ -7,6 +7,7 @@ import type {
   BrowserEngineMode,
   CapabilitySettings,
   ExternalBrowserMode,
+  RelayBrowserPreference,
 } from '../../../../../../../../../shared/ide/capabilitySettings';
 import {
   BROWSER_ENGINE_MODES,
@@ -17,6 +18,7 @@ import { useI18n } from '../../../i18n';
 import { useBrowserRelayRpc } from '../../../apis/browserRelay';
 import { CapabilityRadioCard, CapabilityToggleCard } from '../CapabilityOptionCard';
 import { BrowserRelayGuideCard } from './BrowserRelayGuideCard';
+import { RelayBrowserPreferenceField } from './RelayBrowserPreferenceField';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
 import { SETTINGS_TAB_ORDER } from '../settingsSectionOrder';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
@@ -176,6 +178,14 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
     [onChange, value],
   );
 
+  /** 切换中继目标浏览器偏好 */
+  const handleRelayBrowserChange = useCallback(
+    (preference: RelayBrowserPreference) => {
+      onChange({ ...value, relayBrowser: preference });
+    },
+    [onChange, value],
+  );
+
   /** 切换电脑操作 */
   const handleComputerToggle = useCallback(() => {
     onChange({ ...value, computerEnabled: !value.computerEnabled });
@@ -295,12 +305,18 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
                 </section>
 
                 {value.externalBrowserMode === 'auto' ? (
-                  <BrowserRelayGuideCard
-                    status={status}
-                    busy={busy}
-                    error={error}
-                    onAction={runRelay}
-                  />
+                  <>
+                    <RelayBrowserPreferenceField
+                      value={value.relayBrowser ?? 'auto'}
+                      onChange={handleRelayBrowserChange}
+                    />
+                    <BrowserRelayGuideCard
+                      status={status}
+                      busy={busy}
+                      error={error}
+                      onAction={runRelay}
+                    />
+                  </>
                 ) : null}
               </>
             ) : null}

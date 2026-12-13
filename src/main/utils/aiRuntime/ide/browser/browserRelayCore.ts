@@ -7,6 +7,8 @@ import path from 'node:path';
 import { app, shell } from 'electron';
 
 import { detectDefaultBrowser } from './browserRelayBrowser';
+// info 中继目标浏览器偏好：browser.relayBrowser 指定 install/打开扩展页使用的浏览器
+import { readCapabilitySettings } from '../settings/capabilitySettingsCore';
 // info 待生效重载标记：写盘成功但扩展尚未重载时供状态展示
 import { isBrowserRelayReloadPending } from './browserRelayReloadState';
 import {
@@ -169,7 +171,8 @@ export async function readBrowserRelayStatus(
       tabs = await probeRelayTabs(relayUrl);
     }
   }
-  const browser = await detectDefaultBrowser();
+  const preference = readCapabilitySettings().relayBrowser ?? 'auto';
+  const browser = await detectDefaultBrowser(preference);
   const staleNote = describeStaleBlankRelayTabs(tabs.staleBlank);
   if (staleNote) {
     // info 陈旧空白标签恢复/关闭失败时留痕，便于后续排查

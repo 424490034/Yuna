@@ -43,6 +43,14 @@
       onStatus(status);
     }
 
+    /** 释放本链路持有的调试器附加计数（不主动分离，留给后续 attach 接管） */
+    function releaseAttachments() {
+      var module = root.YunaRelay.attachments;
+      if (module && typeof module.releaseLink === 'function') {
+        module.releaseLink();
+      }
+    }
+
     /** 读取版本戳 */
     function readInstallVersion() {
       var install = root.YunaInstall;
@@ -175,6 +183,7 @@
       if (message.t === 'unlinked' || message.t === 'exit') {
         linked = false;
         mode = 'none';
+        releaseAttachments();
         calls.failAll('中继链路已断开');
         reportStatus();
         if (websocket === null) {
@@ -247,6 +256,7 @@
         mode = 'none';
         // info 记录浏览器给出的拒绝原因（宿主未安装/被策略阻止），供面板/状态展示
         hostError = lastError && lastError.message ? lastError.message : undefined;
+        releaseAttachments();
         calls.failAll(hostError || '原生消息主机已断开');
         reportStatus();
         if (websocket === null) {
@@ -309,6 +319,7 @@
         }
         linked = false;
         mode = 'none';
+        releaseAttachments();
         calls.failAll('旧版中继已断开');
         reportStatus();
         scheduleReconnect();
@@ -347,6 +358,7 @@
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
+      releaseAttachments();
       calls.failAll('中继连接已关闭');
       dropNative();
       dropWebSocket();

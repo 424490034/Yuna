@@ -51,9 +51,11 @@ export function BrowserRelayGuideCard({ status, busy, error, onAction }: Props) 
     if (!status) {
       return '';
     }
-    return status.browser.kind === 'unsupported'
-      ? t('settings.externalCalls.browserUnsupported')
-      : status.browser.label;
+    // info 偏好指定的浏览器未安装时保留其名称，便于用户辨认缺失目标
+    if (status.browser.kind === 'unsupported' && !status.browser.missingPreferred) {
+      return t('settings.externalCalls.browserUnsupported');
+    }
+    return status.browser.label;
   }, [status, t]);
 
   return (
@@ -72,6 +74,12 @@ export function BrowserRelayGuideCard({ status, busy, error, onAction }: Props) 
         <span>{stateText}</span>
         {browserText ? <span className="ref-settings-relay-sep">·</span> : null}
         {browserText ? <span>{browserText}</span> : null}
+        {status?.browser.missingPreferred ? (
+          <>
+            <span className="ref-settings-relay-sep">·</span>
+            <span className="ref-settings-relay-warn">{t('settings.externalCalls.relayBrowserMissing')}</span>
+          </>
+        ) : null}
         {status?.extension.needsUpdate ? (
           <>
             <span className="ref-settings-relay-sep">·</span>

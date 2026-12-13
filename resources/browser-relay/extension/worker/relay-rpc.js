@@ -4,8 +4,8 @@
   'use strict';
 
   var tabsApi = root.YunaRelay.tabs;
-  /** 记录由 relay 主动分离的标签，便于区分 detach 原因 */
-  var relayDetachedTabs = new Set();
+  // info 调试器附加共享：同一标签的重复 attach/detach 按计数复用与延迟分离
+  var attachments = root.YunaRelay.attachments;
 
   /**
    * 执行一条 relay RPC
@@ -15,17 +15,15 @@
   async function runRelayRpc(request) {
     switch (request.op) {
       case 'attach':
-        await chrome.debugger.attach({ tabId: request.tabId }, '1.3');
+        await attachments.attachTab(request.tabId, function () {
+          return chrome.debugger.attach({ tabId: request.tabId }, '1.3');
+        });
         return {};
       case 'detach':
-        relayDetachedTabs.add(request.tabId);
-        try {
-          await chrome.debugger.detach({ tabId: request.tabId });
-          return {};
-        } catch (error) {
-          relayDetachedTabs.delete(request.tabId);
-          throw error;
-        }
+        await attachments.detachTab(request.tabId, function () {
+          return chrome.debugger.detach({ tabId: request.tabId });
+        });
+        return {};
       case 'send': {
         var target = request.sessionId
           ? { tabId: request.tabId, sessionId: request.sessionId }
@@ -61,16 +59,8 @@
     }
   }
 
-  /** 判断标签是否由 relay 主动分离 */
-  function consumeRelayDetach(tabId) {
-    var existed = relayDetachedTabs.has(tabId);
-    relayDetachedTabs.delete(tabId);
-    return existed;
-  }
-
   root.YunaRelay = root.YunaRelay || {};
   root.YunaRelay.relayRpc = {
     runRelayRpc: runRelayRpc,
-    consumeRelayDetach: consumeRelayDetach,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

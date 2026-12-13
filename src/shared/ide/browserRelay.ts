@@ -6,8 +6,14 @@ export const DEFAULT_BROWSER_RELAY_URL = 'http://127.0.0.1:9224';
 /** Yuna 扩展目录名（位于 app userData 下） */
 export const BROWSER_RELAY_EXTENSION_DIR_NAME = 'browser-relay/extension';
 
-/** 常用浏览器类型 */
-export type BrowserRelayBrowserKind = 'chrome' | 'edge' | 'brave' | 'unsupported';
+/** 常用浏览器类型（含中继可选浏览器；unsupported 表示未找到） */
+export type BrowserRelayBrowserKind =
+  | 'chrome'
+  | 'chromium'
+  | 'edge'
+  | 'brave'
+  | 'helium'
+  | 'unsupported';
 
 /** 常用浏览器信息 */
 export interface BrowserRelayBrowserInfo {
@@ -19,6 +25,10 @@ export interface BrowserRelayBrowserInfo {
   exePath?: string;
   /** 扩展管理页地址（unsupported 时缺省） */
   extensionsUrl?: string;
+  /** 是否因偏好指定的浏览器未安装而不可用 */
+  missingPreferred?: boolean;
+  /** 偏好指定的浏览器标识（缺省 auto 时不设置） */
+  preferred?: string;
 }
 
 /** Relay 扩展安装状态 */
