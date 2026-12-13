@@ -1037,9 +1037,6 @@ importers:
       get-windows-shortcut-properties:
         specifier: ^1.3.0
         version: 1.3.0
-      gifenc:
-        specifier: ^1.0.3
-        version: 1.0.3
       git-url-parse:
         specifier: ^14.0.0
         version: 14.1.0
@@ -1785,6 +1782,9 @@ importers:
       fuse.js:
         specifier: ^7.3.0
         version: 7.4.2
+      gifenc:
+        specifier: ^1.0.3
+        version: 1.0.3
       highlight.js:
         specifier: ^11.12.0
         version: 11.12.0
