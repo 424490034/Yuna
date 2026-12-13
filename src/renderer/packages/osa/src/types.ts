@@ -75,6 +75,12 @@ export type Task = {
   quiet?: boolean   // 定时任务这次没有新内容：对话里不显示
   mac?: string      // 派到你的哪台 Mac 上做（名字）
 } & TaskTurns
+// 活跃的 IDE 委派（osa-server 登记的，见 ide_bridge.rs）：群设置「正在进行」看板用。
+// status：running 进行中；终态（done/failed/timeout）推送一次后从登记里移除
+export type IdeDelegation = {
+  thread: string; chat_id: number; bot_id: number | null; goal: string
+  workspace: string; started: number; status: string; elapsed?: number
+}
 // 一张卡（需求）的简称：编号（不属于项目的是 null）和标题。完整的卡见 board.ts
 export type NeedRef = { id: number; key: string | null; title: string }
 // 任务在等你什么：approval 等你确认、help 请你接手电脑、question 等你回答；没在等是 null

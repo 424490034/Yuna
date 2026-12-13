@@ -857,6 +857,13 @@
   "聊天软件": "Messaging apps",
   "职责与要求": "Instructions",
   "职责没写明": "No instructions",
+  "职责（可留空）": "Instructions (optional)",
+  "它负责什么、有什么约束。留空也可以，之后在第一条消息里交代。": "What it does and any constraints. You can leave it empty and explain in the first message later.",
+  "绑定工作区的助手才能接 IDE 开发任务；没绑的委派会被平台拦截。": "Only assistants with a bound workspace can take IDE dev tasks; delegation will be blocked otherwise.",
+  "未绑定工作区，委派会被拦截": "No workspace bound — delegation will be blocked",
+  "工作区：{w}": "Workspaces: {w}",
+  "这条消息有 {n} 个字，比较长，长消息可能在传输中被截断。仍要发送吗？建议拆成几段或用附件。": "This message has {n} characters. Long messages may be truncated in transit. Send anyway? Consider splitting it or using an attachment.",
+  "仍要发送": "Send anyway",
   "能做什么": "What it can do",
   "能用": "Works",
   "能用 · {n} 个模型": [

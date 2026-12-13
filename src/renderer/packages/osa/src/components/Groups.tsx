@@ -93,6 +93,7 @@ export function GroupPanel({ chat, onClose, tab, setTab }: { chat: Chat; onClose
 function GroupSettings({ chat, onClose }: { chat: Chat; onClose: () => void }) {
   const bots = useStore(s => s.bots)
   const tasks = useStore(s => s.tasks)
+  const ideTasks = useStore(s => s.ideTasks)
   const [title, setTitle] = useState(chat.title)
   const [adding, setAdding] = useState(false)
   const [editAvatar, setEditAvatar] = useState(false)
@@ -109,6 +110,8 @@ function GroupSettings({ chat, onClose }: { chat: Chat; onClose: () => void }) {
     const first = bots[0]; if (first) openChat(first.chat_id)
   }
   const running = Object.values(tasks).filter(x => x.chat_id === chat.id && x.status === 'running')
+  // info IDE 委派没有 Task 卡（委派在成员的轮次里同步执行），看板数据来自服务端的活跃委派登记（ide_task 事件）
+  const ideRunning = Object.values(ideTasks).filter(x => x.chat_id === chat.id && x.status === 'running')
   return (
     <>
       <button className="panel-avatar" onClick={() => setEditAvatar(!editAvatar)} title={t('修改群头像')}>
@@ -132,6 +135,10 @@ function GroupSettings({ chat, onClose }: { chat: Chat; onClose: () => void }) {
           <div className="member-main">
             <b>{b.name}</b>{chat.lead === b.id && <span className="tag">{t('协调者')}</span>}
             <div className="muted small">{(b.instructions || t('职责没写明')).slice(0, 40)}</div>
+            {/* info 工作区绑定状态直接亮出来：调度员派单前一眼可查，消灭「接单后被平台拦截」这类故障（实测两起） */}
+            {b.workspaces?.length
+              ? <div className="muted small">{t('工作区：{w}', { w: b.workspaces.map(x => x.name).join('、') })}</div>
+              : <div className="muted small warn-line">{t('未绑定工作区，委派会被拦截')}</div>}
           </div>
           <div className="member-actions">
             <button className="ghost-btn" onClick={() => openChat(b.chat_id)}>{t('私聊')}</button>
@@ -144,9 +151,15 @@ function GroupSettings({ chat, onClose }: { chat: Chat; onClose: () => void }) {
       <p className="muted small">{t('没 @ 任何人的消息由协调者接。要确认的操作和“请你帮忙”会出现在对应 Bot 的私聊里。')}</p>
       {err && <div className="error-line">{err}</div>}
       <h4>{t('正在进行')}</h4>
-      {running.length ? running.map(x => (
-        <div key={x.id} className="mini-task"><span className="dot" />{bots.find(b => b.id === x.bot_id)?.name} #{x.id} {x.goal.slice(0, 50)}</div>
-      )) : <div className="muted small">{t('没有正在进行的任务')}</div>}
+      {running.length || ideRunning.length ? <>
+        {running.map(x => (
+          <div key={x.id} className="mini-task"><span className="dot" />{bots.find(b => b.id === x.bot_id)?.name} #{x.id} {x.goal.slice(0, 50)}</div>
+        ))}
+        {/* info IDE 委派单独一行：线程号 + 目标摘要，完成/失败/超时由服务端推送移除，不依赖 Bot 复述 */}
+        {ideRunning.map(x => (
+          <div key={x.thread} className="mini-task"><span className="dot" />{bots.find(b => b.id === x.bot_id)?.name || t('小助手')} 委派 IDE（{x.thread}）{x.goal.slice(0, 50)}</div>
+        ))}
+      </> : <div className="muted small">{t('没有正在进行的任务')}</div>}
       <h4>{t('管理')}</h4>
       <button className="btn danger" onClick={del}>{t('删除这个群聊')}</button>
     </>

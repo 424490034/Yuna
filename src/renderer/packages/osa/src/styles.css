@@ -309,6 +309,8 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .panel-body h4 { margin: 14px 0 0; font-size: var(--fs-2); color: var(--fg3); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
 .panel-avatar { align-self: center; border-radius: var(--r-lg); padding: 6px; } .panel-avatar:hover { background: var(--hover); }
 .mini-task { display: flex; gap: 8px; align-items: center; font-size: var(--fs-3); color: var(--fg2); }
+/* 成员行的工作区警示（Groups.tsx：未绑定工作区会被委派拦截，提前亮出来给调度员看） */
+.warn-line { color: var(--warn); }
 
 /* ---------- 表单、按钮 ---------- */
 .field { display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-3); color: var(--fg2); }
