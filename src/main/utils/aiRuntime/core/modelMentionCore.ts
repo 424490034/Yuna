@@ -9,14 +9,95 @@
  * 本轮新增授权由调用方落 model_mention 会话条目。
  */
 
+import { parseModelSpeed, type ModelSpeed } from './serviceTierSpeedCore';
+
+/** 提及 effort 后缀取值（auto 表示清除显式档位） */
+export const MODEL_MENTION_EFFORTS = ['auto', 'low', 'medium', 'high', 'max'] as const;
+
+/** 提及 effort 后缀类型 */
+export type ModelMentionEffort = (typeof MODEL_MENTION_EFFORTS)[number];
+
+/** 单段后缀解析结果：effort 与 speed 词表不重叠，effort 优先 */
+type MentionModifierSegment =
+  | { kind: 'effort'; effort?: ModelMentionEffort }
+  | { kind: 'speed'; speed: ModelSpeed };
+
+/** 解析单段 `:<segment>`：auto/effort 优先，speed 兜底 */
+function parseMentionModifierSegment(segment: string): MentionModifierSegment | undefined {
+  const trimmed = segment.trim();
+  if (!trimmed) return undefined;
+  if (trimmed === 'auto') return { kind: 'effort' };
+  const effort = MODEL_MENTION_EFFORTS.find((level) => level === trimmed);
+  if (effort) return { kind: 'effort', effort };
+  const speed = parseModelSpeed(trimmed);
+  return speed ? { kind: 'speed', speed } : undefined;
+}
+
+/** 模型是否支持某速度（能力缺省视为支持） */
+function modelSupportsSpeed(model: ModelMentionCandidate, speed: ModelSpeed): boolean {
+  return !model.supportedSpeeds || model.supportedSpeeds.includes(speed);
+}
+
+/** 解析后的提及选择器（基础选择器 + 修饰） */
+export interface ParsedModelMentionSelector {
+  /** 基础选择器（模型条目 id） */
+  base: string;
+  /** 思考档位 */
+  effort?: ModelMentionEffort;
+  /** 速度后缀 */
+  speed?: ModelSpeed;
+}
+
+/**
+ * 解析 `selector[:effort][:speed]`（两种顺序均可）。
+ * 整串命中模型条目时不做后缀剥离；否则从右剥离后缀直到命中条目；
+ * 模型声明不支持的速度返回 null（保持字面，不做授权）。
+ */
+export function parseModelMentionSelector(
+  selector: string,
+  models: readonly ModelMentionCandidate[],
+): ParsedModelMentionSelector | null {
+  const findById = (id: string): ModelMentionCandidate | undefined =>
+    models.find((model) => model.id === id);
+  if (findById(selector)) return { base: selector };
+  let rest = selector;
+  let effort: ModelMentionEffort | undefined;
+  let speed: ModelSpeed | undefined;
+  for (;;) {
+    const index = rest.lastIndexOf(':');
+    if (index <= 0) return null;
+    const modifier = parseMentionModifierSegment(rest.slice(index + 1));
+    if (!modifier) return null;
+    if (modifier.kind === 'effort') {
+      effort = modifier.effort;
+    } else {
+      speed = modifier.speed;
+    }
+    rest = rest.slice(0, index);
+    const model = findById(rest);
+    if (model) {
+      if (speed && !modelSupportsSpeed(model, speed)) return null;
+      return {
+        base: rest,
+        ...(effort ? { effort } : {}),
+        ...(speed ? { speed } : {}),
+      };
+    }
+  }
+}
+
 /** 模型提及记录（agent=会话内伪名；selector=模型条目 id；name=展示名） */
 export interface ModelMention {
   /** 会话内伪名（m1、m2…） */
   agent: string;
-  /** 模型条目 id（提及选择器） */
+  /** 模型条目 id（提及选择器，不含修饰后缀） */
   selector: string;
   /** 展示名 */
   name: string;
+  /** 提及标签的思考档位（缺省沿用代理默认策略） */
+  thinkingLevel?: ModelMentionEffort;
+  /** 提及标签的速度后缀（缺省沿用子代理服务等级设置） */
+  speed?: ModelSpeed;
 }
 
 /** 可提及模型条目最小形状（与设置快照模型条目结构兼容，编译期引用） */
@@ -25,6 +106,10 @@ export interface ModelMentionCandidate {
   id: string;
   /** 展示名（缺省回退条目 id） */
   displayName?: string;
+  /** 模型可用速度（缺省表示未知，按全部可用处理） */
+  supportedSpeeds?: readonly ModelSpeed[];
+  /** 模型可用思考档位（缺省表示未知） */
+  supportedEfforts?: readonly ModelMentionEffort[];
 }
 
 /** 提及标记正则（空白分隔 token；分组为前导分隔符与选择器；复用前需重置 lastIndex） */
@@ -59,6 +144,21 @@ export function parseModelMentionTag(tag: string): Pick<ModelMention, 'agent' | 
 /** 展示名格式化：展示名空白裁剪优先，缺省回退条目 id；剔除双引号防标签属性破坏 */
 export function modelMentionDisplayName(model: ModelMentionCandidate): string {
   return (model.displayName?.trim() || model.id).replaceAll('"', '');
+}
+
+/** 组合修饰后的展示名（名称后追加 · effort / · speed，便于同模型不同档位区分） */
+function mentionNameWithModifiers(name: string, parsed: ParsedModelMentionSelector): string {
+  let out = name;
+  if (parsed.effort) out += ` · ${parsed.effort}`;
+  if (parsed.speed) out += ` · ${parsed.speed}`;
+  return out;
+}
+
+/** 子代理派发选择器：从完整选择器中丢弃 speed 后缀（effort 保留） */
+export function mentionDispatchSelector(selector: string, speed?: ModelSpeed): string {
+  return speed && selector.endsWith(`:${speed}`)
+    ? selector.slice(0, selector.length - speed.length - 1)
+    : selector;
 }
 
 /** 按选择器解析可用模型（精确匹配条目 id，选择器空白裁剪；未命中返回 null） */
@@ -131,11 +231,21 @@ export function expandModelMentions(params: ExpandModelMentionsParams): ExpandMo
     (token, delimiter: string, selector: string) => {
       let mention = bySelector.get(selector);
       if (!mention) {
-        const model = findMentionableModel(selector, params.models);
+        const parsed = parseModelMentionSelector(selector, params.models);
+        if (!parsed) {
+          return token;
+        }
+        const model = findMentionableModel(parsed.base, params.models);
         if (!model) {
           return token;
         }
-        mention = { agent: nextAgent(), selector, name: modelMentionDisplayName(model) };
+        mention = {
+          agent: nextAgent(),
+          selector: parsed.base,
+          name: mentionNameWithModifiers(modelMentionDisplayName(model), parsed),
+          ...(parsed.effort ? { thinkingLevel: parsed.effort } : {}),
+          ...(parsed.speed ? { speed: parsed.speed } : {}),
+        };
         bySelector.set(selector, mention);
         mentions.push(mention);
         addedMentions.push(mention);

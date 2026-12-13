@@ -1,5 +1,13 @@
 import type { DirEntry } from '../explorer/types';
 import type { YunaFolder } from './workspaceFolders';
+import {
+	MENTION_EFFORTS,
+	MENTION_SPEEDS,
+	parseMentionModifier,
+	withMentionModifiers,
+	type MentionEffort,
+	type MentionSpeed,
+} from './modelMentionModifiers';
 
 export type AtMenuIcon =
 	| 'branch'
@@ -39,6 +47,8 @@ export type AtMenuItem = {
 	fileNode?: AtFileNode;
 	/** 行是否禁用（目录不可达等） */
 	disabled?: boolean;
+	/** 模型提及后缀补全行携带的修饰（选中时写入 chip 与 wire） */
+	modelModifiers?: { effort?: MentionEffort; speed?: MentionSpeed };
 };
 
 /** 静态提及定义（视觉 tag 与 wire token 的唯一来源：Branch/Browser/Files/电脑操作） */
@@ -556,6 +566,10 @@ export type ModelMentionCandidate = {
 	id: string;
 	/** 展示名（缺省回退条目 id） */
 	displayName?: string;
+	/** 该模型可用速度（缺省表示未知，按全部可用来补全） */
+	supportedSpeeds?: readonly MentionSpeed[];
+	/** 该模型可用思考档位（缺省表示未知） */
+	supportedEfforts?: readonly MentionEffort[];
 };
 
 /** 辅助角色模型配置最小形状（key 为角色名，value 为模型条目 id；空/缺省=未配置） */
@@ -568,6 +582,130 @@ export type ModelAtMenuSource = {
 	/** 辅助角色模型分配（roleModels：title/memory/summary/commit/advisor/judge 等） */
 	roleModels: RoleModelAssignments;
 };
+
+/** 模型提及后缀补全上下文：命中的模型、基础选择器、当前输入段与已固定修饰 */
+export interface ModelMentionSuffixQuery {
+	/** 命中的模型条目 */
+	model: ModelMentionCandidate;
+	/** 基础选择器（条目 id） */
+	base: string;
+	/** 当前正在输入的修饰段（空前缀表示列出全部） */
+	typed: string;
+	/** 已固定的 effort / speed */
+	fixed: { effort?: MentionEffort; speed?: MentionSpeed };
+	/** 最近一个固定修饰的种类（决定下一步补全 effort 还是 speed） */
+	fixedKind?: 'effort' | 'speed';
+}
+
+/**
+ * 解析 `model:<selector>[:<effort|speed>...][:<typed>]` 查询。
+ * 仅当选择器命中已知模型且其后紧跟冒号后缀时返回上下文，用于行内后缀补全。
+ */
+export function resolveModelMentionSuffixQuery(
+	query: string,
+	models: readonly ModelMentionCandidate[]
+): ModelMentionSuffixQuery | null {
+	const prefix = 'model:';
+	if (!query.startsWith(prefix)) {
+		return null;
+	}
+	const rest = query.slice(prefix.length);
+	let best: ModelMentionCandidate | undefined;
+	for (const candidate of models) {
+		const id = candidate.id.trim();
+		if (!id || !rest.startsWith(`${id}:`)) {
+			continue;
+		}
+		if (!best || id.length > best.id.trim().length) {
+			best = candidate;
+		}
+	}
+	if (!best) {
+		return null;
+	}
+	const base = best.id.trim();
+	const tail = rest.slice(base.length + 1);
+	const parts = tail.split(':');
+	const typed = parts.pop() ?? '';
+	const fixed: { effort?: MentionEffort; speed?: MentionSpeed } = {};
+	let fixedKind: 'effort' | 'speed' | undefined;
+	for (const segment of parts) {
+		const modifier = parseMentionModifier(segment);
+		if (!modifier) {
+			// info 非法已固定段：放弃补全，保持字面
+			return null;
+		}
+		if (modifier.kind === 'effort') {
+			fixed.effort = modifier.effort;
+			fixedKind = 'effort';
+		} else {
+			fixed.speed = modifier.speed;
+			fixedKind = 'speed';
+		}
+	}
+	return {
+		model: best,
+		base,
+		typed,
+		fixed,
+		...(fixedKind ? { fixedKind } : {}),
+	};
+}
+
+/** 模型是否支持某速度（缺省能力视为支持） */
+function modelSupportsSpeed(model: ModelMentionCandidate, speed: MentionSpeed): boolean {
+	return !model.supportedSpeeds || model.supportedSpeeds.includes(speed);
+}
+
+/** 模型是否支持某思考档位（缺省能力视为支持） */
+function modelSupportsEffort(model: ModelMentionCandidate, effort: MentionEffort): boolean {
+	return !model.supportedEfforts || model.supportedEfforts.includes(effort);
+}
+
+/**
+ * 生成模型提及后缀补全行：先思考档位、再速度（两种顺序），
+ * 已固定一类时只补另一类；模型声明不支持的速度不出行。
+ */
+export function buildModelSuffixMenuItems(query: ModelMentionSuffixQuery): AtMenuItem[] {
+	const { model, base, typed, fixed, fixedKind } = query;
+	const displayName = model.displayName?.trim() || base;
+	const items: AtMenuItem[] = [];
+	const push = (keyword: string, modifiers: { effort?: MentionEffort; speed?: MentionSpeed }) => {
+		if (!keyword.startsWith(typed)) {
+			return;
+		}
+		const canonical = withMentionModifiers(base, modifiers);
+		items.push({
+			id: `modelsuffix:${canonical}`,
+			label: `${displayName} · ${keyword}`,
+			subtitle: `@model:${canonical}`,
+			insertText: `@model:${canonical}`,
+			icon: 'model',
+			category: 'model',
+			modelModifiers: modifiers,
+		});
+	};
+	if (fixedKind !== 'effort') {
+		for (const effort of MENTION_EFFORTS) {
+			if (effort === 'auto') {
+				continue;
+			}
+			if (!modelSupportsEffort(model, effort)) {
+				continue;
+			}
+			push(effort, { effort, ...(fixed.speed ? { speed: fixed.speed } : {}) });
+		}
+	}
+	if (fixedKind !== 'speed') {
+		for (const speed of MENTION_SPEEDS) {
+			if (!modelSupportsSpeed(model, speed)) {
+				continue;
+			}
+			push(speed, { ...(fixed.effort ? { effort: fixed.effort } : {}), speed });
+		}
+	}
+	return items;
+}
 
 /** 判定插入文本是否为模型提及标记（@model: 前缀；供选中分流与非模型 @ 不误判） */
 export function isModelMentionInsertText(text: string): boolean {

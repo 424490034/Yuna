@@ -1,4 +1,5 @@
 import { newSegmentId, normalizeComposerSegments, skillInvocationWire, type ComposerSegment, type SlashCommandToken } from '../utils/composerSegments';
+import { withMentionModifiers, type MentionEffort, type MentionSpeed } from './modelMentionModifiers';
 
 export const THREAD_SCHEMA_VERSION_LEGACY = 1 as const;
 export const THREAD_SCHEMA_VERSION_CURRENT = 2 as const;
@@ -62,11 +63,15 @@ export type KnowledgeItemRefPart = {
 	name: string;
 };
 
-/** 模型/辅助角色提及引用：wire 仍为 `@model:<selector>`（主进程归一化为授权标签） */
+/** 模型/辅助角色提及引用：wire 为 `@model:<selector>[:effort][:speed]`（主进程归一化为授权标签） */
 export type ModelMentionRefPart = {
 	kind: 'model_mention_ref';
 	selector: string;
 	name: string;
+	/** 思考档位后缀（可缺省） */
+	effort?: MentionEffort;
+	/** 速度后缀（可缺省） */
+	speed?: MentionSpeed;
 };
 
 export type UserMessagePart =
@@ -151,7 +156,13 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 			continue;
 		}
 		if (s.kind === 'model_mention') {
-			out.push({ kind: 'model_mention_ref', selector: s.selector, name: s.name?.trim() || s.selector });
+			out.push({
+				kind: 'model_mention_ref',
+				selector: s.selector,
+				name: s.name?.trim() || s.selector,
+				...(s.effort ? { effort: s.effort } : {}),
+				...(s.speed ? { speed: s.speed } : {}),
+			});
 			continue;
 		}
 		if (s.imageMeta) {
@@ -237,7 +248,14 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 			continue;
 		}
 		if (p.kind === 'model_mention_ref') {
-			out.push({ id: newSegmentId(), kind: 'model_mention', selector: p.selector, name: p.name });
+			out.push({
+				id: newSegmentId(),
+				kind: 'model_mention',
+				selector: p.selector,
+				name: p.name,
+				...(p.effort ? { effort: p.effort } : {}),
+				...(p.speed ? { speed: p.speed } : {}),
+			});
 			continue;
 		}
 		if (p.kind === 'image_ref') {
@@ -340,8 +358,8 @@ export function deriveContentFromParts(parts: UserMessagePart[]): string {
 			continue;
 		}
 		if (p.kind === 'model_mention_ref') {
-			// info 模型提及 wire：空白分隔 token，与主进程 MODEL_MENTION_TOKEN_RE 口径一致
-			out += `@model:${p.selector}`;
+			// info 模型提及 wire：空白分隔 token，与主进程 MODEL_MENTION_TOKEN_RE 口径一致；后缀按 effort→speed 规范顺序
+			out += `@model:${withMentionModifiers(p.selector, { effort: p.effort, speed: p.speed })}`;
 			const next = normalized[i + 1];
 			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 				out += ' ';

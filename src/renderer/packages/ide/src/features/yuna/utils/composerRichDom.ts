@@ -15,6 +15,7 @@ import {
 import { STATIC_MENTION_DEFS } from './composerAtMention';
 import { getSlashCommandTriggerAtCaret } from './composerSlashCommands';
 import { URL_TOKEN_RE } from './composerUrlToken';
+import { withMentionModifiers, type MentionEffort, type MentionSpeed } from './modelMentionModifiers';
 
 const CHIP_CLASS = 'ref-inline-file-chip';
 export const SLASH_CMD_CLASS = 'ref-inline-slash-chip';
@@ -666,23 +667,42 @@ export function applyKnowledgeBaseChipFromAtMention(
 	insertKnowledgeChipFromAtMention(root, createKnowledgeBaseChipElement(segId, baseId, name, h), h);
 }
 
+/** 模型/辅助角色提及 chip 的后缀修饰（effort / speed 均可缺省） */
+export interface ModelMentionChipModifiers {
+	/** 思考档位 */
+	effort?: MentionEffort;
+	/** 服务等级速度 */
+	speed?: MentionSpeed;
+}
+
 /** 模型/辅助角色提及 chip：芯片图标 + 模型名 + 删除按钮（Backspace 整块删除兜底；name 缺省展示 selector） */
 export function createModelMentionChipElement(
 	segId: string,
 	selector: string,
 	name: string,
-	h: FileChipDomHandlers
+	h: FileChipDomHandlers,
+	modifiers: ModelMentionChipModifiers = {}
 ): HTMLElement {
 	const displayName = name.trim() || selector;
+	// info 后缀标签：名称后追加 · effort / · speed（仅展示，wire 由 dataset 承载）
+	let displayLabel = displayName;
+	if (modifiers.effort) displayLabel += ` · ${modifiers.effort}`;
+	if (modifiers.speed) displayLabel += ` · ${modifiers.speed}`;
+	const wireSelector = withMentionModifiers(selector, {
+		effort: modifiers.effort,
+		speed: modifiers.speed,
+	});
 	const span = document.createElement('span');
 	span.contentEditable = 'false';
 	span.dataset.segId = segId;
 	span.dataset.voidModelSelector = selector;
 	span.dataset.voidModelName = displayName;
+	if (modifiers.effort) span.dataset.voidModelEffort = modifiers.effort;
+	if (modifiers.speed) span.dataset.voidModelSpeed = modifiers.speed;
 	span.className = MODEL_CHIP_CLASS;
 	span.setAttribute('role', 'button');
 	span.setAttribute('tabindex', '0');
-	span.title = `${displayName} · @model:${selector}`;
+	span.title = `${displayLabel} · @model:${wireSelector}`;
 
 	const ico = document.createElement('span');
 	ico.className = 'ref-inline-model-chip-ico';
@@ -691,7 +711,7 @@ export function createModelMentionChipElement(
 
 	const label = document.createElement('span');
 	label.className = 'ref-inline-model-chip-label';
-	label.textContent = displayName;
+	label.textContent = displayLabel;
 
 	const btn = document.createElement('button');
 	btn.type = 'button';
@@ -725,9 +745,10 @@ export function applyModelMentionChipFromAtMention(
 	selector: string,
 	name: string,
 	segId: string,
-	h: FileChipDomHandlers
+	h: FileChipDomHandlers,
+	modifiers: ModelMentionChipModifiers = {}
 ): void {
-	insertKnowledgeChipFromAtMention(root, createModelMentionChipElement(segId, selector, name, h), h);
+	insertKnowledgeChipFromAtMention(root, createModelMentionChipElement(segId, selector, name, h, modifiers), h);
 }
 
 /** 静态提及 tag 元素：展示 label，wire token 存于 dataset（不额外渲染裸 token） */
@@ -1232,11 +1253,15 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 		}
 		if (e.classList.contains(MODEL_CHIP_CLASS) && e.dataset.voidModelSelector) {
 			flush();
+			const effort = e.dataset.voidModelEffort;
+			const speed = e.dataset.voidModelSpeed;
 			out.push({
 				id: e.dataset.segId || newSegmentId(),
 				kind: 'model_mention',
 				selector: e.dataset.voidModelSelector,
 				name: e.dataset.voidModelName || e.dataset.voidModelSelector,
+				...(effort ? { effort: effort as MentionEffort } : {}),
+				...(speed ? { speed: speed as MentionSpeed } : {}),
 			});
 			return;
 		}
@@ -1406,7 +1431,12 @@ export function writeSegmentsToRoot(
 		} else if (s.kind === 'knowledge_item') {
 			root.appendChild(createKnowledgeItemChipElement(s.id, s.itemId, s.baseId, s.name, h));
 		} else if (s.kind === 'model_mention') {
-			root.appendChild(createModelMentionChipElement(s.id, s.selector, s.name ?? '', h));
+			root.appendChild(
+				createModelMentionChipElement(s.id, s.selector, s.name ?? '', h, {
+					effort: s.effort,
+					speed: s.speed,
+				})
+			);
 		} else if (s.kind === 'file') {
 			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true, s.rootKey, s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : undefined, s.label));
 		}

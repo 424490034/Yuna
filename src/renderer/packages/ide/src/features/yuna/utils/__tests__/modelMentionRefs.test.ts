@@ -73,3 +73,34 @@ describe('wire 回读解析 @model token', () => {
 		expect(segments.some((s) => s.kind === 'file' && s.path === 'model.ts')).toBe(true);
 	});
 });
+
+describe('模型提及修饰后缀 wire 往返', () => {
+	it('segmentsToWireText 按 effort→speed 规范顺序写入', () => {
+		const wire = segmentsToWireText([
+			{ id: 's1', kind: 'model_mention', selector: 'gpt-5', name: 'GPT-5', effort: 'high', speed: 'fast' },
+		]);
+		expect(wire).toBe('@model:gpt-5:high:fast');
+	});
+
+	it('wire 回读还原 effort / speed', () => {
+		const segments = wirePlainToSegments('@model:gpt-5:high:fast 处理');
+		expect(segments[0]).toMatchObject({
+			kind: 'model_mention',
+			selector: 'gpt-5',
+			effort: 'high',
+			speed: 'fast',
+		});
+	});
+
+	it('含冒号的条目 id 保留、仅剥离后缀', () => {
+		const segments = wirePlainToSegments('@model:qwen3:8b:fast');
+		expect(segments[0]).toMatchObject({ kind: 'model_mention', selector: 'qwen3:8b', speed: 'fast' });
+	});
+
+	it('两种顺序往返结果一致（canonical 化）', () => {
+		const a = userMessageToSegments('@model:gpt-5:fast:high 处理');
+		const b = userMessageToSegments('@model:gpt-5:high:fast 处理');
+		expect(a[0]).toMatchObject({ selector: 'gpt-5', effort: 'high', speed: 'fast' });
+		expect(b[0]).toMatchObject({ selector: 'gpt-5', effort: 'high', speed: 'fast' });
+	});
+});
