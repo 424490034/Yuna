@@ -57,3 +57,17 @@ export {
 	type RunCommandBuiltinOptions,
 	type RunCommandBuiltinResult,
 } from './runCommandBuiltinCore';
+export { decomposeShellCommandPrograms, type ShellCommandProgram } from './shellCommandSplitCore';
+export {
+	buildShellCommandTape,
+	buildShellJobTapeFields,
+	SHELL_COMMAND_SLOW_MS,
+	type BuildShellCommandTapeInput,
+	type ShellCommandEntry,
+	type ShellCommandJobStatus,
+	type ShellCommandState,
+	type ShellCommandStepKind,
+	type ShellCommandTape,
+	type ShellJobTapeFields,
+	type ShellJobTapeSource,
+} from './shellCommandTapeCore';

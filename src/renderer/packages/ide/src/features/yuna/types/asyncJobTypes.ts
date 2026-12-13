@@ -19,6 +19,28 @@ export interface AsyncJobWidgetInput {
   fallbackText?: string;
 }
 
+/** shell 命令步骤状态 */
+export type AsyncJobCommandState = 'run' | 'ok' | 'err' | 'unknown';
+
+/** 步骤展示语义：当前执行 / 入口 / 最后完成 */
+export type AsyncJobStepKind = 'current' | 'entry' | 'last';
+
+/** 后台任务按程序分解出的一个程序步骤 */
+export interface AsyncJobCommand {
+  /** 程序名（首词末段）；无法静态确定时缺省 */
+  name?: string;
+  /** 单行源码预览 */
+  label: string;
+  /** 起始毫秒（仅单程序可归因时给出） */
+  t0?: number;
+  /** 结束毫秒（仅单程序结算后可归因时给出） */
+  t1?: number;
+  /** 步骤状态 */
+  state: AsyncJobCommandState;
+  /** 是否达到慢调用阈值 */
+  slow?: boolean;
+}
+
 /** 后台任务快照 */
 export interface AsyncJobSnapshot {
   /** 任务 id */
@@ -43,6 +65,12 @@ export interface AsyncJobSnapshot {
   delivered?: boolean;
   /** 结果是否仍在自动投递队列中 */
   deliveryPending?: boolean;
+  /** 按程序分解的 shell 命令步骤 */
+  commands?: AsyncJobCommand[];
+  /** 展示用当前/最后步骤文案 */
+  step?: string;
+  /** 步骤语义 */
+  stepKind?: AsyncJobStepKind;
   /** 小组件输入 */
   widgetInputs: AsyncJobWidgetInput[];
 }

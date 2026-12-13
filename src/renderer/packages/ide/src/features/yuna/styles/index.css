@@ -43923,6 +43923,110 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-size: var(--void-font-size-xs);
 }
 
+/* 后台 shell 命令按程序分解：当前/最后步骤与程序步骤列表 */
+.ref-async-job-tape {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-async-job-step {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-async-job-step-label {
+  flex: none;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-async-job-step-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--void-fg-1);
+  font-family: var(--void-code-font-family);
+  font-size: var(--void-font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-async-job-cmds {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ref-async-job-cmd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-async-job-cmd-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--void-pill);
+  background: var(--void-fg-3);
+}
+
+.ref-async-job-cmd.is-ok .ref-async-job-cmd-dot {
+  background: var(--void-status-success);
+}
+
+.ref-async-job-cmd.is-err .ref-async-job-cmd-dot {
+  background: var(--void-status-danger);
+}
+
+.ref-async-job-cmd.is-run .ref-async-job-cmd-dot {
+  background: var(--void-accent);
+}
+
+.ref-async-job-cmd-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--void-fg-1);
+  font-family: var(--void-code-font-family);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-async-job-cmd.is-run .ref-async-job-cmd-name {
+  color: var(--void-accent);
+}
+
+.ref-async-job-cmd.is-err .ref-async-job-cmd-name {
+  color: var(--void-status-danger-text);
+}
+
+.ref-async-job-cmd-dur {
+  flex: none;
+  color: var(--void-fg-3);
+}
+
+.ref-async-job-cmd-slow {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--void-pill);
+  background: color-mix(in srgb, var(--void-status-warning) 16%, transparent);
+  color: var(--void-status-warning);
+}
+
+.ref-async-job-cmd.is-slow .ref-async-job-cmd-name {
+  color: var(--void-status-warning);
+}
+
 .ref-async-job-widgets {
   display: flex;
   flex-direction: column;

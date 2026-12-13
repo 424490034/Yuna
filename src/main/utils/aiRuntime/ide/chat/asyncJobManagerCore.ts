@@ -148,6 +148,8 @@ export interface IdeAsyncJob {
   endTime?: number;
   /** 任务标签（命令摘要，渲染层卡片与 notice 文案共用） */
   label: string;
+  /** 任务完整命令文本（用于按程序分解；缺省时回退到标签） */
+  commandText?: string;
   /** 任务意图（用户可读的命令目的，后台任务面板展示） */
   intent?: string;
   /** 任务截止时间（有限超时任务），无超时任务缺省 */
@@ -450,6 +452,8 @@ export class IdeAsyncJobManagerCore {
     ownerId?: string;
     type?: IdeAsyncJobType;
     label: string;
+    /** 任务完整命令文本（用于按程序分解；缺省时回退到标签） */
+    commandText?: string;
     /** 任务意图（用户可读的命令目的，后台任务面板展示） */
     intent?: string;
     /** 派发该命令的对话轮模型 id（投递轮透传） */
@@ -484,6 +488,7 @@ export class IdeAsyncJobManagerCore {
       label: input.label,
       abortController: new AbortController(),
       delivered: false,
+      ...(input.commandText ? { commandText: input.commandText } : {}),
       ...(input.intent ? { intent: input.intent } : {}),
       ...(typeof input.timeoutMs === 'number' && input.timeoutMs > 0
         ? { deadlineAt: startTime + input.timeoutMs }

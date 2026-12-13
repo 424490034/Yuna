@@ -84,6 +84,45 @@ describe('buildIdeAsyncJobSnapshot', () => {
     expect(list.map((item) => item.id)).toEqual(['a', 'b']);
   });
 
+  it('bash 任务按完整命令分解程序并给出当前步骤', () => {
+    const snapshot = buildIdeAsyncJobSnapshot(
+      makeJob({
+        commandText: 'npm run build',
+        label: 'npm run build',
+        status: 'running',
+        startTime: 1000,
+      }),
+      7000,
+    );
+    expect(snapshot.commands).toHaveLength(1);
+    expect(snapshot.commands?.[0]).toMatchObject({ name: 'npm', state: 'run', slow: true });
+    expect(snapshot.step).toBe('npm');
+    expect(snapshot.stepKind).toBe('current');
+  });
+
+  it('bash 多程序链结算后给出最后步骤', () => {
+    const snapshot = buildIdeAsyncJobSnapshot(
+      makeJob({
+        commandText: 'cd /tmp && npm test',
+        status: 'completed',
+        endTime: 5000,
+      }),
+      6000,
+    );
+    expect(snapshot.commands?.map((entry) => entry.name)).toEqual(['cd', 'npm']);
+    expect(snapshot.step).toBe('npm');
+    expect(snapshot.stepKind).toBe('last');
+  });
+
+  it('非 bash 任务不做程序分解', () => {
+    const snapshot = buildIdeAsyncJobSnapshot(
+      makeJob({ type: 'eval', commandText: 'console.log(1)' }),
+      2000,
+    );
+    expect(snapshot.commands).toBeUndefined();
+    expect(snapshot.step).toBeUndefined();
+  });
+
   it('快照带出客户端投递状态', () => {
     const pending = buildIdeAsyncJobSnapshot(
       makeJob({ status: 'completed', endTime: 5000, delivered: false, deliveryPending: true }),
