@@ -1037,6 +1037,9 @@ importers:
       get-windows-shortcut-properties:
         specifier: ^1.3.0
         version: 1.3.0
+      gifenc:
+        specifier: ^1.0.3
+        version: 1.0.3
       git-url-parse:
         specifier: ^14.0.0
         version: 14.1.0
@@ -14509,6 +14512,9 @@ packages:
 
   getopts@2.3.0:
     resolution: {integrity: sha512-5eDf9fuSXwxBL6q5HX+dhDj+dslFGWzU5thZ9kNKUkcPtaPdatmUFKwHFrLb/uf/WpA4BHET+AX3Scl56cAjpA==}
+
+  gifenc@1.0.3:
+    resolution: {integrity: sha512-xdr6AdrfGBcfzncONUOlXMBuc5wJDtOueE3c5rdG0oNgtINLD+f2iFZltrBRZYzACRbKr+mSVU/x98zv2u3jmw==}
 
   giscus@1.6.0:
     resolution: {integrity: sha512-Zrsi8r4t1LVW950keaWcsURuZUQwUaMKjvJgTCY125vkW6OiEBkatE7ScJDbpqKHdZwb///7FVC21SE3iFK3PQ==}
@@ -34113,6 +34119,8 @@ snapshots:
   get-windows-shortcut-properties@1.3.0: {}
 
   getopts@2.3.0: {}
+
+  gifenc@1.0.3: {}
 
   giscus@1.6.0:
     dependencies:

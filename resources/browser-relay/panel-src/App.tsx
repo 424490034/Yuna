@@ -13,6 +13,7 @@ import type {
 import { WorkerPort, loadPanelStore, savePanelStore } from './port';
 import { composePrompt, filterModels, groupModels, tabContextTag, type TabChip } from './composer';
 import { describeStep, generateTutorial, type TeachStep } from './tutorial';
+import { encodeGif } from './gifExport';
 
 /** 建立会话等待超时（毫秒） */
 const SESSION_TIMEOUT_MS = 15000;
@@ -79,6 +80,10 @@ export function App() {
   const [error, setError] = useState('');
   /** 工具活动提示 */
   const [toolActivity, setToolActivity] = useState('');
+  /** 是否正在录制 GIF */
+  const [gifRecording, setGifRecording] = useState(false);
+  /** 已录制 GIF 帧数 */
+  const [gifFrameCount, setGifFrameCount] = useState(0);
   /** 输入草稿 */
   const [draft, setDraft] = useState('');
 
@@ -100,6 +105,14 @@ export function App() {
   const queueRef = useRef<QueuedSend[]>([]);
   /** 最近应用的主题（用于持久化与首帧） */
   const lastThemeRef = useRef<PanelTheme | null>(null);
+  /** GIF 帧缓冲 */
+  const gifFramesRef = useRef<Array<{ data: Uint8ClampedArray; width: number; height: number }>>(
+    [],
+  );
+  /** GIF 录制定时器 */
+  const gifTimerRef = useRef<number | null>(null);
+  /** GIF 录制中标志 */
+  const gifRecordingRef = useRef(false);
 
   /** 生成下一条气泡 id */
   const nextId = useCallback((prefix: string): string => {
@@ -502,6 +515,105 @@ export function App() {
       setCapturing(false);
     }
   }, []);
+
+  /** 把基准图解码为 RGBA 帧 */
+  const decodeCaptured = useCallback(
+    async (
+      image: CapturedImage,
+    ): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> => {
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('截图解码失败'));
+        img.src = `data:${image.mimeType};base64,${image.data}`;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        return null;
+      }
+      ctx.drawImage(img, 0, 0);
+      return { data: ctx.getImageData(0, 0, img.width, img.height).data, width: img.width, height: img.height };
+    },
+    [],
+  );
+
+  /** 停止录制并导出 GIF */
+  const stopGif = useCallback(() => {
+    gifRecordingRef.current = false;
+    setGifRecording(false);
+    if (gifTimerRef.current !== null) {
+      clearTimeout(gifTimerRef.current);
+      gifTimerRef.current = null;
+    }
+    const frames = gifFramesRef.current;
+    gifFramesRef.current = [];
+    setGifFrameCount(0);
+    if (frames.length === 0) {
+      return;
+    }
+    try {
+      const bytes = encodeGif(
+        frames.map((frame) => ({ ...frame, delayMs: 400 })),
+      );
+      const blob = new Blob([new Uint8Array(bytes)], { type: 'image/gif' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `yuna-recording-${Date.now()}.gif`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (gifError) {
+      setError(gifError instanceof Error ? gifError.message : String(gifError));
+    }
+  }, []);
+
+  /** 开始录制 GIF（定频截图） */
+  const startGif = useCallback(async () => {
+    const port = portRef.current;
+    if (!port) {
+      setError('后台服务未连接');
+      return;
+    }
+    const windowId = await port.currentWindowId();
+    const tab = (await port.request({ op: 'activeTab', windowId })) as ActiveTabInfo | null;
+    const tabId = tab && typeof tab.tabId === 'number' ? tab.tabId : null;
+    if (tabId === null) {
+      setError('当前窗口没有活动标签');
+      return;
+    }
+    gifFramesRef.current = [];
+    setGifFrameCount(0);
+    gifRecordingRef.current = true;
+    setGifRecording(true);
+    setError('');
+    const tick = async (): Promise<void> => {
+      if (!gifRecordingRef.current) {
+        return;
+      }
+      try {
+        const result = (await port.request({ op: 'capture', tabId, mode: 'viewport' })) as CaptureResult | null;
+        const image = result?.image;
+        if (image && typeof image.data === 'string' && typeof image.mimeType === 'string') {
+          const frame = await decodeCaptured({ data: image.data, mimeType: image.mimeType });
+          if (frame) {
+            gifFramesRef.current.push(frame);
+            setGifFrameCount(gifFramesRef.current.length);
+          }
+        }
+      } catch {
+        // info 单帧失败忽略
+      }
+      if (gifRecordingRef.current && gifFramesRef.current.length < 60) {
+        gifTimerRef.current = window.setTimeout(tick, 400);
+      } else if (gifFramesRef.current.length >= 60) {
+        stopGif();
+      }
+    };
+    void tick();
+  }, [decodeCaptured, stopGif]);
 
   /** 读取上传图片文件为附件 */
   const uploadFiles = useCallback((files: FileList | null) => {
@@ -990,6 +1102,20 @@ export function App() {
           >
             元素截图
           </button>
+          {gifRecording ? (
+            <button type="button" className="relay-button" onClick={stopGif}>
+              停止GIF({gifFrameCount})
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="relay-button"
+              onClick={() => void startGif()}
+              disabled={working || capturing}
+            >
+              录制GIF
+            </button>
+          )}
           {working ? (
             <>
               <button
