@@ -151,6 +151,20 @@ describe('本地 serving-engine 兼容轴解析', () => {
     expect(injected.reasoningEffortMap).toEqual({ minimal: 'low', max: 'xhigh' });
     expect((caps as CompatCaps).thinkingFormat).toBeUndefined();
   });
+
+  it('能力位注入：第 6 位 endpointType 参与引擎识别', () => {
+    const caps = buildCaps();
+    const injected = applyWireCompatAxesToCapabilities(
+      caps,
+      'local-model',
+      'custom-x',
+      'openai-completions',
+      undefined,
+      'koboldcpp',
+    ) as CompatCaps;
+    expect(injected.thinkingFormat).toBe('openai');
+    expect(injected.reasoningEffortMap).toEqual({ xhigh: 'high', max: 'high' });
+  });
 });
 
 describe('本地 serving-engine 思考请求补丁', () => {

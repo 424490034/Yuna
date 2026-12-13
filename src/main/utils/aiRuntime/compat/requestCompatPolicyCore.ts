@@ -401,11 +401,12 @@ export function applyWireCompatAxesToCapabilities(
   vendorId: string,
   apiProtocol: string | undefined,
   compat?: WireCompatAxes,
+  endpointType?: string,
 ): ModelCapabilities {
   if (!apiProtocol) {
     return caps;
   }
-  const axes = resolveWireCompatAxes({ modelId, vendorId, apiProtocol, compat });
+  const axes = resolveWireCompatAxes({ modelId, vendorId, apiProtocol, compat, endpointType });
   const keys = Object.keys(axes) as Array<keyof WireCompatAxes>;
   if (keys.length === 0) {
     return caps;

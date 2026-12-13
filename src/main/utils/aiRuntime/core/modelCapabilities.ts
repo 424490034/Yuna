@@ -536,6 +536,7 @@ export function resolveModelCapabilities(
   vendorId: string,
   apiProtocol?: string,
   compat?: WireCompatAxes,
+  endpointType?: string,
 ): ThinkingPresenceCapabilities {
   // info 思考回传能力（协议级要求）始终独立解析：代理路由缓存的尺寸能力不得把它覆盖掉
   const reasoningCaps = inferReasoningCapabilities(modelId, vendorId);
@@ -566,6 +567,7 @@ export function resolveModelCapabilities(
         vendorId,
         apiProtocol,
         compat,
+        endpointType,
       );
     }
   }
@@ -589,5 +591,6 @@ export function resolveModelCapabilities(
     vendorId,
     apiProtocol,
     compat,
+    endpointType,
   );
 }
