@@ -6,6 +6,7 @@
  *
  * 用途：`plugins:getClientEntries` RPC 供渲染层启动时批量拉取并激活槽位。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -141,6 +142,12 @@ export function buildPluginClientEntryView(params: {
   if (!declaration) {
     return null;
   }
+  // info 入口文件存在性门槛：清单声明了 client 但入口源码缺失（如纯 CLI 插件按 dsh.client
+  //      兜底合成的入口）时不下发条目，避免渲染层 combo/file 请求 404 甚至 combo 整单失败
+  const entryFile = path.resolve(params.installDir, declaration.entry);
+  if (!fs.existsSync(entryFile) || !fs.statSync(entryFile).isFile()) {
+    return null;
+  }
   const entryUrl = buildPluginClientEntryUrl({
     baseUrl: params.baseUrl,
     installDir: params.installDir,
@@ -221,6 +228,12 @@ export function buildBundleRowClientEntries(params: {
     const packageDir = path.dirname(packageJsonPath);
     const declaration = readPluginClientDeclaration(packageDir);
     if (!declaration) {
+      continue;
+    }
+    // info 行包入口文件存在性门槛（与 buildPluginClientEntryView 同口径）：
+    //      声明了 dsh.client 但入口源码缺失的行包跳过，避免 combo 整单失败
+    const rowEntryFile = path.resolve(packageDir, declaration.entry);
+    if (!fs.existsSync(rowEntryFile) || !fs.statSync(rowEntryFile).isFile()) {
       continue;
     }
     const entryUrl = buildPluginClientEntryUrl({

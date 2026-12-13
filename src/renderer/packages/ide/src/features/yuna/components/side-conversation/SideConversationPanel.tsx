@@ -1,6 +1,7 @@
 // 侧边对话面板：展示层组件（消息流 + 摘要回传 + 输入区接线）；流式会话状态由上层 TabInstance 注入
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ChatComposer } from '../panel/ChatComposer';
+import { PasteTextPreviewModal, type PasteTextPreview } from '../panel/PasteTextPreviewModal';
 import { ComposerOverlaysMount, type ComposerOverlaysApi } from '../panel/ComposerOverlaysMount';
 import { ModelPickerPopover } from '../panel/ModelPickerPopover';
 import { RewindPanel } from '../panel/RewindPanel';
@@ -294,6 +295,9 @@ export function SideConversationPanel({
 		[],
 	);
 
+	// info 粘贴附件预览浮层（VS Code 风格虚拟粘贴附件 chip 的点击查看面）
+	const [pastePreview, setPastePreview] = useState<PasteTextPreview | null>(null);
+
 	return (
 		<section className="ref-side-conversation-panel">
 			<header className="ref-side-conversation-panel-header">
@@ -328,6 +332,7 @@ export function SideConversationPanel({
 				liveThoughtMeta={liveThoughtMeta}
 				t={t}
 				onFileClick={onFileClick}
+				onPasteClick={(name, text, lines) => setPastePreview({ name, text, lines })}
 				onAgentFileClick={onOpenAgentFile}
 				onRunCommand={onRunCommand}
 				actionsFor={turnActions.actionsFor}
@@ -467,6 +472,7 @@ export function SideConversationPanel({
 					onCancel={rewindSession.close}
 				/>
 			) : null}
+			<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
 		</section>
 	);
 }

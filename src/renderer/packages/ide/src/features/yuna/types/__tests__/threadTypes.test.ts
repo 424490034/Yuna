@@ -3,6 +3,7 @@ import {
 	chatMessagesListEqual,
 	isAsideChatMessage,
 	isCompactionNoticeMessage,
+	isSystemNoticeMessage,
 	type ChatMessage,
 	type ChatCompactionMeta,
 } from '../threadTypes';
@@ -164,6 +165,46 @@ describe('isAsideChatMessage', () => {
 
 	it('user 角色 + compaction 标记判定为 aside（压缩提示不参与用户轮次）', () => {
 		expect(isAsideChatMessage(makeCompaction())).toBe(true);
+	});
+
+	it('user 角色 + asyncNotify 标记判定为 aside（系统通知不参与用户轮次）', () => {
+		expect(
+			isAsideChatMessage(
+				makeMsg({ role: 'user', content: '<system-notice>…</system-notice>', meta: { asyncNotify: { origin: 'system-notice' } } }),
+			),
+		).toBe(true);
+	});
+});
+
+describe('isSystemNoticeMessage', () => {
+	it('user 角色 + asyncNotify 标记判定为系统通知', () => {
+		expect(
+			isSystemNoticeMessage(
+				makeMsg({ role: 'user', content: '通知正文', meta: { asyncNotify: { origin: 'system-notice' } } }),
+			),
+		).toBe(true);
+	});
+
+	it('user 角色 + 信封正文（历史数据无 meta）判定为系统通知', () => {
+		expect(
+			isSystemNoticeMessage(
+				makeMsg({ role: 'user', content: '<system-notice>\nBackground output matched a notify pattern.\n</system-notice>\n\n报告' }),
+			),
+		).toBe(true);
+	});
+
+	it('普通用户消息 / assistant / 仅 asyncJob 均非系统通知', () => {
+		expect(isSystemNoticeMessage(makeMsg({ role: 'user' }))).toBe(false);
+		expect(isSystemNoticeMessage(makeMsg({ role: 'assistant', content: '<system-notice>x</system-notice>' }))).toBe(false);
+		expect(
+			isSystemNoticeMessage(
+				makeMsg({
+					role: 'user',
+					content: '<system-notice>x</system-notice>',
+					meta: { asyncJob: { jobId: 'j', type: 'command', status: 'completed', startTime: 0, label: 'l' } },
+				}),
+			),
+		).toBe(false);
 	});
 });
 

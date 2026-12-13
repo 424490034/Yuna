@@ -22,6 +22,7 @@ import { AgentErrorBanner } from './AgentErrorBanner';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
+import { SystemNoticeCard } from './SystemNoticeCard';
 import { BranchSummaryCard } from './BranchSummaryCard';
 import { AdvisorNoteCard } from './AdvisorNoteCard';
 import { CompactionDividerCard } from './CompactionDividerCard';
@@ -49,6 +50,8 @@ import { SessionInfoPanel, type SessionInfoData } from './SessionInfoPanel';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+// info 粘贴文本预览浮层（VS Code 风格虚拟粘贴附件 chip 的点击查看面）
+import { PasteTextPreviewModal, type PasteTextPreview } from './PasteTextPreviewModal';
 // info 插件槽位出口：chat.message.after（消息之后挂载点）与上下文类型
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
@@ -152,7 +155,7 @@ import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
-import { isAsideChatMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
+import { isAsideChatMessage, isSystemNoticeMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/useTeamSession';
 import type {
 	AgentLifecycleStatus,
@@ -998,6 +1001,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const retryingFailedRef = useRef(false);
 	// info 当前已关闭错误横幅的消息键：关闭只影响本横幅，新失败轮/恢复后自动失效
 	const [dismissedErrorKey, setDismissedErrorKey] = useState<string | null>(null);
+	// info 粘贴附件预览浮层（VS Code 风格虚拟粘贴附件 chip 的点击查看面）
+	const [pastePreview, setPastePreview] = useState<PasteTextPreview | null>(null);
 	/** 关闭当前失败轮错误横幅（仅隐藏本横幅，不改变消息状态） */
 	const dismissErrorBanner = useCallback((key: string) => {
 		setDismissedErrorKey(key);
@@ -2403,6 +2408,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 
 			if (m.role === 'user') {
+				// info 异步通知（notify 命中批次）：渲染折叠系统事件卡，不显示为用户气泡（历史数据以信封识别）
+				if (isSystemNoticeMessage(m)) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<SystemNoticeCard content={m.content} />
+						</div>
+					);
+				}
 				// info 分叉摘要卡（真实 branch_summary 投影）：优先于压缩卡，避免同一标记重复渲染
 				const branchSummary = resolveBranchSummaryMeta(m);
 				if (branchSummary) {
@@ -2483,6 +2496,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								onStartInlineResend(userMessageIndex, m.content, m.parts, m.id);
 							}}
 							onFileClick={onOpenWorkspaceFile}
+							onPasteClick={(name, text, lines) => setPastePreview({ name, text, lines })}
 						/>
 						{m.id ? (
 							<TurnActionsBar
@@ -4089,6 +4103,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				</div>
 				{sideSelectionPopoverEl}
 				{voiceDiscussionElement}
+				<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
 			</>
 		);
 	}
@@ -4112,6 +4127,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			</div>
 			{sideSelectionPopoverEl}
 			{voiceDiscussionElement}
+			<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
 		</>
 	);
 });

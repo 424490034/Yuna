@@ -8,8 +8,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGitignoreCascade, fsGitignoreIo } from '../../../gitignoreCascadeCore';
+import { stripPasteRefTokens } from './attachmentRefTextCore';
 import { FsScanCache, runCachedScanAsync, type FsWalkOptions } from './fsScanCacheCore';
 import { walkWorkspace, type WalkIo } from './workspaceWalkCore';
+
+/** 统计文本行数（统一换行口径：CRLF / CR / LF 均视为换行） */
+function countLinesOf(text: string): number {
+  return text.split(/\r\n|\r|\n/).length;
+}
 
 /** 内联图片上限（2MB）与扩展名白名单 */
 const INLINE_IMAGE_MAX_BYTES = 2_000_000;
@@ -436,12 +442,32 @@ export async function expandStructuredUserRefsWithWorkspaceFiles(
   folders: readonly StructuredWorkspaceFolder[],
 ): Promise<string> {
   const blocks: string[] = [];
+  const pasteNames: string[] = [];
   const seen = new Set<string>();
   for (const part of parts) {
     if (!part || typeof part !== 'object') {
       continue;
     }
-    const p = part as { kind?: unknown; relPath?: unknown; rootKey?: unknown; isDir?: unknown; startLine?: unknown; endLine?: unknown };
+    const p = part as {
+      kind?: unknown;
+      relPath?: unknown;
+      rootKey?: unknown;
+      isDir?: unknown;
+      startLine?: unknown;
+      endLine?: unknown;
+      name?: unknown;
+      text?: unknown;
+      lines?: unknown;
+    };
+    if (p.kind === 'paste_ref') {
+      if (typeof p.name !== 'string' || typeof p.text !== 'string' || p.name.trim().length === 0) {
+        continue;
+      }
+      const lines = typeof p.lines === 'number' && Number.isFinite(p.lines) ? p.lines : countLinesOf(p.text);
+      blocks.push(`### 粘贴文本: ${p.name}（${lines} 行）\n\`\`\`\n${p.text}\n\`\`\`\n`);
+      pasteNames.push(p.name);
+      continue;
+    }
     if (p.kind !== 'file_ref' && p.kind !== 'image_ref') {
       continue;
     }
@@ -487,7 +513,9 @@ export async function expandStructuredUserRefsWithWorkspaceFiles(
   if (blocks.length === 0) {
     return text;
   }
-  return `${blocks.join('\n')}\n---\n\n${text}`;
+  // info 粘贴引用已注入全文：剥离正文里的 #attachment: token（仅剥离已注入的 name）
+  const strippedText = pasteNames.length > 0 ? stripPasteRefTokens(text, pasteNames) : text;
+  return `${blocks.join('\n')}\n---\n\n${strippedText}`;
 }
 
 /**

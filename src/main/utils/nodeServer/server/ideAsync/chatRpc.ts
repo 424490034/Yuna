@@ -96,6 +96,7 @@ import {
   readIdeRetryFallbackSettings,
   resetThreadLoopGuard,
   type IdeChatAsyncJobMeta,
+  type IdeChatAsyncNotifyMeta,
   type IdePlanExecutePayload,
   deliverIrcToSubAgent,
   isSubAgentRunning,
@@ -888,6 +889,8 @@ import {
 import { setDapUserPluginsRoot } from '../../../aiRuntime/ide/dap/dapConfigCore';
 // info 投递消息身份常量（系统事件通知；落库 meta 与渲染层标注共用）
 import { ASYNC_RESULT_ORIGIN } from '../../../aiRuntime/ide/chat/asyncResultMessage';
+// info 异步通知投递消息身份常量（notify 命中批次；落库 meta 与渲染层标注共用）
+import { ASYNC_NOTIFY_ORIGIN } from '../../../aiRuntime/ide/chat/asyncNotifyMessage';
 // info 消息等待队列纯逻辑（FIFO 入队 + 重排/删除/取出 + 终止全量取出 + 重启盾位对账）
 import {
   enqueueItem,
@@ -1033,6 +1036,8 @@ interface IdeChatMessage {
   /** 旁注标记（后台任务结果投递 / 上下文压缩提示 / 审查建议；渲染层据此渲染系统卡片而非普通用户气泡） */
   meta?: {
     asyncJob?: IdeChatAsyncJobMeta;
+    /** 异步通知旁注（notify 命中批次系统事件卡；渲染层据此渲染系统卡而非普通用户气泡） */
+    asyncNotify?: IdeChatAsyncNotifyMeta;
     compaction?: CompactionNoticeMeta;
     /** 分叉摘要卡数据（来源分支 + 正文 + 可选详情；渲染层据此渲染分支卡而非普通压缩卡） */
     branchSummary?: { fromId?: string; summary: string; details?: string };
@@ -5441,17 +5446,20 @@ export function pushGoalUpdatedEvent(
 }
 
 /**
- * 判定当前轮是否为后台任务投递轮：
- * 末条 user 消息带 asyncJob 旁注且标记「发起了本轮」即成立。
+ * 判定当前轮是否为后台任务投递轮（async_result / async_notify 通用）：
+ * 末条 user 消息带投递旁注且标记「发起了本轮」即成立。
  * 必须看 initiatesTurn 标记：轮内折入（prepareStep / 停止边界）同样会往历史追加
- * asyncJob user 消息，那是「用户当前那一轮里的结果追加」而非轮次发起者；
- * 若只看 asyncJob 存在，续跑轮回看历史时会把用户那轮的延续误判为投递轮。
+ * 投递旁注 user 消息，那是「用户当前那一轮里的结果追加」而非轮次发起者；
+ * 若只看旁注存在，续跑轮回看历史时会把用户那轮的延续误判为投递轮。
  */
-function isAsyncResultTurnMessage(messages: IdeChatMessage[]): boolean {
+function isDeliveryTurnMessage(messages: IdeChatMessage[]): boolean {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (message.role === 'user') {
-      return message.meta?.asyncJob?.initiatesTurn === true;
+      return (
+        message.meta?.asyncJob?.initiatesTurn === true ||
+        message.meta?.asyncNotify?.initiatesTurn === true
+      );
     }
   }
   return false;
@@ -5495,6 +5503,18 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
               origin: ASYNC_RESULT_ORIGIN,
               ...(entry.notice ? { notice: entry.notice } : {}),
               // info 本条投递发起了本轮（与轮内折入的结果追加区分）
+              initiatesTurn: true,
+            },
+          },
+        }
+      : {}),
+    ...(entry.kind === 'async_notify'
+      ? {
+          meta: {
+            asyncNotify: {
+              origin: ASYNC_NOTIFY_ORIGIN,
+              ...(entry.notice ? { notice: entry.notice } : {}),
+              // info 本条通知发起了本轮（与轮内折入的通知追加区分）
               initiatesTurn: true,
             },
           },
@@ -5612,6 +5632,7 @@ function persistAsyncResultConsumedMessage(
 /**
  * 异步通知轮内消费落库（仅写历史 + 推事件，不开新轮）：
  * 运行中轮折入的 notify 命中消息必须进入会话历史，否则重载会话时该通知缺条。
+ * meta.asyncNotify 供渲染层渲染系统事件卡而非普通用户气泡（与轮内折入的结果消息同语义）。
  */
 function persistAsyncNotifyConsumedMessage(
   threadId: string,
@@ -5627,6 +5648,12 @@ function persistAsyncNotifyConsumedMessage(
     id: createIdeChatMessageId('user'),
     role: 'user',
     content: message.text,
+    meta: {
+      asyncNotify: {
+        origin: message.origin,
+        ...(message.notice ? { notice: message.notice } : {}),
+      },
+    },
   });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
@@ -7555,7 +7582,7 @@ function dispatchTurn(
   // info 必须在轮次开始时判定并固定：轮内折入（prepareStep / 停止边界）会往历史追加 asyncJob
   // info user 消息，那是「轮中追加的结果」而非本轮的发起消息；若在收尾时回看历史会把
   // info 用户自己那一轮误判为投递轮（用户提问被标成系统通知）。
-  const turnStartedByDelivery = isAsyncResultTurnMessage(modelHistory);
+  const turnStartedByDelivery = isDeliveryTurnMessage(modelHistory);
 
   // info 轮次 usage 锚捕获（onUsageAnchor 回调写入；onFinish 落库 assistant 消息时挂载）
   let turnUsageAnchor: {

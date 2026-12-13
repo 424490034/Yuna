@@ -15,6 +15,7 @@ import type {
   SessionImageBlock,
   SessionImageRefBlock,
   SessionFileRefBlock,
+  SessionPasteRefBlock,
   SessionTextBlock,
   SessionThinkingBlock,
   SessionToolCallBlock,
@@ -65,6 +66,7 @@ export type ToolResultContentBlock = SessionToolResultBlock;
 export type ImageContentBlock = SessionImageBlock;
 export type ImageRefContentBlock = SessionImageRefBlock;
 export type FileRefContentBlock = SessionFileRefBlock;
+export type PasteRefContentBlock = SessionPasteRefBlock;
 export type { MessageContentBlock };
 
 /** 消息条目 */

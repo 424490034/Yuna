@@ -62,6 +62,32 @@ export function stripInlineImageRefTokens(text: string, relPaths: readonly strin
 		.replace(/^\s+/, '');
 }
 
+/**
+ * 从模型可见文本中移除已注入正文的粘贴附件引用 token（`#attachment:<name>`）。
+ * 仅移除传入的 name 对应 token（调用方只传已成功注入全文的引用）；
+ * 移除后折叠 token 遗留的多余空白（与 stripInlineImageRefTokens 同口径）。
+ * @param text 用户消息文本（发往模型的副本）
+ * @param names 已成功注入全文的粘贴附件名列表
+ * @returns 清理后的文本；无入参或无可移除项时原样返回
+ */
+export function stripPasteRefTokens(text: string, names: readonly string[]): string {
+	if (!text || names.length === 0) {
+		return text;
+	}
+	let out = text;
+	for (const name of names) {
+		if (!name) {
+			continue;
+		}
+		out = out.split(`#attachment:${name}`).join('');
+	}
+	return out
+		.split('\n')
+		.map((line) => line.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+$/g, ''))
+		.join('\n')
+		.replace(/^\s+/, '');
+}
+
 // ---------------------------------------------------------------------------
 // blob 内容寻址引用协议（WS-AB）：会话内以 `blob://<sha256>` 引用替换 base64 内联，
 // 持久化只携带引用，发送路径经 registry 还原为真实内容块。

@@ -120,6 +120,8 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
         if (cancelled) {
           return;
         }
+        // info 激活循环防崩：activatePluginClientSlots 内部异常（如插槽渲染期插件缺陷）
+        //      不许中断后续插件装配——统一按失败结果记录并继续（诊断面保留完整逐插件结果）
         const activation = await activatePluginClientSlots({
           pluginId: entry.pluginId,
           entryUrl: entry.entryUrl,
@@ -132,7 +134,11 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
           ...(entry.immediately ? { immediately: true } : {}),
           // info isolation 透传（U-isolation；激活层记录诊断面）
           ...(entry.isolation ? { isolation: entry.isolation } : {}),
-        });
+        }).catch((error: unknown): { ok: false; registeredSlots: never[]; error: string } => ({
+          ok: false,
+          registeredSlots: [],
+          error: `activation-crashed: ${error instanceof Error ? error.message : String(error)}`,
+        }));
         if (activation.ok) {
           activated.push(entry.pluginId);
         }

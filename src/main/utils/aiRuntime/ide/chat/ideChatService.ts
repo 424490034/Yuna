@@ -147,7 +147,7 @@ import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
 import { readIdeDiscoveredModelMetadata } from './ideDiscoveredModelMetadata';
 import type { DiscoveredModelMetadata } from '../../../aiHelper/ai/provider/discoveredModelMetadataCore';
-import { stripInlineImageRefTokens } from './attachmentRefTextCore';
+import { stripInlineImageRefTokens, stripPasteRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 import {
   MidTurnDeadEndError,
@@ -19700,6 +19700,23 @@ export interface IdeChatAsyncJobMeta {
   initiatesTurn?: boolean;
 }
 
+/** 异步通知旁注元数据（notify 命中批次系统事件卡的数据源；不进入模型上下文额外通道） */
+export interface IdeChatAsyncNotifyMeta {
+  /** 投递消息身份（system-notice=系统事件通知，非用户发言） */
+  origin?: string;
+  /**
+   * 系统事件信封（模型侧框架文本；不含通知正文）。
+   * 渲染层据此从落库正文中剥离信封——信封是写给模型的指令，不得展示给用户。
+   */
+  notice?: string;
+  /**
+   * 该通知是否发起了本轮（true=通知投递轮；缺省/false=轮内折入的通知追加）。
+   * 语义与 IdeChatAsyncJobMeta.initiatesTurn 一致：续跑轮回看历史时末条 user 消息
+   * 仍是这条追加消息——据此可区分「本轮由通知投递发起」与「本轮是用户那轮的延续」。
+   */
+  initiatesTurn?: boolean;
+}
+
 /** 对话历史条目（content 为可见文本；parts/blocks 可选承载结构化内容，blocks 优先消费） */
 export interface IdeChatHistoryItem {
   role: 'user' | 'assistant';
@@ -19867,6 +19884,15 @@ async function buildModelMessage(
   for (const note of notes) {
     sections.push({ type: 'text', text: note });
   }
+  // info 粘贴附件（VS Code 风格虚拟粘贴附件）：全文注入正文后，剥离正文里的 #attachment: token
+  const pasteStripNames: string[] = [];
+  for (const paste of refs.pasteRefs) {
+    pasteStripNames.push(paste.name);
+    sections.push({
+      type: 'text',
+      text: `[粘贴文本: ${paste.name}（${paste.lines} 行）]\n${paste.text}`,
+    });
+  }
   // info 已成功内联为图片内容的附件路径：其 `@虚拟路径` token 非工作区真实文件，
   // info 会误导模型按工作区路径检索磁盘（“附件目录不存在”）——内联后从文本副本移除
   const inlinedImagePaths: string[] = [];
@@ -19895,9 +19921,15 @@ async function buildModelMessage(
   // info 移除「已内联图片」与「虚拟附件文件」的 `@虚拟路径` token（仅改发往模型的副本，不动落库/展示）
   const stripPaths = [...inlinedImagePaths, ...virtualFileRefPaths];
   if (stripPaths.length > 0) {
+    const strippedOfImageTokens = stripInlineImageRefTokens(item.content, stripPaths);
     sections[0] = {
       type: 'text',
-      text: stripInlineImageRefTokens(item.content, stripPaths),
+      text: stripPasteRefTokens(strippedOfImageTokens, pasteStripNames),
+    };
+  } else if (pasteStripNames.length > 0) {
+    sections[0] = {
+      type: 'text',
+      text: stripPasteRefTokens(item.content, pasteStripNames),
     };
   }
   return { role: 'user', content: sections };

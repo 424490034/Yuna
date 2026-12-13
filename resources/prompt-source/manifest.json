@@ -1,0 +1,2531 @@
+[
+  {
+    "category": "advisor",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/advisor/active-repo-watchdog.md",
+    "dest": "resources/prompt-source/advisor/pi-coding-agent/prompts/advisor/active-repo-watchdog.md",
+    "sourceBytes": 258,
+    "outBytes": 258,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "advisor",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/advisor/advise-tool.md",
+    "dest": "resources/prompt-source/advisor/pi-coding-agent/prompts/advisor/advise-tool.md",
+    "sourceBytes": 151,
+    "outBytes": 151,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "advisor",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/advisor/context-files.md",
+    "dest": "resources/prompt-source/advisor/pi-coding-agent/prompts/advisor/context-files.md",
+    "sourceBytes": 273,
+    "outBytes": 273,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "advisor",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/advisor/memory-context.md",
+    "dest": "resources/prompt-source/advisor/pi-coding-agent/prompts/advisor/memory-context.md",
+    "sourceBytes": 342,
+    "outBytes": 342,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "advisor",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/advisor/system.md",
+    "dest": "resources/prompt-source/advisor/pi-coding-agent/prompts/advisor/system.md",
+    "sourceBytes": 5737,
+    "outBytes": 5737,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "agents",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/agents/frontmatter.md",
+    "dest": "resources/prompt-source/agents/pi-coding-agent/prompts/agents/frontmatter.md",
+    "sourceBytes": 501,
+    "outBytes": 501,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "agents",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/agents/init.md",
+    "dest": "resources/prompt-source/agents/pi-coding-agent/prompts/agents/init.md",
+    "sourceBytes": 1312,
+    "outBytes": 1312,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "agents",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/agents/model-mention.md",
+    "dest": "resources/prompt-source/agents/pi-coding-agent/prompts/agents/model-mention.md",
+    "sourceBytes": 92,
+    "outBytes": 92,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "agents",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/agents/reviewer.md",
+    "dest": "resources/prompt-source/agents/pi-coding-agent/prompts/agents/reviewer.md",
+    "sourceBytes": 5028,
+    "outBytes": 5028,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "agents",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/agents/scout.md",
+    "dest": "resources/prompt-source/agents/pi-coding-agent/prompts/agents/scout.md",
+    "sourceBytes": 2684,
+    "outBytes": 2684,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "agents",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/agents/security-reviewer.md",
+    "dest": "resources/prompt-source/agents/pi-coding-agent/prompts/agents/security-reviewer.md",
+    "sourceBytes": 2230,
+    "outBytes": 2230,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "agents",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/agents/task.md",
+    "dest": "resources/prompt-source/agents/pi-coding-agent/prompts/agents/task.md",
+    "sourceBytes": 928,
+    "outBytes": 928,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "autoresearch",
+    "source": "@oh-my-pi/pi-coding-agent/src/autoresearch/command-resume.md",
+    "dest": "resources/prompt-source/autoresearch/pi-coding-agent/autoresearch/command-resume.md",
+    "sourceBytes": 446,
+    "outBytes": 446,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "autoresearch",
+    "source": "@oh-my-pi/pi-coding-agent/src/autoresearch/prompt-setup.md",
+    "dest": "resources/prompt-source/autoresearch/pi-coding-agent/autoresearch/prompt-setup.md",
+    "sourceBytes": 2503,
+    "outBytes": 2503,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "autoresearch",
+    "source": "@oh-my-pi/pi-coding-agent/src/autoresearch/prompt.md",
+    "dest": "resources/prompt-source/autoresearch/pi-coding-agent/autoresearch/prompt.md",
+    "sourceBytes": 5209,
+    "outBytes": 5209,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "autoresearch",
+    "source": "@oh-my-pi/pi-coding-agent/src/autoresearch/resume-message.md",
+    "dest": "resources/prompt-source/autoresearch/pi-coding-agent/autoresearch/resume-message.md",
+    "sourceBytes": 508,
+    "outBytes": 508,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/bench/cache-prefix-chunk.md",
+    "dest": "resources/prompt-source/bench/pi-coding-agent/prompts/bench/cache-prefix-chunk.md",
+    "sourceBytes": 38,
+    "outBytes": 38,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/bench/cache-prefix.md",
+    "dest": "resources/prompt-source/bench/pi-coding-agent/prompts/bench/cache-prefix.md",
+    "sourceBytes": 61,
+    "outBytes": 61,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/bench/cache-suffix.md",
+    "dest": "resources/prompt-source/bench/pi-coding-agent/prompts/bench/cache-suffix.md",
+    "sourceBytes": 36,
+    "outBytes": 36,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/bench/chat.md",
+    "dest": "resources/prompt-source/bench/pi-coding-agent/prompts/bench/chat.md",
+    "sourceBytes": 205,
+    "outBytes": 205,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/bench/generation.md",
+    "dest": "resources/prompt-source/bench/pi-coding-agent/prompts/bench/generation.md",
+    "sourceBytes": 273,
+    "outBytes": 273,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/bench/prefill-instruction.md",
+    "dest": "resources/prompt-source/bench/pi-coding-agent/prompts/bench/prefill-instruction.md",
+    "sourceBytes": 99,
+    "outBytes": 99,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/go-add-cleanup.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/go-add-cleanup.md",
+    "sourceBytes": 1173,
+    "outBytes": 1173,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/go-bench-loop.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/go-bench-loop.md",
+    "sourceBytes": 987,
+    "outBytes": 987,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/go-exp-promoted.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/go-exp-promoted.md",
+    "sourceBytes": 1209,
+    "outBytes": 1209,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/go-ioutil.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/go-ioutil.md",
+    "sourceBytes": 985,
+    "outBytes": 985,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/go-join-hostport.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/go-join-hostport.md",
+    "sourceBytes": 1160,
+    "outBytes": 1160,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/go-new-expr.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/go-new-expr.md",
+    "sourceBytes": 1508,
+    "outBytes": 1508,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/go-rand-v2.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/go-rand-v2.md",
+    "sourceBytes": 1530,
+    "outBytes": 1530,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/go-range-int.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/go-range-int.md",
+    "sourceBytes": 928,
+    "outBytes": 928,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/rs-box-leak.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/rs-box-leak.md",
+    "sourceBytes": 1271,
+    "outBytes": 1271,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/rs-future-prelude.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/rs-future-prelude.md",
+    "sourceBytes": 774,
+    "outBytes": 774,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/rs-lazylock.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/rs-lazylock.md",
+    "sourceBytes": 1408,
+    "outBytes": 1408,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/rs-match-ergonomics.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/rs-match-ergonomics.md",
+    "sourceBytes": 1120,
+    "outBytes": 1120,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/rs-parking-lot.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/rs-parking-lot.md",
+    "sourceBytes": 1123,
+    "outBytes": 1123,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/rs-result-type.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/rs-result-type.md",
+    "sourceBytes": 528,
+    "outBytes": 528,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-bare-catch.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-bare-catch.md",
+    "sourceBytes": 704,
+    "outBytes": 704,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-import-type.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-import-type.md",
+    "sourceBytes": 1308,
+    "outBytes": 1308,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-no-any.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-no-any.md",
+    "sourceBytes": 2714,
+    "outBytes": 2714,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-no-deprecated-leftovers.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-no-deprecated-leftovers.md",
+    "sourceBytes": 1622,
+    "outBytes": 1622,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-no-dynamic-import.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-no-dynamic-import.md",
+    "sourceBytes": 1202,
+    "outBytes": 1202,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-no-inline-cast-access.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-no-inline-cast-access.md",
+    "sourceBytes": 2613,
+    "outBytes": 2609,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-no-local-is-record.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-no-local-is-record.md",
+    "sourceBytes": 1757,
+    "outBytes": 1757,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-no-return-type.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-no-return-type.md",
+    "sourceBytes": 1242,
+    "outBytes": 1242,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-no-test-timers.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-no-test-timers.md",
+    "sourceBytes": 1664,
+    "outBytes": 1664,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-no-tiny-functions.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-no-tiny-functions.md",
+    "sourceBytes": 1425,
+    "outBytes": 1425,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-promise-with-resolvers.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-promise-with-resolvers.md",
+    "sourceBytes": 1555,
+    "outBytes": 1555,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-redundant-clear-guard.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-redundant-clear-guard.md",
+    "sourceBytes": 2548,
+    "outBytes": 2548,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "builtin-rules",
+    "source": "@oh-my-pi/pi-coding-agent/src/discovery/builtin-rules/ts-set-map.md",
+    "dest": "resources/prompt-source/builtin-rules/pi-coding-agent/discovery/builtin-rules/ts-set-map.md",
+    "sourceBytes": 725,
+    "outBytes": 725,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "cleanse",
+    "source": "@oh-my-pi/pi-coding-agent/src/cleanse/prompts/assignment.md",
+    "dest": "resources/prompt-source/cleanse/pi-coding-agent/cleanse/prompts/assignment.md",
+    "sourceBytes": 1432,
+    "outBytes": 1432,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "cleanse",
+    "source": "@oh-my-pi/pi-coding-agent/src/cleanse/prompts/discovery.md",
+    "dest": "resources/prompt-source/cleanse/pi-coding-agent/cleanse/prompts/discovery.md",
+    "sourceBytes": 2935,
+    "outBytes": 2936,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "cleanse",
+    "source": "@oh-my-pi/pi-coding-agent/src/cleanse/prompts/follow-up.md",
+    "dest": "resources/prompt-source/cleanse/pi-coding-agent/cleanse/prompts/follow-up.md",
+    "sourceBytes": 104,
+    "outBytes": 104,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/agentic/prompts/analyze-file.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/agentic/prompts/analyze-file.md",
+    "sourceBytes": 446,
+    "outBytes": 446,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/agentic/prompts/session-user.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/agentic/prompts/session-user.md",
+    "sourceBytes": 642,
+    "outBytes": 642,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/agentic/prompts/split-confirm.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/agentic/prompts/split-confirm.md",
+    "sourceBytes": 57,
+    "outBytes": 57,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/agentic/prompts/system.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/agentic/prompts/system.md",
+    "sourceBytes": 1736,
+    "outBytes": 1737,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/conventional/prompts/analysis.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/conventional/prompts/analysis.md",
+    "sourceBytes": 3091,
+    "outBytes": 3091,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/conventional/prompts/fast.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/conventional/prompts/fast.md",
+    "sourceBytes": 1936,
+    "outBytes": 1936,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/conventional/prompts/map.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/conventional/prompts/map.md",
+    "sourceBytes": 2097,
+    "outBytes": 2097,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/conventional/prompts/reduce.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/conventional/prompts/reduce.md",
+    "sourceBytes": 2917,
+    "outBytes": 2917,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/conventional/prompts/summary-rewrite.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/conventional/prompts/summary-rewrite.md",
+    "sourceBytes": 1009,
+    "outBytes": 1009,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/conventional/prompts/summary.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/conventional/prompts/summary.md",
+    "sourceBytes": 3121,
+    "outBytes": 3121,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/prompts/changelog-system.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/prompts/changelog-system.md",
+    "sourceBytes": 1586,
+    "outBytes": 1586,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/prompts/changelog-user.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/prompts/changelog-user.md",
+    "sourceBytes": 357,
+    "outBytes": 357,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "commit",
+    "source": "@oh-my-pi/pi-coding-agent/src/commit/prompts/types-description.md",
+    "dest": "resources/prompt-source/commit/pi-coding-agent/commit/prompts/types-description.md",
+    "sourceBytes": 139,
+    "outBytes": 139,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/anthropic-compaction-instructions.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/anthropic-compaction-instructions.md",
+    "sourceBytes": 946,
+    "outBytes": 946,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/auto-handoff-threshold-focus.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/auto-handoff-threshold-focus.md",
+    "sourceBytes": 100,
+    "outBytes": 100,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/branch-summary-context.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/branch-summary-context.md",
+    "sourceBytes": 57,
+    "outBytes": 57,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/branch-summary-preamble.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/branch-summary-preamble.md",
+    "sourceBytes": 84,
+    "outBytes": 84,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/branch-summary.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/branch-summary.md",
+    "sourceBytes": 662,
+    "outBytes": 662,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/compaction-short-summary.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/compaction-short-summary.md",
+    "sourceBytes": 251,
+    "outBytes": 251,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/compaction-summary-context.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/compaction-summary-context.md",
+    "sourceBytes": 127,
+    "outBytes": 127,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/compaction-summary.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/compaction-summary.md",
+    "sourceBytes": 1206,
+    "outBytes": 1206,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/compaction-turn-prefix.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/compaction-turn-prefix.md",
+    "sourceBytes": 572,
+    "outBytes": 572,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/compaction-update-summary.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/compaction-update-summary.md",
+    "sourceBytes": 1396,
+    "outBytes": 1396,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/context-window-truncated-output.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/context-window-truncated-output.md",
+    "sourceBytes": 56,
+    "outBytes": 56,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/file-operations.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/file-operations.md",
+    "sourceBytes": 58,
+    "outBytes": 58,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/handoff-document.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/handoff-document.md",
+    "sourceBytes": 1497,
+    "outBytes": 1497,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/handoff-summary-context.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/handoff-summary-context.md",
+    "sourceBytes": 530,
+    "outBytes": 530,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/snapcompact-archive-context.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/snapcompact-archive-context.md",
+    "sourceBytes": 59,
+    "outBytes": 59,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compaction",
+    "source": "@oh-my-pi/pi-agent-core/src/compaction/prompts/summarization-system.md",
+    "dest": "resources/prompt-source/compaction/pi-agent-core/compaction/prompts/summarization-system.md",
+    "sourceBytes": 487,
+    "outBytes": 487,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compress",
+    "source": "@oh-my-pi/pi-coding-agent/src/compress/prompts/request.md",
+    "dest": "resources/prompt-source/compress/pi-coding-agent/compress/prompts/request.md",
+    "sourceBytes": 559,
+    "outBytes": 559,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compress",
+    "source": "@oh-my-pi/pi-coding-agent/src/compress/prompts/review.md",
+    "dest": "resources/prompt-source/compress/pi-coding-agent/compress/prompts/review.md",
+    "sourceBytes": 265,
+    "outBytes": 265,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "compress",
+    "source": "@oh-my-pi/pi-coding-agent/src/compress/prompts/system.md",
+    "dest": "resources/prompt-source/compress/pi-coding-agent/compress/prompts/system.md",
+    "sourceBytes": 6230,
+    "outBytes": 6230,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/anthropic.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/anthropic.md",
+    "sourceBytes": 1444,
+    "outBytes": 1444,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/deepseek.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/deepseek.md",
+    "sourceBytes": 1357,
+    "outBytes": 1357,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/gemini.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/gemini.md",
+    "sourceBytes": 1482,
+    "outBytes": 1482,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/gemma.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/gemma.md",
+    "sourceBytes": 1523,
+    "outBytes": 1523,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/glm.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/glm.md",
+    "sourceBytes": 1495,
+    "outBytes": 1495,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/harmony.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/harmony.md",
+    "sourceBytes": 1431,
+    "outBytes": 1431,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/hermes.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/hermes.md",
+    "sourceBytes": 993,
+    "outBytes": 993,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/kimi.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/kimi.md",
+    "sourceBytes": 1408,
+    "outBytes": 1408,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/minimax.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/minimax.md",
+    "sourceBytes": 1478,
+    "outBytes": 1478,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/prompt-template.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/prompt-template.md",
+    "sourceBytes": 301,
+    "outBytes": 301,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/qwen3.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/qwen3.md",
+    "sourceBytes": 1123,
+    "outBytes": 1123,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "dialect",
+    "source": "@oh-my-pi/pi-ai/src/dialect/xml.md",
+    "dest": "resources/prompt-source/dialect/pi-ai/dialect/xml.md",
+    "sourceBytes": 1169,
+    "outBytes": 1169,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "edit",
+    "source": "@oh-my-pi/pi-coding-agent/src/edit/auto-repair.md",
+    "dest": "resources/prompt-source/edit/pi-coding-agent/edit/auto-repair.md",
+    "sourceBytes": 898,
+    "outBytes": 898,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "edit",
+    "source": "@oh-my-pi/pi-coding-agent/src/edit/hashline-compact.md",
+    "dest": "resources/prompt-source/edit/pi-coding-agent/edit/hashline-compact.md",
+    "sourceBytes": 1690,
+    "outBytes": 1690,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "goals",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/goals/goal-budget-limit.md",
+    "dest": "resources/prompt-source/goals/pi-coding-agent/prompts/goals/goal-budget-limit.md",
+    "sourceBytes": 603,
+    "outBytes": 603,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "goals",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/goals/goal-continuation.md",
+    "dest": "resources/prompt-source/goals/pi-coding-agent/prompts/goals/goal-continuation.md",
+    "sourceBytes": 1647,
+    "outBytes": 1647,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "goals",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/goals/goal-mode-active.md",
+    "dest": "resources/prompt-source/goals/pi-coding-agent/prompts/goals/goal-mode-active.md",
+    "sourceBytes": 865,
+    "outBytes": 865,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "goals",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/goals/goal-mode-context.md",
+    "dest": "resources/prompt-source/goals/pi-coding-agent/prompts/goals/goal-mode-context.md",
+    "sourceBytes": 60,
+    "outBytes": 60,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "goals",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/goals/goal-todo-context.md",
+    "dest": "resources/prompt-source/goals/pi-coding-agent/prompts/goals/goal-todo-context.md",
+    "sourceBytes": 557,
+    "outBytes": 557,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "goals",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/goals/guided-goal-interview.md",
+    "dest": "resources/prompt-source/goals/pi-coding-agent/prompts/goals/guided-goal-interview.md",
+    "sourceBytes": 2083,
+    "outBytes": 2083,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "if-bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/if-bench/prompts/cat-directive.md",
+    "dest": "resources/prompt-source/if-bench/pi-coding-agent/if-bench/prompts/cat-directive.md",
+    "sourceBytes": 143,
+    "outBytes": 143,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "if-bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/if-bench/prompts/system.md",
+    "dest": "resources/prompt-source/if-bench/pi-coding-agent/if-bench/prompts/system.md",
+    "sourceBytes": 1682,
+    "outBytes": 1682,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "if-bench",
+    "source": "@oh-my-pi/pi-coding-agent/src/if-bench/prompts/turn.md",
+    "dest": "resources/prompt-source/if-bench/pi-coding-agent/if-bench/prompts/turn.md",
+    "sourceBytes": 244,
+    "outBytes": 244,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "judgment",
+    "source": "@oh-my-pi/pi-ai/src/judgment/text-judge-retry.md",
+    "dest": "resources/prompt-source/judgment/pi-ai/judgment/text-judge-retry.md",
+    "sourceBytes": 162,
+    "outBytes": 162,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "judgment",
+    "source": "@oh-my-pi/pi-ai/src/judgment/text-judge-state.md",
+    "dest": "resources/prompt-source/judgment/pi-ai/judgment/text-judge-state.md",
+    "sourceBytes": 476,
+    "outBytes": 476,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "judgment",
+    "source": "@oh-my-pi/pi-ai/src/judgment/text-judge.md",
+    "dest": "resources/prompt-source/judgment/pi-ai/judgment/text-judge.md",
+    "sourceBytes": 1246,
+    "outBytes": 1246,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "live",
+    "source": "@oh-my-pi/pi-coding-agent/src/live/prompts/agent-final-message.md",
+    "dest": "resources/prompt-source/live/pi-coding-agent/live/prompts/agent-final-message.md",
+    "sourceBytes": 36,
+    "outBytes": 36,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "live",
+    "source": "@oh-my-pi/pi-coding-agent/src/live/prompts/live-instructions.md",
+    "dest": "resources/prompt-source/live/pi-coding-agent/live/prompts/live-instructions.md",
+    "sourceBytes": 1905,
+    "outBytes": 1908,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/consolidation.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/consolidation.md",
+    "sourceBytes": 1115,
+    "outBytes": 1115,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/consolidation_system.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/consolidation_system.md",
+    "sourceBytes": 153,
+    "outBytes": 153,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/read-path.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/read-path.md",
+    "sourceBytes": 845,
+    "outBytes": 845,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/sharpshooter-consolidate-input.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/sharpshooter-consolidate-input.md",
+    "sourceBytes": 502,
+    "outBytes": 502,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/sharpshooter-consolidate-system.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/sharpshooter-consolidate-system.md",
+    "sourceBytes": 3655,
+    "outBytes": 3655,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/sharpshooter-extract-input.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/sharpshooter-extract-input.md",
+    "sourceBytes": 328,
+    "outBytes": 328,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/sharpshooter-extract-system.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/sharpshooter-extract-system.md",
+    "sourceBytes": 3252,
+    "outBytes": 3252,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/stage_one_input.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/stage_one_input.md",
+    "sourceBytes": 123,
+    "outBytes": 123,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "memories",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/memories/stage_one_system.md",
+    "dest": "resources/prompt-source/memories/pi-coding-agent/prompts/memories/stage_one_system.md",
+    "sourceBytes": 710,
+    "outBytes": 710,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "misc",
+    "source": "@oh-my-pi/pi-ai/src/providers/cursor-external-tool-handoff.md",
+    "dest": "resources/prompt-source/misc/pi-ai/providers/cursor-external-tool-handoff.md",
+    "sourceBytes": 166,
+    "outBytes": 166,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "misc",
+    "source": "@oh-my-pi/pi-ai/src/providers/gitlab-duo-workflow-chatml-note.md",
+    "dest": "resources/prompt-source/misc/pi-ai/providers/gitlab-duo-workflow-chatml-note.md",
+    "sourceBytes": 484,
+    "outBytes": 484,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "misc",
+    "source": "@oh-my-pi/pi-ai/src/providers/google-antigravity-forced-tool.md",
+    "dest": "resources/prompt-source/misc/pi-ai/providers/google-antigravity-forced-tool.md",
+    "sourceBytes": 155,
+    "outBytes": 155,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "misc",
+    "source": "@oh-my-pi/pi-ai/src/utils/glyph-notice.md",
+    "dest": "resources/prompt-source/misc/pi-ai/utils/glyph-notice.md",
+    "sourceBytes": 597,
+    "outBytes": 597,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "misc",
+    "source": "@oh-my-pi/pi-ai/src/utils/schema/CONSTRAINTS.md",
+    "dest": "resources/prompt-source/misc/pi-ai/utils/schema/CONSTRAINTS.md",
+    "sourceBytes": 9778,
+    "outBytes": 9778,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "misc",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/session/launch-completion.md",
+    "dest": "resources/prompt-source/misc/pi-coding-agent/prompts/session/launch-completion.md",
+    "sourceBytes": 121,
+    "outBytes": 121,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "prompts-extra",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/ci-green-request.md",
+    "dest": "resources/prompt-source/prompts-extra/pi-coding-agent/prompts/ci-green-request.md",
+    "sourceBytes": 1499,
+    "outBytes": 1499,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "prompts-extra",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/dry-balance-bench.md",
+    "dest": "resources/prompt-source/prompts-extra/pi-coding-agent/prompts/dry-balance-bench.md",
+    "sourceBytes": 371,
+    "outBytes": 371,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "prompts-extra",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/review-custom-request.md",
+    "dest": "resources/prompt-source/prompts-extra/pi-coding-agent/prompts/review-custom-request.md",
+    "sourceBytes": 487,
+    "outBytes": 487,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "prompts-extra",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/review-headless-request.md",
+    "dest": "resources/prompt-source/prompts-extra/pi-coding-agent/prompts/review-headless-request.md",
+    "sourceBytes": 227,
+    "outBytes": 227,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "prompts-extra",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/review-request.md",
+    "dest": "resources/prompt-source/prompts-extra/pi-coding-agent/prompts/review-request.md",
+    "sourceBytes": 1600,
+    "outBytes": 1600,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "prompts-extra",
+    "source": "@oh-my-pi/snapcompact/src/prompts/file-operations.md",
+    "dest": "resources/prompt-source/prompts-extra/snapcompact/prompts/file-operations.md",
+    "sourceBytes": 58,
+    "outBytes": 58,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "prompts-extra",
+    "source": "@oh-my-pi/snapcompact/src/prompts/snapcompact-summary.md",
+    "dest": "resources/prompt-source/prompts-extra/snapcompact/prompts/snapcompact-summary.md",
+    "sourceBytes": 1806,
+    "outBytes": 1806,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "security",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/security/scan-coordinator.md",
+    "dest": "resources/prompt-source/security/pi-coding-agent/prompts/security/scan-coordinator.md",
+    "sourceBytes": 1199,
+    "outBytes": 1202,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "security",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/security/scan-request.md",
+    "dest": "resources/prompt-source/security/pi-coding-agent/prompts/security/scan-request.md",
+    "sourceBytes": 684,
+    "outBytes": 684,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "security",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/security/validate-request.md",
+    "dest": "resources/prompt-source/security/pi-coding-agent/prompts/security/validate-request.md",
+    "sourceBytes": 510,
+    "outBytes": 511,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "skills",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/skills/autoload.md",
+    "dest": "resources/prompt-source/skills/pi-coding-agent/prompts/skills/autoload.md",
+    "sourceBytes": 79,
+    "outBytes": 79,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "skills",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/skills/user-invocation.md",
+    "dest": "resources/prompt-source/skills/pi-coding-agent/prompts/skills/user-invocation.md",
+    "sourceBytes": 411,
+    "outBytes": 411,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "steering",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/steering/parent-irc.md",
+    "dest": "resources/prompt-source/steering/pi-coding-agent/prompts/steering/parent-irc.md",
+    "sourceBytes": 86,
+    "outBytes": 86,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "steering",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/steering/user-interjection.md",
+    "dest": "resources/prompt-source/steering/pi-coding-agent/prompts/steering/user-interjection.md",
+    "sourceBytes": 180,
+    "outBytes": 180,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/active-repo-context.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/active-repo-context.md",
+    "sourceBytes": 269,
+    "outBytes": 269,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/agent-creation-architect.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/agent-creation-architect.md",
+    "sourceBytes": 2505,
+    "outBytes": 2505,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/agent-creation-user.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/agent-creation-user.md",
+    "sourceBytes": 129,
+    "outBytes": 129,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/auto-continue.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/auto-continue.md",
+    "sourceBytes": 225,
+    "outBytes": 225,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/auto-thinking-bucket-question.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/auto-thinking-bucket-question.md",
+    "sourceBytes": 272,
+    "outBytes": 272,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/autolearn-guidance-learn.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/autolearn-guidance-learn.md",
+    "sourceBytes": 204,
+    "outBytes": 204,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/autolearn-guidance.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/autolearn-guidance.md",
+    "sourceBytes": 611,
+    "outBytes": 614,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/autolearn-nudge-autocontinue.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/autolearn-nudge-autocontinue.md",
+    "sourceBytes": 664,
+    "outBytes": 664,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/background-tan-dispatch.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/background-tan-dispatch.md",
+    "sourceBytes": 504,
+    "outBytes": 504,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/btw-user.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/btw-user.md",
+    "sourceBytes": 210,
+    "outBytes": 210,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/checkpoint-active-notice.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/checkpoint-active-notice.md",
+    "sourceBytes": 153,
+    "outBytes": 153,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/commit-message-system.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/commit-message-system.md",
+    "sourceBytes": 603,
+    "outBytes": 603,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/computer-safety.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/computer-safety.md",
+    "sourceBytes": 1056,
+    "outBytes": 1056,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/context-notes.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/context-notes.md",
+    "sourceBytes": 979,
+    "outBytes": 979,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/custom-system-prompt.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/custom-system-prompt.md",
+    "sourceBytes": 1881,
+    "outBytes": 1881,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/date-cwd-reminder.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/date-cwd-reminder.md",
+    "sourceBytes": 138,
+    "outBytes": 138,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/eager-task.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/eager-task.md",
+    "sourceBytes": 707,
+    "outBytes": 707,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/eager-todo.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/eager-todo.md",
+    "sourceBytes": 1292,
+    "outBytes": 1292,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/empty-stop-retry.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/empty-stop-retry.md",
+    "sourceBytes": 204,
+    "outBytes": 204,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/experimental-context-notes-reminder.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/experimental-context-notes-reminder.md",
+    "sourceBytes": 539,
+    "outBytes": 539,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/experimental-context-rollover.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/experimental-context-rollover.md",
+    "sourceBytes": 498,
+    "outBytes": 498,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/gemini-tool-call-reminder.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/gemini-tool-call-reminder.md",
+    "sourceBytes": 536,
+    "outBytes": 536,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/git-ai-stage-file.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/git-ai-stage-file.md",
+    "sourceBytes": 179,
+    "outBytes": 179,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/interrupted-thinking.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/interrupted-thinking.md",
+    "sourceBytes": 66,
+    "outBytes": 66,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/irc-autoreply.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/irc-autoreply.md",
+    "sourceBytes": 266,
+    "outBytes": 266,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/irc-incoming.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/irc-incoming.md",
+    "sourceBytes": 802,
+    "outBytes": 802,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/judgment-local.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/judgment-local.md",
+    "sourceBytes": 26,
+    "outBytes": 26,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/malformed-function-call-retry.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/malformed-function-call-retry.md",
+    "sourceBytes": 460,
+    "outBytes": 460,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/manual-continue.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/manual-continue.md",
+    "sourceBytes": 238,
+    "outBytes": 238,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/mcp-xdev-guidance.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/mcp-xdev-guidance.md",
+    "sourceBytes": 304,
+    "outBytes": 304,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/memory-consolidation-system.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/memory-consolidation-system.md",
+    "sourceBytes": 350,
+    "outBytes": 350,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/memory-extraction-system.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/memory-extraction-system.md",
+    "sourceBytes": 668,
+    "outBytes": 668,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/mid-run-todo-nudge.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/mid-run-todo-nudge.md",
+    "sourceBytes": 239,
+    "outBytes": 239,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/omfg-user.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/omfg-user.md",
+    "sourceBytes": 2656,
+    "outBytes": 2656,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/orchestrate-notice.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/orchestrate-notice.md",
+    "sourceBytes": 4925,
+    "outBytes": 4925,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/personalities/default.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/personalities/default.md",
+    "sourceBytes": 899,
+    "outBytes": 899,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/personalities/friendly.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/personalities/friendly.md",
+    "sourceBytes": 996,
+    "outBytes": 996,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/personalities/pragmatic.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/personalities/pragmatic.md",
+    "sourceBytes": 977,
+    "outBytes": 977,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/plan-filename.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/plan-filename.md",
+    "sourceBytes": 469,
+    "outBytes": 469,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/plan-mode-active.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/plan-mode-active.md",
+    "sourceBytes": 9528,
+    "outBytes": 9528,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/plan-mode-approved.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/plan-mode-approved.md",
+    "sourceBytes": 900,
+    "outBytes": 900,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/plan-mode-compact-instructions.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/plan-mode-compact-instructions.md",
+    "sourceBytes": 664,
+    "outBytes": 664,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/plan-mode-reference.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/plan-mode-reference.md",
+    "sourceBytes": 454,
+    "outBytes": 454,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/plan-mode-subagent.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/plan-mode-subagent.md",
+    "sourceBytes": 868,
+    "outBytes": 868,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/plan-mode-tool-decision-reminder.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/plan-mode-tool-decision-reminder.md",
+    "sourceBytes": 412,
+    "outBytes": 412,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/plan-yolo-handoff.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/plan-yolo-handoff.md",
+    "sourceBytes": 291,
+    "outBytes": 291,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/prewalk-checklist.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/prewalk-checklist.md",
+    "sourceBytes": 576,
+    "outBytes": 576,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/prewalk-continue.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/prewalk-continue.md",
+    "sourceBytes": 41,
+    "outBytes": 41,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/prewalk-plan.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/prewalk-plan.md",
+    "sourceBytes": 922,
+    "outBytes": 922,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/project-prompt.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/project-prompt.md",
+    "sourceBytes": 2498,
+    "outBytes": 2498,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/recap-user.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/recap-user.md",
+    "sourceBytes": 323,
+    "outBytes": 323,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/resolve-device-reminder.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/resolve-device-reminder.md",
+    "sourceBytes": 219,
+    "outBytes": 219,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/rewind-report.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/rewind-report.md",
+    "sourceBytes": 115,
+    "outBytes": 115,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/session-stop-blocked.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/session-stop-blocked.md",
+    "sourceBytes": 107,
+    "outBytes": 107,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/side-channel-no-tools.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/side-channel-no-tools.md",
+    "sourceBytes": 275,
+    "outBytes": 275,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/skillful-notice.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/skillful-notice.md",
+    "sourceBytes": 252,
+    "outBytes": 252,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/snapcompact-context-frames-note.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/snapcompact-context-frames-note.md",
+    "sourceBytes": 120,
+    "outBytes": 120,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/snapcompact-context-stub.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/snapcompact-context-stub.md",
+    "sourceBytes": 192,
+    "outBytes": 192,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/snapcompact-system-frames-note.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/snapcompact-system-frames-note.md",
+    "sourceBytes": 70,
+    "outBytes": 70,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/snapcompact-system-stub.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/snapcompact-system-stub.md",
+    "sourceBytes": 182,
+    "outBytes": 182,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/snapcompact-toolresult-note.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/snapcompact-toolresult-note.md",
+    "sourceBytes": 293,
+    "outBytes": 293,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/speech-rewrite.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/speech-rewrite.md",
+    "sourceBytes": 1301,
+    "outBytes": 1301,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/subagent-async-pending.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/subagent-async-pending.md",
+    "sourceBytes": 676,
+    "outBytes": 676,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/subagent-system-prompt.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/subagent-system-prompt.md",
+    "sourceBytes": 5015,
+    "outBytes": 5015,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/subagent-user-prompt.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/subagent-user-prompt.md",
+    "sourceBytes": 48,
+    "outBytes": 48,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/subagent-yield-reminder.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/subagent-yield-reminder.md",
+    "sourceBytes": 1683,
+    "outBytes": 1683,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/system-prompt.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/system-prompt.md",
+    "sourceBytes": 16991,
+    "outBytes": 16988,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/tan-context-switch.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/tan-context-switch.md",
+    "sourceBytes": 722,
+    "outBytes": 722,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/task-label.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/task-label.md",
+    "sourceBytes": 595,
+    "outBytes": 595,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/thinking-loop-redirect.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/thinking-loop-redirect.md",
+    "sourceBytes": 679,
+    "outBytes": 679,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/title-marker-instruction.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/title-marker-instruction.md",
+    "sourceBytes": 229,
+    "outBytes": 229,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/title-system.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/title-system.md",
+    "sourceBytes": 197,
+    "outBytes": 197,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/tool-call-loop-redirect.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/tool-call-loop-redirect.md",
+    "sourceBytes": 381,
+    "outBytes": 381,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/tool-roster-notice.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/tool-roster-notice.md",
+    "sourceBytes": 291,
+    "outBytes": 291,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/ttsr-interrupt.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/ttsr-interrupt.md",
+    "sourceBytes": 229,
+    "outBytes": 229,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/ttsr-tool-reminder.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/ttsr-tool-reminder.md",
+    "sourceBytes": 346,
+    "outBytes": 346,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/ultrathink-notice.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/ultrathink-notice.md",
+    "sourceBytes": 110,
+    "outBytes": 110,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/unexpected-stop-retry.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/unexpected-stop-retry.md",
+    "sourceBytes": 273,
+    "outBytes": 273,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/vibe-mode-active.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/vibe-mode-active.md",
+    "sourceBytes": 1858,
+    "outBytes": 1858,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/video-attachment.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/video-attachment.md",
+    "sourceBytes": 278,
+    "outBytes": 278,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/web-search.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/web-search.md",
+    "sourceBytes": 1177,
+    "outBytes": 1177,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/workflow-notice.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/workflow-notice.md",
+    "sourceBytes": 6682,
+    "outBytes": 6682,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "system",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/xdev-mount-notice.md",
+    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/xdev-mount-notice.md",
+    "sourceBytes": 533,
+    "outBytes": 533,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/approve.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/approve.md",
+    "sourceBytes": 282,
+    "outBytes": 282,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/ask.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/ask.md",
+    "sourceBytes": 1225,
+    "outBytes": 1225,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/ast-edit.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/ast-edit.md",
+    "sourceBytes": 1134,
+    "outBytes": 1134,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/ast-grep.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/ast-grep.md",
+    "sourceBytes": 1476,
+    "outBytes": 1476,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/async-result.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/async-result.md",
+    "sourceBytes": 803,
+    "outBytes": 803,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/bash.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/bash.md",
+    "sourceBytes": 2081,
+    "outBytes": 2081,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/browser.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/browser.md",
+    "sourceBytes": 4765,
+    "outBytes": 4767,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/checkpoint.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/checkpoint.md",
+    "sourceBytes": 730,
+    "outBytes": 730,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/computer.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/computer.md",
+    "sourceBytes": 4775,
+    "outBytes": 4775,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/context-notes.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/context-notes.md",
+    "sourceBytes": 357,
+    "outBytes": 357,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/debug.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/debug.md",
+    "sourceBytes": 241,
+    "outBytes": 241,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/eval-code-mode.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/eval-code-mode.md",
+    "sourceBytes": 639,
+    "outBytes": 639,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/eval.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/eval.md",
+    "sourceBytes": 6058,
+    "outBytes": 6058,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/github.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/github.md",
+    "sourceBytes": 1734,
+    "outBytes": 1734,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/glob.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/glob.md",
+    "sourceBytes": 782,
+    "outBytes": 782,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/goal.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/goal.md",
+    "sourceBytes": 606,
+    "outBytes": 606,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/grep.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/grep.md",
+    "sourceBytes": 573,
+    "outBytes": 573,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/hub.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/hub.md",
+    "sourceBytes": 5053,
+    "outBytes": 5056,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/image-attachment-describe-system.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/image-attachment-describe-system.md",
+    "sourceBytes": 615,
+    "outBytes": 615,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/image-attachment-describe.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/image-attachment-describe.md",
+    "sourceBytes": 484,
+    "outBytes": 484,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/image-gen.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/image-gen.md",
+    "sourceBytes": 291,
+    "outBytes": 291,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/image-question-system.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/image-question-system.md",
+    "sourceBytes": 654,
+    "outBytes": 654,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/isolation-error.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/isolation-error.md",
+    "sourceBytes": 1240,
+    "outBytes": 1243,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/isolation-recovery-hint.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/isolation-recovery-hint.md",
+    "sourceBytes": 329,
+    "outBytes": 329,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/isolation-summary.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/isolation-summary.md",
+    "sourceBytes": 2756,
+    "outBytes": 2756,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/learn.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/learn.md",
+    "sourceBytes": 600,
+    "outBytes": 601,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/lsp-late-diagnostic.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/lsp-late-diagnostic.md",
+    "sourceBytes": 332,
+    "outBytes": 332,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/lsp.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/lsp.md",
+    "sourceBytes": 1402,
+    "outBytes": 1402,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/manage-skill.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/manage-skill.md",
+    "sourceBytes": 609,
+    "outBytes": 610,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/memory-edit.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/memory-edit.md",
+    "sourceBytes": 809,
+    "outBytes": 809,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/new-context.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/new-context.md",
+    "sourceBytes": 156,
+    "outBytes": 156,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/read.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/read.md",
+    "sourceBytes": 3368,
+    "outBytes": 3368,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/recall.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/recall.md",
+    "sourceBytes": 517,
+    "outBytes": 517,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/reflect.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/reflect.md",
+    "sourceBytes": 340,
+    "outBytes": 340,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/retain.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/retain.md",
+    "sourceBytes": 343,
+    "outBytes": 343,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/rewind.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/rewind.md",
+    "sourceBytes": 102,
+    "outBytes": 102,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/rewrite.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/rewrite.md",
+    "sourceBytes": 673,
+    "outBytes": 673,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/security-publish.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/security-publish.md",
+    "sourceBytes": 349,
+    "outBytes": 351,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/security-scan.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/security-scan.md",
+    "sourceBytes": 783,
+    "outBytes": 786,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/task-async-contract.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/task-async-contract.md",
+    "sourceBytes": 378,
+    "outBytes": 378,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/task-follow-up.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/task-follow-up.md",
+    "sourceBytes": 661,
+    "outBytes": 661,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/task-summary.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/task-summary.md",
+    "sourceBytes": 602,
+    "outBytes": 602,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/task.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/task.md",
+    "sourceBytes": 7348,
+    "outBytes": 7348,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/todo.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/todo.md",
+    "sourceBytes": 2616,
+    "outBytes": 2616,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/tts.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/tts.md",
+    "sourceBytes": 766,
+    "outBytes": 766,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/vibe-kill.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/vibe-kill.md",
+    "sourceBytes": 248,
+    "outBytes": 248,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/vibe-list.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/vibe-list.md",
+    "sourceBytes": 261,
+    "outBytes": 261,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/vibe-send.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/vibe-send.md",
+    "sourceBytes": 583,
+    "outBytes": 583,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/vibe-spawn.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/vibe-spawn.md",
+    "sourceBytes": 811,
+    "outBytes": 811,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/vibe-turn-result.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/vibe-turn-result.md",
+    "sourceBytes": 649,
+    "outBytes": 649,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/vibe-wait.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/vibe-wait.md",
+    "sourceBytes": 565,
+    "outBytes": 565,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/web-search.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/web-search.md",
+    "sourceBytes": 737,
+    "outBytes": 737,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/workpool-batch.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/workpool-batch.md",
+    "sourceBytes": 481,
+    "outBytes": 481,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/workpool-turn-result.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/workpool-turn-result.md",
+    "sourceBytes": 359,
+    "outBytes": 359,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/write-device-only.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/write-device-only.md",
+    "sourceBytes": 406,
+    "outBytes": 406,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/write.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/write.md",
+    "sourceBytes": 767,
+    "outBytes": 767,
+    "residualBrand": [],
+    "status": "staged"
+  },
+  {
+    "category": "tools",
+    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/yield.md",
+    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/yield.md",
+    "sourceBytes": 1117,
+    "outBytes": 1117,
+    "residualBrand": [],
+    "status": "staged"
+  }
+]

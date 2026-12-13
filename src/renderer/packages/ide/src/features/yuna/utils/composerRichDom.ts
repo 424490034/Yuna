@@ -23,8 +23,17 @@ export const SKILL_INVOKE_CLASS = 'ref-inline-skill-chip';
 export const KB_BASE_CHIP_CLASS = 'ref-inline-kb-base-chip';
 export const KB_ITEM_CHIP_CLASS = 'ref-inline-kb-item-chip';
 export const MODEL_CHIP_CLASS = 'ref-inline-model-chip';
+/** 粘贴附件 chip（VS Code 风格虚拟粘贴附件；wire 为 `#attachment:<name>`） */
+export const PASTE_CHIP_CLASS = 'ref-inline-paste-chip';
 /** 静态提及视觉 tag（Branch/Browser/Files/电脑操作；wire 仍为普通文本，仅展示形态 tag 化） */
 export const STATIC_TAG_CLASS = 'ref-inline-static-tag';
+
+/** 粘贴附件 chip 图标（剪贴板线稿，stroke=currentColor 继承 chip 色） */
+const PASTE_CHIP_ICON_HTML =
+	'<svg class="ref-inline-paste-chip-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+	'<rect x="8" y="2" width="8" height="4" rx="1" />' +
+	'<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />' +
+	'</svg>';
 
 /** 芯片图标（模型提及 chip 用，stroke=currentColor 继承 chip 色） */
 const MODEL_CHIP_ICON_HTML =
@@ -65,6 +74,7 @@ export function domPlainPrefixForAt(root: HTMLElement): string {
 			e.classList.contains(KB_BASE_CHIP_CLASS) ||
 			e.classList.contains(KB_ITEM_CHIP_CLASS) ||
 			e.classList.contains(MODEL_CHIP_CLASS) ||
+			e.classList.contains(PASTE_CHIP_CLASS) ||
 			e.classList.contains(STATIC_TAG_CLASS)
 		) {
 			return;
@@ -181,6 +191,7 @@ function findDomRangeForOffsets(root: HTMLElement, startOff: number, endOff: num
 			e.classList.contains(KB_BASE_CHIP_CLASS) ||
 			e.classList.contains(KB_ITEM_CHIP_CLASS) ||
 			e.classList.contains(MODEL_CHIP_CLASS) ||
+			e.classList.contains(PASTE_CHIP_CLASS) ||
 			e.classList.contains(STATIC_TAG_CLASS)
 		) {
 			return false;
@@ -345,6 +356,8 @@ export type FileChipDomHandlers = {
 	onStructureChange: () => void;
 	/** 知识库 chip 删除时回调（用于同步 + 菜单选中集合；缺省仅做结构同步） */
 	onKnowledgeChipRemove?: (kind: 'base' | 'item', id: string) => void;
+	/** 粘贴附件 chip 点击/回车预览回调（浮层展示全文；缺省不响应） */
+	onPastePreview?: (name: string, text: string, lines: number) => void;
 };
 
 function isBrNode(node: Node | null): node is HTMLBRElement {
@@ -462,6 +475,127 @@ export function formatComposerLineRange(range: ComposerLineRange): string {
 	return range.startLine === range.endLine
 		? String(range.startLine)
 		: `${range.startLine}-${range.endLine}`;
+}
+
+/** 粘贴附件行数后缀展示：1 行 / N 行（chip DOM 无 i18n 上下文，与文件 chip 文案同风格） */
+function pasteLinesLabel(lines: number): string {
+	return lines === 1 ? '1 行' : `${lines} 行`;
+}
+
+/** 粘贴附件 chip：剪贴板图标 + 名称 + 行数后缀 + 删除按钮；点击预览全文 */
+export function createPasteChipElement(
+	segId: string,
+	name: string,
+	text: string,
+	lines: number,
+	h: FileChipDomHandlers
+): HTMLElement {
+	const span = document.createElement('span');
+	span.contentEditable = 'false';
+	span.dataset.segId = segId;
+	span.dataset.voidPasteName = name;
+	span.dataset.voidPasteText = text;
+	span.dataset.voidPasteLines = String(lines);
+	span.className = PASTE_CHIP_CLASS;
+	span.setAttribute('role', 'button');
+	span.setAttribute('tabindex', '0');
+	span.title = `${name} · ${pasteLinesLabel(lines)}`;
+
+	const ico = document.createElement('span');
+	ico.className = 'ref-inline-paste-chip-ico';
+	ico.setAttribute('aria-hidden', 'true');
+	ico.innerHTML = PASTE_CHIP_ICON_HTML;
+
+	const label = document.createElement('span');
+	label.className = 'ref-inline-paste-chip-label';
+	label.textContent = name;
+
+	const rangeLabel = document.createElement('span');
+	rangeLabel.className = 'ref-inline-paste-chip-lines';
+	rangeLabel.textContent = pasteLinesLabel(lines);
+
+	const btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'ref-inline-paste-chip-x';
+	btn.setAttribute('aria-label', '移除粘贴文本');
+	btn.textContent = '×';
+	btn.addEventListener('mousedown', (e) => e.preventDefault());
+	btn.addEventListener('click', (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		span.remove();
+		h.onStructureChange();
+	});
+
+	span.addEventListener('mousedown', (e) => {
+		if ((e.target as HTMLElement).closest('.ref-inline-paste-chip-x')) {
+			return;
+		}
+		e.preventDefault();
+	});
+	span.addEventListener('click', (e) => {
+		if ((e.target as HTMLElement).closest('.ref-inline-paste-chip-x')) {
+			return;
+		}
+		e.preventDefault();
+		e.stopPropagation();
+		h.onPastePreview?.(name, text, lines);
+	});
+	span.addEventListener('keydown', (e) => {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			h.onPastePreview?.(name, text, lines);
+		}
+	});
+
+	span.appendChild(ico);
+	span.appendChild(label);
+	span.appendChild(rangeLabel);
+	span.appendChild(btn);
+	return span;
+}
+
+/** 在光标处行内插入粘贴附件 chip（大文本粘贴转附件路径）：chip + 尾随空格，不强制换行 */
+export function insertPasteChipAtCaret(
+	root: HTMLElement,
+	name: string,
+	text: string,
+	lines: number,
+	segId: string,
+	h: FileChipDomHandlers
+): void {
+	const sel = window.getSelection();
+	let range: Range | null = null;
+	if (sel && sel.rangeCount > 0) {
+		const cur = sel.getRangeAt(0);
+		if (root.contains(cur.startContainer)) {
+			range = cur;
+		}
+	}
+	if (!range) {
+		placeCaretAtEndOfRichRoot(root);
+		const sel2 = window.getSelection();
+		if (sel2 && sel2.rangeCount > 0 && root.contains(sel2.getRangeAt(0).startContainer)) {
+			range = sel2.getRangeAt(0);
+		}
+	}
+	if (!range) {
+		return;
+	}
+	const insertRange = range.cloneRange();
+	insertRange.collapse(true);
+	const chip = createPasteChipElement(segId, name, text, lines, h);
+	insertRange.insertNode(chip);
+	// info 与 @ 提及一致：chip 后补尾随空格，正文与引用在文本上天然分隔
+	const pad = document.createTextNode(' ');
+	chip.after(pad);
+	root.focus();
+	const nr = document.createRange();
+	nr.setStartAfter(pad);
+	nr.collapse(true);
+	sel?.removeAllRanges();
+	sel?.addRange(nr);
+	h.onStructureChange();
 }
 
 export function createSlashCommandChipElement(
@@ -1265,6 +1399,18 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 			});
 			return;
 		}
+		if (e.classList.contains(PASTE_CHIP_CLASS) && e.dataset.voidPasteName) {
+			flush();
+			const chipLines = Number.parseInt(e.dataset.voidPasteLines ?? '', 10);
+			out.push({
+				id: e.dataset.segId || newSegmentId(),
+				kind: 'paste',
+				name: e.dataset.voidPasteName,
+				text: e.dataset.voidPasteText ?? '',
+				lines: Number.isFinite(chipLines) && chipLines >= 0 ? chipLines : 0,
+			});
+			return;
+		}
 		if (e.classList.contains(STATIC_TAG_CLASS)) {
 			// info 静态提及视觉 tag：展示文本不进段，wire token 由 dataset 承载
 			flush();
@@ -1437,6 +1583,8 @@ export function writeSegmentsToRoot(
 					speed: s.speed,
 				})
 			);
+		} else if (s.kind === 'paste') {
+			root.appendChild(createPasteChipElement(s.id, s.name, s.text, s.lines, h));
 		} else if (s.kind === 'file') {
 			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true, s.rootKey, s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : undefined, s.label));
 		}

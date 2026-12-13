@@ -1,0 +1,1723 @@
+ WARN  Unsupported engine: wanted: {"node":">=24.15.0"} (current: {"node":"v24.13.0","pnpm":"10.28.2"})
+
+> yuna@0.0.5 package:win:x64 D:\code\me\yuan-platform
+> node scripts/package-timer.mjs --win --x64
+
+
+🚀 开始打包（Yuna）[平台: win32-x64]
+========================================
+
+▶️  清理构建目录 ...
+✅ 清理构建目录 完成，耗时 12 毫秒
+
+▶️  打包预装技能 ...
+Bundling preinstalled skills...
+Using cached preinstalled skills. Run "pnpm run skills:update" to refresh.
+   OK (cache) brave-web-search
+   OK (cache) webapp-testing
+   OK (cache) mcp-builder
+   OK (cache) web-artifacts-builder
+   OK (cache) canvas-design
+   OK (cache) theme-factory
+
+📦 发现 22 个本地技能，开始复制...
+   OK (local) agent-behavior
+   OK (local) computer-info
+   OK (local) cron-info
+   OK (local) desktop-wallpaper
+   OK (local) dlna
+   OK (local) docx
+   OK (local) dynamic-ui
+   OK (local) gp-agent-handoff
+   OK (local) html-deck
+   OK (local) html-report
+   OK (local) pdf
+   OK (local) plugin-discovery
+   OK (local) pptx
+   OK (local) prd-authoring
+   OK (local) research-guide
+   OK (local) share-folder
+   OK (local) skill-creator
+   OK (local) wps-office-automation-skill
+   OK (local) xlsx
+   OK (local) yuna-code-mode-orchestrator
+   OK (local) yuna-code-review
+   OK (local) yuna-security-review
+✅ 本地技能复制完成
+Preinstalled skills ready: D:\code\me\yuan-platform\build\preinstalled-skills
+✅ 打包预装技能 完成，耗时 8.0 秒
+
+⏳ 并行执行: Vite 构建 | Tokenizer 词表 | 构建扩展宿主 | 打包 OpenClaw | 打包 OMP Worker ...
+
+  [打包 OpenClaw] 📦 正在打包 openclaw...
+  [打包 OpenClaw]    输出目录: D:\code\me\yuan-platform\build\openclaw
+  [构建扩展宿主] [ext-host-node] 编译 node_modules\.cache\vscode-1.138.0\vscode-7debcd0e2acdea1c52de81bf9ee1620444407dda\src\vs\workbench\api\node\extensionHostProcess.ts
+  [Tokenizer 词表] (node:97696) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///D:/code/me/yuan-platform/src/main/utils/aiRuntime/ide/chat/tokenizer/tokenizerTableRegistryCore.ts is not specified and it doesn't parse as CommonJS.
+  [Tokenizer 词表] Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+  [Tokenizer 词表] To eliminate this warning, add "type": "module" to D:\code\me\yuan-platform\package.json.
+  [Tokenizer 词表] (Use `node --trace-warnings ...` to show where the warning was created)
+  [打包 OpenClaw]    ✅ pnpm 补丁完整性校验通过
+  [Vite 构建]  WARN  Unsupported engine: wanted: {"node":">=24.15.0"} (current: {"node":"v24.13.0","pnpm":"10.28.2"})
+  [打包 OpenClaw]    ✅ 缓存命中，跳过打包
+  [打包 OpenClaw]    缓存创建于: 2026-11-08T13:52:53.689Z
+  [Tokenizer 词表] [词表构建] 检测到本地代理 http://127.0.0.1:10808，启用代理下载
+  [Tokenizer 词表] [词表构建] 缓存目录：D:\code\me\yuan-platform\node_modules\.cache\yuna\tokenizer-tables
+  [Tokenizer 词表] [词表构建] 本地源目录：（未设置）
+  [Tokenizer 词表] [词表构建] 处理族：qwen / deepseek / kimi / glm
+  [打包 OpenClaw]    缓存键: f2e43a298ab6...
+  [Tokenizer 词表] [词表构建] 模式：在线下载
+  [打包 OpenClaw]    文件数: 30,770
+  [打包 OpenClaw]    总大小: 2.39 GB
+  [打包 OpenClaw]    (使用 --force-bundle 强制重新打包)
+  [Tokenizer 词表]   [INFO] qwen：跳过（已存在且校验通过：D:\code\me\yuan-platform\node_modules\.cache\yuna\tokenizer-tables\qwen-tokenizer.json）
+✅ 打包 OpenClaw 完成，耗时 357 毫秒
+  [Vite 构建]  WARN  Unsupported engine: wanted: {"node":">=24.15.0"} (current: {"node":"v24.13.0","pnpm":"10.28.2"})
+  [Tokenizer 词表]   [INFO] deepseek：跳过（已存在且校验通过：D:\code\me\yuan-platform\node_modules\.cache\yuna\tokenizer-tables\deepseek-tokenizer.json）
+  [Vite 构建] > yuna@0.0.5 build D:\code\me\yuan-platform
+  [Vite 构建] > node --max-old-space-size=8192 node_modules/vite/bin/vite.js build
+  [Tokenizer 词表]   [INFO] kimi：跳过（已存在且校验通过：D:\code\me\yuan-platform\node_modules\.cache\yuna\tokenizer-tables\kimi-tokenizer.model）
+  [Tokenizer 词表]   [INFO] glm：跳过（已存在且校验通过：D:\code\me\yuan-platform\node_modules\.cache\yuna\tokenizer-tables\glm-tokenizer.json）
+  [Tokenizer 词表] [词表构建] 汇总：成功 0 / 失败 0 / 跳过 4
+✅ Tokenizer 词表 完成，耗时 420 毫秒
+  [打包 OMP Worker] [bundle-ide-tool] staging 源码镜像已同步
+  [构建扩展宿主] [ext-host-node] 产物 dist-electron\ext-host-node\extHostNodeMain.mjs (6.73 MB)
+  [构建扩展宿主] [ext-host-node] 模块数 863
+  [构建扩展宿主] [ext-host-node] 构建内置扩展（typescript-language-features Node 版）
+  [构建扩展宿主] [ext-host-node:tslf] 转译 node_modules\.cache\vscode-1.138.0\vscode-7debcd0e2acdea1c52de81bf9ee1620444407dda\extensions\typescript-language-features\src（多文件，依赖保留为 require）
+  [构建扩展宿主] [ext-host-node:tslf] 产物文件数 310
+  [构建扩展宿主] [ext-host-node:tslf] 内置扩展就绪：vscode.typescript-language-features@10.0.0（main=./out/extension）
+✅ 构建扩展宿主 完成，耗时 1.4 秒
+  [Vite 构建] Bundling preinstalled skills...
+  [Vite 构建] ⏭  SKIP_PREINSTALLED_SKILLS=1 set, skipping skills bundle.
+  [Vite 构建] [preinstalled-skills] 已重建预装技能产物（原因：产物缺少输入指纹记录）
+  [Vite 构建] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  [Vite 构建]   - ESM syntax in a file loaded as CommonJS (vite.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  [Vite 构建]   - ESM syntax in a file loaded as CommonJS (src/main/utils/openclaw/utils/preinstalledSkillsFreshness.ts:20:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  [Vite 构建]   - ESM syntax in a file loaded as CommonJS (scripts/yuna-scope/plugin.ts:2:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  [Vite 构建]   - ESM syntax in a file loaded as CommonJS (scripts/yuna-scope/transform.ts:2:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  [Vite 构建] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] transforming...
+  [打包 OMP Worker] Bundled 4321 modules in 8837ms
+  [打包 OMP Worker]   ideToolWorker.js                     34.25 MB   (entry point)
+  [打包 OMP Worker]   ideTabWorkerEntry.js                 16.93 MB   (entry point)
+  [打包 OMP Worker]   perturbation-pool.json-4gjsg435.txt  1.36 MB    (asset)
+  [打包 OMP Worker]   CHANGELOG-tc7v6ye7.md                219.23 KB  (asset)
+  [打包 OMP Worker] [bundle-ide-tool] 标签页 worker 同名入口已生成
+  [打包 OMP Worker] [bundle-ide-tool] 引擎版本清单已生成 (19.2.1)
+  [打包 OMP Worker] [bundle-ide-tool] natives 已拷贝到 staging/vendor
+  [打包 OMP Worker] [bundle-ide-tool] 原生包矩阵校验通过 (win32-x64)
+  [打包 OMP Worker] [bundle-ide-tool] worker ready (omp 19.2.1, tools: read,security_scan,bash,edit,ast_grep,ast_edit,ask,debug,eval,github,glob,grep,find,lsp,checkpoint,rewind,context_notes,new_context,task,wait,todo,web_search,write,memory_edit,retain,recall,reflect,learn,manage_skill,browser,computer)
+  [打包 OMP Worker] [browser-relay] 内嵌扩展已改为原生消息架构，未提供 Yuna WebSocket relay 接口，改查旧资产
+  [打包 OMP Worker] [browser-relay] 未找到可用的 relay 后台源，保留现有后台入口: D:\code\me\yuan-platform\resources\download-extension\src\relay\background.js
+  [打包 OMP Worker] [bundle-ide-tool] 握手自检通过
+  [打包 OMP Worker] [bundle-ide-tool] 完成: D:\code\me\yuan-platform\build\ide\dist\ide-tool-worker.js
+✅ 打包 OMP Worker 完成，耗时 11.2 秒
+  [Vite 构建] [构建进度] 10s: 已转换 283 个模块，当前 parseQueryString.ts
+  [Vite 构建] [构建进度] 21s: 已转换 4490 个模块，当前 Aries.js
+  [Vite 构建] [构建进度] 33s: 已转换 8815 个模块，当前 csharp.contribution.js
+  [Vite 构建] [构建进度] 43s: 已转换 15922 个模块，当前 _baseInvoke.js
+  [Vite 构建] [PLUGIN_TIMINGS] Plugin hooks ran for 3.0s of this 36.7s build (8%).
+  [Vite 构建] The slowest hooks, timed inside each callback (the wait before a callback starts is excluded, the time it awaits is included):
+  [Vite 构建]   - vite:worker-import-meta-url transform (8%, 3.0s, 1 call)
+  [Vite 构建] See https://rolldown.rs/reference/InputOptions.checks#plugintimings for more details.
+  [Vite 构建] 
+  [Vite 构建] [构建进度] 53s: 已转换 23240 个模块，当前 angry.js
+  [Vite 构建] [构建进度] 63s: 已转换 29081 个模块，当前 compressedObjectTreeModel.js
+  [Vite 构建] ✓ 30178 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/renderer/assets/_commonjsHelpers-DMmVv2OA.js                                      0.11 kB
+  [Vite 构建] dist-electron/renderer/assets/codeowners-C8r90Shi.js                                            0.54 kB
+  [Vite 构建] dist-electron/renderer/assets/shellsession-CUb7EEEo.js                                          0.71 kB
+  [Vite 构建] dist-electron/renderer/assets/tsv-sltzmVWM.js                                                   0.73 kB
+  [Vite 构建] dist-electron/renderer/assets/html-derivative-DLkDtVcM.js                                       0.84 kB
+  [Vite 构建] dist-electron/renderer/assets/git-rebase-0d05r6VF.js                                            0.99 kB
+  [Vite 构建] dist-electron/renderer/assets/qmldir-DCQb3MpD.js                                                0.99 kB
+  [Vite 构建] dist-electron/renderer/assets/csv-Dx-8-gkx.js                                                   1.13 kB
+  [Vite 构建] dist-electron/renderer/assets/git-commit-dUGrvm6Q.js                                            1.23 kB
+  [Vite 构建] dist-electron/renderer/assets/xsl-BsSzs9jU.js                                                   1.36 kB
+  [Vite 构建] dist-electron/renderer/assets/dotenv-_5a1GRtc.js                                                1.41 kB
+  [Vite 构建] dist-electron/renderer/assets/sparql-C0ia5K60.js                                                1.48 kB
+  [Vite 构建] dist-electron/renderer/assets/ini-B5eOa1yu.js                                                   1.51 kB
+  [Vite 构建] dist-electron/renderer/assets/fortran-fixed-form-D6mN0kjy.js                                    1.66 kB
+  [Vite 构建] dist-electron/renderer/assets/docker-IyjqRm3v.js                                                1.73 kB
+  [Vite 构建] dist-electron/renderer/assets/desktop-Dlh5hvp9.js                                               1.82 kB
+  [Vite 构建] dist-electron/renderer/assets/hxml-D7Y24wKF.js                                                  1.89 kB
+  [Vite 构建] dist-electron/renderer/assets/erb-BdLcHmgR.js                                                   2.14 kB
+  [Vite 构建] dist-electron/renderer/assets/wenyan-C8pVoKbM.js                                                2.15 kB
+  [Vite 构建] dist-electron/renderer/assets/jssm-DXw9l8Rf.js                                                  2.23 kB
+  [Vite 构建] dist-electron/renderer/assets/edge-BKk7iT0Q.js                                                  2.31 kB
+  [Vite 构建] dist-electron/renderer/assets/reg-CRGYupPL.js                                                   2.33 kB
+  [Vite 构建] dist-electron/renderer/recorder-full.html                                                       2.36 kB │ gzip:     0.68 kB
+  [Vite 构建] dist-electron/renderer/assets/diff-woXpYk--.js                                                  2.56 kB
+  [Vite 构建] dist-electron/renderer/assets/gleam-CSRkHgEL.js                                                 2.57 kB
+  [Vite 构建] dist-electron/renderer/assets/hy-CZbG8q4J.js                                                    2.64 kB
+  [Vite 构建] dist-electron/renderer/assets/openscad-BUDT5pXO.js                                              2.81 kB
+  [Vite 构建] dist-electron/renderer/assets/log-BNLmms1o.js                                                   2.84 kB
+  [Vite 构建] dist-electron/renderer/assets/json-CZAwV9nM.js                                                  2.89 kB
+  [Vite 构建] dist-electron/renderer/index.html                                                               2.91 kB │ gzip:     0.79 kB
+  [Vite 构建] dist-electron/renderer/kk-desktop.html                                                          2.92 kB │ gzip:     0.77 kB
+  [Vite 构建] dist-electron/renderer/assets/cairo-DRAZz75c.js                                                 2.93 kB
+  [Vite 构建] dist-electron/renderer/assets/berry-DKpUyyne.js                                                 2.99 kB
+  [Vite 构建] dist-electron/renderer/assets/jsonl-CmCQp5Yx.js                                                 3.00 kB
+  [Vite 构建] dist-electron/renderer/assets/jsonc-CYpm1nAK.js                                                 3.10 kB
+  [Vite 构建] dist-electron/renderer/assets/logo-Cluzi2Zq.js                                                  3.12 kB
+  [Vite 构建] dist-electron/renderer/assets/po-BiJDBrnU.js                                                    3.23 kB
+  [Vite 构建] dist-electron/renderer/assets/json5-BR5RXkoi.js                                                 3.24 kB
+  [Vite 构建] dist-electron/renderer/assets/mipsasm-BMqwQI7S.js                                               3.25 kB
+  [Vite 构建] dist-electron/renderer/assets/tasl-DMoTqEGO.js                                                  3.28 kB
+  [Vite 构建] dist-electron/renderer/assets/rbs-C0MpOrj4.js                                                   3.30 kB
+  [Vite 构建] dist-electron/renderer/assets/genie-CV2tkWYe.js                                                 3.34 kB
+  [Vite 构建] dist-electron/renderer/assets/rel-BtDbiS_P.js                                                   3.36 kB
+  [Vite 构建] dist-electron/renderer/assets/vala-zf12oZj6.js                                                  3.36 kB
+  [Vite 构建] dist-electron/renderer/assets/splunk-BC2Px7Mm.js                                                3.42 kB
+  [Vite 构建] dist-electron/renderer/assets/hurl-DVUU5zbj.js                                                  3.52 kB
+  [Vite 构建] dist-electron/renderer/assets/fluent-C03EYrpw.js                                                3.60 kB
+  [Vite 构建] dist-electron/renderer/assets/ssh-config-BgfXC-Er.js                                            3.61 kB
+  [Vite 构建] dist-electron/renderer/assets/jsonnet-CJTPZ8u_.js                                               3.61 kB
+  [Vite 构建] dist-electron/renderer/assets/kdl-CsD5j6eV.js                                                   3.62 kB
+  [Vite 构建] dist-electron/renderer/assets/narrat-_X_XdTYD.js                                                3.66 kB
+  [Vite 构建] dist-electron/renderer/assets/turtle-ByJddavk.js                                                3.69 kB
+  [Vite 构建] dist-electron/renderer/assets/glsl-BPD-_nwQ.js                                                  3.71 kB
+  [Vite 构建] dist-electron/renderer/assets/agentRenderWorker-vAWDbkH_.js                                     3.77 kB
+  [Vite 构建] dist-electron/renderer/assets/webWorkerExtensionHostIframe-Cln55oZg.html                        3.86 kB │ gzip:     1.51 kB
+  [Vite 构建] dist-electron/renderer/assets/zenscript-BnlCZFoB.js                                             3.90 kB
+  [Vite 构建] dist-electron/renderer/assets/ron-VUp2lXgN.js                                                   3.90 kB
+  [Vite 构建] dist-electron/renderer/assets/gn-ilITqXS6.js                                                    3.99 kB
+  [Vite 构建] dist-electron/renderer/screenshots.html                                                         4.08 kB │ gzip:     0.98 kB
+  [Vite 构建] dist-electron/renderer/assets/feishu-9xPbmmGr.svg                                               4.09 kB │ gzip:     1.93 kB
+  [Vite 构建] dist-electron/renderer/assets/javascript-CQTOjwzq.code-snippets                                 4.11 kB
+  [Vite 构建] dist-electron/renderer/assets/pascal-4ZHwLPI5.js                                                4.14 kB
+  [Vite 构建] dist-electron/renderer/packages/ide/ide.html                                                    4.15 kB │ gzip:     1.42 kB
+  [Vite 构建] dist-electron/renderer/assets/JSONC.tmLanguage-DGdrviQG.json                                    4.19 kB │ gzip:     1.22 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.microsoft-authentication.i18n-DILZTEAE.json                4.35 kB │ gzip:     1.68 kB
+  [Vite 构建] dist-electron/renderer/assets/http-CLaYQEGt.js                                                  4.42 kB
+  [Vite 构建] dist-electron/renderer/assets/tcl-CZd0xW_V.js                                                   4.42 kB
+  [Vite 构建] dist-electron/renderer/assets/nextflow-CYn2Pyp4.js                                              4.51 kB
+  [Vite 构建] dist-electron/renderer/assets/rosmsg-CAekHB0j.js                                                4.51 kB
+  [Vite 构建] dist-electron/renderer/assets/polar-C7UOKdEL.js                                                 4.66 kB
+  [Vite 构建] dist-electron/renderer/assets/sdbl-bTVj8UrX.js                                                  4.69 kB
+  [Vite 构建] dist-electron/renderer/assets/fennel-DQxkIbk2.js                                                4.76 kB
+  [Vite 构建] dist-electron/renderer/assets/ollama-CTAH8FBw.svg                                               4.78 kB │ gzip:     2.25 kB
+  [Vite 构建] dist-electron/renderer/assets/bibtex-Ci_nEsc7.js                                                4.78 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-vietnamese-400-normal-DMkecbls.woff2                        4.97 kB
+  [Vite 构建] dist-electron/renderer/assets/llvm-DqHOMS-s.js                                                  5.03 kB
+  [Vite 构建] dist-electron/renderer/assets/typescript-BgDXb0oW.code-snippets                                 5.04 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-vietnamese-600-normal-Cc8MFFhd.woff2                        5.10 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-vietnamese-700-normal-DlLaEgI2.woff2                        5.10 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-vietnamese-500-normal-DOriooB6.woff2                        5.11 kB
+  [Vite 构建] dist-electron/renderer/assets/wgsl-BsKzXJz4.js                                                  5.13 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-ext-400-normal-DGGRlc-M.woff2                         5.26 kB
+  [Vite 构建] dist-electron/renderer/assets/gdresource-CZkFGo3B.js                                            5.28 kB
+  [Vite 构建] dist-electron/renderer/assets/zig-CMLA9XwU.js                                                   5.33 kB
+  [Vite 构建] dist-electron/renderer/assets/qml-D_RIvEE8.js                                                   5.34 kB
+  [Vite 构建] dist-electron/renderer/assets/dax-BkyTk9wS.js                                                   5.35 kB
+  [Vite 构建] dist-electron/renderer/assets/bicep-CUHmPFLl.js                                                 5.37 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.github.i18n-Bkfz6iJD.json                                  5.42 kB │ gzip:     2.16 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-ext-500-normal-C4iEst2y.woff2                         5.42 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-ext-600-normal-DRtmH8MT.woff2                         5.43 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-ext-700-normal-qfdV9bQt.woff2                         5.44 kB
+  [Vite 构建] dist-electron/renderer/assets/awk-BWXHIvNe.js                                                   5.45 kB
+  [Vite 构建] dist-electron/renderer/assets/xml-CAAZo2hD.js                                                   5.46 kB
+  [Vite 构建] dist-electron/renderer/assets/jinja-BIypSipM.js                                                 5.64 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.github-authentication.i18n-CuCV7kv4.json                   5.70 kB │ gzip:     2.27 kB
+  [Vite 构建] dist-electron/renderer/assets/lean-CewbzKMR.js                                                  5.77 kB
+  [Vite 构建] dist-electron/renderer/assets/Regular_Expressions_(JavaScript)-CTzfUj5i.tmLanguage              5.86 kB
+  [Vite 构建] dist-electron/renderer/assets/powerquery-DNMTfnFr.js                                            5.89 kB
+  [Vite 构建] dist-electron/renderer/assets/shaderlab-C4rnI7x0.js                                             5.92 kB
+  [Vite 构建] dist-electron/renderer/assets/cypher-ClKdZ_lG.js                                                5.94 kB
+  [Vite 构建] dist-electron/renderer/assets/coq-DuBRPxYg.js                                                   6.03 kB
+  [Vite 构建] dist-electron/renderer/assets/vb-DOwzaHZ0.js                                                    6.06 kB
+  [Vite 构建] dist-electron/renderer/assets/min-dark-BSWPekZh.js                                              6.28 kB
+  [Vite 构建] dist-electron/renderer/assets/gdshader-CBce3t8t.js                                              6.31 kB
+  [Vite 构建] dist-electron/renderer/assets/ara-4CJ0cIlV.js                                                   6.35 kB
+  [Vite 构建] dist-electron/renderer/assets/verilog-B2gwz-sJ.js                                               6.40 kB
+  [Vite 构建] dist-electron/renderer/assets/clojure-DqKBuwfJ.js                                               6.40 kB
+  [Vite 构建] dist-electron/renderer/assets/postcss-BXeXVLqQ.js                                               6.41 kB
+  [Vite 构建] dist-electron/renderer/assets/red-DX1BQOs8.js                                                   6.41 kB
+  [Vite 构建] dist-electron/renderer/assets/toml-CcmNWLt0.js                                                  6.41 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-vietnamese-400-normal-Bbgyi5SW.woff                         6.50 kB
+  [Vite 构建] dist-electron/renderer/assets/proto-DB4EqR-F.js                                                 6.54 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-vietnamese-500-normal-mJboJaSs.woff                         6.59 kB
+  [Vite 构建] dist-electron/renderer/assets/solarized-light-C1IUL_tW.js                                       6.62 kB
+  [Vite 构建] dist-electron/renderer/assets/chapel-DV8f_c_0.js                                                6.63 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-vietnamese-700-normal-BZaoP0fm.woff                         6.63 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-vietnamese-600-normal-BuLX-rYi.woff                         6.64 kB
+  [Vite 构建] dist-electron/renderer/assets/talonscript-CohzipZa.js                                           6.75 kB
+  [Vite 构建] dist-electron/renderer/assets/r-CVuGZ-rO.js                                                     6.80 kB
+  [Vite 构建] dist-electron/renderer/file-browser.html                                                        6.83 kB │ gzip:     1.50 kB
+  [Vite 构建] dist-electron/renderer/assets/riscv-Ckw8ddFX.js                                                 6.90 kB
+  [Vite 构建] dist-electron/renderer/assets/soy-CHB7SNAR.js                                                   6.93 kB
+  [Vite 构建] dist-electron/renderer/assets/min-light-DDpmG2fV.js                                             6.96 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.npm.i18n-CO8sBlRj.json                                     6.97 kB │ gzip:     2.41 kB
+  [Vite 构建] dist-electron/renderer/assets/solarized-dark-UdsmMDCL.js                                        6.99 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-ext-400-normal-KugGGMne.woff                          7.06 kB
+  [Vite 构建] dist-electron/renderer/packages/ide/harness.html                                                7.12 kB │ gzip:     1.93 kB
+  [Vite 构建] dist-electron/renderer/assets/scheme-DQCgrYNe.js                                                7.16 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-ext-500-normal-2j5mBUwD.woff                          7.19 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-ext-600-normal-B8X0CLgF.woff                          7.21 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-ext-700-normal-BoQ6DsYi.woff                          7.21 kB
+  [Vite 构建] dist-electron/renderer/assets/hlsl-Cvrh5tZx.js                                                  7.25 kB
+  [Vite 构建] dist-electron/renderer/assets/qss-Fe1Jh2GI.js                                                   7.46 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.configuration-editing.i18n-CMRC68Vl.json                   7.54 kB │ gzip:     2.52 kB
+  [Vite 构建] dist-electron/renderer/wallpaper.html                                                           7.55 kB │ gzip:     1.54 kB
+  [Vite 构建] dist-electron/renderer/manage.html                                                              7.68 kB │ gzip:     1.65 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-400-normal-obahsSVq.woff2                          7.71 kB
+  [Vite 构建] dist-electron/renderer/assets/prisma-DMgNhnYS.js                                                7.73 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-400-normal-B4URO6DV.woff2                             7.77 kB
+  [Vite 构建] dist-electron/renderer/assets/systemd-BxMlprV5.js                                               7.86 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-500-normal-BasfLYem.woff2                          7.90 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-700-normal-CjBOestx.woff2                          7.90 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-500-normal-BIZE56-Y.woff2                             7.92 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-700-normal-C3JjAnD8.woff2                             7.92 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-600-normal-plRanbMR.woff2                             7.94 kB
+  [Vite 构建] dist-electron/renderer/dlna-remote.html                                                         7.96 kB │ gzip:     1.69 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-600-normal-CWCymEST.woff2                          7.97 kB
+  [Vite 构建] dist-electron/renderer/assets/monokai-B_bV9PQ9.js                                               8.02 kB
+  [Vite 构建] dist-electron/renderer/assets/regexp-dRFh4PGE.js                                                8.05 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.emmet.i18n-CMEqH088.json                                   8.08 kB │ gzip:     3.07 kB
+  [Vite 构建] dist-electron/renderer/assets/qq-CADZtiVr.svg                                                   8.13 kB │ gzip:     3.20 kB
+  [Vite 构建] dist-electron/renderer/assets/haml-82F93Bmt.js                                                  8.35 kB
+  [Vite 构建] dist-electron/renderer/assets/vue-html-BGtU_yFM.js                                              8.48 kB
+  [Vite 构建] dist-electron/renderer/assets/plsql-DGHpHOYJ.js                                                 8.50 kB
+  [Vite 构建] dist-electron/renderer/assets/dart-CnvKMtbv.js                                                  8.61 kB
+  [Vite 构建] dist-electron/renderer/assets/horizon-CE9ld1lL.js                                               8.77 kB
+  [Vite 构建] dist-electron/renderer/assets/kotlin-DhhofPvG.js                                                8.77 kB
+  [Vite 构建] dist-electron/renderer/assets/horizon-bright-DSNQnXHK.js                                        8.78 kB
+  [Vite 构建] dist-electron/renderer/assets/make-Dixweg8N.js                                                  8.95 kB
+  [Vite 构建] dist-electron/renderer/assets/andromeeda-vGVdxbeo.js                                            9.01 kB
+  [Vite 构建] dist-electron/renderer/assets/sas-WJVoM4a3.js                                                   9.07 kB
+  [Vite 构建] dist-electron/renderer/assets/dark-plus-Cs2F2srj.js                                             9.09 kB
+  [Vite 构建] dist-electron/renderer/assets/slack-dark-DnToyrRv.js                                            9.11 kB
+  [Vite 构建] dist-electron/renderer/assets/smithy-Dgaz7aur.js                                                9.12 kB
+  [Vite 构建] dist-electron/renderer/assets/logo-BoI5ilnI.svg                                                 9.21 kB │ gzip:     4.39 kB
+  [Vite 构建] dist-electron/renderer/assets/sass-DXrisJhu.js                                                  9.28 kB
+  [Vite 构建] dist-electron/renderer/assets/plastic-DQwYfKfQ.js                                               9.29 kB
+  [Vite 构建] dist-electron/renderer/assets/slack-ochin-B2OO5cIa.js                                           9.42 kB
+  [Vite 构建] dist-electron/renderer/assets/jison-C_o6ms2R.js                                                 9.69 kB
+  [Vite 构建] dist-electron/renderer/assets/tex-BYRjmqPM.js                                                   9.74 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-400-normal-HOLc17fK.woff                           9.78 kB
+  [Vite 构建] dist-electron/renderer/assets/cmake-Bj61d0ZC.js                                                 9.84 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-700-normal-DrXBdSj3.woff                           9.91 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-400-normal-q2sYcFCs.woff                              9.92 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-600-normal-4D_pXhcN.woff                           9.93 kB
+  [Vite 构建] dist-electron/renderer/assets/light-plus-DVQuIRkW.js                                            9.93 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-500-normal-CxZf_p3X.woff                           9.94 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-500-normal-Xzm54t5V.woff                              9.98 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-700-normal-BUv2fZ6O.woff                              9.98 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-greek-600-normal-BZpKdvQh.woff                             10.03 kB
+  [Vite 构建] dist-electron/renderer/assets/hcl-Dh228itO.js                                                  10.04 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-ext-400-normal-BQZuk6qB.woff2                     10.23 kB
+  [Vite 构建] dist-electron/renderer/assets/ic_needle3-e_kxT6GZ.png                                          10.24 kB
+  [Vite 构建] dist-electron/renderer/assets/rst-DlvdR5pQ.js                                                  10.31 kB
+  [Vite 构建] dist-electron/renderer/assets/pkl-ot-7Btpt.js                                                  10.36 kB
+  [Vite 构建] dist-electron/renderer/assets/beancount-D-usSTwE.js                                            10.36 kB
+  [Vite 构建] dist-electron/renderer/assets/nextflow-groovy-DJMQeKeT.js                                      10.43 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-ext-500-normal-B0yAr1jD.woff2                     10.43 kB
+  [Vite 构建] dist-electron/renderer/assets/dream-maker-DW3nJb8Q.js                                          10.46 kB
+  [Vite 构建] dist-electron/renderer/assets/raku-B3gFvitq.js                                                 10.46 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-ext-600-normal-Dfes3d0z.woff2                     10.48 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-ext-700-normal-BjwYoWNd.woff2                     10.49 kB
+  [Vite 构建] dist-electron/renderer/assets/yaml-CnVrw5WG.js                                                 10.57 kB
+  [Vite 构建] dist-electron/renderer/assets/just-Cmwvrn15.js                                                 10.84 kB
+  [Vite 构建] dist-electron/renderer/assets/elm-DNz18a79.js                                                  10.95 kB
+  [Vite 构建] dist-electron/renderer/assets/github-light-EUqPIrTm.js                                         11.18 kB
+  [Vite 构建] dist-electron/renderer/assets/main2-CWVd-Hyp.js                                                11.29 kB
+  [Vite 构建] dist-electron/renderer/assets/prolog-iXnhIJG7.js                                               11.34 kB
+  [Vite 构建] dist-electron/renderer/assets/terraform-DswuEJGm.js                                            11.38 kB
+  [Vite 构建] dist-electron/renderer/assets/github-dark-C-LZuMrd.js                                          11.40 kB
+  [Vite 构建] dist-electron/renderer/assets/puppet-CDv2pdJW.js                                               11.43 kB
+  [Vite 构建] dist-electron/renderer/assets/laserwave-C_8bwKvT.js                                            11.49 kB
+  [Vite 构建] dist-electron/renderer/assets/gherkin-DExj1W_8.js                                              11.93 kB
+  [Vite 构建] dist-electron/renderer/assets/wasm-ByWQv1Qj.js                                                 12.00 kB
+  [Vite 构建] dist-electron/renderer/assets/hjson-CxZEssPk.js                                                12.04 kB
+  [Vite 构建] dist-electron/renderer/assets/surrealql-DYvugs2M.js                                            12.06 kB
+  [Vite 构建] dist-electron/renderer/assets/handlebars-C0IQrj0n.js                                           12.16 kB
+  [Vite 构建] dist-electron/renderer/assets/apache-U0d_L8uA.js                                               12.44 kB
+  [Vite 构建] dist-electron/renderer/assets/vesper-DdrHHSXu.js                                               12.73 kB
+  [Vite 构建] dist-electron/renderer/assets/bat-qdxAdBWQ.js                                                  12.88 kB
+  [Vite 构建] dist-electron/renderer/assets/fish-BJitypiv.js                                                 13.03 kB
+  [Vite 构建] dist-electron/renderer/assets/nsis-CjNLYCLg.js                                                 13.11 kB
+  [Vite 构建] dist-electron/renderer/assets/v-DBj4K9d_.js                                                    13.32 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-ext-400-normal-DQukG94-.woff                      13.33 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-ext-700-normal-LO58E6JB.woff                      13.40 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-ext-500-normal-BmqWE9Dz.woff                      13.45 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-cyrillic-ext-600-normal-Bcila6Z-.woff                      13.46 kB
+  [Vite 构建] dist-electron/renderer/assets/vitesse-light-VbXTXTou.js                                        13.61 kB
+  [Vite 构建] dist-electron/renderer/assets/aurora-x-CDeNXAV0.js                                             13.65 kB
+  [Vite 构建] dist-electron/renderer/assets/vitesse-black-fwtXNY1n.js                                        13.67 kB
+  [Vite 构建] dist-electron/renderer/assets/vitesse-dark-BZCL-v6S.js                                         13.75 kB
+  [Vite 构建] dist-electron/renderer/assets/pug-BodvYEA1.js                                                  13.85 kB
+  [Vite 构建] dist-electron/renderer/assets/synthwave-84-nFMaYfgc.js                                         14.03 kB
+  [Vite 构建] dist-electron/renderer/assets/smalltalk-BHpQb5nM.js                                            14.11 kB
+  [Vite 构建] dist-electron/renderer/assets/github-light-default-BXViO-2h.js                                 14.15 kB
+  [Vite 构建] dist-electron/renderer/assets/github-light-high-contrast-B68TUdTA.js                           14.27 kB
+  [Vite 构建] dist-electron/renderer/assets/clarity-CtfBBspg.js                                              14.35 kB
+  [Vite 构建] dist-electron/renderer/assets/github-dark-dimmed-Bx1FflLF.js                                   14.43 kB
+  [Vite 构建] dist-electron/renderer/assets/github-dark-default-DXG-b-1a.js                                  14.43 kB
+  [Vite 构建] dist-electron/renderer/assets/github-dark-high-contrast-B_tTalzw.js                            14.59 kB
+  [Vite 构建] dist-electron/renderer/assets/gnuplot-7GGW24-e.js                                              14.77 kB
+  [Vite 构建] dist-electron/renderer/assets/rust-Cfkwpbl8.js                                                 15.06 kB
+  [Vite 构建] dist-electron/renderer/assets/kusto-C7mF5XQf.js                                                15.16 kB
+  [Vite 构建] dist-electron/renderer/assets/nix-Cl_7024t.js                                                  15.51 kB
+  [Vite 构建] dist-electron/renderer/assets/actionscript-3-Cs6JJXT5.js                                       15.53 kB
+  [Vite 构建] dist-electron/renderer/assets/lua-CK0W_WOS.js                                                  15.61 kB
+  [Vite 构建] dist-electron/renderer/assets/abap-CLvhMVsD.js                                                 15.84 kB
+  [Vite 构建] dist-electron/renderer/assets/matlab-D7qyCx1q.js                                               16.07 kB
+  [Vite 构建] dist-electron/renderer/assets/luau-C2pBCSgt.js                                                 16.13 kB
+  [Vite 构建] dist-electron/renderer/assets/cue-CE9AQfxI.js                                                  16.19 kB
+  [Vite 构建] dist-electron/renderer/assets/elixir-MnxUwqmQ.js                                               16.27 kB
+  [Vite 构建] dist-electron/renderer/assets/solidity-Bj7E1mRn.js                                             16.40 kB
+  [Vite 构建] dist-electron/renderer/assets/odin-B1RWQWA5.js                                                 16.50 kB
+  [Vite 构建] dist-electron/renderer/assets/ts-tags-DMyRnYE5.js                                              16.60 kB
+  [Vite 构建] dist-electron/renderer/assets/qipao-DKsTlJmU.png                                               16.79 kB
+  [Vite 构建] dist-electron/renderer/assets/kanagawa-wave-BML5mF2J.js                                        17.11 kB
+  [Vite 构建] dist-electron/renderer/assets/kanagawa-lotus-BmuOG9ZW.js                                       17.11 kB
+  [Vite 构建] dist-electron/renderer/assets/kanagawa-dragon-Bozd7klA.js                                      17.12 kB
+  [Vite 构建] dist-electron/renderer/assets/move-BYnGhZoM.js                                                 17.65 kB
+  [Vite 构建] dist-electron/renderer/assets/graphql-BicSh8Vn.js                                              18.10 kB
+  [Vite 构建] dist-electron/renderer/assets/liquid--gLf1FVP.js                                               18.10 kB
+  [Vite 构建] dist-electron/renderer/assets/svelte-DgSHUx1S.js                                               18.25 kB
+  [Vite 构建] dist-electron/renderer/assets/material-theme-Bm3Qr25_.js                                       18.61 kB
+  [Vite 构建] dist-electron/renderer/assets/material-theme-darker-2IIEA8gg.js                                18.62 kB
+  [Vite 构建] dist-electron/renderer/assets/material-theme-ocean-CHQ94UKr.js                                 18.62 kB
+  [Vite 构建] dist-electron/renderer/assets/material-theme-lighter-uhdI0v04.js                               18.63 kB
+  [Vite 构建] dist-electron/renderer/assets/material-theme-palenight-B5W6OYN7.js                             18.63 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.json-language-features.i18n-AUUf8_kJ.json                 19.03 kB │ gzip:     6.97 kB
+  [Vite 构建] dist-electron/renderer/assets/gdscript-DYvRD3hg.js                                             19.08 kB
+  [Vite 构建] dist-electron/renderer/assets/groovy-CacY0gHj.js                                               19.17 kB
+  [Vite 构建] dist-electron/renderer/assets/ayu-dark-DluEY0Gj.js                                             20.07 kB
+  [Vite 构建] dist-electron/renderer/assets/ayu-mirage-Bqwy1Gya.js                                           20.08 kB
+  [Vite 构建] dist-electron/renderer/assets/glimmer-js-B8XRDSaI.js                                           20.08 kB
+  [Vite 构建] dist-electron/renderer/assets/glimmer-ts-7mqFr3Ds.js                                           20.08 kB
+  [Vite 构建] dist-electron/renderer/assets/mdc-BfS0aAQj.js                                                  20.09 kB
+  [Vite 构建] dist-electron/renderer/assets/ayu-light-C3h-C4tm.js                                            20.14 kB
+  [Vite 构建] dist-electron/renderer/assets/powershell-CCSX75yM.js                                           20.15 kB
+  [Vite 构建] dist-electron/renderer/assets/viml-DvXPmvsu.js                                                 20.35 kB
+  [Vite 构建] dist-electron/renderer/assets/snazzy-light-4G7pJPwS.js                                         20.77 kB
+  [Vite 构建] dist-electron/renderer/assets/nushell-DHYfO66s.js                                              20.87 kB
+  [Vite 构建] dist-electron/renderer/assets/dracula-BHWKrbxM.js                                              21.06 kB
+  [Vite 构建] dist-electron/renderer/assets/dracula-soft-5eyTD99u.js                                         21.07 kB
+  [Vite 构建] dist-electron/renderer/assets/wit-DdvCle-K.js                                                  21.46 kB
+  [Vite 构建] dist-electron/renderer/assets/twig-h8tkgJNh.js                                                 21.52 kB
+  [Vite 构建] dist-electron/renderer/assets/rose-pine-aMsaMD1D.js                                            21.73 kB
+  [Vite 构建] dist-electron/renderer/assets/rose-pine-moon-DO-qXg-I.js                                       21.74 kB
+  [Vite 构建] dist-electron/renderer/assets/rose-pine-dawn-8PwUyIlP.js                                       21.74 kB
+  [Vite 构建] dist-electron/renderer/assets/server-qs4dg1Pv.jpg                                              21.92 kB
+  [Vite 构建] dist-electron/renderer/assets/nim-KJDk2KcK.js                                                  22.46 kB
+  [Vite 构建] dist-electron/renderer/assets/common-lisp-Cv5bFMCO.js                                          22.57 kB
+  [Vite 构建] dist-electron/renderer/assets/gruvbox-dark-hard-C820rvS2.js                                    22.63 kB
+  [Vite 构建] dist-electron/renderer/assets/gruvbox-dark-soft-MrdJrrXF.js                                    22.63 kB
+  [Vite 构建] dist-electron/renderer/assets/gruvbox-light-hard-BC_s9l72.js                                   22.63 kB
+  [Vite 构建] dist-electron/renderer/assets/gruvbox-light-soft-BSMLrYjP.js                                   22.63 kB
+  [Vite 构建] dist-electron/renderer/assets/gruvbox-dark-medium-BPjhmG05.js                                  22.63 kB
+  [Vite 构建] dist-electron/renderer/assets/gruvbox-light-medium-BAWPOn9u.js                                 22.63 kB
+  [Vite 构建] dist-electron/renderer/assets/sql-DWN8lFpN.js                                                  23.49 kB
+  [Vite 构建] dist-electron/renderer/assets/cadence-CQ2zXKGN.js                                              23.66 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-400-normal-C38fXH4l.woff2                            23.66 kB
+  [Vite 构建] dist-electron/renderer/assets/astro-CQojYNaf.js                                                24.03 kB
+  [Vite 构建] dist-electron/renderer/assets/apl-4u08deL5.js                                                  24.03 kB
+  [Vite 构建] dist-electron/renderer/assets/templ-DhS-pSXh.js                                                24.07 kB
+  [Vite 构建] dist-electron/renderer/assets/vhdl-BroJfC0k.js                                                 24.25 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-500-normal-Cerq10X2.woff2                            24.27 kB
+  [Vite 构建] dist-electron/renderer/assets/angular-html-CsnszAJG.js                                         24.29 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-700-normal-Yt3aPRUw.woff2                            24.35 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-600-normal-LgqL8muc.woff2                            24.45 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.markdown-language-features.i18n-DpY2SJz9.json             24.53 kB │ gzip:     6.92 kB
+  [Vite 构建] dist-electron/renderer/assets/purescript-9MfHhQsQ.js                                           24.67 kB
+  [Vite 构建] dist-electron/renderer/assets/moonbit-DgjMoLWr.js                                              24.93 kB
+  [Vite 构建] dist-electron/renderer/assets/vue-DbZVr9Xa.js                                                  24.98 kB
+  [Vite 构建] dist-electron/renderer/assets/typespec-BRdr0IET.js                                             25.03 kB
+  [Vite 构建] dist-electron/renderer/assets/one-light-D7Lr4KcI.js                                            25.29 kB
+  [Vite 构建] dist-electron/renderer/assets/fsharp-CwoEF39o.js                                               25.30 kB
+  [Vite 构建] dist-electron/renderer/assets/marko-BcRiWvMA.js                                                25.49 kB
+  [Vite 构建] dist-electron/renderer/assets/night-owl-light-eJ-hLW7d.js                                      25.89 kB
+  [Vite 构建] dist-electron/renderer/assets/c3-D0apG41V.js                                                   26.37 kB
+  [Vite 构建] dist-electron/renderer/assets/system-verilog-Dh5ihWbf.js                                       26.54 kB
+  [Vite 构建] dist-electron/renderer/assets/nord-Cb4Vim4T.js                                                 26.72 kB
+  [Vite 构建] dist-electron/renderer/assets/codeql-oeQT6MSM.js                                               26.87 kB
+  [Vite 构建] dist-electron/renderer/assets/scss-FZqchr1G.js                                                 27.28 kB
+  [Vite 构建] dist-electron/renderer/assets/java-DbMWQAsy.js                                                 27.28 kB
+  [Vite 构建] dist-electron/renderer/assets/coffee-sSPHmqwE.js                                               27.43 kB
+  [Vite 构建] dist-electron/renderer/assets/razor-B_4pJedK.js                                                27.45 kB
+  [Vite 构建] dist-electron/renderer/assets/三球抛接-D0YoLwIP.webm                                               28.67 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.html-language-features.i18n-CsYjmFFO.json                 28.70 kB │ gzip:    10.17 kB
+  [Vite 构建] dist-electron/renderer/assets/scala-BiFt_7mu.js                                                28.88 kB
+  [Vite 构建] dist-electron/renderer/assets/night-owl-DhmEMT88.js                                            28.91 kB
+  [Vite 构建] dist-electron/renderer/assets/crystal-hcGtPbLj.js                                              29.41 kB
+  [Vite 构建] dist-electron/renderer/assets/applescript-CCn79oCD.js                                          29.56 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-400-normal-CyCys3Eg.woff                             30.69 kB
+  [Vite 构建] dist-electron/renderer/assets/julia-DbyA3-1V.js                                                31.01 kB
+  [Vite 构建] dist-electron/renderer/assets/stylus-B6D30XZt.js                                               31.06 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-600-normal-CiBQ2DWP.woff                             31.26 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-500-normal-BL9OpVg8.woff                             31.28 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-700-normal-BLAVimhd.woff                             31.32 kB
+  [Vite 构建] dist-electron/renderer/assets/ahk-CA9gdOdF.js                                                  31.43 kB
+  [Vite 构建] dist-electron/renderer/assets/poimandres-DRFjx7u4.js                                           33.49 kB
+  [Vite 构建] dist-electron/renderer/assets/one-dark-pro-CLwyXe_n.js                                         33.78 kB
+  [Vite 构建] dist-electron/renderer/assets/bsl-CVED6lJ1.js                                                  33.95 kB
+  [Vite 构建] dist-electron/renderer/assets/worker-B5qSFkzn.js                                               34.36 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.css-language-features.i18n-BfLSNysI.json                  34.77 kB │ gzip:    10.07 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-ext-400-normal-C1nco2VV.woff2                        35.00 kB
+  [Vite 构建] dist-electron/renderer/assets/nginx-CQvSCGya.js                                                35.35 kB
+  [Vite 构建] dist-electron/renderer/assets/houston-CsvMBhTu.js                                              35.41 kB
+  [Vite 构建] dist-electron/renderer/assets/tokyo-night-oM2G3aXe.js                                          35.66 kB
+  [Vite 构建] dist-electron/renderer/assets/haxe-C8oCnwJJ.js                                                 35.94 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-ext-500-normal-CV4jyFjo.woff2                        36.02 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-ext-700-normal-Ca8adRJv.woff2                        36.24 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-ext-600-normal-D2bJ5OIk.woff2                        36.26 kB
+  [Vite 构建] dist-electron/renderer/assets/org-EJA8J1RA.js                                                  36.26 kB
+  [Vite 构建] dist-electron/renderer/assets/seti-BYvugthT.woff                                               37.28 kB
+  [Vite 构建] dist-electron/renderer/assets/erlang-BXdgHVfi.js                                               37.48 kB
+  [Vite 构建] dist-electron/renderer/assets/bird2-CYIUgYqB.js                                                38.67 kB
+  [Vite 构建] dist-electron/renderer/assets/cobol-Bm5NysIR.js                                                39.07 kB
+  [Vite 构建] dist-electron/renderer/assets/asm-Cmm7eHzH.js                                                  40.71 kB
+  [Vite 构建] dist-electron/renderer/assets/dist-Bdfkc31O.js                                                 41.44 kB
+  [Vite 构建] dist-electron/renderer/assets/haskell-D8IpX4py.js                                              41.48 kB
+  [Vite 构建] dist-electron/renderer/assets/shellscript-DLOzlso6.js                                          41.54 kB
+  [Vite 构建] dist-electron/renderer/assets/perl-BdVM0tdc.js                                                 43.15 kB
+  [Vite 构建] dist-electron/renderer/assets/detail_bgc-BwR4NFJi.png                                          43.66 kB
+  [Vite 构建] dist-electron/renderer/assets/d-qD-0Kul2.js                                                    43.78 kB
+  [Vite 构建] dist-electron/renderer/assets/ahk2-_6rzW9BS.js                                                 45.05 kB
+  [Vite 构建] dist-electron/renderer/assets/ruby-CJh8S-oM.js                                                 46.60 kB
+  [Vite 构建] dist-electron/renderer/assets/go-rLFTqkRN.js                                                   46.81 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-ext-400-normal-77YHD8bZ.woff                         47.56 kB
+  [Vite 构建] dist-electron/renderer/assets/apex-KFGFyKwG.js                                                 47.88 kB
+  [Vite 构建] dist-electron/renderer/assets/ada-C5qYipkI.js                                                  48.07 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-ext-500-normal-BxGbmqWO.woff                         48.49 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-ext-700-normal-TidjK2hL.woff                         48.63 kB
+  [Vite 构建] dist-electron/renderer/assets/inter-latin-ext-600-normal-CIVaiw4L.woff                         48.66 kB
+  [Vite 构建] dist-electron/renderer/assets/ms-vscode.js-debug.i18n-V9auGiUK.json                            48.76 kB │ gzip:    17.00 kB
+  [Vite 构建] dist-electron/renderer/assets/css-fL8mF6f4.js                                                  49.11 kB
+  [Vite 构建] dist-electron/renderer/assets/imba-DsUTQ-LC.js                                                 49.92 kB
+  [Vite 构建] dist-electron/renderer/assets/catppuccin-mocha-DjuaAJKi.js                                     50.84 kB
+  [Vite 构建] dist-electron/renderer/assets/catppuccin-latte-CtsyrtPq.js                                     50.84 kB
+  [Vite 构建] dist-electron/renderer/assets/catppuccin-frappe-C9Q5zVZY.js                                    50.85 kB
+  [Vite 构建] dist-electron/renderer/assets/catppuccin-macchiato-R8nAf1vR.js                                 50.85 kB
+  [Vite 构建] dist-electron/renderer/assets/everforest-dark-sB-x3p7T.js                                      53.74 kB
+  [Vite 构建] dist-electron/renderer/assets/everforest-light-Df2xbC6M.js                                     53.74 kB
+  [Vite 构建] dist-electron/renderer/assets/mermaid-BxpfTIzt.js                                              54.80 kB
+  [Vite 构建] dist-electron/renderer/assets/wikitext-ClFFjSW2.js                                             55.87 kB
+  [Vite 构建] dist-electron/renderer/assets/stata-DM2VgKbJ.js                                                56.99 kB
+  [Vite 构建] dist-electron/renderer/assets/html-DlbloMt6.js                                                 57.33 kB
+  [Vite 构建] dist-electron/renderer/assets/ballerina-B7ZEbQpA.js                                            58.68 kB
+  [Vite 构建] dist-electron/renderer/assets/markdown-BYOwaDjH.js                                             59.32 kB
+  [Vite 构建] dist-electron/renderer/assets/html.tmLanguage-DqURBG9A.json                                    60.40 kB │ gzip:    12.17 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.typescript-language-features.i18n-CaZ2drM5.json           60.41 kB │ gzip:    14.61 kB
+  [Vite 构建] dist-electron/renderer/assets/main-CvE68vZ-.js                                                 60.86 kB
+  [Vite 构建] dist-electron/renderer/assets/SettingsIcons-D_vHwryU.woff2                                     62.00 kB
+  [Vite 构建] dist-electron/renderer/assets/ocaml-O90oeIOV.js                                                62.44 kB
+  [Vite 构建] dist-electron/renderer/assets/css.tmLanguage-CTvkaWsh.json                                     65.56 kB │ gzip:    16.10 kB
+  [Vite 构建] dist-electron/renderer/assets/logo-DEQtowiF.png                                                66.28 kB
+  [Vite 构建] dist-electron/renderer/assets/vscode.git.i18n-B9hClohd.json                                    69.06 kB │ gzip:    18.53 kB
+  [Vite 构建] dist-electron/renderer/assets/mojo-fg40_ntQ.js                                                 69.51 kB
+  [Vite 构建] dist-electron/renderer/assets/python-gzcpVVnB.js                                               69.94 kB
+  [Vite 构建] dist-electron/renderer/assets/c-BTOtL7p1.js                                                    72.18 kB
+  [Vite 构建] dist-electron/renderer/assets/latex-CKzklof7.js                                                72.88 kB
+  [Vite 构建] dist-electron/renderer/assets/vyper-CgoNMtux.js                                                74.64 kB
+  [Vite 构建] dist-electron/renderer/assets/hack-DloeAOQq.js                                                 81.08 kB
+  [Vite 构建] dist-electron/renderer/assets/swift-CyEgAFGc.js                                                87.22 kB
+  [Vite 构建] dist-electron/renderer/assets/fortran-free-form-CYNrtFtB.js                                    88.96 kB
+  [Vite 构建] dist-electron/renderer/assets/csharp-oqKa8noW.js                                               90.18 kB
+  [Vite 构建] dist-electron/renderer/assets/ic_disc-CckkAOiM.png                                             92.24 kB
+  [Vite 构建] dist-electron/renderer/assets/racket-DcIDlBhZ.js                                               92.38 kB
+  [Vite 构建] dist-electron/renderer/assets/less-DVTAwKKz.js                                                 97.62 kB
+  [Vite 构建] dist-electron/renderer/assets/blade-DFh3f3tL.js                                               104.98 kB
+  [Vite 构建] dist-electron/renderer/assets/objective-c-D1A_Heim.js                                         105.40 kB
+  [Vite 构建] dist-electron/renderer/assets/logo-OEVffZxA.svg                                               108.67 kB │ gzip:    80.28 kB
+  [Vite 构建] dist-electron/renderer/assets/php-BKImw8Gm.js                                                 113.09 kB
+  [Vite 构建] dist-electron/renderer/assets/project-bgc-CTUcYteR.png                                        114.23 kB
+  [Vite 构建] dist-electron/renderer/assets/diff_wasm_bg-c6YkaZRL-c6YkaZRL.wasm                             118.88 kB │ gzip:    53.32 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0001-CEHzW4K2.webp                                         123.42 kB
+  [Vite 构建] dist-electron/renderer/assets/asciidoc-SCjQUq34.js                                            136.04 kB
+  [Vite 构建] dist-electron/renderer/assets/mdx-DQZ5AkYe.js                                                 136.10 kB
+  [Vite 构建] dist-electron/renderer/assets/codicon-JMFgPw1r.ttf                                            152.73 kB
+  [Vite 构建] dist-electron/renderer/assets/typst-BkJIs8MC.js                                               163.49 kB
+  [Vite 构建] dist-electron/renderer/assets/objective-cpp-BsSzOQcm.js                                       171.96 kB
+  [Vite 构建] dist-electron/renderer/assets/javascript-IcinMEl3.js                                          174.89 kB
+  [Vite 构建] dist-electron/renderer/assets/tsx-Cnvhuz-y.js                                                 175.60 kB
+  [Vite 构建] dist-electron/renderer/assets/jsx-DKpyubLK.js                                                 177.86 kB
+  [Vite 构建] dist-electron/renderer/assets/typescript-DZiadCwc.js                                          181.15 kB
+  [Vite 构建] dist-electron/renderer/assets/angular-ts-B7m5k1YT.js                                          183.75 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0003-Cuap5ijO.webp                                         187.31 kB
+  [Vite 构建] dist-electron/renderer/assets/JavaScript.tmLanguage-mfGXB9Lg.json                             188.34 kB │ gzip:    17.68 kB
+  [Vite 构建] dist-electron/renderer/assets/TypeScriptReact.tmLanguage-Ii5i6L-Z.json                        189.08 kB │ gzip:    17.67 kB
+  [Vite 构建] dist-electron/renderer/assets/vue-vine-DApSLP9I.js                                            190.06 kB
+  [Vite 构建] dist-electron/renderer/assets/JavaScriptReact.tmLanguage-yXjQJDfq.json                        191.35 kB │ gzip:    17.81 kB
+  [Vite 构建] dist-electron/renderer/assets/TypeScript.tmLanguage-B8aV4xMT.json                             193.97 kB │ gzip:    17.75 kB
+  [Vite 构建] dist-electron/renderer/assets/工作状态-垂头叹气冒汗-6FuBT1P8.webm                                       198.93 kB
+  [Vite 构建] dist-electron/renderer/assets/dist-DQWMTS9V.js                                                199.91 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0012-DysPL0xS.webp                                         200.08 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0004-Bba_L9q9.webp                                         205.38 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0010-JLguDnL4.webp                                         221.23 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0006-BPI9sZFQ.webp                                         225.85 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0013-BVnGaw6q.webp                                         229.77 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0005-DXITlSCw.webp                                         235.99 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0000-CuxleeFx.webp                                         236.34 kB
+  [Vite 构建] dist-electron/renderer/assets/睡觉-循环-B1Cz3Iit.webm                                             237.00 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0014-CwznRsW9.webp                                         241.37 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0007-C60dhnAV.webp                                         241.83 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0002-BMhz8kU9.webp                                         242.37 kB
+  [Vite 构建] dist-electron/renderer/assets/snippets.tmLanguage-Bt1Bw9n-.json                               252.44 kB │ gzip:    11.91 kB
+  [Vite 构建] dist-electron/renderer/assets/wolfram-DLL8P-h_.js                                             262.38 kB
+  [Vite 构建] dist-electron/renderer/assets/worker-DehDFA1J.js                                              266.62 kB
+  [Vite 构建] dist-electron/renderer/assets/editor.worker-EFebevE0.js                                       281.91 kB
+  [Vite 构建] dist-electron/renderer/assets/被吓一跳-Bxwfup0a.webm                                              282.77 kB
+  [Vite 构建] dist-electron/renderer/assets/原地重力下蹲压缩-BjopkJrW.webm                                          283.35 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0009-CQPsIF5e.webp                                         291.11 kB
+  [Vite 构建] dist-electron/renderer/assets/iconv-lite-umd-DLnwvKJk.js                                      297.07 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0008-BXzIQG4Q.webp                                         303.59 kB
+  [Vite 构建] dist-electron/renderer/assets/余额-数金皱眉-D8NRpfIs.webm                                           319.06 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0011-CaUpnrL0.webp                                         319.64 kB
+  [Vite 构建] dist-electron/renderer/assets/碎碎念-发呆碎碎念-BmnrSrOD.webm                                         326.75 kB
+  [Vite 构建] dist-electron/renderer/assets/睡觉-开始-CkAML5Fz.webm                                             331.61 kB
+  [Vite 构建] dist-electron/renderer/assets/jschardet-B2WukOPg.js                                           334.07 kB
+  [Vite 构建] dist-electron/renderer/assets/撸猫-p2cz8Hsb.webm                                                348.43 kB
+  [Vite 构建] dist-electron/renderer/assets/碎碎念-擦桌碎碎念-DZlgvMfP.webm                                         350.43 kB
+  [Vite 构建] dist-electron/renderer/assets/icon_0015-DmQjtI6_.webp                                         355.05 kB
+  [Vite 构建] dist-electron/renderer/assets/被吓一跳（炸毛）-JXhptQEc.webm                                          356.90 kB
+  [Vite 构建] dist-electron/renderer/assets/工作状态-清点归档-W7OfyyF7.webm                                         362.51 kB
+  [Vite 构建] dist-electron/renderer/assets/碎碎念-对屏碎碎念-CcUPT2kR.webm                                         364.94 kB
+  [Vite 构建] dist-electron/renderer/assets/main_bgc-CSQgEmBI.png                                           369.95 kB
+  [Vite 构建] dist-electron/renderer/assets/喝奶茶-Bo9W6pGZ.webm                                               373.12 kB
+  [Vite 构建] dist-electron/renderer/assets/editor.worker-BlUnM24d.js                                       377.46 kB
+  [Vite 构建] dist-electron/renderer/assets/吃青团-dZr7vRZE.webm                                               377.52 kB
+  [Vite 构建] dist-electron/renderer/assets/放河灯-gDOe-0Na.webm                                               379.12 kB
+  [Vite 构建] dist-electron/renderer/assets/睡觉-起来-MQLsIoFY.webm                                             379.58 kB
+  [Vite 构建] dist-electron/renderer/assets/余额-袋空如洗-D60-fPt5.webm                                           383.10 kB
+  [Vite 构建] dist-electron/renderer/assets/写代码-CHB9rYez.webm                                               383.96 kB
+  [Vite 构建] dist-electron/renderer/assets/余额-钱袋如常-BRGH6ZC1.webm                                           387.40 kB
+  [Vite 构建] dist-electron/renderer/assets/peek-edge-mzijA-93.png                                          390.71 kB
+  [Vite 构建] dist-electron/renderer/assets/翻钱包-DN2Q9aMh.webm                                               399.79 kB
+  [Vite 构建] dist-electron/renderer/assets/工作状态-思考冒泡-CRQfIuxK.webm                                         408.84 kB
+  [Vite 构建] dist-electron/renderer/assets/期待开饭-BPAu9aX6.webm                                              409.07 kB
+  [Vite 构建] dist-electron/renderer/assets/json.worker-BHSxZL4e.js                                         411.43 kB
+  [Vite 构建] dist-electron/renderer/assets/吃饭团-r-OlxM1X.webm                                               419.60 kB
+  [Vite 构建] dist-electron/renderer/assets/点击回应-元气挥手-BfLFLJqt.webm                                         421.66 kB
+  [Vite 构建] dist-electron/renderer/assets/萌化小幽灵-D7oaIsX1.webm                                             421.99 kB
+  [Vite 构建] dist-electron/renderer/assets/点击回应-挠痒咯咯笑-DpP5vt0A.webm                                        425.39 kB
+  [Vite 构建] dist-electron/renderer/assets/晨间刷牙-CeAPfZqU.webm                                              425.46 kB
+  [Vite 构建] dist-electron/renderer/assets/吃盒饭-DUBN11hy.webm                                               426.67 kB
+  [Vite 构建] dist-electron/renderer/assets/举牌不是大肥鱼-RnOE_g_j.webm                                           430.43 kB
+  [Vite 构建] dist-electron/renderer/assets/睡眼惺忪-CzBBT0Y1.webm                                              431.79 kB
+  [Vite 构建] dist-electron/renderer/assets/深度思考碎碎念-Dq2CIDVD.webm                                           433.03 kB
+  [Vite 构建] dist-electron/renderer/assets/看表叹气-BMh-4X6r.webm                                              433.28 kB
+  [Vite 构建] dist-electron/renderer/assets/吃饭·碗饭-DExmmYZ3.webm                                             436.31 kB
+  [Vite 构建] dist-electron/renderer/assets/吃汤圆-ChuVuz3M.webm                                               437.15 kB
+  [Vite 构建] dist-electron/renderer/assets/用鲸鱼尾巴拍打地面-DZRFDqHW.webm                                         437.17 kB
+  [Vite 构建] dist-electron/renderer/assets/迷糊犯困-DpKoOh3S.webm                                              437.35 kB
+  [Vite 构建] dist-electron/renderer/assets/女仆屈膝礼仪-BIlDqkGM.webm                                            438.13 kB
+  [Vite 构建] dist-electron/renderer/assets/睡觉第一段-D8j7LAF9.webm                                             440.02 kB
+  [Vite 构建] dist-electron/renderer/assets/吃早餐-DNWICxEA.webm                                               441.48 kB
+  [Vite 构建] dist-electron/renderer/assets/打喷嚏-aTMc_ZFI.webm                                               441.73 kB
+  [Vite 构建] dist-electron/renderer/assets/空白举牌-I4zBfWqP.webm                                              443.27 kB
+  [Vite 构建] dist-electron/renderer/assets/吃粽子-Bh4Bf2A3.webm                                               446.26 kB
+  [Vite 构建] dist-electron/renderer/assets/轻快记录-BdbvLFnC.webm                                              447.72 kB
+  [Vite 构建] dist-electron/renderer/assets/吃年糕-BlZlqc6G.webm                                               451.25 kB
+  [Vite 构建] dist-electron/renderer/assets/吃白饭-CNmSQPOR.webm                                               459.59 kB
+  [Vite 构建] dist-electron/renderer/assets/吃腊八粥-Dsk5VRqs.webm                                              460.66 kB
+  [Vite 构建] dist-electron/renderer/assets/扑克魔术-1F6M_I_X.webm                                              461.99 kB
+  [Vite 构建] dist-electron/renderer/assets/点击回应 - 傲娇生气（侧身展示）-BZGa_JlT.webm                                 465.76 kB
+  [Vite 构建] dist-electron/renderer/assets/涮火锅-DTRDpDOn.webm                                               466.54 kB
+  [Vite 构建] dist-electron/renderer/assets/onig-Du5pRr7Y.wasm                                              466.61 kB │ gzip:   159.69 kB
+  [Vite 构建] dist-electron/renderer/assets/偷吃Token-BO31g8rt.webm                                           468.07 kB
+  [Vite 构建] dist-electron/renderer/assets/吃重阳糕-BvcCSHsi.webm                                              468.95 kB
+  [Vite 构建] dist-electron/renderer/assets/吃糖葫芦-DvIiFmgA.webm                                              469.80 kB
+  [Vite 构建] dist-electron/renderer/assets/工作状态-原地踱步张望-BqRZ8fd9.webm                                       471.72 kB
+  [Vite 构建] dist-electron/renderer/assets/收红包-CP3FefdS.webm                                               472.27 kB
+  [Vite 构建] dist-electron/renderer/assets/睡觉第二段-CIQgxM0t.webm                                             472.49 kB
+  [Vite 构建] dist-electron/renderer/assets/超大伸懒腰-D3Ax2Ac2.webm                                             474.22 kB
+  [Vite 构建] dist-electron/renderer/assets/工作状态-忙碌点按-BBsqf2oh.webm                                         475.61 kB
+  [Vite 构建] dist-electron/renderer/assets/穿针乞巧-Cl4unmLF.webm                                              480.88 kB
+  [Vite 构建] dist-electron/renderer/assets/蓝鲸现世-d7dQxJ9i.webm                                              482.89 kB
+  [Vite 构建] dist-electron/renderer/assets/吃西瓜-Cy8me05m.webm                                               482.91 kB
+  [Vite 构建] dist-electron/renderer/assets/吃小鱼干-COc0c01r.webm                                              483.14 kB
+  [Vite 构建] dist-electron/renderer/assets/讨糖南瓜灯-DxuVEDBa.webm                                             483.29 kB
+  [Vite 构建] dist-electron/renderer/assets/插茱萸赏菊-BpD7zS3P.webm                                             486.35 kB
+  [Vite 构建] dist-electron/renderer/assets/工作状态-雀跃庆祝-DAp15z0M.webm                                         488.02 kB
+  [Vite 构建] dist-electron/renderer/assets/吃长寿面-DP93kDvv.webm                                              489.03 kB
+  [Vite 构建] dist-electron/renderer/assets/原地敲击桌面互动-BjsjrED0.webm                                          489.88 kB
+  [Vite 构建] dist-electron/renderer/assets/睡觉第三段-mrZQim6n.webm                                             490.00 kB
+  [Vite 构建] dist-electron/renderer/assets/余额-分文不剩-I9age8tX.webm                                           490.31 kB
+  [Vite 构建] dist-electron/renderer/assets/吃午餐-DJXPP3vU.webm                                               495.12 kB
+  [Vite 构建] dist-electron/renderer/assets/写福字-D_5L5_U8.webm                                               500.31 kB
+  [Vite 构建] dist-electron/renderer/assets/照镜子-9zblvnGN.webm                                               504.12 kB
+  [Vite 构建] dist-electron/renderer/assets/东张西望-miXzdDo1.webm                                              504.49 kB
+  [Vite 构建] dist-electron/renderer/assets/哈欠连天-C2Q24ebp.webm                                              505.88 kB
+  [Vite 构建] dist-electron/renderer/assets/变鸽子-8UxhKFxR.webm                                               509.46 kB
+  [Vite 构建] dist-electron/renderer/assets/吃冰淇淋融化-6B7-vsbs.webm                                            509.81 kB
+  [Vite 构建] dist-electron/renderer/assets/摇扇纳凉-4-Sttjro.webm                                              510.02 kB
+  [Vite 构建] dist-electron/renderer/assets/中秋赏月吃月饼-C6fsd45h.webm                                           512.34 kB
+  [Vite 构建] dist-electron/renderer/assets/下五子棋-D43IH-IU.webm                                              514.70 kB
+  [Vite 构建] dist-electron/renderer/assets/拆礼物-C-hL6Zvo.webm                                               517.80 kB
+  [Vite 构建] dist-electron/renderer/assets/待机呼吸休闲-CFeVTSdV.webm                                            518.45 kB
+  [Vite 构建] dist-electron/renderer/assets/堆雪人-gNbC7Ka1.webm                                               519.19 kB
+  [Vite 构建] dist-electron/renderer/assets/偷吃零食被抓住-DJzMVHjB.webm                                           519.75 kB
+  [Vite 构建] dist-electron/renderer/assets/抽陀螺-Bvvbk8Jz.webm                                               521.06 kB
+  [Vite 构建] dist-electron/renderer/assets/玩水枪-Ln03fS4j.webm                                               523.34 kB
+  [Vite 构建] dist-electron/renderer/assets/整体换装试色-D-wT2s2f.webm                                            524.72 kB
+  [Vite 构建] dist-electron/renderer/assets/余额-金袋叮当-I5DQhhb2.webm                                           530.95 kB
+  [Vite 构建] dist-electron/renderer/assets/踢毽子-B8PeBg9e.webm                                               531.01 kB
+  [Vite 构建] dist-electron/renderer/assets/开心小跑-DB-ulxNy.webm                                              533.05 kB
+  [Vite 构建] dist-electron/renderer/assets/原地小憩沉眠-DUX_pEBb.webm                                            533.49 kB
+  [Vite 构建] dist-electron/renderer/assets/点击回应-开心跃动-B0nx0meu.webm                                         538.11 kB
+  [Vite 构建] dist-electron/renderer/assets/点击回应-害羞惊讶-CXliX8BN.webm                                         538.28 kB
+  [Vite 构建] dist-electron/renderer/assets/鲸鱼吐泡泡特效-BjmSWCxj.webm                                           540.24 kB
+  [Vite 构建] dist-electron/renderer/assets/小幅度原地 360 度旋转展示-CxkLMJ2P.webm                                   542.40 kB
+  [Vite 构建] dist-electron/renderer/assets/轻快摇摆舞-BQrVgo97.webm                                             542.92 kB
+  [Vite 构建] dist-electron/renderer/assets/打瞌睡被惊醒-DlDdn1nO.webm                                            543.12 kB
+  [Vite 构建] dist-electron/renderer/assets/原地专心玩魔方-C-uNhMRw.webm                                           543.76 kB
+  [Vite 构建] dist-electron/renderer/assets/吃大闸蟹-BqQwLJAT.webm                                              545.29 kB
+  [Vite 构建] dist-electron/renderer/assets/被鼠标拖拽悬空反馈-CucCLEPC.webm                                         554.06 kB
+  [Vite 构建] dist-electron/renderer/assets/吃饺子-CNtOB7JQ.webm                                               554.82 kB
+  [Vite 构建] dist-electron/renderer/assets/工作被打扰-DUP-ptH6.webm                                             564.84 kB
+  [Vite 构建] dist-electron/renderer/assets/吃Token-l9q8uSun.webm                                            574.75 kB
+  [Vite 构建] dist-electron/renderer/assets/可爱宅舞-CEZUt6pk.webm                                              576.30 kB
+  [Vite 构建] dist-electron/renderer/assets/优雅女仆舞-Cl6g0_yb.webm                                             578.91 kB
+  [Vite 构建] dist-electron/renderer/assets/工作思考-7ZAK38gJ.webm                                              581.56 kB
+  [Vite 构建] dist-electron/renderer/assets/原地蹲下玩玩具汽车-Cg8i12g2.webm                                         583.29 kB
+  [Vite 构建] dist-electron/renderer/assets/开始工作-Cna-1-8f.webm                                              585.71 kB
+  [Vite 构建] dist-electron/renderer/assets/是啊，吃什么-Bd2EFQZT.webm                                            588.16 kB
+  [Vite 构建] dist-electron/renderer/assets/放孔明灯-C2IuD_G0.webm                                              594.14 kB
+  [Vite 构建] dist-electron/renderer/assets/小提琴演奏-C2djfCOl.webm                                             605.35 kB
+  [Vite 构建] dist-electron/renderer/assets/女仆扫除-Y-GACmdl.webm                                              605.61 kB
+  [Vite 构建] dist-electron/renderer/assets/玩游戏气急败坏-SqssT53C.webm                                           607.26 kB
+  [Vite 构建] dist-electron/renderer/assets/原地左转奔跑-Br-HtV9F.webm                                            614.52 kB
+  [Vite 构建] dist-electron/renderer/assets/点击回应 - 害羞惊讶-eKfyZMi0.webm                                       620.11 kB
+  [Vite 构建] dist-electron/renderer/assets/凭空生花-DdrZ9I7k.webm                                              620.25 kB
+  [Vite 构建] dist-electron/renderer/assets/余额-钱袋满溢-DojqulC2.webm                                           622.25 kB
+  [Vite 构建] dist-electron/renderer/assets/wasm-S0UXjx1m.js                                                622.32 kB
+  [Vite 构建] dist-electron/renderer/assets/点击回应 - 开心跃动-DRr_fdwo.webm                                       630.40 kB
+  [Vite 构建] dist-electron/renderer/assets/舞狮头-BBlMwHE2.webm                                               632.11 kB
+  [Vite 构建] dist-electron/renderer/assets/长时间工作看表-BipGis8u.webm                                           632.51 kB
+  [Vite 构建] dist-electron/renderer/assets/荡秋千-YxwJFhUH.webm                                               644.12 kB
+  [Vite 构建] dist-electron/renderer/assets/看天气-B3Z7aGX4.webm                                               675.07 kB
+  [Vite 构建] dist-electron/renderer/assets/螃蟹走路-CYCijaTt.webm                                              689.26 kB
+  [Vite 构建] dist-electron/renderer/assets/原地漂浮踏步-C7XaZPjY.webm                                            689.82 kB
+  [Vite 构建] dist-electron/renderer/assets/认真工作-Ccf8gvSc.webm                                              694.47 kB
+  [Vite 构建] dist-electron/renderer/assets/骑木马-mmEVJNlI.webm                                               697.58 kB
+  [Vite 构建] dist-electron/renderer/assets/原地跳跃抓碎头顶物品-Dz7_rEF3.webm                                        698.76 kB
+  [Vite 构建] dist-electron/renderer/assets/摸鱼被抓-DrmsfR8O.webm                                              704.52 kB
+  [Vite 构建] dist-electron/renderer/assets/工作结束-DZ0DCEQ9.webm                                              712.43 kB
+  [Vite 构建] dist-electron/renderer/assets/html.worker-Blpa_Kpo.js                                         721.65 kB
+  [Vite 构建] dist-electron/renderer/assets/工作摸鱼-l0qOv7V6.webm                                              725.05 kB
+  [Vite 构建] dist-electron/renderer/assets/侧身急躁跑-G7XRWFDB.webm                                             735.19 kB
+  [Vite 构建] dist-electron/renderer/assets/吃晚餐-Mj52omoR.webm                                               741.96 kB
+  [Vite 构建] dist-electron/renderer/assets/吹气球-CvPG37xE.webm                                               751.04 kB
+  [Vite 构建] dist-electron/renderer/assets/被落叶淹没-C9nzLxQM.webm                                             766.83 kB
+  [Vite 构建] dist-electron/renderer/assets/吹笛子-B6ws6j9e.webm                                               768.35 kB
+  [Vite 构建] dist-electron/renderer/assets/放风筝-Ch8lWhye.webm                                               770.13 kB
+  [Vite 构建] dist-electron/renderer/assets/悠闲哼歌-DMuGRExK.webm                                              779.45 kB
+  [Vite 构建] dist-electron/renderer/assets/cpp-DWKUeu-R.js                                                 785.56 kB
+  [Vite 构建] dist-electron/renderer/assets/emacs-lisp-c_oH4hRZ.js                                          790.00 kB
+  [Vite 构建] dist-electron/renderer/assets/大口吃零食-BWDxxsOr.webm                                             806.99 kB
+  [Vite 构建] dist-electron/renderer/assets/装点圣诞树-B6lLt1UH.webm                                             818.45 kB
+  [Vite 构建] dist-electron/renderer/assets/蝴蝶蜜蜂环绕头顶开花-CgKXmWs9.webm                                        852.82 kB
+  [Vite 构建] dist-electron/renderer/assets/闲得无聊打游戏-2kh0dlcU.webm                                           884.09 kB
+  [Vite 构建] dist-electron/renderer/assets/动物环绕-LRz_La1Q.webm                                              981.43 kB
+  [Vite 构建] dist-electron/renderer/assets/css.worker-kn9cuVSq.js                                        1,056.85 kB
+  [Vite 构建] dist-electron/renderer/assets/boot-clip-brand-faps_MEX.mp4                                  1,308.72 kB
+  [Vite 构建] dist-electron/renderer/assets/放烟花-CpTZGzQy.webm                                             1,330.46 kB
+  [Vite 构建] dist-electron/renderer/assets/boot-clip-cyberpunk-CDttWoYg.mp4                              1,856.28 kB
+  [Vite 构建] dist-electron/renderer/assets/extensionHost.worker-xxQzGPCM.js                              1,926.85 kB
+  [Vite 构建] dist-electron/renderer/assets/boot-clip-awakening-ciZjA-EJ.mp4                              2,600.32 kB
+  [Vite 构建] dist-electron/renderer/assets/boot-clip-startup-BQBmL_lA.mp4                                3,305.26 kB
+  [Vite 构建] dist-electron/renderer/assets/boot-clip-maid-gaze-CijWqhM1.mp4                              4,917.40 kB
+  [Vite 构建] dist-electron/renderer/assets/ts.worker-a_SQdh9r.js                                         5,943.09 kB
+  [Vite 构建] dist-electron/renderer/assets/boot-clip-maid-hologram-B6zcgveF.mp4                          8,233.75 kB
+  [Vite 构建] dist-electron/renderer/assets/boot-clip-maid-abyss-Dvysx3r2.mp4                            10,791.76 kB
+  [Vite 构建] dist-electron/renderer/assets/base-DIBtO_Vc.css                                                 0.40 kB │ gzip:     0.28 kB
+  [Vite 构建] dist-electron/renderer/assets/EditorPane-CQjzyeY_.css                                           0.45 kB │ gzip:     0.16 kB
+  [Vite 构建] dist-electron/renderer/assets/SettingsAgentBehaviorPanel-BLEHP5hL.css                           0.64 kB │ gzip:     0.28 kB
+  [Vite 构建] dist-electron/renderer/assets/ScmMergeEditor-BEzy_0qd.css                                       0.82 kB │ gzip:     0.33 kB
+  [Vite 构建] dist-electron/renderer/assets/xterm-B5LH8GIb.css                                                3.57 kB │ gzip:     0.97 kB
+  [Vite 构建] dist-electron/renderer/assets/700-DNVohh9B.css                                                  8.63 kB │ gzip:     1.21 kB
+  [Vite 构建] dist-electron/renderer/assets/screenshots-B3j3t-S7.css                                         10.89 kB │ gzip:     6.64 kB
+  [Vite 构建] dist-electron/renderer/assets/useStreamingChat-C_ax_-m4.css                                    10.99 kB │ gzip:     2.21 kB
+  [Vite 构建] dist-electron/renderer/assets/kkDesktop-C3HFMlTm.css                                           14.51 kB │ gzip:     3.06 kB
+  [Vite 构建] dist-electron/renderer/assets/AudioVisualization-DEcbHD3O.css                                  17.91 kB │ gzip:     3.26 kB
+  [Vite 构建] dist-electron/renderer/assets/harness-wt2-4LAX.css                                             25.33 kB │ gzip:     3.92 kB
+  [Vite 构建] dist-electron/renderer/assets/extHostRuntime-CdtETLRm.css                                      31.03 kB │ gzip:     4.45 kB
+  [Vite 构建] dist-electron/renderer/assets/tailwind-CRZ_pYBE.css                                            55.81 kB │ gzip:    10.33 kB
+  [Vite 构建] dist-electron/renderer/assets/manage-CzlPqmpP.css                                              59.90 kB │ gzip:    11.31 kB
+  [Vite 构建] dist-electron/renderer/assets/App-Boy7IVP-.css                                                 64.96 kB │ gzip:    12.30 kB
+  [Vite 构建] dist-electron/renderer/assets/App-C_PLKqUC.css                                                 65.99 kB │ gzip:    10.33 kB
+  [Vite 构建] dist-electron/renderer/assets/userThemeConfig-E6rggvo2.css                                     73.46 kB │ gzip:    13.98 kB
+  [Vite 构建] dist-electron/renderer/assets/monaco-B1joVWsA.css                                              74.07 kB │ gzip:    11.68 kB
+  [Vite 构建] dist-electron/renderer/assets/ide-DOGIkRb9.css                                                 91.00 kB │ gzip:    12.83 kB
+  [Vite 构建] dist-electron/renderer/assets/animate-DodJkEay.css                                            127.53 kB │ gzip:    15.90 kB
+  [Vite 构建] dist-electron/renderer/assets/editor-DDvLWtPv.css                                             243.76 kB │ gzip:    33.75 kB
+  [Vite 构建] dist-electron/renderer/assets/appended-i44B_o0_.css                                           918.76 kB │ gzip:   124.90 kB
+  [Vite 构建] dist-electron/renderer/assets/index-C6qR-Jrz.css                                            1,177.66 kB │ gzip:   149.58 kB
+  [Vite 构建] dist-electron/renderer/chunks/esm-D_58KZhH.js                                                   0.05 kB │ gzip:     0.07 kB
+  [Vite 构建] dist-electron/renderer/chunks/button-CwK7Ul4N.js                                                0.05 kB │ gzip:     0.07 kB
+  [Vite 构建] dist-electron/renderer/chunks/mermaid-GHXKKRXX-D076rgYC.js                                      0.05 kB │ gzip:     0.07 kB
+  [Vite 构建] dist-electron/renderer/chunks/_commonjsHelpers-DMmVv2OA.js                                      0.11 kB │ gzip:     0.12 kB
+  [Vite 构建] dist-electron/renderer/chunks/useAntdStatic-D_pabyUH.js                                         0.11 kB │ gzip:     0.12 kB
+  [Vite 构建] dist-electron/renderer/chunks/radio-BfskyDEZ.js                                                 0.12 kB │ gzip:     0.12 kB
+  [Vite 构建] dist-electron/renderer/chunks/useForceUpdate-DNmlJQYB.js                                        0.14 kB │ gzip:     0.14 kB
+  [Vite 构建] dist-electron/renderer/chunks/agentRenderWorker-DqvQ78gU.js                                     0.15 kB │ gzip:     0.15 kB
+  [Vite 构建] dist-electron/renderer/chunks/recorderFull-DQcWl4ut.js                                          0.24 kB │ gzip:     0.17 kB
+  [Vite 构建] dist-electron/renderer/chunks/SizeContext-D9nPVuxY.js                                           0.24 kB │ gzip:     0.20 kB
+  [Vite 构建] dist-electron/renderer/chunks/frameCoalescer-B3wTxIuP.js                                        0.24 kB │ gzip:     0.18 kB
+  [Vite 构建] dist-electron/renderer/chunks/petSettings-BXpe7oPd.js                                           0.24 kB │ gzip:     0.18 kB
+  [Vite 构建] dist-electron/renderer/chunks/panelEntry-B4zP_lnn.js                                            0.25 kB │ gzip:     0.18 kB
+  [Vite 构建] dist-electron/renderer/chunks/FontFamily-XwRW9aTo.js                                            0.25 kB │ gzip:     0.20 kB
+  [Vite 构建] dist-electron/renderer/chunks/channel-alias-DrGgmRJX.js                                         0.27 kB │ gzip:     0.15 kB
+  [Vite 构建] dist-electron/renderer/chunks/extends-CmyvQtYr.js                                               0.29 kB │ gzip:     0.23 kB
+  [Vite 构建] dist-electron/renderer/chunks/useSize-Cik5mGTx.js                                               0.30 kB │ gzip:     0.23 kB
+  [Vite 构建] dist-electron/renderer/chunks/monacoRuntime-CDfbycYm.js                                         0.34 kB │ gzip:     0.22 kB
+  [Vite 构建] dist-electron/renderer/chunks/windowWrapperConfig-BKyiAsbo.js                                   0.36 kB │ gzip:     0.25 kB
+  [Vite 构建] dist-electron/renderer/chunks/Popover-yXEljKJw.js                                               0.38 kB │ gzip:     0.27 kB
+  [Vite 构建] dist-electron/renderer/chunks/collapse-DNXyBCq_.js                                              0.38 kB │ gzip:     0.22 kB
+  [Vite 构建] dist-electron/renderer/chunks/FontSize-CfViQYyo.js                                              0.39 kB │ gzip:     0.20 kB
+  [Vite 构建] dist-electron/renderer/chunks/fileTools-trJVLAUs.js                                             0.42 kB │ gzip:     0.22 kB
+  [Vite 构建] dist-electron/renderer/chunks/jsx-runtime-BdxMnOeJ.js                                           0.43 kB │ gzip:     0.30 kB
+  [Vite 构建] dist-electron/renderer/chunks/clsx-DWKZOHkw.js                                                  0.45 kB │ gzip:     0.29 kB
+  [Vite 构建] dist-electron/renderer/chunks/platform-CaO3pgG-.js                                              0.46 kB │ gzip:     0.30 kB
+  [Vite 构建] dist-electron/renderer/chunks/PlayOne-C1yJVMNi.js                                               0.46 kB │ gzip:     0.32 kB
+  [Vite 构建] dist-electron/renderer/chunks/fallbackProp-D6xECE8a.js                                          0.47 kB │ gzip:     0.32 kB
+  [Vite 构建] dist-electron/renderer/chunks/color-CnZYrD5T.js                                                 0.47 kB │ gzip:     0.30 kB
+  [Vite 构建] dist-electron/renderer/chunks/objectWithoutProperties-lRfaogmu.js                               0.48 kB │ gzip:     0.30 kB
+  [Vite 构建] dist-electron/renderer/chunks/motion-CxM3pQ-n.js                                                0.48 kB │ gzip:     0.30 kB
+  [Vite 构建] dist-electron/renderer/chunks/backendReady-Zw5pl_bC.js                                          0.49 kB │ gzip:     0.34 kB
+  [Vite 构建] dist-electron/renderer/chunks/context-BAr15Dfo.js                                               0.49 kB │ gzip:     0.33 kB
+  [Vite 构建] dist-electron/renderer/chunks/useMergedMask-CobiN7-b.js                                         0.50 kB │ gzip:     0.33 kB
+  [Vite 构建] dist-electron/renderer/chunks/Close-CqgMi7BB.js                                                 0.57 kB │ gzip:     0.29 kB
+  [Vite 构建] dist-electron/renderer/chunks/highlighted-body-OFNGDK62-DGIHMCWG.js                             0.59 kB │ gzip:     0.38 kB
+  [Vite 构建] dist-electron/renderer/chunks/PlusOutlined-BZe5Eh35.js                                          0.59 kB │ gzip:     0.40 kB
+  [Vite 构建] dist-electron/renderer/chunks/petPricing-HtedElR-.js                                            0.62 kB │ gzip:     0.35 kB
+  [Vite 构建] dist-electron/renderer/chunks/DownOutlined-DSIritMp.js                                          0.63 kB │ gzip:     0.44 kB
+  [Vite 构建] dist-electron/renderer/chunks/instantiation-BQV0BwV7.js                                         0.64 kB │ gzip:     0.37 kB
+  [Vite 构建] dist-electron/renderer/chunks/settingsTabGroup-Cjn7fucf.js                                      0.64 kB │ gzip:     0.40 kB
+  [Vite 构建] dist-electron/renderer/chunks/FolderOutlined-C007GRar.js                                        0.65 kB │ gzip:     0.46 kB
+  [Vite 构建] dist-electron/renderer/chunks/vite-preload-polyfill-P2Xu9kJm.js                                 0.67 kB │ gzip:     0.38 kB
+  [Vite 构建] dist-electron/renderer/chunks/FileOutlined-pk8imNZE.js                                          0.68 kB │ gzip:     0.48 kB
+  [Vite 构建] dist-electron/renderer/screenshots.js                                                           0.72 kB │ gzip:     0.42 kB
+  [Vite 构建] dist-electron/renderer/recorderFull.js                                                          0.72 kB │ gzip:     0.42 kB
+  [Vite 构建] dist-electron/renderer/chunks/StopOutlined-Bgkgup7U.js                                          0.74 kB │ gzip:     0.50 kB
+  [Vite 构建] dist-electron/renderer/chunks/DownloadOutlined-BzRWrLSp.js                                      0.75 kB │ gzip:     0.48 kB
+  [Vite 构建] dist-electron/renderer/chunks/FolderOpenOutlined-Dr5ttbnB.js                                    0.78 kB │ gzip:     0.54 kB
+  [Vite 构建] dist-electron/renderer/chunks/VideoCameraOutlined-dQGej397.js                                   0.79 kB │ gzip:     0.54 kB
+  [Vite 构建] dist-electron/renderer/chunks/PlayCircleOutlined-DJOIwToy.js                                    0.80 kB │ gzip:     0.51 kB
+  [Vite 构建] dist-electron/renderer/chunks/PauseOne-TUvD82sW.js                                              0.81 kB │ gzip:     0.35 kB
+  [Vite 构建] dist-electron/renderer/chunks/prop-types-D9WxI36-.js                                            0.81 kB │ gzip:     0.51 kB
+  [Vite 构建] dist-electron/renderer/chunks/monacoEnvironment-BByirJmC.js                                     0.82 kB │ gzip:     0.40 kB
+  [Vite 构建] dist-electron/renderer/chunks/usePricingCurrency-SUkrfUUN.js                                    0.83 kB │ gzip:     0.48 kB
+  [Vite 构建] dist-electron/renderer/chunks/PlusOutlined-B7aSf7NA.js                                          0.83 kB │ gzip:     0.54 kB
+  [Vite 构建] dist-electron/renderer/chunks/settingsTabBar.styles-DfOagQi9.js                                 0.83 kB │ gzip:     0.43 kB
+  [Vite 构建] dist-electron/renderer/chunks/dap-BZ-YTQpQ.js                                                   0.84 kB │ gzip:     0.37 kB
+  [Vite 构建] dist-electron/renderer/chunks/extWorkspaceContext-DnUCdUyl.js                                   0.85 kB │ gzip:     0.58 kB
+  [Vite 构建] dist-electron/renderer/kkDesktop.js                                                             0.85 kB │ gzip:     0.46 kB
+  [Vite 构建] dist-electron/renderer/chunks/FileTextOutlined-DHUpipe9.js                                      0.86 kB │ gzip:     0.55 kB
+  [Vite 构建] dist-electron/renderer/chunks/CheckOutlined-DCFgWBOP.js                                         0.87 kB │ gzip:     0.60 kB
+  [Vite 构建] dist-electron/renderer/chunks/DownOutlined-BMlKiUKp.js                                          0.87 kB │ gzip:     0.59 kB
+  [Vite 构建] dist-electron/renderer/chunks/Power-CVx3X_-S.js                                                 0.87 kB │ gzip:     0.46 kB
+  [Vite 构建] dist-electron/renderer/chunks/PictureOutlined-D4i4Ke7Y.js                                       0.92 kB │ gzip:     0.60 kB
+  [Vite 构建] dist-electron/renderer/chunks/localModelsApi-CPOALidc.js                                        0.92 kB │ gzip:     0.28 kB
+  [Vite 构建] dist-electron/renderer/chunks/use-animation-DxqCMlO4.js                                         0.95 kB │ gzip:     0.50 kB
+  [Vite 构建] dist-electron/renderer/chunks/AudioOutlined-DVdpS1me.js                                         0.95 kB │ gzip:     0.60 kB
+  [Vite 构建] dist-electron/renderer/chunks/AppstoreOutlined-Cd4DIXYL.js                                      0.96 kB │ gzip:     0.45 kB
+  [Vite 构建] dist-electron/renderer/chunks/SearchOutlined-DtgI5cld.js                                        0.96 kB │ gzip:     0.59 kB
+  [Vite 构建] dist-electron/renderer/chunks/InboxOutlined-DxwAN1y2.js                                         0.98 kB │ gzip:     0.65 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsOverlayShells-CSLM6eTs.js                                 0.99 kB │ gzip:     0.50 kB
+  [Vite 构建] dist-electron/renderer/chunks/DocDetail-CqDGOuBP.js                                             1.04 kB │ gzip:     0.41 kB
+  [Vite 构建] dist-electron/renderer/chunks/shellLayoutStorage-DGu8l8pC.js                                    1.09 kB │ gzip:     0.54 kB
+  [Vite 构建] dist-electron/renderer/chunks/CloseOutlined-Csf9SlJi.js                                         1.10 kB │ gzip:     0.59 kB
+  [Vite 构建] dist-electron/renderer/chunks/PurePanel-DP45Bx59.js                                             1.12 kB │ gzip:     0.69 kB
+  [Vite 构建] dist-electron/renderer/chunks/EffectBackground-CRl83bb0.js                                      1.15 kB │ gzip:     0.59 kB
+  [Vite 构建] dist-electron/renderer/chunks/EyeOutlined-BOrCEWVn.js                                           1.16 kB │ gzip:     0.73 kB
+  [Vite 构建] dist-electron/renderer/chunks/Input-D303d3FQ.js                                                 1.17 kB │ gzip:     0.59 kB
+  [Vite 构建] dist-electron/renderer/chunks/SearchOutlined-akUjz2-G.js                                        1.20 kB │ gzip:     0.75 kB
+  [Vite 构建] dist-electron/renderer/chunks/vite-preload-uBIymjUX.js                                          1.23 kB │ gzip:     0.68 kB
+  [Vite 构建] dist-electron/renderer/wallpaper.js                                                             1.24 kB │ gzip:     0.63 kB
+  [Vite 构建] dist-electron/renderer/chunks/petDesktop-CahoBaYN.js                                            1.24 kB │ gzip:     0.37 kB
+  [Vite 构建] dist-electron/renderer/chunks/extConfigurationRuntime-hD4NUXg2.js                               1.27 kB │ gzip:     0.77 kB
+  [Vite 构建] dist-electron/renderer/chunks/CloseCircleOutlined-DqGrrIIS.js                                   1.28 kB │ gzip:     0.67 kB
+  [Vite 构建] dist-electron/renderer/chunks/x-provider-sGpsswVF.js                                            1.28 kB │ gzip:     0.65 kB
+  [Vite 构建] dist-electron/renderer/chunks/l10n-D4cfSw-P.js                                                  1.28 kB │ gzip:     0.69 kB
+  [Vite 构建] dist-electron/renderer/chunks/rolldown-runtime-C0FnF6B9.js                                      1.29 kB │ gzip:     0.71 kB
+  [Vite 构建] dist-electron/renderer/chunks/initialWindowTheme-D5L4XbKn.js                                    1.30 kB │ gzip:     0.63 kB
+  [Vite 构建] dist-electron/renderer/chunks/CloseOutlined-BLBLPnAh.js                                         1.34 kB │ gzip:     0.75 kB
+  [Vite 构建] dist-electron/renderer/chunks/useRequest-CUD4i0Ww.js                                            1.42 kB │ gzip:     0.82 kB
+  [Vite 构建] dist-electron/renderer/chunks/WarningOutlined-C7xMOs1y.js                                       1.49 kB │ gzip:     0.75 kB
+  [Vite 构建] dist-electron/renderer/chunks/zh-cn-vfBhqq6V.js                                                 1.52 kB │ gzip:     0.85 kB
+  [Vite 构建] dist-electron/renderer/chunks/useBubbleLock-CKOqlbfi.js                                         1.55 kB │ gzip:     0.82 kB
+  [Vite 构建] dist-electron/renderer/chunks/LeftOutlined-CMIwqeT4.js                                          1.58 kB │ gzip:     0.73 kB
+  [Vite 构建] dist-electron/renderer/chunks/PanelResizeDivider-DOuoPADF.js                                    1.67 kB │ gzip:     0.88 kB
+  [Vite 构建] dist-electron/renderer/chunks/AgentAiChangesDiffSection-C-oztCKc.js                             1.68 kB │ gzip:     0.91 kB
+  [Vite 构建] dist-electron/renderer/chunks/useMessage-CVAxPlYr.js                                            1.68 kB │ gzip:     0.88 kB
+  [Vite 构建] dist-electron/renderer/chunks/ReloadOutlined-jK-hwDEK.js                                        1.72 kB │ gzip:     0.90 kB
+  [Vite 构建] dist-electron/renderer/chunks/toConsumableArray-D75E3zp8.js                                     1.76 kB │ gzip:     0.86 kB
+  [Vite 构建] dist-electron/renderer/chunks/flatten-mZfGmMM8.js                                               1.77 kB │ gzip:     1.01 kB
+  [Vite 构建] dist-electron/renderer/chunks/index.esm-M0ht9pb5.js                                             1.81 kB │ gzip:     0.91 kB
+  [Vite 构建] dist-electron/renderer/chunks/MarketLocalTab-CcGYkWBi.js                                        1.85 kB │ gzip:     0.84 kB
+  [Vite 构建] dist-electron/renderer/chunks/monacoSetup-B4H53gi_.js                                           1.90 kB │ gzip:     0.73 kB
+  [Vite 构建] dist-electron/renderer/chunks/EyeInvisibleOutlined-CHPRBI21.js                                  1.91 kB │ gzip:     1.01 kB
+  [Vite 构建] dist-electron/renderer/chunks/useBreakpoint-DCBUYRC1.js                                         1.92 kB │ gzip:     0.92 kB
+  [Vite 构建] dist-electron/renderer/chunks/extHostBoot-CAoxknpk.js                                           1.98 kB │ gzip:     1.20 kB
+  [Vite 构建] dist-electron/renderer/chunks/MarketGridCard-e7y0BBLk.js                                        2.01 kB │ gzip:     0.80 kB
+  [Vite 构建] dist-electron/renderer/chunks/AsyncJobOutputTerminal-D41UllBk.js                                2.04 kB │ gzip:     1.07 kB
+  [Vite 构建] dist-electron/renderer/chunks/theme-BQVTFiYy.js                                                 2.15 kB │ gzip:     1.06 kB
+  [Vite 构建] dist-electron/renderer/chunks/useOpenClawAccounts-BUJZ_YQ0.js                                   2.25 kB │ gzip:     0.82 kB
+  [Vite 构建] dist-electron/renderer/chunks/colorMode-CmlFovnu.js                                             2.27 kB │ gzip:     1.18 kB
+  [Vite 构建] dist-electron/renderer/chunks/setupAxios-BzJKMR4i.js                                            2.30 kB │ gzip:     1.21 kB
+  [Vite 构建] dist-electron/renderer/chunks/logo-B7dF0B1a.js                                                  2.37 kB │ gzip:     0.69 kB
+  [Vite 构建] dist-electron/renderer/chunks/agentSettingsShared-DKUTGY_k.js                                   2.55 kB │ gzip:     0.91 kB
+  [Vite 构建] dist-electron/renderer/chunks/row-V76MqEWi.js                                                   2.58 kB │ gzip:     1.35 kB
+  [Vite 构建] dist-electron/renderer/chunks/Addon-CCXdniRG.js                                                 2.72 kB │ gzip:     1.12 kB
+  [Vite 构建] dist-electron/renderer/chunks/state-local-BmreRW9Q.js                                           2.75 kB │ gzip:     1.07 kB
+  [Vite 构建] dist-electron/renderer/chunks/space-BMQ_hNGE.js                                                 2.98 kB │ gzip:     1.45 kB
+  [Vite 构建] dist-electron/renderer/chunks/dock-CEG7x97k.js                                                  3.01 kB │ gzip:     1.17 kB
+  [Vite 构建] dist-electron/renderer/chunks/SearchReplacePreview-DziC409c.js                                  3.22 kB │ gzip:     1.33 kB
+  [Vite 构建] dist-electron/renderer/chunks/style-C4qmYCIm.js                                                 3.24 kB │ gzip:     1.43 kB
+  [Vite 构建] dist-electron/renderer/chunks/ManageAudioVisualization-NXjHXh46.js                              3.26 kB │ gzip:     1.37 kB
+  [Vite 构建] dist-electron/renderer/chunks/es-CffaifbW.js                                                    3.28 kB │ gzip:     1.60 kB
+  [Vite 构建] dist-electron/renderer/chunks/runtime-4ecOaGcq.js                                               3.33 kB │ gzip:     1.24 kB
+  [Vite 构建] dist-electron/renderer/chunks/VoidSelect-DUoAowto.js                                            3.34 kB │ gzip:     1.49 kB
+  [Vite 构建] dist-electron/renderer/chunks/channels-C9NT2YrE.js                                              3.40 kB │ gzip:     1.55 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingOutlined-CS_h40ad.js                                       3.56 kB │ gzip:     1.57 kB
+  [Vite 构建] dist-electron/renderer/chunks/react-dom-C5wi7t1r.js                                             3.58 kB │ gzip:     1.36 kB
+  [Vite 构建] dist-electron/renderer/chunks/popconfirm-Bm9NoxKx.js                                            3.62 kB │ gzip:     1.62 kB
+  [Vite 构建] dist-electron/renderer/chunks/extNodeProcessHost-BZpfI-K0.js                                    3.82 kB │ gzip:     1.86 kB
+  [Vite 构建] dist-electron/renderer/chunks/staticPlayer-CwRa1-ri.js                                          3.83 kB │ gzip:     2.51 kB
+  [Vite 构建] dist-electron/renderer/chunks/localStore-QiFrD8od.js                                            3.89 kB │ gzip:     1.77 kB
+  [Vite 构建] dist-electron/renderer/chunks/StarOutlined-B2ilKDzV.js                                          3.95 kB │ gzip:     1.20 kB
+  [Vite 构建] dist-electron/renderer/chunks/app-CHgAJ5Wo.js                                                   4.21 kB │ gzip:     2.03 kB
+  [Vite 构建] dist-electron/renderer/chunks/appended-CbBZpWcr.js                                              4.60 kB │ gzip:     2.01 kB
+  [Vite 构建] dist-electron/renderer/chunks/divider-BLq4Hvmi.js                                               4.65 kB │ gzip:     1.76 kB
+  [Vite 构建] dist-electron/renderer/chunks/popover-T1BPqp5C.js                                               4.70 kB │ gzip:     2.11 kB
+  [Vite 构建] dist-electron/renderer/chunks/types-C7I-f744.js                                                 4.72 kB │ gzip:     1.74 kB
+  [Vite 构建] dist-electron/renderer/chunks/SwitchButton-yh6f45JJ.js                                          4.73 kB │ gzip:     1.25 kB
+  [Vite 构建] dist-electron/renderer/chunks/extHostNotify-CMNyNFa3.js                                         4.78 kB │ gzip:     1.98 kB
+  [Vite 构建] dist-electron/renderer/chunks/empty-BJC6iDZw.js                                                 4.80 kB │ gzip:     2.07 kB
+  [Vite 构建] dist-electron/renderer/chunks/browserMock-DxpH7KxA.js                                           4.82 kB │ gzip:     1.18 kB
+  [Vite 构建] dist-electron/renderer/chunks/useForm-CSrzKNCr.js                                               4.82 kB │ gzip:     2.17 kB
+  [Vite 构建] dist-electron/renderer/chunks/useSideConversationChat-COxHcALi.js                               4.97 kB │ gzip:     1.91 kB
+  [Vite 构建] dist-electron/renderer/chunks/zh_CN-9gI8v16Q.js                                                 5.11 kB │ gzip:     2.25 kB
+  [Vite 构建] dist-electron/renderer/chunks/images-V0rakcyO.js                                                5.17 kB │ gzip:     1.92 kB
+  [Vite 构建] dist-electron/renderer/chunks/CaretRightOutlined-BwiLk52c.js                                    5.37 kB │ gzip:     2.60 kB
+  [Vite 构建] dist-electron/renderer/chunks/usePluginInstallJob-BgZ1QMDp.js                                   5.58 kB │ gzip:     1.87 kB
+  [Vite 构建] dist-electron/renderer/chunks/TaskDetail-B6kDqZyb.js                                            5.61 kB │ gzip:     2.08 kB
+  [Vite 构建] dist-electron/renderer/chunks/MarketPluginsTab-DtE-3PyS.js                                      5.65 kB │ gzip:     2.15 kB
+  [Vite 构建] dist-electron/renderer/chunks/SearchSettingsPanel-CGDMa0Fu.js                                   5.94 kB │ gzip:     2.71 kB
+  [Vite 构建] dist-electron/renderer/chunks/es-BAsnF6h7.js                                                    6.06 kB │ gzip:     2.06 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsSearchPanel-DPrqSp1k.js                                   6.17 kB │ gzip:     1.46 kB
+  [Vite 构建] dist-electron/renderer/chunks/ManageDock-gpFE46bF.js                                            6.21 kB │ gzip:     2.64 kB
+  [Vite 构建] dist-electron/renderer/chunks/channel-DAlfwdUn.js                                               6.33 kB │ gzip:     2.73 kB
+  [Vite 构建] dist-electron/renderer/chunks/voiceSttSettings-CrJRMaMD.js                                      6.41 kB │ gzip:     2.39 kB
+  [Vite 构建] dist-electron/renderer/chunks/generalPetSection.styles-DXeSJlxC.js                              6.46 kB │ gzip:     1.25 kB
+  [Vite 构建] dist-electron/renderer/chunks/checkbox-6tIOjWGC.js                                              6.62 kB │ gzip:     2.80 kB
+  [Vite 构建] dist-electron/renderer/chunks/codeCliTools-dp7EIeu2.js                                          6.65 kB │ gzip:     2.09 kB
+  [Vite 构建] dist-electron/renderer/chunks/variableResolver-Di0Admgy.js                                      6.84 kB │ gzip:     2.15 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsDebugAdaptersPanel-CTjXOkjm.js                            6.89 kB │ gzip:     2.09 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsAutoUpdatePanel-D0dFZsPo.js                               7.01 kB │ gzip:     1.76 kB
+  [Vite 构建] dist-electron/renderer/chunks/dayjs.min-QUnUIOl1.js                                             7.18 kB │ gzip:     3.09 kB
+  [Vite 构建] dist-electron/renderer/chunks/react-C21x__mS.js                                                 7.53 kB │ gzip:     2.88 kB
+  [Vite 构建] dist-electron/renderer/chunks/es-CXJag50W.js                                                    7.56 kB │ gzip:     2.87 kB
+  [Vite 构建] dist-electron/renderer/chunks/spin-CZbCXCDY.js                                                  7.63 kB │ gzip:     3.17 kB
+  [Vite 构建] dist-electron/renderer/chunks/switch-DjtSCKfm.js                                                7.78 kB │ gzip:     2.71 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsSessionTransferPanel-CvyxdWCw.js                          7.88 kB │ gzip:     1.85 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsIndexingPanel-BzFaECfY.js                                 7.93 kB │ gzip:     1.56 kB
+  [Vite 构建] dist-electron/renderer/chunks/EyeOutlined-JlfGM33-.js                                           8.06 kB │ gzip:     3.56 kB
+  [Vite 构建] dist-electron/renderer/chunks/ToolsSettingsPanel-C9_Yq_BL.js                                    8.09 kB │ gzip:     3.38 kB
+  [Vite 构建] dist-electron/renderer/chunks/MarketFeaturedSection-BleRJCIi.js                                 8.46 kB │ gzip:     3.19 kB
+  [Vite 构建] dist-electron/renderer/chunks/es-CoswxGco.js                                                    8.60 kB │ gzip:     2.91 kB
+  [Vite 构建] dist-electron/renderer/chunks/tag-IbHrcSFl.js                                                   8.78 kB │ gzip:     3.46 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsPromptPanelContainer-DqLr4kwp.js                          9.32 kB │ gzip:     2.69 kB
+  [Vite 构建] dist-electron/renderer/index.js                                                                 9.35 kB │ gzip:     3.93 kB
+  [Vite 构建] dist-electron/renderer/chunks/MarketMcpTab-BBjPyFqU.js                                          9.41 kB │ gzip:     3.49 kB
+  [Vite 构建] dist-electron/renderer/chunks/skeleton-DUGi6Xt4.js                                              9.54 kB │ gzip:     3.23 kB
+  [Vite 构建] dist-electron/renderer/chunks/segmented-DqjJKhag.js                                             9.55 kB │ gzip:     3.72 kB
+  [Vite 构建] dist-electron/renderer/chunks/editorThemeData-Dq-1ugYr.js                                       9.77 kB │ gzip:     2.39 kB
+  [Vite 构建] dist-electron/renderer/chunks/MarketSkillsTab-Bq3MvKjs.js                                       9.90 kB │ gzip:     3.55 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsDiagnosticsPanel-CbYCcMZp.js                             10.57 kB │ gzip:     2.75 kB
+  [Vite 构建] dist-electron/renderer/chunks/ScmMergeEditor-D0JPyydV.js                                       10.62 kB │ gzip:     3.49 kB
+  [Vite 构建] dist-electron/renderer/chunks/host-api-DrdVZt0i.js                                             10.63 kB │ gzip:     3.97 kB
+  [Vite 构建] dist-electron/renderer/chunks/AgentResultCard-hs6OBayy.js                                      10.88 kB │ gzip:     4.22 kB
+  [Vite 构建] dist-electron/renderer/chunks/radioButton-CmX_05o3.js                                          11.21 kB │ gzip:     3.83 kB
+  [Vite 构建] dist-electron/renderer/chunks/main2-CWVd-Hyp.js                                                11.29 kB │ gzip:     4.23 kB
+  [Vite 构建] dist-electron/renderer/chunks/TotpVerifyGate-CdP014Hb.js                                       11.40 kB │ gzip:     4.09 kB
+  [Vite 构建] dist-electron/renderer/chunks/badge-BN04pW-_.js                                                11.43 kB │ gzip:     4.17 kB
+  [Vite 构建] dist-electron/renderer/chunks/unifiedDiffLines-DVmU0uhx.js                                     11.51 kB │ gzip:     3.73 kB
+  [Vite 构建] dist-electron/renderer/chunks/color-0zX3k3dG.js                                                11.62 kB │ gzip:     4.36 kB
+  [Vite 构建] dist-electron/renderer/chunks/LoadingOutlined-AuY87Z_b.js                                      11.70 kB │ gzip:     4.60 kB
+  [Vite 构建] dist-electron/renderer/chunks/SchedulerSettingsPanel-BocP5uHo.js                               12.18 kB │ gzip:     3.71 kB
+  [Vite 构建] dist-electron/renderer/chunks/dropdown-CIWULbri.js                                             12.26 kB │ gzip:     4.01 kB
+  [Vite 构建] dist-electron/renderer/chunks/recorderFull-CD85VPzq.js                                         12.35 kB │ gzip:     4.23 kB
+  [Vite 构建] dist-electron/renderer/chunks/TaskPanel-D7f51u8z.js                                            12.91 kB │ gzip:     5.16 kB
+  [Vite 构建] dist-electron/renderer/chunks/decimal-CxKJSYWd.js                                              12.99 kB │ gzip:     5.64 kB
+  [Vite 构建] dist-electron/renderer/chunks/MarketPanel-DpXfvCPX.js                                          13.59 kB │ gzip:     5.21 kB
+  [Vite 构建] dist-electron/renderer/chunks/EcosystemPanel-Dd6SJBRb.js                                       14.38 kB │ gzip:     4.45 kB
+  [Vite 构建] dist-electron/renderer/chunks/useRequest-D1uRU-cL.js                                           14.86 kB │ gzip:     5.58 kB
+  [Vite 构建] dist-electron/renderer/chunks/drawer-2usWhy1f.js                                               15.01 kB │ gzip:     5.86 kB
+  [Vite 构建] dist-electron/renderer/chunks/terminalSettings-C9EpDWvt.js                                     15.28 kB │ gzip:     4.81 kB
+  [Vite 构建] dist-electron/renderer/chunks/tooltip-DqbEy4SX.js                                              15.35 kB │ gzip:     5.67 kB
+  [Vite 构建] dist-electron/renderer/chunks/AntdIcon-DDEFB7Z6.js                                             15.56 kB │ gzip:     6.51 kB
+  [Vite 构建] dist-electron/renderer/chunks/consts-CKd-NSZ5.js                                               15.69 kB │ gzip:     4.48 kB
+  [Vite 构建] dist-electron/renderer/chunks/ModelPricingContent-C-pjN9B6.js                                  16.22 kB │ gzip:     4.30 kB
+  [Vite 构建] dist-electron/renderer/chunks/useZIndex-bwU3nvs6.js                                            16.27 kB │ gzip:     6.92 kB
+  [Vite 构建] dist-electron/renderer/chunks/style-whRarjTb.js                                                16.58 kB │ gzip:     4.03 kB
+  [Vite 构建] dist-electron/renderer/chunks/Color-kEFJrTd-.js                                                16.96 kB │ gzip:     2.61 kB
+  [Vite 构建] dist-electron/renderer/chunks/progress-Bcu3AKBX.js                                             17.36 kB │ gzip:     6.48 kB
+  [Vite 构建] dist-electron/renderer/chunks/EcosystemSkillsTab-eIApGavM.js                                   17.70 kB │ gzip:     4.70 kB
+  [Vite 构建] dist-electron/renderer/chunks/FileDropCard-D3oLgrJG.js                                         17.92 kB │ gzip:     6.62 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsTeamPanel-qIhz-Mp0.js                                    18.09 kB │ gzip:     4.35 kB
+  [Vite 构建] dist-electron/renderer/chunks/charCode-zNphraFk.js                                             18.20 kB │ gzip:     4.86 kB
+  [Vite 构建] dist-electron/renderer/chunks/CostDashboardPanel-BH-qifIf.js                                   18.24 kB │ gzip:     4.68 kB
+  [Vite 构建] dist-electron/renderer/chunks/uri-D3lRiERX.js                                                  18.71 kB │ gzip:     6.64 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsAppearancePanel-rgDjs2GG.js                              19.55 kB │ gzip:     4.80 kB
+  [Vite 构建] dist-electron/renderer/chunks/EnhancedDock-BX0Wh5lO.js                                         20.23 kB │ gzip:     6.33 kB
+  [Vite 构建] dist-electron/renderer/chunks/typography-C4B1hhnK.js                                           20.76 kB │ gzip:     8.21 kB
+  [Vite 构建] dist-electron/renderer/chunks/date-picker-CTFrB4b5.js                                          21.01 kB │ gzip:     6.81 kB
+  [Vite 构建] dist-electron/renderer/chunks/ManageMenuBar-B5hTOchu.js                                        21.43 kB │ gzip:     6.02 kB
+  [Vite 构建] dist-electron/renderer/chunks/input-number-BmPBGbVv.js                                         21.88 kB │ gzip:     8.03 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsBrowserPanel-CcTzlXmt.js                                 22.07 kB │ gzip:     3.92 kB
+  [Vite 构建] dist-electron/renderer/chunks/EllipsisOutlined-1AVqVdgG.js                                     22.16 kB │ gzip:     8.33 kB
+  [Vite 构建] dist-electron/renderer/chunks/form-BAIOtQJJ.js                                                 22.24 kB │ gzip:     8.70 kB
+  [Vite 构建] dist-electron/renderer/chunks/esm-Be6kSWww.js                                                  23.33 kB │ gzip:     7.06 kB
+  [Vite 构建] dist-electron/renderer/chunks/LocalModelGatewayContent-DTw5QHUY.js                             23.66 kB │ gzip:     5.83 kB
+  [Vite 构建] dist-electron/renderer/chunks/pagination-BU9naVCB.js                                           24.18 kB │ gzip:     7.33 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsAgentPanel-DWR4Uw3d.js                                   24.53 kB │ gzip:     5.83 kB
+  [Vite 构建] dist-electron/renderer/chunks/Button-DUmbhFx2.js                                               24.66 kB │ gzip:     7.99 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsLanguageServersPanel-Dpjlow1p.js                         25.59 kB │ gzip:     6.80 kB
+  [Vite 构建] dist-electron/renderer/chunks/slider-DrsTkhBx.js                                               25.71 kB │ gzip:     9.52 kB
+  [Vite 构建] dist-electron/renderer/chunks/GeneralSettingsPanel-Cknvw5fH.js                                 25.76 kB │ gzip:     5.77 kB
+  [Vite 构建] dist-electron/renderer/chunks/appearanceSettings-BpxZwx8_.js                                   26.04 kB │ gzip:     6.64 kB
+  [Vite 构建] dist-electron/renderer/chunks/dist-Dnqw-us4.js                                                 26.06 kB │ gzip:     9.38 kB
+  [Vite 构建] dist-electron/renderer/chunks/contextkey-DRTQXs0H.js                                           26.59 kB │ gzip:     6.45 kB
+  [Vite 构建] dist-electron/renderer/chunks/PetSettingsPanel-D3diLGkH.js                                     26.94 kB │ gzip:     5.91 kB
+  [Vite 构建] dist-electron/renderer/chunks/message-DJfWovI9.js                                              27.09 kB │ gzip:     9.97 kB
+  [Vite 构建] dist-electron/renderer/chunks/modal-BEQ3M_FW.js                                                27.25 kB │ gzip:     9.50 kB
+  [Vite 构建] dist-electron/renderer/chunks/styled-components.browser.esm-Bu2kS_im.js                        28.60 kB │ gzip:    11.56 kB
+  [Vite 构建] dist-electron/renderer/chunks/chat-Cmv0olud.js                                                 28.89 kB │ gzip:     9.39 kB
+  [Vite 构建] dist-electron/renderer/chunks/dlna-CjUGDPzG.js                                                 29.27 kB │ gzip:     8.98 kB
+  [Vite 构建] dist-electron/renderer/chunks/input-B-J0wHAO.js                                                29.57 kB │ gzip:    11.15 kB
+  [Vite 构建] dist-electron/renderer/chunks/menu-BSFAuQNw.js                                                 30.28 kB │ gzip:     9.31 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsPluginsPanel-WoOokgVu.js                                 30.39 kB │ gzip:     6.28 kB
+  [Vite 构建] dist-electron/renderer/chunks/PersonaSettingsPanel-DIunaGcI.js                                 31.86 kB │ gzip:     6.88 kB
+  [Vite 构建] dist-electron/renderer/chunks/AgentsSettingsPanel-BItq8_1i.js                                  33.01 kB │ gzip:    10.43 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsUsageStatsPanel-F_UP-8Ig.js                              33.10 kB │ gzip:     8.01 kB
+  [Vite 构建] dist-electron/renderer/chunks/upload-CalVxl7D.js                                               33.25 kB │ gzip:    11.83 kB
+  [Vite 构建] dist-electron/renderer/chunks/image-DDcPIM0d.js                                                33.40 kB │ gzip:    12.12 kB
+  [Vite 构建] dist-electron/renderer/chunks/BuiltinToolsPanel-DkfMjq13.js                                    33.49 kB │ gzip:    10.13 kB
+  [Vite 构建] dist-electron/renderer/chunks/FileeSettingsPanel-Dz-9m9wB.js                                   33.76 kB │ gzip:     8.12 kB
+  [Vite 构建] dist-electron/renderer/chunks/lodash-DzDhCpAw.js                                               33.95 kB │ gzip:    11.39 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsMcpPanel-BNAsdQfE.js                                     34.76 kB │ gzip:     8.34 kB
+  [Vite 构建] dist-electron/renderer/chunks/LocalModelsPanel-xYEMW92R.js                                     36.04 kB │ gzip:    11.32 kB
+  [Vite 构建] dist-electron/renderer/chunks/extWorkbenchDockRuntime-CP9QhBM3.js                              36.22 kB │ gzip:    11.60 kB
+  [Vite 构建] dist-electron/renderer/chunks/DesktopOutlined-D6TcKSvK.js                                      36.51 kB │ gzip:    11.80 kB
+  [Vite 构建] dist-electron/renderer/chunks/GptSovitsConfigSection-CAaHqIsz.js                               38.55 kB │ gzip:     8.74 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsPage-BUq5A6IZ.js                                         38.64 kB │ gzip:     9.28 kB
+  [Vite 构建] dist-electron/renderer/chunks/LoadingOutlined-D8RDqm52.js                                      39.03 kB │ gzip:    14.67 kB
+  [Vite 构建] dist-electron/renderer/chunks/EditorPane-CNSiwaur.js                                           39.91 kB │ gzip:    13.31 kB
+  [Vite 构建] dist-electron/renderer/chunks/providerIcons-DK7W24UF.js                                        40.60 kB │ gzip:    11.91 kB
+  [Vite 构建] dist-electron/renderer/dlnaRemote.js                                                           40.80 kB │ gzip:    11.54 kB
+  [Vite 构建] dist-electron/renderer/chunks/dist-BAu7k6VB.js                                                 40.96 kB │ gzip:    12.11 kB
+  [Vite 构建] dist-electron/renderer/fileBrowser.js                                                          42.18 kB │ gzip:    14.59 kB
+  [Vite 构建] dist-electron/renderer/chunks/utils-oKP0yiTc.js                                                43.53 kB │ gzip:    10.18 kB
+  [Vite 构建] dist-electron/renderer/chunks/qr-scanner-worker.min-CJaXo3yu.js                                43.95 kB │ gzip:    10.37 kB
+  [Vite 构建] dist-electron/renderer/chunks/ContextIsolator-Bo69h8Kg.js                                      46.67 kB │ gzip:    15.05 kB
+  [Vite 构建] dist-electron/renderer/chunks/KKOrb-B9lMiYvL.js                                                49.89 kB │ gzip:    11.28 kB
+  [Vite 构建] dist-electron/renderer/chunks/dist-BCIOVXFu.js                                                 53.00 kB │ gzip:    17.81 kB
+  [Vite 构建] dist-electron/renderer/chunks/KnowledgeSettingsPanel-N2x_CArd.js                               54.41 kB │ gzip:    15.31 kB
+  [Vite 构建] dist-electron/renderer/chunks/esm-CDnpSv-o.js                                                  55.96 kB │ gzip:    19.60 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsExternalCallsPanel-DsB0uMQ3.js                           56.93 kB │ gzip:    12.43 kB
+  [Vite 构建] dist-electron/renderer/chunks/router-Bsteetuc.js                                               58.85 kB │ gzip:    12.84 kB
+  [Vite 构建] dist-electron/renderer/chunks/main-Db95Pfi8.js                                                 60.70 kB │ gzip:    17.19 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsPhase7Panel-CeYIR1E9.js                                  64.76 kB │ gzip:    14.46 kB
+  [Vite 构建] dist-electron/renderer/chunks/screenshots-Ch8CyUF8.js                                          66.65 kB │ gzip:    19.73 kB
+  [Vite 构建] dist-electron/renderer/chunks/select-JPwHKNF8.js                                               68.18 kB │ gzip:    24.07 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsBotsPanel-BDl_RnyH.js                                    68.54 kB │ gzip:    13.08 kB
+  [Vite 构建] dist-electron/renderer/chunks/AudioVisualization-W6h3oLgx.js                                   73.23 kB │ gzip:    22.43 kB
+  [Vite 构建] dist-electron/renderer/chunks/ModelsSettingsPanel-D-BG_2FM.js                                  73.63 kB │ gzip:    18.31 kB
+  [Vite 构建] dist-electron/renderer/chunks/token-70e1460t.js                                                83.19 kB │ gzip:    27.41 kB
+  [Vite 构建] dist-electron/renderer/chunks/es-Cp9LA9Ge.js                                                   85.69 kB │ gzip:    29.54 kB
+  [Vite 构建] dist-electron/renderer/chunks/EditorMainPanel-DEnHPu8m.js                                      89.49 kB │ gzip:    25.93 kB
+  [Vite 构建] dist-electron/renderer/chunks/MenuBar-D5YtTvoF.js                                              90.25 kB │ gzip:    20.44 kB
+  [Vite 构建] dist-electron/renderer/ide.js                                                                  91.53 kB │ gzip:    34.09 kB
+  [Vite 构建] dist-electron/renderer/chunks/project-CigndsTn.js                                              92.33 kB │ gzip:    30.67 kB
+  [Vite 构建] dist-electron/renderer/harness.js                                                              95.13 kB │ gzip:    28.26 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsAgentBehaviorPanel-BSkN4rmE.js                          105.16 kB │ gzip:    18.01 kB
+  [Vite 构建] dist-electron/renderer/chunks/strings-C_SU6SOD.js                                             110.04 kB │ gzip:    37.06 kB
+  [Vite 构建] dist-electron/renderer/chunks/index.min-Bv3uhpLD.js                                           116.38 kB │ gzip:    24.77 kB
+  [Vite 构建] dist-electron/renderer/chunks/esm-BPF88uxc.js                                                 119.86 kB │ gzip:    33.76 kB
+  [Vite 构建] dist-electron/renderer/chunks/monaco-vscode-configuration-service-override-BHg23gci.js        124.39 kB │ gzip:    29.92 kB
+  [Vite 构建] dist-electron/renderer/manage.js                                                              125.53 kB │ gzip:    37.10 kB
+  [Vite 构建] dist-electron/renderer/chunks/Icon-Bp2X3Qgn.js                                                129.44 kB │ gzip:    42.92 kB
+  [Vite 构建] dist-electron/renderer/chunks/ChatMarkdown-BUc36w7S.js                                        131.09 kB │ gzip:    39.58 kB
+  [Vite 构建] dist-electron/renderer/chunks/reducers-CurZ4V6r.js                                            133.97 kB │ gzip:    36.34 kB
+  [Vite 构建] dist-electron/renderer/chunks/SwapOutlined-CgnGKo97.js                                        148.72 kB │ gzip:    47.83 kB
+  [Vite 构建] dist-electron/renderer/chunks/SettingsCodeCliPanel-DaOSFaI0.js                                152.65 kB │ gzip:    40.76 kB
+  [Vite 构建] dist-electron/renderer/chunks/flv-DlSLW0ZK.js                                                 154.58 kB │ gzip:    37.00 kB
+  [Vite 构建] dist-electron/renderer/chunks/useDomColorScheme-BXguSzgo.js                                   159.39 kB │ gzip:    47.33 kB
+  [Vite 构建] dist-electron/renderer/chunks/kkDesktop-DUAmja9Q.js                                           173.87 kB │ gzip:    56.98 kB
+  [Vite 构建] dist-electron/renderer/chunks/ArtifactPanel-DXK5JPf9.js                                       214.15 kB │ gzip:    61.05 kB
+  [Vite 构建] dist-electron/renderer/chunks/TurnActionsBar-CixacL2K.js                                      261.44 kB │ gzip:    74.43 kB
+  [Vite 构建] dist-electron/renderer/chunks/useMergeSemantic-B7EfCmkK.js                                    274.34 kB │ gzip:    92.45 kB
+  [Vite 构建] dist-electron/renderer/chunks/iconv-lite-umd-DprZx6An.js                                      296.93 kB │ gzip:   179.84 kB
+  [Vite 构建] dist-electron/renderer/chunks/exec-approval-CdBjXlwE.js                                       319.17 kB │ gzip:   106.78 kB
+  [Vite 构建] dist-electron/renderer/chunks/charts-DWDjtJly.js                                              328.03 kB │ gzip:    81.05 kB
+  [Vite 构建] dist-electron/renderer/chunks/jschardet-DcIMJyXl.js                                           333.37 kB │ gzip:   120.07 kB
+  [Vite 构建] dist-electron/renderer/chunks/messages.en-CoIbfEAw.js                                         422.86 kB │ gzip:   107.91 kB
+  [Vite 构建] dist-electron/renderer/chunks/i18n-DPXjLvin.js                                                423.18 kB │ gzip:   122.11 kB
+  [Vite 构建] dist-electron/renderer/chunks/hls-C8MaXXK3.js                                                 509.45 kB │ gzip:   157.45 kB
+  [Vite 构建] dist-electron/renderer/chunks/extHostRuntime-CkxjHCp-.js                                      541.67 kB │ gzip:   132.70 kB
+  [Vite 构建] dist-electron/renderer/chunks/xterm-CkFsAJj8.js                                               583.63 kB │ gzip:   156.70 kB
+  [Vite 构建] dist-electron/renderer/chunks/audioPlayer-Bb2LST8i.js                                         642.56 kB │ gzip:   160.71 kB
+  [Vite 构建] dist-electron/renderer/chunks/extension.api-1e0y03yR.js                                       708.69 kB │ gzip:   180.09 kB
+  [Vite 构建] dist-electron/renderer/chunks/markdown-CmY8votU.js                                            900.16 kB │ gzip:   287.44 kB
+  [Vite 构建] dist-electron/renderer/chunks/useStreamingChat-KbWBPcMS.js                                    954.75 kB │ gzip:   256.51 kB
+  [Vite 构建] dist-electron/renderer/chunks/PptxViewJS.es-t-ilezkc.js                                       996.24 kB │ gzip:   289.15 kB
+  [Vite 构建] dist-electron/renderer/chunks/App-D0_m2h6_.js                                               1,058.44 kB │ gzip:   273.13 kB
+  [Vite 构建] dist-electron/renderer/chunks/monaco-vscode-language-pack-zh-hans-rBWBQBGX.js               1,119.82 kB │ gzip:   314.09 kB
+  [Vite 构建] dist-electron/renderer/chunks/userThemeConfig-DZsU46Uo.js                                   1,439.40 kB │ gzip:   460.20 kB
+  [Vite 构建] dist-electron/renderer/chunks/monaco-pgJkOziB.js                                            3,059.40 kB │ gzip:   789.23 kB
+  [Vite 构建] dist-electron/renderer/chunks/App-BxkgbKXW.js                                               6,525.98 kB │ gzip: 1,913.41 kB
+  [Vite 构建] dist-electron/renderer/chunks/editor.api-USFmrlAS.js                                        6,782.61 kB │ gzip: 1,728.44 kB
+  [Vite 构建] dist-electron/renderer/chunks/shiki-DOoyz_fC.js                                            19,475.11 kB │ gzip: 3,344.86 kB
+  [Vite 构建] [plugin builtin:vite-reporter] 
+  [Vite 构建] (!) Some chunks are larger than 500 kB after minification. Consider:
+  [Vite 构建] - Using dynamic import() to code-split the application
+  [Vite 构建] - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+  [Vite 构建] - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+  [Vite 构建] [EVAL] Use of direct `eval` function is strongly discouraged as it poses security risks and may cause issues with minification.
+  [Vite 构建]      ╭─[ node_modules/.pnpm/store@2.0.12/node_modules/store/plugins/lib/json2.js:493:21 ]
+  [Vite 构建]      │
+  [Vite 构建]  493 │                 j = eval("(" + text + ")");
+  [Vite 构建]      │                     ──┬─  
+  [Vite 构建]      │                       ╰─── Use of direct `eval` here.
+  [Vite 构建]      │ 
+  [Vite 构建]      │ Help: Consider using indirect eval. For more information, check the documentation: https://rolldown.rs/guide/troubleshooting#avoiding-direct-eval
+  [Vite 构建] ─────╯
+  [Vite 构建] 
+  [Vite 构建] [32m✓ built in 1m 10s[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 5161 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/main/chunks/edgeIpcBridge-xEZFN6Wn.cjs                          1.30 kB │ gzip:   0.60 kB
+  [Vite 构建] dist-electron/main/chunks/extensionReload-CFBlXxKM.cjs                        1.40 kB │ gzip:   0.64 kB
+  [Vite 构建] dist-electron/main/chunks/browserRelay-DK8sL29A.cjs                           1.40 kB │ gzip:   0.66 kB
+  [Vite 构建] dist-electron/main/chunks/programData-DUfgefd7.cjs                            1.41 kB │ gzip:   0.69 kB
+  [Vite 构建] dist-electron/main/chunks/control-DLYyDZjW.cjs                                1.45 kB │ gzip:   0.68 kB
+  [Vite 构建] dist-electron/main/chunks/downloadProxyFetch-Bahqt_HD.cjs                     1.46 kB │ gzip:   0.72 kB
+  [Vite 构建] dist-electron/main/main.js                                                    1.46 kB │ gzip:   0.72 kB
+  [Vite 构建] dist-electron/main/chunks/terminalSessionScopeCore-DZN86Zj0.cjs               1.47 kB │ gzip:   0.67 kB
+  [Vite 构建] dist-electron/main/chunks/gptsovitsAutoStart-Cx0zltwk.cjs                     1.48 kB │ gzip:   0.75 kB
+  [Vite 构建] dist-electron/main/chunks/doctorToolCore-CRJx1rcg.cjs                         1.49 kB │ gzip:   0.83 kB
+  [Vite 构建] dist-electron/main/chunks/mainWindow-RLZE3ODH.cjs                             1.50 kB │ gzip:   0.71 kB
+  [Vite 构建] dist-electron/main/chunks/engineHost-D2MRkbmM.cjs                             1.51 kB │ gzip:   0.74 kB
+  [Vite 构建] dist-electron/main/chunks/knowledgeProgressBroadcast-Cn7Yplvg.cjs             1.52 kB │ gzip:   0.75 kB
+  [Vite 构建] dist-electron/main/chunks/modelProviders-FoQFviYG.cjs                         1.53 kB │ gzip:   0.71 kB
+  [Vite 构建] dist-electron/main/chunks/gatewayRpc-DfMTJR4D.cjs                             1.56 kB │ gzip:   0.72 kB
+  [Vite 构建] dist-electron/main/chunks/yunaQuitState-BOAhhZTQ.cjs                          1.56 kB │ gzip:   0.68 kB
+  [Vite 构建] dist-electron/main/chunks/personaSection-Cidmj1jM.cjs                         1.57 kB │ gzip:   0.77 kB
+  [Vite 构建] dist-electron/main/chunks/pcmStreamIpc-BnrpOujp.cjs                           1.58 kB │ gzip:   0.76 kB
+  [Vite 构建] dist-electron/main/chunks/taskStatus-B6wMVf37.cjs                             1.59 kB │ gzip:   0.76 kB
+  [Vite 构建] dist-electron/main/chunks/OcrInferenceService-C7n1iZWR.cjs                    1.61 kB │ gzip:   0.77 kB
+  [Vite 构建] dist-electron/main/chunks/AgentService-Bsuv4Ktm.cjs                           1.62 kB │ gzip:   0.76 kB
+  [Vite 构建] dist-electron/main/chunks/ffmpegRuntimeApply-DzfTdafR.cjs                     1.64 kB │ gzip:   0.75 kB
+  [Vite 构建] dist-electron/main/chunks/tracePreference-BjmkO8eb.cjs                        1.66 kB │ gzip:   0.74 kB
+  [Vite 构建] dist-electron/main/chunks/SkillMetadataParser-DwcpFN50.cjs                    1.69 kB │ gzip:   0.83 kB
+  [Vite 构建] dist-electron/main/chunks/soulMdBuilder-B5YecI3L.cjs                          1.70 kB │ gzip:   0.97 kB
+  [Vite 构建] dist-electron/main/chunks/credentialRotationReset-CC7YXAUh.cjs                1.72 kB │ gzip:   0.88 kB
+  [Vite 构建] dist-electron/main/chunks/headlessTurnPolicy-Cc67WpAv.cjs                     1.73 kB │ gzip:   0.72 kB
+  [Vite 构建] dist-electron/main/chunks/ideYunaSettingsStore-ClwpxsIZ.cjs                   1.76 kB │ gzip:   0.82 kB
+  [Vite 构建] dist-electron/main/chunks/processEnvContract-Bs0zNsy0.cjs                     1.76 kB │ gzip:   0.74 kB
+  [Vite 构建] dist-electron/main/chunks/FileProcessorRegistry-CSrRrWSZ.cjs                  1.77 kB │ gzip:   0.78 kB
+  [Vite 构建] dist-electron/main/chunks/ncmDecode-C0l9mAFk.cjs                              1.80 kB │ gzip:   0.87 kB
+  [Vite 构建] dist-electron/main/chunks/ffmpeg-BVEwca79.cjs                                 1.80 kB │ gzip:   0.80 kB
+  [Vite 构建] dist-electron/main/chunks/headlessThread-1YTp2JB4.cjs                         1.80 kB │ gzip:   0.85 kB
+  [Vite 构建] dist-electron/main/chunks/videoInfo-CHIa5l9L.cjs                              1.85 kB │ gzip:   0.80 kB
+  [Vite 构建] dist-electron/main/chunks/languageSupportBootstrap-Bxh32OSY.cjs               1.89 kB │ gzip:   1.03 kB
+  [Vite 构建] dist-electron/main/chunks/mcpStatusEvents-B-NGdWel.cjs                        1.90 kB │ gzip:   0.92 kB
+  [Vite 构建] dist-electron/main/chunks/sha256-C5hXX_zu.cjs                                 1.93 kB │ gzip:   0.92 kB
+  [Vite 构建] dist-electron/main/chunks/regionUtils-C0dn3iyj.cjs                            1.95 kB │ gzip:   0.86 kB
+  [Vite 构建] dist-electron/main/chunks/imageFormat-CUv0kY85.cjs                            1.97 kB │ gzip:   0.92 kB
+  [Vite 构建] dist-electron/main/chunks/EmbeddingInferenceService-BjVeH0zw.cjs              2.00 kB │ gzip:   0.87 kB
+  [Vite 构建] dist-electron/main/chunks/AgentChannelService-CirG5g83.cjs                    2.03 kB │ gzip:   0.80 kB
+  [Vite 构建] dist-electron/main/chunks/apiGateway-CGQUk5iJ.cjs                             2.04 kB │ gzip:   0.83 kB
+  [Vite 构建] dist-electron/main/chunks/localEmbeddingRegistration-BRa5Gu_I.cjs             2.05 kB │ gzip:   0.96 kB
+  [Vite 构建] dist-electron/main/chunks/queryWallpaperList-Bpqrqln5.cjs                     2.08 kB │ gzip:   1.00 kB
+  [Vite 构建] dist-electron/main/chunks/advisorContextLoader-BLei7a3p.cjs                   2.08 kB │ gzip:   0.99 kB
+  [Vite 构建] dist-electron/main/chunks/openclaw-workspace-zlQDObtg.cjs                     2.09 kB │ gzip:   1.00 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceFolders-BKTgBVJT.cjs                       2.13 kB │ gzip:   0.91 kB
+  [Vite 构建] dist-electron/main/chunks/downloadProxyStore-BX69waz2.cjs                     2.14 kB │ gzip:   0.95 kB
+  [Vite 构建] dist-electron/main/chunks/rolldown-runtime-XjjNpDCM.cjs                       2.14 kB │ gzip:   0.94 kB
+  [Vite 构建] dist-electron/main/chunks/cliEndpoint-C7hHoeLV.cjs                            2.17 kB │ gzip:   1.00 kB
+  [Vite 构建] dist-electron/main/chunks/ocrImageToText-B2P1KLss.cjs                         2.17 kB │ gzip:   1.00 kB
+  [Vite 构建] dist-electron/main/chunks/channelRestoreCore-DTug8ls2.cjs                     2.19 kB │ gzip:   1.03 kB
+  [Vite 构建] dist-electron/main/chunks/agentService-CtVkQuGx.cjs                           2.19 kB │ gzip:   0.93 kB
+  [Vite 构建] dist-electron/main/chunks/gitignoreCascadeCore-C4Ku__1z.cjs                   2.19 kB │ gzip:   1.02 kB
+  [Vite 构建] dist-electron/main/chunks/ocrModelPaths-CFN9AFEl.cjs                          2.20 kB │ gzip:   0.91 kB
+  [Vite 构建] dist-electron/main/chunks/deepseekBridge-CTCWKU7X.cjs                         2.20 kB │ gzip:   1.17 kB
+  [Vite 构建] dist-electron/main/chunks/getWallpaperSettings-DN7CZbfB.cjs                   2.21 kB │ gzip:   1.17 kB
+  [Vite 构建] dist-electron/main/chunks/dapEventPublisher-DKMuuDNQ.cjs                      2.21 kB │ gzip:   1.05 kB
+  [Vite 构建] dist-electron/main/chunks/control-BY2xnHia.cjs                                2.23 kB │ gzip:   1.04 kB
+  [Vite 构建] dist-electron/main/chunks/goalBoot-BzXIT_yv.cjs                               2.26 kB │ gzip:   1.19 kB
+  [Vite 构建] dist-electron/main/chunks/agentBehaviorCore-DNuU1yfj.cjs                      2.29 kB │ gzip:   1.02 kB
+  [Vite 构建] dist-electron/main/chunks/fileProcessor-qKGHLtxc.cjs                          2.30 kB │ gzip:   0.91 kB
+  [Vite 构建] dist-electron/main/chunks/brokerPath-CEWBt7Z0.cjs                             2.31 kB │ gzip:   0.88 kB
+  [Vite 构建] dist-electron/main/chunks/imageFile-Pg522rr-.cjs                              2.33 kB │ gzip:   0.95 kB
+  [Vite 构建] dist-electron/main/chunks/htmlToText-CokmpjYx.cjs                             2.35 kB │ gzip:   1.11 kB
+  [Vite 构建] dist-electron/main/chunks/videoInfoCache-BLtURWg1.cjs                         2.36 kB │ gzip:   1.04 kB
+  [Vite 构建] dist-electron/main/chunks/listModel-B_wyrUAz.cjs                              2.37 kB │ gzip:   1.06 kB
+  [Vite 构建] dist-electron/main/chunks/chineseBridges-BbqxXKBB.cjs                         2.37 kB │ gzip:   1.03 kB
+  [Vite 构建] dist-electron/main/chunks/store-ZDR1Bfsn.cjs                                  2.39 kB │ gzip:   1.06 kB
+  [Vite 构建] dist-electron/main/chunks/lspDiagnosticsPush-C8RsvMoc.cjs                     2.43 kB │ gzip:   1.11 kB
+  [Vite 构建] dist-electron/main/chunks/duckduckgo-aeegRcp0.cjs                             2.43 kB │ gzip:   1.23 kB
+  [Vite 构建] dist-electron/main/chunks/catalogToolDesc-jMQwrnhn.cjs                        2.44 kB │ gzip:   1.02 kB
+  [Vite 构建] dist-electron/main/chunks/botConnectivityCore-Ct3_DBmb.cjs                    2.45 kB │ gzip:   1.28 kB
+  [Vite 构建] dist-electron/main/chunks/asyncBrowser-CWSpInB9.cjs                           2.50 kB │ gzip:   1.12 kB
+  [Vite 构建] dist-electron/main/chunks/basicsModel-BlVpQcBJ.cjs                            2.51 kB │ gzip:   0.99 kB
+  [Vite 构建] dist-electron/main/chunks/binaryResolver-CuPVUqgy.cjs                         2.51 kB │ gzip:   0.83 kB
+  [Vite 构建] dist-electron/main/chunks/roomModel-DNBBRN1U.cjs                              2.52 kB │ gzip:   1.05 kB
+  [Vite 构建] dist-electron/main/chunks/prelaunch-maintenance-cache-B4_I_yWh.cjs            2.53 kB │ gzip:   1.16 kB
+  [Vite 构建] dist-electron/main/chunks/legacyThreadMigration-moIB710s.cjs                  2.56 kB │ gzip:   1.19 kB
+  [Vite 构建] dist-electron/main/chunks/httpHeaderSafety-Domf1SMc.cjs                       2.57 kB │ gzip:   1.14 kB
+  [Vite 构建] dist-electron/main/chunks/seedreamImage-I-x4vb61.cjs                          2.58 kB │ gzip:   1.28 kB
+  [Vite 构建] dist-electron/main/chunks/browserRelayBoot-DDAV95JZ.cjs                       2.60 kB │ gzip:   1.23 kB
+  [Vite 构建] dist-electron/main/chunks/playwrightPageResolver-DDgMC-u4.cjs                 2.61 kB │ gzip:   1.12 kB
+  [Vite 构建] dist-electron/main/chunks/localModelPaths-B8YbawSf.cjs                        2.62 kB │ gzip:   0.99 kB
+  [Vite 构建] dist-electron/main/chunks/switchWallpaper-B3DW7_JH.cjs                        2.62 kB │ gzip:   1.18 kB
+  [Vite 构建] dist-electron/main/chunks/localModelCatalog-9a_8hZ7U.cjs                      2.63 kB │ gzip:   1.03 kB
+  [Vite 构建] dist-electron/main/chunks/personaPrompt-Do-YTK6g.cjs                          2.63 kB │ gzip:   1.28 kB
+  [Vite 构建] dist-electron/main/chunks/openclawAccountCache-CEsf9ykL.cjs                   2.64 kB │ gzip:   1.22 kB
+  [Vite 构建] dist-electron/main/chunks/petFocusThread-fFdMFU-k.cjs                         2.67 kB │ gzip:   1.33 kB
+  [Vite 构建] dist-electron/main/chunks/advisorRosterLoader-BPtvSZp8.cjs                    2.67 kB │ gzip:   1.11 kB
+  [Vite 构建] dist-electron/main/chunks/python-Bhc-Gd53.cjs                                 2.69 kB │ gzip:   1.47 kB
+  [Vite 构建] dist-electron/main/chunks/grab-br5litHr.cjs                                   2.70 kB │ gzip:   1.57 kB
+  [Vite 构建] dist-electron/main/chunks/cleanseSubagentBridge-P64MRxG3.cjs                  2.71 kB │ gzip:   1.50 kB
+  [Vite 构建] dist-electron/main/chunks/chatPauseRpc-DS3PMFwJ.cjs                           2.72 kB │ gzip:   1.34 kB
+  [Vite 构建] dist-electron/main/chunks/control-B7LPLdhd.cjs                                2.74 kB │ gzip:   1.07 kB
+  [Vite 构建] dist-electron/main/chunks/ApiKeyManager-VxWKSIhU.cjs                          2.80 kB │ gzip:   1.21 kB
+  [Vite 构建] dist-electron/main/chunks/extHostNodeProcess-BggGzXfG.cjs                     2.84 kB │ gzip:   1.40 kB
+  [Vite 构建] dist-electron/main/chunks/orchestrationSnapshotModel-CdLvZj1c.cjs             2.86 kB │ gzip:   1.14 kB
+  [Vite 构建] dist-electron/main/chunks/SkillManagerService-sQonjsBR.cjs                    2.87 kB │ gzip:   1.30 kB
+  [Vite 构建] dist-electron/main/chunks/channelTriggerBridge-D0oW2WZm.cjs                   2.87 kB │ gzip:   1.41 kB
+  [Vite 构建] dist-electron/main/chunks/usageStatsPush-WswlmmrC.cjs                         2.88 kB │ gzip:   1.20 kB
+  [Vite 构建] dist-electron/main/chunks/providers-DqbOOpci.cjs                              2.88 kB │ gzip:   0.97 kB
+  [Vite 构建] dist-electron/main/chunks/agentPauseGate-DQlX5iU9.cjs                         2.93 kB │ gzip:   1.30 kB
+  [Vite 构建] dist-electron/main/chunks/localModelSettings-DqcwSskH.cjs                     2.96 kB │ gzip:   1.24 kB
+  [Vite 构建] dist-electron/main/chunks/pcmStreamHub-Dfkr40ci.cjs                           3.00 kB │ gzip:   1.19 kB
+  [Vite 构建] dist-electron/main/chunks/browserRelayUpgradeAssembly-NHkno7PT.cjs            3.02 kB │ gzip:   1.20 kB
+  [Vite 构建] dist-electron/main/chunks/startup-BcS5eAms.cjs                                3.04 kB │ gzip:   1.24 kB
+  [Vite 构建] dist-electron/main/chunks/memberModel-D63DUu9m.cjs                            3.05 kB │ gzip:   1.18 kB
+  [Vite 构建] dist-electron/main/chunks/modelSource-DTVJ1C2P.cjs                            3.08 kB │ gzip:   1.24 kB
+  [Vite 构建] dist-electron/main/chunks/provider-B3Sfcpn1.cjs                               3.08 kB │ gzip:   1.35 kB
+  [Vite 构建] dist-electron/main/chunks/terminalCodeCliProfiles-B9VHTEZ7.cjs                3.10 kB │ gzip:   1.51 kB
+  [Vite 构建] dist-electron/main/chunks/apiSourcesMore-Dhuf99mE.cjs                         3.10 kB │ gzip:   1.20 kB
+  [Vite 构建] dist-electron/main/chunks/bing-CDUe91zW.cjs                                   3.11 kB │ gzip:   1.60 kB
+  [Vite 构建] dist-electron/main/chunks/http-BLVZTrJV.cjs                                   3.14 kB │ gzip:   1.57 kB
+  [Vite 构建] dist-electron/main/chunks/openclaw-proxy-Dgn5jMwf.cjs                         3.16 kB │ gzip:   1.30 kB
+  [Vite 构建] dist-electron/main/chunks/pluginRegistry-BN56yhJn.cjs                         3.17 kB │ gzip:   1.36 kB
+  [Vite 构建] dist-electron/main/chunks/ChannelTaskPump-CqFApdgi.cjs                        3.18 kB │ gzip:   1.51 kB
+  [Vite 构建] dist-electron/main/chunks/toolExec-CjzQiAeE.cjs                               3.19 kB │ gzip:   1.60 kB
+  [Vite 构建] dist-electron/main/chunks/ExternalContentGuard-DKQh-N4c.cjs                   3.20 kB │ gzip:   1.76 kB
+  [Vite 构建] dist-electron/main/chunks/mentionModel-DWHcfgGu.cjs                           3.21 kB │ gzip:   1.28 kB
+  [Vite 构建] dist-electron/main/chunks/agentBehaviorSettingsCore-D3k3Cjmr.cjs              3.25 kB │ gzip:   1.30 kB
+  [Vite 构建] dist-electron/main/chunks/runtimeResolver-DxYaBcGq.cjs                        3.26 kB │ gzip:   1.39 kB
+  [Vite 构建] dist-electron/main/chunks/openclawControl-D6zqtU32.cjs                        3.29 kB │ gzip:   1.21 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceWindowRootRegistry-CDlwpxXd.cjs            3.30 kB │ gzip:   1.18 kB
+  [Vite 构建] dist-electron/main/chunks/channelHeadlessGateCore-DVw1Ii9P.cjs                3.30 kB │ gzip:   1.65 kB
+  [Vite 构建] dist-electron/main/chunks/card-XmjEqu8e.cjs                                   3.35 kB │ gzip:   1.65 kB
+  [Vite 构建] dist-electron/main/chunks/editWallpaperSetting-CglhcsNO.cjs                   3.36 kB │ gzip:   1.60 kB
+  [Vite 构建] dist-electron/main/chunks/text-1y_ccN5V.cjs                                   3.38 kB │ gzip:   1.76 kB
+  [Vite 构建] dist-electron/main/chunks/basics-CDADVqut.cjs                                 3.42 kB │ gzip:   1.44 kB
+  [Vite 构建] dist-electron/main/chunks/parse-DOWCx-1Q.cjs                                  3.44 kB │ gzip:   1.49 kB
+  [Vite 构建] dist-electron/main/chunks/reportCore-DvpLt34e.cjs                             3.46 kB │ gzip:   1.53 kB
+  [Vite 构建] dist-electron/main/chunks/workspacePath-CBdJLxQK.cjs                          3.50 kB │ gzip:   1.31 kB
+  [Vite 构建] dist-electron/main/chunks/apiSourcesExtra-B9BS6zeu.cjs                        3.50 kB │ gzip:   1.66 kB
+  [Vite 构建] dist-electron/main/chunks/KnowledgeIndexReconcileService-BO0cqPDE.cjs         3.52 kB │ gzip:   1.64 kB
+  [Vite 构建] dist-electron/main/chunks/mcpStartupSettings-BSDdf6rn.cjs                     3.52 kB │ gzip:   1.44 kB
+  [Vite 构建] dist-electron/main/chunks/folderAssets-Cn0aJhBB.cjs                           3.52 kB │ gzip:   1.16 kB
+  [Vite 构建] dist-electron/main/chunks/utils-CREI2RIl.cjs                                  3.54 kB │ gzip:   1.35 kB
+  [Vite 构建] dist-electron/main/chunks/proxySettings-BO7wlPh-.cjs                          3.56 kB │ gzip:   1.35 kB
+  [Vite 构建] dist-electron/main/chunks/skillDescriptionCore-Bjg0lzma.cjs                   3.59 kB │ gzip:   1.44 kB
+  [Vite 构建] dist-electron/main/chunks/KnowledgeStartupRecovery-C-m8sKjD.cjs               3.62 kB │ gzip:   1.60 kB
+  [Vite 构建] dist-electron/main/chunks/uv-env-DOBNqWk0.cjs                                 3.65 kB │ gzip:   1.80 kB
+  [Vite 构建] dist-electron/main/chunks/utils-Dtlw4l40.cjs                                  3.69 kB │ gzip:   1.52 kB
+  [Vite 构建] dist-electron/main/chunks/atomicFile-CgrR1r0f.cjs                             3.72 kB │ gzip:   1.46 kB
+  [Vite 构建] dist-electron/main/chunks/taskSourceRegistry-CoZiv9IE.cjs                     3.73 kB │ gzip:   1.49 kB
+  [Vite 构建] dist-electron/main/chunks/nonInteractiveEnvCore-DfwfbdTu.cjs                  3.80 kB │ gzip:   1.72 kB
+  [Vite 构建] dist-electron/main/chunks/seed-FTKXMtKd.cjs                                   3.81 kB │ gzip:   1.42 kB
+  [Vite 构建] dist-electron/main/chunks/companyModel-9HW_NaRr.cjs                           3.84 kB │ gzip:   1.40 kB
+  [Vite 构建] dist-electron/main/chunks/sequentialthinking-IQrK_Tqn.cjs                     3.92 kB │ gzip:   1.81 kB
+  [Vite 构建] dist-electron/main/chunks/configWriter-BKzusnsm.cjs                           3.96 kB │ gzip:   1.65 kB
+  [Vite 构建] dist-electron/main/chunks/jsRenderHost-BsrPw2Wn.cjs                           3.98 kB │ gzip:   1.88 kB
+  [Vite 构建] dist-electron/main/chunks/agentBinding-Cdw3I19-.cjs                           4.09 kB │ gzip:   1.54 kB
+  [Vite 构建] dist-electron/main/chunks/connectionObservabilityCore-BtevnlLx.cjs            4.09 kB │ gzip:   1.69 kB
+  [Vite 构建] dist-electron/main/chunks/openclaw-doctor-DdGO35L5.cjs                        4.12 kB │ gzip:   1.83 kB
+  [Vite 构建] dist-electron/main/chunks/edgeBrowserConfig-VxbzVPpq.cjs                      4.17 kB │ gzip:   1.62 kB
+  [Vite 构建] dist-electron/main/chunks/callback-DUezFVlE.cjs                               4.19 kB │ gzip:   1.82 kB
+  [Vite 构建] dist-electron/main/chunks/storage-DtUMT4bL.cjs                                4.19 kB │ gzip:   1.59 kB
+  [Vite 构建] dist-electron/main/chunks/mention-DS9-9nx4.cjs                                4.20 kB │ gzip:   1.83 kB
+  [Vite 构建] dist-electron/main/chunks/hackernews-D_gJvU1c.cjs                             4.21 kB │ gzip:   1.92 kB
+  [Vite 构建] dist-electron/main/chunks/logger-BbGYJU8y.cjs                                 4.23 kB │ gzip:   1.88 kB
+  [Vite 构建] dist-electron/main/chunks/lspSettings-di8lu616.cjs                            4.23 kB │ gzip:   1.81 kB
+  [Vite 构建] dist-electron/main/chunks/backgroundInit-DISPmq7I.cjs                         4.24 kB │ gzip:   1.55 kB
+  [Vite 构建] dist-electron/main/chunks/apiSources-B3_w9jyc.cjs                             4.25 kB │ gzip:   1.54 kB
+  [Vite 构建] dist-electron/main/chunks/history-BM8V6T3t.cjs                                4.31 kB │ gzip:   1.72 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceWindowRoots-BM3PxgLJ.cjs                   4.33 kB │ gzip:   1.53 kB
+  [Vite 构建] dist-electron/main/chunks/ai-C6VhMEY8.cjs                                     4.33 kB │ gzip:   2.15 kB
+  [Vite 构建] dist-electron/main/chunks/taskModel-By-VlCQg.cjs                              4.41 kB │ gzip:   1.43 kB
+  [Vite 构建] dist-electron/main/chunks/ChannelThreadService-BhSI1bvv.cjs                   4.42 kB │ gzip:   1.75 kB
+  [Vite 构建] dist-electron/main/chunks/roleTemplates-LnVL_buN.cjs                          4.44 kB │ gzip:   1.52 kB
+  [Vite 构建] dist-electron/main/chunks/chatStartupPreheatWiring-CS9u9kt5.cjs               4.46 kB │ gzip:   2.01 kB
+  [Vite 构建] dist-electron/main/chunks/recording-DDbGGdLh.cjs                              4.47 kB │ gzip:   1.60 kB
+  [Vite 构建] dist-electron/main/chunks/freeChain-DCYJNPGe.cjs                              4.47 kB │ gzip:   1.69 kB
+  [Vite 构建] dist-electron/main/chunks/batchAddWallpapers-uqHEN1Qx.cjs                     4.52 kB │ gzip:   2.09 kB
+  [Vite 构建] dist-electron/main/chunks/errors-DH8PGo79.cjs                                 4.55 kB │ gzip:   1.84 kB
+  [Vite 构建] dist-electron/main/chunks/browserCaInstaller-DzELwwX3.cjs                     4.59 kB │ gzip:   1.72 kB
+  [Vite 构建] dist-electron/main/chunks/cliTools-BaFvh2oj.cjs                               4.61 kB │ gzip:   2.16 kB
+  [Vite 构建] dist-electron/main/chunks/ffmpegResolver-BNnG4jMt.cjs                         4.66 kB │ gzip:   1.68 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceSnapshotStore-BKo05SK4.cjs                 4.70 kB │ gzip:   1.54 kB
+  [Vite 构建] dist-electron/main/chunks/binaryUnpacker-BhSDKaQY.cjs                         4.71 kB │ gzip:   1.86 kB
+  [Vite 构建] dist-electron/main/chunks/utils-ZQJrnSwR.cjs                                  4.72 kB │ gzip:   1.73 kB
+  [Vite 构建] dist-electron/main/chunks/skillPackageImport-BvMKqez0.cjs                     4.73 kB │ gzip:   1.93 kB
+  [Vite 构建] dist-electron/main/chunks/token-usage-D4MBZBeb.cjs                            4.74 kB │ gzip:   1.92 kB
+  [Vite 构建] dist-electron/main/chunks/proxyFetch-CiP2G2h4.cjs                             4.75 kB │ gzip:   2.09 kB
+  [Vite 构建] dist-electron/main/chunks/workerTurnBridge-7ruhkVft.cjs                       4.79 kB │ gzip:   2.46 kB
+  [Vite 构建] dist-electron/main/chunks/skillPackagePublish-BDNHxnGm.cjs                    4.84 kB │ gzip:   2.18 kB
+  [Vite 构建] dist-electron/main/chunks/generatedImageStoreService-DUrMlJkq.cjs             4.97 kB │ gzip:   2.21 kB
+  [Vite 构建] dist-electron/main/chunks/binaryEnv-CxeY5Mew.cjs                              4.98 kB │ gzip:   1.66 kB
+  [Vite 构建] dist-electron/main/chunks/updater-DQUvLUf3.cjs                                5.01 kB │ gzip:   1.83 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceMemory-CfAH32Jp.cjs                        5.02 kB │ gzip:   2.34 kB
+  [Vite 构建] dist-electron/main/chunks/builtinPromptCatalog-DpQPCwLl.cjs                   5.04 kB │ gzip:   2.16 kB
+  [Vite 构建] dist-electron/main/chunks/paths-x3iI_oIe.cjs                                  5.16 kB │ gzip:   1.50 kB
+  [Vite 构建] dist-electron/main/chunks/roleModel-3y54aZw2.cjs                              5.24 kB │ gzip:   1.51 kB
+  [Vite 构建] dist-electron/main/chunks/approvalSessionMemory-1heYsusi.cjs                  5.25 kB │ gzip:   2.16 kB
+  [Vite 构建] dist-electron/main/chunks/formatMatrix-JYzSZN3d.cjs                           5.25 kB │ gzip:   1.43 kB
+  [Vite 构建] dist-electron/main/chunks/config-BRGnDKJb.cjs                                 5.31 kB │ gzip:   1.59 kB
+  [Vite 构建] dist-electron/main/chunks/instanceSources-Sfo-9vi4.cjs                        5.34 kB │ gzip:   1.82 kB
+  [Vite 构建] dist-electron/main/chunks/ai-ZCUaMKwd.cjs                                     5.35 kB │ gzip:   2.15 kB
+  [Vite 构建] dist-electron/main/chunks/store-DEC4shIG.cjs                                  5.38 kB │ gzip:   2.28 kB
+  [Vite 构建] dist-electron/main/chunks/pluginFs-BxCqlt0A.cjs                               5.41 kB │ gzip:   1.56 kB
+  [Vite 构建] dist-electron/main/chunks/sshConfigWriter-WmkEzKg_.cjs                        5.45 kB │ gzip:   2.33 kB
+  [Vite 构建] dist-electron/main/chunks/settingsRegistryCore-B0-M33gg.cjs                   5.48 kB │ gzip:   1.93 kB
+  [Vite 构建] dist-electron/main/chunks/fileProcessingPresets-DhdYrcm2.cjs                  5.49 kB │ gzip:   1.73 kB
+  [Vite 构建] dist-electron/main/chunks/lspInstallPaths-C-xYbL6L.cjs                        5.50 kB │ gzip:   1.82 kB
+  [Vite 构建] dist-electron/main/chunks/logger-ChgUZ_Vm.cjs                                 5.52 kB │ gzip:   2.01 kB
+  [Vite 构建] dist-electron/main/chunks/skills-symlink-cleanup-BspIeLqH.cjs                 5.52 kB │ gzip:   2.19 kB
+  [Vite 构建] dist-electron/main/chunks/capabilitySettingsCore-Uu_HUtp3.cjs                 5.59 kB │ gzip:   1.88 kB
+  [Vite 构建] dist-electron/main/chunks/channelTurnBridgeCore-Vnvj47Ov.cjs                  5.75 kB │ gzip:   2.28 kB
+  [Vite 构建] dist-electron/main/chunks/ElectronNotification-Bfg0eReA.cjs                   5.76 kB │ gzip:   2.72 kB
+  [Vite 构建] dist-electron/main/chunks/fetch-zUGwlFXu.cjs                                  5.77 kB │ gzip:   2.70 kB
+  [Vite 构建] dist-electron/main/chunks/yunaProviderMigration-DX4zXRTb.cjs                  5.77 kB │ gzip:   2.49 kB
+  [Vite 构建] dist-electron/main/chunks/goalRpcHost-DVof2zIl.cjs                            5.79 kB │ gzip:   2.33 kB
+  [Vite 构建] dist-electron/main/chunks/ChannelThreadBindingStore-CBfj8fAC.cjs              5.87 kB │ gzip:   2.15 kB
+  [Vite 构建] dist-electron/main/chunks/asyncWindow-DCDiaqjb.cjs                            5.89 kB │ gzip:   2.46 kB
+  [Vite 构建] dist-electron/main/chunks/data-BiTPyGCl.cjs                                   5.90 kB │ gzip:   2.11 kB
+  [Vite 构建] dist-electron/main/chunks/config-delivery-Bg23dJ3q.cjs                        5.94 kB │ gzip:   2.21 kB
+  [Vite 构建] dist-electron/main/chunks/channelBotContext-qpxD510t.cjs                      6.10 kB │ gzip:   2.55 kB
+  [Vite 构建] dist-electron/main/chunks/credentialPatternsCore-SgFnb02Z.cjs                 6.13 kB │ gzip:   2.30 kB
+  [Vite 构建] dist-electron/main/chunks/edgeViewRegistry-Xj0761sA.cjs                       6.13 kB │ gzip:   2.12 kB
+  [Vite 构建] dist-electron/main/chunks/downloadCliIntegration-rnEtoLIS.cjs                 6.29 kB │ gzip:   2.61 kB
+  [Vite 构建] dist-electron/main/chunks/ChannelTurnEventBridge-D-cCzYgn.cjs                 6.32 kB │ gzip:   2.34 kB
+  [Vite 构建] dist-electron/main/chunks/local-skill-service-kNv21SO0.cjs                    6.49 kB │ gzip:   2.54 kB
+  [Vite 构建] dist-electron/main/chunks/room-DeQI5jXr.cjs                                   6.59 kB │ gzip:   2.07 kB
+  [Vite 构建] dist-electron/main/chunks/desktopWallpaper-C9paNIbE.cjs                       6.62 kB │ gzip:   2.00 kB
+  [Vite 构建] dist-electron/main/chunks/member-S76YxOj8.cjs                                 6.63 kB │ gzip:   1.71 kB
+  [Vite 构建] dist-electron/main/chunks/github-Coin0uNI.cjs                                 6.64 kB │ gzip:   3.15 kB
+  [Vite 构建] dist-electron/main/chunks/message-bQFHk2GS.cjs                                6.68 kB │ gzip:   2.42 kB
+  [Vite 构建] dist-electron/main/chunks/browserSystemProxy-CrRHcxfD.cjs                     6.84 kB │ gzip:   2.28 kB
+  [Vite 构建] dist-electron/main/chunks/taskConfig-DvH7TZTg.cjs                             6.96 kB │ gzip:   2.33 kB
+  [Vite 构建] dist-electron/main/chunks/getAppToolPath-B6Vrcivr.cjs                         6.99 kB │ gzip:   2.65 kB
+  [Vite 构建] dist-electron/main/chunks/memoryRewriteService-D5v70IMf.cjs                   7.06 kB │ gzip:   3.27 kB
+  [Vite 构建] dist-electron/main/chunks/toolAdapter-BRLMtmNK.cjs                            7.21 kB │ gzip:   2.77 kB
+  [Vite 构建] dist-electron/main/chunks/role-BMd6O6TJ.cjs                                   7.39 kB │ gzip:   2.37 kB
+  [Vite 构建] dist-electron/main/chunks/approvalTargets-B43kkr1Y.cjs                        7.41 kB │ gzip:   2.68 kB
+  [Vite 构建] dist-electron/main/chunks/filee-C_4kLKCO.cjs                                  7.47 kB │ gzip:   2.84 kB
+  [Vite 构建] dist-electron/main/chunks/skills-BsCvEacd.cjs                                 7.55 kB │ gzip:   2.85 kB
+  [Vite 构建] dist-electron/main/chunks/manager-gvJlD7md.cjs                                7.63 kB │ gzip:   2.81 kB
+  [Vite 构建] dist-electron/main/chunks/provider-service-ChQan5bZ.cjs                       7.74 kB │ gzip:   2.98 kB
+  [Vite 构建] dist-electron/main/chunks/edgeTtsEngine-TqNNqML_.cjs                          7.76 kB │ gzip:   3.45 kB
+  [Vite 构建] dist-electron/main/chunks/basics-Bizs4Au2.cjs                                 7.84 kB │ gzip:   2.38 kB
+  [Vite 构建] dist-electron/main/chunks/fluentFfmpegFormat-Bi_yh7OG.cjs                     7.87 kB │ gzip:   2.02 kB
+  [Vite 构建] dist-electron/main/chunks/botChannelsBridgeRpc-D2Fd_aNm.cjs                   7.89 kB │ gzip:   3.04 kB
+  [Vite 构建] dist-electron/main/chunks/schedulerCore-BkT_C12N.cjs                          7.93 kB │ gzip:   2.46 kB
+  [Vite 构建] dist-electron/main/chunks/secure-storage-B-5hl3m-.cjs                         7.96 kB │ gzip:   2.09 kB
+  [Vite 构建] dist-electron/main/chunks/filesystem-htb8DDyG.cjs                             8.06 kB │ gzip:   3.15 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceFsWatcher-CiJZiO24.cjs                     8.20 kB │ gzip:   2.98 kB
+  [Vite 构建] dist-electron/main/chunks/task-CUjssoqj.cjs                                   8.22 kB │ gzip:   2.92 kB
+  [Vite 构建] dist-electron/main/chunks/skill-config-BCr4pNxw.cjs                           8.22 kB │ gzip:   2.85 kB
+  [Vite 构建] dist-electron/main/chunks/edgeIpcBridge-BWjBadxk.cjs                          8.34 kB │ gzip:   3.08 kB
+  [Vite 构建] dist-electron/main/chunks/edgeBrowserControl-CJl1g_yV.cjs                     8.43 kB │ gzip:   2.84 kB
+  [Vite 构建] dist-electron/main/chunks/agentStore-BeCT3W9M.cjs                             8.44 kB │ gzip:   2.49 kB
+  [Vite 构建] dist-electron/main/chunks/macosSettings-DF1BVQd9.cjs                          8.49 kB │ gzip:   2.34 kB
+  [Vite 构建] dist-electron/main/chunks/basics-o-ri2SoR.cjs                                 8.62 kB │ gzip:   3.02 kB
+  [Vite 构建] dist-electron/main/chunks/browserEngineEnsureAdapter-Cudfthlu.cjs             8.75 kB │ gzip:   2.97 kB
+  [Vite 构建] dist-electron/main/chunks/knex-Ba9EkVYE.cjs                                   8.80 kB │ gzip:   3.37 kB
+  [Vite 构建] dist-electron/main/chunks/bookmarks-Ve41pG1f.cjs                              8.82 kB │ gzip:   2.84 kB
+  [Vite 构建] dist-electron/main/chunks/memory-C_BIpzDv.cjs                                 8.86 kB │ gzip:   2.79 kB
+  [Vite 构建] dist-electron/main/chunks/marketplaceSources-vwD-_GEl.cjs                     8.92 kB │ gzip:   3.17 kB
+  [Vite 构建] dist-electron/main/chunks/runtime-Cl8LKGRZ.cjs                                9.02 kB │ gzip:   3.40 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceDiscovery-ByCR3Qfj.cjs                     9.08 kB │ gzip:   3.56 kB
+  [Vite 构建] dist-electron/main/chunks/ideUrlRouterCore-BD8Xj77S.cjs                       9.13 kB │ gzip:   3.58 kB
+  [Vite 构建] dist-electron/main/chunks/settings-CSj-qsxH.cjs                               9.22 kB │ gzip:   3.08 kB
+  [Vite 构建] dist-electron/main/chunks/SubagentRegistry-Ra5USF79.cjs                       9.22 kB │ gzip:   3.72 kB
+  [Vite 构建] dist-electron/main/chunks/MemoryService-DFwarTGv.cjs                          9.23 kB │ gzip:   3.67 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceSnapshot-BmGAlrYQ.cjs                      9.25 kB │ gzip:   3.11 kB
+  [Vite 构建] dist-electron/main/chunks/clawhub-D5v-gkQY.cjs                                9.28 kB │ gzip:   3.50 kB
+  [Vite 构建] dist-electron/main/chunks/autonomyTools-CBHnkfN5.cjs                          9.48 kB │ gzip:   3.46 kB
+  [Vite 构建] dist-electron/main/chunks/strategy-CPNvdRtA.cjs                               9.51 kB │ gzip:   3.25 kB
+  [Vite 构建] dist-electron/main/chunks/advisorRunner-DJ-5mT9l.cjs                          9.79 kB │ gzip:   4.21 kB
+  [Vite 构建] dist-electron/main/chunks/video-DNN0WECb.cjs                                 10.06 kB │ gzip:   3.30 kB
+  [Vite 构建] dist-electron/main/chunks/McpService--88MJAt4.cjs                            10.23 kB │ gzip:   3.16 kB
+  [Vite 构建] dist-electron/main/chunks/read-CpBOa6bW.cjs                                  10.24 kB │ gzip:   4.67 kB
+  [Vite 构建] dist-electron/main/chunks/resolveAIAssistantRuntimeConfig-DUizo57n.cjs       10.45 kB │ gzip:   4.08 kB
+  [Vite 构建] dist-electron/main/chunks/browser-DBDvf6Dj.cjs                               10.49 kB │ gzip:   3.72 kB
+  [Vite 构建] dist-electron/main/chunks/repo-DP3Gj4xt.cjs                                  10.59 kB │ gzip:   4.03 kB
+  [Vite 构建] dist-electron/main/chunks/company-ByBMWt4L.cjs                               10.66 kB │ gzip:   3.43 kB
+  [Vite 构建] dist-electron/main/chunks/wechatBotStore-TYzLuqYy.cjs                        10.79 kB │ gzip:   3.69 kB
+  [Vite 构建] dist-electron/main/chunks/knowledge-DC74Sz1A.cjs                             10.99 kB │ gzip:   2.76 kB
+  [Vite 构建] dist-electron/main/chunks/captureAnalysis-D-_RjLef.cjs                       11.17 kB │ gzip:   4.54 kB
+  [Vite 构建] dist-electron/main/chunks/ProtocolManager-CYEBVTgD.cjs                       11.30 kB │ gzip:   4.13 kB
+  [Vite 构建] dist-electron/main/chunks/preparedAudioCache-KbOi-ksc.cjs                    11.35 kB │ gzip:   4.19 kB
+  [Vite 构建] dist-electron/main/chunks/menu-Dv39Zr6J.cjs                                  11.53 kB │ gzip:   4.06 kB
+  [Vite 构建] dist-electron/main/chunks/basicsProject-DJ6eZ2qD.cjs                         11.97 kB │ gzip:   3.82 kB
+  [Vite 构建] dist-electron/main/chunks/wechatBotRpc-Bj14yYcX.cjs                          12.36 kB │ gzip:   4.93 kB
+  [Vite 构建] dist-electron/main/chunks/basics-DNv8uOTA.cjs                                12.58 kB │ gzip:   4.61 kB
+  [Vite 构建] dist-electron/main/chunks/ClipboardManager-jLiNxJct.cjs                      12.66 kB │ gzip:   3.67 kB
+  [Vite 构建] dist-electron/main/chunks/sessionTranscriptIndexCore-0NE8CAY1.cjs            12.73 kB │ gzip:   4.56 kB
+  [Vite 构建] dist-electron/main/chunks/browserMitmProxy-JeAg1_UM.cjs                      12.87 kB │ gzip:   4.62 kB
+  [Vite 构建] dist-electron/main/chunks/mainGlobalShortcut-DlIzWZCR.cjs                    12.97 kB │ gzip:   3.69 kB
+  [Vite 构建] dist-electron/main/chunks/KnowledgeSearchService-DS7GNYIA.cjs                13.10 kB │ gzip:   5.66 kB
+  [Vite 构建] dist-electron/main/chunks/ChannelCommandCore-Cw0JiVhf.cjs                    13.44 kB │ gzip:   4.86 kB
+  [Vite 构建] dist-electron/main/chunks/findRelevantMemories-DJIF4bWr.cjs                  13.45 kB │ gzip:   5.48 kB
+  [Vite 构建] dist-electron/main/chunks/registry-BkDanDn1.cjs                              13.72 kB │ gzip:   5.04 kB
+  [Vite 构建] dist-electron/main/chunks/videoVision-DU7kS5Vu.cjs                           13.81 kB │ gzip:   5.91 kB
+  [Vite 构建] dist-electron/main/chunks/win-azwgUtO0.cjs                                   13.82 kB │ gzip:   5.03 kB
+  [Vite 构建] dist-electron/main/chunks/IdeToolWorkerClient-CQiUwsoU.cjs                   14.02 kB │ gzip:   5.09 kB
+  [Vite 构建] dist-electron/main/chunks/summary-BHJTRrVV.cjs                               14.24 kB │ gzip:   4.11 kB
+  [Vite 构建] dist-electron/main/chunks/registry-DrecDDyF.cjs                              14.59 kB │ gzip:   2.84 kB
+  [Vite 构建] dist-electron/main/chunks/petSettingsStore-jKWIyCBk.cjs                      14.90 kB │ gzip:   4.41 kB
+  [Vite 构建] dist-electron/main/chunks/petIdeEventBridge-T487kkO5.cjs                     14.91 kB │ gzip:   5.48 kB
+  [Vite 构建] dist-electron/main/chunks/appRuntime-BZw9PmEV.cjs                            15.49 kB │ gzip:   5.66 kB
+  [Vite 构建] dist-electron/main/chunks/hooksService-DXRNktc9.cjs                          15.60 kB │ gzip:   5.30 kB
+  [Vite 构建] dist-electron/main/chunks/cliProcess-65iAoRO1.cjs                            15.76 kB │ gzip:   4.98 kB
+  [Vite 构建] dist-electron/main/chunks/ChannelOrchestratorService-BdrIbDVA.cjs            16.33 kB │ gzip:   5.13 kB
+  [Vite 构建] dist-electron/main/chunks/sources-BXWKK0X8.cjs                               16.35 kB │ gzip:   5.94 kB
+  [Vite 构建] dist-electron/main/chunks/sessionMaintenanceHost-DepJUblo.cjs                16.73 kB │ gzip:   6.42 kB
+  [Vite 构建] dist-electron/main/chunks/ReindexService-_GbI7iwk.cjs                        17.04 kB │ gzip:   5.87 kB
+  [Vite 构建] dist-electron/main/chunks/consts-DIEyANGd.cjs                                17.15 kB │ gzip:   5.12 kB
+  [Vite 构建] dist-electron/main/chunks/sessionTranscriptIndexDb-CYr2x45g.cjs              17.41 kB │ gzip:   6.09 kB
+  [Vite 构建] dist-electron/main/chunks/McpToolAdapter-C9C8KL60.cjs                        17.54 kB │ gzip:   6.35 kB
+  [Vite 构建] dist-electron/main/chunks/edgePlaywrightWire-BK7uvXfF.cjs                    17.60 kB │ gzip:   6.34 kB
+  [Vite 构建] dist-electron/main/chunks/resilientDownload-DcaPvr27.cjs                     17.87 kB │ gzip:   5.75 kB
+  [Vite 构建] dist-electron/main/chunks/agent-config-BIsVf8VI.cjs                          18.02 kB │ gzip:   6.35 kB
+  [Vite 构建] dist-electron/main/chunks/ChannelTurnRunner-Doy8sryo.cjs                     18.17 kB │ gzip:   7.32 kB
+  [Vite 构建] dist-electron/main/chunks/goalModeHost-ChRpSw1y.cjs                          18.28 kB │ gzip:   5.68 kB
+  [Vite 构建] dist-electron/main/chunks/llmErrorClassifyCore-CbJ1Cqc8.cjs                  18.43 kB │ gzip:   6.82 kB
+  [Vite 构建] dist-electron/main/chunks/FileeTaskManager-Dxz79AcB.cjs                      18.50 kB │ gzip:   6.81 kB
+  [Vite 构建] dist-electron/main/chunks/browserWebkitInstallerServiceCore-DVjLmbzF.cjs     18.68 kB │ gzip:   4.99 kB
+  [Vite 构建] dist-electron/main/chunks/KnowledgeIndexStoreCache-B4en-tqj.cjs              18.71 kB │ gzip:   5.97 kB
+  [Vite 构建] dist-electron/main/chunks/perfSampling-D6a2nYrv.cjs                          19.26 kB │ gzip:   5.98 kB
+  [Vite 构建] dist-electron/main/chunks/LocalModelGatewayRegistry-BkooMaz0.cjs             19.41 kB │ gzip:   6.62 kB
+  [Vite 构建] dist-electron/main/chunks/playwrightBridge-BP1lGDwr.cjs                      19.47 kB │ gzip:   7.45 kB
+  [Vite 构建] dist-electron/main/chunks/ApiGatewayService-V3MA5Zel.cjs                     19.49 kB │ gzip:   7.00 kB
+  [Vite 构建] dist-electron/main/chunks/terminalSessionService-skr765UU.cjs                19.81 kB │ gzip:   6.73 kB
+  [Vite 构建] dist-electron/main/chunks/personaService-BUik5d7q.cjs                        20.59 kB │ gzip:   6.48 kB
+  [Vite 构建] dist-electron/main/chunks/feedScroll-YRBoJPIl.cjs                            20.73 kB │ gzip:   8.82 kB
+  [Vite 构建] dist-electron/main/chunks/orchestration-CnEW5rSB.cjs                         21.06 kB │ gzip:   4.70 kB
+  [Vite 构建] dist-electron/main/chunks/serviceTierRuntimeSettings-CiKs5d9H.cjs            21.25 kB │ gzip:   7.55 kB
+  [Vite 构建] dist-electron/main/chunks/plugin-install-BHSEt2gq.cjs                        21.68 kB │ gzip:   6.48 kB
+  [Vite 构建] dist-electron/main/chunks/browserPageOpsScript-CCfxObyN.cjs                  21.82 kB │ gzip:   4.90 kB
+  [Vite 构建] dist-electron/main/chunks/settingsScopedService-DWydsufg.cjs                 21.89 kB │ gzip:   7.71 kB
+  [Vite 构建] dist-electron/main/chunks/InferenceServiceBase-CFdrCw7e.cjs                  22.00 kB │ gzip:   7.83 kB
+  [Vite 构建] dist-electron/main/chunks/fileType-C2OwZf0O.cjs                              23.00 kB │ gzip:   7.79 kB
+  [Vite 构建] dist-electron/main/chunks/session-CkILb7yJ.cjs                               23.11 kB │ gzip:   6.33 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceFileIndexSingleton-DD6FOzUR.cjs           23.12 kB │ gzip:   8.01 kB
+  [Vite 构建] dist-electron/main/chunks/channel-config-CTYYyGfo.cjs                        24.17 kB │ gzip:   7.32 kB
+  [Vite 构建] dist-electron/main/chunks/EngineManager-CRH9ZBqL.cjs                         24.27 kB │ gzip:   8.81 kB
+  [Vite 构建] dist-electron/main/chunks/edgeWebViewHost-71QpFiLC.cjs                       25.35 kB │ gzip:   8.22 kB
+  [Vite 构建] dist-electron/main/chunks/faviconCache-CMIctt56.cjs                          26.29 kB │ gzip:   8.91 kB
+  [Vite 构建] dist-electron/main/chunks/btStorageRuntime-CxVfO5LY.cjs                      26.49 kB │ gzip:   9.21 kB
+  [Vite 构建] dist-electron/main/chunks/service-FDaFoiFw.cjs                               27.84 kB │ gzip:   9.16 kB
+  [Vite 构建] dist-electron/main/chunks/JobManager-1zvEWmIs.cjs                            28.39 kB │ gzip:   8.48 kB
+  [Vite 构建] dist-electron/main/chunks/pdfjsLoader-D3klJ-Cj.cjs                           28.67 kB │ gzip:   9.29 kB
+  [Vite 构建] dist-electron/main/chunks/controller-Bog5Kf-f.cjs                            29.16 kB │ gzip:   8.46 kB
+  [Vite 构建] dist-electron/main/chunks/modelCapabilities-HDoU-pDS.cjs                     31.16 kB │ gzip:   8.22 kB
+  [Vite 构建] dist-electron/main/chunks/nodeServer-rRoaIoeL.cjs                            31.63 kB │ gzip:  10.72 kB
+  [Vite 构建] dist-electron/main/chunks/SkillService-VkqokljS.cjs                          34.05 kB │ gzip:  10.19 kB
+  [Vite 构建] dist-electron/main/chunks/ideAsyncJobs-BaURMyE6.cjs                          36.24 kB │ gzip:  10.94 kB
+  [Vite 构建] dist-electron/main/chunks/gptsovitsService-bJA6wjAo.cjs                      36.57 kB │ gzip:  11.57 kB
+  [Vite 构建] dist-electron/main/chunks/elementSelectionScript-CHJkBPbH.cjs                36.86 kB │ gzip:  10.47 kB
+  [Vite 构建] dist-electron/main/chunks/usageStatsService-CdwQnRbL.cjs                     37.62 kB │ gzip:  12.38 kB
+  [Vite 构建] dist-electron/main/chunks/browserControl-BGtvFSmi.cjs                        37.91 kB │ gzip:  12.26 kB
+  [Vite 构建] dist-electron/main/chunks/browserRelayCore-BJQq3UCh.cjs                      39.90 kB │ gzip:  12.10 kB
+  [Vite 构建] dist-electron/main/chunks/builtinTools-CJMIzkGZ.cjs                          40.12 kB │ gzip:  12.99 kB
+  [Vite 构建] dist-electron/main/chunks/observability-CNvG3Vde.cjs                         44.52 kB │ gzip:  14.31 kB
+  [Vite 构建] dist-electron/main/chunks/BinaryManager-D5DKuGga.cjs                         46.51 kB │ gzip:  14.08 kB
+  [Vite 构建] dist-electron/main/chunks/openclaw-auth-BDQuPrzd.cjs                         52.91 kB │ gzip:  15.67 kB
+  [Vite 构建] dist-electron/main/chunks/AiRuntimeCore-P7sMzGj9.cjs                         58.65 kB │ gzip:  19.37 kB
+  [Vite 构建] dist-electron/main/chunks/usageObserver-Dg4sEGm4.cjs                         62.78 kB │ gzip:  21.84 kB
+  [Vite 构建] dist-electron/main/chunks/ideToolProxies-2S8MrrI0.cjs                        62.87 kB │ gzip:  22.37 kB
+  [Vite 构建] dist-electron/main/chunks/dapSessionManager-Bt02ccGG.cjs                     68.73 kB │ gzip:  20.05 kB
+  [Vite 构建] dist-electron/main/chunks/imageFormatCore-T7x2nY0B.cjs                       72.20 kB │ gzip:  20.45 kB
+  [Vite 构建] dist-electron/main/chunks/mcpToolsCore-CZTyR5IL.cjs                          86.88 kB │ gzip:  26.40 kB
+  [Vite 构建] dist-electron/main/chunks/runtime-DLYVBuYk.cjs                              102.71 kB │ gzip:  32.26 kB
+  [Vite 构建] dist-electron/main/chunks/ChannelAdapterRegistry-DPqe5a3B.cjs               108.13 kB │ gzip:  35.29 kB
+  [Vite 构建] dist-electron/main/chunks/messages-G5lLTlvt.cjs                             109.92 kB │ gzip:  32.04 kB
+  [Vite 构建] dist-electron/main/chunks/lspRpcCore-Ce-MXugS.cjs                           112.25 kB │ gzip:  34.85 kB
+  [Vite 构建] dist-electron/main/chunks/downloadBridge-BpqVKXra.cjs                       126.52 kB │ gzip:  42.79 kB
+  [Vite 构建] dist-electron/main/chunks/basics-wrDTe0Lt.cjs                               131.45 kB │ gzip:  37.57 kB
+  [Vite 构建] dist-electron/main/chunks/vendor-C-IGnLJF.cjs                               149.08 kB │ gzip:  56.26 kB
+  [Vite 构建] dist-electron/main/chunks/PluginManagerService-byyWI02G.cjs                 169.43 kB │ gzip:  49.76 kB
+  [Vite 构建] dist-electron/main/chunks/instance-BpICHkf5.cjs                             170.40 kB │ gzip:  49.30 kB
+  [Vite 构建] dist-electron/main/chunks/workspaceRpc-xUW83CRm.cjs                         179.28 kB │ gzip:  56.67 kB
+  [Vite 构建] dist-electron/main/chunks/modelFactory-BFD6g2E-.cjs                         192.08 kB │ gzip:  59.48 kB
+  [Vite 构建] dist-electron/main/chunks/memoryRetryCore-Bw3d7VsY.cjs                      261.47 kB │ gzip:  83.60 kB
+  [Vite 构建] dist-electron/main/chunks/tools-D7WV1Qew.cjs                                361.77 kB │ gzip: 107.30 kB
+  [Vite 构建] dist-electron/main/chunks/main-C6_OjlnW.cjs                                 525.37 kB │ gzip: 158.75 kB
+  [Vite 构建] dist-electron/main/chunks/chatRpc-BW3RGwwR.cjs                              605.57 kB │ gzip: 195.90 kB
+  [Vite 构建] dist-electron/main/chunks/io-B8tR7-FF.cjs                                 1,597.44 kB │ gzip: 479.65 kB
+  [Vite 构建] dist-electron/main/chunks/ideChatService-tIATv7Ku.cjs                     1,968.32 kB │ gzip: 661.73 kB
+  [Vite 构建] [32m✓ built in 1.13s[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 184 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/main/subagentWorkerEntry.js  247.43 kB │ gzip: 77.62 kB
+  [Vite 构建] [32m✓ built in 61ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 33 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/main/statsQueryWorkerEntry.js  32.19 kB │ gzip: 10.95 kB
+  [Vite 构建] [32m✓ built in 51ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 4 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/main/gitParseWorkerEntry.js  5.40 kB │ gzip: 2.21 kB
+  [Vite 构建] [32m✓ built in 12ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 4 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/main/forgeDiffWorkerEntry.js  5.22 kB │ gzip: 2.21 kB
+  [Vite 构建] [32m✓ built in 12ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 13 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/main/webExtractWorkerEntry.js  12.94 kB │ gzip: 4.86 kB
+  [Vite 构建] [32m✓ built in 15ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 3 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/main/downloadHashWorkerEntry.js  0.86 kB │ gzip: 0.48 kB
+  [Vite 构建] [32m✓ built in 11ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 4 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/main/zipExtractWorkerEntry.js  3.73 kB │ gzip: 1.86 kB
+  [Vite 构建] [32m✓ built in 12ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] Warning: Invalid output options (1 issue found)
+  [Vite 构建] - For the "interop". Invalid key: Expected never but received "interop". 
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 89 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/daemon/chunks/nativeHost-Dsk3Qknd.cjs          0.07 kB │ gzip:  0.09 kB
+  [Vite 构建] dist-electron/daemon/chunks/rolldown-runtime-BocRIvOZ.cjs    0.57 kB │ gzip:  0.34 kB
+  [Vite 构建] dist-electron/daemon/chunks/processTree-DF_0Pp4N.cjs         0.62 kB │ gzip:  0.33 kB
+  [Vite 构建] dist-electron/daemon/brokerEntry.js                         31.35 kB │ gzip:  9.66 kB
+  [Vite 构建] dist-electron/daemon/chunks/server-D1jgBEph.cjs            185.82 kB │ gzip: 58.17 kB
+  [Vite 构建] [32m✓ built in 43ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 169 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/preload/preload.js  209.45 kB │ gzip: 60.86 kB
+  [Vite 构建] [32m✓ built in 204ms[39m
+  [Vite 构建] [36mvite v8.3.0 [32mbuilding client environment for production...[36m[39m
+  [Vite 构建] transforming...
+  [Vite 构建] ✓ 3 modules transformed.
+  [Vite 构建] rendering chunks...
+  [Vite 构建] computing gzip size...
+  [Vite 构建] dist-electron/ext-host-node/extHostNodeChild.js  2.08 kB │ gzip: 1.17 kB
+  [Vite 构建] [32m✓ built in 13ms[39m
+  [Vite 构建] [PLUGIN_TIMINGS] Plugin hooks ran for 67.6s of this 69.7s build (97%).
+  [Vite 构建] The slowest hooks, timed inside each callback (the wait before a callback starts is excluded, the time it awaits is included):
+  [Vite 构建]   - vite-plugin-electron-renderer transform (12%, 8.2s, 22952 calls)
+  [Vite 构建]   - vite:worker-import-meta-url transform (12%, 8.2s, 1 call)
+  [Vite 构建]   - vite-plugin-electron:prod closeBundle (2%, 1.6s, 1 call)
+  [Vite 构建] Additional hook time came from the hooks below and from hooks under 1s.
+  [Vite 构建] 5 hooks are listed without a time. Their calls overlapped, so the time inside one call includes work from other calls. To find their cost, profile the build with `node --cpu-prof`:
+  [Vite 构建]   - vite:asset load (216 calls)
+  [Vite 构建]   - vite:css transform (234 calls)
+  [Vite 构建]   - vite:build-html transform (10 calls)
+  [Vite 构建]   … and 2 more
+  [Vite 构建] See https://rolldown.rs/reference/InputOptions.checks#plugintimings for more details.
+  [Vite 构建] 
+✅ Vite 构建 完成，耗时 1 分 14 秒
+
+[OK] 打包资源布局校验通过
+已检查: browser-relay.extension, browser-relay.native-host, disasm.workers, ide.worker, ide.vendor, daemon, builtin-prompts
+
+▶️  预打包处理 ...
+ WARN  Unsupported engine: wanted: {"node":">=24.15.0"} (current: {"node":"v24.13.0","pnpm":"10.28.2"})
+ WARN  Unsupported engine: wanted: {"node":">=24.15.0"} (current: {"node":"v24.13.0","pnpm":"10.28.2"})
+
+> yuna@0.0.5 prepackage D:\code\me\yuan-platform
+> node scripts/patch-electron-builder.cjs && node scripts/patch-nsis-win.mjs && node scripts/generate-sbom.mjs
+
+[patch-electron-builder] Found 2 pnpmNodeModulesCollector.js file(s)
+[patch-electron-builder] ⏭️  Temporarily skipped depth replacement: D:\code\me\yuan-platform\node_modules\app-builder-lib\out\node-module-collector\pnpmNodeModulesCollector.js
+[patch-electron-builder] ⏭️  No changes needed: D:\code\me\yuan-platform\node_modules\app-builder-lib\out\node-module-collector\pnpmNodeModulesCollector.js
+[patch-electron-builder] ⏭️  Temporarily skipped depth replacement: D:\code\me\yuan-platform\node_modules\.pnpm\app-builder-lib@26.15.3_dmg_c5739d9600ac3f98a55503c35c5a46a9\node_modules\app-builder-lib\out\node-module-collector\pnpmNodeModulesCollector.js
+[patch-electron-builder] ⏭️  No changes needed: D:\code\me\yuan-platform\node_modules\.pnpm\app-builder-lib@26.15.3_dmg_c5739d9600ac3f98a55503c35c5a46a9\node_modules\app-builder-lib\out\node-module-collector\pnpmNodeModulesCollector.js
+[patch-electron-builder] ✅ All patches applied successfully.
+[sbom] 已生成 892 个依赖包条目
+✅ 预打包处理 完成，耗时 2.6 秒
+
+▶️  Electron Builder 打包 (publish=never, platform=win32-x64) ...
+ WARN  Unsupported engine: wanted: {"node":">=24.15.0"} (current: {"node":"v24.13.0","pnpm":"10.28.2"})
+  • electron-builder  version=26.15.3 os=10.0.22631
+  • loaded configuration  file=package.json ("build" field)
+  • @electron/rebuild already used by electron-builder, please consider to remove excess dependency from devDependencies
+
+To ensure your native dependencies are always matched electron version, simply add script `"postinstall": "electron-builder install-app-deps" to your `package.json`
+[before-pack] 目标平台: win32-x64
+[before-pack] Aria2 engine: win32-x64
+Verified all bundled binaries exist for win32-x64
+[before-pack] ✅ Bundled binaries verified
+[builtin-team] ✅ catalog complete at D:\code\me\yuan-platform\resources\builtin-team\agency-agents (303 md files)
+[before-pack] 保留 13/113 个平台包:
+  ✅ @napi-rs/canvas-win32-x64-msvc
+  ✅ @napi-rs/system-ocr-win32-x64-msvc
+  ✅ @img/sharp-win32-x64
+  ✅ @lydell/node-pty-win32-x64
+  ✅ @mariozechner/clipboard-win32-x64-msvc
+  ✅ @reflink/reflink-win32-x64-msvc
+  ✅ @node-llama-cpp/win-x64
+  ✅ @node-llama-cpp/win-x64-cuda
+  ✅ @node-llama-cpp/win-x64-cuda-ext
+  ✅ @node-llama-cpp/win-x64-vulkan
+  ✅ @esbuild/win32-x64
+  ✅ @openai/codex-win32-x64
+  ✅ sqlite-vec-windows-x64
+[before-pack] ✅ 已注入 238 个 DSH 运行时依赖包的 asarUnpack 规则
+[before-pack] ✅ 已添加 100 条排除规则
+  • skipped dependencies rebuild  reason=npmRebuild is set to false
+  • packaging       platform=win32 arch=x64 electron=42.11.3 appOutDir=release\build\win-unpacked
+  • downloaded      label=electron progress=100%
+  • downloaded electron zip extracted successfully  output=D:\code\me\yuan-platform\release\build\win-unpacked
+  • searching for node modules  pm=pnpm searchDir=D:\code\me\yuan-platform
+  • updating asar integrity executable resource  executablePath=release\build\win-unpacked\yuna.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\binaries\mise-shim.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\binaries\rg.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\binaries\bun.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\bin\uv.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\assets\ltc.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\assets\ncmdump-go.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\assets\aria2\win32\x64\engine\aria2c.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\binaries\mise.exe
+[after-pack] Target: win32/x64
+[after-pack] ✅ tokenizer tables copied.
+[after-pack] Copying 357 openclaw dependencies to D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw\node_modules ...
+[after-pack] ✅ openclaw node_modules copied.
+[after-pack] ✅ bundled npm ecosystem copied.
+[after-pack] 🩹 Patched 1 broken module(s) in D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw\node_modules
+[after-pack] Copying local plugin D:\code\me\yuan-platform\resources\openclaw-plugins\clawx-openai-image -> D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\clawx-openai-image
+[after-pack] Bundling plugin @soimy/dingtalk -> D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\dingtalk
+[after-pack] ✅ Plugin @soimy/dingtalk: copied 68 deps to D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\dingtalk
+[after-pack] Bundling plugin @wecom/wecom-openclaw-plugin -> D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\wecom
+[after-pack] ✅ Plugin @wecom/wecom-openclaw-plugin: copied 48 deps to D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\wecom
+[after-pack] 🩹 Patching manifest ID: "wecom-openclaw-plugin" → "wecom"
+[after-pack] 🩹 Patching plugin ID in dist/index.js: "wecom-openclaw-plugin" → "wecom"
+[after-pack] Bundling plugin @larksuite/openclaw-lark -> D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\feishu-openclaw-plugin
+[after-pack] ✅ Plugin @larksuite/openclaw-lark: copied 54 deps to D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\feishu-openclaw-plugin
+[after-pack] 🩹 Patching manifest ID: "openclaw-lark" → "feishu-openclaw-plugin"
+[after-pack] 🩹 Patching plugin ID in ./index.js: "openclaw-lark" → "feishu-openclaw-plugin"
+[after-pack] 🩹 Patching package.json channel id: "openclaw-lark" → "feishu-openclaw-plugin"
+[after-pack] Bundling plugin @openclaw/discord -> D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\discord
+[after-pack] ✅ Plugin @openclaw/discord: copied 0 deps to D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\discord
+[after-pack] Bundling plugin @openclaw/qqbot -> D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\qqbot
+[after-pack] ✅ Plugin @openclaw/qqbot: copied 0 deps to D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\qqbot
+[after-pack] Bundling plugin @openclaw/whatsapp -> D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\whatsapp
+[after-pack] ✅ Plugin @openclaw/whatsapp: copied 0 deps to D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\whatsapp
+[after-pack] Bundling plugin @tencent-weixin/openclaw-weixin -> D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\openclaw-weixin
+[after-pack] ✅ Plugin @tencent-weixin/openclaw-weixin: copied 2 deps to D:\code\me\yuan-platform\release\build\win-unpacked\resources\openclaw-plugins\openclaw-weixin
+[after-pack] ✅ Copied node_modules for 23 built-in extension(s), merged 0 packages into top-level.
+[after-pack] 🧹 Cleaning up unnecessary files ...
+[after-pack] ✅ Removed 0 unnecessary files/directories.
+[after-pack] ✅ Removed 32 non-target native platform packages.
+[after-pack] ✅ Removed bundled Codex runtime (5 packages); installed on demand at runtime.
+[after-pack] Found 29 node_modules directories in app.asar.unpacked
+[after-pack] ✅ app.asar.unpacked: removed 5 non-target native platform packages.
+[after-pack] ✅ app.asar.unpacked: removed 1995 unnecessary files.
+[after-pack] ✅ app.asar.unpacked: removed 11 runtime junk entries.
+[after-pack] 🩹 Patched lru-cache CJS (v6.0.0) in app.asar.unpacked
+[after-pack] 🩹 Patched 1 lru-cache instance(s) in app.asar.unpacked
+  • signing with signtool.exe  path=release\build\win-unpacked\yuna.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\ssh2\util\pagent.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdfdetach.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdffonts.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdfimages.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdfinfo.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdfseparate.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdftocairo.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdftohtml.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdftoppm.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdftops.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdftotext.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\pdf-poppler\lib\win\poppler-0.51\bin\pdfunite.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\node-pty\third_party\conpty\1.25.260303002\win10-x64\OpenConsole.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\node-pty\third_party\conpty\1.25.260303002\win10-arm64\OpenConsole.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\node-pty\prebuilds\win32-x64\conpty\OpenConsole.exe
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\app.asar.unpacked\node_modules\loudness\impl\windows\adjust_get_current_system_volume_vista_plus.exe
+  • building        target=nsis file=release\build\Yuna_Setup_0.0.5.exe archs=x64 oneClick=false perMachine=true
+  • signing with signtool.exe  path=release\build\win-unpacked\resources\elevate.exe
+  • signing with signtool.exe  path=release\build\Yuna_Setup_0.0.5.__uninstaller.exe
+  • signing with signtool.exe  path=release\build\Yuna_Setup_0.0.5.exe
+  • building block map  blockMapFile=release\build\Yuna_Setup_0.0.5.exe.blockmap
+✅ Electron Builder 打包 (publish=never, platform=win32-x64) 完成，耗时 14 分 30 秒
+
+========================================
+📊 打包完成，总耗时：15 分 56 秒
+
+各阶段耗时明细：
+  1.   清理构建目录                                                   12 毫秒
+  2.   打包预装技能                                                   8.0 秒
+  3.   Vite 构建                                                  1 分 14 秒
+  4.   Tokenizer 词表                                             420 毫秒
+  5.   构建扩展宿主                                                   1.4 秒
+  6.   打包 OpenClaw                                              357 毫秒
+  7.   打包 OMP Worker                                            11.2 秒
+  8.   预打包处理                                                    2.6 秒
+  9.   Electron Builder 打包 (publish=never, platform=win32-x64)  14 分 30 秒
+========================================
+
