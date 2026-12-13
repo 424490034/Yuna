@@ -22,7 +22,7 @@
     "service_worker": "background.js"
   },
   "side_panel": {
-    "default_path": "panel.html"
+    "default_path": "panel-react.html"
   },
   "action": {
     "default_title": "打开 Yuna 侧边栏",
