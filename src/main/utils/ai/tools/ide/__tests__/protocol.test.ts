@@ -41,6 +41,14 @@ describe('encodeOmpFrame', () => {
     expect(frame.cwd).toBe('D:\\工作区');
   });
 
+  it('行/段分隔符被转义，一帧仍是单行并可 round-trip', () => {
+    const text = 'N:"\u0085",L:"\u2028",P:"\u2029"';
+    const line = encodeOmpFrame({ op: 'ping', id: 4, note: text });
+    // info Python str.splitlines 的行边界语义
+    expect(`${line}`.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)).toHaveLength(2);
+    expect(JSON.parse(line)).toEqual({ op: 'ping', id: 4, note: text });
+  });
+
   it('超过帧大小上限时抛错（fail-loud）', () => {
     const big = { op: 'ping', id: 3, payload: 'x'.repeat(IDE_TOOL_MAX_FRAME_CHARS) };
     expect(() => encodeOmpFrame(big)).toThrow();

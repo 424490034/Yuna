@@ -42,6 +42,31 @@ describe('pythonWorkerCore 就绪握手', () => {
     connection.terminate();
   });
 
+  it('发送单元格时转义 U+0085/U+2028/U+2029，协议行保持单行', async () => {
+    const probeChild = new FakePythonChild(121);
+    const workerChild = new FakePythonChild(221);
+    const connection = await createPythonWorker({
+      interpreterCandidates: ['python'],
+      probeSpawn: readyProbeSpawn(probeChild),
+      spawnProcess: workerSpawn(workerChild, () => {
+        setTimeout(() => workerChild.emitReady(), 5);
+      }),
+      readyTimeoutMs: 1000,
+      killDeps: createKillDeps(),
+    });
+    const chunks: string[] = [];
+    workerChild.stdin.on('data', (chunk: Buffer) => chunks.push(chunk.toString('utf-8')));
+    const code = 'x = "N:\u0085 L:\u2028 P:\u2029"';
+    void connection.send('cell-1', code);
+    await new Promise((r) => setTimeout(r, 5));
+
+    const chunk = chunks.join('');
+    const line = chunk.split('\n').find((item) => item.includes('"id":"cell-1"')) ?? '';
+    expect(line).not.toMatch(/[\r\v\f\u0085\u2028\u2029]/);
+    expect(JSON.parse(line).code).toBe(code);
+    connection.terminate();
+  });
+
   it('首个 ready 帧超时后终止进程树并报错', async () => {
     const probeChild = new FakePythonChild(111);
     const workerChild = new FakePythonChild(222);

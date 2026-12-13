@@ -213,6 +213,22 @@ describe('createAcpConnection', () => {
     expect(order).toEqual(['message_delta', 'message_delta', 'message_delta']);
   }, 10_000);
 
+  // info 行/段分隔符不得切断发往 CLI 的 JSON-RPC 行
+  it('sendPrompt 转义 U+0085/U+2028/U+2029，请求行保持单行', async () => {
+    const { conn, childStdout, stdinChunks } = makeConnection({ handshakeTimeoutMs: 500 });
+    await handshakeWithSession(conn, childStdout, stdinChunks, 'sid-sep');
+    const text = 'N:"\u0085",L:"\u2028",P:"\u2029"';
+    const pending = conn.sendPrompt('t1', [{ type: 'text', text }]);
+    await new Promise((r) => setTimeout(r, 5));
+    const chunk = stdinChunks.find((c) => c.includes('"method":"session/prompt"')) ?? '';
+    const line = chunk.split('\n').find((item) => item.includes('"method":"session/prompt"')) ?? '';
+    expect(line).not.toMatch(/[\r\v\f\u0085\u2028\u2029]/);
+    const req = JSON.parse(line) as { id: number; params: { prompt: { text: string }[] } };
+    expect(req.params.prompt[0]?.text).toBe(text);
+    writeLine(childStdout, { jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+    await expect(pending).resolves.toEqual({ stopReason: 'end_turn' });
+  }, 10_000);
+
   // info 未知 server 请求回 -32601，通道不挂死
   it('未知 server 请求回 -32601', async () => {
     const { conn, childStdout, stdinChunks } = makeConnection({ handshakeTimeoutMs: 500 });

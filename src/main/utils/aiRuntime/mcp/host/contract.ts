@@ -4,6 +4,8 @@
 
 import crypto from 'node:crypto';
 
+import { stringifyJsonLine } from '../../../ai/utils/jsonLineCore';
+
 // info daemon 单位种类与模块版本（与 P8-04 契约保持同名）
 export const MCP_MODULE_KIND = 'mcp';
 // info mcp 模块协议版本：P8-04 daemon 接入时以该值协商
@@ -253,9 +255,9 @@ export function mcpUnitKey(spec: McpServerSpec, era: McpEra, instance: string): 
   return era === 'modern' ? identity : `${identity}#${instance}`;
 }
 
-// info 编码一条 JSON-RPC 消息为隧道/stdio 行
+// info 编码一条 JSON-RPC 消息为隧道/stdio 行（转义行/段分隔符，外部按行读取不切帧）
 export function encodeJsonLine(message: unknown): string {
-  return `${JSON.stringify(message)}\n`;
+  return `${stringifyJsonLine(message)}\n`;
 }
 
 // info 增量解析 newline-delimited JSON
