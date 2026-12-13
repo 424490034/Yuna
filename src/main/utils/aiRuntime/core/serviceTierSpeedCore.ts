@@ -6,6 +6,7 @@
  * 无 IO / 无事件，便于单测。
  */
 
+import { supportedModelSpeedIds } from '../../../../shared/ai/modelSpeedCapability';
 import {
   isServiceTierForFamily,
   serviceTierSettingToTier,
@@ -106,10 +107,15 @@ export function realizesServiceTierSetting(
   return true;
 }
 
-/** 模型实际可用的速度，按后缀补全顺序返回 */
+/** 模型实际可用的速度，按后缀补全顺序返回（族基线来自共享能力投影） */
 export function supportedModelSpeeds(capability: ModelSpeedCapability): ModelSpeed[] {
-  return MODEL_SPEEDS.filter((speed) =>
-    realizesServiceTierSetting(MODEL_SPEED_TIERS[speed], capability),
+  const baseline = supportedModelSpeedIds(capability.family);
+  if (!baseline) {
+    return [];
+  }
+  return MODEL_SPEEDS.filter(
+    (speed) =>
+      baseline.includes(speed) && realizesServiceTierSetting(MODEL_SPEED_TIERS[speed], capability),
   );
 }
 
