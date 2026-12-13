@@ -68,6 +68,10 @@ export interface AgentConfig {
   disabledTools: string[];
   // info MCP 工具列表（替代 mcpServers + mcpMode），默认 []
   mcps: string[];
+  // info Skills 白名单：undefined = 继承全部；空数组 = 不加载；非空按名称/slug 或通配允许
+  skills?: string[];
+  // info 显式技能路径（可重复）：在发现技能之外额外加载，同名替换
+  skillPaths?: string[];
 
   // Advanced Tab
   // info 环境变量
@@ -124,6 +128,10 @@ export interface CreateCustomAgentParams {
   disabledTools?: string[];
   // info MCP 工具列表（默认 []）
   mcps?: string[];
+  // info Skills 白名单（undefined = 继承全部）
+  skills?: string[];
+  // info 显式技能路径（可重复）
+  skillPaths?: string[];
   // info 环境变量
   envVars?: Record<string, string>;
   // info 最大对话轮次

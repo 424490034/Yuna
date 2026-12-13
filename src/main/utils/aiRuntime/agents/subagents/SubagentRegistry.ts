@@ -152,6 +152,8 @@ export class SubagentRegistry {
       memory: params.memory,
       disabledTools: params.disabledTools ?? [],
       mcps: params.mcps ?? [],
+      skills: params.skills,
+      skillPaths: params.skillPaths,
       envVars: params.envVars,
       maxTurns: params.maxTurns,
       createdAt: now,
