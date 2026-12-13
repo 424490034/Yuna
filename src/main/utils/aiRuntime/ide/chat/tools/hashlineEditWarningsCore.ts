@@ -196,3 +196,60 @@ export function buildHashlineEditWarnings(args: {
 	}
 	return warnings;
 }
+
+/** 失败文本中的结构化错误分类标记（`[errorKind=...]` / `[errorKind: ...]`） */
+const FAILURE_KIND_RE = /\[errorKind\s*[=:]\s*([a-z_]+)\]/i;
+
+/**
+ * 按失败分类或正文关键词生成一行自包含的可重试提示。
+ * @param kind 错误分类（缺失时按正文关键词兜底）
+ * @param text 失败回执正文
+ * @returns 提示文本；无法判断时返回 undefined
+ */
+function failureHintForKind(kind: string | undefined, text: string): string | undefined {
+	const kindLower = (kind ?? '').toLowerCase();
+	if (kindLower === 'stale_tag' || /file (?:changed|was modified)|tag is stale|no longer match/i.test(text)) {
+		return 'Hint: the file changed since its tag was read; re-read it to get a fresh [path#TAG] and line numbers, then retry the edit.';
+	}
+	if (kindLower === 'no_match' || /never (?:shown|displayed)|not been displayed|not visible/i.test(text)) {
+		return 'Hint: re-read the target lines (or read the edited region) so every anchored line has been displayed, then retry the edit.';
+	}
+	if (kindLower === 'out_of_range' || /outside .*line|range end .* outside|anchor line .* outside/i.test(text)) {
+		return 'Hint: re-read the file to get its current line count, adjust the range, then retry the edit.';
+	}
+	if (kindLower === 'missing_tag' || /section header/i.test(text)) {
+		return 'Hint: prefix the payload with the [path#TAG] section header returned by read, then retry the edit.';
+	}
+	if (kindLower === 'out_of_order') {
+		return 'Hint: order the ranges in ascending, non-overlapping order, then retry the edit.';
+	}
+	if (kindLower === 'non_prefixed_body') {
+		return 'Hint: every body line must start with "+", then retry the edit.';
+	}
+	if (kindLower === 'empty_range') {
+		return 'Hint: use CUT to delete a range or add body lines to replace it, then retry the edit.';
+	}
+	return undefined;
+}
+
+/**
+ * 构建 hashline 编辑失败后的可重试上下文提示（一行自包含，不重复已有指引）。
+ * @param text 失败回执文本
+ * @returns 需要追加的提示行（可能为空）
+ */
+export function buildHashlineEditFailureHints(text: string): string[] {
+	const trimmed = text.trim();
+	if (!trimmed) {
+		return [];
+	}
+	const kind = FAILURE_KIND_RE.exec(trimmed)?.[1];
+	const hint = failureHintForKind(kind, trimmed);
+	if (!hint) {
+		return [];
+	}
+	// info 已有等价恢复指引时不重复追加
+	if (/Hint:[^\n]*(?:re-read|read the target|prefix the payload|order the ranges|every body line|use CUT|retry)/i.test(trimmed)) {
+		return [];
+	}
+	return [hint];
+}
