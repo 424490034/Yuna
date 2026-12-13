@@ -1,0 +1,98 @@
+/**
+ * @jest-environment jsdom
+ */
+// info 侧栏 React 面板接线单测：挂载连接、open→ready、发送、流式增量、收尾
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App } from '../../../../../../../resources/browser-relay/panel-src/App';
+
+/** 假 chrome 端口句柄 */
+interface FakeChrome {
+  /** 记录向后台投递的消息 */
+  posted: Record<string, unknown>[];
+  /** 取出所有请求体 */
+  requests(): Record<string, unknown>[];
+  /** 推入一条对话帧 */
+  emit(frame: Record<string, unknown>): void;
+  /** 记录的连接端口名 */
+  connectedNames: string[];
+}
+
+/** 安装假 chrome 运行时 */
+function installChrome(): FakeChrome {
+  const posted: Record<string, unknown>[] = [];
+  const listeners: Array<(message: unknown) => void> = [];
+  const connectedNames: string[] = [];
+  const port = {
+    postMessage: (message: unknown) => {
+      posted.push(message as Record<string, unknown>);
+    },
+    onMessage: {
+      addListener: (listener: (message: unknown) => void) => {
+        listeners.push(listener);
+      },
+    },
+    onDisconnect: {
+      addListener: () => undefined,
+    },
+  };
+  (globalThis as unknown as { chrome: unknown }).chrome = {
+    runtime: {
+      connect: (info: { name: string }) => {
+        connectedNames.push(info.name);
+        return port;
+      },
+    },
+  };
+  return {
+    posted,
+    requests: () =>
+      posted
+        .filter((message) => message.kind === 'request')
+        .map((message) => message.request as Record<string, unknown>),
+    emit: (frame) => {
+      listeners.forEach((listener) => listener({ kind: 'event', event: { event: 'panel', frame } }));
+    },
+    connectedNames,
+  };
+}
+
+describe('侧栏 React 面板接线', () => {
+  it('挂载后连接 yuna-panel 并拉取模型', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    await waitFor(() => expect(chrome.connectedNames).toContain('yuna-panel'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'models')).toBe(true));
+  });
+
+  it('发送前建立会话，ready 后发送并流式渲染、收尾', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '你好' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+
+    chrome.emit({ op: 'ready', sessionKey: 'k1', workspaceRoot: '/ws', models: [] });
+    await waitFor(() => expect(screen.getByText(/工作区：\/ws/)).toBeTruthy());
+    await waitFor(() =>
+      expect(
+        chrome
+          .requests()
+          .some((body) => body.op === 'send' && body.sessionKey === 'k1' && body.text === '你好'),
+      ).toBe(true),
+    );
+
+    chrome.emit({ op: 'delta', sessionKey: 'k1', text: '回复', kind: 'text' });
+    await waitFor(() => expect(screen.getByText('回复')).toBeTruthy());
+
+    chrome.emit({ op: 'done', sessionKey: 'k1', status: 'completed' });
+    await waitFor(() => expect(screen.getByText('发送')).toBeTruthy());
+  });
+
+  it('error 帧停止生成并展示错误', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    chrome.emit({ op: 'error', sessionKey: 'k1', message: '回合失败' });
+    await waitFor(() => expect(screen.getByText('回合失败')).toBeTruthy());
+  });
+});

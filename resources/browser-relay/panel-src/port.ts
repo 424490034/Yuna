@@ -1,6 +1,20 @@
 // info 侧栏 React 版 worker 端口：请求编号/超时、对话帧分发、断线重连
 import type { PanelFrame } from './types';
 
+/** 最小 chrome 端口（扩展内无 @types/chrome，就地声明） */
+interface ChromePort {
+  postMessage(message: unknown): void;
+  onMessage: { addListener(listener: (message: unknown) => void): void };
+  onDisconnect: { addListener(listener: () => void): void };
+}
+
+/** chrome 运行时最小面（declare 仅声明，运行时读全局） */
+declare const chrome: {
+  runtime: {
+    connect(info: { name: string }): ChromePort;
+  };
+};
+
 /** 请求超时（毫秒） */
 const REQUEST_TIMEOUT_MS = 15000;
 
