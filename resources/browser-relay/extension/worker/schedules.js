@@ -99,7 +99,7 @@
   }
 
   /**
-   * 对齐快捷方式与闹钟
+   * 校正快捷方式与闹钟
    * @param {object} ctx 上下文
    * @returns {Promise<{due:object[], changed:boolean}>} 结果
    */
