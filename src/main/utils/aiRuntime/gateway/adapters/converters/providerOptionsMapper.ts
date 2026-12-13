@@ -41,15 +41,20 @@ export function mapAnthropicThinkingToProviderOptions(
 
   // Anthropic provider
   if (isAnthropicProvider(provider)) {
+    // 组装 Anthropic thinking provider options：仅映射 AI SDK 已建模的三种形态
+    const thinking: AnthropicProviderOptions['thinking'] =
+      config.type === 'enabled'
+        ? { type: 'enabled', budgetTokens: config.budget_tokens }
+        : config.type === 'between_tools'
+          ? // 工具间思考：AI SDK 的 provider options 尚未建模该形态，按自适应思考下发
+            { type: 'adaptive' }
+          : { type: config.type } // 'adaptive' | 'disabled'
     return {
       anthropic: {
         // Type only the `thinking` field this mapper owns: `satisfies Pick<…, 'thinking'>` keeps
         // full type checking without coupling to AnthropicProviderOptions' unrelated `fallbacks`
         // field, whose non-JSON type would otherwise break the ProviderOptions (JSONObject) value.
-        thinking:
-          config.type === 'enabled'
-            ? { type: 'enabled', budgetTokens: config.budget_tokens }
-            : { type: config.type }
+        thinking
       } satisfies Pick<AnthropicProviderOptions, 'thinking'>
     } satisfies ProviderOptions
   }
