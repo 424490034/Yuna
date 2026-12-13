@@ -66,7 +66,11 @@ export async function createEvalSession(
   const idleTimeoutMs = resolveEvalIdleTimeoutMs(options.idleTimeoutMs);
   const preludeHost =
     options.preludes && options.preludes.length > 0
-      ? createEvalPreludeHost(options.preludes)
+      ? createEvalPreludeHost(options.preludes, {
+          mentionText: options.mentionText,
+          enabledNames: options.preludeEnabledNames,
+          isAvailable: options.isPreludeAvailable,
+        })
       : undefined;
   const preludeSources = preludeHost
     ? (options.language === 'js'
