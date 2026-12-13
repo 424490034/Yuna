@@ -8,7 +8,7 @@ import type {
   PanelFrame,
   PanelModel,
 } from './types';
-import { WorkerPort } from './port';
+import { WorkerPort, loadPanelStore, savePanelStore } from './port';
 import { composePrompt, filterModels, tabContextTag, type TabChip } from './composer';
 import { describeStep, generateTutorial, type TeachStep } from './tutorial';
 
@@ -45,6 +45,8 @@ export function App() {
   const [tutorial, setTutorial] = useState('');
   /** 教学请求进行中 */
   const [teachBusy, setTeachBusy] = useState(false);
+  /** 是否已完成持久化状态恢复 */
+  const [hydrated, setHydrated] = useState(false);
   /** 错误提示 */
   const [error, setError] = useState('');
   /** 输入草稿 */
@@ -153,6 +155,48 @@ export function App() {
       portRef.current = null;
     };
   }, [applyFrame, handleTeachStep]);
+
+  /** 恢复持久化记录与模型（仅一次） */
+  useEffect(() => {
+    let cancelled = false;
+    loadPanelStore()
+      .then((stored) => {
+        if (cancelled || !stored) {
+          return;
+        }
+        const storedMessages = Array.isArray(stored.messages) ? (stored.messages as ChatMessage[]) : [];
+        if (storedMessages.length > 0) {
+          setMessages(
+            storedMessages.map((message) =>
+              message.status === 'streaming' ? { ...message, status: 'done' } : message,
+            ),
+          );
+        }
+        if (typeof stored.modelKey === 'string') {
+          setModelKey(stored.modelKey);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setHydrated(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** 变更后延迟持久化记录与模型 */
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void savePanelStore({ messages, modelKey });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [messages, modelKey, hydrated]);
 
   /** 确保会话已建立，返回会话键 */
   const ensureSession = useCallback((): Promise<string> => {

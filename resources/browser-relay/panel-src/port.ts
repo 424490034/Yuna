@@ -16,7 +16,42 @@ declare const chrome: {
   windows: {
     getCurrent(): Promise<{ id?: number }>;
   };
+  storage: {
+    local: {
+      get(keys: string[]): Promise<Record<string, unknown>>;
+      set(items: Record<string, unknown>): Promise<void>;
+    };
+  };
 };
+
+/** 面板持久化键 */
+const PANEL_STORE_KEY = 'yuna.panel.react';
+
+/**
+ * 读取持久化面板状态
+ * @returns 状态对象；缺失返回 null
+ */
+export async function loadPanelStore(): Promise<Record<string, unknown> | null> {
+  try {
+    const all = await chrome.storage.local.get([PANEL_STORE_KEY]);
+    const value = all[PANEL_STORE_KEY];
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 写入持久化面板状态
+ * @param value 状态对象
+ */
+export async function savePanelStore(value: Record<string, unknown>): Promise<void> {
+  try {
+    await chrome.storage.local.set({ [PANEL_STORE_KEY]: value });
+  } catch {
+    // info 持久化失败不阻断交互
+  }
+}
 
 /** 请求超时（毫秒） */
 const REQUEST_TIMEOUT_MS = 15000;

@@ -18,13 +18,19 @@ interface FakeChrome {
   emitTeachStep(step: unknown): void;
   /** 记录的连接端口名 */
   connectedNames: string[];
+  /** 内存存储（chrome.storage.local 假实现） */
+  storageStore: Record<string, unknown>;
 }
 
-/** 安装假 chrome 运行时（respond 可选：按请求体自动回执） */
-function installChrome(respond?: (body: Record<string, unknown>) => unknown): FakeChrome {
+/** 安装假 chrome 运行时（respond 可选：按请求体自动回执；initialStore 预置存储） */
+function installChrome(
+  respond?: (body: Record<string, unknown>) => unknown,
+  initialStore: Record<string, unknown> = {},
+): FakeChrome {
   const posted: Record<string, unknown>[] = [];
   const listeners: Array<(message: unknown) => void> = [];
   const connectedNames: string[] = [];
+  const storageStore: Record<string, unknown> = { ...initialStore };
   const port = {
     postMessage: (message: unknown) => {
       const record = message as Record<string, unknown>;
@@ -59,6 +65,23 @@ function installChrome(respond?: (body: Record<string, unknown>) => unknown): Fa
     windows: {
       getCurrent: () => Promise.resolve({ id: 1 }),
     },
+    storage: {
+      local: {
+        get: (keys: string[]) => {
+          const out: Record<string, unknown> = {};
+          for (const key of keys) {
+            if (key in storageStore) {
+              out[key] = storageStore[key];
+            }
+          }
+          return Promise.resolve(out);
+        },
+        set: (items: Record<string, unknown>) => {
+          Object.assign(storageStore, items);
+          return Promise.resolve();
+        },
+      },
+    },
   };
   return {
     posted,
@@ -81,6 +104,7 @@ function installChrome(respond?: (body: Record<string, unknown>) => unknown): Fa
       });
     },
     connectedNames,
+    storageStore,
   };
 }
 
@@ -243,5 +267,22 @@ describe('侧栏 React 面板接线', () => {
     fireEvent.click(screen.getByText('停止并生成'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'teachStop')).toBe(true));
     await waitFor(() => expect(screen.getByText(/完成以上步骤/)).toBeTruthy());
+  });
+
+  it('重开恢复持久化记录', async () => {
+    installChrome(undefined, {
+      'yuna.panel.react': {
+        messages: [{ id: 'm1', role: 'user', text: '历史消息' }],
+        modelKey: '',
+      },
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByText('历史消息')).toBeTruthy());
+  });
+
+  it('消息变化后持久化', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    await waitFor(() => expect(chrome.storageStore['yuna.panel.react']).toBeDefined());
   });
 });
