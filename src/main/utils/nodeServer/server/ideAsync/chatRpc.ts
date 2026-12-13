@@ -9941,8 +9941,17 @@ export async function createPanelChatThread(input: {
   cwd: string;
   title: string;
   yunaWinId?: string;
+  resume?: string;
 }): Promise<{ sessionKey: string }> {
   const snapshot = readSnapshot();
+  // info 恢复历史会话：命中已有线程则直接复用，不新建
+  if (input.resume) {
+    const existing = snapshot.threads.find((item) => item.id === input.resume);
+    if (existing) {
+      setThreadSurfaceOrigin(existing.id, null);
+      return { sessionKey: existing.id };
+    }
+  }
   const now = Date.now();
   const thread: IdeChatThread = {
     id: `thread-${now}-${randomUUID().slice(0, 6)}`,
@@ -9963,6 +9972,34 @@ export async function createPanelChatThread(input: {
     sourceWinId: input.yunaWinId ?? 'browser-panel',
   });
   return { sessionKey: thread.id };
+}
+
+/**
+ * 面板对话：列出指定工作区的历史线程（供侧栏历史会话）
+ * @param cwd 工作区根
+ * @returns 历史线程摘要（按更新时间倒序）
+ */
+export function listPanelThreads(cwd: string): Array<{
+  id: string;
+  title: string;
+  modified: number;
+  prompt: string;
+}> {
+  const snapshot = readSnapshot();
+  const root = identityKeyForExplicitRoot(cwd);
+  return snapshot.threads
+    .filter((thread) => thread.hasUserMessages && thread.workspaceRoot === root)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((thread) => {
+      const messages = snapshot.messages[thread.id] ?? [];
+      const firstUser = messages.find((message) => message.role === 'user');
+      return {
+        id: thread.id,
+        title: thread.title,
+        modified: thread.updatedAt,
+        prompt: firstUser ? firstUser.content.slice(0, 200) : '',
+      };
+    });
 }
 
 export function startChatSend(

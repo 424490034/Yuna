@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   PanelFrame,
   PanelModel,
+  PanelPastSession,
 } from './types';
 import { WorkerPort, loadPanelStore, savePanelStore } from './port';
 import { composePrompt, filterModels, tabContextTag, type TabChip } from './composer';
@@ -49,6 +50,10 @@ export function App() {
   const [teachBusy, setTeachBusy] = useState(false);
   /** 是否已完成持久化状态恢复 */
   const [hydrated, setHydrated] = useState(false);
+  /** 历史会话 */
+  const [pastSessions, setPastSessions] = useState<PanelPastSession[]>([]);
+  /** 是否展开历史会话 */
+  const [showHistory, setShowHistory] = useState(false);
   /** 错误提示 */
   const [error, setError] = useState('');
   /** 输入草稿 */
@@ -124,6 +129,9 @@ export function App() {
           return;
         case 'models':
           setModels(frame.models);
+          return;
+        case 'pastSessions':
+          setPastSessions(frame.sessions);
           return;
         case 'delta':
           appendDelta(frame.text, frame.kind === 'thinking');
@@ -371,6 +379,37 @@ export function App() {
     }
   }, []);
 
+  /** 展开/收起历史会话（展开时拉取） */
+  const toggleHistory = useCallback(() => {
+    setShowHistory((prev) => {
+      const next = !prev;
+      if (next) {
+        const port = portRef.current;
+        if (port) {
+          void port.request({ op: 'pastSessions', cwds: [] }).catch(() => undefined);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  /** 恢复一个历史会话 */
+  const resumeSession = useCallback((id: string) => {
+    sessionKeyRef.current = '';
+    setMessages([]);
+    setPendingImage(null);
+    setPendingUploads([]);
+    setError('');
+    setWorking(false);
+    setShowHistory(false);
+    const port = portRef.current;
+    if (port) {
+      port.request({ op: 'open', title: '浏览器对话', resume: id }).catch((openError: unknown) => {
+        setError(openError instanceof Error ? openError.message : String(openError));
+      });
+    }
+  }, []);
+
   /** 开始教学录制 */
   const startTeach = useCallback(async () => {
     const port = portRef.current;
@@ -445,6 +484,9 @@ export function App() {
           <p className="relay-subtitle">{workspace ? `工作区：${workspace}` : '浏览器当前页面随手记'}</p>
         </div>
         <div className="relay-header-right">
+          <button type="button" className="relay-button" onClick={toggleHistory}>
+            历史会话
+          </button>
           <button type="button" className="relay-button" onClick={newConversation}>
             新对话
           </button>
@@ -452,6 +494,32 @@ export function App() {
         </div>
       </header>
       {error ? <p className="relay-status relay-status-error">{error}</p> : null}
+      {showHistory ? (
+        <section className="relay-card" aria-label="历史会话">
+          <div className="relay-session-head">
+            <h2 className="relay-card-title">历史会话</h2>
+            <span className="relay-status">{pastSessions.length} 条</span>
+          </div>
+          {pastSessions.length === 0 ? (
+            <p className="relay-status">暂无历史会话</p>
+          ) : (
+            <ol className="relay-history">
+              {pastSessions.map((session) => (
+                <li key={session.id}>
+                  <button
+                    type="button"
+                    className="relay-history-item"
+                    onClick={() => resumeSession(session.id)}
+                  >
+                    <span className="relay-history-title">{session.title}</span>
+                    <span className="relay-history-prompt">{session.prompt}</span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      ) : null}
       <section className="relay-card relay-transcript-card" aria-label="对话记录">
         <ol className="relay-transcript">
           {renderedMessages.map((message) => (

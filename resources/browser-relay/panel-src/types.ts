@@ -24,7 +24,17 @@ export type PanelFrame =
   | { op: 'done'; sessionKey: string; status: 'completed' | 'aborted' }
   | { op: 'error'; sessionKey: string; message: string }
   | { op: 'models'; models: PanelModel[] }
+  | { op: 'pastSessions'; sessions: PanelPastSession[] }
   | { op: 'tool'; sessionKey: string; status: 'call' | 'result' | 'progress' };
+
+/** 历史会话摘要 */
+export interface PanelPastSession {
+  id: string;
+  cwd: string;
+  title: string;
+  prompt: string;
+  modified: number;
+}
 
 /** 活动标签响应 */
 export interface ActiveTabInfo {

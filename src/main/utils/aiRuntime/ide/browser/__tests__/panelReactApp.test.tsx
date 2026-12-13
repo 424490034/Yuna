@@ -304,4 +304,22 @@ describe('侧栏 React 面板接线', () => {
       expect(uploads?.[0]?.mimeType).toBe('image/png');
     });
   });
+
+  it('历史会话列表与恢复', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    fireEvent.click(screen.getByText('历史会话'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'pastSessions')).toBe(true));
+
+    chrome.emit({
+      op: 'pastSessions',
+      sessions: [{ id: 't9', cwd: '/w', title: '旧会话', prompt: '你好', modified: 1 }],
+    });
+    await waitFor(() => expect(screen.getByText('旧会话')).toBeTruthy());
+
+    fireEvent.click(screen.getByText('旧会话'));
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'open' && body.resume === 't9')).toBe(true),
+    );
+  });
 });

@@ -23,6 +23,20 @@ export interface PanelTabContext {
   title?: string;
 }
 
+/** 历史会话摘要 */
+export interface PanelPastSession {
+  /** 线程 id */
+  id: string;
+  /** 工作区根 */
+  cwd: string;
+  /** 标题 */
+  title: string;
+  /** 首条用户消息摘要 */
+  prompt: string;
+  /** 更新时间（毫秒） */
+  modified: number;
+}
+
 /** 面板发送携带的图片附件（base64，无 data: 前缀） */
 export interface PanelSendImage {
   /** base64 编码的图片字节（不含 data URL 前缀） */
@@ -74,6 +88,7 @@ export type PanelOutboundFrame =
   | { op: 'done'; sessionKey: string; status: 'completed' | 'aborted' }
   | { op: 'error'; sessionKey: string; message: string }
   | { op: 'models'; models: PanelChatModel[] }
+  | { op: 'pastSessions'; sessions: PanelPastSession[] }
   | { op: 'tool'; sessionKey: string; status: 'call' | 'result' | 'progress' };
 
 /** 由主进程注入的实际能力端口 */
@@ -86,6 +101,8 @@ export interface PanelChatPorts {
   abort(sessionKey: string): Promise<void> | void;
   /** 列出 IDE 已配置模型 */
   listModels(): Promise<PanelChatModel[]>;
+  /** 列出历史会话 */
+  listPastSessions(input: { cwds: string[] }): Promise<PanelPastSession[]>;
 }
 
 /** 出站帧发送回调 */
@@ -252,8 +269,9 @@ export function parsePanelInboundFrame(raw: unknown): PanelInboundFrame | null {
     case 'models':
       return { op: 'models' };
     case 'pastSessions': {
-      const cwds = readStringArray(record.cwds);
-      return cwds && cwds.length > 0 ? { op: 'pastSessions', cwds } : null;
+      // info cwds 可缺省：专属工作区由主进程解析
+      const cwds = readStringArray(record.cwds) ?? [];
+      return { op: 'pastSessions', cwds };
     }
     default:
       return null;
@@ -401,9 +419,11 @@ export function createPanelChatBridgeCore(
           emit({ op: 'models', models });
           return;
         }
-        case 'pastSessions':
-          // info 历史会话由 native host 直连 relay 处理，此处不重复实现
+        case 'pastSessions': {
+          const sessions = await ports.listPastSessions({ cwds: frame.cwds });
+          emit({ op: 'pastSessions', sessions });
           return;
+        }
       }
     },
     onChatEvent(payload: unknown): void {

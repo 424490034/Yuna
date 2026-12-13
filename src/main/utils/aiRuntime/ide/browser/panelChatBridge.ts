@@ -8,12 +8,17 @@ import {
   type PanelChatPorts,
   type PanelOpenInput,
   type PanelOutboundFrame,
+  type PanelPastSession,
   type PanelSendImage,
   type PanelSendInput,
 } from './panelChatBridgeCore';
 import os from 'node:os';
 
-import { createPanelChatThread, startChatSend } from '../../../nodeServer/server/ideAsync/chatRpc';
+import {
+  createPanelChatThread,
+  listPanelThreads,
+  startChatSend,
+} from '../../../nodeServer/server/ideAsync/chatRpc';
 import { abortIdeChat, addIdeChatEventObserver } from '../chat/ideChatService';
 import { readModelsCatalog } from '../../../nodeServer/server/openclaw/models/catalog';
 import { listRegisteredWindowRoots } from '../../../nodeServer/server/ideAsync/workspaceWindowRootRegistry';
@@ -174,6 +179,7 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
         cwd: workspaceRoot,
         title: input.title,
         yunaWinId,
+        ...(input.resume ? { resume: input.resume } : {}),
       });
       return { sessionKey: created.sessionKey, workspaceRoot };
     },
@@ -205,6 +211,19 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
         }
       }
       return out;
+    },
+    async listPastSessions(input: { cwds: string[] }): Promise<PanelPastSession[]> {
+      // info 历史会话取自 Yuna 自身线程（专属工作区），不依赖外部 relay
+      const root = resolvePanelWorkspaceRoot();
+      const cwd = input.cwds[0] ?? root;
+      const items = listPanelThreads(cwd);
+      return items.map((item) => ({
+        id: item.id,
+        cwd: root,
+        title: item.title,
+        prompt: item.prompt,
+        modified: item.modified,
+      }));
     },
   };
   const core = createPanelChatBridgeCore(ports, options.sink);

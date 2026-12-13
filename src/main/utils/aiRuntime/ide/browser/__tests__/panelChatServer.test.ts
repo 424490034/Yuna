@@ -32,6 +32,7 @@ function makeFactory() {
       send: async () => undefined,
       abort: async () => undefined,
       listModels: async () => MODELS,
+      listPastSessions: async () => [],
     };
     return {
       core: createPanelChatBridgeCore(ports, sink),

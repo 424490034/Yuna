@@ -24,6 +24,7 @@ function makePorts(overrides: Partial<PanelChatPorts> = {}): PanelChatPorts {
     send: jest.fn(async () => undefined),
     abort: jest.fn(async () => undefined),
     listModels: jest.fn(async () => models()),
+    listPastSessions: jest.fn(async () => []),
     ...overrides,
   };
 }
@@ -119,6 +120,14 @@ describe('parsePanelInboundFrame', () => {
     expect(parsePanelInboundFrame({ op: 'models' })).toEqual({ op: 'models' });
   });
 
+  it('pastSessions 允许缺省 cwds', () => {
+    expect(parsePanelInboundFrame({ op: 'pastSessions' })).toEqual({ op: 'pastSessions', cwds: [] });
+    expect(parsePanelInboundFrame({ op: 'pastSessions', cwds: ['/w'] })).toEqual({
+      op: 'pastSessions',
+      cwds: ['/w'],
+    });
+  });
+
   it('拒绝未知 op 与非对象', () => {
     expect(parsePanelInboundFrame({ op: 'nope' })).toBeNull();
     expect(parsePanelInboundFrame(null)).toBeNull();
@@ -189,6 +198,23 @@ describe('createPanelChatBridgeCore', () => {
     expect(out).toEqual([
       { op: 'ready', sessionKey: 't1', models: models(), workspaceRoot: '/ws' },
     ]);
+  });
+
+  it('open 携带 resume 时透传给建线程', async () => {
+    const ports = makePorts();
+    const core = createPanelChatBridgeCore(ports, () => undefined);
+    await core.handleInboundFrame({ op: 'open', cwd: '', title: 'T', resume: 'thread-1' });
+    expect(ports.createThread).toHaveBeenCalledWith({ cwd: '', title: 'T', resume: 'thread-1' });
+  });
+
+  it('pastSessions 请求回历史会话列表', async () => {
+    const out: PanelOutboundFrame[] = [];
+    const sessions = [{ id: 't1', cwd: '/w', title: 'T', prompt: 'p', modified: 1 }];
+    const ports = makePorts({ listPastSessions: jest.fn(async () => sessions) });
+    const core = createPanelChatBridgeCore(ports, (f) => out.push(f));
+    await core.handleInboundFrame({ op: 'pastSessions', cwds: ['/w'] });
+    expect(ports.listPastSessions).toHaveBeenCalledWith({ cwds: ['/w'] });
+    expect(out).toEqual([{ op: 'pastSessions', sessions }]);
   });
 
   it('send 未知会话回 error，已知会话转发端口', async () => {
