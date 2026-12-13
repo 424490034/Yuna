@@ -2,8 +2,8 @@
 key: tool.computer
 title: 电脑操作提示
 category: tool
-version: 3
-description: 电脑操作能力的动作、参数、方法目录与安全边界（含 UI 操作分级确认策略）（模型可见工具描述）
+version: 4
+description: 电脑操作能力的动作、参数、方法目录与安全边界（含 UI 操作分级确认策略与安全输入提醒）（模型可见工具描述）
 readonly: true
 ---
 
@@ -83,6 +83,15 @@ Input delivery:
   you want (ref), and act on that ref. The window filter accepts an id, a window number, or a filter object
   with id, app or title, so a window can be picked by title substring instead of by id.
 - The timeout parameter applies to the whole action; without it, the built-in per operation budgets apply.
+
+Secure input (one self-contained reminder per change):
+- A host may keep secure input on while a password field holds the keyboard or a terminal's secure keyboard
+  entry is active. While it is held, its keys are hidden from the tool: the user's Escape does not stop
+  takeover input and their typing does not raise an interference signal, yet input is still delivered.
+  capabilities reports heldInput and globalEscape for this state; input still lands even when globalEscape
+  is false.
+- Do not treat a run made while secure input is held as a failed write. Confirm the result with a fresh
+  screenshot or the accessibility tree, and do not retry blindly while secure input is still on.
 
 Writing text into a field (use this order):
 1. Prefer the accessibility value path, which needs no focus and no input simulation:

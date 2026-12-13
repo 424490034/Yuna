@@ -85,7 +85,7 @@ import {
 	resolveToolCallIdForDetails,
 } from '../../../../../shared/ide/toolRenderDetailsChannel';
 import { pushToolRenderDetailsEvent } from '../../../ai/tools/ide/proxy/toolRenderDetailsPush';
-import { buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
+import { buildHashlineEditFailureHints, buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
 import { splitGrepTargetList } from './tools/grepTargetListCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
 import { isJsonLikeName, opensLikeJson } from './tools/jsonQueryCore';
@@ -423,7 +423,13 @@ function appendEditErrorHints(text: string, result: unknown): string {
   if (kind && !next.includes(`[errorKind: ${kind}]`)) {
     next += `\n[errorKind: ${kind}]`;
   }
-  if (/never displayed|anchors to lines/i.test(next) && !/Hint: read the target/i.test(next)) {
+  // info hashline 失败可重试上下文：按错误分类或正文关键词补一行自包含的恢复指引
+  const failureHints = buildHashlineEditFailureHints(next);
+  for (const hint of failureHints) {
+    next += `\n${hint}`;
+  }
+  // info 兜底：未命中具体分类时保留通用的“先读再改”指引（不重复追加）
+  if (failureHints.length === 0 && /never displayed|anchors to lines/i.test(next) && !/Hint: read the target/i.test(next)) {
     next +=
       '\nHint: read the target lines (or read with :raw) before editing. Gap paste (PUT <N @name / PUT >N @name) only requires the anchor line; range/block paste requires every target line to have been displayed.';
   }

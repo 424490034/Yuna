@@ -1,4 +1,8 @@
-import { buildHashlineEditWarnings, parseHashlinePutRanges } from '../hashlineEditWarningsCore';
+import {
+	buildHashlineEditFailureHints,
+	buildHashlineEditWarnings,
+	parseHashlinePutRanges,
+} from '../hashlineEditWarningsCore';
 
 describe('parseHashlinePutRanges', () => {
 	it('解析 PUT N.=M: 与 body 行（剥离前导 +）', () => {
@@ -61,5 +65,45 @@ describe('buildHashlineEditWarnings', () => {
 			preText: '# not markdown\n```',
 		});
 		expect(warnings).toEqual([]);
+	});
+});
+
+describe('buildHashlineEditFailureHints', () => {
+	it('stale_tag 返回重新读取并重试的提示', () => {
+		const hints = buildHashlineEditFailureHints('error: [errorKind=stale_tag] section tag mismatch');
+		expect(hints).toHaveLength(1);
+		expect(hints[0]).toContain('re-read');
+		expect(hints[0]).toContain('retry');
+	});
+
+	it('no_match 返回先展示锚点行的提示', () => {
+		const hints = buildHashlineEditFailureHints(
+			'error: [errorKind=no_match] anchor line 9 was never shown to you',
+		);
+		expect(hints[0]).toContain('re-read the target lines');
+	});
+
+	it('out_of_range 返回按当前行数调整范围的提示', () => {
+		const hints = buildHashlineEditFailureHints(
+			'error: [errorKind: out_of_range] Range end 12 is outside a.ts (8 lines)',
+		);
+		expect(hints[0]).toContain('line count');
+	});
+
+	it('无结构化分类时按正文关键词兜底', () => {
+		const hints = buildHashlineEditFailureHints('The file changed while the edit was being prepared');
+		expect(hints[0]).toContain('file changed');
+	});
+
+	it('已有等价 Hint 时不重复追加', () => {
+		const hints = buildHashlineEditFailureHints(
+			'error: [errorKind=stale_tag] stale\nHint: the file changed since its tag was read; re-read it and retry.',
+		);
+		expect(hints).toEqual([]);
+	});
+
+	it('空文本或无关文本不产生提示', () => {
+		expect(buildHashlineEditFailureHints('   ')).toEqual([]);
+		expect(buildHashlineEditFailureHints('error: permission denied')).toEqual([]);
 	});
 });
