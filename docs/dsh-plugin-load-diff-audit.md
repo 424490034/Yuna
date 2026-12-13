@@ -240,6 +240,38 @@
 
 **仍未实施（官方有而宿主无，记录边界）**：~~iframe Script Realm~~（2026-12-12 第五轮·B 用户拍板补齐，见下）；~~多 combo 分片~~（同轮补齐）；`/plugins/<pkg>/assets/<path>` 包资产路由（宿主 require.asset 恒等返回，插件资产暂无消费样本）。
 
+## 十、实机测试记录（2026-12-13，`pnpm start:debug:ide` + userData 全量 13 插件 + CDP 驱动真实窗口）
+
+### 链路验证结论（全链打通）
+
+**主进程侧全绿**：13 插件 cordis 接入全部 `ok=true active=true`；bundle rows 58 base rows / 0 failed（1 未激活属官方行语义）；`plugins:getClientEntries` 返回全量条目。
+
+**渲染层链路全通**：引导 → `plugins:getClientEntries` → combo 预取（GET 分片）→ `__DSH_BOOT__` 工厂注册（`__yunaPluginClientDebug.dshModules=10`）→ 逐插件 `apply(ctx)` 激活 → **6/10 用户 dsh 插件完全激活**（at-file 挂 `chat.composer.above`+`conversation.input.overlay`+`settings.plugins.detail`；screen-attention-perm 挂 `sidebar.right.tab`；connect-trae/cost-meter/marketplace/vision-router 激活成功）→ 插件管理页/市场页 UI 真实渲染。
+
+### 实机暴露并当日修复的缺陷（5 处）
+
+| # | 缺陷 | 根因 | 修复 | 落点 |
+|---|---|---|---|---|
+| L1 | `GET /api/ide/plugin/combo` 404 | 路由方法白名单 `NeedCustomPostRequestUrl` 漏登 `IdePluginCombo`（默认仅 POST，浏览器直接 GET 被外层 404） | 补 GET 注册 | nodeServer/router/index.ts |
+| L2 | combo 多条目整单 500 | `getClientEntries` 对「声明了 dsh.client 但入口源码缺失」的插件（billion-context 等）与行包（dsh-typert-registry/api-gateway）仍下发条目 → 端点 readFileSync ENOENT 整单失败 | 两个 builder 补入口文件存在性门槛 | pluginClientRuntime.ts |
+| L3 | combo 内除首个插件外全部 `dsh-module-not-registered` | 差集定位假设「一次求值=一个插件模块」，combo 共享求值一次注册多个模块、后续激活缓存命中无差集 | 按官方「模块 id 即插件包名」语义：名称精确/后缀定位优先，差集兜底 | dshClientActivator.ts |
+| L4 | dsh-vision-router `requires the DSH package-local async client loader` | 插件校验 `require.async` 为函数，宿主 makeDshRequire 只有同步 chunk 面 | makeDshRequire 补 `require.async`（与同步 chunk 同口径包 Promise） | dshModuleRegistry.ts |
+| L5 | dsh-at-file `createSnapshotStore is not a function` → 后续 `ctx.on is not a function` | `@deepseek-ai/dsh-client-runtime` 为空占位；ctx 缺事件订阅面 | ①client-runtime 别名指向 store 桥（createSnapshotStore 等价）；②ctx.on 宿主事件订阅面（订阅/退订语义先行，发布点 emitDshHostEvent 待连接状态接线）；③ctx.get('inputTriggers') 最小注册面（registerSource/sessionOf 降级语义） | dshModuleRegistry.ts、dshContextShim.ts |
+| L6 | 激活循环中断（单插件崩溃静默终止后续装配） | 循环内 await 无兜底 | 循环级 .catch 按失败结果记录并继续 | usePluginClientSlots.ts |
+
+### 实机已知剩余缺口（下一期输入/服务桥）
+
+- **3 插件激活失败**：dsh-context/dsh-mnemon `e.inject is not a function`、dsh-web-search-pro `undefined (reading 'get')`——缺口为 `betterSidebar/betterLocale/conversation/uiWorkspace` 等服务桥（部分是插件间 provide/get 共享，宿主表已进程级共享，待对具体服务形状）；
+- **bundle:remote-access** 模块名定位不中（其 bundle 自注册 id 与行 id 推导均不匹配，待查其 client.js 注册名）；
+- **input trigger 消费面**：at-file 的 `@` source 已登记，宿主输入框候选注入接线未做（占位符「@ 上下文」为宿主文案）；
+- **connection/reset 事件发布点**：订阅面已提供，宿主连接状态桥接未接线。
+
+### 实机环境备注（复测要点）
+
+- dev 冷启动 App 分包超大（~3 万模块图）：vite dev 冷转换 >60s 引导预算 → 先用 worktree `warm-graph.cjs` BFS 预热（2892 模块）再 reload；vite 存活期缓存有效，electronmon 重启不受影响；
+- vite「插件路由反代目标」在 vite 启动时一次性解析 `ready-ide.json`（此时本实例 ready 文件未生成 → 回落 13114）：与 /api 直连 nodeServer 无关（渲染层 RPC 直连各自实例端口），但多实例并存时 `/plugins`、`/dsh-*` 段会打到错误实例——多实例并存复测时注意该端口错配；
+- electronmon 优雅重启经 before-quit 退出闸门，旧实例可能滞留占住 9223/13114 → 重启前先按 StartTime 精准清理 electron 进程树。
+
 ### 八·五·B 第五轮·B：iframe Script Realm + 多 combo 分片（2026-12-12 用户问「除包资产外还能同步吗」→ 全部同步）
 
 > 官方语义源码取证：dsh-client-script-realm-iframe（hidden 同源 iframe + `<script src=blob>` 执行 + expose 只读绑定 + dispose）、dsh-client-modules partitionComboRecords（MAX_COMBO_URL_BYTES 3KB URL 分区）。

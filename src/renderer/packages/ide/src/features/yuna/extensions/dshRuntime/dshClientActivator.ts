@@ -37,6 +37,22 @@ export interface DshActivationResult {
 /** 插件 id → 首次激活定位到的 bundle 模块 id（缓存命中重复激活用） */
 const dshModuleIdByPluginId = new Map<string, string>();
 
+/**
+ * 从插件贡献键推导 bundle 自注册的模块名（官方语义：模块 id 即插件包名）
+ *
+ * `user:D:/.../dsh-at-file` → `dsh-at-file`；`bundle:remote-access` → `remote-access`。
+ * combo 共享求值下差集只对组合内首个激活的插件有效（见 activateDshClientModule 内注），
+ * 名称定位是组合内其余插件的主定位路径。
+ *
+ * @param pluginId 插件贡献键
+ * @returns 期望的 bundle 模块名（无法推导为空串）
+ */
+function pluginModuleNameOf(pluginId: string): string {
+  const afterScheme = pluginId.includes(':') ? pluginId.slice(pluginId.indexOf(':') + 1) : pluginId;
+  const segments = afterScheme.split(/[\\/]/).filter((segment) => segment.length > 0);
+  return segments[segments.length - 1] ?? afterScheme;
+}
+
 /** 激活记录（插件 id → 最近一次结果；诊断全局读取） */
 const activationLog = new Map<string, { ok: boolean; error?: string; registeredSlots: string[] }>();
 
@@ -84,9 +100,18 @@ export async function activateDshClientModule(
   // info 官方 __DSH_BOOT__ 图语义：bundle 源码求值只完成 factory 注册，图在此统一求值
   //      （require 可跨模块懒解析，求值顺序不再约束插件 bundle 的模块引用关系）
   const graphFailures = evaluateDshModuleGraph();
-  // info 差集定位本次求值自注册的模块 id；缓存命中时回落首次记录
+  // info 差集定位本次求值自注册的模块 id；缓存命中时回落首次记录。
+  //      combo 共享求值下差集只对组合内首个激活的插件成立（一次求值注册多个模块，
+  //      后续激活复用缓存无新差集），故先按官方「模块 id 即插件包名」语义做
+  //      名称精确/后缀定位（行包 id 可差 dsh- 包前缀），差集仅作兜底。
   const freshModuleId = listDshPluginModuleIds().find((id) => !before.has(id));
-  const moduleId = freshModuleId ?? dshModuleIdByPluginId.get(pluginId);
+  const moduleName = pluginModuleNameOf(pluginId);
+  const registeredIds = listDshPluginModuleIds();
+  let moduleId = moduleName ? registeredIds.find((id) => id === moduleName) : undefined;
+  if (!moduleId && moduleName) {
+    moduleId = registeredIds.find((id) => id.endsWith(`-${moduleName}`));
+  }
+  moduleId = moduleId ?? freshModuleId ?? dshModuleIdByPluginId.get(pluginId);
   if (!moduleId) {
     // info 图求值失败时把原因并入错误（插件 bundle 的 require 缺失等可见可查）
     const graphReason = graphFailures.map((item) => `${item.id}: ${item.reason}`).join('；');

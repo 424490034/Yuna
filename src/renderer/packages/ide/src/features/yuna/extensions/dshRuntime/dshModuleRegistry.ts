@@ -114,6 +114,10 @@ const sharedModules: Record<string, unknown> = {
   // info 官方快照 store 引擎的宿主等价实现（官方包不在渲染层依赖树；
   //      发现页等 client bundle 经模块图 require，契约面见 dshClientStoreBridge）
   '@deepseek-ai/dsh-client-store': dshClientStoreModule,
+  // info 官方 client runtime 的宿主等价实现：dsh 插件 client bundle 经
+  //      `<runtime>/client` 子路径消费 createSnapshotStore 等引擎面（实机 dsh-at-file
+  //      激活实证；空占位会让 import_client.createSnapshotStore 抛 not a function）
+  '@deepseek-ai/dsh-client-runtime': dshClientStoreModule,
   // info 以下模块在当前版本 dsh bundle 中声明但零消费，占位防宿主校验报错
   '@deepseek-ai/dsh-client-ui-settings': {},
   '@deepseek-ai/dsh-client-ui-slots': {},
@@ -156,6 +160,8 @@ const dshRequire = (moduleId: string): unknown => {
 function makeDshRequire(ownerId: string): ((moduleId: string) => unknown) & {
   /** 包资产引用解析（官方 require.asset：引用 → 可加载 URL） */
   asset: (reference: string) => string;
+  /** 包内异步 chunk 加载（官方 require.async：>=0.2.1-rc.5 包面） */
+  async: (request: unknown) => Promise<unknown>;
 } {
   const requireFn = (moduleId: string): unknown => {
     // info 官方 requireChunk：`./` 前缀 + 合法 chunk 文件名 → 包内 chunk 注册键
@@ -177,6 +183,19 @@ function makeDshRequire(ownerId: string): ((moduleId: string) => unknown) & {
     return dshRequire(moduleId);
   };
   requireFn.asset = (reference: string): string => resolveDshAssetReference(ownerId, reference);
+  // info 官方 require.async（包内异步 chunk）：与同步 chunk 同一解析口径包成 Promise。
+  //      chunk 工厂在 bundle 求值期已登记、图求值期已求值，正常路径立即 resolve；
+  //      未登记的 chunk 按官方语义显式失败（可见可查，不静默悬挂）
+  requireFn.async = (request: unknown): Promise<unknown> => {
+    if (typeof request !== 'string' || request.trim().length === 0) {
+      return Promise.reject(new Error('dsh-require-async-invalid'));
+    }
+    try {
+      return Promise.resolve(requireFn(request));
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
   return requireFn;
 }
 

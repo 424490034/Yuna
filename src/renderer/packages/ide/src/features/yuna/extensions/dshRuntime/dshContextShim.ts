@@ -58,6 +58,32 @@ type DshLocaleDicts = Record<string, Record<string, string>>;
 /** 插件斜杠命令执行事件名（remote.commands.execute 桥接） */
 export const PLUGIN_SLASH_COMMAND_EVENT = 'yuna:plugin-slash-command';
 
+/** 宿主事件处理器（ctx.on 订阅面） */
+type DshHostEventHandler = (payload?: unknown) => void;
+
+/** 宿主事件订阅表（事件名 → 处理器集；跨插件共享一个宿主事件面） */
+const dshHostEventHandlers = new Map<string, Set<DshHostEventHandler>>();
+
+/**
+ * 发布宿主事件（官方 cordis host events 等价面）
+ *
+ * @param name 事件名（如 connection/reset）
+ * @param payload 事件负载
+ */
+export function emitDshHostEvent(name: string, payload?: unknown): void {
+  const handlers = dshHostEventHandlers.get(name);
+  if (!handlers) {
+    return;
+  }
+  for (const handler of [...handlers]) {
+    try {
+      handler(payload);
+    } catch (error) {
+      console.warn(`[dsh-ctx] 宿主事件 "${name}" 处理器抛错`, error);
+    }
+  }
+}
+
 /** 插件斜杠命令执行事件负载 */
 export interface PluginSlashCommandDetail {
   /** 会话 id（未关联会话为 null） */
@@ -560,6 +586,31 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       const dispose = effect();
       return track(typeof dispose === 'function' ? (dispose as () => void) : () => undefined);
     },
+    // info 宿主事件订阅面（官方 ctx.on：事件名 → 处理器，返回退订函数）。已知消费面
+    //      connection/reset（重连后插件自清理状态）；发布点 emitDshHostEvent 待连接
+    //      状态桥接接线，订阅通道与退订语义先行（apply 门禁不再因 ctx.on 缺失卡壳）
+    on: (name: unknown, handler: unknown): (() => void) => {
+      if (typeof name !== 'string' || name.length === 0 || typeof handler !== 'function') {
+        return () => undefined;
+      }
+      let handlers = dshHostEventHandlers.get(name);
+      if (!handlers) {
+        handlers = new Set<DshHostEventHandler>();
+        dshHostEventHandlers.set(name, handlers);
+      }
+      const typed = handler as DshHostEventHandler;
+      handlers.add(typed);
+      return track(() => {
+        const current = dshHostEventHandlers.get(name);
+        if (!current) {
+          return;
+        }
+        current.delete(typed);
+        if (current.size === 0) {
+          dshHostEventHandlers.delete(name);
+        }
+      });
+    },
     provide: (name: string, value: unknown): void => {
       // info 宿主不消费插件 provide 的服务；登记供插件自身 provide → get 回路与调试可见
       providedServices.set(name, value);
@@ -599,6 +650,23 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (name === 'sidebarRight') {
         // info 打开 tab 的宿主动作暂为降级空实现（快捷键触发无跳转，tab 手动切换可用）
         return { openTab: (): void => undefined };
+      }
+      if (name === 'inputTriggers') {
+        // info 官方 input trigger 注册面最小等价：登记 source（键 = trigger\0name）并返回退订；
+        //      sessionOf 回落「无会话作用域」undefined（插件自行降级），宿主输入框消费接线
+        //      （@ 候选注入）随输入桥下一期补齐。登记面先行让 apply 门禁放行
+        return {
+          registerSource: (source: unknown): (() => void) => {
+            const record = (source ?? {}) as { trigger?: unknown; name?: unknown };
+            const key = `${String(record.trigger ?? '')}\u0000${String(record.name ?? '')}`;
+            inputTriggerSources.set(key, record);
+            return () => {
+              inputTriggerSources.delete(key);
+            };
+          },
+          sessionOf: (): undefined => undefined,
+          sources: (): unknown[] => [...inputTriggerSources.values()],
+        };
       }
       if (name === 'configForms') {
         // info DSH configForms 服务：按 entryId（插件贡献键）取共享 ConfigForm
@@ -771,6 +839,9 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
 
 /** 插件 provide 登记表（进程级，调试可见） */
 const providedServices = new Map<string, unknown>();
+
+/** 插件 input trigger source 登记表（进程级；键 = trigger\0name） */
+const inputTriggerSources = new Map<string, unknown>();
 
 /** 宿主按 keyed 语义消费的官方词汇（出口 listKeyed 按 cellKey shadowing） */
 const KEYED_HOST_SLOTS: ReadonlySet<string> = new Set([
