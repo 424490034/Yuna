@@ -10,6 +10,10 @@
  * - 单个非法条目被丢弃，不阻断整份清单（真实扩展常携带大量未支持贡献点）。
  */
 import { resolveInRoot } from '../../../nodeServer/server/ideAsync/workspacePath';
+import {
+	readExtensionRuntimeDeclaration,
+	type ExtRuntimeDeclaration,
+} from './extRuntimeApprovalCore';
 
 /** 语言贡献点（白名单字段） */
 export interface ExtContribLanguage {
@@ -83,6 +87,8 @@ export interface ExtManifest {
 	activationEvents: string[];
 	/** 白名单贡献点 */
 	contributes: ExtManifestContributes;
+	/** 扩展运行时能力声明（未声明时缺省） */
+	runtime?: ExtRuntimeDeclaration;
 	/** 原始清单（供宿主 registerExtension 使用，不做裁剪） */
 	raw: Record<string, unknown>;
 }
@@ -342,6 +348,8 @@ export function parseExtensionManifest(raw: unknown, extensionDir: string): ExtM
 	const icon = rawIcon && resolveInRoot(extensionDir, rawIcon) ? rawIcon : null;
 	const id = `${publisher}.${name}`;
 	const contributes = parseContributes(raw.contributes, extensionDir);
+	// info 仅在声明运行时能力时输出字段，保持既有清单形状不变
+	const runtime = readExtensionRuntimeDeclaration(raw);
 	return {
 		id,
 		publisher,
@@ -353,6 +361,7 @@ export function parseExtensionManifest(raw: unknown, extensionDir: string): ExtM
 		main,
 		activationEvents: parseActivationEvents(raw, id, raw.contributes),
 		contributes,
+		...(runtime.capabilities.length > 0 ? { runtime } : {}),
 		raw,
 	};
 }
