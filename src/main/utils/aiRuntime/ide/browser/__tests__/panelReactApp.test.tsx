@@ -285,4 +285,23 @@ describe('侧栏 React 面板接线', () => {
     render(<App />);
     await waitFor(() => expect(chrome.storageStore['yuna.panel.react']).toBeDefined());
   });
+
+  it('上传图片随消息发送 image_ref 附件', async () => {
+    const chrome = installChrome();
+    const { container } = render(<App />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByLabelText('移除图片 1')).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '看图' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
+    await waitFor(() => {
+      const send = chrome.requests().find((body) => body.op === 'send');
+      const uploads = send?.uploads as Array<{ mimeType?: string }> | undefined;
+      expect(uploads?.[0]?.mimeType).toBe('image/png');
+    });
+  });
 });

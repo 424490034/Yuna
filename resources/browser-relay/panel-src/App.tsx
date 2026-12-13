@@ -35,6 +35,8 @@ export function App() {
   const [chips, setChips] = useState<TabChip[]>([]);
   /** 暂存截图（随下条消息发送） */
   const [pendingImage, setPendingImage] = useState<CapturedImage | null>(null);
+  /** 上传图片（随下条消息的 image_ref 部件发送） */
+  const [pendingUploads, setPendingUploads] = useState<CapturedImage[]>([]);
   /** 截图进行中 */
   const [capturing, setCapturing] = useState(false);
   /** 教学录制步骤 */
@@ -62,6 +64,8 @@ export function App() {
   const idRef = useRef(0);
   /** 录制中标志（供事件回调读取） */
   const recordingRef = useRef(false);
+  /** 上传文件输入引用 */
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   /** 生成下一条气泡 id */
   const nextId = useCallback((prefix: string): string => {
@@ -249,14 +253,16 @@ export function App() {
         text: sendText,
         ...(modelKey ? { model: modelKey } : {}),
         ...(pendingImage ? { images: [pendingImage] } : {}),
+        ...(pendingUploads.length > 0 ? { uploads: pendingUploads } : {}),
       });
-      // info 截图随消息一次性消费：发送成功后清空
+      // info 截图/上传一次性消费：发送成功后清空
       setPendingImage(null);
+      setPendingUploads([]);
     } catch (sendError) {
       setWorking(false);
       setError(sendError instanceof Error ? sendError.message : String(sendError));
     }
-  }, [draft, working, ensureSession, modelKey, pendingImage, chips, nextId]);
+  }, [draft, working, ensureSession, modelKey, pendingImage, pendingUploads, chips, nextId]);
 
   /** 截取当前标签并暂存 */
   const capture = useCallback(async () => {
@@ -289,6 +295,33 @@ export function App() {
     } finally {
       setCapturing(false);
     }
+  }, []);
+
+  /** 读取上传图片文件为附件 */
+  const uploadFiles = useCallback((files: FileList | null) => {
+    if (!files || files.length === 0) {
+      return;
+    }
+    Array.from(files).forEach((file) => {
+      if (!file.type.startsWith('image/')) {
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const comma = result.indexOf(',');
+        const data = comma >= 0 ? result.slice(comma + 1) : result;
+        if (data) {
+          setPendingUploads((prev) => [...prev, { data, mimeType: file.type }]);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  }, []);
+
+  /** 移除一张上传图片 */
+  const removeUpload = useCallback((index: number) => {
+    setPendingUploads((prev) => prev.filter((_, at) => at !== index));
   }, []);
 
   /** 添加当前标签为上下文 */
@@ -460,6 +493,27 @@ export function App() {
             </button>
           </div>
         ) : null}
+        {pendingUploads.length > 0 ? (
+          <div className="relay-capture-chip">
+            {pendingUploads.map((upload, index) => (
+              <span key={`upload-${index}`} className="relay-upload-item">
+                <img
+                  className="relay-capture-thumb"
+                  src={`data:${upload.mimeType};base64,${upload.data}`}
+                  alt={`待发送图片 ${index + 1}`}
+                />
+                <button
+                  type="button"
+                  className="relay-chip-remove"
+                  aria-label={`移除图片 ${index + 1}`}
+                  onClick={() => removeUpload(index)}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
         <textarea
           className="relay-textarea"
           value={draft}
@@ -491,6 +545,26 @@ export function App() {
               </option>
             ))}
           </select>
+          <input
+            ref={fileInputRef}
+            className="relay-file-input"
+            type="file"
+            accept="image/*"
+            multiple
+            aria-label="上传图片文件"
+            onChange={(event) => {
+              uploadFiles(event.target.files);
+              event.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            className="relay-button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={working}
+          >
+            上传图片
+          </button>
           <button type="button" className="relay-button" onClick={() => void addTab()} disabled={working}>
             添加当前标签
           </button>

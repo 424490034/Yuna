@@ -21,6 +21,8 @@ import {
   getYunaAttachmentDir,
   writeYunaAttachmentBuffer,
 } from '../../../nodeServer/server/ideAsync/yunaImageAttachmentCore';
+import { buildImageRefPart, type ImageRefPart } from './panelImageParts';
+import { createHash } from 'node:crypto';
 
 /** 面板对话桥实例 */
 export interface PanelChatBridge {
@@ -121,6 +123,43 @@ async function persistPanelScreenshot(images?: PanelSendImage[]): Promise<string
 }
 
 /**
+ * 将面板上传图片落盘并构造 image_ref 部件
+ * @param uploads 上传图片附件
+ * @returns image_ref 部件数组（落盘失败项跳过）
+ */
+async function buildPanelUploadParts(uploads?: PanelSendImage[]): Promise<ImageRefPart[]> {
+  if (!uploads || uploads.length === 0) {
+    return [];
+  }
+  const parts: ImageRefPart[] = [];
+  for (const upload of uploads) {
+    try {
+      const buffer = Buffer.from(upload.data, 'base64');
+      if (buffer.length === 0) {
+        continue;
+      }
+      const relPath = await writeYunaAttachmentBuffer(
+        getYunaAttachmentDir(),
+        buffer,
+        `panel-upload.${extensionForMime(upload.mimeType)}`,
+      );
+      const sha256 = createHash('sha256').update(buffer).digest('hex');
+      parts.push(
+        buildImageRefPart({
+          relPath,
+          mimeType: upload.mimeType,
+          sizeBytes: buffer.length,
+          sha256,
+        }),
+      );
+    } catch {
+      // info 单张失败不影响其它图片
+    }
+  }
+  return parts;
+}
+
+/**
  * 创建面板对话桥并订阅 IDE 线程事件
  * @param options 出站发送与窗口标识
  * @returns 对话桥实例
@@ -141,6 +180,8 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
     async send(input: PanelSendInput): Promise<void> {
       // info 截图随消息：落盘为 yuna 附件后按特性信封 screenshotId 附带
       const screenshotId = await persistPanelScreenshot(input.images);
+      // info 上传图片：落盘并构造 image_ref 部件随消息 parts 传递
+      const parts = await buildPanelUploadParts(input.uploads);
       startChatSend(yunaWinId, {
         threadId: input.sessionKey,
         text: input.text,
@@ -148,6 +189,7 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
         ...(screenshotId
           ? { featureType: 'browser', featureContext: { screenshotId } }
           : {}),
+        ...(parts.length > 0 ? { parts } : {}),
       });
     },
     async abort(sessionKey: string): Promise<void> {

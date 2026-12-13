@@ -53,6 +53,8 @@ export interface PanelSendInput {
   model?: string;
   /** 图片附件 */
   images?: PanelSendImage[];
+  /** 上传图片附件（走 image_ref 部件通道） */
+  uploads?: PanelSendImage[];
   /** 标签上下文 */
   tabContext?: PanelTabContext;
 }
@@ -233,6 +235,10 @@ export function parsePanelInboundFrame(raw: unknown): PanelInboundFrame | null {
       if (images) {
         frame.images = images;
       }
+      const uploads = readImages(record.uploads);
+      if (uploads) {
+        frame.uploads = uploads;
+      }
       const tabContext = readTabContext(record.tabContext);
       if (tabContext) {
         frame.tabContext = tabContext;
@@ -357,6 +363,9 @@ export function createPanelChatBridgeCore(
     const input: PanelSendInput = { sessionKey: frame.sessionKey, text: frame.text };
     if (frame.images) {
       input.images = frame.images;
+    }
+    if (frame.uploads) {
+      input.uploads = frame.uploads;
     }
     if (frame.tabContext) {
       input.tabContext = frame.tabContext;

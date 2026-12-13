@@ -91,6 +91,22 @@ describe('parsePanelInboundFrame', () => {
     ).toEqual({ op: 'send', sessionKey: 'k', text: 'hi' });
   });
 
+  it('解析 send 的上传图片', () => {
+    expect(
+      parsePanelInboundFrame({
+        op: 'send',
+        sessionKey: 'k',
+        text: 'hi',
+        uploads: [{ data: 'AA', mimeType: 'image/jpeg' }],
+      }),
+    ).toEqual({
+      op: 'send',
+      sessionKey: 'k',
+      text: 'hi',
+      uploads: [{ data: 'AA', mimeType: 'image/jpeg' }],
+    });
+  });
+
   it('拒绝空文本 send', () => {
     expect(parsePanelInboundFrame({ op: 'send', sessionKey: 'k', text: '' })).toBeNull();
   });
