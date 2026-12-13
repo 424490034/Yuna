@@ -11,8 +11,18 @@ import {
 /** 主进程管理器返回值（默认无管理器） */
 const mockGetManager = jest.fn();
 
+/** 子代理任务视图最小结构（测试桩） */
+interface SubAgentJobViewStub {
+  id: string;
+  type: string;
+  status: string;
+  label: string;
+  startTime: number;
+  agentId?: string;
+}
+
 /** 子代理任务视图返回值（默认无任务） */
-const mockListSubAgentJobViews = jest.fn(() => []);
+const mockListSubAgentJobViews = jest.fn((_threadId?: string): SubAgentJobViewStub[] => []);
 
 jest.mock('../../../../aiRuntime/ide/chat/ideAsyncJobs', () => ({
   getIdeAsyncJobManager: () => mockGetManager(),
