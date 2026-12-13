@@ -2491,6 +2491,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.languageServers.enableHint': '关闭时不启动任何语言服务器进程。',
   'settings.languageServers.workspaceBridge': '工作区桥（实验性）',
   'settings.languageServers.workspaceBridgeHint': '将 IDE 工作区投射到扩展宿主的语言服务，使工程配置（tsconfig）与多根工作区生效。改动在下次启动生效。',
+  'settings.languageServers.workspaceDiagnostics': '工作区诊断',
+  'settings.languageServers.workspaceDiagnosticsHint': '允许 lsp 诊断以 file="*" 运行项目检查器（cargo check、tsc --noEmit、go build、pyright 等），会执行项目可控代码与配置。仅此处（操作者层）可修改，项目配置不可覆写。',
   'settings.languageServers.disabledHint': '语言支持当前已关闭。开启后可在下方按需下载语言服务器。',
   'settings.languageServers.loading': '加载中…',
   'settings.languageServers.download': '下载',

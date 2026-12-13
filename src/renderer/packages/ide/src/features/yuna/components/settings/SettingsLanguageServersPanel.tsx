@@ -31,6 +31,8 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 	const [enabled, setEnabled] = useState(false);
 	// info 工作区桥开关（实验性）：把 IDE 工作区投射到扩展宿主的语言服务
 	const [workspaceBridge, setWorkspaceBridge] = useState(false);
+	// info 工作区诊断门（lsp.workspaceDiagnostics）：仅操作者层可改，项目配置不可覆写
+	const [workspaceDiagnostics, setWorkspaceDiagnostics] = useState(true);
 	const [loading, setLoading] = useState(true);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	const [errorText, setErrorText] = useState<string | null>(null);
@@ -51,6 +53,7 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 				setServers(resp.servers ?? []);
 				setEnabled(resp.enabled === true);
 				setWorkspaceBridge(resp.workspaceBridge === true);
+				setWorkspaceDiagnostics(resp.workspaceDiagnostics !== false);
 			}
 		} catch {
 			// info 静默：设置页不应因状态查询失败而中断
@@ -147,6 +150,21 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 				/>
 				<S.SwitchTitle>{t('settings.languageServers.workspaceBridge')}</S.SwitchTitle>
 				<S.SwitchHint>{t('settings.languageServers.workspaceBridgeHint')}</S.SwitchHint>
+			</S.SwitchRow>
+			<S.SwitchRow>
+				<input
+					type="checkbox"
+					checked={workspaceDiagnostics}
+					disabled={loading || busyKey === 'workspaceDiagnostics'}
+					onChange={(event) => {
+						void runManage(
+							{ op: 'setWorkspaceDiagnostics', enabled: event.target.checked },
+							'workspaceDiagnostics',
+						);
+					}}
+				/>
+				<S.SwitchTitle>{t('settings.languageServers.workspaceDiagnostics')}</S.SwitchTitle>
+				<S.SwitchHint>{t('settings.languageServers.workspaceDiagnosticsHint')}</S.SwitchHint>
 			</S.SwitchRow>
 			{!enabled ? <S.Muted>{t('settings.languageServers.disabledHint')}</S.Muted> : null}
 			{errorText ? <S.ErrorText>{errorText}</S.ErrorText> : null}

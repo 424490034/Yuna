@@ -1174,6 +1174,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							composerOverlaysApiRef.current?.syncComposerOverlays(root, slot),
 						slashCommandKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>
 							composerOverlaysApiRef.current?.slashCommandKeyDown(event) ?? false,
+						slashConsumePendingSubmit: () =>
+							composerOverlaysApiRef.current?.consumePendingCommandSubmit() ?? false,
 						atMentionKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>
 							composerOverlaysApiRef.current?.atMentionKeyDown(event) ?? false,
 						urlCompletionKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>

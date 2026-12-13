@@ -17,6 +17,18 @@ export interface WorkspaceDirsInput {
 const WORKING_DIR_SUFFIX = ' (工作目录)';
 
 /**
+ * 将目录路径包裹为 markdown 行内代码。
+ * 报告卡经 markdown 渲染：Windows 路径中的反斜杠（如 `node_modules\.cache`）
+ * 会被当作转义序列吞掉，行内代码段按字面量渲染，路径完整可见。
+ *
+ * @param dir 目录路径
+ * @returns 行内代码形式的路径
+ */
+function formatDirectoryLine(dir: string): string {
+  return `\`${dir}\``;
+}
+
+/**
  * 生成目录清单行（工作目录在前并标注）。
  *
  * @param input 目录清单入参
@@ -25,14 +37,14 @@ const WORKING_DIR_SUFFIX = ' (工作目录)';
 export function workspaceDirectoryLines(input: WorkspaceDirsInput): string[] {
   const lines: string[] = [];
   if (input.workingDirectory) {
-    lines.push(`${input.workingDirectory}${WORKING_DIR_SUFFIX}`);
+    lines.push(`${formatDirectoryLine(input.workingDirectory)}${WORKING_DIR_SUFFIX}`);
   }
   for (const dir of input.additionalDirectories) {
     // 空条目与重复工作目录跳过
     if (!dir || dir === input.workingDirectory) {
       continue;
     }
-    lines.push(dir);
+    lines.push(formatDirectoryLine(dir));
   }
   return lines;
 }

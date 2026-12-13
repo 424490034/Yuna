@@ -71,6 +71,8 @@ export interface ComposerOverlaysControllerResult {
 	syncComposerOverlays: (root: HTMLElement, slot: AtComposerSlot) => void;
 	// info 斜杠菜单键盘处理（返回是否已消费）
 	slashCommandKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => boolean;
+	// info 取回并清空「斜杠命令 Enter 采纳后待提交」标记
+	consumePendingCommandSubmit: () => boolean;
 	// info @ 菜单键盘处理（返回是否已消费）
 	atMentionKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => boolean;
 	// info URL 菜单键盘处理（返回是否已消费）

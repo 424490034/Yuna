@@ -92,6 +92,8 @@ export function useComposerSlashCommand(
 	const lastSlashQueryRef = useRef('');
 	// info 命令使用统计：同层按 frecency 排序，选中后记录
 	const frecency = useSlashCommandFrecency();
+	// info Enter 直执待发送标记：命令行 Enter 采纳后由 composer 触发一次发送（补全即提交语义）
+	const pendingCommandSubmitRef = useRef(false);
 
 	const mergedEntries = useMemo(
 		() =>
@@ -463,6 +465,8 @@ export function useComposerSlashCommand(
 					if (it.kind === 'subcommand' && runInlineSubcommand(it.row)) {
 						return true;
 					}
+					// info 命令行 Enter 采纳后标记待发送：由 composer 在草稿回流后立即提交（不二次回车）
+					pendingCommandSubmitRef.current = it.kind === 'command' && it.row.insert.type === 'chip';
 					applySlashSelectionRef.current(it);
 				}
 				return true;
@@ -501,5 +505,11 @@ export function useComposerSlashCommand(
 		applySlashSelection,
 		handleSlashKeyDown,
 		closeSlashMenu,
+		/** 取回并清空「Enter 采纳命令后待提交」标记（composer 在草稿回流后据此触发发送） */
+		consumePendingCommandSubmit: useCallback(() => {
+			const pending = pendingCommandSubmitRef.current;
+			pendingCommandSubmitRef.current = false;
+			return pending;
+		}, []),
 	};
 }

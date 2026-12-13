@@ -272,6 +272,36 @@ describe('useComposerAtMention 模型子视图', () => {
 		expect(subIds).toContain('model:gpt-4o');
 		expect(subIds).toContain('role:judge');
 	});
+
+	/** 输入模型名时顶层候选直接并入模型行，无需先进入子视图 */
+	it('输入模型名时顶层直接命中模型行', async () => {
+		jest.useFakeTimers();
+		try {
+			const { result, richRoot } = renderAtMention(undefined, {
+				modelMenuSource: { models: [{ id: 'glm-5', displayName: 'GLM-5' }], roleModels: {} },
+			});
+			// info 文本探针改为 @模型名：query=glm-5
+			(textBeforeCaretForAt as jest.Mock).mockReturnValue('@glm-5');
+			await act(async () => {
+				result.current.syncAtFromRich(richRoot, 'bottom');
+			});
+			await act(async () => {
+				jest.advanceTimersByTime(100);
+			});
+			expect(result.current.atMenuItems.map((it) => it.id)).toContain('model:glm-5');
+			// info 空 query 顶层仍仅入口行（平铺清单留在模型子视图，语义不变）
+			(textBeforeCaretForAt as jest.Mock).mockReturnValue('hello @');
+			await act(async () => {
+				result.current.syncAtFromRich(richRoot, 'bottom');
+			});
+			const emptyIds = result.current.atMenuItems.map((it) => it.id);
+			expect(emptyIds).toContain('models');
+			expect(emptyIds).not.toContain('model:glm-5');
+		} finally {
+			(textBeforeCaretForAt as jest.Mock).mockReturnValue('hello @');
+			jest.useRealTimers();
+		}
+	});
 });
 
 describe('useComposerAtMention 文件树', () => {

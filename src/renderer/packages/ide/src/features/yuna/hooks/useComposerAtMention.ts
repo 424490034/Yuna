@@ -516,7 +516,8 @@ export function useComposerAtMention(
 			const files = [...pinned, ...rest].slice(0, 3);
 			return [...files, ...filteredStatic];
 		}
-		return [...fileItems, ...filteredStatic];
+		// info 非空查询并入模型/角色行：直接输入模型名即可命中（空 query 仍仅入口行，完整清单留在模型子视图）
+		return [...fileItems, ...filteredModel, ...filteredStatic];
 	}, [
 		atFileView,
 		atKnowledgeView,

@@ -6,8 +6,11 @@
  */
 import {
 	buildModelAtMenuItems,
+	buildModelSuffixMenuItems,
+	filterAtMenuItems,
 	hasModelMentionCandidates,
 	isModelMentionInsertText,
+	resolveModelMentionSuffixQuery,
 	type ModelAtMenuSource,
 } from '../composerAtMention';
 
@@ -85,4 +88,92 @@ it('hasModelMentionCandidates 有候选时为真', () => {
 it('hasModelMentionCandidates 无候选时为假', () => {
 	expect(hasModelMentionCandidates(makeSource({ models: [], roleModels: {} }))).toBe(false);
 	expect(hasModelMentionCandidates(makeSource({ models: [{ id: '  ' }], roleModels: { judge: '' } }))).toBe(false);
+});
+
+/** 行内后缀补全数据源（含短 id 与长 id 前缀重叠） */
+const suffixModels = [
+	{ id: 'glm-5', displayName: 'GLM-5' },
+	{ id: 'glm-5-flash', displayName: 'GLM-5 Flash' },
+];
+
+describe('resolveModelMentionSuffixQuery 行内后缀解析', () => {
+	it('@model: 前缀命中已知模型并拆出待输入修饰段', () => {
+		const q = resolveModelMentionSuffixQuery('model:glm-5:fa', suffixModels);
+		expect(q?.base).toBe('glm-5');
+		expect(q?.typed).toBe('fa');
+		expect(q?.fixed).toEqual({});
+	});
+
+	it('最长条目 id 优先命中（短 id 前缀重叠不吃掉长 id）', () => {
+		const q = resolveModelMentionSuffixQuery('model:glm-5-flash:high:f', suffixModels);
+		expect(q?.base).toBe('glm-5-flash');
+		expect(q?.fixed).toEqual({ effort: 'high' });
+		expect(q?.fixedKind).toBe('effort');
+	});
+
+	it('无冒号后缀时不触发行内补全（保持普通查询语义）', () => {
+		expect(resolveModelMentionSuffixQuery('model:glm-5', suffixModels)).toBeNull();
+	});
+
+	it('未知模型或非法已固定段返回 null（保持字面）', () => {
+		expect(resolveModelMentionSuffixQuery('model:nope:fa', suffixModels)).toBeNull();
+		expect(resolveModelMentionSuffixQuery('model:glm-5:bogus:fa', suffixModels)).toBeNull();
+	});
+});
+
+describe('buildModelSuffixMenuItems 后缀补全行', () => {
+	it('空 typed 列出 effort 与 speed 行（auto 跳过，effort 在前）', () => {
+		const q = resolveModelMentionSuffixQuery('model:glm-5:', suffixModels);
+		const items = buildModelSuffixMenuItems(q!);
+		const keywords = items.map((it) => it.label.split(' · ')[1]);
+		expect(keywords).toEqual(['low', 'medium', 'high', 'max', 'fast', 'ultrafast', 'slow', 'std']);
+	});
+
+	it('typed 前缀过滤：fa 仅命中 fast 行', () => {
+		const q = resolveModelMentionSuffixQuery('model:glm-5:fa', suffixModels);
+		const items = buildModelSuffixMenuItems(q!);
+		expect(items.length).toBe(1);
+		expect(items[0]?.insertText).toBe('@model:glm-5:fast');
+		expect(items[0]?.modelModifiers).toEqual({ speed: 'fast' });
+	});
+
+	it('已固定 effort 时只补 speed 行并携带已固定档位', () => {
+		const q = resolveModelMentionSuffixQuery('model:glm-5:high:', suffixModels);
+		const items = buildModelSuffixMenuItems(q!);
+		expect(items.map((it) => it.insertText)).toEqual([
+			'@model:glm-5:high:fast',
+			'@model:glm-5:high:ultrafast',
+			'@model:glm-5:high:slow',
+			'@model:glm-5:high:std',
+		]);
+	});
+
+	it('模型声明不支持的速度不出行（能力投影裁剪）', () => {
+		const limited = [{ id: 'glm-5', supportedSpeeds: ['fast', 'std'] as const }];
+		const q = resolveModelMentionSuffixQuery('model:glm-5:', limited);
+		const items = buildModelSuffixMenuItems(q!);
+		const speeds = items
+			.filter((it) => it.modelModifiers?.speed)
+			.map((it) => it.modelModifiers?.speed);
+		expect(speeds).toEqual(['fast', 'std']);
+	});
+});
+
+describe('顶层查询直接命中模型行', () => {
+	it('模型名查询经 filterAtMenuItems 命中模型/角色行（与顶层合并语义一致）', () => {
+		const items = buildModelAtMenuItems({
+			models: [{ id: 'glm-5', displayName: 'GLM-5' }],
+			roleModels: { judge: 'judge-model' },
+		});
+		const hits = filterAtMenuItems(items, 'glm-5');
+		expect(hits.map((it) => it.id)).toEqual(['model:glm-5']);
+	});
+
+	it('空 query 时全部模型行可见（模型子视图完整清单）', () => {
+		const items = buildModelAtMenuItems({
+			models: [{ id: 'glm-5', displayName: 'GLM-5' }],
+			roleModels: { judge: 'judge-model' },
+		});
+		expect(filterAtMenuItems(items, '').length).toBe(2);
+	});
 });

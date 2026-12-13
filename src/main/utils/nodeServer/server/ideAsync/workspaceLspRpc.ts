@@ -20,6 +20,7 @@ import {
   setLanguageSupportEnabled,
   setLspServerEnabled,
   setWorkspaceBridge,
+  setWorkspaceDiagnostics,
   startLspInstall,
 } from './lspControlCore';
 import { LSP_SERVER_REGISTRY } from '../../../aiRuntime/ide/lsp/lspServerRegistry';
@@ -178,6 +179,8 @@ export const lspHandlers: WorkspaceHandlerMap = {
           return await setLanguageSupportEnabled(managePayload.enabled === true);
         case 'setWorkspaceBridge':
           return await setWorkspaceBridge(managePayload.enabled === true);
+        case 'setWorkspaceDiagnostics':
+          return setWorkspaceDiagnostics(managePayload.enabled === true);
         case 'setServerEnabled':
           return await setLspServerEnabled(serverId, managePayload.enabled === true);
         default:

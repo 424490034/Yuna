@@ -15,6 +15,12 @@ import { LSP_SERVER_REGISTRY } from '../../../aiRuntime/ide/lsp/lspServerRegistr
 import type { LspInstallStatus, LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
 import type { DownloadProgress } from '../../../aiRuntime/ide/lsp/lspDownload';
 import { getGenericLspService } from './lspRpcCore';
+import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import { StoreStorageKey } from '../../../../consts';
+import {
+  isOperatorWorkspaceDiagnosticsEnabled,
+  WORKSPACE_DIAGNOSTICS_DEFAULT,
+} from '../../../aiRuntime/ide/settings/operatorWorkspaceDiagnosticsGate';
 
 /** 单个语言服务器的管理视图 */
 export interface LspServerStatusDto {
@@ -50,6 +56,8 @@ export interface LspStatusDto {
 	enabled: boolean;
 	/** 工作区桥开关（把 IDE 工作区投射到扩展宿主的语言服务；实验性） */
 	workspaceBridge: boolean;
+	/** 工作区诊断门（lsp.workspaceDiagnostics，仅操作者层可改） */
+	workspaceDiagnostics: boolean;
 	/** 各语言服务器状态 */
 	servers: LspServerStatusDto[];
 }
@@ -83,6 +91,7 @@ export async function getLspStatus(): Promise<LspStatusDto> {
 	return {
 		enabled: state.enabled,
 		workspaceBridge: state.workspaceBridge,
+		workspaceDiagnostics: isOperatorWorkspaceDiagnosticsEnabled(),
 		servers: LSP_SERVER_REGISTRY.map((entry) => {
 			const installed = serverStateOf(state, entry.id);
 			const signal = signals.get(entry.id);
@@ -173,5 +182,24 @@ export async function setLspServerEnabled(id: LspServerId, enabled: boolean): Pr
 	}
 	await writeInstallState(path, upsertServerState(state, { ...current, enabled }));
 	await getGenericLspService().invalidate();
+	return { ok: true };
+}
+
+/** 设置工作区诊断门（lsp.workspaceDiagnostics；仅操作者层，项目配置不可覆写） */
+export function setWorkspaceDiagnostics(enabled: boolean): { ok: boolean } {
+	const snapshot =
+		(getIdeYunaSettingsStore().get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown> | undefined) ??
+		{};
+	const lsp =
+		snapshot.lsp && typeof snapshot.lsp === 'object' && !Array.isArray(snapshot.lsp)
+			? { ...(snapshot.lsp as Record<string, unknown>) }
+			: {};
+	// info 关闭时显式落 false；开启时清除覆盖回落默认开启，保持设置面语义一致
+	if (enabled === WORKSPACE_DIAGNOSTICS_DEFAULT) {
+		delete lsp.workspaceDiagnostics;
+	} else {
+		lsp.workspaceDiagnostics = enabled;
+	}
+	getIdeYunaSettingsStore().set(StoreStorageKey.IdeYunaSettingsStore, { ...snapshot, lsp });
 	return { ok: true };
 }

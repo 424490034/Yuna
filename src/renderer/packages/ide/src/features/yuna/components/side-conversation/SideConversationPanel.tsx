@@ -422,6 +422,9 @@ export function SideConversationPanel({
 						setResendFromUserIndex={() => undefined}
 						setInlineResendSegments={scopedSegments.setInline}
 						slashCommandKeyDown={(e) => composerOverlaysApiRef.current?.slashCommandKeyDown(e) ?? false}
+						slashConsumePendingSubmit={() =>
+							composerOverlaysApiRef.current?.consumePendingCommandSubmit() ?? false
+						}
 						atMentionKeyDown={(e) => composerOverlaysApiRef.current?.atMentionKeyDown(e) ?? false}
 						urlCompletionKeyDown={(e) => composerOverlaysApiRef.current?.urlCompletionKeyDown(e) ?? false}
 						composerOverlaysEnabled

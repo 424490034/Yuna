@@ -12,6 +12,7 @@ import {
   registerYunaHostWindow,
 } from './yunaAppWindow';
 import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
+import { createIdeLoadRecoveryController } from './ideWinLoadRecovery';
 
 /** IDE 窗口边界 */
 export interface IdeWindowBounds {
@@ -183,12 +184,28 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   url.searchParams.set('initialWindowTheme', serializeIdeWindowTheme(colorMode, scheme, uiSettings));
   // info 开机动画闸门：本次应用运行仅首个 IDE 窗口携带放行参数，其余窗口不再播放
   url.searchParams.set(BOOT_ANIM_URL_PARAM, claimBootAnimPlayback() ? '1' : '0');
-  ideWin.loadURL(url.toString());
+  // info 加载恢复：network service 崩溃等导致 loadURL 永不落定时按有限重试兜底，避免窗口永卡 about:blank
+  const loadRecovery = createIdeLoadRecoveryController(
+    {
+      isDestroyed: () => ideWin.isDestroyed(),
+      showWindow: () => {
+        if (!ideWin.isDestroyed() && !ideWin.isVisible()) {
+          ideWin.show();
+          ideWin.focus();
+        }
+      },
+    },
+    () => {
+      ideWin.loadURL(url.toString()).catch(() => loadRecovery.notifyFailure());
+    },
+  );
+  loadRecovery.attempt();
   // info 启动后台市场刷新/更新检查（off 模式跳过，失败静默；不阻塞窗口显示）
   void import('../../aiRuntime/ide/plugins/PluginManagerService')
     .then((mod) => mod.scheduleMarketplaceAutoUpdate())
     .catch(() => undefined);
   ideWin.once('ready-to-show', () => {
+    loadRecovery.notifyReady();
     ideWin.show();
     ideWin.focus();
   });

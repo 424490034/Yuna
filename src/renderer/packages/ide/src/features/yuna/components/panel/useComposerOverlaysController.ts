@@ -8,8 +8,9 @@ import { useComposerKnowledgeBases } from '../../hooks/useComposerKnowledgeBases
 import { useWebSearchAvailability } from '../../hooks/useWebSearchAvailability';
 import { useComposerUrlSchemesLazy } from './useComposerUrlSchemesLazy';
 import { extractInternalUrlContext } from '../../utils/composerUrlToken';
-import { getAtMentionRange } from '../../utils/composerAtMention';
+import { getAtMentionRange, type ModelAtMenuSource } from '../../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../../utils/composerRichDom';
+import { projectModelSupportedSpeeds } from '../../../../../../../../shared/ai/modelSpeedCapability';
 import type { ComposerSegment } from '../../utils/composerSegments';
 import { skillMenuDescription } from '../../utils/composerSkillInvocations';
 import {
@@ -52,6 +53,10 @@ export function useComposerOverlaysController(
 	const mergedAgentCustomization = settingsSource?.mergedAgentCustomization ?? EMPTY_AGENT_CUSTOMIZATION;
 	const promptTemplates = settingsSource?.promptTemplates ?? EMPTY_PROMPT_TEMPLATES;
 	const capabilitySettings = settingsSource?.capabilitySettings;
+	// info AppShell 设置上下文模型两件套旁路（undefined=宿主未提供设置，@ 菜单不出现模型分类）
+	// info 嵌入宿主 composerSettings 契约不含模型字段，故从 shellSettings 直读而非合并后的 settingsSource
+	const settingsModelEntries = shellSettings?.modelEntries;
+	const settingsModelProviders = shellSettings?.modelProviders;
 	const { workspace, searchFiles } = useAppShellWorkspace();
 	// info 知识库列表与整库选中态（+ 菜单勾选，chip 与发送片段同源）
 	// info 宿主传入受控对象时优先使用；内部 hook 同时停止刷新，避免重复列表请求
@@ -104,6 +109,28 @@ export function useComposerOverlaysController(
 		[mergedAgentCustomization.skills]
 	);
 
+	// info 模型补全数据源（AH4）：AppShell 设置上下文的模型条目按提供商范式投影可用速度（未知=全允许）；
+	// info 面板路径无角色分配数据源，置空；宿主无设置上下文时不提供模型分类
+	const modelMenuSource = useMemo<ModelAtMenuSource | undefined>(() => {
+		if (!settingsModelEntries) {
+			return undefined;
+		}
+		const providerById = new Map(
+			(settingsModelProviders ?? []).map((provider) => [provider.id, provider])
+		);
+		return {
+			models: settingsModelEntries.map((entry) => {
+				const supportedSpeeds = projectModelSupportedSpeeds(providerById.get(entry.providerId));
+				return {
+					id: entry.id,
+					displayName: entry.displayName,
+					...(supportedSpeeds ? { supportedSpeeds } : {}),
+				};
+			}),
+			roleModels: {},
+		};
+	}, [settingsModelEntries, settingsModelProviders]);
+
 	// info @ 提及菜单：文件搜索走真实工作区能力，知识库 chip 与 + 菜单选中集合同步
 	const atMention = useComposerAtMention(getSegmentsSetter, richRefs, {
 		gitChangedPaths: EMPTY_PATHS,
@@ -121,6 +148,8 @@ export function useComposerOverlaysController(
 		// info 嵌入抽屉沿用全局电脑操作开关；无内置浏览器，@Browser 一律按外置语义
 		computerEnabled: capabilitySettings?.computerEnabled === true,
 		browserExternal: true,
+		// info 模型与角色补全数据源：设置上下文两路合并（模型条目 + 辅助角色分配）
+		modelMenuSource,
 		// info 嵌入宿主多工作区文件树（harness 等传入；IDE 主面板走独立装配不受影响）
 		folders: params.folders,
 		foldersVersion: params.foldersVersion,
@@ -268,6 +297,7 @@ export function useComposerOverlaysController(
 		config,
 		syncComposerOverlays,
 		slashCommandKeyDown: slashCommand.handleSlashKeyDown,
+		consumePendingCommandSubmit: slashCommand.consumePendingCommandSubmit,
 		atMentionKeyDown: atMention.handleAtKeyDown,
 		urlCompletionKeyDown: urlCompletion.handleUrlKeyDown,
 	};

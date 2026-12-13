@@ -2533,6 +2533,8 @@ export const messagesEn: Record<string, string> = {
   'settings.languageServers.enableHint': 'When off, no language server process is started.',
   'settings.languageServers.workspaceBridge': 'Workspace bridge (experimental)',
   'settings.languageServers.workspaceBridgeHint': 'Projects the IDE workspace into the extension host language service so project config (tsconfig) and multi-root workspaces take effect. Changes apply on next start.',
+  'settings.languageServers.workspaceDiagnostics': 'Workspace diagnostics',
+  'settings.languageServers.workspaceDiagnosticsHint': 'Let lsp diagnostics with file="*" run the project checkers (cargo check, tsc --noEmit, go build, pyright), which execute project-controlled code and config. Only this operator layer can change it; project settings cannot override.',
   'settings.languageServers.disabledHint': 'Language support is currently off. Turn it on to download language servers below.',
   'settings.languageServers.loading': 'Loading…',
   'settings.languageServers.download': 'Download',

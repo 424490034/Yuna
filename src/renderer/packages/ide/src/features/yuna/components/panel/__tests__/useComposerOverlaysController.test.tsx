@@ -8,7 +8,7 @@ import { useComposerKnowledgeBases } from '../../../hooks/useComposerKnowledgeBa
 import { useComposerSlashCommand } from '../../../hooks/useComposerSlashCommand';
 import { useComposerUrlCompletion } from '../../../hooks/useComposerUrlCompletion';
 import { useUrlCompletionSchemes } from '../../../apis/urlCompletion';
-import { useAppShellSettings, useAppShellWorkspace } from '../../shell/appShellContexts';
+import { useAppShellSettings, useAppShellSettingsOptional, useAppShellWorkspace } from '../../shell/appShellContexts';
 import { useComposerMcpMenu } from '../useComposerMcpMenu';
 import { useComposerOverlaysController } from '../useComposerOverlaysController';
 import type { UseComposerOverlaysControllerParams } from '../composerOverlaysTypes';
@@ -30,6 +30,8 @@ jest.mock('../../../hooks/useWebSearchAvailability', () => ({
 }));
 jest.mock('../../shell/appShellContexts', () => ({
 	useAppShellSettings: jest.fn(),
+	// info 可选读取与必选读取共享同一 mock 值，保证两条读取路径看到相同设置
+	useAppShellSettingsOptional: jest.fn(),
 	useAppShellWorkspace: jest.fn(),
 	// info MCP 资源 hook 依赖壳通道；装配测试给定空壳（不发起真实请求）
 	useAppShellChromeCore: () => ({ shell: null }),
@@ -56,6 +58,9 @@ const mockedUseUrlSchemes = useUrlCompletionSchemes as jest.MockedFunction<
 	typeof useUrlCompletionSchemes
 >;
 const mockedUseSettings = useAppShellSettings as jest.MockedFunction<typeof useAppShellSettings>;
+const mockedUseSettingsOptional = useAppShellSettingsOptional as jest.MockedFunction<
+	typeof useAppShellSettingsOptional
+>;
 const mockedUseWorkspace = useAppShellWorkspace as jest.MockedFunction<typeof useAppShellWorkspace>;
 
 // info 测试用 MCP 菜单数据与回调
@@ -149,7 +154,8 @@ beforeEach(() => {
 		{ data: undefined, loading: false },
 		jest.fn(async () => ({ data: { schemes: [] } })),
 	] as unknown as ReturnType<typeof useUrlCompletionSchemes>);
-	mockedUseSettings.mockReturnValue({
+	// info 设置 mock 值提升为共享常量：必选与可选两条读取路径返回同一对象
+	const mockSettingsValue = {
 		mergedAgentCustomization: {
 			commands: [],
 			skills: [
@@ -159,7 +165,9 @@ beforeEach(() => {
 		promptTemplates: [],
 		// info 嵌入抽屉沿用全局能力开关；内置浏览器不可用，@Browser 一律按外置语义
 		capabilitySettings: { computerEnabled: true, browserEngine: 'builtin', externalBrowserMode: 'auto' },
-	} as unknown as ReturnType<typeof useAppShellSettings>);
+	} as unknown as ReturnType<typeof useAppShellSettings>;
+	mockedUseSettings.mockReturnValue(mockSettingsValue);
+	mockedUseSettingsOptional.mockReturnValue(mockSettingsValue);
 	mockedUseWorkspace.mockReturnValue({
 		workspace: null,
 		searchFiles: async () => ({ items: [] }),

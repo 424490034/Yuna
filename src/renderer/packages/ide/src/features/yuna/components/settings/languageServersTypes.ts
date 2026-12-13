@@ -38,6 +38,8 @@ export type LanguageServersStatusResp = {
 	enabled?: boolean;
 	/** 工作区桥开关（实验性） */
 	workspaceBridge?: boolean;
+	/** 工作区诊断门（lsp.workspaceDiagnostics，仅操作者层可改） */
+	workspaceDiagnostics?: boolean;
 	/** 各条目状态 */
 	servers?: LanguageServerStatus[];
 	/** 失败原因 */

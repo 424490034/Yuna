@@ -126,6 +126,8 @@ interface ChatComposerProps {
 	setResendFromUserIndex: Dispatch<SetStateAction<number | null>>;
 	setInlineResendSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	slashCommandKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
+	/** 取回并清空「斜杠命令 Enter 采纳后待提交」标记；未传时 Enter 采纳后不自动发送 */
+	slashConsumePendingSubmit?: () => boolean;
 	atMentionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	urlCompletionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	/** 输入历史浏览（↑/↓ 切换最近输入；浏览态内编辑即退出；返回条目 + 光标锚点） */
@@ -195,6 +197,7 @@ export function ChatComposer({
 	setResendFromUserIndex,
 	setInlineResendSegments,
 	slashCommandKeyDown,
+	slashConsumePendingSubmit,
 	atMentionKeyDown,
 	urlCompletionKeyDown,
 	onComposerHistory,
@@ -408,6 +411,10 @@ export function ChatComposer({
 			if ((e.key === 'Enter' || e.key === 'Tab') && richRef.current) {
 				setDraftSegments(readSegmentsFromRoot(richRef.current));
 				flushDraftSegments(true);
+			}
+			// info 命令行 Enter 直执：采纳回流后立即提交一次发送（补全即提交语义，无需二次回车）
+			if (e.key === 'Enter' && (slashConsumePendingSubmit?.() ?? false)) {
+				onSendLatestRef.current?.();
 			}
 			return;
 		}
