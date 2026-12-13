@@ -41124,14 +41124,41 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-session-graph-body {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.ref-session-graph-workspace {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.ref-session-graph-list {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
 	gap: 2px;
+	min-height: 0;
 	padding: 8px;
+	overflow-y: auto;
 }
 
 .ref-session-graph-row {
-	flex-direction: row;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 6px;
+}
+
+.ref-session-graph-row__top {
+	display: flex;
 	align-items: flex-start;
 	gap: 8px;
+	width: 100%;
 }
 
 .ref-session-graph-row.is-marker {
@@ -41204,6 +41231,263 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-accent);
 }
 
+.ref-session-graph-row__actions {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 4px;
+}
+
+.ref-session-graph-row__icon {
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm);
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ref-session-graph-row__icon:hover:not(:disabled) {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-session-graph-row__icon.is-on {
+	border-color: color-mix(in srgb, var(--void-accent) 48%, transparent);
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+}
+
+.ref-session-graph-row__icon:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ref-session-graph-row.is-compare-anchor {
+	border-color: color-mix(in srgb, var(--void-accent) 40%, transparent);
+}
+
+.ref-session-graph-items {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-left: 18px;
+	padding: 6px 8px;
+	border-left: 1px solid var(--void-border-soft);
+}
+
+.ref-session-graph-item {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	min-width: 0;
+}
+
+.ref-session-graph-item__kind {
+	flex: 0 0 auto;
+	padding: 0 5px;
+	border-radius: var(--void-radius-xs);
+	background: var(--void-bg-3);
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	line-height: 18px;
+}
+
+.ref-session-graph-item[data-kind='thinking'] .ref-session-graph-item__kind {
+	color: var(--void-accent);
+}
+
+.ref-session-graph-item[data-kind='tool'] .ref-session-graph-item__kind {
+	color: var(--void-status-warning);
+}
+
+.ref-session-graph-item__text {
+	flex: 1 1 auto;
+	min-width: 0;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm);
+	line-height: 1.5;
+	word-break: break-word;
+	overflow-wrap: anywhere;
+}
+
+.ref-session-graph-item__rewind {
+	appearance: none;
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: transparent;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ref-session-graph-item__rewind:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-session-graph-overview {
+	display: flex;
+	flex: 0 0 auto;
+	flex-direction: column;
+	gap: 2px;
+	width: 18px;
+	padding: 8px 4px;
+	border-left: 1px solid var(--void-border-soft);
+	background: var(--void-bg-1);
+	overflow: hidden;
+}
+
+.ref-session-graph-overview__marker {
+	appearance: none;
+	flex: 1 1 0;
+	max-height: 10px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--void-radius-xs);
+	background: var(--void-bg-3);
+	opacity: 0.7;
+	cursor: pointer;
+}
+
+.ref-session-graph-overview__marker.is-current {
+	background: var(--void-fg-3);
+}
+
+.ref-session-graph-overview__marker.is-active {
+	background: var(--void-accent);
+	opacity: 1;
+}
+
+.ref-session-graph-overview__marker:hover {
+	opacity: 1;
+}
+
+.ref-session-graph-compare {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 0;
+	padding: 8px;
+	overflow: auto;
+}
+
+.ref-session-graph-compare__bar {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding-bottom: 6px;
+	border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-session-graph-compare__common {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.ref-session-graph-compare__label {
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+	font-weight: 600;
+	letter-spacing: 0.02em;
+}
+
+.ref-session-graph-compare__text {
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-sm);
+	line-height: 1.5;
+	word-break: break-word;
+	overflow-wrap: anywhere;
+}
+
+.ref-session-graph-compare__columns {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 10px;
+	min-height: 0;
+}
+
+.ref-session-graph-compare__col {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+	padding: 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-2);
+}
+
+.ref-session-graph-compare__list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ref-session-graph-compare__entry {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	padding: 6px 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-1);
+}
+
+.ref-session-graph-compare__entry.is-current {
+	border-color: color-mix(in srgb, var(--void-accent) 40%, transparent);
+}
+
+.ref-session-graph-compare__role {
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+	font-weight: 600;
+}
+
+.ref-session-graph-compare__empty {
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	line-height: 1.5;
+}
+
+@media (max-width: 1024px) {
+	.ref-session-graph-panel {
+		width: min(100%, 640px);
+	}
+
+	.ref-session-graph-items {
+		margin-left: 12px;
+		padding: 6px;
+	}
+
+	.ref-session-graph-compare__columns {
+		gap: 8px;
+	}
+}
+
 @media (max-width: 720px) {
 	.ref-session-graph-panel {
 		width: 100%;
@@ -41212,6 +41496,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 	.ref-session-graph-lane {
 		font-size: var(--void-font-size-xs);
+	}
+
+	.ref-session-graph-compare__columns {
+		grid-template-columns: minmax(0, 1fr);
 	}
 }
 
