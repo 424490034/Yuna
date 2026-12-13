@@ -10,7 +10,7 @@
 import type { SessionEntry } from './sessionEntriesCore';
 
 /** 支持的外部会话来源 */
-export type ForeignSessionSource = 'claude' | 'codex';
+export type ForeignSessionSource = 'claude' | 'codex' | 'agy';
 
 /** 单条记录跳过原因 */
 export type ForeignSkipReason =

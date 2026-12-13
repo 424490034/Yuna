@@ -323,6 +323,7 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
               >
                 <option value="claude">Claude</option>
                 <option value="codex">Codex</option>
+                <option value="agy">Antigravity</option>
               </select>
             </label>
             <Button loading={foreignBusy} onClick={() => void handleForeignList()}>

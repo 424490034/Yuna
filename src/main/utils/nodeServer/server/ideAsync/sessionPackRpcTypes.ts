@@ -42,6 +42,8 @@ export interface SessionPackRpcDeps {
   foreignClaudeRoot: string;
   /** Codex 外部会话根 */
   foreignCodexRoot: string;
+  /** Antigravity 应用数据根（可选，缺省取默认位置） */
+  foreignAgyRoot?: string;
   /** 子会话/顾问转录根（缺省由会话根派生） */
   transcriptsRoot?: string;
 }

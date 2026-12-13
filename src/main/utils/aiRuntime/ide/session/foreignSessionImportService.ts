@@ -19,6 +19,8 @@ import {
   parseForeignSession,
 } from './foreignSessionImportCore';
 import { assertForeignPathInside, readClaudeSidecarTitle } from './foreignSessionDiscoveryService';
+import { agyConversationId, defaultAgyRoot } from './foreignSessionAgyDiscoveryCore';
+import { readTranscriptText } from './foreignSessionZstdCore';
 import { foreignPreview } from './foreignSessionRecordCore';
 import {
   ForeignSessionError,
@@ -39,6 +41,8 @@ export interface ImportForeignSessionInput {
   claudeRoot: string;
   /** Codex 数据根 */
   codexRoot: string;
+  /** Antigravity 应用数据根（可选，缺省取默认位置） */
+  agyRoot?: string;
   /** 本地会话存储根 */
   sessionRoot: string;
   /** 标题覆盖 */
@@ -51,6 +55,32 @@ export interface ImportForeignSessionInput {
 
 /** 单文件导入上限（32 MiB） */
 const MAX_FOREIGN_BYTES = 32 * 1024 * 1024;
+
+/** 来源显示名 */
+const SOURCE_NAMES: Readonly<Record<ForeignSessionSource, string>> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  agy: 'Antigravity',
+};
+
+/** 选择来源数据根 */
+function sourceRoot(input: ImportForeignSessionInput): string {
+  if (input.source === 'claude') {
+    return input.claudeRoot;
+  }
+  return input.source === 'codex' ? input.codexRoot : input.agyRoot ?? defaultAgyRoot();
+}
+
+/** 读取 agy 转录：目录按文件名顺序拼接，文件直接读取（.zst 解压） */
+async function readAgyTranscript(sourcePath: string): Promise<string> {
+  const stat = await fs.stat(sourcePath);
+  if (!stat.isDirectory()) {
+    return readTranscriptText(sourcePath);
+  }
+  const names = (await fs.readdir(sourcePath)).filter((name) => name.endsWith('.jsonl')).sort();
+  const parts = await Promise.all(names.map((name) => fs.readFile(path.join(sourcePath, name), 'utf8')));
+  return parts.join('\n');
+}
 
 /** 生成不冲突的本地线程 id */
 async function resolveThreadId(input: ImportForeignSessionInput, sessionRoot: string): Promise<string> {
@@ -75,10 +105,10 @@ async function resolveThreadId(input: ImportForeignSessionInput, sessionRoot: st
  * @returns 本地导入结果
  */
 export async function importForeignSession(input: ImportForeignSessionInput): Promise<ForeignImportResult> {
-  if (input.source !== 'claude' && input.source !== 'codex') {
+  if (input.source !== 'claude' && input.source !== 'codex' && input.source !== 'agy') {
     throw new ForeignSessionError('UNKNOWN_SOURCE', `不支持的来源：${String(input.source)}`);
   }
-  const root = input.source === 'claude' ? input.claudeRoot : input.codexRoot;
+  const root = sourceRoot(input);
   const resolvedSource = assertForeignPathInside(root, input.sourcePath);
   const [realRoot, realSource] = await Promise.all([
     fs.realpath(root).catch(() => path.resolve(root)),
@@ -88,31 +118,36 @@ export async function importForeignSession(input: ImportForeignSessionInput): Pr
   let text: string;
   try {
     const stat = await fs.stat(readPath);
-    if (stat.size > MAX_FOREIGN_BYTES) {
+    if (stat.isFile() && stat.size > MAX_FOREIGN_BYTES) {
       throw new ForeignSessionError('READ_FAILED', `外部会话文件过大：${stat.size} 字节`);
     }
-    text = await fs.readFile(readPath, 'utf8');
+    text = input.source === 'agy' ? await readAgyTranscript(readPath) : await readTranscriptText(readPath);
   } catch (error) {
     if (error instanceof ForeignSessionError) {
       throw error;
     }
     throw new ForeignSessionError('READ_FAILED', `外部会话读取失败：${resolvedSource}`);
   }
-  const sourceId = path.basename(resolvedSource, '.jsonl');
+  const sourceId =
+    input.source === 'agy'
+      ? agyConversationId(resolvedSource)
+      : path.basename(resolvedSource).replace(/\.jsonl(\.zst)?$/, '');
   const explicitTitle = foreignPreview(input.title);
   const sidecarTitle =
     input.source === 'claude' ? await readClaudeSidecarTitle(resolvedSource, sourceId) : undefined;
+  const compact = input.source === 'agy' && path.basename(resolvedSource) === 'transcript.jsonl';
   const parsed = parseForeignSession({
     source: input.source,
     text,
     sourceId,
+    compact,
     ...(explicitTitle ? { title: explicitTitle } : sidecarTitle ? { title: sidecarTitle } : {}),
   });
   const sessionRoot = path.resolve(input.sessionRoot);
   const threadId = await resolveThreadId(input, sessionRoot);
   const importedAt = input.now ?? Date.now();
   const title =
-    explicitTitle ?? sidecarTitle ?? parsed.title ?? `${input.source === 'claude' ? 'Claude' : 'Codex'} 导入会话`;
+    explicitTitle ?? sidecarTitle ?? parsed.title ?? `${SOURCE_NAMES[input.source]} 导入会话`;
   const breadcrumb: ForeignImportBreadcrumb = {
     type: 'foreign_session_import',
     source: input.source,
