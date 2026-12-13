@@ -8,6 +8,8 @@ import {
 } from './servingEngineWireRules';
 // info provider 名称携带端点类型解析（自定义引擎按名称推断）
 import { endpointTypeOfName } from './endpointTypeCore';
+// info 学习到的关思考模式消费（探测结论按双向结构缓存）
+import { resolveLearnedThinkingDisableMode } from '../core/thinkingOffWiringCore';
 
 /**
  * requestCompatPolicyCore — 请求字段兼容轴解析与应用（纯函数，无 IO）
@@ -91,6 +93,8 @@ export interface WireCompatAxes {
   googlePinMaxOutputTokens?: boolean;
   /** Gemini 原生回放：保留 provider 元数据与思考签名（opt-in，缺省不额外保留） */
   googleNativeReplay?: boolean;
+  /** 学习到的思考开关双向能力缓存（关思考探测结论；缺省不介入，保持既有行为） */
+  thinkingCapability?: unknown;
 }
 
 /** 能力位 + 兼容轴的合成视图（兼容轴以可选位挂在能力对象上） */
@@ -695,14 +699,20 @@ export function resolveThinkingRequestPatch(input: {
   if (caps?.supportsReasoning === false) {
     return undefined;
   }
+  // info 学习到的关思考模式优先于家族推断（缺省时回退既有声明，行为不变）
+  const learnedDisableMode = resolveLearnedThinkingDisableMode(caps?.thinkingCapability);
   const effort = applyEffortMap(caps?.reasoningEffortMap, input.reasoningEffort);
-  // info openai 方言：仅本地引擎（声明了映射/关闭模式）接管顶层 reasoning_effort
+  // info openai 方言：仅本地引擎（声明了映射/关闭模式/学习结果）接管顶层 reasoning_effort
   if (format === 'openai') {
-    if (caps?.reasoningEffortMap === undefined && caps?.reasoningDisableMode === undefined) {
+    if (
+      caps?.reasoningEffortMap === undefined &&
+      caps?.reasoningDisableMode === undefined &&
+      learnedDisableMode === undefined
+    ) {
       return undefined;
     }
     if (effort.length === 0) {
-      const disableMode = caps?.reasoningDisableMode;
+      const disableMode = learnedDisableMode ?? caps?.reasoningDisableMode;
       return {
         removeReasoningEffort: false,
         fields: disableMode
@@ -713,7 +723,8 @@ export function resolveThinkingRequestPatch(input: {
     return { removeReasoningEffort: false, fields: { reasoning_effort: effort } };
   }
   if (effort.length === 0) {
-    const mode = caps?.reasoningDisableMode ?? deriveDisableMode(format);
+    const mode =
+      learnedDisableMode ?? caps?.reasoningDisableMode ?? deriveDisableMode(format);
     return {
       removeReasoningEffort: true,
       fields: resolveReasoningDisableFields(mode),

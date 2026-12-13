@@ -525,7 +525,13 @@ const THINKING_EFFORT_BUDGET_KEYS = ['effort_budgets', 'effortBudgets'] as const
 
 /** 思考布尔标志：输出字段 → 原始候选键 */
 const THINKING_BOOL_FIELDS: ReadonlyArray<{
-  target: 'supportsDisplay' | 'prefixBinding' | 'suppressWhenOff' | 'requiresEffort' | 'unverified';
+  target:
+    | 'supportsDisplay'
+    | 'prefixBinding'
+    | 'suppressWhenOff'
+    | 'requiresEffort'
+    | 'unverified'
+    | 'dialectUnverified';
   keys: readonly string[];
 }> = [
   { target: 'supportsDisplay', keys: ['supports_display', 'supportsDisplay'] },
@@ -533,6 +539,8 @@ const THINKING_BOOL_FIELDS: ReadonlyArray<{
   { target: 'suppressWhenOff', keys: ['suppress_when_off', 'suppressWhenOff'] },
   { target: 'requiresEffort', keys: ['requires_effort', 'requiresEffort'] },
   { target: 'unverified', keys: ['unverified'] },
+  // info 关思考方言未验证：允许探测编码，声明后参与关思考学习
+  { target: 'dialectUnverified', keys: ['dialect_unverified', 'dialectUnverified'] },
 ];
 
 /** 按候选键取首个对象值 */
@@ -931,7 +939,12 @@ function parseThinkingLadder(
   const booleans: Partial<
     Pick<
       ThinkingLadderConfig,
-      'supportsDisplay' | 'prefixBinding' | 'suppressWhenOff' | 'requiresEffort' | 'unverified'
+      | 'supportsDisplay'
+      | 'prefixBinding'
+      | 'suppressWhenOff'
+      | 'requiresEffort'
+      | 'unverified'
+      | 'dialectUnverified'
     >
   > = {};
   for (const field of THINKING_BOOL_FIELDS) {

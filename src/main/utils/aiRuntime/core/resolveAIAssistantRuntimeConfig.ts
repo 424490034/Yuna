@@ -28,6 +28,7 @@ function resolveAccountWireCompatAxes(metadata: {
   googleOmitSampling?: boolean;
   googlePinMaxOutputTokens?: boolean;
   googleNativeReplay?: boolean;
+  thinkingCapability?: unknown;
 } | undefined): WireCompatAxes {
   if (!metadata) {
     return {};
@@ -41,6 +42,10 @@ function resolveAccountWireCompatAxes(metadata: {
       ? { googlePinMaxOutputTokens: true }
       : {}),
     ...(metadata.googleNativeReplay === true ? { googleNativeReplay: true } : {}),
+    // info 学习到的关思考双向能力随账户元数据持久，请求装配侧按结构校验后消费
+    ...(metadata.thinkingCapability !== undefined
+      ? { thinkingCapability: metadata.thinkingCapability }
+      : {}),
   };
 }
 
