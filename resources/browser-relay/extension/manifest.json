@@ -13,6 +13,8 @@
     "alarms",
     "scripting",
     "downloads",
+    "contentSettings",
+    "offscreen",
     "sidePanel",
     "nativeMessaging",
     "notifications"

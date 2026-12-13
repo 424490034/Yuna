@@ -108,6 +108,13 @@ function installChrome(
   };
 }
 
+/** 在 contenteditable 编辑器中输入文本并触发同步 */
+function typeIntoEditor(text: string): void {
+  const editor = screen.getByLabelText('消息输入');
+  editor.textContent = text;
+  fireEvent.input(editor);
+}
+
 describe('侧栏 React 面板接线', () => {
   it('挂载后连接 yuna-panel 并拉取模型', async () => {
     const chrome = installChrome();
@@ -119,7 +126,7 @@ describe('侧栏 React 面板接线', () => {
   it('发送前建立会话，ready 后发送并流式渲染、收尾', async () => {
     const chrome = installChrome();
     render(<App />);
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '你好' } });
+    typeIntoEditor('你好');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
 
@@ -153,7 +160,7 @@ describe('侧栏 React 面板接线', () => {
     const models = [{ id: 'm1', provider: 'p', name: 'M1', key: 'p/m1' }];
     chrome.emit({ op: 'models', models });
     fireEvent.change(screen.getByLabelText('选择模型'), { target: { value: 'p/m1' } });
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'hi' } });
+    typeIntoEditor('hi');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models });
@@ -177,7 +184,7 @@ describe('侧栏 React 面板接线', () => {
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'capture')).toBe(true));
     await waitFor(() => expect(screen.getByText('移除截图')).toBeTruthy());
 
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '看图' } });
+    typeIntoEditor('看图');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
@@ -198,7 +205,7 @@ describe('侧栏 React 面板接线', () => {
     render(<App />);
     fireEvent.click(screen.getByText('添加当前标签'));
     await waitFor(() => expect(screen.getByLabelText('移除标签 yuna-tab-9')).toBeTruthy());
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '你好' } });
+    typeIntoEditor('你好');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
@@ -229,7 +236,7 @@ describe('侧栏 React 面板接线', () => {
   it('新对话开新线程并清空记录', async () => {
     const chrome = installChrome();
     render(<App />);
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'hi' } });
+    typeIntoEditor('hi');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
@@ -294,7 +301,7 @@ describe('侧栏 React 面板接线', () => {
     fireEvent.change(input, { target: { files: [file] } });
     await waitFor(() => expect(screen.getByLabelText('移除图片 1')).toBeTruthy());
 
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '看图' } });
+    typeIntoEditor('看图');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
@@ -341,7 +348,7 @@ describe('侧栏 React 面板接线', () => {
   it('生成中排队，收尾后自动发送队列', async () => {
     const chrome = installChrome();
     render(<App />);
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'first' } });
+    typeIntoEditor('first');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
@@ -349,7 +356,7 @@ describe('侧栏 React 面板接线', () => {
       expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'first')).toBe(true),
     );
 
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'second' } });
+    typeIntoEditor('second');
     fireEvent.click(screen.getByRole('button', { name: /排队/ }));
     expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(false);
 
@@ -374,7 +381,7 @@ describe('侧栏 React 面板接线', () => {
   it('ready 携带主题时应用 data-theme 并支持主题更新', async () => {
     const chrome = installChrome();
     render(<App />);
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'hi' } });
+    typeIntoEditor('hi');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({
@@ -393,18 +400,18 @@ describe('侧栏 React 面板接线', () => {
   it('Enter 发送，Shift+Enter 不发送', async () => {
     const chrome = installChrome();
     render(<App />);
-    const textarea = screen.getByLabelText('消息输入');
-    fireEvent.change(textarea, { target: { value: 'hello' } });
-    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true });
+    const editor = screen.getByLabelText('消息输入');
+    typeIntoEditor('hello');
+    fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true });
     expect(chrome.requests().some((body) => body.op === 'open')).toBe(false);
-    fireEvent.keyDown(textarea, { key: 'Enter' });
+    fireEvent.keyDown(editor, { key: 'Enter' });
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
   });
 
   it('斜杠 /help 显示命令且不发送', async () => {
     const chrome = installChrome();
     render(<App />);
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '/help' } });
+    typeIntoEditor('/help');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(screen.getByText(/可用命令/)).toBeTruthy());
     expect(chrome.requests().some((body) => body.op === 'open')).toBe(false);
@@ -432,18 +439,18 @@ describe('侧栏 React 面板接线', () => {
   it('中止时取回排队内容到输入框且不再自动发送', async () => {
     const chrome = installChrome();
     render(<App />);
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'first' } });
+    typeIntoEditor('first');
     fireEvent.click(screen.getByText('发送'));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
     await waitFor(() =>
       expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'first')).toBe(true),
     );
-    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'second' } });
+    typeIntoEditor('second');
     fireEvent.click(screen.getByRole('button', { name: /排队/ }));
     chrome.emit({ op: 'done', sessionKey: 'k1', status: 'aborted' });
-    const textarea = screen.getByLabelText('消息输入') as HTMLTextAreaElement;
-    await waitFor(() => expect(textarea.value).toContain('second'));
+    const editor = screen.getByLabelText('消息输入');
+    await waitFor(() => expect(editor.textContent).toContain('second'));
     expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(false);
   });
 
@@ -471,5 +478,71 @@ describe('侧栏 React 面板接线', () => {
       ).toBe(true),
     );
     await waitFor(() => expect(screen.getByAltText('待发送截图')).toBeTruthy());
+  });
+
+  it('两次正文之间的连续工具调用折叠为步骤数', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    chrome.emit({ op: 'delta', sessionKey: 'k1', text: '先看看', kind: 'text' });
+    chrome.emit({ op: 'tool', sessionKey: 'k1', status: 'call', name: 'bash', args: { command: 'ls' } });
+    chrome.emit({ op: 'tool', sessionKey: 'k1', status: 'call', name: 'read', args: { path: 'a.ts' } });
+    chrome.emit({ op: 'delta', sessionKey: 'k1', text: '完成', kind: 'text' });
+    await waitFor(() => expect(screen.getByText('2 步')).toBeTruthy());
+  });
+
+  it('点击待发送截图打开图片预览', async () => {
+    installChrome((body) => {
+      if (body.op === 'activeTab') {
+        return { tabId: 1, url: 'u', title: 't' };
+      }
+      if (body.op === 'pick') {
+        return { kind: 'element', rect: { x: 0, y: 0, width: 10, height: 10 }, viewport: { width: 100, height: 100 } };
+      }
+      if (body.op === 'capture') {
+        return { image: { data: 'RR', mimeType: 'image/png' } };
+      }
+      return undefined;
+    });
+    render(<App />);
+    fireEvent.click(screen.getByText('元素截图'));
+    const thumb = await screen.findByAltText('待发送截图');
+    fireEvent.click(thumb);
+    expect(await screen.findByRole('dialog', { name: '图片预览' })).toBeTruthy();
+  });
+
+  it('新建快捷指令写入 yuna.shortcuts 存储', async () => {
+    const chrome = installChrome((body) => {
+      if (body.op === 'panelData') {
+        return null;
+      }
+      return undefined;
+    });
+    render(<App />);
+    fireEvent.click(screen.getByText('设置'));
+    fireEvent.click(screen.getByText('新建快捷指令'));
+    fireEvent.change(screen.getByPlaceholderText('morning-triage'), { target: { value: 'Morning Triage' } });
+    fireEvent.change(screen.getByPlaceholderText('要让助手做什么？'), { target: { value: '总结今天的收件箱' } });
+    fireEvent.click(screen.getByText('保存'));
+    await waitFor(() => {
+      const stored = chrome.storageStore['yuna.shortcuts'] as Array<{ name: string; prompt: string }> | undefined;
+      expect(stored?.[0]?.name).toBe('morning-triage');
+      expect(stored?.[0]?.prompt).toBe('总结今天的收件箱');
+    });
+  });
+
+  it('切换设置主题写入 yuna.panel.settings', async () => {
+    const chrome = installChrome((body) => {
+      if (body.op === 'panelData') {
+        return null;
+      }
+      return undefined;
+    });
+    render(<App />);
+    fireEvent.click(screen.getByText('设置'));
+    fireEvent.click(screen.getByText('暗色'));
+    await waitFor(() => {
+      const stored = chrome.storageStore['yuna.panel.settings'] as { theme?: string } | undefined;
+      expect(stored?.theme).toBe('dark');
+    });
   });
 });

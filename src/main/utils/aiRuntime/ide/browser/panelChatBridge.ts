@@ -89,6 +89,25 @@ function resolvePanelWorkspaceRoot(): string {
 }
 
 /**
+ * 解析面板传入的工作区：支持 ~ 前缀，空值回落专属工作区
+ * @param requested 面板传入的 cwd
+ * @returns 工作区绝对路径
+ */
+function resolveRequestedCwd(requested: string | undefined): string {
+  const raw = typeof requested === 'string' ? requested.trim() : '';
+  if (!raw) {
+    return resolvePanelWorkspaceRoot();
+  }
+  if (raw === '~') {
+    return os.homedir();
+  }
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) {
+    return os.homedir() + raw.slice(1);
+  }
+  return raw;
+}
+
+/**
  * 由 MIME 推断截图扩展名
  * @param mimeType 图片 MIME
  * @returns 文件扩展名（未知回落 png）
@@ -193,8 +212,8 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
   const yunaWinId = options.yunaWinId ?? 'browser-panel';
   const ports: PanelChatPorts = {
     async createThread(input: PanelOpenInput): Promise<{ sessionKey: string; workspaceRoot: string }> {
-      // info 专属工作区由主进程解析，忽略面板传入的 cwd
-      const workspaceRoot = resolvePanelWorkspaceRoot();
+      // info 面板传入的 cwd 优先，缺省回落专属工作区
+      const workspaceRoot = resolveRequestedCwd(input.cwd);
       const created = await createPanelChatThread({
         cwd: workspaceRoot,
         title: input.title,

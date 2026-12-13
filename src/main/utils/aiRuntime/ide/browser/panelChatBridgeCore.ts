@@ -98,7 +98,16 @@ export type PanelOutboundFrame =
   | { op: 'error'; sessionKey: string; message: string }
   | { op: 'models'; models: PanelChatModel[] }
   | { op: 'pastSessions'; sessions: PanelPastSession[] }
-  | { op: 'tool'; sessionKey: string; status: 'call' | 'result' | 'progress' };
+  | {
+      op: 'tool';
+      sessionKey: string;
+      status: 'call' | 'result' | 'progress';
+      id?: string;
+      name?: string;
+      args?: unknown;
+      intent?: string;
+      error?: string;
+    };
 
 /** 由主进程注入的实际能力端口 */
 export interface PanelChatPorts {
@@ -301,6 +310,37 @@ function readEventThreadId(payload: Record<string, unknown>): string {
   return typeof payload.threadId === 'string' ? payload.threadId.trim() : '';
 }
 
+/** 组装工具步骤出站帧，缺省字段不写入 */
+function buildToolFrame(
+  record: Record<string, unknown>,
+  sessionKey: string,
+  status: 'call' | 'result' | 'progress',
+): Extract<PanelOutboundFrame, { op: 'tool' }> {
+  const frame: Extract<PanelOutboundFrame, { op: 'tool' }> = { op: 'tool', sessionKey, status };
+  const id =
+    readNonEmptyString(record.toolCallId) ?? readNonEmptyString(record.callId) ?? readNonEmptyString(record.id);
+  if (id) {
+    frame.id = id;
+  }
+  const name = readNonEmptyString(record.toolName) ?? readNonEmptyString(record.name);
+  if (name) {
+    frame.name = name;
+  }
+  const args = record.args ?? record.input ?? record.arguments;
+  if (args !== undefined) {
+    frame.args = args;
+  }
+  const intent = readNonEmptyString(record.intent);
+  if (intent) {
+    frame.intent = intent;
+  }
+  const error = readNonEmptyString(record.error);
+  if (error) {
+    frame.error = error;
+  }
+  return frame;
+}
+
 /**
  * 将一条 IDE 线程事件映射为面板出站帧
  * @param payload IDE 事件
@@ -334,11 +374,13 @@ export function mapChatEventToOutbound(
       return { op: 'error', sessionKey, message };
     }
     case 'tool_call':
-      return { op: 'tool', sessionKey, status: 'call' };
+    case 'toolcall_start':
+      return buildToolFrame(record, sessionKey, 'call');
     case 'tool_result':
-      return { op: 'tool', sessionKey, status: 'result' };
+    case 'toolcall_end':
+      return buildToolFrame(record, sessionKey, 'result');
     case 'tool_progress':
-      return { op: 'tool', sessionKey, status: 'progress' };
+      return buildToolFrame(record, sessionKey, 'progress');
     default:
       return null;
   }
