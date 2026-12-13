@@ -196,6 +196,8 @@ export interface AIAssistantRuntimeConfig {
   };
   // info Provider 兼容上下文
   compatContext?: AiRuntimeProviderCompatContext;
+  // info 端点类型（本地 serving-engine；显式声明或指纹探测，缺省不参与请求整形）
+  endpointType?: string;
   // info Anthropic 接口版本覆盖（opt-in，如 2026-10-21；缺省 2023-06-01 零行为变化）
   // info 生效面：SDK 路径请求头 + 原生压缩（探针/客户端）anthropic-version 头
   anthropicApiVersion?: string;

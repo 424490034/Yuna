@@ -19,6 +19,7 @@ import { normalizeZhipuBaseUrl } from './zhipuTransport';
 // info provider 级策略：停用账户不参与选 key 与鉴权池轮转
 import { assertProviderEnabled, isProviderEnabled } from './providerPolicyCore';
 import { resolveModelCapabilities, prewarmModelCache } from './modelCapabilities';
+import { resolveRuntimeEndpointType } from './endpointTypeResolveCore';
 import { overrideContextWindowCaps } from './userContextWindowOverride';
 import type { WireCompatAxes } from '../compat/requestCompatPolicyCore';
 
@@ -322,6 +323,17 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     aiLogger.warn('[aiRuntime] OpenRouter 模型缓存预热失败', String(err));
   });
 
+  // info 端点类型：显式声明优先，其次 GET-only 指纹探测（缓存 7d/1d），未探测出保持零漂移
+  const endpointType = await resolveRuntimeEndpointType({
+    providerKey,
+    vendorId: account.vendorId,
+    baseUrl,
+    apiProtocol,
+    explicitType: account.metadata?.endpointType,
+    headers: account.headers,
+    isKnownProvider: (id) => getProviderDefinition(id) !== undefined,
+  });
+
   return {
     providerKey,
     accountId: account.id,
@@ -338,6 +350,8 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,
+    // info 端点类型（opt-in；缺省不写入，能力位不受影响）
+    ...(endpointType ? { endpointType } : {}),
     // info Anthropic 接口版本覆盖（opt-in；未配置缺省 2023-06-01 零行为变化）
     ...(account.anthropicApiVersion ? { anthropicApiVersion: account.anthropicApiVersion } : {}),
     // info 压缩专用端点/模型覆盖（opt-in，缺省关闭）
@@ -350,6 +364,7 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
         account.vendorId,
         apiProtocol,
         resolveAccountWireCompatAxes(account.metadata),
+        endpointType,
       ),
       ...overrideContextWindowCaps(`${providerKey}/${resolvedModelId}`, resolvedModelId),
       supportsVision: account.metadata?.enableVision === true,
@@ -478,6 +493,17 @@ export async function resolveRuntimeConfigForAccount(
       `modelId=${modelId}, apiProtocol=${apiProtocol}`,
   );
 
+  // info 端点类型：显式声明优先，其次 GET-only 指纹探测（缓存 7d/1d），未探测出保持零漂移
+  const endpointType = await resolveRuntimeEndpointType({
+    providerKey,
+    vendorId: account.vendorId,
+    baseUrl,
+    apiProtocol,
+    explicitType: account.metadata?.endpointType,
+    headers: account.headers,
+    isKnownProvider: (id) => getProviderDefinition(id) !== undefined,
+  });
+
   return {
     providerKey,
     accountId: account.id,
@@ -494,6 +520,8 @@ export async function resolveRuntimeConfigForAccount(
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,
+    // info 端点类型（opt-in；缺省不写入，能力位不受影响）
+    ...(endpointType ? { endpointType } : {}),
     // info Anthropic 接口版本覆盖（opt-in；未配置缺省 2023-06-01 零行为变化）
     ...(account.anthropicApiVersion ? { anthropicApiVersion: account.anthropicApiVersion } : {}),
     // info 压缩专用端点/模型覆盖（opt-in，缺省关闭）
@@ -506,6 +534,7 @@ export async function resolveRuntimeConfigForAccount(
         account.vendorId,
         apiProtocol,
         resolveAccountWireCompatAxes(account.metadata),
+        endpointType,
       ),
       ...overrideContextWindowCaps(`${providerKey}/${modelId}`, modelId),
       supportsVision: account.metadata?.enableVision === true,

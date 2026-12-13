@@ -188,6 +188,8 @@ export interface ProviderAccount {
     googlePinMaxOutputTokens?: boolean;
     /** Gemini 原生回放：保留 provider 元数据与思考签名（opt-in） */
     googleNativeReplay?: boolean;
+    /** 端点类型（本地 serving-engine 显式声明，opt-in；缺省按指纹探测或历史推断） */
+    endpointType?: string;
   };
   createdAt: string;
   updatedAt: string;
