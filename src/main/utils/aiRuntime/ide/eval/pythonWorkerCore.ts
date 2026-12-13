@@ -14,6 +14,7 @@ import {
   hasInterpreterAvailability,
   markInterpreterAvailability,
 } from './pythonWorkerEnvCore';
+import { resolveDefaultInterpreterCandidates } from './pythonInterpreterDiscoveryCore';
 import { killProcessTree } from './processTreeKillCore';
 import type { ProcessTreeKillDeps, ProcessTreeTarget } from './processTreeKillCore';
 import type { PythonCellFrame } from './pythonResultCore';
@@ -186,7 +187,12 @@ async function spawnWorker(options: PythonKernelOptions): Promise<PythonChild> {
       throw error;
     }
   }
-  const candidates = options.interpreterCandidates ?? DEFAULT_INTERPRETER_CANDIDATES;
+  // 未显式指定时按 PATH 发现解释器（Windows Store 别名后置），失败回落到字面量
+  const candidates =
+    options.interpreterCandidates ??
+    resolveDefaultInterpreterCandidates(DEFAULT_INTERPRETER_CANDIDATES, {
+      env: buildPythonEnv(options),
+    });
   // 命中缓存的候选解释器，直接尝试启动以省去探针
   const cached = candidates.find((command) => hasInterpreterAvailability(command, options));
   if (cached) {
