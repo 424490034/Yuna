@@ -12,6 +12,8 @@ import { filterSkillsByFeature } from '../edge/types';
 import { buildMemoryGuidance } from '../shared/promptFragments';
 import type { AgentConfig } from './types';
 import { getCallerAgentTools } from './callerToolResolver';
+import { filterSkillsByAllowlist, isMcpServerAllowed, mergeExplicitSkills } from './capabilityAllowlist';
+import { loadExplicitSkillPaths } from './explicitSkills';
 import { aiLogger } from '../../../logger';
 
 // info 构建子智能体系统提示词（基础提示词 + 按调用方过滤的 Skills + 记忆指引）
@@ -25,9 +27,13 @@ export async function buildSubagentSystemPrompt(
     return `${basePrompt}\n\n${memoryGuidance}`;
   }
   try {
-    const skills = await loadInstalledSkills();
-    const featureSkills = filterSkillsByFeature(skills, callerAgentType);
-    const skillsFragment = buildSkillsIndexFragment(featureSkills);
+    // info 发现技能 + 显式路径技能（同名替换）→ feature 前缀过滤 → agent skills 白名单收窄
+    const discovered = await loadInstalledSkills();
+    const explicit = await loadExplicitSkillPaths(config.skillPaths);
+    const merged = mergeExplicitSkills(discovered, explicit);
+    const featureSkills = filterSkillsByFeature(merged, callerAgentType);
+    const visibleSkills = filterSkillsByAllowlist(featureSkills, config.skills);
+    const skillsFragment = buildSkillsIndexFragment(visibleSkills);
     const prompt = skillsFragment ? `${basePrompt}${skillsFragment}` : basePrompt;
     return `${prompt}\n\n${memoryGuidance}`;
   } catch {
@@ -45,14 +51,13 @@ export function resolveSubagentTools(
   const excludeSet = new Set([...disabledTools, 'spawn_subagent']);
   let filtered = sourceTools.filter((tool) => !excludeSet.has(tool.name));
 
-  // info mcps 为空数组 = 禁用全部 MCP 工具；非空 = 仅保留白名单内的 MCP server
-  const mcpWhitelist = config.mcps && config.mcps.length > 0 ? new Set(config.mcps) : null;
+  // info 与 skills 白名单统一语义：mcps 空数组 = 禁用全部 MCP 工具；非空 = 仅保留白名单内 server
   filtered = filtered.filter((tool) => {
     const serverName = extractMcpServerFromToolName(tool.name);
     if (serverName === null) {
       return true;
     }
-    return mcpWhitelist ? mcpWhitelist.has(serverName) : false;
+    return isMcpServerAllowed(config.mcps, serverName);
   });
 
   return filtered;

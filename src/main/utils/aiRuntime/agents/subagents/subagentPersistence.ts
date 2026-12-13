@@ -10,6 +10,7 @@ import type {
   CreateCustomAgentParams,
   UpdateCustomAgentParams,
 } from './types';
+import { parseStringList } from './capabilityAllowlist';
 import { aiLogger } from '../../../logger';
 
 // info 获取持久化目录（userData）
@@ -74,6 +75,9 @@ export function migrateAgentConfig(
           ? []
           : old.mcpServers
         : []),
+    // info Skills 白名单与显式技能路径：未声明保持 undefined（继承全部），兼容数组或逗号分隔字符串
+    skills: parseStringList(old.skills),
+    skillPaths: parseStringList(old.skillPaths),
 
     // Advanced Tab
     envVars: old.envVars ?? {},
@@ -148,6 +152,8 @@ export async function createCustomSubagent(
     memory: params.memory,
     disabledTools: params.disabledTools ?? [],
     mcps: params.mcps ?? [],
+    skills: params.skills,
+    skillPaths: params.skillPaths,
     envVars: params.envVars,
     maxTurns: params.maxTurns,
     createdAt: now,

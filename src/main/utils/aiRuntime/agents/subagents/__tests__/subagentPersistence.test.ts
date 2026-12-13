@@ -119,6 +119,33 @@ describe('migrateAgentConfig', () => {
     expect(result.mcps).toEqual([]);
   });
 
+  // ─── skills / skillPaths 白名单保留 ───
+
+  it('skills 数组原样保留', () => {
+    const result = migrateAgentConfig({ skills: ['edge-*', 'demo'] });
+    expect(result.skills).toEqual(['edge-*', 'demo']);
+  });
+
+  it('skills 逗号分隔字符串解析为数组', () => {
+    const result = migrateAgentConfig({ skills: 'edge-*, demo ,' });
+    expect(result.skills).toEqual(['edge-*', 'demo']);
+  });
+
+  it('skills 未声明时保持 undefined（继承全部）', () => {
+    const result = migrateAgentConfig({});
+    expect(result.skills).toBeUndefined();
+  });
+
+  it('skills 空数组保持空数组（不加载任何技能）', () => {
+    const result = migrateAgentConfig({ skills: [] });
+    expect(result.skills).toEqual([]);
+  });
+
+  it('skillPaths 数组与逗号分隔字符串均保留', () => {
+    expect(migrateAgentConfig({ skillPaths: ['./a', './b'] }).skillPaths).toEqual(['./a', './b']);
+    expect(migrateAgentConfig({ skillPaths: './a, ./b' }).skillPaths).toEqual(['./a', './b']);
+  });
+
   // ─── 其他字段 ───
 
   it('保留 envVars 字段', () => {
@@ -182,6 +209,8 @@ describe('migrateAgentConfig', () => {
       memory: undefined,
       disabledTools: [],
       mcps: ['server-a'],
+      skills: undefined,
+      skillPaths: undefined,
       envVars: { KEY: 'value' },
       maxTurns: undefined,
       createdAt: 1700000000000,
