@@ -75,6 +75,28 @@ export interface IdeFollowUpEntry {
   epochExempt?: boolean;
 }
 
+/** 子代理任务快照视图（后台任务面板任务树与文件变更数据源） */
+export interface IdeSubAgentJobView {
+  /** 任务 id（同时作为任务树 agentId） */
+  id: string;
+  /** 任务类型（固定 task） */
+  type: 'task';
+  /** 任务状态（stopped 归一为 cancelled） */
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  /** 任务标签 */
+  label: string;
+  /** 任务意图（派发提示词单行摘要） */
+  intent?: string;
+  /** 开始时间（毫秒） */
+  startTime: number;
+  /** 结束时间（毫秒） */
+  endTime?: number;
+  /** 归属代理 id（子任务自身 id） */
+  agentId: string;
+  /** 父代理 id（派发者；顶层任务缺省） */
+  parentAgentId?: string;
+}
+
 /** 宿主环境注入接口（chatRpc 初始化时装配） */
 export interface IdeAsyncJobsWiring {
   /** 线程是否有运行中对话轮（投递等待空闲的判据） */
@@ -110,6 +132,8 @@ export interface IdeAsyncJobsWiring {
   journal?: IdeAsyncJobJournalHooks;
   /** 心跳间隔（毫秒；可选，缺省 15 秒） */
   journalHeartbeatMs?: number;
+  /** 子代理任务视图（后台任务面板任务树；可选） */
+  listSubAgentJobViews?: (threadId: string) => readonly IdeSubAgentJobView[];
 }
 
 /** 全局装配（未初始化时降级 no-op：任务不注册，前台直跑） */
@@ -143,6 +167,15 @@ const asyncDeliveryEpochByThread = new Map<string, number>();
 /** 装配宿主环境（chatRpc 模块加载时调用一次；重复调用以最后一次为准） */
 export function initIdeAsyncJobs(next: IdeAsyncJobsWiring): void {
   wiring = next;
+}
+
+/**
+ * 列出线程的子代理任务视图（后台任务面板任务树数据源）。
+ * @param threadId 线程 id
+ * @returns 子代理任务视图；宿主未装配时返回空数组
+ */
+export function listSubAgentJobViews(threadId: string): readonly IdeSubAgentJobView[] {
+  return wiring?.listSubAgentJobViews?.(threadId) ?? [];
 }
 
 /**

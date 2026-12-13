@@ -11,8 +11,12 @@ import {
 /** 主进程管理器返回值（默认无管理器） */
 const mockGetManager = jest.fn();
 
+/** 子代理任务视图返回值（默认无任务） */
+const mockListSubAgentJobViews = jest.fn(() => []);
+
 jest.mock('../../../../aiRuntime/ide/chat/ideAsyncJobs', () => ({
   getIdeAsyncJobManager: () => mockGetManager(),
+  listSubAgentJobViews: (threadId: string) => mockListSubAgentJobViews(threadId),
 }));
 
 /** 构造 worker 结果帧 */
@@ -35,6 +39,8 @@ beforeEach(() => {
   clearWorkerAsyncJobs();
   mockGetManager.mockReset();
   mockGetManager.mockReturnValue(null);
+  mockListSubAgentJobViews.mockReset();
+  mockListSubAgentJobViews.mockReturnValue([]);
 });
 
 describe('后台任务快照', () => {
@@ -43,6 +49,22 @@ describe('后台任务快照', () => {
     const result = await handleAsyncJobRpc({ action: 'snapshot' });
     expect(result.ok).toBe(true);
     expect(result.jobs?.map((job) => job.id)).toEqual(['bg_1']);
+  });
+
+  it('指定线程时合并子代理任务视图', async () => {
+    mockListSubAgentJobViews.mockReturnValue([
+      {
+        id: 'ta-1',
+        type: 'task',
+        status: 'running',
+        label: '子代理任务',
+        startTime: 100,
+        agentId: 'ta-1',
+      },
+    ]);
+    const result = await handleAsyncJobRpc({ action: 'snapshot', threadId: 'thread-1' });
+    expect(mockListSubAgentJobViews).toHaveBeenCalledWith('thread-1');
+    expect(result.jobs?.map((job) => job.id)).toEqual(['ta-1']);
   });
 
   it('主进程任务快照带出已投递与待投递状态', async () => {

@@ -642,6 +642,7 @@ import {
   acquireSteerSignal,
   enqueueAsyncNotify,
   enqueueSubagentCompletionDelivery,
+  type IdeSubAgentJobView,
   flushDeferredAsyncResultsToQueue,
   formatIdeBackgroundNotice,
   formatIdeJobRow,
@@ -1453,6 +1454,7 @@ import {
   subAgentTaskTitle,
   toSubAgentTaskView,
   type SubAgentTask,
+  type SubAgentTaskStatus,
 } from './subAgentCore';
 import {
   buildSubagentRoundUsageKey,
@@ -2159,6 +2161,53 @@ const subAgentRegistry = createSubAgentRegistry({
     deliverSubagentCompletion(task, hasWaiter);
   },
 });
+
+/**
+ * 子代理任务状态归一到后台任务状态（等待输入仍属运行中，停止按已取消展示）。
+ * @param status 子代理任务状态
+ * @returns 后台任务状态
+ */
+function mapSubAgentJobStatus(status: SubAgentTaskStatus): IdeSubAgentJobView['status'] {
+  if (status === 'stopped') {
+    return 'cancelled';
+  }
+  if (status === 'waiting_input') {
+    return 'running';
+  }
+  return status;
+}
+
+/**
+ * 列出线程的子代理任务视图（后台任务面板任务树/文件变更数据源）。
+ * @param threadId 线程 id
+ * @returns 任务视图列表（按创建时间倒序）
+ */
+export function listSubAgentTaskJobViews(threadId: string): IdeSubAgentJobView[] {
+  /** 已结算任务保留条数（更早的父任务由任务树占位行承载） */
+  const MAX_SETTLED_VIEWS = 30;
+  const views = subAgentRegistry
+    .list(threadId)
+    .map(
+      (task): IdeSubAgentJobView => ({
+        id: task.id,
+        type: 'task',
+        status: mapSubAgentJobStatus(task.status),
+        label: subAgentTaskTitle(task),
+        ...(task.prompt.trim()
+          ? { intent: task.prompt.replace(/\s+/g, ' ').trim().slice(0, 200) }
+          : {}),
+        startTime: task.createdAt,
+        ...(task.finishedAt !== undefined ? { endTime: task.finishedAt } : {}),
+        agentId: task.id,
+        ...(task.spawnerAgentId ? { parentAgentId: task.spawnerAgentId } : {}),
+      }),
+    )
+    .sort((left, right) => right.startTime - left.startTime);
+  // info 运行中任务全保留，已结算只留最近一段；缺失的父任务由任务树占位行承载
+  const running = views.filter((view) => view.status === 'running');
+  const settled = views.filter((view) => view.status !== 'running').slice(0, MAX_SETTLED_VIEWS);
+  return [...running, ...settled].sort((left, right) => right.startTime - left.startTime);
+}
 
 /** 运行中的子代理执行（退出排水需等待中止后真正收敛） */
 const runningSubAgentExecutions = new Set<Promise<void>>();
@@ -10951,6 +11000,8 @@ export async function buildIdeToolSet(
           commandText: effectiveCommand,
           // info 任务意图：后台任务面板展示用户可读的命令目的（与原命令同源）
           intent: effectiveCommand.replace(/\s+/g, ' ').trim(),
+          // info 归属代理：子代理内启动的命令按子任务 id 归因（任务树嵌套与文件变更过滤）
+          ...(interaction?.agentId ? { agentId: interaction.agentId } : {}),
           // info 有限超时任务写入截止时间，用于快照进度小组件
           timeoutMs,
           // info 原轮模型 id 随 job 行携带：结果投递轮透传，防回落默认模型

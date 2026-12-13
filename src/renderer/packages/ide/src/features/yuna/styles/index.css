@@ -44468,6 +44468,61 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-status-danger-text);
 }
 
+/* 任务树导轨：按父代理嵌套的子任务缩进文字树 */
+.ref-async-job-tree-guide {
+  flex: none;
+  color: var(--void-fg-3);
+  font-family: var(--void-code-font-family);
+  font-size: var(--void-font-size-xs);
+  white-space: pre;
+}
+
+/* 子代理父任务已结束：虚线占位保留子树位置 */
+.ref-async-job-row.is-dim,
+.ref-async-job-row--placeholder {
+  border-style: dashed;
+  background: var(--void-bg-1);
+}
+
+.ref-async-job-row.is-dim .ref-async-job-title,
+.ref-async-job-row--placeholder .ref-async-job-title {
+  color: var(--void-fg-2);
+}
+
+/* 日志来源：重定向文件 / 管道显式标注 */
+.ref-async-job-log-source {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--void-fg-3);
+  font-family: var(--void-code-font-family);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 后台任务文件变更摘要：变更次数与文件列表 */
+.ref-async-job-file-changes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-async-job-file-changes-label {
+  flex: none;
+  color: var(--void-fg-2);
+}
+
+.ref-async-job-file-changes-names {
+  overflow: hidden;
+  color: var(--void-fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 子代理结构化结果卡片 */
 .ref-agent-structured-result {
   display: flex;

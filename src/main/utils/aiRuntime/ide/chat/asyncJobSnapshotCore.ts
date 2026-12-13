@@ -7,6 +7,8 @@
 import { buildShellJobTapeFields } from '../exec/shellCommandTapeCore';
 import type { ShellCommandEntry, ShellCommandStepKind } from '../exec/shellCommandTapeCore';
 import type { IdeAsyncJob } from './asyncJobManagerCore';
+import { resolveJobLogSource, type IdeJobLogSource } from './asyncJobLogSourceCore';
+import type { IdeAsyncJobFileChangeSummary } from './asyncJobFileChangeCore';
 import {
   buildProgressText,
   buildWidgetInputs,
@@ -25,6 +27,14 @@ export type IdeAsyncJobSnapshotSource = Pick<
   intent?: string;
   /** 任务完整命令文本（按程序分解的真实来源） */
   commandText?: string;
+  /** 归属代理 id（任务树与文件变更归因键） */
+  agentId?: string;
+  /** 父代理 id（任务树嵌套键） */
+  parentAgentId?: string;
+  /** 文件变更摘要（编辑日志窗口汇总） */
+  fileChanges?: IdeAsyncJobFileChangeSummary;
+  /** 日志来源（缺省时按命令文本解析） */
+  logSource?: IdeJobLogSource;
   /** 结束时间（毫秒） */
   endTime?: number;
   /** 截止时间（毫秒） */
@@ -53,6 +63,14 @@ export interface IdeAsyncJobSnapshot {
   label: string;
   /** 任务意图 */
   intent?: string;
+  /** 归属代理 id（主代理缺省；任务树与文件变更归因键） */
+  agentId?: string;
+  /** 父代理 id（子代理任务的派发者；任务树嵌套键） */
+  parentAgentId?: string;
+  /** 日志来源（重定向文件 / 管道） */
+  logSource?: IdeJobLogSource;
+  /** 文件变更摘要（编辑日志窗口汇总，仅本会话且有变更时给出） */
+  fileChanges?: IdeAsyncJobFileChangeSummary;
   /** 开始时间（毫秒） */
   startTime: number;
   /** 结束时间（毫秒） */
@@ -125,6 +143,11 @@ export function buildIdeAsyncJobSnapshot(
     status: job.status,
     label: job.label,
     ...(job.intent ? { intent: job.intent } : {}),
+    ...(job.agentId ? { agentId: job.agentId } : {}),
+    ...(job.parentAgentId ? { parentAgentId: job.parentAgentId } : {}),
+    // info 日志来源：显式传入优先，否则按完整命令解析（无重定向即管道）
+    logSource: job.logSource ?? resolveJobLogSource(job.commandText),
+    ...(job.fileChanges ? { fileChanges: job.fileChanges } : {}),
     startTime: job.startTime,
     ...(job.endTime !== undefined ? { endTime: job.endTime } : {}),
     progressText: buildProgressText(job, output.bytes, now),

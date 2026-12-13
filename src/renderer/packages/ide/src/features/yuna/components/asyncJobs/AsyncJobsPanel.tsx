@@ -1,14 +1,12 @@
-/** AsyncJobsPanel — 后台任务面板：运行中/最近结算、输出尾、小组件与取消。 */
+/** AsyncJobsPanel — 后台任务面板：父代理任务树、日志来源、文件变更与取消。 */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { IconCloseSmall } from '../common/icons';
 import { useI18n } from '../../i18n/I18nContext';
-import type { TFunction } from '../../i18n';
 import { useAsyncJobs } from '../../hooks/useAsyncJobs';
-import type { AsyncJobSnapshot, AsyncJobStatus } from '../../types/asyncJobTypes';
-import { asyncJobTypeLabelKey } from '../../utils/asyncJobTypeLabels';
-import { AsyncJobCommandTape } from './AsyncJobCommandTape';
-import { AsyncJobWidgetList } from './AsyncJobWidgetList';
+import { buildAsyncJobTree } from '../../utils/asyncJobTree';
+import { AsyncJobPlaceholderRow } from './AsyncJobPlaceholderRow';
+import { AsyncJobRow } from './AsyncJobRow';
 
 /** 面板属性 */
 export interface AsyncJobsPanelProps {
@@ -18,50 +16,6 @@ export interface AsyncJobsPanelProps {
   threadId?: string;
   /** 打开后定位的任务 id（滚动并高亮对应任务行） */
   focusJobId?: string | null;
-}
-
-/** 状态文案 */
-function statusLabel(t: TFunction, status: AsyncJobStatus): string {
-  switch (status) {
-    case 'running':
-      return t('agent.asyncJobs.statusRunning');
-    case 'completed':
-      return t('agent.asyncJobs.statusCompleted');
-    case 'failed':
-      return t('agent.asyncJobs.statusFailed');
-    case 'cancelled':
-      return t('agent.asyncJobs.statusCancelled');
-    default:
-      return status;
-  }
-}
-
-/** 任务类型文案（未知类型原样展示） */
-function typeLabel(t: TFunction, type: string): string {
-  const key = asyncJobTypeLabelKey(type);
-  return key ? t(key) : type;
-}
-
-/** 投递状态文案（仅已结算任务展示；与主进程投递事件同源） */
-function deliveryLabel(t: TFunction, job: AsyncJobSnapshot): string | null {
-  if (job.status === 'running') {
-    return null;
-  }
-  if (job.deliveryPending) {
-    return t('agent.asyncJobs.deliveryPending');
-  }
-  if (job.delivered) {
-    return t('agent.asyncJobs.delivered');
-  }
-  return null;
-}
-
-/** 时间文案 */
-function formatClock(value: number | undefined): string {
-  if (value === undefined) {
-    return '';
-  }
-  return new Date(value).toLocaleTimeString();
 }
 
 /** 后台任务面板 */
@@ -84,6 +38,9 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
   const listRef = useRef<HTMLDivElement | null>(null);
   /** 已定位任务 id：避免轮询刷新后反复把用户滚回目标行 */
   const scrolledFocusRef = useRef<string | null>(null);
+
+  /** 任务树行（按父代理嵌套） */
+  const treeRows = useMemo(() => buildAsyncJobTree(jobs), [jobs]);
 
   // info 定位请求：自动展开目标任务并滚动到可视区域
   useEffect(() => {
@@ -141,6 +98,23 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
     setCtxMenuJobId(null);
   }, []);
 
+  /** 取消任务（进行中禁用见行内 busy） */
+  const handleCancel = useCallback(
+    (jobId: string) => {
+      void cancel(jobId);
+    },
+    [cancel],
+  );
+
+  /** 行节点注册（定位滚动用） */
+  const assignRowRef = useCallback((jobId: string, node: HTMLDivElement | null) => {
+    if (node) {
+      rowRefs.current.set(jobId, node);
+    } else {
+      rowRefs.current.delete(jobId);
+    }
+  }, []);
+
   // info 右键菜单打开时：点击别处或按 Esc 关闭
   useEffect(() => {
     if (!ctxMenuJobId) {
@@ -164,128 +138,45 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
     void refresh(true);
   }, [refresh]);
 
-  /** 任务行 */
+  /** 任务树行渲染 */
   const rows = useMemo(
     () =>
-      jobs.map((job: AsyncJobSnapshot) => {
-        const expanded = expandedIds.has(job.id);
-        const busy = busyJobId === job.id;
-        const delivery = deliveryLabel(t, job);
+      treeRows.map((treeRow) => {
+        const job = treeRow.job;
+        if (!job) {
+          return <AsyncJobPlaceholderRow key={treeRow.key} treeRow={treeRow} />;
+        }
+        const jobId = job.id;
         return (
-          <div
-            key={job.id}
-            ref={(node) => {
-              if (node) {
-                rowRefs.current.set(job.id, node);
-              } else {
-                rowRefs.current.delete(job.id);
-              }
-            }}
-            className={`ref-async-job-row${job.id === focusJobId ? ' is-focused' : ''}`}
-            data-job-id={job.id}
-            data-status={job.status}
-            onContextMenu={(event) => openContextMenu(job.id, event)}
-          >
-            <div className="ref-async-job-row-head">
-              <span className="ref-async-job-head-main">
-                <span className="ref-async-job-type">{typeLabel(t, job.type)}</span>
-                <span className="ref-async-job-title" title={job.label}>
-                  {job.label}
-                </span>
-              </span>
-              <span className="ref-async-job-status">
-                {statusLabel(t, job.status)}
-                {delivery ? ` · ${delivery}` : ''}
-              </span>
-            </div>
-            {job.intent ? <div className="ref-async-job-intent">{job.intent}</div> : null}
-            <div className="ref-async-job-meta">
-              <span>{formatClock(job.startTime)}</span>
-              {job.endTime !== undefined ? <span>{formatClock(job.endTime)}</span> : null}
-              <span>{job.progressText}</span>
-            </div>
-            {job.commands?.length ? (
-              <AsyncJobCommandTape
-                commands={job.commands}
-                step={job.step}
-                stepKind={job.stepKind}
-              />
-            ) : null}
-            <AsyncJobWidgetList inputs={job.widgetInputs} follow={followLive} />
-            <div className="ref-async-job-actions">
-              <button
-                type="button"
-                className="ref-async-job-action"
-                aria-expanded={expanded}
-                onClick={() => toggleExpanded(job.id)}
-              >
-                {expanded ? t('agent.asyncJobs.collapse') : t('agent.asyncJobs.expand')}
-              </button>
-              {job.status === 'running' ? (
-                <button
-                  type="button"
-                  className="ref-async-job-action ref-async-job-action--danger"
-                  disabled={busy}
-                  onClick={() => void cancel(job.id)}
-                >
-                  {busy ? t('agent.asyncJobs.cancelling') : t('agent.asyncJobs.cancel')}
-                </button>
-              ) : null}
-            </div>
-            {expanded && job.truncated ? (
-              <div className="ref-async-job-truncated">{t('agent.asyncJobs.truncated')}</div>
-            ) : null}
-            {ctxMenuJobId === job.id ? (
-              <div
-                className="ref-async-job-ctxmenu"
-                role="menu"
-                aria-label={t('agent.asyncJobs.ctxMenuAria')}
-                onMouseDown={(event) => event.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="ref-async-job-ctxmenu-item"
-                  onClick={() => {
-                    closeContextMenu();
-                    if (!expanded) {
-                      toggleExpanded(job.id);
-                    }
-                  }}
-                >
-                  {t('agent.asyncJobs.menuDetails')}
-                </button>
-                {job.status === 'running' ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ref-async-job-ctxmenu-item ref-async-job-ctxmenu-item--danger"
-                    disabled={busy}
-                    onClick={() => {
-                      closeContextMenu();
-                      void cancel(job.id);
-                    }}
-                  >
-                    {t('agent.asyncJobs.menuCancel')}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          <AsyncJobRow
+            key={treeRow.key}
+            job={job}
+            treeRow={treeRow}
+            expanded={expandedIds.has(jobId)}
+            busy={busyJobId === jobId}
+            focused={jobId === focusJobId}
+            followLive={followLive}
+            ctxMenuOpen={ctxMenuJobId === jobId}
+            rowRef={(node) => assignRowRef(jobId, node)}
+            onToggle={toggleExpanded}
+            onCancel={handleCancel}
+            onOpenContextMenu={openContextMenu}
+            onCloseContextMenu={closeContextMenu}
+          />
         );
       }),
     [
-      jobs,
+      treeRows,
       expandedIds,
       busyJobId,
-      t,
-      toggleExpanded,
-      cancel,
       focusJobId,
-      ctxMenuJobId,
-      closeContextMenu,
-      openContextMenu,
       followLive,
+      ctxMenuJobId,
+      assignRowRef,
+      toggleExpanded,
+      handleCancel,
+      openContextMenu,
+      closeContextMenu,
     ],
   );
 
@@ -338,7 +229,9 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
       {!loading && jobs.length === 0 && !error ? (
         <div className="ref-async-jobs-empty">{t('agent.asyncJobs.empty')}</div>
       ) : null}
-      <div ref={listRef} className="ref-async-jobs-list">{rows}</div>
+      <div ref={listRef} className="ref-async-jobs-list">
+        {rows}
+      </div>
     </div>
   );
 }

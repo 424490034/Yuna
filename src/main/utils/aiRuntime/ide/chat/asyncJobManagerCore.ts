@@ -152,6 +152,8 @@ export interface IdeAsyncJob {
   commandText?: string;
   /** 任务意图（用户可读的命令目的，后台任务面板展示） */
   intent?: string;
+  /** 归属代理 id（主代理缺省；子代理任务为子任务 id；任务树与文件变更归因键） */
+  agentId?: string;
   /** 任务截止时间（有限超时任务），无超时任务缺省 */
   deadlineAt?: number;
   abortController: AbortController;
@@ -456,6 +458,8 @@ export class IdeAsyncJobManagerCore {
     commandText?: string;
     /** 任务意图（用户可读的命令目的，后台任务面板展示） */
     intent?: string;
+    /** 归属代理 id（主代理缺省；子代理任务为子任务 id；任务树与文件变更归因键） */
+    agentId?: string;
     /** 派发该命令的对话轮模型 id（投递轮透传） */
     modelId?: string;
     /** 保留的管道流（可选；转后台时由 spawn 站点挂载 stdout/stderr 记录器） */
@@ -490,6 +494,7 @@ export class IdeAsyncJobManagerCore {
       delivered: false,
       ...(input.commandText ? { commandText: input.commandText } : {}),
       ...(input.intent ? { intent: input.intent } : {}),
+      ...(input.agentId ? { agentId: input.agentId } : {}),
       ...(typeof input.timeoutMs === 'number' && input.timeoutMs > 0
         ? { deadlineAt: startTime + input.timeoutMs }
         : {}),

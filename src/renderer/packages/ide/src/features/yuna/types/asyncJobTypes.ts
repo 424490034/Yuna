@@ -41,6 +41,26 @@ export interface AsyncJobCommand {
   slow?: boolean;
 }
 
+/** 后台任务日志来源（与主进程快照契约一致） */
+export interface AsyncJobLogSource {
+  /** 来源类别：file=重定向文件 / pipe=管道 */
+  kind: 'file' | 'pipe';
+  /** 重定向目标路径 */
+  path?: string;
+  /** 管道生产者 */
+  producer?: string;
+  /** 管道消费者 */
+  consumer?: string;
+}
+
+/** 后台任务文件变更摘要 */
+export interface AsyncJobFileChangeSummary {
+  /** 变更写入次数 */
+  count: number;
+  /** 涉及文件路径（按最后写入倒序） */
+  files: string[];
+}
+
 /** 后台任务快照 */
 export interface AsyncJobSnapshot {
   /** 任务 id */
@@ -53,6 +73,14 @@ export interface AsyncJobSnapshot {
   label: string;
   /** 任务意图 */
   intent?: string;
+  /** 归属代理 id（任务树嵌套与文件变更归因） */
+  agentId?: string;
+  /** 父代理 id（任务树嵌套） */
+  parentAgentId?: string;
+  /** 日志来源（重定向文件 / 管道） */
+  logSource?: AsyncJobLogSource;
+  /** 文件变更摘要 */
+  fileChanges?: AsyncJobFileChangeSummary;
   /** 开始时间 */
   startTime: number;
   /** 结束时间 */
