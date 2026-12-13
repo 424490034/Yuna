@@ -2,6 +2,7 @@
 import {
   ensureSubagentStatus,
   formatSubagentResultForModel,
+  formatSubagentRetryText,
   parseSubagentStatus,
   SUBAGENT_RESULT_INLINE_MAX_CHARS,
   SUBAGENT_RESULT_MAX_CHARS,
@@ -9,6 +10,7 @@ import {
   SUBAGENT_RESULT_PREVIEW_CHARS,
   SUBAGENT_STATUS_INSTRUCTION,
   stripSubagentProgressNoise,
+  summarizeRetryError,
   truncateSubagentResultForModel,
 } from '../subagentStatusCore';
 
@@ -117,5 +119,28 @@ describe('SUBAGENT_STATUS_INSTRUCTION', () => {
     expect(SUBAGENT_STATUS_INSTRUCTION).toContain('[status: done]');
     expect(SUBAGENT_STATUS_INSTRUCTION).toContain('[status: partial]');
     expect(SUBAGENT_STATUS_INSTRUCTION).toContain('[status: blocked]');
+  });
+});
+
+describe('formatSubagentRetryText', () => {
+  it('等待期显示剩余秒数与错误摘要', () => {
+    const text = formatSubagentRetryText(
+      { attempt: 1, maxAttempts: 2, until: 5000, errorMessage: '网关超时\n重试' },
+      3000,
+    );
+    expect(text).toBe('重试 1/2（2 秒后）：网关超时 重试');
+  });
+
+  it('到期后显示重试进行中', () => {
+    const text = formatSubagentRetryText({ attempt: 2, maxAttempts: 2, until: 1000 }, 1000);
+    expect(text).toBe('重试 2/2 中');
+  });
+
+  it('错误摘要单行化并截断到 80 字', () => {
+    const long = '错'.repeat(120);
+    const text = summarizeRetryError(`  a\n${long}  `);
+    expect(text.startsWith('a ')).toBe(true);
+    expect(text.length).toBe(80);
+    expect(text).not.toContain('\n');
   });
 });

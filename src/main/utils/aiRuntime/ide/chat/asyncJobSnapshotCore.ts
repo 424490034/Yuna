@@ -47,6 +47,8 @@ export type IdeAsyncJobSnapshotSource = Pick<
   delivered?: boolean;
   /** 结果是否仍在自动投递队列中 */
   deliveryPending?: boolean;
+  /** 自动重试进行态文案（仅运行中子代理任务携带） */
+  retryText?: string;
   /** 输出管道（主进程任务行提供） */
   streams?: IdeAsyncJob['streams'];
 };
@@ -137,6 +139,8 @@ export function buildIdeAsyncJobSnapshot(
   const output = readJobOutput(job);
   const tail = tailOutput(output.text);
   const truncated = tail.truncated || output.dropped;
+  // info 自动重试文案并入进度行：运行行无需新增字段即可展示重试状态
+  const progressText = buildProgressText(job, output.bytes, now);
   return {
     id: job.id,
     type: job.type,
@@ -150,7 +154,7 @@ export function buildIdeAsyncJobSnapshot(
     ...(job.fileChanges ? { fileChanges: job.fileChanges } : {}),
     startTime: job.startTime,
     ...(job.endTime !== undefined ? { endTime: job.endTime } : {}),
-    progressText: buildProgressText(job, output.bytes, now),
+    progressText: job.retryText ? `${progressText} · ${job.retryText}` : progressText,
     truncated,
     delivered: job.delivered === true,
     deliveryPending: job.deliveryPending === true,

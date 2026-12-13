@@ -135,4 +135,13 @@ describe('buildIdeAsyncJobSnapshot', () => {
     );
     expect(delivered).toMatchObject({ delivered: true, deliveryPending: false });
   });
+
+  it('子代理重试文案并入运行行进度', () => {
+    const snapshot = buildIdeAsyncJobSnapshot(
+      { ...makeJob({ type: 'task' }), retryText: '重试 1/2（3 秒后）' },
+      2000,
+    );
+    expect(snapshot.progressText).toContain('运行中');
+    expect(snapshot.progressText).toContain('重试 1/2（3 秒后）');
+  });
 });

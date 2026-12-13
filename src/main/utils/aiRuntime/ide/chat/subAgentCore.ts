@@ -6,6 +6,7 @@
  */
 
 import type { SubagentProviderPin } from './subagentProviderPinCore';
+import type { SubagentRetryState } from './subagentStatusCore';
 
 /** 子 agent 任务状态（waiting_input：提问门挂起，面板卡片即时切换） */
 export type SubAgentTaskStatus =
@@ -17,6 +18,9 @@ export type SubAgentTaskStatus =
 
 /** 可终态迁移的活跃态集合（finish/stopThread/恢复收敛共用） */
 const ACTIVE_STATUSES: readonly SubAgentTaskStatus[] = ['running', 'waiting_input'];
+
+/** 已结算任务每线程默认保留上限（防长会话内存无界增长） */
+const DEFAULT_MAX_SETTLED_TASKS = 64;
 
 /** 子 agent 任务（注册表条目） */
 export interface SubAgentTask {
@@ -96,6 +100,8 @@ export interface SubAgentTask {
   suppressCompletionNotice?: boolean;
   /** 完成通知已投递/已由等待者消费（随快照持久化，重启后不重复） */
   completionDelivered?: boolean;
+  /** 自动重试进行态（进程内存态，快照剥离；运行行展示数据源） */
+  retry?: SubagentRetryState;
 }
 
 /** 子任务展示标题：取 prompt 首行截断，空则回退委派定义名/通用名（防止拼接上下文混入卡片标题） */
@@ -201,6 +207,8 @@ export type SubAgentRegistry = {
   subscribeSettlement(threadId: string, listener: () => void): () => void;
   /** 标记完成通知已投递（随快照持久化，重启后不再重复投递） */
   markCompletionDelivered(taskId: string): void;
+  /** 写入/清除自动重试进行态（仅活跃任务受理；null 清除） */
+  setRetry(taskId: string, retry: SubagentRetryState | null): void;
 }
 
 /** 注册表选项（终态回调：worker 租约等外部资源随任务收敛释放） */
@@ -212,6 +220,8 @@ export interface SubAgentRegistryOptions {
    * hasSettlementWaiter 为真表示已有等待者直接消费结果，自动投递需跳过。
    */
   onTaskCompleted?: (task: SubAgentTask, hasSettlementWaiter: boolean) => void;
+  /** 每线程已结算任务内存保留上限（缺省 64；<=0 关闭上限） */
+  maxSettledTasks?: number;
 }
 
 /** 创建注册表（模块级单例由 Service 层持有） */
@@ -220,6 +230,8 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
   const onTaskSettled = options?.onTaskSettled;
   /** 完成通知投递回调 */
   const onTaskCompleted = options?.onTaskCompleted;
+  /** 已结算任务保留上限（<=0 关闭） */
+  const maxSettledTasks = options?.maxSettledTasks ?? DEFAULT_MAX_SETTLED_TASKS;
   const byThread = new Map<string, SubAgentTask[]>();
   let seq = 0;
   // info 线程结算事件订阅者（完成事件直接唤醒等待方，不再依赖轮询）
@@ -321,6 +333,44 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
     return undefined;
   };
 
+  /** 淘汰超出上限的最旧已结算任务（活跃任务及其派发者受保护） */
+  const enforceSettledCap = (threadId: string | undefined): void => {
+    if (!threadId || maxSettledTasks <= 0) {
+      return;
+    }
+    const list = byThread.get(threadId);
+    if (!list) {
+      return;
+    }
+    // info 活跃任务及其派发者不淘汰（子代理树仍按 id 反查父任务）
+    const protectedIds = new Set<string>();
+    for (const task of list) {
+      if (!ACTIVE_STATUSES.includes(task.status)) {
+        continue;
+      }
+      protectedIds.add(task.id);
+      if (task.spawnerAgentId) {
+        protectedIds.add(task.spawnerAgentId);
+      }
+    }
+    const settled = list
+      .filter((task) => !ACTIVE_STATUSES.includes(task.status) && !protectedIds.has(task.id))
+      .sort((left, right) => (left.finishedAt ?? left.createdAt) - (right.finishedAt ?? right.createdAt));
+    const excess = settled.length - maxSettledTasks;
+    if (excess <= 0) {
+      return;
+    }
+    const removed = new Set(settled.slice(0, excess).map((task) => task.id));
+    byThread.set(threadId, list.filter((task) => !removed.has(task.id)));
+    // info 淘汰同时清空该任务残留等待队列（终态任务不应再有等待者）
+    for (const taskId of removed) {
+      roundResults.delete(taskId);
+      roundWaiters.delete(taskId);
+      inputWaiters.delete(taskId);
+      settlementWaiters.delete(taskId);
+    }
+  };
+
   /** 通知线程结算事件订阅者（完成事件即时唤醒） */
   const notifySettlement = (threadId: string | undefined): void => {
     if (!threadId) {
@@ -373,13 +423,18 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
       task.result = result;
       task.finishedAt = Date.now();
       task.updatedAt = task.finishedAt;
+      // info 终态清除自动重试态（运行行只展示进行中的重试）
+      delete task.retry;
       // info 终态：解除 keepAlive worker 的输入/轮结果等待（池不再挂起）
       releaseInputWaiters(taskId);
       releaseRoundWaiters(taskId);
       resolveSettlementWaiters(taskId, status);
       onTaskSettled?.(taskId, status);
-      notifySettlement(task.threadId ?? threadIdOf(taskId));
+      const taskThreadId = task.threadId ?? threadIdOf(taskId);
+      notifySettlement(taskThreadId);
       onTaskCompleted?.(task, waiterConsumed);
+      // info 超出内存上限的最旧已结算任务在此淘汰（活跃任务树不受影响）
+      enforceSettledCap(taskThreadId);
       return true;
     },
     appendLive(taskId, patch) {
@@ -426,6 +481,7 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
           task.result = result;
           task.finishedAt = Date.now();
           task.updatedAt = task.finishedAt;
+          delete task.retry;
           releaseInputWaiters(task.id);
           releaseRoundWaiters(task.id);
           resolveSettlementWaiters(task.id, 'stopped');
@@ -435,6 +491,7 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
         }
       }
       notifySettlement(threadId);
+      enforceSettledCap(threadId);
       return stopped;
     },
     markWaiting(taskId, waiting) {
@@ -696,6 +753,7 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
             queuedInputs: _qi,
             completionPercent: _cp,
             keepAlive: _ka,
+            retry: _retry,
             // info worker 归属为进程内运行时态，重启后无意义，不落盘
             workerId: _wid,
             ...rest
@@ -706,6 +764,7 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
           void _qi;
           void _cp;
           void _ka;
+          void _retry;
           void _wid;
           return { ...rest };
         });
@@ -739,6 +798,8 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
         if (maxSeq > seq) {
           seq = maxSeq;
         }
+        // info 恢复后同样执行内存上限（防持久化历史把内存撑大）
+        enforceSettledCap(threadId);
       }
     },
     subscribeSettlement(threadId, listener) {
@@ -764,6 +825,19 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
       if (task) {
         task.completionDelivered = true;
       }
+    },
+    setRetry(taskId, retry) {
+      const task = registry.get(taskId);
+      if (!task || !ACTIVE_STATUSES.includes(task.status)) {
+        return;
+      }
+      // info 重试态为运行时态：写入快照副本，清除即删除字段
+      if (retry) {
+        task.retry = { ...retry };
+      } else {
+        delete task.retry;
+      }
+      task.updatedAt = Date.now();
     },
   };
   return registry;
