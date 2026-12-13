@@ -117,10 +117,28 @@ let state: State = {
   view: 'chat', needOpen: null, backTo: null, libraryPage: null, teach: null, teachDraft: null, auth: false, onboarding: false, newBuild: false, appUpdate: null,
 }
 const subs = new Set<() => void>()
+// info 订阅派发合流到微任务：ws 事件（尤其流式输出，每个增量一次 set）会在同一拍里连续改状态，
+//      逐个同步通知订阅者时，React 会在「正在提交的那一轮」里再排一轮提交（嵌套更新），
+//      连续嵌套到 50 层直接抛 Maximum update depth exceeded（SA 页实测：ws → set → useSyncExternalStore 链路）。
+//      合流后一拍最多派发一次，且派发落在提交结束之后的任务里，不会再形成嵌套更新。
+let notifyScheduled = false
+const notify = () => {
+  if (notifyScheduled) return
+  notifyScheduled = true
+  queueMicrotask(() => {
+    notifyScheduled = false
+    subs.forEach(f => f())
+    if (desktop) syncBadge()
+  })
+}
 const set = (patch: Partial<State> | ((s: State) => Partial<State>)) => {
-  state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) }
-  subs.forEach(f => f())
-  if (desktop) syncBadge()
+  const p = typeof patch === 'function' ? patch(state) : patch
+  // 一片都没变（空 patch / 同一个值）：不派发，省掉整棵树白跑一遍（handle 的 stream 分支会返回 {}）
+  let changed = false
+  for (const k of Object.keys(p) as (keyof State)[]) if (!Object.is(state[k], p[k])) { changed = true; break }
+  if (!changed) return
+  state = { ...state, ...p }
+  notify()
 }
 
 // 桌面 App：菜单栏上显示有几个操作等你确认
