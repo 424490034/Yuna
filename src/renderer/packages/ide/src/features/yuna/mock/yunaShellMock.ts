@@ -84,6 +84,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:delete',
   'threads:select',
   'threads:messages',
+  'threads:sessionGraph',
   'threads:searchHistory',
   'threads:getPlan',
   'threads:getExecutedPlanKeys',
@@ -2046,6 +2047,9 @@ const invokeHandler = async (
         codeCliAcpBinding: null,
       };
     }
+    // info 分支图：mock 无条目树，返回空图由渲染层回落线性链
+    case channel === 'threads:sessionGraph':
+      return { ok: true, graph: { nodes: [], currentLeafId: null } };
     case channel === 'threads:select':
       return { ok: true };
     case channel === 'threads:create': {
