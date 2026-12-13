@@ -26,12 +26,29 @@ function isKnownAnthropicApiVersion(value: string): boolean {
   return (ANTHROPIC_API_VERSIONS as readonly string[]).includes(value);
 }
 
+/** 判定 baseUrl 是否官方 Anthropic API（缺省视为官方，url 匹配要求精确 origin 或路径边界） */
+function isOfficialAnthropicHost(baseUrl?: string): boolean {
+  if (!baseUrl) {
+    return true;
+  }
+  const lower = baseUrl.toLowerCase().replace(/\/+$/, '');
+  return lower === 'https://api.anthropic.com' || lower.startsWith('https://api.anthropic.com/');
+}
+
 /**
  * 解析可选版本覆盖（仅显式配置且合法时返回；未配置/非法返回 undefined）
  *
+ * 非官方兼容端点恒回退缺省（各部署对新版本放行节奏不同）；
+ * baseUrl 缺省时保持历史口径（仅按配置值判定，零行为变化）。
  * SDK 路径消费：undefined 时不注入头，保持 SDK 内置缺省零变化。
  */
-export function resolveAnthropicApiVersionOverride(configured?: string): string | undefined {
+export function resolveAnthropicApiVersionOverride(
+  configured?: string,
+  baseUrl?: string,
+): string | undefined {
+  if (baseUrl !== undefined && !isOfficialAnthropicHost(baseUrl)) {
+    return undefined;
+  }
   const trimmed = configured?.trim() ?? '';
   if (!trimmed) {
     return undefined;
@@ -54,17 +71,20 @@ export function resolveAnthropicApiVersionOverride(configured?: string): string 
  *
  * 未配置或非法时返回缺省版本，保证裸 HTTP 路径版本号恒有值。
  */
-export function resolveAnthropicApiVersion(configured?: string): string {
-  return resolveAnthropicApiVersionOverride(configured) ?? ANTHROPIC_API_VERSION_DEFAULT;
+export function resolveAnthropicApiVersion(configured?: string, baseUrl?: string): string {
+  return resolveAnthropicApiVersionOverride(configured, baseUrl) ?? ANTHROPIC_API_VERSION_DEFAULT;
 }
 
 /**
- * 组装 SDK 请求头中的版本覆盖项（未配置/非法时返回空对象）
+ * 组装 SDK 请求头中的版本覆盖项（未配置/非法/非官方端点返回空对象）
  *
  * 摊开进 createAnthropic headers：未配置零注入（SDK 内置缺省不变），
  * 配置后覆盖 SDK 内置 anthropic-version。
  */
-export function buildAnthropicApiVersionHeaders(configured?: string): Record<string, string> {
-  const override = resolveAnthropicApiVersionOverride(configured);
+export function buildAnthropicApiVersionHeaders(
+  configured?: string,
+  baseUrl?: string,
+): Record<string, string> {
+  const override = resolveAnthropicApiVersionOverride(configured, baseUrl);
   return override ? { 'anthropic-version': override } : {};
 }

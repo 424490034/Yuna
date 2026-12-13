@@ -31,6 +31,11 @@ import {
   validateServiceTierSetting,
 } from '../../core/serviceTierSettingsValidationCore';
 import { SERVICE_TIER_INHERIT_VALUES } from '../../core/serviceTierTypes';
+// info prompt-cache 保留策略配置面：值域与 per-agent 覆盖校验
+import {
+  CACHE_RETENTION_SETTING_VALUES,
+  validateAgentCacheRetentionOverrides,
+} from '../../core/cacheRetentionConfigCore';
 
 // info 判断写入值是否为普通对象
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -256,6 +261,16 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 提示缓存 TTL（short=5m；long=1h，需端点支持 extended-cache-ttl）
   { id: 'agent.promptCacheTtl', type: 'enum', default: 'short', enumValues: ['short', 'long'], description: '提示缓存 TTL' },
   // info 服务等级：按供应商族枚举，未知族/未知等级在写入时拒绝
+  // info prompt-cache 保留配置：auto 跟随端点默认，short/long 指定 TTL，none 关闭断点
+  { id: 'agent.cacheRetention', type: 'enum', default: 'auto', enumValues: [...CACHE_RETENTION_SETTING_VALUES], description: 'prompt-cache 保留策略' },
+  // info 按 agent 精确名的稀疏覆盖：null 清除低优先项，非法值写入时拒绝
+  {
+    id: 'agent.cacheRetentionOverrides',
+    type: 'record',
+    default: {},
+    description: '按 agent 精确名的缓存保留覆盖',
+    validate: validateAgentCacheRetentionOverrides,
+  },
   {
     id: 'agent.serviceTier',
     type: 'record',
