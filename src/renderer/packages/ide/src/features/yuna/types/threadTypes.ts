@@ -87,6 +87,19 @@ export type ChatAsyncJobMeta = {
 	initiatesTurn?: boolean;
 };
 
+/** 异步通知旁注元数据（notify 命中批次系统事件卡数据源；与主进程 IdeChatAsyncNotifyMeta 字段一致） */
+export type ChatAsyncNotifyMeta = {
+	/** 投递消息身份（system-notice=系统事件通知，非用户发言；缺省按历史数据视为无标注） */
+	origin?: string;
+	/**
+	 * 系统事件信封（模型侧框架文本；不含通知正文）。
+	 * 渲染层据此从落库正文剥离前缀——信封是写给模型的指令，不得展示给用户。
+	 */
+	notice?: string;
+	/** 该通知是否发起了本轮（true=通知投递轮；缺省=轮内折入的通知追加） */
+	initiatesTurn?: boolean;
+};
+
 /** 压缩提示元数据（上下文压缩后注入的摘要消息；与主进程 CompactionNoticeMeta 字段一致） */
 export type ChatCompactionMeta = {
 	/**
@@ -206,6 +219,8 @@ export type ChatMessage = {
 	/** 旁注标记（后台任务结果投递 / 上下文压缩提示）；渲染层据此渲染系统卡片而非普通用户气泡 */
 	meta?: {
 		asyncJob?: ChatAsyncJobMeta;
+		/** 异步通知旁注（notify 命中批次系统事件卡；渲染层据此渲染系统卡而非普通用户气泡） */
+		asyncNotify?: ChatAsyncNotifyMeta;
 		compaction?: ChatCompactionMeta;
 		/** 分叉摘要卡数据（来源分支 + 正文 + 可选详情；与压缩卡互斥展示） */
 		branchSummary?: ChatBranchSummaryMeta;
@@ -259,11 +274,26 @@ export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>):
 	return (
 		message.role === 'user' &&
 		(message.meta?.asyncJob != null ||
+			message.meta?.asyncNotify != null ||
 			message.meta?.compaction != null ||
 			message.meta?.branchSummary != null ||
 			message.meta?.compactionDivider != null ||
 			message.meta?.advisor != null ||
 			message.meta?.sideContext === true)
+	);
+}
+
+/**
+ * 判定异步通知消息（notify 命中批次的系统事件投递）。
+ * 新数据按 meta.asyncNotify 识别；历史数据（meta 落库机制引入前写入）以
+ * `<system-notice>` 信封为身份标记回读识别——信封由系统注入，用户消息不会携带。
+ */
+export function isSystemNoticeMessage(
+	message: Pick<ChatMessage, 'role' | 'content' | 'meta'>
+): boolean {
+	return (
+		message.role === 'user' &&
+		(message.meta?.asyncNotify != null || message.content.startsWith('<system-notice>'))
 	);
 }
 

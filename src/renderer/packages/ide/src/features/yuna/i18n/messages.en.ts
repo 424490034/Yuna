@@ -4780,6 +4780,8 @@ export const messagesEn: Record<string, string> = {
   'agent.asyncJob.expand': 'Expand result',
   'agent.asyncJob.collapse': 'Collapse result',
   'agent.asyncJob.systemNotice': 'System notice',
+  'agent.systemNotice.expand': 'Expand notice',
+  'agent.systemNotice.collapse': 'Collapse notice',
   'agent.subAgentDigest.ariaLabel': 'Sub-agent result summary',
   'agent.subAgentDigest.title': 'Sub-agent result summarized',
   'agent.subAgentDigest.expand': ' (expand)',

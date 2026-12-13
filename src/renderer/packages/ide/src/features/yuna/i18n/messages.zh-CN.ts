@@ -4697,6 +4697,8 @@ export const messagesZhCN: Record<string, string> = {
   'agent.asyncJob.expand': '展开结果',
   'agent.asyncJob.collapse': '收起结果',
   'agent.asyncJob.systemNotice': '系统通知',
+  'agent.systemNotice.expand': '展开通知',
+  'agent.systemNotice.collapse': '收起通知',
   'agent.subAgentDigest.ariaLabel': '子代理结果汇总',
   'agent.subAgentDigest.title': '已汇总子代理结果',
   'agent.subAgentDigest.expand': '（展开）',

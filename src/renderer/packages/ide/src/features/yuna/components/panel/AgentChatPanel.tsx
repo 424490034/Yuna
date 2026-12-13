@@ -22,6 +22,7 @@ import { AgentErrorBanner } from './AgentErrorBanner';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
+import { SystemNoticeCard } from './SystemNoticeCard';
 import { BranchSummaryCard } from './BranchSummaryCard';
 import { AdvisorNoteCard } from './AdvisorNoteCard';
 import { CompactionDividerCard } from './CompactionDividerCard';
@@ -148,7 +149,7 @@ import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
-import { isAsideChatMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
+import { isAsideChatMessage, isSystemNoticeMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/useTeamSession';
 import type {
 	AgentLifecycleStatus,
@@ -2397,6 +2398,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 
 			if (m.role === 'user') {
+				// info 异步通知（notify 命中批次）：渲染折叠系统事件卡，不显示为用户气泡（历史数据以信封识别）
+				if (isSystemNoticeMessage(m)) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<SystemNoticeCard content={m.content} />
+						</div>
+					);
+				}
 				// info 分叉摘要卡（真实 branch_summary 投影）：优先于压缩卡，避免同一标记重复渲染
 				const branchSummary = resolveBranchSummaryMeta(m);
 				if (branchSummary) {
