@@ -16,7 +16,7 @@ import {
 import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { TeamSettings } from '../types/agentSettingsTypes';
 import { userMessageToSegments, type ComposerSegment } from '../utils/composerSegments';
-import { collectKnowledgeBaseIds, collectKnowledgeItemIds, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
+import { collectKnowledgeBaseIds, collectKnowledgeItemIds, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import { enqueueChatQueueItem } from '../utils/queueIpc';
 import { clampResendIndex } from '../utils/retryResend';
 import {
@@ -856,7 +856,10 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					rt.streamStartedAtRef.current = null;
 					rt.setResendFromUserIndex(resendIdx);
 					rt.setResendMessageId(resendMsgId);
-					rt.setInlineResendSegments(userMessageToSegments(text));
+					// info 编辑重发失败回填：结构化 parts 优先（粘贴附件全文不在 wire 文本里），无 parts 回退 wire 解析
+					rt.setInlineResendSegments(
+						partsPayload && partsPayload.length > 0 ? partsToSegments(partsPayload) : userMessageToSegments(text)
+					);
 					if (result?.error !== 'aborted') {
 						rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
 					}
@@ -870,7 +873,10 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.streamStartedAtRef.current = null;
 				rt.setResendFromUserIndex(resendIdx);
 				rt.setResendMessageId(resendMsgId);
-				rt.setInlineResendSegments(userMessageToSegments(text));
+				// info 编辑重发失败回填：结构化 parts 优先（粘贴附件全文不在 wire 文本里），无 parts 回退 wire 解析
+				rt.setInlineResendSegments(
+					partsPayload && partsPayload.length > 0 ? partsToSegments(partsPayload) : userMessageToSegments(text)
+				);
 				const msg = e instanceof Error ? e.message : String(e);
 				if (!/abort/i.test(msg)) {
 					rt.flashComposerAttachErr(msg);

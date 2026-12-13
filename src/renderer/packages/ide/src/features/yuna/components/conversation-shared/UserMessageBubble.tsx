@@ -16,6 +16,8 @@ export interface UserMessageBubbleProps {
 	knownSlashCommands?: readonly string[];
 	/** 点击文件 chip 打开工作区文件（需 stopPropagation 避免触发气泡点击） */
 	onFileClick: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 点击粘贴附件 chip 预览全文（缺省不响应） */
+	onPasteClick?: (name: string, text: string, lines: number) => void;
 	/** 禁用点击（如回复生成期间） */
 	disabled?: boolean;
 	/** 原生 title 提示 */
@@ -31,6 +33,7 @@ export function UserMessageBubble({
 	segments,
 	knownSlashCommands,
 	onFileClick,
+	onPasteClick,
 	disabled,
 	title,
 	onClick,
@@ -57,7 +60,7 @@ export function UserMessageBubble({
 				title={title}
 				onClick={onClick}
 			>
-				<UserMessageRich segments={textSegments} onFileClick={onFileClick} />
+				<UserMessageRich segments={textSegments} onFileClick={onFileClick} onPasteClick={onPasteClick} />
 			</button>
 		</>
 	);

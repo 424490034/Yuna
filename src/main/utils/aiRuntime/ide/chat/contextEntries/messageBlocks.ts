@@ -25,6 +25,7 @@ import type {
   ImageRefContentBlock,
   MessageContentBlock,
   MessageContextEntry,
+  PasteRefContentBlock,
   ThinkingContentBlock,
   ToolCallContentBlock,
   ToolResultContentBlock,
@@ -270,8 +271,12 @@ function toToolCallPart(block: ToolCallContentBlock): ToolCallPart {
   };
 }
 
-/** 图片引用块 → 可读文本占位（引用结构不内联 base64，SDK 投影降级为文本提示） */
-function refBlockPlaceholder(block: ImageRefContentBlock | FileRefContentBlock): TextPart {
+/** 引用块 → 可读文本占位（引用结构不内联 base64/paste 全文，SDK 投影降级为文本提示） */
+function refBlockPlaceholder(block: ImageRefContentBlock | FileRefContentBlock | PasteRefContentBlock): TextPart {
+  if (block.type === 'paste-ref') {
+    // info 粘贴占位文案与持久层文本投影同源（sessionMessageBlocksCore），不内联全文
+    return { type: 'text', text: `[粘贴文本: ${block.name}]` };
+  }
   return {
     type: 'text',
     text: block.type === 'image-ref' ? `[附件图片: ${block.relPath}]` : `[附件文件: ${block.relPath}]`,

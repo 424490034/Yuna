@@ -75,6 +75,18 @@ export interface SessionFileRefBlock {
   isDir?: boolean;
 }
 
+/** 粘贴文本引用块（VS Code 风格虚拟粘贴附件：全文随块持久化，不落盘） */
+export interface SessionPasteRefBlock {
+  // info 判别
+  type: 'paste-ref';
+  // info 附件名（如 "Pasted text #1"）
+  name: string;
+  // info 粘贴全文
+  text: string;
+  // info 行数
+  lines?: number;
+}
+
 /** 消息内容块联合（持久层与条目视图层共用） */
 export type MessageContentBlock =
   | SessionTextBlock
@@ -83,7 +95,8 @@ export type MessageContentBlock =
   | SessionToolResultBlock
   | SessionImageBlock
   | SessionImageRefBlock
-  | SessionFileRefBlock;
+  | SessionFileRefBlock
+  | SessionPasteRefBlock;
 
 /** 渲染层附件引用 part 的最小读取形状（宽松承载） */
 interface RefPartLike {
@@ -95,6 +108,12 @@ interface RefPartLike {
   sha256?: unknown;
   // info 目录引用标记
   isDir?: unknown;
+  // info 粘贴附件名
+  name?: unknown;
+  // info 粘贴全文
+  text?: unknown;
+  // info 粘贴行数
+  lines?: unknown;
 }
 
 /** 判定值是否为普通对象 */
@@ -129,6 +148,10 @@ export function textOfBlocks(blocks: readonly MessageContentBlock[]): string {
     }
     if (block.type === 'image-ref') {
       parts.push(`[image-ref:${block.relPath}]`);
+      continue;
+    }
+    if (block.type === 'paste-ref') {
+      parts.push(`[粘贴文本: ${block.name}]`);
       continue;
     }
     parts.push(`[file-ref:${block.relPath}]`);
@@ -225,6 +248,14 @@ function parseBlock(value: unknown): MessageContentBlock | null {
       ...(value.isDir === true ? { isDir: true } : {}),
     };
   }
+  if (value.type === 'paste-ref' && typeof value.name === 'string' && typeof value.text === 'string') {
+    return {
+      type: 'paste-ref',
+      name: value.name,
+      text: value.text,
+      ...(typeof value.lines === 'number' && Number.isFinite(value.lines) ? { lines: value.lines } : {}),
+    };
+  }
   return null;
 }
 
@@ -260,6 +291,15 @@ export function refBlocksFromParts(parts: readonly unknown[] | undefined): Messa
         type: 'file-ref',
         relPath: ref.relPath,
         ...(ref.isDir === true ? { isDir: true } : {}),
+      });
+      continue;
+    }
+    if (ref.kind === 'paste_ref' && typeof ref.name === 'string' && typeof ref.text === 'string') {
+      blocks.push({
+        type: 'paste-ref',
+        name: ref.name,
+        text: ref.text,
+        ...(typeof ref.lines === 'number' && Number.isFinite(ref.lines) ? { lines: ref.lines } : {}),
       });
     }
   }

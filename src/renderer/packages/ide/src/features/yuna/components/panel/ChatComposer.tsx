@@ -19,6 +19,7 @@ import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerRichInput } from './ComposerRichInput';
+import { PasteTextPreviewModal, type PasteTextPreview } from './PasteTextPreviewModal';
 import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment, newSegmentId, segmentsToWireText, segmentsTrimmedEmpty } from '../../utils/composerSegments';
 import {
 	composerSegmentsStore,
@@ -233,6 +234,10 @@ export function ChatComposer({
 	const onAbortFn = injected?.onAbort ?? onAbort;
 	const onNewThreadFn = injected?.onNewThread ?? onNewThread;
 	const onExplorerOpenFileFn = injected?.onExplorerOpenFile ?? onExplorerOpenFile;
+	// info 粘贴附件预览浮层（VS Code 风格虚拟粘贴附件 chip 的点击查看面）
+	const [pastePreview, setPastePreview] = useState<PasteTextPreview | null>(null);
+	/** 粘贴附件命名文案（VS Code "Pasted text #N" 的 i18n 形态） */
+	const formatPasteName = useCallback((index: number) => t('composer.pasteName', { n: String(index) }), [t]);
 	// info 发送入口的渲染期镜像：草稿同步回流后按最新宿主闭包派发，保证发送读到完整内容
 	const onSendLatestRef = useRef<(() => void) | undefined>(onSendFn);
 	onSendLatestRef.current = onSendFn;
@@ -489,6 +494,8 @@ export function ChatComposer({
 					className={isHero ? 'ref-capsule-input' : 'ref-capsule-input ref-capsule-input--stacked-chat'}
 					placeholder={inputPlaceholder}
 					onFilePreview={(rel, lineRange) => onExplorerOpenFileFn(rel, lineRange)}
+					onPastePreview={(name, text, lines) => setPastePreview({ name, text, lines })}
+					formatPasteName={formatPasteName}
 					onComposerAttachFiles={persistComposerAttachments}
 					onRichInput={(root) => syncComposerOverlays(root, slot)}
 					onRichSelect={(root) => syncComposerOverlays(root, slot)}
@@ -710,14 +717,19 @@ export function ChatComposer({
 
 	// info inline 编辑态或无 topSlot：胶囊直出（bottom 含分支行/底部扩展时保持堆叠结构）
 	if (slot === 'inline' || !topSlot) {
-		return branchRow || footerSlot ? (
-			<div className="ref-composer-stack-with-branch">
-				{capsule}
-				{branchRow}
-				{footerSlot}
-			</div>
-		) : (
-			capsule
+		return (
+			<>
+				{branchRow || footerSlot ? (
+					<div className="ref-composer-stack-with-branch">
+						{capsule}
+						{branchRow}
+						{footerSlot}
+					</div>
+				) : (
+					capsule
+				)}
+				<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
+			</>
 		);
 	}
 
@@ -728,6 +740,7 @@ export function ChatComposer({
 			{capsule}
 			{branchRow}
 			{footerSlot}
+			<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
 		</div>
 	);
 }

@@ -206,6 +206,9 @@ export function estimateComposerSegmentsCharLength(segments: ReadonlyArray<Compo
 		} else if (s.kind === 'model_mention') {
 			// info 模型提及：按 wire token（@model:selector）长度计入
 			n += s.selector.length + 7;
+		} else if (s.kind === 'paste') {
+			// info 粘贴附件：发送时全文注入正文，按 wire token + 全文计入
+			n += s.name.length + 14 + s.text.length;
 		} else {
 			// info 知识库引用（整库/文档）：按名称长度近似计入
 			n += s.name.length + 4;
@@ -299,6 +302,12 @@ function estimateUserPartsTextStats(parts: ReadonlyArray<UserMessagePart>): { ch
 			const relPath = readText(part.relPath);
 			chars += relPath.length + 1;
 			cjk += countCjkChars(relPath);
+		} else if (part.kind === 'paste_ref') {
+			// info 粘贴附件：发送时全文注入正文，按名称 + 全文计入文本量
+			const name = readText(part.name);
+			const text = readText(part.text);
+			chars += name.length + 14 + text.length;
+			cjk += countCjkChars(name) + countCjkChars(text);
 		}
 	}
 	return { chars, cjk };
@@ -368,6 +377,10 @@ function estimateComposerSegmentsTextStats(segments: ReadonlyArray<ComposerSegme
 			// info 模型提及：按 wire token（@model:selector）长度计入
 			chars += s.selector.length + 7;
 			cjk += countCjkChars(s.selector);
+		} else if (s.kind === 'paste') {
+			// info 粘贴附件：发送时全文注入正文，按 wire token + 全文计入文本量
+			chars += s.name.length + 14 + s.text.length;
+			cjk += countCjkChars(s.name) + countCjkChars(s.text);
 		} else {
 			// info 知识库引用（整库/文档）：按名称长度近似计入
 			chars += s.name.length + 4;

@@ -22,12 +22,14 @@ type Props = {
 	segments: ComposerSegment[];
 	/** 点击文件 chip 时（需 stopPropagation 避免触发外层「编辑整条」）；带行范围时跳到起始行 */
 	onFileClick: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 点击粘贴附件 chip 时（预览浮层展示全文；缺省不响应） */
+	onPasteClick?: (name: string, text: string, lines: number) => void;
 };
 
 /**
  * 已发送用户消息的只读展示：与输入框内 chip 样式一致，可点击打开文件。
  */
-export function UserMessageRich({ segments, onFileClick }: Props) {
+export function UserMessageRich({ segments, onFileClick, onPasteClick }: Props) {
 	return (
 		<div className="ref-msg-user-rich">
 			{segments.map((s) => {
@@ -130,6 +132,51 @@ export function UserMessageRich({ segments, onFileClick }: Props) {
 								</svg>
 							</span>
 							<span className="ref-inline-model-chip-label">{modelName}</span>
+						</span>
+					);
+				}
+				if (s.kind === 'paste') {
+					const openPaste = () => onPasteClick?.(s.name, s.text, s.lines);
+					return (
+						<span
+							key={s.id}
+							role="button"
+							tabIndex={0}
+							className="ref-inline-paste-chip ref-inline-paste-chip--readonly"
+							title={`${s.name} · ${s.lines === 1 ? '1 行' : `${s.lines} 行`}`}
+							onClick={(e) => {
+								e.preventDefault();
+								e.stopPropagation();
+								openPaste();
+							}}
+							onKeyDown={(e) => {
+								if (e.key === 'Enter' || e.key === ' ') {
+									e.preventDefault();
+									e.stopPropagation();
+									openPaste();
+								}
+							}}
+						>
+							<span className="ref-inline-paste-chip-ico" aria-hidden>
+								<svg
+									className="ref-inline-paste-chip-svg"
+									width="16"
+									height="16"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="1.8"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+								>
+									<rect x="8" y="2" width="8" height="4" rx="1" />
+									<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+								</svg>
+							</span>
+							<span className="ref-inline-paste-chip-label">{s.name}</span>
+							<span className="ref-inline-paste-chip-lines">
+								{s.lines === 1 ? '1 行' : `${s.lines} 行`}
+							</span>
 						</span>
 					);
 				}

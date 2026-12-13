@@ -49,6 +49,8 @@ import { SessionInfoPanel, type SessionInfoData } from './SessionInfoPanel';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+// info 粘贴文本预览浮层（VS Code 风格虚拟粘贴附件 chip 的点击查看面）
+import { PasteTextPreviewModal, type PasteTextPreview } from './PasteTextPreviewModal';
 // info 插件槽位出口：chat.message.after（消息之后挂载点）与上下文类型
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
@@ -993,6 +995,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const retryingFailedRef = useRef(false);
 	// info 当前已关闭错误横幅的消息键：关闭只影响本横幅，新失败轮/恢复后自动失效
 	const [dismissedErrorKey, setDismissedErrorKey] = useState<string | null>(null);
+	// info 粘贴附件预览浮层（VS Code 风格虚拟粘贴附件 chip 的点击查看面）
+	const [pastePreview, setPastePreview] = useState<PasteTextPreview | null>(null);
 	/** 关闭当前失败轮错误横幅（仅隐藏本横幅，不改变消息状态） */
 	const dismissErrorBanner = useCallback((key: string) => {
 		setDismissedErrorKey(key);
@@ -2486,6 +2490,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								onStartInlineResend(userMessageIndex, m.content, m.parts, m.id);
 							}}
 							onFileClick={onOpenWorkspaceFile}
+							onPasteClick={(name, text, lines) => setPastePreview({ name, text, lines })}
 						/>
 						{m.id ? (
 							<TurnActionsBar
@@ -4069,6 +4074,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				</div>
 				{sideSelectionPopoverEl}
 				{voiceDiscussionElement}
+				<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
 			</>
 		);
 	}
@@ -4092,6 +4098,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			</div>
 			{sideSelectionPopoverEl}
 			{voiceDiscussionElement}
+			<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
 		</>
 	);
 });

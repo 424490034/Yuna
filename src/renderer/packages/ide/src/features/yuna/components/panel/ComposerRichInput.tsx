@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+	createPastedTextArtifact,
 	isSkillInvocationDomPendingUpgrade,
 	isSlashCommandDomPendingUpgrade,
 	newSegmentId,
@@ -13,6 +14,7 @@ import {
 	type FileChipDomHandlers,
 	installRichFocusTracking,
 	insertFileChipAtCaret,
+	insertPasteChipAtCaret,
 	insertPlainTextWithStaticTagsAtCaret,
 	markRichRootFocused,
 	placeCaretAfterFirstSlashChipElseEnd,
@@ -53,6 +55,10 @@ type Props = {
 	onFilePreview: (relPath: string, lineRange?: ComposerLineRange) => void;
 	/** 将拖放/粘贴的文件写入工作区并返回相对路径（与 @ 引用一致） */
 	onComposerAttachFiles?: (files: File[]) => Promise<PersistedComposerAttachment[]>;
+	/** 粘贴附件 chip 点击预览（浮层展示全文） */
+	onPastePreview?: (name: string, text: string, lines: number) => void;
+	/** 粘贴附件命名文案（i18n；缺省 VS Code 形态 "Pasted text #N"） */
+	formatPasteName?: (index: number) => string;
 	/** 与 useComposerAtMention 联动 */
 	onRichInput: (root: HTMLElement) => void;
 	onRichSelect: (root: HTMLElement) => void;
@@ -68,6 +74,8 @@ export function ComposerRichInput({
 	placeholder,
 	onFilePreview,
 	onComposerAttachFiles,
+	onPastePreview,
+	formatPasteName,
 	onRichInput,
 	onRichSelect,
 	onKeyDown,
@@ -118,6 +126,7 @@ export function ComposerRichInput({
 	const domHandlers = useMemo<FileChipDomHandlers>(
 		() => ({
 			onPreview: onFilePreview,
+			onPastePreview,
 			onStructureChange: () => {
 				const el = innerRef.current;
 				if (!el) {
@@ -128,7 +137,7 @@ export function ComposerRichInput({
 				onSegmentsChange(next);
 			},
 		}),
-		[innerRef, onFilePreview, onSegmentsChange]
+		[innerRef, onFilePreview, onSegmentsChange, onPastePreview]
 	);
 
 	const consumeDroppedOrPastedFiles = useCallback(
@@ -268,6 +277,22 @@ export function ComposerRichInput({
 			return;
 		}
 		e.preventDefault();
+		// info VS Code 同款分流：大段"文档状"文本转虚拟粘贴附件（chip 承载全文），超长单行仍内联插入
+		const existingNames = segments
+			.filter((s): s is Extract<ComposerSegment, { kind: 'paste' }> => s.kind === 'paste')
+			.map((s) => s.name);
+		const artifact = createPastedTextArtifact(text, existingNames, {
+			...(formatPasteName ? { nameFn: formatPasteName } : {}),
+		});
+		if (artifact) {
+			insertPasteChipAtCaret(el, artifact.name, artifact.text, artifact.lines, newSegmentId(), domHandlers);
+			emitFromDom();
+			onRichInput(el);
+			if (onInputHeight) {
+				onInputHeight(el);
+			}
+			return;
+		}
 		insertPlainTextWithStaticTagsAtCaret(el, text);
 		emitFromDom();
 		onRichInput(el);

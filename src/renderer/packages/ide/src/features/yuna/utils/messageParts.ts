@@ -1,4 +1,4 @@
-import { newSegmentId, normalizeComposerSegments, skillInvocationWire, type ComposerSegment, type SlashCommandToken } from '../utils/composerSegments';
+import { newSegmentId, normalizeComposerSegments, pasteAttachmentWire, skillInvocationWire, type ComposerSegment, type SlashCommandToken } from '../utils/composerSegments';
 
 export const THREAD_SCHEMA_VERSION_LEGACY = 1 as const;
 export const THREAD_SCHEMA_VERSION_CURRENT = 2 as const;
@@ -69,6 +69,14 @@ export type ModelMentionRefPart = {
 	name: string;
 };
 
+/** VS Code 风格虚拟粘贴附件引用：全文随 part 持久化（不落盘），发送时主进程注入正文 */
+export type PasteRefPart = {
+	kind: 'paste_ref';
+	name: string;
+	text: string;
+	lines: number;
+};
+
 export type UserMessagePart =
 	| TextPart
 	| FileRefPart
@@ -77,7 +85,8 @@ export type UserMessagePart =
 	| SkillInvokePart
 	| KnowledgeBaseRefPart
 	| KnowledgeItemRefPart
-	| ModelMentionRefPart;
+	| ModelMentionRefPart
+	| PasteRefPart;
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
 	png: 'image/png',
@@ -152,6 +161,10 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 		}
 		if (s.kind === 'model_mention') {
 			out.push({ kind: 'model_mention_ref', selector: s.selector, name: s.name?.trim() || s.selector });
+			continue;
+		}
+		if (s.kind === 'paste') {
+			out.push({ kind: 'paste_ref', name: s.name, text: s.text, lines: s.lines });
 			continue;
 		}
 		if (s.imageMeta) {
@@ -238,6 +251,10 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 		}
 		if (p.kind === 'model_mention_ref') {
 			out.push({ id: newSegmentId(), kind: 'model_mention', selector: p.selector, name: p.name });
+			continue;
+		}
+		if (p.kind === 'paste_ref') {
+			out.push({ id: newSegmentId(), kind: 'paste', name: p.name, text: p.text, lines: p.lines });
 			continue;
 		}
 		if (p.kind === 'image_ref') {
@@ -342,6 +359,14 @@ export function deriveContentFromParts(parts: UserMessagePart[]): string {
 		if (p.kind === 'model_mention_ref') {
 			// info 模型提及 wire：空白分隔 token，与主进程 MODEL_MENTION_TOKEN_RE 口径一致
 			out += `@model:${p.selector}`;
+			const next = normalized[i + 1];
+			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
+				out += ' ';
+			}
+			continue;
+		}
+		if (p.kind === 'paste_ref') {
+			out += pasteAttachmentWire(p.name);
 			const next = normalized[i + 1];
 			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 				out += ' ';

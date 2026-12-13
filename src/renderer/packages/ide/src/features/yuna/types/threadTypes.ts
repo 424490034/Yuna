@@ -387,6 +387,13 @@ function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | 
 			return false;
 		}
 		if (
+			x.kind === 'paste_ref' &&
+			y.kind === 'paste_ref' &&
+			(x.name !== y.name || x.text !== y.text || x.lines !== y.lines)
+		) {
+			return false;
+		}
+		if (
 			x.kind === 'file_ref' &&
 			y.kind === 'file_ref' &&
 			(x.relPath !== y.relPath ||

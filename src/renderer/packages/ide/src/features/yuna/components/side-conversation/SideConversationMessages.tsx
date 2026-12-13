@@ -38,6 +38,8 @@ interface SideHistoryMessagesProps {
 	messages: ChatMessage[];
 	/** 点击文件 chip 打开工作区文件（宿主穿透，选填） */
 	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 点击粘贴附件 chip 预览全文（宿主穿透，选填） */
+	onPasteClick?: (name: string, text: string, lines: number) => void;
 	/** 助手正文内文件 chip 打开（宿主穿透，选填） */
 	onAgentFileClick?: SideOpenAgentFile;
 	/** 助手正文内命令点击执行（宿主穿透，选填） */
@@ -54,6 +56,7 @@ interface SideHistoryMessagesProps {
 const SideHistoryMessages = memo(function SideHistoryMessages({
 	messages,
 	onFileClick,
+	onPasteClick,
 	onAgentFileClick,
 	onRunCommand,
 	actionsFor,
@@ -79,6 +82,7 @@ const SideHistoryMessages = memo(function SideHistoryMessages({
 								content={message.content}
 								parts={message.parts}
 								onFileClick={onFileClick ?? noopFileClick}
+								onPasteClick={onPasteClick}
 							/>
 						) : (
 							<AssistantMessageBody>
@@ -192,6 +196,8 @@ export interface SideConversationMessagesProps {
 	t: TFunction;
 	/** 点击文件 chip 打开工作区文件（宿主穿透，选填） */
 	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
+	/** 点击粘贴附件 chip 预览全文（宿主穿透，选填） */
+	onPasteClick?: (name: string, text: string, lines: number) => void;
 	/** 助手正文内文件 chip 打开（宿主穿透，选填） */
 	onAgentFileClick?: SideOpenAgentFile;
 	/** 助手正文内命令点击执行（宿主穿透，选填） */
@@ -215,6 +221,7 @@ export const SideConversationMessages = memo(function SideConversationMessages({
 	liveThoughtMeta,
 	t,
 	onFileClick,
+	onPasteClick,
 	onAgentFileClick,
 	onRunCommand,
 	actionsFor,
@@ -300,6 +307,7 @@ export const SideConversationMessages = memo(function SideConversationMessages({
 			<SideHistoryMessages
 				messages={messages}
 				onFileClick={onFileClick}
+				onPasteClick={onPasteClick}
 				onAgentFileClick={onAgentFileClick}
 				onRunCommand={onRunCommand}
 				actionsFor={actionsFor}

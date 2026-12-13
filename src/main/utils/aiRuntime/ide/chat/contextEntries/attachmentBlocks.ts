@@ -14,6 +14,8 @@ export interface AttachmentRefs {
   notes: string[];
   /** 虚拟附件文件引用路径（其 @token 不得作为工作区路径暴露给模型） */
   virtualFileRefPaths: string[];
+  /** 粘贴文本引用（VS Code 风格虚拟粘贴附件：发送时全文注入正文） */
+  pasteRefs: Array<{ name: string; text: string; lines: number }>;
   /** 是否存在任一附件信息 */
   hasAny: boolean;
 }
@@ -28,6 +30,12 @@ interface RefPartLike {
   sha256?: unknown;
   /** 目录引用标记 */
   isDir?: unknown;
+  /** 粘贴附件名 */
+  name?: unknown;
+  /** 粘贴全文 */
+  text?: unknown;
+  /** 粘贴行数 */
+  lines?: unknown;
 }
 
 /** 判定值是否为普通对象 */
@@ -37,7 +45,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** 空清单 */
 function emptyRefs(): AttachmentRefs {
-  return { imageRefs: [], notes: [], virtualFileRefPaths: [], hasAny: false };
+  return { imageRefs: [], notes: [], virtualFileRefPaths: [], pasteRefs: [], hasAny: false };
 }
 
 /** 文件引用提示文案（单一来源：blocks 与 parts 路径共用，保证文案一致） */
@@ -82,9 +90,20 @@ export function attachmentRefsFromParts(parts: readonly unknown[] | undefined): 
     }
     if (ref.kind === 'file_ref' && typeof ref.relPath === 'string') {
       pushFileRef(refs, ref.relPath);
+      continue;
+    }
+    if (ref.kind === 'paste_ref' && typeof ref.name === 'string' && typeof ref.text === 'string') {
+      refs.pasteRefs.push({
+        name: ref.name,
+        text: ref.text,
+        lines:
+          typeof ref.lines === 'number' && Number.isFinite(ref.lines)
+            ? ref.lines
+            : ref.text.split(/\r\n|\r|\n/).length,
+      });
     }
   }
-  refs.hasAny = refs.imageRefs.length > 0 || refs.notes.length > 0;
+  refs.hasAny = refs.imageRefs.length > 0 || refs.notes.length > 0 || refs.pasteRefs.length > 0;
   return refs;
 }
 
@@ -111,8 +130,19 @@ export function attachmentRefsFromBlocks(blocks: readonly MessageContentBlock[] 
     }
     if (block.type === 'file-ref') {
       pushFileRef(refs, block.relPath);
+      continue;
+    }
+    if (block.type === 'paste-ref') {
+      refs.pasteRefs.push({
+        name: block.name,
+        text: block.text,
+        lines:
+          typeof block.lines === 'number' && Number.isFinite(block.lines)
+            ? block.lines
+            : block.text.split(/\r\n|\r|\n/).length,
+      });
     }
   }
-  refs.hasAny = refs.imageRefs.length > 0 || refs.notes.length > 0;
+  refs.hasAny = refs.imageRefs.length > 0 || refs.notes.length > 0 || refs.pasteRefs.length > 0;
   return refs;
 }
