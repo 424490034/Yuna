@@ -10822,6 +10822,8 @@ export async function buildIdeToolSet(
         const backgroundJob = jobManager.register({
           threadId: jobThreadId,
           label: effectiveCommand.replace(/\s+/g, ' ').slice(0, 80),
+          // info 完整命令文本：供后台任务面板按程序分解（不依赖被截断的标签）
+          commandText: effectiveCommand,
           // info 任务意图：后台任务面板展示用户可读的命令目的（与原命令同源）
           intent: effectiveCommand.replace(/\s+/g, ' ').trim(),
           // info 有限超时任务写入截止时间，用于快照进度小组件

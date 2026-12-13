@@ -7,6 +7,7 @@ import type { TFunction } from '../../i18n';
 import { useAsyncJobs } from '../../hooks/useAsyncJobs';
 import type { AsyncJobSnapshot, AsyncJobStatus } from '../../types/asyncJobTypes';
 import { asyncJobTypeLabelKey } from '../../utils/asyncJobTypeLabels';
+import { AsyncJobCommandTape } from './AsyncJobCommandTape';
 import { AsyncJobWidgetList } from './AsyncJobWidgetList';
 
 /** 面板属性 */
@@ -163,6 +164,13 @@ export function AsyncJobsPanel({ onClose, threadId, focusJobId }: AsyncJobsPanel
               {job.endTime !== undefined ? <span>{formatClock(job.endTime)}</span> : null}
               <span>{job.progressText}</span>
             </div>
+            {job.commands?.length ? (
+              <AsyncJobCommandTape
+                commands={job.commands}
+                step={job.step}
+                stepKind={job.stepKind}
+              />
+            ) : null}
             <AsyncJobWidgetList inputs={job.widgetInputs} />
             <div className="ref-async-job-actions">
               <button
