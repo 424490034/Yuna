@@ -50469,14 +50469,21 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   }
 }
 
-/* 工具步一行摘要：位于用量行上方，引用 yuna 主题令牌 */
+/* 逐条工具步摘要：位于用量行上方，每个完成步一行，引用 yuna 主题令牌 */
 .ref-agent-step-summary {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
   padding: 2px 16px 0;
   color: var(--void-fg-3);
   font-size: var(--void-font-size-xs);
+}
+
+.ref-agent-step-summary-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
 }
 
 .ref-agent-step-summary-marker {

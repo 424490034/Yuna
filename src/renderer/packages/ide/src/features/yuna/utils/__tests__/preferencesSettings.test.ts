@@ -3,13 +3,19 @@ import {
 	CHAT_AUTO_SCROLL_LS_KEY,
 	DEFAULT_CHAT_AUTO_SCROLL_ENABLED,
 	DEFAULT_STARTUP_WINDOW_PREFERENCE,
+	DEFAULT_STEP_SUMMARIES_ENABLED,
 	STARTUP_WINDOW_PREFERENCE_LS_KEY,
+	STEP_SUMMARIES_CHANGED_EVENT,
+	STEP_SUMMARIES_LS_KEY,
 	normalizeChatAutoScrollEnabled,
 	normalizeStartupWindowPreference,
+	normalizeStepSummariesEnabled,
 	readChatAutoScrollEnabled,
 	readStartupWindowPreference,
+	readStepSummariesEnabled,
 	writeChatAutoScrollEnabled,
 	writeStartupWindowPreference,
+	writeStepSummariesEnabled,
 } from '../preferencesSettings';
 import { readLocal, writeLocal } from '../localStore';
 
@@ -103,5 +109,45 @@ describe('会话自动滚动开关', () => {
 		writeChatAutoScrollEnabled(false);
 		expect(listener).toHaveBeenCalledTimes(1);
 		window.removeEventListener(CHAT_AUTO_SCROLL_CHANGED_EVENT, listener);
+	});
+});
+
+describe('逐条工具步摘要开关（display.stepSummaries）', () => {
+	it('缺省开启，仅显式 false 视为关闭', () => {
+		expect(DEFAULT_STEP_SUMMARIES_ENABLED).toBe(true);
+		expect(normalizeStepSummariesEnabled(undefined)).toBe(true);
+		expect(normalizeStepSummariesEnabled(true)).toBe(true);
+		expect(normalizeStepSummariesEnabled(false)).toBe(false);
+		expect(normalizeStepSummariesEnabled('false')).toBe(true);
+	});
+
+	it('读取缓存：布尔与字符串两种写法均可识别', () => {
+		readLocalMock.mockReturnValue(false);
+		expect(readStepSummariesEnabled()).toBe(false);
+		readLocalMock.mockReturnValue('false');
+		expect(readStepSummariesEnabled()).toBe(false);
+		readLocalMock.mockReturnValue(true);
+		expect(readStepSummariesEnabled()).toBe(true);
+		readLocalMock.mockReturnValue('true');
+		expect(readStepSummariesEnabled()).toBe(true);
+		expect(readLocalMock).toHaveBeenCalledWith(STEP_SUMMARIES_LS_KEY);
+	});
+
+	it('缓存缺失或异常时回落默认开启', () => {
+		readLocalMock.mockReturnValue(undefined);
+		expect(readStepSummariesEnabled()).toBe(true);
+		readLocalMock.mockReturnValue('nonsense');
+		expect(readStepSummariesEnabled()).toBe(true);
+	});
+
+	it('写入缓存使用字符串布尔值并派发变更事件', () => {
+		const listener = jest.fn();
+		window.addEventListener(STEP_SUMMARIES_CHANGED_EVENT, listener);
+		writeStepSummariesEnabled(false);
+		expect(writeLocalMock).toHaveBeenCalledWith(STEP_SUMMARIES_LS_KEY, 'false');
+		writeStepSummariesEnabled(true);
+		expect(writeLocalMock).toHaveBeenCalledWith(STEP_SUMMARIES_LS_KEY, 'true');
+		expect(listener).toHaveBeenCalledTimes(2);
+		window.removeEventListener(STEP_SUMMARIES_CHANGED_EVENT, listener);
 	});
 });

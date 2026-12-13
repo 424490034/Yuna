@@ -85,3 +85,51 @@ export function writeChatAutoScrollEnabled(
 		window.dispatchEvent(new Event(CHAT_AUTO_SCROLL_CHANGED_EVENT));
 	}
 }
+
+/** 逐条工具步摘要缺省值（默认开启，与既有「最近一步」行为一致） */
+export const DEFAULT_STEP_SUMMARIES_ENABLED = true;
+
+/** 逐条工具步摘要存储键（对应显示项 display.stepSummaries） */
+export const STEP_SUMMARIES_LS_KEY = 'yuna:display-step-summaries-v1';
+
+/** 逐条工具步摘要变更事件：设置页写入后通知各面板立即同步 */
+export const STEP_SUMMARIES_CHANGED_EVENT = 'yuna:step-summaries-changed';
+
+/** 归一化逐条工具步摘要开关：仅显式 false 视为关闭，其余回落默认开启 */
+export function normalizeStepSummariesEnabled(value: unknown): boolean {
+	return value === false ? false : DEFAULT_STEP_SUMMARIES_ENABLED;
+}
+
+/** 读取本地缓存的逐条工具步摘要开关（无值回落默认开启） */
+export function readStepSummariesEnabled(storageKey: string = STEP_SUMMARIES_LS_KEY): boolean {
+	try {
+		if (typeof window !== 'undefined') {
+			const raw = readLocal<unknown>(storageKey);
+			if (raw === false || raw === 'false') {
+				return false;
+			}
+			if (raw === true || raw === 'true') {
+				return true;
+			}
+		}
+	} catch {
+		/* ignore */
+	}
+	return DEFAULT_STEP_SUMMARIES_ENABLED;
+}
+
+/** 写入本地缓存的逐条工具步摘要开关（与 electron-store 双写，首帧防闪切用） */
+export function writeStepSummariesEnabled(
+	value: boolean,
+	storageKey: string = STEP_SUMMARIES_LS_KEY,
+): void {
+	try {
+		writeLocal(storageKey, String(value));
+	} catch {
+		/* ignore */
+	}
+	// info 同窗口内 storage 事件不会触发，用自定义事件通知各面板立即同步
+	if (typeof window !== 'undefined') {
+		window.dispatchEvent(new Event(STEP_SUMMARIES_CHANGED_EVENT));
+	}
+}

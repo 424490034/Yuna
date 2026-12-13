@@ -1,8 +1,9 @@
 /**
  * acpStepCaptionCore — 从 ACP 实时块派生工具步摘要输入（纯函数）。
  *
- * 取最近一步：助手最近发言 + 最近工具调用的用途、状态与结果，拼成一段记录文本；
- * 以工具调用 id 作为步骤键，保证同一步骤只请求一次（幂等缓存由调用方维护）。
+ * 取每个已完成工具步：其前最近一段助手发言 + 工具调用的用途、状态与结果，
+ * 拼成一段记录文本；以工具调用 id 作为步骤键，保证同一步骤只请求一次。
+ * 同时保留「最近一步」单条派生，供需要末步摘要的调用方使用。
  */
 
 import type { AcpLiveBlock } from './acpStreamAdapter';
@@ -60,6 +61,38 @@ function isToolSettled(status: string): boolean {
   );
 }
 
+/** 由工具块与其前置发言拼出一条摘要输入 */
+function makeInput(
+  tool: Extract<AcpLiveBlock, { type: 'tool' }>,
+  said: string,
+): StepCaptionInput {
+  const result = toolContentText(tool);
+  const lines = [
+    said ? `助手发言：${said}` : '',
+    `工具调用：${tool.title || tool.toolKind}（${tool.toolKind}）`,
+    `状态：${tool.status}`,
+    result ? `结果：\n${result}` : '结果：（无输出）',
+  ].filter(Boolean);
+  return { key: tool.toolCallId, digest: lines.join('\n') };
+}
+
+/**
+ * 从实时块派生每个已完成工具步的摘要输入（按出现顺序）。
+ * @param blocks ACP 实时块序列
+ */
+export function buildStepCaptionInputs(blocks: readonly AcpLiveBlock[]): StepCaptionInput[] {
+  const out: StepCaptionInput[] = [];
+  let said = '';
+  for (const block of blocks) {
+    if (block.type === 'text' && block.text.trim()) {
+      said = block.text.trim();
+    } else if (block.type === 'tool' && isToolSettled(block.status)) {
+      out.push(makeInput(block, said));
+    }
+  }
+  return out;
+}
+
 /**
  * 从实时块派生最近一步的摘要输入；无可摘要的已完成工具步时返回 null。
  * @param blocks ACP 实时块序列
@@ -87,12 +120,5 @@ export function buildStepCaptionInput(blocks: readonly AcpLiveBlock[]): StepCapt
       break;
     }
   }
-  const result = toolContentText(lastTool);
-  const lines = [
-    said ? `助手发言：${said}` : '',
-    `工具调用：${lastTool.title || lastTool.toolKind}（${lastTool.toolKind}）`,
-    `状态：${lastTool.status}`,
-    result ? `结果：\n${result}` : '结果：（无输出）',
-  ].filter(Boolean);
-  return { key: lastTool.toolCallId, digest: lines.join('\n') };
+  return makeInput(lastTool, said);
 }

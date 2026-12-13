@@ -4,6 +4,7 @@
 
 import type { SlashMenuEntry } from '../composerSlashCommands';
 import {
+  buildSubcommandCommandLine,
   filterSubcommandEntries,
   resolveSubcommandCompletion,
 } from '../composerSubcommandCompletion';
@@ -86,6 +87,13 @@ describe('resolveSubcommandCompletion', () => {
       tokenStart: text.indexOf('/loop') + '/loop '.length,
       tokenEnd: caret,
     });
+  });
+});
+
+describe('buildSubcommandCommandLine', () => {
+  it('组装带前导斜杠的完整命令行', () => {
+    expect(buildSubcommandCommandLine('loop', 'stop')).toBe('/loop stop');
+    expect(buildSubcommandCommandLine('loop', 'status')).toBe('/loop status');
   });
 });
 
