@@ -1,6 +1,13 @@
 import type { ModelCapabilities } from '../core/types';
 // info 输出上限全局天花板：未声明放开时沿用历史 64k 钳制
 import { OPENAI_PROVIDER_MAX_OUTPUT_TOKENS } from '../core/requestCompatCore';
+// info 本地 serving-engine wire 规则表与 effort 纠偏
+import {
+  resolveServingEngineWireRule,
+  type ServingEngineWireRule,
+} from './servingEngineWireRules';
+// info provider 名称携带端点类型解析（自定义引擎按名称推断）
+import { endpointTypeOfName } from './endpointTypeCore';
 
 /**
  * requestCompatPolicyCore — 请求字段兼容轴解析与应用（纯函数，无 IO）
@@ -72,6 +79,8 @@ export interface WireCompatAxes {
   supportsReasoningParams?: boolean;
   /** 端点声明后整体省略 reasoning_effort */
   omitReasoningEffort?: boolean;
+  /** 引擎可接受的 effort 档位纠偏（不支持的档位映射到就近档） */
+  reasoningEffortMap?: Readonly<Record<string, string>>;
   /** 端点是否接受采样参数（false 时移除 temperature/top_p） */
   supportsSamplingParams?: boolean;
   /** Gemini 兼容网关不接受回放的 base64 思考签名（开启后请求侧剥离，缺省保持回放） */
@@ -94,6 +103,8 @@ export interface WireCompatAxesInput {
   apiProtocol: string;
   /** info 端点级显式兼容声明（按 provider/模型配置注入，优先于协议推断） */
   compat?: WireCompatAxes;
+  /** info 端点类型（本地 serving-engine；缺省按 vendorId/名称推断） */
+  endpointType?: string;
 }
 
 /** 归一化视图：调用方传入的 ModelCapabilities 可能带兼容轴位 */
@@ -217,6 +228,56 @@ function resolveGoogleWireCompatAxes(compat?: WireCompatAxes): WireCompatAxes {
   return axes;
 }
 
+/** 解析本地 serving-engine wire 规则：显式 endpointType 优先，其次 vendorId 本身与名称携带 */
+function resolveEngineIdentity(
+  vendor: string,
+  explicit?: string,
+): ServingEngineWireRule | undefined {
+  const explicitKey = explicit?.trim().toLowerCase();
+  if (explicitKey) {
+    const directRule = resolveServingEngineWireRule(explicitKey);
+    if (directRule) {
+      return directRule;
+    }
+    const namedRule = resolveServingEngineWireRule(endpointTypeOfName(explicitKey));
+    if (namedRule) {
+      return namedRule;
+    }
+  }
+  const vendorRule = resolveServingEngineWireRule(vendor);
+  if (vendorRule) {
+    return vendorRule;
+  }
+  return resolveServingEngineWireRule(endpointTypeOfName(vendor));
+}
+
+/** 把引擎 wire 规则写入兼容轴（仅写入规则显式声明的位） */
+function applyServingEngineAxes(axes: WireCompatAxes, rule: ServingEngineWireRule): void {
+  axes.thinkingFormat = rule.thinkingFormat;
+  if (rule.reasoningDisableMode !== undefined) {
+    axes.reasoningDisableMode = rule.reasoningDisableMode;
+  }
+  if (rule.reasoningEffortMap !== undefined) {
+    axes.reasoningEffortMap = rule.reasoningEffortMap;
+  }
+  if (rule.supportsUsageInStreaming !== undefined) {
+    axes.supportsUsageInStreaming = rule.supportsUsageInStreaming;
+  }
+  if (rule.supportsToolChoice !== undefined) {
+    axes.supportsToolChoice = rule.supportsToolChoice;
+  }
+  if (rule.supportsForcedToolChoice !== undefined) {
+    axes.supportsForcedToolChoice = rule.supportsForcedToolChoice;
+  }
+  if (rule.supportsReasoningParams !== undefined) {
+    axes.supportsReasoningParams = rule.supportsReasoningParams;
+  }
+  // info 语法约束后端无法编译裸布尔子 schema，需专用清洗（沿用本地推理后端口径）
+  if (rule.thinkingFormat === 'chat-template') {
+    axes.toolSchemaFlavor = 'grammar';
+  }
+}
+
 /**
  * 解析请求字段兼容轴（仅 openai-completions / google-gemini 协议声明家族轴；其余协议返回空对象）：
  * - deepseek/glm/kimi/minimax/qwen/mimo 家族：system 保持角色、输出上限走 max_tokens；
@@ -289,8 +350,11 @@ export function resolveWireCompatAxes(input: WireCompatAxesInput): WireCompatAxe
     axes.reasoningDisableMode = 'none-effort';
   }
 
-  // info 思考方言：网关级方言优先于模型家族（openrouter 托管任何模型统一走 reasoning 对象）
-  if ((OPENROUTER_THINKING_VENDORS as readonly string[]).includes(vendor)) {
+  // info 本地 serving-engine：引擎 wire 方言优先于模型家族推断
+  const engineRule = resolveEngineIdentity(vendor, input.endpointType);
+  if (engineRule) {
+    applyServingEngineAxes(axes, engineRule);
+  } else if ((OPENROUTER_THINKING_VENDORS as readonly string[]).includes(vendor)) {
     axes.thinkingFormat = 'openrouter';
     axes.reasoningDisableMode = 'openrouter-enabled-false';
   } else if (
@@ -587,6 +651,21 @@ function isEnabledEffort(effort: string | undefined): effort is string {
   return typeof effort === 'string' && effort.trim().length > 0;
 }
 
+/** 按引擎 effort 映射纠偏力度档（无映射或未命中返回原力度，空力度保持空串） */
+function applyEffortMap(
+  map: Readonly<Record<string, string>> | undefined,
+  effort: string | undefined,
+): string {
+  if (!isEnabledEffort(effort)) {
+    return '';
+  }
+  const trimmed = effort.trim();
+  if (!map) {
+    return trimmed;
+  }
+  return map[trimmed.toLowerCase()] ?? trimmed;
+}
+
 /** 方言 thinking 请求体补丁 */
 export interface ThinkingRequestPatch {
   /** 是否删除顶层 reasoning_effort（方言把力度并入自己的载荷） */
@@ -597,8 +676,10 @@ export interface ThinkingRequestPatch {
 
 /**
  * 解析方言 thinking 请求体补丁：
- * - openai/zai/未声明方言：返回 undefined（zai 由 provider 专属包装链处理，避免重复写入）；
- * - 有力度：按方言写开启载荷（openrouter.reasoning.effort｜kimi.thinking｜qwen 顶层开关｜模板 kwargs）；
+ * - zai/未声明方言：返回 undefined（zai 由 provider 专属包装链处理，避免重复写入）；
+ * - openai 方言：仅当引擎声明了 effort 映射或关闭模式时接管顶层 reasoning_effort；
+ * - 有力度：按方言写开启载荷（openrouter.reasoning.effort｜kimi.thinking｜qwen 顶层开关｜模板 kwargs），
+ *   力度先按引擎映射纠偏；
  * - 无力度：按能力位声明的关闭模式（缺省由方言推导）写关闭载荷。
  */
 export function resolveThinkingRequestPatch(input: {
@@ -607,16 +688,30 @@ export function resolveThinkingRequestPatch(input: {
 }): ThinkingRequestPatch | undefined {
   const caps = asCompat(input.capabilities);
   const format = caps?.thinkingFormat;
-  if (!format || format === 'openai' || format === 'zai') {
+  if (!format || format === 'zai') {
     return undefined;
   }
   // info 非推理模型不写思考开关：严格端点会把未知字段整体 400
   if (caps?.supportsReasoning === false) {
     return undefined;
   }
-  const effort = isEnabledEffort(input.reasoningEffort)
-    ? input.reasoningEffort.trim()
-    : '';
+  const effort = applyEffortMap(caps?.reasoningEffortMap, input.reasoningEffort);
+  // info openai 方言：仅本地引擎（声明了映射/关闭模式）接管顶层 reasoning_effort
+  if (format === 'openai') {
+    if (caps?.reasoningEffortMap === undefined && caps?.reasoningDisableMode === undefined) {
+      return undefined;
+    }
+    if (effort.length === 0) {
+      const disableMode = caps?.reasoningDisableMode;
+      return {
+        removeReasoningEffort: false,
+        fields: disableMode
+          ? resolveReasoningDisableFields(disableMode)
+          : { reasoning_effort: 'none' },
+      };
+    }
+    return { removeReasoningEffort: false, fields: { reasoning_effort: effort } };
+  }
   if (effort.length === 0) {
     const mode = caps?.reasoningDisableMode ?? deriveDisableMode(format);
     return {
