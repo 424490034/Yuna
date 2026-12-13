@@ -33,6 +33,17 @@ import {
   resolveThinkingRequestPatch,
   shouldOmitReasoningEffort,
 } from '../compat/requestCompatPolicyCore';
+// info 关思考探测接线：dialect 未验证且关思考时门控探测，否则仅消费双向能力缓存
+import {
+  prepareThinkingOffCapability,
+  withLearnedThinkingDisableMode,
+} from './thinkingOffWiringCore';
+import {
+  buildOffProbeBody,
+  parseOffProbeResult,
+} from './ompThinkingOffProbeRequest';
+import type { OmpThinkingOffRunner } from '../../aiHelper/ai/provider/omp/thinkingOffProbe';
+import type { ThinkingPresenceCapabilities } from './modelCapabilities';
 import {
   createHttpTraceFetch,
   customFetch,
@@ -687,6 +698,81 @@ function applyThinkingRequestPatch(
   return next;
 }
 
+// info 读取请求选项里的强制关推理标记（外部 scratchpad / 内部摘要；缺省 false）
+function readForceReasoningOff(options: LanguageModelV3CallOptions): boolean {
+  const providerOptions = options.providerOptions as Record<string, unknown> | undefined;
+  const openai = providerOptions?.openai;
+  if (typeof openai !== 'object' || openai === null || Array.isArray(openai)) {
+    return false;
+  }
+  return (openai as Record<string, unknown>).forceReasoningOff === true;
+}
+
+// info 关思考探测执行器：复用模型自身端点/鉴权头发一次极简关闭请求并读取推理是否仍起始
+function createThinkingOffRunner(input: {
+  config: NativeLanguageModelConfig;
+  chatUrl: string;
+  fetchFn: FetchFunction;
+}): OmpThinkingOffRunner {
+  const requestHeaders = buildRequestHeaders(input.config);
+  return async ({ encoding }) => {
+    try {
+      const response = await fetchWithTransportRetry(
+        `NativeModel/${input.config.provider}/off-probe`,
+        input.chatUrl,
+        {
+          method: 'POST',
+          headers: requestHeaders,
+          body: JSON.stringify(buildOffProbeBody(input.config.modelId, encoding)),
+        },
+        input.fetchFn,
+      );
+      const data: unknown = await response.json().catch(() => undefined);
+      return parseOffProbeResult(response.status, data);
+    } catch {
+      // info 传输异常归为不确定，探测核心按未完成处理
+      return { statusCode: undefined };
+    }
+  };
+}
+
+// info 请求期能力位：仅关思考方言未验证的模型参与探测/学习，其余原样返回（零行为变化）
+async function resolveRequestCapabilities(input: {
+  config: NativeLanguageModelConfig;
+  reasoningEffort: string | undefined;
+  forceReasoningOff: boolean;
+  chatUrl: string;
+  fetchFn: FetchFunction;
+}): Promise<ModelCapabilities | undefined> {
+  const caps = input.config.capabilities;
+  if (!caps) {
+    return caps;
+  }
+  const ladder = (caps as ThinkingPresenceCapabilities).thinkingLadder;
+  // info 未声明关思考方言未验证：不介入，线上行为与历史逐位一致
+  if (ladder?.dialectUnverified !== true) {
+    return caps;
+  }
+  const api = input.config.compatContext?.apiProtocol ?? 'openai-completions';
+  const cacheKey = [input.config.provider, api, input.config.baseUrl, input.config.modelId].join('|');
+  const result = await prepareThinkingOffCapability({
+    cacheKey,
+    gate: {
+      api,
+      reasoning: caps.supportsReasoning !== false,
+      dialectUnverified: true,
+      disableReasoning: input.reasoningEffort === undefined,
+      forceReasoningOff: input.forceReasoningOff,
+    },
+    runAttempt: createThinkingOffRunner({
+      config: input.config,
+      chatUrl: input.chatUrl,
+      fetchFn: input.fetchFn,
+    }),
+  });
+  return withLearnedThinkingDisableMode(caps, result.disableMode);
+}
+
 // info in-band 历史编码方言解析：仅无原生工具能力的模型启用（能力位声明驱动，其余路径零变化）
 function resolveInlineHistoryDialect(config: NativeLanguageModelConfig): DialectId | undefined {
   if (config.capabilities?.supportsTools !== false) {
@@ -766,11 +852,20 @@ export function createNativeLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
+      const reasoningEffort = resolveReasoningEffort(options, config);
+      // info 关思考方言未验证时按门控探测/消费学习结果，其余模型原样返回能力位
+      const effectiveCapabilities = await resolveRequestCapabilities({
+        config,
+        reasoningEffort,
+        forceReasoningOff: readForceReasoningOff(options),
+        chatUrl,
+        fetchFn: compressionFetch,
+      });
       const body = buildChatCompletionsBody(
         config.modelId,
         options,
         false,
-        config.capabilities,
+        effectiveCapabilities,
         config.streamIncludeUsage,
         config.credentialRedaction,
         (() => {
@@ -779,12 +874,11 @@ export function createNativeLanguageModel(
           return dialectId ? { dialectId } : undefined;
         })(),
       );
-      const reasoningEffort = resolveReasoningEffort(options, config);
       // info 字段兼容轴：端点声明不接受 reasoning 参数时整体省略（历史行为不变）
       if (
         reasoningEffort &&
-        config.capabilities?.supportsReasoning !== false &&
-        !shouldOmitReasoningEffort(config.capabilities)
+        effectiveCapabilities?.supportsReasoning !== false &&
+        !shouldOmitReasoningEffort(effectiveCapabilities)
       ) {
         body.reasoning_effort = reasoningEffort;
       }
@@ -812,7 +906,7 @@ export function createNativeLanguageModel(
       // info 方言 thinking：kimi/qwen/chat-template/openrouter 按各自开关形态写入，zai 保持包装链
       const finalBody = applyThinkingRequestPatch(
         wrappedBody,
-        config.capabilities,
+        effectiveCapabilities,
         reasoningEffort,
       );
 
@@ -868,11 +962,20 @@ export function createNativeLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
+      const reasoningEffort = resolveReasoningEffort(options, config);
+      // info 关思考方言未验证时按门控探测/消费学习结果，其余模型原样返回能力位
+      const effectiveCapabilities = await resolveRequestCapabilities({
+        config,
+        reasoningEffort,
+        forceReasoningOff: readForceReasoningOff(options),
+        chatUrl,
+        fetchFn: compressionFetch,
+      });
       const body = buildChatCompletionsBody(
         config.modelId,
         options,
         true,
-        config.capabilities,
+        effectiveCapabilities,
         config.streamIncludeUsage,
         config.credentialRedaction,
         (() => {
@@ -881,12 +984,11 @@ export function createNativeLanguageModel(
           return dialectId ? { dialectId } : undefined;
         })(),
       );
-      const reasoningEffort = resolveReasoningEffort(options, config);
       // info 字段兼容轴：端点声明不接受 reasoning 参数时整体省略（历史行为不变）
       if (
         reasoningEffort &&
-        config.capabilities?.supportsReasoning !== false &&
-        !shouldOmitReasoningEffort(config.capabilities)
+        effectiveCapabilities?.supportsReasoning !== false &&
+        !shouldOmitReasoningEffort(effectiveCapabilities)
       ) {
         body.reasoning_effort = reasoningEffort;
       }
@@ -914,7 +1016,7 @@ export function createNativeLanguageModel(
       // info 方言 thinking：kimi/qwen/chat-template/openrouter 按各自开关形态写入，zai 保持包装链
       const finalBody = applyThinkingRequestPatch(
         wrappedBody,
-        config.capabilities,
+        effectiveCapabilities,
         reasoningEffort,
       );
 
