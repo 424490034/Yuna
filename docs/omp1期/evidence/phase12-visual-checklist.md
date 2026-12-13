@@ -172,6 +172,7 @@
 ### 16.3 发现的问题（建议登记）
 
 > 2026-12-13 夜间修复批次：E1/D1/D2/D3/D4 已修复（E1 主进程加载恢复重试兜底；D1 斜杠菜单 Enter 采纳后立即提交；D2 /dirs 路径行内代码防转义；D3 语言服务器面板补工作区诊断开关（i18n zh/en）；D4 @ 菜单顶层并入模型/角色行 + 面板装配接模型源 + 纯函数单测）。遗留项已补齐：模型下拉右栏新增「速度」档选择器（默认/std/fast/slow/ultrafast，按 provider 范式过滤可用集合，per-model 持久化 `models.speedByModelId`，发送时拼接 `:<speed>` 后缀经主进程 `resolveIdeModelSpeedSelector` 解析为服务等级；per-message @ 提及速度后缀优先不覆盖）；D4 修复后需实机复验 `@glm-5` 命中与 chip 发送。
+> 2026-12-14 凌晨修复批次（a14f8b103）：新增 F1/F2 两个缺陷并已修复——F1 agent 窗口 slash 客户端动作命令无响应（漏传接线）；F2 action 采纳后命令 token 残留致二次 Enter 误发模型。均已实机回归通过，详见 16.5.1。
 
 | 编号 | 级别 | 现象 | 复现 |
 |---|---|---|---|
@@ -192,3 +193,47 @@
 - TERM-3 右键菜单完整项（清屏/运行选中/终止/重启/查找——疑需选中态/焦点态触发，本批次仅见 6 项）；TERM-4 QuickPick 快捷键；TERM-5 链接 hover；TERM-6 重启 revive；TERM-8 查找栏；TERM-9 明暗终端配色（深色下未单独复验终端窗口）。
 - EDIT-1..3（编辑器中键关闭/标题动作栏/底部面板）；BR-1/BR-2（需 relay 实连）；COL-1（需协作会话）。
 - 深色下各面板像素级复核（本批次深色仅抽样对话/设置/外观）。
+
+### 16.5 第二批次记录（2026-12-14 凌晨，worktree `yuan-verify-fb78b`@`fb78b293f`，PORT 3122 / CDP 9226）
+
+> agent 窗口 + 重开的主编辑器窗口双端 CDP 驱动；截图 `p12v2-*` 归档于 screenshots-phase12-visual/（11 张）。读图通道中途配额受限，TERM-6 采用本地像素 diff 收敛。
+
+#### 16.5.1 上轮缺陷修复回归（提交 a14f8b103）
+
+- **F1（原「agent 窗口客户端动作命令无效」）**：AppMainWorkspace 直调 useComposerSlashCommand 漏传 `onRunClientCommand`/`mcpEntries`/`onResolveMcpAsset` → 引入 useComposerSlashExtras 补齐接线。实机复验 `/settings`→通用页、`/diagnostics`→请求诊断页均正常打开且输入清空。✅
+- **F2（原 D1 变体「action 采纳后命令 token 残留」）**：命令 token 未随 action 执行删除，二次 Enter 会把残留命令发给模型 → 修复为先删除 token 再执行动作。实机复验二次 Enter 不再发送原文。✅
+- **D1 复验**：`/settings` 打开设置面板一次 Enter 直接执行（菜单活动项直执）。✅
+
+#### 16.5.2 本批次通过项
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| G3-09 | Tab 补全（`/di`→`/dirs`、菜单关闭）、Esc 草稿保留、frecency 排序（diagnostics 多次使用后升到 `/d` 首位）全部通过 | DOM/行为验证 |
+| G2-04 降级口径 | 降级实现 = 按 provider 能力过滤不渲染：e2e-mock 与 deepseek（无 supportedSpeedsByModelId）下拉均无速度段（speedHit=false）；正向路径（速度选择器/持久化/发送链）前批已验 | 下拉 DOM |
+| TERM-1 | 底部面板终端：右侧拆分（2 pane 等宽 475/475）、sash 拖拽（318/632）、双击等分还原、取消拆分（单 pane，隐藏会话保留 0x0 不渲染） | DOM/行为验证 |
+| TERM-3 | 终端内右键菜单 10 项齐全（复制/添加到对话/粘贴/全选/清除/重命名…/终止会话/重启终端/拆分终端/查找）；「运行选中文本」按设计仅在选区时出现，分组顺序正确；tab 行右键菜单 7 项齐全（新建/重命名/右侧拆分/下方拆分/取消拆分/关闭面板/关闭此终端标签）。注：Windows 默认 `rightClickAction=clipboard`，菜单验证需临时切 `menu`（已恢复默认） | 菜单 DOM |
+| TERM-4 | Ctrl+G 打开「最近目录」QuickPick（输入过滤 + cwd 条目 + 定位在终端上方）；↑↓ 导航、Enter 接受并关闭、cwd 执行正确；Esc 关闭。⚠ Ctrl+Alt+R（最近命令）在 CDP 合成事件下未触发——Windows 下 Ctrl+Alt=AltGr 翻译差异，真实键盘待人工实按 | QuickPick DOM |
+| TERM-6 | 重启终端：新会话创建（旧 id→新 id、alive=true）、tab 不变、无错误卡；scrollback 保留经截图像素 diff 实证（重启前后终端上部区域 170200 像素仅 3014 差异 ≈1.8%，光标闪烁量级；若清屏则全区域差异） | term:sessionList + 像素 diff |
+| TERM-8 | 查找栏结构齐全（输入框 + 区分大小写/全字匹配/使用正则表达式三开关 + 上一个/下一个/关闭）；开关 aria-pressed 状态切换正确；n/m 计数显示（1/1） | 查找栏 DOM |
+| EDIT-1 | tab 中键关闭 ✓；源码模式输入字符出现 `ref-tab-dot` 脏标记 ✓；关闭脏 tab 弹出 CloseDirtyConfirmDialog（保存/直接关闭/取消），「直接关闭」生效且不落盘 ✓ | DOM/行为验证 |
+| EDIT-2 | 标题动作栏：普通态 拆分编辑器 + 更多操作（按文件态增减，diff 态才出现 5 按钮，源码设计如此）；「更多操作」菜单 7 项齐全（切换痕迹导航✓/显示打开的编辑器/全部关闭/关闭已保存/启用预览编辑器✓/锁定组/配置编辑器，含勾选态与快捷键提示） | 菜单 DOM |
+| EDIT-3 | 底部面板 问题/输出/终端/调试 四 tab 切换正常（真实鼠标点击逐个切换验证） | DOM |
+| THEME-1（深色扩展） | agent 窗口切深色即时同步编辑器窗口（scheme=dark、`--void-bg-0` #11171c）；设置面板 backdrop/导航/分段按钮、用户气泡（#F3F7F8/#1E2831）深色计算样式协调；切回浅色正常恢复 | 计算样式抽样 |
+| G5-01（部分） | 1024 视口覆盖下（有效宽度被窗口最小宽钳制至 ~1200）无横向溢出（overflowX=false）、agent-shell 布局完整、模型 pill 不越界；lane/fork 图入口仍未复现，待人工 | 视口覆盖 + DOM |
+| 真实模型轮次 | deepseek-v4.1-flash 两轮真实对话（含 shell 命令权限放行「总是执行」）：轮次完成、工具卡渲染（首轮 ping）、回复含执行时长（次轮 9.6s） | 转录 DOM + 日志 |
+
+#### 16.5.3 本批次新发现问题/待人工
+
+| 编号 | 级别 | 现象 | 建议 |
+|---|---|---|---|
+| W3 | 观察 | 第二轮（慢 ping ≥5s 调用）转录未渲染 run_command 工具卡（仅文本回复描述执行结果）；首轮有卡片。日志 toolCalls=2。疑为模型侧选择了不同执行通道（如 agent 常驻终端）或卡片渲染条件差异 | 待人工复验：用 run_command 卡出现场景跑 ≥5s 命令核对 G1-06 慢步高亮 |
+| W4 | 观察 | 「总是执行」权限放行后，下一轮新命令仍再次弹出权限卡（按命令粒度持久化，非会话级）——行为符合预期与否需产品确认 | 产品确认粒度 |
+| W5 | 观察 | 终端 canvas 像素采样全透明（bg 层非该 canvas 绘制），TERM-9 深色终端配色像素级复核仍需人工截图确认 | 人工截图核对 |
+| W6 | 观察 | T09-3 徽标双图标（auto 待定字形 + 已解析字形，6px 间距）仅 effort=auto 档出现，当前模型均显式 effort 档；渲染逻辑 jest 已覆盖 | 待人工：切 auto 档模型目检 |
+| W7 | 环境 | 验证期间经 preferences RPC 覆写 `void-shell:terminal:settings`（原值仅含 rightClickAction，可能覆盖了既有其他键）；已恢复 rightClickAction=clipboard。调试 userData 环境，影响可忽略 | 已恢复，无操作 |
+| W8 | 观察 | G5-02 shell step 面板（任务树/日志跟随）与 G5-08（20s 分级连接线）、媒体类（G5-14/G5-11/MED-1）、TERM-5 链接 hover、TERM-2 拖出独立窗口/幽灵行仍未覆盖 | 保留待人工 |
+
+#### 16.5.4 覆盖统计
+
+- 本批次新增实机通过：G3-09（收口）、G2-04（降级口径实证）、TERM-1（拖拽/双击等分/取消拆分）、TERM-3、TERM-4（Ctrl+G 路径）、TERM-6（像素 diff 实证）、TERM-8、EDIT-1/2/3、THEME-1 深色扩展、G5-01 窄屏布局。
+- 仍待人工：G5-02（活动任务）、G5-08、G1-06 慢步高亮（依赖 W3）、媒体三项、TERM-2 拖出窗口/幽灵行、TERM-5、TERM-9 像素级、lane/fork 图、BR-1/BR-2、COL-1、深色像素级全量复核。
