@@ -18,8 +18,15 @@ import {
 	type ReactElement,
 	type ReactNode,
 } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '../../../../../../../../shared/chat-ui';
+import type {
+	ChatUiCodeFenceRenderArgs,
+	ChatUiCodeFenceRenderer,
+	ChatUiMarkdownBlock,
+	ChatUiMarkdownBlockKind,
+	ChatUiMarkdownComponents,
+	ChatUiMarkdownRenderers,
+} from '../../../../../../../../shared/chat-ui';
 import { AgentActivityGroup } from './AgentActivityGroup';
 import { AgentPreflightShell } from './AgentPreflightShell';
 import { PreflightThinkingItem } from './PreflightThinkingItem';
@@ -29,7 +36,7 @@ import { AgentCommandCard } from './AgentCommandCard';
 import { AgentErrorBubble } from './AgentErrorBubble';
 // info 设备调用投影卡（details.xdev 存在或参数投影命中时接管通用工具卡渲染）
 import { XdevToolCallCard } from './XdevToolCallCard';
-import { extractXdevDispatch, deriveXdevFromCall } from '../../../../types/xdevDispatch';
+import { extractXdevDispatch, deriveXdevFromCall, type XdevRenderDispatch } from '../../../../types/xdevDispatch';
 import { AgentDiffCard } from './AgentDiffCard';
 import { AgentStreamingFenceCard } from './AgentStreamingFenceCard';
 import { ChatCodeFence } from './ChatCodeFence';
@@ -44,6 +51,7 @@ import { extractMediaPathsFromContent } from '../../utils/toolMediaPreviewCore';
 import { resolveReadResultView } from '../../utils/readResultViewCore';
 import { AgentDebugCard } from './debugCard/AgentDebugCard';
 import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
+import type { DebugViewBlock } from './debugCard/types';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
 // info 工具结果结果卡懒加载：其内部链路含 monaco colorize（agentResultMonaco → extHostBoot →
 // info extHostRuntime → monaco 全家桶），静态导入会把整个重包闭包带进轻量窗口的动态导入
@@ -86,7 +94,55 @@ type ThinkingSegment = Extract<AssistantSegment, { type: 'thinking' }>;
 type RenderUnit =
 	| Exclude<AssistantSegment, { type: 'thinking' }>
 	| { type: 'thinking_group'; chunks: ThinkingSegment[] };
-type MarkdownComponents = ComponentProps<typeof ReactMarkdown>['components'];
+
+/** IDE 内容块数据：携带原始渲染单元与宿主渲染上下文 */
+interface IdeBlockData {
+	/** 原始渲染单元 */
+	unit?: RenderUnit;
+	/** 是否处于过程区壳内 */
+	insideShell: boolean;
+	/** 思考块之后是否已出现工具类工作 */
+	thinkingFollowing: boolean;
+	/** 活动组之后是否已出现工具类工作 */
+	activityFollowing: boolean;
+	/** 设备调用投影 */
+	xdev?: XdevRenderDispatch;
+	/** 调试视图块 */
+	debugBlock?: DebugViewBlock;
+	/** 错误气泡文本 */
+	errorText?: string;
+	/** 过程区壳内子块 */
+	preflightBlocks?: IdeMarkdownBlock[];
+	/** 过程区壳配置 */
+	preflightConfig?: {
+		/** 是否流式进行中 */
+		liveTurn: boolean;
+		/** 是否已有结果区 */
+		hasOutcome: boolean;
+		/** 是否等待后台任务 */
+		awaitingAsyncWork: boolean;
+		/** 当前阶段 */
+		phase: 'thinking' | 'streaming' | 'done';
+		/** 令牌用量 */
+		tokenUsage: TurnTokenUsage | null;
+		/** 是否即时切换 */
+		instantToggle: boolean;
+		/** 即时切换判定 */
+		shouldInstantToggle?: () => boolean;
+		/** 布局变化回调 */
+		onLayoutChange?: () => void;
+		/** 停止等待后台任务回调 */
+		onStopAwaitingAsyncWork?: () => void;
+	};
+}
+
+/** IDE 内容块：kind 决定共享内核的注册表分发 */
+interface IdeMarkdownBlock extends ChatUiMarkdownBlock {
+	/** 块类型 */
+	kind: ChatUiMarkdownBlockKind;
+	/** 块载荷 */
+	data: IdeBlockData;
+}
 
 /**
  * 结构化协议原文防御：识别 `{"_asyncAssistant":1,...}` 包络并返回可读文本。
@@ -138,50 +194,11 @@ function visibleMarkdownChildren(children: ReactNode): ReactNode[] {
 	return Children.toArray(children).filter((child) => hasVisibleMarkdownNode(child));
 }
 
-/** 围栏代码块 code 元素的 props 形状 */
-type MarkdownCodeElement = ReactElement<{ className?: string; children?: ReactNode }>;
-
-/**
- * 判定 pre 的子节点是否为 code 元素（围栏代码块渲染为 <pre><code>…</code></pre>）。
- * @param node pre 的子节点
- * @returns 命中时收窄为带 props 的 code 元素
- */
-function isMarkdownCodeElement(node: ReactNode): node is MarkdownCodeElement {
-	return isValidElement(node);
-}
-
-/**
- * 提取 code 元素内的纯文本（围栏代码块内容为纯字符串）。
- * @param children code 元素的 children
- * @returns 拼接后的文本
- */
-function flattenCodeText(children: ReactNode): string {
-	if (typeof children === 'string') return children;
-	if (Array.isArray(children)) {
-		return children.map((child) => (typeof child === 'string' ? child : '')).join('');
-	}
-	return '';
-}
-
-
-
-
 /** 大代码块触发 Shiki 高亮的字符阈值：仅大段代码下沉 worker，小片段保持现有纯文本渲染 */
 const MARKDOWN_SHIKI_MIN_CHARS = 2000;
 
 /** 高亮防抖时长：流式输出内容持续变化，稳定后才发起 worker 请求，避免请求风暴 */
 const MARKDOWN_SHIKI_DEBOUNCE_MS = 220;
-
-/**
- * 从围栏代码块 className（language-xxx）提取语言名。
- * @param className code 元素 className
- * @returns 语言名，未命中返回空串
- */
-function extractFenceLanguage(className?: string): string {
-	if (!className) return '';
-	const match = /(?:^|\s)language-([\w+#.-]+)/.exec(className);
-	return match?.[1] ?? '';
-}
 
 type ShikiCodeFenceProps = {
 	/** 围栏代码块纯文本 */
@@ -301,7 +318,8 @@ function MarkdownTable({ node: _node, children, ...props }: MarkdownTableProps) 
 	);
 }
 
-const markdownComponents: MarkdownComponents = {
+/** IDE markdown 元素覆盖：外部浏览器链接、隐藏空列表、表格滚动容器 */
+const markdownComponents: ChatUiMarkdownComponents = {
 	a: MarkdownAnchor,
 	ul: ({ children, ...props }) => {
 		const items = visibleMarkdownChildren(children);
@@ -325,63 +343,68 @@ const markdownComponents: MarkdownComponents = {
 	},
 	hr: ({ ...props }) => <hr {...props} className="ref-md-hr" />,
 	table: MarkdownTable,
-	pre: ({ children, node: _node, ...props }) => {
-		const codeEl = Children.toArray(children).find(isMarkdownCodeElement);
-		const text = codeEl ? flattenCodeText(codeEl.props.children) : '';
-		// dynamic-ui 围栏分流：language-dynamic-ui 代码块按上下文渲染占位卡或沙箱 iframe 组件
-		if (codeEl && isDynamicUiFenceLanguage(codeEl.props.className)) {
-			return <DynamicUiFenceSlot content={text} />;
-		}
-		// 围栏语言标识：无 code 元素或缺少 className 时为空，由代码块头部回退通用标签
-		const fenceLang = codeEl ? extractFenceLanguage(codeEl.props.className) : '';
-		// info 围栏代码块 URL 互链：http(s) URL 渲染为整段锚点，长 URL 软换行后
-		// 各视觉片段同属一个锚点（配合 .ref-md-root pre code a 的 anywhere 断行）
-		const parts = text.includes('://') ? splitCodeTextByUrlParts(text) : null;
-		if (!codeEl) {
-			return <pre {...props}>{children}</pre>;
-		}
-		if (!parts) {
-			// info 大代码块 Shiki 高亮下沉 worker：仅带语言标识且超过阈值时接管，
-			// info 其余围栏（小片段 / 含 URL 互链）保持原有纯文本渲染路径不变
-			if (fenceLang && text.length >= MARKDOWN_SHIKI_MIN_CHARS) {
-				return (
-					<ShikiCodeFence
-						code={text}
-						lang={fenceLang}
-						preProps={props}
-						codeClassName={codeEl.props.className}
-						frame={(preNode) => (
-							<ChatCodeFence lang={fenceLang} code={text}>
-								{preNode}
-							</ChatCodeFence>
-						)}
-					/>
-				);
-			}
+};
+
+/**
+ * IDE 围栏代码渲染器：承接共享内核解析出的语言与代码文本，
+ * 分派 dynamic-ui 占位、大代码块 worker 高亮、URL 互链与普通代码头包裹。
+ */
+const ideCodeFenceRenderer: ChatUiCodeFenceRenderer = ({
+	language,
+	code,
+	codeClassName,
+	preProps,
+}: ChatUiCodeFenceRenderArgs) => {
+	// dynamic-ui 围栏分流：language-dynamic-ui 代码块按上下文渲染占位卡或沙箱组件
+	if (isDynamicUiFenceLanguage(codeClassName)) {
+		return <DynamicUiFenceSlot content={code} />;
+	}
+	// info 围栏代码块 URL 互链：http(s) URL 渲染为整段锚点，长 URL 软换行后
+	// 各视觉片段同属一个锚点（配合 .ref-md-root pre code a 的 anywhere 断行）
+	const parts = code.includes('://') ? splitCodeTextByUrlParts(code) : null;
+	if (!parts) {
+		// info 大代码块 Shiki 高亮下沉 worker：仅带语言标识且超过阈值时接管，
+		// info 其余围栏（小片段 / 含 URL 互链）保持原有纯文本渲染路径不变
+		if (language && code.length >= MARKDOWN_SHIKI_MIN_CHARS) {
 			return (
-				<ChatCodeFence lang={fenceLang} code={text}>
-					<pre {...props}>{children}</pre>
-				</ChatCodeFence>
+				<ShikiCodeFence
+					code={code}
+					lang={language}
+					preProps={preProps}
+					codeClassName={codeClassName}
+					frame={(preNode) => (
+						<ChatCodeFence lang={language} code={code}>
+							{preNode}
+						</ChatCodeFence>
+					)}
+				/>
 			);
 		}
 		return (
-			<ChatCodeFence lang={fenceLang} code={text}>
-				<pre {...props}>
-					<code className={codeEl.props.className}>
-						{parts.map((part, i) =>
-							part.kind === 'url' ? (
-								<a key={`u-${i}`} href={part.url} target="_blank" rel="noreferrer">
-									{part.raw}
-								</a>
-							) : (
-								<Fragment key={`t-${i}`}>{part.text}</Fragment>
-							)
-						)}
-					</code>
+			<ChatCodeFence lang={language} code={code}>
+				<pre {...preProps}>
+					<code className={codeClassName}>{code}</code>
 				</pre>
 			</ChatCodeFence>
 		);
-	},
+	}
+	return (
+		<ChatCodeFence lang={language} code={code}>
+			<pre {...preProps}>
+				<code className={codeClassName}>
+					{parts.map((part, i) =>
+						part.kind === 'url' ? (
+							<a key={`u-${i}`} href={part.url} target="_blank" rel="noreferrer">
+								{part.raw}
+							</a>
+						) : (
+							<Fragment key={`t-${i}`}>{part.text}</Fragment>
+						)
+					)}
+				</code>
+			</pre>
+		</ChatCodeFence>
+	);
 };
 
 /** dynamic-ui 围栏展示模式：placeholder=分析/流式期间仅渲染占位卡；full=渲染完整沙箱组件 */
@@ -799,6 +822,18 @@ const TypewriterMd = memo(function TypewriterMd({
 		blocksStateRef.current = next;
 		return getMarkdownBlocks(next);
 	}, [display]);
+	// info 单段 markdown 渲染：统一委托共享内核，注入 IDE 围栏代码渲染器
+	const renderMarkdown = useCallback(
+		(source: string) => (
+			<Markdown
+				bare
+				content={source}
+				markdownComponents={markdownComponents}
+				renderers={{ codeFence: ideCodeFenceRenderer }}
+			/>
+		),
+		[]
+	);
 	// info 已定稿块按「源文本 + 明暗主题」复用已解析节点，主题切换自然失效
 	const renderFrame = useCallback(
 		(source: string, sourceHash?: string) =>
@@ -806,23 +841,13 @@ const TypewriterMd = memo(function TypewriterMd({
 				source,
 				colorScheme,
 				sourceHash,
-				render: () => (
-					<ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-						{source}
-					</ReactMarkdown>
-				),
+				render: () => renderMarkdown(source),
 			}),
-		[colorScheme]
+		[colorScheme, renderMarkdown]
 	);
 	// info 打字机/流式期间尾块持续变化，只做增量解析；定稿后尾块也进入缓存
 	const tail =
-		!enabled && !agentStreaming ? (
-			renderFrame(blocks.liveTail)
-		) : (
-			<ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-				{blocks.liveTail}
-			</ReactMarkdown>
-		);
+		!enabled && !agentStreaming ? renderFrame(blocks.liveTail) : renderMarkdown(blocks.liveTail);
 	if (blocks.stableBlocks.length === 0) {
 		return <>{tail}</>;
 	}
@@ -1023,6 +1048,25 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	const dynamicUiFenceMode =
 		dynamicUiMode ?? (showAgentWorking || typewriter ? 'placeholder' : 'full');
 
+	// 错误气泡注册表：非 agent 路径同样通过共享内核分发错误卡
+	const errorRenderers: ChatUiMarkdownRenderers<IdeMarkdownBlock> = {
+		error: (block) => <AgentErrorBubble content={block.data.errorText ?? ''} error={errorInfo} />,
+	};
+	/** 渲染错误气泡（经共享内核 error 渲染键分发） */
+	const renderErrorBubble = (text: string): ReactNode => (
+		<Markdown<IdeMarkdownBlock>
+			bare
+			blocks={[
+				{
+					kind: 'error',
+					id: 'error',
+					data: { insideShell: false, thinkingFollowing: false, activityFollowing: false, errorText: text },
+				},
+			]}
+			renderers={errorRenderers}
+		/>
+	);
+
 	if (!agentMarkdown) {
 		// info 协议原文防御：failed/error 变体等非 agent 渲染路径收到包络时改渲染可读文本，防 JSON 直出
 		const envelopeText = readableTextFromRawEnvelope(content);
@@ -1039,10 +1083,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				>
 					{historyThoughtNode}
 					{assistantBubbleVariant === 'error' ? (
-						<AgentErrorBubble
-							content={envelopeText || t('agent.emptyStructuredReply')}
-							error={errorInfo}
-						/>
+						renderErrorBubble(envelopeText || t('agent.emptyStructuredReply'))
 					) : (
 						<TypewriterMd
 							text={envelopeText || t('agent.emptyStructuredReply')}
@@ -1066,7 +1107,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				>
 					{historyThoughtNode}
 					{assistantBubbleVariant === 'error' ? (
-						<AgentErrorBubble content={content} error={errorInfo} />
+						renderErrorBubble(content)
 					) : (
 						<TypewriterMd text={content} enabled={typewriter} agentStreaming={showAgentWorking} />
 					)}
@@ -1083,255 +1124,377 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 
 	const agentRootClass = 'ref-md-root ref-md-root--agent-chat';
 
-	const renderUnitNode = (seg: RenderUnit, i: number, opts?: { insideShell?: boolean }): ReactNode => {
-		const insideShell = opts?.insideShell === true;
-		switch (seg.type) {
-			case 'markdown':
-				return (
-					<Fragment key={`u-${i}`}>
-						<TypewriterMd
-							text={seg.text}
-							enabled={typewriter}
-							agentStreaming={showAgentWorking}
-						/>
-						<ChatMediaPathStrip
-							content={seg.text}
-							onOpenFile={
-								onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined
-							}
-						/>
-					</Fragment>
-				);
-			case 'thinking_group': {
-				if (showLiveThinkingTail) {
-					return null;
+	/**
+	 * 构建 IDE 内容块：把渲染单元映射为共享内核可分发的块，
+	 * 并把壳内上下文、设备投影与调试视图等宿主信息固化到载荷中。
+	 */
+	const buildIdeBlocks = (units: RenderUnit[], insideShell: boolean): IdeMarkdownBlock[] => {
+		// 输出块列表
+		const out: IdeMarkdownBlock[] = [];
+		units.forEach((unit, index) => {
+			// 块基础载荷
+			const baseData: IdeBlockData = {
+				insideShell,
+				thinkingFollowing: false,
+				activityFollowing: false,
+			};
+			// 块唯一标识
+			const blockId = `u-${index}`;
+			switch (unit.type) {
+				case 'markdown':
+					out.push({ kind: 'markdown', id: blockId, data: { ...baseData, unit } });
+					out.push({ kind: 'media', id: `${blockId}-media`, data: { ...baseData, unit } });
+					break;
+				case 'thinking_group':
+					if (showLiveThinkingTail) break;
+					out.push({
+						kind: 'thinking',
+						id: unit.chunks[0]?.id ?? `thinking-${index}`,
+						data: {
+							...baseData,
+							unit,
+							thinkingFollowing: unitFollowedByToolLikeWork(renderUnits, index, 'thinking_group'),
+						},
+					});
+					break;
+				case 'diff':
+					out.push({ kind: 'diff', id: blockId, data: { ...baseData, unit } });
+					break;
+				case 'command':
+					out.push({ kind: 'command', id: blockId, data: { ...baseData, unit } });
+					break;
+				case 'streaming_code':
+					out.push({ kind: 'streamingCode', id: blockId, data: { ...baseData, unit } });
+					break;
+				case 'dynamic_ui':
+					out.push({ kind: 'widget', id: blockId, data: { ...baseData, unit } });
+					break;
+				case 'file_edit':
+					out.push({ kind: 'edit', id: blockId, data: { ...baseData, unit } });
+					break;
+				case 'activity_group':
+					out.push({
+						kind: 'activityGroup',
+						id: blockId,
+						data: {
+							...baseData,
+							unit,
+							activityFollowing: unitFollowedByToolLikeWork(renderUnits, index, 'activity_group'),
+						},
+					});
+					break;
+				case 'activity':
+					out.push({ kind: 'activity', id: blockId, data: { ...baseData, unit } });
+					break;
+				case 'tool_call': {
+					// info 渲染门抽为纯函数（utils/toolCallSegmentGate）：
+					// info live blocks 路径不丢弃；文本 marker 路径仅在与流式预览同工具重复时抑制，
+					// info 否则 tool_call 到达（预览清除）到 tool_result 之间执行期 UI 空窗
+					if (
+						!shouldRenderToolCallSegment({
+							hidePendingActivityTextCluster,
+							showAgentWorking,
+							useLiveBlockRender,
+							previewMatchesTool:
+								streamingToolPreview != null &&
+								!useLiveBlockRender &&
+								streamingToolPreview.name === unit.name,
+						})
+					) {
+						break;
+					}
+					// info 设备调用投影：优先结果 details.xdev；缺失时从工具调用参数投影
+					const xdev = extractXdevDispatch(unit as unknown) ?? deriveXdevFromCall(unit.name, unit.args);
+					if (xdev) {
+						out.push({ kind: 'xdev', id: blockId, data: { ...baseData, unit, xdev } });
+						break;
+					}
+					// info debug（DAP）专用卡：按 action 分组结构化展示（构造失败回落通用工具卡）
+					const debugBlock = buildDebugViewBlockFromToolCall(unit);
+					if (debugBlock) {
+						out.push({ kind: 'debug', id: blockId, data: { ...baseData, unit, debugBlock } });
+						break;
+					}
+					out.push({ kind: 'toolCard', id: blockId, data: { ...baseData, unit } });
+					break;
 				}
-				const thoughtMeta = thinkingGroupRenderMeta(seg.chunks, liveThoughtMeta);
-				if (insideShell) {
-					return (
-						<PreflightThinkingItem
-							key={seg.chunks[0]?.id ?? `thinking-${i}`}
-							phase={thoughtMeta.phase}
-							elapsedSeconds={thoughtMeta.elapsedSeconds}
-							chunks={seg.chunks.map((chunk) => ({ id: chunk.id, text: chunk.text }))}
-							streamingThinking={liveThoughtMeta?.streamingThinking ?? ''}
-						/>
-					);
-				}
+				case 'plan_todo':
+					if (!skipPlanTodo) {
+						out.push({ kind: 'planTodo', id: blockId, data: { ...baseData, unit } });
+					}
+					break;
+				case 'file_changes':
+				case 'sub_agent_markdown':
+				case 'outcome_marker':
+					break;
+			}
+		});
+		return out;
+	};
+
+	/**
+	 * IDE 块渲染注册表：全部专属卡片在此注入，通用 markdown 交给共享内核。
+	 */
+	const ideRenderers: ChatUiMarkdownRenderers<IdeMarkdownBlock> = {
+		// 过程区壳：容器与子块均通过注册表注入
+		preflight: (block) => {
+			const config = block.data.preflightConfig;
+			const childrenBlocks = block.data.preflightBlocks;
+			if (!config || !childrenBlocks) return null;
+			return (
+				<AgentPreflightShell
+					liveTurn={config.liveTurn}
+					hasOutcome={config.hasOutcome}
+					awaitingAsyncWork={config.awaitingAsyncWork}
+					onStopAwaitingAsyncWork={config.onStopAwaitingAsyncWork}
+					phase={config.phase}
+					tokenUsage={config.tokenUsage}
+					instantToggle={config.instantToggle}
+					shouldInstantToggle={config.shouldInstantToggle}
+					onLayoutChange={config.onLayoutChange}
+				>
+					<Markdown<IdeMarkdownBlock> bare blocks={childrenBlocks} renderers={ideRenderers} />
+				</AgentPreflightShell>
+			);
+		},
+		// 正文 markdown：打字机 + 增量块缓存
+		markdown: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'markdown') return null;
+			return <TypewriterMd text={unit.text} enabled={typewriter} agentStreaming={showAgentWorking} />;
+		},
+		// 媒体附件：正文中的绝对音视频路径内联预览
+		media: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'markdown') return null;
+			return (
+				<ChatMediaPathStrip
+					content={unit.text}
+					onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
+				/>
+			);
+		},
+		// 思考块：壳内走轻量条目，壳外走完整折叠块
+		thinking: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'thinking_group') return null;
+			const thoughtMeta = thinkingGroupRenderMeta(unit.chunks, liveThoughtMeta);
+			// 思考块内容
+			const chunks = unit.chunks.map((chunk) => ({ id: chunk.id, text: chunk.text }));
+			if (block.data.insideShell) {
 				return (
-					<ComposerThoughtBlock
-						key={seg.chunks[0]?.id ?? `thinking-${i}`}
+					<PreflightThinkingItem
 						phase={thoughtMeta.phase}
 						elapsedSeconds={thoughtMeta.elapsedSeconds}
-						chunks={seg.chunks.map((chunk) => ({ id: chunk.id, text: chunk.text }))}
+						chunks={chunks}
 						streamingThinking={liveThoughtMeta?.streamingThinking ?? ''}
-						tokenUsage={thoughtMeta.phase === 'done' ? liveThoughtMeta?.tokenUsage : undefined}
-						followingToolLikeWork={unitFollowedByToolLikeWork(renderUnits, i, 'thinking_group')}
 					/>
 				);
 			}
-			case 'diff':
-				return (
-					<AgentDiffCard
-						key={`u-${i}`}
-						diff={seg.diff}
-						workspaceRoot={workspaceRoot}
-						onOpenFile={onOpenAgentFile}
-					/>
-				);
-			case 'command':
-				return (
-					<AgentCommandCard
-						key={`u-${i}`}
-						lang={seg.lang}
-						body={seg.body}
-						onRun={onRunCommand ? () => onRunCommand(seg.body) : undefined}
-					/>
-				);
-			case 'streaming_code':
-				// info dynamic-ui 围栏流式渐进渲染：未闭合即沙箱上屏（剥离脚本渐进推送），
-				// 闭合后切 dynamic_ui 段由完整 WidgetBlock 沙箱接管执行脚本
-				if (seg.lang === DYNAMIC_UI_FENCE_LANGUAGE && dynamicUiFenceMode === 'full') {
-					return <WidgetStreamingBlock key={`u-${i}`} content={seg.body} />;
-				}
-				return <AgentStreamingFenceCard key={`u-${i}`} lang={seg.lang} body={seg.body} />;
-			case 'dynamic_ui':
-				return <DynamicUiFenceSlot key={`u-${i}`} content={seg.content} />;
-			case 'file_edit': {
-				const changeKey = fileEditChangeKey(seg);
-				const isReverted =
-					Boolean(revertedPaths?.has(seg.path)) ||
-					Boolean(changeKey && revertedChangeKeys?.has(changeKey));
-				return (
-					<AgentEditCard
-						key={`u-${i}`}
-						edit={seg}
-						isReverted={isReverted}
-						allowReviewActions={allowAgentFileActions}
-						onOpenFile={onOpenAgentFile}
-					/>
-				);
+			return (
+				<ComposerThoughtBlock
+					phase={thoughtMeta.phase}
+					elapsedSeconds={thoughtMeta.elapsedSeconds}
+					chunks={chunks}
+					streamingThinking={liveThoughtMeta?.streamingThinking ?? ''}
+					tokenUsage={thoughtMeta.phase === 'done' ? liveThoughtMeta?.tokenUsage : undefined}
+					followingToolLikeWork={block.data.thinkingFollowing}
+				/>
+			);
+		},
+		// 差异卡
+		diff: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'diff') return null;
+			return <AgentDiffCard diff={unit.diff} workspaceRoot={workspaceRoot} onOpenFile={onOpenAgentFile} />;
+		},
+		// 命令卡
+		command: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'command') return null;
+			return (
+				<AgentCommandCard
+					lang={unit.lang}
+					body={unit.body}
+					onRun={onRunCommand ? () => onRunCommand(unit.body) : undefined}
+				/>
+			);
+		},
+		// 流式围栏：可视化围栏渐进渲染，其余围栏走流式占位卡
+		streamingCode: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'streaming_code') return null;
+			if (unit.lang === DYNAMIC_UI_FENCE_LANGUAGE && dynamicUiFenceMode === 'full') {
+				return <WidgetStreamingBlock content={unit.body} />;
 			}
-			case 'activity_group':
-				// preflight 内不渲染 .ref-activity-group 壳：直接把组内 items 摊平成独立活动行，
-				// 视觉上跟其它独立 activity（如 Bash/已运行）一致，过程中无任何额外折叠层。
-				if (insideShell) {
-					return (
-						<Fragment key={`u-${i}`}>
-							{seg.items.map((item, j) => (
-								<ActivityLine
-									key={`u-${i}-${j}`}
-									seg={item}
-									t={t}
-									onOpenAgentFile={onOpenAgentFile}
-									showAgentWorking={showAgentWorking}
-									hidePendingTextCluster={hidePendingActivityTextCluster}
-								/>
-							))}
-						</Fragment>
-					);
-				}
+			return <AgentStreamingFenceCard lang={unit.lang} body={unit.body} />;
+		},
+		// 可视化组件块
+		widget: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'dynamic_ui') return null;
+			return <DynamicUiFenceSlot content={unit.content} />;
+		},
+		// 文件编辑卡：按回滚标记展示已回退态
+		edit: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'file_edit') return null;
+			const changeKey = fileEditChangeKey(unit);
+			const isReverted =
+				Boolean(revertedPaths?.has(unit.path)) ||
+				Boolean(changeKey && revertedChangeKeys?.has(changeKey));
+			return (
+				<AgentEditCard
+					edit={unit}
+					isReverted={isReverted}
+					allowReviewActions={allowAgentFileActions}
+					onOpenFile={onOpenAgentFile}
+				/>
+			);
+		},
+		// 活动分组：壳内摊平为独立活动行，壳外走分组折叠卡
+		activityGroup: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'activity_group') return null;
+			if (block.data.insideShell) {
 				return (
-					<AgentActivityGroup
-						key={`u-${i}`}
-						group={seg}
-						onOpenFile={onOpenAgentFile}
-						liveTurn={showAgentWorking}
-						animateLineReveal={showAgentWorking}
-						insideShell={insideShell}
-						followingToolLikeWork={unitFollowedByToolLikeWork(renderUnits, i, 'activity_group')}
-					/>
-				);
-			case 'file_changes':
-				return null;
-			case 'sub_agent_markdown': {
-				return null;
-			}
-			case 'activity':
-				return (
-					<ActivityLine
-						key={`u-${i}`}
-						seg={seg}
-						t={t}
-						onOpenAgentFile={onOpenAgentFile}
-						showAgentWorking={showAgentWorking}
-						hidePendingTextCluster={hidePendingActivityTextCluster}
-					/>
-				);
-			case 'tool_call':
-				// info 渲染门抽为纯函数（utils/toolCallSegmentGate）：
-				// info live blocks 路径不丢弃；文本 marker 路径仅在与流式预览同工具重复时抑制，
-				// info 否则 tool_call 到达（预览清除）到 tool_result 之间执行期 UI 空窗
-				if (
-					!shouldRenderToolCallSegment({
-						hidePendingActivityTextCluster,
-						showAgentWorking,
-						useLiveBlockRender,
-						previewMatchesTool:
-							streamingToolPreview != null &&
-							!useLiveBlockRender &&
-							streamingToolPreview.name === (seg as { name?: string }).name,
-					})
-				) {
-					return null;
-				}
-				// info 设备调用投影：优先结果 details.xdev；缺失时从工具调用参数投影
-				// （xd:// 经传输工具 read/write 承载；参数层投影实时流与历史回显一致）
-				{ const xdev =
-						extractXdevDispatch(seg as unknown) ?? deriveXdevFromCall(seg.name, seg.args);
-					if (xdev) {
-						return (
-							<XdevToolCallCard
-								key={`u-${i}`}
-								xdev={xdev}
-								status={seg.success === undefined ? 'pending' : seg.success ? 'ok' : 'err'}
+					<Fragment>
+						{unit.items.map((item, j) => (
+							<ActivityLine
+								key={`${block.id ?? 'u'}-${j}`}
+								seg={item}
+								t={t}
+								onOpenAgentFile={onOpenAgentFile}
+								showAgentWorking={showAgentWorking}
+								hidePendingTextCluster={hidePendingActivityTextCluster}
 							/>
-						);
-					}
-				}
-				// info debug（DAP）专用卡：按 action 分组结构化展示（构造失败回落通用工具卡）
-				{ const debugBlock = buildDebugViewBlockFromToolCall(seg);
-					if (debugBlock) {
-						return <AgentDebugCard key={`u-${i}`} block={{ ...debugBlock, id: `u-${i}` }} />;
-					}
-				}
-				// info 工具调用卡片：图标+参数摘要+状态徽标，可展开参数/结果详情
-				return (
-					<AgentToolCard
-						key={`u-${i}`}
-						segment={seg}
-						onOpenFile={
-							onOpenAgentFile
-								? (path, revealLine) => onOpenAgentFile(path, revealLine)
-								: undefined
-						}
-					/>
+						))}
+					</Fragment>
 				);
-			case 'plan_todo':
-				if (skipPlanTodo) return null;
-				return (
-					<div key={`u-${i}`} className="ref-plan-review-todos">
-						<div className="ref-plan-review-todos-head">
-							<span>
-								{t('plan.review.todo', {
-									done: seg.todos.filter((td) => td.status === 'completed').length,
-									total: seg.todos.length,
-								})}
-							</span>
-						</div>
-						<div className="ref-plan-review-todos-list">
-							{seg.todos.map((todo) => {
-								const done = todo.status === 'completed';
-								const active = todo.status === 'in_progress';
-								return (
-									<div
-										key={todo.id}
-										className={`ref-plan-todo ${done ? 'is-done' : ''} ${active ? 'is-active' : ''}`}
-									>
-										{active ? (
-											<span className="ref-plan-todo-spinner" aria-hidden />
-										) : (
-											<svg
-												className="ref-plan-todo-check"
-												width="16"
-												height="16"
-												viewBox="0 0 16 16"
-												fill="none"
-												aria-hidden
-											>
-												<rect
-													x="1"
-													y="1"
-													width="14"
-													height="14"
-													rx="3"
-													stroke="currentColor"
-													strokeWidth="1.5"
-													fill={done ? 'currentColor' : 'none'}
-												/>
-												{done ? (
-													<path
-														d="M4.5 8l2.5 2.5 4.5-5"
-														stroke="var(--void-bg-0)"
-														strokeWidth="1.8"
-														strokeLinecap="round"
-														strokeLinejoin="round"
-													/>
-												) : null}
-											</svg>
-										)}
-										<span className="ref-plan-todo-text">
-											{active && todo.activeForm ? todo.activeForm : todo.content}
-										</span>
-									</div>
-								);
+			}
+			return (
+				<AgentActivityGroup
+					group={unit}
+					onOpenFile={onOpenAgentFile}
+					liveTurn={showAgentWorking}
+					animateLineReveal={showAgentWorking}
+					insideShell={false}
+					followingToolLikeWork={block.data.activityFollowing}
+				/>
+			);
+		},
+		// 单条活动行
+		activity: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'activity') return null;
+			return (
+				<ActivityLine
+					seg={unit}
+					t={t}
+					onOpenAgentFile={onOpenAgentFile}
+					showAgentWorking={showAgentWorking}
+					hidePendingTextCluster={hidePendingActivityTextCluster}
+				/>
+			);
+		},
+		// 设备调用卡
+		xdev: (block) => {
+			const unit = block.data.unit;
+			const xdev = block.data.xdev;
+			if (unit?.type !== 'tool_call' || !xdev) return null;
+			return (
+				<XdevToolCallCard
+					xdev={xdev}
+					status={unit.success === undefined ? 'pending' : unit.success ? 'ok' : 'err'}
+				/>
+			);
+		},
+		// 调试卡
+		debug: (block) => {
+			const debugBlock = block.data.debugBlock;
+			if (!debugBlock) return null;
+			return <AgentDebugCard block={{ ...debugBlock, id: block.id ?? 'debug' }} />;
+		},
+		// 通用工具卡
+		toolCard: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'tool_call') return null;
+			return (
+				<AgentToolCard
+					segment={unit}
+					onOpenFile={
+						onOpenAgentFile ? (path, revealLine) => onOpenAgentFile(path, revealLine) : undefined
+					}
+				/>
+			);
+		},
+		// 计划待办列表
+		planTodo: (block) => {
+			const unit = block.data.unit;
+			if (unit?.type !== 'plan_todo') return null;
+			return (
+				<div className="ref-plan-review-todos">
+					<div className="ref-plan-review-todos-head">
+						<span>
+							{t('plan.review.todo', {
+								done: unit.todos.filter((td) => td.status === 'completed').length,
+								total: unit.todos.length,
 							})}
-						</div>
+						</span>
 					</div>
-				);
-			default:
-				return null;
-		}
+					<div className="ref-plan-review-todos-list">
+						{unit.todos.map((todo) => {
+							const done = todo.status === 'completed';
+							const active = todo.status === 'in_progress';
+							return (
+								<div
+									key={todo.id}
+									className={`ref-plan-todo ${done ? 'is-done' : ''} ${active ? 'is-active' : ''}`}
+								>
+									{active ? (
+										<span className="ref-plan-todo-spinner" aria-hidden />
+									) : (
+										<svg
+											className="ref-plan-todo-check"
+											width="16"
+											height="16"
+											viewBox="0 0 16 16"
+											fill="none"
+											aria-hidden
+										>
+											<rect
+												x="1"
+												y="1"
+												width="14"
+												height="14"
+												rx="3"
+												stroke="currentColor"
+												strokeWidth="1.5"
+												fill={done ? 'currentColor' : 'none'}
+											/>
+											{done ? (
+												<path
+													d="M4.5 8l2.5 2.5 4.5-5"
+													stroke="var(--void-bg-0)"
+													strokeWidth="1.8"
+													strokeLinecap="round"
+													strokeLinejoin="round"
+												/>
+											) : null}
+										</svg>
+									)}
+									<span className="ref-plan-todo-text">
+										{active && todo.activeForm ? todo.activeForm : todo.content}
+									</span>
+								</div>
+							);
+						})}
+					</div>
+				</div>
+			);
+		},
+		// 错误气泡
+		error: (block) => <AgentErrorBubble content={block.data.errorText ?? ''} error={errorInfo} />,
 	};
 
 	const hasOutcome = outcome.some((u) => {
@@ -1353,6 +1516,28 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 
 	if (renderMode === 'preflight') {
 		if (!hasPreflightShellContent && !showLiveThinkingTailAfterPreflight) return null;
+		// 过程区壳块：壳配置与壳内子块均通过注册表注入
+		const preflightShellBlock: IdeMarkdownBlock = {
+			kind: 'preflight',
+			id: 'preflight-shell',
+			data: {
+				insideShell: false,
+				thinkingFollowing: false,
+				activityFollowing: false,
+				preflightBlocks: buildIdeBlocks(preflight, true),
+				preflightConfig: {
+					liveTurn: showAgentWorking,
+					hasOutcome,
+					awaitingAsyncWork,
+					phase: liveThoughtMeta?.phase ?? (showAgentWorking ? 'thinking' : 'done'),
+					tokenUsage: liveThoughtMeta?.tokenUsage ?? null,
+					instantToggle: preflightInstantToggle,
+					shouldInstantToggle: shouldInstantTogglePreflight,
+					onLayoutChange: onPreflightLayoutChange,
+					onStopAwaitingAsyncWork,
+				},
+			},
+		};
 		// info 分析期可视化组件恒为占位卡：preflight 段不渲染沙箱 iframe，避免流式期间闪动
 		return (
 			<DynamicUiFenceModeContext.Provider value="placeholder">
@@ -1362,19 +1547,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					style={rootTurnFocusFillStyle}
 				>
 					{hasPreflightShellContent ? (
-						<AgentPreflightShell
-							liveTurn={showAgentWorking}
-							hasOutcome={hasOutcome}
-							awaitingAsyncWork={awaitingAsyncWork}
-							onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
-							phase={liveThoughtMeta?.phase ?? (showAgentWorking ? 'thinking' : 'done')}
-							tokenUsage={liveThoughtMeta?.tokenUsage ?? null}
-							instantToggle={preflightInstantToggle}
-							shouldInstantToggle={shouldInstantTogglePreflight}
-							onLayoutChange={onPreflightLayoutChange}
-						>
-							{preflight.map((seg, i) => renderUnitNode(seg, i, { insideShell: true }))}
-						</AgentPreflightShell>
+						<Markdown<IdeMarkdownBlock>
+							bare
+							blocks={[preflightShellBlock]}
+							renderers={ideRenderers}
+						/>
 					) : null}
 					{showLiveThinkingTailAfterPreflight ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 				</div>
@@ -1423,7 +1600,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 					style={rootTurnFocusFillStyle}
 				>
-					{outcome.map((seg, i) => renderUnitNode(seg, i))}
+					<Markdown<IdeMarkdownBlock>
+						bare
+						blocks={buildIdeBlocks(outcome, false)}
+						renderers={ideRenderers}
+					/>
 					{showLiveThinkingTailInOutcome ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 				</div>
 			</DynamicUiFenceModeContext.Provider>
@@ -1499,7 +1680,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 				style={rootTurnFocusFillStyle}
 			>
-				{renderUnits.map((seg, i) => renderUnitNode(seg, i))}
+				<Markdown<IdeMarkdownBlock>
+					bare
+					blocks={buildIdeBlocks(renderUnits, false)}
+					renderers={ideRenderers}
+				/>
 				{showLiveThinkingTail ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 			</div>
 		</DynamicUiFenceModeContext.Provider>

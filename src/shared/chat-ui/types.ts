@@ -1,4 +1,6 @@
 // 共享聊天 UI 的注入式适配类型：所有文案、数据、动作均由宿主注入，组件自身不依赖任何宿主运行时
+import type { ComponentProps, ReactNode } from 'react';
+import type { Components } from 'react-markdown';
 
 /** 文案注入函数：key 为语义键，fallback 为缺省文案，宿主可据此接入自有翻译体系 */
 export interface ChatUiT {
@@ -161,3 +163,105 @@ export interface ChatUiMessageRef {
 	/** 消息角色 */
 	role: 'user' | 'assistant';
 }
+
+/** 块级渲染分发键：宿主按此键注入专属卡片渲染器 */
+export type ChatUiMarkdownBlockKind =
+	| 'markdown'
+	| 'thinking'
+	| 'toolCard'
+	| 'diff'
+	| 'edit'
+	| 'debug'
+	| 'media'
+	| 'command'
+	| 'error'
+	| 'widget'
+	| 'xdev'
+	| 'activityGroup'
+	| 'activity'
+	| 'preflight'
+	| 'streamingCode'
+	| 'planTodo';
+
+/** 内容块基类：kind 决定注册表分发，data 为宿主与渲染器约定的载荷 */
+export interface ChatUiMarkdownBlockBase {
+	/** 块类型（渲染注册表键） */
+	kind: ChatUiMarkdownBlockKind;
+	/** 块唯一标识 */
+	id?: string;
+	/** 块载荷（由宿主解析并与渲染器约定） */
+	data?: unknown;
+}
+
+/** 共享默认内容块类型别名：宿主未声明专属块时使用 */
+export type ChatUiMarkdownBlock = ChatUiMarkdownBlockBase;
+
+/** 块渲染上下文：渲染期间由共享内核补齐 */
+export interface ChatUiMarkdownRenderContext {
+	/** 块在本次渲染列表中的索引 */
+	index: number;
+	/** 宿主透传的原始正文 */
+	content: string;
+}
+
+/** 单个块渲染器：返回该块的 React 节点 */
+export type ChatUiMarkdownBlockRenderer<TBlock extends ChatUiMarkdownBlockBase = ChatUiMarkdownBlock> = (
+	block: TBlock,
+	context: ChatUiMarkdownRenderContext,
+) => ReactNode;
+
+/** 围栏代码块渲染参数：共享内核解析出语言与纯文本后交给宿主渲染 */
+export interface ChatUiCodeFenceRenderArgs {
+	/** 围栏语言名（无语言时为空串） */
+	language: string;
+	/** 围栏代码纯文本 */
+	code: string;
+	/** 内层 code 元素类名（含 language-xxx） */
+	codeClassName?: string;
+	/** 外层 pre 属性（已剔除 children） */
+	preProps: Omit<ComponentProps<'pre'>, 'children'>;
+}
+
+/** 围栏代码块渲染器 */
+export type ChatUiCodeFenceRenderer = (args: ChatUiCodeFenceRenderArgs) => ReactNode;
+
+/** 块渲染注册表：codeFence 负责围栏代码，其余键按块类型分发 */
+export interface ChatUiMarkdownRenderers<TBlock extends ChatUiMarkdownBlockBase = ChatUiMarkdownBlock> {
+	/** 围栏代码块渲染器（markdown 内部） */
+	codeFence?: ChatUiCodeFenceRenderer;
+	/** 正文 markdown 块 */
+	markdown?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 思考块 */
+	thinking?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 通用工具卡 */
+	toolCard?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 差异卡 */
+	diff?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 文件编辑卡 */
+	edit?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 调试卡 */
+	debug?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 媒体附件卡 */
+	media?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 命令卡 */
+	command?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 错误气泡 */
+	error?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 可视化组件块 */
+	widget?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 设备调用卡 */
+	xdev?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 活动分组卡 */
+	activityGroup?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 单条活动行 */
+	activity?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 过程区壳 */
+	preflight?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 流式围栏代码块 */
+	streamingCode?: ChatUiMarkdownBlockRenderer<TBlock>;
+	/** 计划待办列表 */
+	planTodo?: ChatUiMarkdownBlockRenderer<TBlock>;
+}
+
+/** markdown 元素映射覆盖项：宿主可替换链接、表格等默认元素渲染 */
+export type ChatUiMarkdownComponents = Components;
