@@ -3,6 +3,10 @@
 
 import * as path from 'node:path';
 import type { DownloadItem, Session } from 'electron';
+import {
+  DownloadAttributor,
+  type DownloadOwner,
+} from './browserDownloadAttribution';
 
 /** 下载状态（原生路径与 Electron DownloadItem 状态一致，转交路径扩展暂停/等待态） */
 export type BrowserDownloadState =
@@ -37,6 +41,8 @@ export interface BrowserDownloadRecord {
   handoffTaskId?: string;
   /** 下载失败原因 */
   error?: string;
+  /** 归因归属：发起该下载的受驱动标签（多标签场景用于区分来源） */
+  owner?: DownloadOwner;
   /** 转交提交失败原因（独立保存，原生中断上报时不混用） */
   handoffError?: string;
   /** 本地已发起取消（阻止远端进行中状态回写本地） */
@@ -219,6 +225,8 @@ class DownloadTrackerImpl implements BrowserDownloadTracker {
   private downloadDir: string | null = null;
   /** 会话内下载序号（用于生成稳定 id） */
   private seq = 0;
+  /** 下载归属判定器（按发起标签精确归属，缺省按来源 origin 兜底） */
+  private readonly attributor = new DownloadAttributor();
   /** 下载中心转交能力 */
   private handoff: BrowserDownloadHandoff | null = null;
   /** 下载事件回调 */
@@ -262,6 +270,7 @@ class DownloadTrackerImpl implements BrowserDownloadTracker {
     item: DownloadItem,
     session: Session,
     referrer?: string,
+    webContentsId?: number,
   ): void {
     this.seq += 1;
     const id = `download-${Date.now().toString(36)}-${this.seq}`;
@@ -288,6 +297,17 @@ class DownloadTrackerImpl implements BrowserDownloadTracker {
     };
     this.records.set(id, record);
     this.items.set(id, item);
+    // info 归属判定：优先发起标签（webContents 精确），缺省按下载 referrer/url 的 origin 兜底
+    const reportedBy = webContentsId === undefined ? undefined : String(webContentsId);
+    if (reportedBy && referrer) {
+      this.attributor.tabChanged(reportedBy, referrer, undefined);
+    }
+    record.owner = this.attributor.created(
+      id,
+      { url: record.url, ...(referrer ? { referrer } : {}) },
+      reportedBy,
+      () => true,
+    );
     // info 新下载绑定尚未指定 id 的等待器，避免误等更早的记录
     for (const waiter of this.waiters) {
       if (waiter.id === null) {
@@ -384,6 +404,7 @@ class DownloadTrackerImpl implements BrowserDownloadTracker {
       this.refresh(record.id, record);
       this.items.delete(record.id);
       this.nativeBound.delete(record.id);
+      this.attributor.finished(record.id);
       if (record.state === 'completed') {
         this.emitEvent('completed', record);
       } else if (record.state === 'interrupted') {
@@ -450,6 +471,7 @@ class DownloadTrackerImpl implements BrowserDownloadTracker {
 
   /** 转交终态统一收口：发送终态事件并唤醒等待器 */
   private settleHandoffRecord(record: BrowserDownloadRecord): void {
+    this.attributor.finished(record.id);
     if (record.state === 'completed') {
       this.emitEvent('completed', record);
     } else if (record.state === 'interrupted') {
@@ -625,6 +647,7 @@ export function installBrowserDownloadTracker(
         item,
         session,
         webContents?.getURL() || undefined,
+        webContents?.id,
       );
     });
   }

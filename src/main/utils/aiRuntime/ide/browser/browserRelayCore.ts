@@ -12,7 +12,9 @@ import { isBrowserRelayReloadPending } from './browserRelayReloadState';
 import {
   describeStaleBlankRelayTabs,
   selectStaleBlankRelayTabs,
+  selectWithheldRelayTabs,
   type RelayTabSnapshot,
+  type WithheldRelayTab,
 } from './browserRelayTabs';
 import {
   readInstalledRelayExtensionInfo,
@@ -105,6 +107,8 @@ interface RelayTabProbeResult {
   total: number;
   /** 停在空白页的陈旧标签 */
   staleBlank: RelayTabSnapshot[];
+  /** 停在扣留页面（PDF 查看器/其他扩展页等）的标签 */
+  withheld: WithheldRelayTab[];
 }
 
 /** 探活 relay 标签列表（失败按无标签处理，不阻塞状态查询） */
@@ -116,7 +120,7 @@ async function probeRelayTabs(
       signal: AbortSignal.timeout(RELAY_PROBE_TIMEOUT_MS),
     });
     if (response.status !== 200) {
-      return { total: 0, staleBlank: [] };
+      return { total: 0, staleBlank: [], withheld: [] };
     }
     let body: unknown = null;
     try {
@@ -125,14 +129,15 @@ async function probeRelayTabs(
       // 非 JSON 响应按无标签处理
     }
     if (!Array.isArray(body)) {
-      return { total: 0, staleBlank: [] };
+      return { total: 0, staleBlank: [], withheld: [] };
     }
     return {
       total: body.length,
       staleBlank: selectStaleBlankRelayTabs(body),
+      withheld: selectWithheldRelayTabs(body),
     };
   } catch {
-    return { total: 0, staleBlank: [] };
+    return { total: 0, staleBlank: [], withheld: [] };
   }
 }
 
@@ -151,7 +156,7 @@ export async function readBrowserRelayStatus(
   const extensionDir = resolveBrowserRelayExtensionDir();
   const info = await readInstalledRelayExtensionInfo(extensionDir);
   const probe = await probeRelayService(relayUrl);
-  let tabs = probe.connected ? await probeRelayTabs(relayUrl) : { total: 0, staleBlank: [] };
+  let tabs = probe.connected ? await probeRelayTabs(relayUrl) : { total: 0, staleBlank: [], withheld: [] };
   // info 陈旧空白标签走同一链路真实关闭，再重新探活校验；失败不阻塞状态查询
   let staleBlankReclaimed = 0;
   if (tabs.staleBlank.length > 0) {
@@ -227,6 +232,9 @@ export async function readBrowserRelayStatus(
         : {}),
       ...(staleBlankReclaimed > 0
         ? { staleBlankReclaimedTabCount: staleBlankReclaimed }
+        : {}),
+      ...(tabs.withheld.length > 0
+        ? { withheldTabCount: tabs.withheld.length }
         : {}),
     },
     extension: {
