@@ -2521,7 +2521,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
           className="ref-uterm-dropdown ref-uterm-context-menu ref-uterm-tabstrip-context-menu"
           role="menu"
           aria-label={t('app.universalTerminalTabHeader.contextMenuLabel')}
-          style={{ left: tabHeaderMenuPos.left, top: tabHeaderMenuPos.top, zIndex: 170 }}
+          style={{ left: tabHeaderMenuPos.left, top: tabHeaderMenuPos.top, right: 'auto', zIndex: 170 }}
         >
           <button
             type="button"
