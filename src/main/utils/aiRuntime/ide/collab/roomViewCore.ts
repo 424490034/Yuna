@@ -20,6 +20,8 @@ export function roomView(room: CollabRoomRecord): CollabRoomView {
     nextSeq: room.log.nextSeq,
     relayEnabled: relay?.enabled ?? false,
     relayStatus: relay?.status ?? 'disabled',
+    inputRequired: room.sessionState?.inputRequired ?? false,
+    inputKind: room.sessionState?.inputKind ?? null,
   };
 }
 

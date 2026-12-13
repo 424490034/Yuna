@@ -4,7 +4,7 @@
 import type { CollabOpLog } from './opLogCore';
 import type { CollabFrameQueue } from './queueCore';
 import type { CollabRelayClient, CollabRelayStatus } from './relayClientCore';
-import type { CollabEntry, CollabSessionState, CollabShareScope } from './types';
+import type { CollabEntry, CollabInputKind, CollabSessionState, CollabShareScope } from './types';
 import type { CollabRoomSecrets } from './cryptoCore';
 
 /** guest 记录 */
@@ -105,6 +105,10 @@ export interface CollabRoomView {
   relayEnabled: boolean;
   /** relay 状态 */
   relayStatus: CollabRelayStatus;
+  /** 宿主是否存在等待作答的挂起请求（老视图缺省，按 false 处理） */
+  inputRequired?: boolean;
+  /** 宿主最紧迫的等待类型（无挂起时为 null） */
+  inputKind?: CollabInputKind | null;
 }
 
 /** guest 公共视图 */

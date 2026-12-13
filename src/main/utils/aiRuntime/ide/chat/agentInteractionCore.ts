@@ -172,6 +172,9 @@ const firstChunkGateWaiters = new Map<string, FirstChunkGateEntry>();
 /** 线程级门观察者注册表（并发轮各注册各的，互不覆盖） */
 const gateObservers = new Map<string, (evt: PendingGateEvent) => void>();
 
+/** 挂起门开合的进程级变化监听器（供协作等旁路订阅，不干扰线程级观察者） */
+const pendingInteractionListeners = new Set<(threadId: string) => void>();
+
 /** 审批记录观察者（进程级单例；缺失时不记录，不影响审批主链） */
 let toolApprovalRecordObserver: ToolApprovalRecordObserver | null = null;
 
@@ -227,6 +230,30 @@ export function setPendingGateObserverForThread(
 /** 向指定线程观察者发射门事件（未注册时静默） */
 function notifyGate(evt: PendingGateEvent): void {
   gateObservers.get(evt.threadId)?.(evt);
+  notifyPendingInteractionChange(evt.threadId);
+}
+
+/** 通知挂起门开合（旁路监听器异常隔离，不影响交互主链） */
+function notifyPendingInteractionChange(threadId: string): void {
+  for (const listener of pendingInteractionListeners) {
+    try {
+      listener(threadId);
+    } catch {
+      // info 旁路监听异常不得改变交互门结果
+    }
+  }
+}
+
+/**
+ * 订阅挂起门开合变化（供协作等旁路按线程过滤）。
+ * @param listener 变化回调（参数为线程 id）
+ * @returns 取消订阅函数
+ */
+export function onPendingInteractionChange(listener: (threadId: string) => void): () => void {
+  pendingInteractionListeners.add(listener);
+  return () => {
+    pendingInteractionListeners.delete(listener);
+  };
 }
 
 /** 挂起交互门快照（渲染层跨线程切换/窗口重载恢复审批卡的数据源） */

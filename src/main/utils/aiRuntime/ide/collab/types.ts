@@ -39,8 +39,21 @@ export type CollabRole = 'host' | 'guest';
 /** 续跑快捷键默认值：单独提交该文本即续跑而非发送普通消息 */
 export const COLLAB_CONTINUE_SHORTCUTS: readonly string[] = ['.', 'c'];
 
+/** 宿主等待的输入类型：权限审批、提问作答或其它对话框 */
+export type CollabInputKind = 'approval' | 'ask' | 'dialog';
+
+/** 宿主等待输入汇总（随会话活动态广播给 guest） */
+export interface CollabWaitingInput {
+  /** 是否存在等待作答的挂起请求 */
+  inputRequired: boolean;
+  /** 最紧迫的等待类型（无挂起时为 null） */
+  inputKind: CollabInputKind | null;
+  /** 等待请求的简短标题（无挂起时为空串，仅摘要不透出原始载荷） */
+  waitingTitle: string;
+}
+
 /** 宿主会话活动态（随状态帧广播给 guest） */
-export interface CollabSessionState {
+export interface CollabSessionState extends CollabWaitingInput {
   /** 单独提交即可续跑的文本（`.` / `c`） */
   continueShortcuts: string[];
   /** 宿主是否正在压缩上下文 */
@@ -163,6 +176,12 @@ export type CollabHostFrame =
       isCompacting?: boolean;
       /** 宿主是否自动重试中（老宿主缺省，按 false 处理） */
       isRetrying?: boolean;
+      /** 宿主是否存在等待作答的挂起请求（老宿主缺省，按 false 处理） */
+      inputRequired?: boolean;
+      /** 宿主最紧迫的等待类型（仅 inputRequired 为真时下发） */
+      inputKind?: CollabInputKind;
+      /** 等待请求的简短标题（仅 inputRequired 为真时下发） */
+      waitingTitle?: string;
     })
   | (CollabFrameBase & {
       /** 结束帧 */

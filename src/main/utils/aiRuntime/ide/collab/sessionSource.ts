@@ -5,6 +5,8 @@
 import { getCachedSessionEntries } from '../session/sessionStoreCore';
 import { subscribeIdeChatThreadEvents } from '../chat/ideChatThreadEventBus';
 import { onThreadActivityChange, readThreadActivity } from '../chat/threadActivityCore';
+import { listPendingInteractionsForThread, onPendingInteractionChange } from '../chat/agentInteractionCore';
+import { summarizePendingInput } from './collabInputCore';
 import {
   isStructuredAssistantMessage,
   parseAgentAssistantPayload,
@@ -153,10 +155,15 @@ export function createIdeSessionSource(): CollabSessionSource {
     },
     readState(sessionId: string): CollabSessionState {
       const activity = readThreadActivity(sessionId);
+      // info 等待输入按实时挂起门归类，raw 载荷不透出，仅广播类型与标题
+      const waiting = summarizePendingInput(listPendingInteractionsForThread(sessionId));
       return {
         continueShortcuts: [...COLLAB_CONTINUE_SHORTCUTS],
         isCompacting: activity.isCompacting,
         isRetrying: activity.isRetrying,
+        inputRequired: waiting.inputRequired,
+        inputKind: waiting.inputKind,
+        waitingTitle: waiting.waitingTitle,
       };
     },
     subscribe(sessionId: string, sink: () => void): () => void {
@@ -167,9 +174,16 @@ export function createIdeSessionSource(): CollabSessionSource {
           sink();
         }
       });
+      // info 挂起门开合驱动同步，让 guest 及时看到宿主等待类型结算
+      const offPending = onPendingInteractionChange((threadId) => {
+        if (threadId === sessionId) {
+          sink();
+        }
+      });
       return () => {
         offChat();
         offActivity();
+        offPending();
       };
     },
   };

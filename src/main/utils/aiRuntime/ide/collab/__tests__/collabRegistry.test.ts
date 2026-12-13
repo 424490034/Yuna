@@ -202,6 +202,43 @@ describe('CollabRegistry', () => {
     registry.dispose();
   });
 
+  it('replaces a rewritten transcript entry by identity instead of duplicating it', () => {
+    const source = createFakeSource([
+      { id: 'e1', kind: 'message', text: 'a' },
+      { id: 'e2', kind: 'message', text: 'b' },
+    ]);
+    const registry = new CollabRegistry({ source, settings: defaultCollabSettings() });
+    const created = registry.createRoom({ hostId: 'h1', sessionId: 'thread-1' });
+    if (!created.ok) {
+      throw new Error('create failed');
+    }
+    const roomId = created.value.room.roomId;
+    registry.joinRoom({ roomId, guestId: 'g1' });
+    // info 先消费加入时的 welcome/snapshot/state，避免与后续增量混在一起
+    registry.status(roomId, 'g1');
+    // 同 id 内容被改写（如续读重开），按身份覆盖而非追加
+    source.setEntries([
+      { id: 'e1', kind: 'message', text: 'a' },
+      { id: 'e2', kind: 'message', text: 'b2' },
+    ]);
+    source.emit();
+    jest.advanceTimersByTime(100);
+    const status = registry.status(roomId, 'g1');
+    expect(status.ok).toBe(true);
+    if (!status.ok) {
+      return;
+    }
+    expect(status.value.resync).toBe(false);
+    const opFrames = status.value.frames.filter((frame) => frame.t === 'op');
+    expect(opFrames).toHaveLength(1);
+    if (opFrames[0]?.t === 'op') {
+      expect(opFrames[0].op.entryId).toBe('e2');
+      expect(opFrames[0].op.entry?.text).toBe('b2');
+    }
+    expect(status.value.guest?.entryCount).toBe(2);
+    registry.dispose();
+  });
+
   it('marks a guest for resync when its queue overflows', () => {
     const source = createFakeSource(BASE_ENTRIES);
     const settings = { ...defaultCollabSettings(), maxQueueFrames: 1 };

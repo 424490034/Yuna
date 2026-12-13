@@ -69,6 +69,42 @@ function makeResyncError(seq: number): CollabHostFrame {
 	};
 }
 
+/** 构造状态帧 */
+function makeState(seq: number, waiting?: { inputKind: 'approval' | 'ask' | 'dialog'; waitingTitle: string }): CollabHostFrame {
+	return {
+		v: 1,
+		sessionId: 'thread-1',
+		seq,
+		t: 'state',
+		participants: 2,
+		scope: 'session',
+		...(waiting ? { inputRequired: true, inputKind: waiting.inputKind, waitingTitle: waiting.waitingTitle } : {}),
+	};
+}
+
+describe('collabStreamModel host waiting input', () => {
+	it('records the host waiting kind and title from a state frame', () => {
+		const state = applyCollabFrame(
+			createCollabStreamState(),
+			makeState(1, { inputKind: 'approval', waitingTitle: 'write_file' }),
+		);
+		expect(state.inputRequired).toBe(true);
+		expect(state.inputKind).toBe('approval');
+		expect(state.waitingTitle).toBe('write_file');
+	});
+
+	it('clears the waiting input once the host settles it', () => {
+		let state = applyCollabFrame(
+			createCollabStreamState(),
+			makeState(1, { inputKind: 'ask', waitingTitle: '确认执行' }),
+		);
+		state = applyCollabFrame(state, makeState(2));
+		expect(state.inputRequired).toBe(false);
+		expect(state.inputKind).toBeNull();
+		expect(state.waitingTitle).toBe('');
+	});
+});
+
 describe('collabStreamModel resync window', () => {
 	it('keeps increments that arrive before the welcome snapshot point', () => {
 		const baseEntries = [makeEntry('m1', '一'), makeEntry('m2', '二'), makeEntry('m3', '三')];

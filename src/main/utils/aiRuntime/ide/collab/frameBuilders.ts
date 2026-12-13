@@ -84,6 +84,9 @@ export function buildStateFrame(room: CollabRoomRecord): CollabHostFrame {
           continueShortcuts: state.continueShortcuts,
           isCompacting: state.isCompacting,
           isRetrying: state.isRetrying,
+          inputRequired: state.inputRequired ?? false,
+          ...(state.inputRequired && state.inputKind ? { inputKind: state.inputKind } : {}),
+          ...(state.inputRequired && state.waitingTitle ? { waitingTitle: state.waitingTitle } : {}),
         }
       : {}),
   };

@@ -7,6 +7,7 @@ import type {
 	CollabFollowUpFrame,
 	CollabFrameScope,
 	CollabHostFrame,
+	CollabInputKind,
 	CollabMessageBlock,
 	CollabMessageEntry,
 	CollabOpFrame,
@@ -55,6 +56,12 @@ export interface CollabStreamState {
 	writeTokenRequired: boolean;
 	/** 已收到的 v3 追问（按到达顺序，不含令牌） */
 	followUps: CollabFollowUpFrame[];
+	/** 宿主是否存在等待作答的挂起请求 */
+	inputRequired: boolean;
+	/** 宿主最紧迫的等待类型（无挂起时为 null） */
+	inputKind: CollabInputKind | null;
+	/** 等待请求的简短标题（无挂起时为空串） */
+	waitingTitle: string;
 }
 
 /** 追问缓存上限，超出后丢弃最早项 */
@@ -106,6 +113,9 @@ export function createCollabStreamState(): CollabStreamState {
 		protocolVersion: 0,
 		writeTokenRequired: false,
 		followUps: [],
+		inputRequired: false,
+		inputKind: null,
+		waitingTitle: '',
 	};
 }
 
@@ -293,6 +303,10 @@ export function applyCollabFrame(current: CollabStreamState, frame: CollabHostFr
 	if (frame.t === 'state') {
 		state.participants = frame.participants;
 		state.scope = frame.scope;
+		// info 等待输入为可选扩展，缺失时按无等待处理，兼容老宿主
+		state.inputRequired = frame.inputRequired === true;
+		state.inputKind = state.inputRequired && frame.inputKind ? frame.inputKind : null;
+		state.waitingTitle = state.inputRequired ? (frame.waitingTitle ?? '') : '';
 		return state;
 	}
 	if (frame.t === 'op') {

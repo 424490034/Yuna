@@ -4,6 +4,10 @@
  */
 
 import {
+	abortInteractionWaitersForThread,
+	waitUserInput,
+} from '../../chat/agentInteractionCore';
+import {
 	beginCompactionActivity,
 	clearThreadActivity,
 	observeChatActivity,
@@ -61,6 +65,9 @@ describe('协作状态帧活动态', () => {
 			continueShortcuts: [...COLLAB_CONTINUE_SHORTCUTS],
 			isCompacting: true,
 			isRetrying: true,
+			inputRequired: false,
+			inputKind: null,
+			waitingTitle: '',
 		};
 		const frame = buildStateFrame(room);
 		expect(frame.t).toBe('state');
@@ -70,11 +77,69 @@ describe('协作状态帧活动态', () => {
 		expect(frame.continueShortcuts).toEqual(['.', 'c']);
 		expect(frame.isCompacting).toBe(true);
 		expect(frame.isRetrying).toBe(true);
+		expect(frame.inputRequired).toBe(false);
+		expect(frame.inputKind).toBeUndefined();
 	});
 
 	it('会话数据源读取默认续跑快捷键与空闲活动态', () => {
 		const source = createIdeSessionSource();
 		const state = source.readState?.('unloaded-session');
-		expect(state).toEqual({ continueShortcuts: ['.', 'c'], isCompacting: false, isRetrying: false });
+		expect(state).toEqual({
+			continueShortcuts: ['.', 'c'],
+			isCompacting: false,
+			isRetrying: false,
+			inputRequired: false,
+			inputKind: null,
+			waitingTitle: '',
+		});
+	});
+});
+
+describe('宿主等待输入广播', () => {
+	const threadId = 'thread-waiting-1';
+
+	afterEach(() => {
+		abortInteractionWaitersForThread(threadId);
+	});
+
+	it('状态帧携带等待类型与标题', () => {
+		const room = createRoomRecord({ sessionId: 's1', roomId: 'r1', hostId: 'h1' });
+		room.sessionState = {
+			continueShortcuts: [...COLLAB_CONTINUE_SHORTCUTS],
+			isCompacting: false,
+			isRetrying: false,
+			inputRequired: true,
+			inputKind: 'approval',
+			waitingTitle: 'write_file',
+		};
+		const frame = buildStateFrame(room);
+		expect(frame.t).toBe('state');
+		if (frame.t !== 'state') {
+			return;
+		}
+		expect(frame.inputRequired).toBe(true);
+		expect(frame.inputKind).toBe('approval');
+		expect(frame.waitingTitle).toBe('write_file');
+	});
+
+	it('会话数据源从挂起门归类等待类型并在结算后落回空闲', () => {
+		const controller = new AbortController();
+		void waitUserInput({
+			threadId,
+			signal: controller.signal,
+			emit: () => undefined,
+			html: '',
+			form: { sections: [], fields: [], hidden: [] },
+			agentTitle: '需要你的确认',
+		});
+		const source = createIdeSessionSource();
+		const waiting = source.readState?.(threadId);
+		expect(waiting?.inputRequired).toBe(true);
+		expect(waiting?.inputKind).toBe('ask');
+		expect(waiting?.waitingTitle).toBe('需要你的确认');
+		controller.abort();
+		const settled = source.readState?.(threadId);
+		expect(settled?.inputRequired).toBe(false);
+		expect(settled?.inputKind).toBeNull();
 	});
 });
