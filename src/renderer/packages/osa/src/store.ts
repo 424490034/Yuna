@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { syncLang, t } from './i18n'
-import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState } from './types'
+import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, IdeDelegation, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState } from './types'
 import { notice } from './components/Dialog'
 import { desktop } from './desktop'
 
@@ -34,6 +34,7 @@ type WsEvent = {
   step?: TaskStep
   append?: string
   at?: number
+  ide_task?: IdeDelegation
 }
 
 // 任务过程事件（task_step）：过程队列里先排着，加载回来后按顺序补上
@@ -84,6 +85,7 @@ type State = {
   hasMore: Record<number, boolean>
   streams: Record<number, Stream | undefined>
   tasks: Record<number, Task>
+  ideTasks: Record<string, IdeDelegation>   // 活跃的 IDE 委派（线程号 → 委派）：服务端登记，完成/失败/超时都会推送终态
   taskSteps: Record<number, TaskStep[]>   // 打开着的任务详情的过程，边做边更新
   openTask: number | null            // 右栏“任务”里打开的是哪个任务
   taskFocus: number | null           // 打开时要把光标放进输入框的任务（结果卡片上的“接着说”），放好就清掉
@@ -111,7 +113,7 @@ type State = {
 
 let state: State = {
   ready: false, connected: false, bots: [], chats: [], settings: null, shapes: [], colors: [],
-  active: null, thread: null, threads: {}, messageTarget: null, visible: document.visibilityState === 'visible', messages: {}, hasMore: {}, streams: {}, tasks: {}, taskSteps: {}, openTask: null, taskFocus: null, approvals: {}, unread: {}, errors: {}, computers: {}, macs: null, apps: [], catalog: [], categories: [], oauthCallback: '', skills: {},
+  active: null, thread: null, threads: {}, messageTarget: null, visible: document.visibilityState === 'visible', messages: {}, hasMore: {}, streams: {}, tasks: {}, ideTasks: {}, taskSteps: {}, openTask: null, taskFocus: null, approvals: {}, unread: {}, errors: {}, computers: {}, macs: null, apps: [], catalog: [], categories: [], oauthCallback: '', skills: {},
   view: 'chat', needOpen: null, backTo: null, libraryPage: null, teach: null, teachDraft: null, auth: false, onboarding: false, newBuild: false, appUpdate: null,
 }
 const subs = new Set<() => void>()
@@ -196,6 +198,7 @@ export async function bootstrap() {
   b.tasks.forEach((t: Task) => (tasks[t.id] = t))
   const approvals: Record<number, Approval> = {}
   b.approvals.forEach((a: Approval) => (approvals[a.id] = { ...a, status: 'pending' }))
+  const ideTasks = await loadIdeDelegations()
   // 从推送通知点进来时地址是 /?chat=12
   const params = new URLSearchParams(location.search)
   const fromUrl = Number(params.get('chat')), threadRoot = Number(params.get('thread'))   // 讨论串里的消息推送：?chat=12&thread=34
@@ -203,7 +206,7 @@ export async function bootstrap() {
   const saved = fromUrl || Number(window.localStorage.getItem('osa.active'))
   const active = b.chats.some((c: Chat) => c.id === saved) ? saved : b.bots[0]?.chat_id ?? null
   set({ bots: b.bots, chats: b.chats, unread: unreadOf(b.chats), settings: b.settings, shapes: b.shapes, colors: b.colors, threads: byId(b.threads),
-        tasks, approvals, apps: b.apps || [], catalog: b.catalog || [], categories: b.categories || [], oauthCallback: b.oauth_callback || '', teach: b.teach || null, auth: !!b.auth, onboarding: !!b.onboarding, ready: true })
+        tasks, ideTasks, approvals, apps: b.apps || [], catalog: b.catalog || [], categories: b.categories || [], oauthCallback: b.oauth_callback || '', teach: b.teach || null, auth: !!b.auth, onboarding: !!b.onboarding, ready: true })
   sawBuild(b.build)
   watchAppUpdate()
   if (active) {
@@ -262,6 +265,14 @@ function watchAppUpdate() {
   watchingApp = true
   u.pending().then(v => { if (v) set({ appUpdate: v }) }).catch(() => {})
   window.addEventListener('osa-app-update', e => set({ appUpdate: String((e as CustomEvent).detail || '') || null }))
+}
+
+// 拉一次活跃的 IDE 委派（osa-server 登记的；服务重启后为空，与 IDE 线程注册表同生命周期）
+async function loadIdeDelegations(): Promise<Record<string, IdeDelegation>> {
+  try {
+    const r = await api<{ items: IdeDelegation[] }>('/osa/api/delegations')
+    return Object.fromEntries((r.items || []).map(x => [x.thread, x]))
+  } catch { return {} }
 }
 
 export async function refreshLists() {
@@ -531,10 +542,11 @@ async function resync() {
   sawBuild(b.build)   // 服务器重启过（比如升级）：看看界面换没换
   const tasks: Record<number, Task> = {}
   b.tasks.forEach((t: Task) => (tasks[t.id] = t))
+  const ideTasks = await loadIdeDelegations()
   // 重连会清掉刚翻到的历史页。还在看原卡片时，用新的定位请求随面板一起重载；尚未查到上级的讨论串则继续原来的跳转。
   const prev = state.messageTarget
   const target = prev?.messageId && (prev.chat === state.active || prev.chat === state.thread?.id) ? { ...prev, ready: false } : prev
-  set({ messages: {}, messageTarget: target, streams: {}, tasks, teach: b.teach || null, threads: byId(b.threads) })
+  set({ messages: {}, messageTarget: target, streams: {}, tasks, ideTasks, teach: b.teach || null, threads: byId(b.threads) })
   if (state.active) loadChat(state.active, target).then(seeActive)
   if (state.thread) openThread(state.thread.chat, state.thread.rootId, target)
   Object.keys(state.taskSteps).forEach(id => loadTask(Number(id)))   // 断线期间漏掉的过程
@@ -621,6 +633,13 @@ function handle(d: WsEvent) {
     case 'task': {
       const tk = d.task as Task
       set(s => ({ tasks: { ...s.tasks, [tk.id]: tk } }))
+      break
+    }
+    case 'ide_task': {
+      // info 活跃 IDE 委派：running 登记，终态推送一次后移除（看板只显示进行中的）
+      const it = d.ide_task as IdeDelegation
+      if (it.status === 'running') set(s => ({ ideTasks: { ...s.ideTasks, [it.thread]: it } }))
+      else set(s => { const rest = { ...s.ideTasks }; delete rest[it.thread]; return { ideTasks: rest } })
       break
     }
     case 'task_step': {

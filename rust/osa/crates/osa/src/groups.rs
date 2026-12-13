@@ -141,6 +141,25 @@ pub fn note(chat_id: i64, text: &str) {
     message(chat_id, "task", &format!("[{text}]"), None, json!({"kind": "note"}));
 }
 
+/// 最近 10 分钟内与本条完全相同的用户消息：Some((那条的 id, 距今分钟数))。太短的文本不参与（防误伤调试消息）
+fn recent_duplicate(chat_id: i64, text: &str) -> Option<(i64, i64)> {
+    if text.trim().chars().count() < 20 {
+        return None;
+    }
+    let now = py::now();
+    // page 按时间正序返回，rev 后从最新往回找，命中即最近的那条重复
+    memory::page(chat_id, None, 20)
+        .into_iter()
+        .rev()
+        .find_map(|m| {
+            if m["role"].as_str() != Some("user") || m["content"].as_str() != Some(text) {
+                return None;
+            }
+            let ts = m["ts"].as_f64().unwrap_or(0.0);
+            (now - ts < 600.0).then(|| (m["id"].as_i64().unwrap_or(0), (((now - ts) / 60.0).ceil() as i64).max(1)))
+        })
+}
+
 pub async fn on_user(chat: &Value, text: &str, via: &str, attachments: &[Value]) {
     let cid = chat["id"].as_i64().unwrap_or(0);
     let mut meta = json!({});
@@ -149,6 +168,15 @@ pub async fn on_user(chat: &Value, text: &str, via: &str, attachments: &[Value])
     }
     if !attachments.is_empty() {
         meta["attachments"] = json!(attachments);
+    }
+    // info 重复消息：与最近 10 分钟内某条用户消息完全相同（且足够长，避免误伤「test」这类调试消息）
+    // info → 照常落库但不再触发调度，并注明与哪条重复（实测同一需求被连发多次，调度员要自己识别去重）
+    if let Some((dup_id, mins)) = recent_duplicate(cid, text) {
+        meta["kind"] = json!("duplicate");
+        meta["dup_of"] = json!(dup_id);
+        message(cid, "user", text, None, meta);
+        note(cid, &t!("与 #{id} 内容相同（{n} 分钟前发的），本轮不重复触发调度；要重新处理请换个说法或 @ 具体成员", id = dup_id, n = mins));
+        return;
     }
     message(cid, "user", text, None, meta);
     let g = get(cid);

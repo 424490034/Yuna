@@ -38,6 +38,16 @@ fn claims_dispatch(content: &str) -> bool {
     content.contains("已派发") || content.contains("已派出") || content.contains("已经派出")
 }
 
+/// 回复里是不是在「宣布派单」：箭头指派 + 单据/委派类关键词。
+/// 用于识别群聊里只写文字宣布委派（「→ 某某：任务单…」）却没真调 ide_delegate/handoff 的假委派——
+/// 实测调度员两次纯文本宣布被业务方纠正，工作静默不启动
+fn claims_delegation(content: &str) -> bool {
+    if !content.contains('→') {
+        return false;
+    }
+    ["任务单", "实现单", "取证单", "复核单", "委派", "改派", "派单", "接单", "实现单重派"].iter().any(|k| content.contains(k))
+}
+
 pub const DIRECT_PC: [&str; 13] = [    "computer_screenshot",
     "computer_click",
     "computer_type",
@@ -638,6 +648,11 @@ impl Router {
                 .as_ref()
                 .is_some_and(|(_, t)| t.contains('派') && (t.contains("任务") || t.contains("后台")));
             let mut repaired_dispatch = false;
+            // info 委派意向修复（dispatch 同款问题的第二形态）：群聊里宣布了「→ 某某：任务单…」却没真调
+            // info ide_delegate/handoff，对方收不到任何工作。本轮用过委派类工具就不判
+            let mut used_ide = false;
+            let mut used_handoff = false;
+            let mut repaired_delegation = false;
             for _ in 0..10 {
                 let (content, r, calls) = self.stream(ctx, &client, &model, &mut msgs, &sid, true).await?;
                 reasoning = r.clone();
@@ -652,7 +667,29 @@ impl Router {
                         msgs.push(json!({"role": "user", "content": "（系统纠正：你刚才只是写了一句「已派发任务…」，并没有真正调用 dispatch 工具，后台任务没有创建。请现在真正调用 dispatch 工具派发任务；确实不需要派发就如实说明没有派发。）"}));
                         continue;
                     }
+                    // info 群聊里的纯文本派单纠正：宣布了箭头指派但没有任何委派类工具调用，工作不会开始
+                    if !repaired_delegation
+                        && ctx.chat["kind"] == "group"
+                        && !used_ide
+                        && !used_handoff
+                        && ctx.turn_tasks.is_empty()
+                        && claims_delegation(&shown)
+                    {
+                        repaired_delegation = true;
+                        msgs.push(json!({"role": "assistant", "content": content}));
+                        msgs.push(json!({"role": "user", "content": "（系统纠正：你刚才的回复里有「→ 某某：任务单/委派…」式的派单内容，但这一轮没有真正调用 ide_delegate 或 handoff 工具，对方不会收到任何工作，群里也不会有「已交给」回执。请现在真正调用 ide_delegate（写清 workspace 与 task）或 handoff（把话交出去）；确实只是通报状态、不需要谁动手，就如实说明并避免箭头指派的写法，防止别人误以为已经派了工。）"}));
+                        continue;
+                    }
                     break;
+                }
+                for (id, name, args) in &calls {
+                    // info 记录本轮用过的委派类工具：委派意向判定要排除「已经真委派/真交接」的轮次
+                    if *name == "ide_delegate" || *name == "ide_result" || *name == "ide_approve" {
+                        used_ide = true;
+                    }
+                    if *name == "handoff" {
+                        used_handoff = true;
+                    }
                 }
                 msgs.push(json!({"role": "assistant", "content": content, "reasoning_content": r,
                     "tool_calls": calls.iter().map(|(id, name, args)| json!({"id": id, "type": "function",

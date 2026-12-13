@@ -4,6 +4,7 @@ import type { Attachment, Bot } from '../types'
 import { locale, t, tc } from '../i18n'
 import { Icon } from '../icons'
 import { desktop } from '../desktop'
+import { ask } from './Dialog'
 import { shrinkImage, uploadMedia } from './Media'
 import { isEnter } from '../keys'
 import { transcribeAudio } from '../voice'
@@ -223,9 +224,12 @@ export default function Composer({ chatId, bot, members, busy, onSend, inThread 
   }
   useEffect(() => () => { rec.current?.abort(); media.current?.rec.stop() }, [chatId])
 
-  const submit = () => {
+  const submit = async () => {
     const msg = text.trim()
     if ((!msg && !atts.length) || uploading) return
+    // info 超长提醒：超长消息在链路上有被截断的风险（实测长需求入群后被截断，调度员只拿到一半任务单），
+    // info 发送前确认一次；确认后照发，不静默丢字
+    if (msg.length > 8000 && !(await ask(t('这条消息有 {n} 个字，比较长，长消息可能在传输中被截断。仍要发送吗？建议拆成几段或用附件。', { n: msg.length }), { ok: t('仍要发送') }))) return
     rec.current?.abort()
     const out: Attachment[] = atts.map(({ key: _k, busy: _b, preview, ...a }) => { if (preview) URL.revokeObjectURL(preview); return a })
     if (onSend) onSend(msg, out)

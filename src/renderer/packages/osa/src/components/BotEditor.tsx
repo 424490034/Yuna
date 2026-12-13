@@ -34,6 +34,7 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<'pick' | 'blank'>('pick')
   const [preview, setPreview] = useState<TemplatePreview | null>(null)
   const [name, setName] = useState('')
+  const [instructions, setInstructions] = useState('')
   const [avatar, setAvatar] = useState<Avatar>({ shape: shapes[count % shapes.length], color: colors[(count + 2) % colors.length] })
   const [workspaces, setWorkspaces] = useState<{ path: string; name: string }[]>([])
   const [err, setErr] = useState('')
@@ -43,7 +44,7 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
   useBack(() => preview ? setPreview(null) : setMode('pick'), undefined, !!preview || mode === 'blank')   // 上一步
 
   const create = async () => {
-    try { await done(await api('/osa/api/bots', { method: 'POST', body: { name: name.trim() || t('新 Bot'), avatar, instructions: '', workspaces: workspaces.map(w => w.path) } })) }
+    try { await done(await api('/osa/api/bots', { method: 'POST', body: { name: name.trim() || t('新 Bot'), avatar, instructions: instructions.trim(), workspaces: workspaces.map(w => w.path) } })) }
     catch (e) { setErr((e as Error).message) }
   }
 
@@ -61,8 +62,12 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
             <AvatarPicker avatar={avatar} onChange={setAvatar} prompt={botPrompt(name)} />
             <label className="field">{t('名字')}<input autoFocus value={name} maxLength={40} placeholder={t('例如：Scout、研究员、邮件管家')}
               onChange={e => setName(e.target.value)} onKeyDown={e => isEnter(e) && create()} /></label>
+            {/* info 职责创建时就写：不写会一直显示「职责没写明」，群里的调度员派单时也少一份依据（实测问题） */}
+            <label className="field">{t('职责（可留空）')}
+              <textarea rows={3} value={instructions} placeholder={t('它负责什么、有什么约束。留空也可以，之后在第一条消息里交代。')}
+                onChange={e => setInstructions(e.target.value)} /></label>
             <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} extraCandidates={existingWs} /></label>
-            <p className="muted small">{t('建好之后，在第一条消息里告诉它要做什么工作。')}</p>
+            <p className="muted small">{t('绑定工作区的助手才能接 IDE 开发任务；没绑的委派会被平台拦截。')}</p>
             {err && <div className="error-line">{err}</div>}
             <div className="modal-actions"><button className="btn" onClick={() => setMode('pick')}><Icon name="arrow-left" size={16} className="lead" />{t('从模板选')}</button>
               <span className="grow" /><button className="btn" onClick={onClose}>{t('取消')}</button><button className="btn primary" onClick={create}>{t('创建')}</button></div>

@@ -372,6 +372,12 @@ async fn cancel_task(Path(task_id): Path<i64>) -> Res {
     ok(json!({"result": router::cancel(task_id, &t!("用户在界面上取消"))}))
 }
 
+/// 活跃的 IDE 委派（群设置「正在进行」看板用；?chat_id= 按对话过滤）
+async fn delegations(q: Q) -> Res {
+    let cid = qi(&q, "chat_id").filter(|c| *c > 0);
+    ok(json!({ "items": crate::ide_bridge::active(cid) }))
+}
+
 // ---------- 记忆 ----------
 pub fn bot_or_404(bot_id: i64) -> Result<Value, ApiError> {
     bots::get(bot_id).ok_or_else(|| ApiError::not_found(t!("没有这个 Bot")))
@@ -576,6 +582,7 @@ pub fn app() -> Router {
         .route("/api/tasks", get(list_tasks))
         .route("/api/tasks/{task_id}", get(task_detail))
         .route("/api/tasks/{task_id}/cancel", post(cancel_task))
+        .route("/api/delegations", get(delegations))
         .route("/api/bots/{bot_id}/memories", get(list_memories).post(add_memory))
         .route("/api/bots/{bot_id}/memories/import", post(import_memories))
         .route("/api/memories/{mid}", patch(update_memory).delete(delete_memory))

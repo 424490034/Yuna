@@ -108,6 +108,66 @@ fn delegation_limit() -> usize {
     crate::config::get_i64("limits.parallel_delegations_per_workspace", 2).max(1) as usize
 }
 
+// ---------- 活跃委派登记（群看板 + 终态事件） ----------
+//
+// info 实测教训：委派回执全靠「轮询取回 → 模型复述」这一条链，任一环丢了（模型没说话、回执链路
+// info 丢失）群里就没有任何痕迹；且群设置「正在进行」只显示 Task 卡，IDE 委派没有 Task 对象，
+// info 看板上永远空白。这里维护一份轻量登记：开始即广播 running 事件，无论哪条路径结束都广播终态
+// info 并在群里补一条可见记录——完成与否不依赖模型复述。登记随 osa-server 进程存活（与 IDE 线程
+// info 注册表同生命周期：宿主重启两者一起消失）。
+
+/// 线程号 → 公开信息（thread/chat_id/bot_id/goal/workspace/started/status）
+static DELEGATIONS: LazyLock<Mutex<HashMap<String, Value>>> = LazyLock::new(Default::default);
+
+/// 登记一条新委派并广播 running 事件
+fn delegation_start(chat_id: i64, bot_id: i64, thread: &str, goal: &str, workspace: &str) {
+    let rec = json!({"thread": thread, "chat_id": chat_id, "bot_id": bot_id,
+        "goal": py::head(goal.trim(), 200), "workspace": workspace, "started": py::now(), "status": "running"});
+    DELEGATIONS.lock().unwrap().insert(thread.to_string(), rec.clone());
+    crate::server::broadcast(json!({"type": "ide_task", "ide_task": rec}));
+}
+
+/// 结束一条委派：登记移除、广播终态事件；detail 非空时往对话里补一条可见记录
+fn delegation_end(chat_id: i64, thread: &str, status: &str, detail: &str) {
+    let mut out = match DELEGATIONS.lock().unwrap().remove(thread) {
+        Some(mut r) => {
+            r["status"] = json!(status);
+            r["elapsed"] = json!(py::round0(py::now() - r["started"].as_f64().unwrap_or_else(|| py::now())));
+            r
+        }
+        None => json!({"thread": thread, "chat_id": chat_id, "bot_id": Value::Null, "goal": "",
+            "workspace": "", "started": py::now(), "status": status, "elapsed": 0.0}),
+    };
+    crate::server::broadcast(json!({"type": "ide_task", "ide_task": out}));
+    if !detail.is_empty() {
+        crate::groups::note(chat_id, detail);
+    }
+}
+
+/// 活跃委派列表（GET /api/delegations，可选按对话过滤）
+pub fn active(chat_id: Option<i64>) -> Vec<Value> {
+    DELEGATIONS
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|r| chat_id.is_none_or(|c| r["chat_id"].as_i64() == Some(c)))
+        .cloned()
+        .collect()
+}
+
+/// 这条线程还在活跃委派登记里吗（ide_result 补取结果时用于收尾登记）
+fn delegation_running(thread: &str) -> bool {
+    DELEGATIONS.lock().unwrap().contains_key(thread)
+}
+
+/// 桥报「找不到线程/会话」：IDE 侧线程已消失（IDE 或宿主重启过），立即终止而不是空等到总超时
+fn thread_gone(err: &str) -> bool {
+    let low = err.to_lowercase();
+    ["not found", "not-found", "不存在", "no such thread", "unknown thread", "missing thread", "没有这个线程"]
+        .iter()
+        .any(|k| low.contains(k))
+}
+
 /// 建委派线程 + 把任务发进去，返回线程号。桥连不上时先尽力拉起 IDE 再重试一次。
 async fn create_and_send(workspace: &str, goal: &str) -> Result<String, String> {
     let made = match call("chat.createThread", json!([{"workspacePath": workspace}])).await {
@@ -190,50 +250,59 @@ async fn wait_delegation_started(thread: &str, workspace: &str, base_fp: &str) -
 
 /// 工具：把开发任务委派给 IDE 内核做（在绑定的工作区里）。
 /// 单绑一个工作区时不用指定；绑多个时必须写 workspace。
-pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
+pub async fn tool_delegate(c: Call) -> Out {
+    let bot_id = c.bot_id();
+    // info 拦截即广播：前置校验失败的报错原本只作为工具结果回喂模型（是否复述、何时复述都不确定，
+    // info 实测出现过「接了单但群里 15 分钟无任何动静」），这里同步往对话里落一条可见记录，
+    // info 调度员和用户第一时间就能看到是谁被拦、为什么被拦
+    let blocked = |why: String| -> Out {
+        let name = crate::bots::get(bot_id).map(|b| py::str_of(&b["name"])).unwrap_or_else(|| "助手".into());
+        crate::groups::note(c.chat_id, &t!("⚠️ {name} 的委派被拦截：{why}", name = name, why = why));
+        Out::Text(why)
+    };
     let ws = crate::bots::workspaces_of(bot_id);
     if ws.is_empty() {
-        return Out::Text(t!("这个助手没有绑定工作区（在助手详情的「工作区」里绑定后才能委派）"));
+        return blocked(t!("这个助手没有绑定工作区（在助手详情的「工作区」里绑定后才能委派）"));
     }
     let want = c.arg_str("workspace").trim().to_string();
     let chosen = if ws.len() == 1 && want.is_empty() {
         ws[0]["path"].as_str().unwrap_or_default().to_string()
     } else if want.is_empty() {
         let names: Vec<String> = ws.iter().map(|w| py::str_of(&w["name"]).clone()).collect();
-        return Out::Text(t!("这个助手绑了多个工作区，要用 workspace 参数指定一个：{names}", names = names.join("、")));
+        return blocked(t!("这个助手绑了多个工作区，要用 workspace 参数指定一个：{names}", names = names.join("、")));
     } else {
         let wn = norm_path(&want);
         match ws.iter().find(|w| w["path"].as_str().map(|p| norm_path(p) == wn).unwrap_or(false)) {
             Some(w) => w["path"].as_str().unwrap_or_default().to_string(),
             None => {
                 let names: Vec<String> = ws.iter().map(|w| py::str_of(&w["name"]).clone()).collect();
-                return Out::Text(t!("「{w}」不在绑定的工作区里。可用的：{names}", w = want, names = names.join("、")));
+                return blocked(t!("「{w}」不在绑定的工作区里。可用的：{names}", w = want, names = names.join("、")));
             }
         }
     };
     if chosen.is_empty() {
-        return Out::Text(t!("绑定的工作区路径是空的，先在助手详情里修正"));
+        return blocked(t!("绑定的工作区路径是空的，先在助手详情里修正"));
     }
     // 前置校验：目录必须存在（IDE 侧对失效路径会静默回落全局根，这里必须先拦住）
     if !std::path::Path::new(&chosen).is_dir() {
-        return Out::Text(t!("工作区不存在：{p}（目录被删或改名了；在助手详情里解绑或换路径）", p = chosen));
+        return blocked(t!("工作区不存在：{p}（目录被删或改名了；在助手详情里解绑或换路径）", p = chosen));
     }
     // 同一工作区并行上限：防同一目录被多条委派线程同时改写（默认 2 条）
     let _slot = match DelegationSlot::acquire(&chosen) {
         Some(s) => s,
         None => {
-            return Out::Text(t!(
+            return blocked(t!(
                 "这个工作区已经有 {limit} 个委派在跑，等其中一个完成再派新的（可在 config.yaml 调 limits.parallel_delegations_per_workspace）",
                 limit = delegation_limit()
             ));
         }
     };
     if !available() {
-        return Out::Text(t!("IDE 桥未连接（IDE 没在运行或版本不带桥）。打开 IDE 后再试"));
+        return blocked(t!("IDE 桥未连接（IDE 没在运行或版本不带桥）。打开 IDE 后再试"));
     }
     let goal = c.arg_str("task").trim().to_string();
     if goal.is_empty() {
-        return Out::Text("没写 task（要做什么）。写清楚任务再委派".to_string());
+        return blocked("没写 task（要做什么）。写清楚任务再委派".to_string());
     }
     // 1. 启动基线：工作区指纹（建线程前取一次，握手时用它判断「IDE 是不是真的在干活」）
     let base_fp = match call("chat.activity", json!([{"workspacePath": chosen}])).await {
@@ -248,7 +317,7 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
     loop {
         match create_and_send(&chosen, &goal).await {
             Ok(t) => thread = t,
-            Err(e) => return Out::Text(e),
+            Err(e) => return blocked(e),
         }
         if wait_delegation_started(&thread, &chosen, &base_fp).await {
             break;
@@ -280,7 +349,9 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
     // info 过程记录：工具自己写 tasklog，UI 与群聊里能看到「已等 N 秒」
     let note_log = c.task.as_ref().map(|t| crate::tasklog::Log::new(t, "ide"));
     let mut last_note = started_at;
+    let mut last_group_note = started_at;
     const NOTE_EVERY: Duration = Duration::from_secs(90);
+    const GROUP_NOTE_EVERY: Duration = Duration::from_secs(300);
     if let Some(l) = &note_log {
         l.note(
             &t!("已交给 IDE（线程 {thread}），最多等 {n} 秒", thread = thread, n = timeout_s),
@@ -293,6 +364,9 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
             &t!("已交给 IDE 执行（线程 {thread}），最长等 {n} 秒", thread = thread, n = timeout_s),
         );
     }
+    // info 登记活跃委派：群设置「正在进行」看板立即出现这条；完成/失败/超时会广播终态事件并在群里
+    // info 补可见记录——回执不依赖模型复述（实测回执链路偶发丢失）
+    delegation_start(c.chat_id, bot_id, &thread, &goal, &chosen);
     let mut seen: Vec<String> = vec![];
     // info 连续失败上限门（mistake_limit）：IDE 侧自动停下等决策，委派循环里没人应答就会空转到超时，
     // info 因此由桥自动「继续」并把纠偏提示带进去；次数封顶避免无限重试，超出即结束并给用户可执行建议
@@ -300,11 +374,13 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
     const MAX_RECOVERIES: u32 = 3;
     loop {
         if std::time::Instant::now() > deadline {
-            return Out::Text(t!(
-                "委派超时（超过 {n} 秒没跑完）。IDE 线程 {thread} 还在跑，可以让用户去 IDE 里看进度，或稍后用 ide_result 取结果；也可以调大 limits.ide_delegate_timeout_s",
+            let why = t!(
+                "IDE 线程 {thread} 超时未完成（{n} 秒）。可以让用户去 IDE 里看进度，或稍后用 ide_result 取结果；也可以调大 limits.ide_delegate_timeout_s",
                 n = timeout_s,
                 thread = thread
-            ));
+            );
+            delegation_end(c.chat_id, &thread, "timeout", &why);
+            return Out::Text(why);
         }
         // info 审批透出：IDE 审批策略为每次询问时，请求在这里领走，由助手在 SA 对话里向用户确认（ide_approve 应答）
         if let Ok(p) = call("chat.pending", json!([{"threadId": thread}])).await {
@@ -329,10 +405,12 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
                         }
                         seen.push(id.clone());
                         if recoveries >= MAX_RECOVERIES {
-                            return Out::Text(t!(
+                            let why = t!(
                                 "IDE 在委派线程 {thread} 里连续失败太多次，已停下。建议把任务拆小一点重派，或去 IDE 里看这两个文件的现状再决定下一步",
                                 thread = thread
-                            ));
+                            );
+                            delegation_end(c.chat_id, &thread, "failed", &why);
+                            return Out::Text(why);
                         }
                         recoveries += 1;
                         let hint = t!("连续失败多半是路径或命令写错了。请用工作区的绝对路径（正斜杠）重试，写文件前先列一次目录确认当前位置");
@@ -343,19 +421,41 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
                         .await
                         {
                             if !py::truthy(&r["ok"]) {
-                                return Out::Text(t!(
+                                let why = t!(
                                     "IDE 第 {n} 次连续失败后没能自动恢复（{why}）。可以让用户去 IDE 里继续这个线程",
                                     n = recoveries, why = py::str_of(&r["error"])
-                                ));
+                                );
+                                delegation_end(c.chat_id, &thread, "failed", &why);
+                                return Out::Text(why);
                             }
                         }
                     }
                 }
             }
         }
-        let w = match call("chat.wait", json!([{"threadId": thread, "timeoutMs": 20_000}])).await { Ok(x) => x, Err(e) => return Out::Text(e) };
+        let w = match call("chat.wait", json!([{"threadId": thread, "timeoutMs": 20_000}])).await {
+            Ok(x) => x,
+            Err(e) => {
+                // info 线程死亡早发现：IDE/宿主重启后线程消失，桥的等待会立刻报「找不到」，
+                // info 此时终止等待（清登记 + 群里补记录），不再空等到总超时
+                if thread_gone(&e) {
+                    let why = t!("IDE 线程 {thread} 已不存在（IDE 可能重启过），本次委派终止；请重新委派");
+                    delegation_end(c.chat_id, &thread, "failed", &why);
+                    return Out::Text(why);
+                }
+                delegation_end(c.chat_id, &thread, "failed", &t!("等待委派结果出错：{e}", e = e));
+                return Out::Text(e);
+            }
+        };
         if !py::truthy(&w["ok"]) {
-            return Out::Text(t!("等待委派结果出错（{w}）", w = py::str_of(&w["error"])));
+            let why = py::str_of(&w["error"]);
+            if thread_gone(&why) {
+                let gone = t!("IDE 线程 {thread} 已不存在（IDE 可能重启过），本次委派终止；请重新委派");
+                delegation_end(c.chat_id, &thread, "failed", &gone);
+                return Out::Text(gone);
+            }
+            delegation_end(c.chat_id, &thread, "failed", &t!("等待委派结果出错（{w}）", w = why));
+            return Out::Text(t!("等待委派结果出错（{w}）", w = why));
         }
         if !py::truthy(&w["timedOut"]) {
             if let Some(l) = &note_log {
@@ -363,7 +463,8 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
             }
             break;
         }
-        // info 心跳：每 90 秒留一条「已等 N 秒」，便于在任务面板/群里看到进度
+        // info 心跳：每 90 秒留一条「已等 N 秒」，便于在任务面板/群里看到进度；
+        // info 群聊轮次（无 tasklog）另有 300 秒一条的可见探活：委派超过几分钟还没完，群里先有预告
         if last_note.elapsed() >= NOTE_EVERY {
             last_note = std::time::Instant::now();
             if let Some(l) = &note_log {
@@ -373,9 +474,28 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
                 );
             }
         }
+        if note_log.is_none() && last_group_note.elapsed() >= GROUP_NOTE_EVERY {
+            last_group_note = std::time::Instant::now();
+            crate::groups::note(
+                c.chat_id,
+                &t!("IDE 线程 {thread} 已运行 {n} 秒未完成，继续等待（超过总上限会自动结束，之后可用 ide_result 补取结果）",
+                    n = started_at.elapsed().as_secs(), thread = thread),
+            );
+        }
     }
     // 4. 取最终消息（最后一条 assistant 回复）
-    let msgs = match call("chat.messages", json!([{"threadId": thread, "limit": 30}])).await { Ok(x) => x, Err(e) => return Out::Text(e) };
+    let msgs = match call("chat.messages", json!([{"threadId": thread, "limit": 30}])).await {
+        Ok(x) => x,
+        Err(e) => {
+            let why = if thread_gone(&e) {
+                t!("IDE 线程 {thread} 已不存在（IDE 可能重启过），结果取不回来了；请重新委派", thread = thread)
+            } else {
+                t!("委派完成但取结果失败（{e}）", e = e)
+            };
+            delegation_end(c.chat_id, &thread, "failed", &why);
+            return Out::Text(why);
+        }
+    };
     let mut answer = String::new();
     if let Some(list) = msgs["messages"].as_array() {
         for m in list.iter().rev() {
@@ -386,8 +506,18 @@ pub async fn tool_delegate(c: Call) -> Out {    let bot_id = c.bot_id();
         }
     }
     if answer.is_empty() {
-        return Out::Text(t!("委派线程 {thread} 结束了，但没拿到回复内容", thread = thread));
+        let why = t!("IDE 线程 {thread} 结束了，但没拿到回复内容", thread = thread);
+        delegation_end(c.chat_id, &thread, "done", &why);
+        return Out::Text(why);
     }
+    // info 终态可见记录：模型是否复述、何时复述都不确定（实测回执链路偶发丢失），
+    // info 这里先落一条权威的「已完成」，模型随后的 assistant 消息是补充而不是唯一凭证
+    delegation_end(
+        c.chat_id,
+        &thread,
+        "done",
+        &t!("IDE 线程 {thread} 已完成（用时 {n} 秒）", thread = thread, n = started_at.elapsed().as_secs()),
+    );
     Out::Text(t!("IDE 已完成（线程 {thread}）：\n{answer}", thread = thread, answer = answer))
 }
 
@@ -400,7 +530,18 @@ pub async fn tool_result(c: Call) -> Out {
     if !available() {
         return Out::Text(t!("IDE 桥未连接"));
     }
-    let msgs = match call("chat.messages", json!([{"threadId": thread, "limit": 30}])).await { Ok(x) => x, Err(e) => return Out::Text(e) };
+    let msgs = match call("chat.messages", json!([{"threadId": thread, "limit": 30}])).await {
+        Ok(x) => x,
+        Err(e) => {
+            // info 补取时线程已消失（IDE/宿主重启过）：结束登记并在群里补记录，别再让人白等
+            if thread_gone(&e) && delegation_running(&thread) {
+                let why = t!("IDE 线程 {thread} 已不存在（IDE 可能重启过），结果取不回来了；请重新委派", thread = thread);
+                delegation_end(c.chat_id, &thread, "failed", &why);
+                return Out::Text(why);
+            }
+            return Out::Text(e);
+        }
+    };
     let mut answer = String::new();
     if let Some(list) = msgs["messages"].as_array() {
         for m in list.iter().rev() {
@@ -412,6 +553,10 @@ pub async fn tool_result(c: Call) -> Out {
     }
     if answer.is_empty() {
         return Out::Text(t!("线程 {thread} 还没有回复（可能还在跑）", thread = thread));
+    }
+    // info 补取到结果：收掉看板上的活跃委派（超时路径登记还挂着，等的就是这一步）
+    if delegation_running(&thread) {
+        delegation_end(c.chat_id, &thread, "done", &t!("IDE 线程 {thread} 已完成（结果见上）", thread = thread));
     }
     Out::Text(answer)
 }
