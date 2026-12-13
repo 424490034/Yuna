@@ -51,6 +51,8 @@ import { registryFileUnder } from '../../../aiRuntime/ide/extensions/extInstallP
 import { runExtensionsAction } from './extensionsRpcCore';
 import type { ExtensionsRpcDeps, ExtensionsRpcReq, ExtensionsRpcResp } from './extensionsRpcCore';
 import type { DownloadProgress } from '../../../aiRuntime/ide/lsp/lspDownload';
+import { buildThreadContextBreakdown } from '../../../aiRuntime/ide/chat/contextAttributionStore';
+import { EXT_RUNTIME_CAPABILITIES } from '../../../aiRuntime/ide/extensions/extRuntimeApprovalCore';
 
 /** 扩展列表/状态变更推送通道（渲染层订阅后刷新面板） */
 export const EXTENSIONS_CHANGED_CHANNEL = 'yuna-shell:extensions:changed';
@@ -189,9 +191,32 @@ function readInstallTask(body: ExtensionsRpcReq): { id?: string; version?: strin
 	};
 }
 
+/** 从请求载荷读取运行时所需线程 id */
+function readRuntimeThreadId(body: ExtensionsRpcReq): string | null {
+	const record = body as unknown as Record<string, unknown>;
+	const payload =
+		typeof record.payload === 'object' && record.payload !== null
+			? (record.payload as Record<string, unknown>)
+			: {};
+	const raw = payload.threadId ?? record.threadId;
+	return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+}
+
 /** /ide/extensions/rpc 入口 */
 export default async function (props: Props): Promise<ExtensionsRpcResp> {
 	const body = (props?.requestBody?.body ?? {}) as ExtensionsRpcReq;
+	// info 扩展运行时能力清单（声明面），供扩展宿主探测可用 API
+	if (body.action === 'extensions:runtimeCapabilities') {
+		return { ok: true, capabilities: [...EXT_RUNTIME_CAPABILITIES] };
+	}
+	// info 无闭包的 context breakdown 子集：扩展宿主可跨进程读取当前会话上下文占用
+	if (body.action === 'extensions:runtimeContextBreakdown') {
+		const threadId = readRuntimeThreadId(body);
+		if (!threadId) {
+			return { ok: false, error: 'threadId-required' };
+		}
+		return { ok: true, breakdown: buildThreadContextBreakdown(threadId) };
+	}
 	if (body.action === 'extensions:pickVsixFile') {
 		return pickVsixFile(typeof body.yunaWinId === 'string' ? body.yunaWinId : '');
 	}

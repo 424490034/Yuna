@@ -23,6 +23,8 @@ import {
   resetCordisSkills,
   resetCordisSkillsWorkspaceDirectory,
 } from './cordisSkillsAdapter';
+import { createExtensionRuntimeServices } from '../../../extensions/extRuntimeHost';
+import { currentDshSessionThreadId } from './dshSessionCompat';
 
 /** 插件作用域存储（值为正在加载/执行的插件 id） */
 const pluginScope = new AsyncLocalStorage<{ pluginId: string }>();
@@ -171,7 +173,15 @@ export function attachCordisServices(ctx: Context): void {
   reflect.call(ctx, 'tools', createScopedProxy(currentToolsService, TOOLS_METHODS));
   reflect.call(ctx, 'commands', createScopedProxy(currentCommandsService, COMMANDS_METHODS));
   reflect.call(ctx, 'skills', createScopedProxy(currentSkillsService, SKILLS_METHODS));
-  aiLogger.info('[cordis] services attached (tools/commands/skills)');
+  // info 扩展运行时 API：后台 job / 外部子代理 / context breakdown 接到真实下游
+  const extRuntime = createExtensionRuntimeServices({
+    resolveExtensionId: getCurrentPluginId,
+    resolveThreadId: currentDshSessionThreadId,
+  });
+  reflect.call(ctx, 'startAsyncJob', extRuntime.startAsyncJob);
+  reflect.call(ctx, 'startAgent', extRuntime.startAgent);
+  reflect.call(ctx, 'getContextBreakdown', extRuntime.getContextBreakdown);
+  aiLogger.info('[cordis] services attached (tools/commands/skills/extRuntime)');
 }
 
 /**

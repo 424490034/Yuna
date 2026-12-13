@@ -2447,6 +2447,94 @@ export function markSubAgentTaskWaiting(taskId: string, waiting: boolean): void 
   subAgentRegistry.markWaiting(taskId, waiting);
 }
 
+/** 扩展驱动的外部子代理消息（与运行时上下文一致） */
+export interface ExternalSubAgentMessage {
+  /** 角色 */
+  role: 'user' | 'assistant' | 'toolResult';
+  /** 文本内容 */
+  content: string;
+}
+
+/**
+ * 注册一个由扩展驱动的外部子代理。
+ * 仅登记展示与转录（外部 agent 在别处执行），完成通知交由承载它的后台 job 投递，
+ * 避免与子代理完成通知重复。
+ */
+export function registerExternalSubAgent(input: {
+  /** 归属线程 */
+  threadId: string;
+  /** 任务（首条用户消息与标题来源） */
+  prompt: string;
+  /** 展示的 agent 类型 */
+  agent?: string;
+  /** 模型（仅展示） */
+  model?: string;
+}): string {
+  const task = subAgentRegistry.create(input.threadId, input.prompt);
+  if (input.agent) {
+    task.subagentType = input.agent;
+  }
+  if (input.model) {
+    task.model = input.model;
+  }
+  // info 外部 agent 无本地执行会话，禁止 revive；完成通知由后台 job 统一投递
+  task.readOnly = true;
+  task.suppressCompletionNotice = true;
+  task.completionDelivered = true;
+  persistSubagentState(input.threadId, task.id, 'running');
+  return task.id;
+}
+
+/** 追加外部子代理消息（列表/转录展示） */
+export function appendExternalSubAgentMessages(
+  agentId: string,
+  messages: readonly ExternalSubAgentMessage[],
+): void {
+  const task = subAgentRegistry.get(agentId);
+  if (!task || task.status !== 'running') {
+    return;
+  }
+  const userTexts: string[] = [];
+  for (const message of messages) {
+    if (message.role === 'user') {
+      userTexts.push(message.content);
+    } else if (message.role === 'assistant') {
+      subAgentRegistry.appendAssistantMessage(agentId, message.content);
+    } else {
+      subAgentRegistry.appendLive(agentId, { output: message.content });
+    }
+  }
+  if (userTexts.length > 0) {
+    subAgentRegistry.appendUserMessages(agentId, userTexts);
+  }
+}
+
+/** 更新外部子代理活动摘要（一行 gist） */
+export function setExternalSubAgentActivity(agentId: string, text: string): void {
+  const task = subAgentRegistry.get(agentId);
+  if (!task || task.status !== 'running') {
+    return;
+  }
+  subAgentRegistry.appendLive(agentId, { output: text });
+}
+
+/** 结束外部子代理（完成/失败/停止；停止按 parked 语义展示） */
+export function finishExternalSubAgent(
+  agentId: string,
+  status: 'completed' | 'failed' | 'stopped',
+  result?: string,
+): boolean {
+  const task = subAgentRegistry.get(agentId);
+  if (!task) {
+    return false;
+  }
+  const finished = subAgentRegistry.finish(agentId, status, result);
+  if (finished && task.threadId) {
+    persistSubagentState(task.threadId, agentId, status);
+  }
+  return finished;
+}
+
 /** 子 agent 终态清段（live 三字段收敛 + 快照推送；transcript 落盘文件保留） */
 function clearSubAgentLiveSink(
   yunaWinId: string,

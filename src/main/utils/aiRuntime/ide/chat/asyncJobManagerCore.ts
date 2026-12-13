@@ -1302,6 +1302,11 @@ export class IdeAsyncJobManagerCore {
     return job ? { ...job } : undefined;
   }
 
+  /** 是否处于会话关闭流程中（供外部区分会话结束与用户取消） */
+  isClosing(): boolean {
+    return this.closing;
+  }
+
   /**
    * 恢复一条「进程退出前仍在运行」的任务记录：登记为失败终态并走投递通道
    *
