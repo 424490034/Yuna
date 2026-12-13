@@ -12,11 +12,8 @@ import { Button } from 'antd';
 
 import { useI18n } from '../../../i18n';
 import { useSessionPackRpc } from '../../../apis/sessionPack';
-import type {
-  SessionPackForeignSession,
-  SessionPackForeignSource,
-  SessionPackRpcResult,
-} from '../../../types/sessionPackRpcTypes';
+import type { SessionPackRpcResult } from '../../../types/sessionPackRpcTypes';
+import { SettingsSessionTransferForeignCard } from './SettingsSessionTransferForeignCard';
 
 /** 面板属性 */
 interface Props {
@@ -56,14 +53,6 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState('');
   const [importSummary, setImportSummary] = useState('');
-
-  // info 外部会话列表
-  const [foreignSource, setForeignSource] = useState<SessionPackForeignSource>('claude');
-  const [foreignSessions, setForeignSessions] = useState<SessionPackForeignSession[]>([]);
-  const [foreignBusy, setForeignBusy] = useState(false);
-  const [foreignError, setForeignError] = useState('');
-  const [importingPath, setImportingPath] = useState<string | null>(null);
-  const [foreignNotice, setForeignNotice] = useState('');
 
   /** 当前工作区键（优先输入框，回退工作区根） */
   const workspaceKey = useMemo(
@@ -149,68 +138,6 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
       setImportBusy(false);
     }
   }, [importFileName, request, t, workspaceKey]);
-
-  /** 刷新外部会话列表 */
-  const handleForeignList = useCallback(async () => {
-    setForeignBusy(true);
-    setForeignError('');
-    try {
-      const response = await request({
-        data: { action: 'foreign-list', source: foreignSource, maxSessions: 50 },
-      });
-      const result = response?.data;
-      if (!result?.ok) {
-        setForeignError(responseError(result, t('settings.sessionTransfer.foreignListFailed')));
-        setForeignSessions([]);
-        return;
-      }
-      setForeignSessions(result.sessions ?? []);
-    } catch (error) {
-      setForeignError(error instanceof Error ? error.message : String(error));
-      setForeignSessions([]);
-    } finally {
-      setForeignBusy(false);
-    }
-  }, [foreignSource, request, t]);
-
-  /** 导入单条外部会话 */
-  const handleForeignImport = useCallback(
-    async (session: SessionPackForeignSession) => {
-      if (!workspaceKey) {
-        setForeignError(t('settings.sessionTransfer.foreignWorkspaceMissing'));
-        return;
-      }
-      setImportingPath(session.path);
-      setForeignError('');
-      setForeignNotice('');
-      try {
-        const response = await request({
-          data: {
-            action: 'foreign-import',
-            source: foreignSource,
-            sourcePath: session.path,
-            workspaceKey,
-            ...(session.title ? { title: session.title } : {}),
-          },
-        });
-        const result = response?.data;
-        if (!result?.ok) {
-          setForeignError(responseError(result, t('settings.sessionTransfer.foreignImportFailed')));
-          return;
-        }
-        setForeignNotice(
-          t('settings.sessionTransfer.foreignImportDone', {
-            title: result.title ?? session.title ?? result.threadId ?? '',
-          }),
-        );
-      } catch (error) {
-        setForeignError(error instanceof Error ? error.message : String(error));
-      } finally {
-        setImportingPath(null);
-      }
-    },
-    [foreignSource, request, t, workspaceKey],
-  );
 
   return (
     <div className="ref-settings-panel ref-settings-panel--session-transfer" data-testid="settings-session-transfer-panel">
@@ -308,68 +235,7 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
           </Button>
         </div>
 
-        <div className="ref-settings-agent-card">
-          <div className="ref-settings-agent-card-title">{t('settings.sessionTransfer.foreignTitle')}</div>
-          <p className="ref-settings-agent-card-desc">{t('settings.sessionTransfer.foreignDesc')}</p>
-          <div className="ref-settings-session-transfer-foreign-bar">
-            <label className="ref-settings-field">
-              <span>{t('settings.sessionTransfer.foreignSource')}</span>
-              <select
-                className="ref-settings-native-select"
-                value={foreignSource}
-                onChange={(event) =>
-                  setForeignSource(event.target.value as SessionPackForeignSource)
-                }
-              >
-                <option value="claude">Claude</option>
-                <option value="codex">Codex</option>
-                <option value="agy">Antigravity</option>
-              </select>
-            </label>
-            <Button loading={foreignBusy} onClick={() => void handleForeignList()}>
-              {t('settings.sessionTransfer.foreignRefresh')}
-            </Button>
-          </div>
-          {foreignError ? (
-            <p className="ref-settings-session-transfer-error" role="alert">
-              {foreignError}
-            </p>
-          ) : null}
-          {foreignNotice ? (
-            <p className="ref-settings-session-transfer-summary" role="status">
-              {foreignNotice}
-            </p>
-          ) : null}
-          {foreignSessions.length === 0 ? (
-            <div className="ref-settings-session-transfer-empty">
-              {t('settings.sessionTransfer.foreignEmpty')}
-            </div>
-          ) : (
-            <ul className="ref-settings-session-transfer-list">
-              {foreignSessions.map((session) => (
-                <li key={session.path} className="ref-settings-session-transfer-row">
-                  <div className="ref-settings-session-transfer-row-main">
-                    <span className="ref-settings-session-transfer-row-title">
-                      {session.title || session.id}
-                    </span>
-                    <span className="ref-settings-session-transfer-row-desc">
-                      {session.path}
-                    </span>
-                  </div>
-                  <Button
-                    size="small"
-                    aria-label={t('settings.sessionTransfer.foreignImport')}
-                    loading={importingPath === session.path}
-                    disabled={importingPath !== null && importingPath !== session.path}
-                    onClick={() => void handleForeignImport(session)}
-                  >
-                    {t('settings.sessionTransfer.foreignImport')}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <SettingsSessionTransferForeignCard workspaceKey={workspaceKey} />
       </section>
     </div>
   );
