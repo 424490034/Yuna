@@ -13,6 +13,7 @@ import type { SlashMenuEntry } from './composerSlashCommands';
 export type ComposerClientCommandAction =
   | { kind: 'open-settings'; nav: SettingsNavId }
   | { kind: 'open-model-picker' }
+  | { kind: 'open-jobs'; threadId?: string }
   | { kind: 'toggle-plan-mode' };
 
 /** 客户端命令定义 */
@@ -91,6 +92,11 @@ export const COMPOSER_CLIENT_COMMANDS: readonly ComposerClientCommandDefinition[
     name: 'diagnostics',
     descriptionKey: 'slashCmd.clientDiagnosticsDesc',
     action: { kind: 'open-settings', nav: 'diagnostics' },
+  },
+  {
+    name: 'jobs',
+    descriptionKey: 'slashCmd.clientJobsDesc',
+    action: { kind: 'open-jobs' },
   },
   {
     name: 'plan',

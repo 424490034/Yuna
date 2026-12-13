@@ -45,7 +45,7 @@ export function useComposerSlashExtras(
   const mcpAssets = useComposerMcpAssets(true);
   const { composerMode, onSelectMode } = params;
 
-  /** 客户端动作：设置页走窗口事件，计划模式走输入区回调 */
+  /** 客户端动作：设置页/后台任务走窗口事件，计划模式走输入区回调 */
   const runClientCommand = useCallback(
     (action: ComposerClientCommandAction) => {
       if (action.kind === 'open-settings') {
@@ -57,6 +57,15 @@ export function useComposerSlashExtras(
       // info /model /switch：打开当前窗口的模型选择面板
       if (action.kind === 'open-model-picker') {
         window.dispatchEvent(new CustomEvent('yuna-shell:openModelPicker'));
+        return;
+      }
+      // info /jobs：打开后台任务抽屉（可带线程）
+      if (action.kind === 'open-jobs') {
+        window.dispatchEvent(
+          new CustomEvent('yuna-shell:openAsyncJobs', {
+            detail: action.threadId ? { threadId: action.threadId } : {},
+          })
+        );
         return;
       }
       onSelectMode?.(composerMode === 'plan' ? 'agent' : 'plan');

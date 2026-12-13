@@ -13,10 +13,12 @@ const AsyncJobOutputTerminal = lazy(() =>
 interface Props {
   /** 主进程快照派生的小组件输入 */
   inputs: readonly AsyncJobWidgetInput[];
+  /** 只读终端是否实时跟随（追加输出时自动滚到底部） */
+  follow?: boolean;
 }
 
 /** 后台任务小组件列表 */
-export function AsyncJobWidgetList({ inputs }: Props) {
+export function AsyncJobWidgetList({ inputs, follow = true }: Props) {
   /** 解析后的组件视图 */
   const views = useMemo(() => resolveAsyncJobWidgetViews(inputs), [inputs]);
   if (views.length === 0) {
@@ -29,7 +31,11 @@ export function AsyncJobWidgetList({ inputs }: Props) {
           {view.label ? <span className="ref-async-job-widget-label">{view.label}</span> : null}
           {view.kind === 'terminal' ? (
             <Suspense fallback={<div className="ref-async-job-widget-terminal" aria-hidden />}>
-              <AsyncJobOutputTerminal text={view.text} ariaLabel={view.label || undefined} />
+              <AsyncJobOutputTerminal
+                text={view.text}
+                ariaLabel={view.label || undefined}
+                follow={follow}
+              />
             </Suspense>
           ) : null}
           {view.kind === 'text' ? (

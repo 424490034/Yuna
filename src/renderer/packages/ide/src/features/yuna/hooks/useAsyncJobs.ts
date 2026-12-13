@@ -7,9 +7,11 @@ import type { AsyncJobSnapshot } from '../types/asyncJobTypes';
 
 /** 兜底轮询间隔（毫秒）：状态迁移走事件即时刷新，轮询仅兜底丢帧/无事件通道 */
 const REFRESH_INTERVAL_MS = 30_000;
+/** 实时跟随轮询间隔（毫秒）：仅在跟随开关开启且有运行中任务时使用 */
+const FOLLOW_INTERVAL_MS = 3_000;
 
 /** 后台任务快照 hook（active=false 时不轮询；threadId 提供时仅读取该会话任务） */
-export function useAsyncJobs(active: boolean, threadId?: string | null) {
+export function useAsyncJobs(active: boolean, threadId?: string | null, followLive = false) {
   const { t } = useI18n();
   /** 任务快照列表 */
   const [jobs, setJobs] = useState<AsyncJobSnapshot[]>([]);
@@ -99,7 +101,9 @@ export function useAsyncJobs(active: boolean, threadId?: string | null) {
       return;
     }
     void refresh(true);
-    const timer = setInterval(() => void refresh(false), REFRESH_INTERVAL_MS);
+    // 实时跟随时缩短轮询间隔，其余场景走兜底轮询
+    const intervalMs = followLive ? FOLLOW_INTERVAL_MS : REFRESH_INTERVAL_MS;
+    const timer = setInterval(() => void refresh(false), intervalMs);
     const unsubscribe = window.yunaShell?.subscribeChat?.((raw: unknown) => {
       const payload = raw as { type?: string };
       if (payload.type === 'async_job_update') {
@@ -110,7 +114,7 @@ export function useAsyncJobs(active: boolean, threadId?: string | null) {
       clearInterval(timer);
       unsubscribe?.();
     };
-  }, [active, refresh]);
+  }, [active, refresh, followLive]);
 
   return { jobs, loading, error, notice, busyJobId, refresh, cancel };
 }

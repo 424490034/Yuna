@@ -20,6 +20,7 @@ import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { useThreadCacheMetrics } from '../../hooks/useThreadCacheMetrics';
 import { CostDashboardPanel } from './cost/CostDashboardPanel';
+import { SettingsUsageModelShares } from './SettingsUsageModelShares';
 import { SettingsApprovalRecordsCard } from './observability/SettingsApprovalRecordsCard';
 import { SettingsUsageLedgerCard } from './observability/SettingsUsageLedgerCard';
 import {
@@ -889,6 +890,13 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 						<div className="ref-settings-usage-empty-chart">{t('settings.usage.none')}</div>
 					)}
 				</div>
+
+				<SettingsUsageModelShares
+					events={filteredEvents}
+					displayModel={(rawId) => displayForStatsModelId(rawId, statsModelDisplayById, t)}
+					t={t}
+					locale={locale}
+				/>
 
 				<div className="ref-settings-usage-table-wrap">
 					<table className="ref-settings-usage-table">
