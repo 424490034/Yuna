@@ -58,6 +58,12 @@ describe('parsePanelInboundFrame', () => {
     ).toEqual({ op: 'send', sessionKey: 'k', text: 'hi', tabContext: { tabId: 7, url: 'u' } });
   });
 
+  it('解析 send 的模型键', () => {
+    expect(
+      parsePanelInboundFrame({ op: 'send', sessionKey: 'k', text: 'hi', model: 'p/m' }),
+    ).toEqual({ op: 'send', sessionKey: 'k', text: 'hi', model: 'p/m' });
+  });
+
   it('拒绝空文本 send', () => {
     expect(parsePanelInboundFrame({ op: 'send', sessionKey: 'k', text: '' })).toBeNull();
   });

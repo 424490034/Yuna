@@ -15,6 +15,7 @@ interface ChatStore {
   appendAssistantDelta(text: string, kind?: string): void;
   finishAssistant(status: string): void;
   appendMessage(message: Record<string, unknown>): unknown;
+  setModels(models: unknown[], modelKey: string): void;
   getSnapshot(): { working: boolean; active: { messages: ChatMessage[] } | null };
 }
 
@@ -77,8 +78,8 @@ describe('侧栏对话：提交接线', () => {
   sandbox.run('panel/actions.js');
   const panel = panelOf(sandbox);
 
-  it('submit 先确保会话再发送，并置 working', async () => {
-    const store = (panel.session as SessionModule).createPanelStore({ now: () => 1000, seed: 1 });
+  /** 构建带记录能力的 actions */
+  function buildActions(store: ChatStore) {
     const requests: Record<string, unknown>[] = [];
     const composerEl = { value: '你好' };
     const view = {
@@ -105,10 +106,24 @@ describe('侧栏对话：提交接线', () => {
       state: { chips: [], teachSteps: [], recording: false },
       ensureSession: async () => 'k1',
     });
+    return { actions, requests, composerEl };
+  }
+
+  it('submit 先确保会话再发送，并置 working', async () => {
+    const store = (panel.session as SessionModule).createPanelStore({ now: () => 1000, seed: 1 });
+    const { actions, requests, composerEl } = buildActions(store);
     await actions.submit();
     expect(requests).toContainEqual({ op: 'send', sessionKey: 'k1', text: '你好' });
     expect(store.getSnapshot().working).toBe(true);
     expect(composerEl.value).toBe('');
+  });
+
+  it('submit 携带选中模型', async () => {
+    const store = (panel.session as SessionModule).createPanelStore({ now: () => 1000, seed: 1 });
+    store.setModels([{ id: 'm1', provider: 'p', name: 'M1', key: 'p/m1' }], 'p/m1');
+    const { actions, requests } = buildActions(store);
+    await actions.submit();
+    expect(requests).toContainEqual({ op: 'send', sessionKey: 'k1', text: '你好', model: 'p/m1' });
   });
 });
 

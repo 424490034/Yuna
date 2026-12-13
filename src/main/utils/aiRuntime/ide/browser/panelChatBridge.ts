@@ -89,7 +89,11 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
       });
     },
     async send(input: PanelSendInput): Promise<void> {
-      startChatSend(yunaWinId, { threadId: input.sessionKey, text: input.text });
+      startChatSend(yunaWinId, {
+        threadId: input.sessionKey,
+        text: input.text,
+        ...(input.model ? { modelId: input.model } : {}),
+      });
     },
     async abort(sessionKey: string): Promise<void> {
       abortIdeChat(sessionKey);

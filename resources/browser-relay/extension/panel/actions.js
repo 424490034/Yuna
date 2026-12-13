@@ -45,8 +45,13 @@
           store.appendMessage({ role: 'user', text: text });
           setInput('');
           store.setWorking(true);
+          var sendBody = { op: 'send', sessionKey: sessionKey, text: text };
+          var modelKey = store.getSnapshot().modelKey;
+          if (modelKey) {
+            sendBody.model = modelKey;
+          }
           try {
-            await ctx.request({ op: 'send', sessionKey: sessionKey, text: text });
+            await ctx.request(sendBody);
           } catch (error) {
             store.setWorking(false);
             throw error;

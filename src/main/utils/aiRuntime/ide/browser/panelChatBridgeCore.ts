@@ -41,6 +41,8 @@ export interface PanelSendInput {
   sessionKey: string;
   /** 文本内容 */
   text: string;
+  /** 指定模型键（provider/id），缺省沿用会话默认 */
+  model?: string;
   /** 图片附件 */
   images?: unknown[];
   /** 标签上下文 */
@@ -183,6 +185,10 @@ export function parsePanelInboundFrame(raw: unknown): PanelInboundFrame | null {
         return null;
       }
       const frame: PanelInboundFrame = { op: 'send', sessionKey, text };
+      const model = readNonEmptyString(record.model);
+      if (model) {
+        frame.model = model;
+      }
       if (Array.isArray(record.images)) {
         frame.images = record.images;
       }
