@@ -331,8 +331,9 @@ export function createLanguageModel(
         headers: {
           ...headers,
           ...(betaFlags.length > 0 ? { 'anthropic-beta': betaFlags.join(',') } : {}),
-          // info 版本覆盖（opt-in）：摊开序在 SDK 内置 anthropic-version 之后，配置时覆盖、未配置零注入
-          ...buildAnthropicApiVersionHeaders(config.anthropicApiVersion),
+          // info 版本覆盖（opt-in）：摊开序在 SDK 内置 anthropic-version 之后，配置时覆盖、未配置零注入；
+          // info 非官方兼容端点恒回退缺省（避免新版本被各部署放行节奏拒绝）
+          ...buildAnthropicApiVersionHeaders(config.anthropicApiVersion, resolvedBaseUrl),
         },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
         // info 调试 dump 内层复用同款重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）

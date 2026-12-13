@@ -1142,6 +1142,8 @@ import {
   renderCacheSystemText,
   type PromptCacheTtlMode,
 } from './anthropicCacheCore';
+// info prompt-cache 保留策略配置面（providers.cacheRetention + per-agent 覆盖）运行时读取
+import { resolveIdePromptCacheRetention } from './cacheRetentionRuntimeSettings';
 import { PromptCacheWarmer } from './promptCacheWarmer';
 // info 缓存预热双相位模式（off/streaming/idle 三态 + 相位决策）与短档 TTL 常量
 import {
@@ -15379,11 +15381,14 @@ export async function buildIdeToolSet(
                 resolution.config,
               );
               // 子代理与主对话共用 Anthropic 缓存口径：system/tools/历史分别挂断点
+              // info 生效缓存保留策略：agent 精确名覆盖优先，否则 provider 级设置；
+              // info auto/未配置回退既有 promptCacheTtl 设置，保持历史行为
+              const subCacheRetention = resolveIdePromptCacheRetention(matchedDef?.name);
               const subPromptCacheTtl: PromptCacheTtlMode =
-                readAgentSettingsSnapshot().promptCacheTtl === 'long'
-                  ? 'long'
-                  : 'short';
+                subCacheRetention.ttlMode ??
+                (readAgentSettingsSnapshot().promptCacheTtl === 'long' ? 'long' : 'short');
               const subAnthropicCacheEnabled =
+                subCacheRetention.enabled &&
                 resolution.config.apiProtocol === 'anthropic-messages' &&
                 isAnthropicPromptCachingEnabled() &&
                 !isCacheControlRejected(resolution.config.modelId);
@@ -23948,12 +23953,17 @@ export async function runIdeChatTurn(
     }
     // DISABLE_PROMPT_CACHING 真值时 system 与消息断点全部关闭（第三方网关不支持 cache_control 的降级通道）
     // info prompt cache TTL 档位（short=5m 默认；long=1h 需端点支持 extended-cache-ttl）
+    // info prompt cache 保留策略：provider 级 cacheRetention 优先；auto/未配置回退既有 TTL 设置
+    const mainCacheRetention = resolveIdePromptCacheRetention();
     const promptCacheTtl: PromptCacheTtlMode =
-      readAgentSettingsSnapshot().promptCacheTtl === 'long' ? 'long' : 'short';
-    // info 端点键（cache_control 拒绝闩锁按模型：学习到不支持后退化为无断点普通请求）
+      mainCacheRetention.ttlMode ??
+      (readAgentSettingsSnapshot().promptCacheTtl === 'long' ? 'long' : 'short');
     const anthropicEndpointKey = resolution.config.modelId;
     const anthropicCacheEnabled =
-      isAnthropicProtocol && isAnthropicPromptCachingEnabled() && !isCacheControlRejected(anthropicEndpointKey);
+      mainCacheRetention.enabled &&
+      isAnthropicProtocol &&
+      isAnthropicPromptCachingEnabled() &&
+      !isCacheControlRejected(anthropicEndpointKey);
     // info 统一分块装配：base 静态段 + 规则/技能/xd 稳定段 + 工作区项目段一次预算裁剪，
     // info 规则/技能优先于工作区树/记忆保留；再按 static/project 各自挂缓存断点
     // info 同轮重入按冻结局算输入裁剪：换模型窗口变化不改写已冻结的静态前缀

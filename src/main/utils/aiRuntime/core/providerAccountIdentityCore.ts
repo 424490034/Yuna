@@ -100,10 +100,11 @@ export function buildClaudeAccountMetadataUserId(input: {
     sessionId: input.sessionId,
     accountUuid,
   };
+  // info 键序与 Claude Code 一致：device_id → account_uuid → session_id
   return JSON.stringify({
     device_id: identity.deviceId,
+    ...(identity.accountUuid ? { account_uuid: identity.accountUuid } : {}),
     session_id: identity.sessionId,
-    account_uuid: identity.accountUuid,
   });
 }
 
