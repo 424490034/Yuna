@@ -812,6 +812,12 @@ import {
   STEP_SUMMARY_MAX_OUTPUT_TOKENS,
   STEP_SUMMARY_TIMEOUT_MS,
 } from '../tiny/stepSummaryCore';
+// info 角色链：廉价模型调用按候选逐个尝试
+import {
+  DEFAULT_ROLE_CANDIDATE,
+  buildRoleChainCandidates,
+  runSideRequestRoleChain,
+} from './sideRequestRoleChainCore';
 // info 压缩前缀装配：system/tools 与常规轮线上形状同源（压缩请求不自行补字段或重排）
 import {
   buildCompactionPrefixContext,
@@ -5948,22 +5954,39 @@ export async function generateIdeSideSummaryText(input: IdeSideSummaryInput): Pr
 export async function generateStepSummaryCaption(digest: string): Promise<string> {
   // info 暂停期间不发起摘要调用
   await waitBeforeModelCall({});
-  // info 辅助摘要角色优先（复用设置页 roleModels.summary/title 链）
-  const resolution = resolveIdeModelRuntimeConfig(
-    resolveIdeAuxiliaryModelId('summary') ?? resolveIdeAuxiliaryModelId('title'),
-  );
-  if (!resolution.ok) {
+  // info 角色链：摘要角色 → 标题角色 → 主对话默认模型，逐个尝试
+  const candidates = buildRoleChainCandidates([
+    resolveIdeAuxiliaryModelId('summary'),
+    resolveIdeAuxiliaryModelId('title'),
+  ]);
+  const text = await runSideRequestRoleChain({
+    candidates,
+    attempt: async (candidateId) => {
+      const resolution = resolveIdeModelRuntimeConfig(
+        candidateId === DEFAULT_ROLE_CANDIDATE ? undefined : candidateId,
+      );
+      if (!resolution.ok) {
+        return { ok: false, error: new Error('aux-model-unavailable') };
+      }
+      try {
+        const res = await generateText({
+          model: createLanguageModel(resolution.config),
+          prompt: `${STEP_SUMMARY_SYSTEM_PROMPT}\n\n${digest}`,
+          maxOutputTokens: STEP_SUMMARY_MAX_OUTPUT_TOKENS,
+          // info 摘要确定性输出（temp 0，与其它摘要同口径）
+          temperature: 0,
+          abortSignal: AbortSignal.timeout(STEP_SUMMARY_TIMEOUT_MS),
+        });
+        return { ok: true as const, value: res.text };
+      } catch (error) {
+        return { ok: false as const, error };
+      }
+    },
+  });
+  if (text === undefined) {
     throw new Error('aux-model-unavailable');
   }
-  const res = await generateText({
-    model: createLanguageModel(resolution.config),
-    prompt: `${STEP_SUMMARY_SYSTEM_PROMPT}\n\n${digest}`,
-    maxOutputTokens: STEP_SUMMARY_MAX_OUTPUT_TOKENS,
-    // info 摘要确定性输出（temp 0，与其它摘要同口径）
-    temperature: 0,
-    abortSignal: AbortSignal.timeout(STEP_SUMMARY_TIMEOUT_MS),
-  });
-  return res.text;
+  return text;
 }
 
 /** 轮次上下文块总大小上限（技能正文 80k；单条规则文件 120k） */

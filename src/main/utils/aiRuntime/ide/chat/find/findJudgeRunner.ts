@@ -13,17 +13,11 @@ import { z } from 'zod';
 import type { AIAssistantRuntimeConfig } from '../../../core/types';
 import { createLanguageModel } from '../../../core/modelFactory';
 import { aiLogger } from '../../../../logger';
-import {
-	JUDGMENT_CACHE_MAX_ENTRIES,
-	JUDGMENT_CACHE_TTL_MS,
-	JudgmentCache,
-	judgmentFingerprint,
-} from '../../../core/judgment/judgmentCache';
 import { JudgmentCooldown, isJudgmentRejectionStatus } from '../../../core/judgment/judgmentRunner';
-// info 网关耗尽上游凭证判定：跳过重试并进入候选冷却
+// info 网关耗尽凭据判定（供本层判断是否进入候选冷却）
 import { isGatewayCredentialsExhaustedError } from '../../../core/gatewayExhaustionCore';
 import { isRetryableOneshotError, runOneshotRetry } from '../../../core/oneshotRetryCore';
-import { stableStringifyJson } from '../../../inference/judgmentAnswerCache';
+import { getCachedFindJudgeReply, setCachedFindJudgeReply } from './judgeCacheWorker';
 import type { FindJudgeRequest } from './findQuestionCore';
 
 /** 判官输出上限（每问一行；推理模型可能先消耗思考预算，留足余量） */
@@ -44,12 +38,6 @@ export interface FindJudge {
 	/** 判定一个请求：id → 0/1 或概率；失败抛错由级联记入 coverage */
 	judge(request: FindJudgeRequest, signal?: AbortSignal): Promise<Record<string, number>>;
 }
-
-/** 原始回答缓存（请求指纹 → 模型原文；命中后重新解析，避免缓存结构漂移） */
-const findJudgeCache = new JudgmentCache<string>({
-	ttlMs: JUDGMENT_CACHE_TTL_MS,
-	maxEntries: JUDGMENT_CACHE_MAX_ENTRIES,
-});
 
 /** 判官候选冷却（401/402/403/404 后 5min 跳过） */
 const findJudgeCooldown = new JudgmentCooldown();
@@ -301,10 +289,7 @@ export function createTextFindJudge(modelConfig: AIAssistantRuntimeConfig): Find
 		kind: 'text',
 		label: `${modelConfig.vendorId}/${modelConfig.modelId}`,
 		async judge(request, signal) {
-			const cacheKey = judgmentFingerprint(
-				`find\u0000${modelId}\u0000${stableStringifyJson(request)}`,
-			);
-			const cached = findJudgeCache.get(cacheKey);
+			const cached = await getCachedFindJudgeReply(modelId, request);
 			if (cached !== undefined) {
 				return parseFindJudgeAnswers(request, cached);
 			}
@@ -318,7 +303,7 @@ export function createTextFindJudge(modelConfig: AIAssistantRuntimeConfig): Find
 					run: async () => await callJudgeModel(request, modelConfig, abortSignal),
 					isRetryable: isRetryableOneshotError,
 				});
-				findJudgeCache.set(cacheKey, retried.value);
+				await setCachedFindJudgeReply(modelId, request, retried.value);
 				const parsed = parseFindJudgeAnswers(request, retried.value);
 				// info 解析失败留原文尾部，便于定位弱模型的格式漂移
 				if (Object.keys(parsed).length === 0) {
