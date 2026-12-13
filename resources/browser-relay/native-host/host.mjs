@@ -44,6 +44,27 @@ let panelSocket = null;
 
 /** 侧栏对话链路是否已启动 */
 let panelStarted = false;
+/** 面板套接字是否已完成 hello 鉴权 */
+let panelAuthed = false;
+/** 面板套接字就绪前的对话帧缓冲（鉴权后补发，避免首条消息丢失） */
+const panelOutbox = [];
+/** 面板帧缓冲上限 */
+const PANEL_OUTBOX_LIMIT = 64;
+
+/** 补发缓冲的面板帧（仅在已鉴权且套接字打开时） */
+function flushPanelOutbox() {
+  if (!isOpen(panelSocket) || !panelAuthed) {
+    return;
+  }
+  while (panelOutbox.length > 0) {
+    const frame = panelOutbox.shift();
+    try {
+      panelSocket.send(JSON.stringify({ t: 'frame', frame: frame }));
+    } catch (error) {
+      break;
+    }
+  }
+}
 
 /** 启动时由命令行提供的恢复会话路径 */
 let startupResume = null;
@@ -238,6 +259,11 @@ function pumpPanel(candidate) {
       } catch (error) {
         return;
       }
+      if (parsed && parsed.t === 'helloOk') {
+        panelAuthed = true;
+        flushPanelOutbox();
+        return;
+      }
       if (parsed && parsed.t === 'frame') {
         send({ t: 'panel', frame: parsed.frame });
       }
@@ -267,6 +293,7 @@ async function panelLinkLoop() {
       continue;
     }
     panelSocket = candidate;
+    panelAuthed = false;
     try {
       candidate.send(JSON.stringify({ t: 'hello', token: discovery.info.token }));
     } catch (error) {
@@ -276,6 +303,7 @@ async function panelLinkLoop() {
     if (panelSocket === candidate) {
       panelSocket = null;
     }
+    panelAuthed = false;
     if (!closed) {
       await sleep(RECONNECT_MS);
     }
@@ -460,11 +488,20 @@ function handleMessage(message) {
     startPanelLink();
     return;
   }
-  if (message.t === 'panel' && isOpen(panelSocket)) {
-    try {
-      panelSocket.send(JSON.stringify({ t: 'frame', frame: message.frame }));
-    } catch (error) {
-      // 忽略 panel 帧转发异常
+  if (message.t === 'panel') {
+    // info 面板桥尚未鉴权/未就绪时先入队，鉴权完成后再补发
+    if (isOpen(panelSocket) && panelAuthed) {
+      try {
+        panelSocket.send(JSON.stringify({ t: 'frame', frame: message.frame }));
+      } catch (error) {
+        // 忽略 panel 帧转发异常
+      }
+    } else {
+      panelOutbox.push(message.frame);
+      if (panelOutbox.length > PANEL_OUTBOX_LIMIT) {
+        panelOutbox.shift();
+      }
+      startPanelLink();
     }
     return;
   }
