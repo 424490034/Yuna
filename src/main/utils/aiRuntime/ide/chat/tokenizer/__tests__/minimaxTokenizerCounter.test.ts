@@ -65,6 +65,8 @@ describe('计量门面 · MiniMax 路由', () => {
   });
 
   it('原生编码缺失时降级到近似层并标注原因', () => {
+    // info 显式注入不含 MiniMax 编码的原生桩，强制后端不可用，避免依赖宿主 addon 状态
+    setNativeAddonForTests(makeLoadedNative(makeNativeApi({ Encoding: { O200kBase: 'O200kBase' } })));
     const outcome = countTokensSync({ modelId: 'minimax-m2.7', texts: ['delta probe text'] });
     expect(outcome.level).toBe('local-approx');
     expect(outcome.exact).toBe(false);
