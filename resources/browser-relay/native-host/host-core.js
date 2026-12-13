@@ -40,6 +40,9 @@ const SHARED_DIR_NAME = 'Yuna';
 /** 发现文件相对路径 */
 const DISCOVERY_RELATIVE = path.join('browser-relay', 'relay-endpoint.json');
 
+/** 侧栏对话端点发现相对路径（与 relay 同目录） */
+const PANEL_CHAT_DISCOVERY_RELATIVE = path.join('browser-relay', 'panel-chat-endpoint.json');
+
 /** 业务错误 */
 class HostError extends Error {
   /**
@@ -176,6 +179,10 @@ function isToHostMessage(value) {
   }
   if (value.t === 'relay') {
     return typeof value.line === 'string';
+  }
+  if (value.t === 'panel') {
+    // info 侧栏对话帧：经 relay 以外的 panel-chat 通道转发
+    return value.frame !== null && typeof value.frame === 'object';
   }
   return false;
 }
@@ -624,6 +631,53 @@ function relayWebSocketUrl(info) {
   return 'ws://127.0.0.1:' + String(info.port) + '/ext?token=' + encodeURIComponent(info.token);
 }
 
+/**
+ * 读取侧栏对话端点发现
+ * @param {{env?: NodeJS.ProcessEnv, platform?: string, home?: string}} options 选项
+ * @returns {{ok: boolean, info?: {port: number, token: string}, reason?: string, path?: string}} 结果
+ */
+function readPanelChatDiscovery(options) {
+  const env = (options && options.env) || process.env;
+  const platform = (options && options.platform) || process.platform;
+  const home = (options && options.home) || os.homedir();
+  const dirs = sharedDirCandidates(env, platform, home);
+  for (const dir of dirs) {
+    const file = path.join(dir, PANEL_CHAT_DISCOVERY_RELATIVE);
+    let payload;
+    try {
+      payload = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+      continue;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(payload);
+    } catch (error) {
+      return { ok: false, reason: 'panel-chat-discovery-invalid-json' };
+    }
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.port !== 'number' ||
+      typeof parsed.token !== 'string' ||
+      parsed.token.length === 0
+    ) {
+      return { ok: false, reason: 'panel-chat-discovery-invalid-shape' };
+    }
+    return { ok: true, info: { port: parsed.port, token: parsed.token }, path: file };
+  }
+  return { ok: false, reason: 'panel-chat-discovery-missing' };
+}
+
+/**
+ * 构造侧栏对话 WebSocket 地址（token 由首帧 hello 携带）
+ * @param {{port: number, token: string}} info 发现信息
+ * @returns {string} WebSocket 地址
+ */
+function panelChatWebSocketUrl(info) {
+  return 'ws://127.0.0.1:' + String(info.port);
+}
+
 module.exports = {
   MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
@@ -652,4 +706,6 @@ module.exports = {
   validateDiscovery,
   readDiscovery,
   relayWebSocketUrl,
+  readPanelChatDiscovery,
+  panelChatWebSocketUrl,
 };

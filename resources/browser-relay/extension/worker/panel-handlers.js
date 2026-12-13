@@ -74,6 +74,11 @@
           return Array.isArray(models) ? models : [];
         }
         case 'pastSessions': {
+          // info Yuna 面板通道：经 postPanel 转发到主进程，结果以 panel 事件流回
+          if (typeof context.postPanel === 'function') {
+            context.postPanel(request);
+            return null;
+          }
           var cwds = request.cwds;
           if (
             !Array.isArray(cwds) ||
@@ -98,6 +103,14 @@
             throw error;
           }
         }
+        case 'open':
+        case 'send':
+        case 'cancel':
+          // info 对话 op 经 panel-chat 通道发往主进程，结果以 panel 事件流回
+          if (typeof context.postPanel === 'function') {
+            context.postPanel(request);
+          }
+          return null;
         case 'reload':
           chrome.runtime.reload();
           return null;

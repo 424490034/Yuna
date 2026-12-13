@@ -39,6 +39,33 @@ let linked = false;
 /** 分片编号 */
 let chunkSeq = 0;
 
+/** 当前侧栏对话 WebSocket */
+let panelSocket = null;
+
+/** 侧栏对话链路是否已启动 */
+let panelStarted = false;
+/** 面板套接字是否已完成 hello 鉴权 */
+let panelAuthed = false;
+/** 面板套接字就绪前的对话帧缓冲（鉴权后补发，避免首条消息丢失） */
+const panelOutbox = [];
+/** 面板帧缓冲上限 */
+const PANEL_OUTBOX_LIMIT = 64;
+
+/** 补发缓冲的面板帧（仅在已鉴权且套接字打开时） */
+function flushPanelOutbox() {
+  if (!isOpen(panelSocket) || !panelAuthed) {
+    return;
+  }
+  while (panelOutbox.length > 0) {
+    const frame = panelOutbox.shift();
+    try {
+      panelSocket.send(JSON.stringify({ t: 'frame', frame: frame }));
+    } catch (error) {
+      break;
+    }
+  }
+}
+
 /** 启动时由命令行提供的恢复会话路径 */
 let startupResume = null;
 
@@ -208,7 +235,90 @@ function shutdown() {
     }
     socket = null;
   }
+  if (panelSocket) {
+    try {
+      panelSocket.close();
+    } catch (error) {
+      // 忽略关闭异常
+    }
+    panelSocket = null;
+  }
   process.exit(0);
+}
+
+/** 转发侧栏对话帧并等待断开 */
+function pumpPanel(candidate) {
+  return new Promise((resolve) => {
+    candidate.onmessage = (event) => {
+      if (typeof event.data !== 'string') {
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(event.data);
+      } catch (error) {
+        return;
+      }
+      if (parsed && parsed.t === 'helloOk') {
+        panelAuthed = true;
+        flushPanelOutbox();
+        return;
+      }
+      if (parsed && parsed.t === 'frame') {
+        send({ t: 'panel', frame: parsed.frame });
+      }
+    };
+    candidate.onerror = () => resolve('panel-error');
+    candidate.onclose = (event) => {
+      resolve(
+        typeof event.reason === 'string' && event.reason.length > 0
+          ? event.reason
+          : 'panel-closed',
+      );
+    };
+  });
+}
+
+/** 连接主进程侧栏对话端点并收发 */
+async function panelLinkLoop() {
+  while (!closed) {
+    const discovery = core.readPanelChatDiscovery({});
+    if (!discovery.ok || !discovery.info) {
+      await sleep(RECONNECT_MS);
+      continue;
+    }
+    const candidate = await openSocket(core.panelChatWebSocketUrl(discovery.info));
+    if (!candidate) {
+      await sleep(RECONNECT_MS);
+      continue;
+    }
+    panelSocket = candidate;
+    panelAuthed = false;
+    try {
+      candidate.send(JSON.stringify({ t: 'hello', token: discovery.info.token }));
+    } catch (error) {
+      // 忽略 hello 发送异常
+    }
+    await pumpPanel(candidate);
+    if (panelSocket === candidate) {
+      panelSocket = null;
+    }
+    panelAuthed = false;
+    if (!closed) {
+      await sleep(RECONNECT_MS);
+    }
+  }
+}
+
+/** 启动侧栏对话链路（幂等） */
+function startPanelLink() {
+  if (panelStarted) {
+    return;
+  }
+  panelStarted = true;
+  panelLinkLoop().catch(() => {
+    // 忽略链路异常，等待下次触发
+  });
 }
 
 /** 读取启动器配置；缺失或损坏时返回 null */
@@ -375,6 +485,24 @@ function handleMessage(message) {
   }
   if (message.t === 'link') {
     startLink();
+    startPanelLink();
+    return;
+  }
+  if (message.t === 'panel') {
+    // info 面板桥尚未鉴权/未就绪时先入队，鉴权完成后再补发
+    if (isOpen(panelSocket) && panelAuthed) {
+      try {
+        panelSocket.send(JSON.stringify({ t: 'frame', frame: message.frame }));
+      } catch (error) {
+        // 忽略 panel 帧转发异常
+      }
+    } else {
+      panelOutbox.push(message.frame);
+      if (panelOutbox.length > PANEL_OUTBOX_LIMIT) {
+        panelOutbox.shift();
+      }
+      startPanelLink();
+    }
     return;
   }
   if (message.t === 'relay' && isOpen(socket)) {

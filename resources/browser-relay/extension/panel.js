@@ -10,6 +10,9 @@
   var modelPicker = api.panel.modelPicker;
   var state = { chips: [], teachSteps: [], recording: false };
 
+  /** 侧栏对话会话状态 */
+  var panelChat = { sessionKey: '', workspaceRoot: '', waiters: [], opening: false };
+
   /** 请求超时（毫秒） */
   var REQUEST_TIMEOUT_MS = 15000;
   var port = null;
@@ -121,6 +124,10 @@
       view.renderTeachSteps(state.teachSteps, actions.removeStep);
       return;
     }
+    if (event.event === 'panel' && event.frame) {
+      applyPanelFrame(event.frame);
+      return;
+    }
     store.ingestEvent(event);
   }
 
@@ -190,6 +197,75 @@
     }
   }
 
+  /** 应用一条主进程对话帧 */
+  function applyPanelFrame(frame) {
+    var op = frame && typeof frame.op === 'string' ? frame.op : '';
+    if (op === 'ready') {
+      panelChat.sessionKey = typeof frame.sessionKey === 'string' ? frame.sessionKey : '';
+      panelChat.opening = false;
+      if (typeof frame.workspaceRoot === 'string' && frame.workspaceRoot) {
+        panelChat.workspaceRoot = frame.workspaceRoot;
+        var workspaceEl = view.byId('relay-workspace');
+        if (workspaceEl) {
+          workspaceEl.textContent = '工作区：' + frame.workspaceRoot;
+        }
+      }
+      if (Array.isArray(frame.models)) {
+        store.setModels(modelPicker.normalizeModels(frame.models), store.getSnapshot().modelKey);
+      }
+      var waiters = panelChat.waiters;
+      panelChat.waiters = [];
+      waiters.forEach(function (resolve) {
+        resolve(panelChat.sessionKey);
+      });
+      return;
+    }
+    if (op === 'models' && Array.isArray(frame.models)) {
+      store.setModels(modelPicker.normalizeModels(frame.models), store.getSnapshot().modelKey);
+      return;
+    }
+    if (op === 'delta') {
+      if (typeof frame.text === 'string') {
+        store.appendAssistantDelta(frame.text, frame.kind === 'thinking' ? 'thinking' : 'text');
+      }
+      return;
+    }
+    if (op === 'done') {
+      store.finishAssistant(frame.status);
+      store.setWorking(false);
+      return;
+    }
+    if (op === 'error') {
+      store.setWorking(false);
+      view.showError(typeof frame.message === 'string' ? frame.message : '对话失败');
+    }
+  }
+
+  /** 确保侧栏对话会话已建立，返回 sessionKey */
+  function ensureSession() {
+    if (panelChat.sessionKey) {
+      return Promise.resolve(panelChat.sessionKey);
+    }
+    var promise = new Promise(function (resolve, reject) {
+      panelChat.waiters.push(resolve);
+      setTimeout(function () {
+        var index = panelChat.waiters.indexOf(resolve);
+        if (index >= 0) {
+          panelChat.waiters.splice(index, 1);
+          reject(new Error('建立会话超时'));
+        }
+      }, 15000);
+    });
+    if (!panelChat.opening) {
+      panelChat.opening = true;
+      request({ op: 'open', title: '浏览器对话' }).catch(function (error) {
+        panelChat.opening = false;
+        view.showError(error instanceof Error ? error.message : String(error));
+      });
+    }
+    return promise;
+  }
+
   var actions = api.panel.actions.createActions({
     view: view,
     store: store,
@@ -200,6 +276,7 @@
     refreshTabs: refreshTabs,
     toggleModelMenu: toggleModelMenu,
     state: state,
+    ensureSession: ensureSession,
   });
 
   view.byId('relay-new-session').addEventListener('click', function () {

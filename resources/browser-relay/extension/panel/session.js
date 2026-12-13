@@ -218,6 +218,50 @@
       };
     }
 
+    /** 追加助手流式增量（合并到同一条 streaming 助手消息） */
+    function appendAssistantDelta(text, kind) {
+      var next = typeof text === 'string' ? text : '';
+      if (next === '') {
+        return;
+      }
+      var session = activeSession();
+      if (!session) {
+        session = newSession();
+      }
+      var last = session.messages[session.messages.length - 1];
+      if (!last || last.role !== 'assistant' || last.status !== 'streaming') {
+        seed += 1;
+        last = {
+          id: core.nextId('message', seed),
+          role: 'assistant',
+          text: '',
+          status: 'streaming',
+          at: now(),
+        };
+        if (kind === 'thinking') {
+          last.name = 'thinking';
+        }
+        session.messages.push(last);
+      }
+      last.text += next;
+      session.updatedAt = now();
+      notify();
+    }
+
+    /** 结束当前流式助手消息 */
+    function finishAssistant(status) {
+      var session = activeSession();
+      if (!session) {
+        return;
+      }
+      var last = session.messages[session.messages.length - 1];
+      if (last && last.role === 'assistant' && last.status === 'streaming') {
+        last.status = status === 'aborted' ? 'aborted' : 'done';
+        session.updatedAt = now();
+        notify();
+      }
+    }
+
     newSession();
     return {
       newSession: newSession,
@@ -234,6 +278,8 @@
       serialize: serialize,
       hydrate: hydrate,
       subscribe: subscribe,
+      appendAssistantDelta: appendAssistantDelta,
+      finishAssistant: finishAssistant,
     };
   }
 

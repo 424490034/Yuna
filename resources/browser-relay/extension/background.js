@@ -124,6 +124,13 @@ const handlePanelRequest = globalThis.YunaRelay.panelHandlers.createPanelRequest
     }
     return relayConnection.call(call);
   },
+  postPanel: function (frame) {
+    // info 对话帧经 panel-chat 通道发往主进程（原生主机），未连接时静默失败
+    if (!relayConnection) {
+      return false;
+    }
+    return relayConnection.postPanel(frame);
+  },
 });
 
 /**
@@ -222,6 +229,9 @@ function startRelay() {
         return;
       }
       broadcastPanelEvent({ event: 'relayMessage', message: message });
+    },
+    onPanelFrame: function (frame) {
+      broadcastPanelEvent({ event: 'panel', frame: frame });
     },
   });
   relayConnection.connect();

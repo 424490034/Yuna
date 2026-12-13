@@ -5,6 +5,7 @@ import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import { broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
 import { broadcastSettingsDomainsChanged } from './settingsChangeBroadcast';
+import { notifyPanelThemeChanged } from '../../../aiRuntime/ide/browser/panelThemeBus';
 import { invalidateJsonFileCache, readJsonFileWithMtimeCache } from './settingsDiskCache';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
@@ -1072,6 +1073,8 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     const ui = (globalSettingsPatch as { ui?: unknown }).ui;
     if (ui && typeof ui === 'object') {
       broadcastYunaUiSettings(ui as Record<string, unknown>);
+      // info 侧栏浏览器面板跟随用户外观主题
+      notifyPanelThemeChanged();
     }
     triggerWorkspaceMcpDiscovery(globalWinId);
     // info 返回写入后规范化生效的默认模型：泄漏剥离等写入期回退对调用方可见，避免静默回退

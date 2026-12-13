@@ -41,15 +41,37 @@
         if (text.trim().charAt(0) === '/') {
           await runCommand(text);
         } else {
+          var sessionKey = await ctx.ensureSession();
           store.appendMessage({ role: 'user', text: text });
           setInput('');
-          store.appendMessage({
-            role: 'system',
-            text:
-              mode === 'steer'
-                ? '消息已加入本地会话队列，等待会话后端接入。'
-                : '当前中继未提供会话后端，消息已保存在本地记录。',
-          });
+          store.setWorking(true);
+          var tags = [];
+          if (Array.isArray(ctx.state.chips)) {
+            for (var chipIndex = 0; chipIndex < ctx.state.chips.length; chipIndex += 1) {
+              var chipTag = composer.tabContextTag(ctx.state.chips[chipIndex]);
+              if (chipTag) {
+                tags.push(chipTag);
+              }
+            }
+          }
+          var sendText = tags.length > 0 ? composer.composePrompt(tags, text) : text;
+          var sendBody = { op: 'send', sessionKey: sessionKey, text: sendText };
+          var modelKey = store.getSnapshot().modelKey;
+          if (modelKey) {
+            sendBody.model = modelKey;
+          }
+          var pending = ctx.state.pendingImage;
+          if (pending && pending.data && pending.mimeType) {
+            sendBody.images = [pending];
+          }
+          try {
+            await ctx.request(sendBody);
+          } catch (error) {
+            store.setWorking(false);
+            throw error;
+          }
+          // info 截图随消息一次性消费：发送成功后清空，避免下一条重复附带
+          ctx.state.pendingImage = null;
         }
       } catch (error) {
         view.showError(error instanceof Error ? error.message : String(error));
@@ -130,7 +152,17 @@
         }
         var capture = await ctx.request({ op: 'capture', tabId: tab.tabId, mode: 'viewport' });
         view.renderCapture(capture);
-        store.appendMessage({ role: 'system', text: '已截取当前标签：' + (capture.url || tab.url || '') });
+        // info 暂存截图，随下一条消息发送（一次性消费）
+        ctx.state.pendingImage =
+          capture && capture.image && capture.image.data
+            ? { data: capture.image.data, mimeType: capture.image.mimeType }
+            : null;
+        store.appendMessage({
+          role: 'system',
+          text: ctx.state.pendingImage
+            ? '已截取当前标签（将随下条消息发送）：' + (capture.url || tab.url || '')
+            : '已截取当前标签：' + (capture.url || tab.url || ''),
+        });
       } catch (error) {
         view.showError(error instanceof Error ? error.message : String(error));
       } finally {
