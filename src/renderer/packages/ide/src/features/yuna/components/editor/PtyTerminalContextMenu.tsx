@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import type { TFunction } from '../../i18n';
 
 // 终端内右键菜单：纯展示，样式复用现有 ref-uterm-dropdown 系列类；
-// 菜单项分组与排序对应 VS Code TerminalInstanceContext（terminalMenus.ts）
+// 菜单项分组与排序（清屏/运行选中/重命名/终止/重启/拆分/查找）
 type PtyTerminalContextMenuProps = {
 	t: TFunction;
 	menu: { x: number; y: number };
@@ -18,19 +18,19 @@ type PtyTerminalContextMenuProps = {
 	/** 添加整条命令（最新一条已完成命令的全量输出）到对话 */
 	onAddCommandToChat(): void;
 	onClose(): void;
-	/** 清屏（VS Code: workbench.action.terminal.clear；未接线时隐藏该项） */
+	/** 清屏命令（能力未接线时隐藏该项） */
 	onClear?: () => void;
-	/** 运行选中文本（VS Code: workbench.action.terminal.runSelectedText；未接线时隐藏该项） */
+	/** 运行选中文本命令（能力未接线时隐藏该项） */
 	onRunSelectedText?: () => void;
-	/** 重命名标签（VS Code: workbench.action.terminal.rename；未接线时隐藏该项） */
+	/** 重命名标签命令（能力未接线时隐藏该项） */
 	onRename?: () => void;
-	/** 终止会话（VS Code: workbench.action.terminal.kill；未接线时隐藏该项） */
+	/** 终止会话命令（能力未接线时隐藏该项） */
 	onKill?: () => void;
-	/** 重启终端（VS Code: workbench.action.terminal.restart；未接线时隐藏该项） */
+	/** 重启终端命令（能力未接线时隐藏该项） */
 	onRestart?: () => void;
-	/** 拆分终端（VS Code: workbench.action.terminal.split；未接线时隐藏该项） */
+	/** 拆分终端命令（能力未接线时隐藏该项） */
 	onSplit?: () => void;
-	/** 查找（VS Code: workbench.action.terminal.find；未接线时隐藏该项） */
+	/** 查找命令（能力未接线时隐藏该项） */
 	onFind?: () => void;
 };
 
@@ -158,8 +158,8 @@ export function PtyTerminalContextMenu({
 			>
 				{t('app.edit.selectAll')}
 			</button>
-			{/* 运行选中文本 / 清屏组（VS Code 运行时菜单顺序：Run Selected Text In Active Terminal 在 Clear 之前，
-			    且 Run Selected Text 仅在有选区时展示） */}
+			{/* 运行选中文本 / 清屏组（运行选中文本在清屏之前，
+			    且运行选中文本仅在有选区时展示） */}
 			{onClear || onRunSelectedText ? <div className="ref-uterm-dropdown-sep" role="separator" /> : null}
 			{onRunSelectedText && hasSelection ? (
 				<button
@@ -181,7 +181,7 @@ export function PtyTerminalContextMenu({
 					{t('app.editorTerminalMenu.clear')}
 				</button>
 			) : null}
-			{/* 重命名 / 终止会话 / 重启组（VS Code: Rename… + Kill Terminal + Restart Terminal） */}
+			{/* 重命名 / 终止会话 / 重启组 */}
 			{onRename || onKill || onRestart ? <div className="ref-uterm-dropdown-sep" role="separator" /> : null}
 			{onRename ? (
 				<button
@@ -213,7 +213,7 @@ export function PtyTerminalContextMenu({
 					{t('app.editorTerminalMenu.restart')}
 				</button>
 			) : null}
-			{/* 拆分组（VS Code: Split Terminal；布局回调由视图层接线） */}
+			{/* 拆分组（布局回调由视图层接线） */}
 			{onSplit ? (
 				<>
 					<div className="ref-uterm-dropdown-sep" role="separator" />
@@ -227,7 +227,7 @@ export function PtyTerminalContextMenu({
 					</button>
 				</>
 			) : null}
-			{/* 查找组（VS Code: Find） */}
+			{/* 查找组 */}
 			{onFind ? (
 				<>
 					<div className="ref-uterm-dropdown-sep" role="separator" />

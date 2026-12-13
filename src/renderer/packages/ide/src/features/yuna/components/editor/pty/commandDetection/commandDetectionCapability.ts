@@ -29,13 +29,13 @@ export interface CommandDetectionCapability extends IDisposable {
 	getCommandByIndex(index: number): ITerminalCommand | undefined;
 	/** 当前是否处于命令行输入态 */
 	isInputState(): boolean;
-	/** 提示符输入模型状态（上游 promptInputModel.state） */
+	/** 提示符输入模型状态 */
 	getPromptInputState(): PromptInputState;
-	/** 提示符输入模型当前输入文本（上游 promptInputModel.value） */
+	/** 提示符输入模型当前输入文本 */
 	getPromptInputValue(): string;
-	/** 提示符输入模型变化事件（上游 promptInputModel.onDidChangePromptInput） */
+	/** 提示符输入模型变化事件 */
 	onDidChangePromptInput: Event<PromptInputModelState>;
-	/** 进行中命令文本（上游 cmdDetection.executingCommand 等价；无进行中命令返回 undefined） */
+	/** 进行中命令文本（无进行中命令返回 undefined） */
 	currentCommandText(): string | undefined;
 	/** 当前光标绝对行 */
 	absCursorLine(): number;
@@ -75,7 +75,7 @@ export interface CommandDetectionCapability extends IDisposable {
 	setHasRichCommandDetection(value: boolean): void;
 	/** 序列驱动：是否 Windows pty（OSC 633;P;IsWindows=；驱动启发式热切换） */
 	setIsWindowsPty(value: boolean): void;
-	/** 富命令检测是否已置位（门控读取；上游 hasRichCommandDetection） */
+	/** 富命令检测是否已置位（门控读取） */
 	isRichCommandDetection(): boolean;
 	/** 续行起始（OSC 633;F） */
 	continuationStart(): void;
@@ -122,7 +122,7 @@ export function createCommandDetectionCapability(
 	let commandMarkers: IMarker[] = [];
 	/** 提示符终结符（动态提示符识别用；缺省不影响常规提示符） */
 	let promptTerminator: string | undefined;
-	/** 能力内 cwd 状态（上游 _cwd；OSC Cwd 上报写入，finish 时随命令入库） */
+	/** 能力内 cwd 状态（OSC Cwd 上报写入，finish 时随命令入库） */
 	let cwd: string | undefined;
 	/** 当前终端尺寸 */
 	let dimensions: TerminalDimensions = { cols: terminal.cols, rows: terminal.rows };
@@ -168,14 +168,14 @@ export function createCommandDetectionCapability(
 
 	/** 命令开始：能力内 cwd 同步到当前命令；标记已落光标行时仅更新列，否则交平台启发式 */
 	const handleCommandStart = (opts?: { marker?: IMarker; ignoreCommandLine?: boolean }): void => {
-		// info 上游语义：currentCommand.cwd = this._cwd（能力状态，OSC Cwd 已写入）
+		// info 语义：currentCommand.cwd = 能力状态 cwd（OSC Cwd 已写入）
 		current.cwd = cwd ?? options.getCwd();
 		handleCommandStartOptions = opts;
-		// info 上游语义：传入 marker 优先复用（ OSC A 序列已登记提示符标记时避免漂移）
+		// info 语义：传入 marker 优先复用（OSC A 序列已登记提示符标记时避免漂移）
 		if (opts?.marker) {
 			current.commandStartMarker = opts.marker;
 		}
-		// info 仅更新列：标记行等于光标行（上游 early-return 分支）
+		// info 仅更新列：标记行等于光标行（early-return 分支）
 		if (current.commandStartMarker?.line === terminal.buffer.active.cursorY) {
 			current.commandStartX = terminal.buffer.active.cursorX;
 			onStartChanged.fire();
@@ -190,9 +190,9 @@ export function createCommandDetectionCapability(
 		current.markExecutedTime();
 	};
 
-	/** 命令完结：补执行、校正标记、入库并触发结束事件（上游 handleCommandFinished 1:1） */
+	/** 命令完结：补执行、校正标记、入库并触发结束事件 */
 	const handleCommandFinished = (exitCode?: number): void => {
-		// info 执行未发生时先补执行，保证事件链完整（上游同款兜底）
+		// info 执行未发生时先补执行，保证事件链完整
 		if (!current.commandExecutedMarker) {
 			handleCommandExecuted();
 		}
@@ -219,7 +219,7 @@ export function createCommandDetectionCapability(
 			commands.push(newCommand);
 			onFinished.fire({ marker: current.commandFinishedMarker });
 		}
-		// info 新建进行中命令 + 清理起始选项（上游 _handleCommandStartOptions = undefined）
+		// info 新建进行中命令 + 清理起始选项
 		current = new PartialTerminalCommand(terminal);
 		handleCommandStartOptions = undefined;
 	};
@@ -277,7 +277,7 @@ export function createCommandDetectionCapability(
 		},
 		onDidChangePromptInput: model.onDidChangePromptInput,
 		currentCommandText(): string | undefined {
-			// info 进行中命令文本可能为空串（尚未识别到命令行）：按上游 executingCommand 语义回退 undefined
+			// info 进行中命令文本可能为空串（尚未识别到命令行）：回退 undefined
 			return current.command || undefined;
 		},
 		absCursorLine,
@@ -321,7 +321,7 @@ export function createCommandDetectionCapability(
 		},
 		setPromptTerminator(value: string | undefined, lastLine?: string): void {
 			promptTerminator = value;
-			// info 上游约定：提示符原文同步提示符输入模型用于起始列校正
+			// info 约定：提示符原文同步提示符输入模型用于起始列校正
 			if (lastLine !== undefined) {
 				model.setLastPromptLine(lastLine);
 			}
@@ -339,7 +339,7 @@ export function createCommandDetectionCapability(
 			}
 			current.promptStartMarker = (
 				opts?.marker ||
-				// info 清屏后用真实标记位置（conpty 规避，上游通用处理）
+				// info 清屏后用真实标记位置（conpty 规避）
 				(!current.wasCleared && lastCommand?.endMarker
 					? cloneMarker(terminal, lastCommand.endMarker)
 					: terminal.registerMarker(0))
@@ -356,7 +356,7 @@ export function createCommandDetectionCapability(
 			handleCommandFinished(exitCode);
 		},
 		setCommandLine(commandLine, isTrusted): void {
-			// info 上游语义：命令行置为高可信；isTrusted 时同步提示符输入模型
+			// info 语义：命令行置为高可信；isTrusted 时同步提示符输入模型
 			current.command = commandLine;
 			current.commandLineConfidence = 'high';
 			current.isTrusted = isTrusted;
@@ -365,14 +365,14 @@ export function createCommandDetectionCapability(
 			}
 		},
 		setCwd(value: string): void {
-			// info 上游语义：仅写能力内 cwd 状态，不直接改进行中命令
+			// info 语义：仅写能力内 cwd 状态，不直接改进行中命令
 			cwd = value;
 		},
 		setHasRichCommandDetection(value: boolean): void {
 			richCommandDetection = value;
 		},
 		setIsWindowsPty(value: boolean): void {
-			// info 上游语义：按上报热切换启发式（Windows ↔ Unix），只在类型变化时替换
+			// info 语义：按上报热切换启发式（Windows ↔ Unix），只在类型变化时替换
 			const isCurrentWindows = isWindowsPlatform();
 			if (value && !isCurrentWindows) {
 				heuristics = new WindowsPtyHeuristics(terminal, host);
@@ -387,7 +387,7 @@ export function createCommandDetectionCapability(
 			current.currentContinuationMarker = terminal.registerMarker(0) ?? undefined;
 		},
 		continuationEnd(): void {
-			// info 无起始标记时静默忽略（上游 warn 分支的静默等价）
+			// info 无起始标记时静默忽略
 			if (!current.currentContinuationMarker) {
 				return;
 			}

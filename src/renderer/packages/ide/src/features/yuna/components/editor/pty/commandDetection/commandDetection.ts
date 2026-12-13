@@ -27,13 +27,13 @@ export interface TerminalCommandDetection extends IDisposable {
 	getCommandByIndex(index: number): ITerminalCommand | undefined;
 	/** 当前是否处于命令行输入态 */
 	isInputState(): boolean;
-	/** 提示符输入模型状态（上游 promptInputModel.state；运行最近命令的等待逻辑消费） */
+	/** 提示符输入模型状态（运行最近命令的等待逻辑消费） */
 	getPromptInputState(): PromptInputState;
-	/** 提示符输入模型当前输入文本（上游 promptInputModel.value） */
+	/** 提示符输入模型当前输入文本 */
 	getPromptInputValue(): string;
-	/** 提示符输入模型变化事件（上游 promptInputModel.onDidChangePromptInput） */
+	/** 提示符输入模型变化事件 */
 	onDidChangePromptInput: Event<PromptInputModelState>;
-	/** 进行中命令文本（上游 cmdDetection.executingCommand 等价；无进行中命令返回 undefined） */
+	/** 进行中命令文本（无进行中命令返回 undefined） */
 	currentCommandText(): string | undefined;
 	/** 设置续行提示符（多行命令拼接用） */
 	setContinuationPrompt(value: string): void;

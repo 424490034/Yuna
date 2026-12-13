@@ -1,7 +1,6 @@
 /**
- * ptyTerminalSessionRestart — 终端会话重启（VS Code reattachProcess 语义的会话层等价）。
+ * ptyTerminalSessionRestart — 终端会话重启。
  *
- * 上游参考：browser/terminalInstance.ts `restartPtyProcess` / `reattachProcess`：
  * 复用既有 xterm 实例（保留 scrollback），结束旧进程并以原 cwd/尺寸重建新进程后重新附着。
  *
  * 本项目会话由主进程持有、无 in-place 重启 RPC，故实现为：

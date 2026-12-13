@@ -551,7 +551,7 @@ function useTerminalSessionData(opts: {
       return;
     }
     // 输出合批：回放与实时数据统一入队，同一帧合并一次 write，顺序保持不变；
-    // 启用 VS Code 同款流控（高/低水位 + xterm 解析完成回调 ack，1:1 FlowControlConstants）
+    // 启用流控（高/低水位 + xterm 解析完成回调 ack）
     const writeBatcher = createTerminalWriteBatcher({
       write: (data, callback) => {
         // 终端销毁后不再写出，避免访问已释放实例；数据丢弃时立即回调 ack，避免流控永久暂停
@@ -959,7 +959,7 @@ function useTerminalHotkeys(opts: {
             controls?.pasteFromClipboard() ?? Promise.resolve(false),
           selectAll: () => term.selectAll(),
           clear: () => term.clear(),
-          // 运行选中文本（VS Code runSelectedText）：有选区逐行发送执行；无选区提交当前输入行
+          // 运行选中文本：有选区逐行发送执行；无选区提交当前输入行
           runSelectedText: async () => {
             const selection = term.getSelection();
             if (!selection) {

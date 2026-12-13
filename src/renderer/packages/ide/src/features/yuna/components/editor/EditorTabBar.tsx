@@ -112,7 +112,7 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 									onSelect(tab.id);
 								}
 							}}
-							// info 中键直接关闭标签（VS Code 惯例）
+							// info 中键直接关闭标签（编辑器惯例）
 							onAuxClick={(e) => {
 								if (e.button !== 1) return;
 								e.preventDefault();

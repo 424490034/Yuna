@@ -1,13 +1,12 @@
 /**
  * terminalSplitLayout — 终端拆分布局共享纯逻辑模块（无 React 依赖）。
  *
- * 对应 VS Code 行为规格（src/vs/workbench/contrib/terminal/browser/terminalTabbedView.ts、
- * terminalGroupService.ts、terminalTabsList.ts）：
- * - 扁平两栏模型：TerminalWindowSurface 现有「主面板 + 副面板」split 的 1:1 抽取，
+ * 行为规格：
+ * - 扁平两栏模型：TerminalWindowSurface 现有「主面板 + 副面板」split 的抽取，
  *   sash 拖拽按指针位置定位比例、方向键 2% 步进、比例钳制 [0.2, 0.8]；
  * - n-pane 树模型：底栏终端面板的可拆分布局（方向节点 + 叶子，叶子 = 会话组），
  *   sash 拖拽改相邻两侧比例、双击等分相邻两块、任意子树序列化/反序列化；
- * - 会话生命周期：剪枝已死会话并折叠空 pane（等价 VS Code pane 关闭后的组回收）。
+ * - 会话生命周期：剪枝已死会话并折叠空 pane（pane 关闭后的组回收）。
  */
 
 export type TerminalSplitOrientation = 'horizontal' | 'vertical';
@@ -61,7 +60,7 @@ export function computeSplitRatioFromPointer(
 }
 
 /**
- * 分隔条键盘调节（VS Code sash 键盘行为）：横分左右方向键、纵分上下方向键，
+ * 分隔条键盘调节：横分左右方向键、纵分上下方向键，
  * 2% 步进并钳制；非方向键返回 changed=false。
  */
 export function stepSplitRatio(
@@ -151,7 +150,7 @@ export interface TerminalPaneBranch {
 export type TerminalPaneNode = TerminalPaneLeaf | TerminalPaneBranch;
 export type TerminalPaneTree = TerminalPaneNode | null;
 
-/** 树内子块最小占比（VS Code 面板最小尺寸的百分比近似） */
+/** 树内子块最小占比（面板最小尺寸的百分比近似） */
 export const TERMINAL_PANE_MIN_FRACTION = 0.1;
 
 let paneNodeIdSeq = 0;
@@ -252,7 +251,7 @@ export function collectPaneSessionIds(tree: TerminalPaneTree): string[] {
   return ids;
 }
 
-/** 在目标叶子旁插入新叶子（VS Code splitPane：新 pane 出现在源 pane 右/下侧） */
+/** 在目标叶子旁插入新叶子（新 pane 出现在源 pane 右/下侧） */
 export function insertPaneLeaf(
   tree: TerminalPaneTree,
   targetLeafId: string,
@@ -352,7 +351,7 @@ export function setActivePaneSession(
   return walk(tree);
 }
 
-/** 同叶子内重排（VS Code 拖拽排序：同组内会话换位） */
+/** 同叶子内重排（同组内会话换位） */
 export function reorderSessionInPane(
   tree: TerminalPaneTree,
   sourceId: string,
@@ -438,7 +437,7 @@ function clampPaneIndex(index: number, length: number): number {
 }
 
 /**
- * 跨 pane 移动会话（VS Code：把终端拖到另一组 = 移动该组）。
+ * 跨 pane 移动会话（把终端拖到另一组 = 移动该组）。
  * beforeSessionId 缺省追加目标叶子末尾；来源叶子清空后自动折叠。
  */
 export function moveSessionToPane(
@@ -550,7 +549,7 @@ export function appendSessionToPaneLeaf(
 }
 
 /**
- * 收回单栏（VS Code unsplit/join 语义）：全部叶子会话并入目标叶子，
+ * 收回单栏：全部叶子会话并入目标叶子，
  * 会话与进程全部保留，仅布局折叠为单 pane。
  */
 export function mergeTreeToSinglePane(
@@ -637,7 +636,7 @@ export function setPaneSashRatio(
   return walk(tree);
 }
 
-/** sash 双击：等分相邻两块（VS Code 双击分隔条均分行为） */
+/** sash 双击：等分相邻两块 */
 export function equalizePaneSash(
   tree: TerminalPaneTree,
   branchId: string,

@@ -15,9 +15,9 @@ export type PtyTerminalHotkeyDeps = {
 	getSettings(): TerminalAppSettings;
 	copySelection(): Promise<boolean>;
 	pasteFromClipboard(): Promise<boolean>;
-	/** 运行选中文本（VS Code workbench.action.terminal.runSelectedText；未接线时不响应） */
+	/** 运行选中文本（先聚焦终端再写入；未接线时不响应） */
 	runSelectedText?(): Promise<void> | void;
-	/** 打开「运行最近命令/最近目录」浮层（VS Code showRunRecentQuickPick；未接线时不响应） */
+	/** 打开「运行最近命令/最近目录」浮层（未接线时不响应） */
 	runRecentOpen?(type: 'command' | 'cwd'): void;
 	zoomLevelRef: MutableRefObject<number>;
 	applyZoomFontSize(): void;

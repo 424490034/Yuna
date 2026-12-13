@@ -1,6 +1,6 @@
 /**
- * 终端本地文件链接 hover 交互（VS Code 终端链接语义 1:1）：
- * hover 下划线 + pointer 光标。tooltip 从简未实现（上游 hover 有 tooltip，见交付说明差异）。
+ * 终端本地文件链接 hover 交互：
+ * hover 下划线 + pointer 光标。tooltip 从简未实现。
  * xterm 对 ILink.decorations = { underline, pointerCursor } 的 hover 状态会挂
  * xterm-underline-1 类（stock xterm.css 未内置所有终端主题下的该规则，此处补齐并限定范围）。
  */

@@ -1,7 +1,7 @@
 /**
  * terminalSplitLayout.css — 底栏终端面板 n-pane 拆分布局样式。
  *
- * 对应 VS Code 终端面板布局：左侧终端 tab 列表（terminalTabsList 语义）+
+ * 终端面板布局：左侧终端 tab 列表 +
  * 右侧 pane 树（分支水平/垂直排列 + sash 分隔条拖拽）。
  * 类名使用 ref-editor-terminal-split-* 前缀，避免与 editor-layout.css
  * 既有 ref-editor-terminal-* 规则冲突。
@@ -19,7 +19,7 @@
 	display: none;
 }
 
-/* ---- 左侧终端 tab 列表（VS Code terminalTabsList：状态图标 + 进程名 + 关闭按钮） ---- */
+/* ---- 左侧终端 tab 列表（状态图标 + 进程名 + 关闭按钮） ---- */
 .ref-editor-terminal-tablist {
 	width: 176px;
 	flex-shrink: 0;
@@ -34,7 +34,7 @@
 	scrollbar-width: thin;
 }
 
-/* 组间分隔线（每个 pane 一个组，VS Code 以分隔线区分组） */
+/* 组间分隔线（每个 pane 一个组，以分隔线区分组） */
 .ref-editor-terminal-tablist-sep {
 	height: 1px;
 	margin: 3px 2px;
@@ -57,7 +57,7 @@
 	background: color-mix(in srgb, var(--void-fg-0) 6%, transparent);
 }
 
-/* 活动会话指示：左侧强调条 + 高亮（VS Code 活动行高亮语义） */
+/* 活动会话指示：左侧强调条 + 高亮 */
 .ref-editor-terminal-tablist-row.is-active {
 	background: color-mix(in srgb, var(--void-fg-0) 9%, transparent);
 	border-left-color: var(--void-accent-cool, #818cf8);

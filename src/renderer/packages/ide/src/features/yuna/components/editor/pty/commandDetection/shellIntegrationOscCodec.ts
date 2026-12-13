@@ -3,7 +3,7 @@
  * 无终端依赖，便于单测；与本地启发式并存，序列可信时优先采用。
  */
 
-/** OSC 633 命令码（VS Code 系） */
+/** OSC 633 命令码 */
 export const enum ShellIntegrationOscPt {
 	/** 提示符起始 */
 	PromptStart = 'A',
@@ -57,11 +57,11 @@ export const enum ShellIntegrationOscProp {
 	Task = 'Task',
 }
 
-/** OSC 协议编号（上游 ShellIntegrationOscPs） */
+/** OSC 协议编号 */
 export const enum ShellIntegrationOscPs {
 	/** FinalTerm 先驱序列 */
 	FinalTerm = 133,
-	/** VS Code 系序列 */
+	/** 633 命令序列 */
 	VSCode = 633,
 	/** iTerm 系序列 */
 	ITerm = 1337,
@@ -155,11 +155,11 @@ export function parseMarkSequence(sequence: (string | undefined)[]): MarkSequenc
  * cwd 清洗：剥除外层成对引号，Windows 盘符大写（平台由调用方传入，渲染层无 Node 全局 process）。
  */
 export function sanitizeCwd(cwd: string, platform: string): string {
-	// info 引号包裹的 cwd 剥壳（上游 #160109）
+	// info 引号包裹的 cwd 剥壳
 	if (/^['"].*['"]$/.test(cwd)) {
 		cwd = cwd.substring(1, cwd.length - 1);
 	}
-	// info Windows 平台盘符大写（上游 #9448）
+	// info Windows 平台盘符大写
 	if (platform === 'win32' && cwd && cwd[1] === ':') {
 		return cwd[0].toUpperCase() + cwd.substring(1);
 	}
@@ -169,13 +169,13 @@ export function sanitizeCwd(cwd: string, platform: string): string {
 /** ESC 控制字符码位（协议层正则经 RegExp 动态构造，避免控制字符字面量） */
 const ESC = String.fromCharCode(27);
 
-/** CSI 转义序列（上游 xterm ctlseqs 定义） */
+/** CSI 转义序列（xterm ctlseqs 定义） */
 const CSI_SEQUENCE = new RegExp(`(?:${ESC}\\[|\\x9b)[=?>!]?[\\d;:]*["$#'* ]?[a-zA-Z@^\`{}|~]`);
 /** OSC 转义序列（BEL/ST 结尾） */
 const OSC_SEQUENCE = new RegExp(`(?:${ESC}\\]|\\x9d).*?(?:${ESC}\\\\|\\x07|\\x9c)`);
 /** ESC 序列 */
 const ESC_SEQUENCE = new RegExp(`${ESC}(?:[ #%()*+\\-./]?[a-zA-Z0-9|}~@])`);
-/** 控制序列合集（动态构造，与上游一致） */
+/** 控制序列合集（动态构造，与 xterm 一致） */
 const CONTROL_SEQUENCES = new RegExp(`(?:${[CSI_SEQUENCE.source, OSC_SEQUENCE.source, ESC_SEQUENCE.source].join('|')})`, 'g');
 /** PS1 非打印标记 `\[…\]` */
 const PROMPT_NON_PRINTABLE = /\\\[.*?\\\]/g;

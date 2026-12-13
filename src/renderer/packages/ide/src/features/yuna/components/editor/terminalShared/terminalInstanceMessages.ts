@@ -18,23 +18,23 @@ export type TerminalInstanceMessageKey =
   | 'terminalInstance.runRecent.fuzzy'
   | 'terminalInstance.restart.button';
 
-/** 默认语言（zh-CN）文案；占位符等行为描述对应 VS Code 文案语义 */
+/** 默认语言（zh-CN）文案 */
 const messagesZhCN: Record<TerminalInstanceMessageKey, string> = {
-  // 查找栏三个开关（VS Code terminalFindWidget 的 caseSensitive / wholeWord / regex toggles）
+  // 查找栏三个开关：区分大小写 / 全字匹配 / 正则
   'terminalInstance.find.caseSensitive': '区分大小写',
   'terminalInstance.find.wholeWord': '全字匹配',
   'terminalInstance.find.regex': '使用正则表达式',
   'terminalInstance.find.noResults': '无结果',
-  // 运行最近命令（VS Code showRunRecentQuickPick placeholder 的中文等义）
+  // 运行最近命令输入占位文案
   'terminalInstance.runRecent.commandPlaceholder': '选择要运行的命令（按住 Alt 键仅插入不执行）',
   'terminalInstance.runRecent.directoryPlaceholder': '选择要跳转的目录（按住 Alt 键仅编辑不执行）',
   'terminalInstance.runRecent.currentSession': '当前会话',
   'terminalInstance.runRecent.fuzzy': '模糊搜索',
-  // 重启会话（VS Code Terminal: Restart 语义）
+  // 重启会话
   'terminalInstance.restart.button': '重启会话',
 };
 
-/** 英文文案（与 VS Code 文案对应） */
+/** 英文文案 */
 const messagesEn: Record<TerminalInstanceMessageKey, string> = {
   'terminalInstance.find.caseSensitive': 'Match Case',
   'terminalInstance.find.wholeWord': 'Match Whole Word',

@@ -47,7 +47,7 @@ export type PtyTerminalSerializeOptions = {
 export type PtyTerminalRestartResult = PtyTerminalSessionRestartResult;
 
 // 引擎 hook：持有终端运行时全部引用与生命周期 effect
-// 装配拆分（对应 VS Code terminalInstance：xterm 实例常驻、pty 进程可重启重附着）：
+// 装配拆分（xterm 实例常驻、pty 进程可重启重附着）：
 // - 装配 effect（A）：xterm/addon/命令检测/输入与拖放，仅随组件挂载执行一次；
 // - 会话 effect（B）：会话订阅/快捷键/尺寸/shell integration，按「绑定会话 id」重绑。
 // 重启会话 = 创建新 pty 会话 + 切换绑定 id，xterm 与命令检测保持不变（scrollback 保留）。
@@ -88,9 +88,9 @@ export function usePtyTerminalEngine(deps: {
 	runRecentBridgeRef: MutableRefObject<PtyTerminalRunRecentBridge | null>;
 	/** 「运行最近命令/最近目录」打开回调引用（视图层回填，快捷键分发消费） */
 	runRecentOpenRef: MutableRefObject<((type: 'command' | 'cwd') => void) | null>;
-	/** 重启会话：保留 xterm 内容，创建新 pty 会话并重新订阅（VS Code reattachProcess 等价） */
+	/** 重启会话：保留 xterm 内容，创建新 pty 会话并重新订阅（重启后重新附着进程） */
 	restartSessionRef: MutableRefObject<() => Promise<PtyTerminalRestartResult>>;
-	/** 终端内容序列化（VS Code serializeAddon 用法；导出/诊断/重启重放备用） */
+	/** 终端内容序列化（导出/诊断/重启重放备用） */
 	serializeRef: MutableRefObject<(opts?: PtyTerminalSerializeOptions) => string>;
 } {
 	const {
@@ -189,7 +189,7 @@ export function usePtyTerminalEngine(deps: {
 	tRef.current = t;
 	boundSessionIdRef.current = boundSessionId;
 
-	// 重启会话：保留 xterm 内容，创建新 pty 会话并切换绑定 id（VS Code reattachProcess 等价）
+	// 重启会话：保留 xterm 内容，创建新 pty 会话并切换绑定 id（重启后重新附着进程）
 	restartSessionRef.current = async (): Promise<PtyTerminalRestartResult> => {
 		if (restartingRef.current) {
 			return { ok: false, error: 'restart-in-progress' };
@@ -263,7 +263,7 @@ export function usePtyTerminalEngine(deps: {
 		const { pasteText, pasteFromClipboard, copySelection, selectAll, hasSelection } = clipboard;
 		clipboardRef.current = { copySelection, pasteFromClipboard };
 
-		// 运行选中文本（VS Code workbench.action.terminal.runSelectedText）：写通道随绑定会话切换
+		// 运行选中文本：写通道随绑定会话切换
 		const runSelectedText = createPtyTerminalRunSelectedText({
 			term,
 			write: async (data) => {
@@ -297,7 +297,7 @@ export function usePtyTerminalEngine(deps: {
 		// 渲染层平台标识（链接正则族按平台分流，与拖放/OSC 用同一来源）
 		const isWindowsPlatform = () => (document.documentElement.getAttribute('data-platform') ?? '') === 'windows';
 
-		// 本地文件链接装配（VS Code terminalLocalLinkDetector 1:1；http(s) URL 已由 WebLinksAddon
+		// 本地文件链接装配（http(s) URL 已由 WebLinksAddon
 		// 处理，不重复注册）。打开/校验回调经 LatestRef 读取，宿主接线变化无需重装配；
 		// 未接线打开时回落内置浏览器 file:// URI 打开。
 		const disposeLinks = attachPtyTerminalPathLinkProvider(term, {
@@ -360,7 +360,7 @@ export function usePtyTerminalEngine(deps: {
 			pasteFromClipboard,
 		});
 
-		// 文件拖放装配（VS Code drop 语义：聚焦终端 + 插入带引用路径，阻止默认打开）
+		// 文件拖放装配（聚焦终端 + 插入带引用路径，阻止默认打开）
 		const disposeDrop = wirePtyTerminalDrop({
 			el,
 			term,

@@ -30,13 +30,12 @@ export type TerminalToolProfileSummary = {
 	hasStoredPassword: boolean;
 	defaultProfile: boolean;
 	hasRemoteCommand: boolean;
-	/** 内置 profile 的别名键（渲染层可映射为 i18n 覆盖名；对应 VS Code overrideName 显示语义） */
+	/** 内置 profile 的别名键（渲染层可映射为 i18n 覆盖名；可覆盖显示名称） */
 	builtinKey?: string;
 };
 
 /**
- * picker 排序比较器（1:1 对应 VS Code terminalProfileQuickpick 的
- * _sortProfileQuickPickItems：默认 profile 置顶，其余按名称 localeCompare）。
+ * picker 排序比较器：默认 profile 置顶，其余按名称 localeCompare。
  */
 function compareProfilesForPicker(a: TerminalToolProfileSummary, b: TerminalToolProfileSummary): number {
 	if (a.defaultProfile !== b.defaultProfile) {
@@ -598,7 +597,7 @@ export async function listTerminalToolProfiles(): Promise<TerminalToolProfileSum
 	}
 	return merged
 		.map((profile) => toSummary(profile, profileSource(profile, customProfiles), settings.defaultProfileId))
-		// 对应 VS Code picker 数据模型：默认 profile 置顶，其余按名称排序
+		// picker 数据模型：默认 profile 置顶，其余按名称排序
 		.sort(compareProfilesForPicker);
 }
 

@@ -1,5 +1,5 @@
 /**
- * shellIntegrationOsc：shell integration OSC 适配器（上游 ShellIntegrationAddon 1:1）。
+ * shellIntegrationOsc：shell integration OSC 适配器。
  * 注册 633/133/1337/7/9 五路 OSC handler，切分序列并路由到能力入口；
  * 维护 status（Off/FinalTerm/VSCode）与 seenSequences（含 onDidChangeSeenSequences 事件），
  * 只做「取序列 → 切分 → 还原 → 路由 + 状态」，不含命令生命周期业务状态。
@@ -29,7 +29,7 @@ export const enum ShellIntegrationStatus {
 	Off = 0,
 	/** 仅 FinalTerm 序列（133） */
 	FinalTerm = 1,
-	/** VS Code 序列（633） */
+	/** 633 协议序列 */
 	VSCode = 2,
 }
 
@@ -103,9 +103,9 @@ export function attachShellIntegrationOsc(
 	nonce: string,
 	platform: string,
 ): ShellIntegrationOscHandle {
-	/** 已见序列集合（上游 _seenSequences） */
+	/** 已见序列集合 */
 	const seenSequences = new Set<string>();
-	/** 当前状态（上游 _status；FinalTerm 首条到达即提升，VSCode 到达即覆盖） */
+	/** 当前状态（FinalTerm 首条到达即提升，633 到达即覆盖） */
 	let status: ShellIntegrationStatus = ShellIntegrationStatus.Off;
 	/** 状态变化事件 */
 	const onDidChangeStatus = new Emitter<ShellIntegrationStatus>();
@@ -156,7 +156,7 @@ export function attachShellIntegrationOsc(
 		}
 	};
 
-	/** VS Code（633）分支：全部子序列路由（上游 _doHandleVSCodeSequence 1:1） */
+	/** 633 协议分支：全部子序列路由 */
 	const doHandleVSCodeSequence = (data: string): boolean => {
 		const { command, args } = splitOsc633(data);
 		markSequenceSeen(command);
@@ -286,7 +286,7 @@ export function attachShellIntegrationOsc(
 		}
 	};
 
-	/** 633 外层包装：状态提升为 VSCode 并发事件 */
+	/** 633 外层包装：状态提升并派发变化事件 */
 	const handleVSCodeSequence = (data: string): boolean => {
 		const didHandle = doHandleVSCodeSequence(data);
 		if (status !== ShellIntegrationStatus.VSCode) {

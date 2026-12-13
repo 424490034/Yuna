@@ -53,7 +53,7 @@ export class PromptInputModel implements IDisposable {
 	/** 输入变化事件 */
 	private readonly changeEmitter = new Emitter<PromptInputModelState>();
 
-	/** 输入变化事件（对外只读；上游 PromptInputModel.onDidChangePromptInput） */
+	/** 输入变化事件（对外只读） */
 	readonly onDidChangePromptInput = this.changeEmitter.event;
 
 	constructor(

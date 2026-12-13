@@ -5,7 +5,7 @@ import { getTerminalInstanceMessage } from './terminalShared/terminalInstanceMes
 /**
  * PtyTerminalRunRecentQuickPick — 「运行最近命令 / 最近目录」快速选择浮层。
  *
- * UI 复用项目现有浮层风格（ref-uterm-dropdown 系列类），行为对应 VS Code QuickPick：
+ * UI 复用项目现有浮层风格（ref-uterm-dropdown 系列类），交互行为如下：
  * - 输入过滤（连续/模糊模式切换开关）、上下键导航、Enter 执行 / 按住 Alt 仅插入；
  * - Escape 关闭；点击条目等同接受（Alt 修饰跟随点击事件）；
  * - active 项滚动终端联动由 hook 层负责，本组件仅上报 active 变化。

@@ -1,8 +1,8 @@
 /**
- * SettingsExtensionsSyncSection — 设置页「扩展」卡片内的「从 VS Code 同步」区块。
+ * SettingsExtensionsSyncSection — 设置页「扩展」卡片内的「同步已安装扩展」区块。
  *
  * 归口 design 第七节第 6 条：
- * - 主按钮扫描本机 VS Code 默认扩展目录（RPC `extensions:importFromVscode` 不带 dir）；
+ * - 主按钮扫描本机默认扩展目录（RPC `extensions:importFromVscode` 不带 dir）；
  * - 「选择目录同步」用于 Cursor / VSCodium / 自定义目录；
  * - 结论如实呈现：导入 / 跳过 / 失败数量 + 跳过与失败逐条原因（不静默丢弃）；
  * - 两阶段进度：复制阶段由主进程广播，加载阶段由宿主运行时逐条发布（x/y + 当前扩展）。
@@ -40,7 +40,7 @@ function reasonKey(reason: ExtVscodeSkipReason | undefined): string {
 	}
 }
 
-/** 从 VS Code 同步区块 */
+/** 同步已安装扩展区块 */
 export function SettingsExtensionsSyncSection() {
 	const { t } = useI18n();
 	// info 同步信息（默认目录与宿主引擎版本）

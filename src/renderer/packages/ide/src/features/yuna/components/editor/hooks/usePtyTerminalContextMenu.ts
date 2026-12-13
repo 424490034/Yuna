@@ -11,11 +11,11 @@ export function usePtyTerminalContextMenu(params: { active: boolean }): {
 	onContextMenuCopy: () => void;
 	onContextMenuPaste: () => void;
 	onContextMenuSelectAll: () => void;
-	/** 清屏（VS Code: workbench.action.terminal.clear；能力未接线时不响应） */
+	/** 清屏（能力未接线时不响应） */
 	onContextMenuClear: () => void;
-	/** 运行选中文本（VS Code: workbench.action.terminal.runSelectedText；能力未接线时不响应） */
+	/** 运行选中文本（能力未接线时不响应） */
 	onContextMenuRunSelectedText: () => void;
-	/** 打开查找（VS Code: workbench.action.terminal.find；能力未接线时不响应） */
+	/** 打开查找（能力未接线时不响应） */
 	onContextMenuFind: () => void;
 } {
 	const { active } = params;

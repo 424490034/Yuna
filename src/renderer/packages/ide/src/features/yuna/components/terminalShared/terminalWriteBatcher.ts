@@ -2,13 +2,13 @@
  * 终端输出写入合批器：把同一帧内的多个输出块合并成一次写入，
  * 保持入队顺序与滚动缓冲完整；销毁时取消调度并丢弃挂起数据。
  *
- * 流控（1:1 对应 VS Code）：
- * - 常量与语义来自 src/vs/platform/terminal/common/terminal.ts 的 FlowControlConstants
- *   （HighWatermarkChars=100000 / LowWatermarkChars=5000 / CharCountAckSize=5000），
- *   ack 行为对应 src/vs/platform/terminal/node/terminalProcess.ts 的
- *   acknowledgeDataEvent / clearUnacknowledgedChars，以及
- *   src/vs/workbench/contrib/terminal/browser/terminalProcessManager.ts 的 AckDataBufferer。
- * - 未启用流控时行为与旧版完全一致（既有调用方零感知）。
+ * 流控：
+ * - 常量：高水位 100000 / 低水位 5000 / ack 聚合 5000；
+ *   常量用于未确认字符数的暂停与恢复判定。
+ * - ack 行为由 acknowledgeDataEvent / clearUnacknowledgedChars
+ *   及 ack 聚合缓冲统一驱动（按 ack 粒度逐批转发）。
+ * - 未启用流控时行为与旧版完全一致
+ *   （既有调用方零感知）。
  */
 
 /** 默认单帧最大挂起字符数：超出立即同步冲刷，避免隐藏面板高频输出无限堆积 */
@@ -16,19 +16,19 @@ export const DEFAULT_TERMINAL_WRITE_BATCH_LIMIT = 1024 * 1024;
 
 /**
  * 流控高水位（未确认字符数上限）：超过即暂停向 xterm 下发。
- * 1:1 取自 VS Code FlowControlConstants.HighWatermarkChars = 100000。
+ * 常量取值：100000。
  */
 export const TERMINAL_HIGH_WATERMARK_CHARS = 100000;
 
 /**
  * 流控低水位：暂停后未确认字符数回落到该值以下才恢复下发。
- * 1:1 取自 VS Code FlowControlConstants.LowWatermarkChars = 5000。
+ * 常量取值：5000。
  */
 export const TERMINAL_LOW_WATERMARK_CHARS = 5000;
 
 /**
  * ack 聚合粒度：客户端每解析满该字符数才向 pty 转发一次 ack。
- * 1:1 取自 VS Code FlowControlConstants.CharCountAckSize = 5000
+ * 常量取值：5000
  * （必须 <= 低水位，否则终端永远无法恢复）。
  */
 export const TERMINAL_CHAR_COUNT_ACK_SIZE = 5000;
@@ -48,13 +48,13 @@ export interface TerminalWriteBatcherOptions {
   cancel?(handle: number): void;
   /** 单帧最大挂起字符数，达到即同步冲刷 */
   maxPendingChars?: number;
-  /** 是否启用 VS Code 同款流控（默认关闭，保持既有调用方行为不变） */
+  /** 是否启用流控（默认关闭，保持既有调用方行为不变） */
   flowControl?: boolean;
-  /** 流控高水位，缺省对应 VS Code HighWatermarkChars */
+  /** 流控高水位，缺省用内置常量 */
   highWatermarkChars?: number;
-  /** 流控低水位，缺省对应 VS Code LowWatermarkChars */
+  /** 流控低水位，缺省用内置常量 */
   lowWatermarkChars?: number;
-  /** ack 聚合粒度，缺省对应 VS Code CharCountAckSize */
+  /** ack 聚合粒度，缺省用内置常量 */
   charCountAckSize?: number;
   /** 数据被解析完成后向 pty 侧转发 ack 的回调（按 CharCountAckSize 粒度，对应 AckDataBufferer） */
   onAck?(charCount: number): void;
@@ -97,7 +97,7 @@ function cancelFrame(handle: number): void {
 export function createTerminalWriteBatcher(options: TerminalWriteBatcherOptions): TerminalWriteBatcher {
   const { write, schedule = scheduleFrame, cancel = cancelFrame } = options;
   const maxPendingChars = options.maxPendingChars ?? DEFAULT_TERMINAL_WRITE_BATCH_LIMIT;
-  // 流控参数：缺省值 1:1 取自 VS Code FlowControlConstants
+  // 流控参数：缺省值取自内置常量
   const flowControl = options.flowControl ?? false;
   const highWatermarkChars = Math.max(1, options.highWatermarkChars ?? TERMINAL_HIGH_WATERMARK_CHARS);
   const lowWatermarkChars = Math.max(0, options.lowWatermarkChars ?? TERMINAL_LOW_WATERMARK_CHARS);
@@ -222,7 +222,7 @@ export function createTerminalWriteBatcher(options: TerminalWriteBatcherOptions)
     }
     pending.push(chunk);
     pendingChars += chunk.length;
-    // 暂停期间仅缓冲，不调度冲刷（与 VS Code pty.pause() 期间客户端只收不写的语义一致）
+    // 暂停期间仅缓冲，不调度冲刷（暂停时客户端只收不写）
     if (paused) {
       return;
     }
@@ -233,7 +233,7 @@ export function createTerminalWriteBatcher(options: TerminalWriteBatcherOptions)
     scheduleFlush();
   };
 
-  // 手动冲刷：绕过流控强制写出全部挂起数据（对应 VS Code 退出时 _flushXtermData 语义）
+  // 手动冲刷：绕过流控强制写出全部挂起数据
   const flush = (): void => {
     flushNow();
   };
@@ -256,7 +256,7 @@ export function createTerminalWriteBatcher(options: TerminalWriteBatcherOptions)
     if (!flowControl || charCount <= 0) {
       return;
     }
-    // Prevent lower than 0 to heal from errors（与 VS Code 源注释一致）
+    // 避免计数低于 0，防止错误累积
     unackedChars = Math.max(unackedChars - charCount, 0);
     if (paused && unackedChars < lowWatermarkChars) {
       tryResume();

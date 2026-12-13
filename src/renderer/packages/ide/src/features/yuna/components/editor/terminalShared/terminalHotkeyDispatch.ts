@@ -20,9 +20,9 @@ export type TerminalHotkeyDispatchContext = {
 		addon: SearchAddon;
 		open: () => void;
 	};
-	/** 运行选中文本（VS Code: workbench.action.terminal.runSelectedText；未接线时不响应） */
+	/** 运行选中文本（未接线时不响应） */
 	runSelectedText?: () => Promise<void> | void;
-	/** 运行最近命令/最近目录浮层（VS Code showRunRecentQuickPick；未接线时不响应） */
+	/** 运行最近命令/最近目录浮层（未接线时不响应） */
 	runRecent?: {
 		open: (type: 'command' | 'cwd') => void;
 	};
@@ -122,12 +122,12 @@ export async function dispatchTerminalHotkey(id: string, ctx: TerminalHotkeyDisp
 			break;
 		}
 		case 'run-recent-command': {
-			// VS Code: workbench.action.terminal.runRecentCommand
+			// 打开最近命令浮层
 			ctx.runRecent?.open('command');
 			break;
 		}
 		case 'goto-recent-directory': {
-			// VS Code: workbench.action.terminal.goToRecentDirectory
+			// 打开最近目录浮层
 			ctx.runRecent?.open('cwd');
 			break;
 		}

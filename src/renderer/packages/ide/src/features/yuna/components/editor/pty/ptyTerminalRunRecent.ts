@@ -1,36 +1,34 @@
 /**
- * ptyTerminalRunRecent — 「运行最近命令 / 最近目录」纯逻辑（VS Code 1:1 移植）。
+ * ptyTerminalRunRecent — 「运行最近命令 / 最近目录」纯逻辑。
  *
- * 上游参考：
- * - terminalContrib/history/browser/terminalRunRecentQuickPick.ts `showRunRecentQuickPick`
- *   （列表构建：executingCommand 置顶、倒序去重、相邻同命令合并、formatLabel、
- *    描述 = cwd + 退出码后缀；Enter 执行 / 按住 Alt 仅插入；fuzzy/contiguous 过滤；
- *    active 项联动终端滚动 reveal、隐藏时恢复滚动）
- * - browser/terminalInstance.ts `runCommand` / `sendText`（等待提示符输入态 →
- *   需要时 ^C → 括号粘贴 → 归一化换行 → 写会话 → scrollToBottom）
+ * 实现要点：
+ * - 列表构建：进行中命令置顶、倒序去重、相邻同命令合并、文本格式化、
+ *   描述 = cwd + 退出码后缀；Enter 执行 / 按住 Alt 仅插入；fuzzy/contiguous 过滤；
+ *   active 项联动终端滚动 reveal、隐藏时恢复滚动；
+ * - 命令发送：等待提示符输入态 → 需要时 ^C → 括号粘贴 → 归一化换行 → 写会话 → 滚动到底。
  */
 
 import type { Terminal as XTerm } from '@xterm/xterm';
 import type { ITerminalCommand } from './commandDetection/terminalCommand';
 import { PromptInputState } from './commandDetection/promptInputTypes';
 
-/** 上游 shell integration 等待上限（terminal.integrated.shellIntegration.timeout 变量等待的上限值） */
+/** 提示符输入态等待上限 */
 const PROMPT_INPUT_WAIT_TIMEOUT_MS = 5000;
 
-/** 快速选择类型：命令列表 / 目录列表（上游 type: 'command' | 'cwd'） */
+/** 快速选择类型：命令列表 / 目录列表 */
 export type RunRecentType = 'command' | 'cwd';
 
-/** 过滤模式：连续子串 / 模糊子序列（上游 filterMode: 'contiguous' | 'fuzzy'） */
+/** 过滤模式：连续子串 / 模糊子序列 */
 export type RunRecentFilterMode = 'contiguous' | 'fuzzy';
 
 /** 快速选择项 */
 export type RunRecentItem = {
   kind: 'item';
-  /** 展示文本（formatLabel 处理后） */
+  /** 展示文本（格式化处理后） */
   label: string;
-  /** 原始文本（执行/插入用；上游 rawLabel） */
+  /** 原始文本（执行/插入用） */
   rawLabel: string;
-  /** 描述：cwd（主目录折叠）+ 退出码后缀（上游 description） */
+  /** 描述：cwd（主目录折叠）+ 退出码后缀 */
   description?: string;
   /** 关联命令（active 联动终端滚动 reveal 用） */
   command?: ITerminalCommand;
@@ -48,13 +46,13 @@ export type RunRecentEntry = RunRecentItem | RunRecentSeparator;
 export type PtyTerminalRunRecentBridge = {
   /** xterm 实例（滚动 reveal / 聚焦 / 括号粘贴模式查询） */
   term: XTerm;
-  /** 已完成命令（按完成顺序；上游 cmdDetection.commands） */
+  /** 已完成命令（按完成顺序） */
   getCommands(): readonly ITerminalCommand[];
-  /** 最近目录列表（最新在前；上游 CwdDetection.cwds 的会话内等价推导） */
+  /** 最近目录列表（最新在前，会话内推导） */
   getRecentDirectories(): string[];
-  /** 进行中命令文本（上游 cmdDetection.executingCommand；无则 undefined） */
+  /** 进行中命令文本（无则 undefined） */
   getExecutingCommand(): string | undefined;
-  /** 当前 cwd（cwdRef 快照；executingCommand 描述用，上游 cmdDetection.cwd 等价） */
+  /** 当前 cwd（cwdRef 快照；进行中命令描述用） */
   getCwd(): string;
   /** 提示符输入模型状态 */
   getPromptInputState(): PromptInputState;
@@ -66,7 +64,7 @@ export type PtyTerminalRunRecentBridge = {
   write(data: string): Promise<void>;
 };
 
-/** 展示文本格式化（上游 formatLabel 1:1）：
+/** 展示文本格式化：
  * 换行替换为回车符号 ⏎，3+ 连续空格替换为省略号 ⋯。
  */
 export function formatRunRecentLabel(label: string): string {
@@ -79,7 +77,7 @@ export function formatRunRecentLabel(label: string): string {
   );
 }
 
-/** 退出码描述后缀（上游：-1 特判为 failed，其余 exitCode: N） */
+/** 退出码描述后缀（-1 特判为 failed，其余 exitCode: N） */
 function exitCodeSuffix(exitCode: number | undefined): string {
   if (!exitCode) {
     return '';
@@ -91,10 +89,10 @@ function exitCodeSuffix(exitCode: number | undefined): string {
 }
 
 /**
- * 构建命令列表（上游 showRunRecentQuickPick type === 'command' 分支 1:1）：
+ * 构建命令列表（命令模式）：
  * 倒序遍历（最新在前）、去重（trim 后）、相邻同命令合并（更新描述与 id）；
  * 进行中命令置顶；有项时加「当前会话」分隔行。
- * 说明：上游的跨会话命令历史 / shell 文件历史需要持久化数据源，本项目暂无，跳过该两组段。
+ * 说明：跨会话命令历史 / shell 文件历史需要持久化数据源，本项目暂无，跳过该两组段。
  */
 export function buildRunRecentCommandItems(
   commands: readonly ITerminalCommand[],
@@ -120,7 +118,7 @@ export function buildRunRecentCommandItems(
     let description = opts.describeCwd(entry.cwd);
     description += exitCodeSuffix(entry.exitCode);
     description = description.trim();
-    // 相邻同命令合并：上一项就是同文本命令时仅更新描述（上游 merge consecutive commands）
+    // 相邻同命令合并：上一项就是同文本命令时仅更新描述
     const lastItem = items.length > 0 ? items[items.length - 1] : undefined;
     if (lastItem !== undefined && lastItem.kind === 'item' && lastItem.label === label) {
       lastItem.description = description;
@@ -151,7 +149,7 @@ export function buildRunRecentCommandItems(
 }
 
 /**
- * 构建目录列表（上游 type === 'cwd' 分支 1:1，会话内推导）：
+ * 构建目录列表（会话内推导）：
  * 去重（保持最新在前）、有项时加「当前会话」分隔行。
  */
 export function buildRunRecentDirectoryItems(cwds: readonly string[]): RunRecentEntry[] {
@@ -172,7 +170,7 @@ export function buildRunRecentDirectoryItems(cwds: readonly string[]): RunRecent
 }
 
 /**
- * 由命令 cwd 链推导最近目录（上游 CwdDetection.cwds 的会话内等价）：
+ * 由命令 cwd 链推导最近目录（会话内推导）：
  * 倒序收集各命令 cwd 去重，末尾并入当前 cwd（最新在前）。
  */
 export function deriveRecentDirectories(
@@ -194,7 +192,7 @@ export function deriveRecentDirectories(
   return out;
 }
 
-/** 模糊子序列匹配（上游 quickpick fuzzy 过滤等价：按序包含全部查询字符） */
+/** 模糊子序列匹配（按序包含全部查询字符） */
 function fuzzyMatch(label: string, query: string): boolean {
   if (query.length === 0) {
     return true;
@@ -210,7 +208,7 @@ function fuzzyMatch(label: string, query: string): boolean {
   return true;
 }
 
-/** 条目是否命中过滤（上游 matchOnLabelMode：contiguous 连续子串 / fuzzy 模糊子序列） */
+/** 条目是否命中过滤（contiguous 连续子串 / fuzzy 模糊子序列） */
 function matchLabel(label: string, query: string, mode: RunRecentFilterMode): boolean {
   if (query.length === 0) {
     return true;
@@ -242,7 +240,7 @@ export function filterRunRecentEntries(
       if (pendingSeparator && hasAnyBefore) {
         out.push(pendingSeparator);
       } else if (pendingSeparator) {
-        // 首段分隔行保留（首个列表段前无前序内容也保留，与上游展示一致）
+        // 首段分隔行保留（首个列表段前无前序内容也保留）
         out.push(pendingSeparator);
       }
       pendingSeparator = null;
@@ -254,7 +252,7 @@ export function filterRunRecentEntries(
 }
 
 /**
- * sendText（上游 TerminalInstance.sendText 1:1）：
+ * 发送文本到会话：
  * 需要时用括号粘贴包裹（防触发键绑定/正确处理换行）→ 换行归一化为回车 →
  * 执行时补 \r → 写会话 → 滚到底。
  */
@@ -278,7 +276,7 @@ export async function sendTextToSession(
 }
 
 /**
- * 等待提示符进入输入态（上游 runCommand 的 Promise.race(waitForPromptInput, timeout) 等价）：
+ * 等待提示符进入输入态（轮询变化事件，超时放行）：
  * 已在输入态立即返回；否则订阅变化事件直至输入态或超时。
  */
 async function waitForPromptInput(bridge: PtyTerminalRunRecentBridge, timeoutMs: number): Promise<void> {
@@ -306,7 +304,7 @@ async function waitForPromptInput(bridge: PtyTerminalRunRecentBridge, timeoutMs:
 }
 
 /**
- * 运行/插入命令（上游 TerminalInstance.runCommand 1:1）：
+ * 运行/插入命令：
  * 1) 等待提示符输入态（上限 PROMPT_INPUT_WAIT_TIMEOUT_MS）；
  * 2) 仅当「要执行」且提示符内已有输入时先发 ^C 清行（等 100ms 防序列与 ^C 回显交错）；
  * 3) sendText（默认仅插入时用括号粘贴）。

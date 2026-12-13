@@ -1,14 +1,14 @@
 /**
- * ptyTerminalShellPath — 发送给 shell 的路径转义/引用（VS Code 1:1 移植）。
+ * ptyTerminalShellPath — 发送给 shell 的路径转义/引用。
  *
- * 上游参考：
- * - workbench/contrib/terminal/common/terminalEnvironment.ts `preparePathForShell`
- * - platform/terminal/common/terminalEnvironment.ts `escapeNonWindowsPath` / `collapseTildePath`
+ * 实现要点：
+ * - 非 Windows 路径激进转义（反斜杠双写 + 剔除可注入字符后单引号包裹）；
+ * - Windows 按 shell 名分流 PowerShell / Git Bash / WSL，PowerShell 用调用符，其余按空格决定是否加引号；
+ * - 主目录折叠为 `~` 供描述展示缩短。
  *
- * 与上游的差异（数据源缺失，行为保持等价）：
- * - WSL 路径换算（backend.getWslPath）在渲染层不可用：按上游 `|| originalPath` 兜底直通；
- * - PowerShell / GitBash / WSL 判定改为按会话 shell 名（sessionInfo.session.shell）近似，
- *   上游按 shellLaunchConfig.executable basename + title 判定，语义一致。
+ * 数据源缺失时行为保持等价：
+ * - WSL 路径换算在渲染层不可用，路径直通不换算；
+ * - PowerShell / GitBash / WSL 判定改为按会话 shell 名近似。
  */
 
 /** 渲染层平台标识（与 documentElement data-platform 对应） */
@@ -23,7 +23,7 @@ export function resolveTerminalShellPlatform(rendererPlatform: string | null | u
 }
 
 /**
- * 激进转义非 Windows 路径（上游 escapeNonWindowsPath 1:1）：
+ * 激进转义非 Windows 路径：
  * 反斜杠双写 + 剔除可注入字符后单引号包裹，防 `/foo/file$(echo evil)` 类注入。
  */
 export function escapeNonWindowsPath(path: string): string {
@@ -36,7 +36,7 @@ export function escapeNonWindowsPath(path: string): string {
   return `'${newPath}'`;
 }
 
-/** shell 名是否为 PowerShell（上游按 executable basename / title 判定的 shell 名等价分支） */
+/** shell 名是否为 PowerShell */
 function isPowerShellShell(shell: string | undefined): boolean {
   if (!shell) {
     return false;
@@ -45,7 +45,7 @@ function isPowerShellShell(shell: string | undefined): boolean {
   return base === 'pwsh' || base === 'powershell' || base.endsWith('\\pwsh') || base.endsWith('\\powershell');
 }
 
-/** shell 名是否为 Git Bash（上游 WindowsShellType.GitBash 分支的 shell 名等价分支） */
+/** shell 名是否为 Git Bash */
 function isGitBashShell(shell: string | undefined): boolean {
   if (!shell) {
     return false;
@@ -54,7 +54,7 @@ function isGitBashShell(shell: string | undefined): boolean {
   return lower.includes('git') && lower.includes('bash');
 }
 
-/** shell 名是否为 WSL（上游 lowerExecutable.includes('wsl') 分支的 shell 名等价分支） */
+/** shell 名是否为 WSL */
 function isWslShell(shell: string | undefined): boolean {
   if (!shell) {
     return false;
@@ -64,7 +64,7 @@ function isWslShell(shell: string | undefined): boolean {
 }
 
 /**
- * 把路径转义为可直接发给 shell 的形态（上游 preparePathForShell 1:1 移植）：
+ * 把路径转义为可直接发给 shell 的形态：
  * Windows 分支按 shell 名分流 GitBash / WSL / 带空格双引号；PowerShell 用 `& 'path'` 调用符；
  * 非 Windows 一律 escapeNonWindowsPath。
  */
@@ -86,11 +86,11 @@ export function preparePathForShell(
     if (hasParens && isPowerShell) {
       return `& '${originalPath}'`;
     }
-    // Git Bash：反斜杠转斜杠后按 POSIX 转义（上游 GitBash 分支）
+    // Git Bash：反斜杠转斜杠后按 POSIX 转义
     if (isGitBashShell(shell)) {
       return escapeNonWindowsPath(originalPath.replace(/\\/g, '/'));
     }
-    // WSL：路径换算后端不可用，按上游 `|| originalPath` 兜底直通
+    // WSL：路径换算后端不可用，兜底直通
     if (isWslShell(shell)) {
       return originalPath;
     }
@@ -106,7 +106,7 @@ export function preparePathForShell(
 }
 
 /**
- * 用户主目录折叠为 `~`（上游 collapseTildePath 1:1）：供最近命令/目录的描述展示缩短。
+ * 用户主目录折叠为 `~`：供最近命令/目录的描述展示缩短。
  * userHome 缺失时原样返回。
  */
 export function collapseTildePath(

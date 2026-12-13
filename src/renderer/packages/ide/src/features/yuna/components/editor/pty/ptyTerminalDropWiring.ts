@@ -1,15 +1,11 @@
 /**
- * ptyTerminalDropWiring — 终端文件拖放（VS Code 1:1 移植）。
+ * ptyTerminalDropWiring — 终端文件拖放：聚焦终端并插入带引用路径，阻止默认打开。
  *
- * 上游参考：browser/terminalInstance.ts：
- * - `TerminalInstanceDragAndDropController`（dragenter/dragover 显示 drop overlay，
- *   dragleave/dragend 清除；drop 解析路径）
- * - `onDropFile` → `this.focus()` → `sendPath(path, false)`（仅插入不执行）
- * - `sendPath` → `preparePathForShell` → `sendText(text, false, forceBracketedPasteMode)`
- *   → 括号粘贴包裹 → 写会话 → `scrollToBottom`
+ * 拖入时显示 drop overlay，离开/结束清除遮罩；落点解析出绝对路径后聚焦终端，
+ * 经路径转义 + 括号粘贴包裹写入会话，仅插入不执行，并滚动到底部。
  *
- * 路径提取顺序（对应上游 onDrop）：终端资源 → VS Code RESOURCES/FILES（本项目无）→
- * uri-list（资源管理器拖出 / OS 文件拖放均携带）→ files[0]（preload webUtils 桥）。
+ * 路径提取顺序：uri-list（资源管理器拖出 / OS 文件拖放均携带）→
+ * files[0]（preload webUtils 桥，旧环境回落 File.path）。
  */
 
 import type { Terminal } from '@xterm/xterm';
@@ -52,7 +48,7 @@ function resolvePathFromUriList(raw: string): string | null {
   }
 }
 
-/** 从落点事件解析文件绝对路径（上游 onDrop 路径提取顺序的等价实现） */
+/** 从落点事件解析文件绝对路径（按 uri-list → files[0] 顺序） */
 function resolveDropPath(event: DragEvent, getPathForFile: ((file: File) => string | null) | undefined): string | null {
   const dt = event.dataTransfer;
   if (!dt) {
@@ -79,7 +75,7 @@ function resolveDropPath(event: DragEvent, getPathForFile: ((file: File) => stri
   return null;
 }
 
-/** drop overlay 半透明遮罩（上游 .terminal-drop-overlay 等价；内联样式避免样式表耦合） */
+/** drop overlay 半透明遮罩（内联样式避免样式表耦合） */
 function createDropOverlay(): HTMLDivElement {
   const overlay = document.createElement('div');
   overlay.className = 'terminal-drop-overlay';
@@ -150,7 +146,7 @@ export function wirePtyTerminalDrop(deps: PtyTerminalDropDeps): () => void {
     void dropFile(path);
   };
 
-  /** 上游 onDropFile → focus() → sendPath(path, false)：仅插入不执行 */
+  /** 聚焦终端后仅插入带引用路径，不执行 */
   const dropFile = async (path: string): Promise<void> => {
     term.focus();
     const platform = resolveTerminalShellPlatform(getRendererPlatform());
@@ -160,7 +156,7 @@ export function wirePtyTerminalDrop(deps: PtyTerminalDropDeps): () => void {
     if (!write) {
       return;
     }
-    // 上游 sendText(text, shouldExecute=false, forceBracketedPasteMode=true)
+    // 按需括号粘贴包裹，仅插入不执行
     let text = prepared;
     if (term.modes.bracketedPasteMode) {
       text = `\x1b[200~${text}\x1b[201~`;

@@ -59,7 +59,7 @@ export type TerminalInstance = {
   fit: FitAddon;
   searchAddon: SearchAddon;
   /**
-   * 终端内容序列化（VS Code xtermTerminal.serializeAddon 1:1）：
+   * 终端内容序列化（serializeAddon）：
    * 不传参数 = 整个缓冲区（可见区 + scrollback）；传 startMarker/endMarker 时按行区间裁剪，
    * 行号钳制语义与上游 getRangeAsVT 一致（0..lastLine，end >= start）。
    * 导出/诊断/重启重放消费。

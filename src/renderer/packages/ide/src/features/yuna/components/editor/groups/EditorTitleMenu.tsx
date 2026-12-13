@@ -38,7 +38,7 @@ export type EditorTitleMenuProps = {
 	onClose: () => void;
 };
 
-/** 编辑器标题「更多」菜单（VSCode EditorTitle secondary 动作组） */
+/** 编辑器标题「更多」菜单（标题栏次级动作组） */
 export function EditorTitleMenu({ x, y, entries, onAction, onClose }: EditorTitleMenuProps) {
 	// 菜单根引用（点击外部关闭与视口内收敛定位）
 	const rootRef = useRef<HTMLDivElement | null>(null);

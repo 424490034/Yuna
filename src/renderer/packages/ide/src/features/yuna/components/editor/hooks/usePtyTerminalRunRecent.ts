@@ -25,10 +25,10 @@ export type PtyTerminalRunRecentDeps = {
 };
 
 /**
- * 「运行最近命令」hook（VS Code showRunRecentQuickPick 1:1）：
+ * 「运行最近命令」hook：
  * - 状态：打开类型（命令/目录）、输入过滤值、过滤模式（contiguous/fuzzy）、active 索引；
  * - 内部入口：Ctrl+Alt+R（Run Recent Command）/ Ctrl+G（Go to Recent Directory）——
- *   对应 VS Code 非辅助技术默认键位；先挂容器捕获监听，未接全局快捷键表（留接线）；
+ *   为默认键位；先挂容器捕获监听，未接全局快捷键表（留接线）；
  * - 过滤：按展示 label 连续/模糊匹配，空段剔除；
  * - active 联动：选中命令项时终端滚动 reveal 到该命令提示符行（上游 markTracker.revealRange
  *   的等价简化：以提示符行为锚点；先保存视口位置，隐藏/无命令时恢复）；
@@ -202,7 +202,7 @@ export function usePtyTerminalRunRecent(deps: PtyTerminalRunRecentDeps): {
 		setActiveIndexState(index);
 	}, []);
 
-	// 内部快捷键入口：容器捕获阶段监听（VS Code 默认键位）
+	// 内部快捷键入口：容器捕获阶段监听（默认键位）
 	// Ctrl+Alt+R → Run Recent Command；Ctrl+G → Go to Recent Directory。
 	// 仅终端聚焦（事件目标在容器内）时触发；未接全局快捷键表，留主任务接线。
 	useEffect(() => {
@@ -214,7 +214,7 @@ export function usePtyTerminalRunRecent(deps: PtyTerminalRunRecentDeps): {
 			if (!activeRef.current || openRef.current !== null) {
 				return;
 			}
-			// 键位对应 VS Code 非辅助技术默认：WinCtrl（macOS 亦为实体 Ctrl 键）+ Alt + R / Ctrl + G
+			// 默认键位：WinCtrl（macOS 亦为实体 Ctrl 键）+ Alt + R / Ctrl + G
 			const isRunRecentCommand = event.ctrlKey && event.altKey && (event.key === 'r' || event.key === 'R');
 			const isGoToRecentDirectory = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && (event.key === 'g' || event.key === 'G');
 			if (!isRunRecentCommand && !isGoToRecentDirectory) {

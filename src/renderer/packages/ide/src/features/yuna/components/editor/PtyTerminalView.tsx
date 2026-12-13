@@ -38,9 +38,9 @@ export type PtyTerminalViewProps = {
 };
 
 /**
- * 与主进程 node-pty 会话绑定的 xterm；输入直接进伪终端（VS Code 式交互 shell）。
+ * 与主进程 node-pty 会话绑定的 xterm；输入直接进伪终端（交互式 shell）。
  * 快捷键由 terminalSettings.hotkeys 配置。
- * 实例级交互（对应 VS Code）：查找栏三开关与 n/m 计数、运行最近命令/最近目录快速选择、
+ * 实例级交互：查找栏三开关与 n/m 计数、运行最近命令/最近目录快速选择、
  * 文件拖放插入路径（装配在引擎/装配 hook 内）、会话重启（保留 scrollback）。
  */
 export function PtyTerminalView({
@@ -174,7 +174,7 @@ export function PtyTerminalView({
 		}
 	}, [getCommandSnapshotRef, closeContextMenu, insertTerminalSnapshot]);
 
-	// 重启会话：保留 xterm 内容，创建新 pty 会话并重新订阅（VS Code reattachProcess 等价）
+	// 重启会话：保留 xterm 内容，创建新 pty 会话并重新订阅（重启后重新附着进程）
 	const handleRestartSession = useCallback(async () => {
 		const result = await restartSessionRef.current();
 		if (result.ok) {
@@ -199,7 +199,7 @@ export function PtyTerminalView({
 		closeContextMenu();
 		onSessionSplit?.(boundSessionId);
 	}, [closeContextMenu, onSessionSplit, boundSessionId]);
-	// 右键菜单「重启终端」：保留 scrollback，新 pty 以旧 cwd 重建（VS Code reattachProcess 语义）
+	// 右键菜单「重启终端」：保留 scrollback，新 pty 以旧 cwd 重建（重启后重新附着进程）
 	const handleMenuRestart = useCallback(() => {
 		closeContextMenu();
 		void handleRestartSession();
@@ -303,7 +303,7 @@ export function PtyTerminalView({
 					</div>
 				) : null}
 				<div ref={containerRef} className="xterm-viewport" />
-				{/* 运行最近命令 / 最近目录浮层（VS Code showRunRecentQuickPick；内部快捷键 Ctrl+Alt+R / Ctrl+G） */}
+				{/* 运行最近命令 / 最近目录浮层（内部快捷键 Ctrl+Alt+R / Ctrl+G） */}
 				{runRecent.runRecent && active ? (
 					<PtyTerminalRunRecentQuickPick
 						locale={locale}

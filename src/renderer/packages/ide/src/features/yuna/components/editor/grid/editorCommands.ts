@@ -48,7 +48,7 @@ function orthogonalOf(d: 'right' | 'down'): GroupDirection {
 	return d === 'right' ? 'down' : 'right';
 }
 
-/** 命令表：VS Code 命令 id → 执行函数 */
+/** 命令表：命令 id → 执行函数 */
 export function createEditorCommands(api: EditorCommandsApi): Record<string, () => void> {
 	/** 按方向拆分（复制活动编辑器到新组，尺寸策略随设置） */
 	const split = (direction: GroupDirection): void => {

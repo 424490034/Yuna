@@ -12,11 +12,11 @@ export type PtyTerminalControls = {
 	pasteFromClipboard(): Promise<boolean>;
 	selectAll(): void;
 	hasSelection(): boolean;
-	/** 清屏（VS Code: workbench.action.terminal.clear） */
+	/** 清屏 */
 	clear?(): void;
-	/** 运行选中文本（VS Code: workbench.action.terminal.runSelectedText） */
+	/** 运行选中文本（先聚焦终端再写入） */
 	runSelectedText?(): Promise<void>;
-	/** 打开终端查找（VS Code: workbench.action.terminal.find） */
+	/** 打开终端查找 */
 	openFind?(): void;
 };
 
@@ -196,15 +196,15 @@ export function wirePtyTerminalInput(deps: PtyTerminalInputDeps): () => void {
 	};
 }
 
-// 运行选中文本能力（VS Code: workbench.action.terminal.runSelectedText / TerminalInstance.runSelectedText）
-// write 为会话写通道（term:sessionWrite 封装），由引擎装配时注入；无活动会话时写入失败即静默忽略（1:1）
+// 运行选中文本能力（先聚焦终端再逐行写入并执行）
+// write 为会话写通道（term:sessionWrite 封装），由引擎装配时注入；无活动会话时写入失败即静默忽略
 export function createPtyTerminalRunSelectedText(deps: {
 	term: Terminal;
 	write: (data: string) => Promise<void> | void;
 }): () => Promise<void> {
 	const { term, write } = deps;
 	return async () => {
-		// VS Code 先聚焦终端再执行
+		// 先聚焦终端再执行
 		term.focus();
 		const selection = term.getSelection();
 		if (!selection) {

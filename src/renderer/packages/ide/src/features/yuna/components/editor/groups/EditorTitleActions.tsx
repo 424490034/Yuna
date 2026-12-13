@@ -14,7 +14,7 @@ export type EditorTitleOpenedEditor = {
 	title: string;
 };
 
-/** 编辑器标题动作栏 props（VSCode diff 编辑器标题栏 5 按钮 + 更多菜单） */
+/** 编辑器标题动作栏 props（diff 编辑器标题栏 5 按钮 + 更多菜单） */
 export type EditorTitleActionsProps = {
 	/** diff 对比态（活动组且活动 tab 存在行内 diff） */
 	isDiffMode: boolean;

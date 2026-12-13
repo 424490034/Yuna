@@ -11,7 +11,7 @@ export type PtyTerminalSearchDeps = {
 	active: boolean;
 };
 
-// 搜索状态（对应 VS Code SimpleFindWidget：查询词与三开关跨开关保持，不因关闭重置）
+// 搜索状态：查询词与三开关跨开关保持，不因关闭重置
 export type PtyTerminalSearchState = {
 	open: boolean;
 	query: string;

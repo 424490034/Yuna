@@ -1,6 +1,6 @@
 /**
  * 终端输出合批器测试：同帧合并、跨帧顺序、容量阈值、销毁清理、
- * 流控（VS Code FlowControlConstants 语义：高水位暂停 / 低水位恢复 / ack 聚合 / 强制恢复）。
+ * 流控（高水位暂停 / 低水位恢复 / ack 聚合 / 强制恢复）。
  */
 import {
   createTerminalWriteBatcher,
@@ -146,8 +146,8 @@ describe('createTerminalWriteBatcher', () => {
     expect(harness.batcher.pendingLength()).toBe(0);
   });
 
-  describe('流控（VS Code FlowControlConstants 语义）', () => {
-    it('默认常量 1:1 对齐上游 FlowControlConstants', () => {
+  describe('流控（高/低水位与 ack 聚合语义）', () => {
+    it('默认常量符合设计阈值', () => {
       expect(TERMINAL_HIGH_WATERMARK_CHARS).toBe(100000);
       expect(TERMINAL_LOW_WATERMARK_CHARS).toBe(5000);
       expect(TERMINAL_CHAR_COUNT_ACK_SIZE).toBe(5000);

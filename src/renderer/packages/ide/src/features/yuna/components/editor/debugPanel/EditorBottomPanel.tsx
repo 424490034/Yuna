@@ -5,7 +5,7 @@
  * terminal/debug 作为内置面板迁入，会话常驻挂载（切 tab 不销毁 PTY）。
  * 新增 props 均为可选：既有调用点（EditorMainPanel）零改动可编译，缺省行为不回归。
  *
- * 终端区域对应 VS Code（terminalTabbedView / terminalGroupService / terminalTabsList）：
+ * 终端区域：多标签 / 分组 / 标签列表：
  * - 左侧终端 tab 列表：进程名/标题、活动会话指示、退出状态装饰（成功/失败）、
  *   重命名入口（右键菜单 + term:sessionRename）、关闭按钮；
  * - 右侧 pane 树：右键「右侧拆分/下方拆分」按 n-pane 拆分，sash 分隔条拖拽改比例、
@@ -174,8 +174,8 @@ const TERMINAL_PANE_TREE_KEY = 'yuna:editor-terminal-pane-tree-v1';
 const TERMINAL_SESSION_META_KEY = 'yuna:editor-terminal-session-meta-v1';
 
 /**
- * 应用重启后 revive 会话上限（对应 VS Code 环境恢复的有限进程恢复语义，
- * 见 terminalGroupService.ts revive process 流程；防止重启时大量 pty 并发拉起）。
+ * 应用重启后 revive 会话上限（有限进程恢复语义，
+ * 防止重启时大量 pty 并发拉起）。
  */
 const TERMINAL_REVIVE_MAX_SESSIONS = 5;
 
@@ -325,7 +325,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   // 当前查看线程 id（Debug 面板数据作用域）
   const threadId = useSyncExternalStore(subscribeAcpStream, getAcpVisibleThreadId, () => null);
 
-  // ---- 终端 pane 树（VS Code 终端面板 n-pane 布局） ----
+  // ---- 终端 pane 树（n-pane 布局） ----
   // pane 树：叶子 = 会话组（一组会话共用 pane，activeIndex 指向展示会话），分支 = 方向节点
   const [paneTree, setPaneTree] = useState<TerminalPaneTree>(null);
   // 持久化布局是否已在首轮对账时读取（防止挂载早期空会话覆盖存量布局）
@@ -342,7 +342,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   const [adoptedSessions, setAdoptedSessions] = useState<EditorPtySession[]>([]);
   // 会话标题元数据（订阅全局会话表：rename 后标题即时刷新）
   const [sessionMeta, setSessionMeta] = useState<Record<string, { title?: string }>>({});
-  // 已退出会话幽灵行（VS Code：退出后保留行展示退出状态装饰，直到手动关闭）
+  // 已退出会话幽灵行（退出后保留行展示退出状态装饰，直到手动关闭）
   const [ghostSessions, setGhostSessions] = useState<
     Record<string, { title: string; exitCode: number | null }>
   >({});
@@ -350,7 +350,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   const suppressGhostRef = useRef<Set<string>>(new Set());
   // 重启替换映射：oldId → 内部新 pty id（tab 身份保持 oldId；exit/关闭经由映射联动回收）
   const replacedSessionsRef = useRef<Map<string, string>>(new Map());
-  // tab 行右键菜单（VS Code terminalTabsList 上下文菜单）
+  // tab 行右键菜单（新建/重命名/拆分/收回/关闭）
   const [tabListMenu, setTabListMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null);
   // 菜单落点：先按估算尺寸钳制，挂载后按实测尺寸二次修正（估算高度偏小时避免贴死视口底缘）
   const tabMenuRef = useRef<HTMLDivElement | null>(null);
@@ -562,7 +562,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     }
   }, []);
 
-  /** 应用重启 revive：按持久化 cwd 逐个重建会话并映射回 pane 树（VS Code revive process 语义） */
+  /** 应用重启 revive：按持久化 cwd 逐个重建会话并映射回 pane 树 */
   const startRevive = useCallback(
     (plan: { ids: string[]; meta: Record<string, { cwd?: string; title?: string }> }) => {
       const shell = getShell();
@@ -593,7 +593,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
         } catch {
           // 忽略：查询失败按全部已死处理（与重启判定保持一致）
         }
-        // revive 上限：超出部分不重建，由对账按死会话剪枝（对应 VS Code 恢复限量）
+        // revive 上限：超出部分不重建，由对账按死会话剪枝（恢复限量）
         const targets = plan.ids
           .filter((id) => {
             const cwd = plan.meta[id]?.cwd;
@@ -705,7 +705,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
       return;
     }
     let next: TerminalPaneTree;
-    // 拆分意图消费：新建会话落地为独立 pane（VS Code splitPane：新 pane 在源 pane 右/下侧）
+    // 拆分意图消费：新建会话落地为独立 pane（新 pane 在源 pane 右/下侧）
     const pending = pendingSplitRef.current;
     if (pending) {
       const unassigned = allSessions.filter(
@@ -895,7 +895,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   );
 
   /**
-   * 终端重启完成（视图绑定切换后回调，VS Code reattachProcess 后的宿主侧收尾）：
+   * 终端重启完成（视图绑定切换后回调，宿主侧收尾）：
    * tab 身份保持 oldId 不变（pane 树/宿主列表/视图 key 均不动，避免 key 重挂载丢失
    * xterm scrollback），仅回收旧 pty 并记录替换映射；后续旧会话 exit 与用户关闭都
    * 经由映射把内部新 pty 一并处理。cwd/title 元数据回填 oldId（应用重启 revive 依据）。
@@ -1047,7 +1047,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     [appendTerminal],
   );
 
-  /** 收回单栏（VS Code unsplit/join 语义）：全部会话并入聚焦 pane，进程保留 */
+  /** 收回单栏：全部会话并入聚焦 pane，进程保留 */
   const unsplitToSinglePane = useCallback(() => {
     setTabListMenu(null);
     setPaneTree((prev) => {
@@ -1092,7 +1092,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     [onDetachSession],
   );
 
-  /** tab 行放置：同 pane 重排 / 跨 pane 移动（VS Code 拖到另一组 = 移动）；外部会话走收养 */
+  /** tab 行放置：同 pane 重排 / 跨 pane 移动（拖到另一组 = 移动）；外部会话走收养 */
   const handleDropOnRow = useCallback(
     (sourceId: string, targetId: string) => {
       if (sourceId === targetId) {
@@ -1153,7 +1153,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     [],
   );
 
-  /** sash 双击：等分相邻两块（VS Code 双击分隔条均分行为） */
+  /** sash 双击：等分相邻两块 */
   const handleSashEqualize = useCallback((branchId: string, index: number) => {
     setPaneTree((prev) => equalizePaneSash(prev, branchId, index));
   }, []);
@@ -1163,7 +1163,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     setPaneTree((prev) => stepPaneSashRatio(prev, branchId, index, delta));
   }, []);
 
-  /** 终端内右键菜单「重命名」：弹宿主重命名弹窗（VS Code Rename…） */
+  /** 终端内右键菜单「重命名」：弹宿主重命名弹窗 */
   const handleMenuSessionRename = useCallback(
     (sessionId: string) => {
       const session = allSessionsRef.current.find((item) => item.id === sessionId);
@@ -1174,7 +1174,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     [],
   );
 
-  /** 终端内右键菜单「拆分终端」：VS Code 默认向右拆分（新 pane 在源 pane 右侧） */
+  /** 终端内右键菜单「拆分终端」：默认向右拆分（新 pane 在源 pane 右侧） */
   const handleMenuSessionSplit = useCallback(
     (sessionId: string) => {
       requestSplitPane(sessionId, 'horizontal');
@@ -1182,7 +1182,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     [requestSplitPane],
   );
 
-  /** 终端本地文件链接打开（VS Code 本地链接 = 在编辑器打开并定位行列）：
+  /** 终端本地文件链接打开（本地链接 = 在编辑器打开并定位行列）：
       绝对路径 → 工作区 folder（最长前缀匹配）→ rel；不在工作区的路径回落内置浏览器打开 */
   const handleTerminalOpenPath = useCallback(
     (target: { path: string; line?: number; col?: number }) => {
@@ -1197,7 +1197,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
           roots.push({ rootKey: 'main', root: workspaceRoot });
         }
       }
-      // 最长前缀匹配：多根工作区按最深根解析（对应 VS Code 按归属 folder 打开的语义）
+      // 最长前缀匹配：多根工作区按最深根解析（按归属 folder 打开的语义）
       let matched: { rootKey: string; rel: string; rootLength: number } | null = null;
       const lowerPath = normalized.toLowerCase();
       for (const { rootKey, root } of roots) {
@@ -1329,7 +1329,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     );
   };
 
-  /** tab 行渲染（VS Code terminalTabsList：状态图标 + 标题 + 关闭按钮 + 活动指示） */
+  /** tab 行渲染（状态图标 + 标题 + 关闭按钮 + 活动指示） */
   const renderSessionRow = (session: EditorPtySession): ReactNode => {
     const title = displayTitle(session);
     const isActiveRow = session.id === activeSessionId;
@@ -1350,7 +1350,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
           if (!draggedId) {
             return;
           }
-          // 落点在终端内容区之外 → 拖出为独立终端窗口（VS Code detached 语义）
+          // 落点在终端内容区之外 → 拖出为独立终端窗口（分离语义）
           const rect = terminalBodyRef.current?.getBoundingClientRect();
           if (
             !rect ||
@@ -1431,7 +1431,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
       >
         <div className="ref-editor-panel-terminal-tabs">
           <div className="ref-editor-terminal-tabs-scroll" role="tablist" aria-label={t('app.terminalTab')}>
-            {/* 面板 tab（Problems/Output/终端/调试；终端会话 tab 迁入终端内容区左侧列表，对应 VS Code） */}
+            {/* 面板 tab（Problems/Output/终端/调试；终端会话 tab 迁入终端内容区左侧列表） */}
             {tabs.map((tab) => (
               <div key={tab.id} className={`ref-editor-terminal-tab ${activeTab === tab.id ? 'is-active' : ''}`} role="presentation">
                 <button
@@ -1536,7 +1536,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
                   })}
                 </Fragment>
               ))}
-              {/* 已退出会话幽灵行（VS Code：退出状态装饰直到手动关闭） */}
+              {/* 已退出会话幽灵行（退出状态装饰直到手动关闭） */}
               {ghostEntries.length > 0 ? (
                 <div className="ref-editor-terminal-tablist-sep" role="presentation" />
               ) : null}
@@ -1613,7 +1613,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
           ) : null}
         </div>
       </div>
-      {/* 终端 tab 上下文菜单（VS Code terminalTabsList 右键项：新建/重命名/拆分/收回/关闭） */}
+      {/* 终端 tab 上下文菜单（右键项：新建/重命名/拆分/收回/关闭） */}
       {tabListMenu && tabMenuPos ? (
         <div
           ref={tabMenuRef}

@@ -1,15 +1,12 @@
 /**
  * 终端 Profile 选择器数据源：最近使用记录存储 + 选择器数据组装 API。
  *
- * 最近使用存储行为保持不变；数据组装对照 VS Code
- * src/vs/workbench/contrib/terminal/browser/terminalProfileQuickpick.ts 的
- * picker 数据模型增量对应：
- * - 组内默认 profile 置顶（_sortProfileQuickPickItems 的 default-first 比较器）
- * - 其余条目按显示名 localeCompare 排序（1:1 同源比较器）
+ * 最近使用存储行为保持不变；数据组装规则：
+ * - 组内默认 profile 置顶（default-first 比较器）
+ * - 其余条目按显示名 localeCompare 排序
  * - 最近使用（recents）按时间倒序、去重、条数截断
- * - 别名显示：overrideName/内置覆盖名优先，缺省回退 profile.name
- * - 分组顺序：最近使用 → 用户自定义 → 内置/检测（对应 VS Code
- *   profiles → contributed → detected 的分区顺序）
+ * - 别名显示：内置覆盖名优先，缺省回退 profile.name
+ * - 分组顺序：最近使用 → 用户自定义 → 内置/检测
  */
 
 import { readLocal, writeLocal, removeLocal } from '../../../utils/localStore';
@@ -68,7 +65,7 @@ export type TerminalProfileSelectorProfileInput = {
 	kind?: 'local' | 'ssh';
 };
 
-/** 选择器分组类型：最近使用 / 常规列表（对应 VS Code recent 与 profiles 分区） */
+/** 选择器分组类型：最近使用 / 常规列表 */
 export type TerminalProfileSelectorSection = 'recent' | 'profile';
 
 /** 选择器单行条目 */
@@ -79,7 +76,7 @@ export type TerminalProfileSelectorItem = {
 	group: string;
 	/** 显示名：别名（内置覆盖名等）优先，缺省回退 profile.name */
 	displayName: string;
-	/** 别名原文；无别名时为 undefined（对应 VS Code overrideName 语义） */
+	/** 别名原文；无别名时为 undefined */
 	alias?: string;
 	/** 是否默认 profile（组内置顶） */
 	isDefault: boolean;
@@ -115,7 +112,7 @@ function defaultIsBuiltinId(profileId: string): boolean {
 	return profileId.startsWith('builtin:');
 }
 
-/** 组内排序比较器（1:1 对应 VS Code _sortProfileQuickPickItems：默认置顶 + localeCompare） */
+/** 组内排序比较器：默认置顶 + localeCompare */
 function compareSelectorItems(a: TerminalProfileSelectorItem, b: TerminalProfileSelectorItem): number {
 	if (a.isDefault !== b.isDefault) {
 		return a.isDefault ? -1 : 1;
@@ -126,11 +123,11 @@ function compareSelectorItems(a: TerminalProfileSelectorItem, b: TerminalProfile
 /**
  * 组装终端 profile 选择器数据模型（纯函数，不触发任何 IO，最近记录读一次存储）。
  *
- * 行为对照 VS Code terminalProfileQuickpick：
+ * 行为规则：
  * - 最近组内条目按时间倒序（存储层 unshift 保证），默认 profile 置顶于组首；
  * - 常规列表按"用户自定义 → 内置"分区，组内默认置顶、其余按显示名 localeCompare；
  * - 已出现在最近组的 profile 默认不重复进入常规列表（去重）；
- * - 最近记录中已不存在的 id 直接丢弃（对应 VS Code recents 仅保留可用 profile）。
+ * - 最近记录中已不存在的 id 直接丢弃（recents 仅保留可用 profile）。
  */
 export function buildTerminalProfileSelectorModel(
 	params: BuildTerminalProfileSelectorModelParams

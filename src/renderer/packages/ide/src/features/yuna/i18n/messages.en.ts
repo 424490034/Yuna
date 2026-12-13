@@ -2620,12 +2620,12 @@ export const messagesEn: Record<string, string> = {
   'extensions.host.save': 'Save',
   'extensions.host.saving': 'Saving…',
   'extensions.host.saved': 'Saved',
-  'extensions.sync.title': 'Sync extensions from VS Code',
-  'extensions.sync.hint': 'Scan the VS Code extensions installed on this machine and copy them into Yuna; extensions already installed here are never overwritten.',
+  'extensions.sync.title': 'Sync installed extensions',
+  'extensions.sync.hint': 'Scan the extensions installed on this machine and copy them into Yuna; extensions already installed here are never overwritten.',
   'extensions.sync.defaultDir': 'Default directory: {{dir}}',
-  'extensions.sync.engine': 'Host supports VS Code {{version}}; extensions requiring a newer engine are skipped.',
+  'extensions.sync.engine': 'Host supports extension engine {{version}}; extensions requiring a newer engine are skipped.',
   'extensions.sync.infoFailed': 'Failed to read sync info: {{error}}',
-  'extensions.sync.action': 'Sync from VS Code',
+  'extensions.sync.action': 'Sync extensions',
   'extensions.sync.pickDir': 'Sync from a directory…',
   'extensions.sync.running': 'Syncing…',
   'extensions.sync.picking': 'Choosing directory…',
@@ -6631,7 +6631,7 @@ export const messagesEn: Record<string, string> = {
   'app.addTerminalCommandToChat': 'Add Full Command to Chat',
   'app.terminalSnapshotChip': 'Terminal snapshot · {{lines}} lines',
   'app.terminalSnapshotFailed': 'Failed to create terminal snapshot',
-  // ---- Editor terminal context menu (VS Code TerminalInstanceContext parity) ----
+  // ---- Editor terminal context menu ----
   'app.editorTerminalMenu.clear': 'Clear',
   'app.editorTerminalMenu.runSelectedText': 'Run Selected Text In Active Terminal',
   'app.editorTerminalMenu.restart': 'Restart Terminal',
@@ -6642,7 +6642,7 @@ export const messagesEn: Record<string, string> = {
   // ---- Editor terminal session error overlay ----
   'app.editorTerminalSessionErrorTitle': 'Terminal session failed',
   'app.editorTerminalSessionErrorHint': 'Session output is unavailable. Close this terminal tab and reopen it; if it persists, check terminal entries in the main-process logs.',
-  // ---- Editor title actions & "More" menu (VSCode EditorTitle parity) ----
+  // ---- Editor title actions & "More" menu ----
   'editor.title.openFile': 'Open File',
   'editor.title.prevChange': 'Previous Change',
   'editor.title.nextChange': 'Next Change',
