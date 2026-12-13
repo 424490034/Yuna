@@ -3,7 +3,7 @@
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { useI18n, type TFunction } from '../../../i18n';
-import type { CollabGuestView } from '../../../types/collabTypes';
+import type { CollabGuestView, CollabInputKind } from '../../../types/collabTypes';
 import { toMessageViews, type CollabStreamState } from './collabStreamModel';
 import { CollabSharedMessage } from './CollabSharedMessage';
 import type { CollabStreamConnection } from './useCollabGuestStream';
@@ -26,6 +26,13 @@ function connectionLabel(connection: CollabStreamConnection, t: TFunction): stri
 	if (connection === 'reconnecting') return t('settings.collab.connection.reconnecting');
 	if (connection === 'error') return t('settings.collab.connection.error');
 	return t('settings.collab.connection.idle');
+}
+
+/** 等待输入类型文案 */
+function waitingKindLabel(kind: CollabInputKind | null, t: TFunction): string {
+	if (kind === 'approval') return t('settings.collab.stream.waitingKind.approval');
+	if (kind === 'ask') return t('settings.collab.stream.waitingKind.ask');
+	return t('settings.collab.stream.waitingKind.dialog');
 }
 
 /** 共享会话只读视图 */
@@ -100,6 +107,12 @@ export function CollabSharedSessionView({ state, connection, guests, onReconnect
 				</div>
 			) : null}
 
+			{state.inputRequired ? (
+				<p className="ref-settings-proxy-hint ref-settings-collab-notice">
+					{t('settings.collab.stream.waitingInput', { kind: waitingKindLabel(state.inputKind, t) })}
+					{state.waitingTitle ? ` · ${state.waitingTitle}` : ''}
+				</p>
+			) : null}
 			{state.error && (!state.resync || state.error.code === 'digest-mismatch') ? (
 				<p className="ref-settings-collab-error">
 					{state.error.message || t('settings.collab.stream.errorFallback')}

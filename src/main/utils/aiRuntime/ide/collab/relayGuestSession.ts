@@ -4,7 +4,7 @@
  */
 import type { EventEmitter } from 'node:events';
 import type { CollabRoomView } from './roomTypes';
-import { COLLAB_PROTOCOL_VERSION, collabFail, collabOk, type CollabEntry, type CollabFrame, type CollabHostFrame, type CollabResult } from './types';
+import { COLLAB_PROTOCOL_VERSION, collabFail, collabOk, type CollabEntry, type CollabFrame, type CollabHostFrame, type CollabInputKind, type CollabResult } from './types';
 import {
   CollabRelayClient,
   type CollabRelayConfig,
@@ -117,6 +117,11 @@ export class CollabRelayGuestSession {
   private readonly rejoinBudget = new RelayRejoinBudget();
   private readonly timers: RelayRejoinTimers;
   private rejoinState: RelayRejoinState = 'active';
+  /** 宿主等待输入（从状态帧同步，供房间视图展示） */
+  private waitingInput: { inputRequired: boolean; inputKind: CollabInputKind | null } = {
+    inputRequired: false,
+    inputKind: null,
+  };
   private welcomeTimer: ReturnType<typeof setTimeout> | null = null;
   private snapshotProgressTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -210,6 +215,8 @@ export class CollabRelayGuestSession {
       nextSeq: this.guest.lastSeq + 1,
       relayEnabled: true,
       relayStatus: this.client.status,
+      inputRequired: this.waitingInput.inputRequired,
+      inputKind: this.waitingInput.inputKind,
     };
   }
 
@@ -511,6 +518,15 @@ export class CollabRelayGuestSession {
     }
     if (frame.t === 'op') {
       this.applyOp(frame.op.seq, frame.op.kind, frame.op.entry, frame.op.entryId, frame.op.scope);
+      return true;
+    }
+    if (frame.t === 'state') {
+      // info 状态帧携带宿主等待输入，记录供房间视图展示（老宿主缺省按无等待处理）
+      const required = frame.inputRequired === true;
+      this.waitingInput = {
+        inputRequired: required,
+        inputKind: required && frame.inputKind ? frame.inputKind : null,
+      };
       return true;
     }
     if (frame.t === 'error' && frame.resync) {

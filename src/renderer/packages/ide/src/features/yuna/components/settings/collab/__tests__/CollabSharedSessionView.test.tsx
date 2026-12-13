@@ -54,7 +54,35 @@ function renderView(frames: CollabHostFrame[]) {
 	);
 }
 
+/** 构造宿主等待输入状态帧 */
+function stateFrame(waiting?: { inputKind: 'approval' | 'ask' | 'dialog'; waitingTitle: string }): CollabHostFrame {
+	return {
+		v: 1,
+		sessionId: 'thread-1',
+		seq: 1,
+		t: 'state',
+		participants: 2,
+		scope: 'session',
+		...(waiting ? { inputRequired: true, inputKind: waiting.inputKind, waitingTitle: waiting.waitingTitle } : {}),
+	};
+}
+
 describe('CollabSharedSessionView', () => {
+	it('mirrors the host waiting input kind and title to the guest', () => {
+		renderView([
+			welcomeFrame('room_1', 0, []),
+			snapshotFrame([]),
+			stateFrame({ inputKind: 'approval', waitingTitle: 'write_file' }),
+		]);
+		expect(screen.getByText(/宿主正在等待权限审批/)).toBeInTheDocument();
+		expect(screen.getByText(/write_file/)).toBeInTheDocument();
+	});
+
+	it('hides the waiting hint once the host settles it', () => {
+		renderView([welcomeFrame('room_1', 0, []), snapshotFrame([]), stateFrame()]);
+		expect(screen.queryByText(/宿主正在等待/)).not.toBeInTheDocument();
+	});
+
 	it('renders the empty state before any snapshot arrives', () => {
 		render(
 			<I18nProvider>

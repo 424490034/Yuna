@@ -222,6 +222,26 @@ function readFrame(source: Record<string, unknown>): CollabResult<true> {
       if (!scope.ok) {
         return scope;
       }
+      // info 等待输入字段为后续可选扩展，缺失时按旧状态帧处理
+      const inputRequired = source.inputRequired;
+      if (inputRequired !== undefined && typeof inputRequired !== 'boolean') {
+        return collabFail('invalid-field', 'inputRequired 必须是布尔值');
+      }
+      const inputKind = source.inputKind;
+      if (
+        inputKind !== undefined &&
+        inputKind !== 'approval' &&
+        inputKind !== 'ask' &&
+        inputKind !== 'dialog'
+      ) {
+        return collabFail('invalid-field', 'inputKind 取值非法');
+      }
+      if (source.waitingTitle !== undefined) {
+        const waitingTitle = readString(source, 'waitingTitle', COLLAB_MAX_TEXT_CHARS, true);
+        if (!waitingTitle.ok) {
+          return waitingTitle;
+        }
+      }
       return collabOk(true);
     }
     case 'bye': {

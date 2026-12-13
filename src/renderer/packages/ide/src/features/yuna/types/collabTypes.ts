@@ -3,6 +3,9 @@
 /** 共享范围 */
 export type CollabShareScope = 'session' | 'room';
 
+/** 宿主等待的输入类型：权限审批、提问作答或其它对话框 */
+export type CollabInputKind = 'approval' | 'ask' | 'dialog';
+
 /** 房间视图 */
 export interface CollabRoomView {
 	/** 房间标识 */
@@ -29,6 +32,10 @@ export interface CollabRoomView {
 	relayEnabled: boolean;
 	/** relay 状态 */
 	relayStatus: string;
+	/** 宿主是否存在等待作答的挂起请求（老视图缺省，按 false 处理） */
+	inputRequired?: boolean;
+	/** 宿主最紧迫的等待类型（无挂起时为 null） */
+	inputKind?: CollabInputKind | null;
 }
 
 /** guest 视图 */
@@ -153,7 +160,17 @@ export type CollabHostFrame =
 			final: boolean;
 	  })
 	| (CollabFrameBase & { t: 'op'; op: CollabOpFrame })
-	| (CollabFrameBase & { t: 'state'; participants: number; scope: CollabFrameScope })
+	| (CollabFrameBase & {
+			t: 'state';
+			participants: number;
+			scope: CollabFrameScope;
+			/** 宿主是否存在等待作答的挂起请求（老宿主缺省，按 false 处理） */
+			inputRequired?: boolean;
+			/** 宿主最紧迫的等待类型（仅 inputRequired 为真时下发） */
+			inputKind?: CollabInputKind;
+			/** 等待请求的简短标题（仅 inputRequired 为真时下发） */
+			waitingTitle?: string;
+	  })
 	| (CollabFrameBase & { t: 'bye'; reason: string })
 	| (CollabFrameBase & { t: 'error'; code: string; message: string; resync?: boolean });
 
