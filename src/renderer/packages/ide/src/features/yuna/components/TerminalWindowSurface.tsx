@@ -6,7 +6,7 @@ import {
 } from './terminalWindow/terminalTabsWindowStorage';
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import type * as React from 'react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from '../i18n';
 import { Input, Modal } from 'antd';
 import type { InputRef } from 'antd';
@@ -1067,6 +1067,35 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     useState<TerminalContextMenuState | null>(null);
   const [tabHeaderContextMenu, setTabHeaderContextMenu] =
     useState<TabHeaderContextMenuState | null>(null);
+  // 菜单落点：先按估算尺寸钳制，挂载后按实测尺寸二次修正（估算高度偏小时避免贴死视口底缘）
+  const tabHeaderMenuRef = useRef<HTMLDivElement | null>(null);
+  const [tabHeaderMenuPos, setTabHeaderMenuPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!tabHeaderContextMenu || typeof window === 'undefined') {
+      setTabHeaderMenuPos(null);
+      return;
+    }
+    const padding = 8;
+    const estimatedWidth = 240;
+    const estimatedHeight = 300;
+    setTabHeaderMenuPos({
+      left: Math.max(padding, Math.min(tabHeaderContextMenu.x, window.innerWidth - estimatedWidth - padding)),
+      top: Math.max(padding, Math.min(tabHeaderContextMenu.y, window.innerHeight - estimatedHeight - padding)),
+    });
+  }, [tabHeaderContextMenu]);
+  useLayoutEffect(() => {
+    const el = tabHeaderMenuRef.current;
+    if (!el || !tabHeaderMenuPos || typeof window === 'undefined') {
+      return;
+    }
+    const padding = 8;
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(padding, Math.min(tabHeaderMenuPos.left, window.innerWidth - rect.width - padding));
+    const top = Math.max(padding, Math.min(tabHeaderMenuPos.top, window.innerHeight - rect.height - padding));
+    if (left !== tabHeaderMenuPos.left || top !== tabHeaderMenuPos.top) {
+      setTabHeaderMenuPos({ left, top });
+    }
+  }, [tabHeaderMenuPos]);
   // 标签重命名弹窗目标：null 表示弹窗隐藏
   const [tabRenameTarget, setTabRenameTarget] =
     useState<TerminalTabRenameTarget | null>(null);
@@ -2046,35 +2075,6 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     };
   }, [contextMenu]);
 
-  const tabHeaderContextMenuStyle = useMemo((): CSSProperties | undefined => {
-    if (!tabHeaderContextMenu || typeof window === 'undefined') {
-      return undefined;
-    }
-    const padding = 8;
-    const estimatedWidth = 240;
-    // 菜单含 7 个条目 + 2 个分隔线，估算高度需接近实际值，否则贴底 右键时仍会溢出屏幕
-    const estimatedHeight = 300;
-    return {
-      position: 'fixed',
-      zIndex: 170,
-      left: Math.max(
-        padding,
-        Math.min(
-          tabHeaderContextMenu.x,
-          window.innerWidth - estimatedWidth - padding,
-        ),
-      ),
-      top: Math.max(
-        padding,
-        Math.min(
-          tabHeaderContextMenu.y,
-          window.innerHeight - estimatedHeight - padding,
-        ),
-      ),
-      right: 'auto',
-    };
-  }, [tabHeaderContextMenu]);
-
   const onTabStripContextMenu = useCallback(
     (sessionId: string, event: ReactMouseEvent<HTMLDivElement>) => {
       event.preventDefault();
@@ -2515,12 +2515,13 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
         </div>
       </div>
 
-      {tabHeaderContextMenu ? (
+      {tabHeaderContextMenu && tabHeaderMenuPos ? (
         <div
+          ref={tabHeaderMenuRef}
           className="ref-uterm-dropdown ref-uterm-context-menu ref-uterm-tabstrip-context-menu"
           role="menu"
           aria-label={t('app.universalTerminalTabHeader.contextMenuLabel')}
-          style={tabHeaderContextMenuStyle}
+          style={{ left: tabHeaderMenuPos.left, top: tabHeaderMenuPos.top, zIndex: 170 }}
         >
           <button
             type="button"

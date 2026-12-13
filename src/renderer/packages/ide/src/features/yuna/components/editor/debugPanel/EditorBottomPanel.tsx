@@ -20,6 +20,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -351,6 +352,25 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   const replacedSessionsRef = useRef<Map<string, string>>(new Map());
   // tab 行右键菜单（VS Code terminalTabsList 上下文菜单）
   const [tabListMenu, setTabListMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null);
+  // 菜单落点：先按估算尺寸钳制，挂载后按实测尺寸二次修正（估算高度偏小时避免贴死视口底缘）
+  const tabMenuRef = useRef<HTMLDivElement | null>(null);
+  const [tabMenuPos, setTabMenuPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    setTabMenuPos(tabListMenu ? clampMenuPosition(tabListMenu.x, tabListMenu.y) : null);
+  }, [tabListMenu]);
+  useLayoutEffect(() => {
+    const el = tabMenuRef.current;
+    if (!el || !tabMenuPos || typeof window === 'undefined') {
+      return;
+    }
+    const padding = 8;
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(padding, Math.min(tabMenuPos.left, window.innerWidth - rect.width - padding));
+    const top = Math.max(padding, Math.min(tabMenuPos.top, window.innerHeight - rect.height - padding));
+    if (left !== tabMenuPos.left || top !== tabMenuPos.top) {
+      setTabMenuPos({ left, top });
+    }
+  }, [tabMenuPos]);
   // 重命名弹窗目标 / 输入值 / 提交中
   const [renameTarget, setRenameTarget] = useState<{ sessionId: string; initial: string } | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -1384,8 +1404,6 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     );
   };
 
-  const tabListMenuStyle = tabListMenu ? clampMenuPosition(tabListMenu.x, tabListMenu.y) : null;
-
   return (
     <>
       {/* 高度调整分隔条（双击切换最大化，官方 toggleMaximizedPanel 语义） */}
@@ -1596,12 +1614,13 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
         </div>
       </div>
       {/* 终端 tab 上下文菜单（VS Code terminalTabsList 右键项：新建/重命名/拆分/收回/关闭） */}
-      {tabListMenu && tabListMenuStyle ? (
+      {tabListMenu && tabMenuPos ? (
         <div
+          ref={tabMenuRef}
           className="ref-uterm-dropdown ref-uterm-context-menu ref-editor-terminal-tab-menu"
           role="menu"
           aria-label={t('app.universalTerminalTabHeader.contextMenuLabel')}
-          style={{ left: tabListMenuStyle.left, top: tabListMenuStyle.top, right: 'auto' }}
+          style={{ left: tabMenuPos.left, top: tabMenuPos.top, right: 'auto' }}
         >
           <button
             type="button"
