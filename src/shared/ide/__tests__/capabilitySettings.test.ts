@@ -4,6 +4,7 @@ import {
   normalizeBrowserEngineMode,
   normalizeCapabilitySettings,
   normalizeExternalBrowserMode,
+  normalizeRelayBrowserPreference,
 } from '../capabilitySettings';
 import { DEFAULT_PHASE7_CAPABILITY_SETTINGS } from '../capabilityPhase7Settings';
 
@@ -46,8 +47,20 @@ describe('capabilitySettings', () => {
       browserEngine: 'external',
       externalBrowserMode: 'dedicated',
       computerEnabled: true,
+      relayBrowser: 'auto',
       phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
+  });
+
+  it('中继目标浏览器偏好归一化', () => {
+    expect(normalizeRelayBrowserPreference('helium')).toBe('helium');
+    expect(normalizeRelayBrowserPreference('chrome')).toBe('chrome');
+    expect(normalizeRelayBrowserPreference('auto')).toBe('auto');
+    expect(normalizeRelayBrowserPreference('firefox')).toBe('auto');
+    expect(normalizeRelayBrowserPreference(undefined)).toBe('auto');
+    expect(
+      normalizeCapabilitySettings({ relayBrowser: 'helium' }).relayBrowser,
+    ).toBe('helium');
   });
 
   it('外置引擎判定', () => {

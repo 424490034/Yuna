@@ -4,7 +4,8 @@
   'use strict';
 
   var tabsApi = root.YunaRelay.tabs;
-  var relayRpc = root.YunaRelay.relayRpc;
+  // info 附加共享模块负责区分 relay 主动分离与外部原因
+  var attachments = root.YunaRelay.attachments;
 
   /**
    * 安装事件监听
@@ -32,7 +33,7 @@
         t: 'detached',
         tabId: source.tabId,
         reason: typeof reason === 'string' ? reason : 'unknown',
-        relayInitiated: relayRpc.consumeRelayDetach(source.tabId),
+        relayInitiated: attachments.attachmentEnded(source.tabId),
       });
     });
     tabsApi.installTabEvents(emit);

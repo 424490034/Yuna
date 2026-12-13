@@ -13,6 +13,12 @@ export type BrowserEngineMode = 'builtin' | 'external';
 /** 外置浏览器登录态模式：优先常用浏览器 / 仅 Yuna 专用 profile */
 export type ExternalBrowserMode = 'auto' | 'dedicated';
 
+/** 中继目标浏览器标识（对应 browser.relayBrowser 的命名浏览器） */
+export type RelayBrowserId = 'chrome' | 'chromium' | 'edge' | 'brave' | 'helium';
+
+/** 中继目标浏览器偏好：auto 自动识别 / 指定某个已安装浏览器 */
+export type RelayBrowserPreference = 'auto' | RelayBrowserId;
+
 /** 工具能力设置（浏览器引擎 + 登录态策略 + 电脑操作开关） */
 export type CapabilitySettings = {
   /** 浏览器引擎模式 */
@@ -21,6 +27,8 @@ export type CapabilitySettings = {
   externalBrowserMode: ExternalBrowserMode;
   /** 电脑操作（桌面控制）是否开启 */
   computerEnabled: boolean;
+  /** 中继目标浏览器偏好（可选；旧设置缺省按 auto 处理） */
+  relayBrowser?: RelayBrowserPreference;
   /** 七期能力设置（可选；旧设置文件缺省时读取安全默认） */
   phase7?: Phase7CapabilitySettings;
 };
@@ -30,6 +38,7 @@ export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
   browserEngine: 'builtin',
   externalBrowserMode: 'auto',
   computerEnabled: false,
+  relayBrowser: 'auto',
   phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
 };
 
@@ -38,6 +47,32 @@ export const EXTERNAL_BROWSER_MODES: readonly ExternalBrowserMode[] = ['auto', '
 
 /** 浏览器引擎模式白名单 */
 export const BROWSER_ENGINE_MODES: readonly BrowserEngineMode[] = ['builtin', 'external'];
+
+/** 中继目标浏览器白名单（不含 auto） */
+export const RELAY_BROWSER_IDS: readonly RelayBrowserId[] = [
+  'chrome',
+  'chromium',
+  'edge',
+  'brave',
+  'helium',
+];
+
+/** 中继目标浏览器偏好白名单（含 auto） */
+export const RELAY_BROWSER_PREFERENCES: readonly RelayBrowserPreference[] = [
+  'auto',
+  ...RELAY_BROWSER_IDS,
+];
+
+/** 归一化中继目标浏览器偏好：非法值回落 auto */
+export function normalizeRelayBrowserPreference(raw: unknown): RelayBrowserPreference {
+  if (
+    typeof raw === 'string' &&
+    (raw === 'auto' || RELAY_BROWSER_IDS.includes(raw as RelayBrowserId))
+  ) {
+    return raw as RelayBrowserPreference;
+  }
+  return 'auto';
+}
 
 /** 归一化浏览器引擎模式：非法值回落内置 */
 export function normalizeBrowserEngineMode(raw: unknown): BrowserEngineMode {
@@ -62,6 +97,7 @@ export function normalizeCapabilitySettings(raw?: unknown): CapabilitySettings {
     browserEngine: normalizeBrowserEngineMode(obj.browserEngine),
     externalBrowserMode: normalizeExternalBrowserMode(obj.externalBrowserMode),
     computerEnabled: obj.computerEnabled === true,
+    relayBrowser: normalizeRelayBrowserPreference(obj.relayBrowser),
     phase7: normalizePhase7CapabilitySettings(obj.phase7),
   };
 }
