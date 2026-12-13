@@ -12,6 +12,7 @@ import { resolveProviderIdentitySettings } from '../../../utils/providerIdentity
 import { ModelsToolbar } from './ModelsToolbar';
 import { ModelsProviderList } from './ModelsProviderList';
 import { ModelsDiscoverModal } from './ModelsDiscoverModal';
+import { SettingsModelsFrontierPanel } from '../SettingsModelsFrontierPanel';
 import { useProviderEditActions } from './useProviderEditActions';
 import { useProviderDiscover } from './useProviderDiscover';
 import { useOpenClawBridge } from './useOpenClawBridge';
@@ -222,6 +223,12 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 				providerIdentityOverridePreset={editActions.providerIdentityOverridePreset}
 				providerProxyOverrideMode={editActions.providerProxyOverrideMode}
 				providerProxyOverrideUrl={editActions.providerProxyOverrideUrl}
+			/>
+
+			<SettingsModelsFrontierPanel
+				modelEntries={allModelEntries}
+				modelProviders={allProviders}
+				t={t}
 			/>
 
 			{discover.providerDiscoverModal ? (

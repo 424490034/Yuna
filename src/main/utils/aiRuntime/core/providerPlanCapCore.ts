@@ -8,22 +8,13 @@
  */
 
 import { canonicalProviderType } from './providerPresetRegistry';
+import {
+  lookupProviderPlanMaxInFlight,
+  normalizePlanMaxInFlight,
+  resolveEffectivePlanMaxInFlight,
+} from '../../../../shared/ide/providerPlanLimit';
 
-/** 计划并发上限登记行 */
-interface ProviderPlanCapRow {
-  /** 规范 provider id（与预设归一后同形） */
-  providerId: string;
-  /** 该计划允许的在途请求上限 */
-  maxInFlight: number;
-}
-
-/**
- * 计划并发上限表：订阅型 provider 按套餐硬性上限登记；
- * 未登记的 provider 表示无计划级并发约束。
- */
-const PROVIDER_PLAN_CAP_ROWS: readonly ProviderPlanCapRow[] = [
-  { providerId: 'coralbricks-subscription', maxInFlight: 1 },
-];
+export { resolveEffectivePlanMaxInFlight };
 
 /**
  * 解析 provider 的计划并发上限
@@ -36,41 +27,7 @@ export function resolveProviderPlanMaxInFlight(providerId: string | undefined): 
   if (!canonical) {
     return undefined;
   }
-  const row = PROVIDER_PLAN_CAP_ROWS.find((candidate) => candidate.providerId === canonical);
-  if (!row) {
-    return undefined;
-  }
-  return normalizePlanLimit(row.maxInFlight);
-}
-
-/** 归一并发上限（非法/非正返回 undefined） */
-function normalizePlanLimit(value: number | undefined): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
-    return undefined;
-  }
-  return Math.floor(value);
-}
-
-/**
- * 解析生效的计划并发上限：设置项只能降低、不可抬高
- *
- * @param base 计划登记上限（缺省表示无计划约束）
- * @param setting 设置项覆盖值
- * @returns 生效上限；两者均无有效值时 undefined（表示不限并发）
- */
-export function resolveEffectivePlanMaxInFlight(
-  base: number | undefined,
-  setting: number | undefined,
-): number | undefined {
-  const registered = normalizePlanLimit(base);
-  const override = normalizePlanLimit(setting);
-  if (registered === undefined) {
-    return override;
-  }
-  if (override === undefined) {
-    return registered;
-  }
-  return Math.min(registered, override);
+  return lookupProviderPlanMaxInFlight(canonical);
 }
 
 /** 计划并发租约（凭证作用域 FIFO 排队） */
@@ -106,7 +63,7 @@ function createRelease(onRelease: () => void): () => void {
  * @returns 租约对象
  */
 export function createProviderPlanLane(maxInFlight: number | undefined): ProviderPlanLane {
-  const limit = normalizePlanLimit(maxInFlight) ?? 0;
+  const limit = normalizePlanMaxInFlight(maxInFlight) ?? 0;
   let inFlight = 0;
   const waiters: Array<() => void> = [];
 

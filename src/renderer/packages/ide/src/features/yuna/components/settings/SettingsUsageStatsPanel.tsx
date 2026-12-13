@@ -21,6 +21,8 @@ import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { useThreadCacheMetrics } from '../../hooks/useThreadCacheMetrics';
 import { CostDashboardPanel } from './cost/CostDashboardPanel';
 import { SettingsUsageModelShares } from './SettingsUsageModelShares';
+import { SettingsUsageAccountTotals } from './SettingsUsageAccountTotals';
+import { SettingsProviderPlanLimits } from './SettingsProviderPlanLimits';
 import { SettingsApprovalRecordsCard } from './observability/SettingsApprovalRecordsCard';
 import { SettingsUsageLedgerCard } from './observability/SettingsUsageLedgerCard';
 import {
@@ -628,6 +630,8 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 				{!settingsUsage.enabled ? <p className="ref-settings-usage-muted">{t('settings.usage.disabledState')}</p> : null}
 			</section>
 
+			<SettingsProviderPlanLimits providers={modelProviders} t={t} />
+
 			<div className="ref-settings-usage-toolbar">
 				<div className="ref-settings-usage-seg">
 					{USAGE_PERIODS.map((item) => (
@@ -645,6 +649,8 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 					{t('settings.usage.reload')}
 				</button>
 			</div>
+
+			<SettingsUsageAccountTotals events={filteredEvents} t={t} locale={locale} />
 
 			<CostDashboardPanel
 				period={period}
