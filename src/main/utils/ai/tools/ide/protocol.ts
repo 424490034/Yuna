@@ -1,6 +1,8 @@
 // info IDE 工具 worker JSONL RPC 协议（主进程与 Bun worker 共用，纯 TS 无外部依赖）
-// info 帧格式：每行一个 JSON 对象（JSON.stringify 保证值内无裸换行），\n 分隔，容忍 \r\n
+// info 帧格式：每行一个 JSON 对象（转义行/段分隔符保证值内无裸换行），\n 分隔，容忍 \r\n
 // info 差异点：init 帧并入 worker 启动即发的 ready 帧
+
+import { stringifyJsonLine } from '../../utils/jsonLineCore';
 
 /** IDE 工具白名单（文件套件 + 内核 LSP + 扩展 ast_grep/bash/eval/think/debug，与工具引擎白名单保持一致） */
 export const IDE_TOOL_NAMES = [
@@ -492,9 +494,9 @@ export function isMainToWorkerFrame(
 /** 单帧字符数上限（防异常数据撑爆缓冲；grep 万级命中 / MB 级读取远低于此） */
 export const IDE_TOOL_MAX_FRAME_CHARS = 64 * 1024 * 1024;
 
-/** 序列化一帧为 JSONL 行（含结尾换行）；超上限抛错（fail-loud） */
+/** 序列化一帧为 JSONL 行（含结尾换行；转义行/段分隔符）；超上限抛错（fail-loud） */
 export function encodeOmpFrame(frame: object): string {
-  const line = JSON.stringify(frame);
+  const line = stringifyJsonLine(frame);
   if (line.length > IDE_TOOL_MAX_FRAME_CHARS) {
     throw new Error(`IDE RPC 帧超限: ${line.length} > ${IDE_TOOL_MAX_FRAME_CHARS}`);
   }

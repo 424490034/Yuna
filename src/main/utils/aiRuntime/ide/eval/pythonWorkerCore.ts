@@ -5,6 +5,7 @@ import {
   ENGINE_RUNTIME_PYTHON,
   applyEngineProcessEnv,
 } from '../../securityCore/processEnvContract';
+import { stringifyJsonLine } from '../../../ai/utils/jsonLineCore';
 import { EVAL_PRELUDE_BRIDGE_NAME } from './evalPreludeHostCore';
 import { probeCandidates, runBoundedProbe } from './evalProbeCore';
 import type { ProbeSpawn } from './evalProbeCore';
@@ -262,12 +263,12 @@ export async function createPythonWorker(
     void killChildTree().finally(() => failReady(error));
   }, options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
 
-  // 写入一行协议数据
+  // 写入一行协议数据（转义行/段分隔符，Python 按行读取不切帧）
   const writeLine = (payload: unknown): void => {
     if (dead) {
       return;
     }
-    child.stdin.write(`${JSON.stringify(payload)}\n`);
+    child.stdin.write(`${stringifyJsonLine(payload)}\n`);
   };
 
   // 处理工具调用帧并回写结果
@@ -368,7 +369,7 @@ export async function createPythonWorker(
     }
     return new Promise<PythonWorkerReply>((resolve) => {
       pending = { id: cellId, resolve };
-      const line = `${JSON.stringify({ id: cellId, code })}\n`;
+      const line = `${stringifyJsonLine({ id: cellId, code })}\n`;
       child.stdin.write(line, (error) => {
         if (error) {
           failPending(error);

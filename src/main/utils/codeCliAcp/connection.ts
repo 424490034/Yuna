@@ -29,6 +29,7 @@ import { isNpxPackageCached as defaultIsNpxPackageCached } from './npx-cache';
 import { OrderedUpdateBatcher } from './orderedUpdateBatcher';
 import { StdinDrainWriter } from './stdinDrainWriter';
 import { TerminalDelegate } from './terminal-delegate';
+import { stringifyJsonLine } from '../ai/utils/jsonLineCore';
 import type { TerminalCreateParams, TerminalProcess } from './terminal-delegate';
 import { spawnTerminalProcess } from './terminal-spawn';
 
@@ -274,7 +275,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
   function request<T>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
     const id = nextId;
     nextId += 1;
-    const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
+    const payload = stringifyJsonLine({ jsonrpc: '2.0', id, method, params }) + '\n';
     return new Promise<T>((resolve, reject) => {
       let timer: NodeJS.Timeout | null = null;
       if (timeoutMs !== undefined) {
@@ -305,25 +306,25 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
 
   // info 通知（无 id 无响应）
   function notify(method: string, params: unknown): void {
-    stdinWriter.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+    stdinWriter.write(stringifyJsonLine({ jsonrpc: '2.0', method, params }) + '\n');
   }
 
   // info 响应请求（回写 server-initiated 请求，防死锁）
   function respondRequest(id: number | string, result: unknown): void {
-    stdinWriter.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
+    stdinWriter.write(stringifyJsonLine({ jsonrpc: '2.0', id, result }) + '\n');
   }
 
   // info 响应错误（-32601：能力未实现）
   function respondMethodNotFound(id: number | string): void {
     stdinWriter.write(
-      JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } }) + '\n',
+      stringifyJsonLine({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } }) + '\n',
     );
   }
 
   // info 响应错误（-32603：内部错误，含未知终端 id 等）
   function respondError(id: number | string, message: string): void {
     stdinWriter.write(
-      JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message } }) + '\n',
+      stringifyJsonLine({ jsonrpc: '2.0', id, error: { code: -32603, message } }) + '\n',
     );
   }
 
@@ -745,7 +746,7 @@ function toJsonRpcError(error: { code?: number; message: string; data?: unknown 
       promptTurnFirstUpdateLogged = false;
       const id = nextId;
       nextId += 1;
-      const payload = JSON.stringify({ jsonrpc: '2.0', id, method: 'session/prompt', params: { sessionId: currentSessionId, prompt: blocks } }) + '\n';
+      const payload = stringifyJsonLine({ jsonrpc: '2.0', id, method: 'session/prompt', params: { sessionId: currentSessionId, prompt: blocks } }) + '\n';
       return new Promise<{ stopReason: string }>((resolve, reject) => {
         // info 单回合超时兜底（缺省不启用；启用时超时即收敛并释放串行标记）
         let timeoutTimer: NodeJS.Timeout | null = null;

@@ -107,4 +107,12 @@ describe('mcp host contract', () => {
   it('encodeJsonLine 追加换行', () => {
     expect(encodeJsonLine({ a: 1 })).toBe('{"a":1}\n');
   });
+
+  // info 行/段分隔符不得切断 JSON-RPC 帧
+  it('encodeJsonLine 转义 U+0085/U+2028/U+2029 并保持单行', () => {
+    const text = 'N:"\u0085",L:"\u2028",P:"\u2029"';
+    const line = encodeJsonLine({ jsonrpc: '2.0', method: 'x', params: { text } });
+    expect(line.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)).toEqual([line.slice(0, -1), '']);
+    expect(JSON.parse(line).params.text).toBe(text);
+  });
 });
