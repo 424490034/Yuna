@@ -9932,7 +9932,40 @@ async function tryRunSideFileCommand(
   return true;
 }
 
-function startChatSend(
+/**
+ * 面板对话：按工作目录创建独立线程，返回供侧栏桥使用的会话键
+ * @param input 工作目录、标题、可选发起窗口
+ * @returns 会话键（= 线程 id）
+ */
+export async function createPanelChatThread(input: {
+  cwd: string;
+  title: string;
+  yunaWinId?: string;
+}): Promise<{ sessionKey: string }> {
+  const snapshot = readSnapshot();
+  const now = Date.now();
+  const thread: IdeChatThread = {
+    id: `thread-${now}-${randomUUID().slice(0, 6)}`,
+    title: input.title.slice(0, 200) || DEFAULT_THREAD_TITLE,
+    createdAt: now,
+    updatedAt: now,
+    previewCount: 0,
+    hasUserMessages: false,
+    workspaceRoot: identityKeyForExplicitRoot(input.cwd),
+  };
+  snapshot.threads.unshift(thread);
+  writeSnapshot(snapshot);
+  setThreadSurfaceOrigin(thread.id, null);
+  broadcastThreadsChanged({
+    reason: 'created',
+    threadId: thread.id,
+    workspaceRoot: thread.workspaceRoot ?? null,
+    sourceWinId: input.yunaWinId ?? 'browser-panel',
+  });
+  return { sessionKey: thread.id };
+}
+
+export function startChatSend(
   yunaWinId: string,
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {

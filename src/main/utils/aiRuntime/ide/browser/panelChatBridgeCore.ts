@@ -1,0 +1,362 @@
+// info 浏览器侧栏对话桥纯逻辑核心：入站帧校验、op 派发、IDE 线程事件映射
+// info 通过 ports 注入线程/发送/中断/模型能力，便于单测且不直接依赖 Electron 或原生消息通道
+
+/** 面板可选模型 */
+export interface PanelChatModel {
+  /** 模型 id */
+  id: string;
+  /** 提供方 */
+  provider: string;
+  /** 展示名 */
+  name: string;
+  /** 唯一键（provider/id） */
+  key: string;
+}
+
+/** 面板发送时携带的标签页上下文 */
+export interface PanelTabContext {
+  /** Chrome 标签 id */
+  tabId: number;
+  /** 当前地址 */
+  url?: string;
+  /** 标题 */
+  title?: string;
+}
+
+/** 打开会话入参 */
+export interface PanelOpenInput {
+  /** 工作目录 */
+  cwd: string;
+  /** 会话标题 */
+  title: string;
+  /** 绑定标签 */
+  tabIds?: number[];
+  /** 恢复的历史会话标识 */
+  resume?: string;
+}
+
+/** 发送入参 */
+export interface PanelSendInput {
+  /** 会话键（= IDE 线程 id） */
+  sessionKey: string;
+  /** 文本内容 */
+  text: string;
+  /** 图片附件 */
+  images?: unknown[];
+  /** 标签上下文 */
+  tabContext?: PanelTabContext;
+}
+
+/** 面板发往主进程的入站帧 */
+export type PanelInboundFrame =
+  | ({ op: 'open' } & PanelOpenInput)
+  | ({ op: 'send' } & PanelSendInput)
+  | { op: 'cancel'; sessionKey: string }
+  | { op: 'models' }
+  | { op: 'pastSessions'; cwds: string[] };
+
+/** 主进程回推面板的出站帧 */
+export type PanelOutboundFrame =
+  | { op: 'ready'; sessionKey: string; models: PanelChatModel[] }
+  | { op: 'delta'; sessionKey: string; text: string; kind: 'text' | 'thinking' }
+  | { op: 'done'; sessionKey: string; status: 'completed' | 'aborted' }
+  | { op: 'error'; sessionKey: string; message: string }
+  | { op: 'models'; models: PanelChatModel[] }
+  | { op: 'tool'; sessionKey: string; status: 'call' | 'result' | 'progress' };
+
+/** 由主进程注入的实际能力端口 */
+export interface PanelChatPorts {
+  /** 建/恢复会话，返回会话键 */
+  createThread(input: PanelOpenInput): Promise<{ sessionKey: string }>;
+  /** 发送用户回合 */
+  send(input: PanelSendInput): Promise<void> | void;
+  /** 中断当前回合 */
+  abort(sessionKey: string): Promise<void> | void;
+  /** 列出 IDE 已配置模型 */
+  listModels(): Promise<PanelChatModel[]>;
+}
+
+/** 出站帧发送回调 */
+export type PanelOutboundSink = (frame: PanelOutboundFrame) => void;
+
+/** 对话桥核心对外接口 */
+export interface PanelChatBridgeCore {
+  /** 处理一条入站帧（已校验） */
+  handleInboundFrame(frame: PanelInboundFrame): Promise<void>;
+  /** 处理一条 IDE 线程事件 */
+  onChatEvent(payload: unknown): void;
+  /** 是否为本次桥接拥有的会话 */
+  hasSession(sessionKey: string): boolean;
+  /** 释放状态 */
+  dispose(): void;
+}
+
+/** 读取非空字符串 */
+function readNonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+/** 读取字符串数组（缺省返回 undefined） */
+function readStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === 'string' && item.trim().length > 0) {
+      out.push(item.trim());
+    }
+  }
+  return out;
+}
+
+/** 读取数字数组（缺省返回 undefined） */
+function readNumberArray(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const out: number[] = [];
+  for (const item of value) {
+    if (typeof item === 'number' && Number.isInteger(item)) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/** 解析标签上下文 */
+function readTabContext(value: unknown): PanelTabContext | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.tabId !== 'number' || !Number.isInteger(record.tabId)) {
+    return undefined;
+  }
+  const context: PanelTabContext = { tabId: record.tabId };
+  if (typeof record.url === 'string') {
+    context.url = record.url;
+  }
+  if (typeof record.title === 'string') {
+    context.title = record.title;
+  }
+  return context;
+}
+
+/**
+ * 校验并解析入站帧
+ * @param raw 原始帧
+ * @returns 合法入站帧，非法返回 null
+ */
+export function parsePanelInboundFrame(raw: unknown): PanelInboundFrame | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const record = raw as Record<string, unknown>;
+  const op = readNonEmptyString(record.op);
+  if (!op) {
+    return null;
+  }
+  switch (op) {
+    case 'open': {
+      const title = readNonEmptyString(record.title);
+      if (!title) {
+        return null;
+      }
+      // info cwd 可缺省：专属工作区由主进程解析，面板无需知晓
+      const cwd = readNonEmptyString(record.cwd) ?? '';
+      const frame: PanelInboundFrame = { op: 'open', cwd, title };
+      const tabIds = readNumberArray(record.tabIds);
+      if (tabIds) {
+        frame.tabIds = tabIds;
+      }
+      const resume = readNonEmptyString(record.resume);
+      if (resume) {
+        frame.resume = resume;
+      }
+      return frame;
+    }
+    case 'send': {
+      const sessionKey = readNonEmptyString(record.sessionKey);
+      const text = typeof record.text === 'string' ? record.text : '';
+      if (!sessionKey || text.length === 0) {
+        return null;
+      }
+      const frame: PanelInboundFrame = { op: 'send', sessionKey, text };
+      if (Array.isArray(record.images)) {
+        frame.images = record.images;
+      }
+      const tabContext = readTabContext(record.tabContext);
+      if (tabContext) {
+        frame.tabContext = tabContext;
+      }
+      return frame;
+    }
+    case 'cancel': {
+      const sessionKey = readNonEmptyString(record.sessionKey);
+      return sessionKey ? { op: 'cancel', sessionKey } : null;
+    }
+    case 'models':
+      return { op: 'models' };
+    case 'pastSessions': {
+      const cwds = readStringArray(record.cwds);
+      return cwds && cwds.length > 0 ? { op: 'pastSessions', cwds } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** 读取 IDE 事件类型 */
+function readEventType(payload: Record<string, unknown>): string {
+  return typeof payload.type === 'string' ? payload.type : '';
+}
+
+/** 读取 IDE 事件线程 id */
+function readEventThreadId(payload: Record<string, unknown>): string {
+  return typeof payload.threadId === 'string' ? payload.threadId.trim() : '';
+}
+
+/**
+ * 将一条 IDE 线程事件映射为面板出站帧
+ * @param payload IDE 事件
+ * @param ownedSessions 归属本桥的会话集合
+ * @returns 出站帧或 null（非本次会话/无需转发）
+ */
+export function mapChatEventToOutbound(
+  payload: unknown,
+  ownedSessions: ReadonlySet<string>,
+): PanelOutboundFrame | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+  const record = payload as Record<string, unknown>;
+  const sessionKey = readEventThreadId(record);
+  if (!sessionKey || !ownedSessions.has(sessionKey)) {
+    return null;
+  }
+  const text = typeof record.text === 'string' ? record.text : '';
+  switch (readEventType(record)) {
+    case 'delta':
+      return { op: 'delta', sessionKey, text, kind: 'text' };
+    case 'thinking_delta':
+      return { op: 'delta', sessionKey, text, kind: 'thinking' };
+    case 'done': {
+      const aborted = record.terminalStatus === 'aborted';
+      return { op: 'done', sessionKey, status: aborted ? 'aborted' : 'completed' };
+    }
+    case 'error': {
+      const message = readNonEmptyString(record.message) ?? readNonEmptyString(record.error) ?? '回合失败';
+      return { op: 'error', sessionKey, message };
+    }
+    case 'tool_call':
+      return { op: 'tool', sessionKey, status: 'call' };
+    case 'tool_result':
+      return { op: 'tool', sessionKey, status: 'result' };
+    case 'tool_progress':
+      return { op: 'tool', sessionKey, status: 'progress' };
+    default:
+      return null;
+  }
+}
+
+/**
+ * 创建对话桥核心
+ * @param ports 注入能力
+ * @param sink 出站回调
+ * @returns 核心实例
+ */
+export function createPanelChatBridgeCore(
+  ports: PanelChatPorts,
+  sink: PanelOutboundSink,
+): PanelChatBridgeCore {
+  const ownedSessions = new Set<string>();
+  let disposed = false;
+
+  /** 安全出站（释放后静默） */
+  function emit(frame: PanelOutboundFrame): void {
+    if (disposed) {
+      return;
+    }
+    sink(frame);
+  }
+
+  /** 处理 open */
+  async function handleOpen(frame: Extract<PanelInboundFrame, { op: 'open' }>): Promise<void> {
+    const input: PanelOpenInput = { cwd: frame.cwd, title: frame.title };
+    if (frame.tabIds) {
+      input.tabIds = frame.tabIds;
+    }
+    if (frame.resume) {
+      input.resume = frame.resume;
+    }
+    const created = await ports.createThread(input);
+    ownedSessions.add(created.sessionKey);
+    const models = await ports.listModels();
+    emit({ op: 'ready', sessionKey: created.sessionKey, models });
+  }
+
+  /** 处理 send */
+  async function handleSend(frame: Extract<PanelInboundFrame, { op: 'send' }>): Promise<void> {
+    if (!ownedSessions.has(frame.sessionKey)) {
+      emit({ op: 'error', sessionKey: frame.sessionKey, message: '会话不存在' });
+      return;
+    }
+    const input: PanelSendInput = { sessionKey: frame.sessionKey, text: frame.text };
+    if (frame.images) {
+      input.images = frame.images;
+    }
+    if (frame.tabContext) {
+      input.tabContext = frame.tabContext;
+    }
+    await ports.send(input);
+  }
+
+  /** 处理 cancel */
+  async function handleCancel(frame: Extract<PanelInboundFrame, { op: 'cancel' }>): Promise<void> {
+    if (!ownedSessions.has(frame.sessionKey)) {
+      return;
+    }
+    await ports.abort(frame.sessionKey);
+  }
+
+  return {
+    async handleInboundFrame(frame: PanelInboundFrame): Promise<void> {
+      if (disposed) {
+        return;
+      }
+      switch (frame.op) {
+        case 'open':
+          await handleOpen(frame);
+          return;
+        case 'send':
+          await handleSend(frame);
+          return;
+        case 'cancel':
+          await handleCancel(frame);
+          return;
+        case 'models': {
+          const models = await ports.listModels();
+          emit({ op: 'models', models });
+          return;
+        }
+        case 'pastSessions':
+          // info 历史会话由 native host 直连 relay 处理，此处不重复实现
+          return;
+      }
+    },
+    onChatEvent(payload: unknown): void {
+      const frame = mapChatEventToOutbound(payload, ownedSessions);
+      if (frame) {
+        emit(frame);
+      }
+    },
+    hasSession(sessionKey: string): boolean {
+      return ownedSessions.has(sessionKey);
+    },
+    dispose(): void {
+      disposed = true;
+      ownedSessions.clear();
+    },
+  };
+}

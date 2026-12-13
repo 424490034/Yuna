@@ -98,6 +98,14 @@
             throw error;
           }
         }
+        case 'open':
+        case 'send':
+        case 'cancel':
+          // info 对话 op 经 panel-chat 通道发往主进程，结果以 panel 事件流回
+          if (typeof context.postPanel === 'function') {
+            context.postPanel(request);
+          }
+          return null;
         case 'reload':
           chrome.runtime.reload();
           return null;

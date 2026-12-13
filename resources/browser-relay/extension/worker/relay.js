@@ -23,6 +23,8 @@
     var onStatus = options && typeof options.onStatus === 'function' ? options.onStatus : function () {};
     var onRelayMessage =
       options && typeof options.onRelayMessage === 'function' ? options.onRelayMessage : function () {};
+    var onPanelFrame =
+      options && typeof options.onPanelFrame === 'function' ? options.onPanelFrame : function () {};
     var calls = new callsApi.RelayCalls();
     var chunks = protocol.createChunkCollector();
     var nativePort = null;
@@ -185,6 +187,10 @@
       }
       if (message.t === 'relay' && typeof message.line === 'string') {
         handleRelayLine(message.line);
+        return;
+      }
+      if (message.t === 'panel' && message.frame !== undefined) {
+        onPanelFrame(message.frame);
         return;
       }
       if (message.t === 'chunk') {
@@ -364,6 +370,19 @@
       return status;
     }
 
+    /** 发送一条侧栏对话帧到主进程 */
+    function postPanel(frame) {
+      try {
+        if (nativePort) {
+          nativePort.postMessage({ t: 'panel', frame: frame });
+          return true;
+        }
+        return false;
+      } catch (error) {
+        return false;
+      }
+    }
+
     return {
       connect: connect,
       dispose: dispose,
@@ -371,6 +390,7 @@
       sendRelayMessage: sendRelayMessage,
       call: callRelay,
       startLegacy: startLegacy,
+      postPanel: postPanel,
     };
   }
 

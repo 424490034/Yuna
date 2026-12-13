@@ -76,8 +76,10 @@ async function buildLocalCatalog(): Promise<ProviderCatalogItem[]> {
   }
 }
 
-/* 获取模型目录 */
-export default async function ({ requestBody }: LogicFuncProps<ModelsCatalogResponse, ModelsCatalogRequest>) {
+/* 获取模型目录（可复用）：返回合并后的模型目录条目 */
+export async function readModelsCatalog(
+  requestBody: ModelsCatalogRequest,
+): Promise<ProviderCatalogItem[]> {
   const manager = getGatewayManager();
 
   /* 本地账户目录始终作为结果基础（provider = 账户 id，与前端账户一致，保证配置弹框模型下拉可用） */
@@ -85,20 +87,20 @@ export default async function ({ requestBody }: LogicFuncProps<ModelsCatalogResp
 
   /* Gateway 未连接时直接返回本地目录 */
   if (!manager.isConnected()) {
-    return { result: localItems };
+    return localItems;
   }
 
   /* 网关已连接：优先尝试 models.catalog，不支持时回退到 models.list，再与本地目录合并 */
   let gatewayItems: ProviderCatalogItem[] = [];
   try {
-    const result = await manager.rpc('models.catalog', requestBody.body, 8000);
+    const result = await manager.rpc('models.catalog', requestBody, 8000);
     gatewayItems = readGatewayCatalogItems(result);
   } catch (err) {
     const errorMsg = String(err);
     /* Gateway 不支持 models.catalog 方法时，回退到 models.list */
     if (errorMsg.includes('unknown method')) {
       try {
-        const fallbackResult = await manager.rpc('models.list', requestBody.body, 8000);
+        const fallbackResult = await manager.rpc('models.list', requestBody, 8000);
         /* models.list 返回 { models: [...] } 或数组，统一按目录项归一 */
         gatewayItems = readGatewayCatalogItems(fallbackResult);
       } catch {
@@ -108,5 +110,10 @@ export default async function ({ requestBody }: LogicFuncProps<ModelsCatalogResp
     /* 其他错误仅保留本地目录 */
   }
 
-  return { result: mergeCatalogs(localItems, gatewayItems) };
+  return mergeCatalogs(localItems, gatewayItems);
+}
+
+/* 获取模型目录 */
+export default async function ({ requestBody }: LogicFuncProps<ModelsCatalogResponse, ModelsCatalogRequest>) {
+  return { result: await readModelsCatalog(requestBody.body) };
 }

@@ -41,15 +41,16 @@
         if (text.trim().charAt(0) === '/') {
           await runCommand(text);
         } else {
+          var sessionKey = await ctx.ensureSession();
           store.appendMessage({ role: 'user', text: text });
           setInput('');
-          store.appendMessage({
-            role: 'system',
-            text:
-              mode === 'steer'
-                ? '消息已加入本地会话队列，等待会话后端接入。'
-                : '当前中继未提供会话后端，消息已保存在本地记录。',
-          });
+          store.setWorking(true);
+          try {
+            await ctx.request({ op: 'send', sessionKey: sessionKey, text: text });
+          } catch (error) {
+            store.setWorking(false);
+            throw error;
+          }
         }
       } catch (error) {
         view.showError(error instanceof Error ? error.message : String(error));

@@ -11,6 +11,7 @@ import {
 } from './browserRelayCore';
 import { ensureBrowserRelayExtensionUpgrade } from './browserRelayUpgradeAssembly';
 import { ensureV2BrowserRelayNativeHost } from './v2/actions';
+import { startPanelChatServer, type PanelChatServerHandle } from './panelChatServer';
 
 /** 首次尝试延迟（毫秒；让主窗口与 IDE 初始化先完成） */
 const INITIAL_DELAY_MS = 12_000;
@@ -43,6 +44,9 @@ export interface BrowserRelayAutoConnectSnapshot {
 
 /** 是否已安排启动任务（避免重复调度） */
 let scheduled = false;
+
+/** 侧栏对话回环服务句柄 */
+let panelChatServer: PanelChatServerHandle | null = null;
 
 /** 是否已释放（释放后不再调度） */
 let disposed = false;
@@ -182,6 +186,7 @@ export function scheduleBrowserRelayAutoConnect(): void {
   }
   scheduled = true;
   setStatus('scheduled');
+  void ensurePanelChatServer();
   initialTimer = setTimeout(() => {
     initialTimer = null;
     void runAutoConnect(generation);
@@ -216,4 +221,20 @@ export function disposeBrowserRelayAutoConnect(): void {
   attempts = 0;
   lastError = undefined;
   setStatus('disposed');
+  if (panelChatServer) {
+    void panelChatServer.stop().catch(() => undefined);
+    panelChatServer = null;
+  }
+}
+
+/** 启动侧栏对话回环服务（幂等） */
+async function ensurePanelChatServer(): Promise<void> {
+  if (panelChatServer || disposed) {
+    return;
+  }
+  try {
+    panelChatServer = await startPanelChatServer();
+  } catch {
+    panelChatServer = null;
+  }
 }

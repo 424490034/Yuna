@@ -222,6 +222,9 @@ function startRelay() {
       }
       broadcastPanelEvent({ event: 'relayMessage', message: message });
     },
+    onPanelFrame: function (frame) {
+      broadcastPanelEvent({ event: 'panel', frame: frame });
+    },
   });
   relayConnection.connect();
 }
@@ -240,7 +243,13 @@ function initialize() {
   installPanelHub();
   globalThis.YunaRelay.contentBridge.installContentBridge({
     broadcastPanelEvent: broadcastPanelEvent,
-    teachCollector: teachCollector,
+  teachCollector: teachCollector,
+  postPanel: function (frame) {
+    if (!relayConnection) {
+      return false;
+    }
+    return relayConnection.postPanel(frame);
+  },
   });
   globalThis.YunaRelay.relayEvents.installRelayEvents(emitRelayEvent);
   installScheduledJobs();

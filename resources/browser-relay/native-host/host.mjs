@@ -39,6 +39,12 @@ let linked = false;
 /** 分片编号 */
 let chunkSeq = 0;
 
+/** 当前侧栏对话 WebSocket */
+let panelSocket = null;
+
+/** 侧栏对话链路是否已启动 */
+let panelStarted = false;
+
 /** 启动时由命令行提供的恢复会话路径 */
 let startupResume = null;
 
@@ -208,7 +214,83 @@ function shutdown() {
     }
     socket = null;
   }
+  if (panelSocket) {
+    try {
+      panelSocket.close();
+    } catch (error) {
+      // 忽略关闭异常
+    }
+    panelSocket = null;
+  }
   process.exit(0);
+}
+
+/** 转发侧栏对话帧并等待断开 */
+function pumpPanel(candidate) {
+  return new Promise((resolve) => {
+    candidate.onmessage = (event) => {
+      if (typeof event.data !== 'string') {
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(event.data);
+      } catch (error) {
+        return;
+      }
+      if (parsed && parsed.t === 'frame') {
+        send({ t: 'panel', frame: parsed.frame });
+      }
+    };
+    candidate.onerror = () => resolve('panel-error');
+    candidate.onclose = (event) => {
+      resolve(
+        typeof event.reason === 'string' && event.reason.length > 0
+          ? event.reason
+          : 'panel-closed',
+      );
+    };
+  });
+}
+
+/** 连接主进程侧栏对话端点并收发 */
+async function panelLinkLoop() {
+  while (!closed) {
+    const discovery = core.readPanelChatDiscovery({});
+    if (!discovery.ok || !discovery.info) {
+      await sleep(RECONNECT_MS);
+      continue;
+    }
+    const candidate = await openSocket(core.panelChatWebSocketUrl(discovery.info));
+    if (!candidate) {
+      await sleep(RECONNECT_MS);
+      continue;
+    }
+    panelSocket = candidate;
+    try {
+      candidate.send(JSON.stringify({ t: 'hello', token: discovery.info.token }));
+    } catch (error) {
+      // 忽略 hello 发送异常
+    }
+    await pumpPanel(candidate);
+    if (panelSocket === candidate) {
+      panelSocket = null;
+    }
+    if (!closed) {
+      await sleep(RECONNECT_MS);
+    }
+  }
+}
+
+/** 启动侧栏对话链路（幂等） */
+function startPanelLink() {
+  if (panelStarted) {
+    return;
+  }
+  panelStarted = true;
+  panelLinkLoop().catch(() => {
+    // 忽略链路异常，等待下次触发
+  });
 }
 
 /** 读取启动器配置；缺失或损坏时返回 null */
@@ -375,6 +457,15 @@ function handleMessage(message) {
   }
   if (message.t === 'link') {
     startLink();
+    startPanelLink();
+    return;
+  }
+  if (message.t === 'panel' && isOpen(panelSocket)) {
+    try {
+      panelSocket.send(JSON.stringify({ t: 'frame', frame: message.frame }));
+    } catch (error) {
+      // 忽略 panel 帧转发异常
+    }
     return;
   }
   if (message.t === 'relay' && isOpen(socket)) {
