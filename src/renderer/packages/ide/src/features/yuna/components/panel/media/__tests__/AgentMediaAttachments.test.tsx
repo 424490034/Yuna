@@ -58,6 +58,36 @@ describe('MediaAttachmentView', () => {
     expect(container.querySelector('.ref-msg-media-thumb-meta')?.textContent).toBe('640 × 480');
   });
 
+  it('图片有真实宽高时按最终尺寸占位', () => {
+    const { container } = render(
+      <MediaAttachmentView
+        item={makeItem({ width: 640, height: 480 })}
+        loading={false}
+        src="http://127.0.0.1:9/api/media?token=t"
+        error={null}
+        t={t}
+      />,
+    );
+    const img = container.querySelector<HTMLImageElement>('.ref-msg-media-thumb-img');
+    expect(img?.getAttribute('width')).toBe('640');
+    expect(img?.getAttribute('height')).toBe('480');
+  });
+
+  it('图片缺少宽高时不写死尺寸', () => {
+    const { container } = render(
+      <MediaAttachmentView
+        item={makeItem()}
+        loading={false}
+        src="http://127.0.0.1:9/api/media?token=t"
+        error={null}
+        t={t}
+      />,
+    );
+    const img = container.querySelector<HTMLImageElement>('.ref-msg-media-thumb-img');
+    expect(img?.hasAttribute('width')).toBe(false);
+    expect(img?.hasAttribute('height')).toBe(false);
+  });
+
   it('图片缺少宽高时不显示尺寸标签', () => {
     const { container } = render(
       <MediaAttachmentView
