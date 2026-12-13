@@ -36,6 +36,16 @@ describe('extractQuotaResetMs', () => {
     expect(extractQuotaResetMs('Resets in 2hr 15min')).toBe(2 * 3_600_000 + 15 * 60_000);
   });
 
+  it('reset in 9 hours 45 minutes（拼写单位也计分钟）', () => {
+    expect(extractQuotaResetMs('Your limit will reset in 9 hours 45 minutes')).toBe(
+      9 * 3_600_000 + 45 * 60_000,
+    );
+  });
+
+  it('resets in 1 hour 1 minute（单数单位也计分钟）', () => {
+    expect(extractQuotaResetMs('resets in 1 hour 1 minute')).toBe(3_600_000 + 60_000);
+  });
+
   it('retry-after-ms=98497000', () => {
     expect(extractQuotaResetMs('retry-after-ms=98497000')).toBe(98_497_000);
   });

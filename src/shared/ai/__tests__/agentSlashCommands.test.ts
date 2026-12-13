@@ -29,6 +29,7 @@ describe('getBuiltinSlashCommands', () => {
         '/pause',
         '/resume',
         '/rewind',
+        '/dirs',
       ]),
     );
   });

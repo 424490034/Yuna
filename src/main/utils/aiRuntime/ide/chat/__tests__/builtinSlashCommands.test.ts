@@ -21,6 +21,7 @@ describe('resolveBuiltinSlashCommand', () => {
     expect(resolveBuiltinSlashCommand('/审查 认证模块')?.name).toBe('review');
     expect(resolveBuiltinSlashCommand('/guided-goal 做一个登录页')?.name).toBe('guided-goal');
     expect(resolveBuiltinSlashCommand('/引导目标 做一个登录页')?.name).toBe('guided-goal');
+    expect(resolveBuiltinSlashCommand('/dirs')?.name).toBe('dirs');
   });
 
   it('保留参数并过滤空词元', () => {
@@ -83,6 +84,7 @@ describe('listBuiltinSlashCommands', () => {
       'compact',
       'context',
       'debugbundle',
+      'dirs',
       'export',
       'guided-goal',
       'loop',

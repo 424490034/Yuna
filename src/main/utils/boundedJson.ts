@@ -88,7 +88,8 @@ export async function readBoundedBody(
       size += accepted;
       if (accepted < result.value.byteLength) {
         truncated = true;
-        await reader.cancel().catch(() => {});
+        // info 正文源可能永不结算取消 Promise，不等待取消以免报告超大正文时挂起
+        void reader.cancel().catch(() => {});
         break;
       }
     }
@@ -112,7 +113,8 @@ export async function readBoundedJson(response: Response, maxBytes: number): Pro
   const limit = normalizeLimit(maxBytes);
   const declared = response.headers.get('content-length');
   if (declared && Number(declared) > limit) {
-    await response.body?.cancel().catch(() => {});
+    // info 声明长度已超限：取消不等待，直接报告超大正文
+    void response.body?.cancel().catch(() => {});
     throw new BoundedJsonReadError('size');
   }
   const body = await readBoundedBody(response, limit);
