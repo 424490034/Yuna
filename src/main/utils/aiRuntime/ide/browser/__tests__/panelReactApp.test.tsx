@@ -14,6 +14,8 @@ interface FakeChrome {
   requests(): Record<string, unknown>[];
   /** 推入一条对话帧 */
   emit(frame: Record<string, unknown>): void;
+  /** 推入一个教学步骤事件 */
+  emitTeachStep(step: unknown): void;
   /** 记录的连接端口名 */
   connectedNames: string[];
 }
@@ -68,6 +70,13 @@ function installChrome(respond?: (body: Record<string, unknown>) => unknown): Fa
       act(() => {
         listeners.forEach((listener) =>
           listener({ kind: 'event', event: { event: 'panel', frame } }),
+        );
+      });
+    },
+    emitTeachStep: (step) => {
+      act(() => {
+        listeners.forEach((listener) =>
+          listener({ kind: 'event', event: { event: 'teachStep', step } }),
         );
       });
     },
@@ -205,5 +214,34 @@ describe('侧栏 React 面板接线', () => {
       expect(chrome.requests().filter((body) => body.op === 'open').length).toBe(2),
     );
     await waitFor(() => expect(screen.queryByText('hi')).toBeNull());
+  });
+
+  it('教学录制：收集步骤并生成教程', async () => {
+    const steps = [
+      { kind: 'click', name: '登录', url: 'https://a.com' },
+      { kind: 'type', name: '账号', value: 'me', url: 'https://a.com' },
+    ];
+    const chrome = installChrome((body) => {
+      if (body.op === 'activeTab') {
+        return { tabId: 1, url: 'https://a.com', title: 'A' };
+      }
+      if (body.op === 'teachStart') {
+        return null;
+      }
+      if (body.op === 'teachStop') {
+        return steps;
+      }
+      return undefined;
+    });
+    render(<App />);
+    fireEvent.click(screen.getByText('开始录制'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'teachStart')).toBe(true));
+
+    chrome.emitTeachStep({ kind: 'key', key: 'Enter' });
+    await waitFor(() => expect(screen.getByText(/按下 Enter/)).toBeTruthy());
+
+    fireEvent.click(screen.getByText('停止并生成'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'teachStop')).toBe(true));
+    await waitFor(() => expect(screen.getByText(/完成以上步骤/)).toBeTruthy());
   });
 });

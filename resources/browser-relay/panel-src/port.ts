@@ -40,6 +40,7 @@ export class WorkerPort {
   constructor(
     private readonly onFrame: (frame: PanelFrame) => void,
     private readonly onConnectionChange?: (connected: boolean) => void,
+    private readonly onTeachStep?: (step: unknown) => void,
   ) {}
 
   /** 建立连接 */
@@ -119,6 +120,10 @@ export class WorkerPort {
     const record = event as Record<string, unknown>;
     if (record.event === 'panel' && record.frame) {
       this.onFrame(record.frame as PanelFrame);
+      return;
+    }
+    if (record.event === 'teachStep' && record.step) {
+      this.onTeachStep?.(record.step);
     }
   }
 

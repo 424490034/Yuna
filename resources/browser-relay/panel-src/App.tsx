@@ -10,6 +10,7 @@ import type {
 } from './types';
 import { WorkerPort } from './port';
 import { composePrompt, filterModels, tabContextTag, type TabChip } from './composer';
+import { describeStep, generateTutorial, type TeachStep } from './tutorial';
 
 /** 建立会话等待超时（毫秒） */
 const SESSION_TIMEOUT_MS = 15000;
@@ -36,6 +37,14 @@ export function App() {
   const [pendingImage, setPendingImage] = useState<CapturedImage | null>(null);
   /** 截图进行中 */
   const [capturing, setCapturing] = useState(false);
+  /** 教学录制步骤 */
+  const [teachSteps, setTeachSteps] = useState<TeachStep[]>([]);
+  /** 是否录制中 */
+  const [recording, setRecording] = useState(false);
+  /** 生成的教程文本 */
+  const [tutorial, setTutorial] = useState('');
+  /** 教学请求进行中 */
+  const [teachBusy, setTeachBusy] = useState(false);
   /** 错误提示 */
   const [error, setError] = useState('');
   /** 输入草稿 */
@@ -49,11 +58,21 @@ export function App() {
   const readyWaitersRef = useRef<Array<(key: string) => void>>([]);
   /** 气泡自增 id */
   const idRef = useRef(0);
+  /** 录制中标志（供事件回调读取） */
+  const recordingRef = useRef(false);
 
   /** 生成下一条气泡 id */
   const nextId = useCallback((prefix: string): string => {
     idRef.current += 1;
     return `${prefix}-${idRef.current}`;
+  }, []);
+
+  /** 录制步骤到达（仅录制中收集） */
+  const handleTeachStep = useCallback((step: unknown) => {
+    if (!recordingRef.current) {
+      return;
+    }
+    setTeachSteps((prev) => [...prev, step as TeachStep]);
   }, []);
 
   /** 追加助手增量 */
@@ -119,7 +138,7 @@ export function App() {
 
   /** 建立连接并拉取模型目录 */
   useEffect(() => {
-    const port = new WorkerPort(applyFrame, setConnected);
+    const port = new WorkerPort(applyFrame, setConnected, handleTeachStep);
     portRef.current = port;
     port.connect();
     port
@@ -133,7 +152,7 @@ export function App() {
     return () => {
       portRef.current = null;
     };
-  }, [applyFrame]);
+  }, [applyFrame, handleTeachStep]);
 
   /** 确保会话已建立，返回会话键 */
   const ensureSession = useCallback((): Promise<string> => {
@@ -275,6 +294,60 @@ export function App() {
     }
   }, []);
 
+  /** 开始教学录制 */
+  const startTeach = useCallback(async () => {
+    const port = portRef.current;
+    if (!port) {
+      setError('后台服务未连接');
+      return;
+    }
+    setTeachBusy(true);
+    setError('');
+    try {
+      const windowId = await port.currentWindowId();
+      const tab = (await port.request({ op: 'activeTab', windowId })) as ActiveTabInfo | null;
+      if (!tab || typeof tab.tabId !== 'number') {
+        setError('当前窗口没有活动标签');
+        return;
+      }
+      await port.request({ op: 'teachStart', tabId: tab.tabId });
+      recordingRef.current = true;
+      setRecording(true);
+      setTeachSteps([]);
+      setTutorial('');
+    } catch (teachError) {
+      setError(teachError instanceof Error ? teachError.message : String(teachError));
+    } finally {
+      setTeachBusy(false);
+    }
+  }, []);
+
+  /** 停止录制并生成教程 */
+  const stopTeach = useCallback(async () => {
+    const port = portRef.current;
+    if (!port) {
+      return;
+    }
+    setTeachBusy(true);
+    try {
+      const result = await port.request({ op: 'teachStop' });
+      recordingRef.current = false;
+      setRecording(false);
+      const steps = Array.isArray(result) ? (result as TeachStep[]) : [];
+      setTeachSteps(steps);
+      setTutorial(steps.length > 0 ? generateTutorial(steps, { title: '浏览器操作教程' }) : '');
+    } catch (teachError) {
+      setError(teachError instanceof Error ? teachError.message : String(teachError));
+    } finally {
+      setTeachBusy(false);
+    }
+  }, []);
+
+  /** 移除一个录制步骤 */
+  const removeStep = useCallback((index: number) => {
+    setTeachSteps((prev) => prev.filter((_, at) => at !== index));
+  }, []);
+
   /** 停止当前回合 */
   const cancel = useCallback(() => {
     const port = portRef.current;
@@ -399,6 +472,50 @@ export function App() {
             </button>
           )}
         </div>
+      </section>
+      <section className="relay-card" aria-label="教学录制">
+        <div className="relay-session-head">
+          <h2 className="relay-card-title">教学录制</h2>
+          <span className="relay-status">
+            {recording ? '录制中' : teachSteps.length > 0 ? `已录制 ${teachSteps.length} 步` : '未开始'}
+          </span>
+        </div>
+        <div className="relay-actions">
+          <button
+            type="button"
+            className="relay-button"
+            onClick={() => void startTeach()}
+            disabled={recording || teachBusy}
+          >
+            {teachBusy && !recording ? '启动中…' : '开始录制'}
+          </button>
+          <button
+            type="button"
+            className="relay-button"
+            onClick={() => void stopTeach()}
+            disabled={!recording || teachBusy}
+          >
+            {teachBusy && recording ? '生成中…' : '停止并生成'}
+          </button>
+        </div>
+        {teachSteps.length > 0 ? (
+          <ol className="relay-teach-steps">
+            {teachSteps.map((step, index) => (
+              <li key={`${step.kind || 'step'}-${index}`}>
+                {describeStep(step)}
+                <button
+                  type="button"
+                  className="relay-chip-remove"
+                  aria-label={`移除步骤 ${index + 1}`}
+                  onClick={() => removeStep(index)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ol>
+        ) : null}
+        {tutorial ? <pre className="relay-tutorial">{tutorial}</pre> : null}
       </section>
     </main>
   );
