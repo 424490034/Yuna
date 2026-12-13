@@ -181,6 +181,8 @@ export type ExtensionToRelayMessage =
   | { t: 'tabCreated'; tab: TabSnapshot }
   | { t: 'tabUpdated'; tab: TabSnapshot }
   | { t: 'tabRemoved'; tabId: number }
+  | { t: 'download'; download: Record<string, unknown>; tabId?: number }
+  | { t: 'framesHidden'; tabId: number; frames: Array<{ extensionId: string; path: string }> }
   | { t: 'rpcResult'; id: number; ok: boolean; result?: unknown; error?: string };
 
 /** 扩展发给原生消息主机的消息 */

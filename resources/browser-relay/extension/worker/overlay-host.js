@@ -5,12 +5,14 @@
 
   /** 浮层脚本注入顺序 */
   var OVERLAY_FILES = [
-    'overlay/chip.js',
-    'overlay/picker.js',
-    'overlay/picker-dom.js',
-    'overlay/pointer.js',
-    'overlay/presence.js',
-    'overlay/main.js',
+  'overlay/chip.js',
+  'overlay/picker.js',
+  'overlay/picker-dom.js',
+  'overlay/motion.js',
+  'overlay/pointer.js',
+  'overlay/presence.js',
+  'overlay/favicon.js',
+  'overlay/main.js',
   ];
 
   /** 教学录制脚本注入顺序 */

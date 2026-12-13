@@ -15,7 +15,7 @@ import type {
 import { WorkerPort, loadPanelStore, savePanelStore } from './port';
 import { composePrompt, filterModels, groupModels, tabContextTag, type TabChip } from './composer';
 import { describeStep as describeTeachStep, generateTutorial, type TeachStep } from './tutorial';
-import { encodeGif } from './gifExport';
+import { encodeGif, encodeGifOffscreen } from './gifExport';
 import { Editor, type EditorHandle } from './editor';
 import {
   Menu,
@@ -723,8 +723,8 @@ export function App() {
     [],
   );
 
-  /** 停止录制并导出 GIF */
-  const stopGif = useCallback(() => {
+  /** 停止录制并导出 GIF（优先离屏编码，失败回落本地编码） */
+  const stopGif = useCallback(async (): Promise<void> => {
     gifRecordingRef.current = false;
     setGifRecording(false);
     if (gifTimerRef.current !== null) {
@@ -738,7 +738,12 @@ export function App() {
       return;
     }
     try {
-      const bytes = encodeGif(frames.map((frame) => ({ ...frame, delayMs: 400 })));
+      const withDelay = frames.map((frame) => ({ ...frame, delayMs: 400 }));
+      const offscreen = await encodeGifOffscreen(withDelay);
+      const bytes = offscreen && offscreen.length > 0 ? offscreen : encodeGif(withDelay);
+      if (bytes.length === 0) {
+        return;
+      }
       const blob = new Blob([new Uint8Array(bytes)], { type: 'image/gif' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -790,7 +795,7 @@ export function App() {
       if (gifRecordingRef.current && gifFramesRef.current.length < 60) {
         gifTimerRef.current = window.setTimeout(tick, 400);
       } else if (gifFramesRef.current.length >= 60) {
-        stopGif();
+        void stopGif();
       }
     };
     void tick();
@@ -1392,7 +1397,7 @@ export function App() {
             元素截图
           </button>
           {gifRecording ? (
-            <button type="button" className="relay-button" onClick={stopGif}>
+            <button type="button" className="relay-button" onClick={() => void stopGif()}>
               停止GIF({gifFrameCount})
             </button>
           ) : (
