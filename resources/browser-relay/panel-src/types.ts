@@ -14,7 +14,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   text: string;
   status?: 'streaming' | 'done' | 'aborted';
-  thinking?: boolean;
+  /** 思考过程文本（与正文分离，可折叠） */
+  thinkingText?: string;
 }
 
 /** 主进程回推帧 */

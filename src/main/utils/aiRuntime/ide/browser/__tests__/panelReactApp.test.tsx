@@ -389,4 +389,61 @@ describe('侧栏 React 面板接线', () => {
     chrome.emit({ op: 'theme', mode: 'dark' });
     await waitFor(() => expect(document.documentElement.getAttribute('data-theme')).toBe('dark'));
   });
+
+  it('Enter 发送，Shift+Enter 不发送', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    const textarea = screen.getByLabelText('消息输入');
+    fireEvent.change(textarea, { target: { value: 'hello' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true });
+    expect(chrome.requests().some((body) => body.op === 'open')).toBe(false);
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+  });
+
+  it('斜杠 /help 显示命令且不发送', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: '/help' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(screen.getByText(/可用命令/)).toBeTruthy());
+    expect(chrome.requests().some((body) => body.op === 'open')).toBe(false);
+  });
+
+  it('工具帧显示活动并在结束后清除', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    chrome.emit({ op: 'tool', sessionKey: 'k1', status: 'call' });
+    await waitFor(() => expect(screen.getByText('工具调用中…')).toBeTruthy());
+    chrome.emit({ op: 'tool', sessionKey: 'k1', status: 'result' });
+    await waitFor(() => expect(screen.queryByText('工具调用中…')).toBeNull());
+  });
+
+  it('thinking 与正文分离为可折叠块', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    chrome.emit({ op: 'delta', sessionKey: 'k1', text: '想一想', kind: 'thinking' });
+    chrome.emit({ op: 'delta', sessionKey: 'k1', text: '答案', kind: 'text' });
+    await waitFor(() => expect(screen.getByText('想一想')).toBeTruthy());
+    expect(screen.getByText('答案')).toBeTruthy();
+    expect(screen.getByText('思考')).toBeTruthy();
+  });
+
+  it('中止时取回排队内容到输入框且不再自动发送', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'first' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'first')).toBe(true),
+    );
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'second' } });
+    fireEvent.click(screen.getByRole('button', { name: /排队/ }));
+    chrome.emit({ op: 'done', sessionKey: 'k1', status: 'aborted' });
+    const textarea = screen.getByLabelText('消息输入') as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toContain('second'));
+    expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(false);
+  });
 });

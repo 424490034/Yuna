@@ -77,6 +77,8 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   /** 错误提示 */
   const [error, setError] = useState('');
+  /** 工具活动提示 */
+  const [toolActivity, setToolActivity] = useState('');
   /** 输入草稿 */
   const [draft, setDraft] = useState('');
 
@@ -94,6 +96,8 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /** 队列排空进行中标志（防重入） */
   const queueDrainingRef = useRef(false);
+  /** 队列镜像（供事件回调读取最新队列） */
+  const queueRef = useRef<QueuedSend[]>([]);
   /** 最近应用的主题（用于持久化与首帧） */
   const lastThemeRef = useRef<PanelTheme | null>(null);
 
@@ -111,16 +115,23 @@ export function App() {
     setTeachSteps((prev) => [...prev, step as TeachStep]);
   }, []);
 
-  /** 追加助手增量 */
+  /** 追加助手增量（思考与正文分离） */
   const appendDelta = useCallback(
     (text: string, thinking: boolean) => {
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last && last.role === 'assistant' && last.status === 'streaming') {
-          const updated: ChatMessage = { ...last, text: last.text + text };
+          const updated: ChatMessage = thinking
+            ? { ...last, thinkingText: (last.thinkingText ?? '') + text }
+            : { ...last, text: last.text + text };
           return [...prev.slice(0, -1), updated];
         }
-        return [...prev, { id: nextId('a'), role: 'assistant', text, status: 'streaming', thinking }];
+        return [
+          ...prev,
+          thinking
+            ? { id: nextId('a'), role: 'assistant', text: '', status: 'streaming', thinkingText: text }
+            : { id: nextId('a'), role: 'assistant', text, status: 'streaming' },
+        ];
       });
     },
     [nextId],
@@ -137,6 +148,14 @@ export function App() {
     });
     setWorking(false);
   }, []);
+
+  /** 追加系统提示气泡 */
+  const appendSystem = useCallback(
+    (text: string) => {
+      setMessages((prev) => [...prev, { id: nextId('s'), role: 'system', text }]);
+    },
+    [nextId],
+  );
 
   /** 应用主题到文档（明暗 + 强调/背景/前景覆写） */
   const applyTheme = useCallback((theme: PanelTheme | undefined) => {
@@ -190,11 +209,32 @@ export function App() {
         case 'delta':
           appendDelta(frame.text, frame.kind === 'thinking');
           return;
-        case 'done':
-          finishAssistant(frame.status === 'aborted' ? 'aborted' : 'done');
+        case 'tool':
+          setToolActivity(
+            frame.status === 'result'
+              ? ''
+              : frame.status === 'call'
+                ? '工具调用中…'
+                : '工具执行中…',
+          );
           return;
+        case 'done': {
+          const aborted = frame.status === 'aborted';
+          finishAssistant(aborted ? 'aborted' : 'done');
+          setToolActivity('');
+          // info 中止时取回未发送队列到输入框
+          if (aborted && queueRef.current.length > 0) {
+            const pending = queueRef.current;
+            setDraft(
+              (prev) => (prev ? prev + '\n' : '') + pending.map((item) => item.displayText).join('\n'),
+            );
+            setQueue([]);
+          }
+          return;
+        }
         case 'error':
           setWorking(false);
+          setToolActivity('');
           setError(frame.message);
           return;
         default:
@@ -381,6 +421,11 @@ export function App() {
       queueDrainingRef.current = false;
     });
   }, [working, queue, dispatch]);
+
+  /** 同步队列镜像（供事件回调读取最新队列） */
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
 
   /** 截取当前标签并暂存 */
   const capture = useCallback(async () => {
@@ -590,6 +635,64 @@ export function App() {
     setTeachSteps((prev) => prev.filter((_, at) => at !== index));
   }, []);
 
+  /** 处理客户端斜杠命令；未知命令返回 false 以便透传后端 */
+  const runCommand = useCallback(
+    (raw: string): boolean => {
+      const matched = /^\/([A-Za-z0-9_-]+)/.exec(raw.trim());
+      if (!matched) {
+        return false;
+      }
+      switch (matched[1].toLowerCase()) {
+        case 'help':
+          appendSystem('可用命令：/help /new /clear /capture /teach /model /tabs（/compact 等透传后端）');
+          return true;
+        case 'new':
+          newConversation();
+          return true;
+        case 'clear':
+          setMessages([]);
+          return true;
+        case 'capture':
+          void capture();
+          return true;
+        case 'teach':
+          void startTeach();
+          return true;
+        case 'tabs':
+          void addTab();
+          appendSystem('已添加当前标签为上下文');
+          return true;
+        case 'model':
+          appendSystem(
+            models.length > 0
+              ? '可用模型：' + models.map((item) => item.key).join('、')
+              : '尚未获取模型目录',
+          );
+          return true;
+        default:
+          return false;
+      }
+    },
+    [appendSystem, newConversation, capture, startTeach, addTab, models],
+  );
+
+  /** 提交输入（客户端命令优先，未知斜杠透传后端） */
+  const submitComposer = useCallback(() => {
+    const text = draft.trim();
+    if (!text) {
+      return;
+    }
+    if (text.startsWith('/') && runCommand(text)) {
+      setDraft('');
+      return;
+    }
+    if (working) {
+      enqueue();
+    } else {
+      void send();
+    }
+  }, [draft, working, runCommand, enqueue, send]);
+
   /** 停止当前回合 */
   const cancel = useCallback(() => {
     const port = portRef.current;
@@ -681,12 +784,17 @@ export function App() {
         <ol className="relay-transcript">
           {renderedMessages.map((message) => (
             <li key={message.id} className={`relay-msg relay-msg-${message.role}`}>
-              <span className={message.thinking ? 'relay-msg-text relay-msg-thinking' : 'relay-msg-text'}>
-                {message.text}
-              </span>
+              {message.thinkingText ? (
+                <details className="relay-thinking">
+                  <summary>思考</summary>
+                  <span className="relay-thinking-text">{message.thinkingText}</span>
+                </details>
+              ) : null}
+              {message.text ? <span className="relay-msg-text">{message.text}</span> : null}
             </li>
           ))}
         </ol>
+        {toolActivity ? <p className="relay-tool">{toolActivity}</p> : null}
       </section>
       <section className="relay-card">
         {chips.length > 0 ? (
@@ -745,6 +853,22 @@ export function App() {
           className="relay-textarea"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              submitComposer();
+            }
+          }}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            uploadFiles(event.dataTransfer.files);
+          }}
+          onPaste={(event) => {
+            if (event.clipboardData && event.clipboardData.files.length > 0) {
+              uploadFiles(event.clipboardData.files);
+            }
+          }}
           placeholder="输入消息…"
           aria-label="消息输入"
         />
@@ -821,7 +945,7 @@ export function App() {
             <button
               type="button"
               className="relay-button relay-button-primary"
-              onClick={() => void send()}
+              onClick={submitComposer}
             >
               发送
             </button>

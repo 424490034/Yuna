@@ -173,3 +173,35 @@
 .relay-status-row span:last-child {
   color: var(--relay-fg);
 }
+
+.relay-thinking {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+
+.relay-thinking summary {
+  cursor: pointer;
+  color: var(--void-fg-2);
+}
+
+.relay-thinking-text {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-style: italic;
+  color: var(--void-fg-3);
+}
+
+.relay-tool {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--void-accent);
+}
+
+.relay-msg-system {
+  color: var(--void-fg-3);
+  font-size: 12px;
+  font-style: italic;
+}
