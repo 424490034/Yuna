@@ -6,6 +6,7 @@
 
 import type { ToolSet } from 'ai';
 import type { HeadlessToolGate } from '../../../aiRuntime/core/types';
+import type { OutputSchemaMode } from './headlessOutputSchemaCore';
 
 /** 无头轮次策略 */
 export interface HeadlessTurnPolicy {
@@ -19,6 +20,10 @@ export interface HeadlessTurnPolicy {
   suppressAutoContinuation?: boolean;
   /** 历史窗口轮数（仅影响本轮送入模型的历史；0=不带历史轮，缺省不限） */
   historyRounds?: number;
+  /** 输出结构约束 schema（存在时由调用方渲染进系统提示） */
+  outputSchema?: Record<string, unknown>;
+  /** 输出 schema 校验模式（缺省 strict） */
+  schemaMode?: OutputSchemaMode;
 }
 
 /** 线程策略表（threadId → 策略快照） */

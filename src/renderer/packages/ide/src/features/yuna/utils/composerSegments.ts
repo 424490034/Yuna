@@ -1,4 +1,10 @@
 import { parseLeadingWorkspaceRefs } from '../utils/composerAtMention';
+import {
+	popMentionModifiers,
+	withMentionModifiers,
+	type MentionEffort,
+	type MentionSpeed,
+} from './modelMentionModifiers';
 
 /** 与 Cursor 类似的斜杠命令 chip；内置向导类命令 */
 export const SLASH_COMMAND_IDS = ['create-skill', 'create-rule', 'create-subagent'] as const;
@@ -58,8 +64,8 @@ export type ComposerSegment =
 	| { id: string; kind: 'skill'; slug: string; name: string }
 	| { id: string; kind: 'knowledge_base'; baseId: number; name: string }
 	| { id: string; kind: 'knowledge_item'; itemId: string; baseId: number; name: string }
-	/** 模型/辅助角色提及 chip：wire 仍为 `@model:<selector>`（主进程归一化为授权标签）；name 缺省（wire 解析回读）展示 selector */
-	| { id: string; kind: 'model_mention'; selector: string; name?: string };
+	/** 模型/辅助角色提及 chip：wire 为 `@model:<selector>[:effort][:speed]`（主进程归一化为授权标签）；name 缺省（wire 解析回读）展示 selector */
+	| { id: string; kind: 'model_mention'; selector: string; name?: string; effort?: MentionEffort; speed?: MentionSpeed };
 
 /** 编辑器选区行范围（1-based 闭区间）：chip 行号展示与点击跳转预览用 */
 export type ComposerLineRange = { startLine: number; endLine: number };
@@ -167,7 +173,7 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 				return `kbi:${s.itemId}`;
 			}
 			if (s.kind === 'model_mention') {
-				return `mm:${s.selector}`;
+				return `mm:${withMentionModifiers(s.selector, { effort: s.effort, speed: s.speed })}`;
 			}
 			return `c:${s.command}`;
 		})
@@ -309,6 +315,21 @@ function isAtPathScanTerminator(c: string): boolean {
 	return false;
 }
 
+/** 扫描 `@model:` 选择器时在此类字符处停止（允许 `:`，以容纳条目 id 与后缀） */
+function isModelMentionTokenTerminator(c: string): boolean {
+	const code = c.charCodeAt(0);
+	if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+		return true;
+	}
+	if (code >= 0x2000 && code <= 0x200f) {
+		return true;
+	}
+	if (',;!?()[]{}<>\'"「」『』【】（）｛｝。，、；！？：'.includes(c)) {
+		return true;
+	}
+	return false;
+}
+
 function heuristicMatchAtPath(text: string, atIndex: number): { path: string; scanEnd: number } | null {
 	if (!isLikelyAtFileStart(text, atIndex)) {
 		return null;
@@ -369,8 +390,8 @@ export function segmentsToWireText(segments: ComposerSegment[]): string {
 				out += FILE_REF_GLUE_SPACE;
 			}
 		} else if (s.kind === 'model_mention') {
-			// info 模型提及 wire：空白分隔 token，与主进程 MODEL_MENTION_TOKEN_RE 口径一致
-			out += `@model:${s.selector}`;
+			// info 模型提及 wire：空白分隔 token，与主进程 MODEL_MENTION_TOKEN_RE 口径一致；后缀按 effort→speed 规范顺序
+			out += `@model:${withMentionModifiers(s.selector, { effort: s.effort, speed: s.speed })}`;
 			const next = segments[k + 1];
 			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) {
 				out += FILE_REF_GLUE_SPACE;
@@ -454,18 +475,25 @@ export function wirePlainToSegments(text: string, _knownPaths?: readonly string[
 	};
 	while (i < text.length) {
 		if (text[i] === '@' || text[i] === '\uFF03') {
-			// info 模型提及 token（`@model:` 前缀，边界字符终结；发送端保证空白分隔）
+			// info 模型提及 token（`@model:` 前缀，边界字符终结；发送端保证空白分隔；允许选择器含冒号）
 			const norm = text.slice(i, i + 7).toLowerCase();
 			if (norm === '@model:' || norm === '\uFF03model:') {
 				let k = i + 7;
-				let selector = '';
-				while (k < text.length && !isAtPathScanTerminator(text[k]!)) {
-					selector += text[k]!;
+				let selectorRaw = '';
+				while (k < text.length && !isModelMentionTokenTerminator(text[k]!)) {
+					selectorRaw += text[k]!;
 					k += 1;
 				}
-				if (selector.length > 0) {
+				if (selectorRaw.length > 0) {
 					flush();
-					out.push({ id: newSegmentId(), kind: 'model_mention', selector });
+					const { base, modifiers } = popMentionModifiers(selectorRaw);
+					out.push({
+						id: newSegmentId(),
+						kind: 'model_mention',
+						selector: base,
+						...(modifiers.effort ? { effort: modifiers.effort } : {}),
+						...(modifiers.speed ? { speed: modifiers.speed } : {}),
+					});
 					i = k;
 					while (text[i] === '\u200c' || text[i] === '\u200b') {
 						i += 1;

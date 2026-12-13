@@ -3,6 +3,8 @@ import { defaultT, useI18nOptional } from '../i18n';
 import {
 	buildStaticAtMenuItems,
 	buildModelAtMenuItems,
+	buildModelSuffixMenuItems,
+	resolveModelMentionSuffixQuery,
 	buildFileRootMenuItems,
 	buildFileDirMenuItems,
 	buildBrowserTabMenuItems,
@@ -397,8 +399,22 @@ export function useComposerAtMention(
 		[modelItems, atQuery]
 	);
 
+	/** 行内模型提及后缀补全：`@model:<id>:...` 命中已知模型时展示 effort / speed 行 */
+	const modelSuffixQuery = useMemo(
+		() => resolveModelMentionSuffixQuery(atQuery, opts.modelMenuSource?.models ?? []),
+		[atQuery, opts.modelMenuSource]
+	);
+	const modelSuffixItems = useMemo(
+		() => (modelSuffixQuery ? buildModelSuffixMenuItems(modelSuffixQuery) : []),
+		[modelSuffixQuery]
+	);
+
 	/** 文件命中优先，静态项殿后；空 query 时按布局将置顶文件提前，且最多展示 3 个文件 */
 	const filtered = useMemo<AtMenuItem[]>(() => {
+		// info 行内模型提及后缀补全：优先于其他分支展示 effort / speed 行
+		if (modelSuffixItems.length > 0) {
+			return modelSuffixItems;
+		}
 		// info 文件树：项目列表 / 当前目录 / 项目内搜索结果
 		if (atFileView?.kind === 'roots') {
 			return filterAtMenuItems(buildFileRootMenuItems(opts.folders ?? []), atQuery);
@@ -519,6 +535,7 @@ export function useComposerAtMention(
 		opts.folders,
 		filteredStatic,
 		filteredModel,
+		modelSuffixItems,
 		opts.layoutMode,
 		opts.editorPreviewFile,
 		opts.gitChangedPaths,
@@ -965,6 +982,21 @@ export function useComposerAtMention(
 			if (item.disabled) {
 				return;
 			}
+			// info 行内模型提及后缀行：插入带 effort / speed 的模型 chip，wire 归一化在主进程
+			if (item.id.startsWith('modelsuffix:')) {
+				const base = modelSuffixQuery?.base ?? item.insertText.replace(/^@model:/, '');
+				const chipName = modelSuffixQuery?.model.displayName?.trim() || base;
+				applyModelMentionChipFromAtMention(
+					root,
+					base,
+					chipName,
+					newSegmentId(),
+					h,
+					item.modelModifiers ?? {}
+				);
+				closeAtMenu();
+				return;
+			}
 			/** 插入 @Browser 标签并附带页面标题/URL 上下文 */
 			const insertBrowserTag = (title: string, url: string) => {
 				const context = url
@@ -1166,6 +1198,7 @@ export function useComposerAtMention(
 			onKnowledgeBaseChipAdd,
 			browserExternal,
 			browserTabs,
+			modelSuffixQuery,
 		]
 	);
 
