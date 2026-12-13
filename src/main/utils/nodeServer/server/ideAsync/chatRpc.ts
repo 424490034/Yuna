@@ -112,6 +112,7 @@ import {
   costGateStore,
   resolveCostGateBudgets,
   resolveCostGatePricing,
+  listSubAgentTaskJobViews,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 // info 判官成本门：续跑判定逐次尝试前复用会话成本闸，超预算跳过并回退（fail-open）
 import { createThreadJudgeCostGate } from '../../../aiRuntime/ide/chat/judgeCostGate';
@@ -5886,6 +5887,8 @@ initIdeAsyncJobs({
     persistAsyncResultConsumedMessage(threadId, message),
   persistAsyncNotifyConsumed: (threadId, message) =>
     persistAsyncNotifyConsumedMessage(threadId, message),
+  // info 子代理任务视图：任务树与文件变更数据源（按线程读取）
+  listSubAgentJobViews: (threadId) => listSubAgentTaskJobViews(threadId),
   // info 任务日志钩子：开始/心跳/结算落盘（命令正文与输出不落盘）
   journal: {
     start: (input) => asyncJobJournal.start(input),
