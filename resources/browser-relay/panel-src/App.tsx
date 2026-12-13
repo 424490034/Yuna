@@ -16,12 +16,28 @@ import { describeStep, generateTutorial, type TeachStep } from './tutorial';
 /** 建立会话等待超时（毫秒） */
 const SESSION_TIMEOUT_MS = 15000;
 
+/** 待发送回合快照（生成中排队，收尾后自动发送） */
+interface QueuedSend {
+  /** 气泡展示文本 */
+  displayText: string;
+  /** 实际发送文本（含标签上下文） */
+  sendText: string;
+  /** 模型键（空串表示会话默认） */
+  model: string;
+  /** 截图附件 */
+  images: CapturedImage[];
+  /** 上传图片附件 */
+  uploads: CapturedImage[];
+}
+
 /** 侧栏对话根组件 */
 export function App() {
   /** 对话气泡列表 */
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   /** 是否生成中 */
   const [working, setWorking] = useState(false);
+  /** 生成中排队的待发送回合 */
+  const [queue, setQueue] = useState<QueuedSend[]>([]);
   /** 后台连接状态 */
   const [connected, setConnected] = useState(false);
   /** 专属工作区根 */
@@ -56,6 +72,8 @@ export function App() {
   const [pastSessions, setPastSessions] = useState<PanelPastSession[]>([]);
   /** 是否展开历史会话 */
   const [showHistory, setShowHistory] = useState(false);
+  /** 是否展开状态设置 */
+  const [showSettings, setShowSettings] = useState(false);
   /** 错误提示 */
   const [error, setError] = useState('');
   /** 输入草稿 */
@@ -73,6 +91,8 @@ export function App() {
   const recordingRef = useRef(false);
   /** 上传文件输入引用 */
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /** 队列排空进行中标志（防重入） */
+  const queueDrainingRef = useRef(false);
 
   /** 生成下一条气泡 id */
   const nextId = useCallback((prefix: string): string => {
@@ -239,40 +259,93 @@ export function App() {
   }, []);
 
   /** 提交输入 */
-  const send = useCallback(async () => {
+  /** 由当前输入构建待发送回合快照 */
+  const buildPayload = useCallback((): QueuedSend | null => {
     const text = draft.trim();
-    if (!text || working) {
-      return;
+    if (!text) {
+      return null;
     }
-    const port = portRef.current;
-    if (!port) {
-      setError('后台服务未连接');
-      return;
-    }
-    setError('');
-    setWorking(true);
-    setDraft('');
     const tags = chips.map((chip) => tabContextTag(chip)).filter((tag) => tag.length > 0);
-    const sendText = composePrompt(tags, text);
-    setMessages((prev) => [...prev, { id: nextId('u'), role: 'user', text }]);
-    try {
-      const sessionKey = await ensureSession();
-      await port.request({
-        op: 'send',
-        sessionKey,
-        text: sendText,
-        ...(modelKey ? { model: modelKey } : {}),
-        ...(pendingImage ? { images: [pendingImage] } : {}),
-        ...(pendingUploads.length > 0 ? { uploads: pendingUploads } : {}),
-      });
-      // info 截图/上传一次性消费：发送成功后清空
-      setPendingImage(null);
-      setPendingUploads([]);
-    } catch (sendError) {
-      setWorking(false);
-      setError(sendError instanceof Error ? sendError.message : String(sendError));
+    return {
+      displayText: text,
+      sendText: composePrompt(tags, text),
+      model: modelKey,
+      images: pendingImage ? [pendingImage] : [],
+      uploads: pendingUploads,
+    };
+  }, [draft, chips, modelKey, pendingImage, pendingUploads]);
+
+  /** 发送一个回合快照 */
+  const dispatch = useCallback(
+    async (payload: QueuedSend): Promise<void> => {
+      const port = portRef.current;
+      if (!port) {
+        setError('后台服务未连接');
+        return;
+      }
+      setError('');
+      setWorking(true);
+      setMessages((prev) => [...prev, { id: nextId('u'), role: 'user', text: payload.displayText }]);
+      try {
+        const sessionKey = await ensureSession();
+        await port.request({
+          op: 'send',
+          sessionKey,
+          text: payload.sendText,
+          ...(payload.model ? { model: payload.model } : {}),
+          ...(payload.images.length > 0 ? { images: payload.images } : {}),
+          ...(payload.uploads.length > 0 ? { uploads: payload.uploads } : {}),
+        });
+      } catch (sendError) {
+        setWorking(false);
+        setError(sendError instanceof Error ? sendError.message : String(sendError));
+      }
+    },
+    [ensureSession, nextId],
+  );
+
+  /** 提交输入（空闲时直接发送） */
+  const send = useCallback(async () => {
+    if (working) {
+      return;
     }
-  }, [draft, working, ensureSession, modelKey, pendingImage, pendingUploads, chips, nextId]);
+    const payload = buildPayload();
+    if (!payload) {
+      return;
+    }
+    setDraft('');
+    setPendingImage(null);
+    setPendingUploads([]);
+    await dispatch(payload);
+  }, [working, buildPayload, dispatch]);
+
+  /** 生成中排队（收尾后自动发送） */
+  const enqueue = useCallback(() => {
+    const payload = buildPayload();
+    if (!payload) {
+      return;
+    }
+    setQueue((prev) => [...prev, payload]);
+    setDraft('');
+    setPendingImage(null);
+    setPendingUploads([]);
+  }, [buildPayload]);
+
+  /** 队列排空：空闲且有排队回合时自动发送队首 */
+  useEffect(() => {
+    if (working || queueDrainingRef.current || queue.length === 0) {
+      return;
+    }
+    const head = queue[0];
+    if (!head) {
+      return;
+    }
+    queueDrainingRef.current = true;
+    setQueue((prev) => prev.slice(1));
+    void dispatch(head).finally(() => {
+      queueDrainingRef.current = false;
+    });
+  }, [working, queue, dispatch]);
 
   /** 截取当前标签并暂存 */
   const capture = useCallback(async () => {
@@ -395,6 +468,22 @@ export function App() {
     });
   }, []);
 
+  /** 刷新模型目录 */
+  const refreshModels = useCallback(() => {
+    const port = portRef.current;
+    if (!port) {
+      return;
+    }
+    void port
+      .request({ op: 'models' })
+      .then((result) => {
+        if (Array.isArray(result)) {
+          setModels(result as PanelModel[]);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
   /** 恢复一个历史会话 */
   const resumeSession = useCallback((id: string) => {
     sessionKeyRef.current = '';
@@ -492,10 +581,41 @@ export function App() {
           <button type="button" className="relay-button" onClick={newConversation}>
             新对话
           </button>
+          <button type="button" className="relay-button" onClick={() => setShowSettings((v) => !v)}>
+            设置
+          </button>
           <span className={connected ? 'relay-dot is-on' : 'relay-dot'} aria-hidden="true" />
         </div>
       </header>
       {error ? <p className="relay-status relay-status-error">{error}</p> : null}
+      {showSettings ? (
+        <section className="relay-card" aria-label="状态设置">
+          <div className="relay-session-head">
+            <h2 className="relay-card-title">状态</h2>
+            <button type="button" className="relay-button" onClick={refreshModels}>
+              刷新模型
+            </button>
+          </div>
+          <ul className="relay-status-list">
+            <li className="relay-status-row">
+              <span>连接</span>
+              <span>{connected ? '已连接' : '未连接'}</span>
+            </li>
+            <li className="relay-status-row">
+              <span>工作区</span>
+              <span>{workspace || '未建立会话'}</span>
+            </li>
+            <li className="relay-status-row">
+              <span>可用模型</span>
+              <span>{models.length}</span>
+            </li>
+            <li className="relay-status-row">
+              <span>排队</span>
+              <span>{queue.length}</span>
+            </li>
+          </ul>
+        </section>
+      ) : null}
       {showHistory ? (
         <section className="relay-card" aria-label="历史会话">
           <div className="relay-session-head">
@@ -649,9 +769,19 @@ export function App() {
             {capturing ? '截图中…' : '截图'}
           </button>
           {working ? (
-            <button type="button" className="relay-button" onClick={cancel}>
-              停止
-            </button>
+            <>
+              <button
+                type="button"
+                className="relay-button"
+                onClick={enqueue}
+                disabled={draft.trim().length === 0}
+              >
+                {queue.length > 0 ? `排队(${queue.length})` : '排队'}
+              </button>
+              <button type="button" className="relay-button" onClick={cancel}>
+                停止
+              </button>
+            </>
           ) : (
             <button
               type="button"

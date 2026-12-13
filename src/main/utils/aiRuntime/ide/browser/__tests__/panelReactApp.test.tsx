@@ -337,4 +337,37 @@ describe('侧栏 React 面板接线', () => {
     fireEvent.click(dialog);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '图片预览' })).toBeNull());
   });
+
+  it('生成中排队，收尾后自动发送队列', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'first' } });
+    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'first')).toBe(true),
+    );
+
+    fireEvent.change(screen.getByLabelText('消息输入'), { target: { value: 'second' } });
+    fireEvent.click(screen.getByRole('button', { name: /排队/ }));
+    expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(false);
+
+    chrome.emit({ op: 'done', sessionKey: 'k1', status: 'completed' });
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(true),
+    );
+  });
+
+  it('设置面板展示状态并可刷新模型', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    const before = chrome.requests().filter((body) => body.op === 'models').length;
+    fireEvent.click(screen.getByText('设置'));
+    await waitFor(() => expect(screen.getByText('可用模型')).toBeTruthy());
+    fireEvent.click(screen.getByText('刷新模型'));
+    await waitFor(() =>
+      expect(chrome.requests().filter((body) => body.op === 'models').length).toBeGreaterThan(before),
+    );
+  });
 });
