@@ -108,6 +108,8 @@ export type AppShellSettingsValue = Pick<
 	| 'enabledModelIds'
 	| 'thinkingByModelId'
 	| 'setThinkingByModelId'
+	| 'speedByModelId'
+	| 'setSpeedByModelId'
 	| 'maxContextByModelId'
 	| 'setMaxContextByModelId'
 	| 'multimodalByModelId'

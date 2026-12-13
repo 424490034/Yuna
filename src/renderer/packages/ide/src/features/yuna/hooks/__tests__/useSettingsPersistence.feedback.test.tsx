@@ -32,6 +32,7 @@ function createParams(
 		modelEntries: [],
 		enabledModelIds: [],
 		thinkingByModelId: {},
+		speedByModelId: {},
 		maxContextByModelId: {},
 		multimodalByModelId: {},
 		agentCustomization: {} as UseSettingsPersistenceParams['agentCustomization'],

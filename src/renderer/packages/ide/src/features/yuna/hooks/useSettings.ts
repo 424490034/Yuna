@@ -65,7 +65,8 @@ import {
 	type ProviderPoliciesSettings,
 	type ProviderPolicySetting,
 } from '../types/providerPolicyTypes';
-import { coerceOnOffByModelId, coerceThinkingByModelId, type ThinkingLevel } from '../types/ipcTypes';
+import { coerceOnOffByModelId, coerceSpeedByModelId, coerceThinkingByModelId, type ThinkingLevel } from '../types/ipcTypes';
+import type { ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
 import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
 import { buildPluginModelPickerItems } from '../utils/modelSelectorIndex';
@@ -313,6 +314,8 @@ export type LoadedSettingsSnapshot = {
 		entries?: UserModelEntry[];
 		enabledIds?: string[];
 		thinkingByModelId?: Record<string, unknown>;
+		/** per-model 速度档（模型选择器写入；发送时拼接到条目 id 尾部，主进程解析为服务等级） */
+		speedByModelId?: Record<string, unknown>;
 		maxContextByModelId?: Record<string, unknown>;
 		/** 模型条目「多模态模型」开关（模型选择器写入；开启后该条目按视觉模型处理） */
 		multimodalByModelId?: Record<string, unknown>;
@@ -365,6 +368,8 @@ export function useSettings(
 	const [modelEntries, setModelEntries] = useState<UserModelEntry[]>([]);
 	const [enabledModelIds, setEnabledModelIds] = useState<string[]>([]);
 	const [thinkingByModelId, setThinkingByModelId] = useState<Record<string, ThinkingLevel>>({});
+	// info per-model 速度档：模型选择器写入，发送时拼 `:<speed>` 后缀（主进程解析为服务等级）
+	const [speedByModelId, setSpeedByModelId] = useState<Record<string, ModelSpeedId>>({});
 	const [maxContextByModelId, setMaxContextByModelId] = useState<Record<string, boolean>>({});
 	// info 多模态模型开关：per-model 布尔表，缺省关闭（仅显式开启才让图片走多模态通道）
 	const [multimodalByModelId, setMultimodalByModelId] = useState<Record<string, boolean>>({});
@@ -1018,6 +1023,7 @@ export function useSettings(
 		enabledIdsPersistSigRef.current = JSON.stringify(saneEnabled);
 		setDefaultModel(coerceDefaultModel(st?.defaultModel, rawEntries, saneEnabled));
 		setThinkingByModelId(coerceThinkingByModelId(st?.models?.thinkingByModelId));
+		setSpeedByModelId(coerceSpeedByModelId(st?.models?.speedByModelId));
 		setMaxContextByModelId(coerceOnOffByModelId(st?.models?.maxContextByModelId));
 		setMultimodalByModelId(coerceOnOffByModelId(st?.models?.multimodalByModelId));
 		const rawProviderIdentity = st?.providerIdentity;
@@ -1361,6 +1367,7 @@ export function useSettings(
 		modelEntries, setModelEntries,
 		enabledModelIds, setEnabledModelIds,
 		thinkingByModelId, setThinkingByModelId,
+		speedByModelId, setSpeedByModelId,
 		maxContextByModelId, setMaxContextByModelId,
 		multimodalByModelId, setMultimodalByModelId,
 		providerIdentity, setProviderIdentity,

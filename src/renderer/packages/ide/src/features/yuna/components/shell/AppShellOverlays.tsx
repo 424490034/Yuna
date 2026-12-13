@@ -39,6 +39,7 @@ import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
 import { useWebSearchAvailability } from '../../hooks/useWebSearchAvailability';
 import type { TFunction } from '../../i18n';
 import type { ThinkingLevel } from '../../types/ipcTypes';
+import type { ModelSpeedId } from '../../../../../../../../shared/ai/modelSpeedCapability';
 import type { StreamingToast } from '../../hooks/useStreamingChat';
 // info 编码 CLI ACP 选择器菜单项类型（T20 入口接线）
 import type { CodeCliMenuItem } from '../../hooks/useAcpCliMenu';
@@ -191,6 +192,11 @@ export type AppShellOverlaysProps = {
 	handleOpenSettingsModels: () => void;
 	thinkingByModelId: Record<string, ThinkingLevel>;
 	setThinkingByModelId: Dispatch<SetStateAction<Record<string, ThinkingLevel>>>;
+	/** per-model 速度档（模型选择器写入；发送时拼接到条目 id 尾部） */
+	speedByModelId: Record<string, ModelSpeedId>;
+	setSpeedByModelId: Dispatch<SetStateAction<Record<string, ModelSpeedId>>>;
+	/** 按模型条目 id 读取可用速度（缺省=全允许） */
+	supportedSpeedsByModelId: Record<string, readonly ModelSpeedId[] | undefined>;
 	maxContextByModelId: Record<string, boolean>;
 	setMaxContextByModelId: Dispatch<SetStateAction<Record<string, boolean>>>;
 	multimodalByModelId: Record<string, boolean>;
@@ -324,6 +330,9 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	handleOpenSettingsModels,
 	thinkingByModelId,
 	setThinkingByModelId,
+	speedByModelId,
+	setSpeedByModelId,
+	supportedSpeedsByModelId,
 	maxContextByModelId,
 	setMaxContextByModelId,
 	multimodalByModelId,
@@ -369,6 +378,9 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	/** 思考档位最新全表 ref（写入整表落盘用；invoke 须在 setState updater 外执行） */
 	const thinkingByModelIdRef = useRef(thinkingByModelId);
 	thinkingByModelIdRef.current = thinkingByModelId;
+	// info per-model 速度档 ref：回调内读最新整表（与思考档位同模式）
+	const speedByModelIdRef = useRef(speedByModelId);
+	speedByModelIdRef.current = speedByModelId;
 	/** 更大上下文开关最新全表 ref（语义同上） */
 	const maxContextByModelIdRef = useRef(maxContextByModelId);
 	maxContextByModelIdRef.current = maxContextByModelId;
@@ -593,6 +605,23 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 						void shell.invoke('settings:set', { models: { thinkingByModelId: next } });
 					}
 				}}
+				// info per-model 速度档：undefined=跟随全局服务等级设置；整表写入语义同思考档位
+				getSpeed={(id) => speedByModelId[id]}
+				onSpeedChange={(modelId, speed) => {
+					const next = { ...speedByModelIdRef.current };
+					if (speed) {
+						next[modelId] = speed;
+					} else {
+						// info 回退「默认」时移除字段，防止合并逻辑陈旧残留
+						delete next[modelId];
+					}
+					speedByModelIdRef.current = next;
+					setSpeedByModelId(next);
+					if (shell) {
+						void shell.invoke('settings:set', { models: { speedByModelId: next } });
+					}
+				}}
+				supportedSpeedsByModelId={supportedSpeedsByModelId}
 				// info 更大上下文开关缺省关闭；整表写入语义同思考档位
 				getMaxContext={(id) => maxContextByModelId[id] === true}
 				onMaxContextChange={(modelId, on) => {

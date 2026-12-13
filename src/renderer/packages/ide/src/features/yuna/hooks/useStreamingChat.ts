@@ -50,6 +50,8 @@ import {
 import type { TeamModelValidationIssue } from '../utils/teamModelValidation';
 // info 编码 CLI ACP 绑定类型（T20 发送分流数据源）
 import type { CodeCliAcpBinding } from '../../../../../../../shared/types/codeCliAcp';
+import type { ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
+import { resolveSendModelIdWithSpeed } from '../utils/modelSpeedSend';
 import type { AcpEventPayload } from '../../../../../../../shared/types/codeCliAcp';
 // info ACP 流式适配器（T21：事件折叠纯函数）与外部 store（T22：订阅组件 useSyncExternalStore 消费）
 import { applyAcpEvent } from '../utils/acpStreamAdapter';
@@ -133,6 +135,8 @@ export type StreamingSendRuntime = {
 	defaultModel: string;
 	/** 当前线程的会话级模型覆盖（空 = 回落全局默认；与外层发送解析链保持同源） */
 	currentThreadModelId: string;
+	/** per-model 速度档（模型选择器写入；发送时拼接到条目 id 尾部，主进程解析为服务等级） */
+	speedByModelId?: Record<string, ModelSpeedId>;
 	composerMode: ComposerMode;
 	/** composer 知识库选择器当前选中的知识库 id（随 chat:send / queue:enqueue 透传注入 system 上下文） */
 	selectedKnowledgeBaseIds?: number[];
@@ -620,9 +624,11 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 
 		// info 发送模型解析：显式覆盖 > 会话记忆 > 全局默认（与外层发送校验同链，会话级选择不丢失）
 		// info 三者均为字符串（空串合法），须用 || 而非 ??，否则空串会阻断全局默认回落
-		const effectiveModelId = (
+		const baseModelId = (
 			opts?.modelIdOverride || rt.currentThreadModelId || rt.defaultModel
 		).trim();
+		// info 速度档拼接：per-message 后缀（@ 提及 chip）优先不覆盖；per-model 表命中时追加 `:<speed>`
+		const effectiveModelId = resolveSendModelIdWithSpeed(baseModelId, rt.speedByModelId);
 		// info 终端 ACP 通道自行解析模型：显式跳过时不因无 yuna 模型阻断发送
 		if (!effectiveModelId && opts?.skipModelCheck !== true) {
 			(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('app.noModelSelected'));

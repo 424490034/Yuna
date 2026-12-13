@@ -1717,6 +1717,12 @@ export const messagesZhCN: Record<string, string> = {
   'modelPicker.speed.fast': '快',
   'modelPicker.speed.medium': '中',
   'modelPicker.speed.high': '高',
+  // info 速度档选择器（模型下拉右栏）：fast=priority、ultrafast、slow=flex、std=标准
+  'modelPicker.speedSection': '速度',
+  'modelPicker.speedDefault': '默认',
+  'modelPicker.speed.std': '标准',
+  'modelPicker.speed.ultrafast': '极速',
+  'modelPicker.speed.slow': '慢速',
   'modelPicker.groupSettings': '我的模型',
 
   // thinking（模型选择器右栏，参考 Cursor）

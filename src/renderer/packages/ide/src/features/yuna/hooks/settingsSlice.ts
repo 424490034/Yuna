@@ -19,6 +19,8 @@ export function buildSettingsSlice(source: SettingsSliceSource): AppShellSetting
 		enabledModelIds: source.enabledModelIds,
 		thinkingByModelId: source.thinkingByModelId,
 		setThinkingByModelId: source.setThinkingByModelId,
+		speedByModelId: source.speedByModelId,
+		setSpeedByModelId: source.setSpeedByModelId,
 		maxContextByModelId: source.maxContextByModelId,
 		setMaxContextByModelId: source.setMaxContextByModelId,
 		multimodalByModelId: source.multimodalByModelId,

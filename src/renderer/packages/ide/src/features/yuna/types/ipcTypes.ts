@@ -8,6 +8,7 @@ import type {
 	CleanseSkippedCheckerView,
 } from '../types/cleanseTypes';
 import type { ToolRenderDetails } from '../../../../../../../shared/ide/toolRenderDetails';
+import { MODEL_SPEED_IDS, type ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
 import type { ChatErrorKind } from './threadTypes';
 
 /** 与 main-src/llm/types.ts TurnTokenUsage 保持一致（渲染端独立定义，避免跨进程 import） */
@@ -46,6 +47,20 @@ export function coerceThinkingByModelId(raw: unknown): Record<string, ThinkingLe
 	const out: Record<string, ThinkingLevel> = {};
 	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
 		out[k] = coerceThinkingLevel(v);
+	}
+	return out;
+}
+
+/** 收窄 per-model 速度表：仅合法速度字面量保留，其余剔除（缺省=跟随全局服务等级设置） */
+export function coerceSpeedByModelId(raw: unknown): Record<string, ModelSpeedId> {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return {};
+	}
+	const out: Record<string, ModelSpeedId> = {};
+	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+		if (typeof v === 'string' && MODEL_SPEED_IDS.includes(v as ModelSpeedId)) {
+			out[k] = v as ModelSpeedId;
+		}
 	}
 	return out;
 }

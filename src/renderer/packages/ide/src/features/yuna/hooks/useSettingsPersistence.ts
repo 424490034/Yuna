@@ -21,6 +21,7 @@ import type {
 } from '../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
 import type { ThinkingLevel } from '../types/ipcTypes';
+import type { ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
 import type { StartupWindowPreference } from '../utils/preferencesSettings';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import { sanitizeAgentNumericFields } from '../utils/agentNumericFieldValidation';
@@ -50,6 +51,8 @@ export type UseSettingsPersistenceParams = {
 	modelEntries: UserModelEntry[];
 	enabledModelIds: string[];
 	thinkingByModelId: Record<string, ThinkingLevel>;
+	/** per-model 速度档（模型选择器写入；随 models 域整表落盘） */
+	speedByModelId: Record<string, ModelSpeedId>;
 	maxContextByModelId: Record<string, boolean>;
 	/** 模型条目「多模态模型」开关（缺省关闭；随 models 域整表落盘） */
 	multimodalByModelId: Record<string, boolean>;
@@ -116,6 +119,7 @@ export function useSettingsPersistence(
 		modelEntries,
 		enabledModelIds,
 		thinkingByModelId,
+		speedByModelId,
 		maxContextByModelId,
 		multimodalByModelId,
 		agentCustomization,
@@ -240,6 +244,7 @@ export function useSettingsPersistence(
 					entries: modelEntries,
 					enabledIds: enabledModelIds,
 					thinkingByModelId,
+					speedByModelId,
 					maxContextByModelId,
 					multimodalByModelId,
 				},
@@ -352,6 +357,7 @@ export function useSettingsPersistence(
 		modelEntries,
 		enabledModelIds,
 		thinkingByModelId,
+		speedByModelId,
 		maxContextByModelId,
 		multimodalByModelId,
 		providerIdentity,

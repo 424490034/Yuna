@@ -1759,6 +1759,12 @@ export const messagesEn: Record<string, string> = {
   'modelPicker.speed.fast': 'Fast',
   'modelPicker.speed.medium': 'Medium',
   'modelPicker.speed.high': 'High',
+  // info 速度档选择器（模型下拉右栏）：fast=priority、ultrafast、slow=flex、std=标准
+  'modelPicker.speedSection': 'Speed',
+  'modelPicker.speedDefault': 'Default',
+  'modelPicker.speed.std': 'Standard',
+  'modelPicker.speed.ultrafast': 'Ultra fast',
+  'modelPicker.speed.slow': 'Slow',
   'modelPicker.groupSettings': 'My models',
 
   'thinking.panelAria': 'Model and thinking options',

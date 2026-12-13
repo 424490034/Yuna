@@ -172,7 +172,7 @@ import {
   resolveContextWindowForMeter,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange, type ModelAtMenuSource } from '../utils/composerAtMention';
-import { projectModelSupportedSpeeds } from '../../../../../../../shared/ai/modelSpeedCapability';
+import { projectModelSupportedSpeeds, type ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
 import { domPlainPrefixForAt, textBeforeCaretForAt } from '../utils/composerRichDom';
 import { insertComposerFileReference } from '../utils/composerInsertion';
 import {
@@ -821,6 +821,8 @@ function AppMainWorkspaceInner() {
     enabledModelIds,
     thinkingByModelId,
     setThinkingByModelId,
+    speedByModelId,
+    setSpeedByModelId,
     maxContextByModelId,
     setMaxContextByModelId,
     multimodalByModelId,
@@ -1697,6 +1699,7 @@ function AppMainWorkspaceInner() {
     selectedKnowledgeBaseIds: composerKnowledgeBases.selectedIds,
     teamSettings,
     modelEntries,
+    speedByModelId,
     resendFromUserIndex,
     setResendFromUserIndex,
     resendMessageId,
@@ -4701,6 +4704,7 @@ function AppMainWorkspaceInner() {
     modelEntries,
     enabledModelIds,
     thinkingByModelId,
+    speedByModelId,
     maxContextByModelId,
     multimodalByModelId,
     agentCustomization,
@@ -6803,6 +6807,16 @@ function AppMainWorkspaceInner() {
       roleModels: roleModelSettings,
     };
   }, [modelEntries, modelProviders, roleModelSettings]);
+
+  /** 模型下拉速度选择器数据源：条目 id → 可用速度（未知=全允许；与模型提及补全同源投影） */
+  const speedsByModelEntryId = useMemo<Record<string, readonly ModelSpeedId[] | undefined>>(() => {
+    const providerById = new Map(modelProviders.map((provider) => [provider.id, provider]));
+    const out: Record<string, readonly ModelSpeedId[] | undefined> = {};
+    for (const entry of modelEntries) {
+      out[entry.id] = projectModelSupportedSpeeds(providerById.get(entry.providerId));
+    }
+    return out;
+  }, [modelEntries, modelProviders]);
 
   const atMention = useComposerAtMention(
     getComposerSegmentsSetter,
@@ -11092,6 +11106,9 @@ function AppMainWorkspaceInner() {
             handleOpenSettingsModels={handleOpenSettingsModels}
             thinkingByModelId={thinkingByModelId}
             setThinkingByModelId={setThinkingByModelId}
+            speedByModelId={speedByModelId}
+            setSpeedByModelId={setSpeedByModelId}
+            supportedSpeedsByModelId={speedsByModelEntryId}
             maxContextByModelId={maxContextByModelId}
             setMaxContextByModelId={setMaxContextByModelId}
             multimodalByModelId={multimodalByModelId}

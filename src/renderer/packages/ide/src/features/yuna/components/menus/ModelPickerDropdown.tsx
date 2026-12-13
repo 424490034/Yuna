@@ -12,6 +12,8 @@ import {
 } from '../../extensions/pluginSlotRenderUtils';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import { THINKING_EFFORT_IDS } from '../../types/ipcTypes';
+import type { ModelSpeedId } from '../../../../../../../../shared/ai/modelSpeedCapability';
+import { MODEL_SPEED_IDS } from '../../../../../../../../shared/ai/modelSpeedCapability';
 import { ThinkingLevelBadge } from '../common/ThinkingLevelBadge';
 import { STANDARD_THINKING_EFFORTS } from '../../utils/thinkingBadgeGlyph';
 
@@ -67,6 +69,12 @@ type Props = {
 	getMultimodal: (modelId: string) => boolean;
 	/** 切换「多模态模型」开关（per-model 整表持久化由父组件处理） */
 	onMultimodalChange: (modelId: string, on: boolean) => void;
+	/** 按模型条目 id 读取速度档（undefined = 跟随全局服务等级设置） */
+	getSpeed?: (modelId: string) => ModelSpeedId | undefined;
+	/** 写入/清除速度档（undefined 表示回退「默认」） */
+	onSpeedChange?: (modelId: string, speed: ModelSpeedId | undefined) => void;
+	/** 按模型条目 id 读取可用速度（缺省=全允许；空数组=族不支持，仅「默认」可选） */
+	supportedSpeedsByModelId?: Record<string, readonly ModelSpeedId[] | undefined>;
 };
 
 type MenuLayout = ClampedPopoverLayout & { minWidth: number; listMinW: number };
@@ -86,6 +94,9 @@ export function ModelPickerDropdown({
 	onMaxContextChange,
 	getMultimodal,
 	onMultimodalChange,
+	getSpeed,
+	onSpeedChange,
+	supportedSpeedsByModelId,
 }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -115,6 +126,13 @@ export function ModelPickerDropdown({
 	const maxContextOn = getMaxContext(panelModelId);
 	/** 多模态模型开关（per-model，缺省关闭） */
 	const multimodalOn = getMultimodal(panelModelId);
+	// info 速度档选择（per-model；undefined = 跟随全局服务等级设置）。
+	// info 可选集合按条目能力过滤（缺省全允许）；「默认」恒可选（清除显式档）。
+	const currentSpeed = getSpeed?.(panelModelId);
+	const supportedSpeeds = supportedSpeedsByModelId?.[panelModelId];
+	const speedOptions = MODEL_SPEED_IDS.filter(
+		(id) => !supportedSpeeds || supportedSpeeds.includes(id),
+	);
 
 	useEffect(() => {
 		if (open) {
@@ -457,6 +475,34 @@ export function ModelPickerDropdown({
 									);
 								})}
 							</div>
+
+							{getSpeed && onSpeedChange ? (
+								<>
+									<div className="ref-model-opts-section">{t('modelPicker.speedSection')}</div>
+									<div className="ref-model-opts-effort-tags">
+										<button
+											type="button"
+											className={`ref-model-opts-effort-tag ${!currentSpeed ? 'is-active' : ''}`}
+											onClick={() => onSpeedChange(panelModelId, undefined)}
+										>
+											{t('modelPicker.speedDefault')}
+										</button>
+										{speedOptions.map((id) => {
+											const active = currentSpeed === id;
+											return (
+												<button
+													key={id}
+													type="button"
+													className={`ref-model-opts-effort-tag ${active ? 'is-active' : ''}`}
+													onClick={() => onSpeedChange(panelModelId, id)}
+												>
+													{t(`modelPicker.speed.${id}`)}
+												</button>
+											);
+										})}
+									</div>
+								</>
+							) : null}
 
 							<div className="ref-model-opts-switchblock">
 								<div className="ref-model-opts-switchblock-row">
