@@ -208,6 +208,11 @@ class PeerWire {
     return this.upstream instanceof StdioUpstream ? this.upstream.pid : undefined;
   }
 
+  // info 最近一次连接心跳时刻（仅远程上游携带）
+  get lastPingAt(): number | undefined {
+    return this.upstream.lastPingAt;
+  }
+
   // info 发送请求并归一化错误
   async call(
     method: string,
@@ -281,7 +286,12 @@ class ModernPeer implements McpPeer {
     return this.#wire.pid;
   }
 
-  // info 分发订阅通知
+  // info 最近一次连接心跳时刻
+  get lastPingAt(): number | undefined {
+    return this.#wire.lastPingAt;
+  }
+
+  // info 分发服务器通知
   #onNotification(method: string, params: Record<string, unknown>): void {
     if (method === 'notifications/cancelled') {
       const id = params.requestId;
@@ -404,6 +414,11 @@ class LegacyPeer implements McpPeer {
 
   get pid(): number | undefined {
     return this.#wire.pid;
+  }
+
+  // info 最近一次连接心跳时刻
+  get lastPingAt(): number | undefined {
+    return this.#wire.lastPingAt;
   }
 
   // info legacy 通知按能力与订阅过滤

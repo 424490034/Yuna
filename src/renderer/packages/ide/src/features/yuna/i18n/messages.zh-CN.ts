@@ -5651,6 +5651,8 @@ export const messagesZhCN: Record<string, string> = {
   'slashCmd.clientSettingsDesc': '打开设置页（通用）',
   'slashCmd.clientMcpDesc': '打开 MCP 服务器设置',
   'slashCmd.clientModelsDesc': '打开模型设置',
+  'slashCmd.clientModelDesc': '打开模型选择面板',
+  'slashCmd.clientSwitchDesc': '切换当前模型',
   'slashCmd.clientUsageDesc': '打开用量统计',
   'slashCmd.clientSkillsDesc': '打开技能设置',
   'slashCmd.clientAgentsDesc': '打开子代理设置',

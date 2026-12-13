@@ -44,6 +44,8 @@ export class SseUpstream implements McpUpstream {
   #connected = false;
   #closing = false;
   #exitSettled = false;
+  // info 最近一次 keep-alive 注释行到达时刻（毫秒；无注释为 undefined）
+  #lastPingAt: number | undefined;
   readonly #exitPromise: Promise<McpUpstreamExit>;
   #resolveExit: (exit: McpUpstreamExit) => void = () => undefined;
 
@@ -68,6 +70,11 @@ export class SseUpstream implements McpUpstream {
   // info 远程上游没有 pid
   get pid(): number | undefined {
     return undefined;
+  }
+
+  // info 最近一次连接心跳时刻（SSE keep-alive 注释）
+  get lastPingAt(): number | undefined {
+    return this.#lastPingAt;
   }
 
   // info 上游消失
@@ -141,7 +148,12 @@ export class SseUpstream implements McpUpstream {
   ): Promise<void> {
     let received = false;
     try {
-      for await (const event of readSseEvents(body, signal)) {
+      // info keep-alive 注释行按连接心跳记录，供状态面展示存活
+      for await (const event of readSseEvents(body, signal, {
+        onComment: () => {
+          this.#lastPingAt = Date.now();
+        },
+      })) {
         if (event.event === 'endpoint') {
           if (this.#endpointUrl) continue;
           const endpoint = new URL(event.data, this.#spec.url);

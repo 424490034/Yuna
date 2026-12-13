@@ -150,11 +150,13 @@ export class McpEndpoint {
 
   // info 当前状态
   status(): McpUpstreamStatus {
+    const lastPingAt = this.#peer?.lastPingAt;
     return {
       era: this.#options.era,
       state: this.#state,
       pid: this.#peer?.pid,
       links: this.#links.size,
+      ...(lastPingAt !== undefined ? { lastPingAt } : {}),
       exit: this.#exit,
     };
   }

@@ -56,6 +56,8 @@ export interface McpPeerRequestOptions {
 export interface McpUpstream {
   // info stdio 子进程 pid；远程上游为空
   readonly pid: number | undefined;
+  // info 最近一次连接心跳时刻（SSE keep-alive 注释；非远程或未收到为 undefined）
+  readonly lastPingAt?: number | undefined;
   // info 是否可用
   readonly connected: boolean;
   // info 上游消失时 resolve，不 reject
@@ -92,6 +94,8 @@ export interface McpPeer {
   readonly era: McpEra;
   // info stdio 上游主进程 pid
   readonly pid: number | undefined;
+  // info 最近一次连接心跳时刻（SSE keep-alive 注释）
+  readonly lastPingAt?: number | undefined;
   // info 上游消失时 resolve，不 reject
   readonly closed: Promise<McpUpstreamExit>;
 

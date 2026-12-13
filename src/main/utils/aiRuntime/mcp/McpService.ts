@@ -554,6 +554,23 @@ export async function getMcpServerLogs(
 // info MCP 重连定时器
 let reconnectTimer: ReturnType<typeof setInterval> | null = null;
 
+// info 工具发布订阅是否已挂载（连接前发布工具，需在 init 时注册一次）
+let toolPublishSubscribed = false;
+
+// info 连接前工具发布：运行时发现工具后立即同步 ToolRegistry，先于 connected 状态广播
+function subscribeToolPublication(): void {
+  if (toolPublishSubscribed) {
+    return;
+  }
+  toolPublishSubscribed = true;
+  // info 测试替身可能未实现订阅入口：缺失时保持原有「连接后注册」路径
+  McpClientRuntime.onToolListChanged?.((serverId) => {
+    void registerMcpTools(serverId).catch((error) => {
+      aiLogger.warn(`[McpService] 工具发布失败 ${serverId}: ${String(error)}`);
+    });
+  });
+}
+
 // info 连接所有 autoStart server
 // info 失败的重试由 startReconnectLoop 的定时器处理
 async function connectAllAutoStart(): Promise<void> {
@@ -639,6 +656,8 @@ const RECONNECT_MAX_INTERVAL_MS = 300_000;
 export async function initMcpService(): Promise<void> {
   // info 内置 server 保持按需连接：只安装监听，不在启动期批量建连
   initMcpBuiltinLazyService();
+  // info 连接前发布工具：运行时工具发现后即同步注册表，先于 connected 事件
+  subscribeToolPublication();
 
   // info reload 后配置定义同名 server 胜出：丢弃对应挂载并清理运行时
   const configIds = new Set((await McpServerStore.getAll()).map((item) => item.id));

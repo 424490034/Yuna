@@ -48,6 +48,8 @@ import { buildProposedApiGrants, collectProposedApiRequests } from '../../../aiR
 import { computeCompatStatuses } from '../../../aiRuntime/ide/extensions/extCompatStatus';
 import { readRegistry } from '../../../aiRuntime/ide/extensions/extRegistry';
 import { registryFileUnder } from '../../../aiRuntime/ide/extensions/extInstallPaths';
+import { resolveWorkspaceExtensionEnablement } from '../../../aiRuntime/ide/extensions/extEnableLayersService';
+import { readIdeWorkspaceRoot } from './workspaceSnapshotStore';
 import { runExtensionsAction } from './extensionsRpcCore';
 import type { ExtensionsRpcDeps, ExtensionsRpcReq, ExtensionsRpcResp } from './extensionsRpcCore';
 import type { DownloadProgress } from '../../../aiRuntime/ide/lsp/lspDownload';
@@ -115,6 +117,11 @@ function createDeps(): ExtensionsRpcDeps {
 						phase: 'import',
 						...progress,
 					}),
+			}),
+		// info 扩展启停分层：项目/路径层列表优先于注册表全局开关；缺省取当前工作区
+		resolveExtensionEnablement: (options) =>
+			resolveWorkspaceExtensionEnablement({
+				workspaceRoot: options.workspaceRoot ?? readIdeWorkspaceRoot() ?? undefined,
 			}),
 	};
 }

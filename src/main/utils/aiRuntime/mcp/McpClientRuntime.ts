@@ -27,6 +27,14 @@ import {
 import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
 import { isRetryableMcpConnectFailure } from './mcpTransportFailureCore';
 import {
+  beginMcpConnectAttempt,
+  createMcpConnectAttempts,
+  endMcpConnectAttempt,
+  invalidateMcpConnectAttempt,
+  isMcpConnectAttemptCurrent,
+  isMcpServerIdle,
+} from './mcpConnectLifecycleCore';
+import {
   createRouterOutboundUrlResolver,
   prepareOutboundMcpArgs,
   resolveMcpToolCallRetry,
@@ -206,6 +214,8 @@ class McpClientRuntimeClass {
   private oauthRefreshCoordinator = new McpOAuthRefreshCoordinator();
   // info 防止并发重复连接
   private pendingConnects = new Map<string, Promise<McpServerRuntimeInfo>>();
+  // info 连接尝试令牌追踪：断开/新连接使旧尝试失效，迟到失败不再覆盖状态
+  private connectAttempts = createMcpConnectAttempts();
   // info IDE 专属临时 server 配置（内存注册，不写 SQLite，id 强制 ide. 前缀）
   private ephemeralConfigs = new Map<string, McpServerConfig>();
   // info 运行时挂载登记表（内存，跨 reload 保留；同名配置胜出）
@@ -767,12 +777,14 @@ class McpClientRuntimeClass {
     const pending = this.pendingConnects.get(serverId);
     if (pending) return pending;
 
-    const promise = this._connect(serverId, false);
+    const attempt = beginMcpConnectAttempt(this.connectAttempts, serverId);
+    const promise = this._connect(serverId, false, attempt);
     this.pendingConnects.set(serverId, promise);
     try {
       return await promise;
     } finally {
       this.pendingConnects.delete(serverId);
+      endMcpConnectAttempt(this.connectAttempts, serverId, attempt);
     }
   }
 
@@ -782,22 +794,34 @@ class McpClientRuntimeClass {
     const pending = this.pendingConnects.get(serverId);
     if (pending) return pending;
 
-    const promise = this._connect(serverId, true);
+    const attempt = beginMcpConnectAttempt(this.connectAttempts, serverId);
+    const promise = this._connect(serverId, true, attempt);
     this.pendingConnects.set(serverId, promise);
     try {
       return await promise;
     } finally {
       this.pendingConnects.delete(serverId);
+      endMcpConnectAttempt(this.connectAttempts, serverId, attempt);
     }
   }
 
   private async _connect(
     serverId: string,
     skipHealthCheck: boolean,
+    attempt: symbol,
   ): Promise<McpServerRuntimeInfo> {
     // info 配置解析:挂载/IDE 临时 server 优先(内存),其余回落 SQLite store
     const config = await this.resolveServerConfig(serverId);
-    if (!config) return { serverId, status: 'error', error: '配置不存在' };
+    if (!config) {
+      // info 配置已消失：若本次尝试仍是当前占用则把状态收敛为 disconnected，避免连接横幅悬挂
+      const stale = this.servers.get(serverId);
+      if (stale) {
+        // info 配置消失：先释放本次尝试占用，再按空闲口径收敛状态
+        invalidateMcpConnectAttempt(this.connectAttempts, serverId);
+        this.settleDisconnectedIfIdle(stale, serverId);
+      }
+      return { serverId, status: 'error', error: '配置不存在' };
+    }
 
     let managed = this.servers.get(serverId);
     if (!managed) {
@@ -837,7 +861,7 @@ class McpClientRuntimeClass {
           tools: managed.tools,
         };
       }
-      await this.disconnect(serverId);
+      await this.disconnect(serverId, false);
     }
 
     // info Server 信任机制：stdio server 未信任时不启动子进程
@@ -851,7 +875,26 @@ class McpClientRuntimeClass {
       };
     }
 
-    return this.doConnect(managed, skipHealthCheck);
+    return this.doConnect(managed, skipHealthCheck, attempt);
+  }
+
+  // info 连接尝试是否仍归本次调用所有（断开或重连会推进令牌）
+  private isConnectAttemptCurrent(serverId: string, attempt: symbol): boolean {
+    return isMcpConnectAttemptCurrent(this.connectAttempts, serverId, attempt);
+  }
+
+  // info server 空闲判定：没有进行中的连接尝试占用
+  private isServerIdle(serverId: string): boolean {
+    return isMcpServerIdle(this.connectAttempts, serverId);
+  }
+
+  // info 仅在空闲时把状态收敛为 disconnected，避免覆盖新连接尝试
+  private settleDisconnectedIfIdle(managed: ManagedServer, serverId: string): void {
+    if (!this.isServerIdle(serverId)) {
+      return;
+    }
+    managed.lastError = null;
+    this.setStatus(managed, 'disconnected');
   }
 
   // info OAuth 授权流程:启动回调→创建带 authProvider 的 transport→SDK 自动弹浏览器→finishAuth→重建
@@ -957,10 +1000,14 @@ class McpClientRuntimeClass {
     }
   }
 
-  async disconnect(serverId: string): Promise<void> {
+  async disconnect(serverId: string, invalidateAttempt = true): Promise<void> {
     const managed = this.servers.get(serverId);
     if (!managed) return;
 
+    // info 主动断开使进行中的连接尝试失效；内部重连前的清理保留当前尝试
+    if (invalidateAttempt) {
+      invalidateMcpConnectAttempt(this.connectAttempts, serverId);
+    }
     this.clearTimers(managed);
     if (managed.client) {
       try { await managed.client.close(); } catch (err) {
@@ -1292,7 +1339,8 @@ class McpClientRuntimeClass {
 
   private async doConnect(
     managed: ManagedServer,
-    skipHealthCheck = false,
+    skipHealthCheck: boolean,
+    attempt: symbol,
   ): Promise<McpServerRuntimeInfo> {
     const { config } = managed;
     // info 建连取消信号：超时/失败时中止在途 stdio 建连（含 Windows PATH 解析）并清理子进程
@@ -1421,6 +1469,12 @@ class McpClientRuntimeClass {
         allTools.push(...(toolsResult.tools || []));
         toolsCursor = toolsResult.nextCursor;
       } while (toolsCursor);
+      // info 连接期间被断开或新尝试接管：放弃发布本次工具与 connected 状态
+      if (!this.isConnectAttemptCurrent(config.id, attempt)) {
+        await client.close().catch(() => undefined);
+        this.settleDisconnectedIfIdle(managed, config.id);
+        return { serverId: config.id, status: 'disconnected' };
+      }
       this.writeToolsCache(config.id, allTools.map((t) => ({
         name: t.name,
         description: t.description,
@@ -1458,6 +1512,10 @@ class McpClientRuntimeClass {
       // info 发现提示模板
       managed.prompts = await this.listDiscoveredPrompts(config.id);
 
+      // info 先发布工具（通知 ToolRegistry 同步），再对外广播 connected：
+      // info 消费方收到连接成功时工具已可用，消除「已连接但工具未就绪」空窗
+      this.notifyToolListChanged(config.id);
+
       // info 连接成功清除残留错误，先置 lastError 再 setStatus 保证事件携带正确 error
       managed.lastError = null;
       this.setStatus(managed, 'connected');
@@ -1479,6 +1537,15 @@ class McpClientRuntimeClass {
       // info 失败兜底：中止信号幂等收口，确保在途建连不留悬挂任务
       if (!connectAbort.signal.aborted) connectAbort.abort(err);
       const errorMsg = sanitizeMcpOAuthDiagnostic(err instanceof Error ? err.message : String(err));
+      // info 本次尝试已失效（用户断开/新尝试接管）：不写 error，按空闲口径收敛为 disconnected
+      if (!this.isConnectAttemptCurrent(config.id, attempt)) {
+        aiLogger.info(`[McpRuntime] ${config.name} 连接已被中止，保留当前状态`);
+        this.settleDisconnectedIfIdle(managed, config.id);
+        return {
+          serverId: config.id,
+          status: this.isServerIdle(config.id) ? 'disconnected' : 'connecting',
+        };
+      }
       aiLogger.error(`[McpRuntime] ${config.name} 连接失败: ${errorMsg}`);
       // info 先置 lastError 再 setStatus，保证状态事件携带正确 error
       managed.lastError = errorMsg;

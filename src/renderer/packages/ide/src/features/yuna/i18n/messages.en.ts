@@ -5766,6 +5766,8 @@ export const messagesEn: Record<string, string> = {
   'slashCmd.clientSettingsDesc': 'Open settings (general)',
   'slashCmd.clientMcpDesc': 'Open MCP server settings',
   'slashCmd.clientModelsDesc': 'Open model settings',
+  'slashCmd.clientModelDesc': 'Open the model picker',
+  'slashCmd.clientSwitchDesc': 'Switch the current model',
   'slashCmd.clientUsageDesc': 'Open usage statistics',
   'slashCmd.clientSkillsDesc': 'Open skill settings',
   'slashCmd.clientAgentsDesc': 'Open subagent settings',

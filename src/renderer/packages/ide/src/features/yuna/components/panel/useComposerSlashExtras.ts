@@ -54,6 +54,11 @@ export function useComposerSlashExtras(
         );
         return;
       }
+      // info /model /switch：打开当前窗口的模型选择面板
+      if (action.kind === 'open-model-picker') {
+        window.dispatchEvent(new CustomEvent('yuna-shell:openModelPicker'));
+        return;
+      }
       onSelectMode?.(composerMode === 'plan' ? 'agent' : 'plan');
     },
     [composerMode, onSelectMode]
