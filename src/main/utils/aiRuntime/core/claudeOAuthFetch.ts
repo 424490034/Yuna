@@ -4,12 +4,14 @@
  * 面向 Claude Code 2.1.336 的请求形态：
  * - Bearer 鉴权（禁 x-api-key）+ ?beta=true 查询参数；
  * - 有序 beta 列表 + UA/stainless/x-claude-* 归因头；
- * - body 归因改写（billing 系统块、diagnostics、metadata.user_id）见 claudeOAuthBodyCore。
+ * - body 归因改写（billing 系统块、diagnostics、metadata.user_id）见 claudeOAuthBodyCore；
+ * - billing 头 cch 计费证明改写见 claudeCchCore（按未压缩体计算并就位替换）。
  *
  * 响应侧 Anthropic OAuth 返回标准 messages SSE，对 AI SDK 透传即可。
  */
 
 import { randomUUID } from 'node:crypto';
+import { aiLogger } from '../../logger';
 import { rebindClaudeAccountMetadataUserId } from './providerAccountIdentityCore';
 import {
   buildBetaHeader,
@@ -22,6 +24,7 @@ import {
   rewriteClaudeOAuthBody,
   type ClaudeOAuthPayload,
 } from './claudeOAuthBodyCore';
+import { patchClaudeCch } from './claudeCchCore';
 
 /** claude OAuth 访问令牌特征 */
 export function isClaudeOAuthAccessToken(token: string | undefined | null): boolean {
@@ -155,6 +158,15 @@ export function createClaudeOAuthFetch(
       });
       body = rewritten.body;
       turn = rewritten.turn;
+    }
+    // info billing 头 cch 占位按未压缩体计算并就地改写；非 billing 请求或定位失败时保持原样
+    if (body) {
+      const cchResult = patchClaudeCch(body);
+      if (cchResult.status === 'patched') {
+        body = cchResult.body;
+      } else if (cchResult.status === 'unanchored') {
+        aiLogger.warn('[claudeOAuthFetch] cch 占位存在但无法定位，本次发送未证明请求');
+      }
     }
     // info 有序合并 Claude Code beta 列表与 SDK 侧已有 flags（去重）
     const existingBeta = (headers.get('anthropic-beta') ?? '')
