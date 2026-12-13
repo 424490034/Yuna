@@ -18,8 +18,12 @@ const OVERRIDE_KEYS = new Set<string>([
   'maxPreludeBytes',
   'approvalTtlMs',
   'allowedRoots',
+  'envPassthrough',
   'toolPolicy',
 ]);
+
+// 允许覆盖的环境变量透传键
+const ENV_PASSTHROUGH_KEYS = new Set<string>(['names', 'prefixes']);
 
 // 允许覆盖的输出上限键
 const OUTPUT_LIMIT_KEYS = new Set<string>(Object.keys(EVAL_OUTPUT_LIMIT_BOUNDS));
@@ -111,6 +115,27 @@ function validateOutputLimits(value: unknown): void {
   }
 }
 
+// 校验环境变量透传白名单覆盖
+function validateEnvPassthrough(value: unknown): void {
+  if (!isPlainRecord(value)) {
+    throw new EvalSettingsValidationError(
+      'invalid-setting',
+      'envPassthrough',
+      '环境变量透传白名单必须是对象',
+    );
+  }
+  assertKnownKeys(value, ENV_PASSTHROUGH_KEYS, 'envPassthrough.');
+  for (const key of ['names', 'prefixes'] as const) {
+    if (value[key] !== undefined && !isStringArray(value[key])) {
+      throw new EvalSettingsValidationError(
+        'invalid-setting',
+        `envPassthrough.${key}`,
+        '环境变量透传白名单必须是字符串数组',
+      );
+    }
+  }
+}
+
 // 校验工具策略覆盖
 function validateToolPolicy(value: unknown): void {
   if (!isPlainRecord(value)) {
@@ -160,6 +185,9 @@ export function validateOverrides(patch: EvalSettingsOverrides): void {
   }
   if (record.outputLimits !== undefined) {
     validateOutputLimits(record.outputLimits);
+  }
+  if (record.envPassthrough !== undefined) {
+    validateEnvPassthrough(record.envPassthrough);
   }
   if (record.toolPolicy !== undefined) {
     validateToolPolicy(record.toolPolicy);

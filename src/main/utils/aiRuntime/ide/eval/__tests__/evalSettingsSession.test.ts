@@ -1,5 +1,8 @@
 import { normalizeEvalSettings } from '../evalSettingsCore';
-import { EvalSettingsDisabledError } from '../evalSettingsSessionCore';
+import {
+  EvalSettingsDisabledError,
+  buildEvalSessionOptionsFromSettings,
+} from '../evalSettingsSessionCore';
 import { createEvalSessionFromSettings } from '../evalSessionCore';
 import type { EvalSession, EvalSessionCellResult } from '../evalSessionCore';
 import type { EvalCellOutput } from '../evalTypes';
@@ -43,6 +46,23 @@ describe('evalSettings session integration', () => {
     await expect(
       createEvalSessionFromSettings({ settings }),
     ).rejects.toBeInstanceOf(EvalSettingsDisabledError);
+  });
+
+  it('将透传白名单注入 Python 会话选项', () => {
+    // 启用 Python 并配置透传白名单的设置
+    const settings = normalizeEvalSettings({
+      enabled: true,
+      language: 'python',
+      envPassthrough: { names: ['ST_AGENT'], prefixes: ['ATRIUM_'] },
+    });
+
+    // 构建出的会话选项
+    const options = buildEvalSessionOptionsFromSettings({ settings });
+
+    expect(options.python?.envPassthrough).toEqual({
+      names: ['ST_AGENT'],
+      prefixes: ['ATRIUM_'],
+    });
   });
 
   it('从已解析设置创建会话并应用资源限制', async () => {

@@ -1,4 +1,4 @@
-import type { EvalSettingsToolPolicy } from './evalSettingsCore';
+import type { EvalSettingsEnvPassthrough, EvalSettingsToolPolicy } from './evalSettingsCore';
 import type { EvalOutputLimits } from './evalTypes';
 
 // 设置校验错误代码
@@ -52,6 +52,8 @@ export interface EvalSettingsOverrides {
   approvalTtlMs?: number;
   // 允许访问的根目录
   allowedRoots?: string[];
+  // 环境变量透传白名单
+  envPassthrough?: Partial<EvalSettingsEnvPassthrough>;
   // 工具策略
   toolPolicy?: Partial<EvalSettingsToolPolicy>;
 }

@@ -60,6 +60,28 @@ describe('evalSettingsResolveCore', () => {
     expect(settings.outputLimits.maxBytes).toBe(4096);
   });
 
+  it('环境变量透传白名单按层合并', () => {
+    // 分层的透传白名单
+    const settings = resolveEvalSettings({
+      stored: { envPassthrough: { names: ['ST_AGENT'] } },
+      injected: { envPassthrough: { prefixes: ['ATRIUM_'] } },
+    });
+
+    expect(settings.envPassthrough).toEqual({
+      names: ['ST_AGENT'],
+      prefixes: ['ATRIUM_'],
+    });
+  });
+
+  it('拒绝非字符串数组的透传白名单', () => {
+    // 非法透传白名单覆盖
+    const overrides = {
+      envPassthrough: { names: 'ST_AGENT' },
+    } as unknown as EvalSettingsOverrides;
+
+    expectResolveError(() => resolveEvalSettings({ overrides }), 'invalid-setting');
+  });
+
   it('拒绝未知语言覆盖', () => {
     expectResolveError(() => resolveEvalSettings({ overrides: { language: 'ruby' } }), 'unknown-language');
   });

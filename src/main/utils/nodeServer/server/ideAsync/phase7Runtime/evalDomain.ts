@@ -107,6 +107,7 @@ function readEvalStatus(context: Phase7DomainContext): Record<string, unknown> {
     maxPreludeBytes: settings.maxPreludeBytes,
     approvalTtlMs: settings.approvalTtlMs,
     allowedRoots: settings.allowedRoots,
+    envPassthrough: settings.envPassthrough,
     toolPolicy: settings.toolPolicy,
     runtime,
   };

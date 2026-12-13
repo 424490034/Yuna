@@ -7,6 +7,7 @@ import {
 import type {
   EvalSettingBound,
   EvalSettings,
+  EvalSettingsEnvPassthrough,
   EvalSettingsLanguage,
   EvalSettingsToolPolicy,
 } from './evalSettingsTypes';
@@ -22,6 +23,7 @@ export type {
   EvalOutputLimitKey,
   EvalSettingBound,
   EvalSettings,
+  EvalSettingsEnvPassthrough,
   EvalSettingsLanguage,
   EvalSettingsNumericKey,
   EvalSettingsToolPolicy,
@@ -91,6 +93,16 @@ function normalizeOutputLimits(value: unknown): EvalOutputLimits {
       defaults.maxViewBytes,
       EVAL_OUTPUT_LIMIT_BOUNDS.maxViewBytes,
     ),
+  };
+}
+
+// 归一化环境变量透传白名单，非法值回落空列表
+function normalizeEnvPassthrough(value: unknown): EvalSettingsEnvPassthrough {
+  // 原始白名单对象
+  const source = isPlainRecord(value) ? value : {};
+  return {
+    names: readStringList(source.names),
+    prefixes: readStringList(source.prefixes),
   };
 }
 
@@ -170,6 +182,7 @@ export function normalizeEvalSettings(raw?: unknown): EvalSettings {
       EVAL_SETTINGS_BOUNDS.approvalTtlMs,
     ),
     allowedRoots: readStringList(source.allowedRoots),
+    envPassthrough: normalizeEnvPassthrough(source.envPassthrough),
     toolPolicy: normalizeToolPolicy(source.toolPolicy),
   };
 }

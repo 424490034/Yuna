@@ -1,13 +1,16 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 
-import {
-  ENGINE_RUNTIME_PYTHON,
-  applyEngineProcessEnv,
-} from '../../securityCore/processEnvContract';
 import { EVAL_PRELUDE_BRIDGE_NAME } from './evalPreludeHostCore';
 import { probeCandidates, runBoundedProbe } from './evalProbeCore';
 import type { ProbeSpawn } from './evalProbeCore';
+import type { EnvPassthrough } from './pythonEnvPassthroughCore';
+import {
+  buildPythonEnv,
+  forgetInterpreterAvailability,
+  hasInterpreterAvailability,
+  markInterpreterAvailability,
+} from './pythonWorkerEnvCore';
 import { killProcessTree } from './processTreeKillCore';
 import type { ProcessTreeKillDeps, ProcessTreeTarget } from './processTreeKillCore';
 import type { PythonCellFrame } from './pythonResultCore';
@@ -27,6 +30,8 @@ export type { PythonToolCall, PythonToolHandler } from './pythonToolBridgeCore';
 export interface PythonKernelOptions extends EvalKernelOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  // 额外允许继承的环境变量白名单
+  envPassthrough?: EnvPassthrough;
   pythonPath?: string;
   interpreterCandidates?: string[];
   // 解释器探针单次上限
@@ -103,14 +108,6 @@ interface PendingRequest {
   resolve: (reply: PythonWorkerReply) => void;
 }
 
-// 组装 Python 子进程环境
-function buildPythonEnv(options: PythonKernelOptions): NodeJS.ProcessEnv {
-  return applyEngineProcessEnv(
-    { ...process.env, ...options.env, PYTHONIOENCODING: 'utf-8' },
-    { runtime: ENGINE_RUNTIME_PYTHON },
-  );
-}
-
 // 启动单个解释器并等待 spawn 成功
 function spawnInterpreter(
   command: string,
@@ -167,10 +164,28 @@ async function probeSingleInterpreter(
 async function spawnWorker(options: PythonKernelOptions): Promise<PythonChild> {
   const spawnProcess = options.spawnProcess ?? defaultPythonSpawn;
   if (options.pythonPath) {
-    await probeSingleInterpreter(options.pythonPath, options);
-    return spawnInterpreter(options.pythonPath, options, spawnProcess);
+    if (!hasInterpreterAvailability(options.pythonPath, options)) {
+      await probeSingleInterpreter(options.pythonPath, options);
+      markInterpreterAvailability(options.pythonPath, options);
+    }
+    try {
+      return await spawnInterpreter(options.pythonPath, options, spawnProcess);
+    } catch (error) {
+      forgetInterpreterAvailability(options.pythonPath, options);
+      throw error;
+    }
   }
   const candidates = options.interpreterCandidates ?? DEFAULT_INTERPRETER_CANDIDATES;
+  // 命中缓存的候选解释器，直接尝试启动以省去探针
+  const cached = candidates.find((command) => hasInterpreterAvailability(command, options));
+  if (cached) {
+    try {
+      return await spawnInterpreter(cached, options, spawnProcess);
+    } catch {
+      // 启动失败时清除失效缓存并回落到常规探测
+      forgetInterpreterAvailability(cached, options);
+    }
+  }
   const spawnedList: PythonChild[] = [];
   const result = await probeCandidates({
     candidates: candidates.map((command) => ({ command, args: PYTHON_PROBE_ARGS })),
@@ -183,6 +198,7 @@ async function spawnWorker(options: PythonKernelOptions): Promise<PythonChild> {
     killDeps: options.killDeps,
     confirm: async (candidate) => {
       spawnedList.push(await spawnInterpreter(candidate.command, options, spawnProcess));
+      markInterpreterAvailability(candidate.command, options);
       return true;
     },
   });

@@ -48,6 +48,7 @@ function mergeSettings(base: EvalSettings, patch: EvalSettingsOverrides): EvalSe
     maxPreludeBytes: patch.maxPreludeBytes ?? base.maxPreludeBytes,
     approvalTtlMs: patch.approvalTtlMs ?? base.approvalTtlMs,
     allowedRoots: patch.allowedRoots ?? base.allowedRoots,
+    envPassthrough: { ...base.envPassthrough, ...definedValues(patch.envPassthrough) },
     toolPolicy: { ...base.toolPolicy, ...definedValues(patch.toolPolicy) },
   };
 }

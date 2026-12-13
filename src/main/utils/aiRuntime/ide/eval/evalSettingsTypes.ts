@@ -57,6 +57,14 @@ export const EVAL_OUTPUT_LIMIT_BOUNDS: Record<EvalOutputLimitKey, EvalSettingBou
   maxViewBytes: { min: 64, max: 32 * 1024 },
 };
 
+// Eval 环境变量透传白名单
+export interface EvalSettingsEnvPassthrough {
+  // 精确变量名
+  names: string[];
+  // 变量名前缀
+  prefixes: string[];
+}
+
 // Eval 工具策略设置
 export interface EvalSettingsToolPolicy {
   // 是否启用工具
@@ -103,6 +111,8 @@ export interface EvalSettings {
   approvalTtlMs: number;
   // 允许访问的根目录
   allowedRoots: string[];
+  // Python 环境变量透传白名单
+  envPassthrough: EvalSettingsEnvPassthrough;
   // 工具策略
   toolPolicy: EvalSettingsToolPolicy;
 }
@@ -122,6 +132,7 @@ export const DEFAULT_EVAL_SETTINGS: EvalSettings = {
   maxPreludeBytes: 16 * 1024,
   approvalTtlMs: 60_000,
   allowedRoots: [],
+  envPassthrough: { names: [], prefixes: [] },
   toolPolicy: {
     enabled: false,
     allowedTools: [],
