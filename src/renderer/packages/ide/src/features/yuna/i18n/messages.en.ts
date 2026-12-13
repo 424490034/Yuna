@@ -3053,6 +3053,8 @@ export const messagesEn: Record<string, string> = {
   'settings.general.startupWindowHint': 'Choose which window opens on next launch.',
   'settings.general.chatAutoScroll': 'Auto-scroll conversations',
   'settings.general.chatAutoScrollHint': 'When enabled, new messages and streaming output scroll to the bottom automatically; when disabled, scroll manually to see the latest content.',
+  'settings.general.stepSummaries': 'Tool step summaries',
+  'settings.general.stepSummariesHint': 'When enabled, each completed tool step gets a one-line summary above the usage row. Summaries are generated in the background and never block the reply; failures are hidden.',
   'settings.general.startupWindowSystem': 'System default (follow last session)',
   'settings.general.startupWindowAgent': 'Agent window',
   'settings.general.startupWindowEditor': 'Editor window',

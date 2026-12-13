@@ -6877,6 +6877,7 @@ function AppMainWorkspaceInner() {
       promptTemplates,
       skills: composerPlusSkills,
       sectionLabels: slashMenuSectionLabels,
+      onRunInlineCommand: composerInvokeSendText,
     },
   );
   /** internal-URL 补全 scheme 列表（菜单门禁；装配时拉取一次，失败则不启用） */

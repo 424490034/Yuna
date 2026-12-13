@@ -3008,6 +3008,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.startupWindowHint': '选择下次启动时打开的窗口。',
   'settings.general.chatAutoScroll': '会话自动滚动',
   'settings.general.chatAutoScrollHint': '开启后，新消息与流式输出会自动滚动到底部；关闭后需手动滚动查看最新内容。',
+  'settings.general.stepSummaries': '工具步摘要',
+  'settings.general.stepSummariesHint': '开启后，每个已完成的工具步会在用量行上方显示一行摘要；摘要后台生成、不阻塞回复，失败自动隐藏。',
   'settings.general.startupWindowSystem': '系统默认（跟随上次关闭）',
   'settings.general.startupWindowAgent': 'Agent 窗口',
   'settings.general.startupWindowEditor': 'Editor 窗口',

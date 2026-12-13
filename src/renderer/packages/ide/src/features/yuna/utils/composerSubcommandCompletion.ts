@@ -81,6 +81,16 @@ export function resolveSubcommandCompletion(
 }
 
 /**
+ * 由命令名与子命令名组装 Enter 直执用的完整命令行。
+ * @param commandName 命令规范名（不含斜杠）
+ * @param subName 子命令名
+ * @returns 完整命令行（如 `/loop stop`）
+ */
+export function buildSubcommandCommandLine(commandName: string, subName: string): string {
+  return `/${commandName} ${subName}`.trim();
+}
+
+/**
  * 按前缀过滤子命令（名称前缀不区分大小写）。
  * @param entry 菜单项
  * @param query 已输入前缀

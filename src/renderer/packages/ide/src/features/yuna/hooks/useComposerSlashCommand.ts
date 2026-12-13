@@ -19,6 +19,7 @@ import {
 import type { ComposerClientCommandAction } from '../utils/composerClientCommands';
 import { shouldIgnoreComposerKeyForIme } from '../utils/composerImeGuard';
 import {
+	buildSubcommandCommandLine,
 	filterSubcommandEntries,
 	resolveSubcommandCompletion,
 	type SubcommandCompletionContext,
@@ -69,6 +70,8 @@ export function useComposerSlashCommand(
 		sectionLabels: { commands: string; skills: string };
 		/** 执行客户端动作命令（导航/模式切换） */
 		onRunClientCommand?: (action: ComposerClientCommandAction) => void;
+		/** 直接执行完整命令行（子命令 Enter 直执，执行后保留/恢复草稿；缺省时退化为采纳写入） */
+		onRunInlineCommand?: (commandText: string) => void;
 		/** 取回 MCP 提示模板/资源内容（失败返回 null）；tokens 为命令名后的位置参数 */
 		onResolveMcpAsset?: (
 			selection: ComposerMcpAssetSelection,
@@ -166,6 +169,9 @@ export function useComposerSlashCommand(
 	onRunClientCommandRef.current = opts.onRunClientCommand;
 	const onResolveMcpAssetRef = useRef(opts.onResolveMcpAsset);
 	onResolveMcpAssetRef.current = opts.onResolveMcpAsset;
+	// info 子命令直执执行器（缺省时退化为采纳写入）
+	const onRunInlineCommandRef = useRef(opts.onRunInlineCommand);
+	onRunInlineCommandRef.current = opts.onRunInlineCommand;
 	const tRef = useRef(opts.t);
 	tRef.current = opts.t;
 
@@ -390,6 +396,31 @@ export function useComposerSlashCommand(
 	const applySlashSelectionRef = useRef(applySlashSelection);
 	applySlashSelectionRef.current = applySlashSelection;
 
+	/**
+	 * 直接执行高亮子命令（Enter）：从草稿删除已输入的整段命令 token 后执行完整命令行，
+	 * 保留前置正文与附件；无执行器或上下文时返回 false，由调用方退化为采纳写入。
+	 */
+	const runInlineSubcommand = useCallback(
+		(row: SubcommandMenuRow): boolean => {
+			const executor = onRunInlineCommandRef.current;
+			const ctx = subcommandCtxRef.current;
+			const root = getRich();
+			if (!executor || !ctx || !root) {
+				return false;
+			}
+			const setSeg = getSegmentsSetter(slashSlotRef.current);
+			// info 只删命令名+子命令 token，恢复草稿其余内容
+			applyComposerTextInsert(root, ctx.start, ctx.tokenEnd, '', {
+				onPreview: () => undefined,
+				onStructureChange: () => setSeg(readSegmentsFromRoot(root)),
+			});
+			closeSlashMenu();
+			executor(buildSubcommandCommandLine(ctx.commandName, row.name));
+			return true;
+		},
+		[closeSlashMenu, getRich, getSegmentsSetter]
+	);
+
 	const handleSlashKeyDown = useCallback(
 		(e: React.KeyboardEvent): boolean => {
 			// info 组合输入期间不消费按键，避免 Enter 选命令或方向键抢候选词
@@ -428,6 +459,10 @@ export function useComposerSlashCommand(
 				const hi = hiRef.current;
 				const it = list[Math.min(hi, list.length - 1)];
 				if (it) {
+					// info 子命令行优先直执（执行后恢复草稿）；其余行保持既有采纳写入
+					if (it.kind === 'subcommand' && runInlineSubcommand(it.row)) {
+						return true;
+					}
 					applySlashSelectionRef.current(it);
 				}
 				return true;
@@ -449,7 +484,7 @@ export function useComposerSlashCommand(
 			}
 			return false;
 		},
-		[slashOpen, closeSlashMenu]
+		[slashOpen, closeSlashMenu, runInlineSubcommand]
 	);
 
 	return {

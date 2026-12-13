@@ -1,6 +1,6 @@
 /** 工具步摘要输入派生用例：取最近已完成工具步、跳过进行中、无工具返回空。 */
 
-import { buildStepCaptionInput, toolContentText } from './acpStepCaptionCore';
+import { buildStepCaptionInput, buildStepCaptionInputs, toolContentText } from './acpStepCaptionCore';
 import type { AcpLiveBlock } from './acpStreamAdapter';
 
 /** 构造工具块 */
@@ -47,6 +47,29 @@ describe('buildStepCaptionInput', () => {
 			toolBlock({ toolCallId: 'b', terminalText: 'second' }),
 		];
 		expect(buildStepCaptionInput(blocks)?.key).toBe('b');
+	});
+});
+
+describe('buildStepCaptionInputs', () => {
+	it('按出现顺序为每个已完成工具步各生成一条，跳过进行中', () => {
+		const blocks: AcpLiveBlock[] = [
+			{ id: 't1', type: 'text', text: 'first run' },
+			toolBlock({ toolCallId: 'a', terminalText: 'A done' }),
+			toolBlock({ toolCallId: 'b', status: 'in_progress' }),
+			{ id: 't2', type: 'text', text: 'second run' },
+			toolBlock({ toolCallId: 'c', terminalText: 'C done' }),
+		];
+		const inputs = buildStepCaptionInputs(blocks);
+		expect(inputs.map((input) => input.key)).toEqual(['a', 'c']);
+		expect(inputs[0]?.digest).toContain('first run');
+		expect(inputs[0]?.digest).toContain('A done');
+		expect(inputs[1]?.digest).toContain('second run');
+		expect(inputs[1]?.digest).toContain('C done');
+	});
+
+	it('无已完成工具步返回空数组', () => {
+		expect(buildStepCaptionInputs([{ id: 't1', type: 'text', text: 'hi' }])).toEqual([]);
+		expect(buildStepCaptionInputs([toolBlock({ status: 'pending' })])).toEqual([]);
 	});
 });
 

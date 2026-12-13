@@ -1,5 +1,5 @@
 // info 面板内 Composer 浮层控制器：装配 + / @ / 斜杠 / URL 四套状态机与真实数据源
-import { useCallback, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useContext, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n';
 import { useComposerAtMention, type AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { useComposerSlashCommand } from '../../hooks/useComposerSlashCommand';
@@ -23,6 +23,7 @@ import {
 import type { PromptTemplateMenuItem } from '../../utils/composerSlashCommands';
 import type { ComposerOverlaysConfig } from './ComposerOverlays';
 import { buildComposerOverlaysConfig, insertSkillSegment } from './composerOverlaysBuilders';
+import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { useComposerMcpMenu } from './useComposerMcpMenu';
 import { useComposerSlashExtras } from './useComposerSlashExtras';
 import type {
@@ -126,6 +127,8 @@ export function useComposerOverlaysController(
 		listDir: params.listDir,
 		searchFilesInRoot: params.searchFilesInRoot,
 	});
+	// info 输入区核心动作（含直接发送文本）：供子命令 Enter 直执复用，嵌入宿主无提供时退化为采纳
+	const composerActions = useContext(ComposerActionsContext);
 	// info 斜杠菜单：内置命令 + 设置中的用户命令/提示词模板 + MCP 提示模板/资源 + 技能
 	const sectionLabels = useMemo(
 		() => ({ commands: t('slashCmd.sectionCommands'), skills: t('slashCmd.sectionSkills') }),
@@ -139,6 +142,7 @@ export function useComposerOverlaysController(
 		skills,
 		sectionLabels,
 		onRunClientCommand: slashExtras.runClientCommand,
+		onRunInlineCommand: composerActions?.onSendText,
 		onResolveMcpAsset: slashExtras.resolveMcpAsset,
 	});
 	// info internal-URL 补全菜单
