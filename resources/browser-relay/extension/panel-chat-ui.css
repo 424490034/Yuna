@@ -957,6 +957,26 @@
 	padding: 8px 12px 12px;
 }
 
+/* 输入卡与顶部/底部槽的纵向堆叠 */
+.yuna-chat-root .ref-composer-stack-with-branch {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 14px;
+	width: 100%;
+	min-width: 0;
+}
+
+/* 输入历史浏览指示 */
+.yuna-chat-root .yuna-chat-history-indicator {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0 2px 4px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
 .yuna-chat-root .ref-composer-attachments {
 	display: flex;
 	flex-wrap: wrap;
