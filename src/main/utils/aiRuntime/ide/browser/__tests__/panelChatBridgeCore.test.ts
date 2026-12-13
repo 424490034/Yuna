@@ -136,6 +136,18 @@ describe('createPanelChatBridgeCore', () => {
     expect(out).toEqual([{ op: 'ready', sessionKey: 't1', models: models() }]);
   });
 
+  it('open 回传专属工作区根', async () => {
+    const out: PanelOutboundFrame[] = [];
+    const ports = makePorts({
+      createThread: jest.fn(async () => ({ sessionKey: 't1', workspaceRoot: '/ws' })),
+    });
+    const core = createPanelChatBridgeCore(ports, (f) => out.push(f));
+    await core.handleInboundFrame({ op: 'open', cwd: '', title: 'T' });
+    expect(out).toEqual([
+      { op: 'ready', sessionKey: 't1', models: models(), workspaceRoot: '/ws' },
+    ]);
+  });
+
   it('send 未知会话回 error，已知会话转发端口', async () => {
     const out: PanelOutboundFrame[] = [];
     const ports = makePorts();

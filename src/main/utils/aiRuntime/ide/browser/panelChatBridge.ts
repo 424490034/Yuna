@@ -80,13 +80,15 @@ function resolvePanelWorkspaceRoot(): string {
 export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelChatBridge {
   const yunaWinId = options.yunaWinId ?? 'browser-panel';
   const ports: PanelChatPorts = {
-    async createThread(input: PanelOpenInput): Promise<{ sessionKey: string }> {
+    async createThread(input: PanelOpenInput): Promise<{ sessionKey: string; workspaceRoot: string }> {
       // info 专属工作区由主进程解析，忽略面板传入的 cwd
-      return await createPanelChatThread({
-        cwd: resolvePanelWorkspaceRoot(),
+      const workspaceRoot = resolvePanelWorkspaceRoot();
+      const created = await createPanelChatThread({
+        cwd: workspaceRoot,
         title: input.title,
         yunaWinId,
       });
+      return { sessionKey: created.sessionKey, workspaceRoot };
     },
     async send(input: PanelSendInput): Promise<void> {
       startChatSend(yunaWinId, {

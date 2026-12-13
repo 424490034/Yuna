@@ -59,7 +59,7 @@ export type PanelInboundFrame =
 
 /** 主进程回推面板的出站帧 */
 export type PanelOutboundFrame =
-  | { op: 'ready'; sessionKey: string; models: PanelChatModel[] }
+  | { op: 'ready'; sessionKey: string; models: PanelChatModel[]; workspaceRoot?: string }
   | { op: 'delta'; sessionKey: string; text: string; kind: 'text' | 'thinking' }
   | { op: 'done'; sessionKey: string; status: 'completed' | 'aborted' }
   | { op: 'error'; sessionKey: string; message: string }
@@ -68,8 +68,8 @@ export type PanelOutboundFrame =
 
 /** 由主进程注入的实际能力端口 */
 export interface PanelChatPorts {
-  /** 建/恢复会话，返回会话键 */
-  createThread(input: PanelOpenInput): Promise<{ sessionKey: string }>;
+  /** 建/恢复会话，返回会话键与专属工作区根 */
+  createThread(input: PanelOpenInput): Promise<{ sessionKey: string; workspaceRoot?: string }>;
   /** 发送用户回合 */
   send(input: PanelSendInput): Promise<void> | void;
   /** 中断当前回合 */
@@ -299,7 +299,12 @@ export function createPanelChatBridgeCore(
     const created = await ports.createThread(input);
     ownedSessions.add(created.sessionKey);
     const models = await ports.listModels();
-    emit({ op: 'ready', sessionKey: created.sessionKey, models });
+    emit({
+      op: 'ready',
+      sessionKey: created.sessionKey,
+      models,
+      ...(created.workspaceRoot ? { workspaceRoot: created.workspaceRoot } : {}),
+    });
   }
 
   /** 处理 send */

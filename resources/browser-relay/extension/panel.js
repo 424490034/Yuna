@@ -11,7 +11,7 @@
   var state = { chips: [], teachSteps: [], recording: false };
 
   /** 侧栏对话会话状态 */
-  var panelChat = { sessionKey: '', waiters: [], opening: false };
+  var panelChat = { sessionKey: '', workspaceRoot: '', waiters: [], opening: false };
 
   /** 请求超时（毫秒） */
   var REQUEST_TIMEOUT_MS = 15000;
@@ -203,6 +203,13 @@
     if (op === 'ready') {
       panelChat.sessionKey = typeof frame.sessionKey === 'string' ? frame.sessionKey : '';
       panelChat.opening = false;
+      if (typeof frame.workspaceRoot === 'string' && frame.workspaceRoot) {
+        panelChat.workspaceRoot = frame.workspaceRoot;
+        var workspaceEl = view.byId('relay-workspace');
+        if (workspaceEl) {
+          workspaceEl.textContent = '工作区：' + frame.workspaceRoot;
+        }
+      }
       if (Array.isArray(frame.models)) {
         store.setModels(modelPicker.normalizeModels(frame.models), store.getSnapshot().modelKey);
       }
