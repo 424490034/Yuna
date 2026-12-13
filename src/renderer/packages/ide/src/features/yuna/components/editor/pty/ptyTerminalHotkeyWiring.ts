@@ -15,6 +15,10 @@ export type PtyTerminalHotkeyDeps = {
 	getSettings(): TerminalAppSettings;
 	copySelection(): Promise<boolean>;
 	pasteFromClipboard(): Promise<boolean>;
+	/** 运行选中文本（VS Code workbench.action.terminal.runSelectedText；未接线时不响应） */
+	runSelectedText?(): Promise<void> | void;
+	/** 打开「运行最近命令/最近目录」浮层（VS Code showRunRecentQuickPick；未接线时不响应） */
+	runRecentOpen?(type: 'command' | 'cwd'): void;
 	zoomLevelRef: MutableRefObject<number>;
 	applyZoomFontSize(): void;
 	getCwd(): string;
@@ -32,6 +36,8 @@ export function wirePtyTerminalHotkeys(deps: PtyTerminalHotkeyDeps): () => void 
 		getSettings,
 		copySelection,
 		pasteFromClipboard,
+		runSelectedText,
+		runRecentOpen,
 		zoomLevelRef,
 		applyZoomFontSize,
 		getCwd,
@@ -52,6 +58,10 @@ export function wirePtyTerminalHotkeys(deps: PtyTerminalHotkeyDeps): () => void 
 				pasteFromClipboard,
 				selectAll: () => term.selectAll(),
 				clear: () => term.clear(),
+				runSelectedText,
+				runRecent: {
+					open: (type) => runRecentOpen?.(type),
+				},
 				getCwd,
 				writeClipboardText: async (text) => {
 					await shell.invoke('clipboard:writeText', text);

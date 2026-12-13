@@ -49,6 +49,10 @@ jest.mock('@xterm/addon-progress', () => ({
 	ProgressAddon: jest.fn().mockImplementation(() => ({})),
 }));
 
+jest.mock('@xterm/addon-serialize', () => ({
+	SerializeAddon: jest.fn().mockImplementation(() => ({ serialize: jest.fn(() => '') })),
+}));
+
 const settings: TerminalRenderSettings = {
 	fontFamily: 'monospace',
 	fontSize: 13,
@@ -119,22 +123,22 @@ describe('createTerminalInstance', () => {
 		const instance = createTerminalInstance({ container, settings, theme, openLink });
 		expect(instance.term.unicode.activeVersion).toBe('11');
 		expect(instance.term.open).toHaveBeenCalledWith(container);
-		// fit + search + webgl + unicode11 + weblinks + progress
-		expect(instance.term.loadAddon).toHaveBeenCalledTimes(6);
+		// fit + search + webgl + unicode11 + weblinks + progress + serialize
+		expect(instance.term.loadAddon).toHaveBeenCalledTimes(7);
 		expect(instance.term.loadAddon).toHaveBeenNthCalledWith(
 			1,
 			expect.objectContaining({ fit: expect.any(Function) }),
 		);
 		expect(instance.term.loadAddon).toHaveBeenNthCalledWith(
-			6,
-			expect.objectContaining({}),
+			7,
+			expect.objectContaining({ serialize: expect.any(Function) }),
 		);
 	});
 
 	it('openLink 缺省时不装配 WebLinks addon', () => {
 		const container = document.createElement('div');
 		const instance = createTerminalInstance({ container, settings, theme });
-		expect(instance.term.loadAddon).toHaveBeenCalledTimes(5);
+		expect(instance.term.loadAddon).toHaveBeenCalledTimes(6);
 	});
 
 	it('dispose 释放 xterm 实例', () => {

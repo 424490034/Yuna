@@ -20,6 +20,8 @@ export type TerminalHotkeyDispatchContext = {
 		addon: SearchAddon;
 		open: () => void;
 	};
+	/** 运行选中文本（VS Code: workbench.action.terminal.runSelectedText；未接线时不响应） */
+	runSelectedText?: () => Promise<void> | void;
 	onReconnect?: () => void;
 	onDisconnect?: () => void;
 };
@@ -105,6 +107,11 @@ export async function dispatchTerminalHotkey(id: string, ctx: TerminalHotkeyDisp
 				await ctx.writeClipboardText(cwd);
 				ctx.showCopiedNotice?.();
 			}
+			break;
+		}
+		case 'run-selected-text': {
+			// VS Code: workbench.action.terminal.runSelectedText
+			await ctx.runSelectedText?.();
 			break;
 		}
 		case 'search': {

@@ -17,6 +17,7 @@ export const TERMINAL_HOTKEY_IDS = [
 	'reset-zoom',
 	'ctrl-c',
 	'copy-current-path',
+	'run-selected-text',
 	'search',
 	'pane-focus-all',
 	'focus-all-tabs',
@@ -49,6 +50,8 @@ const MAC: Record<TerminalHotkeyId, string[]> = {
 	'reset-zoom': ['⌘-0'],
 	'ctrl-c': ['Ctrl-C'],
 	'copy-current-path': [],
+	// 运行选中文本：VS Code 的 workbench.action.terminal.runSelectedText 无默认键位（仅右键菜单可达）
+	'run-selected-text': [],
 	search: ['⌘-F'],
 	'pane-focus-all': ['⌘-Shift-I'],
 	'focus-all-tabs': ['⌘-⌥-Shift-I'],
@@ -79,6 +82,8 @@ const WIN: Record<TerminalHotkeyId, string[]> = {
 	'reset-zoom': ['Ctrl-0'],
 	'ctrl-c': ['Ctrl-C'],
 	'copy-current-path': [],
+	// 运行选中文本：VS Code 的 workbench.action.terminal.runSelectedText 无默认键位（仅右键菜单可达）
+	'run-selected-text': [],
 	search: ['Ctrl-Shift-F'],
 	'pane-focus-all': ['Ctrl-Shift-I'],
 	'focus-all-tabs': ['Ctrl-Alt-Shift-I'],
@@ -109,6 +114,8 @@ const LINUX: Record<TerminalHotkeyId, string[]> = {
 	'reset-zoom': ['Ctrl-0'],
 	'ctrl-c': ['Ctrl-C'],
 	'copy-current-path': [],
+	// 运行选中文本：VS Code 的 workbench.action.terminal.runSelectedText 无默认键位（仅右键菜单可达）
+	'run-selected-text': [],
 	search: ['Ctrl-Shift-F'],
 	'pane-focus-all': ['Ctrl-Shift-I'],
 	'focus-all-tabs': ['Ctrl-Alt-Shift-I'],

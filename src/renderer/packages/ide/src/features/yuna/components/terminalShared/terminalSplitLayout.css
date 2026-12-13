@@ -1,0 +1,267 @@
+/**
+ * terminalSplitLayout.css — 底栏终端面板 n-pane 拆分布局样式。
+ *
+ * 对应 VS Code 终端面板布局：左侧终端 tab 列表（terminalTabsList 语义）+
+ * 右侧 pane 树（分支水平/垂直排列 + sash 分隔条拖拽）。
+ * 类名使用 ref-editor-terminal-split-* 前缀，避免与 editor-layout.css
+ * 既有 ref-editor-terminal-* 规则冲突。
+ */
+
+/* 终端内容区：左 tab 列表 + 右 pane 树（其他面板 tab 激活时整块隐藏，会话保持常驻挂载） */
+.ref-editor-terminal-body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: row;
+}
+
+.ref-editor-terminal-body.is-hidden {
+	display: none;
+}
+
+/* ---- 左侧终端 tab 列表（VS Code terminalTabsList：状态图标 + 进程名 + 关闭按钮） ---- */
+.ref-editor-terminal-tablist {
+	width: 176px;
+	flex-shrink: 0;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding: 4px 4px 6px 6px;
+	border-right: 1px solid color-mix(in srgb, var(--void-border) 55%, transparent);
+	scrollbar-width: thin;
+}
+
+/* 组间分隔线（每个 pane 一个组，VS Code 以分隔线区分组） */
+.ref-editor-terminal-tablist-sep {
+	height: 1px;
+	margin: 3px 2px;
+	flex-shrink: 0;
+	background: color-mix(in srgb, var(--void-border) 70%, transparent);
+}
+
+.ref-editor-terminal-tablist-row {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 24px;
+	flex-shrink: 0;
+	border-radius: 4px;
+	padding-right: 2px;
+	border-left: 2px solid transparent;
+}
+
+.ref-editor-terminal-tablist-row:hover {
+	background: color-mix(in srgb, var(--void-fg-0) 6%, transparent);
+}
+
+/* 活动会话指示：左侧强调条 + 高亮（VS Code 活动行高亮语义） */
+.ref-editor-terminal-tablist-row.is-active {
+	background: color-mix(in srgb, var(--void-fg-0) 9%, transparent);
+	border-left-color: var(--void-accent-cool, #818cf8);
+}
+
+.ref-editor-terminal-row-status {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	flex-shrink: 0;
+	margin: 0 5px 0 7px;
+	background: color-mix(in srgb, var(--void-fg-2) 80%, transparent);
+}
+
+/* 运行中：主题强调色实心点 */
+.ref-editor-terminal-row-status.is-running {
+	background: var(--void-accent-cool, #37d6d4);
+}
+
+/* 退出状态装饰：成功（绿）/失败（红）/未知（中性） */
+.ref-editor-terminal-row-status.is-exit-success {
+	background: #34d399;
+}
+
+.ref-editor-terminal-row-status.is-exit-failure {
+	background: #f87171;
+}
+
+.ref-editor-terminal-row-status.is-exited {
+	background: color-mix(in srgb, var(--void-fg-3) 90%, transparent);
+}
+
+.ref-editor-terminal-row-main {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: 12px;
+	font-family: inherit;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+	padding: 0 2px;
+}
+
+.ref-editor-terminal-tablist-row.is-active .ref-editor-terminal-row-main {
+	color: var(--void-fg-0);
+}
+
+/* 已退出会话（幽灵行）：标题弱化 */
+.ref-editor-terminal-tablist-row.is-ghost .ref-editor-terminal-row-main {
+	color: var(--void-fg-3);
+}
+
+.ref-editor-terminal-row-close {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	flex-shrink: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+	padding: 0;
+	opacity: 0;
+}
+
+.ref-editor-terminal-tablist-row:hover .ref-editor-terminal-row-close,
+.ref-editor-terminal-row-close:focus-visible {
+	opacity: 1;
+}
+
+.ref-editor-terminal-row-close:hover {
+	background: color-mix(in srgb, var(--void-fg-0) 12%, transparent);
+	color: var(--void-fg-0);
+}
+
+/* ---- 右侧 pane 树（分支水平/垂直排列 + sash） ---- */
+.ref-editor-terminal-panearea {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	position: relative;
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-editor-terminal-panes {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	gap: 0;
+}
+
+.ref-editor-terminal-panes.is-horizontal {
+	flex-direction: row;
+}
+
+.ref-editor-terminal-panes.is-vertical {
+	flex-direction: column;
+}
+
+/* 分支子块：flexGrow 承载归一化比例（sash 为固定尺寸分隔条，不占比例） */
+.ref-editor-terminal-branch-slot {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	flex-basis: 0;
+}
+
+/* sash 分隔条：横分竖条 / 纵分横条，悬停与聚焦给出强调色 */
+.ref-editor-terminal-sash {
+	flex-shrink: 0;
+	touch-action: none;
+	background: color-mix(in srgb, var(--void-border) 45%, transparent);
+	position: relative;
+	z-index: 3;
+}
+
+.ref-editor-terminal-panes.is-horizontal > .ref-editor-terminal-sash {
+	width: 4px;
+	cursor: col-resize;
+}
+
+.ref-editor-terminal-panes.is-vertical > .ref-editor-terminal-sash {
+	height: 4px;
+	cursor: row-resize;
+}
+
+.ref-editor-terminal-sash:hover,
+.ref-editor-terminal-sash.is-dragging {
+	background: color-mix(in srgb, var(--void-accent-cool, #818cf8) 55%, transparent);
+}
+
+.ref-editor-terminal-sash:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--void-accent-cool, #818cf8) 70%, transparent);
+	outline-offset: -1px;
+}
+
+/* pane 容器：承载叶子内会话切换（多会话同 pane 时仅活动会话可见，其余保持挂载） */
+.ref-editor-terminal-split-pane {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-editor-terminal-pane-session {
+	flex: 1;
+	min-height: 0;
+	display: none;
+	flex-direction: column;
+}
+
+.ref-editor-terminal-pane-session.is-visible {
+	display: flex;
+}
+
+/* pane 操作按钮（多 pane 时浮于右上角：取消拆分 / 关闭面板），对应独立终端窗口 pane 控件 */
+.ref-editor-terminal-split-pane-controls {
+	position: absolute;
+	top: 6px;
+	right: 8px;
+	z-index: 5;
+	display: flex;
+	gap: 6px;
+	opacity: 0;
+	transition: opacity 0.12s ease-out;
+}
+
+.ref-editor-terminal-split-pane:hover .ref-editor-terminal-split-pane-controls,
+.ref-editor-terminal-split-pane:focus-within .ref-editor-terminal-split-pane-controls {
+	opacity: 1;
+}
+
+.ref-editor-terminal-split-pane-control {
+	height: 22px;
+	padding: 0 8px;
+	border-radius: 6px;
+	border: 1px solid color-mix(in srgb, var(--void-border) 65%, transparent);
+	background: color-mix(in srgb, var(--void-bg-0) 85%, transparent);
+	color: var(--void-fg-1);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.ref-editor-terminal-split-pane-control:hover {
+	color: var(--void-fg-0);
+	border-color: color-mix(in srgb, var(--void-border) 90%, transparent);
+}
+
+/* 拖拽经过 pane 的放置高亮（拖动会话进入分组 / 拖回面板） */
+.ref-editor-terminal-split-pane.is-drop-target {
+	outline: 1px dashed color-mix(in srgb, var(--void-accent-cool, #818cf8) 70%, transparent);
+	outline-offset: -2px;
+}

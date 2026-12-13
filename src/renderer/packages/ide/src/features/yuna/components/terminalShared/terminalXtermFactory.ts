@@ -5,6 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { ProgressAddon } from '@xterm/addon-progress';
+import { SerializeAddon } from '@xterm/addon-serialize';
 
 /**
  * xterm 渲染层中立共享层（与 editor/terminalShared 的"设置/快捷键"副本无关）。
@@ -57,6 +58,17 @@ export type TerminalInstance = {
   term: XTerm;
   fit: FitAddon;
   searchAddon: SearchAddon;
+  /**
+   * 终端内容序列化（VS Code xtermTerminal.serializeAddon 1:1）：
+   * 不传参数 = 整个缓冲区（可见区 + scrollback）；传 startMarker/endMarker 时按行区间裁剪，
+   * 行号钳制语义与上游 getRangeAsVT 一致（0..lastLine，end >= start）。
+   * 导出/诊断/重启重放消费。
+   */
+  serialize(opts?: {
+    startMarker?: { line: number };
+    endMarker?: { line: number };
+    skipLastLine?: boolean;
+  }): string;
   /** 释放 xterm 与全部 addon */
   dispose(): void;
 };
@@ -140,6 +152,10 @@ export function createTerminalInstance(opts: CreateTerminalInstanceOptions): Ter
   // Windows conpty 进度上报（OSC 9;4）
   term.loadAddon(new ProgressAddon());
 
+  // 终端内容序列化（导出 / 诊断 / 重启重放消费；上游按需懒加载，此处直接常驻）
+  const serializeAddon = new SerializeAddon();
+  term.loadAddon(serializeAddon);
+
   // 挂载到容器
   term.open(container);
 
@@ -147,8 +163,36 @@ export function createTerminalInstance(opts: CreateTerminalInstanceOptions): Ter
     term,
     fit,
     searchAddon,
+    serialize(opts) {
+      // info 行区间钳制语义与上游 getRangeAsVT 一致（0..lastLine，end >= start）
+      const lastLine = term.buffer.active.length - 1;
+      if (lastLine < 0) {
+        return '';
+      }
+      if (opts?.startMarker === undefined && opts?.endMarker === undefined) {
+        // 默认：整个缓冲区（可见区 + scrollback）
+        return serializeAddon.serialize();
+      }
+      const hasValidEnd = typeof opts.endMarker?.line === 'number';
+      const start = clamp(
+        typeof opts.startMarker?.line === 'number' && opts.startMarker.line > -1 ? opts.startMarker.line : 0,
+        0,
+        lastLine,
+      );
+      let end = hasValidEnd ? (opts.endMarker?.line as number) : lastLine;
+      if (opts.skipLastLine && hasValidEnd) {
+        end = end - 1;
+      }
+      end = clamp(Math.max(end, start), start, lastLine);
+      return serializeAddon.serialize({ range: { start, end } });
+    },
     dispose() {
       term.dispose();
     },
   };
+}
+
+/** 数值钳制（上游 getRangeAsVT clamp 等价实现） */
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
 }

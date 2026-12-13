@@ -30,7 +30,20 @@ export type TerminalToolProfileSummary = {
 	hasStoredPassword: boolean;
 	defaultProfile: boolean;
 	hasRemoteCommand: boolean;
+	/** 内置 profile 的别名键（渲染层可映射为 i18n 覆盖名；对应 VS Code overrideName 显示语义） */
+	builtinKey?: string;
 };
+
+/**
+ * picker 排序比较器（1:1 对应 VS Code terminalProfileQuickpick 的
+ * _sortProfileQuickPickItems：默认 profile 置顶，其余按名称 localeCompare）。
+ */
+function compareProfilesForPicker(a: TerminalToolProfileSummary, b: TerminalToolProfileSummary): number {
+	if (a.defaultProfile !== b.defaultProfile) {
+		return a.defaultProfile ? -1 : 1;
+	}
+	return a.name.localeCompare(b.name);
+}
 
 /** 终端会话创建参数（与 terminalSessionService 一致的结构子集） */
 export type TerminalToolCreateOpts = {
@@ -519,6 +532,7 @@ function toSummary(
 		hasStoredPassword: hasTerminalProfilePassword(profile.id),
 		defaultProfile: profile.id === defaultProfileId,
 		hasRemoteCommand: profile.kind === 'ssh' && profile.sshRemoteCommand.trim().length > 0,
+		builtinKey: profile.builtinKey,
 	};
 }
 
@@ -571,7 +585,8 @@ export async function resolveSftpProfileSnapshot(
 	};
 }
 
-/** 枚举 terminal 工具可见的全部 profile（用户自定义 + 平台内置去重合并） */export async function listTerminalToolProfiles(): Promise<TerminalToolProfileSummary[]> {
+/** 枚举 terminal 工具可见的全部 profile（用户自定义 + 平台内置去重合并，picker 语义排序） */
+export async function listTerminalToolProfiles(): Promise<TerminalToolProfileSummary[]> {
 	const settings = currentSettings();
 	const customProfiles = settings.profiles ?? [];
 	const builtins = await listBuiltinTerminalProfiles();
@@ -581,7 +596,10 @@ export async function resolveSftpProfileSnapshot(
 			merged.push(builtin);
 		}
 	}
-	return merged.map((profile) => toSummary(profile, profileSource(profile, customProfiles), settings.defaultProfileId));
+	return merged
+		.map((profile) => toSummary(profile, profileSource(profile, customProfiles), settings.defaultProfileId))
+		// 对应 VS Code picker 数据模型：默认 profile 置顶，其余按名称排序
+		.sort(compareProfilesForPicker);
 }
 
 /** 按名称/id 解析 profile 并生成会话创建参数（找不到返回 null） */
