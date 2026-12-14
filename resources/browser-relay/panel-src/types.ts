@@ -61,6 +61,16 @@ export type PanelFrame =
       name?: string;
       /** 工具渲染细节（含文件变更/diff 等） */
       details: unknown;
+    }
+  | {
+      op: 'toolInput';
+      sessionKey: string;
+      /** 对应工具调用 id */
+      id: string;
+      /** 工具名 */
+      name?: string;
+      /** 流式工具入参片段（JSON 文本） */
+      partialJson: string;
     };
 
 /** 面板主题（跟随 IDE 外观） */

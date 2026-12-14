@@ -26941,6 +26941,7 @@ export async function runIdeChatTurn(
               type: 'tool_input_delta',
               threadId,
               name: evt.toolName,
+              toolCallId: evt.toolCallId,
               partialJson: evt.delta,
               index: streamingArgIndex,
               ...(hasNonce ? { streamNonce } : {}),

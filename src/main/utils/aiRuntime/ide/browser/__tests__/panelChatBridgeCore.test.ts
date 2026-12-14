@@ -209,6 +209,28 @@ describe('mapChatEventToOutbound', () => {
       ),
     ).toEqual({ op: 'toolDetail', sessionKey: 't1', id: 'tc1', name: 'edit_file', details });
   });
+
+  it('tool_input_delta 映射为 toolInput', () => {
+    expect(
+      mapChatEventToOutbound(
+        {
+          type: 'tool_input_delta',
+          threadId: 't1',
+          toolCallId: 'tc1',
+          name: 'edit_file',
+          partialJson: '{"path":',
+          index: 0,
+        },
+        owned,
+      ),
+    ).toEqual({
+      op: 'toolInput',
+      sessionKey: 't1',
+      id: 'tc1',
+      name: 'edit_file',
+      partialJson: '{"path":',
+    });
+  });
 });
 
 describe('createPanelChatBridgeCore', () => {

@@ -200,6 +200,8 @@ export function App() {
   const moreWrapRef = useRef<HTMLDivElement | null>(null);
   /** 工具渲染细节缓存（toolCallId → details，供卡片补挂） */
   const toolDetailRef = useRef<Map<string, unknown>>(new Map());
+  /** 工具流式入参缓存（toolCallId → 已拼接的 JSON 片段） */
+  const toolInputStreamRef = useRef<Map<string, string>>(new Map());
 
   /** 全局 Esc 监听 */
   useEscapeListener();
@@ -249,6 +251,7 @@ export function App() {
       setEvents((prev) => {
         if (frame.status === 'call') {
           const detail = toolDetailRef.current.get(stepId);
+          const inputStream = toolInputStreamRef.current.get(stepId);
           return [
             ...prev,
             {
@@ -259,6 +262,7 @@ export function App() {
               intent: frame.intent,
               status: 'running',
               ...(detail !== undefined ? { detail } : {}),
+              ...(inputStream !== undefined ? { inputStream } : {}),
             },
           ];
         }
@@ -298,6 +302,24 @@ export function App() {
         if (item.kind === 'step' && item.id === frame.id) {
           changed = true;
           return { ...item, detail: frame.details };
+        }
+        return item;
+      });
+      return changed ? list : prev;
+    });
+  }, []);
+
+  /** 追加流式工具入参到对应步骤 */
+  const applyToolInput = useCallback((frame: Extract<PanelFrame, { op: 'toolInput' }>) => {
+    const previous = toolInputStreamRef.current.get(frame.id) ?? '';
+    const next = `${previous}${frame.partialJson}`.slice(-4000);
+    toolInputStreamRef.current.set(frame.id, next);
+    setEvents((prev) => {
+      let changed = false;
+      const list = prev.map((item) => {
+        if (item.kind === 'step' && item.id === frame.id) {
+          changed = true;
+          return { ...item, inputStream: next };
         }
         return item;
       });
@@ -379,6 +401,9 @@ export function App() {
         case 'toolDetail':
           applyToolDetail(frame);
           return;
+        case 'toolInput':
+          applyToolInput(frame);
+          return;
         case 'done': {
           const aborted = frame.status === 'aborted';
           finishTurn(aborted ? 'aborted' : 'completed');
@@ -398,7 +423,7 @@ export function App() {
           return;
       }
     },
-    [appendDelta, appendTool, applyToolDetail, finishTurn, failTurn, applyFrameTheme],
+    [appendDelta, appendTool, applyToolDetail, applyToolInput, finishTurn, failTurn, applyFrameTheme],
   );
 
   /** 建立连接并拉取模型目录 */

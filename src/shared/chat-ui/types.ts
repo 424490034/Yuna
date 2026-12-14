@@ -90,6 +90,8 @@ export interface ChatUiToolStep {
 	timedOut?: boolean;
 	/** 附加提示 */
 	notice?: string;
+	/** 流式工具入参片段（JSON 文本，生成中显示） */
+	inputStream?: string;
 }
 
 /** 一轮内的工具步骤分组 */

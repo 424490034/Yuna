@@ -119,12 +119,24 @@ function createPreRenderer(codeFence?: ChatUiCodeFenceRenderer): NonNullable<Com
 		const codeEl = Children.toArray(children).find(isCodeElement);
 		// 内层 code 类名
 		const codeClassName = codeEl?.props.className;
+		// 围栏语言与代码文本
+		const language = extractFenceLanguage(codeClassName);
+		const code = codeEl ? flattenCodeText(codeEl.props.children) : '';
 		if (!codeFence) {
+			// 动态组件围栏：无宿主渲染器时以安全预览卡展示源码
+			if (language === 'dynamic-ui') {
+				return (
+					<div className="ref-widget-block" data-lang="dynamic-ui">
+						<div className="ref-widget-note">动态组件 · 预览</div>
+						<pre className="ref-widget-source">{code}</pre>
+					</div>
+				);
+			}
 			return <pre {...rest}>{children}</pre>;
 		}
 		return codeFence({
-			language: extractFenceLanguage(codeClassName),
-			code: codeEl ? flattenCodeText(codeEl.props.children) : '',
+			language,
+			code,
 			...(codeClassName ? { codeClassName } : {}),
 			preProps: rest,
 		});

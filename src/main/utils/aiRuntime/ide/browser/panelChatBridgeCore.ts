@@ -110,7 +110,8 @@ export type PanelOutboundFrame =
       result?: string;
       success?: boolean;
     }
-  | { op: 'toolDetail'; sessionKey: string; id: string; name?: string; details: unknown };
+  | { op: 'toolDetail'; sessionKey: string; id: string; name?: string; details: unknown }
+  | { op: 'toolInput'; sessionKey: string; id: string; name?: string; partialJson: string };
 
 /** 由主进程注入的实际能力端口 */
 export interface PanelChatPorts {
@@ -401,6 +402,24 @@ export function mapChatEventToOutbound(
         sessionKey,
         id,
         details: record.details,
+      };
+      const name = readNonEmptyString(record.name);
+      if (name) {
+        frame.name = name;
+      }
+      return frame;
+    }
+    case 'tool_input_delta': {
+      const id = readNonEmptyString(record.toolCallId);
+      const partialJson = typeof record.partialJson === 'string' ? record.partialJson : '';
+      if (!id || !partialJson) {
+        return null;
+      }
+      const frame: Extract<PanelOutboundFrame, { op: 'toolInput' }> = {
+        op: 'toolInput',
+        sessionKey,
+        id,
+        partialJson,
       };
       const name = readNonEmptyString(record.name);
       if (name) {
