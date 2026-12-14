@@ -10,7 +10,8 @@
  *   - ctx.slots.inject 简化为「声明即回调」（DSH 原语义是等待宿主声明该槽位）
  *   - ctx.remote.commands.execute 经窗口自定义事件桥接到宿主输入框（见 usePluginSlashCommandBridge）
  *   - configForms 服务按官方契约提供（ConfigForm 增量写入，数据面走插件配置 RPC）
- *   - 软依赖服务（sessions/uiWorkspace/shortcuts 等）缺省不提供，插件自行降级
+ *   - shortcuts 服务由宿主提供：命令注册、键帽目录与窗口键盘事件派发（见 dshShortcutsService）
+ *   - 其余软依赖服务（sessions/uiWorkspace 等）缺省不提供，插件自行降级
  */
 import { createElement, type ComponentType } from 'react';
 
@@ -25,6 +26,7 @@ import { getDshConfigFormsService } from './dshConfigFormsBridge';
 import { dshLocaleLookupOrder } from './dshLocaleBridge';
 import { followDshPluginEvents } from './dshPluginEvents';
 import { getDshSettingsShellStore } from './dshSettingsShellStore';
+import { getDshShortcutsService } from './dshShortcutsService';
 import { getDshThemeService } from './dshThemeService';
 
 /** DSH 槽位描述符（ctx.slots.register 第一参） */
@@ -725,6 +727,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (name === 'theme') {
         return getDshThemeService(emitDshHostEvent);
       }
+      // info shortcuts 与 ctx.shortcuts 同一实例（官方 dsh-client-shortcuts 语义）；
+      //      宿主提供真实命令注册、键帽目录与键盘事件派发，插件 provide 不顶替
+      if (name === 'shortcuts') {
+        return getDshShortcutsService();
+      }
       // info 插件自提供服务回查（cordis 语义：provide 后 get 可取回）
       if (providedServices.has(name)) {
         return providedServices.get(name);
@@ -801,7 +808,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           return stub;
         }
       }
-      // info 其余软依赖（sessions/uiWorkspace/shortcuts 等）缺省不提供
+      // info 其余软依赖（sessions/uiWorkspace 等）缺省不提供
       return undefined;
     },
     remote: {
@@ -921,6 +928,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     // info 主题服务（官方 dsh-client-ui-theme ctx.theme 契约面）：快照变更广播 theme/change，
     //      并同步呈现到宿主 --void-* 令牌与 data-color-scheme
     theme: getDshThemeService(emitDshHostEvent),
+    // info 快捷键服务（官方 dsh-client-shortcuts ctx.shortcuts 契约面）：命令注册与键盘派发
+    shortcuts: getDshShortcutsService(),
     logger: {
       warn: (...parts: unknown[]): void => console.warn(...parts),
       info: (...parts: unknown[]): void => console.info(...parts),
@@ -951,14 +960,11 @@ const KEYED_HOST_SLOTS: ReadonlySet<string> = new Set([
   'settings.plugins.rowConfig',
 ]);
 
-/** 官方 single 词汇（同 priority 后到者胜；Outlet listSingle 消费） */
-const SINGLE_HOST_SLOTS: ReadonlySet<string> = new Set([
-  'settings.plugins.detail',
-  'settings.section',
-]);
-
 /**
  * 推断槽位 kind（官方 SlotKind：select→chain；keyed/hoc 按宿主词汇表；其余 list）
+ *
+ * 设置分区 settings.section 同属 list 语义：每个分区以 id 为格键并列共存，
+ * 宿主设置页按注册项各自渲染（不同插件分区互不遮蔽）。
  *
  * @param slotName 官方槽位名
  * @param mapped 宿主槽位名
@@ -983,9 +989,6 @@ function inferSlotKind(
   }
   if (slotName === 'conversation.input.model.label' || KEYED_HOST_SLOTS.has(mapped)) {
     return 'keyed';
-  }
-  if (SINGLE_HOST_SLOTS.has(mapped) || slotName === 'settings.section') {
-    return 'single';
   }
   return 'list';
 }

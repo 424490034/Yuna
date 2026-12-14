@@ -21,6 +21,8 @@ afterEach(() => {
   pluginSlotRegistry.dispose('user:ok');
   pluginSlotRegistry.dispose('user:boom');
   pluginSlotRegistry.dispose('user:late');
+  pluginSlotRegistry.dispose('user:section-a');
+  pluginSlotRegistry.dispose('user:section-b');
 });
 
 describe('PluginSlotOutlet', () => {
@@ -124,5 +126,40 @@ describe('PluginSlotOutlet', () => {
     });
     const second = render(createElement(PluginSlotOutlet, { slotId: 'chat.composer.above', context }));
     expect(second.container.textContent).toContain('claimed');
+  });
+
+  it('list 槽位按插件过滤：后注册插件不遮蔽先注册插件的设置分区', () => {
+    pluginSlotRegistry.register({
+      slotId: 'settings.plugins.detail',
+      pluginId: 'user:section-a',
+      entryId: 'theme-zhongguo',
+      renderer: () => createElement('span', null, 'theme section'),
+    });
+    pluginSlotRegistry.register({
+      slotId: 'settings.plugins.detail',
+      pluginId: 'user:section-b',
+      entryId: 'pet-config',
+      renderer: () => createElement('span', null, 'pet section'),
+    });
+    const viewA = render(
+      createElement(PluginSlotOutlet, {
+        slotId: 'settings.plugins.detail',
+        context,
+        pluginId: 'user:section-a',
+      }),
+    );
+    expect(viewA.container.textContent).toContain('theme section');
+    expect(viewA.container.textContent).not.toContain('pet section');
+    viewA.unmount();
+    const viewB = render(
+      createElement(PluginSlotOutlet, {
+        slotId: 'settings.plugins.detail',
+        context,
+        pluginId: 'user:section-b',
+      }),
+    );
+    expect(viewB.container.textContent).toContain('pet section');
+    expect(viewB.container.textContent).not.toContain('theme section');
+    viewB.unmount();
   });
 });

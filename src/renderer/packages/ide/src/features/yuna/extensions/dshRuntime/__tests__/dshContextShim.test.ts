@@ -8,11 +8,14 @@ import { createDshPluginContext } from '../dshContextShim';
 import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../pluginSlotsCore';
 import { setDshHostLocale } from '../dshLocaleBridge';
 import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
+import { resetDshShortcutsServiceForTest } from '../dshShortcutsService';
 
 afterEach(() => {
   pluginSlotRegistry.dispose('user:p1');
-  // info 语言桥是模块级状态：每例复位，避免用例间串味
+  pluginSlotRegistry.dispose('user:p2');
+  // info 语言桥与快捷键服务是模块级状态：每例复位，避免用例间串味
   setDshHostLocale('zh-CN');
+  resetDshShortcutsServiceForTest();
 });
 
 describe('ctx.slots 桥', () => {
@@ -91,6 +94,55 @@ describe('ctx.slots 桥', () => {
     const bundle = createDshPluginContext('user:p1');
     const ctx = bundle.ctx as unknown as { get: (name: string) => unknown; slots: unknown };
     expect(ctx.get('slots')).toBe(ctx.slots);
+  });
+
+  it("get('shortcuts') 返回宿主快捷键服务且与 ctx.shortcuts 同源", () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    const shortcuts = get('shortcuts') as {
+      register: (command: Record<string, unknown>) => () => void;
+      catalog: { getSnapshot: () => Array<{ id: string; keys: string[] }> };
+    };
+    expect(shortcuts).toBe((bundle.ctx as unknown as { shortcuts: unknown }).shortcuts);
+    const dispose = shortcuts.register({
+      id: 'pet-chat.open',
+      label: () => '打开桌宠对话',
+      defaults: {
+        'desktop:windows': { code: 'KeyP', modifiers: ['primary', 'shift'] },
+      },
+      resolve: () => ({ status: 'handled', run: () => undefined }),
+    });
+    expect(shortcuts.catalog.getSnapshot().some((row) => row.id === 'pet-chat.open')).toBe(true);
+    dispose();
+  });
+
+  it('多插件注册 settings.section 各自作为 list 分区分立共存且不产生冲突告警', () => {
+    /** 冲突告警监听 */
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const first = createDshPluginContext('user:p1');
+    const second = createDshPluginContext('user:p2');
+    /** 第一个插件设置分区 */
+    const disposeFirst = (
+      first.ctx.slots as { register: (d: unknown, c: unknown) => () => void }
+    ).register(
+      { name: 'settings.section', id: 'theme-zhongguo', label: '传统色主题' },
+      () => null,
+    );
+    /** 第二个插件设置分区 */
+    const disposeSecond = (
+      second.ctx.slots as { register: (d: unknown, c: unknown) => () => void }
+    ).register(
+      { name: 'settings.section', id: 'pet-config', label: '桌宠设置' },
+      () => null,
+    );
+    const rows = pluginSlotRegistry.list('settings.plugins.detail');
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.entryId).sort()).toEqual(['pet-config', 'theme-zhongguo']);
+    expect(rows.every((row) => (row.kind ?? 'list') === 'list')).toBe(true);
+    expect(warnSpy).not.toHaveBeenCalled();
+    disposeFirst();
+    disposeSecond();
+    warnSpy.mockRestore();
   });
 
   it('inject 支持 generator 回调（yield 逐条注册驱动到完成）', () => {
