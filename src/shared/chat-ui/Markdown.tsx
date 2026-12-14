@@ -132,7 +132,26 @@ function createPreRenderer(codeFence?: ChatUiCodeFenceRenderer): NonNullable<Com
 					</div>
 				);
 			}
-			return <pre {...rest}>{children}</pre>;
+			return (
+				<div className="ref-code-block">
+					{codeEl ? (
+						<button
+							type="button"
+							className="ref-code-copy"
+							title="复制代码"
+							aria-label="复制代码"
+							onClick={() => {
+								if (typeof navigator !== 'undefined' && navigator.clipboard) {
+									void navigator.clipboard.writeText(code);
+								}
+							}}
+						>
+							复制
+						</button>
+					) : null}
+					<pre {...rest}>{children}</pre>
+				</div>
+			);
 		}
 		return codeFence({
 			language,
