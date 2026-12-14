@@ -448,6 +448,25 @@ export function App() {
     };
   }, [applyFrame, handleTeachStep]);
 
+  /** 连接建立后补拉一次模型目录（挂载首拉可能早于连接就绪） */
+  useEffect(() => {
+    if (!connected) {
+      return;
+    }
+    let cancelled = false;
+    portRef.current
+      ?.request({ op: 'models' })
+      .then((result) => {
+        if (!cancelled && Array.isArray(result) && result.length > 0) {
+          setModels(result as PanelModel[]);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [connected]);
+
   /** 恢复持久化时间线、模型与主题（仅一次） */
   useEffect(() => {
     let cancelled = false;

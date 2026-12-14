@@ -112,9 +112,15 @@ function diffLineClass(line: string): string {
 	return '';
 }
 
-/** 文件差异卡：文件名 + 增删统计 + 统一 diff 行 */
+/** 差异卡折叠阈值（行） */
+const DIFF_PREVIEW_LINES = 12;
+
+/** 文件差异卡：文件名 + 增删统计 + 统一 diff 行（超长折叠） */
 function DiffCard({ change }: { change: ChatUiToolChange }): ReactNode {
+	const [expanded, setExpanded] = useState(false);
 	const lines = change.diff ? splitDiffLines(change.diff) : change.newStr ? splitDiffLines(change.newStr) : [];
+	const collapsible = lines.length > DIFF_PREVIEW_LINES;
+	const shown = collapsible && !expanded ? lines.slice(0, DIFF_PREVIEW_LINES) : lines;
 	return (
 		<div className="ref-agent-diff-card" role="article">
 			<div className="ref-agent-diff-card-head">
@@ -127,13 +133,21 @@ function DiffCard({ change }: { change: ChatUiToolChange }): ReactNode {
 				</span>
 			</div>
 			{lines.length > 0 ? (
-				<div className="ref-agent-diff-lines" role="region">
-					{lines.map((line, index) => (
-						<div key={`${index}-${line.length}`} className={`ref-agent-diff-line ${diffLineClass(line)}`}>
-							{line || ' '}
-						</div>
-					))}
+				<div className="ref-agent-diff-lines-wrap">
+					<div className="ref-agent-diff-lines" role="region">
+						{shown.map((line, index) => (
+							<div key={`${index}-${line.length}`} className={`ref-agent-diff-line ${diffLineClass(line)}`}>
+								{line || ' '}
+							</div>
+						))}
+					</div>
+					{collapsible && !expanded ? <div className="ref-agent-diff-preview-fade" aria-hidden /> : null}
 				</div>
+			) : null}
+			{collapsible ? (
+				<button type="button" className="ref-agent-diff-toggle" onClick={() => setExpanded((value) => !value)}>
+					{expanded ? '收起差异' : `展开全部（${lines.length} 行）`}
+				</button>
 			) : null}
 		</div>
 	);
@@ -238,6 +252,15 @@ function ToolStepCard({ t, step }: { t: ChatUiT; step: ChatUiToolStep }): ReactN
 								<DiffCard key={change.path} change={change} />
 							))}
 						</div>
+					) : null}
+				</div>
+			) : null}
+			{step.exitCode !== undefined || step.durationMs !== undefined || step.timedOut ? (
+				<div className={`ref-tool-card-footer ${step.status === 'error' ? 'ref-tool-card-footer--error' : 'ref-tool-card-footer--success'}`}>
+					<span className="ref-tool-card-footer-status">{step.timedOut ? '超时' : step.status === 'error' ? '失败' : '成功'}</span>
+					{step.exitCode !== undefined ? <span className="ref-tool-card-footer-item">exit {step.exitCode}</span> : null}
+					{step.durationMs !== undefined ? (
+						<span className="ref-tool-card-footer-item">{(step.durationMs / 1000).toFixed(2)}s</span>
 					) : null}
 				</div>
 			) : null}

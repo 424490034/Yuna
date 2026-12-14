@@ -1579,3 +1579,97 @@
 	white-space: pre-wrap;
 	word-break: break-all;
 }
+
+/* 工具卡执行 footer：状态 / 退出码 / 耗时 */
+.yuna-chat-root .ref-tool-card-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 10px 8px;
+	border-top: 1px solid var(--void-border-soft);
+	color: var(--void-fg-3);
+	font-size: 11px;
+	line-height: 1.4;
+}
+
+.yuna-chat-root .ref-tool-card-footer-status {
+	flex: none;
+	font-weight: 600;
+}
+
+.yuna-chat-root .ref-tool-card-footer--success .ref-tool-card-footer-status {
+	color: var(--void-status-success);
+}
+
+.yuna-chat-root .ref-tool-card-footer--error .ref-tool-card-footer-status {
+	color: var(--void-status-danger);
+}
+
+.yuna-chat-root .ref-tool-card-footer-item {
+	flex: none;
+	color: var(--void-fg-3);
+	font-variant-numeric: tabular-nums;
+}
+
+/* 差异卡折叠与渐隐 */
+.yuna-chat-root .ref-agent-diff-lines-wrap {
+	position: relative;
+}
+
+.yuna-chat-root .ref-agent-diff-preview-fade {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 28px;
+	background: linear-gradient(to bottom, transparent, var(--void-bg-1));
+	pointer-events: none;
+}
+
+.yuna-chat-root .ref-agent-diff-toggle {
+	width: 100%;
+	padding: 4px 10px;
+	border: none;
+	border-top: 1px solid var(--void-border-soft);
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: 11px;
+	text-align: center;
+	cursor: pointer;
+}
+
+.yuna-chat-root .ref-agent-diff-toggle:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-1);
+}
+
+/* 代码块复制按钮 */
+.yuna-chat-root .ref-code-block {
+	position: relative;
+}
+
+.yuna-chat-root .ref-code-copy {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	padding: 2px 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 6px;
+	background: var(--void-bg-1);
+	color: var(--void-fg-2);
+	font-size: 11px;
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 0.12s ease;
+}
+
+.yuna-chat-root .ref-code-block:hover .ref-code-copy,
+.yuna-chat-root .ref-code-copy:focus-visible {
+	opacity: 1;
+}
+
+.yuna-chat-root .ref-code-copy:hover {
+	color: var(--void-fg-0);
+	border-color: var(--void-border);
+}
