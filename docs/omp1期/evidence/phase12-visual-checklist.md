@@ -392,3 +392,27 @@
 - 修复：D6 mediaToken 虚拟附件解析、D7 读取通道虚拟附件解析、D8 系统级动作虚拟附件解析（同源三缺口一并收口）。
 - 验证环境备注：debug userData 的 `hy4-flash` 已开启「多模态模型」开关（`models.multimodalByModelId`），后续图片类用例可直接复用。
 - 仍待人工：G5-03 限额/retry-after、G5-04 运行态摘要（需 ACP 通道样本）、G5-08 live 相位（需 >20s 无产出慢请求）、G1-06 慢步高亮精度、BR-1/BR-2（需 relay 实连）、COL-1（需协作会话）、TERM-2 拖出独立窗口（未实现）。
+
+### 16.11 第八批次记录（2026-12-14 傍晚，主仓 `vite` 实例 PORT 3000 / CDP 9223）
+
+> 承接第七批次遗留的「行号错位」与「审阅改动关闭后仍有改动栏」两项，均按治本处理并附回归测试。
+
+#### 16.11.1 缺陷与修复
+
+| 编号 | 级别 | 现象 | 根因 / 修复 |
+|---|---|---|---|
+| **D9** | **缺陷（会话代码块行号逐行漂移）→ 已修复** | 打开代码块行号开关并**关闭自动换行**后，行号与代码行越往下差得越多：26 行块实测第 1 行偏差 1px、第 25 行偏差 **35.88px**（约两行），末段行号完全对不上代码 | **根因**：行号列硬编码 `font-size:11px / line-height:1.45`（实测 15.95px），而代码行实际为 12px/17.4px；换行模式下脚本写了显式高度所以看不出来，不换行时脚本清空高度、单元格回到 15.95px，每行累积 1.45px 漂移。**修复**：新增 `measureCodeGutterMetrics` / `applyGutterMetrics`，把代码实测字号与行高写入行号列（`--ref-md-code-gutter-font-size` / `--ref-md-code-gutter-line-height`），不换行模式同样写入；CSS 行号列与单元格改取这两个变量。**复测**：同一 26 行块不换行模式偏差 1→0.62px（无累积），换行模式 0.91–1px 恒定；单元格高度与代码行高同为 17.4px |
+| **D10** | **缺陷（文件预览 diff 旧行号错位）→ 已修复** | 右侧文件预览 / 审阅改动里的 diff，变更之后的未变更区**旧行号直接等于新行号**：删除 2 行只新增 1 行时，新文件第 4 行本应显示旧第 5 行却显示 4，多个 hunk 叠加后偏差继续扩大 | **根因**：`buildAgentFilePreviewRowsWithDiff` 只用 `currentNewLine` 一个游标，hunk 前后的未变更区两列都写它。**修复**：新增独立 `currentOldLine` 游标，hunk 结束后按 `oldLineNo` 推进，未变更区两列各自累加。附 jest `agentFilePreviewDiff.test.ts`（删除多于新增 / 多 hunk 两例，修复前红、修复后绿） |
+
+#### 16.11.2 行为调整（按用户要求）
+
+| 项 | 调整后行为 | 验证 |
+|---|---|---|
+| 会话级「审阅改动」开关 | 关闭时**消息流内按轮改动折叠条（ref-tcb）一并隐藏**，不再只隐藏底部待审补丁汇总卡；开启后按轮折叠条与汇总卡同时出现 | 抽出 `shouldRenderTurnChangesBar` 判定并接入 `AgentChatPanel` 行构建；新增 4 条 jest（开关关闭 / 无改动 / 流式末条延后 / 常态渲染）全绿 |
+| 用户气泡图片 | 维持第七批次形态：紧凑芯片（文件名 + 图标），点击在右侧预览打开原图，不在气泡上方展开缩略图占位 | 第七批次实机截图 p12v7-user-media-chip-preview.png |
+
+#### 16.11.3 验证与门禁
+
+- 实机：主仓 `vite` 实例（PORT 3000 / CDP 9223），真实模型输出 26 行 TypeScript 代码块（含 220+ 字符超长行），CDP 逐行测量行号单元格与代码行矩形顶部差值；开关行号、切换换行两种状态各测一轮。
+- 回归测试：`agentFilePreviewDiff.test.ts` 2/2、`agentTurnFileChanges.test.ts` 14/14、`chatCodeGutter.test.ts` 与 `chatCodeFenceGutter.test.tsx` 共 13/13。
+- 门禁：改动文件 eslint 通过、`pnpm run typecheck` 通过、`pnpm run rules:check` 全项 PASS。

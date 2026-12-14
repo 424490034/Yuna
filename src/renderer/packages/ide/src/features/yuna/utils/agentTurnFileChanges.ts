@@ -29,6 +29,35 @@ export type AgentTurnGitPack = {
 	diffPreviews: Record<string, DiffPreviewStats>;
 };
 
+/** 按轮审阅改动折叠条显隐参数 */
+export type TurnChangesBarVisibilityParams = {
+	/** 该轮是否有可展示的改动聚合数据 */
+	hasTurnChanges: boolean;
+	/** 会话级「审阅改动」开关是否开启 */
+	reviewChangesVisible: boolean;
+	/** 是否正在等待本轮回复 */
+	awaitingReply: boolean;
+	/** 是否已渲染独立的 live 助手尾部 */
+	hasLiveTail: boolean;
+	/** 当前 assistant 消息是否为展示列表最后一条 */
+	isLastMessage: boolean;
+};
+
+/**
+ * 是否渲染按轮「审阅改动」折叠条。
+ * 会话级开关关闭时一律不渲染：避免只隐藏了底部汇总卡、消息流里仍留一列改动条；
+ * 流式进行中的末条历史消息由 live 尾部承接，其折叠条延后到落定后再出现。
+ * @param params 显隐参数
+ * @returns 需要渲染时返回 true
+ */
+export function shouldRenderTurnChangesBar(params: TurnChangesBarVisibilityParams): boolean {
+	const { hasTurnChanges, reviewChangesVisible, awaitingReply, hasLiveTail, isLastMessage } = params;
+	if (!hasTurnChanges || !reviewChangesVisible) {
+		return false;
+	}
+	return !(awaitingReply && !hasLiveTail && isLastMessage);
+}
+
 export type BuildAgentTurnFileChangesOptions = {
 	/** 展示用消息列表（旧→新） */
 	displayMessages: ChatMessage[];

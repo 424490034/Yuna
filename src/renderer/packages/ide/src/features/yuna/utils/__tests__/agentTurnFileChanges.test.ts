@@ -5,7 +5,7 @@
  * 折叠条跟随每条 assistant 回复底部，右侧面板标题为该轮用户输入。
  * 断言口径：轮次分组、git 统计归因（最近一轮持有 git 累计值）、快照路径归属、dismiss 过滤。
  */
-import { buildAgentTurnFileChanges } from '../agentTurnFileChanges';
+import { buildAgentTurnFileChanges, shouldRenderTurnChangesBar } from '../agentTurnFileChanges';
 import type { FileChangeSummary } from '../agentChatSegments';
 import type { ChatMessage } from '../../types/threadTypes';
 
@@ -157,5 +157,36 @@ describe('buildAgentTurnFileChanges', () => {
 			git: { gitStatusOk: false, gitChangedPaths: [], diffPreviews: {} },
 		});
 		expect(turns[0]!.turnId).toBe('turn-0');
+	});
+});
+
+describe('shouldRenderTurnChangesBar', () => {
+	/** 默认可见参数：有改动、开关开启、非等待、非末条 */
+	const base = {
+		hasTurnChanges: true,
+		reviewChangesVisible: true,
+		awaitingReply: false,
+		hasLiveTail: false,
+		isLastMessage: false,
+	};
+
+	it('会话级审阅改动关闭时一律不渲染折叠条', () => {
+		expect(shouldRenderTurnChangesBar({ ...base, reviewChangesVisible: false })).toBe(false);
+	});
+
+	it('无改动数据时不渲染折叠条', () => {
+		expect(shouldRenderTurnChangesBar({ ...base, hasTurnChanges: false })).toBe(false);
+	});
+
+	it('流式进行中的末条历史消息延后到落定后再渲染', () => {
+		expect(shouldRenderTurnChangesBar({ ...base, awaitingReply: true, isLastMessage: true })).toBe(false);
+		expect(
+			shouldRenderTurnChangesBar({ ...base, awaitingReply: true, isLastMessage: true, hasLiveTail: true }),
+		).toBe(true);
+		expect(shouldRenderTurnChangesBar({ ...base, awaitingReply: true, isLastMessage: false })).toBe(true);
+	});
+
+	it('常态下渲染折叠条', () => {
+		expect(shouldRenderTurnChangesBar(base)).toBe(true);
 	});
 });

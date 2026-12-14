@@ -116,7 +116,7 @@ import { TurnActionsBar } from './TurnActionsBar';
 import { TurnActionsContextMenu } from './TurnActionsContextMenu';
 import { RewindPanel } from './RewindPanel';
 import { StatusToastHost } from './StatusToastHost';
-import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
+import { shouldRenderTurnChangesBar, type AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
 import {
 	buildConversationRenderKey,
 	computeTurnSectionSpacerPx,
@@ -3066,8 +3066,18 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				rows.push(buildMessageRow(i, turnOwnerUserIndex));
 				// info 按轮审阅改动折叠条：挂在每轮最后一条 assistant 行之后（流式进行中的末条除外）
 				const barTurn = barAnchorByAssistantIndex.get(i);
-				// info live 尾部独立渲染时，历史末条不是正在流式的消息，仍需展示其审阅改动条
-				if (barTurn && !(awaitingReply && !hasLiveTail && i === displayMessages.length - 1)) {
+				// info live 尾部独立渲染时，历史末条不是正在流式的消息，仍需展示其审阅改动条；
+				// info 会话级「审阅改动」关闭时按轮折叠条一并隐藏，避免只关掉汇总卡却仍留一列改动栏
+				if (
+					barTurn &&
+					shouldRenderTurnChangesBar({
+						hasTurnChanges: true,
+						reviewChangesVisible,
+						awaitingReply,
+						hasLiveTail,
+						isLastMessage: i === displayMessages.length - 1,
+					})
+				) {
 					rows.push(buildFileChangesBarRow(barTurn, turnOwnerUserIndex));
 				}
 				continue;

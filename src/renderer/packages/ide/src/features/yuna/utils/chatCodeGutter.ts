@@ -180,6 +180,50 @@ export function measureCodeLogicalLineHeights(codeEl: Element, lineCount: number
 }
 
 /**
+ * 读取代码元素的字号与行高（px）：行号单元格沿用同一组数值排版，
+ * 行高一致时每个行号与对应代码行落在同一水平位置。
+ * @param codeEl 代码元素
+ * @returns 字号与行高，无法解析时返回 null
+ */
+export function measureCodeGutterMetrics(codeEl: Element): { fontSize: number; lineHeight: number } | null {
+	if (typeof window === 'undefined') {
+		return null;
+	}
+	const style = window.getComputedStyle(codeEl);
+	const fontSize = Number.parseFloat(style.fontSize);
+	const lineHeight = Number.parseFloat(style.lineHeight);
+	if (!Number.isFinite(fontSize) || fontSize <= 0) {
+		return null;
+	}
+	if (!Number.isFinite(lineHeight) || lineHeight <= 0) {
+		return null;
+	}
+	return { fontSize, lineHeight };
+}
+
+/**
+ * 将代码字号与行高写入行号容器：不换行时单元格没有显式高度，
+ * 只有行高与代码一致才不会逐行累积漂移。
+ * @param gutter 行号容器
+ * @param metrics 字号与行高，null 表示恢复样式默认值
+ */
+export function applyGutterMetrics(
+	gutter: Element,
+	metrics: { fontSize: number; lineHeight: number } | null,
+): void {
+	if (!(gutter instanceof HTMLElement)) {
+		return;
+	}
+	if (!metrics) {
+		gutter.style.removeProperty('--ref-md-code-gutter-font-size');
+		gutter.style.removeProperty('--ref-md-code-gutter-line-height');
+		return;
+	}
+	gutter.style.setProperty('--ref-md-code-gutter-font-size', `${metrics.fontSize}px`);
+	gutter.style.setProperty('--ref-md-code-gutter-line-height', `${metrics.lineHeight}px`);
+}
+
+/**
  * 将逻辑行高度写入行号单元格，空数组表示恢复自然行高。
  * @param gutter 行号容器
  * @param heights 逻辑行高度数组

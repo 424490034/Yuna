@@ -204,6 +204,8 @@ function buildAgentFilePreviewRowsWithDiff(
 	const lines = splitPreviewLines(content);
 	const rows: AgentFilePreviewRow[] = [];
 	let currentNewLine = 1;
+	// info 旧文件行号独立累积：hunk 内删除与新增数量不等时，未变更区旧行号不能沿用新行号
+	let currentOldLine = 1;
 
 	for (let hunkIndex = 0; hunkIndex < patch.hunks.length; hunkIndex += 1) {
 		const hunk = patch.hunks[hunkIndex]!;
@@ -213,7 +215,7 @@ function buildAgentFilePreviewRowsWithDiff(
 			rows.push({
 				kind: 'context',
 				text,
-				oldLineNo: currentNewLine,
+				oldLineNo: currentOldLine,
 				newLineNo: currentNewLine,
 				anchorLine: currentNewLine,
 				tokens: buildSingleKindTokens(text, 'same'),
@@ -221,6 +223,7 @@ function buildAgentFilePreviewRowsWithDiff(
 				isHunkStart: false,
 			});
 			currentNewLine += 1;
+			currentOldLine += 1;
 		}
 
 		const hunkId = `hunk-${hunkIndex}`;
@@ -299,6 +302,8 @@ function buildAgentFilePreviewRowsWithDiff(
 		if (hunkStartIndex < rows.length) {
 			rows[hunkStartIndex]!.isHunkStart = true;
 		}
+		// info hunk 结束：旧/新游标各自推进到该 hunk 之后，供后续未变更区继续累加
+		currentOldLine = Math.max(currentOldLine, oldLineNo);
 	}
 
 	while (currentNewLine <= lines.length) {
@@ -306,7 +311,7 @@ function buildAgentFilePreviewRowsWithDiff(
 		rows.push({
 			kind: 'context',
 			text,
-			oldLineNo: currentNewLine,
+			oldLineNo: currentOldLine,
 			newLineNo: currentNewLine,
 			anchorLine: currentNewLine,
 			tokens: buildSingleKindTokens(text, 'same'),
@@ -314,6 +319,7 @@ function buildAgentFilePreviewRowsWithDiff(
 			isHunkStart: false,
 		});
 		currentNewLine += 1;
+		currentOldLine += 1;
 	}
 
 	return rows.length > 0 ? rows : plainRowsFromContent(content);

@@ -2,7 +2,12 @@
  * 围栏代码块行号匹配：折行后按逻辑行实测高度撑开行号单元格。
  */
 import { useLayoutEffect, type RefObject } from 'react';
-import { applyGutterLineHeights, measureCodeLogicalLineHeights } from '../../../utils/chatCodeGutter';
+import {
+	applyGutterLineHeights,
+	applyGutterMetrics,
+	measureCodeGutterMetrics,
+	measureCodeLogicalLineHeights,
+} from '../../../utils/chatCodeGutter';
 
 /** 行号匹配所需参数 */
 interface UseCodeGutterAlignmentParams {
@@ -40,7 +45,14 @@ export function useCodeGutterAlignment({
 			return;
 		}
 		const codeElement = scroll.querySelector('pre code');
-		if (!wrapLines || !(codeElement instanceof HTMLElement)) {
+		if (!(codeElement instanceof HTMLElement)) {
+			return;
+		}
+		// info 行号单元格跟随代码字号与行高：不换行时单元格没有显式高度，
+		// info 行高不一致会让行号逐行累积漂移，长代码块末尾差出一两行
+		const metrics = measureCodeGutterMetrics(codeElement);
+		applyGutterMetrics(gutter, metrics);
+		if (!wrapLines) {
 			applyGutterLineHeights(gutter, []);
 			return;
 		}

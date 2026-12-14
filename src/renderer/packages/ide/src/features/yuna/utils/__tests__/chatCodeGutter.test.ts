@@ -1,7 +1,7 @@
 /**
- * 会话代码块行号匹配：视觉行矩形聚类。
+ * 会话代码块行号匹配：视觉行矩形聚类与单元格字号/行高写入。
  */
-import { countVisualLineRects } from '../chatCodeGutter';
+import { applyGutterMetrics, countVisualLineRects } from '../chatCodeGutter';
 
 describe('countVisualLineRects', () => {
 	it('空矩形集合返回零视觉行', () => {
@@ -39,5 +39,22 @@ describe('countVisualLineRects', () => {
 				{ top: 18, height: 18 },
 			]),
 		).toBe(1);
+	});
+});
+
+describe('applyGutterMetrics', () => {
+	it('把代码字号与行高写入行号容器，供单元格继承', () => {
+		const gutter = document.createElement('div');
+		applyGutterMetrics(gutter, { fontSize: 12, lineHeight: 17.4 });
+		expect(gutter.style.getPropertyValue('--ref-md-code-gutter-font-size')).toBe('12px');
+		expect(gutter.style.getPropertyValue('--ref-md-code-gutter-line-height')).toBe('17.4px');
+	});
+
+	it('传 null 时清除覆盖值，恢复样式默认字号与行高', () => {
+		const gutter = document.createElement('div');
+		applyGutterMetrics(gutter, { fontSize: 12, lineHeight: 17.4 });
+		applyGutterMetrics(gutter, null);
+		expect(gutter.style.getPropertyValue('--ref-md-code-gutter-font-size')).toBe('');
+		expect(gutter.style.getPropertyValue('--ref-md-code-gutter-line-height')).toBe('');
 	});
 });

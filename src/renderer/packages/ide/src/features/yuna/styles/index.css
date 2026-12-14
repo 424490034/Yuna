@@ -49128,8 +49128,9 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   background: var(--void-bg-2);
   color: var(--void-fg-3);
   font-family: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
-  font-size: 11px;
-  line-height: 1.45;
+  /* 字号与行高由脚本按代码实测值写入：两者一致时行号才不会逐行漂移 */
+  font-size: var(--ref-md-code-gutter-font-size, 11px);
+  line-height: var(--ref-md-code-gutter-line-height, 1.45);
   text-align: right;
   user-select: none;
   overflow: hidden;
@@ -49139,6 +49140,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   display: block;
   flex: none;
   min-width: 1.5em;
+  line-height: inherit;
   /* 折行时由脚本按逻辑行实测高度写入，未测量时恢复自然行高 */
   height: var(--ref-md-code-line-height, auto);
 }
