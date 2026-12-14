@@ -298,3 +298,34 @@
 
 - 通过：G5-01（多分支 lane 收口）、G5-02（收口：任务行/实时跟随/完成态/投递通知/慢步徽标/转录 wait 卡）、G5-08（落定静默提示分支）、TERM-2（幽灵行收口）。
 - 仍待人工：G5-08 live 相位（需 >20s 无产出慢请求，自然样本未出现）、G1-06 慢步高亮精度（依赖 R2 durationMs 埋点）、媒体三项（G5-14/G5-11/MED-1）、TERM-2 拖出独立窗口、TERM-9 像素级、BR-1/BR-2（需 relay 实连）、COL-1（需协作会话）、深色像素级全量复核。
+
+### 16.8 第五批次记录（2026-12-14 午间续测，主仓 `vite` 实例 PORT 3000 / CDP 9223）
+
+> 主仓直接启动（无并行编辑会话）；首启 App 模块加载超时（`Yuna IDE（启动失败）`，network service 曾崩溃），`location.reload()` 一次性自愈——E1 同类现象的第三次复现（reload 可恢复），登记为 E1 佐证。
+
+#### 16.8.1 本批次通过项
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| G5-11（收口） | 复杂 SVG 走 **```dynamic-ui 围栏**通道完整渲染：iframe 728×220 `sandbox="allow-scripts"`，srcdoc 11 KB 含 `<svg>`+`linearGradient`+`clipPath`+`<filter>`+5 path+4 `<g>`+动画；像素级实证 1061 种颜色、**50.6% 非背景像素**（渐变/模糊产生连续色阶），ref-widget-block 外层与「在外部打开」按钮齐全 | iframe srcdoc DOM + pngjs 像素直方图 |
+| G5-14（占位稳定性） | dynamic-ui 流式 iframe 高度全程 **220px 恒定、无跳动**（55s×110 次采样仅 3 次状态变化，全为内容/流式标记变化，高度无一次变化）；完成瞬间 srcdoc 0→11075→19424 B 回填；`ref-widget-stream` 首帧遮罩 + `transition: height 120ms` + 高度上报阈值/静默收敛为既有设计 | 采样轨迹 + `WidgetStreamingBlock.tsx` L44-52/L111-120 |
+| TERM-9（正向） | 独立终端窗口（全能终端）**初始渲染正确跟随主题**：深色下 `.xterm-scrollable-element` inline 背景 `rgb(17,23,28)`；浅色下 `rgb(232,237,245)` | inline style + computed bg |
+| 深色像素级（抽样收口） | 深色下 agent 对话页全窗 **0 个纯色 40px 行带**（25 带全部 >2 色，无空白区块/空白卡）；正文 13px/20.15px 前景 `#CED7DC`（对 `#11171C` 对比度 ≈11:1）、用户气泡 14px/21px `#F3F7F8`，行高比 1.55 无粘连 | blank-check 像素带 + 计算样式抽样 |
+
+#### 16.8.2 新发现缺陷
+
+| 编号 | 级别 | 现象 | 证据/根因线索 |
+|---|---|---|---|
+| **D5** | **缺陷（终端配色热切换）** | 应用主题热切换时**已打开的 xterm 实例配色不跟随**：连续 4 次 light→dark→light→dark 采样，`--void-bg-0` 与 `.xterm-scrollable-element` inline 背景**始终相反**（light 时 cssVar `#e8edf5`/xterm `rgb(17,23,28)`；dark 时 cssVar `#11171c`/xterm `rgb(232,237,245)`）。新开终端窗口/新会话则正确（见 16.8.1 TERM-9 正向）。即已存在实例的 themeColors **滞后一次切换** | 候选根因：`TerminalWindowSurface.tsx` L1649-1653 订阅 `subscribeColorSchemeChange` → `setThemeColors(readXtermThemeColors())`，而终端 theme 由 L2735 `getProfileThemeColors(sessionProfile, themeColors)` 派生；L319-326 的 `applyTerminalTheme(term, theme)` effect **无 `term.refresh` 兜底**（与 pty 路径 `usePtyTerminalViewSync.ts` L47-58 不一致）。需专项定位「订阅回调读取 CSS 变量时机 vs effect 依赖生效顺序」 |
+| W10 | 缺陷（markdown 图片） | 对话内 markdown `![]()` 图片：**无任何样式类**（`ref-md-image` 零匹配）、`.ref-md-root` 下**无 `img` 规则**（无 `max-width:100%`，宽图会溢出气泡）、**无 onError 兜底/失败占位**。断链图片实测渲染为原生破图 42×20 / 81×20 小方块，仅靠 alt 文本 | `ChatMarkdown.tsx` L322-346 元素覆盖无 `img`；`index.css` L5991-6196 无 img 规则。对比：工具结果媒体通道有 `MediaAttachmentView` 芯片兜底（L83-170） |
+| TERM-2（补充） | 未实现 | 终端 tab 拖拽**仅支持会话重排**（`reorderSession`，`TerminalWindowSurface.tsx` L2307-2321），无拖出独立窗口能力；tab 右键菜单 7 项亦无「移动到新窗口」 | 源码定位；清单该项判为「未实现」而非待验 |
+
+#### 16.8.3 观察项修正（推翻上批 R4）
+
+- **R4 修正**：本轮同实例 live 完成态（未 reload）用户行 **6 个轮次按钮齐全**（`ref-turn-actions` ×6：复制/编辑重发/重试本轮/继续执行/回到此处/从此分叉），且助手行 9 按钮（含侧边提问/朗读/会话信息）。上一批「live 态无按钮」判为**特定时机/模型轮次形态**导致，非稳定缺陷，降级为观察。
+
+#### 16.8.4 覆盖更新
+
+- 通过：G5-11（收口，dynamic-ui 通道 + 像素实证）、G5-14（占位稳定性收口）、TERM-9 初始渲染正向、深色像素级抽样。
+- 新缺陷：**D5 终端配色热切换滞后一态**（净新增，需专项修复）、W10 markdown 图片无样式/无兜底。
+- 仍待人工：MED-1 ask 图片 chips（需附件图片交互）、G5-08 live 相位、G1-06 慢步高亮精度、BR-1/BR-2、COL-1、TERM-9 全量配色方案矩阵（仅验 2 套内置）。
