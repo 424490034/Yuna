@@ -20757,7 +20757,7 @@ function resolveIdeEntryRuntimeConfig(
     providerIdentity,
   ).streamIncludeUsage;
 
-  // info 身份预设请求头（覆盖归并后的「身份预设」域；opencode 预设按线程派生稳定会话/请求 id）
+  // info 身份预设请求头（覆盖归并后的「身份预设」域；opencode 预设按线程派生稳定会话 id、请求 id 每请求随机）
   const identityHeaders = buildProviderIdentityHeaders(
     providerIdentity,
     app.getVersion(),

@@ -386,11 +386,6 @@ export function deriveOpencodeThreadIdSessionId(threadId: string): string {
   return deriveOpencodeScopedId(threadId, 'ses');
 }
 
-/** 由会话 id 派生 opencode 请求 id（msg_ 前缀 + 同一派生源，同线程稳定且与会话 id 不同） */
-function deriveOpencodeThreadIdRequestId(sessionId: string): string {
-  return deriveOpencodeScopedId(sessionId, 'msg');
-}
-
 /**
  * 构造身份请求头（User-Agent / x-app / x-client-app / originator / 会话头）。
  * 空值字段跳过；调用方应将返回头作为 defaultHeaders 的底层，账户自定义头优先。
@@ -409,7 +404,9 @@ export function buildProviderIdentityHeaders(
     // info opencode 预设：下发完整客户端指纹（OpenCode Go 网关识别字段，覆盖归并后恒生效）
     const resolvedSession = sessionId?.trim() || RUNTIME_OPENCODE_SESSION_ID;
     headers['x-opencode-session'] = resolvedSession;
-    headers['x-opencode-request'] = deriveOpencodeThreadIdRequestId(resolvedSession);
+    // info 请求 id 每请求唯一（msg_ 随机）：若由会话派生会变成会话常量，
+    // info 上游会把每轮视作同一请求、缓存命中被钉死（网关侧会覆盖为 msg_<seq>）
+    headers['x-opencode-request'] = randomOpencodeScopedId('msg');
     headers['x-opencode-client'] = OPENCODE_CLIENT;
     headers['x-opencode-project'] = OPENCODE_DEFAULT_PROJECT_ID;
   } else {

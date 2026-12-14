@@ -158,11 +158,13 @@ describe('buildProviderIdentityHeaders opencode', () => {
     expect(headers['originator']).toBeUndefined();
   });
 
-  it('prefers per-thread sessionId for opencode preset and derives request id from it', () => {
-    const headers = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', 'ses_thread-1');
-    expect(headers['x-opencode-session']).toBe('ses_thread-1');
-    expect(headers['x-opencode-request']).toMatch(OPENCODE_REQUEST_PATTERN);
-    expect(headers['x-opencode-request']).not.toBe('ses_thread-1');
+  it('keeps per-thread sessionId and generates a fresh request id per call', () => {
+    const first = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', 'ses_thread-1');
+    const second = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', 'ses_thread-1');
+    expect(first['x-opencode-session']).toBe('ses_thread-1');
+    expect(second['x-opencode-session']).toBe('ses_thread-1');
+    expect(first['x-opencode-request']).toMatch(OPENCODE_REQUEST_PATTERN);
+    expect(first['x-opencode-request']).not.toBe(second['x-opencode-request']);
   });
 
   it('falls back to ses_ id when explicit sessionId is blank', () => {
@@ -170,14 +172,13 @@ describe('buildProviderIdentityHeaders opencode', () => {
     expect(headers['x-opencode-session']).toMatch(OPENCODE_SESSION_PATTERN);
   });
 
-  it('derives deterministic session/request ids per threadId, distinct across threads', () => {
+  it('keeps session stable per thread but request id differs across calls', () => {
     const threadSessionA = deriveOpencodeThreadIdSessionId('thread-a');
     const first = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', threadSessionA);
     const second = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', threadSessionA);
-    const threadSessionB = deriveOpencodeThreadIdSessionId('thread-b');
-    const other = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', threadSessionB);
-    expect(first['x-opencode-request']).toBe(second['x-opencode-request']);
-    expect(first['x-opencode-request']).not.toBe(other['x-opencode-request']);
+    expect(first['x-opencode-session']).toBe(threadSessionA);
+    expect(second['x-opencode-session']).toBe(threadSessionA);
+    expect(first['x-opencode-request']).not.toBe(second['x-opencode-request']);
     expect(first['x-opencode-request']).toMatch(OPENCODE_REQUEST_PATTERN);
   });
 

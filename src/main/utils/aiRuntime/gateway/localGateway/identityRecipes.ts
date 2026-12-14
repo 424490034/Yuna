@@ -3,22 +3,19 @@
 
 import type { LocalModelGatewayProviderIdentity } from '../../../../../shared/ide/localModelGateway';
 import { isLocalModelGatewayProviderIdentity } from '../../../../../shared/ide/localModelGateway';
-import {
-  buildProviderIdentityHeaders,
-  deriveOpencodeThreadIdSessionId,
-} from '../../ide/chat/providerIdentityRuntime';
+import { buildProviderIdentityHeaders } from '../../ide/chat/providerIdentityRuntime';
 
-// info 网关请求身份上下文：会话派生源 + 会话头默认填充开关
+// info 网关请求身份上下文：已解析的会话/请求 id + 会话头填充开关
 export interface GatewayIdentityContext {
-  // info 会话派生键（客户端 x-yuna-session / x-opencode-session 头原样值）
-  sessionKey?: string | null;
-  // info 会话键是否来自 opencode 原生头（true = 原样透传，不再派生；false/缺省 = 派生 ses_ 形）
-  sessionIsOpencodeNative?: boolean;
-  // info 无会话头时的伪会话派生种子（调用方传 providerId:modelId，同模型稳定同会话）
-  fallbackSeed?: string | null;
+  // info 已解析会话 id（客户端显式原值或内容哈希派生 ses_，每会话稳定）
+  sessionId?: string | null;
+  // info 会话是否由客户端显式提供（false = 内容哈希/兜底派生，受填充开关约束）
+  hadClientSession?: boolean;
+  // info 每请求唯一请求 id（msg_<seq>）；缺省时由身份头构造器生成随机 msg_
+  requestId?: string | null;
   // info 会话头默认填充开关（仅 opencode-go 消费；缺省 true）
-  // info true：无 sessionKey 时按 fallbackSeed 派生稳定伪会话（过上游 MissingSessionID 校验）
-  // info false：无 sessionKey 时不下发会话头（无头请求原样透传，尊重上游拒绝策略）
+  // info true：派生会话照常下发（过上游 MissingSessionID 校验）
+  // info false：派生会话（非客户端显式）不下发身份头（尊重上游拒绝策略）
   fillSessionHeader?: boolean;
 }
 
@@ -31,20 +28,20 @@ const IDENTITY_RECIPES: Record<
 > = {
   default: () => ({}),
   'opencode-go': (context) => {
-    const sessionKey = context.sessionKey?.trim() || '';
-    // info 默认填充关闭且客户端未传会话头：不下发任何身份头（无头请求原样透传）
-    if (!sessionKey && context.fillSessionHeader === false) return {};
-    // info 会话头值：opencode 原生头原样透传（保持客户端既有上游亲和）；
-    // info 约定头/兜底种子派生 ses_ 形（同输入跨重启稳定）
-    const session = sessionKey
-      ? context.sessionIsOpencodeNative
-        ? sessionKey
-        : deriveOpencodeThreadIdSessionId(sessionKey)
-      : deriveOpencodeThreadIdSessionId(context.fallbackSeed ?? 'yuna-gateway');
-    return buildProviderIdentityHeaders({ preset: 'opencode' }, '0.0.0', session);
+    const sessionId = context.sessionId?.trim() ?? '';
+    // info 无解析会话：不下发身份头（保守透传）
+    if (!sessionId) return {};
+    // info 派生会话（非客户端显式）且显式关闭填充：不下发任何身份头
+    if (context.hadClientSession === false && context.fillSessionHeader === false) return {};
+    const headers = buildProviderIdentityHeaders({ preset: 'opencode' }, '0.0.0', sessionId);
+    // info 用网关解析出的每请求 requestId 覆盖构造器内的随机 msg_（保证 msg_<seq>）
+    const requestId = context.requestId?.trim();
+    if (requestId) {
+      headers['x-opencode-request'] = requestId;
+    }
+    return headers;
   },
-  'claude-code': () =>
-    buildProviderIdentityHeaders({ preset: 'claude-code' }, '0.0.0'),
+  'claude-code': () => buildProviderIdentityHeaders({ preset: 'claude-code' }, '0.0.0'),
   codex: () => buildProviderIdentityHeaders({ preset: 'codex' }, '0.0.0'),
 };
 

@@ -31,31 +31,33 @@ import type { LocalGatewayFailoverState } from './localGatewayFailover';
 import { routeWithFailover } from './localGatewayRouter';
 import { buildGatewayIdentityHeaders } from './identityRecipes';
 import { recordLocalGatewayUsage } from './localGatewayUsage';
+import { resolveOpencodeSessionIdentity, type OpencodeProtocol } from './opencodeSessionIdentity';
 import { screenLanRequestSource } from './localGatewaySourceGuard';
 import { estimateGeminiTokenCount, isSameSecret } from './localGatewayUtils';
 import type { AccumulatedUsage } from '../../core/usageObserver';
 
-// info 网关侧会话派生约定头（客户端每会话稳定携带；网关派生为上游会话身份）
-const GATEWAY_SESSION_HEADER = 'x-yuna-session';
-// info opencode 原生会话头（客户端已带时原样透传，避免二次映射破坏上游亲和）
-const OPENCODE_SESSION_HEADER = 'x-opencode-session';
+// info 上游调用身份上下文（会话/请求 id 由 OpenCode 解析器统一产出）
+interface UpstreamInvokeIdentity {
+  // info 已解析会话 id（每会话稳定）
+  sessionId?: string | null;
+  // info 会话是否由客户端显式提供（false = 内容哈希/兜底派生）
+  hadClientSession?: boolean;
+  // info 每请求唯一请求 id（msg_<seq>）
+  requestId?: string | null;
+}
 
-// info 从入站请求头提取会话上下文：约定头/原生头的存在性与取值（Elysia/Node 头名已小写化）
-// info 原生头原样透传；约定头派生 ses_ 形；两者皆无时由配方按 fallbackSeed 兜底
-function readSessionIdentity(headers: Record<string, string | string[] | undefined>): {
-  sessionKey?: string;
-  sessionIsOpencodeNative?: boolean;
-} {
-  const read = (name: string): string => {
-    const value = headers[name];
-    const normalized = typeof value === 'string' ? value.trim() : '';
-    return normalized;
+// info 构造上游身份上下文：会话/请求 id 按入站头与体统一解析
+function buildUpstreamIdentity(
+  protocol: OpencodeProtocol,
+  headers: Record<string, string | string[] | undefined>,
+  body: unknown,
+): UpstreamInvokeIdentity {
+  const identity = resolveOpencodeSessionIdentity({ headers, body, protocol });
+  return {
+    sessionId: identity.sessionId,
+    hadClientSession: identity.hadClientSession,
+    requestId: identity.requestId,
   };
-  const native = read(OPENCODE_SESSION_HEADER);
-  if (native) return { sessionKey: native, sessionIsOpencodeNative: true };
-  const agreed = read(GATEWAY_SESSION_HEADER);
-  if (agreed) return { sessionKey: agreed };
-  return {};
 }
 
 // info 固定网关应用入参
@@ -249,7 +251,7 @@ async function handleRoutedRequest(
 }
 
 // info 按绑定身份构造上游调用入参（协议差异由各路由回调给定，身份头统一收口）
-// info identity：readSessionIdentity 产物（会话键 + 来源）；fallbackSeed 兜底伪会话种子
+// info identity：已解析的会话/请求身份上下文
 function buildUpstreamInvoke(
   options: PinnedGatewayAppOptions,
   spec: {
@@ -259,11 +261,7 @@ function buildUpstreamInvoke(
     body: unknown;
     signal: AbortSignal;
   },
-  identity: {
-    sessionKey?: string | null;
-    sessionIsOpencodeNative?: boolean;
-    fallbackSeed: string;
-  },
+  identity: UpstreamInvokeIdentity,
 ) {
   return async (providerId: string, modelId: string): Promise<Response> => {
     // info 按（供应商 + 模型）查绑定行（未绑定模型无条目 → default）
@@ -273,9 +271,9 @@ function buildUpstreamInvoke(
     const identityHeaders = buildGatewayIdentityHeaders(
       binding?.providerIdentity,
       {
-        sessionKey: identity.sessionKey,
-        sessionIsOpencodeNative: identity.sessionIsOpencodeNative,
-        fallbackSeed: identity.fallbackSeed,
+        sessionId: identity.sessionId,
+        hadClientSession: identity.hadClientSession,
+        requestId: identity.requestId,
         // info 会话头默认填充开关（仅 opencode-go 消费；缺省 true）
         fillSessionHeader: binding?.identityFillSession !== false,
       },
@@ -350,10 +348,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                   body,
                   signal: request.signal,
                 },
-                {
-                  ...readSessionIdentity(headers),
-                  fallbackSeed: normalizeLocalModelGatewayRequestedModel(readBodyModel(body)),
-                },
+                buildUpstreamIdentity('anthropic', headers, body),
               ),
             ),
           { body: MessagesBodySchema },
@@ -399,10 +394,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                   body,
                   signal: request.signal,
                 },
-                {
-                  ...readSessionIdentity(headers),
-                  fallbackSeed: normalizeLocalModelGatewayRequestedModel(readBodyModel(body)),
-                },
+                buildUpstreamIdentity('openai-responses', headers, body),
               ),
             ),
           { body: ResponsesBodySchema },
@@ -450,10 +442,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                   body,
                   signal: request.signal,
                 },
-                {
-                  ...readSessionIdentity(headers),
-                  fallbackSeed: normalizeLocalModelGatewayRequestedModel(spec.model),
-                },
+                buildUpstreamIdentity('gemini', headers, body),
               ),
             );
           },
@@ -479,10 +468,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                   body,
                   signal: request.signal,
                 },
-                {
-                  ...readSessionIdentity(headers),
-                  fallbackSeed: normalizeLocalModelGatewayRequestedModel(readBodyModel(body)),
-                },
+                buildUpstreamIdentity('openai', headers, body),
               ),
             ),
           { body: ChatCompletionBodySchema },
