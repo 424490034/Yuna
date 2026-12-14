@@ -13,8 +13,10 @@ import type {
 	ChatUiThinkingPart,
 	ChatUiToolChange,
 	ChatUiToolGroupPart,
+	ChatUiToolStatus,
 	ChatUiToolStep,
 	ChatUiUserMessage,
+	ChatUiXdevDispatch,
 } from './types';
 
 /** 消息列表属性 */
@@ -137,9 +139,45 @@ function DiffCard({ change }: { change: ChatUiToolChange }): ReactNode {
 	);
 }
 
+/** 设备调用卡：xd:// 名称 + 权限层 + 模式 + 状态 + 可展开入参 */
+function XdevCard({ xdev, status }: { xdev: ChatUiXdevDispatch; status: ChatUiToolStatus }): ReactNode {
+	const [expanded, setExpanded] = useState(false);
+	const isHelp = xdev.mode === 'help';
+	const argKeys = xdev.args ? Object.keys(xdev.args) : [];
+	const argsPreview = JSON.stringify(xdev.args ?? {}, null, 2);
+	const truncated =
+		!expanded && !isHelp && argsPreview.length > 300 ? `${argsPreview.slice(0, 300)}\n...` : argsPreview;
+	const statusModifier = status === 'error' ? 'err' : status === 'done' ? 'ok' : 'pending';
+	const glyph = statusModifier === 'ok' ? '✓' : statusModifier === 'err' ? '✕' : '…';
+	return (
+		<div className="ref-xdev-card">
+			<button
+				type="button"
+				className="ref-xdev-card-header"
+				aria-expanded={expanded}
+				onClick={() => setExpanded((value) => !value)}
+			>
+				<span className="ref-xdev-card-name">{`xd://${xdev.tool}`}</span>
+				{xdev.tier ? <span className={`ref-xdev-card-tier ref-xdev-card-tier--${xdev.tier}`}>{xdev.tier}</span> : null}
+				<span className="ref-xdev-card-meta">{isHelp ? 'docs' : 'execute'}</span>
+				{!isHelp && argKeys.length > 0 ? (
+					<span className="ref-xdev-card-meta" title={argKeys.join(', ')}>
+						{argKeys.length} args
+					</span>
+				) : null}
+				<span className={`ref-xdev-card-status ref-xdev-card-status--${statusModifier}`}>{glyph}</span>
+			</button>
+			{expanded ? <pre className="ref-xdev-card-body">{isHelp ? '(见结果文本)' : truncated}</pre> : null}
+		</div>
+	);
+}
+
 /** 单个工具步骤卡：标题 + 状态 + 可展开参数/结果/文件差异 */
 function ToolStepCard({ t, step }: { t: ChatUiT; step: ChatUiToolStep }): ReactNode {
 	const [open, setOpen] = useState(false);
+	if (step.xdev) {
+		return <XdevCard xdev={step.xdev} status={step.status} />;
+	}
 	const hasChanges = (step.changes?.length ?? 0) > 0;
 	const hasBody =
 		step.args !== undefined ||

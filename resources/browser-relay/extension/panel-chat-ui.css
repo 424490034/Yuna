@@ -1711,3 +1711,101 @@
 	white-space: pre-wrap;
 	word-break: break-word;
 }
+
+/* 设备调用卡（xd://） */
+.yuna-chat-root .ref-xdev-card {
+	margin: 4px 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 10px;
+	background: var(--void-bg-1);
+	overflow: hidden;
+	font-size: 12px;
+}
+
+.yuna-chat-root .ref-xdev-card-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 8px 10px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-0);
+	font: inherit;
+	font-size: 12px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.yuna-chat-root .ref-xdev-card-header:hover {
+	background: var(--void-bg-3);
+}
+
+.yuna-chat-root .ref-xdev-card-name {
+	flex: none;
+	color: var(--void-ring);
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-xdev-card-tier {
+	flex: none;
+	padding: 1px 6px;
+	border-radius: 5px;
+	font-size: 10px;
+	font-weight: 600;
+	color: var(--void-bg-0);
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-xdev-card-tier--read {
+	background: var(--void-status-success);
+}
+
+.yuna-chat-root .ref-xdev-card-tier--write {
+	background: var(--void-status-warning);
+}
+
+.yuna-chat-root .ref-xdev-card-tier--exec {
+	background: var(--void-status-danger);
+}
+
+.yuna-chat-root .ref-xdev-card-meta {
+	flex: none;
+	color: var(--void-fg-2);
+	font-size: 10px;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-xdev-card-status {
+	flex: none;
+	font-weight: 700;
+}
+
+.yuna-chat-root .ref-xdev-card-status--pending {
+	color: var(--void-fg-3);
+}
+
+.yuna-chat-root .ref-xdev-card-status--ok {
+	color: var(--void-status-success);
+}
+
+.yuna-chat-root .ref-xdev-card-status--err {
+	color: var(--void-status-danger);
+}
+
+.yuna-chat-root .ref-xdev-card-body {
+	margin: 0;
+	padding: 8px 10px;
+	border-top: 1px solid var(--void-border-soft);
+	background: var(--void-bg-2);
+	color: var(--void-fg-1);
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 12px;
+	line-height: 1.5;
+	overflow: auto;
+	max-height: 240px;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
