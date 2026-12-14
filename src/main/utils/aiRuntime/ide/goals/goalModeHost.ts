@@ -14,6 +14,7 @@ import {
   upsertGoalState,
   findThreadGoalState,
 } from './goalModeStore';
+import { endGuidedGoalInterview } from './guidedGoalInterviewState';
 
 /** 线程挂载记录（state + workspaceId + runtime 复用） */
 interface ThreadMount {
@@ -93,6 +94,10 @@ function makeHostFor(mount: ThreadMount): GoalModeHost {
     getCurrentUsage: () => ({ ...(threadUsage.get(mount.threadId) ?? ZERO_USAGE) }),
     emit: (event) => {
       if (event.type === 'goal_updated') {
+        // info 目标状态落定即结束访谈态（访谈以 goal create 收口）
+        if (event.state) {
+          endGuidedGoalInterview(mount.threadId);
+        }
         eventEmitter?.(mount.threadId, event.goal, event.state);
       }
     },
@@ -218,4 +223,5 @@ export async function remountGoalForThread(
 export function disposeGoalThread(threadId: string): void {
   threadMounts.delete(threadId);
   threadUsage.delete(threadId);
+  endGuidedGoalInterview(threadId);
 }

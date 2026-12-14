@@ -68,6 +68,10 @@ import {
   disposeGoalThread,
 } from '../goalModeHost';
 import { buildGoalModeContextBlock } from '../goalInjection';
+import {
+  isGuidedGoalInterviewActive,
+  startGuidedGoalInterview,
+} from '../guidedGoalInterviewState';
 
 describe('goalModeHost 宿主组装', () => {
   it('ensure 挂载后 peek/runtime 复用同实例', () => {
@@ -99,6 +103,20 @@ describe('goalModeHost 宿主组装', () => {
     );
     disposeGoalThread('t-host-emit');
     configureGoalModeHost({ emitGoalUpdated: () => undefined });
+  });
+
+  it('访谈态随目标落定结束，dispose 兜底清理', async () => {
+    // info 访谈期间目标工具对模型可见；目标创建成功（goal_updated 携带状态）即收回
+    startGuidedGoalInterview('t-host-interview');
+    expect(isGuidedGoalInterviewActive('t-host-interview')).toBe(true);
+    const rt = ensureGoalRuntimeForThread('t-host-interview', 'ws-interview');
+    await rt.createGoal({ objective: '访谈收口验证' });
+    expect(isGuidedGoalInterviewActive('t-host-interview')).toBe(false);
+    // info 未收口直接销毁线程同样清理，防进程级集合无界增长
+    startGuidedGoalInterview('t-host-interview-dispose');
+    disposeGoalThread('t-host-interview-dispose');
+    expect(isGuidedGoalInterviewActive('t-host-interview-dispose')).toBe(false);
+    disposeGoalThread('t-host-interview');
   });
 
   it('usage 累计器：累加 + 快照读', () => {

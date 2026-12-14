@@ -12,11 +12,11 @@ import { Spacing } from '../../../../styles/Spacing';
 
 /** 循环运行态快照（渲染所需最小形状；数据源为主进程 loop_state 推送） */
 export type LoopStatusSnapshot = {
-	/** 运行态（armed=待首个循环体 / running=循环体执行中） */
-	status: 'armed' | 'running';
+	/** 运行态（armed=待首个循环体 / running=循环体执行中 / paused=中止或失败后暂停） */
+	status: 'armed' | 'running' | 'paused';
 	/** 已完成循环轮数 */
 	round: number;
-	/** 轮数上限 */
+	/** 轮数上限（0=未声明上限） */
 	maxRounds: number;
 };
 
@@ -94,10 +94,18 @@ export function ComposerLoopStatusBar({ loop, onStop, stopping = false }: Props)
 		return null;
 	}
 
+	/** 状态文案（暂停优先；声明上限时带上限，未声明显示已完成轮数） */
+	const statusText =
+		loop.status === 'paused'
+			? t('agent.loopStatus.paused', { round: loop.round })
+			: loop.maxRounds > 0
+				? t('agent.loopStatus.running', { round: loop.round, max: loop.maxRounds })
+				: t('agent.loopStatus.runningUnbounded', { round: loop.round });
+
 	return (
 		<Bar data-role="loop-status-bar" role="status">
 			<PulseDot aria-hidden />
-			<span>{t('agent.loopStatus.running', { round: loop.round, max: loop.maxRounds })}</span>
+			<span>{statusText}</span>
 			<StopButton
 				type="button"
 				data-role="loop-status-stop"

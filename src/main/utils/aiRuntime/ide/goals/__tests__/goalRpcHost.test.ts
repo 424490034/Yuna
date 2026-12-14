@@ -63,7 +63,7 @@ describe('handleGoalCommand', () => {
     expect(handled).toBe(true);
     expect(appended).toHaveLength(1);
     // info 裸 /goal 输出用法提示
-    expect(appended[0]).toContain('/goal start');
+    expect(appended[0]).toContain('/goal <目标描述>');
   });
 
   it('list 命令在无目标时输出空态文案', async () => {

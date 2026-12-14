@@ -4914,6 +4914,8 @@ export const messagesEn: Record<string, string> = {
   'agent.compactionDivider.settingSavingsTitle': 'Compaction savings badge',
   'agent.compactionDivider.settingSavingsDesc': 'Include estimated freed tokens in the divider badge',
   'agent.loopStatus.running': 'Loop running · round {{round}}/{{max}}',
+  'agent.loopStatus.runningUnbounded': 'Loop running · round {{round}} completed',
+  'agent.loopStatus.paused': 'Loop paused · round {{round}} completed (send a message to continue)',
   'agent.loopStatus.stop': 'Stop loop',
   'agent.loopStatus.stopHint': 'Stop the loop (same as /loop stop)',
   'agent.cleanseStatus.running': 'Cleanse running',

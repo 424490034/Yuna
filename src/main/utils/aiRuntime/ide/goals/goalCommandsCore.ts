@@ -27,15 +27,42 @@ export interface GoalCommandDeps {
   onGoalStarted?(threadId: string): void;
 }
 
-/** GoalModeRuntime 方法子集（命令通道实际消费面） */
+/** goal 运行时方法子集（命令通道实际消费面） */
 export interface GoalModeRuntimeLike {
   createGoal(input: { objective: string; tokenBudget?: number }): Promise<GoalModeState>;
   resumeGoal(): Promise<GoalModeState>;
   pauseGoal(): Promise<GoalModeState | undefined>;
+  /** 删除当前目标档案（无目标返回 undefined） */
+  dropGoal(): Promise<GoalModeState['goal'] | undefined>;
   /** 调整 token 预算（undefined = 取消预算） */
   onBudgetMutated(newBudget: number | undefined): Promise<GoalModeState | undefined>;
   peekState(): GoalModeState | undefined;
 }
+
+/** 已知 goal 子命令集合（其余首词按目标原文处理） */
+const GOAL_SUBCOMMANDS = new Set([
+  'start',
+  'set',
+  'list',
+  'show',
+  'resume',
+  'pause',
+  'stop',
+  'drop',
+  'budget',
+]);
+
+/** 已知 goal 子命令（usage 之外的命令面） */
+export type GoalSubcommand =
+  | 'start'
+  | 'set'
+  | 'list'
+  | 'show'
+  | 'resume'
+  | 'pause'
+  | 'stop'
+  | 'drop'
+  | 'budget';
 
 /** deps 单例（goalBoot 接线；缺省未接线态回复提示） */
 let commandDeps: GoalCommandDeps | null = null;
@@ -50,10 +77,12 @@ export function setGoalCommandDeps(deps: GoalCommandDeps): void {
 
 /**
  * 解析 /goal 命令文本（非 goal 前缀返回 null）
+ * 已知子命令按子命令解析；首个词不是已知子命令时按裸目标原文处理（/goal <objective> 语义）
  * @param text 用户消息原文
  */
 export function parseGoalCommand(text: string):
-  | { sub: 'start' | 'list' | 'show' | 'resume' | 'stop' | 'budget' | 'usage'; arg: string }
+  | { sub: GoalSubcommand; arg: string }
+  | { sub: 'usage'; arg: string }
   | null {
   const match = /^\/goal(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!match) {
@@ -65,32 +94,27 @@ export function parseGoalCommand(text: string):
     return { sub: 'usage', arg: '' };
   }
   const spaceIndex = rest.indexOf(' ');
-  const sub = spaceIndex < 0 ? rest : rest.slice(0, spaceIndex);
+  const head = (spaceIndex < 0 ? rest : rest.slice(0, spaceIndex)).toLowerCase();
   const arg = spaceIndex < 0 ? '' : rest.slice(spaceIndex + 1).trim();
-  if (
-    sub === 'start' ||
-    sub === 'list' ||
-    sub === 'show' ||
-    sub === 'resume' ||
-    sub === 'stop' ||
-    sub === 'budget'
-  ) {
-    return { sub, arg };
+  if (GOAL_SUBCOMMANDS.has(head)) {
+    return { sub: head as GoalSubcommand, arg };
   }
-  return { sub: 'usage', arg: rest };
+  // info 非子命令首词：整段视为目标原文（与裸 /goal <objective> 口径一致）
+  return { sub: 'start', arg: rest };
 }
 
-/** 组装 goal 用法提示（既有格式保留） */
+/** 组装 goal 用法提示（覆盖命令通道全部入口） */
 function usageText(): GoalCommandResult {
   return {
     ok: true,
     text: [
       '用法：',
-      '- `/goal start <目标描述>` 在当前会话开启目标模式',
+      '- `/goal <目标描述>` 或 `/goal set <目标描述>` 设定目标（已存在则替换）',
       '- `/goal list` 查看全部目标',
-      '- `/goal show <goalId>` 查看目标详情',
-      '- `/goal resume <goalId>` 恢复暂停的目标',
-      '- `/goal stop <goalId>` 暂停当前目标',
+      '- `/goal show [goalId]` 查看目标详情（省略 id 查看当前目标）',
+      '- `/goal resume [goalId]` 恢复暂停的目标',
+      '- `/goal pause` 或 `/goal stop` 暂停当前目标',
+      '- `/goal drop` 删除当前目标',
       '- `/goal budget <token|off>` 调整或取消当前目标预算',
     ].join('\n'),
   };
@@ -116,14 +140,19 @@ export async function execGoalCommand(
   switch (sub) {
     case 'start':
       return startCommand(threadId, arg);
+    case 'set':
+      return startCommand(threadId, arg, true);
     case 'list':
       return listCommand(commandDeps.workspaceIdFor(threadId));
     case 'show':
-      return showCommand(arg);
+      return showCommand(threadId, arg);
     case 'resume':
       return resumeCommand(threadId, arg);
+    case 'pause':
     case 'stop':
       return stopCommand(threadId);
+    case 'drop':
+      return dropCommand(threadId);
     case 'budget':
       return budgetCommand(threadId, arg);
     default:
@@ -132,41 +161,53 @@ export async function execGoalCommand(
 }
 
 /**
- * start：createGoal + 首轮 continuation 派发（IDE /goal start 语义）
+ * start/set：创建目标；set 或已存在未收口目标时先删除再创建
  * @param threadId 发布线程
  * @param arg 目标描述
+ * @param replace 是否按 set 语义替换现有目标
  */
-async function startCommand(threadId: string, arg: string): Promise<GoalCommandResult> {
+async function startCommand(
+  threadId: string,
+  arg: string,
+  replace = false,
+): Promise<GoalCommandResult> {
   if (!arg) {
-    return { ok: false, text: '请提供目标描述：/goal start <目标描述>' };
+    return { ok: false, text: '请提供目标描述：/goal <目标描述>' };
   }
   const runtime = commandDeps?.runtimeFor(threadId);
   if (!runtime) {
     return { ok: false, text: '目标运行时未就绪，请稍后重试' };
   }
   try {
-    // info 解析可选 token 预算（/goal start <描述> #预算 形态；IDE tokenBudget 参数等价）
+    // info 解析可选 token 预算（/goal <描述> #预算 形态；IDE tokenBudget 参数等价）
     const { objective, tokenBudget } = parseStartArg(arg);
+    const current = runtime.peekState();
+    const hasUnsettledGoal =
+      !!current?.goal &&
+      current.goal.status !== 'dropped' &&
+      current.goal.status !== 'complete';
+    // info set 语义：替换现有目标；start 语义：已有目标时给冲突提示
+    if (hasUnsettledGoal && !replace) {
+      return {
+        ok: false,
+        text: `当前会话已有目标：${current?.goal.id ?? ''}（可 /goal set 替换、/goal pause 暂停或 /goal drop 删除）`,
+      };
+    }
+    if (hasUnsettledGoal && replace) {
+      await runtime.dropGoal();
+    }
     const state = await runtime.createGoal(
       tokenBudget !== undefined ? { objective, tokenBudget } : { objective },
     );
     commandDeps?.onGoalStarted?.(threadId);
     return {
       ok: true,
-      text: `目标模式已开启：${state.goal.id}\n目标：${state.goal.objective}${
+      text: `${replace ? '目标已替换' : '目标模式已开启'}：${state.goal.id}\n目标：${state.goal.objective}${
         state.goal.tokenBudget !== undefined ? `\n预算：${state.goal.tokenBudget} tokens` : ''
       }`,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    // info 已有未收口 goal 的友好提示（IDE create 冲突语义）
-    if (message.includes('already has a goal')) {
-      const current = runtime.peekState();
-      return {
-        ok: false,
-        text: `当前会话已有目标${current ? `：${current.goal.id}` : ''}（可 /goal stop 暂停后再开）`,
-      };
-    }
     return { ok: false, text: `目标创建失败：${message}` };
   }
 }
@@ -206,16 +247,18 @@ async function listCommand(workspaceId: string): Promise<GoalCommandResult> {
 }
 
 /**
- * show：单 goal 详情
- * @param id goal id
+ * show：单 goal 详情（省略 id 时查看线程当前目标）
+ * @param threadId 发布线程
+ * @param id goal id（可空=线程当前目标）
  */
-async function showCommand(id: string): Promise<GoalCommandResult> {
-  if (!id) {
-    return { ok: false, text: '请提供 goal id：/goal show <goalId>' };
+async function showCommand(threadId: string, id: string): Promise<GoalCommandResult> {
+  const resolvedId = id || commandDeps?.runtimeFor(threadId)?.peekState()?.goal.id;
+  if (!resolvedId) {
+    return { ok: false, text: '当前会话没有目标（/goal <目标描述> 开启）' };
   }
-  const goal = await commandDeps!.getStateById(id);
+  const goal = await commandDeps!.getStateById(resolvedId);
   if (!goal) {
-    return { ok: false, text: `目标不存在：${id}` };
+    return { ok: false, text: `目标不存在：${resolvedId}` };
   }
   return {
     ok: true,
@@ -228,6 +271,26 @@ async function showCommand(id: string): Promise<GoalCommandResult> {
         : []),
     ].join('\n'),
   };
+}
+
+/**
+ * drop：删除线程当前目标档案（与 pause 区分：清除目标本身）
+ * @param threadId 发布线程
+ */
+async function dropCommand(threadId: string): Promise<GoalCommandResult> {
+  const runtime = commandDeps?.runtimeFor(threadId);
+  if (!runtime) {
+    return { ok: false, text: '目标运行时未就绪' };
+  }
+  try {
+    const dropped = await runtime.dropGoal();
+    if (!dropped) {
+      return { ok: true, text: '当前会话无目标可删除' };
+    }
+    return { ok: true, text: `目标已删除：${dropped.id}\n目标：${dropped.objective}` };
+  } catch (err) {
+    return { ok: false, text: `目标删除失败：${err instanceof Error ? err.message : String(err)}` };
+  }
 }
 
 /**

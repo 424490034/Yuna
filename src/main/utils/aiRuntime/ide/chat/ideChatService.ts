@@ -964,6 +964,7 @@ import {
   readGoalThreadUsageSnapshot,
 } from '../goals/goalModeHost';
 import { createGoalToolEntry } from '../goals/goalTool';
+import { isGuidedGoalInterviewActive } from '../goals/guidedGoalInterviewState';
 import { buildGoalInjectionSection } from '../goals/goalInjection';
 import {
   abortInteractionWaitersForThread,
@@ -9313,8 +9314,14 @@ export async function buildIdeToolSet(
   });
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
-    // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态
+    // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态；
+    // info /guided-goal 访谈期同样暴露（访谈需以 goal create 收口），设置 goalEnabled=false 时统一不注册
     const goalRuntimeEntry = threadId ? getGoalModeRuntimeForThread(threadId) : null;
+    const goalToolExposed =
+      readAgentSettingsSnapshot().goalEnabled !== false &&
+      goalRuntimeEntry !== null &&
+      (goalRuntimeEntry.peekState()?.enabled === true ||
+        (threadId ? isGuidedGoalInterviewActive(threadId) : false));
     // info 定义层缓存（线程×指纹，每线程只构建一次）：
     // info description/inputSchema 按指纹缓存跨轮复用（护 provider 前缀缓存字节稳定）；
     // info 执行器仍每轮重建（承载 interaction/中止信号/回调等轮次态闭包）
@@ -9332,7 +9339,7 @@ export async function buildIdeToolSet(
       threadId,
       hasInteraction: interaction !== undefined,
       mode,
-      goalEnabled: goalRuntimeEntry?.peekState()?.enabled === true,
+      goalEnabled: goalToolExposed,
       referenceRoots,
       writableExtraRoots,
       extraReadableRoots,
@@ -9377,9 +9384,8 @@ export async function buildIdeToolSet(
         return truncateMemoryBody(content);
       },
     }), { loadMode: 'discoverable' });
-    // info goal 工具条件注册（IDE #enterGoalMode 动态并集等价，PAR-56）：
-    // info 线程挂 enabled goal 时注册单 goal 工具（五 op 模型通道；未挂载不注册即模型不可见）
-    if (goalRuntimeEntry?.peekState()?.enabled) {
+    // info goal 工具条件注册（goalToolExposed 在指纹前已判定：启用态或访谈态，且设置未关闭）
+    if (goalToolExposed && goalRuntimeEntry) {
       const goalEntry = createGoalToolEntry(goalRuntimeEntry);
       set[goalEntry.name] = aiTool({
         ...toolDefs.get(goalEntry.name, () => ({
