@@ -77,6 +77,32 @@
   gap: 8px;
 }
 
+.relay-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.relay-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 180px;
+}
+
+.relay-more-menu .relay-menu-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+}
+
+.relay-more-menu .relay-menu-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .relay-chips {
   display: flex;
   flex-wrap: wrap;
@@ -972,4 +998,85 @@
   text-align: center;
   font-size: var(--void-font-size-xs);
   color: var(--void-fg-3);
+}
+
+/* info 聊天外壳布局：让共享聊天 UI 占满侧栏高度并按消息区滚动 */
+html,
+body,
+#root {
+  height: 100%;
+}
+
+.relay-panel.relay-chat-root {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  background: var(--void-bg-1);
+}
+
+.relay-chat-root > .relay-chat-header,
+.relay-chat-root > .relay-chat-toolbar,
+.relay-chat-root > .relay-chat-suggestions,
+.relay-chat-root > .relay-chat-chips,
+.relay-chat-root > .relay-chat-teach,
+.relay-chat-root > .relay-chat-error,
+.relay-chat-root > .relay-card,
+.relay-chat-root > .yuna-chat-composer {
+  flex-shrink: 0;
+}
+
+.relay-chat-root > .yuna-chat-messages {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.relay-chat-header .relay-title {
+  font-size: var(--void-font-size-lg);
+  font-weight: var(--void-font-weight-semibold);
+  color: var(--void-fg-0);
+}
+
+.relay-chat-header .relay-subtitle {
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.relay-chat-error {
+  margin: 0;
+  padding: 6px 12px;
+}
+
+.relay-chat-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+.relay-chat-suggestions {
+  margin: 0;
+  padding: 8px 12px 0;
+}
+
+.relay-chat-chips {
+  margin: 0;
+  padding: 8px 12px 0;
+}
+
+.relay-chat-teach {
+  margin: 8px 12px 0;
+}
+
+.relay-chat-teach .relay-card-title {
+  margin: 0;
+  font-size: var(--void-font-size-lg);
+  font-weight: var(--void-font-weight-semibold);
+  color: var(--void-fg-0);
 }

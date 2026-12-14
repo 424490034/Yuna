@@ -175,6 +175,40 @@ describe('mapChatEventToOutbound', () => {
     expect(mapChatEventToOutbound({ type: 'unknown', threadId: 't1' }, owned)).toBeNull();
     expect(mapChatEventToOutbound(null, owned)).toBeNull();
   });
+
+  it('tool_result 携带 result/success', () => {
+    expect(
+      mapChatEventToOutbound(
+        {
+          type: 'tool_result',
+          threadId: 't1',
+          toolCallId: 'tc1',
+          name: 'edit_file',
+          result: '已修改',
+          success: true,
+        },
+        owned,
+      ),
+    ).toEqual({
+      op: 'tool',
+      sessionKey: 't1',
+      status: 'result',
+      id: 'tc1',
+      name: 'edit_file',
+      result: '已修改',
+      success: true,
+    });
+  });
+
+  it('tool_render_details 映射为 toolDetail', () => {
+    const details = { changes: [{ path: 'a.ts', additions: 1, deletions: 1, diff: '@@ -1 +1 @@' }] };
+    expect(
+      mapChatEventToOutbound(
+        { type: 'tool_render_details', threadId: 't1', toolCallId: 'tc1', name: 'edit_file', details },
+        owned,
+      ),
+    ).toEqual({ op: 'toolDetail', sessionKey: 't1', id: 'tc1', name: 'edit_file', details });
+  });
 });
 
 describe('createPanelChatBridgeCore', () => {

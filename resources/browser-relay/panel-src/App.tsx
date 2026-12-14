@@ -1,7 +1,23 @@
-// info 侧栏 React 版根组件：连接 worker 端口、维护时间线与会话、渲染头部/转录/输入
-import { CalendarClock, History, Plus, Settings, SquarePen, Zap } from 'lucide-react';
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+// info 侧栏 React 版根组件：连接 worker 端口、维护时间线与会话，使用共享聊天 UI 渲染消息与输入
+import {
+  Camera,
+  Crop,
+  Film,
+  Focus,
+  GraduationCap,
+  History,
+  Link,
+  ListPlus,
+  MoreHorizontal,
+  Plus,
+  Settings,
+  Square,
+  Zap,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ChatTurnAction, ChatTurnActionId, ChatUiAttachment, ChatUiMessage, ChatUiMessageRef, ChatUiModel, ChatUiSlashCommand, ChatUiT } from '../../../src/shared/chat-ui/types';
+import { MessageList } from '../../../src/shared/chat-ui/MessageList';
+import { Composer } from '../../../src/shared/chat-ui/Composer';
 import type {
   ActiveTabInfo,
   CaptureResult,
@@ -13,25 +29,18 @@ import type {
   Shortcut,
 } from './types';
 import { WorkerPort, loadPanelStore, savePanelStore } from './port';
-import { composePrompt, filterModels, groupModels, tabContextTag, type TabChip } from './composer';
+import { composePrompt, tabContextTag, type TabChip } from './composer';
 import { describeStep as describeTeachStep, generateTutorial, type TeachStep } from './tutorial';
 import { encodeGif, encodeGifOffscreen } from './gifExport';
-import { Editor, type EditorHandle } from './editor';
-import {
-  Menu,
-  type MenuEntry,
-  type MenuHandle,
-  useEscapeListener,
-} from './ui';
+import { IconButton, useEscape, useEscapeListener, useOutsidePress } from './ui';
 import { ShortcutSheet, type ShortcutDraft } from './shortcut';
 import { SettingsSheet } from './settings';
 import { SessionList } from './sessions';
-import { Transcript } from './transcript';
-import { Lightbox, Thumb, type LightboxImage } from './media';
-import { buildTimeline, type TimelineEvent } from './timeline';
+import { Lightbox, type LightboxImage } from './media';
+import type { TimelineEvent } from './timeline';
+import { buildChatMessages, messageText } from './chatMessages';
 import type { Point } from './describe';
 import {
-  applyTheme,
   createId,
   DEFAULT_SUGGESTIONS,
   setWorkerWriter,
@@ -45,6 +54,9 @@ import { scheduleCaption } from './schedule';
 /** 建立会话等待超时（毫秒） */
 const SESSION_TIMEOUT_MS = 15000;
 
+/** 共享聊天 UI 的文案注入：直接使用缺省中文文案 */
+const t: ChatUiT = (_key, fallback) => fallback;
+
 /** 待发送回合快照（生成中排队，收尾后自动发送） */
 interface QueuedSend {
   /** 气泡展示文本 */
@@ -57,6 +69,29 @@ interface QueuedSend {
   images: CapturedImage[];
   /** 上传图片附件 */
   uploads: CapturedImage[];
+}
+
+/** 从消息列表向前查找最近一条用户消息文本 */
+function findPrecedingUserText(messages: readonly ChatUiMessage[], from: number): string | null {
+  for (let index = from; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message !== undefined && message.kind === 'user') {
+      return message.content;
+    }
+  }
+  return null;
+}
+
+/** 把文本写入系统剪贴板（不可用时静默忽略） */
+async function copyToClipboard(text: string): Promise<void> {
+  if (text === '') {
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // info 剪贴板不可用时静默忽略
+  }
 }
 
 /** 侧栏对话根组件 */
@@ -75,8 +110,6 @@ export function App() {
   const [models, setModels] = useState<PanelModel[]>([]);
   /** 选中的模型键 */
   const [modelKey, setModelKey] = useState('');
-  /** 模型搜索词 */
-  const [modelQuery, setModelQuery] = useState('');
   /** 标签上下文 chips */
   const [chips, setChips] = useState<TabChip[]>([]);
   /** 暂存截图（随下条消息发送） */
@@ -109,22 +142,22 @@ export function App() {
   const [showHistory, setShowHistory] = useState(false);
   /** 是否展开设置 */
   const [showSettings, setShowSettings] = useState(false);
+  /** 是否展开「更多」菜单（页面操作收口） */
+  const [moreOpen, setMoreOpen] = useState(false);
   /** 快捷指令编辑草稿（null 表示关闭） */
   const [shortcutDraft, setShortcutDraft] = useState<ShortcutDraft | null>(null);
   /** 错误提示 */
   const [error, setError] = useState('');
-  /** 输入框是否为空 */
-  const [composerEmpty, setComposerEmpty] = useState(true);
-  /** 光标处斜杠查询 */
-  const [slashQuery, setSlashQuery] = useState<string | null>(null);
-  /** 斜杠菜单是否被手动关闭 */
-  const [slashDismissed, setSlashDismissed] = useState(false);
+  /** 输入框受控文本 */
+  const [inputValue, setInputValue] = useState('');
   /** 当前活动站点主机名 */
   const [activeHost, setActiveHost] = useState('');
   /** 是否正在录制 GIF */
   const [gifRecording, setGifRecording] = useState(false);
   /** 已录制 GIF 帧数 */
   const [gifFrameCount, setGifFrameCount] = useState(0);
+  /** 最近一次 IDE 帧主题（用于明暗与强调色注入） */
+  const [frameTheme, setFrameTheme] = useState<PanelTheme | null>(null);
 
   /** 设置存储 */
   const settings = useSettings();
@@ -151,14 +184,6 @@ export function App() {
   const queueRef = useRef<QueuedSend[]>([]);
   /** 最近应用的主题（用于持久化与首帧） */
   const lastThemeRef = useRef<PanelTheme | null>(null);
-  /** 输入编辑器句柄 */
-  const editorRef = useRef<EditorHandle | null>(null);
-  /** 斜杠菜单句柄 */
-  const slashMenuRef = useRef<MenuHandle | null>(null);
-  /** 已应用过的设置主题 */
-  const appliedThemeRef = useRef('');
-  /** 用户显式选择的主题（非 system 时优先于 IDE 帧主题） */
-  const userThemeRef = useRef<'system' | 'light' | 'dark'>('system');
   /** 浮层设置是否已初始化 */
   const overlayInitRef = useRef(false);
   /** 是否已探测活动站点 */
@@ -169,9 +194,18 @@ export function App() {
   const gifTimerRef = useRef<number | null>(null);
   /** GIF 录制中标志 */
   const gifRecordingRef = useRef(false);
+  /** 聊天根节点（用于注入 IDE 主题覆盖变量） */
+  const rootRef = useRef<HTMLElement | null>(null);
+  /** 「更多」菜单外层（用于点击外部关闭） */
+  const moreWrapRef = useRef<HTMLDivElement | null>(null);
+  /** 工具渲染细节缓存（toolCallId → details，供卡片补挂） */
+  const toolDetailRef = useRef<Map<string, unknown>>(new Map());
 
   /** 全局 Esc 监听 */
   useEscapeListener();
+  /** Esc / 点击外部关闭「更多」菜单 */
+  useEscape(moreOpen, () => setMoreOpen(false));
+  useOutsidePress(moreWrapRef, moreOpen, () => setMoreOpen(false));
 
   /** 生成下一条 id */
   const nextId = useCallback((prefix: string): string => {
@@ -214,6 +248,7 @@ export function App() {
       const stepId = frame.id ?? nextId('t');
       setEvents((prev) => {
         if (frame.status === 'call') {
+          const detail = toolDetailRef.current.get(stepId);
           return [
             ...prev,
             {
@@ -223,17 +258,27 @@ export function App() {
               args: frame.args,
               intent: frame.intent,
               status: 'running',
+              ...(detail !== undefined ? { detail } : {}),
             },
           ];
         }
+        const detail = frame.id ? toolDetailRef.current.get(frame.id) : undefined;
         const list = prev.slice();
         for (let index = list.length - 1; index >= 0; index -= 1) {
           const item = list[index];
           if (item.kind === 'step' && item.status === 'running' && (frame.id === undefined || item.id === frame.id)) {
             list[index] = {
               ...item,
-              status: frame.status === 'result' ? (frame.error ? 'error' : 'done') : 'running',
+              status:
+                frame.status === 'result'
+                  ? frame.success === false || frame.error
+                    ? 'error'
+                    : 'done'
+                  : 'running',
               ...(frame.error ? { error: frame.error } : {}),
+              ...(frame.result !== undefined ? { result: frame.result } : {}),
+              ...(frame.success !== undefined ? { success: frame.success } : {}),
+              ...(detail !== undefined ? { detail } : {}),
             };
             break;
           }
@@ -243,6 +288,22 @@ export function App() {
     },
     [nextId],
   );
+
+  /** 挂接工具渲染细节（tool_render_details）到对应步骤 */
+  const applyToolDetail = useCallback((frame: Extract<PanelFrame, { op: 'toolDetail' }>) => {
+    toolDetailRef.current.set(frame.id, frame.details);
+    setEvents((prev) => {
+      let changed = false;
+      const list = prev.map((item) => {
+        if (item.kind === 'step' && item.id === frame.id) {
+          changed = true;
+          return { ...item, detail: frame.details };
+        }
+        return item;
+      });
+      return changed ? list : prev;
+    });
+  }, []);
 
   /** 收尾当前回合 */
   const finishTurn = useCallback(
@@ -275,33 +336,13 @@ export function App() {
     [nextId],
   );
 
-  /** 应用帧主题到文档 */
+  /** 记录 IDE 帧主题（明暗与强调色由派生状态注入） */
   const applyFrameTheme = useCallback((theme: PanelTheme | undefined) => {
     if (!theme) {
       return;
     }
     lastThemeRef.current = theme;
-    // info 用户显式选择主题时，IDE 帧主题只记录不覆盖
-    if (userThemeRef.current !== 'system') {
-      return;
-    }
-    const root = document.documentElement;
-    root.setAttribute('data-theme', theme.mode);
-    if (theme.accent) {
-      root.style.setProperty('--void-accent', theme.accent);
-    } else {
-      root.style.removeProperty('--void-accent');
-    }
-    if (theme.background) {
-      root.style.setProperty('--void-bg-0', theme.background);
-    } else {
-      root.style.removeProperty('--void-bg-0');
-    }
-    if (theme.foreground) {
-      root.style.setProperty('--void-fg-0', theme.foreground);
-    } else {
-      root.style.removeProperty('--void-fg-0');
-    }
+    setFrameTheme(theme);
   }, []);
 
   /** 处理一条主进程回推帧 */
@@ -335,6 +376,9 @@ export function App() {
         case 'tool':
           appendTool(frame);
           return;
+        case 'toolDetail':
+          applyToolDetail(frame);
+          return;
         case 'done': {
           const aborted = frame.status === 'aborted';
           finishTurn(aborted ? 'aborted' : 'completed');
@@ -342,7 +386,8 @@ export function App() {
           if (aborted && queueRef.current.length > 0) {
             const pending = queueRef.current;
             setQueue([]);
-            editorRef.current?.prepend(pending.map((item) => item.displayText).join('\n'));
+            const recalled = pending.map((item) => item.displayText).join('\n');
+            setInputValue((prev) => (prev.trim() === '' ? recalled : `${recalled}\n${prev}`));
           }
           return;
         }
@@ -353,7 +398,7 @@ export function App() {
           return;
       }
     },
-    [appendDelta, appendTool, finishTurn, failTurn, applyFrameTheme],
+    [appendDelta, appendTool, applyToolDetail, finishTurn, failTurn, applyFrameTheme],
   );
 
   /** 建立连接并拉取模型目录 */
@@ -426,29 +471,6 @@ export function App() {
     return () => clearTimeout(timer);
   }, [events, modelKey, hydrated]);
 
-  /** 应用用户设置的主题 */
-  useEffect(() => {
-    if (!settings.ready) {
-      return;
-    }
-    const theme = settings.value.theme;
-    userThemeRef.current = theme;
-    if (appliedThemeRef.current === theme) {
-      return;
-    }
-    appliedThemeRef.current = theme;
-    if (theme === 'system') {
-      // info 跟随系统时回落到当前 IDE 帧主题，无帧主题才移除属性
-      if (lastThemeRef.current) {
-        applyFrameTheme(lastThemeRef.current);
-      } else {
-        applyTheme('system');
-      }
-    } else {
-      applyTheme(theme);
-    }
-  }, [settings.ready, settings.value.theme, applyFrameTheme]);
-
   /** 设置里的浮层开关实际生效（跳过首次加载） */
   useEffect(() => {
     if (!settings.ready) {
@@ -505,6 +527,39 @@ export function App() {
     queueRef.current = queue;
   }, [queue]);
 
+  /** 派生明暗方案：用户显式选择优先，否则跟随 IDE 帧主题，最终回落到暗色 */
+  const scheme: 'light' | 'dark' = useMemo(() => {
+    const preferred = settings.value.theme;
+    if (preferred === 'light' || preferred === 'dark') {
+      return preferred;
+    }
+    return frameTheme?.mode === 'light' ? 'light' : 'dark';
+  }, [settings.value.theme, frameTheme]);
+
+  /** 把明暗方案同步到文档根节点，供面板外层样式与浮层使用 */
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', scheme);
+  }, [scheme]);
+
+  /** 把 IDE 帧主题的强调色/背景/前景注入聊天根节点，覆盖共享令牌 */
+  useEffect(() => {
+    const element = rootRef.current;
+    if (element === null) {
+      return;
+    }
+    const apply = (name: string, value: string | undefined): void => {
+      if (typeof value === 'string' && value !== '') {
+        element.style.setProperty(name, value);
+      } else {
+        element.style.removeProperty(name);
+      }
+    };
+    apply('--void-accent', frameTheme?.accent);
+    apply('--void-ring', frameTheme?.accent);
+    apply('--void-bg-0', frameTheme?.background);
+    apply('--void-fg-0', frameTheme?.foreground);
+  }, [frameTheme]);
+
   /** 确保会话已建立，返回会话键 */
   const ensureSession = useCallback((): Promise<string> => {
     if (sessionKeyRef.current) {
@@ -533,22 +588,37 @@ export function App() {
     });
   }, [settings.value.defaultCwd]);
 
-  /** 由当前输入构建待发送回合快照 */
-  const buildPayload = useCallback((): QueuedSend | null => {
-    const content = editorRef.current?.read((id) => shortcuts.value.find((item) => item.id === id)?.prompt);
-    const text = content?.expanded.trim() ?? '';
-    if (!text) {
-      return null;
-    }
-    const tags = chips.map((chip) => tabContextTag(chip)).filter((tag) => tag.length > 0);
-    return {
-      displayText: content?.display ?? text,
-      sendText: composePrompt(tags, text),
-      model: modelKey,
-      images: pendingImage ? [pendingImage] : [],
-      uploads: pendingUploads,
-    };
-  }, [chips, modelKey, pendingImage, pendingUploads, shortcuts.value]);
+  /** 把输入中的 /快捷指令 展开为完整提示词 */
+  const expandShortcuts = useCallback(
+    (raw: string): string => {
+      let output = raw;
+      for (const item of shortcuts.value) {
+        const pattern = new RegExp(`(^|\\s)/${item.name}(?=\\s|$)`, 'g');
+        output = output.replace(pattern, (_match, lead: string) => `${lead}${item.prompt}`);
+      }
+      return output;
+    },
+    [shortcuts.value],
+  );
+
+  /** 由给定文本构建待发送回合快照 */
+  const buildPayloadFrom = useCallback(
+    (raw: string): QueuedSend | null => {
+      const expanded = expandShortcuts(raw).trim();
+      if (expanded === '') {
+        return null;
+      }
+      const tags = chips.map((chip) => tabContextTag(chip)).filter((tag) => tag.length > 0);
+      return {
+        displayText: raw.trim(),
+        sendText: composePrompt(tags, expanded),
+        model: modelKey,
+        images: pendingImage ? [pendingImage] : [],
+        uploads: pendingUploads,
+      };
+    },
+    [expandShortcuts, chips, modelKey, pendingImage, pendingUploads],
+  );
 
   /** 发送一个回合快照 */
   const dispatch = useCallback(
@@ -579,36 +649,17 @@ export function App() {
     [ensureSession, nextId],
   );
 
-  /** 清空输入附件并清空编辑器 */
-  const clearComposer = useCallback(() => {
-    editorRef.current?.clear();
+  /** 清空输入附件（文本由调用方清空） */
+  const clearAttachments = useCallback(() => {
     setPendingImage(null);
     setPendingPoint(null);
     setPendingUploads([]);
   }, []);
 
-  /** 提交输入（空闲时直接发送） */
-  const send = useCallback(async () => {
-    if (working) {
-      return;
-    }
-    const payload = buildPayload();
-    if (!payload) {
-      return;
-    }
-    clearComposer();
-    await dispatch(payload);
-  }, [working, buildPayload, dispatch, clearComposer]);
-
-  /** 生成中排队（收尾后自动发送） */
-  const enqueue = useCallback(() => {
-    const payload = buildPayload();
-    if (!payload) {
-      return;
-    }
+  /** 把一个快照放入排队（生成中） */
+  const enqueuePayload = useCallback((payload: QueuedSend) => {
     setQueue((prev) => [...prev, payload]);
-    clearComposer();
-  }, [buildPayload, clearComposer]);
+  }, []);
 
   /** 队列排空：空闲且有排队回合时自动发送队首 */
   useEffect(() => {
@@ -972,17 +1023,14 @@ export function App() {
     [shortcuts],
   );
 
-  /** 立即运行一个快捷指令：填入编辑框并发送 */
+  /** 立即运行一个快捷指令：填入编辑框并关闭设置 */
   const runShortcut = useCallback(
     (shortcut: Shortcut) => {
-      editorRef.current?.setText(shortcut.prompt);
+      setInputValue(shortcut.prompt);
       shortcuts.set((prev) => prev.map((item) => (item.id === shortcut.id ? { ...item, uses: item.uses + 1 } : item)));
       setShowSettings(false);
-      window.setTimeout(() => {
-        void send();
-      }, 0);
     },
-    [shortcuts, send],
+    [shortcuts],
   );
 
   /** 开始教学录制 */
@@ -1089,102 +1137,182 @@ export function App() {
     [newConversation, capture, addTab, models, startTeach],
   );
 
-  /** 提交输入（客户端命令优先） */
-  const submitComposer = useCallback(() => {
-    const content = editorRef.current?.read((id) => shortcuts.value.find((item) => item.id === id)?.prompt);
-    const display = content?.display ?? '';
-    if (!display.trim()) {
+  /** 提交一段文本：客户端命令优先，其次按空闲/生成中发送或排队 */
+  const submitText = useCallback(
+    async (raw: string) => {
+      const trimmed = raw.trim();
+      if (trimmed === '') {
+        return;
+      }
+      if (trimmed.startsWith('/') && runCommand(trimmed)) {
+        setInputValue('');
+        return;
+      }
+      const payload = buildPayloadFrom(raw);
+      if (!payload) {
+        return;
+      }
+      setInputValue('');
+      clearAttachments();
+      if (working) {
+        enqueuePayload(payload);
+      } else {
+        await dispatch(payload);
+      }
+    },
+    [runCommand, buildPayloadFrom, working, enqueuePayload, dispatch, clearAttachments],
+  );
+
+  /** 输入区发送回调（供共享 Composer 保持 loading） */
+  const handleComposerSend = useCallback(
+    async (value: string) => {
+      await submitText(value);
+    },
+    [submitText],
+  );
+
+  /** 生成中把当前输入放入队列 */
+  const queueFromInput = useCallback(() => {
+    const payload = buildPayloadFrom(inputValue);
+    if (!payload) {
       return;
     }
-    if (display.trim().startsWith('/') && runCommand(display)) {
-      editorRef.current?.clear();
-      return;
-    }
-    if (working) {
-      enqueue();
-    } else {
-      void send();
-    }
-  }, [runCommand, working, enqueue, send, shortcuts.value]);
+    enqueuePayload(payload);
+    setInputValue('');
+    clearAttachments();
+  }, [buildPayloadFrom, inputValue, enqueuePayload, clearAttachments]);
 
   /** 停止当前回合 */
-  const cancel = useCallback(() => {
+  const handleStop = useCallback(async () => {
     const port = portRef.current;
     const sessionKey = sessionKeyRef.current;
     if (port && sessionKey) {
-      port.request({ op: 'cancel', sessionKey }).catch(() => undefined);
+      await port.request({ op: 'cancel', sessionKey }).catch(() => undefined);
     }
   }, []);
 
-  /** 转录项 */
-  const timeline = useMemo(() => buildTimeline(events), [events]);
+  /** 共享消息列表 */
+  const chatMessages = useMemo<ChatUiMessage[]>(() => buildChatMessages(events), [events]);
+  /** 当前是否已有流式正文（决定是否展示等待点） */
+  const replyActive = useMemo(() => events.some((event) => event.kind === 'reply' && event.streaming), [events]);
+  /** 等待点显隐 */
+  const pendingStreaming = working && !replyActive;
 
-  /** 斜杠菜单候选 */
-  const slashEntries = useMemo<MenuEntry[]>(() => {
-    if (slashQuery === null) {
-      return [];
-    }
-    const query = slashQuery.toLowerCase();
-    const matches = (...words: string[]): boolean => query === '' || words.some((word) => word.toLowerCase().includes(query));
-    const entries: MenuEntry[] = [];
-    const run = (action: () => void) => () => {
-      editorRef.current?.resolveSlash(null);
-      action();
-    };
-    if (matches('new', 'chat')) {
-      entries.push({ kind: 'item', id: 'cmd-new', label: '新对话', meta: '/new', icon: <SquarePen size={16} />, onSelect: run(newConversation) });
-    }
-    if (matches('clear')) {
-      entries.push({ kind: 'item', id: 'cmd-clear', label: '清空转录', meta: '/clear', icon: <Zap size={16} />, onSelect: run(() => setEvents([])) });
-    }
-    if (matches('schedule')) {
-      entries.push({
-        kind: 'item',
-        id: 'cmd-schedule',
-        label: '定时…',
-        meta: '/schedule',
-        icon: <CalendarClock size={16} />,
-        onSelect: run(() => setShortcutDraft({ existing: null, name: '', prompt: '', startUrl: '', scheduled: true })),
-      });
-    }
-    if (entries.length > 0 && sortShortcuts(shortcuts.value).length > 0) {
-      entries.push({ kind: 'separator', id: 'sep-shortcuts' });
-    }
-    for (const shortcut of sortShortcuts(shortcuts.value).filter((item) => matches(item.name))) {
-      entries.push({
-        kind: 'item',
-        id: `shortcut-${shortcut.id}`,
-        label: `/${shortcut.name}`,
-        description: shortcut.prompt.replace(/\s+/g, ' ').slice(0, 80),
-        meta: shortcut.schedule === undefined ? undefined : scheduleCaption(shortcut.schedule),
-        icon: <Zap size={16} />,
-        trailing: {
-          label: `编辑 /${shortcut.name}`,
-          icon: <SquarePen size={13} />,
-          onClick: () => {
-            editorRef.current?.resolveSlash(null);
-            setShortcutDraft({ existing: shortcut, name: shortcut.name, prompt: shortcut.prompt, startUrl: shortcut.startUrl ?? '', scheduled: shortcut.schedule !== undefined });
-          },
-        },
-        onSelect: () => editorRef.current?.resolveSlash({ id: shortcut.id, name: shortcut.name }),
-      });
-    }
-    return entries;
-  }, [slashQuery, shortcuts.value, newConversation]);
-
-  /** 斜杠菜单是否展开 */
-  const slashOpen = slashQuery !== null && !slashDismissed && slashEntries.length > 0;
-
-  /** 编辑器按键先行处理斜杠菜单 */
-  const onEditorKey = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>): boolean => {
-      if (!slashOpen) {
-        return false;
+  /** 按消息计算可用轮次动作 */
+  const actionsFor = useCallback(
+    (message: ChatUiMessage): ChatTurnAction[] => {
+      if (message.kind === 'divider') {
+        return [];
       }
-      return slashMenuRef.current?.handleKey(event) ?? false;
+      const actions: ChatTurnAction[] = [];
+      if (messageText(message) !== '') {
+        actions.push({ id: 'copy', label: '复制' });
+      }
+      if (message.kind === 'user') {
+        actions.push({ id: 'edit', label: '编辑重发', enabled: !working });
+      } else {
+        actions.push({ id: 'retry', label: '重试', enabled: !working });
+      }
+      return actions;
     },
-    [slashOpen],
+    [working],
   );
+
+  /** 执行轮次动作：复制 / 重试 / 编辑重发 */
+  const onTurnAction = useCallback(
+    (action: ChatTurnActionId, ref: ChatUiMessageRef) => {
+      const message = chatMessages[ref.index];
+      if (message === undefined) {
+        return;
+      }
+      if (action === 'copy') {
+        void copyToClipboard(messageText(message));
+        return;
+      }
+      if (action === 'edit' && message.kind === 'user') {
+        setInputValue(message.content);
+        return;
+      }
+      if (action === 'retry') {
+        const userText = findPrecedingUserText(chatMessages, ref.index);
+        if (userText !== null) {
+          void submitText(userText);
+        }
+      }
+    },
+    [chatMessages, submitText],
+  );
+
+  /** 输入区附件映射为共享附件模型 */
+  const composerAttachments = useMemo<ChatUiAttachment[]>(() => {
+    const list: ChatUiAttachment[] = [];
+    if (pendingImage !== null) {
+      const url = `data:${pendingImage.mimeType};base64,${pendingImage.data}`;
+      list.push({ id: 'shot', name: '待发送截图', kind: 'image', thumbnailUrl: url, url });
+    }
+    pendingUploads.forEach((upload, index) => {
+      const url = `data:${upload.mimeType};base64,${upload.data}`;
+      list.push({ id: `upload-${index}`, name: `待发送图片 ${index + 1}`, kind: 'image', thumbnailUrl: url, url });
+    });
+    return list;
+  }, [pendingImage, pendingUploads]);
+
+  /** 点击附件打开大图预览 */
+  const openAttachment = useCallback(
+    (attachment: ChatUiAttachment) => {
+      const src = attachment.url ?? attachment.thumbnailUrl ?? '';
+      if (attachment.id === 'shot' && pendingPoint !== null) {
+        setPreview({ src, alt: '图片预览', point: pendingPoint });
+        return;
+      }
+      setPreview({ src, alt: '图片预览' });
+    },
+    [pendingPoint],
+  );
+
+  /** 移除附件（截图或上传图片） */
+  const onRemoveAttachment = useCallback(
+    (id: string) => {
+      if (id === 'shot') {
+        setPendingImage(null);
+        setPendingPoint(null);
+        return;
+      }
+      const index = Number(id.replace('upload-', ''));
+      if (!Number.isNaN(index)) {
+        removeUpload(index);
+      }
+    },
+    [removeUpload],
+  );
+
+  /** 模型浮层候选（含默认模型） */
+  const chatModels = useMemo<ChatUiModel[]>(() => {
+    const list: ChatUiModel[] = [{ id: '', label: '默认模型', description: '会话默认' }];
+    for (const model of models) {
+      list.push({ id: model.key, label: model.name, description: model.provider });
+    }
+    return list;
+  }, [models]);
+
+  /** 斜杠命令提示（内置命令 + 快捷指令） */
+  const slashCommands = useMemo<ChatUiSlashCommand[]>(() => {
+    const base: ChatUiSlashCommand[] = [
+      { name: '/new', description: '新对话' },
+      { name: '/clear', description: '清空转录' },
+      { name: '/capture', description: '截取当前页面' },
+      { name: '/teach', description: '教学录制' },
+      { name: '/tabs', description: '添加当前标签' },
+      { name: '/schedule', description: '定时…' },
+      { name: '/model', description: '查看模型' },
+      { name: '/help', description: '帮助' },
+    ];
+    const extra = sortShortcuts(shortcuts.value).map((item) => ({
+      name: `/${item.name}`,
+      description: item.prompt.replace(/\s+/g, ' ').slice(0, 60),
+    }));
+    return [...base, ...extra];
+  }, [shortcuts.value]);
 
   /** 空态建议词 */
   const suggestionPrompts = useMemo(() => {
@@ -1199,30 +1327,172 @@ export function App() {
   );
 
   return (
-    <main className="relay-panel">
-      <header className="relay-header">
-        <div className="relay-header-main">
+    <main className="relay-panel relay-chat-root yuna-chat-root" data-color-scheme={scheme} ref={rootRef}>
+      <header className="ref-side-conversation-panel-header relay-chat-header">
+        <div className="ref-side-conversation-panel-titles">
           <h1 className="relay-title">Yuna 侧栏</h1>
           <p className="relay-subtitle">{workspace ? `工作区：${workspace}` : '浏览器当前页面随手记'}</p>
         </div>
         <div className="relay-header-right">
-          <button type="button" className="relay-button" onClick={toggleHistory}>
-            <History size={13} /> 历史会话
-          </button>
-          <button type="button" className="relay-button" onClick={newConversation}>
-            <Plus size={13} /> 新对话
-          </button>
-          <button type="button" className="relay-button" onClick={() => setShortcutDraft({ existing: null, name: '', prompt: '', startUrl: '', scheduled: false })}>
-            <Zap size={13} /> 快捷指令
-          </button>
-          <button type="button" className="relay-button" onClick={toggleSettings}>
-            <Settings size={13} /> 设置
-          </button>
+          <IconButton label="历史会话" onClick={toggleHistory}>
+            <History size={14} />
+          </IconButton>
+          <IconButton label="新对话" onClick={newConversation}>
+            <Plus size={14} />
+          </IconButton>
+          <IconButton
+            label="快捷指令"
+            onClick={() => setShortcutDraft({ existing: null, name: '', prompt: '', startUrl: '', scheduled: false })}
+          >
+            <Zap size={14} />
+          </IconButton>
+          <IconButton label="设置" onClick={toggleSettings}>
+            <Settings size={14} />
+          </IconButton>
+          <div className="relay-more-wrap" ref={moreWrapRef}>
+            <IconButton label="更多" onClick={() => setMoreOpen((prev) => !prev)}>
+              <MoreHorizontal size={14} />
+            </IconButton>
+            {moreOpen ? (
+              <div className="relay-menu relay-more-menu" role="menu" aria-label="更多操作">
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  disabled={capturing || working}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void capture();
+                  }}
+                >
+                  <Camera size={14} />
+                  <span>截图</span>
+                </button>
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  disabled={capturing || working}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void regionCapture('region');
+                  }}
+                >
+                  <Crop size={14} />
+                  <span>框选截图</span>
+                </button>
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  disabled={capturing || working}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void regionCapture('element');
+                  }}
+                >
+                  <Focus size={14} />
+                  <span>元素截图</span>
+                </button>
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  disabled={working}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void addTab();
+                  }}
+                >
+                  <Link size={14} />
+                  <span>添加当前标签</span>
+                </button>
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>上传图片</span>
+                </button>
+                {gifRecording ? (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void stopGif();
+                    }}
+                  >
+                    <Square size={14} />
+                    <span>停止GIF（{gifFrameCount} 帧）</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    disabled={working || capturing}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void startGif();
+                    }}
+                  >
+                    <Film size={14} />
+                    <span>录制GIF</span>
+                  </button>
+                )}
+                {recording ? (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    disabled={teachBusy}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void stopTeach();
+                    }}
+                  >
+                    <Square size={14} />
+                    <span>停止并生成</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    disabled={recording || teachBusy}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void startTeach();
+                    }}
+                  >
+                    <GraduationCap size={14} />
+                    <span>开始录制</span>
+                  </button>
+                )}
+                {working ? (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    disabled={inputValue.trim() === '' && composerAttachments.length === 0}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      queueFromInput();
+                    }}
+                  >
+                    <ListPlus size={14} />
+                    <span>排队发送</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
           <span className={connected ? 'relay-dot is-on' : 'relay-dot'} aria-hidden="true" />
         </div>
       </header>
 
-      {error ? <p className="relay-status relay-status-error">{error}</p> : null}
+      {error ? (
+        <p className="relay-status relay-status-error relay-chat-error" role="alert">
+          {error}
+        </p>
+      ) : null}
 
       {showHistory ? (
         <SessionList
@@ -1236,226 +1506,104 @@ export function App() {
         />
       ) : null}
 
-      <section className="relay-card relay-transcript-card" aria-label="对话记录">
-        <Transcript items={timeline} />
-        {slashOpen ? (
-          <div className="relay-slash">
-            <Menu
-              entries={slashEntries}
-              handle={slashMenuRef}
-              className="relay-slash-menu"
-              empty="无匹配指令"
-              onClose={() => setSlashDismissed(true)}
-            />
-          </div>
-        ) : null}
-      </section>
+      <MessageList
+        t={t}
+        messages={chatMessages}
+        actionsFor={actionsFor}
+        onTurnAction={onTurnAction}
+        onOpenImage={openAttachment}
+        emptyTitle="开始新的对话"
+        emptyHint="在下方输入内容，随时开始提问"
+        streaming={pendingStreaming}
+      />
 
-      <section className="relay-card">
-        {events.length === 0 && suggestionPrompts.length > 0 ? (
-          <div className="relay-suggestions">
-            {suggestionPrompts.map((prompt) => (
-              <button key={prompt} type="button" className="relay-suggestion" onClick={() => editorRef.current?.setText(prompt)}>
-                {prompt}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {chips.length > 0 ? (
-          <div className="relay-chips">
-            {chips.map((chip) => (
-              <span key={chip.target} className="relay-chip">
-                {chip.title || chip.url || chip.target}
-                <button
-                  type="button"
-                  className="relay-chip-remove"
-                  aria-label={`移除标签 ${chip.target}`}
-                  onClick={() => removeChip(chip.target)}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {pendingImage ? (
-          <div className="relay-capture-chip">
-            <Thumb
-              imgAlt="待发送截图"
-              image={{
-                src: `data:${pendingImage.mimeType};base64,${pendingImage.data}`,
-                alt: '待发送截图',
-                ...(pendingPoint ? { point: pendingPoint } : {}),
-              }}
-              onOpen={() => {
-                if (pendingImage) {
-                  setPreview({
-                    src: `data:${pendingImage.mimeType};base64,${pendingImage.data}`,
-                    alt: '图片预览',
-                    ...(pendingPoint ? { point: pendingPoint } : {}),
-                  });
-                }
-              }}
-            />
-            <button type="button" className="relay-button" onClick={() => { setPendingImage(null); setPendingPoint(null); }}>
-              移除截图
+      {chatMessages.length === 0 && suggestionPrompts.length > 0 ? (
+        <div className="relay-suggestions relay-chat-suggestions">
+          {suggestionPrompts.map((prompt) => (
+            <button key={prompt} type="button" className="relay-suggestion" onClick={() => setInputValue(prompt)}>
+              {prompt}
             </button>
-          </div>
-        ) : null}
-        {pendingUploads.length > 0 ? (
-          <div className="relay-capture-chip">
-            {pendingUploads.map((upload, index) => (
-              <span key={`upload-${index}`} className="relay-upload-item">
-                <Thumb
-                  imgAlt={`待发送图片 ${index + 1}`}
-                  image={{
-                    src: `data:${upload.mimeType};base64,${upload.data}`,
-                    alt: `待发送图片 ${index + 1}`,
-                  }}
-                  onOpen={() => setPreview({ src: `data:${upload.mimeType};base64,${upload.data}`, alt: '图片预览' })}
-                />
-                <button
-                  type="button"
-                  className="relay-chip-remove"
-                  aria-label={`移除图片 ${index + 1}`}
-                  onClick={() => removeUpload(index)}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        <Editor
-          handle={editorRef}
-          disabled={false}
-          onEmptyChange={setComposerEmpty}
-          onSlash={(query) => {
-            setSlashQuery(query);
-            if (query === null) {
-              setSlashDismissed(false);
-            }
-          }}
-          onKey={onEditorKey}
-          onSubmit={() => submitComposer()}
-          onRecall={() => undefined}
-          onPasteFiles={uploadFiles}
-        />
-        <div className="relay-actions">
-          <input
-            className="relay-input"
-            type="search"
-            aria-label="搜索模型"
-            placeholder="搜索模型"
-            value={modelQuery}
-            onChange={(event) => setModelQuery(event.target.value)}
-            disabled={working}
-          />
-          <select
-            className="relay-select"
-            aria-label="选择模型"
-            value={modelKey}
-            onChange={(event) => setModelKey(event.target.value)}
-            disabled={working}
-          >
-            <option value="">默认模型</option>
-            {groupModels(filterModels(models, modelQuery)).map((group) => (
-              <optgroup key={group.provider} label={group.provider}>
-                {group.models.map((model) => (
-                  <option key={model.key} value={model.key}>
-                    {model.name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-          <input
-            ref={fileInputRef}
-            className="relay-file-input"
-            type="file"
-            accept="image/*"
-            multiple
-            aria-label="上传图片文件"
-            onChange={(event) => {
-              uploadFiles(event.target.files);
-              event.target.value = '';
-            }}
-          />
-          <button type="button" className="relay-button" onClick={() => fileInputRef.current?.click()} disabled={working}>
-            上传图片
-          </button>
-          <button type="button" className="relay-button" onClick={() => void addTab()} disabled={working}>
-            添加当前标签
-          </button>
-          <button type="button" className="relay-button" onClick={() => void capture()} disabled={capturing || working}>
-            {capturing ? '截图中…' : '截图'}
-          </button>
-          <button type="button" className="relay-button" onClick={() => void regionCapture('region')} disabled={capturing || working}>
-            框选截图
-          </button>
-          <button type="button" className="relay-button" onClick={() => void regionCapture('element')} disabled={capturing || working}>
-            元素截图
-          </button>
-          {gifRecording ? (
-            <button type="button" className="relay-button" onClick={() => void stopGif()}>
-              停止GIF({gifFrameCount})
-            </button>
-          ) : (
-            <button type="button" className="relay-button" onClick={() => void startGif()} disabled={working || capturing}>
-              录制GIF
-            </button>
-          )}
-          {working ? (
-            <>
-              <button type="button" className="relay-button" onClick={enqueue} disabled={composerEmpty}>
-                {queue.length > 0 ? `排队(${queue.length})` : '排队'}
-              </button>
-              <button type="button" className="relay-button" onClick={cancel}>
-                停止
-              </button>
-            </>
-          ) : (
-            <button type="button" className="relay-button relay-button-primary" onClick={submitComposer}>
-              发送
-            </button>
-          )}
+          ))}
         </div>
-      </section>
+      ) : null}
 
-      <section className="relay-card" aria-label="教学录制">
-        <div className="relay-session-head">
-          <h2 className="relay-card-title">教学录制</h2>
-          <span className="relay-status">
-            {recording ? '录制中' : teachSteps.length > 0 ? `已录制 ${teachSteps.length} 步` : '未开始'}
-          </span>
+      {chips.length > 0 ? (
+        <div className="relay-chips relay-chat-chips">
+          {chips.map((chip) => (
+            <span key={chip.target} className="relay-chip">
+              {chip.title || chip.url || chip.target}
+              <button
+                type="button"
+                className="relay-chip-remove"
+                aria-label={`移除标签 ${chip.target}`}
+                onClick={() => removeChip(chip.target)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
         </div>
-        <div className="relay-actions">
-          <button type="button" className="relay-button" onClick={() => void startTeach()} disabled={recording || teachBusy}>
-            {teachBusy && !recording ? '启动中…' : '开始录制'}
-          </button>
-          <button type="button" className="relay-button" onClick={() => void stopTeach()} disabled={!recording || teachBusy}>
-            {teachBusy && recording ? '生成中…' : '停止并生成'}
-          </button>
-        </div>
-        {teachSteps.length > 0 ? (
-          <ol className="relay-teach-steps">
-            {teachSteps.map((step, index) => (
-              <li key={`${step.kind || 'step'}-${index}`}>
-                {describeTeachStep(step)}
-                <button
-                  type="button"
-                  className="relay-chip-remove"
-                  aria-label={`移除步骤 ${index + 1}`}
-                  onClick={() => removeStep(index)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ol>
-        ) : null}
-        {tutorial ? <pre className="relay-tutorial">{tutorial}</pre> : null}
-      </section>
+      ) : null}
+
+      {teachSteps.length > 0 || tutorial !== '' ? (
+        <section className="relay-card relay-chat-teach" aria-label="教学录制">
+          <div className="relay-session-head">
+            <h2 className="relay-card-title">教学录制</h2>
+            <span className="relay-status">{recording ? '录制中' : `已录制 ${teachSteps.length} 步`}</span>
+          </div>
+          {teachSteps.length > 0 ? (
+            <ol className="relay-teach-steps">
+              {teachSteps.map((step, index) => (
+                <li key={`${step.kind || 'step'}-${index}`}>
+                  {describeTeachStep(step)}
+                  <button
+                    type="button"
+                    className="relay-chip-remove"
+                    aria-label={`移除步骤 ${index + 1}`}
+                    onClick={() => removeStep(index)}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : null}
+          {tutorial !== '' ? <pre className="relay-tutorial">{tutorial}</pre> : null}
+        </section>
+      ) : null}
+
+      <Composer
+        t={t}
+        value={inputValue}
+        onChange={setInputValue}
+        onSend={handleComposerSend}
+        onStop={handleStop}
+        streaming={working}
+        placeholder="询问这个页面，Enter 发送"
+        models={chatModels}
+        selectedModelId={modelKey}
+        onSelectModel={(model) => setModelKey(model.id)}
+        attachments={composerAttachments}
+        onPickImages={() => fileInputRef.current?.click()}
+        onRemoveAttachment={onRemoveAttachment}
+        onOpenImage={openAttachment}
+        onPasteFiles={uploadFiles}
+        onDropFiles={uploadFiles}
+        slashCommands={slashCommands}
+      />
+
+      <input
+        ref={fileInputRef}
+        className="relay-file-input"
+        type="file"
+        accept="image/*"
+        multiple
+        aria-label="上传图片文件"
+        onChange={(event) => {
+          uploadFiles(event.target.files);
+          event.target.value = '';
+        }}
+      />
 
       {showSettings ? (
         <SettingsSheet

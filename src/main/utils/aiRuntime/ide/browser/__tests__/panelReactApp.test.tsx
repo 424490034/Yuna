@@ -1,10 +1,25 @@
 /**
  * @jest-environment jsdom
  */
-// info 侧栏 React 面板接线单测：挂载连接、open→ready、发送、流式增量、收尾
+// info 侧栏 React 面板接线单测：挂载连接、open→ready、发送、流式增量、收尾与共享聊天 UI 交互
 
+import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../../../../../../../resources/browser-relay/panel-src/App';
+
+// react-markdown 为纯 ESM 包，测试环境用轻量替身渲染正文文本
+jest.mock('react-markdown', () => {
+  const actualReact = jest.requireActual<typeof import('react')>('react');
+  return {
+    __esModule: true,
+    default: jest.fn((props: { children?: ReactNode }) =>
+      actualReact.createElement('div', { 'data-testid': 'md-block' }, props.children),
+    ),
+  };
+});
+
+// remark-gfm 插件替身
+jest.mock('remark-gfm', () => ({ __esModule: true, default: () => undefined }));
 
 /** 假 chrome 端口句柄 */
 interface FakeChrome {
@@ -108,11 +123,20 @@ function installChrome(
   };
 }
 
-/** 在 contenteditable 编辑器中输入文本并触发同步 */
-function typeIntoEditor(text: string): void {
-  const editor = screen.getByLabelText('消息输入');
-  editor.textContent = text;
-  fireEvent.input(editor);
+/** 在共享输入区输入文本 */
+function typeIntoComposer(text: string): void {
+  const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+  fireEvent.change(textarea, { target: { value: text } });
+}
+
+/** 读取共享输入区当前文本 */
+function composerValue(): string {
+  return (screen.getByRole('textbox') as HTMLTextAreaElement).value;
+}
+
+/** 打开 header「更多」菜单（页面操作收口） */
+function openMore(): void {
+  fireEvent.click(screen.getByRole('button', { name: '更多' }));
 }
 
 describe('侧栏 React 面板接线', () => {
@@ -126,8 +150,8 @@ describe('侧栏 React 面板接线', () => {
   it('发送前建立会话，ready 后发送并流式渲染、收尾', async () => {
     const chrome = installChrome();
     render(<App />);
-    typeIntoEditor('你好');
-    fireEvent.click(screen.getByText('发送'));
+    typeIntoComposer('你好');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
 
     chrome.emit({ op: 'ready', sessionKey: 'k1', workspaceRoot: '/ws', models: [] });
@@ -144,24 +168,44 @@ describe('侧栏 React 面板接线', () => {
     await waitFor(() => expect(screen.getByText('回复')).toBeTruthy());
 
     chrome.emit({ op: 'done', sessionKey: 'k1', status: 'completed' });
-    await waitFor(() => expect(screen.getByText('发送')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeTruthy());
   });
 
   it('error 帧停止生成并展示错误', async () => {
     const chrome = installChrome();
     render(<App />);
     chrome.emit({ op: 'error', sessionKey: 'k1', message: '回合失败' });
-    await waitFor(() => expect(screen.getByText('回合失败')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('回合失败'));
   });
 
-  it('选择模型后发送携带模型键', async () => {
+  it('生成中展示停止按钮并发送 cancel 请求', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    typeIntoComposer('hi');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'hi')).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '停止生成' }));
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'cancel' && body.sessionKey === 'k1')).toBe(true),
+    );
+  });
+
+  it('通过模型浮层选择模型后发送携带模型键', async () => {
     const chrome = installChrome();
     render(<App />);
     const models = [{ id: 'm1', provider: 'p', name: 'M1', key: 'p/m1' }];
     chrome.emit({ op: 'models', models });
-    fireEvent.change(screen.getByLabelText('选择模型'), { target: { value: 'p/m1' } });
-    typeIntoEditor('hi');
-    fireEvent.click(screen.getByText('发送'));
+    await waitFor(() => expect(screen.getByRole('button', { name: '默认模型' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '默认模型' }));
+    fireEvent.click(screen.getByRole('option', { name: /M1/ }));
+
+    typeIntoComposer('hi');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models });
     await waitFor(() =>
@@ -169,7 +213,7 @@ describe('侧栏 React 面板接线', () => {
     );
   });
 
-  it('截图后随消息发送图片', async () => {
+  it('截图后以附件形式随消息发送图片', async () => {
     const chrome = installChrome((body) => {
       if (body.op === 'activeTab') {
         return { tabId: 1, url: 'u', title: 't' };
@@ -180,12 +224,13 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(screen.getByText('截图'));
+    openMore();
+    fireEvent.click(screen.getByRole('button', { name: '截图' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'capture')).toBe(true));
-    await waitFor(() => expect(screen.getByText('移除截图')).toBeTruthy());
+    await waitFor(() => expect(screen.getByAltText('待发送截图')).toBeTruthy());
 
-    typeIntoEditor('看图');
-    fireEvent.click(screen.getByText('发送'));
+    typeIntoComposer('看图');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
     await waitFor(() => {
@@ -203,10 +248,11 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(screen.getByText('添加当前标签'));
+    openMore();
+    fireEvent.click(screen.getByRole('button', { name: '添加当前标签' }));
     await waitFor(() => expect(screen.getByLabelText('移除标签 yuna-tab-9')).toBeTruthy());
-    typeIntoEditor('你好');
-    fireEvent.click(screen.getByText('发送'));
+    typeIntoComposer('你好');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
     await waitFor(() => {
@@ -217,30 +263,14 @@ describe('侧栏 React 面板接线', () => {
     });
   });
 
-  it('模型搜索过滤候选', async () => {
-    const chrome = installChrome();
-    render(<App />);
-    chrome.emit({
-      op: 'models',
-      models: [
-        { id: 'm1', provider: 'p', name: 'Alpha', key: 'p/m1' },
-        { id: 'm2', provider: 'q', name: 'Beta', key: 'q/m2' },
-      ],
-    });
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Alpha' })).toBeTruthy());
-    fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'beta' } });
-    await waitFor(() => expect(screen.queryByRole('option', { name: 'Alpha' })).toBeNull());
-    expect(screen.getByRole('option', { name: 'Beta' })).toBeTruthy();
-  });
-
   it('新对话开新线程并清空记录', async () => {
     const chrome = installChrome();
     render(<App />);
-    typeIntoEditor('hi');
-    fireEvent.click(screen.getByText('发送'));
+    typeIntoComposer('hi');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
-    fireEvent.click(screen.getByText('新对话'));
+    fireEvent.click(screen.getByRole('button', { name: '新对话' }));
     await waitFor(() =>
       expect(chrome.requests().filter((body) => body.op === 'open').length).toBe(2),
     );
@@ -265,13 +295,15 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(screen.getByText('开始录制'));
+    openMore();
+    fireEvent.click(screen.getByRole('button', { name: '开始录制' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'teachStart')).toBe(true));
 
     chrome.emitTeachStep({ kind: 'key', key: 'Enter' });
     await waitFor(() => expect(screen.getByText(/按下 Enter/)).toBeTruthy());
 
-    fireEvent.click(screen.getByText('停止并生成'));
+    openMore();
+    fireEvent.click(screen.getByRole('button', { name: '停止并生成' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'teachStop')).toBe(true));
     await waitFor(() => expect(screen.getByText(/完成以上步骤/)).toBeTruthy());
   });
@@ -293,16 +325,16 @@ describe('侧栏 React 面板接线', () => {
     await waitFor(() => expect(chrome.storageStore['yuna.panel.react']).toBeDefined());
   });
 
-  it('上传图片随消息发送 image_ref 附件', async () => {
+  it('上传图片随消息发送附件', async () => {
     const chrome = installChrome();
     const { container } = render(<App />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' });
     fireEvent.change(input, { target: { files: [file] } });
-    await waitFor(() => expect(screen.getByLabelText('移除图片 1')).toBeTruthy());
+    await waitFor(() => expect(screen.getByAltText('待发送图片 1')).toBeTruthy());
 
-    typeIntoEditor('看图');
-    fireEvent.click(screen.getByText('发送'));
+    typeIntoComposer('看图');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
     await waitFor(() => {
@@ -315,7 +347,7 @@ describe('侧栏 React 面板接线', () => {
   it('历史会话列表与恢复', async () => {
     const chrome = installChrome();
     render(<App />);
-    fireEvent.click(screen.getByText('历史会话'));
+    fireEvent.click(screen.getByRole('button', { name: '历史会话' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'pastSessions')).toBe(true));
 
     chrome.emit({
@@ -330,7 +362,7 @@ describe('侧栏 React 面板接线', () => {
     );
   });
 
-  it('点击缩略图打开并关闭图片预览', async () => {
+  it('点击上传缩略图打开并关闭图片预览', async () => {
     installChrome();
     const { container } = render(<App />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -348,16 +380,17 @@ describe('侧栏 React 面板接线', () => {
   it('生成中排队，收尾后自动发送队列', async () => {
     const chrome = installChrome();
     render(<App />);
-    typeIntoEditor('first');
-    fireEvent.click(screen.getByText('发送'));
+    typeIntoComposer('first');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
     await waitFor(() =>
       expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'first')).toBe(true),
     );
 
-    typeIntoEditor('second');
-    fireEvent.click(screen.getByRole('button', { name: /排队/ }));
+    typeIntoComposer('second');
+    openMore();
+    fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
     expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(false);
 
     chrome.emit({ op: 'done', sessionKey: 'k1', status: 'completed' });
@@ -370,7 +403,7 @@ describe('侧栏 React 面板接线', () => {
     const chrome = installChrome();
     render(<App />);
     const before = chrome.requests().filter((body) => body.op === 'models').length;
-    fireEvent.click(screen.getByText('设置'));
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
     await waitFor(() => expect(screen.getByText('可用模型')).toBeTruthy());
     fireEvent.click(screen.getByText('刷新模型'));
     await waitFor(() =>
@@ -378,11 +411,11 @@ describe('侧栏 React 面板接线', () => {
     );
   });
 
-  it('ready 携带主题时应用 data-theme 并支持主题更新', async () => {
+  it('ready 携带主题时映射 data-theme 与共享根明暗方案', async () => {
     const chrome = installChrome();
-    render(<App />);
-    typeIntoEditor('hi');
-    fireEvent.click(screen.getByText('发送'));
+    const { container } = render(<App />);
+    typeIntoComposer('hi');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({
       op: 'ready',
@@ -390,40 +423,44 @@ describe('侧栏 React 面板接线', () => {
       models: [],
       theme: { mode: 'light', accent: '#123456' },
     });
+    const root = container.querySelector('.yuna-chat-root') as HTMLElement;
     await waitFor(() => expect(document.documentElement.getAttribute('data-theme')).toBe('light'));
-    expect(document.documentElement.style.getPropertyValue('--void-accent')).toBe('#123456');
+    expect(root.getAttribute('data-color-scheme')).toBe('light');
+    await waitFor(() => expect(root.style.getPropertyValue('--void-accent')).toBe('#123456'));
 
     chrome.emit({ op: 'theme', mode: 'dark' });
     await waitFor(() => expect(document.documentElement.getAttribute('data-theme')).toBe('dark'));
+    expect(root.getAttribute('data-color-scheme')).toBe('dark');
   });
 
   it('Enter 发送，Shift+Enter 不发送', async () => {
     const chrome = installChrome();
     render(<App />);
-    const editor = screen.getByLabelText('消息输入');
-    typeIntoEditor('hello');
-    fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true });
+    const textarea = screen.getByRole('textbox');
+    typeIntoComposer('hello');
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true });
     expect(chrome.requests().some((body) => body.op === 'open')).toBe(false);
-    fireEvent.keyDown(editor, { key: 'Enter' });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
   });
 
   it('斜杠 /help 显示命令且不发送', async () => {
     const chrome = installChrome();
     render(<App />);
-    typeIntoEditor('/help');
-    fireEvent.click(screen.getByText('发送'));
+    typeIntoComposer('/help');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(screen.getByText(/可用命令/)).toBeTruthy());
     expect(chrome.requests().some((body) => body.op === 'open')).toBe(false);
   });
 
-  it('工具帧显示活动并在结束后清除', async () => {
+  it('工具帧运行中显示活动，结束后收敛为步骤', async () => {
     const chrome = installChrome();
     render(<App />);
     chrome.emit({ op: 'tool', sessionKey: 'k1', status: 'call' });
     await waitFor(() => expect(screen.getByText('工具调用中…')).toBeTruthy());
     chrome.emit({ op: 'tool', sessionKey: 'k1', status: 'result' });
     await waitFor(() => expect(screen.queryByText('工具调用中…')).toBeNull());
+    expect(screen.getByText('1 步')).toBeTruthy();
   });
 
   it('thinking 与正文分离为可折叠块', async () => {
@@ -433,24 +470,24 @@ describe('侧栏 React 面板接线', () => {
     chrome.emit({ op: 'delta', sessionKey: 'k1', text: '答案', kind: 'text' });
     await waitFor(() => expect(screen.getByText('想一想')).toBeTruthy());
     expect(screen.getByText('答案')).toBeTruthy();
-    expect(screen.getByText('思考')).toBeTruthy();
+    expect(screen.getByText('思考过程')).toBeTruthy();
   });
 
   it('中止时取回排队内容到输入框且不再自动发送', async () => {
     const chrome = installChrome();
     render(<App />);
-    typeIntoEditor('first');
-    fireEvent.click(screen.getByText('发送'));
+    typeIntoComposer('first');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
     chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
     await waitFor(() =>
       expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'first')).toBe(true),
     );
-    typeIntoEditor('second');
-    fireEvent.click(screen.getByRole('button', { name: /排队/ }));
+    typeIntoComposer('second');
+    openMore();
+    fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
     chrome.emit({ op: 'done', sessionKey: 'k1', status: 'aborted' });
-    const editor = screen.getByLabelText('消息输入');
-    await waitFor(() => expect(editor.textContent).toContain('second'));
+    await waitFor(() => expect(composerValue()).toContain('second'));
     expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(false);
   });
 
@@ -468,7 +505,8 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(screen.getByText('框选截图'));
+    openMore();
+    fireEvent.click(screen.getByRole('button', { name: '框选截图' }));
     await waitFor(() =>
       expect(chrome.requests().some((body) => body.op === 'pick' && body.mode === 'region')).toBe(true),
     );
@@ -504,10 +542,44 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(screen.getByText('元素截图'));
+    openMore();
+    fireEvent.click(screen.getByRole('button', { name: '元素截图' }));
     const thumb = await screen.findByAltText('待发送截图');
     fireEvent.click(thumb);
     expect(await screen.findByRole('dialog', { name: '图片预览' })).toBeTruthy();
+  });
+
+  it('轮次动作复制写入剪贴板', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const chrome = installChrome();
+    render(<App />);
+    chrome.emit({ op: 'delta', sessionKey: 'k1', text: '复制我', kind: 'text' });
+    const copy = await screen.findByRole('button', { name: '复制' });
+    fireEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('复制我'));
+  });
+
+  it('轮次动作重试重发该轮用户文本', async () => {
+    const chrome = installChrome();
+    render(<App />);
+    typeIntoComposer('first');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(chrome.requests().some((body) => body.op === 'open')).toBe(true));
+    chrome.emit({ op: 'ready', sessionKey: 'k1', models: [] });
+    await waitFor(() =>
+      expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'first')).toBe(true),
+    );
+    chrome.emit({ op: 'delta', sessionKey: 'k1', text: '回答', kind: 'text' });
+    chrome.emit({ op: 'done', sessionKey: 'k1', status: 'completed' });
+    await waitFor(() => expect(screen.getByRole('button', { name: '重试' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await waitFor(() =>
+      expect(chrome.requests().filter((body) => body.op === 'send' && body.text === 'first').length).toBe(2),
+    );
   });
 
   it('新建快捷指令写入 yuna.shortcuts 存储', async () => {
@@ -518,7 +590,7 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(screen.getByText('设置'));
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
     fireEvent.click(screen.getByText('新建快捷指令'));
     fireEvent.change(screen.getByPlaceholderText('morning-triage'), { target: { value: 'Morning Triage' } });
     fireEvent.change(screen.getByPlaceholderText('要让助手做什么？'), { target: { value: '总结今天的收件箱' } });
@@ -538,7 +610,7 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(screen.getByText('设置'));
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
     fireEvent.click(screen.getByText('暗色'));
     await waitFor(() => {
       const stored = chrome.storageStore['yuna.panel.settings'] as { theme?: string } | undefined;

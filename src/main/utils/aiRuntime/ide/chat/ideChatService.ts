@@ -1957,6 +1957,7 @@ import {
   resolveProviderIdentityWithOverride,
   type ProviderIdentitySettings,
 } from './providerIdentityRuntime';
+import { resolveGatewayIdentityOverride } from './providerIdentityGatewayBridge';
 import { resolveIdeProviderProxy } from './ideProviderProxyStore';
 import type { ResolvedProviderProxy } from '../../../../../shared/ide/proxySettings';
 import {
@@ -20739,13 +20740,14 @@ function resolveIdeEntryRuntimeConfig(
       return provider.providerIdentity as ProviderIdentitySettings;
     }
     const overrides = snapshot?.models?.providerIdentityOverrides;
-    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
-      return undefined;
+    if (overrides && typeof overrides === 'object' && !Array.isArray(overrides) && provider) {
+      const raw = overrides[provider.id];
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        return raw as ProviderIdentitySettings;
+      }
     }
-    const raw = provider ? overrides[provider.id] : undefined;
-    return raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as ProviderIdentitySettings)
-      : undefined;
+    // info IDE 无显式覆盖时，兜底采用本地模型网关按模型配置的提供商标识
+    return resolveGatewayIdentityOverride(entry);
   })();
   const providerIdentity = resolveProviderIdentityWithOverride(
     readProviderIdentitySettings(),

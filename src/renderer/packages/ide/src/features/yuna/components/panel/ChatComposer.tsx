@@ -51,6 +51,14 @@ import { useVoiceConversation } from '../../hooks/useVoiceConversation';
 import type { ComposerCostData } from './ComposerCostPill';
 import { markVoiceTurnPending } from '../../utils/voiceTurnSignal';
 import { useComposerDraftIsolation } from '../../hooks/useComposerDraftIsolation';
+// 共享输入区外壳：视觉结构单一来源，IDE 注入富输入与专属工具行
+// info 直接引用输入区模块，避免经共享聚合出口带入 Markdown 的 ESM 依赖
+import { Composer } from '../../../../../../../../shared/chat-ui/Composer';
+import type {
+	ChatUiComposerInputContext,
+	ChatUiComposerSendState,
+	ChatUiT,
+} from '../../../../../../../../shared/chat-ui/types';
 
 export type ComposerAnchorSlot = 'hero' | 'bottom' | 'inline';
 
@@ -207,6 +215,8 @@ export function ChatComposer({
 	slotContext,
 }: ChatComposerProps) {
 	const { t } = useI18n();
+	/** 共享外壳文案适配：外壳默认区域在 IDE 全部被注入替代，仅保证签名满足 */
+	const composerT = useCallback<ChatUiT>((key, fallback) => t(key) || fallback, [t]);
 	// info 插件模型徽标触发面（官方 ModelSelect placement='trigger' 契约）：会话生效模型为
 	//      插件模型（plm-*）且 label 槽有注册时，胶囊名由插件 label 渲染（foreign 行回放宿主名）
 	const pillLabelRenderers = usePluginModelLabelRenderers();
@@ -485,81 +495,82 @@ export function ChatComposer({
 		}
 	};
 
-	const capsule = (
-		<div
-			className={[
-				'ref-capsule',
-				isHero ? 'ref-capsule--editor-rail-hero' : 'ref-capsule--stacked-chat',
-				extraClass,
-			]
-				.filter(Boolean)
-				.join(' ')}
-		>
-			{/* info 新建会话进行中标记输入区忙碌 */}
-			<div
-				className={isHero ? 'ref-composer-hero-body' : 'ref-composer-stacked-body'}
-				aria-busy={newThreadPending ? true : undefined}
-			>
-				<ComposerRichInput
-					innerRef={richRef}
-					segments={draftSegments}
-					onSegmentsChange={setDraftSegments}
-					className={isHero ? 'ref-capsule-input' : 'ref-capsule-input ref-capsule-input--stacked-chat'}
-					placeholder={inputPlaceholder}
-					onFilePreview={(rel, lineRange) => onExplorerOpenFileFn(rel, lineRange)}
-					onPastePreview={(name, text, lines) => setPastePreview({ name, text, lines })}
-					formatPasteName={formatPasteName}
-					onComposerAttachFiles={persistComposerAttachments}
-					onRichInput={(root) => syncComposerOverlays(root, slot)}
-					onRichSelect={(root) => syncComposerOverlays(root, slot)}
-					onInputHeight={() => onInputHeight?.()}
-					onKeyDown={onComposerKeyDown}
-				/>
-			</div>
-			{/* info 官方 conversation.input.attachments 槽（第四轮 P1）：附件区插件扩展面（list；紧随输入体） */}
-			{slotContext ? (
-				<PluginSlotOutlet slotId="conversation.input.attachments" context={slotContext} />
-			) : null}
-			<div className={isHero ? 'ref-capsule-bar ref-capsule-bar--editor-rail' : 'ref-capsule-bar ref-capsule-bar--stacked'}>
-				<div className={isHero ? 'ref-editor-rail-bar-left' : 'ref-capsule-bar-start'}>
-					{senderPrefix != null ? (
-						<div className="ref-composer-sender-prefix">{senderPrefix}</div>
-					) : null}
-					<div className="ref-plus-anchor ref-editor-rail-mode-cluster" ref={plusRef}>
-						<button
-							type="button"
-							className={`ref-mode-chip ref-mode-chip--${composerMode} ref-mode-chip--opens-menu is-active`}
-							aria-expanded={plusMenuOpen}
-							aria-haspopup="menu"
-							title={t('app.addPlusTitle')}
-							aria-label={t('app.addPlusAria')}
-							onClick={() => {
-								setPlusMenuAnchorSlot(slot);
-								setModelPickerOpen(false);
-								setPlusMenuOpen((open) => !open);
-							}}
-						>
-							<ComposerModeIcon mode={composerMode} className="ref-mode-chip-ico" />
-							<span className="ref-mode-chip-label">
-								{composerModeLabel(composerMode, t)}
-								{acpToolName ? (
-									<sup
-										className="ref-mode-chip-acp-plus"
-										title={t('composer.acpHandoverTitle', { name: acpToolName })}
-										aria-label={t('composer.acpHandoverTitle', { name: acpToolName })}
-									>
-										+
-									</sup>
-								) : null}
-							</span>
-							<IconChevron className="ref-mode-chip-menu-chev" />
-						</button>
-					</div>
-					{/* info 官方 conversation.input.plan 槽（第四轮 P1）：计划模式指示插件扩展面（single） */}
-					{slotContext ? (
-						<PluginSlotOutlet slotId="conversation.input.plan" context={slotContext} />
-					) : null}
-					{showModelPicker ? (
+	/** 受控输入根渲染：把 IDE 富输入注入共享外壳 */
+	const renderComposerInput = useCallback(
+		(context: ChatUiComposerInputContext) => (
+			<ComposerRichInput
+				innerRef={richRef}
+				segments={draftSegments}
+				onSegmentsChange={setDraftSegments}
+				className={context.className}
+				placeholder={inputPlaceholder}
+				onFilePreview={(rel, lineRange) => onExplorerOpenFileFn(rel, lineRange)}
+				onPastePreview={(name, text, lines) => setPastePreview({ name, text, lines })}
+				formatPasteName={formatPasteName}
+				onComposerAttachFiles={persistComposerAttachments}
+				onRichInput={(root) => syncComposerOverlays(root, slot)}
+				onRichSelect={(root) => syncComposerOverlays(root, slot)}
+				onInputHeight={() => onInputHeight?.()}
+				onKeyDown={onComposerKeyDown}
+			/>
+		),
+		[
+			richRef,
+			draftSegments,
+			setDraftSegments,
+			inputPlaceholder,
+			onExplorerOpenFileFn,
+			formatPasteName,
+			persistComposerAttachments,
+			syncComposerOverlays,
+			slot,
+			onInputHeight,
+			onComposerKeyDown,
+		]
+	);
+
+	/** 工具行起始区渲染：模式胶囊 + 计划槽 + 模型胶囊 */
+	const renderComposerToolbarStart = useCallback(
+		() => (
+			<>
+				{senderPrefix != null ? (
+					<div className="ref-composer-sender-prefix">{senderPrefix}</div>
+				) : null}
+				<div className="ref-plus-anchor ref-editor-rail-mode-cluster" ref={plusRef}>
+					<button
+						type="button"
+						className={`ref-mode-chip ref-mode-chip--${composerMode} ref-mode-chip--opens-menu is-active`}
+						aria-expanded={plusMenuOpen}
+						aria-haspopup="menu"
+						title={t('app.addPlusTitle')}
+						aria-label={t('app.addPlusAria')}
+						onClick={() => {
+							setPlusMenuAnchorSlot(slot);
+							setModelPickerOpen(false);
+							setPlusMenuOpen((open) => !open);
+						}}
+					>
+						<ComposerModeIcon mode={composerMode} className="ref-mode-chip-ico" />
+						<span className="ref-mode-chip-label">
+							{composerModeLabel(composerMode, t)}
+							{acpToolName ? (
+								<sup
+									className="ref-mode-chip-acp-plus"
+									title={t('composer.acpHandoverTitle', { name: acpToolName })}
+									aria-label={t('composer.acpHandoverTitle', { name: acpToolName })}
+								>
+									+
+								</sup>
+							) : null}
+						</span>
+						<IconChevron className="ref-mode-chip-menu-chev" />
+					</button>
+				</div>
+				{/* info 官方 conversation.input.plan 槽（第四轮 P1）：计划模式指示插件扩展面（single） */}
+				{slotContext ? (
+					<PluginSlotOutlet slotId="conversation.input.plan" context={slotContext} />
+				) : null}
+				{showModelPicker ? (
 					<div className="ref-model-pill-anchor" ref={modelRef}>
 						<button
 							type="button"
@@ -618,107 +629,164 @@ export function ChatComposer({
 						</button>
 					</div>
 				) : null}
-			</div>
-				{isHero ? <div className="ref-capsule-bar-spacer" /> : null}
-				<div className={isHero ? 'ref-editor-rail-bar-right' : 'ref-capsule-bar-end'}>
-					<button
-						type="button"
-						className="ref-mic-btn"
-						disabled={!imageUploadSupported || pickingImages}
-						title={imageUploadSupported ? t('composer.imagePickTitle') : t('composer.imageUnsupportedTitle')}
-						aria-label={imageUploadSupported ? t('composer.imagePickTitle') : t('composer.imageUnsupportedTitle')}
-						onClick={() => {
-							if (imageUploadSupported && !pickingImages) {
-								onPickImages();
-							}
-						}}
-					>
-						<IconImageOutline className="ref-mic-btn-svg" />
-					</button>
-					{onOpenVoiceDiscussion ? (
-						<button
-							type="button"
-							className="ref-mic-btn ref-voice-mic ref-vc-entry"
-							data-role="composer-voice-discussion-btn"
-							title={t('vc.entryTitle')}
-							aria-label={t('vc.entryTitle')}
-							onClick={onOpenVoiceDiscussion}
-						>
-							<IconWaveform className="ref-mic-btn-svg" />
-						</button>
-					) : null}
-					<button
-						type="button"
-						className={`ref-mic-btn ref-voice-mic${voiceRecording ? ' is-recording' : ''}`}
-						data-role="composer-voice-btn"
-						disabled={!voiceUsable || voiceBusy}
-						title={voiceTitle}
-						aria-label={voiceTitle}
-						aria-busy={voiceBusy ? true : undefined}
-						aria-pressed={voiceRecording}
-						onClick={handleVoiceClick}
-					>
-						{voiceBusy ? (
-							<span className="ref-inline-spinner" aria-hidden />
-						) : (
-							<IconMic className="ref-mic-btn-svg" />
-						)}
-					</button>
-					{/* info 插件操作条出口：插件可在发送按钮左侧挂载自定义动作（hero/bottom 共用，未注入上下文时不渲染） */}
-					{slotContext ? <PluginSlotOutlet slotId="chat.composer.actions" context={slotContext} /> : null}
-					<button
-						type="button"
-						className={`ref-send-btn ${awaitingReply ? 'is-stop' : ''}${pendingStop ? ' is-stopping' : ''}`}
-						data-role="composer-send-btn"
-						title={sendTitle}
-						aria-label={sendTitle}
-						aria-busy={awaitingReply && pendingStop ? true : undefined}
-						disabled={pendingStop || (!awaitingReply && !canSend)}
-						onClick={() => {
-							if (pendingStop) {
-								return;
-							}
-							if (awaitingReply) {
-								setStopPending(true);
-								onAbortFn();
-								return;
-							}
-							// info 点击发送同样先同步回流草稿，避免防抖窗口内末段内容丢失
-							flushDraftSegments(true);
-							onSendLatestRef.current?.();
-						}}
-					>
-						{pendingStop ? (
-							<>
-								<span className="ref-inline-spinner ref-send-spinner" aria-hidden />
-								<span className="ref-send-stop-text">{t('app.stopPending')}</span>
-							</>
-						) : awaitingReply ? (
-							<IconStop className="ref-send-icon" />
-						) : (
-							<IconArrowUp className="ref-send-icon" />
-						)}
-					</button>
-				</div>
-			</div>
-			{voiceRecording && voicePreviewText ? (
-				<div className="ref-voice-preview" data-role="composer-voice-preview">
-					{voicePreviewText}
-				</div>
-			) : null}
-			{voiceErrorText ? (
-				<div className="ref-voice-error" role="alert">
-					{voiceErrorText}
-				</div>
-			) : null}
-		</div>
+			</>
+		),
+		[
+			senderPrefix,
+			plusRef,
+			composerMode,
+			plusMenuOpen,
+			t,
+			setPlusMenuAnchorSlot,
+			slot,
+			setModelPickerOpen,
+			setPlusMenuOpen,
+			acpToolName,
+			slotContext,
+			modelRef,
+			modelSaving,
+			modelPickerOpen,
+			setModelPickerAnchorSlot,
+			pillLabelRenderers,
+			modelPillEntryId,
+			modelPillLabel,
+			showModelPicker,
+		]
 	);
 
+	/** 工具行附加操作渲染：图片、语音讨论、语音输入与插件动作 */
+	const renderComposerToolbarEnd = useCallback(
+		() => (
+			<>
+				<button
+					type="button"
+					className="ref-mic-btn"
+					disabled={!imageUploadSupported || pickingImages}
+					title={imageUploadSupported ? t('composer.imagePickTitle') : t('composer.imageUnsupportedTitle')}
+					aria-label={imageUploadSupported ? t('composer.imagePickTitle') : t('composer.imageUnsupportedTitle')}
+					onClick={() => {
+						if (imageUploadSupported && !pickingImages) {
+							onPickImages();
+						}
+					}}
+				>
+					<IconImageOutline className="ref-mic-btn-svg" />
+				</button>
+				{onOpenVoiceDiscussion ? (
+					<button
+						type="button"
+						className="ref-mic-btn ref-voice-mic ref-vc-entry"
+						data-role="composer-voice-discussion-btn"
+						title={t('vc.entryTitle')}
+						aria-label={t('vc.entryTitle')}
+						onClick={onOpenVoiceDiscussion}
+					>
+						<IconWaveform className="ref-mic-btn-svg" />
+					</button>
+				) : null}
+				<button
+					type="button"
+					className={`ref-mic-btn ref-voice-mic${voiceRecording ? ' is-recording' : ''}`}
+					data-role="composer-voice-btn"
+					disabled={!voiceUsable || voiceBusy}
+					title={voiceTitle}
+					aria-label={voiceTitle}
+					aria-busy={voiceBusy ? true : undefined}
+					aria-pressed={voiceRecording}
+					onClick={handleVoiceClick}
+				>
+					{voiceBusy ? (
+						<span className="ref-inline-spinner" aria-hidden />
+					) : (
+						<IconMic className="ref-mic-btn-svg" />
+					)}
+				</button>
+				{/* info 插件操作条出口：插件可在发送按钮左侧挂载自定义动作（hero/bottom 共用，未注入上下文时不渲染） */}
+				{slotContext ? <PluginSlotOutlet slotId="chat.composer.actions" context={slotContext} /> : null}
+			</>
+		),
+		[
+			t,
+			imageUploadSupported,
+			pickingImages,
+			onPickImages,
+			onOpenVoiceDiscussion,
+			voiceRecording,
+			voiceUsable,
+			voiceBusy,
+			voiceTitle,
+			handleVoiceClick,
+			slotContext,
+		]
+	);
+
+	/** 发送/停止按钮渲染：保留原防重复与停止中文案 */
+	const renderComposerSendButton = useCallback(
+		(_state: ChatUiComposerSendState) => (
+			<button
+				type="button"
+				className={`ref-send-btn ${awaitingReply ? 'is-stop' : ''}${pendingStop ? ' is-stopping' : ''}`}
+				data-role="composer-send-btn"
+				title={sendTitle}
+				aria-label={sendTitle}
+				aria-busy={awaitingReply && pendingStop ? true : undefined}
+				disabled={pendingStop || (!awaitingReply && !canSend)}
+				onClick={() => {
+					if (pendingStop) {
+						return;
+					}
+					if (awaitingReply) {
+						setStopPending(true);
+						onAbortFn();
+						return;
+					}
+					// info 点击发送同样先同步回流草稿，避免防抖窗口内末段内容丢失
+					flushDraftSegments(true);
+					onSendLatestRef.current?.();
+				}}
+			>
+				{pendingStop ? (
+					<>
+						<span className="ref-inline-spinner ref-send-spinner" aria-hidden />
+						<span className="ref-send-stop-text">{t('app.stopPending')}</span>
+					</>
+				) : awaitingReply ? (
+					<IconStop className="ref-send-icon" />
+				) : (
+					<IconArrowUp className="ref-send-icon" />
+				)}
+			</button>
+		),
+		[awaitingReply, pendingStop, sendTitle, canSend, onAbortFn, flushDraftSegments, t]
+	);
+
+	/** 官方 conversation.input.attachments 槽：附件区插件扩展面（list；紧随输入体） */
+	const composerAttachmentsSlot = slotContext ? (
+		<PluginSlotOutlet slotId="conversation.input.attachments" context={slotContext} />
+	) : undefined;
+
+	/** 工具行之后的语音预览与错误提示 */
+	const composerCapsuleFooter =
+		(voiceRecording && voicePreviewText) || voiceErrorText ? (
+			<>
+				{voiceRecording && voicePreviewText ? (
+					<div className="ref-voice-preview" data-role="composer-voice-preview">
+						{voicePreviewText}
+					</div>
+				) : null}
+				{voiceErrorText ? (
+					<div className="ref-voice-error" role="alert">
+						{voiceErrorText}
+					</div>
+				) : null}
+			</>
+		) : undefined;
+
 	/** 输入区底部扩展：宿主未传时不产生任何节点 */
-	const footerSlot = footer != null ? <div className="ref-composer-footer">{footer}</div> : null;
+	const composerFooter = footer != null ? <div className="ref-composer-footer">{footer}</div> : null;
 
 	// info 底部控件行支持 bottom 与 hero 槽（inline 编辑态不挂载；showGitBranchRow 关闭时整行隐藏）
-	const branchRow =
+	const composerBranchRow =
 		slot !== 'inline' && showGitBranchRow ? (
 			<ComposerGitBranchRow
 				ref={composerGitBranchAnchorRef}
@@ -728,32 +796,34 @@ export function ChatComposer({
 			/>
 		) : null;
 
-	// info inline 编辑态或无 topSlot：胶囊直出（bottom 含分支行/底部扩展时保持堆叠结构）
-	if (slot === 'inline' || !topSlot) {
-		return (
+	/** 卡片下方槽：分支行 + 底部扩展 */
+	const composerFooterSlot =
+		composerBranchRow || composerFooter ? (
 			<>
-				{branchRow || footerSlot ? (
-					<div className="ref-composer-stack-with-branch">
-						{capsule}
-						{branchRow}
-						{footerSlot}
-					</div>
-				) : (
-					capsule
-				)}
-				<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
+				{composerBranchRow}
+				{composerFooter}
 			</>
-		);
-	}
+		) : undefined;
 
-	// info topSlot（循环状态行等）独立于分支行渲染：bottom/hero 主槽均在胶囊上方展示
+	/** inline 编辑态不展示顶部槽 */
+	const composerTopSlot = slot === 'inline' ? undefined : topSlot;
+
+	// info 视觉外壳交由共享 Composer 承担，IDE 通过槽位注入富输入、工具行、发送与浮层
 	return (
-		<div className="ref-composer-stack-with-branch">
-			{topSlot}
-			{capsule}
-			{branchRow}
-			{footerSlot}
-			<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
-		</div>
+		<Composer
+			t={composerT}
+			variant={isHero ? 'hero' : 'stacked'}
+			extraClass={extraClass}
+			busy={newThreadPending}
+			topSlot={composerTopSlot}
+			footerSlot={composerFooterSlot}
+			afterBodySlot={composerAttachmentsSlot}
+			capsuleFooterSlot={composerCapsuleFooter}
+			overlaySlot={<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />}
+			renderInput={renderComposerInput}
+			renderToolbarStart={renderComposerToolbarStart}
+			renderToolbarEnd={renderComposerToolbarEnd}
+			renderSendButton={renderComposerSendButton}
+		/>
 	);
 }
