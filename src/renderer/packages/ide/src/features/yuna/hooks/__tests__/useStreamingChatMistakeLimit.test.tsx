@@ -301,6 +301,33 @@ describe('「等后台任务」标记写入（与生成态分离）', () => {
     expect(ctx.markAwaitingAsyncWork).toHaveBeenCalledWith('t1', false);
   });
 
+  it('jobs_changed 状态迁移帧不把线程置回生成态（任务结算/中止后不停留在停止键）', () => {
+    const ctx = buildSubscriptionRuntime({ inFlight: null, current: 't1' });
+    renderHook(() => useStreamingChatSubscription(ctx.runtime));
+
+    act(() => {
+      ctx.push({ type: 'async_job_update', kind: 'jobs_changed', threadId: 't1' });
+    });
+
+    expect(ctx.setAwaitingReply).not.toHaveBeenCalled();
+    expect(ctx.markAwaitingAsyncWork).not.toHaveBeenCalled();
+    // 不得把已收尾线程永久留在 in-flight 路由表（否则切回会话会误判为「仍在生成」）
+    expect(ctx.runtime.ipcInFlightChatThreadIdRef.current.has('t1')).toBe(false);
+  });
+
+  it('async_result 投递仍重挂 in-flight 路由并置回生成态（续跑轮事件不被门控丢弃）', () => {
+    const ctx = buildSubscriptionRuntime({ inFlight: null, current: 't1' });
+    renderHook(() => useStreamingChatSubscription(ctx.runtime));
+
+    act(() => {
+      ctx.push({ type: 'async_job_update', kind: 'async_result', threadId: 't1' });
+    });
+
+    expect(ctx.setAwaitingReply).toHaveBeenCalledWith(true);
+    expect(ctx.markAwaitingAsyncWork).toHaveBeenCalledWith('t1', false);
+    expect(ctx.runtime.ipcInFlightChatThreadIdRef.current.has('t1')).toBe(true);
+  });
+
   it('queue_dispatched 与 error 都清除等待后台标记（回到生成 / 终态语义）', () => {
     const dispatched = buildSubscriptionRuntime({ inFlight: 't1', current: 't2' });
     renderHook(() => useStreamingChatSubscription(dispatched.runtime));

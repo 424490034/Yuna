@@ -7,7 +7,7 @@
  * 推送到宿主 IDE 窗口渲染层（ide-chat:event 通道）。
  */
 
-import { app } from 'electron';
+import { app, type BrowserWindow } from 'electron';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
@@ -661,6 +661,12 @@ import {
 } from './ideAsyncJobs';
 // info worker 后台作业结果投递（async-result 帧 → 会话消息流）
 import { deliverKernelAsyncResult } from './ideKernelAsyncResult';
+// info 进行中轮次实时快照（统一事件出口累积；窗口重进恢复数据源）
+import {
+  beginLiveTurn,
+  clearLiveTurnSnapshot,
+  observeLiveTurnEvent,
+} from './liveTurnSnapshotStore';
 // info worker 后台作业登记（async-result 帧 → 后台任务面板可查询快照）
 import { recordWorkerAsyncJobResult } from './workerAsyncJobRegistry';
 // info live steering（J3-B）：工具执行与 steer 信号竞速（steeringInterruptCore 纯核心）
@@ -21922,7 +21928,44 @@ export function addIdeChatEventObserver(observer: IdeChatEventObserver): () => v
   };
 }
 
-/** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；窗口不存在时回退宿主，仍无则静默丢弃） */
+/** 线程展示窗口解析器（chatRpc 模块初始化注入；避免本模块静态依赖 chatRpc 形成环） */
+let threadWindowResolver: ((threadId: string) => string) | null = null;
+
+/** 注入线程展示窗口解析器（传 null 解绑；测试环境可缺省） */
+export function setIdeThreadWindowResolver(
+  resolver: ((threadId: string) => string) | null,
+): void {
+  threadWindowResolver = resolver;
+}
+
+/**
+ * 解析线程当前应投递的窗口：发起窗口/宿主窗口均失效（窗口关闭后重进）时按线程现展示窗口回退。
+ * @param yunaWinId 事件发起窗口 id
+ * @param threadId 事件归属线程
+ * @returns 存活窗口实例（无则 null）
+ */
+function resolveLiveChatTarget(
+  yunaWinId: string,
+  threadId: string,
+): BrowserWindow | null {
+  const direct = getYunaWindowById(yunaWinId);
+  if (direct && !direct.isDestroyed()) {
+    return direct;
+  }
+  const hostKey = resolveYunaWindowHostId(yunaWinId) ?? yunaWinId;
+  const host = getYunaWindowById(hostKey);
+  if (host && !host.isDestroyed()) {
+    return host;
+  }
+  if (!threadId || !threadWindowResolver) {
+    return null;
+  }
+  const resolved = threadWindowResolver(threadId);
+  const fallback = resolved ? getYunaWindowById(resolved) : null;
+  return fallback && !fallback.isDestroyed() ? fallback : null;
+}
+
+/** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；发起窗口失效时回退宿主或线程现展示窗口） */
 export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   // info 先通知线程事件订阅者（无 UI 渠道按线程消费）；订阅者异常不影响窗口推送
   const eventThreadId = readIdeChatEventThreadId(payload);
@@ -21931,6 +21974,8 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   }
   // info 旁路登记线程活动态（自动重试进行态），供协作共享读取，异常不外溢
   observeChatActivity(payload);
+  // info 累积进行中轮次实时快照：窗口关闭/重进期间事件无人接收，重进时据快照恢复
+  observeLiveTurnEvent(payload);
   // info 通知全局观察者（桌宠联动等旁路消费；异常隔离）
   for (const observer of ideChatEventObservers) {
     try {
@@ -21939,26 +21984,14 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
       // info 观察者异常静默（不阻断事件主链路）
     }
   }
-  // info 优先发给发起窗口自身：editor/终端等子窗口发起的会话，审批卡与流式事件必须回到发起窗口
-  const direct = getYunaWindowById(yunaWinId);
-  if (direct && !direct.isDestroyed()) {
-    direct.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
-    // info 交互门事件在窗口失焦/最小化时触发系统通知（基于实际投递窗口状态判定）
-    if (!eventThreadId || !isPetChatThreadId(eventThreadId)) {
-      notifyInteractionGateIfNeeded(yunaWinId, payload, direct);
-    }
+  const target = resolveLiveChatTarget(yunaWinId, eventThreadId);
+  if (!target) {
     return;
   }
-
-  // info 发起窗口已关闭时回退宿主窗口（会话事件不因窗口关闭而丢失）
-  const hostKey = resolveYunaWindowHostId(yunaWinId) ?? yunaWinId;
-  const win = getYunaWindowById(hostKey);
-  if (win && !win.isDestroyed()) {
-    win.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
-    if (!eventThreadId || !isPetChatThreadId(eventThreadId)) {
-      notifyInteractionGateIfNeeded(yunaWinId, payload, win);
-    }
-    return;
+  target.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
+  // info 交互门事件在窗口失焦/最小化时触发系统通知（基于实际投递窗口状态判定）
+  if (!eventThreadId || !isPetChatThreadId(eventThreadId)) {
+    notifyInteractionGateIfNeeded(yunaWinId, payload, target);
   }
 }
 
@@ -22143,6 +22176,8 @@ function scheduleAbortReconcile(
     }
     if (settleThreadRunEpoch(threadId, stuck.epoch)) {
       runningTurns.delete(threadId);
+      // info 强制收敛同步清实时快照，防对账后残留幽灵进行中内容
+      clearLiveTurnSnapshot(threadId);
     }
     // info 强制收敛补齐联动清理（幂等）：门注册表/子任务/后台任务
     abortInteractionWaitersForThread(threadId);
@@ -22183,6 +22218,8 @@ export function abortIdeChat(threadId: string): void {
   resetAsyncDeliveryForThread(threadId, '主对话已中止');
   // info 中止语义：丢弃尚未注入的步骤进度报告，避免旧步骤提示在新一轮误导模型
   clearThreadStepReports(threadId);
+  // info 中止即丢弃该线程实时快照：被中止轮的半截内容不得作为「进行中」在重进时复活
+  clearLiveTurnSnapshot(threadId);
   // info 对账兜底：轮次若因工具悬挂未在延时窗口内收敛，强制摘除防永久 chat-in-flight
   // info 绑定本次被中止的轮次条目：其后新登记的轮次（终止并发送续发的队首）不受本对账影响
   scheduleAbortReconcile(threadId, entry ?? null);
@@ -22405,7 +22442,10 @@ export async function resumeIdeTurnFromGate(params: {
   // info 登记运行轮（续跑窗口内 abort/会话快照可见；finally 必注销防残留）
   const controller = new AbortController();
   const runEpoch = beginThreadRunEpoch(threadId);
-  runningTurns.set(threadId, { controller, startedAt: Date.now(), epoch: runEpoch });
+  const resumeStartedAt = Date.now();
+  runningTurns.set(threadId, { controller, startedAt: resumeStartedAt, epoch: runEpoch });
+  // info 续跑轮实时快照以恢复起点重建（旧轮的残留片段不得混入）
+  beginLiveTurn(threadId, resumeStartedAt);
   try {
     switch (response.kind) {
       case 'tool_approval':
@@ -22510,6 +22550,8 @@ export async function resumeIdeTurnFromGate(params: {
     // info 按代次结算：续跑期间若已有更新轮次登记，旧代次迟到结算不得摘除新轮
     if (settleThreadRunEpoch(threadId, runEpoch)) {
       runningTurns.delete(threadId);
+      // info 续跑收尾清实时快照（恢复窗口已无进行中内容可重放）
+      clearLiveTurnSnapshot(threadId);
     }
     // info 轮内回退收口（续跑轮兜底）：门续跑重建工具集可能重执行 rewind 工具，
     // info 中止收敛后同样需要消费登记执行回退，防登记残留
@@ -23314,7 +23356,10 @@ export async function runIdeChatTurn(
   const controller = new AbortController();
   const runEpoch = beginThreadRunEpoch(threadId);
   activeRunEpochRef.value = runEpoch;
-  runningTurns.set(threadId, { controller, startedAt: Date.now(), epoch: runEpoch });
+  const turnStartedAt = Date.now();
+  runningTurns.set(threadId, { controller, startedAt: turnStartedAt, epoch: runEpoch });
+  // info 本轮实时快照重建（新轮覆盖旧残留；窗口关闭/重进时据此恢复进行中内容）
+  beginLiveTurn(threadId, turnStartedAt);
 
   // info 续跑取代：新一轮续跑开始时取消仍在途或欠账的旧评审，
   // info 其旁注不得再写入暂存或投递；被取代的改动登记欠账，待该续跑终态边界必审最终结果
@@ -30253,6 +30298,8 @@ export async function runIdeChatTurn(
     // info 旧代次迟到结算不得摘掉重跑轮/后续新轮的注册位）
     if (settleThreadRunEpoch(threadId, runEpoch)) {
       runningTurns.delete(threadId);
+      // info 轮终态清实时快照（落库消息已可承载最终内容）
+      clearLiveTurnSnapshot(threadId);
     }
     // info 轮终态：注销线程 CLI 域状态（同名线程后续非终端轮次不再沿用门控）
     setThreadTerminalCliMode(threadId, false);

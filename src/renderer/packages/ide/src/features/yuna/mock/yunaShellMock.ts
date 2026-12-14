@@ -93,6 +93,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'chat:abort',
   'chat:steer',
   'chat:pendingInteractions',
+  'chat:liveTurn',
   'chat:editResend',
   'chat:continue',
   // info 用量统计通道：设置面板与桌宠费用 pill 同走 IdeChatRpc，未注册会落 mock 兜底拿不到真实数据
@@ -2705,6 +2706,9 @@ const invokeHandler = async (
     case channel === 'chat:pendingInteractions':
       // info 浏览器 mock 模式无挂起交互门：返回空集（平台环境已走真实 RPC 不会到达此处）
       return { ok: true, items: [] };
+    case channel === 'chat:liveTurn':
+      // info 浏览器 mock 模式无主进程实时快照：返回空值（平台环境已走真实 RPC 不会到达此处）
+      return { ok: true, liveTurn: null };
     case channel === 'agent:keepLastTurn':
     case channel === 'agent:keepFile':
     case channel === 'agent:sendInput':

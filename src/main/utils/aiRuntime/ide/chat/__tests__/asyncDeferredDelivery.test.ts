@@ -12,6 +12,7 @@ import {
   flushDeferredAsyncResultsToQueue,
   takeAsyncResultFollowUps,
   hasDeferredAsyncResults,
+  enqueueFollowUpAndWaitIdle,
   type IdeFollowUpEntry,
 } from '../ideAsyncJobs';
 
@@ -108,5 +109,28 @@ describe('后台结果跨 prompt 投递', () => {
     expect(asides).toHaveLength(1);
     expect(asides[0].text).toContain('queued-output');
     expect(takeDeferredAsyncResults('t4')).toHaveLength(0);
+  });
+
+  it('延迟期已入队的后台结果转暂存，不派发新轮', async () => {
+    const { dispatched } = setup({ deferred: true });
+    await enqueueFollowUpAndWaitIdle({
+      kind: 'async_result',
+      threadId: 't5',
+      text: '预算已耗尽',
+      notice: '系统事件',
+      job: { id: 'job-5', type: 'bash', status: 'completed', startTime: 1000, label: '任务' },
+    });
+    expect(dispatched).toHaveLength(0);
+    const buffered = takeDeferredAsyncResults('t5');
+    expect(buffered).toHaveLength(1);
+    expect(buffered[0].text).toContain('预算已耗尽');
+    expect(buffered[0].jobs[0]?.jobId).toBe('job-5');
+  });
+
+  it('延迟期 steer 仍正常派发（用户消息不被闸门拦截）', async () => {
+    const { dispatched } = setup({ deferred: true });
+    await enqueueFollowUpAndWaitIdle({ kind: 'steer', threadId: 't6', text: '继续' });
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0].kind).toBe('steer');
   });
 });

@@ -22,6 +22,7 @@ import { ASIDE_COMMIT, YieldQueue, type AsideSettlement } from './asyncYieldQueu
 // info 批量结果投递消息构建（单条沿用既有模板、多条合并为一条）
 import {
   ASYNC_RESULT_KIND,
+  ASYNC_RESULT_ORIGIN,
   buildAsyncResultBatchMessage,
   type AsyncResultEntry,
   type BuiltAsyncResultMessage,
@@ -159,6 +160,50 @@ const yieldQueueByThread = new Map<string, YieldQueue<BuiltAsyncMessage>>();
 const autonomousDeferredThreads = new Set<string>();
 /** 每线程暂存的后台结果（下一条 prompt 合并消费） */
 const deferredResultsByThread = new Map<string, BuiltAsyncResultMessage[]>();
+
+/**
+ * 暂存一条后台结果（中止闸门/外部宿主期间不开新轮，用户下一条消息开轮时并入）。
+ * @param threadId 线程 id
+ * @param message 已构建的批量结果消息
+ */
+function bufferDeferredResult(threadId: string, message: BuiltAsyncResultMessage): void {
+  const buffered = deferredResultsByThread.get(threadId) ?? [];
+  buffered.push(message);
+  deferredResultsByThread.set(threadId, buffered);
+}
+
+/**
+ * 把待派发条目转成暂存结果（仅结果类；通知/停滞提醒无上下文承载价值，直接丢弃）。
+ * 缺少任务快照的结果类条目（中止后的残留回执）同样丢弃：用户点停止后不再承接后台结果。
+ * @param threadId 线程 id
+ * @param entry 待派发条目
+ */
+function deferFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): void {
+  const job = entry.job;
+  if (entry.kind !== 'async_result' || !job) {
+    return;
+  }
+  bufferDeferredResult(threadId, {
+    kind: ASYNC_RESULT_KIND,
+    text: entry.text,
+    notice: entry.notice ?? '',
+    jobs: [
+      {
+        jobId: job.id,
+        type: job.type,
+        ...(job.label ? { label: job.label } : {}),
+        status: job.status === 'failed' ? 'failed' : 'completed',
+        startTime: job.startTime,
+      },
+    ],
+    multiple: false,
+    ...(entry.modelId ? { modelId: entry.modelId } : {}),
+    origin: ASYNC_RESULT_ORIGIN,
+    epoch: entry.epoch ?? getAsyncDeliveryEpoch(threadId),
+    epochExempt: entry.epochExempt === true,
+  });
+}
+
 /**
  * 每线程异步投递代次（对话边界操作 +1）。
  * 代次是「这段对话是否还是同一个对话」的判据：重写 / 中止 / 线程删除推进代次后，
@@ -532,6 +577,16 @@ function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncMessage> {
     isStreaming: () => wiring?.isThreadRunning(threadId) ?? false,
     // info 空闲兜底出口：线程空闲时按既有后续轮派发机制开新轮（结果不丢）
     injectIdle: async (items) => {
+      // info 用户中止闸门 / 外部宿主线程：自主开轮一律暂停——结果转暂存（下一条用户消息开轮时并入），
+      // info 通知类丢弃，绝不在用户点停止后再把会话唤起
+      if (isAutonomousTurnDeferred(threadId)) {
+        for (const item of items) {
+          if (item.message.kind === ASYNC_RESULT_KIND) {
+            bufferDeferredResult(threadId, item.message);
+          }
+        }
+        return;
+      }
       for (const item of items) {
         if (item.message.kind === ASYNC_NOTIFY_KIND) {
           const notify = item.message;
@@ -846,10 +901,6 @@ function removeFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): void {
 }
 
 /**
- * 判定后续轮条目是否已陈旧（仅 async_result 投递参与代次校验）：
- * 条目入队时的对话代次与当前代次不一致即属已被作废的对话，不得再开新轮。
- */
-/**
  * 判定待派发条目是否属于作废的对话（对话代次已推进）。
  * 常驻服务完成通知豁免该判定：服务跨对话边界存活，其结束与哪一轮对话无关。
  * @param threadId 归属线程
@@ -865,6 +916,22 @@ function isStaleFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): boolea
     return false;
   }
   return entry.epoch !== undefined && entry.epoch !== getAsyncDeliveryEpoch(threadId);
+}
+
+/**
+ * 中止闸门（或外部宿主）期间拦截自主续跑条目：结果转暂存、通知丢弃并出队。
+ * steer 是用户消息，永不被闸门拦截。
+ * @param threadId 线程 id
+ * @param entry 队首条目
+ * @returns 是否已拦截并出队
+ */
+function holdAutonomousFollowUp(threadId: string, entry: IdeFollowUpEntry): boolean {
+  if (entry.kind === 'steer' || !isAutonomousTurnDeferred(threadId)) {
+    return false;
+  }
+  deferFollowUpEntry(threadId, entry);
+  removeFollowUpEntry(threadId, entry);
+  return true;
 }
 
 /** 派发泵：单消费者串行派发；等线程空闲（300ms 轮询）→ 派发 → 下一轮 */
@@ -898,6 +965,10 @@ async function pumpFollowUps(threadId: string): Promise<void> {
         removeFollowUpEntry(threadId, entry);
         continue;
       }
+      // info 中止闸门/外部宿主：自主条目不开轮（结果转暂存），不进入等待
+      if (holdAutonomousFollowUp(threadId, entry)) {
+        continue;
+      }
       // info 等线程空闲：投递/steer 与运行中轮次互斥，防双轮写库交错
       while (wiring?.isThreadRunning(threadId)) {
         await new Promise((r) => setTimeout(r, 300));
@@ -909,6 +980,10 @@ async function pumpFollowUps(threadId: string): Promise<void> {
       // info 该投递属于已被作废的对话，丢弃不开新轮
       if (isStaleFollowUpEntry(threadId, entry)) {
         removeFollowUpEntry(threadId, entry);
+        continue;
+      }
+      // info 等待期间用户可能已点停止：二次过闸（结果转暂存），绝不越过用户中止开轮
+      if (holdAutonomousFollowUp(threadId, entry)) {
         continue;
       }
       // info live steering 提前消费防护：等待空闲期间队首可能已被运行中轮取走，

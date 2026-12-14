@@ -19,6 +19,7 @@ import {
 	type ThreadVersionHint,
 } from './threadListVersionState';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
+import type { LiveTurnSnapshot } from '../../../../../../../shared/ide/liveTurn';
 import { debugLog } from '../utils/debugLog';
 import { isDevEnv } from '../components/panel/devEnv';
 import { resolveEffectiveCurrentId } from '../utils/threadFocusOwnership';
@@ -564,6 +565,7 @@ export function useThreads(
 					teamTurns?: unknown;
 					agentSession?: unknown;
 					codeCliAcpBinding?: unknown;
+					liveTurn?: LiveTurnSnapshot;
 				}
 			) => void,
 			opts?: LoadMessagesOptions,
@@ -582,6 +584,7 @@ export function useThreads(
 							teamTurns?: unknown;
 							agentSession?: unknown;
 							codeCliAcpBinding?: unknown;
+							liveTurn?: LiveTurnSnapshot;
 						};
 						const tIpcEnd = dev && typeof performance !== 'undefined' ? performance.now() : 0;
 						if (dev && tIpcStart) {
@@ -646,6 +649,7 @@ export function useThreads(
 								teamTurns: r.teamTurns,
 								agentSession: r.agentSession,
 								codeCliAcpBinding: r.codeCliAcpBinding,
+								liveTurn: r.liveTurn,
 							});
 						});
 							// info IPC 与状态更新已完成：先释放并发去重登记，避免后续回读复用旧 Promise

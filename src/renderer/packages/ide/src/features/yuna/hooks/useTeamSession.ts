@@ -9,6 +9,8 @@ import {
 	type LiveAgentBlocksState,
 } from '../utils/liveAgentBlocks';
 import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
+import { buildReplayedLiveRole } from '../utils/liveTurnReplay';
+import type { LiveTurnSnapshot } from '../../../../../../../shared/ide/liveTurn';
 import { useI18nOptional } from '../i18n';
 import type { PlanQuestion } from '../utils/planParser';
 import { extractTeamLeadNarrative } from '../utils/teamWorkflowText';
@@ -1287,6 +1289,37 @@ export function useTeamSession() {
 		[i18n]
 	);
 
+	/**
+	 * 恢复进行中团队轮次的专家实时内容（窗口重进 / 切回会话）。
+	 * 只回填流式正文/思考/工具块，不改变选中任务（避免劫持编辑器布局）。
+	 */
+	const restoreTeamLiveTurn = useCallback(
+		(threadId: string, liveTurn: LiveTurnSnapshot) => {
+			if (liveTurn.roles.length === 0) {
+				return;
+			}
+			if (!sessionsRef.current[threadId]) {
+				sessionsRef.current[threadId] = emptySession();
+			}
+			const session = sessionsRef.current[threadId]!;
+			for (const role of liveTurn.roles) {
+				const replayed = buildReplayedLiveRole(role);
+				const workflow =
+					role.scope.teamRoleKind === 'lead'
+						? ensureLeaderWorkflow(session, role.scope)
+						: ensureRoleWorkflow(session.roleWorkflowByTaskId, role.scope);
+				workflow.streaming = replayed.streaming;
+				workflow.streamingThinking = replayed.streamingThinking;
+				workflow.liveBlocks = replayed.liveBlocks;
+				workflow.awaitingReply = true;
+				workflow.lastUpdatedAt = liveTurn.updatedAt;
+			}
+			session.updatedAt = Date.now();
+			scheduleFlush(threadId, true);
+		},
+		[scheduleFlush]
+	);
+
 	// info 漂移同步：主进程 team_session_sync 推送（提案挂起时）到达后，仅当本地会话缺失或
 	// 挂起提案 id 与主进程不一致（恢复后事件链路漂移、陈旧审批卡）时以主进程快照重建；
 	// 一致则忽略（避免运行中会话被快照覆盖实时流式状态）
@@ -1323,6 +1356,7 @@ export function useTeamSession() {
 			getTeamTurns,
 			restoreTeamSession,
 			restoreTeamTurns,
+			restoreTeamLiveTurn,
 			syncTeamSessionIfDrifted,
 			markTeamPlanProposalDecided,
 		}),
@@ -1340,6 +1374,7 @@ export function useTeamSession() {
 			getTeamTurns,
 			restoreTeamSession,
 			restoreTeamTurns,
+			restoreTeamLiveTurn,
 			syncTeamSessionIfDrifted,
 			markTeamPlanProposalDecided,
 		]

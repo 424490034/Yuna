@@ -218,6 +218,14 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 		if (!shell) {
 			return;
 		}
+		// info 新建会话前把仍在生成的线程可见缓冲快照到离屏草稿，切回该线程时无需重新拉取
+		snapshotInflightStoreIntoDraft({
+			leavingThreadId: currentIdRef.current,
+			ipcInflightThreadIds: ipcInFlightChatThreadIdRef.current,
+			draftsRef: offThreadStreamDraftsRef,
+			startedAt: streamStartedAtRef.current,
+			firstTokenAt: firstTokenAtRef.current,
+		});
 		const r = (await shell.invoke('threads:create')) as { id: string };
 		await refreshThreads();
 		setCurrentId(r.id);
@@ -264,6 +272,9 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 		composerRichHeroRef,
 		streamStartedAtRef,
 		firstTokenAtRef,
+		currentIdRef,
+		ipcInFlightChatThreadIdRef,
+		offThreadStreamDraftsRef,
 	]);
 
 	onNewThreadRef.current = onNewThread;

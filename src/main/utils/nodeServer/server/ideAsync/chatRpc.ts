@@ -86,6 +86,7 @@ import {
   removeSubAgentTasksForThread,
   resolveIdeThreadModelRuntime,
   runIdeChatTurn,
+  setIdeThreadWindowResolver,
   listSubAgentSnapshotViews,
   snapshotSubAgentRegistry,
   restoreSubAgentRegistry,
@@ -846,8 +847,21 @@ import {
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
 import {
   broadcastToYunaWindows,
+  getYunaWindowById,
   getYunaWindowKindById,
 } from '../../../routerWin/ide/yunaAppWindow';
+// info 用户中止闸门（中止后一切自主开轮暂停，直到用户显式发消息）
+import {
+  clearAutoResumeFence,
+  isAutoResumeFenced,
+  setAutoResumeFence,
+} from '../../../aiRuntime/ide/chat/autoResumeFence';
+// info 进行中轮次实时快照（窗口重进 / 切回会话时恢复正文本地无缓冲的内容）
+import {
+  beginLiveTurn,
+  clearLiveTurnSnapshot,
+  readLiveTurnSnapshot,
+} from '../../../aiRuntime/ide/chat/liveTurnSnapshotStore';
 // info 侧栏线程摘要（签名指纹 + LRU 缓存 + diff 统计 + 副标题提取）
 import {
   isTimestampToday,
@@ -3916,6 +3930,9 @@ function installChatRpcRegistrationSinks(): void {
     scheduleQueueDrain(threadId);
   });
 
+  // info 线程展示窗口解析器注入（模块初始化一次）：发起窗口已关闭时事件按线程现展示窗口回退投递
+  setIdeThreadWindowResolver((threadId) => readThreadWin(threadId));
+
   // info 身份迁移 sink 注册（模块初始化一次；saveUntitled untitled→file 身份切换时由 workspaceRpc 触发，
   // threads 会话归属随身份迁移以保留用户数据；反向注册避免 workspaceRpc→chatRpc 循环依赖）
   registerIdentityMigrationSink((fromIdentity, toIdentity) => {
@@ -5178,6 +5195,8 @@ function dispatchTeamTurn(
   // info 团队编排器无单 agent 轮次上下文通道：信封块随规划上下文承载，
   // info 且必须前置——下游按头部截断，尾部追加会在超长历史下被裁掉
   const planningHistoryText = composeTeamPlanningText(threadHistoryText, featureTurn);
+  // info 团队轮实时快照起点（窗口重进按角色域恢复专家流式内容）
+  beginLiveTurn(threadId, Date.now());
   return startTeamTurn({
     yunaWinId,
     threadId,
@@ -5269,6 +5288,8 @@ function startChatSendForTeam(
   if (isTeamSessionRunning(threadId) || isIdeChatRunning(threadId)) {
     return { ok: false, error: 'chat-in-flight' };
   }
+  // info 用户显式发送即解除中止闸门（团队轮同样恢复自主开轮）
+  clearAutoResumeFence(threadId);
   const snapshot = readSnapshot();
   const thread = snapshot.threads.find((t) => t.id === threadId);
   if (!thread) {
@@ -5417,17 +5438,46 @@ function rememberThreadWin(threadId: string, yunaWinId: string): void {
   }
 }
 
-/** 读取线程派发窗口（未记忆时回退当前聚焦该线程的窗口） */
+/**
+ * 读取会话时重绑事件路由：仅当记忆窗口已失效（窗口关闭后重进）才改绑当前读取窗口。
+ * 存活窗口的记忆不被其他窗口的后台读取（嵌入面板/桌宠等）抢占。
+ * @param threadId 线程 id
+ * @param yunaWinId 当前读取窗口 id
+ */
+function rebindThreadWinOnRead(threadId: string, yunaWinId: string): void {
+  if (!threadId || !yunaWinId) {
+    return;
+  }
+  if (!getYunaWindowById(yunaWinId)) {
+    return;
+  }
+  const remembered = threadWinByThread.get(threadId);
+  if (remembered && getYunaWindowById(remembered)) {
+    return;
+  }
+  threadWinByThread.set(threadId, yunaWinId);
+}
+
+/** 读取线程派发窗口（记忆窗口已销毁时回退当前聚焦该线程的存活窗口并回写） */
 function readThreadWin(threadId: string): string {
   const remembered = threadWinByThread.get(threadId);
   if (remembered) {
-    return remembered;
+    // info 窗口关闭后记忆会指向已销毁实例：不校验会让事件永久投给死窗口（重进后收不到流）
+    if (getYunaWindowById(remembered)) {
+      return remembered;
+    }
+    threadWinByThread.delete(threadId);
   }
   const snapshot = readSnapshot();
   for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
-    if (cur === threadId) {
-      return winId;
+    if (cur !== threadId) {
+      continue;
     }
+    if (!getYunaWindowById(winId)) {
+      continue;
+    }
+    threadWinByThread.set(threadId, winId);
+    return winId;
   }
   return '';
 }
@@ -5477,6 +5527,11 @@ function isDeliveryTurnMessage(messages: IdeChatMessage[]): boolean {
  * 抛错由调用方（派发泵/投递重试）按退避重试。
  */
 async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
+  // info 用户中止闸门最后一道防线：系统投递（结果/通知/停滞提醒）不得越过中止开新轮；
+  // info steer 是用户消息，不受闸门约束
+  if (entry.kind !== 'steer' && isAutoResumeFenced(entry.threadId)) {
+    return;
+  }
   // info 代次二次校验：投递所属对话代次已变更（用户重写 / 主对话中止 / 线程删除）→
   // info 旧对话的回执不再开新轮（防旧 job 回执影响新对话的模型输出）
   if (
@@ -5879,8 +5934,9 @@ app.once('before-quit', () => asyncJobsChangeCoalescer.dispose());
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
-  // info 外部宿主线程（ACP 绑定/显式标记）空闲时后台结果只暂存到下一轮，不自动开轮
-  shouldDeferAutonomousTurn: (threadId) => Boolean(readSnapshot().codeCliAcpBindings[threadId]),
+  // info 外部宿主线程（ACP 绑定/显式标记）或用户已中止（闸门置位）时空闲只暂存到下一轮，不自动开轮
+  shouldDeferAutonomousTurn: (threadId) =>
+    Boolean(readSnapshot().codeCliAcpBindings[threadId]) || isAutoResumeFenced(threadId),
   // info ACP 无轮内折入通道：始终走暂存；内置线程按运行态折入当前轮
   hasClientPromptInFlight: (threadId) =>
     readSnapshot().codeCliAcpBindings[threadId] ? false : isIdeChatRunning(threadId),
@@ -6483,6 +6539,10 @@ function clearGoalContinuationRetry(threadId: string): void {
 const goalContinuationScheduler = createContinuationScheduler({
   evaluate: evaluateGoalContinuation,
   dispatch: (threadId) => {
+    // info 用户中止闸门：中止后即使定时器到点也不得自主开轮（等用户显式继续/发消息）
+    if (isAutoResumeFenced(threadId)) {
+      return;
+    }
     // info 记录本轮起点消息数，轮末据此切片计算活动指纹
     goalContinuationMessageBaselines.set(
       threadId,
@@ -6541,6 +6601,11 @@ function scheduleGoalContinuationDispatch(
   threadId: string,
   attempt: number,
 ): void {
+  // info 用户中止闸门：中止后不再排程自动续跑（用户下一条消息开轮后闸门才解除）
+  if (isAutoResumeFenced(threadId)) {
+    clearGoalContinuationRetry(threadId);
+    return;
+  }
   const ctx = readGoalContinuationContext(threadId);
   if (shouldScheduleContinuation(ctx)) {
     clearGoalContinuationRetry(threadId);
@@ -6854,6 +6919,12 @@ function dispatchGenericContinuation(threadId: string): void {
  * 命中其他阻塞源（pending 用户输入/后台任务/子代理/交互门）或达上限则放弃。
  */
 function scheduleContinuationDispatch(threadId: string, attempt = 0): void {
+  // info 用户中止闸门：中止后通用续跑一律不派发（待派发条目一并丢弃，等用户显式发消息）
+  if (isAutoResumeFenced(threadId)) {
+    pendingContinuationByThread.delete(threadId);
+    resetContinuationSagaState(threadId);
+    return;
+  }
   const pending = pendingContinuationByThread.get(threadId);
   if (!pending) {
     return;
@@ -6910,6 +6981,11 @@ async function scheduleGenericContinuationTurn(
   threadId: string,
   signal: TurnCompletionSignal,
 ): Promise<void> {
+  // info 用户中止闸门：中止后不再判定/排程任何通用续跑
+  if (isAutoResumeFenced(threadId)) {
+    resetContinuationSagaState(threadId);
+    return;
+  }
   const settings = readAutoContinuationSettings();
   const round = continuationRoundByThread.get(threadId) ?? 0;
   // info 自适应预算：基础额度 + 有进展轮次奖励，连续无进展仍由长任务熔断负责
@@ -7186,7 +7262,9 @@ function resetGenericContinuation(threadId: string): void {
   resetContinuationSagaState(threadId);
   pendingContinuationByThread.delete(threadId);
   thinkingLoopRedirectByThread.delete(threadId);
-  // info 同步取消 goal 续跑待派发重试（用户新消息/中止优先于自动续跑）
+  // info 同步取消 goal 续跑待派发（调度器已排程的 800ms 复核定时器必须撤销，
+  // info 否则用户中止后定时器仍会派发续跑轮）
+  goalContinuationScheduler.cancel(threadId);
   clearGoalContinuationRetry(threadId);
   const timer = continuationRetryTimers.get(threadId);
   if (timer !== undefined) {
@@ -9801,10 +9879,12 @@ async function runCompactionForThread(
     return { compacted: false, error: message };
   } finally {
     compactionInProgressByThread.delete(threadId);
-    // info 压缩成功后恢复被中止的轮次；有排队用户输入时让位给用户消息
+    // info 压缩成功后恢复被中止的轮次；有排队用户输入时让位给用户消息；
+    // info 用户已中止（闸门置位）时不再自动恢复（等用户显式发消息）
     if (
       resumeInterruptedTurn &&
       resumeEligible &&
+      !isAutoResumeFenced(threadId) &&
       readAutoContinuationSettings().enabled &&
       (readSnapshot().pendingQueues[threadId]?.length ?? 0) === 0
     ) {
@@ -10250,6 +10330,8 @@ function startChatSendCore(
   if (!featureEnvelope.ok) {
     return { ok: false, error: `invalid-feature-envelope:${featureEnvelope.error}` };
   }
+  // info 用户显式发送即解除中止闸门：新轮起，自主续跑随用户消息恢复（含 /compact 等命令轮）
+  clearAutoResumeFence(threadId);
   // info 内置斜杠命令统一走注册表解析：compact 支持 mode/focus，context 不接受参数，export 允许格式参数
   // info suppressCommandIntercept：编排派发时以命令原文作为可见气泡，但不再二次拦截（防递归）
   const builtinCommand =
@@ -11636,6 +11718,9 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-delete-payload' };
       }
       abortIdeChat(threadId);
+      // info 线程已删除：中止闸门与实时快照随之作废（防残留状态泄漏到同 id 新线程）
+      clearAutoResumeFence(threadId);
+      clearLiveTurnSnapshot(threadId);
       // info 插件事件：会话销毁广播（官方 `session/disposed` `[session]` 载荷；有监听时零开销派发）
       emitCordisSessionDisposed({ threadId });
       // info 侧路问答联动取消并清理侧路历史（防删除线程后仍在途推送）
@@ -11791,6 +11876,14 @@ async function dispatchChatRpcAction(
       const teamSession = threadId ? getIdeTeamSessionSnapshot(threadId) : null;
       // info 该线程全部团队轮次快照（历史时间线混排数据源）
       const teamTurns = threadId ? getIdeTeamTurnSnapshots(threadId) : [];
+      // info 进行中轮次实时内容（窗口重进/切回会话时渲染层无本地缓冲，靠它恢复正文/思考/工具卡片）
+      // info 起点取运行态权威时刻，避免按首个事件时刻计时导致耗时偏短
+      const runningStartedAt = threadId
+        ? getIdeRunningTurnSummaries().find((item) => item.threadId === threadId)?.startedAt
+        : undefined;
+      const liveTurn = threadId ? readLiveTurnSnapshot(threadId, runningStartedAt) : null;
+      // info 读取即重绑事件路由：窗口关闭后重进，后续流式事件回到当前展示窗口
+      rebindThreadWinOnRead(threadId, yunaWinId);
       // info 入站凭据还原只作用于模型自产内容（assistant 正文与模型摘要），快照原值保持不变
       const secretRestorer = await createRuntimeSecretRestorer().catch(() => null);
       // info 统一消息出口：凭据还原 + 推理完整性剥离（全量与分页共用）
@@ -11821,6 +11914,7 @@ async function dispatchChatRpcAction(
             codeCliAcpBinding,
             ...(teamSession ? { teamSession } : {}),
             ...(teamTurns.length > 0 ? { teamTurns } : {}),
+            ...(liveTurn ? { liveTurn } : {}),
           };
         } catch (error) {
           // info 非法游标显式报错，避免调用方静默错页
@@ -11846,6 +11940,7 @@ async function dispatchChatRpcAction(
         codeCliAcpBinding,
         ...(teamSession ? { teamSession } : {}),
         ...(teamTurns.length > 0 ? { teamTurns } : {}),
+        ...(liveTurn ? { liveTurn } : {}),
       };
     }
     // info 会话历史全文搜索（最新线程优先；按当前工作区过滤）
@@ -11892,6 +11987,9 @@ async function dispatchChatRpcAction(
         reconcileStaleAgentSession(snapshot, yunaWinId, [threadId]);
       }
       const entry = snapshot.agentSessions[threadId];
+      // info 进行中轮次实时内容（窗口重进恢复数据源）+ 读取即重绑事件路由
+      const liveTurn = readLiveTurnSnapshot(threadId, running?.startedAt);
+      rebindThreadWinOnRead(threadId, yunaWinId);
       if (!running && !entry) {
         return { ok: true, session: null };
       }
@@ -11902,7 +12000,7 @@ async function dispatchChatRpcAction(
           deriveStartedEntry(threadId, { lastUserText: '', lastAssistantText: '' }, running.startedAt),
         );
         attachSubAgentLiveOutput(session);
-        return { ok: true, session };
+        return { ok: true, session, ...(liveTurn ? { liveTurn } : {}) };
       }
       if (running && entry && entry.status !== 'running') {
         // info 快照滞后（持久化为终态但实际又在运行）：以运行态覆盖
@@ -11914,12 +12012,12 @@ async function dispatchChatRpcAction(
           }, running.startedAt),
         );
         attachSubAgentLiveOutput(session);
-        return { ok: true, session };
+        return { ok: true, session, ...(liveTurn ? { liveTurn } : {}) };
       }
       // info 终态条目也可能有存活的后台子任务流（TaskCreate 异步收尾），同样注入
       const session = buildAgentSessionSnapshot(threadId, entry);
       attachSubAgentLiveOutput(session);
-      return { ok: true, session };
+      return { ok: true, session, ...(liveTurn ? { liveTurn } : {}) };
     }
     // info 子 agent 输入注入：线程运行中时排队（interrupt 语义标记）；未运行提示走正常发送
     case 'agent:sendInput': {
@@ -12478,6 +12576,8 @@ async function dispatchChatRpcAction(
       if (!featureEnvelope.ok) {
         return { ok: false, error: `invalid-feature-envelope:${featureEnvelope.error}` };
       }
+      // info 用户显式「继续」与发送同语义：解除中止闸门（自主续跑随用户动作恢复）
+      clearAutoResumeFence(threadId);
       // info 流 nonce 随两类续跑派发回传，保证增量/终态事件通过渲染层陈旧过滤
       const streamNonce =
         typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined;
@@ -12560,6 +12660,11 @@ async function dispatchChatRpcAction(
         aiLogger.debug(`[ideChat] 中止请求转后台工具: thread=${threadId || 'unknown'}`);
       }
       abortIdeChat(threadId);
+      // info 用户中止闸门置位：此后该线程一切自主开轮（目标续跑/通用续跑/后台结果兜底/服务完成）
+      // info 一律暂停，直到用户再次显式发消息（steer/发送）或显式继续
+      if (threadId) {
+        setAutoResumeFence(threadId, '用户中止');
+      }
       // info 侧路问答同线程联动取消（取消安全：中止生成且不写侧路历史）
       cancelBtwQuestion(threadId);
       // info 用户中止即抢占：重置通用续跑计数并取消待派发定时；断跨轮循环防护连续序列
@@ -12577,6 +12682,18 @@ async function dispatchChatRpcAction(
         flushQueueToComposer(threadId);
       }
       return { ok: true };
+    }
+    // info 读取线程进行中轮次的实时快照：渲染层切回仍在生成的会话且无本地缓冲时据此恢复
+    case 'chat:liveTurn': {
+      const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      // info 起点取运行态权威时刻，避免按首个事件时刻计时导致耗时偏短
+      const runningStartedAt = getIdeRunningTurnSummaries().find(
+        (item) => item.threadId === threadId,
+      )?.startedAt;
+      return { ok: true, liveTurn: readLiveTurnSnapshot(threadId, runningStartedAt) };
     }
     // info 侧路问答结果回填：按侧路轮读取一次性上下文（不写主会话历史）
     case 'chat:btwBackfill': {
@@ -12617,6 +12734,8 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'not-running' };
       }
       rememberThreadWin(threadId, yunaWinId);
+      // info 用户显式 steer 即解除中止闸门（自主开轮恢复）
+      clearAutoResumeFence(threadId);
       // info 用户 steer 即抢占：重置通用续跑计数并取消待派发定时
       resetGenericContinuation(threadId);
       // info 唤醒该线程全部在等 run_command 前台等待（无等待者时 no-op，仅续跑轮）

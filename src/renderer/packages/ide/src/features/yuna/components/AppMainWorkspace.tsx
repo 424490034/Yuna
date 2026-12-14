@@ -338,6 +338,7 @@ import { ensureDraftHasLiveBlocks } from '../utils/streamInflightSnapshot';
 import {
   buildReplayedLiveTurn,
   hasRestorableLiveTurn,
+  shouldApplyReplayedText,
 } from '../utils/liveTurnReplay';
 import type { LiveTurnSnapshot } from '../../../../../../../shared/ide/liveTurn';
 import {
@@ -1406,6 +1407,97 @@ function AppMainWorkspaceInner() {
     }
   }, [composerMode]);
 
+  /**
+   * 把主进程实时快照写入渲染态（正文/思考/工具卡片按实时流口径重放）。
+   * 本地已累积同一段更新内容时保留本地，避免快照晚到导致正文倒退。
+   */
+  const applyLiveTurnSnapshot = useCallback(
+    (threadId: string, liveTurn: LiveTurnSnapshot): boolean => {
+      if (liveTurn.threadId !== threadId || !hasRestorableLiveTurn(liveTurn)) {
+        return false;
+      }
+      // info 团队轮：内容按角色域恢复到专家工作流，主聊天侧无块级流
+      if (liveTurn.roles.length > 0) {
+        restoreTeamLiveTurn(threadId, liveTurn);
+      } else {
+        const current = streamingStore.getStreaming();
+        const replayed = buildReplayedLiveTurn(liveTurn);
+        // info 本地缓冲已含该快照（切回瞬间仍有增量到达）时保留本地，避免内容倒退
+        if (shouldApplyReplayedText(current, replayed.streaming)) {
+          streamingStore.flush();
+          setStreaming(replayed.streaming);
+          setStreamingThinking(replayed.streamingThinking);
+          setLiveAssistantBlocks(() => structuredClone(replayed.liveBlocks));
+        }
+      }
+      // info 计时锚点取主进程权威时刻：耗时与首 token 时刻不因窗口重进而归零
+      streamStartedAtRef.current = liveTurn.startedAt;
+      firstTokenAtRef.current = liveTurn.firstTokenAt;
+      streamThreadRef.current = threadId;
+      setAwaitingReply(true);
+      setStreamingThreadId(threadId);
+      return true;
+    },
+    [
+      setStreaming,
+      setStreamingThinking,
+      setLiveAssistantBlocks,
+      setAwaitingReply,
+      setStreamingThreadId,
+      streamStartedAtRef,
+      firstTokenAtRef,
+      streamThreadRef,
+      restoreTeamLiveTurn,
+    ],
+  );
+
+  /**
+   * 无离屏草稿时从主进程补拉进行中轮次快照（新建会话离开后切回、窗口重进后切回）。
+   * 快照为权威来源；确实无内容时才清空可见缓冲，避免残留其他线程的正文/思考/工具块。
+   */
+  const restoreInFlightLiveTurnFromMain = useCallback(
+    async (threadId: string) => {
+      if (!shell || !threadId) {
+        return;
+      }
+      // info 离屏草稿存在时以草稿为准（累积到此的增量比快照更新）
+      if (offThreadStreamDraftsRef.current[threadId]) {
+        return;
+      }
+      let liveTurn: LiveTurnSnapshot | null = null;
+      try {
+        const r = (await shell.invoke('chat:liveTurn', threadId)) as {
+          ok?: boolean;
+          liveTurn?: LiveTurnSnapshot | null;
+        };
+        liveTurn = r?.liveTurn ?? null;
+      } catch {
+        liveTurn = null;
+      }
+      // info 拉取期间已切走：不动当前可见缓冲
+      if (currentIdRef.current !== threadId) {
+        return;
+      }
+      if (liveTurn && applyLiveTurnSnapshot(threadId, liveTurn)) {
+        return;
+      }
+      // info 无快照可恢复：清空可见缓冲，避免残留其他线程的正文/思考/工具块
+      streamingStore.flush();
+      setStreaming('');
+      setStreamingThinking('');
+      resetLiveAgentBlocks();
+    },
+    [
+      shell,
+      applyLiveTurnSnapshot,
+      currentIdRef,
+      offThreadStreamDraftsRef,
+      setStreaming,
+      setStreamingThinking,
+      resetLiveAgentBlocks,
+    ],
+  );
+
   /** 切回仍在后台运行的线程时，恢复暂停态；若有离屏累积草稿则一并铺回 UI */
   const restoreInFlightThreadUiIfNeeded = useCallback(
     (threadId: string) => {
@@ -1422,16 +1514,13 @@ function AppMainWorkspaceInner() {
           structuredClone(normalized.liveAssistantBlocks),
         );
         delete offThreadStreamDraftsRef.current[threadId];
-      } else {
-        // 无草稿可恢复：清空可见缓冲，避免残留其他线程的正文/思考/工具块
-        streamingStore.flush();
-        setStreaming('');
-        setStreamingThinking('');
-        resetLiveAgentBlocks();
+        // 恢复本轮流计时：缺失时以当前时刻兜底，保证「正在思考」实时卡片与耗时可见
+        streamStartedAtRef.current = draft.startedAt ?? Date.now();
+        firstTokenAtRef.current = draft.firstTokenAt ?? null;
       }
-      // 恢复本轮流计时：缺失时以当前时刻兜底，保证「正在思考」实时卡片与耗时可见
-      streamStartedAtRef.current = draft?.startedAt ?? Date.now();
-      firstTokenAtRef.current = draft?.firstTokenAt ?? null;
+      // info 主进程实时快照为权威来源：草稿只累积到离开时刻，切回后补齐期间的增量；
+      // info 无草稿（新建会话离开 / 窗口重进）时同样据此恢复，不再无条件清空已恢复内容
+      void restoreInFlightLiveTurnFromMain(threadId);
       streamThreadRef.current = threadId;
       setAwaitingReply(true);
       setStreamingThreadId(threadId);
@@ -1440,7 +1529,6 @@ function AppMainWorkspaceInner() {
       setStreaming,
       setStreamingThinking,
       setLiveAssistantBlocks,
-      resetLiveAgentBlocks,
       setAwaitingReply,
       setStreamingThreadId,
       streamStartedAtRef,
@@ -1448,6 +1536,7 @@ function AppMainWorkspaceInner() {
       streamThreadRef,
       ipcInFlightChatThreadIdRef,
       offThreadStreamDraftsRef,
+      restoreInFlightLiveTurnFromMain,
     ],
   );
 
@@ -1464,40 +1553,9 @@ function AppMainWorkspaceInner() {
       if (offThreadStreamDraftsRef.current[threadId]) {
         return;
       }
-      if (!hasRestorableLiveTurn(liveTurn)) {
-        return;
-      }
-      // info 团队轮：内容按角色域恢复到专家工作流，主聊天侧无块级流
-      if (liveTurn.roles.length > 0) {
-        restoreTeamLiveTurn(threadId, liveTurn);
-        setAwaitingReply(true);
-        setStreamingThreadId(threadId);
-        return;
-      }
-      const replayed = buildReplayedLiveTurn(liveTurn);
-      streamingStore.flush();
-      setStreaming(replayed.streaming);
-      setStreamingThinking(replayed.streamingThinking);
-      setLiveAssistantBlocks(() => structuredClone(replayed.liveBlocks));
-      // info 计时锚点取主进程权威时刻：耗时与首 token 时刻不因窗口重进而归零
-      streamStartedAtRef.current = liveTurn.startedAt;
-      firstTokenAtRef.current = liveTurn.firstTokenAt;
-      streamThreadRef.current = threadId;
-      setAwaitingReply(true);
-      setStreamingThreadId(threadId);
+      applyLiveTurnSnapshot(threadId, liveTurn);
     },
-    [
-      setStreaming,
-      setStreamingThinking,
-      setLiveAssistantBlocks,
-      setAwaitingReply,
-      setStreamingThreadId,
-      streamStartedAtRef,
-      firstTokenAtRef,
-      streamThreadRef,
-      offThreadStreamDraftsRef,
-      restoreTeamLiveTurn,
-    ],
+    [applyLiveTurnSnapshot, offThreadStreamDraftsRef],
   );
 
   /** 设置某线程的用户输入请求 */

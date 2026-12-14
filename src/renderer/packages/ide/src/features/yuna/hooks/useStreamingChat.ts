@@ -1246,8 +1246,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			if (payload.type === 'async_job_update') {
 				// info 后台任务事件（旁路 inFlight/nonce 门控）：
 				// job_settled=任务结算 → toast 提示（可点击跳转线程）；
+				// jobs_changed=状态迁移合帧 → 仅刷新侧栏/任务面板（不代表要开新轮）；
 				// async_result/steer=结果投递或续跑轮派发 → 重挂 in-flight 路由，
 				// 让主进程 dispatchTurn 推出的无 streamNonce 轮级事件通过门控进入正常流式渲染
+				if (payload.kind === 'jobs_changed') {
+					// info 状态迁移帧在任务结束/中止时也会到达：若按「即将开轮」处理会把已收尾的线程
+					// info 置回生成态（停止键常驻、收发失能）并永久留在 in-flight 路由表
+					refreshThreadsThrottled();
+					return;
+				}
 				if (payload.kind === 'job_settled') {
 					// info 三态结算：completed=成功 / failed=失败 / cancelled=被中止或对话重写作废
 					// info cancelled 不是失败（重写会作废在跑的后台任务），用非错误样式 + 独立文案

@@ -26,6 +26,7 @@ import {
   resolveCostGateBudgets,
   resolveCostGatePricing,
 } from '../chat/ideChatService';
+import { clearLiveTurnSnapshot } from '../chat/liveTurnSnapshotStore';
 import { formatMoney } from '../chat/costGateCore';
 import { extractSubagentGateUsage } from '../chat/subAgentCostGateCore';
 // info 只读形态设备传输补位（外移设备在专家/规划工具面保持可达）
@@ -3646,6 +3647,8 @@ export function cancelTeamSession(threadId: string, reason: string): void {
     return;
   }
   runtimeSessions.delete(threadId);
+  // info 团队轮实时快照随会话取消作废：中止后的半截专家流不得在重进时复活为「进行中」
+  clearLiveTurnSnapshot(threadId);
   ctx.controller.abort();
   for (const task of ctx.record.tasks) {
     if (
