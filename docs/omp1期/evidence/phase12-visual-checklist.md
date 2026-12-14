@@ -272,3 +272,29 @@
 
 - 通过：W3 缺陷修复+实机回归（G1-06 的 run_command 卡出现场景已复验——卡渲染正常）、TERM-5（收口）、TERM-9（截图归档级）、T09-3（W6 关闭）、G5-01（RewindPanel/Alt+B 收口）。
 - 仍待人工：G5-02 活动任务面板、G5-08（需 >20s 静默慢请求）、G1-06 慢步高亮（依赖 R2 时长埋点）、媒体三项、TERM-2 拖出窗口/幽灵行、TERM-9 像素级、G5-01 多分支 lane 连线、BR-1/BR-2、COL-1、深色像素级全量复核。
+
+### 16.7 第四批次记录（2026-12-14 午间，worktree `verify-c3`@p20/verify-c3 @1987849aa，PORT 3124 / CDP 9228 / nodeServer 13114）
+
+> 独立 worktree + 独立 pnpm install + electron 手动 install（pnpm10 拦 postinstall）；新 userData 需先设 `providerIdentity.preset=opencode`（996ai 中转强制 `x-opencode-session`，缺失时 HTTP 400 MissingSessionID）；CDP `Input.insertText` 不触发 React onInput（draftSegments 空 → 发送按钮 disabled），必须逐字符 `Input.dispatchKeyEvent type:'char'`（typetext.mjs）。
+
+#### 16.7.1 本批次通过项
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| G5-01（多分支收口） | fork 后 RewindPanel 渲染 2 分支 lane 连线（`ref-session-graph-lane`/`__cell`）+ fork badge + `└─` 缩进 + Alt+B 图↔列表切换；列表视图分支条目齐全 | p12v4-rewind-lanes.png / p12v4-rewind-list.png |
+| G5-02（收口） | >60s 命令自动转后台：job 注册后面板自动显示任务行（无需手动刷新）——「类型 命令 / 标题 / 启动时刻 / 运行中 · Ns · 输出 x.x KB / 管道 · command stdout/stderr → job output buffer / 当前步骤 ping」；实时跟随 active；完成后卡片「已完成 · 已投递 · 用时 Ns · 输出 x.x KB」+ 时间线 + **最后步骤「慢 15.1s」慢步徽标（G1-06 实证）** + 输出摘要卡（4323B/展开输出）；composer 上方绿色投递通知「后台任务已完成（ping -n 75 127.0.0.1），点击查看」；转录侧 run_command 卡 + wait 工具卡并排渲染（W3 修复后可见性正常） | p12v4-bgjobs-running.png + `window.__jobsSnaps` DOM 快照链 |
+| G5-08（落定分支） | 落定后静默保留提示实证：`ref-request-line--note` 持续显示「流静默 60s」（历史轮次 longestGapMs ≥60s 触发 noteSilence 文案），符合 requestNoteParts 设计（≥REQUEST_SILENCE_RECORD_MS=60s 保留） | DOM 采样 59+ 条 |
+| TERM-2（幽灵行收口） | shell `exit` 退出后 tab 不消失：`ref-uterm-tab is-exited` 保留 + 终端内容保留 + 右下角红色「进程已退出 0」badge——非无提示幽灵行，退出态可辨识且可手动关闭 | p12v4-term-exited.png |
+
+#### 16.7.2 新发现/观察项
+
+| 编号 | 级别 | 现象 | 处置 |
+|---|---|---|---|
+| R4 | 观察（live 态） | 第一轮完成转录里用户行无轮次操作按钮（复制/编辑/重试/继续/回到此处/从此分叉均缺），右键亦无菜单；`location.reload()` 后（persisted 路径）6 按钮齐全。疑为 live 消息未持久化无 id → `m.id ?` 条件不渲染 TurnActionsBar（AgentChatPanel L2503-2509） | 待评估：live 完成态是否应即时出按钮（涉及 live→persisted 消息 id 流转），转渲染层任务 |
+| R5 | 观察（G5-02） | 模型主动 `wait {job_id}` 等待场景下，job 注册后首批面板快照曾持续为空（25+ 次 1.5s 采样「暂无后台任务」），手动点「刷新」后正常显示；后续自然场景（本轮 13:06:57 job）面板无需刷新即自动出现。疑为当时轮询/事件帧时机偶发，未稳定复现 | 观察项：若复现需查 `async_job_update` 事件广播与 30s 兜底轮询覆盖 |
+| W9 | 环境 | 验证用逐字符 CDP 输入链（typetext.mjs）+ 新 userData 手动预设，均为 dev 验证环境坑位，不影响用户机 | 无操作 |
+
+#### 16.7.3 覆盖更新
+
+- 通过：G5-01（多分支 lane 收口）、G5-02（收口：任务行/实时跟随/完成态/投递通知/慢步徽标/转录 wait 卡）、G5-08（落定静默提示分支）、TERM-2（幽灵行收口）。
+- 仍待人工：G5-08 live 相位（需 >20s 无产出慢请求，自然样本未出现）、G1-06 慢步高亮精度（依赖 R2 durationMs 埋点）、媒体三项（G5-14/G5-11/MED-1）、TERM-2 拖出独立窗口、TERM-9 像素级、BR-1/BR-2（需 relay 实连）、COL-1（需协作会话）、深色像素级全量复核。
