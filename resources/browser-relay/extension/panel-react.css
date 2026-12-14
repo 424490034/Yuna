@@ -77,6 +77,32 @@
   gap: 8px;
 }
 
+.relay-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.relay-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 180px;
+}
+
+.relay-more-menu .relay-menu-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+}
+
+.relay-more-menu .relay-menu-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .relay-chips {
   display: flex;
   flex-wrap: wrap;

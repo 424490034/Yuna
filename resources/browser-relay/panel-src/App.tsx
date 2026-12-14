@@ -8,6 +8,7 @@ import {
   History,
   Link,
   ListPlus,
+  MoreHorizontal,
   Plus,
   Settings,
   Square,
@@ -31,7 +32,7 @@ import { WorkerPort, loadPanelStore, savePanelStore } from './port';
 import { composePrompt, tabContextTag, type TabChip } from './composer';
 import { describeStep as describeTeachStep, generateTutorial, type TeachStep } from './tutorial';
 import { encodeGif, encodeGifOffscreen } from './gifExport';
-import { IconButton, useEscapeListener } from './ui';
+import { IconButton, useEscape, useEscapeListener, useOutsidePress } from './ui';
 import { ShortcutSheet, type ShortcutDraft } from './shortcut';
 import { SettingsSheet } from './settings';
 import { SessionList } from './sessions';
@@ -141,6 +142,8 @@ export function App() {
   const [showHistory, setShowHistory] = useState(false);
   /** 是否展开设置 */
   const [showSettings, setShowSettings] = useState(false);
+  /** 是否展开「更多」菜单（页面操作收口） */
+  const [moreOpen, setMoreOpen] = useState(false);
   /** 快捷指令编辑草稿（null 表示关闭） */
   const [shortcutDraft, setShortcutDraft] = useState<ShortcutDraft | null>(null);
   /** 错误提示 */
@@ -193,9 +196,14 @@ export function App() {
   const gifRecordingRef = useRef(false);
   /** 聊天根节点（用于注入 IDE 主题覆盖变量） */
   const rootRef = useRef<HTMLElement | null>(null);
+  /** 「更多」菜单外层（用于点击外部关闭） */
+  const moreWrapRef = useRef<HTMLDivElement | null>(null);
 
   /** 全局 Esc 监听 */
   useEscapeListener();
+  /** Esc / 点击外部关闭「更多」菜单 */
+  useEscape(moreOpen, () => setMoreOpen(false));
+  useOutsidePress(moreWrapRef, moreOpen, () => setMoreOpen(false));
 
   /** 生成下一条 id */
   const nextId = useCallback((prefix: string): string => {
@@ -1309,6 +1317,141 @@ export function App() {
           <IconButton label="设置" onClick={toggleSettings}>
             <Settings size={14} />
           </IconButton>
+          <div className="relay-more-wrap" ref={moreWrapRef}>
+            <IconButton label="更多" onClick={() => setMoreOpen((prev) => !prev)}>
+              <MoreHorizontal size={14} />
+            </IconButton>
+            {moreOpen ? (
+              <div className="relay-menu relay-more-menu" role="menu" aria-label="更多操作">
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  disabled={capturing || working}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void capture();
+                  }}
+                >
+                  <Camera size={14} />
+                  <span>截图</span>
+                </button>
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  disabled={capturing || working}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void regionCapture('region');
+                  }}
+                >
+                  <Crop size={14} />
+                  <span>框选截图</span>
+                </button>
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  disabled={capturing || working}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void regionCapture('element');
+                  }}
+                >
+                  <Focus size={14} />
+                  <span>元素截图</span>
+                </button>
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  disabled={working}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void addTab();
+                  }}
+                >
+                  <Link size={14} />
+                  <span>添加当前标签</span>
+                </button>
+                <button
+                  type="button"
+                  className="relay-menu-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>上传图片</span>
+                </button>
+                {gifRecording ? (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void stopGif();
+                    }}
+                  >
+                    <Square size={14} />
+                    <span>停止GIF（{gifFrameCount} 帧）</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    disabled={working || capturing}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void startGif();
+                    }}
+                  >
+                    <Film size={14} />
+                    <span>录制GIF</span>
+                  </button>
+                )}
+                {recording ? (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    disabled={teachBusy}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void stopTeach();
+                    }}
+                  >
+                    <Square size={14} />
+                    <span>停止并生成</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    disabled={recording || teachBusy}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void startTeach();
+                    }}
+                  >
+                    <GraduationCap size={14} />
+                    <span>开始录制</span>
+                  </button>
+                )}
+                {working ? (
+                  <button
+                    type="button"
+                      className="relay-menu-row"
+                    disabled={inputValue.trim() === '' && composerAttachments.length === 0}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      queueFromInput();
+                    }}
+                  >
+                    <ListPlus size={14} />
+                    <span>排队发送</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
           <span className={connected ? 'relay-dot is-on' : 'relay-dot'} aria-hidden="true" />
         </div>
       </header>
@@ -1341,48 +1484,6 @@ export function App() {
         emptyHint="在下方输入内容，随时开始提问"
         streaming={pendingStreaming}
       />
-
-      <div className="relay-chat-toolbar" role="toolbar" aria-label="页面操作">
-        <IconButton label="截图" disabled={capturing || working} onClick={() => void capture()}>
-          <Camera size={15} />
-        </IconButton>
-        <IconButton label="框选截图" disabled={capturing || working} onClick={() => void regionCapture('region')}>
-          <Crop size={15} />
-        </IconButton>
-        <IconButton label="元素截图" disabled={capturing || working} onClick={() => void regionCapture('element')}>
-          <Focus size={15} />
-        </IconButton>
-        <IconButton label="添加当前标签" disabled={working} onClick={() => void addTab()}>
-          <Link size={15} />
-        </IconButton>
-        {gifRecording ? (
-          <IconButton label="停止GIF" onClick={() => void stopGif()}>
-            <Square size={15} />
-          </IconButton>
-        ) : (
-          <IconButton label="录制GIF" disabled={working || capturing} onClick={() => void startGif()}>
-            <Film size={15} />
-          </IconButton>
-        )}
-        {recording ? (
-          <IconButton label="停止并生成" disabled={teachBusy} onClick={() => void stopTeach()}>
-            <Square size={15} />
-          </IconButton>
-        ) : (
-          <IconButton label="开始录制" disabled={recording || teachBusy} onClick={() => void startTeach()}>
-            <GraduationCap size={15} />
-          </IconButton>
-        )}
-        {working ? (
-          <IconButton
-            label="排队发送"
-            disabled={inputValue.trim() === '' && composerAttachments.length === 0}
-            onClick={queueFromInput}
-          >
-            <ListPlus size={15} />
-          </IconButton>
-        ) : null}
-      </div>
 
       {chatMessages.length === 0 && suggestionPrompts.length > 0 ? (
         <div className="relay-suggestions relay-chat-suggestions">

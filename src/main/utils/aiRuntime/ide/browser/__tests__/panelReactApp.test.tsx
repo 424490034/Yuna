@@ -134,6 +134,11 @@ function composerValue(): string {
   return (screen.getByRole('textbox') as HTMLTextAreaElement).value;
 }
 
+/** 打开 header「更多」菜单（页面操作收口） */
+function openMore(): void {
+  fireEvent.click(screen.getByRole('button', { name: '更多' }));
+}
+
 describe('侧栏 React 面板接线', () => {
   it('挂载后连接 yuna-panel 并拉取模型', async () => {
     const chrome = installChrome();
@@ -219,6 +224,7 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '截图' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'capture')).toBe(true));
     await waitFor(() => expect(screen.getByAltText('待发送截图')).toBeTruthy());
@@ -242,6 +248,7 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '添加当前标签' }));
     await waitFor(() => expect(screen.getByLabelText('移除标签 yuna-tab-9')).toBeTruthy());
     typeIntoComposer('你好');
@@ -288,12 +295,14 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '开始录制' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'teachStart')).toBe(true));
 
     chrome.emitTeachStep({ kind: 'key', key: 'Enter' });
     await waitFor(() => expect(screen.getByText(/按下 Enter/)).toBeTruthy());
 
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '停止并生成' }));
     await waitFor(() => expect(chrome.requests().some((body) => body.op === 'teachStop')).toBe(true));
     await waitFor(() => expect(screen.getByText(/完成以上步骤/)).toBeTruthy());
@@ -380,6 +389,7 @@ describe('侧栏 React 面板接线', () => {
     );
 
     typeIntoComposer('second');
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
     expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'second')).toBe(false);
 
@@ -474,6 +484,7 @@ describe('侧栏 React 面板接线', () => {
       expect(chrome.requests().some((body) => body.op === 'send' && body.text === 'first')).toBe(true),
     );
     typeIntoComposer('second');
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
     chrome.emit({ op: 'done', sessionKey: 'k1', status: 'aborted' });
     await waitFor(() => expect(composerValue()).toContain('second'));
@@ -494,6 +505,7 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '框选截图' }));
     await waitFor(() =>
       expect(chrome.requests().some((body) => body.op === 'pick' && body.mode === 'region')).toBe(true),
@@ -530,6 +542,7 @@ describe('侧栏 React 面板接线', () => {
       return undefined;
     });
     render(<App />);
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '元素截图' }));
     const thumb = await screen.findByAltText('待发送截图');
     fireEvent.click(thumb);
