@@ -15,6 +15,7 @@ import { IpcMainKey, StoreStorageKey } from '../../../consts';
 import { settingsStore } from '../../nodeServer/server/ideAsync/settingsRpc';
 import { attachPreventUnloadConfirm, registerYunaHostWindow } from './yunaAppWindow';
 import { BOOT_ANIM_URL_PARAM } from './bootAnimGate';
+import { resolveIdePackagePageUrl, waitForIdePageOrigin } from './idePageUrl';
 
 /** 拖出窗口 IPC 通道名（与 IpcMainKey 枚举同源，避免多处字面量） */
 export const IDE_EDITOR_WINDOW_CREATE_CHANNEL = IpcMainKey.IdeEditorWindowCreate;
@@ -98,10 +99,8 @@ export function createEditorWindow(params: EditorWindowCreateParams): number {
   // info 注册宿主窗口身份并挂载关闭确认（与既有 IDE 窗同链路）
   const yunaWinId = registerYunaHostWindow(win);
   attachPreventUnloadConfirm(win);
-  // 页面地址：开发走 Vite，生产走打包产物（与既有 IDE 窗同源）
-  const baseUrl = isDevelopment
-    ? `http://127.0.0.1:${process.env.PORT || 3000}/packages/ide/ide.html`
-    : `file://${path.resolve(appPath, 'dist-electron/renderer/packages/ide', 'ide.html')}`;
+  // 页面地址：统一走 HTTP（dev 走 Vite，打包态走 nodeServer 静态托管，与既有 IDE 窗同源）
+  const baseUrl = resolveIdePackagePageUrl('ide');
   const url = new URL(baseUrl);
   url.searchParams.set('yunaWinId', yunaWinId);
   url.searchParams.set('editorWindow', '1');
@@ -112,7 +111,13 @@ export function createEditorWindow(params: EditorWindowCreateParams): number {
   }
   // info 拖出窗不播放开机动画
   url.searchParams.set(BOOT_ANIM_URL_PARAM, '0');
-  void win.loadURL(url.toString());
+  // info 打包态页面由 nodeServer 提供：先等服务就绪再加载，避免首次加载落到错误页
+  void (async () => {
+    await waitForIdePageOrigin();
+    if (!win.isDestroyed()) {
+      await win.loadURL(url.toString());
+    }
+  })().catch(() => undefined);
   win.once('ready-to-show', () => {
     win.show();
     win.focus();

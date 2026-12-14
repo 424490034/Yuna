@@ -17,7 +17,6 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { attachMediaPermissionPolicy } from '../../mediaPermissionPolicy';
-import { appPath, isDevelopment } from '../../../config/config';
 import { IpcMainKey } from '../../../consts';
 import { resolveBroadcastThrottle } from '../../windowBroadcast/throttlePolicies';
 import {
@@ -47,6 +46,7 @@ import {
   writeWorkspaceSnapshotV2,
 } from '../../nodeServer/server/ideAsync/workspaceSnapshot';
 import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
+import { resolveIdePackagePageUrl, waitForIdePageOrigin } from './idePageUrl';
 import { recordLastLayoutMode } from './lastLayoutPreference';
 import { buildYunaWindowUrl } from './yunaWindowUrl';
 import {
@@ -131,19 +131,9 @@ const resolveChildKey = (
   surface: YunaWindowSurface | null,
 ): string => (kind === 'layout' ? `layout:${surface ?? ''}` : kind);
 
-/** ide 页面基地址（osa 走同目录下的独立轻量入口） */
+/** ide 页面基地址（统一走 HTTP：dev 由 Vite 提供，打包态由 nodeServer 静态托管） */
 const createIdeBaseUrl = (page: 'ide' | 'osa' = 'ide'): string =>
-  isDevelopment
-    ? page === 'osa'
-      ? `http://127.0.0.1:${process.env.PORT || 3000}/packages/osa/osa.html`
-      : `http://127.0.0.1:${process.env.PORT || 3000}/packages/ide/${page}.html`
-    : `file://${path.resolve(
-        appPath,
-        page === 'osa'
-          ? 'dist-electron/renderer/packages/osa'
-          : 'dist-electron/renderer/packages/ide',
-        `${page}.html`,
-      )}`;
+  resolveIdePackagePageUrl(page);
 
 /** 窗口标题按种类与 surface 区分 */
 const resolveWindowTitle = (
@@ -580,17 +570,24 @@ const createYunaWindow = (opts: {
   // info 挂载未保存修改关闭确认（渲染层 beforeunload 拦截时弹窗兜底）
   attachPreventUnloadConfirm(win);
 
-  win.loadURL(
-    createYunaWindowUrl({
-      yunaWinId,
-      surface: opts.surface ?? undefined,
-      blank: opts.blank,
-      // info 开机动画闸门：与宿主窗口共用同一放行资格，先创建的窗口才播
-      bootAnim: claimBootAnimPlayback() ? '1' : '0',
-      extraParams: opts.extraParams,
-      page: opts.page,
-    }),
-  );
+  // info 打包态页面由 nodeServer 提供：先等服务就绪再加载，避免首次加载落到错误页
+  void (async () => {
+    await waitForIdePageOrigin();
+    if (win.isDestroyed()) {
+      return;
+    }
+    await win.loadURL(
+      createYunaWindowUrl({
+        yunaWinId,
+        surface: opts.surface ?? undefined,
+        blank: opts.blank,
+        // info 开机动画闸门：与宿主窗口共用同一放行资格，先创建的窗口才播
+        bootAnim: claimBootAnimPlayback() ? '1' : '0',
+        extraParams: opts.extraParams,
+        page: opts.page,
+      }),
+    );
+  })().catch(() => undefined);
   // info ready-to-show 兜底：生产环境 GPU/驱动差异下首帧事件可能显著延迟或丢失，
   // show:false 窗口创建后不可见却已占据注册表（复用聚焦会命中不可见窗），3s 强制兜底显示
   let windowShown = false;

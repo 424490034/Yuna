@@ -34,6 +34,9 @@ import type {
 import { AiRuntimeError } from '../core/types';
 import {
   getCordisLlmStreamSource,
+  type CordisLlmContentBlock,
+  type CordisLlmFailure,
+  type CordisLlmRequestMessage,
   type CordisLlmStreamChunk,
   type CordisLlmStreamOptions,
 } from './cordisLlmBridgeTypes';
@@ -58,6 +61,42 @@ function mapFinishReason(kind: string): LanguageModelV3FinishReason {
       // info aborted/error 与未知类别统一按 error（对话轮按失败处理并展示原因）
       return { unified: 'error', raw: kind };
   }
+}
+
+/**
+ * 官方 finish.failure → 宿主错误（官方 LlmError.fromFailure 等价）
+ *
+ * 官方把适配器失败归一成终态 finish 的 failure 事实，宿主若只取 kind 会丢掉
+ * message/code/status，对话层只能看到「error 且零产出」并误判为空停静默重试，
+ * 用户永远看不到真实失败原因。
+ *
+ * @param failure 终态失败事实
+ * @param provider provider 路由 id
+ * @param model 模型 id
+ * @returns 带失败事实的宿主错误
+ */
+function failureToRuntimeError(
+  failure: CordisLlmFailure,
+  provider: string,
+  model: string,
+): AiRuntimeError {
+  // info 诊断明细保留机器码/状态码/请求标识，界面主文案用 provider 给的说明
+  const details: string[] = [`code=${failure.code}`];
+  if (failure.status !== undefined) {
+    details.push(`status=${failure.status}`);
+  }
+  if (failure.requestId) {
+    details.push(`requestId=${failure.requestId}`);
+  }
+  return new AiRuntimeError(
+    failure.code || 'cordis-stream-failed',
+    failure.message || `[${BRIDGE_LABEL}/${provider}] 插件模型 ${model} 生成失败`,
+    details.join(' '),
+    // info 插件适配器自带账号轮换/重试策略，宿主不再叠加同路由重试
+    false,
+    failure.status,
+    failure.providerRetryAfterMs,
+  );
 }
 
 /** 官方 TokenUsage → ai-sdk 用量（字段缺失按 0 计，交由调用方记账兜底） */
@@ -135,6 +174,177 @@ function asyncIterableToStream(
   });
 }
 
+/** 把 ai-sdk 工具调用入参折算为官方 JSON 字符串 */
+function stringifyToolInput(input: unknown): string {
+  if (typeof input === 'string') {
+    return input;
+  }
+  try {
+    return JSON.stringify(input ?? {});
+  } catch {
+    return '{}';
+  }
+}
+
+/** 判断工具结果输出是否表示执行失败 */
+function isToolResultError(output: unknown): boolean {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) {
+    return false;
+  }
+  const type = (output as Record<string, unknown>).type;
+  return type === 'error-text' || type === 'error-json' || type === 'execution-denied';
+}
+
+/** 把 ai-sdk 工具结果输出折算为官方文本块内容 */
+function toolResultOutputToText(output: unknown): string {
+  if (typeof output === 'string') {
+    return output;
+  }
+  if (output === undefined || output === null) {
+    return '';
+  }
+  if (typeof output === 'object' && !Array.isArray(output)) {
+    const record = output as Record<string, unknown>;
+    const type = record.type;
+    if ((type === 'text' || type === 'error-text') && typeof record.value === 'string') {
+      return record.value;
+    }
+    if ((type === 'json' || type === 'error-json') && record.value !== undefined) {
+      try {
+        return JSON.stringify(record.value);
+      } catch {
+        return String(record.value);
+      }
+    }
+    if (type === 'execution-denied') {
+      return typeof record.reason === 'string' && record.reason.length > 0
+        ? `工具执行被拒绝：${record.reason}`
+        : '工具执行被拒绝';
+    }
+    if (type === 'content' && Array.isArray(record.value)) {
+      const texts: string[] = [];
+      for (const item of record.value) {
+        if (!item || typeof item !== 'object') {
+          continue;
+        }
+        const entry = item as Record<string, unknown>;
+        if (entry.type === 'text' && typeof entry.text === 'string') {
+          texts.push(entry.text);
+        }
+      }
+      if (texts.length > 0) {
+        return texts.join('\n');
+      }
+    }
+  }
+  try {
+    return JSON.stringify(output);
+  } catch {
+    return String(output);
+  }
+}
+
+/**
+ * 把 ai-sdk prompt 转换为官方 GenerateOptions 消息契约
+ *
+ * 官方 LlmRuntime.forAdapter 对每条 assistant 消息读取 source.replayState，
+ * pi-ai 转换层要求所有消息 content 为 ContentBlock 数组并读取 assistant.source /
+ * tool.toolCallId / tool.source；缺失任一字段都会在适配器调用前直接抛 TypeError。
+ *
+ * @param prompt ai-sdk 提示消息列表
+ * @param provider 目标 provider 路由 id
+ * @param model 目标模型 id
+ * @returns 顶层系统提示段与官方请求消息列表
+ */
+function convertPromptMessages(
+  prompt: LanguageModelV3CallOptions['prompt'],
+  provider: string,
+  model: string,
+): { systemParts: string[]; messages: CordisLlmRequestMessage[] } {
+  const systemParts: string[] = [];
+  const messages: CordisLlmRequestMessage[] = [];
+  let messageIndex = 0;
+  for (const message of prompt) {
+    if (message.role === 'system') {
+      // info system 消息内容为纯字符串（LanguageModelV3 契约），提升到顶层 system 字段
+      systemParts.push(message.content);
+      continue;
+    }
+    if (message.role === 'user') {
+      const blocks: CordisLlmContentBlock[] = [];
+      for (const part of message.content) {
+        if (part.type === 'text' && part.text.length > 0) {
+          blocks.push({ type: 'text', text: part.text });
+        }
+      }
+      messages.push({ role: 'user', content: blocks });
+      continue;
+    }
+    if (message.role === 'assistant') {
+      const blocks: CordisLlmContentBlock[] = [];
+      for (const part of message.content) {
+        if (part.type === 'text') {
+          if (part.text.length > 0) {
+            blocks.push({ type: 'text', text: part.text });
+          }
+        } else if (part.type === 'reasoning') {
+          if (part.text.length > 0) {
+            blocks.push({ type: 'reasoning', text: part.text });
+          }
+        } else if (part.type === 'tool-call') {
+          blocks.push({
+            type: 'tool-call',
+            id: part.toolCallId,
+            name: part.toolName,
+            arguments: stringifyToolInput(part.input),
+          });
+        }
+      }
+      messages.push({
+        id: `host-assistant-${messageIndex}`,
+        role: 'assistant',
+        content: blocks,
+        source: { kind: 'model', provider, model },
+      });
+      messageIndex += 1;
+      continue;
+    }
+    // info tool 角色：每个 tool-result 片段生成一条官方 ToolResultMessage
+    for (const part of message.content) {
+      if (part.type !== 'tool-result') {
+        continue;
+      }
+      const text = toolResultOutputToText(part.output);
+      const isError = isToolResultError(part.output);
+      messages.push({
+        id: `host-tool-${messageIndex}-${part.toolCallId}`,
+        role: 'tool',
+        content: text.length > 0 ? [{ type: 'text', text }] : [],
+        source: { kind: 'tool', callId: part.toolCallId },
+        toolCallId: part.toolCallId,
+        ...(isError ? { isError: true } : {}),
+      });
+      messageIndex += 1;
+    }
+    messageIndex += 1;
+  }
+  return { systemParts, messages };
+}
+
+/** 把流异常归一为宿主错误（插件路由失败不叠加宿主重试） */
+function toStreamError(error: unknown, provider: string, model: string): AiRuntimeError {
+  if (error instanceof AiRuntimeError) {
+    return error;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return new AiRuntimeError(
+    'cordis-stream-failed',
+    `[${BRIDGE_LABEL}/${provider}] 插件模型 ${model} 生成失败: ${message}`,
+    message,
+    false,
+  );
+}
+
 /**
  * 创建 cordis 插件模型的 ai-sdk 语言模型实例
  *
@@ -165,43 +375,8 @@ export function createCordisLanguageModel(
         );
       }
       // info ai-sdk prompt → 官方 GenerateOptions：system 提升为顶层 system 字段，
-      //      其余按 role 平移为纯文本消息（官方 RequestMessage 消费面最小口径；
-      //      工具调用历史以文本回放，插件 adapter 自行解析）
-      const systemParts: string[] = [];
-      const messages: CordisLlmStreamOptions['messages'] = [];
-      for (const message of options.prompt) {
-        if (message.role === 'system') {
-          // info system 消息 content 为纯字符串（LanguageModelV3Message 契约）
-          systemParts.push(message.content);
-          continue;
-        }
-        const textParts: string[] = [];
-        const toolTexts: string[] = [];
-        for (const part of message.content) {
-          if (part.type === 'text') {
-            textParts.push(part.text);
-          } else if (part.type === 'tool-call') {
-            const call = part as unknown as { toolName?: string; input?: unknown };
-            const inputText =
-              typeof call.input === 'string' ? call.input : JSON.stringify(call.input ?? {});
-            toolTexts.push(`[tool-call] ${call.toolName ?? ''}: ${inputText}`);
-          } else if (part.type === 'tool-result') {
-            const result = part as unknown as { output?: unknown };
-            const outputText =
-              typeof result.output === 'string' ? result.output : JSON.stringify(result.output ?? '');
-            toolTexts.push(`[tool-result] ${outputText}`);
-          }
-        }
-        const content = [...textParts, ...toolTexts].filter(Boolean).join('\n');
-        if (message.role === 'user') {
-          messages.push({ role: 'user', content });
-        } else if (message.role === 'assistant') {
-          messages.push({ role: 'assistant', content });
-        } else {
-          // info tool 角色结果并入 tool-result 文本（官方 GenerateOptions 无独立 tool role）
-          messages.push({ role: 'tool', content });
-        }
-      }
+      //      其余按官方 RequestMessage 契约转换（块数组内容 + 助手模型来源 + 工具结果绑定）
+      const { systemParts, messages } = convertPromptMessages(options.prompt, provider, model);
 
       const streamOptions: CordisLlmStreamOptions = {
         provider,
@@ -220,7 +395,12 @@ export function createCordisLanguageModel(
           : {}),
       };
 
-      const chunks = source.stream(streamOptions);
+      let chunks: AsyncIterable<CordisLlmStreamChunk>;
+      try {
+        chunks = source.stream(streamOptions);
+      } catch (error) {
+        throw toStreamError(error, provider, model);
+      }
       /** 工具调用增量（index → 累积；补名与入参聚合） */
       const pendingCalls = new Map<number, PendingToolCall>();
       /** 文本/思考段懒 start 状态：首个 delta 前发 start */
@@ -233,7 +413,7 @@ export function createCordisLanguageModel(
         // info stream-start 开场（AI SDK 流契约首事件）
         yield { type: 'stream-start', warnings: [] };
         try {
-          for await (const chunk of chunks as AsyncIterable<CordisLlmStreamChunk>) {
+          for await (const chunk of chunks) {
             switch (chunk.type) {
               case 'text-delta':
                 if (!textStarted) {
@@ -299,6 +479,23 @@ export function createCordisLanguageModel(
                 if (reasoningStarted) {
                   yield { type: 'reasoning-end', id: REASONING_PART_ID };
                 }
+                // info 终态失败事实必须先以错误事件透出：只发 finish 会让对话层看到
+                //      「error 且零产出」并按空停静默重试（真实原因永久不可见）
+                //      调用方主动中止（signal 已 abort）不算失败，交给中止链路收口
+                {
+                  const failure = chunk.reason?.failure;
+                  const kind = chunk.reason?.kind ?? 'stop';
+                  const abortedByCaller = options.abortSignal?.aborted === true;
+                  if (
+                    failure &&
+                    (kind === 'error' || (kind === 'aborted' && !abortedByCaller))
+                  ) {
+                    yield {
+                      type: 'error',
+                      error: failureToRuntimeError(failure, provider, model),
+                    };
+                  }
+                }
                 yield {
                   type: 'finish',
                   usage: chunk.usage ? mapUsage(chunk.usage) : (lastUsage ?? mapUsage(undefined)),
@@ -313,12 +510,7 @@ export function createCordisLanguageModel(
           }
         } catch (error) {
           // info 插件路由错误归一 AiRuntimeError（retryable=false：插件路由失败不进回退链重试）
-          throw new AiRuntimeError(
-            'cordis-stream-failed',
-            `[${BRIDGE_LABEL}/${provider}] 插件模型 ${model} 生成失败: ${error instanceof Error ? error.message : String(error)}`,
-            error instanceof Error ? error.message : String(error),
-            false,
-          );
+          throw toStreamError(error, provider, model);
         }
       }
       return {
@@ -333,6 +525,8 @@ export function createCordisLanguageModel(
       const content: LanguageModelV3Content[] = [];
       let finish: LanguageModelV3FinishReason | undefined;
       let usage: LanguageModelV3Usage | undefined;
+      /** 流内错误事件（终态失败事实已归一，非流式调用方据此抛出真实原因） */
+      let streamError: unknown;
       for (const part of parts) {
         switch (part.type) {
           case 'text-delta': {
@@ -363,6 +557,9 @@ export function createCordisLanguageModel(
               input: part.input,
             });
             break;
+          case 'error':
+            streamError = part.error;
+            break;
           case 'finish':
             finish = part.finishReason;
             usage = part.usage;
@@ -370,6 +567,17 @@ export function createCordisLanguageModel(
           default:
             break;
         }
+      }
+      // info 官方流是唯一生成入口：终态失败按错误上抛，非流式调用方拿到真实原因
+      if (streamError !== undefined) {
+        throw streamError instanceof Error
+          ? streamError
+          : new AiRuntimeError(
+              'cordis-stream-failed',
+              `[${BRIDGE_LABEL}/${provider}] 插件模型 ${model} 生成失败`,
+              String(streamError),
+              false,
+            );
       }
       return {
         content,

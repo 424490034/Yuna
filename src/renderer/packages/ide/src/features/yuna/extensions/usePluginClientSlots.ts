@@ -11,6 +11,9 @@
  *     的 /api 下，与页面自身 origin 无关（dev 下页面在 vite 源）
  *   - 单个插件激活失败只告警，不影响其他插件与宿主
  *   - isolation.style 域的插件包回传给调用方（样式 scoped 安装面）
+ *   - 同一入口清单（插件集合与入口 rev 未变）的重新装配直接沿用上一代实例：
+ *     revision 变化（变更广播 / 首轮轮询基线）不等于插件变化，重建会让插件丢掉
+ *     已注册的运行时状态（主题活动、定时器、订阅），并产生「旧实例仍在回调、新实例尚未注册」的窗口
  */
 import { useEffect, useMemo, useState } from 'react';
 
@@ -79,6 +82,47 @@ let assemblyGeneration = 0;
  */
 let lastClientEntries: PluginClientEntryPayload[] | null = null;
 
+/** 已装配完成的代次持有面（供「入口清单未变」的重新装配沿用） */
+interface AssembledPlugins {
+  /** 入口清单指纹（插件集合 + 入口 rev + 声明面） */
+  fingerprint: string;
+  /** 装配代次 */
+  generation: number;
+  /** 本代已激活的插件 id */
+  pluginIds: string[];
+}
+
+/** 当前仍持有贡献的装配代次 */
+let assembledPlugins: AssembledPlugins | null = null;
+
+/** 装配启动序号（每次 effect 重跑或首次装配自增；用于区分「重跑」与「真卸载」） */
+let assemblyRunSeq = 0;
+
+/**
+ * 计算入口清单指纹
+ *
+ * 只包含影响装配结果的字段：入口 rev 变化（文件更新）与声明面变化都必须重建；
+ * 展示名等纯描述字段不参与，避免改名触发无谓重建。
+ *
+ * @param entries 入口清单
+ * @returns 指纹
+ */
+function fingerprintOfEntries(entries: PluginClientEntryPayload[]): string {
+  return entries
+    .map((entry) =>
+      [
+        entry.pluginId,
+        entry.entryUrl,
+        (entry.declaredSlots ?? []).join(','),
+        (entry.inject ?? []).join(','),
+        (entry.external ?? []).join(','),
+        entry.isolation ?? '',
+      ].join('\u0001'),
+    )
+    .sort()
+    .join('\u0002');
+}
+
 /**
  * 装配插件客户端槽位
  *
@@ -106,6 +150,10 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
     let cancelled = false;
     let generation = -1;
     const activated: string[] = [];
+    /** 本轮装配启动序号（清理回调据此判断是否已被新一代接替） */
+    let runSeq = 0;
+    /** 本轮实际落地的入口指纹（清理时登记为可复用持有） */
+    let installedFingerprint = '';
 
     /** 本代是否仍有效（卸载或新一代启动后旧代必须停手） */
     const isCurrent = (): boolean =>
@@ -124,6 +172,9 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
     };
 
     const run = async () => {
+      // info 启动序号自增必须同步发生：清理回调的「真卸载」判定依赖它
+      assemblyRunSeq += 1;
+      runSeq = assemblyRunSeq;
       let entries: PluginClientEntryPayload[] | null = null;
       try {
         const result = (await shell.invoke('plugins:getClientEntries', { baseUrl })) as {
@@ -145,8 +196,20 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
         return;
       }
       lastClientEntries = entries;
+      // info 入口清单未变的重新装配（revision 抖动 / 轮询基线）：沿用上一代实例与贡献，
+      //      不销毁插件、不重跑 apply，避免主题/订阅/定时器类插件在替换窗口里读到半成品状态
+      const fingerprint = fingerprintOfEntries(entries);
+      if (assembledPlugins && assembledPlugins.fingerprint === fingerprint) {
+        generation = assembledPlugins.generation;
+        assemblyGeneration = generation;
+        installedFingerprint = fingerprint;
+        activated.push(...assembledPlugins.pluginIds);
+        return;
+      }
+      assembledPlugins = null;
       generation = openPluginActivationEpoch();
       assemblyGeneration = generation;
+      installedFingerprint = fingerprint;
       if (!isCurrent()) {
         return;
       }
@@ -210,14 +273,41 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
           return;
         }
       }
+      // info 本轮装配完成：登记为可复用持有（下一轮同指纹装配直接沿用）
+      if (isCurrent() && installedFingerprint) {
+        assembledPlugins = {
+          fingerprint: installedFingerprint,
+          generation,
+          pluginIds: [...activated],
+        };
+      }
     };
 
     void run();
 
     return () => {
       cancelled = true;
-      // info 卸载时按插件回收全部槽位贡献，避免残留指向已卸载插件
-      releaseActivated();
+      // info 卸载/重跑不清销毁插件实例：重跑由新一代替换（同指纹直接沿用），
+      //      真卸载才在微延迟后回收，避免「清单未变也重建」丢掉插件运行时状态
+      if (generation < 0 || !installedFingerprint) {
+        activated.length = 0;
+        return;
+      }
+      const heldGeneration = generation;
+      const heldPluginIds = [...activated];
+      activated.length = 0;
+      // info 真卸载判定：新一代装配会在同步阶段推进启动序号，届时本回调直接退出
+      setTimeout(() => {
+        if (assemblyRunSeq !== runSeq) {
+          return;
+        }
+        if (assembledPlugins && assembledPlugins.generation === heldGeneration) {
+          assembledPlugins = null;
+        }
+        for (const pluginId of heldPluginIds) {
+          deactivatePluginClientSlots(pluginId, heldGeneration);
+        }
+      }, 0);
     };
   }, [shell, baseUrl, revision]);
 

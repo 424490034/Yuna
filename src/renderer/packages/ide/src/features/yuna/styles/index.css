@@ -48687,6 +48687,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   --dsw-alias-bg-mask: var(--void-overlay-scrim);
   --dsw-alias-bg-mask-1: var(--void-overlay-scrim);
   --dsw-alias-bg-module-platform: var(--void-bg-1);
+  --dsw-alias-bg-overlay: var(--void-bg-2);
+  --dsw-alias-toast-bg: var(--void-bg-1);
   --dsw-alias-bg-multi-select: var(--void-accent-soft);
   --dsw-alias-border-l1: var(--void-border-soft);
   --dsw-alias-border-l2: var(--void-border);
@@ -48696,6 +48698,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   --dsw-alias-button-info-hover: var(--void-accent-glow);
   --dsw-alias-interactive-bg-hover: var(--void-bg-2);
   --dsw-alias-interactive-bg-active: var(--void-bg-3);
+  --dsw-alias-scrollbar-bg-l1: var(--void-scrollbar-track);
+  --dsw-alias-scrollbar-bg-l2: var(--void-scrollbar-thumb);
+  --dsw-alias-scrollbar-hover-l1: var(--void-scrollbar-thumb-hover);
+  --dsw-alias-scrollbar-hover-l2: var(--void-scrollbar-thumb-active);
   --dsw-alias-interactive-bg-hover-danger: color-mix(
     in srgb,
     var(--void-status-danger) 12%,
@@ -48724,6 +48730,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   --dsw-specific-bubble: var(--void-bg-1);
   --dsw-specific-input-major: var(--void-bg-1);
   --dsw-specific-menu: var(--void-bg-1);
+  --dsw-specific-sidebar-fill: var(--void-sidebar-fill);
   --dsw-static-neutral-00: var(--void-bg-3);
   --dsw-radius-xs: var(--void-radius-xs);
   --dsw-radius-sm: var(--void-radius-sm);

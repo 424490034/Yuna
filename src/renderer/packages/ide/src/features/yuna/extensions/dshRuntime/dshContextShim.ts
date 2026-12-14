@@ -25,6 +25,7 @@ import { getDshConfigFormsService } from './dshConfigFormsBridge';
 import { dshLocaleLookupOrder } from './dshLocaleBridge';
 import { followDshPluginEvents } from './dshPluginEvents';
 import { getDshSettingsShellStore } from './dshSettingsShellStore';
+import { getDshThemeService } from './dshThemeService';
 
 /** DSH 槽位描述符（ctx.slots.register 第一参） */
 interface DshSlotDescriptor {
@@ -719,6 +720,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (name === 'locale') {
         return ctx.locale;
       }
+      // info theme 与 ctx.theme 同一实例（官方 dsh-client-ui-theme 语义）；主题服务由宿主
+      //      提供并与宿主 --void-* 令牌桥接，插件 provide 不顶替宿主实现
+      if (name === 'theme') {
+        return getDshThemeService(emitDshHostEvent);
+      }
       // info 插件自提供服务回查（cordis 语义：provide 后 get 可取回）
       if (providedServices.has(name)) {
         return providedServices.get(name);
@@ -912,6 +918,9 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       },
     },
     connection: {},
+    // info 主题服务（官方 dsh-client-ui-theme ctx.theme 契约面）：快照变更广播 theme/change，
+    //      并同步呈现到宿主 --void-* 令牌与 data-color-scheme
+    theme: getDshThemeService(emitDshHostEvent),
     logger: {
       warn: (...parts: unknown[]): void => console.warn(...parts),
       info: (...parts: unknown[]): void => console.info(...parts),

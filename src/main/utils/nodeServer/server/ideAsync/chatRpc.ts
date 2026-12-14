@@ -7939,7 +7939,6 @@ function dispatchTurn(
             ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
             event: {
               type: 'message.append',
-              seq: assistantMessages.length,
               data: { role: 'assistant', ...(turnUsageAnchor ? { usage: turnUsageAnchor } : {}) },
             },
           });
@@ -7999,7 +7998,6 @@ function dispatchTurn(
           ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
           event: {
             type: 'message.append',
-            seq: assistantMessages.length,
             data: { role: 'assistant', ...(status ? { status } : {}) },
           },
         });

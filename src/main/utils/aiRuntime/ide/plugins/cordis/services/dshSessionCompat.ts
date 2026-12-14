@@ -27,6 +27,261 @@ interface DshSessionEvent {
   data?: unknown;
 }
 
+/** 已提交的会话事件（官方 SessionEvent 契约：type/seq/time/data + 可选 surface 元数据） */
+export interface DshSessionRecordedEvent {
+  /** 事件类型 */
+  type: string;
+  /** 单调连续的日志序号（等于提交前日志长度） */
+  seq: number;
+  /** 提交时间戳（毫秒） */
+  time: number;
+  /** 事件数据 */
+  data?: unknown;
+  /** 事件来源序号（官方 surface 元数据） */
+  sourceEventSeqs?: readonly number[];
+  /** surface 操作标记（官方 replace/remove 等） */
+  surfaceOp?: unknown;
+}
+
+/** 会话事件广播器（cordisEventBus 注册：把门面记录的事件派发到 session/event 总线） */
+type DshSessionEventBroadcaster = (
+  session: DshAgentSessionFacade,
+  event: DshSessionRecordedEvent,
+) => void;
+
+/** 跨 chunk 共享的事件广播器挂载键 */
+const SESSION_BROADCASTER_GLOBAL_KEY = '__yuna_dsh_session_event_broadcaster__';
+
+/** 跨 chunk 共享的会话内部控制面挂载键（Symbol.for 保证不同 chunk 副本取到同一控制器） */
+const SESSION_CONTROLLER_KEY = Symbol.for('yuna.dsh.session.controller');
+
+/** 会话内部控制面（记录日志与广播分离，宿主事件不进入插件上下文投影） */
+interface DshSessionController {
+  /** 仅记录事件到日志并返回冻结事件（不投影、不广播） */
+  record: (input: {
+    type: string;
+    data?: unknown;
+    surfaceOp?: unknown;
+    sourceEventSeqs?: unknown;
+  }) => DshSessionRecordedEvent;
+  /** 插件 session.append 入口：记录 + 上下文投影 + 广播 */
+  appendPluginEvent: (type: string, data?: unknown, opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown }) => DshSessionRecordedEvent;
+}
+
+/** 模型可见消息事件类型（官方 surface 节点来源） */
+const SURFACE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'system/message',
+  'developer/message',
+  'user/message',
+  'assistant/message',
+  'tool/result',
+]);
+
+/**
+ * 递归深冻结值（日志事件对外不可变）
+ *
+ * @param value 待冻结值
+ * @returns 同一引用（已冻结）
+ */
+function deepFreezeValue<T>(value: T): T {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      deepFreezeValue(item);
+    }
+    return Object.freeze(value) as unknown as T;
+  }
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    deepFreezeValue((value as Record<string, unknown>)[key]);
+  }
+  return Object.freeze(value);
+}
+
+/**
+ * 克隆会话事件数据（隔离调用方后续修改；不可克隆值原样返回后续冻结）
+ *
+ * @param value 原始值
+ * @param seen 循环引用防护
+ * @returns 克隆值
+ */
+function cloneSessionValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap()): unknown {
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    return seen.get(value);
+  }
+  if (Array.isArray(value)) {
+    const copy: unknown[] = [];
+    seen.set(value, copy);
+    for (const item of value) {
+      copy.push(cloneSessionValue(item, seen));
+    }
+    return copy;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const copy: Record<string, unknown> = {};
+  seen.set(value, copy);
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (item === undefined) {
+      continue;
+    }
+    copy[key] = cloneSessionValue(item, seen);
+  }
+  return copy;
+}
+
+/**
+ * 把消息类事件投影为模型消息
+ *
+ * @param event 会话事件
+ * @returns 派生消息；非消息事件返回 null
+ */
+function deriveSessionEventMessage(event: DshSessionRecordedEvent): unknown {
+  const data = event.data as Record<string, unknown> | null | undefined;
+  switch (event.type) {
+    case 'user/message':
+      return data ?? null;
+    case 'system/message':
+    case 'developer/message':
+    case 'assistant/message': {
+      const message = data?.message as { content?: unknown } | undefined;
+      if (!message || (Array.isArray(message.content) && message.content.length === 0)) {
+        return null;
+      }
+      return message;
+    }
+    case 'tool/result': {
+      return (data?.message as unknown) ?? null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * 折叠请求头事件（官方 requestHeader：最后一条 request/header 的 header）
+ *
+ * @param log 会话事件日志
+ * @returns 最新请求头；无事件返回 undefined
+ */
+function foldSessionRequestHeader(log: readonly DshSessionRecordedEvent[]): unknown {
+  let header: unknown;
+  for (const event of log) {
+    if (event.type === 'request/header') {
+      header = (event.data as Record<string, unknown> | undefined)?.header;
+    }
+  }
+  return header;
+}
+
+/**
+ * 折叠请求路由上下文（官方 requestContext：最后一条 request/context 的数据）
+ *
+ * @param log 会话事件日志
+ * @returns 最新路由上下文；无事件返回 undefined
+ */
+function foldSessionRequestContext(log: readonly DshSessionRecordedEvent[]): unknown {
+  let context: unknown;
+  for (const event of log) {
+    if (event.type === 'request/context' && event.data && typeof event.data === 'object') {
+      context = deepFreezeValue(cloneSessionValue(event.data) as Record<string, unknown>);
+    }
+  }
+  return context;
+}
+
+/**
+ * 折叠历史工具声明（返回不可变的 tools/updates 快照）
+ *
+ * @param log 会话事件日志
+ * @returns 不可变的 tools/updates 快照
+ */
+function foldSessionToolHistory(
+  log: readonly DshSessionRecordedEvent[],
+): Readonly<{ tools: readonly unknown[]; updates: readonly unknown[] }> {
+  const headers = new Map<number, unknown[]>();
+  let declared = new Map<string, unknown>();
+  let active: unknown[] = [];
+  let available = new Set<string>();
+  let baselineSeq: number | undefined;
+  let history: { tools: readonly unknown[]; updates: readonly unknown[] } = { tools: [], updates: [] };
+  for (const event of log) {
+    if (event.type === 'request/header') {
+      const data = event.data as { header?: { tools?: unknown[] } } | undefined;
+      const tools = Array.isArray(data?.header?.tools) ? data.header.tools : [];
+      headers.set(event.seq, tools);
+      const redeclared = tools.some((tool) => {
+        const name = (tool as { name?: string } | undefined)?.name ?? '';
+        const before = declared.get(name);
+        return before !== undefined && JSON.stringify(before) !== JSON.stringify(tool);
+      });
+      const reason = (event.data as { reason?: unknown } | undefined)?.reason;
+      const startsSeries = (event.data as { startsSeries?: unknown } | undefined)?.startsSeries;
+      if (baselineSeq === undefined || reason === 'series' || startsSeries || redeclared) {
+        baselineSeq = event.seq;
+        declared = new Map(tools.map((tool) => [(tool as { name?: string } | undefined)?.name ?? '', tool]));
+        history = {
+          tools,
+          updates: [],
+        };
+        available = new Set(tools.map((tool) => (tool as { name?: string } | undefined)?.name ?? ''));
+      }
+      active = tools;
+    } else if (event.type === 'developer/message') {
+      const data = event.data as { message?: { id?: unknown; content?: unknown[] }; headerSeq?: number } | undefined;
+      const message = data?.message;
+      if (!message || !Array.isArray(message.content)) {
+        continue;
+      }
+      const definitions = data?.headerSeq === undefined ? [] : (headers.get(data.headerSeq) ?? []);
+      const additions: unknown[] = [];
+      for (const block of message.content) {
+        const record = block as { type?: string; toolName?: string } | undefined;
+        if (record?.type !== 'tool-addition') {
+          if (record?.type === 'tool-removal' && typeof record.toolName === 'string') {
+            available.delete(record.toolName);
+          }
+          continue;
+        }
+        const tool = definitions.find(
+          (item) => (item as { name?: string } | undefined)?.name === record.toolName,
+        );
+        if (tool === undefined) {
+          continue;
+        }
+        additions.push(tool);
+        if (typeof record.toolName === 'string') {
+          declared.set(record.toolName, tool);
+          available.add(record.toolName);
+        }
+      }
+      history = {
+        tools: history.tools,
+        updates: [
+          ...history.updates,
+          {
+            messageId: message.id,
+            additions,
+          },
+        ],
+      };
+    }
+  }
+  if (
+    active.length !== available.size ||
+    active.some((tool) => !available.has((tool as { name?: string } | undefined)?.name ?? ''))
+  ) {
+    return deepFreezeValue({ tools: active, updates: [] });
+  }
+  return deepFreezeValue(history);
+}
+
 /** 待办条目（todo/write 事件形状） */
 interface DshTodoItem {
   /** 任务内容 */
@@ -163,6 +418,20 @@ function renderSessionEvent(event: DshSessionEvent): string | null {
   }
 }
 
+/**
+ * 把会话事件投影为钩子附加上下文（作用域为空时只记录不注入）
+ *
+ * @param event 会话事件
+ * @param threadId 目标会话线程 id（null 时跳过）
+ */
+function projectSessionEventToContext(event: DshSessionEvent, threadId: string | null): void {
+  const rendered = renderSessionEvent(event);
+  if (!rendered || !threadId) {
+    return;
+  }
+  enqueueHookAdditionalContext(buildHookContextScopeKey({ threadId }), [rendered]);
+}
+
 /** 兼容的 DSH 会话面 */
 export interface DshSessionCompat {
   /**
@@ -182,18 +451,45 @@ export interface DshSessionCompat {
 export function createDshSessionCompat(): DshSessionCompat {
   return {
     append(type: string, data?: unknown): void {
-      const rendered = renderSessionEvent({ type, data });
-      if (!rendered) {
-        return;
-      }
-      const threadId = currentSessionThreadId();
       // info 无活动会话时只记录投影结果（不注入，避免跨会话串扰）
-      if (!threadId) {
-        return;
-      }
-      enqueueHookAdditionalContext(buildHookContextScopeKey({ threadId }), [rendered]);
+      projectSessionEventToContext({ type, data }, currentSessionThreadId());
     },
   };
+}
+
+/**
+ * 注册会话事件广播器（cordisEventBus 模块加载时注入；跨 chunk 共享）
+ *
+ * @param next 广播器；null 卸下
+ */
+export function configureDshSessionEventBroadcaster(
+  next: DshSessionEventBroadcaster | null,
+): void {
+  const container = readCompatGlobal() as unknown as Record<string, unknown>;
+  if (next) {
+    container[SESSION_BROADCASTER_GLOBAL_KEY] = next;
+  } else {
+    delete container[SESSION_BROADCASTER_GLOBAL_KEY];
+  }
+}
+
+/** 读取当前会话事件广播器 */
+function readSessionBroadcaster(): DshSessionEventBroadcaster | undefined {
+  return (readCompatGlobal() as unknown as Record<string, unknown>)[
+    SESSION_BROADCASTER_GLOBAL_KEY
+  ] as DshSessionEventBroadcaster | undefined;
+}
+
+/**
+ * 读取门面会话内部控制器（跨 chunk 副本经 Symbol.for 共享同一控制器）
+ *
+ * @param session 会话门面
+ * @returns 控制器；非门面对象返回 undefined
+ */
+function readSessionController(session: object): DshSessionController | undefined {
+  return (session as unknown as Record<symbol, unknown>)[SESSION_CONTROLLER_KEY] as
+    | DshSessionController
+    | undefined;
 }
 
 /** DSH 代理活动状态（官方载荷口径：仅 idle / running 两态） */
@@ -205,12 +501,47 @@ export interface DshAgentSessionFacade extends DshSessionCompat {
   id: string;
   /** 会话头（缺失字段不伪造） */
   header: { id?: string; cwd?: string };
+  /** 继承事件数（宿主无 fork 继承，恒 0） */
+  inheritedEventCount: number;
+  /** 首个可发布事件序号（宿主会话从 0 开始） */
+  firstLiveSeq: number;
+  /** 首个本生命周期事件序号（宿主会话从 0 开始） */
+  firstLifecycleSeq: number;
+  /** 当前日志长度即下一事件序号（官方 seq = log.length 连续性契约） */
+  readonly seq: number;
+  /** 同步通知期间正在发布的批次事件（非发布期 undefined） */
+  readonly currentBatchPublication: DshSessionRecordedEvent | undefined;
+  /**
+   * 追加一条会话事件（记录日志 + 上下文投影 + 广播 session/event）
+   *
+   * @param type 事件类型
+   * @param data 事件数据
+   * @param opts 可选 surface 元数据（surfaceOp/sourceEventSeqs）
+   * @returns 已提交的冻结事件
+   */
+  append: (
+    type: string,
+    data?: unknown,
+    opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown },
+  ) => DshSessionRecordedEvent;
   /**
    * 当前生效的请求头（官方口径：无 header 折叠时为 undefined）
    *
-   * @returns undefined
+   * @returns 最新 request/header 折叠结果
    */
-  requestHeader: () => undefined;
+  requestHeader: () => unknown;
+  /**
+   * 最新路由上下文（官方 request/context 折叠）
+   *
+   * @returns 最新路由上下文或 undefined
+   */
+  requestContext: () => unknown;
+  /**
+   * 历史工具声明快照（官方 toolHistory 消费面）
+   *
+   * @returns 不可变的 tools/updates 快照
+   */
+  toolHistory: () => Readonly<{ tools: readonly unknown[]; updates: readonly unknown[] }>;
   /**
    * 落盘刷新（宿主会话非事件日志模型，按空操作处理）
    *
@@ -218,21 +549,279 @@ export interface DshAgentSessionFacade extends DshSessionCompat {
    */
   flush: () => Promise<void>;
   /**
-   * 会话事件溯源面（官方 session.surface.nodes 只读视图）
+   * 会话事件溯源面（官方 session.surface 只读视图）
    *
    * dsh-agent-instructions 等官方行包在 pre-step 回读 surface.nodes 找 baseline
-   * source（index.js:1274）；宿主会话非事件日志模型，恒为空数组（缺字段即 TypeError）
+   * source（index.js:1274）；投影注册表与压缩插件消费 nodes/generation/派生消息。
    */
-  surface: { nodes: readonly number[] };
+  surface: {
+    /** 模型可见事件序号（按日志顺序） */
+    readonly nodes: readonly number[];
+    /** 系统消息节点 */
+    readonly systemNodes: readonly { seq: number; isEmpty: boolean }[];
+    /** 位置替换代数（单调递增） */
+    readonly contentGeneration: number;
+    /** 替换代数（单调递增） */
+    readonly replaceGeneration: number;
+    /**
+     * 把事件投影为模型消息
+     *
+     * @param event 会话事件
+     * @returns 派生消息；非消息事件返回 null
+     */
+    deriveEventMessage: (event: DshSessionRecordedEvent | undefined) => unknown;
+  };
   /**
    * 会话事件读取（官方 eventAt(seq) 消费面）
    *
-   * surface.nodes 为空时不会被调用；保面防其它官方行包按 seq 回读
-   *
-   * @param _seq 事件序号
-   * @returns undefined（宿主无事件日志）
+   * @param seq 事件序号
+   * @returns 冻结事件；越界返回 undefined
    */
-  eventAt: (_seq: number) => undefined;
+  eventAt: (seq: number) => DshSessionRecordedEvent | undefined;
+  /**
+   * 读取半开区间事件快照（官方 snapshotEvents(from, toExclusive) 消费面）
+   *
+   * @param fromSeq 起始序号（含）
+   * @param toSeqExclusive 结束序号（不含）
+   * @returns 冻结事件数组
+   */
+  snapshotEvents: (fromSeq?: number, toSeqExclusive?: number) => readonly DshSessionRecordedEvent[];
+  /**
+   * 本会话自有事件（官方 ownEvents：跳过 fork 继承前缀）
+   *
+   * @returns 冻结事件数组
+   */
+  ownEvents: () => readonly DshSessionRecordedEvent[];
+  /**
+   * 判断序号是否属于本会话自有后缀（官方 isOwnSeq）
+   *
+   * @param seq 事件序号
+   * @returns 是否自有事件
+   */
+  isOwnSeq: (seq: number) => boolean;
+  /**
+   * 派生模型可见消息历史（官方 deriveMessages 消费面）
+   *
+   * @returns 派生的消息数组
+   */
+  deriveMessages: () => readonly unknown[];
+  /**
+   * 派生单条事件消息（官方 deriveEventMessage 消费面）
+   *
+   * @param event 会话事件
+   * @returns 派生消息或 null
+   */
+  deriveEventMessage: (event: DshSessionRecordedEvent | undefined) => unknown;
+}
+
+/**
+ * 创建门面会话对象（append-only 日志 + 官方 Session 契约面）
+ *
+ * @param threadId 会话线程 id
+ * @param cwd 会话工作区根
+ * @returns 门面会话
+ */
+function createFacadeSession(threadId: string, cwd?: string | null): DshAgentSessionFacade {
+  /** 追加式事件日志（下标即 seq） */
+  const log: DshSessionRecordedEvent[] = [];
+  /** 全量快照缓存（append 后失效） */
+  let fullSnapshot: readonly DshSessionRecordedEvent[] | undefined;
+  /** 当前正在同步广播的事件（官方 currentBatchPublication） */
+  let batchPublication: DshSessionRecordedEvent | undefined;
+
+  /**
+   * 记录一条事件到日志（分配连续 seq 与 time，冻结后入日志）
+   *
+   * @param input 事件输入
+   * @returns 已提交冻结事件
+   */
+  const record = (input: {
+    type: string;
+    data?: unknown;
+    surfaceOp?: unknown;
+    sourceEventSeqs?: unknown;
+  }): DshSessionRecordedEvent => {
+    const event: DshSessionRecordedEvent = {
+      type: input.type,
+      seq: log.length,
+      time: Date.now(),
+      ...(input.data !== undefined
+        ? { data: deepFreezeValue(cloneSessionValue(input.data)) }
+        : {}),
+      ...(Array.isArray(input.sourceEventSeqs)
+        ? { sourceEventSeqs: deepFreezeValue([...input.sourceEventSeqs]) }
+        : {}),
+      ...(input.surfaceOp !== undefined
+        ? { surfaceOp: deepFreezeValue(cloneSessionValue(input.surfaceOp)) }
+        : {}),
+    };
+    deepFreezeValue(event);
+    log.push(event);
+    fullSnapshot = undefined;
+    return event;
+  };
+
+  const session: DshAgentSessionFacade = {
+    // info 官方 Session 带 id：插件常以 session.id 登记/比对（缺失会传成 "undefined"）
+    id: threadId,
+    header: {
+      ...(threadId ? { id: threadId } : {}),
+      ...(cwd ? { cwd } : {}),
+    },
+    inheritedEventCount: 0,
+    firstLiveSeq: 0,
+    firstLifecycleSeq: 0,
+    get seq(): number {
+      return log.length;
+    },
+    get currentBatchPublication(): DshSessionRecordedEvent | undefined {
+      return batchPublication;
+    },
+    append(
+      type: string,
+      data?: unknown,
+      opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown },
+    ): DshSessionRecordedEvent {
+      const event = record({
+        type,
+        ...(data !== undefined ? { data } : {}),
+        ...(opts?.surfaceOp !== undefined ? { surfaceOp: opts.surfaceOp } : {}),
+        ...(opts?.sourceEventSeqs !== undefined
+          ? { sourceEventSeqs: opts.sourceEventSeqs }
+          : {}),
+      });
+      // info 插件写入的事件仍投影为下一 step 的附加上下文（保持既有行为）
+      projectSessionEventToContext({ type: event.type, data: event.data }, threadId);
+      // info 广播 session/event（官方 append 后同步通知监听器）
+      const broadcaster = readSessionBroadcaster();
+      if (broadcaster) {
+        batchPublication = event;
+        try {
+          broadcaster(session, event);
+        } catch (error) {
+          aiLogger.warn(
+            `[cordis] session/event broadcast failed for "${threadId}": ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        } finally {
+          batchPublication = undefined;
+        }
+      }
+      return event;
+    },
+    // info 压缩引擎在 pre-step 读 session.requestHeader()，缺失会直接抛 TypeError
+    requestHeader: (): unknown => foldSessionRequestHeader(log),
+    requestContext: (): unknown => foldSessionRequestContext(log),
+    toolHistory: () => foldSessionToolHistory(log),
+    // info 插件落盘刷新：宿主会话不是事件日志模型，按空操作完成
+    flush: (): Promise<void> => Promise.resolve(),
+    surface: {
+      get nodes(): readonly number[] {
+        const nodes: number[] = [];
+        for (const event of log) {
+          if (SURFACE_EVENT_TYPES.has(event.type)) {
+            nodes.push(event.seq);
+          }
+        }
+        return Object.freeze(nodes);
+      },
+      get systemNodes(): readonly { seq: number; isEmpty: boolean }[] {
+        const nodes: { seq: number; isEmpty: boolean }[] = [];
+        for (const event of log) {
+          if (event.type !== 'system/message') {
+            continue;
+          }
+          const content = (event.data as { message?: { content?: unknown } } | undefined)?.message
+            ?.content;
+          nodes.push({ seq: event.seq, isEmpty: !Array.isArray(content) || content.length === 0 });
+        }
+        return Object.freeze(nodes);
+      },
+      get contentGeneration(): number {
+        return 0;
+      },
+      get replaceGeneration(): number {
+        return 0;
+      },
+      deriveEventMessage(event: DshSessionRecordedEvent | undefined): unknown {
+        return event ? deriveSessionEventMessage(event) : null;
+      },
+    },
+    eventAt: (seq: number): DshSessionRecordedEvent | undefined => log[seq],
+    snapshotEvents: (
+      fromSeq = 0,
+      toSeqExclusive = log.length,
+    ): readonly DshSessionRecordedEvent[] => {
+      if (fromSeq === 0 && toSeqExclusive === log.length) {
+        fullSnapshot ??= Object.freeze([...log]);
+        return fullSnapshot;
+      }
+      return Object.freeze(log.slice(fromSeq, toSeqExclusive));
+    },
+    ownEvents: (): readonly DshSessionRecordedEvent[] => Object.freeze([...log]),
+    isOwnSeq: (seq: number): boolean => seq >= 0 && seq < log.length,
+    deriveMessages: (): readonly unknown[] => {
+      const messages: unknown[] = [];
+      for (const event of log) {
+        if (!SURFACE_EVENT_TYPES.has(event.type)) {
+          continue;
+        }
+        const message = deriveSessionEventMessage(event);
+        if (message) {
+          messages.push(message);
+        }
+      }
+      return Object.freeze(messages);
+    },
+    deriveEventMessage: (event: DshSessionRecordedEvent | undefined): unknown =>
+      event ? deriveSessionEventMessage(event) : null,
+  };
+  // info 内部控制器挂 Symbol.for 键：cordisEventBus 跨 chunk 副本可直接记录日志事件
+  const controller: DshSessionController = {
+    record,
+    appendPluginEvent: (type, data, opts) => session.append(type, data, opts),
+  };
+  (session as unknown as Record<symbol, unknown>)[SESSION_CONTROLLER_KEY] = controller;
+  return session;
+}
+
+/**
+ * 冻结并记录一条宿主侧会话事件（不投影、不广播；由调用方统一派发）
+ *
+ * @param params 会话线程 id、工作区根与事件输入
+ * @returns 门面会话与已提交冻结事件
+ */
+export function recordDshSessionEvent(params: {
+  threadId: string;
+  cwd?: string | null;
+  event: { type?: unknown; data?: unknown; surfaceOp?: unknown; sourceEventSeqs?: unknown };
+}): { session: DshAgentSessionFacade; event: DshSessionRecordedEvent } {
+  const facade = getDshAgentFacade(params.threadId, params.cwd ?? null);
+  const session = facade.session;
+  const type = typeof params.event.type === 'string' ? params.event.type : 'unknown';
+  const controller = readSessionController(session);
+  if (!controller) {
+    // info 理论上不会发生（门面会话均挂控制器）；兜底内存对象保持事件形状
+    return {
+      session,
+      event: deepFreezeValue({
+        type,
+        seq: 0,
+        time: Date.now(),
+        ...(params.event.data !== undefined ? { data: cloneSessionValue(params.event.data) } : {}),
+      }),
+    };
+  }
+  const event = controller.record({
+    type,
+    ...(params.event.data !== undefined ? { data: params.event.data } : {}),
+    ...(params.event.surfaceOp !== undefined ? { surfaceOp: params.event.surfaceOp } : {}),
+    ...(params.event.sourceEventSeqs !== undefined
+      ? { sourceEventSeqs: params.event.sourceEventSeqs }
+      : {}),
+  });
+  return { session, event };
 }
 
 /**
@@ -379,24 +968,8 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
   const disposers = new Set<() => void>();
   const facade: DshAgentFacade = {
     id: threadId,
-    session: {
-      // info 官方 Session 带 id：插件常以 session.id 登记/比对（缺失会传成 "undefined"）
-      id: threadId,
-      ...createDshSessionCompat(),
-      header: {
-        ...(threadId ? { id: threadId } : {}),
-        ...(cwd ? { cwd } : {}),
-      },
-      // info 压缩引擎在 pre-step 读 session.requestHeader()，缺失会直接抛 TypeError
-      requestHeader: (): undefined => undefined,
-      // info 插件落盘刷新：宿主会话不是事件日志模型，按空操作完成
-      flush: (): Promise<void> => Promise.resolve(),
-      // info 官方 session.surface.nodes 只读视图（dsh-agent-instructions pre-step 回读
-      //      baseline source，缺失字段即 TypeError 带崩整轮）；宿主无事件日志，恒为空数组
-      surface: { nodes: [] },
-      // info 官方 eventAt(seq)：surface.nodes 为空时不会被调用，保面防其它行包按 seq 回读
-      eventAt: (_seq: number): undefined => undefined,
-    },
+    // info 门面会话补齐官方 Session 契约（append-only 日志/seq/快照/投影/路由折叠）
+    session: createFacadeSession(threadId, cwd),
     // info 官方 agent.inbox 全契约面（ReactLoopInbox 语义；dsh-agent-instructions 在
     //      pre-step 消费 inbox.nextStep/remove/prepend/replace，缺失即 TypeError 带崩整轮——
     //      用户打包版实测：每步 pre-step 抛 undefined.nextStep，模型请求从未发出）。

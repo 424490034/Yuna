@@ -4,9 +4,12 @@
 // info DSH 会话兼容层测试：todo/write 投影 / 未知事件回退 / 无会话不注入 / 作用域隔离。
 import {
   configureDshSessionCwdResolver,
+  configureDshSessionEventBroadcaster,
   configureDshSessionScopeResolver,
   createDshSessionCompat,
   createDshToolRunContext,
+  getDshAgentFacade,
+  resetDshAgentFacades,
   runWithDshSessionScope,
 } from '../dshSessionCompat';
 import {
@@ -146,4 +149,61 @@ describe('dshSessionCompat', () => {
 
 afterEach(() => {
   configureDshSessionCwdResolver(() => null);
+});
+
+describe('dshSessionCompat 门面会话官方 Session 契约', () => {
+  afterEach(() => {
+    configureDshSessionEventBroadcaster(null);
+    resetDshAgentFacades();
+    clearHookAdditionalContext();
+  });
+
+  it('append 分配连续 seq/time 并支持 snapshotEvents/eventAt/ownEvents 回读', () => {
+    const facade = getDshAgentFacade('thread-log', 'D:/workspace');
+    const session = facade.session;
+    const first = session.append('todo/write', { todos: [{ content: 'A', status: 'pending' }] });
+    const second = session.append('custom/event', { value: 1 });
+    expect(first.seq).toBe(0);
+    expect(second.seq).toBe(1);
+    expect(typeof first.time).toBe('number');
+    expect(session.seq).toBe(2);
+    expect(session.inheritedEventCount).toBe(0);
+    expect(session.snapshotEvents().map((event) => event.seq)).toEqual([0, 1]);
+    expect(session.snapshotEvents(1, 2).map((event) => event.seq)).toEqual([1]);
+    expect(session.eventAt(0)?.type).toBe('todo/write');
+    expect(session.eventAt(2)).toBeUndefined();
+    expect(session.ownEvents().map((event) => event.seq)).toEqual([0, 1]);
+    expect(session.isOwnSeq(0)).toBe(true);
+    expect(session.isOwnSeq(2)).toBe(false);
+  });
+
+  it('插件 session.append 同步广播 session/event 且上下文投影保持生效', () => {
+    const broadcasts: Array<{ sessionId: string; type: string; seq: number }> = [];
+    configureDshSessionEventBroadcaster((session, event) => {
+      broadcasts.push({ sessionId: session.id, type: event.type, seq: event.seq });
+    });
+    const facade = getDshAgentFacade('thread-bc');
+    facade.session.append('custom/event', { x: 1 });
+    expect(broadcasts).toEqual([{ sessionId: 'thread-bc', type: 'custom/event', seq: 0 }]);
+    const contexts = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-bc' }));
+    expect(contexts[0]).toContain('【插件事件 custom/event】');
+  });
+
+  it('surface/requestHeader/toolHistory/deriveMessages 提供完整读取面', () => {
+    const facade = getDshAgentFacade('thread-surface');
+    const session = facade.session;
+    expect(session.requestHeader()).toBeUndefined();
+    expect(session.requestContext()).toBeUndefined();
+    expect(session.toolHistory()).toEqual({ tools: [], updates: [] });
+    expect(session.surface.nodes).toEqual([]);
+    expect(session.deriveMessages()).toEqual([]);
+    session.append('request/header', { header: { config: { provider: 'p', model: 'm' } } });
+    session.append('request/context', { provider: 'p', model: 'm', contextWindow: 128000 });
+    expect(session.requestHeader()).toEqual({ config: { provider: 'p', model: 'm' } });
+    expect(session.requestContext()).toEqual({
+      provider: 'p',
+      model: 'm',
+      contextWindow: 128000,
+    });
+  });
 });

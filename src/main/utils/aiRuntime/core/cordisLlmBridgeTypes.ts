@@ -6,6 +6,28 @@
  * stream 源的注入/读取由 cordisLlmModelsRegistry 同源的宿主挂载点负责。
  */
 
+/** 官方 LlmFailure（终态失败事实；口径 = 官方 packages/llm LlmFailure） */
+export interface CordisLlmFailure {
+  /** 面向用户的失败说明 */
+  message: string;
+  /** provider 无关的稳定机器码 */
+  code: string;
+  /** provider 返回的 HTTP 状态码（可得时） */
+  status?: number;
+  /** provider 建议的重试等待（毫秒） */
+  providerRetryAfterMs?: number;
+  /** provider 下发的请求标识（诊断用） */
+  requestId?: string;
+}
+
+/** 官方 FinishReason（终态原因；error/aborted 携带 failure 事实） */
+export interface CordisLlmFinishReason {
+  /** 终态类别（官方 merge-extensible，插件可扩展） */
+  kind: string;
+  /** 失败事实（error/aborted 时存在） */
+  failure?: CordisLlmFailure;
+}
+
 /** 官方 StreamChunk（消费面子集；block-start 宿主零消费但保留类型完整性） */
 export type CordisLlmStreamChunk =
   | { type: 'block-start'; index: number; blockType: string }
@@ -14,15 +36,69 @@ export type CordisLlmStreamChunk =
   | { type: 'tool-call-delta'; index: number; id: string; name?: string; argumentsDelta: string }
   | { type: 'block-end'; index: number; block: unknown }
   | { type: 'usage'; usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } }
-  | { type: 'finish'; reason: { kind: string }; usage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } };
+  | { type: 'finish'; reason: CordisLlmFinishReason; usage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } };
+
+/** 官方内容块（桥消费子集：文本/思考/工具调用） */
+export type CordisLlmContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'reasoning'; text: string }
+  | { type: 'tool-call'; id: string; name: string; arguments: string };
+
+/** 官方单次请求用户消息（无持久身份/来源） */
+export interface CordisLlmUserMessage {
+  /** 消息角色 */
+  role: 'user';
+  /** 消息内容块数组（官方 RequestMessage.content 必为块数组） */
+  content: CordisLlmContentBlock[];
+}
+
+/** 官方助手消息（必须携带模型来源：LlmRuntime.forAdapter 读取 source.replayState） */
+export interface CordisLlmAssistantMessage {
+  /** 稳定消息 id */
+  id: string;
+  /** 消息角色 */
+  role: 'assistant';
+  /** 消息内容块数组 */
+  content: CordisLlmContentBlock[];
+  /** 模型来源（kind=model + 目标 provider/model） */
+  source: { kind: 'model'; provider: string; model: string };
+}
+
+/** 官方工具结果消息（内容为块数组并绑定对应工具调用 id） */
+export interface CordisLlmToolMessage {
+  /** 稳定消息 id */
+  id: string;
+  /** 消息角色 */
+  role: 'tool';
+  /** 工具结果内容块数组 */
+  content: CordisLlmContentBlock[];
+  /** 工具来源（绑定调用 id） */
+  source: { kind: 'tool'; callId: string };
+  /** 对应工具调用 id */
+  toolCallId: string;
+  /** 是否表示工具执行失败 */
+  isError?: boolean;
+}
+
+/** 官方 GenerateOptions.messages 消费面（消息/系统提示/工具调用历史） */
+export type CordisLlmRequestMessage =
+  | CordisLlmUserMessage
+  | CordisLlmAssistantMessage
+  | CordisLlmToolMessage;
 
 /** 官方 GenerateOptions 消费面（provider/model/messages 必填） */
 export interface CordisLlmStreamOptions {
+  /** provider 路由 id */
   provider: string;
+  /** 模型 id */
   model: string;
-  messages: Array<{ role: 'user' | 'assistant' | 'tool'; content: string }>;
+  /** 请求消息列表（官方块数组与来源契约） */
+  messages: CordisLlmRequestMessage[];
+  /** 顶层系统提示（与消息内系统块等价） */
   system?: string;
+  /** 思考档位 */
   reasoningEffort?: string;
+  /** 中止信号 */
   signal?: AbortSignal;
 }
 

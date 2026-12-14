@@ -13,6 +13,7 @@ import {
 } from './yunaAppWindow';
 import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
 import { createIdeLoadRecoveryController } from './ideWinLoadRecovery';
+import { resolveIdePackagePageUrl, waitForIdePageOrigin } from './idePageUrl';
 
 /** IDE 窗口边界 */
 export interface IdeWindowBounds {
@@ -108,16 +109,11 @@ const ideIconPath = path.join(
 
 /**
  * 生成 IDE 页面访问地址
- * 开发环境走 Vite Dev Server（子目录 html），生产环境指向打包产物（保留 packages/ide 目录结构）
+ * 统一走 HTTP：dev 由 Vite 提供，打包态由 nodeServer 静态托管打包产物
+ * （页面 origin 必须是 http，插件客户端的相对请求与同源语义才成立）
  */
 const createIdeUrl = (params?: IdeOpenWindowParams): string => {
-  const baseUrl = isDevelopment
-    ? `http://127.0.0.1:${process.env.PORT || 3000}/packages/ide/ide.html`
-    : `file://${path.resolve(
-        appPath,
-        'dist-electron/renderer/packages/ide',
-        'ide.html',
-      )}`;
+  const baseUrl = resolveIdePackagePageUrl('ide');
 
   if (!params?.projectPath && !params?.filePath && !params?.jump) {
     return baseUrl;
@@ -178,13 +174,34 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   const yunaWinId = registerYunaHostWindow(ideWin);
   // info 挂载未保存修改关闭确认（渲染层 beforeunload 拦截时弹窗兜底）
   attachPreventUnloadConfirm(ideWin);
-  const url = new URL(createIdeUrl(params));
-  url.searchParams.set('yunaWinId', yunaWinId);
-  // info 携带初始主题快照，渲染层首帧按此应用配色与外观字段
-  url.searchParams.set('initialWindowTheme', serializeIdeWindowTheme(colorMode, scheme, uiSettings));
   // info 开机动画闸门：本次应用运行仅首个 IDE 窗口携带放行参数，其余窗口不再播放
-  url.searchParams.set(BOOT_ANIM_URL_PARAM, claimBootAnimPlayback() ? '1' : '0');
+  const bootAnimParam = claimBootAnimPlayback() ? '1' : '0';
+  /**
+   * 构造窗口地址
+   *
+   * 每次加载都重算基址：打包态页面由 nodeServer 提供，若窗口先于服务监听创建，
+   * 重试时会收敛到实际监听端口（端口回退到 +1 时同样成立）。
+   */
+  const buildIdeWinUrl = (): string => {
+    const url = new URL(createIdeUrl(params));
+    url.searchParams.set('yunaWinId', yunaWinId);
+    // info 携带初始主题快照，渲染层首帧按此应用配色与外观字段
+    url.searchParams.set(
+      'initialWindowTheme',
+      serializeIdeWindowTheme(colorMode, scheme, uiSettings),
+    );
+    url.searchParams.set(BOOT_ANIM_URL_PARAM, bootAnimParam);
+    return url.toString();
+  };
   // info 加载恢复：network service 崩溃等导致 loadURL 永不落定时按有限重试兜底，避免窗口永卡 about:blank
+  // info 打包态页面由 nodeServer 提供：首次加载先等服务就绪，否则会落到错误页（错误页同样触发 ready-to-show）
+  // 本次尝试的主框架是否已失败（失败页不得计入就绪）
+  let attemptFailed = false;
+  const loadIdePage = async (): Promise<void> => {
+    attemptFailed = false;
+    await waitForIdePageOrigin();
+    await ideWin.loadURL(buildIdeWinUrl());
+  };
   const loadRecovery = createIdeLoadRecoveryController(
     {
       isDestroyed: () => ideWin.isDestroyed(),
@@ -196,16 +213,30 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
       },
     },
     () => {
-      ideWin.loadURL(url.toString()).catch(() => loadRecovery.notifyFailure());
+      void loadIdePage().catch(() => loadRecovery.notifyFailure());
     },
   );
   loadRecovery.attempt();
+  // info 主框架加载失败（错误页）不得视为就绪：接入恢复链，避免错误页把重试链提前终结
+  // info 就绪判定以 did-finish-load 且本次尝试未失败为准；ready-to-show 仅负责显示窗口
+  ideWin.webContents.on('did-fail-load', (_event, errorCode, _desc, _url, isMainFrame) => {
+    // info ERR_ABORTED 属于正常导航打断，不计入失败
+    if (!isMainFrame || errorCode === -3) {
+      return;
+    }
+    attemptFailed = true;
+    loadRecovery.notifyFailure();
+  });
+  ideWin.webContents.on('did-finish-load', () => {
+    if (!attemptFailed) {
+      loadRecovery.notifyReady();
+    }
+  });
   // info 启动后台市场刷新/更新检查（off 模式跳过，失败静默；不阻塞窗口显示）
   void import('../../aiRuntime/ide/plugins/PluginManagerService')
     .then((mod) => mod.scheduleMarketplaceAutoUpdate())
     .catch(() => undefined);
   ideWin.once('ready-to-show', () => {
-    loadRecovery.notifyReady();
     ideWin.show();
     ideWin.focus();
   });

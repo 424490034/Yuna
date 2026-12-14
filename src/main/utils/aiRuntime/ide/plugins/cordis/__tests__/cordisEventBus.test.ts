@@ -670,12 +670,12 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
     mockCtx = undefined;
   });
 
-  it('session/event 派发 [session, event] 双参载荷', () => {
-    let seenArgs: unknown[] = [];
+  it('session/event 派发 [session, event] 双参载荷且序号连续冻结', () => {
+    const seen: Array<{ args: unknown[] }> = [];
     const { ctx } = makeCtx({
       'session/event': [
         (...args: unknown[]) => {
-          seenArgs = args;
+          seen.push({ args });
         },
       ],
     });
@@ -684,12 +684,37 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
       threadId: 'thread-sev',
       event: { type: 'message.append', seq: 3, data: { role: 'assistant' } },
     });
-    expect(seenArgs).toHaveLength(2);
-    const session = seenArgs[0] as { id?: string };
+    emitCordisSessionEvent({
+      threadId: 'thread-sev',
+      event: { type: 'message.append', seq: 99, data: { role: 'assistant' } },
+    });
+    expect(seen).toHaveLength(2);
+    const session = seen[0].args[0] as {
+      id?: string;
+      seq?: number;
+      snapshotEvents?: (from?: number, to?: number) => unknown[];
+      eventAt?: (seq: number) => { seq?: number } | undefined;
+      inheritedEventCount?: number;
+    };
     expect(session.id).toBe('thread-sev');
-    const event = seenArgs[1] as { type?: string; seq?: number };
-    expect(event.type).toBe('message.append');
-    expect(event.seq).toBe(3);
+    expect(session.seq).toBe(2);
+    expect(session.inheritedEventCount).toBe(0);
+    const first = seen[0].args[1] as {
+      type?: string;
+      seq?: number;
+      time?: number;
+      data?: { role?: string };
+    };
+    const second = seen[1].args[1] as { seq?: number; time?: number };
+    // info 官方日志连续性：调用方 seq 被忽略，由会话日志按 log.length 分配
+    expect(first.type).toBe('message.append');
+    expect(first.seq).toBe(0);
+    expect(typeof first.time).toBe('number');
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(second.seq).toBe(1);
+    // info 官方 Session 读取面：投影注册表/回放插件按 seq 回读不缺失
+    expect(session.snapshotEvents?.().length).toBe(2);
+    expect(session.eventAt?.(1)?.seq).toBe(1);
   });
 
   it('session/created 与 session/disposed 派发 [session] 载荷', () => {
@@ -708,6 +733,25 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
     emitCordisSessionDisposed({ threadId: 'thread-sd' });
     expect(created).toEqual(['thread-sc']);
     expect(disposed).toEqual(['thread-sd']);
+  });
+
+  it('session/created 载荷为 Session 本体：官方投影注册表初始化不抛错', () => {
+    let seenSession: Record<string, unknown> | undefined;
+    const { ctx } = makeCtx({
+      'session/created': [(session: unknown) => {
+        seenSession = session as Record<string, unknown>;
+      }],
+    });
+    mockCtx = ctx;
+    emitCordisSessionCreated({ threadId: 'thread-proj' });
+    expect(seenSession?.id).toBe('thread-proj');
+    expect(seenSession?.seq).toBe(0);
+    expect(seenSession?.inheritedEventCount).toBe(0);
+    expect(typeof seenSession?.snapshotEvents).toBe('function');
+    expect(typeof seenSession?.eventAt).toBe('function');
+    // info 官方 SessionProjectionRegistry 监听消费面：session.snapshotEvents/eventAt/seq 齐全
+    const snapshot = (seenSession?.snapshotEvents as (from?: number, to?: number) => unknown[])();
+    expect(snapshot).toEqual([]);
   });
 
   it('settings/document-updated 派发 (namespace, revision) 双参', () => {

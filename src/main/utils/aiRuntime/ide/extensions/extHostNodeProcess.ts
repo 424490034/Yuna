@@ -7,6 +7,8 @@ import type { MessagePortMain } from 'electron';
 import fs from 'fs';
 import path from 'path';
 
+import { getNodeServePort } from '../../../nodeServer/servePort';
+
 /** info 渲染层请求建立宿主通道的 IPC 通道名 */
 const CHANNEL_CONNECT = 'yuna:ext-host-node:connect';
 
@@ -112,7 +114,8 @@ function spawnHostChild(): Electron.UtilityProcess {
 /**
  * info 判断来源页面是否为本应用可信表面。
  *
- * info 打包态渲染层为 file:// 页面，开发态为 dev server（resolveHtmlPath：http://127.0.0.1:<PORT>）。
+ * info 开发态为 Vite 页面（`http://127.0.0.1:<PORT>`），打包态为 nodeServer 静态托管
+ * 的页面（`http://127.0.0.1:<nodeServer 端口>`，历史 file:// 页面继续兼容）。
  * info 其余来源（应用内加载的远程内容等）一律拒绝建立宿主通道。
  */
 function isAllowedYunaSurface(frameUrl: string): boolean {
@@ -121,9 +124,12 @@ function isAllowedYunaSurface(frameUrl: string): boolean {
   }
   try {
     const parsed = new URL(frameUrl);
-    // info 开发态端口口径与 resolveHtmlPath 一致（env PORT 或默认 3000）
-    const devPort = process.env.PORT || '3000';
-    return parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1' && parsed.port === devPort;
+    if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1') {
+      return false;
+    }
+    // info 开发态 Vite 端口与打包态 nodeServer 端口都是可信表面
+    const devPort = String(Number(process.env.PORT) || 3000);
+    return parsed.port === devPort || parsed.port === String(getNodeServePort());
   } catch {
     return false;
   }

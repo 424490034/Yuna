@@ -14,12 +14,15 @@
 import { aiLogger } from '../../../../logger';
 import { getRootCtx } from './cordisRuntime';
 import {
+  configureDshSessionEventBroadcaster,
   hasAgentScopedListeners,
   readAgentScopedListeners,
+  recordDshSessionEvent,
   getDshAgentFacade,
   setDshAgentFacadeStatus,
   type DshAgentFacade,
   type DshAgentStatus,
+  type DshSessionRecordedEvent,
 } from './services/dshSessionCompat';
 
 /** cordis 事件派发的最小结构契约 */
@@ -122,8 +125,14 @@ function buildToolExecution(params: {
  */
 function buildSessionFacade(threadId: string, cwd?: string): Record<string, unknown> {
   const facade = getDshAgentFacade(threadId, cwd ?? null);
-  return facade as unknown as Record<string, unknown>;
+  // info 官方 session 事件首参是 Session 本体（不是 agent 门面）
+  return facade.session as unknown as Record<string, unknown>;
 }
+
+// info 插件直接调用 session.append 时经此广播器同步派发 session/event
+configureDshSessionEventBroadcaster((session, event: DshSessionRecordedEvent) => {
+  emitCordisEvent('session/event', session, event);
+});
 
 /**
  * 判断事件当前是否应派发（运行时已启动且有监听器）
@@ -172,11 +181,16 @@ function dispatchToAgentScopedListeners(name: string, args: unknown[]): void {
     return;
   }
   const facade = readPayloadFacade(args);
-  if (!facade) {
+  // info session/* 事件首参为门面 session 对象：按 agent 门面持有的 session 身份匹配
+  const sessionArg = facade ? undefined : args[0];
+  if (!facade && (!sessionArg || typeof sessionArg !== 'object')) {
     return;
   }
   for (const entry of readAgentScopedListeners(name)) {
-    if (entry.facade !== facade) {
+    const matched = facade
+      ? entry.facade === facade
+      : entry.facade.session === (sessionArg as unknown);
+    if (!matched) {
       continue;
     }
     try {
@@ -654,10 +668,23 @@ export function emitCordisSkillsChange(): void {
 export function emitCordisSessionEvent(params: {
   threadId: string;
   cwd?: string;
-  event: { type?: unknown; seq?: unknown; data?: unknown };
+  event: {
+    type?: unknown;
+    /** 兼容旧调用方传入的 seq；实际序号由门面日志连续分配 */
+    seq?: unknown;
+    data?: unknown;
+    surfaceOp?: unknown;
+    sourceEventSeqs?: unknown;
+  };
 }): void {
-  // info 官方载荷 [session, event]：session 对象可带 seq/type/data 事件包络
-  emitCordisEvent('session/event', buildSessionFacade(params.threadId, params.cwd), params.event);
+  // info 官方日志连续性契约：序号由会话日志统一分配（seq = log.length），
+  //      事件带 time 并深冻结；随后以 [session, event] 广播给监听器/投影注册表
+  const { session, event } = recordDshSessionEvent({
+    threadId: params.threadId,
+    cwd: params.cwd,
+    event: params.event,
+  });
+  emitCordisEvent('session/event', session, event);
 }
 
 /**

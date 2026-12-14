@@ -19,6 +19,7 @@ import { checkPort } from '../checkPort';
 import { Server } from 'net';
 import { StoreStorageKey } from '../../consts';
 import { store } from './store/basicsModel';
+import { setNodeServePort } from './servePort';
 import ipaddr from 'ipaddr.js';
 import { registerPublicRouter } from './utils/registerPublicRouter';
 import { registerPageRouter } from './utils/registerPageRouter';
@@ -100,8 +101,25 @@ const startServer = async (serverHttp: Server, port: number): Promise<void> => {
   const isAvailable = await checkPort(port);
 
   if (isAvailable) {
-    serverHttp.listen(port, () => console.log(`open serve ${port}!`));
+    // info 必须等 listen 回调（内核完成绑定并开始 accept）再对外宣告就绪：
+    //      打包态页面由本服务提供，窗口若在绑定完成前加载会直接落到错误页
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error): void => {
+        serverHttp.off('listening', onListening);
+        reject(error);
+      };
+      const onListening = (): void => {
+        serverHttp.off('error', onError);
+        resolve();
+      };
+      serverHttp.once('error', onError);
+      serverHttp.once('listening', onListening);
+      serverHttp.listen(port);
+    });
+    console.log(`open serve ${port}!`);
     store.set(StoreStorageKey.LocalServePort, port);
+    // info 同步进程内真实端口：页面地址与来源校验按此收敛（端口回退时也正确）
+    setNodeServePort(port);
     // info 调试模式：监听成功后写入就绪标记文件，供外部 agent 发现实际服务端口
     writeDebugReadyFile(port);
   } else {
