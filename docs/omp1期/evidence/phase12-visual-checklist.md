@@ -355,4 +355,5 @@
 
 - 收口：G5-05（模型提及 + chip）、G5-07（`/jobs` 直执 + 抽屉）、SET-2（知识库页）、G5-04（开关与样式规格）、**G5-03 数据态图表**（含三表与分段切换）、**G5-01 窄屏复核**。
 - 窄屏（1024 视口）复核：回溯面板 640→760 宽居中（x=192）、`documentElement.scrollWidth === innerWidth` 无横向溢出；单分支会话按设计不渲染 lane 连线（标题「会话分叉树 共 1 个分支」）；窄屏下多分支 lane 具体宽度仍待人工。同批实证分叉创建链路：点「从此分叉」后 toast「分叉」、线程列表出现「当前分叉」徽标、条目数 2→3。
-- 仍待人工：G5-03 限额/retry-after（清单新增：面板运行态同时观测到历史轮次多次「AI 账户额度或余额已用尽，请充值或更换账号后重试」错误卡，属账户侧事实非缺陷）、G5-04 运行态摘要（需 ACP 通道）、G5-08 live 相位、G1-06 高亮精度、MED-1 ask 图片 chips 与 T09-2 用户气泡媒体（剪贴板图片注入受 Windows Forms 类型不可用限制，未能构造附件）、BR-1/BR-2、COL-1。
+- 仍待人工：G5-03 限额/retry-after（清单新增：面板运行态同时观测到历史轮次多次「AI 账户额度或余额已用尽，请充值或更换账号后重试」错误卡，属账户侧事实非缺陷）、G5-04 运行态摘要（需 ACP 通道）、G5-08 live 相位、G1-06 高亮精度、MED-1 ask 图片 chips 与 T09-2 用户气泡媒体、BR-1/BR-2、COL-1。
+- **T09-2 / MED-1 阻塞原因（本批实证）**：① Windows PowerShell / pwsh 当前环境 `System.Windows.Forms` 与 `System.Drawing` 类型均不可用 → 无法向系统剪贴板写入图片；② agent 布局 composer 的 `ComposerRichInput` 未传入 `onComposerAttachFiles`（`AgentChatPanel` 无该 prop），drop / paste 文件路径在入口即 return，页面内构造 `DataTransfer` + `File` 派发 drop（已实测 3142 B PNG）不产生附件 chip。故附件类目检需走支持附件的入口与真实用户操作。
