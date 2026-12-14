@@ -717,9 +717,14 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'loop_round_dispatched';
+			/** 循环轮已在主进程派发（渲染层据此重挂 in-flight 路由，恢复流式渲染与停止键） */
+	  }
+	| {
+			threadId: string;
 			type: 'loop_state';
-			/** 运行态（armed=待首个循环体 / running=循环体执行中）；缺省=循环已停止/结束（渲染层清除状态行） */
-			status?: 'armed' | 'running';
+			/** 运行态（armed=待首个循环体 / running=循环体执行中 / paused=中止或失败后暂停）；缺省=循环已停止/结束（渲染层清除状态行） */
+			status?: 'armed' | 'running' | 'paused';
 			/** 已完成循环轮数（status 缺省时可省） */
 			round?: number;
 			/** 轮数上限（status 缺省时可省） */

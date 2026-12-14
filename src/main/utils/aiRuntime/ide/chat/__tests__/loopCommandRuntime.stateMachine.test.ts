@@ -1,13 +1,12 @@
 /**
  * loopCommandRuntime 状态机单测 — 端到端循环生命周期
  *
- * 覆盖：/loop 启动 → N 轮自动续 → 上限停止；/loop stop 终止；
- * 执行期插话不换体（仅空闲提交可换体）；失败/中止轮终态停轮；未启动线程零痕迹。
+ * 覆盖：/loop 启动 → N 轮自动续 → 上限停止；/loop stop 终止；暂停后恢复；
+ * 执行期插话不换体（仅空闲提交可换体）；失败/中止轮状态机结果为停（桥接层转暂停）；未启动线程零痕迹。
  */
 
 import {
   LOOP_INTER_TURN_DELAY_MS,
-  createLoopLimitRuntime,
   createLoopStateMachine,
 } from '../loopCommandRuntime';
 
@@ -98,19 +97,32 @@ describe('createLoopStateMachine（循环状态机端到端）', () => {
     expect(machine.getState('t1')).toBeNull();
   });
 
-  it('时长上限先到先停（iterations 声明叠加热总时长闸）', () => {
+  it('仅声明时长时按截止时刻停轮（不附加轮数闸）', () => {
     const machine = createLoopStateMachine();
-    machine.start('t1', { kind: 'iterations', iterations: 100 }, 1_000);
+    machine.start('t1', { kind: 'duration', durationMs: 60_000 }, 1_000);
     machine.onIdleSubmit('t1', '巡检日志');
-    const settled = machine.onTurnSettled(
-      't1',
-      'completed',
-      1_000 + createLoopLimitRuntime({ kind: 'iterations', iterations: 100 }, 1_000).deadlineMs,
-    );
-    expect(settled.decision).toMatchObject({
+    const before = machine.onTurnSettled('t1', 'completed', 59_000);
+    expect(before.decision.action).toBe('continue');
+    const after = machine.onTurnSettled('t1', 'completed', 61_000);
+    expect(after.decision).toMatchObject({
       action: 'stop',
       stopReason: 'loop-limit-duration',
     });
+  });
+
+  it('暂停保留声明与轮数，下一条空闲提交恢复 running', () => {
+    const machine = createLoopStateMachine();
+    machine.start('t1', { kind: 'iterations', iterations: 5 }, 1_000);
+    machine.onIdleSubmit('t1', '巡检日志');
+    machine.onTurnSettled('t1', 'completed', 2_000);
+    const paused = machine.pause('t1');
+    expect(paused?.status).toBe('paused');
+    expect(paused?.prompt).toBeUndefined();
+    expect(paused?.completedRounds).toBe(1);
+    const resumed = machine.onIdleSubmit('t1', '新循环体');
+    expect(resumed?.status).toBe('running');
+    expect(resumed?.prompt).toBe('新循环体');
+    expect(resumed?.completedRounds).toBe(1);
   });
 
   it('未启动线程的结算/提交/查询零痕迹', () => {
@@ -121,15 +133,31 @@ describe('createLoopStateMachine（循环状态机端到端）', () => {
     expect(settled.state).toBeNull();
   });
 
-  it('运行中状态机不提供换体入口（插话不换体的结构性保证）', () => {
+  it('显式换体 replacePrompt：运行中仅替换循环体，轮数与上限不变', () => {
     const machine = createLoopStateMachine();
     machine.start('t1', { kind: 'iterations', iterations: 3 }, 1_000);
     machine.onIdleSubmit('t1', '首个循环体');
-    // info 状态机 API 无运行中换体方法；编排层插话仅入队，循环体由断言复核
-    const machineApi = Object.keys(machine);
-    expect(machineApi).not.toContain('markRunning');
-    expect(machineApi).not.toContain('setPrompt');
-    expect(machine.getState('t1')?.prompt).toBe('首个循环体');
+    machine.onTurnSettled('t1', 'completed', 2_000);
+    const replaced = machine.replacePrompt('t1', '新循环体');
+    expect(replaced?.status).toBe('running');
+    expect(replaced?.prompt).toBe('新循环体');
+    expect(replaced?.completedRounds).toBe(1);
+    expect(replaced?.limit?.maxRounds).toBe(3);
+    expect(machine.getState('t1')?.prompt).toBe('新循环体');
+  });
+
+  it('replacePrompt：暂停/待命态替换后恢复 running，未启动线程返回 null', () => {
+    const machine = createLoopStateMachine();
+    machine.start('t-paused', { kind: 'iterations', iterations: 2 }, 1_000);
+    machine.onIdleSubmit('t-paused', '旧体');
+    machine.pause('t-paused');
+    const resumed = machine.replacePrompt('t-paused', '新体');
+    expect(resumed?.status).toBe('running');
+    expect(resumed?.prompt).toBe('新体');
+    machine.start('t-armed', undefined, 1_000);
+    const armed = machine.replacePrompt('t-armed', '首体');
+    expect(armed?.status).toBe('running');
+    expect(machine.replacePrompt('t-none', 'x')).toBeNull();
   });
 
   it('线程间状态隔离', () => {

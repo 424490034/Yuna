@@ -190,7 +190,7 @@ import { parseReviewTargetArgs } from '../../../aiRuntime/ide/review/reviewTarge
 // info /guided-goal 访谈 SOP 提示词（命令展开为模型专用文本）
 import { GUIDED_GOAL_INTERVIEW_PROMPT } from '../../../aiRuntime/ide/goals/guidedGoalInterviewCore';
 // info /loop 循环命令桥（命令拦截 + 轮末驱动）
-import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
+import { adoptLoopBody, handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
 // info cleanse 修复循环服务（触发入口 + 进度事件挂接）
 import {
   startCleanseRun,
@@ -641,6 +641,10 @@ import { parseWorkspaceFileContent, WORKSPACE_FILE_EXT } from './workspaceFileCo
 import { pruneStaleThreadModelOverrides } from './threadModelOverridePrune';
 import { handleGoalCommand, isGoalCommandText } from '../../../aiRuntime/ide/goals/goalRpcHost';
 import { ensureGoalRuntimeForThread, peekGoalModeStateForThread } from '../../../aiRuntime/ide/goals/goalModeHost';
+import {
+  endGuidedGoalInterview,
+  startGuidedGoalInterview,
+} from '../../../aiRuntime/ide/goals/guidedGoalInterviewState';
 import type {
   GoalContinuationActivityMessage,
   GoalModeState,
@@ -6207,6 +6211,44 @@ function scheduleQueueDrainAfterInflight(threadId: string): void {
   timer.unref?.();
 }
 
+/** 队列出队判定：该条目是否会开启真实模型轮（本地命令不产生流，推送重挂事件会留下永久等待态） */
+function queuedEntryStartsModelTurn(text: string): boolean {
+  if (isGoalCommandText(text)) {
+    return false;
+  }
+  const builtin = resolveBuiltinSlashCommand(text);
+  if (!builtin) {
+    return true;
+  }
+  switch (builtin.name) {
+    // info 审查与引导目标以隐藏模型文本承载一轮，需渲染层重挂流式路由
+    case 'review':
+    case 'guided-goal':
+      return true;
+    // info 无参时本地回显，带参时落回模型轮
+    case 'context':
+    case 'share':
+    case 'speak':
+    case 'debugbundle':
+      return builtin.args.length > 0;
+    case 'export':
+      return parseExportCommand(text) === null;
+    // info 主进程本地执行命令（结果经命令结果通道回写，不产生流）
+    case 'compact':
+    case 'dirs':
+    case 'transcribe':
+    case 'rewind':
+    case 'btw':
+    case 'pause':
+    case 'resume':
+    case 'loop':
+    case 'cleanse':
+      return false;
+    default:
+      return true;
+  }
+}
+
 /**
  * 尝试派发队首队列项（单一幂等入口）：
  * 空 / 暂停 / 队首 dispatching / 非齐活即早退；同步置盾 → startChatSend；
@@ -6260,8 +6302,9 @@ function attemptDrain(threadId: string): void {
       ? startChatSendForTeam(winId, drainPayload)
       : startChatSend(winId, drainPayload);
   // info 自动派发由主进程直接开启新轮，未经渲染层发送路径：需显式通知渲染层重挂
-  // info in-flight 路由，否则该轮全部流式事件会被渲染层门控丢弃（消息落库但界面不可见）
-  if (result.ok) {
+  // info in-flight 路由，否则该轮全部流式事件会被渲染层门控丢弃（消息落库但界面不可见）；
+  // info 本地命令（/loop stop 等）不产生流，通知会让等待态永久悬挂，按条目类型区分
+  if (result.ok && queuedEntryStartsModelTurn(head.text)) {
     pushIdeChatEvent(winId, { type: 'queue_dispatched', threadId });
   }
   const next = readSnapshot();
@@ -6677,10 +6720,17 @@ function readUnfinishedTodoItems(threadId: string): string[] {
     .map((todo) => todo.content);
 }
 
-/** goal 模式是否 active（通用续跑与之互斥：active 时走 goal 续跑路径） */
+/**
+ * goal 模式是否占位自动续跑（active=目标推进中；budget-limited=预算耗尽：
+ * 通用续跑同样必须让位，否则会在预算耗尽后静默烧 token；两者均只允许 goal 续跑路径/用户主动轮）
+ */
 function isGoalContinuationActive(threadId: string): boolean {
   const state = peekGoalModeStateForThread(threadId);
-  return !!state && state.enabled && state.goal.status === 'active';
+  return (
+    !!state &&
+    state.enabled &&
+    (state.goal.status === 'active' || state.goal.status === 'budget-limited')
+  );
 }
 
 /** 收集线程齐活标志（通用续跑守卫输入；与 isThreadFullyIdle 同口径，逐项透出便于纯核判定） */
@@ -7898,6 +7948,10 @@ function dispatchTurn(
       });
       // info 轮末结算 goal 续跑活动指纹（仅续跑轮比较；非续跑轮重新武装抑制）
       settleGoalContinuationActivity(threadId, payload.goalContinuation === true);
+      // info /guided-goal 访谈态收束：本轮一旦发生工具调用即视为访谈被其它工作打断，收回目标工具暴露
+      if (outcome === 'completed' && signal?.hadToolCalls) {
+        endGuidedGoalInterview(threadId);
+      }
       // info 无论终态先取出并清除本线程中止策略，避免残留策略影响后续回合；
       // info 缺省不预设 flush：仅用户显式中止才回填，普通失败保留队列
       const abortPolicy = queueAbortPolicyByThread.get(threadId);
@@ -8284,6 +8338,13 @@ function dispatchTurn(
 }
 
 /**
+ * 目标模式是否在设置中启用（缺省启用；显式 goalEnabled=false 关闭命令面与目标工具）
+ */
+function isGoalModeSettingEnabled(): boolean {
+  return readAgentSettingsSnapshot().goalEnabled !== false;
+}
+
+/**
  * /goal 内置命令拦截：用户消息立即落库 → 异步执行命令 → 结果以 assistant 消息落库推送。
  * 命令不进 LLM 流；返回受理成功，渲染层经既有快照刷新看到回复。
  */
@@ -8292,6 +8353,11 @@ function interceptGoalCommand(
   threadId: string,
   text: string,
 ): IdeChatRpcResp {
+  // info 设置关闭时拒绝命令面（与目标工具注册同一开关）
+  if (!isGoalModeSettingEnabled()) {
+    appendCompactCommandResult(yunaWinId, threadId, '目标模式已在设置中关闭（goalEnabled=false）。');
+    return { ok: true };
+  }
   const snapshot = readSnapshot();
   const thread = snapshot.threads.find((t) => t.id === threadId);
   if (!thread) {
@@ -9924,6 +9990,29 @@ function buildGuidedGoalModelText(rough: string): string {
 }
 
 /**
+ * /guided-goal 前置阻断原因（计划模式 / 设置关闭 / 已有进行中目标 / 暂停目标）
+ * @param threadId 线程 id
+ * @param mode 本轮会话模式
+ * @returns 阻断文案；null 表示可继续访谈
+ */
+function resolveGuidedGoalBlockReason(threadId: string, mode: string): string | null {
+  if (mode === 'plan') {
+    return '请先退出计划模式，再使用 /guided-goal。';
+  }
+  if (!isGoalModeSettingEnabled()) {
+    return '目标模式已在设置中关闭（goalEnabled=false）。';
+  }
+  const state = peekGoalModeStateForThread(threadId);
+  if (state?.enabled) {
+    return `当前会话已有进行中的目标（${state.goal.id}），请先 /goal pause 或 /goal drop。`;
+  }
+  if (state?.goal?.status === 'paused') {
+    return `当前会话有暂停的目标（${state.goal.id}），请先 /goal resume 或 /goal drop。`;
+  }
+  return null;
+}
+
+/**
  * /review 命令（OMP 编排）：解析目标（工作区 / 外部 checkout / PR）→ 只读采集 diff →
  * 构建审查编排提示（变更表 + diff + 分发指引 + reviewer 必守指令）→ 以隐藏模型文本派发一轮，
  * 由主代理用 TaskCreate 派发 reviewer 子代理。命令气泡保留原文，diff 提示不进入后续历史。
@@ -10177,6 +10266,11 @@ function startChatSendCore(
   }
   // info /guided-goal：命令气泡保持原文，模型仅见五要素访谈 SOP（经 modelText 隐藏注入）
   if (builtinCommand?.name === 'guided-goal') {
+    const blockReason = resolveGuidedGoalBlockReason(threadId, asString(payload.mode));
+    if (blockReason) {
+      appendCompactCommandResult(yunaWinId, threadId, blockReason);
+      return { ok: true };
+    }
     payload.modelText = buildGuidedGoalModelText(builtinCommand.args.join(' '));
   }
   // info /review：主进程采集 diff 并并行审查（各模式统一，不进团队编排）
@@ -10296,6 +10390,11 @@ function startChatSendCore(
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {
+    // info 计划模式与目标模式互斥（先退出计划模式再开启目标）
+    if (asString(payload.mode) === 'plan') {
+      appendCompactCommandResult(yunaWinId, threadId, '请先退出计划模式，再使用 /goal。');
+      return { ok: true };
+    }
     return interceptGoalCommand(yunaWinId, threadId, text);
   }
   // info cordis 插件命令分发：插件注册的 /slash 在发送入口拦截（handler 型直调回显，不进 LLM 流）
@@ -10313,6 +10412,11 @@ function startChatSendCore(
   const thread = snapshot.threads.find((t) => t.id === threadId);
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
+  }
+  // info /guided-goal 访谈态在通过忙碌门与线程校验后才登记（并发被拒不留下悬挂状态）；
+  // info 访谈期间目标工具需对模型可见（访谈以 goal create 收口）
+  if (builtinCommand?.name === 'guided-goal') {
+    startGuidedGoalInterview(threadId);
   }
 
   // info 终端域 claude/opencode 分流到 yuna ACP：会话复用 threadId，用户消息与事件由 ACP 层承载；
@@ -10334,6 +10438,21 @@ function startChatSendCore(
         featureEnvelope.value.featureContext?.cwd ??
         resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId),
     });
+  }
+
+  // info 循环空闲提交采纳：armed 首个体 / paused 后下一条消息成为新循环体并恢复运行；
+  // info 斜杠命令不作为循环体（命令自身语义优先）
+  if (!builtinCommand) {
+    const loopAdoption = adoptLoopBody(threadId, text);
+    if (loopAdoption.adopted) {
+      pushIdeChatEvent(yunaWinId, {
+        type: 'loop_state',
+        threadId,
+        status: 'running',
+        round: loopAdoption.round,
+        ...(loopAdoption.maxRounds !== undefined ? { maxRounds: loopAdoption.maxRounds } : {}),
+      });
+    }
   }
 
   // info 落库门

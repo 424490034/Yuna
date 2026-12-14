@@ -4838,6 +4838,8 @@ export const messagesZhCN: Record<string, string> = {
   'agent.compactionDivider.settingSavingsTitle': '压缩节省徽标',
   'agent.compactionDivider.settingSavingsDesc': '分隔线徽标中展示估算释放的 token 数',
   'agent.loopStatus.running': '循环运行中 · 第 {{round}}/{{max}} 轮',
+  'agent.loopStatus.runningUnbounded': '循环运行中 · 已完成第 {{round}} 轮',
+  'agent.loopStatus.paused': '循环已暂停 · 已完成第 {{round}} 轮（发送下一条消息继续）',
   'agent.loopStatus.stop': '停止循环',
   'agent.loopStatus.stopHint': '停止循环（等效 /loop stop）',
   'agent.cleanseStatus.running': '清理修复运行中',

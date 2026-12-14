@@ -49,6 +49,19 @@ describe('createAgentLoopStopCondition', () => {
     const unlimited = createAgentLoopStopCondition({ fallbackMaxSteps: Number.POSITIVE_INFINITY, now: () => 0 });
     expect(unlimited({ steps: new Array(100).fill({}) })).toBe(false);
   });
+
+  it('外部熔断谓词为真即停止（预算类实时熔断）', () => {
+    let exhausted = false;
+    const stop = createAgentLoopStopCondition({ extraStop: () => exhausted, now: () => 0 });
+    expect(stop({ steps: [{}] })).toBe(false);
+    exhausted = true;
+    expect(stop({ steps: [{}] })).toBe(true);
+  });
+
+  it('外部熔断谓词优先于步数门（未配置步数上限同样生效）', () => {
+    const stop = createAgentLoopStopCondition({ extraStop: () => true, now: () => 0 });
+    expect(stop({ steps: [] })).toBe(true);
+  });
 });
 
 describe('isRunnableTurnStop', () => {
