@@ -151,12 +151,43 @@ export interface PluginSlotRegistration {
   meta?: PluginSlotMeta;
 }
 
+/** 图标 owner props（官方 SidebarPanelIconOwnerProps：尺寸与选中态由宿主渲染期下发） */
+export interface PluginSlotIconProps {
+  /** 请求的方形边长（像素） */
+  size: number;
+  /** 该面板/分区是否为当前选中项 */
+  active: boolean;
+}
+
 /** 槽位贡献元数据（宿主装饰位消费，渲染器本体不依赖） */
 export interface PluginSlotMeta {
-  /** 标签标题（sidebar.right.tab 的 tab 提示文案） */
-  title?: string;
-  /** 标签图标（渲染层节点，sidebar.right.tab 的 rail 按钮用） */
+  /**
+   * 标签标题（官方 SlotLabel 语义：字符串或读取时解析的 thunk）
+   *
+   * thunk 形态让标题跟随宿主当前语言重译，无需重新激活插件；
+   * 返回 undefined 表示该次读取没有可用文案（消费面回落缺省）。
+   */
+  title?: string | (() => string | undefined);
+  /** 标签图标（渲染层节点；静态元素兼容旧注册，渲染期尺寸不可变） */
   icon?: unknown;
+  /** 标签图标渲染器（官方 owner props 形态：渲染期按 {size, active} 取节点） */
+  iconRenderer?: (props: PluginSlotIconProps) => unknown;
+}
+
+/**
+ * 读取注册项标题（官方 resolveSlotLabel 同构：读取时解析 thunk，失败视为未声明）
+ *
+ * @param meta 注册项元数据
+ * @returns 去空白后的标题；未声明或取值失败为 undefined
+ */
+export function resolvePluginSlotTitle(meta: PluginSlotMeta | undefined | null): string | undefined {
+  const label = meta?.title;
+  try {
+    const value = typeof label === 'function' ? label() : label;
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 槽位注册表对外口径 */
@@ -233,6 +264,14 @@ export interface PluginSlotRegistry {
    */
   getVersion: () => number;
   /**
+   * 广播一次注册表版本（不增删条目）
+   *
+   * meta 的标题/图标为读取期解析（thunk / iconRenderer），插件装饰面（如
+   * sidebar.panellist 行）增减后需要让消费面重读；直接重挂会改注册序并抖动
+   * 同优先级排序，故单独提供只广播的入口。
+   */
+  touch: () => void;
+  /**
    * 订阅注册表变更（渲染层响应式刷新用）
    *
    * @param listener 变更回调
@@ -243,6 +282,33 @@ export interface PluginSlotRegistry {
 
 /** 缺省优先级（官方 SlotCore：priority 缺省 0） */
 const DEFAULT_PRIORITY = 0;
+
+/** 单格槽位的唯一格键（single 语义：一格只有一份占位） */
+const SINGLE_CELL_KEY = '\u0000single';
+
+/**
+ * 注册项的格身份（官方 same-cell 判定面：list 按 id，keyed 按 key，hoc 按 id+key，single 唯一格）
+ *
+ * @param registration 注册项
+ * @returns 格键；chain 与无身份条目的 list 注册返回 undefined（官方该两类不做同格冲突）
+ */
+function registrationCellKey(registration: PluginSlotRegistration): string | undefined {
+  switch (registration.kind ?? 'list') {
+    case 'single':
+      return SINGLE_CELL_KEY;
+    case 'keyed':
+      return registration.cellKey ?? registration.entryId;
+    case 'hoc':
+      return registration.entryId === undefined
+        ? undefined
+        : `${registration.entryId}\u0000${registration.hocKey ?? ''}`;
+    case 'list':
+      return registration.entryId;
+    default:
+      return undefined;
+  }
+}
+
 
 /** 单个槽位的注册项（含注册序号，用于同优先级稳定排序） */
 interface SlotEntry {
@@ -335,19 +401,30 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
         // info 非法注册不抛错：插件缺陷不应中断宿主渲染
         return () => undefined;
       }
-      // info 官方 list 语义：同槽同条目 id 同 priority 冲突抛错（same id+priority）。
-      //      宿主维持崩溃隔离口径：检测到即软告警（shim 注册侧已有一层，此处兜底原生注册）
-      const kind = registration.kind ?? 'list';
-      if (kind === 'list' && typeof registration.entryId === 'string' && registration.entryId) {
+      // info 官方同格同 priority 为冲突（SlotCore 对 same id+priority 抛错）。宿主维持崩溃隔离：
+      //      同一插件重复注册同一格 → 幂等替换（并发激活交叠 / 热更新重注册不产生两份 UI）；
+      //      跨插件同格 → 软告警并保留（插件缺陷不应中断宿主渲染，也不应吞掉他人贡献）
+      const cellKey = registrationCellKey(registration);
+      if (cellKey !== undefined) {
         const existing = bySlot.get(slotId) ?? [];
-        const conflict = existing.some(
+        const sameCell = existing.filter(
           (entry) =>
-            entry.registration.entryId === registration.entryId
-            && (entry.registration.priority ?? DEFAULT_PRIORITY) === (registration.priority ?? DEFAULT_PRIORITY),
+            registrationCellKey(entry.registration) === cellKey
+            && (entry.registration.priority ?? DEFAULT_PRIORITY)
+              === (registration.priority ?? DEFAULT_PRIORITY),
         );
-        if (conflict) {
+        const samePlugin = sameCell.filter(
+          (entry) => entry.registration.pluginId === registration.pluginId,
+        );
+        if (samePlugin.length > 0) {
+          // info 幂等替换：剔除同插件同格旧条目（旧注销闭包退化为空操作，不影响新条目）
+          bySlot.set(
+            slotId,
+            existing.filter((entry) => !samePlugin.includes(entry)),
+          );
+        } else if (sameCell.length > 0) {
           console.warn(
-            `[plugin-slots] 槽位 ${slotId} 条目 id "${registration.entryId}" 在同 priority 已有注册（官方语义为冲突抛错；宿主降级为告警）`,
+            `[plugin-slots] 槽位 ${slotId} 格 "${cellKey}" 已被插件 ${sameCell[0]!.registration.pluginId} 注册（官方语义为冲突抛错；宿主降级为并存）`,
           );
         }
       }
@@ -445,6 +522,10 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
       return removed;
     },
     getVersion: () => version,
+    touch: () => {
+      // info 只广播版本：消费面（rail/设置导航）按版本重读动态 meta，注册序不变
+      notify();
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

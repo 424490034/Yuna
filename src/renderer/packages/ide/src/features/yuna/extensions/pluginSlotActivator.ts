@@ -43,6 +43,8 @@ export interface PluginClientDescriptor {
   isolation?: 'script' | 'style' | 'scriptandstyle';
   /** nodeServer API 基址（U-assets：require.asset 解析宿主资产分发 URL 用） */
   baseUrl?: string;
+  /** 装配代次（调用方单调递增）：旧代次的激活与回收一律让位，避免盖掉新代次贡献 */
+  ownerEpoch?: number;
 }
 
 /** 激活结果 */
@@ -59,6 +61,28 @@ export interface PluginSlotActivationResult {
 
 /** 已激活插件的注销函数（插件 id → 注销全部槽位贡献） */
 const disposers = new Map<string, Array<() => void>>();
+
+/** 插件激活串行链（同 pluginId 的回收 → 求值 → 注册不可交叠） */
+const activationChains = new Map<string, Promise<void>>();
+
+/** 插件贡献归属代次（pluginId → 已生效的最大装配代次；旧代次不可再覆盖） */
+const epochByPlugin = new Map<string, number>();
+
+/** 装配代次发号器（单调递增；由本模块持有，跨调用方模块重载也不会回退） */
+let epochSeq = 0;
+
+/**
+ * 开启一个装配代次
+ *
+ * 代次由激活层统一发号：调用方模块重载后仍能拿到更大的代次，不会出现
+ * 「新代次号比历史归属代次小、激活被永久拦下」的错位。
+ *
+ * @returns 新代次（严格递增）
+ */
+export function openPluginActivationEpoch(): number {
+  epochSeq += 1;
+  return epochSeq;
+}
 
 /** script 隔离域资源回收（插件 id → realm dispose；激活成功并入插件注销清单） */
 const realmDisposableByPlugin = new Map<string, () => void>();
@@ -90,6 +114,10 @@ function readSlotRenderers(module: PluginClientModule): Map<string, (context: Pl
 /**
  * 激活单个插件的客户端槽位
  *
+ * 同一 pluginId 的激活按调用顺序串行执行：每次激活都以「回收旧贡献 → 求值 → 注册」为
+ * 不可分割单元。并发激活（React 双挂载、插件变更风暴、HMR 轮询）交叠时，后一次回收
+ * 必然发生在先一次注册完成之后，从根上避免同一插件被注册两份入口。
+ *
  * @param descriptor 客户端清单
  * @returns 激活结果
  */
@@ -100,7 +128,50 @@ export async function activatePluginClientSlots(
   if (!pluginId) {
     return { ok: false, registeredSlots: [], error: 'plugin-id-empty' };
   }
-  // info 重复激活先回收旧贡献，保证幂等（插件热更新场景）
+  const previous = activationChains.get(pluginId) ?? Promise.resolve();
+  const run = previous.then(
+    () => activatePluginClientSlotsSerial(descriptor, pluginId),
+    () => activatePluginClientSlotsSerial(descriptor, pluginId),
+  );
+  /** 串行链尾（吞掉结果与异常：链尾只用于排序，不传播错误） */
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  activationChains.set(pluginId, tail);
+  try {
+    return await run;
+  } finally {
+    if (activationChains.get(pluginId) === tail) {
+      activationChains.delete(pluginId);
+    }
+  }
+}
+
+/**
+ * 激活单个插件的客户端槽位（串行链内执行体）
+ *
+ * @param descriptor 客户端清单
+ * @param pluginId 已归一化的插件 id
+ * @returns 激活结果
+ */
+async function activatePluginClientSlotsSerial(
+  descriptor: PluginClientDescriptor,
+  pluginId: string,
+): Promise<PluginSlotActivationResult> {
+  // info 代次围栏：旧装配代次的激活一律作废。串行链只能保证顺序，无法保证新旧，
+  //      旧代次若在此回收再注册，会把新代次已注册的贡献顶掉、随后又被自身回收，
+  //      该插件入口会永久消失；代次小的激活直接让位，不触碰任何注册
+  const epoch = descriptor.ownerEpoch;
+  if (typeof epoch === 'number') {
+    const current = epochByPlugin.get(pluginId);
+    if (typeof current === 'number' && epoch < current) {
+      return { ok: false, registeredSlots: [], error: 'activation-superseded' };
+    }
+    epochByPlugin.set(pluginId, epoch);
+  }
+
+  // info 重复激活先回收旧贡献，保证幂等（插件热更新 / 并发激活场景）
   deactivatePluginClientSlots(pluginId);
 
   // info dsh bundle 在求值期自注册（window.__ModuleLoader__.load），模块壳必须在求值前就绪；
@@ -214,10 +285,18 @@ export async function activatePluginClientSlots(
  * 注销某插件的全部槽位贡献
  *
  * @param pluginId 插件 id
+ * @param ownerEpoch 调用方装配代次：早于该插件当前归属代次时让位（不回收他人贡献）
  * @returns 是否确有贡献被注销
  */
-export function deactivatePluginClientSlots(pluginId: string): boolean {
+export function deactivatePluginClientSlots(pluginId: string, ownerEpoch?: number): boolean {
   const key = pluginId.trim();
+  // info 代次让位：旧装配代次只回收自己那一代仍持有的贡献，不误删新代次已重建的入口
+  if (typeof ownerEpoch === 'number') {
+    const current = epochByPlugin.get(key);
+    if (typeof current === 'number' && ownerEpoch < current) {
+      return false;
+    }
+  }
   // info script 隔离域随插件回收（未并入注销清单的残留 realm 兜底清理）
   const realmDispose = realmDisposableByPlugin.get(key);
   if (realmDispose) {
@@ -225,15 +304,40 @@ export function deactivatePluginClientSlots(pluginId: string): boolean {
     realmDisposableByPlugin.delete(key);
   }
   const list = disposers.get(key);
-  if (!list) {
-    // info 未登记过也回收一次注册表，兜底插件自行注册的贡献
-    return pluginSlotRegistry.dispose(key) > 0;
+  let removed = false;
+  if (list) {
+    for (const dispose of list) {
+      dispose();
+    }
+    disposers.delete(key);
+    removed = true;
   }
-  for (const dispose of list) {
-    dispose();
+  // info 兜底：按插件回收注册表残留（并发交叠 / 未入注销清单的贡献），保证「注销即完全消失」
+  if (pluginSlotRegistry.dispose(key) > 0) {
+    removed = true;
   }
-  disposers.delete(key);
-  return true;
+  return removed;
+}
+
+/**
+ * 批量回收「不在当前清单内」的插件贡献
+ *
+ * 新一代装配拿到入口清单后调用：清单里已删除的插件由上一代遗留的贡献在此清掉，
+ * 清单内的插件保留旧贡献直到自己被重新激活（逐插件替换，避免闪空）。
+ *
+ * @param keepPluginIds 当前清单内的插件 id 集合
+ * @returns 被回收的插件数量
+ */
+export function deactivatePluginClientSlotsExcept(keepPluginIds: ReadonlySet<string>): number {
+  let removed = 0;
+  for (const pluginId of [...disposers.keys()]) {
+    if (!keepPluginIds.has(pluginId)) {
+      if (deactivatePluginClientSlots(pluginId)) {
+        removed += 1;
+      }
+    }
+  }
+  return removed;
 }
 
 /** 测试用：清空全部激活记录（按插件回收槽位贡献） */
@@ -242,6 +346,9 @@ export function resetPluginClientSlotActivationsForTest(): void {
     deactivatePluginClientSlots(pluginId);
   }
   disposers.clear();
+  activationChains.clear();
+  epochByPlugin.clear();
+  epochSeq = 0;
   // info 隔离域残留兜底回收（激活失败路径可能遗留）
   for (const dispose of realmDisposableByPlugin.values()) {
     dispose();

@@ -24,6 +24,8 @@ import {
   describePluginConfig,
   diffPluginConfig,
   resolvePluginConfig,
+  sanitizePersistedConfig,
+  unwrapVolatileConfig,
   type PluginConfigField,
 } from './services/cordisConfigAdapter';
 
@@ -173,7 +175,8 @@ export async function getPluginConfigPanel(installDir: string): Promise<{
 }> {
   // info 插件未激活时回落到磁盘模块读取，保证「先配置再启用」可用
   const schema = await resolveSchema(installDir);
-  const saved = readPluginConfig(installDir);
+  // info 先剔除历史脏值（活引用被序列化成的 `{}`），否则整包校验恒失败、面板永久不可写
+  const saved = sanitizePersistedConfig(schema, readPluginConfig(installDir));
   const resolution = resolvePluginConfig(schema, saved);
   return {
     fields: describePluginConfig(schema),
@@ -199,7 +202,8 @@ export async function savePluginConfig(
   if (resolution.errors.length > 0) {
     return { ok: false, errors: resolution.errors, config: resolution.config };
   }
-  const previous = readPluginConfig(installDir);
+  // info 存量脏值先剔除再比对，避免「脏值 vs 新值」恒被判为变化而重复热更
+  const previous = sanitizePersistedConfig(schema, readPluginConfig(installDir));
   const change = diffPluginConfig(previous, resolution.config);
   const map = readConfigMap();
   map[key] = resolution.config;
@@ -236,7 +240,9 @@ export async function savePluginConfig(
 export function persistPluginConfig(installDir: string, config: Record<string, unknown>): void {
   const key = configKey(installDir);
   const map = readConfigMap();
-  map[key] = config;
+  // info 只落盘普通值：volatile 活引用（{ get() }）经 JSON 序列化会变成 `{}`，
+  //      下次激活读到的就是空对象（表现为配置永不生效）
+  map[key] = unwrapVolatileConfig(config) as Record<string, unknown>;
   writeConfigMap(map);
 }
 

@@ -17,6 +17,7 @@ import { app } from 'electron';
 import { aiLogger } from '../../../../../logger';
 import { findInstallDirByPluginId } from '../cordisActivationRegistry';
 import { persistPluginConfig } from '../pluginConfigStore';
+import { unwrapVolatileConfig } from './cordisConfigAdapter';
 
 /** loader 条目的最小形状（结构类型，避免耦合包类型面） */
 interface LoaderEntryLike {
@@ -157,7 +158,11 @@ export function mountCordisProfileBridge(ctx: unknown): void {
       return listLoaderEntries(ctx).map((entry) => ({
         entry,
         inherited: {},
-        override: structuredClone((entry.options?.config ?? {}) as Record<string, unknown>),
+        // info 条目 config 可能已带 volatile 活引用（函数属性），structuredClone 会抛
+        //      DataCloneError；先展开成普通值再克隆
+        override: structuredClone(
+          unwrapVolatileConfig(entry.options?.config ?? {}) as Record<string, unknown>,
+        ),
         inserted: true,
       }));
     },
@@ -169,14 +174,18 @@ export function mountCordisProfileBridge(ctx: unknown): void {
       if (entry.fiber === undefined) {
         throw new Error('Configuration entry is no longer available');
       }
-      const current = structuredClone((entry.options?.config ?? {}) as Record<string, unknown>);
+      // info 同 configuration()：活引用不可 structuredClone，先展开；写回后由 schema 重新包装
+      const current = structuredClone(
+        unwrapVolatileConfig(entry.options?.config ?? {}) as Record<string, unknown>,
+      );
       const next = change(current, {});
       // info 与官方一致：写前先过插件 schema 校验，拒绝时保持原配置不动
       entry.fiber.resolveConfig(next);
       await entry.update({ config: next });
       const installDir = resolveInstallDirOf(entry);
       if (installDir) {
-        persistPluginConfig(installDir, next as Record<string, unknown>);
+        // info 落盘只存普通值：活引用序列化后是 `{}`，会让下次激活丢掉全部配置
+        persistPluginConfig(installDir, unwrapVolatileConfig(next) as Record<string, unknown>);
       } else {
         aiLogger.warn(`[cordis] configEditor edit skipped persistence: entry "${String(entry.options?.id)}" has no activation record`);
       }

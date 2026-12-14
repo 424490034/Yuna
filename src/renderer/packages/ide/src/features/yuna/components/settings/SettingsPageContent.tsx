@@ -22,6 +22,7 @@ import { orderSettingsNavIds } from './settingsSectionOrder';
 import { SettingsFieldAux } from './SettingsFieldAux';
 import {
 	pluginSlotRegistry,
+	resolvePluginSlotTitle,
 	type PluginSlotContext,
 } from '../../extensions/pluginSlotsCore';
 import {
@@ -399,13 +400,26 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 	);
 	const pluginSections = useMemo<PluginSettingsSection[]>(() => {
 		void pluginSlotVersion;
-		return pluginSlotRegistry.list('settings.plugins.detail').map((entry) => ({
-			pluginId: entry.pluginId,
-			sectionId: entry.entryId ?? entry.pluginId,
-			title: entry.meta?.title ?? entry.pluginId,
-			order: entry.priority ?? 0,
-		}));
-	}, [pluginSlotVersion]);
+		void t;
+		// info 分区按 sectionId 去重：一次插件只占一个导航行（重复注册不叠加第二行）
+		const seen = new Set<string>();
+		const sections: PluginSettingsSection[] = [];
+		for (const entry of pluginSlotRegistry.list('settings.plugins.detail')) {
+			const sectionId = entry.entryId ?? entry.pluginId;
+			if (seen.has(sectionId)) {
+				continue;
+			}
+			seen.add(sectionId);
+			sections.push({
+				pluginId: entry.pluginId,
+				sectionId,
+				// info 官方 SlotLabel 读取时解析：thunk 形态随当前界面语言重译
+				title: resolvePluginSlotTitle(entry.meta) ?? entry.pluginId,
+				order: entry.priority ?? 0,
+			});
+		}
+		return sections;
+	}, [pluginSlotVersion, t]);
 	const [pluginSection, setPluginSection] = useState<string | null>(null);
 	// info 官方 sidebar.settings store seat：插件 openSection(id) 把对话框落到指定分区，
 	//      对话框已开时此处直接切换分区（关闭态弹出由 useSettings 联动）
@@ -624,7 +638,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 								const isActive = pluginSection === section.sectionId;
 								return (
 									<button
-										key={`plugin:${section.pluginId}`}
+										key={`plugin:${section.sectionId}`}
 										type="button"
 										data-settings-nav-plugin-section={section.sectionId}
 										className={`ref-settings-nav-row ${isActive ? 'is-active' : ''}`}

@@ -5,11 +5,14 @@
  * dshContextShim 用例：槽位映射注册/回收、语言包绑定、effect 生命周期、命令执行事件桥。
  */
 import { createDshPluginContext } from '../dshContextShim';
-import { pluginSlotRegistry } from '../../pluginSlotsCore';
+import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../pluginSlotsCore';
+import { setDshHostLocale } from '../dshLocaleBridge';
 import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
 
 afterEach(() => {
   pluginSlotRegistry.dispose('user:p1');
+  // info 语言桥是模块级状态：每例复位，避免用例间串味
+  setDshHostLocale('zh-CN');
 });
 
 describe('ctx.slots 桥', () => {
@@ -117,7 +120,7 @@ describe('ctx.slots 桥', () => {
     );
     const list = pluginSlotRegistry.list('sidebar.right.tab');
     expect(list).toHaveLength(1);
-    expect(list[0]?.meta?.title).toBe('桌宠对话');
+    expect(resolvePluginSlotTitle(list[0]?.meta)).toBe('桌宠对话');
     expect(get('sidebarRight')).toBeTruthy();
   });
 
@@ -169,18 +172,85 @@ describe('ctx.slots 桥', () => {
     // info main 先注册（无 meta）
     slots.register({ name: 'main', key: 'dsh-connect-workbuddy' }, () => null);
     expect(bundle.registeredSlots).toEqual(['settings.plugins.detail', 'sidebar.right.tab']);
-    // info 无 panellist 时 main 标题回落 settings.section 的 label
-    expect(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta?.title).toBe('WorkBuddy 设置');
+    // info 无 panellist 时 main 标题回落 settings.section 的 label（thunk 读取时解析）
+    expect(resolvePluginSlotTitle(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta)).toBe(
+      'WorkBuddy 设置',
+    );
     // info panellist 后到：不作面板注册，补挂标题（label 为函数口径，与 dsh 生态一致）与图标
-    slots.register(
+    const disposePanellist = slots.register(
       { name: 'sidebar.panellist', id: 'dsh-connect-workbuddy', label: () => 'WorkBuddy' },
       () => null,
     );
     const patched = pluginSlotRegistry.list('sidebar.right.tab')[0];
-    expect(patched?.meta?.title).toBe('WorkBuddy');
-    expect(patched?.meta?.icon).toBeTruthy();
+    expect(resolvePluginSlotTitle(patched?.meta)).toBe('WorkBuddy');
+    // info 图标按官方 owner props 在渲染期产出（{size, active} 由宿主下发）
+    const icon = patched?.meta?.iconRenderer?.({ size: 18, active: true }) as
+      | { type: unknown }
+      | undefined;
+    expect(icon?.type).toBeDefined();
     // info panellist 自身不计入面板注册
     expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(1);
+    // info 面板行关闭（撤销 panellist）：标题与图标立即回落，无需重新激活插件
+    disposePanellist();
+    const reverted = pluginSlotRegistry.list('sidebar.right.tab')[0];
+    expect(resolvePluginSlotTitle(reverted?.meta)).toBe('WorkBuddy 设置');
+    expect(reverted?.meta?.iconRenderer?.({ size: 18, active: false })).toBeNull();
+  });
+
+  it('main 面板未注册 panellist 时回落同插件 settings.section.icon 作为 rail 图标', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    /** 测试用分区图标组件 */
+    const SectionIcon = () => null;
+    slots.register({ name: 'settings.section', id: 'sec-1', label: () => '分区' }, () => null);
+    slots.register({ name: 'settings.section.icon', id: 'sec-1' }, SectionIcon);
+    slots.register({ name: 'main', key: 'sec-1' }, () => null);
+    const entry = pluginSlotRegistry.list('sidebar.right.tab')[0];
+    const icon = entry?.meta?.iconRenderer?.({ size: 18, active: false }) as
+      | { type: unknown }
+      | undefined;
+    expect(icon?.type).toBe(SectionIcon);
+  });
+
+  it('main 面板 key 与设置分区 id 不同时仍按插件归属回落分区图标', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    /** 测试用分区图标组件 */
+    const SectionIcon = () => null;
+    // info 分区 id 与面板 key 相互独立：回落必须按插件归属查，不能按 id 精确命中
+    slots.register({ name: 'settings.section', id: 'section-abc', label: () => '分区' }, () => null);
+    slots.register({ name: 'settings.section.icon', id: 'section-abc' }, SectionIcon);
+    slots.register({ name: 'main', key: 'panel-xyz' }, () => null);
+    const entry = pluginSlotRegistry.list('sidebar.right.tab')[0];
+    const icon = entry?.meta?.iconRenderer?.({ size: 18, active: false }) as
+      | { type: unknown }
+      | undefined;
+    expect(icon?.type).toBe(SectionIcon);
+  });
+
+  it('分区图标注销后 rail 不再回落到已回收图标', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    /** 测试用分区图标组件 */
+    const SectionIcon = () => null;
+    slots.register({ name: 'settings.section', id: 'section-abc', label: () => '分区' }, () => null);
+    const disposeIcon = slots.register({ name: 'settings.section.icon', id: 'section-abc' }, SectionIcon);
+    slots.register({ name: 'main', key: 'panel-xyz' }, () => null);
+    disposeIcon();
+    const entry = pluginSlotRegistry.list('sidebar.right.tab')[0];
+    expect(entry?.meta?.iconRenderer?.({ size: 18, active: false })).toBeNull();
+  });
+
+  it('panellist id 与 main key 不同时仍广播刷新（rail 立即重读装饰）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
+    /** 测试用面板图标组件 */
+    const PanelIcon = () => null;
+    slots.register({ name: 'main', key: 'panel-key' }, () => null);
+    const before = pluginSlotRegistry.getVersion();
+    slots.register({ name: 'sidebar.panellist', id: 'panellist-id', label: () => 'Panel' }, PanelIcon);
+    // info panellist 不进注册表，版本号只能由「本插件存在 main」的广播推进
+    expect(pluginSlotRegistry.getVersion()).toBeGreaterThan(before);
   });
 
   it('渲染器注入 dsh props 与宿主上下文', () => {    const bundle = createDshPluginContext('user:p1');
@@ -238,20 +308,19 @@ describe('ctx.slots 桥', () => {
     expect(elected).toEqual({ claim: true });
   });
 
-  it('同 cell 重复注册软告警（官方为冲突抛错；宿主崩溃隔离降级为告警）', () => {
+  it('同插件同格重复注册按幂等替换（官方同 id+priority 为冲突；宿主以替换消解）', () => {
     const bundle = createDshPluginContext('user:p1');
     const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const first = slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
     slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
-    slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 1 }, () => null);
-    // info 同 priority+id 重复 → 告警（shim priority/order 层 + registry entryId 层各一次，官方语义为抛错）
-    expect(warnSpy).toHaveBeenCalled();
-    expect(warnSpy.mock.calls.some((call) => String(call[0]).includes('已有注册'))).toBe(true);
-    // info 不同 priority 是官方允许的遮蔽（不告警）
-    const callsAfterFirst = warnSpy.mock.calls.length;
+    // info 并发激活交叠时同一插件会重复注册同一格：注册表按格替换，不产生两份 UI
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+    // info 旧注销闭包退化为空操作，不会误删新条目
+    first();
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+    // info 不同 priority 是官方允许的遮蔽（两条都保留）
     slots.register({ name: 'conversation.composer.dock', id: 'dup', priority: 2 }, () => null);
-    expect(warnSpy.mock.calls.length).toBe(callsAfterFirst);
-    warnSpy.mockRestore();
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(2);
   });
 });
 
@@ -271,6 +340,27 @@ describe('ctx.locale 桥', () => {
     expect(t('missing')).toBe('missing');
     // info 未注册命名空间回落键名
     expect(locale.bind('none')('k')).toBe('k');
+  });
+
+  it('按宿主当前界面语言取包（英文界面不再固定取中文）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const locale = bundle.ctx.locale as {
+      register: (ns: string, dicts: Record<string, Record<string, string>>) => void;
+      bind: (ns: string) => (key: string) => string;
+    };
+    locale.register('demo', {
+      zh: { title: '连接设置' },
+      en: { title: 'Connection settings' },
+    });
+    const t = locale.bind('demo');
+    expect(t('title')).toBe('连接设置');
+    // info 宿主切英文：同一 t 引用后续调用即取英文包（无需重新激活插件）
+    setDshHostLocale('en-US');
+    expect(t('title')).toBe('Connection settings');
+    // info 缺失键回落中文包，再回流键名
+    expect(t('missing')).toBe('missing');
+    setDshHostLocale('zh-CN');
+    expect(t('title')).toBe('连接设置');
   });
 });
 

@@ -4,7 +4,7 @@
 /**
  * combo 分片用例：官方 MAX_COMBO_URL_BYTES 分区语义的宿主条目化等价。
  */
-import { MAX_COMBO_URL_BYTES, partitionComboItems } from '../usePluginClientSlots';
+import { MAX_COMBO_URL_BYTES, partitionComboItems, splitComboScript } from '../usePluginClientSlots';
 
 /** 构造指定长度的安装目录串（控制 base64url 编码后体积） */
 function makeItem(index: number, installDirPad: number): { key: string; installDir: string; path: string } {
@@ -48,5 +48,29 @@ describe('partitionComboItems', () => {
 
   it('空清单返回空分片', () => {
     expect(partitionComboItems([])).toEqual([]);
+  });
+});
+
+describe('splitComboScript', () => {
+  it('按节头把组合脚本还原为各入口自己的源码', () => {
+    const script = [
+      '//# sourceURL=dsh-connect-trae@0123456789ab',
+      'export const slots = { a: 1 };',
+      '//# sourceURL=video-downloader@fedcba987654',
+      'export const slots = { b: 2 };',
+    ].join('\n');
+    const sections = splitComboScript(script);
+    expect([...sections.keys()]).toEqual(['dsh-connect-trae', 'video-downloader']);
+    expect(sections.get('dsh-connect-trae')).toBe('export const slots = { a: 1 };');
+    expect(sections.get('video-downloader')).toBe('export const slots = { b: 2 };');
+  });
+
+  it('无节头时返回空表（调用方回退单文件端点）', () => {
+    expect(splitComboScript('export const slots = {};').size).toBe(0);
+  });
+
+  it('节头缺 rev 时仍按入口键切分', () => {
+    const sections = splitComboScript('//# sourceURL=pkg-a\nconsole.log(1);');
+    expect(sections.get('pkg-a')).toBe('console.log(1);');
   });
 });

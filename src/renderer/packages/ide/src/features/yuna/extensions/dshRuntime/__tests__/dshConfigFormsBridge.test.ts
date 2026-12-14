@@ -25,6 +25,9 @@ describe('dshConfigFormsBridge', () => {
   /** saveConfig 响应（函数可按 draft 动态返回） */
   let saveConfigHandler: ((config: Record<string, unknown>) => Record<string, unknown>) | null;
 
+  /** getState 响应（describe 的命名空间来源） */
+  let getStateResponse: Record<string, unknown>;
+
   beforeAll(async () => {
     const mod = await import('../dshConfigFormsBridge');
     bindDshConfigFormsShell = mod.bindDshConfigFormsShell;
@@ -37,9 +40,13 @@ describe('dshConfigFormsBridge', () => {
     invocations = [];
     getConfigResponses = [];
     saveConfigHandler = null;
+    getStateResponse = { ok: true, installed: [] };
     const fakeShell = {
       invoke: jest.fn(async (channel: string, ...args: unknown[]) => {
         invocations.push({ channel, args });
+        if (channel === 'plugins:getState') {
+          return getStateResponse;
+        }
         if (channel === 'plugins:getConfig') {
           return getConfigResponses.shift() ?? { ok: false, error: 'no-stub' };
         }
@@ -96,6 +103,8 @@ describe('dshConfigFormsBridge', () => {
   });
 
   it('revision 围栏：expectedRevision 不符返回 false，写入成功后 revision 递增', async () => {
+    // info 首读 + 过期写被拒后按官方 recover 语义重读权威状态（各一次应答）
+    getConfigResponses.push({ ok: true, values: { count: 1 } });
     getConfigResponses.push({ ok: true, values: { count: 1 } });
     const service = getDshConfigFormsService();
     const form = service!.get(PLUGIN_KEY);
@@ -217,5 +226,122 @@ describe('dshConfigFormsBridge', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     // info 新 controller 重读权威配置（不残留停用前的旧值）
     expect(fresh.getSnapshot().value?.mode).toBe('host-updated');
+  });
+
+  it('describe 契约面齐全：插件 apply 直接调用 getSnapshot/subscribe/load 不抛错', () => {
+    const service = getDshConfigFormsService();
+    const face = service!.describe();
+    expect(typeof face.getSnapshot).toBe('function');
+    expect(typeof face.subscribe).toBe('function');
+    expect(typeof face.load).toBe('function');
+    expect(typeof face.ensure).toBe('function');
+    expect(typeof face.acceptView).toBe('function');
+    // info 首个快照是稳定引用：重复读取返回同一对象（useSyncExternalStore 契约）
+    expect(face.getSnapshot()).toBe(face.getSnapshot());
+  });
+
+  it('describe 命名空间取已启用插件包名，且与贡献键共享同一 form', async () => {
+    getStateResponse = {
+      ok: true,
+      installed: [
+        { pluginName: 'demo', dirName: 'demo', installDir: INSTALL_DIR, enabled: true },
+        { pluginName: 'disabled-demo', dirName: 'disabled-demo', installDir: '/tmp/plugins/off', enabled: false },
+      ],
+    };
+    getConfigResponses.push({ ok: true, values: { greeting: 'hi' } });
+    const service = getDshConfigFormsService();
+    const face = service!.describe();
+    const unsubscribe = face.subscribe(() => undefined);
+    // info 等镜像读取 + controller 首读落定
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    unsubscribe();
+
+    const view = face.getSnapshot().view;
+    expect(view?.namespaces.map((row) => row.ns)).toEqual(['demo']);
+    expect(view?.writable).toBe(true);
+    expect(view?.namespaces[0]?.value).toEqual({ greeting: 'hi' });
+    // info 插件侧按设置命名空间取 form 与宿主侧按贡献键取到同一实例（共享写入基线）
+    expect(service!.get('demo')).toBe(service!.get(PLUGIN_KEY));
+  });
+
+  /** 冲刷微任务与 setTimeout(0) */
+  const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('同名命名空间跨作用域按调用方归属解析（不串台）', async () => {
+    const { registerDshConfigNamespaceAlias } = await import('../dshConfigFormsBridge');
+    registerDshConfigNamespaceAlias('demo', '/tmp/plugins/user/demo');
+    registerDshConfigNamespaceAlias('demo', '/tmp/plugins/project/demo');
+    const userService = getDshConfigFormsService(undefined, 'user:/tmp/plugins/user/demo');
+    const projectService = getDshConfigFormsService(undefined, 'project:/tmp/plugins/project/demo');
+    const userForm = userService!.get('demo');
+    const projectForm = projectService!.get('demo');
+    // info 各自按自己的安装目录寻址：两个共享 controller 互不相同
+    expect(userForm).not.toBe(projectForm);
+  });
+
+  it('裸 Windows 安装目录不被作用域前缀规则切坏', async () => {
+    const service = getDshConfigFormsService();
+    const winForm = service!.get('D:\\plugins\\demo');
+    const posixForm = service!.get('/tmp/plugins/demo');
+    expect(winForm).not.toBe(posixForm);
+    winForm.subscribe(() => undefined);
+    await tick();
+    expect(
+      invocations.some(
+        (item) =>
+          item.channel === 'plugins:getConfig'
+          && (item.args[0] as { installDir: string }).installDir === 'D:\\plugins\\demo',
+      ),
+    ).toBe(true);
+  });
+
+  it('describe 已就绪后再订阅不重复拉取设置状态（ensure 语义）', async () => {
+    const service = getDshConfigFormsService();
+    const face = service!.describe();
+    const off1 = face.subscribe(() => undefined);
+    for (let i = 0; i < 4; i += 1) {
+      await tick();
+    }
+    const before = invocations.filter((item) => item.channel === 'plugins:getState').length;
+    const off2 = face.subscribe(() => undefined);
+    for (let i = 0; i < 4; i += 1) {
+      await tick();
+    }
+    const after = invocations.filter((item) => item.channel === 'plugins:getState').length;
+    expect(after).toBe(before);
+    off1();
+    off2();
+  });
+
+  it('停用后重装：describe 解绑旧 controller、旧行移除并读回新配置', async () => {
+    const { disposeDshConfigFormsFor } = await import('../dshConfigFormsBridge');
+    getStateResponse = {
+      ok: true,
+      installed: [{ pluginName: 'demo', dirName: 'demo', installDir: INSTALL_DIR, enabled: true }],
+    };
+    getConfigResponses.push({ ok: true, values: { mode: 'v1' } });
+    const service = getDshConfigFormsService();
+    const face = service!.describe();
+    const unsubscribe = face.subscribe(() => undefined);
+    for (let i = 0; i < 5; i += 1) {
+      await tick();
+    }
+    expect(face.getSnapshot().view?.namespaces[0]?.value).toEqual({ mode: 'v1' });
+
+    // info 插件停用：镜像同步解绑旧 controller 并从文档移除该行（不留失效行与悬空订阅）
+    disposeDshConfigFormsFor(PLUGIN_KEY);
+    await tick();
+    expect(face.getSnapshot().view?.namespaces ?? []).toHaveLength(0);
+
+    // info 重装后重新读取：新 controller 的值折叠回同一命名空间行
+    getConfigResponses.push({ ok: true, values: { mode: 'v2' } });
+    await face.load();
+    for (let i = 0; i < 5; i += 1) {
+      await tick();
+    }
+    expect(face.getSnapshot().view?.namespaces[0]?.value).toEqual({ mode: 'v2' });
+    unsubscribe();
   });
 });

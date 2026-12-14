@@ -122,6 +122,9 @@ const sharedModules: Record<string, unknown> = {
   '@deepseek-ai/dsh-client-ui-settings': {},
   '@deepseek-ai/dsh-client-ui-slots': {},
   '@deepseek-ai/dsh-client-ui-settings-plugins': {},
+  // info 官方 locale 模块面：本机已安装插件的 client bundle 仅以类型导入消费该模块，
+  //      运行期文案一律经 ctx.locale 取服务；此处空占位只承接 require 声明面。
+  //      若后续插件改为运行期消费该模块导出，需在此桥接宿主 locale 服务
   '@deepseek-ai/dsh-client-locale': {},
   '@deepseek-ai/dsh-client-connection': {},
 };

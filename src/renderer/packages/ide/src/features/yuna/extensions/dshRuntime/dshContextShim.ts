@@ -18,9 +18,11 @@ import { mapPluginSlotId } from '../pluginSlotAliasMap';
 import {
   pluginSlotRegistry,
   type PluginSlotContext,
+  type PluginSlotIconProps,
   type PluginSlotRegistration,
 } from '../pluginSlotsCore';
 import { getDshConfigFormsService } from './dshConfigFormsBridge';
+import { dshLocaleLookupOrder } from './dshLocaleBridge';
 import { followDshPluginEvents } from './dshPluginEvents';
 import { getDshSettingsShellStore } from './dshSettingsShellStore';
 
@@ -166,8 +168,30 @@ export interface DshPluginContextBundle {
   unsupportedSlots: string[];
 }
 
-/** 语言偏好：中文优先，回落英文 */
-const LOCALE_FALLBACK_ORDER = ['zh', 'en'] as const;
+/**
+ * 创建图标渲染器（官方 owner props 形态：渲染期按 `{size, active}` 取节点）
+ *
+ * 图标组件由 `resolveIcon` 在每次渲染时解析：panellist 行开关、插件重注册等
+ * 装饰变更无需重建注册项即可生效。返回具名函数以满足 React 组件显示名约束。
+ *
+ * @param resolveIcon 图标组件解析器
+ * @returns 图标渲染器
+ */
+function createPanelIconRenderer(
+  resolveIcon: () => ComponentType<Record<string, unknown>> | undefined,
+): (props: PluginSlotIconProps) => unknown {
+  /**
+   * 图标渲染器（宿主按组件调用）
+   *
+   * @param props 官方 owner props（尺寸与选中态）
+   * @returns 图标节点；无可用图标时为 null
+   */
+  function DshPanelIcon(props: PluginSlotIconProps): unknown {
+    const icon = resolveIcon();
+    return icon ? createElement(icon, { ...props }) : null;
+  }
+  return DshPanelIcon;
+}
 
 /**
  * 宿主侧 Remote 流实现表（`<namespace>/<method>` → (args, signal) => 帧流）
@@ -263,15 +287,20 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     string,
     { component: ComponentType<Record<string, unknown>>; label?: unknown }
   >();
-  /** 已注册的 main 面板（key → 注册项与重挂闭包；panellist 后到时补挂 meta） */
-  const mainRegistrations = new Map<
-    string,
-    { registration: PluginSlotRegistration; rerender: (next: PluginSlotRegistration) => () => void }
-  >();
+  /** 已注册 main 面板的 key 集（panellist 行增减时按此判定是否需要广播刷新） */
+  const mainPanelKeys = new Set<string>();
   /** Factory 贡献注销表（factory 名 → 注销函数清单；插件卸载成组回收） */
   const factoryDisposers: Array<() => void> = [];
   /** 设置分区标题登记（插件 id → label；main 面板 rail 入口标题回落用） */
   const settingsSectionLabels = new Map<string, unknown>();
+  /**
+   * 设置分区图标登记（插件 id → 图标组件；main 面板无 panellist 时的 rail 图标回落）
+   *
+   * 必须按插件归属登记而非分区 id：rail 入口以 main 面板的 key/id 寻址，面板 key 与
+   * 设置分区 id 并无相等约定（官方两者独立声明），按分区 id 登记会导致回落查不到图标，
+   * 表现为「侧栏 icon 展示错误」。同一插件多个分区时取最后登记的品牌图标。
+   */
+  const settingsSectionIcons = new Map<string, ComponentType<Record<string, unknown>>>();
   /** $mount 命名空间登记（namespace → 服务对象；ctx.get('remote.<ns>') 回查用） */
   const remoteNamespaces = new Map<string, Record<string, unknown>>();
 
@@ -289,8 +318,13 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     return wrapped;
   };
 
-  /** 求 label 值：dsh 生态 label 可为字符串或 () => string（locale 绑定），取值失败回落 undefined */
-  const resolveLabelValue = (label: unknown): string | undefined => {
+  /**
+   * 读取 label 当前文案（官方 SlotLabel：字符串或 thunk；失败视为未声明）
+   *
+   * @param label 原始 label
+   * @returns 去空白后的文案；未声明或取值失败为 undefined
+   */
+  const readSlotLabel = (label: unknown): string | undefined => {
     try {
       const value = typeof label === 'function' ? (label as () => unknown)() : label;
       return typeof value === 'string' && value.trim() ? value : undefined;
@@ -299,34 +333,64 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     }
   };
 
-  /** 从槽位描述取宿主装饰标题（label 优先；main 面板回落同插件 settings.section 的 label） */
-  const resolveMetaTitle = (descriptor: DshSlotDescriptor): string | undefined => {
-    const fromLabel = resolveLabelValue(descriptor.label);
-    if (fromLabel) {
-      return fromLabel;
-    }
+  /**
+   * 取宿主装饰标题（官方 SlotLabel：字符串或 thunk 原样保存）
+   *
+   * main 面板返回读取期解析的 thunk：每次读取都取当前 panellist 标签（随语言重译、
+   * 随面板行开关增减），而不是把注册瞬间的文案钉死。
+   */
+  const resolveMetaLabel = (
+    descriptor: DshSlotDescriptor,
+  ): string | (() => string | undefined) | undefined => {
     if (descriptor.name === 'main') {
-      return resolveLabelValue(settingsSectionLabels.get(pluginId));
+      const panelKey = typeof descriptor.key === 'string' && descriptor.key ? descriptor.key : descriptor.id;
+      // info 官方 nav 文案归属 sidebar.panellist：main 自带的 label 仅作次级回落
+      const ownLabel = descriptor.label;
+      return () => {
+        const fromDecoration = panelKey ? readSlotLabel(sidebarEntryDecorations.get(panelKey)?.label) : undefined;
+        return (
+          fromDecoration
+          ?? readSlotLabel(ownLabel)
+          ?? readSlotLabel(settingsSectionLabels.get(pluginId))
+        );
+      };
+    }
+    const label = descriptor.label;
+    if (typeof label === 'string' || typeof label === 'function') {
+      return label as string | (() => string | undefined);
     }
     if (
       descriptor.name === 'sidebar.right.pane.tab' &&
       typeof descriptor.key === 'string' &&
       sidebarTabTitles.has(descriptor.key)
     ) {
-      try {
-        const title = sidebarTabTitles.get(descriptor.key)?.();
-        if (typeof title === 'string' && title.trim()) {
-          return title;
-        }
-      } catch {
-        // info title() 抛错时回落缺省「插件」，不阻断注册
-      }
+      return sidebarTabTitles.get(descriptor.key);
     }
     return undefined;
   };
 
-  /** main 面板的 rail 入口图标：用 panellist 登记的图标组件现渲染一个 16px 元素 */
-  const resolveMetaIcon = (descriptor: DshSlotDescriptor): unknown => {
+  /**
+   * 取 main 面板的 rail 入口图标组件
+   *
+   * 官方 `sidebar.panellist` 条目组件即图标本体（owner props {size, active}）；
+   * 面板未注册 panellist（如面板行 opt-in 关闭）时回落同插件的 settings.section.icon，
+   * 避免宿主以缺省占位字形冒充插件身份。
+   */
+  const resolvePanelIconComponent = (
+    iconKey: string,
+  ): ComponentType<Record<string, unknown>> | undefined => {
+    const decoration = sidebarEntryDecorations.get(iconKey);
+    if (decoration) {
+      return decoration.component;
+    }
+    // info 回落按插件归属查设置分区图标：面板 key 与分区 id 不保证相等
+    return settingsSectionIcons.get(pluginId);
+  };
+
+  /** main 面板的 rail 入口图标渲染器（渲染期按官方 owner props 取节点，图标来源动态解析） */
+  const resolveMetaIconRenderer = (
+    descriptor: DshSlotDescriptor,
+  ): ((props: PluginSlotIconProps) => unknown) | undefined => {
     if (descriptor.name !== 'main') {
       return undefined;
     }
@@ -334,29 +398,30 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     if (typeof iconKey !== 'string') {
       return undefined;
     }
-    const decoration = sidebarEntryDecorations.get(iconKey);
-    if (!decoration) {
-      return undefined;
-    }
-    return createElement(decoration.component, { size: 16 });
+    return createPanelIconRenderer(() => resolvePanelIconComponent(iconKey));
   };
 
-  /** panellist 后到时补挂 main 注册项 meta（dispose 旧注册并带 meta 重挂） */
-  const patchMainRegistration = (key: string): (() => void) | null => {
-    const stored = mainRegistrations.get(key);
-    const decoration = sidebarEntryDecorations.get(key);
-    if (!stored || !decoration) {
-      return null;
+  /**
+   * 广播 main 面板元信息变化（panellist / 设置分区图标增减后让消费面重读动态标题与图标）
+   *
+   * 只递增注册表版本、不动注册项：重挂会改注册序并抖动同优先级排序，
+   * 且在插件卸载期重挂会把已回收的入口复活。panellist id 与面板 key 不保证相等，
+   * 故按「本插件是否注册过 main」判定，而不是按 id 命中。
+   */
+  const refreshMainPanelMeta = (): void => {
+    if (mainPanelKeys.size === 0) {
+      return;
     }
-    const title = resolveLabelValue(decoration.label);
-    const next: PluginSlotRegistration = {
-      ...stored.registration,
-      meta: {
-        ...(title ? { title } : {}),
-        icon: createElement(decoration.component, { size: 16 }),
-      },
-    };
-    return stored.rerender(next);
+    pluginSlotRegistry.touch();
+  };
+
+  /** 槽位译文函数（注册期按 descriptor.locale 绑定命名空间，调用期按当前语言取值） */
+  type DshSlotTranslator = (key: string, params?: Record<string, string | number>) => string;
+
+  /** 绑定插件词表的译文函数；locale 服务缺位时原样回显 key（不影响渲染） */
+  const bindSlotTranslator = (namespace: string): DshSlotTranslator => {
+    const locale = ctx.locale as { bind?: (ns: string) => DshSlotTranslator };
+    return typeof locale?.bind === 'function' ? locale.bind(namespace) : (key) => key;
   };
 
   /** DSH 槽位描述 → 宿主渲染器（插件组件 + 注入 props；具名函数满足 react/display-name） */
@@ -366,12 +431,17 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
   ) => {
     const renderDshSlot = (slotContext: PluginSlotContext): unknown => {
       const injected = descriptor.inject?.(slotContext.threadId ?? undefined) ?? {};
+      // info 官方标准 t 座位：descriptor.locale 指定的插件词表译文。宿主 t 是宿主词表，
+      //      解析不了插件 key；插件显式 inject 的 t 仍按注入面优先
+      const localeNamespace =
+        typeof descriptor.locale === 'string' && descriptor.locale.trim() ? descriptor.locale.trim() : '';
+      const boundTranslate = localeNamespace ? bindSlotTranslator(localeNamespace) : null;
       return createElement(component, {
-        ...injected,
-        // info 全量透传槽位上下文：会话字段（threadId 等）之外还有槽位契约字段
-        //      （如 rowConfig 槽的 view/form/rowKey，官方 PluginConfigViewProps 形态），
-        //      插件组件按需取用，多余 props 无害
+        // info 先铺宿主槽位上下文（会话字段、rowConfig 的 view/form/rowKey 等），
+        //      再叠标准 t 座位与插件注入面：插件声明优先于宿主缺省
         ...slotContext,
+        ...(boundTranslate ? { t: boundTranslate } : {}),
+        ...injected,
       });
     };
     renderDshSlot.displayName = `dsh-slot(${descriptor.name ?? 'unknown'})`;
@@ -406,7 +476,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           settingsSectionLabels.set(pluginId, descriptor?.label);
         }
         // info DSH 侧栏导航行（sidebar.panellist）是 main 面板的入口装饰：不作为面板正文注册，
-        //      记录图标与标题，补挂到同 key 的 main 注册项 meta 上（rail 按钮消费）
+        //      记录图标与标题（main 的 meta 在渲染期动态读取本表），并广播一次注册表版本，
+        //      让已渲染的 rail 立即取到新图标
         if (slotName === 'sidebar.panellist') {
           const panellistId = typeof descriptor?.id === 'string' ? descriptor.id : '';
           if (panellistId && typeof component === 'function') {
@@ -414,10 +485,13 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
               component: component as ComponentType<Record<string, unknown>>,
               label: descriptor?.label,
             });
-            const patched = patchMainRegistration(panellistId);
-            if (patched) {
-              return track(patched);
-            }
+            // info 注册期刷新：main 已先注册时让 rail 重读动态 meta
+            refreshMainPanelMeta();
+            return track(() => {
+              // info 注销期刷新：移除装饰后再广播一次，rail 回落 settings.section.icon / 宿主缺省
+              sidebarEntryDecorations.delete(panellistId);
+              refreshMainPanelMeta();
+            });
           }
           return () => undefined;
         }
@@ -437,24 +511,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           typeof descriptor.select === 'function'
             ? (descriptor.select as (owner: unknown) => unknown)
             : undefined;
-        // info 官方同 cell 重复注册会抛错（same id+priority）；宿主以软告警替代抛错（崩溃隔离）
+        // info 排序语义保持一致官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
         const nextPriority = typeof descriptor.priority === 'number' ? descriptor.priority : 0;
         const nextOrder = typeof descriptor.order === 'number' ? descriptor.order : 0;
-        const duplicate = pluginSlotRegistry
-          .list(mapped)
-          .some(
-            (entry) =>
-              entry.pluginId === pluginId
-              && (entry.priority ?? 0) === nextPriority
-              && (entry.order ?? 0) === nextOrder,
-          );
-        if (duplicate) {
-          console.warn(
-            `[dsh-slots] 插件 ${pluginId} 在槽位 ${mapped} 的 priority=${nextPriority}/order=${nextOrder} 已有注册（官方语义为冲突；本次以新注册遮蔽旧注册）`,
-          );
-        }
-        const metaTitle = resolveMetaTitle(descriptor);
-        const metaIcon = resolveMetaIcon(descriptor);        // info 排序语义保持一致官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
+        const metaLabel = resolveMetaLabel(descriptor);
+        const metaIconRenderer = resolveMetaIconRenderer(descriptor);
         // info kind 推断（官方 SlotKind）：select → chain；key → keyed/hoc 按官方词汇表宿主声明；
         //      官方词汇以 keyed 语义注册的（model.label 等行内 seat）宿主出口按 keyed 消费
         const kind = inferSlotKind(slotName, mapped, descriptor, elect !== undefined);
@@ -474,8 +535,13 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           order: nextOrder,
           ...(kind !== 'list' ? { kind } : {}),
           ...(scope !== 'root' ? { scope } : {}),
-          // info 注册条目 id（官方 descriptor.id）：settings.section.icon 宿主按分区 id 过滤渲染
-          ...(typeof descriptor?.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
+          // info 注册条目 id（官方 descriptor.id）：settings.section.icon 宿主按分区 id 过滤渲染；
+          //      main 等以 key 寻址的面板在缺 id 时回落 key —— 注册表据此识别「同插件同格重注册」
+          ...(typeof descriptor?.id === 'string' && descriptor.id
+            ? { entryId: descriptor.id }
+            : typeof descriptor?.key === 'string' && descriptor.key
+              ? { entryId: descriptor.key }
+              : {}),
           // info keyed 格键（官方 descriptor.key）：keyed 出口 listKeyed 按格 shadowing
           ...(kind === 'keyed' && typeof descriptor?.key === 'string' && descriptor.key
             ? { cellKey: descriptor.key }
@@ -490,23 +556,42 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           ...(injectHooks ? { injectHooks } : {}),
           ...(childrenSlotNames ? { childrenSlotNames } : {}),
           ...(typeof descriptor?.locale === 'string' && descriptor.locale ? { locale: descriptor.locale } : {}),
-          ...(metaTitle || metaIcon ? { meta: { ...(metaTitle ? { title: metaTitle } : {}), ...(metaIcon ? { icon: metaIcon } : {}) } } : {}),
+          ...(metaLabel || metaIconRenderer
+            ? {
+              meta: {
+                ...(metaLabel ? { title: metaLabel } : {}),
+                ...(metaIconRenderer ? { iconRenderer: metaIconRenderer } : {}),
+              },
+            }
+            : {}),
           renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
         };
         const dispose = pluginSlotRegistry.register(registration);
         registered.add(mapped);
-        // info main 面板可能先于 panellist 注册：记录重挂入口，panellist 后到时补挂 meta
+        // info 设置分区图标登记（官方 settings.section.icon 本体仍按分区 id 进注册表供设置页
+        //      过滤渲染）：另存一份「插件 → 品牌图标」供 main 面板在未注册 panellist 时回落，
+        //      注销时按组件身份清理，避免重装后残留旧图标
+        if (slotName === 'settings.section.icon') {
+          const iconComponent = component as ComponentType<Record<string, unknown>>;
+          settingsSectionIcons.set(pluginId, iconComponent);
+          refreshMainPanelMeta();
+          return track(() => {
+            if (settingsSectionIcons.get(pluginId) === iconComponent) {
+              settingsSectionIcons.delete(pluginId);
+            }
+            refreshMainPanelMeta();
+            dispose();
+          });
+        }
+        // info main 面板可能先于 panellist 注册：记录 key，panellist 行增减时广播刷新动态 meta。
+        //      记录随注册注销增删，广播不复活已注销入口
         if (slotName === 'main') {
           const panelKey = typeof descriptor?.key === 'string' && descriptor.key ? descriptor.key : descriptor?.id;
           if (typeof panelKey === 'string' && panelKey) {
-            mainRegistrations.set(panelKey, {
-              registration,
-              rerender: (next: PluginSlotRegistration): (() => void) => {
-                dispose();
-                const replaced = pluginSlotRegistry.register(next);
-                registered.add(next.slotId);
-                return track(replaced);
-              },
+            mainPanelKeys.add(panelKey);
+            return track(() => {
+              mainPanelKeys.delete(panelKey);
+              dispose();
             });
           }
         }
@@ -559,14 +644,20 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         }
       },
       bind: (namespace: string) => {
-        const dicts = locales.get(namespace);
         return (key: string, params?: Record<string, string | number>): string => {
+          // info 每次调用取当前语言包：语言包登记晚于 bind（effect 顺序）时文案仍可用
+          const dicts = locales.get(namespace);
           if (!dicts) {
             return key;
           }
           let text: string | undefined;
-          for (const lang of LOCALE_FALLBACK_ORDER) {
-            const value = dicts[lang]?.[key];
+          // info 逐调用按宿主当前语言取值：切换语言后插件文案随下一次渲染即生效
+          for (const lang of dshLocaleLookupOrder()) {
+            const dict = dicts[lang]
+              ?? dicts[
+                Object.keys(dicts).find((candidate) => candidate.toLowerCase().startsWith(lang)) ?? ''
+              ];
+            const value = dict?.[key];
             if (typeof value === 'string') {
               text = value;
               break;
@@ -671,8 +762,10 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (name === 'configForms') {
         // info DSH configForms 服务：按 entryId（插件贡献键）取共享 ConfigForm
         //      （官方 ConfigForms.get 语义；数据面桥接 plugins:getConfig/saveConfig）。
+        //      传入本插件贡献键作归属：插件以包名（命名空间）取本插件配置时按自己的
+        //      安装目录解析，同名插件跨作用域安装也不会串台。
         //      shell 未绑定（非平台环境）时返回 undefined，插件自行降级只读
-        return getDshConfigFormsService();
+        return getDshConfigFormsService(undefined, pluginId);
       }
       if (name === 'sessionPanelActivities') {
         // info rc.1 session-panel activity 服务等价面（官方 SessionPanelActivityHub）：

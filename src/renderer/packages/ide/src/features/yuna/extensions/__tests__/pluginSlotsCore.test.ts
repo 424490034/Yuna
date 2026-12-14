@@ -8,6 +8,7 @@ import {
   createPluginSlotRegistry,
   HOST_SLOT_IDS,
   resolveDeclaredSlots,
+  resolvePluginSlotTitle,
   type PluginSlotRegistration,
 } from '../pluginSlotsCore';
 
@@ -178,6 +179,47 @@ describe('createPluginSlotRegistry', () => {
     registry.register(makeRegistration({ pluginId: 'p2', entryId: 'dup', priority: 0 }));
     expect(warnSpy).toHaveBeenCalledTimes(1);
     warnSpy.mockRestore();
+  });
+
+  it('同插件同格重注册按幂等替换，不叠加两份 UI', () => {
+    const registry = createPluginSlotRegistry();
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    registry.register(makeRegistration({ pluginId: 'p1', entryId: 'panel', slotId: 'sidebar.right.tab' }));
+    registry.register(makeRegistration({ pluginId: 'p1', entryId: 'panel', slotId: 'sidebar.right.tab' }));
+    expect(registry.list('sidebar.right.tab')).toHaveLength(1);
+    // info 同插件重注册是宿主内部幂等面，不属于跨插件冲突，不告警
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it('同插件 keyed 同格重注册按幂等替换（model.label 等行内 seat）', () => {
+    const registry = createPluginSlotRegistry();
+    const slotId = 'chat.model.option.label';
+    registry.register(makeRegistration({ slotId, pluginId: 'p1', kind: 'keyed', cellKey: 'm1' }));
+    registry.register(makeRegistration({ slotId, pluginId: 'p1', kind: 'keyed', cellKey: 'm1' }));
+    expect(registry.list(slotId)).toHaveLength(1);
+    expect(registry.listKeyed(slotId, 'm1')?.pluginId).toBe('p1');
+  });
+
+  it('不同 priority 的同格注册视为遮蔽，不算重复', () => {
+    const registry = createPluginSlotRegistry();
+    registry.register(makeRegistration({ pluginId: 'p1', entryId: 'panel', priority: 0 }));
+    registry.register(makeRegistration({ pluginId: 'p1', entryId: 'panel', priority: 5 }));
+    expect(registry.list('chat.composer.above')).toHaveLength(2);
+  });
+
+  it('resolvePluginSlotTitle 读取时解析 thunk 并过滤空值', () => {
+    expect(resolvePluginSlotTitle({ title: ' 面板 ' })).toBe('面板');
+    expect(resolvePluginSlotTitle({ title: () => 'Panel' })).toBe('Panel');
+    expect(resolvePluginSlotTitle({ title: () => '  ' })).toBeUndefined();
+    expect(
+      resolvePluginSlotTitle({
+        title: () => {
+          throw new Error('boom');
+        },
+      }),
+    ).toBeUndefined();
+    expect(resolvePluginSlotTitle(undefined)).toBeUndefined();
   });
 });
 

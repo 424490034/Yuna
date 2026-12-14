@@ -336,6 +336,11 @@ import { useComposer, hasStoredComposerMode } from '../hooks/useComposer';
 import { streamingStore } from '../utils/streamingStore';
 import { ensureDraftHasLiveBlocks } from '../utils/streamInflightSnapshot';
 import {
+  buildReplayedLiveTurn,
+  hasRestorableLiveTurn,
+} from '../utils/liveTurnReplay';
+import type { LiveTurnSnapshot } from '../../../../../../../shared/ide/liveTurn';
+import {
   useEditorTabs,
   clampEditorTerminalHeight,
 } from '../hooks/useEditorTabs';
@@ -1183,6 +1188,7 @@ function AppMainWorkspaceInner() {
     getTeamTurns,
     restoreTeamSession,
     restoreTeamTurns,
+    restoreTeamLiveTurn,
     syncTeamSessionIfDrifted,
     markTeamPlanProposalDecided,
   } = useTeamSession();
@@ -1442,6 +1448,55 @@ function AppMainWorkspaceInner() {
       streamThreadRef,
       ipcInFlightChatThreadIdRef,
       offThreadStreamDraftsRef,
+    ],
+  );
+
+  /**
+   * 切回/重开仍在生成的线程时，用主进程实时快照重放正文/思考/工具卡片。
+   * 覆盖窗口关闭重进、切换会话两条路径（渲染层本地流式缓冲随窗口/会话切换丢失）。
+   */
+  const restoreLiveTurnIfNeeded = useCallback(
+    (threadId: string, liveTurn?: LiveTurnSnapshot) => {
+      if (!liveTurn || liveTurn.threadId !== threadId) {
+        return;
+      }
+      // info 窗口内已有离屏草稿时优先用草稿（累积到此的增量比快照更新），避免内容倒退
+      if (offThreadStreamDraftsRef.current[threadId]) {
+        return;
+      }
+      if (!hasRestorableLiveTurn(liveTurn)) {
+        return;
+      }
+      // info 团队轮：内容按角色域恢复到专家工作流，主聊天侧无块级流
+      if (liveTurn.roles.length > 0) {
+        restoreTeamLiveTurn(threadId, liveTurn);
+        setAwaitingReply(true);
+        setStreamingThreadId(threadId);
+        return;
+      }
+      const replayed = buildReplayedLiveTurn(liveTurn);
+      streamingStore.flush();
+      setStreaming(replayed.streaming);
+      setStreamingThinking(replayed.streamingThinking);
+      setLiveAssistantBlocks(() => structuredClone(replayed.liveBlocks));
+      // info 计时锚点取主进程权威时刻：耗时与首 token 时刻不因窗口重进而归零
+      streamStartedAtRef.current = liveTurn.startedAt;
+      firstTokenAtRef.current = liveTurn.firstTokenAt;
+      streamThreadRef.current = threadId;
+      setAwaitingReply(true);
+      setStreamingThreadId(threadId);
+    },
+    [
+      setStreaming,
+      setStreamingThinking,
+      setLiveAssistantBlocks,
+      setAwaitingReply,
+      setStreamingThreadId,
+      streamStartedAtRef,
+      firstTokenAtRef,
+      streamThreadRef,
+      offThreadStreamDraftsRef,
+      restoreTeamLiveTurn,
     ],
   );
 
@@ -3317,6 +3372,7 @@ function AppMainWorkspaceInner() {
         teamTurns?: unknown;
         agentSession?: unknown;
         codeCliAcpBinding?: unknown;
+        liveTurn?: LiveTurnSnapshot;
       },
     ) => {
       // info T20：恢复本线程 ACP 绑定（发送分流数据源；无绑定时清除残留防止误分流）
@@ -3375,6 +3431,9 @@ function AppMainWorkspaceInner() {
           { ipcInFlightChatThreadIdRef, setAwaitingReply, setStreamingThreadId },
         );
       }
+      // info 进行中轮次的正文/思考/工具卡片恢复：窗口关闭重进或切回会话时本地无流式缓冲，
+      // info 只靠会话快照会出现「运行中但毫无内容」，用主进程实时快照重放补齐
+      restoreLiveTurnIfNeeded(threadId, extra?.liveTurn);
     },
     [
       restoreFileChangesState,
@@ -3388,6 +3447,7 @@ function AppMainWorkspaceInner() {
       ipcInFlightChatThreadIdRef,
       setAwaitingReply,
       setStreamingThreadId,
+      restoreLiveTurnIfNeeded,
     ],
   );
 

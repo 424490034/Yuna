@@ -19,7 +19,7 @@ import {
   DshRowConfigView,
   countRowConfigContributions,
 } from './plugins/DshRowConfigView';
-import { pluginSlotRegistry } from '../../extensions/pluginSlotsCore';
+import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../extensions/pluginSlotsCore';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 
@@ -160,23 +160,27 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	// info 插件贡献 tab（官方 plugins.tab 槽位，如 dsh-market 的「发现」页）：
 	//      贡献按插件去重，tab 名取注册 meta.title（官方 label 经 locale 解析后的字符串）
 	const pluginTabRegistrations = useMemo(
-		() => pluginSlotRegistry.list('settings.plugins.tab'),
+		() => {
+			// info 版本号为缓存键：槽位注册表变更后重读贡献（列表本体不读版本值）
+			void slotVersion;
+			return pluginSlotRegistry.list('settings.plugins.tab');
+		},
 		[slotVersion],
 	);
 	const pluginTabs = useMemo(() => {
+		// info 语言切换后 t 引用变化：插件 tab 名（label thunk）按新语言重译
+		void t;
 		const tabs = new Map<string, string>();
 		for (const registration of pluginTabRegistrations) {
 			if (tabs.has(registration.pluginId)) {
 				continue;
 			}
 			const title =
-				typeof registration.meta?.title === 'string' && registration.meta.title.trim()
-					? registration.meta.title.trim()
-					: registration.pluginId;
+				resolvePluginSlotTitle(registration.meta)?.trim() || registration.pluginId;
 			tabs.set(registration.pluginId, title);
 		}
 		return [...tabs.entries()].map(([id, title]) => ({ id, title }));
-	}, [pluginTabRegistrations]);
+	}, [pluginTabRegistrations, t]);
 	// info 激活 tab：缺省宿主「已安装」视图；无贡献时 tab 条不渲染，面板与原状一致
 	const [activePluginTab, setActivePluginTab] = useState<string>('installed');
 	useEffect(() => {

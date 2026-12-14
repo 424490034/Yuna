@@ -31,7 +31,7 @@ import type { AgentRightSidebarView } from '../../hooks/useTeamSessionActions';
 // info 插件槽位：右侧栏插件 tab 面板（sidebar.right.tab 槽位的标题与贡献渲染）
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';
-import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
+import { resolvePluginSlotTitle, type PluginSlotContext } from '../../extensions/pluginSlotsCore';
 
 export type AgentRightSidebarProps = {
 	open: boolean;
@@ -821,7 +821,7 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				(registration) => registration.pluginId === pluginTabPluginId,
 			) ?? pluginTabRegistrations[0] ?? null;
 		// info 插件 tab 面板：头部提示取选中注册项的 title，正文仅渲染选中插件贡献（收起时卸载）
-		const pluginTabTitle = selectedPluginTab?.meta?.title?.trim() || '插件';
+		const pluginTabTitle = resolvePluginSlotTitle(selectedPluginTab?.meta) || t('settings.nav.plugins');
 		const selectedPluginTabId = selectedPluginTab?.pluginId ?? null;
 		content = open ? (
 			<div className="ref-plugin-tab-shell">

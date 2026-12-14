@@ -74,12 +74,114 @@ function normalizeRawConfig(raw: unknown): Record<string, unknown> {
   return { ...(raw as Record<string, unknown>) };
 }
 
+/** 官方 volatile 协议写入符号（`Symbol.for` 跨 ESM/CJS 副本稳定；活引用必含该键） */
+const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write');
+
+/** volatile 字段解析结果（Schemastery 的活引用形态：读 get() 得当前值） */
+interface VolatileRef {
+  /** 读取当前值 */
+  get: () => unknown;
+}
+
+/**
+ * 判断是否为 volatile 活引用
+ *
+ * 按官方协议符号识别，而不是「有 get 方法」这类形态猜测：Map / URLSearchParams /
+ * 带 get() 的类实例同样是对象且有 get，按形态识别会把它们当成活引用读掉。
+ *
+ * @param value 候选值
+ * @returns 是否活引用
+ */
+function isVolatileRef(value: unknown): value is VolatileRef {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    VOLATILE_WRITE in value &&
+    typeof (value as { get?: unknown }).get === 'function'
+  );
+}
+
+/**
+ * 判断是否为可安全逐键遍历的普通对象（字面量 / null 原型）
+ *
+ * @param value 候选对象
+ * @returns 是否普通对象
+ */
+function isPlainRecord(value: object): boolean {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * 深拷贝并把 volatile 活引用替换成其当前值（内部实现，带环保护）
+ *
+ * 只展开普通对象与数组；Date / RegExp / ArrayBuffer / TypedArray / 类实例等不透明对象
+ * 原样保留——按 Object.keys 逐键拷贝会把它们毁成空对象。官方 volatile 快照只允许
+ * 普通对象与数组，故这些对象内部不会藏活引用。
+ *
+ * @param value 含活引用的配置值
+ * @param ancestors 当前递归路径上的对象（环检测）
+ * @returns 全部为普通值的深拷贝
+ */
+function unwrapVolatileValue(value: unknown, ancestors: Set<object>): unknown {
+  if (isVolatileRef(value)) {
+    return unwrapVolatileValue(value.get(), ancestors);
+  }
+  if (Array.isArray(value)) {
+    if (ancestors.has(value)) {
+      return value;
+    }
+    ancestors.add(value);
+    try {
+      return value.map((entry) => unwrapVolatileValue(entry, ancestors));
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (value !== null && typeof value === 'object') {
+    if (!isPlainRecord(value)) {
+      // info 不透明对象原样保留（结构化克隆/JSON 各自有原生处理）
+      return value;
+    }
+    if (ancestors.has(value)) {
+      return value;
+    }
+    ancestors.add(value);
+    try {
+      const source = value as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(source)) {
+        out[key] = unwrapVolatileValue(source[key], ancestors);
+      }
+      return out;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  return value;
+}
+
+/**
+ * 深拷贝并把 volatile 活引用替换成其当前值
+ *
+ * Schemastery 把 `.volatile()` 字段解析成 `{ get() }` 活引用：进程内可直接读取，
+ * 但跨 JSON-RPC 序列化时函数属性被丢弃成 `{}`，插件侧随后读到的每个字段都是空对象，
+ * 表现为配置面板永远显示默认值、开关保存后不生效。宿主配置面（落盘 / RPC 下发 /
+ * 结构化克隆）统一走本函数展开成普通值；写回 Loader 时由 schema 解析重新包装。
+ *
+ * @param value 含活引用的配置值
+ * @returns 全部为普通值的深拷贝
+ */
+export function unwrapVolatileConfig(value: unknown): unknown {
+  return unwrapVolatileValue(value, new Set<object>());
+}
+
 /**
  * 校验并合并默认值
  *
  * @param schema 插件导出的 Schemastery schema（可为空）
  * @param rawConfig 原始配置
- * @returns 解析结果（成功含默认值合并后的配置）
+ * @returns 解析结果（成功含默认值合并后的配置，volatile 字段已展开为普通值）
  */
 export function resolvePluginConfig(
   schema: OptionalSchema,
@@ -90,16 +192,53 @@ export function resolvePluginConfig(
     return { config: raw, errors: [] };
   }
   try {
-    const resolved = schema(raw);
+    const resolved = unwrapVolatileConfig(schema(raw));
     const config =
       resolved && typeof resolved === 'object' && !Array.isArray(resolved)
         ? (resolved as Record<string, unknown>)
-        : raw;
+        : unwrapVolatileConfig(raw) as Record<string, unknown>;
     return { config, errors: [] };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { config: raw, errors: [message] };
+    // info 校验失败时 raw 可能已被 schema 原地写入活引用，同样展开后再回传
+    return { config: unwrapVolatileConfig(raw) as Record<string, unknown>, errors: [message] };
   }
+}
+
+/**
+ * 剔除持久化配置中已不合法（无法通过该字段 schema 校验）的顶层键
+ *
+ * 历史版本曾把 volatile 活引用直接落盘，JSON 序列化后退化为 `{}`；这类脏值会让
+ * 整包 schema 校验恒失败，配置面板因此永久不可写。逐键校验后把非法键按「未设置」
+ * 处理，由 schema 默认值补齐，使存量脏配置自愈；未知键原样保留（schema 可能忽略）。
+ *
+ * @param schema 插件导出的 Schemastery schema（可为空）
+ * @param raw 已持久化的配置对象
+ * @returns 剔除非法键后的配置对象
+ */
+export function sanitizePersistedConfig(
+  schema: OptionalSchema,
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
+  const dict = (schema as { dict?: Record<string, OptionalSchema> } | undefined)?.dict;
+  if (!dict || typeof dict !== 'object') {
+    return raw;
+  }
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(raw)) {
+    const child = dict[key];
+    if (!child) {
+      out[key] = raw[key];
+      continue;
+    }
+    try {
+      child(raw[key]);
+      out[key] = raw[key];
+    } catch {
+      // info 该键持久值已损坏（如活引用被序列化成 `{}`）：按未设置处理，回落默认值
+    }
+  }
+  return out;
 }
 
 /**

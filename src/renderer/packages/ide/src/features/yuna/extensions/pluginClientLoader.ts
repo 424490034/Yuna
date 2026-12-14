@@ -43,9 +43,12 @@ export type PluginClientSourceFetcher = (url: string) => Promise<string>;
  */
 export type PluginClientModuleEvaluator = (source: string, url: string) => Promise<PluginClientModule>;
 
-/** 缺省获取器：走宿主 HTTP 端点取源码文本 */
+/** 插件源码获取超时（毫秒）：挂起请求会让该插件的串行激活链永久占位 */
+export const PLUGIN_CLIENT_FETCH_TIMEOUT_MS = 15_000;
+
+/** 缺省获取器：走宿主 HTTP 端点取源码文本（带超时，避免挂起锁死串行链） */
 const defaultFetcher: PluginClientSourceFetcher = async (url) => {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(PLUGIN_CLIENT_FETCH_TIMEOUT_MS) });
   if (!response.ok) {
     throw new Error(`plugin-client-fetch-failed: ${response.status}`);
   }

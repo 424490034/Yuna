@@ -87,6 +87,5 @@ export const PluginSlotActivatorMount = (): null => {
     };
   }, [shell]);
 
-  usePluginClientSlots({ shell, revision });
   return null;
 };

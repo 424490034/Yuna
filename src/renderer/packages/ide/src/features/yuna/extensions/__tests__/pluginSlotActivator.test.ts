@@ -5,6 +5,8 @@
 import {
   activatePluginClientSlots,
   deactivatePluginClientSlots,
+  deactivatePluginClientSlotsExcept,
+  openPluginActivationEpoch,
   resetPluginClientSlotActivationsForTest,
 } from '../pluginSlotActivator';
 import {
@@ -122,6 +124,27 @@ describe('activatePluginClientSlots', () => {
     expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
   });
 
+  it('并发激活同一插件不叠加两份贡献（回收与注册串行化）', async () => {
+    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above']));
+    const descriptor = { pluginId: 'user:demo', entryUrl: 'http://127.0.0.1:10/client.js' };
+    await Promise.all([
+      activatePluginClientSlots(descriptor),
+      activatePluginClientSlots(descriptor),
+      activatePluginClientSlots(descriptor),
+    ]);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+
+  it('注销即完全消失：未入注销清单的残留贡献也按插件回收', () => {
+    pluginSlotRegistry.register({
+      slotId: 'chat.composer.above',
+      pluginId: 'user:stray',
+      renderer: () => null,
+    });
+    expect(deactivatePluginClientSlots('user:stray')).toBe(true);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
+  });
+
   it('dsh 槽位名经映射落到宿主槽位', async () => {
     configurePluginClientSourceFetcher(
       async () => moduleSource(['settings.section', 'conversation.composer.dock']),
@@ -161,5 +184,60 @@ describe('activatePluginClientSlots', () => {
     });
     // info 声明白名单按映射后宿主槽位名判定：settings.section 放行，input.right 越界过滤
     expect(result.registeredSlots).toEqual(['settings.plugins.detail']);
+  });
+
+  it('旧装配代次的激活让位：不覆盖新代次已注册的贡献', async () => {
+    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above']));
+    const newer = await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'http://127.0.0.1:11/client.js',
+      ownerEpoch: 2,
+    });
+    expect(newer.ok).toBe(true);
+    const stale = await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'http://127.0.0.1:11/client.js',
+      ownerEpoch: 1,
+    });
+    // info 旧代次被代次围栏拦下，既不注册也不回收
+    expect(stale).toMatchObject({ ok: false, error: 'activation-superseded' });
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+
+  it('旧装配代次的回收不误删新代次贡献', async () => {
+    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above']));
+    await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'http://127.0.0.1:12/client.js',
+      ownerEpoch: 2,
+    });
+    // info 代次 1 已让位：回收请求被忽略，新代次入口保留
+    expect(deactivatePluginClientSlots('user:demo', 1)).toBe(false);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+    expect(deactivatePluginClientSlots('user:demo', 2)).toBe(true);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
+  });
+
+  it('装配代次由激活层单调发号', () => {
+    const first = openPluginActivationEpoch();
+    const second = openPluginActivationEpoch();
+    expect(second).toBeGreaterThan(first);
+  });
+
+  it('清单收缩回收：不在当前清单内的插件贡献被清掉，清单内保留', async () => {    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above']));
+    await activatePluginClientSlots({
+      pluginId: 'user:a',
+      entryUrl: 'http://127.0.0.1:13/client.js',
+      ownerEpoch: 1,
+    });
+    await activatePluginClientSlots({
+      pluginId: 'user:b',
+      entryUrl: 'http://127.0.0.1:14/client.js',
+      ownerEpoch: 1,
+    });
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(2);
+    expect(deactivatePluginClientSlotsExcept(new Set(['user:a']))).toBe(1);
+    // info 清单内插件保留旧贡献（等待自身重新激活替换），清单外插件立即消失
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
   });
 });

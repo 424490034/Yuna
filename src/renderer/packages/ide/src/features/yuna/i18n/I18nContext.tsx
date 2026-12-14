@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type Context, 
 import type { AppLocale, TFunction } from './types';
 import { createTranslate, isMessagesEnLoaded, loadMessagesEn, normalizeLocale } from './createTranslate';
 import { dispatchAntdLocaleChange } from '../utils/antdLocale';
+import { setDshHostLocale } from '../extensions/dshRuntime/dshLocaleBridge';
 
 type I18nContextValue = {
 	locale: AppLocale;
@@ -48,6 +49,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 			cancelled = true;
 		};
 	}, [locale]);
+
+	// info 同步宿主界面语言到 dsh 插件 locale 桥（插件文案按当前语言解析，而非固定中文）。
+	//      必须在渲染期同步：插件标题/文案在本次提交的子组件渲染中读取桥值，
+	//      放到 effect 里会晚于子组件渲染，切换语言后首帧仍显示旧语言。
+	setDshHostLocale(locale);
 
 	// info 语言切换同步派发 antd locale 事件：App 层 ConfigProvider 监听后切语言包（组件内置文案/静态 Modal.confirm）
 	const setLocale = useMemo(

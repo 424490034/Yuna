@@ -42,6 +42,7 @@ import { listCatalogServiceKeys } from '../cordisServiceCatalog';
 import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
 import { setCordisLlmStreamSource } from '../../../../core/cordisLlmBridgeTypes';
 import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
+import { sanitizePersistedConfig, unwrapVolatileConfig } from './cordisConfigAdapter';
 import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
 import { composeBundleRows } from './cordisBundleOverlay';
 import { mountBundleRows } from './cordisBundleMount';
@@ -755,7 +756,17 @@ export function ensureSettingsRegisterCompat(ctx: Context): void {
     let values: Record<string, unknown>;
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
-      values = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+      const parsedRaw =
+        raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+      // info 先剔除历史脏值（volatile 活引用曾被序列化成 `{}`）：脏键按未设置处理，回落默认值，
+      //      否则该命名空间每次解析都失败、句柄永久停在旧值
+      values =
+        typeof schema === 'function'
+          ? sanitizePersistedConfig(
+            schema as Parameters<typeof sanitizePersistedConfig>[0],
+            parsedRaw,
+          )
+          : parsedRaw;
     } catch {
       values = {};
     }
@@ -781,8 +792,11 @@ export function ensureSettingsRegisterCompat(ctx: Context): void {
         if (typeof schema === 'function') {
           (schema as (value: unknown) => unknown)(next);
         }
+        // info 校验过程会把 volatile 字段原型化成活引用：持有与落盘前必须展开成普通值，
+        //      否则 JSON.stringify 把函数属性丢掉写成 `{}`，下次读取开关恒为默认
+        const sanitized = unwrapVolatileConfig(next) as Record<string, unknown>;
         const previous = values;
-        values = next;
+        values = sanitized;
         try {
           fs.mkdirSync(path.dirname(file), { recursive: true });
           fs.writeFileSync(file, JSON.stringify(values, null, 2), 'utf8');

@@ -15,12 +15,14 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { getServePort } from '../../../config/setupAxios';
-import { bindDshConfigFormsShell } from '../extensions/dshRuntime/dshConfigFormsBridge';
+import { bindDshConfigFormsShell, registerDshConfigNamespaceAlias } from '../extensions/dshRuntime/dshConfigFormsBridge';
 import {
   activatePluginClientSlots,
   deactivatePluginClientSlots,
+  deactivatePluginClientSlotsExcept,
+  openPluginActivationEpoch,
 } from '../extensions/pluginSlotActivator';
-import { putPluginClientSource } from '../extensions/pluginClientLoader';
+import { PLUGIN_CLIENT_FETCH_TIMEOUT_MS, putPluginClientSource } from '../extensions/pluginClientLoader';
 
 /** 平台 shell 类型 */
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -62,6 +64,22 @@ export interface UsePluginClientSlotsOptions {
 }
 
 /**
+ * 当前最新装配代次（模块级）
+ *
+ * effect 重跑 / 卸载即开启新代；旧代在 await 返回后发现代次已过期，立即停手，
+ * 由激活层代次围栏保证旧代次不会顶掉或回收新代次已注册的贡献。
+ */
+let assemblyGeneration = 0;
+
+/**
+ * 最近一次成功取回的入口清单（模块级）
+ *
+ * `plugins:getClientEntries` 瞬时失败时沿用该清单继续装配，避免主进程抖动导致
+ * 全部插件从界面消失；只有从未成功取过清单时才放弃本轮。
+ */
+let lastClientEntries: PluginClientEntryPayload[] | null = null;
+
+/**
  * 装配插件客户端槽位
  *
  * @param options shell 与刷新版本
@@ -83,23 +101,63 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
     }
     // info configForms 服务数据面依赖 shell（plugins:getConfig/saveConfig RPC）：激活前绑定
     bindDshConfigFormsShell(shell);
+    // info 装配代次由激活层统一发号（单调递增）：清单取回后才发号，拉清单失败不推进代次；
+    //      旧代次在激活层会被代次围栏拦下，不会出现「旧代次回收掉新代次贡献」的窗口
     let cancelled = false;
+    let generation = -1;
     const activated: string[] = [];
 
+    /** 本代是否仍有效（卸载或新一代启动后旧代必须停手） */
+    const isCurrent = (): boolean =>
+      !cancelled && generation >= 0 && generation === assemblyGeneration;
+
+    /** 回收本代已激活贡献（旧代让位与卸载共用；只回收仍归本代的插件） */
+    const releaseActivated = (): void => {
+      if (generation < 0) {
+        activated.length = 0;
+        return;
+      }
+      for (const pluginId of activated) {
+        deactivatePluginClientSlots(pluginId, generation);
+      }
+      activated.length = 0;
+    };
+
     const run = async () => {
-      let entries: PluginClientEntryPayload[] = [];
+      let entries: PluginClientEntryPayload[] | null = null;
       try {
         const result = (await shell.invoke('plugins:getClientEntries', { baseUrl })) as {
           ok?: boolean;
           entries?: PluginClientEntryPayload[];
         };
-        entries = result?.ok && Array.isArray(result.entries) ? result.entries : [];
+        if (result?.ok && Array.isArray(result.entries)) {
+          entries = result.entries;
+        }
       } catch {
-        return;
+        // info 落到下面的「沿用上次清单」分支
       }
       if (cancelled) {
         return;
       }
+      // info 清单拉取失败沿用上次成功清单：主进程瞬时抖动不该让全部插件从界面消失
+      entries = entries ?? lastClientEntries;
+      if (!entries) {
+        return;
+      }
+      lastClientEntries = entries;
+      generation = openPluginActivationEpoch();
+      assemblyGeneration = generation;
+      if (!isCurrent()) {
+        return;
+      }
+      // info 设置命名空间 = 插件包名（Loader 条目 id）：激活前登记「命名空间 → 安装目录」，
+      //      让插件侧 configForms.get(namespace) 与宿主侧 configForms.get(贡献键) 命中同一 controller
+      for (const entry of entries) {
+        registerDshConfigNamespaceAlias(entry.pluginName, entry.installDir);
+      }
+      // info 清单收缩回收：上一代遗留但已不在当前清单内的插件贡献先清掉（保留清单内旧贡献
+      //      直到各自被重新激活，避免逐插件替换时出现闪空）
+      deactivatePluginClientSlotsExcept(new Set(entries.map(pluginIdOfEntry)));
       // info U-isolation：style 隔离插件集合（含 style 域的 isolation 值）
       setStyleIsolated(
         new Set(
@@ -117,7 +175,9 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
         (a, b) => Number(b.immediately === true) - Number(a.immediately === true),
       );
       for (const entry of ordered) {
-        if (cancelled) {
+        if (!isCurrent()) {
+          // info 旧代让位：已激活贡献立即回收，避免与新代叠加
+          releaseActivated();
           return;
         }
         // info 激活循环防崩：activatePluginClientSlots 内部异常（如插槽渲染期插件缺陷）
@@ -134,6 +194,8 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
           ...(entry.immediately ? { immediately: true } : {}),
           // info isolation 透传（U-isolation；激活层记录诊断面）
           ...(entry.isolation ? { isolation: entry.isolation } : {}),
+          // info 装配代次：旧代次的激活在激活层直接让位，不会顶掉新代次已注册的入口
+          ownerEpoch: generation,
         }).catch((error: unknown): { ok: false; registeredSlots: never[]; error: string } => ({
           ok: false,
           registeredSlots: [],
@@ -141,6 +203,11 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
         }));
         if (activation.ok) {
           activated.push(entry.pluginId);
+        }
+        // info 激活期间被新一代取代：本代贡献交回回收（新代已按串行链重新装配）
+        if (!isCurrent()) {
+          releaseActivated();
+          return;
         }
       }
     };
@@ -150,9 +217,7 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
     return () => {
       cancelled = true;
       // info 卸载时按插件回收全部槽位贡献，避免残留指向已卸载插件
-      for (const pluginId of activated) {
-        deactivatePluginClientSlots(pluginId);
-      }
+      releaseActivated();
     };
   }, [shell, baseUrl, revision]);
 
@@ -198,24 +263,61 @@ async function prefetchViaCombo(entries: PluginClientEntryPayload[], baseUrl: st
       const comboUrl = `${baseUrl}/ide/plugin/combo?items=${encodeComboItems(
         batch.map(({ key, installDir, path }) => ({ key, installDir, path })),
       )}`;
-      const response = await fetch(comboUrl);
+      // info combo 单请求同样带超时：挂起会阻塞整轮装配（预取在所有激活之前）
+      const response = await fetch(comboUrl, {
+        signal: AbortSignal.timeout(PLUGIN_CLIENT_FETCH_TIMEOUT_MS),
+      });
       if (!response.ok) {
         throw new Error(`plugin-client-combo-failed: ${response.status}`);
       }
       const script = await response.text();
-      // info 官方 combo 语义：组合脚本整体求值一次完成全部 factory 注册。宿主求值面
-      //      （Blob import）按单 URL 键缓存，这里把组合文本按各入口单文件 URL 预写缓存，
-      //      激活层 loadPluginClientModule 即命中，不再逐个往返
+      // info combo 响应是各入口源码按序拼接（节头 //# sourceURL=<键>@<rev>）：必须按节切分后
+      //      再按「各入口自己的 URL」预写缓存。若把整段组合脚本写进每个入口缓存，激活层按
+      //      插件身份求值时会执行全部插件的模块代码，把他人贡献挂到当前插件名下（重复入口
+      //      与身份串台）。切分失败则整片放弃预取，回退逐个单文件端点
+      const sections = splitComboScript(script);
       for (const item of batch) {
         const entry = entries.find((candidate) => candidate.pluginId === item.key);
-        if (entry) {
-          putPluginClientSource(entry.entryUrl, script);
+        const section = sections.get(item.key);
+        if (entry && section) {
+          putPluginClientSource(entry.entryUrl, section);
         }
       }
     } catch {
       // info 单片失败静默：该片各入口回退单文件链路（loadPluginClientModule 原路径）
     }
   }
+}
+
+/**
+ * combo 组合脚本节头（官方 prepareSource 生成：`//# sourceURL=<入口键>@<rev>`）
+ *
+ * 入口键后紧跟可选 `@` + 12 位 hex rev；按行首锚定，避免误切源码内的同名字样。
+ */
+const COMBO_SECTION_HEADER = /^\/\/# sourceURL=(.+?)(?:@[0-9a-f]{12})?\s*$/gm;
+
+/**
+ * 按节头切分组合脚本（组合响应的各入口源码段）
+ *
+ * 逐节得到「入口键 → 该入口源码」，供激活层按各入口自身 URL 缓存；
+ * 无节头时返回空表（调用方放弃本片预取，改走单文件端点）。
+ *
+ * @param script 组合响应全文
+ * @returns 入口键 → 该入口源码（去首尾空白；保持原序）
+ */
+export function splitComboScript(script: string): Map<string, string> {
+  const sections = new Map<string, string>();
+  const matches = [...script.matchAll(COMBO_SECTION_HEADER)];
+  matches.forEach((match, index) => {
+    const key = match[1]?.trim();
+    if (!key) {
+      return;
+    }
+    const start = (match.index ?? 0) + match[0].length;
+    const end = index + 1 < matches.length ? (matches[index + 1]?.index ?? script.length) : script.length;
+    sections.set(key, script.slice(start, end).trim());
+  });
+  return sections;
 }
 
 /**

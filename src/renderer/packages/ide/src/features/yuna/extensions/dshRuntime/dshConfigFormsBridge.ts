@@ -4,6 +4,8 @@
  * 官方契约（@deepseek-ai/dsh-client-ui-settings/client）：
  *   ConfigForm<T> { getSnapshot / subscribe / mutate(ops, expectedRevision?) / set / unset }
  *   ConfigFormSnapshot<T> { status: 'loading'|'ready'|'unavailable', value, base, user, revision, writable, mode }
+ *   ConfigForms { get(entryId) / describe() }
+ *   SettingsDescribeFace { getSnapshot / subscribe / ensure / acceptView }（load 供插件主动刷新）
  *   ops：{ op:'set', path:string[], value } | { op:'unset', path:string[] }（空 path 寻址 section 根）
  *
  * 宿主桥接口径：
@@ -61,12 +63,62 @@ export interface DshConfigForm {
   unset(field: string): Promise<boolean>;
 }
 
+/** 官方 SettingsNamespaceView 消费面（describe 文档中的一行） */
+export interface DshSettingsNamespaceView {
+  /** 设置命名空间 id（插件 Loader 条目 id；IDE 侧取插件包名） */
+  ns: string;
+  /** schema 已解析的命名空间值 */
+  value?: unknown;
+  /** 合并默认值后的值 */
+  base?: unknown;
+  /** 用户层原始值 */
+  user?: unknown;
+  /** 命名空间修订号（每次成功写入递增） */
+  revision: number;
+}
+
+/** 官方 SettingsDescribeView 消费面（describe 的文档形态） */
+export interface DshSettingsDescribeView {
+  /** 宿主服务的全部命名空间 */
+  namespaces: DshSettingsNamespaceView[];
+  /** 是否接受写入（IDE 插件配置恒可写） */
+  writable: boolean;
+  /** 是否存在可打开的宿主配置文件 */
+  hasDocument: boolean;
+}
+
+/** 官方 SettingsMirrorSnapshot 消费面（describe 快照） */
+export interface DshSettingsMirrorSnapshot {
+  /** 加载态：idle 无应答且未在读取；loading 首次读取中；ready 已持有文档 */
+  status: 'idle' | 'loading' | 'ready';
+  /** 最近一次成功应答的文档 */
+  view: DshSettingsDescribeView | undefined;
+  /** 最近一次读取失败信息（下次成功清空） */
+  error: string | null;
+}
+
+/** 官方 SettingsDescribeFace 消费面（含 load：插件可主动刷新） */
+export interface DshSettingsDescribeFace {
+  /** 读取当前快照（稳定引用，变化才重建） */
+  getSnapshot(): DshSettingsMirrorSnapshot;
+  /** 订阅快照变更 */
+  subscribe(listener: () => void): () => void;
+  /** 主动刷新宿主设置文档 */
+  load(): Promise<void>;
+  /** 尚无应答时触发一次读取 */
+  ensure(): Promise<void>;
+  /** 把一次写入应答的命名空间行折入文档（避免一次读请求） */
+  acceptView(view: DshSettingsNamespaceView): void;
+}
+
 /** ConfigForms 服务面（ctx.get('configForms') 返回值） */
 export interface DshConfigFormsService {
-  /** 按 entryId（插件贡献键）取共享 form */
+  /** 按 entryId（插件贡献键或设置命名空间）取共享 form */
   get(entryId: string): DshConfigForm & {
     state: { getSnapshot(): DshConfigFormSnapshot; mutate: DshConfigForm['mutate'] };
   };
+  /** 取设置文档镜像（官方 ConfigForms.describe 契约面） */
+  describe(): DshSettingsDescribeFace;
 }
 
 /** plugins:getConfig RPC 响应消费面 */
@@ -308,13 +360,15 @@ class DshConfigFormController implements DshConfigForm {
           await this.recover();
           return false;
         }
-        // info 仅最新代际的写回写快照（被后继写取代的写不再覆盖）
-        if (generation !== this.writeGeneration) {
-          return true;
-        }
+        // info 写入即推进本地权威基线：被后继写取代的写也必须落进 current，
+        //      否则后续整包提交丢掉前一笔结果（官方由宿主文档承载该语义，宿主本地副本自行保证）
         this.current =
           result.values && typeof result.values === 'object' ? { ...result.values } : draft;
         this.revision += 1;
+        // info 仅最新代际的写广播快照（被后继写取代的写不发布中间态）
+        if (generation !== this.writeGeneration) {
+          return true;
+        }
         this.invalidateSnapshot();
         this.notify();
         return true;
@@ -363,8 +417,340 @@ class DshConfigFormController implements DshConfigForm {
   }
 }
 
-/** 进程级共享 controller（entryId → controller；官方 ConfigForms.get 共享语义） */
+/** plugins:getState 响应消费面（describe 文档的命名空间来源） */
+interface PluginPanelStateResp {
+  ok?: boolean;
+  installed?: Array<{
+    pluginName?: unknown;
+    dirName?: unknown;
+    installDir?: unknown;
+    enabled?: unknown;
+  }>;
+}
+
+/** 进程级共享 controller（安装目录 → controller；官方 ConfigForms.get 共享语义） */
 const controllers = new Map<string, DshConfigFormController>();
+
+/**
+ * 设置命名空间 → 安装目录（插件 Loader 条目 id / 包名 → 插件目录）
+ *
+ * 官方 settings namespace 就是插件 Loader 条目 id，插件侧以该名向 configForms.get
+ * 取共享 form；IDE 侧配置端点按安装目录寻址，故需在激活前按插件名登记一次映射。
+ *
+ * 同一包名可同时存在 user / project 两份安装，故登记为「命名空间 → 安装目录集合」：
+ * 解析时优先用调用方插件自己的安装目录（同名不串台），无归属信息时取最近登记项。
+ */
+const namespaceAliases = new Map<string, string[]>();
+
+/** 贡献键的作用域前缀（宿主仅 user / project 两档；裸 Windows 路径的盘符冒号不算前缀） */
+const CONTRIBUTION_SCOPE_PREFIX = /^(?:user|project):/i;
+
+/**
+ * 登记插件设置命名空间（激活前按客户端入口的插件名与安装目录调用；同目录去重）
+ *
+ * @param namespace 插件 Loader 条目 id / 包名
+ * @param installDir 插件安装目录
+ */
+export function registerDshConfigNamespaceAlias(namespace: string, installDir: string): void {
+  const ns = typeof namespace === 'string' ? namespace.trim() : '';
+  const dir = typeof installDir === 'string' ? installDir.trim() : '';
+  if (!ns || !dir) {
+    return;
+  }
+  const known = namespaceAliases.get(ns);
+  if (!known) {
+    namespaceAliases.set(ns, [dir]);
+    return;
+  }
+  if (!known.includes(dir)) {
+    known.push(dir);
+  }
+}
+
+/**
+ * 解析 entryId 的安装目录（贡献键去 scope 前缀 / 命名空间经别名表 / 裸目录名直用）
+ *
+ * @param entryId 贡献键、设置命名空间或安装目录
+ * @param ownerInstallDir 调用方插件自己的安装目录（可选；同名命名空间按归属优先）
+ * @returns 安装目录
+ */
+function resolveDshConfigInstallDir(entryId: string, ownerInstallDir?: string): string {
+  const key = typeof entryId === 'string' ? entryId.trim() : '';
+  if (!key) {
+    return ownerInstallDir && ownerInstallDir.trim() ? ownerInstallDir.trim() : key;
+  }
+  // info 贡献键（user:/project: + 安装目录）直接去作用域前缀；仅识别已知作用域名，
+  //      避免把裸 Windows 路径的盘符（D:\...）当成作用域前缀切坏
+  if (CONTRIBUTION_SCOPE_PREFIX.test(key)) {
+    return key.replace(CONTRIBUTION_SCOPE_PREFIX, '');
+  }
+  // info 本身就是绝对路径（盘符或 POSIX 根）：原样使用
+  if (/^[A-Za-z]:[\\/]/.test(key) || key.startsWith('/')) {
+    return key;
+  }
+  const owner = ownerInstallDir && ownerInstallDir.trim() ? ownerInstallDir.trim() : '';
+  const known = namespaceAliases.get(key);
+  if (known && known.length > 0) {
+    // info 调用方插件自己就注册过该命名空间时用自己那份，否则取最近登记项
+    if (owner && known.includes(owner)) {
+      return owner;
+    }
+    return known[known.length - 1];
+  }
+  // info 未登记的命名空间：按调用方插件归属解析（插件自身取配置的常规路径）
+  return owner || key;
+}
+
+/**
+ * 取共享 controller（同安装目录恒同一实例）
+ *
+ * @param shell 平台 shell
+ * @param installDir 插件安装目录
+ * @returns controller
+ */
+function ensureDshConfigController(shell: ShellApi, installDir: string): DshConfigFormController {
+  const key = installDir.trim();
+  const existing = controllers.get(key);
+  if (existing) {
+    return existing;
+  }
+  const created = new DshConfigFormController(shell, key);
+  controllers.set(key, created);
+  return created;
+}
+
+/**
+ * 设置文档镜像（官方 SettingsDescribeMirror 的宿主等价实现）
+ *
+ * 命名空间清单取已启用插件（设置命名空间 = 插件包名）；每行的值来自该插件共享
+ * controller 的快照，controller 变更即折入文档并广播。读取失败保留已持有文档。
+ */
+class DshSettingsDescribeMirror implements DshSettingsDescribeFace {
+  /** 平台 shell（数据面） */
+  private readonly shell: ShellApi;
+  /** 当前快照（useSyncExternalStore 契约：稳定引用） */
+  private snapshotCache: DshSettingsMirrorSnapshot | null = null;
+  /** 加载态 */
+  private status: DshSettingsMirrorSnapshot['status'] = 'idle';
+  /** 已持有的文档 */
+  private view: DshSettingsDescribeView | undefined;
+  /** 最近一次读取失败信息 */
+  private error: string | null = null;
+  /** 在途读取 */
+  private inFlight: Promise<void> | null = null;
+  /** 在途读取期间又有刷新请求 */
+  private rerun = false;
+  /** 变更订阅者 */
+  private readonly listeners = new Set<() => void>();
+  /** 已桥接的 controller 快照订阅（ns → { 退订, controller, 安装目录 }） */
+  private readonly controllerOffs = new Map<
+    string,
+    { off: () => void; controller: DshConfigFormController; installDir: string }
+  >();
+
+  /**
+   * @param shell 平台 shell
+   */
+  constructor(shell: ShellApi) {
+    this.shell = shell;
+  }
+
+  /** 读取当前快照（稳定引用，变化才重建） */
+  getSnapshot(): DshSettingsMirrorSnapshot {
+    if (!this.snapshotCache) {
+      this.snapshotCache = { status: this.status, view: this.view, error: this.error };
+    }
+    return this.snapshotCache;
+  }
+
+  /** 订阅快照变更（首个订阅方驱动一次刷新：命名空间随插件启停变化） */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    // info 订阅只保证「无应答时读一次」，不强制重读：已持有文档时订阅不应触发网络往返
+    void this.ensure();
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** 尚无应答时触发一次读取 */
+  ensure(): Promise<void> {
+    if (this.inFlight) {
+      return this.inFlight;
+    }
+    if (this.status === 'ready') {
+      return Promise.resolve();
+    }
+    return this.load();
+  }
+
+  /** 主动刷新宿主设置文档（并发请求合并为一次读取 + 一次重跑） */
+  load(): Promise<void> {
+    if (this.inFlight) {
+      this.rerun = true;
+      return this.inFlight;
+    }
+    const run = Promise.resolve().then(() => this.run());
+    this.inFlight = run;
+    return run;
+  }
+
+  /** 把一次写入应答的命名空间行折入文档 */
+  acceptView(view: DshSettingsNamespaceView): void {
+    if (!this.view || !view || typeof view.ns !== 'string') {
+      return;
+    }
+    const namespaces = this.view.namespaces.some((row) => row.ns === view.ns)
+      ? this.view.namespaces.map((row) => (row.ns === view.ns ? view : row))
+      : [...this.view.namespaces, view];
+    this.view = { ...this.view, namespaces };
+    this.publish();
+  }
+
+  /** 广播一次快照变更 */
+  private publish(): void {
+    this.snapshotCache = null;
+    for (const listener of [...this.listeners]) {
+      try {
+        listener();
+      } catch {
+        // info 单个订阅者异常不阻断其余通知
+      }
+    }
+  }
+
+  /**
+   * 桥接 controller 快照
+   *
+   * 同命名空间换绑到新 controller（停用 → 重装、插件重激活）时必须先退订旧 controller，
+   * 否则镜像停留在旧实例的快照、且旧订阅随旧实例回收悬空，describe 面永远不刷新。
+   *
+   * @param ns 设置命名空间
+   * @param controller 该命名空间的共享 controller
+   * @param installDir controller 的安装目录（回收时按目录定位）
+   */
+  private observeController(ns: string, controller: DshConfigFormController, installDir: string): void {
+    const existing = this.controllerOffs.get(ns);
+    if (existing?.controller === controller) {
+      return;
+    }
+    existing?.off();
+    const off = controller.subscribe(() => {
+      if (!this.view) {
+        return;
+      }
+      const snapshot = controller.getSnapshot();
+      this.acceptView({
+        ns,
+        value: snapshot.value,
+        base: snapshot.base,
+        user: snapshot.user,
+        revision: snapshot.revision ?? 0,
+      });
+    });
+    this.controllerOffs.set(ns, { off, controller, installDir });
+  }
+
+  /**
+   * 解绑某安装目录的 controller 订阅并移除其文档行
+   *
+   * controller 被回收（插件停用/卸载/重装）后镜像不能继续保留旧行与旧订阅：
+   * 旧行会让 describe 面读到已失效配置，旧订阅则持续泄漏。
+   *
+   * @param installDir 被回收的插件安装目录
+   */
+  forgetControllersFor(installDir: string): void {
+    const dir = installDir.trim();
+    if (!dir) {
+      return;
+    }
+    let removed = false;
+    for (const [ns, entry] of [...this.controllerOffs]) {
+      if (entry.installDir !== dir) {
+        continue;
+      }
+      entry.off();
+      this.controllerOffs.delete(ns);
+      removed = true;
+    }
+    if (!removed || !this.view) {
+      return;
+    }
+    const live = new Set(this.controllerOffs.keys());
+    const namespaces = this.view.namespaces.filter((row) => live.has(row.ns));
+    if (namespaces.length === this.view.namespaces.length) {
+      return;
+    }
+    this.view = { ...this.view, namespaces };
+    this.publish();
+  }
+
+  /** 执行一次读取（失败保留已持有文档） */
+  private async run(): Promise<void> {
+    try {
+      do {
+        this.rerun = false;
+        if (!this.view) {
+          this.status = 'loading';
+          this.publish();
+        }
+        try {
+          const state = (await this.shell.invoke('plugins:getState')) as PluginPanelStateResp;
+          const installed = Array.isArray(state?.installed) ? state.installed : [];
+          const namespaces: DshSettingsNamespaceView[] = [];
+          for (const record of installed) {
+            // info 仅服务已启用插件；命名空间取插件包名（Loader 条目 id），缺省回落目录名
+            if (!record || record.enabled === false) {
+              continue;
+            }
+            const installDir = typeof record.installDir === 'string' ? record.installDir.trim() : '';
+            const ns =
+              typeof record.pluginName === 'string' && record.pluginName.trim()
+                ? record.pluginName.trim()
+                : typeof record.dirName === 'string'
+                  ? record.dirName.trim()
+                  : '';
+            if (!installDir || !ns) {
+              continue;
+            }
+            registerDshConfigNamespaceAlias(ns, installDir);
+            const controller = ensureDshConfigController(this.shell, installDir);
+            this.observeController(ns, controller, installDir);
+            const snapshot = controller.getSnapshot();
+            namespaces.push({
+              ns,
+              value: snapshot.value,
+              base: snapshot.base,
+              user: snapshot.user,
+              revision: snapshot.revision ?? 0,
+            });
+          }
+          this.view = { namespaces, writable: true, hasDocument: true };
+          this.status = 'ready';
+          this.error = null;
+        } catch (error) {
+          this.error = error instanceof Error ? error.message : String(error);
+          this.status = this.view ? 'ready' : 'idle';
+        }
+        this.publish();
+      } while (this.rerun);
+    } finally {
+      this.inFlight = null;
+    }
+  }
+
+  /** 测试用：释放 controller 订阅 */
+  dispose(): void {
+    for (const entry of this.controllerOffs.values()) {
+      entry.off();
+    }
+    this.controllerOffs.clear();
+    this.listeners.clear();
+  }
+}
+
+/** 进程级 describe 镜像（每个 shell 一个；宿主单窗口不存在多 shell） */
+let describeMirror: DshSettingsDescribeMirror | null = null;
 
 /** 已注入的 shell（进程级唯一；多 shell 环境不存在） */
 let boundShell: ShellApi | null = null;
@@ -395,29 +781,35 @@ export function bindDshConfigFormsShell(shell: ShellApi): void {
  * 取 configForms 服务（dshContextShim ctx.get('configForms') 返回值）
  *
  * @param shellFallback 平台 shell（未 bind 时的即时回退；宿主容器持有 shell 时直传，消除 bind 时序依赖）
+ * @param ownerPluginId 调用方插件贡献键（可选）：插件以自己的包名取配置时按自身安装目录解析，
+ *   同名插件在 user / project 两处安装也不会串到对方配置
  * @returns 服务面；shell 完全缺位时返回 undefined（插件自行降级只读）
  */
-export function getDshConfigFormsService(shellFallback?: ShellApi | null): DshConfigFormsService | undefined {
+export function getDshConfigFormsService(
+  shellFallback?: ShellApi | null,
+  ownerPluginId?: string,
+): DshConfigFormsService | undefined {
   const shell = boundShell ?? shellFallback ?? null;
   if (!shell) {
     return undefined;
   }
+  const ownerId = typeof ownerPluginId === 'string' ? ownerPluginId.trim() : '';
+  const ownerInstallDir = ownerId ? resolveDshConfigInstallDir(ownerId) : '';
   return {
     get: (entryId: string) => {
-      const key = typeof entryId === 'string' ? entryId.trim() : '';
-      const existing = controllers.get(key);
-      if (existing) {
-        return existing as unknown as DshConfigForm & {
-          state: { getSnapshot(): DshConfigFormSnapshot; mutate: DshConfigForm['mutate'] };
-        };
-      }
-      // info entryId 即插件贡献键（scope:installDir）；目录部分就是 installDir
-      const installDir = key.includes(':') ? key.slice(key.indexOf(':') + 1) : key;
-      const created = new DshConfigFormController(shell, installDir);
-      controllers.set(key, created);
-      return created as unknown as DshConfigForm & {
+      // info entryId 可能是插件贡献键（scope:installDir）、设置命名空间（插件包名）
+      //      或裸安装目录：统一解析成安装目录后取共享 controller
+      const installDir = resolveDshConfigInstallDir(entryId, ownerInstallDir);
+      return ensureDshConfigController(shell, installDir) as unknown as DshConfigForm & {
         state: { getSnapshot(): DshConfigFormSnapshot; mutate: DshConfigForm['mutate'] };
       };
+    },
+    // info 官方 ConfigForms.describe：设置文档镜像（命名空间清单 + 订阅 + load）
+    describe: () => {
+      if (!describeMirror) {
+        describeMirror = new DshSettingsDescribeMirror(shell);
+      }
+      return describeMirror;
     },
   };
 }
@@ -434,22 +826,28 @@ export function getDshConfigFormsService(shellFallback?: ShellApi | null): DshCo
  * @param pluginId 插件贡献键（scope:installDir）
  */
 export function disposeDshConfigFormsFor(pluginId: string): void {
-  const key = pluginId.trim();
-  const controller = controllers.get(key);
+  const installDir = resolveDshConfigInstallDir(pluginId);
+  // info 先让设置文档镜像解绑该目录的订阅与行，再回收 controller：
+  //      反序会让镜像短暂保留指向已 dispose 实例的订阅
+  describeMirror?.forgetControllersFor(installDir);
+  const controller = controllers.get(installDir);
   if (!controller) {
     return;
   }
-  controllers.delete(key);
+  controllers.delete(installDir);
   void controller.dispose();
 }
 
-/** 测试用：清空共享 controller 与 shell 绑定 */
+/** 测试用：清空共享 controller、describe 镜像与 shell 绑定 */
 export function resetDshConfigFormsForTest(): void {
   // info dispose 即弃（不 await）：测试进程内在途提交已随 fake shell 落定
   for (const controller of controllers.values()) {
     void controller.dispose();
   }
   controllers.clear();
+  describeMirror?.dispose();
+  describeMirror = null;
+  namespaceAliases.clear();
   boundShell = null;
 }
 

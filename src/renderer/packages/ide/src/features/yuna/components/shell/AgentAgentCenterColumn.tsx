@@ -1,6 +1,6 @@
 import { isValidElement, memo, useMemo, type KeyboardEvent, type ReactNode } from 'react';
 import { AgentChatPanel, type AgentChatPanelProps } from '../panel/AgentChatPanel';
-import { IconDoc, IconGitSCM, IconGlobe, IconHistory, IconTeam } from '../common/icons';
+import { IconDoc, IconGitSCM, IconGlobe, IconHistory, IconPlugin, IconTeam } from '../common/icons';
 import type { TFunction } from '../../i18n';
 import { AgentWorkspaceLauncher } from './AgentWorkspaceLauncher';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
@@ -11,7 +11,11 @@ import { isDevEnv } from '../panel/devEnv';
 // info 插件槽位：会话头部右侧出口（chat.header.right）与右侧栏动态插件 tab（sidebar.right.tab）
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';
-import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
+import {
+	resolvePluginSlotTitle,
+	type PluginSlotContext,
+	type PluginSlotRegistration,
+} from '../../extensions/pluginSlotsCore';
 
 export type AgentRightSidebarView =
 	| 'git'
@@ -57,6 +61,39 @@ function truncateHeaderTitle(input: string, maxCodePoints = 18): string {
 		: `${chars.slice(0, Math.max(1, maxCodePoints - 1)).join('')}…`;
 }
 
+/**
+ * 渲染 rail 插件 tab 图标
+ *
+ * 官方契约：插件图标组件按 owner props `{size, active}` 渲染（尺寸与选中态由宿主下发）；
+ * 旧静态元素形态兼容直出；两者都缺时回落宿主插件图标，不使用占位字形冒充插件身份。
+ *
+ * @param registration 槽位注册项
+ * @param size 图标边长（像素）
+ * @param active 是否选中
+ * @returns 图标节点
+ */
+function renderPluginTabIcon(
+	registration: PluginSlotRegistration,
+	size: number,
+	active: boolean,
+): ReactNode {
+	const meta = registration.meta;
+	if (meta?.iconRenderer) {
+		try {
+			const node = meta.iconRenderer({ size, active });
+			if (node !== null && node !== undefined) {
+				return node as ReactNode;
+			}
+		} catch {
+			// info 插件图标渲染缺陷不拖垮 rail：回落宿主图标
+		}
+	}
+	if (isValidElement(meta?.icon)) {
+		return meta?.icon as ReactNode;
+	}
+	return <IconPlugin />;
+}
+
 /** Agent 布局中间列：上下文条 + 右侧栏切换 + 对话面板；memo 以便在 Git 等兄弟域重渲染时跳过本列 reconciliation */
 export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 	t,
@@ -95,6 +132,18 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 	);
 	// info 右侧栏动态插件 tab（sidebar.right.tab）：按注册表响应式读取全部贡献，每个插件一个 rail 按钮
 	const pluginTabRegistrations = usePluginSlotRegistrations('sidebar.right.tab');
+	// info rail 按钮去重：同一插件只保留首个注册项（官方侧栏一行一面板；重复注册不叠加按钮，
+	//      也避免 React key 冲突导致「多个按钮都高亮、点哪个都开同一面板」）
+	const pluginTabEntries = useMemo(() => {
+		const seen = new Set<string>();
+		return pluginTabRegistrations.filter((registration) => {
+			if (seen.has(registration.pluginId)) {
+				return false;
+			}
+			seen.add(registration.pluginId);
+			return true;
+		});
+	}, [pluginTabRegistrations]);
 
 	if (isDevEnv) {
 		console.log(
@@ -207,16 +256,10 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 					>
 						<IconHistory />
 					</button>
-					{/* info 动态插件 tab：sidebar.right.tab 每个注册项一个按钮，激活态与选中插件 id 绑定 */}
-					{pluginTabRegistrations.map((pluginTabRegistration) => {
-						/** 注册项原始图标（unknown：由插件提供，合法性在渲染前校验） */
-						const rawIcon = pluginTabRegistration.meta?.icon;
-						/** rail 插件 tab 图标：仅当注册 meta.icon 为合法 React 元素时直接渲染，否则用默认方块字符 */
-						const icon: ReactNode = isValidElement(rawIcon as object)
-							? (rawIcon as ReactNode)
-							: '⬡';
-						/** rail 插件 tab 提示文案：取注册 meta.title，缺省「插件」 */
-						const title = pluginTabRegistration.meta?.title?.trim() || '插件';
+					{/* info 动态插件 tab：sidebar.right.tab 每个插件一个按钮，激活态与选中插件 id 绑定 */}
+					{pluginTabEntries.map((pluginTabRegistration) => {
+						/** rail 插件 tab 提示文案：取注册 meta.title（读取时按当前语言解析），缺省宿主「插件」文案 */
+						const title = resolvePluginSlotTitle(pluginTabRegistration.meta) || t('settings.nav.plugins');
 						/** 激活判定：右栏展开、处于 plugin-tab 视图且选中 id 为本注册项 */
 						const isActive =
 							agentRightSidebarOpen &&
@@ -239,7 +282,7 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 								aria-pressed={isActive}
 								aria-controls="agent-right-sidebar"
 							>
-								{icon}
+								{renderPluginTabIcon(pluginTabRegistration, 18, isActive)}
 							</button>
 						);
 					})}
@@ -265,6 +308,8 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 		(prev.showWorkspaceLauncher ?? true) === (next.showWorkspaceLauncher ?? true) &&
 		prev.activePluginTabId === next.activePluginTabId &&
 		prev.onSelectPluginTab === next.onSelectPluginTab &&
+		// info 语言切换后 t 引用变化：rail 插件标题按新语言重译
+		prev.t === next.t &&
 		prev.onOpenWorkspaceFolder === next.onOpenWorkspaceFolder &&
 		prev.chatPanelProps === next.chatPanelProps // 引用比较，由 useAgentChatPanelProps 的 useMemo 保证
 	);

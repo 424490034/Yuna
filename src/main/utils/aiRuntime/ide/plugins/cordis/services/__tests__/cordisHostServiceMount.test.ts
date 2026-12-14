@@ -3,7 +3,22 @@
  */
 // info 官方能力服务挂载层单测：服务名暴露、插件提示词段读取语义。
 // info jest 沙箱无法加载纯 ESM 官方包，桩导入器与官方构造函数同形状。
+import fs from 'node:fs';
+// info jest.mock 工厂只能引用 mock 前缀的外部绑定：路径/临时目录用别名带入
+import mockOs from 'node:os';
+import mockPath from 'node:path';
+import Schema from '@deepseek-ai/schemastery';
+// info 落盘目录按 tmpdir 隔离：settings.register 会写 userData 下的 plugin-settings
+jest.mock('electron', () => ({
+  app: {
+    getPath: (name: string) =>
+      name === 'userData'
+        ? mockPath.join(mockOs.tmpdir(), `yuna-cordis-settings-${process.pid}`)
+        : mockOs.tmpdir(),
+  },
+}));
 import {
+  ensureSettingsRegisterCompat,
   listSessionProjectionKeys,
   mountDshHostServices,
   readPluginPromptSections,
@@ -314,5 +329,33 @@ describe('官方能力服务挂载', () => {
     expect(loopback.peer?.principal.kind).toBe('owner');
     // info 非回环来源：不裁决（undefined 回落默认 deny）
     expect(authorize?.({ socket: { remoteAddress: '192.168.1.8' } })).toBeUndefined();
+  });
+});
+
+describe('ensureSettingsRegisterCompat', () => {
+  it('落盘前展开 volatile 活引用，读取仍返回活引用', async () => {
+    const ctx = { settings: {} } as unknown as Context;
+    ensureSettingsRegisterCompat(ctx);
+    const settingsApi = (ctx as unknown as { settings: Record<string, unknown> }).settings;
+    /** 兼容层注册出的命名空间句柄 */
+    type SettingsHandle = {
+      get: () => Record<string, { get: () => unknown }>;
+      update: (patch: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    };
+    const register = settingsApi.register as (ns: string, schema: unknown) => SettingsHandle;
+    const handle = register(
+      'demo-ns',
+      Schema.object({ enabled: Schema.boolean().default(false).volatile() }),
+    );
+    await handle.update({ enabled: true });
+
+    const dataHome = mockPath.join(mockOs.tmpdir(), `yuna-cordis-settings-${process.pid}`);
+    const file = mockPath.join(dataHome, 'plugin-settings', 'demo-ns.json');
+    // info 落盘的是普通值；若把活引用直接 stringify 会写成 {}
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ enabled: true });
+    // info 读取仍按 schema 包装成活引用（插件保留引用读当前值的语义不变）
+    expect(handle.get().enabled?.get()).toBe(true);
+
+    fs.rmSync(dataHome, { recursive: true, force: true });
   });
 });
