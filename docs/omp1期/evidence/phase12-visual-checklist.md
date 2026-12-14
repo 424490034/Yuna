@@ -356,4 +356,39 @@
 - 收口：G5-05（模型提及 + chip）、G5-07（`/jobs` 直执 + 抽屉）、SET-2（知识库页）、G5-04（开关与样式规格）、**G5-03 数据态图表**（含三表与分段切换）、**G5-01 窄屏复核**。
 - 窄屏（1024 视口）复核：回溯面板 640→760 宽居中（x=192）、`documentElement.scrollWidth === innerWidth` 无横向溢出；单分支会话按设计不渲染 lane 连线（标题「会话分叉树 共 1 个分支」）；窄屏下多分支 lane 具体宽度仍待人工。同批实证分叉创建链路：点「从此分叉」后 toast「分叉」、线程列表出现「当前分叉」徽标、条目数 2→3。
 - 仍待人工：G5-03 限额/retry-after（清单新增：面板运行态同时观测到历史轮次多次「AI 账户额度或余额已用尽，请充值或更换账号后重试」错误卡，属账户侧事实非缺陷）、G5-04 运行态摘要（需 ACP 通道）、G5-08 live 相位、G1-06 高亮精度、MED-1 ask 图片 chips 与 T09-2 用户气泡媒体、BR-1/BR-2、COL-1。
-- **T09-2 / MED-1 阻塞原因（本批实证）**：① Windows PowerShell / pwsh 当前环境 `System.Windows.Forms` 与 `System.Drawing` 类型均不可用 → 无法向系统剪贴板写入图片；② agent 布局 composer 的 `ComposerRichInput` 未传入 `onComposerAttachFiles`（`AgentChatPanel` 无该 prop），drop / paste 文件路径在入口即 return，页面内构造 `DataTransfer` + `File` 派发 drop（已实测 3142 B PNG）不产生附件 chip。故附件类目检需走支持附件的入口与真实用户操作。
+- **T09-2 / MED-1 阻塞原因（本批实证，见 16.10 已纠正）**：① Windows PowerShell / pwsh 当前环境 `System.Windows.Forms` 与 `System.Drawing` 类型均不可用 → 无法向系统剪贴板写入图片；② agent 布局 composer 的 `ComposerRichInput` 未传入 `onComposerAttachFiles`（`AgentChatPanel` 无该 prop），drop / paste 文件路径在入口即 return，页面内构造 `DataTransfer` + `File` 派发 drop（已实测 3142 B PNG）不产生附件 chip。故附件类目检需走支持附件的入口与真实用户操作。
+
+### 16.10 第七批次记录（2026-12-14 下午，主仓 `vite` 实例 PORT 3000 / CDP 9223）
+
+> 承接第六批：先纠正 16.9 末尾对附件链路的误判，再打通 T09-2/MED-1 全链路；实机中发现并修复附件虚拟路径的三处读取缺口。
+
+#### 16.10.1 误判纠正
+
+- **16.9 末条「composer 未接 `onComposerAttachFiles`」不成立**：`ChatComposer.tsx` L510 已接入 `persistComposerAttachments`；页面内 `DataTransfer` + `File` 派发 `dragenter/dragover/drop` 到 `[contenteditable=true]` 可稳定生成图片 chip（`ref-inline-file-chip ref-inline-file-chip--image`，含 `data-void-rel` + `data-void-image-meta`），附件实体落盘到 userData `yuna-ide-attachments/`（3142 B）。
+- **真实阻塞点是模型视觉门控**：`AppMainWorkspace.tsx` L4387-4403 对 `isModelVisionEnabled(effectiveModelId) === false` 的模型主动剥离图片 segment 并提示 `composer.imageDroppedToast`。模型选择器「多模态模型」开关（`models.multimodalByModelId`）开启后该门控解除。
+
+#### 16.10.2 本批次通过项
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| **T09-2 / MED-1（收口）** | 模型选择器 → `hy4-flash` 行「编辑」→ 打开「多模态模型」开关（`aria-checked` false→true，`settings:get` 回读 `multimodalByModelId = {"ocm-custom-custom8a-hy4-flash": true}`）→ 输入真实用户提示 + drop PNG + Enter：转录 JSONL 落 `parts = [text, image_ref]`（`relPath` / `mimeType=image/png` / `240×160` / `3142B`），用户气泡渲染媒体项；**真实模型读图并正确回答**（「主色调是蓝色（近似 #3B7DD8），中央白色实心圆只是点缀」），证明图片经发送链进入 provider 并被理解 | `thread-1797233107854-d07ac0.jsonl`（55 行）+ p12v7-user-media-e2e.png |
+| 用户气泡图片形态（本轮调整） | 按用户要求去掉气泡上方的大图占位：图片改为**紧凑芯片**（`ref-msg-media-chip--button`，260×24，文件图标 + 文件名），点击在右侧文件预览打开原图（240×160 / 3.07 KB，「适应窗口 / 复制图片 / 用默认应用打开」）；音视频仍保留内联播放器 | p12v7-user-media-chip-preview.png |
+| 附件预览读取（修复后） | 气泡芯片点击后 `ref-agent-file-preview-shell` 正常渲染 `ref-media-preview-image is-fit`（240×160，natural 240×160），此前为「读取失败：ENOENT …\\workspace\\.yuna\\ide-attachments\\…」 | 实机 DOM 采样 |
+| 气泡芯片明暗核对 | 设置→通用→外观切换：浅色 `scheme=light` 芯片底 `rgb(245,247,251)` / 前景 `rgb(95,109,134)`；深色 `scheme=dark` 芯片底 `rgb(21,28,34)` / 前景 `rgb(148,163,175)`；两态几何一致（260×24，12px 字号、6px 间距、6px 圆角、4px 8px 内边距），长文件名单行 ellipsis 截断、无换行粘连，全部取 `--void-*` 令牌无硬编码色值 | p12v7-user-media-chip-light.png + 计算样式采样 |
+
+#### 16.10.3 新发现缺陷（均为「虚拟附件路径未解析」同源）
+
+| 编号 | 级别 | 现象 | 根因 / 修复 |
+|---|---|---|---|
+| **D6** | **缺陷 → 已修复** | 用户气泡媒体统一显示「媒体不可读：<文件名>」错误芯片；直接 `shell.invoke('workspace:mediaToken', {rel:'.yuna/ide-attachments/x.png'})` 返回 `{ok:false,error:'not-found'}` | **根因**：附件以虚拟路径 `.yuna/ide-attachments/` 记录，实体在 userData `yuna-ide-attachments/`；`workspace:mediaToken` 只按「外部绝对路径 → 工作区根」两级解析，虚拟前缀落到工作区根下的同名不存在路径。**修复**：先按 `resolveYunaAttachmentAbsPath(getYunaAttachmentDir(), rel)` 命中附件存储（无工作区时也可签发），再回落原两级解析；修复后同请求 `ok:true` 且气泡渲染真实图片 |
+| **D7** | **缺陷 → 已修复** | 气泡芯片/缩略图点击 → 右侧预览「读取失败：ENOENT … workspace\\.yuna\\ide-attachments\\…」，图片无法预览 | **根因**：`fs:stat` / `fs:readTextPreview` / `fs:readFileRange` 统一经 `resolveChannelTarget` 解析，该函数只做工作区根沙箱解析。**修复**：`resolveChannelTarget` 内先命中虚拟附件路径（越界守卫仍由 `resolveYunaAttachmentAbsPath` 承担：前缀不符/含分隔符返回 null 并回落原逻辑），一处收敛覆盖全部读取通道，工作区普通路径行为不变 |
+| **D8** | **缺陷 → 已修复** | 预览面板「用默认应用打开」、资源管理器「在文件夹中显示」对附件路径静默失败（`shell:openDefault` / `shell:revealInFolder` 走 `resolveInRoot`） | **修复**：新增共享 `resolveWorkspaceOrAttachmentAbs(root, rel)`（先附件存储、后工作区根），两个系统级动作改用它；`no-workspace` / `path-outside-workspace` 错误码语义保持 |
+
+> 回归测试：新增 `src/main/utils/nodeServer/server/ideAsync/__tests__/workspaceMediaRpc.test.ts`（7 用例）——附件虚拟路径签发 token、越界/缺失诚实失败、工作区普通图片解析回归、`resolveChannelTarget` 附件命中、`resolveWorkspaceOrAttachmentAbs` 附件命中/普通路径回落/越界拒绝；渲染层 `userMessageMedia.test.tsx` 改为断言「图片渲染紧凑芯片 + 点击触发预览 + 无缩略图」。
+
+#### 16.10.4 覆盖更新
+
+- 收口：**T09-2 / MED-1**（图片附件端到端 + 真实模型读图）、用户气泡图片形态调整（芯片 + 点击预览）。
+- 修复：D6 mediaToken 虚拟附件解析、D7 读取通道虚拟附件解析、D8 系统级动作虚拟附件解析（同源三缺口一并收口）。
+- 验证环境备注：debug userData 的 `hy4-flash` 已开启「多模态模型」开关（`models.multimodalByModelId`），后续图片类用例可直接复用。
+- 仍待人工：G5-03 限额/retry-after、G5-04 运行态摘要（需 ACP 通道样本）、G5-08 live 相位（需 >20s 无产出慢请求）、G1-06 慢步高亮精度、BR-1/BR-2（需 relay 实连）、COL-1（需协作会话）、TERM-2 拖出独立窗口（未实现）。

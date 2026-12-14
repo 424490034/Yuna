@@ -14,6 +14,8 @@ import { readIdeSettingsFromDisk, readWorkspaceSettingsFromDisk } from './settin
 import type { WindowRootEntry } from './workspaceWindowRoots';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../types/ide/workspaceFolders';
 import { resolveInRoot } from './workspacePath';
+// info 虚拟附件路径解析（附件实体在 userData 附件目录，不落在工作区内）
+import { getYunaAttachmentDir, resolveYunaAttachmentAbsPath } from './yunaImageAttachmentCore';
 
 /** 读取快照（V2 语义：含 refsByProject 与 untitledConfigPath，V1 脏数据自动兜底） */
 export const readSnapshot = readWorkspaceSnapshotV2;
@@ -125,7 +127,11 @@ export function assertFolderWritable(folder: YunaFolder): string | null {
 /** 通道目标解析结果：命中 folder + 沙箱内绝对路径 */
 export type ChannelTarget = { folder: YunaFolder; abs: string };
 
-/** 解析通道目标：按 rootKey 定位 folder 并将相对路径解析到其根内；folder 不存在或越界返回 null */
+/**
+ * 解析通道目标：按 rootKey 定位 folder 并将相对路径解析到其根内；folder 不存在或越界返回 null。
+ * 虚拟附件路径（.yuna/ide-attachments/，实体在 userData/yuna-ide-attachments）优先命中附件存储，
+ * 保证已发送消息里的图片/音视频在预览、元信息与字节读取通道上可读。
+ */
 export function resolveChannelTarget(
   folders: YunaFolder[],
   rootKey: string,
@@ -135,11 +141,27 @@ export function resolveChannelTarget(
   if (!folder) {
     return null;
   }
+  const attachmentAbs = resolveYunaAttachmentAbsPath(getYunaAttachmentDir(), rel);
+  if (attachmentAbs) {
+    return { folder, abs: attachmentAbs };
+  }
   const abs = resolveInRoot(folder.absPath, rel);
   if (!abs) {
     return null;
   }
   return { folder, abs };
+}
+
+/**
+ * 解析工作区相对路径或虚拟附件路径为绝对路径（系统级打开/定位等动作共用）。
+ * 虚拟附件（.yuna/ide-attachments/）实体在 userData 附件目录；其余按工作区根沙箱解析。
+ */
+export function resolveWorkspaceOrAttachmentAbs(root: string | null, rel: string): string | null {
+  const attachmentAbs = resolveYunaAttachmentAbsPath(getYunaAttachmentDir(), rel);
+  if (attachmentAbs) {
+    return attachmentAbs;
+  }
+  return root ? resolveInRoot(root, rel) : null;
 }
 
 /** LSP 查询根解析结果：归属键 + 该根绝对路径 */

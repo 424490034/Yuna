@@ -11,7 +11,11 @@ import {
 } from './workspaceRpcShared';
 import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath } from './workspacePath';
 import { issueMediaToken, mediaMimeForPath } from './mediaAccessCore';
-import { copyIntoYunaAttachments } from './yunaImageAttachmentCore';
+import {
+  copyIntoYunaAttachments,
+  getYunaAttachmentDir,
+  resolveYunaAttachmentAbsPath,
+} from './yunaImageAttachmentCore';
 import {
   isImagePath,
   probeImageMetaFromPath,
@@ -26,7 +30,11 @@ export const mediaHandlers: WorkspaceHandlerMap = {
     const rel = asString(payload.rel);
     const mediaRootKey = rootKeyFromOptions(payload);
     const isExternalRead = mediaRootKey === EXTERNAL_ROOT_KEY;
-    let abs = resolveExternalAbsPath(mediaRootKey, rel);
+    // info yuna 附件是虚拟路径（实体在 userData/yuna-ide-attachments）：先按附件目录解析，命中即用；
+    // info 否则回落到既有外部绝对路径 / 工作区根解析，未命中再由下方分支区分错误码
+    let abs =
+      resolveYunaAttachmentAbsPath(getYunaAttachmentDir(), rel) ??
+      resolveExternalAbsPath(mediaRootKey, rel);
     if (!abs) {
       if (isExternalRead) {
         return { ok: false, error: 'path-outside-workspace' };

@@ -8,6 +8,7 @@ import {
   asRecord,
   asString,
   argAt,
+  resolveWorkspaceOrAttachmentAbs,
   type WorkspaceHandlerMap,
 } from './workspaceRpcShared';
 import { resolveInRoot } from './workspacePath';
@@ -178,7 +179,8 @@ export const shellHandlers: WorkspaceHandlerMap = {
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const resolved = resolveInRoot(root, rel);
+      // info 虚拟附件路径（.yuna/ide-attachments/）实体在 userData 附件目录：与工作区路径同口径解析
+      const resolved = resolveWorkspaceOrAttachmentAbs(root, rel);
       if (!resolved) {
         return { ok: false, error: 'path-outside-workspace' };
       }
@@ -213,7 +215,8 @@ export const shellHandlers: WorkspaceHandlerMap = {
       return { ok: false, error: 'no-workspace' };
     }
     const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
-    const abs = resolveInRoot(root, rel);
+    // info 虚拟附件路径同样可定位（实体在 userData 附件目录）
+    const abs = resolveWorkspaceOrAttachmentAbs(root, rel);
     if (!abs) {
       return { ok: false, error: 'path-outside-workspace' };
     }

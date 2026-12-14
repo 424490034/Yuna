@@ -1,9 +1,9 @@
 /**
- * 用户气泡媒体回放测试：已发送图片渲染缩略图、音视频渲染内联播放器，
- * 且媒体文件不再重复出现在文本 chip 中；无媒体段时不渲染媒体条。
+ * 用户气泡媒体回放测试：已发送图片渲染紧凑芯片（点击预览，不展开缩略图占位）、
+ * 音视频渲染内联播放器，且媒体文件不再重复出现在文本 chip 中；无媒体段时不渲染媒体条。
  */
 
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { UserMessageBubble } from '../UserMessageBubble';
 import { I18nProvider } from '../../../i18n/I18nContext';
 import type { UserMessagePart } from '../../../utils/messageParts';
@@ -27,10 +27,10 @@ jest.mock('../../../hooks/useOptionalMediaPreviewToken', () => ({
 }));
 
 /** 渲染用户气泡（包 i18n Provider 以满足媒体项文案） */
-function renderBubble(parts: UserMessagePart[]) {
+function renderBubble(parts: UserMessagePart[], onFileClick: (path: string) => void = () => undefined) {
   return render(
     <I18nProvider>
-      <UserMessageBubble content="" parts={parts} onFileClick={() => undefined} />
+      <UserMessageBubble content="" parts={parts} onFileClick={onFileClick} />
     </I18nProvider>
   );
 }
@@ -57,10 +57,17 @@ describe('UserMessageBubble 媒体回放', () => {
     expect(audio?.getAttribute('controls')).not.toBeNull();
   });
 
-  it('图片文件段渲染缩略图', () => {
-    const { container } = renderBubble([{ kind: 'file_ref', relPath: 'shots/cover.png' }]);
-    expect(container.querySelector('.ref-msg-media-thumb-img')).not.toBeNull();
+  it('图片文件段渲染紧凑芯片，点击触发预览入口且不展开缩略图', () => {
+    const onFileClick = jest.fn();
+    const { container } = renderBubble([{ kind: 'file_ref', relPath: 'shots/cover.png' }], onFileClick);
+
+    const chip = container.querySelector('.ref-msg-user-media .ref-msg-media-chip');
+    expect(chip).not.toBeNull();
+    expect(container.querySelector('.ref-msg-media-thumb-img')).toBeNull();
     expect(container.querySelector('.ref-inline-file-chip')).toBeNull();
+
+    fireEvent.click(chip as Element);
+    expect(onFileClick).toHaveBeenCalledWith('shots/cover.png');
   });
 
   it('无媒体段时不渲染媒体条', () => {

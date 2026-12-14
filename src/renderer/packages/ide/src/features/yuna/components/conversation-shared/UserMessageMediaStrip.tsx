@@ -1,7 +1,7 @@
 /**
  * 用户气泡媒体条：把已发送消息中的图片/音频/视频文件从文本 chip 中取出，
- * 复用消息媒体纯展示层（图片缩略图、音视频内联播放器）在气泡上方呈现。
- * 无媒体段时整块不渲染；宿主缺失时降级为不可读芯片，不抛错。
+ * 图片以紧凑芯片呈现（点击在右侧预览，不在气泡上方展开大图占位）；
+ * 音视频仍按内联播放器呈现。无媒体段时整块不渲染；宿主缺失时芯片不可点，不抛错。
  */
 
 import { useMemo } from 'react';
@@ -13,9 +13,10 @@ import {
 } from '../../utils/mediaAttachmentCore';
 import { useOptionalMediaPreviewToken } from '../../hooks/useOptionalMediaPreviewToken';
 import { useI18n } from '../../i18n';
+import { FileTypeIcon } from '../common/fileTypeIcons';
 import { MediaAttachmentView } from '../panel/media/MediaAttachmentView';
 
-/** 单个媒体项：签发预览地址后交给纯展示层 */
+/** 单个媒体项：图片走紧凑芯片（点击预览），音视频/文件走纯展示层 */
 function UserMediaItem({
   item,
   onOpenFile,
@@ -24,7 +25,35 @@ function UserMediaItem({
   onOpenFile?: (path: string) => void;
 }) {
   const { t } = useI18n();
-  const { loading, src, error } = useOptionalMediaPreviewToken(item.path, item.rootKey, 0);
+  // info 图片不签发内联预览地址：气泡只留芯片，点击后由侧栏预览按需签发
+  const tokenRel = item.kind === 'image' ? '' : item.path;
+  const { loading, src, error } = useOptionalMediaPreviewToken(tokenRel, item.rootKey, 0);
+  if (item.kind === 'image') {
+    const body = (
+      <>
+        <FileTypeIcon
+          fileName={item.label.replace(/:page-\d+$/i, '')}
+          isDirectory={false}
+          className="ref-msg-media-chip-icon"
+        />
+        <span className="ref-msg-media-chip-label">{item.label}</span>
+      </>
+    );
+    return onOpenFile ? (
+      <button
+        type="button"
+        className="ref-msg-media-chip ref-msg-media-chip--button"
+        title={item.path}
+        onClick={() => onOpenFile(item.path)}
+      >
+        {body}
+      </button>
+    ) : (
+      <span className="ref-msg-media-chip" title={item.path}>
+        {body}
+      </span>
+    );
+  }
   return (
     <MediaAttachmentView
       item={item}
