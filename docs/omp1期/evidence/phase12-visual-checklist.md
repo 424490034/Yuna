@@ -237,3 +237,38 @@
 
 - 本批次新增实机通过：G3-09（收口）、G2-04（降级口径实证）、TERM-1（拖拽/双击等分/取消拆分）、TERM-3、TERM-4（Ctrl+G 路径）、TERM-6（像素 diff 实证）、TERM-8、EDIT-1/2/3、THEME-1 深色扩展、G5-01 窄屏布局。
 - 仍待人工：G5-02（活动任务）、G5-08、G1-06 慢步高亮（依赖 W3）、媒体三项、TERM-2 拖出窗口/幽灵行、TERM-5、TERM-9 像素级、lane/fork 图、BR-1/BR-2、COL-1、深色像素级全量复核。
+
+### 16.6 第三批次记录（2026-12-14 上午，worktree `verify-b2`@p20/verify-b2 + 修复提交 02851b21e/ca86e8c9b，PORT 3123 / CDP 9227）
+
+> 验证实例中途 electron 主进程崩溃退出（exit -1，日志 output-debug-ide.txt 末行 electronmon 等待重启）；经 touch 主进程源文件触发产物重建自愈（vite 3123 未中断，CDP 9227 重新监听），agent 窗经主窗菜单「窗口→新建窗口」重开。期间发现并治本修复 W3 缺陷。
+
+#### 16.6.1 W3 根因定位与治本修复（提交 02851b21e，vite / ca86e8c9b，worktree）
+
+- **复现链（三轮实机实证）**：① 轮次完成后卡片消失但 JSONL 转录 parts 完整（tool part 含 args/result/success）；② `location.reload()` 后仍缺失；③ electron 重启 + 全新 agent 窗（无任何 live 残留态）纯持久化渲染仍缺失 → 渲染路径缺陷而非数据层。fiber 反查确认渲染层 `persistedMessages` 收到的消息含完整 tool part。
+- **根因**：`splitPreflightAndOutcome`（[preflightSplit.ts](../../src/renderer/packages/ide/src/features/yuna/utils/preflightSplit.ts)）强结果列表（`isStrongOutcomeUnit`）不含 `tool_call`；带 reasoning 回放的轮次 segments=[thinking_group, tool_call, markdown]，切分点不触发且 `isProcessUnit` 认 thinking_group，「preflight 无过程单元整体归 outcome」兜底不生效 → 工具卡留进 preflight 壳；壳完成后折叠（仅见「分析完成」），卡片不可见。旧轮无 reasoning 时兜底生效故卡片可见（解释 W3「首轮有卡、次轮无卡」的不一致）。
+- **修复**：`tool_call` 与 command 同列强结果单元 → 思考留壳、工具卡与收尾文本恒在 assistant 气泡可见。附 jest 回归测试（thinking+tool_call+markdown 切分、activity+tool_call 流式中、tool_call 首位全 outcome，9/9 通过）。
+- **实机回归**：① 重载后卡片总数 21→22，ping 卡在气泡渲染；② 新发真实轮次（deepseek-v4.1-flash，带 reasoning 壳「分析完成」）：流式后 ping -n 8 卡 + 回复文本一起在 assistant 行渲染，壳仅含思考折叠 → **W3 关闭**。
+- 顺带：主仓 vite 分支既有 typecheck 错误修复（panelReactApp.test.tsx 补 `@testing-library/jest-dom` 引入）。
+
+#### 16.6.2 新发现/更新项
+
+| 编号 | 级别 | 现象 | 处置 |
+|---|---|---|---|
+| R1 | 渲染健壮性 | 大轮次（33 toolCalls + ~100KB 上下文）流式期间 agent 渲染主线程长时间阻塞（CDP Runtime.enable 超时数分钟不恢复，需 closeTarget 重开窗口）；转录重载/重启后渲染完整 | 待登记渲染性能专项（与 W3 独立：数据无丢失，纯主线程压力） |
+| R2 | 数据缺失 | 持久化 tool part 未记录 durationMs/exitCode（字段仅 type/toolUseId/name/args/result/success/step），工具卡展开无 footer 时长/退出码；G1-06 慢步高亮依赖该数据 | 待主进程工具执行链补时长埋点（涉及 botRuntime，范围另评） |
+| R3 | 环境 | 本批 electron 崩溃 exit -1 一次（无崩溃前错误日志）；同类此前 network service 崩溃一次自愈 | 观察项，无稳定复现 |
+
+#### 16.6.3 本批后续实机验证（同实例续测）
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| TERM-5 | 链接 hover 下划线 + 点击打开文件 + 行定位全部通过：终端输出 `D:/.../package.json:10:5`，hover 该路径命中 `xterm-link-layer` 下划线（406px 包围盒，与路径长度吻合；prompt 行 cwd 目录链接同样命中）；点击后编辑器打开 `package.json` tab（is-active），光标定位 line=10 | linkscan3/4 扫描 + tab/光标 DOM |
+| TERM-9 | 明/暗终端配色：深色切换即时同步 editor 窗（themeCls=theme-dark），浅/深截图归档；canvas 自绘背景 DOM 不可读（同 W5），像素级留人工 | p12v3-term-light.png / p12v3-term-dark.png |
+| T09-3 | effort=auto 双图标徽标实证：编辑面板「自动」档切换后模型行 tag 渲染 `ref-think-glyph--auto` + `ref-think-glyph--resolved--h` 双字形（各 9x9，间距实测 **6px**），其余显式档仍单字形「高」；已恢复高档 | p12v3-auto-glyph.png + 计算 rect |
+| G5-01（续） | RewindPanel 分叉树实证：「回到此处」打开 `ref-rewind-panel ref-session-graph-panel`（标题「会话分叉树 · 共 N 个分支」、图/列表 toggle、并排比较入口、is-current-path 标记）；Alt+B 快捷键图↔列表切换生效（toggle 文案 ⇄列表 ↔ ⇄图）；lane/fork 连线为多分支场景渲染，当前单分支未见连线，多分支待人工 | p12v3-rewind-graph.png + toggle 文案变化 |
+| G5-08 | 未触发（本批无 >20s 静默慢请求样本），保留待人工 | — |
+
+#### 16.6.4 覆盖更新
+
+- 通过：W3 缺陷修复+实机回归（G1-06 的 run_command 卡出现场景已复验——卡渲染正常）、TERM-5（收口）、TERM-9（截图归档级）、T09-3（W6 关闭）、G5-01（RewindPanel/Alt+B 收口）。
+- 仍待人工：G5-02 活动任务面板、G5-08（需 >20s 静默慢请求）、G1-06 慢步高亮（依赖 R2 时长埋点）、媒体三项、TERM-2 拖出窗口/幽灵行、TERM-9 像素级、G5-01 多分支 lane 连线、BR-1/BR-2、COL-1、深色像素级全量复核。
