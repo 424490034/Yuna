@@ -9,6 +9,8 @@
  *   - 仅反代 loopback 的 cordis webServer（origin 由挂载层就绪回调写入）
  *   - 鉴权口径与宿主 connection 服务一致：无鉴权器一律放行（webServer 自身为请求权威）
  *   - 已被 express.json 消费请求体的 JSON POST 按重新序列化转发，避免管道空体
+ *   - 宿主 API 命名空间（/api 等）永不被反代接管；路由段只在首段或页面挂载前缀之后匹配，
+ *     禁止在整条路径任意位置搜索（历史事故：插件注册 /mcp 后吞掉 /api/mcp/*）
  */
 import http from 'node:http';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
@@ -19,6 +21,34 @@ import { listCordisWebServerRoutePrefixes } from './services/cordisWebServerRout
 /** 标准反代前缀（dsh 生态插件客户端的固定请求段） */
 const STANDARD_PROXIED_PREFIX = '/plugins';
 
+/** 宿主保留命名空间：命中即放行，交给宿主后续路由处理，插件路由反代不得接管 */
+const HOST_RESERVED_ROUTE_PREFIXES: readonly string[] = [
+  '/api',
+  '/public-api',
+  '/manage-api',
+  '/manage',
+  '/osa',
+  '/osa-bridge',
+  '/plugin-api',
+  '/page',
+  '/auth',
+  '/totp-login',
+  '/socket.io',
+  '/dlna-remote',
+];
+
+/**
+ * 页面挂载前缀（按长度降序）：dev 页面的插件路由段紧跟挂载前缀之后
+ * （/packages/ide/ide.html/dsh-xxx 与 /packages/ide/dsh-xxx 两种形态），生产页面在根
+ */
+const PAGE_MOUNT_PREFIXES: readonly string[] = ['/packages/ide/ide.html', '/packages/ide'];
+
+/** 反代命中结果 */
+type ProxiedRouteMatch = {
+  /** 转发起始索引：0 表示原样转发，其余为截掉页面挂载前缀后的段起点 */
+  index: number;
+};
+
 /** 上游故障统一状态码 */
 const BAD_GATEWAY = 502;
 
@@ -28,75 +58,70 @@ function hasRoutePrefix(reqPath: string, prefix: string): boolean {
 }
 
 /**
- * 判断请求是否命中插件路由（动态数据源）
- *
- * 官方客户端把路由算死在「页面 origin + 路由段」：生产页面在 origin 根（如 /dsh-pet-7340），
- * dev 页面在子路径（如 /packages/ide/dsh-pet-7340）。因此除首段匹配外，还要在路径中定位
- * 已注册路由段（任意位置），命中即反代并在转发时把前缀重写掉。
+ * 判断请求路径是否落在宿主保留命名空间（含其子路径）
  *
  * @param reqPath 请求路径（不含查询串）
- * @returns 是否需要反代
+ * @returns 命中宿主命名空间返回 true
  */
-function isProxiedRoute(reqPath: string): boolean {
-  // info 标准段 /plugins 恒定命中；其余前缀来自 webServer 运行时注册的路由表
-  //      （如 dsh-pet 客户端把路由算死在 /dsh-pet-7340，由其注册路由自动覆盖）
-  if (hasRoutePrefix(reqPath, STANDARD_PROXIED_PREFIX)) {
-    return true;
+function isHostReservedPath(reqPath: string): boolean {
+  return HOST_RESERVED_ROUTE_PREFIXES.some((prefix) => hasRoutePrefix(reqPath, prefix));
+}
+
+/**
+ * 截取指定索引处的首段（含前导 `/`）
+ *
+ * @param reqPath 请求路径（不含查询串）
+ * @param index 段起始索引
+ * @returns 首段文本；索引越界返回空串
+ */
+function firstSegmentAt(reqPath: string, index: number): string {
+  if (index < 0 || index >= reqPath.length) {
+    return '';
   }
-  return listCordisWebServerRoutePrefixes().some(
-    (prefix) => hasRoutePrefix(reqPath, prefix) || locateRouteSegment(reqPath, prefix) >= 0,
+  const end = reqPath.indexOf('/', index + 1);
+  return end < 0 ? reqPath.slice(index) : reqPath.slice(index, end);
+}
+
+/**
+ * 判断指定索引处是否为已登记插件路由段（标准段 /plugins 或 webServer 运行时前缀）
+ *
+ * @param segment 待判定段文本
+ * @param knownPrefixes webServer 运行时前缀快照
+ * @returns 命中返回 true
+ */
+function isKnownPluginSegment(segment: string, knownPrefixes: readonly string[]): boolean {
+  return (
+    segment.length > 0 &&
+    (segment === STANDARD_PROXIED_PREFIX || knownPrefixes.includes(segment))
   );
 }
 
 /**
- * 在请求路径中定位路由段（任意位置；仅按 `/` 边界匹配）
+ * 匹配插件路由：只允许首段或页面挂载前缀后的第一段命中
+ *
+ * 匹配位置固定后结果与运行时前缀表的迭代顺序无关；宿主命名空间始终优先放行。
  *
  * @param reqPath 请求路径（不含查询串）
- * @param prefix 路由段（如 /dsh-pet-7340）
- * @returns 段起始索引；未命中为 -1
+ * @returns 命中结果；未命中返回 null
  */
-function locateRouteSegment(reqPath: string, prefix: string): number {
-  if (!reqPath.startsWith('/')) {
-    return -1;
+function matchProxiedRoute(reqPath: string): ProxiedRouteMatch | null {
+  // info 宿主 API 优先：即使插件注册了同名首段（如 /mcp、/yuna），也不得截胡宿主接口
+  if (isHostReservedPath(reqPath)) {
+    return null;
   }
-  // info prefix 自带前导 '/'：匹配到的 '/' 即段边界（不会误吃 'xdsh-pet-7340' 这类段内子串，
-  //      因为 indexOf('/dsh-…') 要求紧邻 '/'）；尾部再按 '/' 或路径结束判边界
-  let from = 0;
-  while (from <= reqPath.length) {
-    const index = reqPath.indexOf(prefix, from);
-    if (index < 0) {
-      return -1;
-    }
-    const after = index + prefix.length;
-    const endsAtBoundary = after === reqPath.length || reqPath[after] === '/';
-    if (endsAtBoundary) {
-      return index;
-    }
-    from = index + 1;
+  const knownPrefixes = listCordisWebServerRoutePrefixes();
+  // info 生产页面在根：插件路由段即请求首段
+  if (isKnownPluginSegment(firstSegmentAt(reqPath, 0), knownPrefixes)) {
+    return { index: 0 };
   }
-  return -1;
-}
-
-/**
- * 解析转发目标路径：把页面 mount 前缀截掉，从路由段起透传
- *
- * @param originalUrl 原始请求 URL（含查询串）
- * @param reqPath 请求路径（不含查询串）
- * @returns 转发路径；无法定位段时返回 null
- */
-function resolveProxiedPath(originalUrl: string, reqPath: string): string | null {
-  for (const prefix of listCordisWebServerRoutePrefixes()) {
-    const index = locateRouteSegment(reqPath, prefix);
-    if (index > 0) {
-      return originalUrl.slice(index);
+  // info dev 页面在子路径：只认挂载前缀后的第一段，避免误吃更深层的同名段
+  for (const mount of PAGE_MOUNT_PREFIXES) {
+    if (!reqPath.startsWith(`${mount}/`)) {
+      continue;
     }
-    if (index === 0) {
-      return originalUrl;
+    if (isKnownPluginSegment(firstSegmentAt(reqPath, mount.length), knownPrefixes)) {
+      return { index: mount.length };
     }
-  }
-  // info 标准段 /plugins：首段命中无需重写
-  if (hasRoutePrefix(reqPath, STANDARD_PROXIED_PREFIX)) {
-    return originalUrl;
   }
   return null;
 }
@@ -109,16 +134,15 @@ function resolveProxiedPath(originalUrl: string, reqPath: string): string | null
 export function createCordisPluginRouteProxy(): RequestHandler {
   return (req: Request, res: Response, next: NextFunction): void => {
     const origin = getCordisWebServerOrigin();
-    if (!origin || !isProxiedRoute(req.path)) {
+    // info 命中判定与转发路径共用同一结果，避免两处规则漂移
+    const match = matchProxiedRoute(req.path);
+    if (!origin || !match) {
       next();
       return;
     }
-    // info dev 页面 mount 前缀下的插件路由（/packages/ide/dsh-pet-7340/...）：重写到路由段起透传
-    const proxiedPath = resolveProxiedPath(req.originalUrl || req.url || '/', req.path);
-    if (proxiedPath === null) {
-      next();
-      return;
-    }
+    const originalUrl = req.originalUrl || req.url || '/';
+    // info dev 页面 mount 前缀下的插件路由（/packages/ide/ide.html/dsh-xxx）：重写到路由段起透传
+    const proxiedPath = match.index === 0 ? originalUrl : originalUrl.slice(match.index);
     let target: URL;
     try {
       target = new URL(origin);

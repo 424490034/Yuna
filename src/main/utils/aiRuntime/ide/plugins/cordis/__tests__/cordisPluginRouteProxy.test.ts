@@ -160,6 +160,42 @@ describe('createCordisPluginRouteProxy', () => {
     expect(requestCalls[0]?.options.path).toBe('/dsh-pet-7340/config?q=1');
   });
 
+  it('dev 页面带 ide.html 形态时按挂载前缀后的首段重写', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    setCordisWebServerRoutes({ prefixes: new Map([['/dsh-pet-7340', {}]]), exact: new Map() });
+    const pair = makePair('/packages/ide/ide.html/dsh-pet-7340/config');
+    middleware(pair.req, pair.res, pair.next);
+    expect(pair.nextCalled()).toBe(false);
+    expect(requestCalls).toHaveLength(1);
+    expect(requestCalls[0]?.options.path).toBe('/dsh-pet-7340/config?q=1');
+  });
+
+  it('多个插件前缀并存时只按挂载前缀后首段匹配（不误吃深层同名段）', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    setCordisWebServerRoutes({
+      prefixes: new Map([
+        ['/config', {}],
+        ['/dsh-pet-7340', {}],
+      ]),
+      exact: new Map(),
+    });
+    const pair = makePair('/packages/ide/dsh-pet-7340/config');
+    middleware(pair.req, pair.res, pair.next);
+    expect(requestCalls).toHaveLength(1);
+    expect(requestCalls[0]?.options.path).toBe('/dsh-pet-7340/config?q=1');
+  });
+
+  it('运行时路由表为空时标准段 /plugins 仍按挂载前缀后首段转发', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    const pair = makePair('/packages/ide/plugins/dsh-connect-workbuddy/usage', { usage: 1 });
+    middleware(pair.req, pair.res, pair.next);
+    expect(requestCalls).toHaveLength(1);
+    expect(requestCalls[0]?.options.path).toBe('/plugins/dsh-connect-workbuddy/usage?q=1');
+  });
+
   it('子路径命中但无查询串时也按路由段重写', () => {
     const middleware = createCordisPluginRouteProxy();
     setCordisWebServerOrigin('http://127.0.0.1:40001');
@@ -170,6 +206,48 @@ describe('createCordisPluginRouteProxy', () => {
     middleware(pair.req, pair.res, pair.next);
     expect(requestCalls).toHaveLength(1);
     expect(requestCalls[0]?.options.path).toBe('/plugins/foo/state');
+  });
+
+  it('宿主 /api 命名空间不被同名插件段截胡（/mcp 回归）', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    // info 历史事故：插件注册 /mcp 后，/api/mcp/list-prompts 被反代到 webServer 端 404
+    setCordisWebServerRoutes({ exact: new Map([['/mcp', {}]]), prefixes: new Map() });
+    const pair = makePair('/api/mcp/list-prompts', {});
+    middleware(pair.req, pair.res, pair.next);
+    expect(pair.nextCalled()).toBe(true);
+    expect(requestCalls).toHaveLength(0);
+  });
+
+  it('宿主 /api 命名空间不被 /yuna 段截胡（窗口操作回归）', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    setCordisWebServerRoutes({ exact: new Map([['/yuna', {}]]), prefixes: new Map() });
+    const pair = makePair('/api/yuna/window/manage', { action: 'getState' });
+    middleware(pair.req, pair.res, pair.next);
+    expect(pair.nextCalled()).toBe(true);
+    expect(requestCalls).toHaveLength(0);
+  });
+
+  it('根级同名段仍按插件路由反代（正向对照）', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    setCordisWebServerRoutes({ exact: new Map([['/mcp', {}]]), prefixes: new Map() });
+    const pair = makePair('/mcp/sse');
+    middleware(pair.req, pair.res, pair.next);
+    expect(pair.nextCalled()).toBe(false);
+    expect(requestCalls).toHaveLength(1);
+    expect(requestCalls[0]?.options.path).toBe('/mcp/sse?q=1');
+  });
+
+  it('既非首段也非页面挂载前缀之后的同名段直接放行', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    setCordisWebServerRoutes({ exact: new Map([['/mcp', {}]]), prefixes: new Map() });
+    const pair = makePair('/some/mcp/state');
+    middleware(pair.req, pair.res, pair.next);
+    expect(pair.nextCalled()).toBe(true);
+    expect(requestCalls).toHaveLength(0);
   });
 });
 

@@ -130,6 +130,13 @@ src/
 - **例外**：仅当能证明任一时刻全应用只存在一条该连接（如会话级单例 WebSocket）时，才可使用 HTTP 长连接；新增前必须在 PR 说明中写明连接数上界
 - **排查特征**：出现「接口全部 canceled / 长时间 pending / 前端无响应但 UI 可点 / 服务端日志无对应请求」时，优先怀疑连接池耗尽——用 CDP `Network.enable` 抓 in-flight 请求，并在主进程侧检查目标端口上 `_getActiveHandles()` 的长连接及其 `parser.incoming.url`
 
+**插件路由反代边界（强制，历史事故）**
+
+- **宿主命名空间优先**：nodeServer / vite 中任何「页面 origin → 插件 webServer」的反代中间件，必须先判定宿主保留命名空间再决定是否转发。保留清单以 `src/main/utils/aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy.ts` 的 `HOST_RESERVED_ROUTE_PREFIXES` 为唯一权威（当前含 `/api`、`/public-api`、`/manage-api`、`/osa`、`/plugin-api` 等）；新增宿主根路由（含共享文件夹/静态托管动态前缀）必须同步登记，插件注册同名首段（如 `/mcp`、`/yuna`）不得接管
+- **路由段匹配位置受限**：只允许两种位置命中插件路由段——请求路径首段，或白名单页面挂载前缀（`/packages/ide`、`/packages/ide/ide.html`）后的第一段；禁止在整条路径任意位置或更深层级搜索路由段，且命中判定与转发重写必须共用同一匹配结果
+- **原因**：cordis 插件按首段注册 webServer 路由，若反代在任意位置命中，`/api/mcp/list-prompts`、`/api/yuna/window/manage` 会被当成插件路由转发到 webServer 并返回 404，表现为「打包后接口整片 404、窗口操作失效、IDE 设置每次打开回默认」；dev 态因 userData 隔离不加载这些插件、且 vite 代理只放行 `^/plugins` 与 `^/dsh-*`，问题只在打包态复现
+- **强制回归**：新增或修改此类反代必须补三态用例——宿主命名空间放行、根级同名段转发、页面挂载前缀重写（示例：`src/main/utils/aiRuntime/ide/plugins/cordis/__tests__/cordisPluginRouteProxy.test.ts`）
+
 **代码组织**
 
 - 页面生成代码应尽可能组件化，避免臃肿组件，每个文件最大不超过 250 行代码
@@ -185,6 +192,7 @@ src/
 - Never 在 renderer 源码或用户界面中出现 OMP / Oh My Pi 等内部引擎标识；统一使用业务名称，由 `pnpm run rules:check` 强制拦截
 - Never 使用 `localhost` 域名访问本机服务：一律写 `127.0.0.1`（含 axios 基址、socket.io、SSE、媒体/文件 URL）。部分环境（DoH + IPv6 优先解析）下 `localhost` 主机名解析会挂起，导致全部 HTTP RPC 空等超时；由 `pnpm run rules:check`（`scripts/check-localhost-banned.mjs`）强制拦截，第三方约定地址须在脚本豁免名单登记理由
 - Never 在渲染层对 nodeServer 建立按窗口常驻的 HTTP 长连接（`EventSource` / SSE / 长轮询流）：Chromium 同源 HTTP/1.1 连接上限 6 条且全窗口共享，多窗口场景会占满连接池导致全部接口 30s 后 canceled；流式推送一律改走 IPC（详见「进程通信」长连接与连接池条目）。由 `pnpm run rules:check`（`scripts/check-renderer-sse-banned.mjs`）强制拦截，会话期单例连接须在脚本豁免名单登记理由
+- Never 让插件/扩展路由反代在整条请求路径任意位置匹配路由段，或在宿主命名空间（`/api` 等）上接管请求：插件注册同名首段会导致宿主接口整片 404（详见「进程通信 · 插件路由反代边界」）
 - Never 修改 lock 文件
 - Never force-push（严禁 `--force` / `-f` / `--force-with-lease`；远端历史只进不改，落后时 fetch + merge 后重推）
 
