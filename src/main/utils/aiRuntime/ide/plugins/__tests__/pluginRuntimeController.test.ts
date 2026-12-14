@@ -15,12 +15,34 @@ jest.mock('electron', () => ({
   },
 }));
 
+/** cordis 激活替身（控制宿主接入在途窗口） */
+const mockActivateCordisPlugin = jest.fn();
+/** cordis 停用替身 */
+const mockDeactivateCordisPlugin = jest.fn();
+
+jest.mock('../cordis/cordisActivation', () => ({
+  activateCordisPlugin: (...args: unknown[]) => mockActivateCordisPlugin(...args),
+  deactivateCordisPlugin: (...args: unknown[]) => mockDeactivateCordisPlugin(...args),
+}));
+
+/** 依赖物化替身（隔离包管理器安装） */
+jest.mock('../pluginDependencyMaterialize', () => ({
+  ensurePluginDependenciesMaterializedAsync: jest.fn(async () => ({ ok: true, root: '' })),
+}));
+
+/** 窗口广播替身 */
+jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
+  broadcastToYunaWindows: jest.fn(),
+}));
+
 import {
   activatePlugin,
+  awaitPluginRuntimeSettledAsync,
   clearPluginRuntimeActivations,
   deactivatePlugin,
   disablePlugin,
   getPluginActivation,
+  isPluginHostActivationPending,
   listPluginActivationFailures,
   reloadPlugin,
   syncPluginActivations,
@@ -33,6 +55,10 @@ let pluginDir: string;
 beforeEach(() => {
   clearSettingsForTests();
   clearPluginRuntimeActivations();
+  mockActivateCordisPlugin.mockReset();
+  mockActivateCordisPlugin.mockResolvedValue({ ok: true, active: true });
+  mockDeactivateCordisPlugin.mockReset();
+  mockDeactivateCordisPlugin.mockResolvedValue(undefined);
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-runtime-controller-'));
   pluginDir = path.join(root, 'demo');
   fs.mkdirSync(pluginDir, { recursive: true });
@@ -41,6 +67,22 @@ beforeEach(() => {
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+/** 写入 cordis 插件包清单（dsh-bundle 入口形态） */
+function writeBundleManifest(): void {
+  fs.writeFileSync(
+    path.join(pluginDir, 'package.json'),
+    JSON.stringify({
+      name: 'demo',
+      version: '1.0.0',
+      main: 'lib/index.js',
+      peerDependencies: { '@deepseek-ai/cordis': '^4.0.0' },
+    }),
+    'utf8',
+  );
+  fs.mkdirSync(path.join(pluginDir, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, 'lib', 'index.js'), 'export const name = "demo";\n', 'utf8');
+}
 
 /** 写入插件清单（可覆盖设置键） */
 function writeManifest(settingsKey = 'mode'): void {
@@ -87,6 +129,31 @@ describe('activatePlugin / deactivatePlugin 贡献注册与注销', () => {
     expect(getPluginActivation(pluginDir)).toBeUndefined();
     expect(lookupSetting('plugin.demo.mode')).toBeUndefined();
     expect(listPluginActivationFailures()).toHaveLength(1);
+  });
+});
+
+describe('宿主接入在途状态', () => {
+  it('bundle 插件宿主接入期间标记在途，收敛后解除', async () => {
+    writeBundleManifest();
+    /** 控制 cordis 激活完成时机的放行函数 */
+    let releaseActivation: (value: { ok: boolean; active: boolean }) => void = () => undefined;
+    mockActivateCordisPlugin.mockImplementationOnce(
+      () =>
+        new Promise<{ ok: boolean; active: boolean }>((resolve) => {
+          releaseActivation = resolve;
+        }),
+    );
+
+    const result = activatePlugin({ installDir: pluginDir, scope: 'user' });
+    expect(result.ok).toBe(true);
+    expect(isPluginHostActivationPending(pluginDir)).toBe(true);
+
+    // info 等宿主接入任务真正进入 cordis 激活调用后再放行
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mockActivateCordisPlugin).toHaveBeenCalledTimes(1);
+    releaseActivation({ ok: true, active: true });
+    await awaitPluginRuntimeSettledAsync();
+    expect(isPluginHostActivationPending(pluginDir)).toBe(false);
   });
 });
 

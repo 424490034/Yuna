@@ -62,6 +62,7 @@ import {
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
 import { buildBundleRowClientEntries, buildPluginClientEntryView } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
+import { isPluginHostActivationPending } from '../../../aiRuntime/ide/plugins/pluginRuntimeController';
 import { listInitializedWorkflowViews, listWorkflowViews, markWorkflowInitialized, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
 import { executeWorkflowSetup } from '../../../aiRuntime/ide/plugins/workflow/workflowSetupRuntime';
 import { applyWorkflowGitToggle } from '../../../aiRuntime/ide/plugins/workflow/workflowGitToggle';
@@ -198,9 +199,12 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       if (!baseUrl) {
         return { ok: false, error: 'invalid-base-url' };
       }
+      // info 先同步宿主侧激活集合：未完成宿主接入的插件不提前下发客户端入口，
+      //      否则插件 UI 会在宿主路由/服务就绪前发请求失败（接入完成后广播刷新清单）
+      await buildPluginRuntimeState(await resolveWindowWorkspaceRoot(yunaWinId));
       const installed = await scanInstalledPlugins(yunaWinId || undefined);
       const entries = installed
-        .filter((record) => record.enabled)
+        .filter((record) => record.enabled && !isPluginHostActivationPending(record.installDir))
         .map((record) =>
           buildPluginClientEntryView({
             installDir: record.installDir,

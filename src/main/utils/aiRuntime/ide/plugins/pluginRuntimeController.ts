@@ -80,6 +80,29 @@ const activations = new Map<string, PluginRuntimeActivation>();
 /** 当前失败记录（安装目录 → 原因） */
 const failures = new Map<string, string>();
 
+/** 宿主侧接入在途记录（安装目录 → 任务代次）：在途插件不由 getClientEntries 提前下发 */
+const pendingHostActivations = new Map<string, number>();
+
+/** 宿主接入任务代次（同目录重复激活时只允许最新任务解除在途） */
+let hostActivationSeq = 0;
+
+/**
+ * 插件宿主侧接入是否仍在途
+ *
+ * @param installDir 插件安装目录
+ * @returns 在途返回 true（渲染层客户端入口不应提前激活）
+ */
+export function isPluginHostActivationPending(installDir: string): boolean {
+  return pendingHostActivations.has(activationKey(installDir));
+}
+
+/** 通知各 IDE 窗口刷新插件客户端入口清单（宿主接入收敛后触发） */
+function notifyPluginClientEntriesChanged(): void {
+  void import('../../../routerWin/ide/yunaAppWindow')
+    .then((mod) => mod.broadcastToYunaWindows('yuna-shell:pluginsChanged'))
+    .catch(() => undefined);
+}
+
 /** 规范化安装目录键 */
 function activationKey(installDir: string): string {
   return path.resolve(installDir);
@@ -340,13 +363,27 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     failures.delete(key);
     // info bundle 形态插件接入 cordis 运行时（串行排队，启用与停用不会交错）
     // info 激活任务异常只告警不外抛：串行链已消费 rejection，需在此兜底可见
-    void enqueueCordisSync(`activate:${key}`, () => activateCordisIfBundle(key, target.scope)).catch((error: unknown) => {
-      aiLogger.warn(
-        `[ide-plugin] cordis 接入任务异常 ${key}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    });
+    // info 在途登记先于入队同步发生：客户端入口清单读取据此拦下尚未完成宿主接入的插件，
+    //      避免插件 UI 先于宿主路由/服务就绪发请求失败；收敛后广播触发重新拉取
+    hostActivationSeq += 1;
+    const activationToken = hostActivationSeq;
+    pendingHostActivations.set(key, activationToken);
+    void enqueueCordisSync(`activate:${key}`, () => activateCordisIfBundle(key, target.scope))
+      .catch((error: unknown) => {
+        aiLogger.warn(
+          `[ide-plugin] cordis 接入任务异常 ${key}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      })
+      .finally(() => {
+        // info 仅最新代次解除在途（重复激活/热重载后的旧任务不得提前放行新代次）
+        if (pendingHostActivations.get(key) !== activationToken) {
+          return;
+        }
+        pendingHostActivations.delete(key);
+        notifyPluginClientEntriesChanged();
+      });
     return { ok: true, activation };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -479,5 +516,6 @@ export function clearPluginRuntimeActivations(): void {
   }
   activations.clear();
   failures.clear();
+  pendingHostActivations.clear();
 }
 
