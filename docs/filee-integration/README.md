@@ -73,6 +73,30 @@ PATH 探测（filee.exe / filee-cli.exe / filee.cmd）→ Windows 常见安装�
 - **watch 常驻**：独立于队列，进程表管理；stdout/stderr 持续消费写日志防 pipe 阻塞；
   应用退出时 `killAllFileeProcesses()`（main.ts will-quit）收割全部子进程防孤儿
 
+### 3.1 文档模型处理（格式清洗 / 内容美化）
+
+两个开关位于设置 → 工具 → 转换内核，**互斥**：开启一个会立即关闭另一个（`updateFileeSettings` 内强制，
+服务端设置快照再做一次兜底），避免同一任务既改格式又重写内容。
+
+| 能力 | 作用 | 模型角色 | 适用面 |
+|------|------|----------|--------|
+| 格式清洗（formatClean） | 仅规范排版格式，内容严格保真（相似度/长度比守卫） | formatClean → 会话/全局默认模型 | 文本源前置、文本/docx 目标后置；pptx 无清洗路径 |
+| 内容美化（formatBeautify） | 把正文重构为目标格式友好的大纲/要点 | formatBeautify → formatClean → 默认模型 | 源：文本/docx/pptx/pdf；目标：除媒体/归档/字体与预设名外的全部文档格式 |
+
+内容美化执行链（`formatBeautifyService.prepareBeautifiedSource`）：
+
+1. 按源格式抽取正文（文本直读、Office 走 `officeDocService`、PDF 走 `pdfTextService`）；
+2. 长文按行分块（≤12k 字符/段）分段提炼，合并结果 >24k 字符时再做一次整合；整篇 >400k 字符直接跳过；
+3. 产出守卫只校验结构/非空/非代码围栏/膨胀比，不做逐字相似度比对（内容本就被重构）；
+4. 按目标格式落盘：`pptx` 本地 `buildPptx`（H1 封面 + H2 分页）、`docx` 本地 `buildDocxBuffer`、
+   `md/markdown/txt` 直接写大纲、其余文档目标写临时 Markdown 交 CLI；
+5. 任一步失败或 CLI 转换临时源失败都会回退普通转换，原文件不动，并在结果 `beautify` 字段注明原因。
+
+- 文件夹监听：开启内容美化时改由应用侧轮询监听（`contentWatch`），逐文件复用完整转换管线；
+  关闭时保持 CLI `watch` 原行为（PDF + LibreOffice 优先仍走原生监听）。
+- MCP：`filee_convert` / `filee_watch_folder` 不新增参数，自动跟随全局开关。
+- 结果字段：`FileeFileResult.beautify = { applied, error?, slides? }`（三份类型同步）。
+
 ## 四、nodeServer 端点（全部 POST）
 
 | URL | handler | 说明 |

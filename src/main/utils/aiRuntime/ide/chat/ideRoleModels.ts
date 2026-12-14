@@ -26,6 +26,8 @@ export interface IdeAuxiliaryRoleModels {
   translate?: string;
   /** 文档格式清洗（转换前/后仅规范格式，不改写正文） */
   formatClean?: string;
+  /** 文档内容美化（转换前把正文重构为目标格式友好的大纲；未配置回退 formatClean 与默认模型） */
+  formatBeautify?: string;
   /** 计划模式角色（进入 plan 切换，退出恢复；未配置回落会话模型） */
   plan?: string;
   /** 慢速高质量角色（子代理 @slow：reviewer/security-reviewer） */
@@ -53,6 +55,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'vision',
   'translate',
   'formatClean',
+  'formatBeautify',
   'plan',
   'slow',
   'smol',

@@ -129,7 +129,7 @@ export async function createFileeServer(): Promise<McpServer> {
     'filee_convert',
     {
       description:
-        '提交文件格式转换任务（异步执行，返回 taskId，用 filee_convert_status 轮询）。支持图片/PDF/Office文档/电子书/音视频/压缩包等 263+ 格式',
+        '提交文件格式转换任务（异步执行，返回 taskId，用 filee_convert_status 轮询）。支持图片/PDF/Office文档/电子书/音视频/压缩包等 263+ 格式；转换内核的格式清洗/内容美化开关会自动生效',
       inputSchema: {
         sources: z.array(z.string()).min(1).describe('源文件绝对路径列表'),
         target: z.string().describe('目标格式扩展名（如 pdf、png、mp4）或 Filee 预设名'),
@@ -266,7 +266,8 @@ export async function createFileeServer(): Promise<McpServer> {
   server.registerTool(
     'filee_watch_folder',
     {
-      description: '监听文件夹，新落入的文件自动转换为目标格式（常驻任务，filee_convert_cancel 停止）',
+      description:
+        '监听文件夹，新落入的文件自动转换为目标格式（常驻任务，filee_convert_cancel 停止）；转换内核的格式清洗/内容美化开关会自动生效',
       inputSchema: {
         folder: z.string().describe('监听目录绝对路径'),
         target: z.string().describe('目标格式扩展名或预设名'),
