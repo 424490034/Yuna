@@ -5,6 +5,8 @@
 
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+// info jest-dom 匹配器（toHaveTextContent 等）：需显式引入以获得类型与运行时支持
+import '@testing-library/jest-dom';
 import { App } from '../../../../../../../resources/browser-relay/panel-src/App';
 
 // react-markdown 为纯 ESM 包，测试环境用轻量替身渲染正文文本
@@ -175,7 +177,7 @@ describe('侧栏 React 面板接线', () => {
     const chrome = installChrome();
     render(<App />);
     chrome.emit({ op: 'error', sessionKey: 'k1', message: '回合失败' });
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('回合失败'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent ?? '').toContain('回合失败'));
   });
 
   it('生成中展示停止按钮并发送 cancel 请求', async () => {

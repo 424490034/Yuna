@@ -37,6 +37,9 @@ export type RenderUnit =
 /** 「强结果」单元 —— 出现就作为切分点，把后面整段交给 outcome 渲染。 */
 export function isStrongOutcomeUnit(u: RenderUnit): boolean {
 	switch (u.type) {
+		// info 通用工具卡与 command 同为执行结果单元：留壳时被折叠态遮蔽（壳收起仅见「分析完成」），
+		// 必须外置 assistant 气泡保持可见；壳内过程仅保留思考/探索活动
+		case 'tool_call':
 		case 'file_edit':
 		case 'diff':
 		case 'command':
