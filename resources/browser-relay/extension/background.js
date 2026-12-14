@@ -90,6 +90,17 @@ function updateRelayStatus(status) {
  * @param {object} message 事件消息
  */
 function emitRelayEvent(message) {
+  // info 下载事件同步广播给 side panel，供面板展示下载跟踪
+  if (message && message.t === 'download') {
+    broadcastPanelEvent({
+      event: 'panel',
+      frame: {
+        op: 'download',
+        download: message.download,
+        ...(typeof message.tabId === 'number' ? { tabId: message.tabId } : {}),
+      },
+    });
+  }
   if (relayConnection) {
     relayConnection.sendRelayMessage(message);
   }

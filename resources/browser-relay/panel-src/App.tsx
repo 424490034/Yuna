@@ -14,14 +14,27 @@ import {
   Square,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatTurnAction, ChatTurnActionId, ChatUiAttachment, ChatUiMessage, ChatUiMessageRef, ChatUiModel, ChatUiSlashCommand, ChatUiT } from '../../../src/shared/chat-ui/types';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import hljs from 'highlight.js/lib/common';
+import type {
+  ChatTurnAction,
+  ChatTurnActionId,
+  ChatUiAttachment,
+  ChatUiCodeFenceRenderArgs,
+  ChatUiMarkdownRenderers,
+  ChatUiMessage,
+  ChatUiMessageRef,
+  ChatUiModel,
+  ChatUiSlashCommand,
+  ChatUiT,
+} from '../../../src/shared/chat-ui/types';
 import { MessageList } from '../../../src/shared/chat-ui/MessageList';
 import { Composer } from '../../../src/shared/chat-ui/Composer';
 import type {
   ActiveTabInfo,
   CaptureResult,
   CapturedImage,
+  PanelDownload,
   PanelFrame,
   PanelModel,
   PanelPastSession,
@@ -95,6 +108,46 @@ async function copyToClipboard(text: string): Promise<void> {
 }
 
 /** 侧栏对话根组件 */
+/** 高亮代码围栏：语法高亮 + 复制按钮 */
+function HighlightedCodeFence({ language, code }: ChatUiCodeFenceRenderArgs): ReactNode {
+	const codeRef = useRef<HTMLElement | null>(null);
+	useEffect(() => {
+		const element = codeRef.current;
+		if (!element) {
+			return;
+		}
+		try {
+			const highlighted =
+				language && hljs.getLanguage(language)
+					? hljs.highlight(code, { language }).value
+					: hljs.highlightAuto(code).value;
+			element.innerHTML = highlighted;
+		} catch {
+			element.textContent = code;
+		}
+	}, [code, language]);
+	return (
+		<div className="ref-code-block">
+			<button
+				type="button"
+				className="ref-code-copy"
+				title="复制代码"
+				aria-label="复制代码"
+				onClick={() => {
+					if (typeof navigator !== 'undefined' && navigator.clipboard) {
+						void navigator.clipboard.writeText(code);
+					}
+				}}
+			>
+				复制
+			</button>
+			<pre>
+				<code ref={codeRef} className={language ? `language-${language}` : undefined} />
+			</pre>
+		</div>
+	);
+}
+
 export function App() {
   /** 时间线事件流（转录的规范来源） */
   const [events, setEvents] = useState<TimelineEvent[]>([]);
@@ -108,6 +161,8 @@ export function App() {
   const [workspace, setWorkspace] = useState('');
   /** 可用模型 */
   const [models, setModels] = useState<PanelModel[]>([]);
+  /** 下载跟踪列表（扩展广播，最近在前） */
+  const [downloads, setDownloads] = useState<PanelDownload[]>([]);
   /** 选中的模型键 */
   const [modelKey, setModelKey] = useState('');
   /** 标签上下文 chips */
@@ -404,6 +459,11 @@ export function App() {
         case 'toolInput':
           applyToolInput(frame);
           return;
+        case 'download': {
+          const item = frame.download;
+          setDownloads((prev) => [item, ...prev.filter((entry) => entry.id !== item.id)].slice(0, 8));
+          return;
+        }
         case 'done': {
           const aborted = frame.status === 'aborted';
           finishTurn(aborted ? 'aborted' : 'completed');
@@ -1370,6 +1430,12 @@ export function App() {
     [shortcuts.value, shortcutDraft],
   );
 
+  /** Markdown 渲染注册表：代码围栏走语法高亮 */
+  const markdownRenderers = useMemo<ChatUiMarkdownRenderers>(
+    () => ({ codeFence: (args: ChatUiCodeFenceRenderArgs) => <HighlightedCodeFence {...args} /> }),
+    [],
+  );
+
   return (
     <main className="relay-panel relay-chat-root yuna-chat-root" data-color-scheme={scheme} ref={rootRef}>
       <header className="ref-side-conversation-panel-header relay-chat-header">
@@ -1556,6 +1622,7 @@ export function App() {
         actionsFor={actionsFor}
         onTurnAction={onTurnAction}
         onOpenImage={openAttachment}
+        markdownRenderers={markdownRenderers}
         emptyTitle="开始新的对话"
         emptyHint="在下方输入内容，随时开始提问"
         streaming={pendingStreaming}
@@ -1614,6 +1681,46 @@ export function App() {
           ) : null}
           {tutorial !== '' ? <pre className="relay-tutorial">{tutorial}</pre> : null}
         </section>
+      ) : null}
+
+      {downloads.length > 0 ? (
+        <div className="relay-downloads" aria-label="下载跟踪">
+          <div className="relay-downloads-head">
+            <span>下载</span>
+            <button
+              type="button"
+              className="relay-chip-remove"
+              title="清空下载"
+              aria-label="清空下载"
+              onClick={() => setDownloads([])}
+            >
+              ×
+            </button>
+          </div>
+          {downloads.map((item) => {
+            const percent =
+              typeof item.totalBytes === 'number' && item.totalBytes > 0 && typeof item.bytesReceived === 'number'
+                ? Math.min(100, Math.round((item.bytesReceived / item.totalBytes) * 100))
+                : null;
+            const stateLabel = item.error
+              ? '失败'
+              : item.state === 'complete'
+                ? '完成'
+                : item.state === 'interrupted'
+                  ? '中断'
+                  : percent !== null
+                    ? `${percent}%`
+                    : '下载中';
+            return (
+              <div key={item.id} className={`relay-download-row is-${item.state ?? 'in_progress'}`}>
+                <span className="relay-download-name" title={item.filename}>
+                  {item.filename ?? `下载 ${item.id}`}
+                </span>
+                <span className="relay-download-state">{stateLabel}</span>
+              </div>
+            );
+          })}
+        </div>
       ) : null}
 
       <Composer

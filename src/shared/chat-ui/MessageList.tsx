@@ -7,6 +7,7 @@ import type {
 	ChatTurnActionId,
 	ChatUiAssistantMessage,
 	ChatUiAttachment,
+	ChatUiMarkdownRenderers,
 	ChatUiMessage,
 	ChatUiMessageRef,
 	ChatUiT,
@@ -35,6 +36,8 @@ export interface MessageListProps {
 	renderThinking?: (part: ChatUiThinkingPart) => ReactNode;
 	/** 工具分组自定义渲染器 */
 	renderToolCard?: (group: ChatUiToolGroupPart) => ReactNode;
+	/** Markdown 渲染注册表（如代码高亮围栏） */
+	markdownRenderers?: ChatUiMarkdownRenderers;
 	/** 空态标题 */
 	emptyTitle?: string;
 	/** 空态提示 */
@@ -93,6 +96,11 @@ function formatToolArgs(args: unknown): string {
 /** 拆分统一 diff 为行（限制条数，避免超长） */
 function splitDiffLines(diff: string): string[] {
 	return diff.split('\n').slice(0, 200);
+}
+
+/** 结果是否包含图片/媒体标记（决定用 Markdown 渲染） */
+function looksLikeRichResult(result: string): boolean {
+	return /!\[[^\]]*\]\(|<img\b|data:image\/|https?:\/\/[^\s)]+\.(png|jpe?g|gif|webp)(\?|\)|\s|$)/i.test(result);
 }
 
 /** 判定单行 diff 的类型修饰符 */
@@ -242,7 +250,11 @@ function ToolStepCard({ t, step }: { t: ChatUiT; step: ChatUiToolStep }): ReactN
 					{step.result ? (
 						<div className="ref-tool-card-section">
 							<div className="ref-tool-card-section-title">{t('chatUi.tool.result', '结果')}</div>
-							<pre className="ref-tool-card-pre">{step.result}</pre>
+							{looksLikeRichResult(step.result) ? (
+								<Markdown content={step.result} className="ref-tool-result-md" />
+							) : (
+								<pre className="ref-tool-card-pre">{step.result}</pre>
+							)}
 						</div>
 					) : null}
 					{hasChanges ? (
@@ -269,7 +281,15 @@ function ToolStepCard({ t, step }: { t: ChatUiT; step: ChatUiToolStep }): ReactN
 }
 
 /** 思考块：可折叠，默认展开 */
-function ThinkingBlock({ t, part }: { t: ChatUiT; part: ChatUiThinkingPart }): ReactNode {
+function ThinkingBlock({
+	t,
+	part,
+	markdownRenderers,
+}: {
+	t: ChatUiT;
+	part: ChatUiThinkingPart;
+	markdownRenderers?: ChatUiMarkdownRenderers;
+}): ReactNode {
 	const [open, setOpen] = useState(!part.defaultCollapsed);
 	const label = part.label ?? t('chatUi.thinking', '思考过程');
 	return (
@@ -281,7 +301,7 @@ function ThinkingBlock({ t, part }: { t: ChatUiT; part: ChatUiThinkingPart }): R
 			</button>
 			{open ? (
 				<div className="ref-thought-panel">
-					<Markdown content={part.content} className="ref-thought-md-root" />
+					<Markdown content={part.content} className="ref-thought-md-root" renderers={markdownRenderers} />
 				</div>
 			) : null}
 		</div>
@@ -373,12 +393,14 @@ function AssistantMessageView({
 	message,
 	renderThinking,
 	renderToolCard,
+	markdownRenderers,
 	actions,
 }: {
 	t: ChatUiT;
 	message: ChatUiAssistantMessage;
 	renderThinking?: (part: ChatUiThinkingPart) => ReactNode;
 	renderToolCard?: (group: ChatUiToolGroupPart) => ReactNode;
+	markdownRenderers?: ChatUiMarkdownRenderers;
 	actions: ReactNode;
 }): ReactNode {
 	return (
@@ -388,7 +410,11 @@ function AssistantMessageView({
 					if (part.kind === 'thinking') {
 						return (
 							<div key={part.id ?? `part-${index}`}>
-								{renderThinking ? renderThinking(part) : <ThinkingBlock t={t} part={part} />}
+								{renderThinking ? (
+									renderThinking(part)
+								) : (
+									<ThinkingBlock t={t} part={part} markdownRenderers={markdownRenderers} />
+								)}
 							</div>
 						);
 					}
@@ -399,7 +425,7 @@ function AssistantMessageView({
 							</div>
 						);
 					}
-					return <Markdown key={part.id ?? `part-${index}`} content={part.content} />;
+					return <Markdown key={part.id ?? `part-${index}`} content={part.content} renderers={markdownRenderers} />;
 				})}
 			</div>
 			{message.stopped ? (
@@ -433,6 +459,7 @@ export function MessageList({
 	onOpenImage,
 	renderThinking,
 	renderToolCard,
+	markdownRenderers,
 	emptyTitle,
 	emptyHint,
 	streaming = false,
@@ -483,6 +510,7 @@ export function MessageList({
 						message={message}
 						renderThinking={renderThinking}
 						renderToolCard={renderToolCard}
+						markdownRenderers={markdownRenderers}
 						actions={actionsNode}
 					/>
 				);
