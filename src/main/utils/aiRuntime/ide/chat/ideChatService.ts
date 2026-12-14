@@ -964,6 +964,7 @@ import {
   readGoalThreadUsageSnapshot,
 } from '../goals/goalModeHost';
 import { createGoalToolEntry } from '../goals/goalTool';
+import { buildGoalBudgetStopNotice } from '../goals/goalBudgetGuard';
 import { isGuidedGoalInterviewActive } from '../goals/guidedGoalInterviewState';
 import { buildGoalInjectionSection } from '../goals/goalInjection';
 import {
@@ -14379,6 +14380,15 @@ export async function buildIdeToolSet(
           // info AI SDK 工具执行第二参：携带本次调用的 toolCallId（嵌套事件 parentToolCallId 数据源）
           options: { toolCallId: string },
         ): Promise<string> => {
+          // info 目标预算额度门：预算耗尽即拒绝派发子代理，
+          // info 防目标推进经子代理绕过预算熔断；无目标/无预算/未耗尽时零成本放行
+          if (threadId) {
+            const goalRuntimeForSpawn = getGoalModeRuntimeForThread(threadId);
+            const spawnVerdict = goalRuntimeForSpawn?.judgeSpawnBudget();
+            if (spawnVerdict && !spawnVerdict.allowed) {
+              return `error: ${spawnVerdict.message ?? '目标预算已用尽，已拒绝派发子代理'}`;
+            }
+          }
           // info 步骤图模式：steps[] 与 prompt/tasks 互斥，逐步派发并按依赖调度
           if (Array.isArray(input.steps) && input.steps.length > 0) {
             if (input.prompt?.trim() || (Array.isArray(input.tasks) && input.tasks.length > 0)) {
@@ -15697,6 +15707,10 @@ export async function buildIdeToolSet(
                   const budgetPrepareStep = buildSubagentBudgetPrepareStep(subMaxSteps, {
                     priorSteps: subPriorSteps,
                   });
+                  // info 目标预算实时熔断：子代理步同样受目标预算约束（步级用量已并入线程累计）
+                  const subGoalRuntime = threadId
+                    ? getGoalModeRuntimeForThread(threadId)
+                    : null;
                   return {
                     stopWhen: [
                       stepCountIs(subRemainingSteps),
@@ -15706,6 +15720,9 @@ export async function buildIdeToolSet(
                         roundBudget.consumedSteps() + steps.length >=
                         SUBAGENT_TOTAL_STEP_LIMIT,
                       ...(requestBudgetStopWhen ? [requestBudgetStopWhen] : []),
+                      ...(subGoalRuntime
+                        ? [() => subGoalRuntime.shouldStopForBudget()]
+                        : []),
                     ],
                     prepareStep: async (params: {
                       messages: ModelMessage[];
@@ -15791,6 +15808,10 @@ export async function buildIdeToolSet(
                 onStepFinish: (step: { usage?: unknown }) => {
                   if (step && step.usage) {
                     subRoundStepUsageSources.push({ usage: step.usage });
+                  }
+                  // info 目标预算归属：子代理步级用量并入线程累计（目标预算可见子代理消耗）
+                  if (getGoalModeRuntimeForThread(threadId)) {
+                    accumulateGoalStepUsage(threadId, step);
                   }
                 },
               });
@@ -25636,9 +25657,13 @@ export async function runIdeChatTurn(
       // info 无步数上限轮次循环（agent-loop 等价口径）：tool_use 未截断即续跑，
       // info 唯一硬门为 deadline/abort 门（abort 由下方 abortSignal 承担）；
       // info 设置显式有限步数时收缩为兜底步数门（步数预算链路的兜底路径）
-      stopWhen: createAgentLoopStopCondition(
-        Number.isFinite(turnMaxSteps) ? { fallbackMaxSteps: turnMaxSteps } : {},
-      ),
+      stopWhen: createAgentLoopStopCondition({
+        ...(Number.isFinite(turnMaxSteps) ? { fallbackMaxSteps: turnMaxSteps } : {}),
+        // info 目标预算实时熔断：每个 step 完成后按「已过账 + 未过账增量」判定，触顶即停后续步
+        ...(goalRuntimeForTurn
+          ? { extraStop: () => goalRuntimeForTurn.shouldStopForBudget() }
+          : {}),
+      }),
       // info 心跳透传：provider 保活帧（SSE 注释/ping）以 raw part 抵达 fullStream，
       // info 供流适配器看门狗续期（长静默期远端只发心跳不被误杀）
       includeRawChunks: true,
@@ -28689,10 +28714,13 @@ export async function runIdeChatTurn(
     // info 仅清主轮门：子任务门（ta-N）/团队门可存活于主轮 completed 之后，不得误杀
     abortMainThreadWaitersForThread(threadId);
 
+    // info 先消费目标预算熔断标记：预算熔断同样停在 tool-calls，但停止原因不是步数上限，
+    // info 需抑制下面的步数耗尽提示（否则会误导为「尝试自动续跑」）
+    const goalBudgetStopTriggered = goalRuntimeForTurn?.consumeBudgetStopTriggered() === true;
     // info 步数耗尽且末轮停在 tool-calls：AI SDK 已执行完最后一批工具但模型无机会消费结果，
     // info 补推停止提示（软收尾：优先自动续跑推进，用户亦可主动发新消息），
     // info 避免轮次看似正常完成却既无结论也无停止原因
-    if (summary.finishReason === 'tool-calls' && !controller.signal.aborted) {
+    if (summary.finishReason === 'tool-calls' && !controller.signal.aborted && !goalBudgetStopTriggered) {
       // info 步数耗尽提示展示有限兜底预算；无步数上限时该分支仅在 deadline 门命中（门未启用则不可达）
       const budgetDisplay = Number.isFinite(turnMaxSteps) ? String(turnMaxSteps) : '本轮预算不受限';
       const stepNotice = `⚠ 已达到单次对话工具步数上限（${budgetDisplay}），本轮暂停，正在尝试自动续跑推进未完成的工作；你也可以直接发送新消息继续。`;
@@ -29268,6 +29296,24 @@ export async function runIdeChatTurn(
       }
     }
 
+    // info 目标预算熔断收口：本轮因预算触顶在步边界停止，按正常完成语义追加终态提示
+    // info（不标记失败；提示同时进落库内容与流式视图，避免 done 回读覆盖丢失）
+    if (goalBudgetStopTriggered) {
+      const budgetStopNotice = buildGoalBudgetStopNotice(
+        goalRuntimeForTurn.peekState()?.goal,
+      );
+      if (budgetStopNotice) {
+        const noticeChunk = `\n\n${budgetStopNotice}`;
+        textAcc.text += noticeChunk;
+        turnBuilder.appendText(noticeChunk);
+        pushIdeChatEvent(yunaWinId, {
+          type: 'delta',
+          threadId,
+          text: noticeChunk,
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+      }
+    }
     // info 先落库再推 done：渲染层收到 done 后会立即回读 threads:messages，
     // info 顺序倒挂会让回读命中落库前的旧转录，把刚追加的终答覆盖为空白（切出切回才恢复）
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());

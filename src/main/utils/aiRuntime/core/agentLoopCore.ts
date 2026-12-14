@@ -187,10 +187,16 @@ export function createAgentLoopStopCondition(params: {
   deadlineAt?: number;
   fallbackMaxSteps?: number;
   now?: () => number;
+  /** 外部实时停止谓词（true=停止；用于预算类熔断，每步完成后求值） */
+  extraStop?: () => boolean;
 }): (input: { steps: readonly AgentLoopStopStepLike[] }) => boolean {
   const now = params.now ?? (() => Date.now());
   return (input: { steps: readonly AgentLoopStopStepLike[] }): boolean => {
     if (isAgentLoopDeadlineExceeded({ ...(params.deadlineAt !== undefined ? { deadlineAt: params.deadlineAt } : {}), now: now() })) {
+      return true;
+    }
+    // info 外部熔断谓词优先于步数门：预算类停止不应受步数上限是否配置影响
+    if (params.extraStop?.() === true) {
       return true;
     }
     const fallbackMaxSteps = params.fallbackMaxSteps;

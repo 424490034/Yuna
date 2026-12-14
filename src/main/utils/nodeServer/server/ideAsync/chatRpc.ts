@@ -6720,10 +6720,17 @@ function readUnfinishedTodoItems(threadId: string): string[] {
     .map((todo) => todo.content);
 }
 
-/** goal 模式是否 active（通用续跑与之互斥：active 时走 goal 续跑路径） */
+/**
+ * goal 模式是否占位自动续跑（active=目标推进中；budget-limited=预算耗尽：
+ * 通用续跑同样必须让位，否则会在预算耗尽后静默烧 token；两者均只允许 goal 续跑路径/用户主动轮）
+ */
 function isGoalContinuationActive(threadId: string): boolean {
   const state = peekGoalModeStateForThread(threadId);
-  return !!state && state.enabled && state.goal.status === 'active';
+  return (
+    !!state &&
+    state.enabled &&
+    (state.goal.status === 'active' || state.goal.status === 'budget-limited')
+  );
 }
 
 /** 收集线程齐活标志（通用续跑守卫输入；与 isThreadFullyIdle 同口径，逐项透出便于纯核判定） */
