@@ -1,0 +1,228 @@
+/*
+ * 共享聊天 UI 主题令牌：颜色、表面、圆角与阴影统一收敛到聊天根节点。
+ * 宿主只需在容器上挂载 .yuna-chat-root 并设置 data-color-scheme 即可切换明暗。
+ */
+
+/* 结构与排版令牌：与明暗主题无关，始终生效 */
+.yuna-chat-root {
+	--void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+	--void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
+
+	--void-radius-xs: 2px;
+	--void-radius-sm: 6px;
+	--void-radius-md: 10px;
+	--void-radius-lg: 12px;
+	--void-radius-xl: 20px;
+	--void-pill: 999px;
+
+	--radius-window: 28px;
+	--radius-panel: 22px;
+	--radius-control: 14px;
+	--radius-chip: 999px;
+
+	--void-font-size-xs: 11px;
+	--void-font-size-sm: 12px;
+	--void-font-size-md: 13px;
+	--void-font-size-lg: 14px;
+
+	--void-font-weight-regular: 400;
+	--void-font-weight-medium: 500;
+	--void-font-weight-semibold: 600;
+	--void-font-weight-bold: 700;
+
+	--void-ui-font-family:
+		-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue',
+		sans-serif;
+	--void-code-font-family:
+		ui-monospace, 'SF Mono', 'SFMono-Regular', Menlo, Monaco, Consolas,
+		monospace;
+
+	--void-user-composer-font-size: 14px;
+	--void-user-composer-line-height: 1.5;
+
+	--void-scrollbar-size: 8px;
+}
+
+/* 深色主题令牌：未显式声明颜色方案时的缺省外观 */
+.yuna-chat-root,
+.yuna-chat-root[data-color-scheme='dark'] {
+	color-scheme: dark;
+
+	--void-bg-0: #11171c;
+	--void-bg-1: #151c22;
+	--void-bg-2: #1e2831;
+	--void-bg-3: #293743;
+	--void-fg-0: #f3f7f8;
+	--void-fg-1: #ced7dc;
+	--void-fg-2: #94a3af;
+	--void-fg-3: #657582;
+
+	--void-accent-cool: #37d6d4;
+	--void-accent-warm: #ff9d59;
+	--void-accent-assist: #8aa8ff;
+	--void-accent: var(--void-accent-cool);
+	--void-accent-contrast: var(--void-on-accent);
+	--void-accent-cool-soft: color-mix(in srgb, var(--void-accent-cool) 16%, transparent);
+	--void-accent-warm-soft: color-mix(in srgb, var(--void-accent-warm) 16%, transparent);
+	--void-accent-glow: color-mix(in srgb, var(--void-accent-cool) 18%, transparent);
+	--void-accent-soft: color-mix(in srgb, var(--void-accent-cool) 10%, transparent);
+	--void-accent-glow-strong: color-mix(in srgb, var(--void-accent-cool) 28%, transparent);
+
+	--void-status-danger: #f87171;
+	--void-status-error: #f87171;
+	--void-status-error-soft: color-mix(in srgb, #ef4444 12%, transparent);
+	--void-status-success: #4ade80;
+	--void-status-success-soft: color-mix(in srgb, #22c55e 12%, transparent);
+	--void-status-warning: #facc15;
+	--void-status-warning-soft: color-mix(in srgb, #eab308 12%, transparent);
+	--void-warning: var(--void-status-warning);
+
+	--void-thought-meta: #8a98a4;
+	--void-thought-body: #d2dbe0;
+	--void-thought-detail: #a5b2bd;
+
+	--void-border: color-mix(in srgb, var(--void-fg-1) 14%, transparent);
+	--void-border-soft: color-mix(in srgb, var(--void-fg-1) 7%, transparent);
+	--void-ring: #37d6d4;
+	--void-on-accent: #0b1116;
+
+	--void-overlay-scrim: color-mix(in srgb, black 62%, transparent);
+	--void-scrollbar-track: color-mix(in srgb, var(--void-bg-0) 66%, transparent);
+	--void-scrollbar-thumb: color-mix(in srgb, var(--void-fg-2) 42%, transparent);
+	--void-scrollbar-thumb-hover: color-mix(in srgb, var(--void-fg-1) 56%, transparent);
+	--void-scrollbar-thumb-active: color-mix(in srgb, var(--void-fg-1) 64%, transparent);
+
+	--surface-panel-bg: color-mix(in srgb, var(--void-bg-1) 96%, transparent);
+	--surface-panel-bg-strong: color-mix(in srgb, var(--void-bg-0) 98.5%, transparent);
+	--surface-panel-bg-soft: color-mix(in srgb, var(--void-bg-3) 98%, transparent);
+	--surface-glass-stroke: color-mix(in srgb, var(--void-fg-0) 8%, transparent);
+	--surface-tint-soft: color-mix(in srgb, var(--void-fg-0) 5%, transparent);
+	--surface-tint-strong: color-mix(in srgb, var(--void-fg-0) 9%, transparent);
+	--surface-search-bg: color-mix(in srgb, var(--void-bg-2) 97%, transparent);
+	--surface-popover-bg: color-mix(in srgb, var(--void-bg-1) 98.5%, transparent);
+	--surface-control-bg: color-mix(
+		in srgb,
+		color-mix(in srgb, var(--void-bg-2) 55%, var(--void-bg-3) 45%) 98%,
+		transparent
+	);
+	--surface-control-bg-hover: color-mix(
+		in srgb,
+		color-mix(in srgb, var(--void-bg-3) 88%, var(--void-fg-0) 12%) 98%,
+		transparent
+	);
+	--surface-control-bg-active: color-mix(
+		in srgb,
+		color-mix(in srgb, var(--void-bg-3) 82%, var(--void-fg-0) 18%) 98%,
+		transparent
+	);
+	--surface-code-bg: color-mix(in srgb, var(--void-bg-0) 96%, transparent);
+	--surface-bubble-user: var(--void-bg-2);
+	--surface-card-bg: var(--void-bg-1);
+	--surface-card-bg-soft: var(--void-bg-2);
+
+	--shadow-floating: 0 18px 38px color-mix(in srgb, black 20%, transparent);
+	--shadow-toolbar: 0 1px 0 color-mix(in srgb, var(--void-fg-0) 2.8%, transparent);
+	--shadow-pressed: inset 0 1px 0 color-mix(in srgb, var(--void-fg-0) 4%, transparent);
+	--shadow-popover: 0 22px 52px color-mix(in srgb, black 32%, transparent);
+	--void-shadow-card: 0 20px 44px color-mix(in srgb, black 26%, transparent);
+	--void-shadow-soft: inset 0 1px 0 color-mix(in srgb, var(--void-fg-0) 3%, transparent);
+}
+
+/* 浅色主题令牌 */
+.yuna-chat-root[data-color-scheme='light'] {
+	color-scheme: light;
+
+	--void-bg-0: #e8edf5;
+	--void-bg-1: #f5f7fb;
+	--void-bg-2: #edf2f8;
+	--void-bg-3: #dfe6f0;
+	--void-fg-0: #18202e;
+	--void-fg-1: #354055;
+	--void-fg-2: #5f6d86;
+	--void-fg-3: #8b98ad;
+
+	--void-accent-cool: #418eff;
+	--void-accent-warm: #f97316;
+	--void-accent-assist: #3d62c4;
+	--void-accent: var(--void-accent-cool);
+	--void-accent-contrast: var(--void-on-accent);
+	--void-accent-cool-soft: color-mix(in srgb, var(--void-accent-cool) 16%, transparent);
+	--void-accent-warm-soft: color-mix(in srgb, var(--void-accent-warm) 14%, transparent);
+	--void-accent-glow: color-mix(in srgb, var(--void-accent-cool) 20%, transparent);
+	--void-accent-soft: color-mix(in srgb, var(--void-accent-cool) 10%, transparent);
+	--void-accent-glow-strong: color-mix(in srgb, var(--void-accent-cool) 26%, transparent);
+
+	--void-status-danger: #dc2626;
+	--void-status-error: #b91c1c;
+	--void-status-error-soft: color-mix(in srgb, #ef4444 14%, transparent);
+	--void-status-success: #15803d;
+	--void-status-success-soft: color-mix(in srgb, #22c55e 14%, transparent);
+	--void-status-warning: #a16207;
+	--void-status-warning-soft: color-mix(in srgb, #ca8a04 14%, transparent);
+	--void-warning: var(--void-status-warning);
+
+	--void-thought-meta: #7e8aa0;
+	--void-thought-body: #314059;
+	--void-thought-detail: #5b6980;
+
+	--void-border: color-mix(in srgb, var(--void-fg-2) 18%, transparent);
+	--void-border-soft: color-mix(in srgb, var(--void-fg-2) 9%, transparent);
+	--void-ring: #418eff;
+	--void-on-accent: #ffffff;
+
+	--void-overlay-scrim: color-mix(in srgb, var(--void-fg-0) 34%, transparent);
+	--void-scrollbar-track: color-mix(in srgb, var(--void-bg-1) 78%, transparent);
+	--void-scrollbar-thumb: color-mix(in srgb, var(--void-fg-3) 38%, transparent);
+	--void-scrollbar-thumb-hover: color-mix(in srgb, var(--void-fg-2) 50%, transparent);
+	--void-scrollbar-thumb-active: color-mix(in srgb, var(--void-fg-2) 58%, transparent);
+
+	--surface-panel-bg: color-mix(in srgb, var(--void-bg-1) 84%, transparent);
+	--surface-panel-bg-strong: color-mix(in srgb, var(--void-bg-1) 98%, transparent);
+	--surface-panel-bg-soft: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
+	--surface-glass-stroke: color-mix(in srgb, var(--void-fg-0) 14%, transparent);
+	--surface-tint-soft: color-mix(in srgb, var(--void-accent-cool) 8%, transparent);
+	--surface-tint-strong: color-mix(in srgb, var(--void-accent-cool) 13%, transparent);
+	--surface-search-bg: color-mix(in srgb, var(--void-bg-2) 84%, transparent);
+	--surface-popover-bg: color-mix(in srgb, var(--void-bg-1) 95%, transparent);
+	--surface-control-bg: color-mix(in srgb, var(--void-bg-2) 94%, transparent);
+	--surface-control-bg-hover: color-mix(
+		in srgb,
+		color-mix(in srgb, var(--void-bg-2) 85%, var(--void-fg-0) 15%) 96%,
+		transparent
+	);
+	--surface-control-bg-active: color-mix(
+		in srgb,
+		color-mix(in srgb, var(--void-bg-2) 78%, var(--void-fg-0) 22%) 98%,
+		transparent
+	);
+	--surface-code-bg: color-mix(in srgb, var(--void-bg-1) 96%, transparent);
+	--surface-bubble-user: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--void-bg-1) 96%, transparent) 0%,
+		color-mix(in srgb, var(--void-bg-2) 96%, transparent) 100%
+	);
+	--surface-card-bg: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--void-bg-1) 96%, transparent) 0%,
+		color-mix(in srgb, var(--void-bg-2) 96%, transparent) 100%
+	);
+	--surface-card-bg-soft: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--void-bg-2) 96%, transparent) 0%,
+		color-mix(
+				in srgb,
+				color-mix(in srgb, var(--void-bg-2) 55%, var(--void-bg-0) 45%) 96%,
+				transparent
+			)
+			100%
+	);
+
+	--shadow-floating: 0 24px 70px color-mix(in srgb, var(--void-fg-0) 14%, transparent);
+	--shadow-toolbar:
+		0 1px 0 color-mix(in srgb, var(--void-bg-0) 88%, var(--void-fg-0) 12%),
+		0 16px 42px color-mix(in srgb, var(--void-fg-0) 12%, transparent);
+	--shadow-pressed: inset 0 1px 0 color-mix(in srgb, var(--void-bg-0) 90%, var(--void-fg-0) 10%);
+	--shadow-popover: 0 22px 52px color-mix(in srgb, var(--void-fg-0) 18%, transparent);
+	--void-shadow-card: 0 24px 72px color-mix(in srgb, var(--void-fg-0) 14%, transparent);
+	--void-shadow-soft: inset 0 1px 0 color-mix(in srgb, var(--void-bg-0) 94%, var(--void-fg-0) 6%);
+}

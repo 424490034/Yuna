@@ -1,0 +1,1242 @@
+/*
+ * 共享聊天 UI 样式：面板布局、消息流、Markdown、输入卡、模型浮层与灯箱。
+ * 全部选择器限定在 .yuna-chat-root 下，颜色与尺寸只取 tokens.css 中的变量。
+ */
+
+/* ── 根与面板布局 ─────────────────────────────────────────── */
+.yuna-chat-root {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	height: 100%;
+	background: var(--void-bg-1);
+	color: var(--void-fg-1);
+	font-family: var(--void-ui-font-family);
+	font-size: var(--void-font-size-md);
+	line-height: 1.55;
+	-webkit-font-smoothing: antialiased;
+}
+
+.yuna-chat-root *,
+.yuna-chat-root *::before,
+.yuna-chat-root *::after {
+	box-sizing: border-box;
+}
+
+.yuna-chat-root .ref-side-conversation-panel {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	background: var(--void-bg-1);
+}
+
+.yuna-chat-root .ref-side-conversation-panel-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 10px 12px 8px;
+	border-bottom: 1px solid var(--void-border-soft);
+	flex-shrink: 0;
+}
+
+.yuna-chat-root .ref-side-conversation-panel-titles {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+	flex: 1;
+}
+
+.yuna-chat-root .ref-side-conversation-panel-title {
+	font-size: var(--void-font-size-lg);
+	font-weight: var(--void-font-weight-semibold);
+	color: var(--void-fg-0);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-side-conversation-panel-sub {
+	font-size: var(--void-font-size-sm);
+	color: var(--void-fg-3);
+	flex-shrink: 0;
+}
+
+.yuna-chat-root .ref-side-conversation-panel-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: var(--void-radius-sm);
+	background: transparent;
+	color: var(--void-fg-2);
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.yuna-chat-root .ref-side-conversation-panel-close:hover {
+	background: var(--void-accent-soft);
+	color: var(--void-fg-0);
+}
+
+/* 消息滚动区 */
+.yuna-chat-root .ref-side-conversation-panel-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 12px;
+}
+
+.yuna-chat-root .ref-side-conversation-panel-body::-webkit-scrollbar {
+	width: var(--void-scrollbar-size);
+}
+
+.yuna-chat-root .ref-side-conversation-panel-body::-webkit-scrollbar-thumb {
+	background: var(--void-scrollbar-thumb);
+	border-radius: var(--void-pill);
+}
+
+.yuna-chat-root .ref-side-conversation-panel-body::-webkit-scrollbar-thumb:hover {
+	background: var(--void-scrollbar-thumb-hover);
+}
+
+/* 空态卡片：1px 细边 + 背景一档 */
+.yuna-chat-root .ref-side-conversation-empty {
+	margin: auto;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	text-align: center;
+	max-width: 300px;
+	padding: 20px 24px 24px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg);
+	background: var(--void-bg-1);
+}
+
+.yuna-chat-root .ref-side-conversation-empty-title {
+	margin: 0;
+	font-size: var(--void-font-size-lg);
+	font-weight: var(--void-font-weight-semibold);
+	color: var(--void-fg-0);
+}
+
+.yuna-chat-root .ref-side-conversation-empty-hint {
+	margin: 0;
+	font-size: var(--void-font-size-sm);
+	color: var(--void-fg-3);
+	line-height: 1.55;
+}
+
+/* 分隔行：细线 + 居中标签 */
+.yuna-chat-root .ref-side-conversation-divider {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	max-width: 720px;
+	align-self: center;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+}
+
+.yuna-chat-root .ref-side-conversation-divider::before,
+.yuna-chat-root .ref-side-conversation-divider::after {
+	content: '';
+	flex: 1;
+	height: 1px;
+	background: var(--void-border-soft);
+}
+
+.yuna-chat-root .ref-side-conversation-divider-label {
+	flex-shrink: 0;
+}
+
+/* ── 消息槽位 ─────────────────────────────────────────────── */
+.yuna-chat-root .ref-msg-slot {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	max-width: min(100%, 720px);
+	width: min(100%, 720px);
+	align-self: center;
+	min-width: 0;
+}
+
+.yuna-chat-root .ref-msg-sticky-user-wrap {
+	position: sticky;
+	top: var(--yuna-chat-sticky-top, 0px);
+	z-index: 8;
+	align-self: center;
+	width: min(100%, 720px);
+	max-width: min(100%, 720px);
+	min-width: 0;
+}
+
+.yuna-chat-root .ref-msg-slot--user {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 6px;
+	min-width: 0;
+}
+
+/* 用户气泡：靠右、按内容收缩、最多 88% 宽 */
+.yuna-chat-root .ref-msg-user {
+	display: block;
+	width: fit-content;
+	max-width: 88%;
+	margin: 0;
+	padding: 12px 20px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 14px;
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+	font-size: var(--void-user-composer-font-size);
+	line-height: var(--void-user-composer-line-height);
+	text-align: left;
+	white-space: pre-wrap;
+	word-break: break-word;
+	overflow: hidden;
+	cursor: default;
+	font-family: inherit;
+	transition:
+		background 0.12s ease,
+		border-color 0.12s ease;
+	appearance: none;
+}
+
+.yuna-chat-root .ref-msg-user.is-editable {
+	cursor: pointer;
+}
+
+.yuna-chat-root .ref-msg-user.is-editable:hover {
+	background: var(--void-bg-2);
+	border-color: var(--void-border);
+}
+
+.yuna-chat-root .ref-msg-user-rich {
+	display: block;
+	text-align: left;
+	word-break: break-word;
+	overflow-wrap: anywhere;
+}
+
+.yuna-chat-root .ref-msg-user-rich-text {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* 用户附件条 */
+.yuna-chat-root .ref-msg-user-media {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	justify-content: flex-end;
+	max-width: 88%;
+}
+
+.yuna-chat-root .ref-msg-user-media-item {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-2);
+	color: var(--void-fg-2);
+	cursor: pointer;
+	overflow: hidden;
+}
+
+.yuna-chat-root .ref-msg-user-media-thumb {
+	display: block;
+	width: 72px;
+	height: 72px;
+	object-fit: cover;
+}
+
+.yuna-chat-root .ref-msg-user-media-file {
+	padding: 6px 10px;
+	font-size: var(--void-font-size-sm);
+	max-width: 180px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 助手正文外壳 */
+.yuna-chat-root .ref-msg-slot--assistant {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	min-width: 0;
+}
+
+.yuna-chat-root .ref-msg-assistant-body {
+	font-size: var(--void-font-size-md);
+	line-height: 1.55;
+	color: var(--void-fg-1);
+	min-width: 0;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+	padding: 0 16px;
+}
+
+/* 等待点 */
+.yuna-chat-root .ref-bubble-pending {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 16px;
+}
+
+.yuna-chat-root .ref-bubble-pending-dot {
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--void-fg-3);
+	opacity: 0.3;
+	animation: yuna-chat-pulse-dot 1.4s ease-in-out infinite;
+}
+
+.yuna-chat-root .ref-bubble-pending-dot:nth-child(2) {
+	animation-delay: 0.18s;
+}
+
+.yuna-chat-root .ref-bubble-pending-dot:nth-child(3) {
+	animation-delay: 0.36s;
+}
+
+@keyframes yuna-chat-pulse-dot {
+	0%,
+	80%,
+	100% {
+		opacity: 0.25;
+		transform: translateY(0);
+	}
+	40% {
+		opacity: 1;
+		transform: translateY(-3px);
+	}
+}
+
+/* 中止 / 失败标记 */
+.yuna-chat-root .ref-msg-aborted-tag,
+.yuna-chat-root .ref-msg-stopped {
+	margin-top: 4px;
+	padding: 0 16px;
+	font-size: var(--void-font-size-sm);
+	color: var(--void-fg-2);
+}
+
+.yuna-chat-root .ref-msg-stopped.is-error {
+	color: var(--void-status-danger);
+}
+
+/* ── 折叠箭头 ─────────────────────────────────────────────── */
+.yuna-chat-root .yuna-chat-chevron {
+	flex-shrink: 0;
+	opacity: 0.7;
+	transition: transform 0.18s var(--void-ease-out-expo);
+}
+
+.yuna-chat-root .yuna-chat-chevron.is-open {
+	transform: rotate(180deg);
+}
+
+/* ── 思考块 ───────────────────────────────────────────────── */
+.yuna-chat-root .ref-thought-block {
+	width: 100%;
+	max-width: min(100%, 720px);
+	margin-top: 4px;
+}
+
+.yuna-chat-root .ref-thought-head {
+	display: inline-flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 8px;
+	width: auto;
+	max-width: 100%;
+	padding: 7px 10px 7px 8px;
+	margin: 0;
+	border: 1px solid color-mix(in srgb, var(--void-border-soft) 92%, transparent);
+	background: color-mix(in srgb, var(--void-bg-1) 88%, transparent);
+	color: var(--void-thought-meta);
+	font-size: var(--void-font-size-sm);
+	font-weight: var(--void-font-weight-medium);
+	line-height: 1.3;
+	cursor: pointer;
+	font-family: inherit;
+	text-align: left;
+	border-radius: 12px;
+	transition:
+		color 0.16s ease,
+		background 0.18s ease,
+		border-color 0.18s ease;
+}
+
+.yuna-chat-root .ref-thought-head:hover {
+	color: var(--void-fg-2);
+	background: color-mix(in srgb, var(--void-bg-2) 92%, transparent);
+	border-color: var(--void-border);
+}
+
+.yuna-chat-root .ref-thought-head-indicator {
+	width: 8px;
+	height: 8px;
+	border-radius: var(--void-pill);
+	flex-shrink: 0;
+	background: color-mix(in srgb, var(--void-thought-meta) 82%, transparent);
+}
+
+.yuna-chat-root .ref-thought-head-label {
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-thought-panel {
+	margin-top: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-1);
+	max-height: 420px;
+	overflow-y: auto;
+}
+
+/* ── 工具分组卡 ───────────────────────────────────────────── */
+.yuna-chat-root .ref-tool-group {
+	width: 100%;
+	max-width: min(100%, 720px);
+	margin-top: 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-1);
+	overflow: hidden;
+}
+
+.yuna-chat-root .ref-tool-group-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	width: 100%;
+	padding: 9px 12px;
+	margin: 0;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-sm);
+	font-weight: var(--void-font-weight-semibold);
+	font-family: inherit;
+	cursor: pointer;
+	text-align: left;
+}
+
+.yuna-chat-root .ref-tool-group-head:hover {
+	background: var(--void-bg-2);
+}
+
+.yuna-chat-root .ref-tool-group-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-tool-group-steps {
+	list-style: none;
+	margin: 0;
+	padding: 0 12px 8px;
+}
+
+.yuna-chat-root .ref-tool-group-step {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 0;
+	border-top: 1px solid var(--void-border-soft);
+	font-size: var(--void-font-size-sm);
+	color: var(--void-fg-1);
+}
+
+.yuna-chat-root .ref-tool-group-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	flex-shrink: 0;
+	background: var(--void-fg-3);
+}
+
+.yuna-chat-root .ref-tool-group-step.is-running .ref-tool-group-dot {
+	background: var(--void-accent-cool);
+	animation: yuna-chat-pulse-dot 1.4s ease-in-out infinite;
+}
+
+.yuna-chat-root .ref-tool-group-step.is-done .ref-tool-group-dot {
+	background: var(--void-status-success);
+}
+
+.yuna-chat-root .ref-tool-group-step.is-error .ref-tool-group-dot {
+	background: var(--void-status-error);
+}
+
+.yuna-chat-root .ref-tool-group-step-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-tool-group-step-status {
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+/* ── 轮次操作栏 ───────────────────────────────────────────── */
+.yuna-chat-root .ref-turn-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	margin-top: 4px;
+	padding: 2px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: color-mix(in srgb, var(--void-bg-2) 92%, transparent);
+	box-shadow: var(--void-shadow-soft);
+	align-self: flex-end;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.14s ease-out;
+}
+
+.yuna-chat-root .ref-msg-slot:hover .ref-turn-actions,
+.yuna-chat-root .ref-msg-slot:focus-within .ref-turn-actions,
+.yuna-chat-root .ref-turn-actions.is-active {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.yuna-chat-root .ref-turn-actions__btn {
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: var(--void-radius-sm);
+	background: transparent;
+	color: var(--void-fg-2);
+	cursor: pointer;
+}
+
+.yuna-chat-root .ref-turn-actions__btn:hover:not(:disabled) {
+	color: var(--void-fg-0);
+	background: var(--void-bg-3);
+	border-color: var(--void-border-soft);
+}
+
+.yuna-chat-root .ref-turn-actions__btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+/* ── Markdown 正文 ────────────────────────────────────────── */
+.yuna-chat-root .ref-md-root {
+	font-size: var(--void-font-size-md);
+	line-height: 1.55;
+	color: var(--void-fg-1);
+	min-width: 0;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.yuna-chat-root .ref-md-root :first-child {
+	margin-top: 0;
+}
+
+.yuna-chat-root .ref-md-root :last-child {
+	margin-bottom: 0;
+}
+
+.yuna-chat-root .ref-md-root p {
+	margin: 0.5em 0;
+}
+
+.yuna-chat-root .ref-md-root h1,
+.yuna-chat-root .ref-md-root h2,
+.yuna-chat-root .ref-md-root h3 {
+	margin: 0 0 0.35em;
+	font-weight: var(--void-font-weight-semibold);
+	color: var(--void-fg-0);
+}
+
+.yuna-chat-root .ref-md-root h1 {
+	margin-top: 0.9em;
+	font-size: 1.25em;
+}
+
+.yuna-chat-root .ref-md-root h2 {
+	margin-top: 0.8em;
+	font-size: 1.15em;
+}
+
+.yuna-chat-root .ref-md-root h3 {
+	margin-top: 0.65em;
+	font-size: 1.02em;
+}
+
+.yuna-chat-root .ref-md-root ul,
+.yuna-chat-root .ref-md-root ol {
+	margin: 0.5em 0;
+	padding-left: 1.35em;
+}
+
+.yuna-chat-root .ref-md-root li {
+	margin: 0.25em 0;
+}
+
+.yuna-chat-root .ref-md-root hr {
+	height: 1px;
+	margin: 0.85em 0;
+	border: 0;
+	background: var(--void-border-soft);
+}
+
+.yuna-chat-root .ref-md-root pre {
+	margin: 0.65em 0;
+	padding: 12px 14px;
+	border-radius: var(--void-radius-md);
+	background: var(--surface-code-bg);
+	border: 1px solid var(--void-border-soft);
+	overflow: auto;
+	max-width: 100%;
+	color: var(--void-fg-1);
+	overflow-wrap: normal;
+	word-break: normal;
+}
+
+.yuna-chat-root .ref-md-root code {
+	font-family: var(--void-code-font-family);
+	font-size: 11px;
+}
+
+.yuna-chat-root .ref-md-root :not(pre) > code {
+	padding: 1px 5px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+	font-size: 0.9em;
+}
+
+.yuna-chat-root .ref-md-root pre code {
+	background: transparent;
+	padding: 0;
+	font-size: 11px;
+	line-height: 1.45;
+	color: inherit;
+	overflow-wrap: normal;
+	word-break: normal;
+}
+
+.yuna-chat-root .ref-md-root a {
+	color: var(--void-ring);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.yuna-chat-root .ref-md-root a:hover {
+	text-decoration: underline;
+}
+
+.yuna-chat-root .ref-md-table-scroll {
+	max-width: 100%;
+	overflow-x: auto;
+	margin: 0.75em 0;
+}
+
+.yuna-chat-root .ref-md-root table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--void-font-size-sm);
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	overflow: hidden;
+}
+
+.yuna-chat-root .ref-md-root thead {
+	background: color-mix(in srgb, var(--void-bg-2) 88%, var(--void-fg-0) 4%);
+}
+
+.yuna-chat-root .ref-md-root th,
+.yuna-chat-root .ref-md-root td {
+	padding: 8px 10px;
+	text-align: left;
+	border-bottom: 1px solid var(--void-border-soft);
+	vertical-align: top;
+}
+
+.yuna-chat-root .ref-md-root th {
+	font-weight: var(--void-font-weight-semibold);
+	color: var(--void-fg-1);
+}
+
+.yuna-chat-root .ref-md-root tbody tr:last-child td {
+	border-bottom: none;
+}
+
+.yuna-chat-root .ref-md-root blockquote {
+	margin: 0.5em 0;
+	padding-left: 12px;
+	border-left: 3px solid var(--void-border);
+	color: var(--void-fg-2);
+}
+
+.yuna-chat-root .ref-md-task-checkbox {
+	margin-right: 6px;
+	vertical-align: middle;
+	accent-color: var(--void-ring);
+}
+
+.yuna-chat-root .ref-thought-md-root {
+	font-size: var(--void-font-size-sm);
+	color: var(--void-thought-body);
+}
+
+/* ── 输入卡 ───────────────────────────────────────────────── */
+.yuna-chat-root .yuna-chat-composer {
+	position: relative;
+	flex-shrink: 0;
+	padding: 8px 12px 12px;
+}
+
+/* 输入卡与顶部/底部槽的纵向堆叠 */
+.yuna-chat-root .ref-composer-stack-with-branch {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 14px;
+	width: 100%;
+	min-width: 0;
+}
+
+/* 输入历史浏览指示 */
+.yuna-chat-root .yuna-chat-history-indicator {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0 2px 4px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+.yuna-chat-root .ref-composer-attachments {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.yuna-chat-root .ref-composer-attachment {
+	position: relative;
+	border-radius: var(--void-radius-md);
+	overflow: visible;
+}
+
+.yuna-chat-root .ref-composer-attachment-thumb {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-2);
+	color: var(--void-fg-2);
+	cursor: pointer;
+	overflow: hidden;
+}
+
+.yuna-chat-root .ref-composer-attachment-img {
+	display: block;
+	width: 56px;
+	height: 56px;
+	object-fit: cover;
+}
+
+.yuna-chat-root .ref-composer-attachment-file {
+	padding: 6px 10px;
+	font-size: var(--void-font-size-sm);
+	max-width: 160px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-composer-attachment-remove {
+	position: absolute;
+	top: -6px;
+	right: -6px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: 1px solid var(--void-border);
+	border-radius: 50%;
+	background: var(--void-bg-3);
+	color: var(--void-fg-1);
+	cursor: pointer;
+}
+
+.yuna-chat-root .ref-composer-attachment-remove:hover {
+	color: var(--void-fg-0);
+	background: var(--void-bg-2);
+}
+
+/* 圆角输入卡 */
+.yuna-chat-root .ref-capsule {
+	background: var(--surface-panel-bg-strong);
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-xl);
+	padding: 16px 18px 12px;
+	box-shadow: var(--shadow-floating);
+}
+
+.yuna-chat-root .ref-capsule--stacked-chat {
+	border-radius: 16px;
+	padding: 5px 10px 6px;
+	box-shadow: var(--shadow-floating);
+}
+
+.yuna-chat-root .ref-composer-stacked-body {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.yuna-chat-root .ref-capsule-input {
+	width: 100%;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-0);
+	font-size: var(--void-user-composer-font-size);
+	line-height: var(--void-user-composer-line-height);
+	resize: none;
+	outline: none;
+	font-family: inherit;
+}
+
+.yuna-chat-root .ref-capsule-input--stacked-chat {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 34px;
+	max-height: min(36vh, 440px);
+	padding: 5px 6px 6px;
+	overflow-y: auto;
+}
+
+.yuna-chat-root .ref-capsule-input::placeholder {
+	color: var(--void-fg-3);
+}
+
+.yuna-chat-root .ref-capsule-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 10px;
+}
+
+.yuna-chat-root .ref-capsule-bar--stacked {
+	gap: 6px 8px;
+	margin-top: 4px;
+	padding-top: 6px;
+	border-top: 1px solid var(--void-border-soft);
+}
+
+.yuna-chat-root .ref-capsule-bar-start {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.yuna-chat-root .ref-capsule-bar-end {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+	margin-left: auto;
+}
+
+.yuna-chat-root .ref-plus-anchor {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+}
+
+.yuna-chat-root .ref-plus-btn {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border-radius: 50%;
+	border: 1px solid var(--void-border);
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+	cursor: pointer;
+	transition:
+		background 0.12s ease,
+		border-color 0.12s ease;
+}
+
+.yuna-chat-root .ref-plus-btn:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--void-bg-3) 82%, var(--void-accent-soft) 18%);
+	border-color: color-mix(in srgb, var(--void-border) 76%, var(--void-accent) 24%);
+}
+
+.yuna-chat-root .ref-plus-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+.yuna-chat-root .ref-model-pill-anchor {
+	position: relative;
+	display: inline-flex;
+	flex-shrink: 0;
+}
+
+.yuna-chat-root .ref-model-pill {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	padding: 5px 9px;
+	border-radius: var(--void-pill);
+	border: 1px solid var(--void-border);
+	background: var(--void-bg-0);
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm);
+	cursor: pointer;
+	font-family: inherit;
+	max-width: 100%;
+	min-width: 0;
+	transition:
+		background 0.16s var(--void-ease-out-expo),
+		border-color 0.16s var(--void-ease-out-expo),
+		color 0.16s var(--void-ease-out-expo);
+}
+
+.yuna-chat-root .ref-model-pill:hover:not(:disabled) {
+	border-color: var(--void-fg-3);
+	color: var(--void-fg-0);
+}
+
+.yuna-chat-root .ref-model-pill[aria-expanded='true'] {
+	border-color: var(--void-fg-3);
+	color: var(--void-fg-0);
+	background: color-mix(in srgb, var(--void-bg-0) 92%, var(--void-fg-0) 8%);
+}
+
+.yuna-chat-root .ref-model-pill:disabled {
+	cursor: default;
+	opacity: 0.72;
+}
+
+.yuna-chat-root .ref-model-name {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	line-height: 1.35;
+	max-width: 160px;
+}
+
+.yuna-chat-root .ref-model-chev {
+	flex-shrink: 0;
+	opacity: 0.5;
+	transition: transform 0.22s var(--void-ease-out-expo);
+}
+
+.yuna-chat-root .ref-model-pill[aria-expanded='true'] .ref-model-chev {
+	transform: rotate(180deg);
+}
+
+.yuna-chat-root .ref-send-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	line-height: 0;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: none;
+	border-radius: var(--void-pill);
+	background: var(--void-fg-0);
+	color: var(--void-bg-0);
+	cursor: pointer;
+	flex-shrink: 0;
+	transition:
+		filter 0.12s ease,
+		transform 0.12s ease;
+}
+
+.yuna-chat-root .ref-send-btn:hover:not(:disabled) {
+	filter: brightness(1.05);
+}
+
+.yuna-chat-root .ref-send-btn:disabled {
+	opacity: 0.35;
+	cursor: not-allowed;
+}
+
+.yuna-chat-root .ref-send-btn.is-stop {
+	background: color-mix(in srgb, var(--void-bg-3) 92%, var(--void-border) 8%);
+	color: var(--void-fg-0);
+}
+
+.yuna-chat-root .ref-send-btn.is-stopping:disabled {
+	cursor: progress;
+	opacity: 0.72;
+}
+
+.yuna-chat-root .ref-send-icon {
+	display: block;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	flex-shrink: 0;
+}
+
+.yuna-chat-root .ref-inline-spinner {
+	display: inline-block;
+	width: 12px;
+	height: 12px;
+	flex-shrink: 0;
+	border: 2px solid currentColor;
+	border-top-color: transparent;
+	border-radius: 50%;
+	animation: yuna-chat-inline-spin 0.7s linear infinite;
+}
+
+.yuna-chat-root .ref-send-spinner {
+	width: 16px;
+	height: 16px;
+}
+
+@keyframes yuna-chat-inline-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* 斜杠提示 */
+.yuna-chat-root .yuna-chat-slash-hint {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-bottom: 6px;
+	padding: 6px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-1);
+	max-height: 220px;
+	overflow-y: auto;
+}
+
+.yuna-chat-root .yuna-chat-slash-hint-item {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	width: 100%;
+	padding: 6px 8px;
+	border: none;
+	border-radius: var(--void-radius-sm);
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-sm);
+	font-family: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.yuna-chat-root .yuna-chat-slash-hint-item:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.yuna-chat-root .yuna-chat-slash-hint-name {
+	flex-shrink: 0;
+	color: var(--void-ring);
+	font-family: var(--void-code-font-family);
+}
+
+.yuna-chat-root .yuna-chat-slash-hint-desc {
+	color: var(--void-fg-3);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 拖拽落点提示 */
+.yuna-chat-root .yuna-chat-composer.is-drag-over .ref-capsule {
+	border-color: var(--void-accent);
+	box-shadow: 0 0 0 2px var(--void-accent-soft);
+}
+
+.yuna-chat-root .yuna-chat-drop-hint {
+	position: absolute;
+	inset: 8px 12px 12px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border: 1px dashed var(--void-accent);
+	border-radius: var(--void-radius-lg);
+	background: var(--surface-panel-bg-strong);
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-sm);
+	pointer-events: none;
+}
+
+/* ── 模型浮层 ─────────────────────────────────────────────── */
+.yuna-chat-root .ref-model-dd {
+	position: absolute;
+	left: 0;
+	bottom: calc(100% + 8px);
+	z-index: 40;
+	box-sizing: border-box;
+	min-width: 220px;
+	max-width: 320px;
+	max-height: 320px;
+	padding: 6px;
+	overflow-y: auto;
+	border-radius: 12px;
+	border: 1px solid var(--void-border);
+	background: var(--void-bg-1);
+	box-shadow: var(--shadow-popover);
+}
+
+.yuna-chat-root .ref-model-dd-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 10px;
+	border-radius: var(--void-radius-sm);
+	color: var(--void-fg-1);
+	cursor: pointer;
+}
+
+.yuna-chat-root .ref-model-dd-row:hover,
+.yuna-chat-root .ref-model-dd-row:focus-visible {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+	outline: none;
+}
+
+.yuna-chat-root .ref-model-dd-row.is-selected {
+	background: var(--void-accent-soft);
+	color: var(--void-fg-0);
+}
+
+.yuna-chat-root .ref-model-dd-main {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+
+.yuna-chat-root .ref-model-dd-title-row {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+}
+
+.yuna-chat-root .ref-model-dd-label {
+	font-size: var(--void-font-size-md);
+	font-weight: var(--void-font-weight-medium);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-model-dd-sub {
+	font-size: var(--void-font-size-xs);
+	color: var(--void-fg-3);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-model-dd-check {
+	flex-shrink: 0;
+	color: var(--void-ring);
+	font-size: var(--void-font-size-sm);
+}
+
+.yuna-chat-root .ref-model-dd-empty {
+	padding: 14px 12px;
+}
+
+.yuna-chat-root .ref-model-dd-empty-text {
+	font-size: var(--void-font-size-sm);
+	color: var(--void-fg-3);
+}
+
+/* ── 图片灯箱 ─────────────────────────────────────────────── */
+.yuna-chat-lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: 3000;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 32px;
+	background: var(--void-overlay-scrim);
+}
+
+.yuna-chat-lightbox-image {
+	max-width: 100%;
+	max-height: 100%;
+	border-radius: var(--void-radius-md);
+	box-shadow: var(--shadow-popover);
+	object-fit: contain;
+}
+
+.yuna-chat-lightbox-close {
+	position: absolute;
+	top: 20px;
+	right: 20px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 1px solid var(--void-border);
+	border-radius: 50%;
+	background: var(--void-bg-1);
+	color: var(--void-fg-0);
+	cursor: pointer;
+}
