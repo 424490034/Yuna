@@ -1,5 +1,6 @@
 import { readLocal, writeLocal, removeLocal } from '../utils/localStore';
 import { subscribeColorSchemeChange } from '../utils/themeChangeBus';
+import { subscribeWindowTheme } from '../utils/themeBootstrap';
 import {
   loadTerminalTabsSnapshot,
   serializeTerminalTabsSnapshot,
@@ -323,6 +324,11 @@ function TerminalTabView({
     }
     // 主题变更热更新：统一走渲染层 applyTerminalTheme
     applyTerminalTheme(term, theme);
+    try {
+      term.refresh(0, term.rows - 1);
+    } catch {
+      /* info WebGL 上下文异常时忽略重绘失败，下次渲染自愈 */
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -1647,9 +1653,20 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
   }, [shell, refreshList]);
 
   useEffect(() => {
-    return subscribeColorSchemeChange(() => {
+    // info 与主题提交同源同步：commitTheme 写完根属性与外观变量后立即通知订阅者，
+    // info 仅靠根属性 MutationObserver 会在变量尚未落盘时快照到上一套配色，导致终端配色滞后一态
+    const syncThemeColors = () => {
       setThemeColors(readXtermThemeColors());
-    });
+    };
+    // info 挂载即同步一次：组件挂载可能早于本次主题写入完成
+    syncThemeColors();
+    const offWindowTheme = subscribeWindowTheme(syncThemeColors);
+    // info 属性批次兜底：不依赖订阅顺序时仍能跟随
+    const offScheme = subscribeColorSchemeChange(syncThemeColors);
+    return () => {
+      offWindowTheme();
+      offScheme();
+    };
   }, []);
 
   useEffect(() => {

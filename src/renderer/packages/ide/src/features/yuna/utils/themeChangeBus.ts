@@ -41,7 +41,12 @@ function readSurfaceSignature(): string {
 /** 以快照方式通知订阅者，允许回调内部取消订阅而不影响本轮分发 */
 function notify(listeners: Set<ThemeListener>): void {
 	for (const listener of Array.from(listeners)) {
-		listener();
+		// info 单个订阅者异常不得中断后续订阅者与后续批次（否则整类主题跟随永久失效）
+		try {
+			listener();
+		} catch (error) {
+			console.error('[themeChangeBus] listener failed', error);
+		}
 	}
 }
 

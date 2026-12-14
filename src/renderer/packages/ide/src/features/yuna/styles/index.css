@@ -5998,6 +5998,48 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   word-break: break-word;
 }
 
+/* markdown 图片：限制最大宽度、留占位高度，避免加载/断链导致布局抖动 */
+.ref-md-root .ref-md-image {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.ref-md-root .ref-md-image-el {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+/* 首帧未加载：固定最小高度，避免图片尺寸未知时正文跳动 */
+.ref-md-root .ref-md-image.is-loading .ref-md-image-el {
+  min-height: 72px;
+  min-width: 120px;
+}
+
+/* 加载失败：降级为可读芯片（保留 alt/地址信息，不展示原生破图） */
+.ref-md-root .ref-md-image.is-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.ref-md-root .ref-md-image-alt {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 /* 对话里模型/网络错误等助手行：与次要说明色区分，保证可见 */
 .ref-md-root--chat-error {
   color: var(--void-fg-0);

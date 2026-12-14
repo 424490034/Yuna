@@ -316,8 +316,8 @@
 
 | 编号 | 级别 | 现象 | 证据/根因线索 |
 |---|---|---|---|
-| **D5** | **缺陷（终端配色热切换）** | 应用主题热切换时**已打开的 xterm 实例配色不跟随**：连续 4 次 light→dark→light→dark 采样，`--void-bg-0` 与 `.xterm-scrollable-element` inline 背景**始终相反**（light 时 cssVar `#e8edf5`/xterm `rgb(17,23,28)`；dark 时 cssVar `#11171c`/xterm `rgb(232,237,245)`）。新开终端窗口/新会话则正确（见 16.8.1 TERM-9 正向）。即已存在实例的 themeColors **滞后一次切换** | 候选根因：`TerminalWindowSurface.tsx` L1649-1653 订阅 `subscribeColorSchemeChange` → `setThemeColors(readXtermThemeColors())`，而终端 theme 由 L2735 `getProfileThemeColors(sessionProfile, themeColors)` 派生；L319-326 的 `applyTerminalTheme(term, theme)` effect **无 `term.refresh` 兜底**（与 pty 路径 `usePtyTerminalViewSync.ts` L47-58 不一致）。需专项定位「订阅回调读取 CSS 变量时机 vs effect 依赖生效顺序」 |
-| W10 | 缺陷（markdown 图片） | 对话内 markdown `![]()` 图片：**无任何样式类**（`ref-md-image` 零匹配）、`.ref-md-root` 下**无 `img` 规则**（无 `max-width:100%`，宽图会溢出气泡）、**无 onError 兜底/失败占位**。断链图片实测渲染为原生破图 42×20 / 81×20 小方块，仅靠 alt 文本 | `ChatMarkdown.tsx` L322-346 元素覆盖无 `img`；`index.css` L5991-6196 无 img 规则。对比：工具结果媒体通道有 `MediaAttachmentView` 芯片兜底（L83-170） |
+| **D5** | **缺陷（终端配色热切换）→ 已修复** | 应用主题热切换时**已打开的 xterm 实例配色不跟随**：连续 4 次 light→dark→light→dark 采样，`--void-bg-0` 与 `.xterm-scrollable-element` inline 背景**始终相反**（light 时 cssVar `#e8edf5`/xterm `rgb(17,23,28)`；dark 时 cssVar `#11171c`/xterm `rgb(232,237,245)`）。新开终端窗口/新会话则正确（见 16.8.1 TERM-9 正向） | **根因**：`TerminalWindowSurface` 仅靠根属性 `MutationObserver`（`subscribeColorSchemeChange`）快照 CSS 变量；主题提交时 `data-color-scheme` 属性批次可早于 `--void-*` 内联变量落盘，快照到上一套配色后不再有配色变更通知 → 永久滞后一态（fiber hook 实证：切换后 `themeColors` state 恒为切换前值）。**修复**：改用 `subscribeWindowTheme`（`themeBootstrap.commitTheme` 在写完根属性与外观变量后同步通知）+ 挂载即同步一次，保留属性订阅兜底；`applyTerminalTheme` 后补 `term.refresh` 兜底。修复后 4 次切换 `cssVar`/`propBg`/`inlineBg` 完全同步。附 jest：`themeChangeBus` 新增「单订阅者异常不阻断其余订阅者与后续批次」用例（5/5 通过） |
+| W10 | 缺陷（markdown 图片）→ 已修复 | 对话内 markdown `![]()` 图片：**无任何样式类**、`.ref-md-root` 下**无 `img` 规则**（无 `max-width:100%`，宽图溢出气泡）、**无 onError 兜底**；断链图片实测退化为原生破图 42×20 小方块 | **修复**：`ChatMarkdown` 注入 `img` 渲染器 `MarkdownImage` — 加载中固定占位（120×72）、成功按真实比例展示、失败降级为 `.ref-md-image.is-error` 芯片（展示 alt/地址、`--void-bg-1` 底 + `--void-border-soft` 边、12px）。`index.css` 新增 `.ref-md-image*` 规则（明暗均用 `--void-*` 令牌）。实机复验：断链图渲染为 78×24 芯片（alt「界面测试图」可见），占位不再抖动。附 jest `chatMarkdownImage.test.tsx`（3/3 通过） |
 | TERM-2（补充） | 未实现 | 终端 tab 拖拽**仅支持会话重排**（`reorderSession`，`TerminalWindowSurface.tsx` L2307-2321），无拖出独立窗口能力；tab 右键菜单 7 项亦无「移动到新窗口」 | 源码定位；清单该项判为「未实现」而非待验 |
 
 #### 16.8.3 观察项修正（推翻上批 R4）
@@ -327,5 +327,5 @@
 #### 16.8.4 覆盖更新
 
 - 通过：G5-11（收口，dynamic-ui 通道 + 像素实证）、G5-14（占位稳定性收口）、TERM-9 初始渲染正向、深色像素级抽样。
-- 新缺陷：**D5 终端配色热切换滞后一态**（净新增，需专项修复）、W10 markdown 图片无样式/无兜底。
+- 缺陷修复：**D5 终端配色热切换滞后一态**（已修复 + 实机 4 次切换复验 + jest 回归）、**W10 markdown 图片无样式/无兜底**（已修复 + 实机芯片复验 + jest 3 用例）。
 - 仍待人工：MED-1 ask 图片 chips（需附件图片交互）、G5-08 live 相位、G1-06 慢步高亮精度、BR-1/BR-2、COL-1、TERM-9 全量配色方案矩阵（仅验 2 套内置）。

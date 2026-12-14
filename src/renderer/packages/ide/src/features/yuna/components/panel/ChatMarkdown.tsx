@@ -295,6 +295,48 @@ function MarkdownAnchor({ node: _node, href, children, ...props }: MarkdownAncho
 	);
 }
 
+/** markdown 图片属性（node 由 react-markdown 注入，不透传） */
+type MarkdownImageProps = ComponentProps<'img'> & { node?: unknown };
+
+/**
+ * markdown 图片：限制最大宽度并按真实比例回填，加载失败时降级为可读芯片。
+ * 原生 img 断链会退化为无样式破图（尺寸随 alt 抖动），故统一包裹占位与兜底。
+ * @param props 图片属性
+ * @returns 占位容器内图片或失败芯片
+ */
+function MarkdownImage({ node: _node, src, alt, ...props }: MarkdownImageProps) {
+	// info 加载态：error 降级为芯片，loading 保留固定占位高度避免布局跳动
+	const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>(src ? 'loading' : 'error');
+	/** 加载成功：切换为按真实比例展示 */
+	const handleLoad = useCallback(() => {
+		setStatus('loaded');
+	}, []);
+	/** 加载失败：切换为兜底芯片，避免原生破图 */
+	const handleError = useCallback(() => {
+		setStatus('error');
+	}, []);
+	const description = alt || src || '';
+	if (status === 'error') {
+		return (
+			<span className="ref-md-image is-error" title={src || description}>
+				<span className="ref-md-image-alt">{description}</span>
+			</span>
+		);
+	}
+	return (
+		<span className={`ref-md-image${status === 'loading' ? ' is-loading' : ''}`}>
+			<img
+				{...props}
+				src={src}
+				alt={alt ?? ''}
+				className="ref-md-image-el"
+				onLoad={handleLoad}
+				onError={handleError}
+			/>
+		</span>
+	);
+}
+
 /** markdown 表格属性（node 由 react-markdown 注入，不透传） */
 type MarkdownTableProps = ComponentProps<'table'> & { node?: unknown };
 
@@ -318,9 +360,10 @@ function MarkdownTable({ node: _node, children, ...props }: MarkdownTableProps) 
 	);
 }
 
-/** IDE markdown 元素覆盖：外部浏览器链接、隐藏空列表、表格滚动容器 */
+/** IDE markdown 元素覆盖：外部浏览器链接、隐藏空列表、表格滚动容器、图片占位兜底 */
 const markdownComponents: ChatUiMarkdownComponents = {
 	a: MarkdownAnchor,
+	img: MarkdownImage,
 	ul: ({ children, ...props }) => {
 		const items = visibleMarkdownChildren(children);
 		if (items.length === 0) {

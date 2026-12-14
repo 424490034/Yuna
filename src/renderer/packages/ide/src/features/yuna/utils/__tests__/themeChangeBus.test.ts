@@ -83,4 +83,25 @@ describe('themeChangeBus', () => {
     unsubscribers.push(subscribeColorSchemeChange(jest.fn()));
     expect(observeSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('单个订阅者抛错不阻断其余订阅者与后续批次', async () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const broken = jest.fn(() => {
+      throw new Error('boom');
+    });
+    const healthy = jest.fn();
+    unsubscribers.push(subscribeColorSchemeChange(broken));
+    unsubscribers.push(subscribeColorSchemeChange(healthy));
+
+    document.documentElement.setAttribute('data-color-scheme', 'light');
+    await flushMutations();
+    expect(broken).toHaveBeenCalledTimes(1);
+    expect(healthy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalled();
+
+    // info 后续批次仍需正常分发
+    document.documentElement.setAttribute('data-color-scheme', 'dark');
+    await flushMutations();
+    expect(healthy).toHaveBeenCalledTimes(2);
+  });
 });
