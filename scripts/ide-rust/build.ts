@@ -202,6 +202,19 @@ function finalizeAddonInstall(root: string, addonDir: string, addonPath: string)
   }
 }
 
+/** 把 napi 产物从包内 native 目录同步到 dist 安装目录，供后续发布与缓存记录使用。 */
+function installNapiArtifact(plan: BuildPlan, root: string): void {
+  const sourceAddon = path.join(root, 'rust', 'ide', 'packages', 'natives', 'native', plan.addonFileName);
+  if (!existsSync(sourceAddon)) {
+    throw new Error(`napi 构建结束但未找到产物 ${sourceAddon}`);
+  }
+  const addonDir = resolveAddonDir(root, process.platform, process.arch);
+  mkdirSync(addonDir, { recursive: true });
+  const addonPath = path.join(addonDir, plan.addonFileName);
+  copyFileSync(sourceAddon, addonPath);
+  finalizeAddonInstall(root, addonDir, addonPath);
+}
+
 /** 计算当前平台 addon 的安装路径。 */
 export function resolveAddonPath(platform: NodeJS.Platform, arch: string, root: string): string {
   return path.join(resolveAddonDir(root, platform, arch), `yuna_natives.${platform}-${arch}.node`);
@@ -347,6 +360,8 @@ export function runBuild(root: string = process.cwd(), argv: readonly string[] =
     if (result.status !== 0) {
       throw new Error(`构建失败：${plan.command} 退出码 ${result.status}`);
     }
+    // napi 只写入包内 native 目录，同步回 dist 后再统一发布
+    installNapiArtifact(plan, root);
   }
 
   // 构建成功后统一发布产物并记录缓存清单
