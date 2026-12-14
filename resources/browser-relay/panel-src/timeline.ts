@@ -22,6 +22,7 @@ export type TimelineEvent =
       result?: string;
       success?: boolean;
       detail?: unknown;
+      inputStream?: string;
     }
   | { id: string; kind: 'stopped'; reason: 'error' | 'aborted'; message?: string }
   | { id: string; kind: 'divider'; label: string; detail?: string }
@@ -40,6 +41,7 @@ export interface StepRow {
   result: string | undefined;
   success: boolean | undefined;
   detail: unknown;
+  inputStream: string | undefined;
   description: StepDescription;
 }
 
@@ -94,6 +96,7 @@ export function buildTimeline(events: readonly TimelineEvent[]): TimelineItem[] 
         result: event.result,
         success: event.success,
         detail: event.detail,
+        inputStream: event.inputStream,
         description: describeStep(event.name, event.args, event.intent),
       });
       group.stepCount += 1;

@@ -160,6 +160,7 @@ export function buildChatMessages(events: readonly TimelineEvent[]): ChatUiMessa
         ...(event.success !== undefined ? { success: event.success } : {}),
         ...(event.error !== undefined ? { statusLabel: event.error, error: event.error } : {}),
         ...(changes !== undefined ? { changes } : {}),
+        ...(event.inputStream !== undefined ? { inputStream: event.inputStream } : {}),
         ...exec,
       };
       toolGroup.steps.push(step);

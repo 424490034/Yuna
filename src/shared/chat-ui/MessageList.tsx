@@ -141,7 +141,12 @@ function DiffCard({ change }: { change: ChatUiToolChange }): ReactNode {
 function ToolStepCard({ t, step }: { t: ChatUiT; step: ChatUiToolStep }): ReactNode {
 	const [open, setOpen] = useState(false);
 	const hasChanges = (step.changes?.length ?? 0) > 0;
-	const hasBody = step.args !== undefined || step.result !== undefined || Boolean(step.error) || hasChanges;
+	const hasBody =
+		step.args !== undefined ||
+		step.result !== undefined ||
+		Boolean(step.error) ||
+		hasChanges ||
+		Boolean(step.inputStream);
 	const modifier = step.status === 'error' ? 'err' : step.status === 'done' ? 'ok' : 'pending';
 	const dotModifier = step.status === 'error' ? 'err' : 'ok';
 	return (
@@ -174,6 +179,12 @@ function ToolStepCard({ t, step }: { t: ChatUiT; step: ChatUiToolStep }): ReactN
 						<div className="ref-tool-card-section">
 							<div className="ref-tool-card-section-title">{t('chatUi.tool.args', '参数')}</div>
 							<pre className="ref-tool-card-pre">{formatToolArgs(step.args)}</pre>
+						</div>
+					) : null}
+					{step.args === undefined && step.inputStream ? (
+						<div className="ref-tool-card-section">
+							<div className="ref-tool-card-section-title">{t('chatUi.tool.inputStream', '参数（生成中）')}</div>
+							<pre className="ref-tool-card-pre">{step.inputStream}</pre>
 						</div>
 					) : null}
 					{step.result ? (

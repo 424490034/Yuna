@@ -1450,3 +1450,34 @@
 .yuna-chat-root .ref-agent-diff-line.is-meta {
 	color: var(--void-fg-3);
 }
+
+/* 动态组件围栏的安全预览卡 */
+.yuna-chat-root .ref-widget-block {
+	margin: 4px 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 10px;
+	background: var(--void-bg-1);
+	overflow: hidden;
+	font-size: 12px;
+}
+
+.yuna-chat-root .ref-widget-note {
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--void-border-soft);
+	color: var(--void-fg-2);
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.yuna-chat-root .ref-widget-source {
+	margin: 0;
+	padding: 8px 10px;
+	max-height: 240px;
+	overflow: auto;
+	color: var(--void-fg-1);
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
