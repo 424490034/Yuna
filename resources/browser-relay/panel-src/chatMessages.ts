@@ -2,6 +2,7 @@
 import type {
   ChatUiAssistantMessage,
   ChatUiMessage,
+  ChatUiToolChange,
   ChatUiToolGroupPart,
   ChatUiToolStatus,
   ChatUiThinkingPart,
@@ -25,6 +26,56 @@ function mapToolStatus(status: StepStatus): ChatUiToolStatus {
 function stepTitle(event: Extract<TimelineEvent, { kind: 'step' }>): string {
   const description = describeStep(event.name, event.args, event.intent);
   return event.status === 'running' ? description.live : description.done;
+}
+
+/** 从工具渲染细节中读取文件变更列表 */
+function readChanges(detail: unknown): ChatUiToolChange[] | undefined {
+  if (!detail || typeof detail !== 'object') {
+    return undefined;
+  }
+  const raw = (detail as { changes?: unknown }).changes;
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const changes: ChatUiToolChange[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const path = typeof record.path === 'string' ? record.path : '';
+    if (!path) {
+      continue;
+    }
+    changes.push({
+      path,
+      additions: typeof record.additions === 'number' ? record.additions : 0,
+      deletions: typeof record.deletions === 'number' ? record.deletions : 0,
+      ...(typeof record.diff === 'string' ? { diff: record.diff } : {}),
+      ...(typeof record.newStr === 'string' ? { newStr: record.newStr } : {}),
+      ...(record.isNew === true ? { isNew: true } : {}),
+    });
+  }
+  return changes.length > 0 ? changes : undefined;
+}
+
+/** 从工具渲染细节中读取执行元信息 */
+function readExecMeta(detail: unknown): {
+  exitCode?: number;
+  durationMs?: number;
+  timedOut?: boolean;
+  notice?: string;
+} {
+  if (!detail || typeof detail !== 'object') {
+    return {};
+  }
+  const record = detail as Record<string, unknown>;
+  return {
+    ...(typeof record.exitCode === 'number' ? { exitCode: record.exitCode } : {}),
+    ...(typeof record.durationMs === 'number' ? { durationMs: record.durationMs } : {}),
+    ...(record.timedOut === true ? { timedOut: true } : {}),
+    ...(typeof record.notice === 'string' ? { notice: record.notice } : {}),
+  };
 }
 
 /**
@@ -97,12 +148,21 @@ export function buildChatMessages(events: readonly TimelineEvent[]): ChatUiMessa
         toolGroup = { kind: 'tool-group', id: `tg-${event.id}`, steps: [] };
         assistant.parts.push(toolGroup);
       }
+      const changes = readChanges(event.detail);
+      const exec = readExecMeta(event.detail);
       const step = {
         id: event.id,
         title: stepTitle(event),
         status: mapToolStatus(event.status),
+        ...(event.name !== undefined ? { name: event.name } : {}),
+        ...(event.args !== undefined ? { args: event.args } : {}),
+        ...(event.result !== undefined ? { result: event.result } : {}),
+        ...(event.success !== undefined ? { success: event.success } : {}),
+        ...(event.error !== undefined ? { statusLabel: event.error, error: event.error } : {}),
+        ...(changes !== undefined ? { changes } : {}),
+        ...exec,
       };
-      toolGroup.steps.push(event.error !== undefined ? { ...step, statusLabel: event.error } : step);
+      toolGroup.steps.push(step);
       continue;
     }
 

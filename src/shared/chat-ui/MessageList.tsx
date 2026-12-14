@@ -11,6 +11,7 @@ import type {
 	ChatUiMessageRef,
 	ChatUiT,
 	ChatUiThinkingPart,
+	ChatUiToolChange,
 	ChatUiToolGroupPart,
 	ChatUiToolStep,
 	ChatUiUserMessage,
@@ -75,6 +76,126 @@ function stepStatusLabel(t: ChatUiT, step: ChatUiToolStep): string {
 	return t('chatUi.tool.pending', '等待中');
 }
 
+/** 格式化工具入参为可读文本 */
+function formatToolArgs(args: unknown): string {
+	if (typeof args === 'string') {
+		return args.slice(0, 4000);
+	}
+	try {
+		return JSON.stringify(args, null, 2).slice(0, 4000);
+	} catch {
+		return String(args);
+	}
+}
+
+/** 拆分统一 diff 为行（限制条数，避免超长） */
+function splitDiffLines(diff: string): string[] {
+	return diff.split('\n').slice(0, 200);
+}
+
+/** 判定单行 diff 的类型修饰符 */
+function diffLineClass(line: string): string {
+	if (line.startsWith('@@')) {
+		return 'is-meta';
+	}
+	if (line.startsWith('+++') || line.startsWith('---')) {
+		return 'is-meta';
+	}
+	if (line.startsWith('+')) {
+		return 'is-add';
+	}
+	if (line.startsWith('-')) {
+		return 'is-del';
+	}
+	return '';
+}
+
+/** 文件差异卡：文件名 + 增删统计 + 统一 diff 行 */
+function DiffCard({ change }: { change: ChatUiToolChange }): ReactNode {
+	const lines = change.diff ? splitDiffLines(change.diff) : change.newStr ? splitDiffLines(change.newStr) : [];
+	return (
+		<div className="ref-agent-diff-card" role="article">
+			<div className="ref-agent-diff-card-head">
+				<span className="ref-agent-diff-card-name" title={change.path}>
+					{change.path}
+				</span>
+				<span className="ref-agent-diff-card-stats">
+					{change.additions > 0 ? <span className="ref-agent-diff-stat-add">+{change.additions}</span> : null}
+					{change.deletions > 0 ? <span className="ref-agent-diff-stat-del">-{change.deletions}</span> : null}
+				</span>
+			</div>
+			{lines.length > 0 ? (
+				<div className="ref-agent-diff-lines" role="region">
+					{lines.map((line, index) => (
+						<div key={`${index}-${line.length}`} className={`ref-agent-diff-line ${diffLineClass(line)}`}>
+							{line || ' '}
+						</div>
+					))}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+/** 单个工具步骤卡：标题 + 状态 + 可展开参数/结果/文件差异 */
+function ToolStepCard({ t, step }: { t: ChatUiT; step: ChatUiToolStep }): ReactNode {
+	const [open, setOpen] = useState(false);
+	const hasChanges = (step.changes?.length ?? 0) > 0;
+	const hasBody = step.args !== undefined || step.result !== undefined || Boolean(step.error) || hasChanges;
+	const modifier = step.status === 'error' ? 'err' : step.status === 'done' ? 'ok' : 'pending';
+	const dotModifier = step.status === 'error' ? 'err' : 'ok';
+	return (
+		<div className={`ref-tool-card ref-tool-card--${modifier}`}>
+			<button
+				type="button"
+				className="ref-tool-card-header"
+				aria-expanded={open}
+				disabled={!hasBody}
+				onClick={() => setOpen((value) => !value)}
+			>
+				{step.status === 'running' ? (
+					<span className="ref-tool-card-spinner" aria-hidden />
+				) : (
+					<span className={`ref-tool-card-status-dot ref-tool-card-status-dot--${dotModifier}`} aria-hidden />
+				)}
+				<span className="ref-tool-card-label">{step.name || step.title}</span>
+				{step.name && step.title ? (
+					<span className="ref-tool-card-summary" title={step.title}>
+						{step.title}
+					</span>
+				) : null}
+				<span className="ref-tool-card-summary">{stepStatusLabel(t, step)}</span>
+				{hasBody ? <Chevron open={open} /> : null}
+			</button>
+			{step.error ? <div className="ref-tool-card-error-preview">{step.error}</div> : null}
+			{open && hasBody ? (
+				<div className="ref-tool-card-body">
+					{step.args !== undefined ? (
+						<div className="ref-tool-card-section">
+							<div className="ref-tool-card-section-title">{t('chatUi.tool.args', '参数')}</div>
+							<pre className="ref-tool-card-pre">{formatToolArgs(step.args)}</pre>
+						</div>
+					) : null}
+					{step.result ? (
+						<div className="ref-tool-card-section">
+							<div className="ref-tool-card-section-title">{t('chatUi.tool.result', '结果')}</div>
+							<pre className="ref-tool-card-pre">{step.result}</pre>
+						</div>
+					) : null}
+					{hasChanges ? (
+						<div className="ref-tool-card-section">
+							<div className="ref-tool-card-section-title">{t('chatUi.tool.changes', '文件变更')}</div>
+							{(step.changes ?? []).map((change) => (
+								<DiffCard key={change.path} change={change} />
+							))}
+						</div>
+					) : null}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
 /** 思考块：可折叠，默认展开 */
 function ThinkingBlock({ t, part }: { t: ChatUiT; part: ChatUiThinkingPart }): ReactNode {
 	const [open, setOpen] = useState(!part.defaultCollapsed);
@@ -108,10 +229,8 @@ function ToolGroupCard({ t, group }: { t: ChatUiT; group: ChatUiToolGroupPart })
 			{open ? (
 				<ul className="ref-tool-group-steps">
 					{group.steps.map((step) => (
-						<li key={step.id} className={`ref-tool-group-step is-${step.status}`}>
-							<span className="ref-tool-group-dot" aria-hidden />
-							<span className="ref-tool-group-step-title">{step.title}</span>
-							<span className="ref-tool-group-step-status">{stepStatusLabel(t, step)}</span>
+						<li key={step.id} className="ref-tool-group-step">
+							<ToolStepCard t={t} step={step} />
 						</li>
 					))}
 				</ul>

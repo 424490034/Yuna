@@ -42,6 +42,22 @@ export interface ChatUiAttachment {
 /** 工具步骤状态 */
 export type ChatUiToolStatus = 'pending' | 'running' | 'done' | 'error';
 
+/** 工具执行影响的文件变更 */
+export interface ChatUiToolChange {
+	/** 文件路径 */
+	path: string;
+	/** 新增行数 */
+	additions: number;
+	/** 删除行数 */
+	deletions: number;
+	/** 统一 diff 文本 */
+	diff?: string;
+	/** 新内容（新建/覆盖写入） */
+	newStr?: string;
+	/** 是否新建文件 */
+	isNew?: boolean;
+}
+
 /** 单个工具执行步骤 */
 export interface ChatUiToolStep {
 	/** 步骤唯一标识 */
@@ -54,6 +70,26 @@ export interface ChatUiToolStep {
 	statusLabel?: string;
 	/** 步骤详情（自定义卡片可消费） */
 	detail?: string;
+	/** 工具名 */
+	name?: string;
+	/** 工具入参 */
+	args?: unknown;
+	/** 工具结果文本 */
+	result?: string;
+	/** 工具是否成功 */
+	success?: boolean;
+	/** 失败信息 */
+	error?: string;
+	/** 文件变更（含统一 diff） */
+	changes?: ChatUiToolChange[];
+	/** 执行退出码 */
+	exitCode?: number;
+	/** 执行耗时（毫秒） */
+	durationMs?: number;
+	/** 是否超时 */
+	timedOut?: boolean;
+	/** 附加提示 */
+	notice?: string;
 }
 
 /** 一轮内的工具步骤分组 */

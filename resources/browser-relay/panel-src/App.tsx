@@ -198,6 +198,8 @@ export function App() {
   const rootRef = useRef<HTMLElement | null>(null);
   /** 「更多」菜单外层（用于点击外部关闭） */
   const moreWrapRef = useRef<HTMLDivElement | null>(null);
+  /** 工具渲染细节缓存（toolCallId → details，供卡片补挂） */
+  const toolDetailRef = useRef<Map<string, unknown>>(new Map());
 
   /** 全局 Esc 监听 */
   useEscapeListener();
@@ -246,6 +248,7 @@ export function App() {
       const stepId = frame.id ?? nextId('t');
       setEvents((prev) => {
         if (frame.status === 'call') {
+          const detail = toolDetailRef.current.get(stepId);
           return [
             ...prev,
             {
@@ -255,17 +258,27 @@ export function App() {
               args: frame.args,
               intent: frame.intent,
               status: 'running',
+              ...(detail !== undefined ? { detail } : {}),
             },
           ];
         }
+        const detail = frame.id ? toolDetailRef.current.get(frame.id) : undefined;
         const list = prev.slice();
         for (let index = list.length - 1; index >= 0; index -= 1) {
           const item = list[index];
           if (item.kind === 'step' && item.status === 'running' && (frame.id === undefined || item.id === frame.id)) {
             list[index] = {
               ...item,
-              status: frame.status === 'result' ? (frame.error ? 'error' : 'done') : 'running',
+              status:
+                frame.status === 'result'
+                  ? frame.success === false || frame.error
+                    ? 'error'
+                    : 'done'
+                  : 'running',
               ...(frame.error ? { error: frame.error } : {}),
+              ...(frame.result !== undefined ? { result: frame.result } : {}),
+              ...(frame.success !== undefined ? { success: frame.success } : {}),
+              ...(detail !== undefined ? { detail } : {}),
             };
             break;
           }
@@ -275,6 +288,22 @@ export function App() {
     },
     [nextId],
   );
+
+  /** 挂接工具渲染细节（tool_render_details）到对应步骤 */
+  const applyToolDetail = useCallback((frame: Extract<PanelFrame, { op: 'toolDetail' }>) => {
+    toolDetailRef.current.set(frame.id, frame.details);
+    setEvents((prev) => {
+      let changed = false;
+      const list = prev.map((item) => {
+        if (item.kind === 'step' && item.id === frame.id) {
+          changed = true;
+          return { ...item, detail: frame.details };
+        }
+        return item;
+      });
+      return changed ? list : prev;
+    });
+  }, []);
 
   /** 收尾当前回合 */
   const finishTurn = useCallback(
@@ -347,6 +376,9 @@ export function App() {
         case 'tool':
           appendTool(frame);
           return;
+        case 'toolDetail':
+          applyToolDetail(frame);
+          return;
         case 'done': {
           const aborted = frame.status === 'aborted';
           finishTurn(aborted ? 'aborted' : 'completed');
@@ -366,7 +398,7 @@ export function App() {
           return;
       }
     },
-    [appendDelta, appendTool, finishTurn, failTurn, applyFrameTheme],
+    [appendDelta, appendTool, applyToolDetail, finishTurn, failTurn, applyFrameTheme],
   );
 
   /** 建立连接并拉取模型目录 */

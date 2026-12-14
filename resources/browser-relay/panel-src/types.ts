@@ -47,6 +47,20 @@ export type PanelFrame =
       intent?: string;
       /** 失败信息（status=result 且失败时） */
       error?: string;
+      /** 工具结果文本（status=result 时） */
+      result?: string;
+      /** 工具是否成功（status=result 时） */
+      success?: boolean;
+    }
+  | {
+      op: 'toolDetail';
+      sessionKey: string;
+      /** 对应工具调用 id */
+      id: string;
+      /** 工具名 */
+      name?: string;
+      /** 工具渲染细节（含文件变更/diff 等） */
+      details: unknown;
     };
 
 /** 面板主题（跟随 IDE 外观） */

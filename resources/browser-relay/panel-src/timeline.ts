@@ -19,6 +19,9 @@ export type TimelineEvent =
       status: StepStatus;
       error?: string;
       point?: Point;
+      result?: string;
+      success?: boolean;
+      detail?: unknown;
     }
   | { id: string; kind: 'stopped'; reason: 'error' | 'aborted'; message?: string }
   | { id: string; kind: 'divider'; label: string; detail?: string }
@@ -34,6 +37,9 @@ export interface StepRow {
   status: StepStatus;
   error: string | undefined;
   point: Point | undefined;
+  result: string | undefined;
+  success: boolean | undefined;
+  detail: unknown;
   description: StepDescription;
 }
 
@@ -85,6 +91,9 @@ export function buildTimeline(events: readonly TimelineEvent[]): TimelineItem[] 
         status: event.status,
         error: event.error,
         point: event.point,
+        result: event.result,
+        success: event.success,
+        detail: event.detail,
         description: describeStep(event.name, event.args, event.intent),
       });
       group.stepCount += 1;

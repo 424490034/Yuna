@@ -107,7 +107,10 @@ export type PanelOutboundFrame =
       args?: unknown;
       intent?: string;
       error?: string;
-    };
+      result?: string;
+      success?: boolean;
+    }
+  | { op: 'toolDetail'; sessionKey: string; id: string; name?: string; details: unknown };
 
 /** 由主进程注入的实际能力端口 */
 export interface PanelChatPorts {
@@ -338,6 +341,13 @@ function buildToolFrame(
   if (error) {
     frame.error = error;
   }
+  const result = readNonEmptyString(record.result);
+  if (result) {
+    frame.result = result;
+  }
+  if (typeof record.success === 'boolean') {
+    frame.success = record.success;
+  }
   return frame;
 }
 
@@ -381,6 +391,23 @@ export function mapChatEventToOutbound(
       return buildToolFrame(record, sessionKey, 'result');
     case 'tool_progress':
       return buildToolFrame(record, sessionKey, 'progress');
+    case 'tool_render_details': {
+      const id = readNonEmptyString(record.toolCallId) ?? readNonEmptyString(record.id);
+      if (!id) {
+        return null;
+      }
+      const frame: Extract<PanelOutboundFrame, { op: 'toolDetail' }> = {
+        op: 'toolDetail',
+        sessionKey,
+        id,
+        details: record.details,
+      };
+      const name = readNonEmptyString(record.name);
+      if (name) {
+        frame.name = name;
+      }
+      return frame;
+    }
     default:
       return null;
   }

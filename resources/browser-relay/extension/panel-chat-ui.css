@@ -1472,3 +1472,211 @@
 	color: var(--void-fg-0);
 	cursor: pointer;
 }
+
+/* 工具卡：与编辑器右侧对话一致（标题/摘要/状态点/展开体） */
+.yuna-chat-root .ref-tool-card {
+	margin: 4px 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 10px;
+	background: var(--void-bg-1);
+	overflow: hidden;
+	font-size: 12px;
+}
+
+.yuna-chat-root .ref-tool-card--ok {
+	border-left: 2px solid var(--void-ring);
+}
+
+.yuna-chat-root .ref-tool-card--err {
+	border-left: 2px solid var(--void-status-danger);
+}
+
+.yuna-chat-root .ref-tool-card--pending {
+	border-left: 2px solid color-mix(in srgb, var(--void-fg-2) 40%, transparent);
+}
+
+.yuna-chat-root .ref-tool-card-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 6px 10px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-1);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.yuna-chat-root .ref-tool-card-header:hover {
+	background: var(--void-bg-2);
+}
+
+.yuna-chat-root .ref-tool-card-header:disabled {
+	cursor: default;
+}
+
+.yuna-chat-root .ref-tool-card-label {
+	flex: none;
+	color: var(--void-fg-0);
+	font-weight: 600;
+}
+
+.yuna-chat-root .ref-tool-card-summary {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-2);
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11px;
+}
+
+.yuna-chat-root .ref-tool-card-error-preview {
+	padding: 0 10px 6px;
+	overflow: hidden;
+	color: var(--void-status-danger);
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11px;
+	line-height: 1.5;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.yuna-chat-root .ref-tool-card-status-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--void-fg-2);
+}
+
+.yuna-chat-root .ref-tool-card-status-dot--ok {
+	background: var(--void-status-success);
+}
+
+.yuna-chat-root .ref-tool-card-status-dot--err {
+	background: var(--void-status-danger);
+}
+
+.yuna-chat-root .ref-tool-card-spinner {
+	flex: none;
+	width: 10px;
+	height: 10px;
+	border: 1.5px solid var(--void-border-soft);
+	border-top-color: var(--void-fg-2);
+	border-radius: 50%;
+	animation: yuna-tool-card-spin 0.8s linear infinite;
+}
+
+@keyframes yuna-tool-card-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.yuna-chat-root .ref-tool-card-body {
+	padding: 0 10px 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.yuna-chat-root .ref-tool-card-section-title {
+	color: var(--void-fg-2);
+	font-size: 11px;
+	font-weight: 600;
+	margin-bottom: 2px;
+}
+
+.yuna-chat-root .ref-tool-card-pre {
+	margin: 0;
+	padding: 6px 8px;
+	max-height: 240px;
+	overflow: auto;
+	border-radius: 8px;
+	background: var(--void-bg-2);
+	color: var(--void-fg-1);
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* 文件差异卡：文件名 + 增删统计 + 统一 diff 行 */
+.yuna-chat-root .ref-agent-diff-card {
+	margin: 4px 0;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 10px;
+	background: var(--void-bg-1);
+	overflow: hidden;
+	font-size: 12px;
+}
+
+.yuna-chat-root .ref-agent-diff-card-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+}
+
+.yuna-chat-root .ref-agent-diff-card-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-1);
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11px;
+}
+
+.yuna-chat-root .ref-agent-diff-card-stats {
+	flex: none;
+	display: inline-flex;
+	gap: 6px;
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11px;
+}
+
+.yuna-chat-root .ref-agent-diff-stat-add {
+	color: var(--void-status-success);
+}
+
+.yuna-chat-root .ref-agent-diff-stat-del {
+	color: var(--void-status-danger);
+}
+
+.yuna-chat-root .ref-agent-diff-lines {
+	max-height: 280px;
+	overflow: auto;
+	border-top: 1px solid var(--void-border-soft);
+	padding: 4px 0;
+	font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11px;
+	line-height: 1.5;
+}
+
+.yuna-chat-root .ref-agent-diff-line {
+	padding: 0 10px;
+	white-space: pre-wrap;
+	word-break: break-all;
+	color: var(--void-fg-2);
+}
+
+.yuna-chat-root .ref-agent-diff-line.is-add {
+	background: var(--void-status-success-soft);
+	color: var(--void-status-success);
+}
+
+.yuna-chat-root .ref-agent-diff-line.is-del {
+	background: var(--void-status-error-soft);
+	color: var(--void-status-danger);
+}
+
+.yuna-chat-root .ref-agent-diff-line.is-meta {
+	color: var(--void-fg-3);
+}

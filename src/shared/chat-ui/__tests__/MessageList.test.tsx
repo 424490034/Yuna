@@ -81,4 +81,39 @@ describe('MessageList', () => {
 		fireEvent.click(screen.getByRole('button', { name: '复制' }));
 		expect(onTurnAction).toHaveBeenCalledWith('copy', { index: 0, id: 'u2', role: 'user' });
 	});
+
+	it('工具卡展开显示参数/结果与文件差异', () => {
+		const messages: ChatUiMessage[] = [
+			{
+				kind: 'assistant',
+				id: 'a3',
+				parts: [
+					{
+						kind: 'tool-group',
+						id: 'tg3',
+						steps: [
+							{
+								id: 's3',
+								title: '编辑文件',
+								status: 'done',
+								name: 'edit_file',
+								args: { path: 'a.ts' },
+								result: '已修改',
+								changes: [
+									{ path: 'a.ts', additions: 1, deletions: 1, diff: '@@ -1 +1 @@\n-旧\n+新' },
+								],
+							},
+						],
+					},
+				],
+			},
+		];
+		render(<MessageList t={t} messages={messages} />);
+		fireEvent.click(screen.getByRole('button', { name: /edit_file/ }));
+		expect(screen.getByText('参数')).toBeInTheDocument();
+		expect(screen.getByText('结果')).toBeInTheDocument();
+		expect(screen.getByText('文件变更')).toBeInTheDocument();
+		expect(screen.getByText('已修改')).toBeInTheDocument();
+		expect(screen.getByText('+新')).toBeInTheDocument();
+	});
 });
