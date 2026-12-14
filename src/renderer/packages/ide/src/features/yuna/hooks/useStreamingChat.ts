@@ -1279,6 +1279,18 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				refreshThreadsThrottled();
 				return;
 			}
+			if (payload.type === 'loop_round_dispatched') {
+				// info 循环轮：主进程绕过渲染层发送路径直接开轮，需重挂该线程 in-flight 路由，
+				// info 否则本轮 delta/done 被下方门控丢弃（失去流式视图与停止键）；循环体已落库，回读补齐
+				rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setAwaitingReply(true);
+					rt.setStreamingThreadId(payload.threadId);
+					void rt.loadMessages(payload.threadId);
+				}
+				refreshThreadsThrottled();
+				return;
+			}
 			if (payload.type === 'queue_dispatched') {
 				// info 队列自动派发轮：主进程绕过渲染层发送路径直接开轮，需重挂该线程 in-flight 路由，
 				// 否则后续流式事件被下方门控丢弃（与 async_result/steer 同款重挂逻辑）

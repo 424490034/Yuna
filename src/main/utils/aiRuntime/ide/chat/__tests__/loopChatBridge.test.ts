@@ -9,6 +9,7 @@
 import { LOOP_DEFAULT_MAX_ROUNDS, LOOP_INTER_TURN_DELAY_MS } from '../loopCommandRuntime';
 import {
   type LoopChatBridgeDeps,
+  adoptLoopBody,
   describeLoopStatus,
   handleLoopCommand,
   loopMachine,
@@ -106,6 +107,123 @@ describe('handleLoopCommand 启动与子命令', () => {
     expect(loopMachine().getState('t5')).toBeNull();
   });
 
+  it('已启用时裸 /loop 关闭循环（开关语义）', () => {
+    const deps = makeDeps();
+    handleLoopCommand(deps, 't-toggle', '巡检');
+    const res = handleLoopCommand(deps, 't-toggle', '');
+    expect(res.ok).toBe(true);
+    expect(loopMachine().getState('t-toggle')).toBeNull();
+    expect(deps.results.some((text) => text.includes('已关闭'))).toBe(true);
+    expect(deps.events.some((event) => event.type === 'loop_state' && event.status === undefined)).toBe(true);
+  });
+
+  it('已启用时 /loop <prompt> 替换循环体（暂停态立即派发）', () => {
+    const deps = makeDeps();
+    handleLoopCommand(deps, 't-replace', '旧体');
+    settleLoopTurn(deps, 't-replace', 'aborted', Date.now());
+    expect(loopMachine().getState('t-replace')?.status).toBe('paused');
+    const res = handleLoopCommand(deps, 't-replace', '新体');
+    expect(res.ok).toBe(true);
+    const state = loopMachine().getState('t-replace');
+    expect(state?.status).toBe('running');
+    expect(state?.prompt).toBe('新体');
+    expect(deps.started[deps.started.length - 1]).toEqual({ threadId: 't-replace', text: '新体' });
+    expect(deps.results.some((text) => text.includes('已替换'))).toBe(true);
+  });
+
+  it('运行中 /loop <prompt> 替换循环体：仅替换，下一轮派发新体', () => {
+    jest.useFakeTimers();
+    try {
+      const deps = makeDeps();
+      handleLoopCommand(deps, 't-replace-run', '旧体');
+      expect(deps.started).toHaveLength(1);
+      // info 轮末已排下一轮（此刻仍捕获旧体），随后换体应在下一轮派发时生效
+      settleLoopTurn(deps, 't-replace-run', 'completed', Date.now());
+      const res = handleLoopCommand(deps, 't-replace-run', '新体');
+      expect(res.ok).toBe(true);
+      expect(loopMachine().getState('t-replace-run')?.prompt).toBe('新体');
+      expect(deps.started).toHaveLength(1);
+      expect(deps.results.some((text) => text.includes('当前轮结束后'))).toBe(true);
+      jest.advanceTimersByTime(LOOP_INTER_TURN_DELAY_MS + 10);
+      expect(deps.started).toHaveLength(2);
+      expect(deps.started[1]).toEqual({ threadId: 't-replace-run', text: '新体' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('条件评估期间换体：评估结论仍生效，下一轮派发新体', async () => {
+    jest.useFakeTimers();
+    try {
+      const deps = makeDeps();
+      const evalHolder: { resolve?: (verdict: LoopConditionVerdict) => void } = {};
+      deps.evaluateCondition = () =>
+        new Promise<LoopConditionVerdict>((resolve) => {
+          evalHolder.resolve = resolve;
+        });
+      handleLoopCommand(deps, 't-cond-replace', 'while check 旧体');
+      settleLoopTurn(deps, 't-cond-replace', 'completed', Date.now());
+      handleLoopCommand(deps, 't-cond-replace', '新体');
+      evalHolder.resolve?.({ kind: 'continue' });
+      await flushMicrotasks();
+      jest.advanceTimersByTime(LOOP_INTER_TURN_DELAY_MS + 10);
+      expect(deps.started[deps.started.length - 1]).toEqual({ threadId: 't-cond-replace', text: '新体' });
+      expect(loopMachine().getState('t-cond-replace')?.status).toBe('running');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+
+  it('已启用时带新上限/条件 → 拒绝并要求先关闭', () => {
+    const deps = makeDeps();
+    handleLoopCommand(deps, 't-bound', '巡检');
+    const res = handleLoopCommand(deps, 't-bound', '5 新体');
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('loop-already-active');
+    expect(deps.results.some((text) => text.includes('先执行 /loop 关闭'))).toBe(true);
+    expect(loopMachine().getState('t-bound')?.prompt).toBe('巡检');
+  });
+
+  it('派发每轮推送 loop_round_dispatched（渲染层重挂流式路由与停止键）', () => {
+    jest.useFakeTimers();
+    try {
+      const deps = makeDeps();
+      handleLoopCommand(deps, 't-dispatch-event', '巡检');
+      expect(deps.events.filter((event) => event.type === 'loop_round_dispatched')).toHaveLength(1);
+      settleLoopTurn(deps, 't-dispatch-event', 'completed', Date.now());
+      jest.advanceTimersByTime(LOOP_INTER_TURN_DELAY_MS + 10);
+      expect(deps.events.filter((event) => event.type === 'loop_round_dispatched')).toHaveLength(2);
+      expect(deps.events.filter((event) => event.type === 'loop_round_dispatched')[1]).toMatchObject({
+        threadId: 't-dispatch-event',
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('双腿路径：暂停恢复派发同样推送 loop_round_dispatched', () => {
+    const deps = makeDeps();
+    handleLoopCommand(deps, 't-dispatch-resume', '旧体');
+    settleLoopTurn(deps, 't-dispatch-resume', 'aborted', Date.now());
+    const before = deps.events.filter((event) => event.type === 'loop_round_dispatched').length;
+    handleLoopCommand(deps, 't-dispatch-resume', '新体');
+    expect(deps.events.filter((event) => event.type === 'loop_round_dispatched').length).toBe(before + 1);
+  });
+
+
+  it('adoptLoopBody：armed 首条提交成为循环体，运行中不换体', () => {
+    const deps = makeDeps();
+    handleLoopCommand(deps, 't-adopt', '');
+    expect(loopMachine().getState('t-adopt')?.status).toBe('armed');
+    const adopted = adoptLoopBody('t-adopt', '巡检');
+    expect(adopted.adopted).toBe(true);
+    expect(loopMachine().getState('t-adopt')?.prompt).toBe('巡检');
+    const whileRunning = adoptLoopBody('t-adopt', '插话');
+    expect(whileRunning.adopted).toBe(false);
+    expect(loopMachine().getState('t-adopt')?.prompt).toBe('巡检');
+  });
+
   it('stop 停止循环并回显已完成轮数', () => {
     const deps = makeDeps();
     handleLoopCommand(deps, 't6', '巡检');
@@ -185,19 +303,22 @@ describe('settleLoopTurn 轮末驱动', () => {
     expect(last).toMatchObject({ type: 'loop_state', status: 'running', round: 1 });
   });
 
-  it('失败轮立即停轮并给出失败文案', () => {
+  it('失败轮转暂停（保留声明与轮数）并给出暂停文案', () => {
     const deps = makeDeps();
     handleLoopCommand(deps, 't12', '巡检');
     settleLoopTurn(deps, 't12', 'failed', Date.now());
-    expect(loopMachine().getState('t12')).toBeNull();
-    expect(deps.results.some((text) => text.includes('失败'))).toBe(true);
+    const state = loopMachine().getState('t12');
+    expect(state?.status).toBe('paused');
+    expect(state?.prompt).toBeUndefined();
+    expect(deps.results.some((text) => text.includes('暂停'))).toBe(true);
+    expect(deps.events.some((event) => event.type === 'loop_state' && event.status === 'paused')).toBe(true);
   });
 
-  it('中止轮立即停轮', () => {
+  it('中止轮转暂停', () => {
     const deps = makeDeps();
     handleLoopCommand(deps, 't13', '巡检');
     settleLoopTurn(deps, 't13', 'aborted', Date.now());
-    expect(loopMachine().getState('t13')).toBeNull();
+    expect(loopMachine().getState('t13')?.status).toBe('paused');
     expect(deps.results.some((text) => text.includes('中止'))).toBe(true);
   });
 

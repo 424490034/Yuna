@@ -24,6 +24,7 @@ import {
   goalBudgetInputFromGoal,
   type GoalBudgetProgress,
 } from './goalBudgetProgress';
+import { judgeGoalSpawnBudget } from './goalBudgetGuard';
 import { renderGoalPrompt } from './goalPrompts';
 import { assertGoalTransition } from './goalTransitions';
 
@@ -32,6 +33,8 @@ interface GoalTurnSnapshot {
   turnId: string;
   baselineUsage: GoalTokenUsage;
   activeGoalId?: string;
+  /** 本轮是否启用预算硬熔断（轮开始时目标为 active 且有 token 预算） */
+  enforceBudget?: boolean;
 }
 
 /** 墙钟快照（时间入账锚点） */
@@ -60,6 +63,8 @@ export class GoalModeRuntime {
   #turnSnapshot: GoalTurnSnapshot | undefined;
   #wallClock: GoalWallClock;
   #budgetReportedFor: string | undefined;
+  /** 本轮预算熔断是否已触发（轮末消费一次，用于追加终态提示） */
+  #budgetStopTriggered = false;
   /** 记账串行队列尾：所有记账变更排队执行，防止并发交错覆盖 token/预算 */
   #accountingTail: Promise<void> = Promise.resolve();
 
@@ -164,13 +169,69 @@ export class GoalModeRuntime {
   /** 轮开始：记录记账基线并归属当前 goal（非记账态内部早退） */
   onTurnStart(turnId: string, baselineUsage: GoalTokenUsage): void {
     this.#turnSnapshot = { turnId, baselineUsage: { ...baselineUsage } };
+    // info 新轮重置熔断标记：上一轮迟到的标记不得带入本轮提示
+    this.#budgetStopTriggered = false;
     const state = this.#host.getState();
     if (state?.enabled && isAccountingStatus(state.goal)) {
       this.#turnSnapshot.activeGoalId = state.goal.id;
+      // info 仅「轮开始时目标仍 active 且有预算」才启用硬熔断：已 budget-limited 的目标
+      // info 视为用户主动继续：用户消息照常执行，只阻断自动续跑
+      this.#turnSnapshot.enforceBudget =
+        state.goal.status === 'active' && state.goal.tokenBudget !== undefined;
       if (this.#wallClock.activeGoalId !== state.goal.id) {
         this.#wallClock = { lastAccountedAt: this.#now(), activeGoalId: state.goal.id };
       }
     }
+  }
+
+  /** 轮内尚未过账的 token 增量（无快照/归属不符返回 0） */
+  #pendingTurnDelta(goalId: string): number {
+    const snapshot = this.#turnSnapshot;
+    if (!snapshot || snapshot.activeGoalId !== goalId) {
+      return 0;
+    }
+    return goalTokenDelta(this.#host.getCurrentUsage(), snapshot.baselineUsage);
+  }
+
+  /**
+   * 步边界预算熔断判定（stopWhen 每步完成后调用；纯读，仅在触发时置标记）
+   * 已用 = 已过账 tokensUsed + 本轮未过账增量；达到预算即停止后续步
+   */
+  shouldStopForBudget(): boolean {
+    const state = this.#host.getState();
+    if (!state?.enabled || !isAccountingStatus(state.goal)) {
+      return false;
+    }
+    if (this.#turnSnapshot?.enforceBudget !== true) {
+      return false;
+    }
+    const budget = state.goal.tokenBudget;
+    if (budget === undefined) {
+      return false;
+    }
+    const used = state.goal.tokensUsed + this.#pendingTurnDelta(state.goal.id);
+    if (used < budget) {
+      return false;
+    }
+    this.#budgetStopTriggered = true;
+    return true;
+  }
+
+  /** 消费本轮熔断标记（轮末追加终态提示后清除，防跨轮重复提示） */
+  consumeBudgetStopTriggered(): boolean {
+    const triggered = this.#budgetStopTriggered;
+    this.#budgetStopTriggered = false;
+    return triggered;
+  }
+
+  /** 子代理派发额度门判定（用量含轮内未过账增量；无目标/无预算放行） */
+  judgeSpawnBudget(): { allowed: boolean; message?: string } {
+    const state = this.#host.getState();
+    const goal = state?.enabled ? state.goal : undefined;
+    return judgeGoalSpawnBudget({
+      goal,
+      pendingTokens: goal ? this.#pendingTurnDelta(goal.id) : 0,
+    });
   }
 
   /** 工具完成：goal 工具自身跳过；其余 flush（steering allowed）（IDE onToolCompleted） */
@@ -332,6 +393,10 @@ export class GoalModeRuntime {
         'exceeded' && state.goal.status === 'active';
     if (flippedToBudgetLimited) {
       state.goal.status = 'budget-limited';
+      // info 本轮启用熔断时标记一次：轮末追加终态提示（自然结束跨线同样有提示）
+      if (this.#turnSnapshot?.enforceBudget === true) {
+        this.#budgetStopTriggered = true;
+      }
     }
 
     if (usage && this.#turnSnapshot?.activeGoalId === state.goal.id) {

@@ -2,20 +2,20 @@
  * /loop 循环运行时（上限熔断 + 循环状态机）
  *
  * 口径：
- * - 上限运行态由声明 + 启动时刻派生：轮数上限叠加热总时长闸，时长上限叠加缺省轮数闸（双向兜底防空转烧钱）；
- * - 状态机按线程隔离：armed（已启动待首个体）→ running（有循环体自动续跑）→ 停轮即清除（零痕迹）；
- * - 仅线程空闲时的提交可替换循环体，执行期插话仅排队不换体（状态机不提供运行中换体入口）；
- * - 失败/中止轮为终态直接停轮；轮数/时长熔断给出结构化停止参数与可操作提示；
+ * - 上限运行态由声明 + 启动时刻派生：只对用户显式声明的维度生效，未声明即无界；
+ * - 状态机按线程隔离：armed（已启动待首个体）→ running（有循环体自动续跑）→ paused（中止/失败后保留声明暂停）；
+ * - 空闲提交可采纳为循环体；显式换体（replacePrompt）在任意状态均生效，运行中仅替换、下一轮派发生效；
+ * - 失败/中止轮进入 paused（保留上限与轮数，下一条消息成为新循环体继续）；轮数/时长上限给出结构化停止参数与可操作提示；
  * - 本模块为纯逻辑（轮间定时由调用方按 interTurnDelayMs 与派发回调实现），不触 I/O。
  */
 
 import type { LoopConditionConfig, LoopLimitConfig } from './loopCommandCore';
 
-/** 缺省最大轮数（未显式给轮数时的保守兜底） */
-export const LOOP_DEFAULT_MAX_ROUNDS = 25;
+/** 缺省最大轮数（未显式给轮数时的无界占位，不设硬上限） */
+export const LOOP_DEFAULT_MAX_ROUNDS = Number.MAX_SAFE_INTEGER;
 
-/** 缺省总时长上限（毫秒，热总时长闸兜底） */
-export const LOOP_DEFAULT_TOTAL_DURATION_MS = 2 * 60 * 60 * 1000;
+/** 缺省总时长上限（毫秒；未显式给时长时为无界） */
+export const LOOP_DEFAULT_TOTAL_DURATION_MS = Number.POSITIVE_INFINITY;
 
 /** 轮间延迟（毫秒，给用户留出插话/中止窗口） */
 export const LOOP_INTER_TURN_DELAY_MS = 800;
@@ -34,23 +34,36 @@ export interface LoopLimitRuntime {
   totalDurationMs: number;
 }
 
-/** 由声明与启动时刻派生上限运行态（双向叠加兜底闸） */
-export function createLoopLimitRuntime(config: LoopLimitConfig, nowMs: number): LoopLimitRuntime {
-  if (config.kind === 'iterations') {
+/**
+ * 由声明与启动时刻派生上限运行态（无声明即无界；仅声明维度生效）
+ * @param config 用户显式声明的上限（undefined=无界）
+ * @param nowMs 启动时刻
+ */
+export function createLoopLimitRuntime(config: LoopLimitConfig | undefined, nowMs: number): LoopLimitRuntime {
+  if (config?.kind === 'iterations') {
     return {
       kind: 'iterations',
       maxRounds: config.iterations,
-      deadlineMs: nowMs + LOOP_DEFAULT_TOTAL_DURATION_MS,
+      deadlineMs: Number.POSITIVE_INFINITY,
       startAtMs: nowMs,
-      totalDurationMs: LOOP_DEFAULT_TOTAL_DURATION_MS,
+      totalDurationMs: Number.POSITIVE_INFINITY,
+    };
+  }
+  if (config?.kind === 'duration') {
+    return {
+      kind: 'duration',
+      maxRounds: Number.MAX_SAFE_INTEGER,
+      deadlineMs: nowMs + config.durationMs,
+      startAtMs: nowMs,
+      totalDurationMs: config.durationMs,
     };
   }
   return {
-    kind: 'duration',
-    maxRounds: LOOP_DEFAULT_MAX_ROUNDS,
-    deadlineMs: nowMs + config.durationMs,
+    kind: 'iterations',
+    maxRounds: Number.MAX_SAFE_INTEGER,
+    deadlineMs: Number.POSITIVE_INFINITY,
     startAtMs: nowMs,
-    totalDurationMs: config.durationMs,
+    totalDurationMs: Number.POSITIVE_INFINITY,
   };
 }
 
@@ -138,8 +151,8 @@ export function shouldSwapLoopPrompt(input: LoopSwapPromptInput): boolean {
   return input.threadIdle;
 }
 
-/** 循环运行态 */
-export type LoopRunStatus = 'armed' | 'running';
+/** 循环运行态（armed=待首个循环体 / running=循环中 / paused=用户中止或失败后暂停） */
+export type LoopRunStatus = 'armed' | 'running' | 'paused';
 
 /** 循环运行态快照（供状态行 UI / stop / status 查询） */
 export interface LoopRunState {
@@ -168,16 +181,20 @@ export interface LoopSettleResult {
 /**
  * 创建线程级循环状态机（多线程隔离；纯逻辑，轮间定时由调用方实现）
  *
- * @returns 状态机实例（start / stop / onTurnSettled / onIdleSubmit / getState）
+ * @returns 状态机实例（start / stop / pause / replacePrompt / onTurnSettled / onIdleSubmit / getState）
  */
 export function createLoopStateMachine(): {
   /** 启动循环（armed，等待首个循环体；条件模式附带条件声明） */
-  start: (threadId: string, limitConfig: LoopLimitConfig, nowMs: number, condition?: LoopConditionConfig) => LoopRunState | null;
+  start: (threadId: string, limitConfig: LoopLimitConfig | undefined, nowMs: number, condition?: LoopConditionConfig) => LoopRunState | null;
   /** 停止循环并返回停止前快照（无循环返回 null） */
   stop: (threadId: string) => LoopRunState | null;
+  /** 暂停循环（保留声明与轮数，清空循环体；无循环返回 null） */
+  pause: (threadId: string) => LoopRunState | null;
   /** 轮次结算推进（判定续跑或停轮；仅循环轮应调用） */
   onTurnSettled: (threadId: string, outcome: 'completed' | 'failed' | 'aborted', nowMs: number) => LoopSettleResult;
-  /** 空闲提交换体/锁体（armed 首个体与空闲换体共用；运行中不得调用） */
+  /** 显式替换循环体（任意状态生效；运行中仅替换、下一轮派发使用新体） */
+  replacePrompt: (threadId: string, prompt: string) => LoopRunState | null;
+  /** 空闲提交采纳循环体（armed 首个体、暂停后下一条消息恢复） */
   onIdleSubmit: (threadId: string, prompt: string) => LoopRunState | null;
   /** 查询运行态快照（无循环返回 null） */
   getState: (threadId: string) => LoopRunState | null;
@@ -208,6 +225,13 @@ export function createLoopStateMachine(): {
       states.delete(threadId);
       return { ...current };
     },
+    pause: (threadId) => {
+      const current = states.get(threadId);
+      if (!current) {
+        return null;
+      }
+      return put({ ...current, status: 'paused', prompt: undefined });
+    },
     onTurnSettled: (threadId, outcome, nowMs) => {
       const current = states.get(threadId);
       if (!current || !current.limit) {
@@ -227,6 +251,14 @@ export function createLoopStateMachine(): {
         state: put({ ...current, status: 'running', completedRounds: current.completedRounds + 1 }),
         decision,
       };
+    },
+    replacePrompt: (threadId, prompt) => {
+      const current = states.get(threadId);
+      if (!current) {
+        return null;
+      }
+      // info 显式换体：运行中仅更新循环体（下一轮派发读取新体），轮数预算不清零（防换体绕过上限）
+      return put({ ...current, status: 'running', prompt });
     },
     onIdleSubmit: (threadId, prompt) => {
       const current = states.get(threadId);

@@ -100,8 +100,8 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
   },
   {
     name: 'loop',
-    description: '按固定提示词循环执行（/loop stop 停止）',
-    inlineHint: '[stop|status|count|duration] [prompt]',
+    description: '按提示词循环执行（/loop 切换开关，/loop stop 停止）',
+    inlineHint: '[count|duration] [--while|--until <cond>] [prompt|stop|status]',
     subcommandOptional: true,
     subcommands: [
       { name: 'stop', description: '停止当前循环' },
