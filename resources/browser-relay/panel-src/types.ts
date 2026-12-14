@@ -71,7 +71,24 @@ export type PanelFrame =
       name?: string;
       /** 流式工具入参片段（JSON 文本） */
       partialJson: string;
-    };
+    }
+  | { op: 'download'; download: PanelDownload; tabId?: number };
+
+/** 下载跟踪项 */
+export interface PanelDownload {
+  /** 下载 id */
+  id: number;
+  /** 文件名/保存路径 */
+  filename?: string;
+  /** 状态：in_progress / complete / interrupted */
+  state?: string;
+  /** 已接收字节 */
+  bytesReceived?: number;
+  /** 总字节（-1 未知） */
+  totalBytes?: number;
+  /** 失败信息 */
+  error?: string;
+}
 
 /** 面板主题（跟随 IDE 外观） */
 export interface PanelTheme {

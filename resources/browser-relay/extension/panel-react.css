@@ -103,6 +103,56 @@
   cursor: default;
 }
 
+/* 下载跟踪条 */
+.relay-downloads {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-1);
+}
+
+.relay-downloads-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--void-fg-2);
+}
+
+.relay-download-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--void-fg-1);
+}
+
+.relay-download-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.relay-download-state {
+  flex: none;
+  color: var(--void-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.relay-download-row.is-complete .relay-download-state {
+  color: var(--void-status-success);
+}
+
+.relay-download-row.is-interrupted .relay-download-state {
+  color: var(--void-status-danger);
+}
+
 .relay-chips {
   display: flex;
   flex-wrap: wrap;
