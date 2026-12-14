@@ -58,6 +58,20 @@ export interface ChatUiToolChange {
 	isNew?: boolean;
 }
 
+/** 设备调用（xd://）派生数据 */
+export interface ChatUiXdevDispatch {
+	/** 设备工具名 */
+	tool: string;
+	/** 执行模式：执行 / 文档 */
+	mode: 'execute' | 'help';
+	/** 校验后的设备入参 */
+	args?: Record<string, unknown>;
+	/** 权限层：读 / 写 / 执行 */
+	tier?: 'read' | 'write' | 'exec';
+	/** 只读提示 */
+	readOnlyHint?: boolean;
+}
+
 /** 单个工具执行步骤 */
 export interface ChatUiToolStep {
 	/** 步骤唯一标识 */
@@ -92,6 +106,8 @@ export interface ChatUiToolStep {
 	notice?: string;
 	/** 流式工具入参片段（JSON 文本，生成中显示） */
 	inputStream?: string;
+	/** 设备调用派生数据（存在时渲染 xdev 专属卡） */
+	xdev?: ChatUiXdevDispatch;
 }
 
 /** 一轮内的工具步骤分组 */

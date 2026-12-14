@@ -116,4 +116,33 @@ describe('MessageList', () => {
 		expect(screen.getByText('已修改')).toBeInTheDocument();
 		expect(screen.getByText('+新')).toBeInTheDocument();
 	});
+
+	it('设备调用渲染 xdev 专属卡', () => {
+		const messages: ChatUiMessage[] = [
+			{
+				kind: 'assistant',
+				id: 'a4',
+				parts: [
+					{
+						kind: 'tool-group',
+						id: 'tg4',
+						steps: [
+							{
+								id: 's4',
+								title: '调用设备',
+								status: 'done',
+								name: 'write',
+								xdev: { tool: 'clash', mode: 'execute', tier: 'write', args: { proxy: 'on' } },
+							},
+						],
+					},
+				],
+			},
+		];
+		render(<MessageList t={t} messages={messages} />);
+		expect(screen.getByText('xd://clash')).toBeInTheDocument();
+		expect(screen.getByText('write')).toBeInTheDocument();
+		fireEvent.click(screen.getByText('xd://clash'));
+		expect(screen.getByText(/proxy/)).toBeInTheDocument();
+	});
 });

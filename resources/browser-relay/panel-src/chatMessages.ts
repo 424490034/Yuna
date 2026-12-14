@@ -10,6 +10,7 @@ import type {
 } from '../../../src/shared/chat-ui/types';
 import type { StepStatus, TimelineEvent } from './timeline';
 import { describeStep } from './describe';
+import { resolveXdev } from '../../../src/shared/chat-ui/xdev';
 
 /** 映射工具步骤状态到共享状态枚举 */
 function mapToolStatus(status: StepStatus): ChatUiToolStatus {
@@ -150,6 +151,7 @@ export function buildChatMessages(events: readonly TimelineEvent[]): ChatUiMessa
       }
       const changes = readChanges(event.detail);
       const exec = readExecMeta(event.detail);
+      const xdev = resolveXdev(event.detail, event.name, event.args);
       const step = {
         id: event.id,
         title: stepTitle(event),
@@ -161,6 +163,7 @@ export function buildChatMessages(events: readonly TimelineEvent[]): ChatUiMessa
         ...(event.error !== undefined ? { statusLabel: event.error, error: event.error } : {}),
         ...(changes !== undefined ? { changes } : {}),
         ...(event.inputStream !== undefined ? { inputStream: event.inputStream } : {}),
+        ...(xdev !== null ? { xdev } : {}),
         ...exec,
       };
       toolGroup.steps.push(step);
