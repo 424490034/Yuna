@@ -163,6 +163,8 @@ export type RoleModelSettings = {
 	translate?: string;
 	/** 文档格式清洗（转换前/后仅规范格式，不改写正文） */
 	formatClean?: string;
+	/** 文档内容美化（转换前把正文重构为目标格式友好的大纲；未配置回退 formatClean 与默认模型） */
+	formatBeautify?: string;
 	/** 计划模式角色（进入 plan 切换，退出恢复；未配置回落会话模型） */
 	plan?: string;
 	/** 实现档（prewalk 判定为「实现」后，下一轮切换到该角色模型；未配置保持会话模型） */
@@ -184,6 +186,7 @@ export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
 	'vision',
 	'translate',
 	'formatClean',
+	'formatBeautify',
 	'plan',
 	'implement',
 ];

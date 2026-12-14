@@ -13,6 +13,8 @@ export interface FileeSettings {
   installDir: string
   /** 转换前/后是否启用模型格式清洗（需先配置 formatClean 辅助模型） */
   cleanEnabled: boolean
+  /** 转换前是否启用模型内容美化（与格式清洗互斥，需先配置 formatBeautify 辅助模型） */
+  beautifyEnabled: boolean
   /** 文档类（Office）转 PDF 时是否优先使用 LibreOffice 直转（默认开） */
   pdfPreferLibreOffice: boolean
 }
@@ -21,6 +23,7 @@ export interface FileeSettings {
 export const DEFAULT_FILEE_SETTINGS: FileeSettings = {
   installDir: '',
   cleanEnabled: false,
+  beautifyEnabled: false,
   pdfPreferLibreOffice: true,
 }
 
@@ -81,6 +84,7 @@ export function getFileeSettings(): FileeSettings {
     return {
       installDir,
       cleanEnabled: (saved as Record<string, unknown>).cleanEnabled === true,
+      beautifyEnabled: (saved as Record<string, unknown>).beautifyEnabled === true,
       // info 仅显式 false 才关闭，缺省按开启处理
       pdfPreferLibreOffice: (saved as Record<string, unknown>).pdfPreferLibreOffice !== false,
     }
@@ -98,6 +102,17 @@ export function updateFileeSettings(patch: Partial<FileeSettings>): FileeSetting
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'cleanEnabled')) {
     next.cleanEnabled = patch.cleanEnabled === true
+    // info 格式清洗与内容美化互斥：开启一个立即关闭另一个
+    if (next.cleanEnabled) {
+      next.beautifyEnabled = false
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'beautifyEnabled')) {
+    next.beautifyEnabled = patch.beautifyEnabled === true
+    // info 格式清洗与内容美化互斥：开启一个立即关闭另一个
+    if (next.beautifyEnabled) {
+      next.cleanEnabled = false
+    }
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'pdfPreferLibreOffice')) {
     next.pdfPreferLibreOffice = patch.pdfPreferLibreOffice === true

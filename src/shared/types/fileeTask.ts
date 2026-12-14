@@ -18,6 +18,13 @@ export interface FileeFileResult {
     applied: boolean
     error?: string
   }
+  /** 内容美化结果（是否应用、失败原因、演示页数） */
+  beautify?: {
+    applied: boolean
+    error?: string
+    /** pptx 目标生成的演示页数 */
+    slides?: number
+  }
 }
 
 // info 任务进度（已完成源文件数 / 总数）

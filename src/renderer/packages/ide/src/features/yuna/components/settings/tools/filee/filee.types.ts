@@ -59,6 +59,13 @@ export interface FileeFileResult {
     applied: boolean
     error?: string
   }
+  /** 内容美化结果（是否应用、失败原因、演示页数） */
+  beautify?: {
+    applied: boolean
+    error?: string
+    /** pptx 目标生成的演示页数 */
+    slides?: number
+  }
 }
 
 // info 转换任务状态
@@ -130,6 +137,8 @@ export interface FileeSettingsResponse {
   configDir: string
   /** 是否启用模型格式清洗 */
   cleanEnabled: boolean
+  /** 是否启用模型内容美化（与格式清洗互斥） */
+  beautifyEnabled: boolean
   /** 文档类（Office）转 PDF 时是否优先使用 LibreOffice 直转 */
   pdfPreferLibreOffice: boolean
   /** 格式清洗实际生效的模型条目 id（显式配置或回退默认模型；不可用为空串） */
@@ -140,6 +149,14 @@ export interface FileeSettingsResponse {
   formatCleanInherited: boolean
   /** 是否存在可用的格式清洗模型（不可用时开关不可开启） */
   formatCleanConfigured: boolean
+  /** 内容美化实际生效的模型条目 id（显式配置或回退 formatClean/默认模型；不可用为空串） */
+  formatBeautifyModelId: string
+  /** 内容美化实际生效的模型展示名（不可用为空串） */
+  formatBeautifyModelLabel: string
+  /** 是否继承 formatClean/会话/全局默认模型（未显式配置 formatBeautify 角色） */
+  formatBeautifyInherited: boolean
+  /** 是否存在可用的内容美化模型（不可用时开关不可开启） */
+  formatBeautifyConfigured: boolean
 }
 
 // info 引擎状态

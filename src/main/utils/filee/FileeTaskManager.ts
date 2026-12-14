@@ -18,6 +18,7 @@ import { getFileeSettings } from './fileeSettings'
 import { partitionOfficePdfSources } from './officeFormats'
 import { resolveSofficePath, runSofficePdfBatch } from './officePdfService'
 import { startOfficePdfWatch } from './officeWatch'
+import { startContentWatch } from './contentWatch'
 import { resolveFormatCleanStage } from './formatCleanCore'
 import {
   createCleanTempDir,
@@ -26,6 +27,11 @@ import {
   removeCleanTempDir,
   resolveFormatCleanModelConfig,
 } from './formatCleanService'
+import { resolveBeautifyApplicability } from './formatBeautifyCore'
+import {
+  prepareBeautifiedSource,
+  resolveFormatBeautifyModelConfig,
+} from './formatBeautifyService'
 import type { FileeTask, FileeTaskStatus, FileeFileResult } from './types'
 import { emitFileeTaskChange } from './taskEvents'
 
@@ -55,6 +61,15 @@ const runningProcesses = new Map<string, ChildProcess>()
 
 // info 清洗阶段控制器表（模型调用可取消）
 const cleaningControllers = new Map<string, AbortController>()
+
+// info 静默任务集（监听任务派发的逐文件转换不广播事件，避免刷屏通知）
+const silentTaskIds = new Set<string>()
+
+// info 广播任务变化（静默任务跳过）
+function emitTask(task: FileeTask): void {
+  if (silentTaskIds.has(task.taskId)) return
+  emitFileeTaskChange(task)
+}
 
 // info 生成任务 ID（时间戳 + 序号，单调递增且可读）
 function nextTaskId(): string {
@@ -102,7 +117,7 @@ export function cancelFileeTask(taskId: string): boolean {
       watchStoppers.delete(taskId)
       task.status = 'cancelled'
       task.finishedAt = Date.now()
-      emitFileeTaskChange(task)
+      emitTask(task)
       return true
     }
     const child = watchProcesses.get(taskId)
@@ -112,13 +127,13 @@ export function cancelFileeTask(taskId: string): boolean {
     }
     task.status = 'cancelled'
     task.finishedAt = Date.now()
-    emitFileeTaskChange(task)
+    emitTask(task)
     return true
   }
   if (task.status === 'queued') {
     task.status = 'cancelled'
     task.finishedAt = Date.now()
-    emitFileeTaskChange(task)
+    emitTask(task)
     return true
   }
   // info 清洗阶段无 CLI 句柄：中止模型调用
@@ -128,7 +143,7 @@ export function cancelFileeTask(taskId: string): boolean {
     task.finishedAt = Date.now()
     cleaning.abort()
     cleaningControllers.delete(taskId)
-    emitFileeTaskChange(task)
+    emitTask(task)
     return true
   }
   // info running 态：杀掉运行中的 CLI 进程，close 回调里不再覆盖终态
@@ -138,7 +153,7 @@ export function cancelFileeTask(taskId: string): boolean {
     task.finishedAt = Date.now()
     child.kill()
     runningProcesses.delete(taskId)
-    emitFileeTaskChange(task)
+    emitTask(task)
     return true
   }
   return false
@@ -202,7 +217,7 @@ export function submitFileeConvert(input: {
   }
   tasks.set(task.taskId, task)
   pruneFinishedTasks()
-  emitFileeTaskChange(task)
+  emitTask(task)
   void convertQueue
     .add(() => runConvertTask(task, input))
     .catch((error: unknown) => {
@@ -211,7 +226,7 @@ export function submitFileeConvert(input: {
       task.error = error instanceof Error ? error.message : String(error)
       task.finishedAt = Date.now()
       aiLogger.error('[filee] convert task crashed:', task.taskId, error)
-      emitFileeTaskChange(task)
+      emitTask(task)
     })
   return task
 }
@@ -247,16 +262,38 @@ async function uniqueTargetPath(dir: string, fileName: string): Promise<string> 
 }
 
 // info 无输出目录时，按原文件名与 CLI 实际产物扩展名推导最终路径
-function resolveDefaultOutputPath(sourcePath: string, outputPath: string): string {
+function resolveDefaultOutputPath(
+  sourcePath: string,
+  outputPath: string,
+  sameExtSuffix = '.cleaned',
+): string {
   const outExt = path.extname(outputPath)
   const dir = path.dirname(sourcePath)
   const base = path.basename(sourcePath, path.extname(sourcePath))
   const finalPath = path.join(dir, `${base}${outExt}`)
   // info 目标与源同名同扩展时改写后缀，绝不覆盖源文件
   if (path.resolve(finalPath).toLowerCase() === path.resolve(sourcePath).toLowerCase()) {
-    return path.join(dir, `${base}.cleaned${outExt}`)
+    return path.join(dir, `${base}${sameExtSuffix}${outExt}`)
   }
   return finalPath
+}
+
+// info 直接产物（pptx/docx/md/txt）落到输出目录或源目录，重名加序号且绝不覆盖源文件
+async function placeDirectOutput(
+  tempPath: string,
+  sourcePath: string,
+  outputDir: string | undefined,
+): Promise<string> {
+  const ext = path.extname(tempPath)
+  const dir = outputDir ?? path.dirname(sourcePath)
+  const base = path.basename(sourcePath, path.extname(sourcePath))
+  const candidate = path.join(dir, `${base}${ext}`)
+  const targetPath =
+    path.resolve(candidate).toLowerCase() === path.resolve(sourcePath).toLowerCase()
+      ? await uniqueTargetPath(dir, `${base}.beautified${ext}`)
+      : await uniqueTargetPath(dir, `${base}${ext}`)
+  await moveConvertedFile(tempPath, targetPath)
+  return targetPath
 }
 
 // info 执行单个转换任务（队列回调）
@@ -267,22 +304,39 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
     task.status = 'error'
     task.error = 'filee-cli not installed'
     task.finishedAt = Date.now()
-    emitFileeTaskChange(task)
+    emitTask(task)
     return
   }
   task.status = 'running'
-  emitFileeTaskChange(task)
-  let cleanModelConfig: Awaited<ReturnType<typeof resolveFormatCleanModelConfig>> = null
+  emitTask(task)
+  // info 内容美化优先：启用时不再执行格式清洗（设置层已保证两者互斥）
+  let beautifyModelConfig: Awaited<ReturnType<typeof resolveFormatBeautifyModelConfig>> = null
   try {
-    cleanModelConfig = await resolveFormatCleanModelConfig(task.taskId)
+    beautifyModelConfig = await resolveFormatBeautifyModelConfig(task.taskId)
   } catch (error: unknown) {
-    aiLogger.warn('[filee] resolve format-clean model failed:', error)
-    cleanModelConfig = null
+    aiLogger.warn('[filee] resolve format-beautify model failed:', error)
+    beautifyModelConfig = null
+  }
+  let cleanModelConfig: Awaited<ReturnType<typeof resolveFormatCleanModelConfig>> = null
+  // info 内容美化开关开启时绝不再执行格式清洗（两者互斥，开关状态为准）
+  if (!getFileeSettings().beautifyEnabled) {
+    try {
+      cleanModelConfig = await resolveFormatCleanModelConfig(task.taskId)
+    } catch (error: unknown) {
+      aiLogger.warn('[filee] resolve format-clean model failed:', error)
+      cleanModelConfig = null
+    }
   }
   const decisions = task.sources.map((source) => resolveFormatCleanStage({ sourcePath: source, target: task.target }))
-  const needsClean = Boolean(cleanModelConfig) && decisions.some((decision) => decision.stage !== 'none')
+  const beautifyDecisions = task.sources.map((source) =>
+    resolveBeautifyApplicability({ sourcePath: source, target: task.target }),
+  )
+  const beautifyActive =
+    Boolean(beautifyModelConfig) && beautifyDecisions.some((decision) => decision.applicable)
+  const needsClean =
+    !beautifyActive && Boolean(cleanModelConfig) && decisions.some((decision) => decision.stage !== 'none')
   let tempDir: string | null = null
-  if (needsClean) {
+  if (beautifyActive || needsClean) {
     try {
       tempDir = await createCleanTempDir(task.taskId)
     } catch (error: unknown) {
@@ -294,19 +348,67 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
   if (cleanController) {
     cleaningControllers.set(task.taskId, cleanController)
   }
-  // info 无输出目录且启用清洗时，先输出到临时目录，再按原文件名搬回源目录
-  const useTempOutput = Boolean(cleanModelConfig && tempDir && !task.outputDir)
+  // info 无输出目录且启用模型处理时，先输出到临时目录，再按原文件名搬回源目录
+  const useTempOutput = Boolean((beautifyActive || cleanModelConfig) && tempDir && !task.outputDir)
   const effectiveOutputDir = useTempOutput ? path.join(tempDir as string, 'out') : task.outputDir
   const effectiveSources = [...task.sources]
   // info 临时源路径 → 原路径（结果归属还原用）
   const sourceMap = new Map<string, string>()
   // info 原路径（归一）→ 前置清洗结果
   const preCleanState = new Map<string, { stage: 'pre'; applied: boolean; error?: string }>()
+  // info 源下标 → 内容美化结果
+  const beautifyState = new Map<number, { applied: boolean; error?: string; slides?: number }>()
+  // info 源下标 → 直接产物临时路径
+  const directOutputs = new Map<number, string>()
+  // info 已替换为美化 Markdown 临时源的源下标（CLI 失败时回退原文件）
+  const beautifiedCliIndices = new Set<number>()
   try {
     if (effectiveOutputDir) {
       await fs.mkdir(effectiveOutputDir, { recursive: true })
     }
-    if (cleanModelConfig && tempDir) {
+    if (beautifyActive && beautifyModelConfig && tempDir) {
+      for (let index = 0; index < effectiveSources.length; index += 1) {
+        if (isTaskCancelled(task)) return
+        if (!beautifyDecisions[index].applicable) continue
+        const original = effectiveSources[index]
+        try {
+          const prepared = await prepareBeautifiedSource({
+            sourcePath: original,
+            target: task.target,
+            modelConfig: beautifyModelConfig,
+            tempDir,
+            slot: index,
+            ...(cleanController ? { signal: cleanController.signal } : {}),
+          })
+          if (prepared.applied) {
+            beautifyState.set(index, {
+              applied: true,
+              ...(typeof prepared.slides === 'number' ? { slides: prepared.slides } : {}),
+            })
+            if (prepared.directOutput) {
+              directOutputs.set(index, prepared.directOutput)
+            } else if (prepared.cliSource) {
+              effectiveSources[index] = prepared.cliSource
+              beautifiedCliIndices.add(index)
+            }
+          } else {
+            beautifyState.set(index, {
+              applied: false,
+              ...(prepared.error ? { error: prepared.error } : {}),
+            })
+          }
+        } catch (error: unknown) {
+          beautifyState.set(index, {
+            applied: false,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+      for (let index = 0; index < task.sources.length; index += 1) {
+        sourceMap.set(path.resolve(effectiveSources[index]).toLowerCase(), task.sources[index])
+      }
+    }
+    if (!beautifyActive && cleanModelConfig && tempDir) {
       for (let index = 0; index < effectiveSources.length; index += 1) {
         if (isTaskCancelled(task)) return
         if (decisions[index].stage !== 'pre') continue
@@ -338,19 +440,42 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
         sourceMap.set(path.resolve(effectiveSources[index]).toLowerCase(), task.sources[index])
       }
     }
-    // info 分流：Office→PDF 且启用设置时优先走 LibreOffice，其余/回退走 filee-cli
-    const preferOffice = getFileeSettings().pdfPreferLibreOffice
-    const sofficePath = preferOffice ? resolveSofficePath() : null
-    const { officeIndices, otherIndices: cliIndices } = partitionOfficePdfSources({
-      sources: effectiveSources,
-      target: task.target,
-      enabled: Boolean(sofficePath),
-    })
-    // info 各源最终产物/错误（按 effectiveSources 下标）
+    // info 各源最终产物/错误（按任务源下标）
     const finalOutputs = new Map<number, string>()
     const finalErrors = new Map<number, string>()
     // info 无用户输出目录时，转换产物需搬回源目录（保持原文件名）
     const relocateToSource = !task.outputDir
+    // info 直接产物（pptx/docx/纯文本）先落盘；落盘失败回退普通转换
+    for (const [index, tempPath] of directOutputs) {
+      if (isTaskCancelled(task)) return
+      const mapped = sourceMap.get(path.resolve(effectiveSources[index]).toLowerCase()) ?? task.sources[index]
+      try {
+        finalOutputs.set(index, await placeDirectOutput(tempPath, mapped, task.outputDir))
+      } catch (error: unknown) {
+        beautifyState.set(index, {
+          applied: false,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        directOutputs.delete(index)
+      }
+    }
+    // info 剩余待转换源（直接产物之外）
+    const pendingIndices = task.sources
+      .map((_source, index) => index)
+      .filter((index) => !finalOutputs.has(index))
+    const pendingSources = pendingIndices.map((index) => effectiveSources[index])
+    // info 分流：Office→PDF 且启用设置时优先走 LibreOffice，其余/回退走 filee-cli
+    const preferOffice = getFileeSettings().pdfPreferLibreOffice
+    const sofficePath = preferOffice ? resolveSofficePath() : null
+    const { officeIndices: officeLocalIndices, otherIndices: cliLocalIndices } = partitionOfficePdfSources({
+      sources: pendingSources,
+      target: task.target,
+      enabled: Boolean(sofficePath),
+    })
+    const officeIndices = officeLocalIndices.map((local) => pendingIndices[local])
+    const cliIndices = cliLocalIndices.map((local) => pendingIndices[local])
+    task.progress = { completed: finalOutputs.size, total: task.sources.length }
+    emitTask(task)
     // info LibreOffice 分支：命中项批量转换，失败项回退 filee-cli
     if (officeIndices.length > 0 && sofficePath) {
       const officeOutDir = effectiveOutputDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-soffice-')))
@@ -385,7 +510,7 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
       }
       cliIndices.sort((a, b) => a - b)
       task.progress = { completed: finalOutputs.size, total: task.sources.length }
-      emitFileeTaskChange(task)
+      emitTask(task)
     }
     // info filee-cli 分支（未命中 Office 或 LibreOffice 回退项）
     let cliCode = 0
@@ -406,7 +531,7 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
         const completed = countCompletedSources(cliSources, streamStdout, streamStderr)
         if (finalOutputs.size + completed > (task.progress?.completed ?? 0)) {
           task.progress = { completed: finalOutputs.size + completed, total: task.sources.length }
-          emitFileeTaskChange(task)
+          emitTask(task)
         }
       }
       // info 先占位运行表，onSpawn 后替换为实际句柄（占位用最小对象，kill 由 cliProcess 兜底）
@@ -435,7 +560,11 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
         const mapped = sourceMap.get(path.resolve(effectiveSources[index]).toLowerCase()) ?? task.sources[index] ?? item.source
         // info 临时输出搬回源目录（保持原文件名）
         if (useTempOutput && output) {
-          const finalPath = resolveDefaultOutputPath(mapped, output)
+          const finalPath = resolveDefaultOutputPath(
+            mapped,
+            output,
+            beautifiedCliIndices.has(index) ? '.beautified' : '.cleaned',
+          )
           await moveConvertedFile(output, finalPath)
           output = finalPath
         }
@@ -447,6 +576,54 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
         }
       }
     }
+    // info 美化临时源转换失败时回退原文件，避免美化让原本可转换的文件失败
+    const beautifyFallbackIndices = cliIndices.filter(
+      (index) => beautifiedCliIndices.has(index) && finalErrors.has(index) && !isTaskCancelled(task),
+    )
+    if (beautifyFallbackIndices.length > 0) {
+      const fallbackSources = beautifyFallbackIndices.map((index) => task.sources[index])
+      const fallbackArgs = buildConvertArgs({
+        sources: fallbackSources,
+        target: task.target,
+        outputDir: effectiveOutputDir,
+        quality: input.quality,
+        extraArgs: input.extraArgs,
+      })
+      const placeholderFallback = { kill: () => false } as unknown as ChildProcess
+      runningProcesses.set(task.taskId, placeholderFallback)
+      try {
+        const fallback = await runCliProcess(cliPath, fallbackArgs, {
+          timeoutMs: 30 * 60 * 1000,
+          onSpawn: (child) => runningProcesses.set(task.taskId, child),
+        })
+        runningProcesses.delete(task.taskId)
+        const fallbackParsed = parseConvertResults(
+          fallbackSources,
+          fallback.stdout,
+          fallback.stderr,
+          fallback.code,
+        )
+        for (let offset = 0; offset < fallbackParsed.length; offset += 1) {
+          const index = beautifyFallbackIndices[offset]
+          const item = fallbackParsed[offset]
+          if (item.error || !item.output) continue
+          let output = item.output
+          const mapped = task.sources[index] ?? item.source
+          if (useTempOutput && output) {
+            const finalPath = resolveDefaultOutputPath(mapped, output)
+            await moveConvertedFile(output, finalPath)
+            output = finalPath
+          }
+          finalOutputs.set(index, output)
+          finalErrors.delete(index)
+          // info 标注已回退普通转换，产物仍可用
+          beautifyState.set(index, { applied: false, error: 'beautify-fallback' })
+        }
+      } catch (error: unknown) {
+        runningProcesses.delete(task.taskId)
+        aiLogger.warn('[filee] beautify fallback conversion failed:', error)
+      }
+    }
     // info 汇总逐文件结果（保持源顺序），按需做后置清洗
     task.results = []
     for (let index = 0; index < task.sources.length; index += 1) {
@@ -455,6 +632,7 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
       const output = finalOutputs.get(index)
       const errorMessage = finalErrors.get(index)
       let clean: FileeFileResult['clean'] = preCleanState.get(path.resolve(mapped).toLowerCase())
+      const beautify = beautifyState.get(index)
       if (cleanModelConfig && tempDir && output && !errorMessage && !isTaskCancelled(task)) {
         const decision = resolveFormatCleanStage({ sourcePath: mapped, target: task.target })
         if (decision.stage === 'post') {
@@ -482,6 +660,7 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
       if (output) result.output = output
       if (errorMessage) result.error = errorMessage
       if (clean) result.clean = clean
+      if (beautify) result.beautify = beautify
       task.results.push(result)
     }
     // info 取消竞态防护：进程被杀后取消方先行标记，此处不再覆盖
@@ -515,8 +694,33 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
         total: task.sources.length,
       }
       aiLogger.info(`[filee] task ${task.taskId} finished: ${task.status}`)
-      emitFileeTaskChange(task)
+      emitTask(task)
     }
+  }
+}
+
+// info 内部逐文件转换：不注册任务列表、不广播事件，供监听任务复用完整转换管线
+export async function convertFileeSourcesInline(input: {
+  sources: string[]
+  target: string
+  outputDir?: string
+}): Promise<FileeFileResult[]> {
+  const task: FileeTask = {
+    taskId: nextTaskId(),
+    kind: 'convert',
+    status: 'queued',
+    sources: [...input.sources],
+    target: input.target,
+    outputDir: input.outputDir,
+    results: [],
+    createdAt: Date.now(),
+  }
+  silentTaskIds.add(task.taskId)
+  try {
+    await runConvertTask(task, {})
+    return task.results
+  } finally {
+    silentTaskIds.delete(task.taskId)
   }
 }
 
@@ -539,6 +743,25 @@ export function submitFileeWatch(input: { folder: string; target: string; output
     task.error = 'filee-cli not installed'
     return task
   }
+  // info 启用内容美化时改由应用侧监听，逐文件复用完整转换管线（含模型处理）
+  if (getFileeSettings().beautifyEnabled) {
+    const handle = startContentWatch({
+      ...(input.outputDir ? { outputDir: input.outputDir } : {}),
+      folder: input.folder,
+      target: input.target,
+      moveOriginals: input.moveOriginals === true,
+      convert: (sources, target, outputDir) =>
+        convertFileeSourcesInline({ sources, target, outputDir }),
+      onResult: (result) => {
+        task.results.push(result)
+        task.progress = { completed: task.results.length, total: task.results.length }
+        emitTask(task)
+      },
+      isCancelled: () => task.status === 'cancelled',
+    })
+    watchStoppers.set(task.taskId, handle.stop)
+    return task
+  }
   // info 目标为 PDF 且启用 LibreOffice 优先时，接管为原生监听（Office→soffice，其余→filee-cli）
   if (
     input.target.trim().toLowerCase() === 'pdf' &&
@@ -552,7 +775,7 @@ export function submitFileeWatch(input: { folder: string; target: string; output
       onResult: (result) => {
         task.results.push(result)
         task.progress = { completed: task.results.length, total: task.results.length }
-        emitFileeTaskChange(task)
+        emitTask(task)
       },
       isCancelled: () => task.status === 'cancelled',
     })

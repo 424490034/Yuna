@@ -20,6 +20,7 @@ const ROLE_LABEL_KEYS: Record<string, string> = {
 	vision: 'settings.roleModels.vision.label',
 	translate: 'settings.roleModels.translate.label',
 	formatClean: 'settings.roleModels.formatClean.label',
+	formatBeautify: 'settings.roleModels.formatBeautify.label',
 };
 
 /** 分组标题行高度估算补偿（与 slash 菜单分组标题行高同量级） */

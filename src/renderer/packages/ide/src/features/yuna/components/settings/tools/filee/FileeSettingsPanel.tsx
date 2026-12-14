@@ -9,6 +9,7 @@ import { FileeCliCard } from './components/FileeCliCard'
 import { FileeEngineList } from './components/FileeEngineList'
 import { FileeConvertForm } from './components/FileeConvertForm'
 import { FileeCleanCard } from './components/FileeCleanCard'
+import { FileeBeautifyCard } from './components/FileeBeautifyCard'
 import { FileePdfPreferCard } from './components/FileePdfPreferCard'
 import { FileeWatchForm } from './components/FileeWatchForm'
 import { FileeTaskList } from './components/FileeTaskList'
@@ -59,6 +60,16 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
       void settingsController
         .save({ cleanEnabled: next })
         .catch(() => message.error(t('settings.filee.clean.saveFailed')))
+    },
+    [settingsController, t],
+  )
+
+  // info 切换内容美化开关（与格式清洗互斥，保存失败提示）
+  const handleToggleBeautify = useCallback(
+    (next: boolean) => {
+      void settingsController
+        .save({ beautifyEnabled: next })
+        .catch(() => message.error(t('settings.filee.beautify.saveFailed')))
     },
     [settingsController, t],
   )
@@ -121,6 +132,20 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
         saving={settingsController.saving}
         t={t}
         onToggle={handleToggleClean}
+      />
+
+      <FileeBeautifyCard
+        enabled={settingsController.settings?.beautifyEnabled === true}
+        configured={settingsController.settings?.formatBeautifyConfigured === true}
+        modelLabel={
+          settingsController.settings?.formatBeautifyModelLabel ||
+          settingsController.settings?.formatBeautifyModelId ||
+          ''
+        }
+        inherited={settingsController.settings?.formatBeautifyInherited === true}
+        saving={settingsController.saving}
+        t={t}
+        onToggle={handleToggleBeautify}
       />
 
       <FileePdfPreferCard

@@ -38,6 +38,8 @@ export interface FileeSettingsResponse {
   configDir: string
   /** 是否启用模型格式清洗 */
   cleanEnabled: boolean
+  /** 是否启用模型内容美化（与格式清洗互斥） */
+  beautifyEnabled: boolean
   /** 文档类（Office）转 PDF 时是否优先使用 LibreOffice 直转 */
   pdfPreferLibreOffice: boolean
   /** 格式清洗实际生效的模型条目 id（显式配置或回退默认模型；不可用为空串） */
@@ -48,12 +50,21 @@ export interface FileeSettingsResponse {
   formatCleanInherited: boolean
   /** 是否存在可用的格式清洗模型（不可用时开关不可开启） */
   formatCleanConfigured: boolean
+  /** 内容美化实际生效的模型条目 id（显式配置或回退 formatClean/默认模型；不可用为空串） */
+  formatBeautifyModelId: string
+  /** 内容美化实际生效的模型展示名（不可用为空串） */
+  formatBeautifyModelLabel: string
+  /** 是否继承 formatClean/会话/全局默认模型（未显式配置 formatBeautify 角色） */
+  formatBeautifyInherited: boolean
+  /** 是否存在可用的内容美化模型（不可用时开关不可开启） */
+  formatBeautifyConfigured: boolean
 }
 
 // info 请求体：安装目录保存
 interface FileeSettingsSaveBody {
   installDir?: unknown
   cleanEnabled?: unknown
+  beautifyEnabled?: unknown
   pdfPreferLibreOffice?: unknown
 }
 
@@ -107,15 +118,45 @@ async function resolveFormatCleanModelInfo(): Promise<FormatCleanModelInfo | nul
   }
 }
 
+/**
+ * 解析内容美化实际生效的模型：
+ * 显式配置 formatBeautify 优先，未配置时回退显式 formatClean，最后回退默认模型。
+ */
+async function resolveFormatBeautifyModelInfo(): Promise<FormatCleanModelInfo | null> {
+  const { resolveIdeAuxiliaryModelSelection } = await import(
+    '../../../aiRuntime/ide/chat/ideChatService'
+  )
+  const beautify = resolveIdeAuxiliaryModelSelection('formatBeautify')
+  if (beautify?.explicit) {
+    return { entryId: beautify.entryId, displayName: beautify.displayName, inherited: false }
+  }
+  const clean = resolveIdeAuxiliaryModelSelection('formatClean')
+  if (clean?.explicit) {
+    return { entryId: clean.entryId, displayName: clean.displayName, inherited: true }
+  }
+  if (!beautify) return null
+  return { entryId: beautify.entryId, displayName: beautify.displayName, inherited: true }
+}
+
 // info 组装设置快照
 async function buildSettingsResponse(): Promise<FileeSettingsResponse> {
   const settings = getFileeSettings()
   const formatCleanModel = await resolveFormatCleanModelInfo()
-  // info 无任何可用模型时自动关闭清洗，避免“开关开着但不生效”
-  let cleanEnabled = settings.cleanEnabled
+  const formatBeautifyModel = await resolveFormatBeautifyModelInfo()
+  // info 互斥兜底：存储层异常出现双开时以内容美化为准
+  if (settings.cleanEnabled && settings.beautifyEnabled) {
+    updateFileeSettings({ beautifyEnabled: true })
+  }
+  let cleanEnabled = settings.cleanEnabled && !settings.beautifyEnabled
+  let beautifyEnabled = settings.beautifyEnabled
+  // info 无任何可用模型时自动关闭对应开关，避免“开关开着但不生效”
   if (cleanEnabled && !formatCleanModel) {
     updateFileeSettings({ cleanEnabled: false })
     cleanEnabled = false
+  }
+  if (beautifyEnabled && !formatBeautifyModel) {
+    updateFileeSettings({ beautifyEnabled: false })
+    beautifyEnabled = false
   }
   return {
     installDir: getFileeRootDir(),
@@ -124,11 +165,16 @@ async function buildSettingsResponse(): Promise<FileeSettingsResponse> {
     engineDir: getFileeEngineDir(),
     configDir: getFileeConfigDir(),
     cleanEnabled,
+    beautifyEnabled,
     pdfPreferLibreOffice: settings.pdfPreferLibreOffice,
     formatCleanModelId: formatCleanModel?.entryId ?? '',
     formatCleanModelLabel: formatCleanModel?.displayName ?? '',
     formatCleanInherited: formatCleanModel?.inherited ?? false,
     formatCleanConfigured: formatCleanModel != null,
+    formatBeautifyModelId: formatBeautifyModel?.entryId ?? '',
+    formatBeautifyModelLabel: formatBeautifyModel?.displayName ?? '',
+    formatBeautifyInherited: formatBeautifyModel?.inherited ?? false,
+    formatBeautifyConfigured: formatBeautifyModel != null,
   }
 }
 
@@ -160,6 +206,14 @@ export async function settingsSave(
   if (cleanRaw === true && !(await resolveFormatCleanModelInfo())) {
     throw new Error('format-clean-model-not-configured')
   }
+  // info 内容美化开关：显式开启前必须存在可用的美化模型（显式或回退 formatClean/全局模型）
+  const beautifyRaw = body.beautifyEnabled
+  if (beautifyRaw !== undefined && typeof beautifyRaw !== 'boolean') {
+    throw new Error('beautifyEnabled must be a boolean')
+  }
+  if (beautifyRaw === true && !(await resolveFormatBeautifyModelInfo())) {
+    throw new Error('format-beautify-model-not-configured')
+  }
   // info PDF 优先 LibreOffice 开关：仅接受布尔值
   const pdfPreferRaw = body.pdfPreferLibreOffice
   if (pdfPreferRaw !== undefined && typeof pdfPreferRaw !== 'boolean') {
@@ -168,6 +222,7 @@ export async function settingsSave(
   updateFileeSettings({
     ...(hasInstallDir ? { installDir: normalized } : {}),
     ...(typeof cleanRaw === 'boolean' ? { cleanEnabled: cleanRaw } : {}),
+    ...(typeof beautifyRaw === 'boolean' ? { beautifyEnabled: beautifyRaw } : {}),
     ...(typeof pdfPreferRaw === 'boolean' ? { pdfPreferLibreOffice: pdfPreferRaw } : {}),
   })
   return buildSettingsResponse()

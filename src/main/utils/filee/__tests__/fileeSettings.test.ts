@@ -125,6 +125,24 @@ describe('fileeSettings 持久化', () => {
     updateFileeSettings({ installDir: '' })
     expect(getFileeSettings().installDir).toBe('')
   })
+
+  it('内容美化默认关闭', () => {
+    expect(getFileeSettings().beautifyEnabled).toBe(false)
+  })
+
+  it('格式清洗与内容美化互斥', () => {
+    updateFileeSettings({ cleanEnabled: true })
+    expect(getFileeSettings().cleanEnabled).toBe(true)
+    expect(getFileeSettings().beautifyEnabled).toBe(false)
+
+    updateFileeSettings({ beautifyEnabled: true })
+    expect(getFileeSettings().beautifyEnabled).toBe(true)
+    expect(getFileeSettings().cleanEnabled).toBe(false)
+
+    updateFileeSettings({ cleanEnabled: true })
+    expect(getFileeSettings().cleanEnabled).toBe(true)
+    expect(getFileeSettings().beautifyEnabled).toBe(false)
+  })
 })
 
 describe('filee 路径解析', () => {
