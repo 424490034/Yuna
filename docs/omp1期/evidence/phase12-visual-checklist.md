@@ -310,7 +310,7 @@
 | G5-11（收口） | 复杂 SVG 走 **```dynamic-ui 围栏**通道完整渲染：iframe 728×220 `sandbox="allow-scripts"`，srcdoc 11 KB 含 `<svg>`+`linearGradient`+`clipPath`+`<filter>`+5 path+4 `<g>`+动画；像素级实证 1061 种颜色、**50.6% 非背景像素**（渐变/模糊产生连续色阶），ref-widget-block 外层与「在外部打开」按钮齐全 | iframe srcdoc DOM + pngjs 像素直方图 |
 | G5-14（占位稳定性） | dynamic-ui 流式 iframe 高度全程 **220px 恒定、无跳动**（55s×110 次采样仅 3 次状态变化，全为内容/流式标记变化，高度无一次变化）；完成瞬间 srcdoc 0→11075→19424 B 回填；`ref-widget-stream` 首帧遮罩 + `transition: height 120ms` + 高度上报阈值/静默收敛为既有设计 | 采样轨迹 + `WidgetStreamingBlock.tsx` L44-52/L111-120 |
 | TERM-9（正向） | 独立终端窗口（全能终端）**初始渲染正确跟随主题**：深色下 `.xterm-scrollable-element` inline 背景 `rgb(17,23,28)`；浅色下 `rgb(232,237,245)` | inline style + computed bg |
-| 深色像素级（抽样收口） | 深色下 agent 对话页全窗 **0 个纯色 40px 行带**（25 带全部 >2 色，无空白区块/空白卡）；正文 13px/20.15px 前景 `#CED7DC`（对 `#11171C` 对比度 ≈11:1）、用户气泡 14px/21px `#F3F7F8`，行高比 1.55 无粘连 | blank-check 像素带 + 计算样式抽样 |
+| 深色像素级（抽样收口） | 深色下 agent 对话页全窗 **0 个纯色 40px 行带**（25 带全部 >2 色，无空白区块/空白卡）；正文 13px/20.15px 前景 `#CED7DC`（对 `#11171C` 对比度 ≈11:1）、用户气泡 14px/21px `#F3F7F8`，行高比 1.55 无粘连；设置页 196..800 可视区逐带取样 640px 以下仍有「会话自动滚动/工具步摘要」字段与开关实体，无空白卡 | blank-check 像素带 + 计算样式抽样 + 子元素包围盒 |
 
 #### 16.8.2 新发现缺陷
 
