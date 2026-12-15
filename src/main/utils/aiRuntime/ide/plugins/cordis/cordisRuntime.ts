@@ -26,6 +26,8 @@ import { createTrackedModuleLoader, resetCordisModuleReloadState, runWithCordisM
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
 import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
+import { startPluginClientModuleRegistry, stopPluginClientModuleRegistry } from './pluginClientModuleRegistry';
+import { invalidateClientEntriesResponseCache } from '../pluginClientRuntimeCache';
 import { getSharedPluginState } from '../sharedPluginState';
 import type {
   CordisModuleLoader,
@@ -399,6 +401,21 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
       return;
     }
     runtimeState.rootCtx = ctx;
+    // info 客户端模块增量注册表：以 Loader 条目为唯一来源，条目变化微任务 reconcile
+    try {
+      const registry = startPluginClientModuleRegistry(ctx);
+      // info 图变化后入口响应缓存失效并通知 IDE 窗口重新拉取（启动初始扫描不广播）
+      registry.onGraphChanged(() => {
+        invalidateClientEntriesResponseCache();
+        void import('../../../../routerWin/ide/yunaAppWindow')
+          .then((mod) => mod.broadcastToYunaWindows('yuna-shell:pluginsChanged'))
+          .catch(() => undefined);
+      });
+    } catch (error) {
+      aiLogger.warn(
+        `[cordis] client module registry start failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     aiLogger.info(`[cordis] runtime started (baseDir=${options.baseDir})`);
   })();
   try {
@@ -449,6 +466,7 @@ export async function disposeCordisRuntime(): Promise<void> {
   runtimeState.startingPromise = undefined;
   if (!runtimeState.rootCtx) {
     // info 无根 Context 也需清空过程态（启动失败/未启动时可能残留宿主服务）
+    stopPluginClientModuleRegistry();
     resetCordisServiceHost();
     resetDshHostServices();
     resetFsObservations();
@@ -457,6 +475,7 @@ export async function disposeCordisRuntime(): Promise<void> {
   }
   const ctx = runtimeState.rootCtx;
   runtimeState.rootCtx = undefined;
+  stopPluginClientModuleRegistry();
   // info 先快照已插入插件，清空索引后再逐个回收宿主侧贡献
   const pluginIds = [...runtimeState.insertedPluginIds];
   runtimeState.insertedPluginIds.clear();

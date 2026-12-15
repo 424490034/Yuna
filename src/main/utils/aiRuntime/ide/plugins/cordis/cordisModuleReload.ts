@@ -4,7 +4,7 @@
  * 职责：
  *   1. 记录入口模块的静态本地依赖（重载时定位受影响入口）
  *   2. 以进程内解析 hook 给变更文件注入版本查询参数，使 Node ESM / CJS 重新求值
- *   3. 事务支持：prepare 返回 rollback（还原版本表与 require 缓存备份）与 commit
+ *   3. 事务支持：prepare 返回 rollback（回退版本表与 require 缓存备份）与 commit
  *
  * 约束：
  *   - 只处理本地 file 模块，裸包名与内置模块不参与
