@@ -8364,6 +8364,7 @@ function AppMainWorkspaceInner() {
     onContinueTurn,
     onReloadThreadMessages: loadMessages,
     onOpenThread: onOpenForkedThread,
+    onRefreshThreads: refreshThreads,
     shell,
     // info 按 useAgentChatPanelProps 的 (rel, lineRange?) 契约传入：复用现有适配器转换到 4 参 onExplorerOpenFile
     onExplorerOpenFile: composerExplorerOpenRel,

@@ -280,9 +280,10 @@ export function countCompactableConversationMessages(
   messages: readonly { role: 'user' | 'assistant'; content: string; meta?: unknown }[],
 ): number {
   return messages.filter((message) => {
-    const meta = message.meta as { compactCommand?: unknown } | undefined;
+    const meta = message.meta as { compactCommand?: unknown; voiceBrief?: unknown } | undefined;
     return (
       meta?.compactCommand !== true &&
+      meta?.voiceBrief === undefined &&
       !isCompactionNoticeShape(message) &&
       !isCompactCommandMessage(message)
     );
@@ -312,9 +313,13 @@ export function hasNoMessagesSinceCompaction(
   }
   const realMessageCount = messages.filter((message) => {
     const meta = message.meta as
-      | { compactCommand?: unknown; compactionDivider?: unknown }
+      | { compactCommand?: unknown; compactionDivider?: unknown; voiceBrief?: unknown }
       | undefined;
-    if (meta?.compactCommand === true || meta?.compactionDivider != null) {
+    if (
+      meta?.compactCommand === true ||
+      meta?.compactionDivider != null ||
+      meta?.voiceBrief !== undefined
+    ) {
       return false;
     }
     if (isCompactionNoticeShape(message)) {

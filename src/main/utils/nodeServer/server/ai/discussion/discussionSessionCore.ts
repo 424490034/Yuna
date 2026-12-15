@@ -80,6 +80,7 @@ export class DiscussionSessionCore {
       depth: 2,
       muted: false,
       moderatorOn: false,
+      interruptOn: true,
       moderatorRoster: [],
       startedAt: this.deps.now(),
       bridge: null,
@@ -118,16 +119,20 @@ export class DiscussionSessionCore {
     this.broadcastState(state);
     return { sessionId, phase: state.phase };
   }
-  /** 按会话操作（end/cancel/depth/setMuted/setModerator 指令分派，逻辑在动作层） */
+  /** 按会话操作（end/finish/cancel/depth/setMuted/setModerator/setInterrupt 指令分派，逻辑在动作层） */
   handleAction(
-    action: 'end' | 'cancel' | 'depth' | 'setMuted' | 'setModerator',
-    payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean },
+    action: 'end' | 'finish' | 'cancel' | 'depth' | 'setMuted' | 'setModerator' | 'setInterrupt',
+    payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean; interruptOn?: boolean },
   ): SessionActionResult {
     return handleSessionAction(this.actionCtx, action, payload);
   }
   /** 主持人模式开关（语义糖：透传 handleAction('setModerator')） */
   setModerator(sessionId: string, moderatorOn: boolean): SessionActionResult {
     return this.handleAction('setModerator', { sessionId, moderatorOn });
+  }
+  /** 发言即打断开关（语义糖：透传 handleAction('setInterrupt')） */
+  setInterrupt(sessionId: string, interruptOn: boolean): SessionActionResult {
+    return this.handleAction('setInterrupt', { sessionId, interruptOn });
   }
   /** 上行一段音频：转写 → 入历史 → 跑 LLM 回合（非 listening/静音时忽略） */
   async handleSegment(sessionId: string, segmentId: string, audioBase64: string): Promise<void> {
@@ -186,10 +191,10 @@ export class DiscussionSessionCore {
     this.broadcastState(state);
     await runSegmentTurn(this.actionCtx, state, { text });
   }
-  /** 上行 VAD 能量帧（仅 agent-speaking 且未静音有效）；返回是否触发打断（两段式：滑窗预判 arm + 确认门放行后才裁决） */
+  /** 上行 VAD 能量帧（仅 agent-speaking、未静音且发言即打断开启有效）；返回是否触发打断（两段式：滑窗预判 arm + 确认门放行后才裁决） */
   handleVadFrame(sessionId: string, level: number, ts: number, lastTextInfo?: VadLastTextInfo): boolean {
     const state = this.sessions.get(sessionId);
-    if (!state || state.phase !== 'agent-speaking' || state.muted || ts < this.vadYieldUntil(sessionId)) {
+    if (!state || state.phase !== 'agent-speaking' || state.muted || !state.interruptOn || ts < this.vadYieldUntil(sessionId)) {
       return false;
     }
     // info 第一段预判：滑窗达标只进入确认态（不直接打断，抗短促噪声）
@@ -245,6 +250,7 @@ export class DiscussionSessionCore {
       brief: state.brief,
       muted: state.muted,
       moderatorOn: state.moderatorOn,
+      interruptOn: state.interruptOn,
       ...(state.moderatorRoster.length > 0
         ? {
             moderatorRoster: state.moderatorRoster.map((item) => ({

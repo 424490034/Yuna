@@ -149,6 +149,9 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'thread:rewind',
   'thread:restoreLeaf',
   'thread:forkFrom',
+  // info 语音讨论 Brief 卡片消息落库/移除（仅当前线程内联展示）
+  'thread:appendVoiceBrief',
+  'thread:removeVoiceBrief',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */
@@ -3185,6 +3188,11 @@ const invokeHandler = async (
     // info 线程覆盖清理：浏览器 mock 无线程持久化，幂等无操作（避免每次落库同步产生告警噪音）
     case channel === 'threads:clearStaleModelOverrides': {
       return { ok: true, cleared: false };
+    }
+    // info 语音讨论 Brief 卡片：浏览器 mock 无宿主线程存储，幂等成功
+    case channel === 'thread:appendVoiceBrief':
+    case channel === 'thread:removeVoiceBrief': {
+      return { ok: true };
     }
 
     default:

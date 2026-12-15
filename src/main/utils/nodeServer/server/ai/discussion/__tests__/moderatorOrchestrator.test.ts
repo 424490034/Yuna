@@ -50,6 +50,7 @@ function makeState(opts: { moderatorOn?: boolean; messages?: DiscussionSessionSt
     depth: 2,
     muted: false,
     moderatorOn: opts.moderatorOn ?? true,
+    interruptOn: true,
     moderatorRoster: [],
     startedAt: Date.now(),
     bridge: null,

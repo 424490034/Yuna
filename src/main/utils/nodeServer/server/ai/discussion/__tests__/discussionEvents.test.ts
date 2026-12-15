@@ -94,6 +94,7 @@ function makeSnapshot(sessionId: string): DiscussionSnapshot {
     brief: null,
     muted: false,
     moderatorOn: false,
+    interruptOn: true,
     modelLabel: 'mock-model',
   };
 }

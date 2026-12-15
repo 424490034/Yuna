@@ -13,6 +13,7 @@ import {
   loadSession,
   migrateSnapshotToJsonl,
   readSessionEntries,
+  removeMessageEntry,
   sessionFilePath,
   storedEntryFromMessage,
   syncSnapshotToJsonl,
@@ -613,5 +614,46 @@ describe('sessionStoreCore', () => {
     expect(loaded.messages[1]?.thinking).toBe('先分析\n再执行');
     // info 无思考的消息不补字段，重载后保持缺省
     expect(loaded.messages[2]?.thinking).toBeUndefined();
+  });
+
+  it('removeMessageEntry：移除中间 Brief 消息并把子条目重挂到父节点，重载不复活', async () => {
+    const withBrief: SessionStoreMessage[] = [
+      { id: 'm1', role: 'user', content: '问题' },
+      {
+        id: 'brief-1',
+        role: 'user',
+        content: '',
+        meta: {
+          voiceBrief: {
+            sessionId: 'disc-1',
+            markdown: '## Brief',
+            rootQuestion: '根问题',
+            changeCount: 0,
+            injected: false,
+            checkpointPath: '.yuna/discussions/disc-1',
+          },
+        },
+      },
+      { id: 'm3', role: 'assistant', content: '回答' },
+    ];
+    const threadId = 't-remove-brief';
+    await migrateSnapshotToJsonl({ root, meta, threadId, messages: withBrief });
+
+    const result = await removeMessageEntry({ root, meta, threadId, messageId: 'brief-1' });
+    expect(result).toEqual({ ok: true, removed: true });
+
+    // info JSONL 中去掉 Brief，且后继消息 parentId 重挂到 m1 保持链连续
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId }));
+    expect(entries.map((entry) => entry.id)).toEqual(['m1', 'm3']);
+    const tail = entries.find((entry) => entry.id === 'm3');
+    expect(tail?.parentId).toBe('m1');
+
+    // info 重新装载不复活被移除的 Brief 消息
+    const loaded = await loadSession({ root, meta, threadId });
+    expect(loaded.messages.map((message) => message.id)).toEqual(['m1', 'm3']);
+
+    // info 再次移除已不存在的条目幂等返回 removed=false
+    const again = await removeMessageEntry({ root, meta, threadId, messageId: 'brief-1' });
+    expect(again).toEqual({ ok: true, removed: false });
   });
 });

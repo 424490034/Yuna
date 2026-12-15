@@ -158,6 +158,19 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     }
   }, [ctx, postSession]);
 
+  /** 结束讨论但不生成卡片：POST finish 清理主进程会话并停采音 */
+  const finish = useCallback(async (): Promise<void> => {
+    const sessionId = ctx.sessionIdRef.current;
+    if (!sessionId) {
+      return;
+    }
+    try {
+      await postSession({ action: 'finish', sessionId });
+    } finally {
+      ctx.recorderRef.current.stop();
+    }
+  }, [ctx, postSession]);
+
   /** 取消讨论（X 右上角关闭）：fire-and-forget 通知主进程中止会话（不收敛不落盘不产卡）；本地收尾由 close 负责 */
   const cancel = useCallback((): void => {
     const sessionId = ctx.sessionIdRef.current;
@@ -215,6 +228,18 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     [ctx, postSession],
   );
 
+  /** 发言即打断开关：POST setInterrupt（快照回包带 interruptOn 状态） */
+  const setInterrupt = useCallback(
+    async (interruptOn: boolean): Promise<void> => {
+      const sessionId = ctx.sessionIdRef.current;
+      if (!sessionId) {
+        return;
+      }
+      await postSession({ action: 'setInterrupt', sessionId, interruptOn });
+    },
+    [ctx, postSession],
+  );
+
   /** 确认根问题变更 */
   const confirmPending = useCallback(
     async (changeId: string, accept: boolean): Promise<void> => {
@@ -254,11 +279,13 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     start,
     resume,
     end,
+    finish,
     cancel,
     close,
     setDepth,
     setMuted,
     setModerator,
+    setInterrupt,
     confirmPending,
     minimize,
     restore,

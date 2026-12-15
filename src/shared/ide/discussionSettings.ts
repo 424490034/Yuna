@@ -136,6 +136,8 @@ export interface DiscussionSnapshot {
   modelLabel: string;
   /** 主持人模式开关（主持人模式开启时为 true；旧快照缺省视为 false） */
   moderatorOn: boolean;
+  /** 发言即打断开关（默认 true；关闭后 VAD 不打断当前播报；旧快照缺省视为 true） */
+  interruptOn: boolean;
   /** 本轮主持人/专家状态（旧快照缺省视为无） */
   moderatorRoster?: ModeratorParticipant[];
 }

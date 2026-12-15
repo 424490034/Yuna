@@ -119,6 +119,7 @@ function makeSnapshot(overrides: Partial<DiscussionSnapshot> = {}): DiscussionSn
     brief: null,
     muted: false,
     moderatorOn: false,
+    interruptOn: true,
     modelLabel: 'test-model',
     ...overrides,
   };

@@ -24,6 +24,8 @@ export interface DiscussionSessionState {
   muted: boolean;
   /** 主持人模式开关（默认 false；下一轮起生效，不影响当前在途回合） */
   moderatorOn: boolean;
+  /** 发言即打断开关（默认 true；关闭时 VAD 上行不触发挥断，用户发言排队到回合结束再识别） */
+  interruptOn: boolean;
   /** 本轮主持人/专家状态（主持人固定第一项，空数组表示未开始） */
   moderatorRoster: ModeratorParticipant[];
   /** 创建墙钟（毫秒） */

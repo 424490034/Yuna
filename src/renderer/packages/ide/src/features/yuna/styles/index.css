@@ -47539,7 +47539,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 /* ===== Brief 卡（主对话流语音讨论收敛产物） ===== */
 
-/* 消息流尾部 Brief 卡插槽（与轮次容器同宽呼吸） */
+/* 消息流内 Brief 卡插槽（随本轮对话位置内联展示，跟随消息滚动） */
 .ref-voice-brief-slot {
   padding: 12px 0;
 }
@@ -50908,4 +50908,88 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-style: italic;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ===== 语音讨论 Brief 整卡收起与结束确认 ===== */
+
+/* 卡头收起按钮：行内 icon 按钮，与复制按钮同尺寸 */
+.ref-vb-collapse-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+  font-size: var(--void-font-size-md);
+  line-height: 1;
+  transition:
+    background 0.15s var(--void-ease-out-expo),
+    color 0.15s var(--void-ease-out-expo);
+}
+
+.ref-vb-collapse-btn:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+/* 收起按钮占位后复制按钮不再推挤 */
+.ref-vb-head .ref-vb-copy-btn {
+  margin-left: 0;
+}
+
+/* 收起态：单行摘要（标题 + 结束状态 + 时长 + 展开按钮） */
+.ref-vb-card--collapsed {
+  padding: 10px 14px;
+  gap: 0;
+}
+
+.ref-vb-collapsed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-vb-collapsed-row .ref-vb-title {
+  font-size: var(--void-font-size-md);
+  white-space: nowrap;
+}
+
+.ref-vb-collapsed-sep {
+  color: var(--void-fg-3);
+}
+
+.ref-vb-collapsed-status,
+.ref-vb-collapsed-time {
+  color: var(--void-fg-3);
+  white-space: nowrap;
+}
+
+.ref-vb-collapsed-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-vb-collapsed-row .ref-vb-collapse-btn {
+  flex: none;
+}
+
+/* 结束二次确认内容与操作区 */
+.ref-vc-end-confirm-content {
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-md);
+  line-height: 1.6;
+}
+
+.ref-vc-end-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

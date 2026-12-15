@@ -16,6 +16,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { StoreStorageKey } from '../../../../consts';
+import type { DesignBrief } from '../../../../../shared/ide/discussionSettings';
 import { LOG_PATH } from '../../../../config/folderAssets';
 import type { LogicFuncProps } from '../../router';
 import {
@@ -414,6 +415,7 @@ import {
   loadSession,
   migrateSnapshotToJsonl,
   readSessionEntries,
+  removeMessageEntry,
   sessionFilePath,
   syncSnapshotToJsonl,
   type SessionStoreMessage,
@@ -1071,6 +1073,8 @@ interface IdeChatMessage {
       /** 产出时间戳（毫秒） */
       at: number;
     };
+    /** 语音讨论 Design Brief 卡片（仅当前线程持久化展示，不进入模型上下文） */
+    voiceBrief?: DesignBrief;
     /** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
     systemEvent?: boolean;
     /** 侧栏对话起始上下文注入消息（仅首轮供给模型参考，不计为用户待答轮次） */
@@ -2800,6 +2804,41 @@ async function restoreThreadLeaf(threadId: string, leafEntryId: string): Promise
 }
 
 /**
+ * 从 fork 复制链中剔除语音讨论 Brief 卡片条目（子条目重挂到最近非卡片祖先），
+ * 保证卡片只在原会话展示，不随分叉/回退新建会话扩散。
+ * @param entries 来源会话条目全集
+ * @returns 过滤后的条目
+ */
+function stripVoiceBriefEntries(entries: readonly SessionEntry[]): SessionEntry[] {
+  const removedParents = new Map<string, string | null>();
+  for (const entry of entries) {
+    const meta = (entry as { meta?: { voiceBrief?: unknown } }).meta;
+    if (meta?.voiceBrief !== undefined) {
+      removedParents.set(entry.id, entry.parentId ?? null);
+    }
+  }
+  if (removedParents.size === 0) {
+    return [...entries];
+  }
+  /** 解析父链到第一个未被剔除的祖先 */
+  const resolveParent = (parentId: string | null): string | null => {
+    let cursor = parentId;
+    const guard = new Set<string>();
+    while (cursor && removedParents.has(cursor) && !guard.has(cursor)) {
+      guard.add(cursor);
+      cursor = removedParents.get(cursor) ?? null;
+    }
+    return cursor;
+  };
+  return entries
+    .filter((entry) => !removedParents.has(entry.id))
+    .map((entry) => {
+      const nextParent = resolveParent(entry.parentId ?? null);
+      return nextParent === (entry.parentId ?? null) ? entry : { ...entry, parentId: nextParent };
+    }) as SessionEntry[];
+}
+
+/**
  * 从指定消息分叉为新会话：新会话 id 不复用来源会话，保留 root → 锚点 entry 链
  * （父指针与锚点原样保留），并在 header/线程记录来源元数据；写失败回退且不破坏来源会话。
  *
@@ -2856,7 +2895,7 @@ async function forkThreadFromMessage(
     parentUsage.total > 0 ? { own: parentUsage.total, subagents: 0 } : undefined;
   const planResult = planForkSession({
     source: { threadId, workspaceKey: ctx.meta.workspaceKey, title: source.title },
-    entries,
+    entries: stripVoiceBriefEntries(entries),
     targetEntryId: targetMessageId,
     mintSessionId: () => `thread-${Date.now()}-${randomUUID().slice(0, 6)}`,
     now: () => Date.now(),
@@ -3723,6 +3762,100 @@ export function appendAdvisorNotesAside(
   writeSnapshot(snapshot);
   appendSessionEntry(threadId);
   return id;
+}
+
+/** 判定消息是否为语音讨论 Brief 卡片消息 */
+function isIdeVoiceBriefMessage(message: IdeChatMessage | undefined): boolean {
+  return message?.role === 'user' && message.meta?.voiceBrief != null && message.meta?.voiceBrief !== undefined;
+}
+
+/** 语音讨论 Brief 卡片落库（role=user + meta.voiceBrief；仅当前线程持久化展示，不进入模型上下文） */
+export function appendVoiceBriefMessage(
+  threadId: string,
+  brief: DesignBrief,
+): { ok: boolean; messageId?: string; error?: string } {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  if (!brief || typeof brief.sessionId !== 'string' || typeof brief.markdown !== 'string') {
+    return { ok: false, error: 'invalid-voice-brief' };
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  // info 同一讨论会话幂等：已存在同 sessionId 的卡片消息时直接复用
+  const existing = history.find(
+    (message) => message.meta?.voiceBrief?.sessionId === brief.sessionId,
+  );
+  if (existing) {
+    return { ok: true, messageId: existing.id };
+  }
+  const id = createIdeChatMessageId('user');
+  history.push({
+    id,
+    role: 'user',
+    content: '',
+    meta: { voiceBrief: brief },
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  appendSessionEntry(threadId);
+  pushIdeChatEvent('', { type: 'threads' });
+  return { ok: true, messageId: id };
+}
+
+/** 移除语音讨论 Brief 卡片消息（同步删除 JSONL entry，失败不改快照避免重启复活） */
+export async function removeVoiceBriefMessage(
+  threadId: string,
+  messageId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  const target = history.find((message) => message.id === messageId);
+  if (!target || !isIdeVoiceBriefMessage(target)) {
+    return { ok: false, error: 'message-not-found' };
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (ctx) {
+    let removedOk = true;
+    await enqueueJsonlWrite(threadId, async () => {
+      try {
+        const result = await removeMessageEntry({
+          root: ctx.root,
+          meta: ctx.meta,
+          threadId,
+          messageId,
+        });
+        if (!result.ok) {
+          removedOk = false;
+        }
+      } catch {
+        removedOk = false;
+      }
+    });
+    if (!removedOk) {
+      return { ok: false, error: 'session-write-failed' };
+    }
+  }
+  // info JSONL 写等待期间其他 RPC 可能已更新内存快照：完成移除后重读最新快照再过滤，避免覆盖并发写入
+  const latest = readSnapshot();
+  const latestThread = latest.threads.find((t) => t.id === threadId);
+  if (!latestThread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  latest.messages[threadId] = (latest.messages[threadId] ?? []).filter(
+    (message) => message.id !== messageId,
+  );
+  latestThread.updatedAt = Date.now();
+  writeSnapshot(latest);
+  pushIdeChatEvent('', { type: 'threads' });
+  return { ok: true };
 }
 
 // info ACP 换绑交接摘要（T47）：读取线程 transcript，按交接格式指引产出摘要文本（超长由 service 侧滑窗截断）
@@ -4699,12 +4832,17 @@ function isTitleDriftOperatorPrompt(message: TitleDriftMessageLike): boolean {
           compactionDivider?: unknown;
           compactCommand?: unknown;
           systemEvent?: unknown;
+          voiceBrief?: unknown;
         })
       : undefined;
   if (meta?.compaction !== undefined || meta?.compactionDivider !== undefined) {
     return false;
   }
-  if (meta?.compactCommand === true || meta?.systemEvent === true) {
+  if (
+    meta?.compactCommand === true ||
+    meta?.systemEvent === true ||
+    meta?.voiceBrief !== undefined
+  ) {
     return false;
   }
   return String(message.content ?? '').trim().length > 0;
@@ -6512,7 +6650,8 @@ function readGoalContinuationContext(threadId: string): {
   return {
     state: peekGoalModeStateForThread(threadId),
     isRunning: isIdeChatRunning(threadId),
-    hasPendingUserInput: hasQueuedUserInput || (!!last && last.role === 'user'),
+    hasPendingUserInput:
+      hasQueuedUserInput || (!!last && last.role === 'user' && !last.meta?.voiceBrief),
     suppressNext: goalContinuationProgress.isSuppressed(threadId),
     waitingForBackgroundWork: hasGoalBackgroundWork(threadId),
   };
@@ -6818,7 +6957,10 @@ function readContinuationChannelFlags(
   // info 已定案续跑派发时，末条 user 是刚刚被回答的请求（空停轮已丢弃），不视为新 pending 输入；
   // info 新用户消息会经非续跑 dispatch 重置 pending，队列条目仍由 hasQueuedUserInput 阻断
   const hasTrailingUserMessage =
-    options.ignoreTrailingUserMessage !== true && !!last && last.role === 'user';
+    options.ignoreTrailingUserMessage !== true &&
+    !!last &&
+    last.role === 'user' &&
+    !last.meta?.voiceBrief;
   const gates = mergePendingInteractionSources(
     listPendingInteractionsForThread(threadId),
     snap.pendingInteractions[threadId] ?? [],
@@ -7443,7 +7585,8 @@ function projectResumeTurnMessages(
       meta?.compactCommand !== true &&
       !meta?.compaction &&
       !meta?.asyncJob &&
-      !meta?.advisor;
+      !meta?.advisor &&
+      !meta?.voiceBrief;
     // info 纯附件提问没有正文，但仍是真实未回答 prompt
     const hasParts = Array.isArray(message.parts) && message.parts.length > 0;
     return { role: message.role, text, hasToolCall, conversational, hasParts };
@@ -7659,9 +7802,9 @@ function dispatchTurn(
   const modelContentByMessage = snapshot.modelContentByMessage ?? {};
   // info 本轮模型专用文本（可选）：可见文本仍落库，仅替换末条 user 的模型输入
   const modelText = asString(payload.modelText).trim();
-  // info /compact 命令原文只用于展示，不进入模型上下文
+  // info /compact 命令原文只用于展示，不进入模型上下文；语音讨论 Brief 卡片同样不进入模型上下文
   const modelHistoryFull = reexpandedHistory.filter(
-    (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m),
+    (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m) && !m.meta?.voiceBrief,
   );
   // info 无头渠道历史窗口：仅裁剪本轮送入模型的历史轮次，线程快照落库不变
   const windowedHistory =
@@ -9642,9 +9785,9 @@ async function runCompactionForThread(
     }
     const snapshot = readSnapshot();
     const prev = snapshot.messages[threadId] ?? [];
-    // info 命令原文只用于展示：压缩输入与落库重写都排除，避免 /compact 文本进入摘要
+    // info 命令原文与语音讨论 Brief 卡片只用于展示：压缩输入与落库重写都排除，避免进入摘要
     const persistedPrev = prev.filter(
-      (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m),
+      (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m) && !m.meta?.voiceBrief,
     );
     // info 压缩后未产生新对话时直接回显已压缩，避免重复调用摘要模型并堆叠压缩卡
     if (hasNoMessagesSinceCompaction(persistedPrev)) {
@@ -9743,7 +9886,7 @@ async function runCompactionForThread(
     // info 持久化重写：线程落库历史替换为 [摘要消息, ...保留尾部]；命令原文不参与重写
     const next = readSnapshot();
     const prevPersisted = (next.messages[threadId] ?? []).filter(
-      (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m),
+      (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m) && !m.meta?.voiceBrief,
     );
     const keptTail = prevPersisted.slice(retainedFrom);
     // info 压缩线路落库口径：snapcompact 归入 local-summary，避免扩展持久化枚举
@@ -11026,6 +11169,11 @@ function buildThreadSidebarLightRow(
   let lastVisibleRole: 'user' | 'assistant' | null = null;
   for (const message of messages) {
     previewCount += 1;
+    // info 语音讨论 Brief 卡片：视为有内容但不算等待回复的用户轮次
+    if (isIdeVoiceBriefMessage(message)) {
+      hasUserMessages = true;
+      continue;
+    }
     if (message.role === 'user' && !hasUserMessages && /\S/.test(message.content)) {
       hasUserMessages = true;
     }
@@ -13680,6 +13828,26 @@ async function dispatchChatRpcAction(
         ...(result.error ? { error: result.error } : {}),
         ...(result.report ? { report: result.report } : {}),
       };
+    }
+    // info 语音讨论 Brief 卡片落库（仅当前线程持久化展示，不进入模型上下文）
+    case 'thread:appendVoiceBrief': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const brief = payload.brief as DesignBrief | undefined;
+      if (!threadId || !brief) {
+        return { ok: false, error: 'invalid-voice-brief-payload' };
+      }
+      return appendVoiceBriefMessage(threadId, brief);
+    }
+    // info 移除语音讨论 Brief 卡片消息（同步删除 JSONL entry，防重启复活）
+    case 'thread:removeVoiceBrief': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const messageId = asString(payload.messageId);
+      if (!threadId || !messageId) {
+        return { ok: false, error: 'invalid-voice-brief-payload' };
+      }
+      return removeVoiceBriefMessage(threadId, messageId);
     }
     default:
       // info 未知 action 不崩溃：忽略并保留可观测日志，返回可区分错误

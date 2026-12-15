@@ -68,6 +68,7 @@ export type ThreadListVersion = {
 };
 
 import type { UserMessagePart } from '../utils/messageParts';
+import type { DesignBrief } from '../../../../../../../shared/ide/discussionSettings';
 
 /** aside 消息任务元数据（后台任务结果投递卡片数据源；与主进程 IdeChatAsyncJobMeta 字段一致） */
 export type ChatAsyncJobMeta = {
@@ -250,6 +251,8 @@ export type ChatMessage = {
 		codecliAcp?: { cliId: string };
 		/** 审查建议（分级旁注；渲染层渲染为审查卡片） */
 		advisor?: ChatAdvisorMeta;
+		/** 语音讨论 Brief 卡片消息（仅当前线程持久化展示，不进入模型上下文） */
+		voiceBrief?: DesignBrief;
 		/** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
 		systemEvent?: boolean;
 		/** 侧栏对话起始上下文注入消息（仅首轮供给模型参考，不计为用户待答轮次） */
@@ -279,6 +282,7 @@ export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>):
 			message.meta?.branchSummary != null ||
 			message.meta?.compactionDivider != null ||
 			message.meta?.advisor != null ||
+			message.meta?.voiceBrief != null ||
 			message.meta?.sideContext === true)
 	);
 }

@@ -69,6 +69,8 @@ export function BriefCard({ brief, onSendText, onContinue, onRemove }: BriefCard
   const [injecting, setInjecting] = useState(false);
   /** 注入成功终态（动作区收起 + 已注入徽标） */
   const [injected, setInjected] = useState(brief.injected);
+  /** 整卡收起态（默认展开；收起后压缩为单行摘要） */
+  const [collapsed, setCollapsed] = useState(false);
   /** 注入失败提示 */
   const [injectError, setInjectError] = useState<string | null>(null);
   /** 移除请求进行中 */
@@ -90,6 +92,11 @@ export function BriefCard({ brief, onSendText, onContinue, onRemove }: BriefCard
   /** 节展开切换 */
   const toggleSection = useCallback((index: number): void => {
     setExpandedMap((prev) => ({ ...prev, [index]: !prev[index] }));
+  }, []);
+
+  /** 整卡收起/展开切换 */
+  const toggleCollapsed = useCallback((): void => {
+    setCollapsed((prev) => !prev);
   }, []);
 
   /** checkbox 勾选（本地 state） */
@@ -204,6 +211,39 @@ export function BriefCard({ brief, onSendText, onContinue, onRemove }: BriefCard
     [checkedMap, expandedMap, t, toggleCheckbox],
   );
 
+  // info 收起态：整卡压缩为单行摘要（标题 + 结束状态 + 时长 + 展开按钮）
+  if (collapsed) {
+    return (
+      <div className="ref-vb-card ref-vb-card--collapsed" data-collapsed="true">
+        <span className="ref-vb-card-topline" aria-hidden="true" />
+        <div className="ref-vb-collapsed-row">
+          <span className="ref-vb-title">{t('vc.briefTitle')}</span>
+          <span className="ref-vb-collapsed-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="ref-vb-collapsed-status">{t('vc.briefEnded')}</span>
+          {duration ? (
+            <>
+              <span className="ref-vb-collapsed-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="ref-vb-collapsed-time">{duration}</span>
+            </>
+          ) : null}
+          <button
+            type="button"
+            className="ref-vb-collapse-btn"
+            title={t('vc.briefExpand')}
+            aria-label={t('vc.briefExpand')}
+            onClick={toggleCollapsed}
+          >
+            ▾
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="ref-vb-card">
       <span className="ref-vb-card-topline" aria-hidden="true" />
@@ -222,6 +262,15 @@ export function BriefCard({ brief, onSendText, onContinue, onRemove }: BriefCard
           </span>
         ) : null}
         {injected ? <span className="ref-vb-injected-badge">✓ {t('vc.briefInjected')}</span> : null}
+        <button
+          type="button"
+          className="ref-vb-collapse-btn"
+          title={t('vc.briefCollapse')}
+          aria-label={t('vc.briefCollapse')}
+          onClick={toggleCollapsed}
+        >
+          ▴
+        </button>
         <button
           type="button"
           className="ref-vb-copy-btn"

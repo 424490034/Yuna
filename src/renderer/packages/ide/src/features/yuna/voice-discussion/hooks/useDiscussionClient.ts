@@ -36,12 +36,15 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
   const mutedRef = useRef(false);
   /** 当前阶段镜像（onLevel 回调读取判断打断模式） */
   const phaseRef = useRef<DiscussionPhase | 'idle'>('idle');
+  /** 发言即打断开关镜像（onLevel 回调读取；关闭时不上行打断能量） */
+  const interruptOnRef = useRef(true);
   /** 最新 pending 变更镜像（restore 返回值读取） */
   const pendingRef = useRef<PendingFrameChange | null>(null);
   /** 错误提示自动清除定时器 */
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   phaseRef.current = core.phase;
+  interruptOnRef.current = core.snapshot?.interruptOn ?? true;
   pendingRef.current = core.pending;
 
   /** 设置错误提示（3s 自动清除，新提示重置计时） */
@@ -89,10 +92,10 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     [upload],
   );
 
-  /** 采音能量回调 → 仅 agent-speaking 时上行打断能量 */
+  /** 采音能量回调 → 仅 agent-speaking 且发言即打断开启时上行打断能量 */
   const onLevel = useCallback(
     (rms: number): void => {
-      if (phaseRef.current === 'agent-speaking') {
+      if (phaseRef.current === 'agent-speaking' && interruptOnRef.current) {
         upload.sendVad(rms);
       }
     },
@@ -192,10 +195,13 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     };
   }, [channel, clearError]);
 
-  /** 打断模式联动：仅 agent-speaking 开启能量上行 */
+  /** 发言即打断开关（旧快照缺省视为开启） */
+  const interruptOn = core.snapshot?.interruptOn ?? true;
+
+  /** 打断模式联动：仅 agent-speaking 且允许打断时开启能量上行 */
   useEffect(() => {
-    setInterruptMode(core.phase === 'agent-speaking');
-  }, [core.phase, setInterruptMode]);
+    setInterruptMode(core.phase === 'agent-speaking' && interruptOn);
+  }, [core.phase, interruptOn, setInterruptMode]);
 
   /** 已过秒数本地兜底：活跃阶段每秒 +1（快照/state 事件直接覆盖基准） */
   const activePhase =
@@ -222,6 +228,7 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     agentWorkingSpeaker: core.agentWorkingSpeaker,
     moderatorRoster: core.moderatorRoster,
     moderatorOn: core.snapshot?.moderatorOn ?? false,
+    interruptOn,
     rail: core.rail,
     pending: core.pending,
     brief: core.brief,
