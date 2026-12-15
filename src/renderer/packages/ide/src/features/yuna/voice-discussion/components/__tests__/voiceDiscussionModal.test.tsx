@@ -55,6 +55,7 @@ function makeSnapshot(overrides: Partial<DiscussionSnapshot> = {}): DiscussionSn
     brief: null,
     muted: false,
     moderatorOn: false,
+    interruptOn: true,
     modelLabel: 'test-model',
     ...overrides,
   };
@@ -77,6 +78,7 @@ function makeClient(overrides: Partial<DiscussionClientApi> = {}): DiscussionCli
     agentWorkingSpeaker: null,
     moderatorRoster: null,
     moderatorOn: false,
+    interruptOn: true,
     rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
     pending: null,
     brief: null,
@@ -91,11 +93,13 @@ function makeClient(overrides: Partial<DiscussionClientApi> = {}): DiscussionCli
     start: jest.fn().mockResolvedValue(undefined),
     resume: jest.fn().mockResolvedValue(true),
     end: jest.fn().mockResolvedValue(undefined),
+    finish: jest.fn().mockResolvedValue(undefined),
     cancel: jest.fn(),
     close: jest.fn(),
     setDepth: jest.fn().mockResolvedValue(undefined),
     setMuted: jest.fn().mockResolvedValue(undefined),
     setModerator: jest.fn().mockResolvedValue(undefined),
+    setInterrupt: jest.fn().mockResolvedValue(undefined),
     confirmPending: jest.fn().mockResolvedValue(undefined),
     minimize: jest.fn(),
     restore: jest.fn().mockReturnValue(false),
@@ -270,7 +274,7 @@ describe('VoiceDiscussionModal', () => {
     expect(client.setDepth).toHaveBeenCalledWith(3);
   });
 
-  it('结束按钮 → client.end；converging 时 loading', async () => {
+  it('结束按钮 → 弹二次确认；确认生成卡片 → client.end；converging 时 loading', async () => {
     shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
 
     const { unmount } = render(
@@ -282,6 +286,10 @@ describe('VoiceDiscussionModal', () => {
     const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
 
     fireEvent.click(screen.getByText('结束'));
+    // info 结束前先弹二次确认（尚未直接调用 end）
+    expect(client.end).not.toHaveBeenCalled();
+    expect(await screen.findByText('是否根据本次讨论生成设计简报卡片？')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('生成卡片并结束'));
     expect(client.end).toHaveBeenCalledTimes(1);
     unmount();
 
@@ -297,6 +305,40 @@ describe('VoiceDiscussionModal', () => {
     expect(endBtn?.className).toContain('is-loading');
     expect(endBtn).toBeDisabled();
     second.unmount();
+  });
+
+  it('结束二次确认：取消继续讨论；结束但不生成卡片 → client.finish + 关闭且不回调 Brief', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    const onBriefReady = jest.fn();
+    const onClose = jest.fn();
+    render(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={onClose} onBriefReady={onBriefReady} />
+      </I18nProvider>,
+    );
+    await screen.findByText('结束');
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+
+    // info 第一次打开确认后取消：不调用 end/finish，弹窗关闭
+    fireEvent.click(screen.getByText('结束'));
+    await screen.findByText('是否根据本次讨论生成设计简报卡片？');
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    await waitFor(() => {
+      expect(screen.queryByText('是否根据本次讨论生成设计简报卡片？')).not.toBeInTheDocument();
+    });
+    expect(client.end).not.toHaveBeenCalled();
+    expect(client.finish).not.toHaveBeenCalled();
+
+    // info 第二次选择结束但不生成卡片：调用 finish + 本地关闭，不产生 Brief
+    fireEvent.click(screen.getByText('结束'));
+    await screen.findByText('是否根据本次讨论生成设计简报卡片？');
+    fireEvent.click(screen.getByText('结束但不生成卡片'));
+    await waitFor(() => {
+      expect(client.finish).toHaveBeenCalledTimes(1);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(client.close).toHaveBeenCalledTimes(1);
+    expect(onBriefReady).not.toHaveBeenCalled();
   });
 
   it('PendingCard ✓/✗ → confirmPending(changeId, true/false)', async () => {
@@ -448,8 +490,10 @@ describe('VoiceDiscussionModal', () => {
     );
     await screen.findByText('结束');
 
-    // info 点结束（endFlowRef 置位）→ 状态推进 brief-ready
+    // info 点结束（弹确认）→ 确认生成卡片 → 状态推进 brief-ready
     fireEvent.click(screen.getByText('结束'));
+    await screen.findByText('是否根据本次讨论生成设计简报卡片？');
+    fireEvent.click(screen.getByText('生成卡片并结束'));
     currentClient = makeClient({ phase: 'brief-ready', brief: makeBrief() });
     utils.rerender(
       <I18nProvider>

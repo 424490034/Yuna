@@ -19,6 +19,12 @@ interface VoiceTopBarProps {
   moderatorOn: boolean;
   /** 主持人模式切换点击 */
   onToggleModerator: () => void;
+  /** 发言即打断开关状态（主持人模式开启时展示按钮） */
+  interruptOn: boolean;
+  /** 发言即打断切换进行中（禁用按钮防重复请求） */
+  interruptPending?: boolean;
+  /** 发言即打断开关切换点击 */
+  onToggleInterrupt: () => void;
   /** 深度菜单开合点击 */
   onToggleDepthMenu: () => void;
   /** 最小化点击 */
@@ -44,6 +50,17 @@ function ModeratorIcon(): ReactElement {
       <rect x="5" y="1.5" width="6" height="8.5" rx="3" />
       <path d="M3 6.5a5 5 0 0 0 10 0M8 11.5V14M5.5 14h5" />
       <path d="M13 2l.7 1.3 1.3.7-1.3.7L13 6l-.7-1.3L11 4l1.3-.7z" strokeWidth="1" />
+    </svg>
+  );
+}
+
+/** 发言即打断图标（声波与打断竖线） */
+function InterruptIcon(): ReactElement {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+      <path d="M2 6.5v3M4.5 4v8M7 6v4" />
+      <path d="M11 2.5l3 3M14 2.5l-3 3" />
+      <path d="M9.5 12.5h4" />
     </svg>
   );
 }
@@ -77,12 +94,14 @@ function CloseIcon(): ReactElement {
 }
 
 /** 顶栏组件 */
-export function VoiceTopBar({ elapsedSec, subtitleOn, onToggleSubtitle, moderatorOn, onToggleModerator, onToggleDepthMenu, onMinimize, onClose }: VoiceTopBarProps) {
+export function VoiceTopBar({ elapsedSec, subtitleOn, onToggleSubtitle, moderatorOn, onToggleModerator, interruptOn, interruptPending = false, onToggleInterrupt, onToggleDepthMenu, onMinimize, onClose }: VoiceTopBarProps) {
   const { t } = useI18n();
   /** 字幕按钮文案（随开关状态切换） */
   const subtitleTitle = subtitleOn ? t('vc.subtitleOff') : t('vc.subtitleOn');
   /** 主持人按钮文案（随开关状态切换） */
   const moderatorTitle = moderatorOn ? t('vc.moderatorOn') : t('vc.moderatorOff');
+  /** 发言即打断按钮文案（随开关状态切换） */
+  const interruptTitle = interruptOn ? t('vc.interruptOn') : t('vc.interruptOff');
   return (
     <div className="ref-vc-topbar">
       <span className="ref-vc-topbar-spacer" />
@@ -98,6 +117,19 @@ export function VoiceTopBar({ elapsedSec, subtitleOn, onToggleSubtitle, moderato
         >
           <ModeratorIcon />
         </button>
+        {moderatorOn ? (
+          <button
+            type="button"
+            className={`ref-vc-ibtn${interruptOn ? ' is-on' : ''}`}
+            title={interruptTitle}
+            aria-label={interruptTitle}
+            aria-busy={interruptPending}
+            disabled={interruptPending}
+            onClick={onToggleInterrupt}
+          >
+            <InterruptIcon />
+          </button>
+        ) : null}
         <button
           type="button"
           className={`ref-vc-ibtn${subtitleOn ? ' is-on' : ''}`}

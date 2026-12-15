@@ -27,6 +27,8 @@ export type ThreadRowSummary = {
 export type SummaryInputMessage = {
   role: string;
   content: string;
+  // info 语音讨论 Brief 卡片消息标记（不参与末条可见消息/待回复判定）
+  meta?: { voiceBrief?: unknown };
 };
 
 /** 侧栏消息上下文（轻扫描产物，供签名与摘要共用） */
@@ -119,6 +121,11 @@ function collectSidebarMessageContext(messages: SummaryInputMessage[]): SidebarM
       continue;
     }
     previewCount += 1;
+    // info 语音讨论 Brief 卡片：计入可见内容但不作为末条用户轮次（避免侧栏误标待回复/副标题丢失）
+    if (message.role === 'user' && message.meta?.voiceBrief != null) {
+      hasUserMessages = true;
+      continue;
+    }
     if (message.role === 'user' && !hasUserMessages && hasVisibleUserText(message.content)) {
       hasUserMessages = true;
     }

@@ -39,7 +39,7 @@ import { resetCordisSkillsWorkspaceDirectory, configureCordisSkillsWorkspaceDire
 import { settleCordisWebServerOrigin } from '../cordisWebServerOrigin';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 import { listCatalogServiceKeys } from '../cordisServiceCatalog';
-import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher } from '../cordisLlmModelsRegistry';
+import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher, resetCordisLlmRuntimeSource } from '../cordisLlmModelsRegistry';
 import { setCordisLlmStreamSource } from '../../../../core/cordisLlmBridgeTypes';
 import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
 import { sanitizePersistedConfig, unwrapVolatileConfig } from './cordisConfigAdapter';
@@ -1081,6 +1081,7 @@ export function resetDshHostServices(): void {
   mountedHostServices.mountedProjectionRegistry = undefined;
   mountedHostServices.mountedSystemPrompt = undefined;
   mountedHostServices.mountedWorkingDirectory = undefined;
+  resetCordisLlmRuntimeSource();
   resetCordisWebServerRoutes();
   resetCordisSkillsWorkspaceDirectory();
   resetCordisApprovalResolver();

@@ -1109,3 +1109,56 @@ export async function syncSnapshotToJsonl(input: {
   }
   return { appended: 0 };
 }
+
+/**
+ * 从会话 JSONL 移除指定消息 entry（子条目重挂到被删条目父节点，保持链不断裂）。
+ * 用于移除语音讨论 Brief 卡片消息，避免重启装载后复活。
+ */
+export async function removeMessageEntry(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 待移除消息 id
+  messageId: string;
+}): Promise<{ ok: boolean; removed: boolean }> {
+  const file = await ensureSessionFile(input);
+  // info 冲突重试：文件体积基线变化时重读一次再整卷重写
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { entries, snapshot } = await readEntriesWithSize(file);
+    const target = entries.find((entry) => entry.id === input.messageId);
+    if (!target) {
+      return { ok: true, removed: false };
+    }
+    const parentId = target.parentId ?? null;
+    const next = entries
+      .filter((entry) => entry.id !== input.messageId)
+      .map((entry) =>
+        entry.parentId === input.messageId ? { ...entry, parentId } : entry,
+      ) as SessionEntry[];
+    const rewritten = await rewriteSessionFileMigrated({
+      file,
+      expectedSize: snapshot.sizeBytes,
+      meta: {
+        threadId: input.threadId,
+        workspaceKey: input.meta.workspaceKey,
+        title: input.meta.title,
+        createdAt: input.meta.createdAt,
+      },
+      entries: next,
+    });
+    if (!rewritten) {
+      continue;
+    }
+    const baseline = await fs.stat(file);
+    primeValidatedEntriesCache(file, next, {
+      sizeBytes: baseline.size,
+      updatedAt: baseline.mtimeMs,
+    });
+    cacheThreadSessionEntries(input.threadId, next);
+    return { ok: true, removed: true };
+  }
+  return { ok: false, removed: false };
+}

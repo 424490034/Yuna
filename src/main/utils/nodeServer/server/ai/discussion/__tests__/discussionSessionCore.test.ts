@@ -316,6 +316,7 @@ describe('DiscussionSessionCore', () => {
     expect(snap.elapsedSec).toBeLessThan(3);
     expect(snap.messages).toEqual([]);
     expect(snap.muted).toBe(false);
+    expect(snap.interruptOn).toBe(true);
     expect(snap.epoch).toBe(0);
     expect(snap.brief).toBeNull();
     expect(snap.pending).toBeNull();
@@ -531,6 +532,58 @@ describe('DiscussionSessionCore', () => {
     newPending.resolve();
     await newRunning;
     await newPending.pending;
+  });
+
+  it('setInterrupt 关闭发言即打断后 VAD 无效，重新开启后可再次触发；新会话重置为开启', async () => {
+    stubBridgeDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+    expect(core.getSnapshot(sessionId).interruptOn).toBe(true);
+
+    const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
+    core.setInterrupt(sessionId, false);
+    expect(core.getSnapshot(sessionId).interruptOn).toBe(false);
+    // info 关闭打断：连续 hot 帧不触发 VAD 打断，回合保持 agent-speaking
+    hot(core, sessionId, 0);
+    hot(core, sessionId, 100);
+    hot(core, sessionId, 260);
+    hot(core, sessionId, 360);
+    hot(core, sessionId, 460);
+    hot(core, sessionId, 560);
+    expect(hot(core, sessionId, 660)).toBe(false);
+    expect(core.getSnapshot(sessionId).phase).toBe('agent-speaking');
+    expect(events.some((e) => e.type === 'interrupted')).toBe(false);
+
+    // info 重新开启后两段式滑窗+确认触发打断
+    core.setInterrupt(sessionId, true);
+    hot(core, sessionId, 1000);
+    hot(core, sessionId, 1100);
+    hot(core, sessionId, 1260);
+    hot(core, sessionId, 1360);
+    hot(core, sessionId, 1460);
+    hot(core, sessionId, 1560);
+    expect(hot(core, sessionId, 1660)).toBe(true);
+    expect(core.getSnapshot(sessionId).phase).toBe('listening');
+
+    resolve();
+    await pending;
+
+    // info 新会话默认开启打断
+    const next = core.start();
+    expect(core.getSnapshot(next.sessionId).interruptOn).toBe(true);
+  });
+
+  it('handleAction finish → 结束但不生成卡片：closed + 移出会话表 + 无 brief-ready', async () => {
+    stubBridgeDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    const res = core.handleAction('finish', { sessionId });
+    expect(res).toEqual({ sessionId, phase: 'closed' });
+    expect(core.isActive(sessionId)).toBe(false);
+    expect(() => core.getSnapshot(sessionId)).toThrow('会话不存在');
+    await flushMicro(20);
+    expect(events.some((e) => e.type === 'brief-ready')).toBe(false);
   });
 
   it('setMuted 后 VAD 无效，解除后可触发', async () => {

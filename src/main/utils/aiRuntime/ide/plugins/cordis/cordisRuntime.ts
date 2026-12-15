@@ -34,7 +34,7 @@ import type {
   CordisRuntimeOptions,
 } from './cordisRuntime.types';
 
-/** cordis 运行时可变态（跨 chunk 共享单例，对齐官方单进程单运行时语义） */
+/** cordis 运行时可变态（跨 chunk 共享单例，整个进程仅保留一份运行时状态） */
 const runtimeState = getSharedPluginState('cordisRuntime.state', () => ({
   /** cordis 根 Context（进程级单例） */
   rootCtx: undefined as Context | undefined,
@@ -604,7 +604,14 @@ export function readPluginExports(id: string): Record<string, unknown> | undefin
  */
 export async function removePlugin(id: string): Promise<void> {
   // info 串行化：避免与并发启用交错时把新插件的贡献一并清空
-  return enqueueLifecycle(`remove:${id}`, () => removePluginUnsafe(id));
+  // info 无论条目是否仍在索引内，移除后统一回收宿主侧服务与贡献（幂等）
+  return enqueueLifecycle(`remove:${id}`, async () => {
+    try {
+      await removePluginUnsafe(id);
+    } finally {
+      releaseCordisPluginServices(id);
+    }
+  });
 }
 
 /**
@@ -631,9 +638,6 @@ async function removePluginUnsafe(id: string): Promise<void> {
     await loader.await();
   } catch (error) {
     aiLogger.warn(`[cordis] remove plugin "${id}" failed: ${toError(error).message}`);
-  } finally {
-    // info 无论卸载是否报错都回收服务与贡献，避免残留孤儿条目
-    releaseCordisPluginServices(id);
   }
 }
 

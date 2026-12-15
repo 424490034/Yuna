@@ -32,6 +32,8 @@ export interface DiscussionClientState {
   moderatorRoster: ModeratorParticipant[] | null;
   /** 主持人模式开关（快照 moderatorOn；驱动顶栏按钮态） */
   moderatorOn: boolean;
+  /** 发言即打断开关（默认 true；关闭后 VAD 不打断当前播报） */
+  interruptOn: boolean;
   /** Rail 状态 */
   rail: DiscussionRail | null;
   /** Pending 变更 */
@@ -64,6 +66,8 @@ export interface DiscussionClientActions {
   resume: (targetSessionId?: string) => Promise<boolean>;
   /** 结束讨论并收敛：停采音，保留窗口等 brief-ready */
   end: () => Promise<void>;
+  /** 结束讨论但不生成 Brief 卡片：停采音并清理主进程会话 */
+  finish: () => Promise<void>;
   /** 取消讨论（X 右上角关闭）：fire-and-forget 通知主进程中止会话（不收敛不落盘不产卡） */
   cancel: () => void;
   /** 关闭窗口：断开 SSE + 停采音 + 停播放 + 状态全量清空（brief-ready 后关闭窗口时用） */
@@ -74,6 +78,8 @@ export interface DiscussionClientActions {
   setMuted: (muted: boolean) => Promise<void>;
   /** 主持人模式开关（讨论中随时切换；下一轮起生效） */
   setModerator: (moderatorOn: boolean) => Promise<void>;
+  /** 发言即打断开关（讨论中随时切换；关闭后 VAD 不打断当前播报） */
+  setInterrupt: (interruptOn: boolean) => Promise<void>;
   /** 确认根问题变更 */
   confirmPending: (changeId: string, accept: boolean) => Promise<void>;
   /** 最小化为 MiniPill */
@@ -99,11 +105,13 @@ export interface DiscussionSessionBody {
   action:
     | 'start'
     | 'end'
+    | 'finish'
     | 'cancel'
     | 'remove'
     | 'depth'
     | 'setMuted'
     | 'setModerator'
+    | 'setInterrupt'
     | 'confirmPending'
     | 'resume'
     | 'attach';
@@ -117,6 +125,8 @@ export interface DiscussionSessionBody {
   muted?: boolean;
   /** 主持人模式开关（setModerator 必填） */
   moderatorOn?: boolean;
+  /** 发言即打断开关（setInterrupt 必填） */
+  interruptOn?: boolean;
   /** 变更 id（confirmPending 必填） */
   changeId?: string;
   /** 接受与否（confirmPending 必填） */

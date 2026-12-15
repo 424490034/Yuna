@@ -44,6 +44,8 @@ export type WebNative = {
   // info 壁纸暂停/恢复
   pauseWallpaper: () => boolean;
   resumeWallpaper: () => boolean;
+  pauseWallpaperWindow?: (handle: Buffer) => boolean;
+  resumeWallpaperWindow?: (handle: Buffer) => boolean;
   refreshZOrder: () => boolean;
   // info 健康检查
   isWallpaperLayerHealthy: () => WallpaperLayerHealth;

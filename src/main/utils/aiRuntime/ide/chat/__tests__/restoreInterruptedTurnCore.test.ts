@@ -251,6 +251,15 @@ describe('buildUnfinishedTailMessage', () => {
       ]),
     ).toBeNull();
   });
+
+  it('语音讨论 Brief 卡片消息不算未完成轮', () => {
+    expect(
+      buildUnfinishedTailMessage([
+        { role: 'assistant', content: '上一轮回复' },
+        { role: 'user', content: '', meta: { voiceBrief: { sessionId: 'disc-1' } } },
+      ]),
+    ).toBeNull();
+  });
 });
 
 describe('中断恢复重放语义（P0-03）', () => {

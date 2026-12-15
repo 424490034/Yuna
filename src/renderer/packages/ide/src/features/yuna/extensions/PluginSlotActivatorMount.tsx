@@ -27,12 +27,23 @@ export const PluginSlotActivatorMount = (): null => {
   const shell = useMemo(() => (typeof window !== 'undefined' ? window.yunaShell ?? null : null), []);
   /** 插件变更版本号（变化时重新装配全部槽位贡献） */
   const [revision, setRevision] = useState(0);
-  /** 上次入口清单快照（pluginId → entryUrl；rev 变化检测用） */
-  const lastSnapshotRef = useRef<Map<string, string>>(new Map());
+  /** 上次入口清单快照（工作区根 + pluginId/entryUrl 顺序化；rev/工作区变化检测用） */
+  const lastSnapshotRef = useRef<string>('');
+  /** 待确认落地的入口清单快照（装配失败时下次轮询继续重试，不提前视为已完成） */
+  const pendingSnapshotRef = useRef<string>('');
   // info U6 全套：装配产出 style 隔离插件集合（引用稳定，仅在集合内容变化时更新）
-  const { styleIsolatedOwners } = usePluginClientSlots({ shell, revision });
+  const { styleIsolatedOwners, assembledVersion } = usePluginClientSlots({ shell, revision });
   // info U-isolation：style 隔离样式 scoped 安装（跟随模块图变化刷新）
   useDshDocumentStyles(styleIsolatedOwners);
+
+  // info 装配成功才提交快照基线：装配失败（清单拉取 RPC 失败等）下个轮询周期可再次触发重试
+  useEffect(() => {
+    if (assembledVersion === 0 || !pendingSnapshotRef.current) {
+      return;
+    }
+    lastSnapshotRef.current = pendingSnapshotRef.current;
+    pendingSnapshotRef.current = '';
+  }, [assembledVersion]);
 
   useEffect(() => {
     if (!shell) {
@@ -58,23 +69,23 @@ export const PluginSlotActivatorMount = (): null => {
         try {
           const result = (await shell.invoke('plugins:getClientEntries', {
             baseUrl: `http://127.0.0.1:${getServePort()}/api`,
-          })) as { ok?: boolean; entries?: Array<{ pluginId: string; entryUrl: string }> };
+          })) as {
+            ok?: boolean;
+            entries?: Array<{ pluginId: string; entryUrl: string }>;
+            workspaceRoot?: string | null;
+          };
           if (!result?.ok || !Array.isArray(result.entries)) {
             return;
           }
-          const next = new Map(result.entries.map((entry) => [entry.pluginId, entry.entryUrl]));
-          const previous = lastSnapshotRef.current;
-          let changed = next.size !== previous.size;
-          if (!changed) {
-            for (const [pluginId, entryUrl] of next) {
-              if (previous.get(pluginId) !== entryUrl) {
-                changed = true;
-                break;
-              }
-            }
-          }
-          if (changed) {
-            lastSnapshotRef.current = next;
+          // info 快照纳入 workspaceRoot：切换工作区即视为清单变化，触发重装配与旧贡献 teardown
+          const snapshot = [
+            result.workspaceRoot ?? '',
+            ...result.entries
+              .map((entry) => `${entry.pluginId}\u0001${entry.entryUrl}`)
+              .sort(),
+          ].join('\u0002');
+          if (snapshot !== lastSnapshotRef.current) {
+            pendingSnapshotRef.current = snapshot;
             setRevision((value) => value + 1);
           }
         } catch {

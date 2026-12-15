@@ -38,10 +38,16 @@ import {
   setVolumeRetryCount,
   getIsAdjusting,
   setIsAdjusting,
+  getHealthCheckTimer,
+  setHealthCheckTimer,
 } from './state';
 import { VideoPlayOrPause } from './videoControl';
 import { applyWallpaperVolume } from './volumeControl';
-import { pauseWallpaper, resumeWallpaper } from './wallpaperHealth';
+import {
+  pauseWallpaper,
+  resetWallpaperVisibilityState,
+  resumeWallpaper,
+} from './wallpaperHealth';
 import {
   createLegacyWallpaperDisplayId,
   createWallpaperDisplayId,
@@ -65,6 +71,63 @@ type DisplayPosition =
 
 // info 壁纸窗口错峰创建间隔
 const WALLPAPER_WINDOW_STAGGER_MS = 200;
+// info 壁纸健康检查间隔(ms)
+const WALLPAPER_HEALTH_CHECK_INTERVAL_MS = 5000;
+// info 缓存壁纸窗口原生句柄，窗口销毁后仍可用于拆除原生附接状态
+const wallpaperNativeHandles = new WeakMap<BrowserWindow, Buffer>();
+
+// info 启动主线程健康检查定时器（窗口 API 统一在主线程调用，避免后台线程竞争）
+function startWallpaperHealthCheck(): void {
+  const web = getNative() as WebNative;
+  if (typeof web.startHealthCheck === 'function') {
+    web.startHealthCheck(WALLPAPER_HEALTH_CHECK_INTERVAL_MS);
+  }
+  if (getHealthCheckTimer()) return;
+
+  const timer = setInterval(() => {
+    try {
+      const current = getNative() as WebNative;
+      if (typeof current.runHealthCheck === 'function') {
+        current.runHealthCheck();
+      }
+    } catch (error) {
+      debugLogger.log('error', error);
+    }
+  }, WALLPAPER_HEALTH_CHECK_INTERVAL_MS);
+  setHealthCheckTimer(timer);
+  debugLogger.info('[Wallpaper] 健康检查已启动');
+}
+
+// info 停止主线程健康检查定时器
+function stopWallpaperHealthCheck(): void {
+  const timer = getHealthCheckTimer();
+  if (timer) {
+    clearInterval(timer);
+    setHealthCheckTimer(null);
+  }
+  const web = getNative() as WebNative;
+  if (typeof web.stopHealthCheck === 'function') {
+    web.stopHealthCheck();
+  }
+  debugLogger.info('[Wallpaper] 健康检查已停止');
+}
+
+// info 拆除原生附接状态（窗口销毁前或销毁后使用缓存句柄调用，避免残留已销毁句柄）
+function detachWallpaperWindow(win: BrowserWindow | null | undefined): void {
+  if (!win) return;
+  try {
+    const handle =
+      wallpaperNativeHandles.get(win) ??
+      (win.isDestroyed() ? undefined : win.getNativeWindowHandle());
+    if (!handle) return;
+    const web = getNative() as WebNative;
+    if (typeof web.detach === 'function') {
+      web.detach(handle);
+    }
+  } catch (error) {
+    debugLogger.log('error', error);
+  }
+}
 
 // info 等待指定时间用于错峰创建
 function delay(ms: number): Promise<void> {
@@ -259,7 +322,16 @@ export async function openDesktopWindow() {
         attachConfig,
       });
 
-      if (myToken !== getOpenCancelToken()) return;
+      if (myToken !== getOpenCancelToken()) {
+        // info 创建期间已被取消时销毁刚创建的窗口，避免遗留孤儿窗口
+        detachWallpaperWindow(wallWindow);
+        try {
+          wallWindow.destroy();
+        } catch {
+          // 窗口可能已销毁，忽略错误
+        }
+        return;
+      }
 
       WallpaperWindows.push(wallWindow);
       wallpaperIds.push(wallpaperId);
@@ -272,20 +344,12 @@ export async function openDesktopWindow() {
     });
     setThumbarMenus(DesktopPlayKeys.Pause);
 
-    // info 获取原生模块实例
-    const web = getNative() as WebNative;
-
     if (isPowerSavingMode) {
-      if (typeof web.stopHealthCheck === 'function') {
-        web.stopHealthCheck();
-      }
+      stopWallpaperHealthCheck();
       monitorManager.stop();
     } else {
-      // info 启动健康检查
-      if (typeof web.startHealthCheck === 'function') {
-        web.startHealthCheck(5000);
-        debugLogger.info('[Wallpaper] 健康检查已启动');
-      }
+      // info 启动主线程健康检查定时器
+      startWallpaperHealthCheck();
 
       // info 注入 MonitorManager 暂停/恢复回调
       const nativeGetter: () => ReturnType<typeof getNative> = () =>
@@ -409,8 +473,10 @@ function attachWallpaperWindow(
   yPhys: number,
 ): void {
   const web = getNative();
+  const handle = wallWindow.getNativeWindowHandle();
+  wallpaperNativeHandles.set(wallWindow, handle);
   web.attach(
-    wallWindow.getNativeWindowHandle(),
+    handle,
     createNativeAttachOptions(display, attachConfig, xPhys, yPhys),
   );
   applyWin11WindowStyle(wallWindow, web, attachConfig);
@@ -502,6 +568,7 @@ export function createDesktopWindow({
 function safeCloseWindows(windows: BrowserWindow[]): void {
   windows.forEach((item) => {
     if (item && !item.isDestroyed()) {
+      detachWallpaperWindow(item);
       try {
         item.destroy();
       } catch {
@@ -526,12 +593,11 @@ export function closeWallpaper(callback?: () => void) {
   // info 重置音量重试计数器
   setVolumeRetryCount(0);
 
-  // info 停止健康检查
-  const web = getNative() as WebNative;
-  if (typeof web.stopHealthCheck === 'function') {
-    web.stopHealthCheck();
-    debugLogger.info('[Wallpaper] 健康检查已停止');
-  }
+  // info 取消进行中的错峰恢复并重置挂起播放状态
+  resetWallpaperVisibilityState();
+
+  // info 停止主线程健康检查
+  stopWallpaperHealthCheck();
 
   // info 停止 MonitorManager 统一调度
   monitorManager.stop();
@@ -558,6 +624,7 @@ export function closeWallpaper(callback?: () => void) {
   setTimeout(() => {
     cacheList.forEach((item) => {
       if (item && !item.isDestroyed()) {
+        detachWallpaperWindow(item);
         try {
           item.destroy();
         } catch {
@@ -570,9 +637,12 @@ export function closeWallpaper(callback?: () => void) {
 
 // info 游戏模式时暂时隐藏壁纸窗口用于节约性能
 export function hideWallpaperWindowByMonitor(displayIndex?: number): void {
+  // info 取消可能进行中的错峰恢复，避免关闭后继续显示或恢复播放
+  resetWallpaperVisibilityState();
   if (typeof displayIndex === 'number') {
     const win = WallpaperWindows[displayIndex];
     if (win && !win.isDestroyed()) {
+      detachWallpaperWindow(win);
       win.destroy();
     }
     WallpaperWindows[displayIndex] = undefined as unknown as BrowserWindow;
@@ -719,6 +789,7 @@ async function tryReuseWallpaperWindows(): Promise<boolean> {
 
   WallpaperWindows.slice(displays.length).forEach((item) => {
     if (item && !item.isDestroyed()) {
+      detachWallpaperWindow(item);
       item.destroy();
     }
   });

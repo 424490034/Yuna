@@ -33,6 +33,7 @@ function makeState(): { state: DiscussionSessionState; synth: jest.Mock; abort: 
     depth: 2,
     muted: false,
     moderatorOn: true,
+    interruptOn: true,
     moderatorRoster: [],
     startedAt: Date.now(),
     bridge: null,

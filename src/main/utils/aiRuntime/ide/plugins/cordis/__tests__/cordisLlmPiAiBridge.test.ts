@@ -5,6 +5,7 @@
  * cordisLlmPiAiBridge 用例：IDE 账号 → 官方 llm-pi-ai 投影（凭据/section/默认模型/插件专用模型）。
  */
 import {
+  isIdeProjectedProviderId,
   projectIdeProvidersToCordis,
   resolvePluginModelSelection,
   resetProjectionSignature,
@@ -128,6 +129,18 @@ describe('projectIdeProvidersToCordis', () => {
     expect(stub.setCalls[0]?.ref).toBe('IDE_PROVIDER_custom_e2emock');
     const providers = (stub.replaceCalls[0]?.section as { providers: Record<string, unknown> }).providers;
     expect(Object.keys(providers)).toEqual(['custom-e2emock']);
+  });
+
+  it('投影路由来源标记：仅成功投影的账号标记为 IDE 投影，重置后清空', async () => {
+    const stub = makeCtxStub();
+    keyStore.set('no-key', undefined);
+    await projectIdeProvidersToCordis(stub.ctx, {
+      accounts: [VALID_ACCOUNT, { ...VALID_ACCOUNT, id: 'no-key' }],
+    });
+    expect(isIdeProjectedProviderId('custom-e2emock')).toBe(true);
+    expect(isIdeProjectedProviderId('no-key')).toBe(false);
+    resetProjectionSignature();
+    expect(isIdeProjectedProviderId('custom-e2emock')).toBe(false);
   });
 
   it('凭据同值时跳过 set（幂等读减事件噪音）', async () => {

@@ -827,7 +827,7 @@ export async function buildPluginRuntimeState(workspaceRoot?: string | null): Pr
   //      不能因某窗口局部投影或瞬时扫描缺失卸载用户插件；停用/卸载由显式生命周期操作负责）
   const sync = syncPluginActivations(
     state.plugins.map((plugin) => ({ installDir: plugin.installDir, scope: plugin.scope })),
-    { deactivateMissing: false },
+    { workspaceRoot: ws ?? null, deactivateMissing: false },
   );
   if (sync.failures.length > 0) {
     aiLogger.warn(

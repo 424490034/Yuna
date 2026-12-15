@@ -171,8 +171,25 @@ export async function activateDshClientModule(
 }
 
 /**
+ * 清理单个插件的 dsh 激活记录（槽位回收/工作区切换时同步移除模块定位缓存与诊断日志）
+ *
+ * @param pluginId 插件 id
+ */
+export function forgetDshClientActivation(pluginId: string): void {
+  dshModuleIdByPluginId.delete(pluginId);
+  activationLog.delete(pluginId);
+  if (typeof window !== 'undefined' && window.__yunaPluginClientDebug) {
+    window.__yunaPluginClientDebug.activations = activationLog;
+  }
+}
+
+/**
  * 清空激活记录（测试用；不回收贡献——由调用方 deactivate 负责）
  */
 export function resetDshClientActivationsForTest(): void {
   dshModuleIdByPluginId.clear();
+  activationLog.clear();
+  if (typeof window !== 'undefined' && window.__yunaPluginClientDebug) {
+    window.__yunaPluginClientDebug.activations = activationLog;
+  }
 }

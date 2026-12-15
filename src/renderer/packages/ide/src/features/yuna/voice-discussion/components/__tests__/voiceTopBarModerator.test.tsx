@@ -19,6 +19,8 @@ function baseProps(overrides: Partial<Parameters<typeof VoiceTopBar>[0]> = {}): 
     onClose: jest.fn(),
     moderatorOn: false,
     onToggleModerator: jest.fn(),
+    interruptOn: true,
+    onToggleInterrupt: jest.fn(),
     ...overrides,
   };
 }
@@ -56,7 +58,7 @@ test('点击触发 onToggleModerator', () => {
   expect(onToggle).toHaveBeenCalledTimes(1);
 });
 
-/** 主持人按钮位于字幕按钮左侧 */
+/** 主持人按钮在字幕按钮左侧 */
 test('主持人按钮在字幕按钮左侧', () => {
   const { container } = renderBar(baseProps({ moderatorOn: false }));
   const actions = container.querySelector('.ref-vc-topbar-actions');
@@ -65,4 +67,45 @@ test('主持人按钮在字幕按钮左侧', () => {
   const subIdx = children.findIndex((el) => el.getAttribute('title') === '关闭字幕');
   expect(modIdx).toBeGreaterThanOrEqual(0);
   expect(subIdx).toBe(modIdx + 1);
+});
+
+/** 主持人模式关闭时不展示发言即打断按钮 */
+test('主持人关闭时不展示发言即打断按钮', () => {
+  renderBar(baseProps({ moderatorOn: false }));
+  expect(screen.queryByTitle('发言即打断（已开启）')).not.toBeInTheDocument();
+});
+
+/** 主持人模式开启时在主持人按钮右侧展示发言即打断按钮，默认开启且可切换 */
+test('发言即打断按钮位于主持人右侧并触发切换', () => {
+  const onToggleInterrupt = jest.fn();
+  const { container, rerender } = renderBar(
+    baseProps({ moderatorOn: true, interruptOn: true, onToggleInterrupt }),
+  );
+  const actions = container.querySelector('.ref-vc-topbar-actions');
+  const children = Array.from(actions?.children ?? []);
+  const modIdx = children.findIndex((el) => el.getAttribute('title') === '主持人模式（开启中）');
+  const intIdx = children.findIndex((el) => el.getAttribute('title') === '发言即打断（已开启）');
+  const subIdx = children.findIndex((el) => el.getAttribute('title') === '关闭字幕');
+  expect(intIdx).toBe(modIdx + 1);
+  expect(subIdx).toBe(intIdx + 1);
+  const btn = screen.getByTitle('发言即打断（已开启）');
+  expect(btn.className).toContain('is-on');
+  fireEvent.click(btn);
+  expect(onToggleInterrupt).toHaveBeenCalledTimes(1);
+  // info 关闭态：title 切换且不再高亮
+  rerender(
+    <I18nProvider>
+      <VoiceTopBar {...baseProps({ moderatorOn: true, interruptOn: false })} />
+    </I18nProvider>,
+  );
+  const off = screen.getByTitle('发言即打断（已关闭）');
+  expect(off.className).not.toContain('is-on');
+});
+
+/** 切换进行中时按钮禁用并标记 aria-busy */
+test('发言即打断切换进行中禁用按钮', () => {
+  renderBar(baseProps({ moderatorOn: true, interruptPending: true }));
+  const btn = screen.getByTitle('发言即打断（已开启）');
+  expect(btn).toBeDisabled();
+  expect(btn).toHaveAttribute('aria-busy', 'true');
 });

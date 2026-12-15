@@ -47,6 +47,7 @@ import {
   parseLaunchpadDragPayload,
 } from '../../utils/launchpadDragPayload';
 import { useIdeAppFileDrop } from '../../hooks/useIdeAppFileDrop';
+import { useWallpaperSuspended } from '../../../../providers/WallpaperVisibilityProvider';
 
 // info 顶部Dock最小留白
 const DOCK_TOP_MARGIN = 10;
@@ -640,6 +641,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
   // reach = 3.5 槽（Tahoe）；曲线 cos²；放大量按 τ=0.05s 指数逼近（≈150ms 到位）。
   // info reduce-motion：放大目标强制 0（dock.rs:3535-3537 reveal snaps 同源降级）
   const shouldReduceMotionMag = useWacosReducedMotion();
+  // info 壁纸挂起时停止 Dock 放大动画循环
+  const suspended = useWallpaperSuspended();
   const isVerticalDockForMag = !isHorizontalDockPosition(effectiveDockPosition);
   const [magAmount, setMagAmount] = useState(0);
   const [pressedId, setPressedId] = useState<string | null>(null);
@@ -712,40 +715,76 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     [iconSize, isVerticalDockForMag, shouldReduceMotionMag],
   );
 
-  // info 全局 mousemove：驱动目标量 + rAF 指数逼近循环
+  // info 全局 mousemove：驱动目标量 + 按需 rAF 指数逼近循环
   useEffect(() => {
-    const handleMove = (event: MouseEvent) => {
-      lastMouseRef.current = { x: event.clientX, y: event.clientY };
-      updateMagTarget(event.clientX, event.clientY);
-    };
-    window.addEventListener('mousemove', handleMove, { passive: true });
+    // info 挂起或减少动效时停止放大循环并复位状态
+    if (shouldReduceMotionMag || suspended) {
+      magTargetRef.current = 0;
+      magAmountRef.current = 0;
+      setMagAmount(0);
+      return undefined;
+    }
 
     const tick = (now: number) => {
       const dt = lastMagTimeRef.current
         ? Math.min((now - lastMagTimeRef.current) / 1000, 0.1)
         : 0.016;
       lastMagTimeRef.current = now;
-      // amt += (t-amt)(1-e^(-dt/τ))，snap < 0.002（dock.rs:3527-3530）
+      // info amt += (t-amt)(1-e^(-dt/τ))，snap < 0.002（dock.rs:3527-3530）
       const tau = 0.05;
       const amt = magAmountRef.current;
-      const next = amt + (magTargetRef.current - amt) * (1 - Math.exp(-dt / tau));
-      const snapped =
-        Math.abs(next - magTargetRef.current) < 0.002
-          ? magTargetRef.current
-          : next;
+      const target = magTargetRef.current;
+      const next = amt + (target - amt) * (1 - Math.exp(-dt / tau));
+      const snapped = Math.abs(next - target) < 0.002 ? target : next;
       magAmountRef.current = snapped;
       if (snapped !== amt) {
         setMagAmount(snapped);
       }
+      // info 收敛到目标值后停止循环，等待下次 mousemove 再启动
+      if (snapped === target) {
+        magFrameRef.current = 0;
+        lastMagTimeRef.current = 0;
+        return;
+      }
       magFrameRef.current = window.requestAnimationFrame(tick);
     };
-    magFrameRef.current = window.requestAnimationFrame(tick);
+
+    // info 仅在需要变化时启动动画帧循环
+    const ensureLoop = () => {
+      if (magFrameRef.current) return;
+      lastMagTimeRef.current = 0;
+      magFrameRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const handleMove = (event: MouseEvent) => {
+      lastMouseRef.current = { x: event.clientX, y: event.clientY };
+      updateMagTarget(event.clientX, event.clientY);
+      if (magTargetRef.current !== 0 || magAmountRef.current !== 0) {
+        ensureLoop();
+      }
+    };
+    window.addEventListener('mousemove', handleMove, { passive: true });
+
+    // info 依赖变化后按最近鼠标位置重算目标并重启收敛，避免残留旧放大量
+    const lastMouse = lastMouseRef.current;
+    if (lastMouse) {
+      updateMagTarget(lastMouse.x, lastMouse.y);
+    } else {
+      magTargetRef.current = 0;
+    }
+    if (magTargetRef.current !== magAmountRef.current) {
+      ensureLoop();
+    }
 
     return () => {
       window.removeEventListener('mousemove', handleMove);
-      window.cancelAnimationFrame(magFrameRef.current);
+      if (magFrameRef.current) {
+        window.cancelAnimationFrame(magFrameRef.current);
+        magFrameRef.current = 0;
+      }
+      lastMagTimeRef.current = 0;
     };
-  }, [updateMagTarget]);
+  }, [updateMagTarget, shouldReduceMotionMag, suspended]);
 
   // info 每个图标的放大系数：s = 1 + (m-1)·f·magAmt，f = cos²(|mouse-c|/reach)
   // info 放大上限统一收敛到 WacOS large 图标尺寸 128px（m = 128/tile）：

@@ -45,11 +45,11 @@ export interface SessionActionContext {
 /** 在途收敛表（state → 收敛 promise）：converging 中重复 end 复用首次收敛（M2 幂等） */
 const convergingInflight = new WeakMap<DiscussionSessionState, Promise<DesignBrief>>();
 
-/** 按会话操作（end/cancel/depth/setMuted/setModerator 指令分派；未知会话抛错） */
+/** 按会话操作（end/finish/cancel/depth/setMuted/setModerator/setInterrupt 指令分派；未知会话抛错） */
 export function handleSessionAction(
   ctx: SessionActionContext,
-  action: 'end' | 'cancel' | 'depth' | 'setMuted' | 'setModerator',
-  payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean },
+  action: 'end' | 'finish' | 'cancel' | 'depth' | 'setMuted' | 'setModerator' | 'setInterrupt',
+  payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean; interruptOn?: boolean },
 ): SessionActionResult {
   const sessionId = payload.sessionId;
   if (!sessionId) {
@@ -67,6 +67,11 @@ export function handleSessionAction(
     cancelSession(ctx, sessionId);
     return { sessionId, phase: 'closed' };
   }
+  if (action === 'finish') {
+    // info 结束但不生成卡片：与取消同路清场（中止回合/释放 TTS/清 VAD/移出表），不收敛不落盘不产卡
+    cancelSession(ctx, sessionId);
+    return { sessionId, phase: 'closed' };
+  }
   if (action === 'depth') {
     if (!payload.depth) {
       throw new Error('depth 指令缺少 depth 参数');
@@ -80,6 +85,13 @@ export function handleSessionAction(
       throw new Error('setModerator 指令缺少 moderatorOn 参数');
     }
     state.moderatorOn = payload.moderatorOn;
+    return { sessionId, phase: state.phase };
+  }
+  if (action === 'setInterrupt') {
+    if (typeof payload.interruptOn !== 'boolean') {
+      throw new Error('setInterrupt 指令缺少 interruptOn 参数');
+    }
+    state.interruptOn = payload.interruptOn;
     return { sessionId, phase: state.phase };
   }
   if (typeof payload.muted !== 'boolean') {

@@ -86,9 +86,9 @@ export function useRegisterListen({
       // info 音频
       if (audio) {
         if (playStatus === DesktopPlayKeys.Pause) {
-          audio.play();
-        } else {
           audio.pause();
+        } else {
+          audio.play();
         }
         return;
       }
@@ -96,9 +96,9 @@ export function useRegisterListen({
       const videoElement = videoElementRef.current;
       if (videoElement) {
         if (playStatus === DesktopPlayKeys.Pause) {
-          videoElement.play();
-        } else {
           videoElement.pause();
+        } else {
+          videoElement.play();
         }
       }
     },

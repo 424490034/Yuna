@@ -5,8 +5,11 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button, Modal } from 'antd';
 import type { DesignBrief, DiscussionDepth } from '../../../../../../../../shared/ide/discussionSettings';
 import { EditorThemeModal } from '../../components/common/editorThemeModal.styles';
+import { useI18n } from '../../i18n';
+import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import { useDiscussionClient } from '../hooks/useDiscussionClient';
 import { useDiscussionFiles } from '../hooks/useDiscussionFiles';
 import { useDiscussionRemove } from '../hooks/useDiscussionRemove';
@@ -24,6 +27,15 @@ import { VoiceTopBar } from './VoiceTopBar';
 /** 附件错误自动清除间隔（毫秒，与客户端错误提示节奏一致） */
 const ATTACH_ERROR_CLEAR_MS = 3000;
 
+/** 确认框挂载容器：优先 IDE #root，测试环境回退 body */
+function resolveConfirmContainer(): HTMLElement {
+  try {
+    return getYunaRootPopupContainer();
+  } catch {
+    return document.body;
+  }
+}
+
 /** 模态入参 */
 export interface VoiceDiscussionModalProps {
   /** 是否展示 */
@@ -36,8 +48,8 @@ export interface VoiceDiscussionModalProps {
   initialResume?: boolean;
   /** Brief 卡确认注入入口（父级对话流发送；缺省时内嵌 Brief 卡不渲染注入按钮） */
   onSendText?: (text: string) => void | Promise<void>;
-  /** 讨论被移除后的通知（父级清除对应线程的历史 Brief 卡） */
-  onDiscussionRemoved?: () => void;
+  /** 讨论被移除后的通知（父级清除对应线程的历史 Brief 卡；参数为讨论会话 id） */
+  onDiscussionRemoved?: (sessionId: string) => void;
 }
 
 /** 语音讨论模态组件 */
@@ -49,6 +61,7 @@ export function VoiceDiscussionModal({
   onSendText,
   onDiscussionRemoved,
 }: VoiceDiscussionModalProps) {
+  const { t } = useI18n();
   const client = useDiscussionClient();
   /** 移除讨论 API（删除会话 + 检查点文件） */
   const removeDiscussion = useDiscussionRemove();
@@ -66,6 +79,18 @@ export function VoiceDiscussionModal({
   const [starting, setStarting] = useState(false);
   /** resume 命中 brief-ready 会话（模态内嵌 Brief 卡视图，注入或继续讨论） */
   const [briefResumeView, setBriefResumeView] = useState(false);
+  /** 结束二次确认弹窗开合 */
+  const [endConfirmOpen, setEndConfirmOpen] = useState(false);
+  /** 发言即打断切换进行中（按钮 disabled 反馈） */
+  const [interruptPending, setInterruptPending] = useState(false);
+  /** 发言即打断切换进行中锁（同步防重复提交） */
+  const interruptPendingRef = useRef(false);
+  /** 「结束但不生成卡片」收尾进行中（按钮 loading + 防重复点击） */
+  const [endFinishing, setEndFinishing] = useState(false);
+  /** 「生成卡片并结束」进行中锁（同步防重复提交） */
+  const generateEndingRef = useRef(false);
+  /** 「结束但不生成卡片」进行中锁（同步防重） */
+  const endFinishingRef = useRef(false);
   /** brief-ready 已通知标记（防重复触发） */
   const briefNotifiedRef = useRef(false);
   /** 本窗发起结束标记（end 收敛产的 brief 走自动通知父级路径；非本窗发起的 brief-ready 视为 resume 命中走内嵌卡） */
@@ -93,6 +118,9 @@ export function VoiceDiscussionModal({
       autoStartDoneRef.current = false;
       endFlowRef.current = false;
       setBriefResumeView(false);
+      setEndConfirmOpen(false);
+      setEndFinishing(false);
+      endFinishingRef.current = false;
       // info 新建会话语义：清掉上一会话可能残留的核心状态/连接/播放，避免旧历史卡片直接进入新会话
       if (!initialResume) {
         client.close();
@@ -101,6 +129,9 @@ export function VoiceDiscussionModal({
     }
     // info 关闭沿（X）= 取消讨论：活跃讨论态（含 converging 收敛在途）走主进程 cancel 中止会话（不收敛不落盘不产卡），本地立即收尾；其余态直接清理
     if (prev === true && open === false) {
+      setEndConfirmOpen(false);
+      setEndFinishing(false);
+      endFinishingRef.current = false;
       if (
         client.phase === 'listening' ||
         client.phase === 'finalizing' ||
@@ -218,7 +249,7 @@ export function VoiceDiscussionModal({
     }
     const ok = await removeDiscussion(brief.sessionId);
     if (ok) {
-      onDiscussionRemoved?.();
+      onDiscussionRemoved?.(brief.sessionId);
       setBriefResumeView(false);
       client.close();
       onClose();
@@ -275,10 +306,73 @@ export function VoiceDiscussionModal({
       });
   }, [client, starting]);
 
-  /** 结束讨论（底控按钮）：标记本窗发起收敛（brief 产出走自动通知父级路径） */
+  /** 结束讨论（底控按钮）：先弹二次确认，由用户选择是否生成卡片 */
   const handleEnd = useCallback((): void => {
+    if (endFinishingRef.current) {
+      return;
+    }
+    setEndConfirmOpen(true);
+  }, []);
+
+  /** 确认「生成卡片并结束」：标记本窗发起收敛（brief 产出走自动通知父级路径） */
+  const handleConfirmGenerateEnd = useCallback((): void => {
+    if (endFinishingRef.current || generateEndingRef.current) {
+      return;
+    }
+    generateEndingRef.current = true;
+    setEndConfirmOpen(false);
+    suppressBriefNotifyRef.current = false;
     endFlowRef.current = true;
-    void client.end();
+    void client
+      .end()
+      .catch(() => undefined)
+      .finally(() => {
+        generateEndingRef.current = false;
+      });
+  }, [client]);
+
+  /** 确认「结束但不生成卡片」：清理主进程会话、关闭窗口且不产出 Brief */
+  const handleConfirmNoCardEnd = useCallback(async (): Promise<void> => {
+    if (endFinishingRef.current) {
+      return;
+    }
+    endFinishingRef.current = true;
+    setEndFinishing(true);
+    suppressBriefNotifyRef.current = true;
+    endFlowRef.current = true;
+    try {
+      await client.finish();
+    } catch {
+      // info 主进程错误已由客户端提示；仍继续本地收尾避免弹窗卡住
+    }
+    client.close();
+    onClose();
+    endFinishingRef.current = false;
+    setEndFinishing(false);
+    setEndConfirmOpen(false);
+  }, [client, onClose]);
+
+  /** 取消结束确认，继续讨论 */
+  const handleCancelEnd = useCallback((): void => {
+    if (endFinishingRef.current) {
+      return;
+    }
+    setEndConfirmOpen(false);
+  }, []);
+
+  /** 发言即打断开关切换：请求期间锁定并禁用按钮，失败后恢复原状态由快照回包决定 */
+  const handleToggleInterrupt = useCallback((): void => {
+    if (interruptPendingRef.current) {
+      return;
+    }
+    interruptPendingRef.current = true;
+    setInterruptPending(true);
+    void Promise.resolve(client.setInterrupt(!client.interruptOn))
+      .catch(() => undefined)
+      .finally(() => {
+        interruptPendingRef.current = false;
+        setInterruptPending(false);
+      });
   }, [client]);
 
   /** 字幕开关切换 */
@@ -324,7 +418,8 @@ export function VoiceDiscussionModal({
   }
 
   return (
-    <EditorThemeModal open={open} footer={null} closable={false} centered width={760}>
+    <>
+      <EditorThemeModal open={open} footer={null} closable={false} centered width={760}>
       {guideSeen === null ? (
         <div className="ref-vc-loading" />
       ) : !guideSeen ? (
@@ -337,6 +432,9 @@ export function VoiceDiscussionModal({
             onToggleSubtitle={handleToggleSubtitle}
             moderatorOn={client.moderatorOn}
             onToggleModerator={handleToggleModerator}
+            interruptOn={client.interruptOn}
+            interruptPending={interruptPending}
+            onToggleInterrupt={handleToggleInterrupt}
             onToggleDepthMenu={handleToggleDepthMenu}
             onMinimize={client.minimize}
             onClose={onClose}
@@ -359,6 +457,9 @@ export function VoiceDiscussionModal({
             onToggleSubtitle={handleToggleSubtitle}
             moderatorOn={client.moderatorOn}
             onToggleModerator={handleToggleModerator}
+            interruptOn={client.interruptOn}
+            interruptPending={interruptPending}
+            onToggleInterrupt={handleToggleInterrupt}
             onToggleDepthMenu={handleToggleDepthMenu}
             onMinimize={client.minimize}
             onClose={onClose}
@@ -415,6 +516,32 @@ export function VoiceDiscussionModal({
           )}
         </div>
       )}
-    </EditorThemeModal>
+      </EditorThemeModal>
+      <Modal
+        open={endConfirmOpen}
+        title={t('vc.endConfirmTitle')}
+        centered
+        closable={false}
+        mask={{ closable: false }}
+        destroyOnHidden
+        keyboard={!endFinishing}
+        getContainer={resolveConfirmContainer}
+        footer={
+          <div className="ref-vc-end-confirm-actions">
+            <Button disabled={endFinishing} onClick={handleCancelEnd}>
+              {t('vc.endConfirmCancel')}
+            </Button>
+            <Button loading={endFinishing} disabled={endFinishing} onClick={() => void handleConfirmNoCardEnd()}>
+              {t('vc.endConfirmNoCard')}
+            </Button>
+            <Button type="primary" disabled={endFinishing} onClick={handleConfirmGenerateEnd}>
+              {t('vc.endConfirmGenerate')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="ref-vc-end-confirm-content">{t('vc.endConfirmContent')}</div>
+      </Modal>
+    </>
   );
 }

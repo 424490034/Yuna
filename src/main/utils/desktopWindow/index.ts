@@ -36,6 +36,8 @@ export {
 export {
   pauseWallpaper,
   resumeWallpaper,
+  resetWallpaperVisibilityState,
+  cancelWallpaperResume,
   isWallpaperLayerHealthy,
   isDisplayCovered,
   getExplorerPid,

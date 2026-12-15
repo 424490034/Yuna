@@ -53,10 +53,12 @@ export interface PluginClientEntryPayload {
   isolation?: 'script' | 'style' | 'scriptandstyle';
 }
 
-/** hook 出参（isolation 消费面） */
+/** hook 出参（isolation 消费面 + 装配完成信号） */
 export interface UsePluginClientSlotsResult {
   /** 声明 style 隔离域的插件包 id 集合（dshDocumentStyles scoped 安装输入） */
   styleIsolatedOwners: ReadonlySet<string>;
+  /** 装配成功代次（清单拉取/装配成功时自增：供轮询侧确认快照已真正落地，失败时可重试） */
+  assembledVersion: number;
 }
 
 /** hook 入参 */
@@ -76,17 +78,13 @@ export interface UsePluginClientSlotsOptions {
 let assemblyGeneration = 0;
 
 /**
- * 最近一次成功取回的入口清单（模块级）
- *
- * `plugins:getClientEntries` 瞬时失败时沿用该清单继续装配，避免主进程抖动导致
- * 全部插件从界面消失；只有从未成功取过清单时才放弃本轮。
+ * 已装配完成的代次持有面（供「入口清单未变」的重新装配沿用）
  */
-let lastClientEntries: PluginClientEntryPayload[] | null = null;
-
-/** 已装配完成的代次持有面（供「入口清单未变」的重新装配沿用） */
 interface AssembledPlugins {
-  /** 入口清单指纹（插件集合 + 入口 rev + 声明面） */
+  /** 入口清单指纹（工作区作用域 + 插件集合 + 入口 rev + 声明面） */
   fingerprint: string;
+  /** 装配所属工作区根（null 无工作区） */
+  workspaceRoot: string | null;
   /** 装配代次 */
   generation: number;
   /** 本代已激活的插件 id */
@@ -121,17 +119,19 @@ function entrySignatureOf(entry: PluginClientEntryPayload): string {
 /**
  * 计算入口清单指纹
  *
- * 只包含影响装配结果的字段：入口 rev 变化（文件更新）与声明面变化都必须重建；
- * 展示名等纯描述字段不参与，避免改名触发无谓重建。
+ * 只包含影响装配结果的字段：工作区作用域变化必须重建（先 teardown 旧贡献），
+ * 入口 rev 变化（文件更新）与声明面变化同样重建；展示名等纯描述字段不参与。
  *
  * @param entries 入口清单
+ * @param workspaceRoot 入口清单所属工作区根
  * @returns 指纹
  */
-function fingerprintOfEntries(entries: PluginClientEntryPayload[]): string {
-  return entries
+function fingerprintOfEntries(entries: PluginClientEntryPayload[], workspaceRoot: string | null): string {
+  const entriesKey = entries
     .map((entry) => `${entry.pluginId}\u0001${entrySignatureOf(entry)}`)
     .sort()
     .join('\u0002');
+  return `${workspaceRoot ?? ''}\u0003${entriesKey}`;
 }
 
 /**
@@ -159,6 +159,8 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
   );
   // info style 隔离插件集合（状态态持有：本轮装配产出，供 dshDocumentStyles 订阅）
   const [styleIsolated, setStyleIsolated] = useState<ReadonlySet<string>>(new Set());
+  // info 装配成功代次（每次清单拉取并落地后自增，供轮询侧确认快照已装配）
+  const [assembledVersion, setAssembledVersion] = useState(0);
 
   useEffect(() => {
     if (!shell || !baseUrl) {
@@ -197,44 +199,56 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
       assemblyRunSeq += 1;
       runSeq = assemblyRunSeq;
       let entries: PluginClientEntryPayload[] | null = null;
+      let workspaceRoot: string | null = null;
       try {
         const result = (await shell.invoke('plugins:getClientEntries', { baseUrl })) as {
           ok?: boolean;
           entries?: PluginClientEntryPayload[];
+          workspaceRoot?: string | null;
         };
         if (result?.ok && Array.isArray(result.entries)) {
           entries = result.entries;
+          workspaceRoot = typeof result.workspaceRoot === 'string' ? result.workspaceRoot : null;
         }
       } catch {
-        // info 落到下面的「沿用上次清单」分支
+        // info 拉取失败保持当前已装配状态，不回退旧工作区清单
       }
       if (cancelled) {
         return;
       }
-      // info 清单拉取失败沿用上次成功清单：主进程瞬时抖动不该让全部插件从界面消失
-      entries = entries ?? lastClientEntries;
       if (!entries) {
+        // info 获取清单失败：仅在已有装配时继续持有当前代次（卸载仍可正常回收），
+        //      不推进代次、不改变已装配插件，也不复用旧工作区清单
+        if (assembledPlugins) {
+          generation = assembledPlugins.generation;
+          assemblyGeneration = generation;
+          installedFingerprint = assembledPlugins.fingerprint;
+          activated.push(...assembledPlugins.pluginIds);
+        }
         return;
       }
-      lastClientEntries = entries;
       // info 入口清单未变的重新装配（revision 抖动 / 轮询基线）：沿用上一代实例与贡献，
       //      不销毁插件、不重跑 apply，避免主题/订阅/定时器类插件在替换窗口里读到半成品状态
-      const fingerprint = fingerprintOfEntries(entries);
+      const fingerprint = fingerprintOfEntries(entries, workspaceRoot);
       const nextSignatures = signaturesOfEntries(entries);
-      // info 入口清单未变的重新装配（revision 抖动 / 轮询基线）：沿用上一代实例与贡献，
-      //      不销毁插件、不重跑 apply，避免主题/订阅/定时器类插件在替换窗口里读到半成品状态
       if (assembledPlugins && assembledPlugins.fingerprint === fingerprint) {
         generation = assembledPlugins.generation;
         assemblyGeneration = generation;
         installedFingerprint = fingerprint;
         activated.push(...assembledPlugins.pluginIds);
+        setAssembledVersion((value) => value + 1);
         return;
       }
-      // info 工作区切换局部复用：入口未变化的插件沿用上一代贡献，仅重建新增/变化/移除的插件
+      // info 工作区切换：旧工作区贡献必须先整体 teardown，再装配新工作区清单；
+      //      同工作区内的清单变化则按入口签名局部沿用未变化插件，避免无谓重建
       const previousAssembled = assembledPlugins;
-      const reusableSignatures = new Map(previousAssembled?.signatures ?? []);
+      const workspaceChanged =
+        previousAssembled !== null && previousAssembled.workspaceRoot !== workspaceRoot;
+      const reusableSignatures = new Map(
+        workspaceChanged ? [] : previousAssembled?.signatures ?? [],
+      );
       const reusableIds = new Set(
-        previousAssembled
+        previousAssembled && !workspaceChanged
           ? previousAssembled.pluginIds.filter(
               (pluginId) =>
                 nextSignatures.has(pluginId) &&
@@ -243,6 +257,9 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
           : [],
       );
       assembledPlugins = null;
+      if (workspaceChanged) {
+        deactivatePluginClientSlotsExcept(new Set());
+      }
       generation = openPluginActivationEpoch();
       assemblyGeneration = generation;
       installedFingerprint = fingerprint;
@@ -338,10 +355,12 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
       if (isCurrent() && installedFingerprint) {
         assembledPlugins = {
           fingerprint: installedFingerprint,
+          workspaceRoot,
           generation,
           pluginIds: [...activated],
           signatures: nextSignatures,
         };
+        setAssembledVersion((value) => value + 1);
       }
     };
 
@@ -373,7 +392,7 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
     };
   }, [shell, baseUrl, revision]);
 
-  return { styleIsolatedOwners: styleIsolated };
+  return { styleIsolatedOwners: styleIsolated, assembledVersion };
 }
 
 /** 插件包身份键（combo 寻址与隔离集合共用；官方按包名，宿主用贡献键） */

@@ -59,6 +59,7 @@ import {
 import { readStartupWindowPreference } from '../utils/preferencesSettings';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
+import { usePluginSlotRegistrations } from '../extensions/usePluginSlotRegistrations';
 import {
   isLocalStoreHydrated,
   readLocal,
@@ -5950,6 +5951,23 @@ function AppMainWorkspaceInner() {
     workspace,
     setAgentFilePreview,
   ]);
+  /** 当前工作区插件 tab 注册项（注册清空时用于关闭残留插件面板） */
+  const pluginTabRegistrations = usePluginSlotRegistrations('sidebar.right.tab');
+  /** 插件 tab 注册清空后关闭右栏并回退，避免切换工作区后残留空插件面板 */
+  useEffect(() => {
+    if (
+      agentRightSidebarView === 'plugin-tab' &&
+      pluginTabRegistrations.length === 0
+    ) {
+      setAgentRightSidebarOpen(false);
+      setAgentRightSidebarView(hasAgentPlanSidebarContent ? 'plan' : 'git');
+      setPluginTabPluginId(null);
+    }
+  }, [
+    agentRightSidebarView,
+    pluginTabRegistrations.length,
+    hasAgentPlanSidebarContent,
+  ]);
   /** Monaco 编辑器挂载计数（blame gutter 等实例消费者绑定信号） */
   const [monacoMountedTick, setMonacoMountedTick] = useState(0);
 
@@ -8346,6 +8364,7 @@ function AppMainWorkspaceInner() {
     onContinueTurn,
     onReloadThreadMessages: loadMessages,
     onOpenThread: onOpenForkedThread,
+    onRefreshThreads: refreshThreads,
     shell,
     // info 按 useAgentChatPanelProps 的 (rel, lineRange?) 契约传入：复用现有适配器转换到 4 参 onExplorerOpenFile
     onExplorerOpenFile: composerExplorerOpenRel,

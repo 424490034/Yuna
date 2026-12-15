@@ -143,6 +143,29 @@ describe('summarizeThreadForSidebar', () => {
     const again = summarizeThreadForSidebarWithMeta(thread([{ role: 'assistant', content: 'x' }]));
     expect(again.cacheHit).toBe(false);
   });
+
+  it('skips voice brief message as last visible turn', () => {
+    const s = summarizeThreadForSidebar(
+      thread([
+        { role: 'user', content: '需求' },
+        { role: 'assistant', content: '答复' },
+        { role: 'user', content: '', meta: { voiceBrief: { sessionId: 'disc-1' } } },
+      ]),
+    );
+    expect(s.previewCount).toBe(3);
+    expect(s.hasUserMessages).toBe(true);
+    expect(s.isAwaitingReply).toBe(false);
+    expect(s.subtitleFallback).toBe('答复');
+  });
+
+  it('keeps thread visible when only voice brief message exists', () => {
+    const s = summarizeThreadForSidebar(
+      thread([{ role: 'user', content: '', meta: { voiceBrief: { sessionId: 'disc-2' } } }]),
+    );
+    expect(s.previewCount).toBe(1);
+    expect(s.hasUserMessages).toBe(true);
+    expect(s.isAwaitingReply).toBe(false);
+  });
 });
 
 describe('isTimestampToday', () => {

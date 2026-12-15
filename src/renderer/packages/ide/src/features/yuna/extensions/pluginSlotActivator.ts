@@ -18,7 +18,7 @@ import {
 } from './pluginSlotsCore';
 import { mapPluginSlotId } from './pluginSlotAliasMap';
 import { loadPluginClientModule, fetchPluginClientSource, type PluginClientModule } from './pluginClientLoader';
-import { activateDshClientModule, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
+import { activateDshClientModule, forgetDshClientActivation, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
 import { installDshModuleLoader, listDshPluginModuleIds, registerDshPlaceholderModules } from './dshRuntime/dshModuleRegistry';
 import { executeDshScriptRealm } from './dshRuntime/dshScriptRealm';
 import { setDshAssetContext } from './dshRuntime/dshModuleRegistry';
@@ -173,6 +173,10 @@ async function activatePluginClientSlotsSerial(
 
   // info 重复激活先回收旧贡献，保证幂等（插件热更新 / 并发激活场景）
   deactivatePluginClientSlots(pluginId);
+  // info 无代次回收会清理归属代次：本代代次已在围栏判定通过，回收后重新登记
+  if (typeof epoch === 'number') {
+    epochByPlugin.set(pluginId, epoch);
+  }
 
   // info dsh bundle 在求值期自注册（window.__ModuleLoader__.load），模块壳必须在求值前就绪；
   //      同时快照求值前模块 id：activateDshClientModule 依赖该差集定位 bundle 模块
@@ -312,10 +316,16 @@ export function deactivatePluginClientSlots(pluginId: string, ownerEpoch?: numbe
     disposers.delete(key);
     removed = true;
   }
+  // info 无代次回收（清单收缩/工作区切换/新代次接管）同步清理归属代次，避免陈旧代次残留
+  if (typeof ownerEpoch !== 'number') {
+    epochByPlugin.delete(key);
+  }
   // info 兜底：按插件回收注册表残留（并发交叠 / 未入注销清单的贡献），保证「注销即完全消失」
   if (pluginSlotRegistry.dispose(key) > 0) {
     removed = true;
   }
+  // info dsh 客户端激活记录清理（模块定位缓存/诊断日志不跨工作区残留）
+  forgetDshClientActivation(key);
   return removed;
 }
 
@@ -352,7 +362,14 @@ export function adoptPluginClientSlots(pluginId: string, ownerEpoch: number): bo
  */
 export function deactivatePluginClientSlotsExcept(keepPluginIds: ReadonlySet<string>): number {
   let removed = 0;
-  for (const pluginId of [...disposers.keys()]) {
+  /** 全部存在激活痕迹的插件 id（含代次归属/隔离域/串行链残留，避免只遍历 disposers 漏清） */
+  const candidates = new Set<string>([
+    ...disposers.keys(),
+    ...epochByPlugin.keys(),
+    ...realmDisposableByPlugin.keys(),
+    ...activationChains.keys(),
+  ]);
+  for (const pluginId of candidates) {
     if (!keepPluginIds.has(pluginId)) {
       if (deactivatePluginClientSlots(pluginId)) {
         removed += 1;

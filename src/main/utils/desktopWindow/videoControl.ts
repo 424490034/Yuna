@@ -99,40 +99,68 @@ export function NextVideo(wallpaperWindowId?: string | string[]) {
   });
 }
 
+// info 查询当前持久化的全局播放状态
+export function queryDesktopVideoPlayStatus(): DesktopPlayKeys {
+  return DesktopVideoPlayControl.query().playStatus ?? DesktopPlayKeys.Play;
+}
+
+// info 指定窗口范围的切换状态缓存，避免改写全局持久化状态
+const scopedPlayStatusMemory = new Map<string, DesktopPlayKeys>();
+
+// info 串行化播放状态读写，避免快速锁屏/解锁时异步更新乱序覆盖
+let videoControlWriteChain: Promise<void> = Promise.resolve();
+
 // info 视频暂停或播放
-export async function VideoPlayOrPause(
+export function VideoPlayOrPause(
   type?: DesktopPlayKeys,
   scope?: string[],
-) {
-  const control = await DesktopVideoPlayControl.query();
-  // info 更新托盘菜单状态
-  if (type) {
-    setThumbarMenus(type);
-  }
-  // info 未传入最新状态 则取原判断 并保存为最新值
-  const playStatus = type
-    ? type
-    : control.playStatus === DesktopPlayKeys.Play
-      ? DesktopPlayKeys.Pause
-      : DesktopPlayKeys.Play;
-  if (!type) {
-    await DesktopVideoPlayControl.update({
-      ...control,
-      playStatus,
-    });
-  }
+): Promise<void> {
+  const task = videoControlWriteChain.then(async () => {
+    const control = await DesktopVideoPlayControl.query();
+    // info 更新托盘菜单状态
+    if (type) {
+      setThumbarMenus(type);
+    }
+    const scopeIds = normalizeWallpaperScope(scope);
+    const scopeKey = scopeIds ? scopeIds.join('|') : undefined;
+    // info 未传入最新状态时按当前生效状态取反，避免跨范围状态互相污染
+    let playStatus = type;
+    if (!playStatus) {
+      const baseStatus =
+        (scopeKey !== undefined
+          ? scopedPlayStatusMemory.get(scopeKey)
+          : undefined) ?? control.playStatus;
+      playStatus =
+        baseStatus === DesktopPlayKeys.Play
+          ? DesktopPlayKeys.Pause
+          : DesktopPlayKeys.Play;
+      if (scopeKey !== undefined) {
+        scopedPlayStatusMemory.set(scopeKey, playStatus);
+      }
+    }
+    // info 仅全局操作持久化状态，指定窗口范围时仅下发指令
+    if (scope === undefined) {
+      await DesktopVideoPlayControl.update({
+        ...control,
+        playStatus,
+      });
+    }
 
-  const scopeIds = normalizeWallpaperScope(scope);
-  WallpaperWindows.map((item, index) => {
-    if (!item?.webContents) {
-      return;
-    }
-    // info 仅对命中生效范围的窗口下发指令
-    if (!isWallpaperScopeMatched(scopeIds, getWallpaperWindowIds(control, index))) {
-      return;
-    }
-    item.webContents.send(IpcMainKey.WallpaperVideoPlayOrPause, [playStatus]);
+    WallpaperWindows.map((item, index) => {
+      if (!item?.webContents) {
+        return;
+      }
+      // info 仅对命中生效范围的窗口下发指令
+      if (
+        !isWallpaperScopeMatched(scopeIds, getWallpaperWindowIds(control, index))
+      ) {
+        return;
+      }
+      item.webContents.send(IpcMainKey.WallpaperVideoPlayOrPause, [playStatus]);
+    });
   });
+  videoControlWriteChain = task.catch(() => undefined);
+  return task;
 }
 
 // info 视频指定播放

@@ -25,6 +25,7 @@ import {
 } from './cordisSkillsAdapter';
 import { createExtensionRuntimeServices } from '../../../extensions/extRuntimeHost';
 import { currentDshSessionThreadId } from './dshSessionCompat';
+import { releaseCordisLlmProviderOwners, resetCordisLlmProviderOwners } from '../cordisLlmProviderOwnership';
 import { getSharedPluginState } from '../../sharedPluginState';
 
 /** 插件作用域存储与按插件服务缓存（跨 chunk 共享单例，否则作用域归属与服务实例跨副本失配） */
@@ -204,6 +205,7 @@ export function releaseCordisPluginServices(pluginId: string): void {
   disposeCordisCommands(pluginId);
   disposeCordisSkills(pluginId);
   disposeCordisContributions(pluginId);
+  releaseCordisLlmProviderOwners(pluginId);
 }
 
 /**
@@ -220,4 +222,5 @@ export function resetCordisServiceHost(): void {
   // info 技能发现目录来源同步复位，避免上一轮工作区根残留
   resetCordisSkillsWorkspaceDirectory();
   disposeCordisContributions();
+  resetCordisLlmProviderOwners();
 }

@@ -16,6 +16,8 @@ export interface CordisActivationRecord {
   modulePath: string;
   /** 传入配置 */
   config: unknown;
+  /** 插件作用域（project 域用于工作区归属判定） */
+  scope?: 'user' | 'project';
 }
 
 /** 模块级激活记录（规范化安装目录 → 记录；跨 chunk 共享单例） */

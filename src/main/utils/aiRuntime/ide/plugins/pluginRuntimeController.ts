@@ -74,6 +74,13 @@ export interface PluginActivationSyncResult {
   /** 失败列表（隔离，不中断其他插件） */
   failures: PluginActivationFailure[];
 }
+/** 同步选项 */
+export interface PluginActivationSyncOptions {
+  /** 本次同步所属工作区根（仅停用该工作区下的项目插件，避免多窗口互相停用项目插件） */
+  workspaceRoot?: string | null;
+  /** 是否停用缺失目标（false 时只补激活，供只读查询使用） */
+  deactivateMissing?: boolean;
+}
 
 /** 当前激活记录（安装目录 → 记录；跨 chunk 共享单例） */
 const activations: Map<string, PluginRuntimeActivation> = getSharedPluginState(
@@ -87,11 +94,16 @@ const failures: Map<string, string> = getSharedPluginState(
   () => new Map<string, string>(),
 );
 
-/** 宿主侧接入在途记录（安装目录 → 任务代次）：在途插件不由 getClientEntries 提前下发 */
-const pendingHostActivations = new Map<string, number>();
+/** 宿主侧接入在途记录与任务代次（跨 chunk 共享单例） */
+const hostActivationState = getSharedPluginState('pluginRuntimeController.hostActivation', () => ({
+  /** 宿主侧接入在途记录（安装目录 → 任务代次）：在途插件不由 getClientEntries 提前下发 */
+  pendingHostActivations: new Map<string, number>(),
+  /** 宿主接入任务代次（同目录重复激活时只允许最新任务解除在途） */
+  hostActivationSeq: 0,
+}));
 
-/** 宿主接入任务代次（同目录重复激活时只允许最新任务解除在途） */
-let hostActivationSeq = 0;
+/** 宿主侧接入在途记录（安装目录 → 任务代次） */
+const pendingHostActivations = hostActivationState.pendingHostActivations;
 
 /**
  * 插件宿主侧接入是否仍在途
@@ -141,7 +153,7 @@ const cordisSyncState = getSharedPluginState('pluginRuntimeController.cordisSync
   chain: Promise.resolve() as Promise<unknown>,
 }));
 /** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件接入 */
-const CORDIS_SYNC_TASK_TIMEOUT_MS = 180_000;
+const CORDIS_SYNC_TASK_TIMEOUT_MS = 60_000;
 
 /**
  * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
@@ -374,8 +386,8 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     // info 激活任务异常只告警不外抛：串行链已消费 rejection，需在此兜底可见
     // info 在途登记先于入队同步发生：客户端入口清单读取据此拦下尚未完成宿主接入的插件，
     //      避免插件 UI 先于宿主路由/服务就绪发请求失败；收敛后广播触发重新拉取
-    hostActivationSeq += 1;
-    const activationToken = hostActivationSeq;
+    hostActivationState.hostActivationSeq += 1;
+    const activationToken = hostActivationState.hostActivationSeq;
     pendingHostActivations.set(key, activationToken);
     void enqueueCordisSync(`activate:${key}`, () => activateCordisIfBundle(key, target.scope))
       .catch((error: unknown) => {
@@ -414,8 +426,26 @@ export function deactivatePlugin(installDir: string): boolean {
   }
   unregisterSettings(record.settingIds);
   activations.delete(key);
-  // info 同步从 cordis 运行时卸载并回收贡献
-  void deactivateCordisIfActive(key);
+  // info 同步从 cordis 运行时卸载并回收贡献：停用同样登记在途代次，
+  //      卸载任务串行排队并被 awaitPluginRuntimeSettledAsync 观测等待，收敛后广播刷新
+  hostActivationState.hostActivationSeq += 1;
+  const deactivationToken = hostActivationState.hostActivationSeq;
+  pendingHostActivations.set(key, deactivationToken);
+  void deactivateCordisIfActive(key)
+    .catch((error: unknown) => {
+      aiLogger.warn(
+        `[ide-plugin] cordis 停用任务异常 ${key}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    })
+    .finally(() => {
+      if (pendingHostActivations.get(key) !== deactivationToken) {
+        return;
+      }
+      pendingHostActivations.delete(key);
+      notifyPluginClientEntriesChanged();
+    });
   return true;
 }
 /** 停用插件（与 deactivate 同义，便于调用方表达禁用语义） */
@@ -453,14 +483,32 @@ export function reloadPlugin(target: PluginActivationTarget): PluginActivationRe
   return result;
 }
 
+/** 路径比较键（Windows 大小写不敏感） */
+function pathCompareKey(value: string): string {
+  const resolved = path.resolve(value);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/** 判断项目插件安装目录是否归属于指定工作区（位于 <workspace>/.yuna/plugins 下） */
+function isProjectPluginInWorkspace(installDir: string, workspaceRoot: string | null): boolean {
+  if (!workspaceRoot) {
+    return false;
+  }
+  const pluginsRootKey = pathCompareKey(path.join(workspaceRoot, '.yuna', 'plugins'));
+  const installKey = pathCompareKey(installDir);
+  const prefix = pluginsRootKey.endsWith(path.sep) ? pluginsRootKey : `${pluginsRootKey}${path.sep}`;
+  return installKey === pluginsRootKey || installKey.startsWith(prefix);
+}
+
 /**
  * 按目标列表同步激活状态：缺失的停用、新增的激活、失败逐条隔离。
  * @param targets 期望保持激活的插件
+ * @param options 工作区作用域选项（给出时仅停用该工作区下的项目插件，避免多窗口互停）
  * @returns 同步结果
  */
 export function syncPluginActivations(
   targets: readonly PluginActivationTarget[],
-  options?: { deactivateMissing?: boolean },
+  options?: PluginActivationSyncOptions,
 ): PluginActivationSyncResult {
   // info 激活边界守卫：空 installDir 不是激活对象（cordis 聚合视图无安装目录，
   //      误入会让相对路径解析落到进程 cwd 触发大目录扫描）
@@ -471,15 +519,21 @@ export function syncPluginActivations(
     }
     desired.set(activationKey(target.installDir), target.scope);
   }
+  const scoped = options?.workspaceRoot !== undefined;
+  const workspaceRoot = options?.workspaceRoot ?? null;
   const deactivated: string[] = [];
   // info 只读查询触发的同步（deactivateMissing=false）只补激活、不因局部视图/瞬时扫描
-  //      缺失就卸载插件；停用/卸载由明确的生命周期操作负责（对齐官方 Loader 声明式归属）
+  //      缺失就卸载插件；停用/卸载由明确的生命周期操作负责管理归属
   if (options?.deactivateMissing !== false) {
     for (const [key, record] of activations) {
-      if (desired.get(key) !== record.scope) {
-        deactivatePlugin(key);
-        deactivated.push(key);
+      if (desired.get(key) === record.scope) {
+        continue;
       }
+      if (scoped && record.scope === 'project' && !isProjectPluginInWorkspace(record.installDir, workspaceRoot)) {
+        continue;
+      }
+      deactivatePlugin(key);
+      deactivated.push(key);
     }
   }
   const activated: string[] = [];
@@ -533,5 +587,6 @@ export function clearPluginRuntimeActivations(): void {
   activations.clear();
   failures.clear();
   pendingHostActivations.clear();
+  hostActivationState.hostActivationSeq += 1;
 }
 

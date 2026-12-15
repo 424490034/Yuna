@@ -196,6 +196,8 @@ export enum IpcMainKey {
   WallpaperVideoNextCheckout = 'wallpaper-video-next-checkout',
   // info 播放/暂停
   WallpaperVideoPlayOrPause = 'wallpaper-video-play-or-pause',
+  // info 壁纸运行态挂起/恢复通知（锁屏、息屏等场景）
+  WallpaperVisibilityChange = 'wallpaper-visibility-change',
   // info 快进/后退
   WallpaperVideoFastForwardOrBack = 'wallpaper-video-fast-forward-or-back',
   // info 指定播放

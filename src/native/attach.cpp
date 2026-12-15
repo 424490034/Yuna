@@ -4,10 +4,8 @@
 #include <vector>
 #include <cstring>
 #include <cstdio>
-#include <thread>
 #include <atomic>
 #include <mutex>
-#include <chrono>
 #include <functional>
 #include <algorithm>
 
@@ -22,6 +20,8 @@ struct WindowContext {
 
 static std::vector<WindowContext> g_windows;
 static HWND g_rawInputWindow = nullptr;
+// info Reuse RawInput buffer to avoid per-WM_INPUT heap allocation
+static std::vector<BYTE> g_rawInputBuffer;
 
 // info Win10 WorkerW Z-order management
 static HWND g_wallpaperWorkerW = nullptr;
@@ -116,6 +116,32 @@ static HWND FindDesktopListViewOwner(HWND progmanHandle, HWND shellDLLDefView);
 static HWND GetAboveIconsParent(HWND progmanHandle, HWND iconWorkerW, HWND shellDLLDefView);
 static void EnsureWorkerWZOrder();
 static void ReinitializeWallpaperZOrder();
+void StopInputForwardingIfPossible(HWND hwnd);
+
+// info Prune destroyed wallpaper window handles to avoid stale handles triggering recovery
+static void PruneInvalidWindows() {
+  for (auto it = g_windows.begin(); it != g_windows.end();) {
+    if (!IsWindow(it->hwnd)) {
+      it = g_windows.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  // info Release WinEvent hook and global handles when no live wallpaper window remains
+  if (g_windows.empty()) {
+    if (g_winEventHook) {
+      UnhookWinEvent(g_winEventHook);
+      g_winEventHook = nullptr;
+    }
+    g_wallpaperWorkerW = nullptr;
+    g_progmanHandle = nullptr;
+    g_shellDLLDefView = nullptr;
+    g_iconWorkerW = nullptr;
+    g_aboveIconsParent = nullptr;
+    StopInputForwardingIfPossible(nullptr);
+  }
+}
 
 static void DetectWindowsVersion() {
   if (g_versionChecked) return;
@@ -180,6 +206,15 @@ static bool IsWorkerWValid(HWND workerW) {
 // Returns true if healthy, false if issues detected
 static bool PerformHealthCheck() {
   DebugLog("[HealthCheck] Starting health check...");
+
+  // info Prune destroyed windows first so stale handles do not fail health checks forever
+  PruneInvalidWindows();
+
+  // info Treat as healthy when no live wallpaper window exists
+  if (g_windows.empty()) {
+    DebugLog("[HealthCheck] No wallpaper windows, skipping");
+    return true;
+  }
 
   bool isHealthy = true;
 
@@ -334,22 +369,7 @@ static bool AttemptRecovery() {
   return recovered;
 }
 
-// info Health check thread function
-static void HealthCheckThread() {
-  while (g_healthCheckRunning.load()) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(g_healthCheckIntervalMs.load()));
-
-    if (g_isDetaching.load() || g_windows.empty()) {
-      continue;
-    }
-
-    bool isHealthy = PerformHealthCheck();
-
-    if (!isHealthy && g_recoveryAttempts.load() < MAX_RECOVERY_ATTEMPTS) {
-      AttemptRecovery();
-    }
-  }
-}
+// info Health checks run on the main thread via a main-process timer to avoid cross-thread window API access
 
 // info Get last child window of parent (highest Z-order)
 static HWND GetLastChildWindow(HWND parent) {
@@ -808,11 +828,15 @@ LRESULT CALLBACK RawInputWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     if (dwSize == 0) {
       return DefWindowProc(hwnd, msg, wParam, lParam);
     }
-    std::vector<BYTE> lpb(dwSize);
-    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, lpb.data(), &dwSize, sizeof(RAWINPUTHEADER)) == (UINT)-1) {
+    std::vector<BYTE> &buffer = g_rawInputBuffer;
+    if (buffer.size() < dwSize) {
+      buffer.resize(dwSize);
+    }
+    UINT readSize = dwSize;
+    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, buffer.data(), &readSize, sizeof(RAWINPUTHEADER)) == (UINT)-1) {
       return DefWindowProc(hwnd, msg, wParam, lParam);
     }
-    RAWINPUT *raw = reinterpret_cast<RAWINPUT*>(lpb.data());
+    RAWINPUT *raw = reinterpret_cast<RAWINPUT*>(buffer.data());
 
     if (raw->header.dwType == RIM_TYPEMOUSE) {
       USHORT flags = raw->data.mouse.usButtonFlags;
@@ -1254,6 +1278,11 @@ Napi::Value Attach(const Napi::CallbackInfo &info)
     ToggleWindowTransparent(win, TRUE);
   }
 
+  // info Replace existing record when the same window handle is attached again
+  g_windows.erase(
+      std::remove_if(g_windows.begin(), g_windows.end(),
+                     [win](const WindowContext &item) { return item.hwnd == win; }),
+      g_windows.end());
   g_windows.push_back(WindowContext{win, forwardMouse, forwardKeyboard, transparent.Value(), mouseFilter, aboveIcons});
   StartInputForwardingIfNeeded(forwardMouse, forwardKeyboard);
 
@@ -1290,11 +1319,14 @@ Napi::Value Detach(const Napi::CallbackInfo &info)
   Napi::Buffer<void *> wndHandle = info[0].As<Napi::Buffer<void *>>();
   HWND win = static_cast<HWND>(*reinterpret_cast<void **>(wndHandle.Data()));
 
-  SetParent(win, 0);
+  // info Only detach parent when the window handle is still valid
+  if (win && IsWindow(win)) {
+    SetParent(win, 0);
+  }
 
   for (auto it = g_windows.begin(); it != g_windows.end(); ) {
     if (it->hwnd == win) {
-      if (it->transparent) {
+      if (it->transparent && win && IsWindow(win)) {
         ToggleWindowTransparent(win, FALSE);
       }
       it = g_windows.erase(it);
@@ -1303,16 +1335,8 @@ Napi::Value Detach(const Napi::CallbackInfo &info)
     }
   }
 
-  // info Clean up WinEvent hook if no more windows
-  if (g_windows.empty() && g_winEventHook) {
-    UnhookWinEvent(g_winEventHook);
-    g_winEventHook = nullptr;
-    g_wallpaperWorkerW = nullptr;
-    g_progmanHandle = nullptr;
-    g_shellDLLDefView = nullptr;
-    g_iconWorkerW = nullptr;
-    g_aboveIconsParent = nullptr;
-  }
+  // info Prune other destroyed handles and release hooks/global handles when empty
+  PruneInvalidWindows();
 
   StopInputForwardingIfPossible(win);
 
@@ -1387,6 +1411,40 @@ Napi::Value GetWindowsVersion(const Napi::CallbackInfo &info)
   return result;
 }
 
+// info Read window handle argument and return HWND
+static HWND ReadWindowHandle(const Napi::CallbackInfo &info)
+{
+  if (info.Length() < 1 || !info[0].IsBuffer()) {
+    return nullptr;
+  }
+  Napi::Buffer<void *> wndHandle = info[0].As<Napi::Buffer<void *>>();
+  return static_cast<HWND>(*reinterpret_cast<void **>(wndHandle.Data()));
+}
+
+// info Hide a single wallpaper window
+static void HideWallpaperWindow(HWND win)
+{
+  if (win && IsWindow(win)) {
+    ShowWindow(win, SW_HIDE);
+  }
+}
+
+// info Show a single wallpaper window without activating it
+static void ShowWallpaperWindow(const WindowContext &wctx)
+{
+  if (!IsWindow(wctx.hwnd)) {
+    return;
+  }
+  ShowWindow(wctx.hwnd, SW_SHOWNOACTIVATE);
+  if (wctx.aboveIcons) {
+    SetWindowPos(wctx.hwnd, HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  } else if (g_shellDLLDefView && IsWindow(g_shellDLLDefView)) {
+    SetWindowPos(wctx.hwnd, g_shellDLLDefView, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  }
+}
+
 // info Pause wallpaper - hide all wallpaper windows temporarily
 // Useful when system enters sleep or user switches virtual desktop
 Napi::Value PauseWallpaper(const Napi::CallbackInfo &info)
@@ -1394,11 +1452,21 @@ Napi::Value PauseWallpaper(const Napi::CallbackInfo &info)
   Napi::Env env = info.Env();
 
   for (const auto &wctx : g_windows) {
-    if (IsWindow(wctx.hwnd)) {
-      ShowWindow(wctx.hwnd, SW_HIDE);
-    }
+    HideWallpaperWindow(wctx.hwnd);
   }
 
+  return Napi::Boolean::New(env, true);
+}
+
+// info Pause a single wallpaper window for staggered pause calls from main process
+Napi::Value PauseWallpaperWindow(const Napi::CallbackInfo &info)
+{
+  Napi::Env env = info.Env();
+  HWND win = ReadWindowHandle(info);
+  if (!win) {
+    return Napi::Boolean::New(env, false);
+  }
+  HideWallpaperWindow(win);
   return Napi::Boolean::New(env, true);
 }
 
@@ -1408,16 +1476,7 @@ Napi::Value ResumeWallpaper(const Napi::CallbackInfo &info)
   Napi::Env env = info.Env();
 
   for (const auto &wctx : g_windows) {
-    if (IsWindow(wctx.hwnd)) {
-      ShowWindow(wctx.hwnd, SW_SHOW);
-      if (wctx.aboveIcons) {
-        SetWindowPos(wctx.hwnd, HWND_TOP, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-      } else if (g_shellDLLDefView && IsWindow(g_shellDLLDefView)) {
-        SetWindowPos(wctx.hwnd, g_shellDLLDefView, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-      }
-    }
+    ShowWallpaperWindow(wctx);
   }
 
   // info Skip EnsureWorkerWZOrder when any window uses aboveIcons mode
@@ -1427,6 +1486,30 @@ Napi::Value ResumeWallpaper(const Napi::CallbackInfo &info)
   }
   if (!hasAboveIcons) {
     EnsureWorkerWZOrder();
+  }
+
+  return Napi::Boolean::New(env, true);
+}
+
+// info Resume a single wallpaper window for staggered resume calls from main process
+Napi::Value ResumeWallpaperWindow(const Napi::CallbackInfo &info)
+{
+  Napi::Env env = info.Env();
+  HWND win = ReadWindowHandle(info);
+  if (!win) {
+    return Napi::Boolean::New(env, false);
+  }
+
+  bool found = false;
+  for (const auto &wctx : g_windows) {
+    if (wctx.hwnd == win) {
+      ShowWallpaperWindow(wctx);
+      found = true;
+      break;
+    }
+  }
+  if (!found && IsWindow(win)) {
+    ShowWindow(win, SW_SHOWNOACTIVATE);
   }
 
   return Napi::Boolean::New(env, true);
@@ -1491,7 +1574,7 @@ Napi::Value IsWallpaperLayerHealthy(const Napi::CallbackInfo &info)
   return result;
 }
 
-// info Start periodic health check
+// info Enable health check state (checks are driven by main-process main-thread timer via runHealthCheck)
 Napi::Value StartHealthCheck(const Napi::CallbackInfo &info)
 {
   Napi::Env env = info.Env();
@@ -1504,14 +1587,9 @@ Napi::Value StartHealthCheck(const Napi::CallbackInfo &info)
     }
   }
 
-  if (g_healthCheckRunning.load()) {
-    return Napi::Boolean::New(env, true);
-  }
-
   g_healthCheckRunning.store(true);
-  std::thread(HealthCheckThread).detach();
 
-  DebugLog("[HealthCheck] Health check thread started");
+  DebugLog("[HealthCheck] Health check state enabled");
 
   return Napi::Boolean::New(env, true);
 }
@@ -1523,7 +1601,7 @@ Napi::Value StopHealthCheck(const Napi::CallbackInfo &info)
 
   g_healthCheckRunning.store(false);
 
-  DebugLog("[HealthCheck] Health check thread stopped");
+  DebugLog("[HealthCheck] Health check state disabled");
 
   return Napi::Boolean::New(env, true);
 }
@@ -1586,12 +1664,22 @@ Napi::Value ForceRecovery(const Napi::CallbackInfo &info)
   return Napi::Boolean::New(env, success);
 }
 
-// info Run a single health check
+// info Run a single health check and attempt recovery on the calling thread
 Napi::Value RunHealthCheck(const Napi::CallbackInfo &info)
 {
   Napi::Env env = info.Env();
 
+  if (g_isDetaching.load() || g_windows.empty()) {
+    return Napi::Boolean::New(env, true);
+  }
+
   bool isHealthy = PerformHealthCheck();
+  if (!isHealthy && g_recoveryAttempts.load() < MAX_RECOVERY_ATTEMPTS) {
+    isHealthy = AttemptRecovery();
+  } else if (isHealthy) {
+    g_recoveryAttempts.store(0);
+    g_recoveryState.consecutiveFailures = 0;
+  }
 
   return Napi::Boolean::New(env, isHealthy);
 }
@@ -1745,6 +1833,8 @@ void RegisterAttach(Napi::Env env, Napi::Object exports)
   exports.Set(Napi::String::New(env, "getWindowsVersion"), Napi::Function::New(env, GetWindowsVersion));
   exports.Set(Napi::String::New(env, "pauseWallpaper"), Napi::Function::New(env, PauseWallpaper));
   exports.Set(Napi::String::New(env, "resumeWallpaper"), Napi::Function::New(env, ResumeWallpaper));
+  exports.Set(Napi::String::New(env, "pauseWallpaperWindow"), Napi::Function::New(env, PauseWallpaperWindow));
+  exports.Set(Napi::String::New(env, "resumeWallpaperWindow"), Napi::Function::New(env, ResumeWallpaperWindow));
   exports.Set(Napi::String::New(env, "refreshZOrder"), Napi::Function::New(env, RefreshZOrder));
   exports.Set(Napi::String::New(env, "isWallpaperLayerHealthy"), Napi::Function::New(env, IsWallpaperLayerHealthy));
   // info Low priority: Health check and recovery APIs

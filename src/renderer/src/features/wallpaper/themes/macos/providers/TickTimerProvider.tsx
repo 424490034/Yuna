@@ -7,6 +7,7 @@ import React, {
   useMemo,
   ReactNode,
 } from 'react';
+import { useWallpaperSuspended } from '../../../providers/WallpaperVisibilityProvider';
 
 /* 注册项结构 */
 interface TickRegistration {
@@ -46,6 +47,8 @@ export const TickTimerProvider: React.FC<TickTimerProviderProps> = ({
   const registrationsRef = useRef<Map<string, TickRegistration>>(new Map());
   /* tick 计数器引用 */
   const tickCountRef = useRef(0);
+  /* 壁纸运行态挂起标记，挂起时暂停全部定时回调 */
+  const suspended = useWallpaperSuspended();
 
   /* 注册定时回调 */
   const register = useCallback(
@@ -68,13 +71,14 @@ export const TickTimerProvider: React.FC<TickTimerProviderProps> = ({
     registrationsRef.current.delete(id);
   }, []);
 
-  /* 挂载后启动唯一定时器 */
+  /* 挂载后启动唯一定时器，壁纸挂起时停止并在恢复后重建 */
   useEffect(() => {
-    // const env = (process.env.NODE_ENV ?? 'production').toLowerCase();
-    // if (env === 'development') {
-    //   return undefined;
-    // }
+    if (suspended) {
+      return undefined;
+    }
 
+    /* 恢复后重置 tick 相位，避免首次轮询间隔偏移 */
+    tickCountRef.current = 0;
     const timer = setInterval(() => {
       tickCountRef.current += 1;
       const tick = tickCountRef.current;
@@ -93,8 +97,7 @@ export const TickTimerProvider: React.FC<TickTimerProviderProps> = ({
     return () => {
       clearInterval(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [suspended]);
 
   const value: TickTimerContextType = useMemo(
     () => ({ register, unregister }),

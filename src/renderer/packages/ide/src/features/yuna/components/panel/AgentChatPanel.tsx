@@ -266,6 +266,8 @@ export type AgentChatPanelProps = {
 	onReloadThreadMessages?: (threadId: string) => Promise<void> | void;
 	/** 分叉后打开新会话 */
 	onOpenThread?: (threadId: string) => Promise<void> | void;
+	/** 刷新侧栏会话列表（Brief 落库/移除后同步归属会话筛选与摘要） */
+	onRefreshThreads?: () => Promise<unknown> | void;
 	onOpenWorkspaceFile: (rel: string, lineRange?: ComposerLineRange) => void;
 	onOpenAgentConversationFile: (
 		rel: string,
@@ -515,6 +517,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onContinueTurn,
 	onReloadThreadMessages,
 	onOpenThread,
+	onRefreshThreads,
 	onOpenWorkspaceFile,
 	onOpenAgentConversationFile,
 	onRunCommand,
@@ -608,19 +611,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	// info IDE 布局把发送动作放在 ComposerActionsContext（ChatComposer 同源取值），此处按同一优先级回退
 	const composerActions = useContext(ComposerActionsContext);
 	const sendTextToModel = sharedComposerProps.onSendText ?? composerActions?.onSendText;
-	// info 语音讨论：模态开合 + 收敛产物 Brief（消息流尾部 Brief 卡展示与注入闭环）
+	// info 应用壳层（语音讨论 Brief 卡片落库/移除 RPC）
+	const { shell: appShell } = useAppShellChromeCore();
+	// info 语音讨论：模态开合（收敛产物 Brief 以特殊消息内联持久化到当前线程消息流）
 	const [voiceDiscussionOpen, setVoiceDiscussionOpen] = useState(false);
 	const [voiceDiscussionResume, setVoiceDiscussionResume] = useState(false);
-	const [voiceBriefs, setVoiceBriefs] = useState<Map<string, DesignBrief>>(new Map());
 	/** Brief 卡归属线程 ref：brief.sessionId 是讨论会话 id（disc-*），与聊天线程 id 不同源，按发起讨论时的线程 id 存取 */
 	const voiceDiscussionThreadRef = useRef<string | null>(null);
 	/** 移除讨论 API（删除会话 + 检查点文件） */
 	const removeDiscussion = useDiscussionRemove();
-	/** 当前会话可见的 Brief 卡：仅命中发起讨论的线程，避免一张卡串到所有历史会话 */
-	const currentVoiceBrief = useMemo(
-		() => (currentId != null ? voiceBriefs.get(currentId) ?? null : null),
-		[voiceBriefs, currentId]
-	);
 	/** 打开语音讨论模态（新建会话语义：清 resume 标记；记录发起时线程 id 供 Brief 卡归属） */
 	const openVoiceDiscussion = useCallback(() => {
 		voiceDiscussionThreadRef.current = currentId;
@@ -634,46 +633,107 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		setVoiceDiscussionResume(true);
 		setVoiceDiscussionOpen(true);
 	}, [currentId]);
-	/** Brief 就绪：按归属线程记录产物并关模态（Brief 卡由消息流尾部展示） */
+	/** Brief 就绪：持久化到发起讨论的归属线程消息流并刷新当前线程（无会话时自动建会话承接） */
 	const handleVoiceBriefReady = useCallback(
 		(brief: DesignBrief) => {
-			const ownerId = voiceDiscussionThreadRef.current ?? currentId;
-			if (ownerId != null) {
-				setVoiceBriefs((prev) => new Map(prev).set(ownerId, brief));
-			}
+			const baseOwnerId = voiceDiscussionThreadRef.current ?? currentId;
 			setVoiceDiscussionOpen(false);
-		},
-		[currentId]
-	);
-	/** 按线程 id 清除 Brief 卡 */
-	const removeVoiceBriefForThread = useCallback((ownerId: string | null): void => {
-		if (ownerId == null) {
-			return;
-		}
-		setVoiceBriefs((prev) => {
-			if (!prev.has(ownerId)) {
-				return prev;
+			if (!appShell) {
+				return;
 			}
-			const next = new Map(prev);
-			next.delete(ownerId);
-			return next;
-		});
-	}, []);
-	/** 清除当前讨论归属线程的 Brief 卡（模态内移除后同步） */
-	const handleVoiceBriefRemoved = useCallback(() => {
-		removeVoiceBriefForThread(voiceDiscussionThreadRef.current ?? currentId);
-	}, [currentId, removeVoiceBriefForThread]);
-	/** 移除当前讨论：删除会话 + 检查点文件，成功后移除 Brief 卡 */
-	const handleRemoveVoiceBrief = useCallback(async (): Promise<boolean> => {
-		if (currentId == null || !currentVoiceBrief) {
-			return false;
-		}
-		const ok = await removeDiscussion(currentVoiceBrief.sessionId);
-		if (ok) {
-			removeVoiceBriefForThread(currentId);
-		}
-		return ok;
-	}, [currentId, currentVoiceBrief, removeDiscussion, removeVoiceBriefForThread]);
+			/** 执行持久化并刷新目标线程消息 */
+			const persistBrief = async (): Promise<void> => {
+				let ownerId = baseOwnerId;
+				let createdThread = false;
+				if (!ownerId) {
+					const created = (await appShell.invoke('threads:create')) as { id?: string } | null;
+					if (!created?.id) {
+						return;
+					}
+					ownerId = created.id;
+					voiceDiscussionThreadRef.current = ownerId;
+					createdThread = true;
+				}
+				const result = (await appShell.invoke('thread:appendVoiceBrief', {
+					threadId: ownerId,
+					brief,
+				})) as { ok?: boolean } | null;
+				if (result?.ok === false) {
+					return;
+				}
+				if (createdThread) {
+					await onOpenThread?.(ownerId);
+					if (!onOpenThread) {
+						await onRefreshThreads?.();
+					}
+					return;
+				}
+				if (ownerId === currentId) {
+					await onReloadThreadMessages?.(ownerId);
+				}
+				await onRefreshThreads?.();
+			};
+			void persistBrief().catch(() => undefined);
+		},
+		[currentId, appShell, onOpenThread, onRefreshThreads, onReloadThreadMessages]
+	);
+	/** 按会话 id 移除归属线程内对应 Brief 消息（同步删除持久化 entry 并刷新） */
+	const removeVoiceBriefBySessionId = useCallback(
+		async (sessionId: string): Promise<boolean> => {
+			const ownerId = voiceDiscussionThreadRef.current ?? currentId;
+			if (ownerId == null || !appShell) {
+				return false;
+			}
+			const target = persistedMessages.find(
+				(message) => message.meta?.voiceBrief?.sessionId === sessionId
+			);
+			if (!target?.id) {
+				return true;
+			}
+			const result = (await appShell.invoke('thread:removeVoiceBrief', {
+				threadId: ownerId,
+				messageId: target.id,
+			})) as { ok?: boolean } | null;
+			if (result?.ok === false) {
+				return false;
+			}
+			await onReloadThreadMessages?.(ownerId);
+			await onRefreshThreads?.();
+			return true;
+		},
+		[currentId, appShell, persistedMessages, onReloadThreadMessages, onRefreshThreads]
+	);
+	/** 讨论被移除（模态内移除入口）：同步删除当前线程内对应 Brief 消息 */
+	const handleVoiceBriefRemoved = useCallback(
+		(sessionId: string) => {
+			void removeVoiceBriefBySessionId(sessionId);
+		},
+		[removeVoiceBriefBySessionId]
+	);
+	/** 内联 Brief 卡移除讨论：删除会话 + 检查点后移除当前线程消息 */
+	const handleRemoveInlineVoiceBrief = useCallback(
+		async (messageId: string, sessionId: string): Promise<boolean> => {
+			const ownerId = currentId;
+			if (ownerId == null || !appShell) {
+				return false;
+			}
+			const ok = await removeDiscussion(sessionId);
+			if (!ok) {
+				return false;
+			}
+			const result = (await appShell.invoke('thread:removeVoiceBrief', {
+				threadId: ownerId,
+				messageId,
+			})) as { ok?: boolean } | null;
+			if (result?.ok === false) {
+				return false;
+			}
+			await onReloadThreadMessages?.(ownerId);
+			await onRefreshThreads?.();
+			return true;
+		},
+		[currentId, appShell, removeDiscussion, onReloadThreadMessages, onRefreshThreads]
+	);
 	/** 关闭语音讨论模态 */
 	const closeVoiceDiscussion = useCallback(() => {
 		setVoiceDiscussionOpen(false);
@@ -998,7 +1058,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		() => composerSegmentsStore.forScope(composerScope),
 		[composerScope]
 	);
-	const { shell: appShell } = useAppShellChromeCore();
 	// info 轮次右键菜单当前打开的消息下标；null 表示关闭
 	const [turnActionsMenuIndex, setTurnActionsMenuIndex] = useState<number | null>(null);
 	// info 失败轮重试提交中的消息键；配合 ref 防同一毫秒内重复触发
@@ -2415,6 +2474,25 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 
 			if (m.role === 'user') {
+				// info 语音讨论 Brief 卡片消息：内联展示在消息流当前轮次位置，不提供用户气泡编辑/右键
+				if (m.meta?.voiceBrief) {
+					const voiceBrief = m.meta.voiceBrief;
+					const briefMessageId = m.id;
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user ref-voice-brief-slot">
+							<BriefCard
+								brief={voiceBrief}
+								onSendText={sendTextToModel}
+								onContinue={continueVoiceDiscussion}
+								onRemove={
+									briefMessageId
+										? () => handleRemoveInlineVoiceBrief(briefMessageId, voiceBrief.sessionId)
+										: undefined
+								}
+							/>
+						</div>
+					);
+				}
 				// info 异步通知（notify 命中批次）：渲染折叠系统事件卡，不显示为用户气泡（历史数据以信封识别）
 				if (isSystemNoticeMessage(m)) {
 					return (
@@ -3707,18 +3785,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 
 				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}
 				<AgentChatAcpQueueBar />
-				{/* info 语音讨论 Brief 卡（收敛产物；注入走 ComposerActionsContext.onSendText 进主对话流；sessionId 作 key 隔离新旧 Brief 内部态） */}
-				{currentVoiceBrief && !voiceDiscussionOpen ? (
-					<div className="ref-voice-brief-slot" data-content-bottom="true">
-						<BriefCard
-							key={currentVoiceBrief.sessionId}
-							brief={currentVoiceBrief}
-							onSendText={sendTextToModel}
-							onContinue={continueVoiceDiscussion}
-							onRemove={handleRemoveVoiceBrief}
-						/>
-					</div>
-				) : null}
 			</div>
 		</div>
 	) : null;
@@ -3767,7 +3833,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		/>
 	) : null;
 
-	// info 语音讨论模态（brief-ready 经 onBriefReady 落面板状态；initialResume 供「继续讨论」跳过引导页；
+	// info 语音讨论模态（brief-ready 经 onBriefReady 落当前线程消息流；initialResume 供「继续讨论」跳过引导页；
 	// info I3：resume 命中 brief-ready 会话时模态内嵌 Brief 卡，onSendText 供卡上确认注入进主对话流）
 	const voiceDiscussionElement = (
 		<VoiceDiscussionModal

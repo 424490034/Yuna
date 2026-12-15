@@ -217,6 +217,26 @@ describe('discussionSessionHandler（接通会话核心）', () => {
     expect(mutedRes.snapshot?.muted).toBe(true);
   });
 
+  it('setInterrupt/finish → 快照回写打断开关；finish 结束但不产卡', async () => {
+    const started: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'start' }),
+    );
+    expect(started.snapshot?.interruptOn).toBe(true);
+    const offRes: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'setInterrupt', sessionId: started.sessionId, interruptOn: false }),
+    );
+    expect(offRes.snapshot?.interruptOn).toBe(false);
+    await expect(
+      discussionSessionHandler(makeSessionProps({ action: 'setInterrupt', sessionId: started.sessionId })),
+    ).rejects.toThrow('interruptOn');
+
+    const finishRes: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'finish', sessionId: started.sessionId }),
+    );
+    expect(finishRes.ok).toBe(true);
+    expect(finishRes.snapshot).toBeNull();
+  });
+
   // info Task 13 补齐 Task 9 遗留 Minor：连续 start 会话 id 唯一 / 未知 action 抛错
   it('连续 start → sessionId 唯一', async () => {
     const first: DiscussionSessionResponse = await discussionSessionHandler(makeSessionProps({ action: 'start' }));

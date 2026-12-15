@@ -6,8 +6,8 @@ import { discussionSessionCore } from './discussionSessionCore';
 
 /** 会话指令请求 */
 export interface DiscussionSessionRequest {
-  /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 / setModerator 主持人模式开关 / confirmPending 确认根问题变更 / resume 恢复活跃会话 / attach 上行文本附件 */
-  action: 'start' | 'end' | 'cancel' | 'remove' | 'depth' | 'setMuted' | 'setModerator' | 'confirmPending' | 'resume' | 'attach';
+  /** 指令：start 开新会话 / end 结束并收敛 / finish 结束但不生成卡片 / depth 切深度 / setMuted 麦克风静音 / setModerator 主持人模式开关 / setInterrupt 发言即打断开关 / confirmPending 确认根问题变更 / resume 恢复活跃会话 / attach 上行文本附件 */
+  action: 'start' | 'end' | 'finish' | 'cancel' | 'remove' | 'depth' | 'setMuted' | 'setModerator' | 'setInterrupt' | 'confirmPending' | 'resume' | 'attach';
   /** 发起窗口 id（start 必填：主进程据此派发主对话线程 chat:send） */
   yunaWinId?: string;
   /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */
@@ -18,6 +18,8 @@ export interface DiscussionSessionRequest {
   muted?: boolean;
   /** 主持人模式开关（setModerator 必填；下一轮起生效，不影响在途回合） */
   moderatorOn?: boolean;
+  /** 发言即打断开关（setInterrupt 必填；关闭后 VAD 不打断当前播报） */
+  interruptOn?: boolean;
   /** 变更 id（confirmPending 必填） */
   changeId?: string;
   /** 接受与否（confirmPending 必填） */
@@ -52,7 +54,7 @@ function requireParam(value: string | boolean | undefined, name: string): void {
 async function discussionSessionHandler(
   requestData: DiscussionSessionProps,
 ): Promise<DiscussionSessionResponse> {
-  const { action, sessionId, depth, muted, moderatorOn, changeId, accept, name, content, yunaWinId } = requestData.requestBody.body;
+  const { action, sessionId, depth, muted, moderatorOn, interruptOn, changeId, accept, name, content, yunaWinId } = requestData.requestBody.body;
 
   // info resume：缺省为恢复查询（回最近可恢复会话快照，brief-ready 不变相）；带 sessionId 为继续讨论（I3：brief-ready 会话回 listening，历史与 brief 保留）
   if (action === 'resume') {
@@ -82,6 +84,13 @@ async function discussionSessionHandler(
     case 'cancel': {
       requireParam(sessionId, 'sessionId');
       discussionSessionCore.handleAction('cancel', { sessionId });
+      return { ok: true, sessionId, snapshot: null };
+    }
+
+    // info 结束但不生成卡片：与取消同路清场，不收敛不落盘
+    case 'finish': {
+      requireParam(sessionId, 'sessionId');
+      discussionSessionCore.handleAction('finish', { sessionId });
       return { ok: true, sessionId, snapshot: null };
     }
 
@@ -119,6 +128,16 @@ async function discussionSessionHandler(
         throw new Error('setModerator 指令缺少 moderatorOn 参数');
       }
       discussionSessionCore.handleAction('setModerator', { sessionId, moderatorOn });
+      return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
+    }
+
+    // info 发言即打断开关（关闭后 VAD 不打断当前播报）
+    case 'setInterrupt': {
+      requireParam(sessionId, 'sessionId');
+      if (typeof interruptOn !== 'boolean') {
+        throw new Error('setInterrupt 指令缺少 interruptOn 参数');
+      }
+      discussionSessionCore.handleAction('setInterrupt', { sessionId, interruptOn });
       return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
     }
 

@@ -30,6 +30,7 @@ import {
   removeMarketplace,
   reloadPluginRuntime,
   runMarketplaceUpdates,
+  scanInstalledPlugins,
   setMarketplaceAutoUpdateMode,
   setPluginEnabled,
   setPluginMcpOverride,
@@ -61,7 +62,7 @@ import {
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
 import { buildBundleRowClientEntries, buildPluginClientEntryView } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
-import { isPluginHostActivationPending } from '../../../aiRuntime/ide/plugins/pluginRuntimeController';
+import { isPluginHostActivationPending, syncPluginActivations } from '../../../aiRuntime/ide/plugins/pluginRuntimeController';
 import { listInitializedWorkflowViews, listWorkflowViews, markWorkflowInitialized, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
 import { executeWorkflowSetup } from '../../../aiRuntime/ide/plugins/workflow/workflowSetupRuntime';
 import { applyWorkflowGitToggle } from '../../../aiRuntime/ide/plugins/workflow/workflowGitToggle';
@@ -99,16 +100,11 @@ function payloadField(payload: Record<string, unknown>, key: string): unknown {
 
 /**
  * 按调用窗口解析工作区根（项目插件/运行态的窗口级数据源）：
- * 无窗口身份返回 undefined（服务层回落全局「上次工作区」）。
+ * 无窗口身份时回落全局「上次工作区」，与插件扫描使用同一数据源。
  */
-async function resolveWindowWorkspaceRoot(
-  yunaWinId: string,
-): Promise<string | null | undefined> {
-  if (!yunaWinId) {
-    return undefined;
-  }
+async function resolveWindowWorkspaceRoot(yunaWinId: string): Promise<string | null> {
   const { readIdeRootForWindow } = await import('./workspaceWindowRoots');
-  return readIdeRootForWindow(yunaWinId);
+  return readIdeRootForWindow(yunaWinId || undefined);
 }
 
 /** 广播插件变更到全部存活 IDE 窗口（渲染层 subscribePluginsChanged 刷新） */
@@ -198,17 +194,24 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       if (!baseUrl) {
         return { ok: false, error: 'invalid-base-url' };
       }
-      // info 先同步宿主侧激活集合并复用同一轮运行态结果：运行态已按双根扫描出启用插件，
-      //      不再重复 scanInstalledPlugins 扫盘；未完成宿主接入的插件不提前下发客户端入口，
-      //      否则插件 UI 会在宿主路由/服务就绪前发请求失败（接入完成后广播刷新清单）
-      const runtime = await buildPluginRuntimeState(await resolveWindowWorkspaceRoot(yunaWinId));
-      const entries = runtime.plugins
-        .filter((plugin) => plugin.installDir && !isPluginHostActivationPending(plugin.installDir))
-        .map((plugin) =>
+      const workspaceRoot = await resolveWindowWorkspaceRoot(yunaWinId);
+      // info 按调用窗口扫描当前工作区已安装插件（一次扫描）：同步宿主侧激活集合，
+      //      避免入口被完整运行态聚合（LSP/cordis/模型目录）阻塞；未完成宿主接入的插件
+      //      不提前下发客户端入口，收敛后广播刷新清单
+      const installed = await scanInstalledPlugins(yunaWinId || undefined);
+      syncPluginActivations(
+        installed
+          .filter((record) => record.enabled)
+          .map((record) => ({ installDir: record.installDir, scope: record.scope })),
+        { workspaceRoot: workspaceRoot ?? null },
+      );
+      const entries = installed
+        .filter((record) => record.enabled && !isPluginHostActivationPending(record.installDir))
+        .map((record) =>
           buildPluginClientEntryView({
-            installDir: plugin.installDir,
-            pluginName: plugin.pluginName,
-            scope: plugin.scope,
+            installDir: record.installDir,
+            pluginName: record.displayName || record.pluginName,
+            scope: record.scope,
             baseUrl,
             ...(yunaWinId ? { yunaWinId } : {}),
           }),
@@ -218,7 +221,8 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       //      按官方 client-modules「扫描 Loader 条目」语义并入激活清单：行包是 cordis
       //      loader 条目而非独立安装目录，不并入则发现页等组合行 UI 永远不会激活
       const bundleEntries = buildBundleRowClientEntries({ baseUrl, ...(yunaWinId ? { yunaWinId } : {}) });
-      return { ok: true, entries: [...entries, ...bundleEntries] };
+      // info workspaceRoot 作为渲染层客户端清单的作用域标识：切换工作区时据此 teardown 旧贡献
+      return { ok: true, entries: [...entries, ...bundleEntries], workspaceRoot: workspaceRoot ?? null };
     }
 
     // info 添加市场（github/git/url/file/directory 五种源）

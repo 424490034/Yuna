@@ -295,4 +295,35 @@ describe('AgentChatPanel 语音讨论集成', () => {
 			container.querySelector('[data-role="composer-voice-discussion-btn"]')
 		).not.toBeNull();
 	});
+
+	it('持久化的 Brief 消息作为本轮对话内容内联渲染且不占消息流尾部插槽', () => {
+		const briefMessages: ChatMessage[] = [
+			{ id: 'u-1', role: 'user', content: '先聊聊需求' },
+			{
+				id: 'b-1',
+				role: 'user',
+				content: '',
+				meta: {
+					voiceBrief: {
+						sessionId: 'disc-inline-1',
+						markdown: '## Design Brief\n\n### 1. 目标与边界\n- 范围说明',
+						rootQuestion: '如何展示卡片？',
+						changeCount: 0,
+						injected: false,
+						checkpointPath: '.yuna/discussions/disc-inline-1',
+					},
+				},
+			},
+			{ id: 'a-1', role: 'assistant', content: '后续回复' },
+		];
+		const { container } = renderPanel({ persistedMessages: briefMessages });
+		const inlineSlot = container.querySelector('.ref-msg-slot--user.ref-voice-brief-slot');
+		expect(inlineSlot).not.toBeNull();
+		expect(inlineSlot?.querySelector('.ref-vb-card')).not.toBeNull();
+		expect(inlineSlot?.textContent).toContain('范围说明');
+		// info 旧的消息流尾部固定插槽不再渲染 Brief
+		expect(container.querySelector('[data-content-bottom="true"] .ref-vb-card')).toBeNull();
+		// info 卡片消息不渲染为普通用户气泡
+		expect(screen.queryByText('先聊聊需求')?.closest('.ref-voice-brief-slot')).toBeNull();
+	});
 });

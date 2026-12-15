@@ -27,28 +27,41 @@ import { useScmWriteActions } from '../../hooks/useScmWriteActions';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import { ScmRepositoriesRepoInput, ScmRepositoriesRepoView } from './scm/repositories/types';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
-import { getExtHostBootStatus, startExtHostBootstrap } from '../../extensions/extHostBoot';
+import { getExtHostBootStatus, startExtHostBootstrap, subscribeExtHostBootStatus } from '../../extensions/extHostBoot';
 
 /**
  * 等待扩展宿主（Monaco 服务覆盖）就绪：
  * Agent 布局首次打开源代码管理时扩展宿主尚未初始化，提交框直接创建 Monaco 会抛错并导致整页白屏。
+ * 失败/超时后同样放行渲染（提交框自带原生文本框降级），并在后台重试一次，不永久停留 loading。
  */
 function useScmExtHostReady(): boolean {
-	const [ready, setReady] = useState(() => getExtHostBootStatus() === 'ready');
+	const [ready, setReady] = useState(() => {
+		const initial = getExtHostBootStatus();
+		return initial === 'ready' || initial === 'failed';
+	});
 	useEffect(() => {
-		if (ready) {
-			return;
-		}
 		let alive = true;
-		void startExtHostBootstrap().finally(() => {
-			if (alive) {
+		/** 同步引导状态：进入终态（ready/failed）后放行渲染 */
+		const sync = () => {
+			const next = getExtHostBootStatus();
+			if (alive && (next === 'ready' || next === 'failed')) {
 				setReady(true);
 			}
-		});
+		};
+		const unsubscribe = subscribeExtHostBootStatus(sync);
+		const initial = getExtHostBootStatus();
+		if (initial === 'idle') {
+			void startExtHostBootstrap();
+		} else if (initial === 'failed') {
+			// info 已失败（含超时）：立即放行 SCM 渲染，同时后台重试一次宿主初始化
+			void startExtHostBootstrap();
+		}
+		sync();
 		return () => {
 			alive = false;
+			unsubscribe();
 		};
-	}, [ready]);
+	}, []);
 	return ready;
 }
 
