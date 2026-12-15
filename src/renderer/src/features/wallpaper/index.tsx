@@ -6,6 +6,7 @@ import styled from 'styled-components';
 import { useTaskbarInfo } from './apis/taskbar';
 import { useWallpaperAttachConfigQuery } from '../videoDesktop/apis/attachConfig';
 import { WallpaperMediaConfigProvider } from './providers/useWallpaperMediaConfig';
+import { WallpaperVisibilityProvider } from './providers/WallpaperVisibilityProvider';
 
 export const WallpaperPage = () => {
   const [, { getRouteData }] = useRouteData();
@@ -48,13 +49,15 @@ export const WallpaperPage = () => {
 
   return (
     <WallpaperMediaConfigProvider>
-      <Wrapper style={wrapperStyle} id="wallpaper-wrapper">
-        {pattern === 'macos' ? (
-          <MacOSTheme bottom={wrapperStyle.marginBottom} />
-        ) : (
-          <WallpaperMedia />
-        )}
-      </Wrapper>
+      <WallpaperVisibilityProvider>
+        <Wrapper style={wrapperStyle} id="wallpaper-wrapper">
+          {pattern === 'macos' ? (
+            <MacOSTheme bottom={wrapperStyle.marginBottom} />
+          ) : (
+            <WallpaperMedia />
+          )}
+        </Wrapper>
+      </WallpaperVisibilityProvider>
     </WallpaperMediaConfigProvider>
   );
 };

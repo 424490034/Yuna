@@ -1996,10 +1996,26 @@ app.on('second-instance', async (_, argv) => {
 // info WebView 监听器初始化已移至 app.on('ready') 中，确保 session.defaultSession 可用
 
 let lockScreenWallpaper = false;
+// info 串行化锁屏/解锁壁纸操作，避免异步加载期间事件交错
+let wallpaperPowerActionChain: Promise<void> = Promise.resolve();
+
+// info 追加锁屏/解锁壁纸操作到串行队列
+const enqueueWallpaperPowerAction = (action: () => Promise<void>): void => {
+  wallpaperPowerActionChain = wallpaperPowerActionChain
+    .then(action, action)
+    .catch((error) => log.warn('[Wallpaper] 电源事件处理跳过:', error));
+};
 
 // info 监听系统会话锁定 (Win + L)
 powerMonitor.on('lock-screen', () => {
-  void (async () => {
+  // info 立即取消可能进行中的错峰恢复，避免锁屏后窗口继续恢复显示
+  void mainLazyModules.desktopWindow
+    .load()
+    .then(({ cancelWallpaperResume }) => {
+      cancelWallpaperResume();
+    })
+    .catch((error) => log.warn('[Wallpaper] 取消恢复跳过:', error));
+  enqueueWallpaperPowerAction(async () => {
     // info 检查是否默认开启桌面窗口
     const { ElectronControlModel } =
       await mainLazyModules.electronControl.load();
@@ -2012,30 +2028,33 @@ powerMonitor.on('lock-screen', () => {
     // info 系统锁屏时默认关闭
     lockScreenWallpaper = true;
     // info 优先使用暂停，保持窗口状态
+    const startedAt = Date.now();
     const { pauseWallpaper, closeWallpaper } =
       await mainLazyModules.desktopWindow.load();
     if (!pauseWallpaper()) {
       closeWallpaper();
     }
-    log.info('[Wallpaper] 锁屏：壁纸已暂停');
-  })().catch((error) => log.warn('[Wallpaper] 锁屏处理跳过:', error));
+    log.info(`[Wallpaper] 锁屏：壁纸已暂停 (${Date.now() - startedAt}ms)`);
+  });
 });
 
 // info 监听系统会话解锁
 powerMonitor.on('unlock-screen', () => {
-  void (async () => {
+  enqueueWallpaperPowerAction(async () => {
     if (!lockScreenWallpaper) {
       return;
     }
     lockScreenWallpaper = false;
-    // info 优先使用恢复
+    // info 优先使用恢复（多显示器错峰恢复）
+    const startedAt = Date.now();
     const { resumeWallpaper, openDesktopWindow } =
       await mainLazyModules.desktopWindow.load();
-    if (!resumeWallpaper()) {
-      openDesktopWindow();
+    const resumed = await resumeWallpaper();
+    if (!resumed) {
+      await openDesktopWindow();
     }
-    log.info('[Wallpaper] 解锁：壁纸已恢复');
-  })().catch((error) => log.warn('[Wallpaper] 解锁处理跳过:', error));
+    log.info(`[Wallpaper] 解锁：壁纸已恢复 (${Date.now() - startedAt}ms)`);
+  });
 });
 
 // info Explorer 崩溃监控
@@ -2052,7 +2071,7 @@ const startExplorerCrashMonitor = () => {
       const isOpenVideoWallPaper = ElectronControlModel.query(
         ElectronControlKey.IsOpenVideoWallPaper,
       );
-      if (!isOpenVideoWallPaper) return;
+      if (!isOpenVideoWallPaper || lockScreenWallpaper) return;
 
       const { checkExplorerCrash, forceRecovery } =
         await mainLazyModules.desktopWindow.load();

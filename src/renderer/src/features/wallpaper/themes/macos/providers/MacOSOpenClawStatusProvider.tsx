@@ -10,6 +10,7 @@ import React, {
 import { useGatewayStatus } from '../../../../openclaw/apis/gateway';
 import { useGatewayStore } from '../../../../openclaw/stores/gateway';
 import { useTickTimer } from './TickTimerProvider';
+import { useWallpaperSuspended } from '../../../providers/WallpaperVisibilityProvider';
 
 /* Gateway 状态类型 */
 type MacOSOpenClawGatewayState =
@@ -67,6 +68,9 @@ export const MacOSOpenClawStatusProvider: React.FC<
   /* 统一定时器注册器 */
   const { register } = useTickTimer();
 
+  /* 壁纸运行态挂起标记 */
+  const suspended = useWallpaperSuspended();
+
   /* Gateway 状态刷新回调引用 */
   const refreshGatewayStatusRef = useRef<() => Promise<void>>(async () => {});
 
@@ -92,15 +96,18 @@ export const MacOSOpenClawStatusProvider: React.FC<
     refreshGatewayStatusRef.current = refreshGatewayStatus;
   }, [refreshGatewayStatus]);
 
-  /* 注册 Gateway 共享轮询 */
+  /* 注册 Gateway 共享轮询，挂起期间跳过请求 */
   useEffect(() => {
     const unregister = register(
       'macos-openclaw-status',
-      () => refreshGatewayStatusRef.current(),
+      () => {
+        if (suspended) return;
+        return refreshGatewayStatusRef.current();
+      },
       3,
     );
     return unregister;
-  }, [register]);
+  }, [register, suspended]);
 
   /* Gateway 状态枚举 */
   const gatewayState = useMemo<MacOSOpenClawGatewayState>(() => {

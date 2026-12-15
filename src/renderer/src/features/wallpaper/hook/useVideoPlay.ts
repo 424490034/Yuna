@@ -55,20 +55,11 @@ export function useVideoPlay({
   const playerRef = useRef<PlayerInstance | null>(null);
   const hlsRef = useRef<import('hls.js').default | null>(null);
   const flvRef = useRef<FlvPlayer | null>(null);
+  // info 播放会话代际令牌，异步切换期间有新会话或清理时作废旧流程
+  const sessionRef = useRef(0);
 
-  const handleClearRef = useCallback(() => {
-    // 先尝试暂停视频，避免残留播放状态
-    if (videoElementRef.current) {
-      try {
-        videoElementRef.current.pause();
-        videoElementRef.current.removeAttribute('src');
-        videoElementRef.current.load();
-      } catch {
-        // 忽略暂停错误
-      }
-    }
-
-    // 销毁外部流（HLS/FLV），避免系统级控制仍作用于旧视频会话
+  // info 销毁当前外部流实例（HLS/FLV），避免切换节目时残留管线
+  const destroyExternalStreams = useCallback(() => {
     if (hlsRef.current) {
       try {
         hlsRef.current.destroy();
@@ -85,6 +76,24 @@ export function useVideoPlay({
       }
       flvRef.current = null;
     }
+  }, []);
+
+  const handleClearRef = useCallback(() => {
+    // info 作废进行中的异步播放注册，避免清理后继续创建播放器
+    sessionRef.current += 1;
+    // 先尝试暂停视频，避免残留播放状态
+    if (videoElementRef.current) {
+      try {
+        videoElementRef.current.pause();
+        videoElementRef.current.removeAttribute('src');
+        videoElementRef.current.load();
+      } catch {
+        // 忽略暂停错误
+      }
+    }
+
+    // 销毁外部流（HLS/FLV），避免系统级控制仍作用于旧视频会话
+    destroyExternalStreams();
 
     // 移除并清空 video 元素引用（无论播放器是否存在）
     if (videoElementRef.current && videoElementRef.current.parentNode) {
@@ -107,7 +116,7 @@ export function useVideoPlay({
       }
       playerRef.current = null;
     }
-  }, [videoElementRef]);
+  }, [videoElementRef, destroyExternalStreams]);
 
   const controlNextVideo = useCallback(async () => {
     const { data: control } = await refreshControl();
@@ -133,43 +142,66 @@ export function useVideoPlay({
     wallpaperNowRef,
   ]);
 
-  const playM3u8 = useCallback(async (initVideoSrc: string) => {
-    const player = playerRef.current;
+  const playM3u8 = useCallback(
+    async (initVideoSrc: string, sessionId: number) => {
+      const player = playerRef.current;
 
-    if (!player) {
-      return;
-    }
+      if (!player) {
+        return;
+      }
 
-    const { default: Hls } = await import('hls.js');
-    const hls = new Hls();
-    hlsRef.current = hls;
-    hls.attachMedia(player.video);
-    hls.on(Hls.Events.MEDIA_ATTACHED, function () {
-      hlsRef.current?.loadSource(initVideoSrc);
-    });
-    player.play();
-  }, []);
+      const { default: Hls } = await import('hls.js');
+      // info 异步加载期间播放器已切换、销毁或有新会话时放弃创建，避免遗留管线
+      if (sessionId !== sessionRef.current || playerRef.current !== player) {
+        return;
+      }
+      destroyExternalStreams();
+      const hls = new Hls();
+      hlsRef.current = hls;
+      hls.attachMedia(player.video);
+      hls.on(Hls.Events.MEDIA_ATTACHED, function () {
+        // info 仅当实例与会话仍有效时加载地址，避免旧回调污染新实例
+        if (hlsRef.current === hls && sessionId === sessionRef.current) {
+          hls.loadSource(initVideoSrc);
+        }
+      });
+      player.play();
+    },
+    [destroyExternalStreams],
+  );
 
-  const playFlv = useCallback(async (initVideoSrc: string) => {
-    const player = playerRef.current;
+  const playFlv = useCallback(
+    async (initVideoSrc: string, sessionId: number) => {
+      const player = playerRef.current;
 
-    if (!player) {
-      return;
-    }
+      if (!player) {
+        return;
+      }
 
-    const { default: Flv } = await import('flv.js');
-    const flvPlayer = Flv.createPlayer({
-      type: 'flv',
-      url: initVideoSrc,
-    }) as FlvPlayer;
-    flvRef.current = flvPlayer;
-    flvPlayer.attachMediaElement(player.video);
-    flvPlayer.load();
-    flvPlayer.play();
-  }, []);
+      const { default: Flv } = await import('flv.js');
+      // info 异步加载期间播放器已切换、销毁或有新会话时放弃创建，避免遗留管线
+      if (sessionId !== sessionRef.current || playerRef.current !== player) {
+        return;
+      }
+      destroyExternalStreams();
+      const flvPlayer = Flv.createPlayer({
+        type: 'flv',
+        url: initVideoSrc,
+      }) as FlvPlayer;
+      flvRef.current = flvPlayer;
+      flvPlayer.attachMediaElement(player.video);
+      flvPlayer.load();
+      flvPlayer.play();
+    },
+    [destroyExternalStreams],
+  );
 
   const videoPlay = useCallback(
-    async (videoType: 'm3u8' | 'flv' | 'init', initVideoSrc: string) => {
+    async (
+      videoType: 'm3u8' | 'flv' | 'init',
+      initVideoSrc: string,
+      sessionId: number,
+    ) => {
       const player = playerRef.current;
 
       if (!player) {
@@ -177,9 +209,13 @@ export function useVideoPlay({
       }
 
       if (videoType === 'm3u8') {
-        await playM3u8(initVideoSrc);
+        await playM3u8(initVideoSrc, sessionId);
       } else if (videoType === 'flv') {
-        await playFlv(initVideoSrc);
+        await playFlv(initVideoSrc, sessionId);
+      }
+      // info 异步流加载完成后若会话已切换则不再触发播放
+      if (sessionId !== sessionRef.current || playerRef.current !== player) {
+        return;
       }
       player.play();
     },
@@ -192,15 +228,28 @@ export function useVideoPlay({
       onReady?: () => void,
       controlOverride?: DesktopVideoPlayControlType,
     ) => {
+      // info 开启新的播放会话，作废仍在等待中的旧注册流程
+      const sessionId = sessionRef.current + 1;
+      sessionRef.current = sessionId;
       if (!videoRef.current) {
         return;
       }
+      // info 切换节目前先销毁旧的外部流实例，避免长时间轮播累积 Hls/Flv 管线
+      destroyExternalStreams();
       const control = controlOverride ?? (await refreshControl()).data;
+      // info 请求期间壁纸已销毁或会话已切换时终止，避免继续创建播放器
+      if (sessionId !== sessionRef.current || !videoRef.current) {
+        return;
+      }
 
       let player = playerRef.current;
 
       if (!player) {
         const { default: Player } = await import('nplayer');
+        // info 异步加载期间壁纸已销毁或会话已切换时终止，避免遗留播放器实例
+        if (sessionId !== sessionRef.current || !videoRef.current) {
+          return;
+        }
         playerRef.current = new Player({
           src: initVideoSrc,
           controls: [],
@@ -209,6 +258,10 @@ export function useVideoPlay({
         player.updateOptions({
           src: initVideoSrc,
         });
+      }
+
+      if (sessionId !== sessionRef.current) {
+        return;
       }
 
       const controlVolume =
@@ -259,6 +312,10 @@ export function useVideoPlay({
       player.mount(videoRef.current);
       const videoType = initVideoSrc.slice(initVideoSrc.lastIndexOf('.') + 1);
       const { EVENT } = await import('nplayer');
+      // info 异步加载期间会话已切换或玩家实例已变化时停止挂载事件
+      if (sessionId !== sessionRef.current || playerRef.current !== player) {
+        return;
+      }
       player.removeAllListeners();
       player.on(EVENT.ENDED, () => {
         const func = () => {
@@ -268,10 +325,11 @@ export function useVideoPlay({
         func();
       });
 
-      await videoPlay(videoType as 'm3u8' | 'flv', initVideoSrc);
+      await videoPlay(videoType as 'm3u8' | 'flv', initVideoSrc, sessionId);
     },
     [
       controlNextVideo,
+      destroyExternalStreams,
       refreshControl,
       videoElementRef,
       videoPlay,

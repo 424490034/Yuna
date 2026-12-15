@@ -1,5 +1,6 @@
 import { screen } from 'electron';
 import { debugLogger } from '../logger';
+import { cancelWallpaperResume } from './wallpaperHealth';
 import type {
   TaskbarAccentState,
   DisplayCoverageResult,
@@ -51,8 +52,8 @@ class MonitorManager {
   private onPauseHide: (() => boolean) | null = null;
   // info 暂停回调(close策略)
   private onPauseClose: (() => void) | null = null;
-  // info 恢复回调(hide策略)
-  private onResumeHide: (() => boolean) | null = null;
+  // info 恢复回调(hide策略，可能含多显示器错峰异步恢复)
+  private onResumeHide: (() => Promise<boolean> | boolean) | null = null;
   // info 恢复回调(close策略，需异步重建)
   private onResumeClose: (() => Promise<void>) | null = null;
   // info 原生模块获取函数(避免循环引用)
@@ -62,7 +63,7 @@ class MonitorManager {
   injectCallbacks(callbacks: {
     onPauseHide: () => boolean;
     onPauseClose: () => void;
-    onResumeHide: () => boolean;
+    onResumeHide: () => Promise<boolean> | boolean;
     onResumeClose: () => Promise<void>;
     nativeGetter: () => Record<string, unknown>;
   }): void {
@@ -93,6 +94,7 @@ class MonitorManager {
 
   // info 注销监控器
   unregister(reason: PauseReason): void {
+    cancelWallpaperResume();
     this.monitors.delete(reason);
     this.reasonStack.delete(reason);
     this.errorCount.delete(reason);
@@ -125,6 +127,7 @@ class MonitorManager {
 
   // info 停止统一调度并清理所有资源
   stop(): void {
+    cancelWallpaperResume();
     if (this.schedulerTimer) {
       clearInterval(this.schedulerTimer);
       this.schedulerTimer = null;
@@ -147,17 +150,19 @@ class MonitorManager {
     debugLogger.info('[MonitorManager] stopped and cleaned up');
   }
 
-  // info 执行单次检测(含异常捕获)
+  // info 执行单次检测(含异常捕获，先落盘结果避免异步恢复期间重复触发)
   private async checkAndNotify(entry: MonitorEntry): Promise<void> {
     try {
       const result = entry.checkFn();
       this.errorCount.set(entry.reason, 0);
-      if (result && !entry.lastResult) {
-        this.pushReason(entry.reason);
-      } else if (!result && entry.lastResult) {
-        await this.removeReason(entry.reason);
+      if (result !== entry.lastResult) {
+        entry.lastResult = result;
+        if (result) {
+          this.pushReason(entry.reason);
+        } else {
+          await this.removeReason(entry.reason);
+        }
       }
-      entry.lastResult = result;
     } catch (error) {
       const count = (this.errorCount.get(entry.reason) ?? 0) + 1;
       this.errorCount.set(entry.reason, count);
@@ -165,8 +170,8 @@ class MonitorManager {
         `[MonitorManager] checkFn error for ${entry.reason}: ${error}, count: ${count}`,
       );
       if (count >= MonitorManager.MAX_ERROR_COUNT && entry.lastResult) {
-        await this.removeReason(entry.reason);
         entry.lastResult = false;
+        await this.removeReason(entry.reason);
       }
     }
   }
@@ -184,8 +189,8 @@ class MonitorManager {
       this.executePause(strategy);
     } else {
       const newStrategy = this.getDominantStrategy();
+      // info hide 升级为 close 时直接按 close 策略关闭，避免先恢复再立即关闭的竞态
       if (prevStrategy === 'hide' && newStrategy === 'close') {
-        this.executeResume('hide');
         this.executePause('close');
       }
     }
@@ -197,6 +202,8 @@ class MonitorManager {
 
   // info 移除暂停原因(含策略降级处理,异步等待重建完成)
   async removeReason(reason: PauseReason): Promise<void> {
+    // info 未激活的原因不触发恢复，避免重复移除导致状态抖动
+    if (!this.reasonStack.has(reason)) return;
     const prevStrategy = this.getDominantStrategy();
     this.reasonStack.delete(reason);
 
@@ -253,7 +260,7 @@ class MonitorManager {
         this.rebuilding = false;
       }
     } else {
-      this.onResumeHide?.();
+      await this.onResumeHide?.();
       debugLogger.info('[MonitorManager] executeResume: hide strategy');
     }
   }

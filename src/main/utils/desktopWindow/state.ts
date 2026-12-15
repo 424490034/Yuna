@@ -84,3 +84,16 @@ export const gamingDisplays = new Set<number>();
 
 // info 上次游戏状态缓存
 export const lastGamingState = new Map<number, boolean>();
+
+// info 壁纸健康检查定时器引用
+let healthCheckTimer: NodeJS.Timeout | null = null;
+
+// info 获取健康检查定时器
+export function getHealthCheckTimer(): NodeJS.Timeout | null {
+  return healthCheckTimer;
+}
+
+// info 设置健康检查定时器
+export function setHealthCheckTimer(timer: NodeJS.Timeout | null): void {
+  healthCheckTimer = timer;
+}
