@@ -25,9 +25,20 @@ import {
 } from './cordisSkillsAdapter';
 import { createExtensionRuntimeServices } from '../../../extensions/extRuntimeHost';
 import { currentDshSessionThreadId } from './dshSessionCompat';
+import { getSharedPluginState } from '../../sharedPluginState';
+
+/** 插件作用域存储与按插件服务缓存（跨 chunk 共享单例，否则作用域归属与服务实例跨副本失配） */
+const serviceHostState = getSharedPluginState('cordisServiceHost.state', () => ({
+  /** 插件作用域存储（值为正在加载/执行的插件 id） */
+  pluginScope: new AsyncLocalStorage<{ pluginId: string }>(),
+  /** 按插件 id 缓存的服务实例 */
+  toolsByPlugin: new Map<string, Record<string, unknown>>(),
+  commandsByPlugin: new Map<string, Record<string, unknown>>(),
+  skillsByPlugin: new Map<string, Record<string, unknown>>(),
+}));
 
 /** 插件作用域存储（值为正在加载/执行的插件 id） */
-const pluginScope = new AsyncLocalStorage<{ pluginId: string }>();
+const pluginScope = serviceHostState.pluginScope;
 
 /** 插件作用域缺省标识（无法确定归属时的兜底） */
 const UNKNOWN_PLUGIN_ID = '(unknown)';
@@ -53,11 +64,7 @@ export function getCurrentPluginId(): string {
 }
 
 /** 按插件 id 缓存的服务实例 */
-const toolsByPlugin = new Map<string, Record<string, unknown>>();
-/** 按插件 id 缓存的命令服务实例 */
-const commandsByPlugin = new Map<string, Record<string, unknown>>();
-/** 按插件 id 缓存的技能服务实例 */
-const skillsByPlugin = new Map<string, Record<string, unknown>>();
+const { toolsByPlugin, commandsByPlugin, skillsByPlugin } = serviceHostState;
 
 /**
  * 读取（或惰性创建）当前插件作用域的 tools 服务

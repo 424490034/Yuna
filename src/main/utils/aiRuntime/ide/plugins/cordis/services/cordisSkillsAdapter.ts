@@ -11,6 +11,7 @@
  *   - catalog 描述按 500 字符归一（注册表内统一处理）
  */
 import { registerCordisSkill, unregisterCordisSkill } from '../cordisContributionRegistry';
+import { getSharedPluginState } from '../../sharedPluginState';
 
 /** 技能来源层级（rank 越小优先级越高） */
 export const SKILL_RANK = {
@@ -54,14 +55,16 @@ interface SkillRecord {
   order: number;
 }
 
-/** 全局技能表（slug → 按优先级排序的候选栈，首位为当前生效项） */
-const skills = new Map<string, SkillRecord[]>();
-
-/** 全局声明序号（裁决同 rank 冲突用） */
-let skillOrder = 0;
-
-/** 技能发现的工作目录来源（宿主挂载后注入；缺省取进程目录） */
-let workspaceDirectoryProvider: () => string = () => process.cwd();
+/** 技能表、声明序号与工作目录来源（跨 chunk 共享单例） */
+const skillsState = getSharedPluginState('cordisSkillsAdapter.state', () => ({
+  /** 全局技能表（slug → 按优先级排序的候选栈，首位为当前生效项） */
+  skills: new Map<string, SkillRecord[]>(),
+  /** 全局声明序号（裁决同 rank 冲突用） */
+  skillOrder: 0,
+  /** 技能发现的工作目录来源（宿主挂载后注入；缺省取进程目录） */
+  workspaceDirectoryProvider: (() => process.cwd()) as () => string,
+}));
+const skills = skillsState.skills;
 
 /**
  * 配置技能发现的工作目录来源
@@ -72,14 +75,14 @@ let workspaceDirectoryProvider: () => string = () => process.cwd();
  * @param provider 返回工作目录绝对路径
  */
 export function configureCordisSkillsWorkspaceDirectory(provider: () => string): void {
-  workspaceDirectoryProvider = provider;
+  skillsState.workspaceDirectoryProvider = provider;
 }
 
 /**
  * 清空工作目录来源（运行时关闭时调用）
  */
 export function resetCordisSkillsWorkspaceDirectory(): void {
-  workspaceDirectoryProvider = () => process.cwd();
+  skillsState.workspaceDirectoryProvider = () => process.cwd();
 }
 
 /**
@@ -162,8 +165,8 @@ export function createCordisSkillsService(
       throw new Error(`invalid cordis skill name "${definition?.name ?? ''}"`);
     }
     const rank = typeof definition.rank === 'number' ? definition.rank : SKILL_RANK.RUNTIME;
-    skillOrder += 1;
-    const record: SkillRecord = { definition, pluginId, rank, order: skillOrder };
+    skillsState.skillOrder += 1;
+    const record: SkillRecord = { definition, pluginId, rank, order: skillsState.skillOrder };
     const stack = skills.get(slug) ?? [];
     stack.push(record);
     stack.sort(compareSkillRecord);
@@ -269,7 +272,7 @@ export function createCordisSkillsService(
             if (typeof listFn !== 'function') return;
             // info 新版 filesystem 类提供者按 options.cwd 决定扫描的项目根，必须显式传入
             const listOptions = {
-              cwd: workspaceDirectoryProvider(),
+              cwd: skillsState.workspaceDirectoryProvider(),
               signal: control.signal,
             };
             const listFnTyped = listFn as (options: unknown) => unknown;
@@ -388,5 +391,5 @@ export function disposeCordisSkills(pluginId: string): void {
  */
 export function resetCordisSkills(): void {
   skills.clear();
-  skillOrder = 0;
+  skillsState.skillOrder = 0;
 }

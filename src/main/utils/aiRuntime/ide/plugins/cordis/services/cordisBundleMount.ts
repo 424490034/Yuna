@@ -17,6 +17,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { aiLogger } from '../../../../../logger';
 import { isCordisJsExprMarker, type CordisBundlePatchRow } from '../cordisBaseBundlePatch';
 import { readRowDisabledExpr } from './cordisBundleOverlay';
+import { getSharedPluginState } from '../../sharedPluginState';
 
 /** Loader 服务面（新版类型面不再声明 ctx.loader，运行时由 Loader 服务提供） */
 interface BundleLoaderService {
@@ -51,8 +52,11 @@ export interface MountedBundleRow {
   name: string;
 }
 
-/** 已挂载组合行注册表（id → 行；卸载时移除，进程内诊断与 client 面发现共用） */
-const mountedRows = new Map<string, MountedBundleRow>();
+/** 已挂载组合行注册表（id → 行；跨 chunk 共享单例） */
+const mountedRows: Map<string, MountedBundleRow> = getSharedPluginState(
+  'cordisBundleMount.mountedRows',
+  () => new Map<string, MountedBundleRow>(),
+);
 
 /**
  * 列出当前已挂载的组合行（官方 client-modules「宿主半侧扫描已启用的 Loader

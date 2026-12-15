@@ -25,6 +25,7 @@ import { registerCordisResolveHook, createCordisHostModuleLoader, ensureCordisCo
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
 import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
+import { getSharedPluginState } from '../sharedPluginState';
 import type {
   CordisModuleLoader,
   CordisPluginEntry,
@@ -33,20 +34,25 @@ import type {
   CordisRuntimeOptions,
 } from './cordisRuntime.types';
 
-/** cordis 根 Context（进程级单例） */
-let rootCtx: Context | undefined;
-/** 运行时初始化中的并发去重 Promise */
-let startingPromise: Promise<void> | undefined;
-/** 启动批次号（dispose 递增，用于作废进行中的启动） */
-let startBatch = 0;
-/** 已插入插件的 id 集合（幂等判重） */
-const insertedPluginIds = new Set<string>();
-/** 业务 id → Loader 条目 id 映射（Loader 条目 id 可能带父级前缀） */
-const loaderIdByPluginId = new Map<string, string>();
-/** 插件错误订阅者 */
-const errorSubscribers = new Set<(event: CordisPluginErrorEvent) => void>();
-/** 插件生命周期串行队列（插入/卸载/更新严格按序，避免竞态清空新贡献） */
-let lifecycleQueue: Promise<unknown> = Promise.resolve();
+/** cordis 运行时可变态（跨 chunk 共享单例，对齐官方单进程单运行时语义） */
+const runtimeState = getSharedPluginState('cordisRuntime.state', () => ({
+  /** cordis 根 Context（进程级单例） */
+  rootCtx: undefined as Context | undefined,
+  /** 运行时初始化中的并发去重 Promise */
+  startingPromise: undefined as Promise<void> | undefined,
+  /** 启动批次号（dispose 递增，用于作废进行中的启动） */
+  startBatch: 0,
+  /** 已插入插件的 id 集合（幂等判重） */
+  insertedPluginIds: new Set<string>(),
+  /** 业务 id → Loader 条目 id 映射（Loader 条目 id 可能带父级前缀） */
+  loaderIdByPluginId: new Map<string, string>(),
+  /** 插件错误订阅者 */
+  errorSubscribers: new Set<(event: CordisPluginErrorEvent) => void>(),
+  /** 插件生命周期串行队列（插入/卸载/更新严格按序，避免竞态清空新贡献） */
+  lifecycleQueue: Promise.resolve() as Promise<unknown>,
+  /** 进行中的 provider 投影刷新（in-flight 去重：设置/账号高频变更时合并为一次执行） */
+  projectionRefreshTask: undefined as Promise<void> | undefined,
+}));
 /** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件激活 */
 const LIFECYCLE_TASK_TIMEOUT_MS = 60_000;
 
@@ -86,12 +92,12 @@ function withLifecycleTimeout<T>(name: string, task: () => Promise<T>): () => Pr
  * @returns 任务结果
  */
 function enqueueLifecycle<T>(name: string, task: () => Promise<T>): Promise<T> {
-  const run = lifecycleQueue.then(
+  const run = runtimeState.lifecycleQueue.then(
     withLifecycleTimeout(name, task),
     withLifecycleTimeout(name, task),
   );
   // info 队列自身吞掉结果与异常，仅用于排序（护栏保证队列 Promise 必然 settle）
-  lifecycleQueue = run.then(
+  runtimeState.lifecycleQueue = run.then(
     () => undefined,
     () => undefined,
   );
@@ -225,10 +231,10 @@ async function listMissingInjectedServices(entry: unknown, modulePath: string): 
     : inject && typeof inject === 'object'
       ? Object.keys(inject as Record<string, unknown>)
       : await readDeclaredInject(modulePath);
-  if (names.length === 0 || !rootCtx) {
+  if (names.length === 0 || !runtimeState.rootCtx) {
     return [];
   }
-  const probe = rootCtx as unknown as Record<string, unknown>;
+  const probe = runtimeState.rootCtx as unknown as Record<string, unknown>;
   return names.filter((name) => probe[name] === undefined);
 }
 
@@ -337,15 +343,15 @@ function safeAppAnchor(): string {
  * @param options 运行时选项（cordis.yml 路径与模块解析基址）
  */
 export async function startCordisRuntime(options: CordisRuntimeOptions): Promise<void> {
-  if (rootCtx) {
+  if (runtimeState.rootCtx) {
     return;
   }
-  if (startingPromise) {
-    return startingPromise;
+  if (runtimeState.startingPromise) {
+    return runtimeState.startingPromise;
   }
   // info 记录本次初始化批次：dispose 期间产生的启动结果不得写回（否则运行时被复活）
-  const batch = ++startBatch;
-  startingPromise = (async () => {
+  const batch = ++runtimeState.startBatch;
+  runtimeState.startingPromise = (async () => {
     // info 动态导入 cordis 内核（纯 ESM 包，避免 CJS 静态 import 的转译问题）
     const { Context: CordisContext } = await import('@deepseek-ai/cordis');
     const ctx = new CordisContext();
@@ -379,23 +385,22 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
       //      宿主改用公共 import 驱动的等价加载器（兼容映射优先，解析语义与 Node 一致）。
       attachModuleLoader(ctx, createCordisHostModuleLoader(ensureCordisCompatModules()));
     }
-    if (batch !== startBatch) {
+    if (batch !== runtimeState.startBatch) {
       // info 启动期间已被 dispose：丢弃本次结果并回收刚建好的 fiber
       await ctx.fiber.dispose().catch(() => undefined);
       return;
     }
-    rootCtx = ctx;
+    runtimeState.rootCtx = ctx;
     aiLogger.info(`[cordis] runtime started (baseDir=${options.baseDir})`);
   })();
   try {
-    await startingPromise;
+    await runtimeState.startingPromise;
   } finally {
-    startingPromise = undefined;
+    runtimeState.startingPromise = undefined;
   }
 }
 
 /** 进行中的 provider 投影刷新（in-flight 去重：设置/账号高频变更时合并为一次执行） */
-let projectionRefreshTask: Promise<void> | undefined;
 
 /**
  * 实时刷新 IDE provider 投影（设置/账号变更触发；runtime 未启动时静默跳过）
@@ -404,15 +409,15 @@ let projectionRefreshTask: Promise<void> | undefined;
  * 让「外部插件专用模型」等设置无需重启立即生效。并发调用共享同一 in-flight 任务。
  */
 export function refreshIdeProviderProjection(): Promise<void> {
-  if (!rootCtx) {
+  if (!runtimeState.rootCtx) {
     // info runtime 未启动（无插件激活）：投影无承载面，记 debug 便于排障「改设置无投影日志」
     aiLogger.info('[cordis] IDE provider 投影刷新跳过：cordis runtime 未启动（无激活插件）');
     return Promise.resolve();
   }
-  if (projectionRefreshTask) {
-    return projectionRefreshTask;
+  if (runtimeState.projectionRefreshTask) {
+    return runtimeState.projectionRefreshTask;
   }
-  projectionRefreshTask = syncIdeProvidersToCordis(rootCtx)
+  runtimeState.projectionRefreshTask = syncIdeProvidersToCordis(runtimeState.rootCtx)
     .then(() => {
       aiLogger.info('[cordis] IDE provider 投影已按设置/账号变更实时刷新');
     })
@@ -422,9 +427,9 @@ export function refreshIdeProviderProjection(): Promise<void> {
       );
     })
     .finally(() => {
-      projectionRefreshTask = undefined;
+      runtimeState.projectionRefreshTask = undefined;
     });
-  return projectionRefreshTask;
+  return runtimeState.projectionRefreshTask;
 }
 
 /**
@@ -432,21 +437,21 @@ export function refreshIdeProviderProjection(): Promise<void> {
  */
 export async function disposeCordisRuntime(): Promise<void> {
   // info 递增批次作废进行中的启动，避免 dispose 后被复活
-  startBatch += 1;
-  startingPromise = undefined;
-  if (!rootCtx) {
+  runtimeState.startBatch += 1;
+  runtimeState.startingPromise = undefined;
+  if (!runtimeState.rootCtx) {
     // info 无根 Context 也需清空过程态（启动失败/未启动时可能残留宿主服务）
     resetCordisServiceHost();
     resetDshHostServices();
     resetFsObservations();
     return;
   }
-  const ctx = rootCtx;
-  rootCtx = undefined;
+  const ctx = runtimeState.rootCtx;
+  runtimeState.rootCtx = undefined;
   // info 先快照已插入插件，清空索引后再逐个回收宿主侧贡献
-  const pluginIds = [...insertedPluginIds];
-  insertedPluginIds.clear();
-  loaderIdByPluginId.clear();
+  const pluginIds = [...runtimeState.insertedPluginIds];
+  runtimeState.insertedPluginIds.clear();
+  runtimeState.loaderIdByPluginId.clear();
   try {
     // info 卸载根 fiber（Loader 及其下全部条目随 fiber dispose 回收）
     await ctx.fiber.dispose();
@@ -464,7 +469,7 @@ export async function disposeCordisRuntime(): Promise<void> {
   clearDshPetRuntimeState();
   // info 投影过程态回收：签名缓存重置（下次启动必然投影），in-flight 刷新作废
   resetProjectionSignature();
-  projectionRefreshTask = undefined;
+  runtimeState.projectionRefreshTask = undefined;
 }
 
 /**
@@ -473,7 +478,7 @@ export async function disposeCordisRuntime(): Promise<void> {
  * @returns cordis 根 Context
  */
 export function getRootCtx(): Context | undefined {
-  return rootCtx;
+  return runtimeState.rootCtx;
 }
 
 /**
@@ -494,14 +499,14 @@ export async function insertPlugin(entry: CordisPluginEntry): Promise<CordisPlug
  * @returns 加载结果
  */
 async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPluginLoadResult> {
-  if (!rootCtx) {
+  if (!runtimeState.rootCtx) {
     throw new Error('cordis runtime not started; call startCordisRuntime() first');
   }
-  const loader = getLoader(rootCtx);
+  const loader = getLoader(runtimeState.rootCtx);
   if (!loader) {
     throw new Error('cordis loader service not available on root context');
   }
-  if (insertedPluginIds.has(entry.id)) {
+  if (runtimeState.insertedPluginIds.has(entry.id)) {
     return { id: entry.id, active: true };
   }
   let createdId: string | undefined;
@@ -520,9 +525,9 @@ async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPlugi
     const state = readFiberState(resolved);
     const fiberError = readFiberError(resolved);
     if (state === FIBER_ACTIVE) {
-      insertedPluginIds.add(entry.id);
+      runtimeState.insertedPluginIds.add(entry.id);
       // info 记录 Loader 真实条目 id（可能与业务 id 不同，卸载必须用它）
-      loaderIdByPluginId.set(entry.id, createdId);
+      runtimeState.loaderIdByPluginId.set(entry.id, createdId);
       return { id: entry.id, active: true };
     }
     // info 未激活：依赖缺席或配置非法，回收条目避免残留
@@ -570,12 +575,12 @@ async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPlugi
  * @returns 模块导出对象；未激活或不可读时 undefined
  */
 export function readPluginExports(id: string): Record<string, unknown> | undefined {
-  if (!rootCtx) {
+  if (!runtimeState.rootCtx) {
     return undefined;
   }
-  const loader = getLoader(rootCtx);
-  const loaderId = loaderIdByPluginId.get(id);
-  if (!loader || !loaderId || !insertedPluginIds.has(id)) {
+  const loader = getLoader(runtimeState.rootCtx);
+  const loaderId = runtimeState.loaderIdByPluginId.get(id);
+  if (!loader || !loaderId || !runtimeState.insertedPluginIds.has(id)) {
     return undefined;
   }
   try {
@@ -608,19 +613,19 @@ export async function removePlugin(id: string): Promise<void> {
  * @param id 插件 id
  */
 async function removePluginUnsafe(id: string): Promise<void> {
-  if (!rootCtx) {
+  if (!runtimeState.rootCtx) {
     return;
   }
-  const loader = getLoader(rootCtx);
+  const loader = getLoader(runtimeState.rootCtx);
   if (!loader) {
     return;
   }
-  if (!insertedPluginIds.has(id)) {
+  if (!runtimeState.insertedPluginIds.has(id)) {
     return;
   }
-  const loaderId = loaderIdByPluginId.get(id) ?? id;
-  insertedPluginIds.delete(id);
-  loaderIdByPluginId.delete(id);
+  const loaderId = runtimeState.loaderIdByPluginId.get(id) ?? id;
+  runtimeState.insertedPluginIds.delete(id);
+  runtimeState.loaderIdByPluginId.delete(id);
   try {
     await loader.remove(loaderId);
     await loader.await();
@@ -645,14 +650,14 @@ async function removePluginUnsafe(id: string): Promise<void> {
  */
 export async function updatePluginConfig(id: string, config: unknown): Promise<void> {
   return enqueueLifecycle(`update-config:${id}`, async () => {
-    if (!rootCtx) {
+    if (!runtimeState.rootCtx) {
       return;
     }
-    const loader = getLoader(rootCtx);
-    if (!loader || !insertedPluginIds.has(id)) {
+    const loader = getLoader(runtimeState.rootCtx);
+    if (!loader || !runtimeState.insertedPluginIds.has(id)) {
       return;
     }
-    const loaderId = loaderIdByPluginId.get(id) ?? id;
+    const loaderId = runtimeState.loaderIdByPluginId.get(id) ?? id;
     // info 先撤销旧贡献：Loader 会重新 apply 插件，旧注册若不清理会触发同名冲突
     releaseCordisPluginServices(id);
     try {
@@ -675,9 +680,9 @@ export async function updatePluginConfig(id: string, config: unknown): Promise<v
  * @returns 取消订阅函数
  */
 export function onPluginError(listener: (event: CordisPluginErrorEvent) => void): () => void {
-  errorSubscribers.add(listener);
+  runtimeState.errorSubscribers.add(listener);
   return () => {
-    errorSubscribers.delete(listener);
+    runtimeState.errorSubscribers.delete(listener);
   };
 }
 
@@ -687,7 +692,7 @@ export function onPluginError(listener: (event: CordisPluginErrorEvent) => void)
  * @param event 错误事件
  */
 function emitPluginError(event: CordisPluginErrorEvent): void {
-  for (const listener of errorSubscribers) {
+  for (const listener of runtimeState.errorSubscribers) {
     try {
       listener(event);
     } catch (listenerError) {

@@ -106,14 +106,15 @@ export type CordisConnectionMount = (route: {
   ) => Promise<void>;
 }) => () => Promise<void>;
 
-/** 模块级挂载点 */
-let hostMount: CordisConnectionMount | null = null;
+import { getSharedPluginState } from '../../sharedPluginState';
 
-/** 已注册路径（防重复） */
-const registeredPaths = new Set<string>();
-
-/** 已注册鉴别器 */
-const authenticators = new Set<CordisConnectionAuthenticator>();
+/** 模块级挂载点、已注册路径与鉴别器（跨 chunk 共享单例） */
+const connectionState = getSharedPluginState('cordisConnectionService.state', () => ({
+  hostMount: null as CordisConnectionMount | null,
+  registeredPaths: new Set<string>(),
+  authenticators: new Set<CordisConnectionAuthenticator>(),
+}));
+const { registeredPaths, authenticators } = connectionState;
 
 /**
  * 注入宿主挂载点（nodeServer 初始化时调用）
@@ -121,7 +122,7 @@ const authenticators = new Set<CordisConnectionAuthenticator>();
  * @param mount 挂载实现；null 表示卸下（运行时关闭）
  */
 export function configureCordisConnectionMount(mount: CordisConnectionMount | null): void {
-  hostMount = mount;
+  connectionState.hostMount = mount;
 }
 
 /**
@@ -190,12 +191,12 @@ export function createCordisConnectionService(
         if (registeredPaths.has(path)) {
           throw new Error(`connection.fetch route "${path}" is already registered`);
         }
-        if (!hostMount) {
+        if (!connectionState.hostMount) {
           throw new Error('connection.fetch is unavailable: host HTTP server is not mounted');
         }
         registeredPaths.add(path);
         // info 交给宿主 Express 挂载：把 Express 请求/响应适配为 Fetch 语义
-        const unmount = hostMount({
+        const unmount = connectionState.hostMount({
           path,
           methods: route.methods,
           handler: async (req, res) => {
@@ -258,5 +259,5 @@ export function createCordisConnectionService(
 export function resetCordisConnection(): void {
   registeredPaths.clear();
   authenticators.clear();
-  hostMount = null;
+  connectionState.hostMount = null;
 }

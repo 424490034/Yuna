@@ -55,6 +55,8 @@ export interface PluginDirSnapshot {
   cordisPackage: CordisPackageMeta | null;
 }
 
+import { getSharedPluginState } from './sharedPluginState';
+
 /** 快照缓存条目 */
 interface PluginDirSnapshotCacheEntry {
   /** 快照值 */
@@ -66,21 +68,17 @@ interface PluginDirSnapshotCacheEntry {
 /** 快照缓存上限（覆盖大型插件集，超出淘汰最久未用条目） */
 const MAX_CACHED_PLUGIN_DIRS = 512;
 
-/** 快照缓存表（键为规范化插件目录） */
-const snapshotCache = new Map<string, PluginDirSnapshotCacheEntry>();
-
-/** 快照访问序号 */
-let accessCounter = 0;
-
-/** 快照统计（供诊断与测试） */
-const snapshotStats = {
-  /** 未命中次数（实际读取/解析） */
-  misses: 0,
-  /** 命中次数 */
-  hits: 0,
-  /** 清单/元数据文件读取次数 */
-  diskReads: 0,
-};
+/** 快照缓存、访问序号与统计（跨 chunk 共享单例：写入侧失效必须对所有读取副本可见） */
+const dirSnapshotState = getSharedPluginState('pluginDirSnapshot.state', () => ({
+  /** 快照缓存表（键为规范化插件目录） */
+  snapshotCache: new Map<string, PluginDirSnapshotCacheEntry>(),
+  /** 快照访问序号 */
+  accessCounter: 0,
+  /** 快照统计（供诊断与测试） */
+  snapshotStats: { misses: 0, hits: 0, diskReads: 0 },
+}));
+const snapshotCache = dirSnapshotState.snapshotCache;
+const snapshotStats = dirSnapshotState.snapshotStats;
 
 /** 读取快照统计（只读快照） */
 export function getPluginDirSnapshotStats(): { misses: number; hits: number; diskReads: number } {
@@ -98,7 +96,7 @@ export function resetPluginDirSnapshotCacheForTest(): void {
   snapshotStats.misses = 0;
   snapshotStats.hits = 0;
   snapshotStats.diskReads = 0;
-  accessCounter = 0;
+  dirSnapshotState.accessCounter = 0;
 }
 
 /** 规范化缓存键（Windows 大小写不敏感） */
@@ -166,8 +164,8 @@ export function readPluginDirSnapshotSync(pluginDir: string): PluginDirSnapshot 
   const key = normalizeDir(dir);
   const cached = snapshotCache.get(key);
   if (cached && cached.snapshot.fingerprint === fingerprint) {
-    accessCounter += 1;
-    cached.lastAccess = accessCounter;
+    dirSnapshotState.accessCounter += 1;
+    cached.lastAccess = dirSnapshotState.accessCounter;
     snapshotStats.hits += 1;
     return cached.snapshot;
   }
@@ -201,8 +199,8 @@ export function readPluginDirSnapshotSync(pluginDir: string): PluginDirSnapshot 
     codexManifest,
     cordisPackage,
   };
-  accessCounter += 1;
-  snapshotCache.set(key, { snapshot, lastAccess: accessCounter });
+  dirSnapshotState.accessCounter += 1;
+  snapshotCache.set(key, { snapshot, lastAccess: dirSnapshotState.accessCounter });
   // info 有界缓存：超过上限淘汰最久未使用条目
   while (snapshotCache.size > MAX_CACHED_PLUGIN_DIRS) {
     let oldestKey: string | null = null;

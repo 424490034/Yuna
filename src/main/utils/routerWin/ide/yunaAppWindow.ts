@@ -491,8 +491,19 @@ const createYunaWindow = (opts: {
   page?: 'ide' | 'osa';
 }): YunaWindowEntry => {
   const yunaWinId = randomUUID();
+  const yunaWindowIconPath = path.join(
+    appPath,
+    isDevelopment
+      ? opts.surface === 'osa' || opts.page === 'osa'
+        ? './assets/superagent.png'
+        : './assets/ide.png'
+      : opts.surface === 'osa' || opts.page === 'osa'
+        ? '../assets/superagent.png'
+        : '../assets/ide.png',
+  );
   const win = new BrowserWindow({
     title: resolveWindowTitle(opts.kind, opts.surface),
+    icon: yunaWindowIconPath,
     show: false,
     ...resolveCenteredBounds(),
     minWidth: YUNA_WIN_MIN_WIDTH,

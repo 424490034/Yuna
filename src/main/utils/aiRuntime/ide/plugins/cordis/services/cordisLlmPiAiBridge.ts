@@ -122,14 +122,18 @@ const PI_AI_DEFAULT_MAX_TOKENS = 32768;
 /** settings 命名空间（官方 llm-pi-ai adapter 自报） */
 const PI_AI_NAMESPACE = 'llm-pi-ai';
 
-/** 上次投影签名（providers/selection/accounts 序列化；同值跳过 settings.replace 防路由反复重注册） */
-let lastProjectionSignature: string | null = null;
+import { getSharedPluginState } from '../../sharedPluginState';
+
+/** 上次投影签名（跨 chunk 共享单例：providers/selection/accounts 序列化；同值跳过 settings.replace 防路由反复重注册） */
+const projectionState = getSharedPluginState('cordisLlmPiAiBridge.state', () => ({
+  lastProjectionSignature: null as string | null,
+}));
 
 /**
  * 重置投影签名缓存（测试与 runtime dispose 时用；下次投影必然执行）
  */
 export function resetProjectionSignature(): void {
-  lastProjectionSignature = null;
+  projectionState.lastProjectionSignature = null;
 }
 
 /** 官方线协议词表（pi-ai PROTOCOLS；词表外协议无法直连，跳过） */
@@ -242,10 +246,10 @@ export async function projectIdeProvidersToCordis(
     defaultAccountId: input.defaultAccountId ?? null,
     accounts: input.accounts.map((account) => [account.id, account.model ?? null]),
   });
-  if (projectionSignature === lastProjectionSignature) {
+  if (projectionSignature === projectionState.lastProjectionSignature) {
     return;
   }
-  lastProjectionSignature = projectionSignature;
+  projectionState.lastProjectionSignature = projectionSignature;
   // info 全量替换 section：路由集合跟随 IDE 账号集（移除的账号不留旧 profile）
   await settings.replace(PI_AI_NAMESPACE, { providers });
   await projectDefaultModelSelection(cordisCtx, input, providers);

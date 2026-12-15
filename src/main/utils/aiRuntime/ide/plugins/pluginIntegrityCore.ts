@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getSharedPluginState } from './sharedPluginState';
 
 /** 签名状态（安装元数据回显） */
 export type PluginSignatureStatus = 'verified' | 'missing' | 'invalid' | 'untrusted' | 'error';
@@ -79,19 +80,17 @@ interface IntegrityCacheEntry {
   lastAccess: number;
 }
 
-/** 完整性校验缓存表（键为规范化插件目录） */
-const integrityCache = new Map<string, IntegrityCacheEntry>();
-
-/** 完整性缓存访问序号 */
-let integrityAccessCounter = 0;
-
-/** 完整性缓存统计（供诊断与测试） */
-const integrityCacheStats = {
-  /** 未命中次数（实际执行内容摘要校验） */
-  misses: 0,
-  /** 命中次数（指纹与锁定摘要均未变） */
-  hits: 0,
-};
+/** 完整性校验缓存与统计（跨 chunk 共享单例） */
+const integrityState = getSharedPluginState('pluginIntegrityCore.state', () => ({
+  /** 完整性校验缓存表（键为规范化插件目录） */
+  integrityCache: new Map<string, IntegrityCacheEntry>(),
+  /** 完整性缓存访问序号 */
+  integrityAccessCounter: 0,
+  /** 完整性缓存统计（供诊断与测试） */
+  integrityCacheStats: { misses: 0, hits: 0 },
+}));
+const integrityCache = integrityState.integrityCache;
+const integrityCacheStats = integrityState.integrityCacheStats;
 
 /** 读取完整性缓存统计（只读快照） */
 export function getPluginIntegrityCacheStats(): { misses: number; hits: number } {
@@ -103,7 +102,7 @@ export function resetPluginIntegrityCacheForTest(): void {
   integrityCache.clear();
   integrityCacheStats.misses = 0;
   integrityCacheStats.hits = 0;
-  integrityAccessCounter = 0;
+  integrityState.integrityAccessCounter = 0;
 }
 
 /** 规范化缓存键（Windows 大小写不敏感） */
@@ -165,8 +164,8 @@ export function verifyInstalledPluginIntegrity(pluginDir: string, lockedDigest: 
   const key = integrityCacheKey(pluginDir);
   const cached = integrityCache.get(key);
   if (cached && cached.fingerprint === fingerprint && cached.lockedDigest === expected) {
-    integrityAccessCounter += 1;
-    cached.lastAccess = integrityAccessCounter;
+    integrityState.integrityAccessCounter += 1;
+    cached.lastAccess = integrityState.integrityAccessCounter;
     integrityCacheStats.hits += 1;
     return cached.valid;
   }
@@ -177,8 +176,8 @@ export function verifyInstalledPluginIntegrity(pluginDir: string, lockedDigest: 
   } catch {
     valid = false;
   }
-  integrityAccessCounter += 1;
-  integrityCache.set(key, { fingerprint, lockedDigest: expected, valid, lastAccess: integrityAccessCounter });
+  integrityState.integrityAccessCounter += 1;
+  integrityCache.set(key, { fingerprint, lockedDigest: expected, valid, lastAccess: integrityState.integrityAccessCounter });
   // info 有界缓存：超过上限淘汰最久未使用条目
   while (integrityCache.size > MAX_FINGERPRINT_CACHE) {
     let oldestKey: string | null = null;

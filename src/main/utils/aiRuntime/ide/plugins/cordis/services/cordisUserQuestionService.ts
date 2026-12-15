@@ -95,8 +95,12 @@ export class CordisUserQuestionError extends Error {
   }
 }
 
-/** 模块级宿主问答门应答器 */
-let hostAnswerer: CordisUserQuestionAnswerer | null = null;
+import { getSharedPluginState } from '../../sharedPluginState';
+
+/** 模块级宿主问答门应答器（跨 chunk 共享单例） */
+const userQuestionState = getSharedPluginState('cordisUserQuestionService.state', () => ({
+  hostAnswerer: null as CordisUserQuestionAnswerer | null,
+}));
 
 /**
  * 配置宿主问答门应答器
@@ -106,7 +110,7 @@ let hostAnswerer: CordisUserQuestionAnswerer | null = null;
 export function configureCordisUserQuestionAnswerer(
   answerer: CordisUserQuestionAnswerer | null,
 ): void {
-  hostAnswerer = answerer;
+  userQuestionState.hostAnswerer = answerer;
 }
 
 /** userQuestions 服务对象形状 */
@@ -195,14 +199,14 @@ export function createCordisUserQuestionService(
       if (isAnswer(fromPlugins)) {
         return fromPlugins;
       }
-      if (!hostAnswerer) {
+      if (!userQuestionState.hostAnswerer) {
         throw new CordisUserQuestionError(
           'no user-questions answerer accepted the request',
           'NO_PROVIDER',
         );
       }
       try {
-        const answer = await hostAnswerer(request);
+        const answer = await userQuestionState.hostAnswerer(request);
         if (!isAnswer(answer)) {
           throw new CordisUserQuestionError('user-questions answerer returned an invalid answer', 'BAD_ANSWER');
         }
@@ -230,5 +234,5 @@ export function createCordisUserQuestionService(
  * 清空宿主应答器（运行时关闭时调用）
  */
 export function resetCordisUserQuestionAnswerer(): void {
-  hostAnswerer = null;
+  userQuestionState.hostAnswerer = null;
 }

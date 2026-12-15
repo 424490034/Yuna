@@ -31,6 +31,7 @@ import {
   resolvePluginEntryModulePath,
 } from './pluginEntryResolve';
 import { aiLogger } from '../../../logger';
+import { getSharedPluginState } from './sharedPluginState';
 /** 插件安装域 */
 export type PluginRuntimeScope = 'user' | 'project';
 /** 已激活插件记录 */
@@ -74,11 +75,17 @@ export interface PluginActivationSyncResult {
   failures: PluginActivationFailure[];
 }
 
-/** 当前激活记录（安装目录 → 记录） */
-const activations = new Map<string, PluginRuntimeActivation>();
+/** 当前激活记录（安装目录 → 记录；跨 chunk 共享单例） */
+const activations: Map<string, PluginRuntimeActivation> = getSharedPluginState(
+  'pluginRuntimeController.activations',
+  () => new Map<string, PluginRuntimeActivation>(),
+);
 
-/** 当前失败记录（安装目录 → 原因） */
-const failures = new Map<string, string>();
+/** 当前失败记录（安装目录 → 原因；跨 chunk 共享单例） */
+const failures: Map<string, string> = getSharedPluginState(
+  'pluginRuntimeController.failures',
+  () => new Map<string, string>(),
+);
 
 /** 宿主侧接入在途记录（安装目录 → 任务代次）：在途插件不由 getClientEntries 提前下发 */
 const pendingHostActivations = new Map<string, number>();
@@ -129,8 +136,10 @@ function unregisterSettings(settingIds: readonly string[]): void {
   }
 }
 
-/** cordis 接入任务串行链（启用与停用严格按序，避免卸载晚到清空新贡献） */
-let cordisSyncChain: Promise<unknown> = Promise.resolve();
+/** cordis 接入任务串行链（启用与停用严格按序，避免卸载晚到清空新贡献；跨 chunk 共享单例） */
+const cordisSyncState = getSharedPluginState('pluginRuntimeController.cordisSyncChain', () => ({
+  chain: Promise.resolve() as Promise<unknown>,
+}));
 /** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件接入 */
 const CORDIS_SYNC_TASK_TIMEOUT_MS = 180_000;
 
@@ -170,11 +179,11 @@ function withCordisSyncTimeout<T>(name: string, task: () => Promise<T>): () => P
  * @returns 任务结果
  */
 function enqueueCordisSync<T>(name: string, task: () => Promise<T>): Promise<T> {
-  const run = cordisSyncChain.then(
+  const run = cordisSyncState.chain.then(
     withCordisSyncTimeout(name, task),
     withCordisSyncTimeout(name, task),
   );
-  cordisSyncChain = run.then(
+  cordisSyncState.chain = run.then(
     () => undefined,
     () => undefined,
   );
@@ -449,7 +458,10 @@ export function reloadPlugin(target: PluginActivationTarget): PluginActivationRe
  * @param targets 期望保持激活的插件
  * @returns 同步结果
  */
-export function syncPluginActivations(targets: readonly PluginActivationTarget[]): PluginActivationSyncResult {
+export function syncPluginActivations(
+  targets: readonly PluginActivationTarget[],
+  options?: { deactivateMissing?: boolean },
+): PluginActivationSyncResult {
   // info 激活边界守卫：空 installDir 不是激活对象（cordis 聚合视图无安装目录，
   //      误入会让相对路径解析落到进程 cwd 触发大目录扫描）
   const desired = new Map<string, PluginRuntimeScope>();
@@ -460,10 +472,14 @@ export function syncPluginActivations(targets: readonly PluginActivationTarget[]
     desired.set(activationKey(target.installDir), target.scope);
   }
   const deactivated: string[] = [];
-  for (const [key, record] of activations) {
-    if (desired.get(key) !== record.scope) {
-      deactivatePlugin(key);
-      deactivated.push(key);
+  // info 只读查询触发的同步（deactivateMissing=false）只补激活、不因局部视图/瞬时扫描
+  //      缺失就卸载插件；停用/卸载由明确的生命周期操作负责（对齐官方 Loader 声明式归属）
+  if (options?.deactivateMissing !== false) {
+    for (const [key, record] of activations) {
+      if (desired.get(key) !== record.scope) {
+        deactivatePlugin(key);
+        deactivated.push(key);
+      }
     }
   }
   const activated: string[] = [];
@@ -491,7 +507,7 @@ export function getPluginActivation(installDir: string): PluginRuntimeActivation
  * 等待全部在途 cordis 接入任务收敛（诊断/验收用：激活为异步任务，验收需等其完成）
  */
 export async function awaitPluginRuntimeSettledAsync(): Promise<void> {
-  await cordisSyncChain.then(
+  await cordisSyncState.chain.then(
     () => undefined,
     () => undefined,
   );

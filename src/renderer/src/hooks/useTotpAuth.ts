@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { totpStatus, totpValidate } from '../apis/totp';
+import { isExternalBrowserEnvironment, totpStatus, totpValidate } from '../apis/totp';
 import { StorageKey } from '../consts/storage';
 import { Storage } from '../utils/storage';
 
@@ -25,11 +25,11 @@ type VerifyResult = {
  * 默认通过原则：未配置 TOTP 时自动跳过验证
  */
 export const useTotpAuth = () => {
-  const [state, setState] = useState<TotpAuthState>({
-    isChecking: true,
-    isVerified: false,
-    hasActiveBinds: false,
-  });
+  const [state, setState] = useState<TotpAuthState>(() =>
+    isExternalBrowserEnvironment()
+      ? { isChecking: true, isVerified: false, hasActiveBinds: false }
+      : { isChecking: false, isVerified: true, hasActiveBinds: false },
+  );
 
   /** 引用防止重复请求 */
   const checkingRef = useRef(false);
@@ -38,6 +38,14 @@ export const useTotpAuth = () => {
   const checkStatus = useCallback(async () => {
     if (checkingRef.current) return;
     checkingRef.current = true;
+
+    // info TOTP 门禁只约束外部浏览器访问：Electron 桌面内部窗口（下载中心/主应用）是本机可信
+    //      上下文，不因已配置外部访问 TOTP 而要求二次验证
+    if (!isExternalBrowserEnvironment()) {
+      setState({ isChecking: false, isVerified: true, hasActiveBinds: false });
+      checkingRef.current = false;
+      return;
+    }
 
     try {
       const res = await totpStatus();
