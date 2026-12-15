@@ -17,9 +17,20 @@ import {
   type PluginSlotRegistration,
 } from './pluginSlotsCore';
 import { mapPluginSlotId } from './pluginSlotAliasMap';
-import { loadPluginClientModule, fetchPluginClientSource, type PluginClientModule } from './pluginClientLoader';
+import {
+  loadPluginClientModule,
+  fetchPluginClientSource,
+  evictPluginClientModule,
+  putPluginClientModule,
+  type PluginClientModule,
+} from './pluginClientLoader';
 import { activateDshClientModule, forgetDshClientActivation, resetDshClientActivationsForTest } from './dshRuntime/dshClientActivator';
-import { installDshModuleLoader, listDshPluginModuleIds, registerDshPlaceholderModules } from './dshRuntime/dshModuleRegistry';
+import {
+  installDshModuleLoader,
+  listDshPluginModuleIds,
+  listPendingDshModuleIds,
+  registerDshPlaceholderModules,
+} from './dshRuntime/dshModuleRegistry';
 import { executeDshScriptRealm } from './dshRuntime/dshScriptRealm';
 import { setDshAssetContext } from './dshRuntime/dshModuleRegistry';
 
@@ -67,6 +78,9 @@ const activationChains = new Map<string, Promise<void>>();
 
 /** 插件贡献归属代次（pluginId → 已生效的最大装配代次；旧代次不可再覆盖） */
 const epochByPlugin = new Map<string, number>();
+
+/** 插件最近一次激活的入口地址（回收时同步清理模块求值缓存） */
+const entryUrlByPlugin = new Map<string, string>();
 
 /** 装配代次发号器（单调递增；由本模块持有，跨调用方模块重载也不会回退） */
 let epochSeq = 0;
@@ -184,7 +198,7 @@ async function activatePluginClientSlotsSerial(
   // info 官方 dsh.client.inject/external 消费（U7）：声明的官方 client 模块按占位入共享依赖表
   //      （宿主等价物或空占位），bundle 的 require 不再因「未声明的官方模块」抛 dsh-module-not-found。
   //      裸名与 <pkg>/client 两种形态都注册（官方 external 允许子路径请求）
-  registerDshPlaceholderModules([...(descriptor.inject ?? []), ...(descriptor.external ?? [])]);
+  registerDshPlaceholderModules([...(descriptor.inject ?? []), ...(descriptor.external ?? [])], pluginId);
   // info U-assets：注入包资产解析上下文（require.asset 把包内引用翻译成宿主分发 URL）
   const entryInstallDir = new URL(descriptor.entryUrl).searchParams.get('installDir');
   if (entryInstallDir && descriptor.baseUrl) {
@@ -193,27 +207,37 @@ async function activatePluginClientSlotsSerial(
   const dshKnownBefore = new Set(listDshPluginModuleIds());
 
   // info U-isolation script 域（官方 PackageRealms 同构）：隔离包 bundle 在独立
-  //      iframe realm 内求值（factory 注册落共享 __ModuleLoader__），主页面不执行
-  //      其脚本；realm 失败降级主页面求值（功能正常性优先，官方不回退语义已记录差异）。
-  //      隔离包经 realm 求值后 loadPluginClientModule 仍会 Blob 重求值同源码——注册幂等
-  //      （重复注册同 id 抛错会被差集判定吞掉），故隔离包此处求值仅为隔离语义存在性
+  //      iframe realm 内求值（factory 注册落共享 __ModuleLoader__）；realm 成功注册
+  //      factory 时主页面不再重复求值同源码，后续图求值物化 realm 产物。
+  //      realm 执行失败或未注册 factory 时降级主页面求值（功能正常性优先）。
   const wantsRealm = descriptor.isolation === 'script' || descriptor.isolation === 'scriptandstyle';
+  let realmRegisteredFactories = false;
   if (wantsRealm) {
+    const pendingBefore = new Set(listPendingDshModuleIds());
     const realmSource = await fetchPluginClientSource(descriptor.entryUrl);
     if (realmSource !== null) {
       const realm = await executeDshScriptRealm(pluginId, realmSource);
       if (!realm.ok) {
         console.warn(`[dsh-realm] ${pluginId} 隔离执行失败，降级主页面求值`, realm.error);
-      } else if (realm.dispose) {
-        realmDisposableByPlugin.set(pluginId, realm.dispose);
+      } else {
+        if (realm.dispose) {
+          realmDisposableByPlugin.set(pluginId, realm.dispose);
+        }
+        // info 隔离域执行已注册 factory：主页面不再重复求值同源码，后续图求值物化 realm 产物
+        realmRegisteredFactories = listPendingDshModuleIds().some((id) => !pendingBefore.has(id));
       }
     }
   }
 
+  if (realmRegisteredFactories) {
+    putPluginClientModule(descriptor.entryUrl, {});
+  }
   const loaded = await loadPluginClientModule(descriptor.entryUrl);
   if (!loaded.ok || !loaded.module) {
     return { ok: false, registeredSlots: [], error: loaded.error ?? 'plugin-client-load-failed' };
   }
+  // info 记录插件入口地址：回收时按 URL 释放模块求值缓存（源码缓存保留，重载免网络重新求值）
+  entryUrlByPlugin.set(pluginId, descriptor.entryUrl);
   const pluginDisposers: Array<() => void> = [];
   // info realm 资源并入插件注销清单（隔离域随插件卸载成组回收）
   const realmDispose = realmDisposableByPlugin.get(pluginId);
@@ -326,6 +350,12 @@ export function deactivatePluginClientSlots(pluginId: string, ownerEpoch?: numbe
   }
   // info dsh 客户端激活记录清理（模块定位缓存/诊断日志不跨工作区残留）
   forgetDshClientActivation(key);
+  // info 模块求值缓存按入口 URL 回收：下次激活重新求值（取最新源码），源码缓存保留免往返
+  const entryUrl = entryUrlByPlugin.get(key);
+  if (entryUrl) {
+    evictPluginClientModule(entryUrl);
+    entryUrlByPlugin.delete(key);
+  }
   return removed;
 }
 
@@ -387,6 +417,7 @@ export function resetPluginClientSlotActivationsForTest(): void {
   disposers.clear();
   activationChains.clear();
   epochByPlugin.clear();
+  entryUrlByPlugin.clear();
   epochSeq = 0;
   // info 隔离域残留兜底回收（激活失败路径可能遗留）
   for (const dispose of realmDisposableByPlugin.values()) {

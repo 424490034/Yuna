@@ -6,6 +6,7 @@
  */
 import {
   activateDshClientModule,
+  forgetDshClientActivation,
   resetDshClientActivationsForTest,
 } from '../dshClientActivator';
 import {
@@ -14,7 +15,7 @@ import {
   configurePluginClientSourceFetcher,
 } from '../../pluginClientLoader';
 import { pluginSlotRegistry } from '../../pluginSlotsCore';
-import { resetDshModulesForTest } from '../dshModuleRegistry';
+import { listDshPluginModuleIds, resetDshModulesForTest } from '../dshModuleRegistry';
 
 /** 受控 bundle 源码：经 __ModuleLoader__ 自注册并向 settings.section 挂卡片 */
 function bundleSource(id: string): string {
@@ -103,5 +104,22 @@ describe('activateDshClientModule', () => {
     const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7005/client.js');
     expect(result.ok).toBe(false);
     expect(result.error).toBe('dsh-module-not-registered');
+  });
+
+  it('forgetDshClientActivation 回收归属模块并释放加载器模块缓存（源码保留免重取）', async () => {
+    const fetcher = jest.fn(async () => bundleSource('client-reclaim'));
+    configurePluginClientSourceFetcher(fetcher);
+    const url = 'http://127.0.0.1:7006/client.js';
+    const first = await activateDshClientModule('user:dsh', url);
+    expect(first.ok).toBe(true);
+    expect(listDshPluginModuleIds()).toContain('client-reclaim');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    forgetDshClientActivation('user:dsh');
+    expect(listDshPluginModuleIds()).not.toContain('client-reclaim');
+    const second = await activateDshClientModule('user:dsh', url);
+    expect(second.ok).toBe(true);
+    expect(listDshPluginModuleIds()).toContain('client-reclaim');
+    // info 模块已重新求值（缓存被回收），但源码缓存仍命中，不重复取网
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

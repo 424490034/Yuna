@@ -12,13 +12,14 @@
  */
 import {
   evaluateDshModuleGraph,
+  evictDshModulesByOwners,
   getDshPluginModule,
   installDshModuleLoader,
   listDshPluginModuleIds,
 } from './dshModuleRegistry';
 import { createDshPluginContext } from './dshContextShim';
 import { disposeDshConfigFormsFor } from './dshConfigFormsBridge';
-import { loadPluginClientModule } from '../pluginClientLoader';
+import { evictPluginClientModule, loadPluginClientModule } from '../pluginClientLoader';
 
 /** 激活结果 */
 export interface DshActivationResult {
@@ -36,6 +37,9 @@ export interface DshActivationResult {
 
 /** 插件 id → 首次激活定位到的 bundle 模块 id（缓存命中重复激活用） */
 const dshModuleIdByPluginId = new Map<string, string>();
+
+/** 插件 id → 最近一次激活的入口地址（回收时同步释放加载器模块求值缓存） */
+const entryUrlByPluginId = new Map<string, string>();
 
 /**
  * 从插件贡献键推导 bundle 自注册的模块名（官方语义：模块 id 即插件包名）
@@ -82,6 +86,7 @@ export async function activateDshClientModule(
 ): Promise<DshActivationResult> {
   installDshModuleLoader();
   const before = knownBefore ?? new Set(listDshPluginModuleIds());
+  entryUrlByPluginId.set(pluginId, entryUrl);
   const loaded = await loadPluginClientModule(entryUrl);
   if (!loaded.ok) {
     recordActivation(pluginId, {
@@ -176,11 +181,25 @@ export async function activateDshClientModule(
  * @param pluginId 插件 id
  */
 export function forgetDshClientActivation(pluginId: string): void {
+  const mappedModuleId = dshModuleIdByPluginId.get(pluginId);
+  const derivedModuleName = pluginModuleNameOf(pluginId);
+  const entryUrl = entryUrlByPluginId.get(pluginId);
   dshModuleIdByPluginId.delete(pluginId);
+  entryUrlByPluginId.delete(pluginId);
   activationLog.delete(pluginId);
   if (typeof window !== 'undefined' && window.__yunaPluginClientDebug) {
     window.__yunaPluginClientDebug.activations = activationLog;
   }
+  // info 释放加载器模块求值缓存：下次激活重新求值最新源码（缓存源码仍需按 rev 新 URL 拉取）
+  if (entryUrl) {
+    evictPluginClientModule(entryUrl);
+  }
+  // info 卸载/切换/重载时回收该插件归属的模块图条目、chunk 与占位共享模块，避免旧导出驻留
+  evictDshModulesByOwners([
+    pluginId,
+    ...(mappedModuleId ? [mappedModuleId] : []),
+    ...(derivedModuleName && derivedModuleName !== pluginId ? [derivedModuleName] : []),
+  ]);
 }
 
 /**
@@ -188,6 +207,7 @@ export function forgetDshClientActivation(pluginId: string): void {
  */
 export function resetDshClientActivationsForTest(): void {
   dshModuleIdByPluginId.clear();
+  entryUrlByPluginId.clear();
   activationLog.clear();
   if (typeof window !== 'undefined' && window.__yunaPluginClientDebug) {
     window.__yunaPluginClientDebug.activations = activationLog;

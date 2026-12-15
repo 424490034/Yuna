@@ -31,6 +31,33 @@ const moduleCache = new Map<string, PluginClientModule>();
 const inflight = new Map<string, Promise<PluginClientLoadResult>>();
 /** 预写源码缓存（combo 批量拉取分发；U6 全套。命中后跳过 fetch、仍走求值） */
 const sourcePrefetch = new Map<string, string>();
+/** 已拉取源码缓存（隔离域预执行与加载共享；按 URL 回收，避免重复往返） */
+const sourceCache = new Map<string, string>();
+/** 进行中的源码拉取（并发去重） */
+const sourceInflight = new Map<string, Promise<string>>();
+/** 进程内加载缓存条目上限（超出后按写入序淘汰最早条目，避免跨工作区累积） */
+const MAX_PLUGIN_CLIENT_CACHE_ENTRIES = 256;
+
+/**
+ * 写入有界缓存（命中键刷新写入序，超限淘汰最早条目）
+ *
+ * @param map 目标缓存表
+ * @param key 缓存键
+ * @param value 缓存值
+ */
+function setBoundedCacheEntry<T>(map: Map<string, T>, key: string, value: T): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, value);
+  while (map.size > MAX_PLUGIN_CLIENT_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    map.delete(oldest);
+  }
+}
 
 /** 可注入的源码获取器（测试替换；缺省用 fetch） */
 export type PluginClientSourceFetcher = (url: string) => Promise<string>;
@@ -96,6 +123,28 @@ export function configurePluginClientModuleEvaluator(
 }
 
 /**
+ * 拉取源码文本（并发去重；不写缓存，由调用方决定是否托管）
+ *
+ * @param key 入口源码地址
+ * @returns 源码文本
+ */
+async function fetchSourceText(key: string): Promise<string> {
+  const pending = sourceInflight.get(key);
+  if (pending) {
+    return pending;
+  }
+  const task = Promise.resolve().then(() => sourceFetcher(key));
+  sourceInflight.set(key, task);
+  try {
+    return await task;
+  } finally {
+    if (sourceInflight.get(key) === task) {
+      sourceInflight.delete(key);
+    }
+  }
+}
+
+/**
  * 校验加载地址合法性
  *
  * @param url 原始地址
@@ -131,11 +180,16 @@ export async function loadPluginClientModule(url: string): Promise<PluginClientL
   }
   const task = (async (): Promise<PluginClientLoadResult> => {
     try {
-      // info U6 全套：combo 预写源码优先（单请求已拉全），缺失再走单文件 fetch
-      const source = sourcePrefetch.get(key) ?? (await sourceFetcher(key));
+      // info U6 全套：combo 预写源码优先（单请求已拉全），其次已缓存源码，缺失再走单文件 fetch
+      const source =
+        sourcePrefetch.get(key) ?? sourceCache.get(key) ?? (await fetchSourceText(key));
       // info 求值策略可注入：生产走 Blob + 动态 import（插件代码不进入宿主打包产物）
       const module = await moduleEvaluator(source, key);
-      moduleCache.set(key, module);
+      setBoundedCacheEntry(moduleCache, key, module);
+      // info 求值成功才托管源码：失败不缓存源码，保持失败可重试语义
+      setBoundedCacheEntry(sourceCache, key, source);
+      // info 预写源码已转入正式源码缓存：移除预写项避免同一 URL 双份驻留
+      sourcePrefetch.delete(key);
       return { ok: true, module, cached: false };
     } catch (error) {
       return {
@@ -154,8 +208,8 @@ export async function loadPluginClientModule(url: string): Promise<PluginClientL
 /**
  * 拉取插件客户端源码文本（不做求值；script 隔离域 realm 预执行用）
  *
- * 走与 loadPluginClientModule 同一获取器（combo 预写优先，缺失走单文件端点），
- * 结果不写入任何缓存——求值仍由 loadPluginClientModule 或 realm 各自负责。
+ * 走与 loadPluginClientModule 同一获取器（combo 预写优先、已缓存源码其次，缺失走单文件端点，
+ * 并发拉取共享同一 Promise）；成功结果写入源码缓存，供加载器按需复用与按代回收。
  *
  * @param url 入口源码地址
  * @returns 源码文本；非法地址或拉取失败为 null（调用方降级）
@@ -169,8 +223,14 @@ export async function fetchPluginClientSource(url: string): Promise<string | nul
   if (prefetched !== undefined) {
     return prefetched;
   }
+  const cached = sourceCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
   try {
-    return await sourceFetcher(key);
+    const source = await fetchSourceText(key);
+    setBoundedCacheEntry(sourceCache, key, source);
+    return source;
   } catch {
     return null;
   }
@@ -187,10 +247,40 @@ export async function fetchPluginClientSource(url: string): Promise<string | nul
  */
 export function putPluginClientSource(url: string, source: string): void {
   const key = url.trim();
-  if (!isLoadablePluginClientUrl(key) || moduleCache.has(key) || sourcePrefetch.has(key)) {
+  if (
+    !isLoadablePluginClientUrl(key) ||
+    moduleCache.has(key) ||
+    sourcePrefetch.has(key) ||
+    sourceCache.has(key)
+  ) {
     return;
   }
-  sourcePrefetch.set(key, source);
+  setBoundedCacheEntry(sourcePrefetch, key, source);
+}
+
+/**
+ * 预置已求值的模块缓存（script 隔离域已在 iframe 注册 factory 时避免主页面重复求值）
+ *
+ * @param url 入口源码地址
+ * @param module 模块导出面
+ */
+export function putPluginClientModule(url: string, module: PluginClientModule): void {
+  const key = url.trim();
+  if (!isLoadablePluginClientUrl(key)) {
+    return;
+  }
+  setBoundedCacheEntry(moduleCache, key, module);
+}
+
+/**
+ * 回收单个 URL 的模块求值缓存（保留源码缓存，供重载时免网络重新求值）
+ *
+ * @param url 入口源码地址
+ */
+export function evictPluginClientModule(url: string): void {
+  const key = url.trim();
+  moduleCache.delete(key);
+  inflight.delete(key);
 }
 
 /**
@@ -203,10 +293,14 @@ export function clearPluginClientCache(url?: string): void {
     const key = url.trim();
     moduleCache.delete(key);
     sourcePrefetch.delete(key);
+    sourceCache.delete(key);
     inflight.delete(key);
+    sourceInflight.delete(key);
     return;
   }
   moduleCache.clear();
   sourcePrefetch.clear();
+  sourceCache.clear();
   inflight.clear();
+  sourceInflight.clear();
 }

@@ -9,11 +9,13 @@
  */
 import {
   collectDshModuleStylesheets,
+  evictDshModulesByOwners,
   installDshModuleLoader,
   evaluateDshModuleGraph,
   getDshPluginModule,
   listDshPluginModuleIds,
   listPendingDshModuleIds,
+  onDshModuleGraphChanged,
   registerDshPlaceholderModules,
   resetDshModulesForTest,
 } from '../dshModuleRegistry';
@@ -340,5 +342,98 @@ describe('meta stylesheets 收集（U-isolation 输入面）', () => {
     window.__ModuleLoader__!.load({ id: 'plain', factory: () => ({}) });
     evaluateDshModuleGraph();
     expect(collectDshModuleStylesheets().filter((sheet) => sheet.ownerId === 'plain')).toEqual([]);
+  });
+});
+
+describe('evictDshModulesByOwners（按归属包回收模块图）', () => {
+  it('回收归属包的全部已求值模块与 chunk，其他包保留并通知图变化', () => {
+    installDshModuleLoader();
+    let graphChanges = 0;
+    const unsubscribe = onDshModuleGraphChanged(() => {
+      graphChanges += 1;
+    });
+    window.__ModuleLoader__!.load({
+      id: 'owner-a',
+      chunk: 'client.part.js',
+      factory: () => ({ part: 1 }),
+    });
+    window.__ModuleLoader__!.load({ id: 'owner-a', factory: () => ({ name: 'a' }) });
+    window.__ModuleLoader__!.load({ id: 'owner-b', factory: () => ({ name: 'b' }) });
+    evaluateDshModuleGraph();
+    expect(getDshPluginModule('owner-a')).toBeTruthy();
+    expect(getDshPluginModule('owner-a/client.part.js')).toBeTruthy();
+    expect(getDshPluginModule('owner-b')).toBeTruthy();
+    graphChanges = 0;
+    expect(evictDshModulesByOwners('owner-a')).toBe(2);
+    expect(getDshPluginModule('owner-a')).toBeUndefined();
+    expect(getDshPluginModule('owner-a/client.part.js')).toBeUndefined();
+    expect(getDshPluginModule('owner-b')).toBeTruthy();
+    expect(graphChanges).toBeGreaterThan(0);
+    unsubscribe();
+  });
+
+  it('回收待求值 factory：pending 清除后图求值不再执行旧工厂', () => {
+    installDshModuleLoader();
+    let evaluated = false;
+    window.__ModuleLoader__!.load({
+      id: 'pending-owner',
+      factory: () => {
+        evaluated = true;
+        return { ok: true };
+      },
+    });
+    expect(evictDshModulesByOwners(['pending-owner'])).toBe(0);
+    expect(listPendingDshModuleIds()).not.toContain('pending-owner');
+    evaluateDshModuleGraph();
+    expect(evaluated).toBe(false);
+  });
+
+  it('归属占位共享模块：仍有其他声明插件时保留，最后一个归属回收后移除', () => {
+    registerDshPlaceholderModules(['@deepseek-ai/dsh-client-ui-shared'], 'owner-a');
+    registerDshPlaceholderModules(['@deepseek-ai/dsh-client-ui-shared/client'], 'owner-b');
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'probe-shared',
+      factory: (require) => ({ shared: require('@deepseek-ai/dsh-client-ui-shared') }),
+    });
+    evaluateDshModuleGraph();
+    expect(getDshPluginModule('probe-shared')).toBeTruthy();
+    evictDshModulesByOwners('probe-shared');
+    expect(evictDshModulesByOwners('owner-a')).toBe(0);
+    // info 仍有 owner-b 声明：占位保留，require 仍可解析
+    evaluateDshModuleGraph();
+    window.__ModuleLoader__!.load({
+      id: 'probe-after-a',
+      factory: (require) => ({ shared: require('@deepseek-ai/dsh-client-ui-shared') }),
+    });
+    expect(evaluateDshModuleGraph()).toEqual([]);
+    evictDshModulesByOwners('probe-after-a');
+    expect(evictDshModulesByOwners('owner-b')).toBe(0);
+    window.__ModuleLoader__!.load({
+      id: 'probe-after-b',
+      factory: (require) => ({ shared: require('@deepseek-ai/dsh-client-ui-shared') }),
+    });
+    const failures = evaluateDshModuleGraph();
+    expect(failures.some((item) => item.reason.includes('dsh-module-not-found'))).toBe(true);
+  });
+
+  it('匿名占位共享模块不被具名归属回收误删', () => {
+    registerDshPlaceholderModules(['@deepseek-ai/dsh-client-ui-anon']);
+    registerDshPlaceholderModules(['@deepseek-ai/dsh-client-ui-named'], 'owner-a');
+    evictDshModulesByOwners('owner-a');
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'probe-anon',
+      factory: (require) => ({ anon: require('@deepseek-ai/dsh-client-ui-anon') }),
+    });
+    window.__ModuleLoader__!.load({
+      id: 'probe-named',
+      factory: (require) => ({ named: require('@deepseek-ai/dsh-client-ui-named') }),
+    });
+    const failures = evaluateDshModuleGraph();
+    expect(failures.map((item) => item.id)).toEqual(['probe-named']);
+    const exports = getDshPluginModule('probe-anon') as { anon?: unknown };
+    expect(exports.anon).toEqual({});
+    expect(getDshPluginModule('probe-named')).toBeUndefined();
   });
 });

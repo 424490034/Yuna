@@ -87,6 +87,15 @@ declare global {
 /** 已求值的插件客户端模块（id → 导出；求值期间预置部分导出 holder 作循环依赖引用） */
 const dshModules = new Map<string, unknown>();
 
+/** 已求值/待求值模块的归属包 id（注册键 → ownerId；按插件回收用） */
+const moduleOwnerById = new Map<string, string>();
+
+/** 占位共享模块的声明归属（包名 → 声明归属插件集合；回收时仅无归属或归属清空才移除） */
+const placeholderOwnersByName = new Map<string, Set<string>>();
+
+/** 匿名占位共享模块（未声明归属；回收其他插件时不误删） */
+const anonymousPlaceholderNames = new Set<string>();
+
 /** 待求值的模块图条目（注册键 → factory + 所属包 id + meta） */
 interface PendingFactoryEntry {
   /** CJS 风格工厂 */
@@ -340,9 +349,12 @@ export function installDshModuleLoader(): void {
         if (Array.isArray(spec.deps)) {
           chunkFilesOf(spec.deps.map(String), chunkIdOf(id, spec.chunk));
         }
-        pendingFactories.set(chunkIdOf(id, spec.chunk), { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
+        const chunkKey = chunkIdOf(id, spec.chunk);
+        pendingFactories.set(chunkKey, { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
+        moduleOwnerById.set(chunkKey, id);
       } else {
         pendingFactories.set(id, { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
+        moduleOwnerById.set(id, id);
       }
       notifyGraphChanged();
     },
@@ -359,18 +371,90 @@ export function installDshModuleLoader(): void {
  *
  * @param packageNames 包名清单（裸名或 <pkg>/client 子路径）
  */
-export function registerDshPlaceholderModules(packageNames: readonly string[]): void {
+export function registerDshPlaceholderModules(
+  packageNames: readonly string[],
+  ownerKey?: string,
+): void {
+  const owner = typeof ownerKey === 'string' && ownerKey.trim() ? ownerKey.trim() : undefined;
   for (const raw of packageNames) {
     if (typeof raw !== 'string') {
       continue;
     }
     // info 裸名与 <pkg>/client 子路径两种形态都归一到裸名键
     const name = raw.trim().replace(/\/client$/, '');
-    if (!name || sharedModules[name] !== undefined) {
+    if (!name) {
+      continue;
+    }
+    const existingOwners = placeholderOwnersByName.get(name);
+    if (sharedModules[name] !== undefined) {
+      // info 已有宿主等价实现不登记归属；已登记占位则补充声明归属供回收判定
+      if (existingOwners && owner) {
+        existingOwners.add(owner);
+      }
+      if (existingOwners && !owner) {
+        // info 匿名声明补充：保留占位不被具名归属回收误删
+        anonymousPlaceholderNames.add(name);
+      }
       continue;
     }
     sharedModules[name] = {};
+    if (owner) {
+      placeholderOwnersByName.set(name, new Set([owner]));
+    } else {
+      anonymousPlaceholderNames.add(name);
+    }
   }
+}
+
+/**
+ * 按归属包回收已求值/待求值模块与占位共享模块（插件卸载、升级、工作区切换时释放）
+ *
+ * @param owners 归属包 id 集合（单个或数组）
+ * @returns 被回收的模块键数量
+ */
+export function evictDshModulesByOwners(owners: string | readonly string[]): number {
+  const ownerList = (typeof owners === 'string' ? [owners] : [...owners])
+    .map((owner) => owner.trim())
+    .filter((owner) => owner.length > 0);
+  if (ownerList.length === 0) {
+    return 0;
+  }
+  const ownerSet = new Set(ownerList);
+  let removed = 0;
+  let changed = false;
+  // info 占位归属清理先处理：若该包名仍有非匿名占位归属则保留共享壳
+  for (const [name, owners] of [...placeholderOwnersByName.entries()]) {
+    for (const owner of ownerList) {
+      owners.delete(owner);
+    }
+    if (owners.size === 0 && !anonymousPlaceholderNames.has(name)) {
+      placeholderOwnersByName.delete(name);
+      delete sharedModules[name];
+      changed = true;
+    }
+  }
+  for (const [id, ownerId] of [...moduleOwnerById.entries()]) {
+    if (!ownerSet.has(ownerId)) {
+      continue;
+    }
+    if (dshModules.delete(id)) {
+      removed += 1;
+      changed = true;
+    }
+    if (pendingFactories.delete(id)) {
+      changed = true;
+    }
+    moduleMetaFactories.delete(id);
+    moduleOwnerById.delete(id);
+  }
+  // info 归属包已注销时同步清理资产解析上下文
+  for (const owner of ownerList) {
+    assetContextByOwner.delete(owner);
+  }
+  if (changed) {
+    notifyGraphChanged();
+  }
+  return removed;
 }
 
 /**
@@ -428,6 +512,16 @@ export function resetDshModulesForTest(): void {
   dshModules.clear();
   pendingFactories.clear();
   moduleMetaFactories.clear();
+  moduleOwnerById.clear();
+  // info 测试复位时移除占位共享模块（不保留宿主固定共享依赖）
+  for (const name of placeholderOwnersByName.keys()) {
+    delete sharedModules[name];
+  }
+  placeholderOwnersByName.clear();
+  for (const name of anonymousPlaceholderNames) {
+    delete sharedModules[name];
+  }
+  anonymousPlaceholderNames.clear();
   notifyGraphChanged();
 }
 
