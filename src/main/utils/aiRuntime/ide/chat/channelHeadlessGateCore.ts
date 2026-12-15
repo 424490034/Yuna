@@ -70,7 +70,7 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** 桌面控制类工具：会注入真实输入，无 UI 渠道一律拒绝（含 allow 规则） */
-const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set(['computer']);
+const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set(['cua_run_code', 'cua']);
 
 /** 只读白名单（收录明确观察类工具；仅 strict 档产生差异） */
 const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -121,25 +121,13 @@ export function resolveChannelHeadlessDecision(args: {
     return { proceed: false, rejectionMessage: '工具调用被当前权限规则拒绝。' };
   }
 
-  // info 1.5 桌面输入：无 UI 渠道无法取得用户批准，任何策略下一律拒绝；
-  // info 仅放行停止/取消/强制终止/状态查询这类止损动作
+  // info 1.5 桌面控制：无 UI 渠道无法取得用户批准，任何策略下一律拒绝
   if (CONTROL_TOOL_NAMES.has(toolName)) {
-    const action = typeof input?.action === 'string' ? input.action : '';
-    // info 线上 computer 在无头渠道只允许只读能力探测与关闭会话，其余控制一律拒绝
-    const stopOnly =
-      toolName === 'computer'
-        ? action === 'capabilities' || action === 'close'
-        : action === 'status' ||
-          action === 'stop' ||
-          action === 'cancel' ||
-          action === 'force_stop';
-    if (!stopOnly) {
-      return {
-        proceed: false,
-        rejectionMessage:
-          '当前无交互界面，无法确认桌面输入；电脑控制仅允许在 IDE 窗口内交互执行。',
-      };
-    }
+    return {
+      proceed: false,
+      rejectionMessage:
+        '当前无交互界面，无法确认桌面输入；电脑控制仅允许在 IDE 窗口内交互执行。',
+    };
   }
 
   // info 2. 只读白名单：strict 外直接放行（READONLY_TOOLS 快速路径）

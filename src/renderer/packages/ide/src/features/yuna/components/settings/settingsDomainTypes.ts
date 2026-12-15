@@ -81,7 +81,7 @@ export interface SearchSettingsDomain {
 	onChangeAgentCustomization: P['onChangeAgentCustomization'];
 }
 
-/** 外部调用域（浏览器引擎/电脑操作/语音） */
+/** 外部调用域（浏览器引擎/语音） */
 export interface CapabilitySettingsDomain {
 	shell: P['shell'];
 	capabilitySettings: P['capabilitySettings'];

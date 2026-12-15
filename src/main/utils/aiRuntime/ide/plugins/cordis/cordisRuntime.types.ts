@@ -30,16 +30,8 @@ export interface CordisModuleLoader {
   import(specifier: string, baseUrl?: string): Promise<unknown>;
 }
 
-/** 官方能力服务包（invariants / sessionProjections / systemPrompt）的最小构造面 */
+/** 官方能力服务包（sessionProjections / systemPrompt 等）的最小构造面 */
 export interface DshHostServiceModules {
-  /**
-   * invariants 服务模块（默认导出为 Service 子类）
-   *
-   * 该包只在旧版本线发布；新版本线（0.2.x）已移除该服务。
-   * 可选：缺失时不挂载，依赖它的插件按 preflight 判定为缺服务。
-   * 按 `unknown` 接收：新旧版本线该包的导出形态不同，挂载处统一用 asServiceConstructor 收窄。
-   */
-  invariants?: { default: unknown };
   /** sessionProjections 服务模块 */
   sessionProjection: { default: new (ctx: Context) => unknown };
   /** systemPrompt 服务模块（构造接收配置） */
@@ -98,15 +90,9 @@ export interface DshHostServiceModules {
   sandbox?: { default: unknown };
   authorization?: { default: unknown };
   /**
-   * PTC 代码运行时（提供 ctx.codeRuntime / ctx.ptcRuntime）
+   * PTC 代码运行时（提供 ctx.ptcRuntime）
    *
-   * 新版本线已将其替换为 ptcRuntime，故按可选处理：缺失时不挂载。
-   */
-  codeRuntime?: { default: unknown };
-  /**
-   * PTC 代码运行时（新命名，提供 ctx.ptcRuntime）
-   *
-   * 与 codeRuntime 二选一：装到新版即走此键，旧版走 codeRuntime。
+   * 官方实现包按可选导入：缺失时不挂载。
    */
   ptcRuntime?: { default: unknown };
   deepseekLlmApiExtensions?: { default: unknown };

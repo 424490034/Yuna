@@ -36,6 +36,12 @@ export interface CordisBundlePatchRow {
   config?: Record<string, unknown> | unknown[];
   /** 是否禁用（布尔或 `!!js` 标记，求值归 Loader） */
   disabled?: boolean | CordisJsExprMarker;
+  /** 是否为组行（Loader 语义：config 必须是子行数组） */
+  group?: boolean;
+  /** 行级服务依赖（官方 `inject`，等待服务可用后再激活） */
+  inject?: string[];
+  /** 行级服务隔离标签（官方 `isolate`） */
+  isolate?: Record<string, string | boolean>;
 }
 
 /**
@@ -46,6 +52,16 @@ export interface CordisBundlePatchRow {
  */
 export function isCordisJsExprMarker(value: unknown): value is CordisJsExprMarker {
   return Boolean(value) && typeof value === 'object' && typeof (value as { __jsExpr?: unknown }).__jsExpr === 'string';
+}
+
+/**
+ * 判断值是否为普通对象（非数组、非 null）
+ *
+ * @param value 待判定的值
+ * @returns 是否为普通对象
+ */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**
@@ -97,13 +113,23 @@ export function readBundlePatchRowsFromFile(patchPath: string): CordisBundlePatc
       const disabled = typeof disabledRaw === 'boolean' || isCordisJsExprMarker(disabledRaw)
         ? (disabledRaw as boolean | CordisJsExprMarker)
         : undefined;
+      const group = entry.group === true ? true : undefined;
+      const inject = Array.isArray(entry.inject)
+        ? entry.inject.filter((name): name is string => typeof name === 'string')
+        : undefined;
+      const isolate = isPlainRecord(entry.isolate)
+        ? (entry.isolate as Record<string, string | boolean>)
+        : undefined;
       rows.push({
         id,
         name,
         ...(entry.config !== undefined && entry.config !== null && typeof entry.config === 'object'
-          ? { config: structuredClone(entry.config) as Record<string, unknown> }
+          ? { config: structuredClone(entry.config) as Record<string, unknown> | unknown[] }
           : {}),
         ...(disabled !== undefined ? { disabled } : {}),
+        ...(group !== undefined ? { group } : {}),
+        ...(inject !== undefined ? { inject } : {}),
+        ...(isolate !== undefined ? { isolate } : {}),
       });
     }
   }

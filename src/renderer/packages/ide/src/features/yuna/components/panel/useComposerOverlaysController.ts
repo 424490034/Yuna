@@ -52,7 +52,6 @@ export function useComposerOverlaysController(
 	const settingsSource = params.composerSettings ?? shellSettings;
 	const mergedAgentCustomization = settingsSource?.mergedAgentCustomization ?? EMPTY_AGENT_CUSTOMIZATION;
 	const promptTemplates = settingsSource?.promptTemplates ?? EMPTY_PROMPT_TEMPLATES;
-	const capabilitySettings = settingsSource?.capabilitySettings;
 	// info AppShell 设置上下文模型两件套旁路（undefined=宿主未提供设置，@ 菜单不出现模型分类）
 	// info 嵌入宿主 composerSettings 契约不含模型字段，故从 shellSettings 直读而非合并后的 settingsSource
 	const settingsModelEntries = shellSettings?.modelEntries;
@@ -145,8 +144,7 @@ export function useComposerOverlaysController(
 		},
 		onKnowledgeBaseChipAdd: (id) => knowledgeBases.add(id),
 		layoutMode: 'agent',
-		// info 嵌入抽屉沿用全局电脑操作开关；无内置浏览器，@Browser 一律按外置语义
-		computerEnabled: capabilitySettings?.computerEnabled === true,
+		// info 无内置浏览器，@Browser 一律按外置语义
 		browserExternal: true,
 		// info 模型与角色补全数据源：设置上下文两路合并（模型条目 + 辅助角色分配）
 		modelMenuSource,

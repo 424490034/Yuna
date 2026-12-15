@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-// info 无头渠道电脑控制门用例：输入/resume 一律拒绝，停止类止损动作放行
+// info 无头渠道桌面控制门用例：官方 CUA 工具无论策略与规则一律拒绝
 
 import { resolveChannelHeadlessDecision } from '../channelHeadlessGateCore';
 
@@ -13,25 +13,41 @@ const SAFETY = {
 };
 
 /** 构造判定 */
-describe('无头渠道 online computer 门', () => {
-  /** 以线上 computer 工具名判定 */
-  function decideComputer(action: string) {
+describe('无头渠道桌面控制门', () => {
+  /** 以线上 CUA 工具名判定 */
+  function decideCua(toolName: string, input: Record<string, unknown> = {}) {
     return resolveChannelHeadlessDecision({
-      toolName: 'computer',
-      input: { action },
+      toolName,
+      input,
       policy: 'permissive',
       safety: SAFETY,
     });
   }
 
-  it('只允许只读能力探测与关闭会话', () => {
-    expect(decideComputer('capabilities').proceed).toBe(true);
-    expect(decideComputer('close').proceed).toBe(true);
+  it('cua_run_code 与 cua 在宽松策略下也一律拒绝', () => {
+    for (const toolName of ['cua_run_code', 'cua']) {
+      const decision = decideCua(toolName, { code: 'return 1;' });
+      expect(decision.proceed).toBe(false);
+      if (!decision.proceed) {
+        expect(decision.rejectionMessage).toContain('当前无交互界面，无法确认桌面输入');
+      }
+    }
   });
 
-  it('方法链与脚本一律拒绝', () => {
-    for (const action of ['call', 'run']) {
-      expect(decideComputer(action).proceed).toBe(false);
-    }
+  it('旧 computer 工具名不再享受能力门放行（默认分支放行）', () => {
+    expect(decideCua('computer', { action: 'close' }).proceed).toBe(true);
+  });
+
+  it('allow 规则不能让无头渠道执行 CUA', () => {
+    const decision = resolveChannelHeadlessDecision({
+      toolName: 'cua_run_code',
+      input: {},
+      policy: 'permissive',
+      safety: {
+        ...SAFETY,
+        toolPermissionRules: [{ behavior: 'allow', toolName: 'cua_run_code' }],
+      },
+    });
+    expect(decision.proceed).toBe(false);
   });
 });

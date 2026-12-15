@@ -1,8 +1,8 @@
 /**
  * cordisHostServiceMount — 把官方能力服务挂到 cordis 根 Context。
  *
- * 背景：DSH 生态插件的 `inject` 高频依赖 invariants / sessionProjections / systemPrompt
- * 三个能力服务（实测统计分别 397 / 35 / 33 次），缺少任一都只会让插件 fiber 停在非激活态。
+ * 背景：DSH 生态插件的 `inject` 高频依赖 sessionProjections / systemPrompt
+ * 等服务（实测统计 sessionProjections 35 / systemPrompt 33 次），缺少任一都只会让插件 fiber 停在非激活态。
  * 本模块直接实例化官方服务实现，使插件无需改写即可在 IDE 内激活。
  *
  * 约束：
@@ -53,6 +53,8 @@ import {
   readAgentScopedListeners,
 } from './dshSessionCompat';
 import { emitCordisSettingsDocumentUpdated } from '../cordisEventBus';
+import { mountSharedTextureHostServices } from './cordisSharedTextureService';
+import { hasCordisToolsService, provideLegacyCordisToolsService } from './cordisServiceHost';
 
 /** 宿主服务挂载选项 */
 export interface MountDshHostServicesOptions {
@@ -69,7 +71,6 @@ export interface MountDshHostServicesOptions {
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
 const HOST_SERVICE_PACKAGES = [
-  '@deepseek-ai/dsh-invariants',
   '@deepseek-ai/dsh-session-projection',
   '@deepseek-ai/dsh-system-prompt',
   '@deepseek-ai/dsh-fs-local',
@@ -79,7 +80,7 @@ const HOST_SERVICE_PACKAGES = [
   '@deepseek-ai/dsh-shell-env',
   '@deepseek-ai/dsh-agent',
   '@deepseek-ai/dsh-goal',
-  '@deepseek-ai/dsh-session',
+  '@deepseek-ai/dsh-session-store',
   '@deepseek-ai/dsh-host-webserver',
   '@deepseek-ai/dsh-agent-default-model',
 ] as const;
@@ -109,7 +110,7 @@ const SYSTEM_PROMPT_CONFIG = {
  */
 const defaultImporter: DshHostServiceImporter = async () => {
   // info connector 家族包不在默认依赖树：按可选导入，缺失时回落 undefined 而不阻断其余服务
-  // info 断言为服务模块形状：可选包（invariants / connector 家族 / PTC 运行时）结构各异，
+  // info 断言为服务模块形状：可选包（connector 家族 / PTC 运行时）结构各异，
   // info 由挂载处按具体契约再收窄
   const optionalImport = async (specifier: string): Promise<{ default: unknown } | undefined> => {
     try {
@@ -167,10 +168,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     requiredImport('@deepseek-ai/dsh-shell-env'),
     requiredImport('@deepseek-ai/dsh-agent'),
     requiredImport('@deepseek-ai/dsh-goal'),
-    // info 会话存储（0.2.3 现状：dsh-session 提供 ctx.sessions）。rc.1 起该包不再提供服务，
-    //      bundle session row 改挂 dsh-session-store（ctx.sessions 由它提供）——升级官方包时
-    //      此 requiredImport 须同步改为 '@deepseek-ai/dsh-session-store'，否则 ctx.sessions 缺失
-    requiredImport('@deepseek-ai/dsh-session'),
+    // info 会话存储由 dsh-session-store 提供 ctx.sessions（dsh-session 仅导出纯类型与工具）
+    requiredImport('@deepseek-ai/dsh-session-store'),
     requiredImport('@deepseek-ai/dsh-llm'),
     requiredImport('@deepseek-ai/dsh-subagent'),
     requiredImport('@deepseek-ai/dsh-subagent-spawn-in-process'),
@@ -195,18 +194,10 @@ const defaultImporter: DshHostServiceImporter = async () => {
     requiredImport('@deepseek-ai/dsh-agent-default-model'),
   ]);
 
-  // info invariants 仅旧版本线提供：缺失时回落 undefined，不阻断其余服务
-  const invariantsModule = await optionalImport('@deepseek-ai/dsh-invariants');
-  // info PTC 代码运行时：新版线为 dsh-ptc-runtime（服务键 ptcRuntime），旧版为 dsh-code-runtime
+  // info PTC 代码运行时（服务键 ptcRuntime）
   const ptcRuntimeModule = await optionalImport('@deepseek-ai/dsh-ptc-runtime');
-  const codeModule = ptcRuntimeModule
-    ? { serviceKey: 'ptcRuntime' as const, module: ptcRuntimeModule }
-    : await optionalImport('@deepseek-ai/dsh-code-runtime').then((mod) =>
-        mod ? { serviceKey: 'codeRuntime' as const, module: mod } : undefined,
-      );
 
   return {
-    invariants: invariantsModule,
     sessionProjection,
     systemPrompt,
     fsLocal,
@@ -231,12 +222,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     toolResultPruner,
     sandbox,
     authorization,
-    // info PTC 代码运行时按版本线落到对应服务键：新版为 ptcRuntime，旧版为 codeRuntime
-    ...(codeModule
-      ? codeModule.serviceKey === 'ptcRuntime'
-        ? { ptcRuntime: codeModule.module }
-        : { codeRuntime: codeModule.module }
-      : {}),
+    // info PTC 代码运行时（服务键 ptcRuntime）
+    ...(ptcRuntimeModule ? { ptcRuntime: ptcRuntimeModule } : {}),
     deepseekLlmApiExtensions,
     ...(credentialsLocal ? { credentialsLocal } : {}),
     ...(cliAccounts ? { cliAccounts } : {}),
@@ -285,7 +272,7 @@ function provideDshHomePath(ctx: Context): void {
 }
 
 /**
- * 挂载官方能力服务（invariants / sessionProjections / systemPrompt）
+ * 挂载官方能力服务（sessionProjections / systemPrompt 等）
  *
  * @param ctx cordis 根 Context
  * @param importer 服务导入器（缺省原生动态 import）
@@ -306,10 +293,6 @@ export async function mountDshHostServices(
   }
   const modules: DshHostServiceModules = await importer();
   // info Service 子类在构造时自行 ctx.provide，无需额外交付注册
-  // info invariants 仅旧版本线提供：新版线已移除该服务，缺失时不挂载
-  if (modules.invariants) {
-    new (asServiceConstructor(modules.invariants.default))(ctx, undefined as never);
-  }
   mountedProjectionRegistry = new modules.sessionProjection.default(ctx) as unknown as {
     registrations?: Map<string, unknown>;
   };
@@ -422,7 +405,7 @@ export async function mountDshHostServices(
     modules.toolResultPruner,
     modules.sandbox,
     modules.authorization,
-    modules.codeRuntime ?? modules.ptcRuntime,
+    modules.ptcRuntime,
     modules.deepseekLlmApiExtensions,
     modules.subagents,
   ];
@@ -565,29 +548,8 @@ function attachCordisWebServerAuthorize(ctx: Context): void {
  */
 async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   const isWindows = process.platform === 'win32';
-  const preRows: CordisBundlePatchRow[] = [
-    // info 本地文件系统后端：官方 base 行未覆盖（官方用 fs-sandbox，宿主保留 fs-local 选择）
-    { id: 'fs-local', name: '@deepseek-ai/dsh-fs-local', config: {} },
-    // info shell 执行后端按平台选型（Windows 用 pwsh）：官方 base 行未覆盖
-    isWindows
-      ? { id: 'shell-local', name: '@deepseek-ai/dsh-pwsh-local', config: { cwd: process.cwd(), pwshPath: 'powershell.exe' } }
-      : { id: 'shell-local', name: '@deepseek-ai/dsh-bash-local', config: {} },
-  ];
-  await mountBundleRows(ctx, preRows);
-  // info 官方组合行：dsh-base patch 数据 + 宿主 overlay 差异集
-  const baseResult = await mountBundleRows(ctx, composeBundleRows());
-  const postRows: CordisBundlePatchRow[] = [
-    // info 插件 Web 服务器：官方 web bundle 层的行；host 127.0.0.1 / port 0 系统分配
-    { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
-    // info 代理默认模型：官方 base 行承载（loader 挂载带 activation record，saveSelection 可持久化；
-    //      IDE 默认模型由 cordisLlmPiAiBridge 投影写入）
-    // info MCP 服务器管理器：官方 web 层带 inject [credentials]；依赖缺席时行保持等待（不挂住装载队列）
-    { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
-  ];
-  await mountBundleRows(ctx, postRows);
-
-  // info 宿主自研适配器：官方行 overlay 禁用，服务键由宿主实现提供（tools/commands/skills
-  // info 已由 cordisRuntime.attachCordisServices 在入口前挂载）
+  // info 宿主核心服务先于组合行提供：组合行（agent-instructions/subagent/agent-team 等）
+  // info 以 inject 声明依赖这些服务键；后提供会让它们在挂载期滞留等待甚至不激活
   reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
   reflectProvide(ctx, 'approval', createCordisApprovalService(ctx as unknown as CordisEventsContext));
   reflectProvide(
@@ -602,6 +564,38 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   // info 技能发现需要工作目录：新版 filesystem 提供者按 cwd 扫描项目技能根
   configureCordisSkillsWorkspaceDirectory(() => mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
   reflectProvide(ctx, 'connection', createCordisConnectionService());
+  const preRows: CordisBundlePatchRow[] = [
+    // info 文件系统服务由官方 fs-sandbox 行提供（沙箱策略约束写路径，与 PTC 程序运行时共用策略）；
+    //      不再直挂 fs-local，避免与 fs-sandbox 争用 fs 服务键
+    // info shell 执行后端按平台选型（Windows 用 pwsh）：官方 base 行未覆盖
+    isWindows
+      ? { id: 'shell-local', name: '@deepseek-ai/dsh-pwsh-local', config: { cwd: process.cwd(), pwshPath: 'powershell.exe' } }
+      : { id: 'shell-local', name: '@deepseek-ai/dsh-bash-local', config: {} },
+  ];
+  // info 预行 shell 依赖官方 subprocess 等核心服务，由随后组合行提供后自动激活，故不在此处报未激活误报
+  await mountBundleRows(ctx, preRows, { quietPending: true });
+  // info 共享纹理宿主服务与帧转发接收器路径：必须早于官方组合行，供 frame-forwarding 行注入占用
+  await mountSharedTextureHostServices(ctx);
+  // info 官方组合行：dsh-base patch 数据 + 宿主 overlay 差异集
+  const baseResult = await mountBundleRows(ctx, composeBundleRows());
+  const postRows: CordisBundlePatchRow[] = [
+    // info 插件 Web 服务器：官方 web bundle 层的行；host 127.0.0.1 / port 0 系统分配
+    { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
+    // info 代理默认模型：官方 base 行承载（loader 挂载带 activation record，saveSelection 可持久化；
+    //      IDE 默认模型由 cordisLlmPiAiBridge 投影写入）
+    // info MCP 服务器管理器：官方 web 层带 inject [credentials]；依赖缺席时行保持等待（不挂住装载队列）
+    { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
+  ];
+  await mountBundleRows(ctx, postRows);
+
+  // info 官方 tools 服务缺席（包加载失败/行未激活）时回落宿主旧式 tools 适配器，保证插件工具注册链路可用
+  if (!hasCordisToolsService(ctx)) {
+    aiLogger.warn('[cordis] 官方 tools 服务未提供，回落宿主旧式 tools 适配器');
+    provideLegacyCordisToolsService(ctx);
+  }
+
+  // info 宿主自研适配器：jobs/approval/userQuestions/workingDirectory/connection
+  // info 已在组合行挂载前统一提供（见函数入口），此处不再重复 provide
 
   // info 键级接线：官方行挂载完成后按服务键取实例（不再依赖包名硬编码）
   if (baseResult.created.includes('llm')) {
@@ -874,7 +868,6 @@ export function ensureTypertCodecCompat(ctx: Context): void {
  */
 function collectBundleProvidedServiceKeys(ctx: Context): string[] {
   const fixedKeys = [
-    'tools',
     'commands',
     'skills',
     'jobs',
@@ -886,10 +879,16 @@ function collectBundleProvidedServiceKeys(ctx: Context): string[] {
     'loader',
     'timer',
     'dshHomePath',
+    'sharedTexture',
+    'desktopFrameReceiver',
   ];
   const probeTarget = ctx as unknown as Record<string, unknown>;
   const probed = listCatalogServiceKeys().filter((key) => probeTarget[key] !== undefined);
-  return [...new Set([...fixedKeys, ...probed])];
+  const keys = [...new Set([...fixedKeys, ...probed])];
+  if (hasCordisToolsService(ctx)) {
+    keys.unshift('tools');
+  }
+  return keys;
 }
 
 /**
@@ -968,15 +967,9 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
   if (modules.agentDefaultModel) {
     keys.push('agentDefaultModel');
   }
-  // info invariants 仅旧版本线提供，缺失时不登记该服务键
-  if (modules.invariants) {
-    keys.push('invariants');
-  }
-  // info PTC 代码运行时：两个版本线服务键不同，按实际装载的模块登记
+  // info PTC 代码运行时（服务键 ptcRuntime）
   if (modules.ptcRuntime) {
     keys.push('ptcRuntime');
-  } else if (modules.codeRuntime) {
-    keys.push('codeRuntime');
   }
   return keys;
 }
@@ -1017,23 +1010,32 @@ export function listSessionProjectionKeys(): string[] {
  * （插件经 `agent.ctx.on('system-prompt/assemble', ...)` 注册，如 mnemon 的
  * 记忆视图引导），按当前会话门面过滤，改写后的 sections 反映回宿主消费结果。
  *
+ * @param threadId 会话线程 id（显式指定时按其代理门面作用域装配；缺省读当前会话作用域）
  * @returns 段落文本数组（按 order 升序）；服务未挂载或装配失败时为空
  */
-export async function readPluginPromptSections(): Promise<string[]> {
+export async function readPluginPromptSections(
+  threadId?: string | null,
+): Promise<string[]> {
   const service = mountedSystemPrompt;
   if (!service?.assemble) {
     return [];
   }
   try {
-    const assembly = (await service.assemble()) as {
+    // info agent 作用域段（如 CUA 指引）需要按当前会话门面作用域装配
+    const effectiveThreadId = threadId ?? currentDshSessionThreadId();
+    const scopeFacade = effectiveThreadId
+      ? getDshAgentFacade(effectiveThreadId, null)
+      : undefined;
+    const assembly = (await service.assemble(
+      scopeFacade ? { scope: scopeFacade } : undefined,
+    )) as {
       sections?: Array<{ name?: string; text?: string; order?: number }>;
       contexts?: unknown[];
       variables?: unknown;
     };
     // info agent 作用域监听器转发：当前会话门面匹配的监听器可改写 sections
-    const threadId = currentDshSessionThreadId();
-    if (threadId && hasAgentScopedListeners('system-prompt/assemble')) {
-      const facade = getDshAgentFacade(threadId, null);
+    if (effectiveThreadId && hasAgentScopedListeners('system-prompt/assemble')) {
+      const facade = scopeFacade ?? getDshAgentFacade(effectiveThreadId, null);
       const payload = { ...assembly, context: { agent: facade } };
       for (const entry of readAgentScopedListeners('system-prompt/assemble')) {
         if (entry.facade !== facade) {

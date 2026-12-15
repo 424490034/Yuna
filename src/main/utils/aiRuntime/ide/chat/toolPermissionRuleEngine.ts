@@ -130,7 +130,7 @@ function ruleContentMatches(
     return action === rc.split(/\s+/)[0];
   }
 
-  // info 其余工具（含能力工具 computer/browser）走 JSON 子串匹配：
+  // info 其余工具（含能力工具 browser）走 JSON 子串匹配：
   // info 审批门须以真实调用入参装配 call，带 ruleContent 的规则才能按内容命中
   try {
     return JSON.stringify(call.arguments).includes(rc);

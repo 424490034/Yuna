@@ -76,8 +76,8 @@ export interface PluginSlotStoreInstanceLike {
 
 /** inject hooks 工厂（官方 inject.hooks：sessionId → hooks 名表） */
 export type PluginSlotInjectFactory = (
-  sessionId?: string,
-) => { hooks?: Record<string, unknown> } | Record<string, unknown> | undefined;
+  arg?: unknown,
+) => { hooks?: Record<string, unknown>; keyedHooks?: Record<string, unknown>; [key: string]: unknown } | undefined;
 
 /** slot 渲染授权 props（children 声明即授权后组件获得） */
 export interface PluginSlotRenderSlotProps {
@@ -139,6 +139,8 @@ export interface PluginSlotRegistration {
   store?: PluginSlotStoreDeclaration;
   /** inject hooks 工厂（声明后组件 props 获得 use<Name> selector hooks） */
   inject?: PluginSlotInjectFactory;
+  /** 原始 inject 工厂（官方 InjectFace：运行时按 sessionId/actions 求值并绑定 hooks/keyedHooks） */
+  rawInject?: PluginSlotInjectFactory;
   /** inject hooks 名表（注册期解析；渲染期注入 use<Name>，PluginSlotOutlet 消费） */
   injectHooks?: PluginSlotInjectHooksFace;
   /** children 子槽位声明表（键 → 子槽注册描述；声明即授权 renderSlot） */
@@ -611,11 +613,19 @@ export const HOST_SLOT_IDS: readonly string[] = [
   // ── 插件页余量（官方 plugin-manager 契约） ──
   'plugins.add.actions',
   'plugins.item',
+  'plugins.item.control',
   'plugins.bundle.activation',
   'plugins.detail.badge',
   'plugins.detail.section',
-  // ── 工具/杂项面（tool.call.toolview 走映射表到 chat.message.after，不进词表） ──
+  // ── 工具/杂项面（CUA 工具视图、输入框链、会话活动图标等同名直达） ──
   'tool.call.images',
+  'conversation.composer',
+  'tool.call.toolview',
+  'conversation.session.panel.activity.icon',
+  'conversation.session.panel.activity.item.status',
+  'conversation.session.panel.activity.item.details',
+  'conversation.session.panel.activity.item.content',
+  'conversation.session.panel.activity.item.actions',
   'tool.view.cordis',
   'contextMenu.icon',
   'contextMenu.content',
@@ -623,7 +633,11 @@ export const HOST_SLOT_IDS: readonly string[] = [
 ];
 
 /** Factory 宿主承认名（官方 Factory 体系首例 + 宿主扩展点） */
-export const HOST_FACTORY_IDS: readonly string[] = ['settings.section.view'];
+export const HOST_FACTORY_IDS: readonly string[] = [
+  'settings.section.view',
+  'conversation.approval.card',
+  'conversation.images.content',
+];
 
 /** 需要会话标准套件注入的槽位前缀（官方 session/session-maybe scope 的宿主判定面） */
 const SESSION_SCOPED_SLOT_PREFIXES: readonly string[] = ['conversation.', 'chat.', 'shell.quotaNotice'];

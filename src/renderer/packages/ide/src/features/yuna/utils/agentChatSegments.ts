@@ -156,6 +156,8 @@ export type ToolCallSegment = {
 	type: 'tool_call';
 	name: string;
 	args: Record<string, unknown>;
+	/** 调用标识（流式工具事件携带时透传，供工具视图身份使用） */
+	callId?: string;
 	result?: string;
 	success?: boolean;
 	/** 图片实际来源文件绝对路径（工具结果字段存在时透传，供媒体展示） */

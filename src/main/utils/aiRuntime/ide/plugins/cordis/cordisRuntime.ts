@@ -19,10 +19,13 @@ import Loader from '@deepseek-ai/cordis-plugin-loader';
 
 import { aiLogger } from '../../../../logger';
 import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHost, runInPluginScope } from './services/cordisServiceHost';
+import { installOfficialToolsCompat } from './services/cordisToolsHostBridge';
+import { installOfficialSubprocessCompat } from './services/cordisSubprocessHostBridge';
 import { mountCordisLogger } from './cordisLoggerAdapter';
 import { clearDshPetRuntimeState } from './cordisWebServerOrigin';
 import { registerCordisResolveHook, createCordisHostModuleLoader, ensureCordisCompatModules } from './cordisResolveHook';
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
+import { bindDshRootContext, prepareDshFacadeScopeAnchor } from './services/dshSessionCompat';
 import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
 import type {
@@ -47,6 +50,10 @@ const loaderIdByPluginId = new Map<string, string>();
 const errorSubscribers = new Set<(event: CordisPluginErrorEvent) => void>();
 /** 插件生命周期串行队列（插入/卸载/更新严格按序，避免竞态清空新贡献） */
 let lifecycleQueue: Promise<unknown> = Promise.resolve();
+/** 官方 tools 服务包装监听取消函数 */
+let disposeOfficialToolsCompat: (() => void) | undefined;
+/** 官方 subprocess 服务包装监听取消函数 */
+let disposeOfficialSubprocessCompat: (() => void) | undefined;
 /** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件激活 */
 const LIFECYCLE_TASK_TIMEOUT_MS = 60_000;
 
@@ -359,10 +366,20 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     // info 官方 Loader 内置载体（cordis:group / cordis:include）：group 型 bundle 依赖
     await registerLoaderBuiltins(ctx);
     // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
-    attachCordisServices(ctx);
+    // info bundle 行模式由官方 dsh-tools 提供 tools 服务，宿主仅保留 commands/skills；旧直挂路径保留旧式 tools 适配器
+    const bundleRows = options.bundleRowMount !== false;
+    attachCordisServices(ctx, { legacyTools: !bundleRows });
+    if (bundleRows) {
+      // info 在官方行挂载前安装监听：同步捕获 ToolsService 实例并包装 register（兼容宿主简化工具 + 投影贡献表）
+      disposeOfficialToolsCompat?.();
+      disposeOfficialToolsCompat = installOfficialToolsCompat(ctx);
+      // info 同步捕获 SubprocessRuntime 实例并包装 spawn：Electron 主进程内以 node 模式拉起官方子进程
+      disposeOfficialSubprocessCompat?.();
+      disposeOfficialSubprocessCompat = installOfficialSubprocessCompat(ctx);
+    }
     // info 官方能力服务：bundle 行驱动挂载为缺省主路径（官方组合数据面，真机验证与直挂等价）；
     // info YUNA_CORDIS_BUNDLE_ROWS=0 可回落旧直挂路径（回滚口）
-    await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows: options.bundleRowMount !== false });
+    await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows });
     // info IDE provider 账号投影进官方 llm-pi-ai 路由：dsh 插件对话（如 dsh-pet）与 IDE
     //      模型体系共用凭据与端点（fire-and-forget：投影失败不阻断 runtime 启动）
     void syncIdeProvidersToCordis(ctx).catch((error: unknown) => {
@@ -381,10 +398,17 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     }
     if (batch !== startBatch) {
       // info 启动期间已被 dispose：丢弃本次结果并回收刚建好的 fiber
+      disposeOfficialToolsCompat?.();
+      disposeOfficialToolsCompat = undefined;
+      disposeOfficialSubprocessCompat?.();
+      disposeOfficialSubprocessCompat = undefined;
       await ctx.fiber.dispose().catch(() => undefined);
       return;
     }
     rootCtx = ctx;
+    // info 门面 scope 锚点：声明核心服务注入，再绑定根上下文升级门面 scope
+    await prepareDshFacadeScopeAnchor(ctx);
+    bindDshRootContext(ctx);
     aiLogger.info(`[cordis] runtime started (baseDir=${options.baseDir})`);
   })();
   try {
@@ -392,6 +416,25 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
   } finally {
     startingPromise = undefined;
   }
+}
+
+/**
+ * 启动宿主 cordis 运行时（内置组合行的缺省启动入口）
+ *
+ * 无已安装生态插件时，宿主内置组合行（CUA 开关/服务、工具面、客户端槽位面）
+ * 仍需常驻挂载；与插件激活共用同一幂等启动链，重复调用复用同一 root Context。
+ */
+export async function ensureCordisHostRuntimeStarted(): Promise<void> {
+  if (rootCtx) {
+    return;
+  }
+  const anchor = safeAppAnchor();
+  await startCordisRuntime({
+    filename: path.join(anchor, 'cordis.yml'),
+    baseDir: anchor,
+    // info 回滚口：YUNA_CORDIS_BUNDLE_ROWS=0 回落旧直挂路径（缺省走官方组合行驱动）
+    bundleRowMount: process.env.YUNA_CORDIS_BUNDLE_ROWS !== '0',
+  });
 }
 
 /** 进行中的 provider 投影刷新（in-flight 去重：设置/账号高频变更时合并为一次执行） */
@@ -434,6 +477,10 @@ export async function disposeCordisRuntime(): Promise<void> {
   // info 递增批次作废进行中的启动，避免 dispose 后被复活
   startBatch += 1;
   startingPromise = undefined;
+  disposeOfficialToolsCompat?.();
+  disposeOfficialToolsCompat = undefined;
+  disposeOfficialSubprocessCompat?.();
+  disposeOfficialSubprocessCompat = undefined;
   if (!rootCtx) {
     // info 无根 Context 也需清空过程态（启动失败/未启动时可能残留宿主服务）
     resetCordisServiceHost();
@@ -443,6 +490,7 @@ export async function disposeCordisRuntime(): Promise<void> {
   }
   const ctx = rootCtx;
   rootCtx = undefined;
+  bindDshRootContext(undefined);
   // info 先快照已插入插件，清空索引后再逐个回收宿主侧贡献
   const pluginIds = [...insertedPluginIds];
   insertedPluginIds.clear();

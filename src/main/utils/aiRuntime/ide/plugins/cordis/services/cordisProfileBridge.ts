@@ -16,6 +16,7 @@ import { app } from 'electron';
 
 import { aiLogger } from '../../../../../logger';
 import { findInstallDirByPluginId } from '../cordisActivationRegistry';
+import { persistHostRowConfig } from '../hostRowConfigStore';
 import { persistPluginConfig } from '../pluginConfigStore';
 import { unwrapVolatileConfig } from './cordisConfigAdapter';
 
@@ -33,6 +34,9 @@ interface LoaderEntryLike {
   /** 官方更新入口（volatile-only 就地提交 / 普通变更重挂） */
   update: (options: { config?: unknown }) => Promise<void>;
 }
+
+/** 由宿主运行态投影写入、无需落盘的组合行（每次启动按 IDE 设置重建） */
+const HOST_PROJECTED_ROW_IDS = new Set(['llm-pi-ai', 'agent-default-model']);
 
 /** configEditor.configuration() 的行形状（与官方一致） */
 export interface CordisConfigurationRow {
@@ -187,7 +191,13 @@ export function mountCordisProfileBridge(ctx: unknown): void {
         // info 落盘只存普通值：活引用序列化后是 `{}`，会让下次激活丢掉全部配置
         persistPluginConfig(installDir, unwrapVolatileConfig(next) as Record<string, unknown>);
       } else {
-        aiLogger.warn(`[cordis] configEditor edit skipped persistence: entry "${String(entry.options?.id)}" has no activation record`);
+        // info 宿主组合行（如 ui-cua）无插件安装目录：按 Loader 条目 id 落盘宿主行配置；
+        //      运行态投影行（llm-pi-ai/agent-default-model）由 IDE 设置在下次启动重建，无需落盘
+        const rowId = typeof entry.options?.id === 'string' ? entry.options.id : '';
+        const persisted = rowId ? persistHostRowConfig(rowId, next) : false;
+        if (!persisted && !HOST_PROJECTED_ROW_IDS.has(rowId)) {
+          aiLogger.warn(`[cordis] configEditor edit skipped persistence: entry "${String(entry.options?.id)}" has no activation record`);
+        }
       }
     },
   };

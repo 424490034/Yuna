@@ -18,7 +18,6 @@ jest.mock('../../settings/capabilitySettingsCore', () => ({
   readCapabilitySettings: () => ({
     browserEngine: 'external',
     externalBrowserMode: 'auto',
-    computerEnabled: false,
   }),
 }));
 

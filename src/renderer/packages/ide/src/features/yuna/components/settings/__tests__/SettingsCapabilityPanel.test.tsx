@@ -1,7 +1,7 @@
 /**
  * SettingsCapabilityPanel.test — 通用面板能力分组契约测试
  *
- * 覆盖：外部调用分组（标题 + 说明）/ 浏览器引擎两档单选卡 / 电脑操作开关卡
+ * 覆盖：外部调用分组（标题 + 说明）/ 浏览器引擎两档单选卡 / 旧电脑操作开关卡已下线
  *      变更回调载荷 / 单选组键盘契约（方向键移动选中项 + roving tabindex）
  *      面板说明文字与提示语的对比度守卫
  */
@@ -22,7 +22,7 @@ import {
 } from '../testUtils/capabilityStyleGuard';
 
 /** 默认能力设置 */
-const DEFAULT_VALUE: CapabilitySettings = { browserEngine: 'builtin', externalBrowserMode: 'auto', computerEnabled: false };
+const DEFAULT_VALUE: CapabilitySettings = { browserEngine: 'builtin', externalBrowserMode: 'auto', relayBrowser: 'auto' };
 
 /** 渲染面板（包 i18n Provider） */
 function renderPanel(
@@ -69,9 +69,10 @@ describe('SettingsCapabilityPanel', () => {
 		expect(screen.getByRole('radio', { name: /外置浏览器/ })).toBeInTheDocument();
 	});
 
-	it('渲染电脑操作开关', () => {
+	it('旧电脑操作开关已下线，不再渲染电脑操作卡片', () => {
 		renderPanel();
-		expect(screen.getByRole('switch', { name: /电脑操作/ })).toBeInTheDocument();
+		expect(screen.queryByRole('switch', { name: /电脑操作/ })).not.toBeInTheDocument();
+		expect(screen.queryByText(/电脑操作/)).not.toBeInTheDocument();
 	});
 
 	it('切换引擎时回调新模式', () => {
@@ -83,23 +84,20 @@ describe('SettingsCapabilityPanel', () => {
 		);
 	});
 
-	it('切换电脑操作开关时回调新状态', () => {
+	it('切换浏览器引擎不夹带旧电脑操作字段', () => {
 		const onChange = jest.fn();
 		renderPanel(DEFAULT_VALUE, onChange);
-		fireEvent.click(screen.getByRole('switch', { name: /电脑操作/ }));
-		expect(onChange).toHaveBeenCalledWith(
-			expect.objectContaining({ computerEnabled: true }),
-		);
+		fireEvent.click(screen.getByRole('radio', { name: /外置浏览器/ }));
+		const next = onChange.mock.calls[0]?.[0] as Record<string, unknown>;
+		expect(next.browserEngine).toBe('external');
+		expect(Object.prototype.hasOwnProperty.call(next, 'computerEnabled')).toBe(false);
 	});
 
 	it('当前引擎档位标记为选中', () => {
-		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', computerEnabled: true });
+		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto' });
 		expectEngineChecked(/外置浏览器/, true);
 		expectEngineChecked(/内置浏览器/, false);
-		expect(screen.getByRole('switch', { name: /电脑操作/ })).toHaveAttribute(
-			'aria-checked',
-			'true',
-		);
+		expect(screen.queryByRole('switch', { name: /电脑操作/ })).not.toBeInTheDocument();
 	});
 });
 
@@ -160,16 +158,16 @@ describe('SettingsCapabilityPanel 外部调用分组', () => {
 		expect(screen.getByRole('radio', { name: /外置浏览器/ })).toBeInTheDocument();
 	});
 
-	it('电脑操作以开关卡片形式呈现', () => {
+	it('不再以开关卡片形式呈现旧电脑操作', () => {
 		renderPanel();
-		expect(screen.getByRole('switch', { name: /电脑操作/ })).toBeInTheDocument();
+		expect(screen.queryByRole('switch', { name: /电脑操作/ })).not.toBeInTheDocument();
 		expect(
-			screen.getByText('电脑操作', { selector: '.ref-settings-capability-card-title' }),
-		).toBeInTheDocument();
+			screen.queryByText('电脑操作', { selector: '.ref-settings-capability-card-title' }),
+		).not.toBeInTheDocument();
 	});
 
 	it('选中档位的卡片带选中态标记', () => {
-		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', computerEnabled: true });
+		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto' });
 		expect(screen.getByRole('radio', { name: /外置浏览器/ }).className).toContain(
 			'is-selected',
 		);
@@ -178,30 +176,28 @@ describe('SettingsCapabilityPanel 外部调用分组', () => {
 		);
 	});
 
-	it('电脑操作开关卡片在开启态带选中态标记', () => {
-		renderPanel({ browserEngine: 'builtin', externalBrowserMode: 'auto', computerEnabled: true });
-		const card = screen.getByRole('switch', { name: /电脑操作/ }).closest(
-			'.ref-settings-capability-card',
-		);
-		expect(card?.className).toContain('is-selected');
+	it('浏览器卡片选中态只随浏览器引擎切换', () => {
+		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto' });
+		const selectedCards = screen
+			.getAllByRole('radio')
+			.filter((radio) => radio.className.includes('is-selected'));
+		expect(selectedCards).toHaveLength(1);
+		expect(selectedCards[0]?.textContent).toContain('外置浏览器');
 	});
 
-	it('外部调用分组文案在中英文案表齐备（面板实际使用的全部 12 个 key）', () => {
+	it('外部调用分组文案在中英文案表齐备（浏览器引擎分组使用的全部 9 个 key）', () => {
 		const keys = [
 			'settings.general.externalCalls',
 			'settings.general.externalCallsDesc',
 			'settings.general.externalCallsBrowser',
-			'settings.general.externalCallsComputer',
 			'settings.general.browserEngine',
 			'settings.general.browserEngineBuiltin',
 			'settings.general.browserEngineBuiltinDesc',
 			'settings.general.browserEngineExternal',
 			'settings.general.browserEngineExternalDesc',
 			'settings.general.browserEngineHint',
-			'settings.general.computerUse',
-			'settings.general.computerUseHint',
 		];
-		expect(keys).toHaveLength(12);
+		expect(keys).toHaveLength(9);
 		for (const key of keys) {
 			expect(messagesZhCN[key]).toBeTruthy();
 			expect(messagesEn[key]).toBeTruthy();
@@ -211,8 +207,8 @@ describe('SettingsCapabilityPanel 外部调用分组', () => {
 	it('能力卡图标为内联 SVG（不以 <img> 引用位图，stroke 随主题令牌着色）', () => {
 		const { container } = renderPanel();
 		expect(container.querySelectorAll('img')).toHaveLength(0);
-		// 分组图标 + 两档单选卡 + 电脑操作开关卡 = 4 个内联 SVG
-		expect(container.querySelectorAll('svg').length).toBeGreaterThanOrEqual(4);
+		// 分组图标 + 两档单选卡 = 3 个内联 SVG
+		expect(container.querySelectorAll('svg').length).toBeGreaterThanOrEqual(3);
 	});
 });
 
@@ -255,24 +251,19 @@ describe('通用面板说明文字对比度', () => {
 		}
 	});
 
-	it('电脑操作整卡承载交互：卡片即 switch 按钮，开关轨道为纯视觉装饰', () => {
+	it('浏览器引擎整卡承载交互：卡片即 radio 按钮', () => {
 		renderPanel();
-		const switchEl = screen.getByRole('switch', { name: /电脑操作/ });
-		expect(switchEl.tagName).toBe('BUTTON');
-		expect(switchEl.className).toContain('ref-settings-capability-card');
-		// 视觉开关轨道不单独承载交互（aria-hidden 纯装饰）
-		const visualToggle = switchEl.querySelector('.ref-settings-toggle');
-		expect(visualToggle).not.toBeNull();
-		expect(visualToggle).toHaveAttribute('aria-hidden', 'true');
+		const radioEl = screen.getByRole('radio', { name: /内置浏览器/ });
+		expect(radioEl.tagName).toBe('BUTTON');
+		expect(radioEl.className).toContain('ref-settings-capability-card');
 	});
 
-	it('整卡点击区域切换开关状态', () => {
+	it('整卡点击区域切换引擎状态', () => {
 		const onChange = jest.fn();
 		renderPanel(DEFAULT_VALUE, onChange);
-		// 点击卡片文字区域（而非开关轨道）也能切换
-		fireEvent.click(screen.getByText('电脑操作', { selector: '.ref-settings-capability-card-title' }));
+		fireEvent.click(screen.getByText('内置浏览器', { selector: '.ref-settings-capability-card-title' }));
 		expect(onChange).toHaveBeenCalledWith(
-			expect.objectContaining({ computerEnabled: true }),
+			expect.objectContaining({ browserEngine: 'builtin' }),
 		);
 	});
 

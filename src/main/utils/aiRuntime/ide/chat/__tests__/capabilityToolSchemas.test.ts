@@ -6,14 +6,8 @@
  */
 import { z } from 'zod';
 
-import {
-  BROWSER_CAPABILITY_PARAMETERS,
-  COMPUTER_CAPABILITY_PARAMETERS,
-} from '../../../../ai/tools/ide/capabilityToolCatalog';
-import {
-  browserCapabilityInputSchema,
-  computerCapabilityInputSchema,
-} from '../capabilityToolSchemas';
+import { BROWSER_CAPABILITY_PARAMETERS } from '../../../../ai/tools/ide/capabilityToolCatalog';
+import { browserCapabilityInputSchema } from '../capabilityToolSchemas';
 
 /** wire schema 属性视图 */
 interface WireProperties {
@@ -83,48 +77,18 @@ describe('能力工具 schema 一致性', () => {
     expect(zod).toEqual(wire);
   });
 
-  it('电脑操作动作枚举两侧一致', () => {
-    const wire = readWire(COMPUTER_CAPABILITY_PARAMETERS).action;
-    const zod = readZod(computerCapabilityInputSchema).action as { enum?: string[] };
-    expect(zod.enum).toEqual(wire?.enum);
-  });
-
-  it('电脑操作顶层参数集合两侧一致', () => {
-    const wire = Object.keys(readWire(COMPUTER_CAPABILITY_PARAMETERS)).sort();
-    const zod = Object.keys(readZod(computerCapabilityInputSchema)).sort();
-    expect(zod).toEqual(wire);
-  });
-
-  it('电脑操作方法链单步：wire 要求 method 与 args，zod 保留 args 默认值', () => {
-    const wire = readWire(COMPUTER_CAPABILITY_PARAMETERS).chain;
-    const zod = readZod(computerCapabilityInputSchema).chain as {
-      items?: { required?: string[] };
-    };
-    expect(wire?.items?.required).toEqual(expect.arrayContaining(['method', 'args']));
-    expect(zod.items?.required).toContain('method');
-    expect(zod.items?.required).not.toContain('args');
-  });
-
   it('两侧顶层必填字段均为 action', () => {
     expect(BROWSER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
-    expect(COMPUTER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
   });
 
   it('方法链单步 args 在 wire 契约必填，zod 解析仍可省略并补空数组', () => {
     const browserStep = readWire(BROWSER_CAPABILITY_PARAMETERS).chain?.items?.required;
-    const computerStep = readWire(COMPUTER_CAPABILITY_PARAMETERS).chain?.items?.required;
     expect(browserStep).toContain('args');
-    expect(computerStep).toContain('args');
     const browser = browserCapabilityInputSchema.parse({
       action: 'call',
       chain: [{ method: 'text' }],
     }) as unknown as { chain: Array<{ args: unknown[] }> };
-    const computer = computerCapabilityInputSchema.parse({
-      action: 'call',
-      chain: [{ method: 'windows' }],
-    }) as unknown as { chain: Array<{ args: unknown[] }> };
     expect(browser.chain[0]?.args).toEqual([]);
-    expect(computer.chain[0]?.args).toEqual([]);
   });
 
   it('浏览器关键入参齐备（复用系统 Chrome 所需的 CDP / relay 通道）', () => {

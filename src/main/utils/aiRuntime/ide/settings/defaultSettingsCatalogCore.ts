@@ -478,10 +478,9 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'task.crossInstance', type: 'boolean', default: true, description: '跨实例任务消息（默认开启）' },
   // info 旧版 mesh 开关键（保留兼容：显式 false 视为退出跨实例）
   { id: 'irc.mesh', type: 'boolean', default: false, description: '跨实例 agent mesh（旧键）' },
-  // info 工具能力（浏览器引擎 + 电脑操作开关）
+  // info 工具能力（浏览器引擎 + 登录态策略）
   { id: 'capabilities.browserEngine', type: 'enum', default: 'builtin', enumValues: ['builtin', 'external'], description: '浏览器引擎' },
   { id: 'capabilities.externalBrowserMode', type: 'enum', default: 'auto', enumValues: ['auto', 'dedicated'], description: '外置浏览器登录态策略' },
-  { id: 'capabilities.computerEnabled', type: 'boolean', default: false, description: '电脑操作开关' },
   // info TTS 朗读（/speak 与系统朗读宿主共享解析；voice/rate 未设置时回落环境变量）
   { id: 'tts.voice', type: 'string', default: '', description: '朗读音色' },
   { id: 'tts.rate', type: 'number', default: 0, description: '朗读语速' },

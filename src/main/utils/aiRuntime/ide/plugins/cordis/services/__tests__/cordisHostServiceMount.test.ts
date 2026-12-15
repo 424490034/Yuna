@@ -25,7 +25,7 @@ import {
   resetDshHostServices,
 } from '../cordisHostServiceMount';
 import type { Context } from '@deepseek-ai/cordis';
-import type { DshHostServiceImporter, DshHostServiceModules } from '../../cordisRuntime.types';
+import type { DshHostServiceImporter } from '../../cordisRuntime.types';
 
 /** 构造一个只提供 provide/emit 的最小 Context 桩 */
 function makeContextStub(): {
@@ -81,18 +81,6 @@ function makeSystemPromptStub() {
 
 /** 挂载用的服务导入器桩 */
 const importer: DshHostServiceImporter = async () => ({
-  invariants: {
-    default: class {
-      /**
-       * 构造即注册
-       *
-       * @param ctx 宿主 Context
-       */
-      constructor(ctx: Context) {
-        (ctx as unknown as { provide: (n: string, v: unknown) => void }).provide('invariants', this);
-      }
-    },
-  },
   sessionProjection: {
     default: class {
       /** 注册表（诊断读取用） */
@@ -118,10 +106,10 @@ afterEach(() => {
 });
 
 describe('官方能力服务挂载', () => {
-  it('三个服务都挂到根 Context 上', async () => {
+  it('核心服务挂到根 Context 上（invariants 已移除）', async () => {
     const { ctx, provided } = makeContextStub();
     await mountDshHostServices(ctx, importer);
-    expect(provided.has('invariants')).toBe(true);
+    expect(provided.has('invariants')).toBe(false);
     expect(provided.has('sessionProjections')).toBe(true);
     expect(provided.has('systemPrompt')).toBe(true);
   });
@@ -129,23 +117,6 @@ describe('官方能力服务挂载', () => {
   it('未挂载时投影键与插件提示词段均为空', async () => {
     expect(listSessionProjectionKeys()).toEqual([]);
     expect(await readPluginPromptSections()).toEqual([]);
-  });
-
-  it('新版线移除 invariants 时跳过该服务而不阻断其余挂载', async () => {
-    // info 新版线已不发布 dsh-invariants：导入器不提供该模块时不得抛错
-    const { sessionProjection, systemPrompt } = (await importer()) as {
-      sessionProjection: DshHostServiceModules['sessionProjection'];
-      systemPrompt: DshHostServiceModules['systemPrompt'];
-    };
-    const withoutInvariants: DshHostServiceImporter = async () => ({
-      sessionProjection,
-      systemPrompt,
-    });
-    const { ctx, provided } = makeContextStub();
-    await mountDshHostServices(ctx, withoutInvariants);
-    expect(provided.has('invariants')).toBe(false);
-    expect(provided.has('sessionProjections')).toBe(true);
-    expect(provided.has('systemPrompt')).toBe(true);
   });
 
   it('fs / subprocess / shell 服务挂载并按 schema 补齐默认配置', async () => {

@@ -50,14 +50,14 @@ export default defineConfig([
         name: 'isolate-dsh-windows-sandbox',
         transform(code, id) {
           if (!/[\\/]@deepseek-ai[\\/]dsh-sandbox-local[\\/]lib[\\/]index\.js$/.test(id)) return
-          // SDK 0.1.2-rc.1 在 macOS/Linux 上也静态导入 Win32 绑定；
+          // 官方沙箱在 macOS/Linux 上也静态导入 Win32 绑定；
           // 保持 ACL 包 external，改为按平台动态导入以便其独立 runner 可解析
           const windowsImport =
-            'import { AclWriteGrant, assertTempRootOutsideWorkspace, tempWriteSid, workspaceWriteSid } from "@deepseek-ai/dsh-sandbox-windows-acl";'
+            'import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from "@deepseek-ai/dsh-sandbox-windows-acl";'
           if (!code.includes(windowsImport)) throw new Error('Could not isolate the DSH Windows sandbox import')
           return code.replace(
             windowsImport,
-            'const { AclWriteGrant, assertTempRootOutsideWorkspace, tempWriteSid, workspaceWriteSid } = process.platform === "win32" ? await import("@deepseek-ai/dsh-sandbox-windows-acl") : {};'
+            'const { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } = process.platform === "win32" ? await import("@deepseek-ai/dsh-sandbox-windows-acl") : {};'
           )
         }
       },

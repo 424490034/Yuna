@@ -134,12 +134,11 @@ export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
 	service: true,
 	terminal: true,
 	workpool: true,
-	// info 浏览器/电脑操作：能力域工具，按需发现
+	// info 浏览器：能力域工具，按需发现
 	browser: true,
 	browser_control: true,
 	browserCapture: true,
 	playwright: true,
-	computer: true,
 	// info 知识库只读面：选中知识库后再按需发现
 	kb__list: true,
 	kb__tree: true,

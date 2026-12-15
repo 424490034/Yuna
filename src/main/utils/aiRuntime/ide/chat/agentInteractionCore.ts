@@ -6,11 +6,6 @@
 
 // info 门观察者事件类型（持久化联动数据源；类型来自续跑纯核）
 import type { PendingGateEvent } from './gateResumeCore';
-// info 审批对话框与显示租约联动：等待回答时允许休眠，回答后恢复轮次持有
-import {
-  pauseComputerDisplayForDialog,
-  resumeComputerDisplayAfterDialog,
-} from '../computer/displayLifecycle';
 // info 会话范围审批记忆（approve-for-session 数据面：命中免审批 / 决策记录 / 会话结束失效）
 import {
   buildApprovalMemoryKey,
@@ -70,6 +65,64 @@ export type ToolApprovalRecordEvent =
 /** 审批记录观察者 */
 export type ToolApprovalRecordObserver = (event: ToolApprovalRecordEvent) => void;
 
+/** 单题选项（userQuestions 结构透传） */
+export interface InteractionUserInputOption {
+  /** 选项标签 */
+  label: string;
+  /** 选项说明 */
+  description?: string;
+}
+
+/** 单题展示意图（透传官方 userQuestions 意图） */
+export type InteractionUserInputIntent =
+  | {
+      /** 计划评审意图 */
+      kind: 'plan-review';
+      /** 通过选项标签 */
+      approve: string;
+      /** 被评审计划对应的工具调用 id */
+      callId?: string;
+    }
+  | {
+      /** 审批决策意图（固定动作、无自由文本） */
+      kind: 'approval';
+      /** 允许选项标签 */
+      approve: string;
+      /** 拒绝选项标签 */
+      reject: string;
+      /** 可记住的长期选项对 */
+      remember?: { approve: string; reject: string };
+      /** 主体元数据 */
+      subject?: { name: string; icon?: string };
+      /** 本地化问题与范围文案 */
+      display?: {
+        /** 问题与范围正文 */
+        question: { en: string; [locale: string]: string };
+        /** 补充范围说明 */
+        detail?: { en: string; [locale: string]: string };
+        /** 允许按钮文案 */
+        approve?: { en: string; [locale: string]: string };
+      };
+    };
+
+/** 单题结构（渲染层按官方 PendingQuestion 语义消费） */
+export interface InteractionUserInputQuestion {
+  /** 问题 id（答案解析时回显） */
+  id: string;
+  /** 问题正文 */
+  question: string;
+  /** 补充详情 */
+  detail?: string;
+  /** 分组标题 */
+  header?: string;
+  /** 选项列表 */
+  options?: InteractionUserInputOption[];
+  /** 是否多选 */
+  multiSelect?: boolean;
+  /** 展示意图 */
+  intent?: InteractionUserInputIntent;
+}
+
 /** ask 请求（与渲染层 AgentUserInputRequest 一致；form 由主进程解析后下发） */
 export type InteractionUserInputRequest = {
   requestId: string;
@@ -80,6 +133,8 @@ export type InteractionUserInputRequest = {
   /** 解析后的表单模型 */
   form: HtmlForm;
   createdAt: number;
+  /** 结构化提问列表（cordis userQuestions 来源时携带，供官方提问/审批卡消费） */
+  questions?: InteractionUserInputQuestion[];
 };
 
 /** 计划提问载荷（与渲染层 ChatStreamPayload.plan_question_request 一致） */
@@ -579,12 +634,9 @@ export function waitToolApproval(params: {
         at: Date.now(),
       });
       params.emit(request);
-      // info 审批卡已展示：等待用户回答期间释放显示持有
-      pauseComputerDisplayForDialog(params.threadId);
       // info 决策超时守卫：超时按中止默认（拒绝）结算并提升队头，防审批卡挂死整轮
       const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
         params.signal.removeEventListener('abort', onAbort);
-        resumeComputerDisplayAfterDialog(params.threadId);
         approvalWaiters.delete(id);
         if (activeApprovalIdByThread.get(params.threadId) === id) {
           activeApprovalIdByThread.delete(params.threadId);
@@ -628,7 +680,6 @@ export function waitToolApproval(params: {
         });
         denyQueuedApprovals(params.threadId);
         settle(() => {
-          resumeComputerDisplayAfterDialog(params.threadId);
           resolve(false);
         });
       };
@@ -642,7 +693,6 @@ export function waitToolApproval(params: {
           }
           // info 活门完成后提升队头：串行下 UI 依次展示下一张审批卡
           settle(() => {
-            resumeComputerDisplayAfterDialog(params.threadId);
             resolve(approved);
             promoteNextApproval(params.threadId);
           });
@@ -762,6 +812,8 @@ export function waitUserInput(params: {
   form: HtmlForm;
   agentId?: string;
   agentTitle?: string;
+  /** 结构化提问列表（cordis userQuestions 来源时透传） */
+  questions?: InteractionUserInputQuestion[];
   /** 决策超时窗口（毫秒；>0 启用，超时按表单当前默认值提交） */
   decisionTimeoutMs?: number;
 }): Promise<AskSubmission> {
@@ -773,6 +825,7 @@ export function waitUserInput(params: {
     html: params.html,
     form: params.form,
     createdAt: Date.now(),
+    ...(params.questions ? { questions: params.questions } : {}),
   };
   // info 持久化/跨窗口快照去掉内联图片数据，避免 base64 撑大 gate 记录
   const snapshotRequest: InteractionUserInputRequest = {

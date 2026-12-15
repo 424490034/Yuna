@@ -22,6 +22,7 @@ import {
 } from './utils/windowOrder';
 import { VideoGetInitCoverInWorkerProps } from './utils/node/workers/screenshot_worker';
 import type { PetInstanceSnapshot } from './utils/petDesktop/petDesktopStateCache';
+import { createSharedTextureClientExport } from './utils/sharedTexture/preloadClient';
 
 export type Channels = IpcMainKey | string;
 
@@ -504,4 +505,20 @@ contextBridge.exposeInMainWorld('electron', {
   },
   openExternal: (url: string) => shell.openExternal(url),
   platform: process.platform,
+});
+
+// info dsh 桌面桥：共享纹理消费接口（渲染层 dsh-shared-texture 客户端读取 dshDesktop.textures）
+contextBridge.exposeInMainWorld('dshDesktop', {
+  textures: createSharedTextureClientExport({
+    on: (channel: string, listener: (event: unknown, value: unknown) => void) => {
+      const subscription = (event: IpcRendererEvent, value: unknown) => listener(event, value);
+      ipcRenderer.on(channel, subscription);
+      return () => {
+        ipcRenderer.removeListener(channel, subscription);
+      };
+    },
+    send: (channel: string, ...args: unknown[]) => {
+      ipcRenderer.send(channel, ...args);
+    },
+  }),
 });

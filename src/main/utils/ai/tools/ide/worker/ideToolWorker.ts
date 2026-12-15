@@ -4,7 +4,7 @@
 // info 协议见 ../protocol.ts（与主进程共用类型与编解码）
 // info 帧处理逻辑见 ideToolWorkerRuntime.ts（无进程副作用，便于单测）
 // info 本入口同时是「worker 宿主入口」：以 argv 选择器派发到上游独立 worker 模块，
-// info 使标签页运行时与桌面会话真正运行在独立进程（堆与崩溃均与本 worker 隔离）
+// info 使标签页运行时真正运行在独立进程（堆与崩溃均与本 worker 隔离）
 
 import { parentPort } from 'node:worker_threads';
 
@@ -28,9 +28,6 @@ import { disposeYunaBrowserRelay } from './browserRelayHost';
 
 /** 上游标签页 worker 选择器（与上游 CLI 派发同构） */
 const TAB_WORKER_SELECTOR = '__omp_worker_tab';
-
-/** 上游电脑操作 worker 选择器（与上游 CLI 派发同构） */
-const COMPUTER_WORKER_SELECTOR = '__omp_worker_computer';
 
 /** 守护进程选择器（唯一入口） */
 const DAEMON_SELECTORS = new Set(['__omp_worker_daemon']);
@@ -84,14 +81,6 @@ async function dispatchWorkerSelector(): Promise<boolean> {
   if (selector === TAB_WORKER_SELECTOR) {
     await import('@oh-my-pi/pi-coding-agent/tools/browser/tab-worker-entry');
     process.stderr.write('[ide-tool-worker][dispatch] 标签页 worker 模块已求值\n');
-    return true;
-  }
-  if (selector === COMPUTER_WORKER_SELECTOR) {
-    const { startComputerWorker } = await import(
-      '@oh-my-pi/pi-coding-agent/tools/computer/worker-entry'
-    );
-    startComputerWorker();
-    process.stderr.write('[ide-tool-worker][dispatch] 电脑操作 worker 已启动\n');
     return true;
   }
   if (selector !== undefined && DAEMON_SELECTORS.has(selector)) {

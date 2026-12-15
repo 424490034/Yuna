@@ -108,6 +108,14 @@ export async function executeCordisTool(params: {
   name: string;
   args: Record<string, unknown>;
   signal?: AbortSignal;
+  /** 会话线程 id（exec.agent 会话身份） */
+  threadId?: string | null;
+  /** 会话工作区根 */
+  cwd?: string | null;
+  /** 工具调用 id */
+  callId?: string;
+  /** 会话代理门面（与官方 agents 注册表同一实例） */
+  agent?: unknown;
 }): Promise<unknown> {
   const definition = findCordisTool({ pluginId: params.pluginId, name: params.name });
   if (!definition) {
@@ -119,7 +127,15 @@ export async function executeCordisTool(params: {
   const timeoutMs =
     typeof definition.timeoutMs === 'number' && definition.timeoutMs > 0 ? definition.timeoutMs : 0;
   // info 补齐 DSH exec 兼容面（agent.session 映射到宿主附加上下文管道）
-  const execContext = createDshToolRunContext({ ...(params.signal ? { signal: params.signal } : {}) });
+  const execContext = createDshToolRunContext({
+    ...(params.signal ? { signal: params.signal } : {}),
+    ...(params.threadId !== undefined ? { threadId: params.threadId } : {}),
+    ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
+    name: params.name,
+    ...(params.callId ? { callId: params.callId } : {}),
+    arguments: params.args,
+    ...(params.agent !== undefined ? { agent: params.agent } : {}),
+  });
   const execution = Promise.resolve().then(() =>
     definition.execute(params.args, execContext as CordisToolRunContext),
   );
@@ -143,6 +159,51 @@ export async function executeCordisTool(params: {
     // info 否则 unhandled rejection 会直接崩溃主进程（与崩溃隔离目标 RD4 相悖）
     execution.catch(() => undefined);
   }
+}
+
+/**
+ * 把工具注册投影进宿主贡献表与执行表（返回幂等撤销函数）
+ *
+ * @param params 工具投影参数（归属插件、声明与可执行定义）
+ * @returns 撤销投影函数（幂等，撤销后通知工具集变更）
+ */
+export function projectCordisTool(params: {
+  pluginId: string;
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  definition: CordisToolDefinitionLike;
+}): () => void {
+  const { pluginId, name, description, inputSchema, definition } = params;
+  const key = toolKey(pluginId, name);
+  // info 宿主聚合口按工具名全局唯一：跨插件冲突由注册表 fail-loud（先注册贡献，失败不留执行表残留）
+  const offContribution = registerCordisTool({
+    pluginId,
+    name,
+    description,
+    inputSchema,
+  });
+  executableTools.set(key, { pluginId, definition });
+  const names = toolNamesByPlugin.get(pluginId) ?? new Set<string>();
+  names.add(name);
+  toolNamesByPlugin.set(pluginId, names);
+  // info 工具集变化通知：插件/宿主可据 tools/change 刷新可见工具面板
+  emitCordisToolsChange();
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    executableTools.delete(key);
+    const currentNames = toolNamesByPlugin.get(pluginId);
+    if (currentNames) {
+      currentNames.delete(name);
+      if (currentNames.size === 0) {
+        toolNamesByPlugin.delete(pluginId);
+      }
+    }
+    offContribution();
+    emitCordisToolsChange();
+  };
 }
 
 /**
@@ -183,31 +244,22 @@ export function createCordisToolsService(pluginId: string): Record<string, unkno
     if (local.has(name)) {
       throw new Error(`cordis tool "${name}" already registered by plugin "${pluginId}"`);
     }
-    const key = toolKey(pluginId, name);
-    // info 工具名在宿主聚合口全局唯一：跨插件冲突由注册表 fail-loud
-    const offContribution = registerCordisTool({
+    // info 先投影到宿主贡献注册表/执行表（全局同名冲突 fail-loud），失败不留本地记录
+    const disposeProjection = projectCordisTool({
       pluginId,
       name,
       description: typeof definition.description === 'string' ? definition.description : '',
-      inputSchema: normalizeParameters(definition.parameters),
+      inputSchema: normalizeCordisToolParameters(definition.parameters),
+      definition,
     });
     local.set(name, { definition, when: options.when });
-    executableTools.set(key, { pluginId, definition });
-    const names = toolNamesByPlugin.get(pluginId) ?? new Set<string>();
-    names.add(name);
-    toolNamesByPlugin.set(pluginId, names);
-    // info 工具集变化通知：插件/宿主可据 tools/change 刷新可见工具面板
-    emitCordisToolsChange();
 
     let disposed = false;
     return () => {
       if (disposed) return;
       disposed = true;
       local.delete(name);
-      executableTools.delete(key);
-      names.delete(name);
-      offContribution();
-      emitCordisToolsChange();
+      disposeProjection();
     };
   };
 
@@ -247,7 +299,7 @@ export function createCordisToolsService(pluginId: string): Record<string, unkno
     definitions().map((definition) => ({
       name: definition.name,
       description: definition.description ?? '',
-      parameters: normalizeParameters(definition.parameters),
+      parameters: normalizeCordisToolParameters(definition.parameters),
     }));
 
   /**
@@ -379,7 +431,9 @@ export function createCordisToolsService(pluginId: string): Record<string, unkno
  * @param parameters 原始参数声明
  * @returns JSON Schema object 节点
  */
-function normalizeParameters(parameters: Record<string, unknown> | undefined): Record<string, unknown> {
+export function normalizeCordisToolParameters(
+  parameters: Record<string, unknown> | undefined,
+): Record<string, unknown> {
   if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) {
     return { type: 'object', properties: {} };
   }

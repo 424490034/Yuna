@@ -1,5 +1,5 @@
 // info IDE worker 运行时：会话表、工具实例缓存与帧分发装配（无进程副作用，可单测）
-// info 能力工具（外置浏览器 / 电脑操作）与常驻文件套件走独立处理器与独立会话设置
+// info 能力工具（外置浏览器）与常驻文件套件走独立处理器与独立会话设置
 
 import {
   BUILTIN_TOOLS,
@@ -17,7 +17,6 @@ import {
 
 import { createBrowserCapabilityTool } from './browserCapabilityTool';
 import { createCapabilitySession } from './capabilitySession';
-import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
 import { createEvalAsyncJobRuntime, createEvalSessionShim } from './evalAsyncJobRuntime';
 import { createFrameHandlers } from './ideToolWorkerFrames';
@@ -36,7 +35,7 @@ const MAX_SESSIONS = 32;
 const MAX_DESCRIBE_BUCKETS = 8;
 
 /** 能力工具名清单（随握手帧上报，供主进程侧日志与调试核对） */
-export const CAPABILITY_TOOL_NAMES: readonly IdeCapabilityToolName[] = ['browser', 'computer'];
+export const CAPABILITY_TOOL_NAMES: readonly IdeCapabilityToolName[] = ['browser'];
 /** worker 运行时对外能力 */
 export interface WorkerRuntime {
   /** 处理主进程帧 */
@@ -204,18 +203,15 @@ export function createWorkerRuntime(
     return tool;
   };
 
-  /** 取会话内能力工具实例（按会话缓存：电脑操作控制器随会话复用） */
+  /** 取会话内能力工具实例（按会话缓存：浏览器实例随会话复用） */
   const getCapabilityTool = (
     entry: WorkerSession,
-    toolName: IdeCapabilityToolName,
+    _toolName: IdeCapabilityToolName,
   ): CapabilityToolHandler => {
-    const cached = entry.capabilityTools.get(toolName);
+    const cached = entry.capabilityTools.get('browser');
     if (cached) return cached;
-    const handler =
-      toolName === 'browser'
-        ? createBrowserCapabilityTool(entry.capabilitySession)
-        : createComputerCapabilityTool(entry.capabilitySession);
-    entry.capabilityTools.set(toolName, handler);
+    const handler = createBrowserCapabilityTool(entry.capabilitySession);
+    entry.capabilityTools.set('browser', handler);
     return handler;
   };
 

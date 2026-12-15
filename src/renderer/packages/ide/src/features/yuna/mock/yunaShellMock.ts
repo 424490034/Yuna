@@ -685,6 +685,10 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:upgradeAll',
   'plugins:getConfig',
   'plugins:saveConfig',
+  // info 宿主组合行配置与 Host Remote 桥（ui-cua 配置面板 / cuaAccess 权限读取）
+  'plugins:getHostRowConfig',
+  'plugins:saveHostRowConfig',
+  'cordis:remoteCall',
 ]);
 
 /** IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload） */

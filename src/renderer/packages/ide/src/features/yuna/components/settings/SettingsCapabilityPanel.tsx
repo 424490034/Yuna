@@ -1,4 +1,4 @@
-// info 通用面板「外部调用」分组：浏览器引擎（两档单选卡）+ 电脑操作（开关卡）
+// info 通用面板「外部调用」分组：浏览器引擎（两档单选卡）
 // info 视觉沿用模型提供商分组：分组标题 + 卡片列表，卡片共用同一套边框 / 圆角 / 底色令牌
 
 import { useCallback, useRef } from 'react';
@@ -10,7 +10,7 @@ import type {
 } from '../../../../../../../../shared/ide/capabilitySettings';
 import { BROWSER_ENGINE_MODES } from '../../../../../../../../shared/ide/capabilitySettings';
 import { useI18n } from '../../i18n/I18nContext';
-import { CapabilityRadioCard, CapabilityToggleCard } from './CapabilityOptionCard';
+import { CapabilityRadioCard } from './CapabilityOptionCard';
 
 /** 方向键到步进方向的映射（单选组模式：←/↑ 上一档，→/↓ 下一档） */
 const ARROW_STEPS: Record<string, number> = {
@@ -77,27 +77,6 @@ function IconBrowserEngine() {
 	);
 }
 
-/** 电脑操作档位图标：桌面显示器（stroke 跟随容器 color 令牌切换主题） */
-function IconComputerDesktop() {
-	return (
-		<svg
-			width="20"
-			height="20"
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="1.5"
-			strokeLinecap="round"
-			strokeLinejoin="round"
-			aria-hidden
-		>
-			<rect x="2.5" y="4" width="19" height="12.5" rx="2" />
-			<path d="M12 16.5V20" />
-			<path d="M8.5 20h7" />
-		</svg>
-	);
-}
-
 /** 通用面板「外部调用」分组 */
 export function SettingsCapabilityPanel({ value, onChange }: Props) {
 	const { t } = useI18n();
@@ -115,11 +94,6 @@ export function SettingsCapabilityPanel({ value, onChange }: Props) {
 		},
 		[onChange, value],
 	);
-
-	/** 切换电脑操作开关 */
-	const handleComputerToggle = useCallback(() => {
-		onChange({ ...value, computerEnabled: !value.computerEnabled });
-	}, [onChange, value]);
 
 	/** 绑定内置档位卡片引用 */
 	const setBuiltinRef = useCallback((el: HTMLButtonElement | null) => {
@@ -201,17 +175,6 @@ export function SettingsCapabilityPanel({ value, onChange }: Props) {
 					<p className="ref-settings-field-hint">
 						{t('settings.general.browserEngineHint')}
 					</p>
-				</div>
-
-				<div className="ref-settings-capability-block">
-					<CapabilityToggleCard
-						icon={<IconComputerDesktop />}
-						title={t('settings.general.externalCallsComputer')}
-						description={t('settings.general.computerUseHint')}
-						selected={value.computerEnabled}
-						ariaLabel={t('settings.general.computerUse')}
-						onToggle={handleComputerToggle}
-					/>
 				</div>
 			</section>
 		</div>

@@ -214,10 +214,13 @@ class DshConfigFormController implements DshConfigForm {
   private writeGeneration = 0;
   /** dispose 标记（置位后拒绝新写并停止派生） */
   private disposed = false;
+  /** 宿主组合行 id（非空表示数据面走宿主行配置 RPC，否则走插件安装目录配置 RPC） */
+  private readonly hostRowId: string | null;
 
-  constructor(shell: ShellApi, installDir: string) {
+  constructor(shell: ShellApi, installDir: string, hostRowId: string | null = null) {
     this.shell = shell;
     this.installDir = installDir;
+    this.hostRowId = hostRowId;
   }
 
   /** 广播快照变更 */
@@ -236,9 +239,11 @@ class DshConfigFormController implements DshConfigForm {
     if (!this.initialLoad) {
       this.initialLoad = (async () => {
         try {
-          const result = (await this.shell.invoke('plugins:getConfig', {
-            installDir: this.installDir,
-          })) as GetConfigResp;
+          const result = (
+            this.hostRowId
+              ? await this.shell.invoke('plugins:getHostRowConfig', { rowId: this.hostRowId })
+              : await this.shell.invoke('plugins:getConfig', { installDir: this.installDir })
+          ) as GetConfigResp;
           if (result?.ok && result.values && typeof result.values === 'object') {
             this.current = { ...result.values };
             this.state = 'ready';
@@ -350,10 +355,11 @@ class DshConfigFormController implements DshConfigForm {
         }
       }
       try {
-        const result = (await this.shell.invoke('plugins:saveConfig', {
-          installDir: this.installDir,
-          config: draft,
-        })) as SaveConfigResp;
+        const result = (
+          this.hostRowId
+            ? await this.shell.invoke('plugins:saveHostRowConfig', { rowId: this.hostRowId, config: draft })
+            : await this.shell.invoke('plugins:saveConfig', { installDir: this.installDir, config: draft })
+        ) as SaveConfigResp;
         if (!result?.ok) {
           // info 保存失败（schema 校验拒绝等）重读权威状态再返回 false，
           //      插件 SaveBar 自行展示；本地状态随权威快照刷新，防止后续写基于被拒绝的 draft
@@ -430,6 +436,28 @@ interface PluginPanelStateResp {
 
 /** 进程级共享 controller（安装目录 → controller；官方 ConfigForms.get 共享语义） */
 const controllers = new Map<string, DshConfigFormController>();
+
+/** 宿主组合行配置表单 id 表（无插件安装目录，走宿主行配置 RPC；键为行 id） */
+const HOST_ROW_CONFIG_FORM_IDS: ReadonlySet<string> = new Set(['ui-cua']);
+
+/**
+ * 取宿主组合行的共享 controller（同行 id 恒同一实例）
+ *
+ * @param shell 平台 shell
+ * @param rowId 宿主组合行 id（如 ui-cua）
+ * @returns controller
+ */
+function ensureDshHostRowConfigController(shell: ShellApi, rowId: string): DshConfigFormController {
+  // info 键加保留前缀避免与同名安装目录碰撞
+  const key = `host-row:${rowId}`;
+  const existing = controllers.get(key);
+  if (existing) {
+    return existing;
+  }
+  const created = new DshConfigFormController(shell, rowId, rowId);
+  controllers.set(key, created);
+  return created;
+}
 
 /**
  * 设置命名空间 → 安装目录（插件 Loader 条目 id / 包名 → 插件目录）
@@ -797,6 +825,14 @@ export function getDshConfigFormsService(
   const ownerInstallDir = ownerId ? resolveDshConfigInstallDir(ownerId) : '';
   return {
     get: (entryId: string) => {
+      // info 宿主组合行（ui-cua 等）没有插件安装目录：按行 id 走宿主行配置 RPC，
+      //      不参与插件安装目录别名解析
+      const hostRowId = typeof entryId === 'string' ? entryId.trim() : '';
+      if (HOST_ROW_CONFIG_FORM_IDS.has(hostRowId)) {
+        return ensureDshHostRowConfigController(shell, hostRowId) as unknown as DshConfigForm & {
+          state: { getSnapshot(): DshConfigFormSnapshot; mutate: DshConfigForm['mutate'] };
+        };
+      }
       // info entryId 可能是插件贡献键（scope:installDir）、设置命名空间（插件包名）
       //      或裸安装目录：统一解析成安装目录后取共享 controller
       const installDir = resolveDshConfigInstallDir(entryId, ownerInstallDir);

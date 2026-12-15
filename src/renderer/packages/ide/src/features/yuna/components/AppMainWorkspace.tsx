@@ -6996,8 +6996,6 @@ function AppMainWorkspaceInner() {
       fileIndexReadyTick: atFileIndexReadyTick,
       layoutMode,
       editorPreviewFile: editorSidebarSelectedRel,
-      // info 电脑操作开启时 @ 菜单提供「电脑操作」提及项
-      computerEnabled: capabilitySettings.computerEnabled,
       // info 外置浏览器引擎下 @Browser 跳过内置浏览器查询，直接提示模型走外置浏览器
       browserExternal: capabilitySettings.browserEngine === 'external',
       // info 模型与角色补全数据源（AH4）：设置快照模型条目 + 辅助角色模型分配两路合并

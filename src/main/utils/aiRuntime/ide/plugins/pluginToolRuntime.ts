@@ -100,6 +100,14 @@ export async function executePluginTool(params: {
   tool: PluginToolItem;
   args: Record<string, unknown>;
   signal?: AbortSignal;
+  /** 会话线程 id（cordis 工具 exec.agent 会话身份） */
+  threadId?: string | null;
+  /** 会话工作区根 */
+  cwd?: string | null;
+  /** 工具调用 id */
+  callId?: string;
+  /** 会话代理门面（与官方 agents 注册表同一实例） */
+  agent?: unknown;
 }): Promise<PluginToolExecutionResult> {
   const validation = validateToolArguments(params.tool.inputSchema, params.args);
   if (validation) {
@@ -113,6 +121,10 @@ export async function executePluginTool(params: {
         name: params.tool.name,
         args: params.args,
         ...(params.signal ? { signal: params.signal } : {}),
+        ...(params.threadId !== undefined ? { threadId: params.threadId } : {}),
+        ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
+        ...(params.callId ? { callId: params.callId } : {}),
+        ...(params.agent !== undefined ? { agent: params.agent } : {}),
       });
       return { ok: true, output };
     } catch (error) {

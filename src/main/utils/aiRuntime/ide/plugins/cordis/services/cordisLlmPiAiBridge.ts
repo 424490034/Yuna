@@ -44,6 +44,8 @@ export interface ProviderAccountProjection {
   customModels?: readonly string[];
   /** 是否启用 */
   enabled?: boolean;
+  /** 是否启用视觉（多模态）输入能力（账户级开关） */
+  enableVision?: boolean;
 }
 
 /** 投影输入（可注入，测试用） */
@@ -227,7 +229,11 @@ export async function projectIdeProvidersToCordis(
         headers: { ...(account.headers ?? {}) },
         defaultContextWindow: PI_AI_DEFAULT_CONTEXT_WINDOW,
         defaultMaxTokens: PI_AI_DEFAULT_MAX_TOKENS,
-        models: modelIds.map((id) => ({ id, name: id })),
+        models: modelIds.map((id) => ({
+          id,
+          name: id,
+          ...(account.enableVision ? { input: ['text', 'image'] } : {}),
+        })),
       };
     } catch (error) {
       aiLogger.warn(
@@ -240,7 +246,11 @@ export async function projectIdeProvidersToCordis(
     providers,
     selection: input.pluginModelSelection ?? null,
     defaultAccountId: input.defaultAccountId ?? null,
-    accounts: input.accounts.map((account) => [account.id, account.model ?? null]),
+    accounts: input.accounts.map((account) => [
+      account.id,
+      account.model ?? null,
+      account.enableVision === true,
+    ]),
   });
   if (projectionSignature === lastProjectionSignature) {
     return;
@@ -315,7 +325,7 @@ async function projectDefaultModelSelection(
 export async function syncIdeProvidersToCordis(ctx: unknown): Promise<void> {
   const service = getProviderService();
   const accounts = (await service.listAccounts()) as readonly (ProviderAccount & {
-    metadata?: { customModels?: readonly string[] } | undefined;
+    metadata?: { customModels?: readonly string[]; enableVision?: boolean } | undefined;
   })[];
   const defaultAccountId = await service.getDefaultAccountId();
   // info 外部插件专用模型（roleModels.plugin）：设置快照解析条目→账号+模型，解析失败回落默认账号链
@@ -334,6 +344,7 @@ export async function syncIdeProvidersToCordis(ctx: unknown): Promise<void> {
       headers: account.headers,
       customModels: account.metadata?.customModels,
       enabled: account.enabled,
+      enableVision: account.metadata?.enableVision === true,
     })),
     defaultAccountId,
     pluginModelSelection: pluginModelSelection ?? undefined,

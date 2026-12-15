@@ -1,7 +1,7 @@
 /**
  * composerAtMention.test — @ 提及项构建契约测试
  *
- * 覆盖：静态提及项 / 电脑操作开关门控 / 浏览器引擎副标题切换 / 模型入口行门控 / 提及文案与图标
+ * 覆盖：静态提及项 / 旧电脑操作提及项已下线 / 浏览器引擎副标题切换 / 模型入口行门控 / 提及文案与图标
  */
 import {
 	buildStaticAtMenuItems,
@@ -28,33 +28,20 @@ const kbRow: AtMenuItem = {
 };
 
 describe('buildStaticAtMenuItems', () => {
-	it('电脑操作开启时出现提及项', () => {
+	it('旧电脑操作提及项已下线，不再出现在静态菜单', () => {
 		const items = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: true,
-			browserExternal: false,
-		});
-		const item = items.find((candidate) => candidate.id === 'computer');
-		expect(item?.insertText).toBe('@电脑操作');
-		expect(item?.icon).toBe('computer');
-	});
-
-	it('电脑操作关闭时不出现提及项', () => {
-		const items = buildStaticAtMenuItems({
-			currentThreadTitle: '',
-			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 		});
 		expect(items.find((candidate) => candidate.id === 'computer')).toBeUndefined();
+		expect(items.find((candidate) => candidate.insertText === '@电脑操作')).toBeUndefined();
 	});
 
 	it('既有静态项保持不变', () => {
 		const items = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 		});
 		expect(items.map((item) => item.id)).toEqual(
@@ -66,7 +53,6 @@ describe('buildStaticAtMenuItems', () => {
 		const items = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 		});
 		const item = items.find((candidate) => candidate.id === 'browser');
@@ -78,7 +64,6 @@ describe('buildStaticAtMenuItems', () => {
 		const items = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: true,
 		});
 		const item = items.find((candidate) => candidate.id === 'browser');
@@ -90,7 +75,6 @@ describe('buildStaticAtMenuItems', () => {
 		const items = buildStaticAtMenuItems({
 			currentThreadTitle: '本轮会话',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 		});
 		const item = items.find((candidate) => candidate.id === 'current-thread');
@@ -107,7 +91,6 @@ describe('buildStaticAtMenuItems', () => {
 		const items = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 			modelMenuSource: modelSource,
 		});
@@ -120,14 +103,12 @@ describe('buildStaticAtMenuItems', () => {
 		const noSource = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 		});
 		expect(noSource.find((candidate) => candidate.id === 'models')).toBeUndefined();
 		const emptySource = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 			modelMenuSource: { models: [], roleModels: {} },
 		});
@@ -150,15 +131,13 @@ describe('filterAtMenuItems', () => {
 		const items = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: true,
 			browserExternal: false,
 		});
-		const filtered = filterAtMenuItems(items, '电脑');
+		const filtered = filterAtMenuItems(items, '知识');
 		expect(filtered).toHaveLength(1);
-		expect(filtered[0].id).toBe('computer');
+		expect(filtered[0].id).toBe('knowledge');
 	});
 });
-
 describe('resolveAtMenuArrowNav', () => {
 	const knowledgeRoot: AtMenuItem = {
 		id: 'knowledge',
@@ -261,7 +240,6 @@ describe('内置浏览器页面提及', () => {
 		const open = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 			browserPagesCount: 2,
 		});
@@ -271,7 +249,6 @@ describe('内置浏览器页面提及', () => {
 		const unknown = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 		});
 		const unknownItem = unknown.find((item) => item.id === 'browser');
@@ -281,7 +258,6 @@ describe('内置浏览器页面提及', () => {
 		const closed = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: false,
 			browserPagesCount: 0,
 		});
@@ -292,7 +268,6 @@ describe('内置浏览器页面提及', () => {
 		const external = buildStaticAtMenuItems({
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			computerEnabled: false,
 			browserExternal: true,
 			browserPagesCount: 2,
 		});

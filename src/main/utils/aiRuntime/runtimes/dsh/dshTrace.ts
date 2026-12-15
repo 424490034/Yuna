@@ -209,16 +209,15 @@ export class DshTraceRecorder {
     });
   }
 
-  // info 结束工具 span
+  // info 结束工具 span（0.3 起 tool/result 消息直接携带调用身份与错误标记）
   private endToolSpan(data: SessionEventMap['tool/result']): void {
-    const block = data.message.content.find((entry) => entry.type === 'tool-result');
-    if (!block) return;
-    const pending = this.pendingTools.get(block.toolCallId);
+    const toolCallId = data.message.toolCallId;
+    const pending = this.pendingTools.get(toolCallId);
     if (!pending) return;
-    this.pendingTools.delete(block.toolCallId);
-    const failed = data.error !== undefined || block.isError === true;
+    this.pendingTools.delete(toolCallId);
+    const failed = data.error !== undefined || data.message.isError === true;
     this.emitToolSpan(
-      block.toolCallId,
+      toolCallId,
       pending,
       failed ? { code: SpanStatusCode.ERROR, message: `${pending.name} 失败` } : { code: SpanStatusCode.OK },
     );

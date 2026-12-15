@@ -19,6 +19,25 @@ import {
   DshIconSlidersTwoOutlineMedium,
   type DshIconProps,
 } from './dshPrimitivesIcons';
+import {
+  DshIconCheckCircleOutline,
+  DshIconChevronDownOutline,
+  DshIconChevronUpOutline,
+  DshIconCloseOutline,
+  DshIconCursorOutline,
+  DshIconInspectOutline,
+  DshIconKeyboardOutline,
+  DshIconLayersOutline,
+  DshIconLoadingOutline,
+  DshIconScreenshotOutline,
+  DshIconSettingsOutline,
+  DshIconSparkle,
+  DshIconWarningOutline,
+  DshIconWindowOutline,
+} from './dshPrimitivesIconsCua';
+import { DshDisclosureRow, DshTextShimmer } from './dshPrimitivesDisclosure';
+import { DshSwitch } from './dshPrimitivesSwitch';
+import { DshToast } from './dshPrimitivesToast';
 
 /** 遮罩层（全屏固定，继承 dsw 别名遮罩令牌） */
 const Overlay = styled.div`
@@ -72,23 +91,46 @@ const CloseButton = styled.button`
   }
 `;
 
-/** 按钮（secondary 透明底 + 描边；primary 实底强调色） */
-const StyledButton = styled.button<{ $variant: 'primary' | 'secondary'; $disabled: boolean }>`
-  padding: 6px 14px;
+/** 弹窗底部操作区（靠右排列） */
+const CardFooter = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+`;
+
+/** 按钮（outline/secondary 透明底 + 描边；primary 实底强调色；ghost 纯文字） */
+const StyledButton = styled.button<{
+  $variant: 'primary' | 'secondary' | 'outline' | 'ghost';
+  $size: 'sm' | 'md';
+  $disabled: boolean;
+}>`
+  padding: ${(p) => (p.$size === 'sm' ? '3px 10px' : '6px 14px')};
   border-radius: var(--void-radius-sm);
-  font-size: var(--void-font-size-sm);
+  font-size: ${(p) => (p.$size === 'sm' ? 'var(--void-font-size-sm)' : 'var(--void-font-size-md)')};
   cursor: ${(p) => (p.$disabled ? 'not-allowed' : 'pointer')};
   opacity: ${(p) => (p.$disabled ? 0.55 : 1)};
-  ${(p) =>
-    p.$variant === 'primary'
-      ? `background: var(--void-accent); border: 1px solid transparent; color: var(--void-accent-contrast);`
-      : `background: transparent; border: 1px solid var(--void-border); color: var(--void-fg-1);`};
-  ${(p) =>
-    p.$disabled
-      ? ''
-      : p.$variant === 'primary'
-        ? `&:hover { filter: brightness(1.08); }`
-        : `&:hover { background: var(--void-bg-3); border-color: var(--void-accent); color: var(--void-fg-0); }`};
+  ${(p) => {
+    if (p.$variant === 'primary') {
+      return `background: var(--void-accent); border: 1px solid transparent; color: var(--void-accent-contrast);`;
+    }
+    if (p.$variant === 'ghost') {
+      return `background: transparent; border: 1px solid transparent; color: var(--void-fg-1);`;
+    }
+    return `background: transparent; border: 1px solid var(--void-border); color: var(--void-fg-1);`;
+  }};
+  ${(p) => {
+    if (p.$disabled) {
+      return '';
+    }
+    if (p.$variant === 'primary') {
+      return `&:hover { filter: brightness(1.08); }`;
+    }
+    if (p.$variant === 'ghost') {
+      return `&:hover { background: var(--void-bg-3); color: var(--void-fg-0); }`;
+    }
+    return `&:hover { background: var(--void-bg-3); border-color: var(--void-accent); color: var(--void-fg-0); }`;
+  }};
 `;
 
 /** 灯箱图片 */
@@ -105,10 +147,16 @@ export interface DshModalProps {
   open?: boolean;
   /** 标题 */
   title?: string;
+  /** 关闭按钮可访问名 */
+  closeLabel?: string;
   /** 关闭回调（Esc/遮罩/关闭按钮） */
   onClose?: () => void;
+  /** 底部操作区 */
+  footer?: ReactNode;
   /** 内容 */
   children?: ReactNode;
+  /** 附加类名 */
+  className?: string;
 }
 
 /** 全屏遮罩弹窗 */
@@ -140,27 +188,36 @@ export const DshModal = (props: DshModalProps): ReactElement | null => {
         }
       }}
     >
-      <Card>
+      <Card className={props.className}>
         {props.title ? (
           <CardTitle>
             <span>{props.title}</span>
-            <CloseButton onClick={() => onClose?.()}>✕</CloseButton>
+            <CloseButton aria-label={props.closeLabel ?? '关闭'} onClick={() => onClose?.()}>
+              ✕
+            </CloseButton>
           </CardTitle>
         ) : null}
         <div>{props.children}</div>
+        {props.footer ? <CardFooter>{props.footer}</CardFooter> : null}
       </Card>
     </Overlay>
   );
 };
 
-/** 按钮 props */
+/** 按钮 props（官方属性面） */
 export interface DshButtonProps {
-  /** 视觉档位（缺省 secondary） */
-  variant?: 'primary' | 'secondary';
+  /** 视觉档位（缺省 secondary；outline 与 secondary 同视觉） */
+  variant?: 'primary' | 'secondary' | 'outline' | 'ghost';
+  /** 尺寸档位（缺省 md） */
+  size?: 'sm' | 'md';
   /** 禁用 */
   disabled?: boolean;
   /** 点击回调 */
   onClick?: () => void;
+  /** 悬停文案 */
+  title?: string;
+  /** 附加类名 */
+  className?: string;
   /** 内容 */
   children?: ReactNode;
 }
@@ -170,8 +227,11 @@ export const DshButton = (props: DshButtonProps): ReactElement => (
   <StyledButton
     type="button"
     $variant={props.variant ?? 'secondary'}
+    $size={props.size ?? 'md'}
     $disabled={Boolean(props.disabled)}
     disabled={props.disabled}
+    title={props.title}
+    className={props.className}
     onClick={() => props.onClick?.()}
   >
     {props.children}
@@ -230,10 +290,29 @@ const dshPrimitivesBase: Record<string, unknown> = {
   Modal: DshModal,
   Button: DshButton,
   ImageLightbox: DshImageLightbox,
+  Switch: DshSwitch,
+  Toast: DshToast,
+  DisclosureRow: DshDisclosureRow,
+  TextShimmer: DshTextShimmer,
   IconQueueOutlineRegular: DshIconQueueOutlineRegular,
   IconUsersOutlineRegular: DshIconUsersOutlineRegular,
   IconGaugeOutlineRegular: DshIconGaugeOutlineRegular,
   IconSlidersTwoOutlineMedium: DshIconSlidersTwoOutlineMedium,
+  // info 桌面控制 / 预览流消费的线性图标（官方 sprite 的宿主等价实现）
+  IconCursorOutlineRegular: DshIconCursorOutline,
+  IconKeyboardOutlineRegular: DshIconKeyboardOutline,
+  IconScreenshotOutlineRegular: DshIconScreenshotOutline,
+  IconWindowOutlineRegular: DshIconWindowOutline,
+  IconSparkleRegular: DshIconSparkle,
+  IconInspectOutlineRegular: DshIconInspectOutline,
+  IconWarningOutlineRegular: DshIconWarningOutline,
+  IconLayersOutlineRegular: DshIconLayersOutline,
+  IconSettingsOutlineRegular: DshIconSettingsOutline,
+  IconChevronDownOutlineRegular: DshIconChevronDownOutline,
+  IconChevronUpOutlineRegular: DshIconChevronUpOutline,
+  IconLoadingOutlineRegular: DshIconLoadingOutline,
+  IconCloseOutlineRegular: DshIconCloseOutline,
+  IconCheckCircleOutlineRegular: DshIconCheckCircleOutline,
 };
 
 /** 诊断占位组件的 props 形状（React 元素节点，渲染 null） */

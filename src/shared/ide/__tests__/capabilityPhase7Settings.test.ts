@@ -37,7 +37,6 @@ describe('capabilityPhase7Settings', () => {
     expect(defaults.ovnfs.backend).toBe('worktree');
     expect(DEFAULT_CAPABILITY_SETTINGS.browserEngine).toBe('builtin');
     expect(DEFAULT_CAPABILITY_SETTINGS.externalBrowserMode).toBe('auto');
-    expect(DEFAULT_CAPABILITY_SETTINGS.computerEnabled).toBe(false);
   });
 
   it('数值字段按边界钳制并向下取整', () => {
@@ -125,7 +124,7 @@ describe('capabilityPhase7Settings', () => {
     });
     expect(result.browserEngine).toBe('external');
     expect(result.externalBrowserMode).toBe('dedicated');
-    expect(result.computerEnabled).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(result, 'computerEnabled')).toBe(false);
     expect(result.phase7).toEqual(DEFAULT_PHASE7_CAPABILITY_SETTINGS);
   });
 });

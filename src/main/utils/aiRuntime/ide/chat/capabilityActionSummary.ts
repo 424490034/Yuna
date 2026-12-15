@@ -1,17 +1,14 @@
 // info 能力动作可读摘要（主进程侧）：审批卡展示完整动作链与关键风险入参
-// info 桌面 / 浏览器方法链按逐步语义拼接（定位窗口 → 输入文本），避免只读档文案掩盖真实写操作
+// info 浏览器方法链按逐步语义拼接，避免只读档文案掩盖真实写操作
 // info 关键风险入参（启动程序、启动参数、接管既有调试端点、接管用户浏览器、页面选择、忽略证书错误）一并展示
 
 import {
   BROWSER_ACTION_LABELS,
   chainActionLabels,
-  DESKTOP_ACTION_LABELS,
   SUMMARY_PATH_LIMIT,
   SUMMARY_TEXT_LIMIT,
   truncateSummaryText,
 } from './capabilityActionLabels';
-// info 桌面脚本只读标记的入参事实判定（仅用于文案标注，不参与审批分档）
-import { isReadOnlyComputerRunRequest } from '../../../ai/tools/ide/computerActionPolicy';
 import { BROWSER_APP_KEYWORDS as BROWSER_APP_KEYWORD_LIST } from '../../../ai/tools/ide/capabilityToolCatalog';
 
 /** 能力调用参数视图（只读取已知字段，未知字段一律忽略） */
@@ -93,29 +90,6 @@ function joinSummary(segments: string[]): string {
   return segments.filter((segment) => segment.length > 0).join('；');
 }
 
-/** 生成桌面能力调用的可读动作摘要 */
-function describeComputerAction(view: CapabilityActionParams, action: string): string {
-  if (action === 'call') {
-    return chainActionLabels({
-      chain: view.chain,
-      labels: DESKTOP_ACTION_LABELS,
-      fallback: '执行桌面动作',
-    });
-  }
-  if (action === 'run') {
-    // info 模型自述的只读标记不构成审批豁免，文案不得把它呈现为已生效的能力限制
-    const segments = ['执行桌面脚本'];
-    if (isReadOnlyComputerRunRequest(view)) {
-      segments.push('模型声明只读约束（不构成审批豁免）');
-    }
-    return joinSummary([...segments, scriptSourceNote(view)]);
-  }
-  if (action === 'close') {
-    return '关闭桌面会话';
-  }
-  return '读取桌面能力';
-}
-
 /** 生成浏览器能力调用的可读动作摘要 */
 function describeBrowserAction(view: CapabilityActionParams, action: string): string {
   if (action === 'open') {
@@ -154,14 +128,11 @@ function captureLimitNote(view: CapabilityActionParams): string {
 
 /**
  * 生成能力调用的可读动作摘要（供审批卡展示，避免只显示原始工具名）。
- * 桌面 / 浏览器方法链按逐步语义拼接，关键风险入参一并展示，未知方法按执行类呈现。
+ * 浏览器方法链按逐步语义拼接，关键风险入参一并展示，未知方法按执行类呈现。
  */
 export function describeCapabilityAction(toolName: string, params: unknown): string {
   const view = (params ?? {}) as CapabilityActionParams;
   const action = typeof view.action === 'string' ? view.action : '';
-  if (toolName === 'computer') {
-    return describeComputerAction(view, action);
-  }
   if (toolName === 'browser') {
     return describeBrowserAction(view, action);
   }

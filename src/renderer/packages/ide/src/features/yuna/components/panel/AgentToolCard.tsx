@@ -1,10 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ToolCallSegment } from '../../utils/agentChatSegments';
 import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
 import { resolveToolMediaPath } from '../../utils/toolMediaPreviewCore';
 import { isReadToolName, resolveReadResultView } from '../../utils/readResultViewCore';
 import { useI18n } from '../../i18n/I18nContext';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { pluginSlotRegistry } from '../../extensions/pluginSlotsCore';
+import { buildToolCallViewProps } from './toolCallView';
 import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentFindCard } from './AgentFindCard';
@@ -139,6 +141,35 @@ type Props = {
 /** 工具调用结果卡片：单行摘要 + 可展开参数/结果详情，含 pending/成功/失败三态 */
 export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }: Props) {
 	const { t } = useI18n();
+	// info 订阅槽位注册表版本：插件异步激活后工具视图自动接管
+	const slotVersion = useSyncExternalStore(
+		pluginSlotRegistry.subscribe,
+		pluginSlotRegistry.getVersion,
+		pluginSlotRegistry.getVersion,
+	);
+	// info 是否存在接管该工具名的 keyed 工具视图（官方 tool.call.toolview）
+	const hasKeyedToolView = useMemo(() => {
+		void slotVersion;
+		return pluginSlotRegistry.listKeyed('tool.call.toolview', segment.name) !== undefined;
+	}, [slotVersion, segment.name]);
+	// info 工具视图 owner props（仅 keyed 命中时构造）
+	const keyedToolViewProps = useMemo(
+		() => (hasKeyedToolView ? buildToolCallViewProps(segment, onOpenFile) : null),
+		[hasKeyedToolView, segment, onOpenFile],
+	);
+	// info 工具调用槽位上下文（工具名/参数/结果供视图与子槽消费）
+	const toolSlotContext = useMemo(
+		() => ({
+			threadId: null,
+			workspaceRoot: null,
+			activeWorkflowId: null,
+			t,
+			toolName: segment.name,
+			toolArgs: segment.args,
+			toolResult: typeof segment.result === 'string' ? segment.result : '',
+		}),
+		[t, segment.name, segment.args, segment.result],
+	);
 	/** 结果文本（非字符串结果不参与展示） */
 	const resultText = typeof segment.result === 'string' ? segment.result : '';
 	/** 是否已有结果（pending 仅显示加载指示） */
@@ -280,6 +311,18 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 	const readImage = readView?.kind === 'image' ? readView.image : null;
 	/** read Markdown 正文：非 Markdown 分流时为空串 */
 	const readMarkdownText = readView?.kind === 'markdown' ? (readView.markdownText ?? '') : '';
+
+	// info keyed 工具视图接管：插件注册了该工具名的专属视图时替换通用卡片
+	if (hasKeyedToolView && keyedToolViewProps) {
+		return (
+			<PluginSlotOutlet
+				slotId="tool.call.toolview"
+				entryKey={segment.name}
+				context={toolSlotContext}
+				ownerProps={keyedToolViewProps as unknown as Record<string, unknown>}
+			/>
+		);
+	}
 
 	return (
 		<>

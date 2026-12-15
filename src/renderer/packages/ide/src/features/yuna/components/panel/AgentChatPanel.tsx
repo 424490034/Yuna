@@ -70,6 +70,7 @@ import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { AskFormDialog } from './AskFormDialog';
+import { createPendingQuestionInteraction, isCuaApprovalRequest } from './pendingQuestionInteraction';
 // info 宿主注入的输入区动作（发送文本等）：IDE 布局经 Context 注入，未经 sharedComposerProps
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { SkillScopeDialog } from './SkillScopeDialog';
@@ -282,7 +283,7 @@ export type AgentChatPanelProps = {
 	onPlanQuestionSubmit: (answer: string) => void;
 	onPlanQuestionSkip: () => void;
 	userInputRequest: AgentUserInputRequest | null;
-	onUserInputSubmit: (submission: AgentUserInputSubmission) => Promise<void>;
+	onUserInputSubmit: (submission: AgentUserInputSubmission) => Promise<boolean | void>;
 	wizardPending: WizardPending | null;
 	setWizardPending: Dispatch<SetStateAction<WizardPending | null>>;
 	executeSkillCreatorSend: (scope: 'user' | 'project', pending: WizardPending) => void;
@@ -2357,6 +2358,18 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		[messagesThreadId, workspace, t]
 	);
 
+	// info 结构化待答问题交互（官方 conversation.composer 链的 pendingInteraction）
+	const pendingInteraction = useMemo(
+		() => createPendingQuestionInteraction(userInputRequest, onUserInputSubmit),
+		[userInputRequest, onUserInputSubmit]
+	);
+
+	// info 当前待答是否为 Computer Use 审批题（由官方审批卡接管，旧 ask 弹框不重复弹出）
+	const cuaApprovalPending = useMemo(
+		() => isCuaApprovalRequest(userInputRequest),
+		[userInputRequest]
+	);
+
 	const messageNodeAtIndex = (i: number): ReactNode => {
 			const m = displayMessages[i];
 			if (!m) {
@@ -3850,10 +3863,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onSkip={onPlanQuestionSkip}
 				/>
 			) : null}
-			{hasConversation && userInputRequest ? (
+			{hasConversation && userInputRequest && !cuaApprovalPending ? (
 				<AskFormDialog
 					request={userInputRequest}
-					onSubmit={onUserInputSubmit}
+					onSubmit={async (submission) => {
+						await onUserInputSubmit(submission);
+					}}
 					askReadAloud={dividerAgentCustomization.askReadAloud === true}
 				/>
 			) : null}
@@ -4063,19 +4078,33 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			{/* info 常驻服务列表：仅在存在对话的会话展示（无对话的新会话不出现面板）；面板内部再按能力开关决定是否展示 */}
 			<ServiceListMount hasConversation={hasConversation} threadId={messagesThreadId ?? undefined} />
 			{hasConversation || !isEditorRail ? (
-				<ChatComposer
-					{...sharedComposerProps}
-					{...composerOverlaysComposerProps}
-					{...modelPickerComposerProps}
-					composerScope={composerScope}
-					slot="bottom"
-					canSendReady={composerSendReady}
-					showGitBranchRow
-					senderPrefix={senderPrefix}
-					footer={footer}
-					topSlot={composerTopSlot}
-					slotContext={chatSlotContext}
-					onOpenVoiceDiscussion={openVoiceDiscussion}
+				<PluginSlotOutlet
+					slotId="conversation.composer"
+					context={chatSlotContext}
+					ownerProps={{
+						sessionId: messagesThreadId ?? undefined,
+						session: undefined,
+						pendingInteraction,
+					}}
+					chainOptions={{
+						overlay: true,
+						fallback: (
+							<ChatComposer
+								{...sharedComposerProps}
+								{...composerOverlaysComposerProps}
+								{...modelPickerComposerProps}
+								composerScope={composerScope}
+								slot="bottom"
+								canSendReady={composerSendReady}
+								showGitBranchRow
+								senderPrefix={senderPrefix}
+								footer={footer}
+								topSlot={composerTopSlot}
+								slotContext={chatSlotContext}
+								onOpenVoiceDiscussion={openVoiceDiscussion}
+							/>
+						),
+					}}
 				/>
 			) : null}
 		</div>

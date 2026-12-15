@@ -125,4 +125,90 @@ describe('PluginSlotOutlet', () => {
     const second = render(createElement(PluginSlotOutlet, { slotId: 'chat.composer.above', context }));
     expect(second.container.textContent).toContain('claimed');
   });
+
+  it('chain 选举：仅 null 视为弃权，undefined 计数命中并透传 matched', () => {
+    // info 第一项返回 undefined：官方语义为命中（仅 null 弃权），应渲染并收到 matched=undefined 键
+    pluginSlotRegistry.register({
+      slotId: 'chat.composer.above',
+      pluginId: 'user:ok',
+      kind: 'chain',
+      elect: () => undefined,
+      renderer: (ctx) => createElement(
+        'span',
+        null,
+        `hit:${String(ctx.slotOwner)}:${String((ctx as unknown as Record<string, unknown>).matched)}:${String('matched' in ctx)}`,
+      ),
+    });
+    pluginSlotRegistry.register({
+      slotId: 'chat.composer.above',
+      pluginId: 'user:boom',
+      kind: 'chain',
+      elect: () => ({ won: true }),
+      renderer: () => createElement('span', null, 'second'),
+    });
+    const firstView = render(createElement(PluginSlotOutlet, { slotId: 'chat.composer.above', context }));
+    expect(screen.getByText('hit:undefined:undefined:true')).toBeInTheDocument();
+    firstView.unmount();
+    pluginSlotRegistry.dispose('user:ok');
+    pluginSlotRegistry.dispose('user:boom');
+    // info 第一项返回 null：弃权，由第二项当选并收到 matched
+    pluginSlotRegistry.register({
+      slotId: 'chat.composer.above',
+      pluginId: 'user:ok',
+      kind: 'chain',
+      elect: () => null,
+      renderer: () => createElement('span', null, 'declined'),
+    });
+    pluginSlotRegistry.register({
+      slotId: 'chat.composer.above',
+      pluginId: 'user:boom',
+      kind: 'chain',
+      elect: () => ({ won: true }),
+      renderer: (ctx) => createElement('span', null, `elected:${String((ctx as unknown as Record<string, unknown>).matched)}`),
+    });
+    const view = render(createElement(PluginSlotOutlet, { slotId: 'chat.composer.above', context }));
+    expect(view.queryByText('declined')).not.toBeInTheDocument();
+    expect(screen.getByText('elected:[object Object]')).toBeInTheDocument();
+  });
+
+  it('chain overlay：fallback 锚点常驻并按当选态隐藏，fallbackOnly 只渲染兜底', () => {
+    const fallback = createElement('span', null, 'fallback-node');
+    // info 无人当选：overlay 锚点 data-hidden=false 且展示 fallback
+    const empty = render(createElement(PluginSlotOutlet, {
+      slotId: 'shell.overlay',
+      context,
+      chainOptions: { fallback, overlay: true },
+    }));
+    const anchor = empty.container.querySelector('.ref-plugin-slot-chain-fallback');
+    expect(anchor).toBeInTheDocument();
+    expect(anchor?.getAttribute('data-hidden')).toBe('false');
+    expect(screen.getByText('fallback-node')).toBeInTheDocument();
+    empty.unmount();
+    // info 当选：锚点 data-hidden=true 且节点仍在 DOM 中
+    pluginSlotRegistry.register({
+      slotId: 'shell.overlay',
+      pluginId: 'user:ok',
+      kind: 'chain',
+      elect: () => ({ claim: true }),
+      renderer: () => createElement('span', null, 'winner'),
+    });
+    const overlay = render(createElement(PluginSlotOutlet, {
+      slotId: 'shell.overlay',
+      context,
+      chainOptions: { fallback, overlay: true },
+    }));
+    expect(overlay.container.querySelector('.ref-plugin-slot-chain-fallback')?.getAttribute('data-hidden')).toBe('true');
+    expect(screen.getByText('fallback-node')).toBeInTheDocument();
+    expect(screen.getByText('winner')).toBeInTheDocument();
+    overlay.unmount();
+    // info fallbackOnly：跳过选举，仅渲染 fallback
+    const onlyFallback = render(createElement(PluginSlotOutlet, {
+      slotId: 'shell.overlay',
+      context,
+      chainOptions: { fallback, fallbackOnly: true },
+    }));
+    expect(screen.queryByText('winner')).not.toBeInTheDocument();
+    expect(screen.getByText('fallback-node')).toBeInTheDocument();
+    onlyFallback.unmount();
+  });
 });

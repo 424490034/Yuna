@@ -16,6 +16,7 @@ import log from 'electron-log';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
+import { trackSharedTextureWindow } from '../../sharedTexture/windows';
 import { attachMediaPermissionPolicy } from '../../mediaPermissionPolicy';
 import { appPath, isDevelopment } from '../../../config/config';
 import { IpcMainKey } from '../../../consts';
@@ -534,6 +535,7 @@ const createYunaWindow = (opts: {
     hostYunaWinId: opts.hostYunaWinId,
   };
   entriesByYunaId.set(yunaWinId, entry);
+  trackSharedTextureWindow(win);
   // info async 独立窗口放行本应用页面的麦克风/摄像头与屏幕捕获权限
   ensureMediaPermissionPolicy(win);
   win.once('closed', () => cleanupEntry(entry));

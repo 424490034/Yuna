@@ -10,6 +10,7 @@ import {
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
 import { AgentStructuredResultCard } from './AgentStructuredResultCard';
+import { SessionActivityPanel } from './SessionActivityPanel';
 import { IconArchive, IconCheckCircle, IconCloseSmall, IconPause, IconStop, IconSync } from '../common/icons';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
@@ -409,6 +410,14 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 					</div>
 				) : null}
 			</header>
+
+			{/* 会话活动分区：插件登记的活动源（如电脑控制操作过的应用） */}
+			<SessionActivityPanel
+				threadId={threadId}
+				workspaceRoot={workspaceRoot}
+				t={t}
+				dismissOverlay={onClose}
+			/>
 
 			{/* 子任务切换：横向 chips（多任务时可切换，单任务不渲染） */}
 			{navAgents.length > 1 ? (

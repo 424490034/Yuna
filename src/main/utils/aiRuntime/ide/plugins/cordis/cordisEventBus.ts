@@ -14,26 +14,33 @@
 import { aiLogger } from '../../../../logger';
 import { getRootCtx } from './cordisRuntime';
 import {
+  appendDshSessionLogEvent,
+  getDshAgentEventCarrier,
+  getDshSessionEventCarrier,
   hasAgentScopedListeners,
+  isDshAgentFacadeRealScoped,
   readAgentScopedListeners,
   getDshAgentFacade,
   setDshAgentFacadeStatus,
+  supportsDshCarrierDispatch,
+  tryAnnounceDshAgentCreated,
   type DshAgentFacade,
   type DshAgentStatus,
+  type DshSessionLogEvent,
 } from './services/dshSessionCompat';
 
 /** cordis 事件派发的最小结构契约 */
 interface CordisEventContext {
   /** 同步派发（emit） */
-  emit: (name: string, ...args: unknown[]) => void;
+  emit: (...args: unknown[]) => void;
   /** 异步并行派发（parallel） */
-  parallel: (name: string, ...args: unknown[]) => Promise<void>;
+  parallel: (...args: unknown[]) => Promise<void>;
   /** 串行派发（serial，首个非空返回即停） */
-  serial: (name: string, ...args: unknown[]) => Promise<unknown>;
+  serial: (...args: unknown[]) => Promise<unknown>;
   /** 瀑布派发（waterfall，末位参数为终止续延） */
-  waterfall: (name: string, ...args: unknown[]) => Promise<unknown>;
+  waterfall: (...args: unknown[]) => Promise<unknown>;
   /** 事件钩子表（判断是否有人监听） */
-  events?: { _hooks?: Record<string, unknown[]> };
+  events?: { _hooks?: Record<string, unknown[]>; dispatch?: unknown };
 }
 
 /**
@@ -114,7 +121,8 @@ function buildToolExecution(params: {
  * 构造 DSH 形状的会话门面（`session/*` 事件观测面）
  *
  * 官方 Session 对象带 `id` 与 `header`；插件普遍读 session.id 做去重/路由。
- * 复用代理门面的 session 兼容面（含 requestHeader/flush 垫片）。
+ * 复用代理门面的 session 兼容面（含 requestHeader/flush/readonlyView 等垫片，
+ * 与 agent.session 严格同一对象，dsh-cua 以 `agent.session !== session` 过滤自身会话）。
  *
  * @param threadId 会话线程 id
  * @param cwd 工作区根
@@ -122,7 +130,85 @@ function buildToolExecution(params: {
  */
 function buildSessionFacade(threadId: string, cwd?: string): Record<string, unknown> {
   const facade = getDshAgentFacade(threadId, cwd ?? null);
-  return facade as unknown as Record<string, unknown>;
+  return facade.session as unknown as Record<string, unknown>;
+}
+
+/**
+ * 解析 agent 作用域事件载体（真实 scoped 上下文下按官方 carrier 路由）
+ *
+ * @param ctx cordis 事件上下文
+ * @param facade 载荷携带的代理门面
+ * @returns 事件载体；mock 上下文或未升级真实 scope 时 undefined
+ */
+function resolveAgentCarrier(
+  ctx: CordisEventContext,
+  facade: DshAgentFacade | undefined,
+): unknown | undefined {
+  if (!facade || !isDshAgentFacadeRealScoped(facade) || !supportsDshCarrierDispatch(ctx)) {
+    return undefined;
+  }
+  return getDshAgentEventCarrier(facade);
+}
+
+/**
+ * 解析会话作用域事件载体（真实 scoped 上下文下按官方 session carrier 路由）
+ *
+ * @param ctx cordis 事件上下文
+ * @param facade 代理门面
+ * @returns 事件载体；mock 上下文或未升级真实 scope 时 undefined
+ */
+function resolveSessionCarrier(
+  ctx: CordisEventContext,
+  facade: DshAgentFacade,
+): unknown | undefined {
+  if (!isDshAgentFacadeRealScoped(facade) || !supportsDshCarrierDispatch(ctx)) {
+    return undefined;
+  }
+  return getDshSessionEventCarrier(facade);
+}
+
+/**
+ * 以 carrier 或普通首参调用 cordis 事件方法
+ *
+ * @param ctx cordis 事件上下文
+ * @param method 事件方法名
+ * @param carrier 事件载体（可选）
+ * @param name 事件名
+ * @param args 事件参数
+ * @returns 方法返回值
+ */
+function callCordisEventMethod(
+  ctx: CordisEventContext,
+  method: 'emit' | 'parallel' | 'serial' | 'waterfall',
+  carrier: unknown,
+  name: string,
+  args: unknown[],
+): unknown {
+  const fn = ctx[method] as (...invokeArgs: unknown[]) => unknown;
+  if (carrier !== undefined) {
+    return fn.call(ctx, carrier, name, ...args);
+  }
+  return fn.call(ctx, name, ...args);
+}
+
+/**
+ * 按官方 session carrier 语义派发会话事件（根监听与 scoped 过滤一致）
+ *
+ * @param name 事件名（session/event、session/created、session/disposed）
+ * @param facade 代理门面
+ * @param args 事件参数
+ */
+function emitSessionScopedEvent(name: string, facade: DshAgentFacade, args: unknown[]): void {
+  const ctx = readCtx();
+  if (!ctx || !hasListeners(ctx, name)) {
+    return;
+  }
+  const carrier = resolveSessionCarrier(ctx, facade);
+  try {
+    callCordisEventMethod(ctx, 'emit', carrier, name, args);
+  } catch (error) {
+    logListenerFailure(name, error);
+  }
 }
 
 /**
@@ -205,8 +291,10 @@ function dispatchToAgentScopedListeners(name: string, args: unknown[]): void {
 export function emitCordisEvent(name: string, ...args: unknown[]): void {
   const ctx = readCtx();
   if (ctx && hasListeners(ctx, name)) {
+    const facade = readPayloadFacade(args);
+    const carrier = resolveAgentCarrier(ctx, facade);
     try {
-      ctx.emit(name, ...args);
+      callCordisEventMethod(ctx, 'emit', carrier, name, args);
     } catch (error) {
       logListenerFailure(name, error);
     }
@@ -224,8 +312,10 @@ export function emitCordisEvent(name: string, ...args: unknown[]): void {
 export async function parallelCordisEvent(name: string, ...args: unknown[]): Promise<void> {
   const ctx = readCtx();
   if (ctx && hasListeners(ctx, name)) {
+    const facade = readPayloadFacade(args);
+    const carrier = resolveAgentCarrier(ctx, facade);
     try {
-      await ctx.parallel(name, ...args);
+      await callCordisEventMethod(ctx, 'parallel', carrier, name, args);
     } catch (error) {
       logListenerFailure(name, error);
     }
@@ -244,8 +334,10 @@ export async function serialCordisEvent(name: string, ...args: unknown[]): Promi
   const ctx = readCtx();
   let result: unknown;
   if (ctx && hasListeners(ctx, name)) {
+    const facade = readPayloadFacade(args);
+    const carrier = resolveAgentCarrier(ctx, facade);
     try {
-      result = await ctx.serial(name, ...args);
+      result = await callCordisEventMethod(ctx, 'serial', carrier, name, args);
     } catch (error) {
       logListenerFailure(name, error);
       return undefined;
@@ -268,24 +360,30 @@ export async function serialCordisEvent(name: string, ...args: unknown[]): Promi
  */
 export async function waterfallCordisEvent(name: string, ...args: unknown[]): Promise<unknown> {
   const facade = readPayloadFacade(args);
+  const ctx = readCtx();
+  const carrier = ctx ? resolveAgentCarrier(ctx, facade) : undefined;
   const scopedListeners = facade
     ? [...readAgentScopedListeners(name)].filter((entry) => entry.facade === facade)
     : [];
-  const ctx = readCtx();
   const hasRoot = Boolean(ctx && hasListeners(ctx, name));
   if (!hasRoot && scopedListeners.length === 0) {
     return undefined;
+  }
+  // info 真实 scoped 上下文且兼容监听器已迁移：直接按 carrier 走官方瀑布链
+  if (carrier !== undefined && scopedListeners.length === 0 && ctx) {
+    try {
+      return await callCordisEventMethod(ctx, 'waterfall', carrier, name, args);
+    } catch (error) {
+      logListenerFailure(name, error);
+      return undefined;
+    }
   }
   // info 组装派发链：最内层为根 ctx waterfall（或直接调用终止续延）
   const terminalNext = args[args.length - 1] as (() => unknown) | undefined;
   const rootNext = hasRoot && ctx
     ? (): unknown => {
-        const waterfallArgs = [...args];
-        if (typeof terminalNext === 'function') {
-          waterfallArgs[waterfallArgs.length - 1] = terminalNext;
-        }
         try {
-          return ctx.waterfall(name, ...waterfallArgs);
+          return callCordisEventMethod(ctx, 'waterfall', carrier, name, args);
         } catch (error) {
           logListenerFailure(name, error);
           return undefined;
@@ -319,7 +417,7 @@ export async function waterfallCordisEvent(name: string, ...args: unknown[]): Pr
   try {
     // info 去掉末位 next（由链路接管），从最外层发起
     const dispatchArgs = args.slice(0, -1);
-    return await chain(dispatchArgs);
+    return await chain(...dispatchArgs);
   } catch (error) {
     logListenerFailure(name, error);
     return undefined;
@@ -367,9 +465,14 @@ export function emitCordisAgentLifecycle(
     return;
   }
   if (phase === 'created') {
+    const source = payload.source ?? 'startup';
+    // info 真实 AgentRegistry 存在时交由官方 announce 派发（经 carrier serial，避免重复公告）
+    if (tryAnnounceDshAgentCreated(payload.agentId, source, payload.cwd ?? null)) {
+      return;
+    }
     // info created 走 serial：同步监听器失败可否决发布（官方语义）
     const ctx = readCtx();
-    const payloadArg = { agent, source: payload.source ?? 'startup' };
+    const payloadArg = { agent, source };
     if (ctx) {
       void ctx
         .serial(eventName, payloadArg)
@@ -656,8 +759,114 @@ export function emitCordisSessionEvent(params: {
   cwd?: string;
   event: { type?: unknown; seq?: unknown; data?: unknown };
 }): void {
-  // info 官方载荷 [session, event]：session 对象可带 seq/type/data 事件包络
-  emitCordisEvent('session/event', buildSessionFacade(params.threadId, params.cwd), params.event);
+  // info 官方语义：先写入会话事件日志再派发 session/event（sessionData 按事件推进投影状态）
+  const facade = getDshAgentFacade(params.threadId, params.cwd ?? null);
+  const type = typeof params.event?.type === 'string' ? params.event.type : 'session/event';
+  const committed = appendDshSessionLogEvent(facade, type, params.event?.data, {
+    ...(params.event?.seq !== undefined ? { seq: params.event.seq } : {}),
+    dispatch: false,
+  });
+  emitSessionScopedEvent('session/event', facade, [buildSessionFacade(params.threadId, params.cwd), committed]);
+}
+
+/**
+ * 追加会话日志事件并派发 `session/event`（供宿主轮次/步骤边界事件使用）
+ *
+ * @param params 会话线程 id、工作区根、事件类型、事件数据与可选显式序号
+ * @returns 已写入的冻结日志事件
+ */
+export function emitCordisSessionLogEvent(params: {
+  threadId: string;
+  cwd?: string;
+  type: string;
+  data?: unknown;
+  seq?: unknown;
+}): DshSessionLogEvent {
+  const facade = getDshAgentFacade(params.threadId, params.cwd ?? null);
+  const committed = appendDshSessionLogEvent(facade, params.type, params.data, {
+    ...(params.seq !== undefined ? { seq: params.seq } : {}),
+    dispatch: false,
+  });
+  emitSessionScopedEvent('session/event', facade, [
+    buildSessionFacade(params.threadId, params.cwd),
+    committed,
+  ]);
+  return committed;
+}
+
+/**
+ * 派发 `turn/start` 会话事件（官方 `{ turn }`，turn 从 1 起递增）
+ *
+ * @param params 会话线程 id、工作区根与轮次
+ */
+export function emitCordisSessionTurnStart(params: {
+  threadId: string;
+  cwd?: string;
+  turn: number;
+}): void {
+  emitCordisSessionLogEvent({
+    threadId: params.threadId,
+    ...(params.cwd ? { cwd: params.cwd } : {}),
+    type: 'turn/start',
+    data: { turn: params.turn },
+  });
+}
+
+/**
+ * 派发 `turn/end` 会话事件（官方 `{ turn, reason }`）
+ *
+ * @param params 会话线程 id、工作区根、轮次与结束原因
+ */
+export function emitCordisSessionTurnEnd(params: {
+  threadId: string;
+  cwd?: string;
+  turn: number;
+  reason: Record<string, unknown> & { kind: string };
+}): void {
+  emitCordisSessionLogEvent({
+    threadId: params.threadId,
+    ...(params.cwd ? { cwd: params.cwd } : {}),
+    type: 'turn/end',
+    data: { turn: params.turn, reason: params.reason },
+  });
+}
+
+/**
+ * 派发 `step/start` 会话事件（官方 `{ turn, step }`，step 从 1 起递增）
+ *
+ * @param params 会话线程 id、工作区根、轮次与步号
+ */
+export function emitCordisSessionStepStart(params: {
+  threadId: string;
+  cwd?: string;
+  turn: number;
+  step: number;
+}): void {
+  emitCordisSessionLogEvent({
+    threadId: params.threadId,
+    ...(params.cwd ? { cwd: params.cwd } : {}),
+    type: 'step/start',
+    data: { turn: params.turn, step: params.step },
+  });
+}
+
+/**
+ * 派发 `step/end` 会话事件（官方 `{ turn, step }`）
+ *
+ * @param params 会话线程 id、工作区根、轮次与步号
+ */
+export function emitCordisSessionStepEnd(params: {
+  threadId: string;
+  cwd?: string;
+  turn: number;
+  step: number;
+}): void {
+  emitCordisSessionLogEvent({
+    threadId: params.threadId,
+    ...(params.cwd ? { cwd: params.cwd } : {}),
+    type: 'step/end',
+    data: { turn: params.turn, step: params.step },
+  });
 }
 
 /**
@@ -666,7 +875,8 @@ export function emitCordisSessionEvent(params: {
  * @param params 会话线程 id 与工作区根
  */
 export function emitCordisSessionCreated(params: { threadId: string; cwd?: string }): void {
-  emitCordisEvent('session/created', buildSessionFacade(params.threadId, params.cwd));
+  const facade = getDshAgentFacade(params.threadId, params.cwd ?? null);
+  emitSessionScopedEvent('session/created', facade, [buildSessionFacade(params.threadId, params.cwd)]);
 }
 
 /**
@@ -675,7 +885,8 @@ export function emitCordisSessionCreated(params: { threadId: string; cwd?: strin
  * @param params 会话线程 id 与工作区根
  */
 export function emitCordisSessionDisposed(params: { threadId: string; cwd?: string }): void {
-  emitCordisEvent('session/disposed', buildSessionFacade(params.threadId, params.cwd));
+  const facade = getDshAgentFacade(params.threadId, params.cwd ?? null);
+  emitSessionScopedEvent('session/disposed', facade, [buildSessionFacade(params.threadId, params.cwd)]);
 }
 
 /**
