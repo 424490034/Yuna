@@ -19,6 +19,7 @@ export interface LiveTailFrameData {
 	thoughtStreamingThinking: string; // 实时思考文本
 	streaming: string; // 流式正文
 	streamingThinking: string; // 流式思考
+	requestStatus: string | null; // 请求诊断状态补充文案
 	toolPreview: unknown; // 工具预览（按引用判等）
 	liveBlocks: unknown; // 实时块状态（按引用判等）
 	revertedFiles: unknown; // 回退文件集（按引用判等）
@@ -41,7 +42,8 @@ export function isSameLiveTailFrame(prev: LiveTailFrameData, next: LiveTailFrame
 		prev.thoughtElapsed !== next.thoughtElapsed ||
 		prev.thoughtStreamingThinking !== next.thoughtStreamingThinking ||
 		prev.streaming !== next.streaming ||
-		prev.streamingThinking !== next.streamingThinking
+		prev.streamingThinking !== next.streamingThinking ||
+		prev.requestStatus !== next.requestStatus
 	) {
 		return false;
 	}

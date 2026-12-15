@@ -3,6 +3,7 @@ import { memo, useDeferredValue, useMemo, useRef, type ReactNode, type RefObject
 import { ChatMarkdown } from './ChatMarkdown';
 import type { ComposerMode } from '../menus/ComposerPlusMenu';
 import type { TFunction } from '../../i18n';
+import { useLiveRequestStatusText } from '../../hooks/useRequestStatusText';
 import {
 	useLiveAssistantBlocks,
 	useStreaming,
@@ -23,6 +24,8 @@ export type LiveAssistantTailVariant = 'preflight' | 'assistant';
 export type LiveAssistantTailProps = {
 	variant: LiveAssistantTailVariant;
 	t: TFunction;
+	/** 当前会话线程 id：过程区壳头据此读取请求诊断状态 */
+	threadId: string | null;
 	composerMode: ComposerMode;
 	awaitingReply: boolean;
 	awaitingAsyncWork: boolean;
@@ -50,6 +53,7 @@ export type LiveAssistantTailProps = {
 export const LiveAssistantTail = memo(function LiveAssistantTail({
 	variant,
 	t,
+	threadId,
 	composerMode,
 	awaitingReply,
 	awaitingAsyncWork,
@@ -87,6 +91,12 @@ export const LiveAssistantTail = memo(function LiveAssistantTail({
 		useDeferredValue(liveTailSource);
 	// info thinking 心跳：仅在思考阶段驱动耗时文案每秒刷新（订阅成立即可）
 	useThinkingTick();
+	// info 请求诊断状态：并入过程区壳头括号（不再单独占一行）；仅过程区变体需要
+	const requestStatusNote = useLiveRequestStatusText(
+		variant === 'preflight' ? threadId : null,
+		variant === 'preflight' && awaitingReply,
+		t
+	);
 
 	const isAgentLayout = composerMode === 'agent' || composerMode === 'plan';
 	// info 本回合已结束、只剩后台任务：不再按「正在生成」渲染
@@ -135,6 +145,7 @@ export const LiveAssistantTail = memo(function LiveAssistantTail({
 		thoughtStreamingThinking: liveThoughtMeta?.streamingThinking ?? '',
 		streaming,
 		streamingThinking,
+		requestStatus: requestStatusNote,
 		toolPreview: streamingToolPreview,
 		liveBlocks: liveAssistantBlocks,
 		revertedFiles,
@@ -178,10 +189,10 @@ export const LiveAssistantTail = memo(function LiveAssistantTail({
 							awaitingAsyncWork={awaitingAsyncWorkHere}
 							onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
 							renderMode="preflight"
-							preserveLivePreflight={agentOrPlanStreaming}
 							typewriter={agentOrPlanStreaming && awaitingReply}
 							shouldInstantTogglePreflight={shouldInstantTogglePreflight}
 							onPreflightLayoutChange={onPreflightLayoutChange}
+							preflightStatusNote={requestStatusNote ?? undefined}
 						/>
 					</div>
 				</div>

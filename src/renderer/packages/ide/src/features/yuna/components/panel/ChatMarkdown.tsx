@@ -119,6 +119,8 @@ interface IdeBlockData {
 		liveTurn: boolean;
 		/** 是否已有结果区 */
 		hasOutcome: boolean;
+		/** 壳内是否有可展开的过程内容 */
+		hasBody: boolean;
 		/** 是否等待后台任务 */
 		awaitingAsyncWork: boolean;
 		/** 当前阶段 */
@@ -127,6 +129,8 @@ interface IdeBlockData {
 		tokenUsage: TurnTokenUsage | null;
 		/** 是否即时切换 */
 		instantToggle: boolean;
+		/** 请求诊断状态补充（括号内文案） */
+		statusNote?: string;
 		/** 即时切换判定 */
 		shouldInstantToggle?: () => boolean;
 		/** 布局变化回调 */
@@ -553,7 +557,7 @@ function unitFollowedByToolLikeWork(
 // preflight / outcome 切分纯函数 + 配套辅助谓词已抽到 ./preflightSplit 以便独立单元测试，
 // 这里 re-export 保持原有公共 API。
 export { splitPreflightAndOutcome, preflightHasContent } from '../../utils/preflightSplit';
-import { splitPreflightAndOutcome } from '../../utils/preflightSplit';
+import { preflightHasContent, splitPreflightAndOutcome } from '../../utils/preflightSplit';
 import { shouldRenderToolCallSegment } from '../../utils/toolCallSegmentGate';
 
 /** 有 tool_input_delta 预览时，解析层也会生成 isStreaming 的 file_edit，避免与预览重复且保证预览优先显示 */
@@ -611,14 +615,15 @@ type Props = {
 	 * - `'outcome'`：仅渲染结果区（file_edit / diff / 收尾总结）等，用于 assistant 气泡正文。
 	 */
 	renderMode?: 'all' | 'preflight' | 'outcome';
-	/** 回合已结束、只剩后台任务在跑：壳头改显示「后台任务运行中」而非转圈「正在分析…」 */
+	/** 回合已结束、只剩后台任务在跑：壳头改显示「后台任务运行中」而非转圈「正在思考…」 */
 	awaitingAsyncWork?: boolean;
 	/** 结束等待：取消该线程后台任务并收敛等待态（透传给过程区壳的停止入口） */
 	onStopAwaitingAsyncWork?: () => void;
-	preserveLivePreflight?: boolean;
 	preflightInstantToggle?: boolean;
 	shouldInstantTogglePreflight?: () => boolean;
 	onPreflightLayoutChange?: () => void;
+	/** 请求诊断状态补充文案（如「流静默 138s」）：并入过程区壳头括号，不再单独成行 */
+	preflightStatusNote?: string;
 };
 
 function InlineChevron({ open }: { open: boolean }) {
@@ -834,18 +839,6 @@ function ActivityLine({
 	);
 }
 
-function LiveThinkingStatus() {
-	const { t } = useI18n();
-	const label = t('agent.preflight.liveThinking');
-	return (
-		<div className="ref-live-thinking-status" aria-live="polite">
-			<span className="ref-live-thinking-status-text" data-text={label}>
-				{label}
-			</span>
-		</div>
-	);
-}
-
 const TypewriterMd = memo(function TypewriterMd({
 	text,
 	enabled,
@@ -929,10 +922,10 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	renderMode = 'all',
 	awaitingAsyncWork = false,
 	onStopAwaitingAsyncWork,
-	preserveLivePreflight = false,
 	preflightInstantToggle = false,
 	shouldInstantTogglePreflight,
 	onPreflightLayoutChange,
+	preflightStatusNote,
 	typewriter = false,
 	turnFocusFillPx = 0,
 }: Props) {
@@ -1055,17 +1048,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		return out;
 	}, [renderSegments]);
 	// 注意：以下 useMemo 必须在所有条件 return 之前调用，否则违反 Hooks 顺序。
-	// 流式期间 markdown 永远留在 preflight，回合结束（liveTurn=false）才一次性切到 outcome。
-	// 这避免了「文字外置→收回」的视觉抖动 —— 任意 unit 在流式期间不会在 preflight ↔ outcome 之间反向迁移。
-	const splitAsLiveTurn = showAgentWorking || preserveLivePreflight;
-	const showLiveThinkingTail =
-		agentMarkdown &&
-		splitAsLiveTurn &&
-		liveThoughtMeta != null &&
-		liveThoughtMeta.phase !== 'done';
+	// 切分只取决于单元类型与位置，与回合是否进行中无关：壳内只有过程，正文与结果恒在气泡，
+	// 因此流式期间与落定后渲染一致，不存在任何 unit 在两个区域之间迁移。
 	const { preflight, outcome } = useMemo(
-		() => splitPreflightAndOutcome(renderUnits, { liveTurn: splitAsLiveTurn }),
-		[renderUnits, splitAsLiveTurn]
+		() => splitPreflightAndOutcome(renderUnits),
+		[renderUnits]
 	);
 	const hidePendingActivityTextCluster =
 		showAgentWorking &&
@@ -1189,7 +1176,6 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					out.push({ kind: 'media', id: `${blockId}-media`, data: { ...baseData, unit } });
 					break;
 				case 'thinking_group':
-					if (showLiveThinkingTail) break;
 					out.push({
 						kind: 'thinking',
 						id: unit.chunks[0]?.id ?? `thinking-${index}`,
@@ -1288,9 +1274,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				<AgentPreflightShell
 					liveTurn={config.liveTurn}
 					hasOutcome={config.hasOutcome}
+					hasBody={config.hasBody}
 					awaitingAsyncWork={config.awaitingAsyncWork}
 					onStopAwaitingAsyncWork={config.onStopAwaitingAsyncWork}
 					phase={config.phase}
+					statusNote={config.statusNote}
 					tokenUsage={config.tokenUsage}
 					instantToggle={config.instantToggle}
 					shouldInstantToggle={config.shouldInstantToggle}
@@ -1546,19 +1534,13 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		if (u.type === 'markdown') return u.text.trim().length > 0;
 		return true;
 	});
-	const showLiveThinkingTailInOutcome = showLiveThinkingTail && hasOutcome;
-	const showLiveThinkingTailAfterPreflight = showLiveThinkingTail && !showLiveThinkingTailInOutcome;
-	const hasPreflightShellContent = preflight.some((u) => {
-		if (u.type === 'thinking_group' && showLiveThinkingTail) {
-			return false;
-		}
-		if (u.type === 'markdown') return u.text.trim().length > 0;
-		if (u.type === 'outcome_marker') return false;
-		return true;
-	});
+	// 壳内是否有可展开的过程内容：只认带正文的思考 / 活动，空思考不渲染空壳
+	const hasPreflightShellContent = preflightHasContent(preflight);
 
 	if (renderMode === 'preflight') {
-		if (!hasPreflightShellContent && !showLiveThinkingTailAfterPreflight) return null;
+		// info 流式期间壳恒在（即使过程内容尚未到达）：壳头承载「正在思考（状态补充）」，
+		// info 让收起/展开与请求状态始终有落点；非流式仅在有过程内容时渲染，避免历史空壳。
+		if (!hasPreflightShellContent && !showAgentWorking) return null;
 		// 过程区壳块：壳配置与壳内子块均通过注册表注入
 		const preflightShellBlock: IdeMarkdownBlock = {
 			kind: 'preflight',
@@ -1571,10 +1553,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				preflightConfig: {
 					liveTurn: showAgentWorking,
 					hasOutcome,
+					hasBody: hasPreflightShellContent,
 					awaitingAsyncWork,
 					phase: liveThoughtMeta?.phase ?? (showAgentWorking ? 'thinking' : 'done'),
 					tokenUsage: liveThoughtMeta?.tokenUsage ?? null,
 					instantToggle: preflightInstantToggle,
+					statusNote: preflightStatusNote,
 					shouldInstantToggle: shouldInstantTogglePreflight,
 					onLayoutChange: onPreflightLayoutChange,
 					onStopAwaitingAsyncWork,
@@ -1589,14 +1573,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 					style={rootTurnFocusFillStyle}
 				>
-					{hasPreflightShellContent ? (
-						<Markdown<IdeMarkdownBlock>
-							bare
-							blocks={[preflightShellBlock]}
-							renderers={ideRenderers}
-						/>
-					) : null}
-					{showLiveThinkingTailAfterPreflight ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
+					<Markdown<IdeMarkdownBlock>
+						bare
+						blocks={[preflightShellBlock]}
+						renderers={ideRenderers}
+					/>
 				</div>
 			</DynamicUiFenceModeContext.Provider>
 		);
@@ -1606,7 +1587,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		if (!hasOutcome) {
 			// info 回合已结束且无 outcome：不渲染带填充高度的占位块，否则末轮会留下一大片空白
 			// info 流式期间保留占位块（填充高度用于稳定布局，避免 outcome 到达时跳动）
-			if (!showAgentWorking && !preserveLivePreflight) {
+			if (!showAgentWorking) {
 				return null;
 			}
 			return (
@@ -1631,7 +1612,6 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 							enabled={typewriter}
 							agentStreaming={showAgentWorking}
 						/>
-						{showLiveThinkingTailInOutcome ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 					</div>
 				</DynamicUiFenceModeContext.Provider>
 			);
@@ -1648,7 +1628,6 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 						blocks={buildIdeBlocks(outcome, false)}
 						renderers={ideRenderers}
 					/>
-					{showLiveThinkingTailInOutcome ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 				</div>
 			</DynamicUiFenceModeContext.Provider>
 		);
@@ -1728,7 +1707,6 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					blocks={buildIdeBlocks(renderUnits, false)}
 					renderers={ideRenderers}
 				/>
-				{showLiveThinkingTail ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 			</div>
 		</DynamicUiFenceModeContext.Provider>
 	);

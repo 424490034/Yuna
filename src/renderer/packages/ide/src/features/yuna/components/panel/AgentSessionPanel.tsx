@@ -516,26 +516,43 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 								</div>
 							)
 						)}
-						{/* 运行中实时轨迹：思考 + 工具活动，打字机跟随输出 */}
+						{/* 运行中实时轨迹：过程区（思考/活动）与正文分两行渲染，与主对话同一套切分规则 */}
 						{isWorking && (liveThinking || livePreflightContent) ? (
-							<div className="ref-msg-slot ref-msg-slot--assistant">
-								<div className="ref-msg-assistant-body">
-									<ChatMarkdown
-										{...markdownShared}
-										content={livePreflightContent}
-										showAgentWorking
-										typewriter
-										renderMode="preflight"
-										preserveLivePreflight
-										liveThoughtMeta={{
-											phase: livePreflightContent ? 'streaming' : 'thinking',
-											elapsedSeconds: 0,
-											streamingThinking: liveThinking,
-											tokenUsage: usage,
-										}}
-									/>
+							<>
+								<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
+									<div className="ref-msg-assistant-body">
+										<ChatMarkdown
+											{...markdownShared}
+											content={livePreflightContent}
+											showAgentWorking
+											renderMode="preflight"
+											liveThoughtMeta={{
+												phase: livePreflightContent ? 'streaming' : 'thinking',
+												elapsedSeconds: 0,
+												streamingThinking: liveThinking,
+												tokenUsage: usage,
+											}}
+										/>
+									</div>
 								</div>
-							</div>
+								<div className="ref-msg-slot ref-msg-slot--assistant">
+									<div className="ref-msg-assistant-body">
+										<ChatMarkdown
+											{...markdownShared}
+											content={livePreflightContent}
+											showAgentWorking
+											typewriter
+											renderMode="outcome"
+											liveThoughtMeta={{
+												phase: livePreflightContent ? 'streaming' : 'thinking',
+												elapsedSeconds: 0,
+												streamingThinking: liveThinking,
+												tokenUsage: usage,
+											}}
+										/>
+									</div>
+								</div>
+							</>
 						) : null}
 						{/* 终态兜底正文：无消息记录但存在存档时回放 */}
 						{fallbackOutcomeContent ? (

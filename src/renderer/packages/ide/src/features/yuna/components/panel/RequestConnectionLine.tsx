@@ -1,6 +1,9 @@
 /**
  * 流式请求连接线：pending 回复无进度时展示请求相位（等待响应/重试倒计时/等待首事件/无数据），
  * 恢复出数据后收起；请求落定若发生重试或长静默，保留一条静默提示。数据源为 request_trace 快照。
+ *
+ * 注意：agent / plan 拆分布局的过程区壳头已把同一份状态并进「正在思考（…）」，
+ * 该组件只在这些布局之外（整段渲染的单气泡）作为独立状态行使用，避免同屏两处重复。
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { TFunction } from '../../i18n';
@@ -16,9 +19,8 @@ import {
 	computeRequestPhase,
 	requestNoteParts,
 	shouldShowLiveLine,
-	type RequestNotePart,
-	type RequestPhase,
 } from '../../utils/requestTracePhase';
+import { formatRequestNoteText, formatRequestPhaseText } from '../../utils/requestStatusText';
 
 type Props = {
 	/** 翻译函数 */
@@ -28,55 +30,6 @@ type Props = {
 	/** 是否正在等待回复 */
 	awaitingReply: boolean;
 };
-
-/** 整秒（连接线计数不抖十分位） */
-function wholeSeconds(ms: number): number {
-	return Math.max(0, Math.floor(ms / 1000));
-}
-
-/** 相位文案 */
-function phaseText(t: TFunction, phase: RequestPhase): string {
-	switch (phase.kind) {
-		case 'sent':
-			return phase.attempt > 1
-				? t('agent.requestTrace.sentAttempt', {
-						attempt: phase.attempt,
-						seconds: wholeSeconds(phase.sinceMs),
-					})
-				: t('agent.requestTrace.sent', { seconds: wholeSeconds(phase.sinceMs) });
-		case 'waiting':
-			return t('agent.requestTrace.waiting', {
-				status: phase.status !== undefined ? ` ${phase.status}` : '',
-				seconds: wholeSeconds(phase.sinceMs),
-			});
-		case 'receiving':
-			return t('agent.requestTrace.receiving', { count: phase.frames });
-		case 'silent':
-			return (
-				t('agent.requestTrace.silent', { seconds: wholeSeconds(phase.silenceMs) }) +
-				(phase.pingAgoMs !== undefined
-					? ` · ${t('agent.requestTrace.pingAgo', { seconds: wholeSeconds(phase.pingAgoMs) })}`
-					: '')
-			);
-		case 'retrying':
-			return t('agent.requestTrace.retrying', { seconds: wholeSeconds(phase.remainingMs) });
-		case 'ended':
-			return t('agent.requestTrace.ended', { seconds: wholeSeconds(phase.agoMs) });
-	}
-}
-
-/** 落定提示文案 */
-function noteText(t: TFunction, parts: RequestNotePart[]): string {
-	return parts
-		.map((part) =>
-			part.kind === 'retries'
-				? part.cause
-					? t('agent.requestTrace.noteRetriesCause', { count: part.count, cause: part.cause })
-					: t('agent.requestTrace.noteRetries', { count: part.count })
-				: t('agent.requestTrace.noteSilence', { seconds: wholeSeconds(part.ms) }),
-		)
-		.join(' · ');
-}
 
 /** 流式请求连接线组件（无追踪零痕迹） */
 export function RequestConnectionLine({ t, threadId, awaitingReply }: Props) {
@@ -136,7 +89,7 @@ export function RequestConnectionLine({ t, threadId, awaitingReply }: Props) {
 				aria-live="polite"
 			>
 				<span className="ref-request-line__spinner" aria-hidden />
-				<span className="ref-request-line__text">{phaseText(t, phase)}</span>
+				<span className="ref-request-line__text">{formatRequestPhaseText(t, phase)}</span>
 			</div>
 		);
 	}
@@ -144,7 +97,7 @@ export function RequestConnectionLine({ t, threadId, awaitingReply }: Props) {
 	if (!awaitingReply && noteParts.length > 0) {
 		return (
 			<div className="ref-request-line ref-request-line--note" role="status">
-				<span className="ref-request-line__note">{noteText(t, noteParts)}</span>
+				<span className="ref-request-line__note">{formatRequestNoteText(t, noteParts)}</span>
 			</div>
 		);
 	}

@@ -1,7 +1,7 @@
 /**
  * 助手消息朗读文本提取
  *
- * 与渲染层保持同一套切分逻辑：agent/plan 模式收在「正在分析…」壳内的过程叙述
+ * 与渲染层保持同一套切分逻辑：agent/plan 模式下收在过程区壳内的过程叙述
  * （preflight 区）与思考块不朗读，只朗读 assistant 气泡外显正文（outcome 区）；
  * 非协议消息（ask/debug 等整段直出）全文朗读。
  */
@@ -46,7 +46,7 @@ export function buildAssistantSpeakText(content: string): string {
       units.push({ type: 'thinking_group', chunks: [seg] });
     }
   }
-  const { outcome } = splitPreflightAndOutcome(units, { liveTurn: false });
+  const { outcome } = splitPreflightAndOutcome(units);
   // info outcome 区与 assistant 气泡外显内容一致：拼接其中 markdown 文本（工具卡/思考块天然排除）
   const spoken = outcome
     .filter((unit): unit is SpeakableSegment => unit.type === 'markdown')

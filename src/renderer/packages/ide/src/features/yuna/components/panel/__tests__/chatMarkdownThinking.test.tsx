@@ -66,6 +66,19 @@ describe('ChatMarkdown 历史 thinking', () => {
 		expect(container.textContent).toContain('检查仓库结构');
 	});
 
+	it('过程区壳头把请求诊断状态渲染进括号', () => {
+		const { container } = renderMarkdown({
+			content: '最终答案',
+			thinking: '检查仓库结构',
+			agentUi: true,
+			renderMode: 'preflight',
+			preflightStatusNote: '流静默 138s',
+		});
+
+		const note = container.querySelector('.ref-preflight-shell-status-note');
+		expect(note?.textContent).toContain('流静默 138s');
+	});
+
 	it('agent 模式 outcome 区不重复渲染历史 thinking', () => {
 		const { container } = renderMarkdown({
 			content: '最终答案',

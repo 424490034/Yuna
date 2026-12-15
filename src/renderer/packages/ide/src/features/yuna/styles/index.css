@@ -7082,6 +7082,27 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   background: color-mix(in srgb, var(--void-bg-3) 36%, transparent);
 }
 
+.ref-preflight-shell-toggle:disabled {
+  cursor: default;
+}
+
+.ref-preflight-shell-toggle:disabled:hover {
+  color: var(--void-fg-3);
+  background: none;
+}
+
+/* 请求诊断状态补充：以括号并进壳头文案，窄栏时省略而不挤压主文案 */
+.ref-preflight-shell-status-note {
+  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--void-fg-3);
+  opacity: 0.85;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 「停止等待」入口：取消该线程后台任务并收敛等待态（回合已结束、仅剩常驻任务时出现） */
 .ref-preflight-shell-stop {
   flex-shrink: 0;
@@ -7133,8 +7154,18 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   }
 }
 
-.ref-preflight-shell-summary {
+/* 壳头主文案与状态补充同组：补充文案紧跟文案，挤压时先省略主文案尾部 */
+.ref-preflight-shell-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ref-preflight-shell-summary {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7299,17 +7330,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-size: 11px;
   color: var(--void-fg-3);
   opacity: 0.75;
-}
-
-.ref-live-thinking-status {
-  display: inline-flex;
-  align-self: flex-start;
-  min-width: 0;
-  padding: 2px 0;
-  font-size: 12px;
-  line-height: 1.45;
-  font-weight: 500;
-  letter-spacing: 0;
 }
 
 .ref-live-thinking-status-text {

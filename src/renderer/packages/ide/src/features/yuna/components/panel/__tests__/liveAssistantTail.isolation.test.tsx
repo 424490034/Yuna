@@ -29,6 +29,7 @@ function buildTailProps(): LiveAssistantTailProps {
 	return {
 		variant: 'assistant',
 		t: (key: string) => key,
+		threadId: 'thread-test',
 		composerMode: 'ask',
 		awaitingReply: true,
 		awaitingAsyncWork: false,

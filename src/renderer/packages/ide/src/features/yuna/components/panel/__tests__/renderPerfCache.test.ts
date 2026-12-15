@@ -42,6 +42,7 @@ function buildFrame(overrides: Partial<LiveTailFrameData> = {}): LiveTailFrameDa
 		thoughtStreamingThinking: '思考',
 		streaming: '正文',
 		streamingThinking: '思考',
+		requestStatus: null,
 		toolPreview: null,
 		liveBlocks: {},
 		revertedFiles: new Set<string>(),

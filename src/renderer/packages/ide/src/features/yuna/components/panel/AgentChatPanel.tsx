@@ -104,6 +104,7 @@ import { LiveAssistantTail } from './LiveAssistantTail';
 // info 流式请求连接线：无进度相位与落定静默提示，尾部独立挂载
 import { RequestConnectionLine } from './RequestConnectionLine';
 import { useRequestLineMounted } from '../../hooks/requestTraceStore';
+import { useSettledRequestNoteText } from '../../hooks/useRequestStatusText';
 // info 消息行稳定 key：优先用落库消息 id，避免下标漂移导致重挂载
 import { buildChatRowId } from '../../utils/chatRowKey';
 // info 长会话窗口预算：贴底时回收顶部多余挂载行，限制同时挂载的 DOM 行数
@@ -217,7 +218,7 @@ export type AgentChatPanelProps = {
 	inlineResendRootRef: RefObject<HTMLDivElement | null>;
 	onMessagesScroll: () => void;
 	awaitingReply: boolean;
-	/** 「回合已结束、只剩后台任务在跑」：壳头据此改文案，不再表现为「正在分析…」 */
+	/** 「回合已结束、只剩后台任务在跑」：壳头据此改文案，不再表现为「正在思考…」 */
 	awaitingAsyncWork?: boolean;
 	/** 通用续跑进行中提示（续跑轮次/原因；useAgentChatPanelProps messageGroup 透传） */
 	continuationNotice?: { round: number; maxRounds: number; reason: string } | null;
@@ -584,6 +585,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const liveAssistantActive = useLiveAssistantActive(awaitingReply);
 	// info 请求连接线是否挂载：存活追踪或带异常记录的落定追踪（保留静默提示）
 	const requestLineMounted = useRequestLineMounted(currentId);
+	// info 请求落定异常提示：agent/plan 布局并进过程区壳头括号，不再单独占一行
+	const settledRequestNote = useSettledRequestNoteText(currentId, t);
+	// info 过程区壳头承接状态行：这两种布局才有独立过程区，其余布局继续用连接线行
+	const preflightCarriesRequestStatus = composerMode === 'agent' || composerMode === 'plan';
 	// info team 模式实时回复由团队快照渲染，不挂 live 助手尾部
 	const hasLiveTail = composerMode !== 'team' && liveAssistantActive;
 	// info 实时 TODO：从 live blocks 派生，仅在 TODO 变化时返回新引用
@@ -2853,6 +2858,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 
 		const { agentOrPlanStreaming, awaitingAsyncWorkHere } =
 			computeAssistantRuntime(assistantIdx);
+		// info 落定异常提示只挂在本轮末条过程区壳头，且仅在壳头承接状态行的布局下（其余布局由连接线展示）
+		const showSettledNote =
+			preflightCarriesRequestStatus &&
+			!awaitingReply &&
+			assistantIdx === lastAssistantMessageIndex;
 
 		// 完整复用 assistant 气泡的双层 DOM（slot + body），让浏览器自动产出与下方
 		// assistant 气泡 .ref-md-root--agent-chat 完全相同的内容宽度，无须任何手动计算。
@@ -2888,8 +2898,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							awaitingAsyncWork={awaitingAsyncWorkHere}
 							onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
 							renderMode="preflight"
-							preserveLivePreflight={false}
 							typewriter={false}
+							preflightStatusNote={showSettledNote ? settledRequestNote ?? undefined : undefined}
 							shouldInstantTogglePreflight={shouldInstantTogglePreflight}
 							onPreflightLayoutChange={notifyPreflightLayoutChange}
 						/>
@@ -3410,6 +3420,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	if (hasLiveTail) {
 		const liveTailProps = {
 			t,
+			threadId: currentId,
 			composerMode,
 			awaitingReply,
 			awaitingAsyncWork,
@@ -3455,8 +3466,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			content: <LiveAssistantTail variant="assistant" {...liveTailProps} />,
 		});
 	}
-	// info 流式请求连接线：挂在 live 助手尾部之后；落定后仍保留异常静默提示
-	if (requestLineMounted && currentId && composerMode !== 'team') {
+	// info 流式请求连接线：agent/plan 的过程区壳头已承接同一份状态，这里只服务其余布局；落定后保留异常静默提示
+	if (requestLineMounted && currentId && composerMode !== 'team' && !preflightCarriesRequestStatus) {
 		const requestLineRowId = `row-${conversationRenderKey}-request-line`;
 		renderedChatRows.push({
 			key: requestLineRowId,
