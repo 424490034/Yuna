@@ -18,7 +18,7 @@ jest.mock('../../../apis/browserRelay', () => ({
 const DEFAULT_VALUE: CapabilitySettings = {
   browserEngine: 'builtin',
   externalBrowserMode: 'auto',
-  computerEnabled: false,
+  relayBrowser: 'auto',
 };
 
 /** Relay 状态替身 */
@@ -76,7 +76,7 @@ describe('SettingsExternalCallsPanel', () => {
     await waitFor(() => expect(relayRequest).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: '安装扩展' }));
     await waitFor(() =>
-      expect(relayRequest).toHaveBeenCalledWith({ data: { action: 'install' } }),
+      expect(relayRequest).toHaveBeenCalledWith({ data: { action: 'installV2' } }),
     );
   });
 

@@ -29,6 +29,38 @@ function baseInput() {
   };
 }
 
+describe('buildDshCompositionYaml 0.3.0 行契约', () => {
+  test('会话存储与投影数据面按新服务行挂载', () => {
+    const yaml = buildDshCompositionYaml(baseInput());
+    // info 0.3.0 起 dsh-session 不再提供服务：会话存储由 session-store 提供
+    expect(yaml).toContain('id: session-store');
+    expect(yaml).toMatch(/runtime\/session-store\.mjs/);
+    // info 投影与 agent-loop 依赖 sessionData：持久化实现必须挂载
+    expect(yaml).toContain('id: session-data');
+    expect(yaml).toMatch(/runtime\/session-data-persisted\.mjs/);
+  });
+
+  test('工作区目录与原生工具执行器行存在', () => {
+    const yaml = buildDshCompositionYaml(baseInput());
+    expect(yaml).toContain('id: working-directory');
+    expect(yaml).toMatch(/runtime\/working-directory\.mjs/);
+    expect(yaml).toContain('id: working-directory-context');
+    expect(yaml).toContain('id: tool-registry-native');
+  });
+
+  test('已停发的 invariants 行不再出现', () => {
+    const yaml = buildDshCompositionYaml(baseInput());
+    expect(yaml).not.toContain('dsh-invariants');
+    expect(yaml).not.toContain('/invariant');
+  });
+
+  test('人格基底写入 personaPrefix（新 schema 字段）', () => {
+    const yaml = buildDshCompositionYaml({ ...baseInput(), persona: '人格文本' });
+    expect(yaml).toContain('personaPrefix: 人格文本');
+    expect(yaml).not.toMatch(/^\s+persona:/m);
+  });
+});
+
 describe('buildDshCompositionYaml extraPlugins', () => {
   test('缺省 extraPlugins 不追加条目', () => {
     const yaml = buildDshCompositionYaml(baseInput());

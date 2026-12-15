@@ -353,6 +353,24 @@ try {
     ),
   );
 
+  // info CUA 共享纹理原生插件（hop/ingress/frame-forwarding）：按目标平台架构编译进 resources/binaries。
+  if (target.platformKey === 'win' || target.platformKey === 'mac') {
+    records.push(
+      runSerial('CUA 共享纹理原生构建', `node scripts/build-cua-native.mjs --arch ${target.arch}`),
+    );
+    // info CUA 平台 helper（app-cast / cua-animations）原生构建
+    records.push(
+      runSerial('CUA 平台 helper 构建', `node scripts/build-cua-helpers.mjs --arch ${target.arch}`),
+    );
+    // info CUA 四类产物与 MCP 启动入口汇集到 resources/binaries/<platform>-<arch>
+    records.push(
+      runSerial(
+        'CUA 产物落位',
+        `node scripts/stage-cua-artifacts.mjs --platform ${target.platformKey} --arch ${target.arch}`,
+      ),
+    );
+  }
+
   // 阶段 2：构建任务并行执行
   const parallelTasks = [
     // SKIP 预装技能：产物已在上方串行生成，Vite 加载配置时仅做指纹校验并复用，避免二次构建与并发写冲突

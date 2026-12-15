@@ -62,4 +62,54 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(readBundlePatchRowsFromDir).toBeDefined();
     expect(rows.some((row) => row.id === 'llm')).toBe(true);
   });
+
+  it('追加桌面控制（CUA）行：开关行 + 组行与平台子行', () => {
+    // info 共享纹理桥行（frame-forwarding 的 ctx.sharedTexture 来源）
+    expect(rows.find((row) => row.id === 'shared-texture')?.name).toBe('@deepseek-ai/dsh-shared-texture');
+    const uiCua = rows.find((row) => row.id === 'ui-cua');
+    expect(uiCua?.name).toBe('@deepseek-ai/dsh-cua');
+    // info 非 darwin/win32 平台整行表达式禁用（求值归 Loader）
+    expect(readRowDisabledExpr(uiCua ?? { id: 'x', name: 'y' })).toEqual({
+      __jsExpr: "process.platform !== 'darwin' && process.platform !== 'win32'",
+    });
+
+    const groupRow = rows.find((row) => row.id === 'cua-runtime');
+    expect(groupRow?.group).toBe(true);
+    expect(groupRow?.name).toBe('@deepseek-ai/dsh-cua/runtime-group');
+    const children = (groupRow?.config ?? []) as Array<Record<string, unknown>>;
+    expect(children.map((child) => child.id)).toEqual([
+      'cua-provider-registry',
+      'cua-macos',
+      'cua-windows',
+      'frame-forwarding',
+      'app-cast',
+      'cua-animations',
+    ]);
+    // info 全部子行以开关为激活条件：关闭时官方组过滤整组
+    expect(children.every((child) => (child.inject as string[]).includes('cuaEnabled'))).toBe(true);
+    // info provider 行按平台禁用，且不覆盖 agentPreset 配置（默认走 ptc 程序模式）；
+    // 本仓已落位 helper 时可注入 helperPath 指向本地原生产物
+    const windows = children.find((child) => child.id === 'cua-windows');
+    const windowsConfig = windows?.config as Record<string, unknown> | undefined;
+    expect(windowsConfig?.agentPreset).toBeUndefined();
+    expect(windowsConfig?.offerSkill).toBe(true);
+    expect(
+      windowsConfig?.helperPath === undefined || String(windowsConfig.helperPath).endsWith('dsh-cua-windows.exe'),
+    ).toBe(true);
+    expect(windows?.disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" });
+    const macOS = children.find((child) => child.id === 'cua-macos');
+    const macOSConfig = macOS?.config as Record<string, unknown> | undefined;
+    expect(macOSConfig?.offerSkill).toBe(true);
+    expect(macOS?.disabled).toEqual({ __jsExpr: "process.platform !== 'darwin'" });
+    // info provider 技能配置不得写入 ui-cua 开关行（四项开关契约保持独立）
+    const uiCuaConfig = uiCua?.config as Record<string, unknown> | undefined;
+    expect(uiCuaConfig?.offerSkill).toBeUndefined();
+  });
+
+  it('追加行位于官方行之后（官方行顺序不变）', () => {
+    const lastBase = rows.findIndex((row) => row.id === 'llm-deepseek-account');
+    const uiCuaIndex = rows.findIndex((row) => row.id === 'ui-cua');
+    expect(lastBase).toBeGreaterThan(-1);
+    expect(uiCuaIndex).toBeGreaterThan(lastBase);
+  });
 });

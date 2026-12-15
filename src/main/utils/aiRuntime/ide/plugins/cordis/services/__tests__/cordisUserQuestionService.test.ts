@@ -118,6 +118,111 @@ describe('createCordisUserQuestionService', () => {
     await expect(service.ask(buildRequest())).rejects.toMatchObject({ code: 'BAD_ANSWER' });
   });
 
+  it('审批意图全部动作标签命中选项时通过', async () => {
+    const service = createCordisUserQuestionService(
+      buildCtx(async () => ({ answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] })),
+    );
+    const answer = await service.ask({
+      questions: [
+        {
+          id: 'cua-app-access',
+          question: 'Allow computer use to control Notepad?',
+          detail: 'Read and control Notepad',
+          options: [
+            { label: 'Allow for this session' },
+            { label: 'Deny' },
+            { label: 'Always allow' },
+            { label: 'Always deny' },
+          ],
+          intent: {
+            kind: 'approval',
+            approve: 'Allow for this session',
+            reject: 'Deny',
+            remember: { approve: 'Always allow', reject: 'Always deny' },
+            subject: { name: 'Notepad' },
+            display: {
+              question: { en: 'Allow computer use?', zh: '允许使用电脑？' },
+              detail: { en: 'Read and control Notepad' },
+            },
+          },
+        },
+      ],
+    });
+    expect(answer).toEqual({ answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] });
+  });
+
+  it('审批意图 remember 标签未提供选项时报 BAD_INTENT', async () => {
+    const service = createCordisUserQuestionService(buildCtx(async () => undefined));
+    await expect(
+      service.ask({
+        questions: [
+          {
+            id: 'cua-app-access',
+            question: 'Allow?',
+            detail: 'scope',
+            options: [{ label: 'Allow' }, { label: 'Deny' }],
+            intent: {
+              kind: 'approval',
+              approve: 'Allow',
+              reject: 'Deny',
+              remember: { approve: 'Always allow', reject: 'Always deny' },
+            },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_INTENT' });
+  });
+
+  it('审批意图选项数量与动作标签不一致时报 BAD_INTENT', async () => {
+    const service = createCordisUserQuestionService(buildCtx(async () => undefined));
+    await expect(
+      service.ask({
+        questions: [
+          {
+            id: 'cua-app-access',
+            question: 'Allow?',
+            detail: 'scope',
+            options: [{ label: 'Allow' }, { label: 'Deny' }, { label: 'Extra' }],
+            intent: { kind: 'approval', approve: 'Allow', reject: 'Deny' },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_INTENT' });
+  });
+
+  it('审批意图不允许一题多问或复选', async () => {
+    const service = createCordisUserQuestionService(buildCtx(async () => undefined));
+    const approvalQuestion = {
+      id: 'cua-app-access',
+      question: 'Allow?',
+      detail: 'scope',
+      options: [{ label: 'Allow' }, { label: 'Deny' }],
+      intent: { kind: 'approval' as const, approve: 'Allow', reject: 'Deny' },
+    };
+    await expect(
+      service.ask({ questions: [approvalQuestion, { ...approvalQuestion, id: 'q2' }] }),
+    ).rejects.toMatchObject({ code: 'BAD_INTENT' });
+    await expect(
+      service.ask({ questions: [{ ...approvalQuestion, multiSelect: true }] }),
+    ).rejects.toMatchObject({ code: 'BAD_INTENT' });
+  });
+
+  it('审批意图缺 detail 时报 BAD_INTENT', async () => {
+    const service = createCordisUserQuestionService(buildCtx(async () => undefined));
+    await expect(
+      service.ask({
+        questions: [
+          {
+            id: 'cua-app-access',
+            question: 'Allow?',
+            options: [{ label: 'Allow' }, { label: 'Deny' }],
+            intent: { kind: 'approval', approve: 'Allow', reject: 'Deny' },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_INTENT' });
+  });
+
   it('错误实例带稳定 name', () => {
     const error = new CordisUserQuestionError('boom', 'X');
     expect(error.name).toBe('CordisUserQuestionError');

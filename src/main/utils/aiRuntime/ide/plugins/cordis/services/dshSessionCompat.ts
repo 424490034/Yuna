@@ -1,17 +1,13 @@
 /**
  * dshSessionCompat — DSH 插件会话面兼容层。
  *
- * 背景：DSH 生态插件通过 `exec.agent.session.append(type, data)` 写事件溯源会话日志，
+ * 背景：DSH 生态插件通过 `agent.session.append(type, data)` 写事件溯源会话日志，
  * 而 IDE 的会话模型不是事件日志。为了让这些插件不改一行代码即可运行，
- * 本层提供最小 `agent.session` 兼容面：把已知事件类型投影为宿主可消费的上下文文本，
- * 交给 IDE 既有「钩子附加上下文」管道在下一 step 注入模型。
- *
- * 口径：
- *   - 已识别事件（todo/write）投影为结构化任务清单文本
- *   - 未识别事件按通用 JSON 投影（保证插件行为可见，不静默丢弃）
- *   - 会话作用域由调用方传入（IDE 的 threadId），空作用域时只记录不注入
+ * 本层提供事件日志、只读视图、代理门面与作用域上下文兼容面，并把已知事件
+ * 投影为宿主可消费的上下文文本，交给 IDE 既有「钩子附加上下文」管道注入模型。
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createRequire } from 'node:module';
 
 import {
   buildHookContextScopeKey,
@@ -43,6 +39,9 @@ export interface DshSessionRecordedEvent {
   surfaceOp?: unknown;
 }
 
+/** 会话日志事件（与官方 SessionEvent 契约同一形状） */
+export type DshSessionLogEvent = DshSessionRecordedEvent;
+
 /** 会话事件广播器（cordisEventBus 注册：把门面记录的事件派发到 session/event 总线） */
 type DshSessionEventBroadcaster = (
   session: DshAgentSessionFacade,
@@ -65,7 +64,11 @@ interface DshSessionController {
     sourceEventSeqs?: unknown;
   }) => DshSessionRecordedEvent;
   /** 插件 session.append 入口：记录 + 上下文投影 + 广播 */
-  appendPluginEvent: (type: string, data?: unknown, opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown }) => DshSessionRecordedEvent;
+  appendPluginEvent: (
+    type: string,
+    data?: unknown,
+    opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown },
+  ) => DshSessionRecordedEvent;
 }
 
 /** 模型可见消息事件类型（官方 surface 节点来源） */
@@ -293,6 +296,19 @@ interface DshTodoItem {
 /** 会话作用域解析器（返回当前 IDE 会话线程 id；无会话时返回 null） */
 export type DshSessionScopeResolver = () => string | null;
 
+/** 会话来源分类（与官方 SessionHeader.origin 一致；缺省为普通会话） */
+export type DshSessionOrigin = 'subagent' | 'side' | 'rewind';
+
+/**
+ * 校验来源分类，非法值视为普通会话
+ *
+ * @param origin 来源值
+ * @returns 合法来源枚举或 undefined
+ */
+export function normalizeDshSessionOrigin(origin: unknown): DshSessionOrigin | undefined {
+  return origin === 'subagent' || origin === 'side' || origin === 'rewind' ? origin : undefined;
+}
+
 /** 会话工作目录解析器（返回当前会话工作区绝对路径；无工作区时返回 null） */
 export type DshSessionCwdResolver = () => string | null;
 
@@ -301,6 +317,21 @@ export type DshAgentMessageDeliverer = (
   mode: 'followup' | 'steer' | 'inject',
   text: string,
 ) => boolean;
+
+/** 会话取消处理器 */
+export type DshAgentCancelHandler = (cause?: unknown, options?: unknown) => void;
+
+/** 模型路由（agent.options 与请求头配置的最小面） */
+export interface DshAgentModelRoute {
+  /** provider 标识 */
+  provider?: string;
+  /** 模型标识 */
+  model?: string;
+  /** 推理强度 */
+  reasoningEffort?: string;
+  /** 最大输出 token */
+  maxTokens?: number;
+}
 
 /** 模块级作用域解析器 */
 let scopeResolver: DshSessionScopeResolver = () => null;
@@ -328,12 +359,20 @@ export function runWithDshSessionScope<T>(
   return execScope.run(scope, task);
 }
 
-/** 读取当前会话线程 id（ALS 优先，全局 resolver 兜底） */
+/**
+ * 读取当前会话线程 id（ALS 优先，全局 resolver 兜底）
+ *
+ * @returns 会话线程 id 或 null
+ */
 export function currentDshSessionThreadId(): string | null {
   return currentSessionThreadId();
 }
 
-/** 读取当前会话线程 id（模块内部用） */
+/**
+ * 读取当前会话线程 id（模块内部用）
+ *
+ * @returns 会话线程 id 或 null
+ */
 function currentSessionThreadId(): string | null {
   const stored = execScope.getStore();
   if (stored) {
@@ -342,7 +381,11 @@ function currentSessionThreadId(): string | null {
   return scopeResolver();
 }
 
-/** 读取当前会话工作目录（ALS 优先，全局 resolver 兜底） */
+/**
+ * 读取当前会话工作目录（ALS 优先，全局 resolver 兜底）
+ *
+ * @returns 工作区绝对路径或 null
+ */
 function currentSessionCwd(): string | null {
   const stored = execScope.getStore();
   if (stored) {
@@ -432,6 +475,34 @@ function projectSessionEventToContext(event: DshSessionEvent, threadId: string |
   enqueueHookAdditionalContext(buildHookContextScopeKey({ threadId }), [rendered]);
 }
 
+/** 宿主内部生命周期事件类型（写日志但不投影到模型上下文） */
+const INTERNAL_SESSION_EVENT_TYPES = new Set([
+  'turn/start',
+  'turn/end',
+  'step/start',
+  'step/end',
+  'model/selection',
+  'request/header',
+  'request/context',
+  'message/append',
+  'message.append',
+  'session/placeholder',
+]);
+
+/**
+ * 追加事件投影并进入会话上下文队列（内部生命周期事件跳过）
+ *
+ * @param threadId 会话线程 id
+ * @param type 事件类型
+ * @param data 事件数据
+ */
+function enqueueSessionProjection(threadId: string, type: string, data: unknown): void {
+  if (INTERNAL_SESSION_EVENT_TYPES.has(type)) {
+    return;
+  }
+  projectSessionEventToContext({ type, data }, threadId || null);
+}
+
 /** 兼容的 DSH 会话面 */
 export interface DshSessionCompat {
   /**
@@ -495,12 +566,49 @@ function readSessionController(session: object): DshSessionController | undefine
 /** DSH 代理活动状态（官方载荷口径：仅 idle / running 两态） */
 export type DshAgentStatus = 'idle' | 'running';
 
+/** 会话状态条目（与官方 sessionData 返回形状一致） */
+export interface DshSessionStateEntry {
+  /** 状态值 */
+  value: unknown;
+  /** 状态元信息 */
+  meta: Record<string, unknown>;
+  /** 推进错误（如有） */
+  error?: unknown;
+}
+
+/** 会话只读视图（官方 readonlyView() 消费面） */
+export interface DshAgentSessionView {
+  /** 会话 id */
+  readonly id: string;
+  /** 会话头（与门面 session.header 共享引用） */
+  readonly header: { id?: string; cwd?: string; origin?: DshSessionOrigin };
+  /** 继承事件数（宿主恒为 0） */
+  readonly inheritedEventCount: number;
+  /** 当前事件总数 */
+  readonly seq: number;
+  /** 按序号读取事件 */
+  eventAt: (seq: number) => DshSessionLogEvent | undefined;
+  /** 读取半开区间事件快照 */
+  snapshotEvents: (from?: number, to?: number) => readonly DshSessionLogEvent[];
+  /** 读取单个状态键 */
+  getState: (key: string) => DshSessionStateEntry | undefined;
+  /** 读取多个状态键 */
+  getStates: (keys?: readonly string[]) => {
+    asOfSeq: number;
+    states: Record<string, unknown>;
+    meta: Record<string, unknown>;
+    error?: unknown;
+  };
+  /** surface 只读面 */
+  surface: { nodes: readonly number[] };
+}
+
 /** 会话兼容面（append + header；header 供插件推断会话标识与相对路径基准） */
 export interface DshAgentSessionFacade extends DshSessionCompat {
   /** 会话 id（等于 IDE 线程 id；插件按 session.id 做登记/比对） */
   id: string;
   /** 会话头（缺失字段不伪造） */
-  header: { id?: string; cwd?: string };
+  header: { id?: string; cwd?: string; origin?: DshSessionOrigin };
   /** 继承事件数（宿主无 fork 继承，恒 0） */
   inheritedEventCount: number;
   /** 首个可发布事件序号（宿主会话从 0 开始） */
@@ -527,9 +635,9 @@ export interface DshAgentSessionFacade extends DshSessionCompat {
   /**
    * 当前生效的请求头（官方口径：无 header 折叠时为 undefined）
    *
-   * @returns 最新 request/header 折叠结果
+   * @returns 最新请求头折叠结果
    */
-  requestHeader: () => unknown;
+  requestHeader: () => Record<string, unknown> | undefined;
   /**
    * 最新路由上下文（官方 request/context 折叠）
    *
@@ -612,6 +720,31 @@ export interface DshAgentSessionFacade extends DshSessionCompat {
    * @returns 派生消息或 null
    */
   deriveEventMessage: (event: DshSessionRecordedEvent | undefined) => unknown;
+  /**
+   * 返回稳定的只读视图对象（官方 readonlyView 消费面）
+   *
+   * @returns 只读视图
+   */
+  readonlyView: () => DshAgentSessionView;
+  /**
+   * 读取单个状态键（委托根上下文 sessionData）
+   *
+   * @param key 状态键
+   * @returns 状态条目或 undefined
+   */
+  getState: (key: string) => DshSessionStateEntry | undefined;
+  /**
+   * 读取多个状态键（委托根上下文 sessionData）
+   *
+   * @param keys 状态键列表
+   * @returns 多键状态结果
+   */
+  getStates: (keys?: readonly string[]) => {
+    asOfSeq: number;
+    states: Record<string, unknown>;
+    meta: Record<string, unknown>;
+    error?: unknown;
+  };
 }
 
 /**
@@ -619,15 +752,30 @@ export interface DshAgentSessionFacade extends DshSessionCompat {
  *
  * @param threadId 会话线程 id
  * @param cwd 会话工作区根
+ * @param origin 会话来源分类
+ * @param readLegacyRequestHeader 宿主路由同步的请求头兜底读取器
  * @returns 门面会话
  */
-function createFacadeSession(threadId: string, cwd?: string | null): DshAgentSessionFacade {
+function createFacadeSession(
+  threadId: string,
+  cwd?: string | null,
+  origin?: DshSessionOrigin,
+  readLegacyRequestHeader?: () => Record<string, unknown> | undefined,
+): DshAgentSessionFacade {
   /** 追加式事件日志（下标即 seq） */
   const log: DshSessionRecordedEvent[] = [];
   /** 全量快照缓存（append 后失效） */
   let fullSnapshot: readonly DshSessionRecordedEvent[] | undefined;
   /** 当前正在同步广播的事件（官方 currentBatchPublication） */
   let batchPublication: DshSessionRecordedEvent | undefined;
+  /** 来源分类仅接受官方枚举值 */
+  const validOrigin = normalizeDshSessionOrigin(origin);
+  /** 会话头（缺失字段不伪造） */
+  const header: { id?: string; cwd?: string; origin?: DshSessionOrigin } = {
+    ...(threadId ? { id: threadId } : {}),
+    ...(cwd ? { cwd } : {}),
+    ...(validOrigin ? { origin: validOrigin } : {}),
+  };
 
   /**
    * 记录一条事件到日志（分配连续 seq 与 time，冻结后入日志）
@@ -661,13 +809,83 @@ function createFacadeSession(threadId: string, cwd?: string | null): DshAgentSes
     return event;
   };
 
+  /** 会话事件读取（越界返回 undefined） */
+  const eventAt = (seq: number): DshSessionRecordedEvent | undefined => {
+    if (!Number.isInteger(seq) || seq < 0 || seq >= log.length) {
+      return undefined;
+    }
+    return log[seq];
+  };
+
+  /** 读取半开区间事件快照 */
+  const snapshotEvents = (
+    fromSeq = 0,
+    toSeqExclusive = log.length,
+  ): readonly DshSessionRecordedEvent[] => {
+    if (fromSeq === 0 && toSeqExclusive === log.length) {
+      fullSnapshot ??= Object.freeze([...log]);
+      return fullSnapshot;
+    }
+    return Object.freeze(log.slice(fromSeq, toSeqExclusive));
+  };
+
+  /** surface 只读面（日志驱动的实时视图） */
+  const surface: DshAgentSessionFacade['surface'] = {
+    get nodes(): readonly number[] {
+      const nodes: number[] = [];
+      for (const event of log) {
+        if (SURFACE_EVENT_TYPES.has(event.type)) {
+          nodes.push(event.seq);
+        }
+      }
+      return Object.freeze(nodes);
+    },
+    get systemNodes(): readonly { seq: number; isEmpty: boolean }[] {
+      const nodes: { seq: number; isEmpty: boolean }[] = [];
+      for (const event of log) {
+        if (event.type !== 'system/message') {
+          continue;
+        }
+        const content = (event.data as { message?: { content?: unknown } } | undefined)?.message
+          ?.content;
+        nodes.push({ seq: event.seq, isEmpty: !Array.isArray(content) || content.length === 0 });
+      }
+      return Object.freeze(nodes);
+    },
+    get contentGeneration(): number {
+      return 0;
+    },
+    get replaceGeneration(): number {
+      return 0;
+    },
+    deriveEventMessage(event: DshSessionRecordedEvent | undefined): unknown {
+      return event ? deriveSessionEventMessage(event) : null;
+    },
+  };
+
+  /** 稳定的只读视图对象（getState/getStates 延迟委托根上下文 sessionData） */
+  const view: DshAgentSessionView = {
+    id: threadId,
+    header,
+    inheritedEventCount: 0,
+    get seq(): number {
+      return log.length;
+    },
+    eventAt,
+    snapshotEvents,
+    getState: (key: string): DshSessionStateEntry | undefined => readViewState(view, key),
+    getStates: (keys?: readonly string[]) => readViewStates(view, keys),
+    surface,
+  };
+  /** 读取单个状态键（委托根上下文 sessionData） */
+  const getState = (key: string): DshSessionStateEntry | undefined => view.getState(key);
+  /** 读取多个状态键（委托根上下文 sessionData） */
+  const getStates = (keys?: readonly string[]) => view.getStates(keys);
+
   const session: DshAgentSessionFacade = {
     // info 官方 Session 带 id：插件常以 session.id 登记/比对（缺失会传成 "undefined"）
     id: threadId,
-    header: {
-      ...(threadId ? { id: threadId } : {}),
-      ...(cwd ? { cwd } : {}),
-    },
+    header,
     inheritedEventCount: 0,
     firstLiveSeq: 0,
     firstLifecycleSeq: 0,
@@ -711,54 +929,20 @@ function createFacadeSession(threadId: string, cwd?: string | null): DshAgentSes
       return event;
     },
     // info 压缩引擎在 pre-step 读 session.requestHeader()，缺失会直接抛 TypeError
-    requestHeader: (): unknown => foldSessionRequestHeader(log),
+    requestHeader: (): Record<string, unknown> | undefined => {
+      const folded = foldSessionRequestHeader(log);
+      if (folded !== undefined) {
+        return folded as Record<string, unknown>;
+      }
+      return readLegacyRequestHeader?.();
+    },
     requestContext: (): unknown => foldSessionRequestContext(log),
     toolHistory: () => foldSessionToolHistory(log),
     // info 插件落盘刷新：宿主会话不是事件日志模型，按空操作完成
     flush: (): Promise<void> => Promise.resolve(),
-    surface: {
-      get nodes(): readonly number[] {
-        const nodes: number[] = [];
-        for (const event of log) {
-          if (SURFACE_EVENT_TYPES.has(event.type)) {
-            nodes.push(event.seq);
-          }
-        }
-        return Object.freeze(nodes);
-      },
-      get systemNodes(): readonly { seq: number; isEmpty: boolean }[] {
-        const nodes: { seq: number; isEmpty: boolean }[] = [];
-        for (const event of log) {
-          if (event.type !== 'system/message') {
-            continue;
-          }
-          const content = (event.data as { message?: { content?: unknown } } | undefined)?.message
-            ?.content;
-          nodes.push({ seq: event.seq, isEmpty: !Array.isArray(content) || content.length === 0 });
-        }
-        return Object.freeze(nodes);
-      },
-      get contentGeneration(): number {
-        return 0;
-      },
-      get replaceGeneration(): number {
-        return 0;
-      },
-      deriveEventMessage(event: DshSessionRecordedEvent | undefined): unknown {
-        return event ? deriveSessionEventMessage(event) : null;
-      },
-    },
-    eventAt: (seq: number): DshSessionRecordedEvent | undefined => log[seq],
-    snapshotEvents: (
-      fromSeq = 0,
-      toSeqExclusive = log.length,
-    ): readonly DshSessionRecordedEvent[] => {
-      if (fromSeq === 0 && toSeqExclusive === log.length) {
-        fullSnapshot ??= Object.freeze([...log]);
-        return fullSnapshot;
-      }
-      return Object.freeze(log.slice(fromSeq, toSeqExclusive));
-    },
+    surface,
+    eventAt,
+    snapshotEvents,
     ownEvents: (): readonly DshSessionRecordedEvent[] => Object.freeze([...log]),
     isOwnSeq: (seq: number): boolean => seq >= 0 && seq < log.length,
     deriveMessages: (): readonly unknown[] => {
@@ -776,6 +960,9 @@ function createFacadeSession(threadId: string, cwd?: string | null): DshAgentSes
     },
     deriveEventMessage: (event: DshSessionRecordedEvent | undefined): unknown =>
       event ? deriveSessionEventMessage(event) : null,
+    readonlyView: () => view,
+    getState,
+    getStates,
   };
   // info 内部控制器挂 Symbol.for 键：cordisEventBus 跨 chunk 副本可直接记录日志事件
   const controller: DshSessionController = {
@@ -861,6 +1048,18 @@ export interface DshAgentInboxFacade {
   clear: () => void;
 }
 
+/** 代理模型选择面 */
+export interface DshAgentModelFacade {
+  /** 当前模型选择 */
+  current: () => { provider: string; model: string; reasoningEffort?: string } | undefined;
+  /** 切换模型选择 */
+  select: (selection: {
+    provider?: string;
+    model?: string;
+    reasoningEffort?: string;
+  }) => void;
+}
+
 /** 稳定代理门面（同一 threadId 复用同一对象） */
 export interface DshAgentFacade extends Record<string, unknown> {
   /** 代理 id（等于 IDE 线程 id） */
@@ -869,42 +1068,98 @@ export interface DshAgentFacade extends Record<string, unknown> {
   session: DshAgentSessionFacade;
   /** 收件箱兼容面（官方 agent.inbox；缺失时 dsh-agent-instructions pre-step 直接 TypeError） */
   inbox: DshAgentInboxFacade;
-  /**
-   * 投递一条消息到下一轮
-   *
-   * @param message 字符串或 `{ text }`
-   */
+  /** 投递一条消息到下一轮 */
   followup: (message: { text?: unknown } | string) => void;
-  /**
-   * 投递一条消息到下一步并唤醒
-   *
-   * @param message 字符串或 `{ text }`
-   */
+  /** 投递一条消息到下一步并唤醒 */
   steer: (message: { text?: unknown } | string) => void;
   /** 只注入上下文不唤醒的投递 */
   inject: (message: { text?: unknown } | string) => void;
   /** 当前活动状态 */
   status: DshAgentStatus;
+  /** 模型路由选项（官方 agent.options） */
+  options: DshAgentModelRoute;
+  /** 模型选择面（官方 agent.model） */
+  model: DshAgentModelFacade;
+  /** 请求取消当前运行 */
+  cancel: (cause?: unknown, options?: unknown) => void;
+  /** 等待代理空闲 */
+  whenIdle: () => Promise<void>;
   /** 与代理绑定的 cordis 上下文（先用最小占位，宿主后续注入 tools 等） */
   ctx: Record<string, unknown>;
 }
 
-/**
- * 稳定代理门面缓存挂载键（跨 chunk 打包场景下定位共享单例）
- *
- * 背景：主进程产物按 chunk 切分，本模块可能被复制进多份（实测 3 份 cordisRuntime-*），
- * 各副本的模块级 Map 互相独立——门面在 chunk A 创建、官方插件在 chunk B 读到不同实例，
- * agent-scoped 事件按 facade === 过滤失配、官方 SessionStore 登记也只在单一副本生效。
- * 与 ideYunaSettingsStore 同模式：挂 globalThis 保证跨 chunk 唯一。
- */
+/** 跨 chunk 单例挂载键 */
 const DSH_AGENT_FACADES_GLOBAL_KEY = '__yuna_dsh_agent_facades__';
 const DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY = '__yuna_dsh_agent_scoped_listeners__';
+const DSH_FACADE_STATES_GLOBAL_KEY = '__yuna_dsh_agent_facade_states__';
+const DSH_ROOT_BINDING_GLOBAL_KEY = '__yuna_dsh_runtime_root_ctx__';
+const DSH_AGENT_DETACHERS_GLOBAL_KEY = '__yuna_dsh_agent_detachers__';
+const DSH_AGENT_ANNOUNCE_GLOBAL_KEY = '__yuna_dsh_agent_announce_state__';
+const DSH_AGENT_ANNOUNCE_PROMISES_GLOBAL_KEY = '__yuna_dsh_agent_announce_promises__';
+const DSH_SESSION_DETACHERS_GLOBAL_KEY = '__yuna_dsh_session_detachers__';
+const DSH_SCOPE_MODULE_GLOBAL_KEY = '__yuna_dsh_scope_module__';
 
+/** 代理门面内部状态 */
+interface DshAgentFacadeState {
+  /** 宿主路由同步的请求头快照 */
+  requestHeader?: Record<string, unknown>;
+  /** 状态值 */
+  status: DshAgentStatus;
+  /** 空闲等待者 */
+  idleWaiters: Array<() => void>;
+  /** 真实 scope 句柄（根上下文就绪后创建） */
+  scope?: DshFacadeScopeHandle;
+  /** 模型路由选项 */
+  options: DshAgentModelRoute;
+  /** 是否已销毁 */
+  disposed: boolean;
+  /** 取消处理器 */
+  cancelHandler?: DshAgentCancelHandler;
+}
+
+/** 真实 scope 句柄 */
+interface DshFacadeScopeHandle {
+  /** scoped cordis 上下文 */
+  ctx: Record<string, unknown>;
+  /** 完整异步销毁 */
+  dispose: () => unknown;
+  /** 直接销毁底层 fiber */
+  rawDispose?: () => unknown;
+}
+
+/** agent 作用域事件监听器（facade 侧注册的一条监听） */
+interface AgentScopedListener {
+  /** 所属代理门面（派发按此过滤） */
+  facade: DshAgentFacade;
+  /** 插件监听器 */
+  listener: (...args: unknown[]) => unknown;
+}
+
+/** scope 模块最小结构 */
+interface DshScopeModule {
+  createScope?: (ctx: unknown, key: unknown) => DshFacadeScopeHandle;
+  scopeTarget?: (base: unknown, key: unknown) => unknown;
+  scopeOf?: (ctx: unknown) => unknown;
+}
+
+/** 全局容器类型 */
 interface DshCompatGlobalContainer {
   [DSH_AGENT_FACADES_GLOBAL_KEY]?: Map<string, DshAgentFacade>;
   [DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY]?: Map<string, AgentScopedListener[]>;
+  [DSH_FACADE_STATES_GLOBAL_KEY]?: WeakMap<object, DshAgentFacadeState>;
+  [DSH_ROOT_BINDING_GLOBAL_KEY]?: DshRootBinding;
+  [DSH_AGENT_DETACHERS_GLOBAL_KEY]?: Map<string, () => void>;
+  [DSH_AGENT_ANNOUNCE_GLOBAL_KEY]?: Map<string, 'announcing' | 'announced'>;
+  [DSH_AGENT_ANNOUNCE_PROMISES_GLOBAL_KEY]?: Map<string, Promise<void>>;
+  [DSH_SESSION_DETACHERS_GLOBAL_KEY]?: WeakMap<object, () => void>;
+  [DSH_SCOPE_MODULE_GLOBAL_KEY]?: { loaded: boolean; module?: DshScopeModule };
 }
 
+/**
+ * 读取跨 chunk 全局容器
+ *
+ * @returns 全局容器
+ */
 function readCompatGlobal(): DshCompatGlobalContainer {
   return globalThis as unknown as DshCompatGlobalContainer;
 }
@@ -918,14 +1173,6 @@ const agentFacades: Map<string, DshAgentFacade> = (() => {
   return container[DSH_AGENT_FACADES_GLOBAL_KEY]!;
 })();
 
-/** agent 作用域事件监听器（facade 侧注册的一条监听） */
-interface AgentScopedListener {
-  /** 所属代理门面（派发按此过滤） */
-  facade: DshAgentFacade;
-  /** 插件监听器 */
-  listener: (...args: unknown[]) => unknown;
-}
-
 /** agent 作用域事件注册表（事件名 → 监听器列表；派发侧按 facade 过滤；跨 chunk 单例） */
 const agentScopedListeners: Map<string, AgentScopedListener[]> = (() => {
   const container = readCompatGlobal();
@@ -933,6 +1180,104 @@ const agentScopedListeners: Map<string, AgentScopedListener[]> = (() => {
     container[DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY] = new Map<string, AgentScopedListener[]>();
   }
   return container[DSH_AGENT_SCOPED_LISTENERS_GLOBAL_KEY]!;
+})();
+
+/** 门面内部状态表 */
+const facadeStates: WeakMap<object, DshAgentFacadeState> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_FACADE_STATES_GLOBAL_KEY]) {
+    container[DSH_FACADE_STATES_GLOBAL_KEY] = new WeakMap<object, DshAgentFacadeState>();
+  }
+  return container[DSH_FACADE_STATES_GLOBAL_KEY]!;
+})();
+
+/** 门面 scope 锚点公共注入面（宿主提供且插件按属性访问的核心服务） */
+const FACADE_SCOPE_INJECT_CANDIDATES = [
+  'tools',
+  'systemPrompt',
+  'sessions',
+  'agents',
+  'llm',
+  'sessionData',
+  'sessionProjections',
+  'commands',
+  'skills',
+  'jobs',
+  'approval',
+  'userQuestions',
+  'workingDirectory',
+  'connection',
+  'settings',
+  'attachments',
+  'fs',
+  'sandbox',
+  'sandboxPolicy',
+  'resources',
+  'mcpResources',
+] as const;
+
+/** 根上下文绑定槽（含门面 scope 锚点） */
+interface DshRootBinding {
+  /** 根上下文 */
+  ctx?: unknown;
+  /** 门面 scope 锚点上下文（声明核心服务注入，供 agent.ctx 属性访问解析） */
+  scopeAnchor?: unknown;
+  /** 锚点 fiber（解绑时销毁） */
+  scopeAnchorFiber?: { dispose?: () => unknown };
+}
+
+/** 根上下文绑定槽 */
+const rootBinding: DshRootBinding = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_ROOT_BINDING_GLOBAL_KEY]) {
+    container[DSH_ROOT_BINDING_GLOBAL_KEY] = {};
+  }
+  return container[DSH_ROOT_BINDING_GLOBAL_KEY]!;
+})();
+
+/** 官方代理注册表 detach 闭包（agentId → detach） */
+const agentDetachers: Map<string, () => void> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_AGENT_DETACHERS_GLOBAL_KEY]) {
+    container[DSH_AGENT_DETACHERS_GLOBAL_KEY] = new Map<string, () => void>();
+  }
+  return container[DSH_AGENT_DETACHERS_GLOBAL_KEY]!;
+})();
+
+/** 官方代理公告状态（agentId → announcing/announced） */
+const agentAnnounceStates: Map<string, 'announcing' | 'announced'> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_AGENT_ANNOUNCE_GLOBAL_KEY]) {
+    container[DSH_AGENT_ANNOUNCE_GLOBAL_KEY] = new Map<string, 'announcing' | 'announced'>();
+  }
+  return container[DSH_AGENT_ANNOUNCE_GLOBAL_KEY]!;
+})();
+
+/** 官方代理公告进行中的 Promise（agentId → 公告完成 Promise） */
+const agentAnnouncePromises: Map<string, Promise<void>> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_AGENT_ANNOUNCE_PROMISES_GLOBAL_KEY]) {
+    container[DSH_AGENT_ANNOUNCE_PROMISES_GLOBAL_KEY] = new Map<string, Promise<void>>();
+  }
+  return container[DSH_AGENT_ANNOUNCE_PROMISES_GLOBAL_KEY]!;
+})();
+
+/** 官方会话存储 detach 闭包（session 对象 → detach；跨 chunk 单例） */
+const facadeSessionDetachers: WeakMap<object, () => void> = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_SESSION_DETACHERS_GLOBAL_KEY]) {
+    container[DSH_SESSION_DETACHERS_GLOBAL_KEY] = new WeakMap<object, () => void>();
+  }
+  return container[DSH_SESSION_DETACHERS_GLOBAL_KEY]!;
+})();
+
+/** scope 模块缓存槽 */
+const scopeModuleSlot: { loaded: boolean; module?: DshScopeModule } = (() => {
+  const container = readCompatGlobal();
+  if (!container[DSH_SCOPE_MODULE_GLOBAL_KEY]) {
+    container[DSH_SCOPE_MODULE_GLOBAL_KEY] = { loaded: false };
+  }
+  return container[DSH_SCOPE_MODULE_GLOBAL_KEY]!;
 })();
 
 /**
@@ -957,19 +1302,1211 @@ export function hasAgentScopedListeners(name: string): boolean {
 }
 
 /**
+ * 读取门面内部状态
+ *
+ * @param facade 代理门面
+ * @returns 内部状态
+ */
+function stateOf(facade: DshAgentFacade): DshAgentFacadeState {
+  const state = facadeStates.get(facade);
+  if (!state) {
+    throw new Error(`dsh agent facade "${facade.id}" has no state`);
+  }
+  return state;
+}
+
+/**
+ * 同步加载 dsh-scope 模块（失败时安排异步兜底）
+ *
+ * @returns 模块或 undefined
+ */
+function loadScopeModule(): DshScopeModule | undefined {
+  if (scopeModuleSlot.loaded) {
+    return scopeModuleSlot.module;
+  }
+  scopeModuleSlot.loaded = true;
+  try {
+    const localRequire = createRequire(__filename);
+    const loaded = localRequire('@deepseek-ai/dsh-scope') as DshScopeModule;
+    if (loaded && typeof loaded.createScope === 'function') {
+      scopeModuleSlot.module = loaded;
+      return loaded;
+    }
+  } catch {
+    // info 同步加载失败时等待异步导入后再升级门面 scope
+  }
+  void import(/* @vite-ignore */ '@deepseek-ai/dsh-scope')
+    .then((loaded: unknown) => {
+      const moduleValue = loaded as DshScopeModule;
+      if (moduleValue && typeof moduleValue.createScope === 'function') {
+        scopeModuleSlot.module = moduleValue;
+        const root = readBoundRootContext();
+        if (root) {
+          upgradeAllFacadeScopes(root, moduleValue);
+          syncDshAgentFacadesToRegistry();
+        }
+      }
+    })
+    .catch(() => undefined);
+  return undefined;
+}
+
+/**
+ * 读取绑定的根上下文
+ *
+ * @returns 根上下文或 undefined
+ */
+function readBoundRootContext(): unknown | undefined {
+  return rootBinding.ctx;
+}
+
+/**
+ * 读取根上下文服务
+ *
+ * @param root 根上下文
+ * @param name 服务键
+ * @returns 服务实例或 undefined
+ */
+function readRootService<T>(root: unknown, name: string): T | undefined {
+  if (!root || typeof root !== 'object') {
+    return undefined;
+  }
+  const record = root as Record<string, unknown>;
+  try {
+    if (typeof record.get === 'function') {
+      const value = (record.get as (key: string) => unknown).call(root, name);
+      if (value !== undefined && value !== null) {
+        return value as T;
+      }
+    }
+  } catch {
+    // info 根上下文服务读取异常时回落属性读取
+  }
+  const direct = record[name];
+  return direct === null ? undefined : (direct as T | undefined);
+}
+
+/**
+ * 读取视图单键状态（委托根上下文 sessionData）
+ *
+ * @param view 会话视图
+ * @param key 状态键
+ * @returns 状态条目或 undefined
+ */
+function readViewState(view: DshAgentSessionView, key: string): DshSessionStateEntry | undefined {
+  const root = readBoundRootContext();
+  const sessionData = readRootService<{
+    getState?: (subject: unknown, stateKey: string) => DshSessionStateEntry | undefined;
+  }>(root, 'sessionData');
+  if (!sessionData || typeof sessionData.getState !== 'function') {
+    return undefined;
+  }
+  try {
+    return sessionData.getState(view, key);
+  } catch (error) {
+    aiLogger.warn(
+      `[dsh-session] sessionData.getState failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
+}
+
+/**
+ * 读取视图多键状态（委托根上下文 sessionData）
+ *
+ * @param view 会话视图
+ * @param keys 状态键列表
+ * @returns 多键状态结果
+ */
+function readViewStates(
+  view: DshAgentSessionView,
+  keys?: readonly string[],
+): {
+  asOfSeq: number;
+  states: Record<string, unknown>;
+  meta: Record<string, unknown>;
+  error?: unknown;
+} {
+  const root = readBoundRootContext();
+  const sessionData = readRootService<{
+    getStates?: (
+      subject: unknown,
+      stateKeys?: readonly string[],
+    ) => {
+      asOfSeq: number;
+      states: Record<string, unknown>;
+      meta: Record<string, unknown>;
+      error?: unknown;
+    };
+  }>(root, 'sessionData');
+  if (sessionData && typeof sessionData.getStates === 'function') {
+    try {
+      return sessionData.getStates(view, keys);
+    } catch (error) {
+      aiLogger.warn(
+        `[dsh-session] sessionData.getStates failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  return { asOfSeq: view.seq - 1, states: {}, meta: {} };
+}
+
+/**
+ * 构造会话事件载体（官方 SessionStore 以会话为 base、存储作用域为 key）
+ *
+ * 根作用域下 key 为 undefined：未打 scope 标签的根监听器全部放行，
+ * 打过 agent scope 标签的监听器被排除（与官方 session/event 派发语义一致）。
+ *
+ * @param facade 代理门面
+ * @returns 事件载体或 undefined
+ */
+function buildSessionEventCarrier(facade: DshAgentFacade): unknown | undefined {
+  const moduleValue = scopeModuleSlot.module;
+  if (!moduleValue || typeof moduleValue.scopeTarget !== 'function') {
+    return undefined;
+  }
+  try {
+    return moduleValue.scopeTarget(facade.session, undefined);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 读取会话事件载体（供事件总线按官方作用域语义派发 session/*）
+ *
+ * @param facade 代理门面
+ * @returns 事件载体或 undefined
+ */
+export function getDshSessionEventCarrier(facade: DshAgentFacade): unknown | undefined {
+  return buildSessionEventCarrier(facade);
+}
+
+/**
+ * 派发会话事件到根事件总线与兼容作用域监听器
+ *
+ * @param facade 代理门面
+ * @param event 已写入日志的冻结事件
+ */
+function dispatchFacadeSessionEvent(facade: DshAgentFacade, event: DshSessionLogEvent): void {
+  const root = readBoundRootContext();
+  if (root && typeof root === 'object') {
+    const record = root as Record<string, unknown>;
+    const hooks = (record.events as { _hooks?: Record<string, unknown[] | undefined> } | undefined)
+      ?._hooks?.['session/event'];
+    if (Array.isArray(hooks) && hooks.length > 0 && typeof record.emit === 'function') {
+      try {
+        const carrier = buildSessionEventCarrier(facade);
+        if (carrier !== undefined) {
+          (record.emit as (thisArg: unknown, name: string, ...args: unknown[]) => void)(
+            carrier,
+            'session/event',
+            facade.session,
+            event,
+          );
+        } else {
+          (record.emit as (name: string, ...args: unknown[]) => void)(
+            'session/event',
+            facade.session,
+            event,
+          );
+        }
+      } catch (error) {
+        aiLogger.warn(
+          `[dsh-session] session/event listener failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+  dispatchFacadeScopedListeners(facade, 'session/event', [facade.session, event]);
+}
+
+/**
+ * 向兼容作用域监听器派发事件
+ *
+ * @param facade 代理门面
+ * @param name 事件名
+ * @param args 事件参数
+ */
+function dispatchFacadeScopedListeners(
+  facade: DshAgentFacade,
+  name: string,
+  args: unknown[],
+): void {
+  const list = agentScopedListeners.get(name);
+  if (!list || list.length === 0) {
+    return;
+  }
+  for (const entry of [...list]) {
+    if (entry.facade !== facade) {
+      continue;
+    }
+    try {
+      const returned = entry.listener(...args);
+      if (returned && typeof (returned as Promise<unknown>).then === 'function') {
+        (returned as Promise<unknown>).catch((error: unknown) => {
+          aiLogger.warn(
+            `[dsh-session] event "${name}" scoped listener failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
+      }
+    } catch (error) {
+      aiLogger.warn(
+        `[dsh-session] event "${name}" scoped listener failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+}
+
+/**
+ * 追加会话日志事件并派发 session/event
+ *
+ * 序号遵循官方连续性契约：由门面会话日志统一按 log.length 分配，
+ * 调用方传入的 seq 仅作为旧接口兼容参数被忽略。
+ *
+ * @param facade 代理门面
+ * @param type 事件类型
+ * @param data 事件数据
+ * @param options 写入选项（是否投影、是否派发）
+ * @returns 已写入的冻结事件
+ */
+export function appendDshSessionLogEvent(
+  facade: DshAgentFacade,
+  type: string,
+  data?: unknown,
+  options?: { seq?: unknown; project?: boolean; dispatch?: boolean },
+): DshSessionLogEvent {
+  const session = facade.session;
+  const controller = readSessionController(session);
+  const event = controller
+    ? controller.record({
+        type,
+        ...(data !== undefined ? { data } : {}),
+      })
+    : deepFreezeValue({
+        type,
+        seq: session.seq,
+        time: Date.now(),
+        ...(data !== undefined ? { data: cloneSessionValue(data) } : {}),
+      });
+  if (options?.project !== false) {
+    enqueueSessionProjection(facade.id, type, data);
+  }
+  if (options?.dispatch !== false) {
+    dispatchFacadeSessionEvent(facade, event);
+  }
+  return event;
+}
+
+/**
+ * 更新会话请求头（模型路由投影）
+ *
+ * @param facade 代理门面
+ * @param route 模型路由
+ */
+function updateFacadeRequestHeader(facade: DshAgentFacade, route: DshAgentModelRoute): void {
+  const state = stateOf(facade);
+  const config: Record<string, unknown> = {};
+  if (route.provider !== undefined) {
+    config.provider = route.provider;
+  }
+  if (route.model !== undefined) {
+    config.model = route.model;
+  }
+  if (route.reasoningEffort !== undefined) {
+    config.reasoningEffort = route.reasoningEffort;
+  }
+  if (route.maxTokens !== undefined) {
+    config.maxTokens = route.maxTokens;
+  }
+  state.requestHeader = Object.freeze({ config: Object.freeze(config) });
+}
+
+/**
+ * 写入代理模型路由（agent.options 与 session.requestHeader 同步）
+ *
+ * @param threadId 会话线程 id
+ * @param route 模型路由
+ */
+export function setDshAgentFacadeModelRoute(threadId: string, route: DshAgentModelRoute): void {
+  applyDshAgentFacadeModelRoute(threadId, null, route);
+}
+
+/**
+ * 写入代理模型路由并同步门面（供宿主轮次准备调用）
+ *
+ * @param threadId 会话线程 id
+ * @param cwd 工作区根
+ * @param route 模型路由
+ * @returns 代理门面
+ */
+export function applyDshAgentFacadeModelRoute(
+  threadId: string,
+  cwd: string | null | undefined,
+  route: DshAgentModelRoute,
+): DshAgentFacade {
+  const facade = getDshAgentFacade(threadId, cwd ?? null);
+  const state = stateOf(facade);
+  state.options.provider = route.provider;
+  state.options.model = route.model;
+  if (route.reasoningEffort !== undefined) {
+    state.options.reasoningEffort = route.reasoningEffort;
+  } else {
+    delete state.options.reasoningEffort;
+  }
+  if (route.maxTokens !== undefined) {
+    state.options.maxTokens = route.maxTokens;
+  } else {
+    delete state.options.maxTokens;
+  }
+  updateFacadeRequestHeader(facade, route);
+  return facade;
+}
+
+/**
+ * 写入代理取消处理器
+ *
+ * @param threadId 会话线程 id
+ * @param handler 取消处理器；null 表示清除
+ */
+export function setDshAgentFacadeCancelHandler(
+  threadId: string,
+  handler: DshAgentCancelHandler | null,
+): void {
+  const facade = agentFacades.get(threadId);
+  if (!facade) {
+    return;
+  }
+  const state = stateOf(facade);
+  if (handler) {
+    state.cancelHandler = handler;
+  } else {
+    delete state.cancelHandler;
+  }
+}
+
+/**
+ * 解析当前启用的作用域载体
+ *
+ * @param facade 代理门面
+ * @returns 事件载体或 undefined
+ */
+function buildFacadeCarrier(facade: DshAgentFacade): unknown | undefined {
+  const moduleValue = scopeModuleSlot.module;
+  if (!moduleValue || typeof moduleValue.scopeTarget !== 'function') {
+    return undefined;
+  }
+  const root = readBoundRootContext();
+  if (!root || typeof root !== 'object') {
+    return undefined;
+  }
+  const record = root as Record<string, unknown>;
+  const events = record.events as { dispatch?: unknown } | undefined;
+  if (!events || typeof events.dispatch !== 'function') {
+    return undefined;
+  }
+  try {
+    return moduleValue.scopeTarget(facade, facade);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 读取门面事件载体（供事件总线路由作用域监听）
+ *
+ * @param facade 代理门面
+ * @returns 事件载体或 undefined
+ */
+export function getDshAgentEventCarrier(facade: DshAgentFacade): unknown | undefined {
+  return buildFacadeCarrier(facade);
+}
+
+/**
+ * 判断门面是否已获得真实 scoped 上下文
+ *
+ * @param facade 代理门面
+ * @returns 是否真实 scoped
+ */
+export function isDshAgentFacadeRealScoped(facade: DshAgentFacade): boolean {
+  return stateOf(facade).scope !== undefined;
+}
+
+/**
+ * 判断事件上下文是否支持 carrier 首参派发
+ *
+ * @param ctx 事件上下文
+ * @returns 是否支持
+ */
+export function supportsDshCarrierDispatch(ctx: unknown): boolean {
+  if (!ctx || typeof ctx !== 'object') {
+    return false;
+  }
+  const events = (ctx as { events?: { dispatch?: unknown } }).events;
+  return Boolean(events && typeof events.dispatch === 'function');
+}
+
+/**
+ * 把兼容监听器迁移到真实 scoped 上下文
+ *
+ * @param facade 代理门面
+ * @param scopedCtx scoped 上下文
+ */
+function migrateFacadeScopedListeners(
+  facade: DshAgentFacade,
+  scopedCtx: Record<string, unknown>,
+): void {
+  for (const [name, list] of [...agentScopedListeners]) {
+    const matching = list.filter((entry) => entry.facade === facade);
+    if (matching.length === 0) {
+      continue;
+    }
+    const on = scopedCtx.on;
+    for (const entry of matching) {
+      if (typeof on === 'function') {
+        try {
+          (on as (eventName: string, listener: (...args: unknown[]) => unknown) => unknown).call(
+            scopedCtx,
+            name,
+            entry.listener,
+          );
+        } catch (error) {
+          aiLogger.warn(
+            `[dsh-session] migrate scoped listener "${name}" failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    }
+    const remaining = list.filter((entry) => entry.facade !== facade);
+    if (remaining.length === 0) {
+      agentScopedListeners.delete(name);
+    } else {
+      agentScopedListeners.set(name, remaining);
+    }
+  }
+}
+
+/**
+ * 为门面创建真实 scoped 上下文
+ *
+ * @param facade 代理门面
+ * @param root 根上下文
+ * @param moduleValue scope 模块
+ * @returns 是否升级成功
+ */
+function upgradeFacadeScope(
+  facade: DshAgentFacade,
+  root: unknown,
+  moduleValue: DshScopeModule,
+): boolean {
+  const state = stateOf(facade);
+  if (state.scope) {
+    return true;
+  }
+  if (typeof moduleValue.createScope !== 'function') {
+    return false;
+  }
+  if (!root || typeof root !== 'object' || typeof (root as { plugin?: unknown }).plugin !== 'function') {
+    return false;
+  }
+  try {
+    const anchor = rootBinding.scopeAnchor ?? root;
+    const created = moduleValue.createScope(anchor, facade);
+    if (!created || !created.ctx) {
+      return false;
+    }
+    const scopedCtx = created.ctx;
+    migrateFacadeScopedListeners(facade, scopedCtx);
+    state.scope = {
+      ctx: scopedCtx,
+      dispose: typeof created.dispose === 'function' ? created.dispose : () => undefined,
+      ...(typeof created.rawDispose === 'function' ? { rawDispose: created.rawDispose } : {}),
+    };
+    facade.ctx = scopedCtx;
+    return true;
+  } catch (error) {
+    aiLogger.warn(
+      `[dsh-session] createScope failed for "${facade.id}": ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  }
+}
+
+/**
+ * 升级全部门面的 scoped 上下文
+ *
+ * @param root 根上下文
+ * @param moduleValue scope 模块
+ */
+function upgradeAllFacadeScopes(root: unknown, moduleValue: DshScopeModule): void {
+  for (const facade of agentFacades.values()) {
+    upgradeFacadeScope(facade, root, moduleValue);
+  }
+}
+
+/**
+ * 取官方 sessions 服务面
+ *
+ * @param root 根上下文
+ * @returns sessions 服务或 undefined
+ */
+function readSessionsService(root: unknown): {
+  enter?: (session: unknown) => (() => void) | void;
+  get?: (id: string) => unknown;
+} | undefined {
+  return readRootService<{
+    enter?: (session: unknown) => (() => void) | void;
+    get?: (id: string) => unknown;
+  }>(root, 'sessions');
+}
+
+/**
+ * 取官方 agents 服务面
+ *
+ * @param root 根上下文
+ * @returns agents 服务或 undefined
+ */
+function readAgentsService(root: unknown): {
+  enter?: (agent: unknown) => (() => void) | void;
+  announce?: (agent: unknown, source?: string) => Promise<void> | void;
+  get?: (id: string) => unknown;
+  list?: () => unknown[];
+  turnBoundaryOf?: (session: unknown) => { lastTurn?: unknown; openTurnStartSeq?: number | null };
+} | undefined {
+  return readRootService<{
+    enter?: (agent: unknown) => (() => void) | void;
+    announce?: (agent: unknown, source?: string) => Promise<void> | void;
+    get?: (id: string) => unknown;
+    list?: () => unknown[];
+    turnBoundaryOf?: (session: unknown) => { lastTurn?: unknown; openTurnStartSeq?: number | null };
+  }>(root, 'agents');
+}
+
+/**
+ * 把门面会话登记进官方 SessionStore（同步优先，异步兜底）
+ *
+ * @param facade 代理门面
+ */
+function attachFacadeSessionToOfficialStore(facade: DshAgentFacade): void {
+  const root = readBoundRootContext();
+  if (root) {
+    attachFacadeSessionWithService(facade, readSessionsService(root));
+    if (facadeSessionDetachers.has(facade.session as unknown as object)) {
+      return;
+    }
+  }
+  try {
+    // info 动态读 cordisRuntime 避免加载期循环依赖；未启动/未挂载时静默跳过
+    void Promise.resolve()
+      .then(() => import('../cordisRuntime'))
+      .then(({ getRootCtx }) => {
+        const runtimeCtx = getRootCtx();
+        if (!runtimeCtx || runtimeCtx !== readBoundRootContext()) {
+          if (!root) {
+            attachFacadeSessionWithService(facade, readSessionsService(runtimeCtx));
+          }
+        }
+      })
+      .catch(() => undefined);
+  } catch {
+    // info 登记失败不影响门面创建
+  }
+}
+
+/**
+ * 经指定 sessions 服务登记门面会话
+ *
+ * @param facade 代理门面
+ * @param sessions sessions 服务
+ */
+function attachFacadeSessionWithService(
+  facade: DshAgentFacade,
+  sessions:
+    | {
+        enter?: (session: unknown) => (() => void) | void;
+        get?: (id: string) => unknown;
+      }
+    | undefined,
+): void {
+  if (!sessions || typeof sessions.get !== 'function' || typeof sessions.enter !== 'function') {
+    return;
+  }
+  if (facadeSessionDetachers.has(facade.session as unknown as object)) {
+    return;
+  }
+  try {
+    const existing = sessions.get(facade.id);
+    if (existing) {
+      return;
+    }
+    const detach = sessions.enter(facade.session);
+    if (typeof detach === 'function') {
+      facadeSessionDetachers.set(facade.session as unknown as object, detach);
+    }
+  } catch (error) {
+    aiLogger.warn(
+      `[dsh-session] sessions.enter failed for "${facade.id}": ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/**
+ * 把门面登记进官方 AgentRegistry（幂等）
+ *
+ * @param facade 代理门面
+ * @param agents agents 服务
+ */
+function ensureFacadeEnteredAgentRegistry(
+  facade: DshAgentFacade,
+  agents: {
+    enter?: (agent: unknown) => (() => void) | void;
+    get?: (id: string) => unknown;
+  },
+): void {
+  if (typeof agents.enter !== 'function' || typeof agents.get !== 'function') {
+    return;
+  }
+  try {
+    const existing = agents.get(facade.id);
+    if (existing === facade) {
+      return;
+    }
+    if (existing) {
+      const oldDetach = agentDetachers.get(facade.id);
+      if (oldDetach) {
+        try {
+          oldDetach();
+        } catch {
+          // info 旧门面摘除失败静默
+        }
+        agentDetachers.delete(facade.id);
+        agentAnnounceStates.delete(facade.id);
+      }
+      if (agents.get(facade.id) && agents.get(facade.id) !== facade) {
+        return;
+      }
+    }
+    const detach = agents.enter(facade);
+    if (typeof detach === 'function') {
+      agentDetachers.set(facade.id, detach);
+    }
+  } catch (error) {
+    aiLogger.warn(
+      `[dsh-session] agents.enter failed for "${facade.id}": ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/**
+ * 同步全部门面到官方服务（会话登记、代理注册与 scope 升级）
+ */
+export function syncDshAgentFacadesToRegistry(): void {
+  const root = readBoundRootContext();
+  if (!root) {
+    return;
+  }
+  const moduleValue = loadScopeModule();
+  if (moduleValue) {
+    upgradeAllFacadeScopes(root, moduleValue);
+  }
+  const sessions = readSessionsService(root);
+  const agents = readAgentsService(root);
+  for (const facade of agentFacades.values()) {
+    attachFacadeSessionWithService(facade, sessions);
+    if (agents) {
+      ensureFacadeEnteredAgentRegistry(facade, agents);
+    }
+  }
+}
+
+/**
+ * 触发官方 agent/created 公告（真实 AgentRegistry 存在时返回 true）
+ *
+ * @param threadId 会话线程 id
+ * @param source 创建来源
+ * @param cwd 工作区根
+ * @returns 是否已交由官方注册表处理
+ */
+export function tryAnnounceDshAgentCreated(
+  threadId: string,
+  source = 'startup',
+  cwd?: string | null,
+): boolean {
+  const root = readBoundRootContext();
+  if (!root) {
+    return false;
+  }
+  const agents = readAgentsService(root);
+  if (
+    !agents ||
+    typeof agents.enter !== 'function' ||
+    typeof agents.get !== 'function' ||
+    typeof agents.announce !== 'function'
+  ) {
+    return false;
+  }
+  const facade = getDshAgentFacade(threadId, cwd ?? null);
+  ensureFacadeEnteredAgentRegistry(facade, agents);
+  if (agents.get(threadId) !== facade) {
+    return false;
+  }
+  const announceState = agentAnnounceStates.get(threadId);
+  if (announceState === 'announced' || announceState === 'announcing') {
+    return true;
+  }
+  /** 官方公告落地后补齐未迁移的兼容作用域监听器 */
+  const flushShimListeners = (): void => {
+    if (isDshAgentFacadeRealScoped(facade)) {
+      return;
+    }
+    dispatchFacadeScopedListeners(facade, 'agent/created', [{ agent: facade, source }]);
+  };
+  agentAnnounceStates.set(threadId, 'announcing');
+  try {
+    const result = agents.announce(facade, source);
+    const announcePromise = Promise.resolve(result)
+      .then(() => {
+        agentAnnounceStates.set(threadId, 'announced');
+        flushShimListeners();
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes('already announced')) {
+          agentAnnounceStates.set(threadId, 'announced');
+          flushShimListeners();
+          return;
+        }
+        agentAnnounceStates.delete(threadId);
+        aiLogger.warn(`[dsh-session] agents.announce failed for "${threadId}": ${message}`);
+      })
+      .finally(() => {
+        if (agentAnnouncePromises.get(threadId) === announcePromise) {
+          agentAnnouncePromises.delete(threadId);
+        }
+      });
+    agentAnnouncePromises.set(threadId, announcePromise);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('already announced')) {
+      agentAnnounceStates.set(threadId, 'announced');
+      flushShimListeners();
+    } else {
+      agentAnnounceStates.delete(threadId);
+      aiLogger.warn(`[dsh-session] agents.announce failed for "${threadId}": ${message}`);
+    }
+  }
+  return true;
+}
+
+/**
+ * 等待官方 agent/created 公告完成（含触发公告与进行中公告等待）
+ *
+ * @param threadId 会话线程 id
+ * @param cwd 工作区根
+ * @returns 是否已完成公告（无官方注册表或公告失败返回 false）
+ */
+export async function awaitDshAgentAnnounced(
+  threadId: string,
+  cwd?: string | null,
+): Promise<boolean> {
+  if (!threadId) {
+    return false;
+  }
+  const root = readBoundRootContext();
+  if (!root) {
+    return false;
+  }
+  const agents = readAgentsService(root);
+  if (
+    !agents ||
+    typeof agents.enter !== 'function' ||
+    typeof agents.get !== 'function' ||
+    typeof agents.announce !== 'function'
+  ) {
+    return false;
+  }
+  const facade = getDshAgentFacade(threadId, cwd ?? null);
+  ensureFacadeEnteredAgentRegistry(facade, agents);
+  if (agents.get(threadId) !== facade) {
+    return false;
+  }
+  if (agentAnnounceStates.get(threadId) === 'announced') {
+    return true;
+  }
+  if (!agentAnnouncePromises.has(threadId)) {
+    tryAnnounceDshAgentCreated(threadId, 'startup', cwd ?? null);
+  }
+  const pending = agentAnnouncePromises.get(threadId);
+  if (pending) {
+    try {
+      await pending;
+    } catch {
+      // info 公告失败已在触发处记录日志
+    }
+  }
+  return agentAnnounceStates.get(threadId) === 'announced';
+}
+
+/**
+ * 官方 tools 服务最小调用面
+ */
+export interface DshOfficialToolsService {
+  /** 读取指定作用域可见的完整工具定义（含 output.render） */
+  getAll?: (scope?: unknown) => unknown;
+  /** 读取指定作用域指定名称的完整工具定义 */
+  get?: (name: string, scope?: unknown) => unknown;
+  /** 执行一批工具调用 */
+  execute?: (input: unknown) => Promise<unknown>;
+  /** 注册工具定义 */
+  register?: (definition: unknown, options?: unknown) => (() => void) | void;
+}
+
+/**
+ * 取宿主根上下文已提供的官方 tools 服务
+ *
+ * @returns tools 服务或 undefined
+ */
+export function getOfficialToolsService(): DshOfficialToolsService | undefined {
+  const root = readBoundRootContext();
+  if (!root) {
+    return undefined;
+  }
+  const service = readRootService<DshOfficialToolsService>(root, 'tools');
+  if (!service || typeof service !== 'object') {
+    return undefined;
+  }
+  if (typeof service.getAll !== 'function' && typeof service.execute !== 'function') {
+    return undefined;
+  }
+  return service;
+}
+
+/** 官方 attachments 服务最小调用面 */
+export interface DshOfficialAttachmentsService {
+  /** 读取图片附件内容与引用元数据 */
+  readImage?: (
+    ref: unknown,
+    signal?: AbortSignal,
+  ) => Promise<{ ref?: { mediaType?: string }; data: Uint8Array }>;
+  /** 按请求目标读取图片（含压缩变体） */
+  readImageRequest?: (
+    ref: unknown,
+    target?: unknown,
+    signal?: AbortSignal,
+  ) => Promise<{ data: Uint8Array; mediaType: string }>;
+}
+
+/**
+ * 取宿主根上下文已提供的官方 attachments 服务
+ *
+ * @returns attachments 服务或 undefined
+ */
+export function getOfficialAttachmentsService(): DshOfficialAttachmentsService | undefined {
+  const root = readBoundRootContext();
+  if (!root) {
+    return undefined;
+  }
+  const service = readRootService<DshOfficialAttachmentsService>(root, 'attachments');
+  if (!service || typeof service !== 'object') {
+    return undefined;
+  }
+  if (typeof service.readImage !== 'function' && typeof service.readImageRequest !== 'function') {
+    return undefined;
+  }
+  return service;
+}
+
+/**
+ * 运行时解绑时回收门面的真实 scope/登记状态（根 fiber 销毁后下次绑定需可重新升级）
+ */
+function resetFacadesForRootUnbind(): void {
+  for (const facade of agentFacades.values()) {
+    const state = stateOf(facade);
+    if (state.scope) {
+      state.scope = undefined;
+      facade.ctx = createFacadeShimContext(facade);
+    }
+    const sessionKey = facade.session as unknown as object;
+    if (facadeSessionDetachers.has(sessionKey)) {
+      facadeSessionDetachers.delete(sessionKey);
+    }
+    agentDetachers.delete(facade.id);
+    agentAnnounceStates.delete(facade.id);
+    agentAnnouncePromises.delete(facade.id);
+  }
+}
+
+/**
+ * 准备门面 scope 锚点上下文（声明宿主核心服务注入，供 agent.ctx 属性访问解析）
+ *
+ * `dsh-scope.createScope(ctx, key)` 的 scoped 上下文继承铸造上下文的依赖 API；
+ * 根 Context 没有声明任何 inject，直接从根铸造会让插件对 `agent.ctx.tools` 等
+ * 属性访问抛出 `cannot get property "..." without inject`。此处挂一个无副作用的
+ * 宿主锚点插件，声明当前已提供的核心服务依赖，后续门面 scope 一律在锚点上下文下铸造。
+ *
+ * @param root 根上下文
+ */
+export async function prepareDshFacadeScopeAnchor(root: unknown): Promise<void> {
+  if (!root || typeof root !== 'object') {
+    return;
+  }
+  if (rootBinding.scopeAnchor !== undefined) {
+    return;
+  }
+  const record = root as Record<string, unknown>;
+  const plugin = record.plugin;
+  if (typeof plugin !== 'function') {
+    return;
+  }
+  const inject = FACADE_SCOPE_INJECT_CANDIDATES.filter(
+    (name) => readRootService(root, name) !== undefined,
+  );
+  try {
+    const fiber = (plugin as (input: unknown) => Record<string, unknown>).call(root, {
+      name: 'host-agent-scope-anchor',
+      inject: [...inject],
+      /** 无副作用：仅提供带依赖声明的上下文 */
+      apply: (): void => undefined,
+    });
+    await Promise.resolve(fiber);
+    const anchorCtx = fiber.ctx;
+    if (anchorCtx && typeof anchorCtx === 'object') {
+      rootBinding.scopeAnchor = anchorCtx;
+      rootBinding.scopeAnchorFiber = {
+        dispose: typeof fiber.dispose === 'function' ? (fiber.dispose as () => unknown).bind(fiber) : undefined,
+      };
+    }
+  } catch (error) {
+    aiLogger.warn(
+      `[dsh-session] facade scope anchor failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/**
+ * 绑定或解绑运行时根上下文（供门面同步访问 sessionData/agents/sessions）
+ *
+ * @param ctx 根上下文；undefined 表示解绑
+ */
+export function bindDshRootContext(ctx: unknown | undefined): void {
+  rootBinding.ctx = ctx;
+  if (!ctx) {
+    const anchorFiber = rootBinding.scopeAnchorFiber;
+    rootBinding.scopeAnchor = undefined;
+    rootBinding.scopeAnchorFiber = undefined;
+    if (anchorFiber?.dispose) {
+      try {
+        void Promise.resolve(anchorFiber.dispose()).catch(() => undefined);
+      } catch {
+        // info 锚点销毁失败静默
+      }
+    }
+    resetFacadesForRootUnbind();
+    return;
+  }
+  const moduleValue = loadScopeModule();
+  if (moduleValue) {
+    upgradeAllFacadeScopes(ctx, moduleValue);
+  }
+  syncDshAgentFacadesToRegistry();
+}
+
+/**
+ * 读取当前绑定的根上下文
+ *
+ * @returns 根上下文或 undefined
+ */
+export function getDshBoundRootContext(): unknown | undefined {
+  return readBoundRootContext();
+}
+
+/**
+ * 创建代理门面的兼容 shim 上下文（根上下文未就绪时使用）
+ *
+ * @param facade 代理门面
+ * @returns 兼容上下文
+ */
+function createFacadeShimContext(facade: DshAgentFacade): Record<string, unknown> {
+  /** 本代理注册的清理回调 */
+  const disposers = new Set<() => void>();
+  return {
+    tools: undefined,
+    /**
+     * cordis 语义：执行回调并收集其返回的清理函数
+     *
+     * @param callback 注册回调
+     * @returns 取消本次注册的函数
+     */
+    effect: (callback: () => unknown): (() => void) => {
+      if (typeof callback !== 'function') {
+        return () => undefined;
+      }
+      let cleanup: (() => void) | undefined;
+      try {
+        const returned = callback();
+        if (typeof returned === 'function') {
+          cleanup = returned as () => void;
+        }
+      } catch {
+        // info 插件回调缺陷不影响宿主：注册失败按无清理处理
+      }
+      const disposer = (): void => {
+        if (!cleanup) {
+          return;
+        }
+        const run = cleanup;
+        cleanup = undefined;
+        try {
+          run();
+        } catch {
+          // info 清理回调异常一律吞掉
+        }
+      };
+      disposers.add(disposer);
+      return () => {
+        disposers.delete(disposer);
+        disposer();
+      };
+    },
+    /**
+     * 代理作用域事件注册（派发时按本 agent 过滤）
+     *
+     * @param name 事件名
+     * @param listener 插件监听器
+     * @returns 取消注册函数
+     */
+    on: (name: string, listener: (...args: unknown[]) => unknown): (() => void) => {
+      if (typeof name !== 'string' || typeof listener !== 'function') {
+        return () => undefined;
+      }
+      const entry: AgentScopedListener = { facade, listener };
+      const list = agentScopedListeners.get(name) ?? [];
+      list.push(entry);
+      agentScopedListeners.set(name, list);
+      let removed = false;
+      return () => {
+        if (removed) {
+          return;
+        }
+        removed = true;
+        const current = agentScopedListeners.get(name);
+        if (!current) {
+          return;
+        }
+        const index = current.indexOf(entry);
+        if (index >= 0) {
+          current.splice(index, 1);
+        }
+        if (current.length === 0) {
+          agentScopedListeners.delete(name);
+        }
+      };
+    },
+    /**
+     * cordis 服务读取（未挂载的服务按 undefined 返回）
+     *
+     * @returns undefined
+     */
+    get: (): undefined => undefined,
+    logger: aiLogger,
+    /** 清理回调集合（dispose 时统一执行；agent 作用域监听一并回收） */
+    dispose: (): void => {
+      for (const disposer of [...disposers].reverse()) {
+        disposer();
+      }
+      disposers.clear();
+      for (const [name, list] of [...agentScopedListeners]) {
+        const remaining = list.filter((entry) => entry.facade !== facade);
+        if (remaining.length === 0) {
+          agentScopedListeners.delete(name);
+        } else {
+          agentScopedListeners.set(name, remaining);
+        }
+      }
+    },
+  };
+}
+
+/**
  * 新建代理门面（内部只建一次，对外经 getDshAgentFacade 复用）
  *
  * @param threadId 会话线程 id
  * @param cwd 会话工作区根
+ * @param origin 会话来源分类
  * @returns 代理门面
  */
-function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFacade {
-  /** 本代理注册的清理回调（effect 语义：dispose 时统一执行） */
-  const disposers = new Set<() => void>();
+function createDshAgentFacade(
+  threadId: string,
+  cwd?: string | null,
+  origin?: DshSessionOrigin,
+): DshAgentFacade {
+  /** 模型路由选项 */
+  const options: DshAgentModelRoute = {};
+  /** 门面内部状态 */
+  const state: DshAgentFacadeState = {
+    status: 'idle',
+    idleWaiters: [],
+    options,
+    disposed: false,
+  };
+  /** 取消当前运行 */
+  const cancel = (cause?: unknown, cancelOptions?: unknown): void => {
+    const handler = state.cancelHandler;
+    if (handler) {
+      try {
+        handler(cause, cancelOptions);
+      } catch {
+        // info 取消失败不向调用方抛出
+      }
+    }
+  };
+  /** 等待代理空闲 */
+  const whenIdle = (): Promise<void> => {
+    if (state.status !== 'running') {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      state.idleWaiters.push(resolve);
+    });
+  };
+  /** 模型选择面 */
+  const model: DshAgentModelFacade = {
+    current: () => {
+      if (options.provider && options.model) {
+        return {
+          provider: options.provider,
+          model: options.model,
+          ...(options.reasoningEffort !== undefined
+            ? { reasoningEffort: options.reasoningEffort }
+            : {}),
+        };
+      }
+      return undefined;
+    },
+    select: (selection) => {
+      if (!selection || !selection.provider || !selection.model) {
+        return;
+      }
+      options.provider = selection.provider;
+      options.model = selection.model;
+      if (selection.reasoningEffort !== undefined) {
+        options.reasoningEffort = selection.reasoningEffort;
+      } else {
+        delete options.reasoningEffort;
+      }
+      facade.session.append('model/selection', {
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort !== undefined
+          ? { reasoningEffort: selection.reasoningEffort }
+          : {}),
+      });
+    },
+  };
   const facade: DshAgentFacade = {
     id: threadId,
     // info 门面会话补齐官方 Session 契约（append-only 日志/seq/快照/投影/路由折叠）
-    session: createFacadeSession(threadId, cwd),
+    session: createFacadeSession(threadId, cwd, origin, () => state.requestHeader),
     // info 官方 agent.inbox 全契约面（ReactLoopInbox 语义；dsh-agent-instructions 在
     //      pre-step 消费 inbox.nextStep/remove/prepend/replace，缺失即 TypeError 带崩整轮——
     //      用户打包版实测：每步 pre-step 抛 undefined.nextStep，模型请求从未发出）。
@@ -1004,111 +2541,28 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
     inject: (message: { text?: unknown } | string): void => {
       deliverer('inject', readMessageText(message));
     },
-    status: 'idle',
-    // info 代理作用域上下文的最小兼容面：插件常用的 effect/on/get/logger 必须有实现，
-    // info 否则在 agent/created 等监听器里直接抛 TypeError（存储型插件尤其依赖 effect 注册清理）
-    ctx: {
-      tools: undefined,
-      /**
-       * cordis 语义：执行回调并收集其返回的清理函数（dispose 时统一调用）
-       *
-       * @param callback 注册回调
-       * @returns 取消本次注册的函数
-       */
-      effect: (callback: () => unknown): (() => void) => {
-        if (typeof callback !== 'function') {
-          return () => undefined;
-        }
-        let cleanup: (() => void) | undefined;
-        try {
-          const returned = callback();
-          if (typeof returned === 'function') {
-            cleanup = returned as () => void;
-          }
-        } catch {
-          // info 插件回调缺陷不影响宿主：注册失败按无清理处理
-        }
-        const disposer = (): void => {
-          if (!cleanup) {
-            return;
-          }
-          const run = cleanup;
-          cleanup = undefined;
-          try {
-            run();
-          } catch {
-            // info 清理回调异常一律吞掉
-          }
-        };
-        disposers.add(disposer);
-        return () => {
-          disposers.delete(disposer);
-          disposer();
-        };
-      },
-      /**
-       * 代理作用域事件注册（官方 `Scoped<Agent>` 语义：派发时按本 agent 过滤）
-       *
-       * 本实现把监听器登记进 agent 作用域注册表；根上下文派发侧（cordisEventBus）
-       * 在真实事件发生时转发给匹配 facade 的监听器。dispose（门面销毁）随 effect 语义回收。
-       *
-       * @param name 事件名
-       * @param listener 插件监听器
-       * @returns 取消注册函数
-       */
-      on: (name: string, listener: (...args: unknown[]) => unknown): (() => void) => {
-        if (typeof name !== 'string' || typeof listener !== 'function') {
-          return () => undefined;
-        }
-        const self = facade;
-        const entry: AgentScopedListener = { facade: self, listener };
-        const list = agentScopedListeners.get(name) ?? [];
-        list.push(entry);
-        agentScopedListeners.set(name, list);
-        let removed = false;
-        return () => {
-          if (removed) {
-            return;
-          }
-          removed = true;
-          const current = agentScopedListeners.get(name);
-          if (!current) {
-            return;
-          }
-          const index = current.indexOf(entry);
-          if (index >= 0) {
-            current.splice(index, 1);
-          }
-          if (current.length === 0) {
-            agentScopedListeners.delete(name);
-          }
-        };
-      },
-      /**
-       * cordis 服务读取（未挂载的服务按 undefined 返回）
-       *
-       * @returns undefined
-       */
-      get: (): undefined => undefined,
-      logger: aiLogger,
-      /** 清理回调集合（dispose 时由宿主统一执行；agent 作用域监听一并回收） */
-      dispose: (): void => {
-        for (const disposer of [...disposers].reverse()) {
-          disposer();
-        }
-        disposers.clear();
-        // info 官方 scope 语义：agent 销毁时其作用域监听全部失效
-        for (const [name, list] of [...agentScopedListeners]) {
-          const remaining = list.filter((entry) => entry.facade !== facade);
-          if (remaining.length === 0) {
-            agentScopedListeners.delete(name);
-          } else {
-            agentScopedListeners.set(name, remaining);
-          }
-        }
-      },
+    get status(): DshAgentStatus {
+      return state.status;
     },
+    set status(next: DshAgentStatus) {
+      state.status = next;
+      if (next !== 'running' && state.idleWaiters.length > 0) {
+        const waiters = state.idleWaiters.splice(0, state.idleWaiters.length);
+        for (const resolve of waiters) {
+          resolve();
+        }
+      }
+    },
+    options,
+    model,
+    cancel,
+    whenIdle,
+    ctx: {},
   };
+  facadeStates.set(facade, state);
+  // info 代理作用域上下文的最小兼容面：插件常用的 effect/on/get/logger 必须有实现，
+  // info 否则在 agent/created 等监听器里直接抛 TypeError（存储型插件尤其依赖 effect 注册清理）
+  facade.ctx = createFacadeShimContext(facade);
   return facade;
 }
 
@@ -1117,11 +2571,13 @@ function createDshAgentFacade(threadId: string, cwd?: string | null): DshAgentFa
  *
  * @param threadId 会话线程 id
  * @param cwd 会话工作区根（首次创建时可能缺失，后续补齐到 header.cwd）
+ * @param origin 会话来源分类
  * @returns 代理门面
  */
 export function getDshAgentFacade(
   threadId: string,
   cwd?: string | null,
+  origin?: DshSessionOrigin,
 ): DshAgentFacade {
   const cached = agentFacades.get(threadId);
   if (cached) {
@@ -1129,54 +2585,31 @@ export function getDshAgentFacade(
     if (cwd && !cached.session.header.cwd) {
       cached.session.header.cwd = cwd;
     }
+    const validOrigin = normalizeDshSessionOrigin(origin);
+    if (validOrigin && !cached.session.header.origin) {
+      cached.session.header.origin = validOrigin;
+    }
     return cached;
   }
-  const facade = createDshAgentFacade(threadId, cwd);
+  const facade = createDshAgentFacade(threadId, cwd, origin);
   agentFacades.set(threadId, facade);
+  const root = readBoundRootContext();
+  if (root) {
+    const moduleValue = loadScopeModule();
+    if (moduleValue) {
+      upgradeFacadeScope(facade, root, moduleValue);
+    }
+    attachFacadeSessionWithService(facade, readSessionsService(root));
+    const agents = readAgentsService(root);
+    if (agents) {
+      ensureFacadeEnteredAgentRegistry(facade, agents);
+    }
+  }
   // info 官方 store 登记：官方 API（ctx.sessions.flush/announce 等）经 WeakMap 识别
   // info 门面 session；未登记时 dsh-session-checkpoint-policy 等官方插件在 pre-step/
   // info tools-execute 里调 ctx.sessions.flush(agent.session) 直接抛 "not live"。
   attachFacadeSessionToOfficialStore(facade);
   return facade;
-}
-
-/** 官方 sessions 服务面（SessionStore.flush 等所需的最小读取面） */
-interface OfficialSessionsService {
-  enter?: (session: unknown) => (() => void) | void;
-  get?: (id: string) => unknown;
-}
-
-/**
- * 把门面 session 对象登记进官方 SessionStore（幂等；失败静默）
- *
- * 官方 enter() 校验 `session.id` 且未 attached——门面 session 均满足。
- * 登记后官方 API（flush/announce/list/get）与官方插件链路（checkpoint-policy
- * 的 pre-step / tools-execute 冲刷）全部可用。announce 不在此调用（宿主
- * session/created 由事件总线投影派发，重复 announce 会抛 already announced）。
- *
- * @param facade 代理门面
- */
-function attachFacadeSessionToOfficialStore(facade: DshAgentFacade): void {
-  try {
-    // info 动态读 cordisRuntime 避免加载期循环依赖；未启动/未挂载时静默跳过
-    void Promise.resolve().then(() => import('../cordisRuntime')).then(({ getRootCtx }) => {
-      const sessions = (getRootCtx() as { sessions?: OfficialSessionsService } | undefined)
-        ?.sessions;
-      if (!sessions || typeof sessions.get !== 'function' || typeof sessions.enter !== 'function') {
-        return;
-      }
-      // info 同 id 已在 store（旧门面残留）时不重复 enter（官方对重复 id 抛错）
-      if (sessions.get(facade.id)) {
-        return;
-      }
-      const detach = sessions.enter(facade.session);
-      if (typeof detach === 'function') {
-        facadeSessionDetachers.set(facade.session as unknown as object, detach);
-      }
-    }).catch(() => undefined);
-  } catch {
-    // info 登记失败不影响门面创建（官方 API 不可用时插件链路保持既有容错）
-  }
 }
 
 /**
@@ -1190,19 +2623,56 @@ export function setDshAgentFacadeStatus(threadId: string, status: DshAgentStatus
 }
 
 /**
- * 从官方 SessionStore 摘除门面 session（detach 返回的闭包由 enter 生成时保存）
+ * 执行门面销毁清理
  *
- * 说明：enter() 返回一次性 detach 闭包；宿主在此统一保存以便门面销毁时统一摘除。
- * WeakMap 同样挂 globalThis（跨 chunk 副本共享，detach 与 enter 可能不在同一副本）。
+ * @param facade 代理门面
  */
-const facadeSessionDetachers: WeakMap<object, () => void> = (() => {
-  const KEY = '__yuna_dsh_session_detachers__';
-  const container = globalThis as unknown as Record<string, WeakMap<object, () => void> | undefined>;
-  if (!container[KEY]) {
-    container[KEY] = new WeakMap<object, () => void>();
+function teardownFacade(facade: DshAgentFacade): void {
+  const state = stateOf(facade);
+  state.disposed = true;
+  const waiters = state.idleWaiters.splice(0, state.idleWaiters.length);
+  for (const resolve of waiters) {
+    resolve();
   }
-  return container[KEY]!;
-})();
+  const detachAgent = agentDetachers.get(facade.id);
+  if (detachAgent) {
+    try {
+      detachAgent();
+    } catch {
+      // info 摘除失败静默
+    }
+    agentDetachers.delete(facade.id);
+  }
+  agentAnnounceStates.delete(facade.id);
+  agentAnnouncePromises.delete(facade.id);
+  const detachSession = facadeSessionDetachers.get(facade.session as unknown as object);
+  if (detachSession) {
+    try {
+      detachSession();
+    } catch {
+      // info 摘除失败静默
+    }
+    facadeSessionDetachers.delete(facade.session as unknown as object);
+  }
+  if (state.scope) {
+    const scope = state.scope;
+    state.scope = undefined;
+    try {
+      void Promise.resolve(scope.dispose()).catch(() => undefined);
+    } catch {
+      // info scope 销毁失败静默
+    }
+  } else {
+    const dispose = (facade.ctx as { dispose?: () => void } | undefined)?.dispose;
+    if (typeof dispose === 'function') {
+      try {
+        dispose();
+      } catch {
+        // info 插件清理缺陷不影响门面销毁
+      }
+    }
+  }
+}
 
 /**
  * 销毁某会话的代理门面（会话结束/代理释放时调用）
@@ -1211,27 +2681,10 @@ const facadeSessionDetachers: WeakMap<object, () => void> = (() => {
  */
 export function disposeDshAgentFacade(threadId: string): void {
   const facade = agentFacades.get(threadId);
-  // info 先执行插件注册的清理回调（effect 语义），再移除门面
-  const dispose = (facade?.ctx as { dispose?: () => void } | undefined)?.dispose;
-  if (typeof dispose === 'function') {
-    try {
-      dispose();
-    } catch {
-      // info 插件清理缺陷不影响门面销毁
-    }
+  if (!facade) {
+    return;
   }
-  if (facade) {
-    // info 官方 store 摘除：detach 后官方 API 对该 session 恢复 "not live" 拒绝（防死会话复活）
-    const detach = facadeSessionDetachers.get(facade.session as unknown as object);
-    if (detach) {
-      try {
-        detach();
-      } catch {
-        // info 摘除失败静默（store 未挂载时本来就没登记）
-      }
-      facadeSessionDetachers.delete(facade.session as unknown as object);
-    }
-  }
+  teardownFacade(facade);
   agentFacades.delete(threadId);
 }
 
@@ -1239,47 +2692,46 @@ export function disposeDshAgentFacade(threadId: string): void {
  * 清空全部代理门面（插件运行时重启时调用，避免把旧门面发给新运行时）
  */
 export function resetDshAgentFacades(): void {
-  for (const facade of agentFacades.values()) {
-    const dispose = (facade.ctx as { dispose?: () => void } | undefined)?.dispose;
-    if (typeof dispose === 'function') {
-      try {
-        dispose();
-      } catch {
-        // info 插件清理缺陷不影响重置
-      }
-    }
-    // info 官方 store 摘除（与 disposeDshAgentFacade 同语义）
-    const detach = facadeSessionDetachers.get(facade.session as unknown as object);
-    if (detach) {
-      try {
-        detach();
-      } catch {
-        // info 摘除失败静默
-      }
-      facadeSessionDetachers.delete(facade.session as unknown as object);
-    }
+  for (const facade of [...agentFacades.values()]) {
+    teardownFacade(facade);
   }
   agentFacades.clear();
   // info dispose 已逐门面回收监听；此处兜底清空注册表（防止外层直接改表导致残留）
   agentScopedListeners.clear();
+  agentDetachers.clear();
+  agentAnnounceStates.clear();
+  agentAnnouncePromises.clear();
 }
 
 /**
  * 创建插件工具的 exec 上下文（补齐 agent/session 兼容面）
  *
- * @param base 基础 exec 字段（信号等）
+ * @param base 基础 exec 字段（信号、线程、工具名等）
  * @returns 工具执行上下文
  */
 export function createDshToolRunContext(base: {
   signal?: AbortSignal;
+  threadId?: string | null;
+  cwd?: string | null;
+  name?: string;
+  callId?: string;
+  arguments?: unknown;
+  agent?: unknown;
 }): Record<string, unknown> {
-  const threadId = currentSessionThreadId();
-  const cwd = currentSessionCwd();
+  const threadId = base.threadId ?? currentSessionThreadId();
+  const cwd = base.cwd ?? currentSessionCwd();
+  const agent =
+    base.agent && typeof base.agent === 'object'
+      ? (base.agent as DshAgentFacade)
+      : getDshAgentFacade(threadId ?? '', cwd);
   return {
     // info DSH 插件普遍直接读 exec.signal，缺失时给一个永不中止的信号避免空引用
     signal: base.signal ?? new AbortController().signal,
     // info 复用稳定门面：同一会话内插件拿到的 agent 与事件载荷中的 agent 是同一对象
-    agent: getDshAgentFacade(threadId ?? '', cwd),
+    agent,
+    ...(base.name ? { name: base.name } : {}),
+    ...(base.callId ? { callId: base.callId } : {}),
+    arguments: base.arguments ?? {},
   };
 }
 

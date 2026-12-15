@@ -2,11 +2,70 @@
  * @jest-environment jsdom
  */
 /**
- * dshPrimitives 用例：等价组件覆盖 + 未知原语的诊断占位降级（不崩溃）。
+ * dshPrimitives 用例：官方消费原语均为真实实现（渲染非空）+ 未知键诊断占位降级（不崩溃）。
  */
-import { dshPrimitivesModule } from '../dshPrimitives';
+import { cleanup, render } from '@testing-library/react';
+import { createElement, type ComponentProps, type ReactElement } from 'react';
+import {
+  dshPrimitivesModule,
+  DshButton,
+  DshImageLightbox,
+  DshModal,
+} from '../dshPrimitives';
+import { DshDisclosureRow, DshTextShimmer } from '../dshPrimitivesDisclosure';
+import { DshSwitch } from '../dshPrimitivesSwitch';
+import { DshToast } from '../dshPrimitivesToast';
+import {
+  DshIconCheckCircleOutline,
+  DshIconChevronDownOutline,
+  DshIconChevronUpOutline,
+  DshIconCloseOutline,
+  DshIconCursorOutline,
+  DshIconInspectOutline,
+  DshIconKeyboardOutline,
+  DshIconLayersOutline,
+  DshIconLoadingOutline,
+  DshIconScreenshotOutline,
+  DshIconSettingsOutline,
+  DshIconSparkle,
+  DshIconWarningOutline,
+  DshIconWindowOutline,
+} from '../dshPrimitivesIconsCua';
 
 const primitives = dshPrimitivesModule as Record<string, unknown>;
+
+/** 官方消费原语键（组件 + 图标，全部要求真实实现） */
+const REQUIRED_KEYS = [
+  'Modal',
+  'Button',
+  'ImageLightbox',
+  'Switch',
+  'Toast',
+  'DisclosureRow',
+  'TextShimmer',
+  'IconCursorOutlineRegular',
+  'IconKeyboardOutlineRegular',
+  'IconScreenshotOutlineRegular',
+  'IconWindowOutlineRegular',
+  'IconSparkleRegular',
+  'IconInspectOutlineRegular',
+  'IconWarningOutlineRegular',
+  'IconLayersOutlineRegular',
+  'IconSettingsOutlineRegular',
+  'IconChevronDownOutlineRegular',
+  'IconChevronUpOutlineRegular',
+  'IconLoadingOutlineRegular',
+  'IconCloseOutlineRegular',
+  'IconCheckCircleOutlineRegular',
+  'IconQueueOutlineRegular',
+  'IconUsersOutlineRegular',
+  'IconGaugeOutlineRegular',
+  'IconSlidersTwoOutlineMedium',
+];
+
+afterEach(() => {
+  cleanup();
+});
 
 describe('dshPrimitivesModule', () => {
   it('已实现的原语直取等价组件（实测消费子集）', () => {
@@ -15,6 +74,66 @@ describe('dshPrimitivesModule', () => {
     expect(typeof primitives.ImageLightbox).toBe('function');
     // info 已实现图标不被占位组件遮蔽
     expect(String((primitives.IconQueueOutlineRegular as { displayName?: string }).displayName ?? '')).not.toContain('placeholder');
+  });
+
+  it('官方消费的 17 个原语与既有 7 键全部真实实现（无占位、渲染非空）', () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (const key of REQUIRED_KEYS) {
+      const value = primitives[key];
+      expect(value).toBeDefined();
+      expect(String((value as { displayName?: string }).displayName ?? '')).not.toContain('placeholder');
+    }
+    const toastView = render(createElement(DshToast, { text: '提示', onDone: () => undefined }));
+    expect(document.body.textContent).toContain('提示');
+    toastView.unmount();
+    const cases: Array<[string, ReactElement]> = [
+      ['Modal', createElement(DshModal, { open: true, title: '标题' }, '内容')],
+      ['Button', createElement(DshButton, null, '按钮')],
+      ['ImageLightbox', createElement(DshImageLightbox, { src: 'data:image/png;base64,AA', alt: '图' })],
+      ['Switch', createElement(DshSwitch, { checked: true, onChange: () => undefined, label: '开关' })],
+      [
+        'DisclosureRow',
+        createElement(DshDisclosureRow, {
+          icon: createElement(DshIconSparkle),
+          title: '标题',
+          open: false,
+          expandable: true,
+          onToggle: () => undefined,
+        }),
+      ],
+      [
+        'TextShimmer',
+        createElement(
+          DshTextShimmer,
+          { active: true } as ComponentProps<typeof DshTextShimmer>,
+          '加载中',
+        ),
+      ],
+      ['IconCursorOutlineRegular', createElement(DshIconCursorOutline)],
+      ['IconKeyboardOutlineRegular', createElement(DshIconKeyboardOutline)],
+      ['IconScreenshotOutlineRegular', createElement(DshIconScreenshotOutline)],
+      ['IconWindowOutlineRegular', createElement(DshIconWindowOutline)],
+      ['IconSparkleRegular', createElement(DshIconSparkle)],
+      ['IconInspectOutlineRegular', createElement(DshIconInspectOutline)],
+      ['IconWarningOutlineRegular', createElement(DshIconWarningOutline)],
+      ['IconLayersOutlineRegular', createElement(DshIconLayersOutline)],
+      ['IconSettingsOutlineRegular', createElement(DshIconSettingsOutline)],
+      ['IconChevronDownOutlineRegular', createElement(DshIconChevronDownOutline)],
+      ['IconChevronUpOutlineRegular', createElement(DshIconChevronUpOutline)],
+      ['IconLoadingOutlineRegular', createElement(DshIconLoadingOutline)],
+      ['IconCloseOutlineRegular', createElement(DshIconCloseOutline)],
+      ['IconCheckCircleOutlineRegular', createElement(DshIconCheckCircleOutline)],
+    ];
+    for (const [key, element] of cases) {
+      const view = render(element);
+      if (view.container.innerHTML.length === 0) {
+        throw new Error(`原语 ${key} 渲染为空`);
+      }
+      view.unmount();
+    }
+    // info 真实实现直接取用，不触发占位告警
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   it('未知原语回落诊断占位组件（渲染 null，不抛错）', () => {

@@ -53,6 +53,30 @@ function pluginModuleNameOf(pluginId: string): string {
   return segments[segments.length - 1] ?? afterScheme;
 }
 
+/**
+ * 构造缺省客户端配置面（官方 apply(ctx, config) 的响应式字段读取兼容）
+ *
+ * 官方客户端插件经 schemastery 解析后的配置字段提供 `.get()` 读取（如
+ * dsh-app-cast 的 reconnectDelayMs）；宿主未提供行配置时字段读取返回 undefined，
+ * 插件回落自身缺省值，避免 `config.reconnectDelayMs.get()` 触发空引用。
+ *
+ * @returns 配置代理对象
+ */
+function createDefaultClientConfig(): Record<string, unknown> {
+  return new Proxy({} as Record<string, unknown>, {
+    get: (target, prop): unknown => {
+      if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
+      // info 任意配置字段：暴露响应式读取面（value 缺省由插件自行回落）
+      return { get: (): unknown => undefined };
+    },
+  });
+}
+
 /** 激活记录（插件 id → 最近一次结果；诊断全局读取） */
 const activationLog = new Map<string, { ok: boolean; error?: string; registeredSlots: string[] }>();
 
@@ -142,9 +166,17 @@ export async function activateDshClientModule(
   //      并入 bundle disposers（apply 成功路径随插件注销成组回收；apply 抛错路径同步回收）
   bundle.disposers.push(() => disposeDshConfigFormsFor(pluginId));
   try {
-    (exports.apply as (context: unknown) => void)(bundle.ctx);
+    const applyResult = (
+      exports.apply as (context: unknown, config?: unknown) => unknown
+    )(bundle.ctx, createDefaultClientConfig());
+    // info 官方 apply 可为异步（CUA 客户端 await 挂载 remote 与权限面板）：等待装配完成，
+    //      返回的释放器并入插件级 disposers 随卸载成组回收
+    const disposer = await Promise.resolve(applyResult);
+    if (typeof disposer === 'function') {
+      bundle.disposers.push(disposer as () => void);
+    }
   } catch (error) {
-    // info apply 抛错按激活失败处理：已注册的槽位贡献一并回收
+    // info apply 抛错/异步 reject 按激活失败处理：已注册的槽位贡献一并回收
     for (const dispose of bundle.disposers) {
       dispose();
     }

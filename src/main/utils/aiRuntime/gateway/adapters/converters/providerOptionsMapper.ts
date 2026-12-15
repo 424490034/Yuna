@@ -42,14 +42,18 @@ export function mapAnthropicThinkingToProviderOptions(
   // Anthropic provider
   if (isAnthropicProvider(provider)) {
     // 组装 Anthropic thinking provider options：enabled 带预算，其余（adaptive/disabled）直传
+    // info 0.3 起 thinking 类型联合新增 between_tools；AI SDK 以 adaptive 覆盖
+    const thinkingType = config.type as string
     const thinking: AnthropicProviderOptions['thinking'] =
       config.type === 'enabled'
         ? { type: 'enabled', budgetTokens: config.budget_tokens }
-        : (config.type as string) === 'between_tools'
+        : thinkingType === 'between_tools'
           ? // 工具间思考：AI SDK 的 provider options 尚未建模该形态（类型联合缺失，运行时可能出现），
             // 按自适应思考下发；比较放宽为 string 以通过类型门禁
             { type: 'adaptive' }
-          : { type: config.type } // 'adaptive' | 'disabled'
+          : thinkingType === 'adaptive'
+            ? { type: 'adaptive' }
+            : { type: 'disabled' }
     return {
       anthropic: {
         // Type only the `thinking` field this mapper owns: `satisfies Pick<…, 'thinking'>` keeps

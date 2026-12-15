@@ -21,6 +21,7 @@ import {
 } from './plugins/DshRowConfigView';
 import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../extensions/pluginSlotsCore';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { DshOfficialItemsSection } from './plugins/DshOfficialItemsSection';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 import { buildBundleDetailOwner, buildRowDetailOwner } from '../../utils/pluginDetailSubject';
 import type { PluginDetailOwnerProps } from '../../types/pluginDetailTypes';
@@ -934,6 +935,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					})}
 				</div>
 			</section>
+			{/* info 官方 plugins.item 条目区（内置插件如 ui-cua 的设置卡片与详情） */}
+			<DshOfficialItemsSection />
 			</>
 			) : (
 				// info 贡献 tab 正文：仅渲染选中插件的注册贡献（如 dsh-market 发现页）

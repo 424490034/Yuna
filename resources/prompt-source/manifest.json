@@ -1378,15 +1378,6 @@
   },
   {
     "category": "system",
-    "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/computer-safety.md",
-    "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/computer-safety.md",
-    "sourceBytes": 1056,
-    "outBytes": 1056,
-    "residualBrand": [],
-    "status": "staged"
-  },
-  {
-    "category": "system",
     "source": "@oh-my-pi/pi-coding-agent/src/prompts/system/context-notes.md",
     "dest": "resources/prompt-source/system/pi-coding-agent/prompts/system/context-notes.md",
     "sourceBytes": 979,
@@ -2084,15 +2075,6 @@
     "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/checkpoint.md",
     "sourceBytes": 730,
     "outBytes": 730,
-    "residualBrand": [],
-    "status": "staged"
-  },
-  {
-    "category": "tools",
-    "source": "@oh-my-pi/pi-coding-agent/src/prompts/tools/computer.md",
-    "dest": "resources/prompt-source/tools/pi-coding-agent/prompts/tools/computer.md",
-    "sourceBytes": 4775,
-    "outBytes": 4775,
     "residualBrand": [],
     "status": "staged"
   },

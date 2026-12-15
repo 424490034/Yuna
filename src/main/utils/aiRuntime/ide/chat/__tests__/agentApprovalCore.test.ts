@@ -425,7 +425,7 @@ describe('resolveCapabilityToolGateAction', () => {
   it('always 档放行能力工具', () => {
     const safety = makeSafety({ shellPermissionMode: 'always' });
     expect(resolveCapabilityToolGateAction(safety, 'browser')).toBe('pass');
-    expect(resolveCapabilityToolGateAction(safety, 'computer')).toBe('ask');
+    expect(resolveCapabilityToolGateAction(safety, 'computer')).toBe('pass');
   });
 
   it('rules 与 ask_every_time 档逐次询问能力工具', () => {
@@ -433,8 +433,6 @@ describe('resolveCapabilityToolGateAction', () => {
     const askMode = makeSafety({ shellPermissionMode: 'ask_every_time' });
     expect(resolveCapabilityToolGateAction(rulesMode, 'browser')).toBe('ask');
     expect(resolveCapabilityToolGateAction(askMode, 'browser')).toBe('ask');
-    expect(resolveCapabilityToolGateAction(rulesMode, 'computer')).toBe('ask');
-    expect(resolveCapabilityToolGateAction(askMode, 'computer')).toBe('ask');
   });
 });
 
@@ -468,15 +466,6 @@ describe('resolveCapabilityToolGateDecision', () => {
       call: makeCall('browser'),
     });
     expect(decision.action).toBe('pass');
-  });
-
-  it('always 档桌面操作仍需逐次审批', () => {
-    const decision = resolveCapabilityToolGateDecision({
-      safety: makeSafety({ shellPermissionMode: 'always' }),
-      toolName: 'computer',
-      call: makeCall('computer'),
-    });
-    expect(decision.action).toBe('ask');
   });
 
   it('ask_every_time 档逐次询问浏览器操作', () => {
@@ -528,13 +517,13 @@ describe('resolveCapabilityToolGateDecision', () => {
     const safety = makeSafety({
       shellPermissionMode: 'ask_every_time',
       readLiveToolPermissionRules: () => [
-        { behavior: 'allow', toolName: 'computer' },
+        { behavior: 'allow', toolName: 'browser' },
       ],
     });
     const decision = resolveCapabilityToolGateDecision({
       safety,
-      toolName: 'computer',
-      call: makeCall('computer'),
+      toolName: 'browser',
+      call: makeCall('browser'),
     });
     expect(decision.action).toBe('pass');
   });
@@ -543,13 +532,13 @@ describe('resolveCapabilityToolGateDecision', () => {
     const safety = makeSafety({
       shellPermissionMode: 'always',
       readLiveToolPermissionRules: () => [
-        { behavior: 'deny', toolName: 'computer' },
+        { behavior: 'deny', toolName: 'browser' },
       ],
     });
     const decision = resolveCapabilityToolGateDecision({
       safety,
-      toolName: 'computer',
-      call: makeCall('computer'),
+      toolName: 'browser',
+      call: makeCall('browser'),
     });
     expect(decision.action).toBe('reject');
   });

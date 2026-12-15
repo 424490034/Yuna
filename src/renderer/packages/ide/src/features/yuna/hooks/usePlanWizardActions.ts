@@ -104,7 +104,7 @@ export type UsePlanWizardActionsResult = {
 	onPlanQuestionSubmit: (answer: string) => void;
 	onPlanQuestionSkip: () => void;
 	getCurrentUserInputRequest: () => AgentUserInputRequest | null;
-	onUserInputSubmit: (submission: AgentUserInputSubmission) => Promise<void>;
+	onUserInputSubmit: (submission: AgentUserInputSubmission) => Promise<boolean | void>;
 	onPlanBuild: (modelId: string) => void;
 	onExecutePlanFromEditor: (modelId: string) => void;
 	onPlanReviewClose: () => void;
@@ -291,11 +291,11 @@ export function usePlanWizardActions(
 	}, [composerMode, currentIdRef, getTeamSession, rootUserInputRequestsByThread]);
 
 	const onUserInputSubmit = useCallback(
-		async (submission: AgentUserInputSubmission) => {
+		async (submission: AgentUserInputSubmission): Promise<boolean> => {
 			const threadId = currentIdRef.current;
 			const request = getCurrentUserInputRequest();
 			if (!threadId || !request?.requestId || !shell) {
-				return;
+				return false;
 			}
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId: request.requestId,
@@ -307,13 +307,14 @@ export function usePlanWizardActions(
 			})) as { ok?: boolean; error?: string };
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('app.chatSendFailed'));
-				return;
+				return false;
 			}
 			if (composerMode === 'team') {
 				clearTeamPendingUserInput(threadId);
 			}
 			clearRootUserInputRequest(threadId);
 			showTransientToast(true, t('agent.userInput.submittedToast'));
+			return true;
 		},
 		[
 			clearRootUserInputRequest,

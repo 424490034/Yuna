@@ -1,40 +1,6 @@
 // info 能力动作标签与链解析（主进程侧）：方法名到可读语义的映射与逐步拼接
 // info 未知方法一律按执行类呈现（「执行 <方法名>」），避免摘要回落为观察类文案而掩盖真实写操作
-// info 链内关键实参（键入文本、目标窗口 / 元素句柄）随动作名一并展示，供人工确认环节核对
-
-/** 桌面方法的可读动作名 */
-export const DESKTOP_ACTION_LABELS: Record<string, string> = {
-  capabilities: '读取桌面能力',
-  displays: '枚举显示器',
-  windows: '枚举窗口',
-  window: '定位窗口',
-  focusedWindow: '读取当前窗口',
-  screenshot: '截取屏幕',
-  elementAt: '读取坐标处元素',
-  focusedElement: '读取当前焦点元素',
-  ref: '读取无障碍节点',
-  click: '点击',
-  doubleClick: '双击',
-  move: '移动指针',
-  drag: '拖拽',
-  scroll: '滚动',
-  type: '输入文本',
-  press: '按键',
-  'clipboard.read': '读取剪贴板',
-  'clipboard.write': '写入剪贴板',
-  ax: '读取窗口无障碍树',
-  find: '查找元素',
-  raise: '置前窗口',
-  setValue: '设置元素值',
-  perform: '执行元素动作',
-  focus: '聚焦元素',
-  bounds: '读取元素位置',
-  attributes: '读取元素属性',
-  actions: '读取元素可用动作',
-  parent: '读取父元素',
-  children: '读取子元素',
-  value: '读取元素值',
-};
+// info 链内关键实参（键入文本、目标元素句柄）随动作名一并展示，供人工确认环节核对
 
 /** 浏览器方法的可读动作名 */
 export const BROWSER_ACTION_LABELS: Record<string, string> = {
@@ -95,11 +61,11 @@ export const SUMMARY_TEXT_LIMIT = 80;
 /** 摘要中路径与地址的截断上限 */
 export const SUMMARY_PATH_LIMIT = 160;
 
-/** 需要在摘要中展示文本实参的方法（键入 / 写值 / 填充 / 按键 / 上传） */
-const TEXT_DETAIL_METHODS = new Set(['type', 'setValue', 'clipboard.write', 'fill', 'press', 'uploadFile']);
+/** 需要在摘要中展示文本实参的方法（键入 / 填充 / 按键 / 上传） */
+const TEXT_DETAIL_METHODS = new Set(['type', 'fill', 'press', 'uploadFile']);
 
-/** 需要在摘要中展示目标实参的方法（窗口句柄与元素句柄） */
-const TARGET_DETAIL_METHODS = new Set(['window', 'ref']);
+/** 需要在摘要中展示目标实参的方法（元素句柄） */
+const TARGET_DETAIL_METHODS = new Set(['ref']);
 
 /** 读取方法链单步的方法名（非法单步返回空串） */
 function readStepMethod(step: unknown): string {

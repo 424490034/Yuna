@@ -11,61 +11,36 @@ describe('capabilityToolsCore', () => {
     const plan = resolveCapabilityToolPlan({
       browserEngine: 'builtin',
       externalBrowserMode: 'auto',
-      computerEnabled: false,
     });
     expect(plan.browserTool).toBe(false);
-    expect(plan.computerTool).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(plan, 'computerTool')).toBe(false);
   });
 
   it('外置引擎注册外置浏览器工具', () => {
     const plan = resolveCapabilityToolPlan({
       browserEngine: 'external',
       externalBrowserMode: 'auto',
-      computerEnabled: false,
     });
     expect(plan.browserTool).toBe(true);
-    expect(plan.computerTool).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(plan, 'computerTool')).toBe(false);
   });
 
   it('Edge 窗口强制内置引擎，即使全局为外置', () => {
     const plan = resolveCapabilityToolPlan(
-      { browserEngine: 'external', externalBrowserMode: 'auto', computerEnabled: true },
+      { browserEngine: 'external', externalBrowserMode: 'auto' },
       { forceBuiltinBrowser: true }
     );
     expect(plan.browserTool).toBe(false);
-    expect(plan.computerTool).toBe(true);
   });
 
-  it('电脑操作开关独立生效', () => {
-    const plan = resolveCapabilityToolPlan({
-      browserEngine: 'builtin',
-      externalBrowserMode: 'auto',
-      computerEnabled: true,
-    });
-    expect(plan.computerTool).toBe(true);
-    expect(plan.browserTool).toBe(false);
-  });
-
-  it('电脑能力探测判定为只读', () => {
-    expect(isReadOnlyCapabilityCall('computer', { action: 'capabilities' })).toBe(true);
-  });
-
-  it('电脑点击判定为执行类', () => {
-    expect(
-      isReadOnlyCapabilityCall('computer', {
-        action: 'call',
-        chain: [{ method: 'click', args: [10, 20] }],
-      }),
-    ).toBe(false);
-  });
-
-  it('电脑截屏判定为只读', () => {
+  it('已下线的电脑操作工具不再参与只读判定（一律视为执行类）', () => {
+    expect(isReadOnlyCapabilityCall('computer', { action: 'capabilities' })).toBe(false);
     expect(
       isReadOnlyCapabilityCall('computer', {
         action: 'call',
         chain: [{ method: 'screenshot', args: [] }],
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('外置浏览器调用按执行类处理', () => {

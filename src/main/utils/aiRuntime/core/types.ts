@@ -177,6 +177,8 @@ export interface AIAssistantRuntimeConfig {
   // info cordis 插件模型路由（会话选中 plm-* 条目时非空）：生成请求转插件 adapter
   //      （ctx.llm.stream），baseUrl/apiKey/apiProtocol 为占位不参与请求
   cordisRoute?: { provider: string; providerDisplayName: string };
+  // info 官方 llm 路由键（插件/CUA 等经官方 ctx.llm 解析模型时使用的 provider id）
+  dshProviderRoute?: string;
   // info 自定义请求头
   headers?: Record<string, string>;
   // info Provider 级 HTTP(S) 代理（如 http://127.0.0.1:7890 / socks5://host:port）

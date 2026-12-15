@@ -27,9 +27,9 @@ function makeSafety(
 }
 
 describe('isCapabilityGateToolName', () => {
-  it('computer / browser 为能力工具，其余工具名不走能力门', () => {
-    expect(isCapabilityGateToolName('computer')).toBe(true);
+  it('browser 为能力工具，已下线的 computer 与其余工具名不走能力门', () => {
     expect(isCapabilityGateToolName('browser')).toBe(true);
+    expect(isCapabilityGateToolName('computer')).toBe(false);
     expect(isCapabilityGateToolName('run_command')).toBe(false);
     expect(isCapabilityGateToolName('')).toBe(false);
   });
@@ -67,10 +67,13 @@ describe('resolveCapabilityToolGateDecision — ruleContent 内容级命中（�
   it('入参 JSON 含 ruleContent 的 allow 规则 → pass（空入参形态下该规则永不命中）', () => {
     const decision = resolveCapabilityToolGateDecision({
       safety: makeSafety([
-        { behavior: 'allow', toolName: 'computer', ruleContent: 'screenshot' },
+        { behavior: 'allow', toolName: 'browser', ruleContent: 'ariaSnapshot' },
       ]),
-      toolName: 'computer',
-      call: { name: 'computer', arguments: { action: 'screenshot' } },
+      toolName: 'browser',
+      call: {
+        name: 'browser',
+        arguments: { action: 'call', chain: [{ method: 'ariaSnapshot', args: [] }] },
+      },
     });
     expect(decision.action).toBe('pass');
   });
@@ -79,11 +82,11 @@ describe('resolveCapabilityToolGateDecision — ruleContent 内容级命中（�
 describe('resolveCapabilityToolGateAction', () => {
   it('always 档放行、其余档逐次询问、非能力工具恒放行', () => {
     expect(resolveCapabilityToolGateAction(makeSafety([], 'always'), 'browser')).toBe('pass');
-    expect(resolveCapabilityToolGateAction(makeSafety([], 'ask_every_time'), 'computer')).toBe(
+    expect(resolveCapabilityToolGateAction(makeSafety([], 'ask_every_time'), 'browser')).toBe(
       'ask',
     );
-    // info 电脑控制默认 always-ask，不随 shell 的 always 放行策略静默执行
-    expect(resolveCapabilityToolGateAction(makeSafety([], 'always'), 'computer')).toBe('ask');
+    expect(resolveCapabilityToolGateAction(makeSafety([], 'rules'), 'browser')).toBe('ask');
+    expect(resolveCapabilityToolGateAction(makeSafety([], 'always'), 'computer')).toBe('pass');
     expect(resolveCapabilityToolGateAction(makeSafety([], 'always'), 'run_command')).toBe('pass');
   });
 });

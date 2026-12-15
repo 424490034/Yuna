@@ -10,6 +10,7 @@ import path from 'node:path';
 import {
   BRIDGE_SOCKET_ENV,
   BRIDGE_TOKEN_ENV,
+  type BridgeNotificationMap,
   type BridgePermissionMode,
   type BridgePolicy,
 } from '@yuan-platform/dsh-bridge';
@@ -220,6 +221,16 @@ export class DshRuntimeConnection {
     this.input.emit.emitEvent(event);
   }
 
+  // info 路由实时助手流帧：主会话交适配器，子会话交子协调器
+  private handleAssistantStream(payload: BridgeNotificationMap['assistant/stream']): void {
+    if (this.closed) return;
+    if (payload.sessionId === this.input.sessionId) {
+      this.adapter.handleAssistantStreamFrame(payload.frame);
+      return;
+    }
+    this.subagents.handleChildAssistantFrame(payload.sessionId, payload.frame);
+  }
+
   // info 翻转活跃轮次标记；false→true 边界开启新的宿主轮次标识
   private markTurnActive(): void {
     if (!this.turnActive) this.turnEpoch += 1;
@@ -341,6 +352,7 @@ export class DshRuntimeConnection {
         getInteractionState: this.input.getInteractionState,
         onToolCall: (name, args, signal) => toolBridge.callTool(name, args, signal),
         onSubagentLifecycle: (edge) => this.subagents.handleLifecycle(edge),
+        onAssistantStream: (payload) => this.handleAssistantStream(payload),
       });
       await this.bridge.listen();
 

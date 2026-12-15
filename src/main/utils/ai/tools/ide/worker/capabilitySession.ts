@@ -1,4 +1,4 @@
-// info 能力工具会话构造：独立设置实例（外置浏览器有头、桌面坐标安全上限）
+// info 能力工具会话构造：独立设置实例（外置浏览器有头）
 // info 与常驻文件套件会话分离，避免能力侧设置影响既有工具的模型分档
 
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
@@ -9,12 +9,6 @@ import { Settings } from '@oh-my-pi/pi-coding-agent';
 import { cfgBrowserRelayUrl } from '@oh-my-pi/pi-coding-agent/tools/browser/settings';
 
 import type { CapabilityToolSession } from './capabilityToolTypes';
-
-/** 桌面截屏坐标安全上限宽度（保证模型所见像素与指针坐标同坐标系） */
-const CAPTURE_SAFE_MAX_WIDTH = 1280;
-
-/** 桌面截屏坐标安全上限高度 */
-const CAPTURE_SAFE_MAX_HEIGHT = 896;
 
 /** 会话产物目录（工作区相对；与主进程溢出落盘同源，产物可经 artifact:// 引用回读） */
 const ARTIFACT_REL_DIR = '.yuna/shell-output';
@@ -85,7 +79,7 @@ async function allocateOutputArtifact(
 export interface CapabilitySessionParams {
   /** 当前工作目录 */
   cwd: string;
-  /** 会话键（桌面快照 sessionId 与浏览器标签归属依赖） */
+  /** 会话键（浏览器标签归属依赖） */
   sessionKey: string;
   /** 活跃模型读取器（会话中途切换模型时实时生效；缺省表示无模型分档） */
   getActiveModel?: () => string | undefined;
@@ -96,7 +90,6 @@ export interface CapabilitySessionParams {
 /**
  * 构造能力工具会话
  * - 外置浏览器：有头窗口（用户可观察与人工接管），关闭 Tern/cmux 承载以确定性回落 Chromium
- * - 电脑操作：截屏尺寸固定为坐标安全上限，避免坐标与模型所见像素错位
  * - 产物分配：长输出溢出的全文落盘位置（可经 artifact:// 引用回读）
  */
 export function createCapabilitySession(params: CapabilitySessionParams): CapabilityToolSession {
@@ -107,9 +100,6 @@ export function createCapabilitySession(params: CapabilitySessionParams): Capabi
     'browser.relay': true,
     'browser.tern': false,
     'browser.cmux': false,
-    'computer.enabled': true,
-    'computer.maxWidth': CAPTURE_SAFE_MAX_WIDTH,
-    'computer.maxHeight': CAPTURE_SAFE_MAX_HEIGHT,
   });
   return {
     cwd: params.cwd,
