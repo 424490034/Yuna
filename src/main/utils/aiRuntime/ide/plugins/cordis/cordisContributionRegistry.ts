@@ -13,6 +13,7 @@ import type {
   CordisSkillContribution,
   CordisToolContribution,
 } from './cordisContributionTypes';
+import { getSharedPluginState } from '../sharedPluginState';
 
 /** 注册表容器（三类贡献按插件 id 分组，便于整插件回收） */
 interface RegistryStore {
@@ -24,15 +25,18 @@ interface RegistryStore {
   skills: Map<string, { pluginId: string; item: CordisSkillContribution }>;
 }
 
-/** 模块级注册表 */
-const store: RegistryStore = {
-  tools: new Map(),
-  commands: new Map(),
-  skills: new Map(),
-};
-
-/** 注册表变更版本号（宿主运行态缓存失效用，任何增删都递增） */
-let registryVersion = 0;
+/** 注册表与变更版本号（跨 chunk 共享单例） */
+const registryState = getSharedPluginState('cordisContributionRegistry.state', () => ({
+  /** 模块级注册表 */
+  store: {
+    tools: new Map<string, { pluginId: string; item: CordisToolContribution }>(),
+    commands: new Map<string, { pluginId: string; item: CordisCommandContribution }>(),
+    skills: new Map<string, { pluginId: string; item: CordisSkillContribution }>(),
+  } as RegistryStore,
+  /** 注册表变更版本号（宿主运行态缓存失效用，任何增删都递增） */
+  version: 0,
+}));
+const store = registryState.store;
 
 /**
  * 读取注册表变更版本号
@@ -40,7 +44,7 @@ let registryVersion = 0;
  * @returns 单调递增版本号
  */
 export function getCordisContributionVersion(): number {
-  return registryVersion;
+  return registryState.version;
 }
 
 /** 技能描述归一长度上限（catalog 展示口径） */
@@ -83,7 +87,7 @@ function insertContribution<T>(
     );
   }
   map.set(key, { pluginId, item });
-  registryVersion += 1;
+  registryState.version += 1;
   let disposed = false;
   return () => {
     if (disposed) return;
@@ -92,7 +96,7 @@ function insertContribution<T>(
     // info 仅移除本次注册的条目（避免误删被其他插件重新占用的同名项）
     if (current && current.item === item) {
       map.delete(key);
-      registryVersion += 1;
+      registryState.version += 1;
     }
   };
 }
@@ -144,7 +148,7 @@ export function registerCordisSkill(
  */
 export function unregisterCordisSkill(slug: string): void {
   if (store.skills.delete(slug)) {
-    registryVersion += 1;
+    registryState.version += 1;
   }
 }
 
@@ -193,6 +197,6 @@ export function disposeCordisContributions(pluginId?: string): void {
   }
   // info 有任何回收才递增版本，避免空清理触发无谓的宿主缓存失效
   if (removed > 0) {
-    registryVersion += 1;
+    registryState.version += 1;
   }
 }

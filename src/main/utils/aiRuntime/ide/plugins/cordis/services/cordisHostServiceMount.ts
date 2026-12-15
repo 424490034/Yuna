@@ -44,6 +44,7 @@ import { setCordisLlmStreamSource } from '../../../../core/cordisLlmBridgeTypes'
 import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
 import { sanitizePersistedConfig, unwrapVolatileConfig } from './cordisConfigAdapter';
 import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
+import { getSharedPluginState } from '../../sharedPluginState';
 import { composeBundleRows } from './cordisBundleOverlay';
 import { mountBundleRows } from './cordisBundleMount';
 import {
@@ -84,14 +85,15 @@ const HOST_SERVICE_PACKAGES = [
   '@deepseek-ai/dsh-agent-default-model',
 ] as const;
 
-/** 已挂载的投影注册表实例（诊断读取投影键用） */
-let mountedProjectionRegistry: { registrations?: Map<string, unknown> } | undefined;
-
-/** 已挂载的系统提示词服务实例（插件段读取用） */
-let mountedSystemPrompt: { assemble?: (context?: unknown) => Promise<unknown> } | undefined;
-
-/** 已挂载的会话目录服务实例（宿主工作区根接线用） */
-let mountedWorkingDirectory: CordisWorkingDirectoryService | undefined;
+/** 已挂载的宿主服务实例引用（跨 chunk 共享单例） */
+const mountedHostServices = getSharedPluginState('cordisHostServiceMount.mountedServices', () => ({
+  /** 已挂载的投影注册表实例（诊断读取投影键用） */
+  mountedProjectionRegistry: undefined as { registrations?: Map<string, unknown> } | undefined,
+  /** 已挂载的系统提示词服务实例（插件段读取用） */
+  mountedSystemPrompt: undefined as { assemble?: (context?: unknown) => Promise<unknown> } | undefined,
+  /** 已挂载的会话目录服务实例（宿主工作区根接线用） */
+  mountedWorkingDirectory: undefined as CordisWorkingDirectoryService | undefined,
+}));
 
 /** 服务构造配置：不注入内建身份段与运行时快照段（IDE 自有身份与上下文体系） */
 const SYSTEM_PROMPT_CONFIG = {
@@ -310,10 +312,10 @@ export async function mountDshHostServices(
   if (modules.invariants) {
     new (asServiceConstructor(modules.invariants.default))(ctx, undefined as never);
   }
-  mountedProjectionRegistry = new modules.sessionProjection.default(ctx) as unknown as {
+  mountedHostServices.mountedProjectionRegistry = new modules.sessionProjection.default(ctx) as unknown as {
     registrations?: Map<string, unknown>;
   };
-  mountedSystemPrompt = new modules.systemPrompt.default(
+  mountedHostServices.mountedSystemPrompt = new modules.systemPrompt.default(
     ctx,
     { ...SYSTEM_PROMPT_CONFIG },
   ) as unknown as { assemble?: (context?: unknown) => Promise<unknown> };
@@ -362,12 +364,12 @@ export async function mountDshHostServices(
     createCordisUserQuestionService(ctx as unknown as CordisQuestionsContext),
   );
   // info 会话目录面：按会话登记目录 + working-directory/access 瀑布
-  mountedWorkingDirectory = createCordisWorkingDirectoryService(
+  mountedHostServices.mountedWorkingDirectory = createCordisWorkingDirectoryService(
     ctx as unknown as CordisWorkingDirectoryContext,
   );
-  reflectProvide(ctx, 'workingDirectory', mountedWorkingDirectory);
+  reflectProvide(ctx, 'workingDirectory', mountedHostServices.mountedWorkingDirectory);
   // info 技能发现需要工作目录：新版 filesystem 提供者按 cwd 扫描项目技能根
-  configureCordisSkillsWorkspaceDirectory(() => mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
+  configureCordisSkillsWorkspaceDirectory(() => mountedHostServices.mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
   // info HTTP 扩展点：插件注册精确路由 + 请求鉴别器（宿主 Express 承载）
   reflectProvide(ctx, 'connection', createCordisConnectionService());
   // info 会话存储：官方事件溯源实现（append-only 日志 + 内存存储），供插件读写会话历史
@@ -595,12 +597,12 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
     'userQuestions',
     createCordisUserQuestionService(ctx as unknown as CordisQuestionsContext),
   );
-  mountedWorkingDirectory = createCordisWorkingDirectoryService(
+  mountedHostServices.mountedWorkingDirectory = createCordisWorkingDirectoryService(
     ctx as unknown as CordisWorkingDirectoryContext,
   );
-  reflectProvide(ctx, 'workingDirectory', mountedWorkingDirectory);
+  reflectProvide(ctx, 'workingDirectory', mountedHostServices.mountedWorkingDirectory);
   // info 技能发现需要工作目录：新版 filesystem 提供者按 cwd 扫描项目技能根
-  configureCordisSkillsWorkspaceDirectory(() => mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
+  configureCordisSkillsWorkspaceDirectory(() => mountedHostServices.mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
   reflectProvide(ctx, 'connection', createCordisConnectionService());
 
   // info 键级接线：官方行挂载完成后按服务键取实例（不再依赖包名硬编码）
@@ -629,8 +631,8 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
     );
   }
   // info 插件注册的系统提示词段与会话投影：行驱动后从 ctx 取官方服务实例
-  mountedSystemPrompt = (ctx as unknown as { systemPrompt?: { assemble?: (context?: unknown) => Promise<unknown> } }).systemPrompt;
-  mountedProjectionRegistry = (ctx as unknown as { sessionProjections?: { registrations?: Map<string, unknown> } }).sessionProjections;
+  mountedHostServices.mountedSystemPrompt = (ctx as unknown as { systemPrompt?: { assemble?: (context?: unknown) => Promise<unknown> } }).systemPrompt;
+  mountedHostServices.mountedProjectionRegistry = (ctx as unknown as { sessionProjections?: { registrations?: Map<string, unknown> } }).sessionProjections;
 
   // info 服务键登记：bundle 模式下按目录词表对 ctx 动态探测（不再依赖 import 清单）
   setProvidedServiceKeys(collectBundleProvidedServiceKeys(ctx));
@@ -1002,7 +1004,7 @@ function reflectProvide(ctx: Context, name: string, value: unknown): void {
  * @returns 投影键列表；服务未挂载时为空
  */
 export function listSessionProjectionKeys(): string[] {
-  const registrations = mountedProjectionRegistry?.registrations;
+  const registrations = mountedHostServices.mountedProjectionRegistry?.registrations;
   return registrations ? [...registrations.keys()] : [];
 }
 
@@ -1020,7 +1022,7 @@ export function listSessionProjectionKeys(): string[] {
  * @returns 段落文本数组（按 order 升序）；服务未挂载或装配失败时为空
  */
 export async function readPluginPromptSections(): Promise<string[]> {
-  const service = mountedSystemPrompt;
+  const service = mountedHostServices.mountedSystemPrompt;
   if (!service?.assemble) {
     return [];
   }
@@ -1076,9 +1078,9 @@ export async function readPluginPromptSections(): Promise<string[]> {
  * 清空已挂载服务引用（运行时关闭时调用）
  */
 export function resetDshHostServices(): void {
-  mountedProjectionRegistry = undefined;
-  mountedSystemPrompt = undefined;
-  mountedWorkingDirectory = undefined;
+  mountedHostServices.mountedProjectionRegistry = undefined;
+  mountedHostServices.mountedSystemPrompt = undefined;
+  mountedHostServices.mountedWorkingDirectory = undefined;
   resetCordisLlmRuntimeSource();
   resetCordisWebServerRoutes();
   resetCordisSkillsWorkspaceDirectory();

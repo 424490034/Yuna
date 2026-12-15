@@ -15,6 +15,7 @@
 import { registerCordisTool } from '../cordisContributionRegistry';
 import { createDshToolRunContext } from './dshSessionCompat';
 import { emitCordisToolsChange } from '../cordisEventBus';
+import { getSharedPluginState } from '../../sharedPluginState';
 
 /** 工具执行上下文（插件可见的最小面） */
 export interface CordisToolRunContext {
@@ -73,11 +74,15 @@ const RESERVED_TOOL_NAME = 'run_code';
 /** 工具名合法字符（与宿主插件工具口径一致） */
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-/** 全局执行表（工具名 → 定义；宿主执行入口按插件 id + 名定位） */
-const executableTools = new Map<string, { pluginId: string; definition: CordisToolDefinitionLike }>();
-
-/** 按插件 id 分组的工具名集合（整插件卸载用） */
-const toolNamesByPlugin = new Map<string, Set<string>>();
+/** 工具注册表（跨 chunk 共享单例） */
+const toolsRegistry = getSharedPluginState('cordisToolsAdapter.state', () => ({
+  /** 全局执行表（工具名 → 定义；宿主执行入口按插件 id + 名定位） */
+  executableTools: new Map<string, { pluginId: string; definition: CordisToolDefinitionLike }>(),
+  /** 按插件 id 分组的工具名集合（整插件卸载用） */
+  toolNamesByPlugin: new Map<string, Set<string>>(),
+}));
+const executableTools = toolsRegistry.executableTools;
+const toolNamesByPlugin = toolsRegistry.toolNamesByPlugin;
 
 /** 键构造（插件隔离） */
 function toolKey(pluginId: string, name: string): string {

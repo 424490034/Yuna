@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { aiLogger } from '../../../../logger';
+import { getSharedPluginState } from '../sharedPluginState';
 
 /** 官方 webServer 服务窄接口（getOrigin 为官方类型面；端口字段按版本线两态） */
 interface WebServerLike {
@@ -26,8 +27,13 @@ interface MountContextLike {
   webServer?: WebServerLike;
 }
 
-/** 当前 webServer origin（未就绪为 null） */
-let webServerOrigin: string | null = null;
+/** webServer origin 与端点发现文件路径（跨 chunk 共享单例） */
+const webServerOriginState = getSharedPluginState('cordisWebServerOrigin.state', () => ({
+  /** 当前 webServer origin（未就绪为 null） */
+  webServerOrigin: null as string | null,
+  /** 已写入的 runtime 状态文件路径（dispose 清理用；未写入为 null） */
+  writtenRuntimeStatePath: null as string | null,
+}));
 
 /**
  * 读取当前 webServer origin
@@ -35,7 +41,7 @@ let webServerOrigin: string | null = null;
  * @returns origin；webServer 未就绪为 null
  */
 export function getCordisWebServerOrigin(): string | null {
-  return webServerOrigin;
+  return webServerOriginState.webServerOrigin;
 }
 
 /**
@@ -44,7 +50,7 @@ export function getCordisWebServerOrigin(): string | null {
  * @param value origin；传 null 清除
  */
 export function setCordisWebServerOrigin(value: string | null): void {
-  webServerOrigin = value;
+  webServerOriginState.webServerOrigin = value;
 }
 
 /** 就绪探测次数上限（500ms 间隔 × 20 次 ≈ 10s，覆盖 OS 分配端口的启动窗口） */
@@ -80,7 +86,6 @@ interface DshPetRuntimeStateFile {
 }
 
 /** 已写入的 runtime 状态文件路径（dispose 清理用；未写入为 null） */
-let writtenRuntimeStatePath: string | null = null;
 
 /**
  * 按 dsh-pet 官方 standalone 契约写端点发现文件
@@ -105,7 +110,7 @@ function writeDshPetRuntimeState(origin: string): boolean {
       pluginRoot: '',
     };
     fs.writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-    writtenRuntimeStatePath = file;
+    webServerOriginState.writtenRuntimeStatePath = file;
     aiLogger.info(`[cordis] dsh-pet 端点发现文件已写: ${file} (port=${state.port})`);
     return true;
   } catch (error) {
@@ -123,8 +128,8 @@ function writeDshPetRuntimeState(origin: string): boolean {
  * 清理本进程写入的端点发现文件（runtime dispose 时调用；pid 不匹配不动别人的）
  */
 export function clearDshPetRuntimeState(): void {
-  const file = writtenRuntimeStatePath;
-  writtenRuntimeStatePath = null;
+  const file = webServerOriginState.writtenRuntimeStatePath;
+  webServerOriginState.writtenRuntimeStatePath = null;
   if (!file) {
     return;
   }
@@ -162,7 +167,7 @@ export async function settleCordisWebServerOrigin(ctx: unknown): Promise<void> {
       try {
         const origin = server.getOrigin();
         if (typeof origin === 'string' && origin.startsWith('http')) {
-          webServerOrigin = origin;
+          webServerOriginState.webServerOrigin = origin;
           // info 端点发现文件：让 dsh 生态插件按官方 standalone 契约命中权威端口（失败仅降级）
           writeDshPetRuntimeState(origin);
           return;

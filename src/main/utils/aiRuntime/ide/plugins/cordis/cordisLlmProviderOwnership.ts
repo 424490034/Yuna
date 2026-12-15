@@ -4,9 +4,13 @@
  * 记录 ctx.llm.registerAdapter 声明的 provider → 插件 id 归属关系，
  * 供运行态按工作区作用域过滤外来项目插件模型，并在插件卸载时回收归属。
  */
+import { getSharedPluginState } from '../sharedPluginState';
 
-/** provider 路由 → 归属插件 id */
-const providerOwnerByProvider = new Map<string, string>();
+/** provider 路由 → 归属插件 id（跨 chunk 共享单例） */
+const providerOwnerByProvider: Map<string, string> = getSharedPluginState(
+  'cordisLlmProviderOwnership.providerOwnerByProvider',
+  () => new Map<string, string>(),
+);
 
 /** 登记 provider 归指定插件所有 */
 export function claimCordisLlmProviderOwner(provider: string, pluginId: string): void {

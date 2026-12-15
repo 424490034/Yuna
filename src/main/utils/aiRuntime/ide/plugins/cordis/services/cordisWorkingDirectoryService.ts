@@ -61,14 +61,19 @@ export interface CordisWorkingDirectoryContext {
   waterfall: (name: string, ...args: unknown[]) => unknown;
 }
 
-/** 会话目录登记（按会话对象标识） */
-const directoryBySession = new WeakMap<object, string>();
+import { getSharedPluginState } from '../../sharedPluginState';
 
-/** 宿主会话目录解析器（返回当前工作区根；无工作区返回 null） */
-export type CordisSessionDirectoryResolver = (session: unknown) => string | null;
+/** 会话目录登记与解析器（跨 chunk 共享单例） */
+const workingDirectoryState = getSharedPluginState('cordisWorkingDirectoryService.state', () => ({
+  /** 会话目录登记（按会话对象标识） */
+  directoryBySession: new WeakMap<object, string>(),
+  /** 模块级会话目录解析器 */
+  sessionDirectoryResolver: (() => null) as CordisSessionDirectoryResolver,
+}));
+const directoryBySession = workingDirectoryState.directoryBySession;
 
 /** 模块级会话目录解析器 */
-let sessionDirectoryResolver: CordisSessionDirectoryResolver = () => null;
+export type CordisSessionDirectoryResolver = (session: unknown) => string | null;
 
 /**
  * 配置宿主会话目录解析器（宿主初始化时注入）
@@ -78,14 +83,14 @@ let sessionDirectoryResolver: CordisSessionDirectoryResolver = () => null;
 export function configureCordisSessionDirectoryResolver(
   resolver: CordisSessionDirectoryResolver,
 ): void {
-  sessionDirectoryResolver = resolver;
+  workingDirectoryState.sessionDirectoryResolver = resolver;
 }
 
 /**
  * 清空宿主会话目录解析器（运行时关闭时调用）
  */
 export function resetCordisSessionDirectoryResolver(): void {
-  sessionDirectoryResolver = () => null;
+  workingDirectoryState.sessionDirectoryResolver = () => null;
 }
 
 /**
@@ -149,7 +154,7 @@ export function createCordisWorkingDirectoryService(
     }
     // info 宿主会话目录优先于部署缺省：插件读到的应是当前工作区根
     const fromHost =
-      options.resolveSessionDirectory?.(session) ?? sessionDirectoryResolver(session);
+      options.resolveSessionDirectory?.(session) ?? workingDirectoryState.sessionDirectoryResolver(session);
     if (typeof fromHost === 'string' && fromHost.trim()) {
       return path.resolve(fromHost);
     }

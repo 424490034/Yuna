@@ -1,14 +1,16 @@
 import { useMemo, useRef, useState } from 'react'
 import { api, openChat, refreshLists, showTask, useStore } from '../store'
 import type { Avatar, Bot, Task } from '../types'
-import { t, tc } from '../i18n'
+import { t, tc, lang } from '../i18n'
 import { Icon } from '../icons'
 import BotAvatar, { SHAPE_NAMES } from './BotAvatar'
 import { ComputerPanel } from './Computer'
 import { RoutinesPanel, SkillsPanel } from './Routines'
 import { EventsPanel } from './Events'
 import { MemoryPanel } from './Memories'
-import { ShareTemplate, TemplateInstall, TemplatePicker, type TemplatePreview } from './Templates'
+import { ShareTemplate, TemplateInstall, TemplatePicker, personaTemplateText, type TemplatePreview } from './Templates'
+import PersonaPicker from './PersonaPicker'
+import { localizedPersonaText, type PersonaPreset } from './personaPresets'
 import { TasksPanel } from './Tasks'
 import { BotLibraryPanel } from './BotLibrary'
 import { ask } from './Dialog'
@@ -33,6 +35,9 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
   )
   const [mode, setMode] = useState<'pick' | 'blank'>('pick')
   const [preview, setPreview] = useState<TemplatePreview | null>(null)
+  const [previewId, setPreviewId] = useState('')
+  const [persona, setPersona] = useState<PersonaPreset | null>(null)
+  const [personaInstr, setPersonaInstr] = useState('')
   const [name, setName] = useState('')
   const [instructions, setInstructions] = useState('')
   const [avatar, setAvatar] = useState<Avatar>({ shape: shapes[count % shapes.length], color: colors[(count + 2) % colors.length] })
@@ -40,22 +45,45 @@ export function NewBotDialog({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState('')
   const done = async (b: Bot) => { await refreshLists(); openChat(b.chat_id); onClose() }
   const root = useRef<HTMLDivElement>(null)
+  const isDev = !!preview && previewId === 'dev-assistant'
+  const resetTemplate = () => { setPreview(null); setPreviewId(''); setPersona(null); setPersonaInstr('') }
   useBack(onClose, root)
-  useBack(() => preview ? setPreview(null) : setMode('pick'), undefined, !!preview || mode === 'blank')   // 上一步
+  useBack(() => {
+    if (isDev && persona) { setPersona(null); setPersonaInstr(''); return }
+    if (preview) { resetTemplate(); return }
+    setMode('pick')
+  }, undefined, !!preview || mode === 'blank')   // 上一步
 
   const create = async () => {
     try { await done(await api('/osa/api/bots', { method: 'POST', body: { name: name.trim() || t('新 Bot'), avatar, instructions: instructions.trim(), workspaces: workspaces.map(w => w.path) } })) }
     catch (e) { setErr((e as Error).message) }
   }
 
+  const openTemplate = (p: TemplatePreview, id?: string) => { setPreview(p); setPreviewId(id || ''); setPersona(null); setPersonaInstr('') }
+  const pickPersona = (p: PersonaPreset) => { setPersona(p); setPersonaInstr(localizedPersonaText(p.instructions, lang)) }
+  // 预设助手选中预设人设后：名字、简介、人设按当前语言的人设内容覆盖，安装文本同步替换
+  const devPreview: TemplatePreview | null = isDev && preview && persona
+    ? {
+        ...preview,
+        name: localizedPersonaText(persona.name, lang),
+        description: localizedPersonaText(persona.summary, lang),
+        instructions: personaInstr,
+        text: personaTemplateText(preview, localizedPersonaText(persona.name, lang), localizedPersonaText(persona.summary, lang), personaInstr),
+      }
+    : null
+  const wide = mode === 'pick' || isDev
+
   return (
     <div className="modal-bg" ref={root} onMouseDown={onClose}>
-      <div className={'modal ' + (mode === 'pick' ? 'medium' : 'small')} onMouseDown={e => e.stopPropagation()}>
+      <div className={'modal ' + (wide ? 'medium' : 'small')} onMouseDown={e => e.stopPropagation()}>
         <h3>{t('新建 Bot')}</h3>
-        {preview ? <TemplateInstall p={preview} onBack={() => setPreview(null)} onInstalled={done} />
+        {isDev && !persona ? <PersonaPicker onBack={resetTemplate} onPick={pickPersona} />
+          : devPreview ? <TemplateInstall p={devPreview} instructionEdit={{ value: personaInstr, onChange: setPersonaInstr }}
+              onBack={() => { setPersona(null); setPersonaInstr('') }} onInstalled={done} />
+          : preview ? <TemplateInstall p={preview} onBack={resetTemplate} onInstalled={done} />
           : mode === 'pick' ? <>
             <p className="muted small">{t('从现成的模板开始（带好技能和定时任务），或者建一个空白的。')}</p>
-            <TemplatePicker onPreview={setPreview} onBlank={() => setMode('blank')} />
+            <TemplatePicker onPreview={openTemplate} onBlank={() => setMode('blank')} />
             <div className="modal-actions"><button className="btn" onClick={onClose}>{t('取消')}</button></div>
           </> : <>
             <div className="new-bot-preview"><BotAvatar avatar={avatar} size={88} /></div>

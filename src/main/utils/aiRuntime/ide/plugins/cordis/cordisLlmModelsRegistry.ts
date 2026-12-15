@@ -16,6 +16,7 @@ import {
   releaseCordisLlmProviderOwner,
   resetCordisLlmProviderOwners,
 } from './cordisLlmProviderOwnership';
+import { getSharedPluginState } from '../sharedPluginState';
 
 /**
  * 构造插件模型条目 id（`plm-<provider>:<modelId>`）
@@ -68,8 +69,11 @@ interface CordisLlmWritableSource extends CordisLlmRuntimeSource {
   registerAdapter?: (providers: string[], adapter: unknown) => CordisLlmAdapterRegistrationHandle;
 }
 
-/** 已完成归属跟踪包装的 llm 服务实例 */
-const trackedLlmSources = new WeakSet<object>();
+/** 已完成归属跟踪包装的 llm 服务实例（跨 chunk 共享单例） */
+const trackedLlmSources: WeakSet<object> = getSharedPluginState(
+  'cordisLlmModelsRegistry.trackedSources',
+  () => new WeakSet<object>(),
+);
 
 /** 未知插件标识（无插件作用域时的兜底） */
 const UNKNOWN_PLUGIN_ID = '(unknown)';
@@ -138,14 +142,16 @@ function installProviderOwnershipTracking(source: CordisLlmRuntimeSource): void 
   };
 }
 
-/** llm 服务源（挂载时注入；dispose 时清空） */
-let llmSource: CordisLlmRuntimeSource | undefined;
-
 /** 读取 provider 路由归属插件 id（未跟踪到时返回 undefined） */
 export { getCordisLlmProviderOwner };
 
-/** 运行态聚合缓存失效回调（消费方注入；未注入时事件为 no-op） */
-let invalidator: (() => void) | undefined;
+/** llm 服务源与运行态缓存失效回调（跨 chunk 共享单例） */
+const llmRegistryState = getSharedPluginState('cordisLlmModelsRegistry.state', () => ({
+  /** llm 服务源（挂载时注入；dispose 时清空） */
+  llmSource: undefined as CordisLlmRuntimeSource | undefined,
+  /** 运行态聚合缓存失效回调（消费方注入；未注入时事件为 no-op） */
+  invalidator: undefined as (() => void) | undefined,
+}));
 
 /**
  * 注入 llm 服务实时读源（运行时启动挂载官方 llm 服务后调用）
@@ -156,15 +162,15 @@ export function setCordisLlmRuntimeSource(ctx: unknown): void {
   const source = ctx as { llm?: CordisLlmRuntimeSource } | null;
   if (source?.llm && typeof source.llm.listProviders === 'function' && typeof source.llm.listModels === 'function') {
     installProviderOwnershipTracking(source.llm);
-    llmSource = source.llm;
+    llmRegistryState.llmSource = source.llm;
   } else {
-    llmSource = undefined;
+    llmRegistryState.llmSource = undefined;
   }
 }
 
 /** 清空实时读源与 provider 归属表（运行时整体关闭时调用） */
 export function resetCordisLlmRuntimeSource(): void {
-  llmSource = undefined;
+  llmRegistryState.llmSource = undefined;
   resetCordisLlmProviderOwners();
 }
 
@@ -174,7 +180,7 @@ export function resetCordisLlmRuntimeSource(): void {
  * @param callback 失效回调
  */
 export function setCordisLlmModelsInvalidator(callback: () => void): void {
-  invalidator = callback;
+  llmRegistryState.invalidator = callback;
 }
 
 /** 单 provider 目录读取超时（毫秒）：网络型 discovery 可能长时间挂起，不得拖住聚合口关键路径 */
@@ -215,11 +221,11 @@ async function listModelsWithTimeout(
  * @returns 模型条目数组；服务未挂载时为空
  */
 export async function listCordisLlmModels(): Promise<CordisLlmModelEntry[]> {
-  if (!llmSource) {
+  if (!llmRegistryState.llmSource) {
     return [];
   }
   // info 模块级 let 的收窄不会传入异步回调：先固化到局部常量
-  const source = llmSource;
+  const source = llmRegistryState.llmSource;
   const collected = new Map<string, CordisLlmModelEntry>();
   let providers: Array<{ id: string; name: string }>;
   try {
@@ -274,9 +280,9 @@ export function attachCordisLlmModelsWatcher(ctx: unknown): void {
   }
   // info 两类官方事件均为 payload-free：只作失效信号，读取始终实时
   eventSource.on('llm/adapters-updated', () => {
-    invalidator?.();
+    llmRegistryState.invalidator?.();
   });
   eventSource.on('llm/models-updated', () => {
-    invalidator?.();
+    llmRegistryState.invalidator?.();
   });
 }

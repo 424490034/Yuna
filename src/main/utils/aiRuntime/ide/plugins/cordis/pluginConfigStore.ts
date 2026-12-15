@@ -35,8 +35,13 @@ type PluginConfigMap = Record<string, Record<string, unknown>>;
 /** 配置存储（electron-store 单键） */
 const configStore = new Store<Record<string, unknown>>({ name: 'ide-yuna-plugin-config' });
 
-/** 模块级 schema 缓存（安装目录 → 插件导出 schema） */
-const schemaByInstallDir = new Map<string, unknown>();
+import { getSharedPluginState } from '../sharedPluginState';
+
+/** 模块级 schema 缓存（安装目录 → 插件导出 schema；跨 chunk 共享单例） */
+const schemaByInstallDir: Map<string, unknown> = getSharedPluginState(
+  'pluginConfigStore.schemaByInstallDir',
+  () => new Map<string, unknown>(),
+);
 
 /** 规范化安装目录键 */
 function configKey(installDir: string): string {

@@ -151,8 +151,12 @@ const MERGED_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   ...EXTRA_SERVICE_CATALOG,
 ];
 
-/** 已由运行时实际提供的服务键（由挂载方写入） */
-let providedServiceKeys: ReadonlySet<string> = new Set();
+import { getSharedPluginState } from '../sharedPluginState';
+
+/** 已由运行时实际提供的服务键（跨 chunk 共享单例；由挂载方写入） */
+const serviceCatalogState = getSharedPluginState('cordisServiceCatalog.provided', () => ({
+  providedServiceKeys: new Set<string>() as ReadonlySet<string>,
+}));
 
 /**
  * 登记运行时实际提供的服务键
@@ -160,7 +164,7 @@ let providedServiceKeys: ReadonlySet<string> = new Set();
  * @param keys 服务键集合
  */
 export function setProvidedServiceKeys(keys: Iterable<string>): void {
-  providedServiceKeys = new Set(keys);
+  serviceCatalogState.providedServiceKeys = new Set(keys);
 }
 
 /**
@@ -170,7 +174,7 @@ export function setProvidedServiceKeys(keys: Iterable<string>): void {
  * @returns 是否已提供
  */
 export function isServiceProvided(key: string): boolean {
-  return providedServiceKeys.has(key);
+  return serviceCatalogState.providedServiceKeys.has(key);
 }
 
 /**
@@ -179,7 +183,7 @@ export function isServiceProvided(key: string): boolean {
  * @returns 服务键数组
  */
 export function readProvidedServiceKeys(): string[] {
-  return [...providedServiceKeys];
+  return [...serviceCatalogState.providedServiceKeys];
 }
 
 /**
@@ -333,7 +337,7 @@ export function diagnosePluginServiceGaps(
  * 清空已提供服务登记（运行时关闭时调用）
  */
 export function resetServiceCatalog(): void {
-  providedServiceKeys = new Set();
+  serviceCatalogState.providedServiceKeys = new Set();
 }
 
 /** api-catalog 覆盖度统计 */

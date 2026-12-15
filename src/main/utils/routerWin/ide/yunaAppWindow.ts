@@ -16,6 +16,7 @@ import log from 'electron-log';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
+import { appPath, isDevelopment } from '../../../config/config';
 import { attachMediaPermissionPolicy } from '../../mediaPermissionPolicy';
 import { IpcMainKey } from '../../../consts';
 import { resolveBroadcastThrottle } from '../../windowBroadcast/throttlePolicies';
@@ -491,8 +492,19 @@ const createYunaWindow = (opts: {
   page?: 'ide' | 'osa';
 }): YunaWindowEntry => {
   const yunaWinId = randomUUID();
+  const yunaWindowIconPath = path.join(
+    appPath,
+    isDevelopment
+      ? opts.surface === 'osa' || opts.page === 'osa'
+        ? './assets/superagent.png'
+        : './assets/ide.png'
+      : opts.surface === 'osa' || opts.page === 'osa'
+        ? '../assets/superagent.png'
+        : '../assets/ide.png',
+  );
   const win = new BrowserWindow({
     title: resolveWindowTitle(opts.kind, opts.surface),
+    icon: yunaWindowIconPath,
     show: false,
     ...resolveCenteredBounds(),
     minWidth: YUNA_WIN_MIN_WIDTH,

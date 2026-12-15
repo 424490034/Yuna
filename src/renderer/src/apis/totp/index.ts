@@ -16,9 +16,10 @@ import type { ListTotpBindsResponse } from '../../../../main/utils/nodeServer/se
 import type { DeleteTotpBindRequest } from '../../../../main/utils/nodeServer/server/auth/deleteBind';
 
 // info 判断是否为外部浏览器环境（manage 页无 window.electron，主入口浏览器模式由 browserMock 标记）
-const isExternalBrowser = (): boolean =>
+export const isExternalBrowserEnvironment = (): boolean =>
   typeof window !== 'undefined' &&
   (!window.electron || window.electron.platform === 'browser');
+const isExternalBrowser = isExternalBrowserEnvironment;
 
 // info TOTP 状态/验证端点为根路径公开接口（不经过 localNetworkCheck 与 totpGateway）
 // info 外部浏览器访问时与页面同源，避免 getPublicApiBaseURL 回退 localhost 导致局域网 IP 访问失败

@@ -9,6 +9,7 @@
  * 约束：同一插件内 slash 重复 fail-loud；slash 归一为小写不带前导 /。
  */
 import { registerCordisCommand } from '../cordisContributionRegistry';
+import { getSharedPluginState } from '../../sharedPluginState';
 
 /** 命令 handler 返回值 */
 export interface CordisCommandRunResult {
@@ -42,8 +43,11 @@ interface CommandRecord {
   pluginId: string;
 }
 
-/** 全局命令表（slash → 记录） */
-const commands = new Map<string, CommandRecord>();
+/** 全局命令表（slash → 记录；跨 chunk 共享单例） */
+const commands: Map<string, CommandRecord> = getSharedPluginState(
+  'cordisCommandsAdapter.commands',
+  () => new Map<string, CommandRecord>(),
+);
 
 /**
  * 归一 slash（去前导 /、trim、小写）

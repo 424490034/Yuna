@@ -24,6 +24,8 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
   const view = useStore(s => s.view)
   const waiting = useWaiting()   // 在“等你处理”的卡
   const [menu, setMenu] = useState(false)
+  // 会话筛选：全部 / 仅群聊 / 仅助手（默认全部）
+  const [chatFilter, setChatFilter] = useState<'all' | 'group' | 'bot'>('all')
   const plusRef = useRef<HTMLDivElement>(null)
   const [ctx, setCtx] = useState<{ chat: Chat; x: number; y: number } | null>(null)   // 右键菜单
   // 左下角「更多操作」：窗口最小化/最大化/关闭（Electron 无边框窗口；网页里没有 electron 桥不渲染）
@@ -105,7 +107,12 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
     const th = news(c).sort((a, b) => (b.last || 0) - (a.last || 0))[0]
     return th?.preview && (th.last || 0) >= c.updated ? <><Icon name="threads" size={14} /><Preview text={th.preview} /></> : plain(c.preview) && <Preview text={c.preview} />
   }
-  const pins = chats.filter(c => c.pinned).sort((a, b) => a.pinned - b.pinned)
+  const pins = chats.filter(c => c.pinned && passes(c)).sort((a, b) => a.pinned - b.pinned)
+  const shown = chats.filter(passes)
+  // 列表筛选：群聊和助手共用同一份会话数据，筛选只影响侧栏展示
+  function passes(c: Chat): boolean {
+    return chatFilter === 'all' || (chatFilter === 'group' ? c.kind === 'group' : c.kind === 'direct')
+  }
 
   return (
     <aside className="sidebar">
@@ -120,6 +127,14 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
             </div>
           )}
         </div>
+      </div>
+      <div className="side-filter" role="group" aria-label={t('筛选对话')}>
+        <button className={'side-filter-btn' + (chatFilter === 'all' ? ' on' : '')} title={t('全部')} aria-label={t('全部')} aria-pressed={chatFilter === 'all'}
+          onClick={() => setChatFilter('all')}><Icon name="message" size={15} /></button>
+        <button className={'side-filter-btn' + (chatFilter === 'group' ? ' on' : '')} title={t('仅群聊')} aria-label={t('仅群聊')} aria-pressed={chatFilter === 'group'}
+          onClick={() => setChatFilter('group')}><Icon name="users" size={15} /></button>
+        <button className={'side-filter-btn' + (chatFilter === 'bot' ? ' on' : '')} title={t('仅助手')} aria-label={t('仅助手')} aria-pressed={chatFilter === 'bot'}
+          onClick={() => setChatFilter('bot')}><Icon name="bot" size={15} /></button>
       </div>
       <button className={'side-nav' + (view === 'board' ? ' active' : '')} onClick={() => { openBoard(); onClose() }}>
         <span className="side-nav-icon"><BoardIcon size={16} /></span>{t('需求')}
@@ -153,7 +168,7 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
         </div>
       )}
       <nav className="chat-list">
-        {chats.map(c => {
+        {shown.map(c => {
           const x = info(c)
           if (!x) return null
           const { group, members, bot } = x
@@ -171,6 +186,7 @@ export default function Sidebar({ onNewBot, onNewGroup, onSettings, onClose }: {
             </button>
           )
         })}
+        {shown.length === 0 && <div className="side-empty">{chatFilter === 'group' ? t('还没有群聊') : chatFilter === 'bot' ? t('还没有助手') : t('还没有会话')}</div>}
       </nav>
       {ctx && (
         <div className="menu ctx-menu" style={{ left: Math.min(ctx.x, innerWidth - 180), top: Math.min(ctx.y, innerHeight - 56) }}

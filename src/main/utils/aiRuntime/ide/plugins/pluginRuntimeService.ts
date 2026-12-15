@@ -70,6 +70,7 @@ import type { McpServerConfig } from '../../mcp/types';
 import type { PluginModelEntryView } from '../../../../../renderer/packages/ide/src/features/yuna/types/pluginRuntimeTypes';
 import { aiLogger } from '../../../logger';
 import { parseWorkflowContribution } from './workflow/workflowContributionCore';
+import { getSharedPluginState } from './sharedPluginState';
 
 /** 插件 MCP override（按 server id 覆盖启停/自启） */
 export interface PluginMcpOverride {
@@ -129,22 +130,24 @@ interface RuntimeProviders {
   getOverrides: () => PluginMcpOverridesMap;
 }
 
-/** 模块级 Provider（缺省回落默认用户插件根与空 overrides） */
-let runtimeProviders: RuntimeProviders = {
-  getUserRoot: () => path.join(app.getPath('userData'), 'yuna-plugins'),
-  getOverrides: () => ({}),
-};
+/** 模块级 Provider 与运行态缓存（跨 chunk 共享单例） */
+const runtimeServiceState = getSharedPluginState('pluginRuntimeService.state', () => ({
+  /** 模块级 Provider（缺省回落默认用户插件根与空 overrides） */
+  runtimeProviders: {
+    getUserRoot: () => path.join(app.getPath('userData'), 'yuna-plugins'),
+    getOverrides: () => ({}),
+  } as RuntimeProviders,
+  /** 运行态三键缓存（发现版本 + 工作区 + overrides 变化才重扫盘） */
+  runtimeCache: null as {
+    key: string;
+    state: PluginRuntimeState;
+  } | null,
+}));
 
 /** 注册运行态 Provider（由 PluginManagerService 初始化时调用） */
 export function configurePluginRuntimeProviders(providers: RuntimeProviders): void {
-  runtimeProviders = providers;
+  runtimeServiceState.runtimeProviders = providers;
 }
-
-/** 运行态三键缓存（发现版本 + 工作区 + overrides 变化才重扫盘） */
-let runtimeCache: {
-  key: string;
-  state: PluginRuntimeState;
-} | null = null;
 
 /** overrides 缓存键（排序拼接，任一字段变化即失效） */
 export function pluginMcpOverridesCacheKey(overrides: PluginMcpOverridesMap): string {
@@ -785,8 +788,8 @@ export interface GetRuntimeStateOptions {
  */
 export async function getPluginRuntimeState(workspaceRoot: string | null, options?: GetRuntimeStateOptions): Promise<PluginRuntimeState> {
   const projectRoot = await resolveProjectPluginsRoot(workspaceRoot);
-  const userRoot = options?.userPluginsRoot ?? runtimeProviders.getUserRoot();
-  const overrides = options?.overrides ?? runtimeProviders.getOverrides();
+  const userRoot = options?.userPluginsRoot ?? runtimeServiceState.runtimeProviders.getUserRoot();
+  const overrides = options?.overrides ?? runtimeServiceState.runtimeProviders.getOverrides();
   // info cordis 贡献版本参与缓存键：插件启停/注册变化时自动重算
   const cordisVersion = getCordisContributionVersion();
   // info 工作区激活插件作用域签名：激活记录（域/目录/运行时 id）变化时缓存失效
@@ -802,8 +805,8 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
     // info 因此缓存键不包含激活工作流状态（激活变化无需重扫盘）
     overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}#a${activationScopeKey}`,
   });
-  if (runtimeCache && runtimeCache.key === cacheKey) {
-    return runtimeCache.state;
+  if (runtimeServiceState.runtimeCache && runtimeServiceState.runtimeCache.key === cacheKey) {
+    return runtimeServiceState.runtimeCache.state;
   }
   const plugins = [...scanContributionsInRoot(userRoot, 'user'), ...scanContributionsInRoot(projectRoot, 'project')];
   // info LSP 贡献与生效链路共用加载器，确保运行态可见五类贡献
@@ -830,7 +833,7 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
       `[ide-plugin] 插件设置注册失败: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  runtimeCache = { key: cacheKey, state };
+  runtimeServiceState.runtimeCache = { key: cacheKey, state };
   return state;
 }
 
@@ -840,7 +843,7 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
  * 版本号 bump 可能不传播；元数据写入方显式失效兜底
  */
 export function invalidatePluginRuntimeCache(): void {
-  runtimeCache = null;
+  runtimeServiceState.runtimeCache = null;
 }
 
 // info llm 拓扑事件（适配器/模型目录变化）触发聚合缓存失效：模型目录为实时权威读，

@@ -46,8 +46,13 @@ const OUTCOMES: readonly CordisApprovalOutcome[] = [
   'unavailable',
 ];
 
-/** 模块级宿主审批门应答器 */
-let hostResolver: CordisApprovalResolver | null = null;
+import { getSharedPluginState } from '../../sharedPluginState';
+
+/** 模块级宿主审批门应答器与会话策略覆盖（跨 chunk 共享单例） */
+const approvalState = getSharedPluginState('cordisApprovalService.state', () => ({
+  hostResolver: null as CordisApprovalResolver | null,
+  policyBySession: new WeakMap<object, CordisApprovalPolicy>(),
+}));
 
 /**
  * 配置宿主审批门应答器（IDE 审批卡桥接入口）
@@ -55,11 +60,11 @@ let hostResolver: CordisApprovalResolver | null = null;
  * @param resolver 应答器；null 表示移除（回到不可用）
  */
 export function configureCordisApprovalResolver(resolver: CordisApprovalResolver | null): void {
-  hostResolver = resolver;
+  approvalState.hostResolver = resolver;
 }
 
 /** 会话策略覆盖（按会话对象标识，进程内） */
-const policyBySession = new WeakMap<object, CordisApprovalPolicy>();
+const policyBySession = approvalState.policyBySession;
 
 /**
  * 把应答器返回值归一为合法结论（非法值按不可用处理）
@@ -140,11 +145,11 @@ export function createCordisApprovalService(
     if (OUTCOMES.includes(fromPlugins as CordisApprovalOutcome)) {
       return fromPlugins as CordisApprovalOutcome;
     }
-    if (!hostResolver) {
+    if (!approvalState.hostResolver) {
       return 'unavailable';
     }
     try {
-      return normalizeOutcome(await hostResolver(request));
+      return normalizeOutcome(await approvalState.hostResolver(request));
     } catch {
       return 'unavailable';
     }
@@ -199,5 +204,5 @@ export function createCordisApprovalService(
  * 清空宿主应答器（运行时关闭时调用）
  */
 export function resetCordisApprovalResolver(): void {
-  hostResolver = null;
+  approvalState.hostResolver = null;
 }

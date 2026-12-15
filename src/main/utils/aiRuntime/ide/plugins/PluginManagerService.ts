@@ -725,10 +725,11 @@ export async function buildPluginRuntimeState(workspaceRoot?: string | null): Pr
     ws = projectRoot ? path.dirname(path.dirname(projectRoot)) : null;
   }
   const state = await getPluginRuntimeState(ws);
-  // info 运行态读取即同步激活集合：启用插件注册贡献，停用/移除插件注销贡献
+  // info 运行态读取即同步激活集合：启用插件注册贡献（只补不删——读取是只读查询，
+  //      不能因某窗口局部投影或瞬时扫描缺失卸载用户插件；停用/卸载由显式生命周期操作负责）
   const sync = syncPluginActivations(
     state.plugins.map((plugin) => ({ installDir: plugin.installDir, scope: plugin.scope })),
-    { workspaceRoot: ws ?? null },
+    { workspaceRoot: ws ?? null, deactivateMissing: false },
   );
   if (sync.failures.length > 0) {
     aiLogger.warn(

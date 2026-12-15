@@ -6,6 +6,7 @@
  * 双方各自单向引用。
  */
 import path from 'node:path';
+import { getSharedPluginState } from '../sharedPluginState';
 
 /** cordis 已激活插件记录（安装目录 → 插件 id 与模块路径） */
 export interface CordisActivationRecord {
@@ -19,8 +20,11 @@ export interface CordisActivationRecord {
   scope?: 'user' | 'project';
 }
 
-/** 模块级激活记录（规范化安装目录 → 记录） */
-const activations = new Map<string, CordisActivationRecord>();
+/** 模块级激活记录（规范化安装目录 → 记录；跨 chunk 共享单例） */
+const activations: Map<string, CordisActivationRecord> = getSharedPluginState(
+  'cordisActivationRegistry.activations',
+  () => new Map<string, CordisActivationRecord>(),
+);
 
 /** 规范化安装目录键 */
 export function activationRegistryKey(installDir: string): string {
