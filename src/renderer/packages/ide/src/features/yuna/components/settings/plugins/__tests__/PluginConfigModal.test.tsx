@@ -12,6 +12,7 @@ import { createElement } from 'react';
 
 import { I18nProvider } from '../../../../i18n';
 import { PluginConfigModal } from '../PluginConfigModal';
+import { pluginSlotRegistry } from '../../../../extensions/pluginSlotsCore';
 
 describe('PluginConfigModal 控件投影', () => {
   beforeAll(() => {
@@ -110,5 +111,36 @@ describe('PluginConfigModal 控件投影', () => {
       })),
     );
     await waitFor(() => expect(screen.getByText('配置 桌宠')).not.toBeNull());
+  });
+
+  it('详情槽位 plugins.detail.section 收到 flat owner subject 且按主体渲染', async () => {
+    const pluginId = 'user:/tmp/plugins/demo';
+    pluginSlotRegistry.register({
+      slotId: 'plugins.detail.section',
+      pluginId: 'contrib:section',
+      renderer: (ctx) => {
+        const subject = (ctx as { subject?: { kind?: string; pkg?: { name?: string } } }).subject;
+        return createElement(
+          'p',
+          null,
+          subject?.kind === 'bundle' ? `SECTION:${subject.pkg?.name}` : 'SECTION:unclaimed',
+        );
+      },
+    });
+    try {
+      render(
+        createElement(I18nProvider, null, createElement(PluginConfigModal, {
+          shell: makeShell(FIELDS),
+          installDir: '/tmp/plugins/demo',
+          pluginName: 'Demo',
+          pluginId,
+          detailOwner: undefined,
+          onClose: () => undefined,
+        })),
+      );
+      await waitFor(() => expect(screen.getByText('SECTION:Demo')).not.toBeNull());
+    } finally {
+      pluginSlotRegistry.dispose('contrib:section');
+    }
   });
 });

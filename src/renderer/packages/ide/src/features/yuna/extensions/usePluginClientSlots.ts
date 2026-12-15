@@ -21,6 +21,7 @@ import { getServePort } from '../../../config/setupAxios';
 import { bindDshConfigFormsShell, registerDshConfigNamespaceAlias } from '../extensions/dshRuntime/dshConfigFormsBridge';
 import {
   activatePluginClientSlots,
+  adoptPluginClientSlots,
   deactivatePluginClientSlots,
   deactivatePluginClientSlotsExcept,
   openPluginActivationEpoch,
@@ -90,13 +91,32 @@ interface AssembledPlugins {
   generation: number;
   /** 本代已激活的插件 id */
   pluginIds: string[];
+  /** 各插件入口签名（pluginId → 签名；工作区切换时未变化插件沿用实例） */
+  signatures: Map<string, string>;
 }
+
+/** 跨插件受限并发上限（单插件内部仍由激活层串行链保证互斥） */
+export const PLUGIN_CLIENT_ACTIVATION_CONCURRENCY = 4;
+
+/** combo 分片请求并发上限（避免占满同源连接池） */
+const COMBO_FETCH_CONCURRENCY = 4;
 
 /** 当前仍持有贡献的装配代次 */
 let assembledPlugins: AssembledPlugins | null = null;
 
 /** 装配启动序号（每次 effect 重跑或首次装配自增；用于区分「重跑」与「真卸载」） */
 let assemblyRunSeq = 0;
+
+function entrySignatureOf(entry: PluginClientEntryPayload): string {
+  return [
+    entry.entryUrl,
+    (entry.declaredSlots ?? []).join(','),
+    (entry.inject ?? []).join(','),
+    (entry.external ?? []).join(','),
+    entry.isolation ?? '',
+    entry.immediately === true ? '1' : '0',
+  ].join('\u0001');
+}
 
 /**
  * 计算入口清单指纹
@@ -109,18 +129,19 @@ let assemblyRunSeq = 0;
  */
 function fingerprintOfEntries(entries: PluginClientEntryPayload[]): string {
   return entries
-    .map((entry) =>
-      [
-        entry.pluginId,
-        entry.entryUrl,
-        (entry.declaredSlots ?? []).join(','),
-        (entry.inject ?? []).join(','),
-        (entry.external ?? []).join(','),
-        entry.isolation ?? '',
-      ].join('\u0001'),
-    )
+    .map((entry) => `${entry.pluginId}\u0001${entrySignatureOf(entry)}`)
     .sort()
     .join('\u0002');
+}
+
+/**
+ * 生成入口签名表（pluginId → 单插件入口签名）
+ *
+ * @param entries 入口清单
+ * @returns 签名表
+ */
+function signaturesOfEntries(entries: PluginClientEntryPayload[]): Map<string, string> {
+  return new Map(entries.map((entry) => [entry.pluginId, entrySignatureOf(entry)]));
 }
 
 /**
@@ -199,6 +220,9 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
       // info 入口清单未变的重新装配（revision 抖动 / 轮询基线）：沿用上一代实例与贡献，
       //      不销毁插件、不重跑 apply，避免主题/订阅/定时器类插件在替换窗口里读到半成品状态
       const fingerprint = fingerprintOfEntries(entries);
+      const nextSignatures = signaturesOfEntries(entries);
+      // info 入口清单未变的重新装配（revision 抖动 / 轮询基线）：沿用上一代实例与贡献，
+      //      不销毁插件、不重跑 apply，避免主题/订阅/定时器类插件在替换窗口里读到半成品状态
       if (assembledPlugins && assembledPlugins.fingerprint === fingerprint) {
         generation = assembledPlugins.generation;
         assemblyGeneration = generation;
@@ -206,6 +230,18 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
         activated.push(...assembledPlugins.pluginIds);
         return;
       }
+      // info 工作区切换局部复用：入口未变化的插件沿用上一代贡献，仅重建新增/变化/移除的插件
+      const previousAssembled = assembledPlugins;
+      const reusableSignatures = new Map(previousAssembled?.signatures ?? []);
+      const reusableIds = new Set(
+        previousAssembled
+          ? previousAssembled.pluginIds.filter(
+              (pluginId) =>
+                nextSignatures.has(pluginId) &&
+                reusableSignatures.get(pluginId) === nextSignatures.get(pluginId),
+            )
+          : [],
+      );
       assembledPlugins = null;
       generation = openPluginActivationEpoch();
       assemblyGeneration = generation;
@@ -219,8 +255,15 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
         registerDshConfigNamespaceAlias(entry.pluginName, entry.installDir);
       }
       // info 清单收缩回收：上一代遗留但已不在当前清单内的插件贡献先清掉（保留清单内旧贡献
-      //      直到各自被重新激活，避免逐插件替换时出现闪空）
+      //      直到各自被重新激活/局部沿用，避免逐插件替换时出现闪空）
       deactivatePluginClientSlotsExcept(new Set(entries.map(pluginIdOfEntry)));
+      // info 局部沿用：入口签名未变的插件直接持有原贡献并认领到新代次，不重跑求值与 apply
+      for (const pluginId of reusableIds) {
+        if (adoptPluginClientSlots(pluginId, generation)) {
+          activated.push(pluginId);
+        }
+      }
+      const adoptedIds = new Set(activated);
       // info U-isolation：style 隔离插件集合（含 style 域的 isolation 值）
       setStyleIsolated(
         new Set(
@@ -237,12 +280,11 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
       const ordered = [...entries].sort(
         (a, b) => Number(b.immediately === true) - Number(a.immediately === true),
       );
-      for (const entry of ordered) {
-        if (!isCurrent()) {
-          // info 旧代让位：已激活贡献立即回收，避免与新代叠加
-          releaseActivated();
-          return;
-        }
+      const pending = ordered.filter(
+        (entry) => !reusableIds.has(entry.pluginId) || !adoptedIds.has(entry.pluginId),
+      );
+      /** 单插件激活（失败隔离：异常按失败结果记录，不中断其他插件） */
+      const activateOne = async (entry: PluginClientEntryPayload): Promise<void> => {
         // info 激活循环防崩：activatePluginClientSlots 内部异常（如插槽渲染期插件缺陷）
         //      不许中断后续插件装配——统一按失败结果记录并继续（诊断面保留完整逐插件结果）
         const activation = await activatePluginClientSlots({
@@ -267,11 +309,30 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
         if (activation.ok) {
           activated.push(entry.pluginId);
         }
-        // info 激活期间被新一代取代：本代贡献交回回收（新代已按串行链重新装配）
-        if (!isCurrent()) {
-          releaseActivated();
-          return;
+      };
+      // info 跨插件受限并发批量激活：同一 pluginId 的互斥
+      //      仍由激活层串行链保证；代次过期后不再派发新任务，在途任务收敛后统一回收本代贡献
+      let nextIndex = 0;
+      const workerCount = Math.min(PLUGIN_CLIENT_ACTIVATION_CONCURRENCY, pending.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (isCurrent()) {
+          const index = nextIndex;
+          nextIndex += 1;
+          if (index >= pending.length) {
+            return;
+          }
+          const entry = pending[index];
+          if (!entry) {
+            return;
+          }
+          await activateOne(entry);
         }
+      });
+      await Promise.all(workers);
+      if (!isCurrent()) {
+        // info 旧代让位：已激活贡献立即回收，避免与新代叠加
+        releaseActivated();
+        return;
       }
       // info 本轮装配完成：登记为可复用持有（下一轮同指纹装配直接沿用）
       if (isCurrent() && installedFingerprint) {
@@ -279,6 +340,7 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
           fingerprint: installedFingerprint,
           generation,
           pluginIds: [...activated],
+          signatures: nextSignatures,
         };
       }
     };
@@ -347,7 +409,14 @@ async function prefetchViaCombo(entries: PluginClientEntryPayload[], baseUrl: st
   if (items.some((item) => !item.path)) {
     return;
   }
-  for (const batch of partitionComboItems(items)) {
+  /**
+   * 拉取单个 combo 分片并预写各入口源码缓存（失败静默，该片回退单文件链路）
+   *
+   * @param batch 分片条目
+   */
+  const fetchBatch = async (
+    batch: Array<{ key: string; installDir: string; path: string }>,
+  ): Promise<void> => {
     try {
       // info combo 内容寻址 rev：与官方 comboRevision 同口径（各入口 rev 按序哈希在端点侧重算）
       const comboUrl = `${baseUrl}/ide/plugin/combo?items=${encodeComboItems(
@@ -376,7 +445,24 @@ async function prefetchViaCombo(entries: PluginClientEntryPayload[], baseUrl: st
     } catch {
       // info 单片失败静默：该片各入口回退单文件链路（loadPluginClientModule 原路径）
     }
-  }
+  };
+  // info 分片并行拉取（解析/等待逐片完成，失败互不阻断）
+  const batches = partitionComboItems(items);
+  let nextBatch = 0;
+  const workerCount = Math.min(COMBO_FETCH_CONCURRENCY, batches.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextBatch < batches.length) {
+        const index = nextBatch;
+        nextBatch += 1;
+        const batch = batches[index];
+        if (!batch) {
+          return;
+        }
+        await fetchBatch(batch);
+      }
+    }),
+  );
 }
 
 /**

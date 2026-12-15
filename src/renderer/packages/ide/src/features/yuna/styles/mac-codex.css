@@ -3654,6 +3654,10 @@
 	padding: 6px 8px;
 }
 
+:root[data-ui-style='mac-codex'] .ref-left--agent-layout .ref-agent-footer-row {
+	gap: 6px;
+}
+
 :root[data-ui-style='mac-codex'] .ref-left--agent-layout .ref-agent-settings-link:hover {
 	background: color-mix(in srgb, var(--surface-panel-bg-soft) 76%, transparent);
 	color: var(--color-text-primary);

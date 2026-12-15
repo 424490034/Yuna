@@ -81,6 +81,9 @@ export const DSH_THEME_TOKEN_ALIASES: ReadonlyArray<readonly [string, string]> =
   ['--dsw-alias-label-warning', '--void-status-warning'],
   ['--dsw-alias-label-caution', '--void-status-warning'],
   ['--dsw-alias-state-warn-primary', '--void-status-warning'],
+  ['--dsw-alias-state-warning-primary', '--void-status-warning'],
+  ['--dsw-alias-settings-card-fill', '--void-bg-2'],
+  ['--dsw-alias-settings-card-stroke', '--void-border-soft'],
   // ── 浮层与滚动条 ──
   ['--dsw-alias-bg-mask', '--void-overlay-scrim'],
   ['--dsw-alias-bg-mask-1', '--void-overlay-scrim'],

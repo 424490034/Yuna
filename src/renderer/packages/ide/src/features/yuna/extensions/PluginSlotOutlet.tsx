@@ -161,6 +161,29 @@ export interface PluginSlotOutletProps {
 }
 
 /**
+ * 把渲染期 owner 载荷铺到条目 props 上（官方 owner props 最后注入、覆盖同名 props）
+ *
+ * 同时保留 slotOwner 字段供既有 chain/hoc 消费面读取；owner 为非空普通对象时，
+ * 其自身字段扁平展开为组件 props（如详情槽位的 subject）。
+ *
+ * @param target 待注入的目标 props 对象
+ * @param owner 渲染期 owner 载荷
+ * @returns 注入后的同一个目标对象
+ */
+function applyOwnerProps<T extends object>(
+  target: T,
+  owner: unknown,
+): T & Record<string, unknown> {
+  if (owner !== undefined && owner !== null && typeof owner === 'object' && !Array.isArray(owner)) {
+    Object.assign(target, owner as Record<string, unknown>);
+  }
+  if (owner !== undefined) {
+    (target as Record<string, unknown>).slotOwner = owner;
+  }
+  return target as T & Record<string, unknown>;
+}
+
+/**
  * 组装单条目的增强 props（官方 ComposedProps 消费面）
  *
  * store seats → useStore；inject hooks → use<Name>；children → renderSlot/renderSlotChain。
@@ -179,10 +202,8 @@ function composeEntryContext(params: {
   const enhanced: PluginSlotContext & Partial<PluginSlotRenderSlotProps> & Record<string, unknown> = {
     ...context,
   };
-  // info 官方 PropsRuntime：chain/hoc 渲染期产出（matched 载荷等）随 context 注入
-  if (owner !== undefined) {
-    enhanced.slotOwner = owner;
-  }
+  // info 官方 PropsRuntime：owner 载荷扁平展开进组件 props，并保留 slotOwner 兼容别名
+  applyOwnerProps(enhanced, owner);
   // info 官方 PropsStore：声明 store 的条目组件获得 useStore(selector) hook
   if (registration.store) {
     enhanced.useStore = createStoreSelectorHook(registration.store);
@@ -213,7 +234,7 @@ function composeEntryContext(params: {
       }
       try {
         return normalizeRendered(
-          childRegistration.renderer({ ...context, ...(childOwner !== undefined ? { slotOwner: childOwner } : {}) }),
+          childRegistration.renderer(applyOwnerProps({ ...context }, childOwner)),
         );
       } catch {
         return null;
@@ -236,7 +257,7 @@ function composeEntryContext(params: {
             continue;
           }
           return normalizeRendered(
-            childRegistration.renderer({ ...context, ...(childOwner !== undefined ? { slotOwner: childOwner } : {}) }),
+            childRegistration.renderer(applyOwnerProps({ ...context }, childOwner)),
           );
         } catch {
           continue;
@@ -471,8 +492,14 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
     return null;
   }
   return (
-    // info 作用域容器：dsh 令牌别名映射（--dsw-alias-*）只在该子树生效，见 styles/index.css
-    <div className="ref-plugin-slot-scope" data-plugin-slot={slotId} data-slot-version={version}>
+    // info 作用域容器：dsh 令牌别名映射（--dsw-alias-*）只在该子树生效，见 styles/index.css；
+    //      data-slot 与官方 SlotOutlet 锚点契约一致，供插件按槽位名定位宿主出口
+    <div
+      className="ref-plugin-slot-scope"
+      data-slot={slotId}
+      data-plugin-slot={slotId}
+      data-slot-version={version}
+    >
       {content}
     </div>
   );

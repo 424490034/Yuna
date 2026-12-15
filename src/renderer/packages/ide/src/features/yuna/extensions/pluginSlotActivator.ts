@@ -320,6 +320,28 @@ export function deactivatePluginClientSlots(pluginId: string, ownerEpoch?: numbe
 }
 
 /**
+ * 认领既有插件贡献到新装配代次（工作区切换局部沿用用）
+ *
+ * 新代次沿用上一代插件实例时调用：把贡献归属代次推进到新代次，
+ * 使旧代次迟到的 `releaseActivated` 回收被代次围栏拦下、不误删已沿用贡献。
+ *
+ * @param pluginId 插件 id
+ * @param ownerEpoch 新装配代次
+ * @returns 是否确实认领到既有贡献（无贡献时调用方需重新激活）
+ */
+export function adoptPluginClientSlots(pluginId: string, ownerEpoch: number): boolean {
+  const key = pluginId.trim();
+  if (!disposers.has(key)) {
+    return false;
+  }
+  const current = epochByPlugin.get(key);
+  if (typeof current !== 'number' || ownerEpoch > current) {
+    epochByPlugin.set(key, ownerEpoch);
+  }
+  return true;
+}
+
+/**
  * 批量回收「不在当前清单内」的插件贡献
  *
  * 新一代装配拿到入口清单后调用：清单里已删除的插件由上一代遗留的贡献在此清掉，

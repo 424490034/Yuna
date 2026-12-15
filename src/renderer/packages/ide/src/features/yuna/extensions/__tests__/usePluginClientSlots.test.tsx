@@ -9,12 +9,14 @@ import { act, renderHook } from '@testing-library/react';
 const mockActivate = jest.fn();
 const mockDeactivate = jest.fn();
 const mockDeactivateExcept = jest.fn();
+const mockAdopt = jest.fn();
 
 /** 装配代次发号器 */
 let mockEpoch = 0;
 
 jest.mock('../pluginSlotActivator', () => ({
   activatePluginClientSlots: (...args: unknown[]) => mockActivate(...args),
+  adoptPluginClientSlots: (...args: unknown[]) => mockAdopt(...args),
   deactivatePluginClientSlots: (...args: unknown[]) => mockDeactivate(...args),
   deactivatePluginClientSlotsExcept: (...args: unknown[]) => mockDeactivateExcept(...args),
   openPluginActivationEpoch: () => {
@@ -102,6 +104,8 @@ beforeEach(() => {
   mockDeactivate.mockImplementation(() => true);
   mockDeactivateExcept.mockReset();
   mockDeactivateExcept.mockImplementation(() => 0);
+  mockAdopt.mockReset();
+  mockAdopt.mockImplementation(() => true);
 });
 
 describe('usePluginClientSlots 装配复用', () => {
@@ -150,5 +154,167 @@ describe('usePluginClientSlots 装配复用', () => {
     unmount();
     await flushRelease();
     expect(mockDeactivate).toHaveBeenCalledTimes(1);
+  });
+
+  it('跨插件激活受限并发：并发数不超过上限且多个插件同时在途', async () => {
+    const entries = Array.from({ length: 6 }, (_, index) => ({
+      pluginId: `user:/plugins/p${index}`,
+      pluginName: `p${index}`,
+      installDir: `/plugins/p${index}`,
+      entryUrl: `http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fp${index}&path=lib%2Fclient.js`,
+      declaredSlots: [],
+    }));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const releases: Array<() => void> = [];
+    mockActivate.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          releases.push(() => {
+            inFlight -= 1;
+            resolve({ ok: true, registeredSlots: [], unsupportedSlots: [] });
+          });
+        }),
+    );
+    const shell = makeShell(entries);
+    const { unmount } = renderHook(() => usePluginClientSlots({ shell, revision: 0 }));
+    for (let i = 0; i < 20 && releases.length < 4; i += 1) {
+      await flushAssembly();
+    }
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    // info 放行全部在途插件，后续按限额继续派发直至全部完成
+    while (releases.length > 0 || mockActivate.mock.calls.length < entries.length) {
+      const next = releases.shift();
+      if (next) {
+        next();
+      }
+      await flushAssembly();
+    }
+    expect(mockActivate).toHaveBeenCalledTimes(entries.length);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    unmount();
+    await flushRelease();
+  });
+
+  it('单插件激活异常不影响其他插件装配', async () => {
+    const entries = makeEntries('rev-fail');
+    entries.push({
+      pluginId: 'user:/plugins/broken',
+      pluginName: 'broken',
+      installDir: '/plugins/broken',
+      entryUrl: 'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fbroken&path=lib%2Fclient.js&rev=rev-fail',
+      declaredSlots: [],
+    });
+    mockActivate.mockImplementation(async (descriptor: { pluginId: string }) => {
+      if (descriptor.pluginId === 'user:/plugins/broken') {
+        throw new Error('boom');
+      }
+      return { ok: true, registeredSlots: [], unsupportedSlots: [] };
+    });
+    const shell = makeShell(entries);
+    const { unmount } = renderHook(() => usePluginClientSlots({ shell, revision: 0 }));
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(2);
+    unmount();
+    await flushRelease();
+  });
+
+  it('工作区切换时入口未变化的插件沿用旧实例，仅激活新增插件', async () => {
+    const first = makeEntries('rev-a');
+    first.push({
+      pluginId: 'user:/plugins/only-a',
+      pluginName: 'only-a',
+      installDir: '/plugins/only-a',
+      entryUrl: 'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fonly-a&path=lib%2Fclient.js&rev=rev-a',
+      declaredSlots: [],
+    });
+    const shell = makeShell(first);
+    const { rerender, unmount } = renderHook(
+      ({ revision }: { revision: number }) => usePluginClientSlots({ shell, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(2);
+
+    const second = makeEntries('rev-a');
+    second.push({
+      pluginId: 'user:/plugins/only-b',
+      pluginName: 'only-b',
+      installDir: '/plugins/only-b',
+      entryUrl: 'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fonly-b&path=lib%2Fclient.js&rev=rev-b',
+      declaredSlots: [],
+    });
+    shell.invoke.mockResolvedValue({ ok: true, entries: second });
+    rerender({ revision: 1 });
+    await flushAssembly();
+    // info 未变化插件沿用，仅新增 only-b 被激活
+    const calledIds = mockActivate.mock.calls.map(
+      (call) => (call[0] as { pluginId: string }).pluginId,
+    );
+    expect(calledIds).toEqual(['user:/plugins/demo', 'user:/plugins/only-a', 'user:/plugins/only-b']);
+    expect(mockAdopt).toHaveBeenCalledTimes(1);
+    expect(mockAdopt).toHaveBeenCalledWith('user:/plugins/demo', expect.any(Number));
+    unmount();
+    await flushRelease();
+  });
+
+  it('combo 分片并行拉取且失败分片不阻断其他分片', async () => {
+    const entries = Array.from({ length: 6 }, (_, index) => {
+      const installDir = `/plugins/${'x'.repeat(700)}/pkg-${index}`;
+      const encoded = encodeURIComponent(installDir);
+      return {
+        pluginId: `user:${installDir}`,
+        pluginName: `pkg-${index}`,
+        installDir,
+        entryUrl: `http://127.0.0.1:15000/api/ide/plugin/file?installDir=${encoded}&path=lib%2Fclient.js`,
+        declaredSlots: [],
+      };
+    });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let callIndex = 0;
+    const fetchMock = jest.fn(async () => {
+      callIndex += 1;
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight -= 1;
+      // info 奇数片失败：验证单片失败不阻断其他分片
+      if (callIndex % 2 === 0) {
+        throw new Error('combo-failed');
+      }
+      return {
+        ok: true,
+        text: async () => '//# sourceURL=pkg@000000000000\nconsole.log(1);',
+      } as unknown as Response;
+    });
+    const originalFetch = global.fetch;
+    const originalTimeout = AbortSignal.timeout;
+    global.fetch = fetchMock as unknown as typeof fetch;
+    // info jsdom 环境 AbortSignal.timeout 可能缺失：以永不过期信号等价替代
+    AbortSignal.timeout = (() => new AbortController().signal) as typeof AbortSignal.timeout;
+    try {
+      const shell = makeShell(entries);
+      const { unmount } = renderHook(() => usePluginClientSlots({ shell, revision: 0 }));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      });
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+      expect(maxInFlight).toBeGreaterThan(1);
+      expect(maxInFlight).toBeLessThanOrEqual(4);
+      // info 分片请求均结束后激活全部入口（失败片回退单文件链路不受 combo 失败影响）
+      for (let i = 0; i < 5; i += 1) {
+        await flushAssembly();
+      }
+      expect(mockActivate).toHaveBeenCalledTimes(entries.length);
+      unmount();
+      await flushRelease();
+    } finally {
+      global.fetch = originalFetch;
+      AbortSignal.timeout = originalTimeout;
+    }
   });
 });

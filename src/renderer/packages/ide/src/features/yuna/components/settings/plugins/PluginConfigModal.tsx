@@ -14,6 +14,8 @@ import { useI18n } from '../../../i18n';
 import { EditorThemeModal } from '../../common/editorThemeModal.styles';
 import { VoidSelect } from '../../common/VoidSelect';
 import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
+import { buildBundleDetailOwner } from '../../../utils/pluginDetailSubject';
+import type { PluginDetailOwnerProps } from '../../../types/pluginDetailTypes';
 
 /** 平台 shell 类型 */
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -50,6 +52,8 @@ export interface PluginConfigModalProps {
 	pluginName: string;
 	/** 插件贡献键（官方 settings.section 登记归属；传入时详情槽位仅渲染该插件的贡献） */
 	pluginId?: string | null;
+	/** 详情槽位 owner props（官方 PluginDetailProps {subject}；缺省按插件包名构造 bundle 主体） */
+	detailOwner?: PluginDetailOwnerProps | null;
 	/** 保存成功回调 */
 	onSaved?: () => void;
 	/** 关闭回调（保存成功或用户取消都会触发） */
@@ -78,7 +82,15 @@ function toInputText(value: unknown): string {
 }
 
 /** 插件配置弹窗 */
-export function PluginConfigModal({ shell, installDir, pluginName, pluginId, onSaved, onClose }: PluginConfigModalProps) {
+export function PluginConfigModal({
+	shell,
+	installDir,
+	pluginName,
+	pluginId,
+	detailOwner,
+	onSaved,
+	onClose,
+}: PluginConfigModalProps) {
 	const { t } = useI18n();
 	const [fields, setFields] = useState<PluginConfigFieldView[]>([]);
 	const [values, setValues] = useState<ConfigValues>({});
@@ -288,6 +300,17 @@ export function PluginConfigModal({ shell, installDir, pluginName, pluginId, onS
 		() => ({ threadId: null, workspaceRoot: null, activeWorkflowId: null, t }),
 		[t],
 	);
+	// info 详情槽位 owner：官方 PluginDetailProps {subject}，缺省按当前插件构造 bundle 主体
+	const resolvedDetailOwner = useMemo<PluginDetailOwnerProps>(
+		() =>
+			detailOwner ??
+			buildBundleDetailOwner({
+				pluginName: pluginName.trim() || pluginId || '',
+				version: null,
+				enabled: true,
+			}),
+		[detailOwner, pluginId, pluginName],
+	);
 
 	const body = useMemo(() => {
 		if (loading) {
@@ -322,11 +345,11 @@ export function PluginConfigModal({ shell, installDir, pluginName, pluginId, onS
 		>
 			{/* info 限高滚动容器：字段多的插件（十几个配置项）不再撑爆视口，错误区与详情槽位一并纳入 */}
 			<div className="ref-settings-plugins-config-scroll">
-				{/* info 官方 plugins.detail.actions 宿主表面：详情页头部操作控件（如 qqbot 配对按钮） */}
+				{/* info 官方 plugins.detail.actions 宿主表面：详情页头部操作控件（由插件按 subject 自行决定是否渲染） */}
 				<PluginSlotOutlet
 					slotId="settings.plugins.detailActions"
 					context={slotContext}
-					pluginId={pluginId ?? undefined}
+					owner={resolvedDetailOwner}
 				/>
 				{errors.length > 0 ? (
 					<div className="ref-settings-plugins-inline-error" role="alert">
@@ -334,6 +357,12 @@ export function PluginConfigModal({ shell, installDir, pluginName, pluginId, onS
 					</div>
 				) : null}
 				{body}
+				{/* info 官方 plugins.detail.section 宿主表面：详情页正文之后的插件扩展分区（不按插件过滤，条目按 subject 认领） */}
+				<PluginSlotOutlet
+					slotId="plugins.detail.section"
+					context={slotContext}
+					owner={resolvedDetailOwner}
+				/>
 				{/* info 插件详情槽位（= 官方 settings.section 分区页，登录/账号配置所在）：
 				        传插件贡献键时仅渲染该插件的分区页（官方设置分区按注册归属呈现） */}
 				<PluginSlotOutlet slotId="settings.plugins.detail" context={slotContext} pluginId={pluginId ?? undefined} />

@@ -23,6 +23,7 @@ afterEach(() => {
   pluginSlotRegistry.dispose('user:late');
   pluginSlotRegistry.dispose('user:section-a');
   pluginSlotRegistry.dispose('user:section-b');
+  pluginSlotRegistry.dispose('user:owner');
 });
 
 describe('PluginSlotOutlet', () => {
@@ -161,5 +162,30 @@ describe('PluginSlotOutlet', () => {
     expect(viewB.container.textContent).toContain('pet section');
     expect(viewB.container.textContent).not.toContain('theme section');
     viewB.unmount();
+  });
+
+  it('owner 对象扁平展开为条目 props，同时保留 slotOwner 兼容别名', () => {
+    const subject = { kind: 'bundle' as const, pkg: { name: 'demo', installed: true, availability: 'profile' as const, official: false, enabled: true, rows: [] } };
+    pluginSlotRegistry.register({
+      slotId: 'plugins.detail.section',
+      pluginId: 'user:owner',
+      renderer: (ctx) => {
+        const subjectFromProps = (ctx as { subject?: { kind?: string; pkg?: { name?: string } } }).subject;
+        const slotOwner = (ctx as { slotOwner?: { subject?: { kind?: string } } }).slotOwner;
+        return createElement(
+          'span',
+          null,
+          `subject:${subjectFromProps?.kind}:${subjectFromProps?.pkg?.name}|owner:${slotOwner?.subject?.kind ?? ''}`,
+        );
+      },
+    });
+    const { container } = render(
+      createElement(PluginSlotOutlet, {
+        slotId: 'plugins.detail.section',
+        context,
+        owner: { subject },
+      }),
+    );
+    expect(container.textContent).toContain('subject:bundle:demo|owner:bundle');
   });
 });

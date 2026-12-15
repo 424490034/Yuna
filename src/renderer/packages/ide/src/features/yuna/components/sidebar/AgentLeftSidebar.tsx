@@ -440,20 +440,26 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 				</div>
 			</div>
 			<div className="ref-left-footer ref-left-footer--agent">
-				<button type="button" className="ref-agent-settings-link" onClick={openGeneralSettings}>
-					<IconSettings className="ref-agent-settings-link-icon" />
-					<span>{t('app.settings')}</span>
-				</button>
-				{/* info 官方 sidebar.footer.action 槽（第四轮 P1）：左栏底部插件扩展操作区（list） */}
-				<PluginSlotOutlet
-					slotId="sidebar.footer.action"
-					context={{
-						threadId: null,
-						workspaceRoot: agentSidebarWorkspaces.find((ws) => ws.isCurrent)?.path ?? null,
-						activeWorkflowId: null,
-						t,
-					}}
-				/>
+				{/* info 官方 sidebar.settings 座位与 settings.launcher 锚点：设置行内横向合并插件入口 */}
+				<div className="ref-agent-footer-row yuna-scope" data-slot="sidebar.settings">
+					<div className="ref-agent-settings-anchor" data-slot="settings.launcher">
+						<button type="button" className="ref-agent-settings-link" onClick={openGeneralSettings}>
+							<IconSettings className="ref-agent-settings-link-icon" />
+							<span>{t('app.settings')}</span>
+						</button>
+					</div>
+					{/* info 官方 sidebar.footer.action 槽（第四轮 P1）：左栏底部插件扩展操作区（list） */}
+					<PluginSlotOutlet
+						slotId="sidebar.footer.action"
+						context={{
+							threadId: null,
+							workspaceRoot: agentSidebarWorkspaces.find((ws) => ws.isCurrent)?.path ?? null,
+							activeWorkflowId: null,
+							t,
+							wide: true,
+						}}
+					/>
+				</div>
 			</div>
 		</div>
 	);

@@ -14,7 +14,7 @@
  *   - 仅颜色主题随 IDE（--void-* 令牌经 .ref-plugin-slot-scope 别名层适配），
  *     结构与官方一致：data-plugin-config / data-plugin-row-detail 标记保留
  */
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useSyncExternalStore, useMemo, type ReactNode } from 'react';
 
 import {
   pluginSlotRegistry,
@@ -25,6 +25,9 @@ import {
   type DshConfigForm,
 } from '../../../extensions/dshRuntime/dshConfigFormsBridge';
 import { useI18n } from '../../../i18n';
+import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
+import { buildRowDetailOwner } from '../../../utils/pluginDetailSubject';
+import type { PluginDetailOwnerProps } from '../../../types/pluginDetailTypes';
 
 /** 平台 shell 类型 */
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -41,6 +44,8 @@ export interface DshRowConfigViewProps {
   rowId?: string;
   /** 行元数据描述（有值时官方不渲染 summary 视图） */
   description?: string;
+  /** 详情槽位 owner props（官方 PluginDetailProps {subject: row 主体}） */
+  detailOwner?: PluginDetailOwnerProps;
   /** 返回插件列表回调（面包屑） */
   onBack: () => void;
 }
@@ -147,9 +152,19 @@ function renderContribution(contribution: RowConfigContribution, context: Plugin
  * @returns 配置视图；插件无 rowConfig 贡献时为 null
  */
 export function DshRowConfigView(props: DshRowConfigViewProps): ReactNode {
-  const { shell, pluginId, pluginName, rowId, description, onBack } = props;
+  const { shell, pluginId, pluginName, rowId, description, detailOwner, onBack } = props;
   const { t } = useI18n();
   const contributions = useRowConfigContributions(pluginId);
+  // info 详情槽位 owner：缺省按插件名与行 id 构造 row 主体（官方 PluginDetailProps {subject}）
+  const resolvedDetailOwner = useMemo<PluginDetailOwnerProps>(
+    () =>
+      detailOwner ??
+      buildRowDetailOwner(
+        { pluginName, version: null, enabled: true },
+        { rowId: rowId ?? pluginName, moduleName: pluginName, enabled: true },
+      ),
+    [detailOwner, pluginName, rowId],
+  );
 
   // info 官方 formFor(rowId) 同语义：configForms 服务可用时按插件贡献键构造 ConfigPageForm。
   //      shell 直传服务工厂（即时回退），不依赖全局 bind 的完成时机
@@ -205,10 +220,24 @@ export function DshRowConfigView(props: DshRowConfigViewProps): ReactNode {
           </svg>
           <span>{t('settings.plugins.rowConfig.back')}</span>
         </button>
+        {/* info 官方 plugins.detail.actions 宿主表面：详情页头部操作控件 */}
+        <div className="ref-dsh-rowconfig-actions">
+          <PluginSlotOutlet
+            slotId="settings.plugins.detailActions"
+            context={baseContext}
+            owner={resolvedDetailOwner}
+          />
+        </div>
       </div>
       {/* 官方 detailHead：标题（20px/500，与面包屑间距 32px） */}
       <div className="ref-dsh-rowconfig-head" data-plugin-config>
         <h2 className="ref-dsh-rowconfig-title">{pluginName}</h2>
+        {/* info 官方 plugins.detail.badge 宿主表面：标题旁插件徽标 */}
+        <PluginSlotOutlet
+          slotId="plugins.detail.badge"
+          context={baseContext}
+          owner={resolvedDetailOwner}
+        />
       </div>
       {/* 官方 detailMain：rowId 与标题同名不重复显示（官方 rowTitle === row.rowId ? null : detailName） */}
       <div className="ref-dsh-rowconfig-main">
@@ -235,6 +264,12 @@ export function DshRowConfigView(props: DshRowConfigViewProps): ReactNode {
             {renderContribution(contribution, pageContext)}
           </div>
         ))}
+        {/* info 官方 plugins.detail.section 宿主表面：详情页正文之后的插件扩展分区 */}
+        <PluginSlotOutlet
+          slotId="plugins.detail.section"
+          context={baseContext}
+          owner={resolvedDetailOwner}
+        />
       </div>
     </div>
   );

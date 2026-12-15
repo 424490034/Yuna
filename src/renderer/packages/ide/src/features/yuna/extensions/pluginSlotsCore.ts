@@ -38,6 +38,8 @@ export interface PluginSlotContext {
   activeWorkflowId: string | null;
   /** 宿主提供的中文文案读取函数（插件自定义文案自行管理） */
   t: (key: string, params?: Record<string, string | number>) => string;
+  /** 侧栏展开态语义（官方 wide owner props：窄条为 false，展开为 true） */
+  wide?: boolean;
   /** 消息槽上下文：本条消息 id（仅 chat.message.after 出口注入，其余槽位为 undefined） */
   messageId?: string | null;
   /** 消息槽上下文：本条消息在会话消息序列中的下标（仅 chat.message.after 出口注入） */
@@ -591,10 +593,12 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'conversation.hero.options',
   // ── 侧栏余量 ──
   'sidebar.workspaces',
+  'sidebar.settings',
   'sidebar.footer.action',
   'sidebar.chat.conversation',
   // ── 设置面（官方 dsh-client-ui-settings 契约；settings.section/section.icon 走映射表
   //      到宿主插件分区面，不进宿主词表同名直达——既有两条映射语义保持不变） ──
+  'settings.launcher',
   'settings.notice',
   'settings.trigger',
   'settings.header',

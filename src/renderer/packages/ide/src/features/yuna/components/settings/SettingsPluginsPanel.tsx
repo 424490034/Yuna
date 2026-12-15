@@ -22,6 +22,8 @@ import {
 import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../extensions/pluginSlotsCore';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
+import { buildBundleDetailOwner, buildRowDetailOwner } from '../../utils/pluginDetailSubject';
+import type { PluginDetailOwnerProps } from '../../types/pluginDetailTypes';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -132,6 +134,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 		pluginName: string;
 		/** 插件贡献键（详情槽位过滤；无客户端分区页的插件为空） */
 		pluginId?: string;
+		/** 详情槽位 owner（官方 PluginDetailProps {subject}） */
+		detailOwner?: PluginDetailOwnerProps;
 	} | null>(null);
 	// info DSH 行配置视图目标（官方 plugins.row.config 槽：包内有注册时点配置切到该视图，null 表示关闭）
 	const [rowConfigTarget, setRowConfigTarget] = useState<{
@@ -139,6 +143,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 		pluginName: string;
 		rowId: string;
 		description: string | null;
+		/** 详情槽位 owner（官方 PluginDetailProps {subject: row 主体}） */
+		detailOwner?: PluginDetailOwnerProps;
 	} | null>(null);
 	// info 插件诊断弹窗目标（null 表示关闭）
 	const [doctorTarget, setDoctorTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
@@ -279,6 +285,22 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	);
 
 	const installedPlugins = useMemo(() => state?.installed ?? [], [state]);
+	// info 插件卡详情 owner 映射（官方 plugins.detail.badge 槽 owner PluginDetailProps）：按插件缓存稳定引用
+	const detailOwnerByPluginId = useMemo(() => {
+		const map = new Map<string, PluginDetailOwnerProps>();
+		for (const plugin of installedPlugins) {
+			const pluginId = `${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`;
+			map.set(
+				pluginId,
+				buildBundleDetailOwner({
+					pluginName: plugin.pluginName,
+					version: plugin.version,
+					enabled: plugin.enabled,
+				})
+			);
+		}
+		return map;
+	}, [installedPlugins]);
 
 	// info 插件设置分区（官方 settings.section）是设置对话框的导航分区，
 	//      由 SettingsPageContent 侧栏直接呈现；本面板只负责插件管理与配置字段。
@@ -586,6 +608,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					pluginName={rowConfigTarget.pluginName}
 					rowId={rowConfigTarget.rowId}
 					description={rowConfigTarget.description ?? undefined}
+					detailOwner={rowConfigTarget.detailOwner}
 					onBack={() => setRowConfigTarget(null)}
 				/>
 			</div>
@@ -763,6 +786,9 @@ export function SettingsPluginsPanel({ shell }: Props) {
 											slotId="plugins.detail.badge"
 											context={pluginsPanelSlotContext}
 											pluginId={`${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`}
+											owner={detailOwnerByPluginId.get(
+												`${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`
+											)}
 										/>
 									</div>
 									{runtime && (runtime.skills > 0 || runtime.commands > 0 || runtime.mcpServers > 0) ? (
@@ -810,11 +836,25 @@ export function SettingsPluginsPanel({ shell }: Props) {
 											//      否则回落 Schemastery schema 弹窗（自有格式插件）
 											const pluginId = `${plugin.scope}:${plugin.installDir.replace(/\\/g, '/')}`;
 											if (countRowConfigContributions(pluginId) > 0) {
+												const rowRef = {
+													rowId: plugin.pluginName,
+													moduleName: plugin.pluginName,
+													enabled: plugin.enabled,
+												};
 												setRowConfigTarget({
 													pluginId,
 													pluginName: plugin.displayName,
 													rowId: plugin.pluginName,
 													description: plugin.description,
+													detailOwner: buildRowDetailOwner(
+														{
+															pluginName: plugin.pluginName,
+															version: plugin.version,
+															enabled: plugin.enabled,
+															rows: [rowRef],
+														},
+														rowRef
+													),
 												});
 											} else {
 												setConfigTarget({
@@ -823,6 +863,11 @@ export function SettingsPluginsPanel({ shell }: Props) {
 													// info 贡献键随行携带：配置弹窗的详情槽位（官方 settings.section 分区页）
 													//      按注册归属过滤，登录/账号设置页不再混入其他插件
 													pluginId,
+													detailOwner: buildBundleDetailOwner({
+														pluginName: plugin.pluginName,
+														version: plugin.version,
+														enabled: plugin.enabled,
+													}),
 												});
 											}
 										}}
@@ -928,6 +973,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 				installDir={configTarget?.installDir ?? null}
 				pluginName={configTarget?.pluginName ?? ''}
 				pluginId={configTarget?.pluginId ?? null}
+				detailOwner={configTarget?.detailOwner ?? null}
 				onSaved={() => void loadState()}
 				onClose={() => setConfigTarget(null)}
 			/>

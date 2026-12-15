@@ -11,7 +11,8 @@ import fs from 'node:fs/promises';
 import { app } from 'electron';
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
-import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
+import { bumpPluginDiscoveryVersion, getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
+import { getSharedPluginState } from './sharedPluginState';
 import {
   isRecognizedPluginDirectorySync,
   readJsonFile,
@@ -574,46 +575,143 @@ async function scanPluginsRoot(rootAbs: string, scope: 'user' | 'project'): Prom
   return { records: found, conflicts };
 }
 
+/** 单根扫描原始结果（未合并存储启停偏好） */
+interface PluginRawScanResult {
+  /** 可识别插件记录 */
+  records: InstalledPluginRecord[];
+  /** 大小写冲突视图 */
+  caseConflicts: PluginDirCaseConflictView[];
+}
+
+/** 扫描缓存条目 */
+interface PluginScanCacheEntry {
+  /** 原始扫描结果 */
+  result: PluginRawScanResult;
+  /** 最后访问序号（LRU 淘汰依据） */
+  lastAccess: number;
+}
+
+/** 扫描缓存最多保留的窗口/工作区槽位数 */
+const MAX_PLUGIN_SCAN_CACHE_ENTRIES = 8;
+
+/** 扫描缓存与在途去重（跨 chunk 共享单例） */
+const pluginScanCacheState = getSharedPluginState('PluginManagerService.scanCache', () => ({
+  /** 扫描结果缓存（键：发现版本 + 用户根 + 项目根） */
+  entries: new Map<string, PluginScanCacheEntry>(),
+  /** 同键并发扫描去重表 */
+  inflight: new Map<string, Promise<PluginRawScanResult>>(),
+  /** 缓存访问序号 */
+  accessCounter: 0,
+  /** 缓存代次（失效时递增，在途扫描完成后放弃回写） */
+  generation: 0,
+}));
+
+/** 强制失效插件扫描缓存（下次扫描重新读盘） */
+export function invalidatePluginScanCache(): void {
+  pluginScanCacheState.generation += 1;
+  pluginScanCacheState.entries.clear();
+  pluginScanCacheState.inflight.clear();
+}
+
 /** 扫描全部插件根并汇总大小写冲突 */
 async function scanPluginsRootsWithConflicts(
   yunaWinId?: string,
 ): Promise<{ installed: InstalledPluginRecord[]; caseConflicts: PluginDirCaseConflictView[] }> {
-  const snapshot = readSnapshot();
-  const roots: Array<{ root: string; scope: 'user' | 'project' }> = [
-    { root: getUserPluginsRoot(), scope: 'user' },
-  ];
+  const userRoot = getUserPluginsRoot();
   // info 项目插件根按调用窗口解析（多窗口各自工作区的项目插件互不串）
   const projectRoot = await getProjectPluginsRoot(yunaWinId);
   if (projectRoot) {
-    roots.push({ root: projectRoot, scope: 'project' });
     // info 扫描即登记项目根：跨项目引用保护依赖这份索引
     registerProjectPluginRoot(projectRoot);
   }
-  // info 启动扫描时顺带回收上次中断遗留的替换残留
-  for (const item of roots) {
-    try {
-      cleanupMarketplaceReplacementResidues(item.root);
-    } catch {
-      // info 残留清扫失败不阻断插件扫描
+  // info 缓存键：发现版本（安装/卸载/启停 bump）+ 双根路径；不同工作区各自一槽，回切直接命中
+  const cacheKey = [
+    getPluginDiscoveryVersion(),
+    path.resolve(userRoot),
+    projectRoot ? path.resolve(projectRoot) : '',
+  ].join('|');
+  const cached = pluginScanCacheState.entries.get(cacheKey);
+  let rawScan: PluginRawScanResult | null = cached ? cached.result : null;
+  if (cached) {
+    pluginScanCacheState.accessCounter += 1;
+    cached.lastAccess = pluginScanCacheState.accessCounter;
+  } else {
+    const inflight = pluginScanCacheState.inflight.get(cacheKey);
+    if (inflight) {
+      rawScan = await inflight;
+    } else {
+      const generation = pluginScanCacheState.generation;
+      const build = (async (): Promise<PluginRawScanResult> => {
+        const roots: Array<{ root: string; scope: 'user' | 'project' }> = [
+          { root: userRoot, scope: 'user' },
+        ];
+        if (projectRoot) {
+          roots.push({ root: projectRoot, scope: 'project' });
+        }
+        // info 启动扫描时顺带回收上次中断遗留的替换残留（仅真实扫盘时执行）
+        for (const item of roots) {
+          try {
+            cleanupMarketplaceReplacementResidues(item.root);
+          } catch {
+            // info 残留清扫失败不阻断插件扫描
+          }
+        }
+        const found: InstalledPluginRecord[] = [];
+        const caseConflicts: PluginDirCaseConflictView[] = [];
+        for (const item of roots) {
+          const scan = await scanPluginsRoot(item.root, item.scope);
+          found.push(...scan.records);
+          for (const conflict of scan.conflicts) {
+            caseConflicts.push({ ...conflict, root: item.root, scope: item.scope });
+          }
+        }
+        const result: PluginRawScanResult = { records: found, caseConflicts };
+        if (pluginScanCacheState.generation === generation) {
+          pluginScanCacheState.accessCounter += 1;
+          pluginScanCacheState.entries.set(cacheKey, {
+            result,
+            lastAccess: pluginScanCacheState.accessCounter,
+          });
+          // info 有界缓存：超过上限淘汰最久未使用条目
+          while (pluginScanCacheState.entries.size > MAX_PLUGIN_SCAN_CACHE_ENTRIES) {
+            let oldestKey: string | null = null;
+            let oldestAccess = Number.POSITIVE_INFINITY;
+            for (const [candidateKey, entry] of pluginScanCacheState.entries) {
+              if (entry.lastAccess < oldestAccess) {
+                oldestAccess = entry.lastAccess;
+                oldestKey = candidateKey;
+              }
+            }
+            if (!oldestKey) {
+              break;
+            }
+            pluginScanCacheState.entries.delete(oldestKey);
+          }
+        }
+        return result;
+      })();
+      pluginScanCacheState.inflight.set(cacheKey, build);
+      try {
+        rawScan = await build;
+      } finally {
+        if (pluginScanCacheState.inflight.get(cacheKey) === build) {
+          pluginScanCacheState.inflight.delete(cacheKey);
+        }
+      }
     }
   }
-  const found: InstalledPluginRecord[] = [];
-  const caseConflicts: PluginDirCaseConflictView[] = [];
-  for (const item of roots) {
-    const scan = await scanPluginsRoot(item.root, item.scope);
-    found.push(...scan.records);
-    for (const conflict of scan.conflicts) {
-      caseConflicts.push({ ...conflict, root: item.root, scope: item.scope });
-    }
+  if (!rawScan) {
+    return { installed: [], caseConflicts: [] };
   }
-  // info 合并启停偏好（以 installDir 为键）
+  // info 合并启停偏好（以 installDir 为键；扫描完成后读取存储，保证在途扫描期间变更偏好即时生效）
+  const snapshot = readSnapshot();
   const prefByDir = new Map(snapshot.installed.map((r) => [r.installDir, r]));
   return {
-    installed: found.map((record) => {
+    installed: rawScan.records.map((record) => {
       const prev = prefByDir.get(record.installDir);
       return prev ? { ...record, enabled: prev.enabled } : record;
     }),
-    caseConflicts,
+    caseConflicts: rawScan.caseConflicts,
   };
 }
 
@@ -1368,8 +1466,11 @@ export function setUserPluginsRoot(dir: string | null): void {
 export function clearIdePluginStore(): void {
   pluginStore.delete(StoreStorageKey.IdeYunaPluginStore);
   pluginStore.delete(StoreStorageKey.IdeYunaPluginMcpOverrides);
-  // info 重置存储时同步清空运行时激活，避免残留贡献
+  // info 重置存储时同步清空运行时激活与扫描缓存，避免残留贡献
   clearPluginRuntimeActivations();
+  invalidatePluginRuntimeCache();
+  invalidatePluginScanCache();
+  bumpPluginDiscoveryVersion();
 }
 
 /**

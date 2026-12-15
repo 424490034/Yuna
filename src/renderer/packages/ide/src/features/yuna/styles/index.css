@@ -2653,8 +2653,10 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 .ref-agent-settings-link {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
-  align-self: flex-start;
+  flex: 1;
+  min-width: 0;
   padding: 10px 12px;
   border: none;
   border-radius: 12px;
@@ -4016,6 +4018,21 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   gap: 8px;
   padding-top: 4px;
   border-top: none;
+}
+
+/* 设置行：横向排布设置入口与插件动作入口（官方 settings launcher 行语义） */
+.ref-agent-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ref-agent-settings-anchor {
+  flex: 1;
+  min-width: 0;
+  display: flex;
 }
 
 .ref-open-workspace {
@@ -24421,10 +24438,23 @@ button.ref-scm-section-head--toggle:hover {
   width: 100%;
 }
 
-/* 官方 crumb：纯文字钮 + 旋转 chevron，tertiary → hover primary */
+/* detailTop：面包屑左置、贡献操作右置（单行排列） */
 .ref-dsh-rowconfig-top {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ref-dsh-rowconfig-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-dsh-rowconfig-head > .ref-plugin-slot-scope {
+  display: contents;
 }
 
 .ref-dsh-rowconfig-crumb {
@@ -24513,7 +24543,8 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 /* info 插件贡献经 .ref-plugin-slot-scope 渲染（Outlet 同款容器）：dsw 别名令牌在此生效 */
-.ref-dsh-rowconfig-sections > .ref-dsh-rowconfig-slot > .ref-plugin-slot-scope {
+.ref-dsh-rowconfig-sections > .ref-dsh-rowconfig-slot > .ref-plugin-slot-scope,
+.ref-dsh-rowconfig-sections > .ref-plugin-slot-scope {
   display: contents;
 }
 
@@ -48744,8 +48775,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   --dsw-alias-state-error-primary: var(--void-status-danger);
   --dsw-alias-state-error-secondary: var(--void-status-danger);
   --dsw-alias-state-warn-primary: var(--void-status-warning);
+  --dsw-alias-state-warning-primary: var(--void-status-warning);
+  --dsw-alias-settings-card-fill: var(--void-bg-2);
+  --dsw-alias-settings-card-stroke: var(--void-border-soft);
   --dsw-alias-tooltip-bg: var(--void-bg-2);
   --dsw-focus-ring-color: var(--void-ring);
+  --dsw-focus-ring-width: 2px;
   --dsw-elevation-prominent: var(--void-shadow-card);
   --dsw-specific-bubble: var(--void-bg-1);
   --dsw-specific-input-major: var(--void-bg-1);

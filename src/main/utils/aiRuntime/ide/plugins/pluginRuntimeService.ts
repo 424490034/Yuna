@@ -127,6 +127,21 @@ interface RuntimeProviders {
   getOverrides: () => PluginMcpOverridesMap;
 }
 
+/**
+ * 运行态缓存条目（有界多槽：切工作区后回切可直接命中，避免重复扫盘）
+ */
+interface RuntimeCacheEntry {
+  /** 缓存键 */
+  key: string;
+  /** 聚合结果 */
+  state: PluginRuntimeState;
+  /** 最后访问序号（LRU 淘汰依据） */
+  lastAccess: number;
+}
+
+/** 运行态缓存最多保留的工作区槽位数 */
+const MAX_RUNTIME_CACHE_ENTRIES = 8;
+
 /** 模块级 Provider 与运行态缓存（跨 chunk 共享单例） */
 const runtimeServiceState = getSharedPluginState('pluginRuntimeService.state', () => ({
   /** 模块级 Provider（缺省回落默认用户插件根与空 overrides） */
@@ -134,11 +149,14 @@ const runtimeServiceState = getSharedPluginState('pluginRuntimeService.state', (
     getUserRoot: () => path.join(app.getPath('userData'), 'yuna-plugins'),
     getOverrides: () => ({}),
   } as RuntimeProviders,
-  /** 运行态三键缓存（发现版本 + 工作区 + overrides 变化才重扫盘） */
-  runtimeCache: null as {
-    key: string;
-    state: PluginRuntimeState;
-  } | null,
+  /** 运行态有界多槽缓存（键：发现版本 + 工作区 + 用户根 + overrides + cordis 版本） */
+  runtimeCache: new Map<string, RuntimeCacheEntry>(),
+  /** 缓存访问序号（LRU 淘汰依据） */
+  runtimeCacheAccess: 0,
+  /** 同键并发构建去重表（同键只扫盘一次） */
+  runtimeInflight: new Map<string, Promise<PluginRuntimeState>>(),
+  /** 缓存代次（失效时递增，在途构建完成后据此放弃回写陈旧结果） */
+  runtimeCacheGeneration: 0,
 }));
 
 /** 注册运行态 Provider（由 PluginManagerService 初始化时调用） */
@@ -401,28 +419,30 @@ function isRecognizedDirectoryRoot(root: string): boolean {
   }
 }
 
-/** 为单个插件附加 LSP 贡献（与 LSP 生效链路共用同一加载器） */
+/** 为单个插件附加 LSP 贡献（各插件并行加载，单插件异常隔离为空表） */
 async function attachLspContributions(plugins: PluginContributionView[]): Promise<void> {
-  for (const plugin of plugins) {
-    const scoped = await loadScopedServersForPluginDir(plugin.installDir).catch(() => ({}));
-    const prefix = `plugin:${plugin.pluginName}:`;
-    plugin.lspServers = Object.entries(scoped)
-      .map(([id, config]) => ({
-        id,
-        name: id.startsWith(prefix) ? id.slice(prefix.length) : id,
-        command: config.command,
-        args: config.args,
-        extensionToLanguage: config.extensionToLanguage,
-        env: config.env,
-        workspaceFolder: config.workspaceFolder,
-        cwdRelative: config.cwdRelative,
-        requestTimeoutMs: config.requestTimeoutMs,
-        isLinter: config.isLinter,
-        pluginSourceName: plugin.pluginName,
-        origin: plugin.scope,
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name));
-  }
+  await Promise.all(
+    plugins.map(async (plugin) => {
+      const scoped = await loadScopedServersForPluginDir(plugin.installDir).catch(() => ({}));
+      const prefix = `plugin:${plugin.pluginName}:`;
+      plugin.lspServers = Object.entries(scoped)
+        .map(([id, config]) => ({
+          id,
+          name: id.startsWith(prefix) ? id.slice(prefix.length) : id,
+          command: config.command,
+          args: config.args,
+          extensionToLanguage: config.extensionToLanguage,
+          env: config.env,
+          workspaceFolder: config.workspaceFolder,
+          cwdRelative: config.cwdRelative,
+          requestTimeoutMs: config.requestTimeoutMs,
+          isLinter: config.isLinter,
+          pluginSourceName: plugin.pluginName,
+          origin: plugin.scope,
+        }))
+        .sort((left, right) => left.name.localeCompare(right.name));
+    }),
+  );
 }
 
 /** 构造贡献候选（统一冲突键口径） */
@@ -691,44 +711,94 @@ export interface GetRuntimeStateOptions {
  */
 export async function getPluginRuntimeState(workspaceRoot: string | null, options?: GetRuntimeStateOptions): Promise<PluginRuntimeState> {
   const projectRoot = await resolveProjectPluginsRoot(workspaceRoot);
+  // info 有效工作区键：workspaceRoot 未传时按解析出的全局工作区项目根回落，
+  //      避免不同全局工作区共用「无工作区」缓存槽产生串用
+  const effectiveWorkspaceRoot =
+    workspaceRoot && workspaceRoot.trim()
+      ? workspaceRoot
+      : projectRoot
+        ? path.dirname(path.dirname(projectRoot))
+        : null;
   const userRoot = options?.userPluginsRoot ?? runtimeServiceState.runtimeProviders.getUserRoot();
   const overrides = options?.overrides ?? runtimeServiceState.runtimeProviders.getOverrides();
   // info cordis 贡献版本参与缓存键：插件启停/注册变化时自动重算
   const cordisVersion = getCordisContributionVersion();
   const cacheKey = buildPluginRuntimeCacheKey({
     discoveryVersion: getPluginDiscoveryVersion(),
-    workspaceRoot,
+    workspaceRoot: effectiveWorkspaceRoot,
     userPluginsRoot: userRoot,
     // info 聚合口为全量投影（含 gate 标记透传），per-thread 门控过滤由消费点执行，
     // info 因此缓存键不包含激活工作流状态（激活变化无需重扫盘）
     overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}`,
   });
-  if (runtimeServiceState.runtimeCache && runtimeServiceState.runtimeCache.key === cacheKey) {
-    return runtimeServiceState.runtimeCache.state;
+  const cached = runtimeServiceState.runtimeCache.get(cacheKey);
+  if (cached) {
+    runtimeServiceState.runtimeCacheAccess += 1;
+    cached.lastAccess = runtimeServiceState.runtimeCacheAccess;
+    return cached.state;
   }
-  const plugins = [...scanContributionsInRoot(userRoot, 'user'), ...scanContributionsInRoot(projectRoot, 'project')];
-  // info LSP 贡献与生效链路共用加载器，确保运行态可见五类贡献
-  await attachLspContributions(plugins);
-  const baseState = aggregatePluginState(plugins);
-  const state: PluginRuntimeState = await mergeCordisContributions({
-    ...baseState,
-    mcpServers: applyPluginMcpOverrides(baseState.mcpServers, overrides),
-  });
-  // info 插件设置声明注册（幂等；失败只记录不影响运行态聚合）
-  try {
-    const registration = registerPluginSettingDefinitions(state.settings);
-    if (registration.errors.length > 0) {
+  // info 同键并发去重：多窗口/多消费方同时读取同一工作区时只扫盘一次，共享同一结果 Promise
+  const inflight = runtimeServiceState.runtimeInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+  const generation = runtimeServiceState.runtimeCacheGeneration;
+  const build = (async (): Promise<PluginRuntimeState> => {
+    const plugins = [...scanContributionsInRoot(userRoot, 'user'), ...scanContributionsInRoot(projectRoot, 'project')];
+    // info LSP 贡献与生效链路共用加载器，确保运行态可见五类贡献（各插件并行加载）
+    await attachLspContributions(plugins);
+    const baseState = aggregatePluginState(plugins);
+    const state: PluginRuntimeState = await mergeCordisContributions({
+      ...baseState,
+      mcpServers: applyPluginMcpOverrides(baseState.mcpServers, overrides),
+    });
+    // info 插件设置声明注册（幂等；失败只记录不影响运行态聚合）
+    try {
+      const registration = registerPluginSettingDefinitions(state.settings);
+      if (registration.errors.length > 0) {
+        aiLogger.warn(
+          `[ide-plugin] 插件设置注册部分失败: ${registration.errors.join('；')}`,
+        );
+      }
+    } catch (error) {
       aiLogger.warn(
-        `[ide-plugin] 插件设置注册部分失败: ${registration.errors.join('；')}`,
+        `[ide-plugin] 插件设置注册失败: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-  } catch (error) {
-    aiLogger.warn(
-      `[ide-plugin] 插件设置注册失败: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    // info 失效代次变化：构建期间缓存被失效（如启停/卸载/元数据写入），不把陈旧结果写回缓存
+    if (runtimeServiceState.runtimeCacheGeneration === generation) {
+      runtimeServiceState.runtimeCacheAccess += 1;
+      runtimeServiceState.runtimeCache.set(cacheKey, {
+        key: cacheKey,
+        state,
+        lastAccess: runtimeServiceState.runtimeCacheAccess,
+      });
+      // info 有界缓存：超过上限淘汰最久未使用条目
+      while (runtimeServiceState.runtimeCache.size > MAX_RUNTIME_CACHE_ENTRIES) {
+        let oldestKey: string | null = null;
+        let oldestAccess = Number.POSITIVE_INFINITY;
+        for (const [candidateKey, entry] of runtimeServiceState.runtimeCache) {
+          if (entry.lastAccess < oldestAccess) {
+            oldestAccess = entry.lastAccess;
+            oldestKey = candidateKey;
+          }
+        }
+        if (!oldestKey) {
+          break;
+        }
+        runtimeServiceState.runtimeCache.delete(oldestKey);
+      }
+    }
+    return state;
+  })();
+  runtimeServiceState.runtimeInflight.set(cacheKey, build);
+  try {
+    return await build;
+  } finally {
+    if (runtimeServiceState.runtimeInflight.get(cacheKey) === build) {
+      runtimeServiceState.runtimeInflight.delete(cacheKey);
+    }
   }
-  runtimeServiceState.runtimeCache = { key: cacheKey, state };
-  return state;
 }
 
 /**
@@ -737,7 +807,9 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
  * 版本号 bump 可能不传播；元数据写入方显式失效兜底
  */
 export function invalidatePluginRuntimeCache(): void {
-  runtimeServiceState.runtimeCache = null;
+  runtimeServiceState.runtimeCacheGeneration += 1;
+  runtimeServiceState.runtimeCache.clear();
+  runtimeServiceState.runtimeInflight.clear();
 }
 
 // info llm 拓扑事件（适配器/模型目录变化）触发聚合缓存失效：模型目录为实时权威读，

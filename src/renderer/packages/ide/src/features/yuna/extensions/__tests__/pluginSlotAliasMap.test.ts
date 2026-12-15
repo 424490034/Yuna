@@ -85,7 +85,9 @@ describe('mapPluginSlotId', () => {
     expect(mapPluginSlotId('conversation.session.header.leading')).toBe('conversation.session.header.leading');
     expect(mapPluginSlotId('conversation.hero.workspace')).toBe('conversation.hero.workspace');
     expect(mapPluginSlotId('sidebar.workspaces')).toBe('sidebar.workspaces');
+    expect(mapPluginSlotId('sidebar.settings')).toBe('sidebar.settings');
     expect(mapPluginSlotId('sidebar.footer.action')).toBe('sidebar.footer.action');
+    expect(mapPluginSlotId('settings.launcher')).toBe('settings.launcher');
     expect(mapPluginSlotId('settings.notice')).toBe('settings.notice');
     expect(mapPluginSlotId('settings.general.group.display.item')).toBe('settings.general.group.display.item');
     expect(mapPluginSlotId('plugins.add.actions')).toBe('plugins.add.actions');

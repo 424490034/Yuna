@@ -30,7 +30,6 @@ import {
   removeMarketplace,
   reloadPluginRuntime,
   runMarketplaceUpdates,
-  scanInstalledPlugins,
   setMarketplaceAutoUpdateMode,
   setPluginEnabled,
   setPluginMcpOverride,
@@ -199,17 +198,17 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       if (!baseUrl) {
         return { ok: false, error: 'invalid-base-url' };
       }
-      // info 先同步宿主侧激活集合：未完成宿主接入的插件不提前下发客户端入口，
+      // info 先同步宿主侧激活集合并复用同一轮运行态结果：运行态已按双根扫描出启用插件，
+      //      不再重复 scanInstalledPlugins 扫盘；未完成宿主接入的插件不提前下发客户端入口，
       //      否则插件 UI 会在宿主路由/服务就绪前发请求失败（接入完成后广播刷新清单）
-      await buildPluginRuntimeState(await resolveWindowWorkspaceRoot(yunaWinId));
-      const installed = await scanInstalledPlugins(yunaWinId || undefined);
-      const entries = installed
-        .filter((record) => record.enabled && !isPluginHostActivationPending(record.installDir))
-        .map((record) =>
+      const runtime = await buildPluginRuntimeState(await resolveWindowWorkspaceRoot(yunaWinId));
+      const entries = runtime.plugins
+        .filter((plugin) => plugin.installDir && !isPluginHostActivationPending(plugin.installDir))
+        .map((plugin) =>
           buildPluginClientEntryView({
-            installDir: record.installDir,
-            pluginName: record.displayName || record.pluginName,
-            scope: record.scope,
+            installDir: plugin.installDir,
+            pluginName: plugin.pluginName,
+            scope: plugin.scope,
             baseUrl,
             ...(yunaWinId ? { yunaWinId } : {}),
           }),
