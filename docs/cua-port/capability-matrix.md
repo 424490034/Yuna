@@ -162,14 +162,14 @@
 
 | 服务 | 类型 | 语义 | 本仓状态 |
 |---|---|---|---|
-| `ctx.computerUse` | 单槽注册表（`Service`） | `register(name)` → disposer；**第二次注册直接抛错**，保证全应用只有一个 CUA 提供方 | 缺口（L3） |
-| `ctx.cuaAccess` | Typert Remote | 人类可见的控制面（见 5.2） | 缺口（L3） |
-| `ctx.cuaPrograms` | 服务 | `release(agent)` / `releaseInputs(agent)` / `screenshotRequestTarget(image)` | 缺口（L3） |
-| `ctx.cuaEnabled` | 反射/配置 | `ui-cua.enabled`，驱动 runtime-group 装卸全部 CUA 行 | 缺口 |
-| `ctx.cuaInputPreference` | 偏好对象 | `blocked` / `register()` / `available()` | 缺口 |
-| `ctx.cuaPreviewPreference` | 偏好对象 | 同上（app-cast 消费） | 缺口 |
-| `ctx.cuaAnimationPreference` | 偏好对象 | 同上（animations 消费） | 缺口 |
-| `ctx.cuaCompanionLauncher` | 服务（仅 macOS） | 启动签名伴随进程 | 缺口（macOS 在范围内，必须实现） |
+| `ctx.computerUse` | 单槽注册表（`Service`） | `register(name)` → disposer；**第二次注册直接抛错**，保证全应用只有一个 CUA 提供方 | 启用时由官方行提供（已落地） |
+| `ctx.cuaAccess` | Typert Remote | 人类可见的控制面（见 5.2） | 启用时由官方行提供（已落地） |
+| `ctx.cuaPrograms` | 服务 | `release(agent)` / `releaseInputs(agent)` / `screenshotRequestTarget(image)` | 启用时由官方行提供（已落地） |
+| `ctx.cuaEnabled` | 反射/配置 | `ui-cua.enabled`，驱动 runtime-group 装卸全部 CUA 行 | 启用时由官方行提供（已落地，关闭时视为未提供） |
+| `ctx.cuaInputPreference` | 偏好对象 | `blocked` / `register()` / `available()` | 启用时由官方行提供（已落地） |
+| `ctx.cuaPreviewPreference` | 偏好对象 | 同上（app-cast 消费） | 启用时由官方行提供（已落地） |
+| `ctx.cuaAnimationPreference` | 偏好对象 | 同上（animations 消费） | 启用时由官方行提供（已落地） |
+| `ctx.cuaCompanionLauncher` | 服务（仅 macOS） | 启动签名伴随进程 | 随官方 `dsh-cua` 行提供；macOS 实机待签名环境 |
 
 `*Preference` 的 `available()` 语义是**「有插件登记了消费方」**（`consumers.size > 0`），不是「功能可用」。迁移时不要照抄成功能探针，否则设置页开关的显示条件会失真。
 

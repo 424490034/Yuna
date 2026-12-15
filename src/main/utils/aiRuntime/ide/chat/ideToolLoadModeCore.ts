@@ -108,6 +108,8 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	manage_skill: true,
 	tool_search: true,
 	web_search: true,
+	// info CUA 主入口：仅在 CUA 开启并注册工具时出现，常驻顶层避免经设备二次发现
+	cua_run_code: true,
 };
 
 /**

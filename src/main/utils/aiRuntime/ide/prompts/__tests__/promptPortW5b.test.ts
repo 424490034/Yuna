@@ -145,14 +145,14 @@ describe('单一蓝本提示词契约', () => {
     );
   });
 
-  it('Computer Use 指引随 cuaEnabled 注入且替代旧电脑操作段', () => {
+  it('Desktop UI 验证门控与 computer-use 技能指引随 cuaEnabled 注入，宿主蓝本不再重复 Computer Use 指引', () => {
     const enabled = renderCore(['read', 'cua_run_code']);
-    expect(enabled).toContain('# Computer Use');
-    expect(enabled).toContain('cua.getCapabilities()');
     expect(enabled).toContain('Desktop UI change');
+    expect(enabled).toContain('skill://computer-use');
+    expect(enabled).not.toContain('# Computer Use');
     const disabled = renderCore(['read']);
-    expect(disabled).not.toContain('# Computer Use');
     expect(disabled).not.toContain('Desktop UI change');
+    expect(disabled).not.toContain('skill://computer-use');
     expect(enabled).not.toContain('{{');
   });
 

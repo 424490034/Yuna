@@ -92,12 +92,18 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const windows = children.find((child) => child.id === 'cua-windows');
     const windowsConfig = windows?.config as Record<string, unknown> | undefined;
     expect(windowsConfig?.agentPreset).toBeUndefined();
+    expect(windowsConfig?.offerSkill).toBe(true);
     expect(
       windowsConfig?.helperPath === undefined || String(windowsConfig.helperPath).endsWith('dsh-cua-windows.exe'),
     ).toBe(true);
     expect(windows?.disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" });
     const macOS = children.find((child) => child.id === 'cua-macos');
+    const macOSConfig = macOS?.config as Record<string, unknown> | undefined;
+    expect(macOSConfig?.offerSkill).toBe(true);
     expect(macOS?.disabled).toEqual({ __jsExpr: "process.platform !== 'darwin'" });
+    // info provider 技能配置不得写入 ui-cua 开关行（四项开关契约保持独立）
+    const uiCuaConfig = uiCua?.config as Record<string, unknown> | undefined;
+    expect(uiCuaConfig?.offerSkill).toBeUndefined();
   });
 
   it('追加行位于官方行之后（官方行顺序不变）', () => {

@@ -19587,7 +19587,7 @@ async function buildIdeSystemPrompt(
       delegationBias: behaviorResult.delegationBias,
       cuaEnabled,
       browserEnabled,
-      // info 浏览器与桌面运行面任一缺失时，UI 变更走一次性脚本取证并如实报告视觉受限
+      // info 浏览器与桌面运行面均缺失时才视为无 UI 运行时
       noUiRuntime: computeNoUiRuntime(browserEnabled, cuaEnabled),
       securityEnabled: agentGateSettings.securityEnabled === true,
       vaultEnabled: agentGateSettings.vaultTools === true,

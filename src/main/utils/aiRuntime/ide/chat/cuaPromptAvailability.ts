@@ -17,9 +17,9 @@ export function isCuaAvailableForPrompt(input: CuaPromptAvailabilityInput): bool
 }
 
 /**
- * 判定当前是否缺少可用 UI 运行时（浏览器与 CUA 任一不可用即视为缺少）
- * - 浏览器开关与 CUA 可用性同时满足时才视为具备 UI 运行时
+ * 判定当前是否缺少可用 UI 运行时
+ * - 浏览器与 CUA 均不可用时才视为缺少 UI 运行时
  */
 export function computeNoUiRuntime(browserEnabled: boolean, cuaEnabled: boolean): boolean {
-  return !(browserEnabled && cuaEnabled);
+  return !browserEnabled && !cuaEnabled;
 }

@@ -3,9 +3,10 @@
 - 状态：方案已定稿（路线 = 全量升级 + 完全 parity）；本文档只描述方案与落点，不含实现代码
 - 当前进度：**已实现并完成 Windows 实机验收**（宿主接线、渲染层垫片、原生 helper 构建与打包落位均完成；macOS 原生构建与实机验收待签名身份与 Mac 环境）
 - 范围：把上游 DSH 的 Computer Use / CUA 全量能力搬入本仓，**含 CUA 启动之后的一整条窗口操作链路**（应用选择 → 窗口读取 → 指针/键盘输入 → 截图 → 预览 → 动画 → 会话面板活动 → 权限与同意）
-- 基线：DSH 源码仓库 `master @ 5cbf6b8d61`（包版本 `0.3.0-rc.2`）；本仓 `@deepseek-ai/*` 线为 `0.2.3-alpha.3`
+- 基线：DSH 源码仓库 `master @ 5cbf6b8d61`（包版本 `0.3.0-rc.2`）；本仓 `@deepseek-ai/*` 线已升级至 `0.3.0-rc.2`
 - 术语：`CUA` = Computer Use 能力总称；`provider` = 平台原生提供方（Windows/macOS）；`helper` = provider 拉起的外部原生进程；`旁路` = 消费 CUA 事件做可视化/前端呈现的附加包
 - 文档约定：`dsh: <path>` 指上游源码仓库内路径；`<repo>: <path>` 指本仓路径
+- 阅读提示：§一、§四、§六保留方案期分析与决策依据；当前落地状态以 §2.2 与各配套文件顶部状态为准
 
 配套文档：
 
@@ -19,8 +20,8 @@
 
 1. **能力形态是三层 + 一个独立出口**：共享编排层（`dsh-cua`：工具、授权、坐标、截图、程序运行时）+ 平台原生 helper 子进程（`cua-windows` C# / `cua-macos` Swift 签名 `.app`）+ 两条旁路（`app-cast` 窗口实时预览、`cua-animations` 边框与虚拟指针）；另有 `cua-mcp` 作为**独立 profile 应用**把 CUA 暴露成 MCP stdio 服务给外部客户端（与本仓 GUI 内的 CUA 是同名能力的另一入口，不同进程）。窗口操作本身只有 `show`（后台恢复）与 `activate`（前台聚焦），**没有 move/resize**。
 2. **协议面可控**：模型可见 25 个方法 + 6 个 native-only 方法；传输是按行分隔 JSON（JSONL）；所有窗口校验失败都有固定错误码（`WINDOW_CHANGED` / `STALE_SNAPSHOT` / `SCREENSHOT_REQUIRED` 等）。见 [capability-matrix.md](./capability-matrix.md)。
-3. **本仓宿主侧已具备 90% 的地基**：cordis 插件宿主能按包名装载官方行（`<repo>: src/main/utils/aiRuntime/ide/plugins/cordis/cordisRuntime.ts` 的 `loader.create({ name })` + 解析钩子），`tools / systemPrompt / subprocess / agents / attachments / ptcRuntime / userQuestions / approval` 均已挂载。**缺的是 4 个 CUA 行 + `computerUse` 单槽注册表 + 原生 helper 产物**。
-4. **本仓渲染层已有一套 dsh 客户端运行时垫片**（`<repo>: src/renderer/packages/ide/src/features/yuna/extensions/dshRuntime/`），`slots / locale / remote.$mount / configForms / sessionPanelActivities` 可直接承接 CUA 客户端 bundle；但 `resources`、`pluginNavigation`、`connection.generation`、`sidebarRight.mounted`、`frameForwarding` 五个服务缺失，`plugins.item.control` 槽位未登记——这些是客户端能不能真正跑起来的分水岭。
+3. **本仓宿主侧已补齐接线**：cordis 插件宿主能按包名装载官方行（`<repo>: src/main/utils/aiRuntime/ide/plugins/cordis/cordisRuntime.ts` 的 `loader.create({ name })` + 解析钩子），`tools / systemPrompt / subprocess / agents / attachments / ptcRuntime / userQuestions / approval` 均已挂载；原方案期所缺的 CUA 行、`computerUse` 单槽注册表与原生 helper 产物已按 §二、§五落地。
+4. **本仓渲染层已补齐 dsh 客户端运行时垫片**（`<repo>: src/renderer/packages/ide/src/features/yuna/extensions/dshRuntime/`），`slots / locale / remote.$mount / configForms / sessionPanelActivities` 可直接承接 CUA 客户端 bundle；原方案期缺失的 `resources`、`pluginNavigation`、`connection.generation`、`sidebarRight.mounted`、`frameForwarding` 服务与 `plugins.item.control` 槽位均已补齐，客户端可正常激活。
 5. **版本路线已裁决**：全量升级到上游同线（`0.3.0-rc.2`），允许改 lock；实测 253/262 个包已有该版本，6 个框架包走各自稳定线，`dsh-cua-bundle` 已删除需移除、`app-cast` / `cua-animations` 需新增——**没有装不上的硬阻塞**（见 §六）。
 6. **「无差别」是可达的**：官方客户端 bundle 的运行时 require 只有 6 个模块，走本仓既有模块图机制即可原样运行，**不需要重写 UI**；真正要补的是 3 个致命小缺口（`zod` / primitives `/client` 子路径 / 15 个原语组件）+ 一层 `--dsw-*` 令牌桥接（见 §6.2、§6.3）。
 7. **原生产物是第二硬约束，且要做两套**：Windows helper 需 `dotnet publish`（要求 .NET SDK 在 PATH）；macOS helper 必须是已签名 `.app` 并公证（否则 TCC 恒拒，只能跑「能力不可用」降级态）；animator 与 app-cast helper 各自还有独立可执行文件。**平台范围已定为 Windows + macOS 同批**，本仓打包链（`build.extraResources`、`resources/binaries/`）目前没有任何 CUA 产物位置，需要一次性按两平台铺开。
@@ -55,15 +56,15 @@
 
 | 项 | 现状 | 证据 |
 |---|---|---|
-| 依赖线 | `@deepseek-ai/*` 全部 `0.2.3-alpha.3`（262 个包） | `<repo>: package.json` |
-| 已安装 CUA 包 | `dsh-cua`、`dsh-cua-windows`、`dsh-cua-mcp`、`dsh-computer-use`、`dsh-cua-bundle`（旧）、无 `dsh-cua-macos`、无 `dsh-app-cast`、无 `dsh-cua-animations` | `node_modules/@deepseek-ai/` 版本探测 |
+| 依赖线 | `@deepseek-ai/*` 主体已升级至 `0.3.0-rc.2`（273 个包）；`cordis` 等框架包走各自稳定线，`node-addon-system` 保持 `0.1.2` | `<repo>: package.json` |
+| 已安装 CUA 包 | `dsh-cua`、`dsh-computer-use`、`dsh-cua-windows`、`dsh-cua-macos`、`dsh-app-cast`、`dsh-cua-animations`、`dsh-cua-mcp` 均为 `0.3.0-rc.2`；旧 `dsh-cua-bundle` 已移除 | `<repo>: package.json` |
 | 宿主服务（已有） | `tools / commands / skills / systemPrompt / fs / subprocess / jobs / approval / userQuestions / workingDirectory / agents / sessions / llm / attachments / settings / ptcRuntime / typert / typertGateway` | `<repo>: .../cordis/cordisServiceCatalog.ts:30-145` |
-| CUA 服务（缺口） | `computerUse`（L3 未提供，providedBy `computer-use/computer-use`）、`cuaAccess`（L3）、`cuaPrograms`（L3） | `<repo>: .../cordis/cordisServiceCatalogExtra.ts:85-87` |
-| 运行期接线 | **零**：无任何 CUA 行装载、无 helper 启动、无前端激活 | 全仓检索 `cua` / `computerUse` 在 aiRuntime 下仅目录元数据命中 |
-| 既有平行能力 | 自研 `computer` 工具 + 本地桌面后端（`ide/computer/**`；Windows/macOS/Linux 三平台均有实现，Windows 侧为 PowerShell 只读枚举 + 常驻输入 worker）——**决策：整链下线** | `<repo>: src/main/utils/aiRuntime/ide/computer/index.ts`、`ideChatService.ts:17622` |
-| 渲染层 dsh 运行时 | 已具备：`slots`（含别名映射）、`locale`、`remote.$mount`、`configForms`、`sessionPanelActivities`、`commandUi`、`remoteAccess.whenAccess`、模块注册表 | `<repo>: .../features/yuna/extensions/dshRuntime/dshContextShim.ts` |
-| 渲染层缺口 | 无 `resources`、无 `pluginNavigation`、`connection: {}`（空对象）、`sidebarRight` 降级实现、无 `frameForwarding` | 同上 `dshContextShim.ts:726-799,914` |
-| 原生产物 | 无 CUA helper、无 animator、无 app-cast helper；打包链无对应槽位 | `<repo>: package.json build.extraResources`、`resources/binaries/` |
+| CUA 服务（已落地） | `computerUse` / `cuaAccess` / `cuaPrograms` / `cuaEnabled` / 三个偏好由官方 CUA 行在启用时提供，目录分级已更新为 L1 | `<repo>: .../cordis/cordisServiceCatalogExtra.ts:86-92` |
+| 运行期接线 | 已落地：`ui-cua` 开关行 + `cua-runtime` 组行装载，子行带 `inject:['cuaEnabled']`，关闭时过滤不挂载；默认关闭，由设置卡开关激活 | `<repo>: .../cordis/services/cordisBundleOverlay.ts:131-211` |
+| 既有平行能力 | 自研 `computer` 工具整链已下线；设置一次性迁移 `capabilities.computerEnabled → ui-cua.enabled` 与提示词/历史渲染切换已完成 | `<repo>: .../plugins/cordis/hostRowConfigStore.ts`、`docs/cua-port/legacy-computer-retirement.md` |
+| 渲染层 dsh 运行时 | 已具备：`slots`（含别名映射）、`locale`、`remote.$mount`、`configForms`、`sessionPanelActivities`、`resources`（`cua-app-icon` / `cua-session-apps`）、`pluginNavigation`、`frameForwarding`、`plugins.item.control`、`sidebarRight` 最小实现、模块注册表 | `<repo>: .../features/yuna/extensions/dshRuntime/*` |
+| 渲染层缺口 | 无（CUA 客户端所需服务面与槽位均已补齐） | `<repo>: .../extensions/dshRuntime/__tests__/cuaClientActivation.test.ts` |
+| 原生产物 | Windows `resources/binaries/win32-x64/` 已包含 `cua-windows`、`cua-animations`、`cua-app-cast` 与 `dsh-cua-mcp.mjs`，打包 `extraResources` 已接入 `binaries/`；macOS 产物待签名身份与 Mac 环境 | `<repo>: package.json build.extraResources`、`resources/binaries/win32-x64/` |
 
 ---
 
@@ -145,14 +146,14 @@ profile 启用 ui-cua（默认关闭）
 | # | 注册面 | 名称 / key | 渲染内容 | 本仓承接情况 |
 |---|---|---|---|---|
 | 1 | `ctx.locale` | `cuaPermissions`（8 语言 × 69 键） | — | ✅ 垫片支持 |
-| 2 | `conversation.composer`（`priority:-1`） | 链式 | 应用/系统输入审批卡 | ⚙️ 需确认 composer 链式槽消费面 |
-| 3 | `plugins.item` | `id: 'ui-cua'`，order 50 | 插件卡片 + 详情页（示意图 + 权限面板） | ✅ 槽位已登记 |
-| 4 | `plugins.item.control` | `key: 'ui-cua'` | 启用开关 | 🕳️ **槽位未登记** |
+| 2 | `conversation.composer`（`priority:-1`） | 链式 | 应用/系统输入审批卡 | ✅ 已接入审批卡判别（`pendingQuestionInteraction.ts`） |
+| 3 | `plugins.item` | `id: 'ui-cua'`，order 50 | 插件卡片 + 详情页（示意图 + 权限面板） | ✅ 槽位已登记并启用 |
+| 4 | `plugins.item.control` | `key: 'ui-cua'` | 启用开关 | ✅ 槽位已登记 |
 | 5 | `shell.overlay` | `id: 'cua-permission-outcome'` | 全局 toast | ✅ `shell.overlay` 已有出口 |
-| 6 | `sessionPanelActivities.register` | `id: 'computer-use-apps'`，order 400 | 会话活动分组 | ⚙️ 服务等价面已有，但**宿主无渲染消费点** |
-| 7 | `conversation.session.panel.activity.icon` | `key: 'computer-use-apps'` | 16px 光标图标 | ⚙️ 别名已登记，需确认渲染侧消费 |
-| 8 | `resources.register` | `cua-app-icon` / `cua-session-apps` | 应用图标、会话应用流 | 🕳️ **垫片无 `resources` 服务** |
-| 9 | `tool.call.toolview` | key `cua` | 动作行（49 kind） | ⚙️ 需映射到本仓工具卡片 |
+| 6 | `sessionPanelActivities.register` | `id: 'computer-use-apps'`，order 400 | 会话活动分组 | ✅ 已接入渲染消费点（`dshSessionPanelActivityHub` + `SessionActivityPanel`） |
+| 7 | `conversation.session.panel.activity.icon` | `key: 'computer-use-apps'` | 16px 光标图标 | ✅ 已登记并由宿主消费 |
+| 8 | `resources.register` | `cua-app-icon` / `cua-session-apps` | 应用图标、会话应用流 | ✅ `dshResourceRegistry` 已支持 |
+| 9 | `tool.call.toolview` | key `cua` | 动作行（49 kind） | ✅ 已映射到 `AgentToolCard` / `toolCallView` |
 
 样式面：全部 CSS Modules + `--dsw-*` / `--ds-*` 设计令牌，无硬编码色值。**不重写组件样式**（重写必然产生视觉差异），而是在渲染层根作用域做一层令牌桥接（`--dsw-*` → `--void-*`，明暗两套），组件样式保持官方原样。桥接作用域要收窄，避免污染宿主其它区域；细节见 [host-integration.md](./host-integration.md) §4.4。
 
@@ -213,15 +214,13 @@ react / react/jsx-runtime / zod / @deepseek-ai/cordis
 @deepseek-ai/dsh-client-ui-primitives/client
 ```
 
-也就是说，**只要宿主能把 6 个模块喂进去，CUA 的全部界面（权限页、设置卡、审批卡、动作行、会话活动）就能原样运行**，不需要重写任何组件。本仓已有这套机制（`dshRuntime` 垫片 + `__ModuleLoader__` 模块图），当前有 3 个致命小缺口：
+也就是说，**只要宿主能把 6 个模块喂进去，CUA 的全部界面（权限页、设置卡、审批卡、动作行、会话活动）就能原样运行**，不需要重写任何组件。本仓已有这套机制（`dshRuntime` 垫片 + `__ModuleLoader__` 模块图）。方案期盘点出 3 个致命小缺口，均已补齐：
 
 | 缺口 | 现状 | 后果 |
 |---|---|---|
-| `zod` 未注册 | `sharedModules` 无该项 | 客户端 `require('zod')` 直接抛错，整个 CUA 界面不激活 |
-| `.../dsh-client-ui-primitives/client` 子路径未注册 | 只映射了无 `/client` 后缀的键 | 同上 |
-| 原语组件大量为占位 | 已实现 7 个键，CUA 需要 15 个（6 组件 + 9 图标），缺失者渲染 `null` | 界面「能跑但白屏」，开关/按钮/图标全丢 |
-
-这三项是 P2 的真正重点，工作量远小于重写 UI，但**漏一个就等于没搬**。
+| `zod` 注册 | `sharedModules` 已注册 | 客户端 `require('zod')` 可用，CUA 界面正常激活 |
+| `.../dsh-client-ui-primitives/client` 子路径 | 已补充子路径映射 | 同上 |
+| 原语组件 | 已补齐 CUA 所需 15 个键（6 组件 + 9 图标） | 设置卡、开关与图标正常渲染 |
 
 ### 6.3 视觉一致的另一半：令牌桥接
 
@@ -239,6 +238,8 @@ react / react/jsx-runtime / zod / @deepseek-ai/cordis
 
 ## 七、分阶段实施计划
 
+> 以下阶段均已完成落地（Windows 实机验收通过；macOS 原生构建与实机验收待签名身份与 Mac 环境），保留作为实施依据；当前状态见 §2.2。
+>
 > 每阶段都要求：先补测试再实现（后端逻辑强制 TDD）、实机验收、明暗双主题核对、CLI 门禁串行执行。
 
 ### P0 升级落地与双平台原生链验证

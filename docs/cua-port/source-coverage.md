@@ -42,7 +42,7 @@
 | `src/index.ts` | `installCua` 总装：工具、授权、对象运行时、截图落盘；`ctx.plugin` 建 runtime、`ctx.inject(['skills'])` 注册技能 | **B** | 行装配后由 `apply()` 调用；依赖 `tools`/`agents`/`attachments`/`systemPrompt`/`userQuestions`/`storage-domain`/`subprocess` |
 | `src/tool-registration.ts` | raw `cua` 工具 + 持久 `cua_run_code`；`fixedScreenshotTarget`；注册 `ctx.cuaPrograms` | **B** | 依赖 `tools` + `ptcRuntime`；provider 行默认 `ptc` 模式（无 preset registry 时每 Agent 暴露 `cua_run_code`，raw `cua` 作为程序内 `tools.cua` 绑定），实测 `officialToolList` 仅 `cua_run_code`、`cuaPrograms` 为对象 |
 | `src/runtime-group.ts` | `cordis-plugin-loader` 的 `Group` 子类：`cuaEnabled` 就绪才装载原生行，关闭时过滤掉带 `cuaEnabled` inject 的行 | **B** | `cordisBundleOverlay.ts`（`ui-cua` 行 + `cua-runtime` 组行与 6 个子行 `inject:['cuaEnabled']`）；用例 `cordisBundleOverlay.test.ts`、`cordisBundleMount.test.ts` |
-| `src/skill.ts` | 注册 `computer-use` skill（读包内 `assets/computer-use.md`） | **B** | 需要 `ctx.skills`；`offerSkill` 默认 `false`（P3 开） |
+| `src/skill.ts` | 注册 `computer-use` skill（读包内 `assets/computer-use.md`） | **B** | 需要 `ctx.skills`；`offerSkill` 默认 `false`，宿主 overlay 已为 `cua-macos` / `cua-windows` 行开启 `offerSkill: true` |
 | `src/guidance.ts` | 共享模型指令（窗口/指针/键位语义、`PLATFORM_INPUT_NOTES`） | **A** | 由 provider 拼进 systemPrompt，宿主不改写 |
 | `src/api.ts` | PTC 程序内 `cua.*` 对象门面（`createCuaApi`） | **A** | 随 PTC 运行时使用；宿主只需 `ptcRuntime` 可用 |
 | `src/bridge.ts` | 把保留的应用对象接到当前工具绑定的程序上下文 | **A** | 同上 |

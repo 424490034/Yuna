@@ -3,13 +3,13 @@
 - 配套：[README.md](./README.md)（结论与路线）、[capability-matrix.md](./capability-matrix.md)（协议与服务契约）
 - 版本路线已定：**全量升级到上游同线**（Sir 已批准，允许改 lock）；本文按该路线写落点
 - 说明：只列「要改哪里、改成什么语义、怎么验」
-- 当前状态：**仅文档阶段，未落地任何实现**（未改依赖、未改代码；升级在临时 worktree 中做过一次解析验证后已回滚）
+- 当前状态：**已落地并完成 Windows 实机验收**（宿主接线、渲染层垫片、原生 helper 构建与打包落位均完成；macOS 原生构建与实机验收待签名身份与 Mac 环境）
 
 ---
 
 ## 一、为什么必须升级（旧包实测差距）
 
-对本仓 `node_modules/@deepseek-ai/dsh-cua@0.2.3-alpha.3` 做静态探测，与上游新线逐项对比：
+对本仓升级前基线 `node_modules/@deepseek-ai/dsh-cua@0.2.3-alpha.3` 做静态探测，与上游新线逐项对比（升级后状态见 §五）：
 
 | 能力面 | 旧包（0.2.3-alpha.3） | 上游新线 | 影响 |
 |---|---|---|---|
@@ -240,32 +240,32 @@ P3 阶段先按 1 落地，验收时再决定是否需要 2。
 
 ---
 
-## 五、差距矩阵
+## 五、差距矩阵（当前状态）
 
-| # | 能力 | 本仓现状 | 缺口 | 规模 |
+| # | 能力 | 本仓现状 | 剩余缺口 | 规模 |
 |---|---|---|---|---|
-| 1 | 依赖版本 | 0.2.3-alpha.3（262 包） | 全量升到上游同线 | 大（lock 变更已获批） |
-| 2 | CUA 行装载 | 无 | 4~6 行 + 组行 | 中 |
-| 3 | `computerUse` 单槽 | 无 | 由官方行提供，需先挂载 | 小 |
-| 4 | `configEditor` 等价面 | 宿主自研（需核对 `entries()`/`edit()`） | 核对 + 补齐 | 中 |
-| 5 | 原生 helper 三产物 | 无 | 预编译 + extraResources + 资源校验 | 大 |
-| 6 | 应用授权 UI | 无 | 审批卡 + 权限页 + 引导弹窗 | 大 |
-| 7 | 系统输入审批 | 无 | 复用 userQuestions 通道 | 中 |
-| 8 | 设置卡片与开关 | 仅有布尔开关 | 卡片 + 详情页 + 4 个配置项 | 中 |
-| 9 | 动作行 | 无 | 49 kind 派生 + 图标 + 展开 IO/截图 | 中 |
-| 10 | 会话面板活动 | hub 有、渲染无 | 补消费点 + 图标槽 | 中 |
-| 11 | 资源协议 | 无 | `cua-app-icon` / `cua-session-apps` | 小~中 |
-| 12 | 窗口预览 | 无 | 帧通道（IPC 推帧）+ 浮层面板 | 大 |
-| 13 | 操作动画 | 无 | 复用 animator 产物 + 偏好开关 | 中 |
-| 14 | 服务目录分级 | L3 | L1 + providedBy 更正 | 小 |
-| 15 | 旧 `computer` 工具链 | 已有（三平台后端 + 输入 worker） | **整链下线**，含设置项/提示词/@ 菜单/历史渲染兜底 | 大 |
-| 16 | 测试覆盖 | 无 CUA 用例 | 行/服务/协议/RPC/渲染 | 中 |
-| 17 | `zod` 模块注册 | 未注册 | `sharedModules` 加一项 | 小（**致命**） |
-| 18 | primitives `/client` 子路径 | 未映射 | 加别名 | 小（**致命**） |
-| 19 | 原语组件 15 个 | 已实现 2 个（Button/Modal） | 补 13 个（4 组件 + 9 图标） | 中（**决定视觉是否白块**） |
-| 20 | `--dsw-*` 令牌桥接 | 无 | 明暗两套映射 + 收窄作用域 | 中（**决定是否「看不出差别」**） |
-| 21 | macOS provider 原生链 | 无 | Swift helper + 签名 `.app` + 公证 + TCC 引导 + `cuaCompanionLauncher` 服务 | 大（平台上同批必做） |
-| 22 | 对外 MCP 前端 | 无 | `cua-mcp` 独立 profile 入口 + 放开 `dsh-cmdline` 排除 + `profileContext` 核对 | 中 |
+| 1 | 依赖版本 | 已完成：`@deepseek-ai/*` 主体 `0.3.0-rc.2`（273 包），框架包走各自稳定线，`node-addon-system` 保持 `0.1.2` | 无 | 大 |
+| 2 | CUA 行装载 | 已完成：`ui-cua` 开关行 + `cua-runtime` 组行，子行带 `inject:['cuaEnabled']` | 无 | 中 |
+| 3 | `computerUse` 单槽 | 已由官方 `cua-provider-registry` 行提供 | 无 | 小 |
+| 4 | `configEditor` 等价面 | 已具备宿主实现，满足 `entries()` / `edit()` | 无 | 中 |
+| 5 | 原生 helper 三产物 | Windows `win32-x64` 已构建并打包（`cua-windows` / `cua-animations` / `cua-app-cast`）；macOS 产物待签名环境 | macOS 原生构建与签名 | 大 |
+| 6 | 应用授权 UI | 已接入官方客户端 bundle 与审批卡判别 | 无 | 大 |
+| 7 | 系统输入审批 | 已接入 `userQuestions` 通道 | 无 | 中 |
+| 8 | 设置卡片与开关 | 已落地：`plugins.item` / `plugins.item.control` 槽位 + `ui-cua` 行配置持久化 | 无 | 中 |
+| 9 | 动作行 | 已落地：`tool.call.toolview` key `cua` + `AgentToolCard` / `toolCallView` | 无 | 中 |
+| 10 | 会话面板活动 | 已落地：`dshSessionPanelActivityHub` + `SessionActivityPanel` | 无 | 中 |
+| 11 | 资源协议 | 已落地：`dshResourceRegistry` 支持 `cua-app-icon` / `cua-session-apps` | 无 | 小~中 |
+| 12 | 窗口预览 | 已落地：`frameForwarding` 通道 + 官方浮层面板 | 无 | 大 |
+| 13 | 操作动画 | 已落地：复用 animator 产物 + 偏好开关 | 无 | 中 |
+| 14 | 服务目录分级 | 已更新为 L1 并修正 `providedBy` | 无 | 小 |
+| 15 | 旧 `computer` 工具链 | 已整链下线；设置迁移、提示词切换、历史渲染兜底已完成 | 无 | 大 |
+| 16 | 测试覆盖 | 已补行/服务/协议/RPC/渲染单测 | 持续补齐 | 中 |
+| 17 | `zod` 模块注册 | 已注册到 `sharedModules` | 无 | 小 |
+| 18 | primitives `/client` 子路径 | 已映射 | 无 | 小 |
+| 19 | 原语组件 15 个 | 已补齐（6 组件 + 9 图标） | 无 | 中 |
+| 20 | `--dsw-*` 令牌桥接 | 已映射明暗两套并收窄作用域 | 无 | 中 |
+| 21 | macOS provider 原生链 | 官方包已安装；Swift helper / 签名 `.app` / 公证 / TCC 实机待 Mac 环境 | 待签名身份与 Mac 环境 | 大 |
+| 22 | 对外 MCP 前端 | 已落地：`cua-mcp` 独立 profile 入口与脚本 | 无 | 中 |
 
 ---
 

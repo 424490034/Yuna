@@ -137,15 +137,20 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
   };
   // info 打包态 provider helper 路径（指向 process.resourcesPath/binaries 下的原生产物）
   const cuaHelperPath = resolveCuaHelperPath();
-  // info 平台匹配时注入 helperPath 配置，开发态保持官方默认解析
-  const macosHelperConfig =
-    cuaHelperPath !== undefined && process.platform === 'darwin'
-      ? { config: { helperPath: cuaHelperPath } }
-      : {};
-  const windowsHelperConfig =
-    cuaHelperPath !== undefined && process.platform === 'win32'
-      ? { config: { helperPath: cuaHelperPath } }
-      : {};
+  // info 平台匹配时注入 helperPath 配置，开发态保持官方默认解析；
+  // info provider 开启 computer-use 运行时技能，使模型技能索引包含完整操作规范
+  const macosHelperConfig = {
+    config: {
+      offerSkill: true,
+      ...(cuaHelperPath !== undefined && process.platform === 'darwin' ? { helperPath: cuaHelperPath } : {}),
+    },
+  };
+  const windowsHelperConfig = {
+    config: {
+      offerSkill: true,
+      ...(cuaHelperPath !== undefined && process.platform === 'win32' ? { helperPath: cuaHelperPath } : {}),
+    },
+  };
   return [
     {
       id: 'ui-cua',
