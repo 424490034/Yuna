@@ -17,6 +17,7 @@ import { MarketFeaturedSection } from './MarketFeaturedSection';
 import type { MarketPanelTabBaseProps } from './marketTabTypes';
 import { PluginInstallProgressCard } from '../plugins/PluginInstallProgressCard';
 import { usePluginInstallJob } from '../plugins/usePluginInstallJob';
+import { invokeRevealAbsolutePath, resolveRevealErrorText } from '../utils/revealAbsolutePath';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -86,6 +87,10 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 	const [loading, setLoading] = useState(true);
 	// info 请求进行中的动作键（per-item loading / 守卫）
 	const [busyKey, setBusyKey] = useState<string | null>(null);
+	// info 定位路径请求键（与市场动作 loading 分离，避免互相覆盖禁用状态）
+	const [revealBusyKey, setRevealBusyKey] = useState<string | null>(null);
+	// info 定位路径进行中键集合：同一目标请求完成前拦截重复触发
+	const revealInFlightRef = useRef<Set<string>>(new Set());
 	// info 行内搜索
 	const [search, setSearch] = useState('');
 	// info 安装 scope
@@ -246,15 +251,29 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		[invokeMarketAction, t],
 	);
 
-	/** 在系统文件管理器中展示路径 */
+	/** 在系统文件管理器中展示路径（按目标键防重复点击，失败显式提示） */
 	const revealPath = useCallback(
-		(targetPath: string) => {
-			if (!shell || !targetPath.trim()) {
+		async (busy: string, targetPath: string) => {
+			if (!shell || revealInFlightRef.current.has(busy)) {
 				return;
 			}
-			void shell.invoke('shell:revealAbsolutePath', targetPath.trim());
+			if (!targetPath.trim()) {
+				showBanner('error', t('settings.revealInvalidPath'));
+				return;
+			}
+			revealInFlightRef.current.add(busy);
+			setRevealBusyKey(busy);
+			try {
+				const outcome = await invokeRevealAbsolutePath(shell, targetPath);
+				if (!outcome.ok) {
+					showBanner('error', resolveRevealErrorText(t, outcome.error));
+				}
+			} finally {
+				revealInFlightRef.current.delete(busy);
+				setRevealBusyKey((current) => (current === busy ? null : current));
+			}
 		},
-		[shell],
+		[shell, showBanner, t],
 	);
 
 	// info 市场来源示例（owner/repo / URL / 本地目录）
@@ -615,11 +634,20 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 									<button
 										type="button"
 										className="ref-settings-plugins-marketplace-action-btn"
-										onClick={() => revealPath(marketplace.installLocation)}
+										onClick={() =>
+											void revealPath(`reveal:marketplace:${marketplace.name}`, marketplace.installLocation)
+										}
+										disabled={revealBusyKey !== null}
+										aria-busy={revealBusyKey === `reveal:marketplace:${marketplace.name}`}
 										title={t('settings.plugins.reveal')}
+										aria-label={t('settings.plugins.reveal')}
 									>
 										<IconFolder />
-										<span>{t('settings.plugins.reveal')}</span>
+										<span>
+											{revealBusyKey === `reveal:marketplace:${marketplace.name}`
+												? t('common.loading')
+												: t('settings.plugins.reveal')}
+										</span>
 									</button>
 									<button
 										type="button"

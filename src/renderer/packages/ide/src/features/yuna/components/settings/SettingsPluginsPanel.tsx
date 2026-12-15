@@ -25,6 +25,7 @@ import { DshOfficialItemsSection } from './plugins/DshOfficialItemsSection';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 import { buildBundleDetailOwner, buildRowDetailOwner } from '../../utils/pluginDetailSubject';
 import type { PluginDetailOwnerProps } from '../../types/pluginDetailTypes';
+import { invokeRevealAbsolutePath, resolveRevealErrorText } from './utils/revealAbsolutePath';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -120,6 +121,10 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	const [runtimeState, setRuntimeState] = useState<PluginRuntimeState | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
+	// info 定位目录请求键（与插件管理动作分离，避免互相覆盖 loading/禁用状态）
+	const [revealBusyKey, setRevealBusyKey] = useState<string | null>(null);
+	// info 定位目录进行中键集合：同一目标请求完成前拦截重复触发
+	const revealInFlightRef = useRef<Set<string>>(new Set());
 	const [toast, setToast] = useState<ToastState>(null);
 	// info 升级 dry-run 预览弹窗（预览确认后才触发真实升级）
 	const [upgradePreview, setUpgradePreview] = useState<{
@@ -572,14 +577,29 @@ export function SettingsPluginsPanel({ shell }: Props) {
 		);
 	}, [invokePluginAction, t]);
 
+	// info 在系统文件管理器中定位目录：按目标键防重复点击并在失败时显式提示
 	const revealPath = useCallback(
-		(targetPath: string) => {
-			if (!shell || !targetPath.trim()) {
+		async (busy: string, targetPath: string) => {
+			if (!shell || revealInFlightRef.current.has(busy)) {
 				return;
 			}
-			void shell.invoke('shell:revealAbsolutePath', targetPath.trim());
+			if (!targetPath.trim()) {
+				setToastText('error', t('settings.revealInvalidPath'));
+				return;
+			}
+			revealInFlightRef.current.add(busy);
+			setRevealBusyKey(busy);
+			try {
+				const outcome = await invokeRevealAbsolutePath(shell, targetPath);
+				if (!outcome.ok) {
+					setToastText('error', resolveRevealErrorText(t, outcome.error));
+				}
+			} finally {
+				revealInFlightRef.current.delete(busy);
+				setRevealBusyKey((current) => (current === busy ? null : current));
+			}
 		},
-		[shell]
+		[shell, setToastText, t]
 	);
 
 	if (!shell) {
@@ -693,10 +713,17 @@ export function SettingsPluginsPanel({ shell }: Props) {
 								<button
 									type="button"
 									className="ref-settings-agent-new-btn"
-									onClick={() => revealPath(state?.userPluginsRoot ?? '')}
+									onClick={() => void revealPath('reveal:user-root', state?.userPluginsRoot ?? '')}
+									disabled={revealBusyKey !== null}
+									aria-busy={revealBusyKey === 'reveal:user-root'}
+									aria-label={t('settings.plugins.reveal')}
 								>
 									<IconFolder />
-									<span>{t('settings.plugins.reveal')}</span>
+									<span>
+										{revealBusyKey === 'reveal:user-root'
+											? t('common.loading')
+											: t('settings.plugins.reveal')}
+									</span>
 								</button>
 								<button
 									type="button"
@@ -724,11 +751,17 @@ export function SettingsPluginsPanel({ shell }: Props) {
 							<button
 								type="button"
 								className="ref-settings-agent-new-btn"
-								onClick={() => revealPath(state?.projectPluginsRoot ?? '')}
-								disabled={!state?.projectPluginsRoot}
+								onClick={() => void revealPath('reveal:project-root', state?.projectPluginsRoot ?? '')}
+								disabled={!state?.projectPluginsRoot || revealBusyKey !== null}
+								aria-busy={revealBusyKey === 'reveal:project-root'}
+								aria-label={t('settings.plugins.reveal')}
 							>
 								<IconFolder />
-								<span>{t('settings.plugins.reveal')}</span>
+								<span>
+									{revealBusyKey === 'reveal:project-root'
+										? t('common.loading')
+										: t('settings.plugins.reveal')}
+								</span>
 							</button>
 						</div>
 					</div>
@@ -814,11 +847,18 @@ export function SettingsPluginsPanel({ shell }: Props) {
 									<button
 										type="button"
 										className="ref-settings-plugins-marketplace-action-btn"
-										onClick={() => revealPath(plugin.installDir)}
+										onClick={() => void revealPath(`reveal:plugin:${plugin.installDir}`, plugin.installDir)}
+										disabled={revealBusyKey !== null}
+										aria-busy={revealBusyKey === `reveal:plugin:${plugin.installDir}`}
 										title={t('settings.plugins.reveal')}
+										aria-label={t('settings.plugins.reveal')}
 									>
 										<IconFolder />
-										<span>{t('settings.plugins.reveal')}</span>
+										<span>
+											{revealBusyKey === `reveal:plugin:${plugin.installDir}`
+												? t('common.loading')
+												: t('settings.plugins.reveal')}
+										</span>
 									</button>
 									<button
 										type="button"

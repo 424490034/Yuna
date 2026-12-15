@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type {
 	AgentAutolearnSettings,
@@ -6,6 +6,7 @@ import type {
 	AgentMemoryExtractionSettings,
 } from '../../types/agentSettingsTypes';
 import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
+import { invokeRevealAbsolutePath, resolveRevealErrorText } from './utils/revealAbsolutePath';
 
 type MemoryStats = {
 	ok?: boolean;
@@ -47,6 +48,10 @@ export function SettingsIndexingPanel({
 	const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
 	const [memoryLoading, setMemoryLoading] = useState(false);
 	const [memoryRebuilding, setMemoryRebuilding] = useState(false);
+	const [revealBusyKey, setRevealBusyKey] = useState<string | null>(null);
+	// info 定位路径进行中键集合：同一目标请求完成前拦截重复触发
+	const revealInFlightRef = useRef<Set<string>>(new Set());
+	const [revealError, setRevealError] = useState<string | null>(null);
 
 	const refreshMemoryStats = useCallback(async () => {
 		if (!shell || !workspaceOpen) {
@@ -81,11 +86,22 @@ export function SettingsIndexingPanel({
 		}
 	};
 
-	const revealAbsolutePath = async (absPath: string | null | undefined) => {
-		if (!shell || !absPath) {
+	const revealAbsolutePath = async (busy: string, absPath: string | null | undefined) => {
+		if (!shell || !absPath || revealInFlightRef.current.has(busy)) {
 			return;
 		}
-		await shell.invoke('shell:revealAbsolutePath', absPath);
+		revealInFlightRef.current.add(busy);
+		setRevealBusyKey(busy);
+		setRevealError(null);
+		try {
+			const outcome = await invokeRevealAbsolutePath(shell, absPath);
+			if (!outcome.ok) {
+				setRevealError(resolveRevealErrorText(t, outcome.error));
+			}
+		} finally {
+			revealInFlightRef.current.delete(busy);
+			setRevealBusyKey((current) => (current === busy ? null : current));
+		}
 	};
 
 	return (
@@ -150,18 +166,34 @@ export function SettingsIndexingPanel({
 				<button
 					type="button"
 					className="ref-settings-add-model"
-					disabled={!shell || !workspaceOpen || memoryLoading || !memoryStats?.memoryDir}
-					onClick={() => void revealAbsolutePath(memoryStats?.memoryDir)}
+					disabled={
+						!shell ||
+						!workspaceOpen ||
+						memoryLoading ||
+						!memoryStats?.memoryDir ||
+						revealBusyKey !== null
+					}
+					aria-busy={revealBusyKey === 'memory-dir'}
+					onClick={() => void revealAbsolutePath('memory-dir', memoryStats?.memoryDir)}
 				>
-					{t('settings.indexing.openMemoryDir')}
+					{revealBusyKey === 'memory-dir' ? t('common.loading') : t('settings.indexing.openMemoryDir')}
 				</button>
 				<button
 					type="button"
 					className="ref-settings-add-model"
-					disabled={!shell || !workspaceOpen || memoryLoading || !memoryStats?.entrypointPath}
-					onClick={() => void revealAbsolutePath(memoryStats?.entrypointPath)}
+					disabled={
+						!shell ||
+						!workspaceOpen ||
+						memoryLoading ||
+						!memoryStats?.entrypointPath ||
+						revealBusyKey !== null
+					}
+					aria-busy={revealBusyKey === 'memory-entrypoint'}
+					onClick={() => void revealAbsolutePath('memory-entrypoint', memoryStats?.entrypointPath)}
 				>
-					{t('settings.indexing.openMemoryEntrypoint')}
+					{revealBusyKey === 'memory-entrypoint'
+						? t('common.loading')
+						: t('settings.indexing.openMemoryEntrypoint')}
 				</button>
 				<button
 					type="button"
@@ -172,6 +204,11 @@ export function SettingsIndexingPanel({
 					{t('settings.indexing.refreshMemoryStats')}
 				</button>
 			</div>
+			{revealError ? (
+				<p className="ref-settings-proxy-hint ref-settings-b1b-error-title" role="alert">
+					{revealError}
+				</p>
+			) : null}
 
 			<h2 className="ref-settings-subhead ref-settings-b1b-section-gap">
 				{t('agentBehavior.memoryExtractionTitle')}
