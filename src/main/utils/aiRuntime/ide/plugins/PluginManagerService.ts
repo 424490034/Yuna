@@ -34,6 +34,11 @@ import {
   reloadPlugin,
   syncPluginActivations,
 } from './pluginRuntimeController';
+import {
+  configurePluginFsWatcherProviders,
+  ensurePluginFsWatcherStarted,
+  refreshPluginFsWatcherRoots,
+} from './pluginFsWatcher';
 import { clearPluginConfig } from './cordis/pluginConfigStore';
 import { evictPluginDependencies } from './pluginDependencyEvict';
 import { removeDshVersionExemptionsByPackage } from './pluginDshExemptionStore';
@@ -307,6 +312,7 @@ export function registerProjectPluginRoot(root: string): void {
   }
   snapshot.projectRoots = [...snapshot.projectRoots, resolved];
   writeSnapshot(snapshot);
+  refreshPluginFsWatcherRoots();
 }
 
 /** registry 扫描结果（missing 表示根目录已不存在，可安全剔除索引） */
@@ -362,6 +368,18 @@ export async function getProjectPluginsRoot(yunaWinId?: string): Promise<string 
     return null;
   }
 }
+
+/** 启动插件目录文件监听（IDE 窗口创建时调用；幂等） */
+export function startPluginFsWatcher(): void {
+  ensurePluginFsWatcherStarted();
+}
+
+// info 注入插件目录监听根提供者与扫描缓存失效回调（避免监听模块反向依赖本服务）
+configurePluginFsWatcherProviders({
+  getUserRoot: () => getUserPluginsRoot(),
+  getProjectRoots: () => readIndexedProjectPluginRoots(),
+  invalidateScanCache: () => invalidatePluginScanCache(),
+});
 
 // info 注册运行态/安装 Provider（本服务是 roots 与 overrides 的权威来源）
 configurePluginRuntimeProviders({
@@ -438,6 +456,7 @@ configurePluginInstallJobProviders({
   },
   onSettled: (job) => {
     bumpPluginDiscoveryVersion();
+    refreshPluginFsWatcherRoots();
     if (job.status === 'succeeded') {
       // info 安装成功广播面板刷新（多窗口同步），失败/取消由调用窗口自行更新
       void import('../../../routerWin/ide/yunaAppWindow')
@@ -1460,6 +1479,7 @@ export function setUserPluginsRoot(dir: string | null): void {
   snapshot.userPluginsRoot = dir ?? '';
   writeSnapshot(snapshot);
   bumpPluginDiscoveryVersion();
+  refreshPluginFsWatcherRoots();
 }
 
 /** 清空插件存储（IDE 数据目录重置用：已安装/市场/自定义根一并复位） */
@@ -1471,6 +1491,7 @@ export function clearIdePluginStore(): void {
   invalidatePluginRuntimeCache();
   invalidatePluginScanCache();
   bumpPluginDiscoveryVersion();
+  refreshPluginFsWatcherRoots();
 }
 
 /**

@@ -23,14 +23,22 @@ import { convertPluginManifest } from './cordis/pluginManifestConvert';
 import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisActivation';
 import { readPluginConfig } from './cordis/pluginConfigStore';
 import { ensurePluginDependenciesMaterializedAsync } from './pluginDependencyMaterialize';
-import { mountPluginBundleRows, unmountPluginBundleRows, readEntryRowConfig } from './pluginBundleRowsMount';
+import {
+  collectPluginBundleRows,
+  mountPluginBundleRows,
+  readEntryRowConfig,
+  unmountPluginBundleRows,
+} from './pluginBundleRowsMount';
+import { getRootCtx } from './cordis/cordisRuntime';
+import { unmountBundleRows } from './cordis/services/cordisBundleMount';
 import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
-import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
+import { invalidatePluginDirSnapshot, readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import {
   isEntryInsidePluginRoot,
   resolvePluginEntryModulePath,
 } from './pluginEntryResolve';
 import { aiLogger } from '../../../logger';
+import { invalidateClientEntriesResponseCache } from './pluginClientRuntimeCache';
 import { getSharedPluginState } from './sharedPluginState';
 /** 插件安装域 */
 export type PluginRuntimeScope = 'user' | 'project';
@@ -106,6 +114,49 @@ const hostActivationState = getSharedPluginState('pluginRuntimeController.hostAc
 const pendingHostActivations = hostActivationState.pendingHostActivations;
 
 /**
+ * 各插件已挂载的 bundle 子行 id（规范化安装目录 → 行 id 集合）。
+ * HMR/停用卸载时 patch 可能已改写，需按上次实际挂载集合回收残留子行。
+ */
+const mountedBundleRowIds: Map<string, string[]> = getSharedPluginState(
+  'pluginRuntimeController.mountedBundleRowIds',
+  () => new Map<string, string[]>(),
+);
+
+/** 记录插件当前挂载的 bundle 子行 id（按最新 patch 收集结果覆盖） */
+function rememberMountedBundleRows(installDir: string, entryModulePath?: string): void {
+  try {
+    const collected = collectPluginBundleRows(installDir, entryModulePath);
+    mountedBundleRowIds.set(activationKey(installDir), collected.rows.map((row) => row.id));
+  } catch {
+    // info patch 不可读时保留旧记录
+  }
+}
+
+/** 回收插件已挂载的 bundle 子行（当前 patch + 上次记录并集，失败隔离） */
+async function unmountAllPluginBundleRows(installDir: string): Promise<void> {
+  const key = activationKey(installDir);
+  const tracked = mountedBundleRowIds.get(key) ?? [];
+  await unmountPluginBundleRows(key).catch((error: unknown) => {
+    aiLogger.warn(
+      `[ide-plugin] bundle 子行卸载失败（已隔离） ${key}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+  mountedBundleRowIds.delete(key);
+  if (tracked.length === 0) {
+    return;
+  }
+  const ctx = getRootCtx();
+  if (!ctx) {
+    return;
+  }
+  await unmountBundleRows(ctx, tracked).catch((error: unknown) => {
+    aiLogger.warn(
+      `[ide-plugin] bundle 子行残留回收失败（已隔离） ${key}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+}
+
+/**
  * 插件宿主侧接入是否仍在途
  *
  * @param installDir 插件安装目录
@@ -116,7 +167,9 @@ export function isPluginHostActivationPending(installDir: string): boolean {
 }
 
 /** 通知各 IDE 窗口刷新插件客户端入口清单（宿主接入收敛后触发） */
-function notifyPluginClientEntriesChanged(): void {
+export function notifyPluginClientEntriesChanged(): void {
+  // info 入口响应缓存先失效，保证广播后重新拉取按最新 Loader/激活态计算
+  invalidateClientEntriesResponseCache();
   void import('../../../routerWin/ide/yunaAppWindow')
     .then((mod) => mod.broadcastToYunaWindows('yuna-shell:pluginsChanged'))
     .catch(() => undefined);
@@ -184,13 +237,13 @@ function withCordisSyncTimeout<T>(name: string, task: () => Promise<T>): () => P
 }
 
 /**
- * 把 cordis 接入任务排入串行链
+ * 把 cordis 接入任务排入串行链（热重载事务与启停共用同一队列）
  *
  * @param name 任务名（诊断日志用）
  * @param task 待执行任务
  * @returns 任务结果
  */
-function enqueueCordisSync<T>(name: string, task: () => Promise<T>): Promise<T> {
+export function enqueueCordisSync<T>(name: string, task: () => Promise<T>): Promise<T> {
   const run = cordisSyncState.chain.then(
     withCordisSyncTimeout(name, task),
     withCordisSyncTimeout(name, task),
@@ -207,17 +260,21 @@ function enqueueCordisSync<T>(name: string, task: () => Promise<T>): Promise<T> 
  *
  * @param installDir 插件安装目录
  * @param scope 插件作用域（entry id 域后缀判定用）
+ * @returns 接入结果（非 bundle / 跳过场景 ok=true）
  */
-async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeScope): Promise<void> {
+async function activateCordisIfBundle(
+  installDir: string,
+  scope: PluginRuntimeScope,
+): Promise<{ ok: boolean; active?: boolean; reason?: string }> {
   let converted: ReturnType<typeof convertPluginManifest>;
   try {
     converted = convertPluginManifest(installDir);
   } catch {
     // info 非 bundle 形态或清单不可识别：跳过运行时接入（贡献仍走磁盘扫描）
-    return;
+    return { ok: true };
   }
   if (converted.format !== 'dsh-bundle' || !converted.entryModule) {
-    return;
+    return { ok: true };
   }
   // info 裸包名入口（官方 cordis.patch.yml 常见形态）与相对路径入口统一按共享解析器定位
   const entryModulePath = resolvePluginEntryModulePath(installDir, converted.entryModule);
@@ -225,17 +282,17 @@ async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeSc
     aiLogger.warn(
       `[ide-plugin] 插件入口包未解析到，已跳过运行时接入 ${installDir}: ${converted.entryModule}`,
     );
-    return;
+    return { ok: true };
   }
   // info 安全边界：入口模块必须落在插件目录内
   if (!isEntryInsidePluginRoot(installDir, entryModulePath)) {
     aiLogger.warn(`[ide-plugin] 插件入口越界，已拒绝加载 ${installDir}: ${converted.entryModule}`);
-    return;
+    return { ok: true };
   }
   // info 入口文件不存在时不进运行时（避免每轮加载失败日志噪声）
   if (!fs.existsSync(entryModulePath)) {
     aiLogger.warn(`[ide-plugin] 插件入口文件缺失，已跳过运行时接入 ${installDir}: ${converted.entryModule}`);
-    return;
+    return { ok: true };
   }
   // info 激活前物化依赖（生态约定：插件根共享 node_modules；dependencies 安装 + peer 链接）
   const materialized = await ensurePluginDependenciesMaterializedAsync(installDir);
@@ -276,9 +333,13 @@ async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeSc
     `[ide-plugin] cordis 接入完成 ${installDir}: ok=${result.ok} active=${result.active}${result.reason ? ` reason=${result.reason}` : ''}`,
   );
   if (!result.ok) {
-    // info 运行时接入失败不阻断插件激活（磁盘贡献仍可用），仅记录原因
+    // info 运行时接入失败不阻断插件激活（磁盘贡献仍可用），仅记录原因并上报
     aiLogger.warn(`[ide-plugin] cordis 接入失败 ${installDir}: ${result.reason ?? 'unknown'}`);
-    return;
+    return { ok: false, active: false, reason: result.reason ?? 'cordis-activation-failed' };
+  }
+  if (!result.active) {
+    // info 未进入 ACTIVE（导入失败/等待服务）：返回非激活原因给事务性调用方判定
+    return { ok: true, active: false, ...(result.reason ? { reason: result.reason } : {}) };
   }
   // info 官方 profile 层栈语义：主入口挂载成功后，装配插件自带的 dsh.bundle.patch
   //      子行（多模块/带 config/disabled 的行零宿主代码接入；与主入口同模块的行去重）
@@ -287,17 +348,15 @@ async function activateCordisIfBundle(installDir: string, scope: PluginRuntimeSc
       `[ide-plugin] bundle 子行挂载失败（已隔离） ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
     );
   });
+  rememberMountedBundleRows(installDir, entryModulePath);
+  return { ok: true, active: true };
 }
 
 /** 从 cordis 运行时卸载插件（无激活记录时为 no-op） */
 function deactivateCordisIfActive(installDir: string): Promise<void> {
   return enqueueCordisSync(`deactivate:${installDir}`, async () => {
     // info bundle patch 子行随主入口一并回收（停用/卸载不残留子行条目）
-    await unmountPluginBundleRows(installDir).catch((error: unknown) => {
-      aiLogger.warn(
-        `[ide-plugin] bundle 子行卸载失败（已隔离） ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
+    await unmountAllPluginBundleRows(installDir);
     await deactivateCordisPlugin(installDir).catch((error: unknown) => {
       aiLogger.warn(
         `[ide-plugin] cordis 卸载失败 ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
@@ -389,7 +448,9 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     hostActivationState.hostActivationSeq += 1;
     const activationToken = hostActivationState.hostActivationSeq;
     pendingHostActivations.set(key, activationToken);
-    void enqueueCordisSync(`activate:${key}`, () => activateCordisIfBundle(key, target.scope))
+    void enqueueCordisSync(`activate:${key}`, async () => {
+      await activateCordisIfBundle(key, target.scope);
+    })
       .catch((error: unknown) => {
         aiLogger.warn(
           `[ide-plugin] cordis 接入任务异常 ${key}: ${
@@ -481,6 +542,130 @@ export function reloadPlugin(target: PluginActivationTarget): PluginActivationRe
     invalidatePluginRuntimeCache();
   }
   return result;
+}
+
+/**
+ * 热重载单个插件（不排队、直接执行；供 HMR 事务在串行任务内调用）。
+ *
+ * 流程：刷新摘要基线并失效目录快照 → 直接卸载 cordis 子行与主入口 →
+ * 重新读取贡献与设置 → 直接接入 cordis。失败时返回错误，由调用方统一回滚。
+ *
+ * @param target 安装目录与域
+ * @returns 激活结果
+ */
+export async function reloadPluginInPlace(
+  target: PluginActivationTarget,
+): Promise<PluginActivationResult> {
+  const key = activationKey(target.installDir);
+  const previous = activations.get(key);
+  refreshInstalledPluginIntegrityLock(key);
+  invalidatePluginDirSnapshot(key);
+  await unmountAllPluginBundleRows(key);
+  await deactivateCordisPlugin(key).catch((error: unknown) => {
+    aiLogger.warn(
+      `[ide-plugin] HMR cordis 卸载失败 ${key}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+  if (previous) {
+    unregisterSettings(previous.settingIds);
+    activations.delete(key);
+  }
+  try {
+    assertPluginManifestValid(key);
+    const preflightBlocked = assertPreflightPassed(key);
+    if (preflightBlocked) {
+      failures.set(key, preflightBlocked);
+      return { ok: false, error: preflightBlocked };
+    }
+    const contribution = readContributionForPluginDir(key, target.scope);
+    if (!contribution) {
+      const error = 'plugin-manifest-not-found-or-disabled';
+      failures.set(key, error);
+      return { ok: false, error };
+    }
+    const activation: PluginRuntimeActivation = {
+      installDir: key,
+      scope: target.scope,
+      contribution,
+      settingIds: registerSettings(contribution),
+      activatedAt: Date.now(),
+    };
+    activations.set(key, activation);
+    failures.delete(key);
+    const cordisResult = await activateCordisIfBundle(key, target.scope);
+    if (!cordisResult.ok || cordisResult.active === false) {
+      const error = cordisResult.reason ?? 'cordis-activation-failed';
+      failures.set(key, error);
+      return { ok: false, error };
+    }
+    return { ok: true, activation };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    failures.set(key, message);
+    return { ok: false, error: message };
+  }
+}
+
+/**
+ * 直接停用插件（不排队、直接卸载 cordis 并清除运行时激活记录；HMR 删除/回滚用）
+ *
+ * @param installDir 安装目录
+ * @returns 是否原有激活记录被移除
+ */
+export async function deactivatePluginInPlace(installDir: string): Promise<boolean> {
+  const key = activationKey(installDir);
+  const record = activations.get(key);
+  if (record) {
+    unregisterSettings(record.settingIds);
+    activations.delete(key);
+  }
+  await unmountAllPluginBundleRows(key);
+  await deactivateCordisPlugin(key).catch((error: unknown) => {
+    aiLogger.warn(
+      `[ide-plugin] 就地 cordis 停用失败 ${key}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+  return Boolean(record);
+}
+
+/**
+ * 恢复插件运行时激活快照（HMR 事务失败回滚用）
+ *
+ * @param installDir 安装目录
+ * @param previous 旧激活记录（无旧记录时清除当前激活）
+ * @param failure 失败原因（记录到失败表）
+ */
+export function restorePluginActivationSnapshot(
+  installDir: string,
+  previous: PluginRuntimeActivation | undefined,
+  failure?: string,
+): void {
+  const key = activationKey(installDir);
+  const current = activations.get(key);
+  if (current) {
+    unregisterSettings(current.settingIds);
+    activations.delete(key);
+  }
+  if (previous) {
+    const restored: PluginRuntimeActivation = {
+      ...previous,
+      settingIds: registerSettings(previous.contribution),
+    };
+    activations.set(key, restored);
+  }
+  if (failure) {
+    failures.set(key, failure);
+  }
+}
+
+/**
+ * 记录插件当前实际挂载的 bundle 子行 id（回滚/卸载回收用）
+ *
+ * @param installDir 插件安装目录
+ * @param rowIds 行 id 列表
+ */
+export function rememberPluginBundleRowIds(installDir: string, rowIds: readonly string[]): void {
+  mountedBundleRowIds.set(activationKey(installDir), [...rowIds]);
 }
 
 /** 路径比较键（Windows 大小写不敏感） */

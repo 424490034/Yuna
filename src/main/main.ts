@@ -1753,6 +1753,16 @@ function runShutdownCleanupOnce(): Promise<void> {
     }
 
     try {
+      log.info('[shutdown] 释放插件目录监听');
+      const { closeAllPluginFsWatchers } = await import(
+        './utils/aiRuntime/ide/plugins/pluginFsWatcher'
+      );
+      closeAllPluginFsWatchers();
+    } catch (fsWatcherErr) {
+      log.error(`[shutdown] 释放插件目录监听出错: ${fsWatcherErr}`);
+    }
+
+    try {
       log.info('[shutdown] 停止本地下载桥');
       const { stopDownloadBridge } =
         await mainLazyModules.downloadBridge.load();
