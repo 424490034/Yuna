@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -27,12 +28,18 @@ const {
   collectFiles,
   collectMacSwiftFiles,
   collectWindowsCsFiles,
+  computeMacBundleDigest,
+  createMacNotarizationPlan,
+  createWindowsSigntoolArgs,
   macFixtureCompileArgs,
   macFixtureCompilePlan,
   parseDeveloperIdIdentity,
+  resolveMacNotarizationConfig,
   resolveMacSigningIdentity,
   resolveMacSignKeychain,
+  resolveWindowsSigningConfig,
   sha256File,
+  updateHelperRecordSha256,
 } = cuaNativeBuildPlan;
 
 // 仓库根目录
@@ -46,6 +53,14 @@ if (arch !== 'arm64' && arch !== 'x64') {
 if (process.platform !== 'win32' && process.platform !== 'darwin') {
   console.log('build-cua-helpers: 非 Windows/macOS 平台，跳过');
   process.exit(0);
+}
+
+// Windows helper 签名配置（未配置时告警并保持 unsigned）
+const windowsSigning = process.platform === 'win32'
+  ? resolveWindowsSigningConfig(process.env)
+  : undefined;
+if (windowsSigning !== undefined && !windowsSigning.configured) {
+  console.log(`build-cua-helpers: 警告 ${windowsSigning.warning}`);
 }
 
 // 开发者环境输出标记
@@ -236,6 +251,74 @@ function compileWindowsCaptureProbe() {
   }
 }
 
+// 找出 Windows SDK 中的 signtool.exe
+function resolveSigntoolExecutable(config) {
+  if (typeof config.signtool === 'string' && config.signtool !== '') {
+    if (!existsSync(config.signtool)) {
+      throw new Error(`build-cua-helpers: 找不到 CUA_WIN_SIGNTOOL 指定的签名工具 ${config.signtool}`);
+    }
+    return config.signtool;
+  }
+  const programRoots = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles]
+    .filter((value) => typeof value === 'string' && value !== '');
+  for (const programRoot of programRoots) {
+    const kitsRoot = join(programRoot, 'Windows Kits', '10', 'bin');
+    if (!existsSync(kitsRoot)) {
+      continue;
+    }
+    const versions = readdirSync(kitsRoot)
+      .filter((name) => /^\d+\.\d+\.\d+\.\d+/u.test(name))
+      .sort((left, right) => {
+        const leftParts = left.split('.').map(Number);
+        const rightParts = right.split('.').map(Number);
+        for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
+          const diff = (rightParts[index] ?? 0) - (leftParts[index] ?? 0);
+          if (diff !== 0) {
+            return diff;
+          }
+        }
+        return 0;
+      });
+    for (const version of versions) {
+      const candidates = [...new Set(['x64', process.arch, 'x86'])];
+      for (const candidateArch of candidates) {
+        const candidate = join(kitsRoot, version, candidateArch, 'signtool.exe');
+        if (existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  }
+  throw new Error('build-cua-helpers: 找不到 signtool.exe，请安装 Windows SDK 或设置 CUA_WIN_SIGNTOOL');
+}
+
+// 对 Windows helper 可执行文件执行 Authenticode 签名
+function signWindowsExecutable(filePath, config) {
+  if (config === undefined || !config.configured) {
+    return false;
+  }
+  if (!existsSync(filePath)) {
+    throw new Error(`build-cua-helpers: 待签名文件不存在 ${filePath}`);
+  }
+  if (config.method === 'pfx' && !existsSync(config.certPath)) {
+    throw new Error(`build-cua-helpers: 找不到 Windows 代码签名证书 ${config.certPath}`);
+  }
+  const signtool = resolveSigntoolExecutable(config);
+  runCommand(`签名 ${filePath}`, signtool, createWindowsSigntoolArgs(config, filePath));
+  console.log(`build-cua-helpers: 已签名 ${filePath}`);
+  return true;
+}
+
+// 签名 helper 并刷新其构建记录中的可执行文件摘要
+function signWindowsPackageHelper(executablePath, recordPath) {
+  if (windowsSigning === undefined || !windowsSigning.configured) {
+    return;
+  }
+  signWindowsExecutable(executablePath, windowsSigning);
+  updateHelperRecordSha256(recordPath, executablePath);
+  console.log(`build-cua-helpers: 已更新 helper 构建记录 ${recordPath}`);
+}
+
 // 构建 Windows 平台 provider helper 并写出打包元数据
 function buildWindowsProvider() {
   const nativeRoot = join(repoRoot, 'native', 'cua-windows');
@@ -281,7 +364,9 @@ function buildWindowsProvider() {
   } catch {
     dotnetVersion = 'unknown';
   }
-  // 生成 helper 元数据（包含全部文件摘要）
+  // 生成 helper 元数据（包含全部文件摘要，签名后再计算以确保摘要一致）
+  const executablePath = join(outputDir, 'dsh-cua-windows.exe');
+  signWindowsExecutable(executablePath, windowsSigning);
   const buildKey = createHash('sha256')
     .update(`windows\0${rid}\0${dotnetVersion}\0${windowsSourceDigest()}`)
     .digest('hex');
@@ -291,7 +376,7 @@ function buildWindowsProvider() {
     commit: readGitCommit(),
     buildKey,
     architecture: arch,
-    signing: 'unsigned',
+    signing: windowsSigning !== undefined && windowsSigning.configured ? 'authenticode' : 'unsigned',
   });
   writeFileSync(join(outputDir, 'cua-helper.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`build-cua-helpers: Windows provider helper 已产出 ${outputDir}`);
@@ -365,15 +450,72 @@ function buildMacProvider() {
   if (!existsSync(join(outputDir, 'current.json'))) {
     throw new Error(`build-cua-helpers: macOS provider 产物缺少 current.json（${outputDir}）`);
   }
+  // 按环境变量执行公证与票据装订；未配置凭据时显式告警
+  const notarization = resolveMacNotarizationConfig(process.env);
+  if (signing.degraded) {
+    console.log('build-cua-helpers: 警告 macOS 当前为 ad-hoc 签名，无法提交 Apple 公证');
+    if (!notarization.configured && notarization.warning !== undefined) {
+      console.log(`build-cua-helpers: 警告 ${notarization.warning}`);
+    }
+  } else if (!notarization.configured) {
+    console.log(`build-cua-helpers: 警告 ${notarization.warning}`);
+  } else {
+    const receiptPath = join(outputDir, 'current.json');
+    const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    const oldBundle = receipt.bundle;
+    if (typeof oldBundle !== 'string' || !/^[a-f0-9]{64}$/u.test(oldBundle)) {
+      throw new Error(`build-cua-helpers: macOS current.json 回执无效（${receiptPath}）`);
+    }
+    const appPath = join(outputDir, oldBundle, 'DSH Computer Use.app');
+    const scratch = mkdtempSync(join(tmpdir(), 'cua-macos-notarize-'));
+    try {
+      const zipPath = join(scratch, 'DSH Computer Use.zip');
+      for (const step of createMacNotarizationPlan({
+        appPath,
+        zipPath,
+        credentials: notarization,
+      })) {
+        runCommand(`macOS 公证：${step.label}`, step.command, step.args);
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    // 装订公证票据会改变应用包内容，按新内容摘要重新登记产物目录
+    const newBundle = computeMacBundleDigest(appPath);
+    if (newBundle !== oldBundle) {
+      const nextDir = join(outputDir, newBundle);
+      rmSync(nextDir, { recursive: true, force: true });
+      renameSync(join(outputDir, oldBundle), nextDir);
+      writeFileSync(receiptPath, `${JSON.stringify({ bundle: newBundle })}\n`);
+      console.log(`build-cua-helpers: macOS provider 公证后重新登记产物 ${newBundle}`);
+    }
+  }
   console.log(`build-cua-helpers: macOS provider helper 已产出 ${outputDir}`);
 }
 
 // 平台构建环境
 const environment = process.platform === 'win32' ? windowsDeveloperEnvironment() : process.env;
+// 应用捕获 helper 所属包目录
+const appCastRoot = packageDir('@deepseek-ai/dsh-app-cast');
+// 操作动画 helper 所属包目录
+const animationsRoot = packageDir('@deepseek-ai/dsh-cua-animations');
 // 构建应用捕获 helper
 buildHelper('@deepseek-ai/dsh-app-cast', environment);
 // 构建操作动画 helper
 buildHelper('@deepseek-ai/dsh-cua-animations', environment);
+if (process.platform === 'win32') {
+  // 签名 Windows 平台 helper 并同步构建记录摘要
+  const appCastBin = join(appCastRoot, 'native', 'bin', `win32-${arch}`);
+  signWindowsPackageHelper(
+    join(appCastBin, 'dsh-app-cast-helper.exe'),
+    join(appCastBin, 'dsh-app-cast-helper.json'),
+  );
+  const animationsBin = join(animationsRoot, 'native', 'bin', `win32-${arch}`);
+  signWindowsPackageHelper(
+    join(animationsBin, 'dsh-cua-animator.exe'),
+    join(animationsBin, 'dsh-cua-animator.json'),
+  );
+}
 // 构建平台 provider helper
 if (process.platform === 'win32') {
   buildWindowsProvider();

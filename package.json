@@ -39,8 +39,9 @@
   },
   "main": "./dist-electron/main/main.js",
   "scripts": {
-    "dev": "vite",
-    "start": "vite > output.txt 2>&1",
+    "dev": "node scripts/prepare-cua-artifacts.mjs --optional && vite",
+    "start": "node scripts/prepare-cua-artifacts.mjs --optional && vite > output.txt 2>&1",
+    "prepare:cua-artifacts": "node scripts/prepare-cua-artifacts.mjs",
     "start:debug": "node scripts/start-debug.mjs default > output-debug.txt 2>&1",
     "start:debug:ide": "node scripts/start-debug.mjs ide > output-debug-ide.txt 2>&1",
     "start:debug:extension": "node scripts/start-debug.mjs extension > output-debug-extension.txt 2>&1",

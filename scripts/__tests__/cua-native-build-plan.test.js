@@ -10,14 +10,20 @@ const {
   collectDirectoryFiles,
   collectMacSwiftFiles,
   collectWindowsCsFiles,
+  computeMacBundleDigest,
   coveredMacSwiftFiles,
+  createMacNotarizationPlan,
+  createWindowsSigntoolArgs,
   macFixtureCompileArgs,
   macFixtureCompilePlan,
   parseDeveloperIdIdentity,
   readMacBundleReceipt,
+  resolveMacNotarizationConfig,
   resolveMacSigningIdentity,
   resolveMacSignKeychain,
+  resolveWindowsSigningConfig,
   sha256File,
+  updateHelperRecordSha256,
 } = require('../cua-native-build-plan.cjs');
 
 // 仓库根目录
@@ -111,6 +117,10 @@ describe('CUA 原生构建计划', () => {
       },
     })).toEqual({ identity: '-', source: 'adhoc', degraded: true });
     expect(resolveMacSigningIdentity({
+      env: { CSC_NAME: '-' },
+      discoverIdentity: () => 'Developer ID Application: Found (TEAM123456)',
+    })).toEqual({ identity: '-', source: 'adhoc', degraded: true });
+    expect(resolveMacSigningIdentity({
       env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
       discoverIdentity: () => 'Developer ID Application: Found (TEAM123456)',
     })).toEqual({ identity: '-', source: 'adhoc', degraded: true });
@@ -193,6 +203,180 @@ describe('CUA 原生构建计划', () => {
       });
       writeFileSync(join(root, 'current.json'), JSON.stringify({ bundle: 'bad' }));
       expect(() => readMacBundleReceipt(root)).toThrow('无效的 macOS 回执');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('未配置 Windows 签名证书时返回 unsigned 并给出告警', () => {
+    const config = resolveWindowsSigningConfig({});
+    expect(config.configured).toBe(false);
+    expect(config.signing).toBe('unsigned');
+    expect(config.warning).toContain('CUA_WIN_SIGN_CERT');
+    expect(() => createWindowsSigntoolArgs(config, 'helper.exe')).toThrow('未启用');
+  });
+
+  it('Windows PFX 与证书指纹两种签名方式生成正确 signtool 参数', () => {
+    const pfxConfig = resolveWindowsSigningConfig({
+      CUA_WIN_SIGN_CERT: 'D:\\keys\\cua.pfx',
+      CUA_WIN_SIGN_PASSWORD: 'secret',
+      CUA_WIN_SIGN_TIMESTAMP_URL: 'http://timestamp.example.test',
+    });
+    expect(pfxConfig).toMatchObject({
+      configured: true,
+      signing: 'authenticode',
+      method: 'pfx',
+      certPath: 'D:\\keys\\cua.pfx',
+      password: 'secret',
+    });
+    expect(createWindowsSigntoolArgs(pfxConfig, 'C:\\bin\\helper.exe')).toEqual([
+      'sign', '/fd', 'sha256', '/td', 'sha256', '/tr', 'http://timestamp.example.test',
+      '/f', 'D:\\keys\\cua.pfx', '/p', 'secret', 'C:\\bin\\helper.exe',
+    ]);
+
+    const thumbprintConfig = resolveWindowsSigningConfig({
+      CUA_WIN_SIGN_THUMBPRINT: 'ABCDEF0123456789',
+      CUA_WIN_SIGNTOOL: 'C:\\sdk\\signtool.exe',
+    });
+    expect(thumbprintConfig).toMatchObject({
+      configured: true,
+      signing: 'authenticode',
+      method: 'thumbprint',
+      thumbprint: 'ABCDEF0123456789',
+      signtool: 'C:\\sdk\\signtool.exe',
+      timestampUrl: 'http://timestamp.digicert.com',
+    });
+    expect(createWindowsSigntoolArgs(thumbprintConfig, 'helper.exe')).toEqual([
+      'sign', '/fd', 'sha256', '/td', 'sha256', '/tr', 'http://timestamp.digicert.com',
+      '/sha1', 'ABCDEF0123456789', 'helper.exe',
+    ]);
+    expect(() => resolveWindowsSigningConfig({
+      CUA_WIN_SIGN_CERT: 'cua.pfx',
+      CUA_WIN_SIGN_THUMBPRINT: 'ABCDEF',
+    })).toThrow('不能同时配置');
+  });
+
+  it('macOS 公证凭据支持钥匙串 profile、Apple ID 与 API Key', () => {
+    expect(resolveMacNotarizationConfig({
+      APPLE_KEYCHAIN_PROFILE: 'release-profile',
+    })).toEqual({
+      configured: true,
+      method: 'keychain-profile',
+      args: ['--keychain-profile', 'release-profile'],
+    });
+    expect(resolveMacNotarizationConfig({
+      APPLE_ID: 'dev@example.test',
+      APPLE_ID_PASS: 'app-pass',
+      APPLE_TEAM_ID: 'TEAM123456',
+    })).toEqual({
+      configured: true,
+      method: 'apple-id',
+      args: ['--apple-id', 'dev@example.test', '--password', 'app-pass', '--team-id', 'TEAM123456'],
+    });
+    expect(resolveMacNotarizationConfig({
+      APPLE_API_KEY: '/keys/AuthKey.p8',
+      APPLE_API_KEY_ID: 'KEY123',
+      APPLE_API_ISSUER: 'ISSUER123',
+    })).toEqual({
+      configured: true,
+      method: 'api-key',
+      args: ['--key', '/keys/AuthKey.p8', '--key-id', 'KEY123', '--issuer', 'ISSUER123'],
+    });
+  });
+
+  it('macOS 未配置或凭据不完整时返回告警且不启用公证', () => {
+    const empty = resolveMacNotarizationConfig({});
+    expect(empty.configured).toBe(false);
+    expect(empty.warning).toContain('APPLE_KEYCHAIN_PROFILE');
+
+    const partial = resolveMacNotarizationConfig({ APPLE_ID: 'dev@example.test' });
+    expect(partial.configured).toBe(false);
+    expect(partial.warning).toContain('不完整');
+
+    const partialApi = resolveMacNotarizationConfig({ APPLE_API_KEY: '/keys/AuthKey.p8' });
+    expect(partialApi.configured).toBe(false);
+    expect(partialApi.warning).toContain('API Key');
+    // 不完整的 Apple ID 凭据不得遮蔽完整的 API Key 凭据
+    expect(resolveMacNotarizationConfig({
+      APPLE_ID: 'dev@example.test',
+      APPLE_API_KEY: '/keys/AuthKey.p8',
+      APPLE_API_KEY_ID: 'KEY123',
+      APPLE_API_ISSUER: 'ISSUER123',
+    })).toEqual({
+      configured: true,
+      method: 'api-key',
+      args: ['--key', '/keys/AuthKey.p8', '--key-id', 'KEY123', '--issuer', 'ISSUER123'],
+    });
+    const bothIncomplete = resolveMacNotarizationConfig({
+      APPLE_ID: 'dev@example.test',
+      APPLE_API_KEY: '/keys/AuthKey.p8',
+    });
+    expect(bothIncomplete.configured).toBe(false);
+    expect(bothIncomplete.warning).toContain('API Key');
+    expect(() => createMacNotarizationPlan({
+      appPath: 'app',
+      zipPath: 'app.zip',
+      credentials: empty,
+    })).toThrow('未启用');
+  });
+
+  it('macOS 公证计划包含压缩、提交、装订票据与校验命令', () => {
+    const credentials = resolveMacNotarizationConfig({ APPLE_KEYCHAIN_PROFILE: 'release-profile' });
+    const plan = createMacNotarizationPlan({
+      appPath: '/tmp/DSH Computer Use.app',
+      zipPath: '/tmp/DSH Computer Use.zip',
+      credentials,
+    });
+    expect(plan.map((step) => [step.command, ...step.args])).toEqual([
+      ['/usr/bin/ditto', '-c', '-k', '--keepParent', '/tmp/DSH Computer Use.app', '/tmp/DSH Computer Use.zip'],
+      [
+        '/usr/bin/xcrun',
+        'notarytool',
+        'submit',
+        '/tmp/DSH Computer Use.zip',
+        '--keychain-profile',
+        'release-profile',
+        '--wait',
+      ],
+      ['/usr/bin/xcrun', 'stapler', 'staple', '/tmp/DSH Computer Use.app'],
+      ['/usr/bin/xcrun', 'stapler', 'validate', '/tmp/DSH Computer Use.app'],
+    ]);
+  });
+
+  it('macOS 应用包内容摘要随文件内容变化', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cua-mac-bundle-'));
+    try {
+      mkdirSync(join(root, 'Contents', 'MacOS'), { recursive: true });
+      writeFileSync(join(root, 'Contents', 'Info.plist'), '<plist/>');
+      writeFileSync(join(root, 'Contents', 'MacOS', 'dsh-cua-native'), 'binary-v1');
+      const first = computeMacBundleDigest(root);
+      expect(first).toMatch(/^[a-f0-9]{64}$/u);
+      writeFileSync(join(root, 'Contents', 'MacOS', 'dsh-cua-native'), 'binary-v2');
+      expect(computeMacBundleDigest(root)).not.toBe(first);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('签名后更新 helper 构建记录摘要且保留其他字段', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cua-helper-record-'));
+    try {
+      const executable = join(root, 'helper.exe');
+      const recordPath = join(root, 'helper.json');
+      writeFileSync(executable, 'signed-bytes');
+      writeFileSync(recordPath, JSON.stringify({
+        platform: 'win32-x64',
+        sha256: sha256('unsigned'),
+        sdk: '0.2.5',
+      }));
+      const updated = updateHelperRecordSha256(recordPath, executable);
+      expect(updated).toEqual({
+        platform: 'win32-x64',
+        sha256: sha256('signed-bytes'),
+        sdk: '0.2.5',
+      });
+      expect(JSON.parse(require('node:fs').readFileSync(recordPath, 'utf8')).sha256)
+        .toBe(sha256('signed-bytes'));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
