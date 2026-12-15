@@ -16,6 +16,14 @@ import {
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { isPathInsideRoot } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { listBundleRowPackageDirs } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
+import {
+  getFileStamp,
+  readStampedFileSource,
+} from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
+import {
+  buildPluginClientContentEtag,
+  matchesIfNoneMatch,
+} from '../../../aiRuntime/ide/plugins/pluginClientEndpointCore';
 import { isLoopbackHost } from './loopbackHost';
 
 type Props = LogicFuncProps<unknown, unknown>;
@@ -94,10 +102,28 @@ export default async function (props: Props): Promise<void> {
       res.status(404).json({ ok: false, error: 'client-file-not-found' });
       return;
     }
-    const source = fs.readFileSync(target, 'utf8');
-    // info 插件内容随安装/卸载变化，禁用缓存避免宿主取到旧版本
+    const stamp = getFileStamp(target);
+    if (stamp === 'missing') {
+      res.status(404).json({ ok: false, error: 'client-file-not-found' });
+      return;
+    }
+    // info 源码按文件戳缓存：未变化不重复读盘；ETag 随内容戳翻新支持 304 协商
+    const etag = buildPluginClientContentEtag(stamp);
+    if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+      res.setHeader('ETag', etag);
+      res.status(304).end();
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    res.setHeader('ETag', etag);
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+    const { source } = readStampedFileSource(target);
     res.status(200).send(source);
   } catch (error) {
     res.status(500).json({ ok: false, error: error instanceof Error ? error.message : String(error) });

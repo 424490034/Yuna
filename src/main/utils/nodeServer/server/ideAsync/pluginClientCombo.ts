@@ -13,7 +13,6 @@
  * 与 pluginClientFile 同口径：回环 Host 限定 + 安装目录必须落在已登记插件根内 +
  * 相对路径不得逃出插件目录 + 只分发脚本扩展名。
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import type { LogicFuncProps } from '../../router';
 import {
@@ -22,8 +21,20 @@ import {
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { isPathInsideRoot } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { listBundleRowPackageDirs } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
-import { computePluginArtifactRev } from '../../../aiRuntime/ide/plugins/pluginClientManifestCore';
+import {
+  buildFilesStamp,
+  getComboScriptCacheMap,
+  getNormalizedDirKey,
+  getStampedValue,
+  readEntryFileState,
+  readStampedFileSource,
+  setStampedValue,
+} from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
 import { composeComboScript, type ComboResourceInput } from '../../../aiRuntime/ide/plugins/pluginClientComboCore';
+import {
+  buildPluginClientContentEtag,
+  matchesIfNoneMatch,
+} from '../../../aiRuntime/ide/plugins/pluginClientEndpointCore';
 import { isLoopbackHost } from './loopbackHost';
 
 type Props = LogicFuncProps<unknown, unknown>;
@@ -120,7 +131,7 @@ async function resolveComboResource(item: ComboItemSpec, winId: string | undefin
   if (!ALLOWED_CLIENT_EXTENSIONS.has(path.extname(target).toLowerCase())) {
     return null;
   }
-  const rev = computePluginArtifactRev(target);
+  const rev = readEntryFileState(target).state.rev;
   return {
     id: item.key,
     absolutePath: target,
@@ -155,12 +166,37 @@ export default async function (props: Props): Promise<void> {
     resources.push(resource);
   }
   try {
-    const result = composeComboScript(resources, (absolutePath) => fs.readFileSync(absolutePath, 'utf8'));
+    // info 组合脚本按入口集合 + 各入口文件戳缓存：命中直接复用，任一入口变化自动重拼
+    const comboCacheKey = resources
+      .map((resource) => `${resource.id}\u0001${getNormalizedDirKey(resource.absolutePath)}`)
+      .join('\u0002');
+    const stamp = buildFilesStamp(resources.map((resource) => resource.absolutePath));
+    const cached = getStampedValue(getComboScriptCacheMap(), comboCacheKey, stamp);
+    const result =
+      cached?.value ??
+      composeComboScript(resources, (absolutePath) => readStampedFileSource(absolutePath).source);
+    if (!cached) {
+      setStampedValue(getComboScriptCacheMap(), comboCacheKey, stamp, {
+        script: result.script,
+        rev: result.rev,
+      });
+    }
+    const etag = buildPluginClientContentEtag(`${stamp}\u0003${result.rev}`);
     // info 组合内容随任一入口变化翻新：no-store 由渲染层按 rev 键自缓存，端点不缓存
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    res.setHeader('ETag', etag);
+    const ifNoneMatch = matchesIfNoneMatch(req.headers['if-none-match'], etag);
     if (result.rev) {
       res.setHeader('X-Combo-Rev', result.rev);
+    }
+    if (ifNoneMatch) {
+      res.status(304).end();
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
     }
     res.status(200).send(result.script);
   } catch (error) {

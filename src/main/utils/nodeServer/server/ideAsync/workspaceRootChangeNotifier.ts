@@ -15,12 +15,24 @@ import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 /**
  * 窗口工作区根变更后广播插件贡献刷新
  *
+ * 传入窗口 id 时仅定向通知该窗口（各窗口项目根相互独立）；缺省保持全量广播兼容。
+ *
  * @param root 变更后的窗口工作区根（null=关闭工作区；undefined=不更新）
+ * @param yunaWinId 调用窗口 id（缺省为全量广播）
  */
-export function notifyWorkspaceRootChanged(root: string | null | undefined): void {
+export function notifyWorkspaceRootChanged(
+  root: string | null | undefined,
+  yunaWinId?: string,
+): void {
   if (root === undefined) {
     return;
   }
   // info 复用 pluginsChanged 通道：渲染层槽位装配与运行态两条消费链已订阅该广播
+  if (yunaWinId) {
+    broadcastToYunaWindows('yuna-shell:pluginsChanged', undefined, {
+      winIds: new Set([yunaWinId]),
+    });
+    return;
+  }
   broadcastToYunaWindows('yuna-shell:pluginsChanged');
 }

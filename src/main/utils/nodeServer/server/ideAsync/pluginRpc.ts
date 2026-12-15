@@ -61,7 +61,16 @@ import {
 } from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
-import { buildBundleRowClientEntries, buildPluginClientEntryView } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
+import {
+  buildBundleRowClientEntries,
+  buildClientEntriesResponseSignature,
+  buildPluginClientEntryViewCached,
+} from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
+import { getPluginDiscoveryVersion } from '../../../aiRuntime/ide/plugins/pluginDiscoveryVersion';
+import {
+  getClientEntriesResponseCacheMap,
+  invalidateClientEntriesResponseCache,
+} from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
 import { isPluginHostActivationPending, syncPluginActivations } from '../../../aiRuntime/ide/plugins/pluginRuntimeController';
 import { listInitializedWorkflowViews, listWorkflowViews, markWorkflowInitialized, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
 import { executeWorkflowSetup } from '../../../aiRuntime/ide/plugins/workflow/workflowSetupRuntime';
@@ -111,6 +120,7 @@ async function resolveWindowWorkspaceRoot(yunaWinId: string): Promise<string | n
 const PLUGINS_CHANGED_CHANNEL = 'yuna-shell:pluginsChanged';
 
 function broadcastPluginsChanged(): void {
+  invalidateClientEntriesResponseCache();
   broadcastToYunaWindows(PLUGINS_CHANGED_CHANNEL);
   // info 插件/设置变更可能改变 LSP 配置：后台热重载，失败回退旧配置且不阻塞 RPC
   void getGenericLspService().reload().catch(() => undefined);
@@ -205,10 +215,34 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           .map((record) => ({ installDir: record.installDir, scope: record.scope })),
         { workspaceRoot: workspaceRoot ?? null },
       );
-      const entries = installed
-        .filter((record) => record.enabled && !isPluginHostActivationPending(record.installDir))
+      const cacheKey = [yunaWinId, workspaceRoot ?? '', baseUrl.trim()].join('\u0001');
+      const records = installed.map((record) => ({
+        installDir: record.installDir,
+        pluginName: record.pluginName,
+        displayName: record.displayName,
+        scope: record.scope,
+        enabled: record.enabled,
+        pending: isPluginHostActivationPending(record.installDir),
+      }));
+      const signature = buildClientEntriesResponseSignature({
+        baseUrl,
+        ...(yunaWinId ? { yunaWinId } : {}),
+        workspaceRoot: workspaceRoot ?? null,
+        discoveryVersion: getPluginDiscoveryVersion(),
+        records,
+      });
+      const cachedResponse = getClientEntriesResponseCacheMap().get(cacheKey);
+      if (cachedResponse && cachedResponse.signature === signature) {
+        return {
+          ok: true,
+          entries: cachedResponse.response.entries,
+          workspaceRoot: cachedResponse.response.workspaceRoot,
+        };
+      }
+      const entries = records
+        .filter((record) => record.enabled && !record.pending)
         .map((record) =>
-          buildPluginClientEntryView({
+          buildPluginClientEntryViewCached({
             installDir: record.installDir,
             pluginName: record.displayName || record.pluginName,
             scope: record.scope,
@@ -222,7 +256,12 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       //      loader 条目而非独立安装目录，不并入则发现页等组合行 UI 永远不会激活
       const bundleEntries = buildBundleRowClientEntries({ baseUrl, ...(yunaWinId ? { yunaWinId } : {}) });
       // info workspaceRoot 作为渲染层客户端清单的作用域标识：切换工作区时据此 teardown 旧贡献
-      return { ok: true, entries: [...entries, ...bundleEntries], workspaceRoot: workspaceRoot ?? null };
+      const response = {
+        entries: [...entries, ...bundleEntries],
+        workspaceRoot: workspaceRoot ?? null,
+      };
+      getClientEntriesResponseCacheMap().set(cacheKey, { signature, response });
+      return { ok: true, entries: response.entries, workspaceRoot: response.workspaceRoot };
     }
 
     // info 添加市场（github/git/url/file/directory 五种源）

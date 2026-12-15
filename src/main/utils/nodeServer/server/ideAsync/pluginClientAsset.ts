@@ -18,11 +18,13 @@ import {
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { isPathInsideRoot } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { listBundleRowPackageDirs } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
+import { readStampedFileBuffer } from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
 import {
   buildPluginAssetResponseHeaders,
   normalizeAssetRequestPath,
   packageAssetMediaType,
 } from '../../../aiRuntime/ide/plugins/pluginClientAssetCore';
+import { matchesIfNoneMatch } from '../../../aiRuntime/ide/plugins/pluginClientEndpointCore';
 import { isLoopbackHost } from './loopbackHost';
 
 type Props = LogicFuncProps<unknown, unknown>;
@@ -84,20 +86,20 @@ export default async function (props: Props): Promise<void> {
       res.status(404).json({ ok: false, error: 'asset-not-found' });
       return;
     }
-    // info etag = 归一资产路径（官方同键）；If-None-Match 命中回 304 省流量
+    // info etag = 归一资产路径（官方同键）；If-None-Match 命中原样/多值/弱标签回 304 省流量
     const headers = buildPluginAssetResponseHeaders(mediaType, assetPath);
-    const ifNoneMatch = req.headers['if-none-match'];
-    if (typeof ifNoneMatch === 'string' && ifNoneMatch === headers.etag) {
-      for (const [key, value] of Object.entries(headers)) {
-        res.setHeader(key, value);
-      }
-      res.status(304).end();
-      return;
-    }
     for (const [key, value] of Object.entries(headers)) {
       res.setHeader(key, value);
     }
-    res.status(200).send(fs.readFileSync(target));
+    if (matchesIfNoneMatch(req.headers['if-none-match'], headers.etag)) {
+      res.status(304).end();
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+    res.status(200).send(readStampedFileBuffer(target).buffer);
   } catch (error) {
     res.status(500).json({ ok: false, error: error instanceof Error ? error.message : String(error) });
   }
