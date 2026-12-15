@@ -21,7 +21,7 @@ export type TemplatePreview = {
 }
 
 // compact：只列内置模板，不要“空白 Bot”和从链接、文件装（第一次打开的引导里用）
-export function TemplatePicker({ onPreview, onBlank, compact }: { onPreview: (p: TemplatePreview) => void; onBlank?: () => void; compact?: boolean }) {
+export function TemplatePicker({ onPreview, onBlank, compact }: { onPreview: (p: TemplatePreview, id?: string) => void; onBlank?: () => void; compact?: boolean }) {
   const [list, setList] = useState<TemplateCard[] | null>(null)
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState('')
@@ -30,7 +30,8 @@ export function TemplatePicker({ onPreview, onBlank, compact }: { onPreview: (p:
   useEffect(() => { api<TemplateCard[]>('/osa/api/templates').then(setList) }, [])
   const open = async (body: unknown, what: string) => {
     setBusy(what); setErr('')
-    try { onPreview(await api<TemplatePreview>('/osa/api/templates/preview', { method: 'POST', body })) } catch (e) { setErr((e as Error).message) }
+    const id = typeof body === 'object' && body !== null && 'id' in body ? String((body as { id?: unknown }).id ?? '') : ''
+    try { onPreview(await api<TemplatePreview>('/osa/api/templates/preview', { method: 'POST', body }), id || undefined) } catch (e) { setErr((e as Error).message) }
     setBusy('')
   }
   const pick = async (f?: File) => {
@@ -47,8 +48,8 @@ export function TemplatePicker({ onPreview, onBlank, compact }: { onPreview: (p:
         {(list || []).map(tp => (
           <button key={tp.id} className="tpl-card" disabled={!!busy} onClick={() => open({ id: tp.id }, tp.id)}>
             <BotAvatar avatar={tp.avatar} size={36} />
-            <b>{tp.name}</b>
-            <div className="muted small">{tp.description}</div>
+            <b>{tp.id === 'dev-assistant' ? t('预设助手') : tp.name}</b>
+            <div className="muted small">{tp.id === 'dev-assistant' ? t('从预设人设开始创建助手。先选一个人设，再设置名字、工作区和人设内容。') : tp.description}</div>
             <div className="tpl-meta">{t('{n} 个技能', { n: tp.skills })}{tp.routines ? ' · ' + t('{n} 个定时任务', { n: tp.routines }) : ''}{busy === tp.id ? ' · ' + t('读取中…') : ''}</div>
           </button>
         ))}
@@ -67,11 +68,11 @@ export function TemplatePicker({ onPreview, onBlank, compact }: { onPreview: (p:
   )
 }
 
-function Contents({ p, full = false }: { p: TemplatePreview; full?: boolean }) {
+function Contents({ p, full = false, hideInstructions }: { p: TemplatePreview; full?: boolean; hideInstructions?: boolean }) {
   const [showInstr, setShowInstr] = useState(false)
   const [skill, setSkill] = useState<string | null>(null)
   return <>
-    {p.instructions && !full && <div className="tpl-sec">
+    {p.instructions && !full && !hideInstructions && <div className="tpl-sec">
       <button className="ghost-btn" onClick={() => setShowInstr(!showInstr)}>{t('人设和工作方式')}<Icon name={showInstr ? 'chevron' : 'right'} size={14} className="trail" /></button>
       {showInstr && <pre className="tpl-pre">{p.instructions}</pre>}
     </div>}
@@ -95,7 +96,30 @@ function Contents({ p, full = false }: { p: TemplatePreview; full?: boolean }) {
   </>
 }
 
-export function TemplateInstall({ p, onBack, onInstalled }: { p: TemplatePreview; onBack: () => void; onInstalled: (b: Bot) => void }) {
+// 预设助手人设的安装文本：头像沿用预设助手模板，名字、简介、人设按选中的人设（当前语言）生成
+export function personaTemplateText(base: TemplatePreview, name: string, description: string, instructions: string): string {
+  const shape = base.avatar?.shape || 'square'
+  const color = base.avatar?.color || '#7c9cff'
+  const body = instructions.replace(/\r\n/g, '\n').split('\n').map(line => '  ' + line).join('\n')
+  return [
+    'osa_template: 1',
+    `name: ${JSON.stringify(name)}`,
+    `description: ${JSON.stringify(description)}`,
+    `avatar: {shape: ${JSON.stringify(shape)}, color: ${JSON.stringify(color)}}`,
+    'instructions: |',
+    body,
+    'apps: []',
+    'skills: []',
+    'routines: []',
+    'workspaces: []',
+    '',
+  ].join('\n')
+}
+
+export function TemplateInstall({ p, onBack, onInstalled, instructionEdit }: {
+  p: TemplatePreview; onBack: () => void; onInstalled: (b: Bot) => void
+  instructionEdit?: { value: string; onChange: (v: string) => void }
+}) {
   const [name, setName] = useState(p.name)
   const [avatar, setAvatar] = useState<Avatar>(p.avatar)
   const [workspaces, setWorkspaces] = useState<{ path: string; name: string }[]>(
@@ -117,7 +141,9 @@ export function TemplateInstall({ p, onBack, onInstalled }: { p: TemplatePreview
           {p.description && <div className="muted small">{p.description}</div>}</div>
       </div>
       {editAvatar && <AvatarPicker avatar={avatar} onChange={setAvatar} prompt={botPrompt(name)} />}
-      <Contents p={p} />
+      <Contents p={p} hideInstructions={!!instructionEdit} />
+      {instructionEdit && <label className="field">{t('人设和工作方式')}
+        <textarea rows={8} value={instructionEdit.value} onChange={e => instructionEdit.onChange(e.target.value)} /></label>}
       <label className="field">{t('工作区')}<WorkspacePicker value={workspaces} onChange={setWorkspaces} /></label>
       <p className="muted small">{t('模板里的人设、技能和定时任务都是给 Bot 的指令。别人分享的模板，装之前点开看一遍。装好以后都能在右栏里改。')}</p>
       {p.routines.length > 0 && <label className="check"><input type="checkbox" checked={enable} onChange={e => setEnable(e.target.checked)} /> {t('装好就开始定时运行（不勾的话先暂停，在右栏“定时”里开启）')}</label>}

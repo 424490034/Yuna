@@ -22,6 +22,22 @@ export const ROLES: RoleDef[] = [
 ]
 export const ROLE_NAMES: Record<string, string> = { ...Object.fromEntries(ROLES.map(r => [r.key, r.name])), embedding: t('按意思检索'), test: t('测试模型'), image: t('画图'), video: t('生成视频'), web: t('搜索和读网页') }
 
+// IDE 设置 → 本地模型 → 本地知识库模型（Qwen3 Embedding）经 nodeServer 暴露的 OpenAI 兼容端点。
+// 选中时按需在 SA 侧登记一个指向本机端点的 provider，SA 检索直接调它算向量。
+const IDE_LOCAL_PATH = '/api/ide/local-embedding'
+const IDE_LOCAL_PROVIDER = '__ide_local_embedding__'
+type IdeLocalEmbedding = { available: boolean; status: string; modelId: string; modelName: string; dimensions: number; error?: string }
+const ideLocalBaseUrl = () => `${OSA_BASE()}${IDE_LOCAL_PATH}/v1`
+const isIdeLocalUrl = (url?: string) => !!url && url.replace(/\/$/, '').endsWith(`${IDE_LOCAL_PATH}/v1`)
+const fetchIdeLocalEmbedding = async (): Promise<IdeLocalEmbedding | null> => {
+  try {
+    const r = await fetch(OSA_BASE() + IDE_LOCAL_PATH + '/status', { method: 'POST' })
+    const j = await r.json().catch(() => null)
+    if (j?.success && j.data) return j.data as IdeLocalEmbedding
+  } catch { /* IDE 接口不可用时按不可用处理 */ }
+  return null
+}
+
 // ---------- 各个服务的模型列表：打开页面时拉一次，服务端缓存 10 分钟 ----------
 type Lists = Record<string, ModelList | undefined>
 export const ListsCtx = createContext<{ lists: Lists; load: (name: string, refresh?: boolean) => Promise<void> }>({ lists: {}, load: async () => {} })
@@ -441,15 +457,37 @@ function EmbeddingCard() {
   const e = s.embedding
   const info = s.model_info[`${e.provider}/${e.model}`]
   const [idx, setIdx] = useState<{ chunks: number; embedded: number; error: string; embedding: unknown } | null>(null)
+  const [local, setLocal] = useState<IdeLocalEmbedding | null>(null)
   const test = useTest(() => ({ provider: e.provider, model: e.model, kind: 'embedding' }), [e.provider, e.model])
   useEffect(() => {
     const f = () => api<{ chunks: number; embedded: number; error: string; embedding: unknown }>('/osa/api/search/info').then(setIdx).catch(() => {})
     f(); const timer = setInterval(f, 4000); return () => clearInterval(timer)
   }, [])
+  useEffect(() => {
+    let live = true
+    fetchIdeLocalEmbedding().then(r => { if (live) setLocal(r) })
+    return () => { live = false }
+  }, [])
   const save = async (provider: string, model: string) => {
     try {
-      setSettings(await api('/osa/api/settings', { method: 'PUT', body: { embedding: { provider, model } } }))
-      toast(provider ? t('已保存，后台开始算向量') : t('已关闭，只按关键词找'))
+      let prov = provider, mod = model
+      if (provider === IDE_LOCAL_PROVIDER) {
+        if (!local?.available) { toast(t('先在 IDE 设置 → 本地模型 下载本地知识库模型'), true); return }
+        mod = local.modelId
+        const baseUrl = ideLocalBaseUrl()
+        const found = s.providers.find(x => isIdeLocalUrl(x.base_url))
+        if (found) {
+          prov = found.name
+          if (found.base_url.replace(/\/$/, '') !== baseUrl) {
+            await api(`/osa/api/providers/${found.name}`, { method: 'PUT', body: { preset: found.preset, title: found.title, base_url: baseUrl, api_key: '' } })
+          }
+        } else {
+          const r = await api<{ name: string }>('/osa/api/providers', { method: 'POST', body: { preset: 'custom', title: t('IDE 本地知识库模型'), base_url: baseUrl, api_key: '' } })
+          prov = r.name
+        }
+      }
+      setSettings(await api('/osa/api/settings', { method: 'PUT', body: { embedding: { provider: prov, model: mod } } }))
+      toast(prov ? t('已保存，后台开始算向量') : t('已关闭，只按关键词找'))
     } catch (err) { toast((err as Error).message, true) }
   }
   return (
@@ -458,21 +496,26 @@ function EmbeddingCard() {
         <div className="role-text"><b>{t('embedding 模型')}</b><span>
           {idx ? t('已索引 {n} 段', { n: idx.chunks }) + (idx.embedding ? t('，算好向量 {n} 段', { n: idx.embedded }) + (idx.embedded < idx.chunks && !idx.error ? t('（后台在算）') : '') : '') : ''}
         </span></div>
-        <ModelPicker kind="embedding" allowNone value={e} onChange={save} />
+        <ModelPicker kind="embedding" allowNone value={e} onChange={save} localEmbedding={local} />
       </div>
       {e.provider ? <div className="role-meta"><PriceTag info={info} /><span className="grow" /><TestButton t={test} /></div>
         : <p className="muted small hint">{tn('推荐：硅基流动的 {a}（免费）、OpenAI 的 {b}、本机 Ollama 的 {c}。先在上面添加对应的服务。', {
-            a: <code>BAAI/bge-m3</code>, b: <code>text-embedding-3-small</code>, c: <code>nomic-embed-text</code> })}</p>}
+            a: <code>BAAI/bge-m3</code>, b: <code>text-embedding-3-small</code>, c: <code>nomic-embed-text</code> })}
+          {' '}{t('也可以在模型列表里直接选 IDE 本地知识库模型（先在 IDE 设置 → 本地模型 下载）。')}</p>}
       {test.res && !test.res.ok && <div className="role-error"><Icon name="alert" size={14} />{test.res.error}</div>}
       {idx?.error && <div className="role-error"><Icon name="alert" size={14} />{t('向量服务出错了，先只按关键词找：{error}', { error: idx.error })}</div>}
     </div>
   )
 }
 
+// 本地知识库模型不可用时的状态文案
+const localStatusText = (status: string) => status === 'downloading' ? t('下载中…') : status === 'unsupported' ? t('当前平台不支持') : status === 'error' ? t('加载失败') : t('未下载')
+
 // ---------- 选模型：按服务分组，可以搜，也可以直接填名字 ----------
-export function ModelPicker({ kind, value, onChange, allowNone, only }: {
+export function ModelPicker({ kind, value, onChange, allowNone, only, localEmbedding }: {
   kind: 'chat' | 'embedding'; value: { provider: string; model: string }; onChange: (provider: string, model: string) => void; allowNone?: boolean
   only?: string   // 只列这个服务的模型
+  localEmbedding?: IdeLocalEmbedding | null   // IDE 本地知识库模型（仅 embedding 选择时展示）
 }) {
   const s = useStore(x => x.settings) as S
   const cur = s.prices.currency
@@ -516,6 +559,8 @@ export function ModelPicker({ kind, value, onChange, allowNone, only }: {
   }
   const first = groups.find(g => g.items.length)
   const price = (m: ModelItem) => m.input === undefined ? '' : !m.input && !m.output ? t('免费') : `${money(m.input, cur)} / ${money(m.output, cur)}`
+  const localOn = !!localEmbedding && value.model === localEmbedding.modelId && !!prov && isIdeLocalUrl(prov.base_url)
+  const localMatch = !!localEmbedding && (!lq || [localEmbedding.modelName, localEmbedding.modelId, 'ide', t('本地')].some(x => x.toLowerCase().includes(lq)))
   return (
     <div className="mp" ref={box}>
       <button className={'mp-btn' + (open ? ' on' : '')} onClick={() => setOpen(!open)}>
@@ -538,6 +583,22 @@ export function ModelPicker({ kind, value, onChange, allowNone, only }: {
           <div className="mp-list">
             {allowNone && !lq && <button className={'mp-item' + (!value.provider ? ' on' : '')} onClick={() => choose('', '')}>
               <span className="mp-id">{t('不用（只按关键词找）')}</span>{!value.provider && <Icon name="check" size={14} />}</button>}
+            {kind === 'embedding' && localEmbedding && localMatch && (
+              <div className="mp-group">
+                <div className="mp-group-head">
+                  <ProviderBadge preset="custom" title={t('IDE 本地知识库模型')} size={18} /><span>{t('IDE 本地知识库模型')}</span>
+                </div>
+                <button className={'mp-item' + (localOn ? ' on' : '')} disabled={!localEmbedding.available}
+                  title={!localEmbedding.available ? t('先去 IDE 设置 → 本地模型 下载本地知识库模型') : undefined}
+                  onClick={() => choose(IDE_LOCAL_PROVIDER, localEmbedding.modelId)}>
+                  <ProviderBadge preset="custom" title="IDE" size={18} />
+                  <span className="mp-id">{localEmbedding.modelName}</span>
+                  <span className="mp-price">{localEmbedding.available ? t('本地 · 免费') : localStatusText(localEmbedding.status)}</span>
+                  {localOn ? <Icon name="check" size={14} /> : <span className="mp-sp" />}
+                </button>
+                {!localEmbedding.available && <div className="mp-empty">{t('先去 IDE 设置 → 本地模型 下载本地知识库模型')}</div>}
+              </div>
+            )}
             {groups.map(({ p, l, items, exact }) => (
               <div key={p.name} className="mp-group">
                 <div className="mp-group-head">

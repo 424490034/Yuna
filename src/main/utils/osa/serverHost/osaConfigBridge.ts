@@ -229,14 +229,29 @@ export function buildOsaConfig(snapshot: BridgeSettingsSnapshot | undefined): Os
   const providerLines: string[] = [];
   /** 提供商名 → 代表模型名 */
   const providerModel: Record<string, string> = {};
+  /** 已使用的 provider 名（快照里可能有重复 id；不同 id 也可能清洗成同名，都要去重，否则 YAML 重复键会让 osa-server 起不来） */
+  const usedNames = new Set<string>();
+  /** 快照 providerId → config.yaml 里的 provider 名（roles 引用用） */
+  const nameById = new Map<string, string>();
+  /** 已投影的快照 providerId（重复条目只取第一条） */
+  const seenIds = new Set<string>();
 
   for (const p of providers) {
     // info 仅桥接 OpenAI 兼容自定义地址；未填 baseURL 的（内置平台账户/OAuth 型）跳过
     const baseURL = p.baseURL?.trim();
-    if (!baseURL) {
+    if (!baseURL || !p.id || seenIds.has(p.id)) {
       continue;
     }
-    const name = p.id.replace(/\W/g, '-');
+    seenIds.add(p.id);
+    const rawName = p.id.replace(/\W/g, '-') || 'provider';
+    let name = rawName;
+    let suffix = 2;
+    while (usedNames.has(name)) {
+      name = `${rawName}-${suffix}`;
+      suffix += 1;
+    }
+    usedNames.add(name);
+    nameById.set(p.id, name);
     providerLines.push(`  ${name}:`);
     providerLines.push(`    title: ${JSON.stringify(p.displayName ?? p.id)}`);
     providerLines.push(`    base_url: ${JSON.stringify(baseURL)}`);
@@ -257,9 +272,7 @@ export function buildOsaConfig(snapshot: BridgeSettingsSnapshot | undefined): Os
   /** 默认模型条目（roles 角色用） */
   const defaultEntry = entries.find((e) => e.id === defaultModelId);
   /** 默认条目所属提供商名（已桥接的） */
-  const defaultProviderName = defaultEntry
-    ? (providers.find((p) => p.id === defaultEntry.providerId && p.baseURL?.trim())?.id ?? '').replace(/\W/g, '-')
-    : '';
+  const defaultProviderName = defaultEntry ? (nameById.get(defaultEntry.providerId) ?? '') : '';
 
   // info 有投影提供商时整体替换模板的 providers 段（模板的 deepseek 引用了 DEEPSEEK_API_KEY
   //  环境变量、宿主不注入会让设置页误显示可用的服务）。roles 四角色指向优先级：

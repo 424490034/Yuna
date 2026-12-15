@@ -33,6 +33,7 @@ import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllT
 import { createCordisPluginRouteProxy } from '../aiRuntime/ide/plugins/cordis/cordisPluginRouteProxy';
 import { registerOsaProxyRoutes, registerOsaProxyUpgrade } from '../osa/proxy/osaProxy';
 import { osaIdeBridgeMiddleware } from './server/ideAsync/osaIdeBridge';
+import { buildLocalEmbeddingRouter } from './server/ideAsync/localEmbeddingRoute';
 import { listCordisWebServerRoutePrefixes } from '../aiRuntime/ide/plugins/cordis/services/cordisWebServerRoutes';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
@@ -277,6 +278,13 @@ export async function openServe(mainWindow: BrowserWindow) {
 
   // info 页面路由（DLNA 遥控器页面等）— totpGateway 保护
   app.use(totpGateway, registerPageRouter(express.Router()));
+
+  // info IDE 本地知识库 embedding 模型：对 SA 暴露 OpenAI 兼容 /v1/models + /v1/embeddings（本机访问）
+  app.use(
+    '/api/ide/local-embedding',
+    localNetworkCheck,
+    buildLocalEmbeddingRouter(),
+  );
 
   app.use('/api', localNetworkCheck, registerRouter(express.Router()));
 

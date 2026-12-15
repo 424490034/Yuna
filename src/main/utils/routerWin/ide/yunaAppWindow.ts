@@ -16,6 +16,7 @@ import log from 'electron-log';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
+import { appPath, isDevelopment } from '../../../config/config';
 import { attachMediaPermissionPolicy } from '../../mediaPermissionPolicy';
 import { IpcMainKey } from '../../../consts';
 import { resolveBroadcastThrottle } from '../../windowBroadcast/throttlePolicies';
