@@ -225,17 +225,27 @@ export const shellHandlers: WorkspaceHandlerMap = {
   },
 
   // info 系统调用：绝对路径在文件管理器中显示（调用方传绝对路径，校验存在性）
+  // info 目录交给系统文件管理器打开（showItemInFolder 对目录只做定位项、Windows 上常无窗口反馈）；
+  // info 文件保留 showItemInFolder 定位，不在此自动创建不存在的目录
   'shell:revealAbsolutePath': async ({ args }) => {
-    const abs = asString(argAt(args, 0));
+    const abs = asString(argAt(args, 0)).trim();
     if (!abs) {
       return { ok: false, error: 'invalid-path' };
     }
     try {
-      await fs.access(abs);
-    } catch {
-      return { ok: false, error: 'path-not-found' };
+      const stat = await fs.stat(abs).catch(() => null);
+      if (!stat) {
+        return { ok: false, error: 'path-not-found' };
+      }
+      if (stat.isDirectory()) {
+        // info openPath 返回非空错误字符串表示打开失败，必须显式回传避免假成功
+        const openError = await shell.openPath(abs);
+        return openError ? { ok: false, error: openError } : { ok: true };
+      }
+      shell.showItemInFolder(abs);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-    shell.showItemInFolder(abs);
-    return { ok: true };
   },
 };
