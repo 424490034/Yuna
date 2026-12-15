@@ -273,6 +273,18 @@ function shouldPatchBrowserEntryPoint(): boolean {
 /** 幂等守卫：initialize 只允许一次 */
 let initializePromise: Promise<boolean> | null = null;
 
+/** 底层初始化任务（超时后仍保留：重试复用同一任务，避免重复调用官方 initialize 造成已初始化冲突） */
+let initializeRun: Promise<boolean> | null = null;
+
+/** 底层初始化是否已成功完成（成功即永久就绪，超时后迟到的成功同样可观测） */
+let initializedOk = false;
+
+/** 宿主初始化可选配置 */
+export interface EnsureExtHostOptions {
+	/** 初始化超时上限（毫秒；缺省不设超时，仅正整数生效） */
+	timeoutMs?: number;
+}
+
 /** 本次会话是否已装配工作区桥（开关启用且 override 已并入 initialize） */
 let workspaceBridgeActive = false;
 
@@ -379,11 +391,18 @@ function collectExtSyncServiceOverrides(): Record<string, unknown> {
  * 用 `updateUserConfiguration` 而非 `initUserConfiguration`：后者按官方约定只能在服务就绪前调用，
  * 而它的内部实现依赖服务定位，在 `initialize` 之前 await 会与服务就绪互等（实测导致 IDE 入口挂起、首屏空白）。
  */
-export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Promise<boolean> {
+export function ensureExtHostInitialized(
+	deps?: ExtHostBootstrapDeps,
+	options?: EnsureExtHostOptions
+): Promise<boolean> {
+	if (initializedOk) {
+		return Promise.resolve(true);
+	}
 	if (initializePromise) {
 		return initializePromise;
 	}
-	initializePromise = (async () => {
+	// info 复用底层初始化任务：超时只结束包装 Promise，不重新发起官方 initialize（重复调用会因服务已初始化而报错）
+	const runInitialize = async (): Promise<boolean> => {
 		// info 容器在服务构造时读取（LayoutService 构造默认取 workbench 容器），故须在 initialize 时传入
 		const container =
 			deps?.getWorkbenchContainer?.() ?? (typeof document === 'undefined' ? undefined : document.body);
@@ -405,7 +424,8 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		const logInit = (message: string) => {
 			forwardConsoleToOutputChannel('info', [message]);
 			logInitRaw(message);
-		};		if (isNodeProcessHost()) {
+		};
+		if (isNodeProcessHost()) {
 			workerExtensionHostEnabled = await detectWebOnlyInstalledExtension(deps);
 			logInit(
 				`[ext-host] 浏览器扩展宿主：${
@@ -613,13 +633,61 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 			}
 		}
 		return true;
-	})().catch((error: unknown) => {
-		// info 宿主不可用时保留 IDE 可用性：编辑器与既有 LSP 不依赖扩展宿主
-		initializePromise = null;
-		console.error('[ext-host] 宿主初始化失败:', error);
-		return false;
+	};
+	let run = initializeRun;
+	if (!run) {
+		run = runInitialize()
+			.catch((error: unknown) => {
+				// info 宿主不可用时保留 IDE 可用性：编辑器与既有 LSP 不依赖扩展宿主
+				console.error('[ext-host] 宿主初始化失败:', error);
+				// info 显式失败允许后续重试：清空底层任务；已成功初始化则由 initializedOk 永久短路
+				initializeRun = null;
+				return false;
+			})
+			.then((ok) => {
+				if (ok) {
+					initializedOk = true;
+				}
+				return ok;
+			});
+		initializeRun = run;
+	}
+	// info 收敛：失败时复位当前包装缓存，允许下一次调用复用或重建底层任务
+	const settle = (ok: boolean): boolean => {
+		if (!ok && initializePromise === pending) {
+			initializePromise = null;
+		}
+		return ok;
+	};
+	const timeoutMs = options?.timeoutMs;
+	let pending: Promise<boolean>;
+	if (typeof timeoutMs !== 'number' || timeoutMs <= 0) {
+		pending = run.then(settle);
+		initializePromise = pending;
+		return pending;
+	}
+	pending = new Promise<boolean>((resolve) => {
+		let settled = false;
+		/** 收敛一次并清理超时定时器 */
+		const finish = (ok: boolean): void => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			if (timer !== undefined) {
+				clearTimeout(timer);
+			}
+			resolve(settle(ok));
+		};
+		/** 初始化超时兜底定时器 */
+		const timer = setTimeout(() => {
+			console.warn(`[ext-host] 宿主初始化超时（${timeoutMs}ms），按失败降级并允许重试`);
+			finish(false);
+		}, timeoutMs);
+		void run.then(finish, () => finish(false));
 	});
-	return initializePromise;
+	initializePromise = pending;
+	return pending;
 }
 
 /**
@@ -949,6 +1017,8 @@ export async function bootstrapExtHost(deps: ExtHostBootstrapDeps): Promise<ExtH
 /** 供测试与重载场景复位内部状态（生产不调用） */
 export function resetExtHostStateForTest(): void {
 	initializePromise = null;
+	initializeRun = null;
+	initializedOk = false;
 	extensionServicePromise = null;
 	nodeProcessHostOverride = null;
 	desktopKindPickerInstalled = false;

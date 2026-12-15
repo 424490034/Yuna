@@ -116,6 +116,7 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
         pluginId,
         modulePath,
         config: input.config,
+        ...(input.scope !== undefined ? { scope: input.scope } : {}),
       });
       // info 登记插件声明的 Config schema：配置面板按此渲染字段与校验取值
       const exports = readPluginExports(pluginId);
@@ -129,30 +130,53 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
   }
 }
 
+/** 在途停用任务（规范化安装目录 → 停用 Promise；并发停用复用同一任务） */
+const deactivating = new Map<string, Promise<boolean>>();
+
 /**
  * 停用 cordis 插件（回收运行时条目与其全部贡献）
+ *
+ * 激活记录在卸载完成后才删除：卸载期间其余聚合口仍可观测到归属，
+ * 并发停用同一目录复用在途任务，避免重复卸载与竞态。
  *
  * @param installDir 插件安装目录
  * @returns 是否存在可停用的激活记录
  */
-export async function deactivateCordisPlugin(installDir: string): Promise<boolean> {
-  const record = getActivationRecord(installDir);
-  if (!record) {
-    return false;
+export function deactivateCordisPlugin(installDir: string): Promise<boolean> {
+  const key = path.resolve(installDir);
+  const pending = deactivating.get(key);
+  if (pending) {
+    return pending;
   }
-  deleteActivationRecord(installDir);
-  try {
-    await removePlugin(record.pluginId);
-  } catch (error) {
-    aiLogger.warn(
-      `[cordis] plugin "${record.pluginId}" deactivation failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-  }
-  // info 清空该插件的 schema 登记（配置值保留，重新启用后继续生效）
-  registerPluginConfigSchema(installDir, undefined);
-  return true;
+  const task = (async (): Promise<boolean> => {
+    const record = getActivationRecord(installDir);
+    if (!record) {
+      return false;
+    }
+    try {
+      await removePlugin(record.pluginId);
+    } catch (error) {
+      aiLogger.warn(
+        `[cordis] plugin "${record.pluginId}" deactivation failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    } finally {
+      // info 卸载完成（或失败）后再删除激活记录，停用过程保持可观测
+      deleteActivationRecord(installDir);
+    }
+    // info 清空该插件的 schema 登记（配置值保留，重新启用后继续生效）
+    registerPluginConfigSchema(installDir, undefined);
+    return true;
+  })();
+  deactivating.set(key, task);
+  const cleanup = (): void => {
+    if (deactivating.get(key) === task) {
+      deactivating.delete(key);
+    }
+  };
+  void task.then(cleanup, cleanup);
+  return task;
 }
 
 /**
@@ -160,7 +184,7 @@ export async function deactivateCordisPlugin(installDir: string): Promise<boolea
  *
  * @returns 激活记录数组
  */
-export function listCordisActivations(): Array<{ installDir: string } & { pluginId: string; modulePath: string; config: unknown }> {
+export function listCordisActivations(): Array<{ installDir: string } & { pluginId: string; modulePath: string; config: unknown; scope?: 'user' | 'project' }> {
   return listActivationEntries();
 }
 

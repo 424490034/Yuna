@@ -599,7 +599,14 @@ export function readPluginExports(id: string): Record<string, unknown> | undefin
  */
 export async function removePlugin(id: string): Promise<void> {
   // info 串行化：避免与并发启用交错时把新插件的贡献一并清空
-  return enqueueLifecycle(`remove:${id}`, () => removePluginUnsafe(id));
+  // info 无论条目是否仍在索引内，移除后统一回收宿主侧服务与贡献（幂等）
+  return enqueueLifecycle(`remove:${id}`, async () => {
+    try {
+      await removePluginUnsafe(id);
+    } finally {
+      releaseCordisPluginServices(id);
+    }
+  });
 }
 
 /**
@@ -626,9 +633,6 @@ async function removePluginUnsafe(id: string): Promise<void> {
     await loader.await();
   } catch (error) {
     aiLogger.warn(`[cordis] remove plugin "${id}" failed: ${toError(error).message}`);
-  } finally {
-    // info 无论卸载是否报错都回收服务与贡献，避免残留孤儿条目
-    releaseCordisPluginServices(id);
   }
 }
 

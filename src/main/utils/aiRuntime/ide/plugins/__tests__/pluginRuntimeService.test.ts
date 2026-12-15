@@ -17,7 +17,15 @@ import { collectAgentItemsFromPaths, collectCommandItems, collectMcpServers, col
 import { firstMarkdownHeading, readTextFileSafe, resolvePathWithinRoot, stripSimpleFrontmatter } from '../pluginMarkdown';
 import { writeJsonAtomic } from '../pluginFs';
 import { disposeCordisContributions, registerCordisSkill } from '../cordis/cordisContributionRegistry';
+import { runInPluginScope } from '../cordis/services/cordisServiceHost';
 import { activateWorkflow, resetWorkflowActivations } from '../workflow/workflowActivationRegistry';
+
+import { setCordisLlmRuntimeSource, resetCordisLlmRuntimeSource } from '../cordis/cordisLlmModelsRegistry';
+
+// info 仅模拟 IDE 投影来源判定：本文件验证运行态模型聚合过滤内部投影模型
+jest.mock('../cordis/services/cordisLlmPiAiBridge', () => ({
+  isIdeProjectedProviderId: (providerId: string) => providerId === 'ide-account',
+}));
 
 // info mock electron logger 链（app.getPath 由 electron mock 提供）
 jest.mock('electron', () => ({
@@ -422,5 +430,88 @@ describe('贡献路径声明回退（Claude 官方规范约定目录）', () => 
     expect(runtime.skills.some((s) => s.slug === 'alpha' && s.pluginSourceName === 'official')).toBe(true);
     expect(runtime.commands.map((c) => c.slash)).toContain('deploy');
     expect(runtime.skills.some((s) => s.slug === 'reviewer' && s.pluginSourceKind === 'agent')).toBe(true);
+  });
+
+  test('模型聚合过滤 IDE 账号投影模型，保留 cordis 内置与第三方插件模型', async () => {
+    const modelsByProvider: Record<string, Array<{ id: string; name: string }>> = {
+      'ide-account': [{ id: 'mock-chat', name: 'Mock Chat' }],
+      'deepseek-official': [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
+      'third-party': [{ id: 'ext-model', name: 'Ext Model' }],
+    };
+    setCordisLlmRuntimeSource({
+      llm: {
+        listProviders: () => [
+          { id: 'ide-account', name: 'IDE Account' },
+          { id: 'deepseek-official', name: 'DeepSeek Official' },
+          { id: 'third-party', name: 'Third Party' },
+        ],
+        listModels: async (provider: string) => modelsByProvider[provider] ?? [],
+      },
+    });
+    try {
+      const runtime = await getPluginRuntimeState(tmpRoot, { userPluginsRoot, overrides: {} });
+      const providers = runtime.models.map((model) => model.provider);
+      expect(providers).not.toContain('ide-account');
+      expect(providers).toEqual(expect.arrayContaining(['deepseek-official', 'third-party']));
+      expect(runtime.models.some((model) => model.id === 'plm-ide-account:mock-chat')).toBe(false);
+    } finally {
+      resetCordisLlmRuntimeSource();
+    }
+  });
+
+  test('工作区作用域过滤外来 project 插件贡献与模型，保留全局与内置贡献', async () => {
+    registerCordisSkill({
+      slug: 'flow-global',
+      name: 'flow-global',
+      description: 'global',
+      content: 'global content',
+      pluginId: 'flow',
+    });
+    registerCordisSkill({
+      slug: 'foreign-project',
+      name: 'foreign-project',
+      description: 'foreign',
+      content: 'foreign content',
+      pluginId: 'dsh-connect-trae#project',
+    });
+    /** provider 目录（registerAdapter 记录归属） */
+    const providers: Record<string, { id: string; name: string }> = {
+      builtin: { id: 'builtin', name: 'Builtin' },
+    };
+    const fakeLlm = {
+      listProviders: () => Object.values(providers),
+      listModels: async (provider: string) => [{ id: `${provider}-model`, name: `${provider} model` }],
+      registerAdapter: (routes: string[]) => {
+        for (const route of routes) {
+          providers[route] = { id: route, name: route };
+        }
+        const handle = (() => {
+          for (const route of routes) {
+            delete providers[route];
+          }
+        }) as ((...args: unknown[]) => unknown) & { replace?: (next: string[]) => void };
+        handle.replace = (next: string[]) => {
+          for (const route of next) {
+            providers[route] = { id: route, name: route };
+          }
+        };
+        return handle;
+      },
+    };
+    setCordisLlmRuntimeSource({ llm: fakeLlm });
+    try {
+      runInPluginScope('dsh-connect-trae#project', () => {
+        fakeLlm.registerAdapter(['trae']);
+      });
+      const runtime = await getPluginRuntimeState(tmpRoot, { userPluginsRoot, overrides: {} });
+      const skillSlugs = runtime.skills.map((skill) => skill.slug);
+      expect(skillSlugs).toContain('flow-global');
+      expect(skillSlugs).not.toContain('foreign-project');
+      const modelProviders = runtime.models.map((model) => model.provider);
+      expect(modelProviders).toContain('builtin');
+      expect(modelProviders).not.toContain('trae');
+    } finally {
+      resetCordisLlmRuntimeSource();
+    }
   });
 });

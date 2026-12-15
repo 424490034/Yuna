@@ -726,7 +726,10 @@ export async function buildPluginRuntimeState(workspaceRoot?: string | null): Pr
   }
   const state = await getPluginRuntimeState(ws);
   // info 运行态读取即同步激活集合：启用插件注册贡献，停用/移除插件注销贡献
-  const sync = syncPluginActivations(state.plugins.map((plugin) => ({ installDir: plugin.installDir, scope: plugin.scope })));
+  const sync = syncPluginActivations(
+    state.plugins.map((plugin) => ({ installDir: plugin.installDir, scope: plugin.scope })),
+    { workspaceRoot: ws ?? null },
+  );
   if (sync.failures.length > 0) {
     aiLogger.warn(
       `[ide-plugin] 插件激活失败已隔离: ${sync.failures.map((item) => `${item.installDir}(${item.error})`).join('；')}`,

@@ -125,11 +125,25 @@ const PI_AI_NAMESPACE = 'llm-pi-ai';
 /** 上次投影签名（providers/selection/accounts 序列化；同值跳过 settings.replace 防路由反复重注册） */
 let lastProjectionSignature: string | null = null;
 
+/** 本次投影写入 llm-pi-ai 的 provider 路由集合（IDE 账号投影来源标记，供选择器过滤内部模型） */
+const ideProjectedProviderIds = new Set<string>();
+
+/**
+ * 判定 provider 是否由 IDE 账号经 llm-pi-ai 桥接投影产生
+ *
+ * @param providerId provider 路由标识（ctx.llm provider id）
+ * @returns 是否为 IDE 账号投影来源
+ */
+export function isIdeProjectedProviderId(providerId: string): boolean {
+  return ideProjectedProviderIds.has(providerId);
+}
+
 /**
  * 重置投影签名缓存（测试与 runtime dispose 时用；下次投影必然执行）
  */
 export function resetProjectionSignature(): void {
   lastProjectionSignature = null;
+  ideProjectedProviderIds.clear();
 }
 
 /** 官方线协议词表（pi-ai PROTOCOLS；词表外协议无法直连，跳过） */
@@ -234,6 +248,11 @@ export async function projectIdeProvidersToCordis(
         `[cordis] IDE provider 账号 "${account.id}" 投影失败（已跳过该路由）: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+  // info 记录本次投影路由集合（先于签名早退更新，保证来源标记与当前 providers 同口径）
+  ideProjectedProviderIds.clear();
+  for (const providerId of Object.keys(providers)) {
+    ideProjectedProviderIds.add(providerId);
   }
   // info 投影签名去重：渲染层 models 域高频全量回写时避免 pi-ai 路由反复重注册
   const projectionSignature = JSON.stringify({

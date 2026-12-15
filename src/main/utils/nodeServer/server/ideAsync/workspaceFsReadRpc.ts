@@ -95,7 +95,7 @@ export const fsReadHandlers: WorkspaceHandlerMap = {
             target.abs,
             cut.items.map((entry) => entry.name),
             listRootKey ?? 'main',
-          )
+          ).catch(() => EMPTY_NAME_SET)
         : EMPTY_NAME_SET;
       // info 排序需要修改时间时才逐个 stat（默认排序不读元数据）
       const withMetadata = listOptions.metadata === true;

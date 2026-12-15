@@ -73,6 +73,11 @@ export interface PluginActivationSyncResult {
   /** 失败列表（隔离，不中断其他插件） */
   failures: PluginActivationFailure[];
 }
+/** 同步选项 */
+export interface PluginActivationSyncOptions {
+  /** 本次同步所属工作区根（仅停用该工作区下的项目插件，避免多窗口互相停用项目插件） */
+  workspaceRoot: string | null;
+}
 
 /** 当前激活记录（安装目录 → 记录） */
 const activations = new Map<string, PluginRuntimeActivation>();
@@ -132,7 +137,7 @@ function unregisterSettings(settingIds: readonly string[]): void {
 /** cordis 接入任务串行链（启用与停用严格按序，避免卸载晚到清空新贡献） */
 let cordisSyncChain: Promise<unknown> = Promise.resolve();
 /** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件接入 */
-const CORDIS_SYNC_TASK_TIMEOUT_MS = 180_000;
+const CORDIS_SYNC_TASK_TIMEOUT_MS = 60_000;
 
 /**
  * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
@@ -405,8 +410,26 @@ export function deactivatePlugin(installDir: string): boolean {
   }
   unregisterSettings(record.settingIds);
   activations.delete(key);
-  // info 同步从 cordis 运行时卸载并回收贡献
-  void deactivateCordisIfActive(key);
+  // info 同步从 cordis 运行时卸载并回收贡献：停用同样登记在途代次，
+  //      卸载任务串行排队并被 awaitPluginRuntimeSettledAsync 观测等待，收敛后广播刷新
+  hostActivationSeq += 1;
+  const deactivationToken = hostActivationSeq;
+  pendingHostActivations.set(key, deactivationToken);
+  void deactivateCordisIfActive(key)
+    .catch((error: unknown) => {
+      aiLogger.warn(
+        `[ide-plugin] cordis 停用任务异常 ${key}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    })
+    .finally(() => {
+      if (pendingHostActivations.get(key) !== deactivationToken) {
+        return;
+      }
+      pendingHostActivations.delete(key);
+      notifyPluginClientEntriesChanged();
+    });
   return true;
 }
 /** 停用插件（与 deactivate 同义，便于调用方表达禁用语义） */
@@ -444,12 +467,33 @@ export function reloadPlugin(target: PluginActivationTarget): PluginActivationRe
   return result;
 }
 
+/** 路径比较键（Windows 大小写不敏感） */
+function pathCompareKey(value: string): string {
+  const resolved = path.resolve(value);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/** 判断项目插件安装目录是否归属于指定工作区（位于 <workspace>/.yuna/plugins 下） */
+function isProjectPluginInWorkspace(installDir: string, workspaceRoot: string | null): boolean {
+  if (!workspaceRoot) {
+    return false;
+  }
+  const pluginsRootKey = pathCompareKey(path.join(workspaceRoot, '.yuna', 'plugins'));
+  const installKey = pathCompareKey(installDir);
+  const prefix = pluginsRootKey.endsWith(path.sep) ? pluginsRootKey : `${pluginsRootKey}${path.sep}`;
+  return installKey === pluginsRootKey || installKey.startsWith(prefix);
+}
+
 /**
  * 按目标列表同步激活状态：缺失的停用、新增的激活、失败逐条隔离。
  * @param targets 期望保持激活的插件
+ * @param options 工作区作用域选项（给出时仅停用该工作区下的项目插件，避免多窗口互停）
  * @returns 同步结果
  */
-export function syncPluginActivations(targets: readonly PluginActivationTarget[]): PluginActivationSyncResult {
+export function syncPluginActivations(
+  targets: readonly PluginActivationTarget[],
+  options?: PluginActivationSyncOptions,
+): PluginActivationSyncResult {
   // info 激活边界守卫：空 installDir 不是激活对象（cordis 聚合视图无安装目录，
   //      误入会让相对路径解析落到进程 cwd 触发大目录扫描）
   const desired = new Map<string, PluginRuntimeScope>();
@@ -459,12 +503,18 @@ export function syncPluginActivations(targets: readonly PluginActivationTarget[]
     }
     desired.set(activationKey(target.installDir), target.scope);
   }
+  const scoped = options !== undefined;
+  const workspaceRoot = options?.workspaceRoot ?? null;
   const deactivated: string[] = [];
   for (const [key, record] of activations) {
-    if (desired.get(key) !== record.scope) {
-      deactivatePlugin(key);
-      deactivated.push(key);
+    if (desired.get(key) === record.scope) {
+      continue;
     }
+    if (scoped && record.scope === 'project' && !isProjectPluginInWorkspace(record.installDir, workspaceRoot)) {
+      continue;
+    }
+    deactivatePlugin(key);
+    deactivated.push(key);
   }
   const activated: string[] = [];
   const syncFailures: PluginActivationFailure[] = [];
@@ -517,5 +567,6 @@ export function clearPluginRuntimeActivations(): void {
   activations.clear();
   failures.clear();
   pendingHostActivations.clear();
+  hostActivationSeq += 1;
 }
 

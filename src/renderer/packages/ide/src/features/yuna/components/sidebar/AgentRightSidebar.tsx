@@ -118,6 +118,10 @@ export type AgentRightSidebarProps = {
 	onRevertTurnEdits: (relPaths: string[]) => Promise<number>;
 	/** info 选中插件 tab 的插件 id（null/未传回落首个 sidebar.right.tab 注册项） */
 	pluginTabPluginId?: string | null;
+	/** info 右侧栏宽度拖拽入口（plugin-tab 面板左缘可见拖拽条复用同一 rail 宽度体系） */
+	onResizeStart?: (e: React.MouseEvent) => void;
+	/** info 右侧栏宽度双击重置入口（与主分隔条双击重置行为一致） */
+	onResizeReset?: () => void;
 };
 
 /** 右侧栏头部 icon tabs：plan 入口 + 关闭按钮（各 agent 侧栏视图共用） */
@@ -651,6 +655,8 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	onKeepTurnEdits,
 	onRevertTurnEdits,
 	pluginTabPluginId,
+	onResizeStart,
+	onResizeReset,
 }: AgentRightSidebarProps) {
 	const { t } = useAppShellChromeCore();
 
@@ -825,6 +831,28 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 		const selectedPluginTabId = selectedPluginTab?.pluginId ?? null;
 		content = open ? (
 			<div className="ref-plugin-tab-shell">
+				{/* info 左缘拖拽条：与主分隔条共用 rail 宽度状态，提供足够命中区域 */}
+				{onResizeStart ? (
+					<div
+						className="ref-plugin-tab-resize-handle"
+						role="separator"
+						aria-orientation="vertical"
+						aria-label={t('app.resizeRightAria')}
+						title={t('app.resizeRightTitle')}
+						onMouseDown={onResizeStart}
+						onDoubleClick={onResizeReset}
+					/>
+				) : null}
+				{/* info 关闭按钮：复用团队侧栏关闭按钮外观，关闭右栏 */}
+				<button
+					type="button"
+					className="ref-team-sidebar-close ref-plugin-tab-close"
+					onClick={closeSidebar}
+					aria-label={t('common.close')}
+					title={t('common.close')}
+				>
+					<IconCloseSmall />
+				</button>
 				{hasAgentPlanSidebarContent ? (
 					<RightSidebarTabs
 						t={t}

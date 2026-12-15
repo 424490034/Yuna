@@ -45,16 +45,19 @@ import {
 } from './pluginContributionExtended';
 import { registerPluginSettingDefinitions } from './pluginSettingsRegistration';
 import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
-import { buildPluginRuntimeCacheKey } from './pluginProjectScopeCore';
-import { pluginContentRootFromManifestPath } from './pluginFs';
+import { buildPluginRuntimeCacheKey, isPathInsidePluginRoot } from './pluginProjectScopeCore';
+import { pluginContentRootFromManifestPath, readCordisPackageMetaSync } from './pluginFs';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import { getCordisContributionVersion } from './cordis/cordisContributionRegistry';
 import {
   cordisLlmModelEntryId,
+  getCordisLlmProviderOwner,
   listCordisLlmModels,
   setCordisLlmModelsInvalidator,
 } from './cordis/cordisLlmModelsRegistry';
+import { listActivationEntries } from './cordis/cordisActivationRegistry';
 import { cordisPluginIdFor } from './cordis/cordisPluginId';
+import { isIdeProjectedProviderId } from './cordis/services/cordisLlmPiAiBridge';
 import {
   projectCordisContributions,
   toPluginCommandItems,
@@ -501,48 +504,133 @@ function aggregatePluginState(plugins: PluginContributionView[]): PluginRuntimeS
 }
 
 /**
+ * cordis 工作区作用域过滤上下文
+ *
+ * 判定某 cordis 插件 id 是否归属其他工作区（外来 project 插件）；仅剔除外来 project
+ * 插件贡献与模型，无磁盘归属的全局/内置贡献（官方 bundle 行、测试直注册）一律保留。
+ */
+interface CordisWorkspaceScopeFilter {
+  /** 是否归属其他工作区（true 表示应从当前聚合口剔除） */
+  isForeignPluginId: (pluginId: string) => boolean;
+}
+
+/**
+ * 构造当前工作区的 cordis 作用域过滤上下文
+ *
+ * @param plugins 当前工作区扫描出的插件视图
+ * @param projectRoot 当前工作区项目插件根（null 表示无工作区）
+ * @returns 作用域过滤上下文
+ */
+function buildCordisWorkspaceScopeFilter(
+  plugins: readonly PluginContributionView[],
+  projectRoot: string | null,
+): CordisWorkspaceScopeFilter {
+  /** 当前工作区全部插件对应的 cordis 运行时 id */
+  const currentPluginIds = new Set<string>();
+  for (const plugin of plugins) {
+    if (!plugin.installDir) {
+      continue;
+    }
+    const packageName = readCordisPackageMetaSync(plugin.installDir)?.name ?? undefined;
+    currentPluginIds.add(
+      cordisPluginIdFor(plugin.installDir, {
+        ...(packageName !== undefined ? { packageName } : {}),
+        scope: plugin.scope,
+      }),
+    );
+  }
+  /** 激活记录归属其他工作区的 project 插件 id */
+  const foreignActivationIds = new Set<string>();
+  for (const entry of listActivationEntries()) {
+    if (entry.scope !== 'project') {
+      continue;
+    }
+    if (projectRoot && isPathInsidePluginRoot(entry.installDir, projectRoot)) {
+      continue;
+    }
+    foreignActivationIds.add(entry.pluginId);
+  }
+  return {
+    isForeignPluginId: (pluginId: string): boolean => {
+      if (currentPluginIds.has(pluginId)) {
+        return false;
+      }
+      // info 带 #project 后缀但非当前工作区插件：归属其他工作区项目插件
+      if (pluginId.endsWith('#project')) {
+        return true;
+      }
+      // info 无包名 project 插件 id 为目录哈希：按激活记录归属判定
+      return foreignActivationIds.has(pluginId);
+    },
+  };
+}
+
+/**
  * 收集 cordis 运行时贡献（gated 投影后的三类条目，转宿主聚合口形状）
  *
+ * @param scopeFilter 工作区作用域过滤上下文
  * @returns 工具/命令/技能三类宿主条目
  */
-function collectCordisRuntimeContributions(): {
+function collectCordisRuntimeContributions(scopeFilter: CordisWorkspaceScopeFilter): {
   tools: PluginToolItem[];
   commands: PluginCommandItem[];
   skills: PluginSkillItem[];
 } {
   const snapshot = projectCordisContributions();
+  const filtered = {
+    tools: snapshot.tools.filter((tool) => !scopeFilter.isForeignPluginId(tool.pluginId)),
+    commands: snapshot.commands.filter((command) => !scopeFilter.isForeignPluginId(command.pluginId)),
+    skills: snapshot.skills.filter((skill) => !scopeFilter.isForeignPluginId(skill.pluginId)),
+  };
   return {
-    tools: toPluginToolItems(snapshot),
-    commands: toPluginCommandItems(snapshot),
-    skills: toPluginSkillItems(snapshot),
+    tools: toPluginToolItems(filtered),
+    commands: toPluginCommandItems(filtered),
+    skills: toPluginSkillItems(filtered),
   };
 }
 
 /**
  * cordis 注册表模型条目 → 宿主聚合口模型视图（实时权威读，官方语义）
  *
+ * @param scopeFilter 工作区作用域过滤上下文
  * @returns 插件模型条目视图数组
  */
-async function toPluginModelEntryViews(): Promise<PluginModelEntryView[]> {
+async function toPluginModelEntryViews(
+  scopeFilter: CordisWorkspaceScopeFilter,
+): Promise<PluginModelEntryView[]> {
   const entries = await listCordisLlmModels();
-  return entries.map((entry) => ({
-    id: cordisLlmModelEntryId(entry.provider, entry.modelId),
-    provider: entry.provider,
-    providerName: entry.providerName,
-    modelName: entry.modelName,
-    ...(entry.description !== undefined ? { description: entry.description } : {}),
-  }));
+  // info 过滤 IDE 账号经 llm-pi-ai 投影产生的内部模型，保留 cordis 内置与第三方插件模型；
+  // info 同时剔除归属其他工作区的 project 插件模型
+  return entries
+    .filter((entry) => {
+      if (isIdeProjectedProviderId(entry.provider)) {
+        return false;
+      }
+      const owner = getCordisLlmProviderOwner(entry.provider);
+      return !(owner && scopeFilter.isForeignPluginId(owner));
+    })
+    .map((entry) => ({
+      id: cordisLlmModelEntryId(entry.provider, entry.modelId),
+      provider: entry.provider,
+      providerName: entry.providerName,
+      modelName: entry.modelName,
+      ...(entry.description !== undefined ? { description: entry.description } : {}),
+    }));
 }
 
 /**
  * 合并 cordis 贡献进磁盘扫描结果（同名以磁盘插件优先，cordis 条目去重后追加）
  *
  * @param base 磁盘扫描聚合结果
+ * @param scopeFilter 工作区作用域过滤上下文
  * @returns 合并后的运行态
  */
-async function mergeCordisContributions(base: PluginRuntimeState): Promise<PluginRuntimeState> {
-  const cordis = collectCordisRuntimeContributions();
-  const pluginModels = await toPluginModelEntryViews();
+async function mergeCordisContributions(
+  base: PluginRuntimeState,
+  scopeFilter: CordisWorkspaceScopeFilter,
+): Promise<PluginRuntimeState> {
+  const cordis = collectCordisRuntimeContributions(scopeFilter);
+  const pluginModels = await toPluginModelEntryViews(scopeFilter);
   // info 早退判定纳入 models：仅模型变化时也要合并，避免空工具/命令/技能提前返回丢模型
   if (
     cordis.tools.length === 0 &&
@@ -620,9 +708,18 @@ function mergeCordisPluginViews(
   // info 避免同一插件在面板出现「磁盘卡片 + cordis 卡片」两份
   const viewByInstallDirPluginId = new Map<string, PluginContributionView>();
   for (const plugin of basePlugins) {
-    if (plugin.installDir) {
-      viewByInstallDirPluginId.set(cordisPluginIdFor(plugin.installDir), plugin);
+    if (!plugin.installDir) {
+      continue;
     }
+    // info 运行时 id 口径：包名优先 + project 域后缀（与激活编排 cordisPluginIdFor 保持一致）
+    const packageName = readCordisPackageMetaSync(plugin.installDir)?.name ?? undefined;
+    viewByInstallDirPluginId.set(
+      cordisPluginIdFor(plugin.installDir, {
+        ...(packageName !== undefined ? { packageName } : {}),
+        scope: plugin.scope,
+      }),
+      plugin,
+    );
   }
   const cordisViews: PluginContributionView[] = [];
   for (const [pluginId, view] of byPluginId) {
@@ -692,13 +789,18 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   const overrides = options?.overrides ?? runtimeProviders.getOverrides();
   // info cordis 贡献版本参与缓存键：插件启停/注册变化时自动重算
   const cordisVersion = getCordisContributionVersion();
+  // info 工作区激活插件作用域签名：激活记录（域/目录/运行时 id）变化时缓存失效
+  const activationScopeKey = listActivationEntries()
+    .map((entry) => `${entry.installDir}\u0000${entry.pluginId}\u0000${entry.scope ?? ''}`)
+    .sort()
+    .join('\u0001');
   const cacheKey = buildPluginRuntimeCacheKey({
     discoveryVersion: getPluginDiscoveryVersion(),
     workspaceRoot,
     userPluginsRoot: userRoot,
     // info 聚合口为全量投影（含 gate 标记透传），per-thread 门控过滤由消费点执行，
     // info 因此缓存键不包含激活工作流状态（激活变化无需重扫盘）
-    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}`,
+    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}#a${activationScopeKey}`,
   });
   if (runtimeCache && runtimeCache.key === cacheKey) {
     return runtimeCache.state;
@@ -707,10 +809,14 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   // info LSP 贡献与生效链路共用加载器，确保运行态可见五类贡献
   await attachLspContributions(plugins);
   const baseState = aggregatePluginState(plugins);
-  const state: PluginRuntimeState = await mergeCordisContributions({
-    ...baseState,
-    mcpServers: applyPluginMcpOverrides(baseState.mcpServers, overrides),
-  });
+  const scopeFilter = buildCordisWorkspaceScopeFilter(plugins, projectRoot);
+  const state: PluginRuntimeState = await mergeCordisContributions(
+    {
+      ...baseState,
+      mcpServers: applyPluginMcpOverrides(baseState.mcpServers, overrides),
+    },
+    scopeFilter,
+  );
   // info 插件设置声明注册（幂等；失败只记录不影响运行态聚合）
   try {
     const registration = registerPluginSettingDefinitions(state.settings);

@@ -3,7 +3,7 @@
  * fs:listDir 拉取、模型 diff 合入、根目录错误标记、确保已加载与手动刷新。
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ExplorerModel } from '../explorerModel';
 import type { DirListData } from '../types';
 import type { TreeRestoreLoadStatus } from '../useTreeStateRestore';
@@ -47,7 +47,7 @@ export type UseExplorerDirLoaderResult = {
 	rootErrorKeys: ReadonlySet<string>;
 	/** 根失联集合（exists=false / folderMissing；与加载失败同源于根状态表） */
 	missingRootKeys: ReadonlySet<string>;
-	/** 拉取目录并合入模型（失败静默缓存空态防抖动） */
+	/** 拉取目录并合入模型（失败不缓存空态，保持可重试；并发同目录请求合并） */
 	fetchDir: (rootKey: string, rel: string) => Promise<TreeRestoreLoadStatus>;
 	/** 确保目录已加载并返回结果状态 */
 	ensureDirLoadedStatus: (rootKey: string, rel: string) => Promise<TreeRestoreLoadStatus>;
@@ -65,6 +65,8 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 	const { modelRef, paramsRef, bumpVersion, roots, folderMissing, rootKey: singleRootKey } = p;
 	/** 根目录加载失败集合（根状态表的可变部分） */
 	const [failedRootKeys, setFailedRootKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
+	/** 进行中的目录请求（key = rootKey + rel；并发同目录请求合并为一次） */
+	const inflightRef = useRef<Map<string, Promise<TreeRestoreLoadStatus>>>(new Map());
 
 	/** 根状态表（唯一真源：exists=false/folderMissing 记为失联，加载失败记为 failed） */
 	const rootStatus = useMemo(() => {
@@ -130,7 +132,7 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 	);
 
 	/**
-	 * 拉取目录并合入模型（成功 diff 复用引用；失败静默缓存空态防抖动）。
+	 * 拉取目录并合入模型（成功 diff 复用引用；失败不写空态，保持未加载以便后续重试）。
 	 * @returns 加载结果状态（not-found=协议明确失败，供恢复器清理陈旧展开键）
 	 */
 	const fetchDir = useCallback(
@@ -139,45 +141,67 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 			if (!shell) {
 				return 'skipped';
 			}
-			try {
-				const data = await shell.invoke('fs:listDir', rel, {
-					rootKey,
-					// info 仅 modified 排序需要逐条 mtime，其余排序不读元数据
-					metadata: paramsRef.current.sortOrder === 'modified',
-					excludePatterns: paramsRef.current.filesExcludePatterns ?? [],
-					// info 置灰开关关闭时跳过 ignored 标记：主进程不再执行 git check-ignore
-					ignored: paramsRef.current.markGitIgnored !== false,
-					visibleRels: paramsRef.current.visibleRelsByRoot?.[rootKey] ?? [],
-				});
-				if (isDirListData(data)) {
-					modelRef.current?.loadDir(rootKey, rel, {
-						entries: data.entries,
-						truncated: !!data.truncated,
-						total: data.total ?? data.entries.length,
-					});
-					if (rel === '') {
-						setRootError(rootKey, false);
-					}
-					bumpVersion();
-					return 'loaded';
-				}
-				// 协议返回 ok:false（目录已不存在/越界/不可读）：按 not-found 处理，便于清理陈旧展开键
-				if (data && typeof data === 'object' && (data as { ok?: unknown }).ok === false) {
-					reportLoadFailure(rootKey, rel);
-					return 'not-found';
-				}
-				reportLoadFailure(rootKey, rel);
-				return 'failed';
-			} catch {
-				// 加载失败：已加载目录保留旧 children 等待下次 fsEpoch 重试；未加载目录缓存空态防抖动
-				const node = modelRef.current?.getNode(rootKey, rel);
-				if (node && !node.loaded) {
-					modelRef.current?.loadDir(rootKey, rel, { entries: [], truncated: false, total: 0 });
-					bumpVersion();
-				}
-				reportLoadFailure(rootKey, rel);
-				return 'failed';
+			/** 影响目录结果的参数快照（参数变化后的刷新不得复用旧参数在途请求） */
+			const currentParams = paramsRef.current;
+			/** 同目录同参数请求合并键 */
+			const key = [
+				rootKey,
+				rel,
+				currentParams.sortOrder ?? '',
+				currentParams.markGitIgnored !== false ? '1' : '0',
+				(currentParams.filesExcludePatterns ?? []).join('\u0001'),
+				(currentParams.visibleRelsByRoot?.[rootKey] ?? []).join('\u0001'),
+			].join('\u0000');
+			/** 已有同目录同参数请求时直接复用（避免 fsEpoch 刷新与懒加载并发重复拉取） */
+			const pending = inflightRef.current.get(key);
+			if (pending) {
+				return pending;
 			}
+			/** 本轮目录拉取任务（内部吞掉异常并返回状态，保证不 reject） */
+			const task = (async (): Promise<TreeRestoreLoadStatus> => {
+				try {
+					const data = await shell.invoke('fs:listDir', rel, {
+						rootKey,
+						// info 仅 modified 排序需要逐条 mtime，其余排序不读元数据
+						metadata: currentParams.sortOrder === 'modified',
+						excludePatterns: currentParams.filesExcludePatterns ?? [],
+						// info 置灰开关关闭时跳过 ignored 标记：主进程不再执行 git check-ignore
+						ignored: currentParams.markGitIgnored !== false,
+						visibleRels: currentParams.visibleRelsByRoot?.[rootKey] ?? [],
+					});
+					if (isDirListData(data)) {
+						modelRef.current?.loadDir(rootKey, rel, {
+							entries: data.entries,
+							truncated: !!data.truncated,
+							total: data.total ?? data.entries.length,
+						});
+						if (rel === '') {
+							setRootError(rootKey, false);
+						}
+						bumpVersion();
+						return 'loaded';
+					}
+					// 协议返回 ok:false（目录已不存在/越界/不可读）：按 not-found 处理，便于清理陈旧展开键
+					if (data && typeof data === 'object' && (data as { ok?: unknown }).ok === false) {
+						reportLoadFailure(rootKey, rel);
+						return 'not-found';
+					}
+					reportLoadFailure(rootKey, rel);
+					return 'failed';
+				} catch {
+					// 加载失败：不写入空态（已加载目录保留旧 children，未加载目录保持未加载）
+					// 后续展开/fsEpoch/手动刷新均可重新发起加载，不会永久停留在空目录
+					reportLoadFailure(rootKey, rel);
+					return 'failed';
+				}
+			})();
+			inflightRef.current.set(key, task);
+			void task.finally(() => {
+				if (inflightRef.current.get(key) === task) {
+					inflightRef.current.delete(key);
+				}
+			});
+			return task;
 		},
 		[bumpVersion, modelRef, paramsRef, reportLoadFailure, setRootError],
 	);
@@ -205,16 +229,34 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 		[ensureDirLoadedStatus],
 	);
 
-	/** 手动刷新：重拉全部已加载目录 */
+	/** 手动刷新并发上限（避免目录很多时同时压满 nodeServer 请求） */
+	const REFRESH_CONCURRENCY = 4;
+
+	/** 手动刷新：重拉全部已加载目录（限流并合并同目录在途请求） */
 	const refresh = useCallback(() => {
 		void (async () => {
 			const model = modelRef.current;
 			if (!model) {
 				return;
 			}
-			for (const d of model.getLoadedDirs()) {
-				await fetchDir(d.rootKey, d.rel);
-			}
+			/** 待重拉目录队列 */
+			const queue = model.getLoadedDirs();
+			/** 当前并发槽位数 */
+			let cursor = 0;
+			/** 单个并发工作协程（按游标领取目录） */
+			const worker = async (): Promise<void> => {
+				while (cursor < queue.length) {
+					const dir = queue[cursor];
+					cursor += 1;
+					if (!dir) {
+						return;
+					}
+					await fetchDir(dir.rootKey, dir.rel);
+				}
+			};
+			await Promise.all(
+				Array.from({ length: Math.min(REFRESH_CONCURRENCY, queue.length) }, () => worker()),
+			);
 		})();
 	}, [fetchDir, modelRef]);
 

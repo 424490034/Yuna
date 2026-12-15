@@ -21,9 +21,16 @@ jest.mock('../pluginDependencyMaterialize', () => ({
   ensurePluginDependenciesMaterializedAsync: jest.fn(async () => ({ ok: true, root: '' })),
 }));
 
+/** 窗口 id → 工作区根（测试按窗口切换工作区） */
+const mockWindowRoots = new Map<string, string | null>();
+
 jest.mock('../../../../nodeServer/server/ideAsync/workspaceRpc', () => ({
   readIdeWorkspaceRoot: () => null,
-  readIdeRootForWindow: () => null,
+  readIdeRootForWindow: (winId?: string) => (winId ? mockWindowRoots.get(winId) ?? null : null),
+}));
+
+jest.mock('../../../../nodeServer/server/ideAsync/workspaceWindowRoots', () => ({
+  readIdeRootForWindow: (winId?: string) => (winId ? mockWindowRoots.get(winId) ?? null : null),
 }));
 
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
@@ -37,6 +44,7 @@ import { clearIdePluginStore, setUserPluginsRoot } from '../PluginManagerService
 import {
   awaitPluginRuntimeSettledAsync,
   clearPluginRuntimeActivations,
+  getPluginActivation,
 } from '../pluginRuntimeController';
 
 /** 临时目录集合 */
@@ -75,15 +83,21 @@ async function writeDshPluginDir(dir: string): Promise<void> {
 }
 
 /** 读取客户端入口清单 */
-async function getClientEntries(): Promise<Array<{ pluginName: string; installDir: string }>> {
+async function getClientEntries(
+  yunaWinId?: string,
+): Promise<{ entries: Array<{ pluginName: string; installDir: string }>; workspaceRoot?: string | null }> {
   const response = await pluginRpcHandler(
     makeProps({
       action: 'plugins:getClientEntries',
+      ...(yunaWinId ? { yunaWinId } : {}),
       payload: { baseUrl: 'http://127.0.0.1:15000/api' },
     }),
   );
   expect(response.ok).toBe(true);
-  return (response.entries ?? []) as Array<{ pluginName: string; installDir: string }>;
+  return {
+    entries: (response.entries ?? []) as Array<{ pluginName: string; installDir: string }>,
+    workspaceRoot: (response.workspaceRoot ?? null) as string | null,
+  };
 }
 
 beforeEach(async () => {
@@ -122,7 +136,7 @@ describe('plugins:getClientEntries 宿主就绪门控', () => {
     );
 
     const pendingEntries = await getClientEntries();
-    expect(pendingEntries.some((entry) => entry.pluginName === 'demo')).toBe(false);
+    expect(pendingEntries.entries.some((entry) => entry.pluginName === 'demo')).toBe(false);
 
     releaseActivation({ ok: true, active: true });
     await awaitPluginRuntimeSettledAsync();
@@ -136,6 +150,61 @@ describe('plugins:getClientEntries 宿主就绪门控', () => {
     expect(broadcastToYunaWindows).toHaveBeenCalledWith('yuna-shell:pluginsChanged');
 
     const readyEntries = await getClientEntries();
-    expect(readyEntries.some((entry) => entry.pluginName === 'demo')).toBe(true);
+    expect(readyEntries.entries.some((entry) => entry.pluginName === 'demo')).toBe(true);
+  });
+
+  test('响应携带工作区根，切换工作区后项目插件清单互不残留', async () => {
+    const userRoot = await createTempDir('yuna-rpc-entries-user-');
+    setUserPluginsRoot(userRoot);
+    const workspaceA = await createTempDir('yuna-rpc-ws-a-');
+    const workspaceB = await createTempDir('yuna-rpc-ws-b-');
+    await writeDshPluginDir(path.join(workspaceA, '.yuna', 'plugins', 'only-a'));
+    await writeDshPluginDir(path.join(workspaceB, '.yuna', 'plugins', 'only-b'));
+    mockWindowRoots.set('win-1', workspaceA);
+    // info 首轮触发宿主激活（在途门控拦截），收敛后再次拉取可见
+    await getClientEntries('win-1');
+    await awaitPluginRuntimeSettledAsync();
+    const entriesA = await getClientEntries('win-1');
+    expect(entriesA.workspaceRoot).toBe(workspaceA);
+    expect(entriesA.entries.some((entry) => entry.installDir.includes('only-a'))).toBe(true);
+    expect(entriesA.entries.some((entry) => entry.installDir.includes('only-b'))).toBe(false);
+
+    mockWindowRoots.set('win-1', workspaceB);
+    await getClientEntries('win-1');
+    await awaitPluginRuntimeSettledAsync();
+    const entriesB = await getClientEntries('win-1');
+    expect(entriesB.workspaceRoot).toBe(workspaceB);
+    expect(entriesB.entries.some((entry) => entry.installDir.includes('only-b'))).toBe(true);
+    expect(entriesB.entries.some((entry) => entry.installDir.includes('only-a'))).toBe(false);
+  });
+
+  test('多窗口不同工作区的项目插件激活互不停用', async () => {
+    const userRoot = await createTempDir('yuna-rpc-entries-user-');
+    setUserPluginsRoot(userRoot);
+    const workspaceA = await createTempDir('yuna-rpc-ws-a-');
+    const workspaceB = await createTempDir('yuna-rpc-ws-b-');
+    const pluginA = path.join(workspaceA, '.yuna', 'plugins', 'only-a');
+    const pluginB = path.join(workspaceB, '.yuna', 'plugins', 'only-b');
+    await writeDshPluginDir(pluginA);
+    await writeDshPluginDir(pluginB);
+    mockWindowRoots.set('win-a', workspaceA);
+    mockWindowRoots.set('win-b', workspaceB);
+
+    // info 两个窗口分别激活各自工作区项目插件（首轮在途门控后二次拉取收敛）
+    await getClientEntries('win-a');
+    await awaitPluginRuntimeSettledAsync();
+    await getClientEntries('win-a');
+    await getClientEntries('win-b');
+    await awaitPluginRuntimeSettledAsync();
+    await getClientEntries('win-b');
+    expect(getPluginActivation(pluginA)).toBeDefined();
+    expect(getPluginActivation(pluginB)).toBeDefined();
+
+    // info 窗口 A 再次同步清单时不得把窗口 B 的项目插件停用
+    await getClientEntries('win-a');
+    await awaitPluginRuntimeSettledAsync();
+    expect(mockDeactivateCordisPlugin).not.toHaveBeenCalledWith(pluginB);
+    expect(getPluginActivation(pluginA)).toBeDefined();
+    expect(getPluginActivation(pluginB)).toBeDefined();
   });
 });

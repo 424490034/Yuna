@@ -9,6 +9,9 @@ import type { ExplorerModel } from '../explorerModel';
 import type { TreeRestoreLoadStatus } from '../useTreeStateRestore';
 import type { UseExplorerModelParams } from './useExplorerModelTypes';
 
+/** fsEpoch 重拉并发上限（避免文件监听抖动时同时压满 nodeServer 请求） */
+const EPOCH_REFRESH_CONCURRENCY = 4;
+
 /** hook 参数 */
 export type UseExplorerRootsSyncParams = {
 	/** 多根模型引用 */
@@ -29,12 +32,47 @@ export type UseExplorerRootsSyncParams = {
 	fetchDir: (rootKey: string, rel: string) => Promise<TreeRestoreLoadStatus>;
 };
 
+/** 重拉目标目录（rootKey + rel） */
+type RefreshTarget = { rootKey: string; rel: string };
+
+/**
+ * 限流执行目录重拉队列（每完成一个再领下一个；清理后停止领取）。
+ * @param targets 待重拉目录清单
+ * @param fetchDir 目录拉取函数
+ * @param isCancelled 是否已取消
+ */
+async function refreshTargetsBounded(
+	targets: readonly RefreshTarget[],
+	fetchDir: (rootKey: string, rel: string) => Promise<TreeRestoreLoadStatus>,
+	isCancelled: () => boolean,
+): Promise<void> {
+	/** 下一个待领取下标 */
+	let cursor = 0;
+	/** 单个并发工作协程 */
+	const worker = async (): Promise<void> => {
+		while (cursor < targets.length) {
+			if (isCancelled()) {
+				return;
+			}
+			const target = targets[cursor];
+			cursor += 1;
+			if (!target) {
+				return;
+			}
+			await fetchDir(target.rootKey, target.rel);
+		}
+	};
+	await Promise.all(
+		Array.from({ length: Math.min(EPOCH_REFRESH_CONCURRENCY, targets.length) }, () => worker()),
+	);
+}
+
 /**
  * 根清单同步 hook。
  * @param p 模型引用/参数快照/根签名/刷新世代与回调
  */
 export function useExplorerRootsSync(p: UseExplorerRootsSyncParams): void {
-	const { rootsSig, fsEpoch, applyExpanded, fetchDir, bumpVersion, bumpRestoreEpoch } = p;
+	const { rootsSig, fsEpoch } = p;
 	/** 参数快照（effect 只随内容签名重启，读取最新根清单） */
 	const latestRef = useRef(p);
 	latestRef.current = p;
@@ -43,9 +81,9 @@ export function useExplorerRootsSync(p: UseExplorerRootsSyncParams): void {
 	/** fsEpoch 上次消费值（变化检测基准） */
 	const lastEpochRef = useRef(fsEpoch);
 
-	// 根清单同步 + exists 根默认展开 + fsEpoch 变化重拉已加载目录
+	// 根清单同步 + exists 根默认展开 + 根目录懒加载 + 恢复世代触发
 	useEffect(() => {
-		const { modelRef, paramsRef } = latestRef.current;
+		const { modelRef, paramsRef, applyExpanded, fetchDir, bumpVersion, bumpRestoreEpoch } = latestRef.current;
 		const model = modelRef.current;
 		if (!model) {
 			return;
@@ -99,19 +137,49 @@ export function useExplorerRootsSync(p: UseExplorerRootsSyncParams): void {
 			if (rootsChanged && !cancelled) {
 				bumpRestoreEpoch();
 			}
-			// fsEpoch 变化：重拉全部已加载目录（loadDir diff 复用同名同 kind 节点引用）
-			if (fsEpoch !== lastEpochRef.current) {
-				lastEpochRef.current = fsEpoch;
-				for (const d of model.getLoadedDirs()) {
-					if (cancelled) {
-						return;
-					}
-					await fetchDir(d.rootKey, d.rel);
-				}
-			}
 		})();
 		return () => {
 			cancelled = true;
 		};
-	}, [rootsSig, fsEpoch, applyExpanded, fetchDir, bumpVersion, bumpRestoreEpoch]);
+	}, [rootsSig]);
+
+	// fsEpoch 变化：重拉全部已加载目录与未加载根（限流、合并同目录在途请求、过期代次停止领取）
+	useEffect(() => {
+		if (fsEpoch === lastEpochRef.current) {
+			return;
+		}
+		lastEpochRef.current = fsEpoch;
+		const { modelRef, paramsRef, fetchDir } = latestRef.current;
+		const model = modelRef.current;
+		if (!model) {
+			return;
+		}
+		/** 竞态标记（新 epoch 到来后旧轮停止继续领取目录） */
+		let cancelled = false;
+		/** 重拉目标去重表（已加载目录优先，其次未加载的 exists 根） */
+		const seen = new Set<string>();
+		/** 重拉目标清单 */
+		const targets: RefreshTarget[] = [];
+		for (const dir of model.getLoadedDirs()) {
+			const key = `${dir.rootKey}\u0000${dir.rel}`;
+			if (!seen.has(key)) {
+				seen.add(key);
+				targets.push(dir);
+			}
+		}
+		for (const root of paramsRef.current.roots ?? []) {
+			if (!root.exists || seen.has(`${root.rootKey}\u0000`)) {
+				continue;
+			}
+			const node = model.getNode(root.rootKey, '');
+			if (node && !node.loaded) {
+				seen.add(`${root.rootKey}\u0000`);
+				targets.push({ rootKey: root.rootKey, rel: '' });
+			}
+		}
+		void refreshTargetsBounded(targets, fetchDir, () => cancelled);
+		return () => {
+			cancelled = true;
+		};
+	}, [fsEpoch]);
 }

@@ -9,6 +9,13 @@
  * 事件（llm/adapters-updated / llm/models-updated）仍订阅，但仅用于通知
  * 运行态聚合缓存失效（回调注入），由消费方下次读取时重新实时拉取。
  */
+import { getCurrentPluginId } from './services/cordisServiceHost';
+import {
+  claimCordisLlmProviderOwner,
+  getCordisLlmProviderOwner,
+  releaseCordisLlmProviderOwner,
+  resetCordisLlmProviderOwners,
+} from './cordisLlmProviderOwnership';
 
 /**
  * 构造插件模型条目 id（`plm-<provider>:<modelId>`）
@@ -49,8 +56,93 @@ interface CordisLlmEventSource {
   on: (event: string, cb: () => void) => unknown;
 }
 
+/** 官方 registerAdapter 返回的句柄（可调用即释放，带 replace 改写路由集合） */
+interface CordisLlmAdapterRegistrationHandle {
+  (...args: unknown[]): unknown;
+  replace?: (next: string[]) => void;
+}
+
+/** 可写 registerAdapter 的 llm 服务窄接口 */
+interface CordisLlmWritableSource extends CordisLlmRuntimeSource {
+  /** 注册模型适配器（插件经 ctx.llm 调用） */
+  registerAdapter?: (providers: string[], adapter: unknown) => CordisLlmAdapterRegistrationHandle;
+}
+
+/** 已完成归属跟踪包装的 llm 服务实例 */
+const trackedLlmSources = new WeakSet<object>();
+
+/** 未知插件标识（无插件作用域时的兜底） */
+const UNKNOWN_PLUGIN_ID = '(unknown)';
+
+/**
+ * 为 llm 服务安装 registerAdapter 归属跟踪（幂等）
+ *
+ * 插件 apply 执行在插件作用域内（runInPluginScope），此时调用 registerAdapter
+ * 可由 AsyncLocalStorage 读取归属插件 id；包装后同步维护 provider 归属表，
+ * 并拦截 replace 与释放回调避免残留。
+ *
+ * @param source llm 服务窄接口
+ */
+function installProviderOwnershipTracking(source: CordisLlmRuntimeSource): void {
+  const writable = source as CordisLlmWritableSource;
+  const original = writable.registerAdapter;
+  if (typeof original !== 'function' || trackedLlmSources.has(writable)) {
+    return;
+  }
+  trackedLlmSources.add(writable);
+  writable.registerAdapter = function registerAdapterTracked(
+    providers: string[],
+    adapter: unknown,
+  ): CordisLlmAdapterRegistrationHandle {
+    const handle = original.call(writable, providers, adapter);
+    if (!handle || typeof handle !== 'function') {
+      return handle;
+    }
+    const pluginId = getCurrentPluginId();
+    if (pluginId === UNKNOWN_PLUGIN_ID) {
+      return handle;
+    }
+    /** 本次注册当前持有的 provider 集合 */
+    const owned = new Set<string>();
+    /** 同步归属表（先摘掉旧归属再写入新归属） */
+    const track = (next: readonly string[]): void => {
+      for (const provider of owned) {
+        releaseCordisLlmProviderOwner(provider, pluginId);
+      }
+      owned.clear();
+      for (const provider of next) {
+        owned.add(provider);
+        claimCordisLlmProviderOwner(provider, pluginId);
+      }
+    };
+    track(providers);
+    /** 释放后摘除归属标记 */
+    const releaseOwnership = (): void => {
+      for (const provider of owned) {
+        releaseCordisLlmProviderOwner(provider, pluginId);
+      }
+      owned.clear();
+    };
+    const originalReplace = handle.replace;
+    const wrapped = ((...args: unknown[]) => {
+      releaseOwnership();
+      return handle(...args);
+    }) as CordisLlmAdapterRegistrationHandle;
+    wrapped.replace = (next: string[]): void => {
+      if (originalReplace) {
+        originalReplace.call(handle, next);
+      }
+      track(next);
+    };
+    return wrapped;
+  };
+}
+
 /** llm 服务源（挂载时注入；dispose 时清空） */
 let llmSource: CordisLlmRuntimeSource | undefined;
+
+/** 读取 provider 路由归属插件 id（未跟踪到时返回 undefined） */
+export { getCordisLlmProviderOwner };
 
 /** 运行态聚合缓存失效回调（消费方注入；未注入时事件为 no-op） */
 let invalidator: (() => void) | undefined;
@@ -62,14 +154,18 @@ let invalidator: (() => void) | undefined;
  */
 export function setCordisLlmRuntimeSource(ctx: unknown): void {
   const source = ctx as { llm?: CordisLlmRuntimeSource } | null;
-  llmSource = source?.llm && typeof source.llm.listProviders === 'function' && typeof source.llm.listModels === 'function'
-    ? source.llm
-    : undefined;
+  if (source?.llm && typeof source.llm.listProviders === 'function' && typeof source.llm.listModels === 'function') {
+    installProviderOwnershipTracking(source.llm);
+    llmSource = source.llm;
+  } else {
+    llmSource = undefined;
+  }
 }
 
-/** 清空实时读源（运行时整体关闭时调用） */
+/** 清空实时读源与 provider 归属表（运行时整体关闭时调用） */
 export function resetCordisLlmRuntimeSource(): void {
   llmSource = undefined;
+  resetCordisLlmProviderOwners();
 }
 
 /**

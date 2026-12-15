@@ -13,8 +13,6 @@ import { isMutatingGitCommand } from './gitMutatingCommands';
 
 /** 进行中的 git 进程（rootKey → child）：供 abortGitRun 中止（用户主动取消提交等） */
 const runningByRoot = new Map<string, ChildProcess>();
-/** 待登记的中止键：runGit 在调用 execFileAsync 前同步置入，execFileAsync 同步读取后登记句柄 */
-let pendingAbortKey: string | undefined;
 
 /** 中止指定 rootKey 上正在运行的 git 命令（返回是否确有可中止进程） */
 export function abortGitRun(rootKey: string): boolean {
@@ -33,13 +31,15 @@ export function abortGitRun(rootKey: string): boolean {
 }
 
 /**
- * execFile 包装为 Promise；带 rootKey 的非静默命令登记进程句柄以支持中止。
+ * execFile 包装为 Promise；显式传入 abortKey 的非静默命令登记进程句柄以支持中止。
  * 保持与 promisify(execFile) 相同的调用签名，便于既有单测 mock。
+ * @param abortKey 中止登记键（可选；并发调用各自持有独立键，不再共享模块级待登记槽位）
  */
 export function execFileAsync(
 	file: string,
 	args: readonly string[],
 	options: ExecFileOptions,
+	abortKey?: string,
 ): Promise<{ stdout: string; stderr: string }> {
 	return new Promise((resolve, reject) => {
 		const child = execFile(file, args, options, (error, stdout, stderr) => {
@@ -49,13 +49,12 @@ export function execFileAsync(
 			}
 			resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
 		});
-		// info 同步读取当前待登记键并登记句柄（execFile 构造即同步启动，键在发起前置入）
-		const key = pendingAbortKey;
-		if (key) {
-			runningByRoot.set(key, child);
+		// info 按调用方显式键登记句柄：execFile 构造即同步启动，键直接作为入参传入
+		if (abortKey) {
+			runningByRoot.set(abortKey, child);
 			child.once('close', () => {
-				if (runningByRoot.get(key) === child) {
-					runningByRoot.delete(key);
+				if (runningByRoot.get(abortKey) === child) {
+					runningByRoot.delete(abortKey);
 				}
 			});
 		}
@@ -112,6 +111,8 @@ export interface GitRunOptions {
 	rootKey?: string;
 	/** 静默执行：不广播 gitCommand 事件（后台自动抓取等不打扰用户的操作） */
 	silent?: boolean;
+	/** 单次命令超时（毫秒）：缺省不设超时，仅后台只读命令按需指定以限制长尾阻塞 */
+	timeoutMs?: number;
 }
 
 /** 从 stderr 提取用户可读错误（取首个有意义行） */
@@ -170,14 +171,22 @@ export async function runGit(
 		);
 	}
 	// info 登记可中止键（仅非静默且带 rootKey 的 UI 命令；供 git:abortCommand 中止进行中的提交等）
-	pendingAbortKey = opts.rootKey && !opts.silent ? opts.rootKey : undefined;
+	const abortKey = opts.rootKey && !opts.silent ? opts.rootKey : undefined;
+	// info 仅显式指定正整数超时才传递 timeout，网络命令保持无超时语义
+	const timeout = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : undefined;
 	try {
-		const res = (await execFileAsync('git', fullArgs, {
-			cwd,
-			maxBuffer: 16 * 1024 * 1024,
-			windowsHide: true,
-			env: buildGitEnv(),
-		})) as { stdout?: string; stderr?: string };
+		const res = (await execFileAsync(
+			'git',
+			fullArgs,
+			{
+				cwd,
+				maxBuffer: 16 * 1024 * 1024,
+				windowsHide: true,
+				env: buildGitEnv(),
+				...(timeout !== undefined ? { timeout } : {}),
+			},
+			abortKey,
+		)) as { stdout?: string; stderr?: string };
 		const result: GitRunResult = {
 			ok: true,
 			stdout: res.stdout ?? '',
@@ -244,7 +253,5 @@ export async function runGit(
 			invalidateGitProbeCache(cwd);
 		}
 		return result;
-	} finally {
-		pendingAbortKey = undefined;
 	}
 }

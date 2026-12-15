@@ -151,4 +151,65 @@ describe('usePluginClientSlots 装配复用', () => {
     await flushRelease();
     expect(mockDeactivate).toHaveBeenCalledTimes(1);
   });
+
+  it('工作区根变化时先 teardown 旧工作区贡献，再装配新工作区清单', async () => {
+    const shell = makeShell(makeEntries('rev1'));
+    const { rerender, unmount } = renderHook(
+      ({ revision }: { revision: number }) => usePluginClientSlots({ shell, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+
+    shell.invoke.mockResolvedValue({
+      ok: true,
+      entries: makeEntries('rev1'),
+      workspaceRoot: '/workspace-b',
+    });
+    rerender({ revision: 1 });
+    await flushAssembly();
+    expect(mockDeactivateExcept).toHaveBeenCalledWith(new Set());
+    expect(mockActivate).toHaveBeenCalledTimes(2);
+
+    unmount();
+    await flushRelease();
+  });
+
+  it('装配成功递增 assembledVersion，清单拉取失败不递增', async () => {
+    const shell = makeShell(makeEntries('rev1'));
+    const { result, rerender, unmount } = renderHook(
+      ({ revision }: { revision: number }) => usePluginClientSlots({ shell, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await flushAssembly();
+    expect(result.current.assembledVersion).toBe(1);
+
+    shell.invoke.mockRejectedValueOnce(new Error('network'));
+    rerender({ revision: 1 });
+    await flushAssembly();
+    expect(result.current.assembledVersion).toBe(1);
+
+    unmount();
+    await flushRelease();
+  });
+
+  it('清单拉取失败时不回退旧工作区清单，并保留当前已装配状态可回收', async () => {
+    const shell = makeShell(makeEntries('rev1'));
+    const { rerender, unmount } = renderHook(
+      ({ revision }: { revision: number }) => usePluginClientSlots({ shell, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+
+    shell.invoke.mockRejectedValueOnce(new Error('network'));
+    rerender({ revision: 1 });
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+    expect(mockDeactivate).not.toHaveBeenCalled();
+
+    unmount();
+    await flushRelease();
+    expect(mockDeactivate).toHaveBeenCalledTimes(1);
+  });
 });

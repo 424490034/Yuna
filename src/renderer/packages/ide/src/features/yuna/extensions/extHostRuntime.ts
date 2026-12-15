@@ -253,8 +253,8 @@ async function reportExtensionCrash(id: string): Promise<void> {
  * 进入编辑器布局前 await 它：`initialize` 必须早于首个 editor 创建；扩展注册交给
  * 编辑器布局内的停靠组件后台推进，界面无需等待全部扩展加载完成。幂等，重复调用直接复用。
  */
-export async function ensureExtHostInitializedFromRpc(): Promise<boolean> {
-	return ensureExtHostInitialized(createExtHostRpcDeps());
+export async function ensureExtHostInitializedFromRpc(options?: { timeoutMs?: number }): Promise<boolean> {
+	return ensureExtHostInitialized(createExtHostRpcDeps(), options);
 }
 
 /** 从 RPC 引导扩展宿主（IDE 入口在渲染 App 之前 await 调用） */

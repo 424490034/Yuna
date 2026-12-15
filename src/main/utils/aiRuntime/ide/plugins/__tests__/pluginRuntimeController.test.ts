@@ -155,6 +155,33 @@ describe('宿主接入在途状态', () => {
     await awaitPluginRuntimeSettledAsync();
     expect(isPluginHostActivationPending(pluginDir)).toBe(false);
   });
+
+  it('停用 cordis 卸载同样登记在途，卸载完成才解除', async () => {
+    writeBundleManifest();
+    expect(activatePlugin({ installDir: pluginDir, scope: 'user' }).ok).toBe(true);
+    await awaitPluginRuntimeSettledAsync();
+    expect(isPluginHostActivationPending(pluginDir)).toBe(false);
+    // info 隔离上一用例清理链可能触发的停用调用
+    mockDeactivateCordisPlugin.mockClear();
+
+    /** 控制 cordis 停用完成时机的放行函数 */
+    let releaseDeactivation: (value: unknown) => void = () => undefined;
+    mockDeactivateCordisPlugin.mockImplementationOnce(
+      () =>
+        new Promise<unknown>((resolve) => {
+          releaseDeactivation = resolve;
+        }),
+    );
+
+    expect(deactivatePlugin(pluginDir)).toBe(true);
+    expect(isPluginHostActivationPending(pluginDir)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mockDeactivateCordisPlugin).toHaveBeenCalledTimes(1);
+
+    releaseDeactivation(undefined);
+    await awaitPluginRuntimeSettledAsync();
+    expect(isPluginHostActivationPending(pluginDir)).toBe(false);
+  });
 });
 
 describe('reloadPlugin 配置热更新', () => {

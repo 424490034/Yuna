@@ -38,10 +38,15 @@ const registeredFilePaths = new Set<string>();
 let apiDisposeCount = 0;
 /** 让第 N 次（1 基）registerFileUrl 抛错，-1 表示不抛 */
 let registerFileUrlFailAt = -1;
+/** 初始化闸门（为空时立即完成；用于模拟 initialize 长时间未收敛） */
+let mockInitializeGate: Promise<void> | null = null;
 
 jest.mock('@codingame/monaco-vscode-api', () => ({
 	initialize: async (options: unknown) => {
 		initializeCalls.push(options);
+		if (mockInitializeGate) {
+			await mockInitializeGate;
+		}
 	},
 	// info 激活改走官方扩展服务的「激活事件」通道（Worker 宿主无按 id 取 API 的能力）；
 	// info Node 进程宿主另经 deltaExtensions 增量登记扩展，此处一并记录以断言该路径
@@ -233,6 +238,7 @@ beforeEach(() => {
 	registeredFilePaths.clear();
 	apiDisposeCount = 0;
 	registerFileUrlFailAt = -1;
+	mockInitializeGate = null;
 });
 
 /** 构造「运行时提供扩展文件地址」的依赖（生产指向 nodeServer 按需读取端点，此处用可断言的假地址） */
@@ -266,6 +272,20 @@ describe('ensureExtHostInitialized', () => {
 		mod.resetExtHostStateForTest();
 		await expect(mod.ensureExtHostInitialized()).resolves.toBe(false);
 		jest.dontMock('@codingame/monaco-vscode-api');
+	});
+
+	it('初始化超时按失败返回 false，重试复用同一底层任务而不重复 initialize', async () => {
+		const gate: { release?: () => void } = {};
+		mockInitializeGate = new Promise<void>((resolve) => {
+			gate.release = resolve;
+		});
+		await expect(ensureExtHostInitialized(undefined, { timeoutMs: 20 })).resolves.toBe(false);
+		mockInitializeGate = null;
+		gate.release?.();
+		await Promise.resolve();
+		await Promise.resolve();
+		await expect(ensureExtHostInitialized()).resolves.toBe(true);
+		expect(initializeCalls).toHaveLength(1);
 	});
 });
 

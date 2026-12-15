@@ -162,7 +162,11 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 			/>
 
 			{layoutMode === 'agent' ? (
-				<AgentRightSidebar {...agentRightSidebarProps} />
+				<AgentRightSidebar
+					{...agentRightSidebarProps}
+					onResizeStart={beginResizeRight}
+					onResizeReset={resetRailWidths}
+				/>
 			) : (
 				<aside
 					className={`ref-right ref-right--editor-chat ref-right--editor-shell ${hasConversation ? 'ref-right--editor-chat--active' : ''}`}
