@@ -6,6 +6,8 @@
  * 断言口径：消费者视角——file_edit 卡片 path 与活动行文案中可见的路径。
  */
 import {
+	buildStreamingToolSegments,
+	EDIT_RESULT_DIFF_FENCE_OPEN,
 	segmentsFromClosedToolRound,
 	type AssistantSegment,
 	type FileEditSegment,
@@ -128,5 +130,146 @@ describe('agentChatSegments 文件工具路径提取', () => {
 		const edits = fileEdits(segs);
 		expect(edits).toHaveLength(1);
 		expect(edits[0]!.path).toBe('notes/today.md');
+	});
+
+	/** 构造带真实 diff 围栏的 edit 成功回执 */
+	const editResultWithDiff = (path: string): string =>
+		[
+			`Updated ${path}`,
+			EDIT_RESULT_DIFF_FENCE_OPEN,
+			`diff --git a/${path} b/${path}`,
+			`--- a/${path}`,
+			`+++ b/${path}`,
+			'@@ -1 +1 @@',
+			'-old',
+			'+new',
+			'```',
+		].join('\n');
+
+	it('edit sloppy（@@:open 形态）成功轮卡片路径正确', () => {
+		const input = '@@:open src/sloppy.ts\n@@:find\nold\n@@:rep\nnew';
+		const segs = segmentsFromClosedToolRound(
+			'edit',
+			JSON.stringify({ input }),
+			editResultWithDiff('src/sloppy.ts'),
+			true,
+			t
+		);
+		const edits = fileEdits(segs);
+		expect(edits).toHaveLength(1);
+		expect(edits[0]!.path).toBe('src/sloppy.ts');
+	});
+
+	it('edit apply_patch 形态成功轮卡片路径正确', () => {
+		const input = '*** Begin Patch\n*** Update File: src/patched.ts\n@@\n-old\n+new\n*** End Patch';
+		const segs = segmentsFromClosedToolRound(
+			'edit',
+			JSON.stringify({ input }),
+			editResultWithDiff('src/patched.ts'),
+			true,
+			t
+		);
+		const edits = fileEdits(segs);
+		expect(edits).toHaveLength(1);
+		expect(edits[0]!.path).toBe('src/patched.ts');
+	});
+
+	it('edit magic 形态成功轮卡片路径正确', () => {
+		const input = '# src/magic.ts\n- Rename variable';
+		const segs = segmentsFromClosedToolRound(
+			'edit',
+			JSON.stringify({ input }),
+			editResultWithDiff('src/magic.ts'),
+			true,
+			t
+		);
+		const edits = fileEdits(segs);
+		expect(edits).toHaveLength(1);
+		expect(edits[0]!.path).toBe('src/magic.ts');
+	});
+
+	it('edit input 无文件头时从真实 diff 回执兜底提取路径', () => {
+		const input = '@@:find\nold\n@@:rep\nnew';
+		const segs = segmentsFromClosedToolRound(
+			'edit',
+			JSON.stringify({ input }),
+			editResultWithDiff('src/fallback.ts'),
+			true,
+			t
+		);
+		const edits = fileEdits(segs);
+		expect(edits).toHaveLength(1);
+		expect(edits[0]!.path).toBe('src/fallback.ts');
+	});
+
+	it('edit 回执 diff 兜底兼容 Git 引号路径与删除 /dev/null', () => {
+		const quotedResult = [
+			'Updated file',
+			EDIT_RESULT_DIFF_FENCE_OPEN,
+			'diff --git "a/src/old name.ts" "b/src/old name.ts"',
+			'--- "a/src/old name.ts"',
+			'+++ "b/src/old name.ts"',
+			'@@ -1 +1 @@',
+			'-old',
+			'+new',
+			'```',
+		].join('\n');
+		const quotedSegs = segmentsFromClosedToolRound(
+			'edit',
+			JSON.stringify({ input: '@@:find\nold\n@@:rep\nnew' }),
+			quotedResult,
+			true,
+			t
+		);
+		expect(fileEdits(quotedSegs)[0]!.path).toBe('src/old name.ts');
+
+		const deletedResult = [
+			'Deleted src/gone.ts',
+			EDIT_RESULT_DIFF_FENCE_OPEN,
+			'diff --git a/src/gone.ts b/src/gone.ts',
+			'--- a/src/gone.ts',
+			'+++ /dev/null',
+			'@@ -1 +0,0 @@',
+			'-gone',
+			'```',
+		].join('\n');
+		const deletedSegs = segmentsFromClosedToolRound(
+			'edit',
+			JSON.stringify({ input: '@@:find\ngone\n@@:rep\n' }),
+			deletedResult,
+			true,
+			t
+		);
+		expect(fileEdits(deletedSegs)[0]!.path).toBe('src/gone.ts');
+
+		const quotedDeletedResult = [
+			'Deleted file',
+			EDIT_RESULT_DIFF_FENCE_OPEN,
+			'diff --git "a/src/old name.ts" "b/src/old name.ts"',
+			'--- "a/src/old name.ts"',
+			'+++ /dev/null',
+			'@@ -1 +0,0 @@',
+			'-gone',
+			'```',
+		].join('\n');
+		const quotedDeletedSegs = segmentsFromClosedToolRound(
+			'edit',
+			JSON.stringify({ input: '@@:find\ngone\n@@:rep\n' }),
+			quotedDeletedResult,
+			true,
+			t
+		);
+		expect(fileEdits(quotedDeletedSegs)[0]!.path).toBe('src/old name.ts');
+	});
+
+	it('流式 edit sloppy 输入：文件卡路径随首行文件头实时解析', () => {
+		const segs = buildStreamingToolSegments({
+			name: 'edit',
+			index: 0,
+			partialJson: JSON.stringify({ input: '@@:open src/stream.ts\n@@:find\nold\n@@:rep\nnew' }),
+		});
+		const edits = fileEdits(segs);
+		expect(edits).toHaveLength(1);
+		expect(edits[0]!.path).toBe('src/stream.ts');
 	});
 });

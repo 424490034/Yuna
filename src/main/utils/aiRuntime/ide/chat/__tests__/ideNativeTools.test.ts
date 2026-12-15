@@ -291,6 +291,90 @@ describe('ideNativeTools', () => {
     expect(mock.calls).toHaveLength(0);
   });
 
+  it('edit sloppy input 工作区外路径被拦截且不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.edit.execute({
+      input: '@@:open D:/elsewhere/secret.txt\n@@:find\nold\n@@:rep\nnew',
+    });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('edit 旧内联 sloppy input 工作区外路径被拦截且不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.edit.execute({
+      input: '*** Edit File: D:/elsewhere/secret.txt\\n*** Find\\nold\\n*** Replace\\nnew',
+    });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('edit apply_patch input 工作区外路径被拦截且不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.edit.execute({
+      input: '*** Begin Patch\n*** Update File: D:/elsewhere/secret.txt\n@@\n-old\n+new\n*** End Patch',
+    });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('edit apply_patch 引号绝对路径工作区外被拦截且不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.edit.execute({
+      input: '*** Begin Patch\n*** Update File: "D:/elsewhere/secret.txt"\n@@\n-old\n+new\n*** End Patch',
+    });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('edit 多文件 apply_patch 第二路径越界同样被拦截且不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.edit.execute({
+      input: [
+        '*** Begin Patch',
+        '*** Update File: src/ok.ts',
+        '*** Update File: D:/elsewhere/secret.txt',
+        '@@',
+        '-old',
+        '+new',
+        '*** End Patch',
+      ].join('\n'),
+    });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('edit sloppy input 相对路径进入审批门并携带相对路径', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const resolveGate = jest.fn(() => ({ action: 'ask' as const, reason: '需确认' }));
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate,
+      waitApproval: jest.fn(async () => true),
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    await entries.edit.execute({
+      input: '@@:open src/a.ts\n@@:find\nold\n@@:rep\nnew',
+    });
+    expect(resolveGate).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: 'thread-1' }),
+      'edit_file',
+      expect.objectContaining({ path: 'src/a.ts' }),
+    );
+    expect(mock.calls).toHaveLength(1);
+  });
+
   it('edit 渲染细节走旁路通道：模型文本无尾注，细节可按 toolCallId 取回', async () => {
     const mock = createMockClient({
       content: [{ type: 'text', text: 'Updated a.txt' }],

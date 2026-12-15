@@ -29,6 +29,7 @@ import {
 	type ToolRenderDetails,
 } from '../../../../../../../shared/ide/toolRenderDetails';
 import type { ToolDiagnostic } from '../../../../../../../shared/ide/toolDiagnostics';
+import { extractEditInputPath } from '../../../../../../../shared/ide/editInputPathCore';
 
 /**
  * 将助手消息拆成 Markdown / 活动行 / 内联文件编辑卡片（Cursor 风格）。
@@ -662,9 +663,9 @@ function filePathFromToolArgs(args: Record<string, unknown>, rawJson?: string): 
 	if (direct) {
 		return direct;
 	}
-	// 无独立 path 字段时（input patch 文本形态）：从 input 首行快照头提取路径
+	// info 无独立 path 字段时（input patch 文本形态）：统一解析 sloppy/apply_patch/hashline/magic 段头
 	const input = firstStringArg(args, ['input']) || tailAfterAnyKey(rawJson, ['input']) || '';
-	return EDIT_INPUT_PATH_PATTERN.exec(input)?.[1]?.trim() ?? '';
+	return extractEditInputPath(input);
 }
 
 /**
@@ -765,6 +766,75 @@ function extractEditResultDiff(result: string): string | null {
 	const raw = result.slice(bodyStart + 1, closeIdx);
 	const trimmed = raw.trim();
 	return trimmed ? trimmed : null;
+}
+
+/** Git 引号转义字符映射（八进制字节另行解码为 UTF-8） */
+const GIT_QUOTE_ESCAPES: Record<string, string> = {
+	a: '\u0007',
+	b: '\b',
+	f: '\f',
+	n: '\n',
+	r: '\r',
+	t: '\t',
+	v: '\v',
+	'\\': '\\',
+	'"': '"',
+};
+
+/** 解码 Git C 风格引号路径（支持八进制字节与常见转义） */
+function decodeGitQuotedPath(value: string): string {
+	let encoded = '';
+	for (let i = 0; i < value.length; i += 1) {
+		const ch = value[i]!;
+		if (ch !== '\\') {
+			encoded += encodeURIComponent(ch);
+			continue;
+		}
+		const octal = /^[0-7]{1,3}/.exec(value.slice(i + 1))?.[0];
+		if (octal) {
+			encoded += `%${Number.parseInt(octal, 8).toString(16).padStart(2, '0')}`;
+			i += octal.length;
+			continue;
+		}
+		const next = value[i + 1] ?? '';
+		encoded += encodeURIComponent(GIT_QUOTE_ESCAPES[next] ?? next);
+		i += 1;
+	}
+	try {
+		return decodeURIComponent(encoded);
+	} catch {
+		return value;
+	}
+}
+
+/** 归一化 unified diff 头中的路径文本（解码引号、剥 a/ b/ 前缀与时间戳，/dev/null 视为空） */
+function normalizeDiffHeaderPath(raw: string): string {
+	let value = raw.trim();
+	if (value.startsWith('"')) {
+		const quoted = /^"((?:\\.|[^"\\])*)"/.exec(value);
+		value = quoted ? decodeGitQuotedPath(quoted[1] ?? '') : value.split('\t')[0]?.trim() ?? '';
+	} else {
+		value = value.split('\t')[0]?.trim() ?? '';
+	}
+	if (value.startsWith('a/') || value.startsWith('b/')) {
+		value = value.slice(2);
+	}
+	if (value === '/dev/null') return '';
+	return value;
+}
+
+/**
+ * 从 edit 回执注入的真实 unified diff 兜底提取首个目标路径。
+ * 输入载荷路径缺失/无法识别时仍能让修改卡展示真实文件名。
+ */
+function extractPathFromEditResult(result: string): string {
+	const diff = extractEditResultDiff(result);
+	if (!diff) return '';
+	const plusHeader = /^\+\+\+ ([^\r\n]+)$/m.exec(diff);
+	const plusPath = plusHeader ? normalizeDiffHeaderPath(plusHeader[1] ?? '') : '';
+	if (plusPath) return plusPath;
+	const gitHeader = /^diff --git (?:"(?:\\.|[^"\\])*"|\S+) ([^\r\n]+)$/m.exec(diff);
+	return gitHeader ? normalizeDiffHeaderPath(gitHeader[1] ?? '') : '';
 }
 
 type ParsedMarker = {
@@ -1371,7 +1441,9 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 	};
 
 	const filePathFromArgs = () => {
-		return filePathFromToolArgs(mk.args, mk.isStreaming ? mk.rawJson : undefined);
+		const direct = filePathFromToolArgs(mk.args, mk.isStreaming ? mk.rawJson : undefined);
+		if (direct) return direct;
+		return canonicalName === 'Edit' ? extractPathFromEditResult(mk.result ?? '') : '';
 	};
 
 	switch (canonicalName) {
@@ -2004,7 +2076,8 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 		if (WRITE_TOOLS.has(canonicalName)) {
 			if (normalizedMk.success) {
 				segments.push(activity);
-				const filePath = filePathFromToolArgs(mk.args, mk.rawJson);
+				const filePath =
+					filePathFromToolArgs(mk.args, mk.rawJson) || extractPathFromEditResult(mk.result ?? '');
 				if (canonicalName === 'Edit') {
 					const oldStr = firstStringArg(mk.args, OLD_STRING_ARG_KEYS);
 					const newStr = firstStringArg(mk.args, NEW_STRING_ARG_KEYS);

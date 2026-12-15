@@ -120,3 +120,27 @@ it('结果行未超过 8 行时不渲染溢出提示', async () => {
 	expect(card.getAttribute('data-line-count')).toBe('8');
 	expect(container.querySelector('.ref-activity-result-overflow')).toBeNull();
 });
+
+it('点击分组头按 preview → expanded → collapsed → expanded 切换', () => {
+	const { container } = renderGroup(2);
+	const group = container.querySelector<HTMLElement>('.ref-activity-group');
+	const header = container.querySelector<HTMLButtonElement>('.ref-activity-group-header');
+	if (!group || !header) {
+		throw new Error('活动分组或头部缺失');
+	}
+	expect(group.getAttribute('data-state')).toBe('preview');
+	expect(header.getAttribute('aria-expanded')).toBe('true');
+
+	fireEvent.click(header);
+	expect(group.getAttribute('data-state')).toBe('expanded');
+	expect(header.getAttribute('aria-expanded')).toBe('true');
+
+	fireEvent.click(header);
+	expect(group.getAttribute('data-state')).toBe('collapsed');
+	expect(header.getAttribute('aria-expanded')).toBe('false');
+	expect(container.querySelector('.ref-activity-group-collapse.is-open')).toBeNull();
+
+	fireEvent.click(header);
+	expect(group.getAttribute('data-state')).toBe('expanded');
+	expect(header.getAttribute('aria-expanded')).toBe('true');
+});

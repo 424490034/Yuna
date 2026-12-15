@@ -86,6 +86,12 @@ import {
 	resolveToolCallIdForDetails,
 } from '../../../../../shared/ide/toolRenderDetailsChannel';
 import { pushToolRenderDetailsEvent } from '../../../ai/tools/ide/proxy/toolRenderDetailsPush';
+import {
+  extractEditInputPath,
+  extractEditInputPaths,
+  rewriteEditInputPath,
+  type EditInputPathOptions,
+} from '../../../../../shared/ide/editInputPathCore';
 import { buildHashlineEditFailureHints, buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
 import { splitGrepTargetList } from './tools/grepTargetListCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
@@ -310,20 +316,28 @@ function fileUriToLocalPath(uri: string): string {
   return driveMatch ? driveMatch[1] : rest;
 }
 
-/** edit hashline input 首行快照头：[path#hash]（path 不含 ] [ 换行 #） */
-const EDIT_INPUT_PATH_PATTERN = /^\s*\[([^\][\n#]+)#[^\][\n]+\]/;
+/**
+ * magic 载荷自带逐文件审批与工作区校验，主进程顶层不按单一路径提取/改写，
+ * 避免多文件段落只处理首段造成审批或快照语义错位。
+ */
+const MAIN_EDIT_INPUT_PATH_OPTIONS: EditInputPathOptions = { allowMagic: false };
 
-/** 从 edit 参数提取路径候选：path 字段优先；hashline 形态路径嵌在 input 首行快照头 */
+/**
+ * 从 edit 参数提取路径候选：path 字段优先；input 形态经共享核心解析首个文件头。
+ * @param params edit 工具原始参数
+ * @returns 路径候选；无法识别返回 undefined
+ */
 function extractPathCandidate(params: Record<string, unknown>): string | undefined {
   const direct = extractMainPath(params);
   if (direct) return direct;
   const input = params.input;
   if (typeof input !== 'string') return undefined;
-  return EDIT_INPUT_PATH_PATTERN.exec(input)?.[1]?.trim();
+  const parsed = extractEditInputPath(input, MAIN_EDIT_INPUT_PATH_OPTIONS);
+  return parsed ? parsed : undefined;
 }
 
 /**
- * 以真实落盘路径重写 edit 参数（path 字段 / hashline 快照头镜像替换）。
+ * 以真实落盘路径重写 edit 参数（path 字段 / 首个 input 文件头按方言替换）。
  * @param params 原始 edit 参数
  * @param located 路由解析出的真实路径
  * @returns 重写后的新参数对象
@@ -334,7 +348,7 @@ function rewriteEditPathCandidate(params: Record<string, unknown>, located: stri
   }
   const input = params.input;
   if (typeof input === 'string') {
-    const rewritten = input.replace(EDIT_INPUT_PATH_PATTERN, `[${located}#`);
+    const rewritten = rewriteEditInputPath(input, located, MAIN_EDIT_INPUT_PATH_OPTIONS);
     if (rewritten !== input) {
       return { ...params, input: rewritten };
     }
@@ -1090,6 +1104,26 @@ function buildIdeNativeTool(
             ? guardPath
             : path.resolve(options.workspaceRoot, guardPath)
           : undefined;
+      // info edit 多文件载荷全量白名单校验：防后续段落路径越界绕过工作区边界
+      if (proxyTool.name === 'edit' && isMutating && typeof params.input === 'string') {
+        for (const candidate of extractEditInputPaths(params.input, MAIN_EDIT_INPUT_PATH_OPTIONS)) {
+          const localCandidate =
+            candidate && /^file:\/\//i.test(candidate) ? fileUriToLocalPath(candidate) : candidate;
+          if (!localCandidate || isNonLocalPath(localCandidate)) continue;
+          const candidateAbs = path.isAbsolute(localCandidate)
+            ? localCandidate
+            : path.resolve(options.workspaceRoot, localCandidate);
+          const inMainRoot = isPathInsideRoot(path.resolve(options.workspaceRoot), candidateAbs);
+          const inExtraRoot = (options.writableExtraRoots ?? []).some(
+            (root) => root && isPathInsideRoot(path.resolve(root), candidateAbs),
+          );
+          if (!inMainRoot && !inExtraRoot) {
+            return withUrlSection(
+              `error: path is outside the workspace (${toRelativePath(localCandidate, options.workspaceRoot)})`,
+            );
+          }
+        }
+      }
       // info 只读工具白名单校验（write/edit 走可写白名单）
       if (abs && guardPath) {
         if (isMutating) {

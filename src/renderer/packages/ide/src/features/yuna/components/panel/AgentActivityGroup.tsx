@@ -136,10 +136,10 @@ export const AgentActivityGroup = memo(function AgentActivityGroup({
 		}
 	}, [displayState]);
 
-	/** 二态切换：preview/collapsed → expanded → preview */
+	/** 三态切换：preview → expanded → collapsed → expanded */
 	const onToggle = useCallback(() => {
 		userToggledRef.current = true;
-		setDisplayState((s) => (s === 'expanded' ? 'preview' : 'expanded'));
+		setDisplayState((s) => (s === 'expanded' ? 'collapsed' : 'expanded'));
 	}, []);
 
 	const isOpen = displayState !== 'collapsed';
