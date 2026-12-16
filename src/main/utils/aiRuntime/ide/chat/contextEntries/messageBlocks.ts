@@ -211,6 +211,45 @@ function toJsonValue(value: unknown): JSONValue {
   return String(value);
 }
 
+/** 工具结果 content 输出分片类型 */
+type ToolContentOutputPart = Extract<ToolResultOutput, { type: 'content' }>['value'][number];
+
+/** 工具结果 content 单个分片投影（保留文本/图片/文件块结构，未知分片丢弃） */
+function toToolContentOutputPart(item: unknown): ToolContentOutputPart | null {
+  if (!item || typeof item !== 'object') {
+    return null;
+  }
+  const record = item as Record<string, unknown>;
+  if (record.type === 'text' && typeof record.text === 'string') {
+    return { type: 'text', text: record.text };
+  }
+  if (record.type === 'media' && typeof record.data === 'string' && typeof record.mediaType === 'string') {
+    return { type: 'media', data: record.data, mediaType: record.mediaType };
+  }
+  if (
+    record.type === 'file-data' &&
+    typeof record.data === 'string' &&
+    typeof record.mediaType === 'string'
+  ) {
+    return {
+      type: 'file-data',
+      data: record.data,
+      mediaType: record.mediaType,
+      ...(typeof record.filename === 'string' ? { filename: record.filename } : {}),
+    };
+  }
+  if (record.type === 'file-url' && typeof record.url === 'string') {
+    return { type: 'file-url', url: record.url };
+  }
+  if (record.type === 'image-data' && typeof record.data === 'string' && typeof record.mediaType === 'string') {
+    return { type: 'image-data', data: record.data, mediaType: record.mediaType };
+  }
+  if (record.type === 'image-url' && typeof record.url === 'string') {
+    return { type: 'image-url', url: record.url };
+  }
+  return null;
+}
+
 /** 结果载荷转 AI SDK 工具结果输出 */
 function toToolResultOutput(output: unknown): ToolResultOutput {
   if (typeof output === 'string') {
@@ -220,6 +259,17 @@ function toToolResultOutput(output: unknown): ToolResultOutput {
     const record = output as Record<string, unknown>;
     if ((record.type === 'text' || record.type === 'error-text') && typeof record.value === 'string') {
       return { type: record.type, value: record.value };
+    }
+    // info 多模态内容块输出原样保留：图片/媒体块不能被降级为 json 文本
+    if (record.type === 'content' && Array.isArray(record.value)) {
+      const value: ToolContentOutputPart[] = [];
+      for (const item of record.value) {
+        const part = toToolContentOutputPart(item);
+        if (part) {
+          value.push(part);
+        }
+      }
+      return { type: 'content', value };
     }
     if (record.type === 'json') {
       return { type: 'json', value: toJsonValue(record.value) };

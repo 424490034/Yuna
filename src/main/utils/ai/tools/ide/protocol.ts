@@ -23,9 +23,8 @@ export const IDE_TOOL_NAMES = [
 /**
  * 能力工具白名单（按设置条件注册，常驻文件套件之外）
  * - browser：外置浏览器引擎（独立 Chromium 实例）
- * - computer：本机桌面控制
  */
-export const IDE_CAPABILITY_TOOL_NAMES = ['browser', 'computer'] as const;
+export const IDE_CAPABILITY_TOOL_NAMES = ['browser'] as const;
 
 export type IdeFileToolName = (typeof IDE_TOOL_NAMES)[number];
 
@@ -352,7 +351,7 @@ export function isIdeToolName(value: unknown): value is IdeToolName {
   );
 }
 
-/** 判定值是否为能力工具名（browser / computer） */
+/** 判定值是否为能力工具名（browser） */
 export function isIdeCapabilityToolName(value: unknown): value is IdeCapabilityToolName {
   return (
     typeof value === 'string' &&

@@ -139,7 +139,7 @@ function buildSystemPromptConfig(input: DshCompositionInput): Record<string, unk
   return {
     // info dsh 在渲染时严格插值 {{var}}（未知引用会抛错）；yuan 文本不使用 dsh 变量，
     // info 破坏所有开括号避免回合崩溃
-    ...(input.persona ? { persona: input.persona.replaceAll('{{', '{ {') } : {}),
+    ...(input.persona ? { personaPrefix: input.persona.replaceAll('{{', '{ {') } : {}),
     // info 工作区 system.md 替换人格基底时仅丢弃 dsh 身份句 — 工具指引段保留
     ...(input.customBase ? { includeHarnessIdentity: false } : {}),
   };
@@ -171,10 +171,11 @@ export function buildDshCompositionYaml(input: DshCompositionInput): string {
     }),
     // info policy 恒为 ask — bypass 由 bridge 插件的 allow-all 表达，绝不使用 never
     entry('approval', '@deepseek-ai/dsh-user-approval', { policy: 'ask' }),
-    // info 以下为 0.1.2 拆分后的 agent spine 显式条目（替代已停发的 agent-spine-demo）
+    // info 以下为 agent spine 显式条目（按服务可用性激活，行序不承载语义）
     entry('timer', '@deepseek-ai/cordis-plugin-timer'),
     entry('llm', '@deepseek-ai/dsh-llm'),
-    entry('session', '@deepseek-ai/dsh-session'),
+    entry('session-store', '@deepseek-ai/dsh-session-store'),
+    entry('session-data', '@deepseek-ai/dsh-session-data-persisted'),
     entry('session-title', '@deepseek-ai/dsh-session-title', {
       fallbackMaxWords: 5,
       fallbackMaxBytes: 40,
@@ -182,15 +183,15 @@ export function buildDshCompositionYaml(input: DshCompositionInput): string {
     }),
     entry('system-prompt', '@deepseek-ai/dsh-system-prompt', buildSystemPromptConfig(input)),
     entry('tools', '@deepseek-ai/dsh-tools'),
+    // info 原生工具执行器：把 tools 注册表的原生调用分派给本地执行面
+    entry('tool-registry-native', '@deepseek-ai/dsh-tool-registry-native'),
+    // info 会话工作区目录服务：工具/技能/指令行均以它为作用域根
+    entry('working-directory', '@deepseek-ai/dsh-working-directory'),
+    entry('working-directory-context', '@deepseek-ai/dsh-working-directory-context'),
     entry('agent', '@deepseek-ai/dsh-agent'),
-    entry('invariants', '@deepseek-ai/dsh-invariants'),
-    entry('session-invariant', '@deepseek-ai/dsh-session/invariant'),
-    entry('agent-invariant', '@deepseek-ai/dsh-agent/invariant'),
-    entry('scope-invariant', '@deepseek-ai/dsh-scope/invariant'),
-    entry('agent-loop-invariant', '@deepseek-ai/dsh-agent-loop/invariant'),
     entry('agent-loop', '@deepseek-ai/dsh-agent-loop', { agents: [] }),
-    // info AGENTS.md/CLAUDE.md 为受信工作区文本
-    entry('workspace-context', '@deepseek-ai/dsh-agent-instructions', { dshHome: input.dshRoot, maxBytes: 32768 }),
+    // info AGENTS.md/CLAUDE.md 为受信工作区文本（数据根经进程内 DSH_HOME 解析）
+    entry('workspace-context', '@deepseek-ai/dsh-agent-instructions', { maxBytes: 32768 }),
     // info 技能目录：yuan 拥有根列表（fail-closed 发现），成员变化经签名触发重建
     ...(input.skillDirs.length
       ? [
@@ -238,23 +239,18 @@ export function buildDshCompositionYaml(input: DshCompositionInput): string {
     entry('subagent', '@deepseek-ai/dsh-subagent'),
     entry('subagent-spawn', '@deepseek-ai/dsh-subagent-spawn-in-process', { providerName: 'spawn' }),
     entry('subagent-fork', '@deepseek-ai/dsh-subagent-fork-in-process', { providerName: 'fork' }),
-    // info send_message + interrupt_agent，以及 list_agents 背后的持久子代理目录
-    // info（0.1.2 起 tool-subagent-report 已并入 tool-subagent-control）
+    // info send_message + interrupt_agent，以及 list_agents / wait_agent
+    // info（0.3.0 起 list-agents 子路径并入 tool-subagent-control 主入口）
     entry('tool-subagent-control', '@deepseek-ai/dsh-tool-subagent-control'),
-    entry('tool-subagent-list-agents', '@deepseek-ai/dsh-tool-subagent-control/list-agents'),
-    // info 工厂拆分：spawn 子代理可延续后台优先；fork 子代理保持一次性前台
+    // info 0.3.0 起 persona/toolFilter 由 Agent Preset 承担，委派工具只剩 provider/toolName；
+    // info 两类子代理均可延续（provider 自身 continuable）
     entry('tool-subagent', '@deepseek-ai/dsh-tool-subagent', {
       provider: 'spawn',
       toolName: 'subagent',
-      backgroundMode: 'continuable',
-      toolFilter: { deny: ['exit_plan_mode'] },
     }),
     entry('tool-subagent-fork', '@deepseek-ai/dsh-tool-subagent', {
       provider: 'fork',
       toolName: 'subagent_fork',
-      backgroundMode: 'one-shot',
-      enableRunInBackground: false,
-      toolFilter: { deny: ['exit_plan_mode'] },
     }),
     // info plan 审阅经 bridge 的 user-questions 请求到达宿主；
     // info plan 强制本身位于 bridge 策略（dsh plan-mode 仅为指引）

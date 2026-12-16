@@ -51,6 +51,18 @@ jest.mock(
   { virtual: true },
 );
 
+// info browser.relayUrl 设置句柄替身：worker 能力会话构造会引用该设置面
+jest.mock(
+  '@oh-my-pi/pi-coding-agent/tools/browser/settings',
+  () => ({
+    cfgBrowserRelayUrl: {
+      get: () => undefined,
+      override: () => undefined,
+    },
+  }),
+  { virtual: true },
+);
+
 jest.mock(
   '@oh-my-pi/pi-coding-agent/tools/browser',
   () => ({
@@ -58,33 +70,6 @@ jest.mock(
       name: 'browser',
       invoke: async () => ({ content: [{ type: 'text', text: 'browser-ok' }] }),
     }),
-  }),
-  { virtual: true },
-);
-
-jest.mock(
-  '@oh-my-pi/pi-coding-agent/tools/computer',
-  () => ({
-    createComputerPrelude: () => ({
-      name: 'computer',
-      invoke: async () => ({ content: [{ type: 'text', text: 'computer-ok' }] }),
-    }),
-  }),
-  { virtual: true },
-);
-
-jest.mock(
-  '@oh-my-pi/pi-coding-agent/tools/computer/supervisor',
-  () => ({
-    ComputerSupervisor: class {
-      async run() {
-        return { displays: [], returnValue: 1, screenshots: [] };
-      }
-      async capabilities() {
-        return { backend: 'test' };
-      }
-      async close() {}
-    },
   }),
   { virtual: true },
 );

@@ -80,7 +80,14 @@ export function listAllImageBlocks(messages: readonly ImageBudgetMessageLike[]):
       const value = part.output.value as ReadonlyArray<unknown>;
       for (let valueIndex = 0; valueIndex < value.length; valueIndex++) {
         const sub = value[valueIndex];
-        if (!isRecord(sub) || sub.type !== 'file-data' || typeof sub.data !== 'string' || sub.data.length === 0) continue;
+        if (
+          !isRecord(sub) ||
+          (sub.type !== 'file-data' && sub.type !== 'media') ||
+          typeof sub.data !== 'string' ||
+          sub.data.length === 0
+        ) {
+          continue;
+        }
         blocks.push({
           key: `${i}:${partIndex}:${valueIndex}`,
           messageIndex: i,

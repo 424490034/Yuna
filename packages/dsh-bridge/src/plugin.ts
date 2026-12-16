@@ -326,6 +326,15 @@ export function apply(ctx: Context): void {
     }
   })
 
+  // 0.3 起模型流增量不再写入会话事件，转发进程内 assistant-stream 帧供宿主实时渲染
+  ctx.on(
+    'agent/assistant-stream',
+    ({ agent, frame }) => {
+      link.notify('assistant/stream', { sessionId: agent.session.id, frame })
+    },
+    { global: true }
+  )
+
   // 每纪元驻留边（冷恢复开启新纪元）。父 id 在 start 时子 agent 存活期间读取并缓存供 end 使用
   const subagentRunParents = new Map<string, string>()
   ctx.on('subagent/start', (info) => {

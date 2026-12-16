@@ -30,15 +30,13 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'tools', level: 'L1', providedBy: '本仓 cordisToolsAdapter', summary: '工具注册与执行' },
   { key: 'commands', level: 'L1', providedBy: '本仓 cordisCommandsAdapter', summary: '斜杠命令注册与执行' },
   { key: 'skills', level: 'L1', providedBy: '本仓 cordisSkillsAdapter', summary: '技能注册与检索' },
-  { key: 'invariants', level: 'L3', providedBy: '@deepseek-ai/dsh-invariants', summary: '包级运行时不变量（新版线已移除该服务）' },
-  {
-    key: 'sessionProjections',
+  { key: 'sessionProjections',
     level: 'L1',
     providedBy: '@deepseek-ai/dsh-session-projection',
     summary: '会话投影注册与读取',
   },
   { key: 'systemPrompt', level: 'L1', providedBy: '@deepseek-ai/dsh-system-prompt', summary: '系统提示词分节' },
-  { key: 'fs', level: 'L1', providedBy: '@deepseek-ai/dsh-fs-local', summary: '本地文件系统' },
+  { key: 'fs', level: 'L1', providedBy: '@deepseek-ai/dsh-fs-sandbox', summary: '文件系统（沙箱策略约束）' },
   { key: 'subprocess', level: 'L1', providedBy: '@deepseek-ai/dsh-subprocess-local', summary: '本地子进程' },
   {
     key: 'shell',
@@ -123,12 +121,6 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   },
   { key: 'sandbox', level: 'L1', providedBy: '@deepseek-ai/dsh-sandbox', summary: '沙箱能力面' },
   { key: 'authorization', level: 'L1', providedBy: '@deepseek-ai/dsh-authorization', summary: '授权登记与结算' },
-  {
-    key: 'codeRuntime',
-    level: 'L3',
-    providedBy: '@deepseek-ai/dsh-code-runtime',
-    summary: 'PTC 代码运行时旧服务键（新版线已改名为 ptcRuntime）',
-  },
   { key: 'ptcRuntime', level: 'L1', providedBy: '@deepseek-ai/dsh-ptc-runtime', summary: 'PTC 代码运行时' },
   {
     key: 'deepseekLlmApiExtensions',

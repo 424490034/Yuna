@@ -83,27 +83,4 @@ export const browserCapabilityInputSchema = z.object({
   headed: z.boolean().optional().describe('Override the browser display mode.'),
 });
 
-/** 电脑操作方法链单步（方法名 + 参数列表） */
-const computerChainStepSchema = z.object({
-  method: z.string(),
-  args: z.array(z.unknown()).default([]),
-});
 
-/** 电脑操作入参 schema */
-export const computerCapabilityInputSchema = z.object({
-  action: z
-    .enum(['capabilities', 'call', 'run', 'close'])
-    .describe('Desktop action to perform.'),
-  chain: z
-    .array(computerChainStepSchema)
-    .optional()
-    .describe('Method chain (action=call); at most two steps (one handle hop).'),
-  code: z.string().optional().describe('Desktop script source (action=run).'),
-  fn: z.string().optional().describe('Serialized function body (action=run).'),
-  args: z.array(z.unknown()).optional().describe('Positional arguments for fn (action=run).'),
-  read_only: z
-    .boolean()
-    .optional()
-    .describe('Inspection only (action=run): input and mutation blocked.'),
-  timeout: z.number().optional().describe('Action timeout in seconds.'),
-});

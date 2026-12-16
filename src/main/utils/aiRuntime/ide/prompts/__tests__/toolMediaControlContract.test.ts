@@ -1,7 +1,7 @@
 /**
  * 媒体与控制类工具提示词契约测试：校验目录条目、版本、分类与脱敏禁词
  *
- * 覆盖：browser / computer / askUserQuestion / speak / listDir 的正文契约升级，
+ * 覆盖：browser / askUserQuestion / speak / listDir 的正文契约升级，
  * 以及 ocr / transcribe / semantic_search 的稳定版本与分类。
  */
 import * as fs from 'node:fs';
@@ -27,8 +27,7 @@ function repoPromptsRoot(): string {
 
 /** 期望的条目版本表（仅正文变化时才递增） */
 const EXPECTED_VERSIONS: Record<string, number> = {
-  'tool.browser': 6,
-  'tool.computer': 3,
+  'tool.browser': 8,
   'tool.askUserQuestion': 2,
   'tool.speak': 2,
   'tool.listDir': 2,
@@ -81,13 +80,11 @@ describe('媒体与控制类工具提示词契约', () => {
     },
   );
 
-  it('浏览器与电脑条目保留关键动作与安全词', () => {
+  it('浏览器条目保留关键动作与安全词，旧电脑条目已下线', () => {
     const browserText = byKey.get('tool.browser')?.defaultText ?? '';
-    const computerText = byKey.get('tool.computer')?.defaultText ?? '';
     expect(browserText).toContain('open');
     expect(browserText).toContain('Fail closed');
-    expect(computerText).toContain('takeover');
-    expect(computerText).toContain('untrusted');
+    expect(byKey.has('tool.computer')).toBe(false);
   });
 
   it('askUserQuestion 明确用于澄清问题且默认先行动', () => {

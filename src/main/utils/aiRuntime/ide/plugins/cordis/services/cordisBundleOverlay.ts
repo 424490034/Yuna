@@ -17,6 +17,8 @@ import {
   type CordisBundlePatchRow,
   type CordisJsExprMarker,
 } from '../cordisBaseBundlePatch';
+import { readHostRowConfig } from '../hostRowConfigStore';
+import { resolveCuaHelperPath } from './cuaHelperPaths';
 import { resolveDataHome } from './cordisProfileBridge';
 
 /** 宿主对单个行的覆盖声明（按 id 寻址；config 为整行替换，官方 patch 语义） */
@@ -79,9 +81,8 @@ function buildHostOverlay(): CordisBundleOverlay {
     'session-title-llm': { disabled: true },
     'otel': { disabled: true },
     'session-telemetry-otel': { disabled: true },
-    // info 官方沙箱族与本地后端二选一：IDE 当前用 dsh-bash/pwsh-local（宿主直挂），禁用官方行保持行为
-    'sandbox': { disabled: true },
-    'sandbox-policy': { disabled: true },
+    // info 官沙箱族仅启用策略与本地 provider：沙箱策略与进程沙箱供 PTC 程序运行时与 fs-sandbox 使用；
+    // info bash-sandbox/pwsh-sandbox 仍禁用（IDE 用 dsh-bash/pwsh-local 宿主直挂，保持既有 shell 行为）
     'bash-sandbox': { disabled: true },
     'pwsh-sandbox': { disabled: true },
     // info 工具面（tool-* 注册进 tools 注册表）：IDE 自有工具面，且官方 web 形态把工具面归 agent preset；无 preset 时禁用
@@ -100,7 +101,6 @@ function buildHostOverlay(): CordisBundleOverlay {
     'workflow-ptc': { disabled: true },
     'command-goal': { disabled: true },
     'plan-mode': { disabled: true },
-    'repeat-tool-reminder': { disabled: true },
     // info 官方 web 搜索族：网络检索能力，暂不启用
     'web': { disabled: true },
     'web-search-deepseek': { disabled: true },
@@ -110,7 +110,114 @@ function buildHostOverlay(): CordisBundleOverlay {
 }
 
 /**
- * 组装完整有序组合行：官方 dsh-base 行 + 宿主 overlay 覆盖。
+ * 构造宿主新增行（官方 base 数据里没有、由宿主按官方组合语义追加的行）
+ *
+ * 桌面控制（CUA）整组来自官方 web-app 层的组合数据：宿主把该层翻译为行数据，
+ * 使客户端 UI、原生 provider、帧转发、窗口预览、操作动画全部走官方实现。
+ *
+ * 关键语义：
+ *   - `ui-cua` 只提供开关与偏好（`cuaEnabled` 等），默认关闭时其 reflect 检查
+ *     让 `cuaEnabled` 视为未提供；
+ *   - `cua-runtime` 是官方组行（`group: true` + 子行数组），子行 `inject: [cuaEnabled]`
+ *     由官方 `ComputerUseGroup` 在关闭态整体过滤——关闭时零行挂载；
+ *   - provider 行按平台禁用；默认 `agentPreset`（`'ptc'`）且宿主不启用
+ *     `agent-preset-registry`，官方 provider 对每个已注册 agent 走 program 模式
+ *     （仅暴露 `cua_run_code`，raw `cua` 作为 program 内绑定）。
+ *
+ * @returns 追加行数组（顺序：开关行在前，组行在后）
+ */
+function buildHostExtraRows(): CordisBundlePatchRow[] {
+  // info 宿主行配置：ui-cua 开关与偏好由设置面板持久化后合并入行配置（缺省值见 hostRowConfigStore）
+  const uiCuaConfig = readHostRowConfig('ui-cua') ?? {
+    enabled: false,
+    blockSystemInput: true,
+    blockPreview: false,
+    blockAnimations: false,
+  };
+  // info 打包态 provider helper 路径（指向 process.resourcesPath/binaries 下的原生产物）
+  const cuaHelperPath = resolveCuaHelperPath();
+  // info 统一截图目标：固定长边 2048 与 2MiB 字节上限，不依赖模型路由声明图片输入
+  const cuaScreenshotTarget = { longEdge: 2048, maxBytes: 2_097_152 };
+  // info 平台匹配时注入 helperPath 配置，开发态保持官方默认解析；
+  // info provider 开启 computer-use 运行时技能，使模型技能索引包含完整操作规范
+  const macosHelperConfig = {
+    config: {
+      offerSkill: true,
+      screenshotTarget: cuaScreenshotTarget,
+      ...(cuaHelperPath !== undefined && process.platform === 'darwin' ? { helperPath: cuaHelperPath } : {}),
+    },
+  };
+  const windowsHelperConfig = {
+    config: {
+      offerSkill: true,
+      screenshotTarget: cuaScreenshotTarget,
+      ...(cuaHelperPath !== undefined && process.platform === 'win32' ? { helperPath: cuaHelperPath } : {}),
+    },
+  };
+  return [
+    {
+      id: 'ui-cua',
+      name: '@deepseek-ai/dsh-cua',
+      config: uiCuaConfig,
+      disabled: { __jsExpr: "process.platform !== 'darwin' && process.platform !== 'win32'" },
+    },
+    {
+      // info 官方插件清单服务：渲染层 cua 面板读取已启用原生 provider（readNativePlatforms 消费）
+      id: 'plugin-inventory',
+      name: '@deepseek-ai/dsh-host-plugin-inventory',
+    },
+    {
+      // info 官方共享纹理桥：client 半侧把 preload 暴露的 dshDesktop.textures 提供为 ctx.sharedTexture
+      //      （frame-forwarding / window preview 依赖；无纹理桥时 client 不提供服务，消费方自行降级）
+      id: 'shared-texture',
+      name: '@deepseek-ai/dsh-shared-texture',
+    },
+    {
+      id: 'cua-runtime',
+      name: '@deepseek-ai/dsh-cua/runtime-group',
+      group: true,
+      config: [
+        {
+          id: 'cua-provider-registry',
+          name: '@deepseek-ai/dsh-computer-use',
+          inject: ['cuaEnabled'],
+        },
+        {
+          id: 'cua-macos',
+          name: '@deepseek-ai/dsh-cua-macos',
+          inject: ['cuaEnabled'],
+          disabled: { __jsExpr: "process.platform !== 'darwin'" },
+          ...macosHelperConfig,
+        },
+        {
+          id: 'cua-windows',
+          name: '@deepseek-ai/dsh-cua-windows',
+          inject: ['cuaEnabled'],
+          disabled: { __jsExpr: "process.platform !== 'win32'" },
+          ...windowsHelperConfig,
+        },
+        {
+          id: 'frame-forwarding',
+          name: '@deepseek-ai/dsh-frame-forwarding',
+          inject: ['cuaEnabled'],
+        },
+        {
+          id: 'app-cast',
+          name: '@deepseek-ai/dsh-app-cast',
+          inject: ['cuaEnabled'],
+        },
+        {
+          id: 'cua-animations',
+          name: '@deepseek-ai/dsh-cua-animations',
+          inject: ['cuaEnabled'],
+        },
+      ],
+    },
+  ];
+}
+
+/**
+ * 组装完整有序组合行：官方 dsh-base 行 + 宿主 overlay 覆盖 + 宿主新增行。
  *
  * 语义保持一致官方 patch 分层：overlay 按 id 定位行，`config` 整行替换，
  * `disabled` 覆盖布尔禁用态；`!!js` 表达式禁用态原样透传（求值归 Loader）。
@@ -135,8 +242,12 @@ export function composeBundleRows(): CordisBundlePatchRow[] {
       name: row.name,
       ...(patch?.config !== undefined ? { config: structuredClone(patch.config) } : row.config !== undefined ? { config: row.config } : {}),
       ...(disabled !== undefined ? { disabled } : {}),
+      ...(row.group !== undefined ? { group: row.group } : {}),
+      ...(row.inject !== undefined ? { inject: row.inject } : {}),
+      ...(row.isolate !== undefined ? { isolate: row.isolate } : {}),
     });
   }
+  rows.push(...buildHostExtraRows());
   return rows;
 }
 

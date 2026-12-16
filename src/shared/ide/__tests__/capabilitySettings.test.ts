@@ -23,11 +23,9 @@ describe('capabilitySettings', () => {
     expect(normalizeBrowserEngineMode(undefined)).toBe('builtin');
   });
 
-  it('电脑操作开关仅接受显式 true', () => {
-    expect(normalizeCapabilitySettings({ computerEnabled: true }).computerEnabled).toBe(true);
-    expect(normalizeCapabilitySettings({ computerEnabled: 'true' }).computerEnabled).toBe(false);
-    expect(normalizeCapabilitySettings({ computerEnabled: 1 }).computerEnabled).toBe(false);
-    expect(normalizeCapabilitySettings({}).computerEnabled).toBe(false);
+  it('已下线的旧电脑操作开关不再出现在归一化结果中', () => {
+    const result = normalizeCapabilitySettings({ computerEnabled: true }) as unknown as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(result, 'computerEnabled')).toBe(false);
   });
 
   it('外置浏览器登录态模式归一化', () => {
@@ -46,7 +44,6 @@ describe('capabilitySettings', () => {
     expect(result).toEqual({
       browserEngine: 'external',
       externalBrowserMode: 'dedicated',
-      computerEnabled: true,
       relayBrowser: 'auto',
       phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });

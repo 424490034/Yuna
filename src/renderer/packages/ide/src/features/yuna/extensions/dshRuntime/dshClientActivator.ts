@@ -53,6 +53,83 @@ function pluginModuleNameOf(pluginId: string): string {
   return segments[segments.length - 1] ?? afterScheme;
 }
 
+/**
+ * 从入口地址解析安装目录末段名（installDir 查询参数；缺失或非法为空串）
+ *
+ * bundle 组合行的插件 id 与包模块名未必一致（如 ui-cua → dsh-cua），
+ * 安装目录末段即包目录名，可作为模块 id 的稳定匹配候选。
+ *
+ * @param entryUrl 客户端入口地址
+ * @returns 包目录名
+ */
+function packageDirNameOfEntryUrl(entryUrl: string): string {
+  try {
+    const installDir = new URL(entryUrl).searchParams.get('installDir');
+    if (!installDir) {
+      return '';
+    }
+    const segments = installDir.split(/[\\/]/).filter((segment) => segment.length > 0);
+    return segments[segments.length - 1] ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 按候选包名解析模块 id（精确优先，其次作用域路径末段与短横线后缀；同档多个命中视为歧义不绑定）
+ *
+ * @param registeredIds 已求值模块 id 清单
+ * @param candidates 候选包名（按优先级）
+ * @returns 唯一命中的模块 id；无法唯一确定时为 undefined
+ */
+function resolveModuleIdByCandidates(
+  registeredIds: readonly string[],
+  candidates: readonly string[],
+): string | undefined {
+  for (const candidate of candidates) {
+    if (!candidate) {
+      continue;
+    }
+    const exact = registeredIds.filter((id) => id === candidate);
+    if (exact.length === 1) {
+      return exact[0];
+    }
+    const scoped = registeredIds.filter((id) => id.endsWith(`/${candidate}`));
+    if (scoped.length === 1) {
+      return scoped[0];
+    }
+    const dashed = registeredIds.filter((id) => id.endsWith(`-${candidate}`));
+    if (dashed.length === 1) {
+      return dashed[0];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 构造缺省客户端配置面（官方 apply(ctx, config) 的响应式字段读取兼容）
+ *
+ * 官方客户端插件经 schemastery 解析后的配置字段提供 `.get()` 读取（如
+ * dsh-app-cast 的 reconnectDelayMs）；宿主未提供行配置时字段读取返回 undefined，
+ * 插件回落自身缺省值，避免 `config.reconnectDelayMs.get()` 触发空引用。
+ *
+ * @returns 配置代理对象
+ */
+function createDefaultClientConfig(): Record<string, unknown> {
+  return new Proxy({} as Record<string, unknown>, {
+    get: (target, prop): unknown => {
+      if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
+      // info 任意配置字段：暴露响应式读取面（value 缺省由插件自行回落）
+      return { get: (): unknown => undefined };
+    },
+  });
+}
+
 /** 激活记录（插件 id → 最近一次结果；诊断全局读取） */
 const activationLog = new Map<string, { ok: boolean; error?: string; registeredSlots: string[] }>();
 
@@ -104,14 +181,20 @@ export async function activateDshClientModule(
   //      combo 共享求值下差集只对组合内首个激活的插件成立（一次求值注册多个模块，
   //      后续激活复用缓存无新差集），故先按官方「模块 id 即插件包名」语义做
   //      名称精确/后缀定位（行包 id 可差 dsh- 包前缀），差集仅作兜底。
-  const freshModuleId = listDshPluginModuleIds().find((id) => !before.has(id));
-  const moduleName = pluginModuleNameOf(pluginId);
+  // info 定位本次 bundle 对应模块：先按包名候选（插件 id 末段与 installDir 包目录名）精确匹配；
+  //      并发激活下多个 bundle 的状态注册交错，差集只在唯一未归属模块时兜底，避免把他人模块挂到当前插件名下
   const registeredIds = listDshPluginModuleIds();
-  let moduleId = moduleName ? registeredIds.find((id) => id === moduleName) : undefined;
-  if (!moduleId && moduleName) {
-    moduleId = registeredIds.find((id) => id.endsWith(`-${moduleName}`));
-  }
-  moduleId = moduleId ?? freshModuleId ?? dshModuleIdByPluginId.get(pluginId);
+  const packageDirName = packageDirNameOfEntryUrl(entryUrl);
+  const moduleName = pluginModuleNameOf(pluginId);
+  const namedModuleId = resolveModuleIdByCandidates(
+    registeredIds,
+    [moduleName, packageDirName],
+  );
+  const claimedModuleIds = new Set(dshModuleIdByPluginId.values());
+  const unclaimedFreshIds = registeredIds.filter((id) => !before.has(id) && !claimedModuleIds.has(id));
+  const freshModuleId = unclaimedFreshIds.length === 1 ? unclaimedFreshIds[0] : undefined;
+  const mappedModuleId = dshModuleIdByPluginId.get(pluginId);
+  const moduleId = namedModuleId ?? mappedModuleId ?? freshModuleId;
   if (!moduleId) {
     // info 图求值失败时把原因并入错误（插件 bundle 的 require 缺失等可见可查）
     const graphReason = graphFailures.map((item) => `${item.id}: ${item.reason}`).join('；');
@@ -142,9 +225,17 @@ export async function activateDshClientModule(
   //      并入 bundle disposers（apply 成功路径随插件注销成组回收；apply 抛错路径同步回收）
   bundle.disposers.push(() => disposeDshConfigFormsFor(pluginId));
   try {
-    (exports.apply as (context: unknown) => void)(bundle.ctx);
+    const applyResult = (
+      exports.apply as (context: unknown, config?: unknown) => unknown
+    )(bundle.ctx, createDefaultClientConfig());
+    // info 官方 apply 可为异步（CUA 客户端 await 挂载 remote 与权限面板）：等待装配完成，
+    //      返回的释放器并入插件级 disposers 随卸载成组回收
+    const disposer = await Promise.resolve(applyResult);
+    if (typeof disposer === 'function') {
+      bundle.disposers.push(disposer as () => void);
+    }
   } catch (error) {
-    // info apply 抛错按激活失败处理：已注册的槽位贡献一并回收
+    // info apply 抛错/异步 reject 按激活失败处理：已注册的槽位贡献一并回收
     for (const dispose of bundle.disposers) {
       dispose();
     }

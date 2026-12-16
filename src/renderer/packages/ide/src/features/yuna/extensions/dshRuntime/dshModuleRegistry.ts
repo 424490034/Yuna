@@ -17,6 +17,7 @@ import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import * as ReactDOMClient from 'react-dom/client';
 import { jsx, jsxs, Fragment } from 'react/jsx-runtime';
+import * as zodModule from 'zod';
 
 import { dshPrimitivesModule } from './dshPrimitives';
 import * as dshClientStoreModule from './dshClientStoreBridge';
@@ -114,6 +115,10 @@ const sharedModules: Record<string, unknown> = {
   // info 官方快照 store 引擎的宿主等价实现（官方包不在渲染层依赖树；
   //      发现页等 client bundle 经模块图 require，契约面见 dshClientStoreBridge）
   '@deepseek-ai/dsh-client-store': dshClientStoreModule,
+  // info 桌面控制客户端 bundle 的校验器依赖（与官方同主版本 4.x）
+  zod: zodModule,
+  // info 官方 cordis 模块：桌面控制 bundle 仅声明 require（不用其导出），空占位承接声明面
+  '@deepseek-ai/cordis': {},
   // info 官方 client runtime 的宿主等价实现：dsh 插件 client bundle 经
   //      `<runtime>/client` 子路径消费 createSnapshotStore 等引擎面（实机 dsh-at-file
   //      激活实证；空占位会让 import_client.createSnapshotStore 抛 not a function）

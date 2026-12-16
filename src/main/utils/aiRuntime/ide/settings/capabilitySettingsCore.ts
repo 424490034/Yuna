@@ -1,5 +1,6 @@
-// info IDE 工具能力设置读取（主进程侧）：浏览器引擎模式 + 电脑操作开关
+// info IDE 工具能力设置读取（主进程侧）：浏览器引擎模式与登录态策略
 // info 存储位置：ide-yuna-settings electron-store 的 capabilities 域（子键浅合并写入）
+// info 旧版电脑操作开关已下线；存量值由宿主行配置迁移逻辑读取并升级为 CUA 开关
 
 import { StoreStorageKey } from '../../../../consts';
 import {
@@ -23,7 +24,7 @@ function readSettingsRoot(): Record<string, unknown> {
   }
 }
 
-/** 读取工具能力设置（浏览器引擎模式 + 电脑操作开关） */
+/** 读取工具能力设置（浏览器引擎模式 + 登录态策略） */
 export function readCapabilitySettings(): CapabilitySettings {
   const root = readSettingsRoot();
   return normalizeCapabilitySettings(root.capabilities);
@@ -32,9 +33,4 @@ export function readCapabilitySettings(): CapabilitySettings {
 /** 读取当前浏览器引擎模式 */
 export function readBrowserEngineMode(): CapabilitySettings['browserEngine'] {
   return readCapabilitySettings().browserEngine;
-}
-
-/** 读取电脑操作开关状态 */
-export function isComputerOperationEnabled(): boolean {
-  return readCapabilitySettings().computerEnabled;
 }

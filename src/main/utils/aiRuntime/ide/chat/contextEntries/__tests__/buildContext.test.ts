@@ -507,6 +507,115 @@ describe('buildContext · 工具配对审计', () => {
     expect(result.brokenToolPairs).toEqual(['call-1']);
     expect(result.messages).toHaveLength(2);
   });
+
+  it('精确替换仅改写命中 toolCallId 的结果块，同消息其他结果与裁剪头尾保留', () => {
+    const entries: ContextEntry[] = [
+      messageEntry('m1', 'assistant', assistantWithTool('call-1', '')),
+      {
+        id: 'm2',
+        parentId: 'm1',
+        timestamp: 2,
+        version: 1,
+        kind: 'message',
+        role: 'tool',
+        content: 'tool',
+        blocks: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'bash',
+            output: { type: 'text', value: '旧结果一' },
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'call-2',
+            toolName: 'read',
+            output: { type: 'text', value: '旧结果二' },
+          },
+        ],
+      },
+      {
+        id: 'k1',
+        parentId: 'm2',
+        timestamp: 3,
+        version: 1,
+        kind: 'budget_trim',
+        targetTokens: 10,
+        freedTokens: 5,
+        trimmedEntryIds: ['m2'],
+        placeholder: BUDGET_TRIM_PLACEHOLDER,
+        replacements: [
+          { toolCallId: 'call-1', output: { type: 'text', value: '头部\n\n[... tool result middle pruned ...]\n\n尾部' } },
+        ],
+      },
+    ];
+    const result = buildContext(entries);
+    const toolMessage = result.messages[1];
+    expect(toolMessage.role).toBe('tool');
+    if (toolMessage.role !== 'tool' || typeof toolMessage.content === 'string') {
+      throw new Error('工具消息应为结构化 tool-result 数组');
+    }
+    const [first, second] = toolMessage.content;
+    expect(first).toEqual({
+      type: 'tool-result',
+      toolCallId: 'call-1',
+      toolName: 'bash',
+      output: { type: 'text', value: '头部\n\n[... tool result middle pruned ...]\n\n尾部' },
+    });
+    expect(second).toEqual({
+      type: 'tool-result',
+      toolCallId: 'call-2',
+      toolName: 'read',
+      output: { type: 'text', value: '旧结果二' },
+    });
+  });
+
+  it('工具结果 content 多模态输出经条目投影保持 content 形态', () => {
+    const entries: ContextEntry[] = [
+      messageEntry('m1', 'assistant', assistantWithTool('call-1', '')),
+      {
+        id: 'm2',
+        parentId: 'm1',
+        timestamp: 2,
+        version: 1,
+        kind: 'message',
+        role: 'tool',
+        content: 'tool',
+        blocks: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'view_image',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'text', text: '截图结果' },
+                { type: 'media', data: 'AAAA', mediaType: 'image/png' },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    const result = buildContext(entries);
+    const toolMessage = result.messages[1];
+    expect(toolMessage.role).toBe('tool');
+    if (toolMessage.role !== 'tool' || typeof toolMessage.content === 'string') {
+      throw new Error('工具消息应为结构化 tool-result 数组');
+    }
+    const part = toolMessage.content[0];
+    expect(part.type).toBe('tool-result');
+    if (part.type !== 'tool-result') {
+      throw new Error('应为 tool-result 分片');
+    }
+    expect(part.output).toEqual({
+      type: 'content',
+      value: [
+        { type: 'text', text: '截图结果' },
+        { type: 'media', data: 'AAAA', mediaType: 'image/png' },
+      ],
+    });
+  });
 });
 
 describe('buildContext · 混合序列稳定性', () => {

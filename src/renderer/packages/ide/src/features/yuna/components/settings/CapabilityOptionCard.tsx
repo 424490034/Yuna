@@ -1,4 +1,4 @@
-// info 外部调用分组的选项卡片：单选卡（浏览器引擎）与开关卡（电脑操作）共用同一视觉外壳
+// info 外部调用分组的选项卡片：单选卡（浏览器引擎）视觉外壳
 
 import type { ReactNode } from 'react';
 
@@ -86,47 +86,4 @@ export function CapabilityRadioCard({
 	);
 }
 
-/** 开关卡属性 */
-interface ToggleCardProps extends CardVisualProps {
-	/** 开关无障碍名称 */
-	ariaLabel: string;
-	/** 切换开启状态 */
-	onToggle: () => void;
-}
 
-/** 开关卡：整卡即 role=switch 按钮（与单选卡同构），右侧开关为纯视觉轨道 */
-export function CapabilityToggleCard({
-	icon,
-	title,
-	description,
-	selected,
-	ariaLabel,
-	onToggle,
-}: ToggleCardProps) {
-	return (
-		<button
-			type="button"
-			role="switch"
-			aria-checked={selected}
-			aria-label={ariaLabel}
-			className={`ref-settings-capability-card ref-settings-capability-card--toggle ${
-				selected ? 'is-selected' : ''
-			}`}
-			onClick={onToggle}
-		>
-			<CapabilityCardShell
-				icon={icon}
-				title={title}
-				description={description}
-				control={
-					<span
-						className={`ref-settings-toggle ${selected ? 'is-on' : ''}`}
-						aria-hidden
-					>
-						<span className="ref-settings-toggle-knob" />
-					</span>
-				}
-			/>
-		</button>
-	);
-}

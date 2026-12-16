@@ -84,7 +84,6 @@ class SystemPromptStub extends makeServiceStub('systemPrompt') {
 
 /** 官方能力服务导入器桩 */
 export const testHostServiceImporter: DshHostServiceImporter = async () => ({
-  invariants: { default: makeServiceStub('invariants') },
   sessionProjection: { default: makeServiceStub('sessionProjections') },
   systemPrompt: { default: SystemPromptStub },
   sessions: { default: makeServiceStub('sessions') },

@@ -140,11 +140,11 @@ describe('类型守卫', () => {
   });
 
   it('能力工具名与常驻套件白名单分离', () => {
-    expect(IDE_CAPABILITY_TOOL_NAMES).toEqual(['browser', 'computer']);
+    expect(IDE_CAPABILITY_TOOL_NAMES).toEqual(['browser']);
     expect(isIdeToolName('browser')).toBe(false);
     expect(isIdeToolName('computer')).toBe(false);
     expect(isIdeCapabilityToolName('browser')).toBe(true);
-    expect(isIdeCapabilityToolName('computer')).toBe(true);
+    expect(isIdeCapabilityToolName('computer')).toBe(false);
     expect(isIdeCapabilityToolName('read')).toBe(false);
     expect(isIdeCapabilityToolName(42)).toBe(false);
   });
@@ -155,15 +155,15 @@ describe('类型守卫', () => {
       id: 1,
       sessionKey: 's',
       cwd: 'C:/tmp',
-      tool: 'computer',
-      params: { action: 'capabilities' },
+      tool: 'browser',
+      params: { action: 'tabs' },
     };
     expect(isMainToWorkerFrame(frame)).toBe(true);
   });
 
   it('describe 帧接受能力工具名', () => {
     expect(isMainToWorkerFrame({ op: 'describe', id: 2, tool: 'browser' })).toBe(true);
-    expect(isMainToWorkerFrame({ op: 'describe', id: 3, tool: 'computer' })).toBe(true);
+    expect(isMainToWorkerFrame({ op: 'describe', id: 3, tool: 'computer' })).toBe(false);
     expect(isMainToWorkerFrame({ op: 'describe', id: 4, tool: 'nope_tool' })).toBe(false);
   });
 

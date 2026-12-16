@@ -20,13 +20,45 @@ export interface CordisUserQuestionOption {
   description?: string;
 }
 
-/** 展示意图（当前仅计划评审） */
-export interface CordisUserQuestionIntent {
-  /** 意图类型 */
-  kind: 'plan-review';
-  /** 表示通过的选项标签 */
-  approve: string;
+/** 本地化展示文案（en 必填，可携带其他语言键） */
+export interface CordisLocalizedText {
+  /** 英文原文（必填） */
+  en: string;
+  /** 其他语言文本 */
+  [locale: string]: string;
 }
+
+/** 展示意图（计划评审或审批卡） */
+export type CordisUserQuestionIntent =
+  | {
+      /** 意图类型：计划评审 */
+      kind: 'plan-review';
+      /** 表示通过的选项标签 */
+      approve: string;
+      /** 被评审计划对应的工具调用 id */
+      callId?: string;
+    }
+  | {
+      /** 意图类型：审批决策（固定动作、无自由文本） */
+      kind: 'approval';
+      /** 允许选项标签 */
+      approve: string;
+      /** 拒绝选项标签 */
+      reject: string;
+      /** 可记住的长期选项对（存在表示可持久化） */
+      remember?: { approve: string; reject: string };
+      /** 主体元数据（名称与可选图标） */
+      subject?: { name: string; icon?: string };
+      /** 本地化问题与范围文案 */
+      display?: {
+        /** 问题与范围正文 */
+        question: CordisLocalizedText;
+        /** 补充范围说明 */
+        detail?: CordisLocalizedText;
+        /** 允许按钮文案 */
+        approve?: CordisLocalizedText;
+      };
+    };
 
 /** 单个提问 */
 export interface CordisUserQuestionItem {
@@ -155,18 +187,67 @@ function validateRequest(request: CordisUserQuestionRequest): void {
     if (!intent) {
       continue;
     }
-    const approved = (question.options ?? []).some((option) => option.label === intent.approve);
-    if (!approved) {
+    // info 与官方同口径：审批意图校验 approve/reject/remember 全部动作标签；
+    //      计划评审仅校验 approve 标签
+    const labels =
+      intent.kind === 'approval'
+        ? [
+            intent.approve,
+            intent.reject,
+            ...(intent.remember ? [intent.remember.approve, intent.remember.reject] : []),
+          ]
+        : [intent.approve];
+    const options = question.options ?? [];
+    const unoffered = labels.find(
+      (label) => !options.some((option) => option.label === label),
+    );
+    if (unoffered !== undefined) {
+      if (intent.kind === 'plan-review') {
+        throw new CordisUserQuestionError(
+          `question ${question.id} declares intent ${intent.kind} whose approve label `
+            + `${JSON.stringify(intent.approve)} names none of its options`,
+          'BAD_INTENT',
+        );
+      }
       throw new CordisUserQuestionError(
-        `question ${question.id} declare intent whose approve label names none of its options`,
+        `question ${question.id} declares intent ${intent.kind} whose action label `
+          + `${JSON.stringify(unoffered)} names none of its options`,
         'BAD_INTENT',
       );
     }
     if (question.detail === undefined) {
+      const detail =
+        intent.kind === 'approval' ? 'scope detail it requires' : 'detail it reviews';
       throw new CordisUserQuestionError(
-        `question ${question.id} declares intent without the detail it reviews`,
+        `question ${question.id} declares intent ${intent.kind} without the ${detail}`,
         'BAD_INTENT',
       );
+    }
+    if (intent.kind === 'approval') {
+      if (request.questions.length !== 1) {
+        throw new CordisUserQuestionError(
+          `approval presentation requires one question; received ${request.questions.length}`,
+          'BAD_INTENT',
+        );
+      }
+      if (question.multiSelect === true) {
+        throw new CordisUserQuestionError(
+          `approval question ${question.id} does not support multiSelect`,
+          'BAD_INTENT',
+        );
+      }
+      if (new Set(labels).size !== labels.length) {
+        throw new CordisUserQuestionError(
+          `approval question ${question.id} requires distinct action labels; received ${JSON.stringify(labels)}`,
+          'BAD_INTENT',
+        );
+      }
+      if (options.length !== labels.length) {
+        throw new CordisUserQuestionError(
+          `approval question ${question.id} requires ${labels.length} options matching its actions; received ${options.length}`,
+          'BAD_INTENT',
+        );
+      }
     }
   }
 }

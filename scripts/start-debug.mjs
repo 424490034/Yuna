@@ -8,7 +8,7 @@
  * 外部可覆盖：PORT、YUNA_DEBUG_CDP_PORT、YUNA_DEBUG_INSPECT_PORT、YUNA_DEBUG_USER_DATA 等。
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 /** 模式默认值（外部 env 优先） */
 const PRESETS = {
@@ -60,6 +60,16 @@ if (preset.prefixDump) {
 }
 if (preset.downloadBridge) {
   fillDefault(env, 'YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE', preset.downloadBridge);
+}
+
+// 开发启动前自动检查 CUA 原生产物，缺失或过期时按需构建；失败仅告警不阻断启动
+const prepareResult = spawnSync(
+  process.execPath,
+  ['scripts/prepare-cua-artifacts.mjs', '--optional'],
+  { stdio: 'inherit', env },
+);
+if (prepareResult.error) {
+  console.warn(`start-debug: CUA 原生产物检查未能启动：${prepareResult.error.message}`);
 }
 
 const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js'], {

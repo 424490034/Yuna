@@ -14,8 +14,9 @@
 // info - 无宿主开启轮次的内容 → 自主轮次生命周期（goal 轮次）
 // info dsh-compaction-basic / dsh-llm-retry / dsh-plan-mode 的类型导入加载其 SessionEventMap 合并
 
+import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent';
 import type {} from '@deepseek-ai/dsh-compaction-basic';
-import type { ContentBlock, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm';
+import type { ContentBlock, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm';
 import type {} from '@deepseek-ai/dsh-llm-retry';
 import type {} from '@deepseek-ai/dsh-plan-mode';
 import type { SessionEvent, SessionEventMap, TurnEndReason } from '@deepseek-ai/dsh-session';
@@ -138,6 +139,12 @@ export class DshStreamAdapter {
   private turnActive = false;
   // info 当前轮次由运行时内容（goal 轮次）开启，而非宿主提示
   private autonomousTurn = false;
+  // info 实时助手流尝试身份表（attemptId → 所属 turn/step）
+  private readonly liveAttempts = new Map<string, { turn: number; step: number }>();
+  // info 已观测到实时流内容的 `${turn}:${step}` 集合（结算消息据此避免重复补齐）
+  private readonly liveSteps = new Set<string>();
+  // info 实时流路径的合成负序号种子（避免与持久事件 seq 冲突，结算时替换为真实 seq）
+  private liveSeqSeed = 0;
 
   // info 构造函数（注入 sink）
   constructor(private readonly sink: DshStreamSink) {}
@@ -186,9 +193,9 @@ export class DshStreamAdapter {
       case 'step/start':
         this.startProviderAttempt(event.data, true);
         return;
-      case 'assistant/chunk':
+      case 'assistant/message':
         this.ensureTurnOpen();
-        this.handleAssistantChunk(event.data, event.seq);
+        this.handleAssistantMessage(event.data, event.seq);
         return;
       case 'tool/call':
         this.ensureTurnOpen();
@@ -197,10 +204,6 @@ export class DshStreamAdapter {
       case 'tool/result':
         this.ensureTurnOpen();
         this.handleToolResult(event.data);
-        return;
-      case 'assistant/message':
-        this.ensureTurnOpen();
-        this.handleAssistantMessage(event.data, event.seq);
         return;
       case 'turn/end': {
         this.flushPendingProviderUsage();
@@ -252,8 +255,29 @@ export class DshStreamAdapter {
     return `dsh-${this.turnSeq}-${index}`;
   }
 
-  // info 处理 assistant/chunk 事件
-  private handleAssistantChunk(data: SessionEventMap['assistant/chunk'], seq: number): void {
+  // info 处理进程内实时助手流帧（0.3 起模型增量不再写入会话日志）
+  handleAssistantStreamFrame(frame: AssistantStreamFrame): void {
+    if (frame.type === 'start') {
+      this.ensureTurnOpen();
+      this.liveAttempts.set(frame.attemptId, { turn: frame.turn, step: frame.step });
+      this.liveSteps.add(`${frame.turn}:${frame.step}`);
+      return;
+    }
+    if (frame.type === 'chunk') {
+      const attempt = this.liveAttempts.get(frame.attemptId);
+      if (!attempt) return;
+      this.handleAssistantChunk({ turn: attempt.turn, step: attempt.step, chunk: frame.chunk });
+      return;
+    }
+    const attempt = this.liveAttempts.get(frame.attemptId);
+    if (!attempt) return;
+    this.liveAttempts.delete(frame.attemptId);
+    // info 已放弃的尝试不会有持久结算消息接管该步骤
+    if (frame.outcome.kind === 'abandoned') this.liveSteps.delete(`${attempt.turn}:${attempt.step}`);
+  }
+
+  // info 处理实时助手增量 chunk
+  private handleAssistantChunk(data: { turn: number; step: number; chunk: StreamChunk }): void {
     const stepKey = `${data.turn}:${data.step}`;
     if (stepKey !== this.lastStepKey) {
       // info 兼容无可见 step/start 时产生的日志
@@ -295,8 +319,8 @@ export class DshStreamAdapter {
         return;
       }
       case 'usage':
-        // info 终态 usage
-        this.captureProviderUsage(data, seq, chunk.usage);
+        // info 终态 usage（合成负序号，待 assistant/message 以真实 seq 记账）
+        this.captureProviderUsage(data, -(++this.liveSeqSeed), chunk.usage);
         return;
       default:
         // info tool-call-delta / finish 经由持久的 tool 与 message 事件呈现
@@ -376,18 +400,18 @@ export class DshStreamAdapter {
     } as unknown as UIMessageChunk);
   }
 
-  // info 处理 tool/result 事件
+  // info 处理 tool/result 事件（0.3 起工具消息直接携带调用身份与错误标记）
   private handleToolResult(data: SessionEventMap['tool/result']): void {
-    const block = data.message.content[0];
-    const toolCallId = block.toolCallId;
+    const { message } = data;
+    const toolCallId = message.toolCallId;
     if (!toolCallId) return;
     // info 无前置 tool/call 的结果（防御）仍需其输入部件
     if (!this.startedTools.has(toolCallId)) {
       this.handleToolCall({ callId: toolCallId, name: 'unknown', arguments: '{}' });
     }
     const toolName = this.startedTools.get(toolCallId) ?? 'unknown';
-    const output = block.content;
-    if (data.error !== undefined || block.isError === true) {
+    const output = message.content;
+    if (data.error !== undefined || message.isError === true) {
       this.sink.enqueue({
         type: 'tool-output-error',
         toolCallId,
@@ -410,6 +434,11 @@ export class DshStreamAdapter {
 
   // info 处理 assistant/message 事件
   private handleAssistantMessage(data: SessionEventMap['assistant/message'], seq: number): void {
+    const stepKey = `${data.turn}:${data.step}`;
+    if (!this.liveSteps.delete(stepKey)) {
+      // info 未观测到实时流（如重放/恢复）时从持久消息内容补齐可见块
+      this.emitFallbackAssistantContent(data);
+    }
     const messageUsage = data.usage;
     if (messageUsage) {
       // info dsh token 计数不相交：计费输入 = input + cacheRead + cacheWrite
@@ -445,11 +474,32 @@ export class DshStreamAdapter {
     const metrics = pending?.metrics ?? this.takeStepMetrics();
     this.sink.onAssistantUsage({
       turn: data.turn,
-      seq: pending?.seq ?? seq,
+      seq: pending !== undefined && pending.seq >= 0 ? pending.seq : seq,
       usage,
       model: data.message.source.model,
       ...(metrics ? { metrics } : {}),
     });
+  }
+
+  // info 从持久 assistant/message 补齐未实时观测到的文本与思考块
+  private emitFallbackAssistantContent(data: SessionEventMap['assistant/message']): void {
+    this.startProviderAttempt({ turn: data.turn, step: data.step }, true);
+    const content = data.message.content;
+    for (let index = 0; index < content.length; index += 1) {
+      const block = content[index];
+      if (block.type !== 'text' && block.type !== 'reasoning') continue;
+      if (!block.text) continue;
+      const kind = block.type === 'text' ? 'text' : 'reasoning';
+      this.openBlock(index, kind);
+      this.sink.enqueue({
+        type: kind === 'text' ? 'text-delta' : 'reasoning-delta',
+        id: this.blockId(index),
+        delta: block.text,
+      });
+      this.openBlocks.delete(index);
+      if (kind === 'reasoning') this.reasoningOpenedAt.delete(index);
+      this.sink.enqueue({ type: kind === 'text' ? 'text-end' : 'reasoning-end', id: this.blockId(index) });
+    }
   }
 
   // info 捕获终态 usage 为 pending（等待 assistant/message 或边界 flush）
@@ -583,7 +633,7 @@ function parseToolArguments(raw: string): Record<string, unknown> {
 // info dsh 将每个工具结果包裹在 MCP content 块中，全文本结果将载荷藏于 JSON 字符串内。
 // info 与 Claude Code 适配器相同方式解包，让下游消费者（工具卡片、引用解析、持久化投影）
 // info 跨运行时看到同一形态
-function normalizeToolOutput(output: ContentBlock[]): unknown {
+function normalizeToolOutput(output: readonly ContentBlock[]): unknown {
   const texts = output.filter((entry): entry is Extract<ContentBlock, { type: 'text' }> => entry.type === 'text');
   if (texts.length === 0 || texts.length !== output.length) return output;
 
@@ -596,7 +646,7 @@ function normalizeToolOutput(output: ContentBlock[]): unknown {
 }
 
 // info 将工具输出字符串化（错误文本用）
-function stringifyToolOutput(output: ContentBlock[]): string {
+function stringifyToolOutput(output: readonly ContentBlock[]): string {
   const text = output
     .filter((entry): entry is Extract<ContentBlock, { type: 'text' }> => entry.type === 'text')
     .map((entry) => entry.text)

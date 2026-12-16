@@ -18,7 +18,7 @@ export function parseIdeComposerMode(raw: unknown): IdeComposerMode {
 /**
  * 非全量模式（plan/ask/debug）剥离的写类工具清单（仅 agent/team 挂全量工具池）：
  * 写文件/编辑/清单/命令/终端/子任务族/playwright 与外置浏览器 browser
- * （均含 evaluate 任意 JS 等同写能力）/电脑操作 computer（作用于真实桌面）/流程边界标记
+ * （均含 evaluate 任意 JS 等同写能力）/流程边界标记
  */
 export const IDE_READONLY_MODE_STRIP_TOOLS = [
   // info IDE 原生代理工具名（ideToolProxies：read/write/edit/bash）
@@ -50,12 +50,13 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   'playwright',
   // info 外置浏览器同样提供 run 与 call 链中的 evaluate（任意 JS 等同写能力），只读模式一并剥离
   'browser',
+  // info 官方桌面控制工具可执行程序并调用系统输入：只读模式一并剥离
+  'cua_run_code',
+  'cua',
   // info 内置浏览器引擎两工具：control 可导航/点击/输入（副作用），capture 可武装/停止抓包；
   // info 只读模式（plan/ask/debug）一并剥离，防绕过只读承诺
   'browser_control',
   'browserCapture',
-  // info 电脑操作会作用于真实桌面：只读模式（plan/ask/debug）同样剥离
-  'computer',
   // info 受管技能管理工具（创建/更新/删除技能文件）：只读模式一并剥离
   'manage_skill',
   'begin_outcome',

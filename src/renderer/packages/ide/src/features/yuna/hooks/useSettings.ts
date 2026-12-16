@@ -338,7 +338,7 @@ export type LoadedSettingsSnapshot = {
 	bots?: {
 		integrations?: BotIntegrationConfig[];
 	};
-	/** 工具能力设置（浏览器引擎 + 电脑操作开关） */
+	/** 工具能力设置（浏览器引擎） */
 	capabilities?: CapabilitySettings;
 	/** 偏好设置（默认启动窗口等） */
 	preferences?: {
@@ -417,7 +417,7 @@ export function useSettings(
 	// info 辅助角色模型（标题/记忆/摘要；空 = 继承会话模型）
 	const [roleModelSettings, setRoleModelSettings] = useState<RoleModelSettings>({});
 	const [botIntegrations, setBotIntegrations] = useState<BotIntegrationConfig[]>([]);
-	// info 能力设置（浏览器引擎 + 电脑操作开关）：与常驻设置域同源持久化（capabilities 子键）
+	// info 能力设置（浏览器引擎）：与常驻设置域同源持久化（capabilities 子键）
 	const [capabilitySettings, setCapabilitySettingsState] = useState<CapabilitySettings>(
 		DEFAULT_CAPABILITY_SETTINGS,
 	);
@@ -845,7 +845,7 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
-	// info 能力设置变更即时落盘（浏览器引擎 / 电脑操作开关）
+	// info 能力设置变更即时落盘（浏览器引擎）
 	const setCapabilitySettings = useCallback(
 		(next: CapabilitySettings) => {
 			const normalized = normalizeCapabilitySettings(next);
@@ -1131,7 +1131,7 @@ export function useSettings(
 		// info 角色模型回填走白名单归一（含 vision/translate，防重启后角色配置丢失）
 		setRoleModelSettings(normalizeRoleModelSettings(st?.roleModels));
 		setBotIntegrations(Array.isArray(st?.bots?.integrations) ? st!.bots!.integrations : []);
-		// info 能力设置回填（缺失或非法时回落默认：内置引擎 + 电脑操作关闭）
+		// info 能力设置回填（缺失或非法时回落默认：内置引擎）
 		setCapabilitySettingsState(normalizeCapabilitySettings(st?.capabilities));
 		// info 偏好设置回填（默认启动窗口；缺失或非法时回落 system=跟随上次关闭）
 		setStartupWindowPreference(normalizeStartupWindowPreference(st?.preferences?.startupWindow));
@@ -1404,7 +1404,7 @@ export function useSettings(
 		teamSettings, setTeamSettings,
 		roleModelSettings, setRoleModelSettings,
 		botIntegrations, setBotIntegrations,
-		// 工具能力（浏览器引擎 + 电脑操作开关）
+		// 工具能力（浏览器引擎）
 		capabilitySettings, setCapabilitySettings,
 		// 偏好设置（默认启动窗口）
 		startupWindowPreference, onChangeStartupWindowPreference,

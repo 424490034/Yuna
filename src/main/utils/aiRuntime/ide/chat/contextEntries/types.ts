@@ -194,6 +194,14 @@ export interface ModeChangeContextEntry extends ContextEntryBase {
   mode: string;
 }
 
+/** 预算裁剪条目内的单条工具结果精确替换（保留头尾/多模态块，按 toolCallId 定位） */
+export interface BudgetTrimReplacement {
+  /** 工具调用 id（与 tool-result 块配对） */
+  toolCallId: string;
+  /** 替换后的工具结果 output 载荷 */
+  output: unknown;
+}
+
 /** 预算裁剪条目（追加式：记录目标 / 释放量 / 占位说明） */
 export interface BudgetTrimContextEntry extends ContextEntryBase {
   /** 判别 */
@@ -206,6 +214,8 @@ export interface BudgetTrimContextEntry extends ContextEntryBase {
   placeholder?: string;
   /** 被裁剪条目 id 列表（按裁剪顺序） */
   trimmedEntryIds: string[];
+  /** 单条工具结果精确替换列表（缺省整条替换为 placeholder） */
+  replacements?: BudgetTrimReplacement[];
 }
 
 /** steer 条目（流式纠偏消息） */

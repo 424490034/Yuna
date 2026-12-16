@@ -569,6 +569,7 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 					type: 'tool_call',
 					name: b.name,
 					args: parsedArgs,
+					...(b.toolUseId ? { callId: b.toolUseId } : {}),
 					result: b.phase === 'done' ? b.resultText : undefined,
 					success: b.phase === 'done' ? b.success !== false : undefined,
 					...(b.phase === 'done' ? pickToolFooterFields(b.renderDetails) : {}),

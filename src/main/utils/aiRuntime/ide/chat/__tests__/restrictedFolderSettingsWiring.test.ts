@@ -43,7 +43,7 @@ describe('AA4 受限目录设置域接线（readIdeInteractionSettings 读取链
   it('工具自报 args.cwd 透传受限目录门（shell 与写类同判）', () => {
     const block = sliceBetween(
       'export function resolveToolGateDecision(',
-      "if (toolName === 'computer' || toolName === 'browser')",
+      'if (isWallpaperWriteToolName(toolName))',
     );
     // info 调用级工作目录进入闸门：不再固定按会话工作区判定
     expect(block).toContain('args.cwd');

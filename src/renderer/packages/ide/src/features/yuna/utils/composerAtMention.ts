@@ -16,7 +16,6 @@ export type AtMenuIcon =
 	| 'chat'
 	| 'file'
 	| 'book'
-	| 'computer'
 	| 'model';
 
 /** 文件树行元数据（根 / 目录 / 文件；与扁平搜索 ws: 结果区分） */
@@ -51,12 +50,11 @@ export type AtMenuItem = {
 	modelModifiers?: { effort?: MentionEffort; speed?: MentionSpeed };
 };
 
-/** 静态提及定义（视觉 tag 与 wire token 的唯一来源：Branch/Browser/Files/电脑操作） */
+/** 静态提及定义（视觉 tag 与 wire token 的唯一来源：Branch/Browser/Files） */
 export const STATIC_MENTION_DEFS = {
 	branch: { token: '@Branch', label: 'Branch' },
 	browser: { token: '@Browser', label: 'Browser' },
 	files: { token: '@Files', label: 'Files & Folders' },
-	computer: { token: '@电脑操作', label: '电脑操作' },
 } as const;
 
 /** 光标是否在 `@查询词` 片段内（从光标向前找最近的 @，中间无空白） */
@@ -195,8 +193,6 @@ export function filterAtMenuItems(items: AtMenuItem[], query: string): AtMenuIte
 export function buildStaticAtMenuItems(opts: {
 	currentThreadTitle: string;
 	workspaceOpen: boolean;
-	/** 电脑操作开关（开启时才提供该提及项） */
-	computerEnabled: boolean;
 	/** 外置浏览器引擎开关（开启时 Browser 项副标题切为外置语义） */
 	browserExternal: boolean;
 	/** 内置浏览器已打开页面数（undefined=未加载；0=确定未打开，隐藏下钻箭头） */
@@ -265,16 +261,6 @@ export function buildStaticAtMenuItems(opts: {
 		insertText: '@PastChats',
 		icon: 'chat',
 	});
-
-	if (opts.computerEnabled) {
-		items.push({
-			id: 'computer',
-			label: STATIC_MENTION_DEFS.computer.label,
-			subtitle: '控制本机桌面（截屏 / 鼠标 / 键盘）',
-			insertText: STATIC_MENTION_DEFS.computer.token,
-			icon: 'computer',
-		});
-	}
 
 	if (opts.currentThreadTitle.trim()) {
 		const t = opts.currentThreadTitle.trim();

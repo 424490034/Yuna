@@ -10,13 +10,6 @@ export interface EvalMentionablePrelude {
   readonly description: string;
 }
 
-// 桌面控制 prelude（截屏/鼠标/键盘）
-export const COMPUTER_PRELUDE: EvalMentionablePrelude = {
-  name: 'computer',
-  label: 'Computer use',
-  description: '本机桌面控制：截屏、鼠标与键盘操作',
-};
-
 // 浏览器自动化 prelude
 export const BROWSER_PRELUDE: EvalMentionablePrelude = {
   name: 'browser',
@@ -26,7 +19,6 @@ export const BROWSER_PRELUDE: EvalMentionablePrelude = {
 
 // 全部可提及 prelude，按面板顺序
 export const EVAL_MENTIONABLE_PRELUDES: readonly EvalMentionablePrelude[] = [
-  COMPUTER_PRELUDE,
   BROWSER_PRELUDE,
 ];
 

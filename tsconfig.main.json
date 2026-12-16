@@ -6,7 +6,10 @@
     "paths": {
       "*": ["./*"],
       "@deepseek-ai/dsh-*/types": ["./packages/dsh-bridge/node_modules/@deepseek-ai/dsh-*/lib/types/types.d.ts"],
-      "@deepseek-ai/dsh-*": ["./packages/dsh-bridge/node_modules/@deepseek-ai/dsh-*"]
+      "@deepseek-ai/dsh-*": [
+        "./packages/dsh-bridge/node_modules/@deepseek-ai/dsh-*",
+        "./node_modules/@deepseek-ai/dsh-*"
+      ]
     }
   },
   "include": [

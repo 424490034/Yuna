@@ -1,4 +1,4 @@
-// info 能力工具共用契约：外置浏览器与电脑操作在 worker 内的执行面
+// info 能力工具共用契约：外置浏览器在 worker 内的执行面
 // info 能力依赖随 worker 打包链路分发的上游包，主进程与渲染层不可引用
 
 /** 能力工具文本内容块 */
@@ -7,7 +7,7 @@ export interface CapabilityTextBlock {
   text: string;
 }
 
-/** 能力工具图片内容块（桌面截屏回注必经路径） */
+/** 能力工具图片内容块（图片回注必经路径） */
 export interface CapabilityImageBlock {
   type: 'image';
   data: string;
@@ -44,13 +44,13 @@ export interface CapabilityToolSession {
   cwd: string;
   /** 是否有界面 */
   hasUI: boolean;
-  /** 能力层设置实例（独立于常驻套件：外置浏览器有头、桌面坐标安全上限） */
+  /** 能力层设置实例（独立于常驻套件：外置浏览器有头） */
   settings: unknown;
   /** 会话文件（上游必填，本 IDE 场景恒为空） */
   getSessionFile(): null;
   /** 会话派生进程（上游必填，本 IDE 场景恒为空） */
   getSessionSpawns(): null;
-  /** 会话标识（桌面快照 sessionId 与浏览器标签归属依赖） */
+  /** 会话标识（浏览器标签归属依赖） */
   getSessionId(): string;
   /** 活跃模型名（分档挂点） */
   getActiveModelString?(): string | undefined;

@@ -209,6 +209,46 @@ describe('dsh require 表', () => {
     // info 宿主等价实现（Proxy 占位组件面）不被空对象覆盖
     expect(exports.primitives).toBe(dshPrimitivesModule);
   });
+
+  it('CUA 客户端 12 个 inject 包名与 app-cast 6 个包名均可解析', () => {
+    // info 与官方 package.json 的 dsh.client.inject 声明一致（包名依赖边）
+    const cuaInject = [
+      '@deepseek-ai/dsh-api-remotes',
+      '@deepseek-ai/dsh-client-locale',
+      '@deepseek-ai/dsh-client-resources',
+      '@deepseek-ai/dsh-client-shortcuts',
+      '@deepseek-ai/dsh-client-ui-plugin-manager',
+      '@deepseek-ai/dsh-client-ui-layout',
+      '@deepseek-ai/dsh-client-ui-settings',
+      '@deepseek-ai/dsh-client-ui-user-questions',
+      '@deepseek-ai/dsh-client-ui-approval',
+      '@deepseek-ai/dsh-client-ui-conversation',
+      '@deepseek-ai/dsh-client-ui-tool',
+      '@deepseek-ai/dsh-client-ui-session-panel',
+    ];
+    const appCastInject = [
+      '@deepseek-ai/dsh-api-remotes',
+      '@deepseek-ai/dsh-client-connection',
+      '@deepseek-ai/dsh-client-locale',
+      '@deepseek-ai/dsh-client-ui-layout',
+      '@deepseek-ai/dsh-client-ui-sidebar-right',
+      '@deepseek-ai/dsh-client-ui-plugin-manager',
+    ];
+    const frameForwardingInject = ['@deepseek-ai/dsh-api-remotes', '@deepseek-ai/dsh-shared-texture'];
+    registerDshPlaceholderModules([...cuaInject, ...appCastInject, ...frameForwardingInject]);
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'cua-inject-consumer',
+      factory: (require) => ({
+        names: [...cuaInject, ...appCastInject, ...frameForwardingInject].map((name) => require(name)),
+      }),
+    });
+    const failures = evaluateDshModuleGraph();
+    expect(failures.filter((item) => item.id === 'cua-inject-consumer')).toEqual([]);
+    const exports = getDshPluginModule('cua-inject-consumer') as { names?: unknown[] };
+    expect(exports.names).toHaveLength(cuaInject.length + appCastInject.length + frameForwardingInject.length);
+    expect(exports.names?.every((item) => item !== undefined)).toBe(true);
+  });
 });
 
 // ── 第五轮 U6 全套：chunk 注册 / 包内 chunk require / meta stylesheets / require.asset ──

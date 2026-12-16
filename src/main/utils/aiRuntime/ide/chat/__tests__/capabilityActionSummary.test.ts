@@ -3,27 +3,6 @@
 import { describeCapabilityAction } from '../capabilityToolsCore';
 
 describe('describeCapabilityAction', () => {
-  it('桌面调用给出可读动作摘要', () => {
-    expect(
-      describeCapabilityAction('computer', {
-        action: 'call',
-        chain: [{ method: 'click', args: [10, 20] }],
-      }),
-    ).toBe('点击');
-    expect(
-      describeCapabilityAction('computer', {
-        action: 'call',
-        chain: [{ method: 'type', args: ['hi'] }],
-      }),
-    ).toContain('输入文本');
-    // info 模型自述的只读标记只作为事实标注呈现，不得表述为已生效的能力限制
-    const runSummary = describeCapabilityAction('computer', { action: 'run', read_only: true });
-    expect(runSummary).toContain('执行桌面脚本');
-    expect(runSummary).toContain('模型声明只读约束');
-    expect(runSummary).not.toContain('只读执行桌面脚本');
-    expect(describeCapabilityAction('computer', { action: 'close' })).toBe('关闭桌面会话');
-  });
-
   it('浏览器调用给出可读动作摘要', () => {
     expect(describeCapabilityAction('browser', { action: 'open', url: 'https://x.dev' })).toBe(
       '打开网页 https://x.dev',
@@ -43,36 +22,29 @@ describe('describeCapabilityAction', () => {
 
   it('未知方法退化为可读文案而非空串', () => {
     expect(
-      describeCapabilityAction('computer', {
+      describeCapabilityAction('browser', {
         action: 'call',
         chain: [{ method: 'mystery', args: [] }],
       }),
     ).toBe('执行 mystery');
-    expect(describeCapabilityAction('computer', undefined)).toBe('读取桌面能力');
+    expect(describeCapabilityAction('browser', undefined)).toBe('列举浏览器标签页');
     expect(describeCapabilityAction('unknown', { action: 'x' })).toBe('执行 unknown 动作');
   });
 
-  it('桌面两步链同时体现定位窗口与输入文本', () => {
-    const summary = describeCapabilityAction('computer', {
+  it('浏览器两步链按顺序拼接动作语义', () => {
+    const summary = describeCapabilityAction('browser', {
       action: 'call',
-      chain: [{ method: 'window', args: ['w-1'] }, { method: 'type', args: ['hello'] }],
+      chain: [{ method: 'goto', args: ['https://x.dev'] }, { method: 'type', args: ['hello'] }],
     });
-    expect(summary).toContain('定位窗口');
+    expect(summary).toContain('打开网址');
     expect(summary).toContain('输入文本');
-  });
-
-  it('桌面写值链体现写值语义', () => {
-    const summary = describeCapabilityAction('computer', {
-      action: 'call',
-      chain: [{ method: 'ref', args: ['e1'] }, { method: 'setValue', args: ['abc'] }],
-    });
-    expect(summary).toContain('设置元素值');
+    expect(summary).toContain('hello');
   });
 
   it('链中未知方法按执行类呈现', () => {
-    const summary = describeCapabilityAction('computer', {
+    const summary = describeCapabilityAction('browser', {
       action: 'call',
-      chain: [{ method: 'window', args: [] }, { method: 'mystery', args: [] }],
+      chain: [{ method: 'goto', args: [] }, { method: 'mystery', args: [] }],
     });
     expect(summary).toContain('执行 mystery');
     expect(summary).not.toContain('读取');
@@ -120,16 +92,8 @@ describe('describeCapabilityAction', () => {
     expect(summary).not.toContain('允许读取本地文件');
   });
 
-  it('桌面键入文本在摘要中展示', () => {
-    const summary = describeCapabilityAction('computer', {
-      action: 'call',
-      chain: [{ method: 'type', args: ['hello world'] }],
-    });
-    expect(summary).toContain('hello world');
-  });
-
-  it('桌面键入超长文本截断并标注', () => {
-    const summary = describeCapabilityAction('computer', {
+  it('键入超长文本截断并标注', () => {
+    const summary = describeCapabilityAction('browser', {
       action: 'call',
       chain: [{ method: 'type', args: ['a'.repeat(200)] }],
     });

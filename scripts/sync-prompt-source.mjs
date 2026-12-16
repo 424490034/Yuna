@@ -87,6 +87,9 @@ function listMarkdown(dir) {
       out.push(...listMarkdown(full));
     } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
       if (/^(CHANGELOG|README)\.md$/i.test(entry.name)) continue;
+      // info 已下线的自研桌面工具提示词不再进入源库存
+      const normalized = full.replace(/\\/g, '/');
+      if (/\/prompts\/(tools\/computer|system\/computer-safety)\.md$/i.test(normalized)) continue;
       out.push(full);
     }
   }

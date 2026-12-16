@@ -96,7 +96,6 @@ rmSync(path.join(staging, 'worker'), { recursive: true, force: true });
 rmSync(path.join(staging, 'src'), { recursive: true, force: true });
 rmSync(path.join(staging, 'protocol.ts'), { force: true });
 rmSync(path.join(staging, 'clientTypes.ts'), { force: true });
-rmSync(path.join(staging, 'computerActionPolicy.ts'), { force: true });
 rmSync(path.join(staging, 'capabilityToolCatalog.ts'), { force: true });
 rmSync(path.join(staging, 'lspSettingsRuntime.ts'), { force: true });
 rmSync(path.join(staging, 'dist'), { recursive: true, force: true });

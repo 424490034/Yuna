@@ -84,19 +84,9 @@ const WRITE_TOOLS = new Set([
   // info 其他写入副作用
   'browserDownloadCaptured',
   'generateDailyReport',
-  // info 桌面输入注入：默认逐次审批，独立审批键为 computer.control
-  // info desktopControl 仅为历史持久化规则兼容保留，线上工具名为 computer
-  'desktopControl',
-  'computer',
   // info 插件管理：dsh plugin_manager 变更动作（安装/卸载/启停/豁免）默认逐次审批
   'plugin_manager',
 ]);
-
-/** 工具名 → 独立审批键（规则匹配时两个键都参与，任一命中即生效） */
-const APPROVAL_KEY_ALIASES: Readonly<Record<string, string>> = {
-  desktopControl: 'computer.control',
-  computer: 'computer.control',
-};
 
 /** 按规则表从后往前匹配工具名，未命中返回 null */
 function resolveRuleFromList(
@@ -130,13 +120,6 @@ export class ToolPolicySnapshot {
     // info bypassPermissions：所有工具自动通过
     if (this.permissionMode === 'bypassPermissions') {
       return { approval: 'auto' };
-    }
-
-    // info 独立审批键优先：computer.control 规则可控制桌面输入工具
-    const alias = APPROVAL_KEY_ALIASES[toolName];
-    const aliasAccess = alias ? resolveRuleFromList(this.rules, alias) : null;
-    if (aliasAccess) {
-      return aliasAccess;
     }
 
     // info 按规则列表匹配（后注册的规则优先）

@@ -82,9 +82,16 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'mcpResources', level: 'L2', providedBy: 'mcp/mcp-resources', summary: 'MCP 资源面' },
   // info 平台能力（渲染层/桌面专属）
   { key: 'browserUse', level: 'L3', providedBy: 'browser-use/browser-use', summary: '浏览器自动化（需渲染层浏览器上下文）' },
-  { key: 'computerUse', level: 'L3', providedBy: 'computer-use/computer-use', summary: '桌面自动化' },
-  { key: 'cuaAccess', level: 'L3', providedBy: 'experimental/cua', summary: '桌面自动化接入' },
-  { key: 'cuaPrograms', level: 'L3', providedBy: 'experimental/cua', summary: '桌面自动化程序表' },
+  // info 桌面控制（官方行提供）：provider 单槽 + 访问面 + 程序表 + 帧转发/预览
+  { key: 'computerUse', level: 'L1', providedBy: '@deepseek-ai/dsh-computer-use', summary: '桌面控制 provider 单槽（cua-runtime 组首行提供）' },
+  { key: 'cuaEnabled', level: 'L1', providedBy: '@deepseek-ai/dsh-cua', summary: '桌面控制开关（关闭时该键视为未提供）' },
+  { key: 'cuaInputPreference', level: 'L1', providedBy: '@deepseek-ai/dsh-cua', summary: '系统键鼠拦截偏好' },
+  { key: 'cuaPreviewPreference', level: 'L1', providedBy: '@deepseek-ai/dsh-cua', summary: '窗口预览偏好' },
+  { key: 'cuaAnimationPreference', level: 'L1', providedBy: '@deepseek-ai/dsh-cua', summary: '操作动画偏好' },
+  { key: 'cuaAccess', level: 'L1', providedBy: '@deepseek-ai/dsh-cua', summary: '桌面控制访问面（权限/应用/窗口/输入）' },
+  { key: 'cuaPrograms', level: 'L1', providedBy: '@deepseek-ai/dsh-cua', summary: '桌面控制程序表（PTC 程序生命周期）' },
+  { key: 'frameForwarding', level: 'L1', providedBy: '@deepseek-ai/dsh-frame-forwarding', summary: '窗口帧转发通道' },
+  { key: 'appCast', level: 'L1', providedBy: '@deepseek-ai/dsh-app-cast', summary: '窗口预览与会话应用流' },
   { key: 'speechToText', level: 'L3', providedBy: 'experimental/speech-to-text', summary: '语音转写' },
   { key: 'speechController', level: 'L3', providedBy: 'experimental/api-speech-to-text', summary: '语音控制面' },
   { key: 'lsp', level: 'L3', providedBy: 'lsp/lsp', summary: '语言服务（宿主 LSP 体系自有）' },
@@ -108,6 +115,7 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'productAnalytics', level: 'L3', providedBy: 'client/product-analytics', summary: '产品分析（渲染层）' },
   // info 管理面与插件体系
   { key: 'pluginManager', level: 'L2', providedBy: 'boot/plugin-manager', summary: '插件管理（宿主插件面板自有）' },
+  { key: 'pluginInventory', level: 'L1', providedBy: '@deepseek-ai/dsh-host-plugin-inventory', summary: 'Loader 插件清单投影（渲染层读取原生 provider 启用态）' },
   { key: 'pluginMarket', level: 'L3', providedBy: 'boot/plugin-market', summary: '插件市场' },
   { key: 'pluginRecommendations', level: 'L3', providedBy: 'extensions/plugin-recommendations', summary: '插件推荐' },
   { key: 'pluginRegistryProbe', level: 'L3', providedBy: 'client/plugin-registry-probe', summary: '插件注册探测（渲染层）' },
