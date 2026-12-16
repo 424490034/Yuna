@@ -120,12 +120,21 @@ describe('去抖聚合与忽略过滤', () => {
 
   it('忽略目录与临时/安装元数据文件不触发批次', () => {
     jest.useFakeTimers();
+    const pluginDir = path.join(userRoot, 'demo');
+    fs.mkdirSync(path.join(pluginDir, 'lib'), { recursive: true });
     syncPluginFsWatcherRoots([userRoot]);
     const watcher = fakeWatchers[0];
     watcher.emit('demo/node_modules/pkg/index.js');
     watcher.emit('demo/.cache/a.js');
     watcher.emit('demo/.yuna-plugin.json');
     watcher.emit('demo/lib/index.js.123.tmp');
+    // info 原子写产物（临时文件与占用回退备份）同样忽略，避免写元数据触发自重载循环
+    watcher.emit('demo/.yuna-plugin.json.4321.0b6f2f0e-1c1a-4c1a-9d5f-2f6a7b8c9d0e.tmp');
+    watcher.emit('demo/.yuna-plugin.json.4321.0b6f2f0e-1c1a-4c1a-9d5f-2f6a7b8c9d0e.bak');
+    watcher.emit('demo/package.json.4321.0b6f2f0e-1c1a-4c1a-9d5f-2f6a7b8c9d0e.bak');
+    // info Windows 递归 watch 对已有目录自身的 change 仅是子项写入副作用，不应单独触发批次
+    watcher.emit('demo');
+    watcher.emit('demo/lib');
     jest.advanceTimersByTime(PLUGIN_WATCH_DEBOUNCE_MS);
     expect(mockRunHmrBatch).not.toHaveBeenCalled();
   });

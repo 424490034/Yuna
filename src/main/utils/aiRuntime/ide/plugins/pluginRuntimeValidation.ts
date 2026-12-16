@@ -44,9 +44,14 @@ export function refreshInstalledPluginIntegrityLock(installDir: string): void {
   if (!meta) {
     return;
   }
+  const nextDigest = computePluginDigestSync(installDir);
+  // info 摘要未变化时不重复写元数据，避免触发目录监听产生无意义事件
+  if (meta.digest === nextDigest) {
+    return;
+  }
   writeJsonAtomic(path.join(installDir, YUNA_PLUGIN_META_FILE), {
     ...meta,
-    digest: computePluginDigestSync(installDir),
+    digest: nextDigest,
   });
   // info 摘要基线更新后失效目录快照，下一次读取按新元数据重新校验
   invalidatePluginDirSnapshot(installDir);

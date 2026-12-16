@@ -21,6 +21,7 @@ import {
 import {
   buildPluginClientEntryUrl,
   parsePluginClientDeclaration,
+  resolveDshClientEntryFromPackage,
   type PluginClientDeclaration,
 } from './pluginClientManifestCore';
 import { buildContributionKey } from './pluginContribution';
@@ -94,7 +95,7 @@ function resolvePluginClientDeclaration(installDir: string): PluginClientDeclara
       const dshRecord = dshClient as Record<string, unknown>;
       if (dshRecord.platform === 'web') {
         const dshDeclaration = parsePluginClientDeclaration({
-          entry: typeof dshRecord.entry === 'string' ? dshRecord.entry : 'lib/client.js',
+          entry: resolveDshClientEntryFromPackage(raw) ?? 'lib/client.js',
           slots: [],
           // info 官方 dsh.client 字段透传（inject/external/immediately/isolation）
           ...(Array.isArray(dshRecord.inject) ? { inject: dshRecord.inject } : {}),
@@ -129,7 +130,7 @@ function resolvePluginClientDeclaration(installDir: string): PluginClientDeclara
       const dshRecord = dshClient as Record<string, unknown>;
       if (dshRecord.platform === 'web') {
         return parsePluginClientDeclaration({
-          entry: typeof dshRecord.entry === 'string' ? dshRecord.entry : 'lib/client.js',
+          entry: resolveDshClientEntryFromPackage(packageJson) ?? 'lib/client.js',
           slots: [],
           // info 官方 dsh.client 字段透传（inject/external/immediately/isolation）
           ...(Array.isArray(dshRecord.inject) ? { inject: dshRecord.inject } : {}),

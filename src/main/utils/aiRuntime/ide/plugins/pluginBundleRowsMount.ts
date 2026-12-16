@@ -21,9 +21,8 @@ import {
   readBundlePatchRowsFromFile,
   type CordisBundlePatchRow,
 } from './cordis/cordisBaseBundlePatch';
-import { mountBundleRows } from './cordis/services/cordisBundleMount';
+import { mountBundleRows, type CordisBundleMountResult } from './cordis/services/cordisBundleMount';
 import { getRootCtx } from './cordis/cordisRuntime';
-import { convertPluginManifest } from './cordis/pluginManifestConvert';
 import { resolvePluginEntryModulePath } from './pluginEntryResolve';
 
 /** 收集结果 */
@@ -152,33 +151,7 @@ export function readEntryRowConfig(
 }
 
 /** 行挂载结果（复用组合行挂载引擎的统计口径） */
-export type PluginBundleRowsMountResult = ReturnType<typeof mountBundleRows>;
-
-/**
- * 卸载插件的 bundle patch 子行（停用/卸载时随主入口一并回收）
- *
- * 口径与挂载对称：与主入口同模块的行（挂载期被去重未挂载）在卸载期同样跳过，
- * 否则 Loader 对不存在条目抛 cannot resolve entry（噪声告警）。
- *
- * @param installDir 插件安装目录
- * @returns 实际卸载的行数；无 patch 层或运行时未启动时 0
- */
-export async function unmountPluginBundleRows(installDir: string): Promise<number> {
-  const entryModulePath = resolvePluginEntryModulePath(
-    installDir,
-    convertPluginManifest(installDir).entryModule ?? '',
-  );
-  const collected = collectPluginBundleRows(installDir, entryModulePath ?? undefined);
-  if (collected.rows.length === 0) {
-    return 0;
-  }
-  const ctx = getRootCtx();
-  if (!ctx) {
-    return 0;
-  }
-  const { unmountBundleRows } = await import('./cordis/services/cordisBundleMount');
-  return unmountBundleRows(ctx, collected.rows.map((row) => row.id));
-}
+export type PluginBundleRowsMountResult = CordisBundleMountResult;
 
 /**
  * 挂载插件的 bundle patch 子行（运行时未启动时静默跳过：主入口链会先启动运行时）

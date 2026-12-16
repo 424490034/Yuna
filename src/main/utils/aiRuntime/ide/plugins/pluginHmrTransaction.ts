@@ -187,21 +187,16 @@ async function rollbackPluginState(params: {
         } catch {
           skipModulePath = undefined;
         }
-        await mountPluginBundleRows(installDir, skipModulePath).catch((mountError: unknown) => {
+        const mounted = await mountPluginBundleRows(installDir, skipModulePath).catch((mountError: unknown) => {
           aiLogger.warn(
             `[ide-plugin] HMR 回滚子行挂载失败 ${installDir}: ${
               mountError instanceof Error ? mountError.message : String(mountError)
             }`,
           );
+          return undefined;
         });
-        try {
-          rememberPluginBundleRowIds(
-            installDir,
-            collectPluginBundleRows(installDir, skipModulePath).rows.map((row) => row.id),
-          );
-        } catch {
-          // info 回滚后 patch 不可读时行记录保持原样
-        }
+        // info 只记录实际挂载成功的子行，失败行不进入后续回收集合
+        rememberPluginBundleRowIds(installDir, mounted?.created ?? []);
       } else {
         aiLogger.warn(
           `[ide-plugin] HMR 回滚旧插件未激活 ${installDir}: ${inserted.reason ?? 'unknown'}`,

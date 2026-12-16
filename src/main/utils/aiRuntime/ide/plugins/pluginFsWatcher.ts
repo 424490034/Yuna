@@ -113,6 +113,9 @@ function isWatchLimitError(error: unknown): boolean {
   return code === 'ENOSPC' || code === 'EMFILE' || code === 'ENFILE';
 }
 
+/** 原子写产物后缀模式（pid + uuid 的临时文件/占用回退备份，如 `.yuna-plugin.json.4321.<uuid>.bak`） */
+const ATOMIC_ARTIFACT_PATTERN = /\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:tmp|bak)$/i;
+
 /** 事件路径是否命中忽略目录/文件（临时文件/元数据写回/依赖缓存） */
 function isIgnoredEventPath(filename: string): boolean {
   const normalized = filename.replace(/\\/g, '/');
@@ -121,7 +124,12 @@ function isIgnoredEventPath(filename: string): boolean {
   if (!base) {
     return false;
   }
-  if (IGNORED_FILE_NAMES.has(base) || base.endsWith('.tmp') || base.startsWith('.#')) {
+  if (
+    IGNORED_FILE_NAMES.has(base)
+    || base.endsWith('.tmp')
+    || base.startsWith('.#')
+    || ATOMIC_ARTIFACT_PATTERN.test(base)
+  ) {
     return true;
   }
   return segments.some((segment) => IGNORED_DIR_SEGMENTS.has(segment.toLowerCase()));
@@ -291,6 +299,14 @@ function handleFsEvent(ctx: RootWatchContext, filename: string | null): void {
     return;
   }
   const target = path.normalize(path.join(ctx.root, filename));
+  // info Windows 递归监听会为子文件写入附带父目录 change 事件；已存在目录自身不作为 HMR 变更
+  try {
+    if (fs.statSync(target).isDirectory()) {
+      return;
+    }
+  } catch {
+    // info 目标不存在（删除/重命名原名）时继续按变更路径处理
+  }
   ctx.pending.add(target);
   if (ctx.pending.size > MAX_PLUGIN_WATCH_PENDING_PATHS) {
     ctx.overflow = true;

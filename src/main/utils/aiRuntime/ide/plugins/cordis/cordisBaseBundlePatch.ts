@@ -84,24 +84,40 @@ export function readBundlePatchRowsFromFile(patchPath: string): CordisBundlePatc
   const raw = fs.readFileSync(patchPath, 'utf8');
   // info parseDocument：解析告警收集在 doc 内（不外刷 console），仅消费 toJS 结果
   const doc = parseBundlePatchDocument(raw);
-  const body = doc.toJS() as Array<{ insert?: Array<Record<string, unknown>> }>;
+  const body: unknown = doc.toJS();
+  // info 根节点不是数组（如对象/标量/空文档）视为无插入行，避免对非可迭代值展开
+  if (!Array.isArray(body)) {
+    return [];
+  }
   const rows: CordisBundlePatchRow[] = [];
-  for (const patch of body ?? []) {
-    for (const entry of patch.insert ?? []) {
-      const id = typeof entry.id === 'string' ? entry.id : '';
-      const name = typeof entry.name === 'string' ? entry.name : '';
+  for (const patch of body) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      continue;
+    }
+    const insert = (patch as { insert?: unknown }).insert;
+    // info insert 非数组时跳过该层，不中断其余层
+    if (!Array.isArray(insert)) {
+      continue;
+    }
+    for (const entry of insert) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        continue;
+      }
+      const record = entry as Record<string, unknown>;
+      const id = typeof record.id === 'string' ? record.id : '';
+      const name = typeof record.name === 'string' ? record.name : '';
       if (id === '' || name === '') {
         continue;
       }
-      const disabledRaw = entry.disabled;
+      const disabledRaw = record.disabled;
       const disabled = typeof disabledRaw === 'boolean' || isCordisJsExprMarker(disabledRaw)
         ? (disabledRaw as boolean | CordisJsExprMarker)
         : undefined;
       rows.push({
         id,
         name,
-        ...(entry.config !== undefined && entry.config !== null && typeof entry.config === 'object'
-          ? { config: structuredClone(entry.config) as Record<string, unknown> }
+        ...(record.config !== undefined && record.config !== null && typeof record.config === 'object'
+          ? { config: structuredClone(record.config) as Record<string, unknown> }
           : {}),
         ...(disabled !== undefined ? { disabled } : {}),
       });

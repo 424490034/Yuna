@@ -190,6 +190,18 @@ describe('失败回滚', () => {
     // info 第一次读取为旧配置快照，回滚对比时读到重载期间写入的新值
     mockReadPluginConfig.mockReturnValueOnce({ a: 1 }).mockReturnValue({ a: 2 });
     mockReloadPluginInPlace.mockResolvedValue({ ok: false, error: 'broken' });
+    mockMountPluginBundleRows.mockResolvedValue({
+      created: ['rollback-feature'],
+      failed: [{ id: 'rollback-broken', reason: 'module not found' }],
+    });
+    mockCollectBundleRows.mockReturnValue({
+      rows: [
+        { id: 'rollback-feature', name: path.join(pluginDir, 'lib', 'feature.js') },
+        { id: 'rollback-broken', name: path.join(pluginDir, 'lib', 'missing.js') },
+      ],
+      dedupedEntryRowIds: ['main'],
+      unresolved: [],
+    });
 
     await runPluginHmrBatchQueued([path.join(pluginDir, 'lib', 'index.js')], { roots: [path.dirname(pluginDir)] });
 
@@ -203,6 +215,8 @@ describe('失败回滚', () => {
       enabled: true,
     });
     expect(mockMountPluginBundleRows).toHaveBeenCalled();
+    // info 回滚记录实际挂载成功的子行，失败行不进入后续回收集合
+    expect(mockRememberBundleRowIds).toHaveBeenCalledWith(path.resolve(pluginDir), ['rollback-feature']);
     expect(mockRestoreSnapshot).toHaveBeenCalledWith(
       path.resolve(pluginDir),
       previousRuntime,

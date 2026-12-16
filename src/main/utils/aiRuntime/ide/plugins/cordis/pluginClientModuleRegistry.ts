@@ -15,7 +15,12 @@ import { fileURLToPath } from 'node:url';
 import type { Context } from '@deepseek-ai/cordis';
 
 import { aiLogger } from '../../../../logger';
-import { computePluginArtifactRev, parsePluginClientDeclaration, type PluginClientDeclaration } from '../pluginClientManifestCore';
+import {
+  computePluginArtifactRev,
+  parsePluginClientDeclaration,
+  resolveDshClientEntryFromPackage,
+  type PluginClientDeclaration,
+} from '../pluginClientManifestCore';
 import { getSharedPluginState } from '../sharedPluginState';
 import { SyncedConfigPublisher } from './syncedConfigPublisher';
 import type { SyncedConfigValues } from './syncedConfigProjection';
@@ -235,7 +240,7 @@ function resolveClientModuleMeta(entryName: string): ClientModuleMeta | null {
     return null;
   }
   const declaration = parsePluginClientDeclaration({
-    entry: typeof dshClient.entry === 'string' ? dshClient.entry : 'lib/client.js',
+    entry: resolveDshClientEntryFromPackage(parsed) ?? 'lib/client.js',
     slots: [],
     ...(Array.isArray(dshClient.inject) ? { inject: dshClient.inject } : {}),
     ...(Array.isArray(dshClient.external) ? { external: dshClient.external } : {}),
@@ -598,11 +603,20 @@ export class PluginClientModuleRegistry {
         matched.push(source);
       }
     }
-    if (matched.length > 1) {
+    // info 同一包目录的多个活跃行共享一份包级客户端声明（如插件主入口与 bundle 子行），
+    //      按包目录去重；仅不同目录解析出同名包才视为来源冲突
+    const byPackageDir = new Map<string, ClientModuleSource>();
+    for (const source of matched) {
+      const dirKey = normalizedKey(source.meta.packageDir);
+      if (!byPackageDir.has(dirKey)) {
+        byPackageDir.set(dirKey, source);
+      }
+    }
+    if (byPackageDir.size > 1) {
       const locations = matched.map((source) => `${source.loaderName} (${source.meta.packageDir})`).join(', ');
       throw new Error(`client module package "${packageName}" resolved from multiple active Loader sources: ${locations}`);
     }
-    const source = matched[0];
+    const source = [...byPackageDir.values()][0];
     if (!source) {
       return this.table.delete(packageName);
     }

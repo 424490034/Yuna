@@ -24,10 +24,8 @@ import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisAct
 import { readPluginConfig } from './cordis/pluginConfigStore';
 import { ensurePluginDependenciesMaterializedAsync } from './pluginDependencyMaterialize';
 import {
-  collectPluginBundleRows,
   mountPluginBundleRows,
   readEntryRowConfig,
-  unmountPluginBundleRows,
 } from './pluginBundleRowsMount';
 import { getRootCtx } from './cordis/cordisRuntime';
 import { unmountBundleRows } from './cordis/services/cordisBundleMount';
@@ -122,25 +120,11 @@ const mountedBundleRowIds: Map<string, string[]> = getSharedPluginState(
   () => new Map<string, string[]>(),
 );
 
-/** 记录插件当前挂载的 bundle 子行 id（按最新 patch 收集结果覆盖） */
-function rememberMountedBundleRows(installDir: string, entryModulePath?: string): void {
-  try {
-    const collected = collectPluginBundleRows(installDir, entryModulePath);
-    mountedBundleRowIds.set(activationKey(installDir), collected.rows.map((row) => row.id));
-  } catch {
-    // info patch 不可读时保留旧记录
-  }
-}
-
-/** 回收插件已挂载的 bundle 子行（当前 patch + 上次记录并集，失败隔离） */
+/** 回收插件已挂载的 bundle 子行（按实际挂载集合单次卸载，失败隔离） */
 async function unmountAllPluginBundleRows(installDir: string): Promise<void> {
   const key = activationKey(installDir);
-  const tracked = mountedBundleRowIds.get(key) ?? [];
-  await unmountPluginBundleRows(key).catch((error: unknown) => {
-    aiLogger.warn(
-      `[ide-plugin] bundle 子行卸载失败（已隔离） ${key}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  });
+  // info 只回收上次实际挂载成功的行；当前 patch 可能已改写，不能按新清单二次 remove
+  const tracked = [...new Set(mountedBundleRowIds.get(key) ?? [])];
   mountedBundleRowIds.delete(key);
   if (tracked.length === 0) {
     return;
@@ -343,12 +327,14 @@ async function activateCordisIfBundle(
   }
   // info 官方 profile 层栈语义：主入口挂载成功后，装配插件自带的 dsh.bundle.patch
   //      子行（多模块/带 config/disabled 的行零宿主代码接入；与主入口同模块的行去重）
-  await mountPluginBundleRows(installDir, entryModulePath).catch((error: unknown) => {
+  const mounted = await mountPluginBundleRows(installDir, entryModulePath).catch((error: unknown) => {
     aiLogger.warn(
       `[ide-plugin] bundle 子行挂载失败（已隔离） ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
     );
+    return undefined;
   });
-  rememberMountedBundleRows(installDir, entryModulePath);
+  // info 只记录实际挂载成功的行；失败行未进入 Loader，停用时不得尝试 remove
+  rememberPluginBundleRowIds(installDir, mounted?.created ?? []);
   return { ok: true, active: true };
 }
 

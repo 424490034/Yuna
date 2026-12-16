@@ -113,6 +113,55 @@ export function parsePluginClientDeclaration(raw: unknown): PluginClientDeclarat
 }
 
 /**
+ * 去掉 exports 目标路径的 ./ 前缀
+ *
+ * @param target 导出目标路径
+ * @returns 净化后的相对路径
+ */
+function stripClientExportPrefix(target: string): string {
+  return target.trim().replace(/^\.\//, '');
+}
+
+/**
+ * 解析包清单声明的客户端入口（显式 dsh.client.entry 优先，其次 exports["./client"] 默认目标）
+ *
+ * @param manifest 包清单原始值
+ * @returns 客户端入口相对路径；未声明为 undefined
+ */
+export function resolveDshClientEntryFromPackage(manifest: unknown): string | undefined {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return undefined;
+  }
+  const record = manifest as Record<string, unknown>;
+  const dsh = record.dsh;
+  const dshClient =
+    dsh && typeof dsh === 'object' && !Array.isArray(dsh)
+      ? (dsh as Record<string, unknown>).client
+      : undefined;
+  if (dshClient && typeof dshClient === 'object' && !Array.isArray(dshClient)) {
+    const explicit = (dshClient as Record<string, unknown>).entry;
+    if (typeof explicit === 'string' && explicit.trim()) {
+      return explicit;
+    }
+  }
+  const exportsField = record.exports;
+  if (!exportsField || typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+    return undefined;
+  }
+  const clientExport = (exportsField as Record<string, unknown>)['./client'];
+  if (typeof clientExport === 'string') {
+    return stripClientExportPrefix(clientExport);
+  }
+  if (clientExport && typeof clientExport === 'object' && !Array.isArray(clientExport)) {
+    const fallback = (clientExport as Record<string, unknown>).default;
+    if (typeof fallback === 'string') {
+      return stripClientExportPrefix(fallback);
+    }
+  }
+  return undefined;
+}
+
+/**
  * 归一字符串数组字段（官方 dsh.client.inject/external 契约面）
  *
  * @param raw 原始值

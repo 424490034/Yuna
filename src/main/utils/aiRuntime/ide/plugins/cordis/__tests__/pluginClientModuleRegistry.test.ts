@@ -75,6 +75,26 @@ function writeClientPackage(root: string, pkgName: string, entry = 'lib/client.j
   return dir;
 }
 
+/** 写入仅通过 exports["./client"] 声明客户端入口的官方形态包目录 */
+function writeExportsClientPackage(root: string, pkgName: string): { dir: string; entryFile: string } {
+  const dir = path.join(root, pkgName.replace(/\//g, '_'));
+  const entryFile = path.join(dir, 'lib', 'client.browser.js');
+  fs.mkdirSync(path.dirname(entryFile), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'package.json'),
+    JSON.stringify({
+      name: pkgName,
+      main: 'lib/index.js',
+      exports: { './client': { default: './lib/client.browser.js' } },
+      dsh: { client: { platform: 'web', isolation: 'script' } },
+    }),
+    'utf8',
+  );
+  fs.writeFileSync(entryFile, 'export const row = () => 2;\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'lib', 'index.js'), 'export const host = () => true;\n', 'utf8');
+  return { dir, entryFile };
+}
+
 /** 临时目录集合 */
 const tempDirs: string[] = [];
 
@@ -251,6 +271,33 @@ describe('PluginClientModuleRegistry', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(brokenErrors.map((error) => error.message)).toContain('loader entries unavailable');
     expect(brokenRegistry.list()).toEqual([]);
+  });
+
+  it('同包目录多活跃来源（主入口 file URL 与 bundle 子行）按目录去重只登记一条且不报错', () => {
+    const root = createTempRoot();
+    const { dir, entryFile } = writeExportsClientPackage(root, '@demo/row-shared');
+    const entryUrl = new URL(`file://${path.resolve(dir, 'lib', 'index.js').replace(/\\/g, '/')}`).href;
+    const subRowPath = path.join(dir, 'lib', 'index.js');
+    const { ctx } = makeFakeCtx([
+      { options: { id: 'shared-main', name: entryUrl }, fiber: {} },
+      { options: { id: 'shared-sub', name: subRowPath }, fiber: {} },
+    ]);
+    const errors: Error[] = [];
+    const registry = new PluginClientModuleRegistry(ctx, {
+      onError: (error) => errors.push(error),
+    });
+    expect(registry.flushAll()).toEqual([]);
+    registry.markDirty(entryUrl);
+    registry.markDirty(subRowPath);
+    const records = registry.list();
+    expect(records).toHaveLength(1);
+    expect(records[0]?.packageName).toBe('@demo/row-shared');
+    // info exports["./client"].default 解析到官方真实入口，而非硬编码 lib/client.js
+    expect(records[0]?.entry.entry).toBe('lib/client.browser.js');
+    expect(records[0]?.entry.rev).toBe(computePluginArtifactRev(entryFile));
+    return new Promise((resolve) => setTimeout(resolve, 0)).then(() => {
+      expect(errors).toEqual([]);
+    });
   });
 
   it('startPluginClientModuleRegistry 共享单例：同一进程重复启动复用实例并可停止', () => {

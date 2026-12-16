@@ -10,6 +10,7 @@ import fs from 'fs';
 import {
   buildPluginClientEntryUrl,
   parsePluginClientDeclaration,
+  resolveDshClientEntryFromPackage,
 } from '../pluginClientManifestCore';
 
 describe('parsePluginClientDeclaration', () => {
@@ -44,8 +45,32 @@ describe('parsePluginClientDeclaration', () => {
     expect(parsePluginClientDeclaration({ slots: ['a'] })).toBeNull();
   });
 
+  it('解析 dsh 官方客户端入口：显式 dsh.client.entry 优先，其次 exports["./client"] 默认目标', () => {
+    expect(
+      resolveDshClientEntryFromPackage({
+        dsh: { client: { platform: 'web', entry: 'lib/custom-client.js' } },
+        exports: { './client': { default: './lib/client.browser.js' } },
+      }),
+    ).toBe('lib/custom-client.js');
+    // info 官方行包未写 dsh.client.entry：exports 对象 default 指向真实入口
+    expect(
+      resolveDshClientEntryFromPackage({
+        dsh: { client: { platform: 'web', isolation: 'script' } },
+        exports: { './client': { default: './lib/client.browser.js' } },
+      }),
+    ).toBe('lib/client.browser.js');
+    expect(
+      resolveDshClientEntryFromPackage({
+        exports: { './client': './dist/client.mjs' },
+      }),
+    ).toBe('dist/client.mjs');
+    expect(resolveDshClientEntryFromPackage({ dsh: { client: { platform: 'web' } } })).toBeUndefined();
+    expect(resolveDshClientEntryFromPackage(null)).toBeUndefined();
+    expect(resolveDshClientEntryFromPackage([])).toBeUndefined();
+  });
+
   it('无 slots 声明时返回空数组（不限制）', () => {
-    expect(parsePluginClientDeclaration({ entry: 'dist/client.js' })).toEqual({
+    expect(parsePluginClientDeclaration({ entry: 'dist\\client.js' })).toEqual({
       entry: 'dist/client.js',
       slots: [],
     });
