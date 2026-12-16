@@ -1545,6 +1545,11 @@ export interface MidTurnTrimResult {
    * 调用方据此把裁剪事实精确记入条目账本，禁止再按「前 N 条消息」近似定位。
    */
   trimmedToolCallIds: string[];
+  /**
+   * 被裁工具结果的精确替换载荷（toolCallId → 新 output）：
+   * 条目账本回放按块替换，保留确定性裁剪头尾/标记与同消息其他结果，避免整条占位覆盖。
+   */
+  trimmedReplacements: Array<{ toolCallId: string; output: unknown }>;
   /** 释放 token 估算（原值与占位文本的估算差合计） */
   freedTokens: number;
   /**
@@ -1904,6 +1909,8 @@ export function compactModelMessagesForStep(
   let trimmedCount = 0;
   // info 被裁剪结果的稳定标识（供调用方精确记账）
   const trimmedToolCallIds: string[] = [];
+  // info 被裁剪结果的精确替换载荷（供条目账本按 toolCallId 回放）
+  const trimmedReplacements: Array<{ toolCallId: string; output: unknown }> = [];
   const nextMessages: ModelMessage[] = messages.slice();
   // info 按需拷贝缓存：同一条 tool 消息的多个结果被裁时只拷贝一次
   const clonedByIndex = new Map<number, Extract<ModelMessage, { role: 'tool' }>>();
@@ -2147,12 +2154,17 @@ export function compactModelMessagesForStep(
     freed += cand.tokens - replacementTokens;
     trimmedCount += 1;
     trimmedToolCallIds.push(cand.toolCallId);
+    trimmedReplacements.push({
+      toolCallId: cand.toolCallId,
+      output: replacementPart.output,
+    });
   }
   if (trimmedCount === 0) return null;
   return {
     messages: nextMessages,
     trimmedResultCount: trimmedCount,
     trimmedToolCallIds,
+    trimmedReplacements,
     freedTokens: Math.max(0, freed),
     // info 死路结论：候选耗尽后残余估算仍超上限（仅预算达标、整体仍超限同样算死路）
     deadEnd: estimateBefore - freed > options.tokenLimit,

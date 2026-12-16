@@ -13,6 +13,7 @@ import { BUDGET_TRIM_PLACEHOLDER } from './applyBudgetTrim';
 import {
   hasNonTextBlocks,
   resolveMessageBlocks,
+  textOfBlocks,
   toAssistantContent,
   toToolContent,
   toUserContent,
@@ -20,6 +21,7 @@ import {
 import { auditToolPairs } from './toolPairAuditCore';
 import {
   isMessageEntry,
+  type BudgetTrimReplacement,
   type CompactionContextEntry,
   type ContextEntry,
   type MessageContentBlock,
@@ -96,8 +98,14 @@ export interface BuildContextResult extends ContextDerivationMeta {
   messages: ModelMessage[];
 }
 
-/** 裁剪记录（派生过程的中间态）：裁剪条目 id / 被裁条目 id 列表 / 占位文案 */
-type TrimRecord = { id: string; targets: readonly string[]; placeholder: string };
+/** 裁剪记录（派生过程的中间态）：裁剪条目 id / 被裁条目 id 列表 / 占位文案 / 精确替换 */
+type TrimRecord = {
+  id: string;
+  targets: readonly string[];
+  placeholder: string;
+  /** 单条工具结果精确替换列表（缺省整条替换为占位） */
+  replacements?: readonly BudgetTrimReplacement[];
+};
 
 /** 构造发送视图消息项 */
 function createViewItem(
@@ -155,14 +163,32 @@ function applyTrimRecords(items: ContextViewItem[], trims: readonly TrimRecord[]
             ? current.blocks
             : legacyToolResultBlocks(current.content)
           : null;
-      items[index] = toolBlocksForTrim
-        ? {
-            ...current,
-            content: trim.placeholder,
-            trimmed: true,
-            blocks: trimToolResultBlocks(toolBlocksForTrim, trim.placeholder),
-          }
-        : { ...current, content: trim.placeholder, trimmed: true, blocks: undefined };
+      // info 精确替换优先：按 toolCallId 仅替换被裁结果块，保留头尾裁剪文本与同消息其他结果
+      const replacementMap =
+        trim.replacements && trim.replacements.length > 0
+          ? new Map(trim.replacements.map((item) => [item.toolCallId, item.output]))
+          : null;
+      const replacedBlocks =
+        toolBlocksForTrim && replacementMap
+          ? applyToolResultReplacements(toolBlocksForTrim, replacementMap)
+          : null;
+      if (replacedBlocks) {
+        items[index] = {
+          ...current,
+          content: textOfBlocks(replacedBlocks),
+          trimmed: true,
+          blocks: replacedBlocks,
+        };
+      } else {
+        items[index] = toolBlocksForTrim
+          ? {
+              ...current,
+              content: trim.placeholder,
+              trimmed: true,
+              blocks: trimToolResultBlocks(toolBlocksForTrim, trim.placeholder),
+            }
+          : { ...current, content: trim.placeholder, trimmed: true, blocks: undefined };
+      }
       trimmed.add(targetId);
       changed = true;
     }
@@ -171,6 +197,22 @@ function applyTrimRecords(items: ContextViewItem[], trims: readonly TrimRecord[]
     }
   }
   return { trimmed, applied };
+}
+
+/** 按 toolCallId 精确替换工具结果 output；无命中返回 null（调用方回退整条占位） */
+function applyToolResultReplacements(
+  blocks: readonly MessageContentBlock[],
+  replacements: ReadonlyMap<string, unknown>,
+): MessageContentBlock[] | null {
+  let matched = false;
+  const next = blocks.map((block) => {
+    if (block.type !== 'tool-result' || !replacements.has(block.toolCallId)) {
+      return block;
+    }
+    matched = true;
+    return { ...block, output: replacements.get(block.toolCallId) };
+  });
+  return matched ? next : null;
 }
 
 /** 裁剪工具块：只把结果正文替换为占位，保留 toolCallId/toolName 配对信息 */
@@ -291,7 +333,14 @@ export function deriveContextView(entries: readonly ContextEntry[], options: Bui
       continue;
     }
     if (entry.kind === 'budget_trim') {
-      trims.push({ id: entry.id, targets: entry.trimmedEntryIds, placeholder: entry.placeholder || BUDGET_TRIM_PLACEHOLDER });
+      trims.push({
+        id: entry.id,
+        targets: entry.trimmedEntryIds,
+        placeholder: entry.placeholder || BUDGET_TRIM_PLACEHOLDER,
+        ...(entry.replacements && entry.replacements.length > 0
+          ? { replacements: entry.replacements }
+          : {}),
+      });
       continue;
     }
     if (entry.kind === 'steer' && entry.consumed !== true) {

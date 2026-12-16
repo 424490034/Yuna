@@ -26422,6 +26422,8 @@ export async function runIdeChatTurn(
           trimmedEntryIds,
           // info 占位必须带轮内裁剪幂等标记，保证账本回放后不会再次被裁剪
           placeholder: MID_TURN_TRIM_LEDGER_PLACEHOLDER,
+          // info 精确替换：按 toolCallId 回放头尾裁剪文本/占位输出，避免整条占位覆盖裁剪成果
+          replacements: trimmed.trimmedReplacements,
         });
         // info 派生后预算重算：以裁剪前基线快照校正占位替换差值（forced 降级路径复用同一起点，差值不叠加）
         const preTrimTokens = stepUsedTokens;
@@ -26459,6 +26461,25 @@ export async function runIdeChatTurn(
             forcedDeadEnd: forced?.deadEnd ?? true,
           });
           if (deadEndAction === 'use-forced' && forced) {
+            // info 强制降级结果同样入账：条目路径只读账本派生，未入账的二次裁剪不会出现在出站请求
+            const forcedEntryIds = resolveEntryIdsByToolCallIds(
+              contextEntries,
+              forced.trimmedToolCallIds,
+            );
+            if (forcedEntryIds.length === 0 && forced.trimmedResultCount > 0) {
+              aiLogger.warn(
+                `[ide-agent] 轮内裁剪条目定位失败（强制降级死路停驻）: threadId=${threadId}, toolCalls=${forced.trimmedToolCallIds.slice(0, 5).join(',')}`,
+              );
+              midTurnDeadEnd = true;
+              throw new MidTurnDeadEndError();
+            }
+            contextEntries = recordTrimIntoLedger(contextEntries, {
+              targetTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
+              freedTokens: forced.freedTokens,
+              trimmedEntryIds: forcedEntryIds,
+              placeholder: MID_TURN_TRIM_LEDGER_PLACEHOLDER,
+              replacements: forced.trimmedReplacements,
+            });
             // info 强制降级基于裁剪前视图重估（forced 与首次裁剪同源，以 preTrimTokens 为起点防差值叠加）
             stepUsedTokens = reestimateAfterTrimmedView({
               before: withSteer,

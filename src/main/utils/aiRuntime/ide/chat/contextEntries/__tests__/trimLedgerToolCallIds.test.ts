@@ -9,6 +9,7 @@ import {
   compactModelMessagesForStep,
   MID_TURN_TRIM_LEDGER_PLACEHOLDER,
 } from '../../chatContextCore';
+import { TOOL_RESULT_PRUNE_MARKER } from '../../toolResultDeterministicPruneCore';
 import { checkEntryConsistency } from '../entryConsistency';
 import {
   deriveStepMessages,
@@ -115,6 +116,49 @@ describe('轮内裁剪记账按 toolCallId 精确定位', () => {
     const report = checkEntryConsistency(entries, nextMessages);
     expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
     expect(deriveContextView(entries).trimmedEntryIds.length).toBeGreaterThan(0);
+  });
+
+  it('确定性裁剪记账按 toolCallId 回放头尾与标记（不整条占位覆盖）', () => {
+    const history = buildHistory();
+    let entries: ContextEntry[] = initEntryLedger(history, 1_000);
+    const options = {
+      tokenLimit: 12_000,
+      toolResultBudgetTokens: 100_000,
+      cacheWarmSuffixTokens: 0,
+      cacheCold: true,
+    };
+    const firstMessages = deriveStepMessages({ mode: 'entry', entries, legacyMessages: [] });
+    const trimmed = compactModelMessagesForStep(firstMessages, options);
+    expect(trimmed).not.toBeNull();
+    expect(trimmed!.trimmedResultCount).toBe(1);
+    expect(trimmed!.deadEnd).toBe(false);
+    expect(trimmed!.trimmedReplacements).toHaveLength(1);
+    const replacement = trimmed!.trimmedReplacements[0];
+    expect(replacement.output).toMatchObject({ type: 'text' });
+    const replacementText =
+      replacement.output && typeof replacement.output === 'object' && 'value' in replacement.output
+        ? String((replacement.output as { value?: unknown }).value ?? '')
+        : '';
+    expect(replacementText).toContain(TOOL_RESULT_PRUNE_MARKER);
+    expect(replacementText).not.toContain(MID_TURN_TRIM_LEDGER_PLACEHOLDER);
+
+    const trimmedEntryIds = resolveEntryIdsByToolCallIds(entries, trimmed!.trimmedToolCallIds);
+    entries = recordTrimIntoLedger(entries, {
+      targetTokens: options.tokenLimit,
+      freedTokens: trimmed!.freedTokens,
+      trimmedEntryIds,
+      placeholder: MID_TURN_TRIM_LEDGER_PLACEHOLDER,
+      replacements: trimmed!.trimmedReplacements,
+    });
+
+    const derived = deriveStepMessages({ mode: 'entry', entries, legacyMessages: [] });
+    const serialized = JSON.stringify(derived);
+    expect(serialized).toContain('[... tool result middle pruned ...]');
+    expect(serialized).not.toContain(MID_TURN_TRIM_LEDGER_PLACEHOLDER);
+    // info 账本与发送视图逐块一致，且二次裁剪收敛
+    const report = checkEntryConsistency(entries, derived);
+    expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
+    expect(compactModelMessagesForStep(derived, options)).toBeNull();
   });
 });
 

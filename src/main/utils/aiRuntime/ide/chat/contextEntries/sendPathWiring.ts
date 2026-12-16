@@ -23,6 +23,7 @@ import {
 import {
   CONTEXT_ENTRY_VERSION,
   isMessageEntry,
+  type BudgetTrimReplacement,
   type ContextEntry,
   type MessageContextEntry,
 } from './types';
@@ -303,6 +304,8 @@ export function recordTrimIntoLedger(
     freedTokens: number;
     trimmedEntryIds: readonly string[];
     placeholder?: string;
+    /** 单条工具结果精确替换列表（缺省仅用 placeholder） */
+    replacements?: readonly BudgetTrimReplacement[];
   },
 ): ContextEntry[] {
   const trimEntry = createBudgetTrimEntry(entries, {
@@ -310,6 +313,7 @@ export function recordTrimIntoLedger(
     freedTokens: input.freedTokens,
     trimmedEntryIds: input.trimmedEntryIds,
     ...(input.placeholder ? { placeholder: input.placeholder } : {}),
+    ...(input.replacements ? { replacements: input.replacements } : {}),
   });
   return [...entries, trimEntry];
 }
