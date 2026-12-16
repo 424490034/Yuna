@@ -7442,11 +7442,64 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 }
 
 .ref-preflight-thinking-label {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 壳内思考条目独立收起入口：点击「思考用时」在展开/收起间切换 */
+.ref-preflight-thinking-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  border-radius: 4px;
+  transition: color 0.16s ease;
+}
+
+.ref-preflight-thinking-toggle:hover {
+  color: var(--void-fg-1);
+}
+
+.ref-preflight-thinking-toggle:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 2px;
+}
+
+.ref-preflight-thinking-toggle:disabled {
+  cursor: default;
+}
+
+.ref-preflight-thinking-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--void-thought-meta);
+  opacity: 0.85;
+}
+
+.ref-preflight-thinking-chev-svg {
+  display: block;
+  transition: transform 0.18s ease;
+}
+
+.ref-preflight-thinking-chev.is-open .ref-preflight-thinking-chev-svg {
+  transform: rotate(0deg);
+}
+
+.ref-preflight-thinking-chev:not(.is-open) .ref-preflight-thinking-chev-svg {
+  transform: rotate(-90deg);
 }
 
 .ref-preflight-thinking-body {

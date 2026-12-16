@@ -1048,11 +1048,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		return out;
 	}, [renderSegments]);
 	// 注意：以下 useMemo 必须在所有条件 return 之前调用，否则违反 Hooks 顺序。
-	// 切分只取决于单元类型与位置，与回合是否进行中无关：壳内只有过程，正文与结果恒在气泡，
-	// 因此流式期间与落定后渲染一致，不存在任何 unit 在两个区域之间迁移。
+	// 切分只取决于单元类型、位置与回合是否进行中：流式期间未收到 marker 时收尾正文先留壳，
+	// 回合结束或 marker 到达后再外置到正文区；用户澄清始终外置兜底。
 	const { preflight, outcome } = useMemo(
-		() => splitPreflightAndOutcome(renderUnits),
-		[renderUnits]
+		() => splitPreflightAndOutcome(renderUnits, { liveTurn: showAgentWorking }),
+		[renderUnits, showAgentWorking]
 	);
 	const hidePendingActivityTextCluster =
 		showAgentWorking &&
@@ -1534,8 +1534,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		if (u.type === 'markdown') return u.text.trim().length > 0;
 		return true;
 	});
-	// 壳内是否有可展开的过程内容：只认带正文的思考 / 活动，空思考不渲染空壳
-	const hasPreflightShellContent = preflightHasContent(preflight);
+	// 壳内是否有可展开的过程内容：只认壳内实际可渲染的块，空思考 / 被跳过的块不渲染空壳
+	const hasPreflightShellContent = preflightHasContent(preflight, { skipPlanTodo });
 
 	if (renderMode === 'preflight') {
 		// info 流式期间壳恒在（即使过程内容尚未到达）：壳头承载「正在思考（状态补充）」，
