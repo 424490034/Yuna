@@ -88,7 +88,10 @@ function failureToRuntimeError(
   if (failure.requestId) {
     details.push(`requestId=${failure.requestId}`);
   }
-  return new AiRuntimeError(
+  if (failure.offloadImages !== undefined) {
+    details.push(`offloadImages=${failure.offloadImages}`);
+  }
+  const error = new AiRuntimeError(
     failure.code || 'cordis-stream-failed',
     failure.message || `[${BRIDGE_LABEL}/${provider}] 插件模型 ${model} 生成失败`,
     details.join(' '),
@@ -97,6 +100,15 @@ function failureToRuntimeError(
     failure.status,
     failure.providerRetryAfterMs,
   );
+  // info 图片预算拒绝需要保留占位数量，供对话层执行最旧图片占位恢复
+  if (
+    typeof failure.offloadImages === 'number' &&
+    Number.isSafeInteger(failure.offloadImages) &&
+    failure.offloadImages > 0
+  ) {
+    Object.assign(error, { offloadImages: failure.offloadImages });
+  }
+  return error;
 }
 
 /** 官方 TokenUsage → ai-sdk 用量（字段缺失按 0 计，交由调用方记账兜底） */

@@ -50,6 +50,31 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(row?.config).toMatchObject({ includeHarnessIdentity: false, personaPrefix: '' });
   });
 
+  it('repeat-tool-reminder 官方行保持启用且携带阈值配置', () => {
+    const row = rows.find((entry) => entry.id === 'repeat-tool-reminder');
+    expect(row).toBeDefined();
+    expect(row?.disabled).toBeUndefined();
+    expect(row?.config).toMatchObject({
+      thresholds: [3, 5, 8],
+      exclude: ['todo_write', 'team_task_update', 'update_goal'],
+    });
+  });
+
+  it('CUA provider 行固定 screenshotTarget 目标（2048 长边 / 2MiB）', () => {
+    const groupRow = rows.find((row) => row.id === 'cua-runtime');
+    const children = (groupRow?.config ?? []) as Array<Record<string, unknown>>;
+    const windows = children.find((child) => child.id === 'cua-windows');
+    const macOS = children.find((child) => child.id === 'cua-macos');
+    expect((windows?.config as Record<string, unknown>)?.screenshotTarget).toEqual({
+      longEdge: 2048,
+      maxBytes: 2_097_152,
+    });
+    expect((macOS?.config as Record<string, unknown>)?.screenshotTarget).toEqual({
+      longEdge: 2048,
+      maxBytes: 2_097_152,
+    });
+  });
+
   it('credentials 行携带宿主数据目录落盘路径', () => {
     const row = rows.find((entry) => entry.id === 'credentials');
     expect(row?.config).toMatchObject({ watch: true });

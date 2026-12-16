@@ -1066,6 +1066,14 @@ import {
   type SummaryCache,
   type TokenEstimateContext,
 } from './chatContextCore';
+// 连续重复工具调用提醒：观察工具结果/错误后按同一调用链产出提醒，下一步请求尾部注入
+import { createRepeatToolReminderDetector } from './repeatToolReminderCore';
+// 图片预算拒绝恢复：读取错误字段并把历史最旧输入图片替换为占位文本后重试
+import {
+  extractRequestErrorFailureFields,
+  IMAGE_OFFLOAD_REQUIRED_CODE,
+  offloadOldestHistoryImages,
+} from './imageOffloadRecoveryCore';
 // info snapcompact 按读取方能力选择图像线 / 文本线视图（预检一次，账目与注入共用）
 import {
   preflightSnapcompactReaderView,
@@ -25550,6 +25558,9 @@ export async function runIdeChatTurn(
     const ttsrToolDeltaPacer = new TtsrToolDeltaPacer();
     // info 待注入下一步请求尾部的规则纠正提示
     const ttsrPendingNotices: string[] = [];
+    // info 连续重复工具调用提醒：本轮检测器 + 待注入下一步请求尾部的提醒队列
+    const repeatToolReminderDetector = createRepeatToolReminderDetector();
+    const repeatReminderNotices: string[] = [];
     // info 各来源是否存在启用规则（缺省关闭时后续投喂直接直通）
     const ttsrTextEnabled =
       ttsrCoordinator.enabled && ttsrCoordinator.hasRulesForSource('text');
@@ -25860,6 +25871,8 @@ export async function runIdeChatTurn(
         );
         // info 流规则纠正提示：上一步命中后暂存的提示在本步请求尾部注入一次
         const stepTtsrNotices = ttsrPendingNotices.splice(0, ttsrPendingNotices.length);
+        // info 重复工具调用提醒：上一步命中的提醒在本步请求尾部注入一次
+        const stepRepeatReminders = repeatReminderNotices.splice(0, repeatReminderNotices.length);
         // info 条目路径：只读账本派生请求（含待注入 steer/后台结果/收尾引导），再统一套滚动缓存断点；
         // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）；
         // info blob 引用先还原为真实内容块（无引用原样直通），再按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
@@ -25876,11 +25889,12 @@ export async function runIdeChatTurn(
                       // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
                       // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
                       legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
-                      ...(budgetNotice || stepTtsrNotices.length > 0
+                      ...(budgetNotice || stepTtsrNotices.length > 0 || stepRepeatReminders.length > 0
                         ? {
                             trailingNotices: [
                               ...(budgetNotice ? [budgetNotice] : []),
                               ...stepTtsrNotices,
+                              ...stepRepeatReminders,
                             ],
                           }
                         : {}),
@@ -25959,6 +25973,8 @@ export async function runIdeChatTurn(
         // info 追加为最新 user 消息——模型在工具让位后立即读到引导，无需等整轮结束
         const steerEntry = takeSteerFollowUp(threadId);
         if (steerEntry) {
+          // info 用户新的 steer 输入改变上下文：清空重复调用链，避免跨用户输入误判循环
+          repeatToolReminderDetector.reset();
           consumedSteerTexts.push(steerEntry.text);
           // info 账本登记：steer 作为待注入条目，条目路径每 step 请求尾部可见
           contextEntries = appendPendingSteer(contextEntries, steerEntry.text);
@@ -26361,6 +26377,8 @@ export async function runIdeChatTurn(
           toolResultBudgetTokens: aggressiveTrim
             ? Math.floor(stepToolResultBudget * 0.5)
             : stepToolResultBudget,
+          // info 图片型工具结果按目标 provider 单图 token 档计入预算
+          tokenContext,
           // info 缓存守卫：热前缀候选仅在硬超窗/缓存已冷时改写，
           // info 软预算下仅裁冷尾部，避免逐 step 改写已发缓存前缀导致全段重算
           cacheWarmSuffixTokens: aggressiveTrim ? 0 : MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
@@ -26422,6 +26440,8 @@ export async function runIdeChatTurn(
               contextWindowTokens,
               maxOutputTokens,
             ),
+            // info 图片型工具结果按目标 provider 单图 token 档计入预算
+            tokenContext,
             // info 强制降级不再受热后缀限制（缓存已冷视角：改写热前缀的代价可接受）
             cacheWarmSuffixTokens: 0,
             cacheCold: true,
@@ -26909,6 +26929,8 @@ export async function runIdeChatTurn(
           if (decision.action === 'stop') {
             throw new Error(decision.message ?? '用户已选择停止生成。');
           }
+          // info 用户介入（继续/补充说明）改变上下文：清空重复调用链
+          repeatToolReminderDetector.reset();
           if (decision.action === 'hint' && decision.userText.trim()) {
             pendingModelHint = decision.userText.trim();
             turnBuilder.appendText(`\n[用户补充说明] ${pendingModelHint}\n`);
@@ -27205,6 +27227,8 @@ export async function runIdeChatTurn(
           const openIdx = openToolCalls.findIndex(
             (tc) => tc.toolCallId === evt.toolCallId,
           );
+          // info 配对调用参数（重复调用提醒按规范化参数判定；移除前先取快照）
+          const completedToolCall = openIdx >= 0 ? openToolCalls[openIdx] : undefined;
           if (openIdx >= 0) {
             openToolCalls.splice(openIdx, 1);
           }
@@ -27244,10 +27268,25 @@ export async function runIdeChatTurn(
           }
           // info error: 前缀结果计入连续失败（result.isError 计数口径——
           // info 工具层以 'error: ' 字符串报告校验失败/未命中/非零退出等，此前不计数）
-          if (extracted.resultText.startsWith('error:') || hintText) {
+          const toolResultFailed = extracted.resultText.startsWith('error:') || Boolean(hintText);
+          if (toolResultFailed) {
             consecutiveToolFailures += 1;
           } else {
             consecutiveToolFailures = 0;
+          }
+          // info 连续重复工具调用检测：同工具 + 同规范化参数达阈值时排入下一步尾部提醒
+          {
+            const repeatHit = repeatToolReminderDetector.observe({
+              toolName: evt.toolName,
+              args: completedToolCall?.args ?? {},
+              success: !toolResultFailed,
+            });
+            if (repeatHit) {
+              repeatReminderNotices.push(repeatHit.text);
+              aiLogger.info(
+                `[ide-agent] 重复工具调用提醒: thread=${threadId}, tool=${evt.toolName}, count=${repeatHit.count}, kind=${repeatHit.kind}`,
+              );
+            }
           }
           // info 工具命令执行记录（按 toolCallId 暂存，随结果事件一并下发）
           const mainToolCommandDispatches = takeToolCommandDispatches(evt.toolCallId);
@@ -27286,6 +27325,8 @@ export async function runIdeChatTurn(
           const openErrIdx = openToolCalls.findIndex(
             (tc) => tc.toolCallId === evt.toolCallId,
           );
+          // info 配对调用参数（重复调用提醒按规范化参数判定；移除前先取快照）
+          const completedErrorCall = openErrIdx >= 0 ? openToolCalls[openErrIdx] : undefined;
           if (openErrIdx >= 0) {
             openToolCalls.splice(openErrIdx, 1);
           }
@@ -27301,6 +27342,20 @@ export async function runIdeChatTurn(
             false,
           );
           consecutiveToolFailures += 1;
+          // info 连续重复工具调用检测（失败调用同样计数）
+          {
+            const repeatHit = repeatToolReminderDetector.observe({
+              toolName: evt.toolName,
+              args: completedErrorCall?.args ?? {},
+              success: false,
+            });
+            if (repeatHit) {
+              repeatReminderNotices.push(repeatHit.text);
+              aiLogger.info(
+                `[ide-agent] 重复工具调用提醒: thread=${threadId}, tool=${evt.toolName}, count=${repeatHit.count}, kind=${repeatHit.kind}`,
+              );
+            }
+          }
           // info 工具命令执行记录（失败命令同样下发）
           const mainToolCommandErrorDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
@@ -27747,6 +27802,8 @@ export async function runIdeChatTurn(
           const salvageOpenIdx = openToolCalls.findIndex(
             (tc) => tc.toolCallId === evt.toolCallId,
           );
+          // info 配对调用参数（重复调用提醒按规范化参数判定；移除前先取快照）
+          const salvageCompletedCall = salvageOpenIdx >= 0 ? openToolCalls[salvageOpenIdx] : undefined;
           if (salvageOpenIdx >= 0) {
             openToolCalls.splice(salvageOpenIdx, 1);
           }
@@ -27770,10 +27827,26 @@ export async function runIdeChatTurn(
             persisted.persisted ? undefined : extracted.resultStructured,
             extracted.media,
           );
-          if (extracted.resultText.startsWith('error:') || hintText) {
+          const salvageToolResultFailed =
+            extracted.resultText.startsWith('error:') || Boolean(hintText);
+          if (salvageToolResultFailed) {
             consecutiveToolFailures += 1;
           } else {
             consecutiveToolFailures = 0;
+          }
+          // info 连续重复工具调用检测（恢复轮同口径）
+          {
+            const repeatHit = repeatToolReminderDetector.observe({
+              toolName: evt.toolName,
+              args: salvageCompletedCall?.args ?? {},
+              success: !salvageToolResultFailed,
+            });
+            if (repeatHit) {
+              repeatReminderNotices.push(repeatHit.text);
+              aiLogger.info(
+                `[ide-agent] 重复工具调用提醒: thread=${threadId}, tool=${evt.toolName}, count=${repeatHit.count}, kind=${repeatHit.kind}`,
+              );
+            }
           }
           // info 工具命令执行记录（恢复轮同样下发）
           const salvageToolCommandDispatches = takeToolCommandDispatches(evt.toolCallId);
@@ -27796,6 +27869,8 @@ export async function runIdeChatTurn(
           const salvageErrIdx = openToolCalls.findIndex(
             (tc) => tc.toolCallId === evt.toolCallId,
           );
+          // info 配对调用参数（重复调用提醒按规范化参数判定；移除前先取快照）
+          const salvageCompletedErrorCall = salvageErrIdx >= 0 ? openToolCalls[salvageErrIdx] : undefined;
           if (salvageErrIdx >= 0) {
             openToolCalls.splice(salvageErrIdx, 1);
           }
@@ -27809,6 +27884,20 @@ export async function runIdeChatTurn(
             false,
           );
           consecutiveToolFailures += 1;
+          // info 连续重复工具调用检测（恢复轮失败调用同样计数）
+          {
+            const repeatHit = repeatToolReminderDetector.observe({
+              toolName: evt.toolName,
+              args: salvageCompletedErrorCall?.args ?? {},
+              success: false,
+            });
+            if (repeatHit) {
+              repeatReminderNotices.push(repeatHit.text);
+              aiLogger.info(
+                `[ide-agent] 重复工具调用提醒: thread=${threadId}, tool=${evt.toolName}, count=${repeatHit.count}, kind=${repeatHit.kind}`,
+              );
+            }
+          }
           // info 工具命令执行记录（恢复轮失败命令同样下发）
           const salvageToolCommandErrorDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
@@ -29864,6 +29953,7 @@ export async function runIdeChatTurn(
     // info 插件事件：模型请求失败 → `agent/request-error` 瀑布（插件可认领重试）。
     // info 认领时跳过宿主恢复链（断流自愈/溢出恢复/回退链均不进入），原样上抛由上层重试。
     // info 无监听器时零开销（waterfall 无监听返回 false），不影响宿主恢复语义。
+    const requestErrorFailure = extractRequestErrorFailureFields(err);
     if (!controller.signal.aborted) {
       const pluginClaimedRetry = await emitCordisAgentRequestError({
         threadId,
@@ -29874,6 +29964,12 @@ export async function runIdeChatTurn(
         failure: {
           message: err instanceof Error ? err.message : String(err),
           ...(err instanceof Error && err.name ? { name: err.name } : {}),
+          ...(requestErrorFailure.code !== undefined
+            ? { code: requestErrorFailure.code }
+            : {}),
+          ...(requestErrorFailure.offloadImages !== undefined
+            ? { offloadImages: requestErrorFailure.offloadImages }
+            : {}),
         },
         signal: controller.signal,
       });
@@ -29883,6 +29979,31 @@ export async function runIdeChatTurn(
         );
         throw err;
       }
+    }
+    // info 图片预算拒绝恢复：路由要求占位最旧图片时，将历史中最旧输入图片替换为占位文本，
+    // info 随后重跑本轮请求；不占普通自动重试预算，无图可占位时交下游恢复链处理
+    if (
+      !controller.signal.aborted &&
+      requestErrorFailure.code === IMAGE_OFFLOAD_REQUIRED_CODE &&
+      requestErrorFailure.offloadImages !== undefined &&
+      requestErrorFailure.offloadImages > 0
+    ) {
+      const offloaded = offloadOldestHistoryImages(history, requestErrorFailure.offloadImages);
+      if (offloaded.offloaded > 0) {
+        aiLogger.info(
+          `[ide-agent] 图片预算拒绝自动占位: thread=${threadId} offloaded=${offloaded.offloaded} required=${requestErrorFailure.offloadImages}`,
+        );
+        recordTurnErrorUsage();
+        return runIdeChatTurn({
+          ...options,
+          history: offloaded.history,
+          requestId: turnRequestId,
+          systemPrefixAnchor,
+        });
+      }
+      aiLogger.warn(
+        `[ide-agent] 图片预算拒绝无可占位图片，转入下游恢复链: thread=${threadId} required=${requestErrorFailure.offloadImages}`,
+      );
     }
     // info 媒体型载荷拒绝死路：图片数量/尺寸超限是 provider 硬性媒体预算，
     // info 压缩上下文无法提高该上限，进溢出恢复链必然无效空转——跳过恢复直接终态收尾

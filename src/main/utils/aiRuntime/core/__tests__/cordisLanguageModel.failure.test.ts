@@ -152,4 +152,29 @@ describe('cordisLanguageModel 终态失败透出', () => {
     const model = createCordisLanguageModel('trae', 'deepseek-v4.1-flash', 'Trae');
     await expect(model.doGenerate(CALL_OPTIONS)).rejects.toThrow('配额已耗尽');
   });
+
+  it('图片预算拒绝保留 offloadImages 并提供 detail 诊断信息', async () => {
+    installStreamChunks([
+      {
+        type: 'finish',
+        reason: {
+          kind: 'error',
+          failure: {
+            message: 'request image budget exceeded; 2 more oldest occurrence(s) must be offloaded.',
+            code: 'IMAGE_OFFLOAD_REQUIRED',
+            status: 400,
+            offloadImages: 2,
+          },
+        },
+      },
+    ]);
+    const model = createCordisLanguageModel('trae', 'deepseek-v4.1-flash', 'Trae');
+    const parts = await readStreamParts(model);
+    const streamError = pickStreamError(parts);
+    expect(streamError).toBeInstanceOf(AiRuntimeError);
+    const error = streamError as AiRuntimeError;
+    expect(error.code).toBe('IMAGE_OFFLOAD_REQUIRED');
+    expect(error.detail).toContain('offloadImages=2');
+    expect((error as AiRuntimeError & { offloadImages?: number }).offloadImages).toBe(2);
+  });
 });

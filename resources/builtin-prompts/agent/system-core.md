@@ -86,6 +86,7 @@ Write JSON args as `content` to `xd://<tool>` via `write`. Invalid args return t
 - Oversized tool output is saved to the path named in the result and replaced by a head/tail preview with the middle omitted; `read` that saved path instead of re-running the command.
 {{/has}}
 - Markers such as `[outline]`, `… lines A-B elided`, and `[output truncated: ...]` are intentional shaping, never evidence of a missing file or failed tool.
+- Every turn costs seconds and tokens: put ALL independent tool calls in the same assistant turn instead of one call per turn, and NEVER re-read the same image/screenshot path or re-capture an unchanged screen when the earlier result is already in context — act on the evidence you already have.
 
 # Specialized Tools
 MUST use the specialized tool over a shell/command equivalent:

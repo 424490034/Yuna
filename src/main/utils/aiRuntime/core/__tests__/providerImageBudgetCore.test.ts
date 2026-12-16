@@ -352,4 +352,29 @@ describe('clampMessagesToImagePayloadLimits（端点单图字节上限）', () =
     expect(first[0]?.type).toBe('tool-result');
     expect((first[0] as { toolCallId: string }).toolCallId).toBe('call-1');
   });
+
+  it('工具结果内 media 形态图片计入预算并可被剔除', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-media',
+            output: {
+              type: 'content',
+              value: [
+                textPart('截图结果'),
+                { type: 'media', data: 'A'.repeat(6_000_000), mediaType: 'image/png' },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    const clamped = clampMessagesToImagePayloadLimits(messages, 5_000_000);
+    const first = clamped[0]?.content as ReadonlyArray<Record<string, unknown>>;
+    const toolResult = first[0] as { output?: { value?: Array<Record<string, unknown>> } };
+    expect(toolResult.output?.value?.map((block) => block.type)).toEqual(['text']);
+  });
 });
