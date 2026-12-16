@@ -1,0 +1,175 @@
+#wallpaper-wrapper .StarSuite {
+  --star-white: #ffffff;
+  --star-pink: #ff7ab8;
+  --star-violet: #9b8cff;
+  --star-disc-size: 360px;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+#wallpaper-wrapper .StarSuite .StarCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+#wallpaper-wrapper .StarSuite .StarBeam {
+  position: absolute;
+  left: -12%;
+  top: -35%;
+  width: 55%;
+  height: 170%;
+  background: linear-gradient(
+    115deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.15) 0%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.07) 35%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 68%
+  );
+  transform: rotate(-18deg);
+  filter: blur(18px);
+  mix-blend-mode: screen;
+  opacity: 0.55;
+  pointer-events: none;
+  z-index: 1;
+  animation: star-beam-breathe 9s ease-in-out infinite;
+}
+
+#wallpaper-wrapper .StarSuite .StarDiscArea {
+  position: relative;
+  width: var(--star-disc-size);
+  height: var(--star-disc-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+#wallpaper-wrapper .StarSuite .StarDiscGlow {
+  position: absolute;
+  inset: -20%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.32) 0%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.16) 45%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 70%
+  );
+  filter: blur(8px);
+  opacity: 0.55;
+  will-change: transform, opacity;
+  z-index: 0;
+}
+
+#wallpaper-wrapper .StarSuite .StarDiscPulse {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+  z-index: 1;
+}
+
+#wallpaper-wrapper .StarSuite .StarDiscRotator {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  animation: star-disc-spin 14s linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+#wallpaper-wrapper .StarSuite.playing .StarDiscRotator {
+  animation-play-state: running;
+}
+
+#wallpaper-wrapper .StarSuite .StarDiscBg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 14px 32px rgba(0, 0, 0, 0.5));
+}
+
+#wallpaper-wrapper .StarSuite .StarDiscImg {
+  position: absolute;
+  inset: 3.5%;
+  width: 93%;
+  height: 93%;
+  object-fit: contain;
+  border-radius: 50%;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 0 18px rgba(var(--vis-rgb, 255, 255, 255), 0.22));
+}
+
+#wallpaper-wrapper .StarSuite .StarCoverRing {
+  position: absolute;
+  left: 20%;
+  top: 20%;
+  width: 60%;
+  height: 60%;
+  border-radius: 999px;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgba(var(--vis-rgb, 255, 255, 255), 0.08);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.35),
+    0 0 20px rgba(var(--vis-rgb, 255, 255, 255), 0.2);
+}
+
+#wallpaper-wrapper .StarSuite .StarCoverRing img {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+#wallpaper-wrapper .StarSuite .StarDiscSheen {
+  position: absolute;
+  inset: 3.5%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 0deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.14) 40deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 95deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.1) 180deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 240deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.12) 295deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 360deg
+  );
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+@keyframes star-disc-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes star-beam-breathe {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}

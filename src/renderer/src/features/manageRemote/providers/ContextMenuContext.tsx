@@ -15,6 +15,7 @@ import {
 } from '../consts/contextMenu';
 import { IconSize } from '../consts/dock';
 import {
+  AudioVisualizationVariantKeys,
   type AudioVisualizationVariant,
   type AudioFrequencySource,
 } from '../consts/audioConsts';
@@ -162,8 +163,12 @@ export const ContextMenuProvider = ({
   const macOSAudioVisualizationEnabled =
     manageSettings.audioVisualizationEnabled;
   // info 音频可视化样式
-  const macOSAudioVisualizationVariant =
-    manageSettings.audioVisualizationVariant as AudioVisualizationVariant;
+  // info 音频可视化样式，旧版本已移除的变体回退到环绕柱状图
+  const macOSAudioVisualizationVariant = (
+    Object.values(AudioVisualizationVariantKeys) as string[]
+  ).includes(manageSettings.audioVisualizationVariant)
+    ? (manageSettings.audioVisualizationVariant as AudioVisualizationVariant)
+    : AudioVisualizationVariantKeys.D2_2;
   // info 音频来源
   const macOSAudioVisualizationAudioSource =
     manageSettings.audioVisualizationAudioSource;

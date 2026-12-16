@@ -12,8 +12,16 @@ export type WallpaperPatternType = 'pure' | 'macos';
 // info 壁纸性能模式类型
 export type WallpaperPerformanceModeType = 'normal' | 'extreme' | 'powerSaving';
 
+// info 音频可视化七彩主题色特殊标识
+export const VISUALIZATION_THEME_RAINBOW = 'rainbow';
+
+// info 音频可视化默认主题色
+export const DEFAULT_VISUALIZATION_THEME_COLOR = '#ffffff';
+
 // info 壁纸窗口附加配置 - 对应原生模块 web.attach() 的用户可配置项
 export type WallpaperAttachConfigType = {
+  // info 音频可视化主题色（十六进制颜色或 rainbow 七彩）
+  visualizationThemeColor: string;
   // info 壁纸置于桌面图标上方
   aboveIcons: boolean;
   // info 转发鼠标输入到壁纸窗口
@@ -68,6 +76,7 @@ export type WallpaperAttachConfigType = {
 
 // info 壁纸窗口附加配置默认值
 export const DefaultWallpaperAttachConfig: WallpaperAttachConfigType = {
+  visualizationThemeColor: DEFAULT_VISUALIZATION_THEME_COLOR,
   aboveIcons: true,
   forwardMouseInput: false,
   forwardKeyboardInput: true,

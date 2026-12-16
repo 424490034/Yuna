@@ -216,6 +216,7 @@ export enum IpcMainKey {
 
   // info macOS壁纸设置变更通知
   MacOSSettingsChanged = 'macos-settings-changed',
+  WallpaperAttachConfigChanged = 'wallpaper-attach-config-changed',
   // info macOS快捷方式变更通知
   MacOSQuickDockChanged = 'macos-quick-dock-changed',
 

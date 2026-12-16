@@ -1,0 +1,165 @@
+#wallpaper-wrapper .GuYunSuite {
+  --gu-card-size: 320px;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunStage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunHalo {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: calc(var(--gu-card-size) * 1.9);
+  height: calc(var(--gu-card-size) * 1.9);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.3) 0%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.1) 42%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 70%
+  );
+  filter: blur(4px);
+  opacity: 0.55;
+  will-change: transform, opacity;
+  z-index: 0;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunDiamondWrap {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunDiamondInner {
+  width: calc(var(--gu-card-size) * 1.42);
+  height: calc(var(--gu-card-size) * 1.42);
+  z-index: 1;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunDiamondOuter {
+  width: calc(var(--gu-card-size) * 1.86);
+  height: calc(var(--gu-card-size) * 1.86);
+  z-index: 1;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunDiamondShape {
+  width: 100%;
+  height: 100%;
+  border: 1.5px solid rgba(var(--vis-rgb, 255, 255, 255), 0.58);
+  border-radius: 6px;
+  box-shadow:
+    0 0 22px rgba(var(--vis-rgb, 255, 255, 255), 0.18),
+    inset 0 0 14px rgba(var(--vis-rgb, 255, 255, 255), 0.06);
+  transform: rotate(45deg);
+  will-change: transform;
+  transition:
+    border-color 0.35s ease,
+    box-shadow 0.35s ease;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunDiamondOuter .GuYunDiamondShape {
+  border-width: 1px;
+  border-color: rgba(var(--vis-rgb, 255, 255, 255), 0.34);
+}
+
+#wallpaper-wrapper .GuYunSuite.playing .GuYunDiamondShape {
+  border-color: rgba(var(--vis-rgb, 255, 255, 255), 0.78);
+  box-shadow:
+    0 0 28px rgba(var(--vis-rgb, 255, 255, 255), 0.32),
+    inset 0 0 16px rgba(var(--vis-rgb, 255, 255, 255), 0.1);
+}
+
+#wallpaper-wrapper .GuYunSuite.playing .GuYunDiamondOuter .GuYunDiamondShape {
+  border-color: rgba(255, 164, 174, 0.5);
+  box-shadow: 0 0 26px rgba(var(--vis-rgb, 255, 255, 255), 0.2);
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunCard {
+  position: relative;
+  width: var(--gu-card-size);
+  height: var(--gu-card-size);
+  padding: 5px;
+  border-radius: 14px;
+  background: rgba(var(--vis-rgb, 255, 255, 255), 0.94);
+  box-shadow:
+    0 26px 64px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(var(--vis-rgb, 255, 255, 255), 0.24),
+    0 0 46px rgba(var(--vis-rgb, 255, 255, 255), 0.16);
+  z-index: 3;
+  will-change: transform;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunCover {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunCardSheen {
+  position: absolute;
+  inset: 5px;
+  border-radius: 10px;
+  background: linear-gradient(
+    135deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.26) 0%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 32%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.08) 70%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.12) 100%
+  );
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+#wallpaper-wrapper .GuYunSuite .GuYunMoon {
+  position: absolute;
+  left: calc(50% - var(--gu-card-size) * 0.68);
+  top: calc(50% - var(--gu-card-size) * 0.68);
+  width: calc(var(--gu-card-size) * 0.16);
+  height: calc(var(--gu-card-size) * 0.16);
+  color: var(--vis-color, #ffffff);
+  filter: drop-shadow(0 0 12px rgba(var(--vis-rgb, 255, 255, 255), 0.85));
+  opacity: 0.9;
+  z-index: 4;
+  animation: gu-moon-float 6s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes gu-moon-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-8deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(-4deg);
+  }
+}

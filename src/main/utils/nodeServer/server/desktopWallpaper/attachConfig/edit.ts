@@ -9,6 +9,8 @@ import {
   setWallpaperVolume,
   setWallpaperMute,
 } from '../../../../desktopWindow';
+import { IpcMainKey } from '../../../../../consts';
+import { broadcastToAllWindows } from '../../../utils/ipcBroadcast';
 import { monitorManager } from '../../../../desktopWindow/monitorManager';
 import type { TaskbarAccentState } from '../../../../../types/native';
 
@@ -40,6 +42,7 @@ export default async function (
 ): Promise<WallpaperAttachConfigEditResponse> {
   const {
     requestBody: { body },
+    mainWindow,
   } = requestData;
 
   // info Win10 强制逻辑：cornerPreference 和 windowTransparency 不允许配置
@@ -84,5 +87,8 @@ export default async function (
     }
   }
 
-  return WallpaperAttachConfigStore.edit(body);
+  const data = WallpaperAttachConfigStore.edit(body);
+  // info 通知所有窗口附加配置已变更
+  broadcastToAllWindows(mainWindow, IpcMainKey.WallpaperAttachConfigChanged);
+  return data;
 }
