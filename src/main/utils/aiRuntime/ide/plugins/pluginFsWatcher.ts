@@ -14,6 +14,7 @@ import { aiLogger } from '../../../logger';
 import { getSharedPluginState } from './sharedPluginState';
 import { listCordisActivations } from './cordis/cordisActivation';
 import { listPluginActivations } from './pluginRuntimeController';
+import { isPluginFsSelfWriteSuppressed } from './pluginFsSelfWrite';
 import { runPluginHmrBatchQueued } from './pluginHmrTransaction';
 
 /** 事件去抖窗口（毫秒） */
@@ -299,6 +300,10 @@ function handleFsEvent(ctx: RootWatchContext, filename: string | null): void {
     return;
   }
   const target = path.normalize(path.join(ctx.root, filename));
+  // info 宿主刚写回的文件（行级开关/配置改写）已走显式重载，短窗口内忽略对应事件
+  if (isPluginFsSelfWriteSuppressed(target)) {
+    return;
+  }
   // info Windows 递归监听会为子文件写入附带父目录 change 事件；已存在目录自身不作为 HMR 变更
   try {
     if (fs.statSync(target).isDirectory()) {

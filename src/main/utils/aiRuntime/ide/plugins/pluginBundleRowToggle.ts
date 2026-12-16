@@ -20,6 +20,7 @@ import {
   readBundlePatchRowsFromFile,
 } from './cordis/cordisBaseBundlePatch';
 import { resolvePluginEntryModulePath } from './pluginEntryResolve';
+import { markPluginFsSelfWrite } from './pluginFsSelfWrite';
 import { readDshBundlePatchPath } from './pluginBundleRowsMount';
 
 /** `!!js` 自定义 tag（yaml 节点形态） */
@@ -175,6 +176,8 @@ export function setPluginBundleRowDisabled(
   } catch {
     return { ok: false, error: 'bundle-patch-unwritable' };
   }
+  // info 调用方随后显式热重载，抑制本次写回的 watcher 事件避免重复重载
+  markPluginFsSelfWrite(patchPath);
   return { ok: true };
 }
 
@@ -227,6 +230,8 @@ export async function setPluginBundleRowConfig(
   } catch {
     return { ok: false, error: 'bundle-patch-unwritable' };
   }
+  // info 配置改写同样抑制本次写回事件（调用方已走显式同步/热更路径）
+  markPluginFsSelfWrite(patchPath);
   // info 热更已挂载条目（行未挂载/运行时未启动时跳过：下次激活按新配置装配）
   try {
     const { getRootCtx } = await import('./cordis/cordisRuntime');

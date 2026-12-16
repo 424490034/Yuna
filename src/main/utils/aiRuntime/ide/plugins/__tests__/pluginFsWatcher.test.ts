@@ -72,6 +72,10 @@ import {
   configurePluginFsWatcherProviders,
   syncPluginFsWatcherRoots,
 } from '../pluginFsWatcher';
+import {
+  clearPluginFsSelfWriteSuppression,
+  markPluginFsSelfWrite,
+} from '../pluginFsSelfWrite';
 
 /** 临时插件根目录 */
 let userRoot: string;
@@ -85,6 +89,7 @@ beforeEach(() => {
   mockRunHmrBatch.mockClear();
   mockWatchFailures.length = 0;
   fakeWatchers.length = 0;
+  clearPluginFsSelfWriteSuppression();
   (fs.watch as unknown as jest.Mock).mockClear();
   closeAllPluginFsWatchers();
   fakeWatchers.length = 0;
@@ -99,6 +104,7 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   closeAllPluginFsWatchers();
+  clearPluginFsSelfWriteSuppression();
   fs.rmSync(userRoot, { recursive: true, force: true });
 });
 
@@ -137,6 +143,25 @@ describe('去抖聚合与忽略过滤', () => {
     watcher.emit('demo/lib');
     jest.advanceTimersByTime(PLUGIN_WATCH_DEBOUNCE_MS);
     expect(mockRunHmrBatch).not.toHaveBeenCalled();
+  });
+
+  it('宿主显式写回的 patch 路径在抑制窗口内不触发 HMR 批次', () => {
+    jest.useFakeTimers();
+    const pluginDir = path.join(userRoot, 'demo');
+    const patchPath = path.join(pluginDir, 'cordis.patch.yml');
+    fs.mkdirSync(path.join(pluginDir, 'lib'), { recursive: true });
+    fs.writeFileSync(patchPath, '- insert: []\n', 'utf8');
+    syncPluginFsWatcherRoots([userRoot]);
+    const watcher = fakeWatchers[0];
+    markPluginFsSelfWrite(patchPath);
+    watcher.emit('demo/cordis.patch.yml');
+    jest.advanceTimersByTime(PLUGIN_WATCH_DEBOUNCE_MS);
+    expect(mockRunHmrBatch).not.toHaveBeenCalled();
+    // info 外部编辑（超过抑制窗口）仍正常触发批次
+    jest.advanceTimersByTime(2000);
+    watcher.emit('demo/cordis.patch.yml');
+    jest.advanceTimersByTime(PLUGIN_WATCH_DEBOUNCE_MS);
+    expect(mockRunHmrBatch).toHaveBeenCalledTimes(1);
   });
 
   it('持续事件受 1s 最大等待约束强制 flush', () => {
