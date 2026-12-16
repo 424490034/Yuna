@@ -49,6 +49,8 @@ beforeEach(() => {
 
 afterEach(() => {
   pluginSlotRegistry.dispose('user:dsh');
+  pluginSlotRegistry.dispose('bundle:ui-cua');
+  pluginSlotRegistry.dispose('user:ambiguous');
   configurePluginClientSourceFetcher(null);
   configurePluginClientModuleEvaluator(null);
   clearPluginClientCache();
@@ -103,5 +105,32 @@ describe('activateDshClientModule', () => {
     const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7005/client.js');
     expect(result.ok).toBe(false);
     expect(result.error).toBe('dsh-module-not-registered');
+  });
+
+  it('并发注册多个模块时按 installDir 包目录名定位本插件模块，不误绑先注册模块', async () => {
+    configurePluginClientSourceFetcher(async () =>
+      bundleSource('dsh-theme-plugin') + bundleSource('@deepseek-ai/dsh-cua'),
+    );
+    const installDir = encodeURIComponent('D:\\cache\\@deepseek-ai\\dsh-cua');
+    const result = await activateDshClientModule(
+      'bundle:ui-cua',
+      `http://127.0.0.1:7006/client.js?installDir=${installDir}&path=lib%2Fclient.js`,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.registeredSlots).toEqual(['settings.plugins.detail']);
+    const entries = pluginSlotRegistry.list('settings.plugins.detail');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.pluginId).toBe('bundle:ui-cua');
+    expect(entries[0]?.meta?.title).toBe('Demo');
+  });
+
+  it('多个未归属新模块并存且无名称命中时失败，不把首个模块误绑到当前插件', async () => {
+    configurePluginClientSourceFetcher(async () =>
+      bundleSource('client-one-7011') + bundleSource('client-two-7012'),
+    );
+    const result = await activateDshClientModule('user:ambiguous', 'http://127.0.0.1:7011/client.js');
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('dsh-module-not-registered');
+    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(0);
   });
 });
