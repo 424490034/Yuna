@@ -688,6 +688,14 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:upgradeAll',
   'plugins:getConfig',
   'plugins:saveConfig',
+  'plugins:listBundleRows',
+  'plugins:setBundleRowDisabled',
+  'plugins:setBundleRowConfig',
+  'plugins:previewUninstall',
+  'plugins:doctor',
+  'plugins:reload',
+  'plugins:getServiceCatalog',
+  'plugins:preflight',
 ]);
 
 /** IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload） */
