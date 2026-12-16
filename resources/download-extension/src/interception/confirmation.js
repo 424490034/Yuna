@@ -111,7 +111,7 @@
             url: url,
             type: 'popup',
             width: 420,
-            height: 720,
+            height: target.media ? 420 : 720,
           }),
         )
           .then(function (created) {

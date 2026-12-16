@@ -50,13 +50,40 @@
       return;
     }
     var target = draft.target;
+    var media = target.media;
+    var isMedia = Boolean(media);
     var nativeCancelled = Boolean(target.nativeDownloadCancelled);
-    byId('url').textContent = target.url;
-    byId('summary').textContent = nativeCancelled
-      ? '浏览器原下载已取消，请选择由 Yuna 下载或在浏览器重新下载'
-      : target.origin === 'auto'
-        ? '浏览器下载仍在进行，交给 Yuna 会创建新任务'
-        : '确认下载来源与请求参数';
+    var mediaInfo = byId('media-info');
+    mediaInfo.hidden = !isMedia;
+    document.querySelectorAll('.media-hide').forEach(function (element) {
+      element.hidden = isMedia;
+    });
+    if (isMedia) {
+      byId('title').textContent = '媒体流下载确认';
+      var streamLabel = media.kind === 'dash' ? 'DASH' : 'HLS';
+      if (media.playlistType === 'master') {
+        streamLabel += ' 主清单';
+      } else if (media.playlistType === 'media') {
+        streamLabel += ' 媒体清单';
+      }
+      byId('media-kind').textContent = streamLabel;
+      byId('media-source').textContent = target.pageUrl || '-';
+      byId('media-url').textContent = target.url;
+      byId('media-filename').textContent =
+        draft.options.filename || target.suggestedFilename || '-';
+      byId('summary').textContent =
+        '识别到 ' + streamLabel + ' 媒体流，确认后才会创建下载任务';
+      byId('url').hidden = true;
+    } else {
+      byId('title').textContent = '接管下载';
+      byId('url').hidden = false;
+      byId('url').textContent = target.url;
+      byId('summary').textContent = nativeCancelled
+        ? '浏览器原下载已取消，请选择由 Yuna 下载或在浏览器重新下载'
+        : target.origin === 'auto'
+          ? '浏览器下载仍在进行，交给 Yuna 会创建新任务'
+          : '确认下载来源与请求参数';
+    }
     byId('filename').value = draft.options.filename || '';
     byId('referer').value = draft.options.referer || '';
     byId('user-agent').value = draft.options.userAgent || '';
@@ -68,12 +95,12 @@
     byId('extra-headers').value = draft.options.extraHeaders || '';
     var magnet = target.url.indexOf('magnet:?') === 0;
     var browserButton = byId('browser-button');
-    browserButton.hidden = magnet;
+    browserButton.hidden = magnet || isMedia;
     browserButton.textContent = nativeCancelled
       ? '在浏览器下载'
       : '保留浏览器下载';
     var hint = byId('browser-hint');
-    hint.hidden = !nativeCancelled || magnet;
+    hint.hidden = isMedia || !nativeCancelled || magnet;
     hint.textContent = nativeCancelled
       ? '原响应已经取消，选择浏览器会重新发起一次下载；一次性链接可能失效。'
       : '';

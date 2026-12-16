@@ -148,6 +148,31 @@
     function buildPayload(target, taskOptions, cookies) {
       var extraHeaders =
         parseExtraHeaders(taskOptions.extraHeaders) || {};
+      if (target.headers && typeof target.headers === 'object') {
+        var headerNames = {};
+        Object.keys(extraHeaders).forEach(function (name) {
+          headerNames[name.toLowerCase()] = true;
+        });
+        Object.keys(target.headers).forEach(function (name) {
+          var lowerName = name.toLowerCase();
+          if (
+            RESERVED_HEADERS.test(name) ||
+            headerNames[lowerName]
+          ) {
+            return;
+          }
+          var value = target.headers[name];
+          if (
+            typeof value === 'string' &&
+            value.length > 0 &&
+            value.length <= 1024 &&
+            !/[\r\n]/.test(value)
+          ) {
+            extraHeaders[name] = value;
+            headerNames[lowerName] = true;
+          }
+        });
+      }
       var userAgent = taskOptions.userAgent || navigator.userAgent;
       // info about:/blob: 等页面地址不能作为 referrer，避免主程序按协议拒单
       var referer =
@@ -167,7 +192,7 @@
       }
       var useCookies =
         taskOptions.useBrowserCookies && !taskOptions.cookie;
-      return {
+      var payload = {
         url: target.url,
         filename: taskOptions.filename
           ? global.YunaTakeover.sanitizeFilename(
@@ -181,8 +206,12 @@
         userAgent: userAgent,
         cookies: useCookies ? cookies : [],
         headers: extraHeaders,
-        submitId: buildSubmitId(target.url),
+        submitId: target.submitId || buildSubmitId(target.url),
       };
+      if (target.media) {
+        payload.media = target.media;
+      }
+      return payload;
     }
 
     /**
