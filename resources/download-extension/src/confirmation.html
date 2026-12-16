@@ -9,38 +9,57 @@
   <body>
     <main class="confirm">
       <header>
-        <h1>接管下载</h1>
+        <h1 id="title">接管下载</h1>
         <p id="summary" class="summary">请选择下载去向</p>
       </header>
 
       <p id="url" class="url mono"></p>
 
+      <dl id="media-info" class="media-info" hidden>
+        <div class="media-row">
+          <dt>媒体类型</dt>
+          <dd id="media-kind"></dd>
+        </div>
+        <div class="media-row">
+          <dt>来源页面</dt>
+          <dd id="media-source" class="mono"></dd>
+        </div>
+        <div class="media-row">
+          <dt>清单地址</dt>
+          <dd id="media-url" class="mono"></dd>
+        </div>
+        <div class="media-row">
+          <dt>建议文件名</dt>
+          <dd id="media-filename"></dd>
+        </div>
+      </dl>
+
       <form id="confirm-form">
-        <label class="field">
+        <label class="field media-hide">
           <span>文件名</span>
           <input id="filename" type="text" maxlength="255" />
         </label>
-        <label class="field">
+        <label class="field media-hide">
           <span>来源页面</span>
           <input id="referer" type="text" maxlength="8192" />
         </label>
-        <label class="field">
+        <label class="field media-hide">
           <span>User-Agent</span>
           <input id="user-agent" type="text" maxlength="8192" />
         </label>
-        <label class="toggle">
+        <label class="toggle media-hide">
           <input id="use-browser-cookies" type="checkbox" />
           <span>携带浏览器 Cookie</span>
         </label>
-        <label class="field">
+        <label class="field media-hide">
           <span>Cookie 请求头（留空则使用浏览器 Cookie）</span>
           <input id="cookie" type="text" maxlength="8192" />
         </label>
-        <label class="field">
+        <label class="field media-hide">
           <span>Authorization 请求头</span>
           <input id="authorization" type="text" maxlength="8192" />
         </label>
-        <label class="field">
+        <label class="field media-hide">
           <span>额外请求头（每行 Name: Value）</span>
           <textarea id="extra-headers" rows="3"></textarea>
         </label>
