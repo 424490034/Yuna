@@ -17,13 +17,13 @@ import { pluginSlotRegistry } from '../../pluginSlotsCore';
 import { resetDshModulesForTest } from '../dshModuleRegistry';
 
 /** 受控 bundle 源码：经 __ModuleLoader__ 自注册并向 settings.section 挂卡片 */
-function bundleSource(id: string): string {
+function bundleSource(id: string, label = 'Demo'): string {
   return `window.__ModuleLoader__.load({
   id: ${JSON.stringify(id)},
   factory: function (require) {
     var module = { exports: {} };
     module.exports.apply = function (ctx) {
-      ctx.slots.register({ name: 'settings.section', label: 'Demo' }, function () { return null; });
+      ctx.slots.register({ name: 'settings.section', label: ${JSON.stringify(label)} }, function () { return null; });
       ctx.effect(function () { return function () {}; });
     };
     module.exports.inject = ['slots'];
@@ -81,7 +81,7 @@ describe('activateDshClientModule', () => {
   it('apply 抛错时激活失败且贡献已回收', async () => {
     configurePluginClientSourceFetcher(async () =>
       bundleSource('throwing').replace(
-        "ctx.slots.register({ name: 'settings.section', label: 'Demo' }, function () { return null; });",
+        'ctx.slots.register({ name: \'settings.section\', label: "Demo" }, function () { return null; });',
         'throw new Error("boom");',
       ),
     );
@@ -109,7 +109,7 @@ describe('activateDshClientModule', () => {
 
   it('并发注册多个模块时按 installDir 包目录名定位本插件模块，不误绑先注册模块', async () => {
     configurePluginClientSourceFetcher(async () =>
-      bundleSource('dsh-theme-plugin') + bundleSource('@deepseek-ai/dsh-cua'),
+      bundleSource('dsh-theme-plugin', 'DECOY') + bundleSource('@deepseek-ai/dsh-cua', 'CUA'),
     );
     const installDir = encodeURIComponent('D:\\cache\\@deepseek-ai\\dsh-cua');
     const result = await activateDshClientModule(
@@ -121,7 +121,22 @@ describe('activateDshClientModule', () => {
     const entries = pluginSlotRegistry.list('settings.plugins.detail');
     expect(entries).toHaveLength(1);
     expect(entries[0]?.pluginId).toBe('bundle:ui-cua');
-    expect(entries[0]?.meta?.title).toBe('Demo');
+    expect(entries[0]?.meta?.title).toBe('CUA');
+  });
+
+  it('包目录名精确匹配优先于插件名短横线模糊匹配', async () => {
+    configurePluginClientSourceFetcher(async () =>
+      bundleSource('foo-ui-cua', 'WRONG') + bundleSource('@deepseek-ai/dsh-cua', 'CUA'),
+    );
+    const installDir = encodeURIComponent('D:\\cache\\@deepseek-ai\\dsh-cua');
+    const result = await activateDshClientModule(
+      'bundle:ui-cua',
+      `http://127.0.0.1:7007/client.js?installDir=${installDir}&path=lib%2Fclient.js`,
+    );
+    expect(result.ok).toBe(true);
+    const entries = pluginSlotRegistry.list('settings.plugins.detail');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.meta?.title).toBe('CUA');
   });
 
   it('多个未归属新模块并存且无名称命中时失败，不把首个模块误绑到当前插件', async () => {

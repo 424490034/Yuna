@@ -86,21 +86,28 @@ function resolveModuleIdByCandidates(
   registeredIds: readonly string[],
   candidates: readonly string[],
 ): string | undefined {
-  for (const candidate of candidates) {
-    if (!candidate) {
-      continue;
+  const names = [...new Set(candidates.filter((name) => name.length > 0))];
+  // info 匹配档位从精确到模糊：全部候选的精确/作用域路径匹配先于短横线模糊匹配，
+  //      任一档位出现多个命中即按歧义终止，避免模糊命中抢在更可靠候选之前
+  const tiers: Array<(id: string, name: string) => boolean> = [
+    (id, name) => id === name,
+    (id, name) => id.endsWith(`/${name}`),
+    (id, name) => id.endsWith(`-${name}`),
+  ];
+  for (const matches of tiers) {
+    const matched = new Set<string>();
+    for (const name of names) {
+      for (const id of registeredIds) {
+        if (matches(id, name)) {
+          matched.add(id);
+        }
+      }
     }
-    const exact = registeredIds.filter((id) => id === candidate);
-    if (exact.length === 1) {
-      return exact[0];
+    if (matched.size === 1) {
+      return [...matched][0];
     }
-    const scoped = registeredIds.filter((id) => id.endsWith(`/${candidate}`));
-    if (scoped.length === 1) {
-      return scoped[0];
-    }
-    const dashed = registeredIds.filter((id) => id.endsWith(`-${candidate}`));
-    if (dashed.length === 1) {
-      return dashed[0];
+    if (matched.size > 1) {
+      return undefined;
     }
   }
   return undefined;
@@ -194,7 +201,7 @@ export async function activateDshClientModule(
   const unclaimedFreshIds = registeredIds.filter((id) => !before.has(id) && !claimedModuleIds.has(id));
   const freshModuleId = unclaimedFreshIds.length === 1 ? unclaimedFreshIds[0] : undefined;
   const mappedModuleId = dshModuleIdByPluginId.get(pluginId);
-  const moduleId = namedModuleId ?? mappedModuleId ?? freshModuleId;
+  const moduleId = mappedModuleId ?? namedModuleId ?? freshModuleId;
   if (!moduleId) {
     // info 图求值失败时把原因并入错误（插件 bundle 的 require 缺失等可见可查）
     const graphReason = graphFailures.map((item) => `${item.id}: ${item.reason}`).join('；');
