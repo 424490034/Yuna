@@ -8,8 +8,14 @@ import React, {
 import type { CommonProps } from '../consts/types';
 import { useAudioFrequencyLoop } from '../hooks/useAudioFrequencyLoop';
 import { useCanvasResize } from '../hooks/useCanvasResize';
-import { avgRange, energy01 } from '../utils/audio';
+import { avgRange, energy01, lerp } from '../utils/audio';
+import {
+  applyThemeColorVars,
+  resolveThemeColor,
+} from '../utils/themeColor';
+import type { CanvasSize } from '../utils/canvas';
 import { Canvas, CanvasWrapper } from '../styles';
+import { drawRingSpectrum, RING_DOT_COUNT } from './AudioVisualization2d16.draw';
 import './AudioVisualization2d16.css';
 
 import initBgcSrc from '../../../../../assets/audio-visualization/main_bgc.png';
@@ -18,44 +24,49 @@ import discSrc from '../../../../../assets/audio-visualization/ic_disc.png';
 import { useDesktopWallpaperDetail } from '../../../../videoDesktop/apis/list';
 import { useWallpaperMediaConfigContext } from '../../../providers/useWallpaperMediaConfig';
 
+// info 环形频谱属性
 type Props = CommonProps & {
   coverSrc?: string;
+  themeColor?: string;
 };
 
+// info 声音活跃保持时长
 const ACTIVE_HOLD_MS = 450;
+// info 停靠左下角时与边缘的间距
+const DOCK_MARGIN = 28;
 
+// info 环形频谱：发光圆点频谱环绕黑胶唱片，播放时移动停靠左下角
 export const AudioVisualization2d16 = ({
   className,
   style,
   coverSrc: propCoverSrc,
+  themeColor,
 }: Props) => {
   const { wallpaperId, control, refreshControl, wallpaperDataRef } =
     useWallpaperMediaConfigContext();
-
   const [{ data: wallpaperInfo }, getWallpaperInfo] =
     useDesktopWallpaperDetail();
 
+  // info 未传入封面时刷新播放控制数据
   useEffect(() => {
     if (!propCoverSrc) {
       refreshControl();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propCoverSrc]);
+  }, [propCoverSrc, refreshControl]);
 
+  // info 根据播放控制中的壁纸标识拉取壁纸详情
   useEffect(() => {
-    if (propCoverSrc) return;
-    if (control) {
-      const assignWallpaperId =
-        wallpaperDataRef.current?.id ??
-        control?.wallpaperAssignPlay?.[wallpaperId]?.playId ??
-        control.playId;
-      if (assignWallpaperId !== undefined) {
-        getWallpaperInfo({ data: { id: assignWallpaperId } });
-      }
+    if (propCoverSrc || !control) return;
+    const assignWallpaperId =
+      wallpaperDataRef.current?.id ??
+      control?.wallpaperAssignPlay?.[wallpaperId]?.playId ??
+      control.playId;
+    if (assignWallpaperId !== undefined) {
+      getWallpaperInfo({ data: { id: assignWallpaperId } });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [control, wallpaperId, propCoverSrc, wallpaperDataRef.current?.id]);
+  }, [control, wallpaperId, propCoverSrc, wallpaperDataRef, getWallpaperInfo]);
 
+  // info 计算最终封面地址
   const coverSrc = useMemo(() => {
     if (propCoverSrc) return propCoverSrc;
     if (wallpaperInfo?.imagePath) return wallpaperInfo.imagePath;
@@ -66,18 +77,24 @@ export const AudioVisualization2d16 = ({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const coverRef = useRef<HTMLDivElement>(null);
+  const discAreaRef = useRef<HTMLDivElement>(null);
 
   const stateRef = useRef({
     dpr: window.devicePixelRatio || 1,
-    hue: 0,
+    time: 0,
+    lastFrameMs: 0,
     coverRadius: 100,
+    coverSizeCss: 200,
+    cssWidth: 0,
+    cssHeight: 0,
     dots: [] as number[],
-    dotDropSpeed: 2,
     rotation: 0,
-    lastSoundMs: 0,
+    dockProgress: 0,
+    lastSoundMs: -Number.MAX_SAFE_INTEGER,
     playing: false,
   });
 
+  // info 同步播放态到组件状态
   const setPlaying = useCallback((nextPlaying: boolean) => {
     const s = stateRef.current;
     if (s.playing !== nextPlaying) {
@@ -86,26 +103,27 @@ export const AudioVisualization2d16 = ({
     }
   }, []);
 
-  useCanvasResize(
-    wrapperRef,
-    canvasRef,
-    useCallback((size) => {
-      const wrapperEl = wrapperRef.current;
-      if (!wrapperEl) return;
-      stateRef.current.dpr = size.dpr;
-      stateRef.current.dotDropSpeed = 1.5 * size.dpr;
-
+  // info 画布尺寸变化时更新唱片尺寸与频谱半径
+  const handleResize = useCallback(
+    (size: CanvasSize) => {
+      const s = stateRef.current;
+      s.dpr = size.dpr;
       const cssW = size.width / size.dpr;
       const cssH = size.height / size.dpr;
       const minDim = Math.min(cssW, cssH);
-
-      // Calculate cover size (about 40% of the smallest dimension)
+      // info 唱片直径按最短边比例缩放
       const coverSize = Math.max(120, minDim * 0.4);
-      stateRef.current.coverRadius = (coverSize / 2) * size.dpr;
-
-      wrapperEl.style.setProperty('--cover-size', `${coverSize}px`);
-    }, []),
+      s.cssWidth = cssW;
+      s.cssHeight = cssH;
+      s.coverSizeCss = coverSize;
+      s.coverRadius = (coverSize / 2) * size.dpr;
+      s.dots = new Array(RING_DOT_COUNT).fill(0);
+      wrapperRef.current?.style.setProperty('--cover-size', `${coverSize}px`);
+    },
+    [],
   );
+
+  useCanvasResize(wrapperRef, canvasRef, handleResize);
 
   useAudioFrequencyLoop(
     useCallback(
@@ -117,123 +135,85 @@ export const AudioVisualization2d16 = ({
         if (!ctx) return;
 
         const s = stateRef.current;
-        const width = canvas.width;
-        const height = canvas.height;
-        const cx = width / 2;
-        const cy = height / 2;
+        const nowMs = performance.now();
+        const dt =
+          s.lastFrameMs > 0
+            ? Math.min(0.05, (nowMs - s.lastFrameMs) / 1000)
+            : 1 / 60;
+        s.lastFrameMs = nowMs;
+        s.time = nowMs / 1000;
 
-        // Clear canvas
-        ctx.clearRect(0, 0, width, height);
-
-        // Update hue
-        s.hue = (s.hue + 0.5) % 360;
-
-        // Analyze audio
         const len = voiceHigh.length;
         const bassEnergy = energy01(
           avgRange(voiceHigh, 0, Math.floor(len * 0.1)),
         );
-
-        const nowMs = performance.now();
-        if (bassEnergy > 0.02) {
+        const totalEnergy = energy01(avgRange(voiceHigh, 0, Math.floor(len * 0.6)));
+        if (totalEnergy > 0.02) {
           s.lastSoundMs = nowMs;
         }
         const hasRecentSound = nowMs - s.lastSoundMs < ACTIVE_HOLD_MS;
         setPlaying(hasRecentSound);
 
-        // Update Rotation
-        // Base rotation speed + bass boost (Slowed down significantly)
-        // Accumulate rotation indefinitely to avoid backward snapping when resetting to 0
-        s.rotation += 0.05 + bassEnergy * 0.2;
+        // info 播放时平滑移动到左下角，静默后回到画面中心
+        const dockTarget = hasRecentSound ? 1 : 0;
+        s.dockProgress +=
+          (dockTarget - s.dockProgress) * (1 - Math.exp(-dt * 5.5));
+        const dockCenterX = s.coverSizeCss / 2 + DOCK_MARGIN;
+        const dockCenterY = s.cssHeight - s.coverSizeCss / 2 - DOCK_MARGIN;
+        const centerXCss = lerp(s.cssWidth / 2, dockCenterX, s.dockProgress);
+        const centerYCss = lerp(s.cssHeight / 2, dockCenterY, s.dockProgress);
+        if (discAreaRef.current) {
+          const offsetX = centerXCss - s.cssWidth / 2;
+          const offsetY = centerYCss - s.cssHeight / 2;
+          discAreaRef.current.style.transform = `translate3d(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px, 0)`;
+        }
 
-        // Scale cover based on bass
+        const theme = resolveThemeColor(themeColor, s.time, 0);
+        applyThemeColorVars(wrapperRef.current, theme);
+
+        const cx = centerXCss * s.dpr;
+        const cy = centerYCss * s.dpr;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // info 唱片旋转与低频缩放
+        s.rotation += (0.05 + bassEnergy * 0.2) * (dt * 60);
         const scale = 1 + bassEnergy * 0.15;
-        coverEl.style.transform = `scale(${scale}) rotate(${s.rotation}deg)`;
-
-        // Convert rotation to radians for canvas drawing
+        coverEl.style.transform = `scale(${scale.toFixed(3)}) rotate(${s.rotation.toFixed(2)}deg)`;
         const rotationRad = (s.rotation * Math.PI) / 180;
+        const scaleRadius = 1 + bassEnergy * 0.15;
+        const innerRadius = s.coverRadius * scaleRadius + 12 * s.dpr;
 
-        // Draw Spectrum
-        const radius = s.coverRadius + 20 * s.dpr; // Start slightly outside cover
-        const bars = 180; // Number of bars
-        const step = Math.floor(len / bars);
-        const maxBarHeight = Math.min(width, height) * 0.12; // Reduced max height
-
-        // Initialize dots if needed
-        if (s.dots.length !== bars) {
-          s.dots = new Array(bars).fill(0);
-        }
-
-        ctx.lineWidth = 8 * s.dpr;
-        ctx.lineCap = 'round';
-
-        for (let i = 0; i < bars; i++) {
-          const dataIndex = i * step;
-          const value = voiceHigh[dataIndex] || 0;
-          const percent = value / 255;
-          const barHeight = Math.max(
-            8 * s.dpr,
-            percent * maxBarHeight * (1 + bassEnergy),
-          );
-
-          // Update Dot Position
-          let dotH = s.dots[i] - s.dotDropSpeed;
-          // If bar pushes dot up
-          if (barHeight > dotH) {
-            dotH = barHeight;
-          }
-          // Clamp
-          if (dotH < 8 * s.dpr) dotH = 8 * s.dpr;
-          s.dots[i] = dotH;
-
-          const angle = (i / bars) * Math.PI * 2 - Math.PI / 2 + rotationRad;
-
-          // --- Draw Bar ---
-          // Start point
-          const sx = cx + Math.cos(angle) * radius;
-          const sy = cy + Math.sin(angle) * radius;
-
-          // End point
-          const ex = cx + Math.cos(angle) * (radius + barHeight);
-          const ey = cy + Math.sin(angle) * (radius + barHeight);
-
-          ctx.beginPath();
-          ctx.moveTo(sx, sy);
-          ctx.lineTo(ex, ey);
-
-          const hue = (s.hue + (i / bars) * 180) % 360;
-          ctx.strokeStyle = `hsl(${hue}, 80%, 60%)`;
-          ctx.stroke();
-
-          // --- Draw Dot ---
-          // Dot sits slightly above the current dotH
-          if (dotH > 8 * s.dpr || barHeight > 8 * s.dpr) {
-            const dotDist = radius + dotH + 6 * s.dpr;
-            const dx = cx + Math.cos(angle) * dotDist;
-            const dy = cy + Math.sin(angle) * dotDist;
-
-            ctx.beginPath();
-            ctx.fillStyle = `hsl(${hue}, 100%, 85%)`;
-            // Draw a small circle for the dot
-            ctx.arc(dx, dy, 4 * s.dpr, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
+        // info 绘制环形频谱圆点与高光弧
+        drawRingSpectrum({
+          ctx,
+          cx,
+          cy,
+          dpr: s.dpr,
+          dt,
+          rotationRad,
+          innerRadius,
+          bassEnergy,
+          dots: s.dots,
+          voiceHigh,
+          theme,
+        });
       },
-      [setPlaying],
+      [setPlaying, themeColor],
     ),
   );
 
+  // info 组装根节点类名
   const stageClassName = useMemo(() => {
     const classNames = ['CircularSpectrum16'];
+    if (isPlaying) classNames.push('playing');
     if (className) classNames.push(className);
     return classNames.join(' ');
-  }, [className]);
+  }, [className, isPlaying]);
 
   return (
     <CanvasWrapper ref={wrapperRef} className={stageClassName} style={style}>
       <Canvas ref={canvasRef} />
-      <div className="DiscArea">
+      <div className="DiscArea" ref={discAreaRef}>
         <div
           className={`CoverContainer ${isPlaying ? 'playing' : ''}`}
           ref={coverRef}
@@ -242,7 +222,7 @@ export const AudioVisualization2d16 = ({
           <div className="RippleEffect" />
           <img className="DiscImg" src={discSrc} alt="" />
           <div className="CoverRing">
-            <img src={coverSrc} alt="cover" />
+            <img src={coverSrc} alt="" />
           </div>
         </div>
       </div>

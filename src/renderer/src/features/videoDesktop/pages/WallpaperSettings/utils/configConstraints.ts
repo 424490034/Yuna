@@ -17,6 +17,8 @@ export const computeVisibility = (winVersion: WindowsVersionInfo | null) => {
     windowTransparency: isWin11,
     // info 壁纸主题风格始终可见
     wallpaperPattern: true,
+    // info 音频可视化主题色始终可见
+    visualizationThemeColor: true,
     // info 壁纸性能模式始终可见
     performanceMode: true,
     // info F2 窗口覆盖检测始终可见
@@ -58,6 +60,7 @@ export const computeDisabledState = (
 
   return {
     wallpaperPattern: isPowerSavingMode,
+    visualizationThemeColor: false,
     forwardMouseInput: config.aboveIcons,
     forwardKeyboardInput: config.aboveIcons,
     mouseFilter: !config.forwardMouseInput,

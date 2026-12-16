@@ -23,6 +23,7 @@ import { MenuBarPosition, MenuBarPositionValues } from '../consts/menuBar';
 import {
   AudioFrequencySource,
   AudioFrequencySourceKeys,
+  AudioVisualizationVariantKeys,
 } from '../consts/audioConsts';
 import {
   useMacOSSettingsQuery,
@@ -307,7 +308,7 @@ export const ManageSettingsProvider = ({
   );
   // info 音频可视化样式
   const audioVisualizationVariant = useMemo(
-    () => settings?.audioVisualizationVariant || 'D2_2',
+    () => settings?.audioVisualizationVariant || AudioVisualizationVariantKeys.D2_2,
     [settings?.audioVisualizationVariant],
   );
   // info 音频来源

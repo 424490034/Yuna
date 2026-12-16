@@ -3,9 +3,15 @@ import { useAudioFrequencyLoop } from '../hooks/useAudioFrequencyLoop';
 import { useCanvasResize } from '../hooks/useCanvasResize';
 import { Canvas, CanvasWrapper } from '../styles';
 import type { CommonProps } from '../consts/types';
+import { resolveThemeColor } from '../utils/themeColor';
+
+// info 底部柱状图属性
+type Props = CommonProps & {
+  themeColor?: string;
+};
 
 // info 底部柱状图
-export const AudioVisualization2d1 = ({ className, style }: CommonProps) => {
+export const AudioVisualization2d1 = ({ className, style, themeColor }: Props) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -20,7 +26,8 @@ export const AudioVisualization2d1 = ({ className, style }: CommonProps) => {
     addHeight: 0,
     isEffectEnhance: true,
     color: undefined as CanvasGradient | undefined,
-    hue: 0,
+    // info 动画时间（秒）
+    time: 0,
   });
 
   const setDots = useCallback(() => {
@@ -37,19 +44,22 @@ export const AudioVisualization2d1 = ({ className, style }: CommonProps) => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const s = stateRef.current;
-    const hue = s.hue % 360;
+    const c0 = resolveThemeColor(themeColor, s.time, 0);
+    const c1 = resolveThemeColor(themeColor, s.time, 120);
+    const c2 = resolveThemeColor(themeColor, s.time, 240);
+    const c3 = resolveThemeColor(themeColor, s.time, 300);
     const g = ctx.createLinearGradient(
       canvas.width * 0.5,
       canvas.height - 300 * s.heightRate,
       canvas.width * 0.5,
       canvas.height,
     );
-    g.addColorStop(0, `hsl(${hue}, 100%, 55%)`);
-    g.addColorStop(0.33, `hsl(${(hue + 120) % 360}, 100%, 55%)`);
-    g.addColorStop(0.66, `hsl(${(hue + 240) % 360}, 100%, 55%)`);
-    g.addColorStop(1, `hsl(${(hue + 300) % 360}, 100%, 55%)`);
+    g.addColorStop(0, `rgba(${c0.rgb}, 1)`);
+    g.addColorStop(0.33, `rgba(${c1.rgb}, 1)`);
+    g.addColorStop(0.66, `rgba(${c2.rgb}, 1)`);
+    g.addColorStop(1, `rgba(${c3.rgb}, 1)`);
     s.color = g;
-  }, []);
+  }, [themeColor]);
 
   useCanvasResize(
     wrapperRef,
@@ -78,15 +88,18 @@ export const AudioVisualization2d1 = ({ className, style }: CommonProps) => {
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         const s = stateRef.current;
-        s.hue = (s.hue + 1) % 360;
+        s.time = performance.now() / 1000;
         setColor();
 
         const num = s.num;
         if (num <= 1) return;
         const step = Math.round(voiceHigh.length / num);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const glowColor = resolveThemeColor(themeColor, s.time, 0);
+        const dotColor = resolveThemeColor(themeColor, s.time, 180);
+        const dotStyle = `rgba(${dotColor.rgb}, 0.95)`;
         ctx.shadowBlur = 15 * s.dpr;
-        ctx.shadowColor = `hsla(${s.hue}, 100%, 60%, 0.45)`;
+        ctx.shadowColor = `rgba(${glowColor.rgb}, 0.45)`;
         ctx.beginPath();
         if (s.color) ctx.fillStyle = s.color;
         const rectWidth = 7 * s.widthRate;
@@ -109,11 +122,10 @@ export const AudioVisualization2d1 = ({ className, style }: CommonProps) => {
           if (!dot) continue;
           if (value === 0 && dot.cap === 0) continue;
           const dotY = canvas.height - dot.cap;
-          const dotColor = `hsla(${(s.hue + 180) % 360}, 100%, 85%, 0.95)`;
           ctx.save();
-          ctx.fillStyle = dotColor;
+          ctx.fillStyle = dotStyle;
           ctx.shadowBlur = 10 * s.dpr;
-          ctx.shadowColor = dotColor;
+          ctx.shadowColor = dotStyle;
           ctx.fillRect(leftX, dotY, rectWidth, dot.height);
           ctx.fillRect(rightX, dotY, rectWidth, dot.height);
           ctx.restore();
@@ -124,15 +136,14 @@ export const AudioVisualization2d1 = ({ className, style }: CommonProps) => {
         }
         ctx.stroke();
       },
-      [setColor],
+      [setColor, themeColor],
     ),
   );
 
   useEffect(() => {
     setDots();
     setColor();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [setColor, setDots]);
 
   return (
     <CanvasWrapper ref={wrapperRef} className={className} style={style}>

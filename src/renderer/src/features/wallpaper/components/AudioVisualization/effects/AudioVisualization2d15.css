@@ -35,7 +35,7 @@
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 4px solid rgba(255, 255, 255, 0.6);
+  border: 4px solid rgba(var(--vis-rgb, 255, 255, 255), 0.6);
   opacity: 0;
   animation: ripple-ring 2.5s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
 }
@@ -51,18 +51,29 @@
 #wallpaper-wrapper .DiscStage {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 18px;
   --disc-size: 840px;
+  --disc-dock-x: 0px;
+  --disc-dock-y: 0px;
 }
 
 #wallpaper-wrapper .DiscArea {
+  position: absolute;
+  left: 50%;
+  top: 50%;
   width: var(--disc-size);
   height: var(--disc-size);
   display: grid;
   place-items: center;
-  position: relative;
+  transform: translate(-50%, -50%);
+  transition: transform 0.65s cubic-bezier(0.22, 0.8, 0.28, 1);
+  will-change: transform;
+}
+
+#wallpaper-wrapper .DiscStage.docked .DiscArea {
+  transform: translate(
+    calc(-50% + var(--disc-dock-x)),
+    calc(-50% + var(--disc-dock-y))
+  );
 }
 
 #wallpaper-wrapper .DiscRotator {
