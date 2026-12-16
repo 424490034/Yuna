@@ -802,6 +802,18 @@ const startGatewayTask = async (win: BrowserWindow | null): Promise<void> => {
   await deploySkillsAndStartGateway(target);
 };
 
+/** 启动 osa-server 常驻进程：不依赖 Super Agent 窗口，确保定时任务调度器持续运行 */
+const startOsaServerTask = async (): Promise<void> => {
+  const { ensureOsaServer } = await import(
+    './utils/osa/serverHost/osaServerHost'
+  );
+  const port = await ensureOsaServer();
+  if (port === null) {
+    throw new Error('osa-server 启动失败（二进制缺失或端口未就绪）');
+  }
+  log.info(`[osa-host] osa-server 已就绪，端口 ${port}`);
+};
+
 /**
  * 构建主进程通用延后任务：daemon/Gateway/LSP/依赖扫描与预热统一在首帧后执行。
  * 顺序保证网络预热先于 Gateway、二进制依赖扫描先于 Gateway。
@@ -840,6 +852,12 @@ const createSharedDeferredTasks = (
     retry: DEFERRED_TASK_RETRY,
   },
   { name: 'start-gateway', phase: 'deferred', run: () => startGatewayTask(win) },
+  {
+    name: 'start-osa-server',
+    phase: 'deferred',
+    run: startOsaServerTask,
+    retry: DEFERRED_TASK_RETRY,
+  },
   {
     name: 'scan-desktop-lnk-tray',
     phase: 'deferred',

@@ -11,7 +11,7 @@
 //! 方言与 IDE 一一对应：yuan(默认)/anthropic/qwen/hermes/deepseek/glm/kimi/llama/
 //! phi/mistral/gemma/cohere/aly/minimax/harmony/gemini。
 
-use crate::dsml::Leaked;
+use crate::dsml::{Leaked, SplitOutcome};
 use crate::py;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -394,41 +394,174 @@ fn render_result(name: &str, body: &str, d: Dialect) -> String {
 
 // ---------- 正文兜底解析 ----------
 
-/// 从正文认出方言形状的工具调用，返回（去掉调用块后的正文，调用列表）
-pub fn split(text: &str, d: Dialect) -> (String, Vec<Leaked>) {
+/// 从正文认出方言形状的工具调用：返回清理后的正文、调用列表和是否被截断
+pub fn split_detailed(text: &str, d: Dialect) -> SplitOutcome {
     let p = profile(d);
     let mut ranges: Vec<(usize, usize)> = vec![];
     let mut leaks: Vec<Leaked> = vec![];
+    let mut truncated = false;
     match p.shape {
-        Shape::AttributeXml => scan_tag(text, p.call_open, p.call_close, &mut ranges, &mut leaks, false),
-        Shape::AnthropicXml => scan_tag(text, p.call_open, p.call_close, &mut ranges, &mut leaks, true),
-        Shape::JsonTag => scan_json_tag(text, &mut ranges, &mut leaks),
-        Shape::DeepseekToken => scan_token(text, &p, false, &mut ranges, &mut leaks),
-        Shape::KimiToken => scan_token(text, &p, true, &mut ranges, &mut leaks),
-        Shape::GlmKeyValue => scan_glm(text, &p, &mut ranges, &mut leaks),
-        Shape::HarmonyChannel => scan_harmony(text, &p, &mut ranges, &mut leaks),
-        Shape::GeminiCode => scan_gemini(text, &mut ranges, &mut leaks),
+        Shape::AttributeXml => scan_tag(text, p.call_open, p.call_close, &mut ranges, &mut leaks, false, &mut truncated),
+        Shape::AnthropicXml => scan_tag(text, p.call_open, p.call_close, &mut ranges, &mut leaks, true, &mut truncated),
+        Shape::JsonTag => scan_json_tag(text, &mut ranges, &mut leaks, &mut truncated),
+        Shape::DeepseekToken => scan_token(text, &p, false, &mut ranges, &mut leaks, &mut truncated),
+        Shape::KimiToken => scan_token(text, &p, true, &mut ranges, &mut leaks, &mut truncated),
+        Shape::GlmKeyValue => scan_glm(text, &p, &mut ranges, &mut leaks, &mut truncated),
+        Shape::HarmonyChannel => scan_harmony(text, &p, &mut ranges, &mut leaks, &mut truncated),
+        Shape::GeminiCode => scan_gemini(text, &mut ranges, &mut leaks, &mut truncated),
     }
-    // 兜底：模型有时不按自己的方言形状写，改用别的通用形状写调用（实测 glm 会把参数写成 JSON）。
+    // 兜底：模型有时不按自己的方言形状写，改用别的通用形状写调用。
     // 主形状一无所获时，按其余通用形状再认一遍，别让调用块被当正文删掉、动作却丢了。
     if leaks.is_empty() {
         if p.shape != Shape::AttributeXml {
-            scan_tag(text, "<tool_call name=\"", "</tool_call>", &mut ranges, &mut leaks, false);
+            scan_tag(text, "<tool_call name=\"", "</tool_call>", &mut ranges, &mut leaks, false, &mut truncated);
         }
         if leaks.is_empty() && p.shape != Shape::JsonTag {
-            scan_json_tag(text, &mut ranges, &mut leaks);
+            scan_json_tag(text, &mut ranges, &mut leaks, &mut truncated);
         }
         if leaks.is_empty() && p.shape != Shape::AnthropicXml {
-            scan_tag(text, "<invoke name=\"", "</invoke>", &mut ranges, &mut leaks, true);
+            scan_tag(text, "<invoke name=\"", "</invoke>", &mut ranges, &mut leaks, true, &mut truncated);
         }
     }
     // 旧版本历史改写遗留的方括号格式，总是识别
-    scan_bracket(text, &mut ranges, &mut leaks);
+    scan_bracket(text, &mut ranges, &mut leaks, &mut truncated);
     // 包装等非可见标记
     for tok in junk_tokens(d) {
         mark_token(text, tok, &mut ranges);
     }
-    (remove_ranges(text, ranges), leaks)
+    let mut clean = remove_ranges(text, ranges);
+    let markers = partial_markers(d, &p);
+    let trimmed = strip_trailing_partial(&clean, &markers, &mut truncated);
+    if trimmed.len() != clean.len() {
+        clean = trimmed.to_string();
+    }
+    SplitOutcome { clean: clean.trim().to_string(), calls: leaks, truncated }
+}
+
+/// 从正文认出方言形状的工具调用，返回（去掉调用块后的正文，调用列表）
+pub fn split(text: &str, d: Dialect) -> (String, Vec<Leaked>) {
+    let out = split_detailed(text, d);
+    (out.clean, out.calls)
+}
+
+/// 当前方言可能出现在尾部、需要压住的标记前缀集合
+fn partial_markers<'a>(d: Dialect, p: &'a Profile) -> Vec<&'a str> {
+    let mut markers: Vec<&'a str> = vec![
+        p.call_open,
+        p.call_close,
+        "<tool_call",
+        "<tool_call name=\"",
+        "</tool_call>",
+        "<invoke",
+        "<invoke name=\"",
+        "</invoke>",
+        "<parameter",
+        "</parameter>",
+        "```tool_code",
+        "```thinking",
+        "```tool_outputs",
+        "```",
+        "[已调用工具",
+    ];
+    if let Some((a, b)) = p.wrapper {
+        markers.push(a);
+        markers.push(b);
+    }
+    if !p.arg_sep.is_empty() {
+        markers.push(p.arg_sep);
+    }
+    if !p.arg_key.0.is_empty() {
+        markers.push(p.arg_key.0);
+        markers.push(p.arg_key.1);
+        markers.push(p.arg_value.0);
+        markers.push(p.arg_value.1);
+    }
+    if d == Dialect::Deepseek {
+        markers.extend([DS_CALLS_BEGIN, DS_CALLS_END]);
+    }
+    markers
+}
+
+/// 去掉尾部残留的标记前缀并标记截断
+fn strip_trailing_partial<'a>(text: &'a str, markers: &[&str], truncated: &mut bool) -> &'a str {
+    let bytes = text.as_bytes();
+    let mut cut = text.len();
+    for marker in markers {
+        if marker.is_empty() {
+            continue;
+        }
+        let mb = marker.as_bytes();
+        let max = mb.len().saturating_sub(1).min(bytes.len());
+        for len in (1..=max).rev() {
+            let start = bytes.len() - len;
+            if !text.is_char_boundary(start) {
+                continue;
+            }
+            if mb.starts_with(&bytes[start..]) {
+                if len >= 2 && start < cut {
+                    cut = start;
+                }
+                break;
+            }
+        }
+    }
+    if cut < text.len() {
+        *truncated = true;
+        return &text[..cut];
+    }
+    text
+}
+
+/// 参数是否已经是完整 JSON
+fn complete_json(raw: &str) -> bool {
+    let t = raw.trim();
+    !t.is_empty() && serde_json::from_str::<Value>(t).is_ok()
+}
+
+/// anthropic 参数块里的每个 parameter 是否都闭合完整
+fn parameters_complete(body: &str) -> bool {
+    let mut j = 0;
+    let mut seen = false;
+    while let Some(rel) = body[j..].find("<parameter") {
+        let at = j + rel;
+        let Some(gt) = body[at..].find('>') else { return false };
+        let after = at + gt + 1;
+        let Some(rel_close) = body[after..].find("</parameter>") else { return false };
+        let text = body[after..after + rel_close].trim();
+        if text.is_empty() && !body[at..after].contains("name=") {
+            return false;
+        }
+        seen = true;
+        j = after + rel_close + "</parameter>".len();
+    }
+    if j < body.len() && !body[j..].trim().is_empty() {
+        return false;
+    }
+    seen
+}
+
+/// glm 键值对是否完整覆盖参数正文
+fn glm_pairs_complete(pairs: &str) -> bool {
+    let mut j = 0;
+    let mut seen = false;
+    while let Some(rel) = pairs[j..].find("<arg_key>") {
+        let at = j + rel;
+        let Some(krel) = pairs[at..].find("</arg_key>") else { return false };
+        let key = pairs[at + "<arg_key>".len()..at + krel].trim();
+        if key.is_empty() {
+            return false;
+        }
+        let v_at = at + krel + "</arg_key>".len();
+        let Some(vrel) = pairs[v_at..].find("<arg_value>") else { return false };
+        let v_start = v_at + vrel + "<arg_value>".len();
+        let Some(vc) = pairs[v_start..].find("</arg_value>") else { return false };
+        seen = true;
+        j = v_start + vc + "</arg_value>".len();
+    }
+    if j < pairs.len() && !pairs[j..].trim().is_empty() {
+        return false;
+    }
+    seen
 }
 
 /// 包装类标记（不可见，直接删掉）
@@ -461,20 +594,38 @@ fn scan_tag(
     ranges: &mut Vec<(usize, usize)>,
     leaks: &mut Vec<Leaked>,
     params: bool,
+    truncated: &mut bool,
 ) {
     let mut i = 0;
     while let Some(rel) = text[i..].find(open) {
         let start = i + rel;
         let name_at = start + open.len();
-        let Some(qrel) = text[name_at..].find("\">") else { break };
+        // 开标签头被截断：整段到结尾都不能给用户看
+        let Some(qrel) = text[name_at..].find("\">") else {
+            ranges.push((start, text.len()));
+            *truncated = true;
+            break;
+        };
         let name = text[name_at..name_at + qrel].trim().to_string();
         let body_at = name_at + qrel + 2;
-        let Some(crel) = text[body_at..].find(close) else { break };
-        let body = &text[body_at..body_at + crel];
-        let end = body_at + crel + close.len();
+        // 缺少结束标签：按未闭合块处理，完整参数仍执行，半截参数不执行并标记截断
+        let (body, end, closed) = match text[body_at..].find(close) {
+            Some(crel) => (&text[body_at..body_at + crel], body_at + crel + close.len(), true),
+            None => (&text[body_at..], text.len(), false),
+        };
         ranges.push((start, end));
+        let args = if params { parse_parameters(body) } else { normalize_args(body) };
+        let complete = if params {
+            parameters_complete(body) || complete_json(body)
+        } else {
+            complete_json(body) || body.trim().is_empty()
+        };
+        if !closed && !complete {
+            *truncated = true;
+            i = end;
+            continue;
+        }
         if !name.is_empty() {
-            let args = if params { parse_parameters(body) } else { normalize_args(body) };
             leaks.push(Leaked { id: format!("call_text_{}", leaks.len()), name, args });
         }
         i = end;
@@ -482,66 +633,97 @@ fn scan_tag(
 }
 
 /// `<tool_call>{"name":…,"arguments":…}</tool_call>`（qwen/hermes/llama/phi）
-fn scan_json_tag(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>) {
+fn scan_json_tag(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>, truncated: &mut bool) {
     let (open, close) = ("<tool_call>", "</tool_call>");
     let mut i = 0;
     while let Some(rel) = text[i..].find(open) {
         let start = i + rel;
         let body_at = start + open.len();
-        let Some(crel) = text[body_at..].find(close) else { break };
-        let body = text[body_at..body_at + crel].trim();
-        let end = body_at + crel + close.len();
+        let (body, end, closed) = match text[body_at..].find(close) {
+            Some(crel) => (&text[body_at..body_at + crel], body_at + crel + close.len(), true),
+            None => (&text[body_at..], text.len(), false),
+        };
+        let body = body.trim();
         ranges.push((start, end));
-        if let Ok(v) = serde_json::from_str::<Value>(body)
-            && let Some(name) = v["name"].as_str().filter(|s| !s.is_empty())
-        {
-            let args = &v["arguments"];
-            leaks.push(Leaked {
-                id: format!("call_text_{}", leaks.len()),
-                name: name.to_string(),
-                args: if args.is_null() { "{}".into() } else { py::dumps_u(args) },
-            });
+        match serde_json::from_str::<Value>(body) {
+            Ok(v) if v["name"].as_str().is_some_and(|s| !s.is_empty()) => {
+                let name = v["name"].as_str().unwrap_or("").to_string();
+                let args = &v["arguments"];
+                leaks.push(Leaked {
+                    id: format!("call_text_{}", leaks.len()),
+                    name,
+                    args: if args.is_null() { "{}".into() } else { py::dumps_u(args) },
+                });
+            }
+            _ if !closed => *truncated = true,
+            _ => {}
         }
         i = end;
     }
 }
 
 /// deepseek / kimi：名字在调用体内，靠分隔标记切开
-fn scan_token(text: &str, p: &Profile, prefix_functions: bool, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>) {
+fn scan_token(
+    text: &str,
+    p: &Profile,
+    prefix_functions: bool,
+    ranges: &mut Vec<(usize, usize)>,
+    leaks: &mut Vec<Leaked>,
+    truncated: &mut bool,
+) {
     let mut i = 0;
     while let Some(rel) = text[i..].find(p.call_open) {
         let start = i + rel;
         let body_at = start + p.call_open.len();
-        let Some(crel) = text[body_at..].find(p.call_close) else { break };
-        let body = &text[body_at..body_at + crel];
-        let end = body_at + crel + p.call_close.len();
+        let (body, end, closed) = match text[body_at..].find(p.call_close) {
+            Some(crel) => (&text[body_at..body_at + crel], body_at + crel + p.call_close.len(), true),
+            None => (&text[body_at..], text.len(), false),
+        };
         ranges.push((start, end));
-        if let Some(sep) = body.find(p.arg_sep) {
-            let mut name = body[..sep].trim().to_string();
-            if prefix_functions {
-                name = name.strip_prefix("functions.").unwrap_or(&name).to_string();
-                if let Some(colon) = name.find(':') {
-                    name.truncate(colon);
-                }
+        let Some(sep) = body.find(p.arg_sep) else {
+            if !closed {
+                *truncated = true;
             }
-            let args = normalize_args(&body[sep + p.arg_sep.len()..]);
-            if !name.is_empty() {
-                leaks.push(Leaked { id: format!("call_text_{}", leaks.len()), name, args });
+            i = end;
+            continue;
+        };
+        let mut name = body[..sep].trim().to_string();
+        if prefix_functions {
+            name = name.strip_prefix("functions.").unwrap_or(&name).to_string();
+            if let Some(colon) = name.find(':') {
+                name.truncate(colon);
             }
+        }
+        let raw_args = &body[sep + p.arg_sep.len()..];
+        if !closed && !complete_json(raw_args) {
+            *truncated = true;
+            i = end;
+            continue;
+        }
+        let args = normalize_args(raw_args);
+        if !name.is_empty() {
+            leaks.push(Leaked { id: format!("call_text_{}", leaks.len()), name, args });
         }
         i = end;
     }
 }
 
 /// glm：`<tool_call>名字\n<arg_key>k</arg_key><arg_value>v</arg_value>…</tool_call>`
-fn scan_glm(text: &str, p: &Profile, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>) {
+fn scan_glm(
+    text: &str,
+    p: &Profile,
+    ranges: &mut Vec<(usize, usize)>,
+    leaks: &mut Vec<Leaked>,
+    truncated: &mut bool,
+) {
     let mut i = 0;
     while let Some(rel) = text[i..].find(p.call_open) {
         let start = i + rel;
         let body_at = start + p.call_open.len();
-        let Some(crel) = text[body_at..].find(p.call_close) else { break };
-        let body = &text[body_at..body_at + crel];
-        let end = body_at + crel + p.call_close.len();
+        let (body, end, closed) = match text[body_at..].find(p.call_close) {
+            Some(crel) => (&text[body_at..body_at + crel], body_at + crel + p.call_close.len(), true),
+            None => (&text[body_at..], text.len(), false),
+        };
         ranges.push((start, end));
         // 名字到首个键标记、换行、JSON 对象或空白为止（有的模型写成 `名字{"参数":…}`）
         let name_end = body
@@ -549,6 +731,18 @@ fn scan_glm(text: &str, p: &Profile, ranges: &mut Vec<(usize, usize)>, leaks: &m
             .unwrap_or(body.len());
         let name = body[..name_end].trim().to_string();
         let pairs = &body[name_end..];
+        // 未闭合且名字后面的参数块不完整：不执行半截调用，只清理标记
+        if !closed {
+            let rest = pairs.trim();
+            let complete = glm_pairs_complete(pairs)
+                || (rest.starts_with('{') && complete_json(rest))
+                || (rest.is_empty() && !name.is_empty());
+            if !complete || name.is_empty() {
+                *truncated = true;
+                i = end;
+                continue;
+            }
+        }
         let mut args = Map::new();
         let mut j = 0;
         while let Some(krel) = pairs[j..].find(p.arg_key.0) {
@@ -583,19 +777,37 @@ fn scan_glm(text: &str, p: &Profile, ranges: &mut Vec<(usize, usize)>, leaks: &m
 }
 
 /// harmony：`<|start|>assistant<|channel|>commentary to=functions.名字<|message|>JSON<|call|>`
-fn scan_harmony(text: &str, p: &Profile, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>) {
+fn scan_harmony(
+    text: &str,
+    p: &Profile,
+    ranges: &mut Vec<(usize, usize)>,
+    leaks: &mut Vec<Leaked>,
+    truncated: &mut bool,
+) {
     let mut i = 0;
     while let Some(rel) = text[i..].find(p.call_open) {
         let start = i + rel;
         let name_at = start + p.call_open.len();
-        let Some(mrel) = text[name_at..].find("<|message|>") else { break };
+        let Some(mrel) = text[name_at..].find("<|message|>") else {
+            // 调用头被截断：整段到结尾都不能给用户看
+            ranges.push((start, text.len()));
+            *truncated = true;
+            break;
+        };
         let raw_name = text[name_at..name_at + mrel].trim();
         let name = raw_name.split("<|constrain|>").next().unwrap_or(raw_name).trim().to_string();
         let body_at = name_at + mrel + "<|message|>".len();
-        let Some(crel) = text[body_at..].find(p.call_close) else { break };
-        let end = body_at + crel + p.call_close.len();
+        let (body, end, closed) = match text[body_at..].find(p.call_close) {
+            Some(crel) => (&text[body_at..body_at + crel], body_at + crel + p.call_close.len(), true),
+            None => (&text[body_at..], text.len(), false),
+        };
         ranges.push((start, end));
-        let body = text[body_at..body_at + crel].replace("<|constrain|>json", "");
+        let body = body.replace("<|constrain|>json", "");
+        if !closed && !complete_json(&body) {
+            *truncated = true;
+            i = end;
+            continue;
+        }
         if !name.is_empty() {
             leaks.push(Leaked {
                 id: format!("call_text_{}", leaks.len()),
@@ -608,15 +820,18 @@ fn scan_harmony(text: &str, p: &Profile, ranges: &mut Vec<(usize, usize)>, leaks
 }
 
 /// gemini：```tool_code 围栏里的 `default_api.名字(k=v, …)`
-fn scan_gemini(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>) {
+fn scan_gemini(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>, truncated: &mut bool) {
     let mut i = 0;
     while let Some(rel) = text[i..].find("```tool_code") {
         let start = i + rel;
         let body_at = start + "```tool_code".len();
-        let Some(crel) = text[body_at..].find("```") else { break };
-        let body = &text[body_at..body_at + crel];
-        let end = body_at + crel + 3;
+        let (body, end, closed) = match text[body_at..].find("```") {
+            Some(crel) => (&text[body_at..body_at + crel], body_at + crel + 3, true),
+            None => (&text[body_at..], text.len(), false),
+        };
         ranges.push((start, end));
+        let block_truncated = !closed;
+        let mut found = false;
         let mut j = 0;
         while let Some(prel) = body[j..].find("default_api.") {
             let n_at = j + prel + "default_api.".len();
@@ -625,13 +840,23 @@ fn scan_gemini(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Lea
                 .map(|x| n_at + x)
                 .unwrap_or(body.len());
             let name = body[n_at..n_end].trim().to_string();
-            let Some(paren) = body[n_end..].find('(').map(|x| n_end + x) else { break };
-            let Some(close) = matching(body, paren) else { break };
+            let Some(paren) = body[n_end..].find('(').map(|x| n_end + x) else {
+                *truncated = true;
+                break;
+            };
+            let Some(close) = matching(body, paren) else {
+                *truncated = true;
+                break;
+            };
+            found = true;
             if !name.is_empty() {
                 let args = py_args(&body[paren + 1..close]);
                 leaks.push(Leaked { id: format!("call_text_{}", leaks.len()), name, args: py::dumps_u(&args) });
             }
             j = close + 1;
+        }
+        if block_truncated && !found {
+            *truncated = true;
         }
         i = end;
     }
@@ -641,16 +866,21 @@ fn scan_gemini(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Lea
         while let Some(rel) = text[i..].find(tok) {
             let start = i + rel;
             let body_at = start + tok.len();
-            let Some(crel) = text[body_at..].find("```") else { break };
-            let end = body_at + crel + 3;
+            let (end, closed) = match text[body_at..].find("```") {
+                Some(crel) => (body_at + crel + 3, true),
+                None => (text.len(), false),
+            };
             ranges.push((start, end));
+            if !closed {
+                *truncated = true;
+            }
             i = end;
         }
     }
 }
 
 /// 旧版本历史改写遗留：`[已调用工具 名字，参数 {…}]`
-fn scan_bracket(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>) {
+fn scan_bracket(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Leaked>, truncated: &mut bool) {
     let open = "[已调用工具";
     let mut i = 0;
     while let Some(rel) = text[i..].find(open) {
@@ -671,8 +901,16 @@ fn scan_bracket(text: &str, ranges: &mut Vec<(usize, usize)>, leaks: &mut Vec<Le
             args = normalize_args(&text[bopen..=bclose]);
             j = bclose + 1;
         }
-        let end = text[j..].find(']').map(|x| j + x + 1).unwrap_or(j);
+        let (end, closed) = match text[j..].find(']') {
+            Some(x) => (j + x + 1, true),
+            None => (text.len(), false),
+        };
         ranges.push((start, end));
+        if !closed {
+            *truncated = true;
+            i = end;
+            continue;
+        }
         if !name.is_empty() {
             leaks.push(Leaked { id: format!("call_text_{}", leaks.len()), name, args });
         }
@@ -998,6 +1236,29 @@ pub fn visible(text: &str, d: Dialect) -> usize {
     {
         cut = cut.min(i);
     }
+    // 调用块开始标记一旦出现就压住后续（完整调用也由 split 清理，标记绝不推到前端）
+    let mut openers: Vec<&str> = vec![
+        p.call_open,
+        "<tool_call",
+        "<tool_call name=\"",
+        "<invoke",
+        "<invoke name=\"",
+        "```tool_code",
+        "```thinking",
+        "```tool_outputs",
+        "[已调用工具",
+    ];
+    if let Some((a, _)) = p.wrapper {
+        openers.push(a);
+    }
+    for marker in openers {
+        if marker.is_empty() {
+            continue;
+        }
+        if let Some(i) = text.find(marker) {
+            cut = cut.min(i);
+        }
+    }
     cut
 }
 
@@ -1138,5 +1399,61 @@ mod tests {
         assert_eq!(visible("你好<tool_ca", Dialect::Yuan), "你好".len());
         assert_eq!(visible("你好", Dialect::Yuan), "你好".len());
         assert_eq!(visible("<tool_call name=\"a\">{}", Dialect::Yuan), 0);
+    }
+
+    #[test]
+    fn unclosed_complete_dialect_call_is_executed_and_removed() {
+        let t = "处理中\n<tool_call name=\"save_page\">{\"title\":\"周报\"}";
+        let out = split_detailed(t, Dialect::Yuan);
+        assert_eq!(out.clean, "处理中");
+        assert!(!out.truncated);
+        assert_eq!(out.calls.len(), 1);
+        assert_eq!(out.calls[0].name, "save_page");
+
+        let t = "处理中\n<tool_call>save_page\n<arg_key>title</arg_key><arg_value>\"周报\"</arg_value>";
+        let out = split_detailed(t, Dialect::Glm);
+        assert_eq!(out.clean, "处理中");
+        assert!(!out.truncated);
+        assert_eq!(out.calls.len(), 1);
+        assert_eq!(out.calls[0].name, "save_page");
+
+        let t = "处理中\n```tool_code\ndefault_api.save_page(title=\"周报\")";
+        let out = split_detailed(t, Dialect::Gemini);
+        assert_eq!(out.clean, "处理中");
+        assert!(!out.truncated);
+        assert_eq!(out.calls.len(), 1);
+        assert_eq!(out.calls[0].name, "save_page");
+    }
+
+    #[test]
+    fn truncated_dialect_call_is_removed_and_marked() {
+        let t = "处理中\n<tool_call name=\"save_page\">{\"title\":\"周";
+        let out = split_detailed(t, Dialect::Yuan);
+        assert_eq!(out.clean, "处理中");
+        assert!(out.truncated);
+        assert!(out.calls.is_empty());
+        assert!(!out.clean.contains("<tool_call"));
+
+        let t = "处理中\n<tool_call>save_page\n<arg_key>title</arg_key><arg_value>\"周";
+        let out = split_detailed(t, Dialect::Glm);
+        assert_eq!(out.clean, "处理中");
+        assert!(out.truncated);
+        assert!(out.calls.is_empty());
+        assert!(!out.clean.contains("<arg_key>"));
+
+        let t = "处理中\n<｜tool▁call▁begin｜>save_page<｜tool▁sep｜>{\"title\":\"周";
+        let out = split_detailed(t, Dialect::Deepseek);
+        assert_eq!(out.clean, "处理中");
+        assert!(out.truncated);
+        assert!(out.calls.is_empty());
+        assert!(!out.clean.contains("tool\u{2581}call"));
+    }
+
+    #[test]
+    fn partial_trailing_dialect_marker_is_removed() {
+        let t = "已完成\n<tool_call name=\"save";
+        let out = split_detailed(t, Dialect::Yuan);
+        assert_eq!(out.clean, "已完成");
+        assert!(out.truncated);
     }
 }
