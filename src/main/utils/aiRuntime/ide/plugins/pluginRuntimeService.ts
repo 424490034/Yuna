@@ -56,6 +56,7 @@ import {
   setCordisLlmModelsInvalidator,
 } from './cordis/cordisLlmModelsRegistry';
 import { listActivationEntries } from './cordis/cordisActivationRegistry';
+import { getPluginLoaderInventoryVersion } from './cordis/pluginInventory';
 import { cordisPluginIdFor } from './cordis/cordisPluginId';
 import { isIdeProjectedProviderId } from './cordis/services/cordisLlmPiAiBridge';
 import {
@@ -831,7 +832,8 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
     userPluginsRoot: userRoot,
     // info 聚合口为全量投影（含 gate 标记透传），per-thread 门控过滤由消费点执行，
     // info 因此缓存键不包含激活工作流状态（激活变化无需重扫盘）
-    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}#a${activationScopeKey}`,
+    // info Loader 库存版本参与缓存键：运行时条目启停/失败态变化直接失效聚合缓存
+    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}#a${activationScopeKey}#i${getPluginLoaderInventoryVersion()}`,
   });
   const cached = runtimeServiceState.runtimeCache.get(cacheKey);
   if (cached) {

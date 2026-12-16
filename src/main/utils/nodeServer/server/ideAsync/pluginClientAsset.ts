@@ -18,7 +18,7 @@ import {
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { isPathInsideRoot } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { listBundleRowPackageDirs } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
-import { readStampedFileBuffer } from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
+import { readStampedFileBuffer, getFileStamp } from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
 import {
   buildPluginAssetResponseHeaders,
   normalizeAssetRequestPath,
@@ -86,8 +86,13 @@ export default async function (props: Props): Promise<void> {
       res.status(404).json({ ok: false, error: 'asset-not-found' });
       return;
     }
-    // info etag = 归一资产路径（官方同键）；If-None-Match 命中原样/多值/弱标签回 304 省流量
-    const headers = buildPluginAssetResponseHeaders(mediaType, assetPath);
+    // info etag 取内容戳：文件未变回 304，内容变化 etag 翻新
+    const stamp = getFileStamp(target);
+    if (stamp === 'missing') {
+      res.status(404).json({ ok: false, error: 'asset-not-found' });
+      return;
+    }
+    const headers = buildPluginAssetResponseHeaders(mediaType, assetPath, stamp);
     for (const [key, value] of Object.entries(headers)) {
       res.setHeader(key, value);
     }

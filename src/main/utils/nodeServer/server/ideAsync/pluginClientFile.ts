@@ -24,6 +24,7 @@ import {
   buildPluginClientContentEtag,
   matchesIfNoneMatch,
 } from '../../../aiRuntime/ide/plugins/pluginClientEndpointCore';
+import { readEntryFileState } from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
 import { isLoopbackHost } from './loopbackHost';
 
 type Props = LogicFuncProps<unknown, unknown>;
@@ -107,24 +108,31 @@ export default async function (props: Props): Promise<void> {
       res.status(404).json({ ok: false, error: 'client-file-not-found' });
       return;
     }
-    // info 源码按文件戳缓存：未变化不重复读盘；ETag 随内容戳翻新支持 304 协商
-    const etag = buildPluginClientContentEtag(stamp);
-    if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-      res.setHeader('ETag', etag);
-      res.status(304).end();
+  // info 入口 URL 带内容寻址 rev：查询 rev 与当前入口 rev 不一致时拒绝服务（避免旧 URL 拿到新字节）
+  const requestedRev = queryString(req.query.rev);
+  // info 无缓存头统一 no-cache：每次校验 ETag，未变回 304
+  res.setHeader('Cache-Control', 'no-cache');
+  if (requestedRev) {
+    const currentRev = readEntryFileState(target).state.rev;
+    if (currentRev && currentRev !== requestedRev) {
+      res.status(409).json({ ok: false, error: 'client-rev-mismatch' });
       return;
     }
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-    res.setHeader('ETag', etag);
-    if (req.method === 'HEAD') {
-      res.status(200).end();
-      return;
-    }
-    const { source } = readStampedFileSource(target);
-    res.status(200).send(source);
+  }
+  // info 源码按文件戳缓存：未变化不重复读盘；ETag 随内容戳翻新支持 304 协商
+  const etag = buildPluginClientContentEtag(stamp);
+  res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+  res.setHeader('ETag', etag);
+  if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
+    res.status(304).end();
+    return;
+  }
+  if (req.method === 'HEAD') {
+    res.status(200).end();
+    return;
+  }
+  const { source } = readStampedFileSource(target);
+  res.status(200).send(source);
   } catch (error) {
     res.status(500).json({ ok: false, error: error instanceof Error ? error.message : String(error) });
   }

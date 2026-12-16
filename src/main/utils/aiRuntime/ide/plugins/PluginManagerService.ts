@@ -15,7 +15,6 @@ import { bumpPluginDiscoveryVersion, getPluginDiscoveryVersion } from './pluginD
 import { getSharedPluginState } from './sharedPluginState';
 import {
   isRecognizedPluginDirectorySync,
-  readJsonFile,
   readYunaPluginInstallMetaSync,
 } from './pluginFs';
 import { invalidatePluginDirSnapshot, readPluginDirSnapshotSync, type PluginDirSnapshot } from './pluginDirSnapshot';
@@ -51,7 +50,6 @@ import {
   pluginViewFromEntry,
   sanitizeSlug,
   validateMarketplacePluginInstall,
-  type MarketplaceManifestData,
   type PluginInstallStage,
 } from './pluginInstall';
 import { aiLogger } from '../../../logger';
@@ -88,7 +86,10 @@ import { evaluateMarketplaceSourceTrust } from './marketplaceTrustCore';
 import { configurePluginHookEntriesProvider } from '../hooks/hooksService';
 import { toHookConfigEntries } from './pluginHooksProvider';
 import { configurePluginMcpToolDelegate } from './pluginToolRuntime';
-import { parseMarketplaceCatalogPlugins } from './pluginCatalog';
+import {
+  loadMarketplaceCatalogSnapshot,
+  invalidateMarketplaceCatalogCache,
+} from './marketplaceCatalogCache';
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import {
   addLocalDirectoryMarketplace,
@@ -767,28 +768,19 @@ async function marketplaceEntryToView(entry: KnownMarketplaceEntry, installed: I
     canRefresh: true,
   } as const;
   try {
-    const raw = readJsonFile<{ name?: unknown; plugins?: unknown; metadata?: { description?: unknown } }>(entry.manifestPath);
-    if (!raw || !Array.isArray(raw.plugins)) {
-      throw new Error('marketplace-manifest-unreadable');
+    const snapshot = await loadMarketplaceCatalogSnapshot(entry.manifestPath);
+    if (snapshot.error) {
+      throw new Error(snapshot.error);
     }
-    const catalog = parseMarketplaceCatalogPlugins(raw.plugins);
-    const pluginViews = catalog.plugins
-      .map((item) => {
-        // info 面板徽章与升级预览共用目录版本解析（清单版本优先于条目版本）
-        const resolved = resolveCatalogVersionForEntry({
-          manifestPath: entry.manifestPath,
-          manifest: raw as MarketplaceManifestData,
-          entry: item,
-        });
-        const viewEntry = resolved.version ? { ...item, version: resolved.version } : item;
-        return pluginViewFromEntry(viewEntry as Parameters<typeof pluginViewFromEntry>[0], installed, entry.name);
-      })
+    const pluginViews = snapshot.entries
+      .map((item) =>
+        pluginViewFromEntry(item as Parameters<typeof pluginViewFromEntry>[0], installed, entry.name),
+      )
       .filter((view): view is NonNullable<typeof view> => view != null)
       .sort((a, b) => a.name.localeCompare(b.name));
-    const description = typeof raw.metadata?.description === 'string' && raw.metadata.description.trim() ? raw.metadata.description.trim() : null;
     return {
       ...base,
-      description,
+      description: snapshot.description,
       pluginCount: pluginViews.length,
       plugins: pluginViews,
       error: null,
@@ -1490,6 +1482,7 @@ export function clearIdePluginStore(): void {
   clearPluginRuntimeActivations();
   invalidatePluginRuntimeCache();
   invalidatePluginScanCache();
+  invalidateMarketplaceCatalogCache();
   bumpPluginDiscoveryVersion();
   refreshPluginFsWatcherRoots();
 }

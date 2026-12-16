@@ -21,7 +21,7 @@ jest.mock('../../../../aiRuntime/ide/plugins/pluginClientRuntime', () => ({
 import pluginClientFile from '../pluginClientFile';
 import pluginClientCombo from '../pluginClientCombo';
 import pluginClientAsset from '../pluginClientAsset';
-import { clearClientRuntimeCacheForTest } from '../../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
+import { clearClientRuntimeCacheForTest, readEntryFileState } from '../../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
 
 /** 记录响应状态与发送体的替身 */
 interface FakeResponse {
@@ -133,7 +133,7 @@ describe('pluginClientFile 端点', () => {
     await pluginClientFile(first.props);
     expect(first.res.statusCode).toBe(200);
     expect(first.res.body).toBe('export const apply = () => 1;\n');
-    expect(first.res.headers['cache-control']).toBe('no-store');
+    expect(first.res.headers['cache-control']).toBe('no-cache');
     const etag = first.res.headers.etag ?? '';
     expect(etag).toMatch(/^"[0-9a-f]+"$/);
 
@@ -173,6 +173,31 @@ describe('pluginClientFile 端点', () => {
     await pluginClientFile(missing.props);
     expect(missing.res.statusCode).toBe(404);
   });
+
+  it('入口 rev 与当前文件不一致时拒绝服务新字节', async () => {
+    const pluginDir = path.join(userRoot, 'demo');
+    const { script } = writePlugin(pluginDir);
+    // 等文件戳变化使写入后的 rev 与写入前不同
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const staleRev = readEntryFileState(script).state.rev;
+    expect(staleRev).toBeTruthy();
+    fs.writeFileSync(script, 'export const apply = () => 5;\n', 'utf8');
+    const future = new Date(Date.now() + 2000);
+    fs.utimesSync(script, future, future);
+    const mismatch = makeProps({
+      query: { installDir: pluginDir, path: 'dist/client.js', rev: staleRev! },
+    });
+    await pluginClientFile(mismatch.props);
+    expect(mismatch.res.statusCode).toBe(409);
+    expect(mismatch.res.body).toEqual({ ok: false, error: 'client-rev-mismatch' });
+
+    const current = readEntryFileState(script).state.rev;
+    const matched = makeProps({
+      query: { installDir: pluginDir, path: 'dist/client.js', rev: current! },
+    });
+    await pluginClientFile(matched.props);
+    expect(matched.res.statusCode).toBe(200);
+  });
 });
 
 describe('pluginClientAsset 端点', () => {
@@ -186,7 +211,9 @@ describe('pluginClientAsset 端点', () => {
     expect(first.res.statusCode).toBe(200);
     expect(Buffer.isBuffer(first.res.body)).toBe(true);
     expect(first.res.headers['content-type']).toBe('image/png');
-    expect(first.res.headers.etag).toBe('"assets/logo.png"');
+    expect(first.res.headers['cache-control']).toBe('no-cache');
+    expect(first.res.headers.etag).toMatch(/^"[0-9a-f]+"$/);
+    expect(first.res.headers.etag).not.toBe('"assets/logo.png"');
 
     const multi = makeProps({
       query,
@@ -203,6 +230,16 @@ describe('pluginClientAsset 端点', () => {
     await pluginClientAsset(head.props);
     expect(head.res.statusCode).toBe(200);
     expect(head.res.body).toBeUndefined();
+
+    // 资产内容变化后 etag 翻新（内容戳驱动）
+    const assetFile = path.join(pluginDir, 'assets', 'logo.png');
+    fs.writeFileSync(assetFile, Buffer.from([137, 80, 78, 71, 1, 2, 3]));
+    const future = new Date(Date.now() + 2000);
+    fs.utimesSync(assetFile, future, future);
+    const changed = makeProps({ query });
+    await pluginClientAsset(changed.props);
+    expect(changed.res.statusCode).toBe(200);
+    expect(changed.res.headers.etag).not.toBe(first.res.headers.etag);
 
     const unsupported = makeProps({ query: { installDir: pluginDir, path: 'assets/script.js' } });
     await pluginClientAsset(unsupported.props);
@@ -265,5 +302,29 @@ describe('pluginClientCombo 端点', () => {
     const badHost = makeProps({ query: { items: 'x' }, headers: { host: 'evil.example' } });
     await pluginClientCombo(badHost.props);
     expect(badHost.res.statusCode).toBe(403);
+  });
+
+  it('组合响应采用 no-cache 协商，寻址 rev 不一致拒绝服务新字节', async () => {
+    const pluginA = path.join(userRoot, 'plugin-a');
+    const a = writePlugin(pluginA);
+    const currentRev = readEntryFileState(a.script).state.rev;
+    expect(currentRev).toBeTruthy();
+    const encode = (rev: string): string => {
+      const raw = Buffer.from(
+        JSON.stringify([{ key: 'a', installDir: pluginA, path: 'dist/client.js', rev }]),
+        'utf8',
+      ).toString('base64url');
+      return raw;
+    };
+    const matched = makeProps({ query: { items: encode(currentRev!) } });
+    await pluginClientCombo(matched.props);
+    expect(matched.res.statusCode).toBe(200);
+    expect(matched.res.headers['cache-control']).toBe('no-cache');
+    expect(matched.res.headers['x-combo-rev']).toMatch(/^[0-9a-f]{12}$/);
+
+    const stale = makeProps({ query: { items: encode('deadbeef0000') } });
+    await pluginClientCombo(stale.props);
+    expect(stale.res.statusCode).toBe(409);
+    expect(stale.res.body).toEqual({ ok: false, error: 'rev-mismatch: a' });
   });
 });

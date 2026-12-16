@@ -18,6 +18,7 @@ jest.mock('../cordis/services/cordisBundleMount', () => ({
 import { getBundleDirsCacheMap, getBundleEntriesCacheMap, getBundleRowsCacheMap, invalidateBundleRowCaches } from '../pluginClientRuntimeCache';
 import {
   buildBundleRowClientEntries,
+  buildClientEntriesResponseSignature,
   buildPluginClientEntryView,
   buildPluginClientEntryViewCached,
   listBundleRowPackageDirs,
@@ -282,5 +283,24 @@ describe('bundle 行包目录与行 client 入口缓存', () => {
     const entries = buildBundleRowClientEntries({ baseUrl: 'http://127.0.0.1:14520/api' });
     expect(entries[0]?.declaredSlots).toEqual([]);
     expect(entries[0]?.entryUrl).toContain('path=lib%2Fclient.js');
+  });
+});
+
+describe('响应签名纳入 Loader 库存版本', () => {
+  it('Loader 库存版本变化会改变响应签名；缺省与空串一致', () => {
+    const baseParams = {
+      baseUrl: 'http://127.0.0.1:14520/api',
+      workspaceRoot: null,
+      discoveryVersion: 1,
+      records: [],
+    };
+    const baseline = buildClientEntriesResponseSignature(baseParams);
+    expect(buildClientEntriesResponseSignature({ ...baseParams, loaderInventoryVersion: '' })).toBe(baseline);
+    expect(buildClientEntriesResponseSignature({ ...baseParams, loaderInventoryVersion: '[]' })).not.toBe(baseline);
+    expect(
+      buildClientEntriesResponseSignature({ ...baseParams, loaderInventoryVersion: '[]' }),
+    ).not.toBe(
+      buildClientEntriesResponseSignature({ ...baseParams, loaderInventoryVersion: '[["e1"]]' }),
+    );
   });
 });

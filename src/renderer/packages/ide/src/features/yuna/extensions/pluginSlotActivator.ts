@@ -29,6 +29,7 @@ import {
   installDshModuleLoader,
   listDshPluginModuleIds,
   listPendingDshModuleIds,
+  recordDshModuleOwnerMeta,
   registerDshPlaceholderModules,
 } from './dshRuntime/dshModuleRegistry';
 import { executeDshScriptRealm } from './dshRuntime/dshScriptRealm';
@@ -208,6 +209,18 @@ async function activatePluginClientSlotsSerial(
   if (entryInstallDir && descriptor.baseUrl) {
     setDshAssetContext(pluginId, { installDir: entryInstallDir, baseUrl: descriptor.baseUrl });
   }
+  // info 图行元信息登记：pluginEvents 流按真实声明字段与入口地址产出两阶段批次
+  recordDshModuleOwnerMeta(pluginId, {
+    pluginId,
+    ...(descriptor.packageName ? { packageName: descriptor.packageName } : {}),
+    inject: descriptor.inject ?? [],
+    external: descriptor.external ?? [],
+    immediately: descriptor.immediately === true,
+    ...(descriptor.isolation ? { isolation: descriptor.isolation } : {}),
+    entryUrl: descriptor.entryUrl,
+    ...(entryInstallDir ? { installDir: entryInstallDir } : {}),
+    ...(descriptor.baseUrl ? { baseUrl: descriptor.baseUrl } : {}),
+  });
   const dshKnownBefore = new Set(listDshPluginModuleIds());
 
   // info U-isolation script 域（官方 PackageRealms 同构）：隔离包 bundle 在独立

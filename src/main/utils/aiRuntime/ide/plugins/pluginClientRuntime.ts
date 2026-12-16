@@ -476,6 +476,8 @@ export function buildClientEntriesResponseSignature(params: {
   workspaceRoot: string | null;
   /** 发现版本号 */
   discoveryVersion: number;
+  /** Loader 条目库存版本签名（运行时条目变化即失配） */
+  loaderInventoryVersion?: string;
   /** 已安装插件记录（含启停与在途门控状态） */
   records: ReadonlyArray<{
     installDir: string;
@@ -520,6 +522,7 @@ export function buildClientEntriesResponseSignature(params: {
     .join('\u0002');
   return [
     params.discoveryVersion.toString(),
+    params.loaderInventoryVersion ?? '',
     params.baseUrl.trim(),
     params.yunaWinId ?? '',
     params.workspaceRoot ?? '',

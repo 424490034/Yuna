@@ -68,6 +68,7 @@ import {
 } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
 import { getPluginDiscoveryVersion } from '../../../aiRuntime/ide/plugins/pluginDiscoveryVersion';
 import { getPluginClientModuleRegistry } from '../../../aiRuntime/ide/plugins/cordis/pluginClientModuleRegistry';
+import { getPluginLoaderInventoryVersion } from '../../../aiRuntime/ide/plugins/cordis/pluginInventory';
 import {
   getClientEntriesResponseCacheMap,
   invalidateClientEntriesResponseCache,
@@ -230,6 +231,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         ...(yunaWinId ? { yunaWinId } : {}),
         workspaceRoot: workspaceRoot ?? null,
         discoveryVersion: getPluginDiscoveryVersion(),
+        loaderInventoryVersion: getPluginLoaderInventoryVersion(),
         records,
       });
       const cachedResponse = getClientEntriesResponseCacheMap().get(cacheKey);

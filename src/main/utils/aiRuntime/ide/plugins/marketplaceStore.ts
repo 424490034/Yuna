@@ -12,7 +12,9 @@ import fs from 'node:fs';
 import { app } from 'electron';
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
-import { readJsonFile, resolveMarketplaceManifestPathSync, safeRemove, writeJsonAtomic } from './pluginFs';
+import {
+  readJsonFile, resolveMarketplaceManifestPathSync, safeRemove, writeJsonAtomic } from './pluginFs';
+import { invalidateMarketplaceCatalogCache } from './marketplaceCatalogCache';
 import {
   copyPathReplacing,
   materializeMarketplaceSourceToTemp,
@@ -82,9 +84,10 @@ export function loadKnownMarketplaces(): KnownMarketplacesMap {
   return {};
 }
 
-/** 持久化已知市场 */
+/** 持久化已知市场（写入后使市场清单解析缓存失效） */
 function saveKnownMarketplaces(data: KnownMarketplacesMap): void {
   marketplaceStore.set(StoreStorageKey.IdeYunaMarketplaceStore, data as unknown as Record<string, unknown>);
+  invalidateMarketplaceCatalogCache();
 }
 
 /** 校验清单结构（缺 name/plugins 视为非法） */

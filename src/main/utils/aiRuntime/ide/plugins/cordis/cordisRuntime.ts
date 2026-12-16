@@ -27,6 +27,8 @@ import { mountDshHostServices, resetDshHostServices } from './services/cordisHos
 import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
 import { startPluginClientModuleRegistry, stopPluginClientModuleRegistry } from './pluginClientModuleRegistry';
+import { clearActivationRecords } from './cordisActivationRegistry';
+import { resetMountedBundleRows } from './services/cordisBundleMount';
 import { invalidateClientEntriesResponseCache } from '../pluginClientRuntimeCache';
 import { getSharedPluginState } from '../sharedPluginState';
 import type {
@@ -467,6 +469,8 @@ export async function disposeCordisRuntime(): Promise<void> {
   if (!runtimeState.rootCtx) {
     // info 无根 Context 也需清空过程态（启动失败/未启动时可能残留宿主服务）
     stopPluginClientModuleRegistry();
+    clearActivationRecords();
+    resetMountedBundleRows();
     resetCordisServiceHost();
     resetDshHostServices();
     resetFsObservations();
@@ -476,6 +480,9 @@ export async function disposeCordisRuntime(): Promise<void> {
   const ctx = runtimeState.rootCtx;
   runtimeState.rootCtx = undefined;
   stopPluginClientModuleRegistry();
+  // info 运行时回收后激活记录与已挂载行不再有效，统一清空避免残留真值
+  clearActivationRecords();
+  resetMountedBundleRows();
   // info 先快照已插入插件，清空索引后再逐个回收宿主侧贡献
   const pluginIds = [...runtimeState.insertedPluginIds];
   runtimeState.insertedPluginIds.clear();

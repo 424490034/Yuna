@@ -413,46 +413,23 @@ function pluginIdOfEntry(entry: PluginClientEntryPayload): string {
 }
 
 /**
- * combo 批量预取（U6 全套）：把全部入口编码成 items 按 URL 字节预算分片单请求拉取。
+ * 拉取 combo 组合脚本并按节头预写各入口源码缓存（失败静默，该片回退单文件链路）
  *
- * 官方分区语义（partitionComboRecords）：生成 URL 不得超过 MAX_COMBO_URL_BYTES
- * （3KB）保守上限，超预算即切下一片。宿主等价：items 是 base64url JSON，按
- * 「URL 总字节 ≤ 预算」贪心分区逐片请求；单片失败不阻断其余片（各自回退单文件）。
- * 源码经 pluginClientLoader 的 URL 键缓存预写，激活层命中不再逐个往返。
- *
- * @param entries 入口清单
+ * @param entries 入口清单（按 pluginId 回查 entryUrl）
+ * @param batches 分片清单
  * @param baseUrl nodeServer API 基址
  */
-async function prefetchViaCombo(entries: PluginClientEntryPayload[], baseUrl: string): Promise<void> {
-  if (entries.length < 2) {
-    // info 单入口无组合收益，直接走既有单文件链路
-    return;
-  }
-  const items = entries.map((entry) => {
-    const url = new URL(entry.entryUrl);
-    return {
-      key: entry.pluginId,
-      installDir: entry.installDir,
-      path: url.searchParams.get('path') ?? '',
-      rev: url.searchParams.get('rev') ?? undefined,
-    };
-  });
-  if (items.some((item) => !item.path)) {
-    return;
-  }
-  /**
-   * 拉取单个 combo 分片并预写各入口源码缓存（失败静默，该片回退单文件链路）
-   *
-   * @param batch 分片条目
-   */
-  const fetchBatch = async (
-    batch: Array<{ key: string; installDir: string; path: string }>,
-  ): Promise<void> => {
+async function fetchComboBatches(
+  entries: PluginClientEntryPayload[],
+  batches: ComboItem[][],
+  baseUrl: string,
+): Promise<void> {
+  /** 拉取单个 combo 分片并预写各入口源码缓存（失败静默，该片回退单文件链路） */
+  const fetchBatch = async (batch: ComboItem[]): Promise<void> => {
     try {
-      // info combo 内容寻址 rev：与官方 comboRevision 同口径（各入口 rev 按序哈希在端点侧重算）
-      const comboUrl = `${baseUrl}/ide/plugin/combo?items=${encodeComboItems(
-        batch.map(({ key, installDir, path }) => ({ key, installDir, path })),
-      )}`;
+      // info combo 内容寻址 rev：与官方 comboRevision 同口径（各入口 rev 按序哈希在端点侧重算）；
+      //      条目带上入口 rev，端点校验不一致时拒绝服务新字节
+      const comboUrl = `${baseUrl}/ide/plugin/combo?items=${encodeComboItems(batch)}`;
       // info combo 单请求同样带超时：挂起会阻塞整轮装配（预取在所有激活之前）
       const response = await fetch(comboUrl, {
         signal: AbortSignal.timeout(PLUGIN_CLIENT_FETCH_TIMEOUT_MS),
@@ -478,7 +455,6 @@ async function prefetchViaCombo(entries: PluginClientEntryPayload[], baseUrl: st
     }
   };
   // info 分片并行拉取（解析/等待逐片完成，失败互不阻断）
-  const batches = partitionComboItems(items);
   let nextBatch = 0;
   const workerCount = Math.min(COMBO_FETCH_CONCURRENCY, batches.length);
   await Promise.all(
@@ -494,6 +470,53 @@ async function prefetchViaCombo(entries: PluginClientEntryPayload[], baseUrl: st
       }
     }),
   );
+}
+
+/**
+ * combo 批量预取（U6 全套）：把全部入口编码成 items 按 URL 字节预算分片单请求拉取。
+ *
+ * 官方分区语义（partitionComboRecords）：生成 URL 不得超过 MAX_COMBO_URL_BYTES
+ * （3KB）保守上限，超预算即切下一片。宿主等价：items 是 base64url JSON，按
+ * 「URL 总字节 ≤ 预算」贪心分区逐片请求；单片失败不阻断其余片（各自回退单文件）。
+ * 源码经 pluginClientLoader 的 URL 键缓存预写，激活层命中不再逐个往返。
+ *
+ * 两阶段（官方 WebBootBatchPhase）：immediately 行先成 bootstrap 批次拉取，完成后再
+ * 拉取 application 批次，保证引导层先于常规序到达。
+ *
+ * @param entries 入口清单
+ * @param baseUrl nodeServer API 基址
+ */
+async function prefetchViaCombo(entries: PluginClientEntryPayload[], baseUrl: string): Promise<void> {
+  if (entries.length < 2) {
+    // info 单入口无组合收益，直接走既有单文件链路
+    return;
+  }
+  const items: ComboItem[] = entries.map((entry) => {
+    const url = new URL(entry.entryUrl);
+    const rev = url.searchParams.get('rev');
+    return {
+      key: entry.pluginId,
+      installDir: entry.installDir,
+      path: url.searchParams.get('path') ?? '',
+      // info 入口修订号透传：端点按 rev 校验内容寻址（缺省不校验）
+      ...(rev ? { rev } : {}),
+    };
+  });
+  if (items.some((item) => !item.path)) {
+    return;
+  }
+  // info 两阶段划分：immediately 入口归 bootstrap，其余归 application；无立即入口时全部走 application
+  const bootstrapKeys = new Set(
+    entries.filter((entry) => entry.immediately === true).map((entry) => entry.pluginId),
+  );
+  const bootstrapItems = items.filter((item) => bootstrapKeys.has(item.key));
+  const applicationItems = items.filter((item) => !bootstrapKeys.has(item.key));
+  if (bootstrapItems.length > 0) {
+    await fetchComboBatches(entries, partitionComboItems(bootstrapItems), baseUrl);
+  }
+  if (applicationItems.length > 0) {
+    await fetchComboBatches(entries, partitionComboItems(applicationItems), baseUrl);
+  }
 }
 
 /**
@@ -528,12 +551,26 @@ export function splitComboScript(script: string): Map<string, string> {
 }
 
 /**
+ * combo 条目（渲染层寻址描述；rev 为入口内容修订号，缺省不校验）
+ */
+export interface ComboItem {
+  /** 寻址键（唯一；诊断与节头标注用） */
+  key: string;
+  /** 插件安装目录 */
+  installDir: string;
+  /** 插件内入口相对路径 */
+  path: string;
+  /** 入口内容修订号（端点按 rev 校验内容寻址；缺省不校验） */
+  rev?: string;
+}
+
+/**
  * combo items 编码（base64url；渲染层无 Buffer，用 btoa + UTF-8 桥）
  *
  * @param items 编码条目
  * @returns base64url 文本
  */
-function encodeComboItems(items: Array<{ key: string; installDir: string; path: string }>): string {
+function encodeComboItems(items: ComboItem[]): string {
   const json = JSON.stringify(items);
   const bytes = new TextEncoder().encode(json);
   let binary = '';
@@ -552,14 +589,11 @@ export const MAX_COMBO_URL_BYTES = 3 * 1024;
  * @param items 全部 combo 条目
  * @returns 分片清单（保持原序；单片 items 编码后 URL 不超预算）
  */
-export function partitionComboItems(
-  items: Array<{ key: string; installDir: string; path: string }>,
-): Array<Array<{ key: string; installDir: string; path: string }>> {
-  const batches: Array<Array<{ key: string; installDir: string; path: string }>> = [];
-  let current: Array<{ key: string; installDir: string; path: string }> = [];
-  const projectedBytes = (batch: Array<{ key: string; installDir: string; path: string }>): number =>
-    `/ide/plugin/combo?items=${encodeComboItems(batch.map(({ key, installDir, path }) => ({ key, installDir, path })))}`
-      .length;
+export function partitionComboItems(items: ComboItem[]): ComboItem[][] {
+  const batches: ComboItem[][] = [];
+  let current: ComboItem[] = [];
+  const projectedBytes = (batch: ComboItem[]): number =>
+    `/ide/plugin/combo?items=${encodeComboItems(batch)}`.length;
   for (const item of items) {
     const candidate = [...current, item];
     if (projectedBytes(candidate) <= MAX_COMBO_URL_BYTES) {

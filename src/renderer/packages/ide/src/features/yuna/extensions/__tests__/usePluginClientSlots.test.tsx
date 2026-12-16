@@ -52,6 +52,7 @@ interface TestEntry {
   installDir: string;
   entryUrl: string;
   declaredSlots: string[];
+  immediately?: boolean;
 }
 
 /** 构造入口清单 */
@@ -439,5 +440,64 @@ describe('usePluginClientSlots 装配复用', () => {
     expect(entry.config).toBe(activation);
     unmount();
     await flushRelease();
+  });
+
+  it('两阶段预取：immediately 入口先走 bootstrap 批次，再拉取常规 application 批次', async () => {
+    const entries: TestEntry[] = [
+      {
+        pluginId: 'user:/plugins/app',
+        pluginName: 'app',
+        installDir: '/plugins/app',
+        entryUrl:
+          'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fapp&path=lib%2Fclient.js&rev=aaaaaaaaaaaa',
+        declaredSlots: [],
+      },
+      {
+        pluginId: 'user:/plugins/boot',
+        pluginName: 'boot',
+        installDir: '/plugins/boot',
+        entryUrl:
+          'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fboot&path=lib%2Fclient.js&rev=bbbbbbbbbbbb',
+        declaredSlots: [],
+        immediately: true,
+      },
+    ];
+    const order: string[][] = [];
+    const decodeItems = (url: string): Array<{ key: string; rev?: string }> => {
+      const encoded = new URL(url).searchParams.get('items') ?? '';
+      const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+      const binary = atob(padded);
+      const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+      return JSON.parse(new TextDecoder().decode(bytes)) as Array<{ key: string; rev?: string }>;
+    };
+    const fetchMock = jest.fn(async (url: string) => {
+      const items = decodeItems(url);
+      order.push(items.map((item) => item.key));
+      return {
+        ok: true,
+        text: async () =>
+          items.map((item) => `//# sourceURL=${item.key}@${item.rev ?? '000000000000'}\nconsole.log(1);`).join('\n'),
+      } as unknown as Response;
+    });
+    const originalFetch = global.fetch;
+    const originalTimeout = AbortSignal.timeout;
+    global.fetch = fetchMock as unknown as typeof fetch;
+    AbortSignal.timeout = (() => new AbortController().signal) as typeof AbortSignal.timeout;
+    try {
+      const shell = makeShell(entries);
+      const { unmount } = renderHook(() => usePluginClientSlots({ shell, revision: 0 }));
+      for (let i = 0; i < 8; i += 1) {
+        await flushAssembly();
+      }
+      expect(order).toEqual([['user:/plugins/boot'], ['user:/plugins/app']]);
+      const firstUrl = fetchMock.mock.calls[0]?.[0] as string;
+      expect(decodeItems(firstUrl)[0]?.rev).toBe('bbbbbbbbbbbb');
+      unmount();
+      await flushRelease();
+    } finally {
+      global.fetch = originalFetch;
+      AbortSignal.timeout = originalTimeout;
+    }
   });
 });

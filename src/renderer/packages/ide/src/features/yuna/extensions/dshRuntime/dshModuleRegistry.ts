@@ -230,6 +230,110 @@ const pendingFactories = new Map<string, PendingFactoryEntry>();
 /** 已求值模块的延迟元数据（注册键 → meta 工厂；样式收集面） */
 const moduleMetaFactories = new Map<string, NonNullable<DshModuleLoadSpec['meta']>>();
 
+/** 模块归属元信息（图行字段来源：inject/external/immediately/isolation/入口地址） */
+export interface DshModuleOwnerMeta {
+  /** 插件贡献键（回收归属判定用） */
+  pluginId?: string;
+  /** 插件包名（按模块 id 查找归属用） */
+  packageName?: string;
+  /** dsh.client.inject 包名依赖边 */
+  inject: string[];
+  /** dsh.client.external 精确模块表请求 */
+  external: string[];
+  /** dsh.client.immediately 一阶段预取标记 */
+  immediately: boolean;
+  /** dsh.client.isolation 隔离域 */
+  isolation?: 'script' | 'style' | 'scriptandstyle';
+  /** 客户端入口源码地址（图行 url/rev 来源） */
+  entryUrl?: string;
+  /** 插件安装目录（combo 批次构造用） */
+  installDir?: string;
+  /** nodeServer API 基址（combo 批次构造用） */
+  baseUrl?: string;
+}
+
+/** 归属键 → 元信息（插件激活时登记、回收时清理） */
+const ownerMetaByKey = new Map<string, DshModuleOwnerMeta>();
+
+/**
+ * 登记模块归属元信息（插件激活前调用；重复登记覆盖）
+ *
+ * @param ownerKey 归属键（插件贡献键）
+ * @param meta 元信息
+ */
+export function recordDshModuleOwnerMeta(ownerKey: string, meta: DshModuleOwnerMeta): void {
+  const key = ownerKey.trim();
+  if (!key) {
+    return;
+  }
+  /** 归一后的字符串数组（去空去重） */
+  const normalizeList = (values: readonly string[] | undefined): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of values ?? []) {
+      if (typeof raw !== 'string') {
+        continue;
+      }
+      const value = raw.trim();
+      if (!value || seen.has(value)) {
+        continue;
+      }
+      seen.add(value);
+      out.push(value);
+    }
+    return out;
+  };
+  const packageName = typeof meta.packageName === 'string' && meta.packageName.trim() ? meta.packageName.trim() : undefined;
+  ownerMetaByKey.set(key, {
+    ...(meta.pluginId ? { pluginId: meta.pluginId.trim() } : {}),
+    ...(packageName ? { packageName } : {}),
+    inject: normalizeList(meta.inject),
+    external: normalizeList(meta.external),
+    immediately: meta.immediately === true,
+    ...(meta.isolation ? { isolation: meta.isolation } : {}),
+    ...(meta.entryUrl ? { entryUrl: meta.entryUrl } : {}),
+    ...(meta.installDir ? { installDir: meta.installDir } : {}),
+    ...(meta.baseUrl ? { baseUrl: meta.baseUrl } : {}),
+  });
+}
+
+/**
+ * 按模块 id 查找归属元信息（直接键、包名与插件名末段三种形态匹配）
+ *
+ * @param moduleId 模块 id（包名）
+ * @returns 归属元信息；未登记为 undefined
+ */
+export function readDshModuleOwnerMeta(moduleId: string): DshModuleOwnerMeta | undefined {
+  const id = moduleId.trim();
+  if (!id) {
+    return undefined;
+  }
+  const direct = ownerMetaByKey.get(id);
+  if (direct) {
+    return direct;
+  }
+  /** 包名末段（去 scope 后的包名主体） */
+  const baseName = (value: string): string => {
+    const slash = value.lastIndexOf('/');
+    return slash >= 0 ? value.slice(slash + 1) : value;
+  };
+  for (const [key, meta] of ownerMetaByKey) {
+    if (meta.packageName === id) {
+      return meta;
+    }
+    if (key === id) {
+      return meta;
+    }
+    if (meta.pluginId && baseName(meta.pluginId) === id) {
+      return meta;
+    }
+    if (meta.packageName && baseName(meta.packageName) === id) {
+      return meta;
+    }
+  }
+  return undefined;
+}
+
 /** 宿主共享依赖 require 表（声明面固定 + 插件 inject 占位运行期扩充） */
 const sharedModules: Record<string, unknown> = {
   react: React,
@@ -571,9 +675,18 @@ export function evictDshModulesByOwners(owners: string | readonly string[]): num
     moduleMetaFactories.delete(id);
     moduleOwnerById.delete(id);
   }
-  // info 归属包已注销时同步清理资产解析上下文
+  // info 归属包已注销时同步清理资产解析上下文与归属元信息（图行不再残留）
   for (const owner of ownerList) {
     assetContextByOwner.delete(owner);
+  }
+  for (const [key, meta] of [...ownerMetaByKey.entries()]) {
+    if (
+      ownerSet.has(key) ||
+      (meta.pluginId !== undefined && ownerSet.has(meta.pluginId)) ||
+      (meta.packageName !== undefined && ownerSet.has(meta.packageName))
+    ) {
+      ownerMetaByKey.delete(key);
+    }
   }
   if (changed) {
     notifyGraphChanged();
@@ -637,6 +750,7 @@ export function resetDshModulesForTest(): void {
   pendingFactories.clear();
   moduleMetaFactories.clear();
   moduleOwnerById.clear();
+  ownerMetaByKey.clear();
   // info 测试复位时移除占位共享模块（不保留宿主固定共享依赖）
   for (const name of placeholderOwnersByName.keys()) {
     delete sharedModules[name];
