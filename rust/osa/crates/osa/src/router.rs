@@ -7,7 +7,7 @@ use crate::registry::{self, Call, Out, PostFn, ROUTER};
 use crate::task::{Handoff, NewTask, Task};
 use crate::{
     approvals, assets, board, botadmin, bots, catalog, config, dialect, dsml, groups, i18n, mcp_hub, media, memories, memory,
-    providers, py, routines, security, server, skills, tasklog, taskstore, worker,
+    providers, py, routines, security, server, skills, stream_guard, tasklog, taskstore, worker,
 };
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
@@ -348,11 +348,10 @@ impl Router {
     ) -> anyhow::Result<(String, String, Vec<(String, String, String)>)> {
         let tools = self.tools(ctx);
         let cid = ctx.chat["id"].as_i64();
-        // 部分模型家族不回看原生 tool 消息历史（会重复 dispatch / 重复调用）：
-        // 历史按方言形状改写成文本（IDE 同款方言表，见 dialect 模块）
         let dialect = dialect::resolve(model);
+        let mut req_msgs: Vec<Value> = msgs.clone();
         if let Some(d) = dialect {
-            dialect::flatten_tool_history(msgs, d);
+            dialect::flatten_tool_history(&mut req_msgs, d);
         }
         let make = |msgs: &[Value]| {
             let mut body = json!({"model": model, "messages": msgs, "stream": true, "stream_options": {"include_usage": true}});
@@ -366,99 +365,131 @@ impl Router {
         };
         let t0 = Instant::now();
         let err_rec = |t0: Instant| memory::UsageRec { ms: Some(t0.elapsed().as_secs_f64() * 1000.0), ..Default::default() };
-        let mut blind = None;   // 去掉图片重试的：是哪个模型
-        let mut stream = match client.stream(make(msgs)).await {
-            Ok(s) => s,
-            Err(e) if e.status == Some(400) && media::strip_images(msgs) => {
-                blind = Some(config::role("router"));
-                match client.stream(make(msgs)).await {
-                    Ok(s) => s,
-                    Err(e) => {
-                        memory::record_error("router", model, &providers::explain(&e, &e.origin), err_rec(t0));
-                        return Err(e.into());
+        let mut reasoning = String::new();
+        let mut calls: BTreeMap<i64, (String, String, String)> = BTreeMap::new();
+        let mut final_leaked = vec![];
+        let mut final_truncated = false;
+        let mut emitted = String::new();
+        let mut content = String::new();
+        for attempt in 0..=stream_guard::MAX_CONTINUATIONS {
+            let mut attempt_raw = String::new();
+            let mut request_msgs: Vec<Value> = req_msgs.clone();
+            let mut blind = None;   // 去掉图片重试的：是哪个模型
+            let mut stream = match client.stream(make(&request_msgs)).await {
+                Ok(s) => s,
+                Err(e) if e.status == Some(400) && media::strip_images(&mut request_msgs) => {
+                    blind = Some(config::role("router"));
+                    match client.stream(make(&request_msgs)).await {
+                        Ok(s) => s,
+                        Err(e) => {
+                            memory::record_error("router", model, &providers::explain(&e, &e.origin), err_rec(t0));
+                            return Err(e.into());
+                        }
                     }
                 }
-            }
-            Err(e) => {
-                memory::record_error("router", model, &providers::explain(&e, &e.origin), err_rec(t0));
-                return Err(e.into());
-            }
-        };
-        let (mut content, mut reasoning) = (String::new(), String::new());
-        let mut calls: BTreeMap<i64, (String, String, String)> = BTreeMap::new();
-        let mut usage: Option<Value> = None;
-        let mut first: Option<Instant> = None;
-        let mut sent = 0usize;
-        loop {
-            let chunk = match stream.next().await {
-                None => break,
-                Some(Ok(c)) => c,
-                Some(Err(e)) => {
+                Err(e) => {
                     memory::record_error("router", model, &providers::explain(&e, &e.origin), err_rec(t0));
                     return Err(e.into());
                 }
             };
-            if chunk.get("usage").is_some_and(|u| !u.is_null()) {
-                usage = Some(chunk["usage"].clone());
-            }
-            let Some(d) = chunk["choices"].as_array().and_then(|c| c.first()).map(|c| c["delta"].clone()) else { continue };
-            let rc = d["reasoning_content"].as_str().unwrap_or("");
-            let dc = d["content"].as_str().unwrap_or("");
-            let tcs = d["tool_calls"].as_array().cloned().unwrap_or_default();
-            if first.is_none() && (!dc.is_empty() || !rc.is_empty() || !tcs.is_empty()) {
-                first = Some(Instant::now());
-            }
-            if !rc.is_empty() {
-                reasoning.push_str(rc);
-                self.emit(json!({"type": "stream", "sid": sid, "thinking": rc}), cid);
-            }
-            if !dc.is_empty() {
-                content.push_str(dc);
-                let n = dsml::visible(&content);
-                let n = dialect.map_or(n, |d| n.min(dialect::visible(&content, d)));
-                if n > sent {
-                    self.emit(json!({"type": "stream", "sid": sid, "delta": &content[sent..n]}), cid);
-                    sent = n;
+            let mut usage: Option<Value> = None;
+            let mut first: Option<Instant> = None;
+            let mut finish: Option<String> = None;
+            loop {
+                let chunk = match stream.next().await {
+                    None => break,
+                    Some(Ok(c)) => c,
+                    Some(Err(e)) => {
+                        memory::record_error("router", model, &providers::explain(&e, &e.origin), err_rec(t0));
+                        return Err(e.into());
+                    }
+                };
+                if chunk.get("usage").is_some_and(|u| !u.is_null()) {
+                    usage = Some(chunk["usage"].clone());
+                }
+                if let Some(r) = stream_guard::finish_reason_of(&chunk) {
+                    finish = Some(r);
+                }
+                let Some(delta) = chunk["choices"].as_array().and_then(|c| c.first()).map(|c| c["delta"].clone()) else { continue };
+                let rc = delta["reasoning_content"].as_str().unwrap_or("");
+                let dc = delta["content"].as_str().unwrap_or("");
+                let tcs = delta["tool_calls"].as_array().cloned().unwrap_or_default();
+                if first.is_none() && (!dc.is_empty() || !rc.is_empty() || !tcs.is_empty()) {
+                    first = Some(Instant::now());
+                }
+                if !rc.is_empty() {
+                    reasoning.push_str(rc);
+                    self.emit(json!({"type": "stream", "sid": sid, "thinking": rc}), cid);
+                }
+                if !dc.is_empty() {
+                    attempt_raw.push_str(dc);
+                    // 仅首轮边收边显示；续写轮次等整段清理后再统一补齐，避免截断标记中途闪现
+                    if attempt == 0 {
+                        let n = dsml::visible(&attempt_raw);
+                        let n = dialect.map_or(n, |d| n.min(dialect::visible(&attempt_raw, d)));
+                        if n > emitted.len() {
+                            let piece = attempt_raw[emitted.len()..n].to_string();
+                            self.emit(json!({"type": "stream", "sid": sid, "delta": &piece}), cid);
+                            emitted.push_str(&piece);
+                        }
+                    }
+                }
+                for tc in tcs {
+                    let c = calls.entry(tc["index"].as_i64().unwrap_or(0)).or_default();
+                    if let Some(id) = tc["id"].as_str().filter(|s| !s.is_empty()) {
+                        c.0 = id.to_string();
+                    }
+                    if tc["function"].is_object() {
+                        c.1.push_str(tc["function"]["name"].as_str().unwrap_or(""));
+                        c.2.push_str(tc["function"]["arguments"].as_str().unwrap_or(""));
+                    }
                 }
             }
-            for tc in tcs {
-                let c = calls.entry(tc["index"].as_i64().unwrap_or(0)).or_default();
-                if let Some(id) = tc["id"].as_str().filter(|s| !s.is_empty()) {
-                    c.0 = id.to_string();
-                }
-                if tc["function"].is_object() {
-                    c.1.push_str(tc["function"]["name"].as_str().unwrap_or(""));
-                    c.2.push_str(tc["function"]["arguments"].as_str().unwrap_or(""));
-                }
+            // 去掉图片后整段回复都收完了，才算这个模型不收图片。400 也可能是别的原因，而记下来以后不会自己恢复，要重新点“测试”
+            if let Some((p, m)) = blind {
+                media::remember_test(&p, &m, "no");
             }
-        }
-        // 去掉图片后整段回复都收完了，才算这个模型不收图片。400 也可能是别的原因，而记下来以后不会自己恢复，要重新点“测试”
-        if let Some((p, m)) = blind {
-            media::remember_test(&p, &m, "no");
-        }
-        memory::record_usage(
-            "router",
-            model,
-            usage.as_ref(),
-            memory::UsageRec {
-                ms: Some(t0.elapsed().as_secs_f64() * 1000.0),
-                ttft: first.map(|f| (f - t0).as_secs_f64() * 1000.0),
-                ..Default::default()
-            },
-        );
-        let (content, leaked) = dsml::split(&content);
-        // 方言形状的正文泄漏调用（模型模仿历史改写格式）：认出来当真的调用
-        let (content, leaked) = match dialect {
-            Some(d) => {
-                let (clean, more) = dialect::split(&content, d);
-                let mut all = leaked;
-                all.extend(more);
-                (clean, all)
+            memory::record_usage(
+                "router",
+                model,
+                usage.as_ref(),
+                memory::UsageRec {
+                    ms: Some(t0.elapsed().as_secs_f64() * 1000.0),
+                    ttft: first.map(|f| (f - t0).as_secs_f64() * 1000.0),
+                    ..Default::default()
+                },
+            );
+            let outcome = stream_guard::clean_reply(&attempt_raw, dialect);
+            let calls_ready = if calls.is_empty() {
+                !outcome.leaked.is_empty()
+            } else {
+                stream_guard::has_complete_calls(&calls)
+            };
+            content.push_str(&outcome.clean);
+            final_leaked.extend(outcome.leaked);
+            let cut = !calls_ready
+                && (outcome.truncated
+                    || finish.as_deref() == Some("length")
+                    || (!calls.is_empty() && !calls_ready));
+            final_truncated = cut;
+            if attempt == stream_guard::MAX_CONTINUATIONS || !stream_guard::needs_continue(finish.as_deref(), cut, calls_ready) {
+                // 截断的原生调用参数不可执行：丢弃，绝不把半截参数当完整调用去执行
+                if !calls_ready {
+                    calls.clear();
+                }
+                // 续写轮次或首轮被截断时，按清理后的正文补齐已显示部分（已发出的前缀不重复推送）
+                let piece = stream_guard::flush_suffix(&content, &emitted).to_string();
+                if !piece.is_empty() {
+                    self.emit(json!({"type": "stream", "sid": sid, "delta": &piece}), cid);
+                    emitted.push_str(&piece);
+                }
+                break;
             }
-            None => (content, leaked),
-        };
-        if content.len() > sent {
-            self.emit(json!({"type": "stream", "sid": sid, "delta": &content[sent..]}), cid);
+            if !calls_ready {
+                calls.clear();
+                final_leaked.clear();
+            }
+            stream_guard::append_continuation(&mut req_msgs, &attempt_raw, cut, attempt + 1);
         }
         let calls: Vec<(String, String, String)> = calls.into_values().collect();
         let out = if !calls.is_empty() {
@@ -466,7 +497,7 @@ impl Router {
         } else if use_tools {
             // 泄漏调用照常执行：名字不认识时执行层回「未知工具 + 可用清单」，模型能自纠；
             // 静默丢弃会让模型以为调用已成功（实测出现过编造「已派发」的情况）
-            leaked
+            final_leaked
                 .into_iter()
                 .map(|l| {
                     eprintln!("[方言] 正文泄漏调用 {}（参数 {}）→ 按真实调用执行", l.name, py::head(&l.args, 120));
@@ -476,6 +507,13 @@ impl Router {
         } else {
             vec![]
         };
+        if final_truncated && out.is_empty() {
+            self.emit(
+                json!({"type": "stream", "sid": sid, "delta": stream_guard::TRUNCATED_NOTICE}),
+                cid,
+            );
+            content.push_str(stream_guard::TRUNCATED_NOTICE);
+        }
         Ok((content, reasoning, out))
     }
 

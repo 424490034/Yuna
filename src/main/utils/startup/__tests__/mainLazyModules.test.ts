@@ -77,6 +77,14 @@ describe('启动路径静态导入约束', () => {
     expect(mainSource).toContain('connect-database');
     expect(mainSource).toContain('start-express');
   });
+
+  it('osa-server 在主进程延后任务中主动启动，不依赖窗口', () => {
+    expect(mainSource).toContain("name: 'start-osa-server'");
+    expect(mainSource).toContain('ensureOsaServer()');
+    expect(hasStaticImport(mainSource, './utils/osa/serverHost/osaServerHost')).toBe(
+      false,
+    );
+  });
 });
 
 describe('延迟模块失败降级', () => {

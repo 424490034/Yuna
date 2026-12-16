@@ -60,6 +60,7 @@ pub mod settings;
 pub mod skills;
 pub mod sources;
 pub mod task;
+pub mod stream_guard;
 pub mod tasklog;
 pub mod taskstore;
 pub mod teach;
