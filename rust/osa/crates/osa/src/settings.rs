@@ -33,6 +33,11 @@ fn load() -> Map<String, Value> {
     memory::setting("overrides").and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
 
+/// 本机常用浏览器中继开关默认值：用户未保存过时沿用 config 原值，缺省开启
+fn relay_browser_default(orig: &Value) -> Value {
+    json!(orig.get("host_relay_browser").map(py::truthy).unwrap_or(true))
+}
+
 // 电脑：用哪种、能用哪几种（computer::pc）
 pub use crate::computer::pc;
 
@@ -82,6 +87,10 @@ pub fn apply() {
         c["computer"]["host_shell"] = match o.get("computer_host_shell") {
             Some(v) => v.clone(),
             None => json!(py::truthy(&orig["host_shell"])),
+        };
+        c["computer"]["host_relay_browser"] = match o.get("computer_host_relay_browser") {
+            Some(v) => json!(py::truthy(v)),
+            None => relay_browser_default(&orig),
         };
         if let Some(e) = o.get("embedding") {
             c["embedding"] = e.clone();
@@ -156,6 +165,7 @@ pub fn public() -> Value {
         "computer_on_desktop": std::env::var("OSA_DESKTOP").is_ok_and(|v| !v.is_empty()),
         "docs": {"configured": crate::docs::configured(), "ready": crate::docs::ready()},
         "computer_host_shell": py::truthy(&pc_cfg["host_shell"]),
+        "computer_host_relay_browser": pc_cfg.get("host_relay_browser").map(py::truthy).unwrap_or(true),
         "embedding": {"provider": s(&emb["provider"]), "model": s(&emb["model"])},
         "image_model": crate::avatars::choice(false),
         "image_edit_model": crate::avatars::choice(true),
@@ -292,6 +302,9 @@ pub fn save(data: &Value) -> Result<Value, String> {
     if has("computer_host_shell") {
         o.insert("computer_host_shell".into(), json!(py::truthy(&data["computer_host_shell"])));
     }
+    if has("computer_host_relay_browser") {
+        o.insert("computer_host_relay_browser".into(), json!(py::truthy(&data["computer_host_relay_browser"])));
+    }
     if has("embedding") {
         let (provider, model) = pm(&data["embedding"]);
         if !provider.is_empty() && !providers::exists(&provider) {
@@ -371,7 +384,7 @@ async fn put_settings(Body(d): Body) -> Res {
     if d.get("computer_parallel").is_some() {
         crate::computer::get(0).recheck();
     }
-    if ["computer_parallel", "computer_backend", "computer_host_shell"].iter().any(|k| d.get(*k).is_some()) {
+    if ["computer_parallel", "computer_backend", "computer_host_shell", "computer_host_relay_browser"].iter().any(|k| d.get(*k).is_some()) {
         crate::server::broadcast(json!({"type": "computer", "computer": crate::computer::public_state(0).await}));
     }
     ok(out)
@@ -433,4 +446,16 @@ async fn refresh_prices() -> Res {
     let mut r = prices::refresh().await;
     r["settings"] = public();
     ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relay_browser_defaults_to_enabled() {
+        assert_eq!(relay_browser_default(&json!({})), json!(true));
+        assert_eq!(relay_browser_default(&json!({"host_relay_browser": false})), json!(false));
+        assert_eq!(relay_browser_default(&json!({"host_relay_browser": true})), json!(true));
+    }
 }

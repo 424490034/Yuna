@@ -1824,5 +1824,20 @@
   "仅助手": "Assistants only",
   "还没有群聊": "No group chats yet",
   "还没有助手": "No assistants yet",
-  "还没有会话": "No conversations yet"
+  "还没有会话": "No conversations yet",
+  "常用浏览器": "Preferred browser",
+  "检测常用浏览器是否已安装并连接搭桥扩展：可用时优先在常用浏览器里做事，否则使用 Bot 自己的 Chrome。": "Check whether your preferred browser has the bridge extension installed and connected: when available, tasks use your preferred browser; otherwise they use the bot's own Chrome.",
+  "优先用常用浏览器（需要已安装扩展）": "Prefer my browser (requires the extension)",
+  "刷新状态": "Refresh status",
+  "保存中…": "Saving…",
+  "已关闭：浏览器任务总是使用 Bot 自己的 Chrome。": "Off: browser tasks always use the bot's own Chrome.",
+  "正在检测常用浏览器…": "Checking your preferred browser…",
+  "读取失败": "Read failed",
+  "暂时检测不到常用浏览器（{error}），任务会使用 Bot 自己的 Chrome。": "Can't detect your preferred browser right now ({error}); tasks will use the bot's own Chrome.",
+  "常用浏览器还没装扩展：任务会使用 Bot 自己的 Chrome。可在 IDE 的「外部调用」里安装扩展。": "The extension isn't installed in your preferred browser yet, so tasks will use the bot's own Chrome. Install it under External Calls in the IDE.",
+  "常用浏览器扩展还没连上：请在常用浏览器里打开扩展。任务会先使用 Bot 自己的 Chrome。": "The preferred browser's extension isn't connected yet; open the extension in that browser. Tasks will use the bot's own Chrome for now.",
+  "没找到可用的常用浏览器：任务会使用 Bot 自己的 Chrome。": "No supported preferred browser found; tasks will use the bot's own Chrome.",
+  "已连接 {name}：任务优先使用你的常用浏览器，每个任务一个独立标签页；遇到不支持的操作时会改用 Bot 自己的 Chrome。": "Connected to {name}: tasks prefer your browser, one separate tab per task; operations it doesn't support fall back to the bot's own Chrome.",
+  "扩展有新版本，可到 IDE 的「外部调用」里更新。": "An extension update is available under External Calls in the IDE.",
+  "浏览器偏好、扩展安装和登录状态仍在 IDE 的「外部调用」里配置。": "Browser preference, extension installation and sign-in state are still configured under External Calls in the IDE."
 }

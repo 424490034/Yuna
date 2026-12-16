@@ -215,6 +215,22 @@ describe('browserRelayCore 扩展安装', () => {
     };
     expect(restored.name).toBe('Yuna 浏览器扩展');
   });
+
+  it('并发安装扩展时串行写入，不因目录竞争失败且安装结果完整', async () => {
+    // info 设置页与 IDE 桥可能同时触发 ensure：多个安装流程并发写同一 directory 时不能互相踩踏
+    const dirs = await Promise.all(
+      Array.from({ length: 4 }, () => installBrowserRelayExtension(ENGINE_VERSION)),
+    );
+
+    expect(dirs.every((dir) => dir === resolveBrowserRelayExtensionDir())).toBe(true);
+    const manifest = JSON.parse(
+      await readFile(path.join(resolveBrowserRelayExtensionDir(), 'manifest.json'), 'utf8'),
+    ) as { version_name?: string };
+    expect(manifest.version_name).toBe(ENGINE_VERSION);
+    expect(await readInstalledBackground()).toContain(
+      `const OMP_INSTALL_VERSION = ${JSON.stringify(ENGINE_VERSION)};`,
+    );
+  });
 });
 
 
