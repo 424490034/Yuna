@@ -9,6 +9,9 @@
 /** 宿主当前界面语言（默认中文，与 I18nProvider 初始值一致） */
 let hostLocale = 'zh';
 
+/** 语言变化订阅者集合 */
+const localeListeners = new Set<() => void>();
+
 /**
  * 同步宿主当前界面语言（'zh-CN' / 'en-US' 归一为语言码）
  *
@@ -19,11 +22,36 @@ export function setDshHostLocale(locale: string): void {
   if (!normalized) {
     return;
   }
-  hostLocale = normalized.startsWith('en')
+  const next = normalized.startsWith('en')
     ? 'en'
     : normalized.startsWith('zh')
       ? 'zh'
       : normalized;
+  if (next === hostLocale) {
+    return;
+  }
+  hostLocale = next;
+  // info 通知订阅者（官方 locale.subscribe 语义：语言切换后插件刷新标签与文案）
+  for (const listener of [...localeListeners]) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[dsh-locale] 语言变化监听抛错', error);
+    }
+  }
+}
+
+/**
+ * 订阅宿主界面语言变化
+ *
+ * @param listener 变化回调
+ * @returns 退订函数
+ */
+export function subscribeDshHostLocale(listener: () => void): () => void {
+  localeListeners.add(listener);
+  return () => {
+    localeListeners.delete(listener);
+  };
 }
 
 /**

@@ -38,6 +38,10 @@ import { setDshAssetContext } from './dshRuntime/dshModuleRegistry';
 export interface PluginClientDescriptor {
   /** 插件 id（回收与排序用） */
   pluginId: string;
+  /** 包名（同步配置按包名寻址） */
+  packageName?: string;
+  /** 宿主下发的顶层 volatile 同步配置值 */
+  config?: Record<string, unknown>;
   /** 客户端入口源码地址（http(s)） */
   entryUrl: string;
   /** 声明要挂载的槽位 id（用于校验与自注册兜底） */
@@ -249,7 +253,10 @@ async function activatePluginClientSlotsSerial(
   const renderers = readSlotRenderers(loaded.module);
   if (renderers.size === 0) {
     // info 非 slots 导出形态：尝试 DSH 生态 bundle（apply(ctx) 自注册，槽名经映射入表）
-    const dsh = await activateDshClientModule(pluginId, descriptor.entryUrl, dshKnownBefore);
+    const dsh = await activateDshClientModule(pluginId, descriptor.entryUrl, dshKnownBefore, {
+      ...(descriptor.packageName ? { packageName: descriptor.packageName } : {}),
+      ...(descriptor.config ? { config: descriptor.config } : {}),
+    });
     if (dsh.ok) {
       // info dsh 激活的槽位贡献与 effect 资源并入本插件注销清单，统一回收
       pluginDisposers.push(...dsh.disposers);

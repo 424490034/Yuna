@@ -17,6 +17,8 @@ import type { Context } from '@deepseek-ai/cordis';
 import { aiLogger } from '../../../../logger';
 import { computePluginArtifactRev, parsePluginClientDeclaration, type PluginClientDeclaration } from '../pluginClientManifestCore';
 import { getSharedPluginState } from '../sharedPluginState';
+import { SyncedConfigPublisher } from './syncedConfigPublisher';
+import type { SyncedConfigValues } from './syncedConfigProjection';
 
 /** 行包 package.json 解析锚点 */
 const requireFromHere = createRequire(__filename);
@@ -333,6 +335,8 @@ export class PluginClientModuleRegistry {
   private readonly graphListeners = new Set<() => void>();
   /** Loader 事件退订函数 */
   private readonly disposeListener: (() => void) | undefined;
+  /** 浏览器同步配置发布器 */
+  private readonly configPublisher: SyncedConfigPublisher;
 
   /**
    * 构造注册表并订阅 Loader 条目事件
@@ -355,6 +359,20 @@ export class PluginClientModuleRegistry {
       }
       this.markDirty(entryName);
     });
+    // info volatile 配置变化重发布图（值仅变化时才回调）；初始条目枚举失败按空集合启动
+    let initialEntries: LoaderEntryLike[] = [];
+    try {
+      initialEntries = this.snapshotEntries(this.getLoader());
+    } catch {
+      initialEntries = [];
+    }
+    this.configPublisher = new SyncedConfigPublisher(
+      ctx,
+      initialEntries.filter((entry) => entry.fiber !== undefined) as never,
+      () => {
+        this.notifyGraphChanged();
+      },
+    );
   }
 
   /**
@@ -443,10 +461,61 @@ export class PluginClientModuleRegistry {
         onError(error instanceof Error ? error : new Error(String(error)));
       }
     }
+    // info 表行变化或首次扫描后重算同步配置（apply 不触发 changed 回调，图变化由表通知承载）
+    this.syncSyncedConfig();
     if (!changed) {
       return;
     }
     this.notifyGraphChanged();
+  }
+
+  /**
+   * 按当前表记录同步浏览器配置值
+   */
+  private syncSyncedConfig(): void {
+    const rows: Array<{ id: string; config?: unknown }> = [];
+    const records = new Map<string, { loaderName: string }>();
+    for (const record of this.table.values()) {
+      rows.push({ id: record.packageName });
+      records.set(record.packageName, { loaderName: record.loaderName });
+    }
+    try {
+      this.configPublisher.apply(rows, records);
+    } catch (error) {
+      aiLogger.warn(
+        `[cordis] synced config apply failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * 读取指定包名当前的浏览器同步配置值
+   *
+   * @param packageName 包名
+   * @returns 同步值；无同步字段或未登记 undefined
+   */
+  getSyncedConfig(packageName: string): SyncedConfigValues | undefined {
+    return this.configPublisher.get(packageName);
+  }
+
+  /**
+   * 按 Loader 条目名读取浏览器同步配置值
+   *
+   * @param loaderName Loader 条目名
+   * @returns 同步值；未命中 undefined
+   */
+  getSyncedConfigByLoaderName(loaderName: string): SyncedConfigValues | undefined {
+    const record = this.findByLoaderName(loaderName);
+    return record ? this.configPublisher.get(record.packageName) : undefined;
+  }
+
+  /**
+   * 列出全部已发布同步配置（包名 → 值）
+   *
+   * @returns 同步配置映射
+   */
+  listSyncedConfigs(): Map<string, SyncedConfigValues | undefined> {
+    return this.configPublisher.getValues();
   }
 
   /**
@@ -653,6 +722,7 @@ export class PluginClientModuleRegistry {
   /** 清空全部状态（dispose 用） */
   dispose(): void {
     this.disposeListener?.();
+    this.configPublisher.dispose();
     this.dirty.clear();
     this.sources.clear();
     this.table.clear();

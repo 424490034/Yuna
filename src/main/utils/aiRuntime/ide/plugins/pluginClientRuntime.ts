@@ -45,6 +45,8 @@ export interface PluginClientEntryView {
   pluginId: string;
   /** 插件展示名 */
   pluginName: string;
+  /** 包名（package.json name；同步配置按包名寻址） */
+  packageName?: string;
   /** 安装目录 */
   installDir: string;
   /** 客户端入口源码地址 */
@@ -59,6 +61,8 @@ export interface PluginClientEntryView {
   immediately?: boolean;
   /** 官方 dsh.client.isolation（style 域 → 渲染层 scoped style；script 域宿主告警降级） */
   isolation?: 'script' | 'style' | 'scriptandstyle';
+  /** 顶层 volatile 配置的浏览器同步值（由入口装配层按包名附带，视图缓存本身不携带） */
+  config?: Record<string, unknown>;
 }
 
 /** 目录客户端声明相关文件集合（清单候选 + package.json 兜底） */
@@ -140,6 +144,17 @@ function resolvePluginClientDeclaration(installDir: string): PluginClientDeclara
 }
 
 /**
+ * 读取插件目录 package.json 的包名
+ *
+ * @param installDir 插件安装目录
+ * @returns 包名；缺失或非法为 undefined
+ */
+function readPluginClientPackageName(installDir: string): string | undefined {
+  const manifest = readJsonFile<{ name?: unknown }>(path.join(installDir, 'package.json'));
+  return typeof manifest?.name === 'string' && manifest.name.trim() ? manifest.name.trim() : undefined;
+}
+
+/**
  * 读取插件清单中的客户端声明（按目录与清单候选文件戳缓存）
  *
  * 自有格式取顶层 client 字段；双生态清单取根清单 client 字段；
@@ -210,9 +225,11 @@ export function buildPluginClientEntryView(params: {
   if (!entryUrl) {
     return null;
   }
+  const packageName = readPluginClientPackageName(params.installDir);
   return {
     pluginId: buildContributionKey(params.scope, params.installDir),
     pluginName: params.pluginName,
+    ...(packageName ? { packageName } : {}),
     installDir: params.installDir,
     entryUrl,
     declaredSlots: declaration.slots,
@@ -394,6 +411,7 @@ export function buildBundleRowClientEntries(params: {
     entries.push({
       pluginId: `bundle:${row.id}`,
       pluginName: row.id,
+      packageName: row.name,
       installDir: row.packageDir,
       entryUrl,
       declaredSlots: declaration.slots,

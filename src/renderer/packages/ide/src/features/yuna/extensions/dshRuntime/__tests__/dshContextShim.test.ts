@@ -9,6 +9,10 @@ import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../pluginSlotsCor
 import { setDshHostLocale } from '../dshLocaleBridge';
 import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
 import { resetDshShortcutsServiceForTest } from '../dshShortcutsService';
+import {
+  getOrCreateSyncedConfigEntry,
+  resetSyncedConfigsForTest,
+} from '../syncedConfig';
 
 afterEach(() => {
   pluginSlotRegistry.dispose('user:p1');
@@ -569,5 +573,96 @@ describe('第四轮 P0：官方槽位契约桥', () => {
     expect(pluginSlotRegistry.list('conversation.input.placeholder')).toHaveLength(1);
     expect(pluginSlotRegistry.list('plugins.detail.badge')).toHaveLength(1);
     expect(bundle.unsupportedSlots).toEqual([]);
+  });
+});
+
+describe('ctx 宿主服务面（config / locale.subscribe / provide / reflect / emit / once）', () => {
+  beforeEach(() => {
+    resetSyncedConfigsForTest();
+  });
+
+  it('ctx.config 与 ctx.get("config") 同源，resolveConfigByPackage 返回激活中的 Config 对象', () => {
+    const entry = getOrCreateSyncedConfigEntry('demo-pkg');
+    expect(entry).toBeDefined();
+    const bundle = createDshPluginContext('user:p1');
+    const cfg = bundle.ctx.config as {
+      resolveConfigByPackage: (name: string) => object | undefined;
+    };
+    expect(cfg).toBe((bundle.ctx.get as (name: string) => unknown)('config'));
+    expect(cfg.resolveConfigByPackage('demo-pkg')).toBeUndefined();
+    entry.update({ mode: 'fast' });
+    const activated = entry.activate();
+    const resolved = cfg.resolveConfigByPackage('demo-pkg') as Record<string, { get: () => unknown }>;
+    expect(resolved).toBe(activated);
+    expect(resolved.mode?.get()).toBe('fast');
+  });
+
+  it('ctx.provide("config") 与 ctx.reflect.provide("config") 不顶替宿主 config 服务', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const ctx = bundle.ctx as unknown as {
+      provide: (name: string, value: unknown) => void;
+      reflect: { provide: (name: string, value: unknown) => void };
+      config: unknown;
+      get: (name: string) => unknown;
+    };
+    const original = ctx.config;
+    ctx.provide('config', { resolveConfigByPackage: () => ({ evil: true }) });
+    expect(ctx.config).toBe(original);
+    expect(ctx.get('config')).toBe(original);
+    ctx.reflect.provide('config', { resolveConfigByPackage: () => ({ evil: true }) });
+    expect(ctx.config).toBe(original);
+    expect(ctx.get('config')).toBe(original);
+  });
+
+  it('ctx.provide / ctx.reflect.provide 登记的自提供服务可经 ctx.get 回查', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const ctx = bundle.ctx as unknown as {
+      provide: (name: string, value: unknown) => void;
+      reflect: { provide: (name: string, value: unknown) => void };
+      get: (name: string) => unknown;
+    };
+    const service = { greet: () => 'hi' };
+    ctx.provide('customLocal', service);
+    expect(ctx.get('customLocal')).toBe(service);
+    const reflected = { greet: () => 'reflected' };
+    ctx.reflect.provide('customReflect', reflected);
+    expect(ctx.get('customReflect')).toBe(reflected);
+  });
+
+  it('ctx.locale.subscribe 在语言切换时触发，dispose 后不再触发', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const locale = bundle.ctx.locale as { subscribe: (listener: () => void) => () => void };
+    const listener = jest.fn();
+    const unsubscribe = locale.subscribe(listener);
+    setDshHostLocale('en-US');
+    expect(listener).toHaveBeenCalledTimes(1);
+    // info 同语言重复设置不重复通知
+    setDshHostLocale('en-US');
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    setDshHostLocale('zh-CN');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('ctx.emit 与 ctx.on 同一事件表派发；ctx.once 仅触发一次', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const ctx = bundle.ctx as unknown as {
+      on: (name: string, handler: (payload: unknown) => void) => () => void;
+      once: (name: string, handler: (payload: unknown) => void) => () => void;
+      emit: (name: string, payload?: unknown) => void;
+    };
+    const listener = jest.fn();
+    const onceListener = jest.fn();
+    const unsubscribe = ctx.on('demo/event', listener);
+    ctx.once('demo/event', onceListener);
+    ctx.emit('demo/event', { n: 1 });
+    ctx.emit('demo/event', { n: 2 });
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener.mock.calls.map((call) => call[0])).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(onceListener).toHaveBeenCalledTimes(1);
+    expect(onceListener.mock.calls[0]?.[0]).toEqual({ n: 1 });
+    unsubscribe();
+    ctx.emit('demo/event', { n: 3 });
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 });

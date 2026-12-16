@@ -67,6 +67,7 @@ import {
   buildPluginClientEntryViewCached,
 } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
 import { getPluginDiscoveryVersion } from '../../../aiRuntime/ide/plugins/pluginDiscoveryVersion';
+import { getPluginClientModuleRegistry } from '../../../aiRuntime/ide/plugins/cordis/pluginClientModuleRegistry';
 import {
   getClientEntriesResponseCacheMap,
   invalidateClientEntriesResponseCache,
@@ -256,8 +257,16 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       //      loader 条目而非独立安装目录，不并入则发现页等组合行 UI 永远不会激活
       const bundleEntries = buildBundleRowClientEntries({ baseUrl, ...(yunaWinId ? { yunaWinId } : {}) });
       // info workspaceRoot 作为渲染层客户端清单的作用域标识：切换工作区时据此 teardown 旧贡献
+      const registry = getPluginClientModuleRegistry();
+      const withSyncedConfig = (entry: (typeof entries)[number]): (typeof entries)[number] => {
+        if (!entry.packageName || !registry) {
+          return entry;
+        }
+        const config = registry.getSyncedConfig(entry.packageName);
+        return config === undefined ? entry : { ...entry, config };
+      };
       const response = {
-        entries: [...entries, ...bundleEntries],
+        entries: [...entries, ...bundleEntries].map(withSyncedConfig),
         workspaceRoot: workspaceRoot ?? null,
       };
       getClientEntriesResponseCacheMap().set(cacheKey, { signature, response });

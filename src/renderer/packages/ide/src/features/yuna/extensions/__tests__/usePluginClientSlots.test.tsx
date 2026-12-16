@@ -38,11 +38,17 @@ jest.mock('../pluginClientLoader', () => ({
 jest.mock('../../../../config/setupAxios', () => ({ getServePort: () => 15000 }));
 
 import { usePluginClientSlots } from '../usePluginClientSlots';
+import {
+  peekSyncedConfigEntry,
+  resetSyncedConfigsForTest,
+} from '../dshRuntime/syncedConfig';
 
 /** 客户端入口（测试最小面） */
 interface TestEntry {
   pluginId: string;
   pluginName: string;
+  packageName?: string;
+  config?: Record<string, unknown>;
   installDir: string;
   entryUrl: string;
   declaredSlots: string[];
@@ -94,6 +100,7 @@ async function flushRelease(): Promise<void> {
 }
 
 beforeEach(() => {
+  resetSyncedConfigsForTest();
   mockActivate.mockReset();
   mockActivate.mockImplementation(async () => ({
     ok: true,
@@ -377,5 +384,60 @@ describe('usePluginClientSlots 装配复用', () => {
     unmount();
     await flushRelease();
     expect(mockDeactivate).toHaveBeenCalledTimes(1);
+  });
+
+  it('同步配置：激活描述符透传 packageName/config，清单首次到达即写入同步配置表', async () => {
+    const entries: TestEntry[] = [
+      {
+        ...makeEntries('rev1')[0]!,
+        packageName: 'demo-pkg',
+        config: { mode: 'fast' },
+      },
+    ];
+    const shell = makeShell(entries);
+    const { unmount } = renderHook(() => usePluginClientSlots({ shell, revision: 0 }));
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+    const descriptor = mockActivate.mock.calls[0]?.[0] as { packageName?: string; config?: unknown };
+    expect(descriptor.packageName).toBe('demo-pkg');
+    expect(descriptor.config).toEqual({ mode: 'fast' });
+    const entry = peekSyncedConfigEntry('demo-pkg');
+    expect(entry).toBeDefined();
+    const activation = entry!.activate();
+    expect((activation as Record<string, { get: () => unknown }>).mode?.get()).toBe('fast');
+    unmount();
+    await flushRelease();
+  });
+
+  it('同步配置：同指纹配置变化只更新已激活配置对象，不重挂插件', async () => {
+    const makeBundle = (mode: string): TestEntry[] => [
+      {
+        ...makeEntries('rev1')[0]!,
+        packageName: 'demo-pkg',
+        config: { mode },
+      },
+    ];
+    const shell = makeShell(makeBundle('fast'));
+    const { rerender, unmount } = renderHook(
+      ({ revision }: { revision: number }) => usePluginClientSlots({ shell, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+    const entry = peekSyncedConfigEntry('demo-pkg')!;
+    // info 模拟真实激活器：插件激活时取得并持有配置对象
+    const activation = entry.activate();
+    const modeRef = (activation as Record<string, { get: () => unknown; subscribe: (fn: () => void) => () => void }>).mode!;
+    expect(modeRef.get()).toBe('fast');
+
+    shell.invoke.mockResolvedValue({ ok: true, entries: makeBundle('slow') });
+    rerender({ revision: 1 });
+    await flushAssembly();
+    // info 指纹未变：不重激活，但同步配置已按最新值写入
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+    expect(modeRef.get()).toBe('slow');
+    expect(entry.config).toBe(activation);
+    unmount();
+    await flushRelease();
   });
 });

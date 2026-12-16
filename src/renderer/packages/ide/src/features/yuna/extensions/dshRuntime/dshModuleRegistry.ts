@@ -21,6 +21,124 @@ import { jsx, jsxs, Fragment } from 'react/jsx-runtime';
 import { dshPrimitivesModule } from './dshPrimitives';
 import * as dshClientStoreModule from './dshClientStoreBridge';
 
+/** cordis 共享符号键（与官方 Context/Service 静态键一一对应） */
+type CordisSymbolKey =
+  | 'shadow'
+  | 'caller'
+  | 'receiver'
+  | 'original'
+  | 'decorator'
+  | 'initHooks'
+  | 'checkProto'
+  | 'root'
+  | 'effect'
+  | 'filter'
+  | 'isolate'
+  | 'intercept'
+  | 'init'
+  | 'check'
+  | 'invoke'
+  | 'metadata'
+  | 'extend'
+  | 'tracker'
+  | 'mergeIntercept'
+  | 'resolveIntercept';
+
+/** 取用 cordis 共享符号（按全局键保证跨模块副本同源） */
+function cordisSymbol(key: CordisSymbolKey): symbol {
+  return Symbol.for(`cordis.${key}`);
+}
+
+/** cordis filter 符号（类方法键） */
+const symbolCordisFilter = cordisSymbol('filter');
+
+/** cordis Service 最小等价基类（构造即向 ctx.reflect.provide 登记服务） */
+class DshCordisService {
+  /** 所属上下文 */
+  ctx: Record<string, unknown>;
+
+  /** 服务名 */
+  name: string | undefined;
+
+  static init = cordisSymbol('init');
+  static check = cordisSymbol('check');
+  static invoke = cordisSymbol('invoke');
+  static metadata = cordisSymbol('metadata');
+  static extend = cordisSymbol('extend');
+  static tracker = cordisSymbol('tracker');
+  static mergeIntercept = cordisSymbol('mergeIntercept');
+  static resolveIntercept = cordisSymbol('resolveIntercept');
+
+  /**
+   * @param ctx 插件上下文
+   * @param name 服务名（缺省取静态 provide）
+   */
+  constructor(ctx: Record<string, unknown>, name?: string) {
+    this.ctx = ctx;
+    this.name = name ?? (this.constructor as { provide?: string }).provide;
+    const reflect = ctx?.reflect as
+      | { provide?: (serviceName: unknown, service: unknown, check?: unknown) => void }
+      | undefined;
+    const self = this as unknown as Record<string | symbol, unknown>;
+    self[cordisSymbol('tracker')] = { associate: this.name, property: 'ctx' };
+    reflect?.provide?.(this.name, this, self[DshCordisService.check]);
+  }
+
+  /** 过滤归属隔离域（最小面） */
+  [symbolCordisFilter](_ctx: unknown): boolean {
+    return true;
+  }
+}
+
+/** cordis Context 最小占位类（仅承接 instanceof 与最小服务面） */
+class DshCordisContext {
+  /** 根上下文符号 */
+  static root = cordisSymbol('root');
+  /** 副作用符号 */
+  static effect = cordisSymbol('effect');
+  /** 事件过滤符号 */
+  static filter = cordisSymbol('filter');
+  /** 隔离域映射符号 */
+  static isolate = cordisSymbol('isolate');
+  /** 拦截映射符号 */
+  static intercept = cordisSymbol('intercept');
+
+  /** 上下文识别符号键 */
+  static is = Symbol.for('cordis.is');
+
+  /** 插件上下文 */
+  [key: string | symbol]: unknown;
+
+  /** 构造最小上下文 */
+  constructor() {
+    (this as Record<symbol, unknown>)[cordisSymbol('isolate')] = Object.create(null);
+    (this as Record<symbol, unknown>)[cordisSymbol('intercept')] = Object.create(null);
+  }
+
+  /** 判断是否 cordis 上下文 */
+  static isContext(value: unknown): boolean {
+    return Boolean((value as Record<symbol, unknown> | null | undefined)?.[DshCordisContext.is]);
+  }
+
+  /** 创建扩展上下文（最小实现：复制自有属性） */
+  extend(props: Record<string, unknown>): DshCordisContext {
+    return Object.assign(Object.create(Object.getPrototypeOf(this) as object), this, props);
+  }
+
+  /** 提供最小服务面 */
+  provide(name: string, value: unknown): void {
+    (this as Record<string, unknown>)[name] = value;
+  }
+
+  /** 过滤最小面 */
+  [symbolCordisFilter](_ctx: unknown): boolean {
+    return true;
+  }
+}
+
+/** 打上 cordis 上下文识别标记（官方 Context.is 判定） */
+(DshCordisContext.prototype as Record<symbol, unknown>)[DshCordisContext.is] = true;
+
 /** DSH bundle 的 load 参数形态 */
 interface DshModuleLoadSpec {
   /** 模块 id（bundle 自报；chunk 注册时为所属包 id） */
@@ -136,6 +254,12 @@ const sharedModules: Record<string, unknown> = {
   //      若后续插件改为运行期消费该模块导出，需在此桥接宿主 locale 服务
   '@deepseek-ai/dsh-client-locale': {},
   '@deepseek-ai/dsh-client-connection': {},
+  // info 官方 cordis 最小等价面：多数 client bundle 的类导出 `extends Service` 需要 Service 构造登记
+  //      服务，少数 bundle 消费 Context（instanceof/滤镜符号）；完整 cordis 不进入渲染层依赖树
+  '@deepseek-ai/cordis': {
+    Service: DshCordisService,
+    Context: DshCordisContext,
+  },
 };
 
 /** CJS 风格 require：共享依赖 → 图内模块（按需递归求值，循环依赖返回未完成引用） */

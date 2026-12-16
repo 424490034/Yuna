@@ -37,4 +37,58 @@ describe('dshPrimitivesModule', () => {
     expect('Modal' in primitives).toBe(true);
     expect('DiffBlock' in primitives).toBe(true);
   });
+
+  it('modalSelector 与官方弹层选择器同值', () => {
+    expect(primitives.modalSelector).toBe(
+      '[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]',
+    );
+  });
+
+  it('observeComposition 守卫组合输入、消费刚结束标记、识别 IME 键码并在 blur 复位', () => {
+    const observe = primitives.observeComposition as (
+      doc?: Document,
+    ) => { guards: (event: { isComposing: boolean; keyCode: number }) => boolean; dispose: () => void };
+    const observation = observe(document);
+    const neutral = { isComposing: false, keyCode: 13 };
+    expect(observation.guards(neutral)).toBe(false);
+
+    // info 组合期间守卫；结束后下一次守卫消费刚结束标记
+    document.dispatchEvent(new Event('compositionstart'));
+    expect(observation.guards(neutral)).toBe(true);
+    document.dispatchEvent(new Event('compositionend'));
+    expect(observation.guards(neutral)).toBe(true);
+    expect(observation.guards(neutral)).toBe(false);
+
+    // info keyup 清除刚结束标记
+    document.dispatchEvent(new Event('compositionend'));
+    document.dispatchEvent(new Event('keyup'));
+    expect(observation.guards(neutral)).toBe(false);
+
+    // info 事件自身标识：isComposing / IME 键码 229
+    expect(observation.guards({ isComposing: true, keyCode: 13 })).toBe(true);
+    expect(observation.guards({ isComposing: false, keyCode: 229 })).toBe(true);
+
+    // info 窗口失焦复位组合态
+    document.dispatchEvent(new Event('compositionstart'));
+    window.dispatchEvent(new Event('blur'));
+    expect(observation.guards(neutral)).toBe(false);
+
+    // info dispose 后移除监听：后续事件不再影响守卫（已置位的组合态保持到下一次守卫消费）
+    document.dispatchEvent(new Event('compositionstart'));
+    observation.dispose();
+    expect(observation.guards(neutral)).toBe(true);
+    // info dispose 后 blur 不再复位：组合态再次被观测为守卫
+    document.dispatchEvent(new Event('compositionstart'));
+    window.dispatchEvent(new Event('blur'));
+    expect(observation.guards(neutral)).toBe(true);
+  });
+
+  it('无文档环境返回永不守卫的空实现', () => {
+    const observe = primitives.observeComposition as (
+      doc?: Document,
+    ) => { guards: (event: { isComposing: boolean; keyCode: number }) => boolean; dispose: () => void };
+    const observation = observe(null as unknown as Document);
+    expect(observation.guards({ isComposing: true, keyCode: 229 })).toBe(false);
+    expect(() => observation.dispose()).not.toThrow();
+  });
 });

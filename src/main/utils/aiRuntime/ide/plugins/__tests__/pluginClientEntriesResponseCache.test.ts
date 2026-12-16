@@ -34,6 +34,14 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   getYunaWindowById: () => null,
 }));
 
+/** 宿主同步配置读取替身（按包名返回当前发布值） */
+const mockGetSyncedConfig = jest.fn<unknown, [string]>();
+jest.mock('../cordis/pluginClientModuleRegistry', () => ({
+  getPluginClientModuleRegistry: () => ({
+    getSyncedConfig: (packageName: string) => mockGetSyncedConfig(packageName),
+  }),
+}));
+
 import pluginRpcHandler from '../../../../nodeServer/server/ideAsync/pluginRpc';
 import { clearIdePluginStore, setUserPluginsRoot } from '../PluginManagerService';
 import { awaitPluginRuntimeSettledAsync, clearPluginRuntimeActivations } from '../pluginRuntimeController';
@@ -81,17 +89,23 @@ async function writeClientPluginDir(dir: string): Promise<void> {
 /** 调用 getClientEntries 并返回响应 */
 async function callGetClientEntries(): Promise<{
   ok: boolean;
-  entries?: Array<{ pluginName: string; entryUrl: string }>;
+  entries?: Array<{ pluginName: string; packageName?: string; entryUrl: string; config?: Record<string, unknown> }>;
+  workspaceRoot?: string | null;
 }> {
   return (await pluginRpcHandler(
     makeProps({
       action: 'plugins:getClientEntries',
       payload: { baseUrl: 'http://127.0.0.1:15000/api' },
     }),
-  )) as { ok: boolean; entries?: Array<{ pluginName: string; entryUrl: string }> };
+  )) as {
+    ok: boolean;
+    entries?: Array<{ pluginName: string; packageName?: string; entryUrl: string; config?: Record<string, unknown> }>;
+    workspaceRoot?: string | null;
+  };
 }
 
 beforeEach(async () => {
+  mockGetSyncedConfig.mockReset();
   clearClientRuntimeCacheForTest();
   clearIdePluginStore();
   clearPluginRuntimeActivations();
@@ -171,5 +185,31 @@ describe('plugins:getClientEntries 响应快照缓存', () => {
     expect(getClientEntriesResponseCacheMap().size).toBeGreaterThan(0);
     invalidateClientEntriesResponseCache();
     expect(getClientEntriesResponseCacheMap().size).toBe(0);
+  });
+
+  test('入口按包名携带宿主同步配置；配置更新并失效缓存后响应携带新值', async () => {
+    const userRoot = await createTempDir('yuna-entries-synced-config-');
+    setUserPluginsRoot(userRoot);
+    await writeClientPluginDir(path.join(userRoot, 'demo'));
+    mockGetSyncedConfig.mockReturnValue({ mode: 'fast' });
+    await callGetClientEntries();
+    await awaitPluginRuntimeSettledAsync();
+
+    const first = await callGetClientEntries();
+    expect(first.entries?.find((entry) => entry.pluginName === 'demo')?.packageName).toBe('demo');
+    const firstEntry = first.entries?.find((entry) => entry.pluginName === 'demo');
+    expect(firstEntry?.config).toEqual({ mode: 'fast' });
+    expect(mockGetSyncedConfig).toHaveBeenCalledWith('demo');
+
+    // info 命中缓存时共享同一响应引用
+    const cached = await callGetClientEntries();
+    expect(cached.entries).toBe(first.entries);
+
+    // info 配置变化后由宿主失效响应缓存（模拟变更广播），重建响应携带新值
+    mockGetSyncedConfig.mockReturnValue({ mode: 'slow' });
+    invalidateClientEntriesResponseCache();
+    const changed = await callGetClientEntries();
+    expect(changed.entries).not.toBe(first.entries);
+    expect(changed.entries?.find((entry) => entry.pluginName === 'demo')?.config).toEqual({ mode: 'slow' });
   });
 });

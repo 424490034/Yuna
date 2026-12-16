@@ -344,4 +344,43 @@ describe('dshConfigFormsBridge', () => {
     expect(face.getSnapshot().view?.namespaces[0]?.value).toEqual({ mode: 'v2' });
     unsubscribe();
   });
+
+  it('读取 secrets sidecar：本地快照不含明文值，仅用于已设置标记', async () => {
+    getConfigResponses.push({
+      ok: true,
+      values: { mode: 'fast' },
+      secrets: [{ path: ['apiKey'], set: true }, { path: ['token'], set: false }],
+    });
+    const service = getDshConfigFormsService();
+    const form = service!.get(PLUGIN_KEY);
+    form.subscribe(() => undefined);
+    await tick();
+
+    expect(form.getSnapshot().value).toEqual({ mode: 'fast' });
+    expect(JSON.stringify(form.getSnapshot())).not.toContain('sk-');
+  });
+
+  it('mutate 未重述 secret 时保留已设置标记，显式 unset 清除（值已脱敏）', async () => {
+    getConfigResponses.push({
+      ok: true,
+      values: { mode: 'fast' },
+      secrets: [{ path: ['apiKey'], set: true }],
+    });
+    // info saveConfig 响应已脱敏：不包含 apiKey 值
+    saveConfigHandler = (config) => ({ ok: true, values: { mode: config.mode } });
+    const service = getDshConfigFormsService();
+    const form = service!.get(PLUGIN_KEY);
+    form.subscribe(() => undefined);
+    await tick();
+
+    // info 修改其它字段：secret 未重述，标记保留
+    await expect(form.set('mode', 'slow')).resolves.toBe(true);
+    expect(form.getSnapshot().value).toEqual({ mode: 'slow' });
+
+    // info 显式 unset 顶层 secret 字段：清除标记
+    await expect(form.unset('apiKey')).resolves.toBe(true);
+    // info 写空值同样视为清除
+    await expect(form.set('apiKey', '')).resolves.toBe(true);
+    expect(form.getSnapshot().value).toEqual({ mode: 'slow' });
+  });
 });

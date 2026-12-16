@@ -3071,6 +3071,8 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.config.empty': 'This plugin declares no configurable settings.',
   'settings.plugins.config.loadFailed': 'Failed to load plugin config',
   'settings.plugins.config.saveFailed': 'Failed to save plugin config',
+  'settings.plugins.config.secretSet': 'Set (leave blank to keep, enter a new value to replace)',
+  'settings.plugins.config.secretUnset': 'Not set (write-only, enter a value and save)',
   'settings.plugins.rowConfig.back': 'Plugins',
   'settings.plugins.rowConfig.loading': 'Loading configuration…',
   'settings.plugins.rowConfig.unavailable': 'Configuration unavailable (plugin not ready or load failed).',

@@ -16,6 +16,10 @@ import {
 } from '../../pluginClientLoader';
 import { pluginSlotRegistry } from '../../pluginSlotsCore';
 import { listDshPluginModuleIds, resetDshModulesForTest } from '../dshModuleRegistry';
+import {
+  peekSyncedConfigEntry,
+  resetSyncedConfigsForTest,
+} from '../syncedConfig';
 
 /** 受控 bundle 源码：经 __ModuleLoader__ 自注册并向 settings.section 挂卡片 */
 function bundleSource(id: string): string {
@@ -43,6 +47,7 @@ async function evalSource(source: string): Promise<Record<string, unknown>> {
 beforeEach(() => {
   resetDshClientActivationsForTest();
   resetDshModulesForTest();
+  resetSyncedConfigsForTest();
   clearPluginClientCache();
   configurePluginClientSourceFetcher(async (url) => bundleSource(`client-${new URL(url).port}`));
   configurePluginClientModuleEvaluator(evalSource);
@@ -54,6 +59,7 @@ afterEach(() => {
   configurePluginClientModuleEvaluator(null);
   clearPluginClientCache();
   resetDshModulesForTest();
+  resetSyncedConfigsForTest();
   resetDshClientActivationsForTest();
 });
 
@@ -121,5 +127,162 @@ describe('activateDshClientModule', () => {
     expect(listDshPluginModuleIds()).toContain('client-reclaim');
     // info 模块已重新求值（缓存被回收），但源码缓存仍命中，不重复取网
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('activateDshClientModule 类导出与同步配置', () => {
+  it('类导出经 default 解包并用 new 构造，apply(ctx, config) 拿到同步配置字段引用', async () => {
+    configurePluginClientSourceFetcher(async () =>
+      `window.__ModuleLoader__.load({
+  id: "class-plugin",
+  factory: function (require) {
+    var module = { exports: {} };
+    module.exports = class ClassPlugin {
+      constructor(ctx, config) {
+        ctx.slots.register({ name: 'settings.section', label: 'Class' }, function () { return null; });
+        // info 记录构造期读到的配置值
+        globalThis.__classPluginSeen = config.mode.get();
+        this.stop = config.mode.subscribe(function () {
+          globalThis.__classPluginModeChanges = (globalThis.__classPluginModeChanges || 0) + 1;
+        });
+      }
+    };
+    return module.exports;
+  }
+});`,
+    );
+    delete (globalThis as Record<string, unknown>).__classPluginSeen;
+    delete (globalThis as Record<string, unknown>).__classPluginModeChanges;
+    const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7010/client.js', undefined, {
+      packageName: 'class-plugin-pkg',
+      config: { mode: 'fast' },
+    });
+    expect(result.ok).toBe(true);
+    expect((globalThis as Record<string, unknown>).__classPluginSeen).toBe('fast');
+    // info 激活后配置更新写入已激活 Config 对象
+    const entry = peekSyncedConfigEntry('class-plugin-pkg');
+    expect(entry).toBeDefined();
+    entry!.update({ mode: 'slow' });
+    expect((globalThis as Record<string, unknown>).__classPluginModeChanges).toBe(1);
+    delete (globalThis as Record<string, unknown>).__classPluginSeen;
+    delete (globalThis as Record<string, unknown>).__classPluginModeChanges;
+  });
+
+  it('单参 apply(ctx) 兼容：配置对象作为第二参传入但不强制读取', async () => {
+    configurePluginClientSourceFetcher(async () =>
+      `window.__ModuleLoader__.load({
+  id: "single-arg",
+  factory: function () {
+    return { apply: function (ctx) { ctx.slots.register({ name: 'settings.section', label: 'Single' }, function () { return null; }); } };
+  }
+});`,
+    );
+    const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7011/client.js', undefined, {
+      packageName: 'single-arg-pkg',
+      config: { mode: 'fast' },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.registeredSlots).toEqual(['settings.plugins.detail']);
+  });
+
+  it('Client 导出 Config schema 且同步值非空时返回冲突错误（不自带配置激活）', async () => {
+    configurePluginClientSourceFetcher(async () =>
+      `window.__ModuleLoader__.load({
+  id: "own-schema",
+  factory: function () {
+    return {
+      Config: function (input) { return input || {}; },
+      apply: function () {}
+    };
+  }
+});`,
+    );
+    const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7012/client.js', undefined, {
+      packageName: 'own-schema-pkg',
+      config: { mode: 'fast' },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain(
+      'client-modules: the Client face of own-schema-pkg exports a Config schema; synced configuration requires the Host schema alone',
+    );
+  });
+
+  it('Client 导出 Config schema 且无同步值时按自有 schema 解析并传入 apply', async () => {
+    configurePluginClientSourceFetcher(async () =>
+      `window.__ModuleLoader__.load({
+  id: "own-schema-empty",
+  factory: function () {
+    return {
+      Config: function (input) { return { fromSchema: true, raw: input || {} }; },
+      apply: function (ctx, config) {
+        globalThis.__ownSchemaConfig = config;
+      }
+    };
+  }
+});`,
+    );
+    const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7013/client.js');
+    expect(result.ok).toBe(true);
+    expect((globalThis as Record<string, unknown>).__ownSchemaConfig).toEqual({
+      fromSchema: true,
+      raw: {},
+    });
+    delete (globalThis as Record<string, unknown>).__ownSchemaConfig;
+  });
+
+  it('forgetDshClientActivation 释放同步配置激活，后续 update 不影响旧实例', async () => {
+    const seen: string[] = [];
+    configurePluginClientSourceFetcher(async () =>
+      `window.__ModuleLoader__.load({
+  id: "release-plugin",
+  factory: function () {
+    return {
+      apply: function (ctx, config) {
+        config.mode.subscribe(function () { seenPush(config.mode.get()); });
+      }
+    };
+  }
+});`,
+    );
+    (globalThis as Record<string, unknown>).seenPush = (value: string) => seen.push(value);
+    const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7014/client.js', undefined, {
+      packageName: 'release-probe',
+      config: { mode: 'a' },
+    });
+    expect(result.ok).toBe(true);
+    const entry = peekSyncedConfigEntry('release-probe');
+    expect(entry?.config).toBeDefined();
+    entry!.update({ mode: 'b' });
+    expect(seen).toEqual(['b']);
+    forgetDshClientActivation('user:dsh');
+    expect(entry?.config).toBeUndefined();
+    entry!.update({ mode: 'c' });
+    expect(seen).toEqual(['b']);
+    delete (globalThis as Record<string, unknown>).seenPush;
+  });
+
+  it('apply 抛错时同步配置激活一并释放', async () => {
+    configurePluginClientSourceFetcher(async () =>
+      `window.__ModuleLoader__.load({
+  id: "throw-release",
+  factory: function () {
+    return { apply: function () { throw new Error("boom"); } };
+  }
+});`,
+    );
+    const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7015/client.js', undefined, {
+      packageName: 'throw-release-pkg',
+      config: { mode: 'a' },
+    });
+    expect(result.ok).toBe(false);
+    const entry = peekSyncedConfigEntry('throw-release-pkg');
+    expect(entry).toBeDefined();
+    expect(entry!.config).toBeUndefined();
+    // info 值保留在条目中，下次激活仍可用
+    entry!.update({ mode: 'b' });
+    const again = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7016/client.js', undefined, {
+      packageName: 'throw-release-pkg',
+    });
+    expect(again.ok).toBe(false);
   });
 });

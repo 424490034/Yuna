@@ -3026,6 +3026,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.plugins.config.empty': '该插件未声明可配置项。',
   'settings.plugins.config.loadFailed': '读取插件配置失败',
   'settings.plugins.config.saveFailed': '保存插件配置失败',
+  'settings.plugins.config.secretSet': '已设置（留空保持不变，输入新值以覆盖）',
+  'settings.plugins.config.secretUnset': '未设置（只写，输入后保存生效）',
   'settings.plugins.rowConfig.back': '插件',
   'settings.plugins.rowConfig.loading': '配置载入中…',
   'settings.plugins.rowConfig.unavailable': '配置不可用（插件未就绪或读取失败）。',

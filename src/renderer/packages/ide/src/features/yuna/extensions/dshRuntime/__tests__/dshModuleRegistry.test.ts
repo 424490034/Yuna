@@ -436,4 +436,80 @@ describe('evictDshModulesByOwners（按归属包回收模块图）', () => {
     expect(exports.anon).toEqual({});
     expect(getDshPluginModule('probe-named')).toBeUndefined();
   });
+
+  it('@deepseek-ai/cordis 提供最小 Service/Context：Service 构造经 ctx.reflect.provide 登记服务', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'probe-cordis',
+      factory: (require) => ({ cordis: require('@deepseek-ai/cordis') }),
+    });
+    expect(evaluateDshModuleGraph()).toEqual([]);
+    const exports = getDshPluginModule('probe-cordis') as {
+      cordis?: {
+        Service: new (ctx: unknown, name?: string) => { ctx?: unknown };
+        Context: {
+          new (): {
+            provide: (name: string, value: unknown) => void;
+            extend: (props: Record<string, unknown>) => Record<string, unknown>;
+          };
+          isContext: (v: unknown) => boolean;
+        };
+      };
+    };
+    const cordis = exports.cordis!;
+    expect(typeof cordis.Service).toBe('function');
+    expect(typeof cordis.Context).toBe('function');
+
+    const provided: Array<{ name: unknown; value: unknown }> = [];
+    const ctx = {
+      reflect: {
+        provide: (name: unknown, value: unknown) => provided.push({ name, value }),
+      },
+    };
+    /** 测试服务子类 */
+    class DemoService extends cordis.Service {
+      /** 服务名 */
+      static provide = 'demo-service';
+    }
+    const instance = new DemoService(ctx);
+    expect(provided).toHaveLength(1);
+    expect(provided[0]?.name).toBe('demo-service');
+    expect(provided[0]?.value).toBe(instance);
+    expect(instance.ctx).toBe(ctx);
+    // info tracker 符号写入实例
+    expect((instance as unknown as Record<symbol, unknown>)[Symbol.for('cordis.tracker')]).toEqual({
+      associate: 'demo-service',
+      property: 'ctx',
+    });
+
+    // info Context：原型带 cordis.is 标记、isContext 判定、provide/extend 最小面
+    const context = new cordis.Context() as {
+      provide: (name: string, value: unknown) => void;
+      extend: (props: Record<string, unknown>) => Record<string, unknown>;
+      demo?: unknown;
+      extra?: unknown;
+    };
+    expect(cordis.Context.isContext(context)).toBe(true);
+    expect(cordis.Context.isContext({})).toBe(false);
+    context.provide('demo', 1);
+    expect(context.demo).toBe(1);
+    const extended = context.extend({ extra: 2 });
+    expect(extended.demo).toBe(1);
+    expect(extended.extra).toBe(2);
+  });
+
+  it('resetDshModulesForTest 后 @deepseek-ai/cordis 共享占位仍可用', () => {
+    resetDshModulesForTest();
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'probe-cordis-reset',
+      factory: (require) => ({ cordis: require('@deepseek-ai/cordis') }),
+    });
+    expect(evaluateDshModuleGraph()).toEqual([]);
+    const exports = getDshPluginModule('probe-cordis-reset') as {
+      cordis?: { Service?: unknown; Context?: unknown };
+    };
+    expect(typeof exports.cordis?.Service).toBe('function');
+    expect(typeof exports.cordis?.Context).toBe('function');
+  });
 });

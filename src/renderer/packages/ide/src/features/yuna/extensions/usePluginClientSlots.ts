@@ -26,6 +26,7 @@ import {
   deactivatePluginClientSlotsExcept,
   openPluginActivationEpoch,
 } from '../extensions/pluginSlotActivator';
+import { applySyncedConfigs } from '../extensions/dshRuntime/syncedConfig';
 import { PLUGIN_CLIENT_FETCH_TIMEOUT_MS, putPluginClientSource } from '../extensions/pluginClientLoader';
 
 /** 平台 shell 类型 */
@@ -37,6 +38,10 @@ export interface PluginClientEntryPayload {
   pluginId: string;
   /** 插件展示名 */
   pluginName: string;
+  /** 包名（package.json name；同步配置按包名寻址） */
+  packageName?: string;
+  /** 宿主下发的顶层 volatile 同步配置值 */
+  config?: Record<string, unknown>;
   /** 安装目录 */
   installDir: string;
   /** 客户端入口源码地址 */
@@ -232,6 +237,8 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
       const fingerprint = fingerprintOfEntries(entries, workspaceRoot);
       const nextSignatures = signaturesOfEntries(entries);
       if (assembledPlugins && assembledPlugins.fingerprint === fingerprint) {
+        // info 同指纹分支不重挂插件，但同步配置可能已变化：必须按最新值写入已有激活
+        applySyncedConfigs(entries);
         generation = assembledPlugins.generation;
         assemblyGeneration = generation;
         installedFingerprint = fingerprint;
@@ -239,6 +246,8 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
         setAssembledVersion((value) => value + 1);
         return;
       }
+      // info 新一批清单到达：先写入同步配置值，激活前已有最新值可读
+      applySyncedConfigs(entries);
       // info 工作区切换：旧工作区贡献必须先整体 teardown，再装配新工作区清单；
       //      同工作区内的清单变化则按入口签名局部沿用未变化插件，避免无谓重建
       const previousAssembled = assembledPlugins;
@@ -308,6 +317,9 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
           pluginId: entry.pluginId,
           entryUrl: entry.entryUrl,
           declaredSlots: entry.declaredSlots,
+          // info 同步配置寻址信息透传（激活器按包名创建/更新 Config 对象）
+          ...(entry.packageName ? { packageName: entry.packageName } : {}),
+          ...(entry.config ? { config: entry.config } : {}),
           // info U-assets：nodeServer API 基址（require.asset 解析宿主资产 URL 用）
           baseUrl,
           // info 官方 dsh.client 字段透传（模块图占位注册/预取排序；U7）
