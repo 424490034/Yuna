@@ -190,6 +190,67 @@ function pluginModuleNameOf(pluginId: string): string {
   return segments[segments.length - 1] ?? afterScheme;
 }
 
+/**
+ * 从入口地址解析安装目录末段名（installDir 查询参数；缺失或非法为空串）
+ *
+ * bundle 组合行的插件 id 与包模块名未必一致（如 ui-cua → dsh-cua），
+ * 安装目录末段即包目录名，可作为模块 id 的稳定匹配候选。
+ *
+ * @param entryUrl 客户端入口地址
+ * @returns 包目录名
+ */
+function packageDirNameOfEntryUrl(entryUrl: string): string {
+  try {
+    const installDir = new URL(entryUrl).searchParams.get('installDir');
+    if (!installDir) {
+      return '';
+    }
+    const segments = installDir.split(/[\\/]/).filter((segment) => segment.length > 0);
+    return segments[segments.length - 1] ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 按候选包名解析模块 id（匹配档位从精确到模糊，同档多命中视为歧义不绑定）
+ *
+ * 档位顺序：精确相等 → 作用域路径末段（`/name`）→ 短横线后缀（`-name`）；
+ * 全部候选先走完一个档位再进入下一档，避免模糊命中抢在更可靠候选之前。
+ *
+ * @param registeredIds 已求值模块 id 清单
+ * @param candidates 候选包名（按优先级）
+ * @returns 唯一命中的模块 id；无法唯一确定时为 undefined
+ */
+function resolveModuleIdByCandidates(
+  registeredIds: readonly string[],
+  candidates: readonly string[],
+): string | undefined {
+  const names = [...new Set(candidates.filter((name) => name.length > 0))];
+  const tiers: Array<(id: string, name: string) => boolean> = [
+    (id, name) => id === name,
+    (id, name) => id.endsWith(`/${name}`),
+    (id, name) => id.endsWith(`-${name}`),
+  ];
+  for (const matches of tiers) {
+    const matched = new Set<string>();
+    for (const name of names) {
+      for (const id of registeredIds) {
+        if (matches(id, name)) {
+          matched.add(id);
+        }
+      }
+    }
+    if (matched.size === 1) {
+      return [...matched][0];
+    }
+    if (matched.size > 1) {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 /** 激活记录（插件 id → 最近一次结果；诊断全局读取） */
 const activationLog = new Map<string, { ok: boolean; error?: string; registeredSlots: string[] }>();
 
@@ -240,18 +301,17 @@ export async function activateDshClientModule(
   // info 官方 __DSH_BOOT__ 图语义：bundle 源码求值只完成 factory 注册，图在此统一求值
   //      （require 可跨模块懒解析，求值顺序不再约束插件 bundle 的模块引用关系）
   const graphFailures = evaluateDshModuleGraph();
-  // info 差集定位本次求值自注册的模块 id；缓存命中时回落首次记录。
-  //      combo 共享求值下差集只对组合内首个激活的插件成立（一次求值注册多个模块，
-  //      后续激活复用缓存无新差集），故先按官方「模块 id 即插件包名」语义做
-  //      名称精确/后缀定位（行包 id 可差 dsh- 包前缀），差集仅作兜底。
-  const freshModuleId = listDshPluginModuleIds().find((id) => !before.has(id));
-  const moduleName = pluginModuleNameOf(pluginId);
+  // info 定位本次 bundle 对应模块：先按包名候选（插件 id 末段与 installDir 包目录名）分档匹配；
+  //      并发激活下多个 bundle 的状态注册交错，差集只在唯一未归属模块时兜底，避免把他人模块挂到当前插件名下
   const registeredIds = listDshPluginModuleIds();
-  let moduleId = moduleName ? registeredIds.find((id) => id === moduleName) : undefined;
-  if (!moduleId && moduleName) {
-    moduleId = registeredIds.find((id) => id.endsWith(`-${moduleName}`));
-  }
-  moduleId = moduleId ?? freshModuleId ?? dshModuleIdByPluginId.get(pluginId);
+  const packageDirName = packageDirNameOfEntryUrl(entryUrl);
+  const moduleName = pluginModuleNameOf(pluginId);
+  const namedModuleId = resolveModuleIdByCandidates(registeredIds, [moduleName, packageDirName]);
+  const claimedModuleIds = new Set(dshModuleIdByPluginId.values());
+  const unclaimedFreshIds = registeredIds.filter((id) => !before.has(id) && !claimedModuleIds.has(id));
+  const freshModuleId = unclaimedFreshIds.length === 1 ? unclaimedFreshIds[0] : undefined;
+  const mappedModuleId = dshModuleIdByPluginId.get(pluginId);
+  const moduleId = mappedModuleId ?? namedModuleId ?? freshModuleId;
   if (!moduleId) {
     // info 图求值失败时把原因并入错误（插件 bundle 的 require 缺失等可见可查）
     const graphReason = graphFailures.map((item) => `${item.id}: ${item.reason}`).join('；');

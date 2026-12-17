@@ -18,7 +18,7 @@ import { aiLogger } from '../../../../logger';
 import {
   computePluginArtifactRev,
   parsePluginClientDeclaration,
-  resolveDshClientEntryFromPackage,
+  resolveDshClientEntryForPackage,
   type PluginClientDeclaration,
 } from '../pluginClientManifestCore';
 import { getSharedPluginState } from '../sharedPluginState';
@@ -240,7 +240,8 @@ function resolveClientModuleMeta(entryName: string): ClientModuleMeta | null {
     return null;
   }
   const declaration = parsePluginClientDeclaration({
-    entry: resolveDshClientEntryFromPackage(parsed) ?? 'lib/client.js',
+    // info 入口解析含文件存在性兜底（声明入口 → plugin/client.js → lib/client.js）
+    entry: resolveDshClientEntryForPackage(parsed, packageDir) ?? 'lib/client.js',
     slots: [],
     ...(Array.isArray(dshClient.inject) ? { inject: dshClient.inject } : {}),
     ...(Array.isArray(dshClient.external) ? { external: dshClient.external } : {}),

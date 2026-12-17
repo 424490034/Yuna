@@ -21,7 +21,7 @@ import {
 import {
   buildPluginClientEntryUrl,
   parsePluginClientDeclaration,
-  resolveDshClientEntryFromPackage,
+  resolveDshClientEntryForPackage,
   type PluginClientDeclaration,
 } from './pluginClientManifestCore';
 import { buildContributionKey } from './pluginContribution';
@@ -95,7 +95,8 @@ function resolvePluginClientDeclaration(installDir: string): PluginClientDeclara
       const dshRecord = dshClient as Record<string, unknown>;
       if (dshRecord.platform === 'web') {
         const dshDeclaration = parsePluginClientDeclaration({
-          entry: resolveDshClientEntryFromPackage(raw) ?? 'lib/client.js',
+          // info 入口解析含文件存在性兜底（声明入口 → plugin/client.js → lib/client.js）
+          entry: resolveDshClientEntryForPackage(raw, installDir) ?? 'lib/client.js',
           slots: [],
           // info 官方 dsh.client 字段透传（inject/external/immediately/isolation）
           ...(Array.isArray(dshRecord.inject) ? { inject: dshRecord.inject } : {}),
@@ -130,7 +131,8 @@ function resolvePluginClientDeclaration(installDir: string): PluginClientDeclara
       const dshRecord = dshClient as Record<string, unknown>;
       if (dshRecord.platform === 'web') {
         return parsePluginClientDeclaration({
-          entry: resolveDshClientEntryFromPackage(packageJson) ?? 'lib/client.js',
+          // info 入口解析含文件存在性兜底（声明入口 → plugin/client.js → lib/client.js）
+          entry: resolveDshClientEntryForPackage(packageJson, installDir) ?? 'lib/client.js',
           slots: [],
           // info 官方 dsh.client 字段透传（inject/external/immediately/isolation）
           ...(Array.isArray(dshRecord.inject) ? { inject: dshRecord.inject } : {}),

@@ -156,9 +156,10 @@ export function createCordisPluginRouteProxy(): RequestHandler {
       req.body !== null &&
       String(req.headers['content-type'] ?? '').includes('application/json');
     const bodyData = isJsonBody ? JSON.stringify(req.body) : null;
+    // info 保留原请求 Host：插件 webServer 侧以 Host 判定同源（本地页面 origin），改写为上游端口会 403
     const headers: http.OutgoingHttpHeaders = {
       ...req.headers,
-      host: target.host,
+      host: typeof req.headers.host === 'string' && req.headers.host ? req.headers.host : target.host,
       ...(bodyData !== null ? { 'content-length': Buffer.byteLength(bodyData).toString() } : {}),
     };
     const proxyReq = http.request(

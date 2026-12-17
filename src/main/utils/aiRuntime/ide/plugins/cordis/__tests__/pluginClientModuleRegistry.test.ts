@@ -313,4 +313,24 @@ describe('PluginClientModuleRegistry', () => {
     expect(third).not.toBe(first);
     stopPluginClientModuleRegistry();
   });
+
+  it('仅 plugin/client.js 存在时按文件探测登记入口（不回落缺失的 lib/client.js）', () => {
+    const root = createTempRoot();
+    const dir = path.join(root, 'plugin-only-pkg');
+    fs.mkdirSync(path.join(dir, 'plugin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: '@demo/plugin-only', dsh: { client: { platform: 'web' } } }),
+      'utf8',
+    );
+    const entryFile = path.join(dir, 'plugin', 'client.js');
+    fs.writeFileSync(entryFile, 'export const row = () => 3;\n', 'utf8');
+    const { ctx } = makeFakeCtx([{ options: { id: 'row-plugin-only', name: dir }, fiber: {} }]);
+    const registry = new PluginClientModuleRegistry(ctx);
+    const errors = registry.flushAll();
+    expect(errors).toEqual([]);
+    const record = registry.findByLoaderId('row-plugin-only');
+    expect(record?.entry.entry).toBe('plugin/client.js');
+    expect(record?.meta.clientPath).toBe(entryFile);
+  });
 });
