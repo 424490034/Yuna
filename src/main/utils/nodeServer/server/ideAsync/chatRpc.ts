@@ -13303,9 +13303,10 @@ async function dispatchChatRpcAction(
       if (thread) {
         thread.updatedAt = Date.now();
       }
-      writeSnapshot(snapshot);
-      // info 非破坏分叉落盘：JSONL 追加分叉 entry + 新用户消息（历史全量保留；messages[threadId] 为派生投影）
+      // info 非破坏分叉落盘须先于快照镜像入队：先追加分叉 entry + 新用户消息（历史全量保留；
+      // info messages[threadId] 为派生投影），再由 writeSnapshot 的镜像同步按 id 去重吸收，避免新消息被先挂到旧 leaf 尾部重复写入
       persistBranchEntry(threadId, history, resolvedIndex, resentMessage);
+      writeSnapshot(snapshot);
       // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
       if (asString(payload.mode) === 'team') {
         return dispatchTeamTurn(
