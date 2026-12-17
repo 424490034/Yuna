@@ -17,6 +17,7 @@
 //!   Bot 上一个动作之后你动了鼠标键盘（在 App 里点确认卡片、交还不算），它就自动停下，等你交还。屏幕锁着时什么都不做。
 //!   不点、不往 Super Agent 自己的窗口里打字，免得它自己点“允许”。
 
+#![allow(dead_code)]
 use super::base::{Backend, Computer, ComputerError, ExecResult, R, SHELL_MAX_S, Vnc, check_enabled, err};
 use super::{link, macdesk};
 use crate::{approvals, config, py, security, util};
@@ -53,6 +54,27 @@ pub fn shell_on() -> bool {
 
 fn host_desktop() -> bool {
     config::get_bool("computer.host_desktop", true)
+}
+
+/// 常用浏览器中继可用地址缓存有效时长（秒）
+const RELAY_CACHE_TTL: f64 = 5.0;
+
+/// 从中继状态快照里取可用地址：服务运行且扩展已连接、扩展已安装、浏览器可用时才算可用
+pub fn relay_usable(status: &Value) -> Option<String> {
+    let svc = &status["service"];
+    let ext = &status["extension"];
+    let browser = &status["browser"];
+    if !py::truthy(&svc["running"]) || !py::truthy(&svc["connected"]) || !py::truthy(&ext["installed"]) {
+        return None;
+    }
+    if browser["kind"].as_str() == Some("unsupported") {
+        return None;
+    }
+    let url = svc["url"].as_str().unwrap_or("").trim().trim_end_matches('/').to_string();
+    if url.is_empty() {
+        return None;
+    }
+    Some(url)
 }
 
 /// 是个文件：Some(true)；不存在或不是文件：Some(false)；有但没权限看：None
@@ -92,6 +114,15 @@ struct Desk {
     whole: (String, f64, Vec<u8>),
 }
 
+/// 常用浏览器中继地址缓存：TTL 内复用，避免每次动作都询问 IDE 桥
+#[derive(Default)]
+struct RelayCache {
+    /// 上次查询时间
+    at: f64,
+    /// 上次判定可用的中继地址
+    url: Option<String>,
+}
+
 pub struct Host {
     pub place: Place,
     root: PathBuf,
@@ -100,6 +131,8 @@ pub struct Host {
     desk_free: tokio::sync::Notify,
     starting: tokio::sync::Mutex<()>,
     whole_lock: tokio::sync::Mutex<()>,
+    relay: Mutex<RelayCache>,
+    relay_lock: tokio::sync::Mutex<()>,
 }
 
 impl Host {
@@ -125,7 +158,65 @@ impl Host {
             desk_free: tokio::sync::Notify::new(),
             starting: tokio::sync::Mutex::new(()),
             whole_lock: tokio::sync::Mutex::new(()),
+            relay: Mutex::new(RelayCache::default()),
+            relay_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// 是否允许使用用户常用浏览器中继（只对本机电脑生效，默认开启）
+    fn relay_enabled(&self) -> bool {
+        matches!(self.place, Place::Local) && config::get_bool("computer.host_relay_browser", true)
+    }
+
+    /// 解析当前可用的中继地址：关闭/桥不可用/未连接时返回 None，缓存有效期内复用上次结果
+    async fn relay_url(&self, force: bool) -> Option<String> {
+        if !self.relay_enabled() || !crate::ide_bridge::available() {
+            let mut c = self.relay.lock();
+            c.at = py::now();
+            c.url = None;
+            return None;
+        }
+        if !force {
+            let c = self.relay.lock();
+            if c.at > 0.0 && py::now() - c.at < RELAY_CACHE_TTL {
+                return c.url.clone();
+            }
+        }
+        let _g = self.relay_lock.lock().await;
+        if !force {
+            let c = self.relay.lock();
+            if c.at > 0.0 && py::now() - c.at < RELAY_CACHE_TTL {
+                return c.url.clone();
+            }
+        }
+        let url = match crate::ide_bridge::browser_relay_status(true).await {
+            Ok(status) => relay_usable(&status),
+            Err(_) => None,
+        };
+        {
+            let mut c = self.relay.lock();
+            c.at = py::now();
+            c.url = url.clone();
+        }
+        url
+    }
+
+    /// 按任务模式决定是否注入中继地址：已锁定独立 Chrome 不注入；锁定 relay 不可用时返回错误
+    async fn relay_env_for(&self, payload: &Value) -> R<Option<String>> {
+        let mode = payload
+            .get("win")
+            .and_then(|w| w.get("mode"))
+            .and_then(Value::as_str)
+            .or_else(|| payload.get("mode").and_then(Value::as_str))
+            .unwrap_or("");
+        if mode == "chrome" {
+            return Ok(None);
+        }
+        let url = self.relay_url(false).await;
+        if mode == "relay" && url.is_none() {
+            return err("RELAY_UNAVAILABLE 常用浏览器中继当前不可用");
+        }
+        Ok(url)
     }
 
     fn lid_(&self) -> i64 {
@@ -180,8 +271,13 @@ impl Host {
         cmd.env("OSA_CDP_PROFILE", &self.profile)
             .env("OSA_CDP_CHROME", chrome_path().unwrap_or_default())
             .env("OSA_CDP_SIZE", format!("{w},{}", h + 90))
-            .env("OSA_CDP_DOWNLOADS", self.root.join("downloads"))
-            .stdin(std::process::Stdio::piped())
+            .env("OSA_CDP_DOWNLOADS", self.root.join("downloads"));
+        if let Some(url) = self.relay_env_for(payload).await? {
+            cmd.env("OSA_CDP_RELAY_URL", url);
+        } else {
+            cmd.env_remove("OSA_CDP_RELAY_URL");
+        }
+        cmd.stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
@@ -221,6 +317,9 @@ impl Host {
     }
 
     async fn status_local(&self) -> Value {
+        if self.relay_url(false).await.is_some() {
+            return json!({"state": "running", "detail": ""});
+        }
         let Some(path) = chrome_path() else {
             return json!({"state": "error", "detail": t!("没找到 Chrome：先安装 Google Chrome，或者在 config.yaml 的 computer.chrome_path 写上它的路径")});
         };
@@ -261,7 +360,24 @@ impl Host {
             return err(t!("Bot 用的 Chrome 没开"));
         }
         let (win, browser) = Host::view(c);
-        c.helper_run(&json!({"op": "peek", "window": win, "browser": browser, "format": fmt})).await
+        let mut payload = json!({"op": "peek", "window": win, "browser": browser, "format": fmt});
+        if let Some(mode) = self.mode_of(c, &win) {
+            payload["mode"] = json!(mode);
+        }
+        c.helper_run(&payload).await
+    }
+
+    /// 按任务窗口反查任务锁定的浏览器模式（peek 时按窗口决定走中继还是独立 Chrome）
+    fn mode_of(&self, c: &Computer, window: &Value) -> Option<String> {
+        let s = c.st.lock();
+        if let Some(m) = s.users.values().find(|u| u.window == *window).map(|u| u.mode.clone()).filter(|m| !m.is_empty()) {
+            return Some(m);
+        }
+        s.chat_windows
+            .values()
+            .find(|w| w.window == *window)
+            .map(|w| w.mode.clone())
+            .filter(|m| !m.is_empty())
     }
 
     async fn show_screen(&self, c: &Computer, view: &str) -> bool {
@@ -703,6 +819,10 @@ impl Backend for Host {
         match self.place {
             Place::Local => {
                 let _g = self.starting.lock().await;
+                if self.relay_url(false).await.is_some() {
+                    // 常用浏览器中继可用：不启动独立 Chrome，直接视为运行中
+                    return Ok(());
+                }
                 if self.status(c).await["state"] != "running" {
                     let _ = std::fs::create_dir_all(&self.profile);
                     self.helper_local(c, &json!({"op": "ensure"})).await?;
@@ -723,11 +843,13 @@ impl Backend for Host {
             Place::Local => {
                 if self.status(c).await["state"] == "running" {
                     self.helper_local(c, &json!({"op": "quit"})).await?;
-                    for _ in 0..20 {
-                        if self.status(c).await["state"] != "running" {
-                            break;
+                    if self.relay_url(false).await.is_none() {
+                        for _ in 0..20 {
+                            if self.status(c).await["state"] != "running" {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                     }
                 }
                 Ok(())
@@ -1103,5 +1225,49 @@ mod perm_cache {
 
     pub fn remember(p: &Value) {
         *CACHE.lock() = (crate::py::now(), Some(p.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Host, Place, relay_usable};
+    use serde_json::json;
+
+    #[test]
+    fn relay_usable_requires_running_connected_installed_and_supported() {
+        let full = json!({
+            "service": {"url": "http://127.0.0.1:9299/", "running": true, "connected": true},
+            "extension": {"installed": true},
+            "browser": {"kind": "chrome"}
+        });
+        assert_eq!(relay_usable(&full).as_deref(), Some("http://127.0.0.1:9299"));
+
+        let mut off = full.clone();
+        off["service"]["running"] = json!(false);
+        assert!(relay_usable(&off).is_none());
+
+        let mut off = full.clone();
+        off["service"]["connected"] = json!(false);
+        assert!(relay_usable(&off).is_none());
+
+        let mut off = full.clone();
+        off["extension"]["installed"] = json!(false);
+        assert!(relay_usable(&off).is_none());
+
+        let mut off = full.clone();
+        off["browser"]["kind"] = json!("unsupported");
+        assert!(relay_usable(&off).is_none());
+
+        let mut off = full.clone();
+        off["service"]["url"] = json!("   ");
+        assert!(relay_usable(&off).is_none());
+    }
+
+    #[test]
+    fn relay_only_enabled_for_local_host() {
+        let mac = Host::mac(1);
+        assert!(!mac.relay_enabled());
+        let local = Host::new();
+        assert!(matches!(local.place, Place::Local));
     }
 }

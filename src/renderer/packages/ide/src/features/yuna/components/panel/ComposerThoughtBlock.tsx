@@ -15,6 +15,9 @@ type Phase = 'thinking' | 'streaming' | 'done';
  * - `expanded`：用户主动展开，正文不限高，完全融入聊天流。
  * - `collapsed`：完全只剩 head 单行 summary。当本回合下方已出现真正的工具/文件/收尾输出
  *   时自动切到该态（仅当用户没有手动 toggle 过）。
+ *
+ * 点击行为：head 为二值取反 —— 任意非展开态点击进入 `expanded`，
+ * `expanded` 点击收回 `collapsed`（流式输出期间也能点击收起）。
  */
 type DisplayState = 'collapsed' | 'preview' | 'expanded';
 
@@ -143,12 +146,13 @@ export function ComposerThoughtBlock({
 	const headline =
 		phase === 'thinking' ? t('thought.thinking') : t('thought.for', { sec: secLabel });
 
-	/** 二态切换：preview/collapsed → expanded → preview；点击后 userToggledRef 锁定，自动逻辑不再覆盖 */
+	/** 二值切换：非 expanded → expanded；expanded → collapsed。点击后 userToggledRef 锁定，自动逻辑不再覆盖 */
 	const onToggle = useCallback(() => {
 		userToggledRef.current = true;
-		setDisplayState((s) => (s === 'expanded' ? 'preview' : 'expanded'));
+		setDisplayState((s) => (s === 'expanded' ? 'collapsed' : 'expanded'));
 	}, []);
 
+	// 当前是否已展开到完全展开态（preview 也算展开可见）
 	const isOpen = displayState !== 'collapsed';
 	const ariaExpanded = isOpen;
 

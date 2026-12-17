@@ -39,6 +39,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 HOST = os.environ.get("OSA_CDP_PROFILE", "")   # 本机模式：Chrome 的配置目录
+RELAY = os.environ.get("OSA_CDP_RELAY_URL", "").strip().rstrip("/")   # 常用浏览器中继地址；设置后走用户常用浏览器
 
 
 def _read_port() -> int:
@@ -50,10 +51,223 @@ def _read_port() -> int:
         return 0
 
 
-PORT = _read_port() if HOST else 9222
+def _relay_port() -> int:
+    """常用浏览器中继地址里的端口。"""
+    try:
+        u = urlparse(RELAY)
+        return u.port or (443 if u.scheme == "https" else 80)
+    except ValueError:
+        return 0
+
+
+PORT = _relay_port() if RELAY else (_read_port() if HOST else 9222)
 # 窗口被别的窗口挡住时，浏览器默认把它当成隐藏的：动画帧停掉、定时器降到每秒一次，网页会加载不全。几个任务并行时必须关掉
 FLAGS = ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"]
 LOCK = os.path.join(os.path.dirname(HOST), "cdp.lock") if HOST else "/tmp/osa-cdp.lock"
+# SA 在用户常用浏览器里新开的标签页登记文件：暂停/停止时只关这些标签页，不动用户自己的窗口
+RELAY_TABS = os.path.join(os.path.dirname(HOST), "relay-tabs.json") if HOST else "/tmp/osa-relay-tabs.json"
+RELAY_LOCK = RELAY_TABS + ".lock"
+
+
+def _relay_unavailable(msg: str = "常用浏览器中继不可用") -> RuntimeError:
+    """中继不可用的统一错误：带 RELAY_UNAVAILABLE 前缀，由服务端触发任务级回退到独立 Chrome。"""
+    return RuntimeError(f"RELAY_UNAVAILABLE {msg}")
+
+
+def _relay_unsupported(msg: str = "常用浏览器不支持这个操作") -> RuntimeError:
+    """中继模式不支持的操作：带 RELAY_UNSUPPORTED 前缀，由服务端触发任务级回退到独立 Chrome。"""
+    return RuntimeError(f"RELAY_UNSUPPORTED {msg}")
+
+
+def _relay_http(path: str, timeout: float = 5):
+    """访问常用浏览器中继的 HTTP 接口，连不上或扩展未连接时抛 RELAY_UNAVAILABLE。"""
+    try:
+        with urllib.request.urlopen(RELAY + path, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            body = json.load(e)
+            if isinstance(body, dict):
+                detail = str(body.get("error") or "")
+        except Exception:
+            pass
+        extra = f"：{detail}" if detail else ""
+        raise _relay_unavailable(f"常用浏览器中继未就绪（{e.code}{extra}）")
+    except Exception as e:
+        raise _relay_unavailable(f"常用浏览器中继连不上（{e}）")
+
+
+def _relay_version() -> dict:
+    """中继版本与 WebSocket 地址：扩展没连上时中继返回 503，转成 RELAY_UNAVAILABLE。"""
+    info = _relay_http("/json/version")
+    if not isinstance(info, dict) or not info.get("webSocketDebuggerUrl"):
+        raise _relay_unavailable("常用浏览器中继扩展未连接")
+    return info
+
+
+class _FileLock:
+    """跨进程短临界区锁（中继标签页登记文件用），拿不到也继续，避免卡死动作。"""
+
+    def __init__(self, path: str):
+        self.path = path
+
+    def __enter__(self):
+        end = time.time() + 3
+        while True:
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+                return self
+            except OSError:
+                if time.time() >= end:
+                    return self
+                time.sleep(0.02)
+
+    def __exit__(self, *exc):
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+
+def _relay_tabs_read() -> list[str]:
+    """读取 SA 在常用浏览器里开过的标签页编号。"""
+    try:
+        with open(RELAY_TABS, encoding="utf-8") as f:
+            v = json.load(f)
+        return [str(x) for x in v] if isinstance(v, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _relay_tabs_write(ids: list[str]):
+    """原子写入标签页登记文件（失败不影响动作本身）。"""
+    try:
+        os.makedirs(os.path.dirname(RELAY_TABS), exist_ok=True)
+        tmp = RELAY_TABS + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(ids, f)
+        os.replace(tmp, RELAY_TABS)
+    except OSError:
+        pass
+
+
+def _relay_tab_record(tid: str):
+    """登记一个新开的 SA 标签页。"""
+    if not tid:
+        return
+    with _FileLock(RELAY_LOCK):
+        ids = _relay_tabs_read()
+        if tid not in ids:
+            ids.append(tid)
+            _relay_tabs_write(ids)
+
+
+def _relay_tab_forget(tid: str):
+    """从登记里移除已关闭的 SA 标签页。"""
+    if not tid:
+        return
+    with _FileLock(RELAY_LOCK):
+        ids = [x for x in _relay_tabs_read() if x != tid]
+        _relay_tabs_write(ids)
+
+
+def _relay_tabs_clear():
+    """清空标签页登记。"""
+    with _FileLock(RELAY_LOCK):
+        _relay_tabs_write([])
+
+
+def _relay_tabs_all() -> list[str]:
+    """当前的 SA 标签页编号列表。"""
+    return _relay_tabs_read()
+
+
+def _relay_win_id(win) -> str:
+    """从窗口值里取标签页 targetId（兼容对象和纯字符串）。"""
+    if isinstance(win, dict):
+        return str(win.get("id") or "")
+    if isinstance(win, str):
+        return win
+    return ""
+
+
+def _relay_win_prev(win) -> list[str]:
+    """从窗口值里取之前保留的标签页栈（点链接新开标签页后返回用）。"""
+    if isinstance(win, dict) and isinstance(win.get("prev"), list):
+        return [str(x) for x in win.get("prev") if x]
+    return []
+
+
+def _relay_make_window(tid: str, prev: list[str] | None = None) -> dict:
+    """构造 relay 模式的窗口值：当前标签页 + 之前的标签页栈。"""
+    return {"id": tid, "prev": list(prev or [])}
+
+
+def _relay_target(tid: str, timeout: float = 2.0) -> dict:
+    """等某个标签页出现在中继列表里，等不到返回一个占位信息。"""
+    end = time.time() + timeout
+    while True:
+        try:
+            ts = _targets()
+        except Exception:
+            ts = []
+        for t in ts:
+            if t.get("id") == tid:
+                return t
+        if time.time() >= end:
+            return {"id": tid, "type": "page", "url": "about:blank", "title": ""}
+        time.sleep(0.05)
+
+
+def _relay_new_tab(bws: "WS", url: str = "about:blank") -> str:
+    """在用户常用浏览器当前窗口新建独立标签页（后台打开不抢焦点），并登记为 SA 标签页。"""
+    try:
+        r = bws.call("Target.createTarget", {"url": url, "background": True})
+    except RuntimeError as e:
+        if "relay extension is not connected" in str(e):
+            raise _relay_unavailable("常用浏览器中继扩展未连接")
+        raise
+    tid = str(r.get("targetId") or "")
+    if not tid:
+        raise RuntimeError("常用浏览器里新开的标签页没有返回编号")
+    _relay_tab_record(tid)
+    _relay_target(tid, 2.0)
+    return tid
+
+
+def _relay_attach(bws: "WS", tid: str) -> "WS":
+    """附加到指定标签页，返回带 sessionId 的页面会话连接。"""
+    try:
+        r = bws.call("Target.attachToTarget", {"targetId": tid, "flatten": True})
+    except RuntimeError as e:
+        if "relay extension is not connected" in str(e):
+            raise _relay_unavailable("常用浏览器中继扩展未连接")
+        raise
+    sid = str(r.get("sessionId") or "")
+    if not sid:
+        raise RuntimeError(f"附加到标签页 {tid} 失败")
+    return bws.fork(sid)
+
+
+def _relay_front(ts: list) -> dict | None:
+    """常用浏览器里当前正显示的标签页：优先 active，否则列表第一个。"""
+    active = next((t for t in ts if str(t.get("active", "")).lower() == "true"), None)
+    if active is not None:
+        return active
+    return ts[0] if ts else None
+
+
+def _relay_close_target(bws: "WS", tid: str):
+    """关闭一个 SA 标签页并取消登记（失败静默，可能已被用户关掉）。"""
+    if not tid:
+        return
+    try:
+        bws.call("Target.closeTarget", {"targetId": tid})
+    except Exception:
+        pass
+    _relay_tab_forget(tid)
 SNAPSHOT_JS = r"""
 (() => {
   document.querySelectorAll('[data-osa-ref]').forEach(e => e.removeAttribute('data-osa-ref'));
@@ -166,6 +380,7 @@ class WS:
 
     def __init__(self, url: str):
         u = urlparse(url)
+        self.url = url
         self.sock = socket.create_connection((u.hostname, u.port), timeout=30)
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET {u.path} HTTP/1.1\r\nHost: {u.hostname}:{u.port}\r\nUpgrade: websocket\r\n"
@@ -181,10 +396,10 @@ class WS:
             raise ConnectionError("DevTools 拒绝连接：" + head.split(b"\r\n")[0].decode(errors="replace"))
         self.n = 0
         self.events: list[dict] = []   # 等回复时顺便收到的事件
+        self.latest: dict = {}         # 每个 id 的最新回复（同一连接上多个会话并发时用）
 
-    def send(self, text: str):
-        data = text.encode()
-        h = bytearray([0x81])
+    def _send_frame(self, opcode: int, data: bytes):
+        h = bytearray([0x80 | opcode])
         n = len(data)
         if n < 126:
             h.append(0x80 | n)
@@ -197,6 +412,9 @@ class WS:
         mask = os.urandom(4)
         h += mask
         self.sock.sendall(bytes(h) + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def send(self, text: str):
+        self._send_frame(0x81, text.encode())
 
     def _read(self, n: int) -> bytes:
         while len(self.buf) < n:
@@ -223,33 +441,49 @@ class WS:
             op = b1 & 0x0F
             if op == 8:
                 raise EOFError("DevTools 连接关闭")
-            if op in (9, 10):
+            if op == 9:   # 中继保活会发 ping，回 pong 避免被判掉线
+                self._send_frame(0x8A, data)
+                continue
+            if op == 10:
                 continue
             msg += data
             if b1 & 0x80:
                 return msg.decode(errors="replace")
 
-    def call(self, method: str, params: dict | None = None, timeout: float = 30):
+    def call(self, method: str, params: dict | None = None, timeout: float = 30, session_id: str | None = None):
         self.n += 1
         mid = self.n
-        self.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+        msg = {"id": mid, "method": method, "params": params or {}}
+        if session_id:
+            msg["sessionId"] = session_id
+        self.send(json.dumps(msg))
         end = time.time() + timeout
+        # 等回复期间先把后续到达的回复也按 id 收进来，避免同一连接上的其他会话把回复读丢
         while time.time() < end:
-            m = json.loads(self.recv())
-            if m.get("id") == mid:
-                if "error" in m:
-                    raise RuntimeError(f"{method}: {m['error'].get('message')}")
-                return m.get("result", {})
-            if "method" in m:
-                self.events = (self.events + [m])[-50:]
+            m = self.latest.pop(mid, None)
+            if m is None:
+                m = json.loads(self.recv())
+                if m.get("id") == mid and m.get("sessionId") == session_id:
+                    pass
+                elif "id" in m:
+                    self.latest[m["id"]] = m
+                    continue
+                elif "method" in m:
+                    self.events = (self.events + [m])[-200:]
+                    continue
+                else:
+                    continue
+            if "error" in m:
+                raise RuntimeError(f"{method}: {m['error'].get('message')}")
+            return m.get("result", {})
         raise TimeoutError(method)
 
-    def wait_event(self, method: str, timeout: float = 5) -> dict | None:
+    def wait_event(self, method: str, timeout: float = 5, session_id: str | None = None) -> dict | None:
         import select
         end = time.time() + timeout
         while True:
             for m in self.events:
-                if m["method"] == method:
+                if m["method"] == method and m.get("sessionId") == session_id:
                     self.events.remove(m)
                     return m.get("params") or {}
             left = end - time.time()
@@ -260,10 +494,32 @@ class WS:
                 if "method" in m:
                     self.events.append(m)
 
+    def fork(self, session_id: str) -> "WSSession":
+        """同一个连接上按 sessionId 路由的会话（中继页面会话复用根连接）。"""
+        return WSSession(self, session_id)
+
+
+class WSSession:
+    """共享底层 WebSocket 的页面会话代理：发指令带 sessionId，收回复按 sessionId 匹配。"""
+
+    def __init__(self, sock: WS, session_id: str):
+        self.sock = sock
+        self.session_id = session_id
+
+    def call(self, method: str, params: dict | None = None, timeout: float = 30):
+        return self.sock.call(method, params, timeout, self.session_id)
+
+    def wait_event(self, method: str, timeout: float = 5) -> dict | None:
+        return self.sock.wait_event(method, timeout, self.session_id)
+
 
 # ---------- 浏览器 ----------
 def _targets(timeout: float = 2):
     global PORT
+    if RELAY:
+        ts = _relay_http("/json/list", timeout)
+        return [t for t in ts if t.get("type") == "page" and not str(t.get("url") or "").startswith("devtools://")
+                and str(t.get("discarded", "")).lower() != "true"]
     if HOST:
         PORT = PORT or _read_port()
         if not PORT:
@@ -294,6 +550,8 @@ def _browser_proc() -> tuple[int | None, list[str]]:
 
 
 def _launch(argv: list[str] | None = None) -> list:
+    if RELAY:
+        raise _relay_unavailable("常用浏览器中继模式不启动独立浏览器")
     if HOST:
         return _launch_host()
     if not argv:
@@ -423,7 +681,11 @@ def _alive(pid: int) -> bool:
 def ensure_browser(restart_ok: bool = False):
     """确保 Chromium 开着 DevTools 端口。旧的浏览器进程没开端口时重启它（登录状态在配置目录里，不会丢）。
     restart_ok：没有别人在用时，顺便把没带 FLAGS 的旧浏览器重开一次（_upgrade）。
-    本机模式：浏览器是自己开的，参数都带着；连不上就开一个，不碰你别的 Chrome。"""
+    本机模式：浏览器是自己开的，参数都带着；连不上就开一个，不碰你别的 Chrome。
+    中继模式：只探测中继和扩展是否就绪，不启动独立浏览器。"""
+    if RELAY:
+        _relay_version()
+        return _targets()
     try:
         ts = _targets()
         if HOST or not restart_ok or all(f in _browser_proc()[1] for f in FLAGS):
@@ -454,6 +716,15 @@ def ensure_browser(restart_ok: bool = False):
 
 
 def page() -> WS:
+    if RELAY:
+        b = _browser_ws()
+        ts = _targets()
+        front = _relay_front(ts)
+        if front is None:
+            tid = _relay_new_tab(b)
+        else:
+            tid = str(front["id"])
+        return _relay_attach(b, tid)
     ts = ensure_browser()
     if not ts:   # 所有标签页都关了：新开一个
         with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/json/new?about:blank", method="PUT"), timeout=5) as r:
@@ -470,6 +741,10 @@ BROWSER_ID = ""   # 这次开着的浏览器的标识：浏览器重开过，窗
 
 def _browser_ws() -> WS:
     global BROWSER_ID
+    if RELAY:
+        info = _relay_version()
+        BROWSER_ID = str(info.get("ompRelayInstance") or f"relay-{PORT}")
+        return WS(info["webSocketDebuggerUrl"])
     with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=5) as r:
         url = json.load(r)["webSocketDebuggerUrl"]
     BROWSER_ID = url.rsplit("/", 1)[-1]
@@ -490,6 +765,11 @@ class Ctx:
     def __init__(self, a: dict):
         self.win, self.op = a.get("win"), a["op"]
         self.window = None
+        self.tid = None
+        self.mode = "relay" if RELAY else "chrome"
+        if RELAY:
+            self._init_relay()
+            return
         if self.win is None:
             self.ws = page()
             return
@@ -525,8 +805,60 @@ class Ctx:
         self.seen = {o["id"] for o, _ in tw} | {t["id"]}                            # 动作之前所有的标签页
         self.before = {o["id"] for o, x in tw if x == self.window} | {t["id"]}     # 其中自己窗口里的
 
-    def windows(self, ts: list) -> list[tuple[dict, int]]:
+    def _init_relay(self):
+        """中继模式：每个任务用自己的独立标签页，所有命令经中继的浏览器级连接加 sessionId 发送。"""
+        self.b = _browser_ws()
+        ts = ensure_browser()
+        ids = [str(t["id"]) for t in ts]
+        if self.win is None:
+            front = _relay_front(ts)
+            tid = str(front["id"]) if front is not None else _relay_new_tab(self.b)
+            self.tid = tid
+            self.window = _relay_make_window(tid, [])
+            self.ws = _relay_attach(self.b, tid)
+            self.seen = set(ids) | {tid}
+            self.before = set()
+            return
+        w = self.win
+        raw_win = w.get("id")
+        avoid = {x for x in (_relay_win_id(v) for v in (w.get("avoid") or [])) if x}
+        prev = _relay_win_prev(raw_win)
+        win_id = _relay_win_id(raw_win)
+        if win_id and w.get("browser") and w["browser"] != BROWSER_ID:
+            raise RuntimeError(f"WINDOW_GONE {win_id}")
+        if win_id:
+            if win_id not in ids:
+                raise RuntimeError(f"WINDOW_GONE {win_id}")
+            self.tid = win_id
+            self.window = _relay_make_window(win_id, prev)
+        else:
+            reuse = next((x for x in reversed(prev) if x in ids and x not in avoid), None)
+            front = _relay_front(ts)
+            front_id = str(front["id"]) if front is not None else ""
+            if reuse:
+                self.tid = reuse
+                self.window = _relay_make_window(reuse, [x for x in prev if x != reuse])
+            elif w.get("router") and front_id and front_id not in avoid:
+                # 对话里直接操作：用用户常用浏览器当前显示的那个标签页
+                self.tid = front_id
+                self.window = _relay_make_window(self.tid, [])
+            elif w.get("router") and w.get("op", self.op) != "open":
+                if front_id and front_id in avoid:
+                    raise RuntimeError(f"FRONT_BUSY {front_id}")
+                self.tid = _relay_new_tab(self.b)
+                self.window = _relay_make_window(self.tid, [])
+            else:
+                # 任务第一次用浏览器：必须新开独立标签页，不能占用用户已有的标签页
+                self.tid = _relay_new_tab(self.b)
+                self.window = _relay_make_window(self.tid, [])
+        self.ws = _relay_attach(self.b, self.tid)
+        self.seen = set(ids) | {self.tid}
+        self.before = {self.tid}
+
+    def windows(self, ts: list) -> list[tuple[dict, str]]:
         """每个标签页和它所在的窗口，按最近激活排序（每个窗口里排在最前的就是它正显示的标签页）。"""
+        if RELAY:
+            return [(t, str(t["id"])) for t in ts if t.get("id")]
         out = []
         for t in ts:
             try:
@@ -536,6 +868,8 @@ class Ctx:
         return out
 
     def new_window(self, like: int | None) -> tuple[dict, int]:
+        if RELAY:
+            raise RuntimeError("RELAY_UNSUPPORTED 常用浏览器模式下不支持独立新窗口，请改用当前标签页或让用户在常用浏览器中操作")
         tid = self.b.call("Target.createTarget", {"url": "about:blank", "newWindow": True,
                                                   **({"background": True} if HOST else {})})["targetId"]
         w = self.b.call("Browser.getWindowForTarget", {"targetId": tid})["windowId"]
@@ -554,13 +888,21 @@ class Ctx:
             time.sleep(0.1)
         raise RuntimeError("新窗口没有打开")
 
-    def to_front(self, window: int):
+    def to_front(self, window):
+        if RELAY:
+            try:
+                self.b.call("Target.activateTarget", {"targetId": _relay_win_id(window)})
+            except Exception:
+                pass
+            return
         t = next((t for t, x in self.windows(_targets()) if x == window), None)
         if t:
             WS(t["webSocketDebuggerUrl"]).call("Page.bringToFront")
 
     def again(self) -> WS:
         """动作之后重新找这个窗口正显示的标签页：点链接可能新开了标签页，或者弹出了新窗口（登录窗口这类）。"""
+        if RELAY:
+            return self._again_relay()
         if self.win is None:
             return page()
         tw = self.windows(_targets())
@@ -584,6 +926,43 @@ class Ctx:
         self.seen = {o["id"] for o, _ in tw}
         self.before = {o["id"] for o, x in tw if x == self.window}
         self.ws = WS(t["webSocketDebuggerUrl"])
+        return self.ws
+
+    def _again_relay(self) -> WS:
+        """中继模式刷新当前标签页：桌面弹窗走回退；页面新开的标签页跟着切换；被关掉就回上一个 SA 标签页。"""
+        if self.win is None:
+            return page()
+        # 页面尝试弹新窗口（登录弹窗等）：中继不提供独立新窗口/opener 关系，抛 RELAY_UNSUPPORTED 让服务端任务级回退
+        if any(m.get("method") == "Page.windowOpen" for m in self.ws.sock.events):
+            raise _relay_unsupported("常用浏览器模式下不支持弹出窗口")
+        ts = _targets()
+        ids = [str(t["id"]) for t in ts]
+        cur = self.window
+        tid = _relay_win_id(cur)
+        prev = _relay_win_prev(cur)
+        avoid = {x for x in (_relay_win_id(v) for v in (self.win.get("avoid") or [])) if x}
+        if tid in ids:
+            # 这次动作里页面自己新开的标签页（点链接、target=_blank 等）：跟过去，原标签页压栈
+            mine = set(_relay_tabs_all())
+            fresh = [x for x in ids if x not in self.seen and x not in avoid and x not in mine]
+            if fresh:
+                new_tid = fresh[0]
+                _relay_tab_record(new_tid)
+                tid = new_tid
+                self.window = _relay_make_window(tid, [tid_old for tid_old in ([_relay_win_id(cur)] + prev) if tid_old])
+            else:
+                self.window = _relay_make_window(tid, prev)
+        else:
+            reuse = next((x for x in reversed(prev) if x in ids and x not in avoid), None)
+            if reuse:
+                tid = reuse
+                self.window = _relay_make_window(reuse, [x for x in prev if x != reuse])
+            else:
+                raise RuntimeError("WINDOW_CLOSED 窗口在操作之后被页面关掉了，用 browser_open 重新打开要用的网页")
+        self.tid = tid
+        self.ws = _relay_attach(self.b, self.tid)
+        self.seen = set(ids) | {tid}
+        self.before = {self.tid}
         return self.ws
 
     def done(self):
@@ -697,8 +1076,11 @@ def record(path: str, max_s: float):
     import signal
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     ensure_browser()
-    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=5) as r:
-        ws = WS(json.load(r)["webSocketDebuggerUrl"])
+    if RELAY:
+        ws = _browser_ws()
+    else:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=5) as r:
+            ws = WS(json.load(r)["webSocketDebuggerUrl"])
     out = open(path, "a", buffering=1, encoding="utf-8")
     n = 0
 
@@ -721,13 +1103,17 @@ def record(path: str, max_s: float):
             continue   # 先确认有数据再读，免得读到一半超时把帧读乱
         m = json.loads(ws.recv())
         method, p = m.get("method"), m.get("params") or {}
-        if method == "Target.attachedToTarget" and p.get("targetInfo", {}).get("type") == "page":
+        if method == "Target.attachedToTarget" and p.get("targetInfo", {}).get("type") in ("page", "tab"):
             sid = p["sessionId"]
-            send("Runtime.addBinding", {"name": "__osaRec"}, sid)
-            send("Runtime.enable", {}, sid)
-            send("Page.enable", {}, sid)    # 不开 Page 域，下面的脚本不会注入到之后打开的页面
-            send("Page.addScriptToEvaluateOnNewDocument", {"source": RECORDER_JS}, sid)
-            send("Runtime.evaluate", {"expression": RECORDER_JS}, sid)
+            if p.get("targetInfo", {}).get("type") == "tab":
+                # 中继先给 tab 会话，再向 tab 会话下发的 setAutoAttach 派发 page 会话
+                send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, sid)
+            else:
+                send("Runtime.addBinding", {"name": "__osaRec"}, sid)
+                send("Runtime.enable", {}, sid)
+                send("Page.enable", {}, sid)    # 不开 Page 域，下面的脚本不会注入到之后打开的页面
+                send("Page.addScriptToEvaluateOnNewDocument", {"source": RECORDER_JS}, sid)
+                send("Runtime.evaluate", {"expression": RECORDER_JS}, sid)
         elif method in ("Target.targetCreated", "Target.targetInfoChanged"):
             t = p.get("targetInfo") or {}
             url = t.get("url", "")
@@ -746,8 +1132,12 @@ def record(path: str, max_s: float):
 
 def rec_start(path: str, max_s: float) -> dict:
     rec_stop(path, keep=False)
-    ts = ensure_browser()
-    if ts and ts[0]["url"].startswith("http"):   # 最前面的标签页就是演示开始时的页面
+    if RELAY:
+        _relay_version()
+        ts = _targets()
+    else:
+        ts = ensure_browser()
+    if ts and str(ts[0].get("url") or "").startswith("http"):   # 最前面的标签页就是演示开始时的页面
         with open(path, "w", encoding="utf-8") as f:
             f.write(json.dumps({"type": "navigate", "url": ts[0]["url"][:300], "title": ts[0].get("title", "")[:100],
                                 "start": True, "t": round(time.time(), 2)}, ensure_ascii=False) + "\n")
@@ -814,11 +1204,45 @@ def rec_stop(path: str, keep: bool = True) -> dict:
 
 
 def close_window(a: dict) -> dict:
-    """任务做完后，窗口多于 keep 个就关掉它的窗口。"""
+    """任务做完后，窗口多于 keep 个就关掉它的窗口（两种模式共用同一 keep 语义，且不动其他任务占用的窗口）。"""
     try:
         ts = _targets()
     except Exception:
         return {"closed": False}
+    if RELAY:
+        raw = a.get("window")
+        win_id = _relay_win_id(raw)
+        if not win_id:
+            return {"closed": False}
+        try:
+            b = _browser_ws()
+        except Exception:
+            return {"closed": False}
+        if a.get("browser") and a["browser"] != BROWSER_ID:
+            return {"closed": False}
+        ids = {str(t["id"]) for t in ts}
+        # 只统计仍存活的 SA 登记标签页窗口（用户自己的标签不能计入 keep，也不能被关掉）
+        registered = set(_relay_tabs_all())
+        live = [tid for tid in registered if tid in ids]
+        taken = set()
+        for v in (a.get("taken") or []):
+            tid = _relay_win_id(v)
+            if tid:
+                taken.add(tid)
+            taken.update(x for x in _relay_win_prev(v) if x)
+        keep = int(a.get("keep") or 1)
+        if win_id not in live or win_id in taken or len(live) <= keep:
+            return {"closed": False}
+        # 一个任务的窗口由当前标签和 prev 栈组成，整组一起判断，避免只关掉一半
+        group = []
+        for tid in [win_id] + _relay_win_prev(raw):
+            if tid and tid not in group and tid in ids and tid in registered and tid not in taken:
+                group.append(tid)
+        if not group:
+            return {"closed": False}
+        for tid in group:
+            _relay_close_target(b, tid)
+        return {"closed": True}
     c = Ctx.__new__(Ctx)
     c.b = _browser_ws()
     if a.get("browser") and a["browser"] != BROWSER_ID:
@@ -900,6 +1324,27 @@ def shot(ws: WS, fmt: str = "png") -> bytes:
 
 def peek(a: dict) -> dict:
     """给界面看的画面：某个窗口（或最近用过的标签页）现在的样子。不开浏览器、不挑窗口、不抢焦点。"""
+    if RELAY:
+        ts = _targets()
+        win = a.get("window")
+        tid = _relay_win_id(win)
+        # 先取浏览器标识（_browser_ws 会设置 BROWSER_ID），再判断窗口是不是这次浏览器实例的
+        b = _browser_ws()
+        t = None
+        if tid and (not a.get("browser") or a["browser"] == BROWSER_ID):
+            t = next((x for x in ts if str(x.get("id")) == tid), None)
+        t = t or (ts[0] if ts else None)
+        if not t:
+            raise RuntimeError("浏览器里没有打开的页面")
+        pws = _relay_attach(b, str(t["id"]))
+        data = shot(pws, a.get("format") or "png")
+        title = t.get("title", "")
+        try:
+            url = t.get("url", "") or js(pws, "location.href") or ""
+            title = js(pws, "document.title") or title
+        except Exception:
+            url = t.get("url", "")
+        return {"data": base64.b64encode(data).decode(), "url": url, "title": title}
     ts = _targets()
     t = None
     if a.get("window"):
@@ -914,13 +1359,40 @@ def peek(a: dict) -> dict:
     return {"data": base64.b64encode(data).decode(), "url": t.get("url", ""), "title": t.get("title", "")}
 
 
+def _relay_quit():
+    """只关闭 SA 在常用浏览器里开过的标签页，不关闭用户浏览器。"""
+    ids = _relay_tabs_all()
+    if not ids:
+        return
+    try:
+        b = _browser_ws()
+    except Exception:
+        _relay_tabs_clear()
+        return
+    alive = set()
+    try:
+        alive = {str(t["id"]) for t in _targets()}
+    except Exception:
+        pass
+    for tid in ids:
+        if tid in alive or not alive:
+            try:
+                b.call("Target.closeTarget", {"targetId": tid})
+            except Exception:
+                pass
+    _relay_tabs_clear()
+
+
 def run(a: dict) -> dict:
     op = a["op"]
     if op == "ensure":   # 只是确保浏览器开着
         ensure_browser()
         _browser_ws()
-        return {"ok": True, "browser": BROWSER_ID}
+        return {"ok": True, "browser": BROWSER_ID, "mode": "relay" if RELAY else "chrome"}
     if op == "quit":
+        if RELAY:
+            _relay_quit()
+            return {"ok": True}
         try:
             _targets()
             _browser_ws().call("Browser.close")
@@ -939,7 +1411,10 @@ def run(a: dict) -> dict:
     ws = ctx.ws
     out = None
     if op == "front":
-        ws.call("Page.bringToFront")
+        if RELAY:
+            ctx.b.call("Target.activateTarget", {"targetId": ctx.tid})
+        else:
+            ws.call("Page.bringToFront")
         out = {"ok": True}
     elif op == "window":   # 只挑窗口
         out = {"ok": True}
@@ -986,9 +1461,17 @@ def run(a: dict) -> dict:
         js(ws, f"window.scrollBy({d})")
         time.sleep(0.5)
     elif op == "back":
-        tabs = len(_targets()) if ctx.win is None else sum(1 for _, x in ctx.windows(_targets()) if x == ctx.window)
+        if RELAY:
+            if ctx.win is None:
+                tabs = len(_targets())
+            else:
+                tabs = 1 + len(_relay_win_prev(ctx.window))
+        else:
+            tabs = len(_targets()) if ctx.win is None else sum(1 for _, x in ctx.windows(_targets()) if x == ctx.window)
         if js(ws, "history.length") <= 1 and tabs > 1:
             ws.call("Page.close")    # 点链接新开的标签页没有历史：关掉它，回到原来的标签页
+            if RELAY and ctx.tid:
+                _relay_tab_forget(ctx.tid)
             time.sleep(0.5)
             ws = ctx.again()
         else:
@@ -1032,6 +1515,7 @@ def run(a: dict) -> dict:
     out = snapshot(ws) if out is None else out
     out["window"] = ctx.window
     out["browser"] = BROWSER_ID
+    out["mode"] = "relay" if RELAY else "chrome"
     return out
 
 

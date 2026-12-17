@@ -51,19 +51,18 @@ import {
   onIdeViewFocusRequested,
 } from '../../../utils/ideViewHostBridge';
 import { readLocal, writeLocal } from '../../../utils/localStore';
-import {
-  createShellIntegrationNonce,
-  registerShellIntegrationNonce,
-} from '../pty/shellIntegrationNonceRegistry';
 import { PANEL_ACTIVE_TAB_KEY, PANEL_MAXIMIZED_KEY, type PanelId } from '../panels/panelRegistry';
+import {
+  loadEditorTerminalPaneTree,
+  saveEditorTerminalPaneTree,
+  editorTerminalPaneTreeStorageKey,
+} from './editorTerminalStorage';
 import type { TFunction } from '../../../i18n';
 import type { EditorPtySession } from '../../../hooks/useEditorTabs';
 import type { YunaFolder } from '../../../utils/workspaceFolders';
 import { EDITOR_TERMINAL_H_MAX_RATIO, EDITOR_TERMINAL_H_MIN } from '../../../hooks/useEditorTabs';
 import {
   appendSessionToPaneLeaf,
-  collectPaneSessionIds,
-  deserializePaneTree,
   equalizePaneSash,
   findPaneLeafById,
   findPaneLeafBySession,
@@ -73,8 +72,6 @@ import {
   moveSessionToPane,
   reconcilePaneTree,
   reorderSessionInPane,
-  replaceSessionId,
-  serializePaneTree,
   setActivePaneSession,
   setPaneSashRatio,
   stepPaneSashRatio,
@@ -163,21 +160,6 @@ function readMaximized(): boolean {
 
 /** 终端会话拖拽 payload（与独立终端窗口 TerminalWindowSurface 同款） */
 const TERMINAL_SESSION_DND_MIME = 'application/x-ref-terminal-session';
-
-/** pane 树布局持久化键（走 localStore 偏好通道，主进程落盘 + 多窗口同步） */
-const TERMINAL_PANE_TREE_KEY = 'yuna:editor-terminal-pane-tree-v1';
-
-/**
- * 终端会话元数据持久化键（应用重启 revive 依据）：sessionId → { cwd, title }。
- * cwd 来自全局会话表（term:sessionList）/ term:sessionInfo，布局保存时随防抖一并落盘。
- */
-const TERMINAL_SESSION_META_KEY = 'yuna:editor-terminal-session-meta-v1';
-
-/**
- * 应用重启后 revive 会话上限（有限进程恢复语义，
- * 防止重启时大量 pty 并发拉起）。
- */
-const TERMINAL_REVIVE_MAX_SESSIONS = 5;
 
 /** 布局持久化防抖（对应 TerminalWindowSurface 快照节流） */
 const TERMINAL_PANE_TREE_SAVE_DELAY_MS = 500;
@@ -328,8 +310,16 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   // ---- 终端 pane 树（n-pane 布局） ----
   // pane 树：叶子 = 会话组（一组会话共用 pane，activeIndex 指向展示会话），分支 = 方向节点
   const [paneTree, setPaneTree] = useState<TerminalPaneTree>(null);
+  // 当前工作区键（与持久化键同源规范化）：工作区切换时重置面板本地终端布局并重新读取持久化树
+  const workspaceKey = editorTerminalPaneTreeStorageKey(workspace) ?? '';
+  // 上一次生效的工作区键：仅真正切换工作区时终止收养会话，首次挂载不误杀
+  const previousWorkspaceKeyRef = useRef(workspaceKey);
+  // 工作区切换标记：本轮对账忽略尚未清空状态时残留的旧收养会话
+  const workspaceSwitchedRef = useRef(false);
   // 持久化布局是否已在首轮对账时读取（防止挂载早期空会话覆盖存量布局）
   const treeInitRef = useRef(false);
+  // 当前 pane 树已完成对账的目标工作区键（写入持久化前校验，防止旧树写入新工作区键）
+  const hydratedWorkspaceKeyRef = useRef<string | null>(null);
   // 布局持久化防抖定时器
   const paneSaveTimerRef = useRef<number | null>(null);
   // 拆分意图：appendTerminal 异步创建会话后由对账 effect 落成新 pane（锚点 + 方向 + 时效）
@@ -382,27 +372,6 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   const [dropTargetLeafId, setDropTargetLeafId] = useState<string | null>(null);
   // 终端内容区引用（dragend 判定拖出面板边界用）
   const terminalBodyRef = useRef<HTMLDivElement | null>(null);
-  // 会话 cwd 缓存（全局会话表订阅 + term:sessionInfo 补查；布局保存持久化 + revive 用）
-  const sessionCwdRef = useRef<Record<string, string>>({});
-  // 应用重启 revive 进行中标记（对账与布局保存挂起，防并发重建）
-  const reviveActiveRef = useRef(false);
-  // revive 基准树（进入 revive 时的持久化树；完成后以其为底替换会话 id）
-  const reviveBaseRef = useRef<TerminalPaneTree>(null);
-  // 首轮对账时判定的 revive 计划（持久化会话 id → cwd/title 元数据）
-  const revivePlanRef = useRef<{
-    ids: string[];
-    meta: Record<string, { cwd?: string; title?: string }>;
-  } | null>(null);
-  // 组件挂载标记（revive 异步完成后防已卸载 setState）
-  const mountedRef = useRef(true);
-  useEffect(
-    () => () => {
-      mountedRef.current = false;
-    },
-    [],
-  );
-  // revive 进行中（tablist 轻提示展示）
-  const [reviving, setReviving] = useState(false);
 
   // LatestRef 镜像（异步回调内读取最新值，避免陈旧闭包）
   const paneTreeRef = useRef<TerminalPaneTree>(null);
@@ -518,197 +487,57 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     [selectTab, selectSession],
   );
 
-  /** 布局保存时同步持久化会话元数据（sessionId → { cwd, title }；cwd 供下次启动 revive） */
-  const persistSessionMeta = useCallback(() => {
-    const ids = collectPaneSessionIds(paneTreeRef.current);
-    if (ids.length === 0) {
-      writeLocal(TERMINAL_SESSION_META_KEY, undefined);
-      return;
-    }
-    const map: Record<string, { cwd?: string; title?: string }> = {};
-    const missingCwd: string[] = [];
-    for (const id of ids) {
-      const cwd = sessionCwdRef.current[id];
-      const title = sessionMetaRef.current[id]?.title;
-      map[id] = {
-        ...(cwd ? { cwd } : {}),
-        ...(title ? { title } : {}),
-      };
-      if (!cwd) {
-        missingCwd.push(id);
-      }
-    }
-    writeLocal(TERMINAL_SESSION_META_KEY, map);
-    // cwd 缺失的会话逐个补查（term:sessionInfo；失败静默，下次保存时再补）
-    const shell = getShell();
-    if (!shell) {
-      return;
-    }
-    for (const id of missingCwd) {
-      void shell.invoke('term:sessionInfo', id).then(
-        (result) => {
-          const payload = result as
-            | { ok?: boolean; session?: { cwd?: string; title?: string } | null }
-            | null;
-          const cwd =
-            payload?.ok && typeof payload.session?.cwd === 'string' ? payload.session.cwd : '';
-          if (cwd) {
-            sessionCwdRef.current[id] = cwd;
-            persistSessionMeta();
-          }
-        },
-        () => undefined,
-      );
-    }
-  }, []);
-
-  /** 应用重启 revive：按持久化 cwd 逐个重建会话并映射回 pane 树 */
-  const startRevive = useCallback(
-    (plan: { ids: string[]; meta: Record<string, { cwd?: string; title?: string }> }) => {
-      const shell = getShell();
-      if (!shell || !reviveBaseRef.current) {
-        reviveActiveRef.current = false;
-        reviveBaseRef.current = null;
-        setReviving(false);
-        return;
-      }
-      void (async () => {
-        if (!mountedRef.current) {
-          return;
-        }
-        // 防御：先核对全局会话表（宿主会话列表可能晚于面板挂载到位），
-        // 全局表仍存活的旧会话不重复创建（其对账并入由宿主列表到位后的 reconcile 完成）
-        const aliveGlobal = new Set<string>();
-        try {
-          const listRaw = (await shell.invoke('term:sessionList')) as
-            | { ok?: boolean; sessions?: { id?: string }[] }
-            | null;
-          if (listRaw?.ok && Array.isArray(listRaw.sessions)) {
-            for (const item of listRaw.sessions) {
-              if (typeof item?.id === 'string' && item.id) {
-                aliveGlobal.add(item.id);
-              }
-            }
-          }
-        } catch {
-          // 忽略：查询失败按全部已死处理（与重启判定保持一致）
-        }
-        // revive 上限：超出部分不重建，由对账按死会话剪枝（恢复限量）
-        const targets = plan.ids
-          .filter((id) => {
-            const cwd = plan.meta[id]?.cwd;
-            return !aliveGlobal.has(id) && typeof cwd === 'string' && cwd.length > 0;
-          })
-          .slice(0, TERMINAL_REVIVE_MAX_SESSIONS);
-        const replacements: Array<{ oldId: string; newId: string }> = [];
-        for (const oldId of targets) {
-          if (!mountedRef.current) {
-            return;
-          }
-          const cwd = plan.meta[oldId]?.cwd ?? '';
-          const title = plan.meta[oldId]?.title;
-          try {
-            // info shell integration：revive 与「+」新建同链路生成 nonce 注入（缺省时命令检测回落启发式）
-            const nonce = createShellIntegrationNonce();
-            const raw = (await shell.invoke('term:sessionCreate', {
-              cwd,
-              shellIntegration: { enabled: true, nonce },
-            })) as
-              | { ok?: boolean; session?: { id?: string; title?: string }; error?: string }
-              | null;
-            const newId = raw?.ok ? raw.session?.id : undefined;
-            if (!newId) {
-              // 单个 revive 失败：跳过该 pane，不阻塞其他会话
-              continue;
-            }
-            registerShellIntegrationNonce(newId, nonce);
-            replacements.push({ oldId, newId });
-            // 标题恢复（失败静默，不影响 revive 主流程）
-            if (title) {
-              void shell.invoke('term:sessionRename', newId, title).catch(() => undefined);
-            }
-            sessionCwdRef.current[newId] = cwd;
-            // 新会话纳入面板本地托管（宿主列表重建后自动去重）
-            setAdoptedSessions((prev) =>
-              prev.some((session) => session.id === newId)
-                ? prev
-                : [...prev, { id: newId, title: title ?? raw?.session?.title ?? '' }],
-            );
-          } catch {
-            // 忽略：创建异常等同失败，对应 pane 由对账剪枝
-          }
-        }
-        if (!mountedRef.current) {
-          return;
-        }
-        // 映射回树：逐个替换会话 id（pane 结构与比例不变），再统一对账剪枝未复活会话
-        let tree = reviveBaseRef.current;
-        for (const { oldId, newId } of replacements) {
-          tree = replaceSessionId(tree, oldId, newId);
-        }
-        const liveIds = new Set<string>();
-        for (const session of allSessionsRef.current) {
-          liveIds.add(session.id);
-        }
-        for (const { newId } of replacements) {
-          liveIds.add(newId);
-        }
-        reviveActiveRef.current = false;
-        reviveBaseRef.current = null;
-        setReviving(false);
-        setPaneTree(reconcilePaneTree(tree, liveIds));
-      })();
-    },
-    [],
-  );
-
-  // ---- pane 树对账：恢复持久化布局 + 剪枝已死会话 + 未归属会话并入聚焦叶子 ----
+  // ---- pane 树对账：恢复当前窗口/工作区的持久化布局 + 剪枝已死会话 + 未归属会话并入聚焦叶子 ----
   useEffect(() => {
-    // revive 进行中：对账挂起（未复活会话会被剪枝），revive 完成后统一恢复
-    if (reviveActiveRef.current) {
-      return;
+    const previousWorkspaceKey = previousWorkspaceKeyRef.current;
+    const switched = previousWorkspaceKey !== workspaceKey;
+    previousWorkspaceKeyRef.current = workspaceKey;
+    workspaceSwitchedRef.current = switched;
+    // 工作区切换：终止面板收养的外部会话（属于当前窗口但不在宿主列表内），防止旧工作区 PTY 残留
+    if (previousWorkspaceKey && switched && adoptedSessionsRef.current.length > 0) {
+      const shell = getShell();
+      if (shell) {
+        for (const session of adoptedSessionsRef.current) {
+          void shell.invoke('term:sessionKill', session.id).catch(() => undefined);
+        }
+      }
     }
-    const liveIds = new Set(allSessions.map((session) => session.id));
+    treeInitRef.current = false;
+    hydratedWorkspaceKeyRef.current = null;
+    // 工作区切换：同步取消旧工作区的待落盘布局，避免旧树写入新工作区键
+    if (paneSaveTimerRef.current != null) {
+      window.clearTimeout(paneSaveTimerRef.current);
+      paneSaveTimerRef.current = null;
+    }
+    pendingSplitRef.current = null;
+    replacedSessionsRef.current.clear();
+    suppressGhostRef.current.clear();
+    // 工作区切换：重置本地面板布局/收养会话状态，后续按新工作区重新读取
+    setAdoptedSessions([]);
+    setGhostSessions({});
+    setDropTargetLeafId(null);
+    setTabListMenu(null);
+    setPaneTree(null);
+    paneTreeRef.current = null;
+  }, [workspaceKey]);
+
+  useEffect(() => {
+    // 工作区切换首轮对账：旧工作区会话（含收养会话）不得纳入新工作区布局
+    const switched = workspaceSwitchedRef.current;
+    workspaceSwitchedRef.current = false;
+    const sessionsForReconcile = switched ? [] : allSessions;
+    const liveIds = new Set(sessionsForReconcile.map((session) => session.id));
     let base = paneTreeRef.current;
     if (!treeInitRef.current) {
       treeInitRef.current = true;
-      // 首轮读取持久化布局（重启后恢复 pane 树；会话已死的 pane 由对账剪枝跳过）
-      base = deserializePaneTree(readLocal(TERMINAL_PANE_TREE_KEY));
-      // 应用重启特征判定：持久化树存在但树内会话全部已死，且存在可用的持久化 cwd
-      // （同会话期内关开面板时本地会话仍存活，liveIds 命中，不触发 revive）
-      const persistedIds = collectPaneSessionIds(base);
-      const persistedMeta = readLocal<Record<string, { cwd?: string; title?: string }>>(
-        TERMINAL_SESSION_META_KEY,
-      );
-      if (
-        base &&
-        persistedIds.length > 0 &&
-        persistedIds.every((id) => !liveIds.has(id)) &&
-        persistedMeta &&
-        persistedIds.some((id) => {
-          const cwd = persistedMeta[id]?.cwd;
-          return typeof cwd === 'string' && cwd.length > 0;
-        })
-      ) {
-        revivePlanRef.current = { ids: persistedIds, meta: persistedMeta };
-      }
-    }
-    // revive 计划消费：保持持久化树原样渲染（不剪枝），异步重建完成后统一换绑会话 id
-    const revivePlan = revivePlanRef.current;
-    if (revivePlan && base) {
-      revivePlanRef.current = null;
-      reviveBaseRef.current = base;
-      reviveActiveRef.current = true;
-      setReviving(true);
-      startRevive(revivePlan);
-      setPaneTree(base);
-      return;
+      // 首轮读取当前窗口在当前工作区的持久化布局（会话已死的 pane 由对账剪枝跳过）
+      base = loadEditorTerminalPaneTree(workspace);
     }
     let next: TerminalPaneTree;
     // 拆分意图消费：新建会话落地为独立 pane（新 pane 在源 pane 右/下侧）
     const pending = pendingSplitRef.current;
     if (pending) {
-      const unassigned = allSessions.filter(
+      const unassigned = sessionsForReconcile.filter(
         (session) => !findPaneLeafBySession(base, session.id),
       );
       if (Date.now() > pending.expireAt || unassigned.length > 1) {
@@ -729,12 +558,22 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     } else {
       next = reconcilePaneTree(base, liveIds, activeSessionId);
     }
+    paneTreeRef.current = next;
+    hydratedWorkspaceKeyRef.current = workspaceKey;
     setPaneTree(next);
-  }, [allSessions, activeSessionId, startRevive]);
+  }, [allSessions, activeSessionId, workspace, workspaceKey]);
 
-  // ---- 布局持久化：pane 树 + 会话 id 列表防抖落盘 ----
+  // ---- 布局持久化：当前窗口/工作区的 pane 树防抖落盘 ----
   useEffect(() => {
-    if (!treeInitRef.current || reviveActiveRef.current) {
+    if (!treeInitRef.current) {
+      return undefined;
+    }
+    // 工作区未就绪时跳过布局持久化（不写全局键，防止跨工作区污染）
+    if (!workspace) {
+      return undefined;
+    }
+    // 对账尚未落到当前工作区时跳过持久化，防止旧工作区树写入新工作区键
+    if (hydratedWorkspaceKeyRef.current !== workspaceKey) {
       return undefined;
     }
     if (paneSaveTimerRef.current != null) {
@@ -742,9 +581,11 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     }
     paneSaveTimerRef.current = window.setTimeout(() => {
       paneSaveTimerRef.current = null;
-      writeLocal(TERMINAL_PANE_TREE_KEY, serializePaneTree(paneTree) ?? undefined);
-      // 同步持久化会话元数据（cwd/title，供下次应用启动 revive）
-      persistSessionMeta();
+      // 落盘前再次校验目标工作区，防止延迟期间发生切换
+      if (hydratedWorkspaceKeyRef.current !== workspaceKey) {
+        return;
+      }
+      saveEditorTerminalPaneTree({ workspace, tree: paneTreeRef.current });
     }, TERMINAL_PANE_TREE_SAVE_DELAY_MS);
     return () => {
       if (paneSaveTimerRef.current != null) {
@@ -752,9 +593,9 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
         paneSaveTimerRef.current = null;
       }
     };
-  }, [paneTree, persistSessionMeta]);
+  }, [paneTree, workspace, workspaceKey]);
 
-  // ---- 全局会话表订阅：标题元数据跟随 rename 刷新 ----
+  // ---- 全局会话表订阅：标题元数据跟随 rename 刷新（仅窗口会话，agent 会话不在 editor 面板展示） ----
   useEffect(() => {
     const shell = getShell();
     if (!shell?.invoke || !shell.subscribeTerminalSessionListChanged) {
@@ -769,19 +610,18 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
             return;
           }
           const payload = result as
-            | { ok?: boolean; sessions?: { id: string; title?: string; cwd?: string }[] }
+            | {
+                ok?: boolean;
+                sessions?: { id: string; title?: string; cwd?: string; origin?: string }[];
+              }
             | null;
           if (!payload?.ok || !Array.isArray(payload.sessions)) {
             return;
           }
           const next: Record<string, { title?: string }> = {};
           for (const item of payload.sessions) {
-            if (item?.id) {
+            if (item?.id && item.origin !== 'agent') {
               next[item.id] = { title: item.title };
-              // cwd 一并缓存（布局保存持久化 + 应用重启 revive 用）
-              if (typeof item.cwd === 'string' && item.cwd) {
-                sessionCwdRef.current[item.id] = item.cwd;
-              }
             }
           }
           setSessionMeta(next);
@@ -863,10 +703,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
         suppressGhostRef.current.add(replacementId);
         const shell = getShell();
         if (shell) {
-          void shell.invoke('term:sessionKill', replacementId).then(
-            () => undefined,
-            () => undefined,
-          );
+          void shell.invoke('term:sessionKill', replacementId).catch(() => undefined);
         }
       }
       suppressGhostRef.current.add(sessionId);
@@ -881,10 +718,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
       if (adoptedSessionsRef.current.some((session) => session.id === sessionId)) {
         const shell = getShell();
         if (shell) {
-          void shell.invoke('term:sessionKill', sessionId).then(
-            () => undefined,
-            () => undefined,
-          );
+          void shell.invoke('term:sessionKill', sessionId).catch(() => undefined);
         }
         setAdoptedSessions((prev) => prev.filter((session) => session.id !== sessionId));
         return;
@@ -898,7 +732,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
    * 终端重启完成（视图绑定切换后回调，宿主侧收尾）：
    * tab 身份保持 oldId 不变（pane 树/宿主列表/视图 key 均不动，避免 key 重挂载丢失
    * xterm scrollback），仅回收旧 pty 并记录替换映射；后续旧会话 exit 与用户关闭都
-   * 经由映射把内部新 pty 一并处理。cwd/title 元数据回填 oldId（应用重启 revive 依据）。
+   * 经由映射把内部新 pty 一并处理。
    */
   const handleSessionReplaced = useCallback(
     (oldSessionId: string, newSessionId: string) => {
@@ -909,33 +743,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
       suppressGhostRef.current.add(oldSessionId);
       const shell = getShell();
       if (shell) {
-        void shell.invoke('term:sessionKill', oldSessionId).then(
-          () => undefined,
-          () => undefined,
-        );
-        // cwd/title 跟随新会话回填 oldId：布局保存持久化后供下次启动 revive
-        void shell
-          .invoke('term:sessionInfo', newSessionId)
-          .then((result) => {
-            const payload = result as
-              | { ok?: boolean; session?: { cwd?: string; title?: string } | null }
-              | null;
-            if (!payload?.ok || !payload.session) {
-              return;
-            }
-            if (payload.session.cwd) {
-              sessionCwdRef.current = {
-                ...sessionCwdRef.current,
-                [oldSessionId]: payload.session.cwd,
-              };
-            }
-            if (payload.session.title) {
-              setSessionMeta((prev) => ({
-                ...prev,
-                [oldSessionId]: { title: payload.session?.title },
-              }));
-            }
-          }, () => undefined);
+        void shell.invoke('term:sessionKill', oldSessionId).catch(() => undefined);
       }
     },
     [],
@@ -994,7 +802,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     [onSessionExit],
   );
 
-  /** 收养外部会话：校验全局会话存在后由面板本地托管并挂入目标 pane */
+  /** 收养外部会话：校验全局会话存在且非 agent 会话后由面板本地托管并挂入目标 pane */
   const adoptExternalSession = useCallback(
     (sessionId: string, targetLeafId: string | null) => {
       if (
@@ -1011,9 +819,9 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
         .invoke('term:sessionInfo', sessionId)
         .then((result) => {
           const payload = result as
-            | { ok?: boolean; session?: { id?: string; title?: string } | null }
+            | { ok?: boolean; session?: { id?: string; title?: string; origin?: string } | null }
             | null;
-          if (!payload?.ok || !payload.session) {
+          if (!payload?.ok || !payload.session || payload.session.origin === 'agent') {
             return;
           }
           setAdoptedSessions((prev) =>
@@ -1579,18 +1387,6 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
                   </button>
                 </div>
               ))}
-              {/* 应用重启 revive 进行中轻提示（复用幽灵行样式） */}
-              {reviving ? (
-                <div className="ref-editor-terminal-tablist-row is-ghost" role="presentation">
-                  <span className="ref-editor-terminal-row-status is-exited" aria-hidden />
-                  <span
-                    className="ref-editor-terminal-row-main"
-                    title={t('app.universalTerminalPane.reviving')}
-                  >
-                    {t('app.universalTerminalPane.reviving')}
-                  </span>
-                </div>
-              ) : null}
             </div>
             {/* pane 树（n-pane 拆分；空会话时无内容） */}
             <div className="ref-editor-terminal-panearea">

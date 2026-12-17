@@ -609,6 +609,19 @@ async fn delete_file(q: Q) -> Res {
     ok(json!({"ok": true}))
 }
 
+/// 查询本机常用浏览器中继状态：ensure=true 时由宿主按需拉起中继与升级扩展。
+/// IDE 桥不可用或查询失败时返回 {ok:false, error}，供前端区分展示与回退默认逻辑。
+async fn pc_browser_relay(q: Q) -> Res {
+    if !crate::ide_bridge::available() {
+        return ok(json!({"ok": false, "error": "IDE 桥未连接"}));
+    }
+    let ensure = qs(&q, "ensure").is_none_or(|v| !["0", "false", "no", "off"].contains(&v.trim().to_lowercase().as_str()));
+    match crate::ide_bridge::browser_relay_status(ensure).await {
+        Ok(status) => ok(json!({"ok": true, "status": status})),
+        Err(e) => ok(json!({"ok": false, "error": e})),
+    }
+}
+
 #[allow(dead_code)]
 fn _h(_: HeaderValue, _: StatusCode) {}
 
@@ -621,6 +634,7 @@ pub fn routes() -> axum::Router {
         .route("/api/bots/{bot_id}/computer/vnc", rget(pc_vnc))
         .route("/api/computer/desktop/grant", post(pc_desktop_grant))
         .route("/api/computer/machines", rget(pc_machines))
+        .route("/api/computer/browser-relay", rget(pc_browser_relay))
         .route("/api/computer/use", post(pc_use))
         .route("/api/computer/instabox-key", put(pc_instabox_key))
         .route("/api/computer/watch", post(pc_watch))

@@ -1,5 +1,5 @@
 // info Yuna Browser Relay 扩展文件装配：读取已安装版本、原子写入与品牌名读取
-// info 版本以脚本戳为准、清单版本兜底；写入先复制完整扩展目录，再覆盖清单与脚本
+// info 版本以脚本戳为准、清单版本兜底；写入先完整暂存扩展目录，再替换安装目录
 
 import { access, cp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -189,45 +189,74 @@ export async function readSourceRelayExtensionName(
   }
 }
 
-/** 写入扩展文件：复制完整源目录，再写入版本清单与脚本戳 */
+/** 扩展写入队列：同一进程内并发写入扩展目录会互相 rm/cp 导致 EEXIST 或文件缺失，必须串行 */
+let extensionWriteQueue: Promise<void> = Promise.resolve();
+
+/** 串行执行扩展目录写入操作 */
+async function withExtensionWriteLock<T>(task: () => Promise<T>): Promise<T> {
+  const previous = extensionWriteQueue;
+  let release!: () => void;
+  extensionWriteQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}
+
+/** 写入扩展文件：完整暂存后替换目标目录，并写入版本清单与脚本戳 */
 export async function writeRelayExtensionFiles(
   input: RelayExtensionWriteInput,
 ): Promise<void> {
   const { sourceDir, targetDir, engineVersion, engineBuild } = input;
-  const manifestRelative = await pickExistingRelative(sourceDir, SOURCE_MANIFEST_CANDIDATES);
-  if (!manifestRelative) {
-    throw new Error(`扩展资源缺失清单: ${sourceDir}`);
-  }
-  // info 下载中心可能已把目标清单准备为 Firefox 变体，重写时沿用，避免升级后 Firefox 无法加载
-  const preferFirefox =
-    (await isPreparedFirefoxManifest(targetDir)) &&
-    (await pathExists(path.join(sourceDir, FIREFOX_MANIFEST_FILE)));
-  const selectedManifest = preferFirefox ? FIREFOX_MANIFEST_FILE : manifestRelative;
+  await withExtensionWriteLock(async () => {
+    const manifestRelative = await pickExistingRelative(sourceDir, SOURCE_MANIFEST_CANDIDATES);
+    if (!manifestRelative) {
+      throw new Error(`扩展资源缺失清单: ${sourceDir}`);
+    }
+    // info 下载中心可能已把目标清单准备为 Firefox 变体，重写时沿用，避免升级后 Firefox 无法加载
+    const preferFirefox =
+      (await isPreparedFirefoxManifest(targetDir)) &&
+      (await pathExists(path.join(sourceDir, FIREFOX_MANIFEST_FILE)));
+    const selectedManifest = preferFirefox ? FIREFOX_MANIFEST_FILE : manifestRelative;
 
-  // info 完整复制源目录，保证 popup/shared/vendor/icons 等运行文件不缺失
-  await rm(targetDir, { recursive: true, force: true });
-  await cp(sourceDir, targetDir, { recursive: true });
+    // info 完整复制源目录到暂存目录，保证 popup/shared/vendor/icons 等运行文件不缺失
+    const stagingDir = `${targetDir}.staging-${randomUUID()}`;
+    await rm(stagingDir, { recursive: true, force: true });
+    try {
+      await cp(sourceDir, stagingDir, { recursive: true });
 
-  const manifestRaw = await readFile(path.join(sourceDir, selectedManifest), 'utf8');
-  const manifest = JSON.parse(manifestRaw) as Record<string, unknown>;
-  manifest.version_name = engineVersion;
-  await writeFileIfChanged(
-    path.join(targetDir, 'manifest.json'),
-    `${JSON.stringify(manifest, null, '\t')}\n`,
-  );
+      const manifestRaw = await readFile(path.join(sourceDir, selectedManifest), 'utf8');
+      const manifest = JSON.parse(manifestRaw) as Record<string, unknown>;
+      manifest.version_name = engineVersion;
+      await writeFileIfChanged(
+        path.join(stagingDir, 'manifest.json'),
+        `${JSON.stringify(manifest, null, '\t')}\n`,
+      );
 
-  const backgroundRelative = await pickExistingRelative(
-    sourceDir,
-    SOURCE_BACKGROUND_CANDIDATES,
-  );
-  if (backgroundRelative) {
-    const backgroundRaw = await readFile(
-      path.join(sourceDir, backgroundRelative),
-      'utf8',
-    );
-    await writeFileIfChanged(
-      path.join(targetDir, backgroundRelative),
-      stampRelayExtensionScript(backgroundRaw, engineVersion, engineBuild),
-    );
-  }
+      const backgroundRelative = await pickExistingRelative(
+        sourceDir,
+        SOURCE_BACKGROUND_CANDIDATES,
+      );
+      if (backgroundRelative) {
+        const backgroundRaw = await readFile(
+          path.join(sourceDir, backgroundRelative),
+          'utf8',
+        );
+        await writeFileIfChanged(
+          path.join(stagingDir, backgroundRelative),
+          stampRelayExtensionScript(backgroundRaw, engineVersion, engineBuild),
+        );
+      }
+
+      // info 先完整准备好暂存目录，再替换目标目录，避免中途失败留下半套扩展文件
+      await rm(targetDir, { recursive: true, force: true });
+      await rename(stagingDir, targetDir);
+    } finally {
+      await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 }

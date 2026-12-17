@@ -397,6 +397,15 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .pc-backend { font: inherit; font-size: var(--fs-2); color: var(--fg2); background: transparent; border: 1px solid transparent; border-radius: var(--r-sm); padding: 1px 2px; max-width: 14em; height: auto; }
 .pc-backend:hover:not(:disabled) { border-color: var(--line); }
 .pc-shell { display: flex; align-items: center; gap: 6px; }
+/* 设置 → 电脑：本机常用浏览器调用开关与状态说明 */
+.pc-relay { display: flex; flex-direction: column; gap: 8px; }
+.pc-relay-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fs-4); }
+.pc-relay-status { display: flex; align-items: flex-start; gap: 6px; padding: 8px 10px; border-radius: var(--r-md); font-size: var(--fs-3); line-height: 1.5;
+  color: var(--fg2); background: var(--card); border: 1px solid var(--line); }
+.pc-relay-status > .icon { flex-shrink: 0; margin-top: 2px; color: var(--warn); }
+.pc-relay-status.ok { color: var(--fg); border-color: color-mix(in srgb, var(--good) 30%, var(--line)); }
+.pc-relay-status.ok > .icon { color: var(--good); }
+.pc-relay p { margin: 0; }
 /* 缺 macOS 权限：标题一行（缺几项 + 去打开），下面逐项列出有没有、做什么用 */
 .pc-perm { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--r-md); font-size: var(--fs-3);
   border: 1px solid color-mix(in srgb, var(--warn) 22%, transparent); background: var(--warn-bg); }

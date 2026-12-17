@@ -41,13 +41,17 @@ pub const FILE_HINT: &str =
 pub async fn run_worker(task: Arc<Task>, goal: String, label: String) -> anyhow::Result<String> {
     let claim = format!("{}:{label}", task.id);
     let who = memory::Who { bot_id: Some(task.bot_id), chat_id: Some(task.chat_id), task_id: Some(task.id) };
+    // Worker 生命周期内持有的电脑槽位：任务取消时 Worker future 被丢弃，持有器随之 Drop 并释放槽位
+    let slot = ctools::SlotHolder::new();
     let t2 = task.clone();
+    let slot2 = slot.clone();
     let fut = async move {
         let r = run_inner(t2.clone(), &goal, &label).await;
+        slot2.release().await;
         ctools::release().await;
         r
     };
-    ctools::CLAIM.scope(claim, memory::WHO.scope(who, fut)).await
+    ctools::CLAIM.scope(claim, ctools::SLOT.scope(slot, memory::WHO.scope(who, fut))).await
 }
 
 /// 流式调用一次模型，思考和正文边收边写进任务过程。返回这一轮的 assistant 消息

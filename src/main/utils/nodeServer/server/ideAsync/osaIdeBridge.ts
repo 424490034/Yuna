@@ -249,7 +249,47 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
     }
   },
   /** 桥健康/能力声明 */
-  'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),  /** 拉起 IDE 窗口（osa 委派时 IDE 未开的自愈路径；宿主活着即可执行） */
+  'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),
+  /** 查询常用浏览器 relay 状态：args[0] = {ensure?: boolean}；ensure 时按需拉起中继与升级扩展 */
+  'browser.relayStatus': async (body) => {
+    const payload = (body.args?.[0] ?? {}) as Record<string, unknown>;
+    const ensure = payload.ensure !== false;
+    try {
+      const { readBrowserRelayStatus, resolveBrowserRelayEngineBuild } = await import(
+        '../../../aiRuntime/ide/browser/browserRelayCore'
+      );
+      let engineVersion = '';
+      if (ensure) {
+        const { ensureBrowserRelayReady } = await import('./browserRelayEnsure');
+        engineVersion = (await ensureBrowserRelayReady()).engineVersion;
+      }
+      const status = await readBrowserRelayStatus(engineVersion || undefined, {
+        engineBuild: resolveBrowserRelayEngineBuild(),
+      });
+      return {
+        ok: true,
+        status: {
+          service: {
+            url: status.service.url,
+            running: status.service.running,
+            connected: status.service.connected,
+          },
+          extension: {
+            installed: status.extension.installed,
+            needsUpdate: status.extension.needsUpdate,
+            needsReload: Boolean(status.extension.needsReload),
+          },
+          browser: {
+            kind: status.browser.kind,
+            label: status.browser.label,
+          },
+        },
+      };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+  /** 拉起 IDE 窗口（osa 委派时 IDE 未开的自愈路径；宿主活着即可执行） */
   'ide.launch': async () => {
     try {
       const { openIdeWin } = await import('../../../routerWin/ide/win');

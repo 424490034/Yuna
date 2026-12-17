@@ -177,6 +177,7 @@ export type Settings = {
   docs?: { configured: boolean; ready: boolean }       // 文档（Open Agent Docs）配了没有、连上没有
   computer_on_desktop: boolean                          // 服务是桌面 App 自带的（本地模式）；否则“本机”指服务器那台机器
   computer_host_shell: boolean
+  computer_host_relay_browser?: boolean                // 本机电脑是否优先用常用浏览器（需已安装扩展）；旧版服务没有这一项，按默认开启处理
   embedding: { provider: string; model: string }
   image_model: { provider: string; model: string }   // 画图用哪个模型（对话里画图、生成头像共用），空的是用排在最前面的
   image_edit_model?: { provider: string; model: string }   // 照着图片画（带参考图）用哪个，空的是用排在最前面的；旧版服务没有
