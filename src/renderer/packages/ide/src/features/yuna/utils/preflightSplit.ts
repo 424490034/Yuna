@@ -1,20 +1,16 @@
 /**
  * 用户气泡正下方「过程区 (preflight) / assistant 气泡 (outcome)」的切分纯函数。
  *
- * 统一切分规则（流式与历史完全一致，任何 unit 都不会在两个区域之间迁移）：
+ * 切分规则（按优先级）：
  *   0) 显式信号 `outcome_marker`（由 LLM 调用 begin_outcome 工具产生）→ 在该位置切分，
  *      marker 自身归 outcome（不可见，渲染层会跳过）。这是最可靠的切分点：模型自己决定。
  *      只取首次出现，确保切分点单调前进。
- *   1) 否则 cutoff = 首个「非过程单元」（正文 markdown / 工具卡 / 命令 / 编辑结果 / 动态 UI…）。
- *      壳内只保留开头连续的过程单元（思考 / 活动 / 探索分组），其余全部进 outcome 气泡。
- *      这样壳永远只装过程：模型说出的话与执行结果始终在正文区可见，不会出现
- *      「正文先被塞进壳内限高滚动、回合结束再整体迁出」的位移与闪烁。
- *   2) 用户澄清兜底：把紧邻澄清上方的连续 markdown 一并外置，避免题面留在壳内。
- *
- * 关键不变量：
- *   - 返回的 preflight + outcome 拼接顺序与输入 units 完全一致；
- *   - 任意 unit 的归属只取决于它在序列中的位置与类型，与「回合是否进行中」无关，
- *     因此流式期间与落定后的渲染结果一致，不存在归属反转。
+ *   1) 无 marker 时，回合已结束（非 liveTurn）把末尾连续 markdown 视为模型最终正文切到 outcome；
+ *      其前的内容（思考 / 活动 / 工具卡 / 文件编辑 / 差异 / 命令 / 流式代码 / 动态 UI 等）全部留在过程区壳内。
+ *      回合仍在进行（liveTurn）且尚未收到 marker 时，末尾 markdown 也先留壳，
+ *      待回合结束或 marker 到达再外置，避免流式期间内容在壳内外来回迁移。
+ *   2) 用户澄清兜底：把紧邻澄清上方的连续 markdown 一并外置，避免题面留在壳内；
+ *      即使存在 marker，位于 marker 之前的澄清也会被外置。
  */
 import type { AssistantSegment } from '../utils/agentChatSegments';
 
@@ -56,31 +52,59 @@ function userClarificationOutcomeStart(units: RenderUnit[]): number | null {
 	return start;
 }
 
-/** 真正的过程性 unit（思考 / 搜索 / 读取 / Explored 分组）—— 壳内唯一允许的内容 */
-export function isProcessUnit(u: RenderUnit): boolean {
-	return (
-		u.type === 'thinking_group' || u.type === 'activity' || u.type === 'activity_group'
-	);
+/** 末尾正文扫描时视为「透明」的单元：不可见或在正文区不产生可见内容，不应打断末尾连续 markdown */
+function isTrailingTransparentUnit(u: RenderUnit): boolean {
+	if (u.type === 'outcome_marker' || u.type === 'file_changes' || u.type === 'sub_agent_markdown') {
+		return true;
+	}
+	// plan_todo 会被统一挪到段尾，需透传以找到它前面的收尾正文
+	if (u.type === 'plan_todo') {
+		return true;
+	}
+	// 空思考分组不构成可见内容
+	if (u.type === 'thinking_group') {
+		return !u.chunks.some((chunk) => chunk.text.trim().length > 0);
+	}
+	return false;
 }
 
 /** 切分过程区与结果区 */
-export function splitPreflightAndOutcome(units: RenderUnit[]): {
+export function splitPreflightAndOutcome(
+	units: RenderUnit[],
+	opts?: { liveTurn?: boolean }
+): {
 	preflight: RenderUnit[];
 	outcome: RenderUnit[];
 } {
 	// 优先：LLM 显式调用 begin_outcome 产生的不可见 marker。首次出现即切分点。
+	let cutoff = units.length;
 	const markerIndex = units.findIndex((u) => u.type === 'outcome_marker');
 	if (markerIndex >= 0) {
-		return {
-			preflight: units.slice(0, markerIndex),
-			outcome: units.slice(markerIndex),
-		};
+		cutoff = markerIndex;
+	} else if (!opts?.liveTurn) {
+		// 收尾正文外置：回合已结束时把末尾连续 markdown 作为模型最终正文，其前全部内容留壳；
+		// 流式期间（未收到 marker）末尾正文仍先留壳，待落定或 marker 到达再外置
+		let cursor = units.length;
+		let foundMarkdown = false;
+		while (cursor > 0) {
+			const unit = units[cursor - 1]!;
+			if (unit.type === 'markdown') {
+				foundMarkdown = true;
+				cursor--;
+				continue;
+			}
+			if (isTrailingTransparentUnit(unit)) {
+				cursor--;
+				continue;
+			}
+			break;
+		}
+		if (foundMarkdown) {
+			cutoff = cursor;
+		}
 	}
 
-	// 壳内只保留开头连续的过程单元：首个非过程单元即结果区起点
-	const firstOutcomeUnit = units.findIndex((u) => !isProcessUnit(u));
-	let cutoff = firstOutcomeUnit < 0 ? units.length : firstOutcomeUnit;
-
+	// 用户澄清始终外置兜底：marker 之前若出现澄清，也一并外置，避免被壳体遮挡
 	const clarifyStart = userClarificationOutcomeStart(units);
 	if (clarifyStart != null) {
 		cutoff = Math.min(cutoff, clarifyStart);
@@ -90,8 +114,19 @@ export function splitPreflightAndOutcome(units: RenderUnit[]): {
 }
 
 /** preflight 段是否有渲染价值（避免空壳） */
-export function preflightHasContent(units: RenderUnit[]): boolean {
+export function preflightHasContent(
+	units: RenderUnit[],
+	opts?: { skipPlanTodo?: boolean }
+): boolean {
 	for (const u of units) {
+		// 不可见或壳内不渲染的单元：不单独撑起空壳
+		if (
+			u.type === 'outcome_marker' ||
+			u.type === 'file_changes' ||
+			u.type === 'sub_agent_markdown'
+		) {
+			continue;
+		}
 		if (u.type === 'thinking_group') {
 			// info 只有带正文的思考才值得开壳，空思考（模型未产出 reasoning）不渲染空壳
 			if (u.chunks.some((chunk) => chunk.text.trim().length > 0)) {
@@ -99,12 +134,18 @@ export function preflightHasContent(units: RenderUnit[]): boolean {
 			}
 			continue;
 		}
-		if (u.type === 'activity' || u.type === 'activity_group') {
-			return true;
+		if (u.type === 'markdown') {
+			if (u.text.trim().length > 0) {
+				return true;
+			}
+			continue;
 		}
-		if (u.type === 'markdown' && u.text.trim().length > 0) {
-			return true;
+		// info 跳过 plan_todo 渲染时同样不视为有内容，避免壳展开后正文为空
+		if (u.type === 'plan_todo' && opts?.skipPlanTodo) {
+			continue;
 		}
+		// info 工具卡、文件编辑、差异、命令、流式代码、动态 UI 等均留在壳内渲染
+		return true;
 	}
 	return false;
 }

@@ -56,6 +56,15 @@ export function runInPluginScope<T>(pluginId: string, task: () => T): T {
 }
 
 /**
+ * 读取当前插件作用域 id（无作用域时返回 undefined）
+ *
+ * @returns 插件 id；不在插件作用域内返回 undefined
+ */
+export function getScopedPluginId(): string | undefined {
+  return pluginScope.getStore()?.pluginId;
+}
+
+/**
  * 读取当前插件作用域 id
  *
  * @returns 插件 id（无作用域时返回兜底标识）
@@ -148,7 +157,7 @@ function createScopedProxy(
 const SCOPE_REQUIRED_METHODS = new Set(['register', 'registerProvider', 'setExecutor', 'guard']);
 
 /** tools 服务转发的方法名 */
-const TOOLS_METHODS = [
+export const LEGACY_TOOLS_METHODS = [
   'register',
   'restrict',
   'get',
@@ -169,16 +178,62 @@ const COMMANDS_METHODS = ['register', 'list', 'find', 'execute'] as const;
 const SKILLS_METHODS = ['register', 'registerProvider', 'list', 'snapshot', 'get'] as const;
 
 /**
- * 把 tools/commands/skills 服务挂到 cordis 根 Context
+ * 在根 Context 上提供旧式宿主 tools 适配器（官方 tools 服务缺席时的回落）
  *
  * @param ctx 根 Context
  */
-export function attachCordisServices(ctx: Context): void {
+export function provideLegacyCordisToolsService(ctx: Context): void {
   const reflect = (ctx as unknown as { provide: (name: string, value: unknown) => unknown }).provide;
   if (typeof reflect !== 'function') {
     throw new Error('cordis context does not expose provide()');
   }
-  reflect.call(ctx, 'tools', createScopedProxy(currentToolsService, TOOLS_METHODS));
+  reflect.call(ctx, 'tools', createScopedProxy(currentToolsService, LEGACY_TOOLS_METHODS));
+}
+
+/**
+ * 判定根 Context 是否已提供 tools 服务
+ *
+ * @param ctx 根 Context
+ * @returns 是否可用
+ */
+export function hasCordisToolsService(ctx: Context): boolean {
+  const getter = (ctx as unknown as { get?: (name: string) => unknown }).get;
+  if (typeof getter === 'function') {
+    try {
+      return getter.call(ctx, 'tools') !== undefined;
+    } catch {
+      // info 读取失败按未提供处理，由调用方回落旧式适配器
+    }
+  }
+  try {
+    return (ctx as unknown as Record<string, unknown>).tools !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** 宿主服务挂载选项 */
+export interface AttachCordisServicesOptions {
+  /**
+   * 是否挂载旧式宿主 tools 适配器（缺省 true；bundle 行模式由官方 tools 服务接管）
+   */
+  legacyTools?: boolean;
+}
+
+/**
+ * 把 tools/commands/skills 服务挂到 cordis 根 Context
+ *
+ * @param ctx 根 Context
+ * @param options 挂载选项
+ */
+export function attachCordisServices(ctx: Context, options: AttachCordisServicesOptions = {}): void {
+  const reflect = (ctx as unknown as { provide: (name: string, value: unknown) => unknown }).provide;
+  if (typeof reflect !== 'function') {
+    throw new Error('cordis context does not expose provide()');
+  }
+  if (options.legacyTools !== false) {
+    reflect.call(ctx, 'tools', createScopedProxy(currentToolsService, LEGACY_TOOLS_METHODS));
+  }
   reflect.call(ctx, 'commands', createScopedProxy(currentCommandsService, COMMANDS_METHODS));
   reflect.call(ctx, 'skills', createScopedProxy(currentSkillsService, SKILLS_METHODS));
   // info 扩展运行时 API：后台 job / 外部子代理 / context breakdown 接到真实下游

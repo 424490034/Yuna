@@ -1,4 +1,4 @@
-// info 独立「外部调用」设置页：浏览器 / 电脑 / 语音合成 / 语音识别 四 tab
+// info 独立「外部调用」设置页：浏览器 / 语音合成 / 语音识别 三 tab
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
@@ -16,7 +16,7 @@ import {
 import type { BrowserRelayStatus } from '../../../../../../../../../shared/ide/browserRelay';
 import { useI18n } from '../../../i18n';
 import { useBrowserRelayRpc } from '../../../apis/browserRelay';
-import { CapabilityRadioCard, CapabilityToggleCard } from '../CapabilityOptionCard';
+import { CapabilityRadioCard } from '../CapabilityOptionCard';
 import { BrowserRelayGuideCard } from './BrowserRelayGuideCard';
 import { RelayBrowserPreferenceField } from './RelayBrowserPreferenceField';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
@@ -27,7 +27,7 @@ import { GeneralVoiceInputFields } from '../general/GeneralVoiceInputFields';
 import { DiscussionVoiceSection } from './DiscussionVoiceSection';
 
 /** 外部调用 tab id */
-export type ExternalCallsTabId = 'browser' | 'computer' | 'tts' | 'stt';
+export type ExternalCallsTabId = 'browser' | 'tts' | 'stt';
 
 /** 方向键步进映射 */
 const ARROW_STEPS: Record<string, number> = {
@@ -54,16 +54,6 @@ function IconUser() {
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <circle cx="12" cy="8" r="3.5" />
       <path d="M5 20c.9-3.5 3.4-5.5 7-5.5s6.1 2 7 5.5" />
-    </svg>
-  );
-}
-
-/** 桌面图标 */
-function IconDesktop() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <rect x="2.5" y="4" width="19" height="12.5" rx="2" />
-      <path d="M12 16.5V20M8.5 20h7" />
     </svg>
   );
 }
@@ -116,7 +106,6 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
   /** tab 文案定义 */
   const tabs: SettingsTabDefinition<ExternalCallsTabId>[] = [
     { id: 'browser', label: t('settings.externalCalls.tabBrowser') },
-    { id: 'computer', label: t('settings.externalCalls.tabComputer') },
     { id: 'tts', label: t('settings.externalCalls.tabTts') },
     { id: 'stt', label: t('settings.externalCalls.tabStt') },
   ];
@@ -185,11 +174,6 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
     },
     [onChange, value],
   );
-
-  /** 切换电脑操作 */
-  const handleComputerToggle = useCallback(() => {
-    onChange({ ...value, computerEnabled: !value.computerEnabled });
-  }, [onChange, value]);
 
   /** 单选组方向键 */
   const handleKeyDown = useCallback(
@@ -320,23 +304,6 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
                 ) : null}
               </>
             ) : null}
-          </div>
-        ) : null}
-      </SettingsTabBody>
-      <SettingsTabBody hidden={tab !== 'computer'}>
-        {visited.has('computer') ? (
-          <div className="ref-settings-panel">
-            <p className="ref-settings-lead">{t('settings.externalCalls.computerLead')}</p>
-            <section className="ref-settings-capability-block">
-              <CapabilityToggleCard
-                icon={<IconDesktop />}
-                title={t('settings.externalCalls.computer')}
-                description={t('settings.externalCalls.computerDesc')}
-                selected={value.computerEnabled}
-                ariaLabel={t('settings.externalCalls.computer')}
-                onToggle={handleComputerToggle}
-              />
-            </section>
           </div>
         ) : null}
       </SettingsTabBody>

@@ -18,6 +18,8 @@ export interface CordisLlmFailure {
   providerRetryAfterMs?: number;
   /** provider 下发的请求标识（诊断用） */
   requestId?: string;
+  /** 需要额外占位的最旧输入图片数量（图片预算拒绝时由适配器给出） */
+  offloadImages?: number;
 }
 
 /** 官方 FinishReason（终态原因；error/aborted 携带 failure 事实） */

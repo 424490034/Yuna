@@ -9,6 +9,7 @@ import {
   createDshSessionCompat,
   createDshToolRunContext,
   getDshAgentFacade,
+  normalizeDshSessionOrigin,
   resetDshAgentFacades,
   runWithDshSessionScope,
 } from '../dshSessionCompat';
@@ -145,10 +146,34 @@ describe('dshSessionCompat', () => {
     expect(p2.join('\n')).toContain('并行二');
     expect(p2.join('\n')).not.toContain('并行一');
   });
+
+  it('header.origin 仅接受官方枚举值，普通会话不写入来源', () => {
+    resetDshAgentFacades();
+    expect(normalizeDshSessionOrigin('subagent')).toBe('subagent');
+    expect(normalizeDshSessionOrigin('side')).toBe('side');
+    expect(normalizeDshSessionOrigin('rewind')).toBe('rewind');
+    expect(normalizeDshSessionOrigin('other')).toBeUndefined();
+    expect(normalizeDshSessionOrigin(undefined)).toBeUndefined();
+    const normal = getDshAgentFacade('thread-origin-normal', 'D:/ws');
+    expect(normal.session.header).toEqual({ id: 'thread-origin-normal', cwd: 'D:/ws' });
+    const invalid = getDshAgentFacade('thread-origin-invalid', null, 'bogus' as never);
+    expect(invalid.session.header.origin).toBeUndefined();
+  });
+
+  it('子代理会话 header.origin 标记为 subagent 且重复获取保持稳定', () => {
+    resetDshAgentFacades();
+    const child = getDshAgentFacade('thread-origin-child', 'D:/ws', 'subagent');
+    expect(child.session.header.origin).toBe('subagent');
+    expect(child.session.header.origin === 'subagent').toBe(true);
+    const same = getDshAgentFacade('thread-origin-child', null);
+    expect(same).toBe(child);
+    expect(same.session.header.origin).toBe('subagent');
+  });
 });
 
 afterEach(() => {
   configureDshSessionCwdResolver(() => null);
+  resetDshAgentFacades();
 });
 
 describe('dshSessionCompat 门面会话官方 Session 契约', () => {

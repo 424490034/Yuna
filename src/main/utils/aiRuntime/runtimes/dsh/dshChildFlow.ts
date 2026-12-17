@@ -10,8 +10,9 @@
 // info 调用失败（未产生周期）会撤回排队锚点；后续周期复用连接持久绑定
 // info 后代（孙子级）扁平化合并到其祖先的流中
 
+import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent';
 import type { BridgeNotificationMap } from '@yuan-platform/dsh-bridge';
-import type { TokenUsage } from '@deepseek-ai/dsh-llm';
+import type { ContentBlock, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm';
 import type { SessionEvent, SessionEventMap } from '@deepseek-ai/dsh-session';
 import type { UIMessageChunk } from 'ai';
 
@@ -82,11 +83,16 @@ interface ChildState {
   activeRunId?: string;
   // info 子事件投影器（绑定后创建）
   projection?: DshChildProjection;
-  // info 绑定前缓冲的事件
-  buffered: SessionEvent[];
+  // info 绑定前缓冲的事件或实时帧（保持到达顺序）
+  buffered: ChildBufferedItem[];
   // info 缓冲是否已溢出
   bufferOverflow: boolean;
 }
+
+// info 子会话绑定前的缓冲项（持久事件与实时助手流帧共用顺序队列）
+type ChildBufferedItem =
+  | { kind: 'event'; event: SessionEvent }
+  | { kind: 'frame'; frame: AssistantStreamFrame };
 
 // info 子代理协调器类
 export class DshSubagentCoordinator {
@@ -154,10 +160,20 @@ export class DshSubagentCoordinator {
 
   // info 路由一个后代 session.event，未知/未绑定的子会话先缓冲直到绑定
   handleChildEvent(sessionId: string, event: SessionEvent): void {
+    this.enqueueChildItem(sessionId, { kind: 'event', event });
+  }
+
+  // info 路由一个后代实时助手流帧，未知/未绑定的子会话先缓冲直到绑定
+  handleChildAssistantFrame(sessionId: string, frame: AssistantStreamFrame): void {
+    this.enqueueChildItem(sessionId, { kind: 'frame', frame });
+  }
+
+  // info 将子会话项投递给已绑定的投影器，否则入缓冲
+  private enqueueChildItem(sessionId: string, item: ChildBufferedItem): void {
     const child = this.children.get(sessionId) ?? this.admit(sessionId, undefined);
     const projection = child.projection;
     if (projection) {
-      projection.handleEvent(event);
+      this.applyChildItem(projection, item);
       return;
     }
     if (child.buffered.length >= MAX_UNBOUND_EVENTS) {
@@ -167,7 +183,13 @@ export class DshSubagentCoordinator {
       }
       child.buffered.shift();
     }
-    child.buffered.push(event);
+    child.buffered.push(item);
+  }
+
+  // info 将单条缓冲项应用到子会话投影器
+  private applyChildItem(projection: DshChildProjection, item: ChildBufferedItem): void {
+    if (item.kind === 'event') projection.handleEvent(item.event);
+    else projection.handleAssistantFrame(item.frame);
   }
 
   // info 关闭并释放全部子会话状态
@@ -234,7 +256,7 @@ export class DshSubagentCoordinator {
     child.projection = projection;
     const backlog = child.buffered;
     child.buffered = [];
-    for (const event of backlog) projection.handleEvent(event);
+    for (const item of backlog) this.applyChildItem(projection, item);
   }
 
   // info 发布任务生命周期边缘（仅直接子会话产生任务行，更深层并入祖先流）
@@ -306,6 +328,10 @@ class DshChildProjection {
   private readonly toolTurnTokens = new Map<string, number | null>();
   // info 块 ID 前缀（子会话隔离）
   private readonly idPrefix: string;
+  // info 实时助手流尝试身份表（attemptId → 所属 turn/step）
+  private readonly liveAttempts = new Map<string, { turn: number; step: number }>();
+  // info 已观测到实时流内容的 `${turn}:${step}` 集合
+  private readonly liveSteps = new Set<string>();
 
   // info 构造函数
   constructor(
@@ -319,9 +345,6 @@ class DshChildProjection {
   // info 事件路由入口
   handleEvent(event: SessionEvent): void {
     switch (event.type) {
-      case 'assistant/chunk':
-        this.handleAssistantChunk(event.data);
-        return;
       case 'tool/call':
         this.handleToolCall(event.data);
         return;
@@ -329,6 +352,9 @@ class DshChildProjection {
         this.handleToolResult(event.data);
         return;
       case 'assistant/message': {
+        if (!this.liveSteps.delete(`${event.data.turn}:${event.data.step}`)) {
+          this.emitFallbackAssistantContent(event.data);
+        }
         const usage = event.data.usage;
         if (usage) {
           this.sink.recordChildUsage({
@@ -345,6 +371,60 @@ class DshChildProjection {
         // info 轮次/步骤生命周期、压缩、todo 等保留在子会话内部
         // info 面向父级的结果通过 subagent 工具结果/通知到达
         return;
+    }
+  }
+
+  // info 实时助手流帧路由入口
+  handleAssistantFrame(frame: AssistantStreamFrame): void {
+    if (frame.type === 'start') {
+      this.ensureStep(frame.turn, frame.step);
+      this.liveAttempts.set(frame.attemptId, { turn: frame.turn, step: frame.step });
+      this.liveSteps.add(`${frame.turn}:${frame.step}`);
+      return;
+    }
+    if (frame.type === 'chunk') {
+      const attempt = this.liveAttempts.get(frame.attemptId);
+      if (!attempt) return;
+      this.handleAssistantChunk({ turn: attempt.turn, step: attempt.step, chunk: frame.chunk });
+      return;
+    }
+    const attempt = this.liveAttempts.get(frame.attemptId);
+    if (!attempt) return;
+    this.liveAttempts.delete(frame.attemptId);
+    if (frame.outcome.kind === 'abandoned') this.liveSteps.delete(`${attempt.turn}:${attempt.step}`);
+  }
+
+  // info 进入新的 (turn, step) 时递增块序号命名空间并清空打开块
+  private ensureStep(turn: number, step: number): void {
+    const stepKey = `${turn}:${step}`;
+    if (stepKey === this.lastStepKey) return;
+    this.lastStepKey = stepKey;
+    this.turnSeq += 1;
+    this.openBlocks.clear();
+  }
+
+  // info 从持久 assistant/message 补齐未实时观测到的文本与思考块
+  private emitFallbackAssistantContent(data: SessionEventMap['assistant/message']): void {
+    this.ensureStep(data.turn, data.step);
+    const content = data.message.content;
+    for (let index = 0; index < content.length; index += 1) {
+      const block = content[index];
+      if (block.type !== 'text' && block.type !== 'reasoning') continue;
+      if (!block.text) continue;
+      const kind = block.type === 'text' ? 'text' : 'reasoning';
+      this.openBlock(index, kind);
+      const token = this.blockToken(index);
+      this.emit(
+        {
+          type: kind === 'text' ? 'text-delta' : 'reasoning-delta',
+          id: this.blockId(index),
+          delta: block.text,
+        },
+        token,
+      );
+      this.openBlocks.delete(index);
+      this.blockTurnTokens.delete(this.blockId(index));
+      this.emit({ type: kind === 'text' ? 'text-end' : 'reasoning-end', id: this.blockId(index) }, token);
     }
   }
 
@@ -380,13 +460,8 @@ class DshChildProjection {
   }
 
   // info 处理助手增量 chunk（块生命周期）
-  private handleAssistantChunk(data: SessionEventMap['assistant/chunk']): void {
-    const stepKey = `${data.turn}:${data.step}`;
-    if (stepKey !== this.lastStepKey) {
-      this.lastStepKey = stepKey;
-      this.turnSeq += 1;
-      this.openBlocks.clear();
-    }
+  private handleAssistantChunk(data: { turn: number; step: number; chunk: StreamChunk }): void {
+    this.ensureStep(data.turn, data.step);
     const chunk = data.chunk;
     switch (chunk.type) {
       case 'block-start':
@@ -476,8 +551,8 @@ class DshChildProjection {
 
   // info 处理工具结果（结果跟随其输入固定的目的地流）
   private handleToolResult(data: SessionEventMap['tool/result']): void {
-    const block = data.message.content[0];
-    const toolCallId = block.toolCallId;
+    const { message } = data;
+    const toolCallId = message.toolCallId;
     if (!toolCallId) return;
     if (!this.startedTools.has(toolCallId)) {
       this.handleToolCall({ callId: toolCallId, name: 'unknown', arguments: '{}' });
@@ -486,12 +561,12 @@ class DshChildProjection {
     // info 结果必须跟随其输入固定的目的地 — 落到从未见过输入的流会静默杀死该流的累加器
     const token = this.toolTurnTokens.get(toolCallId) ?? null;
     this.toolTurnTokens.delete(toolCallId);
-    if (data.error !== undefined || block.isError === true) {
+    if (data.error !== undefined || message.isError === true) {
       this.emit(
         {
           type: 'tool-output-error',
           toolCallId,
-          errorText: stringifyChildToolOutput(block.content),
+          errorText: stringifyChildToolOutput(message.content),
           dynamic: true,
           providerExecuted: true,
           providerMetadata: this.toolMetadata(toolName, data.error ? { error: data.error } : {}),
@@ -504,7 +579,7 @@ class DshChildProjection {
       {
         type: 'tool-output-available',
         toolCallId,
-        output: block.content,
+        output: message.content,
         dynamic: true,
         providerExecuted: true,
         providerMetadata: this.toolMetadata(toolName),
@@ -528,9 +603,7 @@ function parseChildToolArguments(raw: string): Record<string, unknown> {
 }
 
 // info 子工具输出序列化为文本（优先取 text 条目，否则 JSON 序列化）
-function stringifyChildToolOutput(
-  output: SessionEventMap['tool/result']['message']['content'][0]['content'],
-): string {
+function stringifyChildToolOutput(output: readonly ContentBlock[]): string {
   const text = output
     .filter((entry): entry is Extract<(typeof output)[number], { type: 'text' }> => entry.type === 'text')
     .map((entry) => entry.text)

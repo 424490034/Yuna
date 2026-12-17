@@ -112,6 +112,18 @@ describe('projectIdeProvidersToCordis', () => {
     expect(stub.savedSelections).toEqual([{ provider: 'custom-e2emock', model: 'mock-chat' }]);
   });
 
+  it('启用视觉能力的账号：模型声明 text+image 输入模态', async () => {
+    const stub = makeCtxStub();
+    await projectIdeProvidersToCordis(stub.ctx, {
+      accounts: [{ ...VALID_ACCOUNT, enableVision: true }],
+      defaultAccountId: 'custom-e2emock',
+    });
+    const providers = (stub.replaceCalls[0]?.section as { providers: Record<string, unknown> }).providers;
+    const route = providers['custom-e2emock'] as { models: Array<{ id: string; input?: string[] }> };
+    expect(route.models.find((model) => model.id === 'mock-vision')?.input).toEqual(['text', 'image']);
+    expect(route.models.find((model) => model.id === 'mock-chat')?.input).toEqual(['text', 'image']);
+  });
+
   it('不完整账号跳过：无 key / 无端点 / 协议外 / 无模型目录都不进 profiles', async () => {
     const stub = makeCtxStub();
     keyStore.set('no-key', undefined);

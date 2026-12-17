@@ -407,7 +407,9 @@ fn image_ids(meta: &Value, all: bool) -> String {
 }
 
 fn no_leak(c: &str) -> String {
-    let (text, calls) = crate::dsml::split(c);
+    let out = crate::dsml::split_detailed(c);
+    let text = out.clean;
+    let calls = out.calls;
     if calls.is_empty() {
         return text;
     }

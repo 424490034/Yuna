@@ -108,6 +108,8 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	manage_skill: true,
 	tool_search: true,
 	web_search: true,
+	// info CUA 主入口：仅在 CUA 开启并注册工具时出现，常驻顶层避免经设备二次发现
+	cua_run_code: true,
 };
 
 /**
@@ -134,12 +136,11 @@ export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
 	service: true,
 	terminal: true,
 	workpool: true,
-	// info 浏览器/电脑操作：能力域工具，按需发现
+	// info 浏览器：能力域工具，按需发现
 	browser: true,
 	browser_control: true,
 	browserCapture: true,
 	playwright: true,
-	computer: true,
 	// info 知识库只读面：选中知识库后再按需发现
 	kb__list: true,
 	kb__tree: true,

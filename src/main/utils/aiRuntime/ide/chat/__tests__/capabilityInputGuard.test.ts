@@ -64,9 +64,11 @@ describe('capabilityInputGuard', () => {
     });
 
     it('后端关键字放行', () => {
-      for (const keyword of ['relay', 'tern', 'webkit', 'chromium', 'own', 'auto']) {
+      for (const keyword of ['relay', 'webkit', 'chromium', 'own', 'auto']) {
         expect(checkBrowserApp(keyword).ok).toBe(true);
       }
+      // info Tern/cmux 承载已停用，不再作为合法后端关键字
+      expect(checkBrowserApp('tern').ok).toBe(false);
     });
 
     it('CDP 端点 URL 走回环校验', () => {
@@ -114,7 +116,7 @@ describe('capabilityInputGuard', () => {
       expect(check.reason).toContain('字符串');
     });
 
-    it('电脑操作不做浏览器入参校验', () => {
+    it('非浏览器能力工具不做浏览器入参校验', () => {
       expect(checkCapabilityInput('computer', { action: 'run' }).ok).toBe(true);
     });
   });

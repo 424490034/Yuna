@@ -1,8 +1,13 @@
 /**
  * dshPrimitivesIcons — DSH primitives 图标映射（渲染层）。
  *
- * dsh-pet 客户端依赖 @deepseek-ai/dsh-client-ui-primitives 的四个线性图标，
- * 此处用与宿主主题一致的 currentColor 线性 SVG 等价实现（无字面色）。
+ * 官方 primitives 的图标以 ui-theme 文档 sprite（`#dsw-icon-*`）承载，
+ * 宿主无该 sprite：此处按官方 artwork 的 viewBox / 路径 / 1px 线性口径
+ * 等价实现为独立 SVG 组件，颜色继承 currentColor（无字面色）。
+ *
+ * 覆盖插件实测消费集：桌面控制（cursor/keyboard/screenshot/window/sparkle/
+ * inspect/warning/layers/settings）、披露行箭头（chevron-down/up）、
+ * 预览流（loading/close）、提示条成功态（check-circle）。
  */
 import type { CSSProperties, ReactElement } from 'react';
 

@@ -4,8 +4,6 @@ import type {
   BrowserRelayRpcRequest,
   BrowserRelayRpcResponse,
 } from '../../../../../shared/ide/browserRelay';
-import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
-import { readBundledEngineVersion } from '../../../ai/tools/ide/engineVersion';
 import {
   installBrowserRelayExtension,
   openBrowserExtensionsPage,
@@ -13,7 +11,10 @@ import {
   readBrowserRelayStatus,
   resolveBrowserRelayEngineBuild,
 } from '../../../aiRuntime/ide/browser/browserRelayCore';
-import { ensureBrowserRelayExtensionUpgrade } from '../../../aiRuntime/ide/browser/browserRelayUpgradeAssembly';
+import {
+  ensureBrowserRelayReady,
+  readBrowserRelayEngineVersion,
+} from './browserRelayEnsure';
 import {
   installV2BrowserRelayExtension,
   installV2BrowserRelayNativeHost,
@@ -26,21 +27,6 @@ import { requestDownloadExtensionReload } from '../../../downloadBridge/extensio
 import type { LogicFuncProps } from '../../router';
 
 type Props = LogicFuncProps<BrowserRelayRpcRequest, BrowserRelayRpcResponse>;
-
-/** 读取当前引擎版本：优先随包清单，缺少时回退 worker 握手版本，失败不阻断状态查询 */
-async function readEngineVersion(): Promise<string> {
-  const bundled = await readBundledEngineVersion();
-  if (bundled) {
-    return bundled;
-  }
-  try {
-    return await getIdeToolWorkerClient().getEngineVersion();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[browserRelay] 读取引擎版本失败: ${message}`);
-    return '';
-  }
-}
 
 /** /ide/browser-relay/rpc 入口 */
 export default async function browserRelayRpc(
@@ -68,13 +54,11 @@ export default async function browserRelayRpc(
     // info ensure/install/installV2 需要引擎版本，状态查询不触发 worker
     const needsEngineVersion =
       action === 'ensure' || action === 'install' || action === 'installV2';
-    const engineVersion = needsEngineVersion ? await readEngineVersion() : '';
+    let engineVersion = needsEngineVersion ? await readBrowserRelayEngineVersion() : '';
     // info 版本 + 构建双驱动：应用升级但引擎版本不变时也要重写/重载扩展
     const engineBuild = resolveBrowserRelayEngineBuild();
     if (action === 'ensure') {
-      await ensureBrowserRelayExtensionUpgrade(engineVersion, engineBuild);
-      await getIdeToolWorkerClient().ensureBrowserRelay();
-      await ensureBrowserRelayExtensionUpgrade(engineVersion, engineBuild);
+      engineVersion = (await ensureBrowserRelayReady()).engineVersion;
     }
     if (action === 'install') {
       await installBrowserRelayExtension(engineVersion, engineBuild);

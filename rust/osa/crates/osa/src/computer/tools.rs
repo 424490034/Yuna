@@ -6,7 +6,9 @@
 //! 本机（或者任务派到的你的 Mac）给了屏幕权限时还有 desktop_* 工具：看整个屏幕、用真实的鼠标键盘操作别的 App（_desktop，见 host.rs）。
 //! 派到你的 Mac 上的任务用那台 Mac（computer.current()），别的用共用电脑。
 
-use super::base::{Computer, ComputerError, HOSTS, SHELL_MAX_S};use super::current;
+use super::base::{Computer, ComputerError, HOSTS, SHELL_MAX_S};
+pub use super::base::SlotHolder;
+use super::current;
 use crate::task::Task;
 use crate::{approvals, assets, i18n, py, watchdog, websearch};
 use regex::Regex;
@@ -17,6 +19,8 @@ use std::sync::{Arc, LazyLock};
 tokio::task_local! {
     /// 当前 Worker 占用电脑用的标识（Heavy 模式下同一任务的几个 Worker 各不相同）
     pub static CLAIM: String;
+    /// 当前 Worker 生命周期内的电脑槽位持有器（首次窗口工具调用时占槽，Worker 结束/取消时释放）
+    pub static SLOT: Arc<SlotHolder>;
 }
 
 /// 一张截图，带说明（整个屏幕的截图和浏览器页面的截图，给模型的说明不一样）
@@ -330,14 +334,12 @@ pub async fn call(task: &Arc<Task>, name: &str, args: &Value, progress: &(dyn Fn
     }
     if is_window(name) && !key.starts_with("chat-") {
         let tid = if task.fake_id.is_some() { Value::Null } else { json!(task.id) };
-        // info RAII 占槽：guard 一 Drop 就释放电脑槽位。之前靠调用方手动 release，
-        // 任务被取消时 Worker future 被 tokio::select! 直接丢弃，release 永远不执行 → 槽位泄漏，
-        // 后续所有任务的浏览器工具排队等一个永远空不出来的位置，全被 Watchdog 当“没有进展”杀掉
-        let _guard = c.claim_guard(&key, &label_of(task, &key), Some(progress), tid, json!(task.bot_id)).await;
+        // Worker 生命周期内惰性占槽：首次窗口工具调用才占槽，后续复用同一槽位，任务结束/取消时统一释放。
+        // 不能每次调用结束就释放：那样下一个工具会当成新窗口，中继模式下会把任务的常用浏览器标签页关掉重开
+        let holder = SLOT.try_with(|h| h.clone()).unwrap_or_else(|_| SlotHolder::new());
+        holder.ensure(&c, &key, &label_of(task, &key), Some(progress), tid, json!(task.bot_id)).await;
         progress(progress_label(name, args));
-        let r = run(task, &c, name, args, &key).await;
-        drop(_guard);
-        return match r {
+        return match run(task, &c, name, args, &key).await {
             Ok(r) => r,
             Err(e) => (format!("电脑操作失败：{e}"), None),
         };

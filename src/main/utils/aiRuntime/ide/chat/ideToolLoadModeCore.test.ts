@@ -127,6 +127,14 @@ describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 		}
 	});
 
+	/** CUA 主入口常驻：开启后直接出现在顶层工具面，避免经 xd:// 二次发现 */
+	it('cua_run_code 锁定为 essential 顶层', () => {
+		expect('cua_run_code' in ESSENTIAL_TOOL_NAMES).toBe(true);
+		expect('cua_run_code' in DISCOVERABLE_TOOL_NAMES).toBe(false);
+		expect(defaultLoadModeForToolName('cua_run_code')).toBe('essential');
+		expect(isMountableUnderXdev({ name: 'cua_run_code' })).toBe(false);
+	});
+
 	/** 剩余外移锁定：档表登记 + essential 名单移除（漏登记即回落 essential 破坏挂载） */
 	it('低频控制面锁定为 discoverable', () => {
 		for (const name of [

@@ -181,7 +181,7 @@ export type SettingsPageProps = {
   onChangeRoleModelSettings: (v: RoleModelSettings) => void;
   botIntegrations: BotIntegrationConfig[];
   onChangeBotIntegrations: (v: BotIntegrationConfig[]) => void;
-  /** 工具能力设置（浏览器引擎 + 电脑操作开关） */
+  /** 工具能力设置（浏览器引擎） */
   capabilitySettings: CapabilitySettings;
   /** 工具能力设置变更 */
   onChangeCapabilitySettings: (v: CapabilitySettings) => void;

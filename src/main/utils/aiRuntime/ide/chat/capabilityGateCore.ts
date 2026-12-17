@@ -1,5 +1,5 @@
 /**
- * 能力工具（外置浏览器 browser / 桌面控制 computer）审批门纯核心：
+ * 能力工具（外置浏览器 browser）审批门纯核心：
  * 一级权限规则（deny 拒绝 > ask 询问 > allow 放行）→ 二级默认闸门（always 档放行，其余逐次询问）。
  * 工具名集合单一真源（isCapabilityGateToolName），无 IO / 无事件，便于单测。
  */
@@ -14,11 +14,8 @@ import {
   resolveToolPermissionFromRules,
 } from './toolPermissionRuleEngine';
 
-/** 能力工具名集合：桌面控制与外置浏览器 */
-const CAPABILITY_GATE_TOOL_NAMES: ReadonlySet<string> = new Set([
-  'computer',
-  'browser',
-]);
+/** 能力工具名集合：外置浏览器 */
+const CAPABILITY_GATE_TOOL_NAMES: ReadonlySet<string> = new Set(['browser']);
 
 /** 能力工具默认闸门动作：pass 放行 / ask 逐次询问 */
 export type CapabilityToolGateAction = 'pass' | 'ask';
@@ -34,19 +31,19 @@ export interface ToolGateDecision {
 export interface CapabilityToolGateInput {
   /** 安全设置快照（含实时规则读取器） */
   safety: InteractionSafetySettings;
-  /** 能力工具名（computer / browser） */
+  /** 能力工具名（browser） */
   toolName: string;
   /** 工具调用形状（规则匹配用，须携带真实调用入参以支持 ruleContent 内容级命中） */
   call: ApprovalToolCall;
 }
 
-/** 是否能力工具名（桌面控制 / 外置浏览器） */
+/** 是否能力工具名（外置浏览器） */
 export function isCapabilityGateToolName(toolName: string): boolean {
   return CAPABILITY_GATE_TOOL_NAMES.has(toolName);
 }
 
 /**
- * 能力工具（桌面 / 浏览器）默认闸门动作：
+ * 能力工具（浏览器）默认闸门动作：
  * always 档（总是执行）放行；rules 与 ask_every_time 档逐次询问。
  */
 export function resolveCapabilityToolGateAction(
@@ -56,15 +53,11 @@ export function resolveCapabilityToolGateAction(
   if (!isCapabilityGateToolName(toolName)) {
     return 'pass';
   }
-  // info 电脑控制默认 always-ask：只有显式 allow 规则可放行，不随 shell 放行策略静默执行
-  if (toolName === 'computer') {
-    return 'ask';
-  }
   return safety.shellPermissionMode === 'always' ? 'pass' : 'ask';
 }
 
 /**
- * 能力工具（桌面 / 浏览器）审批门决策（纯函数）：
+ * 能力工具（浏览器）审批门决策（纯函数）：
  * 一级权限规则（deny 拒绝 > ask 询问 > allow 放行）→ 二级默认闸门（always 档放行，其余逐次询问）。
  * 规则取实时读取器结果，审批卡「始终允许」写入后当轮即生效。
  */
@@ -91,6 +84,6 @@ export function resolveCapabilityToolGateDecision(
   }
   return {
     action: 'ask',
-    reason: `用户未批准此次${toolName === 'computer' ? '桌面' : '浏览器'}操作。`,
+    reason: `用户未批准此次${toolName === 'browser' ? '浏览器' : toolName}操作。`,
   };
 }

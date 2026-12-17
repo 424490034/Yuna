@@ -57,6 +57,8 @@ function AppWindows() {
 
 type MacOSThemeProps = {
   bottom: number;
+  // info 音频可视化主题色
+  visualizationThemeColor?: string;
 };
 
 const MACOS_DESKTOP_SHELL_DELAY_MS = 600;
@@ -85,7 +87,10 @@ const AudioVisualization = lazy(() =>
   })),
 );
 
-const MacOSComp = ({ bottom }: MacOSThemeProps) => {
+const MacOSComp = ({
+  bottom,
+  visualizationThemeColor,
+}: MacOSThemeProps) => {
   const [desktopShellReady, setDesktopShellReady] = React.useState(false);
   const [dockReady, setDockReady] = React.useState(false);
   const [visualReady, setVisualReady] = React.useState(false);
@@ -368,6 +373,7 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
             <AudioVisualization
               variant={macOSAudioVisualizationVariant}
               audioSource={macOSAudioVisualizationAudioSource}
+              themeColor={visualizationThemeColor}
             />
           </Suspense>
         )}

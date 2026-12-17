@@ -216,6 +216,7 @@ export enum IpcMainKey {
 
   // info macOS壁纸设置变更通知
   MacOSSettingsChanged = 'macos-settings-changed',
+  WallpaperAttachConfigChanged = 'wallpaper-attach-config-changed',
   // info macOS快捷方式变更通知
   MacOSQuickDockChanged = 'macos-quick-dock-changed',
 
@@ -332,6 +333,22 @@ export enum IpcMainKey {
   /** 解除 PCM 流订阅（渲染进程 invoke -> 主进程） */
   IdeVoicePcmDetach = 'ide-voice-pcm-detach',
 
+  // ! dsh 插件远端流（Host 服务 async generator 端点）
+  /** 打开一条远端流（渲染进程 invoke -> 主进程；args 末尾由主进程补 signal） */
+  DshRemoteStreamAttach = 'dsh-remote-stream-attach',
+  /** 关闭一条远端流（渲染进程 invoke -> 主进程） */
+  DshRemoteStreamDetach = 'dsh-remote-stream-detach',
+  /** 远端流帧推送（主进程 -> 渲染进程；{streamId,seq,value} 或 {streamId,done,error}） */
+  DshRemoteStreamFrame = 'dsh-remote-stream-frame',
+
+  // ! dsh 共享纹理渲染层桥
+  /** 主进程向渲染层发送共享纹理传输（主进程 -> 渲染层） */
+  SharedTexture = 'dsh-shared-texture',
+  /** 渲染层回传纹理导入结果（渲染层 -> 主进程） */
+  SharedTextureImported = 'dsh-shared-texture-imported',
+  /** 渲染层回传纹理引用释放（渲染层 -> 主进程） */
+  SharedTextureReleased = 'dsh-shared-texture-released',
+
   // ! 桌面应用扫描
   /** 扫描进度推送（主进程 -> 渲染进程） */
   DesktopLnkScanProgress = 'desktop-lnk-scan-progress',
@@ -384,6 +401,10 @@ export enum StoreStorageKey {
   IdeYunaPluginMcpOverrides = 'IDE_YUNA_PLUGIN_MCP_OVERRIDES',
   // info IDE Yuna 插件配置（规范化安装目录 → 插件配置对象）
   IdeYunaPluginConfig = 'IDE_YUNA_PLUGIN_CONFIG',
+  // info IDE Yuna 宿主组合行配置（行 id → 配置对象；如 ui-cua 开关与偏好）
+  IdeYunaHostRowConfig = 'IDE_YUNA_HOST_ROW_CONFIG',
+  // info IDE Yuna 宿主组合行一次性迁移标记（迁移 id → 是否已完成）
+  IdeYunaHostRowConfigMigrations = 'IDE_YUNA_HOST_ROW_CONFIG_MIGRATIONS',
   // info IDE Yuna 插件市场自动更新模式（off/notify/auto）
   IdeYunaPluginAutoUpdate = 'IDE_YUNA_PLUGIN_AUTO_UPDATE',
   // info IDE Yuna dsh 版本豁免（pkg@version → 宿主版线；安装闸门放行记录）

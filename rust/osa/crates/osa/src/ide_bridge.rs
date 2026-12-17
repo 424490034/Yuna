@@ -561,6 +561,20 @@ pub async fn tool_result(c: Call) -> Out {
     Out::Text(answer)
 }
 
+/// 解析宿主 relay 状态响应：ok 返回 status，失败把 error 转成 Err
+fn parse_browser_relay_status(v: &Value) -> Result<Value, String> {
+    if py::truthy(&v["ok"]) {
+        return Ok(v["status"].clone());
+    }
+    Err(py::str_of(&v["error"]))
+}
+
+/// 查询常用浏览器 relay 状态（ensure=true 时由宿主按需拉起中继与升级扩展）
+pub async fn browser_relay_status(ensure: bool) -> Result<Value, String> {
+    let r = call("browser.relayStatus", json!([{"ensure": ensure}])).await?;
+    parse_browser_relay_status(&r)
+}
+
 /// 工具：应答委派线程里的审批请求（IDE 设置为每次询问时，由助手在 SA 侧确认）
 pub async fn tool_approve(c: Call) -> Out {
     let approval = c.arg_str("approval").trim().to_string();
@@ -640,5 +654,21 @@ mod tests {
         // 基线为空（建线程前取指纹失败）时，指纹差异不能当证据，避免误判成已启动
         let act2 = json!({"assistant": 0, "pending": 0, "fp": "10:20:30"});
         assert!(!delegation_started(&act2, ""), "没有基线时指纹不参与判定");
+    }
+
+    #[test]
+    fn parse_relay_status_ok_returns_status() {
+        let r = json!({"ok": true, "status": {"service": {"running": true, "connected": true}, "extension": {"installed": true}, "browser": {"kind": "chrome", "label": "Chrome"}}});
+        let status = parse_browser_relay_status(&r).expect("ok should return status");
+        assert_eq!(status["service"]["connected"], json!(true));
+        assert_eq!(status["extension"]["installed"], json!(true));
+        assert_eq!(status["browser"]["kind"], json!("chrome"));
+    }
+
+    #[test]
+    fn parse_relay_status_error_returns_err() {
+        let r = json!({"ok": false, "error": "relay extension is not connected"});
+        let err = parse_browser_relay_status(&r).expect_err("error should propagate");
+        assert_eq!(err, "relay extension is not connected");
     }
 }

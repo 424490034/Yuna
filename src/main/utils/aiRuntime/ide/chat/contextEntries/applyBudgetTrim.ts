@@ -7,6 +7,7 @@
 import {
   CONTEXT_ENTRY_VERSION,
   type BudgetTrimContextEntry,
+  type BudgetTrimReplacement,
   type ContextEntry,
 } from './types';
 // info 默认 token 估算委托共享核心：CJK 按 1 token/字，避免纯 chars/4 低估 4 倍
@@ -114,6 +115,8 @@ export function createBudgetTrimEntry(
     freedTokens: number;
     trimmedEntryIds: readonly string[];
     placeholder?: string;
+    /** 单条工具结果精确替换列表（缺省仅用 placeholder） */
+    replacements?: readonly BudgetTrimReplacement[];
     createId?: () => string;
     now?: number;
     parentId?: string | null;
@@ -131,6 +134,14 @@ export function createBudgetTrimEntry(
     freedTokens: input.freedTokens,
     trimmedEntryIds: [...input.trimmedEntryIds],
     placeholder: input.placeholder ?? BUDGET_TRIM_PLACEHOLDER,
+    ...(input.replacements && input.replacements.length > 0
+      ? {
+          replacements: input.replacements.map((item) => ({
+            toolCallId: item.toolCallId,
+            output: item.output,
+          })),
+        }
+      : {}),
   };
 }
 

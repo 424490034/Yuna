@@ -1,0 +1,28 @@
+===================================================================
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -171,8 +171,9 @@
+ 	const patches = [...dshLaunch.patches, ...(options.patches ?? []).map((path) => resolve(callerCwd, path))];
+ 	const dshHome = options.dshHome === void 0 ? void 0 : resolve(callerCwd, options.dshHome);
+ 	return {
+-		command: process.execPath,
++		command: options.runtimeExecutable ?? process.execPath,
+ 		args: [
++			...options.runtimeArgs ?? [],
+ 			...dshLaunch.nodeArgs,
+ 			"--profile",
+ 			profile,
+===================================================================
+--- a/lib/types/types.d.ts
++++ b/lib/types/types.d.ts
+@@ -32,6 +32,10 @@
+     dshHome?: string;
+     /** Working directory for the dsh process itself. */
+     processCwd?: string;
++    /** Binary that runs the dsh CLI module (default `process.execPath`). */
++    runtimeExecutable?: string;
++    /** Extra arguments placed before the dsh CLI module path. */
++    runtimeArgs?: string[];
+     /**
+      * The complete child environment, read when {@link HarnessClient.start}
+      * spawns. `undefined` reads the parent env at that time; passing an object

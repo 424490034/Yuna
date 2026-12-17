@@ -62,12 +62,13 @@
   function createMediaDetector(options) {
     var api = options.api;
     var policy = options.policy;
-    var submitService = options.submitService;
     var active = 0;
     var queue = [];
     var lastByTab = new Map();
     var globalStamps = [];
     var submitted = new Map();
+    var dismissed = new Map();
+    var prompting = new Map();
     var inspecting = new Set();
     var requestHeaders = new Map();
 
@@ -79,6 +80,16 @@
       submitted.forEach(function (expiresAt, key) {
         if (expiresAt <= now) {
           submitted.delete(key);
+        }
+      });
+      dismissed.forEach(function (expiresAt, key) {
+        if (expiresAt <= now) {
+          dismissed.delete(key);
+        }
+      });
+      prompting.forEach(function (expiresAt, key) {
+        if (expiresAt <= now) {
+          prompting.delete(key);
         }
       });
       globalStamps = globalStamps.filter(function (item) {
@@ -99,7 +110,12 @@
      */
     function allowInspect(tabId, key) {
       prune();
-      if (submitted.has(key) || inspecting.has(key)) {
+      if (
+        submitted.has(key) ||
+        dismissed.has(key) ||
+        prompting.has(key) ||
+        inspecting.has(key)
+      ) {
         return false;
       }
       if (globalStamps.length >= GLOBAL_MAX_INSPECTIONS) {
@@ -171,7 +187,7 @@
     }
 
     /**
-     * 识别并提交媒体清单
+     * 识别并请求确认媒体清单
      * @param {object} task 任务
      */
     async function inspect(task) {
@@ -205,29 +221,70 @@
           return;
         }
         var sourcePage = task.sourcePage || task.url;
-        var payload = {
-          url: parsed.mediaUrl,
-          filename: policy.buildFilename(sourcePage, task.stream),
-          referrer: task.sourcePage || undefined,
-          userAgent: navigator.userAgent,
-          headers: task.headers,
-          cookies: await submitService.readCookies(parsed.mediaUrl),
-          media: {
-            kind: task.stream,
-            playlistType: parsed.playlistType,
-            masterUrl: parsed.masterUrl,
-            variantCount: parsed.variants ? parsed.variants.length : 0,
-            drm: false,
-            encrypted: false,
-            sourcePage: task.sourcePage || undefined,
-          },
-          submitId: 'media:' + shortHash(key),
-        };
-        var result = await submitService.submitPayload(payload);
-        if (result.ok) {
-          options.setBadge('↓');
-          submitted.set(key, Date.now() + DEDUP_TTL_MS);
+        if (
+          !options.confirmation ||
+          typeof options.confirmation.request !== 'function'
+        ) {
+          dismissed.set(key, Date.now() + DEDUP_TTL_MS);
+          options.setBadge('!');
+          await options.rememberError(
+            'confirmation-unavailable',
+            '媒体下载确认窗口不可用，未创建下载任务',
+          );
+          return;
         }
+        var media = {
+          kind: task.stream,
+          playlistType: parsed.playlistType,
+          masterUrl: parsed.masterUrl,
+          variantCount: parsed.variants ? parsed.variants.length : 0,
+          drm: false,
+          encrypted: false,
+          sourcePage: sourcePage,
+        };
+        var target = global.YunaTakeover.normalizeTarget({
+          url: parsed.mediaUrl,
+          referrer: sourcePage,
+          suggestedFilename: policy.buildFilename(sourcePage, task.stream),
+          mime: '',
+          origin: 'auto',
+        });
+        target.media = media;
+        target.headers = task.headers;
+        target.submitId = 'media:' + shortHash(key);
+        prompting.set(key, Date.now() + DEDUP_TTL_MS);
+        void Promise.resolve()
+          .then(function () {
+            return options.confirmation.request(target);
+          })
+          .then(function (decision) {
+            prompting.delete(key);
+            if (decision && decision.action === 'accepted') {
+              options.setBadge('↓');
+              submitted.set(key, Date.now() + DEDUP_TTL_MS);
+              return;
+            }
+            dismissed.set(key, Date.now() + DEDUP_TTL_MS);
+            if (
+              !decision ||
+              decision.action === 'unavailable' ||
+              decision.action === 'unsupported'
+            ) {
+              return options.rememberError(
+                'confirmation-unavailable',
+                '无法弹出媒体下载确认窗口，未创建下载任务',
+              );
+            }
+            return undefined;
+          })
+          .catch(function () {
+            prompting.delete(key);
+            dismissed.set(key, Date.now() + DEDUP_TTL_MS);
+            return options.rememberError(
+              'confirmation-unavailable',
+              '媒体下载确认窗口异常关闭，未创建下载任务',
+            );
+          });
       } finally {
         inspecting.delete(key);
       }

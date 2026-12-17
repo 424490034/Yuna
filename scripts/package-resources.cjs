@@ -5,6 +5,7 @@
  * platformId 采用 Node 平台名，对应 electron-builder 的 win/mac/linux 字段。
  */
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const core = require('./package-resources-core.cjs');
@@ -54,6 +55,8 @@ function validateExtraResources(options) {
   errors.push(...commonScope.errors, ...platformScope.errors);
 
   const effective = getEffectiveExtraResources(buildConfig, platformId);
+  // info 非 Windows 目标且宿主支持执行位时才校验执行位（Windows 文件系统无法表达执行位）
+  const checkExecutableBit = platformKey !== 'win' && process.platform !== 'win32';
   const checked = [];
   const skipped = [];
 
@@ -67,7 +70,8 @@ function validateExtraResources(options) {
       continue;
     }
     const target = normalizeResourcePath(item.to);
-    const source = normalizeResourcePath(item.from);
+    // info 清单条目支持 ${arch} 模板，比较与落盘检查前按目标架构展开
+    const source = normalizeResourcePath(item.from).replaceAll('${arch}', arch);
 
     const covering = findCoveringEntry(effective, target);
     if (!covering) {
@@ -130,6 +134,164 @@ function validateExtraResources(options) {
             path: filePath,
           }),
         );
+      }
+    }
+
+    // info 可执行位检查：非 Windows 平台要求目标文件带可执行位
+    for (const relative of item.executableFiles ?? []) {
+      const filePath = path.join(sourcePath, relative);
+      let fileStat;
+      try {
+        fileStat = fs.statSync(filePath);
+      } catch {
+        fileStat = null;
+      }
+      if (!fileStat || !fileStat.isFile()) {
+        errors.push(
+          createError('missing-file', `可执行文件缺失: ${relative}（${item.id}）`, {
+            id: item.id,
+            path: filePath,
+          }),
+        );
+        continue;
+      }
+      if (checkExecutableBit && (fileStat.mode & 0o111) === 0) {
+        errors.push(
+          createError('missing-executable-bit', `可执行文件缺少可执行位: ${relative}（${item.id}）`, {
+            id: item.id,
+            path: filePath,
+          }),
+        );
+      }
+    }
+
+    // info 构建记录与校验和检查：版本戳、目标平台与二进制摘要必须一致
+    for (const proof of item.checksumProofs ?? []) {
+      const recordPath = path.join(sourcePath, proof.record);
+      const filePath = path.join(sourcePath, proof.file);
+      let record;
+      try {
+        record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+      } catch {
+        errors.push(
+          createError('record-invalid', `构建记录无法读取: ${proof.record}（${item.id}）`, {
+            id: item.id,
+            path: recordPath,
+          }),
+        );
+        continue;
+      }
+      if (!record || typeof record !== 'object' || Array.isArray(record)) {
+        errors.push(
+          createError('record-invalid', `构建记录不是对象: ${proof.record}（${item.id}）`, {
+            id: item.id,
+            path: recordPath,
+          }),
+        );
+        continue;
+      }
+      for (const field of proof.requiredRecordFields ?? []) {
+        const value = record[field];
+        if (value === undefined || value === null || value === '') {
+          errors.push(
+            createError('record-invalid', `构建记录缺少字段 ${field}: ${proof.record}（${item.id}）`, {
+              id: item.id,
+              path: recordPath,
+            }),
+          );
+        }
+      }
+      const hashField = proof.hashField ?? 'sha256';
+      let actualHash;
+      try {
+        actualHash = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+      } catch {
+        errors.push(
+          createError('missing-file', `校验目标缺失: ${proof.file}（${item.id}）`, {
+            id: item.id,
+            path: filePath,
+          }),
+        );
+        continue;
+      }
+      if (typeof record[hashField] !== 'string' || record[hashField].toLowerCase() !== actualHash) {
+        errors.push(
+          createError('checksum-mismatch', `校验和不一致: ${proof.file}（${item.id}）`, {
+            id: item.id,
+            path: filePath,
+          }),
+        );
+      }
+    }
+
+    // info 应用包回执检查：按回执里的 bundle 目录展开文件与可执行位校验
+    if (item.bundleReceipt) {
+      const receipt = item.bundleReceipt;
+      const recordPath = path.join(sourcePath, receipt.record);
+      let record;
+      try {
+        record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+      } catch {
+        record = undefined;
+      }
+      const value = record && typeof record === 'object' && !Array.isArray(record)
+        ? record[receipt.field]
+        : undefined;
+      if (
+        typeof value !== 'string'
+        || (receipt.pattern !== undefined && !new RegExp(receipt.pattern, 'u').test(value))
+      ) {
+        errors.push(
+          createError('record-invalid', `应用包回执无效: ${receipt.record}（${item.id}）`, {
+            id: item.id,
+            path: recordPath,
+          }),
+        );
+      } else {
+        const expand = (template) => template.replaceAll('${bundle}', value);
+        for (const template of receipt.files ?? []) {
+          const relative = expand(template);
+          const filePath = path.join(sourcePath, relative);
+          let fileStat;
+          try {
+            fileStat = fs.statSync(filePath);
+          } catch {
+            fileStat = null;
+          }
+          if (!fileStat || !fileStat.isFile()) {
+            errors.push(
+              createError('missing-file', `应用包文件缺失: ${relative}（${item.id}）`, {
+                id: item.id,
+                path: filePath,
+              }),
+            );
+          }
+        }
+        for (const template of receipt.executableFiles ?? []) {
+          const relative = expand(template);
+          const filePath = path.join(sourcePath, relative);
+          let fileStat;
+          try {
+            fileStat = fs.statSync(filePath);
+          } catch {
+            fileStat = null;
+          }
+          if (!fileStat || !fileStat.isFile()) {
+            errors.push(
+              createError('missing-file', `应用包可执行文件缺失: ${relative}（${item.id}）`, {
+                id: item.id,
+                path: filePath,
+              }),
+            );
+          } else if (checkExecutableBit && (fileStat.mode & 0o111) === 0) {
+            errors.push(
+              createError('missing-executable-bit', `应用包可执行文件缺少可执行位: ${relative}（${item.id}）`, {
+                id: item.id,
+                path: filePath,
+              }),
+            );
+          }
+        }
       }
     }
   }

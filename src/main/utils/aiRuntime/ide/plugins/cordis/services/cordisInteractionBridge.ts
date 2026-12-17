@@ -186,6 +186,7 @@ export function createCordisUserQuestionAnswerer(
         }),
       html,
       form: parseAskForm(html),
+      questions: request.questions,
       ...(source.agentId
         ? { agentId: source.agentId, agentTitle: source.agentTitle ?? source.agentId }
         : {}),

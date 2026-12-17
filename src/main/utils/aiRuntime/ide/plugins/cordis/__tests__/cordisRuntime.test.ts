@@ -85,12 +85,13 @@ describe('cordisRuntime 生命周期', () => {
     expect(ctxA).toBe(ctxB);
   });
 
-  it('启动后挂载官方能力服务（invariants/sessionProjections/systemPrompt）', async () => {
+  it('启动后挂载官方能力服务（sessionProjections/systemPrompt/ptcRuntime）', async () => {
     await startForTest();
     const ctx = getRootCtx() as unknown as Record<string, unknown>;
-    expect(ctx.invariants).toBeDefined();
     expect(ctx.sessionProjections).toBeDefined();
     expect(ctx.systemPrompt).toBeDefined();
+    expect(ctx.ptcRuntime).toBeDefined();
+    expect(ctx.invariants).toBeUndefined();
   });
 
   it('默认走 bundle 行驱动路径：启动不崩溃且提供官方宿主级服务 dshHomePath', async () => {

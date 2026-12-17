@@ -10,7 +10,7 @@
  * 唯一口径，重新生成 scripts/dsh-host-runtime-packages.json（宿主供包清单）
  * 并把缺失包补进 root package.json dependencies。升级 dsh 版本线后必须重跑。
  *
- * 用法: node scripts/sync-dsh-host-packages.mjs [--dsh-line 0.2.3-alpha.3]
+ * 用法: node scripts/sync-dsh-host-packages.mjs [--dsh-line 0.3.0-rc.2]
  * 退出码: 0=已同步（可能有改动），1=失败
  */
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -20,7 +20,7 @@ import { execFileSync } from 'node:child_process';
 const rootDir = process.cwd();
 const REG = 'https://registry.npmmirror.com';
 const CACHE = join(rootDir, 'node_modules', '.cache', 'dsh-host-sync');
-const DEFAULT_DSH_LINE = '0.2.3-alpha.3';
+const DEFAULT_DSH_LINE = '0.3.0-rc.2';
 
 // ── 参数 ──────────────────────────────────────────────────────────
 let dshLine = DEFAULT_DSH_LINE;
@@ -97,7 +97,8 @@ const NATIVE_SUFFIX = /-(darwin|linux|win32)-(x64|arm64|arm|ia32)(-glibc|-musl)?
 const CLIENT_UI_KEEP = new Set(['primitives', 'renderer', 'settings', 'slots', 'plugin-manager']);
 const EXCLUDE = [
   // CLI Web 前端与应用形态（Yuna 自带 IDE UI，不内嵌官方 Web 壳）
-  /^@deepseek-ai\/dsh-(web|web-app|web-frontend|headless|hmr|cmdline)$/,
+  // dsh-cmdline 为 cua-mcp 独立入口的必需依赖，不得排除
+  /^@deepseek-ai\/dsh-(web|web-app|web-frontend|headless|hmr)$/,
   // 终端/tmux：CLI 应用终端特性
   /^@deepseek-ai\/dsh-(terminal|tmux-context)/,
   // 实验特性全家（inspector/forge/liveshare/ralph/voice/speech bundle 等）
@@ -112,8 +113,6 @@ const EXCLUDE = [
   // client-ui 全家仅保留插件 peer 过的 5 个（其余为官方 Web 壳组件）
   // 注意：用 RegExp 构造插值（正则字面量内 ${} 不生效）
   new RegExp(`^@deepseek-ai/dsh-client-ui-(?!(${[...CLIENT_UI_KEEP].join('|')})$)`),
-  // macOS 专属 cua（win 宿主用不上）
-  /^@deepseek-ai\/dsh-cua-macos$/,
 ];
 const isExcluded = (name) => EXCLUDE.some((re) => re.test(name));
 

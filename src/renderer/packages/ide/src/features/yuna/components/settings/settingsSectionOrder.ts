@@ -36,7 +36,7 @@ export const SETTINGS_TAB_ORDER = {
 	agents: ['agents', 'prompts', 'team', 'bots'],
 	search: ['search', 'browser', 'indexing'],
 	tools: ['builtinTools', 'codeCli', 'languageServers', 'debugAdapters'],
-	externalCalls: ['browser', 'computer', 'tts', 'stt'],
+	externalCalls: ['browser', 'tts', 'stt'],
 } as const;
 
 /**

@@ -7,6 +7,8 @@ import React, {
 import styled from 'styled-components';
 import { AudioSourceProvider } from './hooks/useAudioSource';
 import { useAudioFrequencyLoop } from './hooks/useAudioFrequencyLoop';
+import { useVisualizationThemeColor } from '../../../wallpaper/components/AudioVisualization/hooks/useVisualizationThemeColor';
+import { resolveThemeColor } from '../../../wallpaper/components/AudioVisualization/utils/themeColor';
 import {
   AudioVisualizationVariantKeys,
   AudioFrequencySourceKeys,
@@ -33,6 +35,8 @@ type CanvasRendererProps = {
   style?: CSSProperties;
   // info 封面图片地址
   coverSrc?: string;
+  // info 主题色
+  themeColor: string;
 };
 
 // info 渲染柱状图效果
@@ -41,6 +45,7 @@ const renderBars = (
   width: number,
   height: number,
   data: Uint8Array,
+  rgb: string,
 ) => {
   // info 柱状图数量
   const barCount = 64;
@@ -49,7 +54,7 @@ const renderBars = (
   // info 数据采样间隔
   const step = Math.floor(data.length / barCount) || 1;
 
-  ctx.fillStyle = '#1890ff';
+  ctx.fillStyle = `rgba(${rgb}, 0.95)`;
   for (let i = 0; i < barCount; i++) {
     // info 当前柱子的高度（基于频率数据）
     const barHeight = (data[i * step] / 255) * height * 0.8;
@@ -69,6 +74,7 @@ const renderCircularWave = (
   width: number,
   height: number,
   data: Uint8Array,
+  rgb: string,
 ) => {
   // info 圆心坐标
   const centerX = width / 2;
@@ -80,7 +86,7 @@ const renderCircularWave = (
   // info 数据采样间隔
   const step = Math.floor(data.length / pointCount) || 1;
 
-  ctx.strokeStyle = '#1890ff';
+  ctx.strokeStyle = `rgba(${rgb}, 0.95)`;
   ctx.lineWidth = 2;
   ctx.beginPath();
 
@@ -110,13 +116,14 @@ const renderByVariant = (
   height: number,
   data: Uint8Array,
   variant: AudioVisualizationVariantKeys,
+  rgb: string,
 ) => {
   ctx.clearRect(0, 0, width, height);
 
-  if (variant === AudioVisualizationVariantKeys.D2_9) {
-    renderCircularWave(ctx, width, height, data);
+  if (variant === AudioVisualizationVariantKeys.D2_16) {
+    renderCircularWave(ctx, width, height, data, rgb);
   } else {
-    renderBars(ctx, width, height, data);
+    renderBars(ctx, width, height, data, rgb);
   }
 };
 
@@ -125,6 +132,7 @@ const CanvasRenderer = ({
   variant,
   className,
   style,
+  themeColor,
 }: CanvasRendererProps) => {
   // info Canvas引用
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -136,9 +144,10 @@ const CanvasRenderer = ({
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-      renderByVariant(ctx, canvas.width, canvas.height, data, variant);
+      const color = resolveThemeColor(themeColor, performance.now() / 1000, 0);
+      renderByVariant(ctx, canvas.width, canvas.height, data, variant, color.rgb);
     },
-    [variant],
+    [variant, themeColor],
   );
 
   // info 启动音频频率循环
@@ -173,6 +182,8 @@ export const ManageAudioVisualization = ({
   coverSrc,
   audioSource = AudioFrequencySourceKeys.Microphone,
 }: ManageAudioVisualizationFullProps) => {
+  // info 读取并监听音频可视化主题色配置
+  const themeColor = useVisualizationThemeColor();
   return (
     <AudioSourceProvider source={audioSource}>
       <CanvasRenderer
@@ -180,6 +191,7 @@ export const ManageAudioVisualization = ({
         className={className}
         style={style}
         coverSrc={coverSrc}
+        themeColor={themeColor}
       />
     </AudioSourceProvider>
   );

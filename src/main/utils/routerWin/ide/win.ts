@@ -11,6 +11,7 @@ import {
   attachPreventUnloadConfirm,
   registerYunaHostWindow,
 } from './yunaAppWindow';
+import { trackSharedTextureWindow } from '../../sharedTexture/windows';
 import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
 import { createIdeLoadRecoveryController } from './ideWinLoadRecovery';
 import { resolveIdePackagePageUrl, waitForIdePageOrigin } from './idePageUrl';
@@ -170,6 +171,8 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   });
 
   ideWins.add(ideWin);
+  // info 登记共享纹理呈现窗口（CUA 应用预览经该窗口渲染）
+  trackSharedTextureWindow(ideWin);
   // info 注册 async 宿主窗口身份，async 独立窗口通道凭 yunaWinId 定位窗口
   const yunaWinId = registerYunaHostWindow(ideWin);
   // info 挂载未保存修改关闭确认（渲染层 beforeunload 拦截时弹窗兜底）

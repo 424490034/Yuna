@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { BotWorkspace } from '../types'
 import { OSA_BASE } from '../store'
 import { t } from '../i18n'
@@ -19,12 +19,12 @@ const nodePost = async <T,>(path: string, body: unknown): Promise<T> => {
 
 const base_name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p
 
-// 工作区选择器：候选 = IDE 最近工作区 + 其他 Bot 已绑定的既有工作区；也可以手填绝对路径加进来。
-// 值是绑定列表（Bot 的 workspaces），增删都在本地做，保存时随表单一起提交
+// 工作区选择器：候选 = IDE 最近工作区 + 其他 Bot 已绑定的既有工作区；通过原生文件夹选择器添加绝对路径，
+// 每选择一次追加一个工作区，可连续多次选择。值是绑定列表（Bot 的 workspaces），增删都在本地做，保存时随表单一起提交
 export default function WorkspacePicker({ value, onChange, extraCandidates = [] }: { value: BotWorkspace[]; onChange: (v: BotWorkspace[]) => void; extraCandidates?: { path: string; name: string }[] }) {
   const [cands, setCands] = useState<string[]>([])   // 候选路径（最近的文件夹）
-  const [text, setText] = useState('')
   const [err, setErr] = useState('')
+  const [picking, setPicking] = useState(false)   // 文件夹选择中（防重复触发）
 
   useEffect(() => {
     let live = true
@@ -36,24 +36,34 @@ export default function WorkspacePicker({ value, onChange, extraCandidates = [] 
         const ps = (d.paths || []).concat((d.recents || []).filter(r => r.kind === 'folder').map(r => r.path))
         setCands([...new Set(ps)].slice(0, 30))
       })
-      .catch(() => { if (live) setCands([]) })   // IDE 没连上：候选为空，手填仍然可用
+      .catch(() => { if (live) setCands([]) })   // IDE 没连上：候选为空，文件夹选择器仍然可用
     return () => { live = false }
   }, [])
 
-  const has = (p: string) => value.some(w => w.path.replace(/\\/g, '/').toLowerCase() === p.replace(/\\/g, '/').toLowerCase())
+  const has = useCallback((p: string) => value.some(w => w.path.replace(/\\/g, '/').toLowerCase() === p.replace(/\\/g, '/').toLowerCase()), [value])
   // 候选去重键：IDE 最近工作区与既有工作区可能重叠，统一按归一化路径合并，既有工作区优先（带 Bot 维护过的名字）
   const samePath = (a: string, b: string) => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
   const extra = extraCandidates.filter((e, i) => extraCandidates.findIndex(x => samePath(x.path, e.path)) === i)
   const ideLeftover = cands.filter(p => !extra.some(e => samePath(e.path, p)))
 
-  const add = () => {
-    const p = text.trim()
+  // 打开系统原生文件夹选择器，选中后追加到绑定列表（可连续多次选择）
+  const pick = useCallback(async () => {
+    if (picking) return
+    setPicking(true)
     setErr('')
-    setText('')
-    if (!p) return
-    if (has(p)) { setErr(t('这个工作区已经在列表里了')); return }
-    onChange([...value, { path: p, name: base_name(p) }])
-  }
+    try {
+      const picked = await nodePost<{ ok?: boolean; canceled?: boolean; path?: string }>('/api/ide/workspace/rpc', {
+        action: 'workspace:pickDirectory', args: [],
+      })
+      if (!picked.ok || !picked.path) return   // 用户取消选择
+      if (has(picked.path)) { setErr(t('这个工作区已经在列表里了')); return }
+      onChange([...value, { path: picked.path, name: base_name(picked.path) }])
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setPicking(false)
+    }
+  }, [has, onChange, picking, value])
 
   return (
     <div className="ws-picker">
@@ -67,9 +77,10 @@ export default function WorkspacePicker({ value, onChange, extraCandidates = [] 
         ))}
       </div>
       <div className="env-row">
-        <input value={text} placeholder={t('输入工作区的绝对路径，回车添加')}
-          onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add() } }} />
-        <button className="btn" disabled={!text.trim()} onClick={add}>{t('添加')}</button>
+        <button className="btn" disabled={picking} onClick={pick}>
+          <Icon name="folder" size={16} className="lead" />
+          {t('选择文件夹')}
+        </button>
       </div>
       {err && <div className="error-line">{err}</div>}
       {extra.length > 0 && (

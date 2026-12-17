@@ -285,6 +285,8 @@ pub struct User {
     pub browser: Value,
     pub task_id: Value,
     pub bot_id: Value,
+    /// 任务锁定的浏览器模式：空=未确定，relay=常用浏览器中继，chrome=独立 Chrome（任务级回退后不再切回）
+    pub mode: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -292,6 +294,8 @@ pub struct ChatWin {
     pub window: Value,
     pub browser: Value,
     pub at: f64,
+    /// 对话窗口锁定的浏览器模式（同 User.mode）
+    pub mode: String,
 }
 
 #[derive(Default)]
@@ -331,13 +335,60 @@ pub struct Computer {
 pub struct ClaimGuard {
     c: Arc<Computer>,
     key: String,
-    /// claim_inner 失败或重复占槽（guard 语义上没占到）时不释放，避免误删别人占的槽
+    /// 只有这次 claim 真正插入槽位时为 true；重复占槽 / 已存在时不释放，避免误删别人占的槽
     done: bool,
+}
+impl ClaimGuard {
+    /// 正常结束：异步释放槽位并等待完成（释放后 Drop 不再重复处理）
+    pub async fn release(mut self) {
+        if self.done {
+            self.done = false;
+            self.c.release_key(&self.key).await;
+        }
+    }
 }
 impl Drop for ClaimGuard {
     fn drop(&mut self) {
         if self.done {
+            self.done = false;
             self.c.release_sync(&self.key);
+        }
+    }
+}
+
+/// Worker 生命周期内的电脑槽位持有器：首次窗口工具调用时惰性占槽，后续调用复用同一槽位；
+/// 正常结束调用 release，被取消/panic 时随持有器 Drop 释放，避免每次工具调用结束都释放槽位关掉任务窗口
+pub struct SlotHolder {
+    slot: tokio::sync::Mutex<Option<ClaimGuard>>,
+}
+impl SlotHolder {
+    /// 新建持有器（此时还没有占槽）
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self { slot: tokio::sync::Mutex::new(None) })
+    }
+
+    /// 确保已经占槽：已占时直接复用，未占时才向电脑申请位置
+    pub async fn ensure(
+        self: &Arc<Self>,
+        c: &Arc<Computer>,
+        key: &str,
+        label: &str,
+        on_wait: Option<&(dyn Fn(String) + Sync)>,
+        task_id: Value,
+        bot_id: Value,
+    ) {
+        let mut slot = self.slot.lock().await;
+        if slot.is_some() {
+            return;
+        }
+        *slot = Some(c.claim_guard(key, label, on_wait, task_id, bot_id).await);
+    }
+
+    /// 正常结束：异步释放槽位并等待完成
+    pub async fn release(&self) {
+        let guard = { self.slot.lock().await.take() };
+        if let Some(g) = guard {
+            g.release().await;
         }
     }
 }
@@ -420,13 +471,14 @@ impl Computer {
         task_id: Value,
         bot_id: Value,
     ) -> ClaimGuard {
-        self.claim_inner(key, label, on_wait, task_id, bot_id).await;
-        ClaimGuard { c: self.clone(), key: key.to_string(), done: true }
+        let done = self.claim_inner(key, label, on_wait, task_id, bot_id).await;
+        ClaimGuard { c: self.clone(), key: key.to_string(), done }
     }
 
-    async fn claim_inner(&self, key: &str, label: &str, on_wait: Option<&(dyn Fn(String) + Sync)>, task_id: Value, bot_id: Value) {
+    /// 占槽：这次真正新插入槽位返回 true，已有同 key 槽位返回 false（调用方不再持有重复释放权）
+    async fn claim_inner(&self, key: &str, label: &str, on_wait: Option<&(dyn Fn(String) + Sync)>, task_id: Value, bot_id: Value) -> bool {
         if self.st.lock().users.contains_key(key) {
-            return;
+            return false;
         }
         if !self.can_take(key) {
             self.st.lock().waiting.insert(key.into(), label.into());
@@ -457,11 +509,20 @@ impl Computer {
                 n.await;
             }
         }
-        {
+        let inserted = {
             let mut s = self.st.lock();
-            s.users.entry(key.into()).or_insert(User { label: label.into(), since: py::now(), window: Value::Null, browser: Value::Null, task_id, bot_id });
+            // 排队期间同一个 key 可能已被占用：直接复用已有槽位，不能覆盖掉它的窗口记录
+            if s.users.contains_key(key) {
+                false
+            } else {
+                s.users.insert(key.into(), User { label: label.into(), since: py::now(), window: Value::Null, browser: Value::Null, task_id, bot_id, mode: String::new() });
+                true
+            }
+        };
+        if inserted {
+            self.changed();
         }
-        self.changed();
+        inserted
     }
 
     /// 演示录制：没有任务在用时才能开始，录制期间任务都排队
@@ -502,7 +563,7 @@ impl Computer {
         self.free.notify_waiters();
         if let Some(u) = u.filter(|u| !u.window.is_null()) {
             let me = self.clone();
-            tokio::spawn(async move { me.close_window(u.window, u.browser).await });
+            tokio::spawn(async move { me.close_window(u.window, u.browser, u.mode).await });
         }
         self.backend.on_release(self, key).await;
         self.changed();
@@ -513,7 +574,9 @@ impl Computer {
     fn release_sync(self: &Arc<Self>, key: &str) {
         let me = self.clone();
         let key = key.to_string();
-        tokio::spawn(async move { me.release_key(&key).await });
+        if let Ok(h) = tokio::runtime::Handle::try_current() {
+            h.spawn(async move { me.release_key(&key).await });
+        }
     }
 
     /// 并行数改大了：叫醒排队的
@@ -521,16 +584,27 @@ impl Computer {
         self.free.notify_waiters();
     }
 
-    async fn close_window(self: Arc<Self>, window: Value, browser: Value) {
+    async fn close_window(self: Arc<Self>, window: Value, browser: Value, mode: String) {
         let _a = self.assign.lock().await;
-        let taken: Vec<Value> = {
+        let (taken, taken_windows): (Vec<Value>, Vec<Value>) = {
             let s = self.st.lock();
-            s.users.values().map(|u| u.window.clone()).chain(s.chat_windows.values().map(|c| c.window.clone())).collect()
+            let windows: Vec<Value> = s
+                .users
+                .values()
+                .map(|u| u.window.clone())
+                .chain(s.chat_windows.values().map(|c| c.window.clone()))
+                .filter(|w| !w.is_null())
+                .collect();
+            (windows.iter().map(window_identity).collect(), windows)
         };
-        if taken.contains(&window) {
+        // relay 模式窗口值是 {id, prev} 对象，要与独立 Chrome 的窗口编号按同一标识比较，避免误关仍被别的任务使用的标签页
+        let mine = window_identity(&window);
+        if mine.is_null() || taken.contains(&mine) {
             return;
         }
-        let _ = self.helper_run(&json!({"op": "close_window", "window": window, "browser": browser, "keep": Self::slots()})).await;
+        let _ = self
+            .helper_run(&json!({"op": "close_window", "window": window, "browser": browser, "keep": Self::slots(), "mode": mode, "taken": taken_windows}))
+            .await;
     }
 
     // ---------- 委托给后端的 ----------
@@ -806,6 +880,16 @@ impl Computer {
         err(t!("浏览器控制脚本运行失败"))
     }
 
+    /// 按任务反查锁定的浏览器模式（空=未确定）
+    fn task_mode(&self, s: &State, key: &str) -> String {
+        task_mode_in(s, key)
+    }
+
+    /// 锁定任务的浏览器模式（任务级回退后不再来回切换）
+    fn set_mode(&self, key: &str, mode: &str) {
+        task_mode_set(&mut self.st.lock(), key, mode);
+    }
+
     /// 告诉脚本这次在哪个窗口做（见 cdp_helper.Ctx）
     fn win(&self, key: &str, op: &str) -> Value {
         let s = self.st.lock();
@@ -822,6 +906,16 @@ impl Computer {
         for (k, w) in tasks.iter().chain(chats.iter()) {
             merged.insert(k.clone(), w.clone());
         }
+        let modes: Vec<String> = {
+            let mut out = vec![];
+            for k in merged.keys() {
+                let m = self.task_mode(&s, k);
+                if !m.is_empty() {
+                    out.push(format!("{k}={m}"));
+                }
+            }
+            out
+        };
         let avoid: Vec<Value> = merged.iter().filter(|(k, _)| *k != key).map(|(_, w)| w.clone()).collect();
         let alone = s.controller == "bot" && chats.is_empty() && op != "front";
         if let Some(u) = s.users.get(key) {
@@ -833,22 +927,27 @@ impl Computer {
             };
             return json!({"id": u.window, "browser": u.browser, "avoid": avoid, "keep_front": watched,
                 "front": first && !py::truthy(&watched) && s.controller == "bot",
-                "restart_ok": first && alone && s.users.len() == 1});
+                "restart_ok": first && alone && s.users.len() == 1,
+                "mode": u.mode, "modes": modes});
         }
         let c = s.chat_windows.get(key).cloned().unwrap_or_default();
         let task_wins: Vec<&Value> = tasks.iter().map(|(_, w)| w).collect();
         let mine = if py::truthy(&c.window) && !task_wins.contains(&&c.window) { c.window.clone() } else { Value::Null };
         json!({"id": mine, "browser": if mine.is_null() { Value::Null } else { c.browser.clone() }, "avoid": avoid, "front": true, "router": true,
-               "op": op, "restart_ok": alone && op == "open" && s.users.is_empty()})
+               "op": op, "restart_ok": alone && op == "open" && s.users.is_empty(), "mode": c.mode, "modes": modes})
     }
 
-    fn set_window(&self, key: &str, window: Value, browser: Value) {
+    fn set_window(&self, key: &str, window: Value, browser: Value, mode: &str) {
         let mut s = self.st.lock();
         if let Some(u) = s.users.get_mut(key) {
             u.window = window;
             u.browser = browser;
+            if !mode.is_empty() {
+                u.mode = mode.into();
+            }
         } else if key.starts_with("chat-") {
-            s.chat_windows.insert(key.into(), ChatWin { window, browser, at: py::now() });
+            let mode = if mode.is_empty() { s.chat_windows.get(key).map(|c| c.mode.clone()).unwrap_or_default() } else { mode.into() };
+            s.chat_windows.insert(key.into(), ChatWin { window, browser, at: py::now(), mode });
         }
     }
 
@@ -883,7 +982,11 @@ impl Computer {
                     let w = self.win(key, op);
                     if w["id"].is_null() {
                         let got = self.helper_run(&json!({"op": "window", "win": w})).await?;
-                        self.set_window(key, got["window"].clone(), got.get("browser").cloned().unwrap_or(Value::Null));
+                        let mode = out_mode(&got);
+                        if !mode.is_empty() {
+                            self.set_mode(key, &mode);
+                        }
+                        self.set_window(key, got["window"].clone(), got.get("browser").cloned().unwrap_or(Value::Null), &mode);
                         self.changed();
                     }
                 }
@@ -896,12 +999,19 @@ impl Computer {
                 Ok(o) => o,
                 Err(e) => {
                     if e.0.starts_with("WINDOW_GONE") && attempt == 0 {
-                        self.set_window(key, Value::Null, Value::Null);
+                        self.set_window(key, Value::Null, Value::Null, "");
                         continue;
                     }
                     if let Some(rest) = e.0.strip_prefix("WINDOW_CLOSED") {
-                        self.set_window(key, Value::Null, Value::Null);
+                        self.set_window(key, Value::Null, Value::Null, "");
                         return err(rest.strip_prefix(' ').unwrap_or(rest));
+                    }
+                    // 任务级回退：中继模式中途不可用或不支持的能力，锁定独立 Chrome 后在同一次动作里重试
+                    if attempt == 0 && is_relay_fallback(&e.0) {
+                        self.set_mode(key, "chrome");
+                        self.set_window(key, Value::Null, Value::Null, "chrome");
+                        self.changed();
+                        continue;
                     }
                     if e.0.starts_with("FRONT_BUSY") {
                         let w = e.0.split_whitespace().last().unwrap_or("").to_string();
@@ -916,7 +1026,11 @@ impl Computer {
                     return Err(e);
                 }
             };
-            self.set_window(key, out.get("window").cloned().unwrap_or(Value::Null), out.get("browser").cloned().unwrap_or(Value::Null));
+            let mode = out_mode(&out);
+            if !mode.is_empty() {
+                self.set_mode(key, &mode);
+            }
+            self.set_window(key, out.get("window").cloned().unwrap_or(Value::Null), out.get("browser").cloned().unwrap_or(Value::Null), &mode);
             if py::truthy(&out["window"]) {
                 self.st.lock().recent = (out["window"].clone(), out.get("browser").cloned().unwrap_or(Value::Null));
             }
@@ -950,8 +1064,43 @@ impl Computer {
     }
 }
 
+/// 窗口标识：relay 模式的窗口是 {id, prev} 对象，取其中的标签页 id；独立 Chrome 模式就是浏览器窗口编号本身
+fn window_identity(v: &Value) -> Value {
+    match v {
+        Value::Object(o) => o.get("id").cloned().unwrap_or(Value::Null),
+        other => other.clone(),
+    }
+}
+
 fn s_eq(v: &Value, w: &str) -> bool {
     py::str_of(v) == w
+}
+
+/// 按任务反查锁定的浏览器模式（空=未确定）
+fn task_mode_in(s: &State, key: &str) -> String {
+    if let Some(u) = s.users.get(key) {
+        return u.mode.clone();
+    }
+    s.chat_windows.get(key).map(|c| c.mode.clone()).unwrap_or_default()
+}
+
+/// 把任务锁定的浏览器模式写进任务或对话窗口记录
+fn task_mode_set(s: &mut State, key: &str, mode: &str) {
+    if let Some(u) = s.users.get_mut(key) {
+        u.mode = mode.into();
+    } else if let Some(c) = s.chat_windows.get_mut(key) {
+        c.mode = mode.into();
+    }
+}
+
+/// 从脚本返回里取本次窗口模式（relay / chrome），没有时返回空串
+fn out_mode(v: &Value) -> String {
+    v.get("mode").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// 脚本报错是否属于中继需要任务级回退的错误
+fn is_relay_fallback(error: &str) -> bool {
+    error.starts_with("RELAY_UNAVAILABLE") || error.starts_with("RELAY_UNSUPPORTED")
 }
 
 pub fn join(a: &str, b: &str) -> String {
@@ -966,4 +1115,161 @@ pub fn join(a: &str, b: &str) -> String {
 
 pub fn basename(p: &str) -> String {
     p.rsplit('/').next().unwrap_or(p).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Backend, ChatWin, Computer, ExecResult, R, SlotHolder, State, User, Vnc, is_relay_fallback, out_mode, task_mode_in, task_mode_set,
+        window_identity,
+    };
+    use async_trait::async_trait;
+    use serde_json::{Value, json};
+
+    /// 测试用电脑后端：不启动任何真实服务，只提供占槽/释放所需的最小实现
+    struct Stub;
+
+    /// 临时数据目录和最小配置（本 crate 测试环境里没有仓库根的 config.yaml）
+    fn setup_config() {
+        use std::sync::Once;
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let tmp = std::env::temp_dir().join(format!("osa-computer-test-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(tmp.join("data"));
+            let cfg = tmp.join("config.yaml");
+            std::fs::write(&cfg, "computer:\n  parallel: 3\n").expect("写入测试配置");
+            // SAFETY: 测试进程内首次访问配置前设置环境变量
+            unsafe {
+                std::env::set_var("OSA_ROOT", &tmp);
+                std::env::set_var("OSA_DATA_DIR", tmp.join("data"));
+                std::env::set_var("OSA_CONFIG", &cfg);
+            }
+        });
+    }
+
+    #[async_trait]
+    impl Backend for Stub {
+        fn kind(&self) -> &'static str {
+            "stub"
+        }
+
+        async fn status(&self, _c: &Computer) -> Value {
+            json!({"state": "running"})
+        }
+
+        async fn start(&self, _c: &Computer) -> R<()> {
+            Ok(())
+        }
+
+        async fn pause(&self, _c: &Computer) -> R<()> {
+            Ok(())
+        }
+
+        async fn exec(&self, _c: &Computer, _cmd: &str, _timeout: i64, _stdin: Option<&str>) -> R<ExecResult> {
+            Ok(ExecResult::default())
+        }
+
+        async fn open_vnc(&self, _c: &Computer) -> R<Vnc> {
+            super::err("测试后端没有 VNC")
+        }
+    }
+
+    /// 新建一台只用于槽位测试的电脑
+    fn stub_computer() -> std::sync::Arc<Computer> {
+        Computer::new(1, Box::new(Stub), None)
+    }
+
+    #[test]
+    fn window_identity_uses_tab_id_for_relay_window() {
+        assert_eq!(window_identity(&json!({"id": "PAGEinst.1", "prev": ["PAGEinst.0"]})), json!("PAGEinst.1"));
+        assert_eq!(window_identity(&json!(12)), json!(12));
+        assert!(window_identity(&Value::Null).is_null());
+    }
+
+    #[test]
+    fn relay_fallback_errors_are_prefixed() {
+        assert!(is_relay_fallback("RELAY_UNAVAILABLE 常用浏览器中继当前不可用"));
+        assert!(is_relay_fallback("RELAY_UNSUPPORTED 常用浏览器模式下不支持弹出窗口"));
+        assert!(!is_relay_fallback("WINDOW_GONE"));
+    }
+
+    #[test]
+    fn out_mode_reads_script_mode() {
+        assert_eq!(out_mode(&json!({"mode": "relay"})), "relay");
+        assert_eq!(out_mode(&json!({"mode": "chrome"})), "chrome");
+        assert_eq!(out_mode(&json!({})), "");
+    }
+
+    #[test]
+    fn task_mode_locks_per_task_and_chat_window() {
+        let mut s = State::default();
+        s.users.insert("k1".into(), User::default());
+        assert_eq!(task_mode_in(&s, "k1"), "");
+        task_mode_set(&mut s, "k1", "relay");
+        assert_eq!(task_mode_in(&s, "k1"), "relay");
+        // 任务级回退后锁定独立 Chrome，不再切回
+        task_mode_set(&mut s, "k1", "chrome");
+        assert_eq!(task_mode_in(&s, "k1"), "chrome");
+        s.chat_windows.insert("chat-1".into(), ChatWin::default());
+        task_mode_set(&mut s, "chat-1", "relay");
+        assert_eq!(task_mode_in(&s, "chat-1"), "relay");
+        assert_eq!(task_mode_in(&s, "missing"), "");
+    }
+
+    #[tokio::test]
+    async fn duplicate_claim_guard_does_not_release_existing_slot() {
+        setup_config();
+        let c = stub_computer();
+        let first = c.claim_guard("task-1:w", "任务 #1", None, Value::Null, Value::Null).await;
+        assert!(first.done, "首次占槽应真正插入槽位");
+        {
+            let mut s = c.st.lock();
+            s.users.get_mut("task-1:w").expect("槽位存在").window = json!({"id": "PAGEinst.1", "prev": []});
+        }
+        // 同 key 重复占槽：guard 语义上没占到，不能覆盖已有窗口，也不能在 Drop 时释放
+        let dup = c.claim_guard("task-1:w", "任务 #1", None, Value::Null, Value::Null).await;
+        assert!(!dup.done, "重复占槽不应标记为本次新增");
+        drop(dup);
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        let s = c.st.lock();
+        let u = s.users.get("task-1:w").expect("重复占槽的 guard Drop 不能删掉原槽位");
+        assert_eq!(u.window, json!({"id": "PAGEinst.1", "prev": []}));
+        drop(s);
+        first.release().await;
+        assert!(!c.st.lock().users.contains_key("task-1:w"), "正常释放应移除槽位");
+    }
+
+    #[tokio::test]
+    async fn slot_holder_reuses_slot_across_calls_and_releases_on_drop() {
+        setup_config();
+        let c = stub_computer();
+        let holder = SlotHolder::new();
+        holder.ensure(&c, "task-2:w", "任务 #2", None, Value::Null, Value::Null).await;
+        {
+            let mut s = c.st.lock();
+            s.users.get_mut("task-2:w").expect("首次调用已占槽").window = json!({"id": "PAGEinst.2", "prev": []});
+        }
+        // 同一 Worker 后续调用复用同一槽位：不覆盖窗口、不重复插入
+        holder.ensure(&c, "task-2:w", "任务 #2", None, Value::Null, Value::Null).await;
+        {
+            let s = c.st.lock();
+            assert_eq!(s.users.len(), 1);
+            assert_eq!(s.users.get("task-2:w").expect("槽位复用").window, json!({"id": "PAGEinst.2", "prev": []}));
+        }
+        holder.release().await;
+        assert!(c.st.lock().users.is_empty(), "正常释放后槽位应清空");
+
+        // 取消/panic 场景：持有器未显式 release 就被丢弃，槽位也应释放
+        let holder = SlotHolder::new();
+        holder.ensure(&c, "task-2:w", "任务 #2", None, Value::Null, Value::Null).await;
+        assert!(c.st.lock().users.contains_key("task-2:w"));
+        drop(holder);
+        for _ in 0..30 {
+            if c.st.lock().users.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!c.st.lock().users.contains_key("task-2:w"), "持有器 Drop 应兜底释放槽位");
+    }
 }

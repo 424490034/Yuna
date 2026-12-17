@@ -36,7 +36,7 @@ describe('设置分区顺序常量', () => {
 			'languageServers',
 			'debugAdapters',
 		]);
-		expect(SETTINGS_TAB_ORDER.externalCalls).toEqual(['browser', 'computer', 'tts', 'stt']);
+		expect(SETTINGS_TAB_ORDER.externalCalls).toEqual(['browser', 'tts', 'stt']);
 		for (const tabIds of Object.values(SETTINGS_TAB_ORDER)) {
 			expect(new Set(tabIds).size).toBe(tabIds.length);
 		}

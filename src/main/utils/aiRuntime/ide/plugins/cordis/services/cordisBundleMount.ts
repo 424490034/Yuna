@@ -19,6 +19,7 @@ import { isCordisJsExprMarker, type CordisBundlePatchRow } from '../cordisBaseBu
 import { readRowDisabledExpr } from './cordisBundleOverlay';
 import { getSharedPluginState } from '../../sharedPluginState';
 import { invalidateBundleRowCaches } from '../../pluginClientRuntimeCache';
+import { runInPluginScope } from './cordisServiceHost';
 
 /** Loader 服务面（新版类型面不再声明 ctx.loader，运行时由 Loader 服务提供） */
 interface BundleLoaderService {
@@ -32,6 +33,28 @@ interface BundleLoaderService {
   resolve?(id: string): unknown;
   /** 更新条目（配置热更；volatile-only 直写不重启） */
   update?(id: string, patch: { config?: unknown }): Promise<void>;
+}
+
+/**
+ * 组合行 → Loader 条目选项（id/name/config/disabled/group/inject/isolate 逐项透传）
+ *
+ * 组行语义：`group: true` 时 `config` 是子行数组，子行的 `inject`/`disabled`/`group`
+ * 由官方 EntryGroup 自行校验与挂载——宿主只负责把数据原样交给 Loader。
+ *
+ * @param row 组合行
+ * @returns Loader 条目选项
+ */
+function toLoaderEntry(row: CordisBundlePatchRow): Record<string, unknown> {
+  const disabledExpr = readRowDisabledExpr(row);
+  return {
+    id: row.id,
+    name: row.name,
+    ...(row.config !== undefined ? { config: row.config } : {}),
+    ...(isCordisJsExprMarker(disabledExpr) ? { disabled: disabledExpr } : {}),
+    ...(row.group === true ? { group: true } : {}),
+    ...(row.inject !== undefined ? { inject: row.inject } : {}),
+    ...(row.isolate !== undefined ? { isolate: row.isolate } : {}),
+  };
 }
 
 /** cordis fiber 激活态（2 = ACTIVE） */
@@ -51,6 +74,8 @@ export interface MountedBundleRow {
   id: string;
   /** 行包名（loader.create 的 name，如 @deepseek-ai/dsh-client-ui-plugin-market） */
   name: string;
+  /** 所属组行 id（组内子行记录；顶层行为 undefined） */
+  parentId?: string;
 }
 
 /** 已挂载组合行注册表（id → 行；跨 chunk 共享单例） */
@@ -58,6 +83,49 @@ const mountedRows: Map<string, MountedBundleRow> = getSharedPluginState(
   'cordisBundleMount.mountedRows',
   () => new Map<string, MountedBundleRow>(),
 );
+
+/**
+ * 登记单行及其全部组子行（官方 Loader 条目树语义：组内子行同样是 Loader 条目，
+ * client-modules 扫描条目时覆盖子行声明的 dsh.client 面）
+ *
+ * @param row 组合行
+ * @param parentId 所属组行 id（顶层行 undefined）
+ */
+function registerMountedRowTree(row: CordisBundlePatchRow, parentId?: string): void {
+  mountedRows.set(row.id, {
+    id: row.id,
+    name: row.name,
+    ...(parentId !== undefined ? { parentId } : {}),
+  });
+  if (row.group === true && Array.isArray(row.config)) {
+    for (const child of row.config as CordisBundlePatchRow[]) {
+      if (child && typeof child === 'object' && typeof child.id === 'string' && typeof child.name === 'string') {
+        registerMountedRowTree(child, row.id);
+      }
+    }
+  }
+}
+
+/**
+ * 计算某行的全部后代行 id（卸载组行时成对回收子行登记）
+ *
+ * @param rootId 行 id
+ * @returns 后代行 id 列表（不含自身）
+ */
+function listMountedDescendantIds(rootId: string): string[] {
+  const descendants: string[] = [];
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    for (const row of mountedRows.values()) {
+      if (row.parentId === current) {
+        descendants.push(row.id);
+        queue.push(row.id);
+      }
+    }
+  }
+  return descendants;
+}
 
 /**
  * 列出当前已挂载的组合行（官方 client-modules「宿主半侧扫描已启用的 Loader
@@ -103,8 +171,10 @@ export async function updateBundleRowConfig(
     return false;
   }
   try {
-    await loader.update(rowId, { ...(config !== undefined ? { config } : {}) });
-    await loader.await();
+    await runInPluginScope(rowId, async () => {
+      await loader.update?.(rowId, { ...(config !== undefined ? { config } : {}) });
+      await loader.await();
+    });
     return true;
   } catch (error) {
     aiLogger.warn(
@@ -116,16 +186,24 @@ export async function updateBundleRowConfig(
   }
 }
 
+/** 逐行挂载可选参数 */
+export interface CordisBundleMountOptions {
+  /** 是否在挂载结束后输出未激活告警（缺省 true；行间存在后续依赖的预行传 false 防误报） */
+  quietPending?: boolean;
+}
+
 /**
  * 逐行挂载官方组合行
  *
  * @param ctx cordis 根 Context（须已挂 Loader / profileContext / dshHomePath）
  * @param rows 组合行（dsh-base + overlay 产物）
+ * @param options 挂载可选参数
  * @returns 挂载结果统计
  */
 export async function mountBundleRows(
   ctx: Context,
   rows: readonly CordisBundlePatchRow[],
+  options: CordisBundleMountOptions = {},
 ): Promise<CordisBundleMountResult> {
   const loader = getBundleLoader(ctx);
   if (!loader) {
@@ -134,19 +212,15 @@ export async function mountBundleRows(
   const result: CordisBundleMountResult = { created: [], failed: [] };
   for (const row of rows) {
     // info 布尔禁用行已在组装期剔除；表达式禁用行原样透传（Loader 求值）
-    const disabledExpr = readRowDisabledExpr(row);
     try {
-      await loader.create({
-        id: row.id,
-        name: row.name,
-        ...(row.config !== undefined ? { config: row.config } : {}),
-        ...(isCordisJsExprMarker(disabledExpr) ? { disabled: disabledExpr } : {}),
+      await runInPluginScope(row.id, async () => {
+        await loader.create(toLoaderEntry(row));
+        await loader.await();
       });
-      await loader.await();
       result.created.push(row.id);
       // info 行注册表：client 面发现（plugins:getClientEntries 的 bundle 行并入）与
-      //      源码端点放行共用；卸载时成对移除
-      mountedRows.set(row.id, { id: row.id, name: row.name });
+      //      源码端点放行共用；组行连同子行一并登记，卸载时成对移除
+      registerMountedRowTree(row);
       invalidateBundleRowCaches();
     } catch (error) {
       // info 崩溃隔离：单行失败不阻断其余行（缺包/配置非法是常态，属数据演进）
@@ -173,7 +247,7 @@ export async function mountBundleRows(
       // info 条目读取失败不影响挂载结果统计
     }
   }
-  if (pendingRows.length > 0) {
+  if (!options.quietPending && pendingRows.length > 0) {
     aiLogger.warn(`[cordis] bundle rows 未激活 ${pendingRows.length}/${result.created.length}: ${pendingRows.join(', ')}`);
   }
   aiLogger.info(
@@ -198,9 +272,13 @@ export async function unmountBundleRows(ctx: Context, ids: readonly string[]): P
   let removed = 0;
   for (const id of ids) {
     try {
+      const descendantIds = listMountedDescendantIds(id);
       await loader.remove(id);
       await loader.await();
       mountedRows.delete(id);
+      for (const descendantId of descendantIds) {
+        mountedRows.delete(descendantId);
+      }
       invalidateBundleRowCaches();
       removed += 1;
     } catch (error) {

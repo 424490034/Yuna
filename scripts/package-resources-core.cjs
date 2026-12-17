@@ -86,7 +86,7 @@ function findManifestIdByTarget(manifest, target) {
 function validateManifest(manifest) {
   const errors = [];
   const seenIds = new Set();
-  const seenTargets = new Map();
+  const seenTargets = new Set();
 
   for (const item of manifest) {
     if (!item || typeof item.id !== 'string' || !item.id.trim()) {
@@ -106,13 +106,18 @@ function validateManifest(manifest) {
       );
       continue;
     }
-    if (seenTargets.has(target)) {
+    // info 同一安装目标允许按互斥平台分别登记（如平台级 binaries 目录），平台集合相同才视为重复
+    const platformSignature = Array.isArray(item.platforms)
+      ? [...item.platforms].sort().join(',')
+      : '*';
+    const targetKey = `${target}::${platformSignature}`;
+    if (seenTargets.has(targetKey)) {
       errors.push(
         createError('duplicate-manifest', `资源清单安装目标重复: ${target}`, { id: item.id }),
       );
       continue;
     }
-    seenTargets.set(target, item.id);
+    seenTargets.add(targetKey);
   }
 
   return errors;

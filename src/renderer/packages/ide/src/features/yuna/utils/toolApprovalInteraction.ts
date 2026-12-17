@@ -15,8 +15,9 @@ const HIGH_RISK_APPROVAL_TOOLS: ReadonlySet<string> = new Set([
   'run_command',
   'terminal',
   'debug',
-  'computer',
   'browser',
+  'cua_run_code',
+  'cua',
   'delete_path',
   'move_path',
 ]);

@@ -802,6 +802,18 @@ const startGatewayTask = async (win: BrowserWindow | null): Promise<void> => {
   await deploySkillsAndStartGateway(target);
 };
 
+/** 启动 osa-server 常驻进程：不依赖 Super Agent 窗口，确保定时任务调度器持续运行 */
+const startOsaServerTask = async (): Promise<void> => {
+  const { ensureOsaServer } = await import(
+    './utils/osa/serverHost/osaServerHost'
+  );
+  const port = await ensureOsaServer();
+  if (port === null) {
+    throw new Error('osa-server 启动失败（二进制缺失或端口未就绪）');
+  }
+  log.info(`[osa-host] osa-server 已就绪，端口 ${port}`);
+};
+
 /**
  * 构建主进程通用延后任务：daemon/Gateway/LSP/依赖扫描与预热统一在首帧后执行。
  * 顺序保证网络预热先于 Gateway、二进制依赖扫描先于 Gateway。
@@ -841,12 +853,45 @@ const createSharedDeferredTasks = (
   },
   { name: 'start-gateway', phase: 'deferred', run: () => startGatewayTask(win) },
   {
+    name: 'start-osa-server',
+    phase: 'deferred',
+    run: startOsaServerTask,
+    retry: DEFERRED_TASK_RETRY,
+  },
+  {
     name: 'scan-desktop-lnk-tray',
     phase: 'deferred',
     run: scanDesktopLnkTrayTask,
     retry: DEFERRED_TASK_RETRY,
   },
 ];
+
+/**
+ * 构建实时流与远端桥接 IPC 注册任务（主窗口与 IDE 调试会话共用）
+ *
+ * 含 PCM 流、MCP 状态、dsh 远端流与 CUA 共享纹理回执：IDE 调试会话若漏注册，
+ * 客户端插件的远端流调用会报 No handler registered 且共享纹理回执无接收方。
+ */
+const createLiveStreamIpcTask = (): StartupTask => ({
+  name: 'register-live-stream-ipc',
+  phase: 'critical',
+  run: async () => {
+    // info PCM 流与 MCP 状态改走 IPC 推送，替代每窗口常驻 SSE 长连接
+    const [{ registerPcmStreamIpc }, mcpStatus, dshRemoteStream, sharedTextureRuntime] = await Promise.all([
+      import('./utils/aiRuntime/ide/voice/pcmStreamIpc'),
+      import('./utils/nodeServer/server/ai/mcpStatusEvents'),
+      import('./utils/aiRuntime/ide/plugins/cordis/dshRemoteStreamIpc'),
+      import('./utils/sharedTexture/runtime'),
+    ]);
+    registerPcmStreamIpc();
+    mcpStatus.registerMcpStatusIpc();
+    mcpStatus.initMcpStatusBroadcast();
+    // info dsh 插件远端流（Host 服务 async generator）同样走 IPC 推送
+    dshRemoteStream.registerDshRemoteStreamIpc();
+    // info CUA 共享纹理：渲染层导入回执 IPC 与窗口/GPU 生命周期清理
+    sharedTextureRuntime.registerSharedTextureRuntime();
+  },
+});
 
 /** 启动任务状态变更日志：延迟项可在日志中观测，不会变成孤儿 */
 const logStartupTaskStatus = (state: StartupTaskState): void => {
@@ -1112,20 +1157,8 @@ const createWindow = async () => {
         registerScanProgressIpc();
       },
     },
-    {
-      name: 'register-live-stream-ipc',
-      phase: 'critical',
-      run: async () => {
-        // info PCM 流与 MCP 状态改走 IPC 推送，替代每窗口常驻 SSE 长连接
-        const [{ registerPcmStreamIpc }, mcpStatus] = await Promise.all([
-          import('./utils/aiRuntime/ide/voice/pcmStreamIpc'),
-          import('./utils/nodeServer/server/ai/mcpStatusEvents'),
-        ]);
-        registerPcmStreamIpc();
-        mcpStatus.registerMcpStatusIpc();
-        mcpStatus.initMcpStatusBroadcast();
-      },
-    },
+    // info 主窗口与 IDE 调试会话共用实时流 IPC 注册任务
+    createLiveStreamIpcTask(),
     {
       name: 'register-ipc-handlers',
       phase: 'critical',
@@ -1396,6 +1429,8 @@ const createIdeDebugSession = async () => {
       phase: 'critical',
       run: restoreLocalModelFfmpegTask,
     },
+    // info 与主窗口会话一致：注册实时流 IPC（dsh 远端流/共享纹理回执等）
+    createLiveStreamIpcTask(),
     {
       name: 'connect-database',
       phase: 'critical',

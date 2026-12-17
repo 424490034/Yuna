@@ -19,6 +19,7 @@ import {
   AudioFrequencySource,
   AudioFrequencySourceKeys,
 } from '../../../components/AudioVisualization/types/audioFrequencyConsts';
+import { AudioVisualizationVariantKeys } from '../../../components/AudioVisualization/consts/types';
 import {
   useMacOSSettingsQuery,
   useMacOSSettingsUpdate,
@@ -319,10 +320,13 @@ export const MacOSSettingsProvider: React.FC<MacOSSettingsProviderProps> = ({
     () => !!settings?.audioVisualizationEnabled,
     [settings?.audioVisualizationEnabled],
   );
-  const audioVisualizationVariant = useMemo(
-    () => settings?.audioVisualizationVariant || 'D2_2',
-    [settings?.audioVisualizationVariant],
-  );
+  // info 仅接受当前可选变体，旧版本已移除的变体回退到环绕柱状图
+  const audioVisualizationVariant = useMemo(() => {
+    const raw = settings?.audioVisualizationVariant;
+    const validValues = Object.values(AudioVisualizationVariantKeys) as string[];
+    if (raw && validValues.includes(raw)) return raw;
+    return AudioVisualizationVariantKeys.D2_2;
+  }, [settings?.audioVisualizationVariant]);
   const audioVisualizationAudioSource = useMemo(
     () =>
       (settings?.audioVisualizationAudioSource ||

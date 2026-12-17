@@ -13,7 +13,7 @@ The window is visible on the user desktop, so the user can watch and take over a
 When to use this tool:
 - Static page content, docs or article text: try read / web fetch first, and reach for browser actions only when plain reading cannot deliver.
 - Use browser automation for JavaScript execution, authenticated sessions, and scripted or repeatable interaction with web pages.
-- Use computer control for native desktop apps and OS-level UI that a browser tab cannot reach. Use askUserQuestion when the user must choose between materially different options or clarify intent before you act.
+- Use Computer Use (`cua` / `cua_run_code`) for native desktop apps and OS-level UI that a browser tab cannot reach. Use askUserQuestion when the user must choose between materially different options or clarify intent before you act.
 - Open a tab before using it directly; listing tabs does not create one.
 
 Actions (action):

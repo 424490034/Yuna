@@ -101,8 +101,6 @@ export function useComposerAtMention(
 		layoutMode?: 'agent' | 'editor';
 		/** editor 布局下左侧当前预览的文件（相对路径） */
 		editorPreviewFile?: string;
-		/** 电脑操作开关（开启时 @ 菜单提供「电脑操作」提及项） */
-		computerEnabled?: boolean;
 		/** 外置浏览器引擎开关（开启时 @Browser 跳过内置浏览器查询，仅提示模型走外置浏览器） */
 		browserExternal?: boolean;
 		/** 模型与角色补全数据源（AH4；模型条目 + 辅助角色分配，缺省不提供模型分类） */
@@ -281,7 +279,6 @@ export function useComposerAtMention(
 			buildStaticAtMenuItems({
 				currentThreadTitle: opts.currentThreadTitle,
 				workspaceOpen: opts.workspaceOpen,
-				computerEnabled: opts.computerEnabled === true,
 				browserExternal: opts.browserExternal === true,
 				// info 未加载时传 undefined：保持默认副标题且不显示下钻箭头
 				browserPagesCount: browserTabsLoaded ? browserTabs.length : undefined,
@@ -290,7 +287,6 @@ export function useComposerAtMention(
 		[
 			opts.currentThreadTitle,
 			opts.workspaceOpen,
-			opts.computerEnabled,
 			opts.browserExternal,
 			opts.modelMenuSource,
 			browserTabsLoaded,
@@ -1118,8 +1114,8 @@ export function useComposerAtMention(
 				closeAtMenu();
 				return;
 			}
-			// info 静态提及视觉 tag（Branch/Files/电脑操作）：展示 tag 化，wire 仍为原文本 token
-			if (item.id === 'branch' || item.id === 'computer') {
+			// info 静态提及视觉 tag（Branch/Files）：展示 tag 化，wire 仍为原文本 token
+			if (item.id === 'branch') {
 				applyStaticTagInsert(root, item.label, item.insertText, h);
 				closeAtMenu();
 				return;

@@ -11,6 +11,23 @@ import type { Request, Response } from 'express';
 
 jest.mock('./chatRpc', () => ({ runChatRpcAction: jest.fn(async () => ({ ok: true, id: 't-1' })) }));
 jest.mock('../../../routerWin/ide/win', () => ({ getIdeWin: jest.fn(), openIdeWin: jest.fn() }));
+/** relay 就绪准备替身 */
+const mockEnsureBrowserRelayReady = jest.fn(async () => ({
+	engineVersion: '19.2.1',
+	engineBuild: '2.4.0+test',
+}));
+/** relay 状态读取替身 */
+const mockReadBrowserRelayStatus = jest.fn(async () => ({
+	service: { url: 'http://127.0.0.1:9224', running: true, connected: true },
+	extension: { installed: true, dir: 'C:\\relay', needsUpdate: false, needsReload: false },
+	upgrade: { action: 'none', reason: 'in-sync', autoReload: false },
+	browser: { kind: 'chrome', label: 'Chrome' },
+}));
+jest.mock('./browserRelayEnsure', () => ({ ensureBrowserRelayReady: mockEnsureBrowserRelayReady }));
+jest.mock('../../../aiRuntime/ide/browser/browserRelayCore', () => ({
+	readBrowserRelayStatus: mockReadBrowserRelayStatus,
+	resolveBrowserRelayEngineBuild: jest.fn(() => '2.4.0+test'),
+}));
 
 import { runChatRpcAction } from './chatRpc';
 import { getIdeWin, openIdeWin } from '../../../routerWin/ide/win';
@@ -189,4 +206,42 @@ it('chat.activity 只给工作区时回指纹基线（不查线程）', async ()
 	expect(payload?.assistant).toBe(0);
 	expect((payload?.fp ?? '').length).toBeGreaterThan(0);
 	expect(runChatRpcActionMock).not.toHaveBeenCalled();
+});
+
+it('browser.relayStatus 默认先准备中继并返回精简状态', async () => {
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, { action: 'browser.relayStatus', args: [] });
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	expect(mockEnsureBrowserRelayReady).toHaveBeenCalledTimes(1);
+	expect(mockReadBrowserRelayStatus).toHaveBeenCalledWith('19.2.1', { engineBuild: '2.4.0+test' });
+	expect((res as unknown as { payload?: unknown }).payload).toEqual({
+		ok: true,
+		status: {
+			service: { url: 'http://127.0.0.1:9224', running: true, connected: true },
+			extension: { installed: true, needsUpdate: false, needsReload: false },
+			browser: { kind: 'chrome', label: 'Chrome' },
+		},
+	});
+});
+
+it('browser.relayStatus ensure=false 时只读状态不触发准备', async () => {
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, { action: 'browser.relayStatus', args: [{ ensure: false }] });
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	expect(mockEnsureBrowserRelayReady).not.toHaveBeenCalled();
+	expect(mockReadBrowserRelayStatus).toHaveBeenCalledWith(undefined, { engineBuild: '2.4.0+test' });
+});
+
+it('browser.relayStatus 准备失败时返回 ok:false 与错误信息', async () => {
+	mockEnsureBrowserRelayReady.mockRejectedValueOnce(new Error('relay-boom'));
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, { action: 'browser.relayStatus', args: [] });
+
+	await MIDDLEWARE(req, res, () => undefined);
+
+	expect((res as unknown as { payload?: unknown }).payload).toEqual({ ok: false, error: 'relay-boom' });
 });

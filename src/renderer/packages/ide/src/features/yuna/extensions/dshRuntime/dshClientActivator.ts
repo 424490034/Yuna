@@ -213,10 +213,7 @@ function packageDirNameOfEntryUrl(entryUrl: string): string {
 }
 
 /**
- * 按候选包名解析模块 id（匹配档位从精确到模糊，同档多命中视为歧义不绑定）
- *
- * 档位顺序：精确相等 → 作用域路径末段（`/name`）→ 短横线后缀（`-name`）；
- * 全部候选先走完一个档位再进入下一档，避免模糊命中抢在更可靠候选之前。
+ * 按候选包名解析模块 id（精确优先，其次作用域路径末段与短横线后缀；同档多命中视为歧义不绑定）
  *
  * @param registeredIds 已求值模块 id 清单
  * @param candidates 候选包名（按优先级）
@@ -227,6 +224,8 @@ function resolveModuleIdByCandidates(
   candidates: readonly string[],
 ): string | undefined {
   const names = [...new Set(candidates.filter((name) => name.length > 0))];
+  // info 匹配档位从精确到模糊：全部候选的精确/作用域路径匹配先于短横线模糊匹配，
+  //      任一档位出现多个命中即按歧义终止，避免模糊命中抢在更可靠候选之前
   const tiers: Array<(id: string, name: string) => boolean> = [
     (id, name) => id === name,
     (id, name) => id.endsWith(`/${name}`),
@@ -249,6 +248,30 @@ function resolveModuleIdByCandidates(
     }
   }
   return undefined;
+}
+
+/**
+ * 构造缺省客户端配置面（官方 apply(ctx, config) 的响应式字段读取兼容）
+ *
+ * 官方客户端插件经 schemastery 解析后的配置字段提供 `.get()` 读取（如
+ * dsh-app-cast 的 reconnectDelayMs）；宿主未提供行配置时字段读取返回 undefined，
+ * 插件回落自身缺省值，避免 `config.reconnectDelayMs.get()` 触发空引用。
+ *
+ * @returns 配置代理对象
+ */
+function createDefaultClientConfig(): Record<string, unknown> {
+  return new Proxy({} as Record<string, unknown>, {
+    get: (target, prop): unknown => {
+      if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
+      // info 任意配置字段：暴露响应式读取面（value 缺省由插件自行回落）
+      return { get: (): unknown => undefined };
+    },
+  });
 }
 
 /** 激活记录（插件 id → 最近一次结果；诊断全局读取） */
@@ -306,7 +329,10 @@ export async function activateDshClientModule(
   const registeredIds = listDshPluginModuleIds();
   const packageDirName = packageDirNameOfEntryUrl(entryUrl);
   const moduleName = pluginModuleNameOf(pluginId);
-  const namedModuleId = resolveModuleIdByCandidates(registeredIds, [moduleName, packageDirName]);
+  const namedModuleId = resolveModuleIdByCandidates(
+    registeredIds,
+    [moduleName, packageDirName],
+  );
   const claimedModuleIds = new Set(dshModuleIdByPluginId.values());
   const unclaimedFreshIds = registeredIds.filter((id) => !before.has(id) && !claimedModuleIds.has(id));
   const freshModuleId = unclaimedFreshIds.length === 1 ? unclaimedFreshIds[0] : undefined;
@@ -366,7 +392,9 @@ export async function activateDshClientModule(
     };
   }
   const syncedActivation = ownSchema ? undefined : configEntry.activate();
-  const pluginConfig = ownSchema ? resolveClientOwnConfig(resolved, options?.config) : syncedActivation;
+  const pluginConfig =
+    (ownSchema ? resolveClientOwnConfig(resolved, options?.config) : syncedActivation) ??
+    createDefaultClientConfig();
   const bundle = createDshPluginContext(pluginId);
   // info 官方 ConfigForms ctx.effect 语义：configForms controller 随插件上下文回收。
   //      并入 bundle disposers（apply 成功路径随插件注销成组回收；apply 抛错路径同步回收）
@@ -377,9 +405,15 @@ export async function activateDshClientModule(
     syncedActivationByPluginId.set(pluginId, { entry: configEntry, activation: syncedActivation });
   }
   try {
-    invoke(bundle.ctx, pluginConfig);
+    // info 调用插件入口（对象导出经自有 apply、函数导出按构造/直调），透传同步配置或响应式缺省配置面；
+    //      官方 apply 可为异步（CUA 客户端 await 挂载 remote 与权限面板）：等待装配完成，返回的释放器并入插件级 disposers
+    const applyResult = invoke(bundle.ctx, pluginConfig);
+    const disposer = await Promise.resolve(applyResult);
+    if (typeof disposer === 'function') {
+      bundle.disposers.push(disposer as () => void);
+    }
   } catch (error) {
-    // info 调用抛错按激活失败处理：已注册的槽位贡献一并回收
+    // info 调用抛错/异步 reject 按激活失败处理：已注册的槽位贡献与同步配置激活一并回收
     if (syncedActivation) {
       configEntry.release(syncedActivation);
     }

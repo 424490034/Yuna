@@ -3,7 +3,6 @@
 // info 只读判定与 worker 侧共用同一份动作分档策略，保证两侧结论一致
 // info 审批卡动作摘要（完整动作链 + 关键风险入参）实现于 capabilityActionSummary，本文件合并导出
 
-import { isReadOnlyComputerAction } from '../../../ai/tools/ide/computerActionPolicy';
 import type { CapabilitySettings } from '../../../../../shared/ide/capabilitySettings';
 
 // info 动作摘要公开入口：能力工具注册与审批卡共用同一份文案生成逻辑
@@ -15,8 +14,6 @@ export { chainActionLabels } from './capabilityActionLabels';
 export interface CapabilityToolPlan {
   /** 是否注册外置浏览器工具 */
   browserTool: boolean;
-  /** 是否注册电脑操作工具 */
-  computerTool: boolean;
 }
 
 /** 模型可见内容块（文本） */
@@ -38,7 +35,7 @@ export type ModelToolContent = {
   value: Array<ModelTextPart | ModelFilePart>;
 };
 
-/** 依据能力设置解析工具注册计划（引擎互斥 + 电脑操作开关） */
+/** 依据能力设置解析工具注册计划 */
 export function resolveCapabilityToolPlan(
   settings: CapabilitySettings,
   options?: { forceBuiltinBrowser?: boolean }
@@ -46,15 +43,11 @@ export function resolveCapabilityToolPlan(
   return {
     // info Edge 内嵌浏览器窗口始终使用内置 webview，不受全局外置引擎设置影响
     browserTool: options?.forceBuiltinBrowser ? false : settings.browserEngine === 'external',
-    computerTool: settings.computerEnabled === true,
   };
 }
 
 /** 判定能力调用是否只读（决定审批分档） */
 export function isReadOnlyCapabilityCall(toolName: string, params: unknown): boolean {
-  if (toolName === 'computer') {
-    return isReadOnlyComputerAction(params);
-  }
   if (toolName === 'browser') {
     return isReadOnlyBrowserAction(params);
   }

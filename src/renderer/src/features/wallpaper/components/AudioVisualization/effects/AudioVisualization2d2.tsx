@@ -11,6 +11,10 @@ import { Canvas, CanvasWrapper } from '../styles';
 import type { CommonProps } from '../consts/types';
 import type { CanvasSize } from '../utils/canvas';
 import { avgRange, energy01 } from '../utils/audio';
+import {
+  applyThemeColorVars,
+  resolveThemeColor,
+} from '../utils/themeColor';
 import initBgcSrc from '../../../../../assets/audio-visualization/main_bgc.png';
 import { useDesktopWallpaperDetail } from '../../../../videoDesktop/apis/list';
 import { useWallpaperMediaConfigContext } from '../../../providers/useWallpaperMediaConfig';
@@ -18,10 +22,10 @@ import './AudioVisualization2d2.css';
 
 type Props = CommonProps & {
   coverSrc?: string;
+  themeColor?: string;
 };
 
 const ACTIVE_HOLD_MS = 450;
-const COLOR_UPDATE_INTERVAL = 4;
 const ACTIVE_FPS = 60;
 const SILENT_FPS = 20;
 const TAU = Math.PI * 2;
@@ -31,6 +35,7 @@ export const AudioVisualization2d2 = ({
   className,
   style,
   coverSrc: propCoverSrc,
+  themeColor,
 }: Props) => {
   const { wallpaperId, control, refreshControl, wallpaperDataRef } =
     useWallpaperMediaConfigContext();
@@ -79,7 +84,8 @@ export const AudioVisualization2d2 = ({
     w: 2 * (window.devicePixelRatio || 1),
     color: undefined as CanvasGradient | undefined,
     isEffectEnhance: true,
-    offset: 0,
+    // info 动画时间（秒）
+    time: 0,
     dots: [] as number[],
     dotDropSpeed: 2,
     rotation: 0,
@@ -107,18 +113,20 @@ export const AudioVisualization2d2 = ({
     const ctx = stateRef.current.ctx ?? canvas.getContext('2d');
     if (!ctx) return;
     const s = stateRef.current;
-    const hue = s.offset % 360;
+    const c0 = resolveThemeColor(themeColor, s.time, 0);
+    const c1 = resolveThemeColor(themeColor, s.time, 180);
+    const c2 = resolveThemeColor(themeColor, s.time, 90);
     const g = ctx.createLinearGradient(
       canvas.width / 2,
       canvas.height / 2 - 10,
       canvas.width / 2,
       canvas.height / 2 - 150,
     );
-    g.addColorStop(0, `hsl(${hue}, 100%, 55%)`);
-    g.addColorStop(0.5, `hsl(${(hue + 180) % 360}, 100%, 55%)`);
-    g.addColorStop(1, `hsl(${(hue + 90) % 360}, 100%, 55%)`);
+    g.addColorStop(0, `rgba(${c0.rgb}, 1)`);
+    g.addColorStop(0.5, `rgba(${c1.rgb}, 1)`);
+    g.addColorStop(1, `rgba(${c2.rgb}, 1)`);
     s.color = g;
-  }, []);
+  }, [themeColor]);
 
   const onResize = useCallback(
     (size: CanvasSize) => {
@@ -182,10 +190,10 @@ export const AudioVisualization2d2 = ({
         if (nowMs - s.lastRenderMs < 1000 / targetFps) return;
         s.lastRenderMs = nowMs;
 
-        s.offset = (s.offset + 1) % 360;
-        if (s.offset % COLOR_UPDATE_INTERVAL === 0) {
-          setColor();
-        }
+        s.time = nowMs / 1000;
+        setColor();
+        const themeStyle = resolveThemeColor(themeColor, s.time, 0);
+        applyThemeColorVars(wrapperRef.current, themeStyle);
 
         s.rotation += 0.05 + bassEnergy * 0.2;
         const scale = 1 + bassEnergy * 0.15;
@@ -205,7 +213,7 @@ export const AudioVisualization2d2 = ({
 
         if (hasRecentSound) {
           ctx.shadowBlur = 10;
-          ctx.shadowColor = `hsl(${s.offset % 360}, 100%, 50%)`;
+          ctx.shadowColor = `rgba(${themeStyle.rgb}, 0.55)`;
         } else {
           ctx.shadowBlur = 0;
         }
@@ -257,11 +265,13 @@ export const AudioVisualization2d2 = ({
 
         ctx.stroke();
 
+        const dotColor = resolveThemeColor(themeColor, s.time, 180);
+        const dotStyle = `rgba(${dotColor.rgb}, 0.95)`;
         ctx.beginPath();
-        ctx.fillStyle = `hsl(${(s.offset + 180) % 360}, 100%, 85%)`;
+        ctx.fillStyle = dotStyle;
         if (hasRecentSound) {
           ctx.shadowBlur = 5 * s.dpr;
-          ctx.shadowColor = `hsl(${(s.offset + 180) % 360}, 100%, 85%)`;
+          ctx.shadowColor = dotStyle;
         } else {
           ctx.shadowBlur = 0;
         }
@@ -281,14 +291,13 @@ export const AudioVisualization2d2 = ({
         }
         ctx.fill();
       },
-      [setColor, setPlaying],
+      [setColor, setPlaying, themeColor],
     ),
   );
 
   useEffect(() => {
     setColor();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [setColor]);
 
   const stageClassName = useMemo(() => {
     const classNames = ['AudioVisualization2d2'];

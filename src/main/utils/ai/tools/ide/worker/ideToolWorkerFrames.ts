@@ -1,5 +1,5 @@
 // info IDE worker 帧处理：call / describe / dispose / cancel / ping 分发
-// info 能力工具（外置浏览器 / 电脑操作）与常驻文件套件走独立处理器与独立会话设置
+// info 能力工具（外置浏览器）与常驻文件套件走独立处理器与独立会话设置
 
 import { toolWireSchema } from '@oh-my-pi/pi-ai';
 import type { IdeToolVendorTool } from '@oh-my-pi/pi-coding-agent';
@@ -7,8 +7,6 @@ import type { IdeToolVendorTool } from '@oh-my-pi/pi-coding-agent';
 import {
   BROWSER_CAPABILITY_DESCRIPTION,
   BROWSER_CAPABILITY_PARAMETERS,
-  COMPUTER_CAPABILITY_DESCRIPTION,
-  COMPUTER_CAPABILITY_PARAMETERS,
 } from '../capabilityToolCatalog';
 import {
   isIdeCapabilityToolName,
@@ -51,16 +49,11 @@ interface CapabilityToolContract {
  * 取能力工具静态契约（只读引用能力目录常量，不复制）。
  * info 描述与参数为静态契约，不随会话变化，故无需构造能力处理器。
  */
-function getCapabilityToolContract(toolName: IdeCapabilityToolName): CapabilityToolContract {
-  return toolName === 'browser'
-    ? {
-        description: BROWSER_CAPABILITY_DESCRIPTION,
-        parameters: BROWSER_CAPABILITY_PARAMETERS,
-      }
-    : {
-        description: COMPUTER_CAPABILITY_DESCRIPTION,
-        parameters: COMPUTER_CAPABILITY_PARAMETERS,
-      };
+function getCapabilityToolContract(_toolName: IdeCapabilityToolName): CapabilityToolContract {
+  return {
+    description: BROWSER_CAPABILITY_DESCRIPTION,
+    parameters: BROWSER_CAPABILITY_PARAMETERS,
+  };
 }
 
 /**
@@ -173,7 +166,7 @@ export function createFrameHandlers(context: WorkerFrameContext): {
   ): Promise<void> => {
     if (isIdeCapabilityToolName(toolName)) {
       // info 能力工具描述与参数为静态契约：直接取目录常量
-      // info 不构造能力处理器（桌面控制器等外部资源会被遗弃泄漏，且 describe 每次刷新都会发生）
+      // info 不构造能力处理器（外部资源会被遗弃泄漏，且 describe 每次刷新都会发生）
       const contract = getCapabilityToolContract(toolName);
       context.send({
         type: 'ok',

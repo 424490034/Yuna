@@ -4,7 +4,7 @@ use crate::computer::tools as ctools;
 use crate::registry::{self, Call, Out, WORKER};
 use crate::task::Task;
 use crate::tasklog::{self, Log, StepRef};
-use crate::{approvals, bots, config, dialect, dsml, i18n, memories, memory, providers, py, router, taskstore, watchdog};
+use crate::{approvals, bots, config, dialect, dsml, i18n, memories, memory, providers, py, router, stream_guard, taskstore, watchdog};
 use futures::future::join_all;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -41,13 +41,17 @@ pub const FILE_HINT: &str =
 pub async fn run_worker(task: Arc<Task>, goal: String, label: String) -> anyhow::Result<String> {
     let claim = format!("{}:{label}", task.id);
     let who = memory::Who { bot_id: Some(task.bot_id), chat_id: Some(task.chat_id), task_id: Some(task.id) };
+    // Worker 生命周期内持有的电脑槽位：任务取消时 Worker future 被丢弃，持有器随之 Drop 并释放槽位
+    let slot = ctools::SlotHolder::new();
     let t2 = task.clone();
+    let slot2 = slot.clone();
     let fut = async move {
         let r = run_inner(t2.clone(), &goal, &label).await;
+        slot2.release().await;
         ctools::release().await;
         r
     };
-    ctools::CLAIM.scope(claim, memory::WHO.scope(who, fut)).await
+    ctools::CLAIM.scope(claim, ctools::SLOT.scope(slot, memory::WHO.scope(who, fut))).await
 }
 
 /// 流式调用一次模型，思考和正文边收边写进任务过程。返回这一轮的 assistant 消息
@@ -61,13 +65,15 @@ pub async fn reply(
     tools: Option<&[Value]>,
 ) -> anyhow::Result<Value> {
     let t0 = Instant::now();
-    let mut body = json!({"model": model, "messages": msgs, "stream": true, "stream_options": {"include_usage": true}});
-    if let Some(ts) = tools.filter(|t| !t.is_empty()) {
-        body["tools"] = json!(ts);
-    }
-    for (k, v) in config::call_kwargs(role) {
-        body[k] = v;
-    }
+    let d = dialect::resolve(model);
+    // 续写时只改本次请求的消息副本，不污染调用方的历史消息
+    let mut req_msgs: Vec<Value> = msgs.to_vec();
+    let mut reasoning = String::new();
+    let mut calls: BTreeMap<i64, (String, String, String)> = BTreeMap::new();
+    let mut usage: Option<Value> = None;
+    let mut first: Option<Instant> = None;
+    let mut think: Option<StepRef> = None;
+    let mut text: Option<StepRef> = None;
     let rec = || memory::UsageRec {
         task_id: Some(task.id),
         bot_id: Some(task.bot_id),
@@ -75,20 +81,6 @@ pub async fn reply(
         ms: Some(t0.elapsed().as_secs_f64() * 1000.0),
         ..Default::default()
     };
-    let mut stream = match client.stream(body).await {
-        Ok(s) => s,
-        Err(e) => {
-            memory::record_error(role, model, &providers::explain(&e, &e.origin), rec());
-            return Err(e.into());
-        }
-    };
-    let (mut content, mut reasoning) = (String::new(), String::new());
-    let mut calls: BTreeMap<i64, (String, String, String)> = BTreeMap::new();
-    let mut usage: Option<Value> = None;
-    let mut first: Option<Instant> = None;
-    let mut think: Option<StepRef> = None;
-    let mut text: Option<StepRef> = None;
-    let mut sent = 0usize;
     let say = |piece: &str, think: &Option<StepRef>, text: &mut Option<StepRef>| {
         if let Some(th) = think {
             log.finish(th, "done", None, None);
@@ -98,83 +90,139 @@ pub async fn reply(
         }
         log.append(text.as_ref().unwrap(), piece);
     };
-    loop {
-        let chunk = match stream.next().await {
-            None => break,
-            Some(Ok(c)) => c,
-            Some(Err(e)) => {
+    let mut final_clean = String::new();
+    let mut final_leaked = vec![];
+    let mut final_truncated = false;
+    let mut emitted = String::new();
+    let mut raw_sent = 0usize;
+    for attempt in 0..=stream_guard::MAX_CONTINUATIONS {
+        let mut attempt_raw = String::new();
+        let mut body = json!({"model": model, "messages": &req_msgs, "stream": true, "stream_options": {"include_usage": true}});
+        if let Some(ts) = tools.filter(|t| !t.is_empty()) {
+            body["tools"] = json!(ts);
+        }
+        for (k, v) in config::call_kwargs(role) {
+            body[k] = v;
+        }
+        let mut stream = match client.stream(body).await {
+            Ok(s) => s,
+            Err(e) => {
                 memory::record_error(role, model, &providers::explain(&e, &e.origin), rec());
                 return Err(e.into());
             }
         };
-        task.touch();
-        if chunk.get("usage").is_some_and(|u| !u.is_null()) {
-            usage = Some(chunk["usage"].clone());
-        }
-        let Some(d) = chunk["choices"].as_array().and_then(|c| c.first()).map(|c| c["delta"].clone()) else { continue };
-        let rc = d["reasoning_content"].as_str().unwrap_or("");
-        let dc = d["content"].as_str().unwrap_or("");
-        let tcs = d["tool_calls"].as_array().cloned().unwrap_or_default();
-        if first.is_none() && (!dc.is_empty() || !rc.is_empty() || !tcs.is_empty()) {
-            first = Some(Instant::now());
-        }
-        if !rc.is_empty() {
-            reasoning.push_str(rc);
-            if think.as_ref().is_none_or(|t| t.lock().status != "running") {
-                think = Some(log.start("think", "", "", "running"));
+        let mut finish: Option<String> = None;
+        loop {
+            let chunk = match stream.next().await {
+                None => break,
+                Some(Ok(c)) => c,
+                Some(Err(e)) => {
+                    memory::record_error(role, model, &providers::explain(&e, &e.origin), rec());
+                    return Err(e.into());
+                }
+            };
+            task.touch();
+            if chunk.get("usage").is_some_and(|u| !u.is_null()) {
+                usage = Some(chunk["usage"].clone());
             }
-            log.append(think.as_ref().unwrap(), rc);
-        }
-        if !dc.is_empty() {
-            content.push_str(dc);
-            let n = dsml::visible(&content);
-            let n = dialect::resolve(model).map_or(n, |d| n.min(dialect::visible(&content, d)));
-            if n > sent {
-                let piece = content[sent..n].to_string();
-                say(&piece, &think, &mut text);
-                sent = n;
+            if let Some(r) = stream_guard::finish_reason_of(&chunk) {
+                finish = Some(r);
+            }
+            let Some(delta) = chunk["choices"].as_array().and_then(|c| c.first()).map(|c| c["delta"].clone()) else { continue };
+            let rc = delta["reasoning_content"].as_str().unwrap_or("");
+            let dc = delta["content"].as_str().unwrap_or("");
+            let tcs = delta["tool_calls"].as_array().cloned().unwrap_or_default();
+            if first.is_none() && (!dc.is_empty() || !rc.is_empty() || !tcs.is_empty()) {
+                first = Some(Instant::now());
+            }
+            if !rc.is_empty() {
+                reasoning.push_str(rc);
+                if think.as_ref().is_none_or(|t| t.lock().status != "running") {
+                    think = Some(log.start("think", "", "", "running"));
+                }
+                log.append(think.as_ref().unwrap(), rc);
+            }
+            if !dc.is_empty() {
+                attempt_raw.push_str(dc);
+                // 仅首轮边收边显示；续写轮次在整段清理后统一补齐，避免截断标记中途闪现
+                if attempt == 0 {
+                    let n = dsml::visible(&attempt_raw);
+                    let n = d.map_or(n, |dd| n.min(dialect::visible(&attempt_raw, dd)));
+                    if n > raw_sent {
+                        let piece = attempt_raw[raw_sent..n].to_string();
+                        emitted.push_str(&piece);
+                        say(&piece, &think, &mut text);
+                        raw_sent = n;
+                    }
+                }
+            }
+            for tc in tcs {
+                let idx = tc["index"].as_i64().unwrap_or(0);
+                let c = calls.entry(idx).or_default();
+                if let Some(id) = tc["id"].as_str().filter(|s| !s.is_empty()) {
+                    c.0 = id.to_string();
+                }
+                if tc["function"].is_object() {
+                    c.1.push_str(tc["function"]["name"].as_str().unwrap_or(""));
+                    c.2.push_str(tc["function"]["arguments"].as_str().unwrap_or(""));
+                }
             }
         }
-        for tc in tcs {
-            let idx = tc["index"].as_i64().unwrap_or(0);
-            let c = calls.entry(idx).or_default();
-            if let Some(id) = tc["id"].as_str().filter(|s| !s.is_empty()) {
-                c.0 = id.to_string();
+        memory::record_usage(
+            role,
+            model,
+            usage.as_ref(),
+            memory::UsageRec {
+                task_id: Some(task.id),
+                bot_id: Some(task.bot_id),
+                chat_id: Some(task.chat_id),
+                ms: Some(t0.elapsed().as_secs_f64() * 1000.0),
+                ttft: first.map(|f| (f - t0).as_secs_f64() * 1000.0),
+                ..Default::default()
+            },
+        );
+        // 统一清理 DSML 与方言泄漏调用：未闭合完整调用仍执行，截断调用只清理并触发续写
+        let outcome = stream_guard::clean_reply(&attempt_raw, d);
+        final_clean.push_str(&outcome.clean);
+        let calls_ready = if calls.is_empty() {
+            !outcome.leaked.is_empty()
+        } else {
+            stream_guard::has_complete_calls(&calls)
+        };
+        final_leaked.extend(outcome.leaked);
+        let truncated = !calls_ready
+            && (outcome.truncated || finish.as_deref() == Some("length") || !calls.is_empty());
+        final_truncated = truncated;
+        if attempt == stream_guard::MAX_CONTINUATIONS || !stream_guard::needs_continue(finish.as_deref(), truncated, calls_ready) {
+            // 截断的原生调用参数不可执行：丢弃，绝不把半截参数当完整调用去执行
+            if !calls_ready {
+                calls.clear();
             }
-            if tc["function"].is_object() {
-                c.1.push_str(tc["function"]["name"].as_str().unwrap_or(""));
-                c.2.push_str(tc["function"]["arguments"].as_str().unwrap_or(""));
-            }
+            break;
         }
+        if !calls_ready {
+            calls.clear();
+            final_leaked.clear();
+        }
+        log.note(
+            &t!("模型回复被截断或工具调用不完整，正在自动续写（第 {n} 次）", n = attempt + 1),
+            "done",
+        );
+        stream_guard::append_continuation(&mut req_msgs, &attempt_raw, truncated, attempt + 1);
     }
-    memory::record_usage(
-        role,
-        model,
-        usage.as_ref(),
-        memory::UsageRec {
-            task_id: Some(task.id),
-            bot_id: Some(task.bot_id),
-            chat_id: Some(task.chat_id),
-            ms: Some(t0.elapsed().as_secs_f64() * 1000.0),
-            ttft: first.map(|f| (f - t0).as_secs_f64() * 1000.0),
-            ..Default::default()
-        },
-    );
-    let (content, leaked) = dsml::split(&content);
-    // 方言形状的正文泄漏调用（模型模仿历史改写格式）：认出来当真的调用
-    let (content, leaked) = match dialect::resolve(model) {
-        Some(d) => {
-            let (clean, more) = dialect::split(&content, d);
-            let mut all = leaked;
-            all.extend(more);
-            (clean, all)
-        }
-        None => (content, leaked),
-    };
-    if content.len() > sent {
-        let piece = content[sent..].to_string();
+    // 统一补齐尚未写入任务过程的正文（续写轮次或首轮被截断时）
+    let piece = stream_guard::flush_suffix(&final_clean, &emitted).to_string();
+    if !piece.is_empty() {
+        emitted.push_str(&piece);
         say(&piece, &think, &mut text);
     }
+    // 续写耗尽仍被截断且没有可执行调用：明确提示用户，不把半截内容当完整结果
+    if final_truncated && calls.is_empty() && final_leaked.is_empty() {
+        final_clean.push_str(stream_guard::TRUNCATED_NOTICE);
+        say(stream_guard::TRUNCATED_NOTICE, &think, &mut text);
+    }
+    let content = final_clean;
+    let leaked = final_leaked;
     let has_tools = tools.is_some_and(|t| !t.is_empty());
     if calls.is_empty() && has_tools {
         // 泄漏调用照常执行：名字不认识时执行层会回「未知工具 + 可用清单」，模型能自纠；

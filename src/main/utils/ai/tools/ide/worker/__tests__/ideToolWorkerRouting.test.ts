@@ -11,23 +11,6 @@ jest.mock(
   { virtual: true },
 );
 
-// info 桌面会话承载依赖上游监督器（独立 worker 进程），主仓依赖树不含该包：以内核替身驱动
-jest.mock(
-  '@oh-my-pi/pi-coding-agent/tools/computer/supervisor',
-  () => ({
-    ComputerSupervisor: class {
-      async run() {
-        return { displays: [], returnValue: 1, screenshots: [] };
-      }
-      async capabilities() {
-        return { backend: 'test' };
-      }
-      async close() {}
-    },
-  }),
-  { virtual: true },
-);
-
 jest.mock(
   '@oh-my-pi/pi-coding-agent',
   () => ({
@@ -61,23 +44,24 @@ jest.mock(
   { virtual: true },
 );
 
+// info browser.relayUrl 设置句柄替身：worker 能力会话构造会引用该设置面
+jest.mock(
+  '@oh-my-pi/pi-coding-agent/tools/browser/settings',
+  () => ({
+    cfgBrowserRelayUrl: {
+      get: () => undefined,
+      override: () => undefined,
+    },
+  }),
+  { virtual: true },
+);
+
 jest.mock(
   '@oh-my-pi/pi-coding-agent/tools/browser',
   () => ({
     createBrowserPrelude: () => ({
       name: 'browser',
       invoke: async () => ({ content: [{ type: 'text', text: 'browser-ok' }] }),
-    }),
-  }),
-  { virtual: true },
-);
-
-jest.mock(
-  '@oh-my-pi/pi-coding-agent/tools/computer',
-  () => ({
-    createComputerPrelude: () => ({
-      name: 'computer',
-      invoke: async () => ({ content: [{ type: 'text', text: 'computer-ok' }] }),
     }),
   }),
   { virtual: true },
@@ -103,7 +87,7 @@ describe('IDE worker 帧分发', () => {
     const runtime = createWorkerRuntime(() => undefined);
     const tools = runtime.readyTools();
     expect(tools).toContain('browser');
-    expect(tools).toContain('computer');
+    expect(tools).not.toContain('computer');
     expect(tools).toContain('read');
   });
 
@@ -125,7 +109,7 @@ describe('IDE worker 帧分发', () => {
     expect(frame.result.content[0].text).toBe('browser-ok');
   });
 
-  it('电脑操作能力名走能力处理器', async () => {
+  it('已下线的电脑操作工具名回 UNKNOWN_TOOL', async () => {
     const frames: IdeToolWorkerToMainFrame[] = [];
     const runtime = createWorkerRuntime((frame) => frames.push(frame));
     runtime.dispatch({
@@ -133,12 +117,13 @@ describe('IDE worker 帧分发', () => {
       id: 2,
       sessionKey: 's1',
       cwd: process.cwd(),
-      tool: 'computer',
+      tool: 'computer' as never,
       params: { action: 'capabilities' },
     });
     await flush();
-    const frame = frames[0] as { type: string; result: { content: { text: string }[] } };
-    expect(frame.result.content[0].text).toBe('computer-ok');
+    const frame = frames[0] as { type: string; code: string };
+    expect(frame.type).toBe('error');
+    expect(frame.code).toBe('UNKNOWN_TOOL');
   });
 
   it('常驻套件工具仍走上游工厂', async () => {

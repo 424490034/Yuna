@@ -237,7 +237,7 @@ function extractJsonSchema(entry: IdeToolEntryLike): unknown {
 const VALID_TIERS: ReadonlySet<string> = new Set(['read', 'write', 'exec']);
 
 /**
- * 命令/终端/桌面操控族设备名：设备派发按 exec 档（任意命令与脚本执行能力）。
+ * 命令/终端/浏览器操控族设备名：设备派发按 exec 档（任意命令与脚本执行能力）。
  * 这些工具在 agent/team 全量模式常驻顶层，同时并入 xd:// 派发并集，
  * 缺省档位必须保守取 exec，不能因未自声明而回落 read。
  */
@@ -248,7 +248,6 @@ const DEVICE_EXEC_TOOL_NAMES: ReadonlySet<string> = new Set([
 	'browser',
 	'browser_control',
 	'browserCapture',
-	'computer',
 	'playwright',
 ]);
 
@@ -264,7 +263,7 @@ const DEVICE_SIDE_EFFECT_TOOL_NAMES: ReadonlySet<string> = new Set(IDE_READONLY_
  * 1. 工具自声明 approvalTier(args) —— 真实档位来源（同步决策）
  * 2. needsApproval 布尔：false → read（免审只读）、true → write（需审批写类）
  * 3. needsApproval 函数：无法同步求值，保守取 write（需审批，不升 exec）
- * 4. 副作用内建兜底：命令/终端/桌面操控族 → exec；只读模式剥离名单 → write
+ * 4. 副作用内建兜底：命令/终端/浏览器操控族 → exec；只读模式剥离名单 → write
  *    （未自声明时绝不回落 read，防只读会话经设备面静默执行副作用）
  * 5. 其余缺省按族：mcp__ 前缀 → write（防只读误判）；内建 → read
  * 任何非法返回值 fail-closed 到 exec（绝不静默放行）。

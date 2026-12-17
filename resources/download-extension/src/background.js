@@ -275,7 +275,7 @@
   var mediaDetector = mediaDetectorFactory.createMediaDetector({
     api: api,
     policy: mediaPolicy,
-    submitService: submitService,
+    confirmation: confirmation,
     readConfig: readConfig,
     setBadge: setBadge,
     rememberError: rememberError,

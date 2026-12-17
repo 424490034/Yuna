@@ -345,7 +345,12 @@ import type { LiveTurnSnapshot } from '../../../../../../../shared/ide/liveTurn'
 import {
   useEditorTabs,
   clampEditorTerminalHeight,
+  type EditorPtySession,
 } from '../hooks/useEditorTabs';
+import {
+  isEditorTerminalWorkspaceSwitch,
+  killEditorTerminalSessionsForWorkspaceSwitch,
+} from './editor/debugPanel/editorTerminalWorkspaceSwitch';
 import { useEditorGroupsCore } from '../hooks/useEditorGroups';
 import { useGridLayout } from './editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
@@ -2193,6 +2198,11 @@ function AppMainWorkspaceInner() {
   const editorTerminalCreateLockRef = useRef(false);
   // 待登记的 shell integration nonce（会话创建期间暂存，成功后按会话 id 登记）
   const pendingShellIntegrationNonceRef = useRef<string | null>(null);
+  /** 当前窗口 editor 终端会话镜像（工作区切换时同步终止，避免闭包读取陈旧值） */
+  const editorTerminalSessionsRef = useRef<EditorPtySession[]>([]);
+  editorTerminalSessionsRef.current = editorTerminalSessions;
+  /** editor 终端工作区代次（切换/关闭时递增，丢弃过期创建结果） */
+  const editorTerminalWorkspaceEpochRef = useRef(0);
   const terminalMenuRef = useRef<HTMLDivElement>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
   const editMenuRef = useRef<HTMLDivElement>(null);
@@ -3800,6 +3810,18 @@ function AppMainWorkspaceInner() {
         normWorkspaceRootKey(workspace) !== normWorkspaceRootKey(next)
       ) {
         cacheThreadStateForWorkspace(workspace);
+        // 工作区切换即终止旧工作区 editor 终端，防止旧会话进入新工作区布局
+        if (isEditorTerminalWorkspaceSwitch(workspace, next)) {
+          editorTerminalWorkspaceEpochRef.current += 1;
+          editorTerminalCreateLockRef.current = false;
+          killEditorTerminalSessionsForWorkspaceSwitch({
+            shell,
+            sessions: editorTerminalSessionsRef.current,
+            setSessions: setEditorTerminalSessions,
+            setActiveSessionId: setActiveEditorTerminalId,
+          });
+          editorTerminalSessionsRef.current = [];
+        }
       }
       resetWorkspaceEphemeralState();
       const restoredFromCache = restoreThreadStateForWorkspace(next);
@@ -3846,6 +3868,7 @@ function AppMainWorkspaceInner() {
       })();
     },
     [
+      shell,
       workspace,
       cacheThreadStateForWorkspace,
       resetWorkspaceEphemeralState,
@@ -3853,6 +3876,8 @@ function AppMainWorkspaceInner() {
       resetThreadState,
       setWorkspace,
       setHiddenAgentWorkspacePaths,
+      setEditorTerminalSessions,
+      setActiveEditorTerminalId,
       refreshThreads,
       loadMessages,
       onMessagesLoaded,
@@ -5129,6 +5154,8 @@ function AppMainWorkspaceInner() {
     bumpReveal,
     editorTerminalCreateLockRef,
     pendingShellIntegrationNonceRef,
+    editorTerminalWorkspaceEpochRef,
+    editorTerminalSessionsRef,
     setEditorTerminalSessions,
     setActiveEditorTerminalId,
     setEditorTerminalVisible,
@@ -7014,8 +7041,6 @@ function AppMainWorkspaceInner() {
       fileIndexReadyTick: atFileIndexReadyTick,
       layoutMode,
       editorPreviewFile: editorSidebarSelectedRel,
-      // info 电脑操作开启时 @ 菜单提供「电脑操作」提及项
-      computerEnabled: capabilitySettings.computerEnabled,
       // info 外置浏览器引擎下 @Browser 跳过内置浏览器查询，直接提示模型走外置浏览器
       browserExternal: capabilitySettings.browserEngine === 'external',
       // info 模型与角色补全数据源（AH4）：设置快照模型条目 + 辅助角色模型分配两路合并

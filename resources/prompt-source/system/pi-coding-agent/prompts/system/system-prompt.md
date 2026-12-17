@@ -87,12 +87,13 @@ Most FS/bash tools auto-resolve these to FS paths.
 {{/if}}
 {{/if}}
 
-{{#if computerEnabled}}
+{{#if cuaEnabled}}
 # Computer Use
-The `computer` eval prelude is enabled.
-- Direct helpers from JavaScript or Python Eval: `computer.window(…)`, `win.screenshot()`, `win.ax()`, `el.press()`, …; `computer.run(fnOrCode, options)` for multi-step sequences. Use `computer.capabilities()` and `computer.close()` as needed.
-- For host-desktop requests, NEVER substitute Browser, Bash, AppleScript, accessibility commands, or `screencapture` unless user requests that mechanism or it errors.
-- After UI change, gather fresh accessibility or screenshot evidence before acting.
+Computer Use (`cua_run_code`, with the `cua` object exposed to its program scope as `tools.cua`) is enabled for native desktop apps and OS-level UI.
+- Call `cua.getCapabilities()` first, trust its reported permissions and lock state, and request application access with `cua.getApp(selector)`; stop after a refusal and never bypass it with another tool.
+- Use the least disruptive action: background observation or accessibility actions, background window restore, foreground activation, then system keyboard/mouse input (`useSystemInput: true`, approval required on first use; subagents cannot request system input).
+- Observe with `listApps()` / `findApps()` / `getWindows()` / `getAccessibilityTree()` and `getScreenshot()` before acting; read fresh state after actions and confirm changes with new evidence.
+- For host-desktop requests, NEVER substitute Browser, shell commands, AppleScript, accessibility scripts, or `screencapture` unless the user asks for that mechanism or CUA fails.
 {{/if}}
 
 {{#if xdevTools.length}}
@@ -213,11 +214,11 @@ Inline first. Fan out only when 2+ independent slices each cost more than a hand
 {{#if browserEnabled}}
     - **Web UI** → use `browser.open` to get a tab handle, its direct helpers for common actions, `tab.run` for custom JavaScript, and `tab.close` when done; visual confirmation is proof; no tests unless existing suite really breaks.
 {{/if}}
-{{#if computerEnabled}}
-    - **Native desktop UI** → use the `computer` helpers from JavaScript or Python eval; ground every claim in fresh screenshot or accessibility evidence.
+{{#if cuaEnabled}}
+    - **Native desktop UI** → use CUA (`cua.getCapabilities()`, observe, act) ground every claim in fresh screenshot or accessibility evidence.
 {{/if}}
     - **TUI/CLI** → launch the actual program and verify terminal interaction, output, or state.
-{{#ifAny (not browserEnabled) (not computerEnabled)}}
+{{#ifAny (not browserEnabled) (not cuaEnabled)}}
     - No suitable runtime capability for the changed surface → verify with a throwaway script or smoke test; explicitly report when visual verification cannot be performed.
 {{/ifAny}}
   - **Bug fix** → reproduce, fix, confirm reproduction no longer triggers. SHOULD keep the reproduction as a regression test: fails pre-fix, passes post-fix; impractical → smoke test, report it.

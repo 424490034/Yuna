@@ -222,20 +222,10 @@ import {
 // info 端点单图限额兼容轴（协议/厂商声明的单图字节上限；未登记返回空对象）
 import { resolveImageLimitAxes } from '../../compat/providerRequestLimitAxesCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
-import { cleanupComputerCaptures, relocateComputerCaptures } from './computerCaptureLocalizer';
-// info 轮次边界联动显示租约：轮次内电脑操作持有显示，轮次结束立即释放
-import {
-  beginComputerDisplayTurn,
-  endComputerDisplayTurn,
-  noteComputerActivity,
-} from '../computer/displayLifecycle';
-// info 电脑工具统一入口：线上 computer 直接调用本地桌面后端，禁止回退到 worker 双轨
-import {
-  executeComputerToolAction,
-  type ComputerToolRequest,
-} from '../computer/localToolRuntime';
-import { getRequestContextValue } from '../../core/requestContext';
-import { getGlobalPolicySnapshot } from '../../core/toolAdapter';
+// info 截图本地化：旧版桌面工具截图目录首次访问工作区清理一次，保留本地化资产供桌面截图复用
+import { cleanupLegacyCaptures } from './captureLocalizer';
+import { isCuaAvailableForPrompt, computeNoUiRuntime } from './cuaPromptAvailability';
+import { readHostRowConfig } from '../plugins/cordis/hostRowConfigStore';
 // info blob 内容寻址存储（AB6 发送装配）：发送路径还原 blob:// 引用为真实内容块
 import {
   BlobRegistry,
@@ -352,7 +342,7 @@ import {
 // info 视觉兜底判定纯核（图片轮临时切换多模态兜底模型）
 import { decideVisionFallback } from './visionFallbackCore';
 import type { VisionFallbackHistoryItemLike } from './visionFallbackCore';
-// info 能力工具（外置浏览器 / 电脑操作）：注册计划、审批分档与结果转译
+// info 能力工具（外置浏览器）：注册计划、审批分档与结果转译
 import {
   describeCapabilityAction,
   isReadOnlyCapabilityCall,
@@ -367,7 +357,6 @@ import {
 } from './approvalSummaryCore';
 import {
   browserCapabilityInputSchema,
-  computerCapabilityInputSchema,
 } from './capabilityToolSchemas';
 // info Agent 能力工具：总开关 + 就绪判定 + 四项工具装配
 import { collectAgentCapabilityReadiness } from './tools/capabilities/agentCapabilityToolReadiness';
@@ -386,14 +375,13 @@ import { appendIdeBrowserTargetHint } from './ideBrowserTargetHint';
 import { readCapabilitySettings } from '../settings/capabilitySettingsCore';
 import {
   BROWSER_CAPABILITY_DESCRIPTION,
-  COMPUTER_CAPABILITY_DESCRIPTION,
 } from '../../../ai/tools/ide/capabilityToolCatalog';
 import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 // info 能力调用超时与错误转译（主进程侧策略：超时按能力包动作预算换算，工具级失败转可读结果）
 import {
   resolveCapabilityRpcTimeoutMs,
   toCapabilityToolErrorPayload,
-} from '../../../ai/tools/ide/computerActionPolicy';
+} from '../../../ai/tools/ide/capabilityRpcPolicy';
 import { buildAdvisorTranscript } from './advisorCore';
 import type { AdvisorNote } from './advisorCore';
 import {
@@ -460,7 +448,21 @@ import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { mergeAgentWithPluginRuntime, getPluginRuntimeState, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
 import { executePluginTool } from '../plugins/pluginToolRuntime';
-import { getDshAgentFacade, runWithDshSessionScope } from '../plugins/cordis/services/dshSessionCompat';
+import {
+  applyDshAgentFacadeModelRoute,
+  awaitDshAgentAnnounced,
+  getDshAgentFacade,
+  runWithDshSessionScope,
+  type DshAgentModelRoute,
+} from '../plugins/cordis/services/dshSessionCompat';
+// info 官方工具服务适配（按会话作用域列工具与经官方 execute 执行）
+import {
+  listOfficialAgentTools,
+  runOfficialToolCall,
+  toOfficialToolModelOutput,
+} from '../plugins/cordis/services/cordisOfficialToolBridge';
+// info 官方工具注册标记（宿主分流官方工具与旧式插件工具）
+import { isOfficialRegisteredToolName } from '../plugins/cordis/services/cordisToolsHostBridge';
 // info 插件贡献的系统提示词段（ctx.systemPrompt 注册结果并入静态段）
 import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostServiceMount';
 import { readActivatedWorkflow, readWorkflowPromptBlock } from '../plugins/workflow/workflowActivationRegistry';
@@ -492,6 +494,10 @@ import {
   emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
   emitCordisSessionCreated,
+  emitCordisSessionStepEnd,
+  emitCordisSessionStepStart,
+  emitCordisSessionTurnEnd,
+  emitCordisSessionTurnStart,
   emitCordisToolResult,
   wrapCordisLlmStream,
 } from '../plugins/cordis/cordisEventBus';
@@ -504,6 +510,7 @@ import {
 import { createToolHookRuntime, type ToolHookRuntime } from '../hooks/toolHooksCore';
 import {
   buildHookContextScopeKey,
+  enqueueHookAdditionalContext,
   takeHookAdditionalContext,
 } from '../hooks/hookContextCore';
 import {
@@ -1059,6 +1066,14 @@ import {
   type SummaryCache,
   type TokenEstimateContext,
 } from './chatContextCore';
+// 连续重复工具调用提醒：观察工具结果/错误后按同一调用链产出提醒，下一步请求尾部注入
+import { createRepeatToolReminderDetector } from './repeatToolReminderCore';
+// 图片预算拒绝恢复：读取错误字段并把历史最旧输入图片替换为占位文本后重试
+import {
+  extractRequestErrorFailureFields,
+  IMAGE_OFFLOAD_REQUIRED_CODE,
+  offloadOldestHistoryImages,
+} from './imageOffloadRecoveryCore';
 // info snapcompact 按读取方能力选择图像线 / 文本线视图（预检一次，账目与注入共用）
 import {
   preflightSnapcompactReaderView,
@@ -2985,6 +3000,21 @@ function nextCordisTurnNumber(threadId: string): number {
   const next = (cordisTurnCounters.get(threadId) ?? 0) + 1;
   cordisTurnCounters.set(threadId, next);
   return next;
+}
+
+/**
+ * 解析代理门面的模型路由（provider 取官方 llm 路由键，模型取请求模型 id）
+ *
+ * @param config 本轮模型运行时配置
+ * @returns 代理门面模型路由
+ */
+function buildCordisAgentModelRoute(config: AIAssistantRuntimeConfig): DshAgentModelRoute {
+  const provider =
+    config.dshProviderRoute ?? config.cordisRoute?.provider ?? config.accountId ?? config.providerKey;
+  return {
+    ...(provider ? { provider } : {}),
+    ...(config.modelId ? { model: config.modelId } : {}),
+  };
 }
 
 /** Anthropic prompt cache lookback 位置数（保守按消息数近似；仅 Anthropic 协议约束裁剪边界） */
@@ -8116,7 +8146,7 @@ function toGateCallArgs(input: unknown): Record<string, unknown> {
 /**
  * 工具执行前统一审批决策（规则引擎 → 默认闸门两级判定）。
  * shell 写法兼容旧 Bash 工具名；写类工具 path 取 file_path/path 宽松字段；
- * 能力工具（computer/browser）以完整调用入参装配，ruleContent 可按入参内容级命中。
+ * 能力工具（browser）以完整调用入参装配，ruleContent 可按入参内容级命中。
  */
 export function resolveToolGateDecision(
   interaction: IdeInteractionContext,
@@ -8241,12 +8271,12 @@ export function resolveToolGateDecision(
       ? { action: 'ask', reason: '用户未批准此次壁纸操作。' }
       : { action: 'pass' };
   }
-  if (toolName === 'computer' || toolName === 'browser') {
-    // info 能力工具默认逐次询问：桌面与浏览器操作作用于用户真实环境，无预授权规则时不静默放行
+  if (toolName === 'browser') {
+    // info 浏览器能力默认逐次询问：浏览器操作作用于用户真实环境，无预授权规则时不静默放行
     // info 规则优先级仍由规则引擎判定（deny 拒绝 / allow 放行 / ask 询问），此处只补默认档
     return {
       action: 'ask',
-      reason: `用户未批准此次${toolName === 'computer' ? '桌面' : '浏览器'}操作。`,
+      reason: '用户未批准此次浏览器操作。',
     };
   }
   if (toolName === 'lsp') {
@@ -9044,22 +9074,6 @@ function closeMcpToolViewSessionsForThread(threadId: string): void {
   }
 }
 
-/** 当前会话是否处于只读模式（请求上下文或计划权限模式） */
-function isComputerReadOnlySession(): boolean {
-  if (getRequestContextValue<boolean>('readOnly') === true) {
-    return true;
-  }
-  return getGlobalPolicySnapshot()?.getPermissionMode() === 'plan';
-}
-
-/** 当前会话是否缺少可交互界面（无头渠道/子窗口） */
-function isComputerHeadlessSession(): boolean {
-  return (
-    getRequestContextValue<boolean>('headless') === true ||
-    getRequestContextValue<boolean>('noInteractiveUI') === true
-  );
-}
-
 /** 解析能力工具路径：绝对路径原样，相对路径限制在工作区内 */
 function resolveAgentToolPath(value: string, workspaceRoot?: string): string {
   const trimmed = value.trim();
@@ -9123,6 +9137,8 @@ export async function buildIdeToolSet(
   parentProviderPin?: SubagentProviderPin,
   /** 图片读取桥接选项（目标模型无视觉时改走内容寻址描述） */
   imageBridgeOptions?: { imageTextOnly?: boolean },
+  /** 官方工具返回 concluded 时的本轮结束回调 */
+  onOfficialToolConcluded?: () => void,
 ): Promise<ToolSet> {
   // info 目标模型是否无图片输入能力：决定图片读取内联还是描述降级
   const imageTextOnly = imageBridgeOptions?.imageTextOnly === true;
@@ -9169,14 +9185,99 @@ export async function buildIdeToolSet(
   );
   // info 插件工具装配：JSON Schema 转模型工具，执行走脚本或 MCP；冲突名不覆盖内置工具
   try {
-    const pluginState = await getPluginRuntimeState(workspaceRoot ?? null);
+    const pluginState = await getPluginRuntimeState(workspaceRoot ?? null, {
+      ...(threadId ? { threadId } : {}),
+    });
     // info RD9 门控：workflow 类插件贡献仅在该工作流于当前会话激活时进入模型工具面
     const activeWorkflowId = threadId ? (readActivatedWorkflow(threadId)?.id ?? null) : null;
+    // info 会话身份：官方工具按当前线程代理门面作用域列出与执行
+    const toolThreadId = threadId ?? interaction?.threadId ?? null;
+    const toolFacade = toolThreadId
+      ? getDshAgentFacade(toolThreadId, workspaceRoot ?? null)
+      : undefined;
+    if (toolThreadId) {
+      await awaitDshAgentAnnounced(toolThreadId, workspaceRoot ?? null);
+    }
+    // info 官方工具面（含 PTC program 工具如 cua_run_code）：官方 ToolsService 为唯一执行入口
+    const officialTools = toolFacade ? await listOfficialAgentTools(toolFacade) : [];
+    for (const officialTool of officialTools) {
+      if (officialTool.name in set) {
+        continue;
+      }
+      set[officialTool.name] = aiTool({
+        description: officialTool.description || `插件工具：${officialTool.name}`,
+        inputSchema: jsonSchema(
+          officialTool.parameters as unknown as Parameters<typeof jsonSchema>[0],
+        ),
+        toModelOutput: ({ output }) => toOfficialToolModelOutput(output),
+        execute: async (args: unknown, options?: unknown) => {
+          // info 执行身份：取消信号与调用 id 透传官方工具流水线
+          const executeOptions = (options ?? {}) as {
+            abortSignal?: AbortSignal;
+            toolCallId?: string;
+          };
+          const signal = executeOptions.abortSignal ?? new AbortController().signal;
+          const callId = executeOptions.toolCallId ?? `${officialTool.name}:${Date.now()}`;
+          // info 交互门包裹：官方审批监听器经宿主 approval 服务弹审批/提问卡
+          const runWithInteractionScope = async <T>(task: () => Promise<T>): Promise<T> =>
+            interaction
+              ? await runWithCordisInteraction(
+                  {
+                    threadId: interaction.threadId,
+                    signal,
+                    workspaceRoot: workspaceRoot ?? null,
+                    ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                    ...(interaction.agentTitle ? { agentTitle: interaction.agentTitle } : {}),
+                    emit: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),
+                  },
+                  task,
+                )
+              : await task();
+          // info 会话作用域经 ALS 绑定本次官方工具执行：并行工具调用互不覆盖
+          const outcome = await runWithDshSessionScope(
+            { threadId: toolThreadId, cwd: workspaceRoot ?? null },
+            async () =>
+              await runWithInteractionScope(
+                async () =>
+                  await runOfficialToolCall({
+                    name: officialTool.name,
+                    args: args ?? {},
+                    signal,
+                    callId,
+                    agent: toolFacade,
+                  }),
+              ),
+          );
+          // info 官方附加上下文并入宿主下一轮模型注入队列
+          if (outcome.additionalContextTexts.length > 0 && toolThreadId) {
+            enqueueHookAdditionalContext(
+              buildHookContextScopeKey({
+                threadId: interaction?.threadId ?? toolThreadId,
+                ...(interaction?.agentId ? { agentId: interaction.agentId } : {}),
+              }),
+              outcome.additionalContextTexts,
+            );
+          }
+          if (outcome.isError) {
+            throw new Error(outcome.errorMessage ?? `工具 "${officialTool.name}" 执行失败`);
+          }
+          if (outcome.concluded) {
+            onOfficialToolConcluded?.();
+          }
+          // info 返回 AI SDK content 形状：宿主提取结构化结果并落会话，模型同轮续跑经 toModelOutput
+          return { type: 'content', value: outcome.content };
+        },
+      });
+    }
     for (const pluginTool of pluginState.tools) {
       if (pluginTool.gate && pluginTool.gate.id !== activeWorkflowId) {
         continue;
       }
       if (pluginTool.name in set) {
+        continue;
+      }
+      // info 经官方 ToolsService 注册的工具统一走官方分支，避免旧式直调重复派发
+      if (isOfficialRegisteredToolName(pluginTool.name)) {
         continue;
       }
       set[pluginTool.name] = aiTool({
@@ -9219,8 +9320,12 @@ export async function buildIdeToolSet(
           const runBody = async (): Promise<unknown> => {
             const outcome = await executePluginTool({
               tool: pluginTool,
-              args: (args ?? {}) as Record<string, unknown>,
+              args: exec.arguments,
               signal,
+              threadId: threadId ?? null,
+              cwd: workspaceRoot ?? null,
+              callId,
+              agent: exec.agent,
             });
             if (!outcome.ok) {
               throw new Error(outcome.error ?? '插件工具执行失败');
@@ -9287,7 +9392,7 @@ export async function buildIdeToolSet(
     );
   }
   toolSetMark('plugin');
-  // info 能力工具门控：引擎互斥（内置 / 外置二选一）+ 电脑操作开关
+  // info 能力工具门控：引擎互斥（内置 / 外置二选一），旧电脑操作工具已下线
   // info 工具集在会话构建期快照：设置变更后新会话生效
   // info Edge 内嵌浏览器窗口强制内置 webview，避免全局外置引擎把浏览器动作发给系统 Chrome
   const capabilityPlan = resolveCapabilityToolPlan(readCapabilitySettings(), {
@@ -15190,6 +15295,8 @@ export async function buildIdeToolSet(
                   );
                 }
               }
+              // info 官方工具 concluded 标记：子代理工具要求结束时停止后续步
+              let subOfficialToolConcluded = false;
               const subTools = await buildIdeToolSet(
                 subWorkspaceRoot,
                 threadId,
@@ -15233,6 +15340,10 @@ export async function buildIdeToolSet(
                     ? { vendorId: resolution.config.vendorId }
                     : {}),
                   modelId: resolution.entryId,
+                },
+                undefined,
+                () => {
+                  subOfficialToolConcluded = true;
                 },
               );
               const subToolSet = subTools as Record<string, unknown>;
@@ -15729,6 +15840,8 @@ export async function buildIdeToolSet(
                       ...(subGoalRuntime
                         ? [() => subGoalRuntime.shouldStopForBudget()]
                         : []),
+                      // info 官方工具 concluded 停止门
+                      () => subOfficialToolConcluded,
                     ],
                     prepareStep: async (params: {
                       messages: ModelMessage[];
@@ -17531,8 +17644,8 @@ export async function buildIdeToolSet(
       }),
     );
   }
-  // info 能力工具注册：外置浏览器（引擎互斥替换内置三工具）与电脑操作（开关控制）
-  // info 工具集在会话构建期快照：引擎模式或电脑操作开关变更后新会话生效
+  // info 能力工具注册：仅外置浏览器（引擎互斥替换内置三工具）
+  // info 工具集在会话构建期快照：引擎模式变更后新会话生效
   // info 注册位置在工作区守卫之外：无工作区会话同样可用桌面与浏览器能力
   if (capabilityPlan.browserTool) {
     // info 引擎互斥：外置引擎下移除内置三工具，模型侧只暴露一套浏览器能力
@@ -17617,108 +17730,6 @@ export async function buildIdeToolSet(
       // info xd:// 设备写按动作分档：只读动作免审批，执行类走审批卡
       loadMode: 'discoverable',
       approvalTier: (args) => (isReadOnlyCapabilityCall('browser', args) ? 'read' : 'exec'),
-    });
-  }
-  if (capabilityPlan.computerTool) {
-    set['computer'] = declareToolTiers(aiTool({
-      // info 工具描述取自提示词目录，用户可在设置中覆盖；此处只承载本地桌面后端入口
-      description: catalogPromptText('tool.computer', COMPUTER_CAPABILITY_DESCRIPTION),
-      inputSchema: computerCapabilityInputSchema,
-      execute: async (input: unknown) => {
-        const request = (input ?? {}) as ComputerToolRequest;
-        const readOnly = isComputerReadOnlySession();
-        const headless = isComputerHeadlessSession();
-        // info 无头会话只允许只读能力探测与关闭会话（close 仅释放会话），其余动作一律拒绝
-        // info 与 channelHeadlessGateCore 的无头放行语义保持一致
-        if (headless && request.action !== 'capabilities' && request.action !== 'close') {
-          return toModelToolContent({
-            isError: true,
-            content: [
-              {
-                type: 'text',
-                text: '当前为无头会话，仅允许能力探测与关闭会话，桌面控制已被拒绝',
-              },
-            ],
-          });
-        }
-        const controlAction = !isReadOnlyCapabilityCall('computer', input);
-        if (controlAction) {
-          // info 只读模式拒绝控制动作，仅保留截图/AX 等只读方法
-          if (readOnly) {
-            return toModelToolContent({
-              isError: true,
-              content: [{ type: 'text', text: '当前会话为只读模式，禁止桌面控制动作' }],
-            });
-          }
-          // info 无交互界面（无 interaction / 子代理 / 无头）无法取得用户批准，fail-closed
-          if (!interaction || interaction.safety.shouldAvoidPermissionPrompts === true) {
-            return toModelToolContent({
-              isError: true,
-              content: [
-                {
-                  type: 'text',
-                  text: '当前会话缺少可交互界面，无法请求用户批准桌面控制',
-                },
-              ],
-            });
-          }
-          // info 控制动作进入 computer.control 审批门，默认 always-ask；allow 规则可放行
-          const gate = resolveToolGateDecision(interaction, 'computer', toGateCallArgs(input));
-          const approved =
-            gate.action !== 'ask'
-              ? gate.action === 'pass'
-              : consumeGateResumeApproval(interaction) ??
-                (await waitToolApproval({
-                  threadId: interaction.threadId,
-                  signal: interaction.signal,
-                  emit: (req) =>
-                    pushIdeChatEvent(interaction.yunaWinId, {
-                      type: 'tool_approval_request',
-                      threadId: interaction.threadId,
-                      ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
-                      ...req,
-                    }),
-                  toolName: 'computer',
-                  detail: describeCapabilityAction('computer', input),
-                  ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
-                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
-                }));
-          if (!approved) {
-            interaction.notifyUserRejection?.();
-            return `error: ${gate.reason ?? '用户未批准此次电脑控制动作'}`;
-          }
-        }
-        const ownerId = interaction?.threadId ?? threadId;
-        const shouldHoldDisplay =
-          request.action !== 'capabilities' && request.action !== 'close';
-        // info 执行前后登记显示活动，确保 online computer 真正续持显示断言
-        if (shouldHoldDisplay) {
-          noteComputerActivity(ownerId);
-        }
-        try {
-          const output = await executeComputerToolAction(request, {
-            readOnly,
-            interactiveUi: interaction !== undefined && !headless,
-          });
-          // info 截图从系统临时目录迁入工作区，避免模型引用越界路径
-          const localized = await relocateComputerCaptures(output, {
-            workspaceRoot,
-            threadId: threadId ?? '',
-          });
-          return toModelToolContent(localized);
-        } finally {
-          if (shouldHoldDisplay) {
-            noteComputerActivity(ownerId);
-          }
-          if (request.action === 'close') {
-            endComputerDisplayTurn(ownerId);
-          }
-        }
-      },
-    }), {
-      // info xd:// 设备写入分类：capabilities/只读链/read_only run 归只读，其余执行类
-      loadMode: 'discoverable',
-      approvalTier: (args) => (isReadOnlyCapabilityCall('computer', args) ? 'read' : 'exec'),
     });
   }
   // info MCP 资源工具组：复用宿主 McpClientRuntime 资源能力（此前从未暴露给 agent）
@@ -19447,6 +19458,30 @@ const CORE_TOOL_ALIASES: Record<string, string> = {
 };
 
 /**
+ * 解析当前 CUA 是否可用于提示词条件段
+ * - ui-cua 开关开启且主进程 computerUse provider 就绪时返回 true
+ * - 运行时未启动或读取异常一律按不可用处理
+ */
+async function resolveCuaPromptEnabled(): Promise<boolean> {
+  let uiCuaEnabled: unknown;
+  try {
+    uiCuaEnabled = readHostRowConfig('ui-cua')?.enabled;
+  } catch {
+    return false;
+  }
+  if (uiCuaEnabled !== true) {
+    return false;
+  }
+  try {
+    const { getRootCtx } = await import('../plugins/cordis/cordisRuntime');
+    const providerReady = getRootCtx()?.get('computerUse');
+    return isCuaAvailableForPrompt({ uiCuaEnabled, providerReady });
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 由本轮真实工具名构建蓝本门控集合（原始名与归一能力名并存）。
  * @param toolNames 本轮可用工具名（缺省按空集，所有工具段条件不满足即省略）
  */
@@ -19548,7 +19583,7 @@ async function buildIdeSystemPrompt(
   const coreToolSet = buildCoreToolSet(toolNames);
   // info 安全扫描/保险库设备面按真实开关条件广告（开关关闭时对应 handler 同样拒绝）
   const agentGateSettings = readIdeYunaAgentSettings();
-  const computerEnabled = coreToolSet.has('computer');
+  const cuaEnabled = await resolveCuaPromptEnabled();
   const browserEnabled = ['browser', 'playwright', 'browser_control', 'browserCapture'].some((name) =>
     coreToolSet.has(name),
   );
@@ -19558,10 +19593,10 @@ async function buildIdeSystemPrompt(
       tools: [...coreToolSet],
       hasSkillUriAccess: coreToolSet.has('read'),
       delegationBias: behaviorResult.delegationBias,
-      computerEnabled,
+      cuaEnabled,
       browserEnabled,
-      // info 浏览器与桌面运行面任一缺失时，UI 变更走一次性脚本取证并如实报告视觉受限
-      noUiRuntime: !(browserEnabled && computerEnabled),
+      // info 浏览器与桌面运行面均缺失时才视为无 UI 运行时
+      noUiRuntime: computeNoUiRuntime(browserEnabled, cuaEnabled),
       securityEnabled: agentGateSettings.securityEnabled === true,
       vaultEnabled: agentGateSettings.vaultTools === true,
       xdevEnabled: readIdeXdevSettings().enabled,
@@ -19804,7 +19839,7 @@ async function buildIdeSystemPrompt(
   // info 插件贡献的系统提示词段：插件经 ctx.systemPrompt.section 注册的段落并入静态段，
   // info 插件未注册时为空格零注入（不改变既有提示词字节）
   try {
-    const pluginPromptSections = await readPluginPromptSections();
+    const pluginPromptSections = await readPluginPromptSections(threadId);
     if (pluginPromptSections.length > 0) {
       pushStatic('pluginPrompt', pluginPromptSections.join('\n\n'));
     }
@@ -20281,6 +20316,7 @@ function buildIdePlatformResolution(
       vendorId: platform.vendorId,
       modelId: platform.modelId,
       modelRef: platform.modelRef,
+      dshProviderRoute: platform.accountId,
       baseUrl: platform.baseUrl,
       apiKey: platform.apiKey,
       apiProtocol:
@@ -20665,6 +20701,7 @@ export function resolveIdeModelRuntimeConfig(
         vendorId: 'custom',
         // info cordis 标记：createLanguageModel 据此改派 cordis 语言模型桥
         cordisRoute: { provider: pluginParsed.provider, providerDisplayName: pluginParsed.provider },
+        dshProviderRoute: pluginParsed.provider,
       },
     };
   }
@@ -21009,6 +21046,7 @@ function resolveIdeEntryRuntimeConfig(
         accountId: entry.id,
         modelId: requestName,
         modelRef: `${provider.id}/${requestName}`,
+        dshProviderRoute: provider.id,
         baseUrl: isCodexOauth
           ? 'https://chatgpt.com/backend-api/codex'
           : (provider.baseURL ?? '').trim() || oauthBaseUrl || '',
@@ -21843,6 +21881,8 @@ export interface IdeRunningTurnEntry {
 
 /** 运行中对话轮注册表（threadId → 条目） */
 const runningTurns = new Map<string, IdeRunningTurnEntry>();
+/** 已完成旧版截图目录清理的工作区根集合（进程级每工作区只清理一次） */
+const legacyCaptureCleanupDone = new Set<string>();
 
 /** 自动重试 saga 状态表（threadId → 状态；跨递归续跑共享，收口/新链时清理） */
 const retrySagas = new Map<string, RetrySagaState>();
@@ -23663,6 +23703,38 @@ export async function runIdeChatTurn(
 
   // info 同轮 system 前缀锚点：try/catch 共用（自动重试/回退重入透传同一冻结前缀）
   let systemPrefixAnchor: SystemPromptPrefixAnchor | undefined = options.systemPrefixAnchor;
+  // info 插件会话事件：本轮轮次号与未闭合步骤（异常/中止路径统一补齐闭合事件）
+  let cordisTurnNumber = 0;
+  let cordisTurnStarted = false;
+  let openCordisStep: number | null = null;
+  /** 关闭当前未闭合的步骤（幂等） */
+  const closeCordisStepIfOpen = (): void => {
+    if (openCordisStep === null) {
+      return;
+    }
+    const step = openCordisStep;
+    openCordisStep = null;
+    emitCordisSessionStepEnd({
+      threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+      turn: cordisTurnNumber,
+      step,
+    });
+  };
+  /** 结束本轮会话事件（未开始轮次时幂等跳过） */
+  const finishCordisTurn = (reason: { kind: string } & Record<string, unknown>): void => {
+    if (!cordisTurnStarted) {
+      return;
+    }
+    closeCordisStepIfOpen();
+    cordisTurnStarted = false;
+    emitCordisSessionTurnEnd({
+      threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+      turn: cordisTurnNumber,
+      reason: reason as { kind: string },
+    });
+  };
 
   try {
     // info 开启流式朗读时在轮次入口建立会话，关闭时零副作用
@@ -23865,6 +23937,8 @@ export async function runIdeChatTurn(
           modelId: resolution.entryId,
         }
       : undefined;
+    // info 官方工具 concluded 标记：本次工具调用要求本轮在结果返回后结束
+    let officialToolConcludedTurn = false;
     // info 工具集装配子阶段打点（含内置工具/MCP 注入/LSP 启动；用于拆解 assemble 首构建耗时构成）
     const toolSetStage = latency?.stage('turn.toolSet', {
       mode: options.mode ?? 'agent',
@@ -23911,6 +23985,9 @@ export async function runIdeChatTurn(
       parentProviderPin,
       // info 目标模型无图片输入能力时，图片读取降级为内容寻址描述
       { imageTextOnly: resolution.config.capabilities?.supportsVision !== true },
+      () => {
+        officialToolConcludedTurn = true;
+      },
     );
     toolSetStage?.end({ tools: Object.keys(tools as Record<string, unknown>).length });
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
@@ -24083,6 +24160,7 @@ export async function runIdeChatTurn(
       resolveText: (key) => resolvePromptText(key, promptOverrides)?.text ?? null,
       explicitDefaultOverride: promptOverrides['agent.system.core'] !== undefined,
     });
+    const cuaPromptEnabled = await resolveCuaPromptEnabled();
     const baseSystemFingerprint = [
       threadId,
       workspaceRoot ?? '',
@@ -24110,6 +24188,8 @@ export async function runIdeChatTurn(
       interaction?.subagent === true ? 'subagent' : 'main',
       // info 工具集变更即重建提示词：工具门控与实际可用面保持一致
       turnToolNames.join(','),
+      // info CUA 开关或 provider 就绪变化即重建提示词，避免复用旧条件段
+      cuaPromptEnabled ? 'cua-on' : 'cua-off',
       // info 模型轴提示规则：只包含实际命中的模板/档位，默认模型与无关配置不破坏前缀
       modelPromptPlan.fingerprint,
     ].join('\u0001');
@@ -25395,7 +25475,13 @@ export async function runIdeChatTurn(
     });
     // info 插件事件：轮次开始即代理进入活动态（插件据此挂载会话级能力）
     // info 载荷对齐官方 `agent/created`：{ agent, source }；轮次编号供 agent/* 事件复用
-    const cordisTurnNumber = nextCordisTurnNumber(threadId);
+    cordisTurnNumber = nextCordisTurnNumber(threadId);
+    // info 同步代理门面模型路由：CUA 截图等插件经官方 llm 路由解析视觉能力
+    applyDshAgentFacadeModelRoute(
+      threadId,
+      workspaceRoot ?? null,
+      buildCordisAgentModelRoute(resolution.config),
+    );
     emitCordisAgentLifecycle('created', {
       agentId: threadId,
       ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
@@ -25403,10 +25489,20 @@ export async function runIdeChatTurn(
     });
     // info 插件事件：会话进入活动态广播（官方 `session/created` `[session]` 载荷）
     emitCordisSessionCreated({ threadId, ...(workspaceRoot ? { cwd: workspaceRoot } : {}) });
+    // info 官方会话日志：开启本轮（官方 turn/start 载荷 `{ turn }`）推进 turnBoundary 投影
+    emitCordisSessionTurnStart({
+      threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+      turn: cordisTurnNumber,
+    });
+    cordisTurnStarted = true;
     // info 官方状态口径：唤醒即 running（同一状态不重复派发，避免插件侧不变量断言）
     emitCordisAgentLifecycle('status', { agentId: threadId, status: 'running' });
-    // info 电脑操作显示租约：本轮活动持有显示，轮末与对话框等待期间释放
-    beginComputerDisplayTurn(threadId);
+    // info 旧版电脑操作截图目录首次访问工作区时清理一次，失败不影响本轮
+    if (workspaceRoot && !legacyCaptureCleanupDone.has(workspaceRoot)) {
+      legacyCaptureCleanupDone.add(workspaceRoot);
+      await cleanupLegacyCaptures(workspaceRoot).catch(() => undefined);
+    }
     const endTurnSpan = beginRuntimeSpan('chat.turn', {
       threadId,
       modelId: resolution.config.modelId,
@@ -25462,6 +25558,9 @@ export async function runIdeChatTurn(
     const ttsrToolDeltaPacer = new TtsrToolDeltaPacer();
     // info 待注入下一步请求尾部的规则纠正提示
     const ttsrPendingNotices: string[] = [];
+    // info 连续重复工具调用提醒：本轮检测器 + 待注入下一步请求尾部的提醒队列
+    const repeatToolReminderDetector = createRepeatToolReminderDetector();
+    const repeatReminderNotices: string[] = [];
     // info 各来源是否存在启用规则（缺省关闭时后续投喂直接直通）
     const ttsrTextEnabled =
       ttsrCoordinator.enabled && ttsrCoordinator.hasRulesForSource('text');
@@ -25704,10 +25803,10 @@ export async function runIdeChatTurn(
       // info 设置显式有限步数时收缩为兜底步数门（步数预算链路的兜底路径）
       stopWhen: createAgentLoopStopCondition({
         ...(Number.isFinite(turnMaxSteps) ? { fallbackMaxSteps: turnMaxSteps } : {}),
-        // info 目标预算实时熔断：每个 step 完成后按「已过账 + 未过账增量」判定，触顶即停后续步
-        ...(goalRuntimeForTurn
-          ? { extraStop: () => goalRuntimeForTurn.shouldStopForBudget() }
-          : {}),
+        // info 目标预算实时熔断与官方工具 concluded 停止门：每个 step 完成后判定
+        extraStop: () =>
+          officialToolConcludedTurn ||
+          (goalRuntimeForTurn ? goalRuntimeForTurn.shouldStopForBudget() : false),
       }),
       // info 心跳透传：provider 保活帧（SSE 注释/ping）以 raw part 抵达 fullStream，
       // info 供流适配器看门狗续期（长静默期远端只发心跳不被误杀）
@@ -25726,9 +25825,17 @@ export async function runIdeChatTurn(
       }) => {
         // info profiler 子阶段：记录本步发起（上一步未闭合时先行闭合，防泄漏）
         stepSpanState.end?.({ outcome: 'unclosed' });
+        closeCordisStepIfOpen();
         stepIndex += 1;
         // info 记录最近一步号：本轮异常路径派发 agent/error 时作为 step 字段
         cordisTurnSteps.set(threadId, stepIndex);
+        openCordisStep = stepIndex;
+        emitCordisSessionStepStart({
+          threadId,
+          ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+          turn: cordisTurnNumber,
+          step: stepIndex,
+        });
         stepSpanState.end = beginRuntimeSpan('chat.step', {
           step: stepIndex,
           // info 每步 span 记录实际服务模型，供 span 面板核对
@@ -25764,6 +25871,8 @@ export async function runIdeChatTurn(
         );
         // info 流规则纠正提示：上一步命中后暂存的提示在本步请求尾部注入一次
         const stepTtsrNotices = ttsrPendingNotices.splice(0, ttsrPendingNotices.length);
+        // info 重复工具调用提醒：上一步命中的提醒在本步请求尾部注入一次
+        const stepRepeatReminders = repeatReminderNotices.splice(0, repeatReminderNotices.length);
         // info 条目路径：只读账本派生请求（含待注入 steer/后台结果/收尾引导），再统一套滚动缓存断点；
         // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）；
         // info blob 引用先还原为真实内容块（无引用原样直通），再按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
@@ -25780,11 +25889,12 @@ export async function runIdeChatTurn(
                       // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
                       // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
                       legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
-                      ...(budgetNotice || stepTtsrNotices.length > 0
+                      ...(budgetNotice || stepTtsrNotices.length > 0 || stepRepeatReminders.length > 0
                         ? {
                             trailingNotices: [
                               ...(budgetNotice ? [budgetNotice] : []),
                               ...stepTtsrNotices,
+                              ...stepRepeatReminders,
                             ],
                           }
                         : {}),
@@ -25863,6 +25973,8 @@ export async function runIdeChatTurn(
         // info 追加为最新 user 消息——模型在工具让位后立即读到引导，无需等整轮结束
         const steerEntry = takeSteerFollowUp(threadId);
         if (steerEntry) {
+          // info 用户新的 steer 输入改变上下文：清空重复调用链，避免跨用户输入误判循环
+          repeatToolReminderDetector.reset();
           consumedSteerTexts.push(steerEntry.text);
           // info 账本登记：steer 作为待注入条目，条目路径每 step 请求尾部可见
           contextEntries = appendPendingSteer(contextEntries, steerEntry.text);
@@ -26265,6 +26377,8 @@ export async function runIdeChatTurn(
           toolResultBudgetTokens: aggressiveTrim
             ? Math.floor(stepToolResultBudget * 0.5)
             : stepToolResultBudget,
+          // info 图片型工具结果按目标 provider 单图 token 档计入预算
+          tokenContext,
           // info 缓存守卫：热前缀候选仅在硬超窗/缓存已冷时改写，
           // info 软预算下仅裁冷尾部，避免逐 step 改写已发缓存前缀导致全段重算
           cacheWarmSuffixTokens: aggressiveTrim ? 0 : MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
@@ -26308,6 +26422,8 @@ export async function runIdeChatTurn(
           trimmedEntryIds,
           // info 占位必须带轮内裁剪幂等标记，保证账本回放后不会再次被裁剪
           placeholder: MID_TURN_TRIM_LEDGER_PLACEHOLDER,
+          // info 精确替换：按 toolCallId 回放头尾裁剪文本/占位输出，避免整条占位覆盖裁剪成果
+          replacements: trimmed.trimmedReplacements,
         });
         // info 派生后预算重算：以裁剪前基线快照校正占位替换差值（forced 降级路径复用同一起点，差值不叠加）
         const preTrimTokens = stepUsedTokens;
@@ -26326,6 +26442,8 @@ export async function runIdeChatTurn(
               contextWindowTokens,
               maxOutputTokens,
             ),
+            // info 图片型工具结果按目标 provider 单图 token 档计入预算
+            tokenContext,
             // info 强制降级不再受热后缀限制（缓存已冷视角：改写热前缀的代价可接受）
             cacheWarmSuffixTokens: 0,
             cacheCold: true,
@@ -26343,6 +26461,25 @@ export async function runIdeChatTurn(
             forcedDeadEnd: forced?.deadEnd ?? true,
           });
           if (deadEndAction === 'use-forced' && forced) {
+            // info 强制降级结果同样入账：条目路径只读账本派生，未入账的二次裁剪不会出现在出站请求
+            const forcedEntryIds = resolveEntryIdsByToolCallIds(
+              contextEntries,
+              forced.trimmedToolCallIds,
+            );
+            if (forcedEntryIds.length === 0 && forced.trimmedResultCount > 0) {
+              aiLogger.warn(
+                `[ide-agent] 轮内裁剪条目定位失败（强制降级死路停驻）: threadId=${threadId}, toolCalls=${forced.trimmedToolCallIds.slice(0, 5).join(',')}`,
+              );
+              midTurnDeadEnd = true;
+              throw new MidTurnDeadEndError();
+            }
+            contextEntries = recordTrimIntoLedger(contextEntries, {
+              targetTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
+              freedTokens: forced.freedTokens,
+              trimmedEntryIds: forcedEntryIds,
+              placeholder: MID_TURN_TRIM_LEDGER_PLACEHOLDER,
+              replacements: forced.trimmedReplacements,
+            });
             // info 强制降级基于裁剪前视图重估（forced 与首次裁剪同源，以 preTrimTokens 为起点防差值叠加）
             stepUsedTokens = reestimateAfterTrimmedView({
               before: withSteer,
@@ -26428,6 +26565,8 @@ export async function runIdeChatTurn(
         // info profiler 子阶段：闭合本步 span（不再记录 unclosed）
         stepSpanState.end?.({ outcome: 'step-finish' });
         stepSpanState.end = null;
+        // info 官方会话日志：本步结束（官方 step/end 载荷 `{ turn, step }`）
+        closeCordisStepIfOpen();
         if (step.response?.messages) {
           // info 入账前剥离 edit diff 围栏：账本与出站/回放视图保持同字节（防一致性命验误报）
           contextEntries = appendStepMessages(
@@ -26811,6 +26950,8 @@ export async function runIdeChatTurn(
           if (decision.action === 'stop') {
             throw new Error(decision.message ?? '用户已选择停止生成。');
           }
+          // info 用户介入（继续/补充说明）改变上下文：清空重复调用链
+          repeatToolReminderDetector.reset();
           if (decision.action === 'hint' && decision.userText.trim()) {
             pendingModelHint = decision.userText.trim();
             turnBuilder.appendText(`\n[用户补充说明] ${pendingModelHint}\n`);
@@ -27107,6 +27248,8 @@ export async function runIdeChatTurn(
           const openIdx = openToolCalls.findIndex(
             (tc) => tc.toolCallId === evt.toolCallId,
           );
+          // info 配对调用参数（重复调用提醒按规范化参数判定；移除前先取快照）
+          const completedToolCall = openIdx >= 0 ? openToolCalls[openIdx] : undefined;
           if (openIdx >= 0) {
             openToolCalls.splice(openIdx, 1);
           }
@@ -27146,10 +27289,25 @@ export async function runIdeChatTurn(
           }
           // info error: 前缀结果计入连续失败（result.isError 计数口径——
           // info 工具层以 'error: ' 字符串报告校验失败/未命中/非零退出等，此前不计数）
-          if (extracted.resultText.startsWith('error:') || hintText) {
+          const toolResultFailed = extracted.resultText.startsWith('error:') || Boolean(hintText);
+          if (toolResultFailed) {
             consecutiveToolFailures += 1;
           } else {
             consecutiveToolFailures = 0;
+          }
+          // info 连续重复工具调用检测：同工具 + 同规范化参数达阈值时排入下一步尾部提醒
+          {
+            const repeatHit = repeatToolReminderDetector.observe({
+              toolName: evt.toolName,
+              args: completedToolCall?.args ?? {},
+              success: !toolResultFailed,
+            });
+            if (repeatHit) {
+              repeatReminderNotices.push(repeatHit.text);
+              aiLogger.info(
+                `[ide-agent] 重复工具调用提醒: thread=${threadId}, tool=${evt.toolName}, count=${repeatHit.count}, kind=${repeatHit.kind}`,
+              );
+            }
           }
           // info 工具命令执行记录（按 toolCallId 暂存，随结果事件一并下发）
           const mainToolCommandDispatches = takeToolCommandDispatches(evt.toolCallId);
@@ -27188,6 +27346,8 @@ export async function runIdeChatTurn(
           const openErrIdx = openToolCalls.findIndex(
             (tc) => tc.toolCallId === evt.toolCallId,
           );
+          // info 配对调用参数（重复调用提醒按规范化参数判定；移除前先取快照）
+          const completedErrorCall = openErrIdx >= 0 ? openToolCalls[openErrIdx] : undefined;
           if (openErrIdx >= 0) {
             openToolCalls.splice(openErrIdx, 1);
           }
@@ -27203,6 +27363,20 @@ export async function runIdeChatTurn(
             false,
           );
           consecutiveToolFailures += 1;
+          // info 连续重复工具调用检测（失败调用同样计数）
+          {
+            const repeatHit = repeatToolReminderDetector.observe({
+              toolName: evt.toolName,
+              args: completedErrorCall?.args ?? {},
+              success: false,
+            });
+            if (repeatHit) {
+              repeatReminderNotices.push(repeatHit.text);
+              aiLogger.info(
+                `[ide-agent] 重复工具调用提醒: thread=${threadId}, tool=${evt.toolName}, count=${repeatHit.count}, kind=${repeatHit.kind}`,
+              );
+            }
+          }
           // info 工具命令执行记录（失败命令同样下发）
           const mainToolCommandErrorDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
@@ -27649,6 +27823,8 @@ export async function runIdeChatTurn(
           const salvageOpenIdx = openToolCalls.findIndex(
             (tc) => tc.toolCallId === evt.toolCallId,
           );
+          // info 配对调用参数（重复调用提醒按规范化参数判定；移除前先取快照）
+          const salvageCompletedCall = salvageOpenIdx >= 0 ? openToolCalls[salvageOpenIdx] : undefined;
           if (salvageOpenIdx >= 0) {
             openToolCalls.splice(salvageOpenIdx, 1);
           }
@@ -27672,10 +27848,26 @@ export async function runIdeChatTurn(
             persisted.persisted ? undefined : extracted.resultStructured,
             extracted.media,
           );
-          if (extracted.resultText.startsWith('error:') || hintText) {
+          const salvageToolResultFailed =
+            extracted.resultText.startsWith('error:') || Boolean(hintText);
+          if (salvageToolResultFailed) {
             consecutiveToolFailures += 1;
           } else {
             consecutiveToolFailures = 0;
+          }
+          // info 连续重复工具调用检测（恢复轮同口径）
+          {
+            const repeatHit = repeatToolReminderDetector.observe({
+              toolName: evt.toolName,
+              args: salvageCompletedCall?.args ?? {},
+              success: !salvageToolResultFailed,
+            });
+            if (repeatHit) {
+              repeatReminderNotices.push(repeatHit.text);
+              aiLogger.info(
+                `[ide-agent] 重复工具调用提醒: thread=${threadId}, tool=${evt.toolName}, count=${repeatHit.count}, kind=${repeatHit.kind}`,
+              );
+            }
           }
           // info 工具命令执行记录（恢复轮同样下发）
           const salvageToolCommandDispatches = takeToolCommandDispatches(evt.toolCallId);
@@ -27698,6 +27890,8 @@ export async function runIdeChatTurn(
           const salvageErrIdx = openToolCalls.findIndex(
             (tc) => tc.toolCallId === evt.toolCallId,
           );
+          // info 配对调用参数（重复调用提醒按规范化参数判定；移除前先取快照）
+          const salvageCompletedErrorCall = salvageErrIdx >= 0 ? openToolCalls[salvageErrIdx] : undefined;
           if (salvageErrIdx >= 0) {
             openToolCalls.splice(salvageErrIdx, 1);
           }
@@ -27711,6 +27905,20 @@ export async function runIdeChatTurn(
             false,
           );
           consecutiveToolFailures += 1;
+          // info 连续重复工具调用检测（恢复轮失败调用同样计数）
+          {
+            const repeatHit = repeatToolReminderDetector.observe({
+              toolName: evt.toolName,
+              args: salvageCompletedErrorCall?.args ?? {},
+              success: false,
+            });
+            if (repeatHit) {
+              repeatReminderNotices.push(repeatHit.text);
+              aiLogger.info(
+                `[ide-agent] 重复工具调用提醒: thread=${threadId}, tool=${evt.toolName}, count=${repeatHit.count}, kind=${repeatHit.kind}`,
+              );
+            }
+          }
           // info 工具命令执行记录（恢复轮失败命令同样下发）
           const salvageToolCommandErrorDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
@@ -28695,6 +28903,7 @@ export async function runIdeChatTurn(
       } catch {
         /* 记账失败静默 */
       }
+      finishCordisTurn({ kind: 'aborted', reason: { kind: 'user' } });
       return;
     }
     // info 收口请求/流式阶段：无事件时 request 记为 none；已闭合时 end 幂等
@@ -29103,6 +29312,7 @@ export async function runIdeChatTurn(
       turn: cordisTurnNumber,
       signal: controller.signal,
     });
+    finishCordisTurn({ kind: 'completed' });
     emitCordisAgentLifecycle('status', { agentId: threadId, status: 'idle' });
     // info 会话结束钩子：已启用且已审批时执行，异常仅记录不影响轮次收尾
     await runTurnSessionEndHooks({ workspaceRoot, threadId, interaction });
@@ -29657,6 +29867,18 @@ export async function runIdeChatTurn(
     }
   } catch (err) {
     timeoutManager.stop();
+    // info 官方会话日志：异常路径闭合本轮（中止归 aborted，其余归 error）
+    finishCordisTurn(
+      controller.signal.aborted
+        ? { kind: 'aborted', reason: { kind: 'user' } }
+        : {
+            kind: 'error',
+            error: {
+              message: err instanceof Error ? err.message : String(err),
+              code: 'UNKNOWN',
+            },
+          },
+    );
     // info 插件事件：回合内异常的可观测面 + 状态回落 idle（异常路径无 turn-stopping）
     emitCordisAgentError({
       threadId,
@@ -29752,6 +29974,7 @@ export async function runIdeChatTurn(
     // info 插件事件：模型请求失败 → `agent/request-error` 瀑布（插件可认领重试）。
     // info 认领时跳过宿主恢复链（断流自愈/溢出恢复/回退链均不进入），原样上抛由上层重试。
     // info 无监听器时零开销（waterfall 无监听返回 false），不影响宿主恢复语义。
+    const requestErrorFailure = extractRequestErrorFailureFields(err);
     if (!controller.signal.aborted) {
       const pluginClaimedRetry = await emitCordisAgentRequestError({
         threadId,
@@ -29762,6 +29985,12 @@ export async function runIdeChatTurn(
         failure: {
           message: err instanceof Error ? err.message : String(err),
           ...(err instanceof Error && err.name ? { name: err.name } : {}),
+          ...(requestErrorFailure.code !== undefined
+            ? { code: requestErrorFailure.code }
+            : {}),
+          ...(requestErrorFailure.offloadImages !== undefined
+            ? { offloadImages: requestErrorFailure.offloadImages }
+            : {}),
         },
         signal: controller.signal,
       });
@@ -29771,6 +30000,31 @@ export async function runIdeChatTurn(
         );
         throw err;
       }
+    }
+    // info 图片预算拒绝恢复：路由要求占位最旧图片时，将历史中最旧输入图片替换为占位文本，
+    // info 随后重跑本轮请求；不占普通自动重试预算，无图可占位时交下游恢复链处理
+    if (
+      !controller.signal.aborted &&
+      requestErrorFailure.code === IMAGE_OFFLOAD_REQUIRED_CODE &&
+      requestErrorFailure.offloadImages !== undefined &&
+      requestErrorFailure.offloadImages > 0
+    ) {
+      const offloaded = offloadOldestHistoryImages(history, requestErrorFailure.offloadImages);
+      if (offloaded.offloaded > 0) {
+        aiLogger.info(
+          `[ide-agent] 图片预算拒绝自动占位: thread=${threadId} offloaded=${offloaded.offloaded} required=${requestErrorFailure.offloadImages}`,
+        );
+        recordTurnErrorUsage();
+        return runIdeChatTurn({
+          ...options,
+          history: offloaded.history,
+          requestId: turnRequestId,
+          systemPrefixAnchor,
+        });
+      }
+      aiLogger.warn(
+        `[ide-agent] 图片预算拒绝无可占位图片，转入下游恢复链: thread=${threadId} required=${requestErrorFailure.offloadImages}`,
+      );
     }
     // info 媒体型载荷拒绝死路：图片数量/尺寸超限是 provider 硬性媒体预算，
     // info 压缩上下文无法提高该上限，进溢出恢复链必然无效空转——跳过恢复直接终态收尾
@@ -30307,10 +30561,6 @@ export async function runIdeChatTurn(
     void clearTurnCheckpoint(threadId);
     // info 轮内回退收口：中止收敛后执行待执行回退（落库与视图重写由存储层执行器完成）
     await settleInTurnRewind(threadId);
-    // info 轮次结束先释放显示持有，再做文件清理；输入 worker 与会话状态保留供后续轮次复用
-    endComputerDisplayTurn(threadId);
-    // info 轮终态清理本轮电脑操作截图，避免工作区目录膨胀；失败不影响收尾
-    await cleanupComputerCaptures(workspaceRoot, threadId).catch(() => undefined);
   }
 }
 

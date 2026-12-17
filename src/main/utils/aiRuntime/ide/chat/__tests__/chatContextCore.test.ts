@@ -31,6 +31,12 @@ import {
   shouldPersistBudgetTrim,
   type CompactHistoryItem,
 } from '../chatContextCore';
+import {
+  parseAgentAssistantPayload,
+  stringifyAgentAssistantPayload,
+  type AgentToolResultContent,
+} from '../structuredAssistantCore';
+import { TOOL_RESULT_PRUNE_MARKER } from '../toolResultDeterministicPruneCore';
 // info AI SDK 消息类型（仅类型导入；轮内裁剪测试构造 ModelMessage 形态）
 import type { JSONValue, ModelMessage } from 'ai';
 
@@ -1246,6 +1252,42 @@ describe('compactModelMessagesForStep', () => {
     expect(second).toBeNull();
   });
 
+  it('已确定性裁剪结果（中段裁剪标记）跳过二次占位，保留头尾', () => {
+    const pruned =
+      `Path: /tmp/yuna-output.txt\nPreview:\n` +
+      'x'.repeat(6000) +
+      `\n\n[... tool result middle pruned ...]\n\n` +
+      'tail evidence';
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '读文件' },
+      toolMessage('a', pruned),
+      toolMessage('b', 'b'.repeat(120_000)),
+      toolMessage('c', 'small'),
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 20_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBe(1);
+    const first = result!.messages[1] as Extract<ModelMessage, { role: 'tool' }>;
+    const firstPart = first.content[0];
+    if (firstPart.type === 'tool-result' && firstPart.output.type === 'text') {
+      expect(firstPart.output.value).toBe(pruned);
+    } else {
+      throw new Error('首条工具结果应为文本形态');
+    }
+    const second = result!.messages[2] as Extract<ModelMessage, { role: 'tool' }>;
+    const secondPart = second.content[0];
+    expect(
+      secondPart.type === 'tool-result' &&
+        secondPart.output.type === 'text' &&
+        secondPart.output.value.includes('[tool result trimmed]'),
+    ).toBe(true);
+  });
+
   it('整体估算超 token 上限即触发裁剪（工具预算内仍裁）', () => {
     const messages: ModelMessage[] = [
       { role: 'user', content: '大'.repeat(50_000) },
@@ -1640,5 +1682,297 @@ describe('applyTurnToolResultBudget 超长结果截断', () => {
     expect(out).toContain('-TAIL-MARK');
     expect(out).toContain('中间省略');
     expect(out.length).toBeLessThan(body.length);
+  });
+});
+
+describe('确定性工具结果中段裁剪接入', () => {
+  /** 构造带完整路径头与恢复指引尾的超阈值工具结果正文 */
+  const persistentBody = (): string =>
+    'Path: /tmp/yuna-output.txt\nPreview:\n' +
+    'x'.repeat(12_000) +
+    '\n(Full output saved to the path above — use read to retrieve it instead of re-running the tool.)';
+
+  /** 构造带单条工具结果的结构化助手载荷（支持覆盖 resultStructured） */
+  const structuredPayload = (
+    result: string,
+    resultStructured?: AgentToolResultContent,
+  ): string =>
+    stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'text', text: '轮1' },
+        {
+          type: 'tool',
+          toolUseId: 'c1',
+          name: 'run_command',
+          args: { command: 'long-task' },
+          result,
+          success: true,
+          ...(resultStructured !== undefined ? { resultStructured } : {}),
+        },
+      ],
+    });
+
+  it('applyTurnToolResultBudget 开启确定性裁剪：保留路径头与恢复指引尾，幂等且不超阈值', () => {
+    const body = persistentBody();
+    const raw = structuredPayload(body);
+    const first = applyTurnToolResultBudget(raw, 40_000, { deterministicPrune: true });
+    const parsed = parseAgentAssistantPayload(first)!;
+    const toolPart = parsed.parts[1] as { result: string };
+    expect(toolPart.result).toContain(TOOL_RESULT_PRUNE_MARKER);
+    expect(toolPart.result).toContain('Path: /tmp/yuna-output.txt');
+    expect(toolPart.result).toContain('(Full output saved to the path above');
+    expect(toolPart.result.length).toBeLessThanOrEqual(8192);
+    // info 二次调用逐字节稳定（幂等）
+    const second = applyTurnToolResultBudget(first, 40_000, { deterministicPrune: true });
+    expect(second).toBe(first);
+    // info 元数据与文本块保持
+    expect(parsed.parts[0]).toMatchObject({ type: 'text', text: '轮1' });
+    expect(parsed.parts[1]).toMatchObject({ type: 'tool', toolUseId: 'c1', name: 'run_command' });
+  });
+
+  it('applyTurnToolResultBudget 默认关闭：不引入确定性裁剪标记（既有行为不变）', () => {
+    const raw = structuredPayload(persistentBody());
+    const out = applyTurnToolResultBudget(raw, 40_000);
+    expect(out).toBe(raw);
+    expect(out).not.toContain('tool result middle pruned');
+  });
+
+  it('结构化多模态结果：仅裁剪文本块，非文本块按原顺序保留', () => {
+    const raw = structuredPayload('', [
+      { type: 'text', text: persistentBody() },
+      { type: 'image', source: { type: 'base64', data: 'AAAA' } },
+      { type: 'text', text: '末尾文本' },
+    ]);
+    const out = applyTurnToolResultBudget(raw, 40_000, { deterministicPrune: true });
+    const parsed = parseAgentAssistantPayload(out)!;
+    const blocks = (parsed.parts[1] as { resultStructured: Array<{ type: string; text?: string; source?: unknown }> })
+      .resultStructured;
+    expect(blocks.map((b) => b.type)).toEqual(['text', 'image', 'text']);
+    expect(blocks[0].text).toContain(TOOL_RESULT_PRUNE_MARKER);
+    expect(blocks[1].source).toEqual({ type: 'base64', data: 'AAAA' });
+    expect(blocks[2].text).toBe('末尾文本');
+  });
+
+  it('compactHistoryForSend 压力路径启用确定性裁剪：保留路径/恢复指引且消息条数不变', () => {
+    const raw = structuredPayload(persistentBody());
+    const history: CompactHistoryItem[] = [
+      msg('user', '任务开始'),
+      { role: 'assistant', content: raw },
+      msg('user', '继续'),
+      msg('assistant', '好的'),
+    ];
+    const snapshot = history.map((h) => h.content);
+    const options = { tokenLimit: 2_500, recentKeep: 2, summaryText: '不应使用的摘要' };
+    const result = compactHistoryForSend(history, options);
+    // info 压力态下进入 budget 级而非 summary，消息条数不变
+    expect(result.level).toBe('budget');
+    expect(result.items).toHaveLength(history.length);
+    expect(result.retainedFrom).toBeUndefined();
+    const pruned = parseAgentAssistantPayload(result.items[1].content)!;
+    const resultText = (pruned.parts[1] as { result: string }).result;
+    expect(resultText).toContain(TOOL_RESULT_PRUNE_MARKER);
+    expect(resultText).toContain('Path: /tmp/yuna-output.txt');
+    expect(resultText).toContain('(Full output saved to the path above');
+    // info 输入数组未被修改
+    expect(history.map((h) => h.content)).toEqual(snapshot);
+    // info 二次压缩：结果已稳定，逐字节一致
+    const second = compactHistoryForSend(result.items, options);
+    expect(second.items.map((h) => h.content)).toEqual(result.items.map((h) => h.content));
+  });
+
+  it('compactModelMessagesForStep 硬超窗优先确定性裁剪：保留头尾且不误判死路', () => {
+    const body = persistentBody();
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '读文件' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'read', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'read',
+            output: { type: 'text', value: body },
+          },
+        ],
+      },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-b', toolName: 'grep', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-b',
+            toolName: 'grep',
+            output: { type: 'text', value: 'small' },
+          },
+        ],
+      },
+    ];
+    const options = {
+      tokenLimit: 2_000,
+      toolResultBudgetTokens: 100_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
+    };
+    const result = compactModelMessagesForStep(messages, options);
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBe(1);
+    expect(result!.deadEnd).toBe(false);
+    const firstTool = result!.messages[2] as Extract<ModelMessage, { role: 'tool' }>;
+    const firstPart = firstTool.content[0];
+    if (firstPart.type === 'tool-result' && firstPart.output.type === 'text') {
+      expect(firstPart.output.value).toContain(TOOL_RESULT_PRUNE_MARKER);
+      expect(firstPart.output.value).toContain('Path: /tmp/yuna-output.txt');
+      expect(firstPart.output.value).toContain('(Full output saved to the path above');
+    } else {
+      throw new Error('首条工具结果应为文本形态');
+    }
+    // info 最新结果 copy-on-write 保持原引用
+    expect(result!.messages[4]).toBe(messages[4]);
+    // info 二次调用走零拷贝快路径
+    expect(compactModelMessagesForStep(result!.messages, options)).toBeNull();
+    // info 关闭确定性裁剪时回退既有占位形态
+    const legacy = compactModelMessagesForStep(messages, {
+      ...options,
+      deterministicPrune: false,
+    });
+    expect(legacy).not.toBeNull();
+    const legacyTool = legacy!.messages[2] as Extract<ModelMessage, { role: 'tool' }>;
+    const legacyPart = legacyTool.content[0];
+    expect(
+      legacyPart.type === 'tool-result' &&
+        legacyPart.output.type === 'text' &&
+        legacyPart.output.value.includes('[tool result trimmed]'),
+    ).toBe(true);
+  });
+
+  it('图片型工具结果按单图档位计价：base64 载荷不计入文本 token（未超限零改动）', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '看这张截图' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-img', toolName: 'view_image', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-img',
+            toolName: 'view_image',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'text', text: '截图结果' },
+                { type: 'media', data: 'A'.repeat(400_000), mediaType: 'image/png' },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 5_000,
+      toolResultBudgetTokens: 100_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
+    });
+    expect(result).toBeNull();
+  });
+
+  it('旧图片型工具结果计入预算并可裁为占位文本（保留 tool-result 配对）', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '查看图片' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'view_image', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'view_image',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'text', text: '截图结果' },
+                { type: 'file-data', data: 'A'.repeat(200_000), mediaType: 'image/png' },
+              ],
+            },
+          },
+        ],
+      },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-b', toolName: 'read', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-b',
+            toolName: 'read',
+            output: { type: 'text', value: 'done' },
+          },
+        ],
+      },
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 50_000,
+      toolResultBudgetTokens: 100,
+      protectTokens: 0,
+      minSavingsTokens: 0,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBe(1);
+    expect(result!.deadEnd).toBe(false);
+    const trimmedTool = result!.messages[2] as Extract<ModelMessage, { role: 'tool' }>;
+    const trimmedPart = trimmedTool.content[0];
+    if (trimmedPart.type === 'tool-result' && trimmedPart.output.type === 'text') {
+      expect(trimmedPart.toolCallId).toBe('call-a');
+      expect(trimmedPart.output.value).toContain(MID_TURN_TRIM_MARKER);
+    } else {
+      throw new Error('旧图片型工具结果应被替换为占位文本输出');
+    }
+    expect(result!.messages[4]).toBe(messages[4]);
+  });
+
+  it('硬超窗下最新图片型工具结果剔除图片为占位文本块（保留 tool-result 配对）', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-img', toolName: 'view_image', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-img',
+            toolName: 'view_image',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'text', text: 'x' },
+                { type: 'media', data: 'A'.repeat(100_000), mediaType: 'image/png' },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 100,
+      toolResultBudgetTokens: 100_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBe(1);
+    const trimmedTool = result!.messages[2] as Extract<ModelMessage, { role: 'tool' }>;
+    const trimmedPart = trimmedTool.content[0];
+    if (trimmedPart.type === 'tool-result' && trimmedPart.output.type === 'content') {
+      expect(trimmedPart.toolCallId).toBe('call-img');
+      const blocks = trimmedPart.output.value as ReadonlyArray<Record<string, unknown>>;
+      expect(JSON.stringify(blocks)).toContain('image omitted: provider image limit');
+      expect(JSON.stringify(blocks)).not.toContain('AAAAAAAAAA');
+    } else {
+      throw new Error('最新图片型工具结果应保留 content 输出形态并替换图片块');
+    }
   });
 });

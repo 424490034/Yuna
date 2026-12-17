@@ -50,6 +50,7 @@ import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliM
 import { listPluginBundleRowViews, setPluginBundleRowConfig, setPluginBundleRowDisabled } from '../../../aiRuntime/ide/plugins/pluginBundleRowToggle';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
 import { getPluginConfigPanel, savePluginConfig } from '../../../aiRuntime/ide/plugins/cordis/pluginConfigStore';
+import { getHostRowConfigPanel, saveHostRowConfig } from '../../../aiRuntime/ide/plugins/cordis/hostRowConfigStore';
 import {
   listExplicitlyMissingServices,
   listServiceCatalog,
@@ -174,6 +175,25 @@ async function resolveUninstallDir(
   return { ok: true, dir: resolved };
 }
 
+/**
+ * 确保宿主 cordis 运行时已启动（内置组合行依赖运行时挂载，无已安装插件时也需启动）
+ *
+ * @returns 启动失败时为错误文本；成功或已启动返回 null
+ */
+async function ensureHostRuntimeForBuiltinRows(): Promise<string | null> {
+  try {
+    const { ensureCordisHostRuntimeStarted } = await import(
+      '../../../aiRuntime/ide/plugins/cordis/cordisRuntime'
+    );
+    await ensureCordisHostRuntimeStarted();
+    return null;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`[ide-plugin] 宿主 cordis 运行时启动失败: ${message}`);
+    return message;
+  }
+}
+
 /** /ide/plugin/rpc 入口 */
 export default async function (props: Props): Promise<IdePluginRpcResp> {
   // info 加固：仅接受本机回环 Host——全局 CORS 为 *，恶意网页可经 DNS rebinding 同源
@@ -196,6 +216,8 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
 
     // info 运行态（启用插件的技能/命令/MCP 贡献聚合）
     case 'plugins:getRuntimeState': {
+      // info 内置宿主组合行由运行时挂载：无已安装插件时打开面板也需确保运行时已启动
+      await ensureHostRuntimeForBuiltinRows();
       const runtime = await buildPluginRuntimeState(await resolveWindowWorkspaceRoot(yunaWinId));
       return { ok: true, ...runtime };
     }
@@ -254,6 +276,9 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           }),
         )
         .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      // info 宿主内置组合行（含 CUA 客户端面）由 cordis 运行时挂载：无已安装插件时
+      //      也必须先启动运行时，否则内置行不挂载、渲染层取不到内置插件条目
+      await ensureHostRuntimeForBuiltinRows();
       // info bundle 组合行的 client 包（如官方 plugin-market bundle 的 ui-plugin-market 行）
       //      按官方 client-modules「扫描 Loader 条目」语义并入激活清单：行包是 cordis
       //      loader 条目而非独立安装目录，不并入则发现页等组合行 UI 永远不会激活
@@ -669,8 +694,15 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       if (!namespace || !method || !/^[A-Za-z][\w-]*$/.test(namespace)) {
         return { ok: false, error: { code: 'gateway/invalid-call', message: 'invalid remote namespace or method' } };
       }
-      const { getRootCtx } = await import('../../../aiRuntime/ide/plugins/cordis/cordisRuntime');
-      const ctx = getRootCtx();
+      const { ensureCordisHostRuntimeStarted, getRootCtx } = await import(
+        '../../../aiRuntime/ide/plugins/cordis/cordisRuntime'
+      );
+      let ctx = getRootCtx();
+      if (!ctx) {
+        // info 无已安装插件时首个 remote 调用可能早于插槽清单装配：补一次宿主启动
+        await ensureCordisHostRuntimeStarted().catch(() => undefined);
+        ctx = getRootCtx();
+      }
       if (!ctx) {
         return { ok: false, error: { code: 'gateway/unavailable', message: 'cordis runtime not started' } };
       }
@@ -699,6 +731,50 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           },
         };
       }
+    }
+
+    // info 读取宿主组合行配置（如 ui-cua 开关与偏好；配置面板与 configForms 桥数据面）
+    case 'plugins:getHostRowConfig': {
+      const rowId = String(payloadField(payload, 'rowId') ?? '').trim();
+      if (!rowId) {
+        return { ok: false, error: 'invalid-row-id' };
+      }
+      const panel = getHostRowConfigPanel(rowId);
+      if (!panel) {
+        return { ok: false, error: 'unknown-host-row' };
+      }
+      return { ok: true, ...panel };
+    }
+
+    // info 保存宿主组合行配置（校验通过才落盘；热更已挂载行，volatile 字段走官方 loader.update 直写）
+    case 'plugins:saveHostRowConfig': {
+      const rowId = String(payloadField(payload, 'rowId') ?? '').trim();
+      if (!rowId) {
+        return { ok: false, error: 'invalid-row-id' };
+      }
+      const saved = saveHostRowConfig(rowId, payloadField(payload, 'config'));
+      if (!saved.ok) {
+        return { ok: false, error: saved.errors.join('；'), errors: saved.errors };
+      }
+      let hotUpdated = false;
+      try {
+        const [{ getRootCtx }, { updateBundleRowConfig }] = await Promise.all([
+          import('../../../aiRuntime/ide/plugins/cordis/cordisRuntime'),
+          import('../../../aiRuntime/ide/plugins/cordis/services/cordisBundleMount'),
+        ]);
+        const ctx = getRootCtx();
+        if (ctx) {
+          hotUpdated = await updateBundleRowConfig(ctx, rowId, saved.values);
+        }
+      } catch (error) {
+        // info 热更失败不回收已保存配置：下次启动按新配置加载
+        console.warn(
+          `[ide-plugin] 宿主行配置热更失败 ${rowId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      // info 宿主行配置只变更行参数（如 ui-cua 偏好），不属于插件安装/启停面；
+      //      不广播 plugins:changed，避免触发全量客户端插件重装配导致设置详情被卸载
+      return { ok: true, values: saved.values, hotUpdated };
     }
 
     // info 保存插件配置（校验通过才落盘与热更）

@@ -141,6 +141,10 @@ export type UseFileOperationsParams = {
 	editorTerminalCreateLockRef: MutableRefObject<boolean>;
 	/** 待登记的 shell integration nonce（会话创建期间暂存，成功后按会话 id 登记） */
 	pendingShellIntegrationNonceRef: MutableRefObject<string | null>;
+	/** editor 终端工作区代次（切换/关闭时递增，丢弃过期创建结果） */
+	editorTerminalWorkspaceEpochRef?: MutableRefObject<number>;
+	/** 当前 editor 终端会话列表的同步快照（关闭面板时在状态外终止会话） */
+	editorTerminalSessionsRef?: MutableRefObject<EditorPtySession[]>;
 	setEditorTerminalSessions: Dispatch<SetStateAction<EditorPtySession[]>>;
 	setActiveEditorTerminalId: (id: string | null) => void;
 	setEditorTerminalVisible: (visible: boolean) => void;
@@ -201,6 +205,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		bumpReveal,
 		editorTerminalCreateLockRef,
 		pendingShellIntegrationNonceRef,
+		editorTerminalWorkspaceEpochRef,
+		editorTerminalSessionsRef,
 		setEditorTerminalSessions,
 		setActiveEditorTerminalId,
 		setEditorTerminalVisible,
@@ -1235,6 +1241,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				return;
 			}
 			editorTerminalCreateLockRef.current = true;
+			/** 创建发起时的工作区代次（切换后过期结果需回收） */
+			const createEpoch = editorTerminalWorkspaceEpochRef?.current ?? 0;
+			/** 本次创建发起的 nonce */
+			let createdNonce: string | null = null;
 			try {
 				// mise 终端：传标记由主进程注入 mise 环境；标题区分显示
 				// info cwd 支持绝对路径（主进程 resolveTerminalCwd 直通）——多根工作区选择文件夹后传 folder.absPath
@@ -1250,6 +1260,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				if (loadTerminalSettings().shellIntegration?.enabled !== false) {
 					const nonce = createShellIntegrationNonce();
 					payload.shellIntegration = { enabled: true, nonce };
+					createdNonce = nonce;
 					pendingShellIntegrationNonceRef.current = nonce;
 				}
 				const r = (await shell.invoke(
@@ -1260,14 +1271,28 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					session?: { id: string };
 					error?: string;
 				};
+				// 工作区切换/面板关闭后返回的过期会话：直接终止并丢弃，避免串入新工作区
+				if ((editorTerminalWorkspaceEpochRef?.current ?? 0) !== createEpoch) {
+					if (r?.ok && r.session?.id) {
+						void shell.invoke('term:sessionKill', r.session.id).catch(() => undefined);
+					}
+					if (createdNonce && pendingShellIntegrationNonceRef.current === createdNonce) {
+						pendingShellIntegrationNonceRef.current = null;
+					}
+					return;
+				}
 				if (!r.ok || !r.session?.id) {
-					pendingShellIntegrationNonceRef.current = null;
+					if (createdNonce && pendingShellIntegrationNonceRef.current === createdNonce) {
+						pendingShellIntegrationNonceRef.current = null;
+					}
 					return;
 				}
 				// info nonce 以会话 id 登记，供引擎装配时取回做 OSC 校验
-				if (pendingShellIntegrationNonceRef.current) {
-					registerShellIntegrationNonce(r.session.id, pendingShellIntegrationNonceRef.current);
-					pendingShellIntegrationNonceRef.current = null;
+				if (createdNonce) {
+					registerShellIntegrationNonce(r.session.id, createdNonce);
+					if (pendingShellIntegrationNonceRef.current === createdNonce) {
+						pendingShellIntegrationNonceRef.current = null;
+					}
 				}
 				setEditorTerminalSessions((prev) => {
 					const n = prev.length + 1;
@@ -1275,22 +1300,43 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				});
 				setActiveEditorTerminalId(r.session.id);
 			} finally {
-				editorTerminalCreateLockRef.current = false;
+				// 仅当前代次负责释放锁，避免过期创建清掉新工作区创建的锁
+				if ((editorTerminalWorkspaceEpochRef?.current ?? 0) === createEpoch) {
+					editorTerminalCreateLockRef.current = false;
+				}
 			}
 		},
-		[shell, t, editorTerminalCreateLockRef, pendingShellIntegrationNonceRef, setEditorTerminalSessions, setActiveEditorTerminalId]
+		[shell, t, editorTerminalCreateLockRef, pendingShellIntegrationNonceRef, editorTerminalWorkspaceEpochRef, setEditorTerminalSessions, setActiveEditorTerminalId]
 	);
 
 	const closeEditorTerminalPanel = useCallback(() => {
-		setEditorTerminalSessions((prev) => {
-			for (const s of prev) {
-				void shell?.invoke('term:sessionKill', s.id);
+		// 代次递增：终止在途创建结果，避免面板关闭后旧会话落入会话列表
+		if (editorTerminalWorkspaceEpochRef) {
+			editorTerminalWorkspaceEpochRef.current += 1;
+		}
+		editorTerminalCreateLockRef.current = false;
+		// 在 state updater 之外终止当前会话，避免 StrictMode/并发重放重复 kill
+		const currentSessions = editorTerminalSessionsRef?.current ?? [];
+		if (shell) {
+			for (const s of currentSessions) {
+				void shell.invoke('term:sessionKill', s.id).catch(() => undefined);
 			}
-			return [];
-		});
+		}
+		if (editorTerminalSessionsRef) {
+			editorTerminalSessionsRef.current = [];
+		}
+		setEditorTerminalSessions([]);
 		setActiveEditorTerminalId(null);
 		setEditorTerminalVisible(false);
-	}, [shell, setEditorTerminalSessions, setActiveEditorTerminalId, setEditorTerminalVisible]);
+	}, [
+		shell,
+		editorTerminalCreateLockRef,
+		editorTerminalWorkspaceEpochRef,
+		editorTerminalSessionsRef,
+		setEditorTerminalSessions,
+		setActiveEditorTerminalId,
+		setEditorTerminalVisible,
+	]);
 
 	const closeWorkspaceFolder = useCallback(async () => {
 		if (!shell) {

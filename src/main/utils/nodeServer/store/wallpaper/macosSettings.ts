@@ -41,7 +41,7 @@ class MacOSWallpaperStoreClass extends ListModel {
         // info 音频可视化开关
         table.integer('audioVisualizationEnabled').defaultTo(0);
         // info 音频可视化样式
-        table.string('audioVisualizationVariant').defaultTo('D2_2');
+        table.string('audioVisualizationVariant').defaultTo('2d-2');
         // info 音频来源
         table
           .string('audioVisualizationAudioSource')
@@ -152,7 +152,7 @@ class MacOSWallpaperStoreClass extends ListModel {
           brightness: 100,
           pureWallpaperMode: 0,
           audioVisualizationEnabled: 0,
-          audioVisualizationVariant: 'D2_2',
+          audioVisualizationVariant: '2d-2',
           audioVisualizationAudioSource: 'system-audio-and-microphone',
           kkOrbEnabled: 0,
           kkOrbFixedPositionEnabled: 0,

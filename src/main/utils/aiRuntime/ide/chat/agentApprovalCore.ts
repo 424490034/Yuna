@@ -1,7 +1,7 @@
 /**
  * IDE agent 工具审批决策纯核心：shell 三档策略、低风险命令白名单与审批卡片语义映射。
  * 权限规则引擎拆分于 toolPermissionRuleEngine（名称/内容匹配 + deny > ask > allow 解析），
- * 能力工具门拆分于 capabilityGateCore（computer / browser 两级判定），两者经本文件门面重导出，
+ * 能力工具门拆分于 capabilityGateCore（browser 两级判定），两者经本文件门面重导出，
  * 既有调用方 import 路径保持不变。
  * 另含受限目录审批升级：命中受限目录时无论审批档位（含 always 档）一律升级显式审批，
  * 无交互 UI 场景直接拒绝；deny 策略在规则引擎先行拒绝，优先级不受升级影响。
@@ -37,7 +37,7 @@ export {
   resolveEffectiveToolPermissionRules,
 } from './toolPermissionRuleEngine';
 
-// info 能力工具门门面：computer / browser 的两级判定（权限规则 → always 档）
+// info 能力工具门门面：browser 的两级判定（权限规则 → always 档）
 export type {
   CapabilityToolGateAction,
   CapabilityToolGateInput,

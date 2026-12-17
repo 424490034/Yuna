@@ -119,6 +119,13 @@ describe('agentChatSegments 工具名规范化', () => {
 		}
 	});
 
+	it('历史 computer 工具调用仍可渲染（旧会话兼容不空白）', () => {
+		const segs = segmentsFromClosedToolRound('computer', JSON.stringify({ action: 'run' }), 'ok', true, t);
+		const activity = segs.find((s) => s.type === 'activity');
+		expect(activity).toBeDefined();
+		expect(activity && 'text' in activity ? activity.text : '').toBe('computer');
+	});
+
 	it('未知工具名仍走 default 兜底显示原始名（不误伤新工具）', () => {
 		const segs = segmentsFromClosedToolRound('future_tool', '{}', 'ok', true, t);
 		const activity = segs.find((s) => s.type === 'activity');

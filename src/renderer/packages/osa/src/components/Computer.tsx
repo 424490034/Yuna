@@ -10,6 +10,7 @@ import { useBack } from '../swipe'
 import { Icon } from '../icons'
 import { Section, useToast } from './settingsKit'
 import { MAC_FEATURES_ENABLED } from '../features'
+import { HostRelayBrowser } from './HostRelayBrowser'
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
@@ -130,6 +131,7 @@ export function ComputerSettings() {
           else toast(t('已保存'))
         }} />}
       </Section>
+      {cur === 'host' && <HostRelayBrowser on={s.computer_host_relay_browser !== false} />}
       {MAC_FEATURES_ENABLED && cur === 'instabox' && botId !== undefined && can('instabox')?.ok &&
         <Section title={t('云电脑用哪台机器')} desc={t('Instabox 账号里已经有机器的话，可以直接用，不用新建（免费版只能有一台）。')}>
           <MachinePicker key={keyVer} botId={botId} onErr={e => { if (e) toast(e, true) }} always />

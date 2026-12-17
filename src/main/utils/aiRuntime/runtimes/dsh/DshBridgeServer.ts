@@ -50,6 +50,8 @@ export interface DshBridgeServerOptions {
   onToolCall: (name: string, args: unknown, signal: AbortSignal) => Promise<BridgeToolCallResult>;
   // info 插件生命周期监听器上报的子代理驻留周期边缘
   onSubagentLifecycle?: (edge: BridgeNotificationMap['subagent/lifecycle']) => void;
+  // info 插件转发的实时助手流帧（主会话与子会话共用；由连接层按 sessionId 路由）
+  onAssistantStream?: (payload: BridgeNotificationMap['assistant/stream']) => void;
   // info 已接受 socket 完成认证的截止时间，同时约束 whenReady()
   readyTimeoutMs?: number;
 }
@@ -241,6 +243,9 @@ export class DshBridgeServer {
       }
       if (method === 'subagent/lifecycle') {
         this.options.onSubagentLifecycle?.(params as BridgeNotificationMap['subagent/lifecycle']);
+      }
+      if (method === 'assistant/stream') {
+        this.options.onAssistantStream?.(params as BridgeNotificationMap['assistant/stream']);
       }
     });
     transport.start();

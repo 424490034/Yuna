@@ -11,6 +11,7 @@
 
 // 线安全设计（dsh 保持该子路径不引入 cordis），且两端锁定同一 rc —
 // 可以安全上线传输，不同于更宽泛的 ContentBlock。
+import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { AskUserQuestionAnswer, AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
@@ -177,6 +178,8 @@ export interface BridgePluginRequestMap {
  *  bridge 自有的 `callId`（独立于传输层请求 id）。 */
 export interface BridgeNotificationMap {
   'tool/cancel': { sessionId: string; callId: string }
+  /** 实时助手流帧（0.3 起会话日志不再记录增量 chunk，由进程内事件转发） */
+  'assistant/stream': { sessionId: string; frame: AssistantStreamFrame }
   /**
    * 一个 subagent 驻留纪元的开始或终止边（`ctx.on('subagent/start'|'end')`）。
    * 每个纪元各触发一次 — 被 `send_message` 冷恢复的可继续子代理会开启新纪元 —
