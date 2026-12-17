@@ -80,6 +80,7 @@ interface StructuredContentBlock {
 
 /**
  * 处理多模态结构化结果：把图片块的 base64 外置为引用标记（返回 null 时保留原内容）。
+ * 无图片被外置时复用原数组引用，避免热路径无谓复制。
  */
 function spillStructuredImage(
   content: unknown,
@@ -89,37 +90,51 @@ function spillStructuredImage(
     return { content, spilled: 0 };
   }
   let spilled = 0;
-  const next = content.map((block) => {
+  let next: unknown[] | null = null;
+  for (let i = 0; i < content.length; i += 1) {
+    const block = content[i];
     const typed = block as StructuredContentBlock;
     if (!typed || typed.type !== 'image') {
-      return block;
+      continue;
     }
     const base64 = typed.source?.data;
     if (typeof base64 !== 'string' || base64.length === 0) {
-      return block;
+      continue;
     }
     const result = spillImage({ base64, mimeType: typed.source?.media_type ?? '' });
     if (!result) {
-      return block;
+      continue;
     }
+    if (!next) {
+      next = content.slice();
+    }
+    next[i] = { ...typed, source: { ...typed.source, data: result.ref } };
     spilled += 1;
-    return { ...typed, source: { ...typed.source, data: result.ref } };
-  });
-  return { content: next, spilled };
+  }
+  return { content: next ?? content, spilled };
 }
 
 /**
  * parts 级截断：按工具分类阈值截断 type='tool' part 的 result 全文，
  * 并在提供回调时把多模态图片 base64 外置为引用。
+ * 未发生任何截断/外置时复用原 parts 数组引用。
  */
 export function truncateAssistantPayloadParts<T extends ToolResultPart>(
   parts: readonly T[],
   options?: PayloadSpillOptions,
 ): PayloadPartsSpillResult<T> {
   let truncated = 0;
-  const next: T[] = parts.map((part) => {
+  let next: T[] | null = null;
+  const replaceAt = (index: number, value: T): void => {
+    if (!next) {
+      next = parts.slice();
+    }
+    next[index] = value;
+  };
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
     if (!part || part.type !== 'tool') {
-      return part;
+      continue;
     }
     const toolName = typeof part.name === 'string' ? part.name : '';
     const threshold = thresholdCharsForTool(toolName);
@@ -131,15 +146,16 @@ export function truncateAssistantPayloadParts<T extends ToolResultPart>(
     if (options?.spillImage && part.resultStructured !== undefined) {
       const spilled = spillStructuredImage(part.resultStructured, options.spillImage);
       if (spilled.spilled > 0) {
-        return { ...part, result, resultStructured: spilled.content } as T;
+        replaceAt(i, { ...part, result, resultStructured: spilled.content } as T);
+        continue;
       }
     }
     if (result === part.result) {
-      return part;
+      continue;
     }
-    return { ...part, result } as T;
-  });
-  return { parts: next, truncated };
+    replaceAt(i, { ...part, result } as T);
+  }
+  return { parts: next ?? (parts as unknown as T[]), truncated };
 }
 
 /**

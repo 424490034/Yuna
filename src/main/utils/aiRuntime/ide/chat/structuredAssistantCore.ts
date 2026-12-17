@@ -487,6 +487,68 @@ export interface StructuredTurnBuilder {
   countToolCalls(): number;
 }
 
+/** 文本/思考块内部字符缓冲（避免流式热路径反复字符串拼接） */
+interface ChunkedTextBuffer {
+  /** 字符块列表 */
+  chunks: string[];
+  /** 合并缓存 */
+  cached: string | null;
+}
+
+/** 文本/思考块内部缓冲表 */
+const chunkedTextBuffers = new WeakMap<object, ChunkedTextBuffer>();
+
+/** 将对象 text 字段改为按块合并访问器（读取时惰性 join） */
+function attachChunkedText<T extends { text: string }>(target: T, initial: string): T {
+  const buffer: ChunkedTextBuffer = {
+    chunks: initial ? [initial] : [],
+    cached: initial,
+  };
+  chunkedTextBuffers.set(target, buffer);
+  Object.defineProperty(target, 'text', {
+    enumerable: true,
+    configurable: true,
+    get: () => {
+      if (buffer.cached === null) {
+        buffer.cached = buffer.chunks.join('');
+      }
+      return buffer.cached;
+    },
+  });
+  return target;
+}
+
+/** 向文本/思考块追加字符块 */
+function appendChunkedText(target: { text: string }, text: string): void {
+  if (!text) {
+    return;
+  }
+  let buffer = chunkedTextBuffers.get(target);
+  if (!buffer) {
+    // info 外部直接构造的对象首次追加入表
+    const current = target.text;
+    const holder: ChunkedTextBuffer = { chunks: current ? [current] : [], cached: current };
+    buffer = holder;
+    chunkedTextBuffers.set(target, holder);
+    Object.defineProperty(target, 'text', {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        if (holder.cached === null) {
+          holder.cached = holder.chunks.join('');
+        }
+        return holder.cached;
+      },
+      set: (value: string) => {
+        holder.chunks = value ? [value] : [];
+        holder.cached = value;
+      },
+    });
+  }
+  buffer.chunks.push(text);
+  buffer.cached = null;
+}
+
 /** 创建构建器实例（options.spillImage：多模态图片外置回调，缺省则图片保持原样） */
 export function createStructuredTurnBuilder(options?: {
   spillImage?: StructuredImageSpiller;
@@ -497,6 +559,10 @@ export function createStructuredTurnBuilder(options?: {
   const reasoningBlocks: AgentAssistantReasoningBlock[] = [];
   /** 当前助手响应序号（markStepBoundary 递增；part 打标供回放还原响应边界） */
   let currentStep = 0;
+  /** 文本拼接缓存（追加文本时失效） */
+  let flattenCache: string | null = '';
+  /** 工具调用计数（pushTool 时递增） */
+  let toolCallCount = 0;
 
   return {
     markStepBoundary(): void {
@@ -506,12 +572,14 @@ export function createStructuredTurnBuilder(options?: {
       if (!text) {
         return;
       }
+      flattenCache = null;
       const last = parts[parts.length - 1];
       if (last?.type === 'text' && last.step === currentStep) {
-        last.text += text;
+        appendChunkedText(last, text);
         return;
       }
-      parts.push({ type: 'text', text, step: currentStep });
+      // 文本块初始 type 字面量收窄，避免宽化为 string 后与联合类型失配
+      parts.push(attachChunkedText({ type: 'text' as const, text: '', step: currentStep }, text));
     },
     appendReasoning(options: {
       text: string;
@@ -581,7 +649,7 @@ export function createStructuredTurnBuilder(options?: {
       }
 
       if (sameStep && !sealed) {
-        last.text += text;
+        appendChunkedText(last, text);
         if (signature) {
           last.signature = signature;
           if (model) {
@@ -591,12 +659,17 @@ export function createStructuredTurnBuilder(options?: {
         return;
       }
       // info 无块 / 已封块：新块（封块后到达的正文不得并入已签块）
-      reasoningBlocks.push({
-        text,
-        ...(signature ? { signature } : {}),
-        ...(signature && model ? { model } : {}),
-        step: currentStep,
-      });
+      reasoningBlocks.push(
+        attachChunkedText(
+          {
+            text: '',
+            ...(signature ? { signature } : {}),
+            ...(signature && model ? { model } : {}),
+            step: currentStep,
+          },
+          text,
+        ),
+      );
     },
     pushTool(
       toolUseId: string,
@@ -604,6 +677,7 @@ export function createStructuredTurnBuilder(options?: {
       args: Record<string, unknown>,
       resultStructured?: AgentToolResultContent,
     ): void {
+      toolCallCount += 1;
       parts.push({
         type: 'tool',
         toolUseId,
@@ -657,10 +731,16 @@ export function createStructuredTurnBuilder(options?: {
       // info reasoning 置于末尾：parts 是主数据排前，思考为辅助尾字段；前缀回扫截断落在
       // info reasoning 内与落在 parts 内同样退化为纯文本回放（截断语义一致，无优先丢弃收益）
       // info 落库前对思考内容设预算：思考会逐轮累积，无上限会让落库载荷与后续请求体无限膨胀
-      const toolSteps = new Set<number | undefined>(
-        parts.filter((part) => part.type === 'tool').map((part) => part.step),
-      );
-      const budgetedReasoning = budgetReasoningBlocks(reasoningBlocks, toolSteps);
+      let toolSteps: Set<number | undefined> | null = null;
+      for (const part of parts) {
+        if (part.type === 'tool') {
+          if (!toolSteps) {
+            toolSteps = new Set<number | undefined>();
+          }
+          toolSteps.add(part.step);
+        }
+      }
+      const budgetedReasoning = budgetReasoningBlocks(reasoningBlocks, toolSteps ?? new Set());
       return stringifyAgentAssistantPayload({
         _asyncAssistant: 1,
         v: 1,
@@ -669,13 +749,20 @@ export function createStructuredTurnBuilder(options?: {
       });
     },
     flattenText(): string {
-      return parts
-        .filter((p): p is AgentAssistantTextPart => p.type === 'text')
-        .map((p) => p.text)
-        .join('');
+      if (flattenCache !== null) {
+        return flattenCache;
+      }
+      const chunks: string[] = [];
+      for (const part of parts) {
+        if (part.type === 'text') {
+          chunks.push(part.text);
+        }
+      }
+      flattenCache = chunks.join('');
+      return flattenCache;
     },
     countToolCalls(): number {
-      return parts.filter((p) => p.type === 'tool').length;
+      return toolCallCount;
     },
   };
 }

@@ -18,6 +18,51 @@ import type { ToolRenderDetails } from '../../../../../shared/ide/toolRenderDeta
 /** 单桶可重放片段上限（超出后截断最早片段，防超长会话内存无界增长） */
 export const LIVE_TURN_MAX_FRAGMENTS = 2000;
 
+/** 快照内工具文本字段字符上限（工具结果/参数/增量超过后保留头部截断，防大载荷撑爆快照） */
+export const LIVE_TURN_TOOL_TEXT_CAP = 16_000;
+
+/** 截断提示后缀 */
+const LIVE_TURN_TOOL_TRUNCATE_SUFFIX = '\n…(已截断)';
+
+/** 超长文本保留头部截断（未超限原样返回） */
+function capToolText(text: string): string {
+  if (text.length <= LIVE_TURN_TOOL_TEXT_CAP) {
+    return text;
+  }
+  return `${text.slice(0, LIVE_TURN_TOOL_TEXT_CAP)}${LIVE_TURN_TOOL_TRUNCATE_SUFFIX}`;
+}
+
+/** 深度扫描对象内是否存在超长字符串（提前返回，避免序列化大对象） */
+function hasOversizedText(value: unknown, limit: number, depth = 0): boolean {
+  if (depth > 8) {
+    return false;
+  }
+  if (typeof value === 'string') {
+    return value.length > limit;
+  }
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => hasOversizedText(item, limit, depth + 1));
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (hasOversizedText(record[key], limit, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 物化片段副本（防后续就地合并改写已读取快照） */
+function cloneLiveTurnFragment(fragment: LiveTurnFragment): LiveTurnFragment {
+  if (fragment.type === 'tool_result' && fragment.displayTargets) {
+    return { ...fragment, displayTargets: [...fragment.displayTargets] };
+  }
+  return { ...fragment };
+}
+
 /** 角色域桶（就地更新） */
 export interface LiveTurnRoleAccumulator {
   /** 角色域 */
@@ -174,11 +219,11 @@ export function toLiveTurnFragment(payload: unknown): LiveTurnFragment | null {
   switch (record.type) {
     case 'delta': {
       const text = readString(record.text);
-      return text ? { type: 'delta', text } : null;
+      return text ? createDeltaFragment('delta', text) : null;
     }
     case 'thinking_delta': {
       const text = readString(record.text);
-      return text ? { type: 'thinking_delta', text } : null;
+      return text ? createDeltaFragment('thinking_delta', text) : null;
     }
     case 'tool_input_delta': {
       const name = readString(record.name);
@@ -189,7 +234,7 @@ export function toLiveTurnFragment(payload: unknown): LiveTurnFragment | null {
       return {
         type: 'tool_input_delta',
         name,
-        partialJson: readString(record.partialJson),
+        partialJson: capToolText(readString(record.partialJson)),
         index,
       };
     }
@@ -201,7 +246,7 @@ export function toLiveTurnFragment(payload: unknown): LiveTurnFragment | null {
       return {
         type: 'tool_call',
         name,
-        args: readString(record.args),
+        args: capToolText(readString(record.args)),
         toolCallId: readString(record.toolCallId),
       };
     }
@@ -215,7 +260,7 @@ export function toLiveTurnFragment(payload: unknown): LiveTurnFragment | null {
       return {
         type: 'tool_result',
         name,
-        result: readString(record.result),
+        result: capToolText(readString(record.result)),
         success: record.success !== false,
         toolCallId: readString(record.toolCallId),
         ...(mediaPath ? { mediaPath } : {}),
@@ -226,6 +271,10 @@ export function toLiveTurnFragment(payload: unknown): LiveTurnFragment | null {
       const toolCallId = readString(record.toolCallId);
       const details = asRecord(record.details);
       if (!toolCallId || !details) {
+        return null;
+      }
+      // info 渲染细节含大段文本时整体丢弃（快照重放可用工具结果还原，避免大对象反复复制）
+      if (hasOversizedText(details, LIVE_TURN_TOOL_TEXT_CAP)) {
         return null;
       }
       const name = readOptionalString(record.name);
@@ -246,7 +295,7 @@ export function toLiveTurnFragment(payload: unknown): LiveTurnFragment | null {
         type: 'tool_progress',
         name,
         phase: readString(record.phase),
-        ...(detail ? { detail } : {}),
+        ...(detail ? { detail: capToolText(detail) } : {}),
       };
     }
     default:
@@ -254,9 +303,104 @@ export function toLiveTurnFragment(payload: unknown): LiveTurnFragment | null {
   }
 }
 
+/** 增量片段内部字符缓冲（避免流式热路径反复字符串拼接） */
+interface DeltaFragmentBuffer {
+  /** 累积字符块 */
+  chunks: string[];
+  /** 合并缓存 */
+  cached: string | null;
+}
+
+/** 增量片段内部缓冲表（键为片段对象；避免在片段上暴露内部字段） */
+const deltaFragmentBuffers = new WeakMap<object, DeltaFragmentBuffer>();
+
+/** 创建增量片段（text 为按块合并的访问器，避免 O(n²) 拼接） */
+function createDeltaFragment(type: 'delta' | 'thinking_delta', text: string): LiveTurnFragment {
+  const buffer: DeltaFragmentBuffer = { chunks: text ? [text] : [], cached: text };
+  const fragment = { type } as { type: 'delta' | 'thinking_delta'; text: string };
+  Object.defineProperty(fragment, 'text', {
+    enumerable: true,
+    configurable: true,
+    get: () => {
+      if (buffer.cached === null) {
+        buffer.cached = buffer.chunks.join('');
+      }
+      return buffer.cached;
+    },
+  });
+  deltaFragmentBuffers.set(fragment, buffer);
+  return fragment as LiveTurnFragment;
+}
+
+/** 向增量片段追加文本块（仅更新缓存失效与块列表） */
+function appendDeltaFragmentText(fragment: LiveTurnFragment, text: string): void {
+  if (!text) {
+    return;
+  }
+  const buffer = deltaFragmentBuffers.get(fragment);
+  if (!buffer) {
+    return;
+  }
+  buffer.chunks.push(text);
+  buffer.cached = null;
+}
+
+/** 桶内部字符缓冲表（避免 state.text/thinking 反复拼接） */
+interface BucketTextBuffer {
+  /** 正文块 */
+  textChunks: string[];
+  /** 正文缓存 */
+  textCache: string | null;
+  /** 思考块 */
+  thinkingChunks: string[];
+  /** 思考缓存 */
+  thinkingCache: string | null;
+}
+
+/** 桶内部字符缓冲表 */
+const bucketTextBuffers = new WeakMap<object, BucketTextBuffer>();
+
+/** 为桶对象挂接按块合并的 text/thinking 访问器 */
+function attachBucketTextAccessors<T extends { text: string; thinking: string }>(bucket: T): T {
+  const buffer: BucketTextBuffer = {
+    textChunks: bucket.text ? [bucket.text] : [],
+    textCache: bucket.text,
+    thinkingChunks: bucket.thinking ? [bucket.thinking] : [],
+    thinkingCache: bucket.thinking,
+  };
+  bucketTextBuffers.set(bucket, buffer);
+  Object.defineProperty(bucket, 'text', {
+    enumerable: true,
+    configurable: true,
+    get: () => {
+      if (buffer.textCache === null) {
+        buffer.textCache = buffer.textChunks.join('');
+      }
+      return buffer.textCache;
+    },
+  });
+  Object.defineProperty(bucket, 'thinking', {
+    enumerable: true,
+    configurable: true,
+    get: () => {
+      if (buffer.thinkingCache === null) {
+        buffer.thinkingCache = buffer.thinkingChunks.join('');
+      }
+      return buffer.thinkingCache;
+    },
+  });
+  return bucket;
+}
+
 /** 创建角色域桶（首帧即可读） */
 function createRoleAccumulator(scope: LiveTeamRoleScope, now: number): LiveTurnRoleAccumulator {
-  return { scope, text: '', thinking: '', fragments: [], updatedAt: now };
+  return attachBucketTextAccessors({
+    scope,
+    text: '',
+    thinking: '',
+    fragments: [],
+    updatedAt: now,
+  });
 }
 
 /** 创建累积器（首帧即可读，正文/思考为空） */
@@ -265,7 +409,7 @@ export function createLiveTurnAccumulator(
   startedAt: number,
   now: number,
 ): LiveTurnAccumulator {
-  return {
+  return attachBucketTextAccessors({
     threadId,
     startedAt,
     firstTokenAt: null,
@@ -274,7 +418,7 @@ export function createLiveTurnAccumulator(
     thinking: '',
     fragments: [],
     roles: new Map<string, LiveTurnRoleAccumulator>(),
-  };
+  });
 }
 
 /** 截断超限片段：保留尾部窗口，丢弃最早片段（正文累积已单独保存，不随截断丢失） */
@@ -285,15 +429,47 @@ function trimFragments(fragments: LiveTurnFragment[]): void {
   fragments.splice(0, fragments.length - LIVE_TURN_MAX_FRAGMENTS);
 }
 
+/** 向桶写入正文/思考字符块（按块累加，读取时合并缓存） */
+function appendBucketChars(
+  bucket: { text: string; thinking: string },
+  field: 'text' | 'thinking',
+  text: string,
+): void {
+  if (!text) {
+    return;
+  }
+  const buffer = bucketTextBuffers.get(bucket);
+  if (!buffer) {
+    return;
+  }
+  if (field === 'text') {
+    buffer.textChunks.push(text);
+    buffer.textCache = null;
+  } else {
+    buffer.thinkingChunks.push(text);
+    buffer.thinkingCache = null;
+  }
+}
+
+/** 把片段转为可增量合并的缓冲片段（增量类携带内部缓冲，其余原样返回） */
+function ensureBufferedFragment(fragment: LiveTurnFragment): LiveTurnFragment {
+  if (fragment.type === 'delta' || fragment.type === 'thinking_delta') {
+    if (!deltaFragmentBuffers.has(fragment)) {
+      return createDeltaFragment(fragment.type, fragment.text);
+    }
+  }
+  return fragment;
+}
+
 /** 把片段累加进某个桶（相邻同类增量就地合并） */
 function appendToBucket(
   bucket: { text: string; thinking: string; fragments: LiveTurnFragment[] },
   fragment: LiveTurnFragment,
 ): void {
   if (fragment.type === 'delta') {
-    bucket.text += fragment.text;
+    appendBucketChars(bucket, 'text', fragment.text);
   } else if (fragment.type === 'thinking_delta') {
-    bucket.thinking += fragment.text;
+    appendBucketChars(bucket, 'thinking', fragment.text);
   }
   const last = bucket.fragments[bucket.fragments.length - 1];
   if (
@@ -302,11 +478,17 @@ function appendToBucket(
     (last.type === 'delta' || last.type === 'thinking_delta') &&
     last.type === fragment.type
   ) {
-    // info 相邻同类增量合并（就地改写最后一个片段，保持顺序与片段数可控）
-    last.text += fragment.text;
+    // info 相邻同类增量合并（就地追加块，读取时按需拼接，避免热路径反复字符串复制）
+    if (!deltaFragmentBuffers.has(last)) {
+      const buffered = createDeltaFragment(last.type, last.text);
+      bucket.fragments[bucket.fragments.length - 1] = buffered;
+      appendDeltaFragmentText(buffered, fragment.text);
+      return;
+    }
+    appendDeltaFragmentText(last, fragment.text);
     return;
   }
-  bucket.fragments.push(fragment);
+  bucket.fragments.push(ensureBufferedFragment(fragment));
   trimFragments(bucket.fragments);
 }
 
@@ -361,7 +543,7 @@ function snapshotRole(bucket: LiveTurnRoleAccumulator): LiveTurnRoleSnapshot {
     scope: { ...bucket.scope },
     text: bucket.text,
     thinking: bucket.thinking,
-    fragments: bucket.fragments.slice(),
+    fragments: bucket.fragments.map(cloneLiveTurnFragment),
     updatedAt: bucket.updatedAt,
   };
 }
@@ -378,7 +560,7 @@ export function snapshotLiveTurn(state: LiveTurnAccumulator): LiveTurnSnapshot {
     updatedAt: state.updatedAt,
     text: state.text,
     thinking: state.thinking,
-    fragments: state.fragments.slice(),
+    fragments: state.fragments.map(cloneLiveTurnFragment),
     roles,
   };
 }

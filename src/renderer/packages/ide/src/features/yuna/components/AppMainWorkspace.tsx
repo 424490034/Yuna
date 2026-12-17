@@ -1837,6 +1837,7 @@ function AppMainWorkspaceInner() {
     resetStreamingSession,
     clearInFlightIpcRouting,
     ipcInFlightChatThreadIdRef,
+    ipcStreamNonceRef,
     offThreadStreamDraftsRef,
     flashComposerAttachErr,
     t,

@@ -8,6 +8,7 @@ import { app } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { InterruptedTurnCheckpoint } from './restoreInterruptedTurnCore';
+import { stringifyJsonAsync } from './stringifyJsonAsync';
 
 /** 检查点目录环境变量 */
 export const TURN_CHECKPOINT_DIR_ENV = 'YUAN_TURN_CHECKPOINT_DIR';
@@ -56,7 +57,8 @@ export function writeTurnCheckpoint(checkpoint: InterruptedTurnCheckpoint): Prom
     await fs.mkdir(dir, { recursive: true });
     const target = checkpointFile(dir, checkpoint.threadId);
     const temp = `${target}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(checkpoint), 'utf8');
+    const payload = await stringifyJsonAsync(checkpoint);
+    await fs.writeFile(temp, payload ?? 'null', 'utf8');
     await fs.rename(temp, target);
   });
 }

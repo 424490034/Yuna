@@ -80,17 +80,21 @@ function appendRootText(blocks: LiveAgentBlock[], piece: string): LiveAgentBlock
 	 * 思考与正文 IPC 交错时，若仅在「某段正文」与当前末尾之间插入了 thinking 块，
 	 * 原先会把后续 delta 落成新的 text 块。每个 text 对应独立 ReactMarkdown + flex 子项，
 	 * 在「平滑流式」逐字揭示时会出现一字一行。此处把新正文合并回仍被尾部 thinking「挡住」的上一段 text。
+	 *
+	 * 只需定位最后一个 text 块并检查其后是否全为 thinking：
+	 * 若其后存在非 thinking 块，任何更早的 text 块后缀同样包含该块，均不满足合并条件。
 	 */
+	let lastTextIndex = -1;
 	for (let i = blocks.length - 1; i >= 0; i--) {
-		const b = blocks[i]!;
-		if (b.type !== 'text') {
-			continue;
+		if (blocks[i]!.type === 'text') {
+			lastTextIndex = i;
+			break;
 		}
-		if (!onlyThinkingSuffixAfter(blocks, i)) {
-			continue;
-		}
+	}
+	if (lastTextIndex >= 0 && onlyThinkingSuffixAfter(blocks, lastTextIndex)) {
+		const previous = blocks[lastTextIndex] as Extract<LiveAgentBlock, { type: 'text' }>;
 		const copy = blocks.slice();
-		copy[i] = { ...b, text: b.text + piece };
+		copy[lastTextIndex] = { ...previous, text: previous.text + piece };
 		return copy;
 	}
 	return [...blocks, { id: nextId('txt'), type: 'text', text: piece }];
@@ -98,25 +102,66 @@ function appendRootText(blocks: LiveAgentBlock[], piece: string): LiveAgentBlock
 
 const THINKING_SOFT_CHUNK = 180;
 const THINKING_HARD_CHUNK = 260;
+/** 空白字符判定（与 String.prototype.trim 的空白集合一致） */
+const THINKING_WHITESPACE = /\s/;
+/** 句末标点判定 */
+const THINKING_SENTENCE_END = /[。！？.!?]/;
+/** 软切分边界字符判定 */
+const THINKING_SEAL_BOUNDARY = /[\s)]/;
 
-function shouldSealThinkingChunk(text: string): boolean {
-	if (!text.trim()) {
+/** 思考块文本扫描游标：记录封口判定所需的尾态，追加字符时 O(1) 更新 */
+type ThinkingChunkCursor = {
+	length: number; // 当前文本总长度
+	trimmedLength: number; // 去除尾部空白后的长度
+	lastChar: string; // 末字符
+	prevChar: string; // 倒数第二字符
+	lastNonWsChar: string; // 最后一个非空白字符
+};
+
+/** 从已有文本初始化扫描游标（只扫描尾部空白，避免逐字符重建） */
+function createThinkingCursor(text: string): ThinkingChunkCursor {
+	let trimmedLength = text.length;
+	while (trimmedLength > 0 && THINKING_WHITESPACE.test(text[trimmedLength - 1]!)) {
+		trimmedLength -= 1;
+	}
+	return {
+		length: text.length,
+		trimmedLength,
+		lastChar: text[text.length - 1] ?? '',
+		prevChar: text[text.length - 2] ?? '',
+		lastNonWsChar: trimmedLength > 0 ? text[trimmedLength - 1]! : '',
+	};
+}
+
+/** 追加一个字符并更新游标（O(1)） */
+function advanceThinkingCursor(cursor: ThinkingChunkCursor, char: string): void {
+	cursor.length += 1;
+	cursor.prevChar = cursor.lastChar;
+	cursor.lastChar = char;
+	if (!THINKING_WHITESPACE.test(char)) {
+		cursor.trimmedLength = cursor.length;
+		cursor.lastNonWsChar = char;
+	}
+}
+
+/** 基于游标判定当前思考块是否应封口（语义与全量文本判定等价） */
+function shouldSealThinkingCursor(cursor: ThinkingChunkCursor): boolean {
+	if (cursor.trimmedLength === 0) {
 		return false;
 	}
-	if (text.endsWith('\n\n')) {
+	if (cursor.lastChar === '\n' && cursor.prevChar === '\n') {
 		return true;
 	}
-	const trimmed = text.trimEnd();
-	if (trimmed.length < THINKING_SOFT_CHUNK) {
+	if (cursor.trimmedLength < THINKING_SOFT_CHUNK) {
 		return false;
 	}
-	if (/[。！？.!?]$/.test(trimmed)) {
+	if (THINKING_SENTENCE_END.test(cursor.lastNonWsChar)) {
 		return true;
 	}
-	if (/\n$/.test(text)) {
+	if (cursor.lastChar === '\n') {
 		return true;
 	}
-	return text.length >= THINKING_HARD_CHUNK && /[\s)]$/.test(text);
+	return cursor.length >= THINKING_HARD_CHUNK && THINKING_SEAL_BOUNDARY.test(cursor.lastChar);
 }
 
 function appendRootThinking(blocks: LiveAgentBlock[], piece: string): LiveAgentBlock[] {
@@ -128,10 +173,19 @@ function appendRootThinking(blocks: LiveAgentBlock[], piece: string): LiveAgentB
 		lastBlock?.type === 'thinking' && !lastBlock.sealed
 			? ({ ...lastBlock } as Extract<LiveAgentBlock, { type: 'thinking' }>)
 			: null;
-
 	if (current) {
 		base[base.length - 1] = current;
 	}
+	// 当前块尚未拼接的字符片段：封口或结束时一次性拼接，避免逐字符复制长串
+	let pendingParts: string[] = [];
+	// 当前块文本扫描游标（current 为空时无意义）
+	let cursor = current ? createThinkingCursor(current.text) : null;
+	/** 将待拼接片段一次性写入当前思考块 */
+	const flushPending = (): void => {
+		if (!current || pendingParts.length === 0) return;
+		current.text += pendingParts.join('');
+		pendingParts = [];
+	};
 
 	for (const char of piece) {
 		if (!current) {
@@ -143,14 +197,19 @@ function appendRootThinking(blocks: LiveAgentBlock[], piece: string): LiveAgentB
 				startedAt: stamp,
 			};
 			base.push(current);
+			cursor = createThinkingCursor('');
 		}
-		current.text += char;
-		if (shouldSealThinkingChunk(current.text)) {
+		pendingParts.push(char);
+		advanceThinkingCursor(cursor!, char);
+		if (shouldSealThinkingCursor(cursor!)) {
+			flushPending();
 			current.sealed = true;
 			current.endedAt = stamp;
 			current = null;
+			cursor = null;
 		}
 	}
+	flushPending();
 
 	return base;
 }
@@ -449,6 +508,41 @@ export function getActiveStreamingToolPreviewFromBlocks(blocks: LiveAgentBlock[]
  * Legacy TodoWrite-only — Task* tools are sub-agent management, not todos,
  * so they are intentionally NOT folded in.
  */
+/** TodoWrite 工具块解析缓存：按块引用缓存归一化 todos，未变化的块不重复 JSON.parse */
+const todoWriteBlockCache = new WeakMap<
+	LiveToolBlock,
+	Array<{ id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm?: string }> | null
+>();
+
+/** 解析 TodoWrite 工具块参数为 todos（按块引用缓存） */
+function parseTodoWriteBlockTodos(
+	b: LiveToolBlock
+): Array<{ id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm?: string }> | null {
+	if (todoWriteBlockCache.has(b)) {
+		return todoWriteBlockCache.get(b) ?? null;
+	}
+	let parsedArgs: Record<string, unknown> = {};
+	try {
+		parsedArgs = JSON.parse(b.argsJson || b.partialJson || '{}');
+	} catch {
+		/* ignore */
+	}
+	const todosRaw = Array.isArray(parsedArgs.todos) ? parsedArgs.todos : [];
+	const todos =
+		todosRaw.length > 0
+			? todosRaw.map((item: Record<string, unknown>, idx: number) => ({
+					id: `live-todo-${idx}`,
+					content: String(item.content ?? ''),
+					status: (['pending', 'in_progress', 'completed'].includes(String(item.status))
+						? String(item.status)
+						: 'pending') as 'pending' | 'in_progress' | 'completed',
+					activeForm: typeof item.activeForm === 'string' ? item.activeForm : undefined,
+			  }))
+			: null;
+	todoWriteBlockCache.set(b, todos);
+	return todos;
+}
+
 export function extractTodosFromLiveBlocks(
 	blocks: LiveAgentBlock[]
 ): Array<{ id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm?: string }> | null {
@@ -457,23 +551,9 @@ export function extractTodosFromLiveBlocks(
 		if (b.type !== 'tool' || b.name !== 'TodoWrite') continue;
 		// streaming_args 阶段的 partialJson 常会间歇性 parse 成功但语义错误（误显示已完成等）；只信 tool_call 落盘后的完整 args。
 		if (b.phase === 'streaming_args') continue;
-
-		let parsedArgs: Record<string, unknown> = {};
-		try {
-			parsedArgs = JSON.parse(b.argsJson || b.partialJson || '{}');
-		} catch {
-			/* ignore */
-		}
-		const todosRaw = Array.isArray(parsedArgs.todos) ? parsedArgs.todos : [];
-		if (todosRaw.length > 0) {
-			lastTodos = todosRaw.map((item: Record<string, unknown>, idx: number) => ({
-				id: `live-todo-${idx}`,
-				content: String(item.content ?? ''),
-				status: (['pending', 'in_progress', 'completed'].includes(String(item.status))
-					? String(item.status)
-					: 'pending') as 'pending' | 'in_progress' | 'completed',
-				activeForm: typeof item.activeForm === 'string' ? item.activeForm : undefined,
-			}));
+		const todos = parseTodoWriteBlockTodos(b);
+		if (todos) {
+			lastTodos = todos;
 		}
 	}
 	return lastTodos;
@@ -492,127 +572,159 @@ function parseToolArgsObject(raw: string): Record<string, unknown> {
 	return {};
 }
 
+/** 工具块段转换缓存：按块对象引用缓存，未变化的历史工具块不重复解析 JSON 与构造段 */
+const toolBlockSegmentCache = new WeakMap<
+	LiveToolBlock,
+	{ t: TFunction; segments: AssistantSegment[] }
+>();
+
+/** 单个工具块 → 渲染段（纯转换，无副作用；结果按块引用缓存复用） */
+function toolBlockToAssistantSegments(b: LiveToolBlock, t: TFunction): AssistantSegment[] {
+	const cached = toolBlockSegmentCache.get(b);
+	if (cached && cached.t === t) {
+		return cached.segments;
+	}
+	// 当前工具块产出的段列表
+	const out: AssistantSegment[] = [];
+	if (b.name === 'TodoWrite') {
+		if (b.phase === 'streaming_args') {
+			out.push({
+				type: 'activity',
+				text: t('agent.toolPending', { name: t('agent.tool.TodoWrite') }),
+				status: 'pending',
+			});
+		} else {
+			const todos = parseTodoWriteBlockTodos(b) ?? [];
+			if (todos.length > 0) {
+				out.push({ type: 'plan_todo', todos });
+			} else {
+				out.push({
+					type: 'activity',
+					text:
+						b.phase === 'running'
+							? t('agent.toolPending', { name: t('agent.tool.TodoWrite') })
+							: t('agent.todoWrite.updated'),
+					status: b.phase === 'running' ? 'pending' : 'success',
+				});
+			}
+		}
+		toolBlockSegmentCache.set(b, { t, segments: out });
+		return out;
+	}
+	const rawArgsJson =
+		b.phase === 'streaming_args' ? b.partialJson : b.argsJson || b.partialJson || '{}';
+	const parsedArgs = parseToolArgsObject(rawArgsJson);
+	const renderClass = classifyToolRenderClass(
+		b.name,
+		parsedArgs,
+		b.phase === 'done' ? (b.resultText ?? '') : undefined
+	);
+	if (renderClass === 'outcome_marker') {
+		// info 显式分段标记：参数流阶段不入段，落定后产出不可见切分点
+		if (b.phase !== 'streaming_args') {
+			out.push({ type: 'outcome_marker' });
+		}
+		toolBlockSegmentCache.set(b, { t, segments: out });
+		return out;
+	}
+	if (renderClass === 'hidden') {
+		toolBlockSegmentCache.set(b, { t, segments: out });
+		return out;
+	}
+	if (renderClass === 'tool_call') {
+		out.push({
+			type: 'tool_call',
+			name: b.name,
+			args: parsedArgs,
+			...(b.toolUseId ? { callId: b.toolUseId } : {}),
+			result: b.phase === 'done' ? b.resultText : undefined,
+			success: b.phase === 'done' ? b.success !== false : undefined,
+			...(b.phase === 'done' ? pickToolFooterFields(b.renderDetails) : {}),
+			...(b.phase === 'done' && b.renderDetails?.find !== undefined
+				? { findDetails: b.renderDetails.find }
+				: {}),
+			...(b.phase === 'done' && b.renderDetails?.read !== undefined
+				? { readDetails: b.renderDetails.read }
+				: {}),
+			...(b.mediaPath ? { mediaPath: b.mediaPath } : {}),
+			...(b.displayTargets ? { displayTargets: b.displayTargets } : {}),
+		});
+		if (b.phase === 'done' && b.renderDetails) {
+			appendRenderDetailSegments(out, b.renderDetails, t);
+		}
+		toolBlockSegmentCache.set(b, { t, segments: out });
+		return out;
+	}
+	if (b.phase === 'streaming_args') {
+		out.push(
+			...buildStreamingToolSegments(
+				{ name: b.name, partialJson: b.partialJson, index: b.streamIndex },
+				{ t }
+			)
+		);
+	} else if (b.phase === 'running') {
+		out.push(...segmentsFromPendingToolCall(b.name, b.argsJson || b.partialJson || '{}', t));
+	} else if (b.phase === 'done') {
+		// info read 警告细节附加到活动行（其它工具无 read 字段时不改动）
+		out.push(
+			...attachReadDetailsToActivitySegments(
+				segmentsFromClosedToolRound(
+					b.name,
+					b.argsJson || '{}',
+					b.resultText ?? '',
+					b.success !== false,
+					t
+				),
+				b.renderDetails?.read
+			)
+		);
+		if (b.renderDetails) {
+			appendRenderDetailSegments(out, b.renderDetails, t);
+		}
+	}
+	toolBlockSegmentCache.set(b, { t, segments: out });
+	return out;
+}
+
+/** 非工具块段转换缓存：未变化的思考/正文块复用同一段对象，稳定子组件 memo 比较 */
+const thinkingBlockSegmentCache = new WeakMap<
+	Extract<LiveAgentBlock, { type: 'thinking' }>,
+	Extract<AssistantSegment, { type: 'thinking' }>
+>();
+const textBlockSegmentCache = new WeakMap<
+	Extract<LiveAgentBlock, { type: 'text' }>,
+	Extract<AssistantSegment, { type: 'markdown' }>
+>();
+
 /** 块列表 → 与 ChatMarkdown 一致的 AssistantSegment[]（不经由整段 content 解析） */
 export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunction): AssistantSegment[] {
 	const out: AssistantSegment[] = [];
 
 	for (const b of blocks) {
 		if (b.type === 'text' && b.text.trim()) {
-			out.push({ type: 'markdown', text: b.text });
+			let segment = textBlockSegmentCache.get(b);
+			if (!segment) {
+				segment = { type: 'markdown', text: b.text };
+				textBlockSegmentCache.set(b, segment);
+			}
+			out.push(segment);
 		} else if (b.type === 'thinking') {
-			out.push({
-				type: 'thinking',
-				id: b.id,
-				text: b.text,
-				startedAt: b.startedAt,
-				endedAt: b.endedAt,
-			});
+			let segment = thinkingBlockSegmentCache.get(b);
+			if (!segment) {
+				segment = {
+					type: 'thinking',
+					id: b.id,
+					text: b.text,
+					startedAt: b.startedAt,
+					endedAt: b.endedAt,
+				};
+				thinkingBlockSegmentCache.set(b, segment);
+			}
+			out.push(segment);
 		} else if (b.type === 'tool') {
-			if (b.name === 'TodoWrite') {
-				if (b.phase === 'streaming_args') {
-					out.push({
-						type: 'activity',
-						text: t('agent.toolPending', { name: t('agent.tool.TodoWrite') }),
-						status: 'pending',
-					});
-					continue;
-				}
-				let parsedArgs: Record<string, unknown> = {};
-				try {
-					parsedArgs = JSON.parse(b.argsJson || b.partialJson || '{}');
-				} catch {
-					/* ignore */
-				}
-				const todosRaw = Array.isArray(parsedArgs.todos) ? parsedArgs.todos : [];
-				const todos = todosRaw.map((item: Record<string, unknown>, idx: number) => ({
-					id: `live-todo-${idx}`,
-					content: String(item.content ?? ''),
-					status: (['pending', 'in_progress', 'completed'].includes(String(item.status))
-						? String(item.status)
-						: 'pending') as 'pending' | 'in_progress' | 'completed',
-					activeForm: typeof item.activeForm === 'string' ? item.activeForm : undefined,
-				}));
-				if (todos.length > 0) {
-					out.push({ type: 'plan_todo', todos });
-				} else {
-					out.push({
-						type: 'activity',
-						text:
-							b.phase === 'running'
-								? t('agent.toolPending', { name: t('agent.tool.TodoWrite') })
-								: t('agent.todoWrite.updated'),
-						status: b.phase === 'running' ? 'pending' : 'success',
-					});
-				}
-				continue;
-			}
-			const rawArgsJson =
-				b.phase === 'streaming_args' ? b.partialJson : b.argsJson || b.partialJson || '{}';
-			const parsedArgs = parseToolArgsObject(rawArgsJson);
-			const renderClass = classifyToolRenderClass(
-				b.name,
-				parsedArgs,
-				b.phase === 'done' ? (b.resultText ?? '') : undefined
-			);
-			if (renderClass === 'outcome_marker') {
-				// info 显式分段标记：参数流阶段不入段，落定后产出不可见切分点
-				if (b.phase !== 'streaming_args') {
-					out.push({ type: 'outcome_marker' });
-				}
-				continue;
-			}
-			if (renderClass === 'hidden') {
-				continue;
-			}
-			if (renderClass === 'tool_call') {
-				out.push({
-					type: 'tool_call',
-					name: b.name,
-					args: parsedArgs,
-					...(b.toolUseId ? { callId: b.toolUseId } : {}),
-					result: b.phase === 'done' ? b.resultText : undefined,
-					success: b.phase === 'done' ? b.success !== false : undefined,
-					...(b.phase === 'done' ? pickToolFooterFields(b.renderDetails) : {}),
-					...(b.phase === 'done' && b.renderDetails?.find !== undefined
-						? { findDetails: b.renderDetails.find }
-						: {}),
-					...(b.phase === 'done' && b.renderDetails?.read !== undefined
-						? { readDetails: b.renderDetails.read }
-						: {}),
-					...(b.mediaPath ? { mediaPath: b.mediaPath } : {}),
-					...(b.displayTargets ? { displayTargets: b.displayTargets } : {}),
-				});
-				if (b.phase === 'done' && b.renderDetails) {
-					appendRenderDetailSegments(out, b.renderDetails, t);
-				}
-				continue;
-			}
-			if (b.phase === 'streaming_args') {
-				out.push(
-					...buildStreamingToolSegments(
-						{ name: b.name, partialJson: b.partialJson, index: b.streamIndex },
-						{ t }
-					)
-				);
-			} else if (b.phase === 'running') {
-				out.push(...segmentsFromPendingToolCall(b.name, b.argsJson || b.partialJson || '{}', t));
-			} else if (b.phase === 'done') {
-				// info read 警告细节附加到活动行（其它工具无 read 字段时不改动）
-				out.push(
-					...attachReadDetailsToActivitySegments(
-						segmentsFromClosedToolRound(
-							b.name,
-							b.argsJson || '{}',
-							b.resultText ?? '',
-							b.success !== false,
-							t
-						),
-						b.renderDetails?.read
-					)
-				);
-				if (b.renderDetails) {
-					appendRenderDetailSegments(out, b.renderDetails, t);
-				}
+			const segments = toolBlockToAssistantSegments(b, t);
+			for (const segment of segments) {
+				out.push(segment);
 			}
 		}
 	}

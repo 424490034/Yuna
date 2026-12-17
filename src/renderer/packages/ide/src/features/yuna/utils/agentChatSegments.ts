@@ -2669,10 +2669,12 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 
 function mergeAdjacentMarkdown(segs: AssistantSegment[]): AssistantSegment[] {
 	const m: AssistantSegment[] = [];
+	const last = (): AssistantSegment | undefined => m[m.length - 1];
 	for (const s of segs) {
-		const last = m[m.length - 1];
-		if (s.type === 'markdown' && last?.type === 'markdown') {
-			last.text += `\n\n${s.text}`;
+		const prev = last();
+		if (s.type === 'markdown' && prev?.type === 'markdown') {
+			// info 不可变合并：不修改入参段对象，避免共享引用（缓存段/上游数组）被污染
+			m[m.length - 1] = { type: 'markdown', text: `${prev.text}\n\n${s.text}` };
 		} else {
 			m.push(s);
 		}

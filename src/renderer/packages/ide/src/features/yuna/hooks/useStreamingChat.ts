@@ -84,6 +84,42 @@ const ACP_TURN_IDLE_TIMEOUT_MS = 15_000;
 const ACP_DEFENSE_TICK_MS = 2_000;
 // info STATE 对账最小间隔（ms）：挂死时避免每 2s 轮询（主进程看门狗负责自动中止）
 const ACP_STATE_RECONCILE_MIN_MS = 30_000;
+// info 中止请求超时（ms）：主进程繁忙或通道异常时不得无限等待，超时后按失败补偿
+const ABORT_RPC_TIMEOUT_MS = 5_000;
+// info 中止后等待终态回包的兜底时长（ms）：超过后仍无 done/error 则本地摘除路由并回读消息
+const ABORT_TERMINAL_FALLBACK_MS = 8_000;
+
+/** 为同步请求附加超时（超时即 reject，不阻塞本地状态收敛） */
+function withInvokeTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		let settled = false;
+		const timer = window.setTimeout(() => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			reject(new Error('invoke-timeout'));
+		}, timeoutMs);
+		promise.then(
+			(value) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				window.clearTimeout(timer);
+				resolve(value);
+			},
+			(error: unknown) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				window.clearTimeout(timer);
+				reject(error);
+			}
+		);
+	});
+}
 
 export type StreamingToast = {
 	key: number;
@@ -162,6 +198,8 @@ export type StreamingSendRuntime = {
 	clearInFlightIpcRouting: (threadId?: string | null) => void;
 	/** 多线程并行的 in-flight 路由表：每线程独立登记，互不覆盖 */
 	ipcInFlightChatThreadIdRef: MutableRefObject<Set<string>>;
+	/** 每线程独立的流式 nonce（chat:send 回包核对；单值会让并行轮互相丢弃事件） */
+	ipcStreamNonceRef: MutableRefObject<Map<string, number>>;
 	offThreadStreamDraftsRef: MutableRefObject<Record<string, OffThreadStreamDraft>>;
 	flashComposerAttachErr: (msg: string) => void;
 	/** 发送前置守卫横幅提示（缺省回落 flashComposerAttachErr）：宿主注入纯提示，避免无用户消息的孤儿失败气泡 */
@@ -614,6 +652,18 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 	const runtimeRef = useRef(runtime);
 	runtimeRef.current = runtime;
 	const [, deleteAcpSession] = useCodeCliAcpDeleteSession();
+	/** 中止后终态兜底定时器（线程 id → timer id） */
+	const abortFallbackTimersRef = useRef<Map<string, number>>(new Map());
+
+	useEffect(
+		() => () => {
+			for (const timer of abortFallbackTimersRef.current.values()) {
+				window.clearTimeout(timer);
+			}
+			abortFallbackTimersRef.current.clear();
+		},
+		[]
+	);
 
 	const sendMessage = useCallback(async (text: string, opts?: StreamingSendOptions) => {
 		const rt = runtimeRef.current;
@@ -1007,7 +1057,10 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			rt.setAwaitingReply(false);
 			rt.setStreamingThreadId(null);
 			try {
-				await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStop, { threadId: threadToAbort });
+				await withInvokeTimeout(
+					axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStop, { threadId: threadToAbort }),
+					ABORT_RPC_TIMEOUT_MS
+				);
 			} catch {
 				rt.flashComposerAttachErr(rt.t('app.stopAbortFailed'));
 			}
@@ -1015,16 +1068,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		}
 		rt.planBuildPendingMarkerRef.current = null;
 		rt.clearMistakeLimitRequest();
-		// info 中止 IPC 失败（通道异常 / 主进程拒绝）不得中断后续收敛，也不得静默：
-		// info 否则用户点了「停止生成」既看不到状态变化、也拿不到任何提示
-		try {
-			await rt.shell.invoke('chat:abort', threadToAbort);
-		} catch {
-			rt.flashComposerAttachErr(rt.t('app.stopAbortFailed'));
-		}
-		// 与 App 原逻辑一致：不 resetStreamingSession，由后端 done/error 收尾正文流式状态。
-		// 不提前清 inFlight 路由：后端 abort 收尾（含部分产出与审阅卡的 done）晚于本 IPC 返回，
-		// 提前清除会被订阅门控丢弃——done/error 处理器自身会清 ipcInFlightChatThreadIdRef
+		// info 本地状态先收敛（不等 RPC 回包）：点击停止后 loading/流式缓冲/工具预览立即消失，
+		// info 避免主进程繁忙或通道挂起时按钮永久停在「停止中」且页面看似无响应
 		rt.clearStreamingToolPreviewNow();
 		rt.resetLiveAgentBlocks();
 		rt.clearRootUserInputRequest(threadToAbort);
@@ -1035,6 +1080,59 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		rt.setStreamingThreadId(null);
 		// info 中止即清除该线程自动重试进行态（退避等待被中止时状态行立即消失，不等 done 回包）
 		clearAutoRetryStatus(threadToAbort);
+		// info 终态兜底：后端正常会推 done/error 收尾；若超时仍未收到（主进程悬挂/通道丢事件），
+		// info 强制摘除该线程路由并回读权威消息，防止线程永久 in-flight 卡死输入
+		const expectedNonce = rt.ipcStreamNonceRef.current.get(threadToAbort);
+		const existingTimer = abortFallbackTimersRef.current.get(threadToAbort);
+		if (existingTimer !== undefined) {
+			window.clearTimeout(existingTimer);
+		}
+		const timer = window.setTimeout(() => {
+			abortFallbackTimersRef.current.delete(threadToAbort);
+			if (!rt.ipcInFlightChatThreadIdRef.current.has(threadToAbort)) {
+				return;
+			}
+			if (
+				expectedNonce !== undefined &&
+				rt.ipcStreamNonceRef.current.get(threadToAbort) !== expectedNonce
+			) {
+				// info 中止后已开启新轮：兜底不得误伤新轮
+				return;
+			}
+			const latest = runtimeRef.current;
+			const isViewingAborted =
+				latest.currentId === threadToAbort || latest.streamingThreadId === threadToAbort;
+			rt.clearInFlightIpcRouting(threadToAbort);
+			if (isViewingAborted) {
+				latest.clearStreamingToolPreviewNow();
+				latest.resetLiveAgentBlocks();
+				latest.resetStreamingSession({ clearThread: false });
+			}
+			latest.markAwaitingAsyncWork(threadToAbort, false);
+			clearAutoRetryStatus(threadToAbort);
+			void latest.loadMessages(threadToAbort);
+			void latest.refreshThreads();
+		}, ABORT_TERMINAL_FALLBACK_MS);
+		abortFallbackTimersRef.current.set(threadToAbort, timer);
+		// info 中止 IPC 失败（通道异常 / 主进程拒绝 / 超时）不得中断后续收敛，也不得静默：
+		// info 否则用户点了「停止生成」既看不到状态变化、也拿不到任何提示；失败时重发一次并回读消息补偿
+		try {
+			await withInvokeTimeout(
+				rt.shell.invoke('chat:abort', threadToAbort),
+				ABORT_RPC_TIMEOUT_MS
+			);
+		} catch {
+			rt.flashComposerAttachErr(rt.t('app.stopAbortFailed'));
+			void withInvokeTimeout(
+				rt.shell.invoke('chat:abort', threadToAbort),
+				ABORT_RPC_TIMEOUT_MS
+			).catch(() => {
+				/* 重发失败由兜底定时器收敛 */
+			});
+			void rt.loadMessages(threadToAbort);
+		}
+		// 与 App 原逻辑一致：不提前清 inFlight 路由，由后端 done/error 收尾正文流式状态；
+		// done/error 处理器自身会清 ipcInFlightChatThreadIdRef；超过兜底时长仍未到达由定时器强收敛
 	}, []);
 
 	// info 用户「继续」：不追加用户消息，主进程按未回答 prompt 原样续跑或注入隐藏续跑指令

@@ -839,6 +839,11 @@ function ActivityLine({
 	);
 }
 
+/** IDE 围栏渲染注册表：模块级单例，避免每次渲染新建对象触发子组件失效 */
+const IDE_CODE_FENCE_RENDERERS: ChatUiMarkdownRenderers<IdeMarkdownBlock> = {
+	codeFence: ideCodeFenceRenderer,
+};
+
 const TypewriterMd = memo(function TypewriterMd({
 	text,
 	enabled,
@@ -865,7 +870,7 @@ const TypewriterMd = memo(function TypewriterMd({
 				bare
 				content={source}
 				markdownComponents={markdownComponents}
-				renderers={{ codeFence: ideCodeFenceRenderer }}
+				renderers={IDE_CODE_FENCE_RENDERERS}
 			/>
 		),
 		[]
@@ -1054,6 +1059,18 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		() => splitPreflightAndOutcome(renderUnits, { liveTurn: showAgentWorking }),
 		[renderUnits, showAgentWorking]
 	);
+	// 块构建缓存：同一渲染单元引用且门控条件未变时复用上次块列表，避免心跳重渲染重复构建
+	const ideBlocksCacheRef = useRef<{
+		units: RenderUnit[];
+		renderUnits: RenderUnit[];
+		insideShell: boolean;
+		skipPlanTodo: boolean;
+		hidePendingActivityTextCluster: boolean;
+		showAgentWorking: boolean;
+		useLiveBlockRender: boolean;
+		streamingToolPreview?: StreamingToolPreview | null;
+		blocks: IdeMarkdownBlock[];
+	} | null>(null);
 	const hidePendingActivityTextCluster =
 		showAgentWorking &&
 		(
@@ -1159,6 +1176,21 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	 * 并把壳内上下文、设备投影与调试视图等宿主信息固化到载荷中。
 	 */
 	const buildIdeBlocks = (units: RenderUnit[], insideShell: boolean): IdeMarkdownBlock[] => {
+		// 命中缓存：单元引用与影响块内容的条件均未变化时直接复用
+		const cached = ideBlocksCacheRef.current;
+		if (
+			cached &&
+			cached.units === units &&
+			cached.renderUnits === renderUnits &&
+			cached.insideShell === insideShell &&
+			cached.skipPlanTodo === skipPlanTodo &&
+			cached.hidePendingActivityTextCluster === hidePendingActivityTextCluster &&
+			cached.showAgentWorking === showAgentWorking &&
+			cached.useLiveBlockRender === useLiveBlockRender &&
+			cached.streamingToolPreview === streamingToolPreview
+		) {
+			return cached.blocks;
+		}
 		// 输出块列表
 		const out: IdeMarkdownBlock[] = [];
 		units.forEach((unit, index) => {
@@ -1258,6 +1290,18 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					break;
 			}
 		});
+		// 记录本次构建结果，后续同输入直接复用
+		ideBlocksCacheRef.current = {
+			units,
+			renderUnits,
+			insideShell,
+			skipPlanTodo,
+			hidePendingActivityTextCluster,
+			showAgentWorking,
+			useLiveBlockRender,
+			streamingToolPreview,
+			blocks: out,
+		};
 		return out;
 	};
 

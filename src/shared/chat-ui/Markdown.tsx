@@ -180,6 +180,47 @@ function buildMarkdownComponents(
 	};
 }
 
+/** react-markdown 插件数组：模块级复用，避免每次渲染新建数组导致内部记忆失效 */
+const REMARK_PLUGINS = [remarkGfm];
+
+/** 元素映射缓存：按「覆盖项引用 + 围栏渲染器」复用；未注入覆盖项时单独复用默认单例 */
+const markdownComponentsCache = new WeakMap<ChatUiMarkdownComponents, Map<ChatUiCodeFenceRenderer | undefined, Components>>();
+/** 无覆盖项时的默认元素映射：按围栏渲染器缓存 */
+const defaultMarkdownComponentsCache = new Map<ChatUiCodeFenceRenderer | undefined, Components>();
+
+/**
+ * 构造并缓存元素映射：相同覆盖项与围栏渲染器只创建一次。
+ * @param overrides 宿主元素覆盖项
+ * @param codeFence 宿主围栏渲染器
+ * @returns react-markdown 元素映射
+ */
+function resolveMarkdownComponents(
+	overrides: ChatUiMarkdownComponents | undefined,
+	codeFence: ChatUiCodeFenceRenderer | undefined,
+): Components {
+	if (!overrides) {
+		const cachedDefault = defaultMarkdownComponentsCache.get(codeFence);
+		if (cachedDefault) {
+			return cachedDefault;
+		}
+		const builtDefault = buildMarkdownComponents(undefined, codeFence);
+		defaultMarkdownComponentsCache.set(codeFence, builtDefault);
+		return builtDefault;
+	}
+	let byFence = markdownComponentsCache.get(overrides);
+	if (!byFence) {
+		byFence = new Map();
+		markdownComponentsCache.set(overrides, byFence);
+	}
+	const cached = byFence.get(codeFence);
+	if (cached) {
+		return cached;
+	}
+	const built = buildMarkdownComponents(overrides, codeFence);
+	byFence.set(codeFence, built);
+	return built;
+}
+
 /**
  * 渲染一段 markdown 文本（段落 / 列表 / 表格 / 引用 / 链接 / 行内码 / 围栏代码）。
  * @param text markdown 正文
@@ -193,7 +234,7 @@ function renderMarkdownText(
 	codeFence: ChatUiCodeFenceRenderer | undefined,
 ): ReactNode {
 	return (
-		<ReactMarkdown remarkPlugins={[remarkGfm]} components={buildMarkdownComponents(overrides, codeFence)}>
+		<ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={resolveMarkdownComponents(overrides, codeFence)}>
 			{text}
 		</ReactMarkdown>
 	);

@@ -30,6 +30,49 @@ type ErrorResponseBody = {
   message: string;
 };
 
+/** 错误响应附带的诊断上下文：记录路由、方法与线程标识，用于错误日志定位 */
+export type ErrorRouteContext = {
+  /** 请求路由路径 */
+  route?: string;
+  /** 请求方法（post/get） */
+  method?: string;
+  /** 线程 id（若请求体或查询参数携带） */
+  threadId?: string;
+};
+
+/** 从请求体中提取线程 id（仅用于错误上下文，不参与业务逻辑） */
+const extractThreadIdFromRequest = (req: unknown): string | undefined => {
+  const requestRecord = isRecord(req) ? req : undefined;
+  const body = isRecord(requestRecord?.body) ? requestRecord.body : requestRecord;
+  if (!body) return undefined;
+  const directThreadId = body.threadId;
+  if (typeof directThreadId === 'string' && directThreadId.length > 0) {
+    return directThreadId;
+  }
+  // info /ide/chat/rpc 等包装请求：body.args[0] 或 body.args[0].threadId
+  const bodyArgs = body.args;
+  if (Array.isArray(bodyArgs) && bodyArgs.length > 0) {
+    const first = bodyArgs[0];
+    if (typeof first === 'string' && first.length > 0) {
+      return first;
+    }
+    if (isRecord(first) && typeof first.threadId === 'string' && first.threadId.length > 0) {
+      return first.threadId;
+    }
+  }
+  return undefined;
+};
+
+/** 拼接错误日志上下文后缀：route / method / threadId，缺失字段省略 */
+const formatRouteContextSuffix = (context: ErrorRouteContext | undefined): string => {
+  if (!context) return '';
+  const parts: string[] = [];
+  if (context.route) parts.push(`route=${context.route}`);
+  if (context.method) parts.push(`method=${context.method}`);
+  if (context.threadId) parts.push(`thread=${context.threadId}`);
+  return parts.length > 0 ? ` ${parts.join(' ')}` : '';
+};
+
 type ErrorWithMeta = {
   statusCode?: unknown;
   // info 兼容 SyncError 的 HTTP 状态字段
@@ -49,10 +92,24 @@ const pickNumber = (value: unknown): number | undefined =>
 
 const toErrorResponse = (
   err: unknown,
+  routeContext?: ErrorRouteContext,
 ): { statusCode: number; body: ErrorResponseBody } => {
   const defaultBody: ErrorResponseBody = {
     code: 'SERVER_ERROR',
     message: '服务异常',
+  };
+  // 日志上下文后缀：把异常与具体请求路由、方法、线程关联起来
+  const contextSuffix = formatRouteContextSuffix(routeContext);
+  // 原始异常摘要：保留真实抛出值，避免统一「服务异常」掩盖根因
+  const describeRawError = (): string => {
+    if (typeof err === 'string') return redactSensitiveInfo(err);
+    if (err instanceof Error) return redactSensitiveInfo(err.message || err.name || 'Error');
+    try {
+      const text = JSON.stringify(err);
+      return redactSensitiveInfo(text ?? String(err));
+    } catch {
+      return redactSensitiveInfo(String(err));
+    }
   };
 
   // 使用标准化的错误处理
@@ -62,10 +119,11 @@ const toErrorResponse = (
       pickNumber((err as ErrorWithMeta).httpStatus) ?? err.statusCode ?? 500;
     const errorCode = err.code;
     const message = redactSensitiveInfo(err.message || defaultBody.message);
+    const stack = err instanceof Error && err.stack ? ` stack=${redactSensitiveInfo(err.stack)}` : '';
 
     // 记录错误日志
     errorLogger.error(
-      `[API_ERROR] code=${errorCode} status=${statusCode} message=${message}`,
+      `[API_ERROR] code=${errorCode} status=${statusCode} message=${message}${contextSuffix}${stack}`,
     );
 
     return {
@@ -79,7 +137,7 @@ const toErrorResponse = (
     const message = redactSensitiveInfo(
       err instanceof Error ? err.message : '认证失败',
     );
-    errorLogger.error(`[AUTH_ERROR] ${message}`);
+    errorLogger.error(`[AUTH_ERROR] ${message}${contextSuffix}`);
     return {
       statusCode: 401,
       body: { code: 'AUTH_ERROR', message },
@@ -91,7 +149,7 @@ const toErrorResponse = (
     const message = redactSensitiveInfo(
       err instanceof Error ? err.message : '工具执行失败',
     );
-    errorLogger.error(`[TOOL_ERROR] ${message}`);
+    errorLogger.error(`[TOOL_ERROR] ${message}${contextSuffix}`);
     return {
       statusCode: 500,
       body: { code: 'TOOL_ERROR', message },
@@ -103,10 +161,11 @@ const toErrorResponse = (
     const statusCode = pickNumber(meta.statusCode) ?? 500;
     const errorCode = extractErrorCode(err);
     const message = redactSensitiveInfo(err.message || defaultBody.message);
+    const stack = err.stack ? ` stack=${redactSensitiveInfo(err.stack)}` : '';
 
     // 记录错误日志
     errorLogger.error(
-      `[API_ERROR] code=${errorCode} status=${statusCode} message=${message}`,
+      `[API_ERROR] code=${errorCode} status=${statusCode} message=${message}${contextSuffix}${stack}`,
     );
 
     return {
@@ -116,6 +175,9 @@ const toErrorResponse = (
   }
 
   if (typeof err === 'string') {
+    errorLogger.error(
+      `[API_ERROR] code=${defaultBody.code} status=500 message=${redactSensitiveInfo(err)}${contextSuffix}`,
+    );
     return {
       statusCode: 500,
       body: { code: defaultBody.code, message: redactSensitiveInfo(err) },
@@ -127,6 +189,9 @@ const toErrorResponse = (
     const maybeCode = pickString(err.code);
     const statusCode = pickNumber((err as ErrorWithMeta).statusCode) ?? 500;
     if (maybeMessage) {
+      errorLogger.error(
+        `[API_ERROR] code=${maybeCode ?? defaultBody.code} status=${statusCode} message=${redactSensitiveInfo(maybeMessage)}${contextSuffix}`,
+      );
       return {
         statusCode,
         body: {
@@ -137,18 +202,29 @@ const toErrorResponse = (
     }
 
     try {
+      const rawJson = describeRawError();
+      errorLogger.error(
+        `[API_ERROR] code=${defaultBody.code} status=${statusCode} message=${rawJson}${contextSuffix}`,
+      );
       return {
         statusCode,
         body: {
           ...defaultBody,
-          message: redactSensitiveInfo(JSON.stringify(err)),
+          message: rawJson,
         },
       };
     } catch {
+      errorLogger.error(
+        `[API_ERROR] code=${defaultBody.code} status=${statusCode} message=${describeRawError()}${contextSuffix}`,
+      );
       return { statusCode, body: defaultBody };
     }
   }
 
+  // 未识别抛出值：记录原始值与路由上下文，避免「服务异常」无任何线索
+  errorLogger.error(
+    `[API_ERROR] code=${defaultBody.code} status=500 message=${describeRawError()}${contextSuffix}`,
+  );
   return { statusCode: 500, body: defaultBody };
 };
 
@@ -255,7 +331,11 @@ const registerFunc = async (
         // eslint-disable-next-line no-console
         console.log(e);
 
-        const { statusCode, body } = toErrorResponse(e);
+        const { statusCode, body } = toErrorResponse(e, {
+          route: NodeIPCServerUrl[key],
+          method: requestType,
+          threadId: extractThreadIdFromRequest(req),
+        });
         // info 防止 SSE 流式响应已发送后二次响应触发 ERR_HTTP_HEADERS_SENT
         if (!res.headersSent) {
           res.status(statusCode).json(body);

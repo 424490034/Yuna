@@ -46,6 +46,7 @@ jest.mock('../../../../../aiRuntime/ide/chat/ideChatService', () => ({
   resumeIdeTurnFromGate: jest.fn(),
   setAbortReconcileSink: jest.fn(),
   setPendingGateSink: jest.fn(),
+  setIdeThreadWindowResolver: jest.fn(),
   resolveIdeAuxiliaryModelConfig: jest.fn(() => null),
   resolveIdeModelRuntimeConfig: jest.fn(() => null),
   readIdeRetryFallbackSettings: jest.fn(() => ({ globalChain: [], fallbackOn: 'any' })),

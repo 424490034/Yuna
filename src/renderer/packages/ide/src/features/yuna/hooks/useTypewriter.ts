@@ -19,6 +19,21 @@ type TypewriterOptions = {
 	initialDisplayedText?: string;
 };
 
+/** 在到达历史中二分查找「时间严格小于 deadline」的最后一个字符计数 */
+function resolveArrivalMinChars(arrivals: Arrival[], deadlineSeconds: number): number {
+	let low = 0;
+	let high = arrivals.length;
+	while (low < high) {
+		const mid = (low + high) >>> 1;
+		if (arrivals[mid]![0] < deadlineSeconds) {
+			low = mid + 1;
+		} else {
+			high = mid;
+		}
+	}
+	return low > 0 ? arrivals[low - 1]![1] : 0;
+}
+
 function solveRevealPosition(
 	fn: (value: number) => number,
 	lower: number,
@@ -159,10 +174,7 @@ export function useTypewriter(fullText: string, active: boolean, options?: Typew
 			const elapsedSeconds = Math.max(1 / 240, nowSeconds - previousSeconds);
 			const maxChars = Math.min(totalLength + FINISH_EXTRA_CHARS, totalLength);
 			const deadlineSeconds = 0.9 * nowSeconds - TARGET_LAG_SECONDS;
-			const arrivalChars = arrivalsRef.current
-				.filter(([seconds]) => seconds < deadlineSeconds)
-				.map(([, chars]) => chars);
-			const minChars = arrivalChars[arrivalChars.length - 1] ?? 0;
+			const minChars = resolveArrivalMinChars(arrivalsRef.current, deadlineSeconds);
 
 			const lower = Math.max(minChars, revealedRef.current);
 			const upper = Math.max(lower, maxChars);

@@ -4051,16 +4051,16 @@ function installChatRpcRegistrationSinks(): void {
 
   // info 中止对账后处理 sink 注入（模块初始化一次）：对账强制清理 runningTurns 后联动收敛
   // info 该线程会话快照条目为 aborted 并推送，防子任务/会话卡片永久「运行中」
-  setAbortReconcileSink((threadId) => {
-    finishAgentSessionEntry(readThreadWin(threadId), threadId, {
+  setAbortReconcileSink((summary) => {
+    finishAgentSessionEntry(summary.yunaWinId || readThreadWin(summary.threadId), summary.threadId, {
       outcome: 'aborted',
       error: '主对话已中止（对账强制收敛）',
       lastUserText: '',
-      lastAssistantText: '',
+      lastAssistantText: summary.flattenedText,
     });
     // info 强制收敛后补一次出队：对账路径不会经由 onSettled（轮次悬挂未收尾），
     // 不补排空会让 keep-head 队列的队首永久滞留，须用户手动重发
-    scheduleQueueDrain(threadId);
+    scheduleQueueDrain(summary.threadId);
   });
 
   // info 线程展示窗口解析器注入（模块初始化一次）：发起窗口已关闭时事件按线程现展示窗口回退投递
@@ -11249,8 +11249,45 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
   return dispatchChatRpcAction(action, args, yunaWinId);
 }
 
-/** action 分发实现（HTTP 入口与命名导出共用） */
+/** 慢 action 告警阈值（毫秒）：超过该值的 RPC 调用写入结构化告警日志 */
+const SLOW_CHAT_RPC_ACTION_MS = 2000;
+
+/** 从 action 入参提取线程 id（用于日志定位） */
+function readThreadIdFromActionArgs(args: unknown[]): string {
+  const first = args[0];
+  if (typeof first === 'string' && first.length > 0) {
+    return first;
+  }
+  if (typeof first === 'object' && first !== null) {
+    const record = first as Record<string, unknown>;
+    if (typeof record.threadId === 'string' && record.threadId.length > 0) {
+      return record.threadId;
+    }
+  }
+  return 'unknown';
+}
+
+/** action 分发入口：统一耗时观测，慢调用写入结构化告警日志 */
 async function dispatchChatRpcAction(
+  action: string,
+  args: unknown[],
+  yunaWinId: string,
+): Promise<IdeChatRpcResp> {
+  const startedAt = performance.now();
+  try {
+    return await executeChatRpcAction(action, args, yunaWinId);
+  } finally {
+    const elapsedMs = performance.now() - startedAt;
+    if (elapsedMs >= SLOW_CHAT_RPC_ACTION_MS) {
+      aiLogger.warn(
+        `[ideChat] slow rpc action=${action} elapsedMs=${Math.round(elapsedMs)} thread=${readThreadIdFromActionArgs(args)}`,
+      );
+    }
+  }
+}
+
+/** action 分发实现（HTTP 入口与命名导出共用） */
+async function executeChatRpcAction(
   action: string,
   args: unknown[],
   yunaWinId: string,
@@ -12802,30 +12839,41 @@ async function dispatchChatRpcAction(
         // info 显式默认：手动中止 → 全量回填队列（须在 abort 触发 onSettled 前置位）
         queueAbortPolicyByThread.set(threadId, 'flush');
       }
+      // info 单个收尾步骤异常不阻断后续清理与队列回填：全部步骤各自容错并记录日志
+      const runAbortStep = (step: string, fn: () => void): void => {
+        try {
+          fn();
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          aiLogger.error(
+            `[ideChat] abort step failed: step=${step} thread=${threadId || 'unknown'} message=${message}`,
+          );
+        }
+      };
       if (disposition.detachTools) {
         aiLogger.debug(`[ideChat] 中止请求转后台工具: thread=${threadId || 'unknown'}`);
       }
-      abortIdeChat(threadId);
+      runAbortStep('abortIdeChat', () => abortIdeChat(threadId));
       // info 用户中止闸门置位：此后该线程一切自主开轮（目标续跑/通用续跑/后台结果兜底/服务完成）
       // info 一律暂停，直到用户再次显式发消息（steer/发送）或显式继续
       if (threadId) {
-        setAutoResumeFence(threadId, '用户中止');
+        runAbortStep('setAutoResumeFence', () => setAutoResumeFence(threadId, '用户中止'));
       }
       // info 侧路问答同线程联动取消（取消安全：中止生成且不写侧路历史）
-      cancelBtwQuestion(threadId);
+      runAbortStep('cancelBtwQuestion', () => cancelBtwQuestion(threadId));
       // info 用户中止即抢占：重置通用续跑计数并取消待派发定时；断跨轮循环防护连续序列
-      resetGenericContinuation(threadId);
-      resetThreadLoopGuard(threadId);
+      runAbortStep('resetGenericContinuation', () => resetGenericContinuation(threadId));
+      runAbortStep('resetThreadLoopGuard', () => resetThreadLoopGuard(threadId));
       // info 团队会话联动取消（无团队会话时 no-op）
-      abortTeamSessionIfRunning(threadId);
+      runAbortStep('abortTeamSession', () => abortTeamSessionIfRunning(threadId));
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
-      stopTerminalAcpChat(threadId);
+      runAbortStep('stopTerminalAcpChat', () => stopTerminalAcpChat(threadId));
       // info 用户中止即「停下并把待发消息还给我」：立即回填队列，不等 onSettled。
       // info 仅剩后台任务的等待态没有在途回合、onSettled 不会再触发；在途回合时出队看门狗
       // info 也可能先于终态把队首当空闲派发出去，故统一在 abort 当下回填并清除中止策略。
       if (threadId) {
         queueAbortPolicyByThread.delete(threadId);
-        flushQueueToComposer(threadId);
+        runAbortStep('flushQueueToComposer', () => flushQueueToComposer(threadId));
       }
       return { ok: true };
     }

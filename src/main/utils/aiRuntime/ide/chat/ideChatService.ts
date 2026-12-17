@@ -21877,6 +21877,38 @@ export interface IdeRunningTurnEntry {
   startedAt: number;
   /** 轮次代次（迟到结算据此丢弃） */
   epoch: number;
+  /** 事件投递窗口 id（缺省按线程展示窗口回退解析） */
+  yunaWinId?: string;
+  /** 流序号（带值时终态 done 原样回传） */
+  streamNonce?: number;
+  /** 部分产出序列化（对账强制收敛时落盘/推送用） */
+  serializePartial?: () => { structuredContent: string; flattenedText: string };
+  /** 部分产出落盘回调（对账强制收敛时补齐落盘用） */
+  persistPartial?: (
+    structuredContent: string,
+    flattenedText: string,
+    status: 'failed' | 'aborted',
+  ) => void;
+  /** 本轮是否已推送终态事件（对账兜底防重复推送） */
+  terminalPushed?: boolean;
+}
+
+/** 中止对账强制收敛摘要（供 chatRpc 收敛会话条目与队列） */
+export interface AbortReconcileSummary {
+  /** 被中止线程 id */
+  threadId: string;
+  /** 事件投递窗口 id（上游发起窗口，缺省空串） */
+  yunaWinId: string;
+  /** 流序号（条目带值时透传） */
+  streamNonce?: number;
+  /** 落库/推送的结构化内容 */
+  structuredContent: string;
+  /** 落库/推送的纯文本摘要 */
+  flattenedText: string;
+  /** 终态状态 */
+  terminalStatus: 'aborted';
+  /** 本次对账是否补推了 done 终态 */
+  terminalPushed: boolean;
 }
 
 /** 运行中对话轮注册表（threadId → 条目） */
@@ -22164,14 +22196,115 @@ export function getIdeRunningTurnSummaries(): Array<{
  */
 const abortReconcileScheduled = new Map<string, IdeRunningTurnEntry | null>();
 
+/** 已排程的核对时器（线程 id → 定时器句柄；重置测试时清理） */
+const abortReconcileTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** 标记指定轮次已推送终态（供对账兜底防重复推送） */
+function markRunningTurnTerminalPushed(
+  threadId: string,
+  controller: AbortController,
+): void {
+  const entry = runningTurns.get(threadId);
+  if (entry && entry.controller === controller) {
+    entry.terminalPushed = true;
+  }
+}
+
+/** 测试用：登记运行轮次（构造可控条目并进入运行表） */
+export function registerIdeRunningTurnForTest(
+  threadId: string,
+  overrides: Partial<IdeRunningTurnEntry> = {},
+): IdeRunningTurnEntry {
+  const epoch = beginThreadRunEpoch(threadId);
+  const entry: IdeRunningTurnEntry = {
+    controller: new AbortController(),
+    startedAt: Date.now(),
+    epoch,
+    ...overrides,
+  };
+  runningTurns.set(threadId, entry);
+  return entry;
+}
+
+/** 测试用：重置中止对账状态（清空运行轮、排程表与定时器） */
+export function resetIdeAbortReconcileForTest(): void {
+  for (const handle of abortReconcileTimers.values()) {
+    clearTimeout(handle);
+  }
+  abortReconcileTimers.clear();
+  abortReconcileScheduled.clear();
+  runningTurns.clear();
+  runEpochStates.clear();
+  abortReconcileSink = null;
+}
+
 /** 中止对账后处理 sink（chatRpc 模块初始化注入；用于收敛该线程的会话快照条目并推送） */
-let abortReconcileSink: ((threadId: string) => void) | null = null;
+let abortReconcileSink: ((summary: AbortReconcileSummary) => void) | null = null;
 
 /** 注入中止对账后处理 sink（模块初始化调用一次；传 null 解绑） */
 export function setAbortReconcileSink(
-  sink: ((threadId: string) => void) | null,
+  sink: ((summary: AbortReconcileSummary) => void) | null,
 ): void {
   abortReconcileSink = sink;
+}
+
+/** 中止对账强制收敛默认提示文案（悬挂轮次无部分产出时推送） */
+const ABORT_RECONCILE_NOTICE_TEXT = '本回合已中止（轮次超时已强制收敛）';
+
+/**
+ * 中止对账强制收敛：补推 done 终态、领取代次摘除运行轮并清理快照。
+ * 终态已由轮次自身推送时不再重复推送，仅返回摘要供会话条目收敛。
+ * @param threadId 线程 id
+ * @param stuck 被强制收敛的轮次条目
+ * @returns 强制收敛结果
+ */
+function forceReconcileAbortTurn(
+  threadId: string,
+  stuck: IdeRunningTurnEntry,
+): AbortReconcileSummary {
+  let structuredContent = '';
+  let flattenedText = '';
+  if (stuck.serializePartial) {
+    try {
+      const partial = stuck.serializePartial();
+      structuredContent = partial.structuredContent;
+      flattenedText = partial.flattenedText;
+    } catch {
+      /* partial 序列化失败时按空产出兜底 */
+    }
+  }
+  if (!structuredContent) {
+    structuredContent = buildFailedTurnStructuredContent(ABORT_RECONCILE_NOTICE_TEXT);
+    flattenedText = flattenedText || ABORT_RECONCILE_NOTICE_TEXT;
+  }
+  const terminalPushed = stuck.terminalPushed !== true;
+  const yunaWinId = stuck.yunaWinId ?? '';
+  const hasNonce = stuck.streamNonce !== undefined;
+  if (terminalPushed) {
+    if (flattenedText) {
+      try {
+        stuck.persistPartial?.(structuredContent, flattenedText, 'aborted');
+      } catch {
+        /* 落库失败不阻塞对账 */
+      }
+    }
+    pushIdeChatEvent(yunaWinId, {
+      type: 'done',
+      threadId,
+      text: structuredContent,
+      terminalStatus: 'aborted',
+      ...(hasNonce ? { streamNonce: stuck.streamNonce } : {}),
+    });
+  }
+  return {
+    threadId,
+    yunaWinId,
+    ...(hasNonce ? { streamNonce: stuck.streamNonce } : {}),
+    structuredContent,
+    flattenedText,
+    terminalStatus: 'aborted',
+    terminalPushed,
+  };
 }
 
 /**
@@ -22194,7 +22327,12 @@ function scheduleAbortReconcile(
     return;
   }
   abortReconcileScheduled.set(threadId, expectedEntry);
-  setTimeout(() => {
+  const existingTimer = abortReconcileTimers.get(threadId);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+  }
+  const handle = setTimeout(() => {
+    abortReconcileTimers.delete(threadId);
     if (abortReconcileScheduled.get(threadId) !== expectedEntry) {
       // info 已被后续中止重新排程：本轮对账作废（防旧定时器摘除新轮登记的轮次）
       return;
@@ -22214,10 +22352,12 @@ function scheduleAbortReconcile(
     } catch {
       /* controller 已释放时静默 */
     }
+    let summary: AbortReconcileSummary | null = null;
     if (settleThreadRunEpoch(threadId, stuck.epoch)) {
       runningTurns.delete(threadId);
       // info 强制收敛同步清实时快照，防对账后残留幽灵进行中内容
       clearLiveTurnSnapshot(threadId);
+      summary = forceReconcileAbortTurn(threadId, stuck);
     }
     // info 强制收敛补齐联动清理（幂等）：门注册表/子任务/后台任务
     abortInteractionWaitersForThread(threadId);
@@ -22227,12 +22367,15 @@ function scheduleAbortReconcile(
     resetAsyncDeliveryForThread(threadId, '主对话已中止（对账强制）');
     // info 联动收敛会话快照条目（不收敛会让会话条目永久停在 running，
     // 渲染层子任务/会话卡片一直显示「运行中」直到重启）
-    try {
-      abortReconcileSink?.(threadId);
-    } catch {
-      /* 收敛失败不阻塞对账 */
+    if (summary) {
+      try {
+        abortReconcileSink?.(summary);
+      } catch {
+        /* 收敛失败不阻塞对账 */
+      }
     }
   }, delayMs);
+  abortReconcileTimers.set(threadId, handle);
 }
 
 /** 中止指定线程的当前对话轮（联动中止子任务/后台任务与挂起交互门） */
@@ -22483,7 +22626,12 @@ export async function resumeIdeTurnFromGate(params: {
   const controller = new AbortController();
   const runEpoch = beginThreadRunEpoch(threadId);
   const resumeStartedAt = Date.now();
-  runningTurns.set(threadId, { controller, startedAt: resumeStartedAt, epoch: runEpoch });
+  runningTurns.set(threadId, {
+    controller,
+    startedAt: resumeStartedAt,
+    epoch: runEpoch,
+    yunaWinId,
+  });
   // info 续跑轮实时快照以恢复起点重建（旧轮的残留片段不得混入）
   beginLiveTurn(threadId, resumeStartedAt);
   try {
@@ -22927,6 +23075,7 @@ async function tryInlineTurnAutoRetry(params: {
       } catch {
         /* 落库失败静默 */
       }
+      markRunningTurnTerminalPushed(threadId, controller);
       pushIdeChatEvent(options.yunaWinId, {
         type: 'done',
         threadId,
@@ -23010,6 +23159,7 @@ async function tryInlineTurnAutoRetry(params: {
   if (controller.signal.aborted || saga.cancelRequested) {
     const cancelledAttempt = endCancelledRetry(saga);
     if (cancelledAttempt > 0) {
+      markRunningTurnTerminalPushed(threadId, controller);
       pushIdeChatEvent(options.yunaWinId, {
         type: 'done',
         threadId,
@@ -23027,6 +23177,7 @@ async function tryInlineTurnAutoRetry(params: {
   if (!shouldRunRetryContinuation(saga, continuation)) {
     const cancelledAttempt = endCancelledRetry(saga);
     if (cancelledAttempt > 0) {
+      markRunningTurnTerminalPushed(threadId, controller);
       pushIdeChatEvent(options.yunaWinId, {
         type: 'done',
         threadId,
@@ -23397,7 +23548,14 @@ export async function runIdeChatTurn(
   const runEpoch = beginThreadRunEpoch(threadId);
   activeRunEpochRef.value = runEpoch;
   const turnStartedAt = Date.now();
-  runningTurns.set(threadId, { controller, startedAt: turnStartedAt, epoch: runEpoch });
+  const runningEntry: IdeRunningTurnEntry = {
+    controller,
+    startedAt: turnStartedAt,
+    epoch: runEpoch,
+    yunaWinId,
+    ...(streamNonce !== undefined ? { streamNonce } : {}),
+  };
+  runningTurns.set(threadId, runningEntry);
   // info 本轮实时快照重建（新轮覆盖旧残留；窗口关闭/重进时据此恢复进行中内容）
   beginLiveTurn(threadId, turnStartedAt);
 
@@ -23468,6 +23626,14 @@ export async function runIdeChatTurn(
   const turnBuilder = createStructuredTurnBuilder({
     spillImage: buildImageSpillHandler(threadId, workspaceRoot),
   });
+  // info 对账强制收敛所需的 part 产出快照与落盘回调（仅在轮次悬挂时被对账路径读取）
+  runningEntry.serializePartial = () => ({
+    structuredContent: turnBuilder.serialize(),
+    flattenedText: turnBuilder.flattenText(),
+  });
+  runningEntry.persistPartial = (structuredContent, flattenedText, status) => {
+    onPersistPartial?.(structuredContent, flattenedText, status);
+  };
   // info 轮次开始即写空检查点：首个 step 完成前进程被 kill 时也能在重启后恢复为失败轮
   void writeTurnCheckpoint({
     threadId,
@@ -28854,6 +29020,7 @@ export async function runIdeChatTurn(
         /* 落库失败静默 */
       }
       abortDonePushed = true;
+      markRunningTurnTerminalPushed(threadId, controller);
       // info 中止轮 done 与落库同源：非空推结构化内容而非 textAcc 纯文本，
       // 否则渲染层用纯文本覆盖消息会让已执行工具行退化为空白横线（落库刷新后又被结构化内容纠正）；
       // info 空轮推中止原因文本，本地 append 与 store 落库同源
@@ -29576,6 +29743,7 @@ export async function runIdeChatTurn(
     if (reviewBoundary.scheduled && reviewPolicy.syncBacklog === 'strict') {
       await runAdvisorReviewAndDeliver();
     }
+    markRunningTurnTerminalPushed(threadId, controller);
     pushIdeChatEvent(yunaWinId, {
       type: 'done',
       threadId,
@@ -29942,6 +30110,7 @@ export async function runIdeChatTurn(
       const abortedStructuredOnThrow = turnBuilder.isEmpty()
         ? buildFailedTurnStructuredContent(abortThrowNoticeText)
         : turnBuilder.serialize();
+      markRunningTurnTerminalPushed(threadId, controller);
       pushIdeChatEvent(yunaWinId, {
         type: 'done',
         threadId,
@@ -30149,6 +30318,7 @@ export async function runIdeChatTurn(
         if (controller.signal.aborted || retrySaga.cancelRequested) {
           const cancelledAttempt = endCancelledRetry(retrySaga);
           if (cancelledAttempt > 0) {
+            markRunningTurnTerminalPushed(threadId, controller);
             pushIdeChatEvent(yunaWinId, {
               type: 'done',
               threadId,
@@ -30168,6 +30338,7 @@ export async function runIdeChatTurn(
         if (!shouldRunRetryContinuation(retrySaga, retryContinuation)) {
           const cancelledAttempt = endCancelledRetry(retrySaga);
           if (cancelledAttempt > 0) {
+            markRunningTurnTerminalPushed(threadId, controller);
             pushIdeChatEvent(yunaWinId, {
               type: 'done',
               threadId,
@@ -30265,6 +30436,7 @@ export async function runIdeChatTurn(
         } catch {
           /* 落库失败静默 */
         }
+        markRunningTurnTerminalPushed(threadId, controller);
         pushIdeChatEvent(yunaWinId, {
           type: 'done',
           threadId,

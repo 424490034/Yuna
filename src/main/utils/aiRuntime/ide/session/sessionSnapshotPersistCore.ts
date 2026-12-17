@@ -2,6 +2,7 @@
 // info 旧路径保留：legacy 模式仍走调用方原有同步落盘，仅由环境开关切换
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { stringifyJsonAsync } from '../chat/stringifyJsonAsync';
 
 // info 快照持久化模式：atomic=临时文件原子替换；legacy=旧同步落盘路径
 export type SessionSnapshotPersistMode = 'atomic' | 'legacy';
@@ -165,7 +166,8 @@ export async function writeJsonFileAtomicAsync(file: string, payload: unknown): 
   try {
     const handle = await fs.promises.open(tmp, 'w');
     try {
-      await handle.writeFile(JSON.stringify(payload), 'utf8');
+      const serialized = await stringifyJsonAsync(payload);
+      await handle.writeFile(serialized ?? 'null', 'utf8');
       try {
         await handle.sync();
       } catch {
