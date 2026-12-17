@@ -14,13 +14,41 @@ function readPatchedDependencies(rootDir) {
   return result;
 }
 
-/** 解析 patch 文件头部声明的目标文件列表（diff --git a/<path> b/<path>） */
+/**
+ * 解析 patch 文件头部声明的目标文件列表。
+ * 同时支持 git diff（diff --git a/<path> b/<path>）与 pnpm 补丁（仅 --- a/<path> / +++ b/<path> 成对头）两种格式。
+ */
 function readPatchTargetFiles(patchAbsPath) {
   const content = readFileSync(patchAbsPath, 'utf-8');
   const targets = [];
-  for (const match of content.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)) {
-    const path = match[2] || match[1];
-    if (path) targets.push(path);
+  const seen = new Set();
+  // 按行扫描，避免 hunk 内容中的伪 diff 头干扰
+  const lines = content.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const gitMatch = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
+    if (gitMatch) {
+      const path = gitMatch[2] || gitMatch[1];
+      if (path && !seen.has(path)) {
+        seen.add(path);
+        targets.push(path);
+      }
+      continue;
+    }
+    // pnpm 生成的补丁不带 diff --git 头，用连续的 --- a/<old> 与 +++ b/<new> 识别目标文件
+    const oldMatch = line.match(/^--- a\/(.+)$/);
+    if (oldMatch) {
+      const nextLine = lines[index + 1] ?? '';
+      const newMatch = nextLine.match(/^\+\+\+ b\/(.+)$/);
+      if (newMatch) {
+        const path = newMatch[1] || oldMatch[1];
+        if (path && !seen.has(path)) {
+          seen.add(path);
+          targets.push(path);
+        }
+        index += 1;
+      }
+    }
   }
   return targets;
 }

@@ -71,6 +71,32 @@ describe('openclaw-patch-integrity', () => {
     expect(readPatchTargetFiles(patchPath)).toEqual(['lib/index.js']);
   });
 
+  it('readPatchTargetFiles 支持无 diff --git 头的 pnpm 补丁（仅 ---/+++ 头）', () => {
+    const sandbox = createSandbox();
+    sandboxes.push(sandbox);
+    const patchPath = join(sandbox, 'pnpm-format.patch');
+    writeFileSync(
+      patchPath,
+      [
+        '===================================================================',
+        '--- a/lib/index.js',
+        '+++ b/lib/index.js',
+        '@@ -1 +1 @@',
+        '-a',
+        '+b',
+        '===================================================================',
+        '--- a/lib/types/types.d.ts',
+        '+++ b/lib/types/types.d.ts',
+        '@@ -1 +1 @@',
+        '-c',
+        '+d',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+    expect(readPatchTargetFiles(patchPath)).toEqual(['lib/index.js', 'lib/types/types.d.ts']);
+  });
+
   it('parsePkgNameFromPatchPath 支持 scoped 包命名', () => {
     expect(parsePkgNameFromPatchPath('patches/@deepseek-ai__dsh-sdk-client@0.1.2-rc.1.patch')).toBe(
       '@deepseek-ai/dsh-sdk-client@0.1.2-rc.1',
