@@ -1,6 +1,7 @@
 /**
- * 用户气泡媒体回放测试：已发送图片渲染紧凑芯片（点击预览，不展开缩略图占位）、
- * 音视频渲染内联播放器，且媒体文件不再重复出现在文本 chip 中；无媒体段时不渲染媒体条。
+ * 用户气泡媒体回放测试：已发送图片/音视频均渲染紧凑芯片（点击预览，
+ * 不在气泡上方展开缩略图或内联播放器），且媒体文件不再重复出现在文本 chip 中；
+ * 无媒体段时不渲染媒体条。
  */
 
 import { fireEvent, render } from '@testing-library/react';
@@ -15,17 +16,6 @@ jest.mock('../../common/fileTypeIcons', () => ({
   fileTypeIconHtmlForRelPath: () => '',
 }));
 
-// info 预览 token 依赖宿主 Shell；测试直接返回可播放地址
-jest.mock('../../../hooks/useOptionalMediaPreviewToken', () => ({
-  useOptionalMediaPreviewToken: () => ({
-    loading: false,
-    src: 'http://127.0.0.1:9/api/media?token=t',
-    mime: null,
-    size: null,
-    error: null,
-  }),
-}));
-
 /** 渲染用户气泡（包 i18n Provider 以满足媒体项文案） */
 function renderBubble(parts: UserMessagePart[], onFileClick: (path: string) => void = () => undefined) {
   return render(
@@ -36,25 +26,37 @@ function renderBubble(parts: UserMessagePart[], onFileClick: (path: string) => v
 }
 
 describe('UserMessageBubble 媒体回放', () => {
-  it('视频文件段渲染内联 video 播放器，且不走文本 chip', () => {
-    const { container } = renderBubble([
-      { kind: 'file_ref', relPath: 'clips/demo.mp4' },
-      { kind: 'text', text: '看这个' },
-    ]);
-    const video = container.querySelector('.ref-msg-media-video video');
-    expect(video).not.toBeNull();
-    expect(video?.getAttribute('controls')).not.toBeNull();
-    expect(video?.getAttribute('src')).toBe('http://127.0.0.1:9/api/media?token=t');
+  it('视频文件段渲染紧凑芯片，点击触发预览入口且不展开内联播放器', () => {
+    const onFileClick = jest.fn();
+    const { container } = renderBubble(
+      [
+        { kind: 'file_ref', relPath: 'clips/demo.mp4' },
+        { kind: 'text', text: '看这个' },
+      ],
+      onFileClick
+    );
+
+    const chip = container.querySelector('.ref-msg-user-media .ref-msg-media-chip');
+    expect(chip).not.toBeNull();
+    expect(container.querySelector('.ref-msg-media-video video')).toBeNull();
     // info 媒体段已从文本 chip 中移除，正文只保留文字
     expect(container.querySelector('.ref-inline-file-chip')).toBeNull();
     expect(container.textContent).toContain('看这个');
+
+    fireEvent.click(chip as Element);
+    expect(onFileClick).toHaveBeenCalledWith('clips/demo.mp4');
   });
 
-  it('录音文件段渲染内联 audio 播放器', () => {
-    const { container } = renderBubble([{ kind: 'file_ref', relPath: 'voice/note.mp3' }]);
-    const audio = container.querySelector('.ref-msg-media-audio audio');
-    expect(audio).not.toBeNull();
-    expect(audio?.getAttribute('controls')).not.toBeNull();
+  it('录音文件段渲染紧凑芯片，点击触发预览入口且不展开内联播放器', () => {
+    const onFileClick = jest.fn();
+    const { container } = renderBubble([{ kind: 'file_ref', relPath: 'voice/note.mp3' }], onFileClick);
+
+    const chip = container.querySelector('.ref-msg-user-media .ref-msg-media-chip');
+    expect(chip).not.toBeNull();
+    expect(container.querySelector('.ref-msg-media-audio audio')).toBeNull();
+
+    fireEvent.click(chip as Element);
+    expect(onFileClick).toHaveBeenCalledWith('voice/note.mp3');
   });
 
   it('图片文件段渲染紧凑芯片，点击触发预览入口且不展开缩略图', () => {
